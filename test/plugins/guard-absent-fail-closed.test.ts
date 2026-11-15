@@ -11,7 +11,6 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
-import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -128,7 +127,7 @@ describe('tools：没有守卫时 fail-closed', () => {
     expect(ran).toEqual([]);
   });
 
-  it('取用判定（approveFor）在没有守卫时只按参与者都过判、不出审批，回合里的调用也一样', async () => {
+  it('取用判定（approveFor）在没有守卫时直接按这次调用的授权身份判、不出审批，回合里的调用也一样', async () => {
     const registry = makeToolRegistry(silent);
     registry.register(
       {
@@ -149,40 +148,8 @@ describe('tools：没有守卫时 fail-closed', () => {
     const inTurn = { sessionId: 's', inbound: {}, turnId: 't1', callId: 'c1' };
     const a = { platform: 'test', userId: 'a' };
     const b = { platform: 'test', userId: 'b' };
-    expect((await registry.execute('take', {}, toolRequest({ ...inTurn, participants: [a] }))).content).toBe('taken');
-    expect((await registry.execute('take', {}, toolRequest({ ...inTurn, participants: [a, b] }))).content).toBe(
-      'b 取不到',
-    );
-  });
-
-  it('取用判定（approveFor）没有守卫或调用不在回合里时，参与者为空一律拒绝、不跑判定，与守卫判空参与者同一结论', async () => {
-    const registry = makeToolRegistry(silent);
-    let checks = 0;
-    registry.register(
-      {
-        definition: {
-          type: 'function',
-          function: { name: 'take', description: 'take', parameters: { type: 'object', properties: {} } },
-        },
-        handler: async (_args, ctx) => {
-          const verdict = await ctx.approveFor(() => {
-            checks++;
-            return { ok: true };
-          });
-          return verdict.ok ? 'taken' : toSource(verdict.reason);
-        },
-      },
-      'test',
-      'test',
-    );
-    const nobody = '这一轮的参与者里没有人能做这件事';
-    const inTurn = { sessionId: 's', inbound: {}, turnId: 't1', callId: 'c1', participants: [] };
-    expect((await registry.execute('take', {}, toolRequest(inTurn))).content).toBe(nobody);
-    registry.setExecutionGuard(async () => ({ ok: true }));
-    expect((await registry.execute('take', {}, toolRequest({ sessionId: 's', participants: [] }))).content).toBe(
-      nobody,
-    );
-    expect(checks).toBe(0);
+    expect((await registry.execute('take', {}, toolRequest({ ...inTurn, actor: a }))).content).toBe('taken');
+    expect((await registry.execute('take', {}, toolRequest({ ...inTurn, actor: b }))).content).toBe('b 取不到');
   });
 });
 

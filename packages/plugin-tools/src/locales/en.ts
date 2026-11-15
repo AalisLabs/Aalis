@@ -22,5 +22,4 @@ export default defineLocale<Source>()({
   groupsUnset: 'Sessions created on this machine (WebUI, terminal): all groups; other sessions: none',
   groupsAll: 'all groups',
   groupsNone: 'none',
-  nobodyCan: "Nobody among this turn's participants can do this",
 });

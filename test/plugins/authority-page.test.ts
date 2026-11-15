@@ -547,11 +547,12 @@ describe('禁用与免确认', () => {
     const rulesTab = 'tabs' in view.content ? view.content.tabs.find(tab => tab.key === 'rules') : undefined;
     expect(toSource(rulesTab?.content[0])).toMatchObject({
       description:
-        '禁用压过一切，连 owner 也拒。免确认只对以 owner 身份做的事生效，不放宽等级；别人发起或参与的照旧要 owner 批准，' +
-        '无法发起审批的直接拒绝。可写通配，如 tool:*。',
+        '禁用压过一切，连 owner 也拒。免确认只在这一轮只有 owner 一个人时生效，不放宽等级；别人的一轮、有别人的话同在的一轮' +
+        '照旧要确认，产生不了审批，直接拒绝。可写通配，如 tool:*。',
     });
     expect(toSource(view.actions?.waiveConfirm.input?.pattern.description)).toBe(
-      '能力键或通配，如 tool:shell_exec、command:level、tool:*。只免以 owner 身份做的事的确认，别人发起或参与的照旧要 owner 批准',
+      '能力键或通配，如 tool:shell_exec、command:level、tool:*。只在这一轮只有 owner 一个人时免确认；别人的一轮、有别人的话' +
+        '同在的一轮照旧要确认，产生不了审批，直接拒绝',
     );
     expect(toSource(await pages.data('authority', 'rules'))).toEqual([
       { key: 'deny:tool:shell.exec', rule: 'tool:shell.exec', kind: '禁用（连 owner 也拒）' },

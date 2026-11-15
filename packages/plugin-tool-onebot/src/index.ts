@@ -962,7 +962,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
         if (!parsed) throw new Error('当前不在 OneBot 会话中，请用 group_id 或 user_id 指定要撤回的目标会话。');
         targetSessionId = callCtx.sessionId;
       }
-      // 目标会话逐个参与者过会话管理的规则（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
+      // 目标会话按这一轮的授权身份过会话管理的规则（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
       const verdict = await callCtx.approveFor(who =>
         takeFrom(sessionManager, callCtx.sessionId, targetSessionId, who),
       );
@@ -1059,8 +1059,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
 
       // 适配器交回收到这条转发的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同
-      // 按 id 当场获取的办法。收到它的会话逐个参与者过会话管理的规则（同 onebot_get_msg），几处之一过得了就行，过了才获取；没记会话的
-      // （从没收到过的、别的适配器交回的原始数据）按判不出拒绝
+      // 按 id 当场获取的办法。收到它的会话按这一轮的授权身份过会话管理的规则（同 onebot_get_msg），几处之一过得了就行，过了才获取；
+      // 没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
       const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
       const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
       const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
@@ -1372,7 +1372,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
       // 取到的消息按所在的窗口拼出会话 id 过规则：拼不出（她自己发的私聊消息、实现端不给字段）的按判不出拒绝
       const target = sessionOfMessage(selfId, data);
-      // 逐个参与者过会话管理的规则：有人过不了（某个参与者自己私聊里的）时发一道参与者审批，由过得了的人批
+      // 按这一轮的授权身份过会话管理的规则
       const verdict =
         target === undefined
           ? { ok: false as const, reason: TAKE_UNKNOWN }

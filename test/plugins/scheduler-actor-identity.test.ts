@@ -193,7 +193,7 @@ describe('静态任务的执行身份只写一半：不载入，提示去改配�
       const res = await toolSvc.execute(
         'scheduler_create_job',
         { name: 'half', interval: 3600, content: 'z' },
-        { sessionId: 'internal', platform: 'onebot', participants: [{ platform: 'onebot', userId: '30001' }] },
+        { sessionId: 'internal', platform: 'onebot', actor: { platform: 'onebot', userId: '30001' } },
       );
       expect(JSON.parse(res.content).error).toContain('来自配置文件');
       expect(svc.getJobs().map(job => job.name)).toEqual(['ok']);
@@ -220,17 +220,12 @@ describe('静态任务的执行身份只写一半：不载入，提示去改配�
 });
 
 // ════════════════════════════════════════════════════════════
-// 建任务的创建者取这次调用的参与者（api-tools 的 actingIdentity）：只有一位时是他；批过的调用参与者已换成批的人；
-// 几个人都能做、没经审批的按无主体记（匿名）。
+// 建任务的创建者取这次调用的授权身份（工具调用上下文的 actor）；无主体的按匿名记。
 // ════════════════════════════════════════════════════════════
 
-describe('scheduler_create_job 的创建者取这次调用的参与者', () => {
-  const OWNER = { platform: 'onebot', userId: '99999' };
-  const MEMBER = { platform: 'onebot', userId: '30001' };
-  const OTHER = { platform: 'onebot', userId: '30002' };
-
-  /** 以这几位参与者调 scheduler_create_job（守卫放行，by 是批的人），触发建好的任务，回它发出的消息上的 actor */
-  async function creatorOf(participants: Array<{ platform: string; userId: string }>, by?: typeof OWNER) {
+describe('scheduler_create_job 的创建者取这次调用的授权身份', () => {
+  /** 以这个授权身份调 scheduler_create_job（守卫放行），触发建好的任务，回它发出的消息上的 actor */
+  async function creatorOf(who: { platform: string; userId: string }) {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     const host = app.bind({ provide, services, events });
@@ -240,11 +235,11 @@ describe('scheduler_create_job 的创建者取这次调用的参与者', () => {
     await app.plugins.register(schedulerPlugin, { jobs: [] });
     const toolSvc = host.services.use.get(tools);
     if (!toolSvc) throw new Error('tools 服务未注册');
-    toolSvc.setExecutionGuard(async () => ({ ok: true, by }));
+    toolSvc.setExecutionGuard(async () => ({ ok: true }));
     const res = await toolSvc.execute(
       'scheduler_create_job',
       { name: 'j', delaySeconds: 600, content: '<提醒内容>' },
-      { sessionId: 'internal', platform: 'onebot', participants },
+      { sessionId: 'internal', platform: 'onebot', actor: who },
     );
     expect(JSON.parse(res.content)).toMatchObject({ ok: true });
     let actor: Actor;
@@ -256,15 +251,12 @@ describe('scheduler_create_job 的创建者取这次调用的参与者', () => {
     return actor;
   }
 
-  it('只有一位参与者：创建者是他', async () => {
-    expect(await creatorOf([MEMBER])).toEqual(MEMBER);
+  it('有账号的：创建者是他', async () => {
+    const member = { platform: 'onebot', userId: '30001' };
+    expect(await creatorOf(member)).toEqual(member);
   });
 
-  it('经 owner 批过的：创建者是 owner', async () => {
-    expect(await creatorOf([OWNER, MEMBER], OWNER)).toEqual(OWNER);
-  });
-
-  it('几个人都能做、没经审批的：按无主体记，触发时匿名', async () => {
-    expect(await creatorOf([MEMBER, OTHER])).toBeUndefined();
+  it('无主体：按匿名记，触发时匿名', async () => {
+    expect(await creatorOf({ platform: 'onebot', userId: '' })).toBeUndefined();
   });
 });

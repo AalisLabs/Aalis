@@ -259,9 +259,9 @@ export function buildMcpServer(tools: ToolService, config: Pick<Config, 'allowRe
       };
     }
 
-    // 参与者是 MCP 客户端自己：等级按 mcp:mcp-client 这个身份裁决
+    // 授权身份是 MCP 客户端自己：等级按 mcp:mcp-client 这个身份裁决
     const client = { platform: 'mcp', userId: 'mcp-client' };
-    const callCtx: ToolCallRequest = { sessionId: 'mcp-server', ...client, participants: [client] };
+    const callCtx: ToolCallRequest = { sessionId: 'mcp-server', ...client, actor: client };
 
     try {
       const result = await tools.execute(toolName, args, callCtx);

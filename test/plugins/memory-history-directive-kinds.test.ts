@@ -30,7 +30,7 @@ const HOST_NOTICE = '报告任务占位已完成，宿主通知正文占位';
 const DELEGATION = '代发任务指令占位';
 const PLAIN_NOTICE = '群友占位戳了戳你';
 
-/** 记下的处理函数：上下文没写参与者的按一条消息的口径补上（toolContext） */
+/** 记下的处理函数：上下文没写授权身份的按一条消息的口径补上（toolContext） */
 type ToolHandler = (args: Record<string, unknown>, ctx: RequestDraft) => Promise<string>;
 
 const apps: App[] = [];

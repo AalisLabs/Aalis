@@ -87,7 +87,7 @@ const notice: IncomingMessage = {
   sessionId: SESSION,
   platform: 'webui',
   source: 'bg:bg_0a1b2c_1',
-  fromTurn: { ...OWNER, participants: [OWNER] },
+  fromTurn: { ...OWNER, actor: OWNER },
   hostNotice: { kind: 'background-task', id: 'bg_0a1b2c_1' },
 };
 

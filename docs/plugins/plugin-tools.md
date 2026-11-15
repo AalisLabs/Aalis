@@ -74,14 +74,14 @@ export default definePlugin({
 
 声明了 `background` 的工具（契约见 [api-tools](../api/api-tools.md#可转后台)）由执行器统一转后台，各工具不用自己管。第一方声明了的有：`exec`、`http_download`（[plugin-tool-system](plugin-tool-system.md)），`run_python`、`run_javascript`（[plugin-tool-code-runner](plugin-tool-code-runner.md)），`pdf_convert`（[plugin-office](plugin-office.md)），`draw_image`、`draw_animation`（[plugin-draw](plugin-draw.md)），`analyze_image`（[plugin-media](plugin-media.md)），以及 [plugin-mcp-client](plugin-mcp-client.md) 桥进来的工具（参数表里已有 `runInBackground` 或 `waitSeconds` 的除外）。
 
-- **让出**：参数表补 `runInBackground` 与 `waitSeconds`，执行时先取出。过了守卫之后在前台等让出时限（`waitSeconds`，缺省取工具的 `yieldSeconds`，再缺省 30 秒，上限 `background.maxWaitSeconds`）。执行器给这次调用自己的中止信号：在前台时回合中止一并中止它；转后台的那一刻摘掉与回合的联动，之后停下这一轮（停止键、禁言等）都不动它。处理函数里的取用判定（`approveFor`）在前台时可能等一道参与者审批，审批随这个信号撤销；等着时不转后台，到了让出时限还在等的，等审批结了再重新计一个让出时限。转到后台之后（带 `runInBackground` 的从一开始）只按参与者都过判、不出审批。
+- **让出**：参数表补 `runInBackground` 与 `waitSeconds`，执行时先取出。过了守卫之后在前台等让出时限（`waitSeconds`，缺省取工具的 `yieldSeconds`，再缺省 30 秒，上限 `background.maxWaitSeconds`）。执行器给这次调用自己的中止信号：在前台时回合中止一并中止它；转后台的那一刻摘掉与回合的联动，之后停下这一轮（停止键、禁言等）都不动它。处理函数里的取用判定（`approveFor`）在前台时经执行守卫判，守卫可能等一道审批（第一方的权限插件在这里不出审批），审批随这个信号撤销；等着时不转后台，到了让出时限还在等的，等审批结了再重新计一个让出时限。转到后台之后（带 `runInBackground` 的从一开始）不经守卫，直接按 `check` 判这次调用的授权身份。
 - **登记**：到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（`backgroundTasks`），回给模型任务 id、已有输出的末尾（最多 2000 字）与「已转到后台，结束时会通知你；不必等它，可以先回复」。所有会话同一句。没转后台的调用不进登记表。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`）不转后台：带 `runInBackground` 直接回错，到时中止并回报已有输出。
 - **名额**：`background.maxPerSession` 只数对话回合里的可转后台调用，等审批的也算，不在对话回合里的调用不占名额。满了时在过守卫之前就拒绝，回给模型在跑的任务与「先等待或停掉一个」。
 - **输出**：执行器给每次调用一个输出口 `ToolCallContext.output`：对话回合里的调用（在入站回合里，且有 `turnId` 与 `callId`）转成 `tool:output`，一次调用推出的总量不超过 64 KiB（界面按条目累加输出，前台最多要等 `background.maxWaitSeconds`，持续大量输出的命令不能把它撑满）；可转后台的调用另留进输出缓冲（只留末尾 64 KiB），任务的最后一行、最后输出时间与 `output(id, after)` 都取它。转到后台之后不再发 `tool:output`，只更新登记表并发 `background:changed`。
 - **结局**：结果带 `error` 或命令种类的退出码不为 0 为 `failed`（与会话服务的工具卡同一判据 `toolFailed`），`stop` 停的为 `stopped`，其余 `completed`；结束的留着工具的结果。命令种类的退出码记在任务的 `exitCode`，失败的 `reason` 只取结果里的 `error`。工具撤回登记（所属插件停用）时，执行器把它在跑的调用一并中止，后台的落成 `aborted`；本插件停用时全部落成 `aborted`，此后到的可转后台调用不执行、不过守卫，直接回「工具注册表正在停用，未执行」。会话删除时停掉它的任务并删掉登记；归档不停。
 - **检查点**：转到后台的调用在回合提交之后经存储写的文件不进这一轮的检查点，回滚撤不回（见 [plugin-checkpoint](plugin-checkpoint.md)）。
 - **落盘**：状态变了（登记、结束、删除）才写 `pluginData:/tools/background-tasks.json`，写入排队、整份写入；只记字段（含退出码），不记发起它的身份、输出与结果（读回的任务不再通知，身份没有用处）；每个会话留在跑的与最近 20 条结束的。启动读回时还在跑的落成 `aborted`，原因写「Aalis 重启时还在跑」。读不出来（权限、存储不可用）时告警，本次运行只记在内存里、不覆盖原文件。
-- **结束通知**：正常结束（含失败）时注入一条宿主通知 `inbound:message`：`hostNotice.kind` 为 api-tools 的 `BACKGROUND_TASK_NOTICE`（`background-task`）、`id` 为任务 id、`facts` 为给界面的事实（工具名、结局、用时与失败的命令的退出码，见 [api-tools 的结束通知](../api/api-tools.md#结束通知)），`source` 为 `bg:<任务 id>`，`fromTurn` 是发起它的那次调用所在那一轮（平台、发言者、这次调用的参与者（经审批放行的是批的人）、来源与那一轮自己的 `fromTurn`），不设 `actor`，`platform` 同那一轮（续做跟着发起它的那一轮，见 [security-model](../concepts/security-model.md#宿主通知的身份)），`hostNotice.replyTo` 取发起它那次调用的入站消息 id（`ToolCallContext.inbound.messageId`），她回复这条通知时引用那条消息（支持引用的平台，如 OneBot）。正文写给模型，只写宿主取得的事实：任务 id、工具名、结局与退出码、用时；参数、输出与结果由模型用 `background_output` 取。由结束通知开的回合里转后台的任务不再通知，链只延续一层。被停止的、工具撤回或本插件关闭时中断的都不通知。通知经网关入站，房间在 [plugin-flow-control](plugin-flow-control.md) 的作用域内时对它不查冷却、照查限速，超限吞掉并影子归档。
+- **结束通知**：正常结束（含失败）时注入一条宿主通知 `inbound:message`：`hostNotice.kind` 为 api-tools 的 `BACKGROUND_TASK_NOTICE`（`background-task`）、`id` 为任务 id、`facts` 为给界面的事实（工具名、结局、用时与失败的命令的退出码，见 [api-tools 的结束通知](../api/api-tools.md#结束通知)），`source` 为 `bg:<任务 id>`，`fromTurn` 是发起它的那次调用所在那一轮（平台、发言者、这次调用的授权身份、来源与那一轮自己的 `fromTurn`），不设 `actor`，`platform` 同那一轮（续做跟着发起它的那一轮，见 [security-model](../concepts/security-model.md#宿主通知的身份)），`hostNotice.replyTo` 取发起它那次调用的入站消息 id（`ToolCallContext.inbound.messageId`），她回复这条通知时引用那条消息（支持引用的平台，如 OneBot）。正文写给模型，只写宿主取得的事实：任务 id、工具名、结局与退出码、用时；参数、输出与结果由模型用 `background_output` 取。由结束通知开的回合里转后台的任务不再通知，链只延续一层。被停止的、工具撤回或本插件关闭时中断的都不通知。通知经网关入站，房间在 [plugin-flow-control](plugin-flow-control.md) 的作用域内时对它不查冷却、照查限速，超限吞掉并影子归档。
 
 ### 后台任务工具
 
@@ -94,7 +94,7 @@ export default definePlugin({
 | `background_wait` | 等列出的任务都结束，最多等 `waitSeconds`（默认 30，上限同 `background.maxWaitSeconds`），回合中止即返回 |
 | `background_stop` | 停一个任务（2 级加确认，见下），等它落定（宽限 3 秒）再如实回报；被停的不通知 |
 
-按会话放行：本会话里的任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」。列出、取输出与等待不设 `restricted` 与 `risk`，也不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。`background_stop` 声明 `risk: 'dangerous'`（2 级加确认），与子任务、编排、定时任务那些替 owner 在后台继续做、存下来以后自己生效的工具同一规则，不另判是谁发起的：别人单独发起的一轮没人能批，拒绝；有 owner 在的一轮出审批卡给她批；她一个人的回合在免确认白名单（`restrictedPolicy`）里不问，不在就出卡。结束通知开的那一轮仍按发起它的人的身份运行。
+按会话放行：本会话里的任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」。列出、取输出与等待不设 `restricted` 与 `risk`，也不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。`background_stop` 声明 `risk: 'dangerous'`（2 级加确认），与子任务、编排、定时任务那些替 owner 在后台继续做、存下来以后自己生效的工具同一规则，不另判是谁发起的：别人的一轮产生不了审批，拒绝；owner 的一轮在免确认白名单（`restrictedPolicy`）里不问，不在就出审批卡给她批。结束通知开的那一轮仍按发起它的人的身份运行。
 
 ## 抓取外部内容的工具：套不可信数据边界
 

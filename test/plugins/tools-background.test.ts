@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExecutionGuardContext } from '../../packages/api-authority/src/index.js';
+import type { ExecutionGuardContext, UserIdentity, Verdict } from '../../packages/api-authority/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -151,6 +151,10 @@ function turn(over: Partial<ToolCallRequest> = {}) {
 
 const parse = (result: ToolExecutionResult) => JSON.parse(result.content) as Record<string, unknown>;
 const flush = () => vi.advanceTimersByTimeAsync(0);
+
+/** 处理函数里的取用判定：只有 zz-client 过得了 */
+const onlyClient = (who: UserIdentity): Verdict =>
+  who.userId === 'zz-client' ? { ok: true } : { ok: false, reason: `${who.userId} 取不到` };
 
 /** 记下一个 promise 是否已落定 */
 function track<T>(promise: Promise<T>) {
@@ -450,6 +454,18 @@ describe('不在对话回合里的调用（不在入站回合里，或没有 tur
     expect(result.output).toBe('zz-partial');
     expect(w.tasks.list()).toEqual([]);
     expect(w.outputs()).toEqual([]);
+  });
+
+  it('处理函数里的取用判定不经守卫、不等它（守卫在取用判定上永不结束），直接按这次调用的授权身份判', async () => {
+    const w = world({ guard: ctx => (ctx.check ? new Promise<null>(() => {}) : Promise.resolve(null)) });
+    w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(onlyClient)));
+    const stranger = toolRequest({ sessionId: 'zz-mcp', platform: 'mcp', userId: 'zz-stranger' });
+    expect(parse(await w.registry.execute('zz_plain', {}, outside))).toEqual({ ok: true });
+    expect(parse(await w.registry.execute('zz_plain', {}, stranger))).toEqual({
+      ok: false,
+      reason: 'zz-stranger 取不到',
+    });
+    expect(w.guarded.filter(ctx => ctx.check)).toEqual([]);
   });
 });
 
@@ -775,6 +791,70 @@ describe('停止、撤回、停用与会话删除', () => {
   });
 });
 
+describe('可转后台的调用在处理函数里等取用判定', () => {
+  /** 可转后台的 zz_bg_take，处理函数是 handler */
+  const takeTool = (w: ReturnType<typeof world>, handler: RegisteredTool['handler']) =>
+    w.registry.register(
+      {
+        background: {},
+        definition: {
+          type: 'function',
+          function: { name: 'zz_bg_take', description: 'zz', parameters: { type: 'object', properties: {} } },
+        },
+        handler,
+      },
+      'zz-test',
+      'zz-test',
+    );
+
+  it('等着时不转后台：让出时限到了还在等的不登记成后台任务，判定结了之后在前台回结果', async () => {
+    let approve = () => {};
+    const pending = new Promise<null>(resolve => {
+      approve = () => resolve(null);
+    });
+    // 过守卫即放行；处理函数里的取用判定（带 check）一直等
+    const w = world({ guard: ctx => (ctx.check ? pending : Promise.resolve(null)) });
+    takeTool(w, async (_args, ctx) => JSON.stringify(await ctx.approveFor(() => ({ ok: true }))));
+    const result = w.registry.execute('zz_bg_take', { waitSeconds: 0 }, turn().ctx);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(w.tasks.list(), '等着取用判定时不登记成后台任务').toEqual([]);
+    approve();
+    expect(parse(await result)).toEqual({ ok: true });
+    expect(w.tasks.list()).toEqual([]);
+  });
+
+  it('等着时工具撤回登记：交给守卫的信号断开，中止了的调用不登记成后台任务', async () => {
+    const w = world({ guard: ctx => (ctx.check ? new Promise<null>(() => {}) : Promise.resolve(null)) });
+    const off = takeTool(w, async (_args, ctx) => {
+      void ctx.approveFor(() => ({ ok: true }));
+      await new Promise(resolve => ctx.signal?.addEventListener('abort', resolve, { once: true }));
+      return JSON.stringify({ aborted: true });
+    });
+    const result = w.registry.execute('zz_bg_take', { waitSeconds: 0 }, turn().ctx);
+    await flush();
+    off();
+    expect(w.guarded.at(-1)?.signal?.aborted).toBe(true);
+    expect(parse(await result)).toEqual({ aborted: true });
+    expect(w.tasks.list(), '中止了的调用不登记成后台任务').toEqual([]);
+  });
+
+  it('要求立即转后台的：处理函数里的取用判定不经守卫、不等它（守卫在取用判定上永不结束），直接按这次调用的授权身份判', async () => {
+    const w = world({ guard: ctx => (ctx.check ? new Promise<null>(() => {}) : Promise.resolve(null)) });
+    const verdicts: Verdict[] = [];
+    takeTool(w, async (_args, ctx) => {
+      const verdict = await ctx.approveFor(onlyClient);
+      verdicts.push(verdict);
+      return JSON.stringify(verdict);
+    });
+    expect(parse(await w.registry.execute('zz_bg_take', { runInBackground: true }, turn().ctx))).toHaveProperty(
+      'taskId',
+    );
+    await flush();
+    expect(verdicts).toEqual([{ ok: false, reason: 'console 取不到' }]);
+    expect(w.guarded.filter(ctx => ctx.check)).toEqual([]);
+  });
+});
+
 describe('落盘', () => {
   const stored = (over: Record<string, unknown>) => ({
     id: 'bg_old_1',
@@ -933,23 +1013,23 @@ describe('落盘', () => {
 
 describe('结束通知', () => {
   const owner = { platform: 'webui', userId: 'console' };
-  const ownerHand = { platform: 'webui', userId: 'console', participants: [owner] };
+  const ownerHand = { platform: 'webui', userId: 'console', actor: owner };
   const cases: Array<{ name: string; ctx: Partial<ToolCallRequest>; fromTurn: FromTurn }> = [
-    { name: 'owner 的 WebUI 回合（参与者是发言者）', ctx: {}, fromTurn: ownerHand },
+    { name: 'owner 的 WebUI 回合（授权身份是发言者）', ctx: {}, fromTurn: ownerHand },
     {
-      name: '子任务回合（参与者是派它的那一轮的，userId 为 parent:<id>）',
-      ctx: { userId: `parent:${OTHER}`, participants: [owner], inbound: { source: 'subtask' } },
-      fromTurn: { platform: 'webui', userId: `parent:${OTHER}`, participants: [owner], source: 'subtask' },
+      name: '子任务回合（授权身份是派它的那一轮的，userId 为 parent:<id>）',
+      ctx: { userId: `parent:${OTHER}`, actor: owner, inbound: { source: 'subtask' } },
+      fromTurn: { platform: 'webui', userId: `parent:${OTHER}`, actor: owner, source: 'subtask' },
     },
     {
-      name: '定时任务回合（参与者是创建者，没有 userId）',
-      ctx: { userId: undefined, participants: [owner], inbound: { source: 'scheduler' } },
-      fromTurn: { platform: 'webui', participants: [owner], source: 'scheduler' },
+      name: '定时任务回合（授权身份是创建者，没有 userId）',
+      ctx: { userId: undefined, actor: owner, inbound: { source: 'scheduler' } },
+      fromTurn: { platform: 'webui', actor: owner, source: 'scheduler' },
     },
     {
-      name: '群里被频率触发挑中的插话（参与者是发言者）',
+      name: '群里被频率触发挑中的插话（授权身份是发言者）',
       ctx: { sessionId: GROUP, platform: 'onebot', userId: '30001' },
-      fromTurn: { platform: 'onebot', userId: '30001', participants: [{ platform: 'onebot', userId: '30001' }] },
+      fromTurn: { platform: 'onebot', userId: '30001', actor: { platform: 'onebot', userId: '30001' } },
     },
     {
       name: '续做那一轮的调用带着它自己的 fromTurn',
@@ -957,7 +1037,7 @@ describe('结束通知', () => {
       fromTurn: {
         platform: 'onebot',
         userId: '30002',
-        participants: [{ platform: 'onebot', userId: '30002' }],
+        actor: { platform: 'onebot', userId: '30002' },
         fromTurn: ownerHand,
       },
     },

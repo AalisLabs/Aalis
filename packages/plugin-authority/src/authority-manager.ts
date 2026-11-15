@@ -22,6 +22,9 @@ import {
 import { t } from './texts.js';
 import { type UserRecord, UserStore } from './user-store.js';
 
+/** 裁决收的身份：可以没有账号（无主体），无主体可以带等级（见 UserIdentity.level） */
+type Identity = { platform: string; userId?: string; level?: number };
+
 // ════════════════════════════════════════════════════════════
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
 //
@@ -74,11 +77,14 @@ export class AuthorityManager implements AuthorityService {
     return principalKind(turn, (platform, userId) => this.isOwner(platform, userId));
   }
 
-  /** 触发者有效等级（owner→∞；登记等级；无记录→默认 0）。平台身份（如 onebot 群角色）不参与。 */
-  private level(platform: string, userId?: string): number {
+  /**
+   * 有效等级（owner→∞；登记等级；无记录→默认 0）。无主体取它带的等级（几个人的话同在的一轮），不带时默认 0。平台身份（如 onebot
+   * 群角色）不参与
+   */
+  private level({ platform, userId, level }: Identity): number {
+    if (!userId) return level ?? DEFAULT_AUTHORITY;
     if (this.isOwner(platform, userId)) return OWNER_RANK;
-    const key = userId ? `${platform}:${userId}` : undefined;
-    return (key ? this.store.get(key)?.level : undefined) ?? DEFAULT_AUTHORITY;
+    return this.store.get(`${platform}:${userId}`)?.level ?? DEFAULT_AUTHORITY;
   }
 
   /** 已定义的权限组（宿主配置 authorityGroups）：组名 → 放行条目；手改坏了的组（条目不是数组）不算定义 */
@@ -99,8 +105,8 @@ export class AuthorityManager implements AuthorityService {
   }
 
   // ── 统一权限闸（等级与权限组静态判定；确认在执行守卫）──────────
-  authorize(identity: { platform: string; userId?: string }, request: AuthorizeRequest): TextRef | null {
-    const level = this.level(identity.platform, identity.userId);
+  authorize(identity: Identity, request: AuthorizeRequest): TextRef | null {
+    const level = this.level(identity);
     const isOwner = this.isOwner(identity.platform, identity.userId);
     const denied = (this.config.get('deniedCapabilities') ?? []) as string[];
     const authorityOverrides = (this.config.get('authorityOverrides') ?? {}) as Record<string, number>;
@@ -135,9 +141,20 @@ export class AuthorityManager implements AuthorityService {
     return null;
   }
 
-  meetsLevel(identity: { platform: string; userId?: string }, minLevel: number): boolean {
-    const level = this.level(identity.platform, identity.userId);
+  meetsLevel(identity: Identity, minLevel: number): boolean {
+    const level = this.level(identity);
     return level === OWNER_RANK || (level >= 0 && level >= minLevel);
+  }
+
+  turnActorOf(identities: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity {
+    const [first, ...rest] = identities;
+    const owner = (who: UserIdentity) => this.isOwner(who.platform, who.userId);
+    // 只有一个时就是它（带的等级留着）；无主体不是任何一个人，账号为空串的不按字面认作同一个人
+    const samePerson = (who: UserIdentity) =>
+      (first.userId !== '' && who.platform === first.platform && who.userId === first.userId) ||
+      (owner(first) && owner(who));
+    if (rest.every(samePerson)) return first;
+    return { platform: first.platform, userId: '', level: Math.min(...identities.map(who => this.level(who))) };
   }
 
   // ── 等级与组成员设置（owner 管理）──────────

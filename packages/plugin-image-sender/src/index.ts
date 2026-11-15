@@ -8,11 +8,11 @@
 //                          让"AI 之前发过的图/视频"能被 memory_recall 召回
 //
 // 出站中间件：带 markup 的正文（她的回复）里存储地址的媒体标记（<image|video|record url>）转成附件，与 send_attachment 同一份
-// 判据，按回复所在那一轮的授权身份判（几个人时不带），转之前同样核文件头；只摘掉转成了附件的标记，别的留在正文里交给适配器。
+// 判据，按回复所在那一轮的授权身份判，转之前同样核文件头；只摘掉转成了附件的标记，别的留在正文里交给适配器。
 //
 // send_attachment 来源：url / storage_uri / history_ref（不接受裸本地路径）；
 // 存储库里的文件先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的媒体按会话管理的取用规则，本机文件按这一轮的
-// 主体，多人的一轮逐个参与者判、有人过不了时发参与者审批），再读文件头核对格式（见 @aalis/util-file-signature）。
+// 主体，都按这一轮的授权身份判），再读文件头核对格式（见 @aalis/util-file-signature）。
 // 此插件不直接调用平台 API，而是 emit `outbound:message`（含 attachments[]）；
 // 由各 platform adapter（OneBot / WebUI）按自身能力处理结构化附件。
 // ============================================================
@@ -26,7 +26,7 @@ import { historyMediaRefs, type MediaScopeCall, media, mediaRef, mediaScopeOf } 
 import { memory } from '@aalis/api-memory';
 import { sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, isWebUrl, storage } from '@aalis/api-storage';
-import { actingIdentity, tools } from '@aalis/api-tools';
+import { tools } from '@aalis/api-tools';
 import { type BoundOf, definePlugin, logger, optional } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { awaitDelivery, type Message, type MessageAttachment, type OutgoingMessage } from '@aalis/schema-message';
@@ -40,7 +40,7 @@ const PREVIEW_TIMEOUT_MS = 25_000;
 const PREVIEW_MAX_CANDIDATES = 8;
 /** 过不了媒体判据时回给模型的话：先判后读，不存在与不是媒体也回这一句，拿它探测不出存储根里有什么 */
 const OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里有 owner 的话、有别人时经她批准，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
 /** 判媒体归属与找 history_ref 回看的历史条数 */
 const HISTORY_LIMIT = 200;
 /** 回复正文里的媒体标记：与 onebot 适配器解析的写法相同 */
@@ -82,9 +82,6 @@ function registerImageSender(caps: Caps): void {
       ? service.getFullHistory(sessionId, HISTORY_LIMIT)
       : service.getHistory(sessionId, HISTORY_LIMIT);
   }
-
-  /** owner 判定：权限服务不在时恒为否 */
-  const isOwner = (platform: string, userId: string) => authority.present && authority.use.isOwner(platform, userId);
 
   /** 媒体判据要的服务：每次判时按一次调用交给 mediaScopeOf（工具交这次调用，回复里的标记交它所在的那一轮） */
   const scopeServices = { sessionManager, authority, history: recentHistory };
@@ -210,7 +207,7 @@ function registerImageSender(caps: Caps): void {
           '  - history_ref：本会话历史消息中的引用（[图片/音频/视频: ... | ref:xxx] 中完整的 xxx），\n' +
           '    用于"把之前那条媒体重发/转发回去"。\n' +
           'storage_uri 能指向本会话收到或产生的媒体；别的会话的媒体按 owner 给这个会话设的取用范围与开关；' +
-          '不属于任何会话的本机文件要这一轮里有 owner 的话（有别人的话一起进来时要她批），' +
+          '不属于任何会话的本机文件要这一轮里的话都是 owner 说的，' +
           '或这一轮是按 owner 的授权自动运行的（如她建的定时任务）而所在会话里没有别人。history_ref 只在本会话历史里找。\n' +
           '建议流程（图片）：search_images 拿候选 URL →（有 preview_image 时可先看清内容）→ send_attachment 选其一发出。\n' +
           '只有返回 ok:true 才能说已发送；返回 error 时没有成功确认，下载失败可改选另一张图片，不要反复重发同一失效地址。\n' +
@@ -323,8 +320,8 @@ function registerImageSender(caps: Caps): void {
   // ── 带 markup 的正文里的媒体标记：存储地址的转成附件 ─────────────────────────────────
   // 适配器只解析带 markup 的正文（她的回复）；onebot 只把网址的标记经受保护下载与文件头核对后内联，其余地址的去掉并报投递失败，
   // 存储里的媒体要靠这里转成附件才发得出。存储地址过与 send_attachment 同一份判据，没有可挂审批的工具调用，按回复所在那一轮
-  // 判：按回合 id 取回这一轮的输入拼出这一轮（originTurnOf），授权身份取 actingIdentity（只有一位参与者时是他，几个人时不带：
-  // 别人的私聊取不到，本机文件取不到）；认不出这一轮的（不是回合里的回复）不带授权身份判。转之前与 send_attachment 一样核文件头。
+  // 判：按回合 id 取回这一轮的输入拼出这一轮（originTurnOf），按这一轮的授权身份判；认不出这一轮的（不是回合里的回复）按无主体判
+  //（别人的私聊取不到，本机文件取不到）。转之前与 send_attachment 一样核文件头。
   // 这里只摘掉转成了附件的标记：不过判据、读不出、不是对应媒体的与别的写法（网址、file://、本机路径、data URI 等）都留在正文里，
   // 去不去掉由适配器定；摘掉标记后两边的文字拼出的新标记同样留给它，它在解析出的消息段上判。转出的附件与别的附件一样，送达
   // 之后记进会话历史。网关缺席时出站不经这条链，存储地址的标记由适配器去掉、发不出
@@ -341,7 +338,7 @@ function registerImageSender(caps: Caps): void {
     });
     if (!tags.some(({ ref }) => ref)) return;
     const turn = turnOf(message);
-    const inScope = mediaScopeOf({ ...turn, approveFor: async check => check(actingIdentity(turn)) }, scopeServices);
+    const inScope = mediaScopeOf({ ...turn, approveFor: async check => check(turn.actor) }, scopeServices);
     // 各标记转成的附件：没转成的为 undefined，标记留在正文里
     const converted: Array<MessageAttachment | undefined> = [];
     for (const { kind, ref } of tags) {
@@ -354,13 +351,16 @@ function registerImageSender(caps: Caps): void {
 
   /**
    * 出站消息所在的那一轮：按回合 id 取回在跑的那一轮的输入拼出，会话取出站的目标会话（取用范围按它判）；认不出的只有会话、
-   * 没有授权身份
+   * 授权身份是无主体
    */
   function turnOf(message: OutgoingMessage): MediaScopeCall {
     const [first, ...rest] = (message.turnId && turnInputs.get(message.turnId)) || [];
     return first
-      ? { ...originTurnOf([first.message, ...rest.map(input => input.message)], isOwner), sessionId: message.sessionId }
-      : { sessionId: message.sessionId, participants: [] };
+      ? {
+          ...originTurnOf([first.message, ...rest.map(input => input.message)], authority),
+          sessionId: message.sessionId,
+        }
+      : { sessionId: message.sessionId, actor: { platform: '', userId: '' } };
   }
 
   /**

@@ -12,7 +12,7 @@ import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { isStorageUri, storage } from '@aalis/api-storage';
-import { actingIdentity, type BoundTools, tools } from '@aalis/api-tools';
+import { type BoundTools, tools } from '@aalis/api-tools';
 import { type BoundWebui, markdownCode, webuiServer } from '@aalis/api-webui';
 import type { NodeRunInfo, TriggerSpec, WorkflowDef, WorkflowRun, WorkflowService } from '@aalis/api-workflow';
 import { workflow } from '@aalis/api-workflow';
@@ -516,13 +516,13 @@ async function run(caps: Caps): Promise<void> {
         def,
         runId,
         vars,
-        // 运行身份是工具调用上下文的唯一参与者，交给工作流内部工具与 agent/send_message 节点，按它的等级过 authority 闸；
+        // 运行身份是工具调用上下文的 actor，交给工作流内部工具与 agent/send_message 节点，按它的等级过 authority 闸；
         // 匿名的是无主体，只能跑 public 工具。platform 保持 'workflow' 会话语义（不借调用者平台——那会污染定时任务归属/审批的
         // 发起类别等分流）。
         toolCallContext: {
           sessionId: `workflow::${workflowId}`,
           platform: 'workflow',
-          participants: [actor ?? { platform: 'workflow', userId: '' }],
+          actor: actor ?? { platform: 'workflow', userId: '' },
         },
         callerSessionId: caller?.sessionId,
         signal: abort.signal,
@@ -691,8 +691,8 @@ function registerTools(
 
   tools.register({
     // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能往任意会话发消息、开一轮。与子任务、定时任务、停后台任务
-    // 同一规则，2 级加确认，审批卡上是原文；别人单独发起的没人能批即拒，参与者都是 owner 且在免确认白名单里（或确认覆盖设为
-    // off）时免，批过的调用按批的人执行、定义者随之是他。列与看运行记录只看不改：2 级、不确认
+    // 同一规则，2 级加确认，审批卡上是原文；别人的一轮直接拒，这一轮的授权身份是 owner 且在免确认白名单里（或确认覆盖设为 off）
+    // 时免。列与看运行记录只看不改：2 级、不确认
     risk: 'dangerous',
     groups: ['workflow'],
     definition: {
@@ -727,8 +727,8 @@ function registerTools(
       if (!def) return JSON.stringify({ error: '定义不合法：缺少 trigger 或 nodes' });
       const persist = args.persist !== false;
       try {
-        // 定义者取调用者的授权身份：经审批的是批的人，匿名的不记
-        const definedBy = identityOf(actingIdentity(callCtx));
+        // 定义者取调用者的授权身份，匿名的不记
+        const definedBy = identityOf(callCtx.actor);
         await definitions.define(def, persist, definedBy);
       } catch (e) {
         return JSON.stringify({ error: e instanceof Error ? e.message : String(e) });
@@ -791,7 +791,7 @@ function registerTools(
       const aborted = JSON.stringify({ error: '调用已中止，不再等' });
       if (signal?.aborted) return aborted;
       try {
-        // 透传调用者的授权身份（这一项要 owner 确认：批过的是批的人，免了的是那位 owner）；运行身份按它与定义者定（见 execute）。
+        // 透传调用者的授权身份；运行身份按它与定义者定（见 execute）。
         // 发起这次运行的会话也带上：这一轮在等这次运行，指向它的 agent 节点立即失败。调用被中止（这一轮被停止键、禁言、/clear
         // 等停下，或本插件停用、重启）时不再等这次运行，这一轮才落定得了。回合停下时运行照常进行；本插件停用、重启时运行随拆卸
         // 取消
@@ -800,7 +800,7 @@ function registerTools(
           signal?.addEventListener('abort', stop, { once: true });
           service
             .runWorkflow(String(args.id), (args.vars as Record<string, unknown>) ?? {}, 'manual:tool', {
-              ...actingIdentity(callCtx),
+              ...callCtx.actor,
               sessionId: callCtx.sessionId,
             })
             .then(resolve, reject)

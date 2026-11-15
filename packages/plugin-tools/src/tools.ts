@@ -92,7 +92,7 @@ class SeatTable<T> {
  * - 一张按登记方位次排的登记表（见 SeatTable），重名时位次靠前的那条生效并告警；另加四个自带的后台任务工具：
  *   它们的名字保留，同名登记被拒并告警
  * - register() 返回退订，退订按条目身份，由绑定门面在激活撤回时调用
- * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子；经审批放行的调用按批的人执行，取用判定（approveFor）也经守卫
+ * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子；取用判定（approveFor）也经守卫
  *
  * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在可见的工具里有可转后台的时才可见。
  */
@@ -365,14 +365,12 @@ export class ToolRegistry implements ToolService {
           `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
         );
       }
-      // 批过的调用按批的人执行：交给处理函数与转后台登记的都是参与者换成他的这一份，它派生的（子任务、结束通知、定时任务）随之
-      const request: ToolCallRequest = verdict.by ? { ...callCtx, participants: [verdict.by] } : callCtx;
       if (!call) {
         // 处理函数与取用判定收到的信号与守卫的同一份：这条登记撤回时在跑的普通调用随之中止
-        const running: ToolCallRequest = { ...request, signal };
+        const running: ToolCallRequest = { ...callCtx, signal };
         return this.invoke(tool, toolArgs, {
           ...running,
-          output: this.tasks.outputFor(request),
+          output: this.tasks.outputFor(callCtx),
           approveFor: check => this.approveFor(tool, toolArgs, running, check, true),
         });
       }
@@ -380,7 +378,7 @@ export class ToolRegistry implements ToolService {
       return this.tasks.run(call, {
         tool: toolName,
         args,
-        ctx: request,
+        ctx: callCtx,
         display: tool.display,
         approve: (ctx, check, asks) => this.approveFor(tool, toolArgs, ctx, check, asks),
         invoke: ctx => this.invoke(tool, toolArgs, ctx),
@@ -406,7 +404,7 @@ export class ToolRegistry implements ToolService {
       sessionId: callCtx.sessionId,
       platform: callCtx.platform ?? 'unknown',
       userId: callCtx.userId,
-      participants: callCtx.participants,
+      actor: callCtx.actor,
       toolGroups: tool.groups,
       args,
       turnId: callCtx.turnId,
@@ -417,8 +415,8 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 过执行守卫；拒绝时回原因（交给模型，取原文），经审批放行的带回批的人。守卫可能等过一轮审批：期间回合若已被停下
-   * （停止键、禁言、停机等），不替停下的回合执行
+   * 过执行守卫；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的
+   * 回合执行
    */
   private async guard(tool: RegisteredTool, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<Verdict> {
     const toolName = tool.definition.function.name;
@@ -443,9 +441,9 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 处理函数里的取用判定（ToolCallContext.approveFor）：按这次调用的参与者经执行守卫三分，可能等一道参与者审批，审批随 callCtx
-   * 的中止信号撤销。asks 为假（调用已转到后台）、守卫不在或调用不在回合里时只按参与者都过判、不出审批，过不了的回第一位的原因；
-   * 参与者为空的不判、直接拒绝，与守卫判空参与者同一结论
+   * 处理函数里的取用判定（ToolCallContext.approveFor）：连同这次调用的授权身份交给执行守卫，守卫按 check 判这个人；守卫的实现
+   * 在这里等人批的（它可以是异步的），等待随 callCtx 的中止信号撤销，等着时这次调用不转后台。asks 为假（调用已转到后台）、守卫
+   * 不在或调用不在回合里时不经守卫，直接按 check 判他
    */
   private async approveFor(
     tool: RegisteredTool,
@@ -454,11 +452,7 @@ export class ToolRegistry implements ToolService {
     check: (who: UserIdentity) => Verdict,
     asks: boolean,
   ): Promise<Verdict> {
-    if (!asks || !this._guard || !inTurn(callCtx)) {
-      const { participants } = callCtx;
-      if (participants.length === 0) return { ok: false, reason: t('nobodyCan') };
-      return participants.map(check).find(verdict => !verdict.ok) ?? { ok: true };
-    }
+    if (!asks || !this._guard || !inTurn(callCtx)) return check(callCtx.actor);
     return this._guard({ ...this.guardContext(tool, args, callCtx), check });
   }
 

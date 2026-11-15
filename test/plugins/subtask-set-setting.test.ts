@@ -71,7 +71,7 @@ describe('set_subtask_setting 的处理器', () => {
         sessionId: ROOM,
         platform: 'onebot',
         userId: actor.userId,
-        participants: [actor],
+        actor,
       });
     return { hub, child, set };
   }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TurnInput } from '../../packages/api-agent/src/index.js';
-import { authority, type OriginTurn } from '../../packages/api-authority/src/index.js';
+import { authority, type OriginTurn, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
@@ -25,10 +25,9 @@ import { toolContext } from '../fixtures/tool-call.js';
 // 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，默认的范围与开关：同平台、读别的群、不读
 // 别人的私聊）：
 // - send_attachment 与 analyze_image 按这次调用过 api-media 的 mediaScopeOf：取用判定经契约的包装函数、带这次调用的授权
-//   身份（这里一轮只有一位参与者；几个人的一轮经 approveFor 逐个判，见 participant-take），本机文件交给本机文件判法（主体用
-//   权限插件的 principalKind）。逐行的表跑 send_attachment，analyze_image 只核接线；
-// - 她回复里存储地址的标记过同一份判据：按回复的回合 id 取回这一轮的输入（agent:turn:before 记下的引用），授权身份取
-//   actingIdentity（几个人时不传）；认不出这一轮的不带授权身份判。
+//   身份，本机文件交给本机文件判法（主体用权限插件的 principalKind）。逐行的表跑 send_attachment，analyze_image 只核接线；
+// - 她回复里存储地址的标记过同一份判据：按回复的回合 id 取回这一轮的输入（agent:turn:before 记下的引用，插进来的输入也在），
+//   按这一轮的授权身份判；认不出这一轮的按无主体判。
 // 存储、权限与工具服务是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -41,6 +40,7 @@ const PB = `onebot:${SELF}:private:30002`;
 const PO = `onebot:${SELF}:private:39999`;
 const A = { platform: 'onebot', userId: '30001' };
 const OWNER = { platform: 'onebot', userId: '39999' };
+const OWNER_WEBUI = { platform: 'webui', userId: 'console' };
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
 /** 一个会话媒体目录里的图 */
@@ -50,9 +50,9 @@ const LOCAL = 'data:/downloads/zz-placeholder.png';
 const FILES = new Map<string, Uint8Array>([...[G2, PA, PB].map(imageOf), LOCAL].map(uri => [uri, PNG]));
 
 const SEND_OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里有 owner 的话、有别人时经她批准，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
 const VIEW_OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里有 owner 的话、有别人时经她批准，或是 owner 授权的自动运行且会话里没有别人';
+  '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -73,7 +73,9 @@ function read(uri: string): Uint8Array {
 
 async function setup() {
   const handlers = new Map<string, RegisteredTool['handler']>();
-  const isOwner = (platform: string, userId?: string) => platform === OWNER.platform && userId === OWNER.userId;
+  const isOwner = (platform: string, userId?: string) =>
+    (platform === OWNER.platform && userId === OWNER.userId) ||
+    (platform === OWNER_WEBUI.platform && userId === OWNER_WEBUI.userId);
   const started = await startSettings({
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
     stored: Object.fromEntries([G1, G2, PA, PB, PO].map(id => [id, storedRoom(id)])),
@@ -103,6 +105,11 @@ async function setup() {
           void provide.use(authority, {
             isOwner,
             principalOf: (turn: OriginTurn) => principalKind(turn, isOwner),
+            // 这里只有一条输入，或 owner 的两个身份各一条、owner 与 0 级的人各一条：都是 owner 时取先出现的，否则是 0 级的无主体
+            turnActorOf: ([first, ...rest]: readonly [UserIdentity, ...UserIdentity[]]) =>
+              rest.every(who => isOwner(first.platform, first.userId) && isOwner(who.platform, who.userId))
+                ? first
+                : { platform: first.platform, userId: '', level: 0 },
           } as never),
       }),
     ],
@@ -137,7 +144,7 @@ async function setup() {
   let turns = 0;
   /**
    * 一轮里她的回复经网关派发：先跑 agent:turn:before（输入是 inputs），回复带这一轮的回合 id、发往 to（缺省是这一轮的会话）；
-   * during 在派发之前跑，拿到这一轮的钩子数据（往 inputs 里追加的就是插进来的输入）
+   * during 在钩子里、派发之前改这一轮的输入
    */
   const replyIn = async (
     inputs: IncomingMessage[],
@@ -199,6 +206,18 @@ describe('她回复里存储地址的标记', () => {
     expect(message.attachments).toEqual([{ kind: 'image', data: imageOf(G2) }]);
     expect(message.content).toBe(`一二<image url="${imageOf(PB)}"/>三<image url="${LOCAL}"/>`);
   });
+
+  it('认不出这一轮的出站（不带回合 id）发往受众只有 owner 的会话：按无主体判，本机文件不转', async () => {
+    const { dispatch } = await setup();
+    const message: OutgoingMessage = {
+      sessionId: PO,
+      source: 'agent',
+      markup: true,
+      content: `<image url="${LOCAL}"/>`,
+    };
+    await dispatch(message);
+    expect(message.attachments ?? []).toEqual([]);
+  });
 });
 
 describe('她回复里存储地址的标记按这一轮的授权身份判（与工具同一份判据）', () => {
@@ -229,6 +248,10 @@ describe('她回复里存储地址的标记按这一轮的授权身份判（与�
     const { replyIn } = await setup();
     expect(await replyIn([said(PO, OWNER)], tag(LOCAL))).toEqual([LOCAL]);
     expect(await replyIn([said(G1, OWNER)], tag(LOCAL))).toEqual([LOCAL]);
+    expect(
+      await replyIn([said(G1, OWNER_WEBUI), said(G1, OWNER)], tag(LOCAL)),
+      'owner 从 WebUI 与登记的账号各说一句叠成的一轮仍按 owner',
+    ).toEqual([LOCAL]);
     expect(await replyIn([said(G1, A)], tag(LOCAL))).toEqual([]);
     const scheduled: IncomingMessage = {
       content: '<占位>',
@@ -240,12 +263,13 @@ describe('她回复里存储地址的标记按这一轮的授权身份判（与�
     expect(await replyIn([scheduled], tag(LOCAL))).toEqual([LOCAL]);
   });
 
-  it('按回合记下的是 inputs 的引用：A 那一轮插进 owner 的输入之后，回复里 A 私聊的标记不再转', async () => {
+  it('按回合记下的是 inputs 的引用：owner 那一轮插进群成员 A 的输入之后，回复里本机文件的标记不再转', async () => {
     const { replyIn } = await setup();
-    const sent = await replyIn([said(G1, A)], tag(imageOf(PA)), {
+    expect(await replyIn([said(G1, OWNER)], tag(LOCAL)), '插进之前照转').toEqual([LOCAL]);
+    const sent = await replyIn([said(G1, OWNER)], tag(LOCAL), {
       during: data => {
         // 钩子数据里的 inputs 对中间件只读，插进来的输入由 agent 追加：这里替它追加
-        (data.inputs as TurnInput[]).push({ message: said(G1, OWNER) });
+        (data.inputs as TurnInput[]).push({ message: said(G1, A) });
       },
     });
     expect(sent).toEqual([]);

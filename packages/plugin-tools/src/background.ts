@@ -167,8 +167,8 @@ interface Call {
 }
 
 /**
- * 结束通知带着的发起它的那一轮（结束通知开的那一轮与它同一类别、按它的参与者运行，平台同它）与回复时引用哪条消息：发起它那次调用
- * 上下文的快照，会话取任务的。只在本次运行里有，不落盘：读回的任务不通知
+ * 结束通知带着的发起它的那一轮（结束通知开的那一轮与它同一类别、授权身份是它的 actor，平台同它）与回复时引用哪条消息：发起
+ * 它那次调用上下文的快照，会话取任务的。只在本次运行里有，不落盘：读回的任务不通知
  */
 interface NoticeTarget {
   fromTurn: FromTurn;
@@ -196,7 +196,7 @@ interface RunSpec {
   ctx: ToolCallRequest;
   /** 结局按它取退出码 */
   display?: ToolDisplay;
-  /** 取用判定（ToolCallContext.approveFor），按交来的上下文判；asks 为假时只按参与者都过判、不出审批 */
+  /** 取用判定（ToolCallContext.approveFor），按交来的上下文判；asks 为假时不经守卫，直接按 check 判这次调用的授权身份 */
   approve(ctx: ToolCallRequest, check: (who: UserIdentity) => Verdict, asks: boolean): Promise<Verdict>;
   /** 带上这次调用的中止信号、输出口与取用判定跑工具；不拒绝 */
   invoke(ctx: ToolCallContext): Promise<ToolExecutionResult>;
@@ -413,8 +413,9 @@ export class BackgroundTasks implements BackgroundTaskService {
   /**
    * 执行一次占到位置、过了守卫的可转后台调用。让出时限从这里算起，前台时回合中止一并中止它。到时没结束或要求立即转后台：
    * 对话回合里的调用登记成后台任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；不在对话回合里的（没有可通知的对话）
-   * 中止并回报已有输出。处理函数里的取用判定在前台时可能等一道审批，等着时不让出，到了让出时限还在等的，等审批都结了重新计一个
-   * 让出时限；转到后台之后（要求立即转的从一开始）只按参与者都过判、不出审批：回合结束时没结的审批会被撤掉。审批随这次调用中止撤销
+   * 中止并回报已有输出。处理函数里的取用判定在前台时交给守卫，守卫按 check 判这个人；守卫的实现在这里等人批的（它可以是异步
+   * 的），等待随这次调用中止撤销，等着时这次调用不转后台，到了让出时限还在等的，等判定都结了重新计一个让出时限。转到后台之后
+   * （要求立即转的从一开始）不经守卫、直接按 check 判：守卫在这里等人批的，回合结束时还没批的会被撤掉
    */
   async run(call: Call, spec: RunSpec): Promise<ToolExecutionResult> {
     const { ctx } = spec;
@@ -569,7 +570,7 @@ export class BackgroundTasks implements BackgroundTaskService {
         ...(lastAt !== undefined ? { lastOutputAt: lastAt } : {}),
       },
       output: call.output,
-      // 发起它的那一轮就是这次调用所在那一轮：平台、发言者、这次调用的参与者（批过的是批的人）、来源，以及那一轮自己的 fromTurn
+      // 发起它的那一轮就是这次调用所在那一轮：平台、发言者、这次调用的授权身份、来源，以及那一轮自己的 fromTurn
       ...(chained
         ? {}
         : {
@@ -577,7 +578,7 @@ export class BackgroundTasks implements BackgroundTaskService {
               fromTurn: {
                 platform: ctx.platform ?? 'unknown',
                 userId: ctx.userId,
-                participants: ctx.participants,
+                actor: ctx.actor,
                 source: ctx.inbound?.source,
                 fromTurn: ctx.inbound?.fromTurn,
               },

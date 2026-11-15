@@ -29,8 +29,8 @@ import { recordRoom } from './rooms.js';
 import { client } from './session-client.js';
 
 // ════════════════════════════════════════════════════════════
-// 多人的一轮的审批用例的宿主：真的工具注册表、权限插件、会话管理与会话服务。非 owner 的应答面是测试审批面 chat 上的接入
-// （限定群窗口或机器人账号），owner 的 WebUI 是一条在场的会话协议连接。用完由 closeParticipantApps 收拾（放进 afterEach）。
+// 审批用例的宿主：真的工具注册表、权限插件、会话管理与会话服务。非 owner 的应答面是测试审批面 chat 上的接入（限定群窗口或机器人
+// 账号），owner 的 WebUI 是一条在场的会话协议连接。用完由 closeApprovalApps 收拾（放进 afterEach）。
 // ════════════════════════════════════════════════════════════
 
 type Identity = { platform: string; userId: string };
@@ -39,7 +39,7 @@ type PluginDefinition = Parameters<App['plugin']>[0];
 const apps: App[] = [];
 const homes: string[] = [];
 
-export async function closeParticipantApps(): Promise<void> {
+export async function closeApprovalApps(): Promise<void> {
   for (const app of apps.splice(0)) await app.stop();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 }
@@ -68,13 +68,12 @@ export async function cardOf(attendee: { requested: Approval[] }, n = 1): Promis
   return attendee.requested[n - 1];
 }
 
-export async function participantsApp({
+export async function approvalApp({
   config,
   files,
   rooms,
   before = [],
   after = [],
-  webui = true,
 }: {
   /** 宿主配置文档（owners、确认覆盖、插件配置的全局层等） */
   config: Partial<AalisConfig>;
@@ -84,14 +83,12 @@ export async function participantsApp({
   /** 装在四个插件之前（适配器）与之后（用这些服务的工具插件）的插件 */
   before?: readonly PluginDefinition[];
   after?: readonly PluginDefinition[];
-  /** owner 的 WebUI 连接在场 */
-  webui?: boolean;
 }) {
   const { app } = hostedApp(config);
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
-  const home = mkdtempSync(join(tmpdir(), 'aalis-participants-'));
+  const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
   provideHostPaths(app, home);
   const host = app.bind({ provide, events, tools, sessionManager, sessionProtocol, authority });
@@ -105,15 +102,12 @@ export async function participantsApp({
   if (!chat || !webuiSurface) throw new Error('审批面没登记上');
   for (const id of rooms) await recordRoom(host.events.use, id);
 
-  let conn: ReturnType<typeof client> | undefined;
-  if (webui) {
-    conn = client(host.sessionProtocol.use, {
-      identity: { platform: 'webui', userId: 'console' },
-      surface: webuiSurface,
-    });
-    await conn.init();
-    await conn.call('presence/update', { active: true });
-  }
+  const conn = client(host.sessionProtocol.use, {
+    identity: { platform: 'webui', userId: 'console' },
+    surface: webuiSurface,
+  });
+  await conn.init();
+  await conn.call('presence/update', { active: true });
 
   /** 在审批面 chat 上接入一个客户端，上报在场 */
   const attend = (who: Identity, scope?: AttendScope) => {
@@ -135,13 +129,13 @@ export async function participantsApp({
   const execute = (
     name: string,
     args: Record<string, unknown>,
-    ctx: Pick<ToolCallRequest, 'sessionId' | 'platform' | 'participants'> & Partial<ToolCallRequest>,
+    ctx: Pick<ToolCallRequest, 'sessionId' | 'platform' | 'actor'> & Partial<ToolCallRequest>,
   ) => {
     seq++;
     const request: ToolCallRequest = { inbound: {}, turnId: `turn-${seq}`, callId: `call-${seq}`, ...ctx };
     return host.tools.use.execute(name, args, request).then(result => result.content);
   };
 
-  const webuiCards = (): Approval[] => conn?.notifications('approval/requested').map(p => p.approval) ?? [];
+  const webuiCards = (): Approval[] => conn.notifications('approval/requested').map(p => p.approval);
   return { app, host, attend, execute, conn, webuiCards };
 }

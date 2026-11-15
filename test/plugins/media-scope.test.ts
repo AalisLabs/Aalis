@@ -258,7 +258,7 @@ describe('本机文件判法（localFileInScope）', () => {
         platform: 'onebot',
         userId: `parent:${GROUP}`,
         source: 'subtask',
-        fromTurn: { platform: 'onebot', userId: OWNER_QQ, participants: [owner] },
+        fromTurn: { platform: 'onebot', userId: OWNER_QQ, actor: owner },
       }),
       true,
     ],
@@ -273,33 +273,19 @@ describe('本机文件判法（localFileInScope）', () => {
       turn({ sessionId: OWNER_PRIVATE, platform: 'onebot', source: 'scheduler', actor: owner }),
       true,
     ],
-    [
-      'owner 私聊里的非人回合、参与者不只 owner（非人回合的条款只认唯一的参与者）',
-      {
-        sessionId: OWNER_PRIVATE,
-        platform: 'onebot',
-        inbound: { source: 'scheduler' },
-        participants: [owner, { platform: 'onebot', userId: MEMBER_QQ }],
-      },
-      false,
-    ],
-    [
-      'owner 会话里的宿主通知（selfInitiatedActor）',
-      { sessionId: WEBUI, participants: [selfInitiatedActor('webui')] },
-      false,
-    ],
+    ['owner 会话里的宿主通知（selfInitiatedActor）', { sessionId: WEBUI, actor: selfInitiatedActor('webui') }, false],
     [
       'MCP 客户端',
-      { sessionId: 'mcp-server', platform: 'mcp', participants: [{ platform: 'mcp', userId: 'mcp-client' }] },
+      { sessionId: 'mcp-server', platform: 'mcp', actor: { platform: 'mcp', userId: 'mcp-client' } },
       false,
     ],
-    ['匿名编排', { sessionId: 'workflow::wf-2', participants: [selfInitiatedActor('workflow')] }, false],
+    ['匿名编排', { sessionId: 'workflow::wf-2', actor: selfInitiatedActor('workflow') }, false],
   ] satisfies [string, MediaScopeCall, boolean][])('%s', (_label, call, expected) => {
     expect(localFileInScope(call, fileDeps())).toBe(expected);
   });
 
   it('会话管理不在：非人回合的条款判不出受众，不放行；主体是 owner 的照旧能取', () => {
-    const scheduled = { sessionId: WEBUI, platform: 'webui', participants: [webuiConsole] };
+    const scheduled = { sessionId: WEBUI, platform: 'webui', actor: webuiConsole };
     expect(localFileInScope(scheduled, fileDeps())).toBe(true);
     expect(localFileInScope(scheduled, fileDeps(false))).toBe(false);
     expect(localFileInScope(ownerInGroup, fileDeps(false))).toBe(true);

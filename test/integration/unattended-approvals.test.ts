@@ -127,7 +127,7 @@ describe('无人值守的多步任务', () => {
       {
         type: 'request',
         tool: DEPLOY,
-        origin: { kind: 'hand', participants: [{ platform: 'cli', userId: 'console' }] },
+        origin: { kind: 'hand', actor: { platform: 'cli', userId: 'console' } },
       },
       { type: 'decision', state: 'expired', source: 'absent' },
     ]);

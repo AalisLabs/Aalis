@@ -3,7 +3,7 @@
 // 本包提供工具系统的全部"非实现"契约：
 // - LLM 函数声明协议类型（ToolDefinition / ToolFunction）
 // - 工具/分组数据结构（RegisteredTool / ToolGroupInfo / ToolSummary），可转后台的执行器参数名（takenBackgroundParams）
-// - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的参与者，actingIdentity
+// - 工具调用上下文（ToolCallContext，调用方交的是 ToolCallRequest）—— 平台/会话语义与这一轮的授权身份
 // - 工具执行通知（ToolExecuteMessage）与执行中的流式输出（ToolOutputMessage）
 // - 工具结果的结局（toolFailed、integerIn）
 // - 服务接口（ToolService）
@@ -53,17 +53,16 @@ export interface ToolCallContext {
   sessionId: string;
   /**
    * 物理发言者（会话语义）：这一轮各条输入的发言者相同时是他，不同时没有；续做的一轮没有发言者时取发起它的那一轮的（工具眼里
-   * 是发起它的人在调）。授权身份见 participants
+   * 是发起它的人在调）。授权身份见 actor
    */
   userId?: string;
-  /** 会话所属平台（路由/分流语义；授权身份见 participants） */
+  /** 会话所属平台（路由/分流语义；授权身份见 actor） */
   platform?: string;
   /**
-   * 这一轮的参与者（授权身份，与 platform/userId 解耦）：agent 按 api-authority 的 originTurnOf 算，权限守卫对每个参与者各
-   * 裁决一次。不在入站回合里的调用方填它自己的身份（编排的运行身份、MCP 服务端的客户端），没有身份的填一个无主体
-   * （账号为空串）。经审批放行的调用，交给处理函数的上下文里参与者换成批的人。要记一个人的取 {@link actingIdentity}
+   * 授权身份（与 platform/userId 解耦）：agent 在每批工具调用开始时按 api-authority 的 originTurnOf 算，权限守卫按它裁决；不在
+   * 入站回合里的调用方填它自己的身份（编排的运行身份、MCP 服务端的客户端），没有身份的填一个无主体（账号为空串）
    */
-  participants: readonly UserIdentity[];
+  actor: UserIdentity;
   /** 当前平台启用的工具分组（供 search_tools 等工具过滤用） */
   enabledGroups?: string[];
   /**
@@ -98,26 +97,15 @@ export interface ToolCallContext {
    */
   output?: (text: string) => void;
   /**
-   * 取用判定，执行器给每次调用一份。取别的会话的东西、不属于任何会话的本机文件时用：check 判「只有这一位参与者时能不能取」，
-   * 执行器按这次调用的参与者交给权限守卫，与等级裁决同一条三分：都过放行；有人过不了时发一道参与者审批，能批的是过得了的人，
-   * 事实是这次调用的工具与参数；都过不了回原因（一位参与者时是它的，几位时是第一位的）。守卫不在、调用不在回合里或已转到后台
-   * （要求立即转后台的从一开始）时只按参与者都过判、不出审批：可转后台的工具等审批时不转后台。审批随 signal 撤销。批过只放行
-   * 这一次取用，不换这次调用的参与者。check 要同步、不抛错
+   * 取用判定，执行器给每次调用一份。取别的会话的东西、不属于任何会话的本机文件时用：check 判「这个人能不能取」，执行器按这次
+   * 调用的授权身份交给权限守卫判，过了放行，过不了回他的原因；守卫不在、调用不在回合里或已转到后台（要求立即转后台的从一开始）
+   * 时直接按 check 判他。check 要同步、不抛错
    */
   approveFor(check: (who: UserIdentity) => Verdict): Promise<Verdict>;
 }
 
 /** 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份 */
 export type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
-
-/**
- * 要记一个人时这次调用的授权身份（定时任务的创建者、编排的调用者，以及不挂审批的取别的会话的东西）：参与者
- * 只有一个时是他，有几个（或没有）时是无主体，账号为空串，与 schema-message 的 selfInitiatedActor 同形（本包不依赖
- * schema-message，照写一份）。批过的调用参与者已换成批的人，记的就是批的人
- */
-export function actingIdentity(ctx: { platform?: string; participants: readonly UserIdentity[] }): UserIdentity {
-  return ctx.participants.length === 1 ? ctx.participants[0] : { platform: ctx.platform ?? '', userId: '' };
-}
 
 /** 工具调用状态通知（WebUI 等前端订阅展示用）。只由 agent 工具循环发出，开始与结束按 callId 配对 */
 export interface ToolExecuteMessage {

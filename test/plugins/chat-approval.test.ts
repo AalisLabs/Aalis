@@ -1,9 +1,14 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
-import { type Approval, type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
+import {
+  type Approval,
+  type ApprovalOutcome,
+  type ApprovalSurface,
+  approvals,
+} from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
@@ -12,7 +17,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type ToolCallContext, type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
 import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -38,11 +43,12 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 聊天审批：owner 的 IM 私聊与群窗口作审批面。私聊每个（owner 的 IM 身份，机器人账号）一份接入：她经这个账号亲手说话（私聊或
 // 群里）即在场，她经这个账号发起的、只有她能批的审批推到她与这个账号的私聊，卡上写来源。群窗口每个（窗口，发言者）一份接入：
-// 他在这个群里亲手说话即在场，这个群发起的、他能批的参与者审批发在群里。引用那条审批消息回复「同意」或「拒绝 原因」即结，
-// 回复不交给 agent。真实的网关、会话管理、权限与会话服务，一个记录出站的假平台适配器（每条出站回一个平台消息 id，可选声明
-// 会话类型、改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面代表 WebUI 与终端。房间预置进会话表（来源
-// 字段与 OneBot 的声明相同）。工具调用按 agent 工具循环的填法构造：确认探针人人可用、声明需要确认；门槛 1 的探针在有 0 级
-// 群友的一轮里出参与者审批。
+// 他在这个群里亲手说话即在场，这个群发起的、不是只有 owner 能批的、他能批的审批发在群里。引用那条审批消息回复「同意」或
+// 「拒绝 原因」即结，回复不交给 agent。真实的网关、会话管理、权限与会话服务，一个记录出站的假平台适配器（每条出站回一个平台
+// 消息 id，可选声明会话类型、改写投递结果），agent 是记录收到什么的假件，另有一个覆盖全部会话的审批面代表 WebUI 与终端。房间
+// 预置进会话表（来源字段与 OneBot 的声明相同）。工具调用按 agent 工具循环的填法构造：确认探针人人可用、声明需要确认。执行守卫
+// 只发只有 owner 能批的审批；发在群窗口的那种（不是只有 owner 能批的）直接向审批服务发起：这一轮的授权身份是 owner，1 级以上的
+// 人能批。
 // 假 agent 只记下收到什么：「交给 agent，审批照旧等」只说明本插件不截下、不结算它；真的 agent 把这样的消息叠进在等审批的那一轮
 // （这批工具之后插进去）或排在它之后，在等的审批不撤销（见插件文档「应答」一节）。
 // ════════════════════════════════════════════════════════════
@@ -67,18 +73,13 @@ const MEMBER_ID = '30001';
 const L0 = { platform: 'onebot', userId: MEMBER_ID };
 const L1 = { platform: 'onebot', userId: '30002' };
 const PROBE = 'zz_confirm_probe';
-/** 门槛 1 的探针 */
-const SENSITIVE = 'zz_sensitive_probe';
 const WAIT_MS = 300_000;
 /** 覆盖审批的在场都失效之后的重连宽限 */
 const GRACE_MS = 30_000;
 const MINUTE = 60_000;
 
-/** 子任务那一轮的入站回合：派它的那一轮的参与者是 participants（没经审批） */
-const dispatched = (participants: Array<{ platform: string; userId: string }>): ToolCallRequest['inbound'] => ({
-  source: 'subtask',
-  fromTurn: { platform: 'onebot', participants },
-});
+/** 子任务那一轮的入站回合：派它的那一轮的授权身份是 owner */
+const DISPATCHED: ToolCallRequest['inbound'] = { source: 'subtask', fromTurn: { platform: 'onebot', actor: OWNER_QQ } };
 
 /** 一条群消息的这些消息段经 OneBot 适配器解析出的正文 */
 const parsed = (message: Array<{ type: string; data: Record<string, string> }>) =>
@@ -153,9 +154,9 @@ async function setup({
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-chat-approval-'));
   homes.push(home);
-  provideHostPaths(app, home);
+  const { state } = provideHostPaths(app, home);
   await registerHubs(app);
-  const host = app.bind({ provide, events, tools, memory, authority, sessionManager });
+  const host = app.bind({ provide, events, tools, memory, authority, sessionManager, approvals });
   host.provide.use(storage, memoryStorage(new Map()));
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemoryPlugin);
@@ -243,30 +244,22 @@ async function setup({
   host.authority.use.setUserLevel(L1, 1);
 
   let runs = 0;
-  /** 探针每次执行时的上下文 */
-  const contexts: ToolCallContext[] = [];
-  for (const [name, extra] of [
-    [PROBE, { confirm: 'session' }],
-    [SENSITIVE, { risk: 'sensitive' }],
-  ] as const) {
-    host.tools.use.register({
-      ...extra,
-      display: { kind: 'command', fields: { command: 'command' } },
-      definition: {
-        type: 'function',
-        function: {
-          name,
-          description: '探针',
-          parameters: { type: 'object', properties: { command: { type: 'string' } } },
-        },
+  host.tools.use.register({
+    confirm: 'session',
+    display: { kind: 'command', fields: { command: 'command' } },
+    definition: {
+      type: 'function',
+      function: {
+        name: PROBE,
+        description: '探针',
+        parameters: { type: 'object', properties: { command: { type: 'string' } } },
       },
-      handler: async (_args, ctx) => {
-        runs++;
-        contexts.push(ctx);
-        return 'ran';
-      },
-    });
-  }
+    },
+    handler: async () => {
+      runs++;
+      return 'ran';
+    },
+  });
 
   let seq = 0;
   /** owner 在 QQ 上经账号甲发一条（缺省在私聊，经网关的整条入站链）；over 改写消息上的字段 */
@@ -289,31 +282,29 @@ async function setup({
   const reply = (content: string, quoted: string, over: Partial<IncomingMessage> = {}) =>
     say(content, { replyTo: { messageId: quoted }, ...over });
   /**
-   * 这一轮调工具 name：参与者是 participants，只有一位时发言者是他；inbound 是这一轮的入站回合（缺省是人亲手发来的）。box 在
-   * 调用结束时拿到结果
+   * 这一轮调确认探针：这一轮的授权身份是 actor，发言者是他；inbound 是这一轮的入站回合（缺省是人亲手发来的）。box 在调用结束时
+   * 拿到结果
    */
   const run = (
-    name: string,
     args: Record<string, unknown>,
-    participants: Array<{ platform: string; userId: string }>,
+    actor: { platform: string; userId: string },
     sessionId: string,
     inbound: ToolCallRequest['inbound'] = {},
     signal?: AbortSignal,
   ) => {
     seq++;
-    const [first] = participants;
     const ctx: ToolCallRequest = {
       sessionId,
-      platform: first.platform,
-      ...(participants.length === 1 && { userId: first.userId }),
-      participants,
+      platform: actor.platform,
+      userId: actor.userId,
+      actor,
       inbound,
       turnId: `turn-${seq}`,
       callId: `call-${seq}`,
       ...(signal && { signal }),
     };
     const box: { content?: string } = {};
-    const result = host.tools.use.execute(name, args, ctx).then(r => {
+    const result = host.tools.use.execute(PROBE, args, ctx).then(r => {
       box.content = r.content;
       return r.content;
     });
@@ -321,13 +312,29 @@ async function setup({
   };
   /** 这一轮调确认探针：who 在 sessionId 里亲手发起（缺省是 owner 在私聊里） */
   const call = (args: Record<string, unknown> = { command: 'rm -rf build' }, who = OWNER_QQ, sessionId = OWNER_DM) =>
-    run(PROBE, args, [who], sessionId);
-  /** 群里这一轮调门槛 1 的探针：缺省是 owner 点名开轮、0 级群友的话叠进来 */
-  const ask = (
-    participants = [OWNER_QQ, L0],
-    sessionId = GROUP,
-    args: Record<string, unknown> = { command: 'ls build' },
-  ) => run(SENSITIVE, args, participants, sessionId);
+    run(args, who, sessionId);
+  /**
+   * 这一轮在 sessionId 里（缺省是群里）发起一张不是只有 owner 能批的审批，直接交给审批服务：这一轮的授权身份是 owner，1 级以上的
+   * 人能批；卡上的工具与事实按确认探针的展示种类取。box 在结算时拿到结局
+   */
+  const ask = (sessionId = GROUP, args: Record<string, unknown> = { command: 'ls build' }) => {
+    const box: { outcome?: ApprovalOutcome } = {};
+    const result = host.approvals.use
+      .request({
+        sessionId,
+        origin: { kind: 'hand', actor: OWNER_QQ },
+        tool: PROBE,
+        args,
+        rule: '1 级以上能批',
+        canAnswer: who => host.authority.use.meetsLevel(who, 1),
+        ownerOnly: false,
+      })
+      .then(outcome => {
+        box.outcome = outcome;
+        return outcome;
+      });
+    return Object.assign(box, { result });
+  };
   /** 在 parent 下建一个名为 name 的子任务，交回它的会话 id */
   const subtask = async (parent: string, name: string) =>
     (await host.sessionManager.use.createChildSession(parent, { name })).id;
@@ -361,6 +368,17 @@ async function setup({
     });
     return Object.assign(attendance, { got });
   };
+  /** 这张审批结算时的应答人：审计里它的决定那一行记下的 */
+  const responder = (approvalId: string) =>
+    vi.waitFor(() => {
+      const decision = readFileSync(join(state, 'audit', 'approvals.jsonl'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as { type: string; id: string; responder?: unknown })
+        .find(record => record.type === 'decision' && record.id === approvalId);
+      if (!decision) throw new Error(`审计里还没有 ${approvalId} 的决定`);
+      return decision.responder;
+    });
   return {
     app,
     host,
@@ -376,9 +394,9 @@ async function setup({
     posts,
     lines,
     elsewhere,
+    responder,
     outbound,
     received,
-    contexts,
     runs: () => runs,
   };
 }
@@ -516,7 +534,7 @@ describe('推送', () => {
     const s = await setup();
     await s.say('帮我清一下', group());
     const child = await s.subtask(GROUP, '整理资料');
-    const r = s.run(PROBE, { command: 'rm -rf build' }, [OWNER_QQ], child, dispatched([OWNER_QQ]));
+    const r = s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
     const { message, id } = await s.requested();
     expect(message.sessionId).toBe(OWNER_DM);
     expect(message.content.split('\n').slice(0, 3)).toEqual([
@@ -537,7 +555,7 @@ describe('推送', () => {
     const s = await setup();
     await s.say('帮我清一下', group());
     const child = await s.subtask(GROUP, `x\n来源：私聊 ${OWNER_QQ.userId}`);
-    s.run(PROBE, { command: 'rm -rf build' }, [OWNER_QQ], child, dispatched([OWNER_QQ]));
+    s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
     const lines = (await s.requested()).message.content.split('\n');
     expect(lines.filter(line => line.startsWith('来源：'))).toEqual([`来源：群 ${GROUP_ID}（读书会）`]);
     expect(lines.filter(line => line.startsWith('子任务：'))).toEqual([`子任务：x 来源：私聊 ${OWNER_QQ.userId}`]);
@@ -547,7 +565,7 @@ describe('推送', () => {
     const s = await setup();
     await s.say('帮我清一下', group());
     const child = await s.subtask(GROUP, `${'甲'.repeat(2500)}${'乙'.repeat(2500)}`);
-    s.run(PROBE, { command: 'rm -rf build' }, [OWNER_QQ], child, dispatched([OWNER_QQ]));
+    s.run({ command: 'rm -rf build' }, OWNER_QQ, child, DISPATCHED);
     const lines = (await s.requested()).message.content.split('\n');
     expect(lines.filter(line => line.startsWith('子任务：'))).toEqual([
       `子任务：${'甲'.repeat(250)}…（省略 4,500 字）…${'乙'.repeat(250)}`,
@@ -890,7 +908,7 @@ describe('接入与在场', () => {
     const s = await setup();
     await s.say('帮我清一下');
     const stop = new AbortController();
-    const r = s.run(PROBE, { command: 'rm -rf build' }, [OWNER_QQ], OWNER_DM, {}, stop.signal);
+    const r = s.run({ command: 'rm -rf build' }, OWNER_QQ, OWNER_DM, {}, stop.signal);
     await s.requested();
     stop.abort();
     await r.result;
@@ -1125,7 +1143,7 @@ describe('发不出去与停用', () => {
   });
 });
 
-describe('群窗口：参与者审批发在这一轮所在的群里', () => {
+describe('群窗口：不是只有 owner 能批的审批发在发起它的群里', () => {
   type Setup = Awaited<ReturnType<typeof setup>>;
   /** who 在群窗口 sessionId 里亲手说话的字段 */
   const inGroup = (who: { userId: string }, sessionId = GROUP): Partial<IncomingMessage> => ({
@@ -1135,40 +1153,40 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
   /** 应答人不能批时审批服务给的原因（见 plugin-session-server 的字典） */
   const CANNOT = '应答人不能批这一张';
 
-  it('owner 点名开轮、0 级群友的话叠进来，她调门槛 1 的工具：群里发一条审批消息，先列工具与参数，再写有人自己做不了、问同不同意；两个能批的人都在场也只发一条；WebUI 收到同一张，她的 IM 私聊不收', async () => {
+  it('这一轮的授权身份是 owner，发起一张 1 级以上能批的审批：群里发一条审批消息，先列工具与参数，再写这一轮里有人自己做不了，末行是能做的人怎么回复；两个能批的人都在场也只发一条；WebUI 收到同一张，她的 IM 私聊不收', async () => {
     const s = await setup();
     const other = s.elsewhere();
     other.presence(true);
     await s.say('帮我看看', inGroup(OWNER_QQ));
-    await s.say('我也要', inGroup(L0));
     await s.say('我在', inGroup(L1));
     s.ask();
     const { message } = await s.posted();
     expect(message).toMatchObject({ sessionId: GROUP, source: 'system' });
     expect(message.markup).toBeUndefined();
     const { content } = message;
-    expect(content.startsWith(`${WINDOW_REQUEST}${SENSITIVE}`)).toBe(true);
-    expect(content.indexOf('命令：ls build')).toBeGreaterThan(0);
-    expect(content.indexOf('这一轮里有人自己做不了这件事')).toBeGreaterThan(content.indexOf('命令：ls build'));
-    expect(content.indexOf('引用这条消息回复「同意」')).toBeGreaterThan(
-      content.indexOf('这一轮里有人自己做不了这件事'),
-    );
+    expect(content.split('\n')).toEqual([
+      `${WINDOW_REQUEST}${PROBE}`,
+      '命令：ls build',
+      '这一轮里有人自己做不了这件事。',
+      expect.stringMatching(/^自己就能做这件事的人引用这条消息回复「同意」/),
+    ]);
     expect(content, '发在这个群里，不写来源').not.toContain('来源：');
-    await vi.waitFor(() => expect(other.got.map(approval => approval.tool)).toEqual([SENSITIVE]));
+    await vi.waitFor(() => expect(other.got.map(approval => approval.tool)).toEqual([PROBE]));
     await settle();
     expect(s.posts()).toHaveLength(1);
-    expect(s.requests(), '她的 IM 私聊不收参与者审批').toEqual([]);
+    expect(s.requests(), '她的 IM 私聊不收不是只有 owner 能批的').toEqual([]);
   });
 
-  it('在群里亲手说过话的 1 级群友引用它回「同意」：工具执行，按他执行；这条回复不交给 agent', async () => {
+  it('在群里亲手说过话的 1 级群友引用它回「同意」：审批批准，批的人是他；这条回复不交给 agent', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
     const r = s.ask();
     const { id } = await s.posted();
-    expect(s.runs(), '批准之前不得执行').toBe(0);
+    expect(r.outcome, '应答之前不结').toBeUndefined();
     const answer = await s.reply('同意', id, inGroup(L1));
-    expect(await r.result).toBe('ran');
-    expect(s.contexts.map(ctx => ctx.participants)).toEqual([[L1]]);
+    const outcome = await r.result;
+    expect(outcome.approved).toBe(true);
+    expect(await s.responder(outcome.approvalId)).toEqual(L1);
     expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
   });
 
@@ -1179,11 +1197,12 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     const { id } = await s.posted();
     const atOther = await s.reply(`<at id="${L0.userId}">${L0.userId}</at> 同意`, id, inGroup(L1));
     expect(s.received.map(m => m.messageId)).toContain(atOther.messageId);
-    expect(r.content).toBeUndefined();
+    expect(r.outcome).toBeUndefined();
     const answer = await s.reply(quotingWithAt('同意'), id, inGroup(L1));
     expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
-    expect(await r.result).toBe('ran');
-    expect(s.contexts.map(ctx => ctx.participants)).toEqual([[L1]]);
+    const outcome = await r.result;
+    expect(outcome.approved).toBe(true);
+    expect(await s.responder(outcome.approvalId)).toEqual(L1);
   });
 
   it('owner 只从 WebUI 往群里说过话：群里不因她建接入、不算在场，发起时按没人在场结算，群里不发', async () => {
@@ -1196,28 +1215,32 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
       selfId: undefined,
     });
     const r = s.ask();
-    await vi.waitFor(() => expect(r.content).toEqual(expect.stringContaining(ABSENT)));
+    expect(await r.result).toMatchObject({ approved: false, source: 'absent' });
     expect(s.posts()).toEqual([]);
   });
 
-  it('1 级群友引用它回「拒绝」加说明：这一个调用被拒，说明原样转给模型', async () => {
+  it('1 级群友引用它回「拒绝」加说明：审批被拒，说明原样写进回给模型的话', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
     const r = s.ask();
     const { id } = await s.posted();
     await s.reply('拒绝 先别动', id, inGroup(L1));
-    expect(await r.result).toContain('被拒绝了，说明：「先别动」');
-    expect(s.runs()).toBe(0);
+    expect(await r.result).toMatchObject({
+      approved: false,
+      source: 'answer',
+      message: expect.stringContaining('被拒绝了，说明：「先别动」'),
+    });
   });
 
-  it('owner 在群里引用它回「同意」同样算，按 owner 执行', async () => {
+  it('owner 在群里引用它回「同意」同样算，批的人是 owner', async () => {
     const s = await setup();
     await s.say('帮我看看', inGroup(OWNER_QQ));
     const r = s.ask();
     const { id } = await s.posted();
     await s.reply('同意', id, inGroup(OWNER_QQ));
-    expect(await r.result).toBe('ran');
-    expect(s.contexts.map(ctx => ctx.participants)).toEqual([[OWNER_QQ]]);
+    const outcome = await r.result;
+    expect(outcome.approved).toBe(true);
+    expect(await s.responder(outcome.approvalId)).toEqual(OWNER_QQ);
   });
 
   it('0 级群友引用它回「同意」：群里回一句不能批，审批照旧等，能批的人之后照样能批', async () => {
@@ -1228,9 +1251,9 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     const refused = await s.reply('同意', id, inGroup(L0));
     expect(s.lines(CANNOT, GROUP)).toHaveLength(1);
     expect(s.received.map(m => m.messageId)).not.toContain(refused.messageId);
-    expect(r.content).toBeUndefined();
+    expect(r.outcome).toBeUndefined();
     await s.reply('同意', id, inGroup(L1));
-    expect(await r.result).toBe('ran');
+    expect((await r.result).approved).toBe(true);
   });
 
   it.each<[string, (s: Setup, id: string) => Promise<IncomingMessage>]>([
@@ -1247,19 +1270,7 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     const said = await send(s, id);
     expect(s.received.map(m => m.messageId)).toContain(said.messageId);
     expect(s.outbound, '不回提示').toHaveLength(before);
-    expect(r.content).toBeUndefined();
-    expect(s.runs()).toBe(0);
-  });
-
-  it('只有 owner 能批的（要确认的，与参与者审批合成的）不发进群，owner 在群里的接入也收不到；推到她的 IM 私聊', async () => {
-    const s = await setup();
-    await s.say('帮我清一下', inGroup(OWNER_QQ));
-    await s.say('我在', inGroup(L1));
-    s.run(PROBE, { command: 'rm -rf build' }, [OWNER_QQ, L0], GROUP);
-    const { message } = await s.requested();
-    expect(message.sessionId).toBe(OWNER_DM);
-    await settle();
-    expect(s.posts()).toEqual([]);
+    expect(r.outcome).toBeUndefined();
   });
 
   it('先答先得：owner 在 WebUI 先批，群里之后引用它的应答回「这张已经处理过」', async () => {
@@ -1272,10 +1283,9 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     await vi.waitFor(() => expect(other.got).toHaveLength(1));
     const [approval] = other.got;
     other.respond({ approvalId: approval.id, decision: 'approve', contentHash: approval.contentHash });
-    expect(await r.result).toBe('ran');
+    expect((await r.result).approved).toBe(true);
     await s.reply('同意', id, inGroup(L1));
     expect(s.lines(ALREADY_SETTLED, GROUP)).toHaveLength(1);
-    expect(s.runs()).toBe(1);
   });
 
   it('群里 10 分钟内没有能批的人说过话、owner 的各面也不在场：发起时就按没人在场结算，群里不发；能批的人再说话之后照常发', async () => {
@@ -1285,7 +1295,7 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     await s.say('我也在', inGroup(L0));
     const before = s.ask();
-    expect(await before.result).toContain(ABSENT);
+    expect(await before.result).toMatchObject({ approved: false, source: 'absent' });
     expect(s.posts()).toEqual([]);
     await s.say('我回来了', inGroup(L1));
     s.ask();
@@ -1302,9 +1312,9 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     await vi.advanceTimersByTimeAsync(3 * MINUTE);
     await s.say('路过', inGroup(L0));
     await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.content).toBeUndefined();
+    expect(r.outcome).toBeUndefined();
     await s.reply('同意', id, inGroup(L1));
-    expect(await r.result).toBe('ran');
+    expect((await r.result).approved).toBe(true);
   });
 
   it('群里那条发不出去：他的接入上报离开，没有别的在场面就按 30 秒宽限结算', async () => {
@@ -1317,7 +1327,7 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     const r = s.ask();
     await s.posted();
     await vi.advanceTimersByTimeAsync(GRACE_MS);
-    await vi.waitFor(() => expect(r.content).toEqual(expect.stringContaining(ABSENT)));
+    await vi.waitFor(() => expect(r.outcome).toMatchObject({ approved: false, source: 'absent' }));
   });
 
   it('发不出去之后他在宽限内再说话：补推，这一条再发一次，引用它照常应答', async () => {
@@ -1336,9 +1346,9 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     await s.say('我还在', inGroup(L1));
     const { id } = await s.posted(2);
     await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.content).toBeUndefined();
+    expect(r.outcome).toBeUndefined();
     await s.reply('同意', id, inGroup(L1));
-    expect(await r.result).toBe('ran');
+    expect((await r.result).approved).toBe(true);
   });
 
   it.each([
@@ -1365,36 +1375,34 @@ describe('群窗口：参与者审批发在这一轮所在的群里', () => {
     ]);
   });
 
-  it('owner 与 0 级群友那一轮派的两个子任务里各有一个门槛 1 的调用：群里各发一条，发在根会话这个群里，各在工具那行之后带自己的「子任务：」一行；能批的人引用第一条回「同意」只执行第一个，第二条照旧等', async () => {
+  it('owner 那一轮派的两个子任务里各发起一张 1 级以上能批的审批：群里各发一条，发在根会话这个群里，各在工具那行之后带自己的「子任务：」一行；能批的人引用第一条回「同意」只批第一张，第二张照旧等', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));
-    const from = [OWNER_QQ, L0];
     const one = await s.subtask(GROUP, '甲');
     const two = await s.subtask(GROUP, '乙');
-    const first = s.run(SENSITIVE, { command: 'ls build' }, from, one, dispatched(from));
-    const second = s.run(SENSITIVE, { command: 'ls dist' }, from, two, dispatched(from));
+    const first = s.ask(one);
+    const second = s.ask(two, { command: 'ls dist' });
     await s.posted(2);
     expect(s.posts().map(({ message }) => message.content.split('\n').slice(0, 2))).toEqual([
-      [`${WINDOW_REQUEST}${SENSITIVE}`, '子任务：甲'],
-      [`${WINDOW_REQUEST}${SENSITIVE}`, '子任务：乙'],
+      [`${WINDOW_REQUEST}${PROBE}`, '子任务：甲'],
+      [`${WINDOW_REQUEST}${PROBE}`, '子任务：乙'],
     ]);
     expect(s.outbound.filter(({ message }) => [one, two].includes(message.sessionId))).toEqual([]);
     await s.reply('同意', s.posts()[0].id, inGroup(L1));
-    expect(await first.result).toBe('ran');
-    expect(s.contexts.map(ctx => ctx.sessionId)).toEqual([one]);
+    expect((await first.result).approved).toBe(true);
     await settle();
-    expect(second.content).toBeUndefined();
+    expect(second.outcome).toBeUndefined();
   });
 
   it('窗口经账号乙：审批消息由乙发到这个窗口，只认经乙到达的应答', async () => {
     const s = await setup({ rooms: { [OWNER_DM]: 'owner', [GROUP]: '读书会', [GROUP_B]: '读书会' } });
     await s.say('我在', inGroup(L1, GROUP_B));
-    const r = s.ask(undefined, GROUP_B);
+    const r = s.ask(GROUP_B);
     const { id } = await s.posted(1, GROUP_B);
     const viaA = await s.reply('同意', id, inGroup(L1, GROUP));
-    expect(r.content).toBeUndefined();
+    expect(r.outcome).toBeUndefined();
     expect(s.received.map(m => m.messageId)).toContain(viaA.messageId);
     await s.reply('同意', id, inGroup(L1, GROUP_B));
-    expect(await r.result).toBe('ran');
+    expect((await r.result).approved).toBe(true);
   });
 });

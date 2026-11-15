@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService, type TokenUsageEvent, type TurnInput } from '../../packages/api-agent/src/index.js';
+import { authority, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
@@ -13,6 +14,7 @@ import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.
 import { workflow } from '../../packages/api-workflow/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
@@ -29,6 +31,7 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { hostedApp } from '../fixtures/app.js';
 import { command, hanging, withCommands } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -40,13 +43,15 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 通道层：新消息从不打断在跑的一轮。每个会话同一时刻最多一轮；真人消息插进由真人消息开、还收输入的一轮（每次调用模型之前，
 // 贡献组装与 agent:llm:before 之后、调用之前），插不进的排队；一轮结束后队首是真人消息时，队里的真人消息一起开下一轮，
-// 前面说明是上一轮进行期间到的；带来源的注入各自成一轮。输入在进入一轮时归档。能停下一轮的只有停止（只停在跑的一轮）、
+// 前面说明是上一轮进行期间到的；带来源的注入各自成一轮；一轮的工具调用按此刻已进了这一轮的各条输入算授权身份，几个人的话同在时
+// 是带其中最低等级的无主体。
+// 输入在进入一轮时归档。能停下一轮的只有停止（只停在跑的一轮）、
 // 连同排队项的停止（禁言、停机、会话删除、清消息历史），放掉的输入在那一轮落定之后归档（会话删除与清消息历史不归档）；/clear
 // 经 agent 先停下并按住会话再跑整条清理，清的期间到的输入清完再处理，不看各家清理中间件在链上排在 agent 之前还是之后；停在等着
 // 别处的工具（wait_subtasks、workflow_run）里的一轮随中止不再等。读历史时夹进工具调用组的别的消息挪到组后，结果没找齐的组与
 // 不在任何组里的结果不发给模型。
 // 模型是能阻塞某一次调用的替身（step-llm），工具是探针；会话管理是按 id 现造记录的替身（onebot 的房间带出生平台与聊天窗口）；
-// 看组内次序的用例换上按时间戳读历史的存储替身（同 Mongo 与 sqlite 的读法）。
+// 看组内次序的用例换上按时间戳读历史的存储替身（同 Mongo 与 sqlite 的读法）；看工具调用按谁算的用例装真的权限插件。
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_steer_probe';
@@ -107,9 +112,11 @@ async function boot(
     after?: (app: App) => Promise<void>;
     /** 各会话启用的工具分组（不在分组里的探针总能用） */
     toolGroups?: string[];
+    /** 装上权限插件（它读宿主配置，应用按宿主的装配建），这几个身份登记这些等级 */
+    levels?: ReadonlyArray<readonly [UserIdentity, number]>;
   } = {},
 ) {
-  const app = new App({ logLevel: 'error' });
+  const app = opts.levels ? hostedApp().app : new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel(opts.decide ?? ((_request, n) => ({ content: `回${n}` })));
@@ -124,14 +131,19 @@ async function boot(
   }
   await app.plugin(stepModelPlugin(model));
   await app.plugin(toolsPlugin, { enabledToolGroups: opts.toolGroups ?? [] });
+  if (opts.levels) {
+    host.provide.use(storage, memoryStorage(new Map()));
+    await app.plugin(authorityPlugin);
+  }
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   await opts.after?.(app);
   await pluginsSettled(app);
-  for (const name of [toolsPlugin.name, agentPlugin.name]) {
+  for (const name of [toolsPlugin.name, agentPlugin.name, ...(opts.levels ? [authorityPlugin.name] : [])]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
+  for (const [who, level] of opts.levels ?? []) app.bind({ authority }).authority.use.setUserLevel(who, level);
 
   const turns: Turn[] = [];
   /** 各轮开始与结束的先后 */
@@ -476,25 +488,54 @@ describe('插入与排队', () => {
     expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '回1', '<乙>', '回2', '<通知>', '回3']);
   });
 
-  it('参与者：B 的话叠进 A 的回合之后，之后的工具调用参与者为 A、B，之前已执行的不变', async () => {
-    const s = await boot({ decide: (_r, n) => (n <= 2 ? callTool(PROBE) : { content: `回${n}` }) });
+  it('排着的几个人的话一起开下一轮：按到达先后，前面写明是上一轮进行期间到的', async () => {
+    const s = await boot();
+    const held = s.model.hold(1);
+    const where = { sessionId: 'zz-steer-room', platform: 'test' };
+    const opener = s.say({ ...where, userId: 'u3' }, '<丙>');
+    await held.entered;
+    const later = [
+      s.say({ ...where, userId: 'u1' }, '<甲一>'),
+      s.say({ ...where, userId: 'u2' }, '<乙一>'),
+      s.say({ ...where, userId: 'u1' }, '<甲二>'),
+    ];
+    await settle();
+    held.release();
+    await Promise.all([opener, ...later]);
+
+    expect(s.outcomes()).toEqual([
+      ['<丙>', 'replied'],
+      ['<甲一>+<乙一>+<甲二>', 'replied'],
+    ]);
+    const second = s.model.requests[1].messages;
+    const note = second.findIndex(m => m.role === 'system' && text(m).includes(QUEUED_NOTE));
+    expect(note).toBeGreaterThan(0);
+    expect(second.slice(note + 1).map(shape)).toEqual(['<甲一>', '<乙一>', '<甲二>']);
+  });
+
+  it('这一轮的工具调用按谁算：乙的话叠进来之前的调用按甲，之后的是带两人里最低等级的无主体；叠进来不另开一轮', async () => {
+    const u1 = { platform: 'test', userId: 'u1' };
+    const u2 = { platform: 'test', userId: 'u2' };
+    const s = await boot({
+      decide: (_r, n) => (n <= 2 ? callTool(PROBE) : { content: `回${n}` }),
+      levels: [
+        [u1, 2],
+        [u2, 1],
+      ],
+    });
     const tool = heldTool();
     s.tool(tool.handler);
     const where = { sessionId: 'zz-steer-room', platform: 'test' };
-    const a = s.say({ ...where, userId: 'u1' }, '<甲>');
+    const a = s.say({ ...where, ...u1 }, '<甲>');
     await tool.entered;
-    const b = s.say({ ...where, userId: 'u2' }, '<乙>');
+    const b = s.say({ ...where, ...u2 }, '<乙>');
     await settle();
     tool.release();
     await Promise.all([a, b]);
 
-    expect(tool.contexts.map(ctx => ctx.participants)).toEqual([
-      [{ platform: 'test', userId: 'u1' }],
-      [
-        { platform: 'test', userId: 'u1' },
-        { platform: 'test', userId: 'u2' },
-      ],
-    ]);
+    expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
+    expect(s.outbound).toHaveLength(1);
+    expect(tool.contexts.map(ctx => ctx.actor)).toEqual([u1, { platform: 'test', userId: '', level: 1 }]);
   });
 
   it('historyMessages 按追加计入插进来的输入', async () => {

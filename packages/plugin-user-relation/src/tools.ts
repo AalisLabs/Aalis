@@ -1201,7 +1201,7 @@ export function registerRelationTools(
   // ───────────────────────────── delete_node ──────────────────────────────
   tools.register({
     // 图写工具（删、合、改）：与 commands.ts 的等价 restricted 指令对齐，挡住 0 级访客经模型改关系图。改的是她自己的记忆，
-    // 不碰本机文件也不对外，所以不逐次确认；一轮里混进做不了的人时，执行守卫照逐动作判定单独审批这一个调用。只读检索工具保持 public
+    // 不碰本机文件也不对外，所以不逐次确认。只读检索工具保持 public
     risk: 'sensitive',
     definition: {
       type: 'function',

@@ -172,7 +172,7 @@ describe('message-archive：宿主通知归档', () => {
       hostNoticeIncoming({
         source: 'bg:bg_1',
         actor: undefined,
-        fromTurn: { platform: 'onebot', userId: '30002', participants: [{ platform: 'onebot', userId: '30002' }] },
+        fromTurn: { platform: 'onebot', userId: '30002', actor: { platform: 'onebot', userId: '30002' } },
         hostNotice: { kind: 'background-task', id: 'bg_1', replyTo: 'zz-msg-1', facts },
       }),
     );

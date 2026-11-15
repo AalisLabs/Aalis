@@ -61,8 +61,8 @@ const PRESENCE_MS = 10 * 60_000;
 /** 在场的面全部消失之后的重连宽限 */
 const GRACE_MS = 30_000;
 
-/** 发起回合的类别与参与者：这一轮只有 who 一个人 */
-const originOf = (kind: OriginKind, who: { platform: string; userId: string }) => ({ kind, participants: [who] });
+/** 发起回合的类别与这一轮的授权身份 who */
+const originOf = (kind: OriginKind, who: { platform: string; userId: string }) => ({ kind, actor: who });
 
 const isOwner = (p: string, u?: string) =>
   ((p === 'webui' || p === 'cli') && u === 'console') || (p === OWNER_QQ.platform && u === OWNER_QQ.userId);
@@ -220,7 +220,7 @@ const pushed = (c: ReturnType<typeof client>) => c.notifications('approval/reque
 const approve = (c: ReturnType<typeof client>, approval: Approval, note?: string) =>
   c.call('approval/respond', { approvalId: approval.id, decision: 'approve', contentHash: approval.contentHash, note });
 
-describe('谁能产生审批：这一轮里有 owner 的话（人亲手发起，含它的续做与派出的子任务）', () => {
+describe('谁能产生审批：这一轮的授权身份是 owner（人亲手发起，含它的续做与派出的子任务）', () => {
   const cases: Array<[string, OriginKind, typeof OWNER, 'card' | 'ineligible']> = [
     ['owner 亲手发起', 'hand', OWNER, 'card'],
     ['owner 在 QQ 上亲手发起', 'hand', OWNER_QQ, 'card'],
@@ -329,6 +329,7 @@ describe('在场才问', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
     expect(r.outcome?.approved === false && r.outcome.message).toContain('300 秒');
+    expect(r.outcome?.approved === false && r.outcome.message, '不指名应答人').not.toContain('owner');
     expect(c.notifications('approval/settled')).toEqual([
       { approvalId: pushed(c)[0].id, state: 'expired', source: 'timeout', at: Date.now() },
     ]);
@@ -510,7 +511,7 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
 });
 
 describe('限定机器人账号的接入', () => {
-  it('只算、只收、只能应答参与者里有它、且经这个机器人账号的审批：WebUI 发起的、往群里插话的、经别的账号的都不归它', async () => {
+  it('只算、只收、只能应答这一轮的授权身份是它、且经这个机器人账号的审批：WebUI 发起的、往群里插话的、经别的账号的都不归它', async () => {
     const { host, mine, surfaces, connect, request, flush } = await setup();
     await recordRoom(host.events.use, ROOM_OTHER_BOT, '读书会');
     const got: Approval[] = [];
@@ -615,7 +616,7 @@ describe('应答', () => {
     expect(pushed(b)).toEqual([approval]);
     await approve(a, approval);
     await flush();
-    expect(r.outcome).toEqual({ approvalId: approval.id, approved: true, by: OWNER });
+    expect(r.outcome).toEqual({ approvalId: approval.id, approved: true });
     const late = await b.fail('approval/respond', {
       approvalId: approval.id,
       decision: 'deny',
@@ -763,17 +764,17 @@ describe('排队与频率上限', () => {
     expect(pushed(c)).toHaveLength(12);
   });
 
-  it('参与者审批与只有 owner 能批的各占一份额度：参与者审批用满 10 张，第 11 张参与者审批拒，只有 owner 能批的照常推出', async () => {
+  it('只有 owner 能批的与别的审批各占一份额度：别的审批用满 10 张，第 11 张别的审批拒，只有 owner 能批的照常推出', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
-    const participant = { origin: { kind: 'hand' as const, participants: [OWNER, MEMBER] }, ownerOnly: false };
+    const other = { ownerOnly: false };
     for (let i = 0; i < 10; i++) {
-      request(mine, participant);
+      request(mine, other);
       await flush();
       await approve(c, pushed(c)[i]);
       await flush();
     }
-    const over = request(mine, participant);
+    const over = request(mine, other);
     await flush();
     expect(over.outcome).toMatchObject({ approved: false, source: 'rate-limit' });
     const owner = request(mine);
@@ -982,7 +983,7 @@ describe('回给模型的话', () => {
     );
     expect(message(roomAbsent)).toBe(message(absent));
     expect(message(ineligible)).toBe(
-      '需要批准的操作没有执行。原因：这一轮里没有 owner 的话，要 owner 确认的操作不能执行。能否再申请：不能；不要换别的办法绕过。',
+      '需要批准的操作没有执行。原因：这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行。能否再申请：不能；不要换别的办法绕过。',
     );
     expect(message(roomEnded)).toMatch(/原因：发起它的回合已结束.*能否再申请：/);
     for (const r of [absent, roomAbsent, roomEnded]) expect(message(r)).not.toContain('owner');
@@ -1147,7 +1148,7 @@ describe('日志', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(infos.filter(message => message.startsWith('审批'))).toEqual([
-      `审批结算：会话 ${mine}，工具 file_write，拒绝（这一轮里没有 owner 的话，要 owner 确认的操作不能执行）`,
+      `审批结算：会话 ${mine}，工具 file_write，拒绝（这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行）`,
       `审批结算：会话 ${mine}，工具 exec，批准（有人应答）`,
       `审批结算：会话 ${mine}，工具 exec，过期（等了 300 秒没有人应答）`,
     ]);
@@ -1295,7 +1296,7 @@ describe('会话协议上的审批', () => {
     const after = {
       name: 'exec',
       result: '{"error":"需要批准的操作没有执行"}',
-      toolCallContext: { sessionId: mine, participants: [OWNER], turnId: turn.turnId, callId: 'call-1' },
+      toolCallContext: { sessionId: mine, actor: OWNER, turnId: turn.turnId, callId: 'call-1' },
       metadata: {} as Record<string, unknown>,
     };
     await host.hooks.use.run('agent:tool:after', after);
@@ -1340,7 +1341,7 @@ describe('会话协议上的审批', () => {
     const after = {
       name: 'exec',
       result: denial,
-      toolCallContext: { sessionId: mine, participants: [OWNER], turnId: turn.turnId, callId: 'call-1' },
+      toolCallContext: { sessionId: mine, actor: OWNER, turnId: turn.turnId, callId: 'call-1' },
       metadata: {} as Record<string, unknown>,
     };
     await host.hooks.use.run('agent:tool:after', after);

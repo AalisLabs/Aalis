@@ -115,11 +115,11 @@ export function resolveAccess(input: AccessInput): boolean {
 }
 
 /** 判类别与主体要的那几项：发起它的那一轮还原成的一轮没有会话 */
-type Turn = Pick<OriginTurn, 'platform' | 'userId' | 'participants' | 'inbound'>;
+type Turn = Pick<OriginTurn, 'platform' | 'userId' | 'actor' | 'inbound'>;
 
 /** 发起它的那一轮还原成一轮 */
-function turnOf({ platform, userId, participants, source, fromTurn }: NonNullable<InboundTurn['fromTurn']>): Turn {
-  return { platform, userId, participants, inbound: { source, fromTurn } };
+function turnOf({ platform, userId, actor, source, fromTurn }: NonNullable<InboundTurn['fromTurn']>): Turn {
+  return { platform, userId, actor, inbound: { source, fromTurn } };
 }
 
 /**
@@ -129,27 +129,22 @@ function turnOf({ platform, userId, participants, source, fromTurn }: NonNullabl
  * - 带发起它的那一轮的续做与入站回合里派出的子任务，与发起它的那一轮同一类别，不按通知或任务消息上的身份推；
  * - 其余带来源的注入（定时任务、编排、空闲与主动发言、不延续调用的宿主通知、平台请求事件，以及没带发起它的那一轮的子任务）是
  *   autonomous；
- * - 人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话）的一轮是 hand，几条一起进来的也是；参与者都没有账号的
- *   （没有人的消息）是她自己开口，失败关闭为 autonomous。
+ * - 人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话）的一轮是 hand，几个人的话同在的一轮（授权身份是带等级的
+ *   无主体）也是；授权身份没有账号、也不带等级的（没有人的消息）是她自己开口，失败关闭为 autonomous。
  */
 export function originKind(turn: Turn): OriginKind {
-  const { inbound } = turn;
+  const { inbound, actor } = turn;
   if (!inbound) return 'autonomous';
   if (inbound.fromTurn) return originKind(turnOf(inbound.fromTurn));
   if (inbound.source !== undefined) return 'autonomous';
-  return turn.participants.some(who => who.userId) ? 'hand' : 'autonomous';
+  return actor.userId || actor.level !== undefined ? 'hand' : 'autonomous';
 }
 
 /**
  * 这一轮的主体（契约见 api-authority 的 principalOf），是不是 owner 只在这里与审批服务按身份判：类别为 hand（含随发起它的那一轮的
- * 续做与子任务）且参与者都是 owner 为 owner，其余为 other（owner 与别人同在的一轮也是）。参与者是这一轮交来的：续做与子任务的
- * 取发起它的那一轮的，批过的调用是批的人
+ * 续做与子任务）且这一轮的授权身份是 owner 为 owner，其余为 other。授权身份是这一轮交来的：续做与子任务的取发起它的那一轮的
  */
 export function principalKind(turn: Turn, isOwner: (platform: string, userId?: string) => boolean): 'owner' | 'other' {
-  const { participants } = turn;
-  return originKind(turn) === 'hand' &&
-    participants.length > 0 &&
-    participants.every(who => isOwner(who.platform, who.userId))
-    ? 'owner'
-    : 'other';
+  const { actor } = turn;
+  return originKind(turn) === 'hand' && isOwner(actor.platform, actor.userId) ? 'owner' : 'other';
 }

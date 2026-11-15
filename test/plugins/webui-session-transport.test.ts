@@ -230,7 +230,7 @@ describe('/session 接上真的会话服务', () => {
 
     const outcome = host.approvals.use.request({
       sessionId: session.id,
-      origin: { kind: 'hand', participants: [{ platform: 'webui', userId: 'console' }] },
+      origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
       tool: 'exec',
       args: { command: 'ls' },
       rule: 'tool:exec 声明需确认',
@@ -247,11 +247,7 @@ describe('/session 接上真的会话服务', () => {
       decision: 'approve',
       contentHash: approval.contentHash,
     });
-    expect(await outcome).toEqual({
-      approvalId: approval.id,
-      approved: true,
-      by: { platform: 'webui', userId: 'console' },
-    });
+    expect(await outcome).toEqual({ approvalId: approval.id, approved: true });
 
     const audit = join(paths.state, 'audit', 'approvals.jsonl');
     const lines = await vi.waitFor(() => {

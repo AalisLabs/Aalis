@@ -414,8 +414,8 @@ export class CommandRegistry implements CommandService {
         sessionId: input.sessionId,
         platform: input.platform,
         userId: input.userId,
-        // 参与者只有发出者：聊天入站已把授权身份并进 platform 与 userId，没有账号的是无主体
-        participants: [{ platform: input.platform, userId: input.userId ?? '' }],
+        // 这一轮的授权身份是发出者：聊天入站已把授权身份并进 platform 与 userId，没有账号的是无主体
+        actor: { platform: input.platform, userId: input.userId ?? '' },
         skipConfirm: input.skipConfirm,
         confirmIntent: input.confirmIntent,
       });

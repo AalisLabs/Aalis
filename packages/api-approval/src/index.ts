@@ -30,15 +30,15 @@ import { t } from './texts.js';
  * - `autonomous`：定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，以及不在入站回合里的
  *   调用（含编排的工具节点、MCP 服务端派出的子任务）。
  *
- * 能不能产生审批由审批服务按类别与参与者判；不能的一律直接拒绝，不推给任何审批面。
+ * 能不能产生审批由审批服务按类别与这一轮的授权身份（见 api-authority 的 originTurnOf）判；不能的一律直接拒绝，不推给任何审批面。
  */
 export type OriginKind = 'hand' | 'autonomous';
 
-/** 发起回合的类别与参与者 */
+/** 发起回合的类别与这一轮的授权身份 */
 export interface ApprovalOrigin {
   kind: OriginKind;
-  /** 这一轮的参与者（授权身份） */
-  participants: { platform: string; userId: string }[];
+  /** 这一轮的授权身份 */
+  actor: { platform: string; userId: string };
 }
 
 /**
@@ -56,9 +56,9 @@ export interface ApprovalRequest {
   args: Record<string, unknown>;
   /** 命中的规则（如能力声明的确认要求、owner 的确认覆盖），记进审计 */
   rule: string;
-  /** 这个人能不能批这一张：参与者审批是他自己就能做这个动作，要 owner 确认的是 owner */
+  /** 这个人能不能批这一张，由发起方给（要 owner 确认的是 owner） */
   canAnswer: (who: ApprovalIdentity) => boolean;
-  /** 只有 owner 能批的那种（要 owner 确认的，含与参与者审批合成的）：只给接入的覆盖用 */
+  /** 只有 owner 能批的那种（要 owner 确认的）：只给接入的覆盖用 */
   ownerOnly: boolean;
 }
 
@@ -116,7 +116,7 @@ export interface Approval {
  * - `answer`：能批的人应答（批准或拒绝）；
  * - `absent`：没人在场（发起时，或等待中在场的审批面都断开、变为不在场，且宽限内没有恢复）；
  * - `timeout`：等满时限；
- * - `ineligible`：发起回合的类别或参与者不能产生审批（发起它的那一轮不是人亲手的，或参与者里没有人能批）；
+ * - `ineligible`：发起回合的类别或这一轮的授权身份不能产生审批（发起它的那一轮不是人亲手的，或授权身份不能批）；
  * - `rate-limit`：同一会话树（根会话连同各级子会话）的审批超过频率上限；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
  * - `shutdown`：审批服务停止。
@@ -131,9 +131,9 @@ export interface ApprovalSettlement {
   by?: ApprovalIdentity;
 }
 
-/** 审批的结局。批准时 by 是批的人；拒绝时 message 是回给模型的话：写明被什么拦下、能不能再申请 */
+/** 审批的结局。拒绝时 message 是回给模型的话：写明被什么拦下、能不能再申请 */
 export type ApprovalOutcome =
-  | { approvalId: string; approved: true; by: ApprovalIdentity }
+  | { approvalId: string; approved: true }
   | { approvalId: string; approved: false; source: ApprovalSource; message: string };
 
 // ════════════════════════════════════════════════════════════
@@ -201,7 +201,7 @@ export interface ApprovalIdentity {
  * 接入的限定，两种：
  * - 群窗口（给 `window`，群窗口的根会话 id；根会话已经定了机器人账号，不再给 selfId）：只覆盖所在会话的根会话就是这个窗口的
  *   （连同它下面的子会话）、不是只有 owner 能批的审批。群窗口是公开的面，不发只有 owner 能批的；
- * - IM 私聊（不给 `window`）：只覆盖只有 owner 能批的、这一轮的参与者里有接入的身份、且所在会话的根会话的机器人账号
+ * - IM 私聊（不给 `window`）：只覆盖只有 owner 能批的、这一轮的授权身份就是接入的身份、且所在会话的根会话的机器人账号
  *   （`originChat.selfId`）等于 `selfId` 的审批，两边都没有账号算相同
  */
 export interface AttendScope {

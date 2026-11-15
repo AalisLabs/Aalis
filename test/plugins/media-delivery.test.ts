@@ -442,7 +442,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
       },
     );
     expect(JSON.parse(result.content).error).toBe(
-      '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里有 owner 的话、有别人时经她批准，或是 owner 授权的自动运行且会话里没有别人',
+      '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人',
     );
     expect(calls).toHaveLength(0);
     expect(reads).toEqual([]);

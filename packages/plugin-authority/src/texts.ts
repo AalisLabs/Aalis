@@ -88,7 +88,6 @@ const SOURCE = {
   ownerOnlyCapability: '权限不足："{capability}" 只限 owner',
   intentUnreachable: '操作已取消：{capability} 需要发出者本人确认，这条指令不是人亲手输入的，无从确认',
   intentDeclined: '操作已取消：{capability} 没有得到发出者确认',
-  nobodyCan: '这一轮的参与者里没有人能做这件事',
   approvalsAbsent: '操作已取消：{capability} 需要批准，但审批服务不在（由 @aalis/plugin-session-server 提供）',
   operationsDescription:
     '每个指令、工具与设置项能用的最低等级。默认按风险定（安全 0、敏感 1、危险 2），设置项按声明，一般不用改；设置写到哪一层另有固定门槛，不在这里调。',
@@ -98,9 +97,9 @@ const SOURCE = {
   confirmSession: '每次（白名单可免）',
   confirmAlways: '每次（只有确认覆盖设为 off 能免）',
   rulesDescription:
-    '禁用压过一切，连 owner 也拒。免确认只对以 owner 身份做的事生效，不放宽等级；别人发起或参与的照旧要 owner 批准，无法发起审批的直接拒绝。可写通配，如 tool:*。',
+    '禁用压过一切，连 owner 也拒。免确认只在这一轮只有 owner 一个人时生效，不放宽等级；别人的一轮、有别人的话同在的一轮照旧要确认，产生不了审批，直接拒绝。可写通配，如 tool:*。',
   waivePattern:
-    '能力键或通配，如 tool:shell_exec、command:level、tool:*。只免以 owner 身份做的事的确认，别人发起或参与的照旧要 owner 批准',
+    '能力键或通配，如 tool:shell_exec、command:level、tool:*。只在这一轮只有 owner 一个人时免确认；别人的一轮、有别人的话同在的一轮照旧要确认，产生不了审批，直接拒绝',
   ownerOnly: '只有 owner 可管理权限',
   targetFormat: '目标格式：<platform:userId>',
   badGroupName: '组名只收字母、数字、连字符、下划线与中文，不以连字符开头：{name}',

@@ -265,7 +265,7 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
           result,
           toolCallContext: {
             sessionId,
-            participants: [{ platform: 'webui', userId: 'console' }],
+            actor: { platform: 'webui', userId: 'console' },
             turnId,
             callId,
             signal,
@@ -915,7 +915,7 @@ describe('条目', () => {
         result: '{"ok":true}',
         toolCallContext: {
           sessionId: ROOM,
-          participants: [{ platform: 'onebot', userId: '30001' }],
+          actor: { platform: 'onebot', userId: '30001' },
           turnId: t.turnId,
           callId,
         },
@@ -2706,7 +2706,7 @@ describe('接 agent 与网关', () => {
           sessionId: ctx.sessionId,
           turnId: ctx.turnId,
           callId: ctx.callId,
-          origin: { kind: 'hand', participants: [{ platform: 'webui', userId: 'console' }] },
+          origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
           tool: PROBE,
           args: { q: 1 },
           rule: '<规则>',

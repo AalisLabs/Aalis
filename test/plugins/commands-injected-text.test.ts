@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 async function setup(schedulerConfig: Record<string, unknown> = {}) {
-  // 建子任务与追问 2 级加确认：owner 的长期授权里有这两项，她一个人的回合不问
+  // 建子任务与追问 2 级加确认：owner 的长期授权里有这两项，她的一轮不问
   const { app } = hostedApp({ restrictedPolicy: { allow: ['tool:create_subtask', 'tool:send_to_subtask'] } });
   apps.push(app);
   await registerHubs(app);
@@ -119,7 +119,7 @@ describe('真人入站与经 owner 审批的注入：照常执行', () => {
 });
 
 describe('其余带 source 的注入：不过指令解析，当普通消息交给她', () => {
-  const ownerCall = { sessionId: PARENT, ...OWNER, participants: [OWNER] };
+  const ownerCall = { sessionId: PARENT, ...OWNER, actor: OWNER };
 
   it('子任务的任务正文', async () => {
     const s = await setup();
@@ -158,7 +158,7 @@ describe('其余带 source 的注入：不过指令解析，当普通消息交�
       },
       runId: 'r1',
       vars: {},
-      toolCallContext: { sessionId: 'webui:s1', participants: [OWNER] },
+      toolCallContext: { sessionId: 'webui:s1', actor: OWNER },
       signal: new AbortController().signal,
     });
     await done;
@@ -179,7 +179,7 @@ describe('其余带 source 的注入：不过指令解析，当普通消息交�
         sessionId: 'webui:s1',
         platform: 'webui',
         source: 'bg:bg-1',
-        fromTurn: { ...OWNER, participants: [OWNER] },
+        fromTurn: { ...OWNER, actor: OWNER },
         hostNotice: { kind: BACKGROUND_TASK_NOTICE, id: 'bg-1' },
       },
     ],

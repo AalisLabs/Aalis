@@ -1159,7 +1159,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       .sessionManager.use.createSession({ name: '审批探针' });
     await stack.app.bind({ approvals }).approvals.use.request({
       sessionId,
-      origin: { kind: 'autonomous', participants: [{ platform: 'webui', userId: 'console' }] },
+      origin: { kind: 'autonomous', actor: { platform: 'webui', userId: 'console' } },
       tool: DEPLOY,
       args: { command: COMMAND },
       rule: 'e2e',
@@ -2044,7 +2044,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   }, 90_000);
 
   it('子会话：「后台」标签按会话树列出子会话，带状态、耗时与 token；停掉父会话在等的那个，父会话的等待随即返回，「全部停止」停掉余下的；子会话页的路径逐层退回；父会话用量的累计含子会话', async () => {
-    // 建子任务 2 级加确认：owner 的长期授权（免确认白名单）里有它，她一个人的回合不问
+    // 建子任务 2 级加确认：owner 的长期授权（免确认白名单）里有它，她的一轮不问
     const stack = await startStack({}, [subtaskPlugin], undefined, {
       restrictedPolicy: { allow: ['tool:create_subtask'] },
     });

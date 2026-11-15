@@ -56,7 +56,7 @@ const WITH_OWNER_FACES: Record<string, Record<string, unknown>> = Object.fromEnt
 /** WebUI 入口往群房间发消息时的调用上下文：授权身份是 owner 的控制台身份 */
 const WEBUI_INTO_GROUP = { sessionId: GROUP, platform: 'webui', userId: 'console' };
 
-/** 记下的处理函数：上下文没写参与者的按一条消息的口径补上（toolContext） */
+/** 记下的处理函数：上下文没写授权身份的按一条消息的口径补上（toolContext） */
 type ToolHandler = (args: Record<string, unknown>, ctx: RequestDraft) => Promise<string>;
 
 const apps: App[] = [];

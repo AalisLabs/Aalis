@@ -91,7 +91,6 @@ export default defineLocale<Source>()({
   intentUnreachable:
     'Operation cancelled: {capability} needs confirmation from the sender in person, but this command was not typed by a person, so it cannot be confirmed',
   intentDeclined: 'Operation cancelled: {capability} was not confirmed by the sender',
-  nobodyCan: "Nobody among this turn's participants can do this",
   approvalsAbsent:
     'Operation cancelled: {capability} needs approval, but the approval service is absent (provided by @aalis/plugin-session-server)',
   operationsDescription:
@@ -102,9 +101,9 @@ export default defineLocale<Source>()({
   confirmSession: 'Every time (the waiver list can waive it)',
   confirmAlways: 'Every time (only a confirmation override set to off waives it)',
   rulesDescription:
-    'Deny rules override everything, owners included. Waiving confirmation only applies to what is done as an owner and does not lower levels; anything started or joined by others still needs owner approval, and is refused where no approval can be raised. Wildcards such as tool:* are accepted.',
+    'Deny rules override everything, owners included. Waiving confirmation only applies when the owner is alone in this turn and does not lower levels; a turn of someone else, or one that also has messages from others, still needs confirmation, cannot raise an approval and is refused. Wildcards such as tool:* are accepted.',
   waivePattern:
-    'A capability key or wildcard, such as tool:shell_exec, command:level, tool:*. Only waives confirmation for what is done as an owner; anything started or joined by others still needs owner approval',
+    'A capability key or wildcard, such as tool:shell_exec, command:level, tool:*. Only waives confirmation when the owner is alone in this turn; a turn of someone else, or one that also has messages from others, still needs confirmation, cannot raise an approval and is refused',
   ownerOnly: 'Only an owner can manage permissions',
   targetFormat: 'Target format: <platform:userId>',
   badGroupName:

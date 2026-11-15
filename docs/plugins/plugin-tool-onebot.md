@@ -57,7 +57,7 @@ export default definePlugin({
 | `onebot_set_group_special_title` | 设置专属头衔 |
 | `onebot_set_group_admin` | 设置/取消管理员 |
 | `onebot_delete_msg` | 撤回消息（需 message_id，撤回他人消息需管理员） |
-| `onebot_recall_self` | 撤回机器人自己最近发的消息（无需 message_id，可 count 撤回最近 N 条）；`group_id`、`user_id`、`self_id` 指到的目标会话按会话管理的跨会话规则判，与 `onebot_get_msg` 同样经 `approveFor` 逐个参与者判，不放行时在读发出记录之前回原因，不撤回 |
+| `onebot_recall_self` | 撤回机器人自己最近发的消息（无需 message_id，可 count 撤回最近 N 条）；`group_id`、`user_id`、`self_id` 指到的目标会话按会话管理的跨会话规则判，与 `onebot_get_msg` 同样经 `approveFor` 按这一轮的授权身份判，不放行时在读发出记录之前回原因，不撤回 |
 
 ### 群信息查询（`groupInfo.enabled`）
 
@@ -67,8 +67,8 @@ export default definePlugin({
 | `onebot_get_group_member_info` | 单个成员信息 |
 | `onebot_get_group_member_list` | 群成员列表，支持关键词、角色筛选与分页 |
 | `onebot_get_group_honor_info` | 群荣誉（龙王、群聊之火等） |
-| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话过会话管理的跨会话规则（几处之一过得了就行，经 `approveFor` 逐个参与者判）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
-| `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话按会话管理的跨会话规则判，经工具调用上下文的 `approveFor` 逐个参与者判（某个参与者自己私聊里的、别人过不了的发一道参与者审批由他本人批），规则不放行时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）拒绝 |
+| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话过会话管理的跨会话规则（几处之一过得了就行，经 `approveFor` 按这一轮的授权身份判）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
+| `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话按会话管理的跨会话规则判，经工具调用上下文的 `approveFor` 按这一轮的授权身份判，规则不放行时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）拒绝 |
 | `onebot_get_self_mute_status` | 查询机器人在某群被禁言剩余时长 |
 | `onebot_list_self_mutes` | 列出所有"我在被禁言"的群 |
 

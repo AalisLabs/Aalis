@@ -37,7 +37,7 @@ export const sessionTmpIn = (dataDir: string, sessionId: string) =>
 export const ownerTurn = (sessionId: string): OriginTurn => ({
   sessionId,
   ...OWNER_TURN,
-  participants: [OWNER_TURN],
+  actor: OWNER_TURN,
   inbound: {},
 });
 

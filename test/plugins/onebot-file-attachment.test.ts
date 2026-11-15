@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { authority, type OriginTurn } from '../../packages/api-authority/src/index.js';
+import { authority, type OriginTurn, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -341,6 +341,7 @@ async function boot(
       isOwner,
       ownerOn: (p: string) => (p === 'onebot' ? { userId: '30001' } : undefined),
       principalOf: (turn: OriginTurn) => principalKind(turn, isOwner),
+      turnActorOf: ([first]: readonly UserIdentity[]) => first,
     } as never);
     await app.plugins.register(gatewayPlugin);
   }

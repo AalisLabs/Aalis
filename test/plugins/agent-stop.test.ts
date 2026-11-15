@@ -33,16 +33,16 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 
 // ════════════════════════════════════════════════════════════
-// /stop（plugin-agent 登记）：停下本会话在跑的一轮，做法同停止键，排着的照常开下一轮。这一轮的参与者（进了这一轮的各条输入
-// 按 originTurnOf 算：真人的话是发言者，续做是发起它的那一轮的参与者，定时任务是建它的人）与 owner 能停，不看等级；排队中、
-// 待插入的不算，没有账号的不算任何人。同一份实现，终端、QQ 私聊与群里一样。@ 她或引用她的消息发的 /stop（QQ 客户端在开头插一个
+// /stop（plugin-agent 登记）：停下本会话在跑的一轮，做法同停止键，排着的照常开下一轮。这一轮里说过话的人（进了这一轮的各条
+// 输入的授权身份，按 actorOf 算：真人的话是发言者，续做是发起它的那一轮的授权身份，定时任务是建它的人）与 owner 能停，不看等级；
+// 排队中、待插入的不算，没有账号的不算任何人。同一份实现，终端、QQ 私聊与群里一样。@ 她或引用她的消息发的 /stop（QQ 客户端在开头插一个
 // 对她的 @，正文经 OneBot 适配器的解析函数造出）照样是指令，开头 @ 的是别人时不是。
 // 经真实的网关、指令与权限插件（owner 是配置里的 QQ 号与本机的 console），模型是能阻塞某一次调用的替身。
 // ════════════════════════════════════════════════════════════
 
 const STOPPED = '已停下这一轮';
 const IDLE = '没有在跑的一轮';
-const DENIED = '只有参与这一轮的人和 owner 能停';
+const DENIED = '只有这一轮里说过话的人和 owner 能停';
 const PROBE = 'zz_stop_probe';
 
 /** 机器人账号 */
@@ -190,6 +190,14 @@ describe('/stop 的判据：群里', () => {
     expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
   });
 
+  it('别的平台上账号与这一轮里的群友相同的人不是他：被拒，这一轮照常执行完毕', async () => {
+    const { s, done } = await groupTurn('joined');
+    await s.say({ ...GROUP, platform: 'zz-other', userId: A.userId }, '/stop');
+    expect(s.replies(GROUP.sessionId)).toEqual([DENIED]);
+    await done();
+    expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
+  });
+
   it.each([
     ['插话开这一轮的群友', { ...GROUP, ...A }],
     ['插进这一轮的群友', { ...GROUP, ...B }],
@@ -211,7 +219,7 @@ describe('/stop 的判据：注入开的一轮', () => {
       {
         source: 'bg:bg_x_1',
         hostNotice: { kind: 'background', id: 'bg_x_1' },
-        fromTurn: { platform: A.platform, userId: A.userId, participants: [A] },
+        fromTurn: { platform: A.platform, userId: A.userId, actor: A },
       },
     ],
     ['他建的定时任务开的一轮', { source: 'scheduler', actor: A }],
@@ -224,6 +232,25 @@ describe('/stop 的判据：注入开的一轮', () => {
     expect(s.replies(DM.sessionId)).toEqual([STOPPED]);
     await turn;
     expect(s.outcomes()).toEqual([['<续>', 'aborted']]);
+  });
+
+  it.each([
+    ['原来那一轮里的群友被拒，这一轮照常回完', { ...GROUP, ...A }, DENIED, 'replied'],
+    ['owner 能停', { ...GROUP, ...OWNER_QQ }, STOPPED, 'aborted'],
+  ] as const)('几个人的话同在的那一轮里发起的后台任务的结束通知开的一轮（授权身份是带等级的无主体）：%s', async (_name, where, reply, outcome) => {
+    const s = await boot();
+    const held = s.model.hold(1);
+    const turn = s.say({ sessionId: GROUP.sessionId, platform: A.platform }, '<续>', {
+      source: 'bg:bg_x_1',
+      hostNotice: { kind: 'background', id: 'bg_x_1' },
+      fromTurn: { platform: A.platform, actor: { platform: A.platform, userId: '', level: 0 } },
+    });
+    await held.entered;
+    await s.say(where, '/stop');
+    expect(s.replies(GROUP.sessionId)).toEqual([reply]);
+    held.release();
+    await turn;
+    expect(s.outcomes()).toEqual([['<续>', outcome]]);
   });
 
   it.each([

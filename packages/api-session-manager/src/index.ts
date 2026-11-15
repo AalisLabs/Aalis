@@ -258,7 +258,7 @@ export function isUnfiled(session: Pick<SessionInfo, 'originPlatform' | 'created
 /**
  * 房间类别：这个会话的受众里有谁。owner-only 是受众只有 owner 的会话，room 是受众里有别人的，internal 是没有受众的内部会话
  * 与判不出的。用在按受众定的行为上，如网关对受众只有 owner 的会话跳过触发与流控、摘要模板、检查点的默认范围、发送者前缀；
- * 另有一处按它定能不能取：api-media 本机文件判法里非人回合的条款（只有一位参与者、他是 owner、类别不是 room 的能取）
+ * 另有一处按它定能不能取：api-media 本机文件判法里非人回合的条款（这一轮的授权身份是 owner、类别不是 room 的能取）
  */
 export type RoomClass = 'owner-only' | 'room' | 'internal';
 
@@ -402,9 +402,9 @@ export interface SessionManagerService {
   // ---- 取别的会话的东西 ----
 
   /**
-   * 当前会话 current 能不能取会话 target 的东西（历史、媒体）。principal 是这次动作的一个授权身份：取用类工具经工具调用上下文的
-   * approveFor 逐个参与者传，按条过滤的与回复里的标记传 actingIdentity（几个人时是无主体，账号为空的与不传一样），不是谁要的
-   * 取用（跨会话历史的被动注入）不传。依次：
+   * 当前会话 current 能不能取会话 target 的东西（历史、媒体）。principal 是这次动作的授权身份：取用类工具经工具调用上下文的
+   * approveFor 传，按条过滤的与回复里的标记直接传这一轮的授权身份（无主体的账号为空，与不传一样），不是谁要的取用（跨会话历史的
+   * 被动注入）不传。依次：
    * 1. 同一会话 id，或两边的根会话都判得出且是同一个（同一棵会话树）：放行
    * 2. 任一边的根会话判不出（不在会话表里、父会话链断了、按 id 兜底建档的空记录、有出生平台却没有聊天窗口）：拒绝
    * 3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等；全部不比。根会话的平台：IM 房间取出生平台，owner 的面

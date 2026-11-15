@@ -115,7 +115,7 @@ describe('ToolCallContext.inbound：agent 工具循环填写本回合的入站�
       actor: { platform: 'test', userId: 'u1' },
     });
     expect(ctx?.inbound?.source).toBe('scheduler');
-    expect(ctx?.participants).toEqual([{ platform: 'test', userId: 'u1' }]);
+    expect(ctx?.actor).toEqual({ platform: 'test', userId: 'u1' });
   });
 });
 
@@ -136,7 +136,7 @@ describe('agent:llm:before 带这一轮的中止信号', () => {
 
 describe('续做：工具调用上下文取发起它的那一轮（通知的 fromTurn）', () => {
   const QQ = '10001';
-  const from = { platform: 'onebot', userId: QQ, participants: [{ platform: 'onebot', userId: QQ }] };
+  const from = { platform: 'onebot', userId: QQ, actor: { platform: 'onebot', userId: QQ } };
   const notice = (fromTurn?: FromTurn): IncomingMessage => ({
     content: '后台任务 bg_0a1b2c_1（exec）失败：退出码 1，用时 3 秒。结果与输出用 background_output 查看。',
     sessionId: SESSION,
@@ -146,10 +146,10 @@ describe('续做：工具调用上下文取发起它的那一轮（通知的 fro
     hostNotice: { kind: 'background-task', id: 'bg_0a1b2c_1' },
   });
 
-  it('安全：带 fromTurn：探针上下文的 userId 取它的发言者、参与者取它的参与者，inbound 带着它；归档不认它', async () => {
+  it('安全：带 fromTurn：探针上下文的 userId 取它的发言者、授权身份取它的 actor，inbound 带着它；归档不认它', async () => {
     const { ctx, llmBeforeSources, history } = await observedAgentTurn(notice(from));
     expect(ctx?.userId).toBe(QQ);
-    expect(ctx?.participants).toEqual([{ platform: 'onebot', userId: QQ }]);
+    expect(ctx?.actor).toEqual({ platform: 'onebot', userId: QQ });
     expect(ctx?.inbound).toEqual({ source: 'bg:bg_0a1b2c_1', fromTurn: from });
     expect(ctx?.platform).toBe('onebot');
     expect(llmBeforeSources).toEqual(['bg:bg_0a1b2c_1', 'bg:bg_0a1b2c_1']);
@@ -159,10 +159,10 @@ describe('续做：工具调用上下文取发起它的那一轮（通知的 fro
     expect(archived?.metadata?.userId).toBeUndefined();
   });
 
-  it('安全：不延续调用的宿主通知：探针上下文的 userId 为 undefined，参与者是通知自己的 actor', async () => {
+  it('安全：不延续调用的宿主通知：探针上下文的 userId 为 undefined，授权身份是通知自己的 actor', async () => {
     const { ctx } = await observedAgentTurn(notice());
     expect(ctx?.userId).toBeUndefined();
-    expect(ctx?.participants).toEqual([selfInitiatedActor('onebot')]);
+    expect(ctx?.actor).toEqual(selfInitiatedActor('onebot'));
     expect(ctx?.inbound).toEqual({ source: 'bg:bg_0a1b2c_1' });
   });
 });

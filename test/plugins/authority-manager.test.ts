@@ -25,6 +25,54 @@ describe('isOwner', () => {
   });
 });
 
+describe('turnActorOf：一轮的授权身份', () => {
+  const m = new AuthorityManager(
+    mkConfig({ owners: [{ platform: 'onebot', userId: 'boss' }] }),
+    silentLogger(),
+    noFileStorage,
+  );
+  m.setUserLevel(onebot('1'), 1);
+  m.setUserLevel(onebot('2'), 2);
+  m.setUserLevel(onebot('banned'), -1);
+  /** 带等级的无主体 */
+  const nobody = (level: number, platform = 'onebot') => ({ platform, userId: '', level });
+
+  it('只有一个时就是他；同一个人的几条取先出现的；owner 的两个账号是同一个人、取先出现的', () => {
+    const only = onebot('2');
+    expect(m.turnActorOf([only])).toBe(only);
+    const first = onebot('2');
+    expect(m.turnActorOf([first, onebot('2'), onebot('2')])).toBe(first);
+    const webui = { platform: 'webui', userId: 'console' };
+    expect(m.turnActorOf([webui, onebot('boss')])).toBe(webui);
+    const boss = onebot('boss');
+    expect(m.turnActorOf([boss, webui])).toBe(boss);
+  });
+
+  it('不是同一个人：无主体，等级是各人有效等级里最低的（owner 高于任何等级），不论先后；平台取第一个的', () => {
+    expect(m.turnActorOf([onebot('boss'), onebot('stranger')])).toEqual(nobody(0));
+    expect(m.turnActorOf([onebot('2'), onebot('1')])).toEqual(nobody(1));
+    expect(m.turnActorOf([onebot('1'), onebot('2')])).toEqual(nobody(1));
+    expect(m.turnActorOf([{ platform: 'webui', userId: 'console' }, onebot('2')])).toEqual(nobody(2, 'webui'));
+    expect(
+      m.turnActorOf([onebot('2'), { platform: 'zz-other', userId: '2' }]),
+      '别的平台上账号相同的不是同一个人',
+    ).toEqual(nobody(0));
+  });
+
+  it('里面有被封禁的人：等级为负', () => {
+    expect(m.turnActorOf([onebot('2'), onebot('banned')])).toEqual(nobody(-1));
+  });
+
+  it('几个无主体不算同一个人：交出带最低等级的无主体，不带等级的按默认等级；只有一个时原样交回，带不带等级都不改', () => {
+    const idle = { platform: 'onebot', userId: '' };
+    expect(m.turnActorOf([nobody(2), idle])).toEqual(nobody(0));
+    expect(m.turnActorOf([idle, nobody(-1)])).toEqual(nobody(-1));
+    const only = nobody(2);
+    expect(m.turnActorOf([only])).toBe(only);
+    expect(m.turnActorOf([idle])).toBe(idle);
+  });
+});
+
 describe('authorize（deny > owner > level>=minLevel）', () => {
   it('默认等级(0)：public 放行、restricted 拒', () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
@@ -61,6 +109,31 @@ describe('authorize（deny > owner > level>=minLevel）', () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
     m.setUserLevel(onebot('1'), -1);
     expect(m.authorize(onebot('1'), { capability: 'tool:weather', visibility: 'public' })).not.toBeNull();
+  });
+
+  it('带等级的无主体按那个等级判：等级 1 的过门槛 1、过不了门槛 2；不带等级的无主体照旧是默认等级', () => {
+    const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
+    const sensitive = { capability: 'tool:x', visibility: 'restricted' as const, risk: 'sensitive' as const };
+    const dangerous = { capability: 'tool:y', visibility: 'restricted' as const, risk: 'dangerous' as const };
+    const one = { platform: 'onebot', userId: '', level: 1 };
+    expect(m.authorize(one, sensitive)).toBeNull();
+    expect(toSource(m.authorize(one, dangerous))).toContain('需等级 2（当前 1）');
+    expect([m.meetsLevel(one, 1), m.meetsLevel(one, 2)]).toEqual([true, false]);
+    expect(toSource(m.authorize({ platform: 'onebot', userId: '' }, sensitive))).toContain('需等级 1（当前 0）');
+  });
+
+  it('组的放行不生效：0 级的甲在组里、组放行门槛 2 的工具，甲一个人的一轮过，与乙同在的一轮（turnActorOf 交出的身份）不过', () => {
+    const m = new AuthorityManager(mkConfig({ authorityGroups: { ops: ['tool:x'] } }), silentLogger(), noFileStorage);
+    const x = { capability: 'tool:x', visibility: 'restricted' as const };
+    m.setUserGroups(onebot('a'), ['ops']);
+    expect(m.authorize(m.turnActorOf([onebot('a')]), x)).toBeNull();
+    expect(toSource(m.authorize(m.turnActorOf([onebot('a'), onebot('b')]), x))).toContain('需等级 2（当前 0）');
+  });
+
+  it('有账号的身份带了等级不看：按登记的等级判', () => {
+    const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
+    const dangerous = { capability: 'tool:y', visibility: 'restricted' as const, risk: 'dangerous' as const };
+    expect(toSource(m.authorize({ ...onebot('1'), level: 5 }, dangerous))).toContain('需等级 2（当前 0）');
   });
 
   it('authorityOverrides 调单操作门槛为任意整数', () => {

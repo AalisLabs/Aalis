@@ -26,7 +26,7 @@ import { asText, isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { z } from 'zod';
 
 /** 协议版本（0.x 三段，见文件头）：握手时比的部分不同即断开。0.20 那一代报两段的 1.0 */
-export const SESSION_PROTOCOL_VERSION = '0.3.0';
+export const SESSION_PROTOCOL_VERSION = '0.4.0';
 
 /** 给人看的文字：服务端交出字符串或文字对象，发出前按全局层的语言渲染成字符串 */
 const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
@@ -661,10 +661,10 @@ export const ApprovalSchema = z.object({
   sessionId: z.string(),
   turnId: z.string().optional(),
   callId: z.string().optional(),
-  /** 发起回合的类别与参与者（授权身份） */
+  /** 发起回合的类别与这一轮的授权身份 */
   origin: z.object({
     kind: z.enum(['hand', 'autonomous']),
-    participants: z.array(z.object({ platform: z.string(), userId: z.string() })),
+    actor: z.object({ platform: z.string(), userId: z.string() }),
   }),
   target: z.literal('tool'),
   tool: z.string(),

@@ -14,7 +14,7 @@ owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上
 
 与 [api-platform](../services/platform.md) 的分工：平台契约管 Aalis 接入外部聊天平台（连接、账号、按会话发消息），每个 IM 适配器一个实例；会话协议管 owner 自己的客户端怎么看到和操作会话，IM 房间经平台契约产生会话，owner 经会话协议看到同一批会话。
 
-**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.3.0`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
+**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.4.0`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
 
 ## 帧
 
@@ -314,7 +314,7 @@ interface BackgroundTask {
 
 ## 在场与审批
 
-需要批准的工具调用（要 owner 确认的，或这一轮的参与者里有人自己做不了的）以审批对象的形式出现，对象与规则见 [api-approval](./api-approval.md)。每条连接都在它所在的审批面上（传输层登记的那一个，握手回它的登记名）；在场上报与应答都记在这个审批面的登记身份名下，连接自己报不了别的面。
+需要批准的工具调用（如要 owner 确认的）以审批对象的形式出现，对象与规则见 [api-approval](./api-approval.md)。每条连接都在它所在的审批面上（传输层登记的那一个，握手回它的登记名）；在场上报与应答都记在这个审批面的登记身份名下，连接自己报不了别的面。
 
 | 方法或通知 | 参数 | 结果 |
 |---|---|---|
@@ -335,7 +335,7 @@ interface Approval {
   sessionId: string;
   turnId?: string;
   callId?: string;            // 工具卡的 itemId
-  origin: { kind: 'hand' | 'autonomous'; participants: { platform: string; userId: string }[] };
+  origin: { kind: 'hand' | 'autonomous'; actor: { platform: string; userId: string } };
   target: 'tool';
   tool: string;
   facts: { command?: string; cwd?: string; diff?: { path: string; patch: string }; params: Record<string, unknown> };

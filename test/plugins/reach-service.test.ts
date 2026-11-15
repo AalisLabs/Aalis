@@ -22,7 +22,7 @@ import { recordRoom } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及服务：按一次工具调用签发凭据。主体取权限服务的 principalOf，场所与绑定取会话管理里的记录，档位固定为工作区档、
-// 越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，主体按这次调用的参与者，批过的按批的人；本会话临时区按需建、
+// 越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，主体按这次调用的授权身份；本会话临时区按需建、
 // 随会话删、定期清扫。
 // ════════════════════════════════════════════════════════════
 
@@ -71,7 +71,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     sessionId,
     platform: 'onebot',
     userId,
-    participants: [{ platform: 'onebot', userId }],
+    actor: { platform: 'onebot', userId },
     inbound: {},
   });
 
@@ -88,21 +88,19 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     expect(await exec(handTurn(GROUP, MEMBER)), '群成员').toBe('none');
     expect(await exec(handTurn(MEMBER_DM, MEMBER)), '别人私聊里的对方').toBe('none');
     expect(
-      await exec({ sessionId: webui, platform: 'webui', participants: [OWNER_TURN], inbound: { source: 'scheduler' } }),
+      await exec({ sessionId: webui, platform: 'webui', actor: OWNER_TURN, inbound: { source: 'scheduler' } }),
       'owner 建的定时任务',
     ).toBe('none');
     expect(
       await exec({
         sessionId: GROUP,
         platform: 'onebot',
-        participants: [{ platform: 'onebot', userId: '' }],
+        actor: { platform: 'onebot', userId: '' },
         inbound: { source: 'idle-trigger' },
       }),
       '空闲开话题',
     ).toBe('none');
-    expect(await exec({ sessionId: webui, platform: 'mcp', participants: [OWNER_TURN] }), '没有回合的调用').toBe(
-      'none',
-    );
+    expect(await exec({ sessionId: webui, platform: 'mcp', actor: OWNER_TURN }), '没有回合的调用').toBe('none');
   });
 
   it('owner 在群里亲手发起：主目录是默认工作区目录', async () => {
@@ -131,7 +129,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
           sessionId: GROUP,
           platform: 'onebot',
           source: 'bg:bg_1',
-          fromTurn: { platform: 'onebot', userId, participants: [identity] },
+          fromTurn: { platform: 'onebot', userId, actor: identity },
         },
       ]);
     };
@@ -168,7 +166,7 @@ describe('场所、绑定与档位', () => {
       sessionId: OWNER_DM,
       platform: 'onebot',
       userId: OWNER_QQ,
-      participants: [{ platform: 'onebot', userId: OWNER_QQ }],
+      actor: { platform: 'onebot', userId: OWNER_QQ },
       inbound: {},
     });
     const requests: ReachRequest[] = [
@@ -291,9 +289,9 @@ describe('子任务随派它的那一轮', () => {
     return originTurnOf([message]);
   };
   /** owner 在 WebUI 亲手那一轮 */
-  const OWNER_HAND: FromTurn = { platform: 'webui', userId: 'console', participants: [OWNER_TURN] };
+  const OWNER_HAND: FromTurn = { platform: 'webui', userId: 'console', actor: OWNER_TURN };
   /** owner 建的定时任务那一轮 */
-  const SCHEDULED: FromTurn = { platform: 'webui', participants: [OWNER_TURN], source: 'scheduler' };
+  const SCHEDULED: FromTurn = { platform: 'webui', actor: OWNER_TURN, source: 'scheduler' };
 
   it('owner 亲手那一轮派的（那一轮没签发过凭据）：子任务与父会话一样，写自己的临时区；子任务里转后台的调用的续做随之', async () => {
     const { host, paths, sm, svc, webui } = await start();
@@ -310,13 +308,13 @@ describe('子任务随派它的那一轮', () => {
       sessionId: child,
       platform: 'webui',
       userId: `parent:${webui}`,
-      participants: [OWNER_TURN],
+      actor: OWNER_TURN,
       inbound: {
         source: 'bg:bg_1',
         fromTurn: {
           platform: 'webui',
           userId: `parent:${webui}`,
-          participants: [OWNER_TURN],
+          actor: OWNER_TURN,
           source: 'subtask',
           fromTurn: OWNER_HAND,
         },
@@ -344,14 +342,14 @@ describe('子任务随派它的那一轮', () => {
       sessionId: GROUP,
       platform: 'onebot',
       userId: OWNER_QQ,
-      participants: [{ platform: 'onebot', userId: OWNER_QQ }],
+      actor: { platform: 'onebot', userId: OWNER_QQ },
       inbound: {},
     });
     expect(owner.exec, 'owner 那一轮自己有').toBe('sandbox');
     const child = (await sm.createChildSession(GROUP, {})).id;
     const member = { platform: 'onebot', userId: MEMBER };
     const turn = await dispatch(host, child, GROUP, {
-      fromTurn: { platform: 'onebot', userId: MEMBER, participants: [member] },
+      fromTurn: { platform: 'onebot', userId: MEMBER, actor: member },
     });
     expect((await svc.forCall(turn)).exec).toBe('none');
   });
@@ -508,7 +506,7 @@ describe('本会话临时区', () => {
       sessionId: GROUP,
       platform: 'onebot',
       userId: MEMBER,
-      participants: [{ platform: 'onebot', userId: MEMBER }],
+      actor: { platform: 'onebot', userId: MEMBER },
       inbound: {},
     });
     expect(existsSync(tmpOf(GROUP))).toBe(false);

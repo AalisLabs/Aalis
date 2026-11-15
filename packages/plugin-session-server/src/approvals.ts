@@ -2,12 +2,12 @@
 // 审批（契约见 @aalis/api-approval）：发起、在场、排队、频率上限、应答核验、结算、回给模型的话与审计。
 //
 // 审批只有一种，发起方给出这一张谁能批（canAnswer）并标出只有 owner 能批的。人亲手发起的一轮（含它的续做与它派出的子任务，
-// 类别沿发起它的那一轮读，不论在哪个会话）、参与者里有人能批才能产生审批，其余直接拒绝，不推给任何审批面。
+// 类别沿发起它的那一轮读，不论在哪个会话）、这一轮的授权身份能批才能产生审批，其余直接拒绝，不推给任何审批面。
 // 推给谁、算谁在场、认谁的应答是一条规则：客户端的身份能批这一张，且它的接入覆盖这张审批：没限定的（WebUI、终端）全部覆盖；
 // 限定了群窗口的覆盖根会话是这个窗口的（连同它的子会话）、不是只有 owner 能批的；IM 私聊只覆盖只有 owner 能批的、这一轮的
-// 参与者里有它、审批所在会话的根会话经这个机器人账号的。最近一次活动在 10 分钟内、或推给它的卡还没结的算在场；上报离开时推给
+// 授权身份就是它、审批所在会话的根会话经这个机器人账号的。最近一次活动在 10 分钟内、或推给它的卡还没结的算在场；上报离开时推给
 // 它、还没结的卡对它算没收到，报某一张没送到时只这一张对它算没收到，变为在场时补推。发起时没人在场直接拒绝。同一会话的审批
-// 排队，一次只推出一张卡，等待从推出那一刻算起；频率上限按根会话连同它的子会话合计，只有 owner 能批的与参与者审批各算各的。
+// 排队，一次只推出一张卡，等待从推出那一刻算起；频率上限按根会话连同它的子会话合计，只有 owner 能批的与别的审批各算各的。
 // 子会话里的审批对象带来源链（根会话以下的各级子会话）。等满 300 秒、覆盖它的在场客户端都离开且 30 秒内没有回来、回合结束或
 // 中止、服务停止时结算。
 // 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人能批这一张，内容哈希一致。
@@ -154,7 +154,7 @@ function hashOf(req: ApprovalRequest): string {
 const REASONS: Record<Exclude<ApprovalSource, 'answer'>, [reason: string, again: string]> = {
   absent: ['没人在场，没有人能批准', '有能批的人在场时可以再申请；不要换别的办法绕过，先说明需要批准什么'],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
-  ineligible: ['这一轮里没有 owner 的话，要 owner 确认的操作不能执行', '不能；不要换别的办法绕过'],
+  ineligible: ['这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行', '不能；不要换别的办法绕过'],
   'rate-limit': [
     `这个会话树（根会话连同各级子会话）${RATE_WINDOW_MS / 60_000} 分钟内的同一种审批已达 ${RATE_LIMIT} 张的上限`,
     '稍后可以；先停下来说明在做什么',
@@ -213,14 +213,15 @@ export function createApprovals(deps: ApprovalDeps) {
 
   /**
    * 接入覆盖这张：没限定的全部覆盖；限定了群窗口的覆盖这个窗口发起的、不是只有 owner 能批的（群窗口是公开的面）；IM 私聊只覆盖
-   * 只有 owner 能批的、这一轮的参与者里有它、所在会话的根会话经这个机器人账号的
+   * 只有 owner 能批的、这一轮的授权身份就是它、所在会话的根会话经这个机器人账号的
    */
   const covers = ({ who, scope }: Attendee, { req, root }: Pending) => {
     if (scope === undefined) return true;
     if (scope.window !== undefined) return !req.ownerOnly && root?.id === scope.window;
     return (
       req.ownerOnly &&
-      req.origin.participants.some(p => p.platform === who.platform && p.userId === who.userId) &&
+      req.origin.actor.platform === who.platform &&
+      req.origin.actor.userId === who.userId &&
       root?.bot === scope.selfId
     );
   };
@@ -347,8 +348,8 @@ export function createApprovals(deps: ApprovalDeps) {
       waitedMs: now - pending.at,
     });
     pending.resolve(
-      state === 'approved' && by
-        ? { approvalId: pending.id, approved: true, by: by.attendee.who }
+      state === 'approved'
+        ? { approvalId: pending.id, approved: true }
         : {
             approvalId: pending.id,
             approved: false,
@@ -397,10 +398,10 @@ export function createApprovals(deps: ApprovalDeps) {
   }
 
   /**
-   * 频率额度记在哪：所在会话的根会话（根会话不在会话表里时退回会话自己），只有 owner 能批的与参与者审批各一份：群里别人的
-   * 参与者审批用满了，owner 在这里要她确认的照常推出
+   * 频率额度记在哪：所在会话的根会话（根会话不在会话表里时退回会话自己），只有 owner 能批的与别的审批各一份：群里别的审批用满
+   * 了，owner 在这里要她确认的照常推出
    */
-  const rateKey = ({ root, req }: Pending) => `${req.ownerOnly ? 'owner' : 'participant'}:${root?.id ?? req.sessionId}`;
+  const rateKey = ({ root, req }: Pending) => `${req.ownerOnly ? 'owner' : 'other'}:${root?.id ?? req.sessionId}`;
   const recentCards = (key: string, at: number) => (cards.get(key) ?? []).filter(t => at - t < RATE_WINDOW_MS);
 
   /** 发起时就结算的：服务已停、回合已中止、发起者不能产生审批、没人在场、超过频率上限 */
@@ -409,7 +410,7 @@ export function createApprovals(deps: ApprovalDeps) {
     const { origin } = req;
     if (closed) return ['cancelled', 'shutdown'];
     if (signal?.aborted) return ['cancelled', 'turn-ended'];
-    if (origin.kind !== 'hand' || !origin.participants.some(who => req.canAnswer(who))) return ['denied', 'ineligible'];
+    if (origin.kind !== 'hand' || !req.canAnswer(origin.actor)) return ['denied', 'ineligible'];
     if (present(at, pending).length === 0) return ['expired', 'absent'];
     if (recentCards(rateKey(pending), at).length >= RATE_LIMIT) return ['denied', 'rate-limit'];
     return undefined;

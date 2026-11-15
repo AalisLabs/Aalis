@@ -341,13 +341,6 @@ describe('跨会话历史过规则', () => {
     expect(out).not.toContain('<B 私聊原文>');
   });
 
-  it('几个人的一轮：recent_messages 不传授权身份，owner 与她私聊里的不在；只有她一个人时在', async () => {
-    const { save, recent } = await setup();
-    await save(PO, '<owner 私聊原文>');
-    expect(await recent({ participants: [OWNER, A] })).not.toContain('<owner 私聊原文>');
-    expect(await recent({ participants: [OWNER] })).toContain('<owner 私聊原文>');
-  });
-
   it('逐条过：同平台别的群的在，别人私聊的与别的平台的不在；每会话上限为 0、别人的私聊刷屏时照样取满上限条群消息', async () => {
     const { save, passive } = await setup({ limit: 3, perSessionLimit: 0 });
     for (const i of [1, 2, 3]) await save(G2, `<群二第${i}条>`);

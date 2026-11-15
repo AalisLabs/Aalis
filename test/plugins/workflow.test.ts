@@ -173,7 +173,7 @@ describe('workflow validateGraph', () => {
   });
 });
 
-/** 匿名运行的工具调用上下文：唯一的参与者是无主体 */
+/** 匿名运行的工具调用上下文：授权身份是无主体 */
 const ANONYMOUS_RUN = toolRequest({ sessionId: 'workflow::zz', platform: 'workflow' });
 
 describe('workflow runDag', () => {

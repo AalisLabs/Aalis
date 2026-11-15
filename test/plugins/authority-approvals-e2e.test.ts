@@ -27,7 +27,7 @@ import { client } from '../fixtures/session-client.js';
 // ════════════════════════════════════════════════════════════
 // 需要确认的工具调用 → 执行守卫 → owner 审批，整条接线：真实的工具注册表、权限插件与会话服务，
 // 一个 WebUI 审批面上有一条在场的 owner 连接。探针工具人人有权调用、声明需要确认，
-// 所以每一行只看这一轮的触发者：这一轮里有 owner 的话（人亲手发起，含它的续做与派出的子任务）就出卡，不论在哪个会话；
+// 所以每一行只看这一轮的触发者：这一轮的授权身份是 owner（人亲手发起，含它的续做与派出的子任务）就出卡，不论在哪个会话；
 // 其余直接拒、不推给任何面，模型收到对应的话。上下文按 agent 工具循环的填法构造。房间经原生入站收录。
 // ════════════════════════════════════════════════════════════
 
@@ -41,7 +41,7 @@ const MEMBER_DM = `onebot:10000:private:${MEMBER_QQ.userId}`;
 const PROBE = 'zz_confirm_probe';
 
 /** 审批服务回给模型的话（见 plugin-session-server 的 approvals.ts） */
-const INELIGIBLE = '这一轮里没有 owner 的话，要 owner 确认的操作不能执行';
+const INELIGIBLE = '这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行';
 
 const apps: App[] = [];
 const homes: string[] = [];
@@ -163,50 +163,50 @@ type Ctx = Omit<ToolCallRequest, 'turnId' | 'callId'>;
 const handTurn = (who: { platform: string; userId: string }): FromTurn => ({
   platform: who.platform,
   userId: who.userId,
-  participants: [who],
+  actor: who,
 });
 
-/** 子任务那一轮：按 plugin-subtask 的任务消息与 agent 的填法，发言者记作父会话，授权身份取派它的那一轮的参与者 */
+/** 子任务那一轮：按 plugin-subtask 的任务消息与 agent 的填法，发言者记作父会话，授权身份取派它的那一轮的 actor */
 const subtask = (sessionId: string, parent: string, from: FromTurn): Ctx => ({
   sessionId,
   platform: from.platform,
   userId: `parent:${parent}`,
-  participants: from.participants,
+  actor: from.actor,
   inbound: { source: 'subtask', fromTurn: from },
 });
 
 /** 定时任务那一轮：授权身份是创建者 owner */
-const SCHEDULED: FromTurn = { platform: 'webui', participants: [OWNER], source: 'scheduler' };
+const SCHEDULED: FromTurn = { platform: 'webui', actor: OWNER, source: 'scheduler' };
 
-/** 续做那一轮：按 agent 的填法，工具眼里是发起它的人在调，授权身份取发起它的那一轮的参与者 */
+/** 续做那一轮：按 agent 的填法，工具眼里是发起它的人在调，授权身份取发起它的那一轮的 actor */
 const resumed = (sessionId: string, from: FromTurn): Ctx => ({
   sessionId,
   platform: from.platform,
   userId: from.userId,
-  participants: from.participants,
+  actor: from.actor,
   inbound: { source: 'bg:bg_x_1', fromTurn: from },
 });
 
-describe('能产生审批的回合：这一轮里有 owner 的话，不论在哪个会话', () => {
+describe('能产生审批的回合：这一轮的授权身份是 owner，不论在哪个会话', () => {
   const rows: Array<[string, Ctx, { platform: string; userId: string }]> = [
-    ['owner 在 WebUI 亲手发起', { sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} }, OWNER],
+    ['owner 在 WebUI 亲手发起', { sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }, OWNER],
     [
       'owner 在自己的 QQ 私聊亲手发起（推到 WebUI）',
-      { sessionId: OWNER_DM, ...OWNER_QQ, participants: [OWNER_QQ], inbound: {} },
+      { sessionId: OWNER_DM, ...OWNER_QQ, actor: OWNER_QQ, inbound: {} },
       OWNER_QQ,
     ],
-    ['owner 在群里亲手发起', { sessionId: ROOM, ...OWNER_QQ, participants: [OWNER_QQ], inbound: {} }, OWNER_QQ],
-    ['owner 从 WebUI 往群里插话发起', { sessionId: ROOM, ...OWNER, participants: [OWNER], inbound: {} }, OWNER],
+    ['owner 在群里亲手发起', { sessionId: ROOM, ...OWNER_QQ, actor: OWNER_QQ, inbound: {} }, OWNER_QQ],
+    ['owner 从 WebUI 往群里插话发起', { sessionId: ROOM, ...OWNER, actor: OWNER, inbound: {} }, OWNER],
     ['owner 会话里后台任务结束后的续做', resumed(MINE, handTurn(OWNER)), OWNER],
     ['owner 在群里转到后台的调用，结束后的续做', resumed(ROOM, handTurn(OWNER_QQ)), OWNER_QQ],
   ];
 
-  it.each(rows)('%s：出卡，参与者是她，批准后执行，卡上带着回合与调用 id', async (_label, ctx, who) => {
+  it.each(rows)('%s：出卡，这一轮的授权身份是她，批准后执行，卡上带着回合与调用 id', async (_label, ctx, who) => {
     const s = await setup();
     const { ctx: full, result } = s.call(ctx);
     const approval = await s.card();
     expect(approval).toMatchObject({ sessionId: ctx.sessionId, turnId: full.turnId, callId: full.callId, tool: PROBE });
-    expect(approval.origin).toEqual({ kind: 'hand', participants: [who] });
+    expect(approval.origin).toEqual({ kind: 'hand', actor: who });
     expect(approval.facts.command).toBe('rm -rf build');
     expect(s.runs(), '批准之前不得执行').toBe(0);
     await s.answer(approval, 'approve');
@@ -217,7 +217,7 @@ describe('能产生审批的回合：这一轮里有 owner 的话，不论在哪
   it('批准后执行的参数与卡上的事实逐字一致（含 ESC 与 U+202E），也与发起调用时的参数一致', async () => {
     const s = await setup();
     const args = { command: 'cat notes\u202Etxt.sh \u001b[2K; rm -rf ./build' };
-    const { result } = s.call({ sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} }, undefined, {
+    const { result } = s.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }, undefined, {
       ...args,
     });
     const approval = await s.card();
@@ -228,9 +228,9 @@ describe('能产生审批的回合：这一轮里有 owner 的话，不论在哪
   });
 
   it.each([
-    ['owner 的会话', { sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} }],
-    ['owner 自己的 QQ 私聊', { sessionId: OWNER_DM, ...OWNER_QQ, participants: [OWNER_QQ], inbound: {} }],
-    ['群里', { sessionId: ROOM, ...OWNER_QQ, participants: [OWNER_QQ], inbound: {} }],
+    ['owner 的会话', { sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }],
+    ['owner 自己的 QQ 私聊', { sessionId: OWNER_DM, ...OWNER_QQ, actor: OWNER_QQ, inbound: {} }],
+    ['群里', { sessionId: ROOM, ...OWNER_QQ, actor: OWNER_QQ, inbound: {} }],
   ])('owner 拒绝（%s）：不执行，模型收到拒绝与说明，不指名应答人', async (_label, ctx) => {
     const s = await setup();
     const { result } = s.call(ctx);
@@ -248,7 +248,7 @@ describe('能产生审批的回合：这一轮里有 owner 的话，不论在哪
     const first = s.call(ctx);
     const approval = await s.card();
     expect(approval).toMatchObject({ sessionId: child, chain: [{ id: child, title: '整理资料' }] });
-    expect(approval.origin).toEqual({ kind: 'hand', participants: [OWNER] });
+    expect(approval.origin).toEqual({ kind: 'hand', actor: OWNER });
     await s.answer(approval, 'approve');
     expect((await first.result).content).toBe('ran');
 
@@ -261,7 +261,7 @@ describe('能产生审批的回合：这一轮里有 owner 的话，不论在哪
   it('等待中回合中止：审批撤销，不执行', async () => {
     const s = await setup();
     const turn = new AbortController();
-    const { result } = s.call({ sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} }, turn.signal);
+    const { result } = s.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }, turn.signal);
     await s.card();
     turn.abort();
     expect((await result).content).toContain('发起它的回合已结束');
@@ -271,10 +271,10 @@ describe('能产生审批的回合：这一轮里有 owner 的话，不论在哪
 
 describe('不能产生审批的回合：不推给任何面，模型收到对应的话', () => {
   const rows: Array<[string, Ctx, string]> = [
-    ['群成员在群里发起', { sessionId: ROOM, ...MEMBER_QQ, participants: [MEMBER_QQ], inbound: {} }, INELIGIBLE],
+    ['群成员在群里发起', { sessionId: ROOM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} }, INELIGIBLE],
     [
       'owner 建的定时任务（创建者回填成授权身份）',
-      { sessionId: MINE, platform: 'webui', participants: [OWNER], inbound: { source: 'scheduler' } },
+      { sessionId: MINE, platform: 'webui', actor: OWNER, inbound: { source: 'scheduler' } },
       INELIGIBLE,
     ],
     ['群成员那一轮派的子任务', subtask(`${ROOM}::abcd1234`, ROOM, handTurn(MEMBER_QQ)), INELIGIBLE],
@@ -285,7 +285,7 @@ describe('不能产生审批的回合：不推给任何面，模型收到对应�
         sessionId: `${MINE}::abcd1234`,
         platform: 'webui',
         userId: `parent:${MINE}`,
-        participants: [OWNER],
+        actor: OWNER,
         inbound: { source: 'subtask' },
       },
       INELIGIBLE,
@@ -301,10 +301,7 @@ describe('不能产生审批的回合：不推给任何面，模型收到对应�
   });
 
   it.each<[string, Ctx]>([
-    [
-      'owner 建的定时任务',
-      { sessionId: MINE, platform: 'webui', participants: [OWNER], inbound: { source: 'scheduler' } },
-    ],
+    ['owner 建的定时任务', { sessionId: MINE, platform: 'webui', actor: OWNER, inbound: { source: 'scheduler' } }],
     ['定时任务那一轮派的子任务', subtask(`${MINE}::abcd1234`, MINE, SCHEDULED)],
   ])('自主回合被拒记进审计（%s）：请求与决定成对，类别为 autonomous', async (_label, ctx) => {
     const s = await setup();
@@ -327,16 +324,16 @@ describe('群里没点名、被频率触发挑中的话按说话的人算', () =
     return originTurnOf([message]);
   };
 
-  it('owner 的一句：WebUI 的接入收到审批，参与者是她，批准即执行', async () => {
+  it('owner 的一句：WebUI 的接入收到审批，这一轮的授权身份是她，批准即执行', async () => {
     const s = await setup();
     const { result } = s.call(interjection(OWNER_QQ));
     const approval = await s.card();
-    expect(approval.origin).toEqual({ kind: 'hand', participants: [OWNER_QQ] });
+    expect(approval.origin).toEqual({ kind: 'hand', actor: OWNER_QQ });
     await s.answer(approval, 'approve');
     expect((await result).content).toBe('ran');
   });
 
-  it('1 级群友的一句：按他的等级裁决，需要确认的被拒，拿到这一轮里没有 owner 的话那句', async () => {
+  it('1 级群友的一句：按他的等级裁决，需要确认的被拒，拿到不能产生审批的那句', async () => {
     const s = await setup({ risk: 'sensitive' });
     const zero = (await s.call(interjection(MEMBER_QQ)).result).content;
     expect(zero, '0 级：等级不够').toContain('权限不足');
@@ -351,7 +348,7 @@ describe('群里没点名、被频率触发挑中的话按说话的人算', () =
 describe('确认的豁免与缺席', () => {
   it('审批服务不在：立即拒并说明原因', async () => {
     const s = await setup({ withoutApprovals: true });
-    const out = (await s.call({ sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} }).result).content;
+    const out = (await s.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }).result).content;
     expect(s.runs()).toBe(0);
     expect(out).toContain('审批服务不在');
   });
@@ -361,8 +358,7 @@ describe('确认的豁免与缺席', () => {
 
   it('confirmOverrides 关掉确认只对 owner：群成员在群里照旧要审批，被拒、不执行，审计记插件的声明', async () => {
     const s = await setup({ appConfig: OFF });
-    const out = (await s.call({ sessionId: ROOM, ...MEMBER_QQ, participants: [MEMBER_QQ], inbound: {} }).result)
-      .content;
+    const out = (await s.call({ sessionId: ROOM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} }).result).content;
     expect(s.runs()).toBe(0);
     expect(s.pushed()).toEqual([]);
     expect(out).toContain(INELIGIBLE);
@@ -380,7 +376,7 @@ describe('确认的豁免与缺席', () => {
       sessionId: `${MINE}::abcd1234`,
       platform: 'webui',
       userId: `parent:${MINE}`,
-      participants: [OWNER],
+      actor: OWNER,
       inbound: { source: 'subtask' },
     };
     expect((await s.call(subtask).result).content).toBe('ran');
@@ -390,12 +386,12 @@ describe('确认的豁免与缺席', () => {
   const notOwner: Array<[string, Ctx, string]> = [
     [
       '对端不是 owner 的私聊里对方发起的',
-      { sessionId: MEMBER_DM, ...MEMBER_QQ, participants: [MEMBER_QQ], inbound: {} },
+      { sessionId: MEMBER_DM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} },
       INELIGIBLE,
     ],
     [
       '匿名编排的工具节点',
-      { sessionId: 'workflow::daily', platform: 'workflow', participants: [selfInitiatedActor('workflow')] },
+      { sessionId: 'workflow::daily', platform: 'workflow', actor: selfInitiatedActor('workflow') },
       INELIGIBLE,
     ],
   ];
@@ -412,7 +408,7 @@ describe('确认的豁免与缺席', () => {
     ['restrictedPolicy 白名单', WAIVE],
   ])('物理发言者是 owner、授权身份没有账号的一轮（%s）：照旧不免，不执行', async (_label, appConfig) => {
     const s = await setup({ appConfig });
-    const ctx = { sessionId: MINE, ...OWNER, participants: [selfInitiatedActor('webui')], inbound: {} };
+    const ctx = { sessionId: MINE, ...OWNER, actor: selfInitiatedActor('webui'), inbound: {} };
     expect((await s.call(ctx).result).content).toContain(INELIGIBLE);
     expect(s.runs()).toBe(0);
     expect(s.pushed()).toEqual([]);
@@ -420,13 +416,11 @@ describe('确认的豁免与缺席', () => {
 
   it('restrictedPolicy 白名单免 owner 的 session 档确认；always 档照常出卡', async () => {
     const session = await setup({ appConfig: WAIVE });
-    expect((await session.call({ sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} }).result).content).toBe(
-      'ran',
-    );
+    expect((await session.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }).result).content).toBe('ran');
     expect(session.pushed()).toEqual([]);
 
     const always = await setup({ appConfig: WAIVE, confirm: 'always' });
-    const { result } = always.call({ sessionId: MINE, ...OWNER, participants: [OWNER], inbound: {} });
+    const { result } = always.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} });
     await always.answer(await always.card(), 'approve');
     expect((await result).content).toBe('ran');
   });

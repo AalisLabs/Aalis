@@ -9,7 +9,7 @@
 定义 AI 工具系统的全部"非实现"契约：
 
 - 工具数据结构（`RegisteredTool` / `ToolGroupInfo` / `ToolSummary`），可转后台的执行器参数名判据 `takenBackgroundParams`
-- 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的参与者，`actingIdentity`
+- 工具调用上下文（`ToolCallContext`，调用方交的是 `ToolCallRequest`）—— 平台/会话语义与这一轮的授权身份
 - 工具执行通知（`ToolExecuteMessage`）与执行中的流式输出（`ToolOutputMessage`）
 - 工具结果的结局：`toolFailed`、`integerIn`
 - 服务接口 `ToolService`、描述符 `tools`、绑定接口 `BoundTools`、`withToolGroups`
@@ -35,7 +35,7 @@ interface ToolService {
 
 插件侧不要直接调 `ToolService.register(..., contextId, seat)`。`contextId` 由绑定门面填本次激活 id，`seat` 填登记方的位次（宿主的根是空串，插件是它的实例 id）：工具表先比位次的码元序、同一位次按登记先后，几个激活登记了同名工具时位次靠前的那条生效。
 
-`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫经审批放行时带回批的人，执行器把这次调用的参与者换成他：交给处理函数的与转后台登记的都是换过的上下文，它派生的（结束通知、子任务、定时任务的创建者）随之按批的人。
+`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的工具退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。经审批放行的调用，交给处理函数的与转后台登记的都是调用方交来的上下文，它派生的（结束通知、子任务、定时任务的创建者）照这一轮的授权身份，不换成批的人。
 
 ## RegisteredTool 结构
 
@@ -87,7 +87,7 @@ interface ToolCallContext {
   sessionId: string;
   userId?: string;                                  // 物理发言者（会话语义）：这一轮各条输入的发言者相同时是他
   platform?: string;                                // 会话所属平台
-  participants: readonly UserIdentity[];            // 这一轮的参与者（授权身份），必填
+  actor: UserIdentity;                              // 这一轮的授权身份，必填
   enabledGroups?: string[];                         // 当前会话启用的工具分组
   acceptsImages?: boolean;                          // 这次调用的主模型能亲眼看图
   signal?: AbortSignal;                             // 调用方回合的中止信号
@@ -100,16 +100,11 @@ interface ToolCallContext {
 
 /** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给 */
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
-
-/** 要记一个人时这次调用的授权身份：参与者只有一个时是他，有几个时是无主体（账号为空串） */
-function actingIdentity(ctx: { platform?: string; participants: readonly UserIdentity[] }): UserIdentity;
 ```
 
-`participants` 是这一轮的参与者，即授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 算：各条输入的 `actor`，没有时是发言者，带发起它的那一轮的取那一轮的参与者，owner 的各个身份算一个；执行守卫对每个参与者各裁决一次（见 [api-authority](./api-authority.md#守卫流程-授权与确认)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
+`actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-授权与确认)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
-要记一个人的（定时任务的创建者、编排的定义者与调用者）取 `actingIdentity(ctx)`：参与者只有一个时是他；批过的调用参与者已换成批的人，记的就是批的人；几个人都能做、没经审批的按无主体记。按条过滤的取用（`recent_messages`）同样取它，几个人的一轮不带谁自己的私聊。
-
-`approveFor(check)` 给取用类工具判「这一次取别的会话的东西或不属于任何会话的本机文件」：`check(who)` 判只有这一位参与者时能不能取，回 `{ ok: true }` 或 `{ ok: false, reason }`，要同步、不抛错。执行器按这次调用的参与者交给执行守卫，与等级裁决同一条三分：参与者都过放行、不出审批；有人过不了时发一道参与者审批，能批的是过得了的人，事实是这次调用的工具与参数；都过不了回原因（一位参与者时是它的，几位时是第一位的）。守卫不在、调用不在回合里或已转到后台（带 `runInBackground` 的从一开始）时只按参与者都过判、不出审批：回合结束时没结的审批会被撤掉。参与者为空的不跑 `check`、直接拒绝，与守卫判空参与者同一结论。审批随 `signal` 撤销。批过只放行这一次取用，不换这次调用的参与者。第一方的取用类工具（`send_attachment`、`analyze_image`、读历史的两个工具经会话历史服务的 `getHistory`、`onebot_get_msg`）都经它；直接调处理函数的调用方要给一份。
+`approveFor(check)` 给取用类工具判「这一次取别的会话的东西或不属于任何会话的本机文件」：`check(who)` 判这个人能不能取，回 `{ ok: true }` 或 `{ ok: false, reason }`，要同步、不抛错。执行器连同这次调用的授权身份交给执行守卫判，过了放行，过不了回他的原因；守卫不在、调用不在回合里或已转到后台（带 `runInBackground` 的从一开始）时不经守卫，直接按 `check` 判他。第一方的取用类工具（`send_attachment`、`analyze_image`、读历史的两个工具经会话历史服务的 `getHistory`、`onebot_get_msg`）都经它；直接调处理函数的调用方要给一份。
 
 `signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。
 
@@ -119,7 +114,7 @@ function actingIdentity(ctx: { platform?: string; participants: readonly UserIde
 
 - 只有 plugin-agent 的工具循环填写它，`source` 取那条入站消息的 `IncomingMessage.source`：真人消息为 `undefined`，定时任务、闲置触发、宿主通知等内部注入为注入方标识。
 - workflow 的 tool 节点、mcp-server 等自己构造上下文的调用方不填，`inbound` 缺省。
-- 需要「真人当面发起」判据的工具，应把 `inbound` 缺省当作不满足，并拒绝 `inbound.source` 非空的调用。只看参与者分不出来：定时任务注入的回合的参与者是创建者。
+- 需要「真人当面发起」判据的工具，应把 `inbound` 缺省当作不满足，并拒绝 `inbound.source` 非空的调用。只看授权身份分不出来：定时任务注入的回合的授权身份是创建者。
 
 `inbound.messageId` 是这一轮最近一条输入的平台消息 id（`IncomingMessage.messageId`，平台适配器填写，没有的不带）。转到后台的调用结束时，执行器把它写进结束通知的 `hostNotice.replyTo`，她回复通知时引用这条消息。
 

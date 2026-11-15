@@ -56,13 +56,16 @@ export interface AuthorityService {
   // 这一轮从哪里来（api-approval 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，不按授权身份判
   originOf(turn: OriginTurn): OriginKind;
 
-  // 这一轮的主体，定本地效果：hand（含随发起它的那一轮的续做与子任务）且参与者都是 owner 的为 owner；其余 other
+  // 这一轮的主体，定本地效果：hand（含随发起它的那一轮的续做与子任务）且这一轮的授权身份是 owner 的为 owner；其余 other
   principalOf(turn: OriginTurn): 'owner' | 'other';
 
   // 统一权限闸（轴 A）。返回 null 放行；否则为拒绝原因，可以是文字对象：给人看的经出口渲染，给模型的取 toSource。
   // 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > level >= minLevel > 所属权限组覆盖
   authorize(identity: UserIdentity | { platform: string; userId?: string },
             request: AuthorizeRequest): string | TextRef | null;
+
+  // 一轮的授权身份：各身份是同一个人时取先出现的；不是时是带其中最低等级的无主体，按人给的放行（权限组等）都没有
+  turnActorOf(identities: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity;
 
   // 设 target 外部身份等级（覆盖式整数；level=0 且记录里没有备注等别的内容则清记录）。调用方自保仅 owner 可达。
   setUserLevel(target: UserIdentity, level: number): void;
@@ -78,9 +81,9 @@ export interface AuthorityService {
 ```ts
 // packages/api-authority/src/index.ts
 interface AuthorizeRequest { capability: CapabilityId; visibility: CapabilityVisibility; risk?: CapabilityRisk; toolGroups?: readonly string[]; }
-interface UserIdentity { platform: string; userId: string; }
+interface UserIdentity { platform: string; userId: string; level?: number; } // level 只有无主体（账号为空串）带：几个人的话同在的一轮里他们当中最低的等级，裁决按它；有账号的带了也不看
 interface AuthorityUserEntry { platform; userId; isOwner: boolean; level: number; note?: string; }
-type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'participants' | 'inbound'>;
+type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'actor' | 'inbound'>;
 ```
 
 `CapabilityId` 是 `string`，按惯例为 `<type>:<name>`，如 `tool:exec`、`command:shutdown`（守卫处由 `${g.type}:${g.name}` 拼装，见 `packages/plugin-authority/src/index.ts`）。
@@ -97,16 +100,16 @@ interface ExecutionGuardContext {
   risk?: CapabilityRisk;             // 透传，供派生 minLevel；缺省回退 visibility
   confirm?: CapabilityConfirm;       // 轴 B，owner 也生效
   sessionId; platform; userId?; args?;
-  participants: readonly UserIdentity[]; // 这一轮的参与者（授权身份）：对每个参与者各裁决一次；指令一路是发出者
+  actor: UserIdentity;               // 授权身份（入站回合里是这一轮的，见 api-authority 的 originTurnOf）：按它裁决；指令一路是发出者
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填）：原样转给 authorize，权限组的 tool-group: 条目按它覆盖
-  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：仍走 authorize；已授权且参与者都是 owner 时跳过非 always 的确认
+  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：仍走 authorize；已授权且这一轮的授权身份是 owner 时跳过非 always 的确认
   turnId?; callId?;                  // 工具调用所在回合与这次调用的 id（agent 工具循环填写）
   inbound?: InboundTurn;             // { source?, fromTurn?, messageId? }：调用所在的入站回合，判发起类别用
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
   signal?: AbortSignal;              // 回合中止信号：等审批期间中止即撤销
   check?: (who: UserIdentity) => Verdict; // 取用判定（工具调用上下文的 approveFor 交来）：代替等级裁决，不再判确认
 }
-// 放行 { ok: true, by? }（by 是批的人，经审批放行才有）；拦截 { ok: false, reason }
+// 放行 { ok: true }；拦截 { ok: false, reason }
 type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 ```
 
@@ -121,14 +124,14 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 | `owners?: UserIdentity[]` | owner 列表，owner = `*`，拥有一切 |
 | `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过** |
 | `authorityOverrides?: Record<string, number>` | owner 逐条覆盖某操作最低等级（键 `type:name`），优先于 risk/visibility 派生 |
-| `confirmOverrides?: Record<string, CapabilityConfirm \| 'off'>` | 逐条覆盖确认要求；`'off'` 关闭确认，只对参与者都是 owner 的回合生效，有别人的回落到插件的声明 |
-| `restrictedPolicy?: { allow?: string[]; duration?: number }` | 免确认白名单（给自动化）；`['*']` 全放。只免 `session` 档，只对参与者都是 owner 的回合生效，不放宽授权 |
+| `confirmOverrides?: Record<string, CapabilityConfirm \| 'off'>` | 逐条覆盖确认要求；`'off'` 关闭确认，只在这一轮的授权身份是 owner 时生效，别人的一轮回落到插件的声明 |
+| `restrictedPolicy?: { allow?: string[]; duration?: number }` | 免确认白名单（给自动化）；`['*']` 全放。只免 `session` 档，只在这一轮的授权身份是 owner 时生效，不放宽授权 |
 | `authorityGroups?: Record<string, string[]>` | 权限组：组名 → 放行条目（`tool:…`、`command:…` 可带通配，`tool-group:<分组名>`）；只加放行，硬禁与封禁照旧先拒。成员记在参考实现的 users.json 里 |
 | `network?: { blockPrivate?; denyCidrs?; allowedPorts? }` | SSRF 出口闸，注入进程级网络策略，`safeFetch` 与 tool-browser 的浏览器网络闸都按它判定（见第 6 节） |
 
 ## 3. 谁提供 / 谁消费
 
-**提供方（参考实现）**：`@aalis/plugin-authority`。工具的确认与参与者审批经 `approvals`（`@aalis/api-approval`，由 plugin-session-server 提供）请能批的人审批（要确认的只有 owner 能批），它缺席时要审批的工具调用一律拒绝。
+**提供方（参考实现）**：`@aalis/plugin-authority`。工具的确认经 `approvals`（`@aalis/api-approval`，由 plugin-session-server 提供）请 owner 审批，它缺席时要审批的工具调用一律拒绝。
 - 注册：`caps.provide.use(authority, manager)`，`packages/plugin-authority/src/index.ts`（`new AuthorityManager(...)`）。
 - 裁决纯函数：`packages/plugin-authority/src/authority-model.ts`（`resolveAccess` / `resolveMinLevel` / `matchAnyCap` / 发起回合类别 `originKind`）；risk→等级的映射本身在 `@aalis/api-authority` 的 `capabilityMinLevel`。
 - 策略层 / 状态：`packages/plugin-authority/src/authority-manager.ts`（`AuthorityManager implements AuthorityService`）。
@@ -152,11 +155,11 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 ### 4.1 必须实现 vs 可选
 
-`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`principalOf`（触及服务据它定主体）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
+`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`principalOf`（触及服务据它定主体）、`turnActorOf`（agent 与回复里媒体标记的转换经 originTurnOf 据它取一轮的授权身份）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
 
-- **必须**：`isOwner`、`ownerOn`、`originOf`、`principalOf`、`authorize`（轴 A）、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
+- **必须**：`isOwner`、`ownerOn`、`originOf`、`principalOf`、`turnActorOf`、`authorize`（轴 A）、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
-- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即拒，**绝不询问发起者本人**（杜绝自我提权）；`confirm:'always'` 永不被任何 skip 跳过；对每个参与者各裁决一次，有人做不了时只产生审批、由自己就能做的人批，谁都做不了照旧拒；工具的确认只经 owner 审批，发起类别按这一轮从哪里来判、不按授权身份判，人亲手发起的一轮（含它的续做与子任务，不论在哪个会话）、参与者里有人能批才能产生审批。
+- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即拒，**绝不询问发起者本人**（杜绝自我提权）；`confirm:'always'` 永不被任何 skip 跳过；只对这一轮的授权身份裁决，它做不了即拒、不产生审批；几个人的话同在的一轮的授权身份是带最低等级的无主体，谁的权限组都不放行；工具的确认只经 owner 审批，发起类别按这一轮从哪里来判、不按授权身份判，人亲手发起的一轮（含它的续做与子任务，不论在哪个会话）、授权身份能批才能产生审批；批过的调用照这一轮的授权身份执行，不换成批的人。
 
 ### 4.2 注册（provide）
 
@@ -208,12 +211,16 @@ class MyAuthority implements AuthorityService {
     return 'autonomous';
   }
   principalOf(turn: OriginTurn): 'owner' | 'other' {
-    // hand 且参与者都是 owner 为 owner（判据见 plugin-authority）
+    // hand 且这一轮的授权身份是 owner 为 owner（判据见 plugin-authority）
     return 'other';
   }
   authorize(id: { platform: string; userId?: string }, req: AuthorizeRequest): string | TextRef | null {
     // 1) deniedCapabilities 硬禁（压过 owner） 2) owner 放行 3) level >= minLevel
     return null; // null 放行；字符串或文字对象是拒绝原因
+  }
+  turnActorOf(ids: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity {
+    // 都是同一个人时取先出现的；不是时是无主体，带各身份有效等级里最低的那个（owner 高于任何等级）
+    return ids.length === 1 ? ids[0] : { platform: ids[0].platform, userId: '' };
   }
   setUserLevel(_t: UserIdentity, _l: number) {}
   removeUser(_p: string, _u: string) {}
@@ -229,17 +236,12 @@ export default definePlugin({
     provide.use(authority, impl);
     const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
       const capability = `${g.type}:${g.name}`;
-      // 每个参与者都要过：给了取用判定（g.check）时按它判、不再判确认，否则按等级裁决；有人过不了时第一方发参与者审批，
-      // 这里简单起见直接拒，不能当作放行
-      const judge =
-        g.check ??
-        ((who: UserIdentity): Verdict => {
-          const denied = impl.authorize(who, { capability, visibility: g.visibility, risk: g.risk });
-          return denied ? { ok: false, reason: denied } : { ok: true };
-        });
-      const refused = g.participants.map(judge).find(verdict => !verdict.ok);
-      if (refused) return refused;
-      if (g.check || !g.confirm) return { ok: true };
+      // 给了取用判定（g.check）时按它判这一轮的授权身份、不再判确认
+      if (g.check) return g.check(g.actor);
+      // 否则按等级裁决这一轮的授权身份
+      const denied = impl.authorize(g.actor, { capability, visibility: g.visibility, risk: g.risk });
+      if (denied) return { ok: false, reason: denied };
+      if (!g.confirm) return { ok: true };
       // 声明了 confirm：指令调 g.confirmIntent，工具请 owner 审批（approvals.request）；做不到就拒，不能当作放行
       return { ok: false, reason: `操作已取消：${capability} 需要确认` };
     };
@@ -315,11 +317,11 @@ auth.save();
 confirm 与等级**正交**，**只对已授权操作做意图确认**（不是提权入口）。守卫顺序：先 `authorize`（轴 A），过了再看 `confirm`（轴 B），见 `packages/plugin-authority/src/index.ts`。
 
 确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
-- 免确认只对**参与者都是 owner** 的回合（守卫上下文的 `participants`，不看物理发言者）：`confirmOverrides` 的 `'off'` 对有别人的回合回落到插件的声明，`skipConfirm` 与白名单对有别人的回合不生效。
+- 免确认只在**这一轮的授权身份是 owner** 时生效（守卫上下文的 `actor`，不看物理发言者）：`confirmOverrides` 的 `'off'` 在别人的一轮回落到插件的声明，`skipConfirm` 与白名单在别人的一轮不生效。
 - `confirm:'always'` → 只有 `'off'` 能免（cron 等无人可问即拒）。
 - `confirm:'session'` → `skipConfirm`（scheduler 触发的指令）或 `restrictedPolicy` 白名单命中时免确认；两者都**不绕 `authorize`**（仍评估等级，防提权）。
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
-- 工具：要一道只有 owner 能批的审批，与参与者审批（有参与者自己做不了这个动作时）合成一张。带上发起回合的类别（`authority-model.ts` 的 `originKind`）与这一轮的参与者（授权身份）调 `approvals.request`；人亲手发起的一轮（含它的续做与派出的子任务，不论在哪个会话）、参与者里有 owner 才能产生，发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）与没有 owner 参与的回合由审批服务立即拒绝、不推给任何面。批过的调用按批的人执行。审批服务不在时立即拒。
+- 工具：要一道只有 owner 能批的审批。带上发起回合的类别（`authority-model.ts` 的 `originKind`）与这一轮的授权身份调 `approvals.request`；人亲手发起的一轮（含它的续做与派出的子任务，不论在哪个会话）、授权身份是 owner 才能产生，发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）与别人的一轮由审批服务立即拒绝、不推给任何面。批过的调用照这一轮的授权身份执行，不换成批的人。审批服务不在时立即拒。
 
 `restrictedPolicy` 白名单的 `duration` 用运行时态 `policyEnabledAt`（不持久化，重启失效，`authority-manager.ts`）。
 

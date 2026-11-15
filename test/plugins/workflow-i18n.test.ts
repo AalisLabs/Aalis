@@ -141,7 +141,7 @@ describe('工作流运行的错误原因', () => {
       logger: silent,
       runId: 'zz-run',
       vars: {},
-      toolCallContext: { sessionId: 'zz', platform: 'workflow', participants: [{ platform: 'workflow', userId: '' }] },
+      toolCallContext: { sessionId: 'zz', platform: 'workflow', actor: { platform: 'workflow', userId: '' } },
       signal: new AbortController().signal,
     });
     expect(result.error).toMatchObject({ i18n: '@aalis/plugin-workflow', key: 'nodeFailed' });

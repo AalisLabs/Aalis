@@ -24,8 +24,8 @@ import { registerHubs } from '../fixtures/hubs.js';
 // ════════════════════════════════════════════════════════════
 // 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「2 级加确认」（risk 'dangerous'）：子任务的建、
 // 追问、改设置、删，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（查与等子任务、列编排、看运行记录、
-// 看定时任务）定 2 级、不确认。别人单独发起的拒绝：等级不够，或够了也没人能批；有 owner 在的一轮出卡给 owner 批；参与者都是
-// owner 的回合里，这一项在免确认白名单（restrictedPolicy）里就免，不在白名单、又没有审批服务时照旧拒绝。
+// 看定时任务）定 2 级、不确认。别人的一轮拒绝：等级不够，或够了也没人能批；owner 的一轮里，这一项在免确认白名单
+// （restrictedPolicy）里就免，不在白名单的出卡给 owner 批，没有审批服务时拒绝。
 // 真工具注册表、权限插件、子任务、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子任务插件经它们做的事。缺省不装
 // 审批服务，要审批的调用一律被拒、不生效；要出卡的用例另装审批替身：记下请求，一律由 OWNER 批准。
 // ════════════════════════════════════════════════════════════
@@ -83,7 +83,7 @@ const approvalsDouble = (requests: ApprovalRequest[]) =>
       provide.use(approvals, {
         async request(req) {
           requests.push(req);
-          return { approvalId: `zz-${requests.length}`, approved: true, by: OWNER };
+          return { approvalId: `zz-${requests.length}`, approved: true };
         },
         list: () => [],
         attachSurface: () => {
@@ -166,13 +166,13 @@ async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {
       new Promise(resolve => ctx.signal?.addEventListener('abort', () => resolve('stopped'), { once: true })),
   });
   let seq = 0;
-  /** 在 PARENT 里调一个工具（参与者缺省即这一个人），结果按 JSON 读；回的是一句话（改子任务设置的回执）时放在 text 里 */
-  const call = async (name: string, args: Record<string, unknown>, who: UserIdentity, participants = [who]) => {
+  /** 某人在 PARENT 里调一个工具，结果按 JSON 读；回的是一句话（改子任务设置的回执）时放在 text 里 */
+  const call = async (name: string, args: Record<string, unknown>, who: UserIdentity) => {
     seq++;
     const { content } = await host.tools.use.execute(name, args, {
       sessionId: PARENT,
       ...who,
-      participants,
+      actor: who,
       inbound: {},
       turnId: `zz-turn-${seq}`,
       callId: `zz-call-${seq}`,
@@ -196,7 +196,7 @@ async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {
 type Booted = Awaited<ReturnType<typeof boot>>;
 
 /**
- * who 单独调一次 name，被拒、原因含 reason，什么都没做：之前已有的编排 WF（没有节点）与 owner 发起的后台任务原样不动，替身没被
+ * who 调一次 name，被拒、原因含 reason，什么都没做：之前已有的编排 WF（没有节点）与 owner 发起的后台任务原样不动，替身没被
  * 调用，没有定时任务与运行
  */
 async function expectRefused(
@@ -229,7 +229,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe('参与者都是 owner 的回合', () => {
+describe('owner 的一轮', () => {
   it('这些工具都在免确认白名单里：不要审批，照常生效', async () => {
     const s = await boot(ALL_DANGEROUS);
     expect((await s.call('create_subtask', { task: '<任务>' }, OWNER)).subtaskId).toBe(CHILD);
@@ -259,9 +259,21 @@ describe('参与者都是 owner 的回合', () => {
   it.each(DANGEROUS)('不在白名单、没有审批服务：%s 照旧要确认，被拒、不生效', async (name, args) => {
     await expectRefused(await boot([]), name, args, OWNER, NEEDS_APPROVAL);
   });
+
+  it('不在白名单：出卡给 owner 批（只有 owner 能批），批过的照常生效', async () => {
+    const requests: ApprovalRequest[] = [];
+    const s = await boot([], { approvals: requests });
+    await s.call('create_subtask', { task: '<任务>' }, OWNER);
+    await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
+    expect(requests.map(({ tool, ownerOnly }) => ({ tool, ownerOnly }))).toEqual([
+      { tool: 'create_subtask', ownerOnly: true },
+      { tool: 'set_subtask_setting', ownerOnly: true },
+    ]);
+    expect(s.did).toEqual(['create', `set ${CHILD} persona as ${OWNER.userId}`]);
+  });
 });
 
-describe('别人单独发起的', () => {
+describe('别人的一轮', () => {
   it.each(
     DANGEROUS.filter(([name]) => name === 'create_subtask' || name === 'workflow_run'),
   )('1 级群友调 %s：等级不够，被拒、不生效', async (name, args) => {
@@ -287,24 +299,8 @@ describe('别人单独发起的', () => {
   });
 });
 
-describe('有 owner 在的一轮', () => {
-  it('出卡给 owner 批（只有 owner 能批），批过的按 owner 执行', async () => {
-    const requests: ApprovalRequest[] = [];
-    const s = await boot([], { approvals: requests });
-    s.setLevel(MEMBER, 2);
-    const both = [OWNER, MEMBER];
-    await s.call('create_subtask', { task: '<任务>' }, MEMBER, both);
-    await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }, MEMBER, both);
-    expect(requests.map(({ tool, ownerOnly }) => ({ tool, ownerOnly }))).toEqual([
-      { tool: 'create_subtask', ownerOnly: true },
-      { tool: 'set_subtask_setting', ownerOnly: true },
-    ]);
-    expect(s.did).toEqual(['create', `set ${CHILD} persona as ${OWNER.userId}`]);
-  });
-});
-
 describe('只看不改的：2 级、不确认', () => {
-  it.each(READ_ONLY)('%s：1 级被拒，2 级群友单独调照常', async (name, args) => {
+  it.each(READ_ONLY)('%s：1 级被拒，2 级群友调照常', async (name, args) => {
     const s = await boot([]);
     s.setLevel(MEMBER, 1);
     expect(String((await s.call(name, args, MEMBER)).error)).toContain(`"tool:${name}" 需等级 2`);

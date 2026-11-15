@@ -161,7 +161,7 @@ function createSessionHistoryService(
       const targetSessionId = String(options.sessionId ?? '').trim();
       if (!targetSessionId) return { error: 'sessionId 不能为空' };
 
-      // 逐个参与者过会话管理的规则：有人过不了（某个参与者自己私聊里的）时发一道参与者审批，由过得了的人批
+      // 按这一轮的授权身份过会话管理的规则
       const verdict = await callCtx.approveFor(who =>
         takeFrom(sessionManager, callCtx.sessionId, targetSessionId, who),
       );

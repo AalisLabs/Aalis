@@ -54,10 +54,10 @@ export default defineLocale<Source>()({
   historyLimitDescription:
     'At most this many messages of the conversation history are sent to the model; beyond it the oldest half is dropped (the conversation history itself is kept). With the summary plugin installed, the session is compacted at this count. 0 means no count limit, compacting only by the auto-compaction threshold',
   stopDescription:
-    'Stop the turn running in this session; queued messages start the next turn as usual. Anyone taking part in this turn, and the owner, can stop it',
+    'Stop the turn running in this session; queued messages start the next turn as usual. Anyone who has spoken in this turn, and the owner, can stop it',
   stopped: 'Stopped this turn',
   stopIdle: 'No turn is running',
-  stopDenied: 'Only those taking part in this turn and the owner can stop it',
+  stopDenied: 'Only those who have spoken in this turn and the owner can stop it',
   modelDescription: 'List or search available chat models. Paged, -p turns the page; e.g. /model grok',
   personaDescription: 'List or search available personas. Paged, -p turns the page',
   pageOptionDescription: 'Page number (default 1)',

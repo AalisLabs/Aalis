@@ -1,4 +1,4 @@
-import { defineService } from '@aalis/core';
+import { defineService, type ServiceSelection } from '@aalis/core';
 // ----- 权限服务接口 + 执行守卫契约（数字等级模型）-----
 //
 // 模型：操作能力（capability）+ 用户数字等级（level，整数，越大越高）+ 操作最低等级（minLevel）+ 权限组（具名的放行集合）。
@@ -31,7 +31,7 @@ export type CapabilityVisibility = 'public' | 'restricted';
  * - 缺省/undefined：无需确认（不提醒）。
  * - 'session'：执行前需人确认；系统源（ExecutionGuardContext.skipConfirm）与 restrictedPolicy 白名单可免。
  * - 'always'：每次都需确认（最危险操作），只有确认覆盖设为 'off' 能免。
- * 免确认只对参与者都是 owner 的回合生效，有别人的照旧要确认。
+ * 免确认只在这一轮的授权身份是 owner 时生效，别人的一轮照旧要确认。
  *
  * 怎么确认看操作是谁发起的：工具由模型调用，确认是只有 owner 能批的审批（@aalis/api-approval）；指令由人亲手输入，
  * 确认是向发出者本人核对意图（ExecutionGuardContext.confirmIntent）。
@@ -150,22 +150,22 @@ export interface ExecutionGuardContext {
   confirm?: CapabilityConfirm;
   /** 会话 ID */
   sessionId: string;
-  /** 来源平台（会话语义；等级判定见 participants） */
+  /** 来源平台（会话语义；等级判定见 actor） */
   platform: string;
-  /** 用户 ID（物理发言者；等级判定见 participants） */
+  /** 用户 ID（物理发言者；等级判定见 actor） */
   userId?: string;
   /**
-   * 这一轮的参与者（授权身份，入站回合里由 {@link originTurnOf} 算出；指令一路是发出者，不在入站回合里的调用方填它自己的
-   * 身份，没有身份的是一个无主体）：等级裁决（authorize）、免确认与审批都按它们，对每个参与者各裁决一次
+   * 授权身份：入站回合里是这一轮的（{@link originTurnOf} 算），指令一路是发出者，不在入站回合里的调用方填它自己的身份，没有身份的
+   * 是无主体（账号为空串）；等级裁决（authorize）、免确认与审批都按它
    */
-  participants: readonly UserIdentity[];
+  actor: UserIdentity;
   /** 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize，权限组的 `tool-group:` 条目按它覆盖 */
   toolGroups?: readonly string[];
   /** 操作参数 */
   args?: Record<string, unknown>;
   /**
    * 系统/受信源（如定时任务，无人能点交互确认）：仍走 authorize 评估调用者能力，**不**绕过它（防提权）。
-   * 已授权时跳过非 always 的确认，always 照常确认；只对参与者都是 owner 的回合生效。
+   * 已授权时跳过非 always 的确认，always 照常确认；只在这一轮的授权身份是 owner 时生效。
    */
   skipConfirm?: boolean;
   /** 调用所在回合的 id（工具调用由 agent 工具循环填写）；审批随回合结束撤销 */
@@ -182,67 +182,62 @@ export interface ExecutionGuardContext {
   /** 调用方的中止信号（回合中止、工具撤回登记等）：守卫等审批期间断开，审批即撤销 */
   signal?: AbortSignal;
   /**
-   * 取用判定（工具执行中经工具调用上下文的 approveFor 交来）：给了即按它对每个参与者判、代替等级裁决，三分同等级裁决；
-   * 确认在这次调用开始时已经判过，不再判
+   * 取用判定（工具执行中经工具调用上下文的 approveFor 交来）：给了即按它判这一轮的授权身份、代替等级裁决；确认在这次调用开始时
+   * 已经判过，不再判
    */
   check?: (who: UserIdentity) => Verdict;
 }
 
 /**
  * 一次判定：放行，或带一句原因拒绝（原因可以是文字对象，指令一路作为回复交给发出者、由出口按读者语言渲染，工具一路交给模型、
- * 取 toSource）。执行守卫经审批放行的带回批的人 by
+ * 取 toSource）
  */
-export type Verdict = { ok: true; by?: UserIdentity } | { ok: false; reason: string | TextRef };
+export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
 
 /** 判发起回合的类别与主体要的信息：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}） */
-export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'participants' | 'inbound'>;
+export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'actor' | 'inbound'>;
 
-/** 是不是同一个参与者：身份相同，或两边都是 owner（owner 的各个身份算一个参与者；isOwner 不给时只按字面身份） */
-export function sameParticipant(
-  a: UserIdentity,
-  b: UserIdentity,
-  isOwner?: (platform: string, userId: string) => boolean,
-): boolean {
-  if (a.platform === b.platform && a.userId === b.userId) return true;
-  return Boolean(isOwner?.(a.platform, a.userId) && isOwner(b.platform, b.userId));
+/**
+ * 一条输入的授权身份：带发起它的那一轮的（续做与子任务）取那一轮的 actor，没有时取它自己的 actor（定时任务等注入方回填的），
+ * 再没有时是发言者（插话不带 actor，就是发言者），没有发言者的是无主体（账号为空串）
+ */
+export function actorOf(message: IncomingMessage): UserIdentity {
+  return message.fromTurn?.actor ?? message.actor ?? { platform: message.platform, userId: message.userId ?? '' };
 }
 
 /**
- * 由一轮的输入拼这一轮，拼一轮的唯一函数：agent 据它填工具调用上下文，调用方不各自拼。
- * - 参与者：各条输入的授权身份（actor，没有时是发言者，没有发言者的是无主体；插话不带 actor，就是发言者），带发起它的那一轮的
- *   注入取那一轮的参与者；按进入先后排、按身份去重，owner 的各个身份算一个参与者、取最先进来的那一个（isOwner 不给时按字面
- *   身份）。历史里别人的话、引用与转发进某条输入的内容都不另算
+ * 由一轮的输入拼这一轮，拼一轮的唯一函数：agent 据它填工具调用上下文，调用方交自己的权限服务选择，不各自拼。一轮的输入可以出自
+ * 几个人：
+ * - 授权身份：权限服务在场时是它的 {@link AuthorityService.turnActorOf} 由各条输入的 {@link actorOf}（按输入先后，不去重）交出的。
+ *   不在场时只比字面（没有等级可比，也认不出 owner 的几个账号）：只有一条时是它，几条都是有账号、平台与账号相同的同一个人时是他，
+ *   否则是不带等级的无主体（平台取第一条的）
  * - 发言者：各条输入的物理发言者相同时是他，不同时没有；缺省时取发起它的那一轮的（续做的通知不带发言者，工具眼里是发起它的人在调）
  * - 入站回合：来源与发起它的那一轮取第一条（同一轮的输入来源相同，带来源的注入各自成一轮），平台消息 id 取最近一条
  */
 export function originTurnOf(
   inputs: readonly [IncomingMessage, ...IncomingMessage[]],
-  isOwner?: (platform: string, userId: string) => boolean,
+  authority?: Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>,
 ): OriginTurn {
-  const [first] = inputs;
+  const [first, ...rest] = inputs;
   const { sessionId, platform, source, fromTurn } = first;
-  const participants: UserIdentity[] = [];
-  for (const message of inputs) {
-    const identities = message.fromTurn?.participants ?? [
-      message.actor ?? { platform: message.platform, userId: message.userId ?? '' },
-    ];
-    for (const who of identities) {
-      if (!participants.some(seen => sameParticipant(seen, who, isOwner))) participants.push(who);
-    }
-  }
+  const actor = actorOf(first);
+  const others = rest.map(actorOf);
+  const samePerson = (who: UserIdentity) =>
+    actor.userId !== '' && who.platform === actor.platform && who.userId === actor.userId;
   return {
     sessionId,
     platform,
     userId: oneSpeaker(inputs) ? (first.userId ?? fromTurn?.userId) : undefined,
-    participants,
+    actor: authority?.present
+      ? authority.use.turnActorOf([actor, ...others])
+      : others.every(samePerson)
+        ? actor
+        : { platform: actor.platform, userId: '' },
     inbound: { source, fromTurn, messageId: inputs[inputs.length - 1].messageId },
   };
 }
 
-/**
- * 执行守卫函数。经审批放行的带回批的人 by：工具一路这次调用按他执行（指令一路的参与者只有发出者，不会有）。
- * 由权限服务的提供者通过 setExecutionGuard() 注入，停用时摘掉。
- */
+/** 执行守卫函数。由权限服务的提供者通过 setExecutionGuard() 注入，停用时摘掉。 */
 export type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 // ============================================================
@@ -278,6 +273,11 @@ export interface AuthorizeRequest {
 export interface UserIdentity {
   platform: string;
   userId: string;
+  /**
+   * 只有无主体（账号为空串）带：几个人的话同在的一轮里他们当中最低的等级（{@link AuthorityService.turnActorOf} 给的），等级裁决按它；
+   * 不带时按默认等级。有账号的身份带了也不看
+   */
+  level?: number;
 }
 
 /** listUsers 返回的用户记录 */
@@ -307,14 +307,14 @@ export interface AuthorityService {
   ownerOn(platform: string): UserIdentity | undefined;
 
   /**
-   * 这一轮从哪里来（契约见 api-approval 的 OriginKind）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号），
-   * 不看会话类型与受众，不判是不是 owner，不按授权身份判。能不能产生审批由审批服务按类别与参与者判
+   * 这一轮从哪里来（契约见 api-approval 的 OriginKind）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号与等级），
+   * 不看会话类型与受众，不判是不是 owner，不按授权身份判。能不能产生审批由审批服务按类别与这一轮的授权身份判
    */
   originOf(turn: OriginTurn): OriginKind;
 
   /**
-   * 这一轮的主体，定本地效果：类别为 hand 且参与者（授权身份）都是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的
-   * 那一轮，参与者是那一轮交来的（批过的调用是批的人）；其余为 other（owner 与别人同在的一轮也是）。消费方不自己读受众
+   * 这一轮的主体，定本地效果：类别为 hand 且这一轮的授权身份是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的那一轮，
+   * 授权身份是那一轮交来的；其余为 other（有别人的话同在的一轮也是）。消费方不自己读受众
    */
   principalOf(turn: OriginTurn): 'owner' | 'other';
 
@@ -331,10 +331,18 @@ export interface AuthorityService {
   ): string | TextRef | null;
 
   /**
-   * 这个身份的等级够不够 minLevel：owner 恒过，封禁（等级为负数）恒不过，其余登记等级不低于 minLevel 才过；minLevel 为
+   * 这个身份的等级够不够 minLevel：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于 minLevel 才过；minLevel 为
    * Number.POSITIVE_INFINITY 即只有 owner。不看能力、权限组与硬禁（那些归 authorize），给按层固定的门槛用
    */
   meetsLevel(identity: UserIdentity | { platform: string; userId?: string }, minLevel: number): boolean;
+
+  /**
+   * 一轮的授权身份，由 {@link originTurnOf} 交来各条输入的授权身份：只有一个时就是它（带的等级原样留着）；几个都是同一个人（有账号
+   * 且平台与账号字面相同，或都是 owner 的身份）时取先出现的那个；其余是无主体（平台取第一个的），带各身份有效等级里最低的那个（owner
+   * 高于任何等级，里面有被封禁的人时为负）。等级能排高低，取最低不放宽；按人给的放行（所属权限组、取用规则里自己的私聊）排不了
+   * 高低，无主体不是任何一个人，这些放行都没有，几个无主体也不算同一个人
+   */
+  turnActorOf(identities: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity;
 
   /**
    * 设置 target 外部身份的等级（覆盖式整数；level=0 默认值且记录里没有备注等别的内容则清记录）。
@@ -368,13 +376,13 @@ declare module '@aalis/api-host-config' {
     authorityOverrides?: Record<string, number>;
     /**
      * 管理员对单条操作的确认要求覆盖（能力键 `type:name` → session/always/off）。
-     * 'off' 关闭确认（即便插件声明了 confirm，便于自动化），只对参与者都是 owner 的回合生效，有别人的回落到插件声明；
+     * 'off' 关闭确认（即便插件声明了 confirm，便于自动化），只在这一轮的授权身份是 owner 时生效，别人的一轮回落到插件声明；
      * 与等级正交。
      */
     confirmOverrides?: Record<string, CapabilityConfirm | 'off'>;
     /**
      * 免确认白名单：allow 列出不必确认的能力 glob（['*'] 全放）；duration 生效时长（秒，0=永久）。
-     * 只免 confirm 为 session 的确认，always 照常确认；只对参与者都是 owner 的回合生效；不放宽授权，等级不够、所属组也不覆盖的照样拒。
+     * 只免 confirm 为 session 的确认，always 照常确认；只在这一轮的授权身份是 owner 时生效；不放宽授权，等级不够、所属组也不覆盖的照样拒。
      * 运行时启用时点（enabledAt）不持久化，是权限服务提供者的运行时状态。
      */
     restrictedPolicy?: {

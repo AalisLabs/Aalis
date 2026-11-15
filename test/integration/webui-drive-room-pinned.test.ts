@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { authority } from '../../packages/api-authority/src/index.js';
+import { authority, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
@@ -80,6 +80,7 @@ async function loadStack() {
     ownerOn: () => undefined,
     authorize: () => null,
     meetsLevel: () => true,
+    turnActorOf: ([first]: readonly UserIdentity[]) => first,
   } as never);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const recorder: ChatModelRequest[] = [];

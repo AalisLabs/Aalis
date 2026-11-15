@@ -5,7 +5,7 @@
 // 撞名的）交给调用方给的取用判定；不在任何会话媒体目录下的本机文件交给调用方给的本机文件判定，历史里记过的也一样。第一方的
 // 两样判定由 mediaScopeOf 按一次调用给（会话管理的取用规则，经 api-session-manager 的 takeFrom；本机文件判法
 // localFileInScope），发媒体、看图的工具与回复里的媒体标记都用它，经调用方给的取用判定判：工具交工具调用上下文的
-// approveFor，逐个参与者判。
+// approveFor，按这一轮的授权身份判。
 //
 // 判据按写入方的目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的媒体伪装成
 // 本会话的。会话目录名取自 session-media 的 sessionDirName，换法有损（见它的说明）：种类目录与反查会话的目录名按大小写折叠比
@@ -20,13 +20,13 @@ import { type ArchivedAttachment, type Message, WellKnownMetadataKeys } from '@a
 import { MEDIA_KIND_DIRS, sessionDirName } from './session-media.js';
 
 /**
- * 一次调用：所在的会话、平台、这一轮的参与者（授权身份）与入站回合，字段同工具调用上下文；没有授权身份的参与者为空。本机文件
- * 判法拿它取这一轮的主体
+ * 一次调用：所在的会话、平台、这一轮的授权身份与入站回合，字段同工具调用上下文；没有授权身份的是无主体（账号为空串）。
+ * 本机文件判法拿它取这一轮的主体
  */
 export interface MediaScopeCall {
   sessionId: string;
   platform?: string;
-  participants: readonly UserIdentity[];
+  actor: UserIdentity;
   inbound?: InboundTurn;
 }
 
@@ -132,9 +132,8 @@ export async function mediaInScope(
 /**
  * 第一方的判据：交出这次调用判 target 的函数（{@link mediaInScope}）。两样判定都交给调用方给的取用判定 approveFor（同工具调用
  * 上下文的），check 按一个授权身份判：别的会话的媒体每个候选都过会话管理的取用规则（takeFrom，当前会话是调用所在会话），本机
- * 文件按只有这一位参与者时的 {@link localFileInScope}（主体取权限服务的 principalOf）。工具交它的工具调用上下文，逐个参与者判、
- * 有人过不了时发一道参与者审批；没有可挂审批的调用的（回复里的标记）交只按一个授权身份判的。权限服务不在时主体是 other、没人
- * 是 owner
+ * 文件按这个身份是这一轮的授权身份时的 {@link localFileInScope}（主体取权限服务的 principalOf）。工具交它的工具调用上下文；没有
+ * 可挂审批的调用的（回复里的标记）交只按一个授权身份判的。权限服务不在时主体是 other、没人是 owner
  */
 export function mediaScopeOf(
   call: MediaScopeCall & { approveFor(check: (who: UserIdentity) => Verdict): Promise<Verdict> },
@@ -160,23 +159,22 @@ export function mediaScopeOf(
         who =>
           ids.map(id => takeFrom(sessionManager, call.sessionId, id, who)).find(verdict => !verdict.ok) ?? { ok: true },
       ),
-    local: () =>
-      judge(who => (localFileInScope({ ...call, participants: [who] }, localDeps) ? { ok: true } : NOT_LOCAL)),
+    local: () => judge(who => (localFileInScope({ ...call, actor: who }, localDeps) ? { ok: true } : NOT_LOCAL)),
     history,
   };
   return target => mediaInScope(target, call, deps);
 }
 
 /**
- * 不属于任何会话的本机文件（存储里不在会话媒体目录下的文件）这次调用能不能取：这一轮的主体是 owner（owner 亲手那一轮，
- * 参与者都是 owner，含它的续做与它派的子任务）；或只有一位参与者、他是 owner、所在会话的房间类别不是 room（非人回合的条款，
- * 如 owner 自己会话里的定时任务、按 owner 跑的编排、MCP 服务端的调用）
+ * 不属于任何会话的本机文件（存储里不在会话媒体目录下的文件）这次调用能不能取：这一轮的主体是 owner（owner 亲手那一轮，说过话的
+ * 都是 owner，含它的续做与它派的子任务）；或这一轮的授权身份是 owner、所在会话的房间类别不是 room（非人回合的条款，如 owner 自己
+ * 会话里的定时任务、按 owner 跑的编排、MCP 服务端的调用）
  */
 export function localFileInScope(call: MediaScopeCall, deps: LocalFileDeps): boolean {
   if (deps.principalOf(call) === 'owner') return true;
   const { sessions, isOwner } = deps;
-  const [only, ...more] = call.participants;
-  if (!sessions || !only?.userId || more.length > 0 || !isOwner(only.platform, only.userId)) return false;
+  const { actor } = call;
+  if (!sessions || !actor.userId || !isOwner(actor.platform, actor.userId)) return false;
   const lookup = (id: string) => sessions.getSession(id);
   return roomClass(lookup(call.sessionId), lookup, isOwner) !== 'room';
 }

@@ -140,6 +140,19 @@
 
 - @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
+### 一轮只认一个授权身份
+
+一轮的输入照旧可以出自几个人（不同的人的话叠进同一轮，排着的一起开下一轮），一轮的权限只认一个身份：只有一个人的话时是他；几个人的话同在时不是其中任何一个人，是带他们当中最低等级的无主体，按人给的放行（权限组、取用规则里自己的私聊）不生效，要 owner 确认的产生不了审批。契约里的参与者列表换成单一身份。
+
+- @aalis/api-authority（破坏性）：`ExecutionGuardContext` 与 `OriginTurn` 的 `participants`（`readonly UserIdentity[]`）换成 `actor: UserIdentity`（这一轮的授权身份，没有人的是账号为空串的无主体）。`UserIdentity` 加可选的 `level`：只有无主体带，是几个人的话同在的一轮里他们当中最低的等级，裁决按它；有账号的身份带了也不看。`AuthorityService` 加 `turnActorOf(identities)`：只有一个时就是它；几个都是同一个人（有账号且平台与账号字面相同，或都是 owner 的身份）时取先出现的，其余交出带最低等级的无主体，owner 高于任何等级，几个无主体也不算同一个人；替换实现要提供它。`originTurnOf` 的第二个参数由 `isOwner` 换成可选的权限服务选择（`Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>`）：在场时授权身份是它的 `turnActorOf` 由各条输入的授权身份交出的；不在场时只比字面，几条都是有账号、平台与账号相同的同一个人时是他，否则是不带等级的无主体。删 `sameParticipant`；`Verdict` 去掉 `by`。新导出 `actorOf(message)`：一条输入的授权身份。
+- @aalis/api-tools（破坏性）：`ToolCallContext` 与 `ToolCallRequest` 的 `participants` 换成 `actor`；删 `actingIdentity`。`approveFor(check)` 只按这次调用的 `actor` 判。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批来源的 `participants` 换成 `actor`：`ApprovalOrigin.participants` 与审批对象的 `origin.participants` 都换成单一身份，审批审计的请求行（`state/audit/approvals.jsonl`）同改；`ApprovalOutcome` 的批准分支去掉 `by`。会话协议号升到 `0.4.0`（换字段是不兼容的修改）：报 `0.3.x` 的客户端连上来按版本不符断开，`@aalis/plugin-webui-client` 与 `@aalis/plugin-cli` 要与 `@aalis/plugin-session-server` 同批升级。
+- @aalis/schema-message（破坏性）：`FromTurn.participants` 换成 `actor`（那次调用的授权身份）；`FromTurn.actor` 可带 `level`（同 `UserIdentity.level`）。
+- @aalis/api-media（破坏性）：`MediaScopeCall.participants` 换成 `actor`。
+- @aalis/plugin-agent：工具调用上下文的授权身份按 `originTurnOf` 由权限服务的 `turnActorOf` 取（权限服务不在时只比字面，不是同一个人的是不带等级的无主体），每批工具调用开始时现算：别人的话叠进来之后，后面的调用按带最低等级的无主体，已执行的不追溯。`/stop` 只有这一轮里说过话的人（进了这一轮的某条输入的授权身份）与 owner 能停，拒绝语改为「只有这一轮里说过话的人和 owner 能停」；几个人的话同在的那一轮派生的续做与子任务只有 owner 能停。
+- @aalis/plugin-authority、@aalis/plugin-tools（破坏性）：守卫只判这一轮的授权身份，不再发「有人能做、有人做不了」的那种审批，取用判定（`approveFor`）也不出审批；删拒绝语「这一轮的参与者里没有人能做这件事」。批过的调用不再换成批的人，它派生的子任务、后台任务的结束通知、定时任务的创建者与编排的定义者都是这一轮的授权身份。plugin-authority 实现 `turnActorOf`，带等级的无主体按那个等级裁决，不属于任何权限组。
+- @aalis/plugin-session-server（破坏性）：发起者能不能产生审批按 `canAnswer(origin.actor)` 判，不再看参与者里有没有能批的人；owner 的 IM 私聊只覆盖这一轮的授权身份就是它的审批。产生不了审批时回给模型的原因改为「这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

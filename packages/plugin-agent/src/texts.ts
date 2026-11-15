@@ -50,10 +50,10 @@ const SOURCE = {
   historyLimitLabel: '历史条数上限',
   historyLimitDescription:
     '发给模型的会话历史最多这么多条，超过时丢掉最早的一半（会话历史本身保留）；装了摘要插件时，到这个条数就压缩。0 表示不按条数，只按自动压缩线压缩',
-  stopDescription: '停下本会话在跑的一轮；排着的消息照常开下一轮。参与这一轮的人和 owner 能停',
+  stopDescription: '停下本会话在跑的一轮；排着的消息照常开下一轮。这一轮里说过话的人和 owner 能停',
   stopped: '已停下这一轮',
   stopIdle: '没有在跑的一轮',
-  stopDenied: '只有参与这一轮的人和 owner 能停',
+  stopDenied: '只有这一轮里说过话的人和 owner 能停',
   modelDescription: '列出/搜索可用对话模型。分页显示，-p 翻页；如 /model grok',
   personaDescription: '列出/搜索可用人设（分页，-p 翻页）',
   pageOptionDescription: '页码（默认 1）',

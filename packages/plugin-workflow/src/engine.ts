@@ -8,7 +8,7 @@ import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging �
 import type { Events } from '@aalis/api-events';
 import type { GatewayService } from '@aalis/api-gateway';
 import type { Hooks } from '@aalis/api-hooks';
-import { actingIdentity, type ToolCallRequest, type ToolService } from '@aalis/api-tools';
+import type { ToolCallRequest, ToolService } from '@aalis/api-tools';
 import type {
   AgentNodeSpec,
   NodeRunInfo,
@@ -191,9 +191,9 @@ async function execSendMessage(node: SendMessageNodeSpec, ec: ExecCtx): Promise<
     platform,
     source: `workflow:${ec.workflowId}`,
   };
-  // 授权身份透传：与 tool 节点同源（run 级的运行身份，即工具调用上下文的唯一参与者，见 index.ts 的 execute），目标会话按它的
+  // 授权身份透传：与 tool 节点同源（run 级的运行身份，即工具调用上下文的 actor，见 index.ts 的 execute），目标会话按它的
   // 等级执行；匿名的不带。
-  const runner = actingIdentity(ec.toolCallContext);
+  const runner = ec.toolCallContext.actor;
   if (runner.userId) message.actor = runner;
   await ec.events.emit('inbound:message', message);
   return `sent to ${sessionId}@${platform} (${content.length} chars)`;
@@ -247,7 +247,7 @@ async function execAgent(node: AgentNodeSpec, ec: ExecCtx): Promise<string> {
     triggerType: 'proactive',
   };
   // 授权身份透传：同一次 run 里 tool 节点带运行身份，agent 节点匿名就自相矛盾；与 execSendMessage 同源，匿名的不带。
-  const runner = actingIdentity(ec.toolCallContext);
+  const runner = ec.toolCallContext.actor;
   if (runner.userId) incoming.actor = runner;
 
   // 节点自己的异步上下文：agent 在送达这条指令的调用里跑它开的那一轮

@@ -165,8 +165,8 @@ export interface FromTurn {
   platform: string;
   /** 物理发言者（同 {@link IncomingMessage.userId}，没有时不设，如定时任务那一轮） */
   userId?: string;
-  /** 参与者：那次调用的参与者（按 api-authority 的 originTurnOf 算，批过的是批的人） */
-  participants: readonly { platform: string; userId: string }[];
+  /** 那次调用的授权身份（level 见 api-authority 的 UserIdentity.level） */
+  actor: { platform: string; userId: string; level?: number };
   /** 那一轮的来源（同 {@link IncomingMessage.source}，人亲手发来的没有） */
   source?: string;
   /** 那一轮自己的发起它的那一轮 */
@@ -286,7 +286,7 @@ export interface IncomingMessage {
    *
    * 与 platform/userId 的区别：
    * - platform/userId 表示消息的物理来源（路由+发言者标识），写归档、做用户档案/关系；
-   * - actor 表示授权身份，agent 算这一轮的参与者时优先使用 actor（api-authority 的 originTurnOf），
+   * - actor 表示授权身份，取这条输入的授权身份时优先于 platform/userId（api-authority 的 actorOf），
    *   从而让 authority 守卫按 actor 的 (platform, userId) 查权限等级。
    *
    * 触发器（如定时任务）应在创建任务时 snapshot 调用者身份，触发时回填此字段；
@@ -294,7 +294,7 @@ export interface IncomingMessage {
    *
    * 没有人的注入（不延续调用的宿主通知等）没有可代之人：注入方回填 {@link selfInitiatedActor}（userId 为空串 = 无主体），
    * authority 按默认等级裁决、永不视为 owner。'idle' 合成消息本就不带 userId，天然无主体，无需回填。
-   * 带 {@link IncomingMessage.fromTurn} 的消息不设此字段，授权身份取它的参与者。
+   * 带 {@link IncomingMessage.fromTurn} 的消息不设此字段，授权身份取它的 actor。
    */
   actor?: {
     platform: string;
@@ -302,7 +302,7 @@ export interface IncomingMessage {
   };
   /**
    * 发起它的那一轮：续做（如后台任务的结束通知）与子任务（任务消息与追问）的消息带着发起它的那次调用所在那一轮的事实，权限服务
-   * 按那一轮判续做与子任务这一轮的类别与主体，这一轮的参与者取它的参与者（agent 经 api-authority 的 originTurnOf
+   * 按那一轮判续做与子任务这一轮的类别与主体，这条输入的授权身份取它的 actor（agent 经 api-authority 的 originTurnOf
    * 拼工具调用上下文）。只由登记的注入方填（`test/architecture/host-notice-identity.test.ts`），只在那次调用在入站回合里时填，
    * 不由模型给；不进归档与提示词钩子
    */

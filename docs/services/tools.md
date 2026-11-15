@@ -52,7 +52,7 @@ export interface ToolCallContext {
   sessionId: string;
   userId?: string;
   platform?: string;
-  participants: readonly UserIdentity[]; // 这一轮的参与者（授权身份），必填
+  actor: UserIdentity; // 这一轮的授权身份，必填
   enabledGroups?: string[];
   acceptsImages?: boolean;
   signal?: AbortSignal;
@@ -66,7 +66,7 @@ export interface ToolCallContext {
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给执行器的
 ```
 
-`participants` 是这一轮的参与者（授权身份），执行守卫对每个参与者各裁决一次；要记一个人的取 `actingIdentity(ctx)`（只有一位时是他，几位时是无主体），取别的会话的东西与本机文件经 `approveFor` 逐个参与者判（见 [api-tools](../api/api-tools.md#toolcallcontext)）。`inbound`、`turnId`、`callId` 只由 agent 工具循环填写：所在入站回合的来源、回合 id，以及 agent 为这次调用生成的全局唯一 id（字段说明见 [api-tools](../api/api-tools.md#toolcallcontext)）。`output` 由执行器给每次调用一份：工具执行中的输出写进它，agent 回合里转成 `tool:output`。
+`actor` 是这一轮的授权身份，执行守卫按它裁决，要记一个人的直接取它；取别的会话的东西与本机文件经 `approveFor` 按它判（见 [api-tools](../api/api-tools.md#toolcallcontext)）。`inbound`、`turnId`、`callId` 只由 agent 工具循环填写：所在入站回合的来源、回合 id，以及 agent 为这次调用生成的全局唯一 id（字段说明见 [api-tools](../api/api-tools.md#toolcallcontext)）。`output` 由执行器给每次调用一份：工具执行中的输出写进它，agent 回合里转成 `tool:output`。
 
 `background` 声明工具可以转后台（响应 `signal`、晚些拿到结果仍有意义）：执行器给它的参数表补 `runInBackground` 与 `waitSeconds`，在前台等满让出时限还没结束就登记成后台任务、先回给模型，结束时通知发起它的会话（见 [api-tools](../api/api-tools.md#可转后台)、[plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）。
 
@@ -166,7 +166,7 @@ export default definePlugin({
 ```ts
 const defs = tools.present ? tools.use.getDefinitions(enabledGroups ? { groups: enabledGroups } : undefined) : [];
 const result = tools.present
-  ? await tools.use.execute(call.name, call.args, { sessionId, userId, platform, participants, enabledGroups })
+  ? await tools.use.execute(call.name, call.args, { sessionId, userId, platform, actor, enabledGroups })
   : { content: JSON.stringify({ error: 'tools 服务不可用' }) };
 ```
 
@@ -178,7 +178,7 @@ const result = tools.present
 
 **提供者必须遵守**：写/删/越权读/外发类工具都要声明 `risk` 或显式 `visibility/confirm`。外发网络走 `safeFetch`。访问文件系统只走 storage URI。
 
-**执行守卫链路**：`execute` 先展开 `(visibility, confirm)`，若已注入 guard 则把调用上下文（参与者、回合与调用 id、`inbound`、中止信号）交给它。需要确认的工具调用由守卫请 owner 审批，这一轮里有 owner 的话（人亲手发起，含它的续做与子任务，不论在哪个会话）才能产生审批；参与者里有人自己做不了的，由守卫发一道参与者审批，自己就能做的人能批，批过的按批的人执行。owner 视为等级 ∞。
+**执行守卫链路**：`execute` 先展开 `(visibility, confirm)`，若已注入 guard 则把调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号）交给它。需要确认的工具调用由守卫请 owner 审批，这一轮的授权身份是 owner（人亲手发起，含它的续做与子任务，不论在哪个会话）才能产生审批；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
 
 ## 7. 注意事项
 

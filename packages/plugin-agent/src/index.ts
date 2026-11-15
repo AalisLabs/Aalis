@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { type AgentService, agent as agentService, type TokenUsageEvent, type TurnInput } from '@aalis/api-agent';
-import { authority as authorityService, originTurnOf } from '@aalis/api-authority';
+import { actorOf, authority as authorityService, originTurnOf } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -112,7 +112,7 @@ const uses = {
    */
   messageArchive: messageArchiveService,
   sessionManager: optional(sessionManagerService),
-  /** 判谁是 owner：参与者里合一 owner 的各个身份、没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop */
+  /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者；交给 originTurnOf 取一轮的授权身份 */
   authority: optional(authorityService),
   /** 按会话读本插件的四项（模型、深度思考、最大工具迭代、历史条数上限）；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFieldsService),
@@ -218,10 +218,6 @@ class DefaultAgent implements AgentService {
 
   /** 本插件的按会话字段：每一轮按会话现读；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
   readonly fields: SessionFieldReader<typeof configSchema>;
-
-  /** 判一个身份是不是 owner：工具调用上下文里合一 owner 的各个身份、/stop 都用它；权限服务不在时没有人是 owner */
-  readonly isOwner = (platform: string, userId?: string): boolean =>
-    this.caps.authority.present && this.caps.authority.use.isOwner(platform, userId);
 
   constructor(
     caps: AgentCaps,
@@ -740,13 +736,15 @@ class DefaultAgent implements AgentService {
       const tools =
         reportOnly || !this.caps.tools.present ? [] : this.caps.tools.use.getDefinitions({ groups: enabledGroups });
       /**
-       * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、参与者与入站回合由 originTurnOf 拼（字段语义
-       * 见它与 ToolCallContext，owner 的各个身份按权限服务合成一个参与者）；入站回合只有这里填，工具据此正向区分真人消息与
-       * 内部注入。叠进来的人从下一批起算，已执行的不追溯。续做取发起它的那一轮的发言者只用在这里，归档与提示词贡献仍按输入本身的
-       * userId
+       * 一批工具调用的上下文，按这批开始那一刻已送进模型的输入构造：会话、发言者、授权身份与入站回合由 originTurnOf 拼（字段语义
+       * 见它与 ToolCallContext）；入站回合只有这里填，工具据此正向区分真人消息与内部注入。叠进来的人从下一批起算，已执行的不追溯。
+       * 续做取发起它的那一轮的发言者只用在这里，归档与提示词贡献仍按输入本身的 userId
        */
       const toolContext = (): ToolCallRequest => ({
-        ...originTurnOf(inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]], this.isOwner),
+        ...originTurnOf(
+          inputs.map(input => input.message) as [IncomingMessage, ...IncomingMessage[]],
+          this.caps.authority,
+        ),
         // 恒为数组：没开分组时是 []（列举面本就等价于「只给无分组工具」），让执行面的分组闸总是生效
         enabledGroups,
         // 为 true 时本循环把 ToolExecutionResult.images 挂到 tool 消息交给主模型（出口由 prepareLLMMessages 编码）
@@ -941,7 +939,7 @@ class DefaultAgent implements AgentService {
 
         // 并行执行所有工具调用（互不依赖的工具无需串行等待）
         const toolResultMaxChars = Math.floor(contextLength * this.toolResultMaxRatio * 3.5);
-        // 这一批的参与者按此刻已送进模型的输入算
+        // 这一批的授权身份按此刻已送进模型的输入算
         const toolCtx = toolContext();
 
         const parallelResults = await Promise.all(
@@ -2222,17 +2220,21 @@ function run(caps: Caps): void {
       return renderPaged(names, String(keyword ?? ''), page, t('personasLabel'), '/persona');
     });
 
-  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不看等级：发出者是这一轮的参与者（进了这一轮的各条输入按
-  // originTurnOf 算：真人的话是发言者，续做与子任务是发起它的那一轮的参与者，定时任务与编排是它的授权身份），或是 owner；排队与
-  // 待插入的不算，没有账号的不算任何人
+  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不看等级：发出者是这一轮里说过话的人（进了这一轮的某条输入的
+  // 授权身份 actorOf，平台与账号字面相同：真人的话是发言者，续做与子任务是发起它的那一轮的授权身份，定时任务与编排是它的授权身份），
+  // 或是 owner；排队与待插入的不算，没有账号的发出者不算任何人
   caps.commands.use.command('stop', t('stopDescription'), { risk: 'safe' }).action(({ session }) => {
     const { sessionId, platform, userId } = session;
     const inputs = agentImpl.queues.inputs(sessionId);
     if (!inputs) return t('stopIdle');
-    const { participants } = originTurnOf(inputs as [IncomingMessage, ...IncomingMessage[]], agentImpl.isOwner);
-    const inTurn = Boolean(userId) && participants.some(who => who.platform === platform && who.userId === userId);
-    if (!inTurn && !agentImpl.isOwner(platform, userId)) return t('stopDenied');
-    agentImpl.abort(sessionId, { reason: '/stop', ...(userId ? { by: { platform, userId } } : {}) });
+    const spoke = inputs.some(input => {
+      const who = actorOf(input);
+      return who.platform === platform && who.userId === userId;
+    });
+    if (!userId || !(spoke || (caps.authority.present && caps.authority.use.isOwner(platform, userId)))) {
+      return t('stopDenied');
+    }
+    agentImpl.abort(sessionId, { reason: '/stop', by: { platform, userId } });
     return t('stopped');
   });
 
