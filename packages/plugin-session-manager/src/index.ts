@@ -128,7 +128,12 @@ class SessionManager implements SessionManagerService {
   private caps: ManagerCaps;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
-  /** shutdown 刷过盘之后为真：之后的改动不再排落盘定时器（本激活已关掉，不在关掉之后写） */
+  /** 在途的那一批落盘，落定（成败都算）时兑现；没有在途的时为 undefined（见 {@link persist}） */
+  private flushing: Promise<void> | undefined;
+  /**
+   * shutdown 开始刷盘时置真：之后的改动不再排落盘定时器（本激活已关掉，不另起新的落盘）。等着在途那一批的收尾不受它管：
+   * 停机等到上限不再等时它仍在等，那一批落定后照样写一次
+   */
   private closed = false;
   /**
    * 本进程显式删除、尚未落盘的记录（墓碑），按表分开。persist 写全量快照，但只删这些键，不按「后端有、内存无」清扫：
@@ -241,7 +246,9 @@ class SessionManager implements SessionManagerService {
         break;
       }
     }
-    // 加载窗口里旧表的改动：落盘目标此前仍是旧的那一家，换表前取快照，换表后写回
+    // 加载窗口里旧表的改动：落盘目标此前仍是旧的那一家，换表前取快照，换表后写回。先等在途的那一批落定：它失败时复位的
+    // dirty 落在它取快照的这张旧表上，写回才带得上；等完到写回发出之间不再等待，写回时没有别的批在往旧的那一家写
+    while (this.flushing) await this.flushing;
     const previous = this.store;
     const pending = previous && this.dirty ? this.snapshot().ops : undefined;
     this.sessions = loaded?.sessions ?? new Map();
@@ -300,62 +307,88 @@ class SessionManager implements SessionManagerService {
     return rows;
   }
 
-  /** 标记需要持久化并延迟刷盘 */
+  /** 标记需要持久化，排 1 秒后落盘 */
   private markDirty(): void {
     this.dirty = true;
-    if (!this.persistTimer && !this.closed) {
-      this.persistTimer = setTimeout(() => {
-        this.persistTimer = null;
-        this.persist().catch(err => this.caps.logger.use.warn('持久化会话失败:', err));
-      }, 1000);
-    }
+    this.schedule();
   }
 
   /**
-   * 持久化到 memory metadata —— **一次批量提交**。
+   * 排 1 秒后落盘。已排着的、本激活已关掉的不排；有一批在途时也不排，它落定时在途期间有改动的再排（见 {@link persist}）：
+   * 在途时照样每秒排一次的话，后端一批慢于 1 秒、改动不断时等着的落盘越积越多，停机与换后端要等它们全部发完
+   */
+  private schedule(): void {
+    if (this.persistTimer || this.flushing || this.closed) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.persist().catch(err => this.caps.logger.use.warn('持久化会话失败:', err));
+    }, 1000);
+  }
+
+  /**
+   * 持久化到 memory metadata：一次批量提交；有一批在途时等它落定再取快照、发出。
    *
    * 逐条 saveMetadata + 全表扫逐个 deleteMetadata 的写法配上开头就置 false 的 `dirty`：
    * 任何一条抛错就停在半新半旧，且下一次 debounce 不会重试。
    *
-   * 整批提交的**原子性按后端分档**（见 api-memory 契约）：sqlite/inmemory 真事务，
-   * mongodb 只保证按序执行遇错即停，仍可能停在半新半旧。本场景对此免疫，靠的不是原子性
-   * 而是**幂等 + 可重试**：每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、
-   * 墓碑保留，下一次 markDirty 会把完整状态重写一遍，前一次的半成品被整体覆盖。
+   * 整批提交的原子性按后端分档（见 api-memory 契约）：sqlite/inmemory 真事务，mongodb 只保证按序执行、遇错即停，可能停在
+   * 半途；几批之间谁先生效，契约不承诺。所以：
+   * - 串行：同一时间只有一批在途，到点的、停机的、换后端前的落盘都等它落定再取快照、发出（换表时写回旧后端的那一次见
+   *   load）。两批同时在途时，先发出、后落地的一批会把它快照里已删的记录写回去，后一批成功时墓碑已清，之后不会再删。
+   *   在途的那一批一直不落定时，后面的都等着它。
+   * - 一批里先删后写：墓碑的 del 都在记录的 put 之前（del 只发给表里已经没有的键，不会与 put 是同一个键）。停在半途、进程
+   *   又停了时，少的是还没写到的新记录，不会旧的没删、新的已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。
+   * - 幂等、可重试：每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态重写
+   *   一遍，前一次的半成品被整体覆盖。
+   * 写入目标缺省取等完之后会话表所在的实例：等的期间可能已经换表，换人窗口里当前胜者可能已是新后端，旧表不能写过去。
+   * 落定时在途期间有改动的随后排 1 秒后落盘（在途时不排，见 {@link schedule}）；这一批失败而在途期间没有改动的不另排，等下
+   * 一次改动或停机再写。
    */
-  async persist(target = this.store): Promise<void> {
-    if (!this.dirty || !this.store || !target) return;
+  async persist(target?: MemoryService): Promise<void> {
+    // 几个等着的同时醒来时只有头一个接着发，其余的看到新的在途接着等
+    while (this.flushing) await this.flushing;
+    if (!this.dirty || !this.store) return;
     this.dirty = false;
-
     const { ops, tombstones } = this.snapshot();
+    let release!: () => void;
+    this.flushing = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let committed = false;
     try {
-      // 写入目标取落盘开始时的会话表所在实例：换人窗口里当前胜者可能已是新后端，旧表不能写过去
-      await target.commitMetadata(ops);
+      await (target ?? this.store).commitMetadata(ops);
+      committed = true;
       for (const [table, key, token] of tombstones) {
         if (this.deleted[table].get(key) === token) this.deleted[table].delete(key);
       }
-    } catch (err) {
-      this.dirty = true; // 失败要能重试，否则这批变更永远落不了盘
-      throw err;
+    } finally {
+      // 在途期间有没有改动：在失败复位 dirty 之前取，复位不算
+      const changed = this.dirty;
+      if (!committed) this.dirty = true; // 失败要能重试，否则这批变更永远落不了盘
+      this.flushing = undefined;
+      release();
+      if (changed) this.schedule();
     }
   }
 
-  /** 两张表的全量快照：每条记录一条 put，墓碑各一条 del */
+  /** 两张表的全量快照：墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}） */
   private snapshot(): { ops: MetadataOp[]; tombstones: Array<[Table, string, symbol]> } {
-    const ops: MetadataOp[] = [];
+    const dels: MetadataOp[] = [];
+    const puts: MetadataOp[] = [];
     const tombstones: Array<[Table, string, symbol]> = [];
     for (const [namespace, rows] of [
       [SESSIONS, this.sessions],
       [PLACES, this.places],
     ] as const) {
-      for (const [key, data] of rows) {
-        ops.push({ op: 'put', namespace, key, data: data as unknown as Record<string, unknown> });
-      }
       for (const [key, token] of this.deleted[namespace]) {
         tombstones.push([namespace, key, token]);
-        if (!rows.has(key)) ops.push({ op: 'del', namespace, key });
+        if (!rows.has(key)) dels.push({ op: 'del', namespace, key });
+      }
+      for (const [key, data] of rows) {
+        puts.push({ op: 'put', namespace, key, data: data as unknown as Record<string, unknown> });
       }
     }
-    return { ops, tombstones };
+    return { ops: [...dels, ...puts], tombstones };
   }
 
   /**
@@ -697,17 +730,19 @@ class SessionManager implements SessionManagerService {
   }
 
   async deleteSession(id: string): Promise<void> {
-    await this.removeAll([id]);
+    const session = this.sessions.get(id);
+    if (session) await this.removeAll([session]);
   }
 
   /**
-   * 逐个删掉这些会话（各连同下面各级子会话），返回删掉的会话数。哪一处抛错都不拦住其余的，全部做完再交出：一处原样交出，几处
-   * 合成一个挂着给人看的文字的 AggregateError（各级的摊平成一层）
+   * 逐个删掉这些会话（各连同下面各级子会话），返回删掉的会话数。删的是开始时认出的这几条记录，不按 id 现取：删一个要等（停回合、
+   * 清数据），轮到某一条时表里这个 id 已经不是它（途中被单独删掉，或删掉之后又按同一个 id 建回来）的跳过。哪一处抛错都不拦住
+   * 其余的，全部做完再交出：一处原样交出，几处合成一个挂着给人看的文字的 AggregateError（各级的摊平成一层）
    */
-  private async removeAll(ids: readonly string[]): Promise<number> {
+  private async removeAll(sessions: readonly SessionInfo[]): Promise<number> {
     const failures: unknown[] = [];
     let removed = 0;
-    for (const id of ids) removed += await this.remove(id, failures);
+    for (const session of sessions) removed += await this.remove(session, failures);
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
       const text = t('deleteFailed', { count: failures.length });
@@ -716,10 +751,15 @@ class SessionManager implements SessionManagerService {
     return removed;
   }
 
-  /** 删掉一个会话连同下面各级子会话，返回删掉的会话数（不在表里的算 0）；抛错带会话 id 告警、收进 failures，自己不抛 */
-  private async remove(id: string, failures: unknown[]): Promise<number> {
-    const session = this.sessions.get(id);
-    if (!session) return 0;
+  /**
+   * 删掉这一条会话记录连同下面各级子会话，返回删掉的会话数（表里这个 id 已经不是它的算 0）；抛错带会话 id 告警、收进 failures，
+   * 自己不抛
+   */
+  private async remove(session: SessionInfo, failures: unknown[]): Promise<number> {
+    const { id } = session;
+    if (this.sessions.get(id) !== session) return 0;
+    // 子会话的记录在摘掉之前取好：建子会话只挂到表里的父会话上，摘掉之后谁也挂不到它下面，这一份就是全集
+    const children = session.children.flatMap(childId => this.sessions.get(childId) ?? []);
 
     // 开始删除，同一步：从表里摘掉（父会话的子会话列表变了，删除之后再给它发一次 session:updated）、换代号。这之后到的同一会话的
     // 入站等删除做完（见 recordInbound），是新的一代；这之前已收录、还在半路上的是旧的一代，网关交给 agent 之前、agent 交给通道
@@ -742,7 +782,7 @@ class SessionManager implements SessionManagerService {
     // 的话它的数据不清，余下子会话的 parentId 悬空，也无法再删一次
     let removed = 1;
     const finish = async () => {
-      for (const childId of [...session.children]) removed += await this.remove(childId, failures);
+      for (const child of children) removed += await this.remove(child, failures);
       await this.caps.events.use.emit('session:deleted', id);
       await this.clearDeletedSessionData(id);
     };
@@ -794,7 +834,7 @@ class SessionManager implements SessionManagerService {
     const targets = [...this.sessions.values()].filter(s =>
       parentId === undefined ? s.parentId !== undefined : s.parentId === parentId,
     );
-    return this.removeAll(targets.map(s => s.id));
+    return this.removeAll(targets);
   }
 
   // ---- 树形操作 ----
@@ -924,7 +964,7 @@ class SessionManager implements SessionManagerService {
     this.unregistering.add(key);
     let removed: number | undefined;
     try {
-      removed = await this.removeAll(roots.map(s => s.id));
+      removed = await this.removeAll(roots);
     } finally {
       this.places.delete(key);
       this.deleted[PLACES].set(key, Symbol(key));

@@ -1,8 +1,8 @@
 /**
  * @aalis/api-reach — 触及契约
  *
- * 一次工具调用最多能触及本机的什么：先按这一轮的主体定上限，主体是 owner 的有本地效果，不看会话（主体见权限服务的
- * principalOf）；再按档位收窄。本包只有类型与纯函数：
+ * 一次工具调用最多能触及本机的什么：先按这一轮的主体定上限，主体是 owner 的有本地效果，不看会话的受众（主体见权限服务的
+ * principalOf；不挂在会话树上的子会话除外，见 ReachService.forCall）；再按档位收窄。本包只有类型与纯函数：
  * - 档位与越界策略；
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
  * - `protectedLists` 生成宿主控制面、持久化与自动执行落点、拒读清单三张清单，`withRealRoots` 按真实路径补上链接出去的根，
@@ -573,7 +573,8 @@ export type DirCheck = { readonly path: string } | { readonly refusal: TextRef }
 export interface ReachService {
   /**
    * 按一次工具调用签发凭据：主体取权限服务的 principalOf，场所、附加目录与 worktree 取会话管理里的记录。没有本地效果的调用拿到
-   * exec 为 none 的凭据
+   * exec 为 none 的凭据。子会话不挂在会话树上时（沿父会话链往上，有一级父会话不在会话表里、或不认它是自己的子会话）判不出
+   * 它的场所，签发的凭据没有本地效果
    */
   forCall(call: OriginTurn): Promise<ReachCredential>;
   /** 判人给的一个目录能不能当项目工作区，只判不写 */

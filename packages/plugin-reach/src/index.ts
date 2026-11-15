@@ -20,7 +20,7 @@ import {
   resolveReach,
   withRealRoots,
 } from '@aalis/api-reach';
-import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
@@ -33,10 +33,11 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
 // 按一次工具调用签发凭据：主体取权限服务的 principalOf（类别为人亲手、这次调用的授权身份是 owner 的为 owner；续做与子任务的
-// 类别随发起它的那一轮），不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），附加目录与 worktree 取根会话上的
-// 记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局与真实路径算好；
-// 交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。另管本会话临时区与子进程环境，
-// 判人给的目录能不能当项目工作区、给会话增删附加目录，并登记做这件事的 /add-dir 与 /remove-dir。
+// 类别随发起它的那一轮），不挂在会话树上的子会话为 other，不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），
+// 附加目录与 worktree 取根会话上的记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时
+// 按数据目录布局与真实路径算好；交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。
+// 另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给会话增删附加目录，并登记做这件事的 /add-dir 与
+// /remove-dir。
 // ════════════════════════════════════════════════════════════
 
 /** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问 */
@@ -132,6 +133,21 @@ async function run(caps: Caps): Promise<void> {
     return sm.listWorkspaces().find(workspace => place.key === `workspace:${workspace.id}`)?.root ?? paths.workspace;
   }
 
+  /**
+   * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个，或链成环。根会话正在删、
+   * 它下面还没删到的子会话是这样（这期间根会话的 id 又被按 id 建回来时，建回来的那一条不认它）；读回的坏数据同样
+   */
+  function detached(session: SessionInfo): boolean {
+    const seen = new Set<string>();
+    for (let child = session; child.parentId; ) {
+      const parent = lookup(child.parentId);
+      if (!parent?.children.includes(child.id) || seen.has(child.id)) return true;
+      seen.add(child.id);
+      child = parent;
+    }
+    return false;
+  }
+
   /** 会话的主目录与根会话上的附加目录、worktree：子会话用根会话的，没有时为空 */
   function dirsOf(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
@@ -166,12 +182,16 @@ async function run(caps: Caps): Promise<void> {
 
   const service: ReachService = {
     async forCall(call) {
-      // 这一轮的主体：权限服务不在时是 other
-      const principal = caps.authority.present ? caps.authority.use.principalOf(call) : 'other';
-      const credential = issueCredential(await reachOf(call.sessionId, principal), {
-        userHome,
-        loginEnv,
-      });
+      // 这一轮的主体：权限服务不在时是 other。不挂在会话树上的子会话同样是 other：会话管理对它给默认工作区（或建回来的
+      // 那一条的场所），主目录与附加目录都不是它这棵会话树的
+      const session = sm.getSession(call.sessionId);
+      const orphaned = session !== undefined && detached(session);
+      const principal = caps.authority.present && !orphaned ? caps.authority.use.principalOf(call) : 'other';
+      const credential = issueCredential(
+        await reachOf(call.sessionId, principal),
+        { userHome, loginEnv },
+        orphaned ? '这个子会话找不到根会话（父会话链断了）' : undefined,
+      );
       if (credential.exec !== 'none') {
         // 同一个 id 的会话删了又建：前一份还在删，先等它删完，免得删掉新建的
         await deleting.get(call.sessionId);

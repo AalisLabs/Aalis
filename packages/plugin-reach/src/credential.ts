@@ -23,8 +23,12 @@ interface CredentialDeps {
   loginEnv(home: string): Promise<Record<string, string>>;
 }
 
-/** current 每次调用都算出这次调用当时的触及 */
-export function issueCredential(current: () => Reach, deps: CredentialDeps): ReachCredential {
+/** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
+export function issueCredential(
+  current: () => Reach,
+  deps: CredentialDeps,
+  noLocal = '这一轮不只有 owner 的话',
+): ReachCredential {
   const issued = current();
   const local = issued.exec === 'none' ? undefined : issued;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
@@ -32,7 +36,9 @@ export function issueCredential(current: () => Reach, deps: CredentialDeps): Rea
     ...(local && { home: local.home }),
     async require(request) {
       const decision = judgeReach(current(), request);
-      return decision.verdict === 'allow' ? { allowed: true } : { allowed: false, message: explain(decision, request) };
+      return decision.verdict === 'allow'
+        ? { allowed: true }
+        : { allowed: false, message: explain(decision, request, noLocal) };
     },
     allows: (effect, realPath) => judgeReach(current(), { effect, path: realPath }).verdict === 'allow',
     sandboxPolicy: () => sandboxPolicyOf(current()),
@@ -47,12 +53,16 @@ export function issueCredential(current: () => Reach, deps: CredentialDeps): Rea
 }
 
 /** 回给模型的话：要做什么、为什么不行、能不能申请 */
-function explain(decision: Exclude<ReachDecision, { verdict: 'allow' }>, request: ReachRequest): string {
+function explain(
+  decision: Exclude<ReachDecision, { verdict: 'allow' }>,
+  request: ReachRequest,
+  noLocal: string,
+): string {
   const subject = subjectOf(request);
   if (decision.verdict === 'ask') return `${subject}：${why(decision.reason)}，要 owner 批准，这里没有可用的审批`;
   switch (decision.rule) {
     case 'no-local-effect':
-      return `${subject}：这一轮不只有 owner 的话，没有本地效果`;
+      return `${subject}：${noLocal}，没有本地效果`;
     case 'control-plane':
       return `${subject}：在宿主控制面里，任何档位都不能写；不可申请，不要尝试绕过`;
     case 'deny-read':

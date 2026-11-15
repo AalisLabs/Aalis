@@ -10,17 +10,19 @@ import { type SessionInfo, type SessionPlace, sessionManager } from '../../packa
 import { type App, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 场所：每个会话恰好一个，子会话取根会话的。有聊天窗口的根会话是窗口（键 `平台:类型:目标`，不含机器人账号），owner 的 IM
 // 私聊也一样；其余按根会话记下的工作区，没记的是默认工作区。
 // 场所记录存在记忆后端里，带显示名与插件的 metadata（会话设置的场所层就在那里），换会话照样生效；默认工作区没有名字，显示名由
 // 读者经 placeLabel 给。工作区由 owner 登记，以随机的固定编号标识；取消登记连同它下面的会话一起删，记录与它的设置随之删掉，
-// 文件不动；取消登记期间在它里面建根会话、再取消一次、再登记它的目录都被拒，记录要等删完会话树才删。窗口的文件夹名由窗口键的
-// 三段各自按 UTF-16 码元转义而来。
+// 文件不动；取消登记期间在它里面建根会话、再取消一次、再登记它的目录都被拒，记录要等删完会话树才删，途中被单独删掉、又按 id
+// 建回来的会话不删；落盘的一批里先删旧记录、再写新的。窗口的文件夹名由窗口键的三段各自按 UTF-16 码元转义而来。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -569,6 +571,26 @@ describe('工作区', () => {
     expect(sm.listSessions()).toEqual([]);
   });
 
+  it('取消登记卡在第一个根会话时，第二个被单独删掉、又按 id 建回（默认工作区）：建回来的留着', async () => {
+    const { app, sm } = await setup();
+    const { workspace: added } = sm.addWorkspace(folder('reused-id'));
+    const first = await sm.createSession({ name: '<甲>' }, { createdFrom: 'webui', workspace: added.id });
+    const second = await sm.createSession({ name: '<乙>' }, { createdFrom: 'webui', workspace: added.id });
+    const hold = hanging('memory:clear', first.id);
+    await hold.install(app);
+    await pluginsSettled(app);
+
+    const removing = sm.removeWorkspace(added.id);
+    await hold.entered;
+    await sm.deleteSession(second.id);
+    await sm.createChildSession(second.id, { name: '<子任务>' });
+    expect(sm.placeOf(second.id)).toEqual(DEFAULT);
+    hold.release();
+    await removing;
+    expect(sm.getSession(second.id)).toBeDefined();
+    expect(sm.getSession(first.id)).toBeUndefined();
+  });
+
   it.each(['', 'rel/dir'])('记下的目录要是绝对路径：给 %j 被拒，什么都不记', async dir => {
     const { sm } = await setup();
     const mine = await sm.createSession({}, { createdFrom: 'webui' });
@@ -586,6 +608,27 @@ describe('工作区', () => {
     const { sm, mem } = await setup({ places: { 'workspace:w5': workspace('w5', folder('empty')) } });
     await sm.removeWorkspace('w5');
     await vi.waitFor(() => expect(mem.places.has('workspace:w5')).toBe(false), { timeout: 3000 });
+  });
+
+  it('取消登记后马上再登记同一个目录：落盘的一批里先删旧的、再写新的，停在半途不会留下两条', async () => {
+    const { sm, mem } = await setup();
+    const dir = folder('reordered');
+    const { workspace: old } = sm.addWorkspace(dir);
+    await vi.waitFor(() => expect(mem.places.has(`workspace:${old.id}`)).toBe(true), { timeout: 3000 });
+    const batches: Array<Array<{ op: string; key: string }>> = [];
+    const commit = mem.commitMetadata;
+    mem.commitMetadata = async ops => {
+      batches.push(ops);
+      await commit(ops);
+    };
+
+    await sm.removeWorkspace(old.id);
+    const { workspace: fresh } = sm.addWorkspace(dir);
+    await vi.waitFor(() => expect(mem.places.has(`workspace:${fresh.id}`)).toBe(true), { timeout: 3000 });
+    const batch = batches.find(ops => ops.some(o => o.key === `workspace:${fresh.id}`)) ?? [];
+    const at = (op: string, key: string) => batch.findIndex(o => o.op === op && o.key === key);
+    expect(at('del', `workspace:${old.id}`)).toBeGreaterThanOrEqual(0);
+    expect(at('del', `workspace:${old.id}`)).toBeLessThan(at('put', `workspace:${fresh.id}`));
   });
 
   it('取消登记先删会话树、再删记录：删的途中还没删到的会话场所还在，没有坏数据告警', async () => {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -6,17 +7,20 @@ import { isUnfiled, sessionManager } from '../../packages/api-session-manager/sr
 import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话树：删除会话先从表里摘掉并发 session:deleted，再清它的数据（监听方在事件里还看得到数据没清）；开始删除的同一步换这个
 // 会话的代号，删过的 id 之后再建档也不换回去；某个子会话的删除抛错不拦住余下的子会话与这个会话自己的发事件、清数据、给上一级
-// 发 session:updated，全部做完再交出抛错，几处时摊平合成一个，各处带会话 id 记一条告警。会话的消息历史被清空（memory:clear 没
-// 指定类型或类型含 context，且消息历史那一行清成功）时它的子会话一并删除：范围为 session 删这个会话的，为 all 删全部子会话，
-// 结果里加一行「已删除 N 个子会话」，某个子会话的删除抛错同样不拦住其余的；只清别的类型、消息历史没清成、删除会话自己触发的
-// 清理都不删。场所记录带插件的 metadata，经 updatePlace 合并式改；listPlaces 默认工作区在前。建会话时 metadata 里的 title、
-// inputContext 不当成同名字段。
+// 发 session:updated，全部做完再交出抛错，几处时摊平合成一个，各处带会话 id 记一条告警。删的是开始时认出的会话记录：途中被单独
+// 删掉、又按同一个 id 建回来的会话不删。会话的消息历史被清空（memory:clear 没指定类型或类型含 context，且消息历史那一行清成功）
+// 时它的子会话一并删除：范围为 session 删这个会话的，为 all 删全部子会话，结果里加一行「已删除 N 个子会话」，某个子会话的删除
+// 抛错同样不拦住其余的；只清别的类型、消息历史没清成、删除会话自己触发的清理都不删。场所记录带插件的 metadata，经 updatePlace
+// 合并式改；listPlaces 默认工作区在前。建会话时 metadata 里的 title、inputContext 不当成同名字段。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -151,6 +155,61 @@ describe('删除会话', () => {
       failing.map(name => `会话删除出错 [${ids[name]}]: Error: <${name} 清理出错>`),
     );
   });
+
+  it('删一个会话卡在它的第一个子会话时，第二个子会话被单独删掉、又按 id 建回（连同下面新开的子会话）：建回来的留着', async () => {
+    const { app, sm } = await setup();
+    const parent = await sm.createSession({ name: '<父会话>' });
+    const first = await sm.createSession({ parentId: parent.id });
+    const second = await sm.createSession({ parentId: parent.id });
+    const hold = hanging('memory:clear', first.id);
+    await hold.install(app);
+    await pluginsSettled(app);
+
+    const deleting = sm.deleteSession(parent.id);
+    await hold.entered;
+    await sm.deleteSession(second.id);
+    const later = await sm.createChildSession(second.id, {});
+    hold.release();
+    await deleting;
+    expect(
+      [second.id, later.id].filter(id => !sm.getSession(id)),
+      '建回来的与它下面新开的',
+    ).toEqual([]);
+    expect([parent.id, first.id].filter(id => sm.getSession(id))).toEqual([]);
+  });
+
+  it('删一个会话停回合期间（还没开始删子会话），子会话被单独删掉、又按 id 建回：建回来的留着', async () => {
+    const { app, host, sm } = await setup();
+    const entered = deferred();
+    const stopped = deferred();
+    let holding = '';
+    host.provide.use(agent, {
+      // 停回合：清理按住的会话里有 holding 时停在这里，放开之后再跑整条清理
+      clearing: async (ids: readonly string[] | undefined, clear: () => Promise<unknown>) => {
+        if (ids?.includes(holding)) {
+          entered.resolve();
+          await stopped.promise;
+        }
+        await clear();
+      },
+    } as never);
+    await pluginsSettled(app);
+    const parent = await sm.createSession({ name: '<父会话>' });
+    const child = await sm.createSession({ parentId: parent.id });
+    holding = parent.id;
+
+    const deleting = sm.deleteSession(parent.id);
+    await entered.promise;
+    await sm.deleteSession(child.id);
+    const later = await sm.createChildSession(child.id, {});
+    stopped.resolve();
+    await deleting;
+    expect(
+      [child.id, later.id].filter(id => !sm.getSession(id)),
+      '建回来的与它下面新开的',
+    ).toEqual([]);
+    expect(sm.getSession(parent.id)).toBeUndefined();
+  });
 });
 
 describe('清空连带删除子会话', () => {
@@ -197,6 +256,25 @@ describe('清空连带删除子会话', () => {
     await expect(clear({ scope: 'session', sessionId: parent.id })).rejects.toBe(error);
     expect([childA, grandchild, childC].filter(({ id }) => sm.getSession(id))).toEqual([]);
     expect(sm.getSession(parent.id)?.children).toEqual([]);
+  });
+
+  it('删全部子会话卡在第一个时，第二个被单独删掉、又按 id 建回：建回来的留着，不算进删掉的个数', async () => {
+    const { app, sm, clear, parent, childA, grandchild } = await tree();
+    const childC = await sm.createSession({ parentId: parent.id });
+    const hold = hanging('memory:clear', childA.id);
+    await hold.install(app);
+    await pluginsSettled(app);
+
+    const clearing = clear({ scope: 'session', sessionId: parent.id });
+    await hold.entered;
+    await sm.deleteSession(childC.id);
+    const later = await sm.createChildSession(childC.id, {});
+    hold.release();
+    const results = await clearing;
+    expect([childC.id, later.id].filter(id => !sm.getSession(id))).toEqual([]);
+    expect([childA, grandchild].filter(({ id }) => sm.getSession(id))).toEqual([]);
+    const row = results.find(r => r.source !== 'memory');
+    expect(row && toSource(row.message)).toBe('已删除 2 个子会话');
   });
 
   it('/clear all：删掉全部子会话', async () => {

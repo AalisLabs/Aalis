@@ -35,13 +35,14 @@ export async function command(app: App, sessionId: string, line: string): Promis
 
 /**
  * 删除或清理的一段里阻塞一家：只听 session:deleted 的一家（收到就阻塞），或先清再调 next 的一家清理（如人设、检查点）。entered
- * 在它第一次阻塞时落定，release 之后放行（之后的不再阻塞）。清理的那一家排在清理链上 agent 之前（插件 id 以数字开头，
- * 码元在 @ 之前）：停下回合的事要是放回链里做，它会先跑到
+ * 在它第一次阻塞时落定，release 之后放行（之后的不再阻塞）；给了 sessionId 时只在删除或清理这个会话时阻塞，别的会话照常过。
+ * 清理的那一家排在清理链上 agent 之前（插件 id 以数字开头，码元在 @ 之前）：停下回合的事要是放回链里做，它会先跑到
  */
-export function hanging(on: 'session:deleted' | 'memory:clear') {
+export function hanging(on: 'session:deleted' | 'memory:clear', sessionId?: string) {
   const entered = deferred();
   const gate = deferred();
-  const hang = async () => {
+  const hang = async (id: string | undefined) => {
+    if (sessionId !== undefined && id !== sessionId) return;
     entered.resolve();
     await gate.promise;
   };
@@ -51,8 +52,8 @@ export function hanging(on: 'session:deleted' | 'memory:clear') {
     apply: caps => {
       if (on === 'session:deleted') caps.events.use.on('session:deleted', hang);
       else
-        caps.hooks.use.middleware('memory:clear', async (_data, next) => {
-          await hang();
+        caps.hooks.use.middleware('memory:clear', async (data, next) => {
+          await hang(data.sessionId);
           await next();
         });
     },

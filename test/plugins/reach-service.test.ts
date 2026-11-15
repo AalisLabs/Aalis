@@ -13,6 +13,7 @@ import type { App, Logger } from '../../packages/core/src/index.js';
 import { realRootsOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/session-tmp.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { hanging } from '../fixtures/clearing.js';
 import {
   OWNER_QQ,
   OWNER_TURN,
@@ -31,7 +32,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 触及服务：按一次工具调用签发凭据。主体取权限服务的 principalOf，主目录是场所的文件夹（按会话管理里的场所现算，不建），
 // 附加目录与 worktree 取根会话上的记录，档位固定为工作区档、越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，
-// 主体按这次调用的授权身份；本会话临时区按需建、随会话删、定期清扫。
+// 主体按这次调用的授权身份；找不到根会话的子会话没有本地效果；本会话临时区按需建、随会话删、定期清扫。
 // ════════════════════════════════════════════════════════════
 
 const MEMBER = '30001';
@@ -166,6 +167,63 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     expect((await cred.require({ effect: 'network', via: 'url' })).allowed, '联网交给资格轴').toBe(true);
     await expect(cred.processEnv('sandbox')).rejects.toThrow('没有本地效果');
     expect(() => cred.sandboxPolicy()).toThrow();
+  });
+
+  it('找不到根会话的子会话没有本地效果：父会话不在会话表里（坏数据）', async () => {
+    const orphan = 'zz-orphan';
+    const { svc } = await start({
+      stored: {
+        [orphan]: {
+          id: orphan,
+          parentId: 'zz-gone',
+          children: [],
+          status: 'waiting',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    });
+    const cred = await svc.forCall(ownerTurn(orphan));
+    expect(cred.exec).toBe('none');
+    expect(await verdict(cred, read(join(dirs.user, 'notes.md')))).toBe(
+      `读 ${join(dirs.user, 'notes.md')}：这个子会话找不到根会话（父会话链断了），没有本地效果`,
+    );
+  });
+
+  it('找不到根会话的子会话没有本地效果：父会话链成环（坏数据）', async () => {
+    const looped = (id: string, other: string) => ({
+      id,
+      parentId: other,
+      children: [other],
+      status: 'waiting',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const { svc } = await start({ stored: { 'zz-a': looped('zz-a', 'zz-b'), 'zz-b': looped('zz-b', 'zz-a') } });
+    expect((await svc.forCall(ownerTurn('zz-a'))).exec).toBe('none');
+  });
+
+  it('找不到根会话的子会话没有本地效果：根会话删除卡住期间，它下面还没删到的子会话', async () => {
+    const { app, sm, svc } = await start();
+    const proj = join(dirs.base, 'code', 'proj');
+    mkdirSync(proj, { recursive: true });
+    const root = await projectSession(sm, proj);
+    const first = await sm.createChildSession(root, {});
+    const second = await sm.createChildSession(root, {});
+    expect(await svc.forCall(ownerTurn(second.id)), '删之前').toMatchObject({ exec: 'sandbox', home: proj });
+    const hold = hanging('memory:clear', first.id);
+    await hold.install(app);
+    await pluginsSettled(app);
+
+    const deleting = sm.deleteSession(root);
+    await hold.entered;
+    expect(sm.getSession(second.id), '还没删到').toBeDefined();
+    expect((await svc.forCall(ownerTurn(second.id))).exec).toBe('none');
+    // 根会话的 id 这时被按 id 建回来（如给没收录的会话写设置）：建回来的那一条不认这个子会话，不是它的根会话
+    await sm.ensureSession(root);
+    expect((await svc.forCall(ownerTurn(second.id))).exec, '根会话的 id 被建回之后').toBe('none');
+    hold.release();
+    await deleting;
   });
 });
 
