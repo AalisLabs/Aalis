@@ -14,7 +14,7 @@ function expectHits(list: 'control' | 'landing' | 'denyRead', cases: Array<[stri
 }
 
 describe('宿主控制面', () => {
-  it('数据目录下除默认工作区、临时区与 self 以外的全部；安装集的依赖与构建产物；安装集外加载的插件目录', () => {
+  it('数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self 以外的全部；安装集的依赖与构建产物；安装集外加载的插件目录', () => {
     expectHits('control', [
       [`${PATHS.state}/db`, true],
       [PATHS.config, true],
@@ -23,6 +23,8 @@ describe('宿主控制面', () => {
       [`${PATHS.run}/aalis.sock`, true],
       [`${PATHS.data}/zz-other/x`, true],
       [`${PATHS.workspace}/a.md`, false],
+      [`${PATHS.places}/onebot/group/20001/a.md`, false],
+      [PATHS.places, false],
       [`${PATHS.tmp}/sessions/7331/x`, false],
       // self 不在控制面里，归落点（见下文「self」）
       [`${PATHS.self}/skills/s/SKILL.md`, false],
@@ -82,6 +84,7 @@ describe('按真实路径补上链接出去的根', () => {
       [
         ['/data/aalis/state/db', true],
         ['/data/aalis/workspace/a.md', false],
+        ['/data/aalis/places/onebot/group/20001/a.md', false],
         ['/data/aalis/tmp/sessions/7331/x', false],
         [`${PATHS.workspace}/a.md`, false],
         ['/u/dotfiles/secrets.yaml', true],
@@ -93,6 +96,7 @@ describe('按真实路径补上链接出去的根', () => {
       [
         ['/data/aalis/state/db', true],
         ['/data/aalis/logs/latest.log', false],
+        ['/data/aalis/places/onebot/group/20001/a.md', false],
         ['/u/dotfiles/secrets.yaml', true],
       ],
       lists,
@@ -230,12 +234,14 @@ describe('持久化与自动执行落点', () => {
       ['/u/code/proj/.aalis/settings.json', true],
       [`${PATHS.workspace}/a.md`, false], // 实例数据目录本身叫 .aalis，不算项目的 .aalis/
       [`${PATHS.workspace}/repo/.aalis/settings.json`, true], // 默认工作区里项目自己的 .aalis/ 照样算
+      [`${PATHS.places}/onebot/group/20001/a.md`, false],
+      [`${PATHS.places}/onebot/group/20001/.aalis/settings.json`, true], // 窗口文件夹里的也一样
     ]);
   });
 });
 
 describe('拒读清单', () => {
-  it('数据目录里只放行默认工作区、self、本实例的日志与主配置；其他实例的数据目录整个拒读', () => {
+  it('数据目录里只放行默认工作区、聊天窗口的文件夹、self、本实例的日志与主配置；其他实例的数据目录整个拒读', () => {
     expectHits('denyRead', [
       [PATHS.secrets, true],
       [`${PATHS.state}/db`, true],
@@ -244,6 +250,8 @@ describe('拒读清单', () => {
       [`${PATHS.tmp}/sessions/7331/x`, true], // 本会话临时区由触及按会话放行，清单里不放
       [`${PATHS.data}/zz-other/x`, true],
       [`${PATHS.workspace}/a.md`, false],
+      [`${PATHS.places}/onebot/group/20001/a.md`, false],
+      [PATHS.places, false],
       [`${PATHS.self}/skills/s/SKILL.md`, false],
       // 默认工作区与 self 整个放行：两个目录本身与以后新加的条目都读得到
       [PATHS.workspace, false],

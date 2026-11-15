@@ -152,9 +152,9 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
   return {
     platform,
     control: [
-      // 数据目录下除默认工作区、临时区与 self（归落点）以外的全部。主配置与 secrets.yaml 常链接到别处（dotfiles 仓库），
-      // 另以它们为根各列一条，才能按真实路径补上（withRealRoots）
-      { path: paths.data, except: [{ path: paths.workspace }, { path: paths.tmp }, { path: paths.self }] },
+      // 数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self（归落点）以外的全部。主配置与 secrets.yaml 常链接到别处
+      // （dotfiles 仓库），另以它们为根各列一条，才能按真实路径补上（withRealRoots）
+      { path: paths.data, except: [paths.workspace, paths.places, paths.tmp, paths.self].map(path => ({ path })) },
       { path: paths.config },
       { path: paths.secrets },
       // 守护进程加载的代码：安装集的依赖与构建产物（源码形态下另有各包的），以及安装集以外加载的插件
@@ -218,9 +218,12 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       { pattern: `^${literal(paths.data, platform)}/.+/\\.aalis(/|$)` },
     ],
     denyRead: [
-      // 数据目录下只放行默认工作区、self 两个目录整个、本实例的日志与主配置；本会话临时区由触及按会话放回。secrets.yaml
-      // 另列一条，理由同宿主控制面
-      { path: paths.data, except: [paths.workspace, paths.self, paths.logs, paths.config].map(path => ({ path })) },
+      // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话
+      // 放回。secrets.yaml 另列一条，理由同宿主控制面
+      {
+        path: paths.data,
+        except: [paths.workspace, paths.places, paths.self, paths.logs, paths.config].map(path => ({ path })),
+      },
       { path: paths.secrets },
       // 同一部署下其他实例的数据目录：部署目录下缺省的 data/ 与别的 profile 的 data-<名>/
       { pattern: `^${literal(paths.app, platform)}/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },

@@ -140,6 +140,14 @@
 
 - @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
+### 数据目录布局加 `places`
+
+聊天窗口各自的文件夹放在 `<数据目录>/places/<平台>/<类型>/<目标>/`。布局里先有这个目录：初始化时建出 `places/`，它下面的内容不归宿主控制面、不在拒读清单里；项目自己的 `.aalis/` 在里面照样算落点。
+
+- @aalis/api-host-paths（破坏性）：`HostPaths` 多一个必填的 `places`（`<数据目录>/places`）。自己提供这个描述符的宿主要给出它。
+- @aalis/runtime：`derivePaths` 给出 `places`，`--init` 建出它，并把它算作布局自己的条目（目录里只有布局条目时可以初始化）。早先初始化过的数据目录不用处理。
+- @aalis/api-reach：`protectedLists` 的宿主控制面与拒读清单在数据目录下多放行 `places`。
+
 ### 一轮只认一个授权身份
 
 一轮的输入照旧可以出自几个人（不同的人的话叠进同一轮，排着的一起开下一轮），一轮的权限只认一个身份：只有一个人的话时是他；几个人的话同在时不是其中任何一个人，是带他们当中最低等级的无主体，按人给的放行（权限组、取用规则里自己的私聊）不生效，要 owner 确认的产生不了审批。契约里的参与者列表换成单一身份。

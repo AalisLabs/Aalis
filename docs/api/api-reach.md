@@ -120,7 +120,7 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 **宿主控制面**（`control`，一律拒写，不可申请）：
 
-- 数据目录下除默认工作区（`workspace`）、临时区（`tmp`）与 `self/`（归落点）以外的全部：插件状态、主配置、`secrets.yaml`、日志、`run`、`cache`；
+- 数据目录下除默认工作区（`workspace`）、聊天窗口的文件夹（`places`）、临时区（`tmp`）与 `self/`（归落点）以外的全部：插件状态、主配置、`secrets.yaml`、日志、`run`、`cache`；
 - 守护进程加载的代码：安装集的 `node_modules`、`dist`，源码形态下各包的 `dist` 与 `node_modules`，以及 `codeDirs`。源码本身不在内；
 - npm 形态下另有守护进程的入口文件（`entry`）与安装集的 `package.json`（插件发现读它的依赖）。源码形态下它们是在改的源码，不在内。
 
@@ -135,7 +135,7 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 **拒读清单**（`denyRead`）：
 
-- 数据目录下除默认工作区（`workspace/`）与 `self/` 两个目录整个、日志与主配置以外的全部，包括别的会话的临时区；本会话临时区由触及按会话放回；
+- 数据目录下除默认工作区（`workspace/`）、聊天窗口的文件夹（`places/`）与 `self/` 三个目录整个、日志与主配置以外的全部，包括别的会话的临时区；本会话临时区由触及按会话放回；
 - 同一部署下其他实例的数据目录（部署目录下的 `data/` 与 `data-*/` 中本实例以外的；用 `--data` 放在别处的实例与别的部署目录里的实例覆盖不到）；
 - 凭据文件：`~/.ssh`、`~/.aws`、`~/.config/gh`、`~/.gnupg`、`~/.npmrc`、`~/.netrc`、`~/.git-credentials`、`~/.docker/config.json`、`~/.kube/config`，macOS 的 `~/Library/Keychains`；
 - 任何目录下的 `.env*`（名为 `.env*` 的目录整棵都算），豁免 `.env.example`、`.env.sample`、`.env.template`；默认工作区等放行的地方里的 `.env*` 照样拒读；

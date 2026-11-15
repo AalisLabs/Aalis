@@ -27,6 +27,7 @@ interface HostPaths {
   readonly tmp: string;       // 临时区
   readonly self: string;      // 存下来就会自己生效的内容：人设、技能等，各插件按目录名分开
   readonly workspace: string; // 默认工作区：owner 本机默认工作区的真实文件夹
+  readonly places: string;    // 聊天窗口各自的文件夹所在的目录；窗口自己的文件夹第一次要用时才建
 }
 ```
 

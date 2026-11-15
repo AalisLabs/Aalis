@@ -233,6 +233,7 @@ describe('derivePaths', () => {
       tmp: '/h/tmp',
       self: '/h/self',
       workspace: '/h/workspace',
+      places: '/h/places',
     });
     expect('profile' in derivePaths('/h', '/app', { name: 'aalis' })).toBe(false);
   });
@@ -273,6 +274,7 @@ describe('initDataDir', () => {
     expect(readFileSync(paths.secrets, 'utf-8')).toBe('');
     expect(statSync(paths.workspace).isDirectory()).toBe(true);
     expect(statSync(paths.self).isDirectory()).toBe(true);
+    expect(statSync(paths.places).isDirectory()).toBe(true);
   });
 
   it('已存在的空目录沿用并收紧为 0700', () => {
@@ -299,6 +301,7 @@ describe('initDataDir', () => {
     mkdirSync(paths.state);
     mkdirSync(paths.self);
     mkdirSync(paths.workspace);
+    mkdirSync(paths.places);
     writeFileSync(paths.secrets, 'k: v\n');
     chmodSync(paths.secrets, 0o644);
     writeFileSync(join(paths.data, '.DS_Store'), '');

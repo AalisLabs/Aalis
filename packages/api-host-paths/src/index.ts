@@ -1,9 +1,9 @@
 /**
  * @aalis/api-host-paths — 宿主路径契约
  *
- * 数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。安装集是放 package.json 与
- * node_modules 的目录，也就是部署目录：没有另行指定时，数据目录就在它下面（{@link DATA_DIR_NAME}）。两者都由宿主在启动时
- * 解析一次，之后不变；进程的 cwd 不带任何语义。
+ * 数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区、聊天窗口的文件夹。安装集是放
+ * package.json 与 node_modules 的目录，也就是部署目录：没有另行指定时，数据目录就在它下面（{@link DATA_DIR_NAME}）。两者都由
+ * 宿主在启动时解析一次，之后不变；进程的 cwd 不带任何语义。
  * Node 宿主 @aalis/runtime 把解析结果作为 host-paths 服务独占登记在根上；别的宿主要让插件定位这些目录，
  * 自己提供本描述符。插件要用时在 uses 里声明，不读 `process.cwd()`。
  */
@@ -53,6 +53,8 @@ export interface HostPaths {
   readonly self: string;
   /** 默认工作区：owner 本机默认工作区的真实文件夹，`<数据目录>/workspace` */
   readonly workspace: string;
+  /** 聊天窗口各自的文件夹所在的目录，`<数据目录>/places`；窗口自己的文件夹在第一次要用时才建 */
+  readonly places: string;
 }
 
 export const hostPaths = defineService<HostPaths>('host-paths');
