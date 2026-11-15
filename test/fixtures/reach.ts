@@ -28,10 +28,11 @@ export const SESSION_TMP = `${PATHS.tmp}/sessions/7331`;
 /** 默认工作区：主目录是 owner 本机的默认工作区目录 */
 export const DEFAULT_PLACE = { home: PATHS.workspace };
 
-/** 项目工作区：主目录是绑定目录；附加可写目录、本会话树建的 worktree 与仓库的 git 目录 */
+/** 项目工作区：主目录是登记的目录；附加可写目录、本会话树建的 worktree 与仓库的 git 目录 */
 export const PROJECT = {
   place: { home: '/u/code/proj' },
-  binding: { extraRoots: ['/u/extra'], worktrees: ['/u/code/proj-wt-a'] },
+  extraRoots: ['/u/extra'],
+  worktrees: ['/u/code/proj-wt-a'],
   gitDirs: ['/u/code/proj/.git'],
 } satisfies Partial<ReachInput>;
 
@@ -42,6 +43,8 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     tier: 'workspace',
     onBoundary: 'ask',
     place: DEFAULT_PLACE,
+    extraRoots: [],
+    worktrees: [],
     gitDirs: [],
     sessionTmp: SESSION_TMP,
     localPorts: [],

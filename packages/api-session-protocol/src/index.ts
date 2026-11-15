@@ -179,7 +179,7 @@ export const SessionSummarySchema = z.object({
    */
   chat: z.object({ type: z.string(), multiParty: z.boolean() }).optional(),
   /**
-   * 根会话的场所：场所键、类别（window 是 IM 的群与别人的私聊，workspace 是本机的工作区）与显示名。按层读写场所时层为
+   * 根会话的场所：场所键、类别（window 是聊天平台上的群与私聊，workspace 是本机的工作区）与显示名。按层读写场所时层为
    * `{ scope: 'place', key }`。根会话是空记录（api-session-manager 的 isUnfiled，如按 id 兜底建出的）时没有：这类会话没有场所层
    */
   place: z.object({ key: z.string(), kind: z.enum(['window', 'workspace']), name: TextSchema }).optional(),

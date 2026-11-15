@@ -2,8 +2,10 @@
 import { mkdir, realpath, rm } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 拒读清单与落点按操作系统用户的主目录生成
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
+import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { processService } from '@aalis/api-process';
 import {
@@ -29,9 +31,9 @@ import { t } from './texts.js';
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
 // 按一次工具调用签发凭据：主体取权限服务的 principalOf（类别为人亲手、这次调用的授权身份是 owner 的为 owner；续做与子任务的
-// 类别随发起它的那一轮），不看会话的受众；绑定取会话管理里的记录，主目录是绑定目录、没有绑定的是默认
-// 工作区目录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局与真实路径算好；
-// 交给 api-reach 的 resolveReach 定上限。绑定与 git 目录在签发时取好。另管本会话临时区与子进程环境。
+// 类别随发起它的那一轮），不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），附加目录与 worktree 取根会话上的
+// 记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局与真实路径算好；
+// 交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。另管本会话临时区与子进程环境。
 // ════════════════════════════════════════════════════════════
 
 /** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问 */
@@ -43,9 +45,9 @@ const uses = {
   events,
   lifecycle,
   logger,
-  /** 数据目录布局：三张清单、默认工作区与本会话临时区都按它 */
+  /** 数据目录布局：三张清单、窗口的文件夹、默认工作区与本会话临时区都按它 */
   paths: hostPaths,
-  /** 会话记录与绑定 */
+  /** 会话记录、场所与工作区 */
   sessionManager,
   /** 这一轮的主体；缺席时谁都不是 owner，一律没有本地效果 */
   authority: optional(authority),
@@ -83,24 +85,49 @@ async function run(caps: Caps): Promise<void> {
   });
   const realRoots = await realRootsOf(declared, logger.use);
   const lists = withRealRoots(declared, root => realRoots.get(root));
+  /** 往上找 git 目录时停下的地方：数据目录的写法与真实路径 */
+  const dataDirs = [paths.data, realRoots.get(paths.data)].filter(dir => dir !== undefined);
   const loginEnv = loginEnvs({ process: caps.process, userHome, logger: logger.use, signal: lifecycle.use.signal });
 
   /** 删会话时在后台删着的临时区 */
   const deleting = new Map<string, Promise<void>>();
 
-  /** 一个会话的触及，返回每次调用都重算的函数：绑定与仓库的 git 目录（按磁盘找，异步）在这里取好 */
+  /**
+   * 会话的主目录，即场所的文件夹：窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的
+   * 目录。按会话管理此刻给的场所现算，子会话随根会话，补记成房间的随补记之后的场所
+   */
+  function homeOf(sessionId: string): string {
+    const place = sm.placeOf(sessionId);
+    if (place.kind === 'window') {
+      const parts = parseWindowKey(place.key);
+      if (!parts) throw new Error(`会话 ${sessionId} 的场所键不是窗口键（平台:类型:目标）：${place.key}`);
+      return join(paths.places, ...windowDirSegments(parts));
+    }
+    return sm.listWorkspaces().find(workspace => place.key === `workspace:${workspace.id}`)?.root ?? paths.workspace;
+  }
+
+  /**
+   * 一个会话的触及，返回每次调用都重算的函数：主目录、根会话的附加目录与 worktree、它们所在仓库的 git 目录（按磁盘找，异步）
+   * 在这里取好。git 目录对主目录、每个附加目录与 worktree 都找，往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，
+   * 数据目录在某个仓库里时（源码形态的部署）再往上会找到那个仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，
+   * 找到的是它自己的
+   */
   async function reachOf(sessionId: string, principal: ReachPrincipal): Promise<() => Reach> {
-    const work = rootSessionOf(sm.getSession(sessionId), lookup)?.work;
-    const gitDir = work && (await gitDirOf(work.root));
+    const root = rootSessionOf(sm.getSession(sessionId), lookup);
+    const extraRoots = root?.extraRoots ?? [];
+    const worktrees = root?.worktrees ?? [];
+    const home = homeOf(sessionId);
+    const found = await Promise.all([home, ...extraRoots, ...worktrees].map(dir => gitDirOf(dir, dataDirs)));
+    const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
     return () =>
       resolveReach({
         principal,
         tier: DEFAULT_TIER,
         onBoundary: DEFAULT_BOUNDARY,
-        // 主目录：项目工作区是绑定目录，其余是默认工作区目录
-        place: { home: work?.root ?? paths.workspace },
-        binding: work,
-        gitDirs: gitDir ? [gitDir] : [],
+        place: { home },
+        extraRoots,
+        worktrees,
+        gitDirs,
         sessionTmp: sessionTmpOf(paths.tmp, sessionId),
         localPorts: [],
         lists,

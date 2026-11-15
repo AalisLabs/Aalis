@@ -19,11 +19,13 @@ import {
   startReach,
 } from '../fixtures/reach-host.js';
 import { recordRoom } from '../fixtures/rooms.js';
+import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 触及服务：按一次工具调用签发凭据。主体取权限服务的 principalOf，场所与绑定取会话管理里的记录，档位固定为工作区档、
-// 越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，主体按这次调用的授权身份；本会话临时区按需建、
-// 随会话删、定期清扫。
+// 触及服务：按一次工具调用签发凭据。主体取权限服务的 principalOf，主目录是场所的文件夹（按会话管理里的场所现算，不建），
+// 附加目录与 worktree 取根会话上的记录，档位固定为工作区档、越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，
+// 主体按这次调用的授权身份；本会话临时区按需建、随会话删、定期清扫。
 // ════════════════════════════════════════════════════════════
 
 const MEMBER = '30001';
@@ -103,10 +105,14 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     expect(await exec({ sessionId: webui, platform: 'mcp', actor: OWNER_TURN }), '没有回合的调用').toBe('none');
   });
 
-  it('owner 在群里亲手发起：主目录是默认工作区目录', async () => {
+  it('owner 在群里亲手发起：主目录是这个群的窗口文件夹，工作区档可写', async () => {
     const { host, paths, svc } = await start();
     await recordRoom(host.events.use, GROUP);
-    expect(await svc.forCall(handTurn(GROUP, OWNER_QQ))).toMatchObject({ exec: 'sandbox', home: paths.workspace });
+    const cred = await svc.forCall(handTurn(GROUP, OWNER_QQ));
+    const home = join(paths.places, 'onebot', 'group', '20001');
+    expect(cred).toMatchObject({ exec: 'sandbox', home });
+    expect(await verdict(cred, write(join(home, 'a.md')))).toBe('allow');
+    expect(cred.allows('write', join(home, 'a.md'))).toBe(true);
   });
 
   it('群里没点名、被频率触发挑中的话按说话的人算：owner 的有，群成员的没有', async () => {
@@ -157,8 +163,83 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
   });
 });
 
-describe('场所、绑定与档位', () => {
-  it('owner 的 IM 私聊与 WebUI 的会话在同一个工作区、同一档位时结果相同：主目录是默认工作区目录，可写', async () => {
+/** 在 dir 放一个 git 目录（有 HEAD 与 objects）；worktreeAt 给出时另在它那里放一个链接到这个仓库的 worktree */
+function gitRepo(dir: string, worktreeAt?: string): string {
+  const common = join(dir, '.git');
+  mkdirSync(join(common, 'objects'), { recursive: true });
+  writeFileSync(join(common, 'HEAD'), 'ref: refs/heads/main\n');
+  if (worktreeAt) {
+    mkdirSync(join(common, 'worktrees', 'a'), { recursive: true });
+    mkdirSync(worktreeAt, { recursive: true });
+    writeFileSync(join(common, 'worktrees', 'a', 'commondir'), '../..\n');
+    writeFileSync(join(worktreeAt, '.git'), `gitdir: ${join(common, 'worktrees', 'a')}\n`);
+  }
+  return common;
+}
+
+describe('主目录、附加目录与档位', () => {
+  it('主目录是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话', async () => {
+    const { host, paths, sm, svc, webui } = await start();
+    const GROUP_B = 'onebot:20000:group:20001';
+    for (const id of [GROUP, GROUP_B, MEMBER_DM, OWNER_DM]) await recordRoom(host.events.use, id);
+    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
+    await sm.ensureSession('workflow::daily');
+    const unfiledChild = (await sm.createChildSession('onebot:10000:group:20009', {})).id;
+    const proj = join(dirs.base, 'code', 'proj');
+    mkdirSync(proj, { recursive: true });
+    const project = await projectSession(sm, proj);
+    const projectGrandchild = (await sm.createChildSession((await sm.createChildSession(project, {})).id, {})).id;
+    const groupChild = (await sm.createChildSession(GROUP, {})).id;
+    const window = (type: string, target: string) => join(paths.places, 'onebot', type, target);
+    const expected = {
+      [GROUP]: window('group', '20001'),
+      [GROUP_B]: window('group', '20001'),
+      [MEMBER_DM]: window('private', MEMBER),
+      [OWNER_DM]: window('private', OWNER_QQ),
+      [groupChild]: window('group', '20001'),
+      [webui]: paths.workspace,
+      'cli-default': paths.workspace,
+      'workflow::daily': paths.workspace,
+      'onebot:10000:group:20009': paths.workspace,
+      [unfiledChild]: paths.workspace,
+      [project]: proj,
+      [projectGrandchild]: proj,
+    };
+    const homes: Record<string, string | undefined> = {};
+    for (const id of Object.keys(expected)) homes[id] = (await svc.forCall(ownerTurn(id))).home;
+    expect(homes).toEqual(expected);
+  });
+
+  it('按 id 兜底建档、之后补记成房间的会话：主目录随补记之后的场所，从默认工作区目录变成窗口文件夹', async () => {
+    const { app, host, paths, sm, svc } = await start();
+    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    await pluginsSettled(app);
+    const id = 'onebot:10000:group:20009';
+    await sm.ensureSession(id);
+    expect((await svc.forCall(ownerTurn(id))).home).toBe(paths.workspace);
+
+    await recordRoom(host.events.use, id);
+    expect(sm.getSession(id)?.originChat, '补记了来源字段').toBeDefined();
+    expect((await svc.forCall(ownerTurn(id))).home).toBe(join(paths.places, 'onebot', 'group', '20009'));
+  });
+
+  it('窗口键的各段转义之后才拼进主目录：目标里有 ..、分隔符与大写时，主目录仍在 places 里', async () => {
+    const { host, paths, svc } = await start();
+    const id = 'zz-room';
+    await host.events.use.emit('inbound:message', {
+      sessionId: id,
+      platform: 'onebot',
+      sessionType: 'group',
+      groupId: '../../X',
+      content: '<占位>',
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect((await svc.forCall(ownerTurn(id))).home).toBe(
+      join(paths.places, 'onebot', 'group', '_002e_002e_002f_002e_002e_002f_0058'),
+    );
+  });
+
+  it('owner 的 IM 私聊与 WebUI 的会话：主目录各是自己场所的文件夹、都可写，主目录以外的判定相同', async () => {
     const { host, paths, svc, webui } = await start();
     await recordRoom(host.events.use, OWNER_DM);
     const fromWeb = await svc.forCall(ownerTurn(webui));
@@ -169,8 +250,10 @@ describe('场所、绑定与档位', () => {
       actor: { platform: 'onebot', userId: OWNER_QQ },
       inbound: {},
     });
+    const dmHome = join(paths.places, 'onebot', 'private', OWNER_QQ);
+    expect(fromWeb).toMatchObject({ exec: 'sandbox', home: paths.workspace });
+    expect(fromDm).toMatchObject({ exec: 'sandbox', home: dmHome });
     const requests: ReachRequest[] = [
-      write(join(paths.workspace, 'a.md')),
       write(join(dirs.user, 'code', 'x.ts')),
       read(join(dirs.user, '.ssh', 'id_ed25519')),
       write(join(dirs.data, 'state', 'x')),
@@ -180,39 +263,133 @@ describe('场所、绑定与档位', () => {
       { effect: 'exec', host: true },
       { effect: 'network', via: 'url' },
     ];
-    const summary = async (cred: ReachCredential) => ({
-      exec: cred.exec,
-      home: cred.home,
-      verdicts: await Promise.all(requests.map(r => verdict(cred, r))),
-    });
-    expect(await summary(fromDm)).toEqual(await summary(fromWeb));
-    expect(fromWeb).toMatchObject({ exec: 'sandbox', home: paths.workspace });
+    const verdicts = (cred: ReachCredential) => Promise.all(requests.map(r => verdict(cred, r)));
+    expect(await verdicts(fromDm)).toEqual(await verdicts(fromWeb));
     expect(Object.keys(fromWeb).sort()).toEqual(['allows', 'exec', 'home', 'processEnv', 'require', 'sandboxPolicy']);
     expect(await verdict(fromWeb, write(join(paths.workspace, 'a.md')))).toBe('allow');
+    expect(await verdict(fromDm, write(join(dmHome, 'a.md')))).toBe('allow');
+    expect(await verdict(fromDm, write(join(paths.workspace, 'a.md'))), '私聊里写默认工作区').toContain('可写范围');
     expect(fromWeb.allows('read', join(paths.workspace, 'a.md'))).toBe(true);
   });
 
-  it('项目工作区里的 owner 会话：主目录是绑定目录；没有绑定目录的会话主目录是默认工作区目录', async () => {
-    const { paths, sm, svc, webui } = await start();
-    const root = join(dirs.base, 'code', 'proj');
-    mkdirSync(root, { recursive: true });
-    const project = await projectSession(sm, root);
+  describe('数据目录在一个 git 仓库里时（源码形态的部署）：往上找 git 目录走到数据目录就停', () => {
+    /** 外层仓库的 git 目录：放数据目录的临时目录本身是仓库 */
+    let outer: string;
+    beforeEach(() => {
+      outer = gitRepo(dirs.base);
+    });
+    const outerWritable = (cred: ReachCredential) => cred.allows('write', join(outer, 'objects', 'ab'));
 
-    expect(await svc.forCall(ownerTurn(project))).toMatchObject({ home: root });
-    expect(await svc.forCall(ownerTurn(webui))).toMatchObject({ home: paths.workspace });
+    it('默认工作区与窗口会话不把那个仓库的 git 目录算成可写', async () => {
+      const { host, svc, webui } = await start();
+      await recordRoom(host.events.use, GROUP);
+      for (const id of [webui, GROUP]) {
+        expect(outerWritable(await svc.forCall(ownerTurn(id))), id).toBe(false);
+      }
+    });
+
+    it('项目工作区登记在默认工作区里一个不是仓库的文件夹：那个仓库的 git 目录不可写', async () => {
+      const { paths, sm, svc } = await start();
+      const notes = join(paths.workspace, 'notes');
+      mkdirSync(notes, { recursive: true });
+      const cred = await svc.forCall(ownerTurn(await projectSession(sm, notes)));
+      expect(cred.allows('write', join(notes, 'a.md'))).toBe(true);
+      expect(outerWritable(cred)).toBe(false);
+    });
+
+    it('附加目录是数据目录里的一个文件夹：那个仓库的 git 目录同样不可写', async () => {
+      const { host, paths, sm, svc } = await start();
+      await recordRoom(host.events.use, GROUP);
+      const shared = join(paths.workspace, 'shared');
+      mkdirSync(shared, { recursive: true });
+      await sm.setExtraRoots(GROUP, [shared]);
+      const cred = await svc.forCall(ownerTurn(GROUP));
+      expect(cred.allows('write', join(shared, 'a.md'))).toBe(true);
+      expect(outerWritable(cred)).toBe(false);
+    });
+
+    it('数据目录经符号链接给出、附加目录按真实路径写：走到数据目录的真实路径同样停', async () => {
+      const real = dirs.data;
+      dirs.data = join(dirs.base, 'data-link');
+      symlinkSync(real, dirs.data);
+      const { host, sm, svc } = await start();
+      await recordRoom(host.events.use, GROUP);
+      const shared = join(real, 'workspace', 'shared');
+      mkdirSync(shared, { recursive: true });
+      await sm.setExtraRoots(GROUP, [shared]);
+      expect(outerWritable(await svc.forCall(ownerTurn(GROUP)))).toBe(false);
+    });
+
+    it('数据目录自己是一个 worktree：不看它的 .git，它指向的 git 目录不可写', async () => {
+      const common = gitRepo(join(dirs.base, 'code', 'main'), dirs.data);
+      const { svc, webui } = await start();
+      expect((await svc.forCall(ownerTurn(webui))).allows('write', join(common, 'objects', 'ab'))).toBe(false);
+    });
+
+    it('默认工作区里一个自己是仓库的项目：登记成项目工作区、或它里面的子目录作附加目录时，它自己的 git 目录照常可写', async () => {
+      const { host, paths, sm, svc } = await start();
+      const proj = join(paths.workspace, 'proj');
+      const own = gitRepo(proj);
+      // 窗口会话的附加目录是仓库里的子目录：git 目录在主目录与附加目录之外，只有往上找到了才可写
+      const docs = join(proj, 'docs');
+      mkdirSync(docs);
+      await recordRoom(host.events.use, GROUP);
+      await sm.setExtraRoots(GROUP, [docs]);
+      for (const id of [await projectSession(sm, proj), GROUP]) {
+        const cred = await svc.forCall(ownerTurn(id));
+        expect(cred.allows('write', join(own, 'objects', 'ab')), id).toBe(true);
+        expect(await verdict(cred, write(join(own, 'hooks', 'pre-commit'))), id).toContain('自动执行');
+        expect(outerWritable(cred), id).toBe(false);
+      }
+    });
+
+    it('默认工作区自己是仓库：窗口会话拿它里面的子目录作附加目录时，它的 git 目录可写，外层仓库的不可写', async () => {
+      const { host, paths, sm, svc } = await start();
+      const own = gitRepo(paths.workspace);
+      const sub = join(paths.workspace, 'sub');
+      mkdirSync(sub, { recursive: true });
+      await recordRoom(host.events.use, GROUP);
+      await sm.setExtraRoots(GROUP, [sub]);
+      const cred = await svc.forCall(ownerTurn(GROUP));
+      expect(cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
+      expect(outerWritable(cred)).toBe(false);
+    });
   });
 
-  it('项目会话绑定在 worktree 上：仓库的 git 目录可写、落点要问，仓库的其他 worktree 不可写', async () => {
+  it('附加目录与 worktree（不在项目工作区里的会话也一样）：可写，它们所在仓库的 git 目录也可写、落点要问；子会话按根会话的', async () => {
+    const { sm, svc, webui } = await start();
+    // 附加目录是仓库里的一个子目录：仓库的 git 目录在它外面
+    const notes = join(dirs.base, 'code', 'notes');
+    const notesGit = gitRepo(notes);
+    const docs = join(notes, 'docs');
+    mkdirSync(docs);
+    const main = join(dirs.base, 'code', 'main');
+    const wt = join(dirs.base, 'code', 'main-wt-a');
+    const common = gitRepo(main, wt);
+    await sm.setExtraRoots(webui, [docs]);
+    await sm.addWorktree(webui, wt);
+    const cred = await svc.forCall(ownerTurn(webui));
+    expect(cred.allows('write', join(docs, 'a.md'))).toBe(true);
+    expect(cred.allows('write', join(notes, 'a.md')), '仓库里附加目录以外的').toBe(false);
+    expect(cred.allows('write', join(wt, 'src', 'a.ts'))).toBe(true);
+    expect(cred.allows('write', join(notesGit, 'objects', 'ab')), '附加目录所在仓库').toBe(true);
+    expect(cred.allows('write', join(common, 'objects', 'ab')), 'worktree 所在仓库').toBe(true);
+    expect(await verdict(cred, write(join(common, 'hooks', 'pre-commit')))).toContain('自动执行');
+    expect(cred.allows('write', join(main, 'src', 'a.ts')), '仓库的主工作树').toBe(false);
+
+    const fromChild = await svc.forCall(ownerTurn((await sm.createChildSession(webui, {})).id));
+    expect(fromChild.allows('write', join(docs, 'a.md')), '子会话：根会话的附加目录').toBe(true);
+    expect(fromChild.allows('write', join(wt, 'src', 'a.ts')), '子会话：根会话的 worktree').toBe(true);
+    expect(fromChild.allows('write', join(notesGit, 'objects', 'ab')), '子会话：附加目录所在仓库').toBe(true);
+    expect(fromChild.allows('write', join(common, 'objects', 'ab')), '子会话：worktree 所在仓库').toBe(true);
+  });
+
+  it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、落点要问，仓库的其他 worktree 不可写', async () => {
     const { sm, svc } = await start();
     const main = join(dirs.base, 'code', 'main');
-    const common = join(main, '.git');
     const wt = join(dirs.base, 'code', 'main-wt-a');
-    for (const dir of [join(common, 'objects'), join(common, 'worktrees', 'a'), wt])
-      mkdirSync(dir, { recursive: true });
-    writeFileSync(join(common, 'HEAD'), 'ref: refs/heads/main\n');
-    writeFileSync(join(common, 'worktrees', 'a', 'commondir'), '../..\n');
-    writeFileSync(join(wt, '.git'), `gitdir: ${join(common, 'worktrees', 'a')}\n`);
-    const cred = await svc.forCall(ownerTurn(await projectSession(sm, wt, main)));
+    const common = gitRepo(main, wt);
+    const cred = await svc.forCall(ownerTurn(await projectSession(sm, wt)));
     expect(cred.allows('write', join(wt, 'src', 'a.ts'))).toBe(true);
     expect(cred.allows('write', join(common, 'objects', 'ab', 'cd'))).toBe(true);
     expect(cred.allows('write', join(common, 'worktrees', 'a', 'index'))).toBe(true);
@@ -519,6 +696,24 @@ describe('本会话临时区', () => {
     await vi.waitFor(() => expect(existsSync(tmpOf(webui))).toBe(false));
   });
 
+  it('取消登记工作区：它下面的会话树的临时区随后删掉，项目文件夹与 worktree 原样在', async () => {
+    const { sm, svc } = await start();
+    const proj = join(dirs.base, 'code', 'proj');
+    const wt = join(dirs.base, 'code', 'proj-wt');
+    for (const dir of [proj, wt]) mkdirSync(dir, { recursive: true });
+    const project = await projectSession(sm, proj);
+    await sm.addWorktree(project, wt);
+    const child = (await sm.createChildSession(project, {})).id;
+    for (const id of [project, child]) await svc.forCall(ownerTurn(id));
+    for (const id of [project, child]) expect(existsSync(tmpOf(id)), id).toBe(true);
+
+    await sm.removeWorkspace(sm.listWorkspaces().find(w => w.root === proj)!.id);
+    await vi.waitFor(() => {
+      for (const id of [project, child]) expect(existsSync(tmpOf(id)), id).toBe(false);
+    });
+    expect([existsSync(proj), existsSync(wt)]).toEqual([true, true]);
+  });
+
   it('启动时清扫：7 天没改动、会话不在运行（含会话表里查不到）的删；在运行的与最近改过的留着', async () => {
     const record = (id: string, status: string) => ({
       id,
@@ -624,6 +819,17 @@ describe('本会话临时区', () => {
       expect(warns[0]).toContain(tmpOf('session-locked'));
       expect(warns[0]).toContain('EACCES');
     });
+  });
+});
+
+describe('窗口文件夹', () => {
+  it('建会话、收入站、签发凭据都不建窗口文件夹', async () => {
+    const { host, paths, sm, svc } = await start();
+    await recordRoom(host.events.use, GROUP);
+    const child = (await sm.createChildSession(GROUP, {})).id;
+    for (const id of [GROUP, child]) expect((await svc.forCall(ownerTurn(id))).exec, id).toBe('sandbox');
+    expect(existsSync(join(paths.places, 'onebot', 'group', '20001'))).toBe(false);
+    expect(existsSync(paths.places)).toBe(false);
   });
 });
 

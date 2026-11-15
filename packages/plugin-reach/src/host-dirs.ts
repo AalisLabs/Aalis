@@ -1,9 +1,9 @@
 // ============================================================
 // 按磁盘取的几样：安装集的形态与守护进程的入口、安装集以外守护进程加载了代码的目录、清单里各个根的真实路径、
-// 绑定所在仓库的 git 目录
+// 主目录、附加目录与 worktree 所在仓库的 git 目录
 // ============================================================
 
-// biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从绑定目录往上读 .git，这些路径不在存储根里
+// biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录、附加目录与 worktree 往上读 .git，这些路径不在存储根里
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { matchesRule, type ProtectedLists } from '@aalis/api-reach';
@@ -89,10 +89,11 @@ export async function codeDirsOf(app: string): Promise<string[]> {
 /**
  * 目录所在仓库的 git 目录（common dir，真实路径）：从目录往上找 `.git`。文件形式的 `.git`（worktree、子模块）按里面的
  * gitdir 与 commondir 找到共用的那个。找到的不像 git 目录（没有 HEAD 与 objects）的不算，免得一个 `.git` 把任意目录
- * 指成可写。不在仓库里时为 undefined
+ * 指成可写。走到 stops 里的目录就停，不看它与它上面的 `.git`。不在仓库里时为 undefined
  */
-export async function gitDirOf(dir: string): Promise<string | undefined> {
+export async function gitDirOf(dir: string, stops: readonly string[]): Promise<string | undefined> {
   for (let at = dir; ; at = dirname(at)) {
+    if (stops.includes(at)) return undefined;
     const dotGit = join(at, '.git');
     // 读不到（不存在或没有权限）按没有处理：少一个可写目录，不多一个。链接到目录的 .git 按它指向的目录算，不再往上找
     const entry = await lstat(dotGit).catch(() => undefined);

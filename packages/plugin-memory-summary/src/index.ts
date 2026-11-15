@@ -255,7 +255,7 @@ interface SummaryTemplate {
   sections: ReadonlyArray<readonly [title: string, content: string]>;
 }
 
-/** 聊天模板：场所是聊天窗口的根会话（多方窗口与别人的私聊），记谁在聊什么、谁还在等回应、哪些原话要记住 */
+/** 聊天模板：房间类别为 room 的根会话（多方窗口与对端不是 owner 的一对一窗口），记谁在聊什么、谁还在等回应、哪些原话要记住 */
 const CHAT_TEMPLATE: SummaryTemplate = {
   scene:
     '对话来自一个聊天窗口。消息开头的 [昵称(ID)] 标注了发言人，摘要里提到人时一律写成「昵称(ID)」，之后才能凭 ID 或昵称认出同一个人。',

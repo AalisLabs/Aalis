@@ -30,7 +30,7 @@ import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
 // 会话的来源字段：出生平台与聊天窗口（平台类型名、多方标记、机器人账号、目标）在 IM 房间建档时按入站消息记下，
 // 之后不变，运行时不从会话 id 推；子会话不带，按根会话取。平台类型由适配器声明（类型名加一对一还是多方），
 // 不声明的平台整个算一个一对一类型 private，声明里没有的类型名按多方。创建来源只经会话管理的专用参数写，
-// 绑定与当前目录只经专用方法写。房间类别只读这些字段：受众里有谁，判不出的一律 internal。
+// 附加目录、worktree 与当前目录只经专用方法写。房间类别只读这些字段：受众里有谁，判不出的一律 internal。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -306,47 +306,78 @@ describe('来源字段只存不推', () => {
     expect(rootSessionOf(fallback, lookup)?.id).toBe('onebot:10000:group:20002');
   });
 
-  it('来源字段、创建来源、所属工作区、绑定与当前目录随会话表落盘，重启后仍在', async () => {
+  it('来源字段、创建来源、所属工作区、附加目录、worktree 与当前目录随会话表落盘，重启后仍在', async () => {
     const first = await setup();
     await first.inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', selfId: '1' });
     const { workspace } = first.sm.addWorkspace('/x');
-    const work = await first.sm.createSession(
-      { name: '<工作>' },
-      { createdFrom: 'webui', workspace: workspace.id, work: { root: '/x' } },
-    );
+    const work = await first.sm.createSession({ name: '<工作>' }, { createdFrom: 'webui', workspace: workspace.id });
     const child = await first.sm.createChildSession(work.id, { name: '<子任务>' });
     await first.sm.setCurrentDir(child.id, '/x/sub');
     await first.sm.setExtraRoots(work.id, ['/y']);
     await first.sm.addWorktree(child.id, '/x-wt');
+    await first.sm.setExtraRoots(GROUP, ['/g']);
     await first.app.stop();
 
     const second = await setup(Object.fromEntries(first.mem.meta), Object.fromEntries(first.mem.places));
     expect(second.sm.getSession(GROUP)).toMatchObject({
       originPlatform: 'onebot',
       originChat: { type: 'group', multiParty: true, selfId: '1', targetId: '20001' },
+      extraRoots: ['/g'],
     });
     expect(second.sm.getSession(work.id)).toMatchObject({
       createdFrom: 'webui',
       workspace: workspace.id,
-      work: { root: '/x', extraRoots: ['/y'], worktrees: ['/x-wt'] },
+      extraRoots: ['/y'],
+      worktrees: ['/x-wt'],
     });
     expect(second.sm.placeOf(work.id)).toEqual({ kind: 'workspace', key: `workspace:${workspace.id}` });
     expect(second.sm.getSession(child.id)?.currentDir).toBe('/x/sub');
   });
 
-  it('读表时来源字段、所属工作区、绑定与当前目录的类型不对：去掉这些字段照常载入', async () => {
+  it('读表时来源字段、所属工作区、附加目录、worktree 与当前目录的类型不对：去掉这些字段照常载入', async () => {
     const { sm, warns } = await setup({
       [GROUP]: { ...RECORD, id: GROUP, originPlatform: 'onebot', originChat: { type: 'group', multiParty: 'yes' } },
-      'session-a': { ...RECORD, id: 'session-a', createdFrom: 3, workspace: 4, work: { root: '/x' }, currentDir: 5 },
+      'session-a': {
+        ...RECORD,
+        id: 'session-a',
+        createdFrom: 3,
+        workspace: 4,
+        extraRoots: '/x',
+        worktrees: ['/x-wt', 5],
+        currentDir: 5,
+      },
     });
 
     expect(sm.getSession(GROUP)?.originChat).toBeUndefined();
     expect(sm.getSession(GROUP)?.originPlatform).toBe('onebot');
-    expect(sm.getSession('session-a')).not.toHaveProperty('createdFrom');
-    expect(sm.getSession('session-a')).not.toHaveProperty('workspace');
-    expect(sm.getSession('session-a')).not.toHaveProperty('work');
-    expect(sm.getSession('session-a')).not.toHaveProperty('currentDir');
+    for (const field of ['createdFrom', 'workspace', 'extraRoots', 'worktrees', 'currentDir']) {
+      expect(sm.getSession('session-a'), field).not.toHaveProperty(field);
+      expect(warns.join('\n'), field).toContain(field);
+    }
     expect(warns.join('\n')).toContain('originChat');
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['附加目录里有空串', { extraRoots: ['/x', ''] }],
+    ['附加目录里有相对路径', { extraRoots: ['rel/x'] }],
+    ['worktree 里有相对路径', { worktrees: ['./wt'] }],
+    ['当前目录是空串', { currentDir: '' }],
+    ['当前目录是相对路径', { currentDir: 'sub' }],
+  ])('读表时目录不是绝对路径（%s）：去掉这个字段照常载入', async (_name, fields) => {
+    const { sm, warns } = await setup({ 'session-a': { ...RECORD, id: 'session-a', createdFrom: 'webui', ...fields } });
+    const [field] = Object.keys(fields);
+    expect(sm.getSession('session-a')).not.toHaveProperty(field);
+    expect(sm.getSession('session-a')?.createdFrom).toBe('webui');
+    expect(warns.join('\n')).toContain(field);
+  });
+
+  it('读表时带着旧的 work 字段（形状不全也一样）：照常载入，不认识的字段不告警', async () => {
+    const { sm, warns } = await setup({
+      'session-old': { ...RECORD, id: 'session-old', createdFrom: 'webui', work: { root: '/x' } },
+    });
+
+    expect(sm.getSession('session-old')).toMatchObject({ createdFrom: 'webui' });
+    expect(warns.filter(w => w.includes('session-old'))).toEqual([]);
   });
 });
 
@@ -376,8 +407,8 @@ describe('roomClass：按会话字段判受众里有谁', () => {
       session(GROUP, { kind: 'room' }), // 定时任务的目标、兜底建档的会话：按 id 建档，没有来源字段
       session('session-webui', { createdFrom: 'webui' }),
       session('cli-default', { createdFrom: 'cli' }),
-      session('session-work', { createdFrom: 'webui', work: { root: '/x', extraRoots: [], worktrees: [] } }),
-      session('session-bare-work', { work: { root: '/x', extraRoots: [], worktrees: [] } }),
+      session('session-work', { createdFrom: 'webui', workspace: 'w1' }),
+      session('session-bare-work', { workspace: 'w1' }),
       session('onebot:1:group:2', im('onebot', 'group', true, '2')),
       session('onebot:1:group:30001', im('onebot', 'group', true, '30001')),
       session('onebot:1:private:30001', im('onebot', 'private', false, '30001')),
@@ -483,7 +514,8 @@ describe('创建来源与来源字段不收调用方传值', () => {
     originPlatform: 'onebot',
     originChat: { type: 'private', multiParty: false, targetId: '30001' },
     workspace: 'default',
-    work: { root: '/', extraRoots: [], worktrees: [] },
+    extraRoots: ['/'],
+    worktrees: ['/'],
     currentDir: '/',
   };
   const fields = (info: SessionInfo | undefined) => ({
@@ -491,7 +523,8 @@ describe('创建来源与来源字段不收调用方传值', () => {
     originPlatform: info?.originPlatform,
     originChat: info?.originChat,
     workspace: info?.workspace,
-    work: info?.work,
+    extraRoots: info?.extraRoots,
+    worktrees: info?.worktrees,
     currentDir: info?.currentDir,
   });
 
@@ -525,9 +558,9 @@ describe('创建来源与来源字段不收调用方传值', () => {
     expect(again).toMatchObject({ name: '<改名>', createdFrom: 'cli' });
   });
 
-  it('ensureSession 碰上已有记录：只给按 id 兜底建档留下的空记录补写创建来源，有出生平台或绑定的不写', async () => {
+  it('ensureSession 碰上已有记录：只给按 id 兜底建档留下的空记录补写创建来源，有出生平台的不写', async () => {
     const base = { children: [], status: 'waiting', config: {}, createdAt: 1, updatedAt: 1 };
-    const ids = ['<空记录>', GROUP, '<项目>'];
+    const ids = ['<空记录>', GROUP];
     const { sm } = await setup({
       '<空记录>': { ...base, id: '<空记录>', name: '<空记录>' },
       [GROUP]: {
@@ -537,31 +570,26 @@ describe('创建来源与来源字段不收调用方传值', () => {
         originPlatform: 'onebot',
         originChat: { type: 'group', multiParty: true, targetId: '20001' },
       },
-      '<项目>': { ...base, id: '<项目>', name: '<项目>', work: { root: '/x', extraRoots: [], worktrees: [] } },
     });
 
     for (const id of ids) await sm.ensureSession(id, {}, { createdFrom: 'cli' });
 
-    expect(ids.map(id => sm.getSession(id)?.createdFrom)).toEqual(['cli', undefined, undefined]);
+    expect(ids.map(id => sm.getSession(id)?.createdFrom)).toEqual(['cli', undefined]);
   });
 });
 
-describe('项目会话的绑定与当前目录', () => {
+describe('附加目录、worktree 与当前目录', () => {
   /** 登记 /x 为项目工作区，在它里面建一个会话 */
   async function project(sm: SessionManagerService) {
     const { workspace } = sm.addWorkspace('/x');
-    return sm.createSession(
-      { name: '<工作>' },
-      { createdFrom: 'webui', workspace: workspace.id, work: { root: '/x' } },
-    );
+    return sm.createSession({ name: '<工作>' }, { createdFrom: 'webui', workspace: workspace.id });
   }
 
-  it('建项目会话：绑定目录、空的附加目录与 worktree，不写当前目录；子会话取父会话此刻的当前目录', async () => {
+  it('建会话不写当前目录、附加目录与 worktree；子会话取父会话此刻的当前目录', async () => {
     const { sm } = await setup();
 
     const work = await project(sm);
-    expect(work).toMatchObject({ work: { root: '/x', extraRoots: [], worktrees: [] } });
-    expect(work.currentDir).toBeUndefined();
+    for (const field of ['currentDir', 'extraRoots', 'worktrees']) expect(work, field).not.toHaveProperty(field);
     await sm.setCurrentDir(work.id, '/x/a');
     const child = await sm.createChildSession(work.id, { name: '<子任务>' });
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
@@ -569,55 +597,62 @@ describe('项目会话的绑定与当前目录', () => {
 
     expect(sm.getSession(work.id)?.currentDir).toBe('/x/a');
     expect(child.currentDir).toBe('/x/a');
-    expect(child.work, '绑定只在根会话上').toBeUndefined();
     expect(child.workspace, '所属工作区只在根会话上').toBeUndefined();
-    expect(plain.work).toBeUndefined();
     expect(plain.currentDir).toBeUndefined();
     expect(plainChild.currentDir).toBeUndefined();
   });
 
-  it('子会话改当前目录不影响父会话；父会话增删附加目录后子会话实时看到；子会话里记的 worktree 记进根会话', async () => {
-    const { sm } = await setup();
-    const work = await project(sm);
-    await sm.setCurrentDir(work.id, '/x');
-    const child = await sm.createChildSession(work.id, { name: '<子任务>' });
+  it('不在项目工作区里的根会话（WebUI 的、IM 房间）也能写附加目录与 worktree；子会话里写的记到根会话上，子会话改当前目录不影响父会话', async () => {
+    const { sm, inbound } = await setup();
+    const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
+    await sm.setCurrentDir(plain.id, '/x');
+    const child = await sm.createChildSession(plain.id, { name: '<子任务>' });
     const grandchild = await sm.createChildSession(child.id, { name: '<孙任务>' });
     const lookup = (id: string) => sm.getSession(id);
 
     await sm.setCurrentDir(child.id, '/x/sub');
-    expect(sm.getSession(work.id)?.currentDir).toBe('/x');
+    expect(sm.getSession(plain.id)?.currentDir).toBe('/x');
     expect(sm.getSession(child.id)?.currentDir).toBe('/x/sub');
 
-    await sm.setExtraRoots(work.id, ['/y', '/z']);
-    expect(rootSessionOf(sm.getSession(grandchild.id), lookup)?.work?.extraRoots).toEqual(['/y', '/z']);
+    await sm.setExtraRoots(plain.id, ['/y', '/z']);
+    expect(rootSessionOf(sm.getSession(grandchild.id), lookup)?.extraRoots).toEqual(['/y', '/z']);
     await sm.setExtraRoots(child.id, ['/z']);
-    expect(sm.getSession(work.id)?.work?.extraRoots, '子会话增删的也是根会话的').toEqual(['/z']);
+    expect(sm.getSession(plain.id)?.extraRoots, '子会话增删的也是根会话的').toEqual(['/z']);
+    await sm.setExtraRoots(child.id, []);
+    expect(sm.getSession(plain.id), '删空了不留空列表').not.toHaveProperty('extraRoots');
 
     await sm.addWorktree(grandchild.id, '/x-wt');
-    await sm.addWorktree(work.id, '/x-wt');
-    expect(sm.getSession(work.id)?.work?.worktrees).toEqual(['/x-wt']);
-    expect(sm.getSession(grandchild.id)?.work).toBeUndefined();
+    await sm.addWorktree(plain.id, '/x-wt');
+    expect(sm.getSession(plain.id)?.worktrees, '已记过的不重复记').toEqual(['/x-wt']);
+    for (const id of [child.id, grandchild.id]) {
+      expect(sm.getSession(id), id).not.toHaveProperty('extraRoots');
+      expect(sm.getSession(id), id).not.toHaveProperty('worktrees');
+    }
+
+    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    await sm.setExtraRoots(GROUP, ['/g']);
+    await sm.addWorktree(GROUP, '/g-wt');
+    expect(sm.getSession(GROUP)).toMatchObject({ extraRoots: ['/g'], worktrees: ['/g-wt'] });
   });
 
-  it('改动发 session:updated；当前目录对全部会话开放，附加目录与 worktree 不在项目会话树里时被拒；会话不存在时被拒；子会话不能带绑定', async () => {
+  it('改动发 session:updated（附加目录与 worktree 由根会话发）；会话不存在时被拒', async () => {
     const { app, sm } = await setup();
     const updated: string[] = [];
     app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));
     const work = await project(sm);
+    const child = await sm.createChildSession(work.id, { name: '<子任务>' });
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
+    updated.length = 0;
 
     await sm.setCurrentDir(work.id, '/x/a');
-    await sm.setExtraRoots(work.id, ['/y']);
+    await sm.setExtraRoots(child.id, ['/y']);
+    await sm.addWorktree(child.id, '/x-wt');
     await sm.setCurrentDir(plain.id, '/tmp');
-    expect(updated).toEqual([work.id, work.id, plain.id]);
+    expect(updated).toEqual([work.id, work.id, work.id, plain.id]);
     expect(sm.getSession(plain.id)?.currentDir).toBe('/tmp');
 
-    await expect(sm.setExtraRoots(plain.id, ['/y'])).rejects.toThrow();
-    await expect(sm.addWorktree(plain.id, '/x-wt')).rejects.toThrow();
     await expect(sm.setCurrentDir('<不存在>', '/x')).rejects.toThrow();
-    await expect(
-      sm.createSession({ name: '<子>', parentId: work.id }, { createdFrom: 'webui', work: { root: '/x' } }),
-    ).rejects.toThrow();
-    expect(sm.getChildren(work.id)).toEqual([]);
+    await expect(sm.setExtraRoots('<不存在>', ['/y'])).rejects.toThrow();
+    await expect(sm.addWorktree('<不存在>', '/x-wt')).rejects.toThrow();
   });
 });

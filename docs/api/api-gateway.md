@@ -78,6 +78,14 @@ function parseWindowKey(key: string): { platform: string; type: string; targetId
 
 会话的出生平台与聊天窗口是会话记录上的字段（`originPlatform`、`originChat`），IM 房间建档时按入站消息记下，读方一律读字段，不从会话 ID 推。
 
+`windowDirSegments` 把窗口键的三段各自转成一个文件夹名，聊天窗口的文件夹就是场所目录（`HostPaths.places`）下的这三段：
+
+```ts
+function windowDirSegments(window: { platform: string; type: string; targetId: string }): [string, string, string];
+```
+
+每段按 UTF-16 码元转义：小写字母、数字与连字符原样，别的码元写成 `_` 加四位小写十六进制（`_` 自己是 `_005f`，`.` 是 `_002e`，大写字母也转，汉字一个码元五个字符）；空段写 `_`；整段是 Windows 的保留设备名（`con`、`prn`、`aux`、`nul`、`com0`–`com9`、`lpt0`–`lpt9`）时，第一个字符也写成 `_xxxx`（`con` 是 `_0063on`）。结果只含 `[a-z0-9_-]`（没有分隔符、点与 `..`，没有尾随的点与空格）；可逆（孤立的代理项也是一个码元），所以不同的段不会得出同一个名字；没有大写，所以在不分大小写的卷上也不撞。名字的长度不设上限：要转义的码元多的长段可能超过文件系统单段名字的上限，建文件夹的一方遇到时报错。目标为空的窗口照样有文件夹，按窗口键它们本来就是同一个场所。如 OneBot 群 `<群号>` 是 `onebot/group/<群号>`，频道 `<频道组>:<频道>` 的目标段里冒号写成 `_003a`。
+
 ## 服务接口
 
 ```ts

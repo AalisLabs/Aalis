@@ -35,7 +35,7 @@ export const LAYER_ORDER: SessionMethodResult<'session/config/layers'>['order'] 
 );
 
 /** 默认工作区：没有聊天窗口的会话的场所 */
-export const HOME_PLACE: SessionSummary['place'] = { key: 'workspace:default', kind: 'workspace', name: '默认工作区' };
+const HOME_PLACE: SessionSummary['place'] = { key: 'workspace:default', kind: 'workspace', name: '默认工作区' };
 
 export function summary(id: string, fields: Partial<SessionSummary> = {}): SessionSummary {
   return {

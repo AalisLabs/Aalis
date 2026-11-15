@@ -227,14 +227,14 @@ async function setup(opts: SetupOptions) {
 
 type Harness = Awaited<ReturnType<typeof setup>>;
 
-/** WebUI 新建的会话（带 work 的是项目会话：建在以绑定目录登记的项目工作区里） */
-async function webuiSession(h: Harness, work?: { root: string }): Promise<string> {
-  const workspace = work && h.sm().addWorkspace(work.root).workspace.id;
-  return (await h.sm().createSession({ name: '<会话>' }, { createdFrom: 'webui', workspace, work })).id;
+/** WebUI 新建的会话（给了目录的是项目会话：建在以这个目录登记的项目工作区里） */
+async function webuiSession(h: Harness, root?: string): Promise<string> {
+  const workspace = root && h.sm().addWorkspace(root).workspace.id;
+  return (await h.sm().createSession({ name: '<会话>' }, { createdFrom: 'webui', workspace })).id;
 }
 
 const childOf = async (h: Harness, parentId: string) => (await h.sm().createChildSession(parentId)).id;
-const PROJECT = { root: '/zz-slice2-project' };
+const PROJECT = '/zz-project';
 
 /** owner 自己的会话：名字、建出它并返回 id、往里发消息的入口 */
 const OWNER_KINDS: Array<[string, (h: Harness) => Promise<string>, Sender]> = [

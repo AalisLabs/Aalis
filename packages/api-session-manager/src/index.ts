@@ -32,7 +32,7 @@ export function placeKind(place: Pick<SessionPlace, 'kind'>): SessionKind {
 
 /** 场所：会话长期所在的地方，每个会话恰好一个，子会话取根会话的。场所只管归属与插件按场所存的数据（如设置），不管权限 */
 export interface SessionPlace {
-  /** window：IM 的群与别人的私聊；workspace：本机的工作区（默认工作区、项目工作区） */
+  /** window：IM 的群与私聊（含 owner 自己的）；workspace：本机的工作区（默认工作区、项目工作区） */
   kind: 'window' | 'workspace';
   /**
    * 场所键：窗口为 `平台:类型:目标`（api-gateway 的 windowKey，不含机器人账号）；工作区为 `workspace:<id>`
@@ -79,23 +79,13 @@ export interface OriginChat {
   targetId: string;
 }
 
-/** 项目会话的绑定：目录都是真实路径 */
-export interface WorkBinding {
-  /** 绑定目录：建会话时定，为所属工作区的目录或为这个会话建的同仓 worktree */
-  root: string;
-  /** 附加可写目录 */
-  extraRoots: string[];
-  /** 本会话树经宿主建的同仓 worktree */
-  worktrees: string[];
-}
-
 /**
  * 会话信息
  *
  * 代表一个独立的对话会话，可拥有独立配置和树形层级关系。
  * 树形结构为未来 agent 任务拆分和协作奠定基础。
  *
- * 会话之间的差别一律按字段判（出生平台、聊天窗口、创建来源、所属工作区、绑定），不按会话 id 的写法，也不靠 id 里有没有
+ * 会话之间的差别一律按字段判（出生平台、聊天窗口、创建来源、所属工作区），不按会话 id 的写法，也不靠 id 里有没有
  * 冒号：这些字段在建档时记下，子会话不带，按根会话取（{@link rootSessionOf}）
  */
 export interface SessionInfo {
@@ -143,12 +133,13 @@ export interface SessionInfo {
   /** 聊天窗口：与出生平台同时记下，只有 IM 房间的根会话带。不收调用方传值 */
   originChat?: OriginChat;
   /**
-   * 所属工作区的 id（不带 `workspace:` 前缀）；缺省即默认工作区。只有根会话带，只在建档时经 {@link SessionCreation} 写，
-   * 取消登记这个工作区时清掉
+   * 所属工作区的 id（不带 `workspace:` 前缀）；缺省即默认工作区。只有根会话带，只在建档时经 {@link SessionCreation} 写
    */
   workspace?: string;
-  /** 绑定：只有项目会话的根会话带，只经会话管理的专用方法写 */
-  work?: WorkBinding;
+  /** 附加可写目录（真实路径，由调用方校验）：只有根会话带，没有时不写。只经 setExtraRoots 改 */
+  extraRoots?: string[];
+  /** 本会话树经宿主建的 worktree（真实路径）：只有根会话带，没有时不写。只经 addWorktree 记 */
+  worktrees?: string[];
   /**
    * 当前目录（真实路径）：每个会话各带一份，没有值时为场所的主目录；子会话建时取父会话此刻的值。只经 setCurrentDir 改
    */
@@ -193,7 +184,8 @@ export type NewSessionFields = Partial<
     | 'originPlatform'
     | 'originChat'
     | 'workspace'
-    | 'work'
+    | 'extraRoots'
+    | 'worktrees'
     | 'currentDir'
     | 'originInstance'
     | 'lastReplyAt'
@@ -211,11 +203,6 @@ export interface SessionCreation {
   createdFrom: string;
   /** 所属工作区的 id：须是已有的工作区；不带（或带 default）即默认工作区 */
   workspace?: string;
-  /**
-   * 绑定目录（真实路径，由调用方校验：工作区的目录，或为这个会话建的同仓 worktree）。在项目工作区里建会话时必带，
-   * 默认工作区不收
-   */
-  work?: { root: string };
 }
 
 /**
@@ -248,11 +235,11 @@ export function originChatOf(
 }
 
 /**
- * 根会话是不是按 id 兜底建档留下的空记录：没有出生平台、创建来源与绑定（不在表里的父会话上开子会话、在会话管理收录不了的会话上
+ * 根会话是不是按 id 兜底建档留下的空记录：没有出生平台与创建来源（不在表里的父会话上开子会话、在会话管理收录不了的会话上
  * 写设置时建出）。对根会话问；IM 房间收到原生入站后补记出生平台，之后不再是
  */
-export function isUnfiled(session: Pick<SessionInfo, 'originPlatform' | 'createdFrom' | 'work'>): boolean {
-  return session.originPlatform === undefined && session.createdFrom === undefined && session.work === undefined;
+export function isUnfiled(session: Pick<SessionInfo, 'originPlatform' | 'createdFrom'>): boolean {
+  return session.originPlatform === undefined && session.createdFrom === undefined;
 }
 
 /**
@@ -346,8 +333,8 @@ export interface SessionManagerService {
   // ---- CRUD ----
 
   /**
-   * 创建新会话，返回完整的 SessionInfo。creation 是建档专用的参数（创建来源、所属工作区、绑定），只给根会话：带 parentId
-   * 时抛错；工作区没有记录、项目工作区缺绑定、默认工作区带绑定时抛错。建档不写当前目录（没有值即场所的主目录）；
+   * 创建新会话，返回完整的 SessionInfo。creation 是建档专用的参数（创建来源、所属工作区），只给根会话：带 parentId
+   * 时抛错；工作区没有记录时抛错。建档不写当前目录（没有值即场所的主目录）、附加目录与 worktree；
    * 子会话的当前目录取父会话此刻的值。自生成的 id 不落在平台的 id 写法里（子会话一样，不带父会话的 id）：适配器按
    * 会话 id 认领窗口与出站，子会话没有窗口
    */
@@ -366,7 +353,7 @@ export interface SessionManagerService {
    *
    * 用于按固定 id 落档：终端配置的会话 id、在会话管理收录不了的会话上写设置等。createSession 会自生成 id、updateSession
    * 缺记录会抛错，故需要本方法。按 id 建出的记录不带来源字段：IM 房间的来源字段由原生入站建档时记下，按 id 建出的由之后的原生入站补记。
-   * creation 是创建来源：建档时写；已有记录既没有创建来源、也没有出生平台与绑定（按 id 兜底建档留下的空记录）时补写，
+   * creation 是创建来源：建档时写；已有记录既没有创建来源、也没有出生平台（按 id 兜底建档留下的空记录）时补写，
    * 随这次更新落盘、发 `session:updated`；其余已有记录不改
    */
   ensureSession(
@@ -416,25 +403,25 @@ export interface SessionManagerService {
   /** 获取直接子会话列表 */
   getChildren(parentId: string): SessionInfo[];
 
-  // ---- 当前目录与项目会话的绑定 ----
-  // 当前目录是每个会话自己的；绑定写在项目会话的根会话上，子会话里的改动也写到那里。都随会话表持久化，任何清空都不清，
-  // 删除会话时随记录删除。会话不存在时抛错，改绑定时会话不在项目会话树里也抛错。改了发 session:updated
+  // ---- 当前目录、附加目录与 worktree ----
+  // 当前目录是每个会话自己的；附加目录与 worktree 写在根会话上（任何根会话都有），子会话里的改动也写到那里，由根会话发
+  // session:updated。都随会话表持久化，任何清空都不清，删除会话时随记录删除。会话不存在、给的目录不是绝对路径时抛错，
+  // 写附加目录与 worktree 时找不到根会话（父会话链断了）也抛错；改了发 session:updated
 
   /** 改这个会话自己的当前目录（真实路径，由调用方校验）：全部会话都有 */
   setCurrentDir(sessionId: string, dir: string): Promise<void>;
-  /** 整份替换附加可写目录（真实路径，由调用方校验） */
+  /** 整份替换根会话的附加可写目录（真实路径，由调用方校验）；给空列表即去掉 */
   setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;
-  /** 记下本会话树经宿主建的 worktree（真实路径）；已记过的不重复记 */
+  /** 在根会话上记下本会话树经宿主建的 worktree（真实路径）；已记过的不重复记 */
   addWorktree(sessionId: string, path: string): Promise<void>;
 
   // ---- 场所与工作区 ----
   // 场所记录存在记忆后端里（跟随胜者，与会话表同一套），删除会话不删场所。默认工作区的记录激活时就在；窗口的记录在 IM 房间
-  // 建档时建（owner 的 IM 私聊在默认工作区，不建），显示名随入站消息更新；工作区的记录在添加工作区时建
+  // 建档时建，显示名随入站消息更新；工作区的记录在添加工作区时建
 
   /**
-   * 会话的场所，子会话取根会话的：有出生平台的，一对一而对端是 owner（authority 判定；没有 authority 时不认）的为默认
-   * 工作区，其余为窗口（聊天窗口缺失或目标为空的坏数据同样是窗口，键里缺的段按空串拼，日志点名）；没有出生平台的按记下
-   * 的工作区，没记的、记下的没有记录（坏数据，日志点名）的为默认工作区。
+   * 会话的场所，子会话取根会话的：有出生平台的为窗口（聊天窗口缺失或目标为空的坏数据同样是窗口，键里缺的段按空串拼，日志
+   * 点名）；没有出生平台的按记下的工作区，没记的、记下的没有记录（坏数据，日志点名）的为默认工作区。
    * 不在会话表里的 id 为默认工作区
    */
   placeOf(sessionId: string): SessionPlace;
@@ -445,15 +432,16 @@ export interface SessionManagerService {
   /** 合并式改场所记录的 metadata（顶层键整键替换），随会话表落盘；没有这个键的记录时抛错 */
   updatePlace(key: string, updates: Pick<PlaceInfo, 'metadata'>): Promise<PlaceInfo>;
   /**
-   * 登记项目工作区：root 是已校验的真实路径（调用方做目录校验）。同一个真实路径只登记一个，已登记的返回那一个
-   * （existed 为 true）；否则生成随机的固定编号，显示名取文件夹名
+   * 登记项目工作区：root 是已校验的真实路径（调用方做目录校验），不是绝对路径时抛错。同一个真实路径只登记一个，已登记的
+   * 返回那一个（existed 为 true），它正在取消登记时抛错；否则生成随机的固定编号，显示名取文件夹名
    */
   addWorkspace(root: string): { workspace: WorkspaceInfo; existed: boolean };
   /** 全部工作区：默认工作区在前，其后按登记先后 */
   listWorkspaces(): WorkspaceInfo[];
   /**
-   * 取消登记项目工作区：只删工作区记录（连同它的 metadata），不动文件；原属会话（根会话记下的是它的）清掉所属工作区与绑定，
-   * 会话树里的当前目录一并清掉，回到默认工作区，各发 session:updated。默认工作区与没有记录的 id 抛错
+   * 取消登记项目工作区：场所是它的会话树整棵删掉（含归档的，与 deleteSession 相同），再删工作区记录（连同它的
+   * metadata）；文件一律不动。取消登记期间在这个工作区里建根会话、再登记它的目录都被拒；删会话抛错时工作区照样取消
+   * 登记，错交给调用方（一处原样交出，几处合成一个 AggregateError）。默认工作区、没有记录的与正在取消登记的 id 抛错
    */
   removeWorkspace(id: string): Promise<void>;
 

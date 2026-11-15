@@ -21,9 +21,9 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 ### 2.1 服务接口 `SessionManagerService`（`index.ts`）
 
 ```ts
-// CRUD（kind、来源字段、创建来源、所属工作区、绑定、当前目录、originInstance、lastReplyAt、lastTurn、tokens 由服务推出或写入，
-// 不收调用方经会话字段传值）
-// creation 是建档专用的参数（创建来源、所属工作区、绑定），只有会话服务与终端传（§2.6）
+// CRUD（kind、来源字段、创建来源、所属工作区、附加目录、worktree、当前目录、originInstance、lastReplyAt、lastTurn、tokens 由服务
+// 推出或写入，不收调用方经会话字段传值）
+// creation 是建档专用的参数（创建来源、所属工作区），只有会话服务与终端传（§2.6）
 // 自生成的 id 不落在平台的 id 写法里（子会话一样，不带父会话的 id）：适配器按会话 id 认领窗口与出站，子会话没有窗口
 createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo>;
 getSession(id: string): SessionInfo | undefined;
@@ -49,8 +49,9 @@ getChildren(parentId: string): SessionInfo[];
 // 生命周期
 completeSession(id: string, result?: string): Promise<void>;   // 触发 session:completed
 
-// 当前目录与项目会话的绑定（§2.6）：当前目录是每个会话自己的，全部会话都有；绑定写在项目会话的根会话上，
-// 会话不在项目会话树里时抛错。会话不存在时抛错，改了发 session:updated
+// 当前目录、附加目录与 worktree（§2.6）：当前目录是每个会话自己的，全部会话都有；附加目录与 worktree 写在根会话上，
+// 任何根会话都有。会话不存在、给的目录不是绝对路径时抛错，写附加目录与 worktree 时找不到根会话（父会话链断了）也抛错；
+// 改了发 session:updated
 setCurrentDir(sessionId: string, dir: string): Promise<void>;
 setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;
 addWorktree(sessionId: string, path: string): Promise<void>;
@@ -91,7 +92,8 @@ interface SessionInfo {
   originPlatform?: string;         // 出生平台：IM 房间建档时记下（§6.6）；只有房间的根会话带
   originChat?: { type: string; multiParty: boolean; selfId?: string; targetId: string };  // 聊天窗口：与出生平台同时记下
   workspace?: string;              // 所属工作区的 id；缺省即默认工作区。只有根会话带（§2.6）
-  work?: { root: string; extraRoots: string[]; worktrees: string[] };  // 绑定：只有项目会话的根会话带（§2.6）
+  extraRoots?: string[];           // 附加可写目录：只有根会话带，没有时不写（§2.6）
+  worktrees?: string[];            // 本会话树经宿主建的 worktree：只有根会话带，没有时不写（§2.6）
   currentDir?: string;             // 当前目录：每个会话各带一份，没有值时为场所的主目录（§2.6）
   originInstance?: string;         // 有出生平台的房间：接管它的平台适配器的插件实例 id（§6.6），只供列表分组
   lastReplyAt?: number;            // 她最近一次开口的时间：回合结局为 replied 时写入（§7.1）
@@ -128,21 +130,22 @@ interface SessionInfo {
 ### 2.5 收录、空记录、删除与清空
 
 - **收录**：`recordInbound(message)` 是原生入站的收录与补记（§6.6），可等待。网关在入站相位之前、会话管理在场时等它，所以指令、回复策略、agent、记忆、人设、工具等读取方看到的都是已收录、带聊天窗口的会话；新房间的第一条消息因此多等一次认领查询，已收录的房间不等。这个会话正在删除时先等删除做完。
-- **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台、创建来源与绑定）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现、plugin-cli 与会话设置都用这一个判定。
+- **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现、plugin-cli 与会话设置都用这一个判定。
 - **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉，再发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。`session:deleted` 的监听方在这里停掉这个会话在跑的东西，所以消息历史在它们停下之后才清，回合中途落库的几条不会留在已删会话的归档里。摘掉之后整个删除（先删各级子会话，再发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。
 - **清空连带删除子会话**：一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，按 api-memory 的 `historyCleared` 判）时，参考实现在 `next()` 之后删除它的子会话：范围为 `session` 删这个会话的，为 `all` 删全部子会话。只清别的类型（如 `/clear -t image`）或消息历史没清成时不删。plugin-commands 的 `/clear` 回执据此多一行「已删除 N 个子会话」。
 
-### 2.6 来源字段、创建来源、所属工作区、绑定与房间类别
+### 2.6 来源字段、创建来源、所属工作区、附加目录与房间类别
 
 会话之间的差别按字段判，不按会话 id 的写法，也不靠 id 里有没有冒号：
 
 - **来源字段**（`originPlatform`、`originChat`）：IM 房间的出生平台与聊天窗口，建档时按原生入站记下（§6.6），之后不变，聊天窗口的多方标记也不随适配器的声明改动。只有房间的根会话带，子会话按根会话取（纯函数 `rootSessionOf(info, lookup)`；父会话链断了或成环的坏数据没有根会话）。按 id 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录建档时不带，是房间的由之后的原生入站补记（§6.6），补记之前是空记录（§2.5）；读表时缺这两个字段的记录按没有出生平台，运行时不从 id 推。
-- **创建来源**（`createdFrom`）：建这个会话的审批面的登记名，只在建档时经专用参数写：`createSession` 的第二个参数与 `ensureSession` 的第三个参数（`SessionCreation`），不并进 `NewSessionFields`。只有两个写入方：会话服务在 owner 连接调用 `session/create` 时写这条连接所在审批面的登记名（`webui`），终端在发出入站之前给它配置的会话建档时写 `cli`。`ensureSession` 碰上已有的记录时只给按 id 兜底建档留下的空记录（没有创建来源、出生平台与绑定）补写，随这次更新落盘、发 `session:updated`，其余不写。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，会话服务建子会话时不传，子会话按根会话取。
-- **所属工作区**（`workspace`）与**绑定**（`work`）：只在建档时经 `SessionCreation` 写，只用于根会话（带了 `parentId` 抛错）。`workspace` 是工作区的 id，须有记录，不带或带 `default` 即默认工作区、不记；在项目工作区里建会话必带 `work: { root }`（绑定目录：工作区的目录，或为这个会话建的同仓 worktree），默认工作区带绑定抛错。绑定目录、空的附加可写目录与 worktree 列表记在根会话上，之后只经 `setExtraRoots`（整份替换）与 `addWorktree`（已记过的不重复记）改，子会话里调用也写到根会话上，子会话按根会话实时看到；取消登记工作区时两者一并清掉（§2.7）。
+- **创建来源**（`createdFrom`）：建这个会话的审批面的登记名，只在建档时经专用参数写：`createSession` 的第二个参数与 `ensureSession` 的第三个参数（`SessionCreation`），不并进 `NewSessionFields`。只有两个写入方：会话服务在 owner 连接调用 `session/create` 时写这条连接所在审批面的登记名（`webui`），终端在发出入站之前给它配置的会话建档时写 `cli`。`ensureSession` 碰上已有的记录时只给按 id 兜底建档留下的空记录（没有创建来源与出生平台）补写，随这次更新落盘、发 `session:updated`，其余不写。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，会话服务建子会话时不传，子会话按根会话取。
+- **所属工作区**（`workspace`）：只在建档时经 `SessionCreation` 写，只用于根会话（带了 `parentId` 抛错）。`workspace` 是工作区的 id，须有记录，不带或带 `default` 即默认工作区、不记。
+- **附加目录**（`extraRoots`）与 **worktree**（`worktrees`）：任何根会话都有，没有时不写；建档不写，只经 `setExtraRoots`（整份替换，给空列表即去掉）与 `addWorktree`（已记过的不重复记）改，子会话里调用也写到根会话上、由根会话发 `session:updated`，子会话按根会话实时看到。
 - **当前目录**（`currentDir`）：建档不写，没有值即场所的主目录；子会话建时取父会话此刻的值，之后各改各的，子会话改当前目录不影响父会话。只经 `setCurrentDir` 改，全部会话都有。
-- 目录都是真实路径，由调用方校验。所属工作区、绑定与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除。
+- 目录都是真实路径，由调用方校验。所属工作区、附加目录、worktree 与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除。
 
-这几项在 `createSession`、`createChildSession`、`ensureSession` 的会话字段参数里带上一律丢弃。读表时类型不对的（来源字段、创建来源、所属工作区、绑定、当前目录）去掉这一项照常载入，并告警。
+这几项在 `createSession`、`createChildSession`、`ensureSession` 的会话字段参数里带上一律丢弃。读表时类型不对的（来源字段、创建来源、所属工作区、附加目录、worktree、当前目录）去掉这一项照常载入，并告警；附加目录、worktree 与当前目录不是绝对路径的同样去掉；不认识的字段照常留着、不告警。
 
 **房间类别**：纯函数 `roomClass(info, lookup, isOwner)` 按这些字段判这个会话的受众里有谁，子会话取根会话的。它用在按受众定的行为上，如网关的结构性放行、摘要模板、检查点的默认范围、发送者前缀与上传的文件内不内联；另有一处按它定能不能取：[media 判据](./media.md#媒体判据)里本机文件的非人回合条款（这一轮的授权身份是 owner、类别不是 `room` 的能取）：
 
@@ -151,8 +154,8 @@ interface SessionInfo {
 | 有出生平台、聊天窗口为多方 | `room` |
 | 有出生平台、一对一、对端是 owner 身份（`isOwner(originPlatform, originChat.targetId)`，谓词由调用方传入） | `owner-only` |
 | 有出生平台、其余一对一 | `room` |
-| 没有出生平台、带创建来源（WebUI 新建的、终端的，含项目会话） | `owner-only` |
-| 其余：不在会话表里的、按 id 建档的、`mcp-server`、编排与定时任务的会话、带绑定却没有创建来源的 | `internal` |
+| 没有出生平台、带创建来源（WebUI 新建的、终端的，含项目工作区里的） | `owner-only` |
+| 其余：不在会话表里的、按 id 建档的、`mcp-server`、编排与定时任务的会话 | `internal` |
 
 只认多方标记，不认类型名；判不出的一律 `internal`，失败关闭。
 
@@ -162,16 +165,18 @@ interface SessionInfo {
 
 每个会话恰好一个场所（`SessionPlace`：`kind` 为 `window` 或 `workspace`，`key` 是场所键），子会话取根会话的；场所只管归属与插件按场所存的数据（如会话设置的场所层），不管权限。`placeOf(sessionId)` 按根会话取第一条：
 
-1. 有出生平台：一对一而对端是 owner 身份的（owner 的 IM 私聊）为默认工作区 `workspace:default`；其余为窗口，键是 api-gateway 的 `windowKey` 拼出的 `平台:类型:目标`，不含机器人账号，同一个群里两个账号的会话是同一个窗口。聊天窗口缺失（读表时类型不对被去掉）或目标为空的坏数据同样为窗口，键里缺的段按空串拼，日志点名一次，不落进默认工作区，免得 owner 给工作区设的值套到房间上。owner 谓词取 authority 的 `isOwner`，与房间类别同一判据；参考实现以 `optional(authority)` 取它，没有 authority 时一对一窗口按窗口算。
-2. 没有出生平台的按根会话记下的工作区：有值的为 `workspace:<id>`，不看绑定目录；没有的为默认工作区（默认工作区里建的 WebUI 与终端会话、`mcp-server`、编排与定时任务的会话、按 id 建档且还没补记来源字段的会话、会话表里没有的 id）。记下的工作区没有记录（坏数据）时按默认工作区，日志点名。
+1. 有出生平台的为窗口，owner 自己的 IM 私聊也一样：键是 api-gateway 的 `windowKey` 拼出的 `平台:类型:目标`，不含机器人账号，同一个群里两个账号的会话是同一个窗口。聊天窗口缺失（读表时类型不对被去掉）或目标为空的坏数据同样为窗口，键里缺的段按空串拼，日志点名一次，不落进默认工作区，免得 owner 给工作区设的值套到房间上。
+2. 没有出生平台的按根会话记下的工作区：有值的为 `workspace:<id>`；没有的为默认工作区（默认工作区里建的 WebUI 与终端会话、`mcp-server`、编排与定时任务的会话、按 id 建档且还没补记来源字段的会话、会话表里没有的 id）。记下的工作区没有记录（坏数据）时按默认工作区，日志点名。
 
-场所记录 `{ key, kind, name?, root?, metadata?, createdAt, updatedAt }` 存在 metadata 命名空间 `places`，与会话表一同跟随本插件选中的记忆后端加载与写回；必填字段不对（含类别与键对不上）的不载入，移到 `places-rejected`。默认工作区的记录（没有名字，显示经 `placeLabel` 写「默认工作区」）在加载后补上；窗口的记录在 IM 房间建档或补记来源字段时建（§6.6），显示名取群名或对方昵称、随出生平台的入站更新，owner 的 IM 私聊在默认工作区、不建；删除会话不删场所，同一窗口换了会话（另一个机器人账号的会话、以后的 `/new`）照样取到场所的数据。`getPlace(key)` 回这条记录（工作区的目录经 `listWorkspaces` 取），`listPlaces()` 列出全部，`updatePlace` 合并式改它的 `metadata`、随会话表落盘，没有这个键的记录时抛错。
+场所记录 `{ key, kind, name?, root?, metadata?, createdAt, updatedAt }` 存在 metadata 命名空间 `places`，与会话表一同跟随本插件选中的记忆后端加载与写回；必填字段不对（含类别与键对不上、项目工作区的目录不是绝对路径）的不载入，移到 `places-rejected`；目录只有项目工作区带，窗口与默认工作区的记录带着的去掉并告警。默认工作区的记录（没有名字，显示经 `placeLabel` 写「默认工作区」）在加载后补上；窗口的记录在 IM 房间建档或补记来源字段时建（§6.6），显示名取群名或对方昵称、随出生平台的入站更新；删除会话不删场所，同一窗口换了会话（另一个机器人账号的会话、以后的 `/new`）照样取到场所的数据。`getPlace(key)` 回这条记录（工作区的目录经 `listWorkspaces` 取），`listPlaces()` 列出全部，`updatePlace` 合并式改它的 `metadata`、随会话表落盘，没有这个键的记录时抛错。
+
+会话的主目录就是场所的文件夹，现算、不存：窗口是 `<places>/<平台段>/<类型段>/<目标段>`（三段由 api-gateway 的 `windowDirSegments` 按窗口键转义），默认工作区是 `HostPaths.workspace`，项目工作区是登记时记在场所记录上的目录；子会话随根会话，按 id 兜底建档、后来补记成房间的随补记之后的场所。会话管理只给场所，不用宿主路径；主目录由用到它的一方按场所算（参考实现里是触及服务，见 [plugin-reach](../plugins/plugin-reach.md)）。窗口的文件夹不随建会话、收录房间建出。
 
 工作区由 owner 经会话服务登记，会话管理只管记录：
 
-- `addWorkspace(root)`：root 是已校验的真实路径，目录校验由调用方做。同一个真实路径只登记一个，已登记的返回那一个（`existed: true`）；否则生成随机的固定编号（不由路径算：目录改名或搬走后记录还在），显示名取文件夹名，允许重名。
+- `addWorkspace(root)`：root 是已校验的真实路径，目录校验由调用方做，不是绝对路径时抛错。同一个真实路径只登记一个，已登记的返回那一个（`existed: true`），它正在取消登记时抛错；否则生成随机的固定编号（不由路径算：目录改名或搬走后记录还在），显示名取文件夹名，允许重名。
 - `listWorkspaces()`：默认工作区在前，其后按登记先后；目录在不在不存储，由用到它的一方在用时检查。
-- `removeWorkspace(id)`：只删工作区记录（连同它的 `metadata`），不动文件；原属会话（根会话记下的是它的）清掉所属工作区与绑定，会话树里的当前目录一并清掉，回到默认工作区，改了的会话各发 `session:updated`。默认工作区与没有记录的 id 抛错。再添加同一个目录得到的是新工作区。
+- `removeWorkspace(id)`：场所是这个工作区的会话树整棵删掉（含归档的，与 `deleteSession` 相同：停下在跑的回合、各发 `session:deleted`、清各自的数据），再删工作区记录（连同它的 `metadata`）；项目文件夹与 worktree 里的文件一律不动。取消登记期间在这个工作区里建根会话被拒（途中在还没删到的会话下开的子会话随会话树一起删）；删会话抛错时工作区照样取消登记，错交给调用方（一处原样交出，几处合成一个 `AggregateError`）；取消登记期间它的目录不能再登记。默认工作区、没有记录的与正在取消登记的 id 抛错。再添加同一个目录得到的是新工作区。
 
 ### 2.8 取别的会话的东西
 
@@ -187,7 +192,7 @@ interface SessionInfo {
 
 ## 3. 谁提供 / 谁消费
 
-**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','authority','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时只取插件配置里的值。没有 `memory` 时直接拒绝启动（`index.ts`）。
+**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时只取插件配置里的值。没有 `memory` 时直接拒绝启动（`index.ts`）。
 
 **典型消费点**：
 
@@ -220,7 +225,7 @@ interface SessionInfo {
 - `generationOf` 在开始删除的同一步换值，删过的 ID 一直不换回去（§2.5）：不换的话，删除之前已收录、还在半路上的消息在删完之后照常回复，记进已删的会话（IM 房间重新建档后带进新房间）。同一步起到删完，`recordInbound` 让同一会话的入站等删除做完（带子会话的从删子会话之前起）：不等的话，删除期间到的消息按新的一代开轮，随后被这次删除停下、清掉。
 - `canTake` 判不出时拒绝（§2.8）：会话表里没有的、空记录与判不出窗口的根会话之间不跨会话取用。
 
-下面的骨架只有会话表，没有来源字段的收录、项目工作区（只有默认工作区）、owner 的 IM 私聊判定、清空时连带删除子会话与持久化，删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到它自己的 `session:deleted` 才停）；取别的会话只放行同一棵会话树：
+下面的骨架只有会话表，没有来源字段的收录、项目工作区（只有默认工作区）、清空时连带删除子会话与持久化，写目录的三个方法没有核给的是不是绝对路径（契约要求不是时抛错），删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到它自己的 `session:deleted` 才停）；取别的会话只放行同一棵会话树：
 
 ```ts
 import { type Events, events } from '@aalis/api-events';
@@ -260,7 +265,7 @@ class MySessionManager implements SessionManagerService {
 
   async createSession(opts: NewSessionFields = {}, creation?: SessionCreation): Promise<SessionInfo> {
     if (creation && opts.parentId) throw new Error('建档专用参数只给根会话');
-    if ((creation?.workspace ?? 'default') !== 'default' || creation?.work) throw new Error('这个实现只有默认工作区');
+    if ((creation?.workspace ?? 'default') !== 'default') throw new Error('这个实现只有默认工作区');
     const now = Date.now();
     let id: string; // 子会话也一样，不带父会话的 id；撞上已有的会话就重抽
     do id = `session-${crypto.randomUUID().slice(0, 8)}`;
@@ -361,11 +366,11 @@ class MySessionManager implements SessionManagerService {
     s.result = result;
     await this.events.emit('session:completed', s);
   }
-  /** 项目会话树的根与绑定；不在项目会话树里时抛错 */
-  private workTree(sessionId: string) {
+  /** 会话树的根会话：附加目录与 worktree 记在它上面 */
+  private rootOf(sessionId: string) {
     const root = rootSessionOf(this.sessions.get(sessionId), id => this.sessions.get(id));
-    if (!root?.work) throw new Error(`会话 ${sessionId} 不在项目会话里`);
-    return { root, work: root.work };
+    if (!root) throw new Error(`会话不存在或找不到根会话: ${sessionId}`);
+    return root;
   }
   async setCurrentDir(sessionId: string, dir: string) {
     const session = this.sessions.get(sessionId);
@@ -374,16 +379,18 @@ class MySessionManager implements SessionManagerService {
     await this.events.emit('session:updated', session);
   }
   async setExtraRoots(sessionId: string, extraRoots: readonly string[]) {
-    const { root, work } = this.workTree(sessionId);
-    work.extraRoots = [...extraRoots];
+    const root = this.rootOf(sessionId);
+    if (extraRoots.length > 0) root.extraRoots = [...extraRoots];
+    else delete root.extraRoots;
     await this.events.emit('session:updated', root);
   }
   async addWorktree(sessionId: string, path: string) {
-    const { root, work } = this.workTree(sessionId);
-    if (!work.worktrees.includes(path)) work.worktrees.push(path);
+    const root = this.rootOf(sessionId);
+    if (root.worktrees?.includes(path)) return;
+    root.worktrees = [...(root.worktrees ?? []), path];
     await this.events.emit('session:updated', root);
   }
-  /** 场所：有出生平台的为窗口（这个骨架不认 owner 的 IM 私聊；聊天窗口缺失的坏数据缺的段按空串拼），其余为默认工作区 */
+  /** 场所：有出生平台的为窗口（聊天窗口缺失的坏数据缺的段按空串拼），其余为默认工作区 */
   placeOf(sessionId: string): SessionPlace {
     const root = rootSessionOf(this.sessions.get(sessionId), id => this.sessions.get(id));
     if (root?.originPlatform === undefined) return DEFAULT_PLACE;
@@ -443,7 +450,7 @@ export default definePlugin({
 "aalis": {
   "service": {
     "required": ["config", "events", "hooks", "lifecycle", "logger", "memory", "provide"],
-    "optional": ["agent", "authority", "host-config", "i18n", "llm", "platform", "session-settings"],
+    "optional": ["agent", "host-config", "i18n", "llm", "platform", "session-settings"],
     "provides": ["session-manager"]
   }
 }
@@ -513,10 +520,10 @@ const { persona } = fields.get(message.sessionId, { platform: message.platform }
 参考实现在 `recordInbound` 里收录 IM 房间：会话表里还没有记录的会话，首条真人入站（不带 `source`）到达即按这条消息建档，与是否执行过 `/session.set`、开过子任务无关。网关在入站相位之前、会话管理在场时等它兑现（§2.5）。WebUI 与终端的会话在入站之前都已建档（§2.6），不经这里；子会话按 `parentId` 不收录。带 `source` 的是内部注入（workflow 的 send-message 与 agent 节点、定时任务、空闲开话题、宿主通知、好友申请与入群邀请的合成通知），不触发登记，每次 workflow 运行不会多出一个持久的房间。
 
 - 登记：状态为 `waiting`，记下来源字段（§2.6）：出生平台取消息的平台；聊天窗口按这个平台适配器的类型声明经 api-gateway 的 `chatScopeOf` 解析，记下类型名、多方标记、机器人账号（消息上的 `selfId`，没有就不记）与目标（多方为群号，一对一为对端账号）。没有适配器的平台同没声明类型，整个平台算一个一对一类型 `private`；消息带的类型名不在平台的声明里时按多方记下，每个平台与类型名告警一次；消息没带类型名而平台声明了多方类型时按其中第一个、多方记下，每个平台告警一次。来源字段之后不变，同一窗口后来的消息带了别的类型名也不改。收录只登记与补名，不改状态；状态翻转见 §7.1。
-- 补记来源字段：按 id 兜底建档的根会话（`createChildSession` 给父会话兜底建的、收录之前 `/session.set` 建的）没有来源字段、创建来源与绑定，第一条原生入站到达时按这条消息补记，与按它建档时记下的相同，没有名字的一并补名。只认这个 id 归消息平台的适配器管（认领它的平台只有 `msg.platform`）的入站，WebUI 与终端往房间插话不算。升级前的记录只记了出生平台、没有聊天窗口（也没有创建来源与绑定）的同样补记，只认出生平台的入站：不补记时它们按窗口 `<平台>::` 共用一个场所。带创建来源的（WebUI 与终端预先建档的）、已有聊天窗口的与子会话（没有窗口）不补记。
+- 补记来源字段：按 id 兜底建档的根会话（`createChildSession` 给父会话兜底建的、收录之前 `/session.set` 建的）没有来源字段与创建来源，第一条原生入站到达时按这条消息补记，与按它建档时记下的相同，没有名字的一并补名。只认这个 id 归消息平台的适配器管（认领它的平台只有 `msg.platform`）的入站，WebUI 与终端往房间插话不算。升级前的记录只记了出生平台、没有聊天窗口（也没有创建来源）的同样补记，只认出生平台的入站：不补记时它们按窗口 `<平台>::` 共用一个场所。带创建来源的（WebUI 与终端预先建档的）、已有聊天窗口的与子会话（没有窗口）不补记。
 - 认领：建档与补记之前用 `@aalis/api-platform` 的 `claimantsOf` 问遍认领这个 id 的适配器（判定与 `resolvePlatformBySession` 相同，逐个问）。认领它的平台不止一个（如终端配置的会话 id 配成了 OneBot 群的 id）时判不出它是哪个平台的窗口，不建档、不补记，每个 id 告警一次，写明哪几个平台认领了它：结果不取决于适配器的登记先后。同一平台的几个实例都认领的仍算一个平台。问的期间别的入站已收录、别处已按 id 建档或会话被删的，问完按会话表此刻的记录判，再同步建档或补记，不会重复建档。
 - 所属实例：第一个认领者的插件实例 id 随来源字段记进 `originInstance`（与 `resolvePlatformBySession` 解析到的相同）。会话列表据此把同一插件的多个实例（如两个 OneBot 实例）分组显示；路由不读它。没有适配器认领的（适配器没装好、连接还没上来、账号暂时不属于任何实例）先不记，与读表读进来、还没有 `originInstance` 的房间一样，在下一条真人入站时用 `resolvePlatformBySession` 重新解析，认领到就补记并发 `session:updated`；解析期间会话被删的不写回，同一条记录的解析不并发。已记下的不改；owner 面会话与子任务不记。
-- 窗口的场所记录：场所是窗口的房间建档或补记时建它的场所记录（§2.7），显示名取群名或对方昵称（缺省为场所键），之后随出生平台的原生入站更新；owner 的 IM 私聊在默认工作区，不建。
+- 窗口的场所记录：房间建档或补记时建它所在窗口的场所记录（§2.7），owner 的 IM 私聊也一样；显示名取群名或对方昵称（缺省为场所键），之后随出生平台的原生入站更新。
 - 取名按多方标记：多方取消息的 `groupName`，一对一取 `nickname`，没有时不记 `name`，显示为默认名（见 [api-session-manager 的显示名](../api/api-session-manager.md#会话)）。群的首条入站可能是不带群名的戳一戳，这时同样不取名，不回退到发送者昵称。
 - 补名：还没有名字（`name` 缺省）时，后到的出生平台原生入站（`msg.platform` 等于出生平台）带了群名（多方）或昵称（一对一）就补上；从 WebUI 插话的不算，不会把私聊房间起成 owner 的昵称；已有名字的（如 owner 用 `/session.set -n` 起的名）不改；没有聊天窗口的记录（读表时聊天窗口的类型不对被去掉的）判不出取群名还是昵称，不补。
 - 规模：每个来过真人消息的群与私聊都登记一次，没有上限。会话表按整表快照落盘（§7.3），每次写的条数随房间数线性增长。

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
@@ -51,7 +52,7 @@ async function setup(
   provideHostPaths(app, home);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
-  const host = app.bind({ provide, events, memory, sessionProtocol });
+  const host = app.bind({ provide, events, memory, sessionManager, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map()));
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
   const mem = host.memory.use;
@@ -64,7 +65,7 @@ async function setup(
   await app.plugin(sessionServerPlugin, {});
   const c = client(host.sessionProtocol.use);
   await c.init();
-  return { c, mem, events: host.events };
+  return { c, mem, events: host.events, sm: host.sessionManager.use };
 }
 
 const record = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -153,12 +154,62 @@ describe('坏数据只坏它自己', () => {
     }
   });
 
-  it('场所记录里名字或目录类型不对的去掉这个字段照常载入', async () => {
+  it('场所记录里名字类型不对的去掉这个字段照常载入', async () => {
     const key = 'onebot:group:2';
-    const place = { key, kind: 'window', name: 7, root: 5, config: { persona: 'X' }, createdAt: 1, updatedAt: 2 };
+    const place = { key, kind: 'window', name: 7, config: { persona: 'X' }, createdAt: 1, updatedAt: 2 };
     const { mem } = await setup({}, {}, { [key]: place });
-    expect(warnings.join('\n')).toContain(`${key}（name、root）`);
+    expect(warnings.join('\n')).toContain(`${key}（name）`);
     expect(await mem.getMetadata('places-rejected', key)).toBeUndefined();
+  });
+
+  it('窗口与默认工作区的场所记录带着目录：去掉它并告警，默认工作区照旧没有目录，这个目录照常能登记成项目工作区', async () => {
+    const key = 'onebot:group:2';
+    const defaultKey = 'workspace:default';
+    const { sm } = await setup(
+      {},
+      {},
+      {
+        [key]: { key, kind: 'window', name: '<群>', root: '/zz-p', createdAt: 1, updatedAt: 2 },
+        [defaultKey]: { key: defaultKey, kind: 'workspace', root: '/zz-elsewhere', createdAt: 1, updatedAt: 2 },
+      },
+    );
+    const warned = warnings.join('\n');
+    expect(warned).toContain(`${key}（root）`);
+    expect(warned).toContain(`${defaultKey}（root）`);
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    const added = sm.addWorkspace('/zz-p');
+    expect(added.existed).toBe(false);
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }, added.workspace]);
+  });
+
+  it('父会话不在表里的子会话：给它写附加目录与 worktree 抛错', async () => {
+    const { sm } = await setup({ 'session-orphan': record('session-orphan', { parentId: 'session-gone' }) });
+    await expect(sm.setExtraRoots('session-orphan', ['/zz-x'])).rejects.toThrow('父会话链断了');
+    await expect(sm.addWorktree('session-orphan', '/zz-wt')).rejects.toThrow('父会话链断了');
+  });
+
+  it('项目工作区的场所记录目录不是绝对路径（不是字符串、没有、空串、相对路径）：整条不载入、记告警、移到 places-rejected，它下面的会话按所属工作区没有记录算', async () => {
+    const stamp = { kind: 'workspace', createdAt: 1, updatedAt: 2 };
+    const wrong = { key: 'workspace:w1', name: 'w1', root: 5, ...stamp };
+    const missing = { key: 'workspace:w2', name: 'w2', ...stamp };
+    const empty = { key: 'workspace:w3', name: 'w3', root: '', ...stamp };
+    const relative = { key: 'workspace:w4', name: 'w4', root: 'rel/proj', ...stamp };
+    const all = [wrong, missing, empty, relative];
+    const { c, mem } = await setup(
+      { 'session-w1': record('session-w1', { createdFrom: 'webui', workspace: 'w1' }) },
+      {},
+      Object.fromEntries(all.map(data => [data.key, data])),
+    );
+    const warned = warnings.join('\n');
+    for (const data of all) {
+      expect(warned).toContain(`${data.key}（root）`);
+      expect(await mem.getMetadata('places', data.key), data.key).toBeUndefined();
+      expect(await mem.getMetadata('places-rejected', data.key), data.key).toEqual(data);
+    }
+    expect((await c.list()).sessions.find(s => s.id === 'session-w1')?.place).toMatchObject({
+      key: 'workspace:default',
+    });
+    expect(warnings.join('\n')).toContain('session-w1 记下的工作区 w1 没有记录');
   });
 
   it('不载入或去掉了字段的房间再来消息：建档不覆盖原记录，去掉的字段之外的配置都在', async () => {

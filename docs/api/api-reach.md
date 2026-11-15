@@ -52,9 +52,10 @@ interface ReachInput {
   principal: ReachPrincipal;
   tier: AccessTier;                     // 生效的档位与越界策略，子会话取根会话的
   onBoundary: BoundaryPolicy;
-  place: { home: string };              // 主目录
-  binding?: { extraRoots: string[]; worktrees: string[] };
-  gitDirs: readonly string[];           // 绑定所在仓库的 git 目录（common dir）
+  place: { home: string };              // 主目录：场所的文件夹
+  extraRoots: readonly string[];        // 根会话的附加可写目录
+  worktrees: readonly string[];         // 本会话树建的 worktree
+  gitDirs: readonly string[];           // 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）
   sessionTmp: string;                   // 本会话临时区
   localPorts: readonly number[];        // 沙箱里拒连的本机端口
   lists: ProtectedLists;

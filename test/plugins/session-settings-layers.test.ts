@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SESSION_LAYERS } from '../../packages/api-session-settings/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
+import { defineConfig } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerFromDoc } from '../fixtures/app.js';
 import {
@@ -20,8 +21,6 @@ import {
 
 const GROUP = 'onebot:10000:group:20001';
 const WINDOW = 'onebot:group:20001';
-const OWNER_PRIVATE = 'onebot:10000:private:30001';
-const OWNERS = [{ platform: 'onebot', userId: '30001' }];
 const DEFAULT_PLACE = 'workspace:default';
 const PROJECT = 'workspace:w1';
 const at = { platform: 'onebot' };
@@ -39,7 +38,6 @@ async function setup(options: Parameters<typeof startSettings>[0] = {}) {
       { platform: 'onebot', sessionTypes: ONEBOT_TYPES },
       { platform: 'zz-im', sessionTypes: [{ name: 'group', multiParty: true }] },
     ],
-    owners: OWNERS,
     ...options,
   });
   apps.push(started.app);
@@ -148,21 +146,32 @@ describe('适用', () => {
     expect(a.reader().get(webui.id, { platform: 'webui' }).language).toEqual(['en']);
   });
 
-  it('场所层按场所种类判：owner 的 IM 私聊在默认工作区，只给房间的项不取那里的值，其余照取', async () => {
+  it('场所层按场所种类判：默认工作区里的子会话，只给房间与子会话的项不取那里的值，其余照取', async () => {
     const a = A();
-    const { inbound } = await setup({
+    const b = fieldsPlugin(
+      'zz-b',
+      defineConfig({
+        tone: {
+          type: 'string',
+          label: '语气',
+          default: '<默认>',
+          session: { appliesTo: ['room', 'task'], prominence: 'common' },
+        },
+      }),
+    );
+    const { sm } = await setup({
       places: {
         [DEFAULT_PLACE]: placeRecord(DEFAULT_PLACE, [
           { plugin: 'zz-a', key: 'persona', value: '<工作区人设>' },
-          { plugin: 'zz-a', key: 'language', value: ['<工作区语言>'] },
+          { plugin: 'zz-b', key: 'tone', value: '<工作区语气>' },
         ]),
       },
-      fields: [a.definition],
+      fields: [a.definition, b.definition],
     });
-    await inbound({ sessionId: OWNER_PRIVATE, platform: 'onebot', sessionType: 'private', userId: '30001' });
-    const values = a.reader().get(OWNER_PRIVATE, at);
-    expect(values.persona).toBe('<工作区人设>');
-    expect(values.language).toEqual(['en']);
+    const webui = await sm.createSession({}, { createdFrom: 'webui' });
+    const child = await sm.createChildSession(webui.id, {});
+    expect(a.reader().get(child.id, { platform: 'webui' }).persona).toBe('<工作区人设>');
+    expect(b.reader().get(child.id, { platform: 'webui' }).tone).toBe('<默认>');
   });
 
   it('不在会话表里的会话与按 id 兜底建档的空记录：取全局层与入口平台的平台档，不取默认工作区的值', async () => {
@@ -363,7 +372,9 @@ describe('一个实例写过的各处', () => {
 describe('可设的层', () => {
   it('全局；平台档是已装适配器的加文档里写过的；平台类型档按平台，是声明的加写过的，声明了显示名的带上它；没有类型档，文档里的 types 段告警一次；场所工作区在前（默认工作区最前）、称呼不带平台；名字不合写法的不列、告警一次', async () => {
     const { admin, warns, inbound } = await setup({
-      places: { [PROJECT]: { key: PROJECT, kind: 'workspace', name: '论文', createdAt: 1, updatedAt: 1 } },
+      places: {
+        [PROJECT]: { key: PROJECT, kind: 'workspace', name: '论文', root: '/zz-paper', createdAt: 1, updatedAt: 1 },
+      },
       doc: {
         sessionConfig: {
           platforms: { 'zz-doc': {}, 'a:b': {} },

@@ -274,7 +274,6 @@ describe('会话字段', () => {
     await sm.ensureSession('zz-unfiled', {}, { createdFrom: 'cli' });
     expect(isUnfiled(sm.getSession('zz-unfiled')!)).toBe(false);
     expect(isUnfiled({ originPlatform: 'onebot' })).toBe(false);
-    expect(isUnfiled({ work: { root: '/zz', extraRoots: [], worktrees: [] } })).toBe(false);
   });
 });
 

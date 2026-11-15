@@ -1,6 +1,5 @@
-import { basename } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
-import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { chatScopeOf, windowKey } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
@@ -31,7 +30,6 @@ import {
   sessionManager,
   TAKE_UNKNOWN,
   type TakeVerdict,
-  type WorkBinding,
   type WorkspaceInfo,
 } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
@@ -99,11 +97,11 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * SessionManager 用到的能力：落盘的 memory、会话事件、memory:clear 钩子、标题生成的 LLM 与输出语言、中止读表重试的 lifecycle，
- * 收录房间时问认领者、取类型声明、解析接管房间的适配器实例的 platform，与判 owner 的 IM 私聊的 authority
+ * 与收录房间时问认领者、取类型声明、解析接管房间的适配器实例的 platform
  */
 type ManagerCaps = Pick<
   Caps,
-  'memory' | 'events' | 'hooks' | 'logger' | 'llm' | 'i18n' | 'agent' | 'lifecycle' | 'platform' | 'authority'
+  'memory' | 'events' | 'hooks' | 'logger' | 'llm' | 'i18n' | 'agent' | 'lifecycle' | 'platform'
 >;
 
 /** 回合的结局（api-agent 的 agent:turn:after） */
@@ -151,6 +149,11 @@ class SessionManager implements SessionManagerService {
   private readonly warned = new Set<string>();
   /** 正在收录或补记的会话：同一会话并发的原生入站共用这一次 */
   private readonly recording = new Map<string, Promise<void>>();
+  /**
+   * 正在取消登记的工作区（场所键），从 removeWorkspace 开始到它落定：这期间在它里面建根会话、再取消一次、再登记它的目录都被拒；
+   * 记录要等删完会话树才删，读取照样看得到它
+   */
+  private readonly unregistering = new Set<string>();
   /** 正在删除的会话（从摘掉、删子会话之前起，到清完数据），删除做完时兑现：这期间到的同一会话的入站等它（见 recordInbound） */
   private readonly removing = new Map<string, Promise<void>>();
   /**
@@ -373,7 +376,7 @@ class SessionManager implements SessionManagerService {
 
   /**
    * IM 房间收录：按原生入站记下的出生平台与聊天窗口建档，名字取出生平台给的群名或昵称（没有时不取名）。只给会话表里
-   * 还没有的 id 同步调用。场所是窗口的同时确保窗口的场所记录：insert 在第一次等待之前已同步占住 id、记下来源字段
+   * 还没有的 id 同步调用。同时确保它所在窗口的场所记录：insert 在第一次等待之前已同步占住 id、记下来源字段
    */
   async recordRoom(id: string, nativeName: string | undefined, origin: RoomOrigin): Promise<SessionInfo> {
     const [created] = await Promise.all([
@@ -384,9 +387,9 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * IM 房间收录的补记：按 id 兜底建档的根会话（没有来源字段、创建来源与绑定）与升级前只记了出生平台的记录（没有聊天窗口，
-   * 出生平台与消息平台相同）收到原生入站时，记下与按这条消息建档时一样的来源字段，还没有名字的一并补上，场所是窗口的
-   * 确保窗口的场所记录。只给表里这条记录同步调用，由收录监听判定这个 id 归消息平台的适配器管
+   * IM 房间收录的补记：按 id 兜底建档的根会话（没有来源字段与创建来源）与升级前只记了出生平台的记录（没有聊天窗口，
+   * 出生平台与消息平台相同）收到原生入站时，记下与按这条消息建档时一样的来源字段，还没有名字的一并补上，同时确保它所在
+   * 窗口的场所记录。只给表里这条记录同步调用，由收录监听判定这个 id 归消息平台的适配器管
    */
   async backfillRoom(session: SessionInfo, nativeName: string | undefined, origin: RoomOrigin): Promise<void> {
     Object.assign(session, origin, session.name === undefined && nativeName ? { name: nativeName } : {});
@@ -397,8 +400,8 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 原生入站之后的窗口场所记录：会话的场所是窗口时，没有记录就建（显示名取出生平台给的名字，没有时为场所键），有记录而
-   * 名字变了就跟着改。场所是工作区的（owner 的 IM 私聊）不建。建了或改了名，给场所是这个窗口的根会话各发一次
+   * 原生入站之后的窗口场所记录：会话的场所是窗口时（有出生平台的都是，owner 的 IM 私聊也一样），没有记录就建（显示名取出生平台
+   * 给的名字，没有时为场所键），有记录而名字变了就跟着改。建了或改了名，给场所是这个窗口的根会话各发一次
    * session:updated：会话的摘要在生成时取场所的显示名，不说话的群改了名也要刷新
    */
   async noteWindow(sessionId: string, nativeName: string | undefined): Promise<void> {
@@ -460,7 +463,7 @@ class SessionManager implements SessionManagerService {
    * 适配器的登记先后。问的期间别的入站可能已收录，问完按会话表此刻的记录判，再建档或补记。同一会话并发的调用共用这一次。
    * 名字只采信出生平台自己的入站：多方取群名、一对一取对方昵称，缺省不取名（群的首条入站可能是不带群名的戳一戳，
    * 不回退到昵称）。没有名字时由后到的原生入站补上，起过的名字不动；补记不成、仍没有聊天窗口的记录判不出该取哪个，不补。
-   * 场所是窗口的同时建窗口的场所记录，它的显示名随出生平台的入站更新（owner 的 IM 私聊在默认工作区，不建）。
+   * 同时建它所在窗口的场所记录，它的显示名随出生平台的入站更新。
    * 已登记、还没记下所属实例的房间，每条真人入站都再解析一次，认领到就补记。不会拒绝：收录失败只告警。
    * 这个会话正在删除时（带 source 的也一样）先等删除做完，问认领者的期间开始删除的同样等删完再从头问：删除期间到的是新的
    * 一代，不被这次删除停下、清掉
@@ -488,11 +491,11 @@ class SessionManager implements SessionManagerService {
     return this.generations.get(sessionId) ?? 0;
   }
 
-  /** 不经这条入站收录或补记的会话：子会话（没有窗口），有聊天窗口、创建来源或绑定的，与出生平台不是消息平台的 */
+  /** 不经这条入站收录或补记的会话：子会话（没有窗口），有聊天窗口或创建来源的，与出生平台不是消息平台的 */
   private recorded(session: SessionInfo | undefined, msg: IncomingMessage): session is SessionInfo {
     return (
       session !== undefined &&
-      (Boolean(session.parentId || session.originChat || session.createdFrom || session.work) ||
+      (Boolean(session.parentId || session.originChat || session.createdFrom) ||
         (session.originPlatform ?? msg.platform) !== msg.platform)
     );
   }
@@ -604,8 +607,7 @@ class SessionManager implements SessionManagerService {
   // ---- CRUD ----
 
   async createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo> {
-    if (creation && opts?.parentId)
-      throw new Error('建档专用参数只给根会话：子会话按根会话取创建来源、所属工作区与绑定');
+    if (creation && opts?.parentId) throw new Error('建档专用参数只给根会话：子会话按根会话取创建来源与所属工作区');
     const created = creation ? this.creationFields(creation) : {};
     // 子会话的 id 同样不带父会话的 id：平台按会话 id 认领窗口，子会话没有窗口。撞上已有的会话就重抽
     let id: string;
@@ -647,23 +649,16 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 建档专用参数落成会话字段：工作区要有记录，项目工作区（有目录的）要带绑定，没有目录的不收绑定；默认工作区不记
-   * （缺省即默认工作区）。建档不写当前目录：没有值即场所的主目录
+   * 建档专用参数落成会话字段：工作区要有记录、不在取消登记；默认工作区不记（缺省即默认工作区）。建档不写当前目录：没有值即
+   * 场所的主目录
    */
   private creationFields({
     createdFrom,
     workspace = DEFAULT_WORKSPACE,
-    work,
-  }: SessionCreation): Pick<SessionInfo, 'createdFrom' | 'workspace' | 'work'> {
-    const record = this.places.get(`${WORKSPACE_PREFIX}${workspace}`);
-    if (!record) throw new Error(`工作区不存在：${workspace}`);
-    if (record.root !== undefined && !work) throw new Error(`在项目工作区里建会话要带绑定目录：${workspace}`);
-    if (record.root === undefined && work) throw new Error(`绑定目录只给项目工作区里的会话：${workspace}`);
-    return {
-      createdFrom,
-      ...(workspace === DEFAULT_WORKSPACE ? {} : { workspace }),
-      ...(work ? { work: { root: work.root, extraRoots: [], worktrees: [] } } : {}),
-    };
+  }: SessionCreation): Pick<SessionInfo, 'createdFrom' | 'workspace'> {
+    const key = `${WORKSPACE_PREFIX}${workspace}`;
+    if (!this.places.has(key) || this.unregistering.has(key)) throw new Error(`工作区不存在：${workspace}`);
+    return { createdFrom, ...(workspace === DEFAULT_WORKSPACE ? {} : { workspace }) };
   }
 
   getSession(id: string): SessionInfo | undefined {
@@ -815,9 +810,10 @@ class SessionManager implements SessionManagerService {
     return this.listSessions({ parentId });
   }
 
-  // ---- 当前目录与项目会话的绑定 ----
+  // ---- 当前目录、附加目录与 worktree ----
 
   async setCurrentDir(sessionId: string, dir: string): Promise<void> {
+    requireDir(dir);
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`会话不存在: ${sessionId}`);
     session.currentDir = dir;
@@ -826,27 +822,30 @@ class SessionManager implements SessionManagerService {
   }
 
   async setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void> {
-    const { root, work } = this.inWorkTree(sessionId);
-    work.extraRoots = [...extraRoots];
+    for (const dir of extraRoots) requireDir(dir);
+    const root = this.rootOf(sessionId);
+    if (extraRoots.length > 0) root.extraRoots = [...extraRoots];
+    else delete root.extraRoots;
     this.markDirty();
     await this.caps.events.use.emit('session:updated', root);
   }
 
   async addWorktree(sessionId: string, path: string): Promise<void> {
-    const { root, work } = this.inWorkTree(sessionId);
-    if (work.worktrees.includes(path)) return;
-    work.worktrees.push(path);
+    requireDir(path);
+    const root = this.rootOf(sessionId);
+    if (root.worktrees?.includes(path)) return;
+    root.worktrees = [...(root.worktrees ?? []), path];
     this.markDirty();
     await this.caps.events.use.emit('session:updated', root);
   }
 
-  /** 项目会话树的根会话与它的绑定；会话不存在或不在项目会话树里时抛错 */
-  private inWorkTree(sessionId: string): { root: SessionInfo; work: WorkBinding } {
+  /** 会话树的根会话：附加目录与 worktree 记在它上面。会话不存在或父会话链断了时抛错 */
+  private rootOf(sessionId: string): SessionInfo {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`会话不存在: ${sessionId}`);
     const root = rootSessionOf(session, this.lookup);
-    if (!root?.work) throw new Error(`会话 ${sessionId} 不在项目会话里：根会话没有绑定目录`);
-    return { root, work: root.work };
+    if (!root) throw new Error(`会话 ${sessionId} 的父会话链断了，找不到根会话`);
+    return root;
   }
 
   // ---- 场所与工作区 ----
@@ -856,12 +855,6 @@ class SessionManager implements SessionManagerService {
     if (root?.originPlatform !== undefined) {
       const chat = root.originChat;
       const targetId = chat?.targetId ?? '';
-      // owner 的 IM 私聊是默认工作区的入口；没有 authority 时认不出 owner，按窗口算（与房间类别的失败关闭同向）
-      const owner =
-        targetId !== '' &&
-        !chat?.multiParty &&
-        (this.caps.authority.present ? this.caps.authority.use.isOwner(root.originPlatform, targetId) : undefined);
-      if (owner) return DEFAULT_PLACE;
       const key = windowKey({ platform: root.originPlatform, type: chat?.type ?? '', targetId });
       // 聊天窗口缺失或没有目标的坏数据同样是窗口：落进默认工作区会把 owner 给工作区设的值套到房间上
       if (targetId === '') this.warnOnce(`会话 ${root.id} 有出生平台却没有聊天窗口或目标，按窗口 ${key} 算`);
@@ -896,7 +889,10 @@ class SessionManager implements SessionManagerService {
   }
 
   addWorkspace(root: string): { workspace: WorkspaceInfo; existed: boolean } {
+    requireDir(root);
     const existing = [...this.places.values()].find(record => record.root === root);
+    // 取消登记做完之前不让同一个目录再登记：两条并存的话，这时落盘、进程又停了，重启后同一个目录就有两个工作区
+    if (existing && this.unregistering.has(existing.key)) throw new Error(`这个目录的工作区正在取消登记：${root}`);
     if (existing) return { workspace: workspaceInfo(existing), existed: true };
     const record = newPlace(
       { kind: 'workspace', key: `${WORKSPACE_PREFIX}${crypto.randomUUID()}` },
@@ -920,22 +916,23 @@ class SessionManager implements SessionManagerService {
     if (id === DEFAULT_WORKSPACE) throw new Error('默认工作区不能取消登记');
     const key = `${WORKSPACE_PREFIX}${id}`;
     const record = this.places.get(key);
-    if (!record) throw new Error(`工作区不存在：${id}`);
-    // 先认出原属的会话树（按根会话记下的工作区），再一并清：根会话的所属工作区与绑定，整棵树的当前目录
-    const affected = [...this.sessions.values()].filter(s => rootSessionOf(s, this.lookup)?.workspace === id);
-    const changed = affected.filter(s => !s.parentId || s.currentDir !== undefined);
-    for (const session of affected) {
-      delete session.currentDir;
-      if (!session.parentId) {
-        delete session.workspace;
-        delete session.work;
-      }
+    if (!record || this.unregistering.has(key)) throw new Error(`工作区不存在：${id}`);
+    // 先删会话树（场所是这个工作区的根会话，不看状态），再删记录：删的途中记录还在，还没删到的根会话场所不变、不会落到坏数据
+    // 上（已摘掉的根会话下还没删到的子会话与单独删一个会话时一样，父会话链断开）；途中在它里面建根会话被拒，要删的根会话不会
+    // 多出来。删会话抛错时会话树也已全部从表里摘掉（见 removeAll），记录照样删，错照样交出
+    const roots = [...this.sessions.values()].filter(s => !s.parentId && this.placeOf(s.id).key === key);
+    this.unregistering.add(key);
+    let removed: number | undefined;
+    try {
+      removed = await this.removeAll(roots.map(s => s.id));
+    } finally {
+      this.places.delete(key);
+      this.deleted[PLACES].set(key, Symbol(key));
+      this.markDirty();
+      this.unregistering.delete(key);
+      const outcome = removed === undefined ? '删会话时出错' : `删掉 ${removed} 个会话`;
+      this.caps.logger.use.info(`取消登记工作区: ${record.name} (${key})，${outcome}`);
     }
-    this.places.delete(key);
-    this.deleted[PLACES].set(key, Symbol(key));
-    this.markDirty();
-    this.caps.logger.use.info(`取消登记工作区: ${record.name} (${key})，${affected.length} 个会话归默认工作区`);
-    for (const session of changed) await this.caps.events.use.emit('session:updated', session);
   }
 
   // ---- 生命周期 ----
@@ -1189,6 +1186,12 @@ const TURN_OUTCOMES: ReadonlySet<unknown> = new Set<NonNullable<SessionInfo['las
 
 const isText = (value: unknown) => typeof value === 'string';
 const isTextList = (value: unknown) => Array.isArray(value) && value.every(isText);
+/** 记下的目录都是绝对路径：空串与相对路径会被当成根目录或按进程的当前目录解析。读回与写入同一条规则 */
+const isDir = (value: unknown) => typeof value === 'string' && isAbsolute(value);
+const isDirList = (value: unknown) => Array.isArray(value) && value.every(isDir);
+function requireDir(dir: string): void {
+  if (!isDir(dir)) throw new Error(`目录不是绝对路径：${dir}`);
+}
 const isTime = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -1209,8 +1212,9 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
     isText(value.targetId) &&
     (value.selfId === undefined || isText(value.selfId)),
   workspace: isText,
-  work: value => isRecord(value) && isText(value.root) && isTextList(value.extraRoots) && isTextList(value.worktrees),
-  currentDir: isText,
+  extraRoots: isDirList,
+  worktrees: isDirList,
+  currentDir: isDir,
   originInstance: isText,
   lastReplyAt: isTime,
   lastTurn: value =>
@@ -1247,26 +1251,31 @@ function storedSession(
 }
 
 /**
- * 读回的场所记录：必填字段不对（含类别与键对不上：工作区的键以 `workspace:` 开头，窗口的不是）时回这个字段名，整条不载入；
- * 可选的名字（默认工作区没有）、目录与 metadata 类型不对时去掉它
+ * 读回的场所记录：必填字段不对（含类别与键对不上：工作区的键以 `workspace:` 开头，窗口的不是；项目工作区没有目录或目录不是
+ * 绝对路径）时回这个字段名，整条不载入；可选的名字（默认工作区没有）、metadata 类型不对时去掉它。目录只有项目工作区带：
+ * 窗口与默认工作区的记录带着目录的去掉它
  */
 function storedPlace(
   key: string,
   data: Record<string, unknown>,
 ): { record: PlaceRecord; dropped: string[] } | { wrong: string } {
   const record = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null));
+  const project = key.startsWith(WORKSPACE_PREFIX) && key !== DEFAULT_PLACE.key;
   const required: Record<string, boolean> = {
     key: record.key === key,
     kind:
       (record.kind === 'workspace' || record.kind === 'window') &&
       (record.kind === 'workspace') === key.startsWith(WORKSPACE_PREFIX),
+    // 项目工作区的目录就是它的主目录：没有目录、目录不是绝对路径的项目工作区记录不载入，它下面的会话按所属工作区没有记录算
+    root: !project || isDir(record.root),
     createdAt: isTime(record.createdAt),
     updatedAt: isTime(record.updatedAt),
   };
   const wrong = Object.keys(required).find(field => !required[field]);
   if (wrong) return { wrong };
   const dropped = [
-    ...['name', 'root'].filter(field => record[field] !== undefined && !isText(record[field])),
+    ...(record.name !== undefined && !isText(record.name) ? ['name'] : []),
+    ...(!project && record.root !== undefined ? ['root'] : []),
     ...(record.metadata !== undefined && !isRecord(record.metadata) ? ['metadata'] : []),
   ];
   for (const field of dropped) delete record[field];
@@ -1292,11 +1301,6 @@ const uses = {
   i18n: optional(i18n),
   /** 房间建档时问认领者、取平台的类型声明记下聊天窗口；解析接管房间的适配器实例（originInstance） */
   platform: optional(platform),
-  /**
-   * owner 的 IM 私聊在默认工作区：placeOf 按它认对端是不是 owner，与房间类别同一判据。plugin-authority 也以 optional
-   * 用会话管理，两边成可选环；缺席时认不出 owner，一对一窗口按窗口算
-   */
-  authority: optional(authority),
   /**
    * 按会话读取别的会话的范围；缺席时取插件配置里的值。plugin-session-settings 以 required 用会话管理：这边可选，
    * 读取器的登记随它上线补上

@@ -122,7 +122,7 @@ interface RoomGroup {
 }
 ```
 
-- **`chat` 与 `place`**：子会话取根会话的。场所的类别 `window` 是 IM 的群与别人的私聊，`workspace` 是本机的工作区（默认工作区、项目工作区），owner 的 IM 私聊在默认工作区（见 [api-session-manager](./api-session-manager.md) 的场所）。显示名：窗口取群名或对方昵称，默认工作区为「默认工作区」，项目工作区默认取文件夹名；窗口还没有场所记录时是场所键。按层读写场所时层为 `{ scope: 'place', key }`。根会话是按 ID 兜底建档的空记录（api-session-manager 的 `isUnfiled`）时没有 `place`：这类会话没有场所层，界面的「改到」不给场所。
+- **`chat` 与 `place`**：子会话取根会话的。场所的类别 `window` 是 IM 的群与私聊（owner 自己的私聊也一样），`workspace` 是本机的工作区（默认工作区、项目工作区）（见 [api-session-manager](./api-session-manager.md) 的场所）。显示名：窗口取群名或对方昵称，默认工作区为「默认工作区」，项目工作区默认取文件夹名；窗口还没有场所记录时是场所键。按层读写场所时层为 `{ scope: 'place', key }`。根会话是按 ID 兜底建档的空记录（api-session-manager 的 `isUnfiled`）时没有 `place`：这类会话没有场所层，界面的「改到」不给场所。
 
 ### 列表的规则
 

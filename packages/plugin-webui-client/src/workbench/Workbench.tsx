@@ -86,8 +86,8 @@ function SessionTitle({ summary }: { summary: SessionSummary }) {
 }
 
 /**
- * 头部的副信息：场所是窗口的写「类型 · 平台」（类型的写法同设置的层列表，见 typeText），是工作区的写场所的显示名，出生平台是
- * IM 的另写平台（owner 的 IM 私聊）。子会话的标题前已写着各级父会话，不另写
+ * 头部的副信息：场所是窗口的写「类型 · 平台」（类型的写法同设置的层列表，见 typeText），是工作区的写场所的显示名。子会话的
+ * 标题前已写着各级父会话，不另写
  */
 function whereOf(summary: SessionSummary, layers: readonly LayerInfo[]): string | undefined {
   if (summary.parentId) return undefined;

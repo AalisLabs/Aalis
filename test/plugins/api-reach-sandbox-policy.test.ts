@@ -74,7 +74,7 @@ describe('工作区档', () => {
     expect(cases.map(([path]) => [path, canWrite(policy, path)])).toEqual(cases);
   });
 
-  it('绑定目录就是运行中的安装集时，宿主控制面压过 node_modules 例外', () => {
+  it('主目录就是运行中的安装集时，宿主控制面压过 node_modules 例外', () => {
     const running = sandboxPolicyOf(reachOf({ place: { home: '/opt/aalis' } }));
     expect(canWrite(running, '/opt/aalis/packages/core/src/index.ts')).toBe(true);
     expect(canWrite(running, '/opt/aalis/node_modules/x/.vscode/settings.json')).toBe(false);

@@ -13,7 +13,7 @@ import { fakeTty } from '../helpers/tty.js';
 // ════════════════════════════════════════════════════════════
 // 终端的会话由 plugin-cli 在发出入站之前建档，创建来源写它登记的审批面名 cli：与 WebUI 新建的会话一样是
 // owner 的会话，入站时会话表里已有记录，房间收录不会把它当成 IM 房间。会话被删后下一条消息照样补建；按 id 兜底建档
-// 留下的空记录（没有创建来源、出生平台与绑定）补写创建来源，其余已有的记录不改。启动真 TUI（假 TTY），按键输入发消息。
+// 留下的空记录（没有创建来源与出生平台）补写创建来源，其余已有的记录不改。启动真 TUI（假 TTY），按键输入发消息。
 // ════════════════════════════════════════════════════════════
 
 const settle = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
@@ -122,7 +122,7 @@ describe('终端的会话在入站之前建档', () => {
 
   it('会话被删后子任务兜底重建的空记录：终端说话时补写创建来源，是 owner 的会话，不被补记成房间', async () => {
     const { sm, seen, say } = await setup();
-    // 会话被删后定时任务在它里面派子任务：父会话按 id 兜底建档，没有创建来源、出生平台与绑定
+    // 会话被删后定时任务在它里面派子任务：父会话按 id 兜底建档，没有创建来源与出生平台
     await sm.createChildSession('cli-default', { name: '<子任务>' });
 
     await say('你好');
@@ -143,7 +143,6 @@ describe('终端的会话在入站之前建档', () => {
   it.each<[string, Record<string, unknown>]>([
     ['已有创建来源', { createdFrom: 'webui' }],
     ['有出生平台', { originPlatform: 'cli', originChat: { type: 'private', multiParty: false, targetId: 'console' } }],
-    ['有绑定', { work: { root: '/x', extraRoots: [], worktrees: [] } }],
   ])('%s的记录不改：名字、更新时间与创建来源照旧', async (_, fields) => {
     const { sm, seen, say } = await setup({
       'cli-default': {

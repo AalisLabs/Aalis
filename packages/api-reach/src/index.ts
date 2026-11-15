@@ -16,7 +16,6 @@
 
 import type { OriginTurn } from '@aalis/api-authority';
 import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
-import type { WorkBinding } from '@aalis/api-session-manager';
 import { defineService } from '@aalis/core';
 
 // ════════════════════════════════════════════════════════════
@@ -281,11 +280,13 @@ export interface ReachInput {
   /** 生效的档位与越界策略（子会话取根会话的） */
   readonly tier: AccessTier;
   readonly onBoundary: BoundaryPolicy;
-  /** 场所的主目录：项目工作区是绑定目录，其余是默认工作区目录 */
+  /** 场所的主目录，即场所的文件夹：窗口是它在场所目录下的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录 */
   readonly place: { readonly home: string };
-  /** 项目会话的附加可写目录与本会话树建的 worktree */
-  readonly binding?: Pick<WorkBinding, 'extraRoots' | 'worktrees'>;
-  /** 绑定所在仓库的 git 目录（common dir）：工作区档可写，落点除外 */
+  /** 根会话的附加可写目录 */
+  readonly extraRoots: readonly string[];
+  /** 本会话树建的 worktree */
+  readonly worktrees: readonly string[];
+  /** 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）：工作区档可写，落点除外 */
   readonly gitDirs: readonly string[];
   /** 本会话临时区 */
   readonly sessionTmp: string;
@@ -331,10 +332,7 @@ export function resolveReach(input: ReachInput): Reach {
   if (input.principal === 'other') return NO_LOCAL;
   const { tier } = input;
   const { home } = input.place;
-  const workRoots =
-    tier === 'workspace'
-      ? [...new Set([home, ...(input.binding?.extraRoots ?? []), ...(input.binding?.worktrees ?? [])])]
-      : [];
+  const workRoots = tier === 'workspace' ? [...new Set([home, ...input.extraRoots, ...input.worktrees])] : [];
   const writable =
     tier === 'workspace'
       ? [...new Set([...workRoots, ...input.gitDirs, input.sessionTmp])]
@@ -537,7 +535,7 @@ export function isReachCredential(value: unknown): value is ReachCredential {
 
 export interface ReachService {
   /**
-   * 按一次工具调用签发凭据：主体取权限服务的 principalOf，会话与绑定取会话管理里的记录。没有本地效果的调用拿到
+   * 按一次工具调用签发凭据：主体取权限服务的 principalOf，场所、附加目录与 worktree 取会话管理里的记录。没有本地效果的调用拿到
    * exec 为 none 的凭据
    */
   forCall(call: OriginTurn): Promise<ReachCredential>;

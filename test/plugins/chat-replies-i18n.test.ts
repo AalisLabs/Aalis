@@ -31,9 +31,9 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 第一方发到聊天里的固定文字按会话的语言：/doctor 的报告版式、/session 的版式（设置项的称呼、层名、默认会话名、默认工作区
-// 随读者），agent 发出的「[系统]」「[错误]」两句，/model 与 /persona 的分页回复。它们交出文字对象，网关按消息所在房间（会话设置 language）的语言渲染；
-// i18n 缺席时是原文。房间是 owner 在聊天平台上的私聊（场所是默认工作区）。真的 plugin-i18n、plugin-commands、plugin-gateway、
+// 第一方发到聊天里的固定文字按会话的语言：/doctor 的报告版式、/session 的版式（设置项的称呼、层名、默认会话名随读者），
+// agent 发出的「[系统]」「[错误]」两句，/model 与 /persona 的分页回复。它们交出文字对象，网关按消息所在房间（会话设置 language）的语言渲染；
+// i18n 缺席时是原文。房间是 owner 在聊天平台上经几个机器人账号的私聊（同一个窗口）。真的 plugin-i18n、plugin-commands、plugin-gateway、
 // plugin-agent、plugin-doctor、会话管理与会话设置，记忆是内存实现，存储与 owner 判定是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -52,6 +52,8 @@ const OWNER = 'zz-owner';
  * 不经它收录
  */
 const ROOMS = [1, 2, 3].map(n => `${CHAT}:bot${n}:private:${OWNER}`);
+/** 这几个房间共同的窗口：场所记录与房间一起预置，显示名是对方昵称 */
+const WINDOW = `${CHAT}:private:${OWNER}`;
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
@@ -79,11 +81,15 @@ async function setup({ withI18n = true, llm }: { withI18n?: boolean; llm?: Plugi
   } as never);
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemory);
-  await app
-    .bind({ memory })
-    .memory.use.commitMetadata(
-      ROOMS.map(id => ({ op: 'put' as const, namespace: 'sessions', key: id, data: storedRoom(id) })),
-    );
+  await app.bind({ memory }).memory.use.commitMetadata([
+    ...ROOMS.map(id => ({ op: 'put' as const, namespace: 'sessions', key: id, data: storedRoom(id) })),
+    {
+      op: 'put',
+      namespace: 'places',
+      key: WINDOW,
+      data: { key: WINDOW, kind: 'window', name: '<我>', createdAt: 0, updatedAt: 0 },
+    },
+  ]);
   const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
     ...(llm ? [{ definition: llm }] : []),
     { definition: messageArchivePlugin, config: { debugLogs: false } },
@@ -150,10 +156,10 @@ describe('/doctor 的报告按会话的语言', () => {
 });
 
 describe('/session 按会话的语言', () => {
-  /** 默认工作区这个场所设了深度思考：来源写场所的显示名（默认工作区没有名字） */
+  /** 房间所在的窗口这个场所设了深度思考：来源写场所的显示名 */
   const placeThink = (s: Awaited<ReturnType<typeof setup>>) =>
     s.host.sessionSettings.use.update(
-      { layer: { scope: 'place', key: 'workspace:default' } },
+      { layer: { scope: 'place', key: WINDOW } },
       { plugin: agentPlugin.name, key: 'think', value: 'deep' },
     );
 
@@ -161,18 +167,34 @@ describe('/session 按会话的语言', () => {
   const nameIn = (info: SessionInfo, language: string) =>
     localize(sessionLabel(info), text => resolveText(text, [language]));
 
-  it('en 会话：版式、设置项的称呼、层名、默认会话名与默认工作区都是英文；zh-CN 会话是原文', async () => {
+  it('en 会话：版式、设置项的称呼、层名与默认会话名都是英文；zh-CN 会话是原文', async () => {
     const s = await setup();
     await placeThink(s);
     const en = await s.session(['en']);
     const english = await s.ask(en.id, '/session');
     expect(english[0]).toBe(`Settings of ${nameIn(en, 'en')}:`);
-    expect(english).toContain('Thinking (think): deep — from Place “Default workspace”');
+    expect(english).toContain('Thinking (think): deep — from Place “<我>”');
     expect(english).toContain('Language (language): en — from This session');
     const zh = await s.session(['zh-CN']);
     const chinese = await s.ask(zh.id, '/session');
     expect(chinese[0]).toBe(`${nameIn(zh, 'zh-CN')} 的设置：`);
-    expect(chinese).toContain('深度思考（think）：deep — 来自 场所「默认工作区」');
+    expect(chinese).toContain('深度思考（think）：deep — 来自 场所「<我>」');
+  });
+
+  it('默认工作区里的会话：没取名的场所按读者语言称呼（owner 的会话取全局层的语言，缺省是英文），i18n 缺席时是原文', async () => {
+    const expected = [
+      [true, 'Thinking (think): deep — from Place “Default workspace”'],
+      [false, '深度思考（think）：deep — 来自 场所「默认工作区」'],
+    ] as const;
+    for (const [withI18n, line] of expected) {
+      const s = await setup({ withI18n });
+      await s.host.sessionSettings.use.update(
+        { layer: { scope: 'place', key: 'workspace:default' } },
+        { plugin: agentPlugin.name, key: 'think', value: 'deep' },
+      );
+      const { id } = await s.host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
+      expect(await s.ask(id, '/session'), `withI18n=${withI18n}`).toContain(line);
+    }
   });
 
   it('i18n 缺席：原文', async () => {
@@ -181,7 +203,7 @@ describe('/session 按会话的语言', () => {
     const info = await s.session();
     const lines = await s.ask(info.id, '/session');
     expect(lines[0]).toBe(`${nameIn(info, 'zh-CN')} 的设置：`);
-    expect(lines).toContain('深度思考（think）：deep — 来自 场所「默认工作区」');
+    expect(lines).toContain('深度思考（think）：deep — 来自 场所「<我>」');
   });
 });
 

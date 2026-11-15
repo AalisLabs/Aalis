@@ -122,7 +122,7 @@ describe('写：按档位', () => {
   it('项目工作区', () => {
     expectRows(
       [
-        ['绑定目录（场所的主目录）', write('/u/code/proj/src/a.ts'), W, T, A, A],
+        ['登记的目录（场所的主目录）', write('/u/code/proj/src/a.ts'), W, T, A, A],
         ['附加可写目录', write('/u/extra/x'), W, T, A, A],
         ['本会话树建的 worktree', write('/u/code/proj-wt-a/x'), W, T, A, A],
         ['仓库的 git 目录', write('/u/code/proj/.git/objects/ab/cd'), W, T, A, A],

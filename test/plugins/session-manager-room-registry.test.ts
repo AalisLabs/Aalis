@@ -506,7 +506,7 @@ describe('房间取名与补名', () => {
     });
   });
 
-  it('升级前只记了出生平台的记录（没有聊天窗口、创建来源与绑定）：出生平台的原生入站补记聊天窗口与群名，场所成为它自己的窗口', async () => {
+  it('升级前只记了出生平台的记录（没有聊天窗口与创建来源）：出生平台的原生入站补记聊天窗口与群名，场所成为它自己的窗口', async () => {
     const legacy = { id: GROUP, children: [], status: 'waiting', createdAt: 1, updatedAt: 1 };
     const { sm, inbound } = await setup([], {
       instances: true,

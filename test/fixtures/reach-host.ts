@@ -17,16 +17,16 @@ import { provideHostPaths } from './host-paths.js';
 import { registerHubs } from './hubs.js';
 import { fakeMemory } from './session-memory.js';
 
-// 触及插件的测试件：一个 zz-slice2- 前缀的临时目录里放实例数据目录、安装集与操作系统用户的主目录，启动会话管理（内存替身的
+// 触及插件的测试件：一个 zz- 前缀的临时目录里放实例数据目录、安装集与操作系统用户的主目录，启动会话管理（内存替身的
 // 会话表）、本地存储、本地进程、权限与触及插件。owner 是本机控制台与 onebot 的 <owner>。
 
 export const OWNER_QQ = '99999';
 export const OWNER_TURN = { platform: 'webui', userId: 'console' } as const;
 
-/** 在项目工作区里建一个 owner 的会话，返回会话 id：工作区的目录是 workspaceRoot（缺省为绑定目录），绑定在 root 上 */
-export async function projectSession(sm: SessionManagerService, root: string, workspaceRoot = root): Promise<string> {
-  const { workspace } = sm.addWorkspace(workspaceRoot);
-  return (await sm.createSession({ name: root }, { createdFrom: 'webui', workspace: workspace.id, work: { root } })).id;
+/** 把 root 登记成项目工作区，在里面建一个 owner 的会话，返回会话 id */
+export async function projectSession(sm: SessionManagerService, root: string): Promise<string> {
+  const { workspace } = sm.addWorkspace(root);
+  return (await sm.createSession({ name: root }, { createdFrom: 'webui', workspace: workspace.id })).id;
 }
 
 /** 本会话临时区：tmp/sessions/<会话 id 的 UTF-8 十六进制> */
@@ -54,7 +54,7 @@ export interface ReachDirs {
 
 /** 建临时目录：数据目录、安装集（带 node_modules）、用户主目录 */
 export function reachDirs(): ReachDirs {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'zz-slice2-reach-')));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'zz-reach-')));
   const dirs = { base, data: join(base, 'data'), app: join(base, 'app'), user: join(base, 'user') };
   for (const dir of [dirs.data, join(dirs.app, 'node_modules'), dirs.user]) mkdirSync(dir, { recursive: true });
   return dirs;

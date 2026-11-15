@@ -1,25 +1,26 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
+import { windowDirSegments } from '../../packages/api-gateway/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionInfo, type SessionPlace, sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, type Logger, provide } from '../../packages/core/src/index.js';
-import authorityPlugin from '../../packages/plugin-authority/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
-import { adapterPlugin, fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
+import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
-// 场所：每个会话恰好一个，子会话取根会话的。有聊天窗口的根会话是窗口（键 `平台:类型:目标`，不含机器人账号），
-// 一对一而对端是 owner 的（owner 的 IM 私聊）是默认工作区；其余按根会话记下的工作区，没记的是默认工作区。
+// 场所：每个会话恰好一个，子会话取根会话的。有聊天窗口的根会话是窗口（键 `平台:类型:目标`，不含机器人账号），owner 的 IM
+// 私聊也一样；其余按根会话记下的工作区，没记的是默认工作区。
 // 场所记录存在记忆后端里，带显示名与插件的 metadata（会话设置的场所层就在那里），换会话照样生效；默认工作区没有名字，显示名由
-// 读者经 placeLabel 给。工作区由 owner 登记，以随机的固定编号标识，取消登记只删记录（连同它的设置），原属会话归默认工作区。
+// 读者经 placeLabel 给。工作区由 owner 登记，以随机的固定编号标识；取消登记连同它下面的会话一起删，记录与它的设置随之删掉，
+// 文件不动；取消登记期间在它里面建根会话、再取消一次、再登记它的目录都被拒，记录要等删完会话树才删。窗口的文件夹名由窗口键的
+// 三段各自按 UTF-16 码元转义而来。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -30,7 +31,7 @@ const OTHER_PRIVATE = 'onebot:10000:private:30002';
 const DEFAULT: SessionPlace = { kind: 'workspace', key: 'workspace:default' };
 const OWNERS = [{ platform: 'onebot', userId: '30001' }];
 
-const TMP = mkdtempSync(join(tmpdir(), 'zz-slice2-places-'));
+const TMP = mkdtempSync(join(tmpdir(), 'zz-places-'));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 /** 在临时目录下建一个文件夹，返回它的路径 */
 const folder = (...parts: string[]) => {
@@ -93,16 +94,7 @@ describe('placeOf', () => {
     [OTHER_PRIVATE]: room(OTHER_PRIVATE, 'private', false, '30002', '10000'),
     'session-webui': record('session-webui', { createdFrom: 'webui' }),
     'cli-default': record('cli-default', { createdFrom: 'cli' }),
-    'session-proj': record('session-proj', {
-      createdFrom: 'webui',
-      workspace: 'w1',
-      work: { root: '/zz-proj', extraRoots: [], worktrees: [] },
-    }),
-    'session-wt': record('session-wt', {
-      createdFrom: 'webui',
-      workspace: 'w1',
-      work: { root: '/zz-proj-wt', extraRoots: [], worktrees: [] },
-    }),
+    'session-proj': record('session-proj', { createdFrom: 'webui', workspace: 'w1' }),
     'session-gone': record('session-gone', { createdFrom: 'webui', workspace: 'gone' }),
     'mcp-server': record('mcp-server'),
     'workflow::<编排>': record('workflow::<编排>'),
@@ -118,18 +110,17 @@ describe('placeOf', () => {
   it.each<[string, string, SessionPlace]>([
     ['群', GROUP, { kind: 'window', key: WINDOW }],
     ['同一个群里另一个机器人账号的会话', GROUP_B, { kind: 'window', key: WINDOW }],
-    ['owner 的 IM 私聊', OWNER_PRIVATE, DEFAULT],
+    ['owner 的 IM 私聊', OWNER_PRIVATE, { kind: 'window', key: 'onebot:private:30001' }],
     ['别人的私聊', OTHER_PRIVATE, { kind: 'window', key: 'onebot:private:30002' }],
     ['WebUI 会话', 'session-webui', DEFAULT],
     ['终端会话', 'cli-default', DEFAULT],
     ['项目会话', 'session-proj', { kind: 'workspace', key: 'workspace:w1' }],
-    ['绑定在这个工作区仓库的 worktree 上的会话', 'session-wt', { kind: 'workspace', key: 'workspace:w1' }],
     ['mcp-server', 'mcp-server', DEFAULT],
     ['编排', 'workflow::<编排>', DEFAULT],
     ['定时任务', 'scheduler::<任务>', DEFAULT],
     ['按 id 兜底建档的房间', 'onebot:10000:group:20009', DEFAULT],
     ['群的子会话', `${GROUP}::a`, { kind: 'window', key: WINDOW }],
-    ['owner 私聊的子会话', `${OWNER_PRIVATE}::a`, DEFAULT],
+    ['owner 私聊的子会话', `${OWNER_PRIVATE}::a`, { kind: 'window', key: 'onebot:private:30001' }],
     ['项目会话的孙会话', 'session-proj::a::b', { kind: 'workspace', key: 'workspace:w1' }],
     ['不在会话表里的 id', 'onebot:10000:group:<没有>', DEFAULT],
   ])('%s', async (_name, id, expected) => {
@@ -164,11 +155,6 @@ describe('placeOf', () => {
     }
   });
 
-  it('没装 authority：owner 的 IM 私聊按窗口算', async () => {
-    const { sm } = await setup({ stored, places });
-    expect(sm.placeOf(OWNER_PRIVATE)).toEqual({ kind: 'window', key: 'onebot:private:30001' });
-  });
-
   it('按 id 兜底建档的房间：第一条原生入站补记来源字段之后变为窗口', async () => {
     const { sm, inbound } = await setup({ stored, places, owners: OWNERS });
     const id = 'onebot:10000:group:20009';
@@ -193,6 +179,97 @@ describe('placeOf', () => {
   });
 });
 
+describe('windowDirSegments：窗口键的三段各自转成文件夹名', () => {
+  /** 按目标取第三段 */
+  const target = (targetId: string) => windowDirSegments({ platform: 'onebot', type: 'group', targetId })[2];
+  /** 还原一段：单独的 `_` 是空段，`_xxxx` 是一个 UTF-16 码元，其余原样 */
+  const decode = (segment: string) =>
+    segment === '_'
+      ? ''
+      : (segment.match(/_[0-9a-f]{4}|[^_]/g) ?? [])
+          .map(token => (token.length === 5 ? String.fromCharCode(Number.parseInt(token.slice(1), 16)) : token))
+          .join('');
+  const SAFE = /^[a-z0-9_-]+$/;
+
+  it.each<[string, string, string]>([
+    ['纯数字原样', '20001', '20001'],
+    ['小写字母、数字与连字符原样', 'ab-9z', 'ab-9z'],
+    ['..', '..', '_002e_002e'],
+    ['.', '.', '_002e'],
+    ['空段', '', '_'],
+    ['斜杠', 'a/b', 'a_002fb'],
+    ['反斜杠', 'a\\b', 'a_005cb'],
+    ['冒号（频道的 <guild>:<channel>）', '7:8', '7_003a8'],
+    ['空格', 'a b', 'a_0020b'],
+    ['Windows 不许的字符', '<>"|?*', '_003c_003e_0022_007c_003f_002a'],
+    ['控制字符', '\u0001\t\u007f', '_0001_0009_007f'],
+    ['汉字一个码元五个字符', '群', '_7fa4'],
+    ['基本平面以外的字符按两个码元', '😀', '_d83d_de00'],
+    ['孤立的代理项', '\ud800a\udfff', '_d800a_dfff'],
+    ['大写字母', 'Ab', '_0041b'],
+    ['下划线自己', 'a_b', 'a_005fb'],
+    ['尾随点与空格', 'a. ', 'a_002e_0020'],
+    ['保留名 con：第一个字符换成它的 _xxxx', 'con', '_0063on'],
+    ['保留名 com1', 'com1', '_0063om1'],
+    ['保留名 lpt0', 'lpt0', '_006cpt0'],
+    ['大写的保留名本来就转义了', 'NUL', '_004e_0055_004c'],
+    ['只是以保留名开头的不算', 'console', 'console'],
+    ['com 后面两位数字的不是保留名', 'com10', 'com10'],
+  ])('%s', (_name, targetId, expected) => {
+    expect(target(targetId)).toBe(expected);
+    expect(decode(target(targetId)), '还原得回原串').toBe(targetId);
+  });
+
+  it('三段各自转义；只差大小写的两个目标结果不同；保留名逐个都换', () => {
+    expect(windowDirSegments({ platform: 'OneBot', type: 'a:b', targetId: '' })).toEqual([
+      '_004fne_0042ot',
+      'a_003ab',
+      '_',
+    ]);
+    expect(target('aB')).not.toBe(target('ab'));
+    const reserved = ['con', 'prn', 'aux', 'nul', ...[...'0123456789'].flatMap(n => [`com${n}`, `lpt${n}`])];
+    for (const name of reserved) {
+      expect(target(name), name).toBe(`_${name.charCodeAt(0).toString(16).padStart(4, '0')}${name.slice(1)}`);
+    }
+  });
+
+  it('随机串：结果只含 [a-z0-9_-]，还原得回原串，两两不撞（不分大小写比也不撞）', () => {
+    // 固定种子的伪随机数（mulberry32），失败时可复现
+    let seed = 20261115;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const alphabet = [
+      ...'aAzZ09-_. /\\:<>"|?*~%',
+      '\u0000',
+      '\u001f',
+      '群',
+      'é',
+      '😀',
+      'con',
+      'NUL',
+      '\ud800',
+      '\udfff',
+    ];
+    const inputs = new Set<string>(['', 'con', 'Con', 'CON']);
+    while (inputs.size < 3000) {
+      const length = Math.floor(random() * 8);
+      inputs.add(Array.from({ length }, () => alphabet[Math.floor(random() * alphabet.length)]).join(''));
+    }
+    const outputs = new Set<string>();
+    for (const input of inputs) {
+      const out = target(input);
+      expect(out, JSON.stringify(input)).toMatch(SAFE);
+      expect(decode(out), JSON.stringify(input)).toBe(input);
+      outputs.add(out.toLowerCase());
+    }
+    expect(outputs.size).toBe(inputs.size);
+  });
+});
+
 describe('场所记录', () => {
   it('激活后默认工作区的记录在，随会话表落盘；不落盘生成的名字', async () => {
     const { app, sm, mem } = await setup();
@@ -202,7 +279,23 @@ describe('场所记录', () => {
     expect(mem.places.get('workspace:default')?.name).toBeUndefined();
   });
 
-  it('房间建档时建窗口的记录：显示名取群名或对方昵称，改名后跟着更新；owner 的 IM 私聊不建窗口记录', async () => {
+  it('早先收录、还没有窗口记录的 owner 私聊：收到下一条消息时建窗口的记录', async () => {
+    const { sm, inbound } = await setup({
+      owners: OWNERS,
+      stored: { [OWNER_PRIVATE]: room(OWNER_PRIVATE, 'private', false, '30001', '10000') },
+    });
+    expect(sm.getPlace('onebot:private:30001')).toBeUndefined();
+    await inbound({
+      sessionId: OWNER_PRIVATE,
+      platform: 'onebot',
+      sessionType: 'private',
+      userId: '30001',
+      nickname: '<我>',
+    });
+    await expect.poll(() => sm.getPlace('onebot:private:30001')).toMatchObject({ name: '<我>' });
+  });
+
+  it('房间建档时建窗口的记录：显示名取群名或对方昵称，改名后跟着更新；owner 的 IM 私聊一样建', async () => {
     const { sm, inbound } = await setup({ owners: OWNERS });
     await inbound({
       sessionId: GROUP,
@@ -228,7 +321,7 @@ describe('场所记录', () => {
 
     expect(sm.getPlace(WINDOW)).toEqual({ kind: 'window', key: WINDOW, name: '<群名>' });
     expect(sm.getPlace('onebot:private:30002')).toMatchObject({ name: '<乙>' });
-    expect(sm.getPlace('onebot:private:30001')).toBeUndefined();
+    expect(sm.getPlace('onebot:private:30001')).toEqual({ kind: 'window', key: 'onebot:private:30001', name: '<我>' });
     expect(sm.getPlace('workspace:default')).toEqual(DEFAULT);
 
     await inbound({
@@ -264,15 +357,17 @@ describe('场所记录', () => {
     expect(reader().get(GROUP_B).persona).toBe('<场所人设>');
   });
 
-  it('给默认工作区设的值，WebUI 的新会话与 owner 的 IM 私聊都取到，群取不到', async () => {
+  it('给默认工作区设的值只有 WebUI 的新会话取到，owner 的 IM 私聊与群取不到；owner 的 IM 私聊取它自己窗口的', async () => {
     const { sm, inbound, setPlace } = await setup({ owners: OWNERS });
     await setPlace('workspace:default', 'think', 'high');
     const mine = await sm.createSession({}, { createdFrom: 'webui' });
     await inbound({ sessionId: OWNER_PRIVATE, platform: 'onebot', sessionType: 'private', userId: '30001' });
     await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    await setPlace('onebot:private:30001', 'persona', '<私聊人设>');
 
     expect(reader().get(mine.id, { platform: 'webui' }).think).toBe('high');
-    expect(reader().get(OWNER_PRIVATE).think).toBe('high');
+    expect(reader().get(OWNER_PRIVATE).think).toBeUndefined();
+    expect(reader().get(OWNER_PRIVATE).persona).toBe('<私聊人设>');
     expect(reader().get(GROUP).think).toBeUndefined();
   });
 
@@ -332,14 +427,13 @@ describe('工作区', () => {
     });
   });
 
-  it('在项目工作区里建会话：记下所属工作区与绑定，不写当前目录；没有记录的工作区、缺绑定、默认工作区带绑定都被拒', async () => {
+  it('在项目工作区里建会话：记下所属工作区；没有记录的工作区被拒', async () => {
     const { sm } = await setup();
     const dir = folder('create');
     const { workspace: added } = sm.addWorkspace(dir);
 
-    const work = await sm.createSession({}, { createdFrom: 'webui', workspace: added.id, work: { root: dir } });
-    expect(work).toMatchObject({ workspace: added.id, work: { root: dir, extraRoots: [], worktrees: [] } });
-    expect(work.currentDir).toBeUndefined();
+    const work = await sm.createSession({}, { createdFrom: 'webui', workspace: added.id });
+    expect(work.workspace).toBe(added.id);
     expect(sm.placeOf(work.id)).toEqual({ kind: 'workspace', key: `workspace:${added.id}` });
 
     const inDefault = await sm.createSession({}, { createdFrom: 'webui', workspace: 'default' });
@@ -347,47 +441,39 @@ describe('工作区', () => {
     expect(sm.placeOf(inDefault.id)).toEqual(DEFAULT);
 
     const count = sm.listSessions().length;
-    for (const creation of [
-      { createdFrom: 'webui', workspace: '<没有>' },
-      { createdFrom: 'webui', workspace: added.id },
-      { createdFrom: 'webui', work: { root: dir } },
-      { createdFrom: 'webui', workspace: 'default', work: { root: dir } },
-    ]) {
-      await expect(sm.createSession({}, creation), JSON.stringify(creation)).rejects.toThrow();
-    }
+    await expect(sm.createSession({}, { createdFrom: 'webui', workspace: '<没有>' })).rejects.toThrow();
     expect(sm.listSessions()).toHaveLength(count);
   });
 
-  it('取消登记：只删记录与场所设置，不动文件；原属会话树归默认工作区，绑定与当前目录清掉，没有坏数据告警；默认工作区不能取消登记', async () => {
+  it('取消登记：这个工作区下的会话树（含子会话、含归档的）各发 session:deleted 删掉，记录与场所设置随之删掉，文件不动；别的会话不动；默认工作区不能取消登记', async () => {
     const { app, sm, warns, admin, setPlace } = await setup();
     const dir = folder('remove');
+    const worktree = folder('remove-wt');
     const { workspace: added } = sm.addWorkspace(dir);
+    const { workspace: kept } = sm.addWorkspace(folder('kept'));
     const key = `workspace:${added.id}`;
     await setPlace(key, 'think', 'high');
-    const work = await sm.createSession({}, { createdFrom: 'webui', workspace: added.id, work: { root: dir } });
-    await sm.setCurrentDir(work.id, join(dir, 'sub'));
+    const work = await sm.createSession({}, { createdFrom: 'webui', workspace: added.id });
+    await sm.addWorktree(work.id, worktree);
     const child = await sm.createChildSession(work.id, {});
-    await sm.setCurrentDir(child.id, join(dir, 'sub2'));
+    const grandchild = await sm.createChildSession(child.id, {});
+    const archived = await sm.createSession({ status: 'archived' }, { createdFrom: 'webui', workspace: added.id });
+    const elsewhere = await sm.createSession({}, { createdFrom: 'webui', workspace: kept.id });
     const other = await sm.createSession({}, { createdFrom: 'webui' });
-    await sm.setCurrentDir(other.id, TMP);
-    const updated: string[] = [];
-    app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));
+    const deleted: string[] = [];
+    app.bind({ events }).events.use.on('session:deleted', id => void deleted.push(id));
 
     await sm.removeWorkspace(added.id);
 
+    const removed = [work.id, child.id, grandchild.id, archived.id];
+    expect(deleted.sort()).toEqual(removed.sort());
+    for (const id of removed) expect(sm.getSession(id), id).toBeUndefined();
+    for (const id of [elsewhere.id, other.id]) expect(sm.getSession(id), `别的会话不动：${id}`).toBeDefined();
+    expect(sm.placeOf(elsewhere.id)).toEqual({ kind: 'workspace', key: `workspace:${kept.id}` });
     expect(sm.getPlace(key)).toBeUndefined();
-    expect(sm.listWorkspaces().map(w => w.id)).toEqual(['default']);
-    expect(statSync(dir).isDirectory(), '目录还在').toBe(true);
-    for (const id of [work.id, child.id]) {
-      const session = sm.getSession(id);
-      expect(session?.workspace, id).toBeUndefined();
-      expect(session?.work, id).toBeUndefined();
-      expect(session?.currentDir, id).toBeUndefined();
-      expect(sm.placeOf(id), id).toEqual(DEFAULT);
-    }
-    expect(reader().get(work.id).think).toBeUndefined();
-    expect(sm.getSession(other.id)?.currentDir, '别的会话不动').toBe(TMP);
-    expect(updated.sort()).toEqual([work.id, child.id].sort());
+    expect(sm.listWorkspaces().map(w => w.id)).toEqual(['default', kept.id]);
+    expect(statSync(dir).isDirectory(), '项目文件夹还在').toBe(true);
+    expect(statSync(worktree).isDirectory(), 'worktree 还在').toBe(true);
     expect(warns.filter(w => w.includes(added.id))).toEqual([]);
 
     await expect(sm.removeWorkspace('default')).rejects.toThrow();
@@ -401,19 +487,153 @@ describe('工作区', () => {
     expect(again.workspace.id, '再添加得到新编号').not.toBe(added.id);
   });
 
-  it('取消登记的工作区从记忆后端删掉，重启后不再列出', async () => {
-    const first = await setup({ places: { 'workspace:w9': workspace('w9', folder('persisted')) } });
+  it('取消登记一开始，这个工作区就不接新的调用：途中在它里面建会话、再取消一次、再登记同一个目录都被拒；做完后这个目录能重新登记', async () => {
+    const { host, sm } = await setup();
+    const dir = folder('removing');
+    const { workspace: old } = sm.addWorkspace(dir);
+    await sm.createSession({}, { createdFrom: 'webui', workspace: old.id });
+    const during: { added?: unknown; created?: Promise<unknown>; removed?: Promise<void> } = {};
+    host.events.use.on('session:deleted', () => {
+      if (during.created) return;
+      try {
+        during.added = sm.addWorkspace(dir);
+      } catch (err) {
+        during.added = err;
+      }
+      during.created = sm.createSession({}, { createdFrom: 'webui', workspace: old.id });
+      during.removed = sm.removeWorkspace(old.id);
+    });
+
+    await sm.removeWorkspace(old.id);
+    await expect(during.created).rejects.toThrow(`工作区不存在：${old.id}`);
+    await expect(during.removed).rejects.toThrow(`工作区不存在：${old.id}`);
+    expect(during.added).toEqual(new Error(`这个目录的工作区正在取消登记：${dir}`));
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    expect(sm.listSessions().filter(s => s.workspace === old.id)).toEqual([]);
+    const again = sm.addWorkspace(dir);
+    expect(again.existed).toBe(false);
+    expect(again.workspace.id).not.toBe(old.id);
+  });
+
+  it('取消登记时几个根会话里有一个删的时候出错：错交出，其余的照样删掉，工作区照样没了，这个目录能重新登记', async () => {
+    const { app, sm } = await setup();
+    const dir = folder('failing');
+    const { workspace: added } = sm.addWorkspace(dir);
+    const key = `workspace:${added.id}`;
+    const work = await sm.createSession({ name: '<甲>' }, { createdFrom: 'webui', workspace: added.id });
+    const other = await sm.createSession({ name: '<乙>' }, { createdFrom: 'webui', workspace: added.id });
+    const error = new Error('<清理出错>');
+    app.bind({ hooks }).hooks.use.middleware('memory:clear', async (data, next) => {
+      if (data.sessionId === work.id) throw error;
+      await next();
+    });
+
+    await expect(sm.removeWorkspace(added.id)).rejects.toBe(error);
+    expect([sm.getSession(work.id), sm.getSession(other.id)]).toEqual([undefined, undefined]);
+    expect(sm.getPlace(key)).toBeUndefined();
+    await expect(sm.createSession({}, { createdFrom: 'webui', workspace: added.id })).rejects.toThrow(
+      `工作区不存在：${added.id}`,
+    );
+    expect(sm.addWorkspace(dir).existed).toBe(false);
+    expect(sm.listWorkspaces().filter(workspace => workspace.root === dir)).toHaveLength(1);
+  });
+
+  it('取消登记只删场所是这个工作区的会话：带着所属工作区的窗口会话（坏数据）不删', async () => {
+    const { sm } = await setup({
+      stored: { [GROUP]: { ...room(GROUP, 'group', true, '20001', '10000'), workspace: 'w9' } },
+      places: { 'workspace:w9': workspace('w9', folder('not-mine')) },
+    });
+    expect(sm.placeOf(GROUP)).toEqual({ kind: 'window', key: WINDOW });
+    await sm.removeWorkspace('w9');
+    expect(sm.getSession(GROUP)).toBeDefined();
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+  });
+
+  it('取消登记途中在还没删到的根会话下开的子会话一起删掉', async () => {
+    const { host, sm } = await setup();
+    const { workspace: added } = sm.addWorkspace(folder('late-child'));
+    const [a, b] = [
+      await sm.createSession({}, { createdFrom: 'webui', workspace: added.id }),
+      await sm.createSession({}, { createdFrom: 'webui', workspace: added.id }),
+    ];
+    let child: string | undefined;
+    host.events.use.on('session:deleted', async deleted => {
+      if (child) return;
+      child = '<在建>';
+      child = (await sm.createChildSession(deleted === a.id ? b.id : a.id, {})).id;
+    });
+
+    await sm.removeWorkspace(added.id);
+    expect(child).toBeDefined();
+    expect(sm.getSession(child!)).toBeUndefined();
+    expect(sm.listSessions()).toEqual([]);
+  });
+
+  it.each(['', 'rel/dir'])('记下的目录要是绝对路径：给 %j 被拒，什么都不记', async dir => {
+    const { sm } = await setup();
+    const mine = await sm.createSession({}, { createdFrom: 'webui' });
+    expect(() => sm.addWorkspace(dir)).toThrow('目录不是绝对路径');
+    await expect(sm.setExtraRoots(mine.id, [TMP, dir])).rejects.toThrow('目录不是绝对路径');
+    await expect(sm.addWorktree(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
+    await expect(sm.setCurrentDir(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    for (const field of ['extraRoots', 'worktrees', 'currentDir']) {
+      expect(sm.getSession(mine.id), field).not.toHaveProperty(field);
+    }
+  });
+
+  it('没有会话的工作区：取消登记不等停机也落盘', async () => {
+    const { sm, mem } = await setup({ places: { 'workspace:w5': workspace('w5', folder('empty')) } });
+    await sm.removeWorkspace('w5');
+    await vi.waitFor(() => expect(mem.places.has('workspace:w5')).toBe(false), { timeout: 3000 });
+  });
+
+  it('取消登记先删会话树、再删记录：删的途中还没删到的会话场所还在，没有坏数据告警', async () => {
+    const { host, sm, warns } = await setup();
+    const { workspace: added } = sm.addWorkspace(folder('order'));
+    const key = `workspace:${added.id}`;
+    const ids: string[] = [];
+    for (const name of ['<甲>', '<乙>']) {
+      ids.push((await sm.createSession({ name }, { createdFrom: 'webui', workspace: added.id })).id);
+    }
+    const seen: unknown[] = [];
+    host.events.use.on('session:deleted', deleted => {
+      for (const id of ids) {
+        if (id !== deleted && sm.getSession(id)) seen.push([sm.placeOf(id), sm.getPlace(key)]);
+      }
+    });
+
+    await sm.removeWorkspace(added.id);
+    expect(seen).toEqual([
+      [
+        { kind: 'workspace', key },
+        { kind: 'workspace', key, name: 'order' },
+      ],
+    ]);
+    expect(warns.filter(w => w.includes(added.id))).toEqual([]);
+  });
+
+  it('取消登记的工作区与它下面的会话从记忆后端删掉，重启后不再列出', async () => {
+    const first = await setup({
+      stored: { 'session-w9': record('session-w9', { createdFrom: 'webui', workspace: 'w9' }) },
+      places: { 'workspace:w9': workspace('w9', folder('persisted')) },
+    });
     await first.sm.removeWorkspace('w9');
     await first.app.stop();
     expect(first.mem.places.has('workspace:w9')).toBe(false);
+    expect(first.mem.meta.has('session-w9')).toBe(false);
 
-    const second = await setup({ places: Object.fromEntries(first.mem.places) });
+    const second = await setup({
+      stored: Object.fromEntries(first.mem.meta),
+      places: Object.fromEntries(first.mem.places),
+    });
     expect(second.sm.listWorkspaces().map(w => w.id)).toEqual(['default']);
+    expect(second.sm.getSession('session-w9')).toBeUndefined();
   });
 });
 
 describe('当前目录', () => {
-  it('不带绑定的会话也能记当前目录，重启后仍在；会话不存在时被拒', async () => {
+  it('任何会话都能记当前目录，重启后仍在；会话不存在时被拒', async () => {
     const first = await setup();
     const mine = await first.sm.createSession({}, { createdFrom: 'webui' });
     await first.inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
@@ -425,52 +645,5 @@ describe('当前目录', () => {
     const second = await setup({ stored: Object.fromEntries(first.mem.meta) });
     expect(second.sm.getSession(mine.id)?.currentDir).toBe(TMP);
     expect(second.sm.getSession(GROUP)?.currentDir).toBe(TMP);
-  });
-});
-
-describe('与 authority 的可选环', () => {
-  function recordingLogger(lines: string[]): Logger {
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...args: unknown[]) => void lines.push(args.map(String).join(' ')),
-      error: (...args: unknown[]) => void lines.push(args.map(String).join(' ')),
-      child: () => logger,
-    };
-    return logger;
-  }
-
-  it.each([
-    ['会话管理先登记', [sessionManagerPlugin, authorityPlugin]],
-    ['authority 先登记', [authorityPlugin, sessionManagerPlugin]],
-  ] as const)('%s：两边都激活，owner 判定随 authority 启停，关停不报依赖成环', async (_name, order) => {
-    const lines: string[] = [];
-    const { app } = hostedApp({ owners: OWNERS }, { logger: recordingLogger(lines) });
-    apps.push(app);
-    await registerHubs(app);
-    const host = app.bind({ provide, events, sessionManager });
-    host.provide.use(memory, fakeMemory() as never);
-    host.provide.use(storage, memoryStorage().service as never);
-    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
-    for (const plugin of order) await app.plugin(plugin);
-    for (const plugin of order) expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');
-
-    const sm = () => host.sessionManager.use;
-    await host.events.use.emit('inbound:message', {
-      content: '<占位>',
-      sessionId: OWNER_PRIVATE,
-      platform: 'onebot',
-      sessionType: 'private',
-      userId: '30001',
-    });
-    expect(sm().placeOf(OWNER_PRIVATE)).toEqual(DEFAULT);
-
-    await app.plugins.disable(authorityPlugin.name);
-    expect(sm().placeOf(OWNER_PRIVATE)).toEqual({ kind: 'window', key: 'onebot:private:30001' });
-    await app.plugins.enable(authorityPlugin.name);
-    expect(sm().placeOf(OWNER_PRIVATE)).toEqual(DEFAULT);
-
-    await app.stop();
-    expect(lines.filter(line => line.includes('依赖成环'))).toEqual([]);
   });
 });

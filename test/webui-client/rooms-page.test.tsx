@@ -8,7 +8,6 @@ import {
   choose,
   group,
   type Harness,
-  HOME_PLACE,
   INIT,
   installDialog,
   LAYER_ORDER,
@@ -194,7 +193,7 @@ describe('房间表', () => {
     await vi.waitFor(() => expect(batches.at(-1)).toEqual({ op: 'delete', ids: ['g1'] }));
   });
 
-  it('「场所设置」在页内打开这一行窗口的设置：按层读写这个场所，行与会话默认同一套；场所不是窗口的行（owner 的 IM 私聊）没有这个动作', async () => {
+  it('「场所设置」在页内打开这一行窗口的设置：按层读写这个场所，行与会话默认同一套', async () => {
     const place = { scope: 'place', key: 'onebot:group:g1' } as const;
     const rows = [
       settingRow('persona', {
@@ -209,13 +208,8 @@ describe('房间表', () => {
         source: 'place',
       }),
     ];
-    const mine = room('p0', 'im-a', {
-      title: '<我的私聊>',
-      chat: { type: 'private', multiParty: false },
-      place: HOME_PLACE,
-    });
     app = await renderApp('/rooms?instance=im-a', {
-      'sessions/list': () => ({ sessions: [...ROOMS, mine], groups: GROUPS }),
+      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS }),
       'session/config/layer/get': () => ({ items: rows }),
       'session/config/layer/update': () => ({ items: rows }),
       'session/config/layers': () => ({
@@ -223,9 +217,7 @@ describe('房间表', () => {
         order: LAYER_ORDER,
       }),
     });
-    await vi.waitFor(() => expect(names()).toHaveLength(5));
-    const own = screen.getByRole('row', { name: /<我的私聊>/ });
-    expect(within(own).queryByRole('button', { name: '场所设置' })).toBeNull();
+    await vi.waitFor(() => expect(names()).toHaveLength(4));
     fireEvent.click(within(screen.getByRole('row', { name: /读书会/ })).getByRole('button', { name: '场所设置' }));
     const dialog = within(screen.getByRole('dialog', { name: '场所设置：读书会' }));
     const persona = within(await dialog.findByRole('group', { name: '人设' }));

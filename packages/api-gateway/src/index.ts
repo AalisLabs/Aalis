@@ -233,5 +233,33 @@ export function parseWindowKey(key: string): WindowParts | undefined {
   };
 }
 
+/** 要转义的码元：小写字母、数字与连字符以外的。不带 u 标志，代理项（含孤立的）逐个码元匹配 */
+const ESCAPED_UNIT = /[^a-z0-9-]/g;
+/** Windows 的保留设备名（不分大小写，转义之后只剩小写的会撞上） */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
+
+const escaped = (code: number) => `_${code.toString(16).padStart(4, '0')}`;
+
+/** 窗口键的一段转成文件夹名，见 {@link windowDirSegments} */
+function dirSegment(segment: string): string {
+  if (segment === '') return '_';
+  const name = segment.replace(ESCAPED_UNIT, unit => escaped(unit.charCodeAt(0)));
+  return RESERVED_NAME.test(name) ? escaped(name.charCodeAt(0)) + name.slice(1) : name;
+}
+
+/**
+ * 聊天窗口的文件夹在场所目录下的三段路径（平台、类型名、目标），每段各自转义：空段写 `_`；其余按 UTF-16 码元，小写字母、数字与
+ * 连字符原样，别的码元写成 `_` 加四位小写十六进制（`_` 自己是 `_005f`，`.` 是 `_002e`，大写字母也转，汉字一个码元五个字符）；
+ * 整段是 Windows 的保留设备名时第一个字符也写成 `_xxxx`。由此保证三件事：
+ * - 结果只含 `[a-z0-9_-]`：没有分隔符、点、`..`，也没有尾随的点与空格；
+ * - 可逆（单独的 `_` 是空段，`_xxxx` 还原一个码元，孤立的代理项也一样），所以不同的段不会得出同一个名字；
+ * - 没有大写，所以在不分大小写的卷上也不撞。
+ * 名字的长度不设上限：要转义的码元多的长段可能超过文件系统单段名字的上限，建文件夹的一方遇到时报错。
+ * 目标为空的窗口照样有文件夹：按窗口键它们本来就是同一个场所
+ */
+export function windowDirSegments({ platform, type, targetId }: WindowParts): [string, string, string] {
+  return [dirSegment(platform), dirSegment(type), dirSegment(targetId)];
+}
+
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----
 export const gateway = defineService<GatewayService>('gateway');

@@ -600,7 +600,7 @@ describe('右侧面板与会话头', () => {
     expect(requests('session/config/get')).toHaveLength(1);
   });
 
-  it('会话头的副信息：场所是窗口的写「类型名 · 平台」，是工作区的写场所的显示名，出生平台是 IM 的另写平台；子会话不写', async () => {
+  it('会话头的副信息：场所是窗口的写「类型名 · 平台」，是工作区的写场所的显示名；子会话不写', async () => {
     const headOf = async (session: NonNullable<Parameters<typeof snapshot>[1]>['session']) => {
       app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([], { session }) });
       await vi.waitFor(() => expect(document.querySelector('.panel-title')?.textContent).toContain('整理周报'));
@@ -616,13 +616,6 @@ describe('右侧面板与会话头', () => {
       }),
     ).toBe('group · onebot');
     expect(await headOf({ place: { key: 'workspace:p1', kind: 'workspace', name: '论文' } })).toBe('论文');
-    expect(
-      await headOf({
-        platform: 'onebot',
-        chat: { type: 'private', multiParty: false },
-        place: { key: 'workspace:default', kind: 'workspace', name: '默认工作区' },
-      }),
-    ).toBe('默认工作区 · onebot');
     expect(await headOf({ parentId: 'root', ancestors: [{ id: 'root', title: '根' }] })).toBeUndefined();
   });
 
