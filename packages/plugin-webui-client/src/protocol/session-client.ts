@@ -3,6 +3,7 @@ import type {
   RoomGroup as DeclaredRoomGroup,
   SessionItem as DeclaredSessionItem,
   SessionSummary as DeclaredSessionSummary,
+  WorkspaceGroup as DeclaredWorkspaceGroup,
   ErrorCode,
   SessionMethod,
   SessionMethodParams,
@@ -30,10 +31,13 @@ export type InitializeResult = Localized<SessionMethodResult<'initialize'>>;
 export type SessionSummary = Localized<DeclaredSessionSummary>;
 export type SessionItem = Localized<DeclaredSessionItem>;
 export type RoomGroup = Localized<DeclaredRoomGroup>;
+export type WorkspaceGroup = Localized<DeclaredWorkspaceGroup>;
 export type BackgroundTask = Localized<DeclaredBackgroundTask>;
 
 /** JSON-RPC 的「参数不合」：请求的参数没过服务端的校验 */
 export const INVALID_PARAMS = -32602;
+/** JSON-RPC 的「内部错误」：服务端处理请求时出了错，不是参数不合，也不带业务错误码 */
+export const INTERNAL_ERROR = -32603;
 
 /** 服务端回了错误：code 是 JSON-RPC 的错误码；reason 是业务错误码，帧或参数不合时没有 */
 export class RequestError extends Error {

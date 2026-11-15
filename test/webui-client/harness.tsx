@@ -12,6 +12,7 @@ import {
   type RoomGroup,
   type SessionClient,
   type SessionSummary,
+  type WorkspaceGroup,
 } from '../../packages/plugin-webui-client/src/protocol/session-client.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { type FakeHandlers, FakeWebSocket } from '../helpers/fake-websocket.js';
@@ -26,7 +27,7 @@ export const INIT: SessionMethodResult<'initialize'> = {
   server: { name: 'server' },
   identity: { platform: 'webui', userId: 'console' },
   surface: 'webui',
-  features: { send: true, rewind: true, compress: true, settings: true },
+  features: { send: true, rewind: true, compress: true, settings: true, workspaces: true },
 };
 
 /** 层表：session/config/layers 回包的 order，与会话服务给的同一份（称呼按原文渲染） */
@@ -34,8 +35,18 @@ export const LAYER_ORDER: SessionMethodResult<'session/config/layers'>['order'] 
   ({ name, label }) => ({ name, label: toSource(label) }),
 );
 
+/** 默认工作区的一组：列表与列表增量里总有它 */
+export const HOME_WORKSPACE: WorkspaceGroup = { key: 'workspace:default', name: '默认工作区', sessions: 0 };
+
+/** 场所是这个工作区的会话摘要的 place */
+export const placeIn = (group: WorkspaceGroup): SessionSummary['place'] => ({
+  key: group.key,
+  kind: 'workspace',
+  name: group.name,
+});
+
 /** 默认工作区：没有聊天窗口的会话的场所 */
-const HOME_PLACE: SessionSummary['place'] = { key: 'workspace:default', kind: 'workspace', name: '默认工作区' };
+const HOME_PLACE = placeIn(HOME_WORKSPACE);
 
 export function summary(id: string, fields: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -100,14 +111,20 @@ export function group(instance: string | undefined, fields: Partial<RoomGroup> =
   return { platform: 'onebot', instance, label: instance ?? 'onebot', rooms: 0, accounts: 1, attention: 0, ...fields };
 }
 
+/** 项目工作区的一组：键是 workspace:<id>，目录是 /zz/<id> */
+export function workspace(id: string, fields: Partial<WorkspaceGroup> = {}): WorkspaceGroup {
+  return { key: `workspace:${id}`, name: id, root: `/zz/${id}`, sessions: 0, ...fields };
+}
+
 type ListParams = SessionMethodParams<'sessions/list'>;
 
-/** 假的 sessions/list：按参数取用例给的那一组，一页回完 */
+/** 假的 sessions/list：按参数取用例给的那一组，一页回完；工作区缺省只有默认工作区 */
 export function lists(
   pick: (params: ListParams) => SessionSummary[],
   groups: RoomGroup[] = [],
+  workspaces: WorkspaceGroup[] = [HOME_WORKSPACE],
 ): (params: ListParams) => SessionMethodResult<'sessions/list'> {
-  return params => ({ sessions: pick(params), groups });
+  return params => ({ sessions: pick(params), groups, workspaces });
 }
 
 /** 当前会话连接的服务端一侧（重连后是新的那条） */

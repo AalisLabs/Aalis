@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import { config, definePlugin, type PluginDefinition } from '../../packages/core
 import { generate } from '../../packages/create-aalis-plugin/src/cli.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
@@ -42,6 +43,13 @@ import {
 import { deferred } from '../helpers/deferred.js';
 import { waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+
+/** 新建工作区的对话框从用户主目录列起：要它列一个准备好的目录的用例把主目录指过去，其余照旧 */
+const home = vi.hoisted(() => ({ dir: undefined as string | undefined }));
+vi.mock('node:os', async original => {
+  const os = await original<typeof import('node:os')>();
+  return { ...os, homedir: () => home.dir ?? os.homedir() };
+});
 
 // ════════════════════════════════════════════════════════════
 // WebUI 端到端：构建前端，启动最少插件组合的运行时（create-aalis 的 minimal 档，加内存记忆、假模型与 webui-server，
@@ -808,6 +816,182 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const timeline = await page.waitForSelector(aria('对话', 'region'));
     expect(await timeline?.evaluate(element => element.textContent)).not.toContain('第二个');
     expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('工作区：用对话框登记一个文件夹，在它的组里新建会话、发消息，左栏里会话在这一组下；取消登记后这一组与会话都没了、回到首页，文件夹还在', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-workspace-')));
+    const project = join(base, 'zz-proj');
+    mkdirSync(project);
+    writeFileSync(join(project, 'notes.txt'), '<留着>');
+    // 对话框打开时从用户主目录列起：这一条里主目录就是这个临时目录，不去列跑用例的这台机器上的主目录
+    home.dir = base;
+    cleanups.push(async () => {
+      home.dir = undefined;
+      rmSync(base, { recursive: true, force: true });
+    });
+    const stack = await startStack({ 项目: '项目里的回复' }, [reachPlugin]);
+    const { page, problems } = await openPage(stack, viewport);
+    const nav = 'nav[aria-label="会话"]';
+
+    // 对话框列出服务端给的当前位置（用户主目录）；路径框里写要登记的文件夹
+    await page.locator(`${nav} ${aria('新建工作区', 'button')}`).click();
+    const dialog = aria('新建工作区', 'dialog');
+    await page.waitForSelector(`${dialog} .folder-location`);
+    await page.locator(`${dialog} ${aria('文件夹路径', 'textbox')}`).fill(project);
+    await page.locator(`${dialog} ${aria('添加', 'button')}`).click();
+    await page.waitForSelector('dialog[open]', { hidden: true });
+
+    await page.locator(`${nav} ${aria('在「zz-proj」里新建会话', 'button')}`).click();
+    await page.waitForSelector(`main ${text('新会话 · zz-proj')}`);
+    await send(page, '项目里查一下');
+    const sessionId = await sessionIdOf(page);
+    await page.waitForSelector(text('项目里的回复'));
+    if (phone) await page.locator(aria('返回', 'button')).click();
+    const row = `${nav} ${aria('zz-proj', 'list')} a[href="/s/${encodeURIComponent(sessionId)}"]`;
+    await page.waitForSelector(row);
+
+    await page.locator(`${nav} ${aria('「zz-proj」的更多操作', 'button')}`).click();
+    await page.locator(aria('取消登记', 'menuitem')).click();
+    const confirm = aria('取消登记工作区「zz-proj」？', 'dialog');
+    const said = await page.$eval(confirm, element => element.textContent);
+    expect(said).toContain('1 个会话');
+    expect(said).toContain(project);
+    // 手机上菜单与确认框都贴底，菜单项与确认按钮叠在同一处：在菜单项上连点两下，第二下落在刚出现的确认上，不算数
+    if (phone) {
+      const at = await page.$eval(`${confirm} ${aria('取消登记', 'button')}`, element => {
+        const box = element.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      await page.locator(`${confirm} ${aria('取消', 'button')}`).click();
+      await page.waitForSelector('dialog[open]', { hidden: true });
+      await page.locator(`${nav} ${aria('「zz-proj」的更多操作', 'button')}`).click();
+      await page.waitForSelector(aria('取消登记', 'menuitem'));
+      await doubleTap(page, at.x, at.y);
+      await page.waitForSelector(confirm);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(await page.$(confirm), '确认框还开着').not.toBeNull();
+      const registered = stack.app.bind({ sessionManager }).sessionManager.use.listWorkspaces();
+      expect(registered.map(workspace => workspace.root)).toContain(project);
+    }
+    await untilArmed();
+    await page.locator(`${confirm} ${aria('取消登记', 'button')}`).click();
+    await page.waitForSelector(`${nav} ${aria('在「zz-proj」里新建会话', 'button')}`, { hidden: true });
+    expect(await page.$(`${nav} a[href="/s/${encodeURIComponent(sessionId)}"]`)).toBeNull();
+    await page.waitForFunction(() => location.pathname === '/');
+    expect(readFileSync(join(project, 'notes.txt'), 'utf8')).toBe('<留着>');
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('工作区组头：名字与同名时的区分段都留得下一截（短的区分段整段留着），放不下时不写会话数', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-heading-')));
+    const name = 'zz-a-workspace-with-a-name-long-enough-to-need-cutting-in-the-left-column';
+    const roots = [
+      join(base, 'zz-a', name),
+      join(base, 'zz-a-parent-folder-with-a-name-long-enough-to-need-cutting-too', name),
+    ];
+    for (const root of roots) mkdirSync(root, { recursive: true });
+    cleanups.push(async () => rmSync(base, { recursive: true, force: true }));
+    const stack = await startStack({}, [reachPlugin]);
+    const manager = stack.app.bind({ sessionManager }).sessionManager.use;
+    for (const root of roots) manager.addWorkspace(root);
+    const { page, problems } = await openPage(stack, viewport);
+
+    const nav = 'nav[aria-label="会话"]';
+    await page.waitForSelector(`${nav} .workspace-heading .session-group-hint`);
+    const headings = await page.$$eval(`${nav} .workspace-heading`, elements =>
+      elements
+        .filter(element => element.querySelector('.session-group-hint'))
+        .map(element => {
+          const box = element.getBoundingClientRect();
+          const [label, hint] = [...element.querySelectorAll('.workspace-name > *')];
+          const count = element.querySelector('.session-group-count');
+          if (!label || !hint || !count) throw new Error('组头缺一段');
+          /** 这一段露在组头里的宽度，它有没有被省掉尾巴，放不下的部分是不是裁掉（不盖到旁边） */
+          const shown = (part: Element) => {
+            const at = part.getBoundingClientRect();
+            return {
+              width: Math.round(Math.min(at.right, box.right) - Math.max(at.left, box.left)),
+              cut: part.scrollWidth > part.clientWidth,
+              clipped: getComputedStyle(part).overflowX === 'hidden',
+            };
+          };
+          return {
+            label: shown(label),
+            hint: shown(hint),
+            // 会话数折到第二行，被组头裁掉
+            countHidden: count.getBoundingClientRect().top >= box.bottom - 1,
+          };
+        }),
+    );
+    expect(headings).toHaveLength(2);
+    for (const heading of headings) {
+      expect(heading.label.width, '名字露出的宽度').toBeGreaterThan(24);
+      expect(heading.hint.width, '区分段露出的宽度').toBeGreaterThan(24);
+      expect(heading.label.cut, '名字放不下，省了尾巴').toBe(true);
+      expect([heading.label.clipped, heading.hint.clipped], '放不下的部分裁掉，不盖到旁边').toEqual([true, true]);
+      expect(heading.countHidden, '放不下时不写会话数').toBe(true);
+    }
+    expect(headings.map(heading => heading.hint.cut).sort(), '短的区分段整段留着，长的省尾巴').toEqual([false, true]);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('新建工作区：点进一个子文件夹少的文件夹，列表换了之后按钮行不挪到原先各行所在的位置上（双击进一层的第二下不会落到挪上来的按钮上）', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-folders-')));
+    for (let i = 1; i <= 20; i++) mkdirSync(join(base, `zz-${String(i).padStart(2, '0')}`));
+    mkdirSync(join(base, 'zz-08', 'zz-only'));
+    // 对话框打开时从用户主目录列起：这一条里主目录就是这个临时目录
+    home.dir = base;
+    cleanups.push(async () => {
+      home.dir = undefined;
+      rmSync(base, { recursive: true, force: true });
+    });
+    const stack = await startStack({}, [reachPlugin]);
+    const { page, problems } = await openPage(stack, viewport);
+
+    await page.locator(`nav[aria-label="会话"] ${aria('新建工作区', 'button')}`).click();
+    const dialog = aria('新建工作区', 'dialog');
+    await page.waitForSelector(`${dialog} .folder-list ${text('zz-20')}`);
+    const listBottom = await page.$eval(`${dialog} .folder-list`, element =>
+      Math.round(element.getBoundingClientRect().bottom),
+    );
+    await page.locator(`${dialog} .folder-list ${text('zz-08')}`).click();
+    await page.waitForSelector(`${dialog} .folder-list ${text('zz-only')}`);
+    const submitTop = await page.$eval(`${dialog} ${aria('添加', 'button')}`, element =>
+      Math.round(element.getBoundingClientRect().top),
+    );
+    expect(submitTop).toBeGreaterThanOrEqual(listBottom);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('新建工作区：列不了的原因那一行在下一次点文件夹时没了，按钮行不挪到原先各行所在的位置上', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-folders-')));
+    for (let i = 1; i <= 20; i++) mkdirSync(join(base, `zz-${String(i).padStart(2, '0')}`));
+    // 名字长到原因一行写不下：列出来之后从磁盘上删掉，点它就列不了
+    const gone = `zz-00-${'long-name-'.repeat(8)}`;
+    mkdirSync(join(base, gone));
+    home.dir = base;
+    cleanups.push(async () => {
+      home.dir = undefined;
+      rmSync(base, { recursive: true, force: true });
+    });
+    const stack = await startStack({}, [reachPlugin]);
+    const { page } = await openPage(stack, viewport);
+
+    await page.locator(`nav[aria-label="会话"] ${aria('新建工作区', 'button')}`).click();
+    const dialog = aria('新建工作区', 'dialog');
+    await page.waitForSelector(`${dialog} .folder-list ${text('zz-20')}`);
+    rmSync(join(base, gone), { recursive: true });
+    await page.locator(`${dialog} .folder-list ${text(gone)}`).click();
+    await page.waitForSelector(`${dialog} .fetch-error`);
+    const listBottom = await page.$eval(`${dialog} .folder-list`, element =>
+      Math.round(element.getBoundingClientRect().bottom),
+    );
+    await page.locator(`${dialog} .folder-list ${text('zz-08')}`).click();
+    await page.waitForSelector(`${dialog} .fetch-error`, { hidden: true });
+    const submitTop = await page.$eval(`${dialog} ${aria('添加', 'button')}`, element =>
+      Math.round(element.getBoundingClientRect().top),
+    );
+    expect(submitTop).toBeGreaterThanOrEqual(listBottom);
   }, 60_000);
 
   it('断线重连：重订打开着的会话、立即重报在场，等着的审批仍然可以批', async () => {

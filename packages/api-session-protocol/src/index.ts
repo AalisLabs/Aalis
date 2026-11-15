@@ -4,8 +4,8 @@
 /**
  * @aalis/api-session-protocol — 会话协议（实验性）
  *
- * owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、
- * 订阅与条目、回合控制、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
+ * owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、工作区与
+ * 本机文件夹、订阅与条目、回合控制、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
  * 客户端照它实现。
  * 本包只有 schema、协议版本与服务描述符 `sessionProtocol`；实现由提供 `sessionProtocol` 的插件给出，
  * 传输（WebSocket 等）由宿主插件接到 `sessionProtocol.connect`。
@@ -122,14 +122,15 @@ export const InitializeParamsSchema = z.object({
 });
 
 /**
- * 功能位：发送、回滚、压缩、会话设置，各看对话、检查点、压缩、会话设置服务在不在。界面按它决定入口出现与否；服务上下线时推
- * features/changed。计划、审批、用量按数据出现，不在这里
+ * 功能位：发送、回滚、压缩、会话设置、登记工作区，各看对话、检查点、压缩、会话设置、触及服务（登记工作区要它判目录）在不在。
+ * 界面按它决定入口出现与否；服务上下线时推 features/changed。计划、审批、用量按数据出现，不在这里
  */
 export const FeaturesSchema = z.object({
   send: z.boolean(),
   rewind: z.boolean(),
   compress: z.boolean(),
   settings: z.boolean(),
+  workspaces: z.boolean(),
 });
 export type Features = z.infer<typeof FeaturesSchema>;
 
@@ -228,6 +229,18 @@ export const RoomGroupSchema = z.object({
 });
 export type RoomGroup = z.infer<typeof RoomGroupSchema>;
 
+/** 工作区的一组：默认工作区在前，其后按登记先后 */
+export const WorkspaceGroupSchema = z.object({
+  /** 场所键：会话摘要 place.key 与它相同的根会话在这一组；没有场所的根会话算默认工作区 */
+  key: z.string(),
+  name: TextSchema,
+  /** 项目工作区登记的目录（真实路径）；默认工作区没有 */
+  root: z.string().optional(),
+  /** 根会话记在它下面的会话树里的会话数，含各级子会话与已归档的：取消登记会删掉这么多 */
+  sessions: z.number().int().nonnegative(),
+});
+export type WorkspaceGroup = z.infer<typeof WorkspaceGroupSchema>;
+
 /**
  * 不给 parentId 时列根会话：「我的」区在前，按需要处理的程度（需要我处理、出错、完成未读、运行中）排在前面，其余按最后活动从新到旧；
  * 房间在后，按最后活动从新到旧。给 parentId 时列它的直接子会话，按最后活动从新到旧，不看 section。
@@ -258,25 +271,34 @@ export const SessionsListResultSchema = z.object({
   nextCursor: z.string().optional(),
   /** 没归档的房间的分组，不受分区、搜索与分页影响 */
   groups: z.array(RoomGroupSchema),
+  /** 工作区的各组，同样不受分区、搜索与分页影响 */
+  workspaces: z.array(WorkspaceGroupSchema),
 });
 
-/** `sessions/watch` 之后的增量：变了的会话给完整摘要，删掉的给 id，另附最新的分组 */
+/** `sessions/watch` 之后的增量：变了的会话给完整摘要，删掉的给 id，另附最新的房间分组与工作区的各组 */
 export const SessionsChangedParamsSchema = z.object({
   upserts: z.array(SessionSummarySchema),
   removes: z.array(z.string()),
   groups: z.array(RoomGroupSchema),
+  workspaces: z.array(WorkspaceGroupSchema),
 });
 
 const SessionTargetSchema = z.object({ sessionId: z.string() });
 
 /**
  * 新建会话：给 parentId 时建它的子会话，建立时把父会话此刻每一项适用于子会话的设置写进子会话自己那一层，之后父会话与上面各层
- * 再改都不影响它；会话设置服务不在时回 unsupported、不建
+ * 再改都不影响它；会话设置服务不在时回 unsupported、不建。workspace 是工作区的场所键：根会话建在这个工作区里，不给即默认工作区，
+ * 没有这个工作区回 not-found；子会话随根会话，不与 parentId 同时给
  */
-export const SessionCreateParamsSchema = z.object({
-  name: z.string().min(1).optional(),
-  parentId: z.string().optional(),
-});
+export const SessionCreateParamsSchema = z
+  .object({
+    name: z.string().min(1).optional(),
+    parentId: z.string().optional(),
+    workspace: z.string().optional(),
+  })
+  .refine(p => p.parentId === undefined || p.workspace === undefined, {
+    message: 'parentId 与 workspace 不同时给',
+  });
 
 export const SessionRenameParamsSchema = z.object({ sessionId: z.string(), title: z.string().min(1) });
 
@@ -288,6 +310,28 @@ export const SessionBatchParamsSchema = z.object({
 
 export const SessionBatchResultSchema = z.object({
   failed: z.array(z.object({ sessionId: z.string(), message: TextSchema })),
+});
+
+// ----- 工作区与本机文件夹 -----
+// 本机的绝对路径（工作区的目录、列出的文件夹）只在这条连接上给它的读者
+
+/** 登记项目工作区：path 是人给的写法（绝对路径，或 ~ 开头） */
+export const WorkspaceAddParamsSchema = z.object({ path: z.string() });
+
+/** 取消登记一个项目工作区：key 是它的场所键 */
+export const WorkspaceRemoveParamsSchema = z.object({ key: z.string() });
+
+/** 列一个本机文件夹下的子文件夹：path 是绝对路径，不给时是操作系统用户的主目录 */
+export const DirsListParamsSchema = z.object({ path: z.string().optional() });
+
+/**
+ * 一个文件夹：path 是它的真实路径，parent 是上一级（根目录没有），dirs 是子文件夹的名字（不跟符号链接，不列点开头的与名字里带换行的），
+ * 按名字排
+ */
+export const DirsListResultSchema = z.object({
+  path: z.string(),
+  parent: z.string().optional(),
+  dirs: z.array(z.string()),
 });
 
 // ----- 会话设置 -----
@@ -835,7 +879,7 @@ export const ApprovalRequestedParamsSchema = z.object({ approval: ApprovalSchema
 /** 审批结算了：推给拿到过 approval/requested 的连接 */
 export const ApprovalSettledParamsSchema = ApprovalSettlementSchema.extend({ approvalId: z.string() });
 
-/** 功能位变了（对话、检查点、压缩或会话设置服务上线或下线）：给出最新的功能位 */
+/** 功能位变了（对话、检查点、压缩、会话设置或触及服务上线或下线）：给出最新的功能位 */
 export const FeaturesChangedParamsSchema = z.object({ features: FeaturesSchema });
 
 // ════════════════════════════════════════════════════════════
@@ -859,6 +903,20 @@ export const sessionMethods = {
   /** 删除会话连同子会话，并清空它们的消息历史与长期记忆 */
   'session/delete': { params: SessionTargetSchema, result: EmptySchema },
   'session/batch': { params: SessionBatchParamsSchema, result: SessionBatchResultSchema },
+  /**
+   * 登记项目工作区：写法经触及服务判目录（不看会话），不能用的回参数错误、消息是它给的原因；这个目录的工作区正在取消登记时
+   * 同样回参数错误。同一个真实路径已登记的回已有的那一组。触及服务不在时回 unsupported
+   */
+  'workspace/add': { params: WorkspaceAddParamsSchema, result: z.object({ workspace: WorkspaceGroupSchema }) },
+  /**
+   * 取消登记项目工作区：删掉根会话记在它下面的全部会话树（含已归档的，停下在跑的回合），再删工作区记录；文件夹里的文件不动。
+   * 删会话出错时工作区照样取消登记，错回成内部错误（internalError）、消息是删会话的错：收到它就是「已经取消登记、有会话
+   * 没删干净」。默认工作区回参数错误，没有这个工作区回 not-found。删要等：做完之前
+   * workspaces 里照样列着它，会话数随删除递减；这期间在它里面建会话、再取消登记它，都回 not-found
+   */
+  'workspace/remove': { params: WorkspaceRemoveParamsSchema, result: EmptySchema },
+  /** 列一个本机文件夹下的子文件夹，给界面逐层选目录；相对路径、不存在、不是文件夹、读不了回参数错误 */
+  'dirs/list': { params: DirsListParamsSchema, result: DirsListResultSchema },
   // 会话设置：会话设置服务不在时这几个方法都回 unsupported。写入不合字段、不适用于这一处、没登记的项回参数错误，什么都不改
   /** 适用于这个会话的设置项（只能设到场所为止的不列），各带本会话这一层的值、生效值与来源 */
   'session/config/get': { params: SessionTargetSchema, result: SettingRowsSchema },
@@ -866,8 +924,8 @@ export const sessionMethods = {
   'session/config/update': { params: SettingUpdateParamsSchema, result: SettingUpdateResultSchema },
   /**
    * 可以设的各层，按层的先后：全局；各平台档（已装适配器的平台加配置里写过的）；各平台类型档（每个平台声明的类型加配置里写过的，
-   * 没声明类型的平台不单列；声明了显示名的称呼是它）；全部场所（默认工作区在前；称呼不带平台：取了名的工作区写「工作区「名字」」，
-   * 窗口写类型的显示名（没声明时写类型名）与窗口名，另带平台与类型名）。
+   * 没声明类型的平台不单列；声明了显示名的称呼是它）；全部场所（工作区在前，先后同列表里的 workspaces；称呼不带平台：取了名的
+   * 工作区写「工作区「名字」」，窗口写类型的显示名（没声明时写类型名）与窗口名，另带平台与类型名）。
    * order 是层表：全部层的名字与称呼，按先后（后面的压过前面的），界面的来源文字、先后说明与选层都按它
    */
   'session/config/layers': {
@@ -936,8 +994,8 @@ export const sessionNotifications = {
   'features/changed': FeaturesChangedParamsSchema,
   'sessions/changed': SessionsChangedParamsSchema,
   /**
-   * 会话设置变了：设置项随插件启停增减、场所或会话这一层被改写、会话增删，或宿主配置文档变了（插件配置、平台档、平台类型档等）。
-   * 不带参数，客户端重取打开着的设置
+   * 会话设置变了：设置项随插件启停增减、场所或会话这一层被改写、会话增删、工作区登记与取消登记（层的列表变了），或宿主配置文档
+   * 变了（插件配置、平台档、平台类型档等）。不带参数，客户端重取打开着的设置
    */
   'session/config/changed': EmptySchema,
   'item/started': ItemPushParamsSchema,

@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
-// 会话列表与会话的增删改：摘要、分区与分组、排序与分页、搜索、按组取与归档区；建、改名、归档与恢复、删除与批量；
-// 会话设置（行、层、写入与写过的各处，转给会话设置的管理面，层表取自 api-session-settings）；已读。会话本身都在
-// session-manager 里，这里只做投影与转发。
+// 会话列表与会话的增删改：摘要、分区与分组、排序与分页、搜索、按组取与归档区；建、改名、归档与恢复、删除与批量；工作区的
+// 各组、登记与取消登记（目录经触及服务判）；会话设置（行、层、写入与写过的各处，转给会话设置的管理面，层表取自
+// api-session-settings）；已读。会话与工作区本身都在 session-manager 里，这里只做投影与转发。
 // 「需要我处理」由未结的审批驱动；房间按接管的适配器实例分组，组名取实例的显示名。
 // 摘要里有几项按会话树算：需要我处理、在跑的后台工作数与 token 合计含各级子会话，子会话另带各级父会话；聊天窗口与场所取
 // 根会话的。
@@ -9,12 +9,15 @@
 
 import { saveFailureText } from '@aalis/api-host-config';
 import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
+import type { ReachService } from '@aalis/api-reach';
 import {
   isUnfiled,
   placeLabel,
+  rootSessionOf,
   type SessionInfo,
   type SessionManagerService,
   sessionLabel,
+  type WorkspaceInfo,
 } from '@aalis/api-session-manager';
 import {
   type RoomGroup,
@@ -23,6 +26,7 @@ import {
   type SessionMethodResult,
   type SessionPeer,
   type SessionSummary,
+  type WorkspaceGroup,
 } from '@aalis/api-session-protocol';
 import {
   isSessionSettingsError,
@@ -51,6 +55,10 @@ interface SessionDeps {
   runningTasks(): ReadonlyMap<string, number>;
   /** 摘要因会话表之外的原因变了（已读），推给 watch 的连接 */
   changed(sessionId: string): void;
+  /** 登记或取消登记了工作区：推给 watch 的连接（带最新的各组），会话设置的层列表也变了 */
+  workspacesChanged(): void;
+  /** 登记工作区时判目录；不在时 workspace/add 回 unsupported */
+  reach: ServiceSelection<ReachService>;
   platform: ServiceSelection<PlatformAdapter>;
   /** 会话设置的管理面：session/config/* 与建子会话时写下的那一层都经它；不在时这些方法回 unsupported */
   settings: ServiceSelection<SessionSettingsAdmin>;
@@ -232,6 +240,53 @@ export function createSessions(deps: SessionDeps) {
       );
   }
 
+  /** 工作区的场所键 */
+  const workspaceKey = (workspace: WorkspaceInfo) => `workspace:${workspace.id}`;
+
+  /**
+   * 各场所的会话数：根会话按 placeOf 归到场所上，连同它下面各级子会话一起数（含已归档的），与取消登记删的是同一批；空记录的
+   * 根会话的场所是默认工作区，算在它那里。取消登记途中根会话已经摘掉、还没删到的子会话不在哪一棵树里，哪里都不算
+   */
+  function placeCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const root of sm.listSessions({ parentId: null })) {
+      const { key } = sm.placeOf(root.id);
+      counts.set(key, (counts.get(key) ?? 0) + 1 + descendantsOf(root).length);
+    }
+    return counts;
+  }
+
+  /** 工作区的一组；counts 是各场所的会话数，一批共用一份 */
+  function workspaceGroup(workspace: WorkspaceInfo, counts = placeCounts()): WorkspaceGroup {
+    const key = workspaceKey(workspace);
+    return {
+      key,
+      name: placeLabel(workspace),
+      ...(workspace.root === undefined ? {} : { root: workspace.root }),
+      sessions: counts.get(key) ?? 0,
+    };
+  }
+
+  /** 工作区的各组：默认工作区在前，其后按登记先后 */
+  function workspaces(): WorkspaceGroup[] {
+    const counts = placeCounts();
+    return sm.listWorkspaces().map(workspace => workspaceGroup(workspace, counts));
+  }
+
+  /**
+   * 经 workspace/remove 正在取消登记的工作区的场所键。会话管理删完会话树才删记录，这期间照样列出它（各组照旧带它），但在它里面
+   * 建会话、再取消登记它都会被拒，所以按没有这个工作区回 not-found；原因写它正在取消登记、带上它的名字（列表里还列着它，
+   * 只写场所键的话看不出是哪一个）
+   */
+  const removing = new Set<string>();
+
+  const requireWorkspace = (key: string): WorkspaceInfo => {
+    const workspace = sm.listWorkspaces().find(each => workspaceKey(each) === key);
+    if (!workspace) throw failure('not-found', t('noWorkspace', { key }));
+    if (removing.has(key)) throw failure('not-found', t('workspaceUnregistering', { name: placeLabel(workspace) }));
+    return workspace;
+  };
+
   /**
    * 根会话：「我的」区在前，需要我处理、出错、完成未读、运行中依次靠前，其余按最后活动；房间在后，按最后活动。
    * 子会话按最后活动。缺省不含已归档的，archived 为真时只列已归档的；background 只列有后台工作的，归档与否都列；
@@ -266,6 +321,7 @@ export function createSessions(deps: SessionDeps) {
       sessions: summaries.slice(offset, end),
       nextCursor: end < summaries.length ? String(end) : undefined,
       groups: groups(),
+      workspaces: workspaces(),
     };
   }
 
@@ -341,6 +397,8 @@ export function createSessions(deps: SessionDeps) {
     | 'session/unarchive'
     | 'session/delete'
     | 'session/batch'
+    | 'workspace/add'
+    | 'workspace/remove'
     | 'session/config/get'
     | 'session/config/update'
     | 'session/config/layers'
@@ -354,16 +412,28 @@ export function createSessions(deps: SessionDeps) {
       conn.watching = true;
       return {};
     },
-    'session/create': async ({ name, parentId }, conn) => {
+    'session/create': async ({ name, parentId, workspace }, conn) => {
       const parent = parentId === undefined ? undefined : requireSession(parentId);
+      const home = workspace === undefined ? undefined : requireWorkspace(workspace);
       // 子会话建立时写下父会话此刻每一项适用于子会话的生效值（并进 metadata，建档时一次写下）；会话设置不在时不建
       const metadata = parent
         ? admin().childMetadata(parent.id, { platform: await entryPlatform(parent, conn.peer) })
         : undefined;
+      // 认入口平台要等：这期间父会话被删了的、它的根会话已经摘掉的（父会话链断了，整棵树正在删）、它所在的工作区正在
+      // 取消登记的（那棵树就要删掉），都按没有回
+      if (parent) {
+        const current = requireSession(parent.id);
+        if (!rootSessionOf(current, id => sm.getSession(id)))
+          throw failure('not-found', t('noSession', { id: parent.id }));
+        const place = placeOf(current);
+        if (place && removing.has(place.key)) {
+          throw failure('not-found', t('workspaceUnregistering', { name: place.name }));
+        }
+      }
       // 根会话的创建来源取这条连接所在审批面的登记名（传输层登记得到），不取连接自报的；子会话不带，按根会话取
       const session = await sm.createSession(
         { name, parentId, status: 'waiting', ...(metadata ? { metadata } : {}) },
-        parent ? undefined : { createdFrom: conn.peer.surface.name },
+        parent ? undefined : { createdFrom: conn.peer.surface.name, ...(home ? { workspace: home.id } : {}) },
       );
       return { session: summarize(session) };
     },
@@ -399,6 +469,33 @@ export function createSessions(deps: SessionDeps) {
       }
       return { failed };
     },
+    'workspace/add': async ({ path }) => {
+      if (!deps.reach.present) throw failure('unsupported', t('noReach'));
+      const check = await deps.reach.use.checkDir(path);
+      if ('refusal' in check) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, check.refusal);
+      // 这个目录的工作区正在取消登记（见 removing）：会话管理这时不让再登记它，原因用本插件的字典（随读者的语言）
+      if (sm.listWorkspaces().some(each => each.root === check.path && removing.has(workspaceKey(each)))) {
+        throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('workspaceRemoving', { path: check.path }));
+      }
+      const added = sm.addWorkspace(check.path);
+      if (!added.existed) deps.workspacesChanged();
+      return { workspace: workspaceGroup(added.workspace) };
+    },
+    'workspace/remove': async ({ key }) => {
+      const workspace = requireWorkspace(key);
+      if (workspace.root === undefined) {
+        throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('defaultWorkspaceStays'));
+      }
+      // 删会话出错时工作区照样取消登记了：错照样上抛，各组照样推
+      removing.add(key);
+      try {
+        await sm.removeWorkspace(workspace.id);
+      } finally {
+        removing.delete(key);
+        deps.workspacesChanged();
+      }
+      return {};
+    },
     'session/config/get': ({ sessionId }, conn) => sessionRows(sessionId, conn.peer),
     'session/config/update': async ({ sessionId, plugin, key, value }, conn) => {
       requireSession(sessionId);
@@ -420,5 +517,5 @@ export function createSessions(deps: SessionDeps) {
     },
   };
 
-  return { handlers, summarize, groups, requireSession, sectionOf, ancestorsOf, descendantsOf, labelOf };
+  return { handlers, summarize, groups, workspaces, requireSession, sectionOf, ancestorsOf, descendantsOf, labelOf };
 }

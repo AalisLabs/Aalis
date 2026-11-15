@@ -2243,7 +2243,7 @@ describe('回合控制', () => {
     }
   });
 
-  it('功能位：握手回发送、回滚、压缩、会话设置四项，各看对话、检查点、压缩、会话设置服务在不在；服务上下线时推 features/changed', async () => {
+  it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区五项，前四项各看对话、检查点、压缩、会话设置服务在不在；服务上下线时推 features/changed', async () => {
     const app = new App({ logLevel: 'error', logger: silent });
     apps.push(app);
     provideHome(app);
@@ -2255,22 +2255,42 @@ describe('回合控制', () => {
     await app.plugin(sessionServerPlugin, {});
     const c = client(host.sessionProtocol.use);
     const hello = await c.init();
-    expect(hello.features).toEqual({ send: false, rewind: false, compress: false, settings: false });
+    expect(hello.features).toEqual({ send: false, rewind: false, compress: false, settings: false, workspaces: false });
 
     const pushed = () => c.notifications('features/changed').map(p => p.features);
     const offCheckpoint = host.provide.use(checkpoint, {} as never);
-    await vi.waitFor(() => expect(pushed()).toEqual([{ send: false, rewind: true, compress: false, settings: false }]));
+    await vi.waitFor(() =>
+      expect(pushed()).toEqual([{ send: false, rewind: true, compress: false, settings: false, workspaces: false }]),
+    );
     const offCompression = host.provide.use(compression, { compressAt: () => undefined, compress: async () => {} });
     await vi.waitFor(() =>
-      expect(pushed().at(-1)).toEqual({ send: false, rewind: true, compress: true, settings: false }),
+      expect(pushed().at(-1)).toEqual({
+        send: false,
+        rewind: true,
+        compress: true,
+        settings: false,
+        workspaces: false,
+      }),
     );
     offCheckpoint();
     await vi.waitFor(() =>
-      expect(pushed().at(-1)).toEqual({ send: false, rewind: false, compress: true, settings: false }),
+      expect(pushed().at(-1)).toEqual({
+        send: false,
+        rewind: false,
+        compress: true,
+        settings: false,
+        workspaces: false,
+      }),
     );
     offCompression();
     await vi.waitFor(() =>
-      expect(pushed().at(-1)).toEqual({ send: false, rewind: false, compress: false, settings: false }),
+      expect(pushed().at(-1)).toEqual({
+        send: false,
+        rewind: false,
+        compress: false,
+        settings: false,
+        workspaces: false,
+      }),
     );
     // 已有检查点时再来一个提供者、又撤掉：功能位没变，不推
     const first = host.provide.use(checkpoint, {} as never);
@@ -2279,15 +2299,21 @@ describe('回合控制', () => {
     second();
     first();
     await vi.waitFor(() =>
-      expect(pushed().at(-1)).toEqual({ send: false, rewind: false, compress: false, settings: false }),
+      expect(pushed().at(-1)).toEqual({
+        send: false,
+        rewind: false,
+        compress: false,
+        settings: false,
+        workspaces: false,
+      }),
     );
     expect(pushed()).toEqual([
-      { send: false, rewind: true, compress: false, settings: false },
-      { send: false, rewind: true, compress: true, settings: false },
-      { send: false, rewind: false, compress: true, settings: false },
-      { send: false, rewind: false, compress: false, settings: false },
-      { send: false, rewind: true, compress: false, settings: false },
-      { send: false, rewind: false, compress: false, settings: false },
+      { send: false, rewind: true, compress: false, settings: false, workspaces: false },
+      { send: false, rewind: true, compress: true, settings: false, workspaces: false },
+      { send: false, rewind: false, compress: true, settings: false, workspaces: false },
+      { send: false, rewind: false, compress: false, settings: false, workspaces: false },
+      { send: false, rewind: true, compress: false, settings: false, workspaces: false },
+      { send: false, rewind: false, compress: false, settings: false, workspaces: false },
     ]);
 
     const later = client(host.sessionProtocol.use);
@@ -2297,6 +2323,7 @@ describe('回合控制', () => {
       rewind: false,
       compress: true,
       settings: false,
+      workspaces: false,
     });
   });
 });

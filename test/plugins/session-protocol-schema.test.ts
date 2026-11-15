@@ -23,6 +23,7 @@ import {
   type SettingRow,
   sessionMethods,
   sessionNotifications,
+  type WorkspaceGroup,
 } from '../../packages/api-session-protocol/src/index.js';
 import type { SessionSettingsLayer, SessionSource } from '../../packages/api-session-settings/src/index.js';
 import type { BackgroundTask as RegisteredTask } from '../../packages/api-tools/src/index.js';
@@ -106,6 +107,12 @@ const approval: Approval = {
   state: 'pending',
 };
 
+/** 工作区的各组：默认工作区在前，没有目录；项目工作区带登记的目录 */
+const workspaces: WorkspaceGroup[] = [
+  { key: 'workspace:default', name: '默认工作区', sessions: 3 },
+  { key: 'workspace:w1', name: 'proj', root: '/zz/proj', sessions: 0 },
+];
+
 const ALL = ['owner', 'room', 'task'] as const;
 /** 行上的字段原样带 session 声明；模型没设时带此刻实际在用的那一个 */
 const settingRows: SessionMethodResult<'session/config/get'> = {
@@ -173,7 +180,7 @@ const methodSamples: MethodSamples = {
         server: { name: '@aalis/plugin-session-server' },
         identity: { platform: 'webui', userId: 'console' },
         surface: 'webui',
-        features: { send: true, rewind: false, compress: true, settings: true },
+        features: { send: true, rewind: false, compress: true, settings: true, workspaces: true },
       },
       invalid: {
         protocolVersion: SESSION_PROTOCOL_VERSION,
@@ -181,7 +188,7 @@ const methodSamples: MethodSamples = {
         server: { name: '@aalis/plugin-session-server' },
         identity: { platform: 'webui', userId: 'console' },
         surface: 'webui',
-        features: { send: true, rewind: false, compress: true },
+        features: { send: true, rewind: false, compress: true, settings: true },
       },
     },
   },
@@ -213,8 +220,9 @@ const methodSamples: MethodSamples = {
           },
           { platform: 'telegram', label: 'telegram', rooms: 2, accounts: 1, attention: 0 },
         ],
+        workspaces,
       },
-      invalid: { sessions: [{ ...summary, running: 'yes' }], groups: [] },
+      invalid: { sessions: [{ ...summary, running: 'yes' }], groups: [], workspaces },
     },
   },
   'sessions/watch': {
@@ -222,8 +230,27 @@ const methodSamples: MethodSamples = {
     result: { valid: {}, invalid: null },
   },
   'session/create': {
-    params: { valid: { name: '新会话', parentId: 'session-1' }, invalid: { name: '' } },
+    params: { valid: { name: '新会话', workspace: 'workspace:w1' }, invalid: { name: '' } },
     result: { valid: { session: { ...summary, id: 'session-2' } }, invalid: { session: { id: 'session-2' } } },
+  },
+  'workspace/add': {
+    params: { valid: { path: '~/code/proj' }, invalid: { root: '/zz/proj' } },
+    result: {
+      valid: { workspace: workspaces[1] },
+      invalid: { workspace: { ...workspaces[1], sessions: -1 } },
+    },
+  },
+  'workspace/remove': {
+    params: { valid: { key: 'workspace:w1' }, invalid: { id: 'w1' } },
+    result: { valid: {}, invalid: null },
+  },
+  'dirs/list': {
+    params: { valid: { path: '/zz' }, invalid: { path: 1 } },
+    result: {
+      valid: { path: '/zz', parent: '/', dirs: ['code', 'notes'] },
+      // 只有子文件夹的名字
+      invalid: { path: '/zz', dirs: [{ name: 'code' }] },
+    },
   },
   'session/rename': {
     params: { valid: { sessionId: 'session-1', title: '周报' }, invalid: { sessionId: 'session-1', title: '' } },
@@ -631,8 +658,13 @@ type NotificationSamples = { [N in SessionNotification]: Pair<SessionNotificatio
 
 const notificationSamples: NotificationSamples = {
   'sessions/changed': {
-    valid: { upserts: [summary, child], removes: ['session-9'], groups: [] },
-    invalid: { upserts: [{ ...child, ancestors: [{ id: 'onebot:10000:group:20001' }] }], removes: [], groups: [] },
+    valid: { upserts: [summary, child], removes: ['session-9'], groups: [], workspaces },
+    invalid: {
+      upserts: [{ ...child, ancestors: [{ id: 'onebot:10000:group:20001' }] }],
+      removes: [],
+      groups: [],
+      workspaces,
+    },
   },
   'background/changed': {
     valid: { upserts: [task], removes: ['bg_0'] },
@@ -665,8 +697,8 @@ const notificationSamples: NotificationSamples = {
     invalid: { approvalId: 'ap-1', state: 'pending', source: 'absent', at: 9 },
   },
   'features/changed': {
-    valid: { features: { send: true, rewind: true, compress: false, settings: false } },
-    invalid: { features: { send: true, rewind: true, compress: false } },
+    valid: { features: { send: true, rewind: true, compress: false, settings: false, workspaces: false } },
+    invalid: { features: { send: true, rewind: true, compress: false, settings: false } },
   },
 };
 
@@ -723,6 +755,27 @@ describe('会话协议 schema 往返', () => {
     expect(roundTrip(schema, { session: own })).toEqual({ session: own });
   });
 
+  it('session/create：workspace 建在那个工作区里，与 parentId 不同时给（子会话随根会话）', () => {
+    const create = sessionMethods['session/create'].params;
+    expect(create.safeParse({ workspace: 'workspace:w1' }).success).toBe(true);
+    expect(create.safeParse({ parentId: 'session-1' }).success).toBe(true);
+    expect(create.safeParse({ workspace: 'workspace:w1', parentId: 'session-1' }).success).toBe(false);
+  });
+
+  it('列表的结果与 sessions/changed 都要带工作区的各组', () => {
+    expect(sessionMethods['sessions/list'].result.safeParse({ sessions: [summary], groups: [] }).success).toBe(false);
+    expect(sessionNotifications['sessions/changed'].safeParse({ upserts: [], removes: [], groups: [] }).success).toBe(
+      false,
+    );
+  });
+
+  it('工作区的一组：目录可以没有（默认工作区），会话数是非负整数', () => {
+    const { workspace: schema } = sessionMethods['workspace/add'].result.shape;
+    expect(roundTrip(schema, workspaces[0])).toEqual(workspaces[0]);
+    expect(schema.safeParse({ ...workspaces[1], sessions: 1.5 }).success).toBe(false);
+    expect(schema.safeParse({ key: 'workspace:w1', root: '/zz/proj', sessions: 0 }).success).toBe(false);
+  });
+
   it('sessions/list 的 background 只取 true，不与 archived 同给', () => {
     const list = sessionMethods['sessions/list'].params;
     expect(list.safeParse({ background: true, section: 'owner' }).success).toBe(true);
@@ -748,6 +801,7 @@ describe('会话协议 schema 往返', () => {
           upserts: [titled],
           removes: [],
           groups: [{ platform: 'onebot', label: text, rooms: 1, accounts: 1, attention: 0 }],
+          workspaces: [{ key: 'workspace:default', name: text, sessions: 0 }],
         },
       ],
       [

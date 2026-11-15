@@ -8,18 +8,20 @@
 
 owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [plugin-webui-server](./plugin-webui-server.md#session-会话协议)）接到 `sessionProtocol.connect`，本插件处理这条连接上的帧：握手、按方法表校验参数并分派、写错误帧、推送增量。会话本身都在 [session-manager](./plugin-session-manager.md) 里，本插件只做投影与转发，只认宿主契约、不认具体插件（守卫见 [plugin-webui-server](./plugin-webui-server.md#概述)）：
 
-- **功能位**：握手回发送、回滚、压缩、设置四项，分别看对话（`agent`）、检查点（`checkpoint`）、压缩（`compression`）、会话设置（`session-settings`）服务在不在。这几个服务可能变了（各自选择层的 `watch`）、功能位变了时给每条连接推 `features/changed`；握手时现取，不用推过的那份。
+- **功能位**：握手回发送、回滚、压缩、设置、登记工作区五项，分别看对话（`agent`）、检查点（`checkpoint`）、压缩（`compression`）、会话设置（`session-settings`）、触及（`reach`）服务在不在。这几个服务可能变了（各自选择层的 `watch`）、功能位变了时给每条连接推 `features/changed`；握手时现取，不用推过的那份。
 - **握手时协议版本不兼容**：回 `unsupported` 的说明按读者的语言写，随后断开，断开的原因取它的原文。
 - **出帧的文字**：读者与原样数据见 [api-session-protocol 的「文字与语言」](../api/api-session-protocol.md#握手)。全部出帧（回应、错误、推送与等快照时暂存的）经同一个渲染函数：一次推送只渲染一次，各连接共用这一份；每次推送现按全局层的语言渲染，全局语言改了之后的推送就是新的语言。i18n 渲染抛错时这一帧按原文发出，每个实例只告警一次。
 - **会话列表**：把会话表投影成摘要，按根会话的种类（`SessionInfo.kind`）分「我的」与房间两区，房间按接管它的适配器实例（`SessionInfo.originInstance`）分组，标出需要我处理（本会话或各级子会话有推出、还没结的审批）、出错、完成未读、运行中。缺省不列已归档的，`archived` 只列已归档的；`instance`、`platform` 只列一组房间。组名是实例的显示名：插件定义的 `displayName`（没有时用包名），非默认实例（`<包名>:<实例名>`）另带实例名，如「OneBot 适配器（work）」；插件已不在的用实例 id，没有实例的组用平台名。排序、搜索、分页与分组的规则见契约页。
-- **增量**：`sessions/watch` 之后，`session:created`、`session:updated`、`session:completed`、`session:deleted`、回合进出、审批的推出与结算、后台任务的开始、结束与删除各推一条 `sessions/changed`，带变了的会话连同各级父会话的摘要与最新的分组。
+- **工作区**：列表结果与每条增量都带工作区的各组（`workspaces`）：session-manager 的 `listWorkspaces()` 一个一组，默认工作区在前、其后按登记先后；键是场所键 `workspace:<id>`，名字取 `placeLabel`，项目工作区带登记的目录。会话数是场所（`placeOf`）是这个工作区的根会话连同各自下面各级子会话的个数，含已归档的，与取消登记删掉的是同一批；空记录的根会话的场所是默认工作区，算在它那一组；取消登记途中根会话已经摘掉、还没删到的子会话哪一组都不算。`workspace/add` 先经触及服务的 `checkDir` 判人给的写法（不看会话），不能用时回 `invalidParams`、消息是它给的原因；能用的先看这个目录的工作区是不是正在经 `workspace/remove` 取消登记，是的回 `invalidParams`，原因是本插件字典里的一句（带上目录，随全局语言），不调 `addWorkspace`；其余按交回的真实路径交给 `addWorkspace`，同一目录已登记的交回已有的那一组。`workspace/remove` 转给 `removeWorkspace`：默认工作区回 `invalidParams`，没有这个工作区回 `not-found`；删会话抛错时工作区照样取消登记了，错照样回给调用方。经 `workspace/remove` 正在取消登记的工作区各组里照旧列着，但按没有这个工作区算：这期间在它里面建会话、再取消登记它都回 `not-found`，原因写它正在取消登记、带上它的名字。新登记或取消登记之后推一次 `sessions/changed`（被删的会话照常经 `session:deleted` 各自进 `removes`）与一次 `session/config/changed`：会话设置的层列表跟着工作区变，会话设置不为场所的增删发事件。触及服务不在时 `workspace/add` 回 `unsupported`，功能位 `workspaces` 为假。
+- **本机文件夹**：`dirs/list` 列一个绝对路径（不给时是操作系统用户的主目录）下的子文件夹给界面逐层选：回真实路径、上一级（根目录没有）与子文件夹的名字，不跟符号链接、不列点开头的与名字里带换行的（界面的单行路径框写不下带换行的路径），按名字排；相对路径、不存在、不是文件夹、读不了各回 `invalidParams`，原因带上路径。只交名字，不读文件；结果只到这条连接的读者（owner 的浏览器），不进模型的上下文，不经拒读清单；登记时的目录校验照常把受保护的目录挡在外面。
+- **增量**：`sessions/watch` 之后，`session:created`、`session:updated`、`session:completed`、`session:deleted`、回合进出、审批的推出与结算、后台任务的开始、结束与删除、工作区的登记与取消登记各推一条 `sessions/changed`，带变了的会话连同各级父会话的摘要、最新的房间分组与工作区的各组。
 - **按会话树算的字段**：摘要的 `background` 是本会话在跑的后台任务数，加各级子会话里有回合在跑或有后台任务在跑的会话数（运行中看下文的回合登记，后台任务看 `backgroundTasks`，一批摘要只遍历一次登记表）；`tokens` 把本会话与各级子会话的 `SessionInfo.tokens` 相加；`lastTurn` 取 `SessionInfo.lastTurn` 的结局与结束时间，状态为 error 时 `reason` 取它的原因；子会话另带 `ancestors`（各级父会话的 id 与标题，根在前）；会话与子任务没取名、也没有标题时显示默认名（api-session-manager 的 [`sessionLabel`](../api/api-session-manager.md#会话)）；`chat` 取根会话聊天窗口的类型名与多方标记，`place` 取 session-manager 的 `placeOf` 与场所记录的显示名（窗口还没有记录时是场所键），根会话是空记录（`isUnfiled`）时不给：这类会话没有场所层。子会话的回合进出、任务进出、token 记账（session-manager 据 `llm:usage` 累加、发 `session:updated`）都会改父会话的摘要，所以每次推送都连同各级父会话。`sessions/list` 带 `background` 时只列 `background` 大于 0 的，不看归档。
 - **运行中**：在 `agent:turn:before` 中间件里登记回合，回合的 `next` 返回（含被下游拦下、出错）即撤销。有一轮在跑就算运行中。房间只在她真的开始一轮时显示运行中。
 - **会话的增删改**：`session/create`、`rename`、`archive`、`unarchive`、`delete`、`batch` 转给 session-manager。
-  - 新建根会话不复制各层，设置经各层实时生效；带 `parentId` 新建子会话时，建之前取会话设置管理面的 `childMetadata`（父会话此刻每一项适用于子会话的生效值）并进 metadata 一次写下，入口平台按根会话取；会话设置不在时回 `unsupported`、不建。
+  - 新建根会话不复制各层，设置经各层实时生效；带 `workspace`（场所键）的建在这个工作区里，键换成工作区的 id 交给建档专用参数，没有这个工作区回 `not-found`、不建。带 `parentId` 新建子会话时，建之前取会话设置管理面的 `childMetadata`（父会话此刻每一项适用于子会话的生效值）并进 metadata 一次写下，入口平台按根会话取；会话设置不在时回 `unsupported`、不建。
   - 归档连同子会话，单个与批量一致；恢复同样连同子会话，状态改回 `completed`（最后一轮收尾后的状态），没归档的不动。
   - 批量逐个执行：开始前就不存在的、执行出错的列进 `failed`，其余照常；删父会话时一并删掉的子会话不算失败。
-- **会话设置**：转给会话设置的管理面（[plugin-session-settings](./plugin-session-settings.md)），本插件不认识具体的项。一行的身份是 `(plugin, key)`：实例 id 与字段名。`session/config/get` 给出适用于这个会话的各行（只能设到场所为止的项不列）：字段声明（去掉函数成员）、显眼程度（`composer` 同一组最多两项、多出的退到 `common`）、本会话的值、生效值与来源（层名），没设的另带 `actual`（声明字段的插件给出的此刻实际在用的值，如没设模型时此刻用的模型），另带 `platform`：平台档按哪个平台取（房间是根会话的出生平台；其余是入口平台，按根会话取：接管根会话 id 的平台适配器，没有时取这条连接的平台）。`session/config/update` 写本会话这一层的一项，`null` 恢复继承。`session/config/layers` 回可以设的各层与层表 `order`（取自 api-session-settings 的 `SESSION_LAYERS`，本插件不另写层表）；`layer/get`、`layer/update` 按层读写全局（插件配置）、平台档、平台类型档与场所，各行带解析到这一层为止的生效值与来源。`session/config/overrides` 回一个实例的各项在全局之外写过的各处，按项分组，子会话逐个列出、带父会话。写宿主配置文档的几层落盘失败时回包另带 `unsaved`（与插件详情保存的回执同一句）。写入被拒（没有这一项、不合字段的值、不适用的项、不合法的层、没有记录的场所键）回 `invalidParams`；会话设置不在时这些方法回 `unsupported`，握手的功能位 `settings` 为假。收到 `session-settings:changed` 或宿主的 `host-config:changed` 时，给每条连接推 `session/config/changed`。
+- **会话设置**：转给会话设置的管理面（[plugin-session-settings](./plugin-session-settings.md)），本插件不认识具体的项。一行的身份是 `(plugin, key)`：实例 id 与字段名。`session/config/get` 给出适用于这个会话的各行（只能设到场所为止的项不列）：字段声明（去掉函数成员）、显眼程度（`composer` 同一组最多两项、多出的退到 `common`）、本会话的值、生效值与来源（层名），没设的另带 `actual`（声明字段的插件给出的此刻实际在用的值，如没设模型时此刻用的模型），另带 `platform`：平台档按哪个平台取（房间是根会话的出生平台；其余是入口平台，按根会话取：接管根会话 id 的平台适配器，没有时取这条连接的平台）。`session/config/update` 写本会话这一层的一项，`null` 恢复继承。`session/config/layers` 回可以设的各层与层表 `order`（取自 api-session-settings 的 `SESSION_LAYERS`，本插件不另写层表）；`layer/get`、`layer/update` 按层读写全局（插件配置）、平台档、平台类型档与场所，各行带解析到这一层为止的生效值与来源。`session/config/overrides` 回一个实例的各项在全局之外写过的各处，按项分组，子会话逐个列出、带父会话。写宿主配置文档的几层落盘失败时回包另带 `unsaved`（与插件详情保存的回执同一句）。写入被拒（没有这一项、不合字段的值、不适用的项、不合法的层、没有记录的场所键）回 `invalidParams`；会话设置不在时这些方法回 `unsupported`，握手的功能位 `settings` 为假。收到 `session-settings:changed` 或宿主的 `host-config:changed` 时，以及登记、取消登记工作区之后（见上文「工作区」），给每条连接推 `session/config/changed`。
 - **已读**：`session/markSeen` 记下 owner 看过某个会话的时刻，落在 `pluginData:/session-server/seen.json`。「我的」区的会话在她最近一次开口（`SessionInfo.lastReplyAt`）晚于这个时刻时为完成未读；房间不记未读。会话删除后丢掉它的记录。
 - **订阅与条目**：`session/subscribe` 回快照，之后把 agent、工具与存档的事件拼成条目推给订阅的连接，见下文「条目从哪里来」。
 - **文件句柄**：条目里存储里的文件不给存储地址，给本插件签发的句柄（网址的文件直接给网址）；传输层下发文件之前经 `resolveFile` 核验，见下文「文件句柄」。
@@ -56,6 +58,7 @@ definePlugin({
     authority: optional(authority),
     tools: optional(tools),
     backgroundTasks: optional(backgroundTasks),
+    reach: optional(reach),
   },
   apply: run,
 })
@@ -73,6 +76,7 @@ definePlugin({
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
+- `reach`：登记工作区时判目录（`checkDir`）；缺席时 `workspace/add` 回 `unsupported`，功能位 `workspaces` 为假。
 
 没有配置项。
 

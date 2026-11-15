@@ -374,7 +374,7 @@ webui.use.definePage({
 
 | 能力 | 显示为 | 允许的请求与推送 | 经哪条现有协议 |
 |---|---|---|---|
-| `sessions:read` | 读会话树与状态 | `sessions.list`；挂载起推 `sessions.changed` | 会话协议 `sessions/list`（只透传 `parentId`、`archived`、`cursor`、`limit`，回包去掉 `groups`）；`sessions.changed` 取自宿主已有的 `sessions/changed` 订阅，去掉 `groups` |
+| `sessions:read` | 读会话树与状态 | `sessions.list`；挂载起推 `sessions.changed` | 会话协议 `sessions/list`（只透传 `parentId`、`archived`、`cursor`、`limit`，回包去掉 `groups` 与 `workspaces`）；`sessions.changed` 取自宿主已有的 `sessions/changed` 订阅，去掉 `groups` 与 `workspaces`（工作区的各组带着本机的目录，不给框架） |
 | `turn:abort` | 停止会话的回合 | `turn.abort` | 会话协议 `turn/abort` |
 
 能力表 `FRAME_REQUIRED_CAPABILITY` 给出每种请求与推送要的能力（`data`、`action`、`open` 为 `null`，不要能力）。宿主转发请求前按页面的 `frame.host` 核，没申请的回 `denied`；推送只发给申请了的框架。读会话的时间线、应答审批、发消息、改设置、建删会话与文件媒体都不给。

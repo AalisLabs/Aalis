@@ -1,12 +1,22 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { type AalisConfig, ConfigSaveRefusedError, saveFailureText } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   ErrorFrameSchema,
@@ -21,7 +31,7 @@ import { type App, definePlugin, type Logger, provide, services } from '../../pa
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
-import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { defineTexts, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -37,7 +47,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的前一半：握手；会话列表的分区、分组、状态、排序、搜索与分页，摘要的聊天窗口与场所；
 // watch 的增量推送；建、改名、归档、删除与批量；会话设置的各行与各层（层表、场所、只能设到场所为止的项、全局默认层由
-// 服务偏好承担的「模型」）；「我的」区的已读。
+// 服务偏好承担的「模型」）；「我的」区的已读；工作区的分组、登记与取消登记、建在工作区里的会话，列本机文件夹。
 // 全部经 sessionProtocol.connect 直接收发帧，不走网络；收到的每个结果与通知都先过协议 schema。
 // ════════════════════════════════════════════════════════════
 
@@ -52,6 +62,12 @@ function provideHome(app: App): void {
   const home = mkdtempSync(join(tmpdir(), 'aalis-session-server-'));
   homes.push(home);
   provideHostPaths(app, home);
+}
+/** 一个临时文件夹（真实路径），用例结束时删掉 */
+function folder(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-session-server-dir-')));
+  homes.push(dir);
+  return dir;
 }
 afterEach(async () => {
   vi.useRealTimers();
@@ -71,6 +87,17 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
     },
   });
 
+/** 以插件提供触及服务（只用到判目录）：停用它即触及服务下线 */
+const REACH_PLUGIN = 'zz-reach';
+const reachPlugin = (checkDir: ReachService['checkDir']) =>
+  definePlugin({
+    name: REACH_PLUGIN,
+    uses: { provide },
+    apply: ({ provide }) => {
+      provide.use(reach, { checkDir } as never);
+    },
+  });
+
 /** 此刻实际在用的模型：没设模型时行上带它（声明字段的插件交给会话设置的 actual） */
 const NOW_MODEL = { provider: 'zz-llm', model: 'm1' };
 /** 代替声明这些字段的插件：一个声明各种项，另一个与它有同名的项（scope） */
@@ -84,7 +111,8 @@ function clock(at: number): void {
 
 /**
  * stored：会话表里预置的记录；files：插件数据（已读记录）；doc：宿主配置文档（插件配置与 sessionConfig）；
- * unreadable：这些 URI 存在但读不出来（权限错，不是不存在）；save：宿主配置的落盘；settings 为 false 时不装会话设置插件
+ * unreadable：这些 URI 存在但读不出来（权限错，不是不存在）；save：宿主配置的落盘；settings 为 false 时不装会话设置插件；
+ * checkDir：给了就装提供触及服务的插件，判目录用它
  */
 async function setup({
   stored = {},
@@ -94,6 +122,7 @@ async function setup({
   unwritable = false,
   save,
   settings = true,
+  checkDir,
 }: {
   stored?: Record<string, Record<string, unknown>>;
   files?: Map<string, string | Uint8Array>;
@@ -102,6 +131,7 @@ async function setup({
   unwritable?: boolean;
   save?: (config: AalisConfig) => Promise<void>;
   settings?: boolean;
+  checkDir?: ReachService['checkDir'];
 } = {}) {
   vi.useFakeTimers({ toFake: ['Date'] });
   clock(1_000);
@@ -132,6 +162,7 @@ async function setup({
   await app.plugin(adapterPlugin('onebot-b', { ...onebot, canHandle: id => id.startsWith('onebot:20000:') }));
   await app.plugin(adapterPlugin('cli', { platform: 'cli', canHandle: id => id === 'cli-default' }));
   await app.plugin(sessionManagerPlugin);
+  if (checkDir) await app.plugin(reachPlugin(checkDir));
   const fields = [AGENT(), OTHER()];
   const plugins = [...(settings ? [sessionSettingsPlugin] : []), ...fields.map(field => field.definition)];
   for (const plugin of plugins) await registerFromDoc(app, store, plugin);
@@ -182,7 +213,7 @@ describe('握手', () => {
       server: { name: '@aalis/plugin-session-server' },
       identity: { platform: 'webui', userId: 'console' },
       surface: 'webui',
-      features: { send: false, rewind: false, compress: false, settings: true },
+      features: { send: false, rewind: false, compress: false, settings: true, workspaces: false },
     });
     expect(c.disconnects).toEqual([]);
   });
@@ -680,6 +711,17 @@ describe('建、改名、归档、删除与批量', () => {
     expect((await c.fail('session/create', { parentId: 'session-nope' })).data?.code).toBe('not-found');
   });
 
+  it('create：带 parentId 的要先认入口平台，这期间父会话被删了的回 not-found，不建出挂不到任何一棵树上的子会话', async () => {
+    const { server, sm } = await setup();
+    const c = client(server());
+    await c.init();
+    const { session: root } = await c.call('session/create', { name: '父' });
+    const pending = c.fail('session/create', { parentId: root.id });
+    await sm.deleteSession(root.id);
+    expect((await pending).data?.code).toBe('not-found');
+    expect(sm.listSessions().filter(each => each.parentId === root.id)).toEqual([]);
+  });
+
   it('create：会话设置不在时带 parentId 的回 unsupported、不建子会话；根会话照常建', async () => {
     const { server, sm } = await setup({ settings: false });
     const c = client(server());
@@ -1014,4 +1056,302 @@ describe('会话设置', () => {
       [{}, {}],
     ]);
   });
+});
+
+describe('工作区', () => {
+  const texts = defineTexts({
+    ns: 'test/session-server-workspaces',
+    language: 'zh-CN',
+    source: { refused: '<这个目录不能当工作区：{path}>' } as const,
+  });
+  /** 判目录的替身：写法里带 refused 的交回原因，其余能用，真实路径是写法前面接上 /zz-real */
+  const check: ReachService['checkDir'] = async given =>
+    given.includes('refused') ? { refusal: texts('refused', { path: given }) } : { path: `/zz-real${given}` };
+  /** 原样交回写法的替身：要用真的文件夹时 */
+  const asIs: ReachService['checkDir'] = async given => ({ path: given });
+  const DEFAULT_GROUP = { key: 'workspace:default', name: '默认工作区' };
+
+  it('sessions/list 带 workspaces：默认工作区在前，其后按登记先后；会话数含各级子会话与已归档的，空记录的根会话与没取名的工作区会话算在默认工作区，房间不算；不受分区、搜索与分页影响', async () => {
+    const { host, server, sm } = await setup();
+    // 登记先后与名字的先后相反：按登记先后列，不按名字排
+    const b = sm.addWorkspace('/zz/b').workspace;
+    const a = sm.addWorkspace('/zz/a').workspace;
+    const inA = await sm.createSession({ name: 'A1' }, { createdFrom: 'webui', workspace: a.id });
+    const child = await sm.createChildSession(inA.id, { name: '子' });
+    await sm.createChildSession(child.id, { name: '孙' });
+    const archived = await sm.createSession({ name: 'A2' }, { createdFrom: 'webui', workspace: a.id });
+    await sm.updateSession(archived.id, { status: 'archived' });
+    await sm.createSession({ name: 'D' }, { createdFrom: 'webui' });
+    await sm.ensureSession('zz-unfiled');
+    await recordRoom(host.events.use, 'onebot:10000:group:1', '群');
+    const c = client(server());
+    await c.init();
+
+    const expected = [
+      { ...DEFAULT_GROUP, sessions: 2 },
+      { key: `workspace:${b.id}`, name: 'b', root: '/zz/b', sessions: 0 },
+      { key: `workspace:${a.id}`, name: 'a', root: '/zz/a', sessions: 4 },
+    ];
+    expect((await c.list()).workspaces).toEqual(expected);
+    expect((await c.list({ section: 'rooms', query: '群', limit: 1 })).workspaces).toEqual(expected);
+    expect((await c.list({ parentId: inA.id })).workspaces).toEqual(expected);
+  });
+
+  it('workspace/add：判目录不过回参数错误，消息是它给的原因，不登记、不推送；过了的按它交回的真实路径登记，交回这一组并推 sessions/changed；同一目录再加交回已有的那一组，不再推', async () => {
+    const { server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+
+    const refused = await c.fail('workspace/add', { path: '/zz/refused' });
+    expect(refused).toMatchObject({
+      code: RPC_ERROR_CODES.invalidParams,
+      message: toSource(texts('refused', { path: '/zz/refused' })),
+    });
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    expect(c.notifications('sessions/changed')).toEqual([]);
+
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const added = sm.listWorkspaces()[1];
+    expect(workspace).toEqual({ key: `workspace:${added.id}`, name: 'proj', root: '/zz-real/zz/proj', sessions: 0 });
+    expect(c.notifications('sessions/changed')).toEqual([
+      { upserts: [], removes: [], groups: [], workspaces: [{ ...DEFAULT_GROUP, sessions: 0 }, workspace] },
+    ]);
+    expect(await c.call('workspace/add', { path: '/zz/proj' })).toEqual({ workspace });
+    expect(sm.listWorkspaces()).toHaveLength(2);
+    expect(c.notifications('sessions/changed')).toHaveLength(1);
+  });
+
+  it('workspace/add：这个目录的工作区正在取消登记时回参数错误，原因带上目录', async () => {
+    const { host, server } = await setup({ checkDir: asIs });
+    const c = client(server());
+    await c.init();
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const { session } = await c.call('session/create', { workspace: workspace.key });
+    const held = deferred();
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      if (data.sessionId === session.id) await held.promise;
+      await next();
+    });
+    const removing = c.call('workspace/remove', { key: workspace.key });
+    const err = await c.fail('workspace/add', { path: '/zz/proj' });
+    expect(err.code).toBe(RPC_ERROR_CODES.invalidParams);
+    expect(err.message).toContain('正在取消登记');
+    expect(err.message).toContain('/zz/proj');
+    held.resolve();
+    await removing;
+  });
+
+  it('功能位 workspaces 随触及服务上下线：握手带它，停用与启用各推一次 features/changed；不在时 workspace/add 回 unsupported、不登记', async () => {
+    const { app, server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    expect((await c.init()).features.workspaces).toBe(true);
+    await app.plugins.disable(REACH_PLUGIN);
+    await vi.waitFor(() =>
+      expect(c.notifications('features/changed').map(p => p.features.workspaces)).toEqual([false]),
+    );
+    expect((await c.fail('workspace/add', { path: '/zz/proj' })).data?.code).toBe('unsupported');
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    await app.plugins.enable(REACH_PLUGIN);
+    await vi.waitFor(() =>
+      expect(c.notifications('features/changed').map(p => p.features.workspaces)).toEqual([false, true]),
+    );
+  });
+
+  it('登记与取消登记之后会话设置的层列表跟着变：各推一次 session/config/changed，重取的层里有它、没有它（取消登记的是空的工作区）', async () => {
+    const { server } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    const placeKeys = async () =>
+      (await c.call('session/config/layers', {})).layers.flatMap(({ layer }) =>
+        layer.scope === 'place' ? [layer.key] : [],
+      );
+    const before = c.notifications('session/config/changed').length;
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    expect(c.notifications('session/config/changed')).toHaveLength(before + 1);
+    expect(await placeKeys()).toContain(workspace.key);
+    await c.call('workspace/remove', { key: workspace.key });
+    expect(c.notifications('session/config/changed')).toHaveLength(before + 2);
+    expect(await placeKeys()).not.toContain(workspace.key);
+  });
+
+  it('workspace/remove：删掉场所是它的会话树（含子会话与归档的，各进 removes），再删这一组；文件夹与里面的文件不动，别处的会话不动', async () => {
+    const dir = folder();
+    writeFileSync(join(dir, 'notes.txt'), '<留着>');
+    const { server, sm } = await setup({ checkDir: asIs });
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+    const { workspace } = await c.call('workspace/add', { path: dir });
+    const { session: root } = await c.call('session/create', { workspace: workspace.key });
+    const { session: child } = await c.call('session/create', { parentId: root.id });
+    const { session: old } = await c.call('session/create', { workspace: workspace.key });
+    await c.call('session/archive', { sessionId: old.id });
+    const { session: kept } = await c.call('session/create', {});
+    expect((await c.list()).workspaces.find(group => group.key === workspace.key)?.sessions).toBe(3);
+
+    await c.call('workspace/remove', { key: workspace.key });
+    const changes = c.notifications('sessions/changed');
+    expect(changes.flatMap(change => change.removes).sort()).toEqual([root.id, child.id, old.id].sort());
+    expect(changes.at(-1)?.workspaces).toEqual([{ ...DEFAULT_GROUP, sessions: 1 }]);
+    expect([root, child, old].map(s => sm.getSession(s.id))).toEqual([undefined, undefined, undefined]);
+    expect(sm.getSession(kept.id)).toBeDefined();
+    expect(readFileSync(join(dir, 'notes.txt'), 'utf8')).toBe('<留着>');
+  });
+
+  it('workspace/remove：默认工作区回参数错误，没有这个工作区回 not-found', async () => {
+    const { server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    expect((await c.fail('workspace/remove', { key: 'workspace:default' })).code).toBe(RPC_ERROR_CODES.invalidParams);
+    expect((await c.fail('workspace/remove', { key: 'workspace:zz-nope' })).data?.code).toBe('not-found');
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+  });
+
+  it('workspace/remove：删会话出错时工作区照样取消登记，错回给调用方，sessions/changed 照推', async () => {
+    const { host, server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const { session } = await c.call('session/create', { workspace: workspace.key });
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      if (data.sessionId === session.id) throw new Error('<清理失败>');
+      await next();
+    });
+    const err = await c.fail('workspace/remove', { key: workspace.key });
+    expect(err).toMatchObject({ code: RPC_ERROR_CODES.internalError, message: '<清理失败>' });
+    expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
+    expect(c.notifications('sessions/changed').at(-1)?.workspaces).toEqual([{ ...DEFAULT_GROUP, sessions: 0 }]);
+  });
+
+  it('取消登记做完之前：各组里照样列着它、会话数随删除递减，根会话已经摘掉、还没删到的子会话哪一组都不算；在它里面建会话、再取消登记一次都回 not-found，原因写它正在取消登记；第二次取消登记不推送', async () => {
+    const { host, server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const { session: first } = await c.call('session/create', { name: '甲', workspace: workspace.key });
+    await sm.createChildSession(first.id, { name: '子一' });
+    const { id: orphan } = await sm.createChildSession(first.id, { name: '子二' });
+    const { session: second } = await c.call('session/create', { name: '乙', workspace: workspace.key });
+    expect((await c.list()).workspaces.map(group => group.sessions)).toEqual([0, 4]);
+    const entered = deferred();
+    const held = deferred();
+    // 停在删第一棵会话树的途中：「甲」与「子一」已经从会话表里摘掉，「子二」还在表里（父会话链断开），第二棵还在
+    host.hooks.use.middleware('memory:clear', async (_data, next) => {
+      entered.resolve();
+      await held.promise;
+      await next();
+    });
+    const removing = c.call('workspace/remove', { key: workspace.key });
+    await entered.promise;
+    const pushed = () => [c.notifications('sessions/changed').length, c.notifications('session/config/changed').length];
+    const before = pushed();
+    const groups = (await c.list()).workspaces;
+    expect(groups.map(group => group.sessions)).toEqual([0, 1]);
+    expect(groups[1]).toEqual({ ...workspace, sessions: 1 });
+    const notFound = {
+      code: RPC_ERROR_CODES.applicationError,
+      data: { code: 'not-found' },
+      message: '这个工作区正在取消登记：proj',
+    };
+    expect(await c.fail('session/create', { workspace: workspace.key })).toMatchObject(notFound);
+    expect(await c.fail('workspace/remove', { key: workspace.key })).toMatchObject(notFound);
+    // 还没删到的那棵树下同样建不了子会话：它就要随那棵树删掉
+    expect(await c.fail('session/create', { parentId: second.id })).toMatchObject(notFound);
+    // 根会话已经摘掉、自己还没删到的那个子会话下面也建不了：它的父会话链断了，按没有这个会话回
+    expect(sm.getSession(orphan), '「子二」还在表里').toBeDefined();
+    expect((await c.fail('session/create', { parentId: orphan })).data?.code).toBe('not-found');
+    expect(pushed()).toEqual(before);
+    held.resolve();
+    await removing;
+  });
+
+  it('session/create { workspace }：根会话建在那个工作区里（摘要的场所是它），默认工作区的键也认；没有这个工作区回 not-found、不建', async () => {
+    const { server, sm } = await setup({ checkDir: check });
+    const c = client(server());
+    await c.init();
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const { session } = await c.call('session/create', { name: '<项目里>', workspace: workspace.key });
+    expect(session.place).toEqual({ key: workspace.key, kind: 'workspace', name: 'proj' });
+    expect(sm.getSession(session.id)).toMatchObject({ createdFrom: 'webui', workspace: sm.listWorkspaces()[1].id });
+    const { session: home } = await c.call('session/create', { workspace: 'workspace:default' });
+    expect(home.place?.key).toBe('workspace:default');
+
+    const count = sm.listSessions().length;
+    expect((await c.fail('session/create', { workspace: 'workspace:zz-nope' })).data?.code).toBe('not-found');
+    expect(sm.listSessions()).toHaveLength(count);
+  });
+});
+
+describe('dirs/list', () => {
+  it('只列子文件夹：不列点开头的、名字里带换行的、文件与指向文件夹的链接，按名字排；回真实路径与上一级；不给路径时从用户主目录列起', async () => {
+    const base = folder();
+    // 名字多几个：有的文件系统（如 ext4）按哈希序交回目录项，排序没做时几乎不会碰巧排对
+    for (const name of ['b-dir', 'a-dir', '.hidden', 'Z-dir', 'm', 'C-dir', 'k', 'y-dir', 'B', 'n\nl', 'r\rl']) {
+      mkdirSync(join(base, name));
+    }
+    writeFileSync(join(base, 'file.txt'), '');
+    symlinkSync(join(base, 'a-dir'), join(base, 'link-dir'));
+    const { server } = await setup();
+    const c = client(server());
+    await c.init();
+
+    expect(await c.call('dirs/list', { path: base })).toEqual({
+      path: base,
+      parent: dirname(base),
+      dirs: ['B', 'C-dir', 'Z-dir', 'a-dir', 'b-dir', 'k', 'm', 'y-dir'],
+    });
+    expect((await c.call('dirs/list', { path: join(base, 'link-dir') })).path, '回的是真实路径').toBe(
+      join(base, 'a-dir'),
+    );
+    const saved = process.env.HOME;
+    process.env.HOME = join(base, 'b-dir');
+    try {
+      expect(await c.call('dirs/list', {})).toEqual({ path: join(base, 'b-dir'), parent: base, dirs: [] });
+    } finally {
+      process.env.HOME = saved;
+    }
+  });
+
+  it('相对路径、不存在、是文件各回参数错误，原因各不相同、带上路径；根目录没有上一级', async () => {
+    const base = folder();
+    writeFileSync(join(base, 'file.txt'), '');
+    const { server } = await setup();
+    const c = client(server());
+    await c.init();
+    const messages: string[] = [];
+    for (const path of ['code/proj', join(base, 'nope'), join(base, 'file.txt')]) {
+      const err = await c.fail('dirs/list', { path });
+      expect(err.code, path).toBe(RPC_ERROR_CODES.invalidParams);
+      expect(err.message, path).toContain(path);
+      messages.push(err.message.replace(path, ''));
+    }
+    expect(new Set(messages).size).toBe(3);
+    const root = await c.call('dirs/list', { path: '/' });
+    expect(root.path).toBe('/');
+    expect(root).not.toHaveProperty('parent');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    '读不了的文件夹回参数错误，原因带上路径，与不存在、不是文件夹的说法不同',
+    async () => {
+      const locked = join(folder(), 'locked');
+      mkdirSync(locked);
+      const { server } = await setup();
+      const c = client(server());
+      await c.init();
+      const missing = (await c.fail('dirs/list', { path: `${locked}-nope` })).message;
+      chmodSync(locked, 0o000);
+      try {
+        const err = await c.fail('dirs/list', { path: locked });
+        expect(err.code).toBe(RPC_ERROR_CODES.invalidParams);
+        expect(err.message).toContain(locked);
+        expect(err.message.replace(locked, '')).not.toBe(missing.replace(`${locked}-nope`, ''));
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
 });

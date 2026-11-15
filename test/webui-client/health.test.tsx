@@ -16,6 +16,7 @@ import {
   choose,
   type FakeRest,
   type Harness,
+  HOME_WORKSPACE,
   installDialog,
   language,
   listRequests,
@@ -371,7 +372,12 @@ describe('正在运行', () => {
     expect(within(r2).getByText('http_download')).toBeTruthy();
 
     act(() =>
-      server().notify('sessions/changed', { upserts: [{ ...ROOTS[1], background: 0 }], removes: [], groups: [] }),
+      server().notify('sessions/changed', {
+        upserts: [{ ...ROOTS[1], background: 0 }],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
     );
     expect(within(running).queryByRole('link', { name: /归档的会话/ })).toBeNull();
   });

@@ -33,6 +33,11 @@
   color: var(--color-text-3);
 }
 
+/* 副信息还写不出字时（场所要等会话列表）不占一格：空着的一格两边各有一段间距 */
+.panel-meta:empty {
+  display: none;
+}
+
 .panel-actions {
   display: flex;
   flex-shrink: 0;

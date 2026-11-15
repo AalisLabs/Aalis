@@ -65,6 +65,7 @@
 |  |  | `plugin-tool-browser` | 判断自带的 Chrome 是否已下载（包资产管理） |
 |  |  | `plugin-memory-sqlite/src/index.ts` | `statSync` 取数据库文件的设备号与 inode，判断两个实例是否打开了同一个库 |
 |  |  | `plugin-session-server/src/approvals.ts` | `appendFile` / `mkdir` 追加审批审计：只追加的记录，存储服务没有追加写 |
+|  |  | `plugin-session-server/src/dirs.ts` | `realpath` / `readdir` 列本机文件夹给界面逐层选工作区的目录：要列的是本机任意文件夹，不在存储根里 |
 |  |  | `plugin-usage-stats/src/index.ts` | `appendFile` / `mkdir` / `createReadStream` 追加与按行读回用量账本：只追加的记录，存储服务没有追加写与按行读 |
 |  |  | `plugin-reach` | 宿主路径的真实路径（安装集、用户主目录、守护进程的入口、链接装进来的包、清单里各规则的根）、按 `.git` 找仓库的 git 目录、本会话临时区（0700、清扫）、沙箱用的 npm 配置副本：这些路径不在存储根内，临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后存储服务的宿主路径根要经触及凭据，而凭据正是本插件签发的 |
 | `node:child_process` | 走 `@aalis/api-process`（`spawn`/`execFile`） | `plugin-process-local` | ProcessService 的当前实现 |
@@ -73,6 +74,7 @@
 | `node:net` | 出站建议用 fetch（受用户或 LLM 影响的 URL 走 `safeFetch`） | `plugin-tool-browser` | 浏览器网络闸：在 `127.0.0.1` 启动 SOCKS5 服务接收浏览器的全部 TCP 连接，判定通过后由插件进程连接目标 |
 | `node:os` | 走 `system_info` 工具聚合返回 | `plugin-tool-system/src/tools/system.ts` | 该工具的本意就是暴露系统信息 |
 |  |  | `plugin-reach` | `homedir` / `userInfo`：拒读清单与落点按用户主目录生成，子进程环境取 owner 的 login shell |
+|  |  | `plugin-session-server/src/dirs.ts` | `homedir`：列本机文件夹时不给路径就从用户主目录列起 |
 | `node:sqlite` | 消息与元数据走 `@aalis/api-memory`（`memory` 服务） | `plugin-memory-sqlite/src/index.ts` | `MemoryService` 的 SQLite 实现 |
 | `node:crypto` | 推荐 Web Crypto（`crypto.subtle.digest` / `crypto.randomUUID` / `crypto.getRandomValues`） | `plugin-tool-browser` | `createHash` 取截图 PNG 内容的 sha256 作文件名 |
 |  |  | `plugin-storage-local` | `randomBytes` 生成原子写临时文件名里的随机段 |
@@ -135,6 +137,8 @@
   审批的审计是只追加的 JSON 行文件，落在 host-paths 给的数据目录 `state/audit/approvals.jsonl`；`StorageService` 没有追加写，整份重写会让每条记录的代价随文件变大。内容哈希要同步算：请求在发起的同一拍里定下去留与排队次序，Web Crypto 的异步摘要会让并行的请求按完成先后乱序。两处都只在这个文件里，用行内的 `biome-ignore` 写明理由，不整包放开。
 - **`plugin-session-server/src/files.ts`** — `node:crypto`（`createHmac` / `timingSafeEqual`）
   条目里的文件句柄是 HMAC 签名，条目在拼出的同一拍里就要带上它：实时推送按 `seq` 排序，历史按页同步归并，Web Crypto 的 HMAC 只有异步接口。核验用定长比较。密钥取自全局的 `crypto.getRandomValues`。同样用行内的 `biome-ignore` 写明理由。
+- **`plugin-session-server/src/dirs.ts`** — `node:fs/promises`（`realpath` / `readdir`）+ `node:os`（`homedir`）
+  列本机文件夹给界面逐层选工作区的目录：要列的是本机任意文件夹，不在存储根里；不给路径时从用户主目录列起。同样用行内的 `biome-ignore` 写明理由。
 
 ### 触及
 

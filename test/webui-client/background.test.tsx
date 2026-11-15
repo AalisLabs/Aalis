@@ -11,6 +11,7 @@ import { DEFAULT_PAGE_URL, setPageUrl, stubPlatform, stubViewport } from '../hel
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
+  HOME_WORKSPACE,
   installDialog,
   language,
   lists,
@@ -352,6 +353,7 @@ describe('「后台」标签', () => {
         upserts: [summary('s1', { title: '整理周报', childCount: 1 })],
         removes: [],
         groups: [],
+        workspaces: [HOME_WORKSPACE],
       }),
     );
     expect(panel().queryByRole('button', { name: '全部停止' })).toBeNull();
@@ -738,7 +740,12 @@ describe('会话头部', () => {
     expect(tabs()).toContain('后台');
 
     act(() =>
-      server().notify('sessions/changed', { upserts: [summary('s1', { title: '整理周报' })], removes: [], groups: [] }),
+      server().notify('sessions/changed', {
+        upserts: [summary('s1', { title: '整理周报' })],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
     );
     expect(header().queryByRole('button', { name: /^后台/ })).toBeNull();
   });
@@ -770,7 +777,12 @@ describe('会话头部', () => {
     app.back();
 
     act(() =>
-      server().notify('sessions/changed', { upserts: [summary('s1', { title: '整理周报' })], removes: [], groups: [] }),
+      server().notify('sessions/changed', {
+        upserts: [summary('s1', { title: '整理周报' })],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
     );
     expect(header().getByRole('button', { name: '更多' }).hasAttribute('data-dot')).toBe(false);
     fireEvent.click(header().getByRole('button', { name: '更多' }));

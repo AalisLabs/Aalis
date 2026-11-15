@@ -7,6 +7,7 @@ import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type Harness,
+  HOME_WORKSPACE,
   INIT,
   installDialog,
   language,
@@ -511,7 +512,7 @@ describe('时间线', () => {
     expect(main().getByText('你正在以 owner 身份在「小林」发言')).toBeTruthy();
   });
 
-  it('「我的」会话没有提示条，也不逐条写说话人', async () => {
+  it('工作区的会话没有提示条，也不逐条写说话人', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([userMessage('u1', '你好'), agentMessage('a1', '在的')]),
     });
@@ -561,7 +562,7 @@ describe('时间线', () => {
     expect(log.queryByRole('alert')).toBeNull();
   });
 
-  it('看着「我的」会话时清掉完成未读；会话被删掉时回首页', async () => {
+  it('看着工作区的会话时清掉完成未读；会话被删掉时回首页', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () => snapshot([], { session: { unread: true } }),
       'session/markSeen': () => ({}),
@@ -574,11 +575,14 @@ describe('时间线', () => {
           upserts: [summary('s1', { title: '整理周报', unread })],
           removes: [],
           groups: [],
+          workspaces: [HOME_WORKSPACE],
         }),
       );
     }
     await vi.waitFor(() => expect(requests('session/markSeen')).toHaveLength(2));
-    act(() => server().notify('sessions/changed', { upserts: [], removes: ['s1'], groups: [] }));
+    act(() =>
+      server().notify('sessions/changed', { upserts: [], removes: ['s1'], groups: [], workspaces: [HOME_WORKSPACE] }),
+    );
     expect(app.where()).toBe('/');
   });
 
@@ -598,6 +602,11 @@ describe('时间线', () => {
     fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK', metaKey: true });
     fireEvent.keyDown(screen.getByRole('combobox', { name: '搜索会话、页面与插件' }), { key: 'Escape' });
     expect(requests('turn/abort')).toEqual([]);
+    // 对话框还开着时，焦点落在页面上按的 Esc 同样归它
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(requests('turn/abort')).toEqual([]);
+    // 浏览器里 Esc 让对话框收到 cancel、关上；jsdom 不做这一步，这里发一个
+    act(() => void screen.getByRole('dialog').dispatchEvent(new Event('cancel', { cancelable: true })));
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await vi.waitFor(() => expect(requests('turn/abort')).toEqual([{ sessionId: 's1', turnId: 't9' }]));
   });
@@ -687,11 +696,21 @@ describe('时间线', () => {
     const log = within(await timeline());
     expect(log.getByRole('button', { name: '继续' })).toBeTruthy();
     act(() =>
-      server().notify('sessions/changed', { upserts: [summary('s1', { running: true })], removes: [], groups: [] }),
+      server().notify('sessions/changed', {
+        upserts: [summary('s1', { running: true })],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
     );
     expect(log.queryByRole('button', { name: '继续' })).toBeNull();
     act(() =>
-      server().notify('sessions/changed', { upserts: [summary('s1', { running: false })], removes: [], groups: [] }),
+      server().notify('sessions/changed', {
+        upserts: [summary('s1', { running: false })],
+        removes: [],
+        groups: [],
+        workspaces: [HOME_WORKSPACE],
+      }),
     );
     act(() => push('completed', userMessage('u2', '先别继续')));
     expect(log.queryByRole('button', { name: '继续' })).toBeNull();
@@ -1299,6 +1318,7 @@ describe('收起、没有回复与运行指示', () => {
         upserts: [summary('s1', { title: '整理周报', running: false })],
         removes: [],
         groups: [],
+        workspaces: [HOME_WORKSPACE],
       }),
     );
     expect(header().queryByRole('img', { name: '正在运行' })).toBeNull();

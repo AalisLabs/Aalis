@@ -273,7 +273,7 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
         return open(request.target);
       case 'sessions.list': {
         const { type, id, ...params } = request;
-        const { groups, ...result } = await protocol(() => session.request('sessions/list', params));
+        const { groups, workspaces, ...result } = await protocol(() => session.request('sessions/list', params));
         return result;
       }
       case 'turn.abort': {

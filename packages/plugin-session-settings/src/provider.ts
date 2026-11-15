@@ -381,10 +381,10 @@ export class SessionSettingsProvider implements SessionSettingsService {
         out.push({ layer: { scope: 'platformType', platform, type }, ...(label === undefined ? {} : { label }) });
       }
     }
-    // 场所：工作区在前（默认工作区最前），窗口在后。称呼不带平台：取了名的工作区写「工作区「名字」」，窗口写类型的显示名
-    // （没声明时写类型名）与窗口名，另带平台与类型名
-    const places = this.sm.listPlaces();
-    for (const place of [...places.filter(p => p.kind === 'workspace'), ...places.filter(p => p.kind === 'window')]) {
+    // 场所：工作区在前、照 listWorkspaces 的先后（默认工作区最前，其后按登记先后，与会话列表里各组的先后一致），窗口在后。
+    // 称呼不带平台：取了名的工作区写「工作区「名字」」，窗口写类型的显示名（没声明时写类型名）与窗口名，另带平台与类型名
+    const workspaces = this.sm.listWorkspaces().flatMap(({ id }) => this.sm.getPlace(`workspace:${id}`) ?? []);
+    for (const place of [...workspaces, ...this.sm.listPlaces().filter(p => p.kind === 'window')]) {
       const layer = { scope: 'place', key: place.key } as const;
       const window = place.kind === 'window' ? parseWindowKey(place.key) : undefined;
       if (!window) {

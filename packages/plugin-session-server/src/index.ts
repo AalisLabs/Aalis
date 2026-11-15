@@ -9,6 +9,7 @@ import { hostPaths } from '@aalis/api-host-paths';
 import { i18n } from '@aalis/api-i18n';
 import { compression, memory } from '@aalis/api-memory';
 import { platform } from '@aalis/api-platform';
+import { reach } from '@aalis/api-reach';
 import { originChatOf, rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type Features, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
@@ -19,6 +20,7 @@ import { type BoundOf, definePlugin, lifecycle, logger, optional, pluginsService
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';
 import { createSessionServer } from './connection.js';
+import { listDirs } from './dirs.js';
 import { type DisplayOf, resolveDisplay } from './display.js';
 import { createFileHandles } from './files.js';
 import type { IsOwner } from './history.js';
@@ -32,12 +34,13 @@ import { createTurnControl } from './turns.js';
 // plugin-session-server — 会话协议的服务端（契约见 @aalis/api-session-protocol）
 //
 // owner 的客户端经传输层（WebUI 的 WebSocket 等）接到 sessionProtocol.connect。会话本身在 session-manager 里，
-// 本插件把它投影成会话列表（分区、分组、状态）、按 session:* 事件推增量，转发会话的增删改与设置（会话设置的管理面：各插件
-// 声明的按会话字段与会话之上的各层），设置或宿主配置文档变了推 session/config/changed，另记「我的」区的已读时间；
+// 本插件把它投影成会话列表（分区、分组、工作区的各组、状态）、按 session:* 事件推增量，转发会话的增删改、工作区的登记与取消登记
+// （目录经触及服务判）与设置（会话设置的管理面：各插件声明的按会话字段与会话之上的各层），设置、工作区或宿主配置文档变了推
+// session/config/changed，列本机文件夹给界面选目录，另记「我的」区的已读时间；
 // 订阅一个会话时给出快照，之后把 agent、工具与存档的事件拼成条目推送；条目里她发出的文件给本服务签发的下载句柄，
 // 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办。后台任务登记投影成列表与增量，
-// 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置各看对话、检查点、压缩、会话设置服务在不在），
-// 服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
+// 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置、登记工作区各看对话、检查点、压缩、
+// 会话设置、触及服务在不在），服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
 // 另提供审批服务（approvals，契约见 @aalis/api-approval）：审批推给在场的审批面，连接上的在场上报与应答经它所在的审批面。
 // ════════════════════════════════════════════════════════════
 
@@ -82,6 +85,8 @@ const uses = {
   backgroundTasks: optional(backgroundTasks),
   /** 出帧里的文字对象按全局层的语言渲染；缺席时按原文 */
   i18n: optional(i18n),
+  /** 登记工作区时判目录；缺席时 workspace/add 回 unsupported */
+  reach: optional(reach),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -122,6 +127,11 @@ async function run(caps: Caps): Promise<void> {
     hasApproval: id => approval.pendingIn(id),
     runningTasks: () => background.runningBySession(),
     changed: id => push([id], []),
+    workspacesChanged: () => {
+      push([], []);
+      configChanged();
+    },
+    reach: caps.reach,
     platform: caps.platform,
     settings: caps.sessionSettings,
     plugins: caps.plugins.use,
@@ -190,9 +200,17 @@ async function run(caps: Caps): Promise<void> {
     rewind: caps.checkpoint.present,
     compress: caps.compression.present,
     settings: caps.sessionSettings.present,
+    workspaces: caps.reach.present,
   });
   const server = createSessionServer(
-    { ...sessions.handlers, ...timeline.handlers, ...control.handlers, ...background.handlers, ...approvalHandlers },
+    {
+      ...sessions.handlers,
+      ...timeline.handlers,
+      ...control.handlers,
+      ...background.handlers,
+      ...approvalHandlers,
+      'dirs/list': listDirs,
+    },
     currentFeatures,
     logger.use,
     caps.i18n,
@@ -210,12 +228,12 @@ async function run(caps: Caps): Promise<void> {
       () => true,
     );
   };
-  for (const selection of [caps.agent, caps.checkpoint, caps.compression, caps.sessionSettings])
+  for (const selection of [caps.agent, caps.checkpoint, caps.compression, caps.sessionSettings, caps.reach])
     selection.watch(refreshFeatures);
 
   /**
-   * 把这些会话连同各级父会话的最新摘要与删掉的 id 推给 watch 的连接，附最新的分组：父会话的摘要里有按子树算的字段
-   * （在跑的后台工作数、token 合计），子会话的回合与任务进出、token 记账都会改它
+   * 把这些会话连同各级父会话的最新摘要与删掉的 id 推给 watch 的连接，附最新的房间分组与工作区的各组：父会话的摘要里有按子树算的
+   * 字段（在跑的后台工作数、token 合计），子会话的回合与任务进出、token 记账都会改它
    */
   function push(ids: string[], removes: string[]): void {
     server.notify(
@@ -231,6 +249,7 @@ async function run(caps: Caps): Promise<void> {
           upserts: [...changed.values()].map(info => sessions.summarize(info, tasks)),
           removes,
           groups: sessions.groups(),
+          workspaces: sessions.workspaces(),
         };
       },
       conn => conn.watching,
@@ -247,7 +266,7 @@ async function run(caps: Caps): Promise<void> {
     seen.forget(id).catch(err => logger.use.warn(`删除会话后清理已读记录失败 (${id}):`, err));
   });
   // 设置变了（字段登记增减、场所或会话这一层被改写、会话增删）或宿主配置文档变了（插件配置、平台档、平台类型档等）：每条连接各推
-  // 一次，客户端重取打开着的设置
+  // 一次，客户端重取打开着的设置。登记与取消登记工作区改了层的列表，会话设置不发事件，由上面的 workspacesChanged 推
   const configChanged = () =>
     server.notify(
       'session/config/changed',

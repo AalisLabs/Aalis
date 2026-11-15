@@ -1,4 +1,4 @@
-import { MessagesSquare, Plus, Search, Table2 } from 'lucide-react';
+import { Folder, FolderPlus, MessagesSquare, Plus, Search, Table2 } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Badge } from '../components/Badge';
@@ -7,13 +7,14 @@ import { Disclosure } from '../components/Disclosure';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
 import { Menu } from '../components/Menu';
+import { useFeatures } from '../connection';
 import { listTime } from '../format';
 import { AttentionSummary } from '../health/AttentionList';
 import { GetStarted } from '../health/GetStarted';
 import { shortcutLabel } from '../keys';
 import { text, tr } from '../language';
 import { PinnedList } from '../pages/Pinned';
-import type { RoomGroup, SessionSummary } from '../protocol/session-client';
+import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
 import {
   addressOf,
   groupFromParams,
@@ -30,10 +31,12 @@ import { useSessionActions } from './actions';
 import { useSessionList } from './live-list';
 import { useMine } from './mine';
 import { BackgroundStatus, SessionStatus, statusOf } from './status';
+import { useWorkspaceActions, workspaceHints, workspaceLabel } from './workspaces';
 import './SessionList.css';
 
-// 左栏的会话列表：只列根会话。「我的」在上；房间按适配器实例分组，组默认折叠，有需要处理的自动展开；底部是默认折叠的
-// 「已归档」。子会话不在这里展开，在会话面板的「后台」标签里按会话树列出；有后台工作的行写「后台 N」。
+// 左栏的会话列表：只列根会话。「工作区」在上，一个工作区一组（默认工作区在最上），组默认展开；房间按适配器实例分组，组默认
+// 折叠，有需要处理的自动展开；底部是默认折叠的「已归档」。子会话不在这里展开，在会话面板的「后台」标签里按会话树列出；
+// 有后台工作的行写「后台 N」。
 // 手机上它是第一层，没有图标栏，「开始使用」（没有能对话的模型时）、「需要处理」的摘要、宿主的入口（运行状况带数）与固定的页面列在会话上面
 
 /** 组内露出近这么久她开过口的房间，其余收进「其余 N 个」 */
@@ -119,17 +122,7 @@ function Sections() {
   if (!mine.sessions) return null;
   return (
     <>
-      <Section title={tr('mine')}>
-        {mine.sessions.length === 0 ? (
-          <p className="session-list-note">{tr('noSessions')}</p>
-        ) : (
-          <List label={tr('mySessions')}>
-            {mine.sessions.map(session => (
-              <SessionRow key={session.id} session={session} />
-            ))}
-          </List>
-        )}
-      </Section>
+      <Workspaces sessions={mine.sessions} workspaces={mine.workspaces} />
       {mine.groups.length > 0 && (
         <Section title={tr('rooms')}>
           {mine.groups.map(group => (
@@ -142,15 +135,122 @@ function Sections() {
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** 一个分区：标题行右侧可以放这一区的操作 */
+function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={id}>
-      <h2 id={id} className="section-heading session-list-heading">
-        {title}
-      </h2>
+      <div className="session-group-header">
+        <h2 id={id} className="section-heading session-list-heading session-section-title">
+          {title}
+        </h2>
+        {action}
+      </div>
       {children}
     </section>
+  );
+}
+
+/**
+ * 「工作区」一块：一个工作区一组，默认工作区在最上，其后按服务端给的先后；组里是场所是它的会话，没有场所的（空记录）归默认
+ * 工作区。标题行右侧是新建工作区，触及服务在（功能位 workspaces）才有。新建与取消登记的两个对话框不在这里（见
+ * WorkspaceActionsProvider），这里只打开它们。同名的项目工作区各带一个区分段（见 workspaceHints）
+ */
+function Workspaces({ sessions, workspaces }: { sessions: SessionSummary[]; workspaces: WorkspaceGroup[] }) {
+  const features = useFeatures();
+  const actions = useWorkspaceActions();
+  const home = workspaces[0]?.key;
+  const hints = workspaceHints(workspaces);
+  return (
+    <Section
+      title={tr('workspaces')}
+      action={features.workspaces && <IconButton icon={FolderPlus} label={tr('newWorkspace')} onClick={actions.add} />}
+    >
+      {workspaces.map(workspace => (
+        <WorkspaceItem
+          key={workspace.key}
+          workspace={workspace}
+          hint={hints.get(workspace.key)}
+          label={workspaceLabel(workspace, hints)}
+          sessions={sessions.filter(s => (s.place?.key ?? home) === workspace.key)}
+          onRemove={() => actions.remove(workspace.key)}
+        />
+      ))}
+    </Section>
+  );
+}
+
+/** 组头上「需要处理」的个数：折叠着的组里有会话在等人处理时也看得到；没有时不画 */
+function GroupAttention({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span className="session-group-attention">
+      <span aria-hidden>
+        <Badge tone="attention">{count}</Badge>
+      </span>
+      <span className="visually-hidden">{tr('groupAttention', { count })}</span>
+    </span>
+  );
+}
+
+/**
+ * 一个工作区的一组：组头是折叠开关（名字、同名时的区分段 hint 与没归档的根会话数写在一行里；宽度不够时先不写会话数，
+ * 名字与区分段平分宽度、各自省尾巴（短的那个不到一半时整段留着），见 SessionList.css；项目工作区悬停写登记的目录）、在这个工作区里新建会话，
+ * 组里有需要处理的会话时写出个数（与房间组同一个写法）；项目工作区另有「更多」里的取消登记；加号、「更多」与组里列表的读屏名用 label（同名的带着区分段），折叠开关的读屏名取自它的内容（名字、区分段与会话数）。组默认展开，折叠记在左栏里（左栏卸下、离开会话区再回来就回到展开）
+ */
+function WorkspaceItem({
+  workspace,
+  hint,
+  label,
+  sessions,
+  onRemove,
+}: {
+  workspace: WorkspaceGroup;
+  hint?: string;
+  label: string;
+  sessions: SessionSummary[];
+  onRemove(): void;
+}) {
+  const [open, setOpen] = useState(true);
+  const navigate = useNavigate();
+  const { name, root } = workspace;
+  return (
+    <div>
+      <div className="section-heading session-group-header">
+        <Disclosure expanded={open} title={root} onToggle={() => setOpen(!open)}>
+          <Folder aria-hidden />
+          <span className="workspace-heading">
+            <span className="workspace-name">
+              <span>{name}</span>
+              {hint !== undefined && <span className="session-group-hint">{hint}</span>}
+            </span>
+            <span className="session-group-count">{tr('workspaceSessions', { count: sessions.length })}</span>
+          </span>
+        </Disclosure>
+        <GroupAttention count={sessions.filter(session => session.attention).length} />
+        <IconButton
+          icon={Plus}
+          label={tr('newSessionIn', { name: label })}
+          onClick={() => navigate(paths.newSessionIn(workspace.key))}
+        />
+        {root !== undefined && (
+          <Menu
+            label={tr('workspaceMore', { name: label })}
+            items={[{ label: tr('unregisterWorkspace'), danger: true, onSelect: onRemove }]}
+          />
+        )}
+      </div>
+      {open &&
+        (sessions.length === 0 ? (
+          <p className="session-list-note">{tr('noSessions')}</p>
+        ) : (
+          <List label={label}>
+            {sessions.map(session => (
+              <SessionRow key={session.id} session={session} />
+            ))}
+          </List>
+        ))}
+    </div>
   );
 }
 
@@ -165,20 +265,13 @@ function RoomGroupItem({ group }: { group: RoomGroup }) {
   const tableOpen = shown !== undefined && inGroup(shown, address);
   return (
     <div className="room-group">
-      <div className="section-heading room-group-header">
+      <div className="section-heading session-group-header">
         <Disclosure expanded={expanded} onToggle={() => setOpen(!expanded)}>
           <MessagesSquare aria-hidden />
-          <span className="room-group-label">{group.label}</span>
-          <span className="room-group-count">{tr('roomCount', { count: group.rooms })}</span>
+          <span className="session-group-label">{group.label}</span>
+          <span className="session-group-count">{tr('roomCount', { count: group.rooms })}</span>
         </Disclosure>
-        {group.attention > 0 && (
-          <span className="room-group-attention">
-            <span aria-hidden>
-              <Badge tone="attention">{group.attention}</Badge>
-            </span>
-            <span className="visually-hidden">{tr('roomAttention', { count: group.attention })}</span>
-          </span>
-        )}
+        <GroupAttention count={group.attention} />
         <IconButton
           icon={Table2}
           label={tr('roomTable', { group: group.label })}
@@ -254,7 +347,7 @@ function ArchivedSessions() {
 
 /**
  * 会话的一行：整行可点，「更多」收改名、归档、删除（已归档的是恢复、删除）。
- * 「我的」是双行，状态句在第二行；房间是单行，不正常时状态代替时间写在右侧。最要紧的状态之外有后台工作时写「后台 N」
+ * 房间以外的是双行，状态句在第二行；房间是单行，不正常时状态代替时间写在右侧。最要紧的状态之外有后台工作时写「后台 N」
  */
 function SessionRow({ session, account }: { session: SessionSummary; account?: boolean }) {
   const actions = useSessionActions();

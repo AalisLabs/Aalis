@@ -49,7 +49,7 @@ owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上
   server: { name: string };
   identity: { platform: string; userId: string };  // 传输层认证出的身份
   surface: string;                    // 这条连接所在审批面的登记名（webui、cli）
-  features: { send: boolean; rewind: boolean; compress: boolean; settings: boolean };  // 功能位
+  features: { send: boolean; rewind: boolean; compress: boolean; settings: boolean; workspaces: boolean };  // 功能位
 }
 ```
 
@@ -57,21 +57,24 @@ owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上
 
 **文字与语言**：读者是 owner 自己。帧里给人看的字段在服务端是字符串或文字对象，发出前按全局层的语言（[api-i18n](./api-i18n.md) 的读者 `{ host: true }`）渲染成字符串，时间按服务进程的时区；每条连接的读者相同，全局层的语言改了之后发出的帧按新的语言。原样数据不渲染：`tool-call` 的 `args`、`output` 与 `result`，任何位置的 `facts`（审批、宿主通知与 `user-message` 随附转发的），`user-message` 的文字，设置行的 `value`、`effective` 与 `actual.value`（`actual.label` 照常渲染），`session/config/overrides` 各处的 `value`，与字段的 `default`。读线上形状按 schema-i18n 的 `Localized<…>`。
 
-**功能位**：发送、回滚、压缩、设置四项，分别看对话服务（agent）、检查点服务、压缩服务（api-memory 的 `compression`）、会话设置服务（api-session-settings）在不在，界面据此决定输入框能不能用、回滚与压缩的入口与会话设置的各处出不出现。这几个服务上线或下线、功能位变了时，服务端给每条连接推 `features/changed { features }`。计划、审批、用量不在功能位里，按数据出现：有计划条目才有计划，有用量条目才有用量。
+**功能位**：发送、回滚、压缩、设置、登记工作区五项，分别看对话服务（agent）、检查点服务、压缩服务（api-memory 的 `compression`）、会话设置服务（api-session-settings）、触及服务（[api-reach](./api-reach.md)，登记工作区要它判目录）在不在，界面据此决定输入框能不能用、回滚与压缩的入口、会话设置的各处与「新建工作区」出不出现。这几个服务上线或下线、功能位变了时，服务端给每条连接推 `features/changed { features }`。计划、审批、用量不在功能位里，按数据出现：有计划条目才有计划，有用量条目才有用量。
 
 ## 会话与列表
 
 | 方法或通知 | 参数 | 结果 |
 |---|---|---|
-| `sessions/list` | `{ section?, parentId?, instance?, platform?, archived?, background?, query?, cursor?, limit? }` | `{ sessions: SessionSummary[], nextCursor?, groups: RoomGroup[] }` |
+| `sessions/list` | `{ section?, parentId?, instance?, platform?, archived?, background?, query?, cursor?, limit? }` | `{ sessions: SessionSummary[], nextCursor?, groups: RoomGroup[], workspaces: WorkspaceGroup[] }` |
 | `sessions/watch` | `{}` | `{}`；之后推 `sessions/changed` |
-| `sessions/changed`（通知） | `{ upserts: SessionSummary[], removes: string[], groups: RoomGroup[] }` | — |
-| `session/create` | `{ name?, parentId? }` | `{ session: SessionSummary }`；带 `parentId` 时会话设置服务不在回 `unsupported`、不建 |
+| `sessions/changed`（通知） | `{ upserts: SessionSummary[], removes: string[], groups: RoomGroup[], workspaces: WorkspaceGroup[] }` | — |
+| `session/create` | `{ name?, parentId?, workspace? }` | `{ session: SessionSummary }`；带 `parentId` 时会话设置服务不在回 `unsupported`、不建；`workspace` 见下文「工作区」 |
 | `session/rename` | `{ sessionId, title }` | `{}` |
 | `session/archive` | `{ sessionId }` | `{}`，连同子会话 |
 | `session/unarchive` | `{ sessionId }` | `{}`，连同子会话，恢复成最后一轮收尾后的状态；没归档的不动 |
 | `session/delete` | `{ sessionId }` | `{}`，连同子会话，并清空它们的消息历史与长期记忆 |
 | `session/batch` | `{ op: 'archive' \| 'delete', ids }` | `{ failed: Array<{ sessionId, message }> }` |
+| `workspace/add` | `{ path }` | `{ workspace: WorkspaceGroup }`，见下文「工作区」 |
+| `workspace/remove` | `{ key }` | `{}`，见下文「工作区」 |
+| `dirs/list` | `{ path? }` | `{ path, parent?, dirs: string[] }`，见下文「工作区」 |
 | `session/config/get` | `{ sessionId }` | `{ items: SettingRow[], platform? }`，见下文「会话设置」 |
 | `session/config/update` | `{ sessionId, plugin, key, value }` | 同 `session/config/get`，另带 `unsaved?` |
 | `session/config/layers` | `{}` | `{ layers: SettingLayerInfo[], order: Array<{ name, label }> }` |
@@ -120,6 +123,13 @@ interface RoomGroup {
   accounts: number;           // 组里房间涉及的机器人账号数，多于 1 时界面在行内标出账号
   attention: number;          // 组里需要我处理的房间数（房间或它的子会话有推出、还没结的审批）
 }
+
+interface WorkspaceGroup {
+  key: string;                // 场所键：摘要 place.key 与它相同的根会话在这一组；没有场所的根会话算默认工作区
+  name: string;
+  root?: string;              // 项目工作区登记的目录（真实路径）；默认工作区没有
+  sessions: number;           // 根会话记在它下面的会话树里的会话数，含各级子会话与已归档的：取消登记会删掉这么多
+}
 ```
 
 - **`chat` 与 `place`**：子会话取根会话的。场所的类别 `window` 是 IM 的群与私聊（owner 自己的私聊也一样），`workspace` 是本机的工作区（默认工作区、项目工作区）（见 [api-session-manager](./api-session-manager.md) 的场所）。显示名：窗口取群名或对方昵称，默认工作区为「默认工作区」，项目工作区默认取文件夹名；窗口还没有场所记录时是场所键。按层读写场所时层为 `{ scope: 'place', key }`。根会话是按 ID 兜底建档的空记录（api-session-manager 的 `isUnfiled`）时没有 `place`：这类会话没有场所层，界面的「改到」不给场所。
@@ -133,6 +143,7 @@ interface RoomGroup {
 - **一组房间**：`instance` 只列这个适配器实例接管的房间，`platform` 只列这个平台还没记下实例的房间（`groups` 里没有 `instance` 的那一组），两者不同时给（同时给回 `invalidParams`）。房间表据此翻页取全一组，筛选与排序在客户端做。
 - **分组**：`groups` 是没归档的房间的分组，不受分区、搜索与分页影响。组按平台排，同平台里有实例的在前（按实例 id），没记下实例的那组在后。组名 `label` 由服务端给出，客户端不按平台名或实例 id 查表。
 - **后台**：`background: true` 只列 `background` 大于 0 的会话，已归档的与没归档的都列，运行状况的「正在运行」据此取；不与 `archived` 同时给（同时给回 `invalidParams`），只取 `true`。
+- **工作区**：`workspaces` 是工作区的各组，默认工作区在前，其后按登记先后，同样不受分区、搜索与分页影响。
 - **搜索**：`query` 按名称、标题、id 匹配，不分大小写，没取名的会话的默认名不参与匹配；也认「平台:群号」，例如 `onebot:20001` 命中 `onebot:<账号>:group:20001`。
 - **分页**：`limit` 缺省 50、最大 200；`cursor` 取上一页的 `nextCursor`，没有下一页时不给。坏的 `cursor` 回 `invalidParams`。
 
@@ -146,7 +157,16 @@ interface RoomGroup {
 
 ### 增量
 
-`sessions/watch` 之后，会话建档、改动、完成、删除，回合开始与结束，已读变化，审批推出与结算，后台任务的开始、结束与删除，以及 token 记账，都推一条 `sessions/changed`：变了的会话连同它的各级父会话给完整摘要（父会话的 `attention`、`background`、`tokens` 按子树算），删掉的给 id，另附最新的分组。建、删子会话时父会话的子会话数变了，父会话也在 `upserts` 里。推送不去重，客户端按 id 用最新一条覆盖。连接关闭即停止推送。
+`sessions/watch` 之后，会话建档、改动、完成、删除，回合开始与结束，已读变化，审批推出与结算，后台任务的开始、结束与删除，以及 token 记账，都推一条 `sessions/changed`：变了的会话连同它的各级父会话给完整摘要（父会话的 `attention`、`background`、`tokens` 按子树算），删掉的给 id，另附最新的房间分组与工作区的各组。工作区登记与取消登记同样推一条。建、删子会话时父会话的子会话数变了，父会话也在 `upserts` 里。推送不去重，客户端按 id 用最新一条覆盖。连接关闭即停止推送。
+
+### 工作区
+
+- **建在工作区里**：`session/create` 带 `workspace`（工作区的场所键）时，根会话建在这个工作区里，不给即默认工作区；没有这个工作区回 `not-found`。子会话随根会话，`workspace` 不与 `parentId` 同时给（同时给回 `invalidParams`）。
+- **登记**：`workspace/add` 的 `path` 是人给的写法（绝对路径，或 `~` 开头），经触及服务的 `checkDir` 判目录（不看会话）：不能用的回 `invalidParams`，消息就是它给的原因；这个目录的工作区正在取消登记时同样回 `invalidParams`。同一个真实路径已登记的回已有的那一组。触及服务不在时回 `unsupported`，功能位 `workspaces` 为假。
+- **取消登记**：`workspace/remove` 删掉根会话记在它下面的全部会话树（含已归档的，停下在跑的回合），再删工作区记录；文件夹里的文件不动。删会话出错时工作区照样取消登记，错回成 `internalError`、消息是删会话的错：收到它就是「已经取消登记、有会话没删干净」。默认工作区回 `invalidParams`，没有这个工作区回 `not-found`。删要等：做完之前 `workspaces` 里照样列着它，会话数随删除递减；这期间在它里面建会话、再取消登记它，都回 `not-found`。
+- **推送**：新登记与取消登记做完之后推一条 `sessions/changed`（带最新的各组）与一条 `session/config/changed`（层的列表变了）；取消登记删掉的会话不在这一条里，它们在删除途中各自推一条、进 `removes`。
+- **本机文件夹**：`dirs/list` 列一个本机文件夹下的子文件夹，给界面逐层选目录。不给 `path` 时是操作系统用户的主目录；`path` 须是绝对路径。回的 `path` 是真实路径，`parent` 是上一级（根目录没有），`dirs` 只有子文件夹的名字（不跟符号链接、不列点开头的与名字里带换行的），按名字排。相对路径、不存在、不是文件夹、读不了回 `invalidParams`。
+- **读者**：工作区的目录与列出的文件夹是本机的绝对路径，只发给这条连接的读者（owner 的客户端），不进模型的上下文。`dirs/list` 不经拒读清单；登记时的目录校验照常把受保护的目录挡在外面。
 
 ### 完成未读
 
@@ -183,7 +203,7 @@ interface SettingLayerInfo {
 ```
 
 - **层表：** `session/config/layers` 回包的 `order` 是全部层的名字与称呼，按先后（后面的压过前面的）：全局（插件配置）`global`、平台档 `platform`、平台类型档 `platformType`、场所 `place`、本会话 `session`。层表定义在 api-session-settings 的 `SESSION_LAYERS`，客户端的来源文字、先后说明与选层的称呼都按回包里的这一份，不另存。
-- **可以设的各层：** `layers` 按层表的先后：全局；各平台档（已装适配器的平台加上配置里写过的平台，卸了适配器后还能清掉）；各平台类型档（适配器声明的类型加上配置里写过的，没声明类型的平台不单列；声明了显示名的带 `label`）；全部场所（工作区在前，默认工作区最前）。场所的 `label` 不带平台：取了名的工作区写「工作区「名字」」，默认工作区写「默认工作区」，窗口写类型的显示名（没声明时写类型名）与窗口名；窗口另带 `platform`、`type`，界面在层的列表里据此补上平台。
+- **可以设的各层：** `layers` 按层表的先后：全局；各平台档（已装适配器的平台加上配置里写过的平台，卸了适配器后还能清掉）；各平台类型档（适配器声明的类型加上配置里写过的，没声明类型的平台不单列；声明了显示名的带 `label`）；全部场所（工作区在前，先后同列表里的 `workspaces`：默认工作区最前，其后按登记先后）。场所的 `label` 不带平台：取了名的工作区写「工作区「名字」」，默认工作区写「默认工作区」，窗口写类型的显示名（没声明时写类型名）与窗口名；窗口另带 `platform`、`type`，界面在层的列表里据此补上平台。
 - **哪些行：** 会话的行只列适用于它的项（字段的 `appliesTo`，不写即全部），只能设到场所为止的项（`narrowest: 'place'`）不列；全局与平台档列全部；平台类型档只列适用于房间或子会话的项；场所按它的类别列：窗口列适用于房间的项，工作区列适用于 owner 的会话的项。声明它的插件没装或没启用时不列，值保留。
 - **排序：** `composer`、`common` 在前，`advanced` 在后；同一显眼程度按声明的 `order`，没给的排在后面。`composer` 也放进输入框旁的快捷切换，同一组最多两项，多出的已退到 `common`。
 - **可选项：** 字段的 `dynamicOptions` 是来源名，客户端经 webui-server 的 `/api/models/:service` 取（插件经贡献点 `webui:options` 交的来源、`toolGroups` 与 `llm-thinking` 由宿主回答，其余合并那个服务各提供者的 `listModels()`，见 [api-webui](./api-webui.md#可选项与模型)）；`llm-ref` 字段按模型列表渲染。声明了 `dependsOn` 的行取可选项时把依赖的那一行的生效值放在 `dependency` 查询参数里（那一行没设时传它的 `actual`；模型写成条目 id `<提供者实例 id>/<模型 id>`），那一行变了就重取。
@@ -191,7 +211,7 @@ interface SettingLayerInfo {
 - **取哪几层：** 子会话按根会话取。平台档：有出生平台的按出生平台；其余按入口平台，按根会话取接管它的 id 的平台适配器，没有时取这条连接的平台；`session/config/get` 的回包另带 `platform`，就是这次取平台档用的平台，界面的来源文字照它写。平台类型档按聊天窗口的类型名，没有聊天窗口的不取。场所按会话的场所；空记录与不在会话表里的会话没有场所层。
 - **写：** `value` 给值即写入这一处，`null` 删掉这一处（全局层是恢复默认，其余层是恢复继承）。没有这一项、不合字段的值、不适用于这个会话或这一层的项、写进本会话的只能设到场所为止的项、不合法的层与没有记录的场所键回 `invalidParams`，什么都不改；`null` 不看适用范围。全局、平台档与平台类型档写进宿主的配置文档（写了 `preference` 的字段是声明它的插件的本插件偏好），先在运行态生效再落盘；落盘失败时不撤回，回包另带 `unsaved`：与插件详情保存的回执同一句（拒写与其余写入失败两句不同）。场所写进场所记录，本会话写进会话记录。
 - **`session/config/overrides`：** 一个插件实例的各项在全局之外写过的各处，按项分组：每处是一层，或某个会话的本会话层（带标题，子会话另带父会话）；子会话逐个列出。插件详情的「另有 N 处设置」用它。
-- **`session/config/changed`：** 会话设置变了（场所与会话记录上的值、字段登记增减、会话增删，即 `session-settings:changed`）或宿主配置文档变了（`host-config:changed`）时推给每条连接，不带参数；客户端重取打开着的会话的设置、层的列表与快捷切换。
+- **`session/config/changed`：** 会话设置变了（场所与会话记录上的值、字段登记增减、会话增删，即 `session-settings:changed`）、工作区登记与取消登记（见上文「工作区」）或宿主配置文档变了（`host-config:changed`）时推给每条连接，不带参数；客户端重取打开着的会话的设置、层的列表与快捷切换。
 
 ## 订阅与条目
 

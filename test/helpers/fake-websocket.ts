@@ -1,7 +1,7 @@
 import type { SessionMethod, SessionMethodParams, SessionMethodResult } from '@aalis/api-session-protocol';
 import { vi } from 'vitest';
 
-/** 自动回应的处理函数：返回值作为结果；抛错时回错误，错误带 code 时作为业务错误码 */
+/** 自动回应的处理函数：返回值作为结果；抛错时回错误，错误带 code 时作为业务错误码，带 rpc 时作为协议错误码 */
 export type FakeHandlers = {
   [M in SessionMethod]?: (params: SessionMethodParams<M>) => SessionMethodResult<M>;
 };
@@ -58,11 +58,11 @@ export class FakeWebSocket {
       try {
         this.push({ jsonrpc: '2.0', id, result: (handler as (p: unknown) => unknown)(params ?? {}) });
       } catch (err) {
-        const code = (err as { code?: string }).code;
+        const { code, rpc = -32000 } = err as { code?: string; rpc?: number };
         this.push({
           jsonrpc: '2.0',
           id,
-          error: { code: -32000, message: (err as Error).message, ...(code ? { data: { code } } : {}) },
+          error: { code: rpc, message: (err as Error).message, ...(code ? { data: { code } } : {}) },
         });
       }
     });

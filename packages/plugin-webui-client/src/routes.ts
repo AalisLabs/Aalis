@@ -76,6 +76,8 @@ const pageSegments = (ref: PageRef) => `${encodeURIComponent(ref.instance)}/${en
 export const paths = {
   home: routes.home,
   newSession: routes.newSession,
+  /** 在这个工作区（场所键）里新建会话 */
+  newSessionIn: (workspace: string) => `${routes.newSession}?${new URLSearchParams({ workspace })}`,
   session: (sessionId: string, tab?: HostPanelTab) => `/s/${encodeURIComponent(sessionId)}${tab ? `/${tab}` : ''}`,
   sessionPanel: (sessionId: string, ref: PageRef) => `/s/${encodeURIComponent(sessionId)}/p/${pageSegments(ref)}`,
   rooms: (group: RoomGroupAddress) => `/rooms?${new URLSearchParams(group)}`,

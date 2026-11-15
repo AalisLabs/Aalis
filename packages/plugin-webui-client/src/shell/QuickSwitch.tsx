@@ -8,8 +8,9 @@ import { tr } from '../language';
 import { pageAddress, pageName, usePages, withInstance } from '../pages/registry';
 import { labelOf, usePluginNames, usePlugins } from '../plugins/list';
 import { statusOf } from '../plugins/status';
-import type { RoomGroup, SessionSummary } from '../protocol/session-client';
+import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
 import { addressOf, inGroup, paths } from '../routes';
+import { placeText } from '../sessions/workspaces';
 import './QuickSwitch.css';
 
 // 快速切换：会话由会话服务按名称、id 与「平台:群号」搜（根会话，不含已归档的）；输入了字时另按名字找有自己地址的页面
@@ -21,6 +22,7 @@ const RESULT_LIMIT = 20;
 interface Found {
   sessions: SessionSummary[];
   groups: RoomGroup[];
+  workspaces: WorkspaceGroup[];
 }
 
 /** 一项结果：名字、后面那句出处与去处 */
@@ -31,8 +33,11 @@ interface Option {
   to: string;
 }
 
-function where(session: SessionSummary, groups: RoomGroup[]): string {
-  if (session.kind === 'owner') return tr('mine');
+/**
+ * 会话的出处：owner 的会话写它的场所的叫法（见 placeText：工作区同名的带区分段，没有场所的算在默认工作区）；房间写它的组名
+ */
+function where(session: SessionSummary, groups: RoomGroup[], workspaces: WorkspaceGroup[]): string {
+  if (session.kind === 'owner') return placeText(session.place, workspaces) ?? '';
   const group = groups.find(g => inGroup(session, addressOf(g)));
   return group?.label ?? session.platform ?? '';
 }
@@ -85,7 +90,7 @@ function Search({ onClose }: { onClose(): void }) {
         (session): Option => ({
           key: session.id,
           title: session.title,
-          where: where(session, found?.groups ?? []),
+          where: where(session, found?.groups ?? [], found?.workspaces ?? []),
           to: paths.session(session.id),
         }),
       ),

@@ -21,6 +21,7 @@
   font-size: var(--text-xl);
   font-weight: var(--weight-semibold);
   line-height: var(--leading-xl);
+  overflow-wrap: anywhere;
 }
 
 .dialog-body {

@@ -3,7 +3,17 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
-import { type Harness, installDialog, lists, pluginRow as plugin, renderApp, summary } from './harness.js';
+import {
+  type Harness,
+  HOME_WORKSPACE,
+  installDialog,
+  lists,
+  placeIn,
+  pluginRow as plugin,
+  renderApp,
+  summary,
+  workspace,
+} from './harness.js';
 import { snapshot } from './items.js';
 import { JOBS, NOTES, SETTINGS_PAGE } from './pages.js';
 
@@ -614,6 +624,44 @@ describe('搜索', () => {
     ]);
     type('没有这个');
     expect(within(dialog()).getByText('没有找到')).toBeTruthy();
+  });
+
+  it('owner 的会话的出处写它所在工作区的名字，没有场所的写默认工作区的', async () => {
+    stubViewport(1440);
+    const proj = workspace('w1', { name: '项目甲' });
+    const sessions = [
+      summary('a', { title: '整理周报', place: placeIn(proj) }),
+      summary('u', { title: '空记录', place: undefined }),
+    ];
+    const home = { ...HOME_WORKSPACE, name: '<默认的那一组>' };
+    app = await renderApp('/', { 'sessions/list': lists(() => sessions, [], [home, proj]) });
+    press({ key: 'k', code: 'KeyK', metaKey: true });
+    await vi.waitFor(() =>
+      expect(
+        within(dialog())
+          .getAllByRole('option')
+          .map(option => option.textContent),
+      ).toEqual(['整理周报项目甲', '空记录<默认的那一组>']),
+    );
+  });
+
+  it('同名的两个项目工作区里的会话：出处带上区分段', async () => {
+    stubViewport(1440);
+    const work = workspace('a1', { name: 'app', root: '/zz/work/app' });
+    const personal = workspace('a2', { name: 'app', root: '/zz/personal/app' });
+    const sessions = [
+      summary('a', { title: '周报甲', place: placeIn(work) }),
+      summary('b', { title: '周报乙', place: placeIn(personal) }),
+    ];
+    app = await renderApp('/', { 'sessions/list': lists(() => sessions, [], [HOME_WORKSPACE, work, personal]) });
+    press({ key: 'k', code: 'KeyK', metaKey: true });
+    await vi.waitFor(() =>
+      expect(
+        within(dialog())
+          .getAllByRole('option')
+          .map(option => option.textContent),
+      ).toEqual(['周报甲app · work', '周报乙app · personal']),
+    );
   });
 
   it('页面表与插件列表没取到时写明原因', async () => {

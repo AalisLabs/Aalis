@@ -65,8 +65,13 @@
   white-space: nowrap;
 }
 
+/* 出处最多占半行，放不下省尾巴：工作区的名字可以很长，不把前面的名字挤没 */
 .quick-switch-where {
   flex-shrink: 0;
+  max-width: 50%;
+  overflow: hidden;
   font-size: var(--text-xs);
   color: var(--color-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

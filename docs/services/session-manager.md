@@ -102,7 +102,7 @@ interface SessionInfo {
 }
 ```
 
-`kind` 只按 `parentId` 与出生平台推出（参考实现的私有函数 `describeSession`），新建、建档、补记来源字段与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信。会话种类由纯函数 `sessionKind({ parentId, originPlatform })` 给出：有父会话为 `task`，有出生平台的为 `room`（IM 房间，含 owner 自己的 QQ 私聊），其余为 `owner`。会话列表的分区（`room` 的进「IM 房间」，其余进「我的会话」，子会话随根会话）、会话设置字段的 `appliesTo` 与会话协议的会话种类都按它。`owner` 只表示「没有出生平台」：包括 `mcp-server`、`workflow::<id>` 与定时任务指定的目标会话，并不都是 owner 本人在说话，不能拿来判断「owner 在场」。
+`kind` 只按 `parentId` 与出生平台推出（参考实现的私有函数 `describeSession`），新建、建档、补记来源字段与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信。会话种类由纯函数 `sessionKind({ parentId, originPlatform })` 给出：有父会话为 `task`，有出生平台的为 `room`（IM 房间，含 owner 自己的 QQ 私聊），其余为 `owner`。会话列表的分区（`room` 的进「IM 房间」，其余进「我的」（`owner`），子会话随根会话）、会话设置字段的 `appliesTo` 与会话协议的会话种类都按它。`owner` 只表示「没有出生平台」：包括 `mcp-server`、`workflow::<id>` 与定时任务指定的目标会话，并不都是 owner 本人在说话，不能拿来判断「owner 在场」。
 
 ### 2.3 事件 augmentation（`index.ts`）
 
@@ -198,11 +198,11 @@ interface SessionInfo {
 
 | 消费方 | 用法 | file:line |
 | --- | --- | --- |
-| `plugin-session-settings` | 场所层与本会话层的值存在场所与会话记录的 `metadata` 里（`listPlaces`、`updatePlace`、`updateSession`），按 `placeOf` 与 `isUnfiled` 定一个会话取哪几层；在会话管理收录不了的会话上写本会话层时先 `ensureSession` 建档；听 `session:created`、`session:deleted` 推设置变化 | `plugin-session-settings/src/provider.ts` |
+| `plugin-session-settings` | 场所层与本会话层的值存在场所与会话记录的 `metadata` 里（`listPlaces`、`updatePlace`、`updateSession`），可设的层里各工作区的先后照 `listWorkspaces`，按 `placeOf` 与 `isUnfiled` 定一个会话取哪几层；在会话管理收录不了的会话上写本会话层时先 `ensureSession` 建档；听 `session:created`、`session:deleted` 推设置变化 | `plugin-session-settings/src/provider.ts` |
 | `plugin-gateway` | 入站相位之前等 `recordInbound`，之后记下 `generationOf`、交给 agent 之前再比（§2.5）；按 `getSession` 与 `roomClass` 判目标会话的房间类别，`owner-only` 的跳过触发与流控两个相位（结构性放行；可选依赖，缺席时全部照常走） | `plugin-gateway/src/index.ts` |
 | `plugin-agent` | 按 `getSession` 判会话与它的根会话；`session:deleted` 时中止这个会话的回合并等它收尾；`handleMessage` 入口记下 `generationOf`、交给通道之前再比（§2.5） | `plugin-agent/src/index.ts` |
 | `plugin-subtask` | `createChildSession(parentId, { inputContext: task, metadata })` 派发子任务（metadata 里是会话设置的 `childMetadata`）；`agent:turn:after` 里 `completeSession()` 回报父会话；按 `status` 与 `lastTurn` 报子任务的状态，交回结果后闲置到期 `deleteSession()` | `plugin-subtask/src/index.ts` |
-| `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2） | `plugin-session-server/src/sessions.ts` |
+| `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7） | `plugin-session-server/src/sessions.ts` |
 | `plugin-memory-summary` | 选摘要模板读会话记录与 `roomClass`（可选依赖，缺席时用工作模板） | `plugin-memory-summary/src/index.ts` |
 | `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；可选依赖，缺席时按 `internal` 照旧内联 | `plugin-file-reader/src/index.ts` |
 | `plugin-trigger-policy`、`plugin-trigger-laya`、`plugin-flow-control` | 按 `fromElsewhere` 认出从别的平台往房间里插话，直接放行 | 各自的 `src/index.ts` |

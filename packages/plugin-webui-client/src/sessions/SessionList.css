@@ -52,35 +52,74 @@
   overflow-wrap: anywhere;
 }
 
-.room-group-header {
+/* 组头（工作区与房间的组）与分区的标题行：右侧是组或分区的操作 */
+.session-group-header {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   padding-right: var(--space-2);
 }
 
-.room-group-label,
-.room-group-count {
+.session-section-title {
+  flex: 1;
+}
+
+.session-group-label,
+.session-group-count {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.room-group-label {
+.session-group-label {
   min-width: 0;
 }
 
-.room-group-count {
-  flex-shrink: 0;
+/*
+ * 工作区组头的一行字。会话数排在名字后面，整段放不下时折到第二行、被裁掉，让出的宽度归名字。名字与同名时的区分段各占
+ * 一格，宽度不够时各自省尾巴：两格从零起平分宽度，短的那个不到一半时整段留着、余下的归长的，两个都超过一半时各留一半。
+ * 两样都留得下一截，同名的两组分得出来
+ */
+.workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-1);
+  min-width: 0;
+  height: var(--leading-xs);
+  overflow: hidden;
+}
+
+.workspace-name {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, auto);
+  justify-content: start;
+  column-gap: var(--space-1);
+  max-width: 100%;
+}
+
+.workspace-name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-group-count,
+.session-group-hint {
   font-weight: var(--weight-regular);
   color: var(--color-text-3);
 }
 
-.room-group-count::before {
+.session-group-count {
+  flex-shrink: 0;
+}
+
+.session-group-count::before,
+.session-group-hint::before {
   content: "· ";
 }
 
-.room-group-attention {
+.session-group-attention {
   display: flex;
 }
 

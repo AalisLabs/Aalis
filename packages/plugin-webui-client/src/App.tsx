@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Navigate, Outlet, Route, Routes } from 'react-router';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import { AppearanceProvider } from './appearance';
 import { HistoryTrail } from './back';
 import { BackgroundProvider } from './background/tasks';
@@ -22,6 +22,7 @@ import { SessionActionsProvider } from './sessions/actions';
 import { MineProvider } from './sessions/mine';
 import { RoomsPage } from './sessions/RoomsPage';
 import { SessionList } from './sessions/SessionList';
+import { WorkspaceActionsProvider } from './sessions/workspaces';
 import { SettingsDirectory, SettingsHome, SettingsSection } from './settings/SettingsArea';
 import { Shell, usePhone } from './shell/Shell';
 import { NewSession, SessionRoute } from './workbench/Workbench';
@@ -38,59 +39,61 @@ export function App({ session, admin }: { session: SessionClient; admin: AdminCl
               <PagesProvider>
                 <AttentionProvider>
                   <MineProvider>
-                    <BackgroundProvider>
-                      <AppearanceProvider>
-                        <HistoryTrail>
-                          <Routes>
-                            <Route element={<Shell />}>
-                              <Route
-                                element={
-                                  <>
-                                    <SessionList />
-                                    <Outlet />
-                                  </>
-                                }
-                              >
-                                <Route path={routes.home} element={<NewSession />} />
-                                <Route path={routes.newSession} element={<NewSessionOnPhone />} />
-                                <Route path={routes.session} element={<SessionRoute />} />
-                                <Route path={routes.sessionTab} element={<SessionRoute />} />
-                                <Route path={routes.sessionPanel} element={<SessionRoute />} />
-                                <Route path={routes.rooms} element={<RoomsPage />} />
+                    <WorkspaceActionsProvider>
+                      <BackgroundProvider>
+                        <AppearanceProvider>
+                          <HistoryTrail>
+                            <Routes>
+                              <Route element={<Shell />}>
+                                <Route
+                                  element={
+                                    <>
+                                      <SessionList />
+                                      <Outlet />
+                                    </>
+                                  }
+                                >
+                                  <Route path={routes.home} element={<NewSession />} />
+                                  <Route path={routes.newSession} element={<NewSessionOnPhone />} />
+                                  <Route path={routes.session} element={<SessionRoute />} />
+                                  <Route path={routes.sessionTab} element={<SessionRoute />} />
+                                  <Route path={routes.sessionPanel} element={<SessionRoute />} />
+                                  <Route path={routes.rooms} element={<RoomsPage />} />
+                                </Route>
+                                <Route path={routes.page} element={<PluginPage />} />
+                                <Route path={routes.health} element={<HealthPage />} />
+                                <Route path={routes.healthLogs} element={<HealthPage />} />
+                                <Route
+                                  element={
+                                    <>
+                                      <PluginTree />
+                                      <Outlet />
+                                    </>
+                                  }
+                                >
+                                  <Route path={routes.plugins} element={<PluginsHome />} />
+                                  <Route path={routes.market} element={<Market />} />
+                                  <Route path={routes.plugin} element={<PluginDetail />} />
+                                </Route>
+                                <Route
+                                  element={
+                                    <>
+                                      <SettingsDirectory />
+                                      <Outlet />
+                                    </>
+                                  }
+                                >
+                                  <Route path={routes.settings} element={<SettingsHome />} />
+                                  <Route path={routes.settingsSection} element={<SettingsSection />} />
+                                  <Route path={routes.settingsPage} element={<SettingsSection />} />
+                                </Route>
+                                <Route path="*" element={<Navigate to={paths.home} replace />} />
                               </Route>
-                              <Route path={routes.page} element={<PluginPage />} />
-                              <Route path={routes.health} element={<HealthPage />} />
-                              <Route path={routes.healthLogs} element={<HealthPage />} />
-                              <Route
-                                element={
-                                  <>
-                                    <PluginTree />
-                                    <Outlet />
-                                  </>
-                                }
-                              >
-                                <Route path={routes.plugins} element={<PluginsHome />} />
-                                <Route path={routes.market} element={<Market />} />
-                                <Route path={routes.plugin} element={<PluginDetail />} />
-                              </Route>
-                              <Route
-                                element={
-                                  <>
-                                    <SettingsDirectory />
-                                    <Outlet />
-                                  </>
-                                }
-                              >
-                                <Route path={routes.settings} element={<SettingsHome />} />
-                                <Route path={routes.settingsSection} element={<SettingsSection />} />
-                                <Route path={routes.settingsPage} element={<SettingsSection />} />
-                              </Route>
-                              <Route path="*" element={<Navigate to={paths.home} replace />} />
-                            </Route>
-                          </Routes>
-                        </HistoryTrail>
-                      </AppearanceProvider>
-                    </BackgroundProvider>
+                            </Routes>
+                          </HistoryTrail>
+                        </AppearanceProvider>
+                      </BackgroundProvider>
+                    </WorkspaceActionsProvider>
                   </MineProvider>
                 </AttentionProvider>
               </PagesProvider>
@@ -102,7 +105,8 @@ export function App({ session, admin }: { session: SessionClient; admin: AdminCl
   );
 }
 
-/** 手机上新会话是第一层之后的第二层；桌面上首页就是新会话 */
+/** 手机上新会话是第一层之后的第二层；桌面上首页就是新会话，查询串（建在哪个工作区）跟过去 */
 function NewSessionOnPhone() {
-  return usePhone() ? <NewSession /> : <Navigate to={paths.home} replace />;
+  const { search } = useLocation();
+  return usePhone() ? <NewSession /> : <Navigate to={paths.home + search} replace />;
 }

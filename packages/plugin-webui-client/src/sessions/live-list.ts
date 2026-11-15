@@ -2,7 +2,12 @@ import type { SessionNotificationParams } from '@aalis/api-session-protocol';
 import type { Localized } from '@aalis/schema-i18n';
 import { useEffect, useState } from 'react';
 import { useSessionClient } from '../connection';
-import { ConnectionLostError, type RoomGroup, type SessionSummary } from '../protocol/session-client';
+import {
+  ConnectionLostError,
+  type RoomGroup,
+  type SessionSummary,
+  type WorkspaceGroup,
+} from '../protocol/session-client';
 import { inGroup } from '../routes';
 import { STATUS_ORDER, statusOf } from './status';
 
@@ -49,8 +54,9 @@ interface ListState {
   key: string;
   /** 取到以前为 undefined */
   sessions?: SessionSummary[];
-  /** 没归档的房间的分组，随每次取数与推送更新 */
+  /** 没归档的房间的分组与工作区的各组，随每次取数与推送更新 */
   groups: RoomGroup[];
+  workspaces: WorkspaceGroup[];
   error?: Error;
 }
 
@@ -60,18 +66,20 @@ export function useSessionList(query: SessionListQuery) {
   const [attempt, setAttempt] = useState(0);
   // 换了范围或重试时，上一次的结果与错误都不再显示
   const key = `${scopeKey}#${attempt}`;
-  const [state, setState] = useState<ListState>({ key, groups: [] });
+  const [state, setState] = useState<ListState>({ key, groups: [], workspaces: [] });
 
   useEffect(() => {
     const scope = JSON.parse(scopeKey) as SessionListQuery;
     let rows: Map<string, SessionSummary> | undefined;
     let groups: RoomGroup[] = [];
+    let workspaces: WorkspaceGroup[] = [];
     /** 取数途中收到的增量，取完以后按先后补上 */
     let pending: Change[] | undefined;
     let generation = 0;
     let disposed = false;
 
-    const publish = (error?: Error) => setState({ key, sessions: rows && sorted(scope, rows.values()), groups, error });
+    const publish = (error?: Error) =>
+      setState({ key, sessions: rows && sorted(scope, rows.values()), groups, workspaces, error });
 
     const apply = (change: Change, into: Map<string, SessionSummary>) => {
       for (const s of change.upserts) {
@@ -80,6 +88,7 @@ export function useSessionList(query: SessionListQuery) {
       }
       for (const id of change.removes) into.delete(id);
       groups = change.groups;
+      workspaces = change.workspaces;
     };
 
     async function load(): Promise<void> {
@@ -96,6 +105,7 @@ export function useSessionList(query: SessionListQuery) {
             if (stale()) return;
             for (const s of page.sessions) fetched.set(s.id, s);
             groups = page.groups;
+            workspaces = page.workspaces;
             cursor = page.nextCursor;
             pages++;
           } while (cursor !== undefined);
@@ -134,6 +144,6 @@ export function useSessionList(query: SessionListQuery) {
     };
   }, [client, scopeKey, key]);
 
-  const current = state.key === key ? state : { key, groups: [] };
+  const current = state.key === key ? state : { key, groups: [], workspaces: [] };
   return { ...current, retry: () => setAttempt(n => n + 1) };
 }

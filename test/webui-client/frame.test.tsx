@@ -18,6 +18,7 @@ import {
   type FakeRest,
   group,
   type Harness,
+  HOME_WORKSPACE,
   installDialog,
   language,
   lists,
@@ -1005,7 +1006,7 @@ describe('宿主数据能力', () => {
   ];
 
   for (const { title, capability, message, method, params, value } of CASES) {
-    it(`${title}：申请了 ${capability} 时转发 ${method}，参数逐字对上，sessions.list 的结果不带 groups`, async () => {
+    it(`${title}：申请了 ${capability} 时转发 ${method}，参数逐字对上，sessions.list 的结果不带 groups 与 workspaces`, async () => {
       app = await renderApp(ROSTER_PATH, handlers, rosterRest());
       const peer = await connect();
       const before = requests(method).length;
@@ -1022,10 +1023,10 @@ describe('宿主数据能力', () => {
     });
   }
 
-  it('sessions.changed：申请了 sessions:read 的框架挂载起收到（不带 groups）；没申请的收不到', async () => {
+  it('sessions.changed：申请了 sessions:read 的框架挂载起收到（不带 groups 与 workspaces）；没申请的收不到', async () => {
     app = await renderApp(ROSTER_PATH, handlers, rosterRest());
     const roster = await connect();
-    const change = { upserts: [summary('c')], removes: ['d'], groups: [group('zz-im')] };
+    const change = { upserts: [summary('c')], removes: ['d'], groups: [group('zz-im')], workspaces: [HOME_WORKSPACE] };
     act(() => server().notify('sessions/changed', change));
     expect(roster.received.filter(message => message.type === 'sessions.changed')).toEqual([
       { type: 'sessions.changed', upserts: change.upserts, removes: change.removes },

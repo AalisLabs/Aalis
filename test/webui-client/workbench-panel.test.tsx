@@ -9,6 +9,7 @@ import {
   choose,
   type FakeRest,
   type Harness,
+  HOME_WORKSPACE,
   INIT,
   installDialog,
   LAYER_ORDER,
@@ -16,12 +17,14 @@ import {
   main,
   optionsOf,
   panelClosers,
+  placeIn,
   pluginRow,
   renderApp,
   requests,
   restCalls,
   server,
   summary,
+  workspace,
 } from './harness.js';
 import { plan, push, row, snapshot, toolCall, turn, usage, userMessage } from './items.js';
 import { hostTab, layoutStore } from './pages.js';
@@ -619,6 +622,24 @@ describe('右侧面板与会话头', () => {
     expect(await headOf({ parentId: 'root', ancestors: [{ id: 'root', title: '根' }] })).toBeUndefined();
   });
 
+  it('会话头的副信息：同名的项目工作区带上区分段，与左栏是同一个叫法', async () => {
+    const work = workspace('a1', { name: 'app', root: '/zz/work/app' });
+    const personal = workspace('a2', { name: 'app', root: '/zz/personal/app' });
+    app = await renderApp('/s/s1', {
+      'sessions/list': lists(() => [], [], [HOME_WORKSPACE, work, personal]),
+      'session/subscribe': () => snapshot([], { session: { place: placeIn(work) } }),
+    });
+    await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('app · work'));
+  });
+
+  it('会话头的副信息：没有场所的根会话（空记录）写默认工作区，与左栏把它放在哪一组、搜索结果的出处一致', async () => {
+    app = await renderApp('/s/s1', {
+      'sessions/list': lists(() => [], [], [HOME_WORKSPACE]),
+      'session/subscribe': () => snapshot([], { session: { place: undefined } }),
+    });
+    await vi.waitFor(() => expect(document.querySelector('.panel-meta')?.textContent).toBe('默认工作区'));
+  });
+
   it('会话头的副信息：窗口的类型写适配器声明的显示名，与设置的层列表同一个来源', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
@@ -726,6 +747,7 @@ describe('右侧面板与会话头', () => {
         upserts: [summary('s1', { title: '整理周报', childCount: 1, tokens: { input: 20_000, output: 1_000 } })],
         removes: [],
         groups: [],
+        workspaces: [HOME_WORKSPACE],
       }),
     );
     expect(panel().getByText(/^累计/).textContent).toBe('累计输入 20k，输出 1k（含子会话）');
@@ -734,6 +756,7 @@ describe('右侧面板与会话头', () => {
         upserts: [summary('s1', { title: '整理周报' })],
         removes: [],
         groups: [],
+        workspaces: [HOME_WORKSPACE],
       }),
     );
     expect(panel().queryByText(/^累计/)).toBeNull();
@@ -1612,7 +1635,10 @@ describe('右侧面板与会话头', () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([userMessage('u1', '在吗'), turn('t1', { outcome: 'replied' }), toolCall('c1', 'exec')]),
-      initialize: () => ({ ...INIT, features: { send: true, rewind: false, compress: false, settings: true } }),
+      initialize: () => ({
+        ...INIT,
+        features: { send: true, rewind: false, compress: false, settings: true, workspaces: false },
+      }),
       'session/config/get': () => ({ items: [] }),
     });
     await main().findByRole('region', { name: '对话' });

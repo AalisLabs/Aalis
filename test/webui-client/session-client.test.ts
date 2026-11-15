@@ -28,7 +28,7 @@ const init: SessionMethodResult<'initialize'> = {
   server: { name: 'server' },
   identity: { platform: 'webui', userId: 'console' },
   surface: 'webui',
-  features: { send: true, rewind: false, compress: true, settings: true },
+  features: { send: true, rewind: false, compress: true, settings: true, workspaces: false },
 };
 
 function snapshot(sessionId: string, epoch: string, seq: number): Snapshot {
@@ -116,8 +116,8 @@ describe('握手与请求', () => {
     });
     socket.reply('initialize', init);
     await vi.waitFor(() => expect(socket.frames.map(f => f.method)).toEqual(['initialize', 'sessions/list']));
-    socket.reply('sessions/list', { sessions: [], groups: [] });
-    await expect(listed).resolves.toEqual({ sessions: [], groups: [] });
+    socket.reply('sessions/list', { sessions: [], groups: [], workspaces: [] });
+    await expect(listed).resolves.toEqual({ sessions: [], groups: [], workspaces: [] });
     expect(client.state.status).toBe('open');
   });
 
@@ -267,10 +267,14 @@ describe('连接级推送', () => {
     client.on('sessions/changed', changed);
     client.on('features/changed', features);
     await vi.waitFor(() => socket.request('sessions/watch'));
-    socket.notify('sessions/changed', { upserts: [], removes: ['a'], groups: [] });
-    socket.notify('features/changed', { features: { send: true, rewind: true, compress: false, settings: false } });
-    expect(changed).toHaveBeenCalledWith({ upserts: [], removes: ['a'], groups: [] });
-    expect(features).toHaveBeenCalledWith({ features: { send: true, rewind: true, compress: false, settings: false } });
+    socket.notify('sessions/changed', { upserts: [], removes: ['a'], groups: [], workspaces: [] });
+    socket.notify('features/changed', {
+      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false },
+    });
+    expect(changed).toHaveBeenCalledWith({ upserts: [], removes: ['a'], groups: [], workspaces: [] });
+    expect(features).toHaveBeenCalledWith({
+      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false },
+    });
   });
 
   it('有人关心后台任务时发 background/watch，只发一次；重连后与 sessions/watch 在同一处重发', async () => {

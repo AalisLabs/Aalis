@@ -8,6 +8,7 @@ import {
   choose,
   group,
   type Harness,
+  HOME_WORKSPACE,
   INIT,
   installDialog,
   LAYER_ORDER,
@@ -79,11 +80,12 @@ function serveRooms(params: SessionMethodParams<'sessions/list'>) {
       sessions: ROOMS.slice(offset, next),
       nextCursor: next < ROOMS.length ? String(next) : undefined,
       groups: GROUPS,
+      workspaces: [HOME_WORKSPACE],
     };
   }
   if (params.platform === 'onebot')
-    return { sessions: [room('legacy', undefined, { title: '旧房间' })], groups: GROUPS };
-  return { sessions: [], groups: GROUPS };
+    return { sessions: [room('legacy', undefined, { title: '旧房间' })], groups: GROUPS, workspaces: [HOME_WORKSPACE] };
+  return { sessions: [], groups: GROUPS, workspaces: [HOME_WORKSPACE] };
 }
 
 const names = () =>
@@ -139,7 +141,7 @@ describe('房间表', () => {
     // 平台自定的类型名（这里的 channel）照样列出、原样写
     const channel = room('c1', 'im-a', { title: '公告频道', chat: { type: 'channel', multiParty: true } });
     app = await renderApp('/rooms?instance=im-a&status=error', {
-      'sessions/list': () => ({ sessions: [...ROOMS, channel], groups: GROUPS }),
+      'sessions/list': () => ({ sessions: [...ROOMS, channel], groups: GROUPS, workspaces: [HOME_WORKSPACE] }),
     });
     await vi.waitFor(() => expect(names()).toEqual(['技术交流']));
     choose(screen.getByRole('combobox', { name: '状态' }), '全部');
@@ -209,7 +211,7 @@ describe('房间表', () => {
       }),
     ];
     app = await renderApp('/rooms?instance=im-a', {
-      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS }),
+      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS, workspaces: [HOME_WORKSPACE] }),
       'session/config/layer/get': () => ({ items: rows }),
       'session/config/layer/update': () => ({ items: rows }),
       'session/config/layers': () => ({
@@ -242,7 +244,7 @@ describe('房间表', () => {
   it('功能位 settings 为假：没有「场所设置」与去「会话默认」的提示', async () => {
     app = await renderApp('/rooms?instance=im-a', {
       initialize: () => ({ ...INIT, features: { ...INIT.features, settings: false } }),
-      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS }),
+      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS, workspaces: [HOME_WORKSPACE] }),
     });
     await vi.waitFor(() => expect(names()).toHaveLength(4));
     expect(screen.queryByRole('button', { name: '场所设置' })).toBeNull();
@@ -251,7 +253,7 @@ describe('房间表', () => {
 
   it('「场所设置」开着时会话设置服务下线（功能位 settings 变假）：对话框关掉，不留只有标题的空框', async () => {
     app = await renderApp('/rooms?instance=im-a', {
-      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS }),
+      'sessions/list': () => ({ sessions: ROOMS, groups: GROUPS, workspaces: [HOME_WORKSPACE] }),
       'session/config/layer/get': () => ({
         items: [settingRow('persona', { field: { type: 'string', label: '人设' } })],
       }),
@@ -266,7 +268,11 @@ describe('房间表', () => {
   it('多账号的组有账号列', async () => {
     const multi = [group('im-a', { label: 'QQ 主号', rooms: 1, accounts: 2 })];
     app = await renderApp('/rooms?instance=im-a', {
-      'sessions/list': () => ({ sessions: [room('g1', 'im-a', { title: '读书会', account: '10002' })], groups: multi }),
+      'sessions/list': () => ({
+        sessions: [room('g1', 'im-a', { title: '读书会', account: '10002' })],
+        groups: multi,
+        workspaces: [HOME_WORKSPACE],
+      }),
     });
     await vi.waitFor(() => expect(names()).toEqual(['读书会']));
     expect(screen.getByRole('columnheader', { name: '账号' })).toBeTruthy();

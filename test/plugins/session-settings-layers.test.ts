@@ -415,4 +415,27 @@ describe('可设的层', () => {
     expect(warns.filter(w => w.includes('a:b'))).toHaveLength(1);
     expect(warns.filter(w => w.includes('sessionConfig.types'))).toHaveLength(1);
   });
+
+  it('工作区按登记先后排（与会话列表里的先后一致），不按键', async () => {
+    const workspace = (key: string, createdAt: number) => ({
+      key,
+      kind: 'workspace',
+      root: `/zz/${key}`,
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const { admin } = await setup({
+      places: {
+        'workspace:zz-c': workspace('workspace:zz-c', 1),
+        'workspace:zz-a': workspace('workspace:zz-a', 2),
+        'workspace:zz-b': workspace('workspace:zz-b', 3),
+      },
+    });
+    expect(admin.layers().flatMap(({ layer }) => (layer.scope === 'place' ? [layer.key] : []))).toEqual([
+      DEFAULT_PLACE,
+      'workspace:zz-c',
+      'workspace:zz-a',
+      'workspace:zz-b',
+    ]);
+  });
 });

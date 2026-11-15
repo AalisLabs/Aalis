@@ -1,7 +1,7 @@
 import type { HostPanelTab, PageRef } from '@aalis/api-webui';
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, LoaderCircle, PanelRight } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { useBack } from '../back';
 import { TaskLog, taskName } from '../background/Background';
 import { useBackground } from '../background/tasks';
@@ -21,8 +21,10 @@ import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import { RequestError, type SessionSummary, unlessLost } from '../protocol/session-client';
 import { paths, useSessionAddress } from '../routes';
 import { useSessionActions } from '../sessions/actions';
+import { useMine } from '../sessions/mine';
 import { BackgroundStatus, backgroundLabel } from '../sessions/status';
-import { type LayerInfo, typeText, useLayers } from '../settings/layers';
+import { placeText, workspaceHints, workspaceLabel } from '../sessions/workspaces';
+import { typeText, useLayers } from '../settings/layers';
 import { useSettingRows } from '../settings/setting-rows';
 import { SessionGate } from '../shell/SessionGate';
 import { Main, usePhone, useShell } from '../shell/Shell';
@@ -38,31 +40,71 @@ import './Workbench.css';
 
 // 会话工作台：头部（标题、场所与平台、回合进行中的运行指示、后台工作数、用量、全部折叠、会话面板、更多）、时间线、
 // 排着的消息、输入框与右侧面板。子会话的标题前写各级父会话，可以逐层退回。后台任务的日志桌面上在「后台」标签里，手机上从底部全屏弹出。
-// 首页与 /new 是空白的新会话：发出第一条消息时先建会话，再打开它；桌面的首页上方是「开始使用」（没有能对话的模型时）与
-// 「需要处理」的摘要（手机上它们在第一层）
+// 首页与 /new 是空白的新会话：发出第一条消息时先建会话，再打开它；地址带 workspace（场所键）时建在那个工作区里，它已不在
+// 列表里时按默认工作区建。桌面的首页上方是「开始使用」（没有能对话的模型时）与「需要处理」的摘要（手机上它们在第一层）
 
 export function NewSession() {
+  const [params] = useSearchParams();
+  const { workspaces, sessions } = useMine();
+  const asked = params.get('workspace') ?? undefined;
+  const workspace = workspaces.find(each => each.key === asked);
+  return (
+    <NewSessionPage
+      title={
+        workspace
+          ? tr('newSessionAt', { name: workspaceLabel(workspace, workspaceHints(workspaces)) })
+          : tr('newSession')
+      }
+      // 列表还没取到时认不出地址里的工作区还在不在：照它建，在不在由服务端判；取到了、里面没有它，按默认工作区建
+      target={workspace?.key ?? (sessions === undefined ? asked : undefined)}
+      home={workspaces[0]?.key}
+    />
+  );
+}
+
+/**
+ * 新会话页的正文：要建在哪个工作区（target，不给即默认工作区）、默认工作区的键（home）与标题由上一层算好交来。订阅会话
+ * 列表的是上一层，列表每来一条推送它重渲染一次；交下来的三样没变时这里不跟着（输入框、「开始使用」与「需要处理」都在这里）
+ */
+const NewSessionPage = memo(function NewSessionPage({
+  title,
+  target,
+  home,
+}: {
+  title: string;
+  target?: string;
+  home?: string;
+}) {
   const client = useSessionClient();
   const navigate = useNavigate();
   const phone = usePhone();
-  // 建好了、消息没发出去时，再发用同一个会话，不另建
-  const created = useRef<string>(undefined);
+  // 建好了、消息没发出去时，再发用同一个会话，不另建；换了工作区的另建，各记各的（同一页里换着查询串来回，回到先前
+  // 那个工作区再发，用的是那时在它里面建好的）。是不是同一处：这一次要的与建它时要的一样（都不带，或带同一个键），或
+  // 这一次要建在的工作区（不带即默认工作区的键）就是服务端回的、它实际落在的那个。后一半认的是「不带」与「带着默认
+  // 工作区的键」同一处：先在不带工作区的页面建、再到带着默认工作区的键的页面发，列表还没到时也认得出；反过来
+  // 要等列表到了、知道默认工作区的键才认得出
+  const created = useRef<Array<{ asked?: string; place?: string; id: string }>>([]);
   const send = async (content: string, attachments: OutgoingAttachment[]) => {
-    created.current ??= (await client.request('session/create', {})).session.id;
-    await client.request('turn/send', { sessionId: created.current, content, attachments });
+    let made = created.current.find(each => each.asked === target || each.place === (target ?? home));
+    if (!made) {
+      const { session } = await client.request('session/create', target === undefined ? {} : { workspace: target });
+      made = { asked: target, place: session.place?.key, id: session.id };
+      created.current.push(made);
+    }
+    await client.request('turn/send', { sessionId: made.id, content, attachments });
     clearSent(NEW_SESSION, content);
-    navigate(paths.session(created.current));
+    navigate(paths.session(made.id));
   };
   return (
     <Main>
-      <Panel title={tr('newSession')} back={paths.home} footer={<Composer sessionId={NEW_SESSION} send={send} />}>
+      <Panel title={title} back={paths.home} footer={<Composer sessionId={NEW_SESSION} send={send} />}>
         {!phone && <GetStarted />}
         {!phone && <AttentionSummary />}
         <SessionGate>{null}</SessionGate>
       </Panel>
     </Main>
   );
-}
+});
 
 export function SessionRoute() {
   const { sessionId, tab, panel } = useSessionAddress() as { sessionId: string; tab?: HostPanelTab; panel?: PageRef };
@@ -86,13 +128,17 @@ function SessionTitle({ summary }: { summary: SessionSummary }) {
 }
 
 /**
- * 头部的副信息：场所是窗口的写「类型 · 平台」（类型的写法同设置的层列表，见 typeText），是工作区的写场所的显示名。子会话的
- * 标题前已写着各级父会话，不另写
+ * 根会话头部的副信息：场所是窗口的写「类型 · 平台」（类型的写法同设置的层列表，见 typeText），其余写场所的叫法（见 placeText：
+ * 工作区同名的带区分段，没有场所的算在默认工作区，与左栏一致）。自成一个组件：工作区的叫法取自会话列表，列表每来一条推送
+ * 订阅它的组件就重渲染一次，订阅放在会话页上会带着整页时间线一起
  */
-function whereOf(summary: SessionSummary, layers: readonly LayerInfo[]): string | undefined {
-  if (summary.parentId) return undefined;
-  const head =
-    summary.place?.kind === 'window' ? typeText(layers, summary.platform, summary.chat?.type) : summary.place?.name;
+function Where({ summary }: { summary: SessionSummary }) {
+  const inWindow = summary.place?.kind === 'window';
+  const layers = useLayers(inWindow);
+  const { workspaces } = useMine();
+  const head = inWindow
+    ? typeText(layers.value?.layers ?? [], summary.platform, summary.chat?.type)
+    : placeText(summary.place, workspaces);
   return [head, summary.platform].filter(Boolean).join(' · ');
 }
 
@@ -114,7 +160,6 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   const composer = useRef<ComposerHandle>(null);
   const fold = useFold();
   const { summary, usage, plan } = live;
-  const layers = useLayers(summary?.place?.kind === 'window' && !summary.parentId);
   const { tasks, error: backgroundError } = useBackground();
   const own = useMemo(
     () => [...(tasks?.values() ?? [])].filter(task => task.sessionId === sessionId),
@@ -141,12 +186,14 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
     });
   }, [client, sessionId, turnId, toast, sessions]);
 
-  // Esc 停止正在跑的一轮；弹层（对话框、菜单、抽屉）先拦下自己的 Esc
+  // Esc 停止正在跑的一轮；弹层先拦下自己的 Esc：菜单、抽屉自己取消这次按键；模态对话框开着时这次 Esc 归它，不论焦点在哪
+  // （焦点可以落在页面上：框里按下的按钮随即不可用、有焦点的元素被移走、人点了框里不能聚焦的文字，这时按键的目标是 body）。
+  // 按住不放的自动重复不算：第一下关掉了弹层，后面的几下落在页面上，不是来停这一轮的
   useEffect(() => {
     if (!running) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || composing(event)) return;
-      if (event.target instanceof Element && event.target.closest('dialog')) return;
+      if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || composing(event)) return;
+      if (document.querySelector('dialog[open]')) return;
       event.preventDefault();
       stop();
     };
@@ -224,7 +271,8 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
       <Main>
         <Panel
           title={summary && <SessionTitle summary={summary} />}
-          meta={summary && whereOf(summary, layers.value?.layers ?? [])}
+          // 子会话的标题前已写着各级父会话，不另写场所
+          meta={summary && !summary.parentId && <Where summary={summary} />}
           back={parent ? paths.session(parent.id) : paths.home}
           anchor="end"
           banner={summary?.kind === 'room' && tr('ownerInRoom', { room: summary.title })}

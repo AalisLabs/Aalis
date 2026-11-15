@@ -1,0 +1,40 @@
+.folder-location {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--color-text-3);
+}
+
+/*
+ * 列出来之后占固定的高度：文件夹多时列表自己滚，路径框与按钮行留在视野里（手机上同一个对话框）；少时也不收，
+ * 换了列表按钮行不会挪到原先各行所在的位置上（双击进一层的第二下不会落到挪上来的按钮上）
+ */
+.folder-list {
+  height: min(20rem, 40dvh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.folder-list button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--row-1line);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  text-align: left;
+  color: var(--color-text);
+  background: none;
+}
+
+.folder-list button:hover {
+  background: var(--color-fill-1);
+}
+
+.folder-list button:focus-visible {
+  outline-offset: -2px;
+}

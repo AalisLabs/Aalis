@@ -7,6 +7,7 @@ import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type FakeRest,
   type Harness,
+  HOME_WORKSPACE,
   installDialog,
   language,
   lists,
@@ -20,7 +21,7 @@ import { JOBS, SETTINGS_PAGE } from './pages.js';
 // ════════════════════════════════════════════════════════════
 // 「需要处理」：GET /api/attention 一个列表（推出未结的审批、插件故障、插件的提示），收到 attention.changed 或管理连接重连后
 // 重取。首页（手机上是第一层顶部）的摘要最多五条，标题写总数，「全部」链到运行状况，空了整条不出现；插件详情头部之后
-// 是这个插件的提示；标签页标题是这个数加「我的」区完成未读的会话数，都为 0 时只有 Aalis。跳转按钮由宿主推出
+// 是这个插件的提示；标签页标题是这个数加工作区里完成未读的会话数，都为 0 时只有 Aalis。跳转按钮由宿主推出
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
@@ -500,7 +501,7 @@ describe('插件详情', () => {
 });
 
 describe('标签页标题', () => {
-  it('产品名前面是「需要处理」的数加「我的」区完成未读的会话数（不在会话区时也算）；都为 0 时只有产品名', async () => {
+  it('产品名前面是「需要处理」的数加工作区里完成未读的会话数（不在会话区时也算）；都为 0 时只有产品名', async () => {
     let items = ITEMS;
     const mine = [summary('s1', { unread: true }), summary('s2'), summary('s3', { unread: true })];
     app = await renderApp(
@@ -521,6 +522,7 @@ describe('标签页标题', () => {
         upserts: [summary('s1'), summary('s3')],
         removes: [],
         groups: [],
+        workspaces: [HOME_WORKSPACE],
       }),
     );
     expect(document.title).toBe('Aalis');

@@ -2931,6 +2931,9 @@ importers:
       '@aalis/api-platform':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../api-platform
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
+import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   SESSION_PROTOCOL_VERSION,
@@ -44,6 +45,7 @@ import { recordRoom } from '../fixtures/rooms.js';
 import { CLIENT, client, type Frame } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { ALL, fieldsPlugin } from '../fixtures/session-settings.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -361,7 +363,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     } as unknown as MethodHandlers;
     const server = createSessionServer(
       handlers,
-      () => ({ send: false, rewind: false, compress: false, settings: false }),
+      () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false }),
       { ...silent, warn },
       { present: true, use: flaky },
       () => false,
@@ -379,7 +381,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     const group = { platform: 'onebot', label: t('adapter'), rooms: 0, accounts: 0, attention: 0 };
     server.notify(
       'sessions/changed',
-      () => ({ upserts: [], removes: [], groups: [group] }),
+      () => ({ upserts: [], removes: [], groups: [group], workspaces: [] }),
       () => true,
     );
     const item: SessionItem = { kind: 'notice', itemId: 'n1', at: 0, topic: 'zz', text: t('part'), attachments: [] };
@@ -476,7 +478,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     } as unknown as MethodHandlers;
     const server = createSessionServer(
       handlers,
-      () => ({ send: false, rewind: false, compress: false, settings: false }),
+      () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false }),
       silent,
       app.bind({ i18n }).i18n,
       () => false,
@@ -675,6 +677,81 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
       await message('turn/abort', { sessionId: ROOM, turnId: 'zz-turn' }),
     ];
     expect([...absent, ...present]).toEqual(expected);
+  });
+
+  // 工作区不存在（在里面建会话、取消登记它）、默认工作区、触及服务缺席，列文件夹：相对路径、不存在、不是文件夹、读不了
+  const WORKSPACE_ERRORS = {
+    en: [
+      'Workspace workspace:zz-none does not exist',
+      'Workspace workspace:zz-none does not exist',
+      'The default workspace cannot be unregistered',
+      'No reach service to check directories, so workspaces cannot be registered',
+      'An absolute path is required: zz/rel',
+      'Folder not found: <tmp>/none',
+      'Not a folder: <tmp>/file',
+      'Cannot read this folder: <tmp>/locked',
+    ],
+    'zh-CN': [
+      '工作区不存在：workspace:zz-none',
+      '工作区不存在：workspace:zz-none',
+      '默认工作区不能取消登记',
+      '没有触及服务，不能判目录，登记不了工作区',
+      '要给绝对路径：zz/rel',
+      '文件夹不存在：<tmp>/none',
+      '不是文件夹：<tmp>/file',
+      '读不了这个文件夹：<tmp>/locked',
+    ],
+  };
+
+  it.each(
+    Object.entries(WORKSPACE_ERRORS),
+  )('工作区与列文件夹的原因（全局默认层设为 %s）', async (language, expected) => {
+    const base = mkdtempSync(join(tmpdir(), 'zz-session-i18n-'));
+    try {
+      writeFileSync(join(base, 'file'), '');
+      mkdirSync(join(base, 'locked'), { mode: 0 });
+      const lockable = process.platform !== 'win32' && process.getuid?.() !== 0;
+      const { connect } = await setup({ language: [language] });
+      const c = await connect();
+      const message = async (method: string, params: unknown) => (await c.fail(method, params)).message;
+      const { workspaces } = await c.call('sessions/list', {});
+      const got = [
+        await message('session/create', { workspace: 'workspace:zz-none' }),
+        await message('workspace/remove', { key: 'workspace:zz-none' }),
+        await message('workspace/remove', { key: workspaces[0].key }),
+        await message('workspace/add', { path: '/zz/proj' }),
+        await message('dirs/list', { path: 'zz/rel' }),
+        await message('dirs/list', { path: join(base, 'none') }),
+        await message('dirs/list', { path: join(base, 'file') }),
+        // 以 root 跑、在 Windows 上，权限位挡不住读：这一项不核
+        ...(lockable ? [await message('dirs/list', { path: join(base, 'locked') })] : []),
+      ];
+      expect(got.map(text => text.replaceAll(base, '<tmp>'))).toEqual(lockable ? expected : expected.slice(0, -1));
+    } finally {
+      chmodSync(join(base, 'locked'), 0o700);
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('登记一个正在取消登记的目录、在正在取消登记的工作区里建会话：原因按全局默认层的语言', async () => {
+    const { host, connect } = await setup({ language: ['en'] });
+    const checkDir: ReachService['checkDir'] = async given => ({ path: given });
+    host.provide.use(reach, { checkDir } as Partial<ReachService> as never);
+    const c = await connect();
+    const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
+    const { session } = await c.call('session/create', { workspace: workspace.key });
+    const held = deferred();
+    host.hooks.use.middleware('memory:clear', async (data, next) => {
+      if (data.sessionId === session.id) await held.promise;
+      await next();
+    });
+    const removing = c.call('workspace/remove', { key: workspace.key });
+    const { message } = await c.fail('workspace/add', { path: '/zz/proj' });
+    const creating = await c.fail('session/create', { workspace: workspace.key });
+    held.resolve();
+    await removing;
+    expect(message).toBe('The workspace for this folder is being unregistered: /zz/proj');
+    expect(creating.message).toBe('This workspace is being unregistered: proj');
   });
 
   it('握手时协议版本不兼容：错误帧按全局层的语言，连接断开，disconnect 收到原文', async () => {
