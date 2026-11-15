@@ -65,7 +65,7 @@ function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdA
 - 来源字段 `originPlatform` 与 `originChat`：会话表里还没有记录的会话收到第一条原生入站（不带 `source`、不是子会话）时，参考实现在 `recordInbound` 里按这条消息记下（出生平台取消息的平台，聊天窗口经 api-gateway 的 `chatScopeOf` 按这个平台的类型声明解析），之后不变。只有 IM 房间的根会话带，子会话按根会话取（`rootSessionOf`）。按 ID 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录建档时不带，没有创建来源的根会话由之后第一条归消息平台的适配器管的原生入站补记；认领这个 ID 的平台不止一个时判不出它是谁的窗口，不收录、不补记。读表时缺这两个字段的记录按没有出生平台，运行时不从 ID 推。
 - 创建来源 `createdFrom`：建这个会话的审批面的登记名，经专用参数写（`createSession` 的第二个参数、`ensureSession` 的第三个参数，类型 `SessionCreation`），只有会话服务（owner 连接的 `session/create`，写这条连接所在审批面的登记名）与终端（写 `cli`）传。建档时写；`ensureSession` 碰上既没有创建来源、也没有出生平台的已有记录（按 ID 兜底建档留下的空记录）时补写，随这次更新落盘、发 `session:updated`，其余已有记录不改。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，子会话按根会话取。
 - 所属工作区 `workspace`：只在建档时经 `SessionCreation` 写，只用于根会话，子会话随根会话。`workspace` 是工作区的 id，须有记录（没有时抛错）；不带或带 `default` 即默认工作区，不记。
-- 附加目录 `extraRoots` 与 worktree `worktrees`：任何根会话都有（真实路径，由调用方校验），没有时不写。建档不写，只经 `setExtraRoots`（整份替换，给空列表即去掉）与 `addWorktree`（已记过的不重复记）改；子会话里调用也写到根会话上，由根会话发 `session:updated`。会话不存在、找不到根会话（父会话链断了）、给的目录里有不是绝对路径的时抛错。
+- 附加目录 `extraRoots` 与 worktree `worktrees`：任何根会话都有（真实路径，由调用方校验），没有时不写。建档不写，只经 `setExtraRoots`（整份替换，给空列表即去掉）与 `addWorktree`（已记过的不重复记）改；子会话里调用也写到根会话上，由根会话发 `session:updated`。会话不存在、找不到根会话（父会话链断了）、给的目录里有不是绝对路径的时抛错。`setExtraRoots` 的新值在第一次等待之前就改好：读了根会话的附加目录、不等待就调它的，中间插不进别的改动。
 - 当前目录 `currentDir`：建档不写，没有值即场所的主目录；子会话建时取父会话此刻的值，之后各改各的。只经 `setCurrentDir` 改，全部会话都有；会话不存在、给的不是绝对路径时抛错。
 - 所属工作区、附加目录、worktree 与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除。
 

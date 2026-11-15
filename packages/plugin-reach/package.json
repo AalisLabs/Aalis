@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@aalis/api-authority": "workspace:>=0.12.0 <1.0.0",
+    "@aalis/api-commands": "workspace:>=0.10.1 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0",
     "@aalis/api-host-paths": "workspace:>=0.2.0 <1.0.0",
@@ -49,7 +50,8 @@
     "service": {
       "optional": [
         "authority",
-        "process"
+        "process",
+        "commands"
       ],
       "provides": [
         "reach"

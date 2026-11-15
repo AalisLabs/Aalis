@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { protectedLists, withRealRoots } from '../../packages/api-reach/src/index.js';
+import { matchesRule, type PathRule, protectedLists, withRealRoots } from '../../packages/api-reach/src/index.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 import { CODE_DIR, inList, LISTS, PATHS, USER } from '../fixtures/reach.js';
 
@@ -34,6 +34,7 @@ describe('宿主控制面', () => {
       ['/opt/aalis/packages/core/dist/index.js', true],
       ['/opt/aalis/packages/core/node_modules/x/index.js', true],
       ['/opt/aalis/packages/core/src/index.ts', false],
+      ['/opt/aalis/zz-vendor/packages/core/dist/index.js', false], // 只认安装集顶层的 packages/
       [`${CODE_DIR}/dist/index.js`, true],
       ['/u/code/proj/src/a.ts', false],
       ['/opt/aalis/package.json', false], // 源码形态：在改的源码
@@ -71,7 +72,7 @@ describe('宿主控制面', () => {
 });
 
 describe('按真实路径补上链接出去的根', () => {
-  it('根的真实路径与写法不同时另加一份，根下的例外随根挪过去；按正则写的规则、取不到或相同的不加', () => {
+  it('根的真实路径与写法不同时另加一份，根下的例外随根挪过去；取不到或相同的不加', () => {
     const real: Record<string, string> = {
       [PATHS.data]: '/data/aalis',
       [PATHS.secrets]: '/u/dotfiles/secrets.yaml',
@@ -102,8 +103,90 @@ describe('按真实路径补上链接出去的根', () => {
       lists,
     );
     expectHits('landing', [['/u/dotfiles/zshrc', true]], lists);
-    expect(lists.landing.length - LISTS.landing.length, '只加 ~/.zshrc 一条').toBe(1);
+    expect(lists.landing.length - LISTS.landing.length, '~/.zshrc 与数据目录里面的 .aalis 各一条').toBe(2);
     expect(lists.denyRead.length - LISTS.denyRead.length, '数据目录与 secrets.yaml 各一条').toBe(2);
+  });
+
+  it('只看某个目录下面的正则规则：这个目录的真实路径与写法不同时另加一份', () => {
+    // 数据目录沿另一个写法给出，真实的那个自己叫 .aalis：它本身不算落点，它里面（默认工作区里的项目）再出现的 .aalis 照样算
+    const declared = protectedLists({
+      paths: derivePaths('/link/inst/data', '/opt/aalis', { name: 'aalis' }),
+      userHome: USER,
+      platform: 'linux',
+      form: 'source',
+      codeDirs: [],
+    });
+    const real = (path: string) =>
+      path === '/u/.config' ? '/u/dotfiles/config' : path.replace('/link/inst/data', '/real/home/.aalis');
+    const lists = withRealRoots(declared, real);
+    expectHits(
+      'landing',
+      [
+        ['/real/home/.aalis/workspace/a.md', false],
+        ['/real/home/.aalis/workspace/repo/.aalis/settings.json', true],
+        ['/real/home/.aalis/places/onebot/group/20001/.aalis', true],
+        ['/link/inst/data/workspace/a.md', false],
+        ['/link/inst/data/workspace/repo/.aalis/settings.json', true],
+        ['/elsewhere/.aalis/settings.json', true],
+        // 装着落点的目录本身：~/.config 链接出去时，它指向的那个目录本身也算（整个换掉它，里面的落点就跟着换了）
+        ['/u/dotfiles/config', true],
+        ['/u/dotfiles/config/zz-app/settings.json', false],
+        ['/u/dotfiles/configs', false],
+      ],
+      lists,
+    );
+  });
+
+  it('只看某个目录下面的正则规则带着例外：另加的那一份里，例外的真实路径同样在', () => {
+    // 安装集与它里面的数据目录都沿另一个写法给出：按真实路径，别的实例的数据目录照样拒读，本实例的照样是例外
+    const declared = protectedLists({
+      paths: derivePaths('/link/proj/data', '/link/proj', { name: 'aalis' }),
+      userHome: USER,
+      platform: 'linux',
+      form: 'npm',
+      codeDirs: [],
+    });
+    const lists = withRealRoots(declared, path => path.replace('/link/proj', '/u/proj'));
+    expectHits(
+      'denyRead',
+      [
+        ['/u/proj/data/workspace/a.md', false],
+        ['/u/proj/data/state/db', true],
+        ['/u/proj/data-other/x', true],
+        ['/link/proj/data/workspace/a.md', false],
+        ['/link/proj/data-other/x', true],
+      ],
+      lists,
+    );
+    expectHits(
+      'control',
+      [
+        ['/u/proj/packages/zz-core/dist/index.js', true],
+        ['/u/proj/packages/zz-core/src/index.ts', false],
+      ],
+      lists,
+    );
+  });
+
+  it('按整条路径写的正则规则本身不补；它的例外里以具体路径给的，真实路径与写法不同时再加一项', () => {
+    // 数据目录在安装集里、沿另一个写法给出：同一部署下别的实例的数据目录按安装集拼的正则拒读，本实例的数据目录是它的例外
+    const declared = protectedLists({
+      paths: derivePaths('/link/proj/data', '/u/proj', { name: 'aalis' }),
+      userHome: USER,
+      platform: 'linux',
+      form: 'npm',
+      codeDirs: [],
+    });
+    const lists = withRealRoots(declared, path => path.replace('/link/proj', '/u/proj'));
+    expectHits(
+      'denyRead',
+      [
+        ['/u/proj/data/workspace/a.md', false],
+        ['/u/proj/data/state/db', true],
+        ['/u/proj/data-other/x', true],
+      ],
+      lists,
+    );
   });
 
   it('macOS 上真实路径只差大小写的不加', () => {
@@ -264,6 +347,7 @@ describe('拒读清单', () => {
       ['/opt/aalis/data/aalis.config.yaml', true],
       ['/opt/aalis/data-x/state/db', true],
       ['/opt/aalis/datax/a', false],
+      ['/opt/aalis/packages/zz-pkg/data/a.json', false], // 只认部署目录顶层的
       ['/u/.aalis-x/aalis.config.yaml', false],
     ]);
     const dev = protectedLists({
@@ -354,6 +438,34 @@ describe('用户主目录是根目录', () => {
       rooted,
     );
     expectHits('landing', [['/.bashrc', true]], rooted);
+  });
+});
+
+describe('只看某个目录下面的正则', () => {
+  const hits = (rule: PathRule, paths: string[], platform: NodeJS.Platform = 'linux') =>
+    paths.filter(path => matchesRule(rule, path, platform));
+
+  it('正则对去掉这个目录之后余下的那一截：就是它时是空串，在它下面时以斜杠开头；不在它下面的不中', () => {
+    expect(
+      hits({ under: '/a/b', rest: '^/c(/|$)' }, ['/a/b/c', '/a/b/c/d', '/a/b', '/a/bc', '/a/b-x/c', '/x/a/b/c']),
+    ).toEqual(['/a/b/c', '/a/b/c/d']);
+    expect(hits({ under: '/a/b', rest: '^$' }, ['/a/b', '/a/b/c', '/a/bc', '/a'])).toEqual(['/a/b']);
+    expect(hits({ under: '/', rest: '^/etc$' }, ['/etc', '/etc/x', '/x/etc'])).toEqual(['/etc']);
+  });
+
+  it('例外照常：命中、又在例外里的不中', () => {
+    const rule: PathRule = { under: '/a', rest: '^/data(-[^/]*)?(/|$)', except: [{ path: '/a/data' }] };
+    expect(hits(rule, ['/a/data/x', '/a/data-dev/x', '/a/src/x'])).toEqual(['/a/data-dev/x']);
+  });
+
+  it('macOS 与 Windows 上不分大小写，Windows 的反斜杠按斜杠', () => {
+    expect(hits({ under: '/Users/U', rest: '^/Lib$' }, ['/users/u/LIB', '/Users/u/lib/x'], 'darwin')).toEqual([
+      '/users/u/LIB',
+    ]);
+    expect(hits({ under: '/Users/U', rest: '^/Lib$' }, ['/users/u/LIB'])).toEqual([]);
+    expect(
+      hits({ under: 'C:\\Users\\u', rest: '^/x$' }, ['c:/users/U/x', 'C:\\Users\\u\\X', 'C:\\Users\\ux'], 'win32'),
+    ).toEqual(['c:/users/U/x', 'C:\\Users\\u\\X']);
   });
 });
 

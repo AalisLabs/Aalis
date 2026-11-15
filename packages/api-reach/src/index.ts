@@ -9,14 +9,17 @@
  *   工具边界与沙箱用同一份；
  * - `sandboxPolicyOf` 按触及生成沙箱策略；
  * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具从调用上下文取得后转交；
- * - 触及服务 `reach`：按一次工具调用签发凭据。
+ * - 触及服务 `reach`：按一次工具调用签发凭据；
+ * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给会话增删附加目录（`addDir`、`removeDir`）。
  *
  * 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段。由调用方取好再交进来。
+ * `checkDir`、`addDir`、`removeDir` 例外：收的是人给的写法。
  */
 
 import type { OriginTurn } from '@aalis/api-authority';
 import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
 import { defineService } from '@aalis/core';
+import type { TextRef } from '@aalis/schema-i18n';
 
 // ════════════════════════════════════════════════════════════
 // 档位
@@ -36,10 +39,18 @@ export type BoundaryPolicy = 'ask' | 'deny';
 // ════════════════════════════════════════════════════════════
 
 /**
- * 路径匹配：`path` 是这个路径与它下面的全部；`pattern` 是对整条路径的正则（源码），只用锚点、字符类、分组与选择、量词，
- * 沙箱的生成器才翻译得了。macOS 与 Windows 上不分大小写，Windows 上反斜杠按斜杠比较
+ * 路径匹配，三种：
+ * - `path`：这个路径与它下面的全部；
+ * - `pattern`：对整条路径的正则（源码）；
+ * - `under` 加 `rest`：只看 under 这个目录与它下面的，`rest` 是对去掉 under 之后余下那一截的正则（就是它时是空串，否则
+ *   以斜杠开头）。要锚在某个目录上的正则用这一种给，不把路径拼进 `pattern`：目录才能按真实路径补（withRealRoots）。
+ *
+ * 正则只用锚点、字符类、分组与选择、量词，沙箱的生成器才翻译得了。macOS 与 Windows 上不分大小写，Windows 上反斜杠按斜杠比较
  */
-export type PathMatcher = { readonly path: string } | { readonly pattern: string };
+export type PathMatcher =
+  | { readonly path: string }
+  | { readonly pattern: string }
+  | { readonly under: string; readonly rest: string };
 
 /** 清单里的一条：命中 matcher 且不在 except 里 */
 export type PathRule = PathMatcher & { readonly except?: readonly PathMatcher[] };
@@ -51,18 +62,24 @@ export function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platf
 
 function hit(matcher: PathMatcher, path: string, platform: NodeJS.Platform): boolean {
   const key = keyOf(path, platform);
-  if ('pattern' in matcher) return new RegExp(matcher.pattern, foldsCase(platform) ? 'i' : '').test(key);
-  const root = keyOf(matcher.path, platform);
-  return key === root || key.startsWith(root.endsWith('/') ? root : `${root}/`);
+  const matches = (source: string, text: string) => new RegExp(source, foldsCase(platform) ? 'i' : '').test(text);
+  if ('pattern' in matcher) return matches(matcher.pattern, key);
+  if ('path' in matcher) return below(keyOf(matcher.path, platform), key) !== undefined;
+  const rest = below(keyOf(matcher.under, platform), key);
+  return rest !== undefined && matches(matcher.rest, rest);
+}
+
+/** key 是 root 或在它下面时，去掉 root 之后余下的那一截（空串，或以斜杠开头）；不在它下面时为 undefined */
+function below(root: string, key: string): string | undefined {
+  if (key === root) return '';
+  const prefix = root.endsWith('/') ? root : `${root}/`;
+  return key.startsWith(prefix) ? key.slice(prefix.length - 1) : undefined;
 }
 
 const foldsCase = (platform: NodeJS.Platform) => platform === 'darwin' || platform === 'win32';
 const slash = (path: string, platform: NodeJS.Platform) => (platform === 'win32' ? path.replaceAll('\\', '/') : path);
 const keyOf = (path: string, platform: NodeJS.Platform) =>
   foldsCase(platform) ? slash(path, platform).toLowerCase() : slash(path, platform);
-/** 把一个路径原样嵌进正则 */
-const literal = (path: string, platform: NodeJS.Platform) =>
-  slash(path, platform).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export interface ProtectedListsInput {
   /** 数据目录布局 */
@@ -159,7 +176,7 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       // 守护进程加载的代码：安装集的依赖与构建产物（源码形态下另有各包的），以及安装集以外加载的插件
       { path: `${paths.app}/node_modules` },
       { path: `${paths.app}/dist` },
-      { pattern: `^${literal(paths.app, platform)}/packages/[^/]+/(dist|node_modules)(/|$)` },
+      { under: paths.app, rest: '^/packages/[^/]+/(dist|node_modules)(/|$)' },
       ...input.codeDirs.map(path => ({ path })),
       // npm 形态：每次启动在宿主上执行的入口，与插件发现读依赖的 package.json（源码形态下它们是在改的源码）
       ...(input.form === 'npm'
@@ -197,7 +214,8 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       ...(linux ? inUserHome('.config/systemd/user', '.config/autostart') : []),
       // 装着上面这些的目录本身
       ...['.config', ...(linux ? ['.config/systemd'] : []), ...(mac ? ['Library'] : [])].map(rel => ({
-        pattern: `^${literal(`${userHome}/${rel}`, platform)}$`,
+        under: `${userHome}/${rel}`,
+        rest: '^$',
       })),
       // 项目里会被工具自动执行的配置，其他代理与编辑器的可执行配置
       named('\\.envrc$'),
@@ -214,7 +232,7 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       // 项目指令与项目级设置；实例数据目录自己也可能叫 .aalis，不算，但它里面（如默认工作区里的项目）再出现的照样算
       named('(AALIS|AGENTS)\\.md$'),
       { pattern: '/\\.aalis(/|$)', except: [{ path: paths.data }] },
-      { pattern: `^${literal(paths.data, platform)}/.+/\\.aalis(/|$)` },
+      { under: paths.data, rest: '^/.+/\\.aalis(/|$)' },
     ],
     denyRead: [
       // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话
@@ -225,7 +243,7 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       },
       { path: paths.secrets },
       // 同一部署下其他实例的数据目录：部署目录下缺省的 data/ 与别的 profile 的 data-<名>/
-      { pattern: `^${literal(paths.app, platform)}/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },
+      { under: paths.app, rest: `^/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },
       // 凭据
       ...inUserHome(
         '.ssh',
@@ -248,17 +266,34 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
 }
 
 /**
- * 按真实路径补一份：以具体路径为根的规则，根的路径上有符号链接（`realOf` 给出的真实路径与写法不同）时，按真实路径再加
- * 一份同样的规则，根下的例外随根挪过去。真实路径由调用方在激活时取好，路径不存在的不给；激活之后链接改指向不跟踪
+ * 按真实路径补一份，路径上有符号链接（`realOf` 给出的真实路径与写法不同）的才补：
+ * - 以具体路径为根的规则：按真实路径再加一份同样的规则，根下的例外随根挪过去；
+ * - 按正则写的规则：例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上）；只看某个目录下面的
+ *   （`under`），另按那个目录的真实路径再加一份，例外与原来那份相同。
+ *
+ * 真实路径由调用方在激活时取好，取不到的不给；激活之后链接改指向不跟踪
  */
 export function withRealRoots(lists: ProtectedLists, realOf: (path: string) => string | undefined): ProtectedLists {
   const { platform } = lists;
+  /** 真实路径；取不到、与写法是同一个路径时为 undefined */
+  const elsewhere = (path: string) => {
+    const real = realOf(path);
+    return real === undefined || keyOf(real, platform) === keyOf(path, platform) ? undefined : real;
+  };
   const expand = (rules: readonly PathRule[]) =>
     rules.flatMap((rule): PathRule[] => {
-      if (!('path' in rule)) return [rule];
+      if (!('path' in rule)) {
+        const extra = (rule.except ?? []).flatMap((matcher): PathMatcher[] => {
+          const real = 'path' in matcher ? elsewhere(matcher.path) : undefined;
+          return real === undefined ? [] : [{ path: real }];
+        });
+        const widened = extra.length > 0 ? { ...rule, except: [...(rule.except ?? []), ...extra] } : rule;
+        const under = 'under' in widened ? elsewhere(widened.under) : undefined;
+        return under === undefined ? [widened] : [widened, { ...widened, under }];
+      }
       const root = rule.path;
-      const real = realOf(root);
-      if (real === undefined || keyOf(real, platform) === keyOf(root, platform)) return [rule];
+      const real = elsewhere(root);
+      if (real === undefined) return [rule];
       const moved = (matcher: PathMatcher): PathMatcher =>
         'path' in matcher && hit({ path: root }, matcher.path, platform)
           ? { path: real + matcher.path.slice(root.length) }
@@ -342,7 +377,7 @@ export function resolveReach(input: ReachInput): Reach {
   const landing = [
     ...input.lists.landing,
     { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))] },
-    ...input.gitDirs.map(dir => ({ pattern: `^${literal(dir, input.lists.platform)}($|/${GIT_DIR_LANDING})` })),
+    ...input.gitDirs.map(dir => ({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` })),
   ];
   return {
     exec: tier === 'readonly' || tier === 'workspace' ? 'sandbox' : 'host',
@@ -467,15 +502,14 @@ export interface SandboxGrants {
 /** 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果、修改确认、全权）没有沙箱策略 */
 export function sandboxPolicyOf(reach: Reach, grants: SandboxGrants = {}): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
-  const { platform } = reach.lists;
   return {
     readDeny: reach.lists.denyRead,
     readAllowWithin: [reach.sessionTmp],
     write: [...reach.writable, ...(grants.writePaths ?? [])],
     writeDeny: reach.lists.landing,
     writeExceptions: [
-      ...reach.workRoots.map(root => ({ pattern: `^${literal(root, platform)}/(.*/)?node_modules/` })),
-      ...(grants.landingPaths ?? []).map(path => ({ pattern: `^${literal(path, platform)}$` })),
+      ...reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
+      ...(grants.landingPaths ?? []).map(path => ({ under: path, rest: '^$' })),
     ],
     controlDeny: reach.lists.control,
     network: grants.network || reach.tier === 'workspace' ? 'on' : 'off',
@@ -533,12 +567,29 @@ export function isReachCredential(value: unknown): value is ReachCredential {
 // 服务
 // ════════════════════════════════════════════════════════════
 
+/** 判目录的结果：能用时是真实路径；不能用时是写给人看的原因（哪一条、带上路径） */
+export type DirCheck = { readonly path: string } | { readonly refusal: TextRef };
+
 export interface ReachService {
   /**
    * 按一次工具调用签发凭据：主体取权限服务的 principalOf，场所、附加目录与 worktree 取会话管理里的记录。没有本地效果的调用拿到
    * exec 为 none 的凭据
    */
   forCall(call: OriginTurn): Promise<ReachCredential>;
+  /** 判人给的一个目录能不能当项目工作区，只判不写 */
+  checkDir(given: string): Promise<DirCheck>;
+  /**
+   * 给这个会话加一个附加目录：先照项目工作区的各条判，再判与这个会话的主目录、根会话已有的附加目录或 worktree 重叠；
+   * 都过了就把真实路径记到根会话上。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。会话不在会话表里时，
+   * 判过之后记不上去，抛错
+   */
+  addDir(sessionId: string, given: string): Promise<DirCheck>;
+  /**
+   * 去掉这个会话的一个附加目录：人给的写法（`~` 换成用户主目录）与记下的哪几条是同一个目录就去掉哪几条；没有写法对得上的，
+   * 再拿它现在的真实路径找；写法里有 `..` 时不按写法比，只按真实路径找。交回去掉的第一条记下的写法，没有对得上的为
+   * undefined。路径比较在 macOS 与 Windows 上不分大小写
+   */
+  removeDir(sessionId: string, given: string): Promise<string | undefined>;
 }
 
 /** 调用型服务：业务层就是提供者的形状 */

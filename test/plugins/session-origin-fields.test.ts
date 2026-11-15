@@ -620,6 +620,9 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(sm.getSession(plain.id)?.extraRoots, '子会话增删的也是根会话的').toEqual(['/z']);
     await sm.setExtraRoots(child.id, []);
     expect(sm.getSession(plain.id), '删空了不留空列表').not.toHaveProperty('extraRoots');
+    const pending = sm.setExtraRoots(plain.id, ['/y']);
+    expect(sm.getSession(plain.id)?.extraRoots, '新值在第一次等待之前就改好').toEqual(['/y']);
+    await pending;
 
     await sm.addWorktree(grandchild.id, '/x-wt');
     await sm.addWorktree(plain.id, '/x-wt');

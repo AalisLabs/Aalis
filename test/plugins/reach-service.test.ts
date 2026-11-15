@@ -2,9 +2,15 @@ import { chmodSync, existsSync, mkdirSync, rmSync, statSync, symlinkSync, utimes
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type OriginTurn, originTurnOf } from '../../packages/api-authority/src/index.js';
-import { isReachCredential, type ReachCredential, type ReachRequest } from '../../packages/api-reach/src/index.js';
+import {
+  isReachCredential,
+  matchesRule,
+  type ReachCredential,
+  type ReachRequest,
+} from '../../packages/api-reach/src/index.js';
 import type { SessionInfo } from '../../packages/api-session-manager/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
+import { realRootsOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/session-tmp.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import {
@@ -602,6 +608,15 @@ describe('清单按真实路径', () => {
       }
     });
 
+    it('拒读：根还不存在、它的上级是链接（~/.config 链接出去、还没有 gh），之后在链接指向处建出来的照样拒', async () => {
+      const config = linkFromDotfiles('config', join(dirs.user, '.config'), true);
+      const { svc, webui } = await start();
+      const hosts = join(config, 'gh', 'hosts.yml');
+      mkdirSync(join(config, 'gh'));
+      writeFileSync(hosts, '');
+      expect(await verdict(await svc.forCall(ownerTurn(webui)), read(hosts))).toContain('拒读清单');
+    });
+
     it('宿主控制面：写 secrets.yaml 与主配置的真实路径照样拒', async () => {
       const secrets = linkFromDotfiles('secrets.yaml', join(dirs.data, 'secrets.yaml'));
       const config = linkFromDotfiles('aalis.config.yaml', join(dirs.data, 'aalis.config.yaml'));
@@ -622,8 +637,44 @@ describe('清单按真实路径', () => {
       }
     });
 
-    it('取不到真实路径（链接成环）的根记 warn，照常激活', async () => {
+    it('按正则写的规则的例外里以具体路径给的也取真实路径（它不是哪条规则的根时也取）', async () => {
+      const real = linkFromDotfiles('kept', join(dirs.user, 'kept-link'), true);
+      const lists = {
+        platform: process.platform,
+        control: [],
+        landing: [],
+        denyRead: [{ pattern: '/zz-kept(/|$)', except: [{ path: join(dirs.user, 'kept-link') }] }],
+      };
+      expect(await realRootsOf(lists, { warn() {} })).toEqual(new Map([[join(dirs.user, 'kept-link'), real]]));
+    });
+
+    it('只看某个目录下面的正则规则，那个目录也取真实路径', async () => {
+      const real = linkFromDotfiles('kept', join(dirs.user, 'kept-link'), true);
+      const lists = {
+        platform: process.platform,
+        control: [],
+        landing: [{ under: join(dirs.user, 'kept-link'), rest: '^$' }],
+        denyRead: [],
+      };
+      expect(await realRootsOf(lists, { warn() {} })).toEqual(new Map([[join(dirs.user, 'kept-link'), real]]));
+    });
+
+    it('落点：数据目录经符号链接给出时，默认工作区里项目自己的 .aalis/ 按写法、按真实路径都算', async () => {
+      const real = dirs.data;
+      dirs.data = join(dirs.base, 'data-link');
+      symlinkSync(real, dirs.data);
+      const { svc, webui } = await start();
+      const { writeDeny } = (await svc.forCall(ownerTurn(webui))).sandboxPolicy();
+      const denied = (path: string) => writeDeny.some(rule => matchesRule(rule, path, process.platform));
+      for (const data of [dirs.data, real]) {
+        expect(denied(join(data, 'workspace', 'repo', '.aalis', 'settings.json')), data).toBe(true);
+        expect(denied(join(data, 'workspace', 'repo', 'a.md')), data).toBe(false);
+      }
+    });
+
+    it('取不到真实路径（链接成环）的根记 warn，照常激活；根不存在、上级是个文件的不记', async () => {
       symlinkSync('.zshrc', join(dirs.user, '.zshrc'));
+      writeFileSync(join(dirs.user, '.config'), '');
       const warns: string[] = [];
       const logger: Logger = {
         debug() {},
@@ -634,7 +685,7 @@ describe('清单按真实路径', () => {
       };
       const { svc, webui } = await start({ logger });
       expect((await svc.forCall(ownerTurn(webui))).exec).toBe('sandbox');
-      expect(warns.filter(w => w.includes(join(dirs.user, '.zshrc')))).toHaveLength(1);
+      expect(warns.filter(w => w.includes('只按写法拦'))).toEqual([expect.stringContaining(join(dirs.user, '.zshrc'))]);
     });
   });
 

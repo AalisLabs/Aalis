@@ -4,8 +4,8 @@
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 安装集、入口、链接装进来的包与清单的根取真实路径、从主目录、附加目录与 worktree 往上读 .git，这些路径不在存储根里
-import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { lstat, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { matchesRule, type ProtectedLists } from '@aalis/api-reach';
 import type { Logger } from '@aalis/core';
 
@@ -37,18 +37,77 @@ export async function entryOf(): Promise<string | undefined> {
 }
 
 /**
- * 清单里以具体路径为根的规则，各个根的真实路径（交给 api-reach 的 withRealRoots）：不存在的不记；取不了的（没有权限、
- * 链接成环）记 warn，这一条只按写法拦
+ * macOS 数据卷的另一个写法：根目录下的 Users、private 等就是这个卷里的同名目录，同一个目录有带这段前缀与不带的两个写法，
+ * 取真实路径不会把带的换成不带的
+ */
+export const DATA_VOLUME = '/System/Volumes/Data';
+
+/**
+ * macOS 内核认的前缀：`/.nofollow/<路径>` 是「解析 <路径> 时不跟随符号链接」，与 <路径> 是同一个目录，取真实路径原样留着它
+ */
+const NOFOLLOW = '/.nofollow';
+
+/**
+ * 规整后的真实路径：符号链接解开。macOS 上同一个目录另有不经符号链接的写法，取真实路径不会换回来，这里换：
+ * - `/.nofollow` 前缀去掉；
+ * - 落在数据卷的写法里的，去掉那段前缀之后还是同一个目录、短的写法自己也是真实路径（根目录下指到数据卷里的链接不算，
+ *   如 /home）时取短的。
+ * 拿去互相比较的路径（人给的目录、用户主目录、安装集、数据目录各处、清单的根）都经它取，同一个目录只有一种写法。取不到时抛错
+ */
+export async function canonicalPath(written: string, platform: NodeJS.Platform): Promise<string> {
+  let real = await realpath(written);
+  if (platform !== 'darwin') return real;
+  // 去掉之后取到的可能还带着它（/.nofollow 里面还有一个 /.nofollow）：去到不带为止
+  while (real === NOFOLLOW || real.startsWith(`${NOFOLLOW}/`))
+    real = await realpath(real.slice(NOFOLLOW.length) || '/');
+  if (!real.startsWith(`${DATA_VOLUME}/`)) return real;
+  const short = real.slice(DATA_VOLUME.length);
+  const same = await Promise.all([realpath(short), stat(short, { bigint: true }), stat(real, { bigint: true })]).then(
+    ([plain, a, b]) => plain === short && a.dev === b.dev && a.ino === b.ino,
+    () => false,
+  );
+  return same ? short : real;
+}
+
+/**
+ * 规整后的真实路径；路径不存在时按它之后会落在的地方取：它是断掉的链接就顺着指向处取（相对的指向接在上级的真实位置
+ * 后面，里面的 .. 不在字面上消掉，随下一层按磁盘取），否则取上级的、再接上这一段。停得下来：只有系统报「不存在」或
+ * 「上级不是目录」时才走到这里（链接成环报的是另一种错），系统解析它时跟过的链接有限，这里跟的是其中的几个；过了不存在的
+ * 那一段之后读不到链接，不再跟
+ */
+export async function realOf(path: string, platform: NodeJS.Platform): Promise<string> {
+  try {
+    return await canonicalPath(path, platform);
+  } catch (err) {
+    const parent = dirname(path);
+    if (parent === path || !(isMissing(err) || (err as NodeJS.ErrnoException).code === 'ENOTDIR')) throw err;
+    const realParent = await realOf(parent, platform);
+    const target = await readlink(path).catch(() => undefined);
+    if (target === undefined) return join(realParent, basename(path));
+    return realOf(isAbsolute(target) ? target : `${realParent}/${target}`, platform);
+  }
+}
+
+/**
+ * 清单里以具体路径给的各处（规则的根、只看某个目录下面的正则规则的那个目录，与按正则写的规则的例外）规整后的真实路径，
+ * 交给 api-reach 的 withRealRoots。还不存在的照 realOf 取：它的上级是链接时，之后建出来的落在链接指向处，那里同样要认。
+ * 取不了的（没有权限、链接成环）记 warn，这一条只按写法拦
  */
 export async function realRootsOf(lists: ProtectedLists, logger: Pick<Logger, 'warn'>): Promise<Map<string, string>> {
   const roots = new Set(
-    [...lists.control, ...lists.landing, ...lists.denyRead].flatMap(rule => ('path' in rule ? [rule.path] : [])),
+    [...lists.control, ...lists.landing, ...lists.denyRead].flatMap(rule =>
+      'path' in rule
+        ? [rule.path]
+        : [
+            ...('under' in rule ? [rule.under] : []),
+            ...(rule.except ?? []).flatMap(matcher => ('path' in matcher ? [matcher.path] : [])),
+          ],
+    ),
   );
   const real = new Map<string, string>();
   for (const root of roots) {
-    const resolved = await realpath(root).catch(err => {
-      if (!isMissing(err) && (err as NodeJS.ErrnoException).code !== 'ENOTDIR')
-        logger.warn(`取不到 ${root} 的真实路径，受保护清单里它只按写法拦:`, err);
+    const resolved = await realOf(root, lists.platform).catch(err => {
+      logger.warn(`取不到 ${root} 的真实路径，受保护清单里它只按写法拦:`, err);
       return undefined;
     });
     if (resolved) real.set(root, resolved);

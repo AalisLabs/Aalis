@@ -410,7 +410,10 @@ export interface SessionManagerService {
 
   /** 改这个会话自己的当前目录（真实路径，由调用方校验）：全部会话都有 */
   setCurrentDir(sessionId: string, dir: string): Promise<void>;
-  /** 整份替换根会话的附加可写目录（真实路径，由调用方校验）；给空列表即去掉 */
+  /**
+   * 整份替换根会话的附加可写目录（真实路径，由调用方校验）；给空列表即去掉。新值在第一次等待之前就改好：读了根会话的
+   * 附加目录、不等待就调它的，中间插不进别的改动
+   */
   setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;
   /** 在根会话上记下本会话树经宿主建的 worktree（真实路径）；已记过的不重复记 */
   addWorktree(sessionId: string, path: string): Promise<void>;

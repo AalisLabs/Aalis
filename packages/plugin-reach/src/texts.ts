@@ -1,9 +1,26 @@
-// 本插件自己的原文字典：显示名
+// 本插件自己的原文字典：显示名、目录不能用的原因、/add-dir 与 /remove-dir 的说明与回话
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '触及',
+  // 目录不能用的原因
+  dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
+  dirMissing: '目录不存在或读不到：{path}',
+  dirNotDir: '不是目录：{path}',
+  dirTooBroad: '不能是用户主目录本身或根目录：{path}',
+  dirProtected: '{path} 在受保护的范围里（密钥、凭据、浏览器资料、Aalis 的数据目录与运行中的代码）',
+  dirHoldsProtected: '{path} 里面有受保护的条目（{inner}），范围太大',
+  dirOverlaps: '{path} 与这个会话的主目录、已有的附加目录或 worktree 重叠（{other}）',
+  // 指令
+  addDirDescription: '给当前会话加一个附加目录。不写目录时列出主目录与已有的附加目录',
+  removeDirDescription: '从当前会话去掉一个附加目录。目录照 /add-dir 列出的写法写',
+  dirArgument: '目录：绝对路径，或 ~ 开头的写法',
+  dirsListed: '主目录：{home}\n附加目录：\n{extra, lines}',
+  dirsListedNone: '主目录：{home}\n附加目录：无',
+  dirAdded: '已添加附加目录 {path}',
+  dirRemoved: '已移除附加目录 {path}',
+  dirNotListed: '附加目录里没有 {path}',
 } as const;
 export type Source = typeof SOURCE;
 
