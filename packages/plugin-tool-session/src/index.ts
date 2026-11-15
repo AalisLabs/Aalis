@@ -161,10 +161,8 @@ function createSessionHistoryService(
       const targetSessionId = String(options.sessionId ?? '').trim();
       if (!targetSessionId) return { error: 'sessionId 不能为空' };
 
-      // 按这一轮的授权身份过会话管理的规则
-      const verdict = await callCtx.approveFor(who =>
-        takeFrom(sessionManager, callCtx.sessionId, targetSessionId, who),
-      );
+      // 经取用判定过会话管理的规则
+      const verdict = await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, targetSessionId));
       if (!verdict.ok) return { error: toSource(verdict.reason) };
 
       const limit = Math.max(1, Math.min(cfg.maxLimit, Math.floor(Number(options.limit) || cfg.defaultLimit)));
@@ -271,7 +269,7 @@ function registerSessionHistoryTools(
           '  取该会话落在区间内的消息（含归档完整记录），按时间正序返回最早的 limit 条；',
           '  窗口内更多时结果带 truncated:true（请缩小时间窗再查）。',
           '适合在用户明确提到另一个会话、需要核实原文上下文、或要查「某段时间里聊了什么」时使用。',
-          '能读哪些会话按会话管理的跨会话规则（默认同平台、不读别人的私聊）；不要把它当作全局搜索工具，语义检索请用 memory_recall。',
+          '能读哪些会话按会话管理的跨会话规则（默认同平台）；不要把它当作全局搜索工具，语义检索请用 memory_recall。',
         ].join('\n'),
         parameters: {
           type: 'object',

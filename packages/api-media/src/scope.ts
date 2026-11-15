@@ -5,7 +5,7 @@
 // 撞名的）交给调用方给的取用判定；不在任何会话媒体目录下的本机文件交给调用方给的本机文件判定，历史里记过的也一样。第一方的
 // 两样判定由 mediaScopeOf 按一次调用给（会话管理的取用规则，经 api-session-manager 的 takeFrom；本机文件判法
 // localFileInScope），发媒体、看图的工具与回复里的媒体标记都用它，经调用方给的取用判定判：工具交工具调用上下文的
-// approveFor，按这一轮的授权身份判。
+// approveFor。
 //
 // 判据按写入方的目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的媒体伪装成
 // 本会话的。会话目录名取自 session-media 的 sessionDirName，换法有损（见它的说明）：种类目录与反查会话的目录名按大小写折叠比
@@ -131,9 +131,9 @@ export async function mediaInScope(
 
 /**
  * 第一方的判据：交出这次调用判 target 的函数（{@link mediaInScope}）。两样判定都交给调用方给的取用判定 approveFor（同工具调用
- * 上下文的），check 按一个授权身份判：别的会话的媒体每个候选都过会话管理的取用规则（takeFrom，当前会话是调用所在会话），本机
- * 文件按这个身份是这一轮的授权身份时的 {@link localFileInScope}（主体取权限服务的 principalOf）。工具交它的工具调用上下文；没有
- * 可挂审批的调用的（回复里的标记）交只按一个授权身份判的。权限服务不在时主体是 other、没人是 owner
+ * 上下文的）：别的会话的媒体每个候选都过会话管理的取用规则（takeFrom，当前会话是调用所在会话），不看身份；本机文件按交来的
+ * 授权身份判，按这个身份是这一轮的授权身份时的 {@link localFileInScope}（主体取权限服务的 principalOf）。工具交它的工具调用
+ * 上下文；没有可挂审批的调用的（回复里的标记）交只按一个授权身份判的。权限服务不在时主体是 other、没人是 owner
  */
 export function mediaScopeOf(
   call: MediaScopeCall & { approveFor(check: (who: UserIdentity) => Verdict): Promise<Verdict> },
@@ -156,8 +156,7 @@ export function mediaScopeOf(
     sessions,
     take: ids =>
       judge(
-        who =>
-          ids.map(id => takeFrom(sessionManager, call.sessionId, id, who)).find(verdict => !verdict.ok) ?? { ok: true },
+        () => ids.map(id => takeFrom(sessionManager, call.sessionId, id)).find(verdict => !verdict.ok) ?? { ok: true },
       ),
     local: () => judge(who => (localFileInScope({ ...call, actor: who }, localDeps) ? { ok: true } : NOT_LOCAL)),
     history,

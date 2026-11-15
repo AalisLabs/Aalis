@@ -104,7 +104,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
 
 `actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-授权与确认)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
-`approveFor(check)` 给取用类工具判「这一次取别的会话的东西或不属于任何会话的本机文件」：`check(who)` 判这个人能不能取，回 `{ ok: true }` 或 `{ ok: false, reason }`，要同步、不抛错。执行器连同这次调用的授权身份交给执行守卫判，过了放行，过不了回他的原因；守卫不在、调用不在回合里或已转到后台（带 `runInBackground` 的从一开始）时不经守卫，直接按 `check` 判他。第一方的取用类工具（`send_attachment`、`analyze_image`、读历史的两个工具经会话历史服务的 `getHistory`、`onebot_get_msg`）都经它；直接调处理函数的调用方要给一份。
+`approveFor(check)` 给取用类工具判「这一次取别的会话的东西或不属于任何会话的本机文件」：`check(who)` 判这一次能不能取，收这次调用的授权身份（本机文件的判法按它，取别的会话的东西不看身份、不收），回 `{ ok: true }` 或 `{ ok: false, reason }`，要同步、不抛错。执行器连同这个身份交给执行守卫判，过了放行，过不了回它的原因；守卫不在、调用不在回合里或已转到后台（带 `runInBackground` 的从一开始）时不经守卫，直接把这个身份交给 `check` 判。第一方的取用类工具（`send_attachment`、`analyze_image`、读历史的两个工具经会话历史服务的 `getHistory`、`onebot_get_msg`、`onebot_recall_self`、`onebot_get_forward_msg`）都经它；直接调处理函数的调用方要给一份。
 
 `signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。
 

@@ -11,7 +11,7 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 
 - **生命周期与会话树**：CRUD + 父子树 + `active/waiting/completed/error/archived` 状态机；会话状态由本插件**自治维护**（回合开始的 `agent:turn:before` 中间件翻 `active`，同一会话的最后一轮结束时由它收口，见 §7.1），并通过 `session:*` 事件广播（`plugin-session-manager/src/index.ts`）。IM 房间经可等待的 `recordInbound` 收录（§6.6），网关在入站相位之前等它。
 - **场所与工作区**：每个会话恰好一个场所（聊天窗口或工作区），子会话取根会话的；工作区由 owner 登记（§2.7）。
-- **取别的会话的东西**：一个会话能不能取另一个会话的历史与媒体只有一条规则，就是 `canTake`，范围与三个开关是本插件的按会话字段（§2.8）。
+- **取别的会话的东西**：一个会话能不能取另一个会话的历史与媒体只有一条规则，就是 `canTake`，只按范围判，范围是本插件的按会话字段（§2.8）。
 - **插件按会话、按场所存的数据**：会话记录与场所记录各有一份 `metadata`，插件自己读写（§2.4）。session-manager 不认识设置：会话设置的场所层与本会话层由 [plugin-session-settings](../plugins/plugin-session-settings.md) 存在这里。
 
 它**不是**消息存储——历史消息存在 `memory` 服务里；本服务只把会话元数据与场所记录持久化到 `memory` 的 metadata 命名空间 `sessions` 与 `places`（`plugin-session-manager/src/index.ts`）。
@@ -39,7 +39,7 @@ recordInbound(message: IncomingMessage): Promise<void>;
 generationOf(sessionId: string): number;
 
 // 取别的会话的东西（§2.8）：同步，不抛错。消费方经契约的 takeFrom 调
-canTake(currentId: string, targetId: string, principal?: { platform: string; userId: string }): TakeVerdict;
+canTake(currentId: string, targetId: string): TakeVerdict;
 
 // 树形
   // 父会话未建档时（带 source 的注入回合落在还没建档的会话上）先按原样 id 兜底建档，再挂子会话；兜底建的档没有来源字段与创建来源，是房间的由之后的原生入站补记（§6.6）
@@ -175,22 +175,19 @@ interface SessionInfo {
 
 ### 2.8 取别的会话的东西
 
-`canTake(currentId, targetId, principal?)` 是取别的会话的东西（历史、媒体）的唯一规则，回 `{ ok: true }` 或 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。`principal` 是这次动作的授权身份：取用类工具经工具调用上下文的 `approveFor` 传，按条过滤的（`recent_messages`）与回复里的标记直接传这一轮的授权身份（无主体的账号为空，与不传一样），不是谁要的取用（跨会话历史的被动注入）不传。依次：
+`canTake(currentId, targetId)` 是取别的会话的东西（历史、媒体）的唯一规则，回 `{ ok: true }` 或 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两个会话，不看是谁要取。依次：
 
 1. 同一会话 id 放行；两边的根会话都判得出且是同一个（同一棵会话树）放行。两个判不出的根会话不算相同。
 2. 任一边的根会话判不出：拒绝，原因是契约导出的 `TAKE_UNKNOWN`。判不出的有：不在会话表里、父会话链断了、按 id 兜底建档的空记录（§2.5）、有出生平台却没有聊天窗口（升级前的旧记录，等下一条原生入站补记）。过了这一步，根会话只有两种：IM 房间（出生平台加聊天窗口）与 owner 的面（有创建来源：WebUI、终端与项目会话）。
-3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等；全部不比。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。
-4. 按目标：两边同平台、都记了机器人账号且不同，要「跨机器人账号」（不同平台之间只由范围管）；目标多方（按根会话记下的 `originChat.multiParty`）要「读别的群」；目标一对一（IM 的一对一窗口，以及按与 owner 的一对一处理的 owner 的面）是授权身份自己的私聊的放行，否则要「读别人的私聊」。
+3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等；全部放行。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。
 
-「自己的私聊」：owner 的面看授权身份是不是 owner（参考实现取已有的 `optional(authority)`，不在时没有人是 owner）；IM 的一对一窗口按契约导出的纯函数 `oneToOneWith(root, principal, declared, isOwner?)` 判：`declared` 是调用方算好的「出生平台的适配器明确声明了这个窗口的类型为一对一」（推断出的不算：没声明类型的平台整个按一对一记，记下的对端是收录时的第一位发言者），成立时对端就是授权身份的账号、授权身份的平台就是出生平台，或者两边都是 owner 的身份（`isOwner` 由调用方给）。参考实现按已有的 `optional(platform)` 取出生平台适配器的类型声明，取不到时为否。
+范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样，owner 也不例外。同平台之内不分群与一对一窗口，也不分机器人账号；谁能让她去取由各工具自己的门槛管。
 
-范围（`takeScope`）与三个开关（`takeOtherGroups`、`takeOthersPrivate`、`takeCrossBot`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样，owner 也不例外；只看目标，不看当前会话的种类与有没有聊天窗口。
-
-消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId, principal?)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只放行同一会话 id，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`，以及 plugin-image-sender 与 plugin-media 取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `mediaScopeOf` 按媒体所在的会话目录反查会话，见 [media 服务](./media.md#媒体判据)）。向量记忆的召回与关系图不经这条规则，各有自己的范围（[安全模型](../concepts/security-model.md)）。
+消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只放行同一会话 id，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`，以及 plugin-image-sender 与 plugin-media 取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `mediaScopeOf` 按媒体所在的会话目录反查会话，见 [media 服务](./media.md#媒体判据)）。向量记忆的召回与关系图不经这条规则，各有自己的范围（[安全模型](../concepts/security-model.md)）。
 
 ## 3. 谁提供 / 谁消费
 
-**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','authority','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围与开关。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时只取插件配置里的值。没有 `memory` 时直接拒绝启动（`index.ts`）。
+**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','authority','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时只取插件配置里的值。没有 `memory` 时直接拒绝启动（`index.ts`）。
 
 **典型消费点**：
 

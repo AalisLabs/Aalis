@@ -11,6 +11,7 @@ import {
 } from '../../packages/api-platform/src/index.js';
 import {
   fromElsewhere,
+  oneToOneWith,
   type RoomClass,
   roomClass,
   rootSessionOf,
@@ -454,6 +455,25 @@ describe('fromElsewhere：从别的平台发进房间的入站', () => {
     );
     const present = { present: true, use: { getSession: (id: string) => table.get(id) } } as never;
     expect(fromElsewhere({ sessionId: 'onebot:1:group:2::a', platform: 'webui' }, present)).toBe(true);
+  });
+});
+
+describe('oneToOneWith：一对一窗口是不是授权身份自己与她的私聊', () => {
+  const room = {
+    originPlatform: 'onebot',
+    originChat: { type: 'private', multiParty: false, selfId: '10000', targetId: '30001' },
+  };
+  const peer = { platform: 'onebot', userId: '30001' };
+
+  it.each([
+    ['对端就是授权身份、平台就是出生平台、类型是声明的', room, peer, true, true],
+    ['授权身份在别的平台上、账号与对端相同', room, { platform: 'zz-other', userId: '30001' }, true, false],
+    ['对端是别人', room, { platform: 'onebot', userId: '30002' }, true, false],
+    ['类型不是适配器声明的', room, peer, false, false],
+    ['授权身份没有账号', room, { platform: 'onebot', userId: '' }, true, false],
+    ['会话没有聊天窗口', { originPlatform: 'onebot' }, peer, true, false],
+  ])('%s', (_label, target, principal, declared, expected) => {
+    expect(oneToOneWith(target, principal, declared)).toBe(expected);
   });
 });
 

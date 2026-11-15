@@ -30,7 +30,7 @@ export interface SessionHistoryService {
 }
 ```
 
-`callCtx` 的会话是取的一方，经 `callCtx.approveFor` 按这一轮的授权身份过规则；不放行时回 `{ error: 原因 }`。
+`callCtx` 的会话是取的一方，经 `callCtx.approveFor` 过规则；不放行时回 `{ error: 原因 }`。
 
 返回类型 `SessionHistoryReadResult`（`index.ts`）是判别联合：成功为 `{ ok: true; sessionId; count; limit; includeArchived; range?; truncated?; omittedNonConversation?; messages }`（`omittedNonConversation`：条数模式返回不满 `limit` 条时，读到的记录里略去的事件标记条数），失败为 `{ error: string }`——**没有 `ok: false` 形态，错误分支只有 `error` 字段**，消费方用 `'error' in result` 判别。
 
@@ -72,8 +72,8 @@ export default definePlugin({
       async getHistory(options, callCtx) {
         const target = String(options.sessionId ?? '').trim();
         if (!target) return { error: 'sessionId 不能为空' };
-        // 能不能读按会话管理的规则判，经 approveFor 按这一轮的授权身份判；会话管理不在时只放行当前会话
-        const verdict = await callCtx.approveFor(who => takeFrom(sessionManager, callCtx.sessionId, target, who));
+        // 能不能读按会话管理的规则判，经 approveFor 交出；会话管理不在时只放行当前会话
+        const verdict = await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, target));
         if (!verdict.ok) return { error: toSource(verdict.reason) };
         return {
           ok: true,
@@ -109,7 +109,7 @@ const result = await history.getHistory({ sessionId, limit }, callCtx);
 
 ## 6. 能力 / 风险
 
-- **能读哪些会话按会话管理的取别的会话的规则**（[会话管理服务](./session-manager.md) 的 `canTake`）：取别的会话的范围（本会话、同平台、全部，默认同平台）与读别的群、读别人的私聊、跨机器人账号三个开关是会话管理的按会话字段，对所有人一样；授权身份自己与她的私聊不用开关。
+- **能读哪些会话按会话管理的取别的会话的规则**（[会话管理服务](./session-manager.md) 的 `canTake`）：取别的会话的范围（本会话、同平台、全部，默认同平台）是会话管理的按会话字段，对所有人一样，不看是谁要读。
 - 这与 [鉴权系统](../plugins/plugin-authority.md) 的 level/risk 是两套机制：`session_get_history` 工具本身的 minLevel 由工具的 risk 决定（见 [工具](../plugins/plugin-tools.md)），而**跨会话边界**由会话管理的规则决定。二者叠加，缺一不可。
 - 本服务**不做** SSRF / 沙箱：它只读已落库的会话消息，无外部 egress。
 

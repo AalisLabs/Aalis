@@ -6,9 +6,10 @@ import {
   type MediaScopeDeps,
   mediaInScope,
   mediaRef,
+  mediaScopeOf,
   sessionDirName,
 } from '../../packages/api-media/src/index.js';
-import type { SessionInfo } from '../../packages/api-session-manager/src/index.js';
+import { type SessionInfo, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import type { LifecycleCap, Logger } from '../../packages/core/src/index.js';
@@ -233,6 +234,27 @@ describe('目录名有损', () => {
     expect(d.asked.take).toEqual([]);
     expect(await mediaInScope('workspace:/pics/a.png', { sessionId: GROUP }, d)).toBe(true);
     expect(d.asked.local).toBe(1);
+  });
+
+  it('接上会话管理的判据（mediaScopeOf）：撞名的两个会话里只有一个过得了取用规则，不能取', async () => {
+    const [passing, refused] = SAME_DIR;
+    const table = new Map([passing, refused, GROUP].map(id => [id, storedRoom(id)]));
+    const sessions = {
+      getSession: (id: string) => table.get(id),
+      listSessions: () => [...table.values()],
+      canTake: (_current: string, target: string) =>
+        target === passing ? { ok: true as const } : { ok: false as const, reason: TAKE_UNKNOWN },
+    };
+    const nobody = { platform: '', userId: '' };
+    const judge = mediaScopeOf(
+      { sessionId: GROUP, actor: nobody, approveFor: async check => check(nobody) },
+      {
+        sessionManager: { present: true, use: sessions as never },
+        authority: { present: false, use: undefined as never },
+        history: async () => [],
+      },
+    );
+    expect(await judge(`data:/images/${sessionDirName(passing)}/x.png`)).toBe(false);
   });
 });
 

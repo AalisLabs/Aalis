@@ -10,19 +10,9 @@ const SOURCE = {
   takeScopeSession: '本会话',
   takeScopePlatform: '同平台',
   takeScopeAll: '全部',
-  takeOtherGroupsLabel: '读别的群',
-  takeOtherGroupsDescription: '范围之内能不能取别的群里的内容。填错时按否',
-  takeOthersPrivateLabel: '读别人的私聊',
-  takeOthersPrivateDescription:
-    '范围之内能不能取别人与她的私聊（owner 在 WebUI、终端里的会话也算）；取调用者自己与她的私聊不受此限。填错时按否',
-  takeCrossBotLabel: '跨机器人账号',
-  takeCrossBotDescription: '范围之内，同一平台上能不能取她另一个机器人账号下的会话。填错时按否',
   childrenDeleted: '已删除 {count, number} 个子会话',
   scopeSession: '取别的会话的范围限于本会话',
   scopePlatform: '取别的会话的范围限于同平台',
-  crossBot: '没有打开「跨机器人账号」，不能取她另一个机器人账号下的会话',
-  otherGroups: '没有打开「读别的群」，不能取别的群里的内容',
-  othersPrivate: '没有打开「读别人的私聊」，不能取别人的私聊',
   deleteFailed: '删除会话时 {count, number} 处出错',
 } as const;
 export type Source = typeof SOURCE;

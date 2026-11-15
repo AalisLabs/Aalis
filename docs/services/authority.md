@@ -236,7 +236,7 @@ export default definePlugin({
     provide.use(authority, impl);
     const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
       const capability = `${g.type}:${g.name}`;
-      // 给了取用判定（g.check）时按它判这一轮的授权身份、不再判确认
+      // 给了取用判定（g.check）时把这一轮的授权身份交给它判、不再判确认
       if (g.check) return g.check(g.actor);
       // 否则按等级裁决这一轮的授权身份
       const denied = impl.authorize(g.actor, { capability, visibility: g.visibility, risk: g.risk });

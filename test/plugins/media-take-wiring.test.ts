@@ -22,22 +22,23 @@ import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，默认的范围与开关：同平台、读别的群、不读
-// 别人的私聊）：
-// - send_attachment 与 analyze_image 按这次调用过 api-media 的 mediaScopeOf：取用判定经契约的包装函数、带这次调用的授权
-//   身份，本机文件交给本机文件判法（主体用权限插件的 principalKind）。逐行的表跑 send_attachment，analyze_image 只核接线；
+// 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，默认的范围：同平台）：
+// - send_attachment 与 analyze_image 按这次调用过 api-media 的 mediaScopeOf：别的会话的经契约的包装函数判，不看是谁要取，
+//   范围按取的一方；本机文件交给本机文件判法（主体用权限插件的 principalKind）。逐行的表跑 send_attachment，analyze_image 只核接线；
 // - 她回复里存储地址的标记过同一份判据：按回复的回合 id 取回这一轮的输入（agent:turn:before 记下的引用，插进来的输入也在），
-//   按这一轮的授权身份判；认不出这一轮的按无主体判。
+//   本机文件按这一轮的授权身份判；认不出这一轮的按无主体判。
 // 存储、权限与工具服务是替身。
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10000';
 const G1 = `onebot:${SELF}:group:20001`;
 const G2 = `onebot:${SELF}:group:20002`;
-/** 群成员 A、B 与她的私聊，owner 与她的私聊 */
-const PA = `onebot:${SELF}:private:30001`;
+/** 群成员 B 与她的私聊，owner 与她的私聊 */
 const PB = `onebot:${SELF}:private:30002`;
 const PO = `onebot:${SELF}:private:39999`;
+/** 别的平台的群 */
+const X1 = 'chat2:777:group:40001';
+const SM = '@aalis/plugin-session-manager';
 const A = { platform: 'onebot', userId: '30001' };
 const OWNER = { platform: 'onebot', userId: '39999' };
 const OWNER_WEBUI = { platform: 'webui', userId: 'console' };
@@ -47,12 +48,12 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 
 const imageOf = (sessionId: string) => `data:/images/${sessionDirName(sessionId)}/onebot/0123456789abcdef.png`;
 /** 不在任何会话媒体目录下的本机文件 */
 const LOCAL = 'data:/downloads/zz-placeholder.png';
-const FILES = new Map<string, Uint8Array>([...[G2, PA, PB].map(imageOf), LOCAL].map(uri => [uri, PNG]));
+const FILES = new Map<string, Uint8Array>([...[G2, PB, X1].map(imageOf), LOCAL].map(uri => [uri, PNG]));
 
 const SEND_OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
 const VIEW_OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -71,14 +72,15 @@ function read(uri: string): Uint8Array {
   return data;
 }
 
-async function setup() {
+/** sessionScoped 里的会话本会话层的取用范围设成本会话 */
+async function setup(sessionScoped: string[] = []) {
   const handlers = new Map<string, RegisteredTool['handler']>();
   const isOwner = (platform: string, userId?: string) =>
     (platform === OWNER.platform && userId === OWNER.userId) ||
     (platform === OWNER_WEBUI.platform && userId === OWNER_WEBUI.userId);
   const started = await startSettings({
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
-    stored: Object.fromEntries([G1, G2, PA, PB, PO].map(id => [id, storedRoom(id)])),
+    stored: Object.fromEntries([G1, G2, PB, PO, X1].map(id => [id, storedRoom(id)])),
     first: [
       definePlugin({
         name: 'zz-tools',
@@ -117,6 +119,9 @@ async function setup() {
   });
   const { app } = started;
   apps.push(app);
+  for (const sessionId of sessionScoped) {
+    await started.admin.update({ sessionId }, { plugin: SM, key: 'takeScope', value: 'session' });
+  }
   started.host.events.use.on('outbound:message', message => {
     message.delivery = Promise.resolve({ ok: true });
   });
@@ -168,17 +173,20 @@ async function setup() {
 const inG1 = (who: { platform: string; userId: string }): ToolCallContext =>
   toolContext({ sessionId: G1, platform: who.platform, userId: who.userId, inbound: {}, acceptsImages: true });
 
-const ROWS: Array<[label: string, ctx: ToolCallContext, target: string, allowed: boolean]> = [
+/** sessionScoped：本会话层的取用范围设成本会话的会话 */
+const ROWS: Array<[label: string, ctx: ToolCallContext, target: string, allowed: boolean, sessionScoped?: string[]]> = [
   ['群成员取同平台别的群的', inG1(A), imageOf(G2), true],
-  ['群成员取别人与她的私聊里的', inG1(A), imageOf(PB), false],
-  ['群成员取他自己与她的私聊里的', inG1(A), imageOf(PA), true],
+  ['群的本会话层设成本会话时，群成员取同平台别的群的', inG1(A), imageOf(G2), false, [G1]],
+  ['只把别的群设成本会话时，群成员取它的', inG1(A), imageOf(G2), true, [G2]],
+  ['群成员取同平台别人与她的私聊里的', inG1(A), imageOf(PB), true],
+  ['群成员取别的平台的会话里的', inG1(A), imageOf(X1), false],
   ['群成员取本机文件', inG1(A), LOCAL, false],
   ['owner 在群里亲手取本机文件', inG1(OWNER), LOCAL, true],
 ];
 
 describe('send_attachment 与 analyze_image 按会话管理的取用规则与本机文件判法', () => {
-  it.each(ROWS)('send_attachment：%s', async (_label, ctx, target, allowed) => {
-    const { call } = await setup();
+  it.each(ROWS)('send_attachment：%s', async (_label, ctx, target, allowed, sessionScoped) => {
+    const { call } = await setup(sessionScoped);
     const result = JSON.parse(String(await call('send_attachment', { kind: 'image', storage_uri: target }, ctx)));
     expect(result).toEqual(
       allowed ? { ok: true, sent: { kind: 'image', via: 'storage_uri', ref: target } } : { error: SEND_OUT_OF_SCOPE },
@@ -194,17 +202,29 @@ describe('send_attachment 与 analyze_image 按会话管理的取用规则与本
       error: VIEW_OUT_OF_SCOPE,
     });
   });
+
+  it('别的会话的媒体经取用判定：它拒绝时 send_attachment 与 analyze_image 照它拒绝', async () => {
+    const { call } = await setup();
+    const refusing: ToolCallContext = { ...inG1(A), approveFor: async () => ({ ok: false, reason: '' }) };
+    const sent = await call('send_attachment', { kind: 'image', storage_uri: imageOf(G2) }, refusing);
+    expect(JSON.parse(String(sent))).toEqual({ error: SEND_OUT_OF_SCOPE });
+    const viewed = await call('analyze_image', { image: imageOf(G2) }, refusing);
+    expect(JSON.parse(String(viewed))).toEqual({ error: VIEW_OUT_OF_SCOPE });
+  });
 });
 
 describe('她回复里存储地址的标记', () => {
-  const markup = `一<image url="${imageOf(G2)}"/>二<image url="${imageOf(PB)}"/>三<image url="${LOCAL}"/>`;
+  const markup = `一<image url="${imageOf(G2)}"/>二<image url="${imageOf(PB)}"/>三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`;
 
-  it('群里：同平台别的群（在会话表里）的转成附件；别人私聊里的与本机文件不转，留在正文里', async () => {
+  it('群里：同平台别的群与私聊（在会话表里）的转成附件；别的平台的与本机文件不转，留在正文里', async () => {
     const { dispatch } = await setup();
     const message: OutgoingMessage = { sessionId: G1, source: 'agent', markup: true, content: markup };
     await dispatch(message);
-    expect(message.attachments).toEqual([{ kind: 'image', data: imageOf(G2) }]);
-    expect(message.content).toBe(`一二<image url="${imageOf(PB)}"/>三<image url="${LOCAL}"/>`);
+    expect(message.attachments).toEqual([
+      { kind: 'image', data: imageOf(G2) },
+      { kind: 'image', data: imageOf(PB) },
+    ]);
+    expect(message.content).toBe(`一二三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`);
   });
 
   it('认不出这一轮的出站（不带回合 id）发往受众只有 owner 的会话：按无主体判，本机文件不转', async () => {
@@ -218,9 +238,15 @@ describe('她回复里存储地址的标记', () => {
     await dispatch(message);
     expect(message.attachments ?? []).toEqual([]);
   });
+
+  it('受众只有 owner 的会话里空闲开话题那一轮（输入拼成无主体）：同平台别的群的照转', async () => {
+    const { replyIn } = await setup();
+    const idle: IncomingMessage = { content: '<占位>', sessionId: PO, platform: 'onebot', source: 'idle-trigger' };
+    expect(await replyIn([idle], `<image url="${imageOf(G2)}"/>`)).toEqual([imageOf(G2)]);
+  });
 });
 
-describe('她回复里存储地址的标记按这一轮的授权身份判（与工具同一份判据）', () => {
+describe('她回复里存储地址的标记与工具同一份判据：本机文件按这一轮的授权身份，别的会话的按出站的目标会话', () => {
   /** sessionId 里 who 亲手说的一句 */
   const said = (sessionId: string, who: { platform: string; userId: string }): IncomingMessage => ({
     content: '<占位>',
@@ -229,20 +255,6 @@ describe('她回复里存储地址的标记按这一轮的授权身份判（与�
     userId: who.userId,
   });
   const tag = (uri: string) => `<image url="${uri}"/>`;
-
-  it('同平台别的群的：群成员那一轮、受众只有 owner 的会话里空闲开话题那一轮都转', async () => {
-    const { replyIn } = await setup();
-    expect(await replyIn([said(G1, A)], tag(imageOf(G2)))).toEqual([imageOf(G2)]);
-    const idle: IncomingMessage = { content: '<占位>', sessionId: PO, platform: 'onebot', source: 'idle-trigger' };
-    expect(await replyIn([idle], tag(imageOf(G2)))).toEqual([imageOf(G2)]);
-  });
-
-  it('别人私聊里的不转，owner 那一轮同样不转；群友 A 那一轮里他自己私聊里的转', async () => {
-    const { replyIn } = await setup();
-    expect(await replyIn([said(G1, A)], tag(imageOf(PB)))).toEqual([]);
-    expect(await replyIn([said(PO, OWNER)], tag(imageOf(PB)))).toEqual([]);
-    expect(await replyIn([said(G1, A)], tag(imageOf(PA)))).toEqual([imageOf(PA)]);
-  });
 
   it('本机文件：只有 owner 的那一轮转，群成员那一轮不转；受众判不出的会话里授权身份是 owner 的非人回合也转', async () => {
     const { replyIn } = await setup();
@@ -277,6 +289,6 @@ describe('她回复里存储地址的标记按这一轮的授权身份判（与�
 
   it('取用范围按出站的目标会话判：带着这一轮的回合 id 发往别的会话的，那个会话自己的媒体照转', async () => {
     const { replyIn } = await setup();
-    expect(await replyIn([said(G1, A)], tag(imageOf(PB)), { to: PB })).toEqual([imageOf(PB)]);
+    expect(await replyIn([said(G1, A)], tag(imageOf(X1)), { to: X1 })).toEqual([imageOf(X1)]);
   });
 });

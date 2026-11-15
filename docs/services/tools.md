@@ -66,7 +66,7 @@ export interface ToolCallContext {
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给执行器的
 ```
 
-`actor` 是这一轮的授权身份，执行守卫按它裁决，要记一个人的直接取它；取别的会话的东西与本机文件经 `approveFor` 按它判（见 [api-tools](../api/api-tools.md#toolcallcontext)）。`inbound`、`turnId`、`callId` 只由 agent 工具循环填写：所在入站回合的来源、回合 id，以及 agent 为这次调用生成的全局唯一 id（字段说明见 [api-tools](../api/api-tools.md#toolcallcontext)）。`output` 由执行器给每次调用一份：工具执行中的输出写进它，agent 回合里转成 `tool:output`。
+`actor` 是这一轮的授权身份，执行守卫按它裁决，要记一个人的直接取它；取别的会话的东西与本机文件经 `approveFor` 判，本机文件按它判（见 [api-tools](../api/api-tools.md#toolcallcontext)）。`inbound`、`turnId`、`callId` 只由 agent 工具循环填写：所在入站回合的来源、回合 id，以及 agent 为这次调用生成的全局唯一 id（字段说明见 [api-tools](../api/api-tools.md#toolcallcontext)）。`output` 由执行器给每次调用一份：工具执行中的输出写进它，agent 回合里转成 `tool:output`。
 
 `background` 声明工具可以转后台（响应 `signal`、晚些拿到结果仍有意义）：执行器给它的参数表补 `runInBackground` 与 `waitSeconds`，在前台等满让出时限还没结束就登记成后台任务、先回给模型，结束时通知发起它的会话（见 [api-tools](../api/api-tools.md#可转后台)、[plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）。
 

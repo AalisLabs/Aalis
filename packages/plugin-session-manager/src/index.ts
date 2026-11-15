@@ -19,7 +19,6 @@ import {
   isUnfiled,
   type NewSessionFields,
   type OriginChat,
-  oneToOneWith,
   type PlaceInfo,
   rootSessionOf,
   type SessionCreation,
@@ -45,7 +44,7 @@ import { t } from './texts.js';
 
 // ===== 配置 =====
 
-// 取别的会话的东西（canTake）的范围与三个开关：都是按会话字段，按取的一方所在的会话生效。坏值原样交来，范围按本会话、开关按否
+// 取别的会话的东西（canTake）的范围：按会话字段，按取的一方所在的会话生效。坏值原样交来，按本会话
 const configSchema = defineConfig({
   takeScope: {
     type: 'select',
@@ -58,30 +57,6 @@ const configSchema = defineConfig({
       { label: t('takeScopePlatform'), value: 'platform' },
       { label: t('takeScopeAll'), value: 'all' },
     ],
-    session: { prominence: 'advanced' },
-  },
-  takeOtherGroups: {
-    type: 'boolean',
-    label: t('takeOtherGroupsLabel'),
-    description: t('takeOtherGroupsDescription'),
-    default: true,
-    onInvalid: 'error',
-    session: { prominence: 'advanced' },
-  },
-  takeOthersPrivate: {
-    type: 'boolean',
-    label: t('takeOthersPrivateLabel'),
-    description: t('takeOthersPrivateDescription'),
-    default: false,
-    onInvalid: 'error',
-    session: { prominence: 'advanced' },
-  },
-  takeCrossBot: {
-    type: 'boolean',
-    label: t('takeCrossBotLabel'),
-    description: t('takeCrossBotDescription'),
-    default: false,
-    onInvalid: 'error',
     session: { prominence: 'advanced' },
   },
 });
@@ -193,7 +168,7 @@ class SessionManager implements SessionManagerService {
   private resolving = new WeakSet<SessionInfo>();
   private readonly lookup = (id: string) => this.sessions.get(id);
 
-  /** take 读取的一方所在会话此刻的取别的会话的范围与三个开关（生效值，坏值原样） */
+  /** take 读取的一方所在会话此刻的取别的会话的范围（生效值，坏值原样） */
   constructor(
     caps: ManagerCaps,
     private readonly take: SessionFieldReader<typeof configSchema>,
@@ -610,7 +585,7 @@ class SessionManager implements SessionManagerService {
 
   // ---- 取别的会话的东西 ----
 
-  canTake(currentId: string, targetId: string, principal?: { platform: string; userId: string }): TakeVerdict {
+  canTake(currentId: string, targetId: string): TakeVerdict {
     if (currentId === targetId) return { ok: true };
     const current = rootSessionOf(this.sessions.get(currentId), this.lookup);
     const target = rootSessionOf(this.sessions.get(targetId), this.lookup);
@@ -623,31 +598,7 @@ class SessionManager implements SessionManagerService {
     // 范围写坏了的按本会话
     if (values.takeScope !== 'platform' && values.takeScope !== 'all') return { ok: false, reason: t('scopeSession') };
     if (values.takeScope === 'platform' && from !== to) return { ok: false, reason: t('scopePlatform') };
-    // 机器人账号只在同一平台里有意义：跨平台由范围管
-    const ownBot = current.originChat?.selfId;
-    const chat = target.originChat;
-    const otherBot = from === to && ownBot !== undefined && chat?.selfId !== undefined && chat.selfId !== ownBot;
-    if (otherBot && values.takeCrossBot !== true) return { ok: false, reason: t('crossBot') };
-    if (chat?.multiParty) {
-      return values.takeOtherGroups === true ? { ok: true } : { ok: false, reason: t('otherGroups') };
-    }
-    if (this.ownChat(target, principal)) return { ok: true };
-    return values.takeOthersPrivate === true ? { ok: true } : { ok: false, reason: t('othersPrivate') };
-  }
-
-  /**
-   * 一对一的目标（根会话）是不是授权身份自己与她的私聊。owner 的面按与 owner 的一对一，看授权身份是不是 owner；IM 窗口按
-   * oneToOneWith，出生平台的适配器（与收录时判一对一用的同一个）明确声明了它的类型为一对一才算。权限服务不在时没有人是 owner
-   */
-  private ownChat(root: SessionInfo, principal: { platform: string; userId: string } | undefined): boolean {
-    const authority = this.caps.authority.present ? this.caps.authority.use : undefined;
-    const isOwner = authority && ((platform: string, userId: string) => authority.isOwner(platform, userId));
-    if (root.originPlatform === undefined) {
-      return Boolean(principal?.userId && isOwner?.(principal.platform, principal.userId));
-    }
-    const adapter = getPlatformAdapters(this.caps.platform).find(a => a.platform === root.originPlatform);
-    const declared = adapter?.sessionTypes?.find(type => type.name === root.originChat?.type)?.multiParty === false;
-    return oneToOneWith(root, principal, declared, isOwner);
+    return { ok: true };
   }
 
   // ---- CRUD ----
@@ -1347,7 +1298,7 @@ const uses = {
    */
   authority: optional(authority),
   /**
-   * 按会话读取别的会话的范围与三个开关；缺席时取插件配置里的值。plugin-session-settings 以 required 用会话管理：这边可选，
+   * 按会话读取别的会话的范围；缺席时取插件配置里的值。plugin-session-settings 以 required 用会话管理：这边可选，
    * 读取器的登记随它上线补上
    */
   sessionFields: optional(sessionFields),

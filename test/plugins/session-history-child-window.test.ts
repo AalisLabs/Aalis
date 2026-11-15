@@ -12,7 +12,8 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 子会话没有窗口：取别的会话的规则按根会话判，群里建的子任务读私聊与在群里读一样被拒，读本群（同一棵会话树）放行。
+// 子会话没有窗口：取别的会话的规则按根会话判，群里建的子任务读同平台的私聊与在群里读一样放行（按子会话自己判不出平台，
+// 会按判不出拒绝），读本群（同一棵会话树）放行。
 // 会话表里预置已收录的房间，子会话经真实的会话管理建出。
 // ════════════════════════════════════════════════════════════
 
@@ -51,9 +52,9 @@ async function setup() {
 }
 
 describe('子会话里读历史按根会话判', () => {
-  it('群里建的子任务读私聊：与在群里读一样被拒', async () => {
+  it('群里建的子任务读同平台的私聊：与在群里读一样放行', async () => {
     const t = await setup();
-    expect(await t.readFromChild(GROUP, PRIVATE)).toEqual({ error: expect.stringContaining('别人的私聊') });
+    expect(await t.readFromChild(GROUP, PRIVATE)).toMatchObject({ ok: true, sessionId: PRIVATE });
   });
 
   it('群里建的子任务读本群：同一棵会话树，放行', async () => {

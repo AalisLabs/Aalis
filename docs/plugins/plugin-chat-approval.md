@@ -49,7 +49,7 @@ definePlugin({
 
 ### owner 的 IM 私聊
 
-接入按（身份，机器人账号）记，身份是这条消息的平台与发言者，机器人账号取消息的 `selfId`。她经一个账号第一次亲手说话时建，建时定下她与这个账号的私聊：会话表里的根会话，机器人账号（`originChat.selfId`）就是这个账号，且按 api-session-manager 的 `oneToOneWith`（不给 `isOwner`）是她自己的私聊：
+接入按（身份，机器人账号）记，身份是这条消息的平台与发言者，机器人账号取消息的 `selfId`。她经一个账号第一次亲手说话时建，建时定下她与这个账号的私聊：会话表里的根会话，机器人账号（`originChat.selfId`）就是这个账号，且按 api-session-manager 的 `oneToOneWith` 是她自己的私聊：
 
 - 根会话的出生平台就是她这个身份的平台；
 - 出生平台的适配器（与会话管理建档时判一对一用的同一个）在 `sessionTypes` 里明确声明了这个窗口的类型（`originChat.type`）为一对一。不声明会话类型的平台整个按一对一推断（api-platform 的 `sessionTypesOf`），这种推断出的一对一不算：那样的平台上群员也会被当成唯一的对端；

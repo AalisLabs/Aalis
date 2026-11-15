@@ -9,8 +9,7 @@
  *
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
- *   - 能取哪些会话的消息按会话管理的跨会话规则逐条判（takeFrom）：被动注入不是谁要的，不带授权身份；recent_messages
- *     带这次调用的授权身份（工具调用上下文的 actor）。
+ *   - 能取哪些会话的消息按会话管理的跨会话规则逐条判（takeFrom），被动注入与 recent_messages 同一种判法。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询。
  *
@@ -169,13 +168,9 @@ export default definePlugin({
 
     /**
      * 当前会话之外的近期消息，按时间升序。超取（limit 的十倍、封顶 1000）后从新到旧逐条过会话管理的规则（同一会话只判一次），
-     * 被拒的不占名额，过了的再按每会话上限与总数截。principal 是这次取用的授权身份，被动注入不传
+     * 被拒的不占名额，过了的再按每会话上限与总数截
      */
-    async function queryRecent(
-      currentSessionId: string,
-      principal: { platform: string; userId: string } | undefined,
-      opts: QueryOptions = {},
-    ): Promise<RecentMessageRecord[]> {
+    async function queryRecent(currentSessionId: string, opts: QueryOptions = {}): Promise<RecentMessageRecord[]> {
       // 每次查询取当前提供者：换后端时下一次查询自然走新实例
       const backend = memory.present ? memory.use : undefined;
       if (!backend?.getRecentMessagesAcrossSessions) {
@@ -206,7 +201,7 @@ export default definePlugin({
         const rec = raw[i];
         let ok = allowed.get(rec.sessionId);
         if (ok === undefined) {
-          ok = takeFrom(sessionManager, currentSessionId, rec.sessionId, principal).ok;
+          ok = takeFrom(sessionManager, currentSessionId, rec.sessionId).ok;
           allowed.set(rec.sessionId, ok);
         }
         const cnt = perSessionCount.get(rec.sessionId) ?? 0;
@@ -227,8 +222,7 @@ export default definePlugin({
           if (!view.sessionId) return null;
           let records: RecentMessageRecord[];
           try {
-            // 被动注入不是谁要的：不带授权身份，自己的私聊不适用
-            records = await queryRecent(view.sessionId, undefined);
+            records = await queryRecent(view.sessionId);
           } catch (err) {
             logger.use.warn('memory-history: 查询近期消息失败，跳过注入:', err);
             return null;
@@ -258,7 +252,7 @@ export default definePlugin({
           function: {
             name: TOOL_NAME,
             description:
-              '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则（默认同平台、不取别人的私聊）。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
+              '查询别的会话的近期消息，可用于了解最近的对话动态。能取哪些会话按会话管理的跨会话规则（默认同平台）。返回按时间升序排列的消息片段，每条格式为 [time][platform/session][role/sender] content。',
             parameters: {
               type: 'object',
               properties: {
@@ -282,8 +276,8 @@ export default definePlugin({
         // 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：等级 1 起可用，挡住 0 级；不弹确认
         risk: 'sensitive',
         handler: async (args, callCtx) => {
-          // 按条过滤的没有可单独批的动作，不出审批：直接按这次调用的授权身份判
-          const records = await queryRecent(callCtx.sessionId, callCtx.actor, {
+          // 按条过滤的没有可单独批的动作：不经取用判定，不出审批
+          const records = await queryRecent(callCtx.sessionId, {
             limit: typeof args.limit === 'number' ? args.limit : undefined,
             maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,
             perSessionLimit: typeof args.perSessionLimit === 'number' ? args.perSessionLimit : undefined,

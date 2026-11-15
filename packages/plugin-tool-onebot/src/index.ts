@@ -962,10 +962,8 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
         if (!parsed) throw new Error('当前不在 OneBot 会话中，请用 group_id 或 user_id 指定要撤回的目标会话。');
         targetSessionId = callCtx.sessionId;
       }
-      // 目标会话按这一轮的授权身份过会话管理的规则（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
-      const verdict = await callCtx.approveFor(who =>
-        takeFrom(sessionManager, callCtx.sessionId, targetSessionId, who),
-      );
+      // 目标会话经取用判定过会话管理的规则（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
+      const verdict = await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, targetSessionId));
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 发出记录在发消息的那个实例里：按目标会话路由
@@ -1059,7 +1057,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
 
       // 适配器交回收到这条转发的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同
-      // 按 id 当场获取的办法。收到它的会话按这一轮的授权身份过会话管理的规则（同 onebot_get_msg），几处之一过得了就行，过了才获取；
+      // 按 id 当场获取的办法。收到它的会话经取用判定过会话管理的规则（同 onebot_get_msg），几处之一过得了就行，过了才获取；
       // 没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
       const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
       const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
@@ -1067,8 +1065,8 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const verdict =
         sessionIds.length === 0
           ? { ok: false as const, reason: TAKE_UNKNOWN }
-          : await callCtx.approveFor(who => {
-              const verdicts = sessionIds.map(id => takeFrom(sessionManager, callCtx.sessionId, id, who));
+          : await callCtx.approveFor(() => {
+              const verdicts = sessionIds.map(id => takeFrom(sessionManager, callCtx.sessionId, id));
               return verdicts.find(v => v.ok) ?? verdicts[0];
             });
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
@@ -1348,7 +1346,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       function: {
         name: 'onebot_get_msg',
         description:
-          '按 message_id 获取单条消息的完整内容（包括发送者、消息段等）。可用于回溯查看历史中的某条消息，或在收到撤回通知后查看被撤回的内容。消息所在的会话按会话管理的跨会话规则判（默认不取别人私聊里的消息）。',
+          '按 message_id 获取单条消息的完整内容（包括发送者、消息段等）。可用于回溯查看历史中的某条消息，或在收到撤回通知后查看被撤回的内容。消息所在的会话按会话管理的跨会话规则判（默认同平台）。',
         parameters: {
           type: 'object',
           properties: {
@@ -1372,11 +1370,11 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
       // 取到的消息按所在的窗口拼出会话 id 过规则：拼不出（她自己发的私聊消息、实现端不给字段）的按判不出拒绝
       const target = sessionOfMessage(selfId, data);
-      // 按这一轮的授权身份过会话管理的规则
+      // 经取用判定过会话管理的规则
       const verdict =
         target === undefined
           ? { ok: false as const, reason: TAKE_UNKNOWN }
-          : await callCtx.approveFor(who => takeFrom(sessionManager, callCtx.sessionId, target, who));
+          : await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, target));
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       return JSON.stringify(data);
     },
@@ -1800,7 +1798,7 @@ function registerSessionHistoryTools(
         description: [
           '按 QQ 群号或 QQ 号读取对应 OneBot 会话最近若干条历史消息。',
           '适用场景：用户明确要求你回忆某个群/私聊最近说过什么，或需要核实另一个 OneBot 会话的原文上下文。',
-          '能读哪些会话按会话管理的跨会话规则（默认不读别人的私聊）；如需语义搜索历史，请优先使用 memory_recall。',
+          '能读哪些会话按会话管理的跨会话规则（默认同平台）；如需语义搜索历史，请优先使用 memory_recall。',
         ].join('\n'),
         parameters: {
           type: 'object',
@@ -1840,7 +1838,7 @@ function registerSessionHistoryTools(
 
       let result: SessionHistoryReadResult;
       try {
-        // 能不能读由 session-history 服务按会话管理的规则判（带这次调用的授权身份）。
+        // 能不能读由 session-history 服务按会话管理的规则判。
         // includeArchived 故意不暴露：archived 是 memory 内部细节，被 summary 替代的老消息
         // 默认就不该再翻原文（会与 summary 内容双重计费）。如需查阅久远的记录，应另写一个独立工具。
         result = await history.getHistory({ sessionId, limit }, callCtx);

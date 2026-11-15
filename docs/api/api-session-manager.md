@@ -81,6 +81,8 @@ function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdA
 
 `fromElsewhere(message, sessionManager)` 判一条入站是不是从别的平台发进房间的（owner 从 WebUI 往群里插话）：入口平台与房间（子会话取根会话）的出生平台不同。`sessionManager` 只用 `present` 与 `use`；会话管理缺席、房间没有出生平台时判不出，按否。触发插件与流控对它直接放行。
 
+`oneToOneWith(room, principal, declared)` 判 IM 的一对一窗口（`room` 是根会话）是不是授权身份自己与她的私聊，聊天里的审批据它找 owner 与她的私聊：`declared` 是调用方算好的「出生平台的适配器明确声明了这个窗口的类型为一对一」（推断出的不算；本包不读适配器的声明）；成立时对端就是授权身份的账号、授权身份的平台就是出生平台。授权身份没有账号的不算。
+
 - `originInstance`：接管这个房间的适配器的插件实例 id（`contextId`），与 `@aalis/api-platform` 的 `resolvePlatformBySession` 解析到的相同：收录与补记来源字段之前已问过认领这个 ID 的适配器（`claimantsOf`），第一个认领者随来源字段一起记下，落盘保存，记下后不再重算。会话列表据此把同一插件的多个实例分组显示；路由不读它，平台动作仍按会话 ID 实时路由。还没有适配器认领（适配器没装好、连接还没上来、账号暂时不属于任何实例）的为 undefined，下一条真人入站时重新解析，认领到就补记并发 `session:updated`；同一条记录已有解析在途的不重复解析。按 ID 建档（`ensureSession`）的记录没有出生平台，补记来源字段时才记下。
 - `lastReplyAt`：回合结局（`agent:turn:after` 的 `outcome`）为 `replied` 时写入，`silent`、`aborted`、`error` 不改；同一会话别的回合还在跑时同样写入，随 `session:updated` 推出。
 - `lastTurn`：每一轮结束时写入这一轮的结局（取值同 `agent:turn:after` 的 `outcome`；消息被拦下、没有结局的一轮记为 `silent`）与结束时间；结局为 `error` 时带 `agent:turn:after` 给的一句原因（`error`，最多留 200 字，空串当作没给），其余结局不带。别的回合还在跑时同样写入，随 `session:updated` 推出并落盘。被停止的会话收口为 `completed`，从 `lastTurn.outcome` 为 `aborted` 看出。
@@ -117,27 +119,16 @@ function takeFrom(
   sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>,
   currentId: string,
   targetId: string,
-  principal?: { platform: string; userId: string },
 ): TakeVerdict;
-/** IM 的一对一窗口是不是授权身份自己与她的私聊（room 是根会话） */
-function oneToOneWith(
-  room: Pick<SessionInfo, 'originPlatform' | 'originChat'>,
-  principal: { platform: string; userId: string } | undefined,
-  declared: boolean,
-  isOwner?: (platform: string, userId: string) => boolean,
-): boolean;
 ```
 
-`canTake(currentId, targetId, principal?)` 同步给出、不抛错，`principal` 是这次动作的授权身份（取用类工具经工具调用上下文的 `approveFor` 传，按条过滤的与回复里的标记直接传这一轮的授权身份，无主体的账号为空，与不传一样；跨会话历史的被动注入不传）。依次：
+`canTake(currentId, targetId)` 同步给出、不抛错，只看两个会话，不看是谁要取。依次：
 
 1. 同一会话 id，或两边的根会话都判得出且是同一个：放行。
 2. 任一边的根会话判不出（不在会话表里、父会话链断了、`isUnfiled` 的空记录、有出生平台却没有聊天窗口）：拒绝，原因 `TAKE_UNKNOWN`。
-3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等（IM 房间取出生平台，WebUI、终端与项目会话取创建来源）；全部不比。
-4. 按目标：两边同平台、都记了机器人账号且不同，要「跨机器人账号」；目标多方要「读别的群」；目标一对一（IM 的一对一窗口，以及按与 owner 的一对一处理的 WebUI、终端与项目会话）是授权身份自己的私聊的放行，否则要「读别人的私聊」。
+3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等（IM 房间取出生平台，WebUI、终端与项目会话取创建来源）；全部放行。
 
-范围与三个开关是参考实现的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），对所有人一样，owner 也不例外。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
-
-`oneToOneWith` 判「自己的私聊」：`declared` 是调用方算好的「出生平台的适配器明确声明了这个窗口的类型为一对一」（推断出的不算；本包不读适配器的声明）；成立时对端就是授权身份的账号、授权身份的平台就是出生平台，或者两边都是 owner 的身份（`isOwner` 由调用方给，不给时只认前一种）。没有授权身份、授权身份没有账号的不算。
+范围是参考实现的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），对所有人一样，owner 也不例外。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
 
 `canTake` 是 `SessionManagerService` 的必填成员：自己实现会话管理的要实现它，没有可选写法。
 
@@ -190,7 +181,7 @@ interface SessionManagerService {
   deleteSession(id: string): Promise<void>;                            // 先发 session:deleted，再清数据
   recordInbound(message: IncomingMessage): Promise<void>;              // 原生入站的收录与补记，可等待
   generationOf(sessionId: string): number;                             // 代号：开始删除时换，分删除前后的两代
-  canTake(currentId: string, targetId: string, principal?): TakeVerdict;  // 取别的会话的东西，消费方经 takeFrom 调
+  canTake(currentId: string, targetId: string): TakeVerdict;  // 取别的会话的东西，消费方经 takeFrom 调
   createChildSession(parentId, opts?): Promise<SessionInfo>;
   getChildren(parentId: string): SessionInfo[];
   completeSession(id: string, result?: string): Promise<void>;

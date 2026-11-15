@@ -441,9 +441,9 @@ export class ToolRegistry implements ToolService {
   }
 
   /**
-   * 处理函数里的取用判定（ToolCallContext.approveFor）：连同这次调用的授权身份交给执行守卫，守卫按 check 判这个人；守卫的实现
+   * 处理函数里的取用判定（ToolCallContext.approveFor）：把 check 连同这次调用的授权身份交给执行守卫，由守卫调它判；守卫的实现
    * 在这里等人批的（它可以是异步的），等待随 callCtx 的中止信号撤销，等着时这次调用不转后台。asks 为假（调用已转到后台）、守卫
-   * 不在或调用不在回合里时不经守卫，直接按 check 判他
+   * 不在或调用不在回合里时不经守卫，直接拿这次调用的授权身份调 check
    */
   private async approveFor(
     tool: RegisteredTool,

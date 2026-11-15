@@ -16,6 +16,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /** 这些会话在会话表里都是群（平台各给各的）：跨会话历史按取别的会话的规则逐条过，会话表里没有的取不到 */
 const GROUPS: Record<string, string> = {
@@ -26,6 +27,8 @@ const GROUPS: Record<string, string> = {
   's-spam': 'onebot',
   's-quiet': 'onebot',
 };
+/** WebUI 建的会话：没有出生平台，平台取创建来源 */
+const WEBUI_SESSIONS = ['w1', 'w2'];
 
 async function fileGroups(memory: MemoryService, groups: Record<string, string>) {
   await memory.commitMetadata(
@@ -58,6 +61,14 @@ async function boot(smConfig: Record<string, unknown> = {}) {
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await fileGroups(memory, GROUPS);
+  await memory.commitMetadata(
+    WEBUI_SESSIONS.map(id => ({
+      op: 'put' as const,
+      namespace: 'sessions',
+      key: id,
+      data: { id, children: [], status: 'waiting', createdAt: 0, updatedAt: 0, createdFrom: 'webui' },
+    })),
+  );
   await app.plugin(sessionManagerPlugin, smConfig);
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
   return { app, host, memory };
@@ -154,6 +165,20 @@ describe('plugin-memory-history', () => {
     expect(messages[0].role).toBe('system');
     expect(messages[0].content).toContain('ONE');
     expect(messages[0].content).not.toContain('WEB');
+  });
+
+  it('范围同平台（默认）：WebUI 会话的一轮带上别的 WebUI 会话的近期消息，群里的一轮不带', async () => {
+    const { app, host, memory } = await boot();
+    await saveAcross(memory, [{ sessionId: 'w2', platform: 'webui', content: 'OTHER-WEBUI', ts: Date.now() - 1000 }]);
+    await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
+    await pluginsSettled(app);
+    const injectedIn = async (sessionId: string, platform: string) => {
+      const messages: Message[] = [{ role: 'user', content: 'now' }];
+      await assemblePromptContributions(host, { messages, sessionId, platform }, []);
+      return messages.map(m => String(m.content)).join('\n');
+    };
+    expect(await injectedIn('w1', 'webui')).toContain('OTHER-WEBUI');
+    expect(await injectedIn('current', 'onebot')).not.toContain('OTHER-WEBUI');
   });
 
   it('excludeCurrentSession: 默认排除当前会话', async () => {

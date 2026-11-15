@@ -196,7 +196,7 @@ interface RunSpec {
   ctx: ToolCallRequest;
   /** 结局按它取退出码 */
   display?: ToolDisplay;
-  /** 取用判定（ToolCallContext.approveFor），按交来的上下文判；asks 为假时不经守卫，直接按 check 判这次调用的授权身份 */
+  /** 取用判定（ToolCallContext.approveFor），按交来的上下文判；asks 为假时不经守卫，直接拿这次调用的授权身份调 check */
   approve(ctx: ToolCallRequest, check: (who: UserIdentity) => Verdict, asks: boolean): Promise<Verdict>;
   /** 带上这次调用的中止信号、输出口与取用判定跑工具；不拒绝 */
   invoke(ctx: ToolCallContext): Promise<ToolExecutionResult>;
@@ -413,7 +413,7 @@ export class BackgroundTasks implements BackgroundTaskService {
   /**
    * 执行一次占到位置、过了守卫的可转后台调用。让出时限从这里算起，前台时回合中止一并中止它。到时没结束或要求立即转后台：
    * 对话回合里的调用登记成后台任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；不在对话回合里的（没有可通知的对话）
-   * 中止并回报已有输出。处理函数里的取用判定在前台时交给守卫，守卫按 check 判这个人；守卫的实现在这里等人批的（它可以是异步
+   * 中止并回报已有输出。处理函数里的取用判定在前台时交给守卫，由守卫调 check 判；守卫的实现在这里等人批的（它可以是异步
    * 的），等待随这次调用中止撤销，等着时这次调用不转后台，到了让出时限还在等的，等判定都结了重新计一个让出时限。转到后台之后
    * （要求立即转的从一开始）不经守卫、直接按 check 判：守卫在这里等人批的，回合结束时还没批的会被撤掉
    */

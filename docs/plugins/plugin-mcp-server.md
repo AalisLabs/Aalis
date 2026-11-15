@@ -84,7 +84,7 @@ MCP 协议不传 session / user 概念，server 每次调用注入合成 `ToolCa
 { sessionId: 'mcp-server', userId: 'mcp-client', platform: 'mcp', actor: { platform: 'mcp', userId: 'mcp-client' } }
 ```
 
-所有 MCP 调用共用上述固定的 sessionId/userId，工具无法区分不同的外部 client。授权身份是 `mcp:mcp-client`，权限守卫按这个身份裁决；调用不在入站回合里，取用判定（`approveFor`）只按它判、不出审批。
+所有 MCP 调用共用上述固定的 sessionId/userId，工具无法区分不同的外部 client。授权身份是 `mcp:mcp-client`，权限守卫按这个身份裁决；调用不在入站回合里，取用判定（`approveFor`）不出审批：本机文件按这个身份判；取别的会话的东西按会话判，这个固定的会话不在会话表里，判不出、取不到。
 
 ## 依赖
 

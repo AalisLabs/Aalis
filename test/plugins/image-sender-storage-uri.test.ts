@@ -29,7 +29,7 @@ import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 
 const OWNER_QQ = '90001';
 const OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围与开关；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
 
 describe('send_attachment 的 storage_uri', () => {
   let base: string;
