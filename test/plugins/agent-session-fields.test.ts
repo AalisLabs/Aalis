@@ -23,8 +23,8 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// agent 的四项按会话设置（模型、深度思考、最大工具迭代、历史条数上限）：字段写在 agent 的 configSchema 上，每一轮经读取器
-// 按这个会话现读，改了下一轮起生效、不重载插件。模型没设时交给服务选择（本插件偏好 › 全局偏好 › 优先级）；会话设置不在时
+// agent 的五项按会话设置（模型、深度思考、新消息进来的方式、最大工具迭代、历史条数上限）：字段写在 agent 的 configSchema 上，
+// 每一轮经读取器按这个会话现读，改了下一轮起生效、不重载插件（新消息进来的方式在每条输入到时读）。模型没设时交给服务选择（本插件偏好 › 全局偏好 › 优先级）；会话设置不在时
 // 读插件配置。assignModel 经读取器写这个会话本会话层的模型；字段登记时交的 actual 与回合里挑的是同一个模型。用量事件
 // 带这一轮的历史条数上限。各会话用了哪个模型看替身模型服务收到的请求。
 // ════════════════════════════════════════════════════════════
@@ -160,10 +160,11 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
 const ref = (model: string): ModelRef => ({ provider: PROVIDER, model });
 
 describe('字段声明', () => {
-  it('四项写在 agent 的 configSchema 上，可按会话覆盖；模型的全局层是本插件的 llm 偏好', () => {
+  it('五项写在 agent 的 configSchema 上，可按会话覆盖；模型的全局层是本插件的 llm 偏好', () => {
     const {
       llm: model,
       think,
+      whileBusy,
       maxToolIterations,
       historyLimit,
     } = agentPlugin.configSchema as unknown as Record<string, Record<string, unknown>>;
@@ -177,6 +178,16 @@ describe('字段声明', () => {
       dynamicOptions: 'llm-thinking',
       session: { dependsOn: 'llm', prominence: 'common', order: 20, minLevel: 1 },
     });
+    expect(whileBusy).toMatchObject({
+      type: 'select',
+      default: 'join',
+      session: { prominence: 'common', order: 30 },
+    });
+    expect((whileBusy.options as Array<{ value: string }>).map(option => option.value)).toEqual([
+      'join',
+      'queue',
+      'interrupt',
+    ]);
     expect(maxToolIterations).toMatchObject({
       type: 'number',
       integer: true,
@@ -191,7 +202,7 @@ describe('字段声明', () => {
       default: 0,
       session: { prominence: 'advanced' },
     });
-    for (const field of [maxToolIterations, historyLimit]) {
+    for (const field of [whileBusy, maxToolIterations, historyLimit]) {
       expect((field.session as { minLevel?: number }).minLevel, '只有 owner 能改').toBeUndefined();
     }
   });
@@ -240,6 +251,36 @@ describe('每一轮按会话读', () => {
     expect(s.sent.at(-1)?.model).toBe('a');
     expect('think' in (s.sent.at(-1)?.request ?? {})).toBe(false);
     expect(s.usages.at(-1)?.historyLimit).toBe(0);
+  });
+
+  it('新消息进来的方式在每条输入到时按会话读：一轮进行中把这个会话设成打断，之后到的话停下这一轮；别的会话照旧插进在跑的一轮', async () => {
+    const s = await boot();
+    /** 一轮停在探针里时再来一句；返回最后一次请求里有没有停下标记，与这期间调了几次模型 */
+    const secondWhileBusy = async (sessionId: string, change: () => Promise<void> = async () => {}) => {
+      const before = s.sent.length;
+      s.toolTurns(true);
+      const probe = s.holdProbe();
+      const first = s.ask(sessionId);
+      await probe.entered;
+      s.toolTurns(false);
+      await change();
+      const second = s.ask(sessionId);
+      await new Promise(resolve => setImmediate(resolve));
+      probe.release();
+      await Promise.all([first, second]);
+      return {
+        stopped: s.sent.at(-1)?.request.messages.some(m => m.kind === 'turn-stopped'),
+        calls: s.sent.length - before,
+      };
+    };
+    expect(
+      (await secondWhileBusy('s1', () => s.set('s1', 'whileBusy', 'interrupt'))).stopped,
+      '设成打断的会话：新来的话停下了在跑的一轮',
+    ).toBe(true);
+    expect(await secondWhileBusy('s2'), '没设的会话：新来的话插进在跑的一轮，工具之后那一次调用就带上它').toEqual({
+      stopped: false,
+      calls: 2,
+    });
   });
 
   it('模型的档位里没有设的那一档时请求不带 think', async () => {

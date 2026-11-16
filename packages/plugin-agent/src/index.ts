@@ -114,7 +114,7 @@ const uses = {
   sessionManager: optional(sessionManagerService),
   /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者；交给 originTurnOf 取一轮的授权身份 */
   authority: optional(authorityService),
-  /** 按会话读本插件的四项（模型、深度思考、最大工具迭代、历史条数上限）；缺席时只取插件配置里的值 */
+  /** 按会话读本插件的五项（模型、深度思考、最大工具迭代、历史条数上限、新消息进来的方式）；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFieldsService),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
@@ -216,7 +216,7 @@ class DefaultAgent implements AgentService {
   /** 已告警过的（llm 服务的偏好，实际用的模型）组合 */
   private readonly preferenceFallbacks = new Set<string>();
 
-  /** 本插件的按会话字段：每一轮按会话现读；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
+  /** 本插件的按会话字段：每一轮按会话现读（新消息进来的方式在每条输入到时读）；模型没设时的 actual 是服务此刻为本插件挑的那一个 */
   readonly fields: SessionFieldReader<typeof configSchema>;
 
   constructor(
@@ -556,17 +556,28 @@ class DefaultAgent implements AgentService {
   async handleMessage(incoming: IncomingMessage): Promise<void> {
     // 入口记下这个会话的代号：交给通道之前变了（会话管理这期间开始删了这个会话）的是删除之前的一代，放掉、不归档
     const generation = this.generationOf(incoming.sessionId);
+    // 这条到了：逐条处理（下面的钩子、被按住）期间开出的一轮把它算作先到的
+    const arrived = this.queues.arriving(incoming.sessionId, incoming.arrival);
     // Hook: agent:input:before — 每条输入一次，中间件可以改写这条；不调 next() 即丢掉它，不进一轮
     const inputData: HookContextMap['agent:input:before'] = { message: incoming };
     let placed = false;
-    await this.caps.hooks.use.run('agent:input:before', inputData, async () => {
-      placed = true;
-      const { message } = inputData;
-      // 清消息历史与删会话期间按住的会话：放开再交给通道
-      await this.queues.held(message.sessionId);
-      if (this.generationOf(incoming.sessionId) !== generation) this.logRoute(message, '放掉');
-      else await this.settleInput(message, this.queues.place(message));
-    });
+    try {
+      await this.caps.hooks.use.run('agent:input:before', inputData, async () => {
+        placed = true;
+        const { message } = inputData;
+        // 清消息历史与删会话期间按住的会话：放开再交给通道
+        await this.queues.held(message.sessionId);
+        arrived();
+        if (this.generationOf(incoming.sessionId) !== generation) this.logRoute(message, '放掉');
+        else {
+          // 新消息进来的方式在这条到的时候读，按它的入口平台（与开轮时读设置同一种读法）
+          const { whileBusy } = this.fields.get(message.sessionId, { platform: message.platform });
+          await this.settleInput(message, this.queues.place(message, whileBusy));
+        }
+      });
+    } finally {
+      arrived();
+    }
     // 输入被丢掉（如流控缓冲），通知前端结束 loading：它没进一轮，流结束标记的回合 id 只是占位
     if (!placed) {
       await this.caps.events.use.emit('outbound:stream', {
@@ -2128,6 +2139,18 @@ const configSchema = defineConfig({
     // 可选项是「模型」这一项生效的那个模型声明的档位
     dynamicOptions: 'llm-thinking',
     session: { prominence: 'common', order: 20, dependsOn: 'llm', unset: t('thinkUnset'), minLevel: 1 },
+  },
+  whileBusy: {
+    type: 'select',
+    label: t('whileBusyLabel'),
+    description: t('whileBusyDescription'),
+    default: 'join',
+    options: [
+      { label: t('whileBusyJoin'), value: 'join' },
+      { label: t('whileBusyQueue'), value: 'queue' },
+      { label: t('whileBusyInterrupt'), value: 'interrupt' },
+    ],
+    session: { prominence: 'common', order: 30 },
   },
   maxToolIterations: {
     type: 'number',

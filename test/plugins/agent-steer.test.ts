@@ -14,6 +14,7 @@ import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.
 import { workflow } from '../../packages/api-workflow/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import { type Placement, SessionQueues } from '../../packages/plugin-agent/src/session-queue.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
@@ -41,11 +42,11 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 通道层：新消息从不打断在跑的一轮。每个会话同一时刻最多一轮；真人消息插进由真人消息开、还收输入的一轮（每次调用模型之前，
+// 通道层：默认的进来方式下新消息从不打断在跑的一轮（另两种进来方式在文件末尾）。每个会话同一时刻最多一轮；真人消息插进由真人消息开、还收输入的一轮（每次调用模型之前，
 // 贡献组装与 agent:llm:before 之后、调用之前），插不进的排队；一轮结束后队首是真人消息时，队里的真人消息一起开下一轮，
 // 前面说明是上一轮进行期间到的；带来源的注入各自成一轮；一轮的工具调用按此刻已进了这一轮的各条输入算授权身份，几个人的话同在时
 // 是带其中最低等级的无主体。
-// 输入在进入一轮时归档。能停下一轮的只有停止（只停在跑的一轮）、
+// 输入在进入一轮时归档。能停下一轮的只有停止与设成打断时新来的话（都只停在跑的一轮）、
 // 连同排队项的停止（禁言、停机、会话删除、清消息历史），放掉的输入在那一轮落定之后归档（会话删除与清消息历史不归档）；/clear
 // 经 agent 先停下并按住会话再跑整条清理，清的期间到的输入清完再处理，不看各家清理中间件在链上排在 agent 之前还是之后；停在等着
 // 别处的工具（wait_subtasks、workflow_run）里的一轮随中止不再等。读历史时夹进工具调用组的别的消息挪到组后，结果没找齐的组与
@@ -114,6 +115,8 @@ async function boot(
     toolGroups?: string[];
     /** 装上权限插件（它读宿主配置，应用按宿主的装配建），这几个身份登记这些等级 */
     levels?: ReadonlyArray<readonly [UserIdentity, number]>;
+    /** agent 的「新消息进来的方式」：不给即默认（处理时追加） */
+    whileBusy?: 'queue' | 'interrupt';
   } = {},
 ) {
   const app = opts.levels ? hostedApp().app : new App({ logLevel: 'error' });
@@ -137,7 +140,7 @@ async function boot(
   }
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await app.plugin(agentPlugin, { systemPrompt: 'test', ...(opts.whileBusy && { whileBusy: opts.whileBusy }) });
   await opts.after?.(app);
   await pluginsSettled(app);
   for (const name of [toolsPlugin.name, agentPlugin.name, ...(opts.levels ? [authorityPlugin.name] : [])]) {
@@ -1004,6 +1007,350 @@ describe('回合记录', () => {
       return record ? [[shape(m), record.outcome]] : [];
     });
     expect(records).toEqual([['回1', 'replied']]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════
+// 新消息进来的方式（agent 的按会话设置 whileBusy）：没设时是上面各组的行为（处理时追加）。结束后追加：在跑的一轮不收新来的
+// 话，答完之后它们开下一轮。打断：新来的真人消息停下由真人消息开的、在跑的一轮（与停止键、/stop 同一条路，什么时候还停得下
+// 也相同，停下它的人是说这句话的人），自己开下一轮，先排着的注入在它之后；注入开的一轮不被打断，带来源的注入不打断别的一轮。
+// ════════════════════════════════════════════════════════════
+
+describe('新消息进来的方式', () => {
+  it('结束后追加：这一轮停在工具里时到的话不插进它之后的调用，答完之后开下一轮', async () => {
+    const s = await boot({
+      whileBusy: 'queue',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const a = s.say(WEBUI, '<甲>');
+    await tool.entered;
+    const b = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    tool.release();
+    await Promise.all([a, b]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'replied'],
+      ['<乙>', 'replied'],
+    ]);
+    expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', 'call', 'result', '回2', '<乙>', '回3']);
+  });
+
+  it('打断：新来的话停下在跑的一轮，它不发回复；这句话开下一轮，历史里被停下的一轮留着停下标记', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const held = s.model.hold(1);
+    const a = s.say(WEBUI, '<甲>');
+    await held.entered;
+    const b = s.say(WEBUI, '<乙>');
+    await Promise.all([a, b]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+    ]);
+    expect(s.outbound.map(m => m.content)).toEqual(['回2']);
+    expect((await s.history(WEBUI.sessionId)).map(shape)).toEqual(['<甲>', '停下标记', '结局 aborted', '<乙>', '回2']);
+  });
+
+  it('打断看这一轮还停不停得下（同停止键），不看它还收不收输入：最后的回复已经在写时到的话同样停下它，那条回复不发出', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const entered = deferred();
+    const gate = deferred();
+    let first = true;
+    s.host.hooks.use.middleware('agent:reply:before', async (_data, next) => {
+      if (first) {
+        first = false;
+        entered.resolve();
+        await gate.promise;
+      }
+      await next();
+    });
+    const a = s.say(WEBUI, '<甲>');
+    await entered.promise;
+    const b = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    gate.resolve();
+    await Promise.all([a, b]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+    ]);
+    expect(s.outbound.map(m => m.content)).toEqual(['回2']);
+  });
+
+  it('打断的那句自己开下一轮：这一轮在跑时先排着的宿主通知排在它之后', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const held = s.model.hold(1);
+    const a = s.say(WEBUI, '<甲>');
+    await held.entered;
+    const x = s.notice(WEBUI.sessionId, '<通知>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    const b = s.say(WEBUI, '<乙>');
+    await Promise.all([a, x, b]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+      ['<通知>', 'replied'],
+    ]);
+  });
+
+  it('这一轮已经被停止键停下、还没落定时到的话：同样排在先排着的宿主通知之前', async () => {
+    const s = await boot({
+      whileBusy: 'interrupt',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const a = s.say(WEBUI, '<甲>');
+    await tool.entered;
+    const x = s.notice(WEBUI.sessionId, '<通知>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    expect(s.agent.abort(WEBUI.sessionId, { reason: '停止键' })).toBe(true);
+    const b = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 2);
+    tool.release();
+    await Promise.all([a, x, b]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+      ['<通知>', 'replied'],
+    ]);
+  });
+
+  it('打断只认这一轮开出之后才到的话：先到、进通道晚的（如带附件、等过识别的）不停下后到的话开的那一轮，照处理时追加插进去；后到的照旧打断', async () => {
+    const s = await boot({
+      whileBusy: 'interrupt',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const words = s.say(WEBUI, '<文>', { arrival: 2 });
+    await tool.entered;
+    const image = s.say(WEBUI, '<图>', { arrival: 1 });
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    tool.release();
+    await Promise.all([words, image]);
+    expect(s.outcomes()).toEqual([['<文>+<图>', 'replied']]);
+
+    const held = s.model.hold(3);
+    const again = s.say(WEBUI, '<再问>', { arrival: 3 });
+    await held.entered;
+    const late = s.say(WEBUI, '<后到>', { arrival: 4 });
+    await Promise.all([again, late]);
+    expect(s.outcomes().slice(1)).toEqual([
+      ['<再问>', 'aborted'],
+      ['<后到>', 'replied'],
+    ]);
+  });
+
+  it('比的是这一轮开出时的先后，不只看开轮的那一条：先到的两条里一条开了轮、一条已插进去，另一条先到的再进通道照样不打断', async () => {
+    const s = await boot({
+      whileBusy: 'interrupt',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const a = s.say(WEBUI, '<甲>', { arrival: 5 });
+    await tool.entered;
+    const b = s.say(WEBUI, '<乙>', { arrival: 3 });
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    const c = s.say(WEBUI, '<丙>', { arrival: 4 });
+    await s.untilWaiting(WEBUI.sessionId, 2);
+    tool.release();
+    await Promise.all([a, b, c]);
+    expect(s.outcomes()).toEqual([['<甲>+<乙>+<丙>', 'replied']]);
+  });
+
+  it('一轮开出时已经到了、还在逐条处理的话（等附件识别）算先到的：它进通道时不停下这一轮，照处理时追加插进去', async () => {
+    const s = await boot({
+      whileBusy: 'interrupt',
+      decide: (_r, n) => (n <= 2 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    // 图在逐条处理里等着，放开才进通道
+    const recognised = deferred();
+    const reached = deferred();
+    s.host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+      if (message.content === '<图>') {
+        reached.resolve();
+        await recognised.promise;
+      }
+      await next();
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const second = s.model.hold(2);
+    const a = s.say(WEBUI, '<甲>', { arrival: 1 });
+    await tool.entered;
+    const b = s.say(WEBUI, '<乙>', { arrival: 2 });
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    // 被打断的一轮停在工具里、还没落定，图已经到了
+    const image = s.say(WEBUI, '<图>', { arrival: 3 });
+    await reached.promise;
+    tool.release();
+    // 乙开出的一轮在调模型，图这时才进通道
+    await second.entered;
+    recognised.resolve();
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    second.release();
+    await Promise.all([a, b, image]);
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>+<图>', 'replied'],
+    ]);
+  });
+
+  it('被按住期间（清消息历史）到的几句都算先到的：放开之后一句开了轮，另一句不停下它，照处理时追加插进去', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const gate = deferred();
+    const clearing = s.agent.clearing([WEBUI.sessionId], () => gate.promise);
+    const a = s.say(WEBUI, '<甲>', { arrival: 1 });
+    const b = s.say(WEBUI, '<乙>', { arrival: 2 });
+    await settle();
+    gate.resolve();
+    await Promise.all([clearing, a, b]);
+    expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
+  });
+
+  it('交给通道的那一刻起不再算「还在逐条处理」：网关重载后序号从头计，重载之前开出的一轮答完，下一轮照常能被打断', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const first = s.model.hold(1);
+    const before = s.say(WEBUI, '<重载前>', { arrival: 500 });
+    await first.entered;
+    // 序号不比在跑的一轮大：照处理时追加等着；这一轮正在写最后的回复，它转为排队、开下一轮
+    const a = s.say(WEBUI, '<甲>', { arrival: 1 });
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    const second = s.model.hold(2);
+    first.release();
+    await second.entered;
+    const b = s.say(WEBUI, '<乙>', { arrival: 2 });
+    await Promise.all([before, a, b]);
+    expect(s.outcomes()).toEqual([
+      ['<重载前>', 'replied'],
+      ['<甲>', 'aborted'],
+      ['<乙>', 'replied'],
+    ]);
+  });
+
+  it('结束后追加同样只对这一轮开出之后才到的话起作用：先到、进通道晚的照处理时追加插进去', async () => {
+    const s = await boot({
+      whileBusy: 'queue',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const words = s.say(WEBUI, '<文>', { arrival: 2 });
+    await tool.entered;
+    const image = s.say(WEBUI, '<图>', { arrival: 1 });
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    const late = s.say(WEBUI, '<后到>', { arrival: 3 });
+    await s.untilWaiting(WEBUI.sessionId, 2);
+    tool.release();
+    await Promise.all([words, image, late]);
+    expect(s.outcomes()).toEqual([
+      ['<文>+<图>', 'replied'],
+      ['<后到>', 'replied'],
+    ]);
+  });
+
+  it('群里打断：停下标记写说这句话的人；被停下的一轮落定之前又到的话不改它，与打断的那一句一起开下一轮', async () => {
+    const s = await boot({
+      sessions: true,
+      whileBusy: 'interrupt',
+      decide: (_r, n) => (n === 1 ? callTool(PROBE) : { content: `回${n}` }),
+    });
+    const tool = heldTool();
+    s.tool(tool.handler);
+    const a = s.say(GROUP, '<甲>');
+    await tool.entered;
+    const b = s.say({ ...GROUP, userId: '30002' }, '<乙>');
+    await s.untilWaiting(GROUP_ID, 1);
+    const c = s.say({ ...GROUP, userId: '30003' }, '<丙>');
+    await s.untilWaiting(GROUP_ID, 2);
+    expect(s.outcomes(), '工具还没返回，被停下的一轮没落定').toEqual([['<甲>', undefined]]);
+    tool.release();
+    await Promise.all([a, b, c]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'aborted'],
+      ['<乙>+<丙>', 'replied'],
+    ]);
+    const stopped = s.model.requests[1].messages.filter(m => m.kind === WellKnownKinds.TurnStopped).map(text);
+    expect(stopped).toEqual([expect.stringContaining('被 30002 叫停')]);
+  });
+
+  it('注入开的一轮不被打断：这期间到的话排着，它答完之后开下一轮', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const held = s.model.hold(1);
+    const x = s.notice(WEBUI.sessionId, '<通知>');
+    await held.entered;
+    const b = s.say(WEBUI, '<乙>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    held.release();
+    await Promise.all([x, b]);
+
+    expect(s.outcomes()).toEqual([
+      ['<通知>', 'replied'],
+      ['<乙>', 'replied'],
+    ]);
+  });
+
+  it('带来源的注入不打断真人消息开的一轮：照旧排着，各自成一轮', async () => {
+    const s = await boot({ whileBusy: 'interrupt' });
+    const held = s.model.hold(1);
+    const a = s.say(WEBUI, '<甲>');
+    await held.entered;
+    const x = s.notice(WEBUI.sessionId, '<通知>');
+    await s.untilWaiting(WEBUI.sessionId, 1);
+    held.release();
+    await Promise.all([a, x]);
+
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'replied'],
+      ['<通知>', 'replied'],
+    ]);
+  });
+});
+
+describe('通道队列', () => {
+  const input = (content: string, extra: Partial<IncomingMessage> = {}): IncomingMessage => ({
+    content,
+    ...WEBUI,
+    ...extra,
+  });
+
+  it('还在逐条处理的输入各记各的：同一个会话两条到达序号相同的，一条交完（它的函数调了两次）不带走另一条的登记', () => {
+    const queues = new SessionQueues(() => {});
+    const done = queues.arriving(WEBUI.sessionId, 7);
+    queues.arriving(WEBUI.sessionId, 7);
+    done();
+    done();
+    const first = queues.place(input('<甲>', { arrival: 3 }), 'interrupt');
+    // 另一条序号 7 的还在逐条处理：甲开出的一轮把它算作已经到了的，它进通道时不停下这一轮
+    expect(queues.place(input('<乙>', { arrival: 7 }), 'interrupt').route).toBe('join');
+    expect(first.route === 'open' && first.turn.controller.signal.aborted).toBe(false);
+  });
+
+  it('打断的那句排到队首，不看这一轮还停不停得下：一轮已经收尾时到的，照样排在先排着的注入之前、由它开下一轮', async () => {
+    const queues = new SessionQueues(() => {});
+    const first = queues.place(input('<甲>', { arrival: 1 }), 'interrupt');
+    if (first.route !== 'open') throw new Error('会话空闲时由这条开轮');
+    const opened: string[] = [];
+    const watch = (placed: Placement) => {
+      if ('ready' in placed)
+        void placed.ready.then(turn => turn && opened.push(label(turn.batch.map(message => ({ message })))));
+    };
+    watch(queues.place(input('<通知>', { source: 'bg:1' }), 'interrupt'));
+    queues.drain(first.turn);
+    watch(queues.place(input('<乙>', { arrival: 2 }), 'interrupt'));
+    queues.release(first.turn);
+    await settle();
+    expect(first.turn.controller.signal.aborted).toBe(false);
+    expect(opened).toEqual(['<乙>']);
   });
 });
 

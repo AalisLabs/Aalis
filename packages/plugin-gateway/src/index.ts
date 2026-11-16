@@ -69,7 +69,7 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
     return sessionManager.present ? sessionManager.use.generationOf(sessionId) : undefined;
   }
 
-  /** 到达序号：每条入站在所有相位之前加一（只给日志关联，重载后从头计） */
+  /** 到达序号：每条入站在所有相位之前加一（给日志关联，下游另据它比同一个会话里谁先到；重载后从头计） */
   let arrivals = 0;
 
   /** 调用 agent 处理消息；agent 不可用时给出兜底回复。 */

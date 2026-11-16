@@ -22,7 +22,7 @@ interface AgentService {
 }
 ```
 
-对话调用经业务句柄 `agent.use` 转发给选中的那一家（`agent.use.handleMessage(...)`）。Gateway 在 `inbound:dispatch` 相位调 `handleMessage`，业务层很少直接取。`handleMessage` 交一条入站消息，返回时这条输入已落定：它所在的一轮结束，或它被放掉（`abort` 连同排队项、停机、会话删除），或它没进一轮就被丢掉（`agent:input:before` 的中间件不调 `next`）。新消息不打断在跑的一轮：叠进由真人消息开的那一轮或排在它之后，带来源的注入各自成一轮，第一方实现的规则见 [plugin-agent](../plugins/plugin-agent.md) 的「新消息怎么处理」。
+对话调用经业务句柄 `agent.use` 转发给选中的那一家（`agent.use.handleMessage(...)`）。Gateway 在 `inbound:dispatch` 相位调 `handleMessage`，业务层很少直接取。`handleMessage` 交一条入站消息，返回时这条输入已落定：它所在的一轮结束，或它被放掉（`abort` 连同排队项、停机、会话删除），或它没进一轮就被丢掉（`agent:input:before` 的中间件不调 `next`）。新消息怎么进在跑的一轮由实现定：第一方实现默认不打断它，叠进由真人消息开的那一轮或排在它之后，带来源的注入各自成一轮，会话可以改成结束后再进或打断，规则见 [plugin-agent](../plugins/plugin-agent.md) 的「新消息怎么处理」。
 
 `assignModel` 把一个会话本会话层的对话模型设成 `model`（写进会话设置）：子任务插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。实现者必须提供它。
 
@@ -71,7 +71,7 @@ interface TokenUsagePart {
 
 ## 会话设置项
 
-模型、深度思考、最大工具迭代与历史条数上限是 [plugin-agent](../plugins/plugin-agent.md#会话设置项) 的可按会话覆盖的配置字段，不在本契约里；别的插件要给一个会话指定模型调 `assignModel`。
+模型、深度思考、最大工具迭代、历史条数上限与新消息进来的方式是 [plugin-agent](../plugins/plugin-agent.md#会话设置项) 的可按会话覆盖的配置字段，不在本契约里；别的插件要给一个会话指定模型调 `assignModel`。
 
 ## 钩子（HookContextMap）
 

@@ -46,6 +46,12 @@ export default defineLocale<Source>()({
   thinkDescription:
     'The available levels depend on the model in use; when unset, or when the current model lacks the level, the model’s default level is used',
   thinkUnset: 'The model’s default level',
+  whileBusyLabel: 'When a message arrives mid-turn',
+  whileBusyDescription:
+    'What happens to a message that arrives while a turn is running. Add while working: it joins the running turn and is included in the next model call. Add after it finishes: it waits and opens the next turn. Interrupt: the running turn is stopped (same as the stop button; the unfinished reply is dropped) and the message opens the next turn; anyone’s message in this session can interrupt. Inputs that are not typed by a person, such as scheduled tasks and notices, are not affected and always wait; turns they start are not interrupted either, and new messages wait for them to finish',
+  whileBusyJoin: 'Add while working',
+  whileBusyQueue: 'Add after it finishes',
+  whileBusyInterrupt: 'Interrupt',
   maxToolIterationsLabel: 'Max tool iterations',
   maxToolIterationsDescription:
     'The maximum number of tool-call rounds in one turn. Unset means no limit, and a turn stuck in tool calls can only be stopped by hand',

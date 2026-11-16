@@ -168,7 +168,7 @@ interface SessionFieldReader<S> {
 | 实例 | 项 | 适用 | 门槛 | 没设时 |
 |---|---|---|---|---|
 | [plugin-agent](../plugins/plugin-agent.md) | `llm`（模型，全局层是本插件偏好）、`think` | 全部 | 1 级 | 跟随服务偏好；按模型的默认档 |
-| plugin-agent | `maxToolIterations`、`historyLimit` | 全部 | owner | 不限；0 |
+| plugin-agent | `whileBusy`、`maxToolIterations`、`historyLimit` | 全部 | owner | 处理时追加；不限；0 |
 | [plugin-persona](../plugins/plugin-persona.md) | `persona` | 全部 | 1 级 | `default` |
 | plugin-persona | `systemPromptExtra`、`disableOutputFormat`、`clientSideJsonRendering` | 全部 | owner | 空；关；按角色卡 |
 | [plugin-tools](../plugins/plugin-tools.md) | `enabledToolGroups` | 全部 | owner | 在本机（WebUI、终端）建的会话全部分组，别的会话不开 |

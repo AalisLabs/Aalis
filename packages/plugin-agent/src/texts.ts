@@ -44,6 +44,12 @@ const SOURCE = {
   thinkLabel: '深度思考',
   thinkDescription: '可选的档位随所用的模型；没设或当前模型没有这一档时按模型的默认档',
   thinkUnset: '按模型的默认档',
+  whileBusyLabel: '新消息进来的方式',
+  whileBusyDescription:
+    '一轮在跑时新来的话怎么进。处理时追加：插进这一轮，下一次调用模型时带上；结束后追加：等这一轮结束再开下一轮；打断：停下这一轮（同停止键，没说完的话不留），新来的话开下一轮，这个会话里谁的话都能打断。定时任务、通知这类不是人说的话不受这一项影响，照旧排队；它们开的一轮也不被打断，新来的话等它结束',
+  whileBusyJoin: '处理时追加',
+  whileBusyQueue: '结束后追加',
+  whileBusyInterrupt: '打断',
   maxToolIterationsLabel: '最大工具迭代',
   maxToolIterationsDescription: '一轮里工具调用循环的最大次数；没设即不限，卡在工具调用里的一轮只能手动停下',
   maxToolIterationsUnset: '不限',
