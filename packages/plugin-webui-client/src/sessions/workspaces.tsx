@@ -1,13 +1,7 @@
-import type { SessionMethodResult } from '@aalis/api-session-protocol';
-import { Folder, FolderUp } from 'lucide-react';
 import {
   createContext,
   type FormEvent,
-  type MouseEvent,
-  memo,
   type ReactNode,
-  type Ref,
-  useCallback,
   useContext,
   useEffect,
   useId,
@@ -17,10 +11,8 @@ import {
 } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { FetchError } from '../components/FetchError';
 import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
-import { compareText } from '../format';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import {
@@ -30,21 +22,15 @@ import {
   type SessionSummary,
   type WorkspaceGroup,
 } from '../protocol/session-client';
+import { FolderPicker, useFolderPicker } from './FolderPicker';
 import { useMine } from './mine';
 import './actions.css';
-import './workspaces.css';
 
 // 工作区的两个对话框：新建（路径框，下面是服务端逐层列出的本机文件夹）与取消登记的确认，由 WorkspaceActionsProvider 挂在
 // 页面级、左栏经 useWorkspaceActions 打开。新的一组、删掉的会话都靠列表的推送出现与消失，这里不在本地先改
 
-type Listing = SessionMethodResult<'dirs/list'>;
-
 /** 项目工作区：带登记的目录，能取消登记 */
 type ProjectWorkspace = WorkspaceGroup & { root: string };
-
-/** 文件夹里的一个子文件夹：服务端回的位置是真实路径，只有根目录（没有上一级）以分隔符结尾，其余在中间接上分隔符 */
-const inside = ({ path, parent }: Listing, name: string) =>
-  parent === undefined && /[\\/]$/.test(path) ? path + name : `${path}/${name}`;
 
 /**
  * 同名的工作区里各个项目工作区的区分段：登记的目录里最后一段之前、足以把同名的几个分开的最短几段（上一级不同就是上一级的
@@ -95,165 +81,35 @@ export function placeText(place: SessionSummary['place'], workspaces: readonly W
 }
 
 /**
- * 点了之后列表就换掉的那些项用：鼠标、触屏连点的第二下起落在顶上来的那一项上，不算（双击一个文件夹只进一层）。按住回车
- * 不放的自动重复由全界面的那条规则管（keys.ts 的 ignoreHeldEnter）
- */
-const firstClick = (run: () => void) => (event: MouseEvent) => {
-  if (event.detail <= 1) run();
-};
-
-/**
- * 逐层选的文件夹列表：「上一级」与各个子文件夹，按界面语言的排法排；还没列出来时不显示。双击一个文件夹只进一层。只随
- * 列出的结果变：路径框里每打一个字整个对话框都重渲染，这一块不跟着重排、重画（子文件夹的数量不设上限）
- */
-const Folders = memo(function Folders({
-  listing,
-  browse,
-  ref,
-}: {
-  listing?: Listing;
-  browse(at?: string): void;
-  ref: Ref<HTMLUListElement>;
-}) {
-  const names = useMemo(() => (listing ? [...listing.dirs].sort(compareText) : []), [listing]);
-  return (
-    <ul className="folder-list" aria-label={tr('folders')} ref={ref} hidden={!listing}>
-      {listing?.parent !== undefined && (
-        <li>
-          <button type="button" onClick={firstClick(() => browse(listing.parent))}>
-            <FolderUp aria-hidden />
-            {tr('parentFolder')}
-          </button>
-        </li>
-      )}
-      {listing &&
-        names.map(name => {
-          // 项的标识是它的位置，不是名字：进的文件夹下面有同名的子文件夹时，那是另一项，不沿用原来的按钮（与它的焦点）
-          const at = inside(listing, name);
-          return (
-            <li key={at}>
-              <button type="button" onClick={firstClick(() => browse(at))}>
-                <Folder aria-hidden />
-                {name}
-              </button>
-            </li>
-          );
-        })}
-    </ul>
-  );
-});
-
-/**
- * 新建工作区：打开时从用户主目录列起，点一个文件夹进去、或回上一级，路径框随之变成当前位置；路径框也能直接写或粘贴，打开时
- * 空着（打开就粘贴的写法不被晚到的第一次列出盖掉），点了文件夹、回应到之前写的也不被它盖掉。「添加」提交路径框里的写法
- * （手写的去掉首尾空白，点选出来的原样交），服务端回的原因写在框里、不关。提交还没回就关掉、再打开的，先前那次的回应不动
- * 重开的框
+ * 新建工作区：路径框加服务端逐层列出的文件夹（见 useFolderPicker）。「添加」提交路径框里的写法，服务端回的原因写在框里、
+ * 不关。提交还没回就关掉、再打开的，先前那次的回应不动重开的框
  */
 function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   const client = useSessionClient();
   const toast = useToast();
   const source = useProvider(SESSION_PROTOCOL);
   const formId = useId();
-  const [path, setPath] = useState('');
-  /**
-   * 列出的结果最近一次写进路径框的那个写法：路径框还是它，就是点选出来的（之后列表又换了也是）。人改过路径框、改成了
-   * 更早一次点选出来的写法的，算手写
-   */
-  const [picked, setPicked] = useState<string>();
-  const [listing, setListing] = useState<Listing>();
-  /** 没列出来的那一次：原因与它要列的文件夹（没有即主目录），「重试」再列它 */
-  const [listError, setListError] = useState<{ error: Error; at?: string }>();
+  const picker = useFolderPicker(open);
   /** 没做成的那一次：服务端回的原因；given 是交出去的写法，只在服务端判它不能用（参数错误）时记下，路径框凭它标成不合 */
   const [error, setError] = useState<{ text: string; given?: string }>();
   const [busy, setBusy] = useState(false);
-  /** 最近一次列文件夹：先发后到的回应不盖掉后发的 */
-  const latest = useRef(0);
-  /** 人最近一次改路径框、或提交时已经发出的列文件夹数：在那之前发出的回应照样换列表，不改路径框 */
-  const edited = useRef(0);
   /** 开、关各算一次：提交的回应只在这期间框没关过时才改它 */
   const opened = useRef(0);
-  const folders = useRef<HTMLUListElement>(null);
-  /**
-   * 焦点最后落在的是不是这里的文件夹项或「重试」。它们随列表更新被摘掉时，焦点是从这里掉到页面上的，由下面两处接；
-   * 人之后把焦点挪到了别处（路径框、「添加」）、焦点再因为别的事掉到页面上的，不归这里接
-   */
-  const fromHere = useRef(false);
-  useEffect(() => {
-    const track = ({ target }: Event) => {
-      fromHere.current =
-        target instanceof Element &&
-        folders.current?.parentElement?.contains(target) === true &&
-        target.closest('.folder-list, .fetch-error') !== null;
-    };
-    // 有的浏览器里用鼠标点按钮不给它焦点（只把原来的焦点放掉）：点在哪也算，点在别处就不再归这里接。只按下、没有点成的
-    // （拖滚动条、触屏上滑动列表）不算
-    document.addEventListener('focusin', track);
-    document.addEventListener('click', track, true);
-    return () => {
-      document.removeEventListener('focusin', track);
-      document.removeEventListener('click', track, true);
-    };
-  }, []);
 
-  // 列表换了：滚动位置回到顶上（换的是同一个列表元素里的项，浏览器只把原来的位置夹到新的长度里）；人点了一项、
-  // 原来有焦点的那一项不在了、焦点掉到页面上的，放到新列表的第一项上
-  useEffect(() => {
-    if (!listing || !folders.current) return;
-    folders.current.scrollTop = 0;
-    if (fromHere.current && document.activeElement === document.body) folders.current.querySelector('button')?.focus();
-  }, [listing]);
-  // 按下「重试」时它随上一次的原因一起卸下，焦点同样掉到页面上：又没列出来时放到重新出现的「重试」上
-  useEffect(() => {
-    if (fromHere.current && listError && document.activeElement === document.body) {
-      folders.current?.parentElement?.querySelector<HTMLElement>('.fetch-error button')?.focus();
-    }
-  }, [listError]);
-
-  const browse = useCallback(
-    async (at?: string) => {
-      const mine = ++latest.current;
-      // 先清掉上一次的原因：同一句原因再出现时是重新出现的一行，读屏才会再播报
-      setListError(undefined);
-      try {
-        const next = await client.request('dirs/list', at === undefined ? {} : { path: at });
-        if (mine !== latest.current) return;
-        setListing(next);
-        if (at !== undefined && mine > edited.current) {
-          setPath(next.path);
-          setPicked(next.path);
-        }
-      } catch (err) {
-        if (mine === latest.current) setListError({ error: err as Error, at });
-      }
-    },
-    [client],
-  );
-
-  // 关上时就清掉框里的内容、作废还没回的请求：再打开时显示出来的那一刻框里已经是空的（留到打开之后再清，头一下显示的
-  // 还是上一次的路径、原因与文件夹）
+  // 关上时就清掉提交的原因、作废还没回的提交：再打开时显示出来的那一刻框里已经是空的（路径框与文件夹那一半在
+  // useFolderPicker 里）
   useEffect(() => {
     opened.current++;
-    if (open) {
-      void browse();
-      return;
-    }
-    latest.current++;
-    setListing(undefined);
-    setListError(undefined);
     setError(undefined);
     setBusy(false);
-    setPath('');
-    setPicked(undefined);
-  }, [open, browse]);
+  }, [open]);
 
-  // 要交的写法：点选出来的是服务端回的真实路径，原样交（名字首尾可以有空白）；手写的去掉首尾空白
-  const given = path === picked ? path : path.trim();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const { given } = picker;
     if (!given) return;
     const mine = opened.current;
-    // 交出去的是框里此刻的写法：这之前点的文件夹、列出晚到的，照样换列表，不再改路径框
-    edited.current = latest.current;
+    picker.pin();
     setBusy(true);
     setError(undefined);
     try {
@@ -283,47 +139,14 @@ function AddWorkspaceDialog({ open, onClose }: { open: boolean; onClose(): void 
       footer={
         <>
           <Button onClick={onClose}>{tr('cancel')}</Button>
-          <Button variant="primary" type="submit" form={formId} busy={busy} disabled={!path.trim()}>
+          <Button variant="primary" type="submit" form={formId} busy={busy} disabled={!picker.given}>
             {tr('addEntry')}
           </Button>
         </>
       }
     >
       <form id={formId} className="session-form" onSubmit={submit}>
-        <input
-          aria-label={tr('folderPath')}
-          value={path}
-          aria-invalid={error?.given === given || undefined}
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          data-autofocus
-          onChange={event => {
-            edited.current = latest.current;
-            setPath(event.target.value);
-          }}
-        />
-        {error && (
-          <p className="session-form-error" role="alert">
-            {error.text}
-          </p>
-        )}
-        {listing && (
-          <p className="folder-location" aria-live="polite">
-            {listing.path}
-          </p>
-        )}
-        <Folders listing={listing} browse={browse} ref={folders} />
-        {/* 写在列表下方：这一行出现、消失时居中的对话框随之变高变矮，按钮行挪进的是它自己占过的地方，不是原先各行所在的位置 */}
-        {listError && (
-          <FetchError
-            what={tr('folders')}
-            error={listError.error}
-            retry={() => void browse(listError.at)}
-            inline
-            source={source}
-          />
-        )}
+        <FolderPicker picker={picker} error={error?.text} invalid={error?.given === picker.given} />
       </form>
     </Dialog>
   );

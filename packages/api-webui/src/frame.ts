@@ -12,7 +12,12 @@
 // GET /frames/:token/<路径>    插件包 webui/ 里的文件；token 是页面登记时随机生成的，页面撤回或重新登记后旧的回 404
 // GET /frames/_base/<路径>     宿主给框架的公用文件：助手 frame.js、样式基线 frame.css 与助手导入的 schema-i18n/，随本包发布
 
-import type { SessionMethodParams, SessionMethodResult, SessionNotificationParams } from '@aalis/api-session-protocol';
+import type {
+  SessionMethodParams,
+  SessionMethodResult,
+  SessionNotificationParams,
+  SessionSummary,
+} from '@aalis/api-session-protocol';
 import type { CatalogEntry, Localized, TextParam } from '@aalis/schema-i18n';
 import type { PackedText } from './rest.js';
 import type { ThemeKind, ThemeToken } from './theme.js';
@@ -30,7 +35,7 @@ export const FRAME_SANDBOX = 'allow-scripts';
  * 宿主数据能力的词表，封闭集合，按加法扩：
  * - `sessions:read`：读会话树与状态（请求 `sessions.list`，挂载起收到 `sessions.changed`）；
  * - `turn:abort`：停止会话的回合（请求 `turn.abort`）。
- * 申请了的框架与 owner 自己的界面看得一样多，不按会话收窄
+ * 申请了的框架看得到的会话与 owner 自己的界面一样多，不按会话收窄；本机的目录不给（见各消息）
  */
 export const FRAME_HOST_CAPABILITIES = ['sessions:read', 'turn:abort'] as const;
 
@@ -165,13 +170,16 @@ export interface FrameInvalidate {
   source?: string;
 }
 
+/** 给框架的会话摘要：会话协议的摘要（文字已渲染），不带 dirs（会话的目录是本机的路径，不给框架） */
+export type FrameSessionSummary = Omit<Localized<SessionSummary>, 'dirs'>;
+
 /**
  * 会话列表的增量（申请了 sessions:read 的框架挂载起就收）：转发会话协议的 sessions/changed（文字已渲染），不带 groups 与
- * workspaces（工作区的各组带着本机的目录，不给框架）
+ * workspaces（工作区的各组带着本机的目录，不给框架），摘要不带 dirs
  */
-export type FrameSessionsChanged = { type: 'sessions.changed' } & Omit<
+export type FrameSessionsChanged = { type: 'sessions.changed'; upserts: FrameSessionSummary[] } & Omit<
   Localized<SessionNotificationParams<'sessions/changed'>>,
-  'groups' | 'workspaces'
+  'upserts' | 'groups' | 'workspaces'
 >;
 
 /** 宿主经端口发给框架的消息 */
@@ -202,10 +210,15 @@ export interface FrameClient {
   open(target: FrameOpenRequest['target']): Promise<void>;
   /** 数据变了：带 source 时只重取这个数据源，不带时全部重取。回退订 */
   onInvalidate(listener: (source?: string) => void): () => void;
-  /** 列会话（要 sessions:read），文字已渲染；同增量，不带 groups 与 workspaces */
+  /** 列会话（要 sessions:read），文字已渲染；同增量，不带 groups 与 workspaces，摘要不带 dirs */
   listSessions(
     params?: Omit<FrameSessionsListRequest, 'type' | 'id'>,
-  ): Promise<Omit<Localized<SessionMethodResult<'sessions/list'>>, 'groups' | 'workspaces'>>;
+  ): Promise<
+    { sessions: FrameSessionSummary[] } & Omit<
+      Localized<SessionMethodResult<'sessions/list'>>,
+      'sessions' | 'groups' | 'workspaces'
+    >
+  >;
   /** 会话列表的增量（要 sessions:read）。回退订 */
   onSessionsChanged(listener: (change: Omit<FrameSessionsChanged, 'type'>) => void): () => void;
   /** 停止一个会话的回合（要 turn:abort） */

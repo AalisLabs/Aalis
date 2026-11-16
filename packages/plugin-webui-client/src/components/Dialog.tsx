@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef } from 'react';
+import { type MouseEvent, type ReactNode, type SyntheticEvent, useId, useLayoutEffect, useRef } from 'react';
 import './Dialog.css';
 
 /** 对话框打开后多久内不接受确认 */
@@ -6,12 +6,13 @@ const ARM_MS = 500;
 
 /**
  * 确认在对话框打开后一小段时间内不算数：交回判一次点按算不算的函数。shown 变成真值、换成另一个真值时重新起算。
- * 打开对话框的那一下连点、早就瞄着那个位置的一下，不该落到刚出现的确认上。对话框真正打开后才起算（在 Dialog 外面用
- * 时，里面 Dialog 的 showModal 先于这里执行）；按点按发生的时刻判断，主线程忙时排队晚到的也算在内
+ * 打开对话框的那一下连点、早就瞄着那个位置的一下，不该落到刚出现的确认上。对话框真正打开后才起算：Dialog 的 showModal
+ * 在提交时执行，这里紧接着它、在同一次提交里记下时刻，两者之间插不进点按（等到提交之后的副作用里才记，框已经点得到、
+ * 时刻还是上一次的）。按点按发生的时刻判断，主线程忙时排队晚到的也算在内
  */
 export function useArmed(shown: unknown) {
   const openedAt = useRef(0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (shown) openedAt.current = performance.now();
   }, [shown]);
   return (event: SyntheticEvent) => event.timeStamp - openedAt.current >= ARM_MS;
@@ -38,14 +39,14 @@ export function Dialog({ open, title, onClose, size = 'confirm', footer, childre
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
-  useEffect(() => {
+  // 关上都经 close()，浏览器这才把焦点还给打开它的元素：open 变假时是，开着被卸下时也是。卸下时要赶在节点离开文档之前，
+  // 所以用 useLayoutEffect（它的清理在节点摘掉之前跑）
+  useLayoutEffect(() => {
+    if (!open) return;
     const dialog = ref.current as HTMLDialogElement;
-    if (!open) {
-      dialog.close();
-      return;
-    }
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    return () => dialog.close();
   }, [open]);
   const armed = useArmed(open);
   const hold = (event: MouseEvent) => {

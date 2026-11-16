@@ -9,7 +9,7 @@
  *   工具边界与沙箱用同一份；
  * - `sandboxPolicyOf` 按触及生成沙箱策略；
  * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具从调用上下文取得后转交；
- * - 触及服务 `reach`：按一次工具调用签发凭据；
+ * - 触及服务 `reach`：按一次工具调用签发凭据，给出会话的主目录（`homeOf`）；
  * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给会话增删附加目录（`addDir`、`removeDir`）。
  *
  * 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段。由调用方取好再交进来。
@@ -577,6 +577,8 @@ export interface ReachService {
    * 它的场所，签发的凭据没有本地效果
    */
   forCall(call: OriginTurn): Promise<ReachCredential>;
+  /** 会话的主目录：它所属场所的文件夹，子会话随根会话。按此刻的场所现算；文件夹不保证已经建出 */
+  homeOf(sessionId: string): string;
   /** 判人给的一个目录能不能当项目工作区，只判不写 */
   checkDir(given: string): Promise<DirCheck>;
   /**

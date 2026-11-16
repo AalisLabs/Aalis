@@ -171,10 +171,13 @@ function rosterRest(extra: FakeRest = {}): FakeRest {
   });
 }
 
+/** 框架拿到的会话：不带会话的目录（本机的路径） */
 const SESSIONS = [summary('a', { title: '整理周报' }), summary('b', { title: '读书笔记', parentId: 'a' })];
+/** 会话服务回的会话：根会话带目录 */
+const DIRS = { home: '/zz/a', extra: ['/zz/notes'] };
 
 const handlers = {
-  'sessions/list': lists(() => SESSIONS, [group('zz-im')]),
+  'sessions/list': lists(() => [{ ...SESSIONS[0], dirs: DIRS }, SESSIONS[1]], [group('zz-im')]),
   'session/subscribe': ({ sessionId }: { sessionId: string }) => snapshot([], { session: summary(sessionId) }),
   'session/config/get': () => ({ items: [] }),
   'turn/abort': () => ({}),
@@ -218,6 +221,8 @@ interface Peer {
   received: FrameHostMessage[];
   /** 经端口发一条消息，不论合不合格 */
   send(message: unknown): void;
+  /** 同 send，不包在 act 里：渲染照浏览器里那样由调度器分成几个任务 */
+  post(message: unknown): void;
   /** 发一个请求（自动编 id），等它的 result */
   request(message: Record<string, unknown>): Promise<FrameResult>;
 }
@@ -242,6 +247,7 @@ async function connect(target?: HTMLIFrameElement): Promise<Peer> {
     init,
     received,
     send: message => act(() => port.postMessage(message)),
+    post: message => port.postMessage(message),
     request(message) {
       const id = ++nextId;
       const result = new Promise<FrameResult>(resolve => waiting.set(id, resolve));
@@ -704,6 +710,32 @@ describe('转发', () => {
     expect(await act(() => result)).toMatchObject({ ok: true, value: '清空了' });
   });
 
+  it('对话框一出现就点下的不算数：请求像浏览器里那样不经 act 进来，提交与提交之后的副作用是两个任务，点按落在两者之间', async () => {
+    app = await renderApp(pagePath(BOARD), {}, boardRest({ [actionPath(BOARD, 'purge')]: { message: '清空了' } }));
+    const peer = await connect();
+    clock(100_000);
+    // 对话框一打开，就在这一任务结束时送达一次点在「清空」上的点按，发生的时刻就是打开的时刻
+    let clicked = false;
+    const show = HTMLDialogElement.prototype.showModal;
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
+      show.call(this);
+      const at = performance.now();
+      queueMicrotask(() => {
+        const button = within(this).queryByRole('button', { name: '清空' });
+        if (!button) return;
+        clicked = true;
+        const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+        Object.defineProperty(event, 'timeStamp', { value: at });
+        fireEvent(button, event);
+      });
+    });
+    peer.post({ type: 'action', action: 'purge', id: 99 });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(clicked).toBe(true);
+    expect(posts(actionPath(BOARD, 'purge'))).toEqual([]);
+    expect(screen.getByRole('dialog', { name: '清空？' })).toBeTruthy();
+  });
+
   it('destructive 失败：框架收到 failed，Toast 写原因', async () => {
     app = await renderApp(
       pagePath(BOARD),
@@ -1006,7 +1038,7 @@ describe('宿主数据能力', () => {
   ];
 
   for (const { title, capability, message, method, params, value } of CASES) {
-    it(`${title}：申请了 ${capability} 时转发 ${method}，参数逐字对上，sessions.list 的结果不带 groups 与 workspaces`, async () => {
+    it(`${title}：申请了 ${capability} 时转发 ${method}，参数逐字对上，sessions.list 的结果不带 groups、workspaces 与摘要里的目录`, async () => {
       app = await renderApp(ROSTER_PATH, handlers, rosterRest());
       const peer = await connect();
       const before = requests(method).length;
@@ -1023,13 +1055,18 @@ describe('宿主数据能力', () => {
     });
   }
 
-  it('sessions.changed：申请了 sessions:read 的框架挂载起收到（不带 groups 与 workspaces）；没申请的收不到', async () => {
+  it('sessions.changed：申请了 sessions:read 的框架挂载起收到（不带 groups、workspaces 与摘要里的目录）；没申请的收不到', async () => {
     app = await renderApp(ROSTER_PATH, handlers, rosterRest());
     const roster = await connect();
-    const change = { upserts: [summary('c')], removes: ['d'], groups: [group('zz-im')], workspaces: [HOME_WORKSPACE] };
+    const change = {
+      upserts: [summary('c', { dirs: DIRS })],
+      removes: ['d'],
+      groups: [group('zz-im')],
+      workspaces: [HOME_WORKSPACE],
+    };
     act(() => server().notify('sessions/changed', change));
     expect(roster.received.filter(message => message.type === 'sessions.changed')).toEqual([
-      { type: 'sessions.changed', upserts: change.upserts, removes: change.removes },
+      { type: 'sessions.changed', upserts: [summary('c')], removes: change.removes },
     ]);
     app.close();
 

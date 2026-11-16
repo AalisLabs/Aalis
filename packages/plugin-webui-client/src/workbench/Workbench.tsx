@@ -1,6 +1,6 @@
 import type { HostPanelTab, PageRef } from '@aalis/api-webui';
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, LoaderCircle, PanelRight } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { useBack } from '../back';
 import { TaskLog, taskName } from '../background/Background';
@@ -33,13 +33,14 @@ import { Composer, type ComposerHandle, ComposerSettings, type OutgoingAttachmen
 import { clearSent, NEW_SESSION } from './drafts';
 import { useLiveSession } from './live-session';
 import { useSessionTabs } from './panel-tabs';
+import { DirsButton, DirsDialog, dirsLabel, useDirsOps } from './SessionDirs';
 import { SessionPanel } from './SessionPanel';
 import { Timeline, useFold } from './Timeline';
 import { UsageMeter, UsageTable } from './Usage';
 import './Workbench.css';
 
-// 会话工作台：头部（标题、场所与平台、回合进行中的运行指示、后台工作数、用量、全部折叠、会话面板、更多）、时间线、
-// 排着的消息、输入框与右侧面板。子会话的标题前写各级父会话，可以逐层退回。后台任务的日志桌面上在「后台」标签里，手机上从底部全屏弹出。
+// 会话工作台：头部（标题、场所与平台、回合进行中的运行指示、后台工作数、根会话的目录、用量、全部折叠、会话面板、更多）、
+// 时间线、排着的消息、输入框与右侧面板。子会话的标题前写各级父会话，可以逐层退回。后台任务的日志桌面上在「后台」标签里，手机上从底部全屏弹出。
 // 首页与 /new 是空白的新会话：发出第一条消息时先建会话，再打开它；地址带 workspace（场所键）时建在那个工作区里，它已不在
 // 列表里时按默认工作区建。桌面的首页上方是「开始使用」（没有能对话的模型时）与「需要处理」的摘要（手机上它们在第一层）
 
@@ -176,6 +177,18 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
   });
   /** 打开着日志的后台任务 */
   const [log, setLog] = useState<string>();
+  const [dirsOpen, setDirsOpen] = useState(false);
+  const dirsOps = useDirsOps(sessionId, dirsOpen && summary?.dirs !== undefined, dirsOpen);
+  const dirsEntry = useRef<HTMLButtonElement>(null);
+  // 关掉「目录」对话框时浏览器把焦点还给它打开那一刻有焦点的元素。框随摘要不带目录没了又出现时，再出现的那个不是从
+  // 入口打开的：那一刻焦点在页面上的，关掉后也落在页面上，入口还在就放回它上面（那一刻人已经点进了别处的，浏览器
+  // 还给别处，不动）。入口在桌面上是头部的目录按钮，手机上是「更多」
+  useLayoutEffect(() => {
+    if (!dirsOpen) return;
+    return () => {
+      if (document.activeElement === document.body) dirsEntry.current?.focus();
+    };
+  }, [dirsOpen]);
   const turnId = live.items.findLast(item => item.kind === 'turn' && item.outcome === undefined)?.turnId;
 
   const stop = useCallback(() => {
@@ -248,10 +261,13 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
 
   const foldLabel = fold.all ? tr('collapseAll') : tr('expandAll');
   const toggleFold = () => fold.setAll(!fold.all);
-  // 手机的顶栏右边只放用量与「更多」，全部展开与会话面板收进「更多」
+  const dirs = summary?.dirs;
+  const openDirs = () => setDirsOpen(true);
+  // 手机的顶栏右边只放用量与「更多」，目录、全部展开与会话面板收进「更多」
   const menu = summary && [
     ...(phone
       ? [
+          ...(dirs ? [{ id: 'dirs', label: dirsLabel(dirs), onSelect: openDirs }] : []),
           ...(background > 0 ? [{ label: backgroundLabel(background), onSelect: openBackground }] : []),
           { label: foldLabel, onSelect: toggleFold },
           // 标签都关了时停在面板上，从「+」打开
@@ -284,6 +300,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                   <BackgroundStatus count={background} />
                 </button>
               )}
+              {dirs && !phone && <DirsButton dirs={dirs} onOpen={openDirs} ref={dirsEntry} />}
               {usage && <UsageMeter usage={usage} onOpen={openUsage} />}
               {!phone && (
                 <>
@@ -300,7 +317,14 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
                   />
                 </>
               )}
-              {menu && <Menu label={tr('more')} items={menu} dot={phone && background > 0} />}
+              {menu && (
+                <Menu
+                  label={tr('more')}
+                  items={menu}
+                  dot={phone && background > 0}
+                  ref={phone ? dirsEntry : undefined}
+                />
+              )}
             </>
           }
           footer={
@@ -364,6 +388,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
         log={log}
         onLog={setLog}
       />
+      {dirsOpen && dirs && <DirsDialog dirs={dirs} ops={dirsOps} onClose={() => setDirsOpen(false)} />}
       {phone && tab === 'usage' && usage && (
         <Dialog
           open

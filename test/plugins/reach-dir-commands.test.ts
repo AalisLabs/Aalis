@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
@@ -7,6 +7,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import {
+  dir,
   OWNER_QQ,
   OWNER_TURN,
   ownerTurn,
@@ -76,12 +77,6 @@ async function start() {
     bound.authority.use.setUserLevel(who, level);
   return { host, paths, sm, run, extraOf, setLevel, svc: host.reach.use };
 }
-
-/** 建好目录（连同上级），交回它 */
-const dir = (path: string) => {
-  mkdirSync(path, { recursive: true });
-  return path;
-};
 
 describe('/add-dir', () => {
   it('owner 在群、私聊、WebUI 建的会话、终端建的会话里加：写进根会话的附加目录（真实路径），回话带真实路径；子会话里加写到根会话上', async () => {

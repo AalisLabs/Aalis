@@ -4,8 +4,8 @@
 /**
  * @aalis/api-session-protocol — 会话协议（实验性）
  *
- * owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、工作区与
- * 本机文件夹、订阅与条目、回合控制、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
+ * owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、工作区、
+ * 会话的目录与本机文件夹、订阅与条目、回合控制、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
  * 客户端照它实现。
  * 本包只有 schema、协议版本与服务描述符 `sessionProtocol`；实现由提供 `sessionProtocol` 的插件给出，
  * 传输（WebSocket 等）由宿主插件接到 `sessionProtocol.connect`。
@@ -184,6 +184,11 @@ export const SessionSummarySchema = z.object({
    * `{ scope: 'place', key }`。根会话是空记录（api-session-manager 的 isUnfiled，如按 id 兜底建出的）时没有：这类会话没有场所层
    */
   place: z.object({ key: z.string(), kind: z.enum(['window', 'workspace']), name: TextSchema }).optional(),
+  /**
+   * 这个会话的目录：主目录与附加目录（附加目录是真实路径）。只有根会话带（附加目录是根会话的字段，子会话随根会话）；
+   * 触及服务不在时没有
+   */
+  dirs: z.object({ home: z.string(), extra: z.array(z.string()) }).optional(),
   createdAt: z.number(),
   /** 最后活动时间：会话档案最近一次变化 */
   updatedAt: z.number(),
@@ -312,11 +317,14 @@ export const SessionBatchResultSchema = z.object({
   failed: z.array(z.object({ sessionId: z.string(), message: TextSchema })),
 });
 
-// ----- 工作区与本机文件夹 -----
-// 本机的绝对路径（工作区的目录、列出的文件夹）只在这条连接上给它的读者
+// ----- 工作区、会话的目录与本机文件夹 -----
+// 本机的绝对路径（工作区的目录、会话的目录、列出的文件夹）只在这条连接上给它的读者
 
 /** 登记项目工作区：path 是人给的写法（绝对路径，或 ~ 开头） */
 export const WorkspaceAddParamsSchema = z.object({ path: z.string() });
+
+/** 给会话加或去掉一个附加目录：path 是人给的写法（绝对路径，或 ~ 开头） */
+export const SessionDirParamsSchema = z.object({ sessionId: z.string(), path: z.string() });
 
 /** 取消登记一个项目工作区：key 是它的场所键 */
 export const WorkspaceRemoveParamsSchema = z.object({ key: z.string() });
@@ -917,6 +925,13 @@ export const sessionMethods = {
   'workspace/remove': { params: WorkspaceRemoveParamsSchema, result: EmptySchema },
   /** 列一个本机文件夹下的子文件夹，给界面逐层选目录；相对路径、不存在、不是文件夹、读不了回参数错误 */
   'dirs/list': { params: DirsListParamsSchema, result: DirsListResultSchema },
+  /**
+   * 给会话加一个附加目录：交给触及服务的 addDir，判了就记到根会话上（给子会话的 id 同样记在根会话上）；不能用的回参数错误，
+   * 消息是它给的原因。触及服务不在回 unsupported，没有这个会话回 not-found。改了的经 sessions/changed 推出根会话的摘要
+   */
+  'session/dirs/add': { params: SessionDirParamsSchema, result: EmptySchema },
+  /** 去掉会话的一个附加目录：交给触及服务的 removeDir，没有对得上的回参数错误；其余同 session/dirs/add */
+  'session/dirs/remove': { params: SessionDirParamsSchema, result: EmptySchema },
   // 会话设置：会话设置服务不在时这几个方法都回 unsupported。写入不合字段、不适用于这一处、没登记的项回参数错误，什么都不改
   /** 适用于这个会话的设置项（只能设到场所为止的不列），各带本会话这一层的值、生效值与来源 */
   'session/config/get': { params: SessionTargetSchema, result: SettingRowsSchema },

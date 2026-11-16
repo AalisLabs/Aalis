@@ -242,7 +242,7 @@ function gitRepo(dir: string, worktreeAt?: string): string {
 }
 
 describe('主目录、附加目录与档位', () => {
-  it('主目录是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话', async () => {
+  it('主目录（homeOf）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
     const { host, paths, sm, svc, webui } = await start();
     const GROUP_B = 'onebot:20000:group:20001';
     for (const id of [GROUP, GROUP_B, MEMBER_DM, OWNER_DM]) await recordRoom(host.events.use, id);
@@ -269,8 +269,11 @@ describe('主目录、附加目录与档位', () => {
       [project]: proj,
       [projectGrandchild]: proj,
     };
-    const homes: Record<string, string | undefined> = {};
-    for (const id of Object.keys(expected)) homes[id] = (await svc.forCall(ownerTurn(id))).home;
+    const homes: Record<string, string> = {};
+    for (const id of Object.keys(expected)) {
+      homes[id] = svc.homeOf(id);
+      expect((await svc.forCall(ownerTurn(id))).home, id).toBe(homes[id]);
+    }
     expect(homes).toEqual(expected);
   });
 
@@ -280,11 +283,11 @@ describe('主目录、附加目录与档位', () => {
     await pluginsSettled(app);
     const id = 'onebot:10000:group:20009';
     await sm.ensureSession(id);
-    expect((await svc.forCall(ownerTurn(id))).home).toBe(paths.workspace);
+    expect(svc.homeOf(id)).toBe(paths.workspace);
 
     await recordRoom(host.events.use, id);
     expect(sm.getSession(id)?.originChat, '补记了来源字段').toBeDefined();
-    expect((await svc.forCall(ownerTurn(id))).home).toBe(join(paths.places, 'onebot', 'group', '20009'));
+    expect(svc.homeOf(id)).toBe(join(paths.places, 'onebot', 'group', '20009'));
   });
 
   it('窗口键的各段转义之后才拼进主目录：目标里有 ..、分隔符与大写时，主目录仍在 places 里', async () => {
@@ -298,9 +301,7 @@ describe('主目录、附加目录与档位', () => {
       content: '<占位>',
     });
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect((await svc.forCall(ownerTurn(id))).home).toBe(
-      join(paths.places, 'onebot', 'group', '_002e_002e_002f_002e_002e_002f_0058'),
-    );
+    expect(svc.homeOf(id)).toBe(join(paths.places, 'onebot', 'group', '_002e_002e_002f_002e_002e_002f_0058'));
   });
 
   it('owner 的 IM 私聊与 WebUI 的会话：主目录各是自己场所的文件夹、都可写，主目录以外的判定相同', async () => {
@@ -932,11 +933,14 @@ describe('本会话临时区', () => {
 });
 
 describe('窗口文件夹', () => {
-  it('建会话、收入站、签发凭据都不建窗口文件夹', async () => {
+  it('建会话、收入站、取主目录、签发凭据都不建窗口文件夹', async () => {
     const { host, paths, sm, svc } = await start();
     await recordRoom(host.events.use, GROUP);
     const child = (await sm.createChildSession(GROUP, {})).id;
-    for (const id of [GROUP, child]) expect((await svc.forCall(ownerTurn(id))).exec, id).toBe('sandbox');
+    for (const id of [GROUP, child]) {
+      expect(svc.homeOf(id), id).toBe(join(paths.places, 'onebot', 'group', '20001'));
+      expect((await svc.forCall(ownerTurn(id))).exec, id).toBe('sandbox');
+    }
     expect(existsSync(join(paths.places, 'onebot', 'group', '20001'))).toBe(false);
     expect(existsSync(paths.places)).toBe(false);
   });

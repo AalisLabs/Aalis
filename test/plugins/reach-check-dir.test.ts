@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DirCheck } from '../../packages/api-reach/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import {
+  dir,
   OWNER_QQ,
   ownerTurn,
   projectSession,
@@ -43,11 +44,6 @@ async function start() {
   return { paths: started.paths, sm: started.host.sessionManager.use, svc: started.host.reach.use };
 }
 
-/** 建好目录（连同上级），交回它 */
-const dir = (path: string) => {
-  mkdirSync(path, { recursive: true });
-  return path;
-};
 const at = (...parts: string[]) => join(dirs.base, ...parts);
 
 const refusalOf = (check: DirCheck) => ('refusal' in check ? check.refusal : undefined);

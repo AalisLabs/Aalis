@@ -279,6 +279,22 @@ describe('Dialog', () => {
     time.set(1_500);
     expect(fireEvent.mouseDown(inDialog().getByRole('button', { name: '删除' })), '之后照常').toBe(true);
   });
+
+  it('开着时被卸下：先经 close() 关上，这时它还在文档里（浏览器这才把焦点还给打开它的元素）', () => {
+    const connected: boolean[] = [];
+    const close = HTMLDialogElement.prototype.close;
+    vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) {
+      connected.push(this.isConnected);
+      close.call(this);
+    });
+    const { unmount } = render(
+      <Dialog open title="表单" onClose={() => {}}>
+        正文
+      </Dialog>,
+    );
+    unmount();
+    expect(connected).toEqual([true]);
+  });
 });
 
 describe('Toast', () => {
@@ -632,6 +648,47 @@ describe('Menu', () => {
     { label: '改名', onSelect: rename },
     { label: '删除', onSelect: remove, danger: true },
   ];
+
+  it('开着时有焦点的那一项没了（被摘掉，或按文字当标识的项换了字重新挂上）：焦点放到第一项上，不掉到页面上；别的项变了不抢焦点；按钮经 ref 交出来', () => {
+    const entry = { current: null as HTMLButtonElement | null };
+    const noop = () => {};
+    const jobs = (count: number) => ({ label: `后台 ${count}`, onSelect: noop });
+    const fixed = { label: '目录', id: 'dirs', onSelect: noop };
+    const { rerender } = render(<Menu label="更多" ref={entry} items={[items[0], jobs(1), fixed]} />);
+    const trigger = screen.getByRole('button', { name: '更多' });
+    expect(entry.current).toBe(trigger);
+    fireEvent.click(trigger);
+    const first = () => screen.getAllByRole('menuitem')[0];
+    screen.getByRole('menuitem', { name: '后台 1' }).focus();
+    rerender(<Menu label="更多" ref={entry} items={[items[0], jobs(2), fixed]} />);
+    expect(document.activeElement, '换了字重新挂上').toBe(first());
+    screen.getByRole('menuitem', { name: '目录' }).focus();
+    rerender(<Menu label="更多" ref={entry} items={[items[0], jobs(3), fixed]} />);
+    expect(document.activeElement, '别的项变了').toBe(screen.getByRole('menuitem', { name: '目录' }));
+    rerender(<Menu label="更多" ref={entry} items={[items[0], jobs(3)]} />);
+    expect(document.activeElement, '被摘掉').toBe(first());
+  });
+
+  it('开着时焦点在菜单外的别处（另一个输入框、一个框架里）：项变了不把焦点拉回菜单', () => {
+    const noop = () => {};
+    const page = (count: number) => (
+      <>
+        <input aria-label="别处" />
+        <iframe title="框架" />
+        <Menu label="更多" items={[items[0], { label: `后台 ${count}`, onSelect: noop }]} />
+      </>
+    );
+    const { rerender } = render(page(1));
+    fireEvent.click(screen.getByRole('button', { name: '更多' }));
+    expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
+    const places = [screen.getByRole('textbox', { name: '别处' }), screen.getByTitle('框架')];
+    for (const [index, elsewhere] of places.entries()) {
+      elsewhere.focus();
+      rerender(page(index + 2));
+      expect(screen.getByRole('menuitem', { name: `后台 ${index + 2}` })).toBeTruthy();
+      expect(document.activeElement).toBe(elsewhere);
+    }
+  });
 
   it('方向键打开并在项之间移动，Esc 关闭并把焦点还给按钮', () => {
     render(<Menu label="更多" items={items} />);

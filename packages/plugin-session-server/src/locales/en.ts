@@ -12,6 +12,8 @@ export default defineLocale<Source>()({
   workspaceRemoving: 'The workspace for this folder is being unregistered: {path}',
   workspaceUnregistering: 'This workspace is being unregistered: {name}',
   noReach: 'No reach service to check directories, so workspaces cannot be registered',
+  noReachForDirs: 'No reach service, so extra directories of a session cannot be changed',
+  dirNotListed: 'Not an extra directory: {path}',
   dirsNotAbsolute: 'An absolute path is required: {path}',
   dirsMissing: 'Folder not found: {path}',
   dirsNotDir: 'Not a folder: {path}',

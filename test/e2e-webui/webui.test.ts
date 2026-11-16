@@ -818,7 +818,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('工作区：用对话框登记一个文件夹，在它的组里新建会话、发消息，左栏里会话在这一组下；取消登记后这一组与会话都没了、回到首页，文件夹还在', async () => {
+  it('工作区：用对话框登记一个文件夹，在它的组里新建会话、发消息，左栏里会话在这一组下；会话头部的目录按钮悬停写着这个目录，经「目录」对话框加一个附加目录、/add-dir 列出的与对话框一致、移除后回去；取消登记后这一组与会话都没了、回到首页，文件夹还在', async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-workspace-')));
     const project = join(base, 'zz-proj');
     mkdirSync(project);
@@ -846,6 +846,64 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await send(page, '项目里查一下');
     const sessionId = await sessionIdOf(page);
     await page.waitForSelector(text('项目里的回复'));
+
+    // 会话头部的目录按钮悬停写着登记的目录（手机上头部放不下，从「更多」进同一个对话框）；经对话框加一个附加目录，按钮写上
+    // 「+1」，/add-dir 不带参数列出的与对话框里的一致；移除后回去
+    const extra = join(base, 'zz-extra');
+    mkdirSync(extra);
+    const dirsButton = 'main .panel-header .dirs-button';
+    const dirsDialog = aria('目录', 'dialog');
+    const removeExtra = `${dirsDialog} ${aria(`移除附加目录 ${extra}`, 'button')}`;
+    const buttonText = () =>
+      page.$eval(dirsButton, element => `${element.getAttribute('title')}|${element.textContent}`);
+    const openDirs = async () => {
+      if (phone) {
+        await page.locator(`main ${aria('更多', 'button')}`).click();
+        // 这一项的文字是「目录」，有附加目录时后面带着个数
+        await page.locator('[role="menu"] ::-p-text(目录)').click();
+      } else await page.locator(dirsButton).click();
+    };
+    const closeDirs = async () => {
+      await page.locator(`${dirsDialog} ${aria('关闭', 'button')}`).click();
+      await page.waitForSelector('dialog[open]', { hidden: true });
+    };
+    if (phone) expect(await page.$(dirsButton)).toBeNull();
+    else expect(await buttonText()).toBe(`${project}|`);
+    await openDirs();
+    await page.waitForSelector(`${dirsDialog} ${text('没有附加目录')}`);
+    expect(await page.$eval(dirsDialog, element => element.textContent)).toContain(project);
+    await page.locator(`${dirsDialog} ${aria('文件夹路径', 'textbox')}`).fill(extra);
+    await page.locator(`${dirsDialog} ${aria('添加', 'button')}`).click();
+    await page.waitForSelector(removeExtra);
+    // 框开着时焦点不掉到框外：加成之后「添加」不可用了，焦点回到路径框
+    const onPathBox = () => document.activeElement?.matches('dialog[open] [data-autofocus]') === true;
+    await page.waitForFunction(onPathBox);
+    if (!phone) expect(await buttonText()).toBe(`${project}|+1`);
+    await closeDirs();
+    await send(page, '/add-dir');
+    await page.waitForSelector(`.command-reply ${text('附加目录：')}`);
+    const listed = await page.$eval('.command-reply', element => element.textContent);
+    expect(listed).toContain(`主目录：${project}`);
+    expect(listed).toContain(extra);
+    await openDirs();
+    await page.locator(removeExtra).click();
+    await page.waitForSelector(`${dirsDialog} ${text('没有附加目录')}`);
+    // 移除的那一行连同它的按钮没了，没有别的行：焦点放到路径框
+    await page.waitForFunction(onPathBox);
+    await closeDirs();
+    if (!phone) expect(await buttonText()).toBe(`${project}|`);
+    // 按 Esc 关掉：焦点回到打开它的入口上。桌面上是目录按钮（用键盘打开）；手机上是「更多」（菜单项被点时菜单先把焦点还给它）
+    if (phone) await openDirs();
+    else {
+      await page.focus(dirsButton);
+      await page.keyboard.press('Enter');
+    }
+    await page.waitForSelector(`${dirsDialog} ${text('没有附加目录')}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { hidden: true });
+    const opener = await page.$(phone ? `main ${aria('更多', 'button')}` : dirsButton);
+    expect(await opener?.evaluate(element => element === document.activeElement)).toBe(true);
+
     if (phone) await page.locator(aria('返回', 'button')).click();
     const row = `${nav} ${aria('zz-proj', 'list')} a[href="/s/${encodeURIComponent(sessionId)}"]`;
     await page.waitForSelector(row);
@@ -3159,10 +3217,10 @@ describe('控件与文字的比例', () => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、计划任务、插件前端与它的两种确认框、平板的首页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
+  it('触屏：会话页（审批等着）、会话设置（另开着带成员的多选）、会话默认的一层（手机上的第二屏）、房间表（选中一行）、计划任务、插件前端与它的两种确认框、平板的首页与会话页里，看得见的可点元素点按范围都不小于 44×44、贴在元素上、不被别的元素压住，有底色的按钮看得见的比点按范围矮；多选里一项只有字那一段能点，末尾不属于任何一项的那一行与复选框左对齐；插件前端的按钮、输入框与宿主的次要按钮、输入框一样，插件自己整个重置掉的按钮不挡住页面别处', async () => {
     const stack = await startStack(
       {},
-      [cronEnginePlugin, schedulerPlugin, await scaffolded(), framesPlugin(), groupedTools],
+      [cronEnginePlugin, schedulerPlugin, await scaffolded(), framesPlugin(), groupedTools, reachPlugin],
       { 'onebot:10000:group:20001': '读书会' },
     );
     const { page, problems } = await openPage(stack, VIEWPORTS.phone);
@@ -3179,6 +3237,7 @@ describe('控件与文字的比例', () => {
     await page.locator(aria('发送', 'button')).click();
     await page.waitForSelector(aria('审批', 'region'));
     await audit('会话页');
+    const session = page.url();
     const host = await hostControls(page);
     await page.locator(`main ${aria('更多', 'button')}`).click();
     await page.locator(aria('会话面板', 'menuitem')).click();
@@ -3259,6 +3318,10 @@ describe('控件与文字的比例', () => {
     const other = await openPage(stack, tablet);
     await other.page.waitForSelector(aria('消息', 'textbox'));
     await audit('平板', other.page);
+    // 比手机宽的触屏上头部放得下目录按钮（手机上它在「更多」里）：没有附加目录时只有一个图标
+    await other.page.goto(session);
+    await other.page.waitForSelector(`main ${aria('目录', 'button')}`);
+    await audit('平板的会话页', other.page);
 
     expect(faults).toEqual({
       会话页: [],
@@ -3271,6 +3334,7 @@ describe('控件与文字的比例', () => {
       插件前端的确认框: [],
       插件前端的外链确认框: [],
       平板: [],
+      平板的会话页: [],
     });
     expect(filled.length).toBeGreaterThan(0);
     expect(filled.filter(height => height >= 44)).toEqual([]);

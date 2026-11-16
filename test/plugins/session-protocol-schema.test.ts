@@ -48,6 +48,7 @@ const summary: SessionSummary = {
   account: '10000',
   chat: { type: 'group', multiParty: true },
   place: { key: 'onebot:group:20001', kind: 'window', name: '读书会' },
+  dirs: { home: '/zz/places/onebot/group/20001', extra: ['/zz/notes'] },
   createdAt: 1,
   updatedAt: 2,
   lastReplyAt: 2,
@@ -59,9 +60,10 @@ const summary: SessionSummary = {
   background: 1,
 };
 
-/** 子会话：各级父会话、子树合计的 token、最近一轮与出错的原因 */
+/** 子会话：各级父会话、子树合计的 token、最近一轮与出错的原因；目录随根会话，不带 */
+const { dirs: _rootDirs, ...rootFields } = summary;
 const child: SessionSummary = {
-  ...summary,
+  ...rootFields,
   id: 'onebot:10000:group:20001/task-1',
   title: '查资料',
   parentId: 'onebot:10000:group:20001',
@@ -251,6 +253,14 @@ const methodSamples: MethodSamples = {
       // 只有子文件夹的名字
       invalid: { path: '/zz', dirs: [{ name: 'code' }] },
     },
+  },
+  'session/dirs/add': {
+    params: { valid: { sessionId: 'session-1', path: '~/notes' }, invalid: { sessionId: 'session-1' } },
+    result: { valid: {}, invalid: null },
+  },
+  'session/dirs/remove': {
+    params: { valid: { sessionId: 'session-1', path: '/zz/notes' }, invalid: { path: '/zz/notes' } },
+    result: { valid: {}, invalid: null },
   },
   'session/rename': {
     params: { valid: { sessionId: 'session-1', title: '周报' }, invalid: { sessionId: 'session-1', title: '' } },
@@ -753,6 +763,15 @@ describe('会话协议 schema 往返', () => {
     const { chat: __, ...local } = summary;
     const own = { ...local, place: { key: 'workspace:default', kind: 'workspace', name: '默认工作区' } };
     expect(roundTrip(schema, { session: own })).toEqual({ session: own });
+  });
+
+  it('摘要的目录：主目录与附加目录的列表，没有附加目录时是空列表；不带目录的摘要照常解析，残缺的被拒', () => {
+    const schema = sessionMethods['session/create'].result;
+    const none = { ...summary, dirs: { home: '/zz/places/onebot/group/20001', extra: [] } };
+    expect(roundTrip(schema, { session: none })).toEqual({ session: none });
+    expect(roundTrip(schema, { session: rootFields })).toEqual({ session: rootFields });
+    expect(schema.safeParse({ session: { ...summary, dirs: { home: '/zz' } } }).success).toBe(false);
+    expect(schema.safeParse({ session: { ...summary, dirs: { home: '/zz', extra: [1] } } }).success).toBe(false);
   });
 
   it('session/create：workspace 建在那个工作区里，与 parentId 不同时给（子会话随根会话）', () => {

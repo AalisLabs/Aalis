@@ -25,8 +25,9 @@
   text-overflow: ellipsis;
 }
 
-/* 头部的计量按钮：用量百分比与「后台 N」 */
+/* 头部的计量按钮：用量百分比、「后台 N」与目录按钮 */
 .header-meter {
+  min-width: var(--hit);
   min-height: var(--hit);
   padding: 0 var(--space-2);
   border: 0;

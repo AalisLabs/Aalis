@@ -4,7 +4,7 @@
 
 ## 角色
 
-运行时插件，提供 `reach` 服务（`forCall`、`checkDir`、`addDir`、`removeDir`），登记 `/add-dir`、`/remove-dir`。
+运行时插件，提供 `reach` 服务（`forCall`、`homeOf`、`checkDir`、`addDir`、`removeDir`），登记 `/add-dir`、`/remove-dir`。
 
 ## 安装
 

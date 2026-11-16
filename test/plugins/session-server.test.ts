@@ -87,14 +87,20 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
     },
   });
 
-/** 以插件提供触及服务（只用到判目录）：停用它即触及服务下线 */
+/** 以插件提供触及服务（只用到判目录与摘要里的主目录）：停用它即触及服务下线 */
 const REACH_PLUGIN = 'zz-reach';
+/** 替身被问过主目录的会话，按先后 */
+const homeAsked: string[] = [];
 const reachPlugin = (checkDir: ReachService['checkDir']) =>
   definePlugin({
     name: REACH_PLUGIN,
     uses: { provide },
     apply: ({ provide }) => {
-      provide.use(reach, { checkDir } as never);
+      const homeOf: ReachService['homeOf'] = id => {
+        homeAsked.push(id);
+        return '/zz-home';
+      };
+      provide.use(reach, { checkDir, homeOf } as Partial<ReachService> as never);
     },
   });
 
@@ -1120,6 +1126,22 @@ describe('工作区', () => {
     expect(await c.call('workspace/add', { path: '/zz/proj' })).toEqual({ workspace });
     expect(sm.listWorkspaces()).toHaveLength(2);
     expect(c.notifications('sessions/changed')).toHaveLength(1);
+  });
+
+  it('sessions/list 只给交回的这一页问主目录（主目录由触及服务按场所现算，筛选与排序用不到）；每一页的行照样都带目录', async () => {
+    const { server, sm } = await setup({ checkDir: asIs });
+    const ids: string[] = [];
+    for (const name of ['a', 'b', 'c']) ids.push((await sm.createSession({ name }, { createdFrom: 'webui' })).id);
+    const c = client(server());
+    await c.init();
+    homeAsked.length = 0;
+    const first = await c.call('sessions/list', { limit: 1 });
+    expect(homeAsked).toEqual(first.sessions.map(row => row.id));
+    expect(first.sessions.map(row => row.dirs)).toEqual([{ home: '/zz-home', extra: [] }]);
+    const rest = await c.call('sessions/list', { limit: 2, cursor: first.nextCursor });
+    expect(homeAsked.slice(1)).toEqual(rest.sessions.map(row => row.id));
+    expect([...first.sessions, ...rest.sessions].map(row => row.id).sort()).toEqual([...ids].sort());
+    expect(rest.sessions.every(row => row.dirs?.home === '/zz-home')).toBe(true);
   });
 
   it('workspace/add：这个目录的工作区正在取消登记时回参数错误，原因带上目录', async () => {

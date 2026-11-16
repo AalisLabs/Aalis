@@ -41,6 +41,12 @@ export const ownerTurn = (sessionId: string): OriginTurn => ({
   inbound: {},
 });
 
+/** 建好目录（连同上级），交回它 */
+export const dir = (path: string) => {
+  mkdirSync(path, { recursive: true });
+  return path;
+};
+
 export interface ReachDirs {
   /** 临时目录本身（真实路径） */
   base: string;

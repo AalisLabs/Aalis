@@ -212,6 +212,8 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 工作区档的可写范围是场所的主目录、根会话上记的附加目录与本会话树建的 worktree（见 [api-reach](../api/api-reach.md)）。
 附加目录经 `/add-dir` 加、`/remove-dir` 去掉，门槛是 restricted（2 级，默认只有 owner 够，见 [plugin-reach](../plugins/plugin-reach.md#指令)）；
 权限组里有条目覆盖这两条指令的能力键（`command:add-dir`、`command:remove-dir`，`command:*` 这类通配也算）时，组里的人同样能用。
+WebUI 会话头部的「目录」对话框也能增删（会话协议的 `session/dirs/add`、`session/dirs/remove`）：这条连接的读者都是 owner，
+不经指令的门槛，判法是同一份。
 加之前由触及服务按真实路径判：根目录与用户主目录本身、数据目录里的、落在宿主控制面或拒读清单里的、包住拒读清单里以具体路径为根的
 条目的、与这个会话已有的目录重叠的都加不进，逐条的规则见 [api-reach](../api/api-reach.md#目录的判法)。
 

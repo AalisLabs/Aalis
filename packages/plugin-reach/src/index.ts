@@ -36,8 +36,8 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 // 类别随发起它的那一轮），不挂在会话树上的子会话为 other，不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），
 // 附加目录与 worktree 取根会话上的记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时
 // 按数据目录布局与真实路径算好；交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。
-// 另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给会话增删附加目录，并登记做这件事的 /add-dir 与
-// /remove-dir。
+// 主目录另经 homeOf 给出。另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给会话增删附加目录，并登记做这件事的
+// /add-dir 与 /remove-dir。
 // ════════════════════════════════════════════════════════════
 
 /** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问 */
@@ -120,20 +120,6 @@ async function run(caps: Caps): Promise<void> {
   const deleting = new Map<string, Promise<void>>();
 
   /**
-   * 会话的主目录，即场所的文件夹：窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的
-   * 目录。按会话管理此刻给的场所现算，子会话随根会话，补记成房间的随补记之后的场所
-   */
-  function homeOf(sessionId: string): string {
-    const place = sm.placeOf(sessionId);
-    if (place.kind === 'window') {
-      const parts = parseWindowKey(place.key);
-      if (!parts) throw new Error(`会话 ${sessionId} 的场所键不是窗口键（平台:类型:目标）：${place.key}`);
-      return join(paths.places, ...windowDirSegments(parts));
-    }
-    return sm.listWorkspaces().find(workspace => place.key === `workspace:${workspace.id}`)?.root ?? paths.workspace;
-  }
-
-  /**
    * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个，或链成环。根会话正在删、
    * 它下面还没删到的子会话是这样（这期间根会话的 id 又被按 id 建回来时，建回来的那一条不认它）；读回的坏数据同样
    */
@@ -151,7 +137,7 @@ async function run(caps: Caps): Promise<void> {
   /** 会话的主目录与根会话上的附加目录、worktree：子会话用根会话的，没有时为空 */
   function dirsOf(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
-    return { home: homeOf(sessionId), extraRoots: root?.extraRoots ?? [], worktrees: root?.worktrees ?? [] };
+    return { home: service.homeOf(sessionId), extraRoots: root?.extraRoots ?? [], worktrees: root?.worktrees ?? [] };
   }
 
   /**
@@ -198,6 +184,17 @@ async function run(caps: Caps): Promise<void> {
         await mkdir(sessionTmpOf(paths.tmp, call.sessionId), { recursive: true, mode: 0o700 });
       }
       return credential;
+    },
+    // 窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的目录。按会话管理此刻给的
+    // 场所现算，补记成房间的随补记之后的场所
+    homeOf(sessionId) {
+      const place = sm.placeOf(sessionId);
+      if (place.kind === 'window') {
+        const parts = parseWindowKey(place.key);
+        if (!parts) throw new Error(`会话 ${sessionId} 的场所键不是窗口键（平台:类型:目标）：${place.key}`);
+        return join(paths.places, ...windowDirSegments(parts));
+      }
+      return sm.listWorkspaces().find(workspace => place.key === `workspace:${workspace.id}`)?.root ?? paths.workspace;
     },
     checkDir: async given => checkWorkDir(given, await workDirs()),
     async addDir(sessionId, given) {
