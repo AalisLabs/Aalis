@@ -11,7 +11,7 @@ import { DEFAULT_PLACE, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
-// - 读：默认可读 → readDeny（规则自带例外）拒 → readAllowWithin 放回；
+// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（规则自带例外）拒 → readAllowWithin 放回；
 // - 写：默认拒 → write 放 → writeDeny（落点）拒 → writeExceptions（锚定在可写根下的 node_modules、批准过的路径）放回
 //   → controlDeny（宿主控制面）拒。
 // 下面的 canRead、canWrite 照这个先后对一个路径求值，生成器（Seatbelt、bwrap）必须给出同样的结果。
@@ -25,7 +25,8 @@ const under = (roots: readonly string[], path: string) =>
   );
 
 function canRead(policy: SandboxPolicy, path: string): boolean {
-  return !hit(policy.readDeny, path) || under(policy.readAllowWithin, path);
+  const within = policy.readWithin === undefined || under(policy.readWithin, path);
+  return (within && !hit(policy.readDeny, path)) || under(policy.readAllowWithin, path);
 }
 
 function canWrite(policy: SandboxPolicy, path: string): boolean {
@@ -36,10 +37,36 @@ function canWrite(policy: SandboxPolicy, path: string): boolean {
 }
 
 describe('只在沙箱里执行的触及才有沙箱策略', () => {
-  it('没有本地效果、修改确认与全权都不生成', () => {
-    for (const reach of [reachOf({ principal: 'other' }), reachOf({ tier: 'confirm' }), reachOf({ tier: 'full' })]) {
-      expect(() => sandboxPolicyOf(reach)).toThrow(/沙箱/);
-    }
+  it('没有本地效果与全权都不生成', () => {
+    const reaches = [reachOf({ principal: 'other' }), reachOf({ tier: 'full' })];
+    for (const reach of reaches) expect(() => sandboxPolicyOf(reach)).toThrow(/沙箱/);
+  });
+});
+
+describe('命令联网与读的范围按触及的属性', () => {
+  const policyOf = (input: Parameters<typeof reachOf>[0], grants?: Parameters<typeof sandboxPolicyOf>[1]) =>
+    sandboxPolicyOf(reachOf({ ...PROJECT, ...input }), grants);
+
+  it('联网：这条命令批准过就开，不然照触及的命令联网；隔离档设置为开仍是关', () => {
+    const network = (input: Parameters<typeof reachOf>[0], grants?: Parameters<typeof sandboxPolicyOf>[1]) =>
+      policyOf(input, grants).network;
+    expect(network({ tier: 'isolated', commandNetwork: 'on' })).toBe('off');
+    expect(network({ tier: 'isolated' }, { network: true })).toBe('on');
+    expect(network({ tier: 'workspace', commandNetwork: 'off' }, { network: true })).toBe('on');
+    expect(network({ tier: 'readonly', commandNetwork: 'on' })).toBe('on');
+    expect(network({ tier: 'workspace', commandNetwork: 'off' })).toBe('off');
+  });
+
+  it('读限在围栏内的档位带 readWithin（围栏、仓库的 git 目录、本会话临时区），其余档位没有', () => {
+    expect(policyOf({ tier: 'isolated' }).readWithin).toEqual([
+      '/u/code/proj',
+      '/u/extra',
+      '/u/code/proj-wt-a',
+      '/u/code/proj/.git',
+      SESSION_TMP,
+    ]);
+    expect('readWithin' in policyOf({ tier: 'readonly' })).toBe(false);
+    expect('readWithin' in policyOf({ tier: 'workspace' })).toBe(false);
   });
 });
 
@@ -182,6 +209,7 @@ describe('与工具边界同源', () => {
   const reaches: Array<[string, Reach]> = [
     ['工作区', reachOf(PROJECT)],
     ['只读', reachOf({ ...PROJECT, tier: 'readonly' })],
+    ['隔离', reachOf({ ...PROJECT, tier: 'isolated' })],
   ];
 
   it.each(reaches)('%s', (_, reach) => {

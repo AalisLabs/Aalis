@@ -1,7 +1,8 @@
 // ============================================================
 // 触及凭据：按一次工具调用签发，带品牌符号，冻结
 //
-// 签发时的触及定下命令在哪执行、场所的主目录、子进程环境；判定、存储兜底与沙箱策略每次按当时的触及。
+// 签发时的触及定下场所的主目录；命令在哪执行、判定、存储兜底、沙箱策略与取不取得到子进程环境每次按当时的触及。签发时
+// 没有本地效果的，这次调用里一直没有：主目录与本会话临时区是签发时备的。
 // ============================================================
 
 import {
@@ -23,29 +24,40 @@ interface CredentialDeps {
   loginEnv(home: string): Promise<Record<string, string>>;
 }
 
-/** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
+/** current 每次调用都算出这次调用当时的触及；notOwner 是主体不是 owner 时回给模型的缘由 */
 export function issueCredential(
   current: () => Reach,
   deps: CredentialDeps,
-  noLocal = '这一轮不只有 owner 的话',
+  notOwner = '这一轮不只有 owner 的话',
 ): ReachCredential {
   const issued = current();
   const local = issued.exec === 'none' ? undefined : issued;
+  const now = local ? current : () => issued;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
-    exec: issued.exec,
+    get exec() {
+      return now().exec;
+    },
     ...(local && { home: local.home }),
     async require(request) {
-      const decision = judgeReach(current(), request);
-      return decision.verdict === 'allow'
-        ? { allowed: true }
-        : { allowed: false, message: explain(decision, request, noLocal) };
+      const reach = now();
+      const decision = judgeReach(reach, request);
+      if (decision.verdict === 'allow') return { allowed: true };
+      const noLocal = reach.exec === 'none' && reach.cause === 'tier' ? '这个会话关掉了本机的读写与执行' : notOwner;
+      return { allowed: false, message: explain(decision, request, noLocal) };
     },
-    allows: (effect, realPath) => judgeReach(current(), { effect, path: realPath }).verdict === 'allow',
-    sandboxPolicy: () => sandboxPolicyOf(current()),
+    allows: (effect, realPath) => judgeReach(now(), { effect, path: realPath }).verdict === 'allow',
+    sandboxPolicy: () => sandboxPolicyOf(now()),
     async processEnv(mode) {
-      if (!local) throw new Error('这次调用没有本地效果，没有子进程环境');
-      const env = await deps.loginEnv(local.home);
-      return mode === 'host' ? { ...env } : sandboxEnv(env, local.sessionTmp, deps.userHome);
+      // 取环境要等（login shell 可能要好几秒，沙箱里的那一份还要读写文件）：开头与每次等完各看一次此刻有没有本地效果，
+      // 等的期间关掉的不交出环境
+      const live = () => {
+        if (!local || now().exec === 'none') throw new Error('这次调用没有本地效果，没有子进程环境');
+        return local;
+      };
+      const login = await deps.loginEnv(live().home);
+      const env = mode === 'host' ? { ...login } : await sandboxEnv(login, live().sessionTmp, deps.userHome);
+      live();
+      return env;
     },
   };
   // 品牌不可枚举：展开或 Object.assign 复制出来、改了方法再转交的对象不带它
@@ -87,12 +99,13 @@ function subjectOf(request: ReachRequest): string {
 
 function why(reason: ReachAskReason): string {
   switch (reason.kind) {
-    case 'tier':
-      return '修改确认档里每一次写与执行都要问';
     case 'boundary':
-      return { 'write-path': '超出了可写范围', 'host-exec': '要在沙箱外执行', network: '只读档里联网要问' }[
-        reason.target
-      ];
+      return {
+        'read-path': '不在这个会话可读的范围里',
+        'write-path': '超出了可写范围',
+        'host-exec': '要在沙箱外执行',
+        network: '这个会话默认不联网',
+      }[reason.target];
     case 'landing':
       return '这里会被自动执行或用于持久化';
   }

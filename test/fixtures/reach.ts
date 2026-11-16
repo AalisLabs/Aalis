@@ -36,12 +36,13 @@ export const PROJECT = {
   gitDirs: ['/u/code/proj/.git'],
 } satisfies Partial<ReachInput>;
 
-/** 主体 owner、默认工作区、工作区档；overrides 改其中几项 */
+/** 主体 owner、默认工作区、工作区档、命令联网按档位；overrides 改其中几项 */
 export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
   return resolveReach({
     principal: 'owner',
     tier: 'workspace',
     onBoundary: 'ask',
+    commandNetwork: 'tier',
     place: DEFAULT_PLACE,
     extraRoots: [],
     worktrees: [],

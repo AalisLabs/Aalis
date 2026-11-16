@@ -947,7 +947,7 @@ describe('窗口文件夹', () => {
 });
 
 describe('沙箱策略', () => {
-  it('只读与工作区档有：可写根含场所的主目录与本会话临时区', async () => {
+  it('命令在沙箱里执行时有：可写根含场所的主目录与本会话临时区', async () => {
     const { paths, svc, webui } = await start();
     const policy = (await svc.forCall(ownerTurn(webui))).sandboxPolicy();
     expect(policy.write).toEqual(expect.arrayContaining([paths.workspace, sessionTmpIn(dirs.data, webui)]));

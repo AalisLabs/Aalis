@@ -40,7 +40,7 @@ import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js'
 // /add-dir 与 /remove-dir。
 // ════════════════════════════════════════════════════════════
 
-/** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问 */
+/** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问（命令联网的设置同样固定，按档位） */
 const DEFAULT_TIER: AccessTier = 'workspace';
 const DEFAULT_BOUNDARY: BoundaryPolicy = 'ask';
 
@@ -155,6 +155,7 @@ async function run(caps: Caps): Promise<void> {
         principal,
         tier: DEFAULT_TIER,
         onBoundary: DEFAULT_BOUNDARY,
+        commandNetwork: 'tier',
         place: { home },
         extraRoots,
         worktrees,

@@ -4,8 +4,8 @@
 
 ## 角色
 
-- 档位 `ACCESS_TIERS`（只读、修改确认、工作区、全权）与越界策略 `BoundaryPolicy`。
-- `resolveReach`：按主体、档位、越界策略、场所的主目录、附加目录、worktree 与三张清单解析出一份触及；`judgeReach` 判一个目标放行、问或拒。
+- 档位 `ACCESS_TIERS`（关闭、只读、隔离、工作区、全权）、每一档的属性 `TIER_TRAITS`（`TierTraits`）、判一档是不是每一项都不比另一档宽的 `tierWithin`、越界策略 `BoundaryPolicy` 与命令联网的设置 `CommandNetwork`。
+- `resolveReach`：按主体、档位、越界策略、命令联网的设置、场所的主目录、附加目录、worktree 与三张清单解析出一份触及；`judgeReach` 判一个目标放行、问或拒。
 - `protectedLists`：按数据目录布局、用户主目录、平台与安装集的形态生成宿主控制面、持久化与自动执行落点、拒读清单；`withRealRoots` 按调用方取好的真实路径补上链接出去的根；`matchesRule` 判一个路径落不落在某条规则里。工具边界与沙箱用同一份清单。
 - `sandboxPolicyOf`：按触及生成沙箱策略 `SandboxPolicy`。
 - 触及凭据 `ReachCredential` 的类型与品牌符号 `REACH_CREDENTIAL`、`isReachCredential`：凭据只由触及插件构造，工具从调用上下文取得后转交给存储与沙箱。

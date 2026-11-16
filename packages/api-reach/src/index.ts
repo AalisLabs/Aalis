@@ -3,7 +3,7 @@
  *
  * 一次工具调用最多能触及本机的什么：先按这一轮的主体定上限，主体是 owner 的有本地效果，不看会话的受众（主体见权限服务的
  * principalOf；不挂在会话树上的子会话除外，见 ReachService.forCall）；再按档位收窄。本包只有类型与纯函数：
- * - 档位与越界策略；
+ * - 档位、每一档的属性（`TIER_TRAITS`）、比两档宽窄的 `tierWithin` 与越界策略；
  * - `resolveReach` 解析出一份触及，`judgeReach` 判一个目标放行、问或拒；
  * - `protectedLists` 生成宿主控制面、持久化与自动执行落点、拒读清单三张清单，`withRealRoots` 按真实路径补上链接出去的根，
  *   工具边界与沙箱用同一份；
@@ -25,14 +25,74 @@ import type { TextRef } from '@aalis/schema-i18n';
 // 档位
 // ════════════════════════════════════════════════════════════
 
-/** 权限四档，从低到高：只读、修改确认、工作区、全权 */
-export const ACCESS_TIERS = ['readonly', 'confirm', 'workspace', 'full'] as const;
+/**
+ * 权限五档，按从低到高列出：关闭、只读、隔离、工作区、全权。先后只是列出的次序：一档比另一档窄不窄看属性
+ * （tierWithin），排在前面的不一定更窄
+ */
+export const ACCESS_TIERS = ['off', 'readonly', 'isolated', 'workspace', 'full'] as const;
 export type AccessTier = (typeof ACCESS_TIERS)[number];
 
 /**
- * 越界策略：需要问的时候在场就问、不在场按拒绝（ask），或一律直接拒绝（deny）。对修改确认档不起作用，那一档本身就是逐步确认
+ * 一个档位的属性。判定、沙箱策略与凭据只读这些属性，不比较档位名：加一档或改一档只改 TIER_TRAITS。
+ * - exec：命令在哪跑；none 即这一档没有本地效果，别的属性都没有；
+ * - read：可读的范围：全机，或只有围栏、仓库的 git 目录与本会话临时区；两种都减拒读清单；
+ * - write：不问就能写的范围：本会话临时区、围栏（连同仓库的 git 目录与本会话临时区）、全机；
+ * - network：命令联网，只有命令在沙箱里跑的档位有。on、off 是设置取「按档位」时的值；never 是这一档不认设置、恒为关
+ *   （单条命令仍可申请）。
+ * 命令在宿主上跑的档位约束不到命令，读与不问就能写的范围只能是全机。命令在沙箱里跑的档位没有不问就能写全机的：
+ * 那样的档位写落点照写、记审计，沙箱里的命令写落点一律拒、也记不了审计，两边对不上
  */
+export type TierTraits =
+  | { readonly exec: 'none' }
+  | { readonly exec: 'host'; readonly read: 'all'; readonly write: 'all' }
+  | {
+      readonly exec: 'sandbox';
+      readonly read: 'fence' | 'all';
+      readonly write: 'tmp' | 'fence';
+      readonly network: 'on' | 'off' | 'never';
+    };
+
+// 表没有原型：按一个不是档位名的字符串去取（没经类型检查的调用方给的）取不到东西、解析时抛错，不会取到对象原型上的成员
+// 而被当成某一档
+export const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>> = Object.assign(Object.create(null), {
+  off: { exec: 'none' },
+  readonly: { exec: 'sandbox', read: 'all', write: 'tmp', network: 'off' },
+  isolated: { exec: 'sandbox', read: 'fence', write: 'fence', network: 'never' },
+  workspace: { exec: 'sandbox', read: 'all', write: 'fence', network: 'on' },
+  full: { exec: 'host', read: 'all', write: 'all' },
+} satisfies Record<AccessTier, TierTraits>);
+// 每份触及带着的属性就是表里的那一项：表与各项都冻结，改一份触及的属性改不到整个进程的这一档
+Object.freeze(TIER_TRAITS);
+for (const traits of Object.values(TIER_TRAITS)) Object.freeze(traits);
+
+/**
+ * 一档各项的宽窄，数越大越宽，依次是：命令在哪跑、可读、不问就能写、联网。没有本地效果的一档与命令在宿主上跑的
+ * 档位，联网不归触及管（judgeReach 一律放行），比命令在沙箱里跑的各档都宽
+ */
+function widths(traits: TierTraits): readonly number[] {
+  if (traits.exec === 'none') return [0, 0, 0, 3];
+  return [
+    traits.exec === 'host' ? 2 : 1,
+    traits.read === 'all' ? 2 : 1,
+    ['tmp', 'fence', 'all'].indexOf(traits.write),
+    traits.exec === 'host' ? 3 : ['never', 'off', 'on'].indexOf(traits.network),
+  ];
+}
+
+/**
+ * narrow 这一档是不是每一项都不比 wide 宽（同一档算）：是的话，它不问就放行的，wide 在同样的设置下也不问就放行。
+ * 排在前面的档位不一定更窄：只读档读得到全机而隔离档读不到，关闭档的联网不归触及管
+ */
+export function tierWithin(narrow: AccessTier, wide: AccessTier): boolean {
+  const limits = widths(TIER_TRAITS[wide]);
+  return widths(TIER_TRAITS[narrow]).every((width, index) => width <= limits[index]);
+}
+
+/** 越界策略：需要问的时候在场就问、不在场按拒绝（ask），或一律直接拒绝（deny） */
 export type BoundaryPolicy = 'ask' | 'deny';
+
+/** 命令联网的设置：按档位、开、关 */
+export type CommandNetwork = 'tier' | 'on' | 'off';
 
 // ════════════════════════════════════════════════════════════
 // 路径规则与三张清单
@@ -100,11 +160,11 @@ export interface ProtectedLists {
   /** 宿主控制面：任何档位都拒绝写，不可申请 */
   readonly control: readonly PathRule[];
   /**
-   * 持久化与自动执行落点：只读与工作区档按越界策略问或拒，修改确认档问，全权写入并记审计。装着落点的目录本身也算，
+   * 持久化与自动执行落点：不问就能写全机的档位写入并记审计，其余有本地效果的按越界策略问或拒。装着落点的目录本身也算，
    * 免得在别处摆好整棵子树再改名到位。伪装裸仓库要的 HEAD 与不叫 .git 的 git 目录由触及按它的 git 目录补上
    */
   readonly landing: readonly PathRule[];
-  /** 拒读清单：工具边界在任何档位都拒读，沙箱里同样读不到；在宿主上执行的命令（全权、修改确认，以及批准过的宿主执行）约束不到 */
+  /** 拒读清单：工具边界在任何档位都拒读，沙箱里同样读不到；在宿主上执行的命令（命令在宿主上跑的档位，以及批准过的宿主执行）约束不到 */
   readonly denyRead: readonly PathRule[];
 }
 
@@ -312,16 +372,17 @@ export type ReachPrincipal = 'owner' | 'other';
 
 export interface ReachInput {
   readonly principal: ReachPrincipal;
-  /** 生效的档位与越界策略（子会话取根会话的） */
+  /** 这个会话生效的档位、越界策略与命令联网的设置 */
   readonly tier: AccessTier;
   readonly onBoundary: BoundaryPolicy;
+  readonly commandNetwork: CommandNetwork;
   /** 场所的主目录，即场所的文件夹：窗口是它在场所目录下的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录 */
   readonly place: { readonly home: string };
   /** 根会话的附加可写目录 */
   readonly extraRoots: readonly string[];
   /** 本会话树建的 worktree */
   readonly worktrees: readonly string[];
-  /** 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）：工作区档可写，落点除外 */
+  /** 主目录、附加目录与 worktree 所在仓库的 git 目录（common dir）：写限在围栏内的档位可写，落点除外 */
   readonly gitDirs: readonly string[];
   /** 本会话临时区 */
   readonly sessionTmp: string;
@@ -331,65 +392,85 @@ export interface ReachInput {
   readonly paths: HostPaths;
 }
 
-/**
- * 有本地效果的触及：只有主体是 owner 的调用才有（续做与子任务的类别随发起它的那一轮，主体按这次调用的授权身份）
- */
-export interface LocalReach {
-  /** 命令在哪执行：只读与工作区档在沙箱里，修改确认与全权在宿主上 */
-  readonly exec: 'sandbox' | 'host';
-  readonly tier: AccessTier;
+/** 有本地效果的档位的属性 */
+type LocalTraits = Exclude<TierTraits, { readonly exec: 'none' }>;
+
+/** 有本地效果的触及里，命令在哪执行与这一档的属性之外的各项 */
+interface LocalReachBase {
   readonly onBoundary: BoundaryPolicy;
   /** 场所的主目录 */
   readonly home: string;
   readonly sessionTmp: string;
-  /** 工作区档的可写范围：场所的主目录、附加可写目录、本会话树建的 worktree；其余档位为空 */
+  /** 围栏：场所的主目录、附加可写目录、本会话树建的 worktree。写不限在围栏内的档位为空 */
   readonly workRoots: readonly string[];
   /**
-   * 沙箱两档不问就能写的根：只读档只有本会话临时区；工作区档是 workRoots、仓库的 git 目录与本会话临时区。
-   * 修改确认与全权为空
+   * 不问就能写的根：写限在围栏内的档位是围栏、仓库的 git 目录与本会话临时区；只能写临时区的档位只有本会话临时区；
+   * 其余为空
    */
   readonly writable: readonly string[];
+  /** 读限在围栏内的档位可读的根（围栏、仓库的 git 目录、本会话临时区）；其余档位没有这一项 */
+  readonly readRoots?: readonly string[];
+  /** 不另申请时命令联不联网：属性里的 network 是 on、off 时按设置（设置取「按档位」时照属性），是 never 或没有时为假 */
+  readonly commandNetwork: boolean;
   readonly localPorts: readonly number[];
   /** 这份触及的三张清单：落点按仓库的 git 目录补上（见 resolveReach） */
   readonly lists: ProtectedLists;
 }
 
-/** 一份触及：没有本地效果时读写执行一律拒，联网交给资格轴 */
-export type Reach = { readonly exec: 'none' } | LocalReach;
-
-const NO_LOCAL: Reach = Object.freeze({ exec: 'none' });
+/**
+ * 有本地效果的触及：只有主体是 owner、档位有本地效果的调用才有（续做与子任务的类别随发起它的那一轮，主体按这次调用的
+ * 授权身份）。exec 是命令在哪执行，traits 是这一档的属性：exec 就是属性里的那一项，对不上的写不出来。判定与沙箱策略的
+ * 分支只看属性，各根的列表与联网那一项是 resolveReach 解析好的数据
+ */
+export type LocalReach = {
+  [E in LocalTraits['exec']]: LocalReachBase & {
+    readonly exec: E;
+    readonly traits: Extract<LocalTraits, { readonly exec: E }>;
+  };
+}[LocalTraits['exec']];
 
 /**
- * 解析触及：只有主体是 owner 的一轮有本地效果。落点按这份触及的 git 目录补上：git 目录不一定叫 .git（裸仓库、分开放的
+ * 一份触及：没有本地效果时读写执行一律拒，联网交给资格轴。cause 是没有的缘由：主体不是 owner（principal），或这一档
+ * 没有本地效果（tier）；两样都是时按主体
+ */
+export type Reach = { readonly exec: 'none'; readonly cause: 'principal' | 'tier' } | LocalReach;
+
+const NOT_OWNER: Reach = Object.freeze({ exec: 'none', cause: 'principal' });
+const TIER_OFF: Reach = Object.freeze({ exec: 'none', cause: 'tier' });
+
+/**
+ * 解析触及：只有主体是 owner、档位有本地效果的一轮有本地效果。落点按这份触及的 git 目录补上：git 目录不一定叫 .git（裸仓库、分开放的
  * git 目录），它本身与它里面的落点照样拦；伪装裸仓库要的 HEAD 是落点，.git 与这些 git 目录里的除外
  */
 export function resolveReach(input: ReachInput): Reach {
-  if (input.principal === 'other') return NO_LOCAL;
-  const { tier } = input;
+  if (input.principal !== 'owner') return NOT_OWNER;
+  const traits = TIER_TRAITS[input.tier];
+  if (traits.exec === 'none') return TIER_OFF;
+  const network = traits.exec === 'sandbox' ? traits.network : undefined;
   const { home } = input.place;
-  const workRoots = tier === 'workspace' ? [...new Set([home, ...input.extraRoots, ...input.worktrees])] : [];
-  const writable =
-    tier === 'workspace'
-      ? [...new Set([...workRoots, ...input.gitDirs, input.sessionTmp])]
-      : tier === 'readonly'
-        ? [input.sessionTmp]
-        : [];
+  const fence = [...new Set([home, ...input.extraRoots, ...input.worktrees])];
+  const fenced = [...new Set([...fence, ...input.gitDirs, input.sessionTmp])];
+  const workRoots = traits.write === 'fence' ? fence : [];
+  const writable = traits.write === 'fence' ? fenced : traits.write === 'tmp' ? [input.sessionTmp] : [];
   const landing = [
     ...input.lists.landing,
     { pattern: '/HEAD$', except: [{ pattern: '/\\.git/' }, ...input.gitDirs.map(path => ({ path }))] },
     ...input.gitDirs.map(dir => ({ under: dir, rest: `^($|/${GIT_DIR_LANDING})` })),
   ];
-  return {
-    exec: tier === 'readonly' || tier === 'workspace' ? 'sandbox' : 'host',
-    tier,
+  const local: LocalReachBase = {
     onBoundary: input.onBoundary,
     home,
     sessionTmp: input.sessionTmp,
     workRoots,
     writable,
+    ...(traits.read === 'fence' && { readRoots: fenced }),
+    commandNetwork:
+      (network === 'on' || network === 'off') &&
+      (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
     localPorts: input.localPorts,
     lists: { ...input.lists, landing },
   };
+  return traits.exec === 'sandbox' ? { ...local, exec: 'sandbox', traits } : { ...local, exec: 'host', traits };
 }
 
 /**
@@ -402,14 +483,13 @@ export type ReachRequest =
   | { readonly effect: 'exec'; readonly host: boolean }
   | { readonly effect: 'network'; readonly via: 'url' | 'command' | 'provider' };
 
-/** 要问的原因：修改确认档、越界（范围外写、宿主执行、只读档联网）、写落点 */
+/** 要问的原因：越界（范围外读、范围外写、宿主执行、命令默认不联网时联网）、写落点 */
 export type ReachAskReason =
-  | { readonly kind: 'tier' }
-  | { readonly kind: 'boundary'; readonly target: 'write-path' | 'host-exec' | 'network' }
+  | { readonly kind: 'boundary'; readonly target: 'read-path' | 'write-path' | 'host-exec' | 'network' }
   | { readonly kind: 'landing' };
 
 /**
- * 判定：放行（全权写落点另带 landing，要记审计）；问；拒——没有本地效果、宿主控制面与拒读清单不可申请，
+ * 判定：放行（不问就能写全机的档位写落点另带 landing，要记审计）；问；拒——没有本地效果、宿主控制面与拒读清单不可申请，
  * 越界策略为拒的带着本来要问的原因
  */
 export type ReachDecision =
@@ -419,44 +499,44 @@ export type ReachDecision =
   | { readonly verdict: 'deny'; readonly rule: 'boundary-policy'; readonly reason: ReachAskReason };
 
 const ALLOW: ReachDecision = { verdict: 'allow' };
-const TIER: ReachAskReason = { kind: 'tier' };
 const LANDING: ReachAskReason = { kind: 'landing' };
 const WRITE_PATH: ReachAskReason = { kind: 'boundary', target: 'write-path' };
 
 /** 判一个目标放行、问或拒 */
 export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   if (reach.exec === 'none') return request.effect === 'network' ? ALLOW : { verdict: 'deny', rule: 'no-local-effect' };
-  const { tier, lists } = reach;
+  const { traits, lists } = reach;
+  // 越界策略为拒时要问的直接拒
   const ask = (reason: ReachAskReason): ReachDecision =>
-    tier !== 'confirm' && reach.onBoundary === 'deny'
-      ? { verdict: 'deny', rule: 'boundary-policy', reason }
-      : { verdict: 'ask', reason };
+    reach.onBoundary === 'deny' ? { verdict: 'deny', rule: 'boundary-policy', reason } : { verdict: 'ask', reason };
   const within = (root: string, path: string) => matchesRule({ path: root }, path, lists.platform);
   const listed = (rules: readonly PathRule[], path: string) =>
     rules.some(rule => matchesRule(rule, path, lists.platform));
   switch (request.effect) {
-    case 'read':
-      return within(reach.sessionTmp, request.path) || !listed(lists.denyRead, request.path)
-        ? ALLOW
-        : { verdict: 'deny', rule: 'deny-read' };
+    case 'read': {
+      const { path } = request;
+      if (within(reach.sessionTmp, path)) return ALLOW;
+      if (listed(lists.denyRead, path)) return { verdict: 'deny', rule: 'deny-read' };
+      return traits.read === 'fence' && !reach.readRoots?.some(root => within(root, path))
+        ? ask({ kind: 'boundary', target: 'read-path' })
+        : ALLOW;
+    }
     case 'exec':
-      if (tier === 'full') return ALLOW;
-      if (tier === 'confirm') return ask(TIER);
-      return request.host ? ask({ kind: 'boundary', target: 'host-exec' }) : ALLOW;
+      return reach.exec === 'sandbox' && request.host ? ask({ kind: 'boundary', target: 'host-exec' }) : ALLOW;
     case 'network':
-      return tier === 'readonly' ? ask({ kind: 'boundary', target: 'network' }) : ALLOW;
+      return reach.exec === 'sandbox' && !reach.commandNetwork ? ask({ kind: 'boundary', target: 'network' }) : ALLOW;
     case 'write':
       if ('path' in request) {
         const { path } = request;
         if (listed(lists.control, path)) return { verdict: 'deny', rule: 'control-plane' };
-        if (listed(lists.landing, path)) return tier === 'full' ? { verdict: 'allow', landing: true } : ask(LANDING);
-        if (tier === 'full') return ALLOW;
-        if (tier === 'confirm') return ask(TIER);
+        if (listed(lists.landing, path)) {
+          return traits.write === 'all' ? { verdict: 'allow', landing: true } : ask(LANDING);
+        }
+        if (traits.write === 'all') return ALLOW;
         return reach.writable.some(root => within(root, path)) ? ALLOW : ask(WRITE_PATH);
       }
-      // 编排定义：与工作区档的可写范围同等
-      if (tier === 'confirm') return ask(TIER);
-      return tier === 'readonly' ? ask(WRITE_PATH) : ALLOW;
+      // 编排定义不在围栏里：读得到全机、不问就能写围栏或全机的档位放行，其余当范围外写
+      return traits.read === 'all' && (traits.write === 'fence' || traits.write === 'all') ? ALLOW : ask(WRITE_PATH);
   }
 }
 
@@ -466,10 +546,16 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
 
 /**
  * 沙箱策略：只由触及生成，工具不自己拼。各段的先后（后面的压过前面的），生成器照这个顺序翻译：
- * - 读：默认可读 → readDeny 拒 → readAllowWithin 放回；
+ * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒 →
+ *   readAllowWithin 放回；
  * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒。
  */
 export interface SandboxPolicy {
+  /**
+   * 有这一项时读默认拒，只放它列的根（读限在围栏内的档位）；命令运行少不了的系统目录与工具链目录由生成器另放，不在这里列。
+   * 没有时默认可读
+   */
+  readonly readWithin?: readonly string[];
   /** 拒读清单（规则自带例外） */
   readonly readDeny: readonly PathRule[];
   /** 拒读之后放回：本会话临时区 */
@@ -499,10 +585,11 @@ export interface SandboxGrants {
   readonly network?: boolean;
 }
 
-/** 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果、修改确认、全权）没有沙箱策略 */
+/** 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略 */
 export function sandboxPolicyOf(reach: Reach, grants: SandboxGrants = {}): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
   return {
+    ...(reach.traits.read === 'fence' && { readWithin: reach.readRoots ?? [] }),
     readDeny: reach.lists.denyRead,
     readAllowWithin: [reach.sessionTmp],
     write: [...reach.writable, ...(grants.writePaths ?? [])],
@@ -512,7 +599,7 @@ export function sandboxPolicyOf(reach: Reach, grants: SandboxGrants = {}): Sandb
       ...(grants.landingPaths ?? []).map(path => ({ under: path, rest: '^$' })),
     ],
     controlDeny: reach.lists.control,
-    network: grants.network || reach.tier === 'workspace' ? 'on' : 'off',
+    network: grants.network || reach.commandNetwork ? 'on' : 'off',
     localPorts: reach.localPorts,
     unixSockets: [...reach.workRoots, reach.sessionTmp],
   };
@@ -533,14 +620,15 @@ export const REACH_CREDENTIAL: unique symbol = Symbol.for('@aalis/api-reach/cred
 export type ReachVerdict = { readonly allowed: true } | { readonly allowed: false; readonly message: string };
 
 /**
- * 触及凭据：按一次工具调用签发，只由触及插件构造；工具从调用上下文取得后转交给存储与沙箱。exec、home 按签发时的触及；
- * require、allows 与 sandboxPolicy 每次按会话当时的设置重算，降档立即生效
+ * 触及凭据：按一次工具调用签发，只由触及插件构造；工具从调用上下文取得后转交给存储与沙箱。home 按签发时的触及；
+ * exec、require、allows、sandboxPolicy 与 processEnv 每次按会话当时的设置重算，改档立即生效。签发时没有本地效果的凭据
+ * 在这次调用里一直没有：主目录与本会话临时区是签发时备的
  */
 export interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;
-  /** 命令在哪执行；none 即这次调用没有本地效果 */
+  /** 命令此刻在哪执行；none 即没有本地效果 */
   readonly exec: 'none' | 'sandbox' | 'host';
-  /** 场所的主目录：当前目录没有值时取它，不写输出位置的工具写进它；没有本地效果时不带 */
+  /** 场所的主目录：当前目录没有值时取它，不写输出位置的工具写进它；签发时没有本地效果的不带 */
   readonly home?: string;
   /** 判一个模型给的目标，要问时经审批服务问；批准过的记作这次调用的一次性目标 */
   require(request: ReachRequest): Promise<ReachVerdict>;
@@ -553,7 +641,8 @@ export interface ReachCredential {
   sandboxPolicy(): SandboxPolicy;
   /**
    * 子进程环境：取自 owner 的 login shell（在场所的主目录下取一次），宿主执行用完整的；沙箱内是同一份，只去掉 AALIS_* 与
-   * SSH_AUTH_SOCK，再注入沙箱要的几项。没有本地效果的凭据抛错
+   * SSH_AUTH_SOCK，再注入沙箱要的几项。此刻没有本地效果的抛错。要哪一种环境由调用方给，不核对它与此刻命令在哪跑
+   * 对不对得上（批准过的宿主执行要用完整的）：等的期间会话的设置可能变了，执行之前按此刻的 exec 与 require 再判
    */
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
