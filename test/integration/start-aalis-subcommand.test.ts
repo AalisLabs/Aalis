@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { nodeProcessProbe } from '../../packages/runtime/src/instance-lock.js';
+import { parseLogLine } from '../../packages/schema-log/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // startAalis 子命令模式 — 真实子进程 e2e
@@ -239,6 +240,14 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     expect(readFileSync(join(dir, 'logs', 'latest.1.log'), 'utf-8')).toBe(SENTINEL);
     expect(log).toContain('启动完成');
     expect(log).toContain('已停止');
+    // 文件日志开头两行是宿主记的版本：先宿主，后内核
+    const versionOf = (pkg: string) =>
+      (JSON.parse(readFileSync(join(repoRoot, 'packages', pkg, 'package.json'), 'utf8')) as { version: string })
+        .version;
+    expect(log.split('\n', 2).map(line => parseLogLine(line)?.message)).toEqual([
+      `Aalis Runtime ${versionOf('runtime')}`,
+      `Aalis Core ${versionOf('core')}`,
+    ]);
     // 宿主在根上提供了 plugin-source：重扫可调，插件都已注册，新登记名单为空；经它登记的插件答得出是经它加载的
     expect(JSON.parse(readFileSync(join(dir, 'rescan.json'), 'utf8'))).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, 'loaded.json'), 'utf8'))).toBe(true);

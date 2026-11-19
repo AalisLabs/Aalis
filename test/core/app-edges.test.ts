@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 
-// App 外壳的可观测行为：构造选项、注入的 logger 出错、启动横幅，以及启动与停机互斥。
+// App 外壳的可观测行为：构造选项、注入的 logger 出错，以及启动与停机互斥。
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type LogRecord = { level: Level; message: string };
@@ -31,13 +31,20 @@ function track<T extends App>(app: T): T {
 }
 
 describe('构造选项', () => {
-  it('注入的 logger 与版本号都生效', async () => {
+  it('构造不记版本行：只有服务登记的调试行，过后也不补记', async () => {
     const log = recordingLogger();
-    const app = track(new App({ logger: log, version: '0.0.0-test' }));
+    track(new App({ logger: log }));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect((['info', 'warn', 'error'] as const).flatMap(level => log.messages(level))).toEqual([]);
+    expect(log.messages('debug').filter(message => !message.startsWith('服务已注册: '))).toEqual([]);
+  });
+
+  it('注入的 logger 生效', async () => {
+    const log = recordingLogger();
+    const app = track(new App({ logger: log }));
 
     app.logger.warn('经 app.logger 写入');
     expect(log.messages('warn')).toEqual(['经 app.logger 写入']);
-    expect(log.messages('info')[0]).toBe('Aalis Core 0.0.0-test');
 
     // 注册即激活，停机走完整路径
     const applied: string[] = [];
@@ -101,20 +108,6 @@ describe('注入的 logger 出错', () => {
     } finally {
       process.off('unhandledRejection', onEscape);
     }
-  });
-});
-
-describe('启动横幅', () => {
-  it('宿主注入 version：横幅带「Core <版本>」段', () => {
-    const log = recordingLogger();
-    track(new App({ logger: log, version: '1.2.3' }));
-    expect(log.messages('info')).toEqual(['Aalis Core 1.2.3']);
-  });
-
-  it('未注入 version：横幅省略版本段，只留「Core」', () => {
-    const log = recordingLogger();
-    track(new App({ logger: log }));
-    expect(log.messages('info')).toEqual(['Aalis Core']);
   });
 });
 

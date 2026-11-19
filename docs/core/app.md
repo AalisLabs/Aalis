@@ -25,7 +25,6 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 | `logger` | `Logger` | 自定义 Logger 实现；缺省=`DefaultLogger`（写入 logHub）。注入的与缺省的都由 App 包一层再用：日志方法抛错或返回被拒的 Promise 不传进 core 与插件，`child` 派生失败（抛错，或派生出的不是日志器）时沿用上一层，`app.logger` 也是包过的这层。插件的子日志器在登记时经 `child` 派生（每条通过定义与配置校验的登记一次），它的各次激活共用。插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。要按 App 固定日志时间戳，注入 `new DefaultLogger('aalis', level, hub, now)` |
 | `disposeTimeoutMs` | `number` | 单个异步清理项的等待上限（毫秒），默认 5000；也是停用、卸载、重启、停机撞上仍在初始化的插件，或后台激活的 required 依赖下线时 abort 后的宽限（见下文）。0=不设限 |
 | `slowThresholdMs` | `number` | 慢操作阈值（毫秒），默认 60000：插件激活超过它仍未完成即告警、转入后台；单个就绪回调（`lifecycle.onReady`）超过它即告警、不再等待。0=不设限 |
-| `version` | `string` | 启动 banner 用的内核版本；core 不自读 package.json |
 
 两个时长上限超过 2³¹−1（定时器的最大延迟，约 24.8 天）时按 2³¹−1 计，`Infinity` 同样按它计；负数与 `NaN` 按不设限处理。
 
@@ -34,7 +33,6 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 - 初始化服务容器、logger 及根激活
 - 创建 `ActivationHost`：直接登记 `provide` 的提供者来自举，再由根激活经 `provide` 独占登记其余四项基础服务
 - 创建 `PluginManager`，由根激活经 `provide` 独占登记 `appService` / `pluginsService`：`appService` 在容器里是只有 `stop` 的对象，`pluginsService` 在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；App / PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
-- 打印启动横幅（带宿主注入的 `version`）
 
 配置文档与其中的服务偏好由宿主接入，不在构造时处理：runtime 的 `installHostConfig` 在登记任何插件之前应用偏好。
 
@@ -74,7 +72,7 @@ life.use.onReady(() => log.use.info('已启动'));
 
 单飞：重入返回同一 Promise。现序：
 
-1. 插件管理进入停机终态（内部的 beginShutdown，不在 `app.plugins` 的公开面上）：置停机态，把根激活与全部插件激活冻进一张计划（之后六个管理动作一律返回 false，排队中与新来的重算都不再跑；对这些激活的 `disposeAsync` 汇入该计划）。已静置时仍须先冻闸——`idle()` 会让出一轮微任务，同轮排队的 bounce 否则会在置位前过闸、留下 pending 幽灵。冻完后，`apply` 尚未完成的插件（在飞或后台）立即收到 `lifecycle.use.signal` 的 abort
+1. 插件管理进入停机终态（内部的 beginShutdown，不在 `app.plugins` 的公开面上）：置停机态，把根激活与全部插件激活冻进一张计划（之后六个管理动作一律返回 false，排队中与新来的重算都不再跑；对这些激活的 `disposeAsync` 汇入该计划）。已静置时仍须先冻闸——`idle()` 会让出一轮微任务，同轮排队的 bounce 否则会在置位前过闸、留下 pending 幽灵。冻完后，`apply` 尚未完成的插件（在飞或后台）立即收到 `lifecycle.use.signal` 的 abort。这一步做完才记「正在停止...」：日志回调里发起的管理动作同样被拒，这些插件的取消监听器记的日志排在它之前
 2. `plugins.idle()`：排干在飞的 bounce / unload recompute；重算不再等已 abort 的激活
 3. 执行已冻的停机计划（内部的 stopAll）：逐项 drain / close，根激活也在这张计划里，返回时都已关完
 

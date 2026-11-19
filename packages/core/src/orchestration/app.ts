@@ -54,13 +54,6 @@ export interface AppOptions {
    * 插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。
    */
   logger?: Logger;
-  /**
-   * 内核版本号，仅用于启动 banner 展示（如 `Aalis Core 0.6.0`）。
-   * core 环境无关、零依赖，不能自读 package.json；由宿主（@aalis/runtime）读取
-   * `@aalis/core` 的实际版本注入。
-   * 缺省时 banner 省略版本段（嵌入 / 测试场景无宿主注入）。
-   */
-  version?: string;
 }
 
 /**
@@ -141,10 +134,6 @@ export class App {
     caps.provide.use(pluginsService, identity => managingFor(this.#host.caller(identity, pluginsService.name)), {
       exclusive: true,
     });
-
-    // 版本由宿主注入（core 不自读 package.json）；未注入时省略版本段。
-    const versionSeg = options.version ? ` Core ${options.version}` : ' Core';
-    this.logger.info(`Aalis${versionSeg}`);
   }
 
   /**
@@ -236,8 +225,9 @@ export class App {
   }
 
   async #runStop(): Promise<void> {
-    this.logger.info('正在停止...');
+    // 先冻结再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
     this.#plugins.beginShutdown();
+    this.logger.info('正在停止...');
     await this.#plugins.idle();
     // 全部插件激活与根激活进 beginShutdown 冻好的同一张关停计划，这里执行 drain/close，返回时都已关完
     await this.#plugins.stopAll();

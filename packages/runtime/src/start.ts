@@ -99,15 +99,16 @@ export interface StartAalisOptions {
 const HANDOFF_ENV = 'AALIS_LOCK_HANDOFF';
 
 /**
- * 读取 @aalis/core 的实际安装版本，供 App 启动 banner 展示。
- * core 的 `exports` 开放了 `./package.json` 子路径，可 require；解析失败则返回 undefined，
- * banner 自动省略版本段（不因版本读取失败而影响启动）。
+ * 启动日志里的一行版本：`<label> <版本>`。版本读自 manifest 指的那份 package.json，只在它确是 pkg 这个包、version
+ * 是字符串时采用；读不到、或解析到了别的包（如本包被打包进宿主项目，相对路径指到了项目自己的那一份）时只记 label，
+ * 不影响启动
  */
-function readCoreVersion(): string | undefined {
+export function versionLine(label: string, pkg: string, manifest: string): string {
   try {
-    return (createRequire(import.meta.url)('@aalis/core/package.json') as { version?: string }).version;
+    const { name, version } = createRequire(import.meta.url)(manifest) as { name?: unknown; version?: unknown };
+    return name === pkg && typeof version === 'string' ? `${label} ${version}` : label;
   } catch {
-    return undefined;
+    return label;
   }
 }
 
@@ -295,9 +296,10 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   const app = new App({
     logLevel: startup.logLevel as LogLevel | undefined,
     slowThresholdMs: startup.slowThresholdMs as number | undefined,
-    // 宿主读取 @aalis/core 的实际版本注入启动 banner——core 环境无关、不自读 package.json。
-    version: readCoreVersion(),
   });
+  // 版本两行由宿主记，先本包后内核：core 环境无关，不自读 package.json
+  app.logger.info(versionLine('Aalis Runtime', '@aalis/runtime', '../package.json'));
+  app.logger.info(versionLine('Aalis Core', '@aalis/core', '@aalis/core/package.json'));
 
   // 宿主的根绑定：事件订阅、服务查询与宿主服务登记都经它，随 App 停止撤回
   const host = app.bind({ events, provide, services });

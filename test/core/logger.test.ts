@@ -184,13 +184,13 @@ describe('AppOptions.logger 注入（Logger 接口化）', () => {
       logHub: hub,
     });
     await app.plugin({ name: 'p1', apply() {} });
+    await app.stop();
 
-    // core 的启动/插件日志全部进了注入 logger（含 child 派生的 plugins 作用域）
-    expect(lines.some(l => l.startsWith('custom|info|Aalis'))).toBe(true);
+    // core 自己的日志与插件管理器的日志都进了注入 logger（后者经 child 派生的 plugins 作用域）
+    expect(lines).toContain('custom|info|已停止');
     expect(lines.some(l => l.startsWith('custom:plugins|info|插件已注册'))).toBe(true);
     // LogHub 管线未被写入（注入方自理后端）
     expect(hubEntries).toEqual([]);
-    await app.stop();
   });
 
   it.each([

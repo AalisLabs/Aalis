@@ -186,6 +186,69 @@ describe('App.stop() 单飞与停机窗口', () => {
     expect(calls).toBe(1);
   });
 
+  it('「正在停止...」的日志回调里发起的六个管理动作都被拒，条目照常随停机关闭', async () => {
+    const { logger } = capturingLogger();
+    let app: App;
+    const applied: string[] = [];
+    const plain = (name: string) => definePlugin({ name, apply: () => void applied.push(name) });
+    const asked: Record<string, Promise<boolean>> = {};
+    logger.info = message => {
+      if (message !== '正在停止...') return;
+      asked.bounce = app.plugins.bounce('b');
+      asked.updateConfig = app.plugins.updateConfig('c', { n: 1 });
+      asked.enable = app.plugins.enable('off');
+      asked.disable = app.plugins.disable('d');
+      asked.unload = app.plugins.unload('u');
+      asked.register = app.plugins.register(plain('late'));
+    };
+    app = new App({ logLevel: 'error', logger });
+    apps.push(app);
+    const configurable = definePlugin({
+      name: 'c',
+      configSchema: { n: { type: 'number', label: 'n', default: 0 } },
+      uses: { config },
+      apply: () => void applied.push('c'),
+    });
+    await app.pluginAll([
+      { definition: plain('b') },
+      { definition: configurable, config: { n: 0 } },
+      { definition: plain('off'), disabled: true },
+      { definition: plain('d') },
+      { definition: plain('u') },
+    ]);
+    await app.plugins.idle();
+
+    await app.stop();
+    const answered: Record<string, boolean> = {};
+    for (const [action, result] of Object.entries(asked)) answered[action] = await result;
+    expect(answered).toEqual({
+      bounce: false,
+      updateConfig: false,
+      enable: false,
+      disable: false,
+      unload: false,
+      register: false,
+    });
+    const state = (id: string) => app.plugins.getPlugin(id)?.state;
+    expect({
+      b: state('b'),
+      c: state('c'),
+      off: state('off'),
+      d: state('d'),
+      u: state('u'),
+      late: state('late'),
+    }).toEqual({
+      b: 'disposed',
+      c: 'disposed',
+      off: 'disabled',
+      d: 'disposed',
+      u: 'disposed',
+      late: undefined,
+    });
+    expect(app.plugins.getPlugin('c')?.config).toEqual({ n: 0 });
+    expect(applied).toEqual(['b', 'c', 'd', 'u']);
+  });
+
   it('stop 完成后再次 stop()：立即落定', async () => {
     const { app } = capturingApp();
     apps.push(app);
