@@ -12,7 +12,7 @@ import {
   type PageView,
   THEME_TOKENS,
 } from '../../packages/api-webui/src/index.js';
-import { stubPlatform, stubViewport } from '../helpers/browser.js';
+import { clock, stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import {
   type FakeRest,
@@ -303,24 +303,6 @@ const pageCalls = () => restCalls().filter(call => /^\/api\/pages\/.*\/(?:data|a
 const admin = () => FakeWebSocket.at('/admin');
 const refresh = () => fireEvent.click(screen.getAllByRole('button', { name: '刷新' })[0]);
 const dialog = (name: string) => within(screen.getByRole('dialog', { name }));
-
-/**
- * 宿主对话框打开后的时刻：performance.now 由用例给。事件的 timeStamp 在浏览器里与它同一个时间原点，jsdom 取的是
- * Date.now，所以一并给
- */
-function clock(start = 1_000) {
-  let now = start;
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
-  vi.spyOn(Date, 'now').mockImplementation(() => now);
-  return {
-    set(next: number) {
-      now = next;
-    },
-    advance(ms: number) {
-      now += ms;
-    },
-  };
-}
 
 describe('挂载与握手', () => {
   it('iframe 只带沙箱常量给的权限、不送 referrer、不带 allow，标题取页面标题；地址是框架地址加片段里的随机数，每次挂载换一个', async () => {
@@ -762,6 +744,8 @@ describe('转发', () => {
       expect(document.activeElement).toBe(box.getByRole('button', { name: '取消' }));
 
       time.advance(DIALOG_ARM_MS - 1);
+      // 外链的确认照旧：这段时间内只是点它无效，按下不被拦
+      expect(fireEvent.mouseDown(link)).toBe(true);
       fireEvent.click(link);
       expect(followed).toEqual([false]);
       expect(screen.getByRole('dialog', { name: '打开外部链接？' })).toBeTruthy();

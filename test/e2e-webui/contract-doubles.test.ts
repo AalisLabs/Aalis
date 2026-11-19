@@ -15,6 +15,7 @@ import {
   sessionIdOf,
   text,
   toastSays,
+  untilArmed,
   useWebuiE2E,
   VIEWPORTS,
   webuiStack,
@@ -231,6 +232,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(aria('回滚文件改动', 'menuitem')).click();
     const confirm = aria('回滚这一轮的文件改动？', 'dialog');
     await page.waitForSelector(`${confirm} ${text('回滚只撤回经存储的文件改动，命令与外部工具的效果撤不回。')}`);
+    await untilArmed();
     await page.locator(`${confirm} ${aria('回滚', 'button')}`).click();
     await toastSays(page, '已回滚：恢复 1 个文件');
     expect(stack.rewound).toHaveLength(1);

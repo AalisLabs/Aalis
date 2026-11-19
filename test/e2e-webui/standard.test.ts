@@ -26,6 +26,7 @@ import {
   TOKEN,
   text,
   toastSays,
+  untilArmed,
   useWebuiE2E,
   VIEWPORTS,
   webuiStack,
@@ -184,6 +185,8 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     if (!phone) await turn?.hover();
     await (await turn?.$(aria('回滚这一轮', 'button')))?.click();
     await page.locator(aria('回滚文件改动', 'menuitem')).click();
+    await page.waitForSelector(aria('回滚这一轮的文件改动？', 'dialog'));
+    await untilArmed();
     await page.locator(`${aria('回滚这一轮的文件改动？', 'dialog')} ${aria('回滚', 'button')}`).click();
     await toastSays(page, '已回滚：删除 1 个文件');
     await expect(files.stat(REPORT)).rejects.toThrow();

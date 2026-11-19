@@ -47,6 +47,32 @@ export const VIEWPORTS: Record<'desktop' | 'phone', Viewport> = {
   phone: { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
 };
 
+/** 危险的确认在对话框打开后 500 毫秒内不接受点按：对话框出现后等过这一段再点 */
+export const untilArmed = () => new Promise(resolve => setTimeout(resolve, 600));
+
+/**
+ * 触屏在同一点连点两下，第二下比第一下晚 150 毫秒（真人连点的间隔）：四个触点事件各带自己的时刻、不等回应连着发给
+ * 浏览器，页面里两次点按的时刻就差这么多。不靠真的等：逐个等回应的话，测试进程忙时两下会隔开几百毫秒，第二下就不再是
+ * 连点的第二下
+ */
+export async function doubleTap(page: Page, x: number, y: number): Promise<void> {
+  const session = await page.createCDPSession();
+  const first = Date.now() / 1000;
+  const touch = (type: 'touchStart' | 'touchEnd', after: number) =>
+    session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchStart' ? [{ x, y }] : [],
+      timestamp: first + after,
+    });
+  await Promise.all([
+    touch('touchStart', 0),
+    touch('touchEnd', 0.01),
+    touch('touchStart', 0.15),
+    touch('touchEnd', 0.16),
+  ]);
+  await session.detach();
+}
+
 /** 按读屏树的名字与角色找 */
 export const aria = (name: string, role: string) => `::-p-aria([name="${name}"][role="${role}"])`;
 /** 按文字找 */

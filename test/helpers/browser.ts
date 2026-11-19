@@ -57,3 +57,21 @@ export const DEFAULT_PAGE_URL = 'http://localhost:3000/';
 export function setPageUrl(url: string): void {
   (globalThis as unknown as { jsdom: { reconfigure(options: { url: string }): void } }).jsdom.reconfigure({ url });
 }
+
+/**
+ * 假的时钟：performance.now 由用例给。事件的 timeStamp 在浏览器里与它同一个时间原点，jsdom 取的是 Date.now，所以一并给。
+ * 换掉的两个函数随用例的 vi.restoreAllMocks 还原
+ */
+export function clock(start = 1_000): { set(next: number): void; advance(ms: number): void } {
+  let now = start;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  return {
+    set(next) {
+      now = next;
+    },
+    advance(ms) {
+      now += ms;
+    },
+  };
+}

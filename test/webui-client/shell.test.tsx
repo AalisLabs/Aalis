@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
 import { type Harness, installDialog, lists, pluginRow as plugin, renderApp, summary } from './harness.js';
@@ -75,6 +75,110 @@ describe('布局与层级', () => {
     app = await renderApp(url, handlers);
     expect(shell().dataset.phone).toBe(column);
     expect(app.where()).toBe(url);
+  });
+
+  it('按住回车不放：自动重复的那几下在按钮与单行输入上取消默认动作（不再点一次、不再交一次表单）；多行输入里照常换行，别的键照常重复，另按的一下照常', async () => {
+    stubViewport(1440);
+    app = await renderApp('/', handlers);
+    const button = await screen.findByRole('button', { name: '新会话' });
+    const held = (target: Element, key = 'Enter') => fireEvent.keyDown(target, { key, repeat: true });
+    expect(held(button), '按钮').toBe(false);
+    expect(fireEvent.keyDown(button, { key: 'Enter' }), '另按的一下').toBe(true);
+    expect(held(button), '在同一个按钮上接着按住').toBe(false);
+    expect(held(button, 'Tab'), '别的键').toBe(true);
+    expect(held(button, 'ArrowDown')).toBe(true);
+    const line = document.createElement('input');
+    const lines = document.createElement('textarea');
+    document.body.append(line, lines);
+    onTestFinished(() => {
+      line.remove();
+      lines.remove();
+    });
+    // 这个多行输入自己收到的按键（是不是自动重复的）
+    const reached: boolean[] = [];
+    lines.addEventListener('keydown', event => void reached.push(event.repeat));
+    for (const key of ['Backspace', ' ', 'Escape', 'PageDown']) {
+      expect(held(line, key), `单行输入里按住 ${key}`).toBe(true);
+      expect(held(lines, key), `多行输入里按住 ${key}`).toBe(true);
+    }
+    expect(held(line), '单行输入').toBe(false);
+    fireEvent.keyDown(line, { key: 'Enter' });
+    expect(held(line), '在同一个单行输入里接着按住').toBe(false);
+    // 多行输入里回车是换行：在它里面按住的照常重复；按住是从别处开始、焦点被挪进它的不算
+    expect(held(lines), '从别处（单行输入）开始的那一次按住').toBe(false);
+    fireEvent.keyDown(lines, { key: 'Enter' });
+    expect(reached.at(-1)).toBe(false);
+    expect(held(lines), '在多行输入里按住').toBe(true);
+    expect(reached.at(-1), '放行的是整个按键：这个多行输入自己的处理也收到自动重复的那一下').toBe(true);
+    // 输入法上屏的那一下 key 不是 Enter（有的浏览器给 Process，按下的键在 code 里）：照样算这一次按住的第一下，
+    // 接着按住的照常换行
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Process', code: 'Enter', keyCode: 229, isComposing: true });
+    expect(held(lines), '上屏之后接着按住').toBe(true);
+    // 用小键盘的回车上屏同样算（按下的键是 NumpadEnter）
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Process', code: 'NumpadEnter', keyCode: 229, isComposing: true });
+    expect(held(lines), '小键盘回车上屏之后接着按住').toBe(true);
+    // 按住的途中另按一个修饰键不算重新开始：从按钮上开始按住、焦点被挪进多行输入之后再按 Shift，后面的几下照拦
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Shift', shiftKey: true });
+    expect(fireEvent.keyDown(lines, { key: 'Enter', repeat: true, shiftKey: true })).toBe(false);
+    // 途中另按的键经过输入法（key 同样被盖成 Process）也不算：只有回车这个键的那一下才是第一下
+    fireEvent.keyDown(button, { key: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Process', code: 'ShiftLeft', keyCode: 229 });
+    expect(held(lines), '途中经过输入法的别的键').toBe(false);
+    // 反过来也一样：在多行输入里开始按住，途中另按一个键（经过输入法的同样），后面的几下照常换行
+    fireEvent.keyDown(lines, { key: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Shift', shiftKey: true });
+    expect(fireEvent.keyDown(lines, { key: 'Enter', repeat: true, shiftKey: true }), '途中按 Shift').toBe(true);
+    fireEvent.keyDown(lines, { key: 'Process', code: 'ShiftLeft', keyCode: 229 });
+    expect(held(lines), '在多行输入里按住、途中经过输入法的别的键').toBe(true);
+    fireEvent.keyDown(lines, { key: 'Enter' });
+    // 放行的只是换行：带 Ctrl、Cmd 的回车是组件自己的快捷键（设置行里是「存」），自动重复照拦
+    expect(fireEvent.keyDown(lines, { key: 'Enter', repeat: true, ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(lines, { key: 'Enter', repeat: true, metaKey: true })).toBe(false);
+    expect(fireEvent.keyDown(lines, { key: 'Enter', repeat: true, shiftKey: true })).toBe(true);
+    // 回车松开，这一次按住就结束了：下一次按住的第一下页面没收到时，
+    // 落到上一次按过回车的这个多行输入上的自动重复不算在它里面按住的。途中松开别的键不算结束
+    fireEvent.keyUp(lines, { key: 'Shift' });
+    expect(held(lines), '途中松开修饰键').toBe(true);
+    fireEvent.keyUp(lines, { key: 'Enter' });
+    expect(held(lines), '松开之后、第一下没看到的另一次按住').toBe(false);
+    // 上屏的那一下松开时 key 同样可能不是 Enter：按 code 认
+    fireEvent.keyDown(lines, { key: 'Process', code: 'Enter', keyCode: 229, isComposing: true });
+    fireEvent.keyUp(lines, { key: 'Process', code: 'Enter', keyCode: 229 });
+    expect(held(lines), '上屏的回车松开之后').toBe(false);
+    // 主键盘与小键盘各有一个回车：两个交替按住时，松开先按的那个不算结束，后按的那个还按着，照常换行
+    fireEvent.keyDown(lines, { key: 'Enter', code: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Enter', code: 'NumpadEnter' });
+    fireEvent.keyUp(lines, { key: 'Enter', code: 'Enter' });
+    expect(fireEvent.keyDown(lines, { key: 'Enter', code: 'NumpadEnter', repeat: true }), '松开先按的另一个回车').toBe(
+      true,
+    );
+    fireEvent.keyUp(lines, { key: 'Enter', code: 'NumpadEnter' });
+    expect(held(lines), '后按的那个也松开之后').toBe(false);
+    // 回车的松开页面可能收不到：窗口失去焦点时这一次按住同样结束
+    fireEvent.keyDown(lines, { key: 'Enter' });
+    fireEvent.blur(window);
+    expect(held(lines), '窗口失去焦点之后').toBe(false);
+    // 第一下带 Ctrl、Cmd 的是组件自己的快捷键，不是在这个多行输入里换行的开头：不记落点，松开修饰键接着按住的照拦
+    fireEvent.keyDown(lines, { key: 'Enter', metaKey: true });
+    expect(held(lines), '第一下带 Cmd').toBe(false);
+    fireEvent.keyDown(lines, { key: 'Enter', ctrlKey: true });
+    expect(held(lines), '第一下带 Ctrl').toBe(false);
+    // 落点还记着这个多行输入时（上一次回车的松开页面没收到）同样：带 Cmd 的第一下把它清掉
+    fireEvent.keyDown(lines, { key: 'Enter' });
+    fireEvent.keyDown(lines, { key: 'Meta', metaKey: true });
+    fireEvent.keyDown(lines, { key: 'Enter', metaKey: true });
+    fireEvent.keyUp(lines, { key: 'Meta' });
+    expect(held(lines), '落点还在时第一下带 Cmd').toBe(false);
+    // 装在文档的捕获阶段、不往下传：元素上各处自己的回车处理收不到自动重复的那一下
+    const seen = vi.fn();
+    button.addEventListener('keydown', seen);
+    held(button);
+    expect(seen).not.toHaveBeenCalled();
+    fireEvent.keyDown(button, { key: 'Enter' });
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('桌面上 /new 重定向到首页；认不出的地址回首页', async () => {

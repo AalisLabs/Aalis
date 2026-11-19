@@ -7,10 +7,10 @@ import {
 } from '@aalis/api-webui';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { LoaderCircle } from 'lucide-react';
-import { type ReactNode, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from '../components/Button';
-import { Dialog } from '../components/Dialog';
+import { Dialog, useArmed } from '../components/Dialog';
 import { EmptyState } from '../components/EmptyState';
 import { FetchError } from '../components/FetchError';
 import { useToast } from '../components/Toast';
@@ -31,8 +31,6 @@ import type { Localized, TextRef } from '@aalis/schema-i18n';
 // 刷新与页面换了地址都是重新挂载，每次挂载都重取字典、用这一次取到的。外链与 destructive 动作的宿主对话框在这里画：
 // 确认不默认聚焦，打开后一小段时间内不接受确认，免得用户在框架里的连点落到确认上
 
-/** 宿主对话框打开后多久内不接受确认 */
-const FRAME_DIALOG_ARM_MS = 500;
 /** 确认框里一个输入值最多显示几个字 */
 const VALUE_MAX_CHARS = 200;
 
@@ -182,12 +180,8 @@ function Frame({ page, sessionId, texts, reload }: Omit<FramePageProps, 'reloads
 
 function FrameDialog({ asking, answer }: { asking?: Asking; answer(confirmed: boolean): void }) {
   const question = asking?.question;
-  // 对话框真正打开后才起算（里面 Dialog 的 showModal 先于这里执行）；按点按发生的时刻判断，主线程忙时排队晚到的也算在内
-  const openedAt = useRef(0);
-  useEffect(() => {
-    if (asking) openedAt.current = performance.now();
-  }, [asking]);
-  const armed = (event: SyntheticEvent) => event.timeStamp - openedAt.current >= FRAME_DIALOG_ARM_MS;
+  // 两种确认都按这一问出现的时刻起算（对话框开着时换了一问也重新起算）；外链的确认不是危险按钮，对话框自己不管它
+  const armed = useArmed(asking);
   let title = '';
   let body: ReactNode = null;
   let confirm: ReactNode = null;

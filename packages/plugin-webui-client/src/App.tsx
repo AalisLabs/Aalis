@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes } from 'react-router';
 import { AppearanceProvider } from './appearance';
 import { HistoryTrail } from './back';
@@ -6,6 +7,7 @@ import { ToastProvider } from './components/Toast';
 import { ConnectionProvider } from './connection';
 import { AttentionProvider } from './health/attention';
 import { HealthPage } from './health/HealthPage';
+import { watchHeldEnter } from './keys';
 import { LanguageProvider } from './language-provider';
 import { PluginPage } from './pages/PluginPage';
 import { PagesProvider } from './pages/registry';
@@ -25,6 +27,8 @@ import { Shell, usePhone } from './shell/Shell';
 import { NewSession, SessionRoute } from './workbench/Workbench';
 
 export function App({ session, admin }: { session: SessionClient; admin: AdminClient }) {
+  // 在捕获阶段装在文档上：先于元素上各处自己的按键处理，整个界面一条规则
+  useEffect(watchHeldEnter, []);
   return (
     <ConnectionProvider session={session} admin={admin}>
       <LanguageProvider>

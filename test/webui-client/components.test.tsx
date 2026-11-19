@@ -18,9 +18,10 @@ import { TABLE_PAGE_SIZE, Table, type TableColumn } from '../../packages/plugin-
 import { Tabs } from '../../packages/plugin-webui-client/src/components/Tabs.js';
 import { ToastProvider, useToast } from '../../packages/plugin-webui-client/src/components/Toast.js';
 import { Toggle } from '../../packages/plugin-webui-client/src/components/Toggle.js';
+import { watchHeldEnter } from '../../packages/plugin-webui-client/src/keys.js';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import { getJson } from '../../packages/plugin-webui-client/src/rest.js';
-import { stubPlatform } from '../helpers/browser.js';
+import { clock, stubPlatform } from '../helpers/browser.js';
 import { choose, installDialog } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
@@ -142,6 +143,141 @@ describe('Dialog', () => {
     expect(cancel.defaultPrevented).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(dialog.hasAttribute('open')).toBe(false);
+  });
+
+  /** 危险的确认、不危险的主要按钮与「取消」；submitted 给了就把危险的确认做成正文里那张表单的提交按钮 */
+  function Risky({
+    confirmed,
+    saved,
+    cleared,
+    submitted,
+  }: {
+    confirmed(): void;
+    saved?(): void;
+    cleared?(): void;
+    submitted?(): void;
+  }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          打开
+        </button>
+        <Dialog
+          open={open}
+          title="删除？"
+          onClose={() => setOpen(false)}
+          footer={
+            <>
+              <Button onClick={() => setOpen(false)}>取消</Button>
+              <Button variant="primary" onClick={saved}>
+                保存
+              </Button>
+              <Button variant="text" danger onClick={cleared}>
+                清空
+              </Button>
+              <Button
+                variant="primary"
+                danger
+                onClick={confirmed}
+                {...(submitted && { type: 'submit', form: 'zz-form' })}
+              >
+                删除
+              </Button>
+            </>
+          }
+        >
+          <form
+            id="zz-form"
+            onSubmit={event => {
+              event.preventDefault();
+              submitted?.();
+            }}
+          >
+            删除后不能恢复。
+          </form>
+        </Dialog>
+      </>
+    );
+  }
+  const open = () => fireEvent.click(screen.getByRole('button', { name: '打开' }));
+  const inDialog = () => within(screen.getByRole('dialog'));
+
+  it('危险的确认按钮在打开后 500 毫秒内的点按不算数（点在按钮里的字上也一样），之后照常；这段时间内「取消」与不危险的主要按钮照常；关了再开重新起算', () => {
+    const time = clock();
+    const confirmed = vi.fn();
+    const saved = vi.fn();
+    const cleared = vi.fn();
+    render(<Risky confirmed={confirmed} saved={saved} cleared={cleared} />);
+    open();
+    time.set(1_499);
+    fireEvent.click(inDialog().getByRole('button', { name: '删除' }));
+    fireEvent.click(inDialog().getByText('删除', { selector: '.button-label' }));
+    expect(confirmed).not.toHaveBeenCalled();
+    fireEvent.click(inDialog().getByRole('button', { name: '保存' }));
+    expect(saved).toHaveBeenCalledTimes(1);
+    // 危险色字的文字按钮不是确认：不管
+    expect(fireEvent.mouseDown(inDialog().getByRole('button', { name: '清空' }))).toBe(true);
+    fireEvent.click(inDialog().getByRole('button', { name: '清空' }));
+    expect(cleared).toHaveBeenCalledTimes(1);
+    fireEvent.click(inDialog().getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog'), '这段时间内「取消」照常关上').toBeNull();
+
+    time.set(5_000);
+    open();
+    time.set(5_499);
+    fireEvent.click(inDialog().getByRole('button', { name: '删除' }));
+    expect(confirmed, '重新打开后重新起算').not.toHaveBeenCalled();
+    time.set(5_500);
+    fireEvent.click(inDialog().getByRole('button', { name: '删除' }));
+    expect(confirmed).toHaveBeenCalledTimes(1);
+  });
+
+  it('危险的确认是表单的提交按钮时：这段时间内点它不提交，之后提交', () => {
+    const time = clock();
+    const submitted = vi.fn();
+    render(<Risky confirmed={() => {}} submitted={submitted} />);
+    open();
+    time.set(1_499);
+    fireEvent.click(inDialog().getByRole('button', { name: '删除' }));
+    expect(submitted).not.toHaveBeenCalled();
+    time.set(1_500);
+    fireEvent.click(inDialog().getByRole('button', { name: '删除' }));
+    expect(submitted).toHaveBeenCalledTimes(1);
+  });
+
+  it('从对话框真正打开（showModal 之后）起算：渲染与 showModal 之间被阻塞的时间不算进这 500 毫秒', () => {
+    const time = clock();
+    const show = HTMLDialogElement.prototype.showModal;
+    vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
+      time.advance(400);
+      show.call(this);
+    });
+    const confirmed = vi.fn();
+    render(<Risky confirmed={confirmed} />);
+    open();
+    // 真正打开是在 1400：按点按发生的时刻判断，排队晚到的也照发生的时刻算
+    const clickAt = (at: number) => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'timeStamp', { value: at });
+      fireEvent(inDialog().getByRole('button', { name: '删除' }), event);
+    };
+    time.set(3_000);
+    clickAt(1_899);
+    expect(confirmed).not.toHaveBeenCalled();
+    clickAt(1_900);
+    expect(confirmed).toHaveBeenCalledTimes(1);
+  });
+
+  it('被拦下的那一下不把焦点带到危险的确认上：这段时间内在它上面按下，按下的默认动作（聚焦）一并取消', () => {
+    const time = clock();
+    render(<Risky confirmed={() => {}} />);
+    open();
+    time.set(1_499);
+    expect(fireEvent.mouseDown(inDialog().getByRole('button', { name: '删除' })), '这段时间内取消').toBe(false);
+    expect(fireEvent.mouseDown(inDialog().getByRole('button', { name: '取消' })), '别的按钮不管').toBe(true);
+    time.set(1_500);
+    expect(fireEvent.mouseDown(inDialog().getByRole('button', { name: '删除' })), '之后照常').toBe(true);
   });
 });
 
@@ -585,6 +721,27 @@ describe('Select', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(trigger.textContent).toBe('错误');
+  });
+
+  it.each([
+    ['几项（焦点进列表）', FEW],
+    ['10 项以上（焦点进过滤框）', MANY],
+  ])('全界面的按住回车规则装上时，%s：在没选的选择器上按住回车，第一下打开列表，自动重复的那几下不替人选中第一项', (_name, options) => {
+    onTestFinished(watchHeldEnter());
+    render(<Picker options={options} />);
+    const trigger = screen.getByRole('combobox', { name: '级别' });
+    trigger.focus();
+    // 第一下：浏览器把按钮上的回车变成一次点击（jsdom 不做，这里补上）
+    if (fireEvent.keyDown(trigger, { key: 'Enter' })) fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    const focused = document.activeElement as Element;
+    expect(focused).not.toBe(trigger);
+    fireEvent.keyDown(focused, { key: 'Enter', repeat: true });
+    expect(chosen()).toBe('');
+    expect(screen.getByRole('listbox'), '列表还开着').toBeTruthy();
+    // 另按的一下照常选中
+    fireEvent.keyDown(focused, { key: 'Enter' });
+    expect(chosen()).toBe(options[0].value);
   });
 
   it('没选时写占位的字；选项少时没有过滤框，方向键在可选的项之间移动（跳过不可选的），回车选中，Esc 关闭不改', () => {

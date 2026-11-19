@@ -1,5 +1,21 @@
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { type MouseEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef } from 'react';
 import './Dialog.css';
+
+/** 对话框打开后多久内不接受确认 */
+const ARM_MS = 500;
+
+/**
+ * 确认在对话框打开后一小段时间内不算数：交回判一次点按算不算的函数。shown 变成真值、换成另一个真值时重新起算。
+ * 打开对话框的那一下连点、早就瞄着那个位置的一下，不该落到刚出现的确认上。对话框真正打开后才起算（在 Dialog 外面用
+ * 时，里面 Dialog 的 showModal 先于这里执行）；按点按发生的时刻判断，主线程忙时排队晚到的也算在内
+ */
+export function useArmed(shown: unknown) {
+  const openedAt = useRef(0);
+  useEffect(() => {
+    if (shown) openedAt.current = performance.now();
+  }, [shown]);
+  return (event: SyntheticEvent) => event.timeStamp - openedAt.current >= ARM_MS;
+}
 
 interface DialogProps {
   open: boolean;
@@ -13,7 +29,11 @@ interface DialogProps {
   children: ReactNode;
 }
 
-/** 模态对话框：浏览器负责焦点圈在框内、背景不可操作，关闭后焦点回到打开它的元素 */
+/**
+ * 模态对话框：浏览器负责焦点圈在框内、背景不可操作，关闭后焦点回到打开它的元素。按钮行里危险的确认（危险的主要按钮）
+ * 在打开后一小段时间内不接受点按：手机上菜单与对话框都贴底弹出，菜单项与确认按钮叠在同一处，连点的第二下不落到刚出现的
+ * 确认上。按下的那一下一并拦掉：不拦的话浏览器在按下时就把焦点带到危险的确认上，之后按回车落在它上面
+ */
 export function Dialog({ open, title, onClose, size = 'confirm', footer, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -27,6 +47,12 @@ export function Dialog({ open, title, onClose, size = 'confirm', footer, childre
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
   }, [open]);
+  const armed = useArmed(open);
+  const hold = (event: MouseEvent) => {
+    if (armed(event) || !(event.target as Element).closest('button[data-danger][data-variant="primary"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
 
   return (
     <dialog
@@ -45,7 +71,11 @@ export function Dialog({ open, title, onClose, size = 'confirm', footer, childre
             {title}
           </h2>
           <div className="dialog-body">{children}</div>
-          {footer && <div className="dialog-footer">{footer}</div>}
+          {footer && (
+            <div className="dialog-footer" onClickCapture={hold} onMouseDownCapture={hold}>
+              {footer}
+            </div>
+          )}
         </>
       )}
     </dialog>

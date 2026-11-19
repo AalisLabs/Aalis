@@ -25,6 +25,7 @@ import { fieldsPlugin } from '../fixtures/session-settings.js';
 import {
   aria,
   attentionRows,
+  doubleTap,
   framePackage,
   networkIdle,
   onViewport,
@@ -33,6 +34,7 @@ import {
   TOKEN,
   text,
   toastSays,
+  untilArmed,
   useWebuiE2E,
   VIEWPORTS,
   webuiStack,
@@ -1581,6 +1583,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(aria('删除', 'menuitem')).click();
     const confirm = await page.waitForSelector(aria('删除？', 'dialog'));
     expect(await confirm?.evaluate(element => element.textContent)).toContain('删除这个计划任务？');
+    await untilArmed();
     await page.locator(`${aria('删除？', 'dialog')} ${aria('删除', 'button')}`).click();
     await toastSays(page, '已删除 早报');
     await page.waitForSelector(text('还没有计划任务'));
@@ -1770,8 +1773,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await frame.locator('li:first-child button').click();
     const dialog = await page.waitForSelector(aria('删除？', 'dialog'));
     expect(await dialog?.evaluate(element => element.textContent)).toMatch(/从列表里删掉这一条？.*条目.*示例条目一/);
-    // 宿主对话框打开后 500 毫秒内不接受确认
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await untilArmed();
     await page.locator(`${aria('删除？', 'dialog')} ${aria('删除', 'button')}`).click();
     await toastSays(page, '已删除 示例条目一');
     await frame.waitForFunction(() => document.querySelectorAll('li').length === 2);
@@ -2206,6 +2208,115 @@ describe('页面在外壳里的位置', () => {
   }, 60_000);
 });
 
+describe('连着的输入', () => {
+  it('手机上连点「更多」里的「删除」：菜单与确认框都贴底，第二下落在刚出现的确认框的「删除」上，不算数，会话还在；等一下再点才删', async () => {
+    const stack = await startStack({ 你好: '你好呀' });
+    const { page, problems } = await openPage(stack, VIEWPORTS.phone);
+    const { newSession, send } = onViewport(true);
+    await newSession(page);
+    await send(page, '你好');
+    await page.waitForSelector(text('你好呀'));
+    const sessionId = await sessionIdOf(page);
+    const exists = () => stack.app.bind({ sessionManager }).sessionManager.use.getSession(sessionId) !== undefined;
+    const item = aria('删除', 'menuitem');
+    const confirm = `dialog[open] ${aria('删除', 'button')}`;
+    const center = (selector: string) =>
+      page.$eval(selector, element => {
+        const box = element.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+    const openMenu = async () => {
+      await page.locator(`main ${aria('更多', 'button')}`).click();
+      await page.waitForSelector(item);
+    };
+
+    // 先看确认按钮出现在哪：它的中心落在菜单项里
+    await openMenu();
+    const menu = await page.$eval(item, element => element.getBoundingClientRect().toJSON());
+    await page.locator(item).click();
+    const at = await center(confirm);
+    expect(at.x > menu.left && at.x < menu.right && at.y > menu.top && at.y < menu.bottom).toBe(true);
+    await page.locator(`dialog[open] ${aria('取消', 'button')}`).click();
+    await page.waitForSelector('dialog[open]', { hidden: true });
+
+    // 记下落到危险确认上的每一次点按：它派发完之后有没有被拦下，它的时刻比确认框出现晚多少毫秒
+    await page.evaluate(() => {
+      const held: Array<{ prevented: boolean; after: number }> = [];
+      Object.assign(window, { heldTaps: held });
+      let shown: number | undefined;
+      new MutationObserver(() => {
+        if (shown === undefined && document.querySelector('dialog[open]')) shown = performance.now();
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+      window.addEventListener(
+        'click',
+        event => {
+          if (!(event.target as Element).closest('dialog[open] button[data-danger][data-variant="primary"]')) return;
+          const after = event.timeStamp - (shown ?? Number.POSITIVE_INFINITY);
+          setTimeout(() => held.push({ prevented: event.defaultPrevented, after }));
+        },
+        true,
+      );
+    });
+    await openMenu();
+    await doubleTap(page, at.x, at.y);
+    await page.waitForSelector(confirm);
+    // 第二下的点按派发完才记下：等到记下了再读，不按固定的时长等
+    await page.waitForFunction(() => (window as unknown as { heldTaps: unknown[] }).heldTaps.length > 0);
+    const taps = await page.evaluate(
+      () => (window as unknown as { heldTaps: Array<{ prevented: boolean; after: number }> }).heldTaps,
+    );
+    expect(
+      taps.map(tap => tap.prevented),
+      '第二下落在确认上，被拦下',
+    ).toEqual([true]);
+    // 这一下是确认框出现之后、500 毫秒之内的点按（真人连点的第二下），不是排在它出现之前的
+    expect(taps[0]?.after).toBeGreaterThan(0);
+    expect(taps[0]?.after).toBeLessThan(500);
+    expect(await page.$(confirm), '确认框还开着').not.toBeNull();
+    expect(exists()).toBe(true);
+    // 被拦下的那一下不把焦点留在危险的确认上：焦点还在「取消」上，之后按回车不会确认
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('取消');
+
+    await untilArmed();
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForFunction(() => location.pathname === '/');
+    await vi.waitFor(() => expect(exists()).toBe(false));
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('在改名框里按住回车不放：框关上后焦点回到「更多」，后面自动重复的几下不再把菜单打开、不去点菜单里的项', async () => {
+    const stack = await startStack({ 你好: '你好呀' });
+    const { page, problems } = await openPage(stack, VIEWPORTS.desktop);
+    const { newSession, send } = onViewport(false);
+    await newSession(page);
+    await send(page, '你好');
+    await page.waitForSelector(text('你好呀'));
+    const sessionId = await sessionIdOf(page);
+    const title = () => stack.app.bind({ sessionManager }).sessionManager.use.getSession(sessionId)?.title;
+    await page.locator(`main ${aria('更多', 'button')}`).click();
+    await page.locator(aria('改名', 'menuitem')).click();
+    const box = `${aria('改名', 'dialog')} input`;
+    await page.locator(box).fill('按住回车');
+    await page.focus(box);
+    // 按下不松开：第一下交了表单，等框关上、焦点回到「更多」，同一个键再按下就是自动重复
+    await page.keyboard.down('Enter');
+    await page.waitForSelector('dialog[open]', { hidden: true });
+    await vi.waitFor(() => expect(title()).toBe('按住回车'));
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('更多');
+    // 两下就够，也只发两下：没有这条规则时第一下打开菜单、第二下点了菜单的第一项「改名」，改名框一定开着；再多发，
+    // 结果就看改名请求来回有多快
+    for (let repeats = 0; repeats < 2; repeats++) {
+      await page.keyboard.down('Enter');
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    await page.keyboard.up('Enter');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(await page.$('dialog[open]')).toBeNull();
+    expect(await page.$('[role="menu"]')).toBeNull();
+    expect(problems).toEqual([]);
+  }, 60_000);
+});
+
 describe('插件区', () => {
   it('详情的页面块列出全部页面与位置，插件前端另写申请的宿主数据能力；插件页面可以点开', async () => {
     const stack = await startStack({}, [framesPlugin()]);
@@ -2230,6 +2341,8 @@ describe('插件区', () => {
     await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/plugins/${encodeURIComponent(backup)}`);
     await page.locator(`main ${aria('移除实例', 'button')}`).click();
+    await page.waitForSelector(aria('移除实例「backup」？', 'dialog'));
+    await untilArmed();
     await page.locator(`${aria('移除实例「backup」？', 'dialog')} ${aria('移除', 'button')}`).click();
     await page.waitForFunction(id => location.pathname === `/plugins/${encodeURIComponent(id)}`, {}, MULTI);
     expect(stack.app.plugins.getPlugin(backup)).toBeUndefined();
