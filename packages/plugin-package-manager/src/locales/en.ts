@@ -45,8 +45,7 @@ export default defineLocale<Source>()({
   opUninstall: 'uninstalling {name}',
   installedErrored: 'Installed {target}, but activation failed and it is now in the error state ({error})',
   seeLogs: 'see the logs for details',
-  installedActivating:
-    'Installed {target}; it is still activating (past the slow-activation threshold, moved to the background); see the plugin list for the result',
+  installedActivating: 'Installed {target}; it is still activating; see the plugin list for the result',
   installedPending: 'Installed {target}; not active yet, waiting for its required dependencies',
   installedLoaded: 'Installed and loaded: {target}',
   installedNotLoaded:

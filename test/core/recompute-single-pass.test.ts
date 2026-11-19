@@ -7,9 +7,9 @@ const base = defineService<object>('single-pass-base');
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 const apps: App[] = [];
-function world(options: { slowThresholdMs?: number } = {}) {
+function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new App({ logLevel: 'error', logger, ...options });
+  const app = new App({ logLevel: 'error', logger });
   apps.push(app);
   return app;
 }
@@ -82,33 +82,5 @@ describe('重算途中到来的请求不丢', () => {
     await app.plugins.idle();
     expect(app.plugins.getPlugin('failing')?.state).toBe('error');
     expect(app.plugins.getPlugin('late')?.state).toBe('active');
-  });
-
-  it('转入后台的那次激活等待期间登记的插件照常激活', async () => {
-    const app = world({ slowThresholdMs: 5 });
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let late: Promise<unknown> | undefined;
-    const slow = app.plugin(
-      definePlugin({
-        name: 'slow',
-        async apply() {
-          await null;
-          late = app.plugin(definePlugin({ name: 'late', apply() {} }));
-          await gate;
-        },
-      }),
-    );
-    await new Promise(resolve => setTimeout(resolve, 20));
-    await late;
-    await app.plugins.idle();
-    expect(app.plugins.getPlugin('slow')?.state).toBe('activating');
-    expect(app.plugins.getPlugin('late')?.state).toBe('active');
-    release();
-    await slow;
-    await app.plugins.idle();
-    expect(app.plugins.getPlugin('slow')?.state).toBe('active');
   });
 });

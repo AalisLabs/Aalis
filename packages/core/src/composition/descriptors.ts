@@ -32,7 +32,7 @@ export interface ProviderEntry<B> {
   /** 选中依据，只在选中的那一条上有 */
   readonly basis?: SelectionBasis;
   /**
-   * 钉在这一条登记上的业务句柄：从列出起它一直对外期间访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去
+   * 钉在这一条登记上的业务句柄：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去
    * （`of(id)` 按 id，会跟过去）
    */
   readonly use: B;
@@ -45,7 +45,7 @@ export interface ProviderEntry<B> {
  * 已经开始的一次调用在原来那一家上完成；一段操作要固定同一家，取 `list()` 里选中那一条的 `use`。
  */
 export interface ServiceSelection<B> {
-  /** 每次调用重新枚举对外可见的提供者（转入后台且尚未完成激活的不在内），本插件选中的那一条在前 */
+  /** 每次调用重新枚举全部提供者，本插件选中的那一条在前 */
   list(): ProviderEntry<B>[];
   /** 默认业务句柄：转发给本插件当前选中的那一家 */
   readonly use: B;
@@ -63,7 +63,7 @@ export interface ServiceSelection<B> {
    */
   follow(attach: (handle: B) => FollowCleanup): () => void;
   /**
-   * 这个服务对外的提供者或选择可能变了时调用 fn（提供者上线、下线、转入后台与完成后上线、偏好切换），不说明变了什么：
+   * 这个服务的提供者或选择可能变了时调用 fn（提供者上线、下线、偏好切换），不说明变了什么：
    * 回调里重读 `list()`、`present`。登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、
    * 本激活已开始关闭的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。只跟选中的那一家建资源用 follow
    */

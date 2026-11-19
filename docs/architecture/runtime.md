@@ -144,7 +144,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 0. **数据目录与安装集**：解析数据目录（见「数据目录」），处理 `--init`，没初始化就退出；没传插件加载器而安装集里没有 `package.json` 时也退出。
 1. **实例锁**：守护模式取实例锁（见「实例锁」），被占用就退出。之后才装日志 sink、写日志：第二个实例不会把正在用的 `latest.log` 轮转走。
 2. **文档与密钥**：`createFsYamlConfigProvider(<数据目录>/aalis.config.yaml)` 读 YAML，`createFsSecretsProvider(<数据目录>/secrets.yaml)` 读密钥，`createConfigStore(config, provider, secrets)` 建配置文档。任一文件写坏或读不了时一行报错退出（exit 1），报错不含文件内容。
-3. **App**：`new App({ logLevel, slowThresholdMs })`，随后记两行版本（先本包，后 core；core 不记版本），`logLevel` 与 `slowThresholdMs` 取自文档，按 `CORE_CONFIG_SCHEMA` 判定、不合法的告警后交给 core 默认。
+3. **App**：`new App({ logLevel })`，随后记两行版本（先本包，后 core；core 不记版本），`logLevel` 取自文档，按 `CORE_CONFIG_SCHEMA` 判定、不合法的告警后交给 core 默认。
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths` 与 `host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接默认日志中枢；子命令模式不写文件日志，没有历史）；守护模式再独占提供 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略；子命令模式不提供）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
 6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan` 与 `loaded` 在根上独占提供 `plugin-source`；守护模式在 `loadAll()` 之前挂上终止信号与输出断开的处理器，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次。子命令模式在此分发并退出，否则 `app.start()`；加载或启动期间已开始停机的，不再往下走（不向父进程报就绪、不接热重载）。
@@ -164,8 +164,8 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 ## 怎么为别的环境写宿主
 
 core 的 `App` 构造只接收环境无关的选项（`logLevel` /
-`logHub` / `logger` / `disposeTimeoutMs` / `slowThresholdMs`，全部可省），插件发现、配置文档与重启都不经它注入。
-`startAalis` 从配置文件顶层读 `slowThresholdMs` 注入（改了要重启），其余时长用 core 默认值。
+`logHub` / `logger` / `disposeTimeoutMs`，全部可省），插件发现、配置文档与重启都不经它注入。
+`startAalis` 只从配置文件读 `logLevel` 注入（改了要重启），`disposeTimeoutMs` 用 core 默认值。
 `@aalis/runtime` 的包入口会引入 Node 模块，非 Node 宿主不能直接复用，要用该环境的 API 自备以下几样：
 
 - **插件发现驱动**：取得插件定义（例：Deno 用 import map、无 node_modules；浏览器打包成静态插件表），

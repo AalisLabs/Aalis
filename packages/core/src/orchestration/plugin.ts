@@ -37,14 +37,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #plugins = new Map<string, PluginRecord>();
   #logger: LogWriter;
   readonly #host: ActivationHost;
-  /** 激活超过它仍未完成即转入后台（毫秒；非正数=不设限），由 App 注入 */
-  readonly #slowMs: number;
-  /**
-   * 已转入后台、尚未落定也未被接手的激活（abort 时据此判断 flight 是否早已放开它）。getStatus 的 slow 是它与 state 的合取：
-   * 成员在落定之后才摘，而落定的收尾（失败转 error 或依赖丢失回到 pending 之后的清理、成功转 active 之后的服务上线与
-   * 随之的重算通知）里 state 已经改写，只看成员的话这一段会给出 error、pending 或 active 又带 slow。两种取值只在这一段不同
-   */
-  readonly #background = new Set<Activation>();
   /**
    * 旧实例关完仍有工作没落定（清理或被拆的初始化超过宽限）的实例 id：落定之前不启动同 id 的新实例，条目卸载后照样记着
    * （getStatus 据此给出 lingering）。落定后补一次重算
@@ -88,8 +80,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   async ready(): Promise<void> {
     this.#ready = true;
     const active = this.#activationOrder().flatMap(entry => (entry.state === 'active' ? [entry.activation!] : []));
-    for (const activation of active) await activation.resources.ready(this.#slowMs);
-    await this.#host.root.resources.ready(this.#slowMs);
+    for (const activation of active) await activation.resources.ready();
+    await this.#host.root.resources.ready();
   }
 
   #activationOrder(): PluginRecord[] {
@@ -128,11 +120,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 再发起一次重算，口径相同：有在途的就排队返回，没有就等它跑完。需要"尘埃落定后再观察"的外部调用方
    * （宿主引导、WebUI 刷新、测试断言）在变更后 await 本方法。
    *
-   * 不等转入后台的激活：flight 对单个激活至多等到阈值（或它被停机、管理动作接手）为止。
-   * 后台激活落定时自己再触发一次重算。
+   * flight 对单个激活一直等到它落定，或它被停机、管理动作接手为止。
    *
    * **不得在插件 apply、onDrain / onDispose 以及交给 follow / registrar / track 的清理里等待它**——flight 或管理动作的拆卸
-   * 正等着这个回调返回时，回调再等静置即互等，至多等到对应的时限。时限与 onReady 回调里等它的约束见 {@link PluginManagerService.idle}。
+   * 正等着这个回调返回时，回调再等静置即互等。各自等多久与 onReady 回调里等它的约束见 {@link PluginManagerService.idle}。
    */
   idle(): Promise<void> {
     if (!this.#reloading && !this.#suspended && !this.#queued) return Promise.resolve();
@@ -148,9 +139,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     for (const w of waiters) w();
   }
 
-  constructor(host: ActivationHost, logger: Logger, disposeTimeoutMs: number, slowMs: number) {
+  constructor(host: ActivationHost, logger: Logger, disposeTimeoutMs: number) {
     this.#host = host;
-    this.#slowMs = slowMs;
     // 状态改到一半时记的日志推迟交给宿主（见 deferredLogger）；交给编排层自由函数的也是这一个
     this.#logger = deferredLogger(logger.child('plugins'));
     this.#deps = {
@@ -158,7 +148,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       logger: this.#logger,
       disposeTimeoutMs,
       activated: activation => {
-        if (this.#ready) void activation.resources.ready(this.#slowMs);
+        if (this.#ready) void activation.resources.ready();
       },
       linger: (id, rest) => {
         // join 同一次拆卸的计划各报一次；同一 id 停下之前不会有第二个旧实例
@@ -178,8 +168,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 不等结果地请求一次重算（服务变更、flight 不再等的激活落定、旧实例停下）：当场记进排队，idle() 等得到它；下一个微任务
-   * 才跑，到时已被别的重算消化（排队已清）就不跑。不在变更方的同步段里跑，于是：变更那次调用里的跟随（follow、registrar）
+   * 不等结果地请求一次重算（服务变更、旧实例停下）：当场记进排队，idle() 等得到它；下一个微任务才跑，
+   * 到时已被别的重算消化（排队已清）就不跑。不在变更方的同步段里跑，于是：变更那次调用里的跟随（follow、registrar）
    * 总是先就地收敛，提供者自行撤回 required 服务时，依赖方挂在它上面的跟随先清理、之后才进收尾段，不随调度忙闲而变；
    * 同一同步段里紧接着的登记自己起重算，返回时激活已落定，不会排到一个还没开始的重算后面。报错点名触发原因，不外泄成未处理拒绝
    */
@@ -358,8 +348,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 管理动作的拆卸：依赖方正在用的提供者要走，依赖方先收尾再关，提供者之后。活插件（已激活，或仍在初始化：在飞或
-   * 后台）某个 required 服务满足下面任一条就并入本批（传递闭包）：
+   * 管理动作的拆卸：依赖方正在用的提供者要走，依赖方先收尾再关，提供者之后。活插件（已激活，或仍在初始化）某个 required 服务
+   * 满足下面任一条就并入本批（传递闭包）：
    * - 此刻为它选中的那一家归本批要关的激活所有。空档里不切到后备提供者：依赖方对着旧实例收尾，提供者重启后再回到首选；
    * - 去掉本批与别的计划正关着的提供者之后无人提供（与依赖丢失同一判据 {@link #lost}）。偏好切到别的计划正关着的那家
    *   之后再关剩下那家，依赖方由这一条并入，否则它不在任何一份计划里，收尾时提供者已全部撤下。
@@ -411,8 +401,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     if (!entry) return false;
     if (entry.state !== 'disabled' && entry.state !== 'error') return true; // 已经启用
     // disabled/error 态的 entry 一般 activation 已清（disable 与激活失败都经 retireBatch 清引用；锚在
-    // admin-during-activation 测试）。例外是后台激活落定失败：状态先写成 error，回滚在单飞之外进行，
-    // 其间转 pending 会被激活侧的「旧激活未清」闸跳过——回滚完成后补跑的重算会把它接上。
+    // admin-during-activation 测试）。还没清的（拆卸仍在进行）转 pending 后被激活侧的「旧激活未清」闸跳过，
+    // 拆卸完成后的重算会把它接上。
     entry.state = 'pending';
     entry.failure = undefined;
     this.#logger.info(`插件已启用: ${instanceId}`);
@@ -452,7 +442,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       uses: entry.spec.deps.map(dep => ({ ...dep })),
       error: errorOf(entry.failure),
       failure: entry.failure,
-      slow: (entry.state === 'activating' && this.#background.has(entry.activation!)) || undefined,
       lingering: this.#lingering.has(entry.instanceId) || undefined,
     }));
   }
@@ -607,66 +596,29 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 激活一个条目，flight 至多等到阈值：超过仍未完成就转入后台，flight 接着处理后面的插件；停机或管理动作
-   * 接手（signal 已断）时也不再等，拆卸方按宽限处理。flight 不再等的激活落定后补一次重算（成功、失败转 error、
-   * 回到 pending 都未必有服务变更触发重算）。
-   *
-   * 一个 abort 监听器、一个只触发一次的阈值定时器看到落定或 abort 为止：到点转入后台、记一条 warn，此后不再提醒，
-   * 后台状态经 getStatus 的 slow 查看。不留周期定时器，没调 stop 的嵌入式宿主至多被它拖到阈值到点才退出。
+   * 激活一个条目并等它落定。停机或管理动作接手（signal 断开）时 apply 还在飞的不再等：它的拆卸、终态与之后的重算都归
+   * 接手的那张计划。
    */
   #activate(entry: PluginRecord): Promise<void> {
     const landing = activatePlugin(entry, this.#deps);
     // 同步段已挂上本次激活；清引用最早在一个微任务之后
-    const activation = entry.activation!;
-    // 没有待落定的 apply（同步段里就失败了、正在回滚，或调 apply 之前已被接手）：照旧等它收尾
-    if (!activation.resources.initializing) return landing;
-    const { signal } = activation.resources;
+    const { resources } = entry.activation!;
+    // 没有待落定的 apply（同步段里就失败了、正在回滚，或调 apply 之前已被接手）：直接等它收尾，不多包一层
+    if (!resources.initializing) return landing;
     return new Promise((resolve, reject) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const letGo = (): void => {
-        resolve();
-        landing
-          .finally(() => this.#kick(`${entry.instanceId} 激活落定`))
-          .catch(err => this.#logger.error(`插件 "${entry.instanceId}" 激活收尾报错:`, err));
-      };
-      const unwatch = (): void => {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
-        this.#background.delete(activation);
-      };
-      // 只看 apply 在飞的阶段：apply 已落定时，abort 与到点都来自它自己的收尾（失败回滚，有界），照旧等落定
-      const onAbort = (): void => {
-        if (!activation.resources.initializing) return;
-        if (!this.#background.has(activation)) letGo(); // 已转入后台的早已放开 flight
-        unwatch();
-      };
-      // 落定（含拒绝）原样交给 flight（已放开时无效果），并停止看守
+      // 落定（含拒绝）原样交给 flight，已放开时无效果
       landing.then(resolve, reject);
-      landing.then(unwatch, unwatch);
-      if (signal.aborted) return onAbort();
-      signal.addEventListener('abort', onAbort, { once: true });
-      if (this.#slowMs > 0) {
-        timer = setTimeout(() => {
-          if (!activation.resources.initializing) return;
-          letGo();
-          this.#toBackground(entry, activation);
-        }, this.#slowMs);
-      }
+      // apply 落定之后的 abort 来自它自己的收尾（失败回滚）：照旧等落定
+      const letGo = (): void => {
+        if (resources.initializing) resolve();
+      };
+      if (resources.signal.aborted) letGo();
+      else resources.signal.addEventListener('abort', letGo, { once: true });
     });
-  }
-
-  /** 转入后台：它登记的服务在激活完成前不对依赖方开放（依赖方保持 pending），已对外的这里撤下 */
-  #toBackground(entry: PluginRecord, activation: Activation): void {
-    this.#background.add(activation);
-    const runtime = this.#host.runtime;
-    for (const name of runtime.services.hold(activation.owner)) runtime.serviceChanged(name);
-    this.#logger.warn(
-      `插件 "${entry.instanceId}" 激活超过 ${this.#slowMs}ms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放`,
-    );
   }
 }
 
-/** 有激活在跑、目标仍是 active 的条目：已激活的，与仍在初始化（在飞或后台）的 */
+/** 有激活在跑、目标仍是 active 的条目：已激活的，与仍在初始化的 */
 function running(entry: PluginRecord): boolean {
   return entry.state === 'active' || entry.state === 'activating';
 }

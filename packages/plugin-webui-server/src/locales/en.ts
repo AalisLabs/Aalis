@@ -105,8 +105,6 @@ export default defineLocale<Source>()({
   issue: '{path}: {reason}',
   inputInvalid: 'Input failed validation: {issues}',
   inputIssue: '{path}: {reason}',
-  stillActivating:
-    'still activating (past the slow-activation threshold, moved to the background); see the plugin list for the result',
   waitingOld: 'waiting for the old instance of {instance} to stop',
   notYetActive: 'not yet active; see the plugin list for the result',
   notYetActiveBecause: 'not yet active: {why}',

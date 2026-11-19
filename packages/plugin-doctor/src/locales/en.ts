@@ -42,10 +42,6 @@ export default defineLocale<Source>()({
   noLacking: 'No plugins missing services',
   lacking: '{count, plural, one {# plugin is} other {# plugins are}} missing services and not ready',
   waiting: '{count, plural, one {# plugin is} other {# plugins are}} waiting for other plugins to start',
-  noSlow: 'No plugins over the activation threshold',
-  slow: '{count, plural, one {# plugin has} other {# plugins have}} been activating past the threshold, still running in the background',
-  slowHint:
-    'Just wait for it to finish; if it takes long, check its logs (usually it is waiting on the network or an external service); disabling and re-enabling it retries',
   lingering:
     '{count, plural, one {# plugin has an old instance} other {# plugins have old instances}} still not stopped after the grace period',
   lingeringLine: 'Waiting for the old instance of {id} to stop',

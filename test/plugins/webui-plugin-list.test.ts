@@ -1,7 +1,7 @@
 import type { CommandService } from '@aalis/api-commands';
 import type { ToolService } from '@aalis/api-tools';
 import type { PluginManagerService, ServiceSelection } from '@aalis/core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -167,42 +167,17 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     });
   });
 
-  it('激活超过慢激活阈值转入后台：列表以 activating 与 slow: true 披露，落定后不再带 slow', async () => {
-    const { app } = hostedApp({}, { slowThresholdMs: 20 });
-    apps.push(app);
+  it('激活中的插件：列表是 activating', async () => {
+    const app = silentApp();
     const gate = deferred();
     const { invoke } = mountPluginRoutes(app);
-    const rows = async () =>
-      ((await invoke('GET /api/plugins')).body as { plugins: Array<Record<string, unknown>> }).plugins;
-    try {
-      await app.plugin(definePlugin({ name: 'slow-probe', apply: () => gate.promise }));
-      await app.plugin(definePlugin({ name: 'quick-probe', apply() {} }));
-      await app.plugins.idle();
-      const during = await rows();
-      expect(during.find(p => p.name === 'slow-probe')).toMatchObject({ state: 'activating', slow: true });
-      expect(during.find(p => p.name === 'quick-probe')?.state).toBe('active');
-      expect(during.find(p => p.name === 'quick-probe')?.slow).toBeUndefined();
-    } finally {
-      gate.resolve();
-    }
-    await vi.waitFor(() => expect(app.plugins.getPlugin('slow-probe')?.state).toBe('active'));
-    expect((await rows()).find(p => p.name === 'slow-probe')?.slow).toBeUndefined();
-  });
-
-  it('激活中但未超过慢激活阈值：列表是 activating，不带 slow', async () => {
-    const { app } = hostedApp({}, { slowThresholdMs: 60_000 });
-    apps.push(app);
-    const gate = deferred();
-    const { invoke } = mountPluginRoutes(app);
-    // 阈值未到时登记一直等着激活落定，不 await，趁它挂起时查列表
+    // 登记一直等着激活落定，不 await，趁它挂起时查列表
     const registering = app.plugin(definePlugin({ name: 'hanging-probe', apply: () => gate.promise }));
     try {
-      await vi.waitFor(() => expect(app.plugins.getPlugin('hanging-probe')?.state).toBe('activating'));
       const row = ((await invoke('GET /api/plugins')).body as { plugins: Array<Record<string, unknown>> }).plugins.find(
         p => p.name === 'hanging-probe',
       );
       expect(row?.state).toBe('activating');
-      expect(row?.slow, '未超过阈值不算慢激活').toBeUndefined();
     } finally {
       gate.resolve();
       await registering;

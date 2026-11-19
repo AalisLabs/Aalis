@@ -294,8 +294,6 @@ function registerBuiltinChecks(
       const status = pm.getStatus();
       const errored = status.filter(s => s.state === 'error');
       const active = status.filter(s => s.state === 'active');
-      // 激活超过 core 慢操作阈值、已转入后台的（依赖它服务的插件在它完成前保持 pending）
-      const slow = status.filter(s => s.state === 'activating' && s.slow);
       // 旧实例超过宽限仍未停下的：停下之前同一 id 不启动新实例，说法与依赖链的根（api-doctor）一致
       const lingering = status.filter(s => s.lingering);
       // 缺与在等：与 runtime 启动告警、WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。
@@ -341,13 +339,6 @@ function registerBuiltinChecks(
               },
             ]
           : []),
-        {
-          id: 'plugins.slow',
-          category: 'plugins',
-          level: slow.length === 0 ? 'ok' : 'warn',
-          message: slow.length === 0 ? t('noSlow') : t('slow', { count: slow.length }),
-          detail: slow.length > 0 ? textLines([...slow.map(p => p.instanceId), t('slowHint')]) : undefined,
-        },
         ...(lingering.length > 0
           ? [
               {

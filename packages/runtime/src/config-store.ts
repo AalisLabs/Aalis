@@ -689,8 +689,7 @@ function copyOwnSafeStringDict(input: unknown): Record<string, string> {
 }
 
 /**
- * 文档里由宿主专门处理的顶层键：读入时逐个规范化，保存时按固定顺序写在最前；其余顶层键（含 slowThresholdMs 这类核心配置）
- * 原样透传
+ * 文档里由宿主专门处理的顶层键：读入时逐个规范化，保存时按固定顺序写在最前；其余顶层键原样透传
  */
 export const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'logLevel',

@@ -55,7 +55,7 @@ export interface ActivationDeps {
  *
  * - 先写终态：拆卸 await 期间并发管理操作的写入必须是后写者（管理意图胜）；
  *   同时给 activatePlugin 的接管检查提供让位信号。
- * - 判据用 entry.activation 而非 state：'activating' 的在飞或后台激活同样要拆。冻结计划后它的
+ * - 判据用 entry.activation 而非 state：'activating' 的在飞激活同样要拆。冻结计划后它的
  *   signal 立即 abort，收尾段至多再等 disposeTimeoutMs 让 apply 落定（Resources.drain）。
  * - 关完仍有工作没落定的（被拆的初始化或清理超过宽限，Resources.lingering）交给 deps.linger 记在 id 名下：终态照写，
  *   同一 id 等它落定才启动新实例（含卸载后同 id 重新登记）。
@@ -105,11 +105,9 @@ export async function retireBatch(
  * （带 message），外层 recompute 不会重试。激活期间已被关闭计划接手的不改条目，终态归那张计划。
  * 前置条件（唯一调用方 PluginManager.#activate 由 Phase B 调用，Phase B 在同一拍里已判定）：entry 为 pending、
  * 旧激活已清，required 依赖都有提供者，且它为这些服务选中的那一家都未进关闭计划。同步段返回时 entry.activation 已是本次激活。
- * 转入后台期间它的服务暂不对外（ServiceContainer.hold）；成功时先写 active 再上线，失败与被接管时随拆卸摘除。
  */
 export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps): Promise<void> {
   const { host, logger } = deps;
-  const services = host.runtime.services;
 
   // 建激活记录、写状态、挂记录在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、装配函数、apply）
   // 里发起的管理动作，接手的都是挂好的这次激活，下方照常让位。日志器与其他内置服务一样每次激活一份：登记时派生的那一个
@@ -141,7 +139,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
 
     // 按归属核对：本次激活以任何逻辑身份登记的条目都算它的，别的激活登记的同 id 条目不算
     const provides = entry.spec.provides ?? [];
-    const registered = services.namesOf(activation.owner);
+    const registered = host.runtime.services.namesOf(activation.owner);
     const missing = provides.filter(name => !registered.includes(name));
     if (missing.length > 0) {
       const message = `声明 provides [${missing.join(', ')}] 但未实际注册这些服务`;
@@ -158,8 +156,6 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     }
 
     entry.state = 'active';
-    // 转入过后台的激活此刻上线服务：先写 active，上线这次调用里同步执行的跟随才读得到它已激活
-    for (const name of services.release(activation.owner)) host.runtime.serviceChanged(name);
     logger.info(`插件已激活: ${entry.instanceId}`);
   } catch (err) {
     // 接管让位同上：apply 拒绝也不夺回拆卸责任，资源由接手的那张计划回滚。认的是本次激活自己，不经 entry.activation：

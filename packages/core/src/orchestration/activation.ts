@@ -116,7 +116,7 @@ export class Activation {
   }
 
   /**
-   * 关闭时还要用到的提供者 → 是否 required：声明的服务此刻对外的全部提供者（`use`、`of(id)` 与 `list()` 打到的都受保护），
+   * 关闭时还要用到的提供者 → 是否 required：声明的服务此刻的全部提供者（`use`、`of(id)` 与 `list()` 打到的都受保护），
    * 与撤回还没落定的跟随边
    */
   providers(): Map<Activation, boolean> {

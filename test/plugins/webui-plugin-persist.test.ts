@@ -49,17 +49,12 @@ const target = definePlugin({
  * `failSave`：落盘一律写入失败（权限、磁盘写满等，文件不变）。两个故障开关经返回的 `faults` 可中途改。
  * `faults.unload` 设为一个错误时，路由拿到的 unload 以它拒绝（内核的 unload 实际几乎不抛）；
  * `faults.unloadedElsewhere` 为 true 时，路由调 unload 之前实例已被别处卸掉（内核这次返回 false）。
- * `timing`：慢激活阈值与拆卸宽限，交给 App。
+ * `timing`：拆卸宽限，交给 App。
  * 返回的 `external(next)` 模拟配置文件被外部改成 `next`（provider 的 watch 回调），装了热重载才有反应。
  */
 function world(
   config: Partial<AalisConfig>,
-  {
-    provideDoc = true,
-    rejectSave = false,
-    failSave = false,
-    timing = {} as Pick<AppOptions, 'slowThresholdMs' | 'disposeTimeoutMs'>,
-  } = {},
+  { provideDoc = true, rejectSave = false, failSave = false, timing = {} as Pick<AppOptions, 'disposeTimeoutMs'> } = {},
 ) {
   const saved: AalisConfig[] = [];
   const faults: { rejectSave: boolean; failSave: boolean; unload?: Error; unloadedElsewhere?: boolean } = {
@@ -237,10 +232,21 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
   });
 
   it('停用时插件超过宽限仍未停下：写进了配置文件就回 200，message 说明它还没停下；文档记为禁用并落盘', async () => {
-    const w = world({ logLevel: 'error', plugins: {} }, { timing: { slowThresholdMs: 20, disposeTimeoutMs: 20 } });
+    const w = world({ logLevel: 'error', plugins: {} }, { timing: { disposeTimeoutMs: 20 } });
+    const entered = deferred();
     const gate = deferred();
+    // apply 停在闸上、不理会中止：登记在它返回或被接手之前不落定，不 await
+    const booting = w.boot(
+      definePlugin({
+        name: 'deaf',
+        async apply() {
+          entered.resolve();
+          await gate.promise;
+        },
+      }),
+    );
     try {
-      await w.boot(definePlugin({ name: 'deaf', apply: () => gate.promise }));
+      await entered.promise;
       expect(w.app.plugins.getPlugin('deaf')?.state).toBe('activating');
 
       const reply = await w.disable('deaf');
@@ -254,6 +260,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       expect(w.saved).toHaveLength(1);
     } finally {
       gate.resolve();
+      await booting;
     }
   });
 
@@ -354,12 +361,33 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
   it('重新激活失败或停用超时且写入失败：回 500 + applied，回执先说明插件状态，再说明写入失败', async () => {
     const w = world(
       { logLevel: 'error', plugins: { keyed: { apiKey: 'sk-PLACEHOLDER' } } },
-      { failSave: true, timing: { slowThresholdMs: 20, disposeTimeoutMs: 20 } },
+      { failSave: true, timing: { disposeTimeoutMs: 20 } },
     );
+    const entered = deferred();
     const gate = deferred();
+    // apply 停在闸上、不理会中止：登记在它返回或被接手之前不落定，不 await
+    const booting = w.boot(
+      keyed,
+      definePlugin({
+        name: 'deaf',
+        async apply() {
+          entered.resolve();
+          await gate.promise;
+        },
+      }),
+    );
     try {
-      await w.boot(keyed, definePlugin({ name: 'deaf', apply: () => gate.promise }));
+      await entered.promise;
       const kept = '改动保留在文档里，下次保存成功时一并写入';
+
+      // 先停用：deaf 的 apply 不返回时重算一直等它，改配置的回执要等重算落定
+      const disabled = await w.disable('deaf');
+      expect(w.app.plugins.getPlugin('deaf')?.state).toBe('disabled');
+      expect(disabled.status).toBe(500);
+      expect(disabled.body).toEqual({
+        error: `插件 deaf 已禁用，但超过宽限仍未停下，详见日志；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；${kept}`,
+        applied: true,
+      });
 
       const put = await w.put('keyed', { apiKey: '' });
       expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
@@ -368,17 +396,10 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
         error: `插件 keyed 按新配置重新激活失败，已转为 error 态（需要配置 apiKey）；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；${kept}`,
         applied: true,
       });
-
-      const disabled = await w.disable('deaf');
-      expect(w.app.plugins.getPlugin('deaf')?.state).toBe('disabled');
-      expect(disabled.status).toBe(500);
-      expect(disabled.body).toEqual({
-        error: `插件 deaf 已禁用，但超过宽限仍未停下，详见日志；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；${kept}`,
-        applied: true,
-      });
       expect(w.saved).toHaveLength(0);
     } finally {
       gate.resolve();
+      await booting;
     }
   });
 
@@ -453,43 +474,13 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     });
   });
 
-  it('落定后仍在后台激活、或缺 required 依赖：回 200，如实说明尚未激活，缺什么、在等谁', async () => {
-    const w = world(
-      { logLevel: 'error', plugins: {}, disabledPlugins: ['deaf', 'needy', 'listener'] },
-      { timing: { slowThresholdMs: 20 } },
-    );
-    const gate = deferred();
-    const heard = defineService<object>('zz-heard');
-    // deaf 激活时先登记它提供的服务，再停在 apply 里：服务在激活完成前不对外，listener 只是在等它
-    const deaf = definePlugin({
-      name: 'deaf',
-      provides: [heard],
-      uses: { provide },
-      async apply({ provide }) {
-        provide.use(heard, {});
-        await gate.promise;
-      },
+  it('启用后缺 required 依赖：回 200，如实说明尚未激活、缺什么', async () => {
+    const w = world({ logLevel: 'error', plugins: {}, disabledPlugins: ['needy'] });
+    await w.boot(needy);
+    expect(await w.enable('needy')).toEqual({
+      status: 200,
+      body: { ok: true, message: '插件 needy 已启用；尚未激活：缺少服务 zz-absent（没有已装的插件提供）' },
     });
-    const listener = definePlugin({ name: 'listener', uses: { heard }, apply() {} });
-    try {
-      await w.boot(deaf, needy, listener);
-
-      expect(await w.enable('deaf')).toEqual({
-        status: 200,
-        body: { ok: true, message: '插件 deaf 已启用；仍在激活（超过慢激活阈值，已转入后台），结果以插件列表为准' },
-      });
-      expect(w.app.plugins.getStatus().find(p => p.instanceId === 'deaf')?.slow).toBe(true);
-      expect(await w.enable('needy')).toEqual({
-        status: 200,
-        body: { ok: true, message: '插件 needy 已启用；尚未激活：缺少服务 zz-absent（没有已装的插件提供）' },
-      });
-      expect(await w.enable('listener')).toEqual({
-        status: 200,
-        body: { ok: true, message: '插件 listener 已启用；尚未激活：等待 deaf 启动' },
-      });
-    } finally {
-      gate.resolve();
-    }
   });
 
   it('动作之后没有进入预期状态、写入又失败：回执开头先说明状态，再说明写入失败', async () => {

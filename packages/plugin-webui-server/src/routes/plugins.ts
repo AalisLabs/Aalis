@@ -28,7 +28,6 @@ import {
   defaultsFrom,
   isSecretRef,
   mapSecretFields,
-  parseConfig,
   removeExtraFields,
   type SchemaIssue,
   validateConfig,
@@ -66,7 +65,7 @@ function fieldNotes(ignored: readonly string[], removed: readonly string[] = [])
  * `reconcile` 是落盘被拒后运行态怎样与文件对齐：插件配置、新建的实例与服务偏好随配置文件热重载（reload，文件里没有配置段的
  * 后缀实例会被卸载）；启停只在重启时按文件登记（restart）。被拒的可能是配置文件，也可能是密钥文件，拒写原因里点了名，
  * 这里不指具体哪个文件。
- * `outcome` 是动作之后插件没有落在预期状态的说明（如激活失败转 error、仍在激活、保持禁用）：落盘也失败时放在回执开头，
+ * `outcome` 是动作之后插件没有落在预期状态的说明（如激活失败转 error、保持禁用）：落盘也失败时放在回执开头，
  * 两件事一并说明。
  */
 export async function saveAfterApply(
@@ -107,7 +106,7 @@ function countSecretRefs(value: unknown, into: Record<string, number> = {}): Rec
 
 /**
  * 管理动作受理后等重算落定，再读实例状态写回执：动作撞上在飞的重算时只排队、立即返回，立即读到的还是 pending，
- * 之后的激活失败就漏报了。idle 不等转入后台的慢激活：重算对单个激活至多等到慢激活阈值。
+ * 之后的激活失败就漏报了。
  */
 async function settledEntry(pm: PluginManagerService, instanceId: string) {
   await pm.idle();
@@ -115,7 +114,7 @@ async function settledEntry(pm: PluginManagerService, instanceId: string) {
 }
 
 /**
- * 落定后既没激活也没失败的说明：慢激活转入后台仍在进行，或 required 依赖没满足（缺什么、在等谁，按 api-doctor 的共享判据
+ * 落定后既没激活也没失败的说明：required 依赖没满足（缺什么、在等谁，按 api-doctor 的共享判据
  * 沿链追到根，与插件列表同一说法），不缺服务时在等自己的旧实例停下（同插件列表，说法同依赖链的 lingering 根）；依赖都在、
  * 只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
  */
@@ -125,7 +124,6 @@ function notYetActive(
   instanceId: string,
   state: PluginState | undefined,
 ): TextRef | undefined {
-  if (state === 'activating') return t('stillActivating');
   if (state !== 'pending') return undefined;
   const status = pm.getStatus();
   const unmet = unmetDependencies(status, services.names()).get(instanceId);
@@ -266,7 +264,6 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         subsystem: entry?.definition?.subsystem,
         version: versionOf(p.name),
         state: p.state,
-        slow: p.slow,
         lingering: p.lingering,
         self: p.instanceId === caps.self || undefined,
         provides: p.provides ?? [],
@@ -357,12 +354,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.status(400).json({ error: issuesText(invalid) });
       return;
     }
-    // 写进文档的是按词汇换算后的值（加了引号的数字转成数字）：runtime 启动时
-    // 直接读这几个键，不经 parseConfig
-    const values = parseConfig(CORE_CONFIG_SCHEMA, picked);
     const previous = Object.fromEntries(changed.map(k => [k, current[k]]));
     // 提交 null 的键置为 undefined，写文件时省略
-    for (const key of changed) doc.set(key, updates[key] === null ? undefined : values[key]);
+    for (const key of changed) doc.set(key, updates[key] === null ? undefined : updates[key]);
     const restartNeeded = changed.some(k => CORE_RESTART_KEYS.includes(k));
 
     try {

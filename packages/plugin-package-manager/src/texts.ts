@@ -41,7 +41,7 @@ const SOURCE = {
   opUninstall: '卸载 {name}',
   installedErrored: '已安装 {target}，但激活失败，已转为 error 态（{error}）',
   seeLogs: '详见日志',
-  installedActivating: '已安装 {target}，仍在激活（超过慢激活阈值，已转入后台），结果以插件列表为准',
+  installedActivating: '已安装 {target}，仍在激活，结果以插件列表为准',
   installedPending: '已安装 {target}，尚未激活，正在等待 required 依赖满足',
   installedLoaded: '已安装并加载：{target}',
   installedNotLoaded:

@@ -121,11 +121,11 @@ const CASES: Case[] = [
     },
   },
   {
-    name: '在启动：链的根在更深处激活中（含转入后台的慢激活），同样是在等',
+    name: '在启动：链的根在更深处激活中，同样是在等',
     plugins: [
       plugin('a', 'pending', { requires: ['sb'] }),
       plugin('b', 'pending', { requires: ['sc'], provides: ['sb'] }),
-      { ...plugin('c', 'activating', { provides: ['sc'] }), slow: true } as PluginSnapshot,
+      plugin('c', 'activating', { provides: ['sc'] }),
     ],
     of: 'a',
     expected: {

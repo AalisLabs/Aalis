@@ -33,16 +33,9 @@ const EXPECTED: SmokeResult = {
   bounce: { loaded: ['provider', 'consumer'], consumerSaw: [1, 2], consumerDisposed: [1] },
   ready: ['consumer#1', 'late', 'consumer#2'],
   flushed: ['provider#1', 'provider#2'],
-  slow: { during: { state: 'activating', slow: true }, after: { state: 'active', slow: false } },
   signal: { beforeStop: [true, false], afterStop: [true, true], reasons: ['AbortError', 'AbortError'] },
-  stopped: { consumer: 'disposed', provider: 'disposed', late: 'disposed', slow: 'disposed' },
-  warnings: [
-    HANG_GIVEN_UP,
-    LINGERING,
-    'warn aalis:plugins 插件 "slow" 激活超过 30ms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放',
-    HANG_GIVEN_UP,
-    LINGERING,
-  ],
+  stopped: { consumer: 'disposed', provider: 'disposed', late: 'disposed' },
+  warnings: [HANG_GIVEN_UP, LINGERING, HANG_GIVEN_UP, LINGERING],
 };
 
 /** 场景转译成的 ES 模块源码（没有 import，Node 以 data: URL、浏览器以虚拟源加载） */

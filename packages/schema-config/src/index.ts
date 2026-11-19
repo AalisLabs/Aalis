@@ -343,7 +343,7 @@ export type SessionFieldsOf<S extends ConfigSchema> = Flatten<
 >;
 
 /**
- * core 基础设施配置（logLevel / slowThresholdMs）的表单描述。
+ * core 基础设施配置（logLevel）的表单描述。
  *
  * core 自身不持有任何 schema——这份呈现层描述由本包代管，
  * 渲染宿主（webui-server 设置页）从这里取。
@@ -361,20 +361,13 @@ export const CORE_CONFIG_SCHEMA: ConfigSchema = {
       { label: 'error', value: 'error' },
     ],
   },
-  slowThresholdMs: {
-    type: 'number',
-    label: t('slowThresholdLabel'),
-    description: t('slowThresholdDescription'),
-    default: 60000,
-    min: 0,
-  },
 };
 
 /**
  * 宿主配置里只在启动时读、改了要重启才生效的核心键：runtime 启动时读它们交给 core，WebUI 设置页据此标「重启后生效」。
  * runtime 改了哪些键只在启动时读，同步改这一份
  */
-export const CORE_RESTART_KEYS: readonly string[] = ['logLevel', 'slowThresholdMs'];
+export const CORE_RESTART_KEYS: readonly string[] = ['logLevel'];
 
 /**
  * 从 ConfigSchema 派生默认配置（密钥字段除外）。

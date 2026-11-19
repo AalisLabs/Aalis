@@ -325,7 +325,7 @@ export interface PackageManagerDeps {
   availableServices(): Iterable<string>;
   /**
    * 等插件状态机静置（plugins 服务的 `idle()`），装后回执读状态之前调用：rescan 登记新插件时若已有重算在飞，
-   * 登记只排队、立即返回，主实例还是 pending。不等转入后台的慢激活。
+   * 登记只排队、立即返回，主实例还是 pending。
    */
   idle(): Promise<void>;
   /** 彻底卸载插件（dispose + 从注册表移除）。 */
@@ -819,7 +819,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 「声明了插件却没被发现」正是那条静默假成功——必须报失败，否则用户看到 ok 却什么也没装上。
    * 插件名即包名。就位查的是以包名登记的主实例是不是从目标包加载的，不只看名字已登记：名字被宿主直接登记的插件占着时
    * 发现驱动跳过目标包，同样报失败并写明。就位但主实例没有激活时仍回 ok：包确实装上、已进插件列表；
-   * message 按重算落定后的状态说明——激活失败（如缺配置，改好配置即可重试）、慢激活转入后台仍在进行、等待 required 依赖。
+   * message 按重算落定后的状态说明——激活失败（如缺配置，改好配置即可重试）、不再等的时候还在激活、等待 required 依赖。
    */
   async function settleInstall(npmPkg: string, installedPkgJsonPath: string, where: string): Promise<InstallResult> {
     const target = stripVersion(npmPkg);

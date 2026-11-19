@@ -8,7 +8,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 
 // 宿主配置：GET /api/config 给出文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录。
-// PUT /api/config 只收 CORE_CONFIG_SCHEMA 的键（logLevel / slowThresholdMs）。别的顶层键回 400 并点名，什么都不写——
+// PUT /api/config 只收 CORE_CONFIG_SCHEMA 的键（logLevel）。别的顶层键回 400 并点名，什么都不写——
 // 不能静默丢弃却回复「已保存」（文档曾把 commandPrefix 记成顶层字段，用户照抄后 API 回 ok 但什么都没发生）。
 // PUT 只保存、不重启，改了要重启的键时回执写明，由前端出「重启以生效」；重启走 POST /api/restart。
 // 路由注册器只调用 app.<method>(path, ...handlers)，这里用记录处理器的假 app 直接调用，不监听端口。
@@ -82,7 +82,7 @@ describe('GET /api/config', () => {
     expect(r.body).toEqual({
       config: { logLevel: 'info' },
       schema: toSource(CORE_CONFIG_SCHEMA),
-      restartKeys: ['logLevel', 'slowThresholdMs'],
+      restartKeys: ['logLevel'],
       dataDir: '/srv/zz-bot/data',
     });
   });
@@ -100,7 +100,7 @@ describe('PUT /api/config 只收核心键', () => {
     expect(r.status).toBe(400);
     const foreign = Object.keys(body).filter(key => !Object.hasOwn(CORE_CONFIG_SCHEMA, key));
     const list = (items: string[]) => new Intl.ListFormat('zh-CN', { style: 'narrow' }).format(items);
-    expect(r.body).toEqual({ error: `只能改核心键（logLevel、slowThresholdMs），不收：${list(foreign)}` });
+    expect(r.body).toEqual({ error: `只能改核心键（logLevel），不收：${list(foreign)}` });
     expect(store).toEqual(before);
     expect(calls).toEqual([]);
   });
@@ -115,56 +115,56 @@ describe('PUT /api/config 只收核心键', () => {
 });
 
 describe('PUT /api/config 要不要重启', () => {
-  // logLevel 与 slowThresholdMs 只在启动时读取
-  it('改 slowThresholdMs → 写入并保存，回执写明重启后生效，不自己重启', async () => {
+  // logLevel 只在启动时读取
+  it('改 logLevel → 写入并保存，回执写明重启后生效，不自己重启', async () => {
     const { store, calls, put } = setup();
-    const r = await put({ slowThresholdMs: 30000 });
+    const r = await put({ logLevel: 'debug' });
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ ok: true, message: '全局配置已保存，重启后生效', restartNeeded: true });
-    expect(store.slowThresholdMs).toBe(30000);
+    expect(store.logLevel).toBe('debug');
     expect(calls).toEqual(['save']);
   });
 
-  it('清空 slowThresholdMs（提交 null）→ 从文档删掉这个键、回到默认值，重启后生效', async () => {
+  it('清空 logLevel（提交 null）→ 从文档删掉这个键、回到默认值，重启后生效', async () => {
     const { store, put } = setup();
-    store.slowThresholdMs = 30000;
-    const r = await put({ logLevel: 'info', slowThresholdMs: null });
+    store.logLevel = 'debug';
+    const r = await put({ logLevel: null });
     expect(r.status).toBe(200);
     expect((r.body as { restartNeeded: boolean }).restartNeeded).toBe(true);
-    expect(store.slowThresholdMs).toBeUndefined();
+    expect(store.logLevel).toBeUndefined();
   });
 
-  it('文档里本来就没有 slowThresholdMs 时提交 null：不算改动，不用重启', async () => {
+  it('文档里本来就没有 logLevel 时提交 null：不算改动，不用重启', async () => {
     const { store, put } = setup();
-    const r = await put({ logLevel: 'info', slowThresholdMs: null });
+    delete store.logLevel;
+    const r = await put({ logLevel: null });
     expect(r.status).toBe(200);
     expect((r.body as { restartNeeded: boolean }).restartNeeded).toBe(false);
-    expect('slowThresholdMs' in store).toBe(false);
+    expect('logLevel' in store).toBe(false);
   });
 
-  it('把文档里缺省的 slowThresholdMs 按默认值回传：不算改动，不写进文档、不用重启', async () => {
+  it('把文档里缺省的 logLevel 按默认值回传：不算改动，不写进文档、不用重启', async () => {
     const { store, put } = setup();
-    const r = await put({ logLevel: 'info', slowThresholdMs: 60000 });
+    delete store.logLevel;
+    const r = await put({ logLevel: 'info' });
     expect(r.status).toBe(200);
-    expect('slowThresholdMs' in store).toBe(false);
+    expect('logLevel' in store).toBe(false);
     expect((r.body as { restartNeeded: boolean }).restartNeeded).toBe(false);
   });
 
   it('要重启才生效的键取自 schema-config 的 CORE_RESTART_KEYS：换掉那一份的内容，GET 与 PUT 的回执跟着变', async () => {
     const keys = CORE_RESTART_KEYS as string[];
-    const saved = keys.splice(0, keys.length, 'logLevel');
+    const saved = keys.splice(0, keys.length);
     try {
       const { store, get, put } = setup();
-      expect(((await get()).body as { restartKeys: string[] }).restartKeys).toEqual(['logLevel']);
+      expect(((await get()).body as { restartKeys: string[] }).restartKeys).toEqual([]);
       // 不在这一份里的键：保存即生效，回执写明不用重启
-      expect((await put({ slowThresholdMs: 30000 })).body).toEqual({
+      expect((await put({ logLevel: 'debug' })).body).toEqual({
         ok: true,
         message: '全局配置已更新并保存',
         restartNeeded: false,
       });
-      expect(store.slowThresholdMs).toBe(30000);
-      // 与要重启的键一起改：重启后生效
-      expect((await put({ logLevel: 'debug', slowThresholdMs: 20000 })).body).toMatchObject({ restartNeeded: true });
+      expect(store.logLevel).toBe('debug');
     } finally {
       keys.splice(0, keys.length, ...saved);
     }
@@ -193,15 +193,6 @@ describe('POST /api/restart', () => {
 });
 
 describe('PUT /api/config 值校验', () => {
-  it.each(['abc', -1, ' '])('slowThresholdMs 不是不小于 0 的数字（%j）→ 400，不落盘', async value => {
-    const { store, calls, put } = setup();
-    const r = await put({ slowThresholdMs: value });
-    expect(r.status).toBe(400);
-    expect((r.body as { error: string }).error).toMatch(/slowThresholdMs/);
-    expect('slowThresholdMs' in store).toBe(false);
-    expect(calls).toEqual([]);
-  });
-
   it('select 取值不在范围（logLevel: nope）→ 400，不落盘', async () => {
     const { store, calls, put } = setup();
     const r = await put({ logLevel: 'nope' });
@@ -211,13 +202,6 @@ describe('PUT /api/config 值校验', () => {
     expect(calls).toEqual([]);
   });
 
-  it('加了引号的数字照收，文档里存换算后的值（启动时直接读这几个键）', async () => {
-    const { store, calls, put } = setup();
-    const r = await put({ slowThresholdMs: ' 30000 ' });
-    expect(r.status).toBe(200);
-    expect(store.slowThresholdMs).toBe(30000);
-    expect(calls).toEqual(['save']);
-  });
   it('宿主拒写 → 409、撤回文档里的改动（返回时已落盘的契约在消费侧兑现）', async () => {
     const { store, calls, put } = setup({
       save: async () => {

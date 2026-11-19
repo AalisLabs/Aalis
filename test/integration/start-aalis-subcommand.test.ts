@@ -28,7 +28,7 @@ import { parseLogLine } from '../../packages/schema-log/src/index.js';
 // startAalis 的编排（文件日志装载时机、重启服务的提供、子命令命中/未命中后的退出）在进程内
 // 无法单测：它挂全局 fatal handler、最终 process.exit。这里用 tsx 跑 test/fixtures/subcommand-entry.ts
 // （只走 runtime 源码），每个用例一个临时目录，既是 cwd 也经 AALIS_DATA 当数据目录，断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
-// 计时相关的用例（慢激活）都留足余量。
+// 计时相关的用例都留足余量。
 //
 // 三条被守的不变量（对应曾实测出的故障）：
 // 1. 子命令进程不碰 logs/latest.log，也不轮转——否则守护进程正在写的日志被改名移走；
@@ -146,37 +146,6 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     expect(r.stderr).toContain('unknown');
     expect(r.stderr).toContain('nested.typo');
   });
-
-  it('配置文件顶层的 slowThresholdMs 注入 core：激活超过它即转入后台；留空按默认处理，写错了告警并按默认处理', async () => {
-    // 每次运行一个新目录：夹具的代数护栏只放行每个目录的第一次启动
-    const runWith = (value: string) => {
-      const dir = project();
-      writeFileSync(join(dir, 'aalis.config.yaml'), `logLevel: info\nslowThresholdMs: ${value}\nplugins: {}\n`);
-      return run(dir, ['probe'], { AALIS_E2E_APPLY_MS: '400' });
-    };
-    const applied = await runWith('50');
-    expect(applied.code).toBe(0);
-    expect(applied.stdout).toContain('probe ok');
-    expect(applied.stderr).toContain('插件 "e2e-slow" 激活超过 50ms 仍未完成，转入后台继续');
-
-    // YAML 空键解出 null：与没写一样交给默认，不告警
-    const blank = await runWith('');
-    expect(blank.code).toBe(0);
-    expect(blank.stderr).not.toContain('配置项 slowThresholdMs');
-    expect(blank.stderr).not.toContain('转入后台继续');
-
-    // 按核心配置表单判定，告警照原样显示收到的值：.inf 显示为 Infinity，不因 JSON.stringify 显示成 null
-    for (const [invalid, said] of [
-      ['"abc"', '的值 "abc" 不可用：期望有限数值，得到 string'],
-      ['-1', '的值 -1 不可用：小于下限 0'],
-      ['.inf', '的值 Infinity 不可用：期望有限数值，得到 Infinity'],
-    ]) {
-      const r = await runWith(invalid);
-      expect(r.code).toBe(0);
-      expect(r.stderr).toContain(`配置项 slowThresholdMs ${said}，按默认值处理`);
-      expect(r.stderr).not.toContain('转入后台继续');
-    }
-  }, 45_000);
 
   it('配置文件顶层的 logLevel 写成不可选的值：告警并按默认级别输出，不按 debug 全量输出', async () => {
     const dir = project();
@@ -341,11 +310,10 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     expect(readLog(dir)).toContain('已停止');
   });
 
-  it('守护路径：启动收敛后的告警把缺的沿链追到根，仍在后台激活的插件所提供的服务报成等待，只在等的不告警', async () => {
+  it('守护路径：启动收敛后的告警把缺的沿链追到根，仍在激活的插件所提供的服务报成等待，只在等的不告警', async () => {
     const dir = project();
-    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nslowThresholdMs: 50\nplugins: {}\n');
-    // e2e-slow 激活 1500ms，超过 50ms 阈值转入后台，它的 e2e-slow-svc 在完成前不对外
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_APPLY_MS: '1500' });
+    // 启动不等就绪相位里才开始的激活：e2e-late 要的服务由 e2e-slow 的就绪回调提供，汇总告警时它还在激活，e2e-late-svc 还没有
+    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_APPLY_MS: '0' });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
     // 文件日志一行一条：前缀之后是 JSON
@@ -356,8 +324,8 @@ describe('startAalis 子命令模式（真实子进程）', () => {
       .filter(entry => entry.scope === 'aalis' && /^插件 "e2e-(waiting|patient|middle|chained)"/.test(entry.message))
       .map(({ level, message }) => `${level} ${message}`);
     expect(said).toEqual([
-      'warn 插件 "e2e-waiting" 依赖未满足，未激活：缺少服务 e2e-missing-svc（没有已装的插件提供）；等待 e2e-slow 启动',
-      'info 插件 "e2e-patient" 在等依赖启动：等待 e2e-slow 启动',
+      'warn 插件 "e2e-waiting" 依赖未满足，未激活：缺少服务 e2e-missing-svc（没有已装的插件提供）；等待 e2e-late 启动',
+      'info 插件 "e2e-patient" 在等依赖启动：等待 e2e-late 启动',
       'warn 插件 "e2e-middle" 依赖未满足，未激活：缺少服务 e2e-broken-svc（e2e-broken 失败：缺少配置项 apiKey）',
       'warn 插件 "e2e-chained" 依赖未满足，未激活：缺少服务 e2e-middle-svc（e2e-middle → e2e-broken 失败：缺少配置项 apiKey）',
     ]);

@@ -21,7 +21,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 ## 宿主层 vs 核心层（Bootstrap 边界）
 
-`@aalis/core` 在物理上是**环境无关**的内存运行时：运行时代码不加载外部包，`package.json` 没有 `dependencies`，源码不 import 任何 `node:fs` / `node:path` / `node:os` / `node:child_process`，不调用 `process.cwd()` / `process.argv` / `console.*`，也不读 `process.env`。这意味着同一份 core 理论上可跑在浏览器、Worker、Deno 等任何 JS 运行时。多运行时冒烟（`test/smoke/core-multi-runtime.test.ts`）把同一段场景分别放进 Node（按包名解析到构建产物）与无头 Chromium 的主线程、module Worker 里实跑，核对注册激活、重载、清理、慢激活与停机的结果。
+`@aalis/core` 在物理上是**环境无关**的内存运行时：运行时代码不加载外部包，`package.json` 没有 `dependencies`，源码不 import 任何 `node:fs` / `node:path` / `node:os` / `node:child_process`，不调用 `process.cwd()` / `process.argv` / `console.*`，也不读 `process.env`。这意味着同一份 core 理论上可跑在浏览器、Worker、Deno 等任何 JS 运行时。多运行时冒烟（`test/smoke/core-multi-runtime.test.ts`）把同一段场景分别放进 Node（按包名解析到构建产物）与无头 Chromium 的主线程、module Worker 里实跑，核对注册激活、重载、清理与停机的结果。
 
 > 业务插件同样受约束：直接 import `node:fs` / `node:child_process` / `node:os` / `node:http(s)` 被 biome 拦截，必须改走 `@aalis/api-storage` / `@aalis/api-process`。完整白名单与豁免理由见 [node-usage-policy](architecture/node-usage-policy.md)。
 
@@ -265,7 +265,7 @@ disabled ←─(手动禁用)─ active
 
 ### 统一状态机：`recompute()`
 
-PluginManager 只有一个状态变更入口：`recompute()`。服务变更、enable / disable / updateConfig / bounce、转入后台的激活落定都汇入同一状态机。关机不经它：`App.stop()` 先冻好一张停机计划，`stopAll()` 执行它。
+PluginManager 只有一个状态变更入口：`recompute()`。服务变更、enable / disable / updateConfig / bounce、旧实例停下都汇入同一状态机。关机不经它：`App.stop()` 先冻好一张停机计划，`stopAll()` 执行它。
 
 optional 上下线与选中的那一家换人不改变目标态，不级联 bounce。有状态接线走选择层的 `follow`。
 
@@ -273,8 +273,8 @@ optional 上下线与选中的那一家换人不改变目标态，不级联 boun
 
 每轮 recompute 先按 provider→consumer 拓扑排序（Kahn，同时就绪者按登记序），然后：
 
-1. **Phase A 成批关闭**：本轮目标不再是 active 的（含 required 依赖已不在、仍在后台初始化的），连同 required 服务会随这批一起失去全部提供者的下游，它们之间的次序由关停编排按实际绑定决定。
-2. **Phase B 正向遍历 activate**：提供者先于消费者 active。单个激活至多等 `AppOptions.slowThresholdMs`（默认 60000），超过即 warn 点名、转入后台，接着激活后面的插件；后台期间它登记的服务不对外，依赖方保持 pending，它落定后另触发一次重算。
+1. **Phase A 成批关闭**：本轮目标不再是 active 的，连同 required 服务会随这批一起失去全部提供者的下游，它们之间的次序由关停编排按实际绑定决定。
+2. **Phase B 正向遍历 activate**：提供者先于消费者 active。单个激活一直等到它的 `apply` 返回，没有时限；被停用、卸载、重启或停机接手的不再等。
 
 如本轮有变动则进入下一轮，直到稳定。
 

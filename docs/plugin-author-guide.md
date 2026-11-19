@@ -163,7 +163,7 @@ lifecycle.use.onDispose(() => {
 
 收尾段：此刻本激活的监听、登记与声明的依赖都还在，用于停接新活、把在手的数据交给下层并等它确认。**依赖交接放这里**；`onDispose` 阶段依赖可能已不可用。
 
-关停以激活为单位，分 drain 与 close。插件用别的插件的服务（声明的 required 与 optional，对外的全部提供者）：消费者整个 close 完，提供者才 drain，所以整机停机时这里调下层是安全的。宿主根激活使用插件服务：根 drain 先于该插件 close，交接仍放根的 `onDrain`。插件使用根激活登记的服务（基础服务、宿主服务）：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](core/context.md)，交接放 `onDrain` 才不丢。
+关停以激活为单位，分 drain 与 close。插件用别的插件的服务（声明的 required 与 optional，全部提供者）：消费者整个 close 完，提供者才 drain，所以整机停机时这里调下层是安全的。宿主根激活使用插件服务：根 drain 先于该插件 close，交接仍放根的 `onDrain`。插件使用根激活登记的服务（基础服务、宿主服务）：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](core/context.md)，交接放 `onDrain` 才不丢。
 
 ### 不要放入
 
@@ -226,9 +226,7 @@ it('required 依赖到场后激活', async () => {
 });
 ```
 
-构造是同步的。配置经 `app.plugin(definition, config)` 传入，core 不合并 schema 默认值；插件的 parseConfig 负责解析与默认值。测试里登记的 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 放进 devDependencies。`plugin()` 的 true 只说明请求已受理；需要「激活已落定」必须 `await app.plugins.idle()`。`idle()` 不等超过 `slowThresholdMs`（默认 60 秒）转入后台的激活，测试里要等这类激活，按 `getStatus()` 的状态轮询，或把 `slowThresholdMs` 设为 0。不得在插件 `apply` / `onDispose` 内调用 `idle()`（互等死锁）。不要用 `setTimeout` 代替 `idle()`。
-
-用假定时器（`vi.useFakeTimers()`）时注意：激活在落定或转入后台之前留有一个未清除的阈值定时器，`vi.getTimerCount()` 会把它算进去，`vi.runAllTimers()` 会让仍未落定的激活到点转入后台。先 `await app.plugins.idle()` 让激活落定再装假定时器。
+构造是同步的。配置经 `app.plugin(definition, config)` 传入，core 不合并 schema 默认值；插件的 parseConfig 负责解析与默认值。测试里登记的 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 放进 devDependencies。`plugin()` 的 true 只说明请求已受理；需要「激活已落定」必须 `await app.plugins.idle()`。不得在插件 `apply` / `onDispose` 内调用 `idle()`（互等死锁）。不要用 `setTimeout` 代替 `idle()`。
 
 ---
 
@@ -259,7 +257,7 @@ it('required 依赖到场后激活', async () => {
 
 ### 不应该在 apply 里做
 
-- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。激活超过 `slowThresholdMs`（默认 60 秒）仍未完成会被告警、转入后台，依赖你所提供服务的插件一直等在 pending；停用、重启、停机或 required 依赖下线时 `lifecycle.use.signal` abort 之后只有 `disposeTimeoutMs`（默认 5 秒）的宽限，到期仍没停下的，你的插件在它停下之前不会重新激活（状态带 `lingering`）。做法见下文「长任务与取消」
+- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，排在它后面的插件都在等；停用、重启、停机接手时 `lifecycle.use.signal` abort 之后只有 `disposeTimeoutMs`（默认 5 秒）的宽限，到期仍没停下的，你的插件在它停下之前不会重新激活（状态带 `lingering`）。做法见下文「长任务与取消」
 - 直接修改全局 process 状态（`process.env`、信号 handler）
 - 跨插件 import 实现细节（应只 import `@aalis/api-xxx`）
 - 绕过业务层的登记方法、拿动态查询的原始实例直接登记
@@ -269,9 +267,9 @@ it('required 依赖到场后激活', async () => {
 
 - 长任务放后台：在 apply 里发起、不 `await`，就绪状态由服务自己表达（如 `isReady()`、首次调用时等就绪）；或推迟到首次使用时再做。apply 本身尽快返回。
 - 用 `lifecycle.use.signal` 取消：`fetch(url, { signal: lifecycle.use.signal })`、`lifecycle.use.signal.addEventListener('abort', …)`、循环里查 `lifecycle.use.signal.aborted`。定时器、重连等回调里判断「本激活是否已开始关闭」也查它。
-- abort 的两个时机：apply 尚未完成时被停机或停用、卸载、重启接手，或后台激活因 required 依赖下线被拆，关闭计划冻结后立即 abort；其余情形在本激活的收尾段开始时 abort（`onDrain` 执行时已断，依赖你的插件先关闭时你的 signal 仍未断）。reason 是 `AbortError`。
+- abort 的两个时机：apply 尚未完成时被停机或停用、卸载、重启接手，关闭计划冻结后立即 abort；其余情形在本激活的收尾段开始时 abort（`onDrain` 执行时已断，依赖你的插件先关闭时你的 signal 仍未断）。reason 是 `AbortError`。
 - abort 监听器同步执行，不得抛错：Node 宿主把监听器的异常当成未捕获异常，runtime 会因此退出进程。
-- 转入后台期间，你经 `provide.use` 登记的服务不对外，经 `events.use.on` 挂的监听与经业务层登记方法（工具、指令、页面等）登记的条目照常生效，可能在 apply 完成之前就被调用：需要自身就绪的逻辑放在 apply 末尾再登记，或在回调里自查就绪。就绪回调（`lifecycle.use.onReady`）等你激活成功后才跑。
+- `apply` 还没返回时，你已经经 `provide.use` 登记的服务、经 `events.use.on` 挂的监听与经业务层登记方法（工具、指令、页面等）登记的条目都已生效，可能在 apply 完成之前就被调用：需要自身就绪的逻辑放在 apply 末尾再登记，或在回调里自查就绪。就绪回调（`lifecycle.use.onReady`）等你激活成功后才跑。
 
 工具调用的长任务（构建、下载、转换、渲染、远端调用）不要自己做后台进程表与轮询工具，在工具定义上声明 `background`，交给执行器转后台（见 [api-tools](./api/api-tools.md#可转后台)）：
 

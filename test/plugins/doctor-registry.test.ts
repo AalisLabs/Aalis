@@ -9,7 +9,7 @@
  * - formatReport 输出按 level 分组并包含换行（聊天栏可读性）
  * - plugins.pending 逐条列出缺服务的插件，沿链追到根（api-doctor 的共享判据，与 runtime 启动告警、WebUI 同一份）；
  *   只在等提供者启动的不算未就绪，列在 plugins.waiting
- * - plugins.slow 点名激活超过阈值、已转入后台的插件；plugins.lingering 点名旧实例超过宽限仍未停下的插件
+ * - plugins.lingering 点名旧实例超过宽限仍未停下的插件
  * - env.node 按最低版本 24.15.0 判定，不够时写明需要的版本与升级方法
  * - 诊断页过登记门槛；每次运行后推 invalidate，有错误或警告时发提示（跳到诊断页），全部通过后撤回
  */
@@ -43,6 +43,7 @@ import {
 } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ===== helpers =====
 
@@ -68,9 +69,7 @@ afterEach(() => {
   for (const host of hosts.splice(0)) host.dispose();
 });
 
-async function boot(
-  options: { slowThresholdMs?: number; disposeTimeoutMs?: number; before?: PluginDefinition[] } = {},
-) {
+async function boot(options: { disposeTimeoutMs?: number; before?: PluginDefinition[] } = {}) {
   const { before = [], ...appOptions } = options;
   const app = new App({ logLevel: 'error', ...appOptions });
   provideEvents(app);
@@ -324,19 +323,19 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
   });
 
   it('plugins.pending 把仍在激活中的插件声明提供的服务归为等待它启动；只在等的不算未就绪，列在 plugins.waiting', async () => {
-    const { app, doctor } = await boot({ slowThresholdMs: 20 });
+    const { app, doctor } = await boot();
     const slowService = defineService<object>('zz-doctor-slow-svc');
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const entered = deferred();
+    const gate = deferred();
+    // 激活停在闸上，放行之后才提供服务
     const provider = definePlugin({
       name: 'zz-doctor-slow-provider',
       provides: [slowService],
       uses: { provide },
       async apply({ provide }) {
+        entered.resolve();
+        await gate.promise;
         provide.use(slowService, {});
-        await gate;
       },
     });
     const probe = definePlugin({
@@ -345,10 +344,10 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
       apply() {},
     });
     const patient = definePlugin({ name: 'zz-doctor-patient', uses: { slow: slowService }, apply() {} });
-    await app.plugins.register(provider, {});
     await app.plugins.register(probe, {});
     await app.plugins.register(patient, {});
-    await app.plugins.idle();
+    const registering = app.plugins.register(provider, {});
+    await entered.promise;
 
     const checks = (await doctor.runChecks()).checks;
     expect(toSource(checks.find(c => c.id === 'plugins.pending'))).toMatchObject({
@@ -363,32 +362,33 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
       message: '1 个插件在等别的插件启动',
       detail: 'zz-doctor-patient: 等待 zz-doctor-slow-provider 启动',
     });
-    release();
+    gate.resolve();
+    await registering;
     await app.stop();
   });
 
   it('只有在等的插件：plugins.pending 为 ok', async () => {
-    const { app, doctor } = await boot({ slowThresholdMs: 20 });
+    const { app, doctor } = await boot();
     const slowService = defineService<object>('zz-doctor-slow-only');
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+    const entered = deferred();
+    const gate = deferred();
+    // 激活停在闸上，放行之后才提供服务
     const provider = definePlugin({
       name: 'zz-doctor-slow-only-provider',
       provides: [slowService],
       uses: { provide },
       async apply({ provide }) {
+        entered.resolve();
+        await gate.promise;
         provide.use(slowService, {});
-        await gate;
       },
     });
-    await app.plugins.register(provider, {});
     await app.plugins.register(
       definePlugin({ name: 'zz-doctor-patient', uses: { slow: slowService }, apply() {} }),
       {},
     );
-    await app.plugins.idle();
+    const registering = app.plugins.register(provider, {});
+    await entered.promise;
 
     const checks = (await doctor.runChecks()).checks;
     expect(toSource(checks.find(c => c.id === 'plugins.pending'))).toMatchObject({
@@ -398,43 +398,8 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
     expect(toSource(checks.find(c => c.id === 'plugins.waiting')?.detail)).toBe(
       'zz-doctor-patient: 等待 zz-doctor-slow-only-provider 启动',
     );
-    release();
-    await app.stop();
-  });
-
-  it('plugins.slow 点名激活超过阈值、仍在后台进行的插件，英文按个数分单复数；没有时为 ok', async () => {
-    const { app, doctor } = await boot({ slowThresholdMs: 20 });
-    const quiet = await doctor.runChecks();
-    expect(toSource(quiet.checks.find(c => c.id === 'plugins.slow'))).toMatchObject({
-      level: 'ok',
-      message: '无激活超时的插件',
-    });
-
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const slowCheck = async () => (await doctor.runChecks()).checks.find(c => c.id === 'plugins.slow');
-    await app.plugins.register(definePlugin({ name: 'zz-doctor-slow-probe', apply: () => gate }), {});
-    await app.plugins.idle();
-    const one = await slowCheck();
-    expect(toSource(one)).toMatchObject({
-      level: 'warn',
-      message: '1 个插件激活超过阈值，仍在后台进行',
-      detail:
-        'zz-doctor-slow-probe\n等它完成即可；长时间不完成时看它的日志（多为在等网络或外部服务），停用再启用可重试',
-    });
-    expect(localize(one, text => resolveText(text, ['en']))).toMatchObject({
-      message: '1 plugin has been activating past the threshold, still running in the background',
-      detail:
-        'zz-doctor-slow-probe\nJust wait for it to finish; if it takes long, check its logs (usually it is waiting on the network or an external service); disabling and re-enabling it retries',
-    });
-    await app.plugins.register(definePlugin({ name: 'zz-doctor-slow-probe-b', apply: () => gate }), {});
-    await app.plugins.idle();
-    expect(localize((await slowCheck())?.message, text => resolveText(text, ['en']))).toBe(
-      '2 plugins have been activating past the threshold, still running in the background',
-    );
-    release();
+    gate.resolve();
+    await registering;
     await app.stop();
   });
 

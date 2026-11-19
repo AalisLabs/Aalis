@@ -271,7 +271,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets));
   const store = loadOrExit(() => createConfigStore(config, provider, secrets));
   // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次交给 core，逐个按 CORE_CONFIG_SCHEMA
-  // 判定，与 WebUI 设置页同一套规则：缺省（含 YAML 空键解出的 null）交给 core 默认，不合法的告警后同样交给默认。
+  // 判定，与 WebUI 设置页同一套规则：缺省的配置文档已补成默认值，不合法的告警后交给 core 默认。
   // 改成热生效或新加启动时才读的键，同步改那一份
   const startup: Record<string, unknown> = {};
   for (const key of CORE_RESTART_KEYS) {
@@ -279,10 +279,8 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     const read = readFieldValue(CORE_CONFIG_SCHEMA[key] as SchemaField, value);
     if ('value' in read) startup[key] = read.value;
     else {
-      // 数字照原样显示：JSON.stringify 会把 Infinity / NaN 显示成 null
-      const received = typeof value === 'number' ? String(value) : JSON.stringify(value);
       new DefaultLogger('aalis:config').warn(
-        `配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`,
+        `配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`,
       );
     }
   }
@@ -293,10 +291,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   };
   /** 终止信号（或输出断开）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
-  const app = new App({
-    logLevel: startup.logLevel as LogLevel | undefined,
-    slowThresholdMs: startup.slowThresholdMs as number | undefined,
-  });
+  const app = new App({ logLevel: startup.logLevel as LogLevel | undefined });
   // 版本两行由宿主记，先本包后内核：core 环境无关，不自读 package.json
   app.logger.info(versionLine('Aalis Runtime', '@aalis/runtime', '../package.json'));
   app.logger.info(versionLine('Aalis Core', '@aalis/core', '@aalis/core/package.json'));
@@ -402,7 +397,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 典型链条：A 缺 apiKey 激活失败（有 ERROR）→ 依赖 A 所提供服务的 B 静默挂起，
   // 用户只看到 A 的报错，会以为「只是 A 不可用」，不知道 B 也一并废了
   // （实例：embedding-openai 缺 key → memory-vector 永远不激活，向量记忆整个不工作）。
-  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn；只是在等提供者启动（含转入后台的慢激活）的报 info。
+  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn；只是在等提供者启动的报 info。
   // 判据与写法同 plugin-doctor、WebUI 与终端界面（api-doctor 的 unmetDependencies）；日志取说法的原文
   for (const [instance, unmet] of unmetDependencies(app.plugins.getStatus(), host.services.use.names())) {
     const why = describeUnmet(unmet).source;

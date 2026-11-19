@@ -195,7 +195,7 @@ describe('关停编排', () => {
       },
     ]);
     await w.app.plugins.idle();
-    // 慢激活占住重算，下面的依赖丢失在 bounce 关着 backup 的时候判定
+    // 一个还没返回的激活占住重算，下面的依赖丢失在 bounce 关着 backup 的时候判定
     const registering = w.app.plugin(definePlugin({ name: 'busy', apply: () => sleep(30) }));
     await sleep(2);
     const bouncing = w.app.plugins.bounce('backup');

@@ -13,7 +13,7 @@ import puppeteer, {
   type Viewport,
   type WaitForNetworkIdleOptions,
 } from 'puppeteer';
-import { afterAll, afterEach, beforeAll, expect, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -112,7 +112,7 @@ export function framePackage(name: string, files: Record<string, string>, cleanu
 
 /**
  * 创建运行时，还没 start：minimal 档的插件、内存记忆、model（模型的插件，不给时不装模型）、webui-server 与 extra，逐个核已激活。
- * webui 是 webui-server 另加的配置（如市场的检索源），slowThresholdMs 是慢激活阈值，doc 是宿主配置文档（如脚手架写的那份），
+ * webui 是 webui-server 另加的配置（如市场的检索源），doc 是宿主配置文档（如脚手架写的那份），
  * rooms 是会话表里预置的已收录房间（会话 id → 名字）。界面语言写在 plugin-i18n 的插件配置（全局层），是中文（doc 写了的照它）：
  * 哪一层都没设时按英文，用例按中文的文字与读屏名找元素。
  * 日志与 runtime 一样记到 info、写进数据目录的 logs/latest.log，日志标签的历史读它。收尾登记进 cleanups
@@ -123,11 +123,10 @@ export async function webuiStack(options: {
   extra: PluginDefinition[];
   cleanups: Cleanups;
   webui?: Record<string, unknown>;
-  slowThresholdMs?: number;
   doc?: Partial<AalisConfig>;
   rooms?: Record<string, string>;
 }): Promise<{ app: App; port: number }> {
-  const { clientDir, model, extra, cleanups, webui, slowThresholdMs, doc, rooms } = options;
+  const { clientDir, model, extra, cleanups, webui, doc, rooms } = options;
   const home = mkdtempSync(join(tmpdir(), 'aalis-e2e-webui-'));
   const minimal = await Promise.all(
     MINIMAL_BASE.map(async name => ((await import(name)) as { default: PluginDefinition }).default),
@@ -143,10 +142,7 @@ export async function webuiStack(options: {
   // 不是全局层
   const sections = Object.fromEntries(definitions.map(definition => [definition.name, {}]));
   const i18n = { language: ['zh-CN'], ...doc?.plugins?.[I18N] };
-  const { app } = hostedApp(
-    { ...doc, plugins: { ...sections, ...doc?.plugins, [I18N]: i18n }, logLevel: 'info' },
-    { slowThresholdMs },
-  );
+  const { app } = hostedApp({ ...doc, plugins: { ...sections, ...doc?.plugins, [I18N]: i18n }, logLevel: 'info' });
   cleanups.push(async () => {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -176,12 +172,8 @@ export async function webuiStack(options: {
     })),
   );
   await app.plugins.idle();
-  // 慢激活阈值调低时，忙的机器上基础插件也会超过阈值转入后台，idle 不等它们：逐个等到已激活
   for (const definition of definitions) {
-    await vi.waitFor(
-      () => expect(app.plugins.getPlugin(definition.name)?.state, `${definition.name} 未激活`).toBe('active'),
-      { timeout: 10_000 },
-    );
+    expect(app.plugins.getPlugin(definition.name)?.state, `${definition.name} 未激活`).toBe('active');
   }
   return { app, port };
 }

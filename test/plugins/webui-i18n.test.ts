@@ -522,18 +522,18 @@ describe('REST 回应按全局层的语言渲染', () => {
 describe('配置表单、校验问题与插件状态的原因按全局层的语言', () => {
   it('核心配置表单经 /api/config 按全局层的语言给出；没过校验时的说明也是', async () => {
     const { request, setLanguage } = await setup({ language: ['en'] });
-    const labels = async () => {
+    const label = async () => {
       const { schema } = await json(request('/api/config'));
-      return [schema.logLevel.label, schema.slowThresholdMs.label];
+      return schema.logLevel.label;
     };
-    expect(await labels()).toEqual(['Log level', 'Slow operation threshold (ms)']);
+    expect(await label()).toBe('Log level');
     const refused = await request('/api/config', { method: 'PUT', body: JSON.stringify({ logLevel: 'loud' }) });
     expect([refused.status, await refused.json()]).toEqual([
       400,
       { error: 'logLevel: not one of the options ("debug", "info", "warn", "error")' },
     ]);
     setLanguage(['zh-CN']);
-    expect(await labels()).toEqual(['日志等级', '慢操作阈值（毫秒）']);
+    expect(await label()).toBe('日志等级');
   });
 
   it('动作的输入字段与没过校验时的说明按全局层的语言', async () => {

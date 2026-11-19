@@ -81,7 +81,7 @@ export function createWorld(seed: number, profile: Profile) {
   const note = (line: string) => void trace.push(`${Date.now() - t0} ${line}`);
   const instances: Instance[] = [];
   const latest = new Map<string, Instance>();
-  /** 提供者撤下（手动撤回、转入后台）而此刻无人提供的服务：依赖它的插件收尾时拿不到它不算违例 */
+  /** 提供者手动撤回而此刻无人提供的服务：依赖它的插件收尾时拿不到它不算违例 */
   const lost = new Set<string>();
   let stopped = false;
   let inflight = 0;
@@ -92,15 +92,12 @@ export function createWorld(seed: number, profile: Profile) {
     const warn = (message: string, ...args: unknown[]) => {
       const text = [message, ...args].map(String).join(' ');
       note(`${scope}: ${text}`);
-      const held = /^插件 "p(\d+)" 激活超过/.exec(text);
-      if (held) lose(Number(held[1]));
     };
     return { debug() {}, info() {}, warn, error: warn, child: capture };
   };
   const app = createInspectableApp({
     logger: capture('app'),
     disposeTimeoutMs: TIMEOUT,
-    slowThresholdMs: 60,
   });
   const host = app.bind({ services });
   // 有不在退场的提供者才算找回：撤回自己报的变更到达时，退场中的提供者可能还没摘掉
@@ -149,7 +146,7 @@ export function createWorld(seed: number, profile: Profile) {
     const priority = r.int(3);
     const pr = stream(hash(seed, i));
     let gen = 0;
-    // strict 的清理都在宽限内；apply 可以慢到转入后台，但响应 abort
+    // strict 的清理都在宽限内；apply 可以超过宽限，但响应 abort
     const timing = (apply: boolean): Timing => {
       const x = pr.int(20);
       if (x < 8) return 'sync';

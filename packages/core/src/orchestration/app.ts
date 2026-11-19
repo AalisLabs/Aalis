@@ -27,18 +27,12 @@ export interface AppOptions {
    * 单个异步清理项（onDrain / onDispose 返回的 promise）的等待上限（毫秒），默认 5000。
    * 用于插件 unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径的 disposeAsync——网络类关闭（数据库/
    * 浏览器/MCP 连接）卡死时放弃等待该项、继续后续清理并 warn 点名。
-   * 也是停用、卸载、重启、停机撞上仍在初始化的插件，或后台激活的 required 依赖下线时的宽限：abort 它的
+   * 也是停用、卸载、重启、停机撞上仍在初始化的插件时的宽限：abort 它的
    * `lifecycle.signal` 后，自其收尾段开始至多再等这么久，到期仍未落定即不再等待。关完仍有工作没落定的旧实例停下之前，
    * 同一 id 不启动新实例（`getStatus()` 的 `lingering`）。该值不是整个停机的期限。
    * 传 0 表示不设限（负数与 `NaN` 同）；超过 2³¹−1（定时器的最大延迟）按 2³¹−1 计。
    */
   disposeTimeoutMs?: number;
-  /**
-   * 慢操作阈值（毫秒），默认 60000。插件激活超过它仍未完成：记一条 warn 点名，转入后台继续（它提供的服务在激活
-   * 完成前不对依赖方开放），重算接着处理后面的插件，此后不再提醒（后台状态看 `getStatus()` 的 `slow`）；就绪回调
-   * （`lifecycle.onReady`）单个超过它仍未返回：记 warn 点名，不再等它。传 0 表示不设限（负数与 `NaN` 同）；超过 2³¹−1 按 2³¹−1 计。
-   */
-  slowThresholdMs?: number;
   /**
    * 注入自定义 LogHub。多 App 沙盒 / 集成测试 / 嵌入多实例场景下
    * 可以传入 `new LogHub()`使每个 App 拥有独立的日志通道，不互相串台。
@@ -103,15 +97,13 @@ export class App {
       options.logger ?? new DefaultLogger('aalis', options.logLevel ?? 'info', options.logHub ?? LogHub.default),
     );
     // 定时器的最大延迟是 2³¹−1ms，更大的值（含 Infinity）会被运行时当成 1ms
-    const cap = (ms: number): number => Math.min(ms, 2 ** 31 - 1);
-    const disposeTimeoutMs = cap(options.disposeTimeoutMs ?? 5000);
-    const slowMs = cap(options.slowThresholdMs ?? 60_000);
+    const disposeTimeoutMs = Math.min(options.disposeTimeoutMs ?? 5000, 2 ** 31 - 1);
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
     this.#host = new ActivationHost(new ServiceContainer(), this.logger);
     const caps = this.#host.bind(this.#host.root, { provide });
 
     // 2. 插件管理器
-    this.#plugins = new PluginManager(this.#host, this.logger, disposeTimeoutMs, slowMs);
+    this.#plugins = new PluginManager(this.#host, this.logger, disposeTimeoutMs);
 
     // 3. 宿主服务：与内置五项同一登记规则（根激活、独占），只交出契约列出的方法
     caps.provide.use(appService, narrow(this, ['stop']), { exclusive: true });
@@ -152,8 +144,8 @@ export class App {
    * （unload/disable/bounce 的拆卸窗口）时，本次请求排队并入其收尾，
    * resolve 时激活可能尚未发生（排队不丢失——单飞排队见 recompute）。需要
    * 「激活已落定」的确定时机，调用后 `await app.plugins.idle()`（不得在插件
-   * apply/onDrain/onDispose 内这样做——互等，见 idle）。激活超过 `slowThresholdMs` 仍未完成的
-   * 插件转入后台（`activating`、`slow: true`），本方法与 idle 在阈值处返回，它落定后另触发一次重算。
+   * apply/onDrain/onDispose 内这样做——互等，见 idle）。apply 不返回的激活没有时限：等它的重算、本方法与 idle
+   * 都一直等，直到它被停用、卸载、重启或停机接手。
    *
    * @param definition 插件定义（definePlugin 的产物）
    * @param config     实例配置（纯对象，不传即 {}），原样生效：core 不合并默认值，也不读配置文档（那是宿主的事）
@@ -184,7 +176,7 @@ export class App {
 
   /**
    * 启动应用：等插件状态机静置，再跑就绪回调（`lifecycle.onReady`，见 LifecycleCap）。单飞：重入返回同一 Promise。
-   * 停机开始后（含停机完成后）调用记 warn 后直接返回；启动途中停机开始，进行中的 start 照常落定，还没轮到的回调不再跑。
+   * 停机开始后（含停机完成后）调用记 warn 后直接返回；启动途中停机开始，还没轮到的回调不再跑，进行中的 start 等在跑的那个回调落定后落定。
    *
    * 配置外部变更的热重载编排（diff + bounce）属宿主政策，由宿主自行接管。
    */
@@ -198,7 +190,7 @@ export class App {
 
   async #runStart(): Promise<void> {
     this.logger.info('正在启动...');
-    // 整体装好才算就绪：先等在飞的重算静置（转入后台的激活不等，它落定后自己跑就绪回调）
+    // 整体装好才算就绪：先等在飞的重算静置
     await this.#plugins.idle();
     await this.#plugins.ready();
     if (!this.#stopping) this.logger.info('启动完成');
@@ -212,7 +204,7 @@ export class App {
    *
    * 每次调用都返回完整停机的同一 Promise，包括清理期间的调用。清理回调与 onReady 回调不得 await 或返回该 Promise，否则
    * 会等待自身（至多等到 `disposeTimeoutMs` 后被放弃，为 0 时一直等）。
-   * 仍在初始化的插件在 `beginShutdown()` 冻结时即 abort，flight 不再等它；两个上限都为正数时停机总能结束。
+   * 仍在初始化的插件在 `beginShutdown()` 冻结时即 abort，flight 不再等它；`disposeTimeoutMs` 为正数时停机总能结束。
    */
   stop(): Promise<void> {
     // 同步启动：不能延后一轮微任务，否则 bounce 可能抢在 beginShutdown 前过闸

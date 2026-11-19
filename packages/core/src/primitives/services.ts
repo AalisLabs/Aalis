@@ -66,15 +66,11 @@ const NO_ENTRIES: readonly ServiceEntry[] = [];
  *   偏好指向的那家不在场就按下一级挑，回来后自动切回
  * - 经 provide 能力注册的条目带清理归属 owner，插件卸载时按它批量清理（unregisterByOwner）；
  *   contextId 只是逻辑身份（路由 / 显示 / 偏好），不参与清理，core 不规定它的格式
- * - 归属可暂不对外（hold，编排层对转入后台的激活使用）：解析类读口一律看不见它的条目，
- *   登记事实类读口（namesOf / hasEntry / getServiceNames / 独占冲突）照常看得见
  */
 export class ServiceContainer {
   #entries = new Map<string, ServiceEntry[]>();
   /** 偏好：service name → (消费者实例 id → contextId)；键 undefined 是全局偏好 */
   readonly #preferences = new Map<string, Map<string | undefined, string>>();
-  /** 暂不对外的清理归属（见 {@link hold}） */
-  readonly #held = new Set<symbol>();
 
   /**
    * 注册一个服务实例。容器只按名字存取，不认识类型——实现是否满足契约由服务描述符在
@@ -133,25 +129,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 暂不对外：该归属名下的条目照常登记、照常占独占位，但不参与解析（get / getAll / inspect / ownerOf），
-   * 直到 {@link release} 或整体摘除。返回该归属名下已有条目的服务名（它们此刻对外少了一个提供者）。
-   * @internal
-   */
-  hold(owner: symbol): string[] {
-    this.#held.add(owner);
-    return this.namesOf(owner);
-  }
-
-  /**
-   * 恢复对外：返回该归属名下有条目的服务名（它们此刻对外多了一个提供者）；未暂扣时返回空。
-   * @internal
-   */
-  release(owner: symbol): string[] {
-    return this.#held.delete(owner) ? this.namesOf(owner) : [];
-  }
-
-  /**
-   * 该归属名下有条目的服务名（登记事实：暂不对外的也算）
+   * 该归属名下有条目的服务名
    * @internal
    */
   namesOf(owner: symbol): string[] {
@@ -159,7 +137,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 该归属是否已以这个逻辑身份登记过该服务（登记事实：暂不对外的也算）
+   * 该归属是否已以这个逻辑身份登记过该服务
    * @internal
    */
   hasEntry(name: string, contextId: string, owner: symbol): boolean {
@@ -167,17 +145,11 @@ export class ServiceContainer {
   }
 
   /**
-   * 同名条目里不是以这个描述符登记的一条的逻辑身份（登记事实：暂不对外的也算）；没有则 undefined
+   * 同名条目里不是以这个描述符登记的一条的逻辑身份；没有则 undefined
    * @internal
    */
   rivalOf(name: string, descriptor: object): string | undefined {
     return this.#entries.get(name)?.find(entry => entry.descriptor !== descriptor)?.contextId;
-  }
-
-  /** 参与解析的条目：暂不对外的归属不算。没有暂扣时原样返回登记数组，不另分配 */
-  #visible(name: string): readonly ServiceEntry[] {
-    const list = this.#entries.get(name) ?? NO_ENTRIES;
-    return this.#held.size === 0 ? list : list.filter(entry => !this.#held.has(entry.owner));
   }
 
   /**
@@ -197,11 +169,11 @@ export class ServiceContainer {
   }
 
   /**
-   * 按该消费者的解析顺序排列的对外条目：选中的那一条在前（basis 是它的选中依据），其余保持优先级与位次
+   * 按该消费者的解析顺序排列的条目：选中的那一条在前（basis 是它的选中依据），其余保持优先级与位次
    * @internal
    */
   ranked(name: string, consumer?: string): { entries: readonly ServiceEntry[]; basis?: SelectionBasis } {
-    const list = this.#visible(name);
+    const list = this.#entries.get(name) ?? NO_ENTRIES;
     const [selected, basis] = this.#select(list, name, consumer) ?? [];
     if (selected === undefined || selected === list[0]) return { entries: list, basis };
     return { entries: [selected, ...list.filter(entry => entry !== selected)], basis };
@@ -213,7 +185,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 按清理归属移除本次激活注册的所有 entry（暂扣随之解除），返回摘掉了条目的服务名。
+   * 按清理归属移除本次激活注册的所有 entry，返回摘掉了条目的服务名。
    *
    * 按 owner 而非 contextId：同名激活（内部构造重名、拆卸在飞时同名新激活）各有各的
    * owner，互不误清。一个激活登记的多条（各带 entryId）同 owner，一并清掉。
@@ -228,11 +200,10 @@ export class ServiceContainer {
       if (list.length < before) removed.push(name);
       if (list.length === 0) this.#entries.delete(name);
     }
-    this.#held.delete(owner);
     return removed;
   }
 
-  /** 列出所有已登记的服务名，含暂不对外的归属名下的（登记事实） */
+  /** 列出所有已登记的服务名 */
   getServiceNames(): string[] {
     return [...this.#entries.keys()];
   }
@@ -246,19 +217,19 @@ export class ServiceContainer {
   }
 
   /**
-   * 此刻对外的全部提供者的清理归属（关停编排给声明了该服务的激活建边用）
+   * 此刻全部提供者的清理归属（关停编排给声明了该服务的激活建边用）
    * @internal
    */
   ownersOf(name: string): symbol[] {
-    return this.#visible(name).map(entry => entry.owner);
+    return (this.#entries.get(name) ?? NO_ENTRIES).map(entry => entry.owner);
   }
 
   /**
-   * 去掉 leaving 判为要走的归属的条目之后，该服务是否还有对外的提供者（重算预判连带退场用）
+   * 去掉 leaving 判为要走的归属的条目之后，该服务是否还有提供者（重算预判连带退场用）
    * @internal
    */
   survives(name: string, leaving: (owner: symbol) => boolean): boolean {
-    return this.#visible(name).some(entry => !leaving(entry.owner));
+    return (this.#entries.get(name) ?? NO_ENTRIES).some(entry => !leaving(entry.owner));
   }
 
   /** 只读登记元数据（不含实例），按该消费者的解析顺序（不给即全局口径）：展示与诊断用 */

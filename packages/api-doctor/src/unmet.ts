@@ -28,7 +28,7 @@ export type PluginSnapshot = Pick<
  * - `error`：根插件激活失败，`error` 是它的失败说明（{@link failureText}：挂了文字对象的取它，core 自己的失败按 code，其余是
  *   core 的摘要；失败的原值不在这里）；
  * - `disabled`：根插件已停用；
- * - `starting`：根插件在启动（激活中，含转入后台的慢激活；或它要的都在了、马上激活）。只是在等，不算缺；
+ * - `starting`：根插件在启动（激活中，或它要的都在了、马上激活）。只是在等，不算缺；
  * - `lingering`：根插件要的都在了，在等自己的旧实例停下（旧实例的清理超过宽限仍未落定），停下后就激活。也只是在等；
  * - `withdrawn`：根插件在运行，却没在提供 `service`（激活之后自己撤回了，例如模型全被删掉的模型插件）；
  * - `unprovided`：没有已装的插件声明提供 `service`；

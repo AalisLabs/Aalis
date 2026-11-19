@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   App,
-  type AppOptions,
   definePlugin,
   defineService,
   type Logger,
@@ -36,7 +35,7 @@ const microtask = async () => {
 };
 
 /** 一个已静置的 App 与它的 warn 记录 */
-async function world(options: Partial<AppOptions> = {}) {
+async function world() {
   const warns: string[] = [];
   const scoped = (scope: string): Logger => ({
     debug() {},
@@ -45,7 +44,7 @@ async function world(options: Partial<AppOptions> = {}) {
     error() {},
     child: name => scoped(`${scope}:${name}`),
   });
-  const app = new App({ logger: scoped('aalis'), ...options });
+  const app = new App({ logger: scoped('aalis') });
   apps.push(app);
   await app.plugins.idle();
   return { app, warns };
@@ -54,15 +53,14 @@ async function world(options: Partial<AppOptions> = {}) {
 const model = defineService<{ tag: string }>('watch-test:model');
 const other = defineService<{ tag: string }>('watch-test:other');
 
-/** 提供 model 的插件；apply 可异步（等 gate） */
-const provider = (name: string, gate?: Promise<void>) =>
+/** 提供 model 的插件 */
+const provider = (name: string) =>
   definePlugin({
     name,
     provides: [model],
     uses: { provide },
-    async apply({ provide }) {
+    apply({ provide }) {
       provide.use(model, { tag: name });
-      if (gate) await gate;
     },
   });
 
@@ -232,21 +230,6 @@ describe('选择层的 watch', () => {
     expect(calls).toBe(0);
     expect(warns).toEqual(['[aalis:p] 激活 "p" 已关闭，忽略 watch-test:model 的 watch']);
   });
-
-  it('提供者转入后台时不算上线，激活完成后上线才通知到新名单', async () => {
-    const { app } = await world({ slowThresholdMs: 20 });
-    const seen: string[][] = [];
-    const host = app.bind({ model: optional(model) });
-    host.model.watch(() => void seen.push(host.model.list().map(entry => entry.id)));
-    let release!: () => void;
-    void app.plugin(provider('slow', new Promise<void>(resolve => (release = resolve))));
-    await new Promise<void>(resolve => setTimeout(resolve, 40));
-    expect(app.plugins.getStatus()[0]).toMatchObject({ state: 'activating', slow: true });
-    expect(seen.at(-1), '转入后台后名单里没有它').toEqual([]);
-    release();
-    await tick();
-    expect(seen.at(-1)).toEqual(['slow']);
-  });
 });
 
 describe('plugins.watch', () => {
@@ -362,7 +345,7 @@ describe('plugins.watch', () => {
   });
 
   it('停机打断在飞的重算：那一轮也不通知', async () => {
-    const { app } = await world({ slowThresholdMs: 0 });
+    const { app } = await world();
     const seen: string[] = [];
     let stopping = false;
     app.plugins.watch(() => void seen.push(stopping ? '停机之后' : '停机之前'));
@@ -465,7 +448,7 @@ describe('订阅的摘除', () => {
   });
 
   it('plugins.watch 交出的来源：摘掉之后重算收敛不再通知它', async () => {
-    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), quiet), quiet, 1000, 1000);
+    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), quiet), quiet, 1000);
     let pokes = 0;
     let unhook = (): unknown => undefined;
     // 订阅方的替身：只接下来源，自己挂一个计数的通知

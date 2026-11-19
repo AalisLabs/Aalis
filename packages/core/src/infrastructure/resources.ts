@@ -78,13 +78,12 @@ export class Resources {
   }
 
   /**
-   * 就绪（由编排者在整体装好、本激活已激活时调用）：此刻已登记的回调按登记序逐个跑，单个至多等 limitMs（非正数不设限），
-   * 超过记 warn、转向下一个。返回时这些回调都已落定或已放弃等待。回调跑过即摘掉，再调一次不会重跑。
+   * 就绪（由编排者在整体装好、本激活已激活时调用）：此刻已登记的回调按登记序逐个跑、逐个等它落定。
+   * 回调跑过即摘掉，再调一次不会重跑。
    */
-  async ready(limitMs: number): Promise<void> {
+  async ready(): Promise<void> {
     this.#ready = true;
-    for (const hook of [...this.#readyHooks])
-      await awaitWithTimeout(this.#runReady(hook), limitMs, this.#timeout('等待 onReady 回调'));
+    for (const hook of [...this.#readyHooks]) await this.#runReady(hook);
   }
 
   /**

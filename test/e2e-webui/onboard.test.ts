@@ -118,12 +118,11 @@ async function fakeRegistry(): Promise<string> {
  * 启动运行时：没有模型的 minimal 档，市场的检索源是假的（首页的「开始使用」会去取市场）；extra 是装上后不一定能启动的
  * 测试插件，在 start 之前登记
  */
-async function start(extra: PluginDefinition[], options: { slowThresholdMs?: number } = {}) {
+async function start(extra: PluginDefinition[]) {
   const { app, port } = await webuiStack({
     clientDir: e2e.clientDir,
     extra: [],
     cleanups,
-    slowThresholdMs: options.slowThresholdMs,
     webui: { marketplaceRegistry: await fakeRegistry() },
   });
   for (const definition of extra) await app.plugin(definition, {});
@@ -176,6 +175,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   }, 90_000);
 
   it('需要处理：缺的服务沿链追到根，每个无法启动的插件计 1；没有提供者、成环各有写法；只在等别的插件启动的不计数、启动完转为运行', async () => {
+    const entered = deferred();
     const gate = deferred();
     cleanups.push(async () => gate.resolve());
     const slow = definePlugin({
@@ -184,23 +184,26 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       provides: [defineService<object>('zz-onboard-slow-svc')],
       uses: { provide },
       async apply({ provide }) {
-        provide.use(defineService<object>('zz-onboard-slow-svc'), {});
+        entered.resolve();
         await gate.promise;
+        provide.use(defineService<object>('zz-onboard-slow-svc'), {});
       },
     });
-    const stack = await start(
-      [
-        broken('zz-onboard-root', '链根', ['zz-onboard-c'], '打不开数据库'),
-        probe('zz-onboard-middle', '链中', ['zz-onboard-b'], ['zz-onboard-c']),
-        probe('zz-onboard-top', '链顶', [], ['zz-onboard-b']),
-        probe('zz-onboard-lonely', '孤儿', [], ['zz-onboard-nowhere']),
-        probe('zz-onboard-x', '环甲', ['zz-onboard-sx'], ['zz-onboard-sy']),
-        probe('zz-onboard-y', '环乙', ['zz-onboard-sy'], ['zz-onboard-sx']),
-        slow,
-        probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']),
-      ],
-      { slowThresholdMs: 50 },
-    );
+    const stack = await start([
+      broken('zz-onboard-root', '链根', ['zz-onboard-c'], '打不开数据库'),
+      probe('zz-onboard-middle', '链中', ['zz-onboard-b'], ['zz-onboard-c']),
+      probe('zz-onboard-top', '链顶', [], ['zz-onboard-b']),
+      probe('zz-onboard-lonely', '孤儿', [], ['zz-onboard-nowhere']),
+      probe('zz-onboard-x', '环甲', ['zz-onboard-sx'], ['zz-onboard-sy']),
+      probe('zz-onboard-y', '环乙', ['zz-onboard-sy'], ['zz-onboard-sx']),
+    ]);
+    // 慢启动的 apply 停在闸上、放行之后才提供服务：这次登记要等它返回才落定，不 await；耐心在等它启动。
+    // start 之后才登记：界面服务在就绪回调里等插件状态机静置后才监听，挂着的激活会让它一直不监听
+    const registering = stack.app.pluginAll([
+      { definition: slow, config: {} },
+      { definition: probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), config: {} },
+    ]);
+    await entered.promise;
     const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups, '/health');
     const block = `main ${aria('需要处理', 'region')}`;
     await page.waitForSelector(`${block} ${text('链顶')}`);
@@ -221,6 +224,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const patient = `nav[aria-label="插件"] a[href="/plugins/zz-onboard-patient"]`;
     expect(await (await page.waitForSelector(patient))?.evaluate(link => link.textContent)).toBe('耐心等待启动');
     gate.resolve();
+    await registering;
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent === '耐心', {}, patient);
 
     await page.locator(`nav[aria-label="插件"] a[href="/plugins/zz-onboard-top"]`).click();

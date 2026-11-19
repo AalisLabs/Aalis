@@ -4,9 +4,6 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   logLevelLabel: 'Log level',
   logLevelDescription: 'Log output level',
-  slowThresholdLabel: 'Slow operation threshold (ms)',
-  slowThresholdDescription:
-    'When a plugin is still activating after this long, a warning is logged and activation continues in the background; a single ready callback that runs longer is also warned about and no longer waited for. 0 means no limit. Takes effect after a restart',
   missing: 'required but not set',
   expectedGroup: 'expected an object (group), got {got}',
   expectedArray: 'expected an array, got {got}',

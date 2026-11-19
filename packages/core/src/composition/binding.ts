@@ -102,7 +102,7 @@ export function createSelection<P, B>(
     return targets.get(id)!;
   };
   const selected = target();
-  // list() 条目的句柄钉在那一条登记：它对外时访问转发给它，不对外时抛错；不再对外的在下次 list() 时退役，此后重新对外也不再转发
+  // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后抛错；已撤回的在下次 list() 时退役
   const listed = new Map<ServiceEntry, Target>();
   // follow 交给 attach 的句柄钉在挂上的这一条登记：同 id 换了新实例也打不到新的；这次挂载的清理落定之前一直可用
   const pin = (entry: ServiceEntry, attach: (handle: B) => FollowCleanup): FollowCleanup => {
@@ -166,7 +166,7 @@ export function createSelection<P, B>(
 
 /**
  * 一个目标：`use` 的是本插件选中的那一家（at 为 undefined），`of(id)` 的固定 id 那一家，钉住的是那一条登记本身（at 为
- * 登记：follow 的 retire 之前一直是它，list() 的另要它仍对外，即 listed）。交出此刻对应的那一条（current）、跟随它的入口
+ * 登记：follow 的 retire 之前一直是它，list() 的另要它还没撤回，即 listed）。交出此刻对应的那一条（current）、跟随它的入口
  * （follow，overlap 见 Follower）、bind 给它的业务句柄（business），以及退役（retire：钉住的目标失效，名下的跟随者收尾并
  * 退订，bind 经资源口登记的切断项与 track 一并撤掉）
  */

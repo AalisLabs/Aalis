@@ -52,7 +52,7 @@ export interface LifecycleCap {
   readonly id: string;
   /**
    * 这次激活的取消信号，用于中止 apply 里发起的长任务（`fetch(url, { signal })`、循环里查 `signal.aborted`）。
-   * 停用、卸载、重启接手，或后台激活的 required 依赖下线被拆时，apply 尚未完成的激活在关闭计划排定后立即 abort，
+   * 停用、卸载、重启接手（针对它，或针对它必需的提供者而连带到它）时，apply 尚未完成的激活在关闭计划排定后立即 abort，
    * 停机时在开始停机、冻结计划时即 abort；其余激活在各自的收尾段开始时 abort（`onDrain` 回调执行时已断）——依赖方先关时，提供者的信号
    * 仍未断。reason 为 name 是 `'AbortError'` 的 `DOMException`。监听器同步执行，不得抛错：宿主会把监听器的异常
    * 当成未捕获异常（runtime 因此退出进程）。
@@ -63,7 +63,7 @@ export interface LifecycleCap {
    * `App.start()` 等插件状态机静置后跑此刻已激活的插件与宿主根的就绪回调并等待；此后才激活的（启用、重启、热装，
    * 或所等的服务这时才上线）在自己激活成功后跑，`start()`、重算与 `plugins.idle()` 都不等它；本激活的就绪回调开始跑之后
    * 才登记的（含在回调里登记的），下一个微任务另跑，不排进这一趟，`start()` 不等它。
-   * 单个回调至多等 `slowThresholdMs`，超过记 warn、不再等它；抛错与拒绝只记在本激活名下，不影响别的回调与
+   * `start()` 等这些回调落定，没有时限；抛错与拒绝只记在本激活名下，不影响别的回调与
    * `start()`。退订的、本激活已开始关闭的不跑。在跑的回调算这次激活的在飞工作：关闭在收尾段之后等它落定，至多等
    * `disposeTimeoutMs`；要它随关闭尽早停下，在回调里看 `signal`。所以回调不得 await 会关掉本激活的管理动作与 `stop()`，
    * 等 `plugins.idle()`、等对别的插件的管理动作都要与 `signal` 赛跑（见 PluginManagerService 的 bounce 与 idle）。
@@ -130,7 +130,7 @@ export interface Services {
   /** 全局胜者。按名字查时没有类型可依凭，由调用方自行收窄 */
   get<K extends ServiceKey>(key: K): KeyedProvider<K> | undefined;
   all<K extends ServiceKey>(key: K): ServiceView<KeyedProvider<K>>[];
-  /** 当前有提供者的全部服务名（与 get / all / inspect 同一口径：转入后台且尚未完成激活的提供者不算） */
+  /** 当前有提供者的全部服务名 */
   names(): string[];
   /**
    * 只读登记元数据（不含实例）。给 `for`（插件实例 id）即按那个插件的解析顺序排列，每条带 selected，选中的那一条另带 basis，
@@ -162,7 +162,7 @@ export function coreProviders(
   const shared: Services = {
     get: <K extends ServiceKey>(key: K) => container.get<KeyedProvider<K>>(keyName(key)),
     all: <K extends ServiceKey>(key: K) => container.getAll<KeyedProvider<K>>(keyName(key)),
-    names: () => container.getServiceNames().filter(name => container.get(name) !== undefined),
+    names: () => container.getServiceNames(),
     inspect: (key, scope) => container.inspect(keyName(key), scope?.for),
     preferred: (key, scope) => container.getPreferred(keyName(key), scope?.for),
     prefer: (key, contextId, scope) => {

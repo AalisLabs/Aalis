@@ -19,9 +19,10 @@
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号：验证重启途中收到终止信号时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完
-//   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 提供 e2e-slow-svc，其 apply 延迟这么多毫秒（验证配置里的
-//                      慢操作阈值）；e2e-waiting 依赖 e2e-slow-svc 与没人提供的 e2e-missing-svc，e2e-patient 只依赖
-//                      e2e-slow-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
+//   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它），在就绪回调里才提供
+//                      e2e-ready-svc；e2e-late 依赖 e2e-ready-svc，于是到就绪相位才开始激活，apply 等到被接手才返回，声明提供的
+//                      e2e-late-svc 始终没有；e2e-waiting 依赖 e2e-late-svc 与没人提供的 e2e-missing-svc，e2e-patient 只依赖
+//                      e2e-late-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
 //                      （验证启动收敛后的告警：缺的沿链追到根，只在等的不算缺）
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。若 host-restart 在子命令模式下被错误提供，`restart`
@@ -103,22 +104,30 @@ const plugin = definePlugin({
 export default plugin;
 
 const applyMs = process.env.AALIS_E2E_APPLY_MS;
-const slowService = defineService<object>('e2e-slow-svc');
+const readyService = defineService<object>('e2e-ready-svc');
+const lateService = defineService<object>('e2e-late-svc');
 const slowPlugin = definePlugin({
   name: 'e2e-slow',
-  provides: [slowService],
-  uses: { provide },
-  async apply({ provide }) {
-    provide.use(slowService, {});
+  uses: { provide, lifecycle },
+  async apply({ provide, lifecycle }) {
     await new Promise<void>(r => setTimeout(r, Number(applyMs)));
+    lifecycle.use.onReady(() => void provide.use(readyService, {}));
+  },
+});
+const latePlugin = definePlugin({
+  name: 'e2e-late',
+  provides: [lateService],
+  uses: { lifecycle, ready: readyService },
+  async apply({ lifecycle }) {
+    await new Promise<void>(r => lifecycle.use.signal.addEventListener('abort', () => r()));
   },
 });
 const waitingPlugin = definePlugin({
   name: 'e2e-waiting',
-  uses: { slow: slowService, missing: defineService<object>('e2e-missing-svc') },
+  uses: { late: lateService, missing: defineService<object>('e2e-missing-svc') },
   apply() {},
 });
-const patientPlugin = definePlugin({ name: 'e2e-patient', uses: { slow: slowService }, apply() {} });
+const patientPlugin = definePlugin({ name: 'e2e-patient', uses: { late: lateService }, apply() {} });
 const brokenService = defineService<object>('e2e-broken-svc');
 const middleService = defineService<object>('e2e-middle-svc');
 const brokenPlugin = definePlugin({
@@ -140,7 +149,7 @@ const chainedPlugin = definePlugin({ name: 'e2e-chained', uses: { middle: middle
 const inline = [
   ...(applyMs === undefined
     ? [plugin]
-    : [plugin, slowPlugin, waitingPlugin, patientPlugin, brokenPlugin, middlePlugin, chainedPlugin]),
+    : [plugin, slowPlugin, latePlugin, waitingPlugin, patientPlugin, brokenPlugin, middlePlugin, chainedPlugin]),
   ...(mode === 'tty' ? [(await import('../../packages/plugin-cli/src/index.js')).default] : []),
 ];
 

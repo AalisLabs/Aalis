@@ -132,16 +132,17 @@ const unconfigured = definePlugin({
   },
 });
 
-/** 激活要等用例放行的提供者：超过慢激活阈值转入后台，依赖它的只是在等 */
+/** 激活停在用例放行的闸上、放行之后才提供服务的提供者：依赖它的只是在等 */
 const slowService = defineService<object>('zz-attention-slow-svc');
-function slowProvider(gate: Promise<void>) {
+function slowProvider(entered: () => void, gate: Promise<void>) {
   return definePlugin({
     name: 'zz-attention-slow',
     provides: [slowService],
     uses: { provide },
     async apply({ provide }) {
-      provide.use(slowService, {});
+      entered();
       await gate;
+      provide.use(slowService, {});
     },
   });
 }
@@ -165,8 +166,8 @@ const approval = (id: string, sessionId: string): Approval => ({
   state: 'pending',
 });
 
-async function start(extra: Parameters<App['plugin']>[0][] = [], options: { slowThresholdMs?: number } = {}) {
-  const app = new App({ logLevel: 'error', logger: silent, ...options });
+async function start(extra: Parameters<App['plugin']>[0][] = []) {
+  const app = new App({ logLevel: 'error', logger: silent });
   provideEvents(app);
   apps.push(app);
   const port = await freePort();
@@ -356,9 +357,12 @@ describe('「需要处理」的读口与 attention.changed', () => {
   });
 
   it('只在等别的插件启动的不算故障：不在列表里、不计数；插件列表照样给出在等谁', async () => {
+    const entered = deferred();
     const gate = deferred();
+    const { app, attention, row } = await start([patient, needy]);
+    const registering = app.plugin(slowProvider(entered.resolve, gate.promise), {});
     try {
-      const { attention, row } = await start([slowProvider(gate.promise), patient, needy], { slowThresholdMs: 20 });
+      await entered.promise;
       expect((await attention()).map(item => item.kind === 'plugin' && item.instance)).toEqual([needy.name]);
       expect(await row(patient.name)).toMatchObject({
         state: 'pending',
@@ -373,6 +377,7 @@ describe('「需要处理」的读口与 attention.changed', () => {
       });
     } finally {
       gate.resolve();
+      await registering;
     }
   });
 

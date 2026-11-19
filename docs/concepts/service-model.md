@@ -106,7 +106,7 @@ caps.provide.use(llm, handle, {
 写进 `uses` 之后，apply 里拿到的是选择层。required 与 optional 拿到的是**同一接口**——两者只差激活闸：required 缺席会让顶层插件 pending；optional 缺席不拦激活，到场后自动接上。
 
 - `use`：默认业务句柄，转发给本插件当前选中的那一家；`present`：此刻能否选到一家。
-- `list()`：全部对外可见的提供者（`ProviderEntry`），本插件选中的那一条在前，条目的 `use` 钉在那一条登记上。
+- `list()`：全部提供者（`ProviderEntry`），本插件选中的那一条在前，条目的 `use` 钉在那一条登记上。
 - `of(id)`：按 id 固定某一家的业务句柄。
 - `follow(attach)`：跟随选中的那一家建立有状态资源。
 - `watch(fn)`：提供者或选择可能变了时调用 `fn`，回调里重读 `list()`、`present`。
@@ -129,7 +129,7 @@ caps.provide.use(llm, handle, {
 
 `bounce(instanceId)`：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活。`updateConfig(instanceId, config)` 先换上新配置再按 `bounce` 重启；插件处于禁用态时只换上新配置、保持禁用，启用时按新配置激活。true 只说明请求已受理，激活是否落定看 `idle()`。停机进行中六个管理动作一律返回 false。
 
-关停以激活为单位，分收尾（drain）与关闭（close）两阶段。插件用别的插件的服务（声明的 required 与 optional，对外的全部提供者）：消费者整个 close 完，提供者才 drain。宿主根激活使用插件服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](../core/context.md)。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。
+关停以激活为单位，分收尾（drain）与关闭（close）两阶段。插件用别的插件的服务（声明的 required 与 optional，全部提供者）：消费者整个 close 完，提供者才 drain。宿主根激活使用插件服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](../core/context.md)。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。
 
 `App.stop()` 先冻结新增绑定并进入停机态，再排干在飞重算，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。单独 unload / disable / bounce 提供者时，正在用它的 required 消费者并入同批先收尾再关，收尾时提供者仍在；空档里不切到后备提供者。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关停边保护。
 

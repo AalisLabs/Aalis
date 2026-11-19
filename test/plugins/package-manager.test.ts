@@ -515,7 +515,7 @@ describe('install（只有一条路径：写根依赖）', () => {
     );
   });
 
-  it('读主实例状态前等重算落定；落定后仍在后台激活或在等依赖的，如实说明尚未激活', async () => {
+  it('读主实例状态前等重算落定；读到仍在激活或在等依赖的，如实说明尚未激活', async () => {
     const h = makeHarness({ registered: ['@scope/foo'], json: { [rootPkg]: {} } });
     // rescan 撞上在飞的重算时登记只排队：落定之前主实例是 pending，落定之后才转 error
     let settled = false;
@@ -532,7 +532,7 @@ describe('install（只有一条路径：写根依赖）', () => {
     });
 
     for (const [state, message] of [
-      ['activating', '已安装 @scope/foo，仍在激活（超过慢激活阈值，已转入后台），结果以插件列表为准'],
+      ['activating', '已安装 @scope/foo，仍在激活，结果以插件列表为准'],
       ['pending', '已安装 @scope/foo，尚未激活，正在等待 required 依赖满足'],
     ] as const) {
       h.deps.pluginStatus = () => [entry('@scope/foo', state)];
@@ -1591,66 +1591,71 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     expect(app.plugins.getPlugin(PROVIDER)?.state).toBe('active');
   });
 
-  it('唯一提供者只是在等上游慢激活：照样拦下（判在等读的是当前的服务名，宿主提供的服务算在）', async () => {
+  it('唯一提供者只是在等上游启动：照样拦下（判在等读的是当前的服务名，宿主提供的服务算在）', async () => {
     const UPSTREAM = 'audit-pm-slow-upstream';
     const PROVIDER = 'audit-pm-waiting-provider';
     const CONSUMER = 'audit-pm-waiting-consumer';
     const PAGE = '/abs-pm-waiting';
     const upstream = defineService<object>('audit-pm-upstream');
     const dep = defineService<object>('audit-pm-waiting-dep');
+    const entered = deferred<void>();
     const gate = deferred<void>();
-    const { app } = hostedApp({}, { slowThresholdMs: 20 });
+    const { app } = hostedApp();
     productionApps.push(app);
-    try {
-      const host = app.bind({ provide, services });
-      await app.plugin(
-        definePlugin({
-          name: UPSTREAM,
-          provides: [upstream],
-          uses: { provide },
-          async apply(caps) {
-            caps.provide.use(upstream, {});
-            await gate.promise;
-          },
-        }),
-        {},
-      );
-      await app.plugin(
-        definePlugin({
+    const host = app.bind({ provide, services });
+    await app.plugin(
+      definePlugin({
+        name: PROVIDER,
+        provides: [dep],
+        uses: { provide, upstream, hostConfig },
+        apply(caps) {
+          caps.provide.use(dep, {});
+        },
+      }),
+      {},
+    );
+    await app.plugin(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
+    provideLoadedSource(app);
+    host.provide.use(
+      defineService<object>('process'),
+      mockProcess({
+        [`${PAGE}/package.json`]: JSON.stringify({ dependencies: { [PROVIDER]: '^1.0.0' } }),
+        [`${PAGE}/node_modules/${PROVIDER}/package.json`]: JSON.stringify({
           name: PROVIDER,
-          provides: [dep],
-          uses: { provide, upstream, hostConfig },
-          apply(caps) {
-            caps.provide.use(dep, {});
-          },
+          keywords: ['aalis', 'aalis-plugin'],
         }),
-        {},
-      );
-      await app.plugin(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
-      provideLoadedSource(app);
-      host.provide.use(
-        defineService<object>('process'),
-        mockProcess({
-          [`${PAGE}/package.json`]: JSON.stringify({ dependencies: { [PROVIDER]: '^1.0.0' } }),
-          [`${PAGE}/node_modules/${PROVIDER}/package.json`]: JSON.stringify({
-            name: PROVIDER,
-            keywords: ['aalis', 'aalis-plugin'],
-          }),
-        }),
-      );
-      provideHostPaths(app, PAGE);
-      await app.plugins.register(packageManagerPlugin, {});
-      await app.plugins.idle();
-      expect(app.plugins.getPlugin(PROVIDER)?.state).toBe('pending');
-      const svc = host.services.use.get(packageManager);
-      if (!svc) throw new Error('package-manager 未就绪');
+      }),
+    );
+    provideHostPaths(app, PAGE);
+    await app.plugins.register(packageManagerPlugin, {});
+    await app.plugins.idle();
+    const svc = host.services.use.get(packageManager);
+    if (!svc) throw new Error('package-manager 未就绪');
 
+    // 上游的激活停在闸上，放行之后才提供服务
+    const registering = app.plugin(
+      definePlugin({
+        name: UPSTREAM,
+        provides: [upstream],
+        uses: { provide },
+        async apply(caps) {
+          entered.resolve();
+          await gate.promise;
+          caps.provide.use(upstream, {});
+        },
+      }),
+      {},
+    );
+    try {
+      await entered.promise;
+      expect(app.plugins.getPlugin(PROVIDER)?.state).toBe('pending');
       expect(svc.serviceDependents(PROVIDER)).toEqual([CONSUMER]);
       const r = await svc.uninstall(PROVIDER);
       expect(r.ok).toBe(false);
       expect(toSource(r.message)).toContain(CONSUMER);
     } finally {
       gate.resolve();
+      await registering;
     }
   });
 

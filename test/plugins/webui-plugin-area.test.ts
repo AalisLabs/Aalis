@@ -345,6 +345,33 @@ describe('重载', () => {
     }
   });
 
+  it('必需的提供者旧实例超过宽限仍未停下：依赖它的插件重载后，回执写明在等谁', async () => {
+    const w = world({}, {}, { disposeTimeoutMs: 20 });
+    const gate = deferred();
+    let applies = 0;
+    try {
+      await w.boot(
+        definePlugin({
+          name: 'zz-slowstop',
+          provides: [store],
+          uses: { provide, lifecycle },
+          apply({ provide, lifecycle }) {
+            provide.use(store, {});
+            if (++applies === 1) lifecycle.use.onDispose(() => gate.promise);
+          },
+        }),
+        definePlugin({ name: 'zz-dependent', uses: { store }, apply() {} }),
+      );
+      await w.app.plugins.bounce('zz-slowstop');
+      expect(await w.reload('zz-dependent')).toMatchObject({
+        status: 200,
+        body: { ok: true, message: '插件 zz-dependent 已重载；尚未激活：等待 zz-slowstop 的旧实例停下' },
+      });
+    } finally {
+      gate.resolve();
+    }
+  });
+
   it('已停用的插件不重载（409，说明先启用）；不存在的回 404', async () => {
     const w = world({ logLevel: 'error', plugins: { 'zz-off': {} }, disabledPlugins: ['zz-off'] });
     await w.boot(definePlugin({ name: 'zz-off', apply() {} }));

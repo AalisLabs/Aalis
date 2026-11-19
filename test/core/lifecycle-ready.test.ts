@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   App,
   type AppOptions,
@@ -15,7 +15,7 @@ import {
 //     宿主根排在这一趟的插件之后；
 //   - 此后才激活的（启用、重启、热装，或所等的服务这时才上线），在自己激活成功后跑，start()、重算与 idle() 不等它；
 //   - 已就绪之后才登记的，下一个微任务跑；
-//   - 单个回调至多等 slowThresholdMs；抛错、拒绝只记在该激活名下；
+//   - 抛错、拒绝只记在该激活名下；
 //   - 退订的、所属激活已开始关闭的不跑；在跑的回调算这次激活的在飞工作，关闭等它落定。
 // ════════════════════════════════════════════════════════════
 
@@ -52,7 +52,7 @@ function world(options: Partial<AppOptions> = {}) {
     error() {},
     child: name => scoped(`${scope}:${name}`),
   });
-  const app = new App({ logger: scoped('aalis'), slowThresholdMs: 30, ...options });
+  const app = new App({ logger: scoped('aalis'), ...options });
   apps.push(app);
   return { app, warns };
 }
@@ -184,47 +184,36 @@ describe('lifecycle.onReady：start() 里的次序与等待', () => {
     ]);
   });
 
-  it('单个回调超过 slowThresholdMs：点名告警、不再等它，后面的照常跑；它之后才到的拒绝照常记', async () => {
-    const { app, warns } = world();
-    const log: string[] = [];
-    let fail!: (err: Error) => void;
-    await app.plugin(
-      definePlugin({
-        name: 'hanging',
-        uses: { lifecycle },
-        apply({ lifecycle }) {
-          lifecycle.use.onReady(() => new Promise<void>((_, reject) => (fail = reject)));
-          lifecycle.use.onReady(() => void log.push('后一个'));
-        },
-      }),
-    );
-    await within(app.start(), 1000, 'start');
-    expect(log).toEqual(['后一个']);
-    expect(warns).toEqual(['[aalis:hanging] Resources "hanging": 等待 onReady 回调超过 30ms，放弃等待']);
-    fail(new Error('迟到的拒绝'));
-    await tick();
-    expect(warns[1]).toBe('[aalis:hanging] Resources "hanging": onReady 回调抛错，已忽略: Error: 迟到的拒绝');
-  });
-
-  it('阈值为 0：逐个等到回调返回，不告警', async () => {
-    const { app, warns } = world({ slowThresholdMs: 0 });
-    const log: string[] = [];
-    await app.plugin(
-      definePlugin({
-        name: 'p',
-        uses: { lifecycle },
-        apply({ lifecycle }) {
-          lifecycle.use.onReady(async () => {
-            await sleep(60);
-            log.push('慢的');
-          });
-          lifecycle.use.onReady(() => void log.push('后一个'));
-        },
-      }),
-    );
-    await within(app.start(), 1000, 'start');
-    expect(log).toEqual(['慢的', '后一个']);
-    expect(warns).toEqual([]);
+  it('等回调返回没有时限：十分钟才返回的回调照样等到，不告警', async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, warns } = world();
+      const log: string[] = [];
+      await app.plugin(
+        definePlugin({
+          name: 'p',
+          uses: { lifecycle },
+          apply({ lifecycle }) {
+            lifecycle.use.onReady(async () => {
+              await sleep(10 * 60_000);
+              log.push('慢的');
+            });
+            lifecycle.use.onReady(() => void log.push('后一个'));
+          },
+        }),
+      );
+      let started = false;
+      const starting = app.start().then(() => {
+        started = true;
+      });
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+      expect({ started, log, warns }).toEqual({ started: false, log: [], warns: [] });
+      await vi.advanceTimersByTimeAsync(1);
+      await starting;
+      expect({ log, warns }).toEqual({ log: ['慢的', '后一个'], warns: [] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('启动途中停机开始：还没轮到的回调不再跑，也不记「启动完成」', async () => {
@@ -316,30 +305,6 @@ describe('lifecycle.onReady：启动之后才激活的插件', () => {
     await sleep(10);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     expect(log).toEqual(['consumer']);
-  });
-
-  it('转入后台、还没激活完的插件：start() 不跑它的回调，它落定后自己跑', async () => {
-    const { app } = world();
-    const log: string[] = [];
-    let release!: () => void;
-    void app.plugin(
-      definePlugin({
-        name: 'background',
-        uses: { lifecycle },
-        async apply({ lifecycle }) {
-          lifecycle.use.onReady(() => void log.push('ready'));
-          await new Promise<void>(resolve => (release = resolve));
-          log.push('apply 落定');
-        },
-      }),
-    );
-    await within(app.start(), 1000, 'start');
-    expect(app.plugins.getStatus()[0]).toMatchObject({ state: 'activating', slow: true });
-    await tick();
-    expect(log, '还在初始化，不算就绪').toEqual([]);
-    release();
-    await tick();
-    expect(log).toEqual(['apply 落定', 'ready']);
   });
 
   it('重启出来的新实例再跑一次，每个实例只跑自己的', async () => {
@@ -516,7 +481,7 @@ describe('lifecycle.onReady：与关闭的关系', () => {
     });
 
   it('相位途中被重启、轮到时新实例的 apply 还没落定：回调等 apply 落定后才跑，apply 途中才登记的也一样', async () => {
-    const { app } = world({ slowThresholdMs: 0 });
+    const { app } = world();
     const log: string[] = [];
     let generation = 0;
     await app.pluginAll([
@@ -544,7 +509,7 @@ describe('lifecycle.onReady：与关闭的关系', () => {
   });
 
   it('相位途中被重启、新实例的 apply 随后失败：它的回调不跑', async () => {
-    const { app } = world({ slowThresholdMs: 0 });
+    const { app } = world();
     const log: string[] = [];
     let generation = 0;
     await app.pluginAll([
@@ -570,7 +535,7 @@ describe('lifecycle.onReady：与关闭的关系', () => {
   });
 
   it('相位途中被重启、轮到时新实例正在跑第一个回调：只有新实例跑，每个回调只跑一次，第二个等第一个落定', async () => {
-    const { app } = world({ slowThresholdMs: 0 });
+    const { app } = world();
     const log: string[] = [];
     let generation = 0;
     await app.pluginAll([
@@ -607,7 +572,7 @@ describe('lifecycle.onReady：与关闭的关系', () => {
   });
 
   it('停用撞上没跑完的回调：清理等它落定，新实例在它之后才激活', async () => {
-    const { app } = world({ slowThresholdMs: 0 });
+    const { app } = world();
     const log: string[] = [];
     let generation = 0;
     await app.plugin(
@@ -634,7 +599,7 @@ describe('lifecycle.onReady：与关闭的关系', () => {
   });
 
   it('回调超过 disposeTimeoutMs 仍没跑完：关闭不再等，旧实例记为 lingering，它停下之前同一 id 不激活', async () => {
-    const { app } = world({ slowThresholdMs: 0, disposeTimeoutMs: 20 });
+    const { app } = world({ disposeTimeoutMs: 20 });
     let release!: () => void;
     let applied = 0;
     await app.plugin(
@@ -660,7 +625,7 @@ describe('lifecycle.onReady：与关闭的关系', () => {
     expect(applied).toBe(2);
   });
 
-  it('回调卡住不影响 stop()', async () => {
+  it('回调卡住：start() 一直等着，stop() 照常结束', async () => {
     const { app } = world({ disposeTimeoutMs: 20 });
     await app.plugin(
       definePlugin({
@@ -669,7 +634,12 @@ describe('lifecycle.onReady：与关闭的关系', () => {
         apply: ({ lifecycle }) => void lifecycle.use.onReady(never),
       }),
     );
-    await within(app.start(), 1000, 'start');
+    let started = false;
+    void app.start().then(() => {
+      started = true;
+    });
+    await sleep(40);
+    expect(started).toBe(false);
     await within(app.stop(), 1000, 'stop');
   });
 });

@@ -610,7 +610,7 @@ interface ErrorResponse {
   applied?: true; // 改动已在运行态生效，只是没写进配置文件
 }
 interface OkResponse { ok: true }
-/** 管理动作的回执：message 写做成了什么；动作之后插件没落在预期状态（激活失败、仍在激活等）时也写在这里 */
+/** 管理动作的回执：message 写做成了什么；动作之后插件没落在预期状态（激活失败、在等依赖等）时也写在这里 */
 interface MessageResponse extends OkResponse { message: string }
 ```
 
@@ -653,7 +653,6 @@ interface PluginListItem {
   version?: string; // 已装的包的版本
   state: PluginState; // pending | activating | active | disabled | disposed | error
   error?: string;
-  slow?: boolean; // 激活超过慢激活阈值、已转入后台
   lingering?: boolean; // 旧实例超过宽限仍未停下：停下之前同一 id 不启动新实例
   self?: true; // 提供这个界面：不能从界面停用或卸载
   provides: string[];

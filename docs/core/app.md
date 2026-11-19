@@ -23,10 +23,9 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 | `logLevel` | `LogLevel` | 默认 Logger 的级别；缺省 `'info'`。注入了 `logger` 时不用 |
 | `logHub` | `LogHub` | 自定义日志通道；缺省=`LogHub.default`（进程级共享）。注入了 `logger` 时不用 |
 | `logger` | `Logger` | 自定义 Logger 实现；缺省=`DefaultLogger`（写入 logHub）。注入的与缺省的都由 App 包一层再用：日志方法抛错或返回被拒的 Promise 不传进 core 与插件，`child` 派生失败（抛错，或派生出的不是日志器）时沿用上一层，`app.logger` 也是包过的这层。插件的子日志器在登记时经 `child` 派生（每条通过定义与配置校验的登记一次），它的各次激活共用。插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。要按 App 固定日志时间戳，注入 `new DefaultLogger('aalis', level, hub, now)` |
-| `disposeTimeoutMs` | `number` | 单个异步清理项的等待上限（毫秒），默认 5000；也是停用、卸载、重启、停机撞上仍在初始化的插件，或后台激活的 required 依赖下线时 abort 后的宽限（见下文）。0=不设限 |
-| `slowThresholdMs` | `number` | 慢操作阈值（毫秒），默认 60000：插件激活超过它仍未完成即告警、转入后台；单个就绪回调（`lifecycle.onReady`）超过它即告警、不再等待。0=不设限 |
+| `disposeTimeoutMs` | `number` | 单个异步清理项的等待上限（毫秒），默认 5000；也是停用、卸载、重启、停机撞上仍在初始化的插件时 abort 后的宽限（见下文）。0=不设限 |
 
-两个时长上限超过 2³¹−1（定时器的最大延迟，约 24.8 天）时按 2³¹−1 计，`Infinity` 同样按它计；负数与 `NaN` 按不设限处理。
+`disposeTimeoutMs` 超过 2³¹−1（定时器的最大延迟，约 24.8 天）时按 2³¹−1 计，`Infinity` 同样按它计；负数与 `NaN` 按不设限处理。
 
 构造时：
 
@@ -64,21 +63,21 @@ life.use.onReady(() => log.use.info('已启动'));
 1. 等插件状态机静置（`plugins.idle()`）
 2. 跑此刻已激活的插件与宿主根的就绪回调（`lifecycle.onReady`）并等待
 
-单飞：重入返回同一 Promise。停机开始后（含停机完成后）调用记一条 warn 后直接返回；启动途中停机开始，进行中的 `start()` 照常落定，还没轮到的回调不再跑。App 只有一轮生命周期，要重新跑一轮就新建 App。
+单飞：重入返回同一 Promise。停机开始后（含停机完成后）调用记一条 warn 后直接返回；启动途中停机开始，还没轮到的回调不再跑，进行中的 `start()` 等在跑的那个回调落定后落定。App 只有一轮生命周期，要重新跑一轮就新建 App。
 
-单个回调至多等 `slowThresholdMs`，超过即 warn 点名（插件实例 id，宿主为 `root`），不再等它；抛错与拒绝只记在登记它的激活名下。`start()` 不等转入后台的插件激活：它们在自己的 `apply` 落定、激活成功后各自跑就绪回调。配置文档外部变更的热重载编排属宿主政策（runtime 的 `installConfigHotReload`），`start()` 不做。
+`start()` 等这些回调落定，没有时限；抛错与拒绝只记在登记它的激活名下。配置文档外部变更的热重载编排属宿主政策（runtime 的 `installConfigHotReload`），`start()` 不做。
 
 ### `app.stop()`
 
 单飞：重入返回同一 Promise。现序：
 
-1. 插件管理进入停机终态（内部的 beginShutdown，不在 `app.plugins` 的公开面上）：置停机态，把根激活与全部插件激活冻进一张计划（之后六个管理动作一律返回 false，排队中与新来的重算都不再跑；对这些激活的 `disposeAsync` 汇入该计划）。已静置时仍须先冻闸——`idle()` 会让出一轮微任务，同轮排队的 bounce 否则会在置位前过闸、留下 pending 幽灵。冻完后，`apply` 尚未完成的插件（在飞或后台）立即收到 `lifecycle.use.signal` 的 abort。这一步做完才记「正在停止...」：日志回调里发起的管理动作同样被拒，这些插件的取消监听器记的日志排在它之前
+1. 插件管理进入停机终态（内部的 beginShutdown，不在 `app.plugins` 的公开面上）：置停机态，把根激活与全部插件激活冻进一张计划（之后六个管理动作一律返回 false，排队中与新来的重算都不再跑；对这些激活的 `disposeAsync` 汇入该计划）。已静置时仍须先冻闸——`idle()` 会让出一轮微任务，同轮排队的 bounce 否则会在置位前过闸、留下 pending 幽灵。冻完后，`apply` 尚未完成的插件立即收到 `lifecycle.use.signal` 的 abort。这一步做完才记「正在停止...」：日志回调里发起的管理动作同样被拒，这些插件的取消监听器记的日志排在它之前
 2. `plugins.idle()`：排干在飞的 bounce / unload recompute；重算不再等已 abort 的激活
 3. 执行已冻的停机计划（内部的 stopAll）：逐项 drain / close，根激活也在这张计划里，返回时都已关完
 
 清理回调与就绪回调（`lifecycle.onReady`）不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等（至多等到 `disposeTimeoutMs` 后被放弃，为 0 时一直等）。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
 
-单个异步清理项的等待上限由 `AppOptions.disposeTimeoutMs` 控制，不是整个停机流程的总期限。仍在初始化的插件 abort 之后，自它的收尾段开始至多再等 `disposeTimeoutMs`，到期仍未落定就不再等待，停机继续。`slowThresholdMs` 与 `disposeTimeoutMs` 都为正数时 `stop()` 总能结束；`disposeTimeoutMs` 不设限时，永不落定的 `apply` 或清理项仍可能让它等待不返回。边规则见 [插件定义与能力](context.md)。
+单个异步清理项的等待上限由 `AppOptions.disposeTimeoutMs` 控制，不是整个停机流程的总期限。仍在初始化的插件 abort 之后，自它的收尾段开始至多再等 `disposeTimeoutMs`，到期仍未落定就不再等待，停机继续。`disposeTimeoutMs` 为正数时 `stop()` 总能结束；不设限时，永不落定的 `apply` 或清理项仍可能让它等待不返回。边规则见 [插件定义与能力](context.md)。
 
 ### `app.plugin(definition, config?, instanceId?, options?)`
 
@@ -87,7 +86,7 @@ life.use.onReady(() => log.use.info('已启动'));
 - `config` 原样生效：core 不合并默认值，也不读配置文档。入参会被拷贝（纯对象与普通数组逐层拷开，危险键 `__proto__` / `constructor` / `prototype` 跳过），调用方之后改它不影响实例；`Date`、`Map`、类实例等非纯对象按引用透传，调用方与插件都不要就地改它们。默认值回填是宿主政策：runtime 的 `withPluginConfigSync` 在登记前把 schema 派生默认值深合并进文档。
 - `options.disabled` 为 `true` 时以禁用态登记、不激活，之后经 `plugins.enable` 启用。core 不读禁用名单，由宿主按配置文档传入。
 
-resolve 语义 = 登记完成 + 尽力即时激活。有在飞 recompute 或管理动作的挂起段时本次请求排队，resolve 时激活可能尚未发生。需要「激活已落定」则 `await app.plugins.idle()`（不得在插件 apply / onDrain / onDispose 内）。激活超过 `slowThresholdMs` 仍未完成的插件转入后台，本方法与 `idle()` 在阈值处返回，见 [插件管理](plugin.md) 的慢激活一节。
+resolve 语义 = 登记完成 + 尽力即时激活。有在飞 recompute 或管理动作的挂起段时本次请求排队，resolve 时激活可能尚未发生。需要「激活已落定」则 `await app.plugins.idle()`（不得在插件 apply / onDrain / onDispose 内）。`apply` 不返回的激活没有时限，本方法与 `idle()` 一直等着，见 [插件管理](plugin.md) 的「激活没有时限」。
 
 ### `app.pluginAll(items)`
 

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   type App,
-  type AppOptions,
   definePlugin,
   defineService,
   type Logger,
@@ -21,7 +20,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 const apps: App[] = [];
 const releases: Array<() => void> = [];
-function world(options: Partial<AppOptions> = {}) {
+function world() {
   const errors: unknown[] = [];
   const debugs: string[] = [];
   const logger: Logger = {
@@ -35,7 +34,6 @@ function world(options: Partial<AppOptions> = {}) {
     logLevel: 'error',
     logger,
     disposeTimeoutMs: 0,
-    ...options,
   });
   apps.push(app);
   const host = app.bind({ provide, services });
@@ -278,69 +276,6 @@ describe('初始化期间 required 依赖消失', () => {
     expect([consumer(app).error, consumer(app).failure]).toEqual([undefined, undefined]);
     expect(errors).toEqual([]);
     expect(debugs.filter(message => message.includes('等待依赖恢复'))).toHaveLength(30);
-  });
-
-  it('转入后台的初始化连着 12 次在途中丢 required 依赖：每次被拆、回到 pending、依赖回来再装，不按次数停下', async () => {
-    const { app, host, errors, debugs } = world({ slowThresholdMs: 10, disposeTimeoutMs: 1000 });
-    let off = host.provide.use(dependency, { value: 1 });
-    let attempts = 0;
-    await app.plugin(
-      definePlugin({
-        name: 'consumer',
-        uses: { dependency },
-        async apply({ dependency }) {
-          if (++attempts > 12) return void dependency.use.value;
-          // 先转入后台，再让自己的 required 依赖下线，并让出一拍：重算在 apply 抛错之前就把它拆掉
-          await new Promise(resolve => setTimeout(resolve, 15));
-          off();
-          await null;
-          try {
-            dependency.use.value;
-          } catch (error) {
-            off = host.provide.use(dependencyDescriptor, { value: attempts });
-            throw error;
-          }
-        },
-      }),
-    );
-    const deadline = Date.now() + 5000;
-    while (consumer(app).state !== 'active' && Date.now() < deadline)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    await app.plugins.idle();
-    expect(attempts).toBe(13);
-    // 12 次都是转入后台之后被重算拆掉的：apply 随后抛出的不可用错误落在已被接手的激活上
-    expect(debugs.filter(message => message.includes('激活中止且已被接手'))).toHaveLength(12);
-    expect(consumer(app).state).toBe('active');
-    expect([consumer(app).error, consumer(app).failure]).toEqual([undefined, undefined]);
-    expect(errors).toEqual([]);
-  });
-
-  it('转入后台的初始化期间 required 依赖在同一拍里下线又换上新的：不拆，apply 跑完后转 active', async () => {
-    const { app, host, errors, debugs } = world({ slowThresholdMs: 10, disposeTimeoutMs: 1000 });
-    let off = host.provide.use(dependency, { value: 1 });
-    let attempts = 0;
-    let seen: number | undefined;
-    await app.plugin(
-      definePlugin({
-        name: 'consumer',
-        uses: { dependency },
-        async apply({ dependency }) {
-          attempts++;
-          // 先转入后台，再在同一拍里撤下依赖、换上新的：轮到重算时服务已经在了
-          await new Promise(resolve => setTimeout(resolve, 15));
-          off();
-          off = host.provide.use(dependencyDescriptor, { value: 2 });
-          seen = dependency.use.value;
-        },
-      }),
-    );
-    const deadline = Date.now() + 5000;
-    while (consumer(app).state !== 'active' && Date.now() < deadline)
-      await new Promise(resolve => setTimeout(resolve, 5));
-    await app.plugins.idle();
-    expect([attempts, seen, consumer(app).state]).toEqual([1, 2, 'active']);
-    expect(debugs.filter(message => message.includes('激活中止且已被接手'))).toEqual([]);
-    expect(errors).toEqual([]);
   });
 
   it.each(['disable', 'unload', 'stop'] as const)('%s 接管在飞初始化后，缺失错误不得抢回状态或重激活', async action => {

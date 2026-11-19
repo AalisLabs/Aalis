@@ -64,11 +64,9 @@ export default definePlugin({
 
 | 信号 | 触发 |
 | --- | --- |
-| provider 注册 | `provide.use(desc, impl)`；转入后台的激活完成时上线它登记的服务 |
-| provider 注销 | 激活撤回；激活超过 `slowThresholdMs` 转入后台时撤下它已登记的服务 |
+| provider 注册 | `provide.use(desc, impl)` |
+| provider 注销 | 激活撤回 |
 | 偏好切换 | 管理面的 `services.prefer` / `unprefer` |
-
-激活超过 `slowThresholdMs` 仍未完成的提供者在完成前不参与解析：`use` / `list()` / `services.get` 都看不到它登记的服务。阈值之前它在 `apply` 里登记的服务照常可见，转入后台时撤下，`follow` 随之交接回其余提供者。
 
 偏好切换不改变实例集合，只改变选中哪一家。`follow` 对三种信号都跟随选中的那一家。
 
@@ -140,7 +138,7 @@ export default definePlugin({
 
 编排按依赖形状分三种，不是一条无条件规则：
 
-- 插件用别的插件的服务（声明的 required 与 optional，含尚未访问的，在编排那一刻对外的全部提供者，不只是选中的那一家）：消费者整个 close 完，提供者才 drain。
+- 插件用别的插件的服务（声明的 required 与 optional，含尚未访问的，在编排那一刻的全部提供者，不只是选中的那一家）：消费者整个 close 完，提供者才 drain。
 - 根激活用插件的服务（宿主经 `app.bind` 绑定）：根 drain 先于该插件 close；根收尾时插件仍活着。到根 close 时插件已按归属关闭。
 - 插件用根激活登记的服务：不往排序图加边。归属保证插件 close 先于根 close，故插件 drain 时根仍活着。根若同时用这个插件的服务，上一条把根 drain 插在插件 close 之前，两笔收尾都能用到对方。
 

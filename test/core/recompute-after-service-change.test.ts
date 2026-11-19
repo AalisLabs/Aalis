@@ -3,7 +3,7 @@ import { App, definePlugin, defineService, lifecycle, provide, services } from '
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
 import { deferred } from '../helpers/deferred.js';
 
-// 不等结果的重算请求（服务变更、后台激活落定、旧实例停下）当场只记下，下一个微任务才跑；没事可做的那一遍在同步段里
+// 不等结果的重算请求（服务变更、旧实例停下）当场只记下，下一个微任务才跑；没事可做的那一遍在同步段里
 // 做完，不占着状态机。
 // - 登记的返回时机不取决于调用方看不见的状态：应用刚建好、宿主刚登记或撤回服务、刚改偏好之后，同一拍或隔几拍登记，
 //   返回时激活都已完成。
