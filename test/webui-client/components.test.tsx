@@ -649,23 +649,20 @@ describe('Menu', () => {
     { label: '删除', onSelect: remove, danger: true },
   ];
 
-  it('开着时有焦点的那一项没了（被摘掉，或按文字当标识的项换了字重新挂上）：焦点放到第一项上，不掉到页面上；别的项变了不抢焦点；按钮经 ref 交出来', () => {
-    const entry = { current: null as HTMLButtonElement | null };
+  it('开着时有焦点的那一项没了（被摘掉，或按文字当标识的项换了字重新挂上）：焦点放到第一项上，不掉到页面上；别的项变了不抢焦点', () => {
     const noop = () => {};
     const jobs = (count: number) => ({ label: `后台 ${count}`, onSelect: noop });
     const fixed = { label: '目录', id: 'dirs', onSelect: noop };
-    const { rerender } = render(<Menu label="更多" ref={entry} items={[items[0], jobs(1), fixed]} />);
-    const trigger = screen.getByRole('button', { name: '更多' });
-    expect(entry.current).toBe(trigger);
-    fireEvent.click(trigger);
+    const { rerender } = render(<Menu label="更多" items={[items[0], jobs(1), fixed]} />);
+    fireEvent.click(screen.getByRole('button', { name: '更多' }));
     const first = () => screen.getAllByRole('menuitem')[0];
     screen.getByRole('menuitem', { name: '后台 1' }).focus();
-    rerender(<Menu label="更多" ref={entry} items={[items[0], jobs(2), fixed]} />);
+    rerender(<Menu label="更多" items={[items[0], jobs(2), fixed]} />);
     expect(document.activeElement, '换了字重新挂上').toBe(first());
     screen.getByRole('menuitem', { name: '目录' }).focus();
-    rerender(<Menu label="更多" ref={entry} items={[items[0], jobs(3), fixed]} />);
+    rerender(<Menu label="更多" items={[items[0], jobs(3), fixed]} />);
     expect(document.activeElement, '别的项变了').toBe(screen.getByRole('menuitem', { name: '目录' }));
-    rerender(<Menu label="更多" ref={entry} items={[items[0], jobs(3)]} />);
+    rerender(<Menu label="更多" items={[items[0], jobs(3)]} />);
     expect(document.activeElement, '被摘掉').toBe(first());
   });
 

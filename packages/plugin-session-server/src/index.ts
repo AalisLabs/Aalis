@@ -34,8 +34,8 @@ import { createTurnControl } from './turns.js';
 // plugin-session-server — 会话协议的服务端（契约见 @aalis/api-session-protocol）
 //
 // owner 的客户端经传输层（WebUI 的 WebSocket 等）接到 sessionProtocol.connect。会话本身在 session-manager 里，
-// 本插件把它投影成会话列表（分区、分组、工作区的各组、状态、根会话的目录）、按 session:* 事件推增量，转发会话的增删改、工作区的
-// 登记与取消登记（目录经触及服务判）、会话附加目录的增删（经触及服务）与设置（会话设置的管理面：各插件声明的按会话字段与
+// 本插件把它投影成会话列表（分区、分组、工作区的各组与它们的目录、状态）、按 session:* 事件推增量，转发会话的增删改、工作区的
+// 登记与取消登记（目录经触及服务判）、工作区附加目录的增删（经触及服务）与设置（会话设置的管理面：各插件声明的按会话字段与
 // 会话之上的各层），设置、工作区或宿主配置文档变了推 session/config/changed，列本机文件夹给界面选目录，另记「我的」区的已读时间；
 // 订阅一个会话时给出快照，之后把 agent、工具与存档的事件拼成条目推送；条目里她发出的文件给本服务签发的下载句柄，
 // 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办。后台任务登记投影成列表与增量，
@@ -86,8 +86,8 @@ const uses = {
   /** 出帧里的文字对象按全局层的语言渲染；缺席时按原文 */
   i18n: optional(i18n),
   /**
-   * 登记工作区时判目录，根会话摘要里的主目录，增删会话的附加目录；缺席时 workspace/add、session/dirs/* 回 unsupported，
-   * 摘要不带目录
+   * 登记工作区时判目录，各组里的主目录，增删工作区的附加目录；缺席时 workspace/add、workspace/dirs/* 回 unsupported，
+   * 各组不带目录
    */
   reach: optional(reach),
 };
@@ -134,6 +134,7 @@ async function run(caps: Caps): Promise<void> {
       push([], []);
       configChanged();
     },
+    dirsChanged: () => push([], []),
     reach: caps.reach,
     platform: caps.platform,
     settings: caps.sessionSettings,
@@ -233,11 +234,10 @@ async function run(caps: Caps): Promise<void> {
   };
   for (const selection of [caps.agent, caps.checkpoint, caps.compression, caps.sessionSettings])
     selection.watch(refreshFeatures);
-  // 触及服务上下线时根会话的摘要多出或少掉 dirs，而界面收到 features/changed 只换功能位、不重取列表：有连接订阅着的会话
-  // 的摘要重推一遍（dirs 只显示在打开着的会话的头部；之后再订阅的，快照里本来就是最新的摘要）
+  // 触及服务上下线时工作区的各组多出或少掉 dirs，而界面收到 features/changed 只换功能位、不重取列表：各组重推一遍
   caps.reach.watch(() => {
     refreshFeatures();
-    push([...server.subscribedSessions()], []);
+    push([], []);
   });
 
   /**

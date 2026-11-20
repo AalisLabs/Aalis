@@ -16,7 +16,7 @@ import {
 
 // ════════════════════════════════════════════════════════════
 // 触及服务的目录判法：checkDir 依次判写法、存在且是目录、太宽、受保护、包住受保护的，先命中的为准，按真实路径判；能用时只交回
-// 真实路径，不能用时只交回带上路径的原因。addDir 判完这几条再判与这个会话已有的目录重叠，都过了才记到会话所在的场所上。
+// 真实路径，不能用时只交回带上路径的原因。addDir 判完这几条再判与这个场所已有的目录重叠，都过了才记到场所上。
 // ════════════════════════════════════════════════════════════
 
 let dirs: ReachDirs;
@@ -240,12 +240,12 @@ describe('checkDir', () => {
     const inside = dir(join(outside, 'onebot', 'private', OWNER_QQ));
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     expect(codeOf(await svc.checkDir(inside))).toBe('dirProtected');
-    expect(codeOf(await svc.addDir(webui, inside))).toBe('dirProtected');
+    expect(codeOf(await svc.addDir(sm.placeOf(webui), inside))).toBe('dirProtected');
     expect(refusalOf(await svc.checkDir(at('vol')))).toMatchObject({
       key: 'dirHoldsProtected',
       params: { inner: realpathSync(outside) },
     });
-    expect(codeOf(await svc.addDir(webui, at('vol')))).toBe('dirHoldsProtected');
+    expect(codeOf(await svc.addDir(sm.placeOf(webui), at('vol')))).toBe('dirHoldsProtected');
     expect(sm.getPlace(sm.placeOf(webui).key)?.extraRoots).toBeUndefined();
   });
 
@@ -282,18 +282,25 @@ describe('checkDir', () => {
   });
 });
 
-describe('addDir：再判与这个会话已有的目录重叠', () => {
-  it('项目工作区的会话：与主目录、附加目录、worktree 相同或互为上下级的拒、不写；子会话按根会话的记录判；不相干的记到会话所在的场所上；checkDir 不看会话', async () => {
+describe('addDir：再判与这个场所已有的目录重叠', () => {
+  it('项目工作区：与主目录、附加目录、场所里各根会话的 worktree（子会话里建的记在根会话上）相同或互为上下级的拒、不写；别的场所里会话的 worktree 不算；不相干的记到场所上；checkDir 不看场所', async () => {
     const home = dir(at('code', 'proj'));
     const extra = dir(at('extra', 'E'));
     const wt = dir(at('wt', 'W'));
-    for (const path of [home, extra, wt]) dir(join(path, 'sub'));
+    const besideWt = dir(at('wt-beside', 'B'));
+    const elsewhereWt = dir(at('wt-elsewhere', 'X'));
+    for (const path of [home, extra, wt, besideWt]) dir(join(path, 'sub'));
     const other = dir(at('other'));
     const { sm, svc } = await start();
     const session = await projectSession(sm, home);
-    await sm.setExtraRoots(session, [extra]);
-    await sm.addWorktree(session, wt);
-    const child = (await sm.createChildSession(session, {})).id;
+    // 同一个目录再登记交回同一个工作区：在它里面再建一个根会话
+    const beside = await projectSession(sm, home);
+    const elsewhere = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    const place = sm.placeOf(session);
+    await sm.setExtraRoots(place, [extra]);
+    await sm.addWorktree((await sm.createChildSession(session, {})).id, wt);
+    await sm.addWorktree(beside, besideWt);
+    await sm.addWorktree(elsewhere, elsewhereWt);
 
     const overlapping: [given: string, taken: string][] = [
       [home, home],
@@ -305,20 +312,23 @@ describe('addDir：再判与这个会话已有的目录重叠', () => {
       [wt, wt],
       [join(wt, 'sub'), wt],
       [at('wt'), wt],
+      [besideWt, besideWt],
+      [join(besideWt, 'sub'), besideWt],
+      [at('wt-beside'), besideWt],
     ];
-    for (const id of [session, child]) {
-      for (const [given, taken] of overlapping) {
-        const check = await svc.addDir(id, given);
-        expect(check, `${id} ${given}`).toEqual({
-          refusal: expect.objectContaining({ key: 'dirOverlaps', params: { path: given, other: taken } }),
-        });
-        expect(refusalOf(check)?.source).toContain(taken);
-        if (taken === wt) expect(refusalOf(check)?.source, '原因点到 worktree').toContain('worktree');
-      }
+    for (const [given, taken] of overlapping) {
+      const check = await svc.addDir(place, given);
+      expect(check, given).toEqual({
+        refusal: expect.objectContaining({ key: 'dirOverlaps', params: { path: given, other: taken } }),
+      });
+      expect(refusalOf(check)?.source).toContain(taken);
+      if (taken === wt || taken === besideWt)
+        expect(refusalOf(check)?.source, '原因点到 worktree').toContain('worktree');
     }
-    expect(sm.getPlace(sm.placeOf(session).key)?.extraRoots).toEqual([extra]);
-    expect(await svc.addDir(child, other)).toEqual({ path: other });
-    expect(sm.getPlace(sm.placeOf(session).key)?.extraRoots).toEqual([extra, other]);
+    expect(sm.getPlace(place.key)?.extraRoots).toEqual([extra]);
+    expect(await svc.addDir(place, elsewhereWt)).toEqual({ path: elsewhereWt });
+    expect(await svc.addDir(place, other)).toEqual({ path: other });
+    expect(sm.getPlace(place.key)?.extraRoots).toEqual([extra, elsewhereWt, other]);
     for (const [given] of overlapping) expect(await svc.checkDir(given), given).toEqual({ path: given });
   });
 
@@ -328,13 +338,15 @@ describe('addDir：再判与这个会话已有的目录重叠', () => {
     dir(paths.workspace);
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     const project = await projectSession(sm, home);
-    expect(codeOf(await svc.addDir(webui, paths.workspace)), '默认工作区的会话给它的主目录').toBe('dirProtected');
-    expect(codeOf(await svc.addDir(project, dirs.base)), '主目录的上级里有受保护的').toBe('dirHoldsProtected');
+    expect(codeOf(await svc.addDir(sm.placeOf(webui), paths.workspace)), '默认工作区给它的主目录').toBe('dirProtected');
+    expect(codeOf(await svc.addDir(sm.placeOf(project), dirs.base)), '主目录的上级里有受保护的').toBe(
+      'dirHoldsProtected',
+    );
   });
 });
 
 describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小写、数据卷的前缀', () => {
-  it('只差大小写的写法同样判中：受保护、包住受保护的、与会话已有的重叠', async () => {
+  it('只差大小写的写法同样判中：受保护、包住受保护的、与场所已有的重叠', async () => {
     // 磁盘上的名字与清单、登记的写法只差大小写
     dir(join(dirs.user, '.SSH', 'y'));
     dir(join(dirs.user, '.Config'));
@@ -344,7 +356,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     const session = await projectSession(sm, at('code', 'PROJ'));
     expect(codeOf(await svc.checkDir('~/.SSH/y'))).toBe('dirProtected');
     expect(codeOf(await svc.checkDir('~/.config'))).toBe('dirHoldsProtected');
-    expect(codeOf(await svc.addDir(session, join(proj, 'sub')))).toBe('dirOverlaps');
+    expect(codeOf(await svc.addDir(sm.placeOf(session), join(proj, 'sub')))).toBe('dirOverlaps');
     expect(await svc.checkDir(at('code', 'proj', 'SUB'))).toEqual({ path: join(proj, 'sub') });
   });
 
@@ -364,13 +376,13 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     expect(await svc.checkDir(VOLUME + proj)).toEqual({ path: proj });
     expect(await svc.checkDir(`${VOLUME}/usr`), '去掉前缀之后不是同一个目录的不换').toEqual({ path: `${VOLUME}/usr` });
 
-    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await svc.addDir(webui, VOLUME + proj)).toEqual({ path: proj });
-    expect(codeOf(await svc.addDir(webui, VOLUME + join(proj, 'sub')))).toBe('dirMissing');
+    const place = sm.placeOf((await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id);
+    expect(await svc.addDir(place, VOLUME + proj)).toEqual({ path: proj });
+    expect(codeOf(await svc.addDir(place, VOLUME + join(proj, 'sub')))).toBe('dirMissing');
     dir(join(proj, 'sub'));
-    expect(codeOf(await svc.addDir(webui, VOLUME + join(proj, 'sub')))).toBe('dirOverlaps');
-    expect(await svc.removeDir(webui, VOLUME + proj)).toBe(proj);
-    expect(sm.getPlace(sm.placeOf(webui).key)?.extraRoots).toBeUndefined();
+    expect(codeOf(await svc.addDir(place, VOLUME + join(proj, 'sub')))).toBe('dirOverlaps');
+    expect(await svc.removeDir(place, VOLUME + proj)).toBe(proj);
+    expect(sm.getPlace(place.key)?.extraRoots).toBeUndefined();
   });
 
   it('宿主给的数据目录是数据卷的写法：两种写法的默认工作区与数据目录照样受保护，装着数据目录的上级照样拒；加不进去，写短写法的 secrets.yaml 照样判宿主控制面', async () => {
@@ -383,7 +395,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     }
     expect(codeOf(await svc.checkDir(at('inst')))).toBe('dirHoldsProtected');
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(codeOf(await svc.addDir(webui, short))).toBe('dirProtected');
+    expect(codeOf(await svc.addDir(sm.placeOf(webui), short))).toBe('dirProtected');
     const credential = await svc.forCall(ownerTurn(webui));
     expect(await credential.require({ effect: 'write', path: join(short, 'secrets.yaml') })).toMatchObject({
       allowed: false,
@@ -407,10 +419,10 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     expect(await svc.checkDir(NOFOLLOW + proj)).toEqual({ path: proj });
     expect(await svc.checkDir(NOFOLLOW + VOLUME + proj), '两个前缀叠着').toEqual({ path: proj });
 
-    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await svc.addDir(webui, proj)).toEqual({ path: proj });
-    expect(codeOf(await svc.addDir(webui, NOFOLLOW + proj))).toBe('dirOverlaps');
-    expect(await svc.removeDir(webui, NOFOLLOW + proj)).toBe(proj);
+    const place = sm.placeOf((await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id);
+    expect(await svc.addDir(place, proj)).toEqual({ path: proj });
+    expect(codeOf(await svc.addDir(place, NOFOLLOW + proj))).toBe('dirOverlaps');
+    expect(await svc.removeDir(place, NOFOLLOW + proj)).toBe(proj);
   });
 
   it('宿主给的安装集是数据卷的写法：清单里按安装集拼的规则照样判中（同一部署下别的实例的数据目录、包的构建产物）', async () => {

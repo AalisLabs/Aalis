@@ -24,9 +24,9 @@ import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// /add-dir 与 /remove-dir 由触及插件登记，门槛是 restricted（2 级，默认只有 owner）：在哪个会话里敲，改的是它所在场所的
-// 附加目录（那里的会话共用）。/add-dir 经触及服务的 addDir 判了再写，不过就回原因、不写；/remove-dir 经 removeDir 按同一个目录找记下的那条。
-// 加了之后签发的凭据在工作区档可写这个目录。
+// /dir 一组由触及插件登记：/dir status、/dir add、/dir rm（点的写法同样认），门槛都是 restricted（2 级，默认只有 owner）：
+// 在哪个会话里敲，看与改的是它所在场所的附加目录（那里的会话共用）。/dir add 经触及服务的 addDir 判了再写，不过就回原因、
+// 不写；/dir rm 经 removeDir 按同一个目录找记下的那条。加了之后签发的凭据在工作区档可写这个目录。
 // ════════════════════════════════════════════════════════════
 
 const MEMBER = { platform: 'onebot', userId: '30001' };
@@ -82,7 +82,58 @@ async function start() {
   return { host, paths, sm, run, extraOf, setLevel, svc: host.reach.use };
 }
 
-describe('/add-dir', () => {
+describe('/dir 这一组', () => {
+  it('只敲 /dir：照指令分组的通常做法列出三条子指令；空格与点两种写法都认', async () => {
+    const extra = dir(join(dirs.base, 'code', 'proj'));
+    const { paths, sm, run, extraOf } = await start();
+    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    const listed = await run(OWNER_TURN, webui, 'dir');
+    for (const sub of ['status', 'add', 'rm']) expect(listed, sub).toContain(`- /dir ${sub}`);
+
+    expect(await run(OWNER_TURN, webui, `dir.add ${extra}`)).toBe(`已添加附加目录 ${extra}`);
+    expect(await run(OWNER_TURN, webui, 'dir.status')).toBe(`主目录：${paths.workspace}\n附加目录：\n${extra}`);
+    expect(await run(OWNER_TURN, webui, `dir.rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
+    expect(extraOf(webui)).toBeUndefined();
+  });
+
+  it('门槛：1 级的敲 /dir status、/dir add、/dir rm 都被拒，附加目录不变；2 级的能看能加能去', async () => {
+    const extra = dir(join(dirs.base, 'code', 'proj'));
+    const { host, run, extraOf, setLevel } = await start();
+    await recordRoom(host.events.use, GROUP);
+    setLevel(MEMBER, 1);
+    expect(await run(MEMBER, GROUP, 'dir status')).toContain('权限不足');
+    expect(await run(MEMBER, GROUP, `dir add ${extra}`)).toContain('权限不足');
+    expect(extraOf(GROUP)).toBeUndefined();
+    await run(OWNER_IM, GROUP, `dir add ${extra}`);
+    expect(await run(MEMBER, GROUP, `dir rm ${extra}`)).toContain('权限不足');
+    expect(extraOf(GROUP)).toEqual([extra]);
+
+    setLevel(MEMBER, 2);
+    expect(await run(MEMBER, GROUP, 'dir status')).toContain(extra);
+    expect(await run(MEMBER, GROUP, `dir rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
+    expect(extraOf(GROUP)).toBeUndefined();
+    expect(await run(MEMBER, GROUP, `dir add ${extra}`)).toBe(`已添加附加目录 ${extra}`);
+    expect(extraOf(GROUP)).toEqual([extra]);
+  });
+
+  it('找不到根会话的会话（父会话链断了的子会话）：/dir add 报错，哪个场所都不记；/dir rm 回「附加目录里没有」，别处的不动', async () => {
+    const [kept, fresh] = ['kept', 'fresh'].map(name => dir(join(dirs.base, 'code', name)));
+    const { sm, run, extraOf } = await start();
+    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    await run(OWNER_TURN, webui, `dir add ${kept}`);
+    const orphan = (await sm.createChildSession(webui, {})).id;
+    (sm.getSession(orphan) as { parentId?: string }).parentId = 'zz-gone';
+
+    const added = await run(OWNER_TURN, orphan, `dir add ${fresh}`);
+    expect(added).toContain('指令执行失败');
+    expect(added).toContain('找不到根会话');
+    expect(await run(OWNER_TURN, orphan, `dir rm ${kept}`)).toBe(`附加目录里没有 ${kept}`);
+    expect(sm.listPlaces().flatMap(place => place.extraRoots ?? [])).toEqual([kept]);
+    expect(extraOf(webui)).toEqual([kept]);
+  });
+});
+
+describe('/dir add', () => {
   it('owner 在群、私聊、WebUI 建的会话里加：写进会话所在场所的附加目录（真实路径），回话带真实路径；同一个工作区里终端建的会话用的是同一份；子会话里加写到根会话所在的场所上', async () => {
     const real = dir(join(dirs.base, 'code', 'proj'));
     const link = join(dirs.base, 'proj-link');
@@ -97,36 +148,18 @@ describe('/add-dir', () => {
       [webui, OWNER_TURN],
     ];
     for (const [sessionId, who] of rooms) {
-      expect(await run(who, sessionId, `add-dir ${link}`), sessionId).toBe(`已添加附加目录 ${real}`);
+      expect(await run(who, sessionId, `dir add ${link}`), sessionId).toBe(`已添加附加目录 ${real}`);
       expect(extraOf(sessionId), sessionId).toEqual([real]);
     }
     // 终端建的会话与 WebUI 建的同在默认工作区：加过的那一份它也有，再加一遍是重叠
     expect(extraOf('cli-default')).toEqual([real]);
-    expect(await run({ platform: 'cli', userId: 'console' }, 'cli-default', `add-dir ${link}`)).toContain('重叠');
+    expect(await run({ platform: 'cli', userId: 'console' }, 'cli-default', `dir add ${link}`)).toContain('重叠');
 
     const project = await projectSession(sm, dir(join(dirs.base, 'code', 'main')));
     const child = (await sm.createChildSession(project, {})).id;
-    expect(await run(OWNER_TURN, child, `add-dir ${real}`)).toBe(`已添加附加目录 ${real}`);
+    expect(await run(OWNER_TURN, child, `dir add ${real}`)).toBe(`已添加附加目录 ${real}`);
     expect(extraOf(project)).toEqual([real]);
     expect(extraOf(child), '子会话随根会话的场所').toEqual([real]);
-  });
-
-  it('门槛：1 级的敲 /add-dir、/remove-dir 被拒，附加目录不变；2 级的能加能去', async () => {
-    const extra = dir(join(dirs.base, 'code', 'proj'));
-    const { host, run, extraOf, setLevel } = await start();
-    await recordRoom(host.events.use, GROUP);
-    setLevel(MEMBER, 1);
-    expect(await run(MEMBER, GROUP, `add-dir ${extra}`)).toContain('权限不足');
-    expect(extraOf(GROUP)).toBeUndefined();
-    await run(OWNER_IM, GROUP, `add-dir ${extra}`);
-    expect(await run(MEMBER, GROUP, `remove-dir ${extra}`)).toContain('权限不足');
-    expect(extraOf(GROUP)).toEqual([extra]);
-
-    setLevel(MEMBER, 2);
-    expect(await run(MEMBER, GROUP, `remove-dir ${extra}`)).toBe(`已移除附加目录 ${extra}`);
-    expect(extraOf(GROUP)).toBeUndefined();
-    expect(await run(MEMBER, GROUP, `add-dir ${extra}`)).toBe(`已添加附加目录 ${extra}`);
-    expect(extraOf(GROUP)).toEqual([extra]);
   });
 
   it('校验不过：回原因，附加目录不变', async () => {
@@ -134,11 +167,11 @@ describe('/add-dir', () => {
     dir(join(extra, 'sub'));
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await run(OWNER_TURN, webui, 'add-dir ~')).toBe(`不能是用户主目录本身或根目录：${dirs.user}`);
+    expect(await run(OWNER_TURN, webui, 'dir add ~')).toBe(`不能是用户主目录本身或根目录：${dirs.user}`);
     expect(extraOf(webui)).toBeUndefined();
-    await run(OWNER_TURN, webui, `add-dir ${extra}`);
-    expect(await run(OWNER_TURN, webui, `add-dir ${join(extra, 'sub')}`)).toBe(
-      `${join(extra, 'sub')} 与这个会话的主目录、已有的附加目录或 worktree 重叠（${extra}）`,
+    await run(OWNER_TURN, webui, `dir add ${extra}`);
+    expect(await run(OWNER_TURN, webui, `dir add ${join(extra, 'sub')}`)).toBe(
+      `${join(extra, 'sub')} 与这里的主目录、已有的附加目录或会话的 worktree 重叠（${extra}）`,
     );
     expect(extraOf(webui)).toEqual([extra]);
   });
@@ -151,10 +184,10 @@ describe('/add-dir', () => {
     const same = (await sm.createSession({ name: 'same' }, { createdFrom: 'webui' })).id;
     const nested = await projectSession(sm, dir(join(dirs.base, 'code', 'other')));
     const replies = await Promise.all([
-      run(OWNER_TURN, same, `add-dir ${a}`),
-      run(OWNER_TURN, same, `add-dir ${a}`),
-      run(OWNER_TURN, nested, `add-dir ${a}`),
-      run(OWNER_TURN, nested, `add-dir ${sub}`),
+      run(OWNER_TURN, same, `dir add ${a}`),
+      run(OWNER_TURN, same, `dir add ${a}`),
+      run(OWNER_TURN, nested, `dir add ${a}`),
+      run(OWNER_TURN, nested, `dir add ${sub}`),
     ]);
     // 每个工作区只有一次回「已添加」：回了已添加的都在记录里
     const added = replies.filter(reply => reply.startsWith('已添加附加目录'));
@@ -165,43 +198,45 @@ describe('/add-dir', () => {
     const proj = dir(join(dirs.base, 'code', 'p'));
     const { run, extraOf } = await start();
     const unlisted = 'onebot:10000:group:77777';
-    expect(await run(OWNER_IM, unlisted, `add-dir ${proj}`)).toBe(`已添加附加目录 ${proj}`);
+    expect(await run(OWNER_IM, unlisted, `dir add ${proj}`)).toBe(`已添加附加目录 ${proj}`);
     expect(extraOf(unlisted)).toEqual([proj]);
   });
+});
 
-  it('不带参数：列出主目录与附加目录，没有附加目录时写「无」；子会话列根会话所在场所的', async () => {
+describe('/dir status', () => {
+  it('列出主目录与附加目录，没有附加目录时写「无」；子会话列根会话所在场所的', async () => {
     const [a, b] = ['a', 'b'].map(name => dir(join(dirs.base, 'code', name)));
     const { host, paths, sm, run } = await start();
     await recordRoom(host.events.use, GROUP);
     const groupHome = join(paths.places, 'onebot', 'group', '20001');
-    expect(await run(OWNER_IM, GROUP, 'add-dir')).toBe(`主目录：${groupHome}\n附加目录：无`);
-    await run(OWNER_IM, GROUP, `add-dir ${a}`);
-    await run(OWNER_IM, GROUP, `add-dir ${b}`);
+    expect(await run(OWNER_IM, GROUP, 'dir status')).toBe(`主目录：${groupHome}\n附加目录：无`);
+    await run(OWNER_IM, GROUP, `dir add ${a}`);
+    await run(OWNER_IM, GROUP, `dir add ${b}`);
     const child = (await sm.createChildSession(GROUP, {})).id;
     for (const id of [GROUP, child]) {
-      expect(await run(OWNER_IM, id, 'add-dir'), id).toBe(`主目录：${groupHome}\n附加目录：\n${a}\n${b}`);
+      expect(await run(OWNER_IM, id, 'dir status'), id).toBe(`主目录：${groupHome}\n附加目录：\n${a}\n${b}`);
     }
   });
 });
 
-describe('/remove-dir', () => {
+describe('/dir rm', () => {
   it('删一个已有的；删一个没有的回「附加目录里没有」；给主目录回同一句、什么都不变；磁盘上已经删掉的按列出的写法给也删得掉', async () => {
     const [a, b, c] = ['a', 'b', 'c'].map(name => dir(join(dirs.base, 'code', name)));
     const { paths, sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    await run(OWNER_TURN, webui, `add-dir ${a}`);
-    await run(OWNER_TURN, webui, `add-dir ${b}`);
+    await run(OWNER_TURN, webui, `dir add ${a}`);
+    await run(OWNER_TURN, webui, `dir add ${b}`);
 
-    expect(await run(OWNER_TURN, webui, `remove-dir ${a}`)).toBe(`已移除附加目录 ${a}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${a}`)).toBe(`已移除附加目录 ${a}`);
     expect(extraOf(webui)).toEqual([b]);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${c}`)).toBe(`附加目录里没有 ${c}`);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${paths.workspace}`)).toBe(`附加目录里没有 ${paths.workspace}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${c}`)).toBe(`附加目录里没有 ${c}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${paths.workspace}`)).toBe(`附加目录里没有 ${paths.workspace}`);
     expect(extraOf(webui)).toEqual([b]);
 
     rmSync(b, { recursive: true });
-    expect(await run(OWNER_TURN, webui, `remove-dir ${b}`)).toBe(`已移除附加目录 ${b}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${b}`)).toBe(`已移除附加目录 ${b}`);
     expect(extraOf(webui)).toBeUndefined();
-    expect(await run(OWNER_TURN, webui, 'add-dir')).toBe(`主目录：${paths.workspace}\n附加目录：无`);
+    expect(await run(OWNER_TURN, webui, 'dir status')).toBe(`主目录：${paths.workspace}\n附加目录：无`);
   });
 
   it('目录挪走、原处换成指过去的链接之后，照列出的写法删得掉', async () => {
@@ -209,10 +244,10 @@ describe('/remove-dir', () => {
     const moved = join(dir(join(dirs.base, 'vol')), 'proj');
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    await run(OWNER_TURN, webui, `add-dir ${proj}`);
+    await run(OWNER_TURN, webui, `dir add ${proj}`);
     renameSync(proj, moved);
     symlinkSync(moved, proj);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${proj}`)).toBe(`已移除附加目录 ${proj}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${proj}`)).toBe(`已移除附加目录 ${proj}`);
     expect(extraOf(webui)).toBeUndefined();
   });
 
@@ -223,12 +258,12 @@ describe('/remove-dir', () => {
     symlinkSync(kept, link);
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    for (const path of [gone, homeGone, kept]) await run(OWNER_TURN, webui, `add-dir ${path}`);
+    for (const path of [gone, homeGone, kept]) await run(OWNER_TURN, webui, `dir add ${path}`);
     for (const path of [gone, homeGone]) rmSync(path, { recursive: true });
 
-    expect(await run(OWNER_TURN, webui, `remove-dir ${gone}/`)).toBe(`已移除附加目录 ${gone}`);
-    expect(await run(OWNER_TURN, webui, 'remove-dir ~/gone')).toBe(`已移除附加目录 ${homeGone}`);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${link}`)).toBe(`已移除附加目录 ${kept}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${gone}/`)).toBe(`已移除附加目录 ${gone}`);
+    expect(await run(OWNER_TURN, webui, 'dir rm ~/gone')).toBe(`已移除附加目录 ${homeGone}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${link}`)).toBe(`已移除附加目录 ${kept}`);
     expect(extraOf(webui)).toBeUndefined();
   });
 
@@ -238,9 +273,9 @@ describe('/remove-dir', () => {
     symlinkSync(dirs.user, process.env.HOME);
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await run(OWNER_TURN, webui, 'add-dir ~/gone')).toBe(`已添加附加目录 ${homeGone}`);
+    expect(await run(OWNER_TURN, webui, 'dir add ~/gone')).toBe(`已添加附加目录 ${homeGone}`);
     rmSync(homeGone, { recursive: true });
-    expect(await run(OWNER_TURN, webui, 'remove-dir ~/gone')).toBe(`已移除附加目录 ${homeGone}`);
+    expect(await run(OWNER_TURN, webui, 'dir rm ~/gone')).toBe(`已移除附加目录 ${homeGone}`);
     expect(extraOf(webui)).toBeUndefined();
   });
 
@@ -250,13 +285,11 @@ describe('/remove-dir', () => {
       const [proj, gone] = ['Proj', 'Gone'].map(name => dir(join(dirs.base, 'code', name)));
       const { sm, run, extraOf } = await start();
       const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-      for (const path of [proj, gone]) await run(OWNER_TURN, webui, `add-dir ${path}`);
+      for (const path of [proj, gone]) await run(OWNER_TURN, webui, `dir add ${path}`);
       renameSync(proj, join(dirs.base, 'code', 'proj'));
       rmSync(gone, { recursive: true });
-      expect(await run(OWNER_TURN, webui, `remove-dir ${proj}`)).toBe(`已移除附加目录 ${proj}`);
-      expect(await run(OWNER_TURN, webui, `remove-dir ${join(dirs.base, 'code', 'gone')}`)).toBe(
-        `已移除附加目录 ${gone}`,
-      );
+      expect(await run(OWNER_TURN, webui, `dir rm ${proj}`)).toBe(`已移除附加目录 ${proj}`);
+      expect(await run(OWNER_TURN, webui, `dir rm ${join(dirs.base, 'code', 'gone')}`)).toBe(`已移除附加目录 ${gone}`);
       expect(extraOf(webui)).toBeUndefined();
     },
   );
@@ -266,11 +299,11 @@ describe('/remove-dir', () => {
     const moved = join(dir(join(dirs.base, 'vol')), 'proj');
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    await run(OWNER_TURN, webui, `add-dir ${proj}`);
+    await run(OWNER_TURN, webui, `dir add ${proj}`);
     renameSync(proj, moved);
     symlinkSync(moved, proj);
-    expect(await run(OWNER_TURN, webui, `add-dir ${moved}`)).toBe(`已添加附加目录 ${moved}`);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${proj}`)).toBe(`已移除附加目录 ${proj}`);
+    expect(await run(OWNER_TURN, webui, `dir add ${moved}`)).toBe(`已添加附加目录 ${moved}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${proj}`)).toBe(`已移除附加目录 ${proj}`);
     expect(extraOf(webui)).toEqual([moved]);
   });
 
@@ -281,7 +314,7 @@ describe('/remove-dir', () => {
     symlinkSync(dir(join(dirs.user, 'gone', 'x')), join(dirs.user, 'code', 'lnk2'));
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    await run(OWNER_TURN, webui, `add-dir ${b}`);
+    await run(OWNER_TURN, webui, `dir add ${b}`);
     for (const given of [
       `${join(dirs.user, 'code', 'lnk')}/../b`,
       '~/code/lnk/../b',
@@ -289,7 +322,7 @@ describe('/remove-dir', () => {
       '~/code/lnk2/../b',
       `${join(dirs.user, 'code', 'nope')}/../b`,
     ]) {
-      expect(await run(OWNER_TURN, webui, `remove-dir ${given}`), given).toBe(`附加目录里没有 ${given}`);
+      expect(await run(OWNER_TURN, webui, `dir rm ${given}`), given).toBe(`附加目录里没有 ${given}`);
     }
     expect(extraOf(webui)).toEqual([b]);
   });
@@ -299,24 +332,24 @@ describe('/remove-dir', () => {
     async () => {
       const odd = dir(join(dirs.base, 'code', 'a\\..'));
       const { sm, svc } = await start();
-      const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-      expect(await svc.addDir(webui, odd)).toEqual({ path: odd });
+      const place = sm.placeOf((await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id);
+      expect(await svc.addDir(place, odd)).toEqual({ path: odd });
       rmSync(odd, { recursive: true });
-      expect(await svc.removeDir(webui, odd)).toBe(odd);
-      expect(sm.getPlace(sm.placeOf(webui).key)?.extraRoots).toBeUndefined();
+      expect(await svc.removeDir(place, odd)).toBe(odd);
+      expect(sm.getPlace(place.key)?.extraRoots).toBeUndefined();
     },
   );
 
   it('同时加一批、去掉一批：最后记下的正好是原有的加上加成了的、减去去掉了的', async () => {
     const { sm, svc } = await start();
-    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    const place = sm.placeOf((await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id);
     const old = [0, 1, 2, 3, 4, 5].map(i => dir(join(dirs.base, 'old', String(i))));
     const fresh = [0, 1, 2, 3, 4, 5].map(i => dir(join(dirs.base, 'new', String(i))));
-    for (const path of old) await svc.addDir(webui, path);
+    for (const path of old) await svc.addDir(place, path);
     const results = await Promise.all(
       fresh.flatMap((path, i) => [
-        svc.addDir(webui, path).then(check => ({ added: 'path' in check ? path : undefined })),
-        svc.removeDir(webui, old[i]).then(removed => ({ removed })),
+        svc.addDir(place, path).then(check => ({ added: 'path' in check ? path : undefined })),
+        svc.removeDir(place, old[i]).then(removed => ({ removed })),
       ]),
     );
     const expected = new Set(old);
@@ -324,16 +357,17 @@ describe('/remove-dir', () => {
       if ('added' in result && result.added) expected.add(result.added);
       if ('removed' in result && result.removed) expected.delete(result.removed);
     }
-    expect(new Set(sm.getPlace(sm.placeOf(webui).key)?.extraRoots ?? [])).toEqual(expected);
+    expect(new Set(sm.getPlace(place.key)?.extraRoots ?? [])).toEqual(expected);
     expect(expected).toEqual(new Set(fresh));
   });
 
-  it('不在会话表里的会话：加的时候判过之后抛会话管理的错，去掉与写法不收的交回 undefined', async () => {
+  it('没有登记的工作区：加的时候判过之后抛错，去掉与写法不收的交回 undefined', async () => {
     const { svc } = await start();
     const proj = dir(join(dirs.base, 'code', 'p'));
-    await expect(svc.addDir('<不在表里>', proj)).rejects.toThrow('会话不存在');
-    expect(await svc.removeDir('<不在表里>', proj)).toBeUndefined();
-    expect(await svc.removeDir('<不在表里>', 'code/p')).toBeUndefined();
+    const none = { kind: 'workspace', key: 'workspace:zz-none' } as const;
+    await expect(svc.addDir(none, proj)).rejects.toThrow('workspace:zz-none');
+    expect(await svc.removeDir(none, proj)).toBeUndefined();
+    expect(await svc.removeDir(none, 'code/p')).toBeUndefined();
   });
 
   it('给记下的目录的下级或上级：不算同一个目录，什么都不去掉', async () => {
@@ -341,9 +375,9 @@ describe('/remove-dir', () => {
     const sub = dir(join(a, 'sub'));
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    await run(OWNER_TURN, webui, `add-dir ${a}`);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${sub}`)).toBe(`附加目录里没有 ${sub}`);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${join(dirs.base, 'code')}`)).toBe(
+    await run(OWNER_TURN, webui, `dir add ${a}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${sub}`)).toBe(`附加目录里没有 ${sub}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${join(dirs.base, 'code')}`)).toBe(
       `附加目录里没有 ${join(dirs.base, 'code')}`,
     );
     expect(extraOf(webui)).toEqual([a]);
@@ -354,20 +388,20 @@ describe('/remove-dir', () => {
     dir(join(dirs.base, 'code', 'my'));
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await run(OWNER_TURN, webui, `add-dir ${spaced}`)).toBe(
-      '未知子指令或多余参数：proj。输入 /help add-dir 查看用法。',
+    expect(await run(OWNER_TURN, webui, `dir add ${spaced}`)).toBe(
+      '未知子指令或多余参数：proj。输入 /help dir add 查看用法。',
     );
     expect(extraOf(webui)).toBeUndefined();
-    expect(await run(OWNER_TURN, webui, `add-dir "${spaced}"`)).toBe(`已添加附加目录 ${spaced}`);
+    expect(await run(OWNER_TURN, webui, `dir add "${spaced}"`)).toBe(`已添加附加目录 ${spaced}`);
     expect(extraOf(webui)).toEqual([spaced]);
 
-    const listed = (await run(OWNER_TURN, webui, 'add-dir')).split('\n').at(-1);
+    const listed = (await run(OWNER_TURN, webui, 'dir status')).split('\n').at(-1);
     expect(listed).toBe(dirWord(spaced, process.platform));
-    expect(await run(OWNER_TURN, webui, `remove-dir ${spaced}`)).toBe(
-      '未知子指令或多余参数：proj。输入 /help remove-dir 查看用法。',
+    expect(await run(OWNER_TURN, webui, `dir rm ${spaced}`)).toBe(
+      '未知子指令或多余参数：proj。输入 /help dir rm 查看用法。',
     );
     expect(extraOf(webui)).toEqual([spaced]);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${listed}`)).toBe(`已移除附加目录 ${spaced}`);
+    expect(await run(OWNER_TURN, webui, `dir rm ${listed}`)).toBe(`已移除附加目录 ${spaced}`);
     expect(extraOf(webui)).toBeUndefined();
   });
 
@@ -376,11 +410,9 @@ describe('/remove-dir', () => {
     const { sm, run } = await start();
     const { workspace } = sm.addWorkspace(spaced);
     const inside = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui', workspace: workspace.id })).id;
-    const [home] = (await run(OWNER_TURN, inside, 'add-dir')).split('\n');
+    const [home] = (await run(OWNER_TURN, inside, 'dir status')).split('\n');
     expect(home).toBe(`主目录：${dirWord(spaced, process.platform)}`);
-    expect(await run(OWNER_TURN, inside, `remove-dir ${home.slice('主目录：'.length)}`)).toBe(
-      `附加目录里没有 ${spaced}`,
-    );
+    expect(await run(OWNER_TURN, inside, `dir rm ${home.slice('主目录：'.length)}`)).toBe(`附加目录里没有 ${spaced}`);
   });
 
   it('附加目录是场所里的会话共用的：一个会话里加的，同一个工作区的另一个会话列得出、去得掉', async () => {
@@ -388,9 +420,9 @@ describe('/remove-dir', () => {
     const { paths, sm, run, extraOf } = await start();
     const one = (await sm.createSession({ name: 'one' }, { createdFrom: 'webui' })).id;
     const two = (await sm.createSession({ name: 'two' }, { createdFrom: 'webui' })).id;
-    await run(OWNER_TURN, one, `add-dir ${extra}`);
-    expect(await run(OWNER_TURN, two, 'add-dir')).toBe(`主目录：${paths.workspace}\n附加目录：\n${extra}`);
-    expect(await run(OWNER_TURN, two, `remove-dir ${extra}`)).toBe(`已移除附加目录 ${extra}`);
+    await run(OWNER_TURN, one, `dir add ${extra}`);
+    expect(await run(OWNER_TURN, two, 'dir status')).toBe(`主目录：${paths.workspace}\n附加目录：\n${extra}`);
+    expect(await run(OWNER_TURN, two, `dir rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
     expect(extraOf(one)).toBeUndefined();
   });
 
@@ -399,8 +431,8 @@ describe('/remove-dir', () => {
     const { sm, run, extraOf } = await start();
     const project = await projectSession(sm, dir(join(dirs.base, 'code', 'main')));
     const child = (await sm.createChildSession(project, {})).id;
-    await run(OWNER_TURN, project, `add-dir ${extra}`);
-    expect(await run(OWNER_TURN, child, `remove-dir ${extra}`)).toBe(`已移除附加目录 ${extra}`);
+    await run(OWNER_TURN, project, `dir add ${extra}`);
+    expect(await run(OWNER_TURN, child, `dir rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
     expect(extraOf(project)).toBeUndefined();
   });
 });
@@ -440,7 +472,7 @@ describe('加了就生效', () => {
     const { sm, run, svc } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     expect((await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(false);
-    await run(OWNER_TURN, webui, `add-dir ${extra}`);
+    await run(OWNER_TURN, webui, `dir add ${extra}`);
     expect((await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(true);
   });
 });

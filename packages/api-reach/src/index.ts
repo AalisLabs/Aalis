@@ -9,8 +9,8 @@
  *   工具边界与沙箱用同一份；
  * - `sandboxPolicyOf` 按触及生成沙箱策略；
  * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具从调用上下文取得后转交；
- * - 触及服务 `reach`：按一次工具调用签发凭据，给出会话的主目录（`homeOf`）；
- * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给会话增删附加目录（`addDir`、`removeDir`）。
+ * - 触及服务 `reach`：按一次工具调用签发凭据，给出场所的主目录（`homeOf`）；
+ * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给场所增删附加目录（`addDir`、`removeDir`）。
  *
  * 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段。由调用方取好再交进来。
  * `checkDir`、`addDir`、`removeDir` 例外：收的是人给的写法。
@@ -659,6 +659,15 @@ export function isReachCredential(value: unknown): value is ReachCredential {
 /** 判目录的结果：能用时是真实路径；不能用时是写给人看的原因（哪一条、带上路径） */
 export type DirCheck = { readonly path: string } | { readonly refusal: TextRef };
 
+/**
+ * 场所：种类与场所键，与会话管理的场所同形（按结构写在这里，本包不依赖会话管理）。不收裸的场所键：房间的会话 id 本身拆得成
+ * 窗口键，把会话 id 当场所键传进来会悄悄算出别的文件夹
+ */
+interface Place {
+  readonly kind: 'window' | 'workspace';
+  readonly key: string;
+}
+
 export interface ReachService {
   /**
    * 按一次工具调用签发凭据：主体取权限服务的 principalOf，场所、附加目录与 worktree 取会话管理里的记录。没有本地效果的调用拿到
@@ -666,22 +675,25 @@ export interface ReachService {
    * 它的场所，签发的凭据没有本地效果
    */
   forCall(call: OriginTurn): Promise<ReachCredential>;
-  /** 会话的主目录：它所属场所的文件夹，子会话随根会话。按此刻的场所现算；文件夹不保证已经建出 */
-  homeOf(sessionId: string): string;
+  /**
+   * 场所的主目录：窗口是按窗口键的三段算出的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录。按此刻登记的工作区
+   * 现算；窗口键拆不成三段、工作区对不上任何登记着的工作区时抛错。文件夹不保证已经建出
+   */
+  homeOf(place: Place): string;
   /** 判人给的一个目录能不能当项目工作区，只判不写 */
   checkDir(given: string): Promise<DirCheck>;
   /**
-   * 给这个会话加一个附加目录：先照项目工作区的各条判，再判与这个会话的主目录、它所在场所已有的附加目录或根会话的
-   * worktree 重叠；都过了就把真实路径记到会话所在的场所上（同一个场所里的会话共用）。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。会话不在会话表里时，
-   * 判过之后记不上去，抛错
+   * 给场所加一个附加目录：先照项目工作区的各条判，再判与场所的主目录、已有的附加目录或场所里各根会话的 worktree 重叠；
+   * 都过了就把真实路径记到场所上（场所里的会话共用）。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。给不出主目录
+   * 或记不上（工作区没有登记）时，判过之后抛错
    */
-  addDir(sessionId: string, given: string): Promise<DirCheck>;
+  addDir(place: Place, given: string): Promise<DirCheck>;
   /**
-   * 去掉这个会话所在场所的一个附加目录：人给的写法（`~` 换成用户主目录）与记下的哪几条是同一个目录就去掉哪几条；没有写法对得上的，
+   * 去掉场所的一个附加目录：人给的写法（`~` 换成用户主目录）与记下的哪几条是同一个目录就去掉哪几条；没有写法对得上的，
    * 再拿它现在的真实路径找；写法里有 `..` 时不按写法比，只按真实路径找。交回去掉的第一条记下的写法，没有对得上的为
    * undefined。路径比较在 macOS 与 Windows 上不分大小写
    */
-  removeDir(sessionId: string, given: string): Promise<string | undefined>;
+  removeDir(place: Place, given: string): Promise<string | undefined>;
 }
 
 /** 调用型服务：业务层就是提供者的形状 */

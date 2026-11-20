@@ -87,19 +87,14 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
     },
   });
 
-/** 以插件提供触及服务（只用到判目录与摘要里的主目录）：停用它即触及服务下线 */
+/** 以插件提供触及服务（只用到判目录与各组里的主目录，主目录一律是 /zz-home）：停用它即触及服务下线 */
 const REACH_PLUGIN = 'zz-reach';
-/** 替身被问过主目录的会话，按先后 */
-const homeAsked: string[] = [];
 const reachPlugin = (checkDir: ReachService['checkDir']) =>
   definePlugin({
     name: REACH_PLUGIN,
     uses: { provide },
     apply: ({ provide }) => {
-      const homeOf: ReachService['homeOf'] = id => {
-        homeAsked.push(id);
-        return '/zz-home';
-      };
+      const homeOf: ReachService['homeOf'] = () => '/zz-home';
       provide.use(reach, { checkDir, homeOf } as Partial<ReachService> as never);
     },
   });
@@ -1076,6 +1071,8 @@ describe('工作区', () => {
   /** 原样交回写法的替身：要用真的文件夹时 */
   const asIs: ReachService['checkDir'] = async given => ({ path: given });
   const DEFAULT_GROUP = { key: 'workspace:default', name: '默认工作区' };
+  /** 触及服务在时各组带的目录：替身的主目录，没有附加目录 */
+  const DIRS = { home: '/zz-home', extra: [] };
 
   it('sessions/list 带 workspaces：默认工作区在前，其后按登记先后；会话数含各级子会话与已归档的，空记录的根会话与没取名的工作区会话算在默认工作区，房间不算；不受分区、搜索与分页影响', async () => {
     const { host, server, sm } = await setup();
@@ -1119,29 +1116,19 @@ describe('工作区', () => {
 
     const { workspace } = await c.call('workspace/add', { path: '/zz/proj' });
     const added = sm.listWorkspaces()[1];
-    expect(workspace).toEqual({ key: `workspace:${added.id}`, name: 'proj', root: '/zz-real/zz/proj', sessions: 0 });
+    expect(workspace).toEqual({
+      key: `workspace:${added.id}`,
+      name: 'proj',
+      root: '/zz-real/zz/proj',
+      sessions: 0,
+      dirs: DIRS,
+    });
     expect(c.notifications('sessions/changed')).toEqual([
-      { upserts: [], removes: [], groups: [], workspaces: [{ ...DEFAULT_GROUP, sessions: 0 }, workspace] },
+      { upserts: [], removes: [], groups: [], workspaces: [{ ...DEFAULT_GROUP, sessions: 0, dirs: DIRS }, workspace] },
     ]);
     expect(await c.call('workspace/add', { path: '/zz/proj' })).toEqual({ workspace });
     expect(sm.listWorkspaces()).toHaveLength(2);
     expect(c.notifications('sessions/changed')).toHaveLength(1);
-  });
-
-  it('sessions/list 只给交回的这一页问主目录（主目录由触及服务按场所现算，筛选与排序用不到）；每一页的行照样都带目录', async () => {
-    const { server, sm } = await setup({ checkDir: asIs });
-    const ids: string[] = [];
-    for (const name of ['a', 'b', 'c']) ids.push((await sm.createSession({ name }, { createdFrom: 'webui' })).id);
-    const c = client(server());
-    await c.init();
-    homeAsked.length = 0;
-    const first = await c.call('sessions/list', { limit: 1 });
-    expect(homeAsked).toEqual(first.sessions.map(row => row.id));
-    expect(first.sessions.map(row => row.dirs)).toEqual([{ home: '/zz-home', extra: [] }]);
-    const rest = await c.call('sessions/list', { limit: 2, cursor: first.nextCursor });
-    expect(homeAsked.slice(1)).toEqual(rest.sessions.map(row => row.id));
-    expect([...first.sessions, ...rest.sessions].map(row => row.id).sort()).toEqual([...ids].sort());
-    expect(rest.sessions.every(row => row.dirs?.home === '/zz-home')).toBe(true);
   });
 
   it('workspace/add：这个目录的工作区正在取消登记时回参数错误，原因带上目录', async () => {
@@ -1215,7 +1202,7 @@ describe('工作区', () => {
     await c.call('workspace/remove', { key: workspace.key });
     const changes = c.notifications('sessions/changed');
     expect(changes.flatMap(change => change.removes).sort()).toEqual([root.id, child.id, old.id].sort());
-    expect(changes.at(-1)?.workspaces).toEqual([{ ...DEFAULT_GROUP, sessions: 1 }]);
+    expect(changes.at(-1)?.workspaces).toEqual([{ ...DEFAULT_GROUP, sessions: 1, dirs: DIRS }]);
     expect([root, child, old].map(s => sm.getSession(s.id))).toEqual([undefined, undefined, undefined]);
     expect(sm.getSession(kept.id)).toBeDefined();
     expect(readFileSync(join(dir, 'notes.txt'), 'utf8')).toBe('<留着>');
@@ -1244,7 +1231,9 @@ describe('工作区', () => {
     const err = await c.fail('workspace/remove', { key: workspace.key });
     expect(err).toMatchObject({ code: RPC_ERROR_CODES.internalError, message: '<清理失败>' });
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
-    expect(c.notifications('sessions/changed').at(-1)?.workspaces).toEqual([{ ...DEFAULT_GROUP, sessions: 0 }]);
+    expect(c.notifications('sessions/changed').at(-1)?.workspaces).toEqual([
+      { ...DEFAULT_GROUP, sessions: 0, dirs: DIRS },
+    ]);
   });
 
   it('取消登记做完之前：各组里照样列着它、会话数随删除递减，根会话已经摘掉、还没删到的子会话哪一组都不算；在它里面建会话、再取消登记一次都回 not-found，原因写它正在取消登记；第二次取消登记不推送', async () => {

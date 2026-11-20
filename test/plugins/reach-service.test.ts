@@ -248,14 +248,14 @@ describe('主目录、附加目录与档位', () => {
     const sm = host.sessionManager.use;
     const extra = dir(join(dirs.base, 'code', 'shared'));
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await svc.addDir(webui, extra)).toEqual({ path: extra });
+    expect(await svc.addDir(sm.placeOf(webui), extra)).toEqual({ path: extra });
     expect((await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.txt'))).toBe(true);
     // 不在会话表里的会话按 placeOf 也是默认工作区，但没有根会话：不取这一份
     const cred = await svc.forCall({ ...ownerTurn('zz-not-in-table'), ...OWNER_TURN });
     expect(cred.allows('write', join(extra, 'a.txt'))).toBe(false);
   });
 
-  it('主目录（homeOf）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
+  it('主目录（homeOf，按会话所在的场所取）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
     const { host, paths, sm, svc, webui } = await start();
     const GROUP_B = 'onebot:20000:group:20001';
     for (const id of [GROUP, GROUP_B, MEMBER_DM, OWNER_DM]) await recordRoom(host.events.use, id);
@@ -284,7 +284,7 @@ describe('主目录、附加目录与档位', () => {
     };
     const homes: Record<string, string> = {};
     for (const id of Object.keys(expected)) {
-      homes[id] = svc.homeOf(id);
+      homes[id] = svc.homeOf(sm.placeOf(id));
       expect((await svc.forCall(ownerTurn(id))).home, id).toBe(homes[id]);
     }
     expect(homes).toEqual(expected);
@@ -296,15 +296,15 @@ describe('主目录、附加目录与档位', () => {
     await pluginsSettled(app);
     const id = 'onebot:10000:group:20009';
     await sm.ensureSession(id);
-    expect(svc.homeOf(id)).toBe(paths.workspace);
+    expect(svc.homeOf(sm.placeOf(id))).toBe(paths.workspace);
 
     await recordRoom(host.events.use, id);
     expect(sm.getSession(id)?.originChat, '补记了来源字段').toBeDefined();
-    expect(svc.homeOf(id)).toBe(join(paths.places, 'onebot', 'group', '20009'));
+    expect(svc.homeOf(sm.placeOf(id))).toBe(join(paths.places, 'onebot', 'group', '20009'));
   });
 
   it('窗口键的各段转义之后才拼进主目录：目标里有 ..、分隔符与大写时，主目录仍在 places 里', async () => {
-    const { host, paths, svc } = await start();
+    const { host, paths, sm, svc } = await start();
     const id = 'zz-room';
     await host.events.use.emit('inbound:message', {
       sessionId: id,
@@ -314,7 +314,52 @@ describe('主目录、附加目录与档位', () => {
       content: '<占位>',
     });
     await new Promise<void>(resolve => setImmediate(resolve));
-    expect(svc.homeOf(id)).toBe(join(paths.places, 'onebot', 'group', '_002e_002e_002f_002e_002e_002f_0058'));
+    expect(svc.homeOf(sm.placeOf(id))).toBe(
+      join(paths.places, 'onebot', 'group', '_002e_002e_002f_002e_002e_002f_0058'),
+    );
+  });
+
+  it('homeOf 给不出主目录时抛错，不落回默认工作区目录：窗口键拆不成三段，工作区对不上任何登记着的工作区（键不对、已取消登记、拿窗口键当工作区）', async () => {
+    const { sm, svc } = await start();
+    const proj = dir(join(dirs.base, 'code', 'proj'));
+    const { workspace } = sm.addWorkspace(proj);
+    const removed = `workspace:${workspace.id}`;
+    expect(svc.homeOf({ kind: 'workspace', key: removed })).toBe(proj);
+    await sm.removeWorkspace(workspace.id);
+    for (const place of [
+      { kind: 'window', key: 'zz-not-a-window' },
+      { kind: 'window', key: 'workspace:zz:1' },
+      { kind: 'workspace', key: 'workspace:zz-none' },
+      { kind: 'workspace', key: removed },
+      { kind: 'workspace', key: 'onebot:group:20001' },
+    ] as const) {
+      expect(() => svc.homeOf(place), place.key).toThrow(place.key);
+    }
+  });
+
+  it('homeOf、addDir、removeDir 收的是场所，不收会话 id（编译期）', async () => {
+    const { svc } = await start();
+    const misuse = () => [
+      // @ts-expect-error 收的是场所（种类与场所键），不是会话 id
+      svc.homeOf(GROUP),
+      // @ts-expect-error 同上
+      svc.addDir(GROUP, '/zz'),
+      // @ts-expect-error 同上
+      svc.removeDir(GROUP, '/zz'),
+    ];
+    expect(misuse).toBeTypeOf('function');
+  });
+
+  it('场所的种类与键对不上：addDir 抛错、removeDir 交回 undefined，那个键的场所上记着的附加目录不动', async () => {
+    const { host, sm, svc } = await start();
+    await recordRoom(host.events.use, GROUP);
+    const window = sm.placeOf(GROUP);
+    const [notes, more] = ['notes', 'more'].map(name => dir(join(dirs.base, 'code', name)));
+    await sm.setExtraRoots(window, [notes]);
+    const wrong = { kind: 'workspace', key: window.key } as const;
+    await expect(svc.addDir(wrong, more)).rejects.toThrow();
+    expect(await svc.removeDir(wrong, notes)).toBeUndefined();
+    expect(sm.getPlace(window.key)?.extraRoots).toEqual([notes]);
   });
 
   it('owner 的 IM 私聊与 WebUI 的会话：主目录各是自己场所的文件夹、都可写，主目录以外的判定相同', async () => {
@@ -380,7 +425,7 @@ describe('主目录、附加目录与档位', () => {
       await recordRoom(host.events.use, GROUP);
       const shared = join(paths.workspace, 'shared');
       mkdirSync(shared, { recursive: true });
-      await sm.setExtraRoots(GROUP, [shared]);
+      await sm.setExtraRoots(sm.placeOf(GROUP), [shared]);
       const cred = await svc.forCall(ownerTurn(GROUP));
       expect(cred.allows('write', join(shared, 'a.md'))).toBe(true);
       expect(outerWritable(cred)).toBe(false);
@@ -394,7 +439,7 @@ describe('主目录、附加目录与档位', () => {
       await recordRoom(host.events.use, GROUP);
       const shared = join(real, 'workspace', 'shared');
       mkdirSync(shared, { recursive: true });
-      await sm.setExtraRoots(GROUP, [shared]);
+      await sm.setExtraRoots(sm.placeOf(GROUP), [shared]);
       expect(outerWritable(await svc.forCall(ownerTurn(GROUP)))).toBe(false);
     });
 
@@ -412,7 +457,7 @@ describe('主目录、附加目录与档位', () => {
       const docs = join(proj, 'docs');
       mkdirSync(docs);
       await recordRoom(host.events.use, GROUP);
-      await sm.setExtraRoots(GROUP, [docs]);
+      await sm.setExtraRoots(sm.placeOf(GROUP), [docs]);
       for (const id of [await projectSession(sm, proj), GROUP]) {
         const cred = await svc.forCall(ownerTurn(id));
         expect(cred.allows('write', join(own, 'objects', 'ab')), id).toBe(true);
@@ -427,7 +472,7 @@ describe('主目录、附加目录与档位', () => {
       const sub = join(paths.workspace, 'sub');
       mkdirSync(sub, { recursive: true });
       await recordRoom(host.events.use, GROUP);
-      await sm.setExtraRoots(GROUP, [sub]);
+      await sm.setExtraRoots(sm.placeOf(GROUP), [sub]);
       const cred = await svc.forCall(ownerTurn(GROUP));
       expect(cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
       expect(outerWritable(cred)).toBe(false);
@@ -444,7 +489,7 @@ describe('主目录、附加目录与档位', () => {
     const main = join(dirs.base, 'code', 'main');
     const wt = join(dirs.base, 'code', 'main-wt-a');
     const common = gitRepo(main, wt);
-    await sm.setExtraRoots(webui, [docs]);
+    await sm.setExtraRoots(sm.placeOf(webui), [docs]);
     await sm.addWorktree(webui, wt);
     const cred = await svc.forCall(ownerTurn(webui));
     expect(cred.allows('write', join(docs, 'a.md'))).toBe(true);
@@ -955,7 +1000,7 @@ describe('窗口文件夹', () => {
     await recordRoom(host.events.use, GROUP);
     const child = (await sm.createChildSession(GROUP, {})).id;
     for (const id of [GROUP, child]) {
-      expect(svc.homeOf(id), id).toBe(join(paths.places, 'onebot', 'group', '20001'));
+      expect(svc.homeOf(sm.placeOf(id)), id).toBe(join(paths.places, 'onebot', 'group', '20001'));
       expect((await svc.forCall(ownerTurn(id))).exec, id).toBe('sandbox');
     }
     expect(existsSync(join(paths.places, 'onebot', 'group', '20001'))).toBe(false);

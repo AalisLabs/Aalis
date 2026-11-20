@@ -195,9 +195,8 @@ describe('坏数据只坏它自己', () => {
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }, added.workspace]);
   });
 
-  it('父会话不在表里的子会话：给它写附加目录与 worktree 抛错', async () => {
+  it('父会话不在表里的子会话：给它记 worktree 抛错', async () => {
     const { sm } = await setup({ 'session-orphan': record('session-orphan', { parentId: 'session-gone' }) });
-    await expect(sm.setExtraRoots('session-orphan', ['/zz-x'])).rejects.toThrow('父会话链断了');
     await expect(sm.addWorktree('session-orphan', '/zz-wt')).rejects.toThrow('父会话链断了');
   });
 

@@ -31,6 +31,7 @@ import { useSessionActions } from './actions';
 import { useSessionList } from './live-list';
 import { useMine } from './mine';
 import { BackgroundStatus, SessionStatus, statusOf } from './status';
+import { dirsLabel } from './WorkspaceDirs';
 import { useWorkspaceActions, workspaceHints, workspaceLabel } from './workspaces';
 import './SessionList.css';
 
@@ -153,7 +154,7 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
 
 /**
  * 「工作区」一块：一个工作区一组，默认工作区在最上，其后按服务端给的先后；组里是场所是它的会话，没有场所的（空记录）归默认
- * 工作区。标题行右侧是新建工作区，触及服务在（功能位 workspaces）才有。新建与取消登记的两个对话框不在这里（见
+ * 工作区。标题行右侧是新建工作区，触及服务在（功能位 workspaces）才有。新建、目录与取消登记的对话框不在这里（见
  * WorkspaceActionsProvider），这里只打开它们。同名的项目工作区各带一个区分段（见 workspaceHints）
  */
 function Workspaces({ sessions, workspaces }: { sessions: SessionSummary[]; workspaces: WorkspaceGroup[] }) {
@@ -173,6 +174,7 @@ function Workspaces({ sessions, workspaces }: { sessions: SessionSummary[]; work
           hint={hints.get(workspace.key)}
           label={workspaceLabel(workspace, hints)}
           sessions={sessions.filter(s => (s.place?.key ?? home) === workspace.key)}
+          onDirs={() => actions.dirs(workspace.key)}
           onRemove={() => actions.remove(workspace.key)}
         />
       ))}
@@ -196,24 +198,31 @@ function GroupAttention({ count }: { count: number }) {
 /**
  * 一个工作区的一组：组头是折叠开关（名字、同名时的区分段 hint 与没归档的根会话数写在一行里；宽度不够时先不写会话数，
  * 名字与区分段平分宽度、各自省尾巴（短的那个不到一半时整段留着），见 SessionList.css；项目工作区悬停写登记的目录）、在这个工作区里新建会话，
- * 组里有需要处理的会话时写出个数（与房间组同一个写法）；项目工作区另有「更多」里的取消登记；加号、「更多」与组里列表的读屏名用 label（同名的带着区分段），折叠开关的读屏名取自它的内容（名字、区分段与会话数）。组默认展开，折叠记在左栏里（左栏卸下、离开会话区再回来就回到展开）
+ * 组里有需要处理的会话时写出个数（与房间组同一个写法）；「更多」里是目录（这一组带目录时，即触及服务在时）与项目工作区的取消登记，两样都没有时不画；加号、「更多」与组里列表的读屏名用 label（同名的带着区分段），折叠开关的读屏名取自它的内容（名字、区分段与会话数）。组默认展开，折叠记在左栏里（左栏卸下、离开会话区再回来就回到展开）
  */
 function WorkspaceItem({
   workspace,
   hint,
   label,
   sessions,
+  onDirs,
   onRemove,
 }: {
   workspace: WorkspaceGroup;
   hint?: string;
   label: string;
   sessions: SessionSummary[];
+  onDirs(): void;
   onRemove(): void;
 }) {
   const [open, setOpen] = useState(true);
   const navigate = useNavigate();
-  const { name, root } = workspace;
+  const { name, root, dirs } = workspace;
+  // 「目录」那一项的文字随附加目录数变：给它一个不变的标识，菜单开着时有焦点的它不算没了
+  const more = [
+    ...(dirs ? [{ id: 'dirs', label: dirsLabel(dirs), onSelect: onDirs }] : []),
+    ...(root === undefined ? [] : [{ label: tr('unregisterWorkspace'), danger: true, onSelect: onRemove }]),
+  ];
   return (
     <div>
       <div className="section-heading session-group-header">
@@ -233,12 +242,7 @@ function WorkspaceItem({
           label={tr('newSessionIn', { name: label })}
           onClick={() => navigate(paths.newSessionIn(workspace.key))}
         />
-        {root !== undefined && (
-          <Menu
-            label={tr('workspaceMore', { name: label })}
-            items={[{ label: tr('unregisterWorkspace'), danger: true, onSelect: onRemove }]}
-          />
-        )}
+        {more.length > 0 && <Menu label={tr('workspaceMore', { name: label })} items={more} />}
       </div>
       {open &&
         (sessions.length === 0 ? (

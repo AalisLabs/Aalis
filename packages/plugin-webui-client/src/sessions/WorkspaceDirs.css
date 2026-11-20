@@ -1,13 +1,5 @@
-/* 头部的目录按钮：图标与「+N」排在一行 */
-.dirs-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-}
-
-/* 「目录」对话框：主目录与附加目录在路径框上面 */
-.dirs-info {
+/* 「目录」对话框：主目录与附加目录在路径框上面，与它隔开一段。带上信息块的类一起写：信息块自己把外边距清成零，只写一个类时谁排在后面谁生效 */
+.page-info.dirs-info {
   margin-bottom: var(--space-4);
 }
 

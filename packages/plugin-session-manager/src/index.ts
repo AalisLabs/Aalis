@@ -1,7 +1,7 @@
 import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
 import { events } from '@aalis/api-events';
-import { chatScopeOf, windowKey } from '@aalis/api-gateway';
+import { chatScopeOf, parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
@@ -451,7 +451,10 @@ class SessionManager implements SessionManagerService {
     await this.announcePlace(place.key);
   }
 
-  /** 场所记录上会话摘要用到的东西变了（显示名、附加目录）：给场所是它的根会话各发一次 session:updated */
+  /**
+   * 场所记录上的显示名或附加目录变了：给场所是它的根会话各发一次 session:updated（会话摘要取场所的显示名，附加目录的
+   * 读者据此重取场所）
+   */
   private async announcePlace(key: string): Promise<void> {
     for (const session of [...this.sessions.values()]) {
       if (!session.parentId && this.placeOf(session.id).key === key) {
@@ -866,12 +869,18 @@ class SessionManager implements SessionManagerService {
     await this.caps.events.use.emit('session:updated', session);
   }
 
-  async setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void> {
+  async setExtraRoots(place: SessionPlace, extraRoots: readonly string[]): Promise<void> {
     for (const dir of extraRoots) requireDir(dir);
-    const place = this.placeOf(this.rootOf(sessionId).id);
     const { key } = place;
-    // 窗口的记录到它的第一条原生入站才建，这之前要记的先建上（显示名同那时没有名字的缺省）；工作区的键都有记录
-    const record = this.places.get(key) ?? newPlace(place, key);
+    const existing = this.places.get(key);
+    // 种类要与已有的记录对得上；没有记录的只有窗口能建：它的键不以工作区的前缀开头（读表时同一条规则，对不上的记录读不
+    // 回来），还要拆得成窗口键（写的时候另加的：拆不成的给不出主目录）
+    const known = existing
+      ? existing.kind === place.kind
+      : place.kind === 'window' && !key.startsWith(WORKSPACE_PREFIX) && parseWindowKey(key) !== undefined;
+    if (!known) throw new Error(`场所不存在：${key}`);
+    // 窗口的记录到它的第一条原生入站才建，这之前要记的先建上（显示名同那时没有名字的缺省）；登记着的工作区都有记录
+    const record = existing ?? newPlace({ kind: 'window', key }, key);
     this.places.set(key, record);
     if (extraRoots.length > 0) record.extraRoots = [...extraRoots];
     else delete record.extraRoots;
@@ -889,7 +898,7 @@ class SessionManager implements SessionManagerService {
     await this.caps.events.use.emit('session:updated', root);
   }
 
-  /** 会话树的根会话：场所按它算，worktree 记在它上面。会话不存在或父会话链断了时抛错 */
+  /** 会话树的根会话：worktree 记在它上面。会话不存在或父会话链断了时抛错 */
   private rootOf(sessionId: string): SessionInfo {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`会话不存在: ${sessionId}`);

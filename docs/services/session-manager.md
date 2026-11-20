@@ -50,11 +50,11 @@ getChildren(parentId: string): SessionInfo[];
 completeSession(id: string, result?: string): Promise<void>;   // 触发 session:completed
 
 // 当前目录、附加目录与 worktree（§2.6）：当前目录是每个会话自己的，全部会话都有；worktree 写在根会话上；附加目录写在
-// 会话所在的场所上，同一个场所里的会话共用。会话不存在、给的目录不是绝对路径时抛错，写附加目录与 worktree 时找不到根会话
-// （父会话链断了）也抛错；
+// 场所上，同一个场所里的会话共用，按场所写（没有会话的工作区也能写）。会话不存在、给的目录不是绝对路径时抛错，写 worktree
+// 时找不到根会话（父会话链断了）也抛错，写附加目录时工作区没有记录、种类与键对不上也抛错；
 // 改了发 session:updated
 setCurrentDir(sessionId: string, dir: string): Promise<void>;
-setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;
+setExtraRoots(place: SessionPlace, extraRoots: readonly string[]): Promise<void>;
 addWorktree(sessionId: string, path: string): Promise<void>;
 
 // 场所与工作区（§2.7）
@@ -142,7 +142,7 @@ interface SessionInfo {
 - **创建来源**（`createdFrom`）：建这个会话的审批面的登记名，只在建档时经专用参数写：`createSession` 的第二个参数与 `ensureSession` 的第三个参数（`SessionCreation`），不并进 `NewSessionFields`。只有两个写入方：会话服务在 owner 连接调用 `session/create` 时写这条连接所在审批面的登记名（`webui`），终端在发出入站之前给它配置的会话建档时写 `cli`。`ensureSession` 碰上已有的记录时只给按 id 兜底建档留下的空记录（没有创建来源与出生平台）补写，随这次更新落盘、发 `session:updated`，其余不写。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，会话服务建子会话时不传，子会话按根会话取。
 - **所属工作区**（`workspace`）：只在建档时经 `SessionCreation` 写，只用于根会话（带了 `parentId` 抛错）。`workspace` 是工作区的 id，须有记录，不带或带 `default` 即默认工作区、不记。
 - **worktree**（`worktrees`）：任何根会话都有，没有时不写；建档不写，只经 `addWorktree`（已记过的不重复记）改，子会话里调用也写到根会话上、由根会话发 `session:updated`，子会话按根会话实时看到。
-- **附加目录**（`extraRoots`）：记在场所记录上，同一个场所里的会话共用，没有时不写。只经 `setExtraRoots(sessionId, 目录)` 改：整份替换这个会话所在场所的那一份（子会话随根会话），给空列表即去掉，给场所是它的根会话各发一次 `session:updated`。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动（触及服务增删附加目录靠这一点不记下重叠的目录）。
+- **附加目录**（`extraRoots`）：记在场所记录上，同一个场所里的会话共用，没有时不写。只经 `setExtraRoots(场所, 目录)` 改：整份替换这个场所的那一份，给空列表即去掉，给场所是它的根会话各发一次 `session:updated`。收的是场所（`SessionPlace`），不收会话 id：没有会话的工作区也要能写，会话所在的场所经 `placeOf` 取（子会话随根会话）。窗口还没有记录时建上，工作区没有记录（键对不上任何工作区、已取消登记）、种类与键或与已有的记录对不上时抛错。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动（触及服务增删附加目录靠这一点不记下重叠的目录）。
 - **当前目录**（`currentDir`）：建档不写，没有值即场所的主目录；子会话建时取父会话此刻的值，之后各改各的，子会话改当前目录不影响父会话。只经 `setCurrentDir` 改，全部会话都有。
 - 目录都是真实路径，由调用方校验。所属工作区、worktree 与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除；附加目录随场所记录持久化，删会话不动它，取消登记工作区时随记录删除（读回时的校验见 §2.7）。
 
@@ -230,7 +230,7 @@ interface SessionInfo {
 
 ```ts
 import { type Events, events } from '@aalis/api-events';
-import { windowKey } from '@aalis/api-gateway';
+import { parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { memory } from '@aalis/api-memory';
 import {
@@ -367,7 +367,7 @@ class MySessionManager implements SessionManagerService {
     s.result = result;
     await this.events.emit('session:completed', s);
   }
-  /** 会话树的根会话：场所按它算，worktree 记在它上面 */
+  /** 会话树的根会话：worktree 记在它上面 */
   private rootOf(sessionId: string) {
     const root = rootSessionOf(this.sessions.get(sessionId), id => this.sessions.get(id));
     if (!root) throw new Error(`会话不存在或找不到根会话: ${sessionId}`);
@@ -379,10 +379,15 @@ class MySessionManager implements SessionManagerService {
     session.currentDir = dir;
     await this.events.emit('session:updated', session);
   }
-  async setExtraRoots(sessionId: string, extraRoots: readonly string[]) {
-    // 记在会话所在场所的记录上（窗口还没有记录时建上），给场所是它的根会话各发一次
-    const place = this.placeOf(this.rootOf(sessionId).id);
-    const record = this.places.get(place.key) ?? { ...place, name: place.key };
+  async setExtraRoots(place: SessionPlace, extraRoots: readonly string[]) {
+    // 记在场所的记录上，给场所是它的根会话各发一次。种类要与已有的记录对得上；没有记录的只有窗口能建，
+    // 它的键拆得成窗口键、不以工作区的前缀开头
+    const existing = this.places.get(place.key);
+    const known = existing
+      ? existing.kind === place.kind
+      : place.kind === 'window' && !place.key.startsWith('workspace:') && parseWindowKey(place.key) !== undefined;
+    if (!known) throw new Error(`场所不存在：${place.key}`);
+    const record = existing ?? { kind: 'window', key: place.key, name: place.key };
     this.places.set(place.key, record);
     if (extraRoots.length > 0) record.extraRoots = [...extraRoots];
     else delete record.extraRoots;

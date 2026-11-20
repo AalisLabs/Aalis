@@ -75,8 +75,8 @@ owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上
 | `workspace/add` | `{ path }` | `{ workspace: WorkspaceGroup }`，见下文「工作区」 |
 | `workspace/remove` | `{ key }` | `{}`，见下文「工作区」 |
 | `dirs/list` | `{ path? }` | `{ path, parent?, dirs: string[] }`，见下文「工作区」 |
-| `session/dirs/add` | `{ sessionId, path }` | `{}`，见下文「会话的目录」 |
-| `session/dirs/remove` | `{ sessionId, path }` | `{}`，见下文「会话的目录」 |
+| `workspace/dirs/add` | `{ key, path }` | `{}`，见下文「工作区的目录」 |
+| `workspace/dirs/remove` | `{ key, path }` | `{}`，见下文「工作区的目录」 |
 | `session/config/get` | `{ sessionId }` | `{ items: SettingRow[], platform? }`，见下文「会话设置」 |
 | `session/config/update` | `{ sessionId, plugin, key, value }` | 同 `session/config/get`，另带 `unsaved?` |
 | `session/config/layers` | `{}` | `{ layers: SettingLayerInfo[], order: Array<{ name, label }> }` |
@@ -102,7 +102,6 @@ interface SessionSummary {
   account?: string;           // 房间：根会话聊天窗口记下的机器人账号（originChat.selfId）
   chat?: { type: string; multiParty: boolean };  // 根会话的聊天窗口：平台类型名（平台自定，界面原样显示）与多方标记；IM 的群与私聊才有
   place?: { key: string; kind: 'window' | 'workspace'; name: string };  // 根会话的场所：场所键、类别与显示名；根会话是空记录时没有
-  dirs?: { home: string; extra: string[] };  // 这个会话的目录：主目录与附加目录（真实路径，记在会话所在的场所上）；只有根会话带，触及服务不在时没有
   createdAt: number;
   updatedAt: number;          // 最后活动：会话档案最近一次变化
   lastReplyAt?: number;       // 她最近一次开口（回合结局为 replied）
@@ -132,6 +131,7 @@ interface WorkspaceGroup {
   name: string;
   root?: string;              // 项目工作区登记的目录（真实路径）；默认工作区没有
   sessions: number;           // 根会话记在它下面的会话树里的会话数，含各级子会话与已归档的：取消登记会删掉这么多
+  dirs?: { home: string; extra: string[] };  // 这个工作区的目录：主目录与附加目录（真实路径，这个工作区里的会话共用）；触及服务不在时没有
 }
 ```
 
@@ -160,7 +160,7 @@ interface WorkspaceGroup {
 
 ### 增量
 
-`sessions/watch` 之后，会话建档、改动、完成、删除，回合开始与结束，已读变化，审批推出与结算，后台任务的开始、结束与删除，以及 token 记账，都推一条 `sessions/changed`：变了的会话连同它的各级父会话给完整摘要（父会话的 `attention`、`background`、`tokens` 按子树算），删掉的给 id，另附最新的房间分组与工作区的各组。工作区登记与取消登记同样推一条，触及服务上线或下线时也推一条（见下文「会话的目录」）。建、删子会话时父会话的子会话数变了，父会话也在 `upserts` 里。推送不去重，客户端按 id 用最新一条覆盖。连接关闭即停止推送。
+`sessions/watch` 之后，会话建档、改动、完成、删除，回合开始与结束，已读变化，审批推出与结算，后台任务的开始、结束与删除，以及 token 记账，都推一条 `sessions/changed`：变了的会话连同它的各级父会话给完整摘要（父会话的 `attention`、`background`、`tokens` 按子树算），删掉的给 id，另附最新的房间分组与工作区的各组。工作区登记与取消登记同样推一条，触及服务上线或下线时也推一条（见下文「工作区的目录」）。建、删子会话时父会话的子会话数变了，父会话也在 `upserts` 里。推送不去重，客户端按 id 用最新一条覆盖。连接关闭即停止推送。
 
 ### 工作区
 
@@ -169,13 +169,13 @@ interface WorkspaceGroup {
 - **取消登记**：`workspace/remove` 删掉根会话记在它下面的全部会话树（含已归档的，停下在跑的回合），再删工作区记录；文件夹里的文件不动。删会话出错时工作区照样取消登记，错回成 `internalError`、消息是删会话的错：收到它就是「已经取消登记、有会话没删干净」。默认工作区回 `invalidParams`，没有这个工作区回 `not-found`。删要等：做完之前 `workspaces` 里照样列着它，会话数随删除递减；这期间在它里面建会话、再取消登记它，都回 `not-found`。
 - **推送**：新登记与取消登记做完之后推一条 `sessions/changed`（带最新的各组）与一条 `session/config/changed`（层的列表变了）；取消登记删掉的会话不在这一条里，它们在删除途中各自推一条、进 `removes`。
 - **本机文件夹**：`dirs/list` 列一个本机文件夹下的子文件夹，给界面逐层选目录。不给 `path` 时是操作系统用户的主目录；`path` 须是绝对路径。回的 `path` 是真实路径，`parent` 是上一级（根目录没有），`dirs` 只有子文件夹的名字（不跟符号链接、不列点开头的与名字里带换行的），按名字排。相对路径、不存在、不是文件夹、读不了回 `invalidParams`。
-- **读者**：工作区的目录、会话的目录与列出的文件夹是本机的绝对路径，只发给这条连接的读者（owner 的客户端），不进模型的上下文。`dirs/list` 不经拒读清单；登记时的目录校验照常把受保护的目录挡在外面。
+- **读者**：工作区登记的目录、工作区的主目录与附加目录、列出的文件夹是本机的绝对路径，只发给这条连接的读者（owner 的客户端），不进模型的上下文。`dirs/list` 不经拒读清单；登记时的目录校验照常把受保护的目录挡在外面。
 
-### 会话的目录
+### 工作区的目录
 
-- **摘要**：根会话的摘要带 `dirs`：`home` 是主目录，即它所属场所的文件夹（按此刻的场所现算，取触及服务的 `homeOf`，见 [api-reach](./api-reach.md#服务)），`extra` 是会话所在场所的附加目录（真实路径，没有时是空列表），同一个场所里的会话共用。子会话不带，随根会话。触及服务不在时都不带。
-- **增删**：`session/dirs/add` 的 `path` 是人给的写法（绝对路径，或 `~` 开头），交给触及服务的 `addDir`：判了就记到会话所在的场所上（判法见 [api-reach](./api-reach.md#目录的判法)），不能用的回 `invalidParams`，消息就是它给的原因。`session/dirs/remove` 交给触及服务的 `removeDir`（怎么认同一个目录见 api-reach），没有对得上的回 `invalidParams`。改的是会话所在场所的那一份，给子会话的 id 同样。触及服务不在时两个都回 `unsupported`，没有这个会话回 `not-found`。
-- **推送**：一处改了，这个场所里各根会话照常经 `sessions/changed` 推出摘要，带最新的 `dirs`，不另有推送。触及服务上线或下线时摘要多出或少掉 `dirs`，客户端收到 `features/changed` 不必重取列表：服务端给 watch 的连接把有连接订阅着的会话的摘要重推一遍；之后再订阅别的会话，快照里就是最新的摘要。
+- **各组**：工作区的一组带 `dirs`：`home` 是主目录，即这个工作区的文件夹（默认工作区是默认工作区目录，项目工作区是登记的目录，与 `root` 是同一个路径；取触及服务的 `homeOf`，见 [api-reach](./api-reach.md#服务)），`extra` 是这个工作区的附加目录（真实路径，没有时是空列表），这个工作区里的会话共用。默认工作区那一组同样带。触及服务不在时都不带。
+- **增删**：`workspace/dirs/add` 的 `key` 是工作区的场所键，`path` 是人给的写法（绝对路径，或 `~` 开头），交给触及服务的 `addDir`：判了就记到这个工作区上（判法见 [api-reach](./api-reach.md#目录的判法)），不能用的回 `invalidParams`，消息就是它给的原因。`workspace/dirs/remove` 交给触及服务的 `removeDir`（怎么认同一个目录见 api-reach），没有对得上的回 `invalidParams`。判、写、比都在触及服务那里，与指令 `/dir add`、`/dir rm` 同一份。触及服务不在时两个都回 `unsupported`；键不是登记着的工作区（含聊天窗口的键），或它正在取消登记、等判目录的期间被取消登记，回 `not-found`。
+- **推送**：改了之后（经这两个方法，或经指令），服务端经 `sessions/changed` 推出最新的各组，没有会话的工作区也一样。触及服务上线或下线时各组多出或少掉 `dirs`，客户端收到 `features/changed` 不必重取列表：服务端给 watch 的连接把各组重推一遍。
 
 ### 完成未读
 

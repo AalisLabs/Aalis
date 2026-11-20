@@ -1,6 +1,6 @@
 // ════════════════════════════════════════════════════════════
 // 会话列表与会话的增删改：摘要、分区与分组、排序与分页、搜索、按组取与归档区；建、改名、归档与恢复、删除与批量；工作区的
-// 各组、登记与取消登记（目录经触及服务判）；会话的目录（摘要里的主目录与附加目录，附加目录的增删都经触及服务）；会话设置
+// 各组、登记与取消登记（目录经触及服务判）；工作区的目录（各组里的主目录与附加目录，附加目录的增删都经触及服务）；会话设置
 // （行、层、写入与写过的各处，转给会话设置的管理面，层表取自 api-session-settings）；已读。会话与工作区本身都在
 // session-manager 里，这里只做投影与转发。
 // 「需要我处理」由未结的审批驱动；房间按接管的适配器实例分组，组名取实例的显示名。
@@ -58,9 +58,11 @@ interface SessionDeps {
   changed(sessionId: string): void;
   /** 登记或取消登记了工作区：推给 watch 的连接（带最新的各组），会话设置的层列表也变了 */
   workspacesChanged(): void;
+  /** 改了工作区的附加目录：推给 watch 的连接（带最新的各组）。工作区里没有根会话时，会话管理不发 session:updated */
+  dirsChanged(): void;
   /**
-   * 登记工作区时判目录，给出根会话摘要里的主目录，增删会话的附加目录；不在时 workspace/add、session/dirs/* 回 unsupported，
-   * 摘要不带目录
+   * 登记工作区时判目录，给出各组里的主目录，增删工作区的附加目录；不在时 workspace/add、workspace/dirs/* 回 unsupported，
+   * 各组不带目录
    */
   reach: ServiceSelection<ReachService>;
   platform: ServiceSelection<PlatformAdapter>;
@@ -125,11 +127,6 @@ export function createSessions(deps: SessionDeps) {
     return root;
   };
 
-  /** 认会话，连同它的根会话（附加目录记在根会话所在的场所上）：某一级父会话不在表里的，按没有这个会话回 */
-  const requireRooted = (id: string) => {
-    if (!rootSessionOf(requireSession(id), sm.getSession.bind(sm))) throw failure('not-found', t('noSession', { id }));
-  };
-
   /** 各级父会话，根会话在前 */
   const ancestorsOf = (info: SessionInfo): SessionInfo[] => {
     const parent = parentOf(info);
@@ -168,11 +165,8 @@ export function createSessions(deps: SessionDeps) {
     return { ...place, name: record ? placeLabel(record) : place.key };
   }
 
-  /**
-   * 摘要里目录以外的各项。目录另经 withDirs 补：主目录要问触及服务（它按场所现算），列表的筛选与排序用不到，只给交回的
-   * 那一页补。tasks 是各会话在跑的后台任务数，一批摘要共用一份
-   */
-  function outline(info: SessionInfo, tasks: ReadonlyMap<string, number>): SessionSummary {
+  /** 会话的摘要。tasks 是各会话在跑的后台任务数，一批摘要共用一份 */
+  function summarize(info: SessionInfo, tasks: ReadonlyMap<string, number> = deps.runningTasks()): SessionSummary {
     const root = rootOf(info);
     const room = root.kind === 'room';
     const chat = root.originPlatform === undefined ? undefined : root.originChat;
@@ -209,17 +203,6 @@ export function createSessions(deps: SessionDeps) {
       ...(reason === undefined ? {} : { reason }),
       ...(ancestors.length > 0 ? { ancestors } : {}),
     };
-  }
-
-  /** 补上主目录与附加目录：附加目录记在会话所在的场所上，子会话随根会话，只有根会话带；触及服务不在时不带 */
-  function withDirs(summary: SessionSummary, info: SessionInfo): SessionSummary {
-    if (info.parentId !== undefined || !deps.reach.present) return summary;
-    const extra = sm.getPlace(sm.placeOf(info.id).key)?.extraRoots ?? [];
-    return { ...summary, dirs: { home: deps.reach.use.homeOf(info.id), extra } };
-  }
-
-  function summarize(info: SessionInfo, tasks: ReadonlyMap<string, number> = deps.runningTasks()): SessionSummary {
-    return withDirs(outline(info, tasks), info);
   }
 
   /** 适配器实例的显示名：插件的显示名（没有时用包名），非默认实例另带实例名；插件已不在的用实例 id */
@@ -279,14 +262,18 @@ export function createSessions(deps: SessionDeps) {
     return counts;
   }
 
-  /** 工作区的一组；counts 是各场所的会话数，一批共用一份 */
+  /** 工作区的一组；counts 是各场所的会话数，一批共用一份。主目录问触及服务（按登记的工作区现算），它不在时不带目录 */
   function workspaceGroup(workspace: WorkspaceInfo, counts = placeCounts()): WorkspaceGroup {
     const key = workspaceKey(workspace);
+    const reach = deps.reach.present ? deps.reach.use : undefined;
     return {
       key,
       name: placeLabel(workspace),
       ...(workspace.root === undefined ? {} : { root: workspace.root }),
       sessions: counts.get(key) ?? 0,
+      ...(reach
+        ? { dirs: { home: reach.homeOf({ kind: 'workspace', key }), extra: sm.getPlace(key)?.extraRoots ?? [] } }
+        : {}),
     };
   }
 
@@ -331,17 +318,17 @@ export function createSessions(deps: SessionDeps) {
     }
     if (params.query) rows = rows.filter(info => matches(info, params.query ?? ''));
     const tasks = deps.runningTasks();
-    let listed = rows.map(info => ({ info, summary: outline(info, tasks) }));
-    if (!parent && params.section) listed = listed.filter(({ summary }) => summary.section === params.section);
-    if (params.background) listed = listed.filter(({ summary }) => summary.background > 0);
+    let listed = rows.map(info => summarize(info, tasks));
+    if (!parent && params.section) listed = listed.filter(summary => summary.section === params.section);
+    if (params.background) listed = listed.filter(summary => summary.background > 0);
     const rank = (s: SessionSummary) =>
       parent ? 0 : s.section === 'rooms' ? 5 : s.attention ? 0 : s.error ? 1 : s.unread ? 2 : s.running ? 3 : 4;
-    listed.sort((a, b) => rank(a.summary) - rank(b.summary) || b.summary.updatedAt - a.summary.updatedAt);
+    listed.sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
 
     const offset = Number(params.cursor ?? 0);
     const end = offset + (params.limit ?? PAGE_SIZE);
     return {
-      sessions: listed.slice(offset, end).map(({ info, summary }) => withDirs(summary, info)),
+      sessions: listed.slice(offset, end),
       nextCursor: end < listed.length ? String(end) : undefined,
       groups: groups(),
       workspaces: workspaces(),
@@ -376,8 +363,8 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /**
-   * 增删会话的附加目录经触及服务（与 /add-dir、/remove-dir 同一份：判、写、比都在它那里，改的是会话所在场所的那一份）；
-   * 不在时回 unsupported
+   * 增删工作区的附加目录经触及服务（与 /dir add、/dir rm 同一份：判、写、比都在它那里，改的是场所上的那一份）；不在时回
+   * unsupported
    */
   const dirsService = (): ReachService => {
     if (!deps.reach.present) throw failure('unsupported', t('noReachForDirs'));
@@ -431,8 +418,8 @@ export function createSessions(deps: SessionDeps) {
     | 'session/batch'
     | 'workspace/add'
     | 'workspace/remove'
-    | 'session/dirs/add'
-    | 'session/dirs/remove'
+    | 'workspace/dirs/add'
+    | 'workspace/dirs/remove'
     | 'session/config/get'
     | 'session/config/update'
     | 'session/config/layers'
@@ -530,26 +517,23 @@ export function createSessions(deps: SessionDeps) {
       }
       return {};
     },
-    // 改了的经会话管理给场所里各根会话发的 session:updated 推出摘要。判目录要读磁盘：没做成时再认一次会话，这期间它被删了的回 not-found
-    // （触及服务那边是记不上而抛错、交回目录不能用的原因，或没有对得上的那一条）
-    'session/dirs/add': async ({ sessionId, path }) => {
+    // 先认工作区：聊天窗口的键不经这里改。判目录要读磁盘：回来之后再认一次，这期间开始或做完取消登记的回 not-found，不论
+    // 触及服务那边是记不上而抛错、交回目录不能用的原因，还是记上了（记录随取消登记删掉）。改了的推最新的各组
+    'workspace/dirs/add': async ({ key, path }) => {
       const service = dirsService();
-      requireRooted(sessionId);
-      const check = await service.addDir(sessionId, path).catch(err => {
-        requireRooted(sessionId);
-        throw err;
-      });
-      if ('refusal' in check) {
-        requireRooted(sessionId);
-        throw new ProtocolError(RPC_ERROR_CODES.invalidParams, check.refusal);
-      }
+      requireWorkspace(key);
+      const check = await service.addDir({ kind: 'workspace', key }, path).finally(() => requireWorkspace(key));
+      if ('refusal' in check) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, check.refusal);
+      deps.dirsChanged();
       return {};
     },
-    'session/dirs/remove': async ({ sessionId, path }) => {
-      if ((await dirsService().removeDir(sessionId, path)) === undefined) {
-        requireRooted(sessionId);
-        throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('dirNotListed', { path }));
-      }
+    'workspace/dirs/remove': async ({ key, path }) => {
+      const service = dirsService();
+      requireWorkspace(key);
+      const removed = await service.removeDir({ kind: 'workspace', key }, path);
+      requireWorkspace(key);
+      if (removed === undefined) throw new ProtocolError(RPC_ERROR_CODES.invalidParams, t('dirNotListed', { path }));
+      deps.dirsChanged();
       return {};
     },
     'session/config/get': ({ sessionId }, conn) => sessionRows(sessionId, conn.peer),

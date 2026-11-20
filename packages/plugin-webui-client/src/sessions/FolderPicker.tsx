@@ -11,7 +11,7 @@ import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
 import './actions.css';
 import './FolderPicker.css';
 
-// 选一个本机文件夹：路径框，下面是服务端逐层列出的文件夹。新建工作区与会话的附加目录两个对话框共用；状态在 useFolderPicker
+// 选一个本机文件夹：路径框，下面是服务端逐层列出的文件夹。新建工作区与工作区的「目录」两个对话框共用；状态在 useFolderPicker
 // 里（一直挂着的对话框关上时清掉、打开时从用户主目录列起；打开才挂上的每次都是新的），FolderPicker 只画它，放在调用方的表单里
 
 type Listing = SessionMethodResult<'dirs/list'>;

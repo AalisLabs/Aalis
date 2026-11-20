@@ -48,7 +48,6 @@ const summary: SessionSummary = {
   account: '10000',
   chat: { type: 'group', multiParty: true },
   place: { key: 'onebot:group:20001', kind: 'window', name: '读书会' },
-  dirs: { home: '/zz/places/onebot/group/20001', extra: ['/zz/notes'] },
   createdAt: 1,
   updatedAt: 2,
   lastReplyAt: 2,
@@ -60,10 +59,9 @@ const summary: SessionSummary = {
   background: 1,
 };
 
-/** 子会话：各级父会话、子树合计的 token、最近一轮与出错的原因；目录随根会话，不带 */
-const { dirs: _rootDirs, ...rootFields } = summary;
+/** 子会话：各级父会话、子树合计的 token、最近一轮与出错的原因 */
 const child: SessionSummary = {
-  ...rootFields,
+  ...summary,
   id: 'onebot:10000:group:20001/task-1',
   title: '查资料',
   parentId: 'onebot:10000:group:20001',
@@ -109,10 +107,10 @@ const approval: Approval = {
   state: 'pending',
 };
 
-/** 工作区的各组：默认工作区在前，没有目录；项目工作区带登记的目录 */
+/** 工作区的各组：默认工作区在前，没有登记的目录；项目工作区带登记的目录；两组都带主目录与附加目录 */
 const workspaces: WorkspaceGroup[] = [
-  { key: 'workspace:default', name: '默认工作区', sessions: 3 },
-  { key: 'workspace:w1', name: 'proj', root: '/zz/proj', sessions: 0 },
+  { key: 'workspace:default', name: '默认工作区', sessions: 3, dirs: { home: '/zz/workspace', extra: ['/zz/notes'] } },
+  { key: 'workspace:w1', name: 'proj', root: '/zz/proj', sessions: 0, dirs: { home: '/zz/proj', extra: [] } },
 ];
 
 const ALL = ['owner', 'room', 'task'] as const;
@@ -254,12 +252,15 @@ const methodSamples: MethodSamples = {
       invalid: { path: '/zz', dirs: [{ name: 'code' }] },
     },
   },
-  'session/dirs/add': {
-    params: { valid: { sessionId: 'session-1', path: '~/notes' }, invalid: { sessionId: 'session-1' } },
+  'workspace/dirs/add': {
+    params: { valid: { key: 'workspace:w1', path: '~/notes' }, invalid: { key: 'workspace:w1' } },
     result: { valid: {}, invalid: null },
   },
-  'session/dirs/remove': {
-    params: { valid: { sessionId: 'session-1', path: '/zz/notes' }, invalid: { path: '/zz/notes' } },
+  'workspace/dirs/remove': {
+    params: {
+      valid: { key: 'workspace:default', path: '/zz/notes' },
+      invalid: { sessionId: 'session-1', path: '/zz/notes' },
+    },
     result: { valid: {}, invalid: null },
   },
   'session/rename': {
@@ -765,15 +766,6 @@ describe('会话协议 schema 往返', () => {
     expect(roundTrip(schema, { session: own })).toEqual({ session: own });
   });
 
-  it('摘要的目录：主目录与附加目录的列表，没有附加目录时是空列表；不带目录的摘要照常解析，残缺的被拒', () => {
-    const schema = sessionMethods['session/create'].result;
-    const none = { ...summary, dirs: { home: '/zz/places/onebot/group/20001', extra: [] } };
-    expect(roundTrip(schema, { session: none })).toEqual({ session: none });
-    expect(roundTrip(schema, { session: rootFields })).toEqual({ session: rootFields });
-    expect(schema.safeParse({ session: { ...summary, dirs: { home: '/zz' } } }).success).toBe(false);
-    expect(schema.safeParse({ session: { ...summary, dirs: { home: '/zz', extra: [1] } } }).success).toBe(false);
-  });
-
   it('session/create：workspace 建在那个工作区里，与 parentId 不同时给（子会话随根会话）', () => {
     const create = sessionMethods['session/create'].params;
     expect(create.safeParse({ workspace: 'workspace:w1' }).success).toBe(true);
@@ -788,11 +780,20 @@ describe('会话协议 schema 往返', () => {
     );
   });
 
-  it('工作区的一组：目录可以没有（默认工作区），会话数是非负整数', () => {
+  it('工作区的一组：登记的目录可以没有（默认工作区），会话数是非负整数', () => {
     const { workspace: schema } = sessionMethods['workspace/add'].result.shape;
     expect(roundTrip(schema, workspaces[0])).toEqual(workspaces[0]);
     expect(schema.safeParse({ ...workspaces[1], sessions: 1.5 }).success).toBe(false);
     expect(schema.safeParse({ key: 'workspace:w1', root: '/zz/proj', sessions: 0 }).success).toBe(false);
+  });
+
+  it('工作区的一组的目录：主目录与附加目录的列表，没有附加目录时是空列表；不带目录的一组（触及服务不在）照常解析，残缺的被拒', () => {
+    const { workspace: schema } = sessionMethods['workspace/add'].result.shape;
+    const { dirs: _, ...bare } = workspaces[0];
+    expect(roundTrip(schema, workspaces[1])).toEqual(workspaces[1]);
+    expect(roundTrip(schema, bare)).toEqual(bare);
+    expect(schema.safeParse({ ...bare, dirs: { home: '/zz' } }).success).toBe(false);
+    expect(schema.safeParse({ ...bare, dirs: { home: '/zz', extra: [1] } }).success).toBe(false);
   });
 
   it('sessions/list 的 background 只取 true，不与 archived 同给', () => {

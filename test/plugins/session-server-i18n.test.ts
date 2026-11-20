@@ -679,7 +679,7 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
     expect([...absent, ...present]).toEqual(expected);
   });
 
-  // 工作区不存在（在里面建会话、取消登记它）、默认工作区、触及服务缺席（登记工作区、增删会话的附加目录），列文件夹：相对路径、
+  // 工作区不存在（在里面建会话、取消登记它）、默认工作区、触及服务缺席（登记工作区、增删工作区的附加目录），列文件夹：相对路径、
   // 不存在、不是文件夹、读不了
   const WORKSPACE_ERRORS = {
     en: [
@@ -687,7 +687,7 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
       'Workspace workspace:zz-none does not exist',
       'The default workspace cannot be unregistered',
       'No reach service to check directories, so workspaces cannot be registered',
-      'No reach service, so extra directories of a session cannot be changed',
+      'No reach service, so extra directories of a workspace cannot be changed',
       'An absolute path is required: zz/rel',
       'Folder not found: <tmp>/none',
       'Not a folder: <tmp>/file',
@@ -698,7 +698,7 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
       '工作区不存在：workspace:zz-none',
       '默认工作区不能取消登记',
       '没有触及服务，不能判目录，登记不了工作区',
-      '没有触及服务，改不了会话的附加目录',
+      '没有触及服务，改不了工作区的附加目录',
       '要给绝对路径：zz/rel',
       '文件夹不存在：<tmp>/none',
       '不是文件夹：<tmp>/file',
@@ -723,7 +723,7 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
         await message('workspace/remove', { key: 'workspace:zz-none' }),
         await message('workspace/remove', { key: workspaces[0].key }),
         await message('workspace/add', { path: '/zz/proj' }),
-        await message('session/dirs/add', { sessionId: ROOM, path: '/zz/proj' }),
+        await message('workspace/dirs/add', { key: workspaces[0].key, path: '/zz/proj' }),
         await message('dirs/list', { path: 'zz/rel' }),
         await message('dirs/list', { path: join(base, 'none') }),
         await message('dirs/list', { path: join(base, 'file') }),
@@ -737,37 +737,32 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
     }
   });
 
-  it('加一个不能用的附加目录、去掉一个不在列的：原因按全局默认层的语言（不能用的原因是触及服务给的文字对象，原样带语言）', async () => {
+  it('给工作区加一个不能用的附加目录、去掉一个不在列的：原因按全局默认层的语言（不能用的原因是触及服务给的文字对象，原样带语言）', async () => {
     const { host, connect } = await setup({ language: ['en'] });
     const addDir: ReachService['addDir'] = async () => ({ refusal: t('locked') });
     const removeDir: ReachService['removeDir'] = async () => undefined;
     host.provide.use(reach, { homeOf: () => '/zz-home', addDir, removeDir } as Partial<ReachService> as never);
     const c = await connect();
-    const { session } = await c.call('session/create', {});
-    const params = { sessionId: session.id, path: '/zz/notes' };
-    expect((await c.fail('session/dirs/add', params)).message).toBe('The file is in use');
-    expect((await c.fail('session/dirs/remove', params)).message).toBe('Not an extra directory: /zz/notes');
-    // 没有这个会话、子会话的父会话不在表里（找不到根会话）：两个方法都是同一句
-    const sm = host.sessionManager.use;
-    const child = (await sm.createChildSession(session.id, {})).id;
-    (sm.getSession(child) as { parentId?: string }).parentId = 'zz-gone';
-    for (const sessionId of ['zz:none', child]) {
-      const gone = { sessionId, path: '/zz/notes' };
-      expect((await c.fail('session/dirs/add', gone)).message).toBe(`Session ${sessionId} does not exist`);
-      expect((await c.fail('session/dirs/remove', gone)).message).toBe(`Session ${sessionId} does not exist`);
+    const params = { key: 'workspace:default', path: '/zz/notes' };
+    expect((await c.fail('workspace/dirs/add', params)).message).toBe('The file is in use');
+    expect((await c.fail('workspace/dirs/remove', params)).message).toBe('Not an extra directory: /zz/notes');
+    // 没有这个工作区、聊天窗口的键：两个方法都是同一句
+    for (const key of ['workspace:zz-none', 'onebot:group:20001']) {
+      const gone = { key, path: '/zz/notes' };
+      expect((await c.fail('workspace/dirs/add', gone)).message).toBe(`Workspace ${key} does not exist`);
+      expect((await c.fail('workspace/dirs/remove', gone)).message).toBe(`Workspace ${key} does not exist`);
     }
   });
 
-  it('触及服务不在时去掉一个附加目录：原因按全局默认层的语言', async () => {
+  it('触及服务不在时去掉工作区的一个附加目录：原因按全局默认层的语言', async () => {
     const { connect } = await setup({ language: ['en'] });
     const c = await connect();
-    const { session } = await c.call('session/create', {});
-    expect((await c.fail('session/dirs/remove', { sessionId: session.id, path: '/zz/notes' })).message).toBe(
-      'No reach service, so extra directories of a session cannot be changed',
+    expect((await c.fail('workspace/dirs/remove', { key: 'workspace:default', path: '/zz/notes' })).message).toBe(
+      'No reach service, so extra directories of a workspace cannot be changed',
     );
   });
 
-  it('登记一个正在取消登记的目录、在正在取消登记的工作区里建会话：原因按全局默认层的语言', async () => {
+  it('登记一个正在取消登记的目录、在正在取消登记的工作区里建会话与改附加目录：原因按全局默认层的语言', async () => {
     const { host, connect } = await setup({ language: ['en'] });
     const checkDir: ReachService['checkDir'] = async given => ({ path: given });
     const homeOf: ReachService['homeOf'] = () => '/zz-home';
@@ -783,10 +778,12 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
     const removing = c.call('workspace/remove', { key: workspace.key });
     const { message } = await c.fail('workspace/add', { path: '/zz/proj' });
     const creating = await c.fail('session/create', { workspace: workspace.key });
+    const adding = await c.fail('workspace/dirs/add', { key: workspace.key, path: '/zz/notes' });
     held.resolve();
     await removing;
     expect(message).toBe('The workspace for this folder is being unregistered: /zz/proj');
     expect(creating.message).toBe('This workspace is being unregistered: proj');
+    expect(adding.message).toBe('This workspace is being unregistered: proj');
   });
 
   it('握手时协议版本不兼容：错误帧按全局层的语言，连接断开，disconnect 收到原文', async () => {

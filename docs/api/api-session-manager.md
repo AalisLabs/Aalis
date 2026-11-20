@@ -65,7 +65,7 @@ function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdA
 - 创建来源 `createdFrom`：建这个会话的审批面的登记名，经专用参数写（`createSession` 的第二个参数、`ensureSession` 的第三个参数，类型 `SessionCreation`），只有会话服务（owner 连接的 `session/create`，写这条连接所在审批面的登记名）与终端（写 `cli`）传。建档时写；`ensureSession` 碰上既没有创建来源、也没有出生平台的已有记录（按 ID 兜底建档留下的空记录）时补写，随这次更新落盘、发 `session:updated`，其余已有记录不改。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，子会话按根会话取。
 - 所属工作区 `workspace`：只在建档时经 `SessionCreation` 写，只用于根会话，子会话随根会话。`workspace` 是工作区的 id，须有记录（没有时抛错）；不带或带 `default` 即默认工作区，不记。
 - worktree `worktrees`：任何根会话都有（真实路径，由调用方校验），没有时不写。建档不写，只经 `addWorktree`（已记过的不重复记）改；子会话里调用也写到根会话上，由根会话发 `session:updated`。会话不存在、找不到根会话（父会话链断了）、给的目录不是绝对路径时抛错。
-- 附加目录 `extraRoots`：记在场所记录上（`PlaceInfo.extraRoots`，真实路径，由调用方校验，没有时不写），同一个场所里的会话共用。只经 `setExtraRoots(sessionId, 目录)` 改：整份替换这个会话所在场所的那一份（子会话随根会话），给空列表即去掉，给场所是它的根会话各发一次 `session:updated`；窗口还没有场所记录时建上（显示名先用场所键）。会话不存在、找不到根会话、给的目录里有不是绝对路径的时抛错。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动。
+- 附加目录 `extraRoots`：记在场所记录上（`PlaceInfo.extraRoots`，真实路径，由调用方校验，没有时不写），同一个场所里的会话共用。只经 `setExtraRoots(场所, 目录)` 改：整份替换这个场所的那一份，给空列表即去掉，给场所是它的根会话各发一次 `session:updated`；窗口还没有场所记录时建上（显示名先用场所键）。收的是场所（`SessionPlace`），不收会话 id：没有会话的工作区也要能写，会话所在的场所经 `placeOf` 取（子会话随根会话）。工作区没有记录（键对不上任何工作区、已取消登记）、种类与键或与已有的记录对不上、给的目录里有不是绝对路径的时抛错。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动。
 - 当前目录 `currentDir`：建档不写，没有值即场所的主目录；子会话建时取父会话此刻的值，之后各改各的。只经 `setCurrentDir` 改，全部会话都有；会话不存在、给的不是绝对路径时抛错。
 - 所属工作区、worktree 与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除。附加目录随场所记录持久化：删会话不动它，取消登记工作区时随记录删除。
 
@@ -186,7 +186,7 @@ interface SessionManagerService {
   completeSession(id: string, result?: string): Promise<void>;
 
   setCurrentDir(sessionId: string, dir: string): Promise<void>;                    // 这个会话自己的当前目录
-  setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;  // 写到会话所在的场所上
+  setExtraRoots(place: SessionPlace, extraRoots: readonly string[]): Promise<void>; // 写到这个场所上
   addWorktree(sessionId: string, path: string): Promise<void>;                     // 写到根会话上
 
   placeOf(sessionId: string): SessionPlace;

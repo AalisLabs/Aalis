@@ -24,10 +24,12 @@ import {
 } from '../protocol/session-client';
 import { FolderPicker, useFolderPicker } from './FolderPicker';
 import { useMine } from './mine';
+import { DirsDialog, useDirsOps } from './WorkspaceDirs';
 import './actions.css';
 
-// 工作区的两个对话框：新建（路径框，下面是服务端逐层列出的本机文件夹）与取消登记的确认，由 WorkspaceActionsProvider 挂在
-// 页面级、左栏经 useWorkspaceActions 打开。新的一组、删掉的会话都靠列表的推送出现与消失，这里不在本地先改
+// 工作区的对话框：新建（路径框，下面是服务端逐层列出的本机文件夹）、目录（见 WorkspaceDirs）与取消登记的确认，由
+// WorkspaceActionsProvider 挂在页面级、左栏经 useWorkspaceActions 打开。新的一组、删掉的会话、改了的目录都靠列表的推送
+// 出现与消失，这里不在本地先改
 
 /** 项目工作区：带登记的目录，能取消登记 */
 type ProjectWorkspace = WorkspaceGroup & { root: string };
@@ -221,9 +223,10 @@ function RemoveWorkspaceDialog({
   );
 }
 
-/** 工作区的两个操作：打开新建工作区的对话框，打开取消登记某个工作区的确认框 */
+/** 工作区的三个操作：打开新建工作区的对话框，打开某个工作区的目录，打开取消登记某个工作区的确认框 */
 interface WorkspaceActions {
   add(): void;
+  dirs(key: string): void;
   remove(key: string): void;
 }
 
@@ -236,18 +239,28 @@ export function useWorkspaceActions(): WorkspaceActions {
 }
 
 /**
- * 工作区的两个对话框挂在这里，不挂在左栏里：左栏收起（平板宽度下的抽屉、桌面上折叠）或卸下（离开会话区）时，开着的框不跟着
- * 被藏起来，在框里按的键不经左栏，取消登记的忙碌状态也不随左栏卸下而丢。取消登记的确认框只记场所键，每打开一次记一个
- * 新的对象，关的时候认得出框还是不是那一次打开的
+ * 工作区的对话框挂在这里，不挂在左栏里：左栏收起（平板宽度下的抽屉、桌面上折叠）或卸下（离开会话区）时，开着的框不跟着
+ * 被藏起来，在框里按的键不经左栏，取消登记的忙碌状态、目录增删的在途标记与没做成的原因也不随左栏卸下而丢。目录与取消登记
+ * 的框只记场所键，每打开一次记一个新的对象，关的时候认得出框还是不是那一次打开的。两种框关掉之后焦点都由浏览器还给打开
+ * 那一刻有焦点的元素：从「更多」里选一项时菜单先把焦点还给了「更多」
  */
 export function WorkspaceActionsProvider({ children }: { children: ReactNode }) {
   const [adding, setAdding] = useState(false);
+  const [dirs, setDirs] = useState<{ key: string }>();
   const [removing, setRemoving] = useState<{ key: string }>();
-  const actions = useMemo(() => ({ add: () => setAdding(true), remove: (key: string) => setRemoving({ key }) }), []);
+  const actions = useMemo(
+    () => ({
+      add: () => setAdding(true),
+      dirs: (key: string) => setDirs({ key }),
+      remove: (key: string) => setRemoving({ key }),
+    }),
+    [],
+  );
   return (
     <Context.Provider value={actions}>
       {children}
       <AddWorkspaceDialog open={adding} onClose={() => setAdding(false)} />
+      <Dirs open={dirs?.key} onClose={() => setDirs(current => (current === dirs ? undefined : current))} />
       <RemoveWorkspace
         removing={removing?.key}
         onClose={() => setRemoving(current => (current === removing ? undefined : current))}
@@ -257,9 +270,55 @@ export function WorkspaceActionsProvider({ children }: { children: ReactNode }) 
 }
 
 /**
+ * 各工作区的目录：一个工作区一份增删的状态（在途的请求与没做成的原因，见 useDirsOps），按场所键挂在各组的每一组上、随它在
+ * 各组里而在：关掉框、去开别的工作区的框，这一份不丢也不串；工作区没了时跟着卸下（还留着的原因弹提示条）。开着的那个工作区
+ * 不带目录了（触及服务下线）或没了（取消登记）时关上，记着的键一起放掉（之后它再带上目录、再出现在各组里，框不自己开）
+ */
+function Dirs({ open, onClose }: { open: string | undefined; onClose(): void }) {
+  const mine = useMine();
+  // 列表重取（按了「重试」）到取回之前交出的各组是空的：沿用上一份取到的，各工作区在途的增删不跟着卸掉
+  const [workspaces, setWorkspaces] = useState(mine.workspaces);
+  if (mine.sessions !== undefined && mine.workspaces !== workspaces) setWorkspaces(mine.workspaces);
+  const gone = open !== undefined && workspaces.find(each => each.key === open)?.dirs === undefined;
+  useEffect(() => {
+    if (gone) onClose();
+  }, [gone, onClose]);
+  const hints = workspaceHints(workspaces);
+  return (
+    <>
+      {workspaces.map(group => (
+        <DirsOf
+          key={group.key}
+          group={group}
+          label={workspaceLabel(group, hints)}
+          open={group.key === open}
+          onClose={onClose}
+        />
+      ))}
+    </>
+  );
+}
+
+/** 一个工作区的目录：开着、这一组带着目录时画出框；开着而这一组此刻不带目录时框不是人关的（useDirsOps 的 kept） */
+function DirsOf({
+  group,
+  label,
+  open,
+  onClose,
+}: {
+  group: WorkspaceGroup;
+  label: string;
+  open: boolean;
+  onClose(): void;
+}) {
+  const ops = useDirsOps(group.key, open && group.dirs !== undefined, open);
+  return open && group.dirs ? <DirsDialog name={label} dirs={group.dirs} ops={ops} onClose={onClose} /> : null;
+}
+
+/**
  * 取消登记的确认：按最新的各组找出要取消登记的那一组，推送改了会话数时跟着变，这一组在别处取消登记了就关上，记着的键
- * 一起放掉（同一个键的工作区之后再出现在各组里时，框不自己开）。订阅列表的只有这一块：列表每来一条推送，新建的框不跟着
- * 重渲染
+ * 一起放掉（同一个键的工作区之后再出现在各组里时，框不自己开）。订阅列表的只有这一块与目录那一块（Dirs）：列表每来一条
+ * 推送，新建的框不跟着重渲染
  */
 function RemoveWorkspace({ removing, onClose }: { removing: string | undefined; onClose(): void }) {
   const { workspaces } = useMine();

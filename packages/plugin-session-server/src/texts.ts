@@ -13,7 +13,7 @@ const SOURCE = {
   workspaceRemoving: '这个目录的工作区正在取消登记：{path}',
   workspaceUnregistering: '这个工作区正在取消登记：{name}',
   noReach: '没有触及服务，不能判目录，登记不了工作区',
-  noReachForDirs: '没有触及服务，改不了会话的附加目录',
+  noReachForDirs: '没有触及服务，改不了工作区的附加目录',
   dirNotListed: '附加目录里没有 {path}',
   dirsNotAbsolute: '要给绝对路径：{path}',
   dirsMissing: '文件夹不存在：{path}',

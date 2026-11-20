@@ -1,5 +1,5 @@
 import { Ellipsis, type LucideIcon } from 'lucide-react';
-import { type KeyboardEvent, type Ref, useCallback, useEffect, useId, useLayoutEffect } from 'react';
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton } from './IconButton';
 import { usePopover } from './popover';
@@ -21,15 +21,13 @@ interface MenuProps {
   icon?: LucideIcon;
   /** 按钮上的一个点：收在菜单里的项有事在进行（手机头部的「后台 N」） */
   dot?: boolean;
-  /** 交出菜单的按钮：经菜单打开的东西关上之后，调用方要把焦点放回它时用 */
-  ref?: Ref<HTMLButtonElement>;
 }
 
 /**
  * 「更多」菜单：图标按钮弹出一列操作，与按钮右边对齐；手机上从底部弹出。
  * 方向键在项之间移动，Esc 关闭并把焦点还给按钮，Tab 离开时关闭，点在外面关闭；开着时有焦点的那一项没了，焦点放到第一项上
  */
-export function Menu({ label, items, icon = Ellipsis, dot, ref }: MenuProps) {
+export function Menu({ label, items, icon = Ellipsis, dot }: MenuProps) {
   const { open, show, close, trigger, popup, layer, host } = usePopover<HTMLButtonElement>();
   const menuId = useId();
 
@@ -46,16 +44,6 @@ export function Menu({ label, items, icon = Ellipsis, dot, ref }: MenuProps) {
       popup.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     }
   }, [open, keys, popup]);
-
-  // 回调要稳定：每次渲染换一个的话，React 在同一次提交里先拿空值调旧的、再拿节点调新的，调用方在这中间读到的是空
-  const setTrigger = useCallback(
-    (node: HTMLButtonElement | null) => {
-      trigger.current = node;
-      if (typeof ref === 'function') ref(node);
-      else if (ref) ref.current = node;
-    },
-    [trigger, ref],
-  );
 
   const onTriggerKeyDown = (event: KeyboardEvent) => {
     if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
@@ -88,7 +76,7 @@ export function Menu({ label, items, icon = Ellipsis, dot, ref }: MenuProps) {
   return (
     <>
       <IconButton
-        ref={setTrigger}
+        ref={trigger}
         icon={icon}
         label={label}
         aria-haspopup="menu"

@@ -313,9 +313,9 @@ describe('来源字段只存不推', () => {
     const work = await first.sm.createSession({ name: '<工作>' }, { createdFrom: 'webui', workspace: workspace.id });
     const child = await first.sm.createChildSession(work.id, { name: '<子任务>' });
     await first.sm.setCurrentDir(child.id, '/x/sub');
-    await first.sm.setExtraRoots(work.id, ['/y']);
+    await first.sm.setExtraRoots(first.sm.placeOf(work.id), ['/y']);
     await first.sm.addWorktree(child.id, '/x-wt');
-    await first.sm.setExtraRoots(GROUP, ['/g']);
+    await first.sm.setExtraRoots(first.sm.placeOf(GROUP), ['/g']);
     await first.app.stop();
 
     const second = await setup(Object.fromEntries(first.mem.meta), Object.fromEntries(first.mem.places));
@@ -597,7 +597,7 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(plainChild.currentDir).toBeUndefined();
   });
 
-  it('不在项目工作区里的根会话（WebUI 的、IM 房间）也能写附加目录与 worktree；子会话里写的附加目录记到根会话所在的场所上、worktree 记到根会话上，子会话改当前目录不影响父会话', async () => {
+  it('不在项目工作区里的根会话（WebUI 的、IM 房间）所在的场所也能写附加目录，它们也能记 worktree；子会话的场所是根会话的、写的是同一份，子会话里记的 worktree 记到根会话上，子会话改当前目录不影响父会话', async () => {
     const { sm, inbound } = await setup();
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
     await sm.setCurrentDir(plain.id, '/x');
@@ -608,13 +608,13 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(sm.getSession(plain.id)?.currentDir).toBe('/x');
     expect(sm.getSession(child.id)?.currentDir).toBe('/x/sub');
 
-    await sm.setExtraRoots(plain.id, ['/y', '/z']);
+    await sm.setExtraRoots(sm.placeOf(plain.id), ['/y', '/z']);
     expect(sm.getPlace(sm.placeOf(grandchild.id).key)?.extraRoots).toEqual(['/y', '/z']);
-    await sm.setExtraRoots(child.id, ['/z']);
-    expect(sm.getPlace(sm.placeOf(plain.id).key)?.extraRoots, '子会话增删的也是它所在场所的').toEqual(['/z']);
-    await sm.setExtraRoots(child.id, []);
+    await sm.setExtraRoots(sm.placeOf(child.id), ['/z']);
+    expect(sm.getPlace(sm.placeOf(plain.id).key)?.extraRoots, '按子会话的场所写的是根会话所在场所的').toEqual(['/z']);
+    await sm.setExtraRoots(sm.placeOf(child.id), []);
     expect(sm.getPlace(sm.placeOf(plain.id).key), '删空了不留空列表').not.toHaveProperty('extraRoots');
-    const pending = sm.setExtraRoots(plain.id, ['/y']);
+    const pending = sm.setExtraRoots(sm.placeOf(plain.id), ['/y']);
     expect(sm.getPlace(sm.placeOf(plain.id).key)?.extraRoots, '新值在第一次等待之前就改好').toEqual(['/y']);
     await pending;
 
@@ -624,7 +624,7 @@ describe('附加目录、worktree 与当前目录', () => {
     for (const id of [child.id, grandchild.id]) expect(sm.getSession(id), id).not.toHaveProperty('worktrees');
 
     await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
-    await sm.setExtraRoots(GROUP, ['/g']);
+    await sm.setExtraRoots(sm.placeOf(GROUP), ['/g']);
     await sm.addWorktree(GROUP, '/g-wt');
     expect(sm.getSession(GROUP)).toMatchObject({ worktrees: ['/g-wt'] });
     expect(sm.getPlace(sm.placeOf(GROUP).key)?.extraRoots).toEqual(['/g']);
@@ -641,7 +641,7 @@ describe('附加目录、worktree 与当前目录', () => {
     const updated: string[] = [];
     app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));
 
-    await sm.setExtraRoots(child.id, ['/y']);
+    await sm.setExtraRoots(sm.placeOf(child.id), ['/y']);
     expect([extraOf(one.id), extraOf(two.id), extraOf(child.id)]).toEqual([['/y'], ['/y'], ['/y']]);
     expect([extraOf(work.id), extraOf(GROUP)]).toEqual([undefined, undefined]);
     expect(updated.sort()).toEqual([one.id, two.id].sort());
@@ -661,14 +661,59 @@ describe('附加目录、worktree 与当前目录', () => {
     updated.length = 0;
 
     await sm.setCurrentDir(work.id, '/x/a');
-    await sm.setExtraRoots(child.id, ['/y']);
+    await sm.setExtraRoots(sm.placeOf(child.id), ['/y']);
     await sm.addWorktree(child.id, '/x-wt');
     await sm.setCurrentDir(plain.id, '/tmp');
     expect(updated).toEqual([work.id, work.id, work.id, plain.id]);
     expect(sm.getSession(plain.id)?.currentDir).toBe('/tmp');
 
     await expect(sm.setCurrentDir('<不存在>', '/x')).rejects.toThrow();
-    await expect(sm.setExtraRoots('<不存在>', ['/y'])).rejects.toThrow();
     await expect(sm.addWorktree('<不存在>', '/x-wt')).rejects.toThrow();
+  });
+
+  it('按场所写附加目录：工作区没有记录（键对不上任何工作区、已取消登记）时抛错，什么都不建；窗口还没有记录时建上，没有会话在那里也一样', async () => {
+    const { sm } = await setup();
+    const { workspace } = sm.addWorkspace('/x');
+    const removed = `workspace:${workspace.id}`;
+    await sm.removeWorkspace(workspace.id);
+    for (const key of ['workspace:zz-none', removed]) {
+      await expect(sm.setExtraRoots({ kind: 'workspace', key }, ['/y']), key).rejects.toThrow(`场所不存在：${key}`);
+      expect(sm.getPlace(key), key).toBeUndefined();
+    }
+    await sm.setExtraRoots({ kind: 'window', key: 'onebot:group:20009' }, ['/g']);
+    expect(sm.getPlace('onebot:group:20009')).toMatchObject({ kind: 'window', extraRoots: ['/g'] });
+  });
+
+  it('按场所写附加目录：种类与键对不上的抛错，不写到那个键的场所上，也不建出种类与键对不上的记录', async () => {
+    const { sm } = await setup();
+    const window = 'onebot:group:20009';
+    await sm.setExtraRoots({ kind: 'window', key: window }, []);
+    const kept = `workspace:${sm.addWorkspace('/x').workspace.id}`;
+    const gone = sm.addWorkspace('/z').workspace.id;
+    await sm.removeWorkspace(gone);
+    const wrong = [
+      { kind: 'workspace', key: window },
+      { kind: 'workspace', key: 'onebot:group:20010' },
+      { kind: 'window', key: 'session-zz' },
+      { kind: 'window', key: 'workspace:zz:1' },
+      { kind: 'window', key: kept },
+      { kind: 'window', key: `workspace:${gone}` },
+    ] as const;
+    for (const place of wrong) {
+      await expect(sm.setExtraRoots(place, ['/y']), place.key).rejects.toThrow(`场所不存在：${place.key}`);
+    }
+    expect(sm.listPlaces().flatMap(place => place.extraRoots ?? [])).toEqual([]);
+    expect(sm.getPlace(`workspace:${gone}`)).toBeUndefined();
+    expect(sm.getPlace('onebot:group:20010')).toBeUndefined();
+    expect(sm.getPlace('session-zz')).toBeUndefined();
+    expect(sm.getPlace('workspace:zz:1')).toBeUndefined();
+  });
+
+  it('收的是场所，不收会话 id（编译期）', async () => {
+    const { sm } = await setup();
+    const misuse = () =>
+      // @ts-expect-error 收的是场所（种类与场所键），不是会话 id
+      sm.setExtraRoots(GROUP, ['/g']);
+    expect(misuse).toBeTypeOf('function');
   });
 });

@@ -20,8 +20,9 @@ import {
   resolveReach,
   withRealRoots,
 } from '@aalis/api-reach';
-import { rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { TextError } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { loginEnvs } from './process-env.js';
@@ -36,8 +37,8 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 // 类别随发起它的那一轮），不挂在会话树上的子会话为 other，不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），
 // 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时
 // 按数据目录布局与真实路径算好；交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。
-// 主目录另经 homeOf 给出。另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给会话增删附加目录，并登记做这件事的
-// /add-dir 与 /remove-dir。
+// 场所的主目录另经 homeOf 给出。另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记
+// 在会话里看与改它所在场所的附加目录的 /dir status、/dir add、/dir rm。
 // ════════════════════════════════════════════════════════════
 
 /** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问（命令联网的设置同样固定，按档位） */
@@ -57,7 +58,7 @@ const uses = {
   authority: optional(authority),
   /** 取 owner 的 login shell 环境；缺席时子进程用守护进程的环境 */
   process: optional(processService),
-  /** /add-dir 与 /remove-dir；缺席时登记留着，它上线后生效 */
+  /** /dir 一组；缺席时登记留着，它上线后生效 */
   commands: optional(commands),
 };
 type Caps = BoundOf<typeof uses>;
@@ -140,8 +141,20 @@ async function run(caps: Caps): Promise<void> {
    */
   function dirsOf(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
-    const extraRoots = (root && sm.getPlace(sm.placeOf(root.id).key)?.extraRoots) ?? [];
-    return { home: service.homeOf(sessionId), extraRoots, worktrees: root?.worktrees ?? [] };
+    const extraRoots = root ? extraOf(sm.placeOf(root.id)) : [];
+    return { home: service.homeOf(sm.placeOf(sessionId)), extraRoots, worktrees: root?.worktrees ?? [] };
+  }
+
+  /** 场所记录上的附加目录；这个键上记录的种类与给的对不上时不是这个场所的，没有 */
+  function extraOf(place: SessionPlace): readonly string[] {
+    const record = sm.getPlace(place.key);
+    return (record?.kind === place.kind && record.extraRoots) || [];
+  }
+
+  /** 会话所在的场所；找不到根会话的（不在会话表里、父会话链断了或成环）没有，不能把它的附加目录记到别的场所上 */
+  function rootedPlace(sessionId: string) {
+    const root = rootSessionOf(sm.getSession(sessionId), lookup);
+    return root && sm.placeOf(root.id);
   }
 
   /**
@@ -190,29 +203,37 @@ async function run(caps: Caps): Promise<void> {
       }
       return credential;
     },
-    // 窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的目录。按会话管理此刻给的
-    // 场所现算，补记成房间的随补记之后的场所
-    homeOf(sessionId) {
-      const place = sm.placeOf(sessionId);
+    // 窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的目录，按会话管理此刻登记的
+    // 工作区现算；对不上任何工作区的不落回默认工作区目录
+    homeOf(place) {
       if (place.kind === 'window') {
-        const parts = parseWindowKey(place.key);
-        if (!parts) throw new Error(`会话 ${sessionId} 的场所键不是窗口键（平台:类型:目标）：${place.key}`);
+        // 工作区的键不是窗口键：以它的前缀开头的，会话管理不记成窗口，这里同样不给文件夹
+        const parts = place.key.startsWith('workspace:') ? undefined : parseWindowKey(place.key);
+        if (!parts) throw new Error(`场所键不是窗口键（平台:类型:目标）：${place.key}`);
         return join(paths.places, ...windowDirSegments(parts));
       }
-      return sm.listWorkspaces().find(workspace => place.key === `workspace:${workspace.id}`)?.root ?? paths.workspace;
+      const workspace = sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`);
+      if (!workspace) throw new Error(`没有登记这个工作区：${place.key}`);
+      return workspace.root ?? paths.workspace;
     },
     checkDir: async given => checkWorkDir(given, await workDirs()),
-    async addDir(sessionId, given) {
+    async addDir(place, given) {
       const check = await checkWorkDir(given, await workDirs());
       if ('refusal' in check) return check;
-      // 从读场所与根会话此刻的目录到写入不再等待（会话管理在第一次等待之前就改好了值）：同时来的几次里，后判的看得到先写的
-      const { home, extraRoots, worktrees } = dirsOf(sessionId);
+      // 从读场所与各根会话此刻的目录到写入不再等待（会话管理在第一次等待之前就改好了值）：同时来的几次里，后判的看得到先写的。
+      // 附加目录是场所里的会话共用的，worktree 看场所里全部根会话的
+      const home = service.homeOf(place);
+      const extraRoots = extraOf(place);
+      const worktrees = sm
+        .listSessions({ parentId: null })
+        .filter(root => sm.placeOf(root.id).key === place.key)
+        .flatMap(root => root.worktrees ?? []);
       const refusal = overlapRefusal(check.path, [home, ...extraRoots, ...worktrees], lists.platform);
       if (refusal) return { refusal };
-      await sm.setExtraRoots(sessionId, [...extraRoots, check.path]);
+      await sm.setExtraRoots(place, [...extraRoots, check.path]);
       return check;
     },
-    async removeDir(sessionId, given) {
+    async removeDir(place, given) {
       const written = expandDir(given, userHome);
       if (written === undefined) return undefined;
       // 规整后的写法对得上照列出的写法给的（目录已从磁盘上删掉、原处换成了链接也一样）；没有写法对得上的，才拿它现在的真实
@@ -220,7 +241,7 @@ async function run(caps: Caps): Promise<void> {
       // 记下的条目不取真实路径：记下的写法就是可写范围认的那一份
       const real = await canonicalPath(written, lists.platform).catch(() => undefined);
       // 读与写之间不再等待，同 addDir
-      const { extraRoots } = dirsOf(sessionId);
+      const extraRoots = extraOf(place);
       const named = (form: string) => extraRoots.filter(dir => sameDir(form, dir, lists.platform));
       // 写法里有 .. 时，字面上消掉它与磁盘上经链接再回上级不是一回事：只按真实路径认，取不到的什么都不去掉
       const dotted = written.split(lists.platform === 'win32' ? /[\\/]/ : '/').includes('..');
@@ -228,7 +249,7 @@ async function run(caps: Caps): Promise<void> {
       const gone = literal.length > 0 || real === undefined ? literal : named(real);
       if (gone.length > 0) {
         await sm.setExtraRoots(
-          sessionId,
+          place,
           extraRoots.filter(dir => !gone.includes(dir)),
         );
       }
@@ -236,30 +257,36 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 增删附加目录：在哪个会话里敲，改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛按 restricted
-  // 交给执行守卫，不另判 owner
-  caps.commands.use
-    .command('add-dir [path]', t('addDirDescription'), { visibility: 'restricted' })
+  // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛按
+  // restricted 交给执行守卫，不另判 owner
+  const cmds = caps.commands.use;
+  cmds.command('dir', t('dirDescription'));
+  cmds.command('dir.status', t('dirStatusDescription'), { visibility: 'restricted' }).action(argv => {
+    const { home, extraRoots } = dirsOf(argv.session.sessionId);
+    const word = (dir: string) => dirWord(dir, lists.platform);
+    return extraRoots.length > 0
+      ? t('dirsListed', { home: word(home), extra: extraRoots.map(word) })
+      : t('dirsListedNone', { home: word(home) });
+  });
+  cmds
+    .command('dir.add <path>', t('dirAddDescription'), { visibility: 'restricted' })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       const { sessionId } = argv.session;
-      if (given === undefined) {
-        const { home, extraRoots } = dirsOf(sessionId);
-        const word = (dir: string) => dirWord(dir, lists.platform);
-        return extraRoots.length > 0
-          ? t('dirsListed', { home: word(home), extra: extraRoots.map(word) })
-          : t('dirsListedNone', { home: word(home) });
-      }
       // 会话管理还没收录的会话先按 id 建档，目录记到它所在的场所上（空记录的场所是默认工作区）
       if (!sm.getSession(sessionId)) await sm.ensureSession(sessionId);
-      const check = await service.addDir(sessionId, String(given));
+      const place = rootedPlace(sessionId);
+      if (!place) throw new TextError(t('dirNoRoot'));
+      const check = await service.addDir(place, String(given));
       return 'refusal' in check ? check.refusal : t('dirAdded', { path: check.path });
     });
-  caps.commands.use
-    .command('remove-dir <path>', t('removeDirDescription'), { visibility: 'restricted' })
+  cmds
+    .command('dir.rm <path>', t('dirRmDescription'), { visibility: 'restricted' })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
-      const removed = await service.removeDir(argv.session.sessionId, String(given));
+      // 找不到根会话的没有附加目录
+      const place = rootedPlace(argv.session.sessionId);
+      const removed = place === undefined ? undefined : await service.removeDir(place, String(given));
       return removed === undefined ? t('dirNotListed', { path: String(given) }) : t('dirRemoved', { path: removed });
     });
 

@@ -306,7 +306,7 @@ describe('场所记录', () => {
     host.events.use.on('session:updated', session => void updated.push(session.id));
     const window = { kind: 'window', key: 'onebot:private:30001', extraRoots: ['/zz-notes'] };
 
-    await sm.setExtraRoots(OWNER_PRIVATE, ['/zz-notes']);
+    await sm.setExtraRoots(sm.placeOf(OWNER_PRIVATE), ['/zz-notes']);
     expect(sm.getPlace(window.key)).toEqual({ ...window, name: window.key });
     expect(updated).toEqual([OWNER_PRIVATE]);
 
@@ -618,7 +618,7 @@ describe('工作区', () => {
     const { sm } = await setup();
     const mine = await sm.createSession({}, { createdFrom: 'webui' });
     expect(() => sm.addWorkspace(dir)).toThrow('目录不是绝对路径');
-    await expect(sm.setExtraRoots(mine.id, [TMP, dir])).rejects.toThrow('目录不是绝对路径');
+    await expect(sm.setExtraRoots(sm.placeOf(mine.id), [TMP, dir])).rejects.toThrow('目录不是绝对路径');
     await expect(sm.addWorktree(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
     await expect(sm.setCurrentDir(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);

@@ -1,6 +1,6 @@
 // ============================================================
 // 判人给的一个目录能不能当项目工作区或附加目录：依次判写法、存在且是目录、太宽、受保护、包住受保护的，先命中的为准；当附加目录时
-// 再判与这个会话已有的目录重叠。取到真实路径之后都按真实路径判，路径比较一律用 matchesRule
+// 再判与这个场所已有的目录重叠。取到真实路径之后都按真实路径判，路径比较一律用 matchesRule
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 人给的目录不在存储根里，要看它是不是目录
@@ -83,7 +83,7 @@ export async function checkWorkDir(given: string, ctx: WorkDirContext): Promise<
   return { path };
 }
 
-/** 当附加目录另加的一条：与这个会话已有的目录（taken）相同或互为上下级时的原因，不重叠时为 undefined */
+/** 当附加目录另加的一条：与这个场所已有的目录（taken）相同或互为上下级时的原因，不重叠时为 undefined */
 export function overlapRefusal(path: string, taken: readonly string[], platform: NodeJS.Platform): TextRef | undefined {
   const other = taken.find(dir => within(dir, path, platform) || within(path, dir, platform));
   return other === undefined ? undefined : t('dirOverlaps', { path, other });

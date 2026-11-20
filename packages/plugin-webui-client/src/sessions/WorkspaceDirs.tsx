@@ -1,5 +1,5 @@
-import { Folder, X } from 'lucide-react';
-import { type FormEvent, type Ref, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { type FormEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { useFocusOrigin } from '../components/focus';
@@ -9,39 +9,17 @@ import { useToast } from '../components/Toast';
 import { useSessionClient } from '../connection';
 import { tr } from '../language';
 import { SESSION_PROTOCOL, useProvider } from '../plugins/list';
-import { INVALID_PARAMS, RequestError, type SessionSummary } from '../protocol/session-client';
-import { FolderPicker, useFolderPicker } from '../sessions/FolderPicker';
-import './SessionDirs.css';
+import { INVALID_PARAMS, RequestError, type WorkspaceGroup } from '../protocol/session-client';
+import { FolderPicker, useFolderPicker } from './FolderPicker';
+import './WorkspaceDirs.css';
 
-// 会话的目录（根会话的摘要带的 dirs）：头部的按钮与「目录」对话框。目录跟着推送来的摘要变，这里不在本地先改
+// 工作区的目录（工作区的各组带的 dirs）：「目录」对话框与它的增删。目录跟着推送来的各组变，这里不在本地先改
 
-type Dirs = NonNullable<SessionSummary['dirs']>;
+type Dirs = NonNullable<WorkspaceGroup['dirs']>;
 
-/** 入口上写的话：「目录」，有附加目录时带上个数。头部按钮的读屏名与手机上「更多」里那一项的文字都是它 */
+/** 入口上写的话：「目录」，有附加目录时带上个数。工作区那一行「更多」里那一项的文字（也是它的读屏名）是它 */
 export const dirsLabel = (dirs: Dirs) =>
-  dirs.extra.length > 0 ? tr('sessionDirsWithExtra', { count: dirs.extra.length }) : tr('sessionDirs');
-
-/**
- * 头部的目录按钮：文件夹图标，有附加目录时跟一个「+N」；悬停写主目录的完整路径，读屏名写「目录」与附加目录数。
- * 按钮上与读屏名里都不写主目录的名字：项目工作区里它就是副信息里的场所名，默认工作区与窗口的文件夹名没有信息量
- * （窗口的还是转义过的）
- */
-export function DirsButton({ dirs, onOpen, ref }: { dirs: Dirs; onOpen(): void; ref?: Ref<HTMLButtonElement> }) {
-  const count = dirs.extra.length;
-  return (
-    <button
-      ref={ref}
-      type="button"
-      className="header-meter dirs-button"
-      aria-label={dirsLabel(dirs)}
-      title={dirs.home}
-      onClick={onOpen}
-    >
-      <Folder aria-hidden />
-      {count > 0 && `+${count}`}
-    </button>
-  );
-}
+  dirs.extra.length > 0 ? tr('workspaceDirsWithExtra', { count: dirs.extra.length }) : tr('workspaceDirs');
 
 type Kind = 'add' | 'remove';
 
@@ -58,19 +36,19 @@ interface Failure {
 }
 
 /**
- * 从一个会话里增删它所在场所的附加目录：请求与在途的标记记在会话页上，不随「目录」对话框关掉而丢。请求没回时关掉再打开，
- * 那一行与「添加」照旧不能点，同一个请求不再发一遍。没做成时，框开着（open）的把原因写在框里：框是模态的，页面上的提示条
- * 在它下面，看不到也点不到；框关着的、会话页已经卸下的（换了会话、离开了会话区）弹提示条。原因一条一条记，不合并：
- * 添加同时只有一个在途，移除每行各自在途，两行都没做成时框里各写一行（同一句原因的后一条也是新出现的一行，读屏才会再
- * 播报）。同一件事（添加，或某一行的移除）的原因在它的下一次尝试开始时先清掉，别的行的不动；写在框里的原因在框关掉时全清掉。
+ * 增删一个工作区（key 是它的场所键）的附加目录：请求与在途的标记记在框外（页面级，一个工作区一份，见 workspaces.tsx 的 Dirs），
+ * 不随「目录」对话框关掉而丢。请求没回时关掉再打开，那一行与「添加」照旧不能点，同一个请求不再发一遍。没做成时，框开着（open）
+ * 的把原因写在框里：框是模态的，页面上的提示条在它下面，看不到也点不到；框关着的、这一份已经卸下的（工作区没了）弹提示条。
+ * 原因一条一条记，不合并：添加同时只有一个在途，移除每行各自在途，两行都没做成时框里各写一行（同一句原因的后一条也是新出现
+ * 的一行，读屏才会再播报）。同一件事（添加，或某一行的移除）的原因在它的下一次尝试开始时先清掉，别的行的不动；写在框里的原因在框关掉时全清掉。
  *
- * 原因出现在哪里按页面提交时框开没开定，不按回包那一刻记着的开关：框关上、会话页卸下可能已经定了、页面还没换过来（推来的
- * 摘要不带目录了、导航还没提交），那一刻回来的原因写进框里就跟着框一起没了。所以回包只把原因记下（latest 当场改，failed
+ * 原因出现在哪里按页面提交时框开没开定，不按回包那一刻记着的开关：框关上、这一份卸下可能已经定了、页面还没换过来（推来的
+ * 各组不带目录了，或没了这个工作区），那一刻回来的原因写进框里就跟着框一起没了。所以回包只把原因记下（latest 当场改，failed
  * 是它提交了的那一份）：提交之后框开着的算写出来了；关着的、没在框里写出来过的弹提示条，然后放掉这次提交里的那几条；
- * 会话页卸下时、框不是人关的而是随摘要不带目录没了时（kept），还留着的都弹提示条（框没了，写在框里的也看不到了），
+ * 这一份卸下时、框不是人关的而是随各组不带目录没了时（kept），还留着的都弹提示条（框没了，写在框里的也看不到了），
  * 卸下之后才回来的直接弹
  */
-export function useDirsOps(sessionId: string, open: boolean, kept: boolean) {
+export function useDirsOps(key: string, open: boolean, kept: boolean) {
   const client = useSessionClient();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
@@ -105,7 +83,7 @@ export function useDirsOps(sessionId: string, open: boolean, kept: boolean) {
       for (const failure of failed) written.current.add(failure);
       return;
     }
-    // 框不是人关的（kept：摘要不带目录了，框跟着没）：写在框里的也看不到了，一并弹提示条
+    // 框不是人关的（kept：各组不带目录了，框跟着没）：写在框里的也看不到了，一并弹提示条
     for (const failure of failed) if (kept || !written.current.has(failure)) notify(failure);
     // 只放掉这次提交里的几条：提交之后、这里跑之前又回来的留给下一次
     if (failed.length > 0) keep(latest.current.filter(each => !failed.includes(each)));
@@ -128,7 +106,7 @@ export function useDirsOps(sessionId: string, open: boolean, kept: boolean) {
       setAdding(true);
       clear('add');
       try {
-        await client.request('session/dirs/add', { sessionId, path });
+        await client.request('workspace/dirs/add', { key, path });
         return true;
       } catch (err) {
         const text = tr('actionFailed', { action: tr('addExtraDirOf', { path }), error: (err as Error).message });
@@ -144,7 +122,7 @@ export function useDirsOps(sessionId: string, open: boolean, kept: boolean) {
       setRemoving(paths => new Set(paths).add(path));
       clear('remove', path);
       try {
-        await client.request('session/dirs/remove', { sessionId, path });
+        await client.request('workspace/dirs/remove', { key, path });
       } catch (err) {
         const text = tr('actionFailed', { action: tr('removeExtraDirOf', { path }), error: (err as Error).message });
         fail({ kind: 'remove', path, text, source: sessions });
@@ -164,10 +142,13 @@ const focusPath = (form: HTMLFormElement | null) => form?.querySelector<HTMLElem
  * 或加成之后「添加」不可用了，焦点换个地方放
  */
 export function DirsDialog({
+  name,
   dirs,
   ops,
   onClose,
 }: {
+  /** 工作区在界面上的叫法（同名的带区分段），写进标题 */
+  name: string;
   dirs: Dirs;
   ops: ReturnType<typeof useDirsOps>;
   onClose(): void;
@@ -201,7 +182,7 @@ export function DirsDialog({
     if (fell || (cleared && document.activeElement === submit.current)) focusPath(form.current);
   };
 
-  // 有一行随推送来的摘要没了（这里移除的，或别的页面移除的），焦点原先在各行的按钮上、跟着掉到页面上：放到顶上来的那一行的
+  // 有一行随推送来的各组没了（这里移除的，或别的页面移除的），焦点原先在各行的按钮上、跟着掉到页面上：放到顶上来的那一行的
   // 移除键上（没的是末尾一行时放到前一行）。焦点是从别处掉下来的（按了「重试」、点进了一个文件夹）不归这里接。那一行自己的移除也在路上时按钮不可用、聚不上焦：往后、再往前找一个能点的，
   // 都不能点、或没有别的行了放到路径框。行都还在的推送不动焦点。几行在同一次页面提交里一起没了时，顶上来的按焦点最近
   // 所在的那一行算（它前面留下几行，顶上来的就是第几行），它不在没了的几行里按其中最靠上的一行算
@@ -223,7 +204,7 @@ export function DirsDialog({
   return (
     <Dialog
       open
-      title={tr('sessionDirs')}
+      title={tr('workspaceDirsOf', { name })}
       size="form"
       onClose={onClose}
       footer={

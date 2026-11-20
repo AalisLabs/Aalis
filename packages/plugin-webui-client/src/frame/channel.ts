@@ -8,7 +8,6 @@ import {
   type FrameOpenRequest,
   type FramePageView,
   type FrameRequest,
-  type FrameSessionSummary,
   type FrameTexts,
   type FrameTheme,
   parseFrameHello,
@@ -19,13 +18,7 @@ import {
 import type { Localized } from '@aalis/schema-i18n';
 import { language, tr } from '../language';
 import type { AdminClient } from '../protocol/admin-client';
-import {
-  ConnectionLostError,
-  INVALID_PARAMS,
-  RequestError,
-  type SessionClient,
-  type SessionSummary,
-} from '../protocol/session-client';
+import { ConnectionLostError, INVALID_PARAMS, RequestError, type SessionClient } from '../protocol/session-client';
 import { getJson, isRecord, postJson, RestError } from '../rest';
 
 // 插件前端的消息通道，宿主一侧。先在窗口上等框架的 hello，核过来源窗口、nonce 与主版本，交给框架一个专用端口，
@@ -92,9 +85,6 @@ function readTheme(): FrameTheme {
     tokens: tokens as Record<ThemeToken, string>,
   };
 }
-
-/** 转给框架的会话摘要：去掉 dirs（会话的目录是本机的路径，不给框架） */
-const forFrame = ({ dirs, ...summary }: SessionSummary): FrameSessionSummary => summary;
 
 const sameTheme = (a: FrameTheme, b: FrameTheme) =>
   a.kind === b.kind && THEME_TOKENS.every(token => a.tokens[token] === b.tokens[token]);
@@ -283,10 +273,8 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
         return open(request.target);
       case 'sessions.list': {
         const { type, id, ...params } = request;
-        const { groups, workspaces, sessions, ...result } = await protocol(() =>
-          session.request('sessions/list', params),
-        );
-        return { ...result, sessions: sessions.map(forFrame) };
+        const { groups, workspaces, ...result } = await protocol(() => session.request('sessions/list', params));
+        return result;
       }
       case 'turn.abort': {
         const { type, id, ...params } = request;
@@ -362,9 +350,7 @@ function openChannel(frame: Window, host: FrameHost, stop: (stop: FrameStop) => 
   ];
   if (allowed('sessions.changed')) {
     offs.push(
-      session.on('sessions/changed', ({ upserts, removes }) =>
-        post({ type: 'sessions.changed', upserts: upserts.map(forFrame), removes }),
-      ),
+      session.on('sessions/changed', ({ upserts, removes }) => post({ type: 'sessions.changed', upserts, removes })),
     );
   }
 
