@@ -24,6 +24,7 @@ export default definePlugin({
     config,
     contributions,
     provide,
+    plugins: pluginsService,
     llm: optional(llm),
     media: optional(media),
     memory: optional(memory),
@@ -115,6 +116,7 @@ onebot:{selfId}:{detailType}:{targetId}
 ## 连接管理
 
 - 支持多连接同时在线
+- 连接时机：这一轮插件激活收敛之后才连接。入站消息要交给网关后面的处理链（触发判定、流控等），它们激活之前不接消息
 - 自动重连：连接断开后固定 5 秒重试；握手超过 15 秒未完成视为超时并重连
 - 鉴权：填了 `accessToken` 的连接在握手请求头里带 `Authorization: Bearer <token>`。实现端拒绝时日志写明原因：握手时直接回 HTTP 状态码的（如 401），记下状态码与响应体（只留开头 4096 个字符）后立即断开，响应体读到上限还不结束或读到一半断了也一样，没到上限又不结束的由 15 秒的连接超时断开，同样记下读到的部分；接受握手后回一条不对应任何请求的失败回执再断开的（如 NapCat 在 token 没填或不对时回 1403「token验证失败」），按 warn 记下返回码与原话。两种都照常 5 秒后重连，token 改对之前一直重试
 - Action 请求-响应：每个请求带唯一 echo ID，30 秒超时。结局分三种：实现端回成功；实现端回失败，确定没执行，报错带动作名、返回码与实现端原话，返回码是「不支持该动作」（v11 取 NapCat 的 1404，v12 是规范的 10002）时另标 `unsupported`，调用方只在这时改用别的动作名；超时或回执前断线，结果未知，实现端可能已经执行。发消息与上传文件都不重试：没等到回执的那条可能已经发出，重发会在群里出现两遍、在群文件里留两份

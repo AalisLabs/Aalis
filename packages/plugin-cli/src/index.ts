@@ -133,8 +133,9 @@ const uses = {
   persona: optional(persona),
   /** 登记 cli 审批面：终端界面在场时审批推到这里，应答记在这个登记身份名下 */
   approvals: optional(approvals),
-  /** 欢迎行下面的指路：有没有插件无法启动，与 /doctor 在不在 */
-  plugins: optional(pluginsService),
+  /** 等这一轮激活收敛再接管终端；欢迎行下面的指路：有没有插件无法启动 */
+  plugins: pluginsService,
+  /** 欢迎行下面的指路：/doctor 在不在 */
   commands: optional(commands),
   /** 发出入站之前给配置的会话建档，创建来源写 cli 审批面的登记名 */
   sessionManager: optional(sessionManager),
@@ -280,19 +281,23 @@ function startCli(caps: Caps): void {
     );
   });
 
-  // 日志从激活起订阅：先补发最近 2000 条，之后实时接着送，seq 连续。界面启动之前暂存，启动之后交给它
+  // 非交互终端（日志重定向 / 容器 / systemd）：不接管终端、不画界面，控制台日志照常走 stdout；
+  // 服务仍在线（平台枚举不受影响），出站消息退化为日志（见 sendMessage）。
+  if (!output.isTTY || !input.isTTY) {
+    logger.use.info('stdin/stdout 非 TTY，CLI 界面未启动');
+    return;
+  }
+  // 日志页的内容从激活起订阅：先补发最近 2000 条，之后实时接着送，seq 连续。界面启动之前暂存（同一轮里排在后面的插件激活时
+  // 记的也在其中），启动之后交给它
   const earlyLogs: LogEntry[] = [];
-  let onLog: (entry: LogEntry) => void = entry => earlyLogs.push(entry);
-  const stopLogs = caps.logs.use.subscribe(entry => onLog(entry), { history: 2000 });
-
-  caps.lifecycle.use.onReady(() => {
-    // 非交互终端（日志重定向 / 容器 / systemd）：不接管终端、不画界面，控制台日志照常走 stdout；
-    // 服务仍在线（平台枚举不受影响），出站消息退化为日志（见 sendMessage）。
-    if (!output.isTTY || !input.isTTY) {
-      stopLogs();
-      logger.use.info('stdin/stdout 非 TTY，CLI 界面未启动');
-      return;
-    }
+  let onLog = (entry: LogEntry): void => void earlyLogs.push(entry);
+  caps.logs.use.subscribe(entry => onLog(entry), { history: 2000 });
+  // 这一轮激活收敛之后才接管终端：接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，同一轮里排在
+  // 后面的插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。plugins.watch 在每轮重算收敛后通知；停机打断的
+  // 那一轮、本激活已开始关闭时不通知，也就不接管。只登记了禁用条目时它也通知一次：还有插件在激活就是这一轮没收敛，等下一次
+  const taking = caps.plugins.use.watch(() => {
+    if (caps.plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
+    taking();
     const started = new CliTui(caps, cliConfig, sessionId, approvalSurface, localize, earlyLogs);
     onLog = entry => started.appendLog(entry);
     tui = started;
@@ -324,6 +329,7 @@ class CliTui {
   /** 经会话协议订阅终端的会话，条目进聊天区 */
   private readonly session: SessionView;
   private unfollow?: () => void;
+  /** 日志页的条目：界面启动之前暂存的那一批，之后由插件入口的订阅经 appendLog 一条条接着 */
   private logLines: LogEntry[];
   private logScroll = 0;
   private logWrap = false;
@@ -344,11 +350,10 @@ class CliTui {
     private sessionId: string,
     private readonly approvalSurface: ApprovalSurface,
     private readonly localize: Localize,
-    initialEntries: LogEntry[] = [],
+    earlyLogs: LogEntry[],
   ) {
     this.view = config.startupView === 'last' ? config.lastView : config.startupView;
-    // 日志由插件入口的订阅送来：界面启动之前的这一批，之后经 appendLog 一条条接着
-    this.logLines = initialEntries.slice();
+    this.logLines = earlyLogs.slice();
     // 以本地终端身份接入审批面（与输入消息的 userId 相同）。有按键才上报在场。卡上的文字按全局层的语言渲染，事实原样
     this.attendance = this.approvalSurface.attend(CONSOLE, {
       requested: approval => {
@@ -392,7 +397,7 @@ class CliTui {
 
     const welcome = t('welcome', { key: chalk.cyan('Ctrl+G') });
     this.log.append([chalk.gray(this.formatCont()) + chalk.gray(this.localize(welcome))]);
-    void this.pointToUnready();
+    this.pointToUnready();
     // 她的输出取会话协议里本会话的条目：会话服务在就接上，换提供者时断开旧的、接上新的
     this.unfollow = this.caps.sessionProtocol.follow(service => this.session.attach(service));
 
@@ -408,14 +413,12 @@ class CliTui {
   }
 
   /**
-   * 插件状态静置之后，有插件无法启动时在欢迎行下面指路：数目是失败与缺服务之和（缺服务按 api-doctor 的共享判据，只在等
-   * 别的插件启动的不算），与 /doctor 的「失败」「未就绪」两项一致；有 doctor 指令时指向它，没有时指向日志页
+   * 有插件无法启动时在欢迎行下面指路（界面在这一轮激活收敛之后才启动，此刻的状态就是这一轮的结果）：数目是失败与缺服务
+   * 之和（缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），与 /doctor 的「失败」「未就绪」两项一致；有 doctor
+   * 指令时指向它，没有时指向日志页
    */
-  private async pointToUnready(): Promise<void> {
-    if (!this.caps.plugins.present) return;
-    const plugins = this.caps.plugins.use;
-    await plugins.idle();
-    const status = plugins.getStatus();
+  private pointToUnready(): void {
+    const status = this.caps.plugins.use.getStatus();
     const lacking = [...unmetDependencies(status, this.caps.services.use.names()).values()].filter(
       u => u.lacking.length > 0,
     );
@@ -425,7 +428,6 @@ class CliTui {
       ? t('unreadyDoctor', { count, command: chalk.cyan('/doctor') })
       : t('unreadyLogs', { count, key: chalk.cyan('Ctrl+L') });
     this.log.append([chalk.gray(this.formatCont()) + chalk.yellow(this.localize(hint))]);
-    this.queueRender();
   }
 
   stop(): void {

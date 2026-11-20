@@ -66,6 +66,7 @@
         "events",
         "lifecycle",
         "logger",
+        "plugins",
         "process",
         "provide",
         "storage"

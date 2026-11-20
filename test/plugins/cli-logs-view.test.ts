@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { App, DefaultLogger, LogHub } from '../../packages/core/src/index.js';
+import { App, DefaultLogger, definePlugin, LogHub, logger } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { formatLogLine } from '../../packages/schema-log/src/index.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
@@ -46,7 +46,6 @@ async function setup(early: (probe: DefaultLogger) => void) {
   await app.plugin(cliPlugin, { startupView: 'logs' });
   await app.plugins.idle();
   expect(app.plugins.getPlugin(cliPlugin.name)?.state).toBe('active');
-  await app.start();
   const lastFrame = () => {
     const all = writes.join('');
     return all.slice(all.lastIndexOf(FRAME_SPLIT)).replace(ANSI_RE, '');
@@ -55,6 +54,32 @@ async function setup(early: (probe: DefaultLogger) => void) {
 }
 
 describe('plugin-cli 日志页', () => {
+  it('没有文件日志历史：同一轮里排在后面的插件激活时记的日志也在日志页', async () => {
+    cleanups.push(fakeTty(20, 100).restore);
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      writes.push(String(chunk));
+      return true;
+    });
+    const hub = new LogHub();
+    const app = new App({ logLevel: 'error', logHub: hub });
+    provideEvents(app);
+    cleanups.push(() => app.stop());
+    provideHostLogs(app, { hub });
+    const later = definePlugin({
+      name: 'zz-later',
+      uses: { logger },
+      apply: ({ logger }) => void logger.use.error('排在后面的插件激活时的一条'),
+    });
+    await app.pluginAll([{ definition: cliPlugin, config: { startupView: 'logs' } }, { definition: later }]);
+    await app.plugins.idle();
+    const lastFrame = () => {
+      const all = writes.join('');
+      return all.slice(all.lastIndexOf(FRAME_SPLIT)).replace(ANSI_RE, '');
+    };
+    await vi.waitFor(() => expect(lastFrame()).toContain('排在后面的插件激活时的一条'));
+  });
+
   it('显示补发的历史与之后的实时日志', async () => {
     const { probe, lastFrame } = await setup(probe => probe.info('启动期的一条'));
     await vi.waitFor(() => expect(lastFrame()).toContain('启动期的一条'));

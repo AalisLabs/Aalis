@@ -11,7 +11,7 @@ import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
@@ -609,6 +609,7 @@ const uses = {
   config,
   contributions,
   provide,
+  plugins: pluginsService,
   llm: optional(llm),
   media: optional(media),
   memory: optional(memory),
@@ -621,7 +622,7 @@ const uses = {
 type Caps = BoundOf<typeof uses>;
 
 function runAdapter(caps: Caps): void {
-  const { contributions, events, lifecycle, logger, media, messageArchive, flowControl } = caps;
+  const { contributions, events, lifecycle, logger, media, messageArchive, flowControl, plugins } = caps;
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const storage = caps.storage.use;
   const proc = caps.processService.use;
@@ -2527,16 +2528,6 @@ function runAdapter(caps: Caps): void {
 
   // ----- 生命周期 -----
 
-  lifecycle.use.onReady(() => {
-    for (const connConfig of connections) {
-      if (!connConfig.url) {
-        logger.use.warn('OneBot 连接配置缺少 url，跳过');
-        continue;
-      }
-      connectOne(connConfig);
-    }
-  });
-
   // 收尾：等在后台写的转发原文落定再撤回
   lifecycle.use.onDrain(() => forwardExpander.settled(), '等转发原文落盘');
 
@@ -2566,6 +2557,21 @@ function runAdapter(caps: Caps): void {
       if (settled > 0) logger.use.debug(`适配器停止：拒绝 ${settled} 个在飞 action`);
     }
     states.length = 0;
+  });
+
+  // 这一轮激活收敛之后才连接：入站消息要交给网关后面的整条处理链（触发判定、流控等），同一轮里它们可能排在本插件之后
+  // 才激活，先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在每轮重算收敛后通知；停机打断的那一轮、
+  // 本激活已开始关闭时不通知，也就不连。只登记了禁用条目时它也通知一次：还有插件在激活就是这一轮没收敛，等下一次
+  const connecting = plugins.use.watch(() => {
+    if (plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
+    connecting();
+    for (const connConfig of connections) {
+      if (!connConfig.url) {
+        logger.use.warn('OneBot 连接配置缺少 url，跳过');
+        continue;
+      }
+      connectOne(connConfig);
+    }
   });
 }
 

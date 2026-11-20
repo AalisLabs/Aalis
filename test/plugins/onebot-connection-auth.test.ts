@@ -108,7 +108,6 @@ async function world(
   ]);
   await app.plugins.idle();
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
-  await app.start();
   return { lines, url };
 }
 

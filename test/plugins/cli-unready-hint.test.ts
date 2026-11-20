@@ -12,7 +12,7 @@ import { deferred } from '../helpers/deferred.js';
 import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
-// 终端界面启动、插件状态静置之后，有插件无法启动时聊天页在欢迎行下面指路：数目与 /doctor 的「失败」「未就绪」两项之和一致
+// 终端界面在这一轮激活收敛之后启动，有插件无法启动时聊天页在欢迎行下面指路：数目与 /doctor 的「失败」「未就绪」两项之和一致
 // （缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），有 doctor 指令时指向它，没有时指向日志页。
 // 启动真 TUI（假 TTY，收集 stdout 帧），插件状态与指令都是真的
 // ════════════════════════════════════════════════════════════
@@ -124,14 +124,11 @@ describe('终端欢迎行下面的指路', () => {
 
   it('插件都已启动：只有欢迎行', async () => {
     const { frame } = await boot([], { withDoctor: true });
-    // 指路在静置之后才判，等过几拍渲染再看它没出现
-    await new Promise(r => setTimeout(r, 50));
-    await settle();
     expect(frame()).toContain('欢迎使用 Aalis。');
     expect(frame()).not.toContain('无法启动');
   });
 
-  it('终端界面启动时还有插件在激活：等插件状态静置再数', async () => {
+  it('同一轮里排在后面的插件激活失败：界面在这一轮收敛之后才启动，启动时已数进去', async () => {
     const entered = deferred();
     const gate = deferred();
     const late = definePlugin({
@@ -142,7 +139,7 @@ describe('终端欢迎行下面的指路', () => {
         throw new Error('连不上上游');
       },
     });
-    // 启动之后热装：终端界面与排在它后面的插件在同一轮重算里激活，界面在自己激活落定后就启动，那时后一个还卡在 apply 里
+    // 启动之后热装：终端界面与排在它后面的插件在同一轮重算里激活，后一个还卡在 apply 里时界面还没启动
     const { app, frame } = await boot([], { withDoctor: true, cli: false });
     const activating = app.pluginAll([
       { definition: cliPlugin, config: { startupView: 'chat' } },
@@ -150,11 +147,11 @@ describe('终端欢迎行下面的指路', () => {
     ]);
     await entered.promise;
     await settle();
-    expect(frame()).toContain('欢迎使用 Aalis。');
-    expect(frame()).not.toContain('无法启动');
+    expect(frame()).not.toContain('欢迎使用 Aalis。');
     gate.resolve();
     await activating;
     await vi.waitFor(() => expect(frame()).toContain('有 1 个插件无法启动，输入 /doctor 查看原因与修法'));
+    expect(frame()).toContain('欢迎使用 Aalis。');
   });
 
   it('没有 doctor 指令：改为指向日志页', async () => {

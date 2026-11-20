@@ -1,6 +1,6 @@
 // ----- 托管侧车：启动 laya-listener 子进程，退出后退避重启，停用时关掉 -----
 //
-// 何时托管由 index.ts 决定（配置了 sidecarDir、应用已就绪、本插件是生效的触发插件）。
+// 何时托管由 index.ts 决定（配置了 sidecarDir、本插件是生效的触发插件）。
 // 目录布局与退出码是侧车的约定，见 models/listener-sidecar/README.md 与 laya_listener.py 的模块说明。
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';

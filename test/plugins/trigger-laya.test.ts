@@ -1288,12 +1288,11 @@ describe('plugin-trigger-laya：托管侧车', () => {
 
   const logged = (logs: LogEntry[], prefix: string) => logs.filter(e => e.message.startsWith(prefix)).length;
 
-  /** 托管侧车、Laya 生效、应用已就绪；返回时侧车进程已由插件启动、还没就绪 */
+  /** 托管侧车、Laya 生效；返回时侧车进程已由插件启动、还没就绪 */
   async function managed(opts: { exitOnAbort?: boolean } = {}) {
     sidecar.health = DOWN;
     const proc = fakeProcess(opts);
     const t = await setup({ laya: { sidecarDir: DIR }, process: proc.service });
-    await t.app.start();
     await vi.waitFor(() => expect(proc.children).toHaveLength(1));
     return { ...t, proc };
   }
@@ -1310,19 +1309,6 @@ describe('plugin-trigger-laya：托管侧车', () => {
       host.services.use.all(trigger).find(v => toSource(v.label) === LAYA_LABEL)?.contextId ?? '',
     );
   }
-
-  it('应用就绪前不托管（CLI 子命令进程与冷启动期间）：不启动侧车进程，诊断只探地址', async () => {
-    sidecar.health = DOWN;
-    const proc = fakeProcess();
-    const { logs, diagnose } = await setup({ laya: { sidecarDir: DIR }, process: proc.service });
-    await new Promise(r => setTimeout(r, 50));
-    expect(proc.children).toHaveLength(0);
-    expect(logged(logs, '[laya] 正在启动侧车进程')).toBe(0);
-    const result = await diagnose();
-    expect(result.level).toBe('error');
-    expect(result.message).toContain('侧车不可达（HTTP 503 down）');
-    expect(sidecar.healthCalls, '只有诊断这一次探活').toBe(1);
-  });
 
   it('生效时启动侧车进程，端口取侧车地址；就绪前按后备判定只回点名、不发请求、不记 error；就绪后照常判定', async () => {
     const { send, logs, diagnose, proc } = await managed();

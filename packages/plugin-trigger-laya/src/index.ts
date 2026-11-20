@@ -265,25 +265,22 @@ function run(caps: Caps): void {
   const target = cfg.sidecarDir ? sidecarTarget(cfg.sidecarDir, cfg.endpoint) : undefined;
   const managed = target && !('problem' in target) ? target : undefined;
   if (target && 'problem' in target) logger.use.error(`[laya] 不托管侧车：${toSource(target.problem)}`);
-  /** 正在托管的侧车；没配托管、应用还没就绪（如 CLI 子命令进程）、本插件不生效或停用后为 undefined */
+  /** 正在托管的侧车；没配托管、本插件不生效或停用后为 undefined */
   let sidecar: Sidecar | undefined;
 
   if (managed) {
-    // 应用就绪后才托管：激活期间 trigger 的胜者还没定（规则插件激活得比本插件晚），CLI 子命令进程也不走到这一步
-    let appReady = false;
     let active = false;
     let chain = Promise.resolve();
-    /** 按应用是否就绪、本插件是否生效启停侧车；串行，旧的停完才启动新的侧车进程 */
+    /** 按本插件是否生效启停侧车；串行，旧的停完才启动新的侧车进程 */
     const reconcile = (): Promise<void> => {
       chain = chain
         .then(async () => {
-          const want = appReady && active;
-          if (sidecar && !want) {
+          if (sidecar && !active) {
             const stopping = sidecar;
             sidecar = undefined;
             await stopping.stop();
           }
-          if (want && !sidecar) {
+          if (active && !sidecar) {
             sidecar = superviseSidecar({
               process: caps.process,
               dir: managed.dir,
@@ -304,10 +301,6 @@ function run(caps: Caps): void {
         .catch(err => logger.use.warn(`[laya] 启停侧车出错: ${err}`));
       return chain;
     };
-    caps.lifecycle.use.onReady(() => {
-      appReady = true;
-      void reconcile();
-    });
     caps.trigger.follow(() => {
       active = winner()?.id === selfId;
       void reconcile();

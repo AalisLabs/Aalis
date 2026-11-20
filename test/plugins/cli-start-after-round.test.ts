@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { events } from '../../packages/api-events/src/index.js';
+import { App, definePlugin, type Logger } from '../../packages/core/src/index.js';
+import cliPlugin from '../../packages/plugin-cli/src/index.js';
+import { provideHostLogs } from '../fixtures/host-logs.js';
+import { provideEvents } from '../fixtures/hubs.js';
+import { deferred } from '../helpers/deferred.js';
+import { fakeTty } from '../helpers/tty.js';
+
+// ════════════════════════════════════════════════════════════
+// 接管终端的时机：这一轮激活收敛之后。接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，
+// 这一轮里排在后面的插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。
+// 启动真 TUI（假 TTY，收集 stdout 的写入）
+// ════════════════════════════════════════════════════════════
+
+const ALT_SCREEN = '\x1b[?1049h';
+const settle = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
+
+const cleanups: Array<() => Promise<void> | void> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.restoreAllMocks();
+});
+
+/** 终端界面与一个 apply 卡在 release 之前的插件放在同一轮里激活；problems 是记下的 warn 与 error */
+async function world() {
+  cleanups.push(fakeTty(20, 100).restore);
+  const writes: string[] = [];
+  vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+    writes.push(String(chunk));
+    return true;
+  });
+  const problems: string[] = [];
+  const record = (...args: unknown[]) => void problems.push(args.map(String).join(' '));
+  const logger: Logger = { debug() {}, info() {}, warn: record, error: record, child: () => logger };
+  const app = new App({ logger });
+  provideEvents(app);
+  cleanups.push(() => app.stop());
+  provideHostLogs(app);
+  const claimed = vi.fn();
+  app.bind({ events }).events.use.on('terminal:claimed', claimed);
+  const gate = deferred();
+  const slow = definePlugin({
+    name: 'zz-slow',
+    async apply() {
+      await gate.promise;
+    },
+  });
+  const loaded = app.pluginAll([{ definition: cliPlugin, config: {} }, { definition: slow }]);
+  await vi.waitFor(() => expect(app.plugins.getPlugin(slow.name)?.state).toBe('activating'));
+  expect(app.plugins.getPlugin(cliPlugin.name)?.state).toBe('active');
+  return {
+    app,
+    loaded,
+    release: () => gate.resolve(),
+    problems,
+    claimed,
+    takeovers: () => writes.join('').split(ALT_SCREEN).length - 1,
+  };
+}
+
+describe('plugin-cli 接管终端的时机', () => {
+  it('同一轮里排在后面的插件还在激活时不接管终端，这一轮收敛之后才接管', async () => {
+    const w = await world();
+    await settle();
+    expect(w.takeovers()).toBe(0);
+    expect(w.claimed).not.toHaveBeenCalled();
+
+    w.release();
+    await w.loaded;
+    await vi.waitFor(() => expect(w.takeovers()).toBe(1));
+    await vi.waitFor(() => expect(w.claimed).toHaveBeenCalledTimes(1));
+
+    // 之后的每一轮重算不再接管一遍
+    await w.app.plugin(definePlugin({ name: 'zz-later', apply() {} }));
+    await w.app.plugins.idle();
+    await settle();
+    expect(w.takeovers()).toBe(1);
+    expect(w.claimed).toHaveBeenCalledTimes(1);
+  });
+
+  it('这一轮还没收敛时登记了一个禁用的插件（管理面会为它通知一次）：不接管，收敛之后才接管', async () => {
+    const w = await world();
+    await w.app.plugin(definePlugin({ name: 'zz-off', apply() {} }), {}, undefined, { disabled: true });
+    await settle();
+    expect(w.takeovers()).toBe(0);
+
+    w.release();
+    await w.loaded;
+    await vi.waitFor(() => expect(w.takeovers()).toBe(1));
+  });
+
+  it('等这一轮收敛期间终端界面被停用：收敛之后不接管', async () => {
+    const w = await world();
+    const disabled = w.app.plugins.disable(cliPlugin.name);
+    w.release();
+    await w.loaded;
+    expect(await disabled).toBe(true);
+    await w.app.plugins.idle();
+    await settle();
+    expect(w.takeovers()).toBe(0);
+    expect(w.claimed).not.toHaveBeenCalled();
+  });
+
+  it('这一轮还没收敛就停机：不接管', async () => {
+    const w = await world();
+    const stopping = w.app.stop();
+    // 还在激活的那个插件晚一点才落定：停机等它的这段时间里终端界面不得开工
+    await new Promise<void>(resolve => setTimeout(resolve, 20));
+    w.release();
+    await stopping;
+    await settle();
+    expect(w.takeovers()).toBe(0);
+    expect(w.claimed).not.toHaveBeenCalled();
+  });
+
+  it('接管终端时抛错：记下原因，插件仍在线，不外泄成未处理拒绝', async () => {
+    const w = await world();
+    // 假 TTY 之后装上：切原始模式时终端已经不在
+    (process.stdin as unknown as { setRawMode: () => never }).setRawMode = () => {
+      throw new Error('setRawMode EIO');
+    };
+    w.release();
+    await w.loaded;
+    await vi.waitFor(() => expect(w.problems.filter(line => line.includes('setRawMode EIO'))).toHaveLength(1));
+    expect(w.app.plugins.getPlugin(cliPlugin.name)?.state).toBe('active');
+  });
+});

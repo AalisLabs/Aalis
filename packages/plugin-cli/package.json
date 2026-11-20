@@ -66,7 +66,6 @@
         "host-config",
         "host-logs",
         "approvals",
-        "plugins",
         "commands",
         "session-manager",
         "i18n",
@@ -81,6 +80,7 @@
         "events",
         "lifecycle",
         "logger",
+        "plugins",
         "provide",
         "services"
       ]
