@@ -5,7 +5,7 @@
 
 ## 概述
 
-基于 MongoDB 的 `MemoryService` 实现，需要一个可访问的 MongoDB 服务。以 `priority: 5` 注册 `memory` 服务（`plugin-memory-sqlite` 为 10，`plugin-memory-inmemory` 为 -100），与 sqlite 同时启用时默认选用 sqlite；如需改用本插件，可在顶层配置 `servicePreferences` 中显式指定。
+基于 MongoDB 的 `MemoryService` 实现，需要一个可访问的 MongoDB 服务。以 `priority: 5` 注册 `memory` 服务（`plugin-memory-sqlite` 为 10，`plugin-memory-inmemory` 为 -100），记忆后端同一时间只启用一个，换后端的做法见[记忆的使用指南](../guide/memory.md#换后端与数据)；与 sqlite 同时启用时默认选用 sqlite。
 
 ## 插件声明
 

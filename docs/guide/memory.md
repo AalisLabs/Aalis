@@ -56,7 +56,7 @@ flowchart LR
 
 ## 换后端与数据
 
-- **换消息存储**：装上另一个记忆插件，停用或卸掉原来的。消息不会在两个后端之间迁移，换了之后从空开始。
-- **换 embedding 或向量库**：向量记忆只认一个 embedding 提供者的向量，换了模型之后旧向量召回不出来；向量库的数据也不通用。换完可以用 `/clear all -t vector` 清空向量库，由新消息重新积累。
+- **换消息存储**：记忆插件同一时间只启用一个。先停用或卸掉原来的，再装上另一个；两个同时启用时各存各的数据，切换前后的读写会分落在两边。消息不会在两个后端之间迁移，换了之后从空开始。
+- **换 embedding 或向量库**：向量库同样只启用一个，先停后装。向量记忆只认一个 embedding 提供者的向量，换了模型之后旧向量召回不出来；向量库的数据也不通用。换完可以用 `/clear all -t vector` 清空向量库，由新消息重新积累。
 - **Ollama Embedding**：默认模型 `nomic-embed-text` 要先 `ollama pull nomic-embed-text`；没下载时向量索引每次都失败，`/doctor` 的 `service/embedding.ollama` 报不可用。
 - **LanceDB**：Intel Mac 上无法安装，用 Flat，见[安装与启动排障](./troubleshooting.md#intel-mac-与-lancedb)。
