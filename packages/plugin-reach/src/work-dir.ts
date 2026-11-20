@@ -37,6 +37,16 @@ export function expandDir(given: string, userHome: string): string | undefined {
   return isAbsolute(given) ? given : undefined;
 }
 
+/**
+ * 把目录写成指令里读回来还是它的一个词，照这台机器终端的写法（指令的分词按同一套读）。不带空白、引号、反斜杠的原样；
+ * - macOS、Linux：用单引号括起来，里面的单引号写成 `'\''`。
+ * - Windows：反斜杠是普通字符，只有带空白的用双引号括起来；结尾的反斜杠紧挨着收尾的引号，要写两个。
+ */
+export function dirWord(dir: string, platform: NodeJS.Platform): string {
+  if (platform === 'win32') return /\s/.test(dir) ? `"${dir.replace(/\\+$/, tail => tail + tail)}"` : dir;
+  return /[\s"'\\]/.test(dir) ? `'${dir.replaceAll("'", String.raw`'\''`)}'` : dir;
+}
+
 /** 当项目工作区的各条：写法、存在且是目录、太宽、受保护、包住受保护的 */
 export async function checkWorkDir(given: string, ctx: WorkDirContext): Promise<DirCheck> {
   const { userHome, dataRoots, lists } = ctx;

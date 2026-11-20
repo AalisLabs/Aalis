@@ -14,7 +14,8 @@ export default defineLocale<Source>()({
   addDirDescription:
     'Add an extra directory to this session. Without a path, lists the home directory and the extra directories',
   removeDirDescription: 'Remove an extra directory from this session. Write the path as /add-dir lists it',
-  dirArgument: 'Directory: an absolute path, or a path starting with ~',
+  dirArgument:
+    'Directory: an absolute path, or a path starting with ~. It is one word: quote the whole path when a name has whitespace',
   dirsListed: 'Home directory: {home}\nExtra directories:\n{extra, lines}',
   dirsListedNone: 'Home directory: {home}\nExtra directories: none',
   dirAdded: 'Added extra directory {path}',

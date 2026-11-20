@@ -13,7 +13,12 @@ export default defineLocale<Source>()({
   missingValue: 'Option {option} is missing a value',
   missingOption: 'Missing required option: {option}',
   extraArgument: 'Unknown subcommand or extra argument: {token}. Type {prefix}help {command} for usage.',
+  extraArgumentUnlisted: 'Unknown subcommand or extra argument: {token}.',
   missingArgument: 'Missing required argument: {name}',
+  unclosedSingle:
+    'Unclosed single quote; the command was not run. If it is an apostrophe, put that part in double quotes.',
+  unclosedDouble:
+    'Unclosed double quote; the command was not run. A backslash right before a quote keeps it from closing: write that backslash twice.',
   optionNumber: 'Option {option} needs a number, got “{value}”',
   optionChoices: 'Option {option} must be one of: {choices}',
   argumentNumber: 'Argument {name} needs a number, got “{value}”',

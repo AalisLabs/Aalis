@@ -5,7 +5,9 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
+import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import { dirWord } from '../../packages/plugin-reach/src/work-dir.js';
 import {
   dir,
   OWNER_QQ,
@@ -18,6 +20,7 @@ import {
   startReach,
 } from '../fixtures/reach-host.js';
 import { recordRoom } from '../fixtures/rooms.js';
+import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -343,15 +346,38 @@ describe('/remove-dir', () => {
     expect(extraOf(webui)).toEqual([a]);
   });
 
-  it('名字里带空格的目录：加的是整个名字，照列出的写法去得掉', async () => {
+  it('名字里带空格的目录：目录是一个词，加了引号才是整个名字；不加时多出来的词报错、什么都不变；列出来的写法带引号，照它去得掉', async () => {
     const spaced = dir(join(dirs.base, 'code', 'my proj'));
     dir(join(dirs.base, 'code', 'my'));
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect(await run(OWNER_TURN, webui, `add-dir ${spaced}`)).toBe(`已添加附加目录 ${spaced}`);
-    expect(extraOf(webui)).toEqual([spaced]);
-    expect(await run(OWNER_TURN, webui, `remove-dir ${spaced}`)).toBe(`已移除附加目录 ${spaced}`);
+    expect(await run(OWNER_TURN, webui, `add-dir ${spaced}`)).toBe(
+      '未知子指令或多余参数：proj。输入 /help add-dir 查看用法。',
+    );
     expect(extraOf(webui)).toBeUndefined();
+    expect(await run(OWNER_TURN, webui, `add-dir "${spaced}"`)).toBe(`已添加附加目录 ${spaced}`);
+    expect(extraOf(webui)).toEqual([spaced]);
+
+    const listed = (await run(OWNER_TURN, webui, 'add-dir')).split('\n').at(-1);
+    expect(listed).toBe(dirWord(spaced, process.platform));
+    expect(await run(OWNER_TURN, webui, `remove-dir ${spaced}`)).toBe(
+      '未知子指令或多余参数：proj。输入 /help remove-dir 查看用法。',
+    );
+    expect(extraOf(webui)).toEqual([spaced]);
+    expect(await run(OWNER_TURN, webui, `remove-dir ${listed}`)).toBe(`已移除附加目录 ${spaced}`);
+    expect(extraOf(webui)).toBeUndefined();
+  });
+
+  it('主目录的名字里带空格：列出来的主目录同样带引号，照它敲读得回同一个目录', async () => {
+    const spaced = dir(join(dirs.base, 'code', 'my proj'));
+    const { sm, run } = await start();
+    const { workspace } = sm.addWorkspace(spaced);
+    const inside = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui', workspace: workspace.id })).id;
+    const [home] = (await run(OWNER_TURN, inside, 'add-dir')).split('\n');
+    expect(home).toBe(`主目录：${dirWord(spaced, process.platform)}`);
+    expect(await run(OWNER_TURN, inside, `remove-dir ${home.slice('主目录：'.length)}`)).toBe(
+      `附加目录里没有 ${spaced}`,
+    );
   });
 
   it('子会话里敲，去掉的是根会话的', async () => {
@@ -362,6 +388,35 @@ describe('/remove-dir', () => {
     await run(OWNER_TURN, project, `add-dir ${extra}`);
     expect(await run(OWNER_TURN, child, `remove-dir ${extra}`)).toBe(`已移除附加目录 ${extra}`);
     expect(extraOf(project)).toBeUndefined();
+  });
+});
+
+describe('列出目录时的写法：照这台机器的分词规则，读回来是原来那一个词', () => {
+  const logger: never = { child: () => logger } as never;
+  const readBack = (form: string, windows: boolean) =>
+    new CommandRegistry(logger, ref(), ref(), windows).parseCommand(`/x ${form}`);
+
+  it.each<[dir: string, form: string]>([
+    ['/a/b-c_d.e', '/a/b-c_d.e'],
+    ['/a/two  spaces ', `'/a/two  spaces '`],
+    ['/a/tab\tx', `'/a/tab\tx'`],
+    ["/a/it's", String.raw`'/a/it'\''s'`],
+    ['/a/q"q', `'/a/q"q'`],
+    ['/a/back\\slash', `'/a/back\\slash'`],
+  ])('macOS、Linux：%j 写成 %s', (dir, form) => {
+    expect(dirWord(dir, 'darwin')).toBe(form);
+    expect(dirWord(dir, 'linux')).toBe(form);
+    expect(readBack(form, false)).toEqual({ name: 'x', args: [dir], raw: `/x ${form}` });
+  });
+
+  it.each<[dir: string, form: string]>([
+    ['C:\\proj\\x', 'C:\\proj\\x'],
+    ["C:\\it's", "C:\\it's"],
+    ['C:\\My Files\\x', '"C:\\My Files\\x"'],
+    ['C:\\My Files\\', '"C:\\My Files\\\\"'],
+  ])('Windows：%j 写成 %s', (dir, form) => {
+    expect(dirWord(dir, 'win32')).toBe(form);
+    expect(readBack(form, true)).toEqual({ name: 'x', args: [dir], raw: `/x ${form}` });
   });
 });
 

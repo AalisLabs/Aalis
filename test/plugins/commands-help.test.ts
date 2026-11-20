@@ -293,7 +293,10 @@ async function setup(appConfig: object = {}) {
       ran.push('probe');
       return 'found';
     });
-  host.commands.use.command('admin.reset', '重置', { visibility: 'restricted' }).action(() => 'reset');
+  host.commands.use.command('admin.reset', '重置', { visibility: 'restricted' }).action(() => {
+    ran.push('reset');
+    return 'reset';
+  });
   host.commands.use.command('mixed.open', '公开的').action(() => 'open');
   host.commands.use.command('mixed.secret', '受限的', { visibility: 'restricted' }).action(() => 'secret');
   const replies: string[] = [];
@@ -370,6 +373,24 @@ describe('help: 按调用者的等级过滤', () => {
     expect(await ask(MEMBER, '/mixed')).toBe('/mixed\n\n用法：/mixed <子指令>\n\n子指令：\n- /mixed open — 公开的');
     expect(await ask(OWNER, '/mixed')).toContain('- /mixed secret — 受限的');
     expect(await ask(MEMBER, '/admin')).toBe('没有指令 admin。敲 /help 看可用指令。');
+  });
+
+  it('多出来的词：能用的指令指向它的帮助；用不了的只回错误，不指向把它当作不存在的帮助', async () => {
+    const { ask, ran } = await setup();
+    expect(await ask(OWNER, '/admin reset now')).toBe('未知子指令或多余参数：now。输入 /help admin reset 查看用法。');
+    expect(await ask(MEMBER, '/admin reset now')).toBe('未知子指令或多余参数：now。');
+    expect(ran).toEqual([]);
+    expect(await ask(OWNER, '/admin reset')).toBe('reset');
+    expect(ran).toEqual(['reset']);
+  });
+
+  it('分组后面写错的子指令名：同样照多出来的词报，不回整段用法；打头的 -- 不算词；子指令都用不了的分组照旧当作不存在', async () => {
+    const { ask } = await setup();
+    expect(await ask(MEMBER, '/mixed opne')).toBe('未知子指令或多余参数：opne。输入 /help mixed 查看用法。');
+    expect(await ask(MEMBER, '/mixed -- opne')).toBe('未知子指令或多余参数：opne。输入 /help mixed 查看用法。');
+    expect(await ask(MEMBER, '/mixed --')).toBe(await ask(MEMBER, '/help mixed'));
+    expect(await ask(MEMBER, '/mixed opne -h')).toBe(await ask(MEMBER, '/help mixed'));
+    expect(await ask(MEMBER, '/admin opne')).toBe('没有指令 admin。敲 /help 看可用指令。');
   });
 
   it('未知选项：能用的指令附上用法；用不了的只回错误', async () => {

@@ -132,16 +132,27 @@ describe('commands v2 — 链式 builder', () => {
     expect(await r.execute('profile', input(['clear', 'nuke']))).toBe('nuked');
   });
 
-  it('有子指令、自身不收位置参数的指令收到多余的词：不执行，按当前前缀指向 /help 下该指令的完整路径', async () => {
+  it('位置参数收完还多出来的词：不执行，按当前前缀指向 /help 下该指令的完整路径；有没有子指令、收不收位置参数都一样', async () => {
     const r = new CommandRegistry(makeLogger(), ref(), ref());
     const ran: string[] = [];
-    r.command('profile.clear', '清除自己档案').action(async () => {
-      ran.push('clear');
-      return 'cleared';
-    });
-    r.command('profile.clear.nuke', '清空所有').action(async () => 'nuked');
+    const mark = (name: string) => async () => {
+      ran.push(name);
+      return name;
+    };
+    r.command('profile.clear', '清除自己档案').action(mark('clear'));
+    r.command('profile.clear.nuke', '清空所有').action(mark('nuke'));
+    r.command('open <path> [mode]', '打开').action(mark('open'));
+    r.command('halt', '停').action(mark('halt'));
     expect(await r.execute('profile', input(['clear', 'nuk']))).toBe(
       '未知子指令或多余参数：nuk。输入 /help profile clear 查看用法。',
+    );
+    expect(await r.execute('open', input(['My', 'Files', 'x']))).toBe(
+      '未知子指令或多余参数：x。输入 /help open 查看用法。',
+    );
+    expect(await r.execute('halt', input(['now']))).toBe('未知子指令或多余参数：now。输入 /help halt 查看用法。');
+    // `--` 之后的都是位置参数，多出来的同样算
+    expect(await r.execute('open', input(['--', '-a', '-b', '-c']))).toBe(
+      '未知子指令或多余参数：-c。输入 /help open 查看用法。',
     );
     r.prefix = '#';
     expect(await r.execute('profile', input(['clear', 'me']))).toBe(
@@ -211,10 +222,65 @@ describe('commands v2 — 链式 builder', () => {
     expect(r.parseCommand('  ')).toBeNull();
   });
 
-  it('parseCommand：引号里的整段是一个参数，空的引号是一个空参数', () => {
-    const r = new CommandRegistry(makeLogger(), ref(), ref());
-    r.command('hi', '').action(async () => 'hello');
-    expect(r.parseCommand(`/hi "a b" '' "" c`)?.args).toEqual(['a b', '', '', 'c']);
+  it('parseCommand：两种系统上双引号里的整段都是一个参数，空的引号是一个空参数，紧挨着的几段连成一个', () => {
+    for (const windows of [false, true]) {
+      const r = new CommandRegistry(makeLogger(), ref(), ref(), windows);
+      expect(r.parseCommand(`/hi "a b" "" c x"y z"w`), String(windows)).toEqual({
+        name: 'hi',
+        args: ['a b', '', 'c', 'xy zw'],
+        raw: `/hi "a b" "" c x"y z"w`,
+      });
+    }
+  });
+
+  it.each<[rule: string, line: string, args: string[]]>([
+    ['引号外的反斜杠转义下一个字符', String.raw`/hi My\ Files \"x\" a\\b \'`, ['My Files', '"x"', 'a\\b', "'"]],
+    ['行尾单独的反斜杠原样', '/hi a\\', ['a\\']],
+    ['单引号里全部原样', String.raw`/hi 'a\b "c" d' 'it'\''s' '' 'x\\y\"z'`, ['a\\b "c" d', "it's", '', 'x\\\\y\\"z']],
+    [
+      '双引号里反斜杠只转义双引号与反斜杠',
+      String.raw`/hi "a\b\ c" "d\"e" "f\\g" "it's"`,
+      ['a\\b\\ c', 'd"e', 'f\\g', "it's"],
+    ],
+  ])('parseCommand 在 macOS、Linux 上：%s', (_rule, line, args) => {
+    const r = new CommandRegistry(makeLogger(), ref(), ref(), false);
+    expect(r.parseCommand(line)).toEqual({ name: 'hi', args, raw: line });
+  });
+
+  it.each<[rule: string, line: string, args: string[]]>([
+    [
+      '反斜杠是普通字符',
+      String.raw`/hi C:\proj\x \\server\share a\ b`,
+      ['C:\\proj\\x', '\\\\server\\share', 'a\\', 'b'],
+    ],
+    ['单引号是普通字符', "/hi 'a b' it's", ["'a", "b'", "it's"]],
+    ['双引号里的反斜杠也是普通字符', String.raw`/hi "C:\My Files\x"`, ['C:\\My Files\\x']],
+    [
+      '紧挨在双引号前面的一串反斜杠：两个算一个，剩单的一个把那个双引号变成普通字符',
+      String.raw`/hi "a\"b" "C:\dir\\" a\\\"b c\\"d e"`,
+      ['a"b', 'C:\\dir\\', 'a\\"b', 'c\\d e'],
+    ],
+  ])('parseCommand 在 Windows 上：%s', (_rule, line, args) => {
+    const r = new CommandRegistry(makeLogger(), ref(), ref(), true);
+    expect(r.parseCommand(line)).toEqual({ name: 'hi', args, raw: line });
+  });
+
+  it('parseCommand：引号开到行尾没闭合时带上是哪一种引号', () => {
+    const posix = new CommandRegistry(makeLogger(), ref(), ref(), false);
+    const windows = new CommandRegistry(makeLogger(), ref(), ref(), true);
+    expect(posix.parseCommand('/hi "a b')?.unclosed).toBe('"');
+    expect(posix.parseCommand("/hi it's")?.unclosed).toBe("'");
+    expect(posix.parseCommand('/hi "a b"')?.unclosed).toBeUndefined();
+    // Windows 上路径结尾的反斜杠紧挨着收尾的引号时，那个引号成了普通字符，段没有闭合
+    expect(windows.parseCommand(String.raw`/hi "C:\My Files\"`)?.unclosed).toBe('"');
+  });
+
+  it('parseCommand：行尾的空白照分词规则读，不先去掉：被反斜杠转义的留着，没转义的不算参数', () => {
+    const posix = new CommandRegistry(makeLogger(), ref(), ref(), false);
+    const windows = new CommandRegistry(makeLogger(), ref(), ref(), true);
+    expect(posix.parseCommand('/hi a\\  ')).toEqual({ name: 'hi', args: ['a '], raw: '/hi a\\' });
+    expect(posix.parseCommand('  /hi a  ')).toEqual({ name: 'hi', args: ['a'], raw: '/hi a' });
+    expect(windows.parseCommand('/hi a\\  ')).toEqual({ name: 'hi', args: ['a\\'], raw: '/hi a\\' });
   });
 });
 

@@ -149,6 +149,8 @@ export class CommandRegistry implements CommandService {
   /** i18n 渲染抛错时告警过了：之后再出错不再告警 */
   private renderWarned = false;
   private _guard?: ExecutionGuard;
+  /** 一行输入照 Windows 终端的写法拆，否则照 macOS、Linux 的（见 {@link tokenize}） */
+  private readonly windows: boolean;
 
   prefix = '/';
 
@@ -156,10 +158,12 @@ export class CommandRegistry implements CommandService {
     logger: Logger,
     authority: Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>,
     i18n: Pick<ServiceSelection<I18nService>, 'present' | 'use'>,
+    windows = process.platform === 'win32',
   ) {
     this.logger = logger.child('commands');
     this.authority = authority;
     this.i18n = i18n;
+    this.windows = windows;
   }
 
   // ---- Guard ----
@@ -317,20 +321,22 @@ export class CommandRegistry implements CommandService {
 
   // ---- 解析输入 ----
 
-  parseCommand(input: string): { name: string; args: string[]; raw: string } | null {
+  /** 引号开到行尾没闭合时带 unclosed（是哪一种引号） */
+  parseCommand(input: string): { name: string; args: string[]; raw: string; unclosed?: Quote } | null {
     const trimmed = input.trim();
     if (!trimmed) return null;
-    let body = trimmed;
+    // 行尾的空白留给分词：被反斜杠转义的那一个是参数里的字符
+    let body = input.trimStart();
     if (this.prefix) {
-      if (!trimmed.startsWith(this.prefix)) return null;
-      body = trimmed.slice(this.prefix.length);
+      if (!body.startsWith(this.prefix)) return null;
+      body = body.slice(this.prefix.length);
     }
-    const parts = tokenize(body);
-    const head = parts[0];
+    const { tokens, unclosed } = tokenize(body, this.windows);
+    const head = tokens[0];
     if (!head) return null;
     // 无前缀模式下，只有命中已知命令首段才认为是命令
     if (!this.prefix && !this.nodes.has(head)) return null;
-    return { name: head, args: parts.slice(1), raw: trimmed };
+    return { name: head, args: tokens.slice(1), raw: trimmed, unclosed };
   }
 
   has(name: string): boolean {
@@ -399,6 +405,12 @@ export class CommandRegistry implements CommandService {
     const cmd = this.materialize(resolved.name);
     // 裸敲分组与 -h、--help 回的都是 `/help <指令>` 那一段：调用者用不了的指令在帮助里当作不存在。
     // 直接执行用不了的指令由守卫拒绝，拒绝文案照旧点名指令
+    // 分组后面还有词（写错或不存在的子指令名）：照多出来的词报，打头的 `--` 是「之后都是位置参数」的记号、不算词。
+    // 调用者看不见的分组照旧当作不存在
+    const [stray] = resolved.remaining[0] === '--' ? resolved.remaining.slice(1) : resolved.remaining;
+    if (!cmd.handler && stray !== undefined && !asksHelp(resolved.remaining) && this.visible(cmd.name, input)) {
+      return this.extraArgument(cmd, stray, input);
+    }
     if (!cmd.handler || asksHelp(resolved.remaining)) return this.detail(resolved.name.split('.'), input);
 
     const parsed = this.parseArgs(cmd, resolved.remaining, input);
@@ -529,6 +541,13 @@ export class CommandRegistry implements CommandService {
   /** 报错后附上用法；调用者看不见这条指令时只回报错 */
   private withUsage(error: TextRef, cmd: Command, caller: Caller): string | TextRef {
     return this.visible(cmd.name, caller) ? this.usageOf(cmd, caller, error) : error;
+  }
+
+  /** 多出来的词的报错：指向这条指令的帮助；调用者用不了的指令在帮助里当作不存在，不指过去 */
+  private extraArgument(cmd: Command, token: string, caller: Caller): TextRef {
+    return this.visible(cmd.name, caller)
+      ? t('extraArgument', { token, prefix: this.prefix, command: cmd.name.replace(/\./g, ' ') })
+      : t('extraArgumentUnlisted', { token });
   }
 
   /**
@@ -662,17 +681,6 @@ export class CommandRegistry implements CommandService {
         if (o.required && options[o.name] === undefined) return t('missingOption', { option: `--${o.name}` });
       }
 
-      // 有子指令、自身不收位置参数的指令，多出来的词是写错或不存在的子指令名，或是写多了的选项值
-      // （`/clear -t context vector`）：报错并指向 /help，不忽略后执行本指令（否则 `/clear alll`
-      // 会在确认后清掉当前会话）
-      if (cmd.positionalArgs.length === 0 && positionalTokens.length > 0 && this.directChildren(cmd.name).length > 0) {
-        return t('extraArgument', {
-          token: positionalTokens[0],
-          prefix: this.prefix,
-          command: cmd.name.replace(/\./g, ' '),
-        });
-      }
-
       const positionals: unknown[] = [];
       let cursor = 0;
       for (const def of cmd.positionalArgs) {
@@ -686,6 +694,11 @@ export class CommandRegistry implements CommandService {
         positionals.push(parsePositionalValue(def, values));
         cursor += values.length;
       }
+
+      // 位置参数收完还多出来的词：写错或不存在的子指令名、写多了的选项值（`/clear -t context vector`）、带空格没加引号的
+      // 一个参数。报错（调用者能用这条指令的指向 /help），不丢掉它们照常执行（否则 `/clear alll` 会在确认后清掉当前会话，
+      // 带空格的路径只收到前半截）
+      if (cursor < positionalTokens.length) return this.extraArgument(cmd, positionalTokens[cursor], caller);
 
       return { positionals, options };
     } catch (err) {
@@ -721,22 +734,44 @@ function needsAuthority(cmd: Command): boolean {
   );
 }
 
-/** 按空白拆参数：引号里的整段是一个参数（空的引号是一个空参数），反斜杠转义下一个字符 */
-function tokenize(input: string): string[] {
+type Quote = '"' | "'";
+
+/**
+ * 按空白拆参数：引号里的整段是一个参数（空的引号是一个空参数），紧挨着的几段连成一个。引号与反斜杠照主机系统终端的写法
+ * （参数里的路径是那台机器上的路径，写法跟着它走）：
+ * - macOS、Linux：引号外的反斜杠转义下一个字符；单引号里全部原样；双引号里反斜杠只转义双引号与反斜杠。
+ * - Windows（windows 为真）：只有双引号成段，单引号是普通字符；反斜杠是普通字符，只有紧挨在双引号前面的一串例外：
+ *   两个算一个，剩单的一个把那个双引号变成普通字符。
+ * 行尾单独的反斜杠原样。只认引号与反斜杠，变量、通配符都是普通字符。引号开到行尾没闭合时 unclosed 是那种引号
+ */
+function tokenize(input: string, windows: boolean): { tokens: string[]; unclosed?: Quote } {
   const tokens: string[] = [];
   let current = '';
   /** 这个参数写过引号：空的也算一个 */
   let quoted = false;
-  let quote: '"' | "'" | undefined;
-  let escaped = false;
-  for (const ch of input) {
-    if (escaped) {
-      current += ch;
-      escaped = false;
+  let quote: Quote | undefined;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '\\' && windows) {
+      let run = 1;
+      while (input[i + run] === '\\') run++;
+      const beforeQuote = input[i + run] === '"';
+      current += '\\'.repeat(beforeQuote ? Math.floor(run / 2) : run);
+      i += run - 1;
+      if (beforeQuote && run % 2 === 1) {
+        current += '"';
+        i++;
+      }
       continue;
     }
-    if (ch === '\\') {
-      escaped = true;
+    if (ch === '\\' && quote !== "'") {
+      const next = input[i + 1];
+      if (next !== undefined && (!quote || next === '"' || next === '\\')) {
+        current += next;
+        i++;
+      } else {
+        current += ch;
+      }
       continue;
     }
     if (quote) {
@@ -744,7 +779,7 @@ function tokenize(input: string): string[] {
       else current += ch;
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || (ch === "'" && !windows)) {
       quote = ch;
       quoted = true;
       continue;
@@ -760,7 +795,7 @@ function tokenize(input: string): string[] {
     current += ch;
   }
   if (current || quoted) tokens.push(current);
-  return tokens;
+  return { tokens, unclosed: quote };
 }
 
 /**

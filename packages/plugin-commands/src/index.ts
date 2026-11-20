@@ -218,18 +218,21 @@ function registerCommands({
     try {
       // 优先用 actor（系统触发器注入的代理身份），fallback 到消息原始身份。
       // 与 agent 工具调用路径解析调用者身份同语义。
-      const result = await registry.run(parsed.name, {
-        sessionId: message.sessionId,
-        platform: message.actor?.platform ?? message.platform,
-        userId: message.actor?.userId ?? message.userId,
-        sessionType: message.sessionType,
-        args: parsed.args,
-        raw: parsed.raw,
-        // 走到这里的注入都声明了 ownerApproved
-        skipConfirm: injected,
-        // 人亲手输入的消息才问得到发出者
-        confirmIntent: !injected && message.userId !== undefined ? askIntent(message, parsed.raw) : undefined,
-      });
+      // 引号没闭合的一行不执行：参数拆到哪里说不准
+      const result = parsed.unclosed
+        ? t(parsed.unclosed === "'" ? 'unclosedSingle' : 'unclosedDouble')
+        : await registry.run(parsed.name, {
+            sessionId: message.sessionId,
+            platform: message.actor?.platform ?? message.platform,
+            userId: message.actor?.userId ?? message.userId,
+            sessionType: message.sessionType,
+            args: parsed.args,
+            raw: parsed.raw,
+            // 走到这里的注入都声明了 ownerApproved
+            skipConfirm: injected,
+            // 人亲手输入的消息才问得到发出者
+            confirmIntent: !injected && message.userId !== undefined ? askIntent(message, parsed.raw) : undefined,
+          });
       if (result) {
         if (injected) {
           const output = toSource(result);

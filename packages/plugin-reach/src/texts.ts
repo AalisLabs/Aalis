@@ -15,7 +15,7 @@ const SOURCE = {
   // 指令
   addDirDescription: '给当前会话加一个附加目录。不写目录时列出主目录与已有的附加目录',
   removeDirDescription: '从当前会话去掉一个附加目录。目录照 /add-dir 列出的写法写',
-  dirArgument: '目录：绝对路径，或 ~ 开头的写法',
+  dirArgument: '目录：绝对路径，或 ~ 开头的写法。是一个词，名字里带空白时整个加引号',
   dirsListed: '主目录：{home}\n附加目录：\n{extra, lines}',
   dirsListedNone: '主目录：{home}\n附加目录：无',
   dirAdded: '已添加附加目录 {path}',

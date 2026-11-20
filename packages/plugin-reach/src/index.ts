@@ -27,7 +27,7 @@ import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRoots
 import { loginEnvs } from './process-env.js';
 import { SWEEP_EVERY_MS, sessionTmpOf, sweepSessionTmp } from './session-tmp.js';
 import { t } from './texts.js';
-import { checkWorkDir, expandDir, overlapRefusal, sameDir } from './work-dir.js';
+import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './work-dir.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
@@ -234,13 +234,16 @@ async function run(caps: Caps): Promise<void> {
 
   // 增删根会话的附加目录：在哪个会话里敲就改哪个会话，子会话里改的是根会话。门槛按 restricted 交给执行守卫，不另判 owner
   caps.commands.use
-    .command('add-dir [path:text]', t('addDirDescription'), { visibility: 'restricted' })
+    .command('add-dir [path]', t('addDirDescription'), { visibility: 'restricted' })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       const { sessionId } = argv.session;
       if (given === undefined) {
         const { home, extraRoots } = dirsOf(sessionId);
-        return extraRoots.length > 0 ? t('dirsListed', { home, extra: extraRoots }) : t('dirsListedNone', { home });
+        const word = (dir: string) => dirWord(dir, lists.platform);
+        return extraRoots.length > 0
+          ? t('dirsListed', { home: word(home), extra: extraRoots.map(word) })
+          : t('dirsListedNone', { home: word(home) });
       }
       // 会话管理还没收录的会话先按 id 建档，再记到它上面
       if (!sm.getSession(sessionId)) await sm.ensureSession(sessionId);
@@ -248,7 +251,7 @@ async function run(caps: Caps): Promise<void> {
       return 'refusal' in check ? check.refusal : t('dirAdded', { path: check.path });
     });
   caps.commands.use
-    .command('remove-dir <path:text>', t('removeDirDescription'), { visibility: 'restricted' })
+    .command('remove-dir <path>', t('removeDirDescription'), { visibility: 'restricted' })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       const removed = await service.removeDir(argv.session.sessionId, String(given));
