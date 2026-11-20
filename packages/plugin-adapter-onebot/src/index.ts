@@ -37,7 +37,9 @@ import {
   createForwardExpander,
   defaultForwardSummaryPrompt,
   type ForwardConfig,
+  fetchForward,
 } from './forward-expand.js';
+import { inOrder, type Tails } from './in-order.js';
 import { lookupDescriptionByUrl, rememberLandedAlias } from './media-alias.js';
 import { extractSentMessageId, SentMessageTracker } from './sent-messages.js';
 import { t } from './texts.js';
@@ -275,6 +277,8 @@ interface ConnectionState {
       resolve: (data: unknown) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
+      /** 停用时不等回执：见 sendAction */
+      abortable: boolean;
     }
   >;
 }
@@ -817,7 +821,7 @@ function runAdapter(caps: Caps): void {
     if (cached && Date.now() - cached.fetchedAt < GROUP_CACHE_TTL) return cached;
 
     try {
-      const data = (await sendAction(state, 'get_group_info', {
+      const data = (await ask(state, 'get_group_info', {
         group_id: Number(groupId) || groupId,
       })) as Record<string, unknown>;
       const info: GroupInfo = {
@@ -857,7 +861,7 @@ function runAdapter(caps: Caps): void {
     if (cached && Date.now() - cached.fetchedAt < SELF_MEMBER_CACHE_TTL) return cached;
 
     try {
-      const data = (await sendAction(state, 'get_group_member_info', {
+      const data = (await ask(state, 'get_group_member_info', {
         group_id: Number(groupId) || groupId,
         user_id: Number(selfId) || selfId,
       })) as Record<string, unknown>;
@@ -886,13 +890,13 @@ function runAdapter(caps: Caps): void {
     if (!userId) return undefined;
     try {
       if (groupId) {
-        const data = (await sendAction(state, 'get_group_member_info', {
+        const data = (await ask(state, 'get_group_member_info', {
           group_id: Number(groupId) || groupId,
           user_id: Number(userId) || userId,
         })) as Record<string, unknown>;
         return (data.card as string) || (data.nickname as string) || undefined;
       }
-      const data = (await sendAction(state, 'get_stranger_info', {
+      const data = (await ask(state, 'get_stranger_info', {
         user_id: Number(userId) || userId,
       })) as Record<string, unknown>;
       return (data.nickname as string) || undefined;
@@ -960,7 +964,7 @@ function runAdapter(caps: Caps): void {
     }
 
     try {
-      const data = (await sendAction(state, 'get_msg', {
+      const data = (await ask(state, 'get_msg', {
         message_id: Number(messageId) || messageId,
       })) as Record<string, unknown>;
       // 与入站共用同一条归一路径（段数组 / CQ 字符串 / raw_message 原文）：
@@ -1017,9 +1021,9 @@ function runAdapter(caps: Caps): void {
     forwardCfg,
     attachmentMaxBytes,
     signal: lifecycle.use.signal,
-    sendAction,
+    sendAction: ask,
   });
-  const { getOrLoadForward, fetchForward, expandForwards } = forwardExpander;
+  const { getOrLoadForward, expandForwards } = forwardExpander;
 
   // 参与 memory:clear。转发原文是聊天内容，归入 context：条目记下的会话只用于取用判定，只在全局清理时清，会话级清理不动它
   // （靠持久化层的 7 天回收）。收发的附件按所选种类清本适配器在会话媒体目录里的子目录：会话级清这个会话的，全局清各会话的。
@@ -1062,8 +1066,21 @@ function runAdapter(caps: Caps): void {
 
   // ----- Action 发送 -----
 
-  function sendAction(state: ConnectionState, action: string, params: Record<string, unknown>): Promise<unknown> {
+  /**
+   * 向实现端发一个动作，等它的回执。abortable 的在停用时不等回执、以中止原因落定（停用之后再发的直接拒绝）：查资料的
+   * 请求用它（见 {@link ask}），排着的入站才能在关闭时交完。发送类的不设：已经发出去的照旧等回执、超时或连接关闭
+   */
+  function sendAction(
+    state: ConnectionState,
+    action: string,
+    params: Record<string, unknown>,
+    abortable = false,
+  ): Promise<unknown> {
     return new Promise((resolve, reject) => {
+      if (abortable && lifecycle.use.signal.aborted) {
+        reject(lifecycle.use.signal.reason);
+        return;
+      }
       if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
         reject(new TextError(t('wsNotConnected')));
         return;
@@ -1075,12 +1092,31 @@ function runAdapter(caps: Caps): void {
         reject(new ActionUnconfirmedError(action, `${ACTION_TIMEOUT / 1000} 秒超时`));
       }, ACTION_TIMEOUT);
 
-      state.pendingActions.set(echo, { action, resolve, reject, timer });
+      state.pendingActions.set(echo, { action, resolve, reject, timer, abortable });
 
       const payload = JSON.stringify({ action, params, echo });
       state.ws.send(payload);
     });
   }
+
+  /**
+   * 查资料的请求（入站交之前取群名、昵称、自己在群里的身份、被引用的消息、语音、转发内容）：停用时
+   * 不等回执。工具发起的动作（含当场取转发内容）不走它，照常等回执
+   */
+  function ask(state: ConnectionState, action: string, params: Record<string, unknown>): Promise<unknown> {
+    return sendAction(state, action, params, true);
+  }
+
+  lifecycle.use.signal.addEventListener('abort', () => {
+    for (const state of states) {
+      for (const [echo, pending] of state.pendingActions) {
+        if (!pending.abortable) continue;
+        clearTimeout(pending.timer);
+        state.pendingActions.delete(echo);
+        pending.reject(lifecycle.use.signal.reason);
+      }
+    }
+  });
 
   /**
    * 把一段文字切成要发的各条。markup：正文含平台标记，按配置分条、图片单独成条，各条的标记解析成 @、媒体与引用；不设时整段
@@ -1265,7 +1301,7 @@ function runAdapter(caps: Caps): void {
           return {
             __aalisForwardReceipt: true,
             sessionIds: entry?.sessionIds ?? [],
-            fetch: () => fetchForward(state, id),
+            fetch: () => fetchForward(sendAction, state, id),
           };
         }
       }
@@ -1638,7 +1674,7 @@ function runAdapter(caps: Caps): void {
     const fileRef = att.name;
     if (!fileRef) return att.url;
     try {
-      const data = (await sendAction(state, 'get_record', { file: fileRef, out_format: 'mp3' })) as
+      const data = (await ask(state, 'get_record', { file: fileRef, out_format: 'mp3' })) as
         | { file?: string; url?: string; base64?: string }
         | undefined;
       logger.use.debug(
@@ -1652,6 +1688,18 @@ function runAdapter(caps: Caps): void {
       logger.use.debug(`OneBot get_record 转换失败 (file=${fileRef}): ${err}`);
     }
     return att.url;
+  }
+
+  /** 各会话入站的队尾 */
+  const inboundTails: Tails = new Map();
+
+  /**
+   * 同一个会话里收到的事按收到的先后交出去（见 {@link inOrder}）。prepare 是交之前要做的事（落盘、取昵称等），收到时就开始，
+   * 各件同时做；它交回的那一步（交给网关，或通知的入档）排队：带附件的消息后面收到的不越过它，网关打的到达序号与收到的
+   * 先后一致。不同会话互不等待；抛的错记一条告警，不拦后面的
+   */
+  function deliverInOrder(sessionId: string, failure: string, prepare: () => Promise<() => Promise<unknown>>): void {
+    inOrder(inboundTails, sessionId, prepare, err => logger.use.warn(`${failure}: ${err}`));
   }
 
   function handleMessageEvent(state: ConnectionState, raw: OneBotRawEvent): void {
@@ -1718,7 +1766,7 @@ function runAdapter(caps: Caps): void {
     const sessionType = event.detailType;
 
     // 异步获取群信息、引用消息，然后送入 inbound:message
-    (async () => {
+    deliverInOrder(sessionId, 'OneBot 消息处理异常', async () => {
       let groupName: string | undefined;
       let replyTo: { messageId: string; content?: string; userId?: string; nickname?: string } | undefined;
 
@@ -1811,41 +1859,40 @@ function runAdapter(caps: Caps): void {
         }
       }
 
-      events.use.emit('inbound:message', {
-        content: event.text,
-        sessionId,
-        platform: 'onebot',
-        selfId: event.selfId,
-        messageId: event.messageId,
-        userId: event.userId,
-        nickname: event.nickname,
-        attachments: event.attachments?.map((a, i) => {
-          // 落盘成功 → data 用本地路径（下游 ffmpeg / vision / audio LLM
-          // 都按本地文件读取，避免远程 URL 反复下载与 QQ 鉴权过期）。
-          // 落盘失败 → 退回原 URL，下游各自尝试。
-          const local = localPaths[i];
-          return {
-            kind: a.kind,
-            data: local ?? a.url,
-            // 落盘后的音频统一是 16kHz mono WAV
-            mimeType: local && a.kind === 'audio' ? 'audio/wav' : a.mimeType,
-            name: a.name,
-          };
-        }),
-        sessionType,
-        groupName,
-        // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（与会话 id 的目标段一致）
-        groupId: sessionType === 'channel' ? channelWindowId(event.guildId, event.channelId) : event.groupId,
-        senderRole: event.senderRole,
-        senderTitle: event.senderTitle,
-        selfRole,
-        selfTitle,
-        replyTo,
-        ...(forwards.length > 0 ? { forwards } : {}),
-        // triggerType 由生效的触发插件在 inbound:trigger 相位中填充
-      });
-    })().catch(err => {
-      logger.use.warn(`OneBot 消息处理异常: ${err}`);
+      return () =>
+        events.use.emit('inbound:message', {
+          content: event.text,
+          sessionId,
+          platform: 'onebot',
+          selfId: event.selfId,
+          messageId: event.messageId,
+          userId: event.userId,
+          nickname: event.nickname,
+          attachments: event.attachments?.map((a, i) => {
+            // 落盘成功 → data 用本地路径（下游 ffmpeg / vision / audio LLM
+            // 都按本地文件读取，避免远程 URL 反复下载与 QQ 鉴权过期）。
+            // 落盘失败 → 退回原 URL，下游各自尝试。
+            const local = localPaths[i];
+            return {
+              kind: a.kind,
+              data: local ?? a.url,
+              // 落盘后的音频统一是 16kHz mono WAV
+              mimeType: local && a.kind === 'audio' ? 'audio/wav' : a.mimeType,
+              name: a.name,
+            };
+          }),
+          sessionType,
+          groupName,
+          // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（与会话 id 的目标段一致）
+          groupId: sessionType === 'channel' ? channelWindowId(event.guildId, event.channelId) : event.groupId,
+          senderRole: event.senderRole,
+          senderTitle: event.senderTitle,
+          selfRole,
+          selfTitle,
+          replyTo,
+          ...(forwards.length > 0 ? { forwards } : {}),
+          // triggerType 由生效的触发插件在 inbound:trigger 相位中填充
+        });
     });
   }
 
@@ -1883,18 +1930,21 @@ function runAdapter(caps: Caps): void {
         ? t('friendRequestWithComment', { user: req.userId, comment: req.comment })
         : t('friendRequest', { user: req.userId });
 
-      events.use
-        .emit('inbound:message', {
-          content,
-          text,
-          sessionId,
-          platform: 'onebot',
-          selfId: req.selfId,
-          userId: req.userId,
-          sessionType: 'private',
-          source: REQUEST_SOURCE,
-        })
-        .catch((err: unknown) => logger.use.warn(`请求事件处理失败: ${err}`));
+      deliverInOrder(
+        sessionId,
+        '请求事件处理失败',
+        async () => () =>
+          events.use.emit('inbound:message', {
+            content,
+            text,
+            sessionId,
+            platform: 'onebot',
+            selfId: req.selfId,
+            userId: req.userId,
+            sessionType: 'private',
+            source: REQUEST_SOURCE,
+          }),
+      );
     } else if (req.requestType === 'group') {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
@@ -1911,34 +1961,42 @@ function runAdapter(caps: Caps): void {
         // sub_type === 'add': 有人申请加入 bot 管理的群（bot 是管理员）
         const gsId = makeSessionId(req.selfId, 'group', undefined, req.groupId);
         content = `[系统通知] 用户 ${req.userId} 申请加入${groupPart}${commentPart}。请决定是否同意，调用 onebot_approve_join_request 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
-        events.use
-          .emit('inbound:message', {
-            content,
-            text: req.comment ? t('joinRequestWithComment', { ...said, comment: req.comment }) : t('joinRequest', said),
-            sessionId: gsId,
-            platform: 'onebot',
-            selfId: req.selfId,
-            userId: req.userId,
-            sessionType: 'group',
-            groupId: req.groupId,
-            source: REQUEST_SOURCE,
-          })
-          .catch((err: unknown) => logger.use.warn(`群申请事件处理失败: ${err}`));
+        deliverInOrder(
+          gsId,
+          '群申请事件处理失败',
+          async () => () =>
+            events.use.emit('inbound:message', {
+              content,
+              text: req.comment
+                ? t('joinRequestWithComment', { ...said, comment: req.comment })
+                : t('joinRequest', said),
+              sessionId: gsId,
+              platform: 'onebot',
+              selfId: req.selfId,
+              userId: req.userId,
+              sessionType: 'group',
+              groupId: req.groupId,
+              source: REQUEST_SOURCE,
+            }),
+        );
         return;
       }
 
-      events.use
-        .emit('inbound:message', {
-          content,
-          text: req.comment ? t('groupInviteWithComment', { ...said, comment: req.comment }) : t('groupInvite', said),
-          sessionId,
-          platform: 'onebot',
-          selfId: req.selfId,
-          userId: req.userId,
-          sessionType: 'private',
-          source: REQUEST_SOURCE,
-        })
-        .catch((err: unknown) => logger.use.warn(`邀请事件处理失败: ${err}`));
+      deliverInOrder(
+        sessionId,
+        '邀请事件处理失败',
+        async () => () =>
+          events.use.emit('inbound:message', {
+            content,
+            text: req.comment ? t('groupInviteWithComment', { ...said, comment: req.comment }) : t('groupInvite', said),
+            sessionId,
+            platform: 'onebot',
+            selfId: req.selfId,
+            userId: req.userId,
+            sessionType: 'private',
+            source: REQUEST_SOURCE,
+          }),
+      );
     }
   }
 
@@ -1969,7 +2027,8 @@ function runAdapter(caps: Caps): void {
       if (notice.userId === selfId || (!notice.groupId && !notice.userId)) return;
       const sessionType = notice.groupId ? 'group' : 'private';
       const targetIsBot = notice.targetId === selfId || (!notice.groupId && notice.targetId == null);
-      (async () => {
+      const sessionId = makeSessionId(selfId, sessionType, notice.userId, notice.groupId);
+      deliverInOrder(sessionId, 'poke 处理异常', async () => {
         // 两个昵称一起查：入站只等一个来回，与只查戳的人时一样
         const [nick, targetNick] = await Promise.all([
           resolveNickname(state, notice.userId, notice.groupId),
@@ -1977,22 +2036,23 @@ function runAdapter(caps: Caps): void {
         ]);
         const user = who(nick, notice.userId, t('someoneSubject'));
         const target = targetIsBot ? '你' : (notice.targetId ?? '某人');
-        await events.use.emit('inbound:message', {
-          content: `[戳一戳: ${escapeMarkup(toSource(user))} 戳了${target}]`,
-          text: targetIsBot
-            ? t('poked', { user })
-            : t('pokedOther', { user, target: who(targetNick, notice.targetId, t('someone')) }),
-          sessionId: makeSessionId(selfId, sessionType, notice.userId, notice.groupId),
-          platform: 'onebot',
-          selfId,
-          userId: notice.userId,
-          nickname: nick,
-          sessionType,
-          groupId: notice.groupId,
-          noticeType: WellKnownNoticeTypes.Poke,
-          noticeTargetIsSelf: targetIsBot,
-        });
-      })().catch(err => logger.use.warn(`poke 处理异常: ${err}`));
+        return () =>
+          events.use.emit('inbound:message', {
+            content: `[戳一戳: ${escapeMarkup(toSource(user))} 戳了${target}]`,
+            text: targetIsBot
+              ? t('poked', { user })
+              : t('pokedOther', { user, target: who(targetNick, notice.targetId, t('someone')) }),
+            sessionId,
+            platform: 'onebot',
+            selfId,
+            userId: notice.userId,
+            nickname: nick,
+            sessionType,
+            groupId: notice.groupId,
+            noticeType: WellKnownNoticeTypes.Poke,
+            noticeTargetIsSelf: targetIsBot,
+          });
+      });
       return;
     }
 
@@ -2027,7 +2087,7 @@ function runAdapter(caps: Caps): void {
         }
 
         // notice 入档（自己 / 他人都记录，便于 agent 感知群内动态）
-        (async () => {
+        deliverInOrder(sessionId, 'group_ban 入档异常', async () => {
           const opNick = await resolveNickname(state, operatorId, notice.groupId);
           const targetNick = isSelf ? undefined : await resolveNickname(state, notice.userId, notice.groupId);
           const op = who(opNick, operatorId, t('adminSubject'));
@@ -2036,23 +2096,24 @@ function runAdapter(caps: Caps): void {
           const untilTs = isLift ? 0 : duration > 0 ? Date.now() + duration * 1000 : 0;
           const untilLabel = untilTs > 0 ? `（解禁于 ${new Date(untilTs).toISOString()}）` : '';
           const content = `[notice/group_ban${isLift ? '/lift' : ''}] ${toSource(op)} 把 ${toSource(target)} ${verb}${untilLabel}`;
-          await archivePlatformNotice({
-            sessionId,
-            noticeType: notice.noticeType,
-            subType: notice.subType,
-            content,
-            text: isLift
-              ? t('banLifted', { op, target })
-              : untilTs > 0
-                ? t('banned', { op, target, ms: duration * 1000, until: untilTs })
-                : t('bannedUnknown', { op, target }),
-            userId: notice.userId,
-            targetId: notice.userId,
-            groupId: notice.groupId,
-            operatorId,
-            data: { duration, isSelf, isLift, untilTs },
-          });
-        })().catch(err => logger.use.warn(`group_ban 入档异常: ${err}`));
+          return () =>
+            archivePlatformNotice({
+              sessionId,
+              noticeType: notice.noticeType,
+              subType: notice.subType,
+              content,
+              text: isLift
+                ? t('banLifted', { op, target })
+                : untilTs > 0
+                  ? t('banned', { op, target, ms: duration * 1000, until: untilTs })
+                  : t('bannedUnknown', { op, target }),
+              userId: notice.userId,
+              targetId: notice.userId,
+              groupId: notice.groupId,
+              operatorId,
+              data: { duration, isSelf, isLift, untilTs },
+            });
+        });
       }
       return;
     }
@@ -2071,49 +2132,52 @@ function runAdapter(caps: Caps): void {
         : makeSessionId(notice.selfId, 'private', notice.userId);
       const operatorId = notice.data?.operatorId as string | undefined;
       const messageId = notice.data?.messageId as string | undefined;
-      (async () => {
+      deliverInOrder(sessionId, 'recall 入档异常', async () => {
         const userNick = await resolveNickname(state, notice.userId, notice.groupId);
         const opNick = isGroup ? await resolveNickname(state, operatorId, notice.groupId) : undefined;
         const user = who(userNick, notice.userId, t('someoneSubject'));
         const userLabel = toSource(user);
         const opLabel = opNick ? `${opNick}(${operatorId})` : operatorId;
-        // 反查被撤回的归档原文：入站消息归档时带 metadata.messageId（archive:meta.messageId）。
-        // 显式传 500 条扫描窗（活跃群百条几分钟即滚过，撤回常发生在更久之后）。
-        // 查不到（未归档/超窗）或反查抛错都退回旧文案，不阻塞通知入档。
-        let original: { content: string; timestamp?: number; senderLabel?: string } | undefined;
-        if (messageId) {
-          try {
-            const found = await (messageArchive.present
-              ? messageArchive.use.findByMessageId?.(sessionId, messageId, 500)
-              : undefined);
-            if (found && typeof found.content === 'string' && found.content) {
-              const label = found.metadata?.[WellKnownMetadataKeys.SenderLabel];
-              original = {
-                content: found.content,
-                timestamp: found.timestamp,
-                senderLabel: typeof label === 'string' ? label : undefined,
-              };
+        // 反查与入档排在这个会话先收到的入站交出之后。被撤回的那条刚交出、还没入档时反查不到，照没有原文写
+        return async () => {
+          // 反查被撤回的归档原文：入站消息归档时带 metadata.messageId（archive:meta.messageId）。
+          // 显式传 500 条扫描窗（活跃群百条几分钟即滚过，撤回常发生在更久之后）。
+          // 查不到（未归档/超窗）或反查抛错都退回旧文案，不阻塞通知入档。
+          let original: { content: string; timestamp?: number; senderLabel?: string } | undefined;
+          if (messageId) {
+            try {
+              const found = await (messageArchive.present
+                ? messageArchive.use.findByMessageId?.(sessionId, messageId, 500)
+                : undefined);
+              if (found && typeof found.content === 'string' && found.content) {
+                const label = found.metadata?.[WellKnownMetadataKeys.SenderLabel];
+                original = {
+                  content: found.content,
+                  timestamp: found.timestamp,
+                  senderLabel: typeof label === 'string' ? label : undefined,
+                };
+              }
+            } catch {
+              /* 反查失败不阻塞 */
             }
-          } catch {
-            /* 反查失败不阻塞 */
           }
-        }
-        const content = buildRecallNoticeContent({ isGroup, userLabel, opLabel, messageId, original });
-        await archivePlatformNotice({
-          sessionId,
-          noticeType: notice.noticeType,
-          content,
-          text: !isGroup
-            ? t('recalledPrivate', { user })
-            : opLabel && opLabel !== userLabel
-              ? t('recalledOther', { op: opLabel, user })
-              : t('recalled', { user }),
-          userId: notice.userId,
-          groupId: notice.groupId,
-          operatorId,
-          data: { messageId },
-        });
-      })().catch(err => logger.use.warn(`recall 入档异常: ${err}`));
+          const content = buildRecallNoticeContent({ isGroup, userLabel, opLabel, messageId, original });
+          await archivePlatformNotice({
+            sessionId,
+            noticeType: notice.noticeType,
+            content,
+            text: !isGroup
+              ? t('recalledPrivate', { user })
+              : opLabel && opLabel !== userLabel
+                ? t('recalledOther', { op: opLabel, user })
+                : t('recalled', { user }),
+            userId: notice.userId,
+            groupId: notice.groupId,
+            operatorId,
+            data: { messageId },
+          });
+        };
+      });
       return;
     }
 
@@ -2129,7 +2193,7 @@ function runAdapter(caps: Caps): void {
       const sessionId = makeSessionId(notice.selfId, 'group', undefined, notice.groupId);
       const operatorId = notice.data?.operatorId as string | undefined;
       const isSelf = notice.userId != null && notice.userId === notice.selfId;
-      (async () => {
+      deliverInOrder(sessionId, 'group_member 变动 入档异常', async () => {
         const userNick = await resolveNickname(state, notice.userId, notice.groupId);
         const opNick = await resolveNickname(state, operatorId, notice.groupId);
         const user = isSelf ? t('selfSubject') : who(userNick, notice.userId, t('someoneSubject'));
@@ -2144,18 +2208,19 @@ function runAdapter(caps: Caps): void {
           else text = t('left', { user });
         }
         const content = `[notice/${notice.noticeType}${notice.subType ? `/${notice.subType}` : ''}] ${toSource(text)}`;
-        await archivePlatformNotice({
-          sessionId,
-          noticeType: notice.noticeType,
-          subType: notice.subType,
-          content,
-          text,
-          userId: notice.userId,
-          groupId: notice.groupId,
-          operatorId,
-          data: { isSelf },
-        });
-      })().catch(err => logger.use.warn(`group_member 变动 入档异常: ${err}`));
+        return () =>
+          archivePlatformNotice({
+            sessionId,
+            noticeType: notice.noticeType,
+            subType: notice.subType,
+            content,
+            text,
+            userId: notice.userId,
+            groupId: notice.groupId,
+            operatorId,
+            data: { isSelf },
+          });
+      });
       return;
     }
 
@@ -2165,7 +2230,7 @@ function runAdapter(caps: Caps): void {
       const sessionId = makeSessionId(notice.selfId, 'group', undefined, notice.groupId);
       const isSelf = notice.userId != null && notice.userId === notice.selfId;
       const isSet = notice.subType === 'set' || notice.subType === 'unban' /* spurious */;
-      (async () => {
+      deliverInOrder(sessionId, 'group_admin 入档异常', async () => {
         const userNick = await resolveNickname(state, notice.userId, notice.groupId);
         const user = isSelf ? t('selfSubject') : who(userNick, notice.userId, t('someoneSubject'));
         const text =
@@ -2175,17 +2240,18 @@ function runAdapter(caps: Caps): void {
               ? t('adminUnset', { user })
               : t('adminChanged', { user });
         const content = `[notice/group_admin/${notice.subType ?? 'change'}] ${toSource(text)}`;
-        await archivePlatformNotice({
-          sessionId,
-          noticeType: notice.noticeType,
-          subType: notice.subType,
-          content,
-          text,
-          userId: notice.userId,
-          groupId: notice.groupId,
-          data: { isSelf, isSet },
-        });
-      })().catch(err => logger.use.warn(`group_admin 入档异常: ${err}`));
+        return () =>
+          archivePlatformNotice({
+            sessionId,
+            noticeType: notice.noticeType,
+            subType: notice.subType,
+            content,
+            text,
+            userId: notice.userId,
+            groupId: notice.groupId,
+            data: { isSelf, isSet },
+          });
+      });
       return;
     }
 
@@ -2193,18 +2259,19 @@ function runAdapter(caps: Caps): void {
     if (notice.noticeType === 'friend_add' || notice.noticeType === 'friend_increase') {
       if (!notice.userId) return;
       const sessionId = makeSessionId(notice.selfId, 'private', notice.userId);
-      (async () => {
+      deliverInOrder(sessionId, 'friend_add 入档异常', async () => {
         const userNick = await resolveNickname(state, notice.userId);
         const text = t('friendAdded', { user: who(userNick, notice.userId, t('someoneSubject')) });
         const content = `[notice/${notice.noticeType}] ${toSource(text)}`;
-        await archivePlatformNotice({
-          sessionId,
-          noticeType: notice.noticeType,
-          content,
-          text,
-          userId: notice.userId,
-        });
-      })().catch(err => logger.use.warn(`friend_add 入档异常: ${err}`));
+        return () =>
+          archivePlatformNotice({
+            sessionId,
+            noticeType: notice.noticeType,
+            content,
+            text,
+            userId: notice.userId,
+          });
+      });
       return;
     }
 
@@ -2215,23 +2282,24 @@ function runAdapter(caps: Caps): void {
       const fileName = notice.data?.fileName;
       const content = `[文件上传: ${notice.userId} 上传了 ${fileName == null ? '未知文件' : escapeMarkup(String(fileName))}]`;
 
-      (async () => {
+      deliverInOrder(sessionId, 'group_upload 处理异常', async () => {
         const nick = await resolveNickname(state, notice.userId, notice.groupId);
-        await events.use.emit('inbound:message', {
-          content,
-          text: t('uploaded', {
-            user: who(nick, notice.userId, t('someoneSubject')),
-            file: fileName == null ? t('unknownFile') : String(fileName),
-          }),
-          sessionId,
-          platform: 'onebot',
-          selfId,
-          userId: notice.userId,
-          sessionType: 'group',
-          groupId: notice.groupId,
-          noticeType: 'group_upload',
-        });
-      })().catch(err => logger.use.warn(`group_upload 处理异常: ${err}`));
+        return () =>
+          events.use.emit('inbound:message', {
+            content,
+            text: t('uploaded', {
+              user: who(nick, notice.userId, t('someoneSubject')),
+              file: fileName == null ? t('unknownFile') : String(fileName),
+            }),
+            sessionId,
+            platform: 'onebot',
+            selfId,
+            userId: notice.userId,
+            sessionType: 'group',
+            groupId: notice.groupId,
+            noticeType: 'group_upload',
+          });
+      });
       return;
     }
   }
@@ -2529,9 +2597,6 @@ function runAdapter(caps: Caps): void {
 
   // ----- 生命周期 -----
 
-  // 关闭时等在后台写的转发原文落定：关完之后本实例不再往 memory 里写
-  lifecycle.use.onDispose(() => forwardExpander.settled(), '等转发原文落盘');
-
   lifecycle.use.onDispose(() => {
     selfMuted.clear();
     muteRecoveryChecked.clear();
@@ -2559,6 +2624,17 @@ function runAdapter(caps: Caps): void {
     }
     states.length = 0;
   });
+
+  // 关闭时先把排着的入站交完，再等在后台写的转发原文落定；等原文落定的期间连接还开着、又收到的照样等它交完，两样交替着
+  // 等到都没有为止（信号断了之后不再开始新的原文写入）。清理按登记的逆序执行：这一段登记在关连接那一段之后，先于它执行。
+  // 这时本插件对外的登记已经撤回；在途的下载（含域名解析）、转码、模型调用与向实现端查资料的请求随信号落定；本机的存储、
+  // 记忆、存档读写不认信号，卡在它们上的等它们做完，不另设上限（停机的总上限由宿主管）
+  lifecycle.use.onDispose(async () => {
+    do {
+      await Promise.all(inboundTails.values());
+      await forwardExpander.settled();
+    } while (inboundTails.size > 0);
+  }, '等排着的入站交完、转发原文落盘');
 
   // 没有正在初始化的插件之后才连接：入站消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比本插件晚初始化完，
   // 先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定

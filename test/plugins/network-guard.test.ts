@@ -1,4 +1,5 @@
-import { ADDRCONFIG, type LookupAddress } from 'node:dns';
+import { ADDRCONFIG, promises as dns, type LookupAddress } from 'node:dns';
+import { getEventListeners } from 'node:events';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { type AddressInfo, getDefaultAutoSelectFamily, type Socket, setDefaultAutoSelectFamily } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -394,6 +395,71 @@ describe('safeFetch 跟随重定向时按 fetch 规范改写请求', () => {
     expect(await res.text()).toBe('ok');
     const [socket] = redirectSockets;
     await vi.waitFor(() => expect(socket.destroyed).toBe(true), { timeout: 5_000 });
+  });
+});
+
+// 域名解析换成替身，挂住的那一次永不落定（getaddrinfo 取消不了），不出网
+describe('域名解析随 signal 落定', () => {
+  const HANGING = 'http://zz-hang.example/';
+  const hang = () => new Promise<never>(() => {});
+
+  /** 100 毫秒内落定的拒绝原因；没落定为「还在等」 */
+  function settledWithin100ms(fetching: Promise<Response>): Promise<unknown> {
+    return Promise.race([
+      fetching.then(
+        () => '交回了响应',
+        (err: unknown) => err,
+      ),
+      new Promise(resolve => setTimeout(resolve, 100, '还在等')),
+    ]);
+  }
+
+  it.each<[where: string, url: string, before: () => void, lookups: number]>([
+    ['第一跳的地址检查', HANGING, () => {}, 1],
+    [
+      '跳转之后那一跳的地址检查',
+      'http://1.1.1.1/',
+      () => vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mkRes(302, HANGING))),
+      1,
+    ],
+    // 地址检查解析出公网地址，连接时 pinnedLookup 再解析的那一次挂住：由 fetch 自己的中止管
+    [
+      '连接时的解析',
+      HANGING,
+      () => vi.mocked(dns.lookup).mockImplementationOnce((async () => [{ address: '1.1.1.1', family: 4 }]) as never),
+      2,
+    ],
+  ])('safeFetch 挂在%s上时断开信号：不再等解析，以中止原因拒绝', async (_where, url, before, lookups) => {
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(hang);
+    before();
+    const controller = new AbortController();
+    const fetching = safeFetch(url, { signal: controller.signal });
+    await expect.poll(() => lookup.mock.calls.length).toBe(lookups);
+    const reason = new Error('停下');
+    controller.abort(reason);
+    expect(await settledWithin100ms(fetching)).toBe(reason);
+  });
+
+  it('safeFetch 拿到已经断开的信号时不解析，当场以中止原因拒绝', async () => {
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(hang);
+    const reason = new Error('停下');
+    expect(await settledWithin100ms(safeFetch(HANGING, { signal: AbortSignal.abort(reason) }))).toBe(reason);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('解析落定之后摘掉加在 signal 上的监听：一个信号用于多次检查时不越积越多', async () => {
+    vi.spyOn(dns, 'lookup').mockImplementation((async () => [{ address: '1.1.1.1', family: 4 }]) as never);
+    const { signal } = new AbortController();
+    await assertSafeHost('zz-hang.example', signal);
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
+  });
+
+  it('解析失败之后同样摘掉加在 signal 上的监听', async () => {
+    const failure = Object.assign(new Error('getaddrinfo ENOTFOUND zz-hang.example'), { code: 'ENOTFOUND' });
+    vi.spyOn(dns, 'lookup').mockRejectedValue(failure);
+    const { signal } = new AbortController();
+    await expect(assertSafeHost('zz-hang.example', signal)).rejects.toBe(failure);
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 });
 

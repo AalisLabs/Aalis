@@ -28,20 +28,22 @@ SSRF 安全的 `fetch` 替代品。它逐跳使用 `redirect:'manual'`，每一�
 
 除了手动重定向与每跳校验，跟随时像原生 `fetch` 一样按规范改写下一跳：301、302 的 POST 与 303 的非 GET、HEAD 改成不带正文的 GET；跨源时去掉 `Authorization`、`Cookie`、`Proxy-Authorization`。
 
-### `assertSafeUrl(rawUrl)` — 只校验 URL，不发请求
+`init.signal` 也交给每一跳的 `assertSafeUrl`：域名解析挂住时，信号一断（超时或中止）就以中止原因拒绝，不等系统解析器的超时；连接时 `pinnedLookup` 的那次解析由 `fetch` 自己的中止管，同样随信号落定。
+
+### `assertSafeUrl(rawUrl, signal?)` — 只校验 URL，不发请求
 
 ```typescript
-export async function assertSafeUrl(rawUrl: string): Promise<URL>
+export async function assertSafeUrl(rawUrl: string, signal?: AbortSignal): Promise<URL>
 ```
 
-校验单条 URL，不发起请求。它要求 URL 能被 `new URL()` 解析（否则抛 `非法 URL`）、协议只能是 `http:` 或 `https:`（否则抛 `仅支持 http/https`）、目标端口通过 `assertPortAllowed`（不在 `allowedPorts` 列表时抛 `拒绝访问端口 N`）、host 通过 `assertSafeHost`。全部通过后返回解析出的 `URL` 对象。
+校验单条 URL，不发起请求。它要求 URL 能被 `new URL()` 解析（否则抛 `非法 URL`）、协议只能是 `http:` 或 `https:`（否则抛 `仅支持 http/https`）、目标端口通过 `assertPortAllowed`（不在 `allowedPorts` 列表时抛 `拒绝访问端口 N`）、host 通过 `assertSafeHost`（`signal` 原样交给它）。全部通过后返回解析出的 `URL` 对象。
 
 当你自己管理连接（例如流式代理），只想拿到一个校验过的 URL 时，用它。
 
-### `assertSafeHost(hostname)` — 只校验主机名
+### `assertSafeHost(hostname, signal?)` — 只校验主机名
 
 ```typescript
-export async function assertSafeHost(hostname: string): Promise<void>
+export async function assertSafeHost(hostname: string, signal?: AbortSignal): Promise<void>
 ```
 
 校验单个 hostname 是否可安全连接。失败时抛 `Error`，由调用方负责转成 HTTP 状态或写日志。判定规则如下：
@@ -50,6 +52,7 @@ export async function assertSafeHost(hostname: string): Promise<void>
 - **字面 IP**：`blockPrivate` 开启时，命中私网、回环或元数据段即拒绝；命中 `denyCidrs` 即拒绝。
 - **`localhost` / `*.localhost` / `*.local` 主机名**：`blockPrivate` 开启时直接拒绝。
 - **其它域名**：用 `dns.lookup(host, { all: true })` 解析出全部 A/AAAA 记录，只要任意一条命中私网或 `denyCidrs` 即拒绝，挡住解析到内网 IP 的域名。它只预检、不连接：之后按名字连接会再解析一次，要封堵 DNS rebinding，连接时用 `pinnedLookup`。
+- **`signal`**：只管域名解析。解析（getaddrinfo）取消不了，`signal` 断开时不再等它，以中止原因拒绝；调用时已经断开的不解析，直接拒绝。
 
 ### `pinnedLookup(hostname, options, callback)` — 判定与连接用同一次解析
 

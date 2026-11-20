@@ -132,9 +132,12 @@ describe('onebot 停用时等在途的转发原文落盘', () => {
       },
     });
     await expect.poll(() => reading).toBe(true);
-    await app.plugins.disable(onebotPlugin.name);
-    order.push('停用落定');
+    const disabled = app.plugins.disable(onebotPlugin.name).then(() => {
+      order.push('停用落定');
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
     gate.resolve();
+    await disabled;
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(order).toEqual(['停用落定']);
   });

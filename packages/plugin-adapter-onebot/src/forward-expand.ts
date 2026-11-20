@@ -96,8 +96,6 @@ export interface ForwardExpanderDeps<TState> {
 export interface ForwardExpander<TState> {
   /** 取收到过的转发条目（展开了的带展开结果）：先查内存缓存，落空再读持久化层并回填缓存；没收到过的没有 */
   getOrLoadForward(id: string): Promise<ForwardEntry | undefined>;
-  /** 按 OneBot v11 标准的参数名 id 调 get_forward_msg（NapCat 也收它），失败原样抛出 */
-  fetchForward(state: TState, id: string): Promise<unknown>;
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
    * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。没有 forward 段时交空数组
@@ -163,6 +161,18 @@ export function createConcurrencyLimited<TArg, TRet>(
       release();
     }
   };
+}
+
+/**
+ * 向实现端取一条合并转发的内容：按 OneBot v11 标准的参数名 id 调 get_forward_msg（NapCat 也收它），失败原样抛出。send 是发请求的
+ * 函数，随不随停用落定由它定
+ */
+export function fetchForward<TState>(
+  send: (state: TState, action: string, params: Record<string, unknown>) => Promise<unknown>,
+  state: TState,
+  id: string,
+): Promise<unknown> {
+  return send(state, 'get_forward_msg', { id });
 }
 
 /**
@@ -292,10 +302,6 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const persisted = await loadPersistedForward(id);
     if (persisted) setCachedForward(id, persisted);
     return persisted;
-  }
-
-  function fetchForward(state: TState, id: string): Promise<unknown> {
-    return sendAction(state, 'get_forward_msg', { id });
   }
 
   /** 记下 sessionId 收到了这条转发，同一会话只记一次；给了 expansion 就换上它。没有变化的不写 */
@@ -492,7 +498,9 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         try {
           const expanded = await expandForward(id, inlineMap.get(id) ?? null, {
             fetchForward: (childId: string) =>
-              fetchForward(state, childId).catch((err: unknown) => {
+              fetchForward(sendAction, state, childId).catch((err: unknown) => {
+                // 随停用落定的不是获取失败：不记告警，下面照中止换成占位
+                if (signal.aborted) return null;
                 logger.warn(`get_forward_msg 失败 id=${childId}: ${err}`);
                 if (childId === id) fetchFailure = err;
                 return null;
@@ -529,7 +537,8 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
           return forwardedChat(expanded, summary);
         } catch (err) {
-          signal.throwIfAborted();
+          // 被停用打断的这一段留占位，同一条消息里别的段照常交出
+          if (signal.aborted) return { id, content: forwardPlaceholder(id) };
           logger.warn(`forward 展开失败 id=${id}: ${err}`);
           return { id, content: `<forward id="${id}">[合并转发消息：展开过程出错]</forward>` };
         }
@@ -539,7 +548,6 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
   return {
     getOrLoadForward,
-    fetchForward,
     expandForwards,
     clearAll,
     async settled() {

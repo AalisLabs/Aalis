@@ -8,7 +8,7 @@
 // （流式代理 / 全 buffer 下载 / 内联 fetch）复用。
 // ============================================================
 
-import { promises as dns } from 'node:dns';
+import { promises as dns, type LookupAddress } from 'node:dns';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { Agent } from 'undici';
 
@@ -266,11 +266,12 @@ export function assertPortAllowed(port: number): void {
  * 校验 hostname 是否安全可下载。
  *  - 字面 IP：判私网[可配] + denyCidrs。
  *  - 'localhost' / '*.localhost' / '*.local'：拦（受 blockPrivate 控）。
- *  - 其它域名：DNS 解析全部 A/AAAA，任意一条命中私网/denyCidrs 即拒。
+ *  - 其它域名：DNS 解析全部 A/AAAA，任意一条命中私网/denyCidrs 即拒。解析与 signal 赛跑：getaddrinfo 取消不了，
+ *    signal 断开时不再等它，以中止原因拒绝；已经断开的不解析。
  *
  * 失败抛 Error，调用方负责转 HTTP 状态或日志。
  */
-export async function assertSafeHost(hostname: string): Promise<void> {
+export async function assertSafeHost(hostname: string, signal?: AbortSignal): Promise<void> {
   // URL.hostname 对 IPv6 字面量带方括号（如 [::1]），剥壳后才能被 isIP 识别。
   const host = hostname.replace(/^\[|\]$/g, '');
   const { blockPrivate, denyCidrs } = activePolicy();
@@ -283,15 +284,23 @@ export async function assertSafeHost(hostname: string): Promise<void> {
   if (blockPrivate && (lc === 'localhost' || lc.endsWith('.localhost') || lc.endsWith('.local'))) {
     throw new Error(`拒绝访问本地主机名: ${host}`);
   }
-  const records = await dns.lookup(host, { all: true });
+  signal?.throwIfAborted();
+  const lookup = dns.lookup(host, { all: true });
+  const records = signal
+    ? await new Promise<LookupAddress[]>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+        lookup.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+      })
+    : await lookup;
   assertAddressesSafe(
     host,
     records.map(r => r.address),
   );
 }
 
-/** 校验 URL：仅 http/https，且 host 非私网/回环/元数据。通过则返回解析后的 URL。 */
-export async function assertSafeUrl(rawUrl: string): Promise<URL> {
+/** 校验 URL：仅 http/https，且 host 非私网/回环/元数据。通过则返回解析后的 URL。signal 管域名解析，同 assertSafeHost */
+export async function assertSafeUrl(rawUrl: string, signal?: AbortSignal): Promise<URL> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -302,7 +311,7 @@ export async function assertSafeUrl(rawUrl: string): Promise<URL> {
     throw new Error(`仅支持 http/https，收到 ${parsed.protocol}`);
   }
   assertPortAllowed(parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80);
-  await assertSafeHost(parsed.hostname);
+  await assertSafeHost(parsed.hostname, signal);
   return parsed;
 }
 
@@ -365,10 +374,12 @@ const pinnedSafeDispatcher = new Agent({
  * SSRF 安全的 fetch：逐跳 `redirect:'manual'` + 每跳重新校验协议与 host（堵重定向绕过），
  * 并用 pin dispatcher 让校验与连接用同一次 DNS 解析（堵 rebinding）。跟随时按 fetch 规范改写下一跳（见 redirectInit），
  * 其余行为同原生 fetch。init 的正文须可重放（字符串、ArrayBuffer、视图、Blob、URLSearchParams、FormData）：307、308
- * 跟随时原样重发。任何由 LLM / 用户 / 入站消息触发的远程下载都应改走此函数。
+ * 跟随时原样重发。init.signal 也交给每一跳的地址检查：域名解析挂住时信号一断就以中止原因拒绝；连接时 pinnedLookup
+ * 的那次解析由 fetch 自己的中止管。任何由 LLM / 用户 / 入站消息触发的远程下载都应改走此函数。
  */
 export async function safeFetch(url: string, init: RequestInit = {}, maxRedirects = MAX_REDIRECTS): Promise<Response> {
-  let current = await assertSafeUrl(url);
+  const signal = init.signal ?? undefined;
+  let current = await assertSafeUrl(url, signal);
   let request = init;
   for (let i = 0; i <= maxRedirects; i++) {
     const fetchInit: RequestInit & { dispatcher?: Agent } = {
@@ -381,7 +392,7 @@ export async function safeFetch(url: string, init: RequestInit = {}, maxRedirect
     const location = res.headers.get('location');
     if (!location) return res;
     await res.body?.cancel(); // 跳转的正文不读：取消掉，不占着连接
-    const next = await assertSafeUrl(new URL(location, current).href);
+    const next = await assertSafeUrl(new URL(location, current).href, signal);
     request = redirectInit(request, res.status, current, next);
     current = next;
   }
