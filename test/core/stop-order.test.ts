@@ -72,3 +72,72 @@ describe('停机次序：同时可关的取登记最晚的', () => {
     ]);
   });
 });
+
+// 连带退场的一批与停机同一个次序：无依赖关系时管理动作的主体最先关，其余后注册的先关。
+// 登记次序 X、P、A、B、Q，A 另 required 后登记的 Q 提供的 t，激活排在 B 之后：登记序与激活序故意不同
+describe('连带退场的次序：无依赖时后注册的先关，主体在前', () => {
+  const s = defineService<object>('so-batch-s');
+  const t = defineService<object>('so-batch-t');
+
+  async function world() {
+    const app = new App({ logHub: new LogHub() });
+    const trail: string[] = [];
+    let withdraw!: () => void;
+    const tracked = (name: string, needs: object) =>
+      definePlugin({
+        name,
+        uses: { lifecycle, ...needs },
+        apply({ lifecycle }) {
+          lifecycle.use.onDrain(() => void trail.push(`收尾 ${name}`));
+          lifecycle.use.onDispose(() => void trail.push(`清理 ${name}`));
+        },
+      });
+    const definitions = [
+      tracked('X', {}),
+      definePlugin({
+        name: 'P',
+        provides: [s],
+        uses: { provide },
+        apply({ provide }) {
+          withdraw = provide.use(s, {});
+        },
+      }),
+      tracked('A', { s, t }),
+      tracked('B', { s }),
+      definePlugin({ name: 'Q', provides: [t], uses: { provide }, apply: ({ provide }) => void provide.use(t, {}) }),
+    ];
+    await app.pluginAll(definitions.map(definition => ({ definition })));
+    await app.plugins.idle();
+    return {
+      app,
+      withdraw: () => withdraw(),
+      of: (...names: string[]) => trail.filter(line => names.includes(line.slice(3))),
+    };
+  }
+  const bThenA = ['收尾 B', '清理 B', '收尾 A', '清理 A'];
+
+  it('停用提供者：B 先收尾、先清理，A 在后', async () => {
+    const { app, of } = await world();
+    await app.plugins.disable('P');
+    await app.plugins.idle();
+    expect(of('A', 'B', 'X')).toEqual(bThenA);
+    await app.stop();
+  });
+
+  it('提供者自己撤回登记：同样是 B 先、A 后', async () => {
+    const { app, of, withdraw } = await world();
+    withdraw();
+    await app.plugins.idle();
+    expect(of('A', 'B', 'X')).toEqual(bThenA);
+    await app.stop();
+  });
+
+  it('提供者刚撤回登记、还没轮到重算时停用无关的 X：最先登记的 X 先关，站不住的 B、A 随这一批在后', async () => {
+    const { app, of, withdraw } = await world();
+    withdraw();
+    await app.plugins.disable('X');
+    await app.plugins.idle();
+    expect(of('A', 'B', 'X')).toEqual(['收尾 X', '清理 X', ...bThenA]);
+    await app.stop();
+  });
+});

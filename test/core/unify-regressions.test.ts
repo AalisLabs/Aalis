@@ -130,7 +130,7 @@ describe('关停编排', () => {
     }
   });
 
-  it('依赖丢失的连带退场：随这批一起失去全部提供者的下游同批收尾，收尾时上游仍在', async () => {
+  it('依赖丢失的连带退场：站不住的插件同批收尾，收尾时上游仍在', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-cascade-gate');
     const mem = defineService<Sink>('zz-aa-cascade-mem');
@@ -200,7 +200,7 @@ describe('关停编排', () => {
     await sleep(2);
     const bouncing = w.app.plugins.bounce('backup');
     await sleep(2);
-    offGate(); // main 丢了 gate；backup 正在关，agent 的 mem 随 main 一起失去全部提供者
+    offGate(); // main 丢了 gate；backup 正在关，agent 的 mem 没有站得住的提供者
     await Promise.all([registering, bouncing]);
     await w.app.plugins.idle();
     expect(seen, w.warnings.join(' | ')).toEqual([true]);

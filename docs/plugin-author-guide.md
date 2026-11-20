@@ -40,7 +40,7 @@ await plugins.use.bounce(lifecycle.use.id);
 | 不包 `optional()` | 包一层 `optional()` |
 |---|---|
 | 没这个服务无法 apply | 有更好，没有也能跑（功能降级） |
-| 服务消失时必须停下（顶层插件转 pending） | 服务消失时可以保留主功能 |
+| 没有站得住的提供者时停下（顶层插件转 pending） | 服务消失时可以保留主功能 |
 | 选择层与业务层与 optional **相同**（业务层是提供者形状的活句柄或契约自定义的绑定） | 只差激活闸，不差 API；用前先看 `present` |
 
 没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
@@ -86,7 +86,7 @@ sessionManager.follow(sm => {
 
 往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、关闭后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
-关停保护覆盖声明的服务的全部提供者：整机停机时，你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，同样等你关完才收尾。单独卸载、停用或重启某个提供者时，并入同一批先关的是随这一批失去全部提供者的 required 下游；你以 optional 声明它、它之外还有别家提供（别的计划正关着的不算），或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
+关停保护覆盖声明的服务的全部提供者：整机停机时，你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，同样等你关完才收尾。单独卸载、停用或重启某个提供者时，并入同一批先关的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）；你以 optional 声明它、它之外还有站得住的别家，或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
 
 长期缓存 `services.use.get` / `services.use.all(desc)[i].instance` 拿到的原始实例：关停边不保护这份引用。提供者有失效逻辑则抛，没有则可能静默成功。
 
@@ -175,7 +175,7 @@ lifecycle.use.onDispose(() => {
 
 ### 边界：在清理回调里访问其它服务
 
-依赖交接放 `lifecycle.use.onDrain`（依赖仍可用）。`onDispose` 只释放自己的资源，**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / bounce 提供者时，required 服务随它失去全部提供者的消费者先收尾再关，收尾时提供者仍在；随后消费者转 pending（bounce 后重新激活）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+依赖交接放 `lifecycle.use.onDrain`（依赖仍可用）。`onDispose` 只释放自己的资源，**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件先收尾再关，收尾时提供者仍在；随后它们转 pending（bounce 后重新激活）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
 `App.stop()` 先冻结新增绑定并进入停机态，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
 

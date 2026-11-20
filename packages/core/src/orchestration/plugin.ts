@@ -28,9 +28,9 @@ export interface PluginRegistration {
  *
  * 负责:
  * - 注册/加载/卸载插件
- * - 依赖追踪（只看 required：判据是为它选得到一家提供者、且那一家没在关闭；optional 的上下线不改变目标态）
- * - required 服务就绪时自动激活插件
- * - required 服务没了时转回 pending，服务回来再激活
+ * - 依赖追踪（只看 required；optional 的上下线不改变目标态）
+ * - required 服务都为它选得到一家没在关闭的提供者时自动激活插件
+ * - required 服务没有站得住的提供者时转回 pending（见 PluginManager 的 #closure），有了再激活
  * - 插件启用/禁用控制
  */
 export class PluginManager implements Omit<PluginManagerService, 'watch'> {
@@ -52,8 +52,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     return this.#suspendDepth > 0;
   }
   /**
-   * 有不等结果的重算请求（{@link #kick}）还没消化：请求当场记在这里、下一个微任务才跑，idle() 等得到它。目标态只看容器里
-   * 此刻有没有服务，几次请求合并成一次不丢信息。任何一次重算结束时清掉（此前到来的请求改动的状态它都已看到），之后才到的
+   * 有不等结果的重算请求（{@link #kick}）还没消化：请求当场记在这里、下一个微任务才跑，idle() 等得到它。目标态只看容器
+   * 此刻的登记，几次请求合并成一次不丢信息。任何一次重算结束时清掉（此前到来的请求改动的状态它都已看到），之后才到的
    * 另跑一次；停机之后由重算的停机早退清掉。
    */
   #queued = false;
@@ -305,18 +305,18 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 管理动作（unload / disable / bounce）的拆卸段，三者同一路径。主体连同 required 服务随它失去全部提供者的活插件（传递闭包，
-   * 见 {@link #closure}）成一批关闭：依赖方先收尾再关，提供者之后；仍在初始化的依赖方同样拆掉重来。还有别家提供的依赖方
-   * 不在批里，提供者撤回登记之后它的调用打到剩下的那一家。
+   * 管理动作（unload / disable / bounce）的拆卸段，三者同一路径。主体连同去掉它之后站不住的活插件（见 {@link #closure}）
+   * 成一批关闭：依赖方先收尾再关，提供者之后；仍在初始化的同样拆掉重来。仍站得住的插件不在批里，提供者撤回登记之后
+   * 它的调用打到剩下的那一家。
    *
-   * 拆完调 done，退出挂起段后重算一次，消化期间到来的重算请求与级联（同批的下游转 pending）。挂起段期间拆卸引起的服务变更
+   * 拆完调 done，退出挂起段后重算一次，消化期间到来的重算请求与级联（同批的插件转 pending）。挂起段期间拆卸引起的服务变更
    * 不立即重算：那会看到半成品状态，比如把正在禁用的插件重新激活。按层数计而非布尔：拆卸等待期间别的管理动作（含清理回调里
    * 级联发起的）可以进出各自的挂起段，内层退出时若复位布尔会过早解除外层的挂起，只有最外层退出（归零）才解除
    */
   async #manage(entry: PluginRecord, target: PluginState, done?: () => void): Promise<true> {
     this.#suspendDepth++;
     try {
-      const batch = this.#closure([entry], [...this.#plugins.values()]);
+      const batch = this.#closure([entry]);
       await retireBatch(batch, item => (item === entry ? target : 'pending'), this.#deps);
       done?.();
     } finally {
@@ -353,28 +353,45 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 去掉 leaving 与别的计划正关着的提供者之后，该服务是否已无人提供。别的计划正关着的不算在：只剩它时依赖方不并入的话
    * 不在任何一份计划里，收尾时提供者已全部撤下
    */
-  #lost(name: string, leaving: ReadonlySet<symbol>): boolean {
+  #lost(name: string, leaving: { has(owner: symbol): boolean }): boolean {
     return !this.#host.runtime.services.survives(name, owner => leaving.has(owner) || this.#host.closing(owner));
   }
 
   /**
-   * 退场批的传递闭包：候选里在跑的插件（已激活，或仍在初始化），某个 required 服务随本批无人提供（{@link #lost}）时
-   * 并入，直到不再增长。依赖丢失与管理动作共用
+   * 退场批：seeds，加上去掉它们之后站不住的活插件（已激活，或仍在初始化），后者后注册的在前：无依赖关系时的关闭次序，
+   * 与停机相同。站得住按归纳定义：每个 required 服务都有一家站得住的提供者（宿主根登记的恒站得住；seeds 的、别的计划
+   * 正关着的不算）。只靠自己的登记、或只靠互相提供撑着的证明不了，随这一批退场。依赖丢失与管理动作共用。
+   *
+   * 从 seeds 与活插件的登记都不算数起往外证明，数法与排关闭计划相同：每个活插件记还缺几个服务，一个不缺的站得住，
+   * 它登记的服务就此有了着落，等这个服务的插件各少缺一个。每个被 required 的服务看一遍它的登记（没有着落的再取一遍归属），
+   * 每条 required 声明数进、数出至多各一次：代价随声明与登记的条数线性涨，与登记次序无关
    */
-  #closure(seeds: PluginRecord[], candidates: PluginRecord[]): PluginRecord[] {
-    const batch = [...seeds];
-    const leaving = new Set(seeds.flatMap(seed => (seed.activation ? [seed.activation.owner] : [])));
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const other of candidates) {
-        if (!running(other) || !other.activation || batch.includes(other)) continue;
-        if (!other.spec.required.some(name => this.#lost(name, leaving))) continue;
-        batch.push(other);
-        leaving.add(other.activation.owner);
-        grew = true;
-      }
+  #closure(seeds: PluginRecord[]): PluginRecord[] {
+    const live = [...this.#plugins.values()].filter(entry => running(entry) && !seeds.includes(entry));
+    // 这一批里可能离开的激活，各记它登记了哪些还没有着落的服务
+    const offers = new Map<symbol, string[]>();
+    for (const entry of [...seeds, ...live]) if (entry.activation) offers.set(entry.activation.owner, []);
+    // 还没有着落（除了它们再没有别的提供者）的服务，名下记等它的活插件
+    const waiting = new Map<string, PluginRecord[]>();
+    for (const name of new Set(live.flatMap(entry => entry.spec.required))) {
+      if (!this.#lost(name, offers)) continue;
+      waiting.set(name, []);
+      for (const owner of this.#host.runtime.services.ownersOf(name)) offers.get(owner)?.push(name);
     }
-    return batch;
+    const lacking = new Map<PluginRecord, number>();
+    for (const entry of live) {
+      const lost = entry.spec.required.filter(name => waiting.has(name));
+      for (const name of lost) waiting.get(name)!.push(entry);
+      lacking.set(entry, lost.length);
+    }
+    const standing = live.filter(entry => lacking.get(entry) === 0);
+    for (const entry of standing)
+      for (const name of offers.get(entry.activation!.owner)!)
+        for (const waiter of waiting.get(name)!.splice(0)) {
+          lacking.set(waiter, lacking.get(waiter)! - 1);
+          if (lacking.get(waiter) === 0) standing.push(waiter);
+        }
+    return [...seeds, ...live.filter(entry => lacking.get(entry)! > 0).reverse()];
   }
 
   /**
@@ -460,8 +477,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 增量重载单个插件（核心入口）：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活；换配置走 updateConfig。
    * `error` 态插件会被重置为 pending 重试。
    *
-   * required 服务随本插件失去全部提供者的下游随之重启：先于本插件收尾、关闭，本插件重新激活后按拓扑序
-   * 重新激活；还有别家提供（别的计划正关着的不算）的下游不重启，空档里的调用打到剩下的那一家，本插件回来后按挑选规则再定。
+   * 去掉本插件之后站不住的活插件（见 {@link #closure}）随之重启：先于本插件收尾、关闭，本插件重新激活后按拓扑序
+   * 重新激活；仍站得住的不重启，空档里的调用打到剩下的那一家，本插件回来后按挑选规则再定。
    * 不换代码：跑的仍是注册时的那份定义。要换代码走 `unload` + `register`。返回值见 {@link PluginManagerService.bounce}。
    */
   async bounce(instanceId: string): Promise<boolean> {
@@ -503,7 +520,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 3. Phase B：正向遍历，激活目标 active 且依赖满足的 pending entry（首个声明提供者先激活、消费者后激活）。
    * 4. 本轮有变动则继续下一轮，直到稳定；最后通知 watch 的订阅。
    *
-   * 判据只有一条：服务此刻在不在容器里（别的计划正关着的提供者不算在）。
+   * Phase A 的判据是站不站得住（{@link #closure}）；Phase B 的判据是为它选得到一家提供者、且那一家没在关闭。
    */
   async #recompute(): Promise<void> {
     // 停机后重算无意义，拆卸全归停机计划：清掉还没轮到的不等结果的请求。早退也要结算 idle 等待者：管理段收尾的
@@ -533,14 +550,17 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
         const order = this.#activationOrder();
 
-        // Phase A：缺 required 的，连同随这批（与别的计划正关着的提供者）失去全部提供者的下游，成批关闭、下游先收尾
+        // Phase A：站不住的（required 服务没有站得住的提供者）成批关闭、下游先收尾
         const services = this.#host.runtime.services;
-        const retiring = this.#closure([], [...order].reverse());
+        const retiring = this.#closure([]);
         if (retiring.length > 0) {
+          // 点名每个插件缺的服务：这一批 required 的服务各判一次，不逐个插件重判
           const leaving = new Set(retiring.map(entry => entry.activation!.owner));
+          const unmet = new Set(retiring.flatMap(entry => entry.spec.required));
+          for (const name of unmet) if (!this.#lost(name, leaving)) unmet.delete(name);
           for (const entry of retiring) {
-            const unmet = entry.spec.required.find(name => this.#lost(name, leaving))!;
-            this.#logger.info(`依赖 "${unmet}" 不可用，停用插件: ${entry.instanceId}`);
+            const lacks = entry.spec.required.find(name => unmet.has(name));
+            this.#logger.info(`依赖 "${lacks}" 不可用，停用插件: ${entry.instanceId}`);
           }
           await retireBatch(retiring, 'pending', this.#deps);
           changed = true;
@@ -556,7 +576,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
           if (entry.state !== 'pending' || entry.activation || this.#lingering.has(entry.instanceId)) continue;
           // 每个 required 服务都为它选得到一家，且那一家没进关闭计划（如被管理动作接手、flight 已不再等的在飞激活）：激活到
           // 正在关闭的实例上拿到的是旧实例，等它关完、服务下线触发重算再判定。optional 不在判据里：它的上下线不改变目标态，
-          // 业务句柄每次访问解析当前那一家，有状态的接线经 follow 跟随提供者换人（Phase A 的退场另按 survives 判）
+          // 业务句柄每次访问解析当前那一家，有状态的接线经 follow 跟随提供者换人（Phase A 的退场另按站不站得住判）
           const ready = entry.spec.required.every(name => {
             const owner = services.ownerOf(name, entry.instanceId);
             return owner !== undefined && !this.#host.closing(owner);

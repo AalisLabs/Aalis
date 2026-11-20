@@ -9,8 +9,8 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 
-// 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，required 服务随它失去全部提供者的依赖方先收尾再关，
-// 提供者之后；还有别家提供（别的计划正关着的不算）的依赖方不动，提供者撤回登记之后它的调用打到剩下的那一家。
+// 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，去掉它之后站不住的依赖方先收尾再关，
+// 提供者之后；仍站得住的依赖方不动，提供者撤回登记之后它的调用打到剩下的那一家。
 // 提供者清理之前，挂在它上面、尚未进关闭计划的跟随者就地交接，落定后提供者才关。
 
 const apps: App[] = [];
@@ -93,7 +93,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
   }
 
   for (const action of ['bounce', 'unload', 'disable'] as const) {
-    it(`${action}(选中的提供者)、还有别家提供：依赖方不重启，提供者撤回登记之后打到剩下的那一家`, async () => {
+    it(`${action}(选中的提供者)、还有站得住的别家：依赖方不重启，提供者撤回登记之后打到剩下的那一家`, async () => {
       const app = world();
       const log: string[] = [];
       let applies = 0;
@@ -134,7 +134,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     });
   }
 
-  it('unload(选中的提供者)、还有别家提供：仍在初始化的依赖方不被接手，apply 接着跑完', async () => {
+  it('unload(选中的提供者)、还有站得住的别家：仍在初始化的依赖方不被接手，apply 接着跑完', async () => {
     const app = world();
     await app.plugin(memPlugin([], 'mem', 10));
     await app.plugin(memPlugin([], 'mem2'));
@@ -366,7 +366,7 @@ describe('提供者清理之前，跟随者交接落定', () => {
     expect(app.plugins.getPlugin('follower')?.state).toBe('active');
   });
 
-  it('required 跟随者还有别家可跟：不重启，异步清理在提供者 onDispose 之前完成，随后挂到剩下的那一家', async () => {
+  it('required 跟随者还有站得住的别家可跟：不重启，异步清理在提供者 onDispose 之前完成，随后挂到剩下的那一家', async () => {
     const app = world();
     const S = defineService<{ name: string; alive: boolean }>('t:handover:required');
     const log: string[] = [];

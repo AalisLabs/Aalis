@@ -67,7 +67,7 @@ export interface ActivationDeps {
  * （见 close-plan.ts）。同一轮里要停的插件必须一起传入，否则它们之间的关闭次序只剩注册序。
  * entries 的给定次序是无依赖关系时的关闭次序。
  *
- * @param targetState 整批的目标态，或按条目给（管理动作的主体另有终态，同批下游转 pending）
+ * @param targetState 整批的目标态，或按条目给（管理动作的主体另有终态，同批的其余插件转 pending）
  * @param planRoot 停机时传根激活：宿主的根绑定（app.bind）与全部插件进同一张计划，
  *   宿主的收尾因此排在它用到的插件关闭之前。
  * @param settle 已冻的计划（`App.stop` 一开始就 freeze）；缺省由 closeActivations 现冻。

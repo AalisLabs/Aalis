@@ -21,8 +21,8 @@
 | `app` | `@aalis/core` | App 实例 | n/a | n/a | 由 host 注入，永不 bounce |
 | `plugins` | `@aalis/core` | PluginManager | n/a | n/a | 由 host 注入，永不 bounce |
 | `host-config` | `@aalis/runtime`（宿主） | 配置文档与密钥存储 | `aalis.config.yaml`、`secrets.yaml` | n/a | 由宿主在根上提供，永不 bounce；改插件配置用 `applyPluginConfig`（运行态、文档、密钥与落盘一步完成）；启停等管理动作不写文档，要跨重启保留由调用方写文档后 `save()` |
-| `events` | `@aalis/plugin-events` | 监听器表 | n/a | 否（由登记方重建） | 只有这一家提供者时，bounce 时必选依赖它的插件先关闭，再按拓扑序重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |
-| `hooks` | `@aalis/plugin-hooks` | 钩子链 | n/a | 否（由登记方重建） | 只有这一家提供者时，bounce 时必选依赖它的插件先关闭，再按拓扑序重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |
+| `events` | `@aalis/plugin-events` | 监听器表 | n/a | 否（由登记方重建） | 没有别的站得住的提供者时，bounce 时必选依赖它的插件先关闭，再按拓扑序重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |
+| `hooks` | `@aalis/plugin-hooks` | 钩子链 | n/a | 否（由登记方重建） | 没有别的站得住的提供者时，bounce 时必选依赖它的插件先关闭，再按拓扑序重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |
 | `contributions` | `@aalis/plugin-contributions` | 贡献登记表 | n/a | 否（由登记方重建） | 同上；`collect` 顺序只由全局键决定，重建后不变 |
 | `commands` | `@aalis/plugin-commands` | 命令注册表（Map） | n/a | 否 | bounce 后由各插件 apply 时重新 `register` |
 | `tools` | `@aalis/plugin-tool-system` | tool 定义 Map | n/a | 否 | 同上 |
@@ -44,9 +44,9 @@
 
 ## 重载注意事项
 
-provider bounce 时，required 服务随它失去全部提供者的下游（传递闭包）随之重启：并入同一批先收尾、先关，provider 重新激活后按拓扑序重新激活。其余下游不重启，包括还有后备提供者的 required 下游：消费者的业务句柄每次访问都重新解析到选中的那一家，空档里打到后备；有状态接线（SDK 句柄、订阅）用 `follow` 跟随重建。登记型能力（工具、页面、命令）由描述符的 `registrar` 在提供者换人时整体重挂。
+provider bounce 时，去掉它之后站不住的插件随之重启：并入同一批先收尾、先关，provider 重新激活后按拓扑序重新激活。仍站得住的插件不重启：消费者的业务句柄每次访问都重新解析到选中的那一家，空档里打到剩下的那一家；有状态接线（SDK 句柄、订阅）用 `follow` 跟随重建。登记型能力（工具、页面、命令）由描述符的 `registrar` 在提供者换人时整体重挂。
 
-1. **bounce 连带重启失去全部提供者的 required 下游**：`bounce(target)` 拆掉 target 的激活，其 provided 服务从容器移除；required 服务随之无人提供的下游同批重启，其进程内态随重启丢失。其余下游目标态不变（optional 上下线、还有后备提供者时的换人都不改变目标态），业务句柄下一次访问打到新选中的那一家；`follow` / `registrar` 负责交接。
+1. **bounce 连带重启站不住的插件**：`bounce(target)` 拆掉 target 的激活，其 provided 服务从容器移除；去掉它之后站不住的插件同批重启，其进程内态随重启丢失。仍站得住的插件目标态不变（optional 上下线、换人都不改变它们的目标态），业务句柄下一次访问打到新选中的那一家；`follow` / `registrar` 负责交接。
 
 2. **避免 bounce 持有外部连接的插件**：上表中标注 "重建即可用" 的插件可以
    安全 bounce；标注 "进程池 / 浏览器会话" 的服务 bounce 会断开外部资源，

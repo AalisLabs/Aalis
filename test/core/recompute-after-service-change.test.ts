@@ -125,7 +125,7 @@ describe('服务变更之后的重算', () => {
     host.provide.use(dep, { v: 1 });
     await app.plugin(definePlugin({ name: 'rk-needs', uses: { dep }, apply() {} }));
     await app.plugins.idle();
-    // 每一遍重算对每个 required 依赖判一次「还有没有人提供」：数这个判断的次数
+    // 每一遍重算对每个被 required 的服务判一次「除了可能离开的还有没有人提供」：数这个判断的次数
     const judged = vi.spyOn(ServiceContainer.prototype, 'survives');
     let notified = 0;
     app.plugins.watch(() => void notified++);

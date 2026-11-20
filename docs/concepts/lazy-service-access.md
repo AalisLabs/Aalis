@@ -146,7 +146,7 @@ export default definePlugin({
 
 `App.stop()` 先冻结新增绑定并进入停机态，再排干在飞重算，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
 
-单独 unload / disable / bounce 提供者时上述交接同样成立：required 服务随它失去全部提供者的下游并入同批，先收尾、先关，提供者之后。
+单独 unload / disable / bounce 提供者时上述交接同样成立：去掉它之后站不住的插件并入同批，先收尾、先关，提供者之后。
 
 ## 一页速查
 

@@ -217,7 +217,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 此刻全部提供者的清理归属（关停编排给声明了该服务的激活建边用）
+   * 此刻全部提供者的清理归属（关停编排给声明了该服务的激活建边、判定连带退场用）
    * @internal
    */
   ownersOf(name: string): symbol[] {
@@ -225,7 +225,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 去掉 leaving 判为要走的归属的条目之后，该服务是否还有提供者（重算预判连带退场用）
+   * 去掉 leaving 判为要走的归属的条目之后，该服务是否还有提供者（判定连带退场用）
    * @internal
    */
   survives(name: string, leaving: (owner: symbol) => boolean): boolean {

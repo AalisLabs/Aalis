@@ -256,7 +256,7 @@ register
 pending ──(所有 required 依赖满足)──→ activating ──→ active
   ▲                                                    │
   │                                                    │
-  └───(依赖服务被移除)────────────────────────────────┘
+  └───(required 服务没有站得住的提供者)────────────────┘
 
 disabled ←─(手动禁用)─ active
   │
@@ -273,12 +273,12 @@ optional 上下线与选中的那一家换人不改变目标态，不级联 boun
 
 每轮 recompute 先按 provider→consumer 拓扑排序（Kahn，同时就绪者按登记序），然后：
 
-1. **Phase A 成批关闭**：本轮目标不再是 active 的，连同 required 服务会随这批一起失去全部提供者的下游，它们之间的次序由关停编排按实际绑定决定。
+1. **Phase A 成批关闭**：站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条），它们之间的次序由关停编排按实际绑定决定。
 2. **Phase B 正向遍历 activate**：首个声明提供者先于消费者 active。单个激活一直等到它的 `apply` 返回，没有时限；被停用、卸载、重启或停机接手的不再等。
 
 如本轮有变动则进入下一轮，直到稳定。
 
-整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段至多再等 `disposeTimeoutMs`，到期不再等待、继续。每次调用都返回完整停机的同一 Promise；清理回调与就绪回调（`lifecycle.onReady`）不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关 required 服务随它失去全部提供者的下游（传递闭包），下游收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段至多再等 `disposeTimeoutMs`，到期不再等待、继续。每次调用都返回完整停机的同一 Promise；清理回调与就绪回调（`lifecycle.onReady`）不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
 ### 隔离粒度
 
