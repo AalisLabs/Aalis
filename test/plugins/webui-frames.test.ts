@@ -320,7 +320,6 @@ async function setup({ instance = OWNER } = {}) {
     { definition: owner, instanceId: instance },
   ]);
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
 
   const origin = `http://127.0.0.1:${port}`;

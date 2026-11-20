@@ -62,7 +62,6 @@ async function start() {
   });
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   return { port, peers, warns };
 }

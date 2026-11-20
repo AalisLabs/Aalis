@@ -100,7 +100,6 @@ async function boot() {
   await app.plugin(workflowPlugin, {});
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const request = async (path: string, method = 'GET', body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/pages/${INSTANCE}/workflows/${path}`, {

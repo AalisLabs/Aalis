@@ -35,7 +35,7 @@ async function start(extra: PluginDefinition[] = []): Promise<string> {
     cleanups,
     doc: { plugins: { '@aalis/plugin-i18n': { language: ['en'] } } },
   });
-  await app.start();
+  await app.plugins.idle();
   await waitListening(port);
   return `http://127.0.0.1:${port}`;
 }

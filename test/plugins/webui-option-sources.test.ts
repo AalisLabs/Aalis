@@ -61,7 +61,6 @@ async function get(path: string): Promise<unknown> {
   await app.plugin(owner);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } });
   return res.json();

@@ -42,7 +42,6 @@ async function setup(servicePreferences: Record<string, string> = {}) {
   await app.plugin(doctorPlugin);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const host = app.bind({ provide, doctor });
   /** 测试检查项这一次交出的结果的级别 */

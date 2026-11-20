@@ -70,7 +70,6 @@ async function opensOverStartAndBounce(
     fixedToken: tokenMode === 'fixed' ? 'zz-fixed-token-placeholder-000000' : '',
   });
   await app.plugins.idle();
-  await app.start();
   await until(() => listened === 1, '首次监听');
   const afterStart = opened;
   expect(await app.plugins.bounce(webuiServer.name)).toBe(true);

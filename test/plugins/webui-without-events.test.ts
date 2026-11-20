@@ -24,7 +24,7 @@ describe('管理页不随事件总线下线', () => {
     cleanups.push(() => app.stop());
     await registerHubs(app);
     await app.pluginAll([{ definition: webuiServerPlugin, config: { port, host: '127.0.0.1', autoOpen: false } }]);
-    await app.start();
+    await app.plugins.idle();
     await waitListening(port);
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);
@@ -38,7 +38,7 @@ describe('管理页不随事件总线下线', () => {
     cleanups.push(() => app.stop());
     await registerHubs(app);
     await app.pluginAll([{ definition: i18nPlugin }]);
-    await app.start();
+    await app.plugins.idle();
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);
     await app.plugins.idle();

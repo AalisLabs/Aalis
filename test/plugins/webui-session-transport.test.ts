@@ -95,7 +95,6 @@ async function startStack({ withSessionServer = true } = {}) {
   if (withSessionServer) await sessionServer();
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   return { app, port, paths, sessionServer };
 }
@@ -120,7 +119,6 @@ async function startWithStub() {
   });
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   return { app, port, links };
 }

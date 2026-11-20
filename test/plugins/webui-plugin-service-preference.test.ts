@@ -72,7 +72,6 @@ async function start() {
     fixedToken: TOKEN,
   });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {

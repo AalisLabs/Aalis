@@ -193,7 +193,7 @@ async function startDoubles() {
     cleanups,
   });
   app.bind({ services }).services.use.prefer(backgroundTasks, background.plugin.name);
-  await app.start();
+  await app.plugins.idle();
   await waitListening(port);
   return {
     origin: `http://127.0.0.1:${port}`,

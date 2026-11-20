@@ -74,7 +74,6 @@ async function serve(home: string, language: string, before: (app: App) => Promi
   await app.plugin(usageStats, { prices: { m: '1, 0.5, 2' }, currency: 'USD' });
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const request = async (path: string) =>
     (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } })).json();

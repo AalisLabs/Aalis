@@ -53,7 +53,6 @@ async function setup(service: PackageManagerService = fake) {
   await app.plugin(i18nPlugin);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const post = async (path: string, body: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/marketplace/${path}`, {

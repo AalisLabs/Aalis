@@ -242,7 +242,7 @@ describe('webui-server 自己的配置', () => {
     provideEvents(app);
     apps.push(app);
     await registerFromDoc(app, store, webuiServer);
-    await app.start();
+    await app.plugins.idle();
     await waitListening(port);
     for (const bad of [{ port: 70000 }, { port: -1 }, { port: 3000.5 }, { host: ' ' }]) {
       const res = await fetch(`http://127.0.0.1:${port}/api/plugins/${encodeURIComponent(webuiServer.name)}/config`, {
@@ -270,7 +270,7 @@ describe('webui-server 自己的配置', () => {
     provideEvents(app);
     apps.push(app);
     await registerFromDoc(app, store, webuiServer);
-    await app.start();
+    await app.plugins.idle();
     await waitListening(port);
     const agent = new Agent({ keepAlive: true, maxSockets: 1 });
     const send = (method: string, path: string) =>

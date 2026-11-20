@@ -45,7 +45,7 @@ describe('WebUI 的文档级安全', () => {
         config: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
       },
     ]);
-    await app.start();
+    await app.plugins.idle();
     await waitListening(port);
   });
 

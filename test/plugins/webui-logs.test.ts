@@ -91,7 +91,6 @@ async function start(hub = new LogHub()) {
     fixedToken: TOKEN,
   });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   return port;
 }

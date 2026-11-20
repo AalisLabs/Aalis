@@ -435,11 +435,11 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   // 前端静态文件托管：前端包不是插件（无 apply，纯静态资源），托管权在本插件——
-  // 就绪时由 client-discovery 按 `aalis.client` 标记发现候选，本插件把每个候选注册成
+  // 开门时由 client-discovery 按 `aalis.client` 标记发现候选，本插件把每个候选注册成
   // 一条 webui-client 服务 provider，再由服务解析（偏好 > 优先级 > 位次）定出活跃前端。
   let clientDist = '';
   let staticMiddleware: express.RequestHandler | null = null;
-  /** 就绪时登记过扫描到的前端、挂过活跃前端；之后才跟着插件的上线与下线重挂 */
+  /** 开门时登记过扫描到的前端、挂过活跃前端；之后才跟着插件的上线与下线重挂 */
   let clientsReady = false;
 
   function mountStaticDir(dir: string): void {
@@ -475,7 +475,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     if (refused > 0) logger.use.warn(`前端的字典 ${file} 里有 ${refused} 条不合格，没有登记`);
   }
 
-  // 已发现的前端候选（就绪时填充，逐个注册为 webui-client 服务 provider）。
+  // 已发现的前端候选（开门时填充，逐个注册为 webui-client 服务 provider）。
   const clientCandidates: Array<{ id: string; label: string; dir: string }> = [];
   /**
    * 候选 id → 它那条 webui-client provider 的注销句柄。
@@ -492,7 +492,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   }
   /** 提供者一家不剩、托管的仍是最后挂上的那个目录：刚变成这样时告警一次 */
   let orphaned = false;
-  /** 就绪之后取当前活跃前端目录；一家不剩时照旧托管原来的目录，不换成 404 */
+  /** 开门之后取当前活跃前端目录；一家不剩时照旧托管原来的目录，不换成 404 */
   function activeClientDir(): string | undefined {
     const dir = currentClientDir();
     if (!dir && clientDist && !orphaned)
@@ -525,7 +525,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // ---------- REST API ----------
 
   // ---------- 插件管理 + 全局配置 ----------
-  // fs 扫描 env：discoverClients（就绪时）与市场「已装」兜底共用一份，避免两处重复。
+  // fs 扫描 env：discoverClients（开门时）与市场「已装」兜底共用一份，避免两处重复。
   const fsScanEnv = {
     existsSync,
     readdirSync: (p: string) => {
@@ -1102,7 +1102,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       logger.use.info(`前端已消失，摘除候选: ${stale.label} (${stale.dir})`);
     }
     // 摘掉 provider 只改了「服务解析结果」，**真正服务 HTTP 的是 clientDist / staticMiddleware**，
-    // 它们在就绪时绑定、之后只由 remountActiveClient 更新。不重挂的话，被摘掉的正好是当前
+    // 它们在开门时绑定、之后只由 remountActiveClient 更新。不重挂的话，被摘掉的正好是当前
     // 活跃前端时，express.static 仍指向已删目录 —— 请求落到 SPA 兜底、`index.html` 不存在
     // → 整站 404，而服务池里明明还有别的可用前端。切换偏好那条路径早就这么做了，这里对齐。
     if (removed > 0) remountActiveClient();
@@ -1130,24 +1130,13 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
   }
 
-  // 启动服务器
-  lifecycle.use.onReady(async () => {
-    // 冷启动时 storage 的激活在就绪之前收敛；等晚到的读回落定，listen / autoOpen /
-    // access.txt 用的就是持久化的 token
+  // 开门：登记扫描到的前端、挂上活跃前端、开始监听
+  const open = async (): Promise<void> => {
+    // storage 在这一轮里上线的，读回此刻已发起：等它落定，listen / autoOpen / access.txt 用的就是持久化的 token
     if (tokenLoading) await tokenLoading;
-    // 等插件状态机静置再登记扫描到的前端、挂活跃前端：重启出来的新实例在自己激活落定后就跑就绪回调，随它重启的插件此刻还没
-    // 激活完；等过之后与冷启动一样晚于全部激活，主动提供前端的插件已经上线，下面挂上的才是它（此后在改偏好、摘除前端、
-    // 插件上线或下线换了胜者时重挂）。代价：重算一直不收敛时，前端要等它收敛后才登记与挂上。
-    // 与取消信号赛跑：等待期间本实例开始关闭时，关闭要等这个回调落定，而静置又要等这次关闭
-    const { signal } = lifecycle.use;
-    if (caps.plugins.present && !signal.aborted)
-      await Promise.race([
-        caps.plugins.use.idle(),
-        new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })),
-      ]);
-    // 等待期间本实例可能已开始关闭（bounce、disable、unload）。醒来照常登记、listen 的话，它成了占着端口的旧实例：
+    // 等读回期间本实例可能已开始关闭（bounce、disable、unload）。醒来照常登记、listen 的话，它成了占着端口的旧实例：
     // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
-    if (signal.aborted) return;
+    if (lifecycle.use.signal.aborted) return;
     discoverAndProvideClients();
     // 活跃前端 = 解析后的 webui-client 服务（servicePreferences 偏好 > 优先级 > 位次）；零前端则 404。
     const activeDir = currentClientDir();
@@ -1225,6 +1214,17 @@ async function startWebuiServer(caps: Caps): Promise<void> {
         openBrowser(accessUrl, caps.process.use);
       }
     });
+  };
+  // 这一轮激活收敛之后才开门：同一轮里激活的插件都已上线，主动提供前端的插件在其中，挂上的才是它（此后在改偏好、摘除前端、
+  // 插件上线或下线换了胜者时重挂）。plugins.watch 在每轮重算收敛后通知；停机打断的那一轮、本激活已开始关闭时不通知，
+  // 也就不开门。只登记了禁用条目时它也通知一次：还有插件在激活就是这一轮没收敛，等下一次
+  caps.plugins.follow(plugins => {
+    const opening = plugins.watch(() => {
+      if (plugins.getStatus().some(entry => entry.state === 'activating')) return;
+      opening();
+      return open();
+    });
+    return opening;
   });
 
   lifecycle.use.onDispose(() => {

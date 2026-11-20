@@ -116,7 +116,7 @@ async function fakeRegistry(): Promise<string> {
 
 /**
  * 启动运行时：没有模型的 minimal 档，市场的检索源是假的（首页的「开始使用」会去取市场）；extra 是装上后不一定能启动的
- * 测试插件，在 start 之前登记
+ * 测试插件，在其余插件之后登记
  */
 async function start(extra: PluginDefinition[]) {
   const { app, port } = await webuiStack({
@@ -126,7 +126,7 @@ async function start(extra: PluginDefinition[]) {
     webui: { marketplaceRegistry: await fakeRegistry() },
   });
   for (const definition of extra) await app.plugin(definition, {});
-  await app.start();
+  await app.plugins.idle();
   await waitListening(port);
   return { app, origin: `http://127.0.0.1:${port}` };
 }
@@ -198,7 +198,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       probe('zz-onboard-y', '环乙', ['zz-onboard-sy'], ['zz-onboard-sx']),
     ]);
     // 慢启动的 apply 停在闸上、放行之后才提供服务：这次登记要等它返回才落定，不 await；耐心在等它启动。
-    // start 之后才登记：界面服务在就绪回调里等插件状态机静置后才监听，挂着的激活会让它一直不监听
+    // 界面监听之后才登记：界面服务等插件状态机静置后才监听，挂着的激活会让它一直不监听
     const registering = stack.app.pluginAll([
       { definition: slow, config: {} },
       { definition: probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), config: {} },

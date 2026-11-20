@@ -98,7 +98,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
   it('同批登记、webui 在前，已有持久化 token：沿用它，旧 cookie 与一键登录照常可用', async () => {
     seedToken();
     await app.pluginAll([webui(), storageLocal()]);
-    await app.start();
+    await app.plugins.idle();
     await listening();
 
     expect(await loginStatus(PERSISTED)).toBe(302);
@@ -109,7 +109,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
 
   it('同批登记、webui 在前，没有 token 文件：建起持久化文件，与 access.txt 一致', async () => {
     await app.pluginAll([webui(), storageLocal()]);
-    await app.start();
+    await app.plugins.idle();
     await listening();
 
     expect(existsSync(tokenFile()), 'persist 不得退化成 ephemeral').toBe(true);
@@ -124,7 +124,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
   ])('storage 在前（%s）：行为不变', async (_label, seeded) => {
     if (seeded) seedToken();
     await app.pluginAll([storageLocal(), webui()]);
-    await app.start();
+    await app.plugins.idle();
     await listening();
 
     const persisted = readFileSync(tokenFile(), 'utf-8');
@@ -136,7 +136,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
   it('storage 在监听之后才上线：读回持久化 token 并重写 access.txt', async () => {
     seedToken();
     await app.pluginAll([webui()]);
-    await app.start();
+    await app.plugins.idle();
     await waitUntil(async () => (await loginStatus('zz-wrong')) === 401, 'WebUI 开始监听');
     expect(await loginStatus(PERSISTED), 'storage 未上线时持久化 token 读不到').toBe(401);
 
@@ -155,7 +155,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
       chmodSync(tokenFile(), 0o644);
     }
     await app.pluginAll([storageLocal(), webui()]);
-    await app.start();
+    await app.plugins.idle();
     await listening();
 
     const mode = (file: string) => statSync(file).mode & 0o777;
@@ -163,8 +163,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     expect(mode(accessFile())).toBe(0o600);
   });
 
-  it('storage 在启动前上线、读回尚未落定：监听等读回完成，access.txt 从第一次写起就是持久化 token', async () => {
-    // 假 storage 卡住 token 的读取：就绪回调若不等读回，listen 会先用临时 token 写 access.txt、打开浏览器
+  it('storage 在开门前上线、读回尚未落定：监听等读回完成，access.txt 从第一次写起就是持久化 token', async () => {
+    // 假 storage 卡住 token 的读取：开门若不等读回，listen 会先用临时 token 写 access.txt、打开浏览器
     let releaseRead = () => {};
     const readGate = new Promise<void>(r => {
       releaseRead = r;
@@ -192,9 +192,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
       },
     });
     await app.pluginAll([webui(), { definition: fakeStorage, config: {} }]);
-    const started = app.start();
+    await app.plugins.idle();
     setTimeout(releaseRead, 100);
-    await started;
     await waitUntil(() => accessWrites.length > 0, 'listen 写出 access.txt');
 
     expect(accessWrites.every(w => w.includes(`Token: ${PERSISTED}`))).toBe(true);

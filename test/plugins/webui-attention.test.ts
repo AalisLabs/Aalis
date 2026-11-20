@@ -180,7 +180,6 @@ async function start(extra: Parameters<App['plugin']>[0][] = []) {
     fixedToken: TOKEN,
   });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
 
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {

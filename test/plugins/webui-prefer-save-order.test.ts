@@ -115,7 +115,6 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
       fixedToken: token,
     });
     await app.plugins.idle();
-    await app.start();
 
     const base = `http://127.0.0.1:${port}`;
     const headers = { Cookie: `aalis_webui_token=${token}` };

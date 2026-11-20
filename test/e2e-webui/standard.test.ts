@@ -81,7 +81,7 @@ const { cleanups } = e2e;
 
 /**
  * 启动运行时：脚手架 standard 档的插件集与配置文档；对话模型、记忆后端与前端包由共用组合换成替身（假模型的上下文与对话模型
- * 相当，回 GREETING 的那次流出第一块后停住，等 resume 放行），两个无法启动的插件在 start 之前另登记。logged 是从登记起
+ * 相当，回 GREETING 的那次流出第一块后停住，等 resume 放行），两个无法启动的插件在其余插件之后另登记。logged 是从登记起
  * 服务端记下的告警与错误
  */
 async function start() {
@@ -121,7 +121,7 @@ async function start() {
     doc,
   });
   for (const name of unstartable) await app.plugin(await load(name), {});
-  await app.start();
+  await app.plugins.idle();
   await waitListening(port);
   return { app, origin: `http://127.0.0.1:${port}`, logged, resume: greeting.resolve };
 }

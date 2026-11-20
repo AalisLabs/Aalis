@@ -130,7 +130,6 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
       tokenMode: 'ephemeral',
     });
     await app.plugins.idle();
-    await app.start();
 
     // listen 回调里的日志是异步落的，轮询等它出现
     let line: string | undefined;
@@ -160,7 +159,6 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
       tokenMode: 'ephemeral',
     });
     await app.plugins.idle();
-    await app.start();
 
     let failLine: string | undefined;
     for (let i = 0; i < 100 && !failLine; i++) {
@@ -200,7 +198,6 @@ describe('停机等本实例自己发起的写盘落定', () => {
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode });
     await app.plugins.idle();
-    await app.start();
     await waitListening(port);
     return app;
   }

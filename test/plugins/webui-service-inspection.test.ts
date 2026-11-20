@@ -9,6 +9,7 @@ import { createConfigStore, installHostConfig } from '../../packages/runtime/src
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { HUB_PLUGINS, registerHubs } from '../fixtures/hubs.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
+import { waitListening } from '../helpers/net.js';
 
 /** 由插件提供的三个枢纽服务及其默认提供者：服务目录与依赖图里按插件身份出现，而非「宿主」 */
 const HUB_PROVIDERS = [
@@ -61,7 +62,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       marketplaceRegistry: 'https://registry.example.invalid',
     });
     await app.plugins.idle();
-    await app.start();
+    await waitListening(port);
     const base = `http://127.0.0.1:${port}`;
     const response = await fetch(`${base}/api/services`, { headers });
     expect(response.status).toBe(200);

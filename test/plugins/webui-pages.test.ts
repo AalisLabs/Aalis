@@ -209,7 +209,6 @@ async function setup({ withStorage = true } = {}) {
     { definition: owner },
   ]);
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
 
   const base = `http://127.0.0.1:${port}`;

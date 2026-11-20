@@ -71,7 +71,6 @@ async function setup() {
     },
   ]);
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
 
   /** 存储根在数据目录里的位置：workspace 是默认工作区，data 是 state/，pluginData 是 state/plugins */

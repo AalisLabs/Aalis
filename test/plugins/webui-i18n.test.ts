@@ -390,7 +390,6 @@ async function setup({
     { definition: owner, config: { blob: FORGED } },
   ]);
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
 
   /** 已登录的请求；browser 为真时另带浏览器自己的语言（BROWSER） */

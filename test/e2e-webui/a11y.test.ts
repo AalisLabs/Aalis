@@ -106,7 +106,7 @@ async function start() {
     cleanups,
     rooms: { [ROOM]: '读书会' },
   });
-  await app.start();
+  await app.plugins.idle();
   await waitListening(port);
   const host = app.bind({ memory });
   await host.memory.use.saveMetadata('user:profile', 'onebot:10001', {

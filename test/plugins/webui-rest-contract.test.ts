@@ -427,7 +427,7 @@ describe('管理面 REST 的回应与契约', () => {
       fixedToken: TOKEN,
       marketplaceRegistry: SEARCH,
     });
-    await app.start();
+    await app.plugins.idle();
     await waitListening(port);
 
     const base = `http://127.0.0.1:${port}`;

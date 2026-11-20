@@ -78,7 +78,6 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
     { definition: pageOwner(options.pluginPages ?? 3, options.panelPages ?? 3) },
   ]);
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
 
   const base = `http://127.0.0.1:${port}`;

@@ -574,7 +574,7 @@ async function startStack(
       return DEPLOYED;
     },
   });
-  await app.start();
+  await app.plugins.idle();
   await waitListening(port);
   const proxy = await relay(port);
   cleanups.push(proxy.close);

@@ -197,7 +197,6 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
     await app.plugin(authorityPlugin);
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
     await app.plugins.idle();
-    await app.start();
     await waitListening(port);
     const request = async (path: string, init: RequestInit = {}) =>
       (

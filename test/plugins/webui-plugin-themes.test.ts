@@ -85,7 +85,6 @@ async function setup(options: { hub?: boolean } = {}) {
     },
   ]);
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   const list = async () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/themes`, { headers: { cookie: COOKIE } });

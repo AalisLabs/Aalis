@@ -62,7 +62,6 @@ async function start(app: App, setup?: (app: App) => Promise<void>) {
   await setup?.(app);
   await app.plugin(webuiServerPlugin, { ...WEBUI_CONFIG, port });
   await app.plugins.idle();
-  await app.start();
   await waitListening(port);
   return port;
 }
@@ -261,7 +260,7 @@ describe('/admin 管理面推送', () => {
     };
     const app = quietApp({ logLevel: 'info', logger });
     const port = await start(app, async app => void (await app.plugin(clientOf('zz-client-late-seat', 'B'))));
-    // 就绪之前的插件变化不重挂：启动只挂一次
+    // 开门之前的插件变化不重挂：启动只挂一次
     expect(mounts).toHaveLength(1);
     const a = await openAdmin(port);
     const mark = async () => (await fetch(`http://127.0.0.1:${port}/mark.txt`, { headers: { cookie: COOKIE } })).text();

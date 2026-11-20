@@ -77,7 +77,7 @@ async function startWebui(opts: StartOptions = {}) {
     },
     ...(opts.noArchive ? [] : [{ definition: messageArchive, config: { debugLogs: false } }]),
   ]);
-  await app.start();
+  await app.plugins.idle();
   const delivered: OutgoingMessage[] = [];
   app.bind({ events }).events.use.on('outbound:delivered', message => {
     delivered.push(message);

@@ -52,8 +52,8 @@ describe('WebUI 媒体路由', () => {
         config: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
       },
     ]);
-    await app.start();
-    // 就绪回调里才开始监听：等端口能连上
+    await app.plugins.idle();
+    // 这一轮插件激活收敛之后才开始监听：等端口能连上
     for (let i = 0; ; i++) {
       try {
         await fetch(`http://127.0.0.1:${port}/api/media`);
