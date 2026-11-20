@@ -129,7 +129,7 @@ export const nodeProcessProbe: ProcessProbe = {
   },
 };
 
-export interface InstanceLock {
+interface InstanceLock {
   /** 本进程持有的锁文件 */
   readonly file: string;
   /** 交接令牌：respawn 时经环境变量交给新进程 */

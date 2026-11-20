@@ -58,12 +58,6 @@ npm create aalis@latest my-bot -- --yes --lang zh-CN,en
 ```bash
 cd my-bot
 npm start
-
-# 一次性子命令：等价于聊天里的 /status，执行完即退出（`@aalis/runtime` 默认行为）；
-# 可用命令取决于装了哪些插件，argv 非空但不是已注册命令时报错退出（exit 2），不会启动守护进程。
-# 子命令在独立的一次性进程里执行：status/shutdown/restart 只作用于该临时实例；改配置文件的指令（如 auto）
-# 经热重载对守护进程生效，改插件内存态的（如 level、session.*）不生效。管理运行中的实例请用聊天指令 / WebUI
-npm start -- status
 ```
 
 ### 交互式提问
@@ -151,7 +145,7 @@ startAalis({ appDir: here }).catch(err => {
 });
 ```
 
-`startAalis()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，并写在子命令之前，如 `npm start -- --data <目录> status`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
+`startAalis()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
 
 `package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。
 

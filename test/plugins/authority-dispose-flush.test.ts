@@ -10,7 +10,7 @@ import { mkConfig, silentLogger } from '../fixtures/authority.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 // users.json 落盘：save() 只把写挂到 saveChain 上就同步返回。拆卸路径必须 await flushed()，
-// 否则 CLI 子命令退出与 bounce 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDrain 里
+// 否则停机退出与 bounce 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDrain 里
 // 先 save() 再 await flushed()，停机才能等到在飞写入。
 
 /** 慢写 storage：不等待就一定观察得到（否则可能碰巧写完） */

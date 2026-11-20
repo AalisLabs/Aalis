@@ -287,7 +287,7 @@ function startCli(caps: Caps): void {
 
   caps.lifecycle.use.onReady(() => {
     // 非交互终端（日志重定向 / 容器 / systemd）：不接管终端、不画界面，控制台日志照常走 stdout；
-    // 服务仍在线（平台枚举、子命令分发不受影响），出站消息退化为日志（见 sendMessage）。
+    // 服务仍在线（平台枚举不受影响），出站消息退化为日志（见 sendMessage）。
     if (!output.isTTY || !input.isTTY) {
       stopLogs();
       logger.use.info('stdin/stdout 非 TTY，CLI 界面未启动');

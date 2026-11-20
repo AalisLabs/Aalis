@@ -403,6 +403,10 @@ const REMOVED: Array<[string, string]> = [
   ['devMode', '只管两条告警报不报的开关（重复 provide、提供了却没写进 provides），两条常开'],
   ['restartStrategy', 'AppOptions 的重启策略选项：重启由宿主以 host-restart 服务提供'],
   ['app.restart(', 'App 与应用服务上的重启入口：改经 host-restart 服务'],
+  ['tryDispatchSubcommand', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
+  ['subcommandMode', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
+  ['子命令进程', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
+  ['子命令模式', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
   ['slowThresholdMs', '激活超过阈值转入后台继续的机制的阈值选项，也是就绪回调的等待上限'],
   ['慢激活', '激活超过阈值转入后台继续的机制'],
 ];

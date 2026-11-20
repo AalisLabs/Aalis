@@ -4,10 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CheckResult, type CheckSpec, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
 import { ConfigSaveRefusedError, hostConfig, isConfigSaveRefused } from '../../packages/api-host-config/src/index.js';
-import { type App, definePlugin, provide, type Services } from '../../packages/core/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
-import { tryDispatchSubcommand } from '../../packages/runtime/src/subcommand.js';
 import {
   catalogEntries,
   checkTexts,
@@ -152,14 +151,4 @@ describe('配置文档的报错与诊断项', () => {
       'p references secrets missing from secrets.yaml: apiKey (key gone); plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to secrets.yaml',
     );
   });
-});
-
-it('未知子命令：终端里的报错是英文', async () => {
-  const errors: string[] = [];
-  const services = { get: () => ({ has: () => false }) } as unknown as Services;
-  const code = await tryDispatchSubcommand(services, ['nope'], undefined, msg => void errors.push(msg));
-  expect(code).toBe(2);
-  expect(errors).toEqual([
-    'Unknown subcommand "nope". A subcommand runs like /nope in chat; start without arguments to run the daemon.',
-  ]);
 });

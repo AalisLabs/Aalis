@@ -99,7 +99,7 @@ interface ExecutionGuardContext {
   sessionId; platform; userId?; args?;
   participants: readonly UserIdentity[]; // 这一轮的参与者（授权身份）：对每个参与者各裁决一次；指令一路是发出者
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填）：原样转给 authorize，权限组的 tool-group: 条目按它覆盖
-  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令、runtime 子命令）：仍走 authorize；已授权且参与者都是 owner 时跳过非 always 的确认
+  skipConfirm?: boolean;             // 受信来源（scheduler 触发的指令）：仍走 authorize；已授权且参与者都是 owner 时跳过非 always 的确认
   turnId?; callId?;                  // 工具调用所在回合与这次调用的 id（agent 工具循环填写）
   inbound?: InboundTurn;             // { source?, fromTurn?, messageId? }：调用所在的入站回合，判发起类别用
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
@@ -318,7 +318,7 @@ confirm 与等级**正交**，**只对已授权操作做意图确认**（不是�
 确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
 - 免确认只对**参与者都是 owner** 的回合（守卫上下文的 `participants`，不看物理发言者）：`confirmOverrides` 的 `'off'` 对有别人的回合回落到插件的声明，`skipConfirm` 与白名单对有别人的回合不生效。
 - `confirm:'always'` → 只有 `'off'` 能免（cron 等无人可问即拒）。
-- `confirm:'session'` → `skipConfirm`（scheduler 触发的指令、runtime 一次性子命令）或 `restrictedPolicy` 白名单命中时免确认；两者都**不绕 `authorize`**（仍评估等级，防提权）。
+- `confirm:'session'` → `skipConfirm`（scheduler 触发的指令）或 `restrictedPolicy` 白名单命中时免确认；两者都**不绕 `authorize`**（仍评估等级，防提权）。
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
 - 工具：要一道只有 owner 能批的审批，与参与者审批（有参与者自己做不了这个动作时）合成一张。带上发起回合的类别（`authority-model.ts` 的 `originKind`）与这一轮的参与者（授权身份）调 `approvals.request`；人亲手发起的一轮（含它的续做与派出的子任务，不论在哪个会话）、参与者里有 owner 才能产生，发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）与没有 owner 参与的回合由审批服务立即拒绝、不推给任何面。批过的调用按批的人执行。审批服务不在时立即拒。
 

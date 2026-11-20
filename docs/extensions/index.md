@@ -41,7 +41,7 @@
 | `@aalis/plugin-websearch-serper` | `web-search` |
 
 宿主管理面（须显式 uses）：`app` / `plugins` 由 core 在根激活上提供（`packages/core/src/orchestration/host-services.ts`）；
-`host-paths`、`host-logs`、`host-config`、`host-restart` 与 `plugin-source` 由宿主提供，Node 宿主 `@aalis/runtime` 五项都提供（`host-restart` 只在守护模式）。
+`host-paths`、`host-logs`、`host-config`、`host-restart` 与 `plugin-source` 由宿主提供，Node 宿主 `@aalis/runtime` 五项都提供。
 
 ---
 

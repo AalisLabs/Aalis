@@ -92,7 +92,7 @@ export default definePlugin({
 | `appService` | `app` | 停机 |
 | `pluginsService` | `plugins` | 插件管理动作与状态 |
 
-宿主还可以在根上提供自己的服务，core 不保证它们在场，插件宜以 `optional` 声明并在缺席时降级。Node 宿主 `@aalis/runtime` 的 `startAalis` 提供五项（`host-restart` 只在守护模式）：
+宿主还可以在根上提供自己的服务，core 不保证它们在场，插件宜以 `optional` 声明并在缺席时降级。Node 宿主 `@aalis/runtime` 的 `startAalis` 提供五项：
 
 | 描述符 | 服务名 | 契约包 | 说明 |
 |---|---|---|---|

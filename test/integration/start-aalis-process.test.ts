@@ -23,26 +23,20 @@ import { nodeProcessProbe } from '../../packages/runtime/src/instance-lock.js';
 import { parseLogLine } from '../../packages/schema-log/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// startAalis 子命令模式 — 真实子进程 e2e
+// startAalis — 真实子进程 e2e
 //
-// startAalis 的编排（文件日志装载时机、重启服务的提供、子命令命中/未命中后的退出）在进程内
-// 无法单测：它挂全局 fatal handler、最终 process.exit。这里用 tsx 跑 test/fixtures/subcommand-entry.ts
+// startAalis 的编排（文件日志装载时机、宿主服务的提供、信号与退出）在进程内
+// 无法单测：它挂全局 fatal handler、最终 process.exit。这里用 tsx 跑 test/fixtures/start-aalis-entry.ts
 // （只走 runtime 源码），每个用例一个临时目录，既是 cwd 也经 AALIS_DATA 当数据目录，断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
 // 计时相关的用例都留足余量。
 //
-// 三条被守的不变量（对应曾实测出的故障）：
-// 1. 子命令进程不碰 logs/latest.log，也不轮转——否则守护进程正在写的日志被改名移走；
-// 2. 未命中的子命令报错退出（exit 2），绝不进守护进程——否则打错字就启动第二个实例；
-// 3. 子命令进程不提供 host-restart 服务——否则 `restart` 在 app.stop ≥ 500ms 时 spawn 出 argv 仍带 restart 的
-//    detached 子进程，无限连环（实测 5 代）。
-//
-// 守护路径（不带子命令）作为对照：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守启动收敛后的 pending 告警把「等待仍在激活的
-// 提供者」与「缺少」分开报。
+// 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守启动收敛后的 pending 告警把
+// 「等待仍在激活的提供者」与「缺少」分开报。命令行上出现宿主参数之外的参数时报错退出、不启动：带着它照常启动会落进不该进的实例。
 // ════════════════════════════════════════════════════════════
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 const tsxBin = join(repoRoot, 'node_modules', '.bin', 'tsx');
-const fixture = join(repoRoot, 'test', 'fixtures', 'subcommand-entry.ts');
+const fixture = join(repoRoot, 'test', 'fixtures', 'start-aalis-entry.ts');
 const SENTINEL = 'SENTINEL: daemon log must survive\n';
 
 interface RunResult {
@@ -76,7 +70,7 @@ function run(cwd: string, argv: string[], env: Record<string, string> = {}, time
     child.stderr.on('data', d => {
       stderr += String(d);
     });
-    // 回归成「进守护进程」时子进程不会自己退出；超时杀掉整个进程组，让用例以退出码/信号不符而红，而不是一直阻塞。
+    // 子进程没有自己退出时，超时杀掉整个进程组，让用例以退出码/信号不符而红，而不是一直阻塞。
     const timer = setTimeout(() => {
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
@@ -96,7 +90,7 @@ function run(cwd: string, argv: string[], env: Record<string, string> = {}, time
 }
 
 function makeProject(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'aalis-subcommand-e2e-'));
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-start-e2e-'));
   writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
   mkdirSync(join(dir, 'logs'));
   writeFileSync(join(dir, 'logs', 'latest.log'), SENTINEL);
@@ -105,9 +99,8 @@ function makeProject(): string {
 
 const readLog = (dir: string) => readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8');
 const hasRotated = (dir: string) => existsSync(join(dir, 'logs', 'latest.1.log'));
-const readGen = (dir: string) => readFileSync(join(dir, 'gen.txt'), 'utf-8').trim();
 
-describe('startAalis 子命令模式（真实子进程）', () => {
+describe('startAalis 启动与停机（真实子进程）', () => {
   const dirs: string[] = [];
   const project = () => {
     const dir = makeProject();
@@ -119,24 +112,13 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('命中：执行并打印结果、exit 0，不碰 logs/latest.log', async () => {
-    const dir = project();
-    const r = await run(dir, ['probe', 'a', 'b']);
-    expect(r.signal).toBeNull();
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('probe ok a b');
-    expect(readLog(dir)).toBe(SENTINEL);
-    expect(hasRotated(dir)).toBe(false);
-    expect(readGen(dir)).toBe('1');
-  });
-
   it('真实启动入口在首次 apply 前完成裁剪和默认值合并，并保存同一份配置', async () => {
     const dir = project();
     writeFileSync(
       join(dir, 'aalis.config.yaml'),
       'logLevel: info\nplugins:\n  e2e-probe:\n    known: 2\n    unknown: true\n    nested:\n      typo: 1\n',
     );
-    const r = await run(dir, ['probe']);
+    const r = await run(dir, []);
     expect(r.code).toBe(0);
     expect(r.signal).toBeNull();
     const expected = { known: 2, nested: { filled: 9 } };
@@ -150,7 +132,7 @@ describe('startAalis 子命令模式（真实子进程）', () => {
   it('配置文件顶层的 logLevel 写成不可选的值：告警并按默认级别输出，不按 debug 全量输出', async () => {
     const dir = project();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warning\nplugins: {}\n');
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon' });
+    const r = await run(dir, []);
     expect(r.code).toBe(0);
     const warning =
       '配置项 logLevel 的值 "warning" 不可用：不是可选值（"debug"、"info"、"warn"、"error"）之一，按默认值处理';
@@ -165,43 +147,31 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     expect(entries.map(e => e.level)).not.toContain('debug');
   });
 
-  it('未命中：报错 exit 2，不进守护进程，不碰 logs/latest.log', async () => {
+  it.each([
+    [['probe', 'a'], 'probe'],
+    [['--data', '.', 'status'], 'status'],
+  ])('命令行上有宿主参数之外的参数（%j）：报错 exit 2，不启动，不取实例锁，不碰 logs/latest.log', async (argv, unknown) => {
     const dir = project();
-    const r = await run(dir, ['nope']);
+    const r = await run(dir, argv);
     expect(r.signal).toBeNull();
     expect(r.code).toBe(2);
-    expect(r.stderr).toContain('Unknown subcommand "nope"');
+    expect(r.stderr).toContain(
+      `Unknown argument ${unknown}: the start command takes --data, --profile, --init, --service`,
+    );
     expect(readLog(dir)).toBe(SENTINEL);
     expect(hasRotated(dir)).toBe(false);
+    expect(existsSync(join(dir, 'run'))).toBe(false);
+    expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
   });
 
-  it('子命令进程不接终止信号：加载途中收到 SIGTERM 按默认动作当场结束，不走停机', async () => {
-    const dir = project();
-    const r = await run(dir, ['probe'], { AALIS_E2E_STARTUP_SIGNAL: 'SIGTERM' });
-    expect(r.code).not.toBe(0);
-    expect(existsSync(join(dir, 'disposed'))).toBe(false);
-  });
-
-  it('restart 子命令：宿主不提供重启服务，慢拆卸下也不 spawn 第二代', async () => {
-    const dir = project();
-    // onDispose 1500ms > 重启策略的 500ms 等待窗口——服务若被提供，必然 spawn。
-    const r = await run(dir, ['restart'], { AALIS_E2E_SLOW_MS: '1500' }, 15_000);
-    expect(r.signal).toBeNull();
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('指令执行失败');
-    expect(r.stdout).toContain('服务 "host-restart" 不可用');
-    expect(readGen(dir)).toBe('1');
-    expect(readLog(dir)).toBe(SENTINEL);
-  }, 20_000);
-
-  it('对照·守护路径：显式 argv: [] 压过非空的命令行参数，旧日志轮转为 latest.1.log、照常写文件日志，宿主提供插件来源与配置文档、它的服务都是独占登记，SIGTERM 优雅退出', async () => {
+  it('显式 argv: [] 压过命令行参数；旧日志轮转为 latest.1.log、照常写文件日志，宿主提供插件来源与配置文档、它的服务都是独占登记，SIGTERM 优雅退出', async () => {
     const dir = project();
     writeFileSync(
       join(dir, 'aalis.config.yaml'),
       'logLevel: info\nplugins:\n  e2e-probe:\n    known: 3\n    stale: 1\nservicePreferences:\n  commands: e2e-probe\n',
     );
-    // argv 非空但宿主显式传了 []：不分发、进守护——空 argv 与 [] 重合时测不出这条优先级
-    const r = await run(dir, ['probe'], { AALIS_E2E_MODE: 'daemon' });
+    // 命令行上有会报错的参数，但宿主显式传了 []：照常启动——命令行为空时测不出这条优先级
+    const r = await run(dir, ['probe'], { AALIS_E2E_ARGV: '' });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
     const log = readLog(dir);
@@ -240,9 +210,9 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     expect(saved).toContain('servicePreferences:\n  commands: e2e-probe\n');
   });
 
-  it('守护路径：SIGHUP（关掉所在的终端时 shell 发给前台作业）与 SIGTERM 一样走完停机：关闭日志落盘、放掉实例锁，exit 0', async () => {
+  it('SIGHUP（关掉所在的终端时 shell 发给前台作业）与 SIGTERM 一样走完停机：关闭日志落盘、放掉实例锁，exit 0', async () => {
     const dir = project();
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_SIGNAL: 'SIGHUP' });
+    const r = await run(dir, [], { AALIS_E2E_SIGNAL: 'SIGHUP' });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
     expect(readLog(dir)).toContain('已停止');
@@ -255,9 +225,9 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     ['SIGINT', '插件还在激活'],
     ['SIGHUP', '插件还在激活'],
     ['SIGTERM@ready', '就绪回调还在跑'],
-  ])('守护路径：启动途中收到 %s（%s）同样走完停机：插件收尾执行、关闭日志落盘、放掉实例锁，exit 0', async when => {
+  ])('启动途中收到 %s（%s）同样走完停机：插件收尾执行、关闭日志落盘、放掉实例锁，exit 0', async when => {
     const dir = project();
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_STARTUP_SIGNAL: when });
+    const r = await run(dir, [], { AALIS_E2E_STARTUP_SIGNAL: when });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
     expect(existsSync(join(dir, 'disposed'))).toBe(true);
@@ -274,9 +244,9 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     ['', 'EPIPE', 0, ''],
     ['（以 --service 运行）', 'EIO', 75, '--service'],
     ['（以 --service 运行）', 'EPIPE', 75, '--service'],
-  ])('守护路径%s：stdout 写出错 %s 时与 SIGHUP 一样走完停机，exit %i', async (_label, code, exit, argv) => {
+  ])('stdout 写出错%s，错误码 %s：与 SIGHUP 一样走完停机，exit %i', async (_label, code, exit, argv) => {
     const dir = project();
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_ARGV: argv, AALIS_E2E_OUTPUT_ERROR: code });
+    const r = await run(dir, [], { AALIS_E2E_ARGV: argv, AALIS_E2E_OUTPUT_ERROR: code });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(exit);
     expect(readLog(dir)).toContain('已停止');
@@ -284,10 +254,9 @@ describe('startAalis 子命令模式（真实子进程）', () => {
   });
 
   // ENOSPC：输出重定向到写满的磁盘
-  it('守护路径：stdout 报别的写错误只丢掉这次输出，照常运行，收到 SIGTERM 时走完停机', async () => {
+  it('stdout 报别的写错误只丢掉这次输出，照常运行，收到 SIGTERM 时走完停机', async () => {
     const dir = project();
     const r = await run(dir, [], {
-      AALIS_E2E_MODE: 'daemon',
       AALIS_E2E_OUTPUT_ERROR: 'ENOSPC',
       AALIS_E2E_SIGNAL: 'SIGTERM',
     });
@@ -301,19 +270,19 @@ describe('startAalis 子命令模式（真实子进程）', () => {
     expect(log).toContain('已停止');
   });
 
-  it('守护路径：Ctrl+C（SIGINT）开始停机时提示一次要立即退出改按 Ctrl+\\，停机途中再来的 SIGINT（npm start 一次 Ctrl+C 送来两个）不打断停机、不重复提示，exit 0', async () => {
+  it('Ctrl+C（SIGINT）开始停机时提示一次要立即退出改按 Ctrl+\\，停机途中再来的 SIGINT（npm start 一次 Ctrl+C 送来两个）不打断停机、不重复提示，exit 0', async () => {
     const dir = project();
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_SIGNAL: 'SIGINT,SIGINT' });
+    const r = await run(dir, [], { AALIS_E2E_SIGNAL: 'SIGINT,SIGINT' });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
     expect(r.stderr.split('[aalis] Shutting down; press Ctrl+\\ to quit now without waiting.')).toHaveLength(2);
     expect(readLog(dir)).toContain('已停止');
   });
 
-  it('守护路径：启动收敛后的告警把缺的沿链追到根，仍在激活的插件所提供的服务报成等待，只在等的不告警', async () => {
+  it('启动收敛后的告警把缺的沿链追到根，仍在激活的插件所提供的服务报成等待，只在等的不告警', async () => {
     const dir = project();
     // 启动不等就绪相位里才开始的激活：e2e-late 要的服务由 e2e-slow 的就绪回调提供，汇总告警时它还在激活，e2e-late-svc 还没有
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_E2E_APPLY_MS: '0' });
+    const r = await run(dir, [], { AALIS_E2E_APPLY_MS: '0' });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
     // 文件日志一行一条：前缀之后是 JSON
@@ -346,7 +315,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
 
   it('数据目录没初始化：一行说明怎样初始化后 exit 1，不创建空的家、不写任何文件', async () => {
     const dir = tempDir();
-    const r = await run(dir, ['probe']);
+    const r = await run(dir, []);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(`The data directory is not initialized: ${dir}`);
     expect(r.stderr).toContain('--init');
@@ -373,9 +342,9 @@ describe('startAalis 数据目录（真实子进程）', () => {
     }
     expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
     rmSync(join(dir, 'gen.txt'));
-    const started = await run(dir, ['probe'], { AALIS_DATA: dataDir });
+    const started = await run(dir, [], { AALIS_DATA: dataDir });
     expect(started.code).toBe(0);
-    expect(started.stdout).toContain('probe ok');
+    expect(readFileSync(join(dataDir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
   }, 30_000);
 
   it('--init 不识别系统语言：安装集里有 plugin-i18n 时插件段照样为空，语言按它的默认', async () => {
@@ -409,20 +378,19 @@ describe('startAalis 数据目录（真实子进程）', () => {
     expect(readFileSync(join(dir, 'aalis.config.yaml'), 'utf-8')).toBe('logLevel: warn\nplugins: {}\n');
   });
 
-  it('--data 写在子命令之前：压过 AALIS_DATA，相对路径按启动时的 cwd 解析', async () => {
+  it('--data 压过 AALIS_DATA，相对路径按启动时的 cwd 解析', async () => {
     const dir = tempDir();
     mkdirSync(join(dir, 'other'));
     writeFileSync(join(dir, 'other', 'aalis.config.yaml'), 'logLevel: info\nplugins:\n  e2e-probe:\n    known: 5\n');
-    const r = await run(dir, ['--data', 'other', 'probe', 'x'], { AALIS_DATA: join(dir, 'missing') });
+    const r = await run(dir, ['--data', 'other'], { AALIS_DATA: join(dir, 'missing') });
     expect(r.code).toBe(0);
-    expect(r.stdout).toContain('probe ok x');
     expect(JSON.parse(readFileSync(join(dir, 'first-config.json'), 'utf8')).known).toBe(5);
   });
 
   it('没传 appDir：解析数据目录之前报错，exit 2，不写文件、不取实例锁', async () => {
     const dir = makeProject();
     dirs.push(dir);
-    const r = await run(dir, ['probe'], { AALIS_E2E_MODE: 'no-app-dir' });
+    const r = await run(dir, [], { AALIS_E2E_MODE: 'no-app-dir' });
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('startAalis is missing appDir');
     expect(readLog(dir)).toBe(SENTINEL);
@@ -435,17 +403,17 @@ describe('startAalis 数据目录（真实子进程）', () => {
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
     const app = join(dir, 'install');
     mkdirSync(app);
-    const r = await run(dir, ['probe'], { AALIS_E2E_MODE: 'default-loader', AALIS_E2E_APP_DIR: app });
+    const r = await run(dir, [], { AALIS_E2E_MODE: 'default-loader', AALIS_E2E_APP_DIR: app });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(`The install directory ${app} has no package.json`);
     expect(r.stderr).toContain('appDir');
     expect(existsSync(join(dir, 'logs', 'latest.log'))).toBe(false);
-    // 安装集有 package.json 就照常往下走：没有插件提供指令服务，子命令按指令服务不可用退出
+    // 安装集有 package.json 就照常启动，一个插件都没有也一样
     writeFileSync(join(app, 'package.json'), '{"name":"x","private":true}');
     rmSync(join(dir, 'gen.txt'));
-    const ok = await run(dir, ['probe'], { AALIS_E2E_MODE: 'default-loader', AALIS_E2E_APP_DIR: app });
-    expect(ok.code).toBe(2);
-    expect(ok.stderr).toContain('the commands service is unavailable');
+    const ok = await run(dir, [], { AALIS_E2E_MODE: 'default-loader', AALIS_E2E_APP_DIR: app });
+    expect(ok.code).toBe(0);
+    expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
   }, 30_000);
 
   /** 以本测试进程为持有者写一份活着的锁：pid 在、开机与进程启动标识都是真的 */
@@ -470,7 +438,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
     mkdirSync(join(dir, 'logs'));
     writeFileSync(join(dir, 'logs', 'latest.log'), SENTINEL);
     liveLock(dir);
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon' });
+    const r = await run(dir, []);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('An instance is already running');
     expect(r.stderr).toContain(`: pid ${process.pid} (lock file`);
@@ -501,7 +469,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
       writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
       mkdirSync(join(dir, 'run'), { mode: 0o500 });
       try {
-        const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon' });
+        const r = await run(dir, []);
         expect(r.code).toBe(1);
         expect(r.stderr).toContain(`Cannot acquire the instance lock in ${join(realpathSync.native(dir), 'run')}`);
         expect(existsSync(join(dir, 'logs', 'latest.log'))).toBe(false);
@@ -510,18 +478,6 @@ describe('startAalis 数据目录（真实子进程）', () => {
       }
     },
   );
-
-  it('子命令不取实例锁：守护进程在跑时照常执行，不碰它的锁', async () => {
-    const dir = tempDir();
-    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
-    liveLock(dir);
-    const before = readFileSync(join(dir, 'run', 'instance.4.lock'), 'utf-8');
-    const r = await run(dir, ['probe']);
-    expect(r.code).toBe(0);
-    expect(r.stdout).toContain('probe ok');
-    expect(readdirSync(join(dir, 'run'))).toEqual(['instance.4.lock']);
-    expect(readFileSync(join(dir, 'run', 'instance.4.lock'), 'utf-8')).toBe(before);
-  });
 
   it('/restart 经重启策略交接实例锁：第二代接手、令牌不留在环境里，第一代退出后只剩第二代持锁', async () => {
     const dir = tempDir();
@@ -592,7 +548,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
     liveLock(dir, 'handoff-token');
-    const r = await run(dir, [], { AALIS_E2E_MODE: 'daemon', AALIS_LOCK_HANDOFF: 'handoff-token' });
+    const r = await run(dir, [], { AALIS_LOCK_HANDOFF: 'handoff-token' });
     expect(r.code).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'lock.json'), 'utf8'))).toEqual({
       handoffInEnv: false,
@@ -610,10 +566,10 @@ describe('startAalis 数据目录（真实子进程）', () => {
     }
     symlinkSync(join(dir, 'data-e2e'), join(dir, 'link'));
     const seen = async (argv: string[]) => {
-      rmSync(join(dir, 'gen.txt'), { force: true });
-      const r = await run(dir, [...argv, 'probe', 'paths'], { AALIS_DATA: '' });
+      for (const file of ['gen.txt', 'paths.json']) rmSync(join(dir, file), { force: true });
+      const r = await run(dir, argv, { AALIS_DATA: '' });
       expect(r.code, r.stderr).toBe(0);
-      return JSON.parse(/paths (\{.*\})/.exec(r.stdout)?.[1] ?? 'null');
+      return JSON.parse(readFileSync(join(dir, 'paths.json'), 'utf8'));
     };
     const real = (name: string) => realpathSync.native(join(dir, name));
     expect(await seen([])).toEqual({ data: real('data'), profile: null });
@@ -629,7 +585,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
       const dir = tempDir();
       writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
       writeFileSync(join(dir, file), 'logLevel: info\ntoken: "PLACEHOLDER-NOT-SHOWN\n');
-      const r = await run(dir, ['probe']);
+      const r = await run(dir, []);
       expect(r.code, file).toBe(1);
       expect(r.stderr).toMatch(
         new RegExp(`^\\[aalis\\] Could not parse the ${label} .+: \\S+ \\(line \\d+, column \\d+\\)$`, 'm'),
@@ -644,7 +600,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
     const dir = tempDir();
     const text = 'logLevel: info\nplugins:\n  e2e-probe: [1, 2]\n';
     writeFileSync(join(dir, 'aalis.config.yaml'), text);
-    const r = await run(dir, ['probe']);
+    const r = await run(dir, []);
     expect(r.code, r.stderr).toBe(1);
     expect(r.stderr).toMatch(/^\[aalis\] plugins\.e2e-probe in the config document is not a mapping \(got array\)$/m);
     expect(r.stderr).not.toMatch(/^\s+at /m);
@@ -652,7 +608,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
 
     const empty = tempDir();
     writeFileSync(join(empty, 'aalis.config.yaml'), 'logLevel: info\nplugins:\n  e2e-probe:\n');
-    const ok = await run(empty, ['probe']);
+    const ok = await run(empty, []);
     expect(ok.code, ok.stderr).toBe(0);
   }, 30_000);
 
@@ -662,7 +618,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
       join(dir, 'aalis.config.yaml'),
       'logLevel: info\nplugins:\n  e2e-probe:\n    token: TOK-PLACEHOLDER\n',
     );
-    const r = await run(dir, ['probe']);
+    const r = await run(dir, []);
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'first-config.json'), 'utf8')).token).toBe('TOK-PLACEHOLDER');
     const configText = readFileSync(join(dir, 'aalis.config.yaml'), 'utf8');
@@ -675,7 +631,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
   it('同时给了 profile 与 AALIS_DATA：报冲突、exit 2，不静默挑一个', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
-    const r = await run(dir, ['--profile', 'test', 'probe']);
+    const r = await run(dir, ['--profile', 'test']);
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('Both AALIS_DATA and --profile are set');
     expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
@@ -754,7 +710,7 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** 在伪终端里以守护进程跑夹具（终端界面开着），启动后关掉终端或按键；返回夹具的结局：exit N、signal N 或 hung */
+  /** 在伪终端里跑夹具（终端界面开着），启动后关掉终端或按键；返回夹具的结局：exit N、signal N 或 hung */
   const runInTerminal = (
     dir: string,
     action: 'close' | 'keys',

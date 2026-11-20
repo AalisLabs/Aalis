@@ -54,7 +54,7 @@ describe('runtime console-sink', () => {
     }
   });
 
-  it("target: 'stderr' 时走 console.error，不碰 console.log（子命令模式把 stdout 留给命令结果）", () => {
+  it("target: 'stderr' 时走 console.error，不碰 console.log", () => {
     const errCaptured: string[] = [];
     const originalError = console.error;
     console.error = (...args: unknown[]) => {

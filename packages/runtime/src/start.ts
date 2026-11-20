@@ -23,7 +23,7 @@ import {
 } from './data-dir.js';
 import { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-logger.js';
 import { createHostLogs } from './host-logs.js';
-import { acquireInstanceLock, type InstanceLock } from './instance-lock.js';
+import { acquireInstanceLock } from './instance-lock.js';
 import { createNodeModulesPluginLoader } from './node-modules-loader.js';
 import { createPluginDiscovery, type PluginLoader } from './plugin-discovery.js';
 import {
@@ -35,7 +35,6 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
-import { tryDispatchSubcommand } from './subcommand.js';
 
 // ============================================================
 // startAalis —— Node 宿主一行启动（独立部署与 monorepo 自托管共用）
@@ -48,16 +47,12 @@ import { tryDispatchSubcommand } from './subcommand.js';
 // monorepo 自托管（src/index.ts）传仓库根与 monorepo 风味的加载器：
 //   startAalis({ appDir, pluginLoader: createFsPluginLoader(join(appDir, 'packages')) });
 //
-// 命令行开头的宿主参数（`--data`、`--profile`、`--init`、`--service`）先取走，用来定数据目录与运行形态；余下的 argv 非空即子命令
-// 模式——`node index.mjs <name> [args]` ≡ 聊天里的 `/<name> args`，命中即执行并退出，未命中报错退出
-// （exit 2），**两种情况都不进守护进程**。宿主自己解析命令行时传 `argv: []` 或显式数组。
+// 命令行只认宿主参数（`--data`、`--profile`、`--init`、`--service`），用来定数据目录与运行形态；出现别的参数报错退出（exit 2），
+// 不启动。宿主自己解析命令行时传 `argv: []` 或显式数组。
 //
 // 数据目录没初始化就拒绝启动，只提示怎样初始化：绝不在找不到数据目录时静默创建一个空的家。
 //
-// 子命令进程是与守护进程零通信的一次性实例，因此不装文件日志（会把守护进程正在写的 latest.log 轮转走）、
-// 不提供 host-restart 服务（`restart` 会 spawn 出 argv 仍带 restart 的 detached 子进程，无限连环——实测）。
-//
-// 宿主的「I/O 那一层」（日志 sink / 子命令分发）全在本包，core 只产生 LogEntry。终端模式由改它的插件自己复原。
+// 宿主的「I/O 那一层」（日志 sink）全在本包，core 只产生 LogEntry。终端模式由改它的插件自己复原。
 
 const APP_DIR_EXAMPLE = 'startAalis({ appDir: dirname(fileURLToPath(import.meta.url)) })';
 
@@ -79,13 +74,12 @@ export interface StartAalisOptions {
   /**
    * 文件日志写到数据目录的 `logs/latest.log`，默认开（WebUI 与 CLI 的日志页尾读这个文件）。
    * 启动时先把上一轮的日志改名保留（编号插在扩展名前：latest.1.log），更早的依次后移，保留 5 份。
-   * 子命令模式一律不写文件日志。
    */
   fileLog?: boolean;
   /**
-   * 命令行参数，默认 `process.argv.slice(2)`。开头的宿主参数先取走：`--data <目录>`、`--profile <名>`、
-   * `--init`（初始化数据目录后退出）、`--service`（由服务管理器启动：实例锁被占时以 0 退出，重启交给服务管理器）。余下的非空即子命令模式：命中执行后退出，未命中报错退出（exit 2），不进守护进程。
-   * 宿主自管命令行时传显式数组（`[]` 即守护进程）。
+   * 命令行参数，默认 `process.argv.slice(2)`。只认宿主参数：`--data <目录>`、`--profile <名>`、
+   * `--init`（初始化数据目录后退出）、`--service`（由服务管理器启动：实例锁被占时以 0 退出，重启交给服务管理器）。出现别的参数报错退出（exit 2），不启动。
+   * 宿主自管命令行时传显式数组（`[]` 即不带参数）。
    */
   argv?: string[];
   /**
@@ -113,11 +107,10 @@ export function versionLine(label: string, pkg: string, manifest: string): strin
 }
 
 /**
- * 启动一个 Aalis 实例：YAML 配置 + 插件加载 + 进程级重启 + 日志/终端/子命令宿主件。
+ * 启动一个 Aalis 实例：YAML 配置 + 插件加载 + 进程级重启 + 日志/终端宿主件。
  * 返回已启动的 App（便于测试或进一步操作）。
  *
- * 生命周期不变量：① `consoleHandle.bindEvents` 必须在 `new App` 之后（登记经宿主的根绑定）；
- * ② 子命令短路必须在 `app.start` 之前。
+ * 生命周期不变量：`consoleHandle.bindEvents` 必须在 `new App` 之后（登记经宿主的根绑定）。
  */
 export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 两条输出流先在这里建好：macOS 上终端挂断之后首次取 process.stdout / process.stderr 会卡住（建流时重新打开已挂断的终端设备，
@@ -166,7 +159,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   if (!isDataDirInitialized(declared)) {
     console.error(
       `[aalis] The data directory is not initialized: ${declared.data}\n` +
-        '[aalis] Run the start command once with --init (before any subcommand) to initialize it.',
+        '[aalis] Run the start command once with --init to initialize it.',
     );
     process.exit(1);
   }
@@ -181,54 +174,46 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     );
     process.exit(1);
   }
-  const subcommands = hostArgs.rest;
 
-  // ── 实例锁：同一数据目录只许一个守护进程。要在写日志之前取到，否则第二个实例一启动就把正在写的 latest.log 轮转走 ──
-  // 交接令牌读到就从环境里删掉，不让插件启动的子进程与侧车继承它。子命令进程不取锁（它们以后经 socket 连实例）。
+  // ── 实例锁：同一数据目录只许一个实例。要在写日志之前取到，否则第二个实例一启动就把正在写的 latest.log 轮转走 ──
+  // 交接令牌读到就从环境里删掉，不让插件启动的子进程与侧车继承它。
   const handoffToken = process.env[HANDOFF_ENV];
   delete process.env[HANDOFF_ENV];
-  let instanceLock: InstanceLock | undefined;
-  if (subcommands.length === 0) {
-    let acquired: ReturnType<typeof acquireInstanceLock>;
-    try {
-      acquired = acquireInstanceLock(paths.run, { handoffToken });
-    } catch (err) {
-      console.error(
-        `[aalis] Cannot acquire the instance lock in ${paths.run}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      process.exit(1);
-    }
-    if (!acquired.ok) {
-      const { holder, file } = acquired;
-      const occupied =
-        `[aalis] An instance is already running in the data directory ${paths.data}: pid ${holder.pid} (lock file ${file}).\n` +
-        '[aalis] If you are sure no instance is running (for example, the process was killed and this machine cannot look up ' +
-        'process start times, or a container was killed and restarted within the same boot), delete this lock file and start again.';
-      if (hostArgs.service) {
-        // 服务形态按正常退出：配合 KeepAlive={SuccessfulExit=false}，不会被服务管理器反复重新启动再抢锁
-        console.error(`${occupied}\n[aalis] Started as a service, so this counts as a normal exit.`);
-        process.exit(0);
-      }
-      console.error(occupied);
-      process.exit(1);
-    }
-    instanceLock = acquired.lock;
-    const lock = acquired.lock;
-    process.on('exit', () => lock.release());
+  let acquired: ReturnType<typeof acquireInstanceLock>;
+  try {
+    acquired = acquireInstanceLock(paths.run, { handoffToken });
+  } catch (err) {
+    console.error(
+      `[aalis] Cannot acquire the instance lock in ${paths.run}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
   }
+  if (!acquired.ok) {
+    const { holder, file } = acquired;
+    const occupied =
+      `[aalis] An instance is already running in the data directory ${paths.data}: pid ${holder.pid} (lock file ${file}).\n` +
+      '[aalis] If you are sure no instance is running (for example, the process was killed and this machine cannot look up ' +
+      'process start times, or a container was killed and restarted within the same boot), delete this lock file and start again.';
+    if (hostArgs.service) {
+      // 服务形态按正常退出：配合 KeepAlive={SuccessfulExit=false}，不会被服务管理器反复重新启动再抢锁
+      console.error(`${occupied}\n[aalis] Started as a service, so this counts as a normal exit.`);
+      process.exit(0);
+    }
+    console.error(occupied);
+    process.exit(1);
+  }
+  const instanceLock = acquired.lock;
+  process.on('exit', () => instanceLock.release());
 
   // ── 最早期：任何日志之前先装 console sink ──
-  const subcommandMode = subcommands.length > 0;
   // console sink 在 App 之前装：此时尚无根绑定，sink 处于「无条件写」状态以打印早期启动日志，
-  // App 建好后再 bindEvents 接管 terminal:claimed/released。子命令模式日志走 stderr，stdout 只留命令结果。
-  // consoleSink: false 仍装 stderr + minLevel warn：加载器拒载「另一份 @aalis/core」的插件记 error，不能只剩下游的指令服务不可用报错。
+  // App 建好后再 bindEvents 接管 terminal:claimed/released。
+  // consoleSink: false 仍装 stderr + minLevel warn：加载器拒载「另一份 @aalis/core」的插件记 error，这类错误要出声。
   const consoleHandle: ConsoleSinkHandle = consoleSink
-    ? installConsoleSink(subcommandMode ? { target: 'stderr' } : {})
+    ? installConsoleSink()
     : installConsoleSink({ target: 'stderr', minLevel: 'warn' });
 
-  // 子命令进程不写文件日志：setupFileLogger 会把 latest.log 轮转走，而守护进程可能正在写它（webui 历史日志
-  // 以该文件为单一数据源）。
-  const fileLogTarget = fileLog && !subcommandMode ? join(paths.logs, 'latest.log') : undefined;
+  const fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
 
   // ── fatal handler（覆盖整个 async 启动过程）──
   let fileLogger: FileLoggerHandle | undefined;
@@ -302,20 +287,15 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 日志接 App 写的那个中枢（runtime 不注入，即默认中枢），历史读本轮的文件日志
   host.provide.use(hostPaths, paths, { exclusive: true });
   host.provide.use(hostLogs, createHostLogs(LogHub.default, fileLogger, app.logger), { exclusive: true });
-  // 子命令进程没有重启能力，不提供 host-restart：`restart` 子命令拿到「服务不可用」，指令层折成失败文案。
-  // 提供的话，`restart` 子命令在 app.stop 超过策略 500ms 等待时会 spawn 一个 argv 仍带 restart 的
-  // detached 子进程，新进程再命中 restart……无限连环（实测 5 代，Ctrl+C 打不到）。
-  if (!subcommandMode) {
-    const strategy = hostArgs.service
-      ? createServiceRestartStrategy({ signal: terminating.signal, beforeExit: flushLogs })
-      : createProcessRespawnStrategy({
-          appDir: paths.app,
-          cwd: startCwd ?? paths.data,
-          ...(instanceLock ? { env: { [HANDOFF_ENV]: instanceLock.handoffToken } } : {}),
-          signal: terminating.signal,
-        });
-    host.provide.use(hostRestart, createHostRestart(app, strategy), { exclusive: true });
-  }
+  const strategy = hostArgs.service
+    ? createServiceRestartStrategy({ signal: terminating.signal, beforeExit: flushLogs })
+    : createProcessRespawnStrategy({
+        appDir: paths.app,
+        cwd: startCwd ?? paths.data,
+        env: { [HANDOFF_ENV]: instanceLock.handoffToken },
+        signal: terminating.signal,
+      });
+  host.provide.use(hostRestart, createHostRestart(app, strategy), { exclusive: true });
   installHostConfig(app, store, opts.configSync);
   // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 core
   const discovery = createPluginDiscovery(
@@ -329,12 +309,11 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     { rescan: () => discovery.rescan(), loaded: name => discovery.loaded(name) },
     { exclusive: true },
   );
-  // 不变量①：App 构造完成后再让 sink 监听终端归属事件——登记经根绑定；事件总线由插件提供，它上线前登记留在归属表里。
+  // 不变量：App 构造完成后再让 sink 监听终端归属事件——登记经根绑定；事件总线由插件提供，它上线前登记留在归属表里。
   consoleHandle.bindEvents(host.events.use);
 
   // ── 优雅退出（防止重复调用）──
-  // 在加载插件之前就接上：加载与启动期间收到的终止信号同样走完停机，已激活的插件照常收尾。子命令进程不接，
-  // 被打断时按默认动作当场结束
+  // 在加载插件之前就接上：加载与启动期间收到的终止信号同样走完停机，已激活的插件照常收尾
   let exiting: Promise<never> | undefined;
   /** 走完停机后以 exitCode 退出。停机途中再来的不另行执行一次，退出码按先来的那次 */
   const shutdown = (exitCode: number): void => {
@@ -345,48 +324,35 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
       return process.exit(exitCode);
     })();
   };
-  if (!subcommandMode) {
-    // 停机要等插件收尾，停机途中再按 Ctrl+C 不打断它（npm start 一次 Ctrl+C 本就送来两个 SIGINT）。要立即退出改按 Ctrl+\：
-    // 不接 SIGQUIT，按默认动作当场结束，卡住的事件循环也拦不住；Windows 上对应的是 Ctrl+Break（SIGBREAK）。
-    // 提示是给按着键的人看的，直接写 stderr，不经日志：日志级别与控制台输出的设置都可能把它滤掉
-    process.on('SIGINT', () => {
-      if (!exiting)
-        console.error(
-          `[aalis] Shutting down; press ${process.platform === 'win32' ? 'Ctrl+Break' : 'Ctrl+\\'} to quit now without waiting.`,
-        );
-      shutdown(0);
+  // 停机要等插件收尾，停机途中再按 Ctrl+C 不打断它（npm start 一次 Ctrl+C 本就送来两个 SIGINT）。要立即退出改按 Ctrl+\：
+  // 不接 SIGQUIT，按默认动作当场结束，卡住的事件循环也拦不住；Windows 上对应的是 Ctrl+Break（SIGBREAK）。
+  // 提示是给按着键的人看的，直接写 stderr，不经日志：日志级别与控制台输出的设置都可能把它滤掉
+  process.on('SIGINT', () => {
+    if (!exiting)
+      console.error(
+        `[aalis] Shutting down; press ${process.platform === 'win32' ? 'Ctrl+Break' : 'Ctrl+\\'} to quit now without waiting.`,
+      );
+    shutdown(0);
+  });
+  process.on('SIGTERM', () => shutdown(0));
+  // 关掉所在的终端时 shell 给前台作业发 SIGHUP，默认动作是不经停机直接结束，插件收尾与清理里的落盘全被跳过：接住它走完停机。
+  // respawn 出来的后代自成会话，终端关掉时收不到 SIGHUP，只在之后往已挂断的终端写时得到 EIO；输出接在管道上而读端走了是 EPIPE。
+  // 这两种写出错同样走完停机。以 --service 运行时输出断了（日志转发进程异常退出）不是要它停：停完以服务重启的退出码结束，由服务
+  // 管理器重新启动进程、重新接上输出，以 0 退出的话服务管理器当它正常退出、不再重新启动。两条流上一直挂着监听，写出错都由它接住、不再抛：
+  // 直接写流的（终端界面停用时写的复原序列）出错原本是未捕获的 'error'；console 只在流上没有别的 'error' 监听时才自己接住，有工作
+  // 线程（经 tsx 跑源码时就有）时它的输出接在这两条流上，管道留下的监听把错误再抛出来，console 也接不住。未捕获的 'error' 经顶部
+  // 的 fatal handler 以 1 退出，停机断在中途。别的写错误（如输出重定向到写满的磁盘）只丢掉这次输出，与流上没有监听时 console 的
+  // 做法一致，文件日志照常
+  process.on('SIGHUP', () => shutdown(0));
+  const outputLost = hostArgs.service ? SERVICE_RESTART_EXIT_CODE : 0;
+  for (const stream of outputs) {
+    stream.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EIO' || err.code === 'EPIPE') shutdown(outputLost);
     });
-    process.on('SIGTERM', () => shutdown(0));
-    // 关掉所在的终端时 shell 给前台作业发 SIGHUP，默认动作是不经停机直接结束，插件收尾与清理里的落盘全被跳过：接住它走完停机。
-    // respawn 出来的后代自成会话，终端关掉时收不到 SIGHUP，只在之后往已挂断的终端写时得到 EIO；输出接在管道上而读端走了是 EPIPE。
-    // 这两种写出错同样走完停机。以 --service 运行时输出断了（日志转发进程异常退出）不是要它停：停完以服务重启的退出码结束，由服务
-    // 管理器重新启动进程、重新接上输出，以 0 退出的话服务管理器当它正常退出、不再重新启动。两条流上一直挂着监听，写出错都由它接住、不再抛：
-    // 直接写流的（终端界面停用时写的复原序列）出错原本是未捕获的 'error'；console 只在流上没有别的 'error' 监听时才自己接住，有工作
-    // 线程（经 tsx 跑源码时就有）时它的输出接在这两条流上，管道留下的监听把错误再抛出来，console 也接不住。未捕获的 'error' 经顶部
-    // 的 fatal handler 以 1 退出，停机断在中途。别的写错误（如输出重定向到写满的磁盘）只丢掉这次输出，与流上没有监听时 console 的
-    // 做法一致，文件日志照常
-    process.on('SIGHUP', () => shutdown(0));
-    const outputLost = hostArgs.service ? SERVICE_RESTART_EXIT_CODE : 0;
-    for (const stream of outputs) {
-      stream.on('error', (err: NodeJS.ErrnoException) => {
-        if (err.code === 'EIO' || err.code === 'EPIPE') shutdown(outputLost);
-      });
-    }
   }
 
   // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。
   await discovery.loadAll();
-
-  // ── 不变量②：子命令短路在 app.start 之前 ──
-  // `aalis <name> [args...]` 等价于聊天里 `/<name> args...`：命中则执行返回串，未命中则报错，
-  // 两种情况都干净退出、**绝不进守护进程**——打错的命令名若照常启动守护进程，就是与运行中实例并存的
-  // 第二个实例（同时连 onebot、每条消息回两遍）。与具体命令解耦——各插件自行注册命令。
-  if (subcommandMode) {
-    const exitCode = await tryDispatchSubcommand(host.services.use, subcommands);
-    await app.stop();
-    await new Promise<void>(r => setImmediate(r));
-    process.exit(exitCode);
-  }
 
   // ── 启动 ──
   // 加载或启动期间已开始停机（收到了终止信号）：不再往下走（不报就绪、不接热重载），停机走完后进程退出

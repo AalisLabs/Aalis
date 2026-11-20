@@ -37,7 +37,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 `startAalis` 的装配顺序见 [@aalis/runtime](architecture/runtime.md)。
 
-另外 `@aalis/runtime` 的 `startAalis` 还负责 stdout/stderr console-sink、文件日志、终端状态恢复、子命令分发、SIGINT 优雅退出 —— 这些都是**纯宿主关切**，core 完全不知情。
+另外 `@aalis/runtime` 的 `startAalis` 还负责 stdout/stderr console-sink、文件日志、终端状态恢复、SIGINT 优雅退出 —— 这些都是**纯宿主关切**，core 完全不知情。
 
 ## 系统分层
 
@@ -417,7 +417,7 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
   ▼
 可免确认? （只对参与者都是 owner 的回合；always 只有确认覆盖设为 off 能免）
   ├─ confirmOverrides 设为 off → 免
-  ├─ skipConfirm（受信来源：scheduler 触发的指令、runtime 一次性子命令）→ 免
+  ├─ skipConfirm（受信来源：scheduler 触发的指令）→ 免
   ├─ restrictedPolicy 白名单命中 → 免
   └─ 否则（含有别人的回合）
        ├─ 指令：在同一会话里问发出者本人，只认他的下一条消息（y 确认，其余取消，超时取消）

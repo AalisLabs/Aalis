@@ -44,12 +44,12 @@ export function isFullyAbsolute(p: string, platform: NodeJS.Platform = process.p
   return platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|\\\\)/.test(p) : isAbsolute(p);
 }
 
-/** 数据目录相关的输入有误（参数缺值、profile 名不合法、来源冲突）：宿主据此一行报错退出。 */
+/** 启动命令的输入有误（不认识的参数、参数缺值、profile 名不合法、来源冲突）：宿主据此一行报错退出。 */
 export class HostArgsError extends Error {
   override name = 'HostArgsError';
 }
 
-/** 出现在子命令之前的宿主参数。 */
+/** 启动命令的参数。 */
 export interface HostArgs {
   data?: string;
   profile?: string;
@@ -57,20 +57,15 @@ export interface HostArgs {
   init: boolean;
   /** `--service`：由服务管理器启动进程；实例锁被占时按正常退出，免得被服务管理器反复重新启动 */
   service: boolean;
-  /** 余下的 argv：非空即子命令 */
-  rest: string[];
 }
 
 /**
- * 只认开头的宿主参数（`--data <dir>`、`--data=<dir>`、`--profile`、`--init`、`--service`），遇到第一个别的参数即停：
- * 之后的都属于子命令，子命令自己的参数里出现同名写法也不会被当成宿主参数。
- * 开头这一段里的 `--` 跳过：`pnpm dev -- --init` 会把 `--` 原样传进来。开头这一段里不认识的 `--` 参数报错：子命令名
- * 不以 `--` 开头，把它当成子命令会在缺省的数据目录上读写，打错或写了改过名的参数时落进不该进的实例。
+ * 启动命令只认这几个参数：`--data <dir>`、`--data=<dir>`、`--profile`、`--init`、`--service`。`--` 跳过：`pnpm dev -- --init` 会把
+ * `--` 原样传进来。别的参数一律报错：带着不认识的参数照常启动，打错或写了改过名的参数时会落到缺省的数据目录上，进了不该进的实例。
  */
 export function parseHostArgs(argv: readonly string[]): HostArgs {
-  const out: HostArgs = { init: false, service: false, rest: [] };
-  let i = 0;
-  for (; i < argv.length; i++) {
+  const out: HostArgs = { init: false, service: false };
+  for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '--') continue;
     if (arg === '--init' || arg === '--service') {
@@ -79,9 +74,8 @@ export function parseHostArgs(argv: readonly string[]): HostArgs {
     }
     const m = /^--(data|profile)(?:=(.*))?$/.exec(arg);
     if (!m) {
-      if (!arg.startsWith('--')) break;
       throw new HostArgsError(
-        `Unknown host option ${arg.split('=')[0]}: host options before any subcommand are --data, --profile, --init, --service`,
+        `Unknown argument ${arg.split('=')[0]}: the start command takes --data, --profile, --init, --service`,
       );
     }
     const key = m[1] as 'data' | 'profile';
@@ -89,7 +83,6 @@ export function parseHostArgs(argv: readonly string[]): HostArgs {
     if (!value) throw new HostArgsError(`--${key} is missing a value`);
     out[key] = value;
   }
-  out.rest = argv.slice(i);
   return out;
 }
 

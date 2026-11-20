@@ -44,7 +44,7 @@ interface ExecutionGuardContext {
   participants: readonly UserIdentity[]; // 这一轮的参与者（授权身份）：对每个参与者各裁决一次；指令一路是发出者
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize
   args?: Record<string, unknown>;
-  skipConfirm?: boolean;             // 受信系统源（scheduler、runtime 子命令）：仍走 authorize；已授权且参与者都是 owner 时跳过非 always 的确认
+  skipConfirm?: boolean;             // 受信系统源（scheduler）：仍走 authorize；已授权且参与者都是 owner 时跳过非 always 的确认
   turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）；审批随回合结束撤销
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
@@ -149,7 +149,7 @@ agent 用 `originTurnOf(这一轮的输入, 权限服务的 isOwner)` 填工具�
 
 已授权且声明了 `confirm`（经 `confirmOverrides` 覆盖后）的操作再走轴 B：
 
-- **可免的确认**：只对参与者都是 owner 的回合。`confirm` 为 `session` 时，`skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令、runtime 一次性子命令）与 `restrictedPolicy` 白名单命中的能力免确认；`always` 只有 `confirmOverrides` 设为 `'off'` 能免。有别人的回合照旧确认，`'off'` 回落到插件的声明。
+- **可免的确认**：只对参与者都是 owner 的回合。`confirm` 为 `session` 时，`skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令）与 `restrictedPolicy` 白名单命中的能力免确认；`always` 只有 `confirmOverrides` 设为 `'off'` 能免。有别人的回合照旧确认，`'off'` 回落到插件的声明。
 - **指令**：确认的是发出者本人的意图。调用方给了 `confirmIntent` 就调它，发出者确认才执行；没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的参与者只有发出者，放行不带 `by`。
 - **工具**：要一道只有 owner 能批的审批（`canAnswer` 是 isOwner，`ownerOnly` 为真），与参与者审批合成一次。守卫带上发起回合的类别（`originOf`）与这一轮的参与者调 `approvals.request`；人亲手发起的一轮（含它的续做与子任务，不论在哪个会话）、参与者里有人能批才能产生审批，其余由审批服务立即拒绝、不推给任何面：要 owner 确认的，参与者里没有 owner 时直接拒。批了回 `{ ok: true, by }`，`by` 是批的人，他就是参与者之一时取那个参与者的身份（owner 的各个身份算一个）；拒绝、过期与产生不了时把审批服务给的话回给模型，只拒这一个调用；审批服务不在时立即拒并说明。
 

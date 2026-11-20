@@ -3,13 +3,12 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { type App, services } from '../../packages/core/src/index.js';
+import type { App } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
-import { tryDispatchSubcommand } from '../../packages/runtime/src/subcommand.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -17,7 +16,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 // ════════════════════════════════════════════════════════════
 // 指令的确认是意图确认：人亲手输入的指令声明了 confirm，就在同一会话里向发出者本人问一句，
 // 只认这个人在这个会话里的下一条消息（带 source 的注入不认），超时取消；不走 owner 审批。
-// 创建者是 owner 的定时任务触发的指令与 runtime 一次性子命令不问（skipConfirm），always 档照常要确认、无从确认即拒；
+// 创建者是 owner 的定时任务触发的指令不问（skipConfirm），always 档照常要确认、无从确认即拒；
 // skipConfirm 与确认覆盖的 off 只对授权身份是 owner 的生效，别人的照常确认。
 // 群里 @ 她回的 y（QQ 客户端在开头插一个对她的 @，正文经 OneBot 适配器的解析函数造出）照样是确认，对她的 @ 不在开头时不是。
 // 真实的网关、指令与权限插件；结果与提示经出站消息看，放行到后续相位的消息在 dispatch 相位记下。
@@ -54,7 +53,7 @@ async function setup({
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
-  const host = app.bind({ events, hooks, services, commands });
+  const host = app.bind({ events, hooks, commands });
   let runs = 0;
   host.commands.use.command('probe', '探针', { confirm }).action(async () => {
     runs++;
@@ -258,18 +257,5 @@ describe('没人可问的受信来源：skipConfirm 只免创建者是 owner 的
     await vi.waitFor(() => expect(done, '在问会话里的人：注入的文字不能由他当面确认通过').toHaveBeenCalled());
     expect(s.runs()).toBe(0);
     expect(s.sent).toEqual([]);
-  });
-
-  it('runtime 一次性子命令：session 档直接执行，always 档拒绝', async () => {
-    const session = await setup();
-    const printed: string[] = [];
-    expect(await tryDispatchSubcommand(session.host.services.use, ['probe'], m => printed.push(m))).toBe(0);
-    expect(printed).toEqual(['ran']);
-
-    const always = await setup({ confirm: 'always' });
-    const out: string[] = [];
-    await tryDispatchSubcommand(always.host.services.use, ['probe'], m => out.push(m));
-    expect(always.runs()).toBe(0);
-    expect(out[0]).toContain('需要发出者本人确认');
   });
 });

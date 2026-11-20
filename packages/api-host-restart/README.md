@@ -4,7 +4,7 @@
 
 ## 角色
 
-- `hostRestart`：服务描述符。Node 宿主 `@aalis/runtime` 在根上独占提供；不能重启的宿主（嵌入式宿主、一次性的子命令进程）不提供。
+- `hostRestart`：服务描述符。Node 宿主 `@aalis/runtime` 在根上独占提供；不能重启的宿主（如嵌入式宿主）不提供。
 - `HostRestart`：`restart({ rollback? })` 请求重启，只受理一次。
 - `RestartRollback`：新实例没能接管时，宿主把工程恢复原样用的凭据（要还原的文件与还原后要跑的命令），由发起方构造。
 

@@ -28,24 +28,18 @@ import { createFsPluginLoader, createFsYamlConfigProvider } from '../../packages
 const base = { env: {}, cwd: '/work', userHome: '/u', appDir: '/app' };
 
 describe('parseHostArgs', () => {
-  it('取走开头的宿主参数，余下的原样留给子命令', () => {
-    expect(parseHostArgs(['--data', 'h', '--profile=p', '--init', '--service', 'probe', '--data', 'x'])).toEqual({
+  it('认得四个宿主参数，两种赋值写法都行；不带参数时都是缺省', () => {
+    expect(parseHostArgs(['--data', 'h', '--profile=p', '--init', '--service'])).toEqual({
       data: 'h',
       profile: 'p',
       init: true,
       service: true,
-      rest: ['probe', '--data', 'x'],
     });
+    expect(parseHostArgs([])).toEqual({ init: false, service: false });
   });
 
-  it('开头的 `--` 跳过（pnpm 会原样传进来）', () => {
-    expect(parseHostArgs(['--data', 'h', '--', '--init'])).toEqual({ data: 'h', init: true, service: false, rest: [] });
-    expect(parseHostArgs(['--', 'probe', 'a'])).toEqual({ init: false, service: false, rest: ['probe', 'a'] });
-  });
-
-  it('没有宿主参数时全部是子命令；空 argv 是守护进程', () => {
-    expect(parseHostArgs(['probe'])).toEqual({ init: false, service: false, rest: ['probe'] });
-    expect(parseHostArgs([])).toEqual({ init: false, service: false, rest: [] });
+  it('`--` 跳过（pnpm 会原样传进来）', () => {
+    expect(parseHostArgs(['--data', 'h', '--', '--init'])).toEqual({ data: 'h', init: true, service: false });
   });
 
   it.each([[['--data']], [['--data=']], [['--profile']]])('缺取值报错：%j', argv => {
@@ -53,20 +47,17 @@ describe('parseHostArgs', () => {
   });
 
   it.each([
-    [['--root', '/x', '--init']],
-    [['--dat=/x', 'status']],
-    [['--init', '--verbose']],
-  ])('开头那一段里不认识的 -- 参数报错，不当成子命令落到缺省的数据目录上：%j', argv => {
+    [['--root', '/x', '--init'], '--root'],
+    [['--dat=/x'], '--dat'],
+    [['--init', '--verbose'], '--verbose'],
+    [['status'], 'status'],
+    [['--data', 'h', 'doctor'], 'doctor'],
+    [['--', 'status'], 'status'],
+  ])('别的参数一律报错，不带着它落到缺省的数据目录上：%j', (argv, unknown) => {
     expect(() => parseHostArgs(argv)).toThrow(HostArgsError);
-    expect(() => parseHostArgs(argv)).toThrow(/^Unknown host option --\w+.*--data, --profile, --init, --service/);
-  });
-
-  it('子命令之后的 -- 参数归子命令，宿主不管', () => {
-    expect(parseHostArgs(['probe', '--root', 'x'])).toEqual({
-      init: false,
-      service: false,
-      rest: ['probe', '--root', 'x'],
-    });
+    expect(() => parseHostArgs(argv)).toThrow(
+      `Unknown argument ${unknown}: the start command takes --data, --profile, --init, --service`,
+    );
   });
 });
 

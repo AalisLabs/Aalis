@@ -11,7 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
-// /restart 经宿主的 host-restart 服务发起重启：core 没有重启入口。宿主不提供这个服务时（嵌入式宿主、子命令进程），
+// /restart 经宿主的 host-restart 服务发起重启：core 没有重启入口。宿主不提供这个服务时（如嵌入式宿主），
 // 指令回报失败，不抛到入站链之外。
 
 const OWNER = { platform: 'webui', userId: 'console', sessionId: 'webui:s1', sessionType: 'private' };

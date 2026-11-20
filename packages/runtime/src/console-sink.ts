@@ -105,8 +105,6 @@ export function installConsoleSink(
   opts: { target?: 'stdout' | 'stderr'; minLevel?: LogLevel } = {},
 ): ConsoleSinkHandle {
   const hub = LogHub.default;
-  // 缺省走 console.log（stdout）；子命令模式走 console.error（stderr），把 stdout 留给命令结果，
-  // 脚本才能消费 `aalis <cmd>` 的输出
   const log = opts.target === 'stderr' ? console.error : console.log;
   const minPriority = LEVEL_PRIORITY[opts.minLevel ?? 'debug'];
   const write = (entry: LogEntry): void => {

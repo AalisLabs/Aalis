@@ -212,7 +212,7 @@ async function run(caps: Caps): Promise<void> {
   //
   // 必须 async 并 await flushed()：save() 只是把写挂到 saveChain 上就同步返回，
   // 而拆卸只在回调返回 thenable 时才等待——回调返回 void 时整条拆卸链一个环节都不等
-  // 这次写，CLI 子命令退出与 bounce 都会静默丢掉封禁/等级。
+  // 这次写，停机退出与 bounce 都会静默丢掉封禁/等级。
   // flushed() 无条件 await：dirty 已为 false 时 save() 会早退，要等的是先前挂上去的那次写。
   const flush = async (): Promise<void> => {
     manager.save();
