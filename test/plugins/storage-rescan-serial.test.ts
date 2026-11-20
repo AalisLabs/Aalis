@@ -165,7 +165,6 @@ describe('persona / skills 的目录重扫', () => {
     await bootWith(fake);
     await app.plugin(personaPlugin, { timeInjection: false });
     await app.plugins.idle();
-    await app.start();
     const svc = app.bind({ services }).services.use.get(persona);
     if (!svc?.listModels) throw new Error('persona 服务未就绪');
     expect((await svc.listModels()).sort()).toEqual(['a', 'default']);
@@ -191,7 +190,6 @@ describe('persona / skills 的目录重扫', () => {
     await bootWith(fake);
     await app.plugin(personaPlugin, { timeInjection: false });
     await app.plugins.idle();
-    await app.start();
     const svc = app.bind({ services }).services.use.get(persona);
     if (!svc?.listModels) throw new Error('persona 服务未就绪');
     expect((await svc.listModels()).sort()).toEqual(['a', 'default']);
@@ -214,6 +212,7 @@ describe('persona / skills 的目录重扫', () => {
     const svc = app.bind({ services }).services.use.get(skills);
     if (!svc) throw new Error('skills 服务未就绪');
 
+    const before = fake.listCount(DIR);
     const gate = fake.holdNextList(DIR);
     const first = svc.rescan();
     fake.files.set(`${DIR}/s3/SKILL.md`, skillMd('s3'));
@@ -222,7 +221,7 @@ describe('persona / skills 的目录重扫', () => {
     gate.resolve(undefined);
     await Promise.all([first, ...rest]);
 
-    expect(fake.listCount(DIR), '进行中的一次加一次尾随').toBe(2);
+    expect(fake.listCount(DIR) - before, '进行中的一次加一次尾随').toBe(2);
     expect(logs.filter(t => t.includes('重复 skill 名称'))).toEqual([]);
     expect(
       svc

@@ -7,7 +7,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// tool-onebot 与可选依赖的上线顺序无关：OneBot 工具只在出现 OneBot 平台时注册，但适配器可能在就绪之后才上线，
+// tool-onebot 与可选依赖的上线顺序无关：OneBot 工具只在出现 OneBot 平台时注册，但适配器可能在它激活之后才上线，
 // 且作为 platform 的非胜者上线（follow 不触发）：平台出现时补注册一次，之后不重复。
 // ════════════════════════════════════════════════════════════
 
@@ -52,12 +52,11 @@ async function setup() {
 }
 
 describe('tool-onebot 平台闸可重入', () => {
-  it('OneBot 适配器在就绪之后才上线、且不是 platform 胜者：工具随后注册', async () => {
+  it('OneBot 适配器在本插件激活之后才上线、且不是 platform 胜者：工具随后注册', async () => {
     const { app, host, onebotTools } = await setup();
     // 同一激活登记两家：各给一个条目 id，list() 才分得清
     host.provide.use(platform, adapter('cli'), { entryId: 'adapter-cli' });
     await app.plugin(toolOnebot);
-    await app.start();
     await app.plugins.idle();
     expect(onebotTools()).toEqual([]);
 
@@ -70,7 +69,6 @@ describe('tool-onebot 平台闸可重入', () => {
     const { app, host, registerCalls } = await setup();
     host.provide.use(platform, adapter('onebot'));
     await app.plugin(toolOnebot);
-    await app.start();
     await app.plugins.idle();
     const count = registerCalls.length;
     expect(count).toBeGreaterThan(0);
@@ -93,7 +91,6 @@ describe('tool-onebot 在适配器缺非契约扩展时报错', () => {
       },
     });
     await app.plugin(toolOnebot);
-    await app.start();
     await app.plugins.idle();
 
     const recallSelf = handlers.get('onebot_recall_self');
@@ -122,7 +119,6 @@ describe('tool-onebot 专属历史工具开关', () => {
     const { app, host, onebotTools } = await setup();
     host.provide.use(platform, adapter('onebot'));
     await app.plugin(toolOnebot, { sessionHistory: { enabled: false } });
-    await app.start();
     await app.plugins.idle();
     expect(onebotTools()).toContain('onebot_group_ban');
     expect(onebotTools()).not.toContain('onebot_get_session_history');

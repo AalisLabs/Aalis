@@ -97,7 +97,6 @@ async function withStub(
   };
   app.bind({ provide }).provide.use(platform, adapter);
   await app.plugin(toolOnebot);
-  await app.start();
   await app.plugins.idle();
   return { call, actions, targets };
 }

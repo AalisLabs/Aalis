@@ -11,13 +11,11 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// skills 与 persona 的目录监听曾只在启动就绪时挂一次，挂在当时的 storage 提供者上：
-// - storage 在就绪之后才上线：从不扫描、不监听，技能为空、人设停在内置默认；
-// - storage 重启后热重载还能用，只因旧提供者的 fs 监听器没随它关闭（泄漏）。
-// 现改为跟随 storage（follow）：在场即挂监听并全量扫描，换代时先关旧监听再重挂；
-// storage-local 关闭时也会关掉自己建的监听器；skills / persona 自己卸载时由 follow 的清理关掉监听。
-// 重启那条用例守住两处必须同批：
-// 只修提供者一侧、消费者不重挂，它会变红。
+// skills 与 persona 跟随 storage（follow）：在场即挂监听并全量扫描，换代时先关旧监听再重挂。
+// - storage 先上线：它们激活完，已有的技能与人设已载入；
+// - storage 在它们激活之后才上线：上线后扫到已有的，之后的变化也被感知；
+// - storage 重启：storage-local 关闭时关掉自己建的监听器，消费者重挂到新提供者上（只做提供者一侧、消费者不重挂，这条会变红）；
+// - skills / persona 自己卸载时由 follow 的清理关掉监听。
 // 真 storage-local + 真 skills / persona。技能与人设在存储的内容目录里（数据目录的 self/skills、self/persona），
 // 目录按数据目录布局派生、不能配置。
 // ════════════════════════════════════════════════════════════
@@ -80,7 +78,6 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
       { definition: storageLocal },
     ]);
     await app.plugins.idle();
-    await app.start();
     await sleep(250); // 等 fs 监听就绪
   }
 
@@ -121,14 +118,28 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     expect(rescans() - before, '卸载后的监听仍在触发重扫').toBe(0);
   });
 
-  it('storage 在就绪之后才上线：已有的技能与人设被扫到，之后的变化也被感知', async () => {
+  it('storage 先上线：skills / persona 激活完，已有的技能与人设已载入', async () => {
+    writeSkill(skillsDir(), 'zz-pre');
+    writeCard(cardsDir(), 'zzpre');
+    app = new App({ logLevel: 'error' });
+    provideHostPaths(app, base);
+    await app.pluginAll([
+      ...HUB_PLUGINS.map(definition => ({ definition })),
+      { definition: storageLocal },
+      ...consumers(),
+    ]);
+    await app.plugins.idle();
+    expect(skillNames()).toEqual(['zz-pre']);
+    expect(await personaNames()).toContain('zzpre');
+  });
+
+  it('storage 在 skills / persona 激活之后才上线：已有的技能与人设被扫到，之后的变化也被感知', async () => {
     writeSkill(skillsDir(), 'zz-pre');
     writeCard(cardsDir(), 'zzpre');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
     await app.pluginAll([...HUB_PLUGINS.map(definition => ({ definition })), ...consumers()]);
     await app.plugins.idle();
-    await app.start();
     expect(skillNames()).toEqual([]);
 
     await app.plugin(storageLocal);

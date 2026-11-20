@@ -6,7 +6,7 @@ import type {} from '../../packages/api-agent/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type PersonaService, persona } from '../../packages/api-persona/src/index.js';
 import { createBotNames } from '../../packages/api-trigger/src/index.js';
-import { App, type LogEntry, LogHub, services } from '../../packages/core/src/index.js';
+import { App, type LogEntry, LogHub, type LogLevel, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -16,8 +16,9 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 // ════════════════════════════════════════════════════════════
 // persona 从 storage 载入角色卡：
 //   1. 冷启动同批登记时 persona 排在 storage-local 前面（按字母序加载的实际顺序）：apply 时读不到卡，
-//      先用内置默认；主卡完全靠就绪回调里跟随 storage 的首扫（refresh → reloadPrimaryCardFromCache）载入。
+//      先用内置默认；主卡完全靠跟随 storage 的首扫（refresh → reloadPrimaryCardFromCache）载入。
 //      这一步回归时人设会静默退回内置的 Aalis，其它用例都让 storage 先上线，照样全绿。
+//      storage 先上线时，激活完各张卡都已载入。
 //   2. 非主卡的 outputFormat 缓存曾按显示名写入、按文件名删除：同名的两张卡共用先解析的那份格式，
 //      热改非主卡的 outputFormat 要重启才生效（此时 outputFormatPrompt 已是新文本，两边对不上）。
 //      现按卡对象缓存，重扫换入新卡对象后旧缓存自然失效。
@@ -84,12 +85,16 @@ describe('persona 角色卡载入（真 storage-local）', () => {
   );
 
   /**
-   * storageFirst=false 时 persona 排在 storage-local 前面同批登记；传 logHub 时收 warn 及以上的日志；
+   * storageFirst=false 时 persona 排在 storage-local 前面同批登记；传 logHub 时收 logLevel（缺省 warn）及以上的日志；
    * config 并进人设插件的配置
    */
   async function boot(
     storageFirst: boolean,
-    { logHub, config = {} }: { logHub?: LogHub; config?: Record<string, unknown> } = {},
+    {
+      logHub,
+      logLevel = 'warn',
+      config = {},
+    }: { logHub?: LogHub; logLevel?: LogLevel; config?: Record<string, unknown> } = {},
   ): Promise<PersonaService> {
     const personaEntry = {
       definition: personaPlugin,
@@ -100,7 +105,7 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       definition: storageLocal,
       config: { roots: [root('workspace', join(base, 'workspace'))] },
     };
-    app = new App({ logLevel: logHub ? 'warn' : 'error', logHub });
+    app = new App({ logLevel: logHub ? logLevel : 'error', logHub });
     provideHostPaths(app, base);
     await app.pluginAll([
       ...HUB_PLUGINS.map(definition => ({ definition })),
@@ -123,13 +128,18 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('persona 先于 storage-local 同批登记：start() 返回时主卡已经首扫载入', async () => {
+  it('persona 先于 storage-local 同批登记：storage 上线后首扫载入主卡', async () => {
     writeCard('default.yaml', 'name: 探针主卡\ndescription: d\nprompt: 主卡正文\n');
-    const svc = await boot(false);
-    // 前提：apply 时 storage 尚未上线，主卡还是内置默认——否则本用例测的是 apply 而不是首扫
-    expect(svc.getPersonaName(), '前提不成立：apply 时已读到主卡').toBe('Aalis');
-    await app.start();
-    expect(svc.getPersonaName()).toBe('探针主卡');
+    const logHub = new LogHub();
+    const logs: LogEntry[] = [];
+    logHub.onEntry(e => logs.push(e));
+    const svc = await boot(false, { logHub, logLevel: 'info' });
+    // 前提：apply 时 storage 尚未上线，没读到主卡——否则本用例测的是 apply 而不是首扫
+    expect(
+      logs.some(e => e.message.includes('使用内置默认角色')),
+      '前提不成立：apply 时已读到主卡',
+    ).toBe(true);
+    expect(await waitUntil(() => svc.getPersonaName() === '探针主卡'), 'storage 上线后主卡未载入').toBe(true);
     expect(svc.getSystemPrompt()).toContain('主卡正文');
   });
 
@@ -143,7 +153,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     writeCard('a.yaml', formatCard('Same', 'msgA'));
     writeCard('b.yaml', formatCard('Same', 'msgB'));
     const svc = await boot(true);
-    await app.start();
     expect(await reply('a', '{"msgA":"甲"}')).toBe('甲');
     expect(await reply('b', '{"msgB":"乙"}')).toBe('乙');
     const promptB = svc.getSystemPrompt(as('b'));
@@ -156,7 +165,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     writeCard('b.yaml', 'name: Bob\nnick_name: [阿B]\ndescription: b\nprompt: b\n');
     writeCard('nameless.yaml', 'description: n\nprompt: n\n');
     const svc = await boot(true);
-    await app.start();
     expect([svc.getPersonaName(), svc.getNickNames?.()]).toEqual(['Main', ['小M']]);
     expect([svc.getPersonaName(as('b')), svc.getNickNames?.(as('b'))]).toEqual(['Bob', ['阿B']]);
     expect([svc.getPersonaName(as('nameless')), svc.getNickNames?.(as('nameless'))]).toEqual(['', []]);
@@ -166,7 +174,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
   it('主卡没写名字：点名的名字表只有别名与昵称，不混进兜底文字', async () => {
     writeCard('default.yaml', 'nick_name: [小N]\ndescription: m\nprompt: m\n');
     await boot(true);
-    await app.start();
     const names = createBotNames(app.bind({ persona }).persona, app.logger, '[t]');
     expect(names(['别名'], { sessionId: 's', platform: 'onebot' })).toEqual(['别名', '小N']);
   });
@@ -180,7 +187,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     const logs: LogEntry[] = [];
     logHub.onEntry(e => logs.push(e));
     const svc = await boot(true, { logHub });
-    await app.start();
     expect(svc.getNickNames?.()).toEqual(['小明同学']);
     expect(svc.getNickNames?.(as('b'))).toEqual(['阿B', '阿波']);
     expect(svc.getNickNames?.(as('c'))).toEqual([]);
@@ -197,7 +203,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
     writeCard('a.yaml', formatCard('Alice', 'old'));
     const svc = await boot(true);
-    await app.start();
     // 先解析一次，让旧格式进缓存
     expect(await reply('a', '{"old":"旧"}')).toBe('旧');
     await sleep(250); // 等 fs 监听就绪
@@ -213,7 +218,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
   it('热改主卡：重扫后 getPersonaName 与系统提示词都换成新的', async () => {
     writeCard('default.yaml', 'name: 旧主卡名\ndescription: m\nprompt: 旧主卡正文\n');
     const svc = await boot(true);
-    await app.start();
     expect(svc.getPersonaName()).toBe('旧主卡名');
     await sleep(250); // 等 fs 监听就绪
 
@@ -230,7 +234,6 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     writeCard('b.yaml', 'name: Bob\ndescription: b\nprompt: b\n');
     expect((personaPlugin.configSchema as Record<string, { default?: unknown }>).persona.default).toBe('default');
     const svc = await boot(true, { config: { persona: 'other' } });
-    await app.start();
     expect(svc.getPersonaName()).toBe('别的卡');
     expect(svc.getSystemPrompt({ sessionId: '<没设人设的会话>' })).toContain('别的卡正文');
     expect(svc.getPersonaName(as('b'))).toBe('Bob');

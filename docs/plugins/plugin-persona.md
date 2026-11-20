@@ -17,7 +17,6 @@ export default definePlugin({
     provide,
     config,
     logger,
-    lifecycle,
     hooks,
     contributions: optional(contributions),
     platform: optional(platform),

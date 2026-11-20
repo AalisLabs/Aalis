@@ -13,7 +13,6 @@ import {
   type BoundOf,
   config as configCap,
   definePlugin,
-  lifecycle as lifecycleCap,
   logger as loggerCap,
   optional,
   provide as provideCap,
@@ -476,7 +475,6 @@ const uses = {
   provide: provideCap,
   config: configCap,
   logger: loggerCap,
-  lifecycle: lifecycleCap,
   hooks: hooksCap,
   /** 登记 /clear 的 persona 类型 */
   contributions: optional(contributionsCap),
@@ -501,7 +499,7 @@ export default definePlugin({
 });
 
 async function run(caps: Caps): Promise<void> {
-  const { provide, config, logger, lifecycle, hooks } = caps;
+  const { provide, config, logger, hooks } = caps;
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const { statePersistence, timeInjection, timeZone } = cfg;
 
@@ -670,44 +668,6 @@ async function run(caps: Caps): Promise<void> {
     });
     return scanning;
   }
-
-  // 跟随 storage：在场即补建人设目录、挂监听、全量扫描；提供者换代（重启 / 改配置 / 晚上线）时重挂。
-  // 换代时 follow 先跑上次返回的清理，关掉挂在旧提供者上的监听。
-  // 首挂放在就绪回调里并等它扫完，保持「start() 返回时主卡已按存储加载」；此刻 storage 不在场则等它上线再挂。
-  lifecycle.use.onReady(async () => {
-    let first: Promise<void> | undefined;
-    caps.storage.follow(() => {
-      const offs: Array<() => void> = [];
-      let cancelled = false;
-      const task = (async () => {
-        // 首启人设目录尚不存在时 watch 会 ENOENT：先补建。
-        // 与监听分开：只读根 / 符号链接目录上 mkdir 会抛，不能连带放弃对已存在目录的监听。
-        try {
-          await storage.stat(cardsDir);
-        } catch {
-          try {
-            await storage.mkdir(cardsDir);
-          } catch {
-            /* 建不了就照旧：下面的监听会给出失败原因 */
-          }
-        }
-        if (cancelled) return;
-        // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）
-        try {
-          offs.push(storage.watch(cardsDir, () => void refresh(`目录变化已重新加载（${cardsDir}）`)));
-        } catch (err) {
-          logger.use.warn(`persona 目录监听失败（${cardsDir}）：${err}`);
-        }
-        await refresh('扫描完成');
-      })();
-      first ??= task;
-      return () => {
-        cancelled = true;
-        for (const off of offs.splice(0)) off();
-      };
-    });
-    await first;
-  });
 
   // 参与 memory:clear 清除当前会话的 persona 状态；登记 persona 类型，/clear -t 才选得中
   caps.contributions.use.contribute('memory:clear-type', { id: 'persona', label: t('clearType') });
@@ -931,4 +891,40 @@ async function run(caps: Caps): Promise<void> {
       }
     }
   });
+
+  // 跟随 storage：在场即补建人设目录、挂监听、全量扫描；提供者换代（重启 / 改配置 / 晚上线）时重挂。
+  // 换代时 follow 先跑上次返回的清理，关掉挂在旧提供者上的监听。
+  // 此刻 storage 在场就等这一遍扫完：激活完各张卡已按存储加载；不在场则等它上线再挂。
+  let first: Promise<void> | undefined;
+  caps.storage.follow(() => {
+    const offs: Array<() => void> = [];
+    let cancelled = false;
+    const task = (async () => {
+      // 首启人设目录尚不存在时 watch 会 ENOENT：先补建。
+      // 与监听分开：只读根 / 符号链接目录上 mkdir 会抛，不能连带放弃对已存在目录的监听。
+      try {
+        await storage.stat(cardsDir);
+      } catch {
+        try {
+          await storage.mkdir(cardsDir);
+        } catch {
+          /* 建不了就照旧：下面的监听会给出失败原因 */
+        }
+      }
+      if (cancelled) return;
+      // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）
+      try {
+        offs.push(storage.watch(cardsDir, () => void refresh(`目录变化已重新加载（${cardsDir}）`)));
+      } catch (err) {
+        logger.use.warn(`persona 目录监听失败（${cardsDir}）：${err}`);
+      }
+      await refresh('扫描完成');
+    })();
+    first ??= task;
+    return () => {
+      cancelled = true;
+      for (const off of offs.splice(0)) off();
+    };
+  });
+  await first;
 }

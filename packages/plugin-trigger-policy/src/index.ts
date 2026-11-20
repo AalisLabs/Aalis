@@ -237,9 +237,7 @@ function run(caps: Caps): void {
   });
 
   // 平台级 idle 启动；全局层改了（宿主文档变化）时原来关着的随即按新值排
-  lifecycle.use.onReady(() => {
-    platformIdle.start();
-  });
+  platformIdle.start();
   events.use.on('host-config:changed', () => platformIdle.wake());
 
   // 长寿进程下避免 states 无限增长：每天扫描一次，清理 30 天无活动且无 idle 定时器的会话

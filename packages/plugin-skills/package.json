@@ -64,7 +64,6 @@
         "config",
         "contributions",
         "hooks",
-        "lifecycle",
         "logger",
         "provide"
       ]

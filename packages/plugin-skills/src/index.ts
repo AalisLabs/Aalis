@@ -7,7 +7,7 @@ import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, type StorageService, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
-import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, defineService, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -276,7 +276,6 @@ const uses = {
   document: optional(ownHostConfig),
   contributions,
   hooks,
-  lifecycle,
   logger,
   config,
   provide,
@@ -293,8 +292,8 @@ export default definePlugin({
   apply: run,
 });
 
-function run(caps: Caps): void {
-  const { tools, webui, contributions, hooks, lifecycle, provide } = caps;
+async function run(caps: Caps): Promise<void> {
+  const { tools, webui, contributions, hooks, provide } = caps;
   const logger = caps.logger.use.child('skills');
   const config: SkillsConfig = parseConfig(configSchema, caps.config.use, logger);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
@@ -1207,7 +1206,7 @@ function run(caps: Caps): void {
 
   // ── 跟随 storage：在场即补建目录、挂监听、全量扫描；提供者换代（重启 / 改配置 / 晚上线）时重挂 ──
   // 换代时 follow 先跑上次返回的清理，关掉挂在旧提供者上的监听。
-  // 首挂放在就绪回调里并等它扫完，保持「start() 返回时技能已加载」；此刻 storage 不在场则等它上线再挂。
+  // 此刻 storage 在场就等这一遍扫完：激活完技能已加载；不在场则等它上线再挂。
   async function rescanAndLog(level: 'info' | 'debug', reason: string): Promise<void> {
     try {
       await service.rescan();
@@ -1216,38 +1215,36 @@ function run(caps: Caps): void {
       logger.warn(`扫描 skills 失败（${reason}）：${err}`);
     }
   }
-  lifecycle.use.onReady(async () => {
-    let first: Promise<void> | undefined;
-    caps.storage.follow(() => {
-      let off: (() => void) | undefined;
-      let cancelled = false;
-      const task = (async () => {
-        // 首启目录尚不存在时 watch 会 ENOENT：先补建；与监听分开，mkdir 失败（只读根 / 符号链接）不连带放弃监听
+  let first: Promise<void> | undefined;
+  caps.storage.follow(() => {
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    const task = (async () => {
+      // 首启目录尚不存在时 watch 会 ENOENT：先补建；与监听分开，mkdir 失败（只读根 / 符号链接）不连带放弃监听
+      try {
+        await storage.stat(skillsDir);
+      } catch {
         try {
-          await storage.stat(skillsDir);
+          await storage.mkdir(skillsDir);
         } catch {
-          try {
-            await storage.mkdir(skillsDir);
-          } catch {
-            /* 建不了就照旧：下面的监听会给出失败原因 */
-          }
+          /* 建不了就照旧：下面的监听会给出失败原因 */
         }
-        if (cancelled) return;
-        // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）。
-        // storage 层只按路径去抖，多次触发的合并靠 rescanSkills 的串行化
-        try {
-          off = storage.watch(skillsDir, () => void rescanAndLog('debug', '目录变化，已重新扫描'));
-        } catch (err) {
-          logger.warn(`skills 目录监听启动失败，请手动调用 skill_rescan: ${err}`);
-        }
-        await rescanAndLog('info', '已扫描');
-      })();
-      first ??= task;
-      return () => {
-        cancelled = true;
-        off?.();
-      };
-    });
-    await first;
+      }
+      if (cancelled) return;
+      // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）。
+      // storage 层只按路径去抖，多次触发的合并靠 rescanSkills 的串行化
+      try {
+        off = storage.watch(skillsDir, () => void rescanAndLog('debug', '目录变化，已重新扫描'));
+      } catch (err) {
+        logger.warn(`skills 目录监听启动失败，请手动调用 skill_rescan: ${err}`);
+      }
+      await rescanAndLog('info', '已扫描');
+    })();
+    first ??= task;
+    return () => {
+      cancelled = true;
+      off?.();
+    };
   });
+  await first;
 }

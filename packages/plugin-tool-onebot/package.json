@@ -55,7 +55,6 @@
       ],
       "required": [
         "config",
-        "lifecycle",
         "logger"
       ]
     }

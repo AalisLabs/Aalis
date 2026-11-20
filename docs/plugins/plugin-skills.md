@@ -22,7 +22,6 @@ export default definePlugin({
     document: optional(ownHostConfig),
     contributions,
     hooks,
-    lifecycle,
     logger,
     config,
     provide,

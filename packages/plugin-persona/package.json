@@ -68,7 +68,6 @@
       "required": [
         "config",
         "hooks",
-        "lifecycle",
         "logger",
         "provide"
       ]

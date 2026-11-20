@@ -322,8 +322,7 @@ describe('闲置调度', () => {
   it('全局把闲置范围从关闭改成跨会话选举：不重载插件，随即开始排 tick', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const idle = { idleTriggerStrategy: 'fixed', idleTriggerMinutes: 5 };
-    const { app, send, admin, received } = await setup({ doc: { plugins: { [POLICY]: { ...NEVER, ...idle } } } });
-    await app.start();
+    const { send, admin, received } = await setup({ doc: { plugins: { [POLICY]: { ...NEVER, ...idle } } } });
     await send(fromGroup('<群>'));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(idles(received)).toBe(0);
@@ -335,8 +334,7 @@ describe('闲置调度', () => {
   it('全局的闲置参数改了以后，下一个 tick 起按新值', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const idle = { idleTriggerScope: 'platform', idleTriggerStrategy: 'fixed', idleTriggerMinutes: 60 };
-    const { app, send, admin, received } = await setup({ doc: { plugins: { [POLICY]: { ...NEVER, ...idle } } } });
-    await app.start();
+    const { send, admin, received } = await setup({ doc: { plugins: { [POLICY]: { ...NEVER, ...idle } } } });
     await send(fromGroup('<群>'));
     await admin.update({ layer: { scope: 'global' } }, { plugin: POLICY, key: 'idleTriggerMinutes', value: 5 });
     await vi.advanceTimersByTimeAsync(60 * 60_000);
