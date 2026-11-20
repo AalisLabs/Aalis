@@ -400,7 +400,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
     expect(applies).toBe(1);
     expect(seen).toEqual({ known: 1 });
 
-    await app.start();
     installConfigHotReload(app, store, createPluginDiscovery(app, NO_PLUGINS, store));
 
     // 模拟外部把 schema 外字段写进配置文件

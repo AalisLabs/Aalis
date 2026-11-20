@@ -407,14 +407,19 @@ const REMOVED: Array<[string, string]> = [
   ['subcommandMode', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
   ['子命令进程', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
   ['子命令模式', '命令行子命令的分发：带一个指令名启动、另起一次性实例执行它的入口已去掉'],
-  ['slowThresholdMs', '激活超过阈值转入后台继续的机制的阈值选项，也是就绪回调的等待上限'],
+  ['slowThresholdMs', '激活超过阈值转入后台继续的机制的阈值选项'],
   ['慢激活', '激活超过阈值转入后台继续的机制'],
+  ['lifecycle.onReady', '应用启动完毕才跑的回调：插件在 apply 里做完自己的事，不等别的插件'],
+  ['lifecycle.use.onReady', '应用启动完毕才跑的回调：插件在 apply 里做完自己的事，不等别的插件'],
+  ['就绪回调', '应用启动完毕才跑的回调：插件在 apply 里做完自己的事，不等别的插件'],
+  ['app.start', '应用的启动入口：登记了就在运行，等这一轮激活收敛用 plugins.idle()'],
+  ['App.start', '应用的启动入口：登记了就在运行，等这一轮激活收敛用 plugins.idle()'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */
 const REMOVED_EVENTS: Array<[string, string]> = [
-  ['app:ready', '启动就绪，由 lifecycle.onReady 取代'],
-  ['app:started', '启动完成，由 lifecycle.onReady 取代'],
+  ['app:ready', '启动就绪，没有替代'],
+  ['app:started', '启动完成，没有替代'],
   ['app:stopping', '停机：插件用自己的收尾，宿主读 App.stopping'],
   ['app:restarting', '重启，没有替代'],
   ['service:changed', '服务变更，由选择层的 watch 取代'],
@@ -448,6 +453,7 @@ const PAGE_SYNTAX_EXEMPT = [
 
 /** [包目录, 标识, 删掉的是什么]：只在这个包的源码与 package.json 里查 */
 const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
+  ['core', 'onReady', '应用启动完毕才跑的回调'],
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   [

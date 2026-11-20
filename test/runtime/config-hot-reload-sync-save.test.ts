@@ -45,7 +45,6 @@ it('热重载里配置同步补回的默认值随这次读入落盘，保存不�
     apply() {},
   });
   await app.pluginAll([{ definition, instanceId: 'zz-p', config: store.getPluginConfig('zz-p') }]);
-  await app.start();
   installConfigHotReload(app, store, { registerConfiguredInstances: async () => {} });
   await settle();
 

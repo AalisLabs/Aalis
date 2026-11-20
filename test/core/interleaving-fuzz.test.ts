@@ -5,9 +5,9 @@ import { ACTIONS, createWorld, type Profile, TIMEOUT, type Violation } from '../
 // ════════════════════════════════════════════════════════════
 // 管理动作、服务撤回、偏好（全局与按插件）切换与停机的随机交错（带种子，全程假时钟）。不变量：
 // I1 同一 id 至多一个未落定的实例；I2 stop 之后不再开始 apply；I3 stop、idle 与管理调用在时限内落定；
-// I4 停机后没有 active / activating；I5 每个就绪回调至多跑一次；I6 收尾时 required 依赖仍有提供者
-// （依赖本身被撤下的除外）；I7 停机完成前跑过 apply 的实例都执行过 onDispose；I8 stop 之后管理动作返回 false；
-// I9 同一个跟随者的清理落定之前不重挂。
+// I4 停机后没有 active / activating；I5 收尾时 required 依赖仍有提供者（依赖本身被撤下的除外）；
+// I6 停机完成前跑过 apply 的实例都执行过 onDispose；I7 stop 之后管理动作返回 false；
+// I8 同一个跟随者的清理落定之前不重挂。
 // 两档见 Profile：strict 的清理都在宽限内、没有非管理撤回；overrun-withdraw 两者都允许。任何违例都让用例失败，
 // 列出种子与详情。加大种子数：AALIS_FUZZ_SEEDS=2000；复现单个种子并打印全程记录：AALIS_FUZZ_SEED=38。
 // ════════════════════════════════════════════════════════════
@@ -34,7 +34,6 @@ async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
     });
   };
   watch('pluginAll', w.app.pluginAll(w.defs.map(definition => ({ definition, disabled: r.chance(0.1) }))));
-  watch('start', w.app.start());
   for (let step = 0; step < steps; step++) {
     if (step === idleAt) watch('idle', w.app.plugins.idle());
     if (step === stopAt) watch('stop', w.stop());
@@ -50,7 +49,7 @@ async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
   if (w.inflight() > 0) w.flag('I3', `${w.inflight()} 个管理调用未落定`);
   for (const s of w.app.plugins.getStatus())
     if (s.state === 'active' || s.state === 'activating') w.flag('I4', `${s.instanceId} 停机后仍 ${s.state}`);
-  for (const inst of w.instances) if (!inst.disposeCalled) w.flag('I7', `${inst.id}#${inst.gen} 没有执行 onDispose`);
+  for (const inst of w.instances) if (!inst.disposeCalled) w.flag('I6', `${inst.id}#${inst.gen} 没有执行 onDispose`);
   if (ONE) console.info(w.trace.join('\n'));
   return w.violations;
 }

@@ -30,8 +30,8 @@ import { parseLogLine } from '../../packages/schema-log/src/index.js';
 // （只走 runtime 源码），每个用例一个临时目录，既是 cwd 也经 AALIS_DATA 当数据目录，断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
 // 计时相关的用例都留足余量。
 //
-// 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守启动收敛后的 pending 告警把
-// 「等待仍在激活的提供者」与「缺少」分开报。命令行上出现宿主参数之外的参数时报错退出、不启动：带着它照常启动会落进不该进的实例。
+// 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守这一轮激活收敛后的告警把
+// 缺的依赖沿链追到根。命令行上出现宿主参数之外的参数时报错退出、不启动：带着它照常启动会落进不该进的实例。
 // ════════════════════════════════════════════════════════════
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
@@ -177,7 +177,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     const log = readLog(dir);
     expect(log).not.toContain(SENTINEL.trim());
     expect(readFileSync(join(dir, 'logs', 'latest.1.log'), 'utf-8')).toBe(SENTINEL);
-    expect(log).toContain('启动完成');
+    expect(log).toContain('插件已激活: e2e-probe');
     expect(log).toContain('已停止');
     // 文件日志开头两行是宿主记的版本：先宿主，后内核
     const versionOf = (pkg: string) =>
@@ -221,11 +221,10 @@ describe('startAalis 启动与停机（真实子进程）', () => {
   });
 
   it.each([
-    ['SIGTERM', '插件还在激活'],
-    ['SIGINT', '插件还在激活'],
-    ['SIGHUP', '插件还在激活'],
-    ['SIGTERM@ready', '就绪回调还在跑'],
-  ])('启动途中收到 %s（%s）同样走完停机：插件收尾执行、关闭日志落盘、放掉实例锁，exit 0', async when => {
+    'SIGTERM',
+    'SIGINT',
+    'SIGHUP',
+  ])('启动途中（插件还在激活）收到 %s 同样走完停机：插件收尾执行、关闭日志落盘、放掉实例锁，exit 0', async when => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_STARTUP_SIGNAL: when });
     expect(r.signal).toBeNull();
@@ -233,8 +232,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(existsSync(join(dir, 'disposed'))).toBe(true);
     expect(readLog(dir)).toContain('已停止');
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
-    // 停机已开始：不再往下启动，startAalis 不返回
-    expect(readLog(dir)).not.toContain('忽略 start()');
+    // 停机已开始：startAalis 不返回
     expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
   });
 
@@ -279,9 +277,8 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toContain('已停止');
   });
 
-  it('启动收敛后的告警把缺的沿链追到根，仍在激活的插件所提供的服务报成等待，只在等的不告警', async () => {
+  it('这一轮激活收敛后的告警把缺的沿链追到根', async () => {
     const dir = project();
-    // 启动不等就绪相位里才开始的激活：e2e-late 要的服务由 e2e-slow 的就绪回调提供，汇总告警时它还在激活，e2e-late-svc 还没有
     const r = await run(dir, [], { AALIS_E2E_APPLY_MS: '0' });
     expect(r.signal).toBeNull();
     expect(r.code).toBe(0);
@@ -290,11 +287,10 @@ describe('startAalis 启动与停机（真实子进程）', () => {
       .trim()
       .split('\n')
       .map(line => JSON.parse(line.slice(line.indexOf(' ') + 1)) as { level: string; scope: string; message: string })
-      .filter(entry => entry.scope === 'aalis' && /^插件 "e2e-(waiting|patient|middle|chained)"/.test(entry.message))
+      .filter(entry => entry.scope === 'aalis' && /^插件 "e2e-(orphan|middle|chained)"/.test(entry.message))
       .map(({ level, message }) => `${level} ${message}`);
     expect(said).toEqual([
-      'warn 插件 "e2e-waiting" 依赖未满足，未激活：缺少服务 e2e-missing-svc（没有已装的插件提供）；等待 e2e-late 启动',
-      'info 插件 "e2e-patient" 在等依赖启动：等待 e2e-late 启动',
+      'warn 插件 "e2e-orphan" 依赖未满足，未激活：缺少服务 e2e-missing-svc（没有已装的插件提供）',
       'warn 插件 "e2e-middle" 依赖未满足，未激活：缺少服务 e2e-broken-svc（e2e-broken 失败：缺少配置项 apiKey）',
       'warn 插件 "e2e-chained" 依赖未满足，未激活：缺少服务 e2e-middle-svc（e2e-middle → e2e-broken 失败：缺少配置项 apiKey）',
     ]);
@@ -517,7 +513,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
     );
     expect(r.code).toBe(0);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
-    // 第二代没有走到启动完成之后（夹具在那里写 rescan.json）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
+    // 第二代没有走到 startAalis 返回之后（夹具在那里写 rescan.json）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
     // 收信号，内层没有及时回应时会被包装层强制结束
     expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
   }, 45_000);

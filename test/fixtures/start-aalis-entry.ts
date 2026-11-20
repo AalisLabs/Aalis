@@ -15,15 +15,13 @@
 //   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 startAalis（空格隔开，可以为空），如 --service；不设则不传，startAalis 读进程的命令行
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
 //   AALIS_E2E_STARTUP_SIGNAL  startAalis 还没返回时给自己发这个信号，验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
-//                      并让这次 apply 再等 1 秒；写成 `<信号>@ready` 则改在它的就绪回调里发，回调再等 1 秒。收尾时写 cwd/disposed
+//                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号：验证重启途中收到终止信号时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完
-//   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它），在就绪回调里才提供
-//                      e2e-ready-svc；e2e-late 依赖 e2e-ready-svc，于是到就绪相位才开始激活，apply 等到被接手才返回，声明提供的
-//                      e2e-late-svc 始终没有；e2e-waiting 依赖 e2e-late-svc 与没人提供的 e2e-missing-svc，e2e-patient 只依赖
-//                      e2e-late-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
-//                      （验证启动收敛后的告警：缺的沿链追到根，只在等的不算缺）
+//   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它）；e2e-orphan 依赖没人提供的
+//                      e2e-missing-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
+//                      （验证这一轮激活收敛后的告警：缺的沿链追到根）
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -45,7 +43,7 @@ const mode = process.env.AALIS_E2E_MODE ?? 'daemon';
 const respawns = mode === 'restart' || mode === 'tty-respawn';
 if (gen > (respawns ? 2 : 1)) process.exit(99);
 const slowMs = Number(process.env.AALIS_E2E_SLOW_MS ?? '0');
-const [startupSignal, startupAt] = (process.env.AALIS_E2E_STARTUP_SIGNAL ?? '').split('@');
+const startupSignal = process.env.AALIS_E2E_STARTUP_SIGNAL;
 const [restartSignal, restartAt] = (process.env.AALIS_E2E_RESTART_SIGNAL ?? '').split('@');
 const GEN2_APPLYING = resolve(process.cwd(), 'gen2-applying');
 if (mode === 'tty' || mode === 'tty-respawn') {
@@ -72,41 +70,26 @@ const plugin = definePlugin({
       if (mode === 'tty') logger.use.warn('e2e-probe 收尾');
       if (startupSignal) writeFileSync(resolve(process.cwd(), 'disposed'), '');
     });
-    const interrupt = async () => {
+    if (startupSignal) {
       process.kill(process.pid, startupSignal);
       await new Promise<void>(r => setTimeout(r, 1000));
-    };
-    if (startupSignal && startupAt === 'ready') lifecycle.use.onReady(interrupt);
-    else if (startupSignal) await interrupt();
+    }
   },
 });
 export default plugin;
 
 const applyMs = process.env.AALIS_E2E_APPLY_MS;
-const readyService = defineService<object>('e2e-ready-svc');
-const lateService = defineService<object>('e2e-late-svc');
 const slowPlugin = definePlugin({
   name: 'e2e-slow',
-  uses: { provide, lifecycle },
-  async apply({ provide, lifecycle }) {
+  async apply() {
     await new Promise<void>(r => setTimeout(r, Number(applyMs)));
-    lifecycle.use.onReady(() => void provide.use(readyService, {}));
   },
 });
-const latePlugin = definePlugin({
-  name: 'e2e-late',
-  provides: [lateService],
-  uses: { lifecycle, ready: readyService },
-  async apply({ lifecycle }) {
-    await new Promise<void>(r => lifecycle.use.signal.addEventListener('abort', () => r()));
-  },
-});
-const waitingPlugin = definePlugin({
-  name: 'e2e-waiting',
-  uses: { late: lateService, missing: defineService<object>('e2e-missing-svc') },
+const orphanPlugin = definePlugin({
+  name: 'e2e-orphan',
+  uses: { missing: defineService<object>('e2e-missing-svc') },
   apply() {},
 });
-const patientPlugin = definePlugin({ name: 'e2e-patient', uses: { late: lateService }, apply() {} });
 const brokenService = defineService<object>('e2e-broken-svc');
 const middleService = defineService<object>('e2e-middle-svc');
 const brokenPlugin = definePlugin({
@@ -126,9 +109,7 @@ const middlePlugin = definePlugin({
 });
 const chainedPlugin = definePlugin({ name: 'e2e-chained', uses: { middle: middleService }, apply() {} });
 const inline = [
-  ...(applyMs === undefined
-    ? [plugin]
-    : [plugin, slowPlugin, latePlugin, waitingPlugin, patientPlugin, brokenPlugin, middlePlugin, chainedPlugin]),
+  ...(applyMs === undefined ? [plugin] : [plugin, slowPlugin, orphanPlugin, brokenPlugin, middlePlugin, chainedPlugin]),
   ...(mode === 'tty' ? [(await import('../../packages/plugin-cli/src/index.js')).default] : []),
 ];
 

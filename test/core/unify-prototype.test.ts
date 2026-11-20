@@ -473,7 +473,7 @@ describe('宿主：最小内存宿主', () => {
     await app.plugin(
       definePlugin({ name: 'p', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'from-plugin' }) }),
     );
-    await app.start();
+    await app.plugins.idle();
     expect(instance.list()).toEqual(['from-host', 'from-plugin']);
     await app.stop();
     expect(instance.list()).toEqual([]);

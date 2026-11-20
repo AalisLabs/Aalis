@@ -351,24 +351,21 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     });
   }
 
-  // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。
+  // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时这一轮激活已收敛
   await discovery.loadAll();
 
-  // ── 启动 ──
-  // 加载或启动期间已开始停机（收到了终止信号）：不再往下走（不报就绪、不接热重载），停机走完后进程退出
-  if (!exiting) await app.start();
+  // 加载期间已开始停机（收到了终止信号）：不再往下走（不回报父进程、不接热重载），停机走完后进程退出
   if (exiting) await exiting;
 
-  // 启动收敛后仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。
+  // 这一轮收敛后仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。
   // 典型链条：A 缺 apiKey 激活失败（有 ERROR）→ 依赖 A 所提供服务的 B 静默挂起，
   // 用户只看到 A 的报错，会以为「只是 A 不可用」，不知道 B 也一并废了
   // （实例：embedding-openai 缺 key → memory-vector 永远不激活，向量记忆整个不工作）。
-  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn；只是在等提供者启动的报 info。
+  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn。
   // 判据与写法同 plugin-doctor、WebUI 与终端界面（api-doctor 的 unmetDependencies）；日志取说法的原文
   for (const [instance, unmet] of unmetDependencies(app.plugins.getStatus(), host.services.use.names())) {
-    const why = describeUnmet(unmet).source;
-    if (unmet.lacking.length > 0) app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：${why}`);
-    else if (unmet.waiting.length > 0) app.logger.info(`插件 "${instance}" 在等依赖启动：${why}`);
+    if (unmet.lacking.length > 0)
+      app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：${describeUnmet(unmet).source}`);
   }
 
   // 向重启我们的父进程回报「已启动」。父进程据此决定放手退出，还是判定本次

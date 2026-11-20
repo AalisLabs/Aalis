@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 
-// App 外壳的可观测行为：构造选项、注入的 logger 出错，以及启动与停机互斥。
+// App 外壳的可观测行为：构造选项、注入的 logger 出错。
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type LogRecord = { level: Level; message: string };
@@ -108,26 +108,5 @@ describe('注入的 logger 出错', () => {
     } finally {
       process.off('unhandledRejection', onEscape);
     }
-  });
-});
-
-describe('启动与停机互斥', () => {
-  it('重复调用 start 返回同一个 Promise，就绪回调只跑一次', async () => {
-    const app = track(new App({ logLevel: 'error' }));
-    let ready = 0;
-    app.bind({ lifecycle }).lifecycle.use.onReady(() => void ready++);
-    const first = app.start();
-    expect(app.start()).toBe(first);
-    await first;
-    expect(ready).toBe(1);
-  });
-
-  it('停机开始后调 start：记 warn 后直接返回，不跑启动', async () => {
-    const log = recordingLogger();
-    const app = track(new App({ logger: log }));
-    await app.stop();
-    await app.start();
-    expect(log.messages('warn')).toEqual(['应用已开始停机，忽略 start()']);
-    expect(log.messages('info')).not.toContain('正在启动...');
   });
 });

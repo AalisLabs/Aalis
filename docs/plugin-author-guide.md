@@ -269,7 +269,7 @@ it('required 依赖到场后激活', async () => {
 - 用 `lifecycle.use.signal` 取消：`fetch(url, { signal: lifecycle.use.signal })`、`lifecycle.use.signal.addEventListener('abort', …)`、循环里查 `lifecycle.use.signal.aborted`。定时器、重连等回调里判断「本激活是否已开始关闭」也查它。
 - abort 的两个时机：apply 尚未完成时被停机或停用、卸载、重启接手，关闭计划冻结后立即 abort；其余情形在本激活的收尾段开始时 abort（`onDrain` 执行时已断，依赖你的插件先关闭时你的 signal 仍未断）。reason 是 `AbortError`。
 - abort 监听器同步执行，不得抛错：Node 宿主把监听器的异常当成未捕获异常，runtime 会因此退出进程。
-- `apply` 还没返回时，你已经经 `provide.use` 登记的服务、经 `events.use.on` 挂的监听与经业务层登记方法（工具、指令、页面等）登记的条目都已生效，可能在 apply 完成之前就被调用：需要自身就绪的逻辑放在 apply 末尾再登记，或在回调里自查就绪。就绪回调（`lifecycle.use.onReady`）等你激活成功后才跑。
+- `apply` 还没返回时，你已经经 `provide.use` 登记的服务、经 `events.use.on` 挂的监听与经业务层登记方法（工具、指令、页面等）登记的条目都已生效，可能在 apply 完成之前就被调用：需要自身就绪的逻辑放在 apply 末尾再登记，或在回调里自查就绪。
 
 工具调用的长任务（构建、下载、转换、渲染、远端调用）不要自己做后台进程表与轮询工具，在工具定义上声明 `background`，交给执行器转后台（见 [api-tools](./api/api-tools.md#可转后台)）：
 

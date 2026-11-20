@@ -51,22 +51,6 @@ export interface AppOptions {
 }
 
 /**
- * 单飞：先经 publish 交出完成对象，再同步启动 run。run 的同步段里会执行外部代码（宿主日志器、abort 监听器），
- * 那里重入只能拿到这次的完成对象，不会再启动一次
- */
-function singleFlight(publish: (done: Promise<void>) => void, run: () => Promise<void>): Promise<void> {
-  let resolve!: () => void;
-  let reject!: (reason: unknown) => void;
-  const done = new Promise<void>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  publish(done);
-  void run().then(resolve, reject);
-  return done;
-}
-
-/**
  * Aalis 应用主容器
  *
  * core 的"内核"——只持有内存中的抽象（services / plugins 与各实例的运行配置），
@@ -87,8 +71,6 @@ export class App {
   readonly #plugins: PluginManager;
   readonly logger: Logger;
 
-  /** 启动单飞：重入返回同一 Promise */
-  #starting?: Promise<void>;
   /** 停机单飞：重入返回同一 Promise；完成后仍保留，再调 stop() 立即落定 */
   #stopping?: Promise<void>;
 
@@ -174,40 +156,28 @@ export class App {
   }
 
   /**
-   * 启动应用：等插件状态机静置，再跑就绪回调（`lifecycle.onReady`，见 LifecycleCap）。单飞：重入返回同一 Promise。
-   * 停机开始后（含停机完成后）调用记 warn 后直接返回；启动途中停机开始，还没轮到的回调不再跑，进行中的 start 等在跑的那个回调落定后落定。
-   *
-   * 配置外部变更的热重载编排（diff + bounce）属宿主政策，由宿主自行接管。
-   */
-  start(): Promise<void> {
-    if (this.#stopping) {
-      this.logger.warn('应用已开始停机，忽略 start()');
-      return Promise.resolve();
-    }
-    return this.#starting ?? singleFlight(done => (this.#starting = done), this.#runStart.bind(this));
-  }
-
-  async #runStart(): Promise<void> {
-    this.logger.info('正在启动...');
-    // 整体装好才算就绪：先等在飞的重算静置
-    await this.#plugins.idle();
-    await this.#plugins.ready();
-    if (!this.#stopping) this.logger.info('启动完成');
-  }
-
-  /**
    * 停止应用。单飞：重入返回同一 Promise。
    *
    * 先让插件管理进入停机终态（之后管理动作一律拒绝），再 `idle()` 排干在飞者，最后 stopAll。已静置时 `idle()` 仍让出
    * 一轮微任务——必须先冻闸，否则同轮排队的 bounce 会在置位前过闸、停机后留下 pending 幽灵。
    *
-   * 每次调用都返回完整停机的同一 Promise，包括清理期间的调用。清理回调与 onReady 回调不得 await 或返回该 Promise，否则
+   * 每次调用都返回完整停机的同一 Promise，包括清理期间的调用。清理回调不得 await 或返回该 Promise，否则
    * 会等待自身（至多等到 `disposeTimeoutMs` 后被放弃，为 0 时一直等）。
    * 仍在初始化的插件在 `beginShutdown()` 冻结时即 abort，flight 不再等它；`disposeTimeoutMs` 为正数时停机总能结束。
    */
   stop(): Promise<void> {
-    // 同步启动：不能延后一轮微任务，否则 bounce 可能抢在 beginShutdown 前过闸
-    return this.#stopping ?? singleFlight(done => (this.#stopping = done), this.#runStop.bind(this));
+    if (this.#stopping) return this.#stopping;
+    // 单飞：先交出完成对象，再同步启动停机。停机的同步段里会执行外部代码（宿主日志器、abort 监听器），那里重入只能拿到
+    // 这次的完成对象，不会再启动一次。同步启动：不能延后一轮微任务，否则 bounce 可能抢在 beginShutdown 前过闸
+    let resolve!: () => void;
+    let reject!: (reason: unknown) => void;
+    const done = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    this.#stopping = done;
+    void this.#runStop().then(resolve, reject);
+    return done;
   }
 
   /** 应用是否已开始停机：运行中为 false，`stop()` 一开始即 true（宿主重启时发起的也一样），停完之后不变 */

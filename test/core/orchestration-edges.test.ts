@@ -10,6 +10,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
+import { PluginManager } from '../../packages/core/src/orchestration/plugin.js';
 import { createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
@@ -343,6 +344,15 @@ describe('保留的安全网：故障注入', () => {
     expect(disposed).toEqual(['b']);
   });
 
+  it('停机编排整体抛错：stop() 以该错误拒绝，再调拿到同一个结果', async () => {
+    const { app } = world();
+    const broken = vi.spyOn(PluginManager.prototype, 'stopAll').mockRejectedValue(new Error('注入的停机故障'));
+    const stopping = app.stop();
+    await expect(stopping).rejects.toThrow('注入的停机故障');
+    broken.mockRestore();
+    expect(app.stop()).toBe(stopping);
+  });
+
   it('拆卸编排整体抛错：记「拆卸抛错」，条目仍清掉激活引用、卸载照常完成', async () => {
     const { app, at } = world();
     await app.plugin(definePlugin({ name: 'solo', apply() {} }));
@@ -356,18 +366,17 @@ describe('保留的安全网：故障注入', () => {
     expect(app.plugins.getPlugin('solo')).toBeUndefined();
   });
 
-  it('服务上线触发的反应式重算抛错（激活收尾意外抛出）：记 error 点名触发原因，不外泄成未处理拒绝，idle 照常落定', async () => {
-    const { app, at } = world();
+  it('服务上线触发的反应式重算抛错（编排层读激活状态时意外抛出）：记 error 点名触发原因，不外泄成未处理拒绝，idle 照常落定', async () => {
+    const { app, at, host } = world();
     const dep = defineService<object>('t:edges:reactive-dep');
     await app.plugin(definePlugin({ name: 'consumer', uses: { dep }, apply() {} }));
     await app.plugins.idle();
     expect(stateOf(app, 'consumer')).toBe('pending');
-    // 已启动：之后落定的激活要跑就绪回调，在那一步注入故障
-    await app.start();
-    const broken = vi.spyOn(Resources.prototype, 'ready').mockImplementation(() => {
+    // 编排层发起激活后同步读一次「是否仍在初始化」：在那里注入故障
+    const broken = vi.spyOn(Resources.prototype, 'initializing', 'get').mockImplementation(() => {
       throw new Error('注入的故障');
     });
-    app.bind({ provide }).provide.use(dep, {});
+    host.use(dep, {});
     await new Promise<void>(resolve => setImmediate(resolve));
     broken.mockRestore();
     expect(at('error')).toEqual([`recompute(服务 ${dep.name} 变更) 报错: Error: 注入的故障`]);
@@ -382,8 +391,7 @@ describe('保留的安全网：故障注入', () => {
   it('重算途中来过请求、随后抛错：排队标记同样不留着，idle 照常落定，停机照常完成', async () => {
     const { app } = world();
     const svc = defineService<object>('t:edges:fault-queued');
-    await app.start();
-    const broken = vi.spyOn(Resources.prototype, 'ready').mockImplementation(() => {
+    const broken = vi.spyOn(Resources.prototype, 'initializing', 'get').mockImplementation(() => {
       throw new Error('注入的故障');
     });
     // apply 里登记服务：这次重算在飞期间来了一个重算请求

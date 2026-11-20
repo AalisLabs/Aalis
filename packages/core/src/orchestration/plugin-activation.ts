@@ -41,8 +41,6 @@ export interface ActivationDeps {
   logger: LogWriter;
   /** 拆卸时单个异步清理项的等待上限，也是 abort 后等在飞初始化落定的宽限（毫秒；缺省不设限） */
   disposeTimeoutMs?: number;
-  /** 激活刚落定为 active：就绪相位已开始时由此跑它的就绪回调，不等 */
-  activated: (activation: Activation) => void;
   /** 关完的激活仍有工作没落定（rest 落定时兑现）：记在实例 id 名下，落定之前同一 id 不启动新实例 */
   linger: (instanceId: string, rest: Promise<unknown>) => void;
 }
@@ -128,7 +126,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
       await applying;
     }
 
-    // 接管检查：本次激活已冻进某张关闭计划，拆卸与终态归那张计划，本次激活的收尾（置 active / 报 error / 跑就绪回调）
+    // 接管检查：本次激活已冻进某张关闭计划，拆卸与终态归那张计划，本次激活的收尾（置 active / 报 error）
     // 全部让位，也不转入 retireBatch 再 join 计划（停机时 App 正等当前 recompute 落定才执行计划，再 join
     // 就会与 stop 互等）。两种接手都表现为本激活已开始关闭：管理动作（retireBatch）改走 state 与冻结计划在同一同步段
     // （closeActivations 的第一句），停机冻结根激活时名下全部激活一并冻上。检查与下方各写入之间无 await，不存在二次窗口
@@ -174,10 +172,5 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     // 抛出 undefined 时没有原值可存：换成说明它的 Error，免得 error 态没有原因
     entry.failure = err === undefined ? new Error(summarizeError(err)) : err;
     await retireBatch([entry], 'error', deps);
-    return;
   }
-
-  // 激活成败只由 apply/provides 校验决定，就绪回调不参与归因。flight 不等它：本函数在 recompute flight 内逐个 entry 调用，
-  // 等会让一个慢回调挡住下一个插件的激活，回调里 `await plugins.idle()` 更是互等（idle 等 flight 排干，flight 等它返回）
-  deps.activated(activation);
 }

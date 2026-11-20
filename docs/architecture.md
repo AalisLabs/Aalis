@@ -278,7 +278,7 @@ optional 上下线与选中的那一家换人不改变目标态，不级联 boun
 
 如本轮有变动则进入下一轮，直到稳定。
 
-整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段至多再等 `disposeTimeoutMs`，到期不再等待、继续。每次调用都返回完整停机的同一 Promise；清理回调与就绪回调（`lifecycle.onReady`）不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段至多再等 `disposeTimeoutMs`，到期不再等待、继续。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
 ### 隔离粒度
 
@@ -456,7 +456,7 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
 ## 事件列表
 
 事件由各 `-api` 包与插件注入，按包查见[扩展点索引 §2](extensions/index.md)，契约与派发规则见 [api-events](api/api-events.md)。
-core 自己不发事件，整体装好之后开始对外干活用 `lifecycle.use.onReady`。
+core 自己不发事件。
 总线上没有 `dispose` 事件，清理副作用用 `lifecycle.use.onDrain` / `lifecycle.use.onDispose`；`memory:clear` 是钩子不是事件，见 [api-hooks](api/api-hooks.md)。
 
 ## 向量语义记忆

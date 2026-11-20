@@ -68,22 +68,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #order?: PluginRecord[];
   /** watch 的订阅：每轮重算收敛后、只登记了禁用条目时逐个 poke */
   readonly #watchers = new Set<() => void>();
-  /** 就绪相位已开始（{@link ready} 置位，不复位）：此后激活落定的插件各自跑就绪回调 */
-  #ready = false;
-
-  /**
-   * 就绪相位（App.start 单飞，只调一次）：此刻已激活的插件按排出的激活次序逐个就绪，宿主根最后（它用插件的服务）。
-   * 开头取定的是激活本身、不是条目：相位途中才激活的（含重启出来的新实例）不在这一趟里，落定时自己跑（见
-   * ActivationDeps.activated）；途中开始关闭的（含停机冻结），回调在执行时跳过（见 Resources.ready）。轮到时才从条目上读
-   * 的话，读到的可能是重启出来的新实例：它还在 apply 就被提前跑了回调，或者它已经自己开跑、这里再跑一遍与之并行。
-   */
-  async ready(): Promise<void> {
-    this.#ready = true;
-    const active = this.#activationOrder().flatMap(entry => (entry.state === 'active' ? [entry.activation!] : []));
-    for (const activation of active) await activation.resources.ready();
-    await this.#host.root.resources.ready();
-  }
-
   #activationOrder(): PluginRecord[] {
     this.#order ??= topoSortByDeps([...this.#plugins.values()], this.#logger);
     return this.#order;
@@ -123,7 +107,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * flight 对单个激活一直等到它落定，或它被停机、管理动作接手为止。
    *
    * **不得在插件 apply、onDrain / onDispose 以及交给 follow / registrar / track 的清理里等待它**——flight 或管理动作的拆卸
-   * 正等着这个回调返回时，回调再等静置即互等。各自等多久与 onReady 回调里等它的约束见 {@link PluginManagerService.idle}。
+   * 正等着这个回调返回时，回调再等静置即互等。各自等多久见 {@link PluginManagerService.idle}。
    */
   idle(): Promise<void> {
     if (!this.#reloading && !this.#suspended && !this.#queued) return Promise.resolve();
@@ -147,9 +131,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       host,
       logger: this.#logger,
       disposeTimeoutMs,
-      activated: activation => {
-        if (this.#ready) void activation.resources.ready();
-      },
       linger: (id, rest) => {
         // join 同一次拆卸的计划各报一次；同一 id 停下之前不会有第二个旧实例
         if (this.#lingering.has(id)) return;

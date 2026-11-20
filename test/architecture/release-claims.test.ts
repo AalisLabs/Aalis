@@ -9,7 +9,7 @@ const CORE_PEER_023 = '>=0.23.0 <1.0.0';
 const CORE_PEER_023_DIRS = ['api-doctor'];
 const CORE_PEER_022 = '>=0.22.0 <1.0.0';
 /**
- * 2026-11-13 一节：用到事件契约、就绪回调、watch、登记位次或 host-restart 的包与 core 0.21 不能混装，下限抬到 0.22：
+ * 2026-11-13 一节：用到事件契约、lifecycle 当时新增的成员、watch、登记位次或 host-restart 的包与 core 0.21 不能混装，下限抬到 0.22：
  * 57 个原有的，加 api-events、plugin-events、api-host-restart 三个新包；其中 api-doctor 在 2026-11-14 一节抬到 0.23，剩 59 个
  */
 const CORE_PEER_022_COUNT = 59;

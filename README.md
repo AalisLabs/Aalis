@@ -82,7 +82,7 @@ export default definePlugin({
       handler: async args => String((args as { text: string }).text),
     });
 
-    lifecycle.use.onReady(() => logger.use.info('就绪'));
+    logger.use.info('就绪');
     lifecycle.use.onDispose(() => {
       // 关连接、停计时器：bounce / unload / 停机全部路径都会走到这里
     });

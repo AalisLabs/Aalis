@@ -31,10 +31,9 @@ const EXPECTED: SmokeResult = {
     states: { consumer: 'active', provider: 'active' },
   },
   bounce: { loaded: ['provider', 'consumer'], consumerSaw: [1, 2], consumerDisposed: [1] },
-  ready: ['consumer#1', 'late', 'consumer#2'],
   flushed: ['provider#1', 'provider#2'],
   signal: { beforeStop: [true, false], afterStop: [true, true], reasons: ['AbortError', 'AbortError'] },
-  stopped: { consumer: 'disposed', provider: 'disposed', late: 'disposed' },
+  stopped: { consumer: 'disposed', provider: 'disposed' },
   warnings: [HANG_GIVEN_UP, LINGERING, HANG_GIVEN_UP, LINGERING],
 };
 

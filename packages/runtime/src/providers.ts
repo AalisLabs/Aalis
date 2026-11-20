@@ -172,7 +172,7 @@ export function createFsPluginLoader(rootDir: string): PluginLoader {
 // ProcessRespawnStrategy —— spawn 新 Node 进程然后退出当前
 // ============================================================
 
-/** 子进程 `app.start()` 成功后经 IPC 回传的握手消息。 */
+/** 子进程装载的这一轮插件激活收敛后经 IPC 回传的握手消息。 */
 export const READY_MESSAGE = 'aalis:ready';
 
 /**

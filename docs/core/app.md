@@ -55,17 +55,8 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 import { lifecycle, logger } from '@aalis/core';
 
 const { logger: log, lifecycle: life } = app.bind({ logger, lifecycle });
-life.use.onReady(() => log.use.info('已启动'));
+life.use.onDispose(() => log.use.info('已停止'));
 ```
-
-### `app.start()`
-
-1. 等插件状态机静置（`plugins.idle()`）
-2. 跑此刻已激活的插件与宿主根的就绪回调（`lifecycle.onReady`）并等待
-
-单飞：重入返回同一 Promise。停机开始后（含停机完成后）调用记一条 warn 后直接返回；启动途中停机开始，还没轮到的回调不再跑，进行中的 `start()` 等在跑的那个回调落定后落定。App 只有一轮生命周期，要重新跑一轮就新建 App。
-
-`start()` 等这些回调落定，没有时限；抛错与拒绝只记在登记它的激活名下。配置文档外部变更的热重载编排属宿主政策（runtime 的 `installConfigHotReload`），`start()` 不做。
 
 ### `app.stop()`
 
@@ -75,7 +66,7 @@ life.use.onReady(() => log.use.info('已启动'));
 2. `plugins.idle()`：排干在飞的 bounce / unload recompute；重算不再等已 abort 的激活
 3. 执行已冻的停机计划（内部的 stopAll）：逐项 drain / close，根激活也在这张计划里，返回时都已关完
 
-清理回调与就绪回调（`lifecycle.onReady`）不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等（至多等到 `disposeTimeoutMs` 后被放弃，为 0 时一直等）。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
+清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等（至多等到 `disposeTimeoutMs` 后被放弃，为 0 时一直等）。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
 
 单个异步清理项的等待上限由 `AppOptions.disposeTimeoutMs` 控制，不是整个停机流程的总期限。仍在初始化的插件 abort 之后，自它的收尾段开始至多再等 `disposeTimeoutMs`，到期仍未落定就不再等待，停机继续。`disposeTimeoutMs` 为正数时 `stop()` 总能结束；不设限时，永不落定的 `apply` 或清理项仍可能让它等待不返回。边规则见 [插件定义与能力](context.md)。
 

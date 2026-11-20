@@ -10,7 +10,7 @@
 
 本包定义 `events` 描述符（服务名 `events`）、绑定接口 `Events`、监听器签名 `EventHandler`、提供者契约 `EventBus` 与扩展点 `AalisEvents`，不含实现。core 不内置事件总线，默认提供者是 [`@aalis/plugin-events`](../plugins/plugin-events.md)，提供者不独占。用到事件的插件在 `uses` 里声明 `events`，并把 `@aalis/api-events` 加进 `dependencies`；部署时须装上提供者插件。
 
-core 自己不发事件：整体装好之后开始对外干活用 `lifecycle.onReady`，收尾用 `lifecycle` 的 `signal`、`onDrain`、`onDispose`，某个服务的提供者可能变了用它选择层的 `watch`（见 [插件定义与能力](../core/context.md)），插件状态可能变了用 `plugins` 服务的 `watch`（见 [插件管理](../core/plugin.md)）。
+core 自己不发事件：收尾用 `lifecycle` 的 `signal`、`onDrain`、`onDispose`，某个服务的提供者可能变了用它选择层的 `watch`（见 [插件定义与能力](../core/context.md)），插件状态可能变了用 `plugins` 服务的 `watch`（见 [插件管理](../core/plugin.md)）。
 
 ## 绑定接口
 

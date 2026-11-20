@@ -57,7 +57,7 @@ describe('App.stopping', () => {
 });
 
 describe('lifecycle 不带应用整体的状态', () => {
-  it('插件与宿主根拿到的 lifecycle 都只有 id、signal、onReady、onDrain、onDispose', async () => {
+  it('插件与宿主根拿到的 lifecycle 都只有 id、signal、onDrain、onDispose', async () => {
     const app = world();
     let members: string[] | undefined;
     await app.plugin(
@@ -69,8 +69,8 @@ describe('lifecycle 不带应用整体的状态', () => {
         },
       }),
     );
-    const five = ['id', 'onDispose', 'onDrain', 'onReady', 'signal'];
-    expect(members).toEqual(five);
-    expect(Object.keys(app.bind({ lifecycle }).lifecycle.use).sort()).toEqual(five);
+    const four = ['id', 'onDispose', 'onDrain', 'signal'];
+    expect(members).toEqual(four);
+    expect(Object.keys(app.bind({ lifecycle }).lifecycle.use).sort()).toEqual(four);
   });
 });

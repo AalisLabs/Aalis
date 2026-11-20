@@ -142,7 +142,6 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 interface LifecycleCap {
   readonly id: string;
   readonly signal: AbortSignal;   // 取消信号：时机见 context.md 的 lifecycle 一节
-  onReady(fn: () => void | Promise<void>): () => void; // 就绪回调：时机见同一节
   onDrain(fn: () => void | Promise<void>, label?: string): () => void;
   onDispose(fn: () => void | Promise<void>, label?: string): () => void;
 }

@@ -130,7 +130,7 @@ export function createWorld(seed: number, profile: Profile) {
           : pm[action](id);
     void call.then(ok => {
       inflight--;
-      if (after && ok) flag('I8', `stop 之后 ${action}(${id}) 返回 true`);
+      if (after && ok) flag('I7', `stop 之后 ${action}(${id}) 返回 true`);
     });
   };
 
@@ -189,15 +189,11 @@ export function createWorld(seed: number, profile: Profile) {
         if (instances.some(o => o.id === id && o.live)) flag('I1', `${tag} 开始时旧实例仍未落定`);
         instances.push(inst);
         latest.set(id, inst);
-        let heard = 0;
-        caps.lifecycle.use.onReady(() => {
-          if (++heard === 2) flag('I5', `${tag} 的就绪回调跑了两次`);
-        });
         caps.lifecycle.use.onDrain(() => {
           note(`drain ${tag}`);
           inst.draining = true;
           for (const name of needs)
-            if (!refs[name].present && !lost.has(name)) flag('I6', `${tag} 收尾时 ${name} 已无提供者`);
+            if (!refs[name].present && !lost.has(name)) flag('I5', `${tag} 收尾时 ${name} 已无提供者`);
           return run(inst, timing(false));
         });
         caps.lifecycle.use.onDispose(() => {
@@ -212,7 +208,7 @@ export function createWorld(seed: number, profile: Profile) {
         if (watched) {
           let attached = 0;
           refs[watched].follow(() => {
-            if (++attached > 1) flag('I9', `${tag} 跟随 ${watched}：上一家的清理还没落定就重挂`);
+            if (++attached > 1) flag('I8', `${tag} 跟随 ${watched}：上一家的清理还没落定就重挂`);
             return () => {
               const done = run(inst, timing(false));
               if (!done) return void attached--;

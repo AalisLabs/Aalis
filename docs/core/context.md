@@ -16,7 +16,6 @@ export default definePlugin({
   uses: { logger, provide, lifecycle, memory: optional(memory) },
   apply({ logger, provide, lifecycle, memory }) {
     logger.use.info(`激活 ${lifecycle.use.id}`);
-    lifecycle.use.onReady(() => logger.use.info('已启动'));
   },
 });
 ```
@@ -75,7 +74,7 @@ export default definePlugin({
 
 | 描述符 | 业务层（`caps.x.use`） | 作用 |
 |---|---|---|
-| `lifecycle` | `LifecycleCap` | `id`、`signal`、`onReady`、`onDrain`、`onDispose` |
+| `lifecycle` | `LifecycleCap` | `id`、`signal`、`onDrain`、`onDispose` |
 | `logger` | `Logger` | 这次激活的日志器 |
 | `config` | 只读对象 | 这次激活的插件配置视图。配置文档是宿主提供的另一项服务，见下方 `host-config` |
 | `provide` | `Provide` | 唯一的服务发布入口 |
@@ -244,22 +243,6 @@ async apply({ lifecycle }) {
 
 reason 是 name 为 `'AbortError'` 的 `DOMException`。abort 监听器同步执行，不得抛错：监听器的异常由宿主运行时按未捕获异常处理（Node 下 runtime 会因此退出进程）。
 
-### `onReady`
-
-```typescript
-lifecycle.use.onReady(async () => {
-  await client.connect(); // 整体装好之后才开始对外干活
-});
-```
-
-登记就绪回调：整体装好之后开始对外干活（连接、监听端口、起子进程、开定时器），每次激活跑一次。返回退订。
-
-- `App.start()` 等插件状态机静置后跑此刻已激活的插件与宿主根的就绪回调并等待。
-- 此后才激活的（启用、重启、热装，或所等的服务这时才上线）在自己激活成功后跑，`start()`、重算与 `plugins.idle()` 都不等它；本激活的就绪回调开始跑之后才登记的（含在回调里登记的），下一个微任务另跑，不排进这一趟，`start()` 不等它。
-- `start()` 等这些回调落定，没有时限；抛错与拒绝只记在本激活名下，不影响别的回调与 `start()`。
-- 退订的、本激活已开始关闭的不跑。在跑的回调算这次激活的在飞工作：关闭在收尾段之后等它落定，至多等 `disposeTimeoutMs`；要它随关闭尽早停下，在回调里看 `signal`。
-- 所以回调里不得 await 会关掉本激活的管理动作与 `stop()`；等 `plugins.idle()`、等对别的插件的管理动作都要与 `signal` 赛跑：等待期间本激活开始关闭时，关闭等这个回调落定，回调等的静置或管理动作又可能在等这次关闭，互等到 `disposeTimeoutMs`（为 0 时一直等）。
-
 ### `onDrain` / `onDispose`
 
 ```typescript
@@ -291,7 +274,7 @@ lifecycle.use.onDispose(async () => {
 
 单个异步清理项的等待上限由 `AppOptions.disposeTimeoutMs` 注入（默认 5000；0=不设限）：超时放弃该项、继续后续清理并 warn 点名；该项此后才到的拒绝照样按清理失败上报。超时只是停止等待，不代表资源已释放。
 
-`apply` 尚未完成就被关闭的激活，`signal` abort 之后自其收尾段开始至多再等 `disposeTimeoutMs` 让 `apply` 落定；到期不再等待，后续清理照常执行，`apply` 本身继续跑（迟到的 `provide`、`follow`、`registrar`、`watch` 与 `onReady` 登记被拒收；`onDrain`、`onDispose` 与 `track` 登记的清理照常执行，所在那一段已开始执行的就地执行并各记一条 warn）。超过宽限没落定的 `apply`、清理与就绪回调，以及关完时还在跑、或此后旧实例停下之前才登记的迟到清理，都记在实例 id 名下，它们落定之前同一 id 不启动新实例（`getStatus()` 的 `lingering`，见 [plugin.md](plugin.md#旧实例停下之前不启动新实例)）。`disposeTimeoutMs` 为正数时 `stop()` 不会被永不落定的 `apply` 一直阻塞；`register()` 会一直等，直到它被停用、卸载、重启或停机接手。
+`apply` 尚未完成就被关闭的激活，`signal` abort 之后自其收尾段开始至多再等 `disposeTimeoutMs` 让 `apply` 落定；到期不再等待，后续清理照常执行，`apply` 本身继续跑（迟到的 `provide`、`follow`、`registrar` 与 `watch` 登记被拒收；`onDrain`、`onDispose` 与 `track` 登记的清理照常执行，所在那一段已开始执行的就地执行并各记一条 warn）。超过宽限没落定的 `apply` 与清理，以及关完时还在跑、或此后旧实例停下之前才登记的迟到清理，都记在实例 id 名下，它们落定之前同一 id 不启动新实例（`getStatus()` 的 `lingering`，见 [plugin.md](plugin.md#旧实例停下之前不启动新实例)）。`disposeTimeoutMs` 为正数时 `stop()` 不会被永不落定的 `apply` 一直阻塞；`register()` 会一直等，直到它被停用、卸载、重启或停机接手。
 
 ## 宿主入口
 
@@ -311,7 +294,7 @@ lifecycle.use.onDispose(async () => {
 | 部分 | 职责 |
 |---|---|
 | `kernel/DisposableChain` | 逆序执行、逐项限时与异步等待，等不到的异步清理交给宿主记着；不认识服务或插件 |
-| `infrastructure/Resources` | 一次激活的资源记录、就绪回调与关闭过程：收尾、撤回、清理三条链，初始化等待，在飞工作的记录；收尾、撤回、清理三段收口时各等还没落定、也没放弃等待的在飞工作，关完仍没落定的交给编排层按 id 记着 |
+| `infrastructure/Resources` | 一次激活的资源记录与关闭过程：收尾、撤回、清理三条链，初始化等待，在飞工作的记录；收尾、撤回、清理三段收口时各等还没落定、也没放弃等待的在飞工作，关完仍没落定的交给编排层按 id 记着 |
 | `orchestration/Activation` | 内部身份、配置视图、资源记录、根名下的插件激活和依赖边；不提供原语操作门面 |
 | `orchestration/ActivationHost` | 创建激活、经根激活登记内置服务、按 `uses` 装配能力；关闭时按归属同栈切断本激活的原语登记 |
 | `composition/core-services` | 内置五项的描述符与提供者：提供者按调用方身份交出这次激活的 `lifecycle` / `provide` 等接口 |

@@ -23,12 +23,13 @@ export default definePlugin({
   name: '@scope/plugin-example',
   uses: { lifecycle, logger },
   apply({ lifecycle, logger }) {
-    lifecycle.use.onReady(() => logger.use.info('ready'));
+    logger.use.info('ready');
+    lifecycle.use.onDispose(() => logger.use.info('bye'));
   },
 });
 ```
 
-就绪回调属于这次激活：整体装好之后跑一次，激活已开始关闭的不跑。参见 [插件定义与生命周期](../../docs/core/context.md)、[服务](../../docs/core/service.md) 和 [第三方插件指南](../../docs/guide/third-party-plugin.md)。
+`apply` 返回即激活完成；登记的清理属于这次激活，关闭时执行。参见 [插件定义与生命周期](../../docs/core/context.md)、[服务](../../docs/core/service.md) 和 [第三方插件指南](../../docs/guide/third-party-plugin.md)。
 
 ## 许可
 
