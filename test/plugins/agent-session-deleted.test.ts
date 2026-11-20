@@ -22,7 +22,7 @@ import { deferred } from '../helpers/deferred.js';
 // 删除会话时停掉这个会话在跑的回合：会话管理把整个删除（删子会话、发 session:deleted、清数据）交给 agent 的 clearing，它先停下
 // 这个会话在跑的一轮、放掉排着的，等它收尾，并从这时起按住这个会话到清完，所以清数据一定在回合停下之后。被停的一轮不落库、
 // 不外发；别的会话的回合照常执行完毕。新旧两代按会话管理给的代号分：开始删除的同一步换代号，网关在收录之后记下、交给 agent 之前比，
-// agent 在 handleMessage 入口记下、交给通道之前（按住期间等着的放开之后）比，只比这两处。删除开始之前已过会话管理收录、删除
+// agent 对被按住的输入在等放开之前记下、放开之后比，只比这两处。删除开始之前已过会话管理收录、删除
 // 开始之后才到这两处的是旧的一代，放掉、不归档，房间按下一条重新建档后也不在新的历史里；在触发判定或流控相位里挂过删完时刻、
 // 随后被吞掉的不经这两处，照旧影子归档，进了重新建档的房间的历史。删除期间（带子会话的从删子会话起）经网关到的同一会话的消息
 // 在收录里等删除做完，是新的一代：照常处理，存档不被这次删除清掉。/clear 清的期间到的照旧清完再处理，清的当中删掉它的子会话
@@ -94,7 +94,7 @@ async function bootDirect({ logger, after }: { logger?: Logger; after?: After } 
     await next();
   });
   const doomed = await host.sessionManager.use.createSession({ name: '要删的' });
-  // 直接交给 agent：网关这一刻交出的一条，agent 在入口记下代号
+  // 直接交给 agent：网关这一刻交出的一条
   const say = (content: string) =>
     host.agent.use.handleMessage({ content, sessionId: doomed.id, platform: 'webui', userId: 'u1' });
   const historyOf = async () => (await host.memory.use.getHistory(doomed.id, Infinity)).map(m => [m.role, m.content]);
@@ -362,7 +362,7 @@ describe('删除会话时停掉它在跑的回合', () => {
     ]);
   });
 
-  it('预处理慢的一条：删除开始之前进了 agent、删完之后才交给通道，是旧的一代，放掉、不归档', async () => {
+  it('预处理慢的一条：删除开始之前进了 agent、还在逐条处理，删除不等它；它处理完不调模型、不归档', async () => {
     const { model, host, outcomes, doomed, say, historyOf } = await bootDirect();
     const entered = deferred();
     const gate = deferred();

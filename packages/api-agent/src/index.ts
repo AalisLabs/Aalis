@@ -33,14 +33,14 @@ import type { IncomingMessage, Message, TurnRecord } from '@aalis/schema-message
  */
 export interface AgentService {
   /**
-   * 交一条入站消息；返回时这条输入已落定（所在的一轮结束，或它被放掉、没进一轮就被丢掉）。入口记下这个会话的代号
+   * 交一条入站消息；返回时这条输入已落定（所在的一轮结束，或它被放掉、被丢掉）。入口记下这个会话的代号
    * （api-session-manager 的 generationOf），交给自己的通道之前（按住期间等着的放开之后）再取一次，变了的是会话删除之前的一代：
    * 放掉、不归档
    */
   handleMessage(message: IncomingMessage): Promise<void>;
   /**
    * 停下这个会话在跑的一轮。turnId 给了而对不上（那一轮已经结束或换成了新一轮）时什么也不停；queued 为真时连同排队与待插入、
-   * 还没进一轮的输入一起放掉（不开轮，在这个会话在跑的一轮落定之后归档，不带回合 id），否则它们照常开下一轮；reason 只写进
+   * 还没进一轮的输入一起放掉（不开轮，在这个会话在跑的一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；reason 只写进
    * 回合结束那一行日志，不进界面与回合结局。by 是停下这一轮的人，与入站的授权身份同一形状；不给即没有具体的人（停机、清历史、
    * 删会话、禁言等）。返回是否停下了在跑的一轮，调用方据此分辨「turnId 对不上」
    */
@@ -65,7 +65,7 @@ export interface AgentService {
 }
 
 /**
- * 一轮里的一条输入。archived 是这条归档进会话历史的那一条，在 agent:turn:before 的默认动作开头归档之后才有；没有归档的输入
+ * 一轮里的一条输入。archived 是这条归档进会话历史的那一条，在 agent:turn:before 的默认动作里归档之后才有；没有归档的输入
  * （空闲开话题的提示、归档失败）一直没有
  */
 export interface TurnInput {
@@ -78,15 +78,21 @@ export interface TurnInput {
 declare module '@aalis/api-hooks' {
   interface HookContextMap {
     /**
-     * 每条输入一次，在它进入一轮之前：next 之前可以改写这条（如把图片转成文字、解析文件），不调 next 即丢弃这条，不进一轮、不归档，
-     * agent 照发流结束标记。默认动作把它交给 agent 并等它落定，next 返回时这条已落定（所在的一轮结束，或它被放掉）
+     * 每条输入至多一次（逐条处理），在它交给 agent 的通道之后：会话空闲时开轮的那一条在 agent:turn:before 的默认动作里跑，是
+     * 这一轮的第一步；待插入与排队的交给通道时就跑，处理完才进一轮（由排着的输入开的一轮，第一步等这一批处理完）。还没开始
+     * 处理就被拦下的一轮、或被清消息历史与删会话作废的，不再处理。next 之前可以改写这条（如把图片转成文字、解析文件），不调
+     * next 即丢弃这条：从所在的一轮、待插入或排队里撤出，不归档。默认动作只把这条记成处理完，放行即返回。数据里没有这一轮的
+     * 中止信号，这一轮被停下时处理照样跑完
      */
     'agent:input:before': { message: IncomingMessage };
     /**
-     * 一轮开始。turnId 是 agent 在回合开始时生成的回合 id，这一轮的流式片段、工具调用、用量与回合结束都带同一个；inputs 是这一轮的
-     * 输入，同一轮的输入会话与来源相同（来源取 inputs[0].message.source）。inputs 是活的：插进来的输入在送进模型之前追加到末尾。
-     * 默认动作从按先后归档这些输入开始，是这一轮的全部：中间件里还没有 archived，读历史也还没有它们。不调 next 即这一轮不跑、
-     * 输入不归档、不发 agent:turn:after，agent 照发流结束标记（前端据此收起加载）
+     * 一轮开出时。turnId 是 agent 在回合开始时生成的回合 id，这一轮的流式片段、工具调用、用量与回合结束都带同一个；inputs 是
+     * 这一轮的输入，同一轮的输入会话与来源相同（来源取 inputs[0].message.source）。默认动作是这一轮的全部：第一步等开轮这一批
+     * 逐条处理完（agent:input:before），再按先后归档、跑这一轮。会话空闲时开的一轮，开轮那一条到这一步才开始处理：中间件放行
+     * 之前看到的是还没处理的那一条，不调 next 即不处理它；由排着的输入开的一轮，这一批交给通道时就已开始处理，中间件可能看到
+     * 已经处理完的，不调 next 也不撤回已经做的处理。放行之前各项都还没有 archived，读历史也还没有它们。inputs 是活的：开轮这一批
+     * 处理完时各项换成处理后的那一条、被丢掉的撤出，插进来的输入在送进模型之前追加到末尾；这一批都被丢掉时这一轮不调模型、
+     * 不归档，同被拦下。不调 next 即这一轮不跑：输入不归档、不发 agent:turn:after，agent 照发流结束标记（前端据此收起加载）
      */
     'agent:turn:before': { turnId: string; sessionId: string; inputs: readonly TurnInput[] };
     /**
@@ -352,7 +358,8 @@ declare module '@aalis/api-events' {
      */
     'token:request': [req: { sessionId: string; platform?: string }];
     /**
-     * 这个会话排着与待插入、还没进一轮的输入（已过逐条处理，按入队先后）：入队、进了一轮、被放掉时发。发射方：agent 的提供者
+     * 这个会话排着与待插入的输入里逐条处理完的，按入队先后。一条列进去之后一直列到它记进聊天记录、被放掉或被丢掉：从排着或
+     * 待插入进了一轮的照样列着，记进聊天记录才移走。列表变了时发。发射方：agent 的提供者
      */
     'agent:queue': [state: { sessionId: string; waiting: readonly IncomingMessage[] }];
   }

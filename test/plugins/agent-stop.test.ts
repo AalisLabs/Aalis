@@ -31,6 +31,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // /stop（plugin-agent 登记）：停下本会话在跑的一轮，做法同停止键，排着的照常开下一轮。这一轮里说过话的人（进了这一轮的各条
@@ -118,6 +119,7 @@ async function boot(
   const say = (where: Where, content: string, extra: Partial<IncomingMessage> = {}) =>
     host.gateway.use.ingressMessage({ content, ...where, ...extra } as IncomingMessage);
   return {
+    host,
     model,
     say,
     outcomes: () => turns.map(t => [label(t.inputs), t.outcome]),
@@ -188,6 +190,35 @@ describe('/stop 的判据：群里', () => {
     expect(s.replies(GROUP.sessionId)).toEqual([DENIED, DENIED]);
     await done();
     expect(s.outcomes()).toEqual([['<甲>+<乙>', 'replied']]);
+  });
+
+  it('开轮的一批里被丢掉的那一条撤出这一轮：只说过这一句的群友被拒，这一轮照常执行完毕', async () => {
+    const s = await boot();
+    const gate = deferred();
+    s.host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+      if (message.content !== '<丢>') return next();
+      // 开轮之后才丢掉：这时它已经在开轮的那一批里
+      await gate.promise;
+    });
+    const first = s.model.hold(1);
+    const second = s.model.hold(2);
+    const a = s.say({ ...GROUP, ...A }, '<甲>', { triggerType: 'interval' });
+    await first.entered;
+    const b = s.say({ ...GROUP, ...B }, '<丢>', { triggerType: 'interval' });
+    const c = s.say({ ...GROUP, ...C }, '<留>', { triggerType: 'interval' });
+    await s.untilWaiting(GROUP.sessionId, 1);
+    first.release();
+    await vi.waitFor(() => expect(s.turnIds()).toHaveLength(2));
+    gate.resolve();
+    await second.entered;
+    await s.say({ ...GROUP, ...B }, '/stop');
+    expect(s.replies(GROUP.sessionId)).toEqual([DENIED]);
+    second.release();
+    await Promise.all([a, b, c]);
+    expect(s.outcomes()).toEqual([
+      ['<甲>', 'replied'],
+      ['<留>', 'replied'],
+    ]);
   });
 
   it('别的平台上账号与这一轮里的群友相同的人不是他：被拒，这一轮照常执行完毕', async () => {

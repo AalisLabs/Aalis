@@ -22,7 +22,7 @@ interface LiveSession {
   streaming: ReadonlySet<string>;
   usage?: UsageItem;
   plan?: PlanItem;
-  /** 排着、还没进一轮的输入 */
+  /** 排着、还没记进聊天记录的输入 */
   queue?: QueueItem;
   /** 快照里这个会话已推给审批面、还没结算的审批 */
   approvals: ReadonlyMap<string, Approval>;

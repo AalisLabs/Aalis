@@ -28,11 +28,11 @@ export interface AgentService {
 }
 ```
 
-- 加工每条输入（把图片识别为文字、解析文件内容等）挂 `agent:input:before` 钩子：每条输入一次、在它进入一轮之前；**不调 `next()` 即丢掉这条输入**（不进一轮、不归档）。实现者要在每条输入进一轮之前跑这条钩子链，不跑的话这些加工不生效。
-- 对话调用走业务句柄 `agent.use`（如 `agent.use.handleMessage(message)`）：转发给本插件选中的那一家，每次访问成员重新解析。`handleMessage` 返回时这条输入已落定（所在的一轮结束，或它被放掉、没进一轮就被丢掉）；入口记下这个会话的代号（api-session-manager 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是会话删除之前的一代，放掉、不归档。
-- `abort(sessionId, { turnId?, queued?, reason?, by? })`：停下这个会话在跑的一轮。给了 `turnId` 而对不上（那一轮已结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉（不开轮，在那一轮落定之后归档，不带回合 id），否则它们照常开下一轮；`reason` 只写进回合结束那一行日志；`by` 是停下这一轮的人（与入站的 `actor` 同一形状），不给即没有具体的人，参考实现据此在历史里给下一轮的模型写停下标记（schema-message 的 `TurnStopped`）。返回有没有停下在跑的一轮。
+- 加工每条输入（把图片识别为文字、解析文件内容等）挂 `agent:input:before` 钩子：每条输入至多一次，在它交给通道之后、送进模型之前（开轮的那一批是这一轮的第一步）；**不调 `next()` 即丢掉这条输入**（从所在的一轮、待插入或排队里撤出，不归档）。实现者要在每条输入送进模型之前跑这条钩子链，不跑的话这些加工不生效。
+- 对话调用走业务句柄 `agent.use`（如 `agent.use.handleMessage(message)`）：转发给本插件选中的那一家，每次访问成员重新解析。`handleMessage` 返回时这条输入已落定（所在的一轮结束，或它被放掉、被丢掉）；入口记下这个会话的代号（api-session-manager 的 `generationOf`），交给通道之前（按住期间等着的放开之后）再取一次，变了的是会话删除之前的一代，放掉、不归档。
+- `abort(sessionId, { turnId?, queued?, reason?, by? })`：停下这个会话在跑的一轮。给了 `turnId` 而对不上（那一轮已结束或换成了新一轮）时什么也不停；`queued` 为真时连同排队与待插入、还没进一轮的输入一起放掉（不开轮，在那一轮收尾时归档，不带回合 id，归档完这一轮才落定），否则它们照常开下一轮；`reason` 只写进回合结束那一行日志；`by` 是停下这一轮的人（与入站的 `actor` 同一形状），不给即没有具体的人，参考实现据此在历史里给下一轮的模型写停下标记（schema-message 的 `TurnStopped`）。返回有没有停下在跑的一轮。
 - `clearing(sessionIds, clear, reason?)`：清消息历史的一方（`/clear` 与会话管理删会话）把整条清理（`memory:clear` 链连同默认动作；会话管理删会话时交来的先删各级子会话、发 `session:deleted`）交给它：先停下这些会话（不给即全部会话）在跑的一轮、放掉排着与待插入的输入（不归档），等它们落定再跑 `clear`，按住这些会话到 `clear` 结束，这期间到的输入之后再处理。停下与按住在各家清理之外，不看中间件在清理链上的位置。实现者自己的 `session:deleted` 监听在这次按住之内被调用，不能等按住放开。`reason` 同 `abort` 的，只写进回合结束那一行日志。
-- 事件 `agent:queue`：`{ sessionId, waiting }`，这个会话排着与待插入、还没进一轮的输入（已过逐条处理，按入队先后），入队、进了一轮、被放掉时发。
+- 事件 `agent:queue`：`{ sessionId, waiting }`，这个会话排着与待插入的输入里逐条处理完的，按入队先后。一条列进去之后一直列到它记进聊天记录、被放掉或被丢掉：从排着或待插入进了一轮的照样列着，记进聊天记录才移走。列表变了时发。
 - `assignModel(sessionId, model)`：把这个会话本会话层的对话模型设成 `model`（写进会话设置）。子任务插件给子会话指定模型时，在建好之后、发首条消息之前调；会话设置不在或写入被拒时抛错。
 - `TokenUsageEvent` / `TokenUsageBreakdown` / `TokenUsagePart`：每次 LLM 调用之后通过 `token:usage` 事件 emit 的输入用量：`used` 取模型服务返回的输入 token（没有时取估算），12 桶拆分与按显示次序排好、带显示名的拆分表 `parts`（界面照画）是估算的拆分，另带本回合到这次调用为止是否经过了硬裁剪（`trimmed`）、按没经过硬裁剪的列表估算的历史与工具结果（`untrimmedHistory`）、会话历史的条数（`historyMessages`，只数对话消息，含条数线之外、没发给模型的部分）与所在回合的 `turnId`（回应 `token:request` 的快照不带）。
 - **回合 id**：实现者在一轮开始时生成 `turnId`，这一轮的 `agent:turn:before`、`agent:turn:after`、输入的归档（`archiveIncoming` 的回合参数，存档记成 `TurnId` 与进入方式 `TurnEntry`）、`outbound:stream`、`ToolCallContext` 与 `tool:execute`、`token:usage` 都带同一个。每次工具调用另生成全局唯一的 `callId`（不取模型给的 tool call id，模型给的不保证唯一），工具开始与结束事件按它配对。
@@ -41,8 +41,8 @@ export interface AgentService {
 
 | 钩子 | 触发时机 | data 关键字段 |
 |---|---|---|
-| `agent:input:before` | 每条输入一次，在它进入一轮之前（预处理） | `{ message }`。不调 `next()` → 丢掉这条，agent 照发流结束标记；`next()` 返回时这条已落定 |
-| `agent:turn:before` | 一轮开始 | `{ turnId, sessionId, inputs }`。`inputs` 是这一轮的输入（`TurnInput`：`message`，归档后带 `archived`），是活的：插进来的输入在送进模型之前追加到末尾；`next()` 之后是这一轮的全部（从归档这些输入开始）；不调 `next()` → 这一轮不跑、输入不归档 |
+| `agent:input:before` | 每条输入至多一次（逐条处理；还没开始处理就被拦下或作废的不再处理），在它交给通道之后：会话空闲时开轮的那一条在 `agent:turn:before` 的默认动作里跑，待插入与排队的交给通道时就跑 | `{ message }`。不调 `next()` → 丢掉这条，从所在的一轮、待插入或排队里撤出；默认动作只把这条记成处理完，`next()` 放行即返回 |
+| `agent:turn:before` | 一轮开出时 | `{ turnId, sessionId, inputs }`。`inputs` 是这一轮的输入（`TurnInput`：`message`，归档后带 `archived`），是活的：开轮这一批处理完时各项换成处理后的那一条、被丢掉的撤出，插进来的输入在送进模型之前追加到末尾；`next()` 之后是这一轮的全部（先等开轮这一批逐条处理完，再归档、调模型；这一批都被丢掉时同被拦下）；不调 `next()` → 这一轮不跑、输入不归档；会话空闲时开的一轮，开轮那一条不再逐条处理（由排着的输入开的一轮，这一批交给通道时就已开始处理，不撤回） |
 | `agent:llm:before` | 每次调 LLM 前（首轮 + 每次工具迭代） | `{ messages, tools, sessionId?, … }`。可改 `messages`/`tools` |
 | `agent:llm:after` | 每次 LLM 返回后 | `{ response, messages }` |
 | `agent:tool:before` | 每个工具执行前 | `{ name, args, toolCallContext }` |
@@ -83,7 +83,8 @@ import type { IncomingMessage } from '@aalis/schema-message';
 class MyAgent implements AgentService {
   async handleMessage(_message: IncomingMessage): Promise<void> {
     // 入口记下会话管理给这个会话的代号（generationOf），交给自己的通道之前再取一次，变了的放掉、不归档；
-    // 跑 input:before → turn:before（默认动作开头归档输入）→ llm:before → 工具循环 → reply:before → turn:after
+    // 开轮时跑 turn:before（默认动作先等开轮这一批跑完 input:before，再按先后归档）→ llm:before → 工具循环 → reply:before →
+    // turn:after
   }
   abort(
     _sessionId: string,

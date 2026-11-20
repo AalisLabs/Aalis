@@ -84,7 +84,7 @@ import {
   stoppedNote,
 } from './helpers.js';
 import { assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
-import { type Placement, SessionQueues, type StoppedBy, type Turn } from './session-queue.js';
+import { SessionQueues, type StoppedBy, type Turn } from './session-queue.js';
 import { t } from './texts.js';
 
 // ===== 能力声明 =====
@@ -160,6 +160,11 @@ const refOf = (entry: ProviderEntry<LLMModel>): ModelRef => ({ provider: entry.u
 
 /** 一轮的结局 */
 type TurnOutcome = HookContextMap['agent:turn:after']['outcome'];
+
+/** 一轮里的一条输入：开轮这一批逐条处理完时，处理后的那一条写回 message */
+interface LiveInput extends TurnInput {
+  message: IncomingMessage;
+}
 
 /**
  * 硬裁剪的结果：trimmed 为进入了硬裁剪：入口估算超过了预算（不一定真裁掉了内容），或历史超过它的可用量、丢了一段；没改动的消息
@@ -299,7 +304,7 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 停下这个会话在跑的一轮；queued 为真时连同排队与待插入的一起放掉，放掉的在那一轮落定之后归档（不带回合 id）；by 是停下它的
+   * 停下这个会话在跑的一轮；queued 为真时连同排队与待插入的一起放掉，放掉的在那一轮收尾时归档（不带回合 id，归档完这一轮才落定）；by 是停下它的
    * 人，写进停下标记。禁言、全部停止、停止键与 /stop 经这里
    */
   abort(
@@ -310,8 +315,8 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 清消息历史：先按住这些会话，再停下在跑的一轮、放掉排着与待插入的（不归档），等它落定再跑 clear。被停的一轮落定之前还会写
-   * 工具调用组，先停后清，清空的历史里才不留它的写入。按住期间要交给通道的输入放开再交
+   * 清消息历史：先按住这些会话，再停下在跑的一轮、放掉排着与待插入的（不归档，不等它们与这一轮的输入的逐条处理），等它落定再跑
+   * clear。被停的一轮落定之前还会写工具调用组，先停后清，清空的历史里才不留它的写入。按住期间要交给通道的输入放开再交
    */
   async clearing(
     sessionIds: readonly string[] | undefined,
@@ -328,8 +333,8 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 会话删除（session:deleted）：停掉这个会话在跑的一轮、放掉排着的（不归档）并等它收尾（在 clearing 之内时它已经停过）：没有
-   * 上限，不响应中止的工具会让它一直等到工具返回。再丢弃它的 token 日志节流状态
+   * 会话删除（session:deleted）：停掉这个会话在跑的一轮、放掉排着的（不归档，不等逐条处理）并等它收尾（在 clearing 之内时它已经
+   * 停过）：没有上限，不响应中止的工具会让它一直等到工具返回。再丢弃它的 token 日志节流状态
    */
   async sessionDeleted(sessionId: string): Promise<void> {
     await this.queues.stopAll([sessionId], { archive: false, reason: '会话删除' });
@@ -554,53 +559,57 @@ class DefaultAgent implements AgentService {
   }
 
   async handleMessage(incoming: IncomingMessage): Promise<void> {
-    // 入口记下这个会话的代号：交给通道之前变了（会话管理这期间开始删了这个会话）的是删除之前的一代，放掉、不归档
-    const generation = this.generationOf(incoming.sessionId);
-    // 这条到了：逐条处理（下面的钩子、被按住）期间开出的一轮把它算作先到的
-    const arrived = this.queues.arriving(incoming.sessionId, incoming.arrival);
-    // Hook: agent:input:before — 每条输入一次，中间件可以改写这条；不调 next() 即丢掉它，不进一轮
-    const inputData: HookContextMap['agent:input:before'] = { message: incoming };
-    let placed = false;
-    try {
-      await this.caps.hooks.use.run('agent:input:before', inputData, async () => {
-        placed = true;
-        const { message } = inputData;
-        // 清消息历史与删会话期间按住的会话：放开再交给通道
-        await this.queues.held(message.sessionId);
-        arrived();
-        if (this.generationOf(incoming.sessionId) !== generation) this.logRoute(message, '放掉');
-        else {
-          // 新消息进来的方式在这条到的时候读，按它的入口平台（与开轮时读设置同一种读法）
-          const { whileBusy } = this.fields.get(message.sessionId, { platform: message.platform });
-          await this.settleInput(message, this.queues.place(message, whileBusy));
-        }
-      });
-    } finally {
-      arrived();
+    const { sessionId } = incoming;
+    // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间代号变了（会话管理开始删了这个会话）的是删除之前的一代，放掉、
+    // 不归档
+    const held = this.queues.held(sessionId);
+    if (held) {
+      const generation = this.generationOf(sessionId);
+      await held;
+      if (this.generationOf(sessionId) !== generation) {
+        this.logRoute(incoming, '放掉');
+        return;
+      }
     }
-    // 输入被丢掉（如流控缓冲），通知前端结束 loading：它没进一轮，流结束标记的回合 id 只是占位
-    if (!placed) {
-      await this.caps.events.use.emit('outbound:stream', {
-        sessionId: incoming.sessionId,
-        turnId: crypto.randomUUID(),
-        platform: incoming.platform,
-        done: true,
-      });
-    }
-  }
-
-  /** 逐条输入的默认动作：交给通道之后等这条落定（它所在的一轮结束，或它被放掉）；轮到它开轮时由它跑这一轮 */
-  private async settleInput(message: IncomingMessage, placement: Placement): Promise<void> {
+    // 一到就交给通道。新消息进来的方式在这条到的时候读，按它的入口平台（与开轮时读设置同一种读法）。逐条处理由通道开始：开轮的
+    // 那一条在这一轮的第一步，别的当场开始
+    let processing: Promise<IncomingMessage | undefined> | undefined;
+    const prepare = () => (processing = this.prepareInput(incoming));
+    const { whileBusy } = this.fields.get(sessionId, { platform: incoming.platform });
+    const placement = this.queues.place(incoming, whileBusy, prepare);
     if (placement.route === 'drop') {
-      this.logRoute(message, '放掉');
-      // 停机放掉的在这个会话在跑的一轮落定之后归档
-      await this.queues.settled(message.sessionId);
+      this.logRoute(incoming, '放掉');
+      // 停机之后到的：处理完、在这个会话在跑的一轮落定之后归档
+      const message = await prepare();
+      if (!message) return;
+      await this.queues.settled(sessionId);
       await this.archiveIncomingMessage(message);
       return;
     }
-    if (placement.route !== 'open') this.logRoute(message, placement.route === 'join' ? '待插入' : '排队');
+    if (placement.route !== 'open') this.logRoute(incoming, placement.route === 'join' ? '待插入' : '排队');
+    // 等这条落定（它所在的一轮结束，或它被放掉、撤出）；轮到它开轮时由它跑这一轮
     const turn = placement.route === 'open' ? placement.turn : await placement.ready;
-    if (turn) await this.playTurn(turn);
+    // 开始了的逐条处理等它做完（被作废的也等），抛的错交给调用方；这一轮出错时也先等它做完，交出这一轮的错，处理的错记进日志
+    try {
+      if (turn) await this.playTurn(turn);
+    } catch (err) {
+      await processing?.catch(error => this.logger.warn('这一轮出错，开轮那一条的逐条处理也出错:', error));
+      throw err;
+    }
+    await processing;
+  }
+
+  /**
+   * 一条输入的逐条处理（agent:input:before，中间件可以改写这条）：默认动作只把这条记成处理完。交出处理后的那一条，中间件不往下走
+   * （丢掉这条）时没有
+   */
+  private async prepareInput(message: IncomingMessage): Promise<IncomingMessage | undefined> {
+    const data: HookContextMap['agent:input:before'] = { message };
+    let processed: IncomingMessage | undefined;
+    await this.caps.hooks.use.run('agent:input:before', data, async () => {
+      processed = data.message;
+    });
+    return processed;
   }
 
   /** 每条输入一行 debug：去向、到达序号、会话与回合，不记正文与昵称 */
@@ -612,32 +621,41 @@ class DefaultAgent implements AgentService {
 
   /**
    * 跑一轮：agent:turn:before 的默认动作是这一轮的全部，中间件不调 next() 即拦下这一轮（不归档、不调模型、不发
-   * agent:turn:after）。之后按先后归档这期间放掉、要归档的输入，再交出下一批：agent 在一个会话里的写入因此不交错
+   * agent:turn:after；会话空闲时开的一轮，开轮那一条也不再逐条处理）。默认动作的第一步等开轮这一批逐条处理完：处理后的写回
+   * 各自那一项，被丢掉的撤出，都被丢掉（或被不归档的停止作废）时同被拦下。之后按先后归档这期间放掉的输入（各自处理完再
+   * 归档，作废的不归档），再交出下一批：agent 在一个会话里的写入因此不交错
    */
   private async playTurn(turn: Turn): Promise<void> {
     const { sessionId, turnId } = turn;
-    const inputs: TurnInput[] = turn.batch.map(message => ({ message }));
+    const inputs: LiveInput[] = turn.batch.map(message => ({ message }));
     for (const message of turn.batch) this.logRoute(message, '开轮', turnId);
     const startedAt = Date.now();
     let outcome: TurnOutcome | undefined;
     try {
       await this.caps.hooks.use.run('agent:turn:before', { turnId, sessionId, inputs }, async () => {
-        outcome = await this.runTurn(turn, inputs);
+        const prepared = await this.queues.opened(turn);
+        for (let i = inputs.length - 1; i >= 0; i--) {
+          const message = prepared[i];
+          if (message) inputs[i].message = message;
+          else inputs.splice(i, 1);
+        }
+        if (inputs.length > 0) outcome = await this.runTurn(turn, inputs);
       });
     } finally {
-      // 这一轮被拦下（如已删子会话的消息），通知前端结束 loading
+      // 这一轮被拦下（如已删子会话的消息，或开轮的一批都被丢掉），通知前端结束 loading
       if (outcome === undefined) {
         await this.caps.events.use.emit('outbound:stream', {
           sessionId,
           turnId,
-          platform: inputs[0].message.platform,
+          platform: turn.batch[0].platform,
           done: true,
         });
       }
       for (let dropped = this.queues.drain(turn); dropped.length > 0; dropped = this.queues.drain(turn)) {
-        for (const { message, archive, settle } of dropped) {
+        for (const { message, prepared, settle } of dropped) {
           this.logRoute(message, '放掉');
-          if (archive) await this.archiveIncomingMessage(message);
+          const processed = await prepared();
+          if (processed) await this.archiveIncomingMessage(processed);
           settle();
         }
       }
@@ -646,13 +664,14 @@ class DefaultAgent implements AgentService {
         `回合结束 turn=${turnId} session=${sessionId} 结局=${outcome ?? '拦下'}` +
           `${turn.reason ? ` 原因=${turn.reason}` : ''} 用时=${Date.now() - startedAt}ms${arrivals && ` 输入${arrivals}`}`,
       );
-      this.queues.release(turn);
+      this.queues.release(turn, outcome !== undefined);
     }
   }
 
   /**
-   * agent:turn:before 的默认动作：先按先后归档开轮的输入，再跑这一轮，返回结局。真人消息开的一轮在每次调用模型之前（第一次与
-   * 每批工具之后；格式重试的那几次不算）取走待插入的输入，最后一次模型调用返回不带工具调用的回复之后不再收
+   * agent:turn:before 的默认动作里开轮这一批处理完之后：先按先后归档它们，再跑这一轮，返回结局。逐条处理期间被停下的一轮归档完
+   * 就以中止收尾。真人消息开的一轮在每次调用模型之前（第一次与每批工具之后；格式重试的那几次不算）取走待插入的输入，最后一次
+   * 模型调用返回不带工具调用的回复之后不再收
    */
   private async runTurn(turn: Turn, inputs: TurnInput[]): Promise<TurnOutcome> {
     const { sessionId, turnId } = turn;
@@ -701,8 +720,15 @@ class DefaultAgent implements AgentService {
       return outcome;
     };
 
-    for (const input of inputs)
+    for (const input of inputs) {
       input.archived = await this.archiveIncomingMessage(input.message, { turnId, entry: 'opened' });
+      this.queues.archived(input.message);
+    }
+    // 逐条处理期间被停下的：归档完就收尾，不读设置、不解析模型、不往会话里发东西
+    if (signal.aborted) {
+      await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, done: true });
+      return end('aborted');
+    }
 
     // 这一轮的设置在开轮时读一次（下一轮再读，改了不必重载）：插进来的输入不重读，同一轮里换模型或工具列表会改掉之后各次调用的
     // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的
@@ -805,6 +831,7 @@ class DefaultAgent implements AgentService {
           const joined: TurnInput[] = [];
           for (const message of taken) {
             joined.push({ message, archived: await this.archiveIncomingMessage(message, { turnId, entry: 'joined' }) });
+            this.queues.archived(message);
             this.logRoute(message, '插入', turnId);
           }
           inputs.push(...joined);
@@ -1487,8 +1514,10 @@ class DefaultAgent implements AgentService {
       messages.push({ role: 'system', content: volatileCtx, metadata: { injector: VOLATILE_INJECTOR } });
     }
 
-    // 由排着的真人消息开的一轮：说明它们是上一轮进行期间到的；多方房间里全是没点名她的插话时，没有要接的可以不说话
-    if (turn.queued && turn.human) messages.push(queuedNote(multiParty && !turn.batch.some(wasAddressed)));
+    // 由排着的真人消息开、上一轮也跑了的一轮：说明它们是那一轮进行期间到的；多方房间里全是没点名她的插话时，没有要接的可以不说话
+    if (turn.queued && turn.human) {
+      messages.push(queuedNote(multiParty && !inputs.some(input => wasAddressed(input.message))));
+    }
 
     // 群聊焦点指引：多方房间里有被点名的输入时，紧贴在这一轮的输入之前，逐条列出被点名的那几条
     const focus = multiParty ? this.focusOf(inputs) : null;

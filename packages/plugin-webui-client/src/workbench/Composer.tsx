@@ -39,7 +39,7 @@ import './Composer.css';
 // 输入框：Enter 发送、Shift+Enter 换行，输入法组字时的回车只上屏；触屏上回车换行，用按钮发送。附件一律接收，
 // 只有附件也能发，读成 data URL 随消息发出（种类由服务端按内容判定）；附件按钮、粘贴与把文件拖到这一栏里是同一条路。
 // 回合在跑、又没有要发的内容时，发送键换成停止。没有对话服务时不能用。打的字按会话存成草稿，状态留在输入框里，打字不牵动
-// 会话的其余部分。输入框上方列出排着、还没进一轮的消息，进了一轮就移进时间线
+// 会话的其余部分。输入框上方列出排着、还没记进聊天记录的消息，记进聊天记录就移进时间线
 
 export type OutgoingAttachment = NonNullable<SessionMethodParams<'turn/send'>['attachments']>[number];
 
@@ -276,7 +276,7 @@ export function Composer({ sessionId, send, onStop, switches, ref }: ComposerPro
   );
 }
 
-/** 排着、还没进一轮的消息：一行一条，写说话人（内部注入写来源，同时间线上的消息）、写的话与附件个数；没有时不占位置 */
+/** 排着、还没记进聊天记录的消息：一行一条，写说话人（内部注入写来源，同时间线上的消息）、写的话与附件个数；没有时不占位置 */
 export function Queued({ queue }: { queue?: QueueItem }) {
   if (!queue?.entries.length) return null;
   return (

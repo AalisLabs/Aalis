@@ -19,8 +19,8 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
 // ════════════════════════════════════════════════════════════
 // agent 的两层入站钩子：agent:input:before 每条输入一次（data 只有这条消息）；agent:turn:before 每轮
-// 一次，带回合 id、会话与这一轮的输入。开轮的输入在 turn:before 的默认动作开头归档，带这一轮的回合 id 与进入方式；
-// 不调 next 即这一轮不跑、输入不归档、不发回合结束，流结束标记照发。回合结束与提示词贡献的视图带同一份输入。
+// 一次，带回合 id、会话与这一轮的输入。开轮的输入的逐条处理在 turn:before 的默认动作里，处理完归档，带这一轮的回合 id 与进入方式；
+// 不调 next 即这一轮不跑、输入不处理也不归档、不发回合结束，流结束标记照发。回合结束与提示词贡献的视图带同一份输入。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -55,12 +55,14 @@ const message = (sessionId: string, extra: Partial<IncomingMessage> = {}): Incom
 });
 
 describe('agent:input:before 每条输入一次', () => {
-  it('data 只有这条消息；它在 agent:turn:before 之前跑，中间件写好的附件正文进了归档正文', async () => {
+  it('data 只有这条消息；开轮的那一条在 agent:turn:before 的默认动作里跑，它的中间件放行之前看到的是还没处理的输入；处理后的那一条写回这一轮输入的同一项，归档的是它', async () => {
     const { host, history } = await start();
     const order: string[] = [];
     const inputKeys: string[][] = [];
-    host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
-      message._attachmentDescriptions = ['<文件正文>'];
+    let processed: IncomingMessage | undefined;
+    host.hooks.use.middleware('agent:input:before', async (data, next) => {
+      processed = { ...data.message, content: '<改写后>', _attachmentDescriptions: ['<文件正文>'] };
+      data.message = processed;
       await next();
     });
     host.hooks.use.middleware('agent:input:before', async (data, next) => {
@@ -68,8 +70,17 @@ describe('agent:input:before 每条输入一次', () => {
       inputKeys.push(Object.keys(data));
       await next();
     });
-    host.hooks.use.middleware('agent:turn:before', async (_data, next) => {
+    const begun: TurnInput[] = [];
+    let seenBeforeNext: string | undefined;
+    host.hooks.use.middleware('agent:turn:before', async (data, next) => {
       order.push('turn');
+      begun.push(...data.inputs);
+      seenBeforeNext = data.inputs[0]?.message.content;
+      await next();
+    });
+    const ended: Array<HookContextMap['agent:turn:after']> = [];
+    host.hooks.use.middleware('agent:turn:after', async (data, next) => {
+      ended.push(data);
       await next();
     });
 
@@ -79,31 +90,39 @@ describe('agent:input:before 每条输入一次', () => {
       }),
     );
 
-    expect(order).toEqual(['input', 'turn']);
+    expect(order).toEqual(['turn', 'input']);
     expect(inputKeys).toEqual([['message']]);
+    expect(seenBeforeNext).toBe('看看这个');
+    expect(ended[0]?.inputs[0], '同一项').toBe(begun[0]);
+    expect(begun[0]?.message).toBe(processed);
     const [archived] = await history('test:input-hook');
+    expect(archived?.content).toContain('<改写后>');
     expect(archived?.content).toContain('<文件正文>');
   });
 });
 
 describe('agent:input:before 不调 next', () => {
-  it('这条丢掉：不开轮、不归档、不调模型，流结束标记照发（前端据此收起加载）', async () => {
+  it('这条丢掉：从这一轮撤出、不归档；开轮的一批都被丢掉时这一轮照被拦下收尾：不调模型、不发 agent:turn:after，流结束标记照发（前端据此收起加载）', async () => {
     const { host, recorder, streams, history } = await start();
     const begun: string[] = [];
+    const ended: string[] = [];
     host.hooks.use.middleware('agent:input:before', async () => {});
     host.hooks.use.middleware('agent:turn:before', async (data, next) => {
       begun.push(data.turnId);
       await next();
     });
+    host.hooks.use.middleware('agent:turn:after', async (data, next) => {
+      ended.push(data.turnId);
+      await next();
+    });
 
     await host.agent.use.handleMessage(message('test:input-dropped'));
 
-    expect(begun).toEqual([]);
+    expect(begun).toEqual([expect.any(String)]);
+    expect(ended).toEqual([]);
     expect(recorder).toEqual([]);
     expect(await history('test:input-dropped')).toEqual([]);
-    expect(streams).toEqual([
-      { sessionId: 'test:input-dropped', platform: 'test', turnId: expect.any(String), done: true },
-    ]);
+    expect(streams).toEqual([{ sessionId: 'test:input-dropped', platform: 'test', turnId: begun[0], done: true }]);
   });
 });
 
@@ -131,10 +150,15 @@ describe('agent:turn:before 每轮一次', () => {
     expect(ended.map(e => e.turnId)).toEqual([begun[0]?.turnId]);
   });
 
-  it('不调 next：这一轮不跑、输入不归档、不发 agent:turn:after，流结束标记照发', async () => {
+  it('不调 next（会话空闲时开的一轮）：这一轮不跑、开轮那一条不做逐条处理、输入不归档、不发 agent:turn:after，流结束标记照发', async () => {
     const { host, recorder, streams, history } = await start();
     let turnId: string | undefined;
     const ended: string[] = [];
+    let processed = 0;
+    host.hooks.use.middleware('agent:input:before', async (_data, next) => {
+      processed++;
+      await next();
+    });
     host.hooks.use.middleware('agent:turn:before', async data => {
       turnId = data.turnId;
     });
@@ -146,6 +170,7 @@ describe('agent:turn:before 每轮一次', () => {
     await host.agent.use.handleMessage(message('test:turn-blocked'));
 
     expect(turnId).toEqual(expect.any(String));
+    expect(processed).toBe(0);
     expect(recorder).toEqual([]);
     expect(await history('test:turn-blocked')).toEqual([]);
     expect(ended).toEqual([]);

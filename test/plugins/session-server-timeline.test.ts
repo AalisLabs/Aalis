@@ -2544,6 +2544,33 @@ describe('接 agent 与网关', () => {
     ]);
   });
 
+  it('输入还在逐条处理（等识别）时这一轮已经在跑：会话显示在跑，turn/abort 按回合 id 停得下；处理完的输入带着处理结果归进这一轮，这一轮以中止收尾', async () => {
+    const reached = deferred();
+    const gate = deferred();
+    const { host, s, c, turnItems } = await startAgent([{ content: '看到了' }], async () => 'ok');
+    host.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+      reached.resolve();
+      await gate.promise;
+      message._attachmentDescriptions = ['<图的描述>'];
+      await next();
+    });
+    await c.call('turn/send', { sessionId: s.id, content: '看这张图' });
+    await reached.promise;
+    await vi.waitFor(() => expect(turnItems()).toHaveLength(1));
+    const turnId = turnItems()[0]?.turnId as string;
+    expect(turnItems()[0]).not.toHaveProperty('outcome');
+    expect((await c.summary(s.id)).running).toBe(true);
+    await c.call('turn/abort', { sessionId: s.id, turnId });
+    gate.resolve();
+    await vi.waitFor(() => expect(turnItems().at(-1)).toMatchObject({ turnId, outcome: 'aborted' }));
+
+    expect((await c.summary(s.id)).running).toBe(false);
+    const history = await host.memory.use.getHistory(s.id, 100);
+    const [input] = history.filter(m => m.role === 'user');
+    expect(input?.metadata?.[WellKnownMetadataKeys.TurnId]).toBe(turnId);
+    expect(input?.content).toContain('<图的描述>');
+  });
+
   it('命令的结果过长被 agent 截断：退出码取自截断之前的结果，工具卡照样记为失败、带退出码；刷新后历史里同样', async () => {
     const runTests: ChatResponse = {
       content: '跑一下测试',

@@ -120,7 +120,7 @@ export default definePlugin({
   name: '@acme/plugin-example-hooks',
   uses: { hooks },
   apply({ hooks }) {
-    // 丢掉空消息：不调用 next，这条输入不进一轮
+    // 丢掉空消息：不调用 next，这条输入从这一轮撤出，不送进模型、不归档
     hooks.use.middleware('agent:input:before', async (data, next) => {
       if (data.message.content.trim() === '') return;
       await next();
