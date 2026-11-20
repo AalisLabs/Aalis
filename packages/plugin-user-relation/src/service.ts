@@ -2362,6 +2362,8 @@ export class RelationService {
     // 解析可选 LLM 模型（A: 别名核验；B: 合并后摘要重写）
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
     const llmDisableThinking = opts.llm?.disableThinking ?? true;
+    // 这一轮的 embedding 提供者钉在开头选中的那一条登记上，中途换人不跟过去：两家的向量空间不同，不能混在一轮里比
+    const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
     /** 经模型确认真合并后留下的实体：库里标上待重写摘要，这一轮的重写没写成时下一轮补写 */
     const markSummaryStale = (canonicalId: string) =>
       this.writeBackEntityIfLive(snapshotEntityById.get(canonicalId)!, { summaryStale: true });
@@ -2546,7 +2548,6 @@ export class RelationService {
       // 设计与 event ensureEmbedding 完全对称：当 EntityNode.embeddingHash 与
       // embeddingHashFor(computeEntityEmbeddingHash(name, summary, entityKind), modelId)
       // 不一致或缺失时，调 embed 服务一次，写回 store + 同步本地副本。embedding 服务缺失则全部 skip。
-      const embedding = this.embedding?.present ? this.embedding.use : undefined;
       // Entity 宽召回的 embedding cos 阈值：name+summary embed 后 cos≥该值即作为额外候选
       const entityCosThreshold = 0.86;
       const embedCache = new Map<string, number[] | null>();
@@ -3331,7 +3332,7 @@ export class RelationService {
       const r = await this._consolidateEventDuplicates({
         llmModel,
         disableThinking: llmDisableThinking,
-        embedding: this.embedding?.present ? this.embedding.use : undefined,
+        embedding,
         dryRun: false,
       });
       eventDuplicateCandidates = r.candidates.length;
@@ -3821,7 +3822,8 @@ export class RelationService {
     embeddingAvailable: boolean;
   }> {
     const llmModel = opts.llm ? resolveConsolidateModel(opts.llm.models, opts.llm.modelRef) : undefined;
-    const embedding = this.embedding?.present ? this.embedding.use : undefined;
+    // 钉住此刻选中的那一家，理由同整理
+    const embedding = this.embedding?.list().find(entry => entry.selected)?.use;
     const r = await this._consolidateEventDuplicates({
       llmModel,
       disableThinking: opts.llm?.disableThinking ?? true,
