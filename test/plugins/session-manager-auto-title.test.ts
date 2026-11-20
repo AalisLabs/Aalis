@@ -9,6 +9,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { deferred } from '../helpers/deferred.js';
 
 // 自动标题只给带创建来源的根会话（WebUI 新建的、终端建的）生成，按会话字段判，不按入口平台：
 // IM 房间、按 id 建档的会话与子会话不生成，owner 从 WebUI 往房间插话也不拿来给房间起名。
@@ -196,5 +197,26 @@ describe('标题生成随停用中止', () => {
     await app.stop();
     expect(titled).toEqual([]);
     expect(warns.filter(message => message.includes('标题'))).toEqual([]);
+  });
+});
+
+describe('标题生成期间会话被删', () => {
+  it('模型返回时会话已不在表里：不给它写标题，也不为它发 session:updated', async () => {
+    const reply = deferred<{ content: string }>();
+    const { app, host, sm, llmCalls } = await setup(() => reply.promise);
+    const session = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
+    await host.events.use.emit('inbound:message', {
+      content: '帮我算下装修预算',
+      sessionId: session.id,
+      platform: 'webui',
+    });
+    await expect.poll(() => llmCalls.chats).toBe(1);
+    await sm.deleteSession(session.id);
+    const updated: string[] = [];
+    host.events.use.on('session:updated', info => void updated.push(info.id));
+    reply.resolve({ content: '装修预算' });
+    // 停机的收尾段等在途的标题生成落定
+    await app.stop();
+    expect(updated).toEqual([]);
   });
 });

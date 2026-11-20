@@ -1065,6 +1065,8 @@ class SessionManager implements SessionManagerService {
       if (this.caps.lifecycle.use.signal.aborted) return undefined;
       this.caps.logger.use.warn(`自动生成标题失败 [${sessionId}]:`, err);
     }
+    // 等模型期间会话可能被删、会话表可能整体换过：对象已不在表里就不写标题、不发更新
+    if (this.sessions.get(sessionId) !== session) return undefined;
 
     // 兜底：LLM 失败或返回空时，用用户消息首段作为临时标题，避免会话永远没有标题
     if (!title && userMessage?.trim()) {
