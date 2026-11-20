@@ -402,6 +402,7 @@ const SOURCE = {
   homeDir: '主目录',
   extraDirs: '附加目录',
   noExtraDirs: '没有附加目录',
+  extraDirsShared: '同一个工作区或聊天窗口里的会话共用这些目录',
   removeExtraDir: '移除附加目录 {path}',
   removeExtraDirOf: '移除附加目录「{path}」',
   addExtraDirOf: '添加附加目录「{path}」',

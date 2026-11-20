@@ -747,7 +747,7 @@ describe('会话服务自己的报错按全局默认层的语言', () => {
     const params = { sessionId: session.id, path: '/zz/notes' };
     expect((await c.fail('session/dirs/add', params)).message).toBe('The file is in use');
     expect((await c.fail('session/dirs/remove', params)).message).toBe('Not an extra directory: /zz/notes');
-    // 没有这个会话、子会话的父会话不在表里（附加目录记不到根会话上）：两个方法都是同一句
+    // 没有这个会话、子会话的父会话不在表里（找不到根会话）：两个方法都是同一句
     const sm = host.sessionManager.use;
     const child = (await sm.createChildSession(session.id, {})).id;
     (sm.getSession(child) as { parentId?: string }).parentId = 'zz-gone';

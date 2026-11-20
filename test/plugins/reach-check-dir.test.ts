@@ -16,7 +16,7 @@ import {
 
 // ════════════════════════════════════════════════════════════
 // 触及服务的目录判法：checkDir 依次判写法、存在且是目录、太宽、受保护、包住受保护的，先命中的为准，按真实路径判；能用时只交回
-// 真实路径，不能用时只交回带上路径的原因。addDir 判完这几条再判与这个会话已有的目录重叠，都过了才记到根会话上。
+// 真实路径，不能用时只交回带上路径的原因。addDir 判完这几条再判与这个会话已有的目录重叠，都过了才记到会话所在的场所上。
 // ════════════════════════════════════════════════════════════
 
 let dirs: ReachDirs;
@@ -246,7 +246,7 @@ describe('checkDir', () => {
       params: { inner: realpathSync(outside) },
     });
     expect(codeOf(await svc.addDir(webui, at('vol')))).toBe('dirHoldsProtected');
-    expect(sm.getSession(webui)?.extraRoots).toBeUndefined();
+    expect(sm.getPlace(sm.placeOf(webui).key)?.extraRoots).toBeUndefined();
   });
 
   it('数据目录布局里的目录是断掉的链接（指向处还没建）：装着指向处的上级同样拒', async () => {
@@ -283,7 +283,7 @@ describe('checkDir', () => {
 });
 
 describe('addDir：再判与这个会话已有的目录重叠', () => {
-  it('项目工作区的会话：与主目录、附加目录、worktree 相同或互为上下级的拒、不写；子会话按根会话的记录判；不相干的记到根会话上；checkDir 不看会话', async () => {
+  it('项目工作区的会话：与主目录、附加目录、worktree 相同或互为上下级的拒、不写；子会话按根会话的记录判；不相干的记到会话所在的场所上；checkDir 不看会话', async () => {
     const home = dir(at('code', 'proj'));
     const extra = dir(at('extra', 'E'));
     const wt = dir(at('wt', 'W'));
@@ -316,10 +316,9 @@ describe('addDir：再判与这个会话已有的目录重叠', () => {
         if (taken === wt) expect(refusalOf(check)?.source, '原因点到 worktree').toContain('worktree');
       }
     }
-    expect(sm.getSession(session)?.extraRoots).toEqual([extra]);
+    expect(sm.getPlace(sm.placeOf(session).key)?.extraRoots).toEqual([extra]);
     expect(await svc.addDir(child, other)).toEqual({ path: other });
-    expect(sm.getSession(session)?.extraRoots).toEqual([extra, other]);
-    expect(sm.getSession(child)?.extraRoots, '子会话上不记').toBeUndefined();
+    expect(sm.getPlace(sm.placeOf(session).key)?.extraRoots).toEqual([extra, other]);
     for (const [given] of overlapping) expect(await svc.checkDir(given), given).toEqual({ path: given });
   });
 
@@ -371,7 +370,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     dir(join(proj, 'sub'));
     expect(codeOf(await svc.addDir(webui, VOLUME + join(proj, 'sub')))).toBe('dirOverlaps');
     expect(await svc.removeDir(webui, VOLUME + proj)).toBe(proj);
-    expect(sm.getSession(webui)?.extraRoots).toBeUndefined();
+    expect(sm.getPlace(sm.placeOf(webui).key)?.extraRoots).toBeUndefined();
   });
 
   it('宿主给的数据目录是数据卷的写法：两种写法的默认工作区与数据目录照样受保护，装着数据目录的上级照样拒；加不进去，写短写法的 secrets.yaml 照样判宿主控制面', async () => {

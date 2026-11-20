@@ -378,7 +378,7 @@ export interface ReachInput {
   readonly commandNetwork: CommandNetwork;
   /** 场所的主目录，即场所的文件夹：窗口是它在场所目录下的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录 */
   readonly place: { readonly home: string };
-  /** 根会话的附加可写目录 */
+  /** 会话所在场所的附加可写目录 */
   readonly extraRoots: readonly string[];
   /** 本会话树建的 worktree */
   readonly worktrees: readonly string[];
@@ -671,13 +671,13 @@ export interface ReachService {
   /** 判人给的一个目录能不能当项目工作区，只判不写 */
   checkDir(given: string): Promise<DirCheck>;
   /**
-   * 给这个会话加一个附加目录：先照项目工作区的各条判，再判与这个会话的主目录、根会话已有的附加目录或 worktree 重叠；
-   * 都过了就把真实路径记到根会话上。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。会话不在会话表里时，
+   * 给这个会话加一个附加目录：先照项目工作区的各条判，再判与这个会话的主目录、它所在场所已有的附加目录或根会话的
+   * worktree 重叠；都过了就把真实路径记到会话所在的场所上（同一个场所里的会话共用）。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。会话不在会话表里时，
    * 判过之后记不上去，抛错
    */
   addDir(sessionId: string, given: string): Promise<DirCheck>;
   /**
-   * 去掉这个会话的一个附加目录：人给的写法（`~` 换成用户主目录）与记下的哪几条是同一个目录就去掉哪几条；没有写法对得上的，
+   * 去掉这个会话所在场所的一个附加目录：人给的写法（`~` 换成用户主目录）与记下的哪几条是同一个目录就去掉哪几条；没有写法对得上的，
    * 再拿它现在的真实路径找；写法里有 `..` 时不按写法比，只按真实路径找。交回去掉的第一条记下的写法，没有对得上的为
    * undefined。路径比较在 macOS 与 Windows 上不分大小写
    */

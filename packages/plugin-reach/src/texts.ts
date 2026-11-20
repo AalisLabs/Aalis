@@ -13,8 +13,10 @@ const SOURCE = {
   dirHoldsProtected: '{path} 里面有受保护的条目（{inner}），范围太大',
   dirOverlaps: '{path} 与这个会话的主目录、已有的附加目录或 worktree 重叠（{other}）',
   // 指令
-  addDirDescription: '给当前会话加一个附加目录。不写目录时列出主目录与已有的附加目录',
-  removeDirDescription: '从当前会话去掉一个附加目录。目录照 /add-dir 列出的写法写',
+  addDirDescription:
+    '给当前会话所在的工作区或聊天窗口加一个附加目录。那里的会话共用这一份；不写目录时列出主目录与已有的附加目录',
+  removeDirDescription:
+    '从当前会话所在的工作区或聊天窗口去掉一个附加目录。那里的会话共用这一份，都不再有它；目录照 /add-dir 列出的写法写',
   dirArgument: '目录：绝对路径，或 ~ 开头的写法。是一个词，名字里带空白时整个加引号',
   dirsListed: '主目录：{home}\n附加目录：\n{extra, lines}',
   dirsListedNone: '主目录：{home}\n附加目录：无',

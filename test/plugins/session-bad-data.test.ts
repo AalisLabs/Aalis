@@ -162,6 +162,19 @@ describe('坏数据只坏它自己', () => {
     expect(await mem.getMetadata('places-rejected', key)).toBeUndefined();
   });
 
+  it.each<[string, unknown]>([
+    ['不是列表', '/x'],
+    ['里有空串', ['/x', '']],
+    ['里有相对路径', ['rel/x']],
+  ])('场所记录里的附加目录%s：去掉这个字段照常载入', async (_name, extraRoots) => {
+    const key = 'onebot:group:2';
+    const place = { key, kind: 'window', name: '<群名>', extraRoots, createdAt: 1, updatedAt: 2 };
+    const { sm, mem } = await setup({}, {}, { [key]: place });
+    expect(warnings.join('\n')).toContain(`${key}（extraRoots）`);
+    expect(sm.getPlace(key)).toEqual({ kind: 'window', key, name: '<群名>' });
+    expect(await mem.getMetadata('places-rejected', key)).toBeUndefined();
+  });
+
   it('窗口与默认工作区的场所记录带着目录：去掉它并告警，默认工作区照旧没有目录，这个目录照常能登记成项目工作区', async () => {
     const key = 'onebot:group:2';
     const defaultKey = 'workspace:default';

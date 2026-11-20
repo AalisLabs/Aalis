@@ -297,6 +297,29 @@ describe('场所记录', () => {
     await expect.poll(() => sm.getPlace('onebot:private:30001')).toMatchObject({ name: '<我>' });
   });
 
+  it('早先收录、还没有窗口记录的 owner 私聊：写附加目录时建上窗口的记录，之后的消息照常改显示名、目录留着', async () => {
+    const { sm, host, inbound } = await setup({
+      owners: OWNERS,
+      stored: { [OWNER_PRIVATE]: room(OWNER_PRIVATE, 'private', false, '30001', '10000') },
+    });
+    const updated: string[] = [];
+    host.events.use.on('session:updated', session => void updated.push(session.id));
+    const window = { kind: 'window', key: 'onebot:private:30001', extraRoots: ['/zz-notes'] };
+
+    await sm.setExtraRoots(OWNER_PRIVATE, ['/zz-notes']);
+    expect(sm.getPlace(window.key)).toEqual({ ...window, name: window.key });
+    expect(updated).toEqual([OWNER_PRIVATE]);
+
+    await inbound({
+      sessionId: OWNER_PRIVATE,
+      platform: 'onebot',
+      sessionType: 'private',
+      userId: '30001',
+      nickname: '<我>',
+    });
+    await expect.poll(() => sm.getPlace(window.key)).toEqual({ ...window, name: '<我>' });
+  });
+
   it('房间建档时建窗口的记录：显示名取群名或对方昵称，改名后跟着更新；owner 的 IM 私聊一样建', async () => {
     const { sm, inbound } = await setup({ owners: OWNERS });
     await inbound({
@@ -599,9 +622,8 @@ describe('工作区', () => {
     await expect(sm.addWorktree(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
     await expect(sm.setCurrentDir(mine.id, dir)).rejects.toThrow('目录不是绝对路径');
     expect(sm.listWorkspaces()).toEqual([{ id: 'default' }]);
-    for (const field of ['extraRoots', 'worktrees', 'currentDir']) {
-      expect(sm.getSession(mine.id), field).not.toHaveProperty(field);
-    }
+    for (const field of ['worktrees', 'currentDir']) expect(sm.getSession(mine.id), field).not.toHaveProperty(field);
+    expect(sm.getPlace(sm.placeOf(mine.id).key)).not.toHaveProperty('extraRoots');
   });
 
   it('没有会话的工作区：取消登记不等停机也落盘', async () => {

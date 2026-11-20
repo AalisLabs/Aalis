@@ -125,7 +125,7 @@ export function createSessions(deps: SessionDeps) {
     return root;
   };
 
-  /** 认会话，连同它的根会话（附加目录记在根会话上）：某一级父会话不在表里的，按没有这个会话回 */
+  /** 认会话，连同它的根会话（附加目录记在根会话所在的场所上）：某一级父会话不在表里的，按没有这个会话回 */
   const requireRooted = (id: string) => {
     if (!rootSessionOf(requireSession(id), sm.getSession.bind(sm))) throw failure('not-found', t('noSession', { id }));
   };
@@ -211,10 +211,11 @@ export function createSessions(deps: SessionDeps) {
     };
   }
 
-  /** 补上主目录与附加目录：附加目录是根会话的字段，子会话随根会话，只有根会话带；触及服务不在时不带 */
+  /** 补上主目录与附加目录：附加目录记在会话所在的场所上，子会话随根会话，只有根会话带；触及服务不在时不带 */
   function withDirs(summary: SessionSummary, info: SessionInfo): SessionSummary {
     if (info.parentId !== undefined || !deps.reach.present) return summary;
-    return { ...summary, dirs: { home: deps.reach.use.homeOf(info.id), extra: info.extraRoots ?? [] } };
+    const extra = sm.getPlace(sm.placeOf(info.id).key)?.extraRoots ?? [];
+    return { ...summary, dirs: { home: deps.reach.use.homeOf(info.id), extra } };
   }
 
   function summarize(info: SessionInfo, tasks: ReadonlyMap<string, number> = deps.runningTasks()): SessionSummary {
@@ -375,7 +376,7 @@ export function createSessions(deps: SessionDeps) {
   }
 
   /**
-   * 增删会话的附加目录经触及服务（与 /add-dir、/remove-dir 同一份：判、写、比都在它那里，子会话的 id 改的是根会话）；
+   * 增删会话的附加目录经触及服务（与 /add-dir、/remove-dir 同一份：判、写、比都在它那里，改的是会话所在场所的那一份）；
    * 不在时回 unsupported
    */
   const dirsService = (): ReachService => {
@@ -529,7 +530,7 @@ export function createSessions(deps: SessionDeps) {
       }
       return {};
     },
-    // 改了的根会话经会话管理的 session:updated 推出摘要。判目录要读磁盘：没做成时再认一次会话，这期间它被删了的回 not-found
+    // 改了的经会话管理给场所里各根会话发的 session:updated 推出摘要。判目录要读磁盘：没做成时再认一次会话，这期间它被删了的回 not-found
     // （触及服务那边是记不上而抛错、交回目录不能用的原因，或没有对得上的那一条）
     'session/dirs/add': async ({ sessionId, path }) => {
       const service = dirsService();

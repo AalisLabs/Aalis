@@ -133,6 +133,7 @@ describe('「目录」对话框', () => {
   it('列出主目录与附加目录；移除调 session/dirs/remove、不另确认；推送来了新摘要，对话框与头部都跟着变', async () => {
     await open({ dirs: { home: HOME, extra: [NOTES] } }, { 'session/dirs/remove': () => ({}) });
     fireEvent.click(await findDirsButton());
+    expect(dialog().getByText('同一个工作区或聊天窗口里的会话共用这些目录')).toBeTruthy();
     expect(dialog().getByText(HOME)).toBeTruthy();
     expect(extraRows()).toEqual([NOTES]);
 

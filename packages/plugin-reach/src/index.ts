@@ -34,7 +34,7 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 //
 // 按一次工具调用签发凭据：主体取权限服务的 principalOf（类别为人亲手、这次调用的授权身份是 owner 的为 owner；续做与子任务的
 // 类别随发起它的那一轮），不挂在会话树上的子会话为 other，不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），
-// 附加目录与 worktree 取根会话上的记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时
+// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时
 // 按数据目录布局与真实路径算好；交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。
 // 主目录另经 homeOf 给出。另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给会话增删附加目录，并登记做这件事的
 // /add-dir 与 /remove-dir。
@@ -134,14 +134,18 @@ async function run(caps: Caps): Promise<void> {
     return false;
   }
 
-  /** 会话的主目录与根会话上的附加目录、worktree：子会话用根会话的，没有时为空 */
+  /**
+   * 会话的主目录、它所在场所的附加目录（同一个场所里的会话共用）与根会话上的 worktree：子会话随根会话；找不到根会话的
+   * （不在会话表里、父会话链断了或成环）附加目录与 worktree 都为空
+   */
   function dirsOf(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
-    return { home: service.homeOf(sessionId), extraRoots: root?.extraRoots ?? [], worktrees: root?.worktrees ?? [] };
+    const extraRoots = (root && sm.getPlace(sm.placeOf(root.id).key)?.extraRoots) ?? [];
+    return { home: service.homeOf(sessionId), extraRoots, worktrees: root?.worktrees ?? [] };
   }
 
   /**
-   * 一个会话的触及，返回每次调用都重算的函数：主目录、根会话的附加目录与 worktree、它们所在仓库的 git 目录（按磁盘找，异步）
+   * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、根会话的 worktree、它们所在仓库的 git 目录（按磁盘找，异步）
    * 在这里取好。git 目录对主目录、每个附加目录与 worktree 都找，往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，
    * 数据目录在某个仓库里时（源码形态的部署）再往上会找到那个仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，
    * 找到的是它自己的
@@ -170,7 +174,7 @@ async function run(caps: Caps): Promise<void> {
   const service: ReachService = {
     async forCall(call) {
       // 这一轮的主体：权限服务不在时是 other。不挂在会话树上的子会话同样是 other：会话管理对它给默认工作区（或建回来的
-      // 那一条的场所），主目录与附加目录都不是它这棵会话树的
+      // 那一条的场所），按它算的场所不一定是它这棵会话树的
       const session = sm.getSession(call.sessionId);
       const orphaned = session !== undefined && detached(session);
       const principal = caps.authority.present && !orphaned ? caps.authority.use.principalOf(call) : 'other';
@@ -201,7 +205,7 @@ async function run(caps: Caps): Promise<void> {
     async addDir(sessionId, given) {
       const check = await checkWorkDir(given, await workDirs());
       if ('refusal' in check) return check;
-      // 从读根会话此刻的目录到写入不再等待（会话管理在第一次等待之前就改好了值）：同时来的几次里，后判的看得到先写的
+      // 从读场所与根会话此刻的目录到写入不再等待（会话管理在第一次等待之前就改好了值）：同时来的几次里，后判的看得到先写的
       const { home, extraRoots, worktrees } = dirsOf(sessionId);
       const refusal = overlapRefusal(check.path, [home, ...extraRoots, ...worktrees], lists.platform);
       if (refusal) return { refusal };
@@ -232,7 +236,8 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 增删根会话的附加目录：在哪个会话里敲就改哪个会话，子会话里改的是根会话。门槛按 restricted 交给执行守卫，不另判 owner
+  // 增删附加目录：在哪个会话里敲，改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛按 restricted
+  // 交给执行守卫，不另判 owner
   caps.commands.use
     .command('add-dir [path]', t('addDirDescription'), { visibility: 'restricted' })
     .argument('path', t('dirArgument'))
@@ -245,7 +250,7 @@ async function run(caps: Caps): Promise<void> {
           ? t('dirsListed', { home: word(home), extra: extraRoots.map(word) })
           : t('dirsListedNone', { home: word(home) });
       }
-      // 会话管理还没收录的会话先按 id 建档，再记到它上面
+      // 会话管理还没收录的会话先按 id 建档，目录记到它所在的场所上（空记录的场所是默认工作区）
       if (!sm.getSession(sessionId)) await sm.ensureSession(sessionId);
       const check = await service.addDir(sessionId, String(given));
       return 'refusal' in check ? check.refusal : t('dirAdded', { path: check.path });

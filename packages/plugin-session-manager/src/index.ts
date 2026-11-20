@@ -110,7 +110,7 @@ type TurnOutcome = HookContextMap['agent:turn:after']['outcome'];
 /** IM 房间收录按原生入站记下的来源字段，与收录之前解析到的接管它的适配器实例（没有适配器认领时不带） */
 type RoomOrigin = Required<Pick<SessionInfo, 'originPlatform' | 'originChat'>> & Pick<SessionInfo, 'originInstance'>;
 
-/** 场所记录：显示名、插件的扩展元数据与项目工作区的目录 */
+/** 场所记录：显示名、插件的扩展元数据、附加目录与项目工作区的目录 */
 interface PlaceRecord extends PlaceInfo {
   /** 目录的真实路径：只有项目工作区带 */
   root?: string;
@@ -448,8 +448,13 @@ class SessionManager implements SessionManagerService {
       record.updatedAt = Date.now();
     } else return;
     this.markDirty();
+    await this.announcePlace(place.key);
+  }
+
+  /** 场所记录上会话摘要用到的东西变了（显示名、附加目录）：给场所是它的根会话各发一次 session:updated */
+  private async announcePlace(key: string): Promise<void> {
     for (const session of [...this.sessions.values()]) {
-      if (!session.parentId && this.placeOf(session.id).key === place.key) {
+      if (!session.parentId && this.placeOf(session.id).key === key) {
         await this.caps.events.use.emit('session:updated', session);
       }
     }
@@ -863,11 +868,16 @@ class SessionManager implements SessionManagerService {
 
   async setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void> {
     for (const dir of extraRoots) requireDir(dir);
-    const root = this.rootOf(sessionId);
-    if (extraRoots.length > 0) root.extraRoots = [...extraRoots];
-    else delete root.extraRoots;
+    const place = this.placeOf(this.rootOf(sessionId).id);
+    const { key } = place;
+    // 窗口的记录到它的第一条原生入站才建，这之前要记的先建上（显示名同那时没有名字的缺省）；工作区的键都有记录
+    const record = this.places.get(key) ?? newPlace(place, key);
+    this.places.set(key, record);
+    if (extraRoots.length > 0) record.extraRoots = [...extraRoots];
+    else delete record.extraRoots;
+    record.updatedAt = Date.now();
     this.markDirty();
-    await this.caps.events.use.emit('session:updated', root);
+    await this.announcePlace(key);
   }
 
   async addWorktree(sessionId: string, path: string): Promise<void> {
@@ -879,7 +889,7 @@ class SessionManager implements SessionManagerService {
     await this.caps.events.use.emit('session:updated', root);
   }
 
-  /** 会话树的根会话：附加目录与 worktree 记在它上面。会话不存在或父会话链断了时抛错 */
+  /** 会话树的根会话：场所按它算，worktree 记在它上面。会话不存在或父会话链断了时抛错 */
   private rootOf(sessionId: string): SessionInfo {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error(`会话不存在: ${sessionId}`);
@@ -1197,8 +1207,14 @@ function newPlace(place: SessionPlace, name?: string, root?: string): PlaceRecor
   return { ...place, name, ...(root === undefined ? {} : { root }), createdAt: now, updatedAt: now };
 }
 
-function placeInfo({ kind, key, name, metadata }: PlaceRecord): PlaceInfo {
-  return { kind, key, name, ...(metadata === undefined ? {} : { metadata }) };
+function placeInfo({ kind, key, name, metadata, extraRoots }: PlaceRecord): PlaceInfo {
+  return {
+    kind,
+    key,
+    name,
+    ...(metadata === undefined ? {} : { metadata }),
+    ...(extraRoots === undefined ? {} : { extraRoots }),
+  };
 }
 
 function workspaceInfo({ key, name, root }: PlaceRecord): WorkspaceInfo {
@@ -1252,7 +1268,6 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
     isText(value.targetId) &&
     (value.selfId === undefined || isText(value.selfId)),
   workspace: isText,
-  extraRoots: isDirList,
   worktrees: isDirList,
   currentDir: isDir,
   originInstance: isText,
@@ -1292,7 +1307,7 @@ function storedSession(
 
 /**
  * 读回的场所记录：必填字段不对（含类别与键对不上：工作区的键以 `workspace:` 开头，窗口的不是；项目工作区没有目录或目录不是
- * 绝对路径）时回这个字段名，整条不载入；可选的名字（默认工作区没有）、metadata 类型不对时去掉它。目录只有项目工作区带：
+ * 绝对路径）时回这个字段名，整条不载入；可选的名字（默认工作区没有）、metadata 类型不对时去掉它，附加目录类型不对或里面有不是绝对路径的同样去掉。目录只有项目工作区带：
  * 窗口与默认工作区的记录带着目录的去掉它
  */
 function storedPlace(
@@ -1317,6 +1332,7 @@ function storedPlace(
     ...(record.name !== undefined && !isText(record.name) ? ['name'] : []),
     ...(!project && record.root !== undefined ? ['root'] : []),
     ...(record.metadata !== undefined && !isRecord(record.metadata) ? ['metadata'] : []),
+    ...(record.extraRoots !== undefined && !isDirList(record.extraRoots) ? ['extraRoots'] : []),
   ];
   for (const field of dropped) delete record[field];
   return { record: record as unknown as PlaceRecord, dropped };

@@ -102,7 +102,7 @@ interface SessionSummary {
   account?: string;           // 房间：根会话聊天窗口记下的机器人账号（originChat.selfId）
   chat?: { type: string; multiParty: boolean };  // 根会话的聊天窗口：平台类型名（平台自定，界面原样显示）与多方标记；IM 的群与私聊才有
   place?: { key: string; kind: 'window' | 'workspace'; name: string };  // 根会话的场所：场所键、类别与显示名；根会话是空记录时没有
-  dirs?: { home: string; extra: string[] };  // 这个会话的目录：主目录与附加目录（附加目录是真实路径）；只有根会话带，触及服务不在时没有
+  dirs?: { home: string; extra: string[] };  // 这个会话的目录：主目录与附加目录（真实路径，记在会话所在的场所上）；只有根会话带，触及服务不在时没有
   createdAt: number;
   updatedAt: number;          // 最后活动：会话档案最近一次变化
   lastReplyAt?: number;       // 她最近一次开口（回合结局为 replied）
@@ -173,9 +173,9 @@ interface WorkspaceGroup {
 
 ### 会话的目录
 
-- **摘要**：根会话的摘要带 `dirs`：`home` 是主目录，即它所属场所的文件夹（按此刻的场所现算，取触及服务的 `homeOf`，见 [api-reach](./api-reach.md#服务)），`extra` 是根会话的附加目录（真实路径，没有时是空列表）。子会话不带：附加目录是根会话的字段，子会话随根会话。触及服务不在时都不带。
-- **增删**：`session/dirs/add` 的 `path` 是人给的写法（绝对路径，或 `~` 开头），交给触及服务的 `addDir`：判了就记到根会话上（判法见 [api-reach](./api-reach.md#目录的判法)），不能用的回 `invalidParams`，消息就是它给的原因。`session/dirs/remove` 交给触及服务的 `removeDir`（怎么认同一个目录见 api-reach），没有对得上的回 `invalidParams`。给子会话的 id 改的是根会话。触及服务不在时两个都回 `unsupported`，没有这个会话回 `not-found`。
-- **推送**：改了的根会话照常经 `sessions/changed` 推出摘要，带最新的 `dirs`，不另有推送。触及服务上线或下线时摘要多出或少掉 `dirs`，客户端收到 `features/changed` 不必重取列表：服务端给 watch 的连接把有连接订阅着的会话的摘要重推一遍；之后再订阅别的会话，快照里就是最新的摘要。
+- **摘要**：根会话的摘要带 `dirs`：`home` 是主目录，即它所属场所的文件夹（按此刻的场所现算，取触及服务的 `homeOf`，见 [api-reach](./api-reach.md#服务)），`extra` 是会话所在场所的附加目录（真实路径，没有时是空列表），同一个场所里的会话共用。子会话不带，随根会话。触及服务不在时都不带。
+- **增删**：`session/dirs/add` 的 `path` 是人给的写法（绝对路径，或 `~` 开头），交给触及服务的 `addDir`：判了就记到会话所在的场所上（判法见 [api-reach](./api-reach.md#目录的判法)），不能用的回 `invalidParams`，消息就是它给的原因。`session/dirs/remove` 交给触及服务的 `removeDir`（怎么认同一个目录见 api-reach），没有对得上的回 `invalidParams`。改的是会话所在场所的那一份，给子会话的 id 同样。触及服务不在时两个都回 `unsupported`，没有这个会话回 `not-found`。
+- **推送**：一处改了，这个场所里各根会话照常经 `sessions/changed` 推出摘要，带最新的 `dirs`，不另有推送。触及服务上线或下线时摘要多出或少掉 `dirs`，客户端收到 `features/changed` 不必重取列表：服务端给 watch 的连接把有连接订阅着的会话的摘要重推一遍；之后再订阅别的会话，快照里就是最新的摘要。
 
 ### 完成未读
 

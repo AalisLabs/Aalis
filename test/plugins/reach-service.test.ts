@@ -15,6 +15,7 @@ import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/s
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
 import {
+  dir,
   OWNER_QQ,
   OWNER_TURN,
   ownerTurn,
@@ -31,7 +32,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及服务：按一次工具调用签发凭据。主体取权限服务的 principalOf，主目录是场所的文件夹（按会话管理里的场所现算，不建），
-// 附加目录与 worktree 取根会话上的记录，档位固定为工作区档、越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，
+// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位固定为工作区档、越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，
 // 主体按这次调用的授权身份；找不到根会话的子会话没有本地效果；本会话临时区按需建、随会话删、定期清扫。
 // ════════════════════════════════════════════════════════════
 
@@ -242,6 +243,18 @@ function gitRepo(dir: string, worktreeAt?: string): string {
 }
 
 describe('主目录、附加目录与档位', () => {
+  it('不在会话表里的会话没有附加目录：默认工作区记着附加目录时，它签发的凭据不带它们', async () => {
+    const { host, svc } = await start();
+    const sm = host.sessionManager.use;
+    const extra = dir(join(dirs.base, 'code', 'shared'));
+    const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
+    expect(await svc.addDir(webui, extra)).toEqual({ path: extra });
+    expect((await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.txt'))).toBe(true);
+    // 不在会话表里的会话按 placeOf 也是默认工作区，但没有根会话：不取这一份
+    const cred = await svc.forCall({ ...ownerTurn('zz-not-in-table'), ...OWNER_TURN });
+    expect(cred.allows('write', join(extra, 'a.txt'))).toBe(false);
+  });
+
   it('主目录（homeOf）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
     const { host, paths, sm, svc, webui } = await start();
     const GROUP_B = 'onebot:20000:group:20001';
@@ -421,7 +434,7 @@ describe('主目录、附加目录与档位', () => {
     });
   });
 
-  it('附加目录与 worktree（不在项目工作区里的会话也一样）：可写，它们所在仓库的 git 目录也可写、落点要问；子会话按根会话的', async () => {
+  it('附加目录与 worktree（不在项目工作区里的会话也一样）：可写，它们所在仓库的 git 目录也可写、落点要问；子会话按根会话的；同一个场所里的另一个会话共用附加目录、不带 worktree', async () => {
     const { sm, svc, webui } = await start();
     // 附加目录是仓库里的一个子目录：仓库的 git 目录在它外面
     const notes = join(dirs.base, 'code', 'notes');
@@ -443,10 +456,14 @@ describe('主目录、附加目录与档位', () => {
     expect(cred.allows('write', join(main, 'src', 'a.ts')), '仓库的主工作树').toBe(false);
 
     const fromChild = await svc.forCall(ownerTurn((await sm.createChildSession(webui, {})).id));
-    expect(fromChild.allows('write', join(docs, 'a.md')), '子会话：根会话的附加目录').toBe(true);
+    expect(fromChild.allows('write', join(docs, 'a.md')), '子会话：根会话所在场所的附加目录').toBe(true);
     expect(fromChild.allows('write', join(wt, 'src', 'a.ts')), '子会话：根会话的 worktree').toBe(true);
     expect(fromChild.allows('write', join(notesGit, 'objects', 'ab')), '子会话：附加目录所在仓库').toBe(true);
     expect(fromChild.allows('write', join(common, 'objects', 'ab')), '子会话：worktree 所在仓库').toBe(true);
+
+    const beside = await svc.forCall(ownerTurn((await sm.createSession({ name: 'x' }, { createdFrom: 'webui' })).id));
+    expect(beside.allows('write', join(docs, 'a.md')), '另一个会话：场所的附加目录').toBe(true);
+    expect(beside.allows('write', join(wt, 'src', 'a.ts')), '另一个会话：不带别的根会话的 worktree').toBe(false);
   });
 
   it('项目工作区登记在一个 worktree 上：仓库的 git 目录可写、落点要问，仓库的其他 worktree 不可写', async () => {

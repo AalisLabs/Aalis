@@ -40,7 +40,6 @@ interface SessionInfo {
   originPlatform?: string;         // 出生平台：IM 房间建档时记下；只有房间的根会话带
   originChat?: OriginChat;         // 聊天窗口：与出生平台同时记下
   workspace?: string;              // 所属工作区的 id（不带 workspace: 前缀）；缺省即默认工作区。只有根会话带
-  extraRoots?: string[];           // 附加可写目录（真实路径）：只有根会话带，没有时不写
   worktrees?: string[];            // 本会话树经宿主建的 worktree（真实路径）：只有根会话带，没有时不写
   currentDir?: string;             // 当前目录：每个会话各带一份，没有值时为场所的主目录
   originInstance?: string;         // 有出生平台的房间：接管它的平台适配器的插件实例 id；只供列表分组
@@ -65,9 +64,10 @@ function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdA
 - 来源字段 `originPlatform` 与 `originChat`：会话表里还没有记录的会话收到第一条原生入站（不带 `source`、不是子会话）时，参考实现在 `recordInbound` 里按这条消息记下（出生平台取消息的平台，聊天窗口经 api-gateway 的 `chatScopeOf` 按这个平台的类型声明解析），之后不变。只有 IM 房间的根会话带，子会话按根会话取（`rootSessionOf`）。按 ID 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录建档时不带，没有创建来源的根会话由之后第一条归消息平台的适配器管的原生入站补记；认领这个 ID 的平台不止一个时判不出它是谁的窗口，不收录、不补记。读表时缺这两个字段的记录按没有出生平台，运行时不从 ID 推。
 - 创建来源 `createdFrom`：建这个会话的审批面的登记名，经专用参数写（`createSession` 的第二个参数、`ensureSession` 的第三个参数，类型 `SessionCreation`），只有会话服务（owner 连接的 `session/create`，写这条连接所在审批面的登记名）与终端（写 `cli`）传。建档时写；`ensureSession` 碰上既没有创建来源、也没有出生平台的已有记录（按 ID 兜底建档留下的空记录）时补写，随这次更新落盘、发 `session:updated`，其余已有记录不改。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，子会话按根会话取。
 - 所属工作区 `workspace`：只在建档时经 `SessionCreation` 写，只用于根会话，子会话随根会话。`workspace` 是工作区的 id，须有记录（没有时抛错）；不带或带 `default` 即默认工作区，不记。
-- 附加目录 `extraRoots` 与 worktree `worktrees`：任何根会话都有（真实路径，由调用方校验），没有时不写。建档不写，只经 `setExtraRoots`（整份替换，给空列表即去掉）与 `addWorktree`（已记过的不重复记）改；子会话里调用也写到根会话上，由根会话发 `session:updated`。会话不存在、找不到根会话（父会话链断了）、给的目录里有不是绝对路径的时抛错。`setExtraRoots` 的新值在第一次等待之前就改好：读了根会话的附加目录、不等待就调它的，中间插不进别的改动。
+- worktree `worktrees`：任何根会话都有（真实路径，由调用方校验），没有时不写。建档不写，只经 `addWorktree`（已记过的不重复记）改；子会话里调用也写到根会话上，由根会话发 `session:updated`。会话不存在、找不到根会话（父会话链断了）、给的目录不是绝对路径时抛错。
+- 附加目录 `extraRoots`：记在场所记录上（`PlaceInfo.extraRoots`，真实路径，由调用方校验，没有时不写），同一个场所里的会话共用。只经 `setExtraRoots(sessionId, 目录)` 改：整份替换这个会话所在场所的那一份（子会话随根会话），给空列表即去掉，给场所是它的根会话各发一次 `session:updated`；窗口还没有场所记录时建上（显示名先用场所键）。会话不存在、找不到根会话、给的目录里有不是绝对路径的时抛错。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动。
 - 当前目录 `currentDir`：建档不写，没有值即场所的主目录；子会话建时取父会话此刻的值，之后各改各的。只经 `setCurrentDir` 改，全部会话都有；会话不存在、给的不是绝对路径时抛错。
-- 所属工作区、附加目录、worktree 与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除。
+- 所属工作区、worktree 与当前目录随会话表持久化，任何清空都不清，删除会话时随记录删除。附加目录随场所记录持久化：删会话不动它，取消登记工作区时随记录删除。
 
 `createSession`、`createChildSession`、`ensureSession` 的会话字段参数里带上这几项一律丢弃。`kind` 由 session-manager 按 `parentId` 与出生平台推出，新建、建档、补记与加载时覆盖写入，调用方传的值与存储里的旧值都不采信；参数类型里同样没有它们，也没有下面四个由 session-manager 写入的字段。
 
@@ -140,6 +140,7 @@ interface SessionPlace {
 interface PlaceInfo extends SessionPlace {
   name?: string;                  // 显示名；默认工作区没有，显示经 placeLabel。工作区的目录经 WorkspaceInfo 取
   metadata?: Record<string, unknown>;  // 插件按场所存的数据，经 updatePlace 合并式改，随场所记录落盘
+  extraRoots?: string[];               // 附加可写目录（真实路径）：这个场所里的会话共用，只经 setExtraRoots 改
 }
 interface WorkspaceInfo {
   id: string;                     // 默认工作区为 default
@@ -155,7 +156,7 @@ function placeLabel(place: Pick<PlaceInfo, 'name'>): string | TextRef;
 1. 有出生平台的为窗口，owner 自己的 IM 私聊也一样：键由 api-gateway 的 `windowKey` 拼出，不含机器人账号，同一个群里两个账号的会话是同一个窗口。聊天窗口缺失（读表时类型不对被去掉）或目标为空的坏数据同样为窗口，键里缺的段按空串拼，日志点名一次，不落进默认工作区：owner 给工作区设的值不会套到房间上。
 2. 没有出生平台的按根会话记下的工作区：有值的为 `workspace:<id>`；没有的为默认工作区——WebUI 与终端在默认工作区建的会话、没有发起会话的内部会话（`mcp-server`、编排、定时任务）、按 ID 建档且还没补记来源字段的会话，以及会话表里没有的 ID。记下的工作区没有记录（坏数据）时按默认工作区，日志点名。
 
-场所记录 `{ key, kind, name?, root?, metadata?, createdAt, updatedAt }` 存在记忆后端元数据的 `places` 命名空间，与会话表一同跟随选中的记忆后端加载与写回。`listPlaces()` 列出全部场所记录（默认工作区在前，其余按键排）；`updatePlace(key, { metadata })` 合并式改 `metadata`（顶层键整键替换），没有这个键的记录时抛错。默认工作区的记录在激活时补上；窗口的记录在 IM 房间建档或补记来源字段时建，显示名取群名或对方昵称，随出生平台的入站更新；删除会话不删场所，同一窗口换了会话照样取到它的数据（如场所层的设置）。窗口场所不提供删除。
+场所记录 `{ key, kind, name?, root?, metadata?, extraRoots?, createdAt, updatedAt }` 存在记忆后端元数据的 `places` 命名空间，与会话表一同跟随选中的记忆后端加载与写回。`listPlaces()` 列出全部场所记录（默认工作区在前，其余按键排）；`updatePlace(key, { metadata })` 合并式改 `metadata`（顶层键整键替换），没有这个键的记录时抛错。默认工作区的记录在激活时补上；窗口的记录在 IM 房间建档或补记来源字段时建，显示名取群名或对方昵称，随出生平台的入站更新，这之前写附加目录的先建上（显示名先用场所键）；删除会话不删场所，同一窗口换了会话照样取到它的数据（如场所层的设置）。窗口场所不提供删除。
 
 场所有文件夹，会话的主目录就是它（现算、不存，子会话随根会话；按 ID 兜底建档、后来补记成房间的，随补记之后的场所）：窗口是 `<places>/<平台段>/<类型段>/<目标段>`（三段由 api-gateway 的 `windowDirSegments` 按窗口键转义），默认工作区是 `HostPaths.workspace`，项目工作区是登记时记下的目录。会话管理只给场所，主目录由用到它的一方按场所算（触及，见 [plugin-reach](../plugins/plugin-reach.md)）；窗口的文件夹不随建会话、收入站建出。
 
@@ -185,7 +186,7 @@ interface SessionManagerService {
   completeSession(id: string, result?: string): Promise<void>;
 
   setCurrentDir(sessionId: string, dir: string): Promise<void>;                    // 这个会话自己的当前目录
-  setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;  // 写到根会话上
+  setExtraRoots(sessionId: string, extraRoots: readonly string[]): Promise<void>;  // 写到会话所在的场所上
   addWorktree(sessionId: string, path: string): Promise<void>;                     // 写到根会话上
 
   placeOf(sessionId: string): SessionPlace;

@@ -412,6 +412,7 @@ export default defineLocale<Source>()({
   homeDir: 'Home directory',
   extraDirs: 'Extra directories',
   noExtraDirs: 'No extra directories',
+  extraDirsShared: 'Shared by every session in this workspace or chat window',
   removeExtraDir: 'Remove extra directory {path}',
   removeExtraDirOf: 'Remove extra directory “{path}”',
   addExtraDirOf: 'Add extra directory “{path}”',

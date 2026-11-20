@@ -12,8 +12,9 @@ export default defineLocale<Source>()({
   dirHoldsProtected: '{path} contains a protected entry ({inner}); the scope is too broad',
   dirOverlaps: '{path} overlaps the home directory, an extra directory or a worktree of this session ({other})',
   addDirDescription:
-    'Add an extra directory to this session. Without a path, lists the home directory and the extra directories',
-  removeDirDescription: 'Remove an extra directory from this session. Write the path as /add-dir lists it',
+    'Add a shared extra directory. It is recorded on the workspace or chat window this session is in and every session there shares it; without a path, lists the home directory and the extra directories',
+  removeDirDescription:
+    'Remove a shared extra directory. It goes from the workspace or chat window this session is in, for every session there; write the path as /add-dir lists it',
   dirArgument:
     'Directory: an absolute path, or a path starting with ~. It is one word: quote the whole path when a name has whitespace',
   dirsListed: 'Home directory: {home}\nExtra directories:\n{extra, lines}',

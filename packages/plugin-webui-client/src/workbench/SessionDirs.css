@@ -32,3 +32,11 @@
   flex: 1;
   min-width: 0;
 }
+
+/* 附加目录下面的一句说明：这一份是场所里的会话共用的 */
+.dirs-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  color: var(--color-text-3);
+}

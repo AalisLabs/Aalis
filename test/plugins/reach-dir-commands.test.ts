@@ -24,8 +24,8 @@ import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// /add-dir 与 /remove-dir 由触及插件登记，门槛是 restricted（2 级，默认只有 owner）：在哪个会话里敲就改哪个会话，写到根会话的
-// 附加目录上。/add-dir 经触及服务的 addDir 判了再写，不过就回原因、不写；/remove-dir 经 removeDir 按同一个目录找记下的那条。
+// /add-dir 与 /remove-dir 由触及插件登记，门槛是 restricted（2 级，默认只有 owner）：在哪个会话里敲，改的是它所在场所的
+// 附加目录（那里的会话共用）。/add-dir 经触及服务的 addDir 判了再写，不过就回原因、不写；/remove-dir 经 removeDir 按同一个目录找记下的那条。
 // 加了之后签发的凭据在工作区档可写这个目录。
 // ════════════════════════════════════════════════════════════
 
@@ -75,14 +75,15 @@ async function start() {
       }),
     );
   };
-  const extraOf = (sessionId: string) => sm.getSession(sessionId)?.extraRoots;
+  /** 会话所在场所记着的附加目录 */
+  const extraOf = (sessionId: string) => sm.getPlace(sm.placeOf(sessionId).key)?.extraRoots;
   const setLevel = (who: { platform: string; userId: string }, level: number) =>
     bound.authority.use.setUserLevel(who, level);
   return { host, paths, sm, run, extraOf, setLevel, svc: host.reach.use };
 }
 
 describe('/add-dir', () => {
-  it('owner 在群、私聊、WebUI 建的会话、终端建的会话里加：写进根会话的附加目录（真实路径），回话带真实路径；子会话里加写到根会话上', async () => {
+  it('owner 在群、私聊、WebUI 建的会话里加：写进会话所在场所的附加目录（真实路径），回话带真实路径；同一个工作区里终端建的会话用的是同一份；子会话里加写到根会话所在的场所上', async () => {
     const real = dir(join(dirs.base, 'code', 'proj'));
     const link = join(dirs.base, 'proj-link');
     symlinkSync(real, link);
@@ -94,18 +95,20 @@ describe('/add-dir', () => {
       [GROUP, OWNER_IM],
       [OWNER_DM, OWNER_IM],
       [webui, OWNER_TURN],
-      ['cli-default', { platform: 'cli', userId: 'console' }],
     ];
     for (const [sessionId, who] of rooms) {
       expect(await run(who, sessionId, `add-dir ${link}`), sessionId).toBe(`已添加附加目录 ${real}`);
       expect(extraOf(sessionId), sessionId).toEqual([real]);
     }
+    // 终端建的会话与 WebUI 建的同在默认工作区：加过的那一份它也有，再加一遍是重叠
+    expect(extraOf('cli-default')).toEqual([real]);
+    expect(await run({ platform: 'cli', userId: 'console' }, 'cli-default', `add-dir ${link}`)).toContain('重叠');
 
     const project = await projectSession(sm, dir(join(dirs.base, 'code', 'main')));
     const child = (await sm.createChildSession(project, {})).id;
     expect(await run(OWNER_TURN, child, `add-dir ${real}`)).toBe(`已添加附加目录 ${real}`);
     expect(extraOf(project)).toEqual([real]);
-    expect(extraOf(child), '子会话上不记').toBeUndefined();
+    expect(extraOf(child), '子会话随根会话的场所').toEqual([real]);
   });
 
   it('门槛：1 级的敲 /add-dir、/remove-dir 被拒，附加目录不变；2 级的能加能去', async () => {
@@ -144,21 +147,21 @@ describe('/add-dir', () => {
     const a = dir(join(dirs.base, 'code', 'a'));
     const sub = dir(join(a, 'sub'));
     const { sm, run, extraOf } = await start();
-    const [same, nested] = await Promise.all(
-      ['same', 'nested'].map(async name => (await sm.createSession({ name }, { createdFrom: 'webui' })).id),
-    );
+    // 两个会话各在一个工作区，附加目录各是各的
+    const same = (await sm.createSession({ name: 'same' }, { createdFrom: 'webui' })).id;
+    const nested = await projectSession(sm, dir(join(dirs.base, 'code', 'other')));
     const replies = await Promise.all([
       run(OWNER_TURN, same, `add-dir ${a}`),
       run(OWNER_TURN, same, `add-dir ${a}`),
       run(OWNER_TURN, nested, `add-dir ${a}`),
       run(OWNER_TURN, nested, `add-dir ${sub}`),
     ]);
-    // 每个会话只有一次回「已添加」：回了已添加的都在记录里
+    // 每个工作区只有一次回「已添加」：回了已添加的都在记录里
     const added = replies.filter(reply => reply.startsWith('已添加附加目录'));
     expect([extraOf(same), extraOf(nested)?.length, added.length]).toEqual([[a], 1, 2]);
   });
 
-  it('还没收录进会话表的会话里敲：先按 id 建档，再记到它上面', async () => {
+  it('还没收录进会话表的会话里敲：先按 id 建档，目录记到它所在的场所上（空记录的场所是默认工作区）', async () => {
     const proj = dir(join(dirs.base, 'code', 'p'));
     const { run, extraOf } = await start();
     const unlisted = 'onebot:10000:group:77777';
@@ -166,7 +169,7 @@ describe('/add-dir', () => {
     expect(extraOf(unlisted)).toEqual([proj]);
   });
 
-  it('不带参数：列出主目录与附加目录，没有附加目录时写「无」；子会话列根会话的', async () => {
+  it('不带参数：列出主目录与附加目录，没有附加目录时写「无」；子会话列根会话所在场所的', async () => {
     const [a, b] = ['a', 'b'].map(name => dir(join(dirs.base, 'code', name)));
     const { host, paths, sm, run } = await start();
     await recordRoom(host.events.use, GROUP);
@@ -300,7 +303,7 @@ describe('/remove-dir', () => {
       expect(await svc.addDir(webui, odd)).toEqual({ path: odd });
       rmSync(odd, { recursive: true });
       expect(await svc.removeDir(webui, odd)).toBe(odd);
-      expect(sm.getSession(webui)?.extraRoots).toBeUndefined();
+      expect(sm.getPlace(sm.placeOf(webui).key)?.extraRoots).toBeUndefined();
     },
   );
 
@@ -321,7 +324,7 @@ describe('/remove-dir', () => {
       if ('added' in result && result.added) expected.add(result.added);
       if ('removed' in result && result.removed) expected.delete(result.removed);
     }
-    expect(new Set(sm.getSession(webui)?.extraRoots ?? [])).toEqual(expected);
+    expect(new Set(sm.getPlace(sm.placeOf(webui).key)?.extraRoots ?? [])).toEqual(expected);
     expect(expected).toEqual(new Set(fresh));
   });
 
@@ -380,7 +383,18 @@ describe('/remove-dir', () => {
     );
   });
 
-  it('子会话里敲，去掉的是根会话的', async () => {
+  it('附加目录是场所里的会话共用的：一个会话里加的，同一个工作区的另一个会话列得出、去得掉', async () => {
+    const extra = dir(join(dirs.base, 'code', 'a'));
+    const { paths, sm, run, extraOf } = await start();
+    const one = (await sm.createSession({ name: 'one' }, { createdFrom: 'webui' })).id;
+    const two = (await sm.createSession({ name: 'two' }, { createdFrom: 'webui' })).id;
+    await run(OWNER_TURN, one, `add-dir ${extra}`);
+    expect(await run(OWNER_TURN, two, 'add-dir')).toBe(`主目录：${paths.workspace}\n附加目录：\n${extra}`);
+    expect(await run(OWNER_TURN, two, `remove-dir ${extra}`)).toBe(`已移除附加目录 ${extra}`);
+    expect(extraOf(one)).toBeUndefined();
+  });
+
+  it('子会话里敲，去掉的是它所在场所的', async () => {
     const extra = dir(join(dirs.base, 'code', 'a'));
     const { sm, run, extraOf } = await start();
     const project = await projectSession(sm, dir(join(dirs.base, 'code', 'main')));
