@@ -51,7 +51,7 @@ async function readHistory(args: Record<string, unknown>, stored = STORED) {
     getMessagesBySessionRange: async () => stored,
   } as never);
   await app.plugin(sessionTools);
-  await app.start();
+  await app.plugins.idle();
   const handler = handlers.get('session_get_history');
   if (!handler) throw new Error('session_get_history 未注册');
   return JSON.parse(

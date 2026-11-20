@@ -51,7 +51,6 @@ describe('plugin-cli 非 chat 视图的聊天区新消息提示', () => {
       // 在「TUI 根本没有启动」上变成对空帧的比对。
       const state = app.plugins.getPlugin(cliPlugin.name)?.state;
       if (state !== 'active') throw new Error(`plugin-cli 未激活（state=${state}）`);
-      await app.start();
       await settle();
       expect(lastFrame()).toContain('[LOGS]');
       expect(lastFrame()).not.toMatch(/CHAT\(\d+\)/);

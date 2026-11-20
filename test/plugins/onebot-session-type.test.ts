@@ -97,7 +97,6 @@ async function boot(protocol: 'v11' | 'v12') {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await app.start();
   await until(() => socket !== undefined && actions.includes(protocol === 'v11' ? 'get_login_info' : 'get_self_info'));
 
   const sm = host.sessionManager.use;

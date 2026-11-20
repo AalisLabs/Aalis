@@ -86,7 +86,6 @@ async function boot(protocol: Protocol, nicknames: Record<string, string> = {}) 
   });
   await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await app.start();
   await until(() => socket !== undefined && actions.includes(protocol === 'v11' ? 'get_login_info' : 'get_self_info'));
 
   function poke(userId: number, targetId: number, groupId?: number): void {

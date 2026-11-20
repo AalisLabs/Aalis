@@ -47,7 +47,6 @@ async function withEngine(startWall: number, fn: (h: Harness) => Promise<void> |
   await app.plugins.idle();
   if (app.plugins.getPlugin(cronEnginePlugin.name)?.state !== 'active')
     throw new Error('cron-engine 未激活，后面的 tick 断言会变成空转');
-  await app.start();
   const host = app.bind({ services });
   let wall = startWall;
   // 只假定时器 API：Date 留给下面的 spy 单独控制（setInterval 也假，@every 通道才数得出定时器）

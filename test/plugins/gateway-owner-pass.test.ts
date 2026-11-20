@@ -201,7 +201,6 @@ async function setup(opts: SetupOptions) {
     const state = app.plugins.getPlugin(def.name)?.state;
     if (state !== 'active') throw new Error(`${def.name} 未激活（state=${state}）`);
   }
-  await app.start();
 
   return {
     received,

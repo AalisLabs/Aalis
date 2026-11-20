@@ -150,7 +150,6 @@ describe('onebot 入站附件落进自己的子目录', () => {
       .filter(p => p.state !== 'active')
       .map(p => `${p.instanceId}: ${p.state}`);
     expect(inactive).toEqual([]);
-    await app.start();
     await until(() => socket !== undefined && actions.includes('get_login_info'));
 
     async function pushImage(): Promise<IncomingMessage> {

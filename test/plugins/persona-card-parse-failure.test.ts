@@ -97,7 +97,6 @@ describe('persona 坏角色卡的告警与守卫（真 fs）', () => {
 
   it('启动扫描跳过坏卡：可选人设只剩好卡', async () => {
     const svc = await bootPersona();
-    await app.start();
     expect(await svc.listModels?.()).toEqual(['zz-good']);
   });
 });

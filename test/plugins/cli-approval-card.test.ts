@@ -105,7 +105,6 @@ async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setu
     const s = app.plugins.getPlugin(name)?.state;
     if (s !== 'active') throw new Error(`${name} 未激活（state=${s}）`);
   }
-  await app.start();
   await settle();
 
   const inbound: string[] = [];

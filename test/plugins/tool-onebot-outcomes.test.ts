@@ -442,7 +442,6 @@ async function withAdapter(
     { definition: toolOnebot },
   ]);
   await app.plugins.idle();
-  await app.start();
   await until(() => actions.some(a => a.action === 'get_login_info'));
   const push = (event: Record<string, unknown>) =>
     socket?.send(JSON.stringify({ self_id: Number(SELF), time: 0, ...event }));

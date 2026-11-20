@@ -116,7 +116,6 @@ async function boot(replies: Record<string, unknown> = {}) {
   });
   await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await app.start();
   await expect.poll(() => actions.includes('get_login_info')).toBe(true);
   return {
     transcodes,

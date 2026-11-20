@@ -168,7 +168,6 @@ async function boot(
   if (opts.fileReader && app.plugins.getPlugin(fileReaderPlugin.name)?.state !== 'active') {
     throw new Error('文件读取未激活');
   }
-  await app.start();
   await until(() => actions.includes(protocol === 'v11' ? 'get_login_info' : 'get_self_info'));
   return {
     actions,

@@ -104,7 +104,6 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
       plugins: [sessionTools, toolOnebot],
     });
     apps.push(started.app);
-    await started.app.start();
     await started.app.plugins.idle();
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     return { call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, ctx) };
@@ -175,7 +174,6 @@ describe('onebot_recall_self 过规则', () => {
       plugins: [toolOnebot],
     });
     apps.push(started.app);
-    await started.app.start();
     await started.app.plugins.idle();
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     return { deleted, asked, call: (args: Record<string, unknown>) => recorder.call('onebot_recall_self', args, ctx) };
@@ -248,7 +246,6 @@ describe('onebot_get_forward_msg 过规则', () => {
       plugins: [toolOnebot],
     });
     apps.push(started.app);
-    await started.app.start();
     await started.app.plugins.idle();
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     return (id: string) => recorder.call('onebot_get_forward_msg', { id }, ctx);

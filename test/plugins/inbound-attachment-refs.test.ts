@@ -127,7 +127,6 @@ async function boot() {
   for (const p of [onebotPlugin, fileReaderPlugin, archivePlugin]) {
     if (app.plugins.getPlugin(p.name)?.state !== 'active') throw new Error(`${p.name} 未激活`);
   }
-  await app.start();
   await until(() => actions.includes('get_login_info'));
 
   /** 群友 30001 在群里发一条消息：经文件读取预处理、归档进这一轮，回预处理过的消息与归档的附件清单 */

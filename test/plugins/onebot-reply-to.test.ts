@@ -116,7 +116,6 @@ async function boot(protocol: 'v11' | 'v12') {
   });
   await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await app.start();
   await until(() => actions.some(a => a.action === (protocol === 'v11' ? 'get_login_info' : 'get_self_info')));
 
   return {

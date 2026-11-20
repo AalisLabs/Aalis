@@ -91,7 +91,6 @@ async function boot() {
   // 计数到不了阈值：没点名的消息一律吞掉，点名的记 immediate 放行
   await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 100 });
   await app.plugins.idle();
-  await app.start();
   for (const def of [personaPlugin, triggerPolicyPlugin]) {
     const state = app.plugins.getPlugin(def.name)?.state;
     if (state !== 'active') throw new Error(`${def.name} 未激活（state=${state}）`);

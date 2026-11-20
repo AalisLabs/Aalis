@@ -64,7 +64,6 @@ async function boot(
   if (cli) await app.plugin(cliPlugin, { startupView: 'chat' });
   await app.plugins.idle();
   if (cli && app.plugins.getPlugin(cliPlugin.name)?.state !== 'active') throw new Error('plugin-cli 未激活');
-  await app.start();
   await settle();
   const frame = () => {
     const all = writes.join('');

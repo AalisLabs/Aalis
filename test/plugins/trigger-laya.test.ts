@@ -1466,8 +1466,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
   });
 
   it('首次启动侧车进程前地址上已有侧车：不启动、直接用它（不需要 process 服务），记 warn；诊断报 warn 并说明怎么改由本插件托管', async () => {
-    const { app, send, logs, diagnose } = await setup({ laya: { sidecarDir: DIR } });
-    await app.start();
+    const { send, logs, diagnose } = await setup({ laya: { sidecarDir: DIR } });
     await vi.waitFor(() => expect(byLevel(logs, 'warn')).toHaveLength(1));
     expect(byLevel(logs, 'warn')[0]).toContain(
       '上已有侧车在运行（系统服务或手动启动的），本插件不启动侧车进程，直接使用它',
@@ -1484,8 +1483,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
 
   it('没有 process 服务：无法启动侧车进程，记一条 error、按后备判定、诊断报 error；服务装上后下一次重试照常启动侧车进程', async () => {
     sidecar.health = DOWN;
-    const { app, host, send, logs, diagnose } = await setup({ laya: { sidecarDir: DIR } });
-    await app.start();
+    const { host, send, logs, diagnose } = await setup({ laya: { sidecarDir: DIR } });
     await vi.waitFor(() => expect(byLevel(logs, 'error')).toHaveLength(1));
     expect(byLevel(logs, 'error')[0]).toBe(
       `[laya] 判定不可用（process 服务缺席，无法启动侧车进程，1s 后重启），${FALLBACK_TAIL}`,
@@ -1507,11 +1505,10 @@ describe('plugin-trigger-laya：托管侧车', () => {
 
   it('配置不合要求（目录不是绝对路径、地址不是 127.0.0.1）：记 error、不托管，按侧车地址照常判定，诊断报 warn', async () => {
     const proc = fakeProcess();
-    const { app, send, logs, diagnose } = await setup({
+    const { send, logs, diagnose } = await setup({
       laya: { sidecarDir: 'models/listener-sidecar' },
       process: proc.service,
     });
-    await app.start();
     expect(byLevel(logs, 'error')).toEqual([
       '[laya] 不托管侧车：sidecarDir 须为绝对路径（当前：models/listener-sidecar）',
     ]);
@@ -1524,7 +1521,6 @@ describe('plugin-trigger-laya：托管侧车', () => {
     });
 
     const other = await setup({ laya: { sidecarDir: DIR, endpoint: 'http://localhost:1' }, process: proc.service });
-    await other.app.start();
     expect(byLevel(other.logs, 'error')[0]).toContain('托管侧车时侧车地址须为 http://127.0.0.1:<端口>');
     expect(proc.children).toHaveLength(0);
   });

@@ -182,7 +182,6 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
-  await app.start();
   await until(() => actions.some(a => a.action === (protocol === 'v11' ? 'get_login_info' : 'get_self_info')));
 
   /** 发出的各条消息的消息段 */

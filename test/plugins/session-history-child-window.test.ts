@@ -36,7 +36,6 @@ async function setup() {
   } as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries([GROUP, PRIVATE].map(id => [id, storedRoom(id)]))) as never);
   await app.pluginAll([{ definition: sessionManagerPlugin }, { definition: sessionTools }]);
-  await app.start();
   await app.plugins.idle();
   const sm = host.sessionManager.use;
   return {

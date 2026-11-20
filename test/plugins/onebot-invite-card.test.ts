@@ -84,7 +84,6 @@ async function boot() {
   });
   await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  await app.start();
   await until(() => socket !== undefined);
 
   const send = (event: Record<string, unknown>) =>

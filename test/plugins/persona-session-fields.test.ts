@@ -69,7 +69,6 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
   ]);
   await app.plugins.idle();
   expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
-  await app.start();
   const host = app.bind({ services, hooks });
   const svc = host.services.use.get(persona) as PersonaService;
   /** 跑一次回复的结构化解析，回钩子执行完毕后的数据：agent 拿到的正文与要不要重试 */

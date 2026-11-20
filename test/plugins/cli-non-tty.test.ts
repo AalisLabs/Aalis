@@ -42,7 +42,7 @@ describe('plugin-cli 非 TTY', () => {
     host.events.use.on('terminal:claimed', claimed);
     try {
       await app.plugin(cliPlugin, {});
-      await app.start();
+      await app.plugins.idle();
       // 插件若停在 pending，「没接管终端」三条会一起变成恒真
       expect(app.plugins.getPlugin(cliPlugin.name)?.state, 'cli 插件未激活').toBe('active');
 

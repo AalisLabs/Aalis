@@ -50,7 +50,7 @@ async function headlessCli(run: (cli: Cli) => Promise<void>, before?: (app: App)
   try {
     await before?.(app);
     await app.plugin(cliPlugin, {});
-    await app.start();
+    await app.plugins.idle();
     expect(app.plugins.getPlugin(cliPlugin.name)?.state).toBe('active');
     await run({ app, host, entries, delivered });
   } finally {
@@ -253,7 +253,7 @@ describe('plugin-cli 附件', () => {
     try {
       const session = subscribed ? await attachSessionServer(app, home) : undefined;
       await app.plugin(cliPlugin, {});
-      await app.start();
+      await app.plugins.idle();
       await session?.subscribed;
       await settle();
       await host.events.use.emit('outbound:message', message);

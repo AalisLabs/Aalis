@@ -163,7 +163,6 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     await host.sessionManager.use.ensureSession('cli-default', {}, { createdFrom: 'cli' });
     await host.sessionManager.use.updateSessionTitle('cli-default', '<标题>');
   }
-  await app.start();
   await settle();
   const waiting: number[] = [];
   host.events.use.on('agent:queue', state => void waiting.push(state.waiting.length));

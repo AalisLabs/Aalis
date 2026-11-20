@@ -113,7 +113,6 @@ async function setup() {
   });
   const { app } = started;
   apps.push(app);
-  await app.start();
   await app.plugins.idle();
   started.host.events.use.on('outbound:message', message => {
     message.delivery = Promise.resolve({ ok: true });

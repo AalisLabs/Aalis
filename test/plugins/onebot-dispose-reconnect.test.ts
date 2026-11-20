@@ -69,7 +69,6 @@ async function world(onRootDrain: (h: { dropClient: () => void; lines: string[] 
   ]);
   await app.plugins.idle();
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
-  await app.start();
   await until(() => sockets.length === 1, '适配器连上服务端');
   return { app, lines, dropClient, sockets, server };
 }

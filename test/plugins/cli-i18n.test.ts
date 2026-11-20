@@ -134,7 +134,6 @@ async function setup({
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await app.start();
   await settle();
 
   const frame = () => {
@@ -372,7 +371,7 @@ describe('送达失败的原因', () => {
       session = await attachSessionServer(app, home);
     }
     await app.plugin(cliPlugin, {});
-    await app.start();
+    await app.plugins.idle();
     await session?.subscribed;
     await settle();
     return async (message: Omit<OutgoingMessage, 'sessionId' | 'platform'>) => {

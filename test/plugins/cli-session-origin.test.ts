@@ -68,7 +68,6 @@ async function setup(stored: Record<string, Record<string, unknown>> = {}, sessi
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await app.start();
   await settle();
   const sm = host.sessionManager.use;
   /** 每条入站发出时会话表里这个会话的样子，与入站的正文（按发出的先后） */

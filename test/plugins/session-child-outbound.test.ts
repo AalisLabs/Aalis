@@ -96,7 +96,6 @@ async function boot() {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await app.start();
   await until(() => actions.includes('get_login_info'));
 
   return {
