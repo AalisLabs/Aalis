@@ -81,7 +81,7 @@ persist 模式的读回跟随 storage 服务：storage 晚于 WebUI 上线时（
 - **URI**: `data:/webui/access.txt`
 - **物理路径**: `data` 存储根对应目录下的 `webui/access.txt`，即数据目录的 `state/webui/access.txt`；启动日志 `访问凭据已写入: ... （绝对路径: ...）` 直接给出
 - **内容**: 注释 + `URL:` + `Token:` + `一键登录:`（带 `?token=` 的完整 URL）
-- **写不进去时**：启动日志写「访问凭据未能写入」与两种修法：修好数据目录 `state/webui/` 的写权限后重启；或改用 `tokenMode: fixed`，在 `fixedToken` 里填一个至少 32 个字符的 token，用它登录。`ephemeral` 模式的 token 只写在这个文件里，文件写不成就没有别处可查
+- **写不进去时**：启动日志写「访问凭据未能写入」与两种修法：修好数据目录 `state/webui/` 的写权限后重启（没有提供 storage 的插件时，启用它后重启）；或改用 `tokenMode: fixed`，在 `fixedToken` 里填一个至少 32 个字符的 token，用它登录。`ephemeral` 模式的 token 只写在这个文件里，文件写不成就没有别处可查
 
 > 历史路径 `data/webui-access.txt` 早已被 `data/webui/access.txt` 取代；数据目录布局调整后 `data` 根映射到 `state/`，现行文件是 `<数据目录>/state/webui/access.txt`（URI 仍是 `data:/webui/access.txt`），不要再读数据目录 `data/` 下的旧文件。
 

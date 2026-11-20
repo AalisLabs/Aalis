@@ -120,7 +120,7 @@ WebUI 要 token 登录。一键登录的链接写在数据目录的 `state/webui
 - 默认的 `tokenMode: persist` 把 token 存在 `state/webui/token`，重启沿用；要换一个新的，删掉这个文件后重启。
 - `ephemeral` 每次启动换一个新的，只写在 `access.txt` 里。
 - `fixed` 用配置项 `fixedToken`（至少 32 个字符）；它是密钥字段，启动后值存在数据目录的 `secrets.yaml` 里（配置文件里是引用），`access.txt` 里同样写着。
-- `access.txt` 写不进去时，日志写「访问凭据未能写入」：修好数据目录 `state/webui/` 的写权限后重启；或改用 `fixed`，在 `fixedToken` 里填一个 token，用它登录。
+- `access.txt` 写不进去时，日志写「访问凭据未能写入」：修好数据目录 `state/webui/` 的写权限后重启（没有提供 storage 的插件时，启用它后重启）；或改用 `fixed`，在 `fixedToken` 里填一个 token，用它登录。
 
 持有 token 的人等同 owner。对外暴露之前先读 [plugin-webui-server 的「登录身份与权限」](../plugins/plugin-webui-server.md)。
 

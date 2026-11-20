@@ -231,3 +231,60 @@ describe('停机等本实例自己发起的写盘落定', () => {
     expect([...fake.written].sort()).toEqual([ACCESS_URI, TOKEN_URI]);
   });
 });
+
+describe('启动日志里对 token 的说明', () => {
+  it('没有 storage：不说 token 已持久化、不指向写不出的文件，修法写明要 storage 或固定凭据', async () => {
+    const lines: string[] = [];
+    const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
+    provideEvents(app);
+    apps.push(app);
+    const port = await freePort();
+    await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false });
+    await app.plugins.idle();
+    await waitListening(port);
+
+    let failLine: string | undefined;
+    for (let i = 0; i < 100 && !failLine; i++) {
+      failLine = lines.find(l => l.includes('访问凭据未能写入'));
+      if (!failLine) await new Promise(r => setTimeout(r, 20));
+    }
+    const first = lines.find(l => l.includes('首次访问 URL'));
+    expect(first).toContain('token 尚未持久化，仅本次启动有效');
+    expect(first).not.toContain('access.txt');
+    expect(failLine).toContain('启用提供 storage 的插件后重启');
+    expect(failLine).not.toContain('写权限');
+    expect(failLine).toContain('把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 32 个字符的 token');
+  });
+
+  it('tokenMode 选了 fixed 而 fixedToken 留空（按 persist 处理）：不说 token 来自配置', async () => {
+    const lines: string[] = [];
+    const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
+    provideEvents(app);
+    apps.push(app);
+    const port = await freePort();
+    await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed' });
+    await app.plugins.idle();
+    await waitListening(port);
+
+    const first = lines.find(l => l.includes('首次访问 URL'));
+    expect(first).toContain('token 尚未持久化，仅本次启动有效');
+    expect(first).not.toContain('fixedToken');
+  });
+
+  it.each([
+    ['有 storage、persist 模式', {}, 'token 已持久化到 storage data:/webui/token，重启沿用'],
+    ['fixedToken 有值', { tokenMode: 'fixed', fixedToken: 'k'.repeat(32) }, 'token 来自配置 fixedToken，固定不变'],
+  ])('%s：照实说', async (_name, config, said) => {
+    const lines: string[] = [];
+    const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
+    provideEvents(app);
+    apps.push(app);
+    app.bind({ provide }).provide.use(storage, makeFakeStorage());
+    const port = await freePort();
+    await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, ...config });
+    await app.plugins.idle();
+    await waitListening(port);
+
+    expect(lines.find(l => l.includes('首次访问 URL'))).toContain(said);
+  });
+});

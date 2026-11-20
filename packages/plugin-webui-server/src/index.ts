@@ -1179,20 +1179,25 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       const tokenHint =
         uiConfig.tokenMode === 'ephemeral'
           ? 'token 仅本次启动有效，重启轮换'
-          : uiConfig.tokenMode === 'fixed'
+          : fixedToken
             ? 'token 来自配置 fixedToken，固定不变'
-            : 'token 已持久化到 storage data:/webui/token，重启沿用';
+            : tokenSettled
+              ? 'token 已持久化到 storage data:/webui/token，重启沿用'
+              : 'token 尚未持久化，仅本次启动有效';
       // 不把 token 打进日志（会落 latest.log / 被 /api/logs/* 回放 / 贴日志求助时外泄）。
-      // 仅打不带 token 的 URL，完整一键登录链接见 access.txt（按凭据写，只给本机用户读）。
-      logger.use.info(`首次访问 URL（${tokenHint}）: ${url} —— 完整一键登录链接见 ${accessFileUri}`);
+      // 仅打不带 token 的 URL；完整一键登录链接在 access.txt 里（按凭据写，只给本机用户读），写成了下面另记一条
+      logger.use.info(`首次访问 URL（${tokenHint}）: ${url}`);
       void trackWrite(async () => {
         // 先把文件写出来，再解析它的绝对路径：resolveLocalPath 走 realpath，文件尚未落盘会抛
         // ENOENT 被吞掉，于是「绝对路径」退化成原样重复一遍 URI——偏偏首启（新用户唯一需要
         // 这行的时刻）必然命中，二次启动因文件已在反而正常。两者原先都是 void，谁先到看调度。
         if (!(await writeAccessFile(url, authToken))) {
           // 写失败上面已 warn 过；再打一条「已写入」只会让人去找一个不存在的文件
+          const fix = caps.storage.present
+            ? '修好数据目录 state/webui/ 的写权限后重启'
+            : '启用提供 storage 的插件后重启';
           logger.use.warn(
-            `访问凭据未能写入 ${accessFileUri}：修好数据目录 state/webui/ 的写权限后重启；` +
+            `访问凭据未能写入 ${accessFileUri}：${fix}；` +
               `或把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 ${FIXED_TOKEN_MIN_LENGTH} 个字符的 token，用它在登录页登录`,
           );
           return;
