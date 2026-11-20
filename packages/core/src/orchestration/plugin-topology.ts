@@ -11,9 +11,9 @@ import type { LogWriter } from '../infrastructure/logger.js';
 
 /**
  * 按"提供者 → 消费者"方向的拓扑排序（Kahn），结果正序即激活顺序。
- * required 依赖方排在该服务的每个声明提供者之后，apply 时看到的是最终胜者（重启首选提供者后
- * 不挂到后备上）。首个声明的提供者是硬边（依赖方自己就是首个声明者时不加）；其余提供者若传递地依赖这个依赖方，
- * 不加那条边，不制造伪环。同时就绪的插件按登记序取，冷启动与提供者重启后的重新激活走同一个确定次序。
+ * required 依赖方排在该服务的首个声明提供者之后（依赖方自己就是首个声明者时不加边）。其余声明提供者不参与排序：
+ * 依赖方激活时挂到此刻在场的提供者里选中的那一家，之后按挑选规则换人。同时就绪的插件按登记序取，冷启动与提供者
+ * 重启后的重新激活走同一个确定次序。
  *
  * 仅 required 依赖参与建图：optional 的语义是"如果存在则消费"，缺席照样激活，
  * 不应制造排序约束——否则插件之间互为 optional 会产生伪环并退化到声明序。
@@ -21,11 +21,10 @@ import type { LogWriter } from '../infrastructure/logger.js';
  * 残留环（仅由 required 形成的真环）按声明序兜底追加。
  */
 export function topoSortByDeps(entries: PluginRecord[], logger: LogWriter): PluginRecord[] {
-  const providersOf = new Map<string, string[]>();
+  const firstProvider = new Map<string, string>();
   for (const e of entries) {
     for (const service of e.spec.provides ?? []) {
-      const ids = providersOf.get(service) ?? [];
-      if (!ids.includes(e.instanceId)) providersOf.set(service, [...ids, e.instanceId]);
+      if (!firstProvider.has(service)) firstProvider.set(service, e.instanceId);
     }
   }
   const inDegree = new Map<string, number>();
@@ -34,31 +33,15 @@ export function topoSortByDeps(entries: PluginRecord[], logger: LogWriter): Plug
     inDegree.set(e.instanceId, 0);
     dependents.set(e.instanceId, new Set());
   }
-  const edges: Array<[providerId: string, dependent: string, hard: boolean]> = [];
   for (const e of entries) {
     for (const service of e.spec.required) {
-      for (const [i, providerId] of (providersOf.get(service) ?? []).entries()) {
-        if (providerId !== e.instanceId) edges.push([providerId, e.instanceId, i === 0]);
-      }
+      const providerId = firstProvider.get(service);
+      // 一个提供者可能是依赖方好几个服务的首个声明者：边只记一次
+      if (providerId === undefined || providerId === e.instanceId || dependents.get(providerId)!.has(e.instanceId))
+        continue;
+      dependents.get(providerId)!.add(e.instanceId);
+      inDegree.set(e.instanceId, inDegree.get(e.instanceId)! + 1);
     }
-  }
-  const reaches = (from: string, to: string): boolean => {
-    const stack = [from];
-    const seen = new Set<string>();
-    while (stack.length > 0) {
-      const id = stack.pop()!;
-      if (id === to) return true;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      stack.push(...dependents.get(id)!);
-    }
-    return false;
-  };
-  // 硬边先全部落下，软边的成环检查才看得到它们
-  for (const [providerId, id, hard] of [...edges.filter(edge => edge[2]), ...edges.filter(edge => !edge[2])]) {
-    if (dependents.get(providerId)!.has(id) || (!hard && reaches(id, providerId))) continue;
-    dependents.get(providerId)!.add(id);
-    inDegree.set(id, inDegree.get(id)! + 1);
   }
   const result: PluginRecord[] = [];
   // 就绪者里取登记序最早的（而非先就绪的）：激活次序只由依赖与登记序决定。堆里是就绪登记的位次，

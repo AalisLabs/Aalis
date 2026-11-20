@@ -442,8 +442,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     }
     let reloaded = true;
     if (entry) {
-      // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（updateConfig 即 bounce，会连带重启依赖它所提供服务的
-      // 下游），只写文档与落盘，pending、activating 的实例同样不打断。error 态的实例靠原样保存重试激活，照旧走 updateConfig；
+      // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（updateConfig 即 bounce，会连带重启 required 服务随之
+      // 无人提供的下游），只写文档与落盘，pending、activating 的实例同样不打断。error 态的实例靠原样保存重试激活，照旧走 updateConfig；
       // 正在卸载的（disposed）也交给 updateConfig，由它拒收
       if (entry.state !== 'error' && entry.state !== 'disposed' && isDeepStrictEqual(resolved, entry.config))
         reloaded = false;

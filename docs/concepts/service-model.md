@@ -125,13 +125,13 @@ caps.provide.use(llm, handle, {
 
 ## 5. 生命周期：激活闸、bounce、关停
 
-顶层插件：required 缺席会 pending，恢复后重新激活；选中的那一家换人不一律重启消费者。
+顶层插件：required 缺席会 pending，恢复后重新激活；选中的那一家换人不重启消费者。
 
 `bounce(instanceId)`：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活。`updateConfig(instanceId, config)` 先换上新配置再按 `bounce` 重启；插件处于禁用态时只换上新配置、保持禁用，启用时按新配置激活。true 只说明请求已受理，激活是否落定看 `idle()`。停机进行中六个管理动作一律返回 false。
 
 关停以激活为单位，分收尾（drain）与关闭（close）两阶段。插件用别的插件的服务（声明的 required 与 optional，全部提供者）：消费者整个 close 完，提供者才 drain。宿主根激活使用插件服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](../core/context.md)。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。
 
-`App.stop()` 先冻结新增绑定并进入停机态，再排干在飞重算，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。单独 unload / disable / bounce 提供者时，正在用它的 required 消费者并入同批先收尾再关，收尾时提供者仍在；空档里不切到后备提供者。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关停边保护。
+`App.stop()` 先冻结新增绑定并进入停机态，再排干在飞重算，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。单独 unload / disable / bounce 提供者时，required 服务随它失去全部提供者的消费者并入同批先收尾再关，收尾时提供者仍在；还有别家提供（别的计划正关着的不算）的消费者不动，提供者撤回登记之后它的调用打到剩下的那一家。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关停边保护。
 
 插件 dispose 时，容器按清理归属撤回本激活登记的全部服务。登记型 hub（工具 / 命令）由描述符的 registrar 在提供者侧按激活身份退订。
 

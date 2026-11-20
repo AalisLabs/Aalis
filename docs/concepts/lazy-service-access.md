@@ -56,7 +56,7 @@ export default definePlugin({
 
 ## 提供者换人时会发生什么
 
-选中的那一家换人**不会**一律重启消费者。业务句柄下一次访问就打到新的那一家；有状态资源用 `follow`，登记用登记型业务层。
+选中的那一家换人**不会**重启消费者。业务句柄下一次访问就打到新的那一家；有状态资源用 `follow`，登记用登记型业务层。
 
 一次 `bounce` 的流程是：拆掉当前激活 → 转入 pending → 重算后重新 `apply`，配置不变；`updateConfig` 先换上新的运行配置，再走同一流程。销毁会把该插件登记的服务一并注销，重新激活时新实例重新 `provide`。服务名没变，实例却是全新的：业务句柄随之打到新实例，经动态查询取出的原始实例则还指着旧对象。
 
@@ -146,7 +146,7 @@ export default definePlugin({
 
 `App.stop()` 先冻结新增绑定并进入停机态，再排干在飞重算，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
 
-单独 unload / disable / bounce 提供者时上述交接同样成立：正在用它的 required 下游并入同批，先收尾、先关，提供者之后。
+单独 unload / disable / bounce 提供者时上述交接同样成立：required 服务随它失去全部提供者的下游并入同批，先收尾、先关，提供者之后。
 
 ## 一页速查
 

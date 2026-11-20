@@ -14,8 +14,8 @@ import { deferred } from '../helpers/deferred.js';
 // ════════════════════════════════════════════════════════════
 // 关停数据链：Agent 把最后的数据交给 Memory，Memory 等异步落盘，Storage 最后关。
 // 排序正确与业务持久化完成分别验证：用可控 Promise 阻塞写入，证明阻塞期间下层仍可用。
-// 注册顺序刻意取最不利的（消费者先注册），Agent→Memory 刻意声明为 optional——
-// 旧拓扑只认 required 与首个声明提供者，这条链在旧实现里无序。
+// 注册顺序刻意取最不利的（消费者先注册），Agent→Memory 刻意声明为 optional：
+// 激活排序只认 required 与首个声明提供者，这条链的关停次序不能从激活次序倒推。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));

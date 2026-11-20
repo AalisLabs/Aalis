@@ -1467,8 +1467,8 @@ async function run(caps: Caps): Promise<void> {
   // 此处兜的是未装 agent 或钩子未挂上的路径。
   // 持久化仍走 onDispose：覆盖 bounce / unload / updateConfig 等全部拆卸路径
   // （只在全局停机触发的话，热重载即丢会话元数据）。
-  // 异步收尾由编排层的 disposeAsync 等待完成；app.stop() 的拓扑逆序保证此时 memory 提供者
-  // 尚未关闭，单独热重载/禁用 memory 提供者时无此保证。shutdown() 幂等：清 timer + 置 dirty + 落盘。
+  // 异步收尾由编排层的 disposeAsync 等待完成；停机，以及单独热重载、禁用唯一的 memory 提供者时，本插件关完
+  // memory 提供者才收尾。shutdown() 幂等：清 timer + 置 dirty + 落盘。
   lifecycle.use.onDrain(() => manager.settleActiveOnDrain(), '收口在飞会话');
   lifecycle.use.onDispose(() => manager.shutdown());
 

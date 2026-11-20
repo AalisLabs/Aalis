@@ -96,30 +96,15 @@ describe('插件拓扑：required 真环', () => {
     expect(stateOf(w.app, 'cyc-b')).toBe('active');
   });
 
-  it('已有 required 环时，多提供者的软边成环检查照常终止，环外插件照常激活', async () => {
+  it('已有 required 环时环外插件照常激活；之后的重算沿用排好的激活序，环的告警不再记一遍', async () => {
     const w = world();
-    const s = defineService<object>('zz-oe-multi-s');
-    const d = defineService<object>('zz-oe-multi-d');
-    const a = defineService<object>('zz-oe-multi-a');
-    const b = defineService<object>('zz-oe-multi-b');
-    const provider = (name: string) =>
-      definePlugin({ name, uses: { provide }, provides: [s], apply: ({ provide }) => void provide.use(s, {}) });
-    await w.app.plugin(provider('p1'));
-    await w.app.plugin(provider('p2'));
-    // hub 用 s（两个声明提供者：p1 是硬边，p2 是软边），它的下游 ring-a / ring-b 互为 required 成环。
-    // p2 → hub 这条软边的成环检查要从 hub 顺着下游走，途经这个环也必须终止。
-    await w.app.plugin(
-      definePlugin({
-        name: 'hub',
-        uses: { s, provide },
-        provides: [d],
-        apply: ({ provide }) => void provide.use(d, {}),
-      }),
-    );
+    const a = defineService<object>('zz-oe-ring-a');
+    const b = defineService<object>('zz-oe-ring-b');
+    await w.app.plugin(definePlugin({ name: 'outside', apply() {} }));
     await w.app.plugin(
       definePlugin({
         name: 'ring-a',
-        uses: { d, b, provide },
+        uses: { b, provide },
         provides: [a],
         apply: ({ provide }) => void provide.use(a, {}),
       }),
@@ -134,9 +119,7 @@ describe('插件拓扑：required 真环', () => {
     );
     await w.app.plugins.idle();
     expect(w.app.plugins.getStatus().map(p => [p.instanceId, p.state])).toEqual([
-      ['p1', 'active'],
-      ['p2', 'active'],
-      ['hub', 'active'],
+      ['outside', 'active'],
       ['ring-a', 'pending'],
       ['ring-b', 'pending'],
     ]);
@@ -145,7 +128,7 @@ describe('插件拓扑：required 真环', () => {
     // 激活序只在名单变了时重排：之后的重算（重启环外的插件）沿用它，环的告警不再记一遍
     const cycleWarns = () => w.at('warn').filter(text => text.includes('required 依赖环')).length;
     const before = cycleWarns();
-    await w.app.plugins.bounce('p1');
+    await w.app.plugins.bounce('outside');
     await w.app.plugins.idle();
     expect(cycleWarns()).toBe(before);
   });

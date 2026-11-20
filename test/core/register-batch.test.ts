@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, pluginsService, provide } from '../../packages/core/src/index.js';
 
-// pluginAll：整批登记后只重算一次。依赖方排在它 required 服务的全部提供者之后激活；
+// pluginAll：整批登记后只重算一次。依赖方排在它 required 服务的首个声明提供者之后激活，不等其余声明提供者；
 // 返回值逐项对应；apply 里再登记别的插件照常排队自愈。
 
 const apps: App[] = [];
@@ -15,38 +15,37 @@ function world(): App {
 }
 
 describe('pluginAll', () => {
-  it('依赖方在全部提供者之后激活；逐个 plugin() 则会先挂到后备上（对照）', async () => {
+  it('依赖方排在首个声明提供者之后、不等其余声明提供者：激活时挂到此刻在场的那一家，更优先的到了改打到它，不重启', async () => {
     const store = defineService<{ id: string }>('rb-store');
-    const make = (seen: string[]) => [
+    const seen: string[] = [];
+    let read = (): string => 'NONE';
+    const provider = (name: string, priority: number) =>
       definePlugin({
-        name: 'fallback',
+        name,
         uses: { provide },
         provides: [store],
         apply: ({ provide }) => {
-          provide.use(store, { id: 'fallback' }, { priority: -100 });
+          provide.use(store, { id: name }, { priority });
         },
-      }),
-      definePlugin({ name: 'consumer', uses: { store }, apply: ({ store }) => void seen.push(store.use.id) }),
-      definePlugin({
-        name: 'preferred',
-        uses: { provide },
-        provides: [store],
-        apply: ({ provide }) => {
-          provide.use(store, { id: 'preferred' }, { priority: 10 });
-        },
-      }),
-    ];
-    const batched: string[] = [];
-    const a = world();
-    await a.pluginAll(make(batched).map(definition => ({ definition })));
-    await a.plugins.idle();
-    expect(batched).toEqual(['preferred']);
-
-    const oneByOne: string[] = [];
-    const b = world();
-    for (const definition of make(oneByOne)) await b.plugin(definition);
-    await b.plugins.idle();
-    expect(oneByOne).toEqual(['fallback']);
+      });
+    const app = world();
+    await app.pluginAll(
+      [
+        definePlugin({
+          name: 'consumer',
+          uses: { store },
+          apply: ({ store }) => {
+            seen.push(store.use.id);
+            read = () => store.use.id;
+          },
+        }),
+        provider('fallback', -100),
+        provider('preferred', 10),
+      ].map(definition => ({ definition })),
+    );
+    await app.plugins.idle();
+    expect(seen).toEqual(['fallback']);
+    expect(read()).toBe('preferred');
   });
 
   it('整批的激活次序：互不依赖的按登记序，依赖方只后移到其提供者之后', async () => {

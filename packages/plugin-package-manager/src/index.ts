@@ -618,7 +618,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）。收尾在等本操作落定（onDrain），而 idle、卸载本插件选中的
+   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）。收尾在等本操作落定（onDrain），而 idle、卸载本插件用到的
    * 提供者都要等这次收尾所在的计划走完：不这样两边互等到清理宽限。等完摘掉监听，不挂在长寿的信号上
    */
   async function untilClosing(work: Promise<unknown>): Promise<void> {
@@ -1200,7 +1200,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       if (!Array.isArray(snapshot)) return { ok: false, message: snapshot };
       const stopped = await npmOnTree(['uninstall', pluginName, '--no-audit', '--no-fund'], root, snapshot);
       if (stopped) return { ok: false, message: stopped };
-      // 从运行时注册表彻底移除（dispose + delete），幂等。卸的可能正是本插件选中的提供者，本激活随之关闭时不再等
+      // 从运行时注册表彻底移除（dispose + delete），幂等。卸的可能是本插件用到的提供者：本激活这期间开始关闭的话，
+      // 那次卸载要等本激活关完，这里不再等它
       for (const id of instanceIds) await untilClosing(deps.unloadPlugin(id));
     } catch (err) {
       return { ok: false, message: textOf(err) };

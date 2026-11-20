@@ -7,11 +7,10 @@ import {
   lifecycle,
   optional,
   provide,
-  services,
 } from '../../packages/core/src/index.js';
 
-// 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，正在用它的 required 依赖方先收尾再关，
-// 提供者之后；判据是依赖方此刻解析到的胜者属于要走的激活，所以空档里不切到后备。
+// 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，required 服务随它失去全部提供者的依赖方先收尾再关，
+// 提供者之后；还有别家提供（别的计划正关着的不算）的依赖方不动，提供者撤回登记之后它的调用打到剩下的那一家。
 // 提供者清理之前，挂在它上面、尚未进关闭计划的跟随者就地交接，落定后提供者才关。
 
 const apps: App[] = [];
@@ -59,20 +58,17 @@ function memPlugin(log: string[], name: string, priority = 0) {
 }
 
 describe('管理动作下依赖方先收尾、提供者后关', () => {
-  async function scenario(action: 'bounce' | 'unload' | 'disable', target: string, twoProviders = false) {
+  async function scenario(action: 'bounce' | 'unload' | 'disable', target: string) {
     const app = world();
     const log: string[] = [];
     await app.plugin(memPlugin(log, 'mem', 10));
-    if (twoProviders) await app.plugin(memPlugin(log, 'mem2'));
     let applies = 0;
-    const seen: string[] = [];
     await app.plugin(
       definePlugin({
         name: 'consumer',
         uses: { m: M, lifecycle },
         apply({ m, lifecycle }) {
           applies++;
-          seen.push(m.use.gen);
           lifecycle.use.onDrain(() => void log.push(`consumer drain sees ${m.present ? m.use.gen : 'NONE'}`));
         },
       }),
@@ -80,7 +76,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     await app.plugins.idle();
     await app.plugins[action](target);
     await app.plugins.idle();
-    return { log, applies, seen, state: app.plugins.getPlugin('consumer')?.state };
+    return { log, applies, state: app.plugins.getPlugin('consumer')?.state };
   }
 
   for (const action of ['bounce', 'unload', 'disable'] as const) {
@@ -96,94 +92,82 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     });
   }
 
-  it('bounce 首选提供者：有后备时依赖方也随首选走，空档里不切到后备，重启后回到首选', async () => {
-    const { log, applies, seen, state } = await scenario('bounce', 'mem', true);
-    expect(log.slice(0, 2)).toEqual(['consumer drain sees mem', 'mem drain']);
-    expect(state).toBe('active');
-    expect(applies).toBe(2);
-    expect(seen).toEqual(['mem', 'mem']);
-  });
+  for (const action of ['bounce', 'unload', 'disable'] as const) {
+    it(`${action}(选中的提供者)、还有别家提供：依赖方不重启，提供者撤回登记之后打到剩下的那一家`, async () => {
+      const app = world();
+      const log: string[] = [];
+      let applies = 0;
+      let read = (): string => 'NONE';
+      await app.plugin(
+        definePlugin({
+          name: 'mem',
+          provides: [M],
+          uses: { provide, lifecycle },
+          apply({ provide, lifecycle }) {
+            provide.use(M, { gen: 'mem' }, { priority: 10 });
+            lifecycle.use.onDrain(() => void log.push(`mem drain, consumer sees ${read()}`));
+            lifecycle.use.onDispose(() => void log.push(`mem dispose, consumer sees ${read()}`));
+          },
+        }),
+      );
+      await app.plugin(memPlugin(log, 'mem2'));
+      await app.plugin(
+        definePlugin({
+          name: 'consumer',
+          uses: { m: M, lifecycle },
+          apply({ m, lifecycle }) {
+            applies++;
+            read = () => m.use.gen;
+            lifecycle.use.onDrain(() => void log.push('consumer drain'));
+          },
+        }),
+      );
+      await app.plugins.idle();
+      expect(read()).toBe('mem');
+      await app.plugins[action]('mem');
+      await app.plugins.idle();
+      expect(log).toEqual(['mem drain, consumer sees mem', 'mem dispose, consumer sees mem2']);
+      expect(applies).toBe(1);
+      expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
+      // 重启回来的首选重新登记，调用回到它；卸载、停用的留在剩下的那一家
+      expect(read()).toBe(action === 'bounce' ? 'mem' : 'mem2');
+    });
+  }
 
-  it('bounce 首选提供者：后备先注册、首选有晚解析的 required 依赖时，依赖方重启后仍挂回首选', async () => {
+  it('unload(选中的提供者)、还有别家提供：仍在初始化的依赖方不被接手，apply 接着跑完', async () => {
     const app = world();
-    const log: string[] = [];
+    await app.plugin(memPlugin([], 'mem', 10));
+    await app.plugin(memPlugin([], 'mem2'));
+    let applies = 0;
     const seen: string[] = [];
-    const STORE = defineService<object>('t:handover:store');
-    await app.plugin(memPlugin(log, 'mem2'));
-    await app.plugin(
+    let enter!: () => void;
+    const entered = new Promise<void>(resolve => (enter = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const registering = app.plugin(
       definePlugin({
         name: 'consumer',
-        uses: { m: M },
-        apply({ m }) {
+        uses: { m: M, lifecycle },
+        async apply({ m, lifecycle }) {
+          applies++;
           seen.push(m.use.gen);
+          // 若被接手重来，第二次不再等：断言立刻失败，不会等到超时
+          if (applies > 1) return;
+          enter();
+          const { signal } = lifecycle.use;
+          await Promise.race([gate, new Promise(resolve => signal.addEventListener('abort', resolve))]);
+          seen.push(signal.aborted ? 'aborted' : m.use.gen);
         },
       }),
     );
-    await app.plugin(
-      definePlugin({
-        name: 'store',
-        provides: [STORE],
-        uses: { provide },
-        apply({ provide }) {
-          provide.use(STORE, {});
-        },
-      }),
-    );
-    await app.plugin(
-      definePlugin({
-        name: 'mem',
-        provides: [M],
-        uses: { provide, store: STORE },
-        apply({ provide }) {
-          provide.use(M, { gen: 'mem' }, { priority: 10 });
-        },
-      }),
-    );
+    await entered;
+    await app.plugins.unload('mem');
+    release();
+    await registering;
     await app.plugins.idle();
-    await app.plugins.bounce('mem');
-    await app.plugins.idle();
-    // 第一段是逐个注册即激活的启动行为；重启时依赖方排在该服务的全部提供者之后
-    expect(seen).toEqual(['mem2', 'mem']);
-  });
-
-  it('其余提供者传递依赖依赖方时不加排序边：不制造伪环，全部激活', async () => {
-    const { app, warnings } = capturing();
-    const N = defineService<object>('t:handover:n');
-    await app.plugin(memPlugin([], 'mem'));
-    await app.plugin(
-      definePlugin({
-        name: 'consumer',
-        provides: [N],
-        uses: { m: M, provide },
-        apply({ provide }) {
-          provide.use(N, {});
-        },
-      }),
-    );
-    await app.plugin(
-      definePlugin({
-        name: 'mem2',
-        provides: [M],
-        uses: { provide, n: N },
-        apply({ provide }) {
-          provide.use(M, { gen: 'mem2' });
-        },
-      }),
-    );
-    await app.plugins.idle();
-    expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual([
-      'mem:active',
-      'consumer:active',
-      'mem2:active',
-    ]);
-    expect(warnings.filter(w => w.includes('依赖环'))).toEqual([]);
-  });
-
-  it('要走的不是依赖方正在用的提供者：依赖方不动', async () => {
-    const { log, applies, state } = await scenario('unload', 'mem2', true);
-    expect(log).toEqual(['mem2 drain', 'mem2 dispose']);
-    expect(state).toBe('active');
+    expect(seen).toEqual(['mem', 'mem2']);
     expect(applies).toBe(1);
+    expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
   });
 
   it('多级 required 下游同批先收尾：每一级收尾时自己的依赖仍在；bounce 时整条链各重启一次', async () => {
@@ -289,9 +273,9 @@ describe('两份管理关闭计划重叠', () => {
     expect(seen[0]).toBe('b 收尾时 S 在');
   });
 
-  it('偏好在收尾期间切到另一份计划正关着的提供者：再关剩下那家时，依赖方随这批先收尾，收尾时服务仍在', async () => {
+  it('另一份计划正关着的提供者不算在：再关剩下那家时，依赖方随这批先收尾，收尾时服务仍在', async () => {
     const app = world();
-    const S = defineService<{ gen: string }>('t:overlap:prefer');
+    const S = defineService<{ gen: string }>('t:overlap:closing');
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
       release = resolve;
@@ -328,17 +312,16 @@ describe('两份管理关闭计划重叠', () => {
       }),
     );
     await app.plugins.idle();
-    // c 选中 b，不随 a 这批走；a 收尾期间偏好切到 a，此刻再关 b，c 剩下的那家只有另一份计划正关着的 a
+    // 还有 b 在，c 不随 a 这批走；a 收尾期间再关 b，c 剩下的那家只有另一份计划正关着的 a
     const first = app.plugins.bounce('a');
     await aDraining;
-    app.bind({ services }).services.use.prefer(S, 'a');
     await app.plugins.bounce('b');
     const drainedWithB = [...seen];
     release();
     await first;
     await app.plugins.idle();
-    expect(drainedWithB).toEqual(['a']);
-    expect(seen).toEqual(['a']);
+    expect(drainedWithB).toEqual(['b']);
+    expect(seen).toEqual(['b']);
     expect(app.plugins.getPlugin('c')?.state).toBe('active');
   });
 });
@@ -380,6 +363,59 @@ describe('提供者清理之前，跟随者交接落定', () => {
     await app.plugins.idle();
     await app.plugins.unload('p');
     expect(log).toEqual(['cleanup start alive=true', 'cleanup end alive=true', 'p dispose']);
+    expect(app.plugins.getPlugin('follower')?.state).toBe('active');
+  });
+
+  it('required 跟随者还有别家可跟：不重启，异步清理在提供者 onDispose 之前完成，随后挂到剩下的那一家', async () => {
+    const app = world();
+    const S = defineService<{ name: string; alive: boolean }>('t:handover:required');
+    const log: string[] = [];
+    const provider = (name: string, priority: number) =>
+      definePlugin({
+        name,
+        provides: [S],
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          const instance = { name, alive: true };
+          provide.use(S, instance, { priority });
+          lifecycle.use.onDispose(() => {
+            instance.alive = false;
+            log.push(`${name} dispose`);
+          });
+        },
+      });
+    await app.plugin(provider('p', 10));
+    await app.plugin(provider('q', 0));
+    let applies = 0;
+    await app.plugin(
+      definePlugin({
+        name: 'follower',
+        uses: { s: S },
+        apply({ s }) {
+          applies++;
+          s.follow(instance => {
+            log.push(`attach ${instance.name}`);
+            return () => {
+              log.push(`cleanup start ${instance.name} alive=${instance.alive}`);
+              return new Promise<void>(r => setTimeout(r, 10)).then(
+                () => void log.push(`cleanup end ${instance.name} alive=${instance.alive}`),
+              );
+            };
+          });
+        },
+      }),
+    );
+    await app.plugins.idle();
+    await app.plugins.unload('p');
+    await app.plugins.idle();
+    expect(log).toEqual([
+      'attach p',
+      'cleanup start p alive=true',
+      'cleanup end p alive=true',
+      'attach q',
+      'p dispose',
+    ]);
+    expect(applies).toBe(1);
     expect(app.plugins.getPlugin('follower')?.state).toBe('active');
   });
 });

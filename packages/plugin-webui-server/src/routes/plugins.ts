@@ -465,7 +465,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
 
     // 运行态、文档、密钥与落盘由宿主一步完成：解析出的配置与运行态相同、实例不在 error 态时不重建插件
-    // （updateConfig 即 bounce，会连带重启依赖它所提供服务的下游），照常写回文档并落盘：上一次保存可能写文件失败（500），
+    // （updateConfig 即 bounce，会连带重启 required 服务随之无人提供的下游），照常写回文档并落盘：上一次保存可能写文件失败（500），
     // 原样重试要能补写；自写回不会触发 watch 重载。error 态插件靠原样保存来重试激活
     let result: ApplyPluginConfigResult;
     try {

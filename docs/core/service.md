@@ -105,7 +105,7 @@ interface ServiceView<T = unknown> {
 - 业务句柄的规则见 [选择层与业务层](context.md#选择层与业务层)。
 - 关停边对本插件已声明服务（required 与 optional）在编排那一刻的全部提供者建，不只是选中的那一家。
 - `services.get` / `services.all` 给的是原始实例：存起来不会跟着换人。它们不增加声明、不参与激活闸、不自动跟随，也不产生关停边。关停期仍可能拿空；需要声明等待与跟随的，写进 `uses` 并使用 `follow`。
-- 顶层 required 缺席会 `pending`，恢复重新激活；选中的那一家换人不一律重启消费者。
+- 顶层 required 缺席会 `pending`，恢复重新激活；选中的那一家换人不重启消费者。
 - 消费方的跟随与登记在提供者 `provide` 那次调用里就到达：提供者先完成初始化再 `provide`。
 
 ## `services`：动态查询与偏好

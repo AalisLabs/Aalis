@@ -2408,35 +2408,6 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       expect(toSource(await installing)).toMatchObject({ ok: true, plugin: 'bar' });
     });
 
-    // 卸载的正是本插件选中的 process 提供者：core 卸它要连同选中它的本插件一起关，本插件的收尾又在等这次卸载落定
-    it('卸载本插件选中的 process 提供者（另有一家）：收尾在清理宽限内落定，不记为未停下、不告警，卸载照常回执', async () => {
-      const fake = interruptibleNpm(ROOT_DIR, { npmSucceeds: true });
-      const { warnings, logger } = warnLog();
-      const proc = defineService<object>('process');
-      const provider = (name: string, priority: number) =>
-        definePlugin({
-          name,
-          provides: [proc],
-          uses: { provide },
-          apply: ({ provide }) => void provide.use(proc, fake.proc, { priority }),
-        });
-      const { app, svc } = await bootPm(fake, { disposeTimeoutMs: 300, logger }, host => {
-        void host.plugins.register(provider('foo', 10));
-        void host.plugins.register(provider('zz-proc-other', 0));
-        host.bind({ provide }).provide.use(pluginSource, {
-          rescan: async () => [],
-          loaded: name => host.plugins.getPlugin(name) !== undefined,
-        });
-      });
-      const result = await svc().uninstall('foo');
-      await app.plugins.idle();
-      expect(app.plugins.getPlugin('foo')).toBeUndefined();
-      expect(app.plugins.getStatus().find(p => p.instanceId === PM)).toMatchObject({ state: 'active' });
-      expect(app.plugins.getStatus().find(p => p.instanceId === PM)?.lingering).toBeFalsy();
-      expect(warnings.filter(w => w.includes('超过'))).toEqual([]);
-      expect(result.ok).toBe(true);
-    });
-
     it('安装在途时 app.stop()：npm 被打断，stop 兑现时两份文件已还原', async () => {
       const fake = interruptibleNpm(ROOT_DIR);
       const { app, svc } = await bootPm(fake);

@@ -1,14 +1,14 @@
-import { App, definePlugin, provide } from '@aalis/core';
+import { App, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import { HUB_PLUGINS, registerHubs } from '../fixtures/hubs.js';
+import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // 会话表跟随 memory 胜者：运行中胜者换成另一个后端（新装或启用首选后端）时，先把旧表的未落盘变更写回
 // 旧后端，再从新后端读表整体替换（换后端即换库，不跨后端合并）。落盘只删本进程显式删除过的会话，
-// 不按差集清扫。冷启动整批登记时会话管理排在全部 memory 提供者之后激活，首轮就从首选后端加载。
+// 不按差集清扫。
 
 const oldSession = {
   id: 'old-1',
@@ -113,33 +113,5 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     await app.stop();
 
     expect([...store.meta.keys()]).toEqual(['keep']);
-  });
-});
-
-describe('冷启动整批登记：首选后端首轮即可见', () => {
-  it('后备先于首选被发现：pluginAll 让会话管理从首选后端加载，原有会话首轮就在列表里', async () => {
-    const fallback = fakeMemory();
-    const preferred = fakeMemory({ 'old-1': oldSession });
-    const backend = (name: string, impl: unknown, priority: number) =>
-      definePlugin({
-        name,
-        uses: { provide },
-        provides: [memory],
-        apply: ({ provide }) => {
-          provide.use(memory, impl as never, { priority });
-        },
-      });
-    const app = new App({ logLevel: 'error' });
-    const host = app.bind({ sessionManager });
-    await app.plugins.idle();
-    await app.pluginAll([
-      ...HUB_PLUGINS.map(definition => ({ definition })),
-      { definition: backend('zz-fallback', fallback, -100) },
-      { definition: sessionManagerPlugin, config: {} },
-      { definition: backend('zz-preferred', preferred, 10) },
-    ]);
-    await app.plugins.idle();
-    expect(host.sessionManager.use.getSession('old-1')?.name).toBe('上次运行的会话');
-    await app.stop();
   });
 });

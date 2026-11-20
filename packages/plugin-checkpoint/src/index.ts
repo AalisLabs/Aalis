@@ -24,7 +24,7 @@ const uses = {
   /**
    * storage 是硬依赖：本插件的快照/manifest 全部经 storage 落盘。
    *
-   * 声明成 required 同时决定关停次序：本插件关完 storage 才收尾，单独停用或重载 storage 时本插件也随之先关，
+   * 声明成 required 同时决定关停次序：本插件关完 storage 才收尾，单独停用或重载唯一的 storage 提供者时本插件也随之先关，
    * 收尾与清理里的 flushAll 都写得动。
    */
   storage,

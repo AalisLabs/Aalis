@@ -175,8 +175,8 @@ export class FlatVectorStore implements VectorStoreService {
 // ===== 插件入口 =====
 
 // storage 声明为 required 而非 optional：向量全部存在 storage 上的 vectors.json 里，没有 storage
-// 连冷启动读取都做不到，更不可能落盘。required 挣到 app.stop() 时的拓扑保证——消费者先关、
-// 提供者后关；单独禁用/热重载 storage 时无此保证，onDispose 的落盘可能失败。
+// 连冷启动读取都做不到，更不可能落盘。required 挣到关停次序——消费者先关、提供者后关：app.stop() 与
+// 单独禁用、热重载唯一的 storage 提供者时都成立，onDispose 的落盘写得进去。
 const uses = { storage, provide, config, logger, lifecycle };
 
 export default definePlugin({

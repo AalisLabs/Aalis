@@ -1,14 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
-import {
-  App,
-  config,
-  definePlugin,
-  defineService,
-  type Logger,
-  type PluginDefinition,
-  provide,
-} from '../../packages/core/src/index.js';
+import { App, config, definePlugin, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
 import {
@@ -60,36 +52,6 @@ function gated(name: string) {
 }
 
 describe('冷启动：先全部登记、再统一激活', () => {
-  it('后备提供者先被发现：required 依赖方只激活一次，且看到的是首选提供者', async () => {
-    const store = defineService<{ id: string }>('pd-store');
-    const seen: string[] = [];
-    const consumer = definePlugin({
-      name: 'pd-consumer',
-      uses: { store },
-      apply: ({ store }) => void seen.push(store.use.id),
-    });
-    const fallback = definePlugin({
-      name: 'pd-fallback',
-      uses: { provide },
-      provides: [store],
-      apply: ({ provide }) => {
-        provide.use(store, { id: 'fallback' }, { priority: -100 });
-      },
-    });
-    const preferred = definePlugin({
-      name: 'pd-preferred',
-      uses: { provide },
-      provides: [store],
-      apply: ({ provide }) => {
-        provide.use(store, { id: 'preferred' }, { priority: 10 });
-      },
-    });
-    const { discovery } = world();
-    // 发现序刻意把后备与消费者排在首选之前（逐个注册即激活时，消费者会从后备加载）
-    await discovery(memoryLoader([fallback, consumer, preferred])).loadAll();
-    expect(seen).toEqual(['preferred']);
-  });
-
   it('返回时全部发现的插件已收敛，即使登记撞上在飞 run 排队', async () => {
     const { app, discovery } = world();
     const g = gated('occupier');
@@ -211,33 +173,6 @@ describe('热扫描', () => {
     await app.plugins.idle();
     expect(scanned).toEqual(['late']);
     expect(app.plugins.getPlugin('late')?.state).toBe('active');
-  });
-
-  it('热扫描同样整批登记：后备提供者先被发现时，依赖方看到的是首选提供者', async () => {
-    const store = defineService<{ id: string }>('pd-rescan-store');
-    const seen: string[] = [];
-    const provider = (name: string, id: string, priority: number) =>
-      definePlugin({
-        name,
-        uses: { provide },
-        provides: [store],
-        apply: ({ provide }) => void provide.use(store, { id }, { priority }),
-      });
-    const consumer = definePlugin({
-      name: 'pd-rescan-consumer',
-      uses: { store },
-      apply: ({ store }) => void seen.push(store.use.id),
-    });
-    const { app, discovery } = world();
-    await discovery(
-      memoryLoader([
-        provider('pd-rescan-fallback', 'fallback', -100),
-        consumer,
-        provider('pd-rescan-preferred', 'preferred', 10),
-      ]),
-    ).rescan();
-    await app.plugins.idle();
-    expect(seen).toEqual(['preferred']);
   });
 
   it('加载器提供 reload 时热扫描走 reload，冷启动走 load', async () => {

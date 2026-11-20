@@ -200,9 +200,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 批量注册：整批同步登记后只重算一次。登记之间没有 await，在飞的重算看不到半批，
-   * 依赖方因此在同一次重算里排在它 required 服务的首个声明提供者之后，其余声明提供者不成环时也在前；沿首个声明提供者成环的
-   * 连同依赖它们的按登记序排在最后（细则见 topoSortByDeps）。
+   * 批量注册：整批同步登记后只重算一次，激活次序见 topoSortByDeps。
    * 返回值与 items 逐项对应，口径同 {@link register}。
    */
   async registerAll(items: ReadonlyArray<PluginRegistration>): Promise<boolean[]> {
@@ -307,15 +305,19 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 管理动作（unload / disable / bounce）的拆卸段：拆完调 done，退出挂起段后重算一次，消化期间到来的重算请求与级联（依赖被拆
-   * 插件所提供服务的下游转 pending）。挂起段期间拆卸引起的服务变更不立即重算：那会看到半成品状态，比如把正在禁用的插件
-   * 重新激活。按层数计而非布尔：拆卸等待期间别的管理动作（含清理回调里级联发起的）可以进出各自的挂起段，内层退出时若复位
-   * 布尔会过早解除外层的挂起，只有最外层退出（归零）才解除
+   * 管理动作（unload / disable / bounce）的拆卸段，三者同一路径。主体连同 required 服务随它失去全部提供者的活插件（传递闭包，
+   * 见 {@link #closure}）成一批关闭：依赖方先收尾再关，提供者之后；仍在初始化的依赖方同样拆掉重来。还有别家提供的依赖方
+   * 不在批里，提供者撤回登记之后它的调用打到剩下的那一家。
+   *
+   * 拆完调 done，退出挂起段后重算一次，消化期间到来的重算请求与级联（同批的下游转 pending）。挂起段期间拆卸引起的服务变更
+   * 不立即重算：那会看到半成品状态，比如把正在禁用的插件重新激活。按层数计而非布尔：拆卸等待期间别的管理动作（含清理回调里
+   * 级联发起的）可以进出各自的挂起段，内层退出时若复位布尔会过早解除外层的挂起，只有最外层退出（归零）才解除
    */
   async #manage(entry: PluginRecord, target: PluginState, done?: () => void): Promise<true> {
     this.#suspendDepth++;
     try {
-      await this.#retire(entry, target);
+      const batch = this.#closure([entry], [...this.#plugins.values()]);
+      await retireBatch(batch, item => (item === entry ? target : 'pending'), this.#deps);
       done?.();
     } finally {
       this.#suspendDepth--;
@@ -348,43 +350,25 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 管理动作的拆卸：依赖方正在用的提供者要走，依赖方先收尾再关，提供者之后。活插件（已激活，或仍在初始化）某个 required 服务
-   * 满足下面任一条就并入本批（传递闭包）：
-   * - 此刻为它选中的那一家归本批要关的激活所有。空档里不切到后备提供者：依赖方对着旧实例收尾，提供者重启后再回到首选；
-   * - 去掉本批与别的计划正关着的提供者之后无人提供（与依赖丢失同一判据 {@link #lost}）。偏好切到别的计划正关着的那家
-   *   之后再关剩下那家，依赖方由这一条并入，否则它不在任何一份计划里，收尾时提供者已全部撤下。
-   * 仍在初始化的依赖方同样拆掉重来，否则它 apply 里拿到的是旧实例。unload / disable / bounce 三者同一路径。
+   * 去掉 leaving 与别的计划正关着的提供者之后，该服务是否已无人提供。别的计划正关着的不算在：只剩它时依赖方不并入的话
+   * 不在任何一份计划里，收尾时提供者已全部撤下
    */
-  #retire(entry: PluginRecord, target: PluginState): Promise<void> {
-    const services = this.#host.runtime.services;
-    const batch = this.#closure([entry], [...this.#plugins.values()], (name, leaving, consumer) => {
-      const owner = services.ownerOf(name, consumer.instanceId);
-      return owner !== undefined && leaving.has(owner);
-    });
-    return retireBatch(batch, item => (item === entry ? target : 'pending'), this.#deps);
-  }
-
-  /** 去掉 leaving 与别的计划正关着的提供者之后，该服务是否已无人提供 */
   #lost(name: string, leaving: ReadonlySet<symbol>): boolean {
     return !this.#host.runtime.services.survives(name, owner => leaving.has(owner) || this.#host.closing(owner));
   }
 
   /**
    * 退场批的传递闭包：候选里在跑的插件（已激活，或仍在初始化），某个 required 服务随本批无人提供（{@link #lost}）时
-   * 并入，直到不再增长。依赖丢失与管理动作共用；管理动作另给 pinned：为依赖方选中的那一家要走也算
+   * 并入，直到不再增长。依赖丢失与管理动作共用
    */
-  #closure(
-    seeds: PluginRecord[],
-    candidates: PluginRecord[],
-    pinned?: (name: string, leaving: ReadonlySet<symbol>, consumer: PluginRecord) => boolean,
-  ): PluginRecord[] {
+  #closure(seeds: PluginRecord[], candidates: PluginRecord[]): PluginRecord[] {
     const batch = [...seeds];
     const leaving = new Set(seeds.flatMap(seed => (seed.activation ? [seed.activation.owner] : [])));
     for (let grew = true; grew; ) {
       grew = false;
       for (const other of candidates) {
         if (!running(other) || !other.activation || batch.includes(other)) continue;
-        if (!other.spec.required.some(name => this.#lost(name, leaving) || pinned?.(name, leaving, other))) continue;
+        if (!other.spec.required.some(name => this.#lost(name, leaving))) continue;
         batch.push(other);
         leaving.add(other.activation.owner);
         grew = true;
@@ -476,9 +460,9 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 增量重载单个插件（核心入口）：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活；换配置走 updateConfig。
    * `error` 态插件会被重置为 pending 重试。
    *
-   * 正在用本插件所提供服务的 required 下游随之重启：先于本插件收尾、关闭，本插件重新激活后按拓扑序
-   * 重新激活；optional 依赖经 follow 在换人时交接。不换代码：跑的仍是注册时的那份定义。要换代码走
-   * `unload` + `register`。返回值见 {@link PluginManagerService.bounce}。
+   * required 服务随本插件失去全部提供者的下游随之重启：先于本插件收尾、关闭，本插件重新激活后按拓扑序
+   * 重新激活；还有别家提供（别的计划正关着的不算）的下游不重启，空档里的调用打到剩下的那一家，本插件回来后按挑选规则再定。
+   * 不换代码：跑的仍是注册时的那份定义。要换代码走 `unload` + `register`。返回值见 {@link PluginManagerService.bounce}。
    */
   async bounce(instanceId: string): Promise<boolean> {
     const entry = this.#target('bounce', instanceId);
@@ -516,7 +500,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 每轮：
    * 1. 按 required 依赖正序（提供者→消费者）拓扑排序。
    * 2. Phase A：把目标不再是 active 的成批关闭，它们之间的次序由关停编排按实际依赖定。
-   * 3. Phase B：正向遍历，激活目标 active 且依赖满足的 pending entry（提供者先激活、消费者后激活）。
+   * 3. Phase B：正向遍历，激活目标 active 且依赖满足的 pending entry（首个声明提供者先激活、消费者后激活）。
    * 4. 本轮有变动则继续下一轮，直到稳定；最后通知 watch 的订阅。
    *
    * 判据只有一条：服务此刻在不在容器里（别的计划正关着的提供者不算在）。

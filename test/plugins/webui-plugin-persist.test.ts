@@ -7,11 +7,11 @@ import {
   config,
   definePlugin,
   defineService,
+  lifecycle,
   optional,
   type PluginDefinition,
   type PluginManagerService,
   pluginsService,
-  provide,
   services,
 } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
@@ -695,42 +695,41 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     }
   });
 
-  it('删实例的级联重算期间外部改了配置文件：热重载不会把它按旧文件重新登记成文件里没有的在跑实例', async () => {
-    // provider:x 是 zz-s 的首选提供者，删除时 dependent 在卸载收尾的重算里改接主实例；让它的 apply 一直阻塞，
+  it('删实例收尾的重算期间外部改了配置文件：热重载不会把它按旧文件重新登记成文件里没有的在跑实例', async () => {
+    // 被删的 slow-close:x 清理慢一拍，其间登记的 late 要等删除收尾的那次重算才激活；让它的 apply 一直阻塞，
     // 热重载就能落进这段重算（没有真实的异步工作时窗口只有微任务长）
     const initial: Partial<AalisConfig> = {
       logLevel: 'error',
-      plugins: { provider: { who: 'main' }, 'provider:x': { who: 'x' } },
-      servicePreferences: { 'zz-s': 'provider:x' },
+      plugins: { 'slow-close': { who: 'main' }, 'slow-close:x': { who: 'x' } },
     };
     const w = world(initial);
-    const S = defineService<{ who: string }>('zz-s');
-    const provider = definePlugin({
-      name: 'provider',
+    const closing = deferred();
+    const closed = deferred();
+    const slowClose = definePlugin({
+      name: 'slow-close',
       reusable: true,
-      provides: [S],
       configSchema: { who: { type: 'string', label: 'W', default: '' } },
-      uses: { provide, config },
+      uses: { config, lifecycle },
       apply(caps) {
-        caps.provide.use(S, { who: String(caps.config.use.who) });
+        if (caps.config.use.who !== 'x') return;
+        caps.lifecycle.use.onDispose(async () => {
+          closing.resolve();
+          await closed.promise;
+        });
       },
     });
-    let hold: Promise<void> | undefined;
     const entered = deferred();
-    const dependent = definePlugin({
-      name: 'dependent',
-      uses: { s: S },
+    const release = deferred();
+    const late = definePlugin({
+      name: 'late',
       async apply() {
-        if (!hold) return;
         entered.resolve();
-        await hold;
+        await release.promise;
       },
     });
-    await w.boot(provider);
-    await registerFromDoc(w.app, w.store, provider, 'provider:x');
-    await registerFromDoc(w.app, w.store, dependent);
+    await w.boot(slowClose);
+    await registerFromDoc(w.app, w.store, slowClose, 'slow-close:x');
     await w.app.plugins.idle();
-    expect(w.app.plugins.getPlugin('dependent')?.state).toBe('active');
     const discovery = createPluginDiscovery(w.app, { discover: async () => [], load: async () => null }, w.store);
     const reloaded = deferred();
     installConfigHotReload(w.app, w.store, {
@@ -740,23 +739,25 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       },
     });
 
-    const release = deferred();
-    hold = release.promise;
-    const deleting = w.deleteInstance('provider:x');
+    const deleting = w.deleteInstance('slow-close:x');
+    await closing.promise;
+    const registering = registerFromDoc(w.app, w.store, late);
+    closed.resolve();
     await entered.promise;
-    expect(w.app.plugins.getPlugin('provider:x'), '前提：已离开注册表、重算仍在途').toBeUndefined();
+    expect(w.app.plugins.getPlugin('slow-close:x'), '前提：已离开注册表、重算仍在途').toBeUndefined();
     // 外部改了配置文件的别处：盘上是最后一次落盘的内容（从没落过盘就是初始内容）
     w.external({ ...structuredClone((w.saved.at(-1) ?? initial) as AalisConfig), logLevel: 'warn' });
     release.resolve();
     expect((await deleting).status).toBe(200);
+    await registering;
     await reloaded.promise;
     await w.app.plugins.idle();
 
     expect(w.store.get('logLevel'), '前提：热重载已按外部改动换了文档').toBe('warn');
     expect({
-      registered: w.app.plugins.getPlugin('provider:x') !== undefined,
-      inDoc: Object.hasOwn(w.store.getAll().plugins, 'provider:x'),
-      inFile: Object.hasOwn(w.saved.at(-1)?.plugins ?? {}, 'provider:x'),
+      registered: w.app.plugins.getPlugin('slow-close:x') !== undefined,
+      inDoc: Object.hasOwn(w.store.getAll().plugins, 'slow-close:x'),
+      inFile: Object.hasOwn(w.saved.at(-1)?.plugins ?? {}, 'slow-close:x'),
     }).toEqual({ registered: false, inDoc: false, inFile: false });
   });
 
