@@ -31,7 +31,8 @@ function hash(seed: number, i: number): number {
   return (h ^ (h >>> 15)) >>> 0;
 }
 
-function stream(seed: number) {
+/** 同一个种子上的整数、概率与取项 */
+export function stream(seed: number) {
   const next = mulberry32(seed);
   return {
     int: (n: number) => Math.floor(next() * n),
