@@ -74,7 +74,7 @@ async function boot(contextLength: number, { systemPrompt = 'test bot', callsToo
     });
   }
   const statuses: string[] = [];
-  host.events.use.on('session:compressing', info => void statuses.push(info.status));
+  host.events.use.on('session:step', info => void statuses.push(info.status));
   const usages: TokenUsageEvent[] = [];
   host.events.use.on('token:usage', event => void usages.push(event));
   const ask = (sessionId: string, content: string) =>

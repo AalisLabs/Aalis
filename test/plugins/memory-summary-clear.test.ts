@@ -101,7 +101,7 @@ describe('plugin-memory-summary: 清理与在途摘要', () => {
     for (let i = 0; i < 35; i++)
       await env.memory.saveMessage('s1', { role: i % 2 === 0 ? 'user' : 'assistant', content: `第 ${i} 条` });
     const statuses: string[] = [];
-    env.host.events.use.on('session:compressing', info => void statuses.push(info.status));
+    env.host.events.use.on('session:step', info => void statuses.push(info.status));
     // 压缩一直等到模型返回才落定，不能在放行前 await
     const started =
       start === 'turn'

@@ -1,5 +1,5 @@
 // 本插件自己的原文字典：显示名与配置项（内置的提示词作参数原样放），诊断项「识图」的说明（识别模型的显示名作参数），/clear 的
-// 类型显示名与清理上传的图片、描述缓存的回执，识别模型在长度上限处停下时描述与转写末尾的标记
+// 类型显示名与清理上传的图片、描述缓存的回执，识别模型在长度上限处停下时描述与转写末尾的标记，识别进度的几句
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -86,6 +86,11 @@ const SOURCE = {
   descriptionsClearedSession: '当前会话{kind}描述缓存已清空（{count, number} 条）',
   descriptionsFailed: '{kind}描述缓存清空失败：{error}',
   cutOff: '{text}（已在长度上限处截断）',
+  recognizingImage: '正在识图',
+  recognizedImage: '识图完成',
+  recognizing: '正在识别附件',
+  recognized: '附件识别完成',
+  unrecognized: '有附件没识别出来',
   processorLabel: '{label} ({cap})',
   asrLabel: 'Whisper/ASR · {label}',
 } as const;

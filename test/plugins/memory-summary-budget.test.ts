@@ -31,7 +31,7 @@ async function setup(...args: Parameters<typeof setupSummary>) {
   const env = await setupSummary(...args);
   apps.push(env.app);
   const statuses: string[] = [];
-  env.host.events.use.on('session:compressing', info => void statuses.push(info.status));
+  env.host.events.use.on('session:step', info => void statuses.push(info.status));
   return { ...env, statuses };
 }
 

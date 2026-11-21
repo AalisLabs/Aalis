@@ -48,7 +48,7 @@ async function setup(summaryLLM = fakeSummaryLLM()) {
   await app.plugin(memorySummary);
   expect(app.plugins.getPlugin(memorySummary.name)?.state, `${memorySummary.name} 未激活`).toBe('active');
   const statuses: string[] = [];
-  host.events.use.on('session:compressing', info => void statuses.push(`${info.sessionId}:${info.status}`));
+  host.events.use.on('session:step', info => void statuses.push(`${info.sessionId}:${info.status}`));
   const sm = host.sessionManager.use;
   const say = (sessionId: string) => host.memory.use.saveMessage(sessionId, { role: 'user', content: '在吗' });
   return { host, sm, summaryLLM, statuses, say };

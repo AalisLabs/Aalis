@@ -1,4 +1,5 @@
 import type { BoundDoctor, DoctorService } from '../../packages/api-doctor/src/index.js';
+import type { Events } from '../../packages/api-events/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
 import type { MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
 
@@ -36,14 +37,16 @@ export function ref<P>(
   };
 }
 
-/** MediaServiceImpl 的能力桩：各服务一律无提供者，激活一直不中止 */
+/** MediaServiceImpl 的能力桩：模型、语音识别与记忆没有提供者；事件只收下发出的、不转给谁；激活一直不中止 */
 export function emptyMediaCaps(logger: Logger): MediaServiceCaps {
-  return { logger: fixedRef(logger), llm: ref(), asr: ref(), memory: ref(), lifecycle: liveLifecycle() };
-}
-
-/** 一直不中止的激活：只给中止信号 */
-export function liveLifecycle(): ServiceSelection<LifecycleCap> {
-  return fixedRef({ signal: new AbortController().signal } as LifecycleCap);
+  return {
+    logger: fixedRef(logger),
+    llm: ref(),
+    asr: ref(),
+    memory: ref(),
+    lifecycle: fixedRef({ signal: new AbortController().signal } as LifecycleCap),
+    events: fixedRef({ emit: async () => {} } as unknown as Events),
+  };
 }
 
 /** 只有一家（或缺席）的选择层 */

@@ -18,7 +18,7 @@ export type QueueItem = Item<'queue'>;
 interface LiveSession {
   summary?: SessionSummary;
   items: TimelineItem[];
-  /** started 之后还没 completed 的条目：正在输出的正文与思考、进行中的通知 */
+  /** started 之后还没 completed 的条目：正在输出的正文与思考 */
   streaming: ReadonlySet<string>;
   usage?: UsageItem;
   plan?: PlanItem;

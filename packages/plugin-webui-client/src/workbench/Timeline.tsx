@@ -31,8 +31,8 @@ import './Timeline.css';
 // 连续到 COLLAPSE_FROM 个的工具调用（夹着的思考一起）收成一行，按展示种类计数，点开才渲染里面的条目；其中有等审批、失败
 // 或还在跑的（含转到后台、后台任务还在跑的），或者是还在跑的这一轮最后一段末尾那一组，不收，免得藏掉要看的东西；写给用户的
 // 正文不收。终端照同一条规则，见 test/architecture/tool-call-fold-parity.test.ts。
-// 没有回复、最后一段只有输入的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问的几轮合成一行「N 轮没有回复」写在
-// 最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
+// 没有回复、最后一段只有输入（与会话里的一步）的一轮在输入下面只写一行「没有回复」，中间只隔着不在回合里的提问与步骤的几轮合成
+// 一行「N 轮没有回复」写在最后一轮，被并掉的几轮照常显示输入，房间不刷屏靠合并。
 // 后台任务的结束通知按它带的事实画成一行状态，写给模型的那句话不显示；指令的回复是一张卡，只认段落与列表，其余通知是一行。
 // 提问随附的转发按事实画成默认收起的块，没有事实的写一行
 
@@ -51,7 +51,7 @@ interface Block {
   turn?: Item<'turn'>;
   /** 是这一轮的最后一段：结局写在它的末尾 */
   ending: boolean;
-  /** 这一轮没有回复、只有输入（按整轮判，各段相同）：没有可回滚的 */
+  /** 这一轮没有回复、只有输入与会话里的一步（按整轮判，各段相同）：没有可回滚的 */
   idle: boolean;
   /** 这一轮没有输入时，第一段开头写的来源 */
   source?: string;
@@ -61,6 +61,15 @@ interface Block {
 /** 进了一轮的输入：提问与通知带进入方式 */
 const isInput = (item: TimelineItem) =>
   (item.kind === 'user-message' || item.kind === 'notice') && item.entry !== undefined;
+
+/** 会话里的一步 */
+const isStep = (item: TimelineItem) => item.kind === 'notice' && item.step !== undefined;
+
+/** 不是她这一轮的产出：进了这一轮的输入与会话里的一步 */
+const notOutput = (item: TimelineItem) => isInput(item) || isStep(item);
+
+/** 开了一轮的输入 */
+const opens = (item: TimelineItem) => 'entry' in item && item.entry === 'opened';
 
 /**
  * 同一 turnId 相邻的条目成一段。回合条目不占段：实时推送里它随这一轮的第一条推出，历史里排在最后落库的那条之后，与这一轮的
@@ -79,12 +88,20 @@ function toBlocks(items: readonly TimelineItem[]): Block[] {
     if (run !== last) runs.push(run);
     if (item.kind !== 'turn') run.items.push(item);
   }
+  // 这一轮从开轮的输入开始：它们记进聊天记录之前，这一轮可能已经有识别附件那一步，房间里这期间还可能夹进别人的话。排在开轮输入
+  // 那一段之前、只有这一轮的步骤的段并进那一段，开轮的输入排在段的最前面。从后往前并，几段步骤照原来的先后排在一起
+  for (const [index, run] of [...runs.entries()].reverse()) {
+    if (run.turnId === undefined || run.items.length === 0 || !run.items.every(isStep)) continue;
+    const opening = runs.slice(index + 1).find(later => later.turnId === run.turnId && later.items.some(opens));
+    opening?.items.unshift(...run.items.splice(0));
+  }
+  for (const run of runs) run.items.sort((a, b) => Number(opens(b)) - Number(opens(a)));
   const filled = new Set(runs.flatMap(run => (run.items.length > 0 ? [run.turnId] : [])));
   const kept = runs.filter(run => run.items.length > 0 || !filled.has(run.turnId));
   const lastOf = new Map(kept.map((run, index) => [run.turnId, index]));
   const withInputs = new Set(items.filter(isInput).map(item => item.turnId));
-  /** 有输入以外条目的回合 */
-  const busy = new Set(items.filter(item => item.kind !== 'turn' && !isInput(item)).map(item => item.turnId));
+  /** 有她的产出的回合 */
+  const busy = new Set(items.filter(item => item.kind !== 'turn' && !notOutput(item)).map(item => item.turnId));
   const opened = new Set<string>();
   return kept.map((run, index) => {
     if (run.turnId === undefined) return { ...run, ending: false, idle: false };
@@ -106,14 +123,15 @@ const endOf = (block: Block) => (block.items.at(-1) ?? block.turn)?.at ?? 0;
 
 /** 这一段末尾写的结局：只写在这一轮的最后一段 */
 const outcomeOf = (block: Block) => (block.ending ? block.turn?.outcome : undefined);
-/** 没有回复、这一段只有输入的一轮 */
-const quiet = (block: Block) => outcomeOf(block) === 'silent' && block.items.every(isInput);
-/** 只有不在回合里的提问的一段 */
-const asking = (block: Block) => block.turnId === undefined && block.items.every(item => item.kind === 'user-message');
+/** 没有回复、这一段只有输入与会话里的一步的一轮 */
+const quiet = (block: Block) => outcomeOf(block) === 'silent' && block.items.every(notOutput);
+/** 只有不在回合里的提问与步骤的一段 */
+const asking = (block: Block) =>
+  block.turnId === undefined && block.items.every(item => item.kind === 'user-message' || isStep(item));
 
 /**
- * 每段写几轮没有回复：没有回复的一轮写 1；只有输入的几轮中间只隔着不在回合里的提问时并到最后一轮，前面的写 0（不写结局，输入
- * 照常显示）。不是没有回复的段为 undefined
+ * 每段写几轮没有回复：没有回复的一轮写 1；只有输入（与会话里的一步）的几轮中间只隔着不在回合里的提问与步骤时并到最后一轮，前面的
+ * 写 0（不写结局，输入照常显示）。不是没有回复的段为 undefined
  */
 function silentCounts(blocks: readonly Block[]): Array<number | undefined> {
   const counts: Array<number | undefined> = blocks.map(block => (outcomeOf(block) === 'silent' ? 1 : undefined));
@@ -269,7 +287,10 @@ function TurnBlock({ block, last, silent, onRewind, ...props }: TurnBlockProps) 
   const features = useFeatures();
   const { tasks } = useBackground();
   const settled = block.turn === undefined || block.turn.outcome !== undefined;
-  const rewindable = features.rewind && block.turnId !== undefined && settled && !props.running && !block.idle;
+  // 回滚要聊天记录里有这一轮的东西：回合记录，或者不是步骤的条目（步骤不进聊天记录）
+  const recorded = block.turn !== undefined || block.items.some(item => !isStep(item));
+  const rewindable =
+    features.rewind && block.turnId !== undefined && recorded && settled && !props.running && !block.idle;
   const outcomeText = outcomeLine(block, silent);
   return (
     <div className="turn">
@@ -358,7 +379,7 @@ function Entry({ item, last, ...props }: EntryProps) {
         />
       );
     case 'notice': {
-      if (item.topic === COMMAND_REPLY) {
+      if (item.topic === COMMAND_REPLY && item.step === undefined) {
         return (
           <div className="command-reply" role="note" aria-label={tr('commandReply')}>
             <Markdown text={item.text} plain />
@@ -371,12 +392,7 @@ function Entry({ item, last, ...props }: EntryProps) {
         return <TaskNotice facts={facts} taskId={item.noticeId} entry={entryLine(item)} openLog={props.openLog} />;
       }
       return (
-        <Notice
-          item={item}
-          sessionId={sessionId}
-          streaming={streaming.has(item.itemId)}
-          continuable={item.canContinue === true && last && !props.running}
-        />
+        <Notice item={item} sessionId={sessionId} continuable={item.canContinue === true && last && !props.running} />
       );
     }
   }
@@ -553,22 +569,22 @@ function TaskNotice({
 interface NoticeProps {
   item: Item<'notice'>;
   sessionId: string;
-  streaming: boolean;
   /** 工具调用达到上限、可以让她继续：只给最后一段里的，回合不在跑时 */
   continuable: boolean;
 }
 
-function Notice({ item, sessionId, streaming, continuable }: NoticeProps) {
+function Notice({ item, sessionId, continuable }: NoticeProps) {
   const client = useSessionClient();
   const features = useFeatures();
   const toast = useToast();
   const sessions = useProvider(SESSION_PROTOCOL);
   const [busy, setBusy] = useState(false);
-  const Icon = streaming ? LoaderCircle : Info;
+  const spinning = item.step === 'running';
+  const Icon = spinning ? LoaderCircle : Info;
   const entry = entryLine(item);
   return (
     <div className="notice">
-      <Icon aria-hidden className={streaming ? 'spin' : undefined} />
+      <Icon aria-hidden className={spinning ? 'spin' : undefined} />
       <div className="notice-body">
         <p>{item.text}</p>
         <Attachments attachments={item.attachments} sessionId={sessionId} />

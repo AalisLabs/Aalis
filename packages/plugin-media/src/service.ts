@@ -3,6 +3,7 @@
 // ============================================================
 
 import type { ASRService } from '@aalis/api-asr';
+import type { Events } from '@aalis/api-events';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
 import {
   type DescribeImageOptions,
@@ -19,8 +20,8 @@ import {
 import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
-import { asText } from '@aalis/schema-i18n';
-import type { IncomingMessage, MessageAttachment } from '@aalis/schema-message';
+import { asText, type TextRef } from '@aalis/schema-i18n';
+import type { IncomingMessage, MessageAttachment, SessionStepMessage } from '@aalis/schema-message';
 import {
   ATTACHMENT_REF_KINDS,
   AttachmentRefKind,
@@ -101,6 +102,7 @@ export interface MediaServiceCaps {
   asr: ServiceSelection<ASRService>;
   memory: ServiceSelection<MemoryService>;
   lifecycle: ServiceSelection<LifecycleCap>;
+  events: ServiceSelection<Events>;
 }
 
 export interface MediaConfigResolved {
@@ -427,12 +429,39 @@ export class MediaServiceImpl implements MediaService {
 
     const descriptions: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const vision = this.imageDescriber();
+    /**
+     * 识别的进度（session:step）：这条消息第一次真的要等识别模型时报开始（描述现成的、只留指针的、直通的、没有能用的模型的
+     * 不报），处理完报结束，要等的附件有没识别出来的（中途停用时还没处理的也算）报成出错。要等的只有图时写识图，另有语音或
+     * 视频时写识别附件
+     */
+    const hears = this.cfg.audio.mode === 'enabled' && !!this.pickProcessor('audio', this.cfg.audio.prefer)?.transcribe;
+    // 视频的帧交给看图的模型，音轨（frames+asr）交给听语音的模型：两样都没有就不用等
+    const watches = this.cfg.video.mode !== 'disabled' && (!!vision || (this.cfg.video.mode === 'frames+asr' && hears));
+    /** 要等识别模型的附件：到达即识别、描述还不现成的图，有能听的模型时的语音，有能看帧或听音轨的模型时的视频 */
+    const needsModel = (att: MessageAttachment) =>
+      att.kind === 'image'
+        ? this.cfg.vision.recognizeOnArrival && !!vision && !lookupCachedDescription(att.data, shareable)
+        : att.kind === 'audio'
+          ? hears
+          : att.kind === 'video' && watches;
+    const imagesOnly = !attachments.some(a => a.kind !== 'image' && needsModel(a));
+    let stepId: string | undefined;
+    let unrecognized = false;
+    const step = (id: string, status: SessionStepMessage['status'], text: TextRef) =>
+      this.caps.events.use.emit('session:step', { sessionId: msg.sessionId, stepId: id, kind: 'media', status, text });
+    const working = async () => {
+      if (stepId) return;
+      stepId = crypto.randomUUID();
+      await step(stepId, 'start', t(imagesOnly ? 'recognizingImage' : 'recognizing'));
+    };
 
     for (let i = 0; i < attachments.length; i++) {
       const att = attachments[i];
       const item: MediaProcessReport['items'][number] = { kind: att.kind };
       /** 这张静态图落盘后的引用；识别失败时照留 */
       let imageRef: string | null = null;
+      /** 这个附件要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错 */
+      const waits = needsModel(att);
       /** 落盘失败但还能识别：记进条目并告警，描述照写、只是不带引用 */
       const unstored = (err: unknown): null => {
         item.error = err instanceof Error ? err.message : String(err);
@@ -456,6 +485,7 @@ export class MediaServiceImpl implements MediaService {
             if (cached) {
               item.description = imageDescription(cached, await landImage(i).catch(unstored));
             } else {
+              await working();
               // 先落盘：识别失败或返回空串时引用照留，原图不丢
               imageRef = await landImage(i).catch(unstored);
               // 动图（多帧的 GIF、APNG、动态 WebP 与视频容器）走视频帧流程获得综合描述，按读到的字节判；抽不出帧的退回
@@ -503,16 +533,20 @@ export class MediaServiceImpl implements MediaService {
             // passthrough：不转写，attachment 原样保留，由主模型直接理解（需主模型有 audio 能力）
             item.description = undefined;
           } else if (this.cfg.audio.mode === 'enabled') {
+            if (waits) await working();
             const text = await this.transcribe(att, { context: ctxText, sessionId: msg.sessionId });
             item.cap = 'audio';
+            if (!text && waits) unrecognized = true;
             // 空响应不等于“非语音”：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
             item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
             descriptions[i] = item.description;
           }
         } else if (att.kind === 'video') {
           if (this.cfg.video.mode !== 'disabled') {
+            if (waits) await working();
             const result = await this.processVideo(att, signal, ctxText, 'video', msg.sessionId);
             item.description = 'text' in result ? result.text : result.failure;
+            if (!('text' in result) && waits) unrecognized = true;
             descriptions[i] = item.description;
             item.cap = 'vision';
           }
@@ -522,6 +556,7 @@ export class MediaServiceImpl implements MediaService {
         }
         if (item.description) report.successCount++;
       } catch (err) {
+        if (waits) unrecognized = true;
         item.error = err instanceof Error ? err.message : String(err);
         if (signal.aborted) {
           // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」；已落盘的图只留指针，按需看还找得到它
@@ -560,6 +595,11 @@ export class MediaServiceImpl implements MediaService {
     }));
     const prev = msg._attachmentDescriptions;
     msg._attachmentDescriptions = prev ? descriptions.map((d, i) => d ?? prev[i]) : descriptions;
+    if (stepId) {
+      await (unrecognized
+        ? step(stepId, 'error', t('unrecognized'))
+        : step(stepId, 'done', t(imagesOnly ? 'recognizedImage' : 'recognized')));
+    }
     return report;
   }
 

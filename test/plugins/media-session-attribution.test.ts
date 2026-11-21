@@ -7,6 +7,7 @@ import { type ExecResult, type ProcessService, processService } from '../../pack
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
+import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -46,7 +47,7 @@ function memoryStorage() {
 }
 
 /** 进程替身：临时目录是 tmp 根下的一段，本地路径与地址一一对应；按命令回放 ffprobe 的帧数与 ffmpeg 写出的文件 */
-function processDouble(files: Map<string, Buffer>) {
+function processDouble(files: Map<string, Buffer>, frames: number) {
   const calls: string[] = [];
   let seq = 0;
   const uriOf = (path: string) => `tmp:${path.slice('/virtual'.length)}`;
@@ -58,12 +59,12 @@ function processDouble(files: Map<string, Buffer>) {
     },
     async execFile(cmd: string, args: readonly string[]) {
       calls.push(cmd);
-      if (cmd === 'ffprobe') return done(String(FRAMES));
+      if (cmd === 'ffprobe') return done(String(frames));
       const output = args[args.length - 1] as string;
       if (args.includes('-vn')) {
         files.set(uriOf(output), MP3);
       } else {
-        for (let i = 1; i <= FRAMES; i++) {
+        for (let i = 1; i <= frames; i++) {
           files.set(uriOf(output.replace('%04d', String(i).padStart(4, '0'))), PNG);
         }
       }
@@ -78,14 +79,19 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function boot() {
+/** frames：ffprobe 数出的帧数，0 即抽不出帧；video：视频的处理方式 */
+async function boot(
+  frames = FRAMES,
+  video = 'frames+asr',
+  capabilities: LLMModel['capabilities'] = ['chat', 'vision', 'audio'],
+) {
   const memory = memoryStorage();
-  const proc = processDouble(memory.files);
+  const proc = processDouble(memory.files, frames);
   const model: LLMModel = {
     id: 'seer',
     providerId: 'fake-host',
     contextLength: 8000,
-    capabilities: ['chat', 'vision', 'audio'],
+    capabilities,
     async chat() {
       return { content: '看到了', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } };
     },
@@ -105,16 +111,19 @@ async function boot() {
   const usages: LLMUsageEvent[] = [];
   const bound = app.bind({ events, media });
   bound.events.use.on('llm:usage', usage => void usages.push(usage));
+  /** 识别的进度（session:step）：各次上报的状态与给人看的那句 */
+  const steps: string[][] = [];
+  bound.events.use.on('session:step', step => void steps.push([step.kind, step.status, (step.text as TextRef).source]));
   await app.plugin(host, {});
   await app.plugin(mediaPlugin, {
-    video: { mode: 'frames+asr' },
+    video: { mode: video },
     audio: { mode: 'enabled' },
     contextHistory: { enabled: false },
     senderContext: { enabled: false },
   });
   if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
   const service: MediaService | undefined = bound.media.use;
-  return { service, usages, calls: proc.calls };
+  return { service, usages, calls: proc.calls, steps };
 }
 
 describe('识别与转写按消息所在的会话记账', () => {
@@ -129,8 +138,8 @@ describe('识别与转写按消息所在的会话记账', () => {
     expect(usages).toEqual([expect.objectContaining({ purpose: '识图', sessionId: 'onebot:t:group:1' })]);
   });
 
-  it('视频：帧识别与音轨转写都按这条消息的会话记账', async () => {
-    const { service, usages, calls } = await boot();
+  it('视频：帧识别与音轨转写都按这条消息的会话记账；识别的进度报一次开始、一次结束', async () => {
+    const { service, usages, calls, steps } = await boot();
     const message = {
       sessionId: 'onebot:t:group:2',
       platform: 'onebot',
@@ -142,6 +151,35 @@ describe('识别与转写按消息所在的会话记账', () => {
     expect(usages.map(({ purpose, sessionId }) => ({ purpose, sessionId }))).toEqual([
       { purpose: '识图', sessionId: 'onebot:t:group:2' },
       { purpose: '转写', sessionId: 'onebot:t:group:2' },
+    ]);
+    expect(steps).toEqual([
+      ['media', 'start', '正在识别附件'],
+      ['media', 'done', '附件识别完成'],
+    ]);
+  });
+
+  it('没有能看图也没有能听的模型：视频不用等识别，不报这一步', async () => {
+    const { service, steps } = await boot(FRAMES, 'frames+asr', ['chat']);
+    await service.processMessage({
+      sessionId: 'onebot:t:group:4',
+      platform: 'onebot',
+      content: '',
+      attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
+    } as unknown as IncomingMessage);
+    expect(steps).toEqual([]);
+  });
+
+  it('只看帧的视频抽不出帧：识别的进度结束时报成出错', async () => {
+    const { service, steps } = await boot(0, 'frames-only');
+    await service.processMessage({
+      sessionId: 'onebot:t:group:3',
+      platform: 'onebot',
+      content: '',
+      attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
+    } as unknown as IncomingMessage);
+    expect(steps).toEqual([
+      ['media', 'start', '正在识别附件'],
+      ['media', 'error', '有附件没识别出来'],
     ]);
   });
 });

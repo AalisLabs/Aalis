@@ -49,7 +49,7 @@ export const BLOCKED_EVENT_TRIGGERS: ReadonlySet<string> = new Set([
   'memory:messages-deleted',
   'memory:messages-rewritten',
   'history:changed',
-  'session:compressing',
+  'session:step',
   'session:deleted',
   // 编排：trigger:fired 的负载（定时任务的内容等），运行的变量与节点输出
   'trigger:fired',

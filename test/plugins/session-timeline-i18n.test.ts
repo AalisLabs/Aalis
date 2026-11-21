@@ -43,7 +43,7 @@ import { freePort } from '../helpers/net.js';
 // ════════════════════════════════════════════════════════════
 // 时间线与历史按全局默认层的语言渲染：实时推送与重连之后的历史显示同一句话。夹具交出文字对象的三处写入方都是真的：
 // webui-server 把带文字对象的出站记进 WebUI 会话的历史，memory-summary 写压缩分隔线，message-archive 记宿主通知、
-// 平台通知与房间里送达了的非回复出站；会话服务的时间线固定句（压缩）进它自己的字典。存档的正文是原文（给模型与日志），
+// 平台通知与房间里送达了的非回复出站；压缩那一行的几句由 memory-summary 报一步时给，进它自己的字典。存档的正文是原文（给模型与日志），
 // 没记文字对象的旧记录照旧显示正文。i18n 是真的 plugin-i18n。
 // ════════════════════════════════════════════════════════════
 
@@ -87,7 +87,7 @@ afterEach(async () => {
  * 会话服务连同会话管理、内存记忆、消息归档、记忆摘要（桩摘要模型）、webui-server（不监听，只用它的出站收件箱）与 i18n；
  * 存储与 owner 判定是替身，会话表里预置了 ROOM。全局默认层的语言是 en，setLanguage 改它
  */
-async function setup() {
+async function setup({ summaryFails = false } = {}) {
   const { app } = hostedApp(i18nSection(['en']), { logger: silent });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-timeline-i18n-'));
@@ -108,7 +108,18 @@ async function setup() {
   host.provide.use(authority, {
     isOwner: (p: string, u?: string) => p === OWNER.platform && u === OWNER.userId,
   } as never);
-  host.provide.use(llm, fakeSummaryLLM().model);
+  host.provide.use(
+    llm,
+    fakeSummaryLLM(
+      summaryFails
+        ? {
+            reply: () => {
+              throw new Error('<摘要模型出错>');
+            },
+          }
+        : {},
+    ).model,
+  );
   await app.plugin(memoryInMemory);
   await seedRooms(host.memory.use, { [ROOM]: '群' });
   await app.plugin(messageArchivePlugin, { debugLogs: false });
@@ -341,6 +352,21 @@ describe('时间线与历史按全局默认层的语言渲染', () => {
       'zz-user poked you',
       '旧的分隔线',
       '坏的文字对象',
+    ]);
+  });
+
+  it('压缩没压成：时间线上那一行的 topic 是 compress，结束时换成按读者语言显示的「压缩失败」', async () => {
+    const { host, connect } = await setup({ summaryFails: true });
+    const live = await connect();
+    const { session } = await live.call('session/create', {});
+    const id = session.id;
+    const base = await live.subscribe(id);
+    const archive = host.messageArchive.use;
+    await archive.saveMessage(id, { role: 'user', content: '在吗', timestamp: 1 });
+    await archive.saveMessage(id, { role: 'assistant', content: '在', timestamp: 2 });
+    await expect(host.compression.use.compress(id, { reason: 'manual' })).rejects.toThrow();
+    expect(said(live.timeline(id, base)).filter(item => item.kind === 'notice')).toEqual([
+      { kind: 'notice', topic: 'compress', text: 'Compaction failed' },
     ]);
   });
 

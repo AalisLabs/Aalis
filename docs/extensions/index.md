@@ -56,7 +56,7 @@
 
 | api 包 | 注入的事件键 |
 |---|---|
-| `@aalis/schema-message` | `inbound:message` / `inbound:message:archived` / `assistant:message:archived` / `outbound:message` / `outbound:delivered` / `outbound:stream` |
+| `@aalis/schema-message` | `inbound:message` / `inbound:message:archived` / `assistant:message:archived` / `outbound:message` / `outbound:delivered` / `outbound:stream` / `session:step` |
 | `@aalis/api-agent` | `token:usage` / `token:request` / `agent:queue` |
 | `@aalis/api-approval` | `approval:created` / `approval:settled` |
 | `@aalis/api-doctor` | `doctor:updated` |
@@ -64,7 +64,7 @@
 | `@aalis/api-host-config` | `host-config:changed` |
 | `@aalis/api-llm` | `llm:usage` |
 | `@aalis/api-media` | `media:processed` |
-| `@aalis/api-memory` | `memory:messages-deleted` / `memory:messages-rewritten` / `history:changed` / `session:compressing` |
+| `@aalis/api-memory` | `memory:messages-deleted` / `memory:messages-rewritten` / `history:changed` |
 | `@aalis/api-session-manager` | `session:created` / `session:updated` / `session:completed` / `session:deleted` |
 | `@aalis/api-session-settings` | `session-settings:changed` |
 | `@aalis/api-todo-list` | `todo:updated` |

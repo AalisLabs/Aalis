@@ -7,10 +7,10 @@
 // 落了库才有的条目（提问、通知、她发出的附件）按存档推送，与历史归并出同一个 itemId；带这个会话的回合 id 的（进了这一轮的提问与
 // 通知、回合里发出的附件）在这一轮还没收尾时并进这一轮，快照的历史跳过它、由在途条目给出，别的会话的回合 id 不算。不是她发的外发消息（指令回复、
 // 宿主提示、插件发的附件）推成通知：文字一条、每个附件各一条，与送达之后记进存档的几条在历史里还原的相同，带文字对象（text）
-// 时给出它而不是 content，由连接按读者渲染；时间线自己的固定句（压缩、工具调用上限、没发出的原因）取本插件的字典，平台给的
-// 送达原因原样作参数。
+// 时给出它而不是 content，由连接按读者渲染；时间线自己的固定句（工具调用上限、没发出的原因）取本插件的字典，平台给的
+// 送达原因原样作参数。会话里的一步（session:step，如识别附件、压缩）画成一条通知，文字由报的一方给，带 step（在做、做完）。
 // 排着、还没记进聊天记录的输入按 agent:queue 记下每个会话最近的一份，整份推成 queue 条目（列着的这段时间它们不在存档里）。
-// 快照 = 已收尾回合的历史，按时间并上还没收尾的回合已产出的条目 + 会话当前的计划、用量与排着的输入 + 未结的审批。推送带 epoch
+// 快照 = 已收尾回合的历史，按时间并上还没收尾的回合已产出的条目与在做的步骤 + 会话当前的计划、用量与排着的输入 + 未结的审批。推送带 epoch
 // （每次启动换一个）与 seq（这次启动内递增），客户端丢掉 seq 不大于快照的推送。审批本身经连接级推送送达，工具卡上只挂它的 id。
 //
 // 回合结束之后还在等平台送达结果的，也算没收尾：迟到的结果按实时条目的 itemId 推出，这段时间里订阅的快照
@@ -45,6 +45,7 @@ import {
   type Message,
   type OutboundDeliveryResult,
   type OutgoingMessage,
+  type SessionStepMessage,
   type StreamChunkMessage,
 } from '@aalis/schema-message';
 import { type MethodHandlers, type ServerConnection, settlementItem } from './connection.js';
@@ -75,7 +76,7 @@ type Streamed = Item<'agent-message'> | Item<'reasoning'>;
  * 历史与还没收尾的回合的条目按时间并成一段，两边各自的先后不变，同一时刻历史在前：这一轮的输入由在途条目给出，这一轮进行期间
  * 别人说的话在历史里，并起来与实时看到的同序。收尾之后的历史按落库的时刻排，与这里不全同序：她某一步的输出（思考、正文、
  * 工具卡，最后的回复也算）出现之后、这一步落库之前别人说的话，这里排在这一步之后，收尾之后排在它之前（工具调用组等工具执行完毕、
- * 回复等写完才落库）
+ * 回复等写完才落库）。在做的步骤同样按开始的时刻并进来
  */
 function byTime(history: readonly SessionItem[], ongoing: readonly SessionItem[]): SessionItem[] {
   const merged: SessionItem[] = [];
@@ -155,8 +156,8 @@ export function createTimeline(deps: TimelineDeps) {
   const pending: number[] = [];
   /** 每个会话最近一次的用量与它的平台，不含压缩线：压缩线在推送与取快照时现取 */
   const usages = new Map<string, { item: Item<'usage'>; platform: string }>();
-  /** 每个会话进行中的压缩 */
-  const compressions = new Map<string, Item<'notice'>>();
+  /** 进行中的步骤（session:step），按会话、再按 stepId */
+  const steps = new Map<string, Map<string, Item<'notice'>>>();
   /** 每个会话排着的输入（agent:queue 最近一次报的），空了就不留 */
   const queues = new Map<string, Item<'queue'>>();
   /** 回合的异步上下文：她的回复与定稿校验经它认出属于哪一轮 */
@@ -626,24 +627,39 @@ export function createTimeline(deps: TimelineDeps) {
     emit(event.sessionId, 'item/completed', withCompressAt(event.sessionId, latest));
   }
 
-  function compressing(sessionId: string, status: 'start' | 'done' | 'error'): void {
+  /**
+   * session:step：会话里的一步画成一条通知，从开始推到结束，结束时换成结果那一句。在某一轮里、这一轮报出结局之前开始的（如开这一轮
+   * 的输入的识别）算这一轮的条目，与它的思考、工具调用排在一起；报出结局之后才开始的（回合结束时起头的后台工作，如压缩）与不在
+   * 回合里开始的不挂回合。本插件在 agent:turn:after 调 next 之前记下结局：里层的中间件、外层的中间件在 next 返回之后开始的，
+   * 都在这之后
+   */
+  function step({ sessionId, stepId, kind, status, text }: SessionStepMessage): void {
     if (status === 'start') {
+      const running = current();
+      const turn = running?.sessionId === sessionId && running.outcome === undefined ? running : undefined;
       const item: Item<'notice'> = {
         kind: 'notice',
-        itemId: `compress/${crypto.randomUUID()}`,
+        itemId: `step/${stepId}`,
+        ...(turn ? { turnId: turn.turnId } : {}),
         at: Date.now(),
-        topic: 'compress',
-        text: t('compacting'),
+        topic: kind,
+        text,
         attachments: [],
+        step: 'running',
       };
-      compressions.set(sessionId, item);
+      const open = steps.get(sessionId);
+      if (open) open.set(stepId, item);
+      else steps.set(sessionId, new Map([[stepId, item]]));
       emit(sessionId, 'item/started', item);
       return;
     }
-    const item = compressions.get(sessionId);
-    if (!item) return;
-    compressions.delete(sessionId);
-    item.text = status === 'done' ? t('compacted') : t('compactionFailed');
+    const open = steps.get(sessionId);
+    const item = open?.get(stepId);
+    if (!open || !item) return;
+    open.delete(stepId);
+    if (open.size === 0) steps.delete(sessionId);
+    item.text = text;
+    item.step = 'ended';
     emit(sessionId, 'item/completed', item);
   }
 
@@ -653,8 +669,8 @@ export function createTimeline(deps: TimelineDeps) {
 
   function forget(sessionId: string): void {
     usages.delete(sessionId);
-    compressions.delete(sessionId);
     queues.delete(sessionId);
+    steps.delete(sessionId);
   }
 
   const isRunning = (sessionId: string) =>
@@ -673,10 +689,9 @@ export function createTimeline(deps: TimelineDeps) {
     const usage = usages.get(sessionId);
     const open = unsettledOf(sessionId);
     const ongoing = structuredClone(open.flatMap(turn => [...turn.items.values()]));
+    const inProgress = structuredClone([...(steps.get(sessionId)?.values() ?? [])]);
     const extras = structuredClone(
-      [compressions.get(sessionId), usage && withCompressAt(sessionId, usage), queues.get(sessionId)].filter(
-        item => item !== undefined,
-      ),
+      [usage && withCompressAt(sessionId, usage), queues.get(sessionId)].filter(item => item !== undefined),
     );
     const approvals = structuredClone(deps.approvalsOf(sessionId));
     // 读历史期间这些回合可能收尾、被清掉，按此刻抄下的回合排除它们的存档
@@ -700,7 +715,11 @@ export function createTimeline(deps: TimelineDeps) {
         epoch,
         seq: at,
         session: deps.summarize(info),
-        items: [...byTime(history.items, ongoing), ...extras, ...(entries.length > 0 ? [planItem(entries)] : [])],
+        items: [
+          ...byTime(byTime(history.items, ongoing), inProgress),
+          ...extras,
+          ...(entries.length > 0 ? [planItem(entries)] : []),
+        ],
         approvals,
         before: history.before,
       };
@@ -752,7 +771,7 @@ export function createTimeline(deps: TimelineDeps) {
     plan,
     queue,
     usage,
-    compressing,
+    step,
     resync,
     forget,
   };

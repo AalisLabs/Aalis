@@ -9,7 +9,7 @@ import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
-import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // 转写接调用方的中止信号（TranscribeInput.signal）：远程音频的下载、云端转写请求、ffmpeg 转码与 whisper-cli 随之停下，
@@ -190,10 +190,8 @@ describe('plugin-media 经 asr 桥接转写', () => {
     const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
     const service = new MediaServiceImpl(
       {
-        logger: fixedRef(logger),
-        llm: ref(),
+        ...emptyMediaCaps(logger),
         asr: ref([{ instance: ears, contextId: 'zz-ears' }]),
-        memory: ref(),
         lifecycle: fixedRef({ signal: activation.signal } as never),
       },
       {

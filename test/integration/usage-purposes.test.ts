@@ -20,7 +20,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
-import { fixedRef, liveLifecycle, ref } from '../fixtures/service-ref.js';
+import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -103,10 +103,7 @@ describe('模型调用的用途与会话', () => {
       await host.memory.use.saveMessage(owner.id, { role: 'user', content });
     }
     await host.compression.use.compress(owner.id, { reason: 'manual' });
-    const media = new MediaServiceImpl(
-      { logger: fixedRef(quiet), llm: host.llm, asr: ref(), memory: ref(), lifecycle: liveLifecycle() },
-      MEDIA_CONFIG,
-    );
+    const media = new MediaServiceImpl({ ...emptyMediaCaps(quiet), llm: host.llm }, MEDIA_CONFIG);
     for (const processor of scanLLMProcessors(
       { llm: host.llm, logger: quiet, signal: new AbortController().signal },
       { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } },

@@ -89,10 +89,7 @@ function doubles() {
         },
       });
       provide.use(compression, {
-        async compress(sessionId) {
-          await events.use.emit('session:compressing', { sessionId, status: 'start' });
-          await events.use.emit('session:compressing', { sessionId, status: 'done' });
-        },
+        async compress() {},
         compressAt: () => AUTO_COMPRESS,
       });
     },

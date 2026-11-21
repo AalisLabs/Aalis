@@ -182,7 +182,10 @@ interface OutgoingMessage {
 'outbound:message':          [message: OutgoingMessage]
 'outbound:delivered':        [message: OutgoingMessage]
 'outbound:stream':           [chunk: StreamChunkMessage]
+'session:step':              [step: SessionStepMessage]
 ```
+
+`session:step` 是会话里要等上一阵的一步处理的进度（识别附件、压缩上下文等），负载 `SessionStepMessage { sessionId, stepId, kind, status, text }`。做这一步的一方在真的开始时报 `start`，等这次派发完（`emit` 返回）再报一次 `done` 或 `error`，不等的话结束可能比开始先到某个订阅方；没开始的不报，报了 `start` 的要报结束，不报的话订阅方一直当它还在做。`stepId` 由报的一方生成，在这个会话里不与别的步重复，同一步的几次上报相同；`kind` 是这一步的种类，同一种处理用同一个名字；`text` 是给人看的一句（字符串，或按读者语言显示的文字对象），`start` 时写正在做什么，`done`、`error` 时写结果。任何插件都可以报；订阅方据此显示正在做什么（会话服务画成时间线上的一行，见 [plugin-session-server](../plugins/plugin-session-server.md)），没有订阅方时照常。
 
 `StreamChunkMessage` 带 `turnId`：所在回合的 id，由 agent 在回合开始时生成，同一轮的工具调用、用量与回合结束带同一个（见 [api-agent](./api-agent.md#回合-id)）。一轮的最后一个片段是 `done: true`，这一轮在 `agent:turn:before` 被拦下时也会发这一片。
 

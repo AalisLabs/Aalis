@@ -342,7 +342,7 @@ declare module '@aalis/api-events' {
 //
 // 压缩把切分点之前的全部活跃历史压成一份摘要，摘要模型挑出的原文原样留在活跃历史里、接在摘要之后，切分点之后到达的消息再
 // 接在它们后面。提供方：记忆摘要（回合结束时用量或会话条数到线，它自己在后台触发）；使用方：会话服务
-// （手动压缩；功能位与用量条目的压缩线看这个服务在不在）。进度经 'session:compressing' 广播，会话服务转成时间线上的压缩通知。
+// （手动压缩；功能位与用量条目的压缩线看这个服务在不在）。进度经 schema-message 的 'session:step' 广播（kind 为 compress）。
 
 /** 会话压缩服务 */
 export interface CompressionService {
@@ -411,13 +411,6 @@ export function compressionDue(usage: CompressionUsage, lines: CompressionLines)
   if (!lines.compressAt) return false;
   const line = compressionLine(usage, lines.compressAt);
   return (usage.used >= line || usage.trimmed) && usage.compressible >= line / 2;
-}
-
-declare module '@aalis/api-events' {
-  interface AalisEvents {
-    /** 压缩进度：开始、压成、没压成 */
-    'session:compressing': [info: { sessionId: string; status: 'start' | 'done' | 'error' }];
-  }
 }
 
 export const compression = defineService<CompressionService>('compression');

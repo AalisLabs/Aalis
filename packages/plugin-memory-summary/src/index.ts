@@ -706,8 +706,8 @@ async function run(caps: Caps): Promise<void> {
   /**
    * 全量压缩一次（后台与手动共用）：快照全部活跃历史，切分点之前的全部（归档段）连同已有摘要压成一份新摘要，写摘要、核对快照
    * 前缀没被改过、归档这一段、写分隔标记；摘要模型挑出的单位（过了条数规则的，见 withinHalfLine）与切分点之后的消息（快照之后
-   * 到达的、没写全的工具调用组）原样留在活跃历史里。进度经 session:compressing 报 start、done、error，报 done 才算压成（界面
-   * 据此插「对话已压缩」）。没压成（没有能对话的模型、模型失败、期间被清空或历史被改动、归档之前本插件开始关）时以原因拒绝，
+   * 到达的、没写全的工具调用组）原样留在活跃历史里。进度经 session:step（kind 为 compress）报 start、done、error，报 done
+   * 才算压成（界面据此写「对话已压缩」）。没压成（没有能对话的模型、模型失败、期间被清空或历史被改动、归档之前本插件开始关）时以原因拒绝，
    * 不留下写入（已写的摘要回滚）；待摘要部分没有对话时什么都不做、不报进度；开始之前就失败的（正在压缩、记忆不在、读不出
    * 历史）只拒绝，也不报。在途时记着，关闭时清理等它落定
    */
@@ -725,8 +725,18 @@ async function run(caps: Caps): Promise<void> {
     if (summarizing.has(sessionId)) throw new TextError(t('busy'));
     summarizing.add(sessionId);
     const cleared = clearedSince(sessionId);
+    const stepId = crypto.randomUUID();
+    /** 压缩进度（session:step）各状态给人看的那句 */
+    const texts = { start: 'compacting', done: 'compacted', error: 'compactionFailed' } as const;
+    // 等这次派发完再往下：事件逐个监听方派发，不等的话结束可能比开始先到某个监听方
     const report = (status: 'start' | 'done' | 'error') =>
-      void events.use.emit('session:compressing', { sessionId, status });
+      events.use.emit('session:step', {
+        sessionId,
+        stepId,
+        kind: 'compress',
+        status,
+        text: t(texts[status]),
+      });
 
     let started = false;
     try {
@@ -736,7 +746,7 @@ async function run(caps: Caps): Promise<void> {
       const snapshot = await provider.getHistory(sessionId, Infinity);
       const span = snapshot.slice(0, cutPoint(snapshot));
       if (!span.some(entersSummary)) return;
-      report('start');
+      await report('start');
       started = true;
       const model = summaryModel();
       const store = new SummaryStore(provider);
@@ -754,12 +764,12 @@ async function run(caps: Caps): Promise<void> {
       }
       compressions.set(sessionId, (compressions.get(sessionId) ?? 0) + 1);
       failures.delete(sessionId);
-      report('done');
+      await report('done');
     } catch (err) {
       if (!(err instanceof NoChatModel) && !lifecycle.use.signal.aborted) {
         logger.use.warn(`压缩没有压成: session=${sessionId}`, err);
       }
-      if (started) report('error');
+      if (started) await report('error');
       throw err;
     } finally {
       summarizing.delete(sessionId);

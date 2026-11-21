@@ -83,7 +83,6 @@ deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时�
 - Event `'memory:messages-deleted'`：消息被按时间戳删除后广播，下游存储（如向量库）据此同步清理。
 - Event `'memory:messages-rewritten'`：某会话已落库的消息正文被改写（如出站附件补上识图描述）后广播，载荷 `{ sessionId, messages }`，`messages` 是改写后的整条（时间戳不变）。改写的一方在改写成功后发（message-archive 补描述、media 的 `update_image_description`），建派生索引的下游按会话与时间戳换掉旧条目。负载带会话 id 与正文，不能当编排的触发源。
 - Event `'history:changed'`：会话历史发生结构性变化，前端据此重新拉取。
-- Event `'session:compressing'`：会话压缩的进度（开始、压成、没压成）。压缩本身是服务 `compression`，见 [api-memory](../api/api-memory.md#压缩服务)。
 
 ## 3. 谁提供 / 谁消费
 

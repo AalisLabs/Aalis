@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { ElementHandle, Frame, HTTPResponse, Page, Viewport } from 'puppeteer';
 import { describe, expect, it, vi } from 'vitest';
 import { approvals } from '../../packages/api-approval/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -676,6 +678,47 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       'noopener noreferrer',
     ]);
     expect(await page.$$('img[src*="example.invalid"]')).toHaveLength(0);
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('会话里的一步（如识别附件）：新会话里发消息，处理期间对话区有一行转圈的说明、这条消息还没出现；做完后这条消息排在那一行上面，那一行不再转圈', async () => {
+    const release = deferred();
+    const probe = definePlugin({
+      name: 'zz-step-probe',
+      uses: { hooks, events },
+      apply(caps) {
+        caps.hooks.use.middleware('agent:input:before', async ({ message }, next) => {
+          const step = { sessionId: message.sessionId, stepId: 'zz-step', kind: 'zz-probe' };
+          await caps.events.use.emit('session:step', { ...step, status: 'start', text: '正在看附件' });
+          await release.promise;
+          await caps.events.use.emit('session:step', { ...step, status: 'done', text: '附件看完了' });
+          return next();
+        });
+      },
+    });
+    const stack = await startStack({ 你好: '看到了。' }, [probe]);
+    const { page, problems } = await openPage(stack, viewport);
+    await newSession(page);
+    await send(page, '你好');
+    const region = aria('对话', 'region');
+    const row = await page.waitForSelector(`${region} .notice`);
+    expect(await row?.evaluate(element => [element.textContent, element.querySelector('.spin') !== null])).toEqual([
+      '正在看附件',
+      true,
+    ]);
+    expect(await page.$$(`${region} .message[data-from="user"]`)).toHaveLength(0);
+    release.resolve();
+    await page.waitForSelector(`${region} ${text('看到了。')}`);
+    const shown = await page.$$eval('.message[data-from="user"], .notice', elements =>
+      elements.map(element => [
+        element.matches('.notice') ? element.textContent : '提问',
+        element.querySelector('.spin') !== null,
+      ]),
+    );
+    expect(shown).toEqual([
+      ['提问', false],
+      ['附件看完了', false],
+    ]);
     expect(problems).toEqual([]);
   }, 60_000);
 

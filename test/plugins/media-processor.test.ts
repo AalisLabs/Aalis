@@ -14,7 +14,7 @@ import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src
 import { defineTexts, type TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
-import { fixedRef, liveLifecycle, ref } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
 // MediaService.pickProcessor — 模型选择
@@ -25,7 +25,7 @@ import { fixedRef, liveLifecycle, ref } from '../fixtures/service-ref.js';
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
 
 function caps(over: Partial<MediaServiceCaps> = {}): MediaServiceCaps {
-  return { logger: fixedRef(logger), llm: ref(), asr: ref(), memory: ref(), lifecycle: liveLifecycle(), ...over };
+  return { ...emptyMediaCaps(logger), ...over };
 }
 
 const cfg = {

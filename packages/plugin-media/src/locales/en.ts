@@ -95,6 +95,11 @@ export default defineLocale<Source>()({
     "Cleared this session's {kind} description cache ({count, plural, one {# entry} other {# entries}})",
   descriptionsFailed: 'Failed to clear the {kind} description cache: {error}',
   cutOff: '{text} (cut off at the length limit)',
+  recognizingImage: 'Looking at the image',
+  recognizedImage: 'Finished looking at the image',
+  recognizing: 'Looking at the attachments',
+  recognized: 'Finished looking at the attachments',
+  unrecognized: 'Some attachments could not be recognized',
   processorLabel: '{label} ({cap})',
   asrLabel: 'Whisper/ASR · {label}',
 });

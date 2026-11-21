@@ -337,7 +337,7 @@ async function run(caps: Caps): Promise<void> {
   events.use.on('todo:updated', timeline.plan);
   events.use.on('agent:queue', ({ sessionId, waiting }) => timeline.queue(sessionId, waiting));
   events.use.on('token:usage', timeline.usage);
-  events.use.on('session:compressing', ({ sessionId, status }) => timeline.compressing(sessionId, status));
+  events.use.on('session:step', timeline.step);
   events.use.on('history:changed', ({ sessionId }) => timeline.resync(sessionId));
 
   caps.provide.use(

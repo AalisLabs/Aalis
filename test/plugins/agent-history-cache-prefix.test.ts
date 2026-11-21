@@ -127,7 +127,7 @@ async function boot(summaryConfig: Record<string, unknown> = {}) {
     { plugin: agentPlugin.name, key: 'historyLimit', value: LIMIT },
   );
   const statuses: string[] = [];
-  host.events.use.on('session:compressing', info => void statuses.push(info.status));
+  host.events.use.on('session:step', info => void statuses.push(info.status));
 
   /**
    * 第 k 轮：callsTool 时先调一次探针工具再回复（落四条），否则直接回复（落两条）。compresses 时这一轮结束该触发一次后台

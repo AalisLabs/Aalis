@@ -30,7 +30,7 @@ async function setup(...args: Parameters<typeof setupSummary>) {
   const env = await setupSummary(...args);
   apps.push(env.app);
   const statuses: string[] = [];
-  env.host.events.use.on('session:compressing', info => void statuses.push(`${info.sessionId}:${info.status}`));
+  env.host.events.use.on('session:step', info => void statuses.push(`${info.sessionId}:${info.status}`));
   return { ...env, statuses };
 }
 
@@ -103,6 +103,23 @@ describe('plugin-memory-summary: 手动压缩', () => {
     for (const i of [0, 1, 2]) expect(llm.text()).toContain(`第 ${i} 条消息`);
     expect(await summaryOf(memory, 's')).toBe('SUMMARY-TEXT');
     expect((await active(memory, 's')).map(shape)).toEqual([MARKER]);
+  });
+
+  it('排在前面的监听方处理开始很慢：后面的监听方照样先收到开始、再收到结束', async () => {
+    const { host, memory, compression } = await setup({}, fakeSummaryLLM().model);
+    await seed(memory, 's', 3);
+    let release!: () => void;
+    const slow = new Promise<void>(r => (release = r));
+    host.events.use.on('session:step', async info => {
+      if (info.status === 'start') await slow;
+    });
+    const seen: string[] = [];
+    host.events.use.on('session:step', info => void seen.push(info.status));
+    const compressed = compression.compress('s', { reason: 'manual' });
+    await settle();
+    release();
+    await compressed;
+    expect(seen).toEqual(['start', 'done']);
   });
 
   it('历史为空、或只剩分隔标记时什么都不做，不报进度、不调模型', async () => {

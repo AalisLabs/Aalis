@@ -542,6 +542,24 @@ export interface StreamChunkMessage {
   toolLimitReached?: boolean;
 }
 
+// ----- 会话里的一步 -----
+
+/**
+ * 会话里要等上一阵的一步处理（识别附件、压缩上下文等）的进度：做这一步的一方在真的开始时报 start，等这次派发完（emit 返回）
+ * 再报一次 done 或 error，不等的话结束可能比开始先到某个订阅方；没开始的不报，报了 start 的要报结束，不报的话订阅方一直当它
+ * 还在做。订阅方据此显示正在做什么，没有订阅方时照常
+ */
+export interface SessionStepMessage {
+  sessionId: string;
+  /** 这一步的 id，由报的一方生成：在这个会话里不与别的步重复，同一步的几次上报相同 */
+  stepId: string;
+  /** 这一步的种类，同一种处理用同一个名字 */
+  kind: string;
+  status: 'start' | 'done' | 'error';
+  /** 给人看的一句（文字对象按读者的语言显示）：start 时写正在做什么，done、error 时写结果 */
+  text: string | TextRef;
+}
+
 // ----- 事件签名（declaration merging 注入到 AalisEvents） -----
 
 declare module '@aalis/api-events' {
@@ -568,6 +586,8 @@ declare module '@aalis/api-events' {
      */
     'outbound:delivered': [message: OutgoingMessage];
     'outbound:stream': [chunk: StreamChunkMessage];
+    /** 会话里一步处理的进度，见 {@link SessionStepMessage}。发射方：做这一步的一方 */
+    'session:step': [step: SessionStepMessage];
   }
 }
 

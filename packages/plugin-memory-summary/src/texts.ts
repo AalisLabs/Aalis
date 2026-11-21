@@ -1,9 +1,11 @@
-// 本插件自己的原文字典：显示名、服务标签、配置项、/clear 的类型与结果行、压缩没压成的原因
+// 本插件自己的原文字典：显示名、服务标签、配置项、/clear 的类型与结果行、压缩没压成的原因、压缩进度的几句
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
+  compacting: '正在压缩对话',
   compacted: '对话已压缩',
+  compactionFailed: '压缩失败',
   clearType: '会话摘要',
   budgetRatioLabel: '摘要预算',
   budgetRatioDescription:

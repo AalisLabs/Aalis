@@ -40,7 +40,7 @@ describe('会话摘要停用时在途的压缩不再落定', () => {
     apps.push(app);
     await seed(memory);
     const statuses: string[] = [];
-    host.events.use.on('session:compressing', info => void statuses.push(info.status));
+    host.events.use.on('session:step', info => void statuses.push(info.status));
     const writes: string[] = [];
     const save = memory.saveMetadata.bind(memory);
     vi.spyOn(memory as MemoryService, 'saveMetadata').mockImplementation(async (namespace, key, doc) => {

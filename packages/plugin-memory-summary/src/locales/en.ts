@@ -2,7 +2,9 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
+  compacting: 'Compacting the conversation',
   compacted: 'Conversation compacted',
+  compactionFailed: 'Compaction failed',
   clearType: 'Session summaries',
   budgetRatioLabel: 'Summary budget',
   budgetRatioDescription:

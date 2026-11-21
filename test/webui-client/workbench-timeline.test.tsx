@@ -645,6 +645,127 @@ describe('时间线', () => {
     expect(within(await timeline()).getByText('回来了')).toBeTruthy();
   });
 
+  it('会话里的一步：在做的那一行转圈（快照里来的也转），做完不转；开这一轮的提问晚到也排在这一段的最前面，并进来的照到的先后', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' })]),
+    });
+    const region = await timeline();
+    const row = () => within(region).getByText(/识图/).closest('.notice') as HTMLElement;
+    expect(row().querySelector('.spin')).toBeTruthy();
+    act(() => {
+      push('completed', notice('step/1', '识图完成', { turnId: 't1', topic: 'media', step: 'ended' }));
+      push('completed', userMessage('u1', '这只猫在干什么', { turnId: 't1', entry: 'opened' }));
+      push('started', reasoning('r1', '图里是一只橘猫'));
+      push('completed', userMessage('u2', '它几岁了', { turnId: 't1', entry: 'joined' }));
+    });
+    await vi.waitFor(() => expect(within(region).getByText('它几岁了')).toBeTruthy());
+    expect(row().querySelector('.spin')).toBeNull();
+    const shown = [...region.querySelectorAll('.message[data-from="user"], .notice, .reasoning')].map(el =>
+      ['这只猫在干什么', '识图完成', '思考', '它几岁了'].find(text => el.textContent?.includes(text)),
+    );
+    expect(shown).toEqual(['这只猫在干什么', '识图完成', '思考', '它几岁了']);
+  });
+
+  it('会话里的一步不算她这一轮的产出：没有回复的一轮里有做完的一步，照旧没有回滚、照旧并进「N 轮没有回复」；种类与通知种类同名时照样画成一行步骤', async () => {
+    const asked = (itemId: string, text: string, turnId: string) =>
+      userMessage(itemId, text, { turnId, entry: 'opened' });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          asked('u1', '第一句', 't1'),
+          turn('t1', { outcome: 'silent' }),
+          asked('u2', '第二句', 't2'),
+          notice('step/2', '识图完成', { turnId: 't2', topic: 'command-reply', step: 'ended' }),
+          turn('t2', { outcome: 'silent' }),
+        ]),
+    });
+    const region = await timeline();
+    const log = within(region);
+    await vi.waitFor(() => expect(log.getByText('识图完成')).toBeTruthy());
+    expect(log.queryAllByRole('button', { name: '回滚这一轮' })).toHaveLength(0);
+    expect([...region.querySelectorAll('.turn-outcome')].map(node => node.textContent)).toEqual(['2 轮没有回复']);
+    expect(log.getByText('识图完成').closest('.notice')).toBeTruthy();
+    expect(region.querySelector('.command-reply')).toBeNull();
+  });
+
+  it('会话里的一步：识图期间房间里别人说了一句，开轮的提问到了以后这一轮从提问开始，识图那一行并到提问后面，与刷新后的先后一样', async () => {
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+    const region = await timeline();
+    const other = { platform: 'onebot', userId: '2', nickname: '路人', owner: false };
+    act(() => {
+      push('started', turn('t1'));
+      push('started', notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }));
+      push('completed', userMessage('o1', '别人的一句', { speaker: other }));
+      push('completed', notice('step/1', '识图完成', { turnId: 't1', topic: 'media', step: 'ended' }));
+      push('completed', userMessage('u1', '这只猫在干什么', { turnId: 't1', entry: 'opened' }));
+      push('completed', agentMessage('a1', '在晒太阳', { turnId: 't1' }));
+    });
+    await vi.waitFor(() => expect(region.textContent).toContain('在晒太阳'));
+    const shown = [...region.querySelectorAll('.message, .notice')].map(el =>
+      ['识图完成', '别人的一句', '这只猫在干什么', '在晒太阳'].find(text => el.textContent?.includes(text)),
+    );
+    expect(shown).toEqual(['别人的一句', '这只猫在干什么', '识图完成', '在晒太阳']);
+  });
+
+  it('会话里的一步：开轮的提问到之前这一轮先后有两步、中间隔着别人的话，并到提问后面时两步照开始的先后排', async () => {
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+    const region = await timeline();
+    const other = { platform: 'onebot', userId: '2', nickname: '路人', owner: false };
+    act(() => {
+      push('started', turn('t1'));
+      push('started', notice('step/1', '<第一步>', { turnId: 't1', topic: 'media', step: 'running' }));
+      push('completed', userMessage('o1', '<别人的话>', { speaker: other }));
+      push('started', notice('step/2', '<第二步>', { turnId: 't1', topic: 'extra', step: 'running' }));
+      push('completed', userMessage('o2', '<别人又一句>', { speaker: other }));
+      push('completed', userMessage('u1', '<开轮提问>', { turnId: 't1', entry: 'opened' }));
+      push('completed', agentMessage('a1', '<回复>', { turnId: 't1' }));
+    });
+    await vi.waitFor(() => expect(region.textContent).toContain('<回复>'));
+    const texts = ['<第一步>', '<第二步>', '<别人的话>', '<别人又一句>', '<开轮提问>', '<回复>'];
+    const shown = [...region.querySelectorAll('.message, .notice')].map(el =>
+      texts.find(text => el.textContent?.includes(text)),
+    );
+    expect(shown).toEqual(['<别人的话>', '<别人又一句>', '<开轮提问>', '<第一步>', '<第二步>', '<回复>']);
+  });
+
+  it('会话里的一步：整段只有步骤的一段不出回滚（这一轮被清掉、识图还在做时只剩这一行），步骤不进聊天记录，这一段没有可回滚的', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          userMessage('u0', '上一句', { turnId: 't0', entry: 'opened' }),
+          agentMessage('a0', '上一句的回复', { turnId: 't0' }),
+          turn('t0', { outcome: 'replied' }),
+          notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }),
+        ]),
+    });
+    const region = await timeline();
+    const log = within(region);
+    await vi.waitFor(() => expect(log.getByText('正在识图')).toBeTruthy());
+    const rewinds = log.getAllByRole('button', { name: '回滚这一轮' });
+    expect(rewinds).toHaveLength(1);
+    expect(rewinds[0].closest('.turn')?.textContent).toContain('上一句的回复');
+  });
+
+  it('会话里的一步：两轮没有回复之间只隔着不在回合里的提问与一步，照样并成「N 轮没有回复」', async () => {
+    const asked = (itemId: string, text: string, turnId: string) =>
+      userMessage(itemId, text, { turnId, entry: 'opened' });
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([
+          asked('u1', '第一句', 't1'),
+          turn('t1', { outcome: 'silent' }),
+          userMessage('x1', '被吞掉的一张图'),
+          notice('step/x', '识图完成', { topic: 'media', step: 'ended' }),
+          asked('u2', '第二句', 't2'),
+          turn('t2', { outcome: 'silent' }),
+        ]),
+    });
+    const region = await timeline();
+    await vi.waitFor(() => expect(within(region).getByText('识图完成')).toBeTruthy());
+    expect([...region.querySelectorAll('.turn-outcome')].map(node => node.textContent)).toEqual(['2 轮没有回复']);
+  });
+
   it('工具调用达到上限的通知可以「继续」，请求在途时不能再点；没有对话服务时不出现', async () => {
     const items = [
       userMessage('u1', '整理一下'),

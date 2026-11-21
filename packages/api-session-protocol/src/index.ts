@@ -561,7 +561,10 @@ const itemBase = {
  *   再推一次，发起时就结算、没推给审批面的（没人在场、发起者不能产生审批、频率上限）同样带；没批准的（拒绝、
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
- * - notice：宿主事件（压缩、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
+ * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
+ *   会话里的一步（schema-message 的 session:step，如识别附件、压缩）从开始推到结束：topic 是它的 kind，text 是报的一方给的那句，
+ *   带 step，在做的为 running，做完、出错后为 ended、text 换成结果那一句；kind 与别的通知种类同名时同样按 step 认它是一步。
+ *   在某一轮里、这一轮报出结局之前开始的带这一轮的 turnId。它只在实时推送与在做时的快照里（按开始的时刻排），不进历史。
  *   宿主通知（schema-message 的 hostNotice）的 topic 是它的 kind，另带 noticeId（hostNotice.id）与 facts（hostNotice.facts，
  *   给界面的事实，键由定义这个 kind 的契约约定）；text 是给人看的那句（hostNotice.text），通知没给时是写给模型的正文。
  *   界面认得的 kind 按事实画成状态、不显示 text，如后台任务的结束通知（api-tools 的 BACKGROUND_TASK_NOTICE，noticeId
@@ -650,6 +653,8 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     text: TextSchema,
     attachments: z.array(ItemAttachmentSchema),
     canContinue: z.boolean().optional(),
+    /** 会话里的一步：在做的为 running，做完、出错后为 ended；别的通知没有 */
+    step: z.enum(['running', 'ended']).optional(),
     noticeId: z.string().optional(),
     facts: z.record(z.union([z.string(), z.number()])).optional(),
   }),

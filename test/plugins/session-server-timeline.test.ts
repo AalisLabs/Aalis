@@ -1513,7 +1513,7 @@ describe('条目', () => {
     expect(requests).toStrictEqual([{ sessionId: ROOM }, { sessionId: ROOM }]);
   });
 
-  it('压缩：notice 从开始推到结束；session/compress 调压缩服务，压完才回、再请求一次用量；没压成回错误，不再请求用量', async () => {
+  it('session/compress 调压缩服务，压完才回、再请求一次用量；没压成回错误，不再请求用量', async () => {
     const { server, sm, host } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const calls: unknown[] = [];
@@ -1522,32 +1522,171 @@ describe('条目', () => {
       compressAt: () => 0.7,
       async compress(sessionId, request) {
         calls.push([sessionId, request]);
-        await host.events.use.emit('session:compressing', { sessionId, status: 'start' });
-        await host.events.use.emit('session:compressing', { sessionId, status: failure ? 'error' : 'done' });
         if (failure) throw new Error(failure);
       },
     });
     const requests: unknown[] = [];
     const c = client(server());
     await c.init();
-    const sub = await c.subscribe(s.id);
+    await c.subscribe(s.id);
     host.events.use.on('token:request', req => void requests.push(req));
     await c.call('session/compress', { sessionId: s.id });
     expect(calls).toEqual([[s.id, { reason: 'manual' }]]);
     expect(requests).toEqual([{ sessionId: s.id, platform: 'webui' }]);
-    const notices = c.timeline(s.id, sub).filter(i => i.kind === 'notice');
-    expect(notices.map(shape)).toEqual([{ kind: 'notice', topic: 'compress', text: '对话已压缩', attachments: [] }]);
-    expect(c.notifications('item/started').map(p => p.item.kind)).toContain('notice');
 
     failure = '摘要模型不在';
     expect((await c.fail('session/compress', { sessionId: s.id })).message).toContain('摘要模型不在');
     expect(requests).toHaveLength(1);
+  });
+
+  it('会话里的一步（session:step）：notice 从开始推到结束、结束时换成结果那一句，带 step（在做的为 running，做完、出错的为 ended）；回合里开始的算这一轮的条目，回合外的不挂回合；没开始过的结束不推；这一轮被停下时还在做的照旧在做', async () => {
+    const { server, sm, host, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    const step = (stepId: string, status: 'start' | 'done' | 'error', text: string) =>
+      host.events.use.emit('session:step', { sessionId: s.id, stepId, kind: 'media', status, text });
+
+    // 回合外
+    await step('a', 'start', '正在识别附件');
+    const started = c.notifications('item/started').map(p => p.item);
+    expect(started.map(shape)).toEqual([
+      { kind: 'notice', topic: 'media', text: '正在识别附件', attachments: [], step: 'running' },
+    ]);
+    expect(started[0].turnId).toBeUndefined();
+    // 进行中的一步在之后订阅的客户端的快照里
+    const late = client(server());
+    await late.init();
+    const lateSub = await late.subscribe(s.id);
+    expect(late.timeline(s.id, lateSub).filter(i => i.kind === 'notice')).toMatchObject([{ step: 'running' }]);
+    await step('a', 'done', '附件识别完了');
+    await step('missing', 'done', '没开始过');
     expect(
       c
         .timeline(s.id, sub)
         .filter(i => i.kind === 'notice')
         .map(i => 'text' in i && i.text),
-    ).toEqual(['对话已压缩', '压缩失败']);
+    ).toEqual(['附件识别完了']);
+
+    // 回合里
+    const turn = openTurn(s.id);
+    await turn.inside(() => step('b', 'start', '正在识别附件'));
+    await turn.think('想一下');
+    await turn.inside(() => step('b', 'error', '识别失败'));
+    const inTurn = c.timeline(s.id, sub).filter(i => i.turnId === turn.turnId);
+    expect(inTurn.map(i => i.kind)).toEqual(['turn', 'notice', 'reasoning']);
+    expect(inTurn[1]).toMatchObject({ topic: 'media', text: '识别失败', step: 'ended' });
+    await turn.finish('silent');
+    // 这一轮被停下时还在做的一步：照旧显示在做，做完时才收尾
+    const stopped = openTurn(s.id);
+    await stopped.inside(() => step('c', 'start', '正在识图'));
+    await stopped.finish('aborted');
+    const row = () => c.timeline(s.id, sub).find(i => i.itemId === 'step/c');
+    expect(row()).toMatchObject({ step: 'running', turnId: stopped.turnId });
+    await step('c', 'done', '识图完成');
+    expect(row()).toMatchObject({ text: '识图完成', step: 'ended', turnId: stopped.turnId });
+    // 做完的一步不在之后的快照里
+    const after = client(server());
+    await after.init();
+    const afterSub = await after.subscribe(s.id);
+    expect(after.timeline(s.id, afterSub).filter(i => i.kind === 'notice')).toEqual([]);
+  });
+
+  it('会话里的一步：两个会话用同一个 stepId 时各算各的，结束换的是自己会话那一行', async () => {
+    const { server, sm, host } = await setup();
+    const a = await sm.createSession({ name: 'A' });
+    const b = await sm.createSession({ name: 'B' });
+    const c = client(server());
+    await c.init();
+    const subs = { [a.id]: await c.subscribe(a.id), [b.id]: await c.subscribe(b.id) };
+    const step = (sessionId: string, status: 'start' | 'done', text: string) =>
+      host.events.use.emit('session:step', { sessionId, stepId: 'same', kind: 'compress', status, text });
+    await step(a.id, 'start', '<A 在做>');
+    await step(b.id, 'start', '<B 在做>');
+    await step(a.id, 'done', '<A 做完>');
+    await step(b.id, 'done', '<B 做完>');
+    const rows = (id: string) =>
+      c
+        .timeline(id, subs[id])
+        .filter(i => i.kind === 'notice')
+        .map(i => ['text' in i && i.text, 'step' in i && i.step]);
+    expect(rows(a.id)).toEqual([['<A 做完>', 'ended']]);
+    expect(rows(b.id)).toEqual([['<B 做完>', 'ended']]);
+  });
+
+  it('会话里的一步：这一轮报出结局之后才开始的（回合结束时起头的后台工作）不挂这一轮', async () => {
+    const { server, sm, host, openTurn } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    host.hooks.use.middleware('agent:turn:after', async (_data, next) => {
+      await next();
+      await host.events.use.emit('session:step', {
+        sessionId: s.id,
+        stepId: 'after',
+        kind: 'compress',
+        status: 'start',
+        text: '正在压缩',
+      });
+    });
+    await openTurn(s.id).finish('replied');
+    const row = c.timeline(s.id, sub).find(i => i.itemId === 'step/after');
+    expect(row).toMatchObject({ step: 'running' });
+    expect(row).not.toHaveProperty('turnId');
+  });
+
+  it('会话里的一步：在一个会话的回合里报别的会话的一步，不挂这一轮', async () => {
+    const { server, sm, host, openTurn } = await setup();
+    const a = await sm.createSession({ name: 'A' });
+    const b = await sm.createSession({ name: 'B' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(b.id);
+    const turn = openTurn(a.id);
+    await turn.inside(() =>
+      host.events.use.emit('session:step', {
+        sessionId: b.id,
+        stepId: 'other',
+        kind: 'media',
+        status: 'start',
+        text: '正在识图',
+      }),
+    );
+    const row = c.timeline(b.id, sub).find(i => i.itemId === 'step/other');
+    expect(row).toMatchObject({ step: 'running' });
+    expect(row).not.toHaveProperty('turnId');
+    await turn.finish('silent');
+  });
+
+  it('会话里的一步：还在做的按开始的时刻并进快照，与早就开着的连接看到的先后一样', async () => {
+    const { server, host, archive, openTurn } = await setup();
+    await recordRoom(host.events.use, ROOM, '群');
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.inside(() =>
+      host.events.use.emit('session:step', {
+        sessionId: ROOM,
+        stepId: 'see',
+        kind: 'media',
+        status: 'start',
+        text: '正在识图',
+      }),
+    );
+    // 与这一步错开一毫秒以上：按时间并
+    await new Promise(resolve => setTimeout(resolve, 5));
+    // 识图期间群里别人的一句被影子归档（不带回合）
+    await archive.archiveIncoming({ ...t.message, userId: '424243', content: '<别人的话>' });
+    const visible = (items: SessionItem[]) =>
+      items.flatMap(i => (i.kind === 'user-message' || i.kind === 'notice' ? [i.text] : []));
+    const late = client(server());
+    await late.init();
+    const lateSub = await late.subscribe(ROOM);
+    expect(visible(c.timeline(ROOM, sub))).toEqual(['正在识图', '<别人的话>']);
+    expect(visible(late.timeline(ROOM, lateSub))).toEqual(['正在识图', '<别人的话>']);
   });
 });
 

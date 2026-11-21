@@ -58,7 +58,7 @@ async function setup(reply: Reply, limits: Limits = {}, config: Record<string, u
   const env = await setupSummary({ summaryBudgetRatio: 0.5, ...config }, llm.model, logger);
   apps.push(env.app);
   const statuses: string[] = [];
-  env.host.events.use.on('session:compressing', info => void statuses.push(info.status));
+  env.host.events.use.on('session:step', info => void statuses.push(info.status));
   return { ...env, llm, warns, debugs, statuses };
 }
 
