@@ -744,7 +744,8 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   结果与停下标记上，平台适配器写在一轮回复的投递失败记录上，出站记进历史的各条由写方按出站消息的 turnId 记下（有才记）；
  *   会话服务据此把存档归回回合、标出哪一轮的回复没发出，连对话回滚据此只删这一轮的消息。
  * - `TurnEntry`：输入怎么进的这一轮（字符串）：`opened` 是开轮的，`joined` 是插进在跑的一轮的。与 `TurnId` 一起由存档记下。
- * - `TriggerType`：入站消息的触发类型（字符串，即 {@link IncomingMessage}.triggerType），存档写；会话服务据此标出被点名与插话。
+ * - `TriggerType`：入站消息的触发类型（字符串，即 {@link IncomingMessage}.triggerType），存档写。记的是触发判定放行这条时的
+ *   结论，供事后审计区分真人消息与系统注入、看出它被放行的理由；放行之后仍可能被流控吞掉，进没进一轮看 `TurnId`。
  * - `TurnRecord`：一轮的结局与来源（{@link TurnRecord}）。agent 记在这一轮最后落库的那条回复上，没有落库回复的一轮另落一条只带
  *   `TurnId` 与它的事件标记（role system、kind EventMarker、正文为空，属于 {@link CONTROL_KINDS}）；会话服务据此在历史里还原
  *   这一轮的结局。

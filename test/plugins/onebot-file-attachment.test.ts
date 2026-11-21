@@ -702,7 +702,6 @@ describe('onebot 出站：发送不重试，停在没发成的那一条', () => 
     const room: MergeContext = {
       isOwner: () => false,
       room: true,
-      multiParty: true,
       signFile: () => undefined,
       display: () => undefined,
     };

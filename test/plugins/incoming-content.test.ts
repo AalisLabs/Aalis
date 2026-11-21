@@ -207,4 +207,15 @@ describe('归档', () => {
     const { message } = archived;
     expect(Object.keys(message.metadata ?? {})).toEqual([WellKnownMetadataKeys.Platform]);
   });
+
+  it('触发类型记进元数据（审计溯源）', async () => {
+    const archived = await (await archiveService()).archiveIncoming({
+      content: '你好',
+      sessionId: 'webui-default',
+      platform: 'webui',
+      triggerType: 'interval',
+    });
+    if (!archived) throw new Error('没落档');
+    expect(archived.message.metadata).toHaveProperty(WellKnownMetadataKeys.TriggerType, 'interval');
+  });
 });

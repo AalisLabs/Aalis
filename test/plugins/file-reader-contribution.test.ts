@@ -1529,7 +1529,6 @@ describe('plugin-file-reader: 内联全文的结束标记', () => {
         archivedItem(message, {
           isOwner: () => false,
           room: false,
-          multiParty: false,
           signFile: () => undefined,
           display: () => undefined,
         }),

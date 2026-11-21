@@ -11,7 +11,7 @@ import { i18n } from '@aalis/api-i18n';
 import { compression, memory } from '@aalis/api-memory';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
-import { originChatOf, rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import { rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
 import { type Features, sessionProtocol } from '@aalis/api-session-protocol';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -46,7 +46,7 @@ import { createTurnControl } from './turns.js';
 // ════════════════════════════════════════════════════════════
 
 const uses = {
-  /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入；输入里的插话按根会话记下的聊天窗口标出 */
+  /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入 */
   sessionManager,
   /** 已读时间落在本插件的插件数据里；签发文件句柄时按存储根的种类挡掉插件状态 */
   storage,
@@ -153,7 +153,6 @@ async function run(caps: Caps): Promise<void> {
     requireSession: sessions.requireSession,
     summarize: sessions.summarize,
     isRoom: sessionId => sm.getSession(sessionId)?.kind === 'room',
-    multiParty: sessionId => originChatOf(sessionId, caps.sessionManager)?.multiParty === true,
     notify: (sessionId, method, params) => server.notifySession(sessionId, method, params),
     requestUsage,
     compressAt: (sessionId, platform) =>

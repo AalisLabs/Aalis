@@ -1319,8 +1319,7 @@ describe('收起、没有回复与运行指示', () => {
     expect(log.querySelectorAll('.timeline-time')).toHaveLength(1);
   });
 
-  it('输入下面写它怎么进的这一轮：开了这一轮 · 被点名、开了这一轮 · 插话、并入这一轮，通知与后台任务的结束通知同样；别的开轮与不在回合里的不写', async () => {
-    const member = { platform: 'onebot', userId: '20001', owner: false };
+  it('输入下面不写它怎么进的这一轮：进了一轮的提问与后台任务的结束通知都没有那一行', async () => {
     const ended = (itemId: string, fields: Parameters<typeof notice>[2]) =>
       notice(itemId, '<写给模型的那句>', {
         topic: BACKGROUND_TASK_NOTICE,
@@ -1332,46 +1331,24 @@ describe('收起、没有回复与运行指示', () => {
       'session/subscribe': () =>
         snapshot(
           [
-            userMessage('u1', '<点名>', { turnId: 't1', entry: 'opened', addressed: true, speaker: member }),
-            turn('t1', { outcome: 'silent' }),
-            userMessage('u2', '<插话>', { turnId: 't2', entry: 'opened', addressed: false, speaker: member }),
-            turn('t2', { outcome: 'silent' }),
-            userMessage('u3', '<没经判定>', { turnId: 't3', entry: 'opened' }),
-            userMessage('u4', '<并进来>', { turnId: 't3', entry: 'joined', addressed: true, speaker: member }),
+            userMessage('u4', '<并进来>', {
+              turnId: 't3',
+              entry: 'joined',
+              speaker: { platform: 'onebot', userId: '20001', owner: false },
+            }),
             ended('n3', { turnId: 't3', entry: 'joined' }),
             turn('t3', { outcome: 'replied' }),
             agentMessage('a3', '<答>', { turnId: 't3' }),
-            notice('n4', '<戳她开的>', { turnId: 't4', entry: 'opened', addressed: true, topic: 'poke' }),
-            notice('n5', '<戳她并进来的>', { turnId: 't4', entry: 'joined', addressed: true, topic: 'poke' }),
-            turn('t4', { outcome: 'silent' }),
-            notice('n6', '<开轮的通知>', { turnId: 't5', entry: 'opened' }),
-            turn('t5', { outcome: 'silent' }),
             ended('n7', { turnId: 't6', entry: 'opened' }),
             turn('t6', { outcome: 'silent' }),
-            userMessage('x1', '<被吞掉>', { speaker: member }),
           ],
           { session: room('s1', 'im-a') },
         ),
     });
     const log = within(await timeline());
-    const metaOf = (text: string) =>
-      [...(log.getByText(text).closest('.message, .notice')?.querySelectorAll('.message-meta') ?? [])].map(
-        p => p.textContent,
-      );
-    expect(metaOf('<点名>')).toEqual(['开了这一轮 · 被点名']);
-    expect(metaOf('<插话>')).toEqual(['开了这一轮 · 插话']);
-    expect(metaOf('<没经判定>')).toEqual([]);
-    expect(metaOf('<并进来>')).toEqual(['并入这一轮']);
-    expect(metaOf('<戳她开的>')).toEqual(['开了这一轮 · 被点名']);
-    expect(metaOf('<戳她并进来的>')).toEqual(['并入这一轮']);
-    expect(metaOf('<开轮的通知>')).toEqual([]);
-    expect(metaOf('<被吞掉>')).toEqual([]);
+    expect(log.getByText('<并进来>').closest('.message')?.querySelectorAll('.message-meta')).toHaveLength(0);
     const ends = log.getAllByRole('button', { name: /^后台任务 exec/ });
-    expect(
-      ends.map(line =>
-        [...(line.closest('.task-notice')?.querySelectorAll('.message-meta') ?? [])].map(p => p.textContent),
-      ),
-    ).toEqual([['并入这一轮'], []]);
+    expect(ends.map(line => line.nextElementSibling?.matches('.message-meta') ?? false)).toEqual([false, false]);
   });
 
   it('没有输入条目的一轮（空闲开话题）在段首写来源，刷新之后（回合条目排在回复之后）同样；有输入的一轮不写', async () => {

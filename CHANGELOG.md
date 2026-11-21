@@ -140,6 +140,14 @@
 
 - @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
+### 输入下面不再写它怎么进的这一轮
+
+WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被点名」「开了这一轮 · 插话」「并入这一轮」）去掉了，只为它给的 `addressed` 一并去掉。输入进了哪一轮、是开轮的还是插进来的照旧记、照旧给；存档照旧记触发类型（审计用）。
+
+- @aalis/api-session-protocol（破坏性）：提问与通知不再带 `addressed`（随这一批的协议号 `0.4.0`，见「一轮只认一个授权身份」一节）。
+- @aalis/plugin-session-server：提问与通知不再带 `addressed`，不再为它判房间是不是多方。
+- @aalis/plugin-webui-client：提问、通知与后台任务的结束通知下面不再写那一行。
+
 ### 几个插件的依赖改成必需
 
 依赖的服务不在的那段时间（多半是它在重启），这几个插件原先照样跑，给出的却是错的结果。改成必需以后，那段时间插件跟着停下，服务回来再起。只有服务不在时会出安全或隐私问题、数据写错或丢了却报成功、状态一直卡住的才改；只是少一块功能的保持可选。往网关交消息、网关保持可选的几处，网关不在时如实报失败，不再报成功。

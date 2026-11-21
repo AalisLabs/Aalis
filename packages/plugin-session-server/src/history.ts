@@ -7,7 +7,7 @@
 // 条目；每次模型调用说的话各成一条（重试的各版不连在一起）。提问、通知与发出的附件各自单独成条（她发的附件是只有附件的她的
 // 消息，插件发的是带附件的通知）；提问的正文、附件与随附的转发取存档另记的发言人写的话（去掉转发的占位）、附件清单与转发，
 // 宿主通知另带它的 id 与给界面的事实，通知与事件标记的文字先取存档另记的文字对象（没记的旧记录取正文）。进了一轮的输入（提问
-// 与通知）带回合 id、进入方式与是否被点名；agent 写的回合记录在它之后还原成回合条目（结局与来源），只带记录的事件标记不另成条。
+// 与通知）带回合 id 与进入方式；agent 写的回合记录在它之后还原成回合条目（结局与来源），只带记录的事件标记不另成条。
 // 存档元数据只按 schema-message 登记的键读（WellKnownMetadataKeys），会话服务自己写进工具结果元数据的几个除外：工具卡的审批结算、「已发出」、回合停止时还没结束、命令的退出码与转到后台的
 // 任务 id 取自工具结果的元数据（会话服务在结果落库前写上），没有结果的调用（重启或中断）同样算没结束。
 // 房间里她只把最后的回复发进房间（api-agent 的约定）：工具调用之前说的话、重试丢掉的几版标「未发出」，平台没收下的回复
@@ -84,8 +84,6 @@ export interface MergeContext {
   isOwner: IsOwner;
   /** 是房间的存档 */
   room: boolean;
-  /** 会话所在的聊天窗口是多方的（根会话记下的 originChat.multiParty）：插话按它标出 */
-  multiParty: boolean;
   signFile: SignFile;
   /** 工具卡的展示 */
   display: DisplayOf;
@@ -275,22 +273,11 @@ function speakerOf(message: Message, isOwner: IsOwner) {
 /** 存档消息归进的回合：元数据记下的回合 id（进了一轮的输入、她这一轮的产出与回合里发出的记录都带） */
 export const turnOf = (message: Message) => text(message.metadata?.[WellKnownMetadataKeys.TurnId]);
 
-/**
- * 进了一轮的输入怎么进的，与是否被点名：进入方式取存档记的 TurnEntry；触发类型为 immediate 或 direct 的被点名，interval 的
- * 在多方的聊天窗口里是插话（false），其余（没经触发判定的、一对一窗口里过了频率闸的）没有。没进一轮的（存档没记进入方式）两样
- * 都没有
- */
-function entryOf(message: Message, multiParty: boolean) {
-  const meta = message.metadata;
-  const recorded = meta?.[WellKnownMetadataKeys.TurnEntry];
+/** 进了一轮的输入怎么进的：存档记的 TurnEntry。没进一轮的（存档没记）没有 */
+function entryOf(message: Message) {
+  const recorded = message.metadata?.[WellKnownMetadataKeys.TurnEntry];
   const entry = (['opened', 'joined'] as const).find(each => each === recorded);
-  if (!entry) return {};
-  const trigger = meta?.[WellKnownMetadataKeys.TriggerType];
-  return {
-    entry,
-    addressed:
-      trigger === 'immediate' || trigger === 'direct' ? true : trigger === 'interval' && multiParty ? false : undefined,
-  };
+  return entry ? { entry } : {};
 }
 
 /**
@@ -316,13 +303,10 @@ function recordedTurn(message: Message): Item<'turn'> | undefined {
 /**
  * 单独成条的存档消息：提问、通知（含压缩分隔线、指令的回复与平台事件合成的入站）、发出的附件（她发的是只有附件的她的消息，
  * 插件发的是带附件的通知，topic 同事件标记按来源取）。都带归进的回合 id（{@link turnOf}），与实时推送一样并进回合；进了一轮的
- * 提问与通知另带进入方式与是否被点名；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。她的回复
+ * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。她的回复
  * 与工具调用要成组归并，带回合记录的（只带记录的事件标记）、其余系统消息与组外的工具结果不显示，都回 undefined
  */
-export function archivedItem(
-  message: Message,
-  { isOwner, multiParty, signFile }: MergeContext,
-): SessionItem | undefined {
+export function archivedItem(message: Message, { isOwner, signFile }: MergeContext): SessionItem | undefined {
   const meta = message.metadata;
   if (meta?.[WellKnownMetadataKeys.TurnRecord] !== undefined) return undefined;
   const itemId = archivedItemId(message);
@@ -337,7 +321,7 @@ export function archivedItem(
       kind: 'user-message',
       itemId,
       turnId,
-      ...entryOf(message, multiParty),
+      ...entryOf(message),
       at,
       text: spokenText(typeof spoken === 'string' ? spoken : (message.content ?? ''), forwards),
       attachments: askedAttachments(meta?.[WellKnownMetadataKeys.Attachments], signFile),
@@ -368,7 +352,7 @@ export function archivedItem(
       kind: 'notice',
       itemId,
       turnId,
-      ...entryOf(message, multiParty),
+      ...entryOf(message),
       at,
       topic:
         text(meta?.[WellKnownMetadataKeys.HostNoticeKind]) ??

@@ -1699,45 +1699,50 @@ describe('条目', () => {
 
 describe('输入与回合', () => {
   const inputsOf = (items: SessionItem[]) =>
-    items.flatMap(i => (i.kind === 'user-message' ? [[i.text, i.turnId, i.entry, i.addressed]] : []));
+    items.flatMap(i => (i.kind === 'user-message' || i.kind === 'notice' ? [[i.text, i.turnId, i.entry]] : []));
 
-  it('进了一轮的输入带回合 id 与进入方式（开轮的 opened、插进来的 joined）；被点名的 addressed 为 true，多方房间里的插话为 false，没经触发判定的与一对一房间里的插话没有；实时推送与刷新后的历史一致', async () => {
+  it('进了一轮的输入（提问与通知）带回合 id 与进入方式（开轮的 opened、插进来的 joined），线上不带是否被点名；实时推送与刷新后的历史一致', async () => {
     const { server, host, archive, openTurn } = await setup();
-    const PRIVATE = 'onebot:10000:private:30001';
     await recordRoom(host.events.use, ROOM, '群');
-    await recordRoom(host.events.use, PRIVATE, '小林');
     const c = client(server());
     await c.init();
-    const subs = { [ROOM]: await c.subscribe(ROOM), [PRIVATE]: await c.subscribe(PRIVATE) };
-    const join = (t: ReturnType<typeof openTurn>, content: string, extra: Partial<IncomingMessage>) =>
-      t.inside(() =>
-        archive.archiveIncoming({ ...t.message, content, ...extra }, { turnId: t.turnId, entry: 'joined' }),
-      );
-
+    const sub = await c.subscribe(ROOM);
     const group = openTurn(ROOM, { content: '<点名>', triggerType: 'immediate' });
     await group.ask();
-    await join(group, '<插话>', { userId: '424243', triggerType: 'interval' });
-    await join(group, '<没经判定>', { userId: '424244', triggerType: undefined });
+    await group.inside(() =>
+      archive.archiveIncoming(
+        { ...group.message, content: '<插话>', userId: '424243', triggerType: 'interval' },
+        { turnId: group.turnId, entry: 'joined' },
+      ),
+    );
+    await group.inside(() =>
+      archive.archiveIncoming(
+        {
+          content: '<通知>',
+          sessionId: ROOM,
+          platform: 'onebot',
+          source: 'zz-reporter:1',
+          hostNotice: { kind: 'zz-report', id: 'n1' },
+        },
+        { turnId: group.turnId, entry: 'joined' },
+      ),
+    );
     await group.finish('silent');
-    const pm = openTurn(PRIVATE, { content: '<私聊里过了频率闸>', userId: '30001', triggerType: 'interval' });
-    await pm.ask();
-    await pm.finish('silent');
 
-    const expected = {
-      [ROOM]: [
-        ['<点名>', group.turnId, 'opened', true],
-        ['<插话>', group.turnId, 'joined', false],
-        ['<没经判定>', group.turnId, 'joined', undefined],
-      ],
-      [PRIVATE]: [['<私聊里过了频率闸>', pm.turnId, 'opened', undefined]],
-    };
-    for (const id of [ROOM, PRIVATE] as const) {
-      expect(inputsOf(c.timeline(id, subs[id])), id).toEqual(expected[id]);
-      expect(inputsOf((await c.call('session/history', { sessionId: id })).items), id).toEqual(expected[id]);
-    }
+    const expected = [
+      ['<点名>', group.turnId, 'opened'],
+      ['<插话>', group.turnId, 'joined'],
+      ['<通知>', group.turnId, 'joined'],
+    ];
+    const live = c.timeline(ROOM, sub);
+    const { items } = await c.call('session/history', { sessionId: ROOM });
+    expect(inputsOf(live)).toEqual(expected);
+    expect(inputsOf(items)).toEqual(expected);
+    // 过 schema 之前的原始帧：schema 会丢掉不认识的键
+    expect(JSON.stringify(c.frames)).not.toContain('"addressed"');
   });
 
-  it('不在回合里的输入（被触发判定或流控吞掉、影子归档的）不带回合 id，也不带进入方式与是否被点名：点名她的也一样', async () => {
+  it('不在回合里的输入（被触发判定或流控吞掉、影子归档的）不带回合 id，也不带进入方式', async () => {
     const { server, host, archive, openTurn } = await setup();
     await recordRoom(host.events.use, ROOM, '群');
     const c = client(server());
@@ -1749,8 +1754,8 @@ describe('输入与回合', () => {
     await archive.archiveIncoming({ ...t.message, userId: '424243', content: '<被吞掉>', triggerType: 'immediate' });
     await t.finish('silent');
     const expected = [
-      ['<进了这一轮>', t.turnId, 'opened', true],
-      ['<被吞掉>', undefined, undefined, undefined],
+      ['<进了这一轮>', t.turnId, 'opened'],
+      ['<被吞掉>', undefined, undefined],
     ];
     expect(inputsOf(c.timeline(ROOM, sub))).toEqual(expected);
     expect(inputsOf((await c.call('session/history', { sessionId: ROOM })).items)).toEqual(expected);
@@ -1779,8 +1784,8 @@ describe('输入与回合', () => {
     const turnId = c.timeline(ROOM, sub).find(i => i.kind === 'turn')?.turnId;
     expect(turnId).toEqual(expect.any(String));
     const expected = [
-      [expect.stringContaining('<点名>'), turnId, 'opened', true],
-      ['<没点名>', undefined, undefined, undefined],
+      [expect.stringContaining('<点名>'), turnId, 'opened'],
+      ['<没点名>', undefined, undefined],
     ];
     expect(inputsOf(c.timeline(ROOM, sub))).toEqual(expected);
     expect(inputsOf((await c.call('session/history', { sessionId: ROOM })).items)).toEqual(expected);
@@ -1811,9 +1816,9 @@ describe('输入与回合', () => {
     const [first, second] = c.timeline(ROOM, sub).flatMap(i => (i.kind === 'turn' ? [i.turnId] : []));
     expect(second).toEqual(expect.any(String));
     const expected = [
-      ['<先说一句>', first, 'opened', false],
-      [expect.stringContaining('<点名>'), second, 'opened', true],
-      ['<冷却中>', undefined, undefined, undefined],
+      ['<先说一句>', first, 'opened'],
+      [expect.stringContaining('<点名>'), second, 'opened'],
+      ['<冷却中>', undefined, undefined],
     ];
     expect(inputsOf(c.timeline(ROOM, sub))).toEqual(expected);
     expect(inputsOf((await c.call('session/history', { sessionId: ROOM })).items)).toEqual(expected);

@@ -505,7 +505,6 @@ const items: SessionItem[] = [
     itemId: 'u1',
     turnId: 't1',
     entry: 'opened',
-    addressed: true,
     at: 1,
     text: '帮我看看',
     attachments: [
