@@ -545,7 +545,6 @@ export default defineLocale<Source>()({
   rootUnconfigured: 'Needs configuration: {keys, list}',
   rootFailed: 'Failed: {error}',
   rootStarting: 'Waiting for {name} to start',
-  rootLingering: 'Waiting for the old instance of {name} to stop',
   rootWithdrawn: 'Running but not providing {service}',
   rootUnprovided: 'No installed plugin provides {service}; you can search the plugin market by service for {service}',
   rootCycle: 'Waiting on each other in a cycle: {instances, list}',

@@ -8,7 +8,6 @@ const SOURCE = {
   reasonInLog: '原因见日志',
   disabled: '{path} 已停用',
   starting: '等待 {instance} 启动',
-  lingering: '等待 {instance} 的旧实例停下',
   withdrawn: '{path} 在运行但没有提供 {service}',
   unprovided: '没有已装的插件提供',
   unprovidedVia: '{path} → 没有已装的插件提供 {service}',

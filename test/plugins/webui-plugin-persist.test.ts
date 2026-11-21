@@ -1,4 +1,4 @@
-import type { AppOptions, Logger } from '@aalis/core';
+import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type AalisConfig, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
@@ -49,13 +49,9 @@ const target = definePlugin({
  * `failSave`：落盘一律写入失败（权限、磁盘写满等，文件不变）。两个故障开关经返回的 `faults` 可中途改。
  * `faults.unload` 设为一个错误时，路由拿到的 unload 以它拒绝（内核的 unload 实际几乎不抛）；
  * `faults.unloadedElsewhere` 为 true 时，路由调 unload 之前实例已被别处卸掉（内核这次返回 false）。
- * `timing`：拆卸宽限，交给 App。
  * 返回的 `external(next)` 模拟配置文件被外部改成 `next`（provider 的 watch 回调），装了热重载才有反应。
  */
-function world(
-  config: Partial<AalisConfig>,
-  { provideDoc = true, rejectSave = false, failSave = false, timing = {} as Pick<AppOptions, 'disposeTimeoutMs'> } = {},
-) {
+function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = false, failSave = false } = {}) {
   const saved: AalisConfig[] = [];
   const faults: { rejectSave: boolean; failSave: boolean; unload?: Error; unloadedElsewhere?: boolean } = {
     rejectSave,
@@ -76,9 +72,9 @@ function world(
     },
   };
   const { app, store } = provideDoc
-    ? hostedApp(config, { logger: silent, provider, ...timing })
+    ? hostedApp(config, { logger: silent, provider })
     : {
-        app: new App({ logLevel: 'error', logger: silent, ...timing }),
+        app: new App({ logLevel: 'error', logger: silent }),
         store: createConfigStore({ logLevel: 'error', plugins: {}, ...config }, provider),
       };
   apps.push(app);
@@ -231,39 +227,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(applied, '启用后按新配置激活').toEqual([1, 9]);
   });
 
-  it('停用时插件超过宽限仍未停下：写进了配置文件就回 200，message 说明它还没停下；文档记为禁用并落盘', async () => {
-    const w = world({ logLevel: 'error', plugins: {} }, { timing: { disposeTimeoutMs: 20 } });
-    const entered = deferred();
-    const gate = deferred();
-    // apply 停在闸上、不理会中止：登记在它返回或被接手之前不落定，不 await
-    const booting = w.boot(
-      definePlugin({
-        name: 'deaf',
-        async apply() {
-          entered.resolve();
-          await gate.promise;
-        },
-      }),
-    );
-    try {
-      await entered.promise;
-      expect(w.app.plugins.getPlugin('deaf')?.state).toBe('activating');
-
-      const reply = await w.disable('deaf');
-      expect(w.app.plugins.getPlugin('deaf')?.state).toBe('disabled');
-      expect(reply.status).toBe(200);
-      expect(reply.body).toEqual({
-        ok: true,
-        message: '插件 deaf 已禁用，但超过宽限仍未停下，详见日志；配置文件已记为禁用',
-      });
-      expect(w.store.isPluginDisabled('deaf')).toBe(true);
-      expect(w.saved).toHaveLength(1);
-    } finally {
-      gate.resolve();
-      await booting;
-    }
-  });
-
   /** 配置里没有 apiKey 就激活失败的插件（同 llm-openai 连官方 API 却清空了 apiKey） */
   const keyed = definePlugin({
     name: 'keyed',
@@ -358,49 +321,19 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.saved).toHaveLength(0);
   });
 
-  it('重新激活失败或停用超时且写入失败：回 500 + applied，回执先说明插件状态，再说明写入失败', async () => {
-    const w = world(
-      { logLevel: 'error', plugins: { keyed: { apiKey: 'sk-PLACEHOLDER' } } },
-      { failSave: true, timing: { disposeTimeoutMs: 20 } },
-    );
-    const entered = deferred();
-    const gate = deferred();
-    // apply 停在闸上、不理会中止：登记在它返回或被接手之前不落定，不 await
-    const booting = w.boot(
-      keyed,
-      definePlugin({
-        name: 'deaf',
-        async apply() {
-          entered.resolve();
-          await gate.promise;
-        },
-      }),
-    );
-    try {
-      await entered.promise;
-      const kept = '改动保留在文档里，下次保存成功时一并写入';
+  it('重新激活失败且写入失败：回 500 + applied，回执先说明插件状态，再说明写入失败', async () => {
+    const w = world({ logLevel: 'error', plugins: { keyed: { apiKey: 'sk-PLACEHOLDER' } } }, { failSave: true });
+    await w.boot(keyed);
+    const kept = '改动保留在文档里，下次保存成功时一并写入';
 
-      // 先停用：deaf 的 apply 不返回时重算一直等它，改配置的回执要等重算落定
-      const disabled = await w.disable('deaf');
-      expect(w.app.plugins.getPlugin('deaf')?.state).toBe('disabled');
-      expect(disabled.status).toBe(500);
-      expect(disabled.body).toEqual({
-        error: `插件 deaf 已禁用，但超过宽限仍未停下，详见日志；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；${kept}`,
-        applied: true,
-      });
-
-      const put = await w.put('keyed', { apiKey: '' });
-      expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
-      expect(put.status).toBe(500);
-      expect(put.body).toEqual({
-        error: `插件 keyed 按新配置重新激活失败，已转为 error 态（需要配置 apiKey）；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；${kept}`,
-        applied: true,
-      });
-      expect(w.saved).toHaveLength(0);
-    } finally {
-      gate.resolve();
-      await booting;
-    }
+    const put = await w.put('keyed', { apiKey: '' });
+    expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
+    expect(put.status).toBe(500);
+    expect(put.body).toEqual({
+      error: `插件 keyed 按新配置重新激活失败，已转为 error 态（需要配置 apiKey）；已在运行态生效，但写入配置文件失败（${SAVE_FAILED}）；${kept}`,
+      applied: true,
+    });
+    expect(w.saved).toHaveLength(0);
   });
 
   /** required 服务没有提供者，启用后停在 pending */

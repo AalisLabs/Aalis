@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { doctor } from '../../packages/api-doctor/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
-import { definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
+import { definePlugin, defineService, type Logger, provide } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
@@ -40,11 +40,11 @@ afterEach(async () => {
 
 /**
  * withDoctor：装上指令服务与诊断插件（有 /doctor）；否则只装指令服务。
- * cli：false 时不装终端界面，留给用例在启动之后自己装。disposeTimeoutMs：拆卸宽限，交给 App
+ * cli：false 时不装终端界面，留给用例在启动之后自己装
  */
 async function boot(
   extra: ReturnType<typeof definePlugin>[],
-  { withDoctor, cli = true, disposeTimeoutMs }: { withDoctor: boolean; cli?: boolean; disposeTimeoutMs?: number },
+  { withDoctor, cli = true }: { withDoctor: boolean; cli?: boolean },
 ) {
   const writes: string[] = [];
   vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
@@ -52,7 +52,7 @@ async function boot(
     return true;
   });
   cleanups.push(fakeTty(30, 120).restore);
-  const { app } = hostedApp({}, { logger: silent, disposeTimeoutMs });
+  const { app } = hostedApp({}, { logger: silent });
   cleanups.push(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, doctor });
@@ -88,37 +88,6 @@ describe('终端欢迎行下面的指路', () => {
     await vi.waitFor(() => expect(frame()).toContain('有 3 个插件无法启动，输入 /doctor 查看原因与修法'));
     expect(frame()).toContain('欢迎使用 Aalis。按 Ctrl+G 查看快捷键。');
     expect(await unreadyInDoctor(host)).toBe(3);
-  });
-
-  it('只在等旧实例停下的不算：数目只含失败与缺服务，仍与 /doctor 两项之和一致', async () => {
-    const service = defineService<object>('zz-stopping-svc');
-    const stuck = deferred();
-    let applies = 0;
-    // 第一次激活登记一个不返回的清理：重启之后旧实例一直没停下，新实例与依赖它的都只是在等
-    const provider = definePlugin({
-      name: 'zz-stopping',
-      provides: [service],
-      uses: { provide, lifecycle },
-      apply({ provide, lifecycle }) {
-        provide.use(service, {});
-        if (++applies === 1) lifecycle.use.onDispose(() => stuck.promise);
-      },
-    });
-    const patient = definePlugin({ name: 'zz-patient', uses: { service }, apply() {} });
-    const { app, host, frame } = await boot([broken, provider, patient], {
-      withDoctor: true,
-      cli: false,
-      disposeTimeoutMs: 20,
-    });
-    // 收尾按登记的反序：先放行卡住的清理，再停应用
-    cleanups.push(() => stuck.resolve());
-    await app.plugins.bounce(provider.name);
-    const state = (id: string) => app.plugins.getStatus().find(entry => entry.instanceId === id);
-    expect(state(provider.name)).toMatchObject({ state: 'pending', lingering: true });
-    expect(state(patient.name)?.state).toBe('pending');
-    await app.plugin(cliPlugin, { startupView: 'chat' });
-    await vi.waitFor(() => expect(frame()).toContain('有 1 个插件无法启动，输入 /doctor 查看原因与修法'));
-    expect(await unreadyInDoctor(host)).toBe(1);
   });
 
   it('插件都已启动：只有欢迎行', async () => {

@@ -115,8 +115,7 @@ async function settledEntry(pm: PluginManagerService, instanceId: string) {
 
 /**
  * 落定后既没激活也没失败的说明：required 依赖没满足（缺什么、在等谁，按 api-doctor 的共享判据
- * 沿链追到根，与插件列表同一说法），不缺服务时在等自己的旧实例停下（同插件列表，说法同依赖链的 lingering 根）；依赖都在、
- * 只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
+ * 沿链追到根，与插件列表同一说法）；依赖都在、只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
  */
 function notYetActive(
   pm: PluginManagerService,
@@ -125,10 +124,7 @@ function notYetActive(
   state: PluginState | undefined,
 ): TextRef | undefined {
   if (state !== 'pending') return undefined;
-  const status = pm.getStatus();
-  const unmet = unmetDependencies(status, services.names()).get(instanceId);
-  const lingering = !unmet?.lacking.length && status.find(entry => entry.instanceId === instanceId)?.lingering;
-  if (lingering) return t('notYetActiveBecause', { why: t('waitingOld', { instance: instanceId }) });
+  const unmet = unmetDependencies(pm.getStatus(), services.names()).get(instanceId);
   return unmet && unmet.lacking.length + unmet.waiting.length > 0
     ? t('notYetActiveBecause', { why: describeUnmet(unmet) })
     : t('notYetActive');
@@ -264,7 +260,6 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         subsystem: entry?.definition?.subsystem,
         version: versionOf(p.name),
         state: p.state,
-        lingering: p.lingering,
         self: p.instanceId === caps.self || undefined,
         provides: p.provides ?? [],
         requiredServices,
@@ -567,16 +562,9 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
     if (success) {
-      // 已禁用，但旧实例（如不响应 abort 的初始化）超过宽限仍没停下：回执说明这一点。写进了配置文件就回 2xx，口径同改配置
-      const stuck = pm.getStatus().find(entry => entry.instanceId === pluginName)?.lingering
-        ? t('disabledStuck', { name: pluginName })
-        : undefined;
       doc.setPluginEnabled(pluginName, false);
-      if (!(await saveAfterApply(doc, res, 'restart', stuck))) return;
-      res.json({
-        ok: true,
-        message: stuck !== undefined ? textClauses([stuck, t('markedDisabled')]) : t('disabled', { name: pluginName }),
-      });
+      if (!(await saveAfterApply(doc, res, 'restart'))) return;
+      res.json({ ok: true, message: t('disabled', { name: pluginName }) });
     } else {
       refuse(pm, res, pluginName, 'disable');
     }

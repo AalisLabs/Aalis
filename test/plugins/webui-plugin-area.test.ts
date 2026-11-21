@@ -7,11 +7,9 @@ import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import {
   type App,
-  type AppOptions,
   config,
   definePlugin,
   defineService,
-  lifecycle,
   optional,
   type PluginDefinition,
   pluginsService,
@@ -25,7 +23,6 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
-import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // 插件区要的列表字段与管理动作：列表给子系统（插件声明的原样给）、版本、未启动的原因（缺与在等沿链追到根、待配置）与「界面所在」的标记；
@@ -41,14 +38,10 @@ afterEach(async () => {
 
 const SELF = 'console';
 
-function world(
-  doc: Partial<AalisConfig> = {},
-  versions: Record<string, string> = {},
-  timing: Pick<AppOptions, 'disposeTimeoutMs'> = {},
-) {
+function world(doc: Partial<AalisConfig> = {}, versions: Record<string, string> = {}) {
   const saved: AalisConfig[] = [];
   const provider: ConfigProvider = { save: snapshot => void saved.push(structuredClone(snapshot)) };
-  const { app, store } = hostedApp(doc, { logger: silent, provider, ...timing });
+  const { app, store } = hostedApp(doc, { logger: silent, provider });
   apps.push(app);
   const { expressApp, invoke } = captureRoutes();
   const panel = definePlugin({
@@ -117,28 +110,6 @@ describe('插件列表', () => {
     expect(row('zz-odd')?.subsystem).toBe('zz-own-group');
     expect(row('zz-plain')).not.toHaveProperty('subsystem');
     expect(row('zz-plain')).not.toHaveProperty('version');
-  });
-
-  it('旧实例超过宽限仍未停下的插件给 lingering', async () => {
-    const w = world({}, {}, { disposeTimeoutMs: 20 });
-    const gate = deferred();
-    let applies = 0;
-    try {
-      await w.boot(
-        definePlugin({
-          name: 'zz-slowstop',
-          uses: { lifecycle },
-          apply: ({ lifecycle }) => void (++applies === 1 && lifecycle.use.onDispose(() => gate.promise)),
-        }),
-      );
-      await w.app.plugins.bounce('zz-slowstop');
-      expect((await w.rows()).find(p => p.instanceId === 'zz-slowstop')).toMatchObject({
-        state: 'pending',
-        lingering: true,
-      });
-    } finally {
-      gate.resolve();
-    }
   });
 
   it('lacking 是此刻没有任何提供者的 required 服务，沿链追到根：可选的不算，内置的总在；提供者上线后清空', async () => {
@@ -322,54 +293,6 @@ describe('重载', () => {
     expect(reply).toMatchObject({ status: 200, body: { ok: true, message: '插件 zz-flaky 已重载' } });
     expect(w.app.plugins.getPlugin('zz-flaky')?.state).toBe('active');
     expect(w.saved, '重载不写配置文件').toHaveLength(0);
-  });
-
-  it('旧实例超过宽限仍未停下：回执写明在等它停下，说法与依赖链的根一致', async () => {
-    const w = world({}, {}, { disposeTimeoutMs: 20 });
-    const gate = deferred();
-    let applies = 0;
-    try {
-      await w.boot(
-        definePlugin({
-          name: 'zz-slowstop',
-          uses: { lifecycle },
-          apply: ({ lifecycle }) => void (++applies === 1 && lifecycle.use.onDispose(() => gate.promise)),
-        }),
-      );
-      expect(await w.reload('zz-slowstop')).toMatchObject({
-        status: 200,
-        body: { ok: true, message: '插件 zz-slowstop 已重载；尚未激活：等待 zz-slowstop 的旧实例停下' },
-      });
-    } finally {
-      gate.resolve();
-    }
-  });
-
-  it('必需的提供者旧实例超过宽限仍未停下：依赖它的插件重载后，回执写明在等谁', async () => {
-    const w = world({}, {}, { disposeTimeoutMs: 20 });
-    const gate = deferred();
-    let applies = 0;
-    try {
-      await w.boot(
-        definePlugin({
-          name: 'zz-slowstop',
-          provides: [store],
-          uses: { provide, lifecycle },
-          apply({ provide, lifecycle }) {
-            provide.use(store, {});
-            if (++applies === 1) lifecycle.use.onDispose(() => gate.promise);
-          },
-        }),
-        definePlugin({ name: 'zz-dependent', uses: { store }, apply() {} }),
-      );
-      await w.app.plugins.bounce('zz-slowstop');
-      expect(await w.reload('zz-dependent')).toMatchObject({
-        status: 200,
-        body: { ok: true, message: '插件 zz-dependent 已重载；尚未激活：等待 zz-slowstop 的旧实例停下' },
-      });
-    } finally {
-      gate.resolve();
-    }
   });
 
   it('已停用的插件不重载（409，说明先启用）；不存在的回 404', async () => {

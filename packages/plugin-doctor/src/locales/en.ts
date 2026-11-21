@@ -42,11 +42,6 @@ export default defineLocale<Source>()({
   noLacking: 'No plugins missing services',
   lacking: '{count, plural, one {# plugin is} other {# plugins are}} missing services and not ready',
   waiting: '{count, plural, one {# plugin is} other {# plugins are}} waiting for other plugins to start',
-  lingering:
-    '{count, plural, one {# plugin has an old instance} other {# plugins have old instances}} still not stopped after the grace period',
-  lingeringLine: 'Waiting for the old instance of {id} to stop',
-  lingeringHint:
-    'Once it stops, things continue toward the target state; if it never stops, check its logs (usually cleanup is waiting on the network or an external process); restarting the process resolves it',
   preferenceMissed: 'The preference {preferred} for service {name} is not among its providers and has no effect',
   pluginPreferenceMissed:
     "Plugin {plugin}'s preference {preferred} for service {name} is not among its providers and has no effect",

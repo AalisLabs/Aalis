@@ -653,7 +653,6 @@ interface PluginListItem {
   version?: string; // 已装的包的版本
   state: PluginState; // pending | activating | active | disabled | disposed | error
   error?: string;
-  lingering?: boolean; // 旧实例超过宽限仍未停下：停下之前同一 id 不启动新实例
   self?: true; // 提供这个界面：不能从界面停用或卸载
   provides: string[];
   requiredServices: string[];

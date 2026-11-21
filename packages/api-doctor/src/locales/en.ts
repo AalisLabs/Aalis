@@ -7,7 +7,6 @@ export default defineLocale<Source>()({
   reasonInLog: 'see the logs for the reason',
   disabled: '{path} is disabled',
   starting: 'waiting for {instance} to start',
-  lingering: 'waiting for the old instance of {instance} to stop',
   withdrawn: '{path} is running but does not provide {service}',
   unprovided: 'no installed plugin provides it',
   unprovidedVia: '{path} → no installed plugin provides {service}',

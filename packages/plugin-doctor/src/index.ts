@@ -294,11 +294,8 @@ function registerBuiltinChecks(
       const status = pm.getStatus();
       const errored = status.filter(s => s.state === 'error');
       const active = status.filter(s => s.state === 'active');
-      // 旧实例超过宽限仍未停下的：停下之前同一 id 不启动新实例，说法与依赖链的根（api-doctor）一致
-      const lingering = status.filter(s => s.lingering);
       // 缺与在等：与 runtime 启动告警、WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。
-      // 没有缺的时只说「无缺服务」：pending 的插件可能还在等别的插件启动或等自己的旧实例停下，各在 plugins.waiting 与
-      // plugins.lingering 里报
+      // 没有缺的时只说「无缺服务」：pending 的插件可能还在等别的插件启动，在 plugins.waiting 里报
       const unmet = [...unmetDependencies(status, services.names())];
       const lacking = unmet.filter(([, u]) => u.lacking.length > 0);
       const waiting = unmet.filter(([, u]) => u.lacking.length === 0 && u.waiting.length > 0);
@@ -336,20 +333,6 @@ function registerBuiltinChecks(
                 level: 'ok' as const,
                 message: t('waiting', { count: waiting.length }),
                 detail: lines(waiting),
-              },
-            ]
-          : []),
-        ...(lingering.length > 0
-          ? [
-              {
-                id: 'plugins.lingering',
-                category: 'plugins' as const,
-                level: 'warn' as const,
-                message: t('lingering', { count: lingering.length }),
-                detail: textLines([
-                  ...lingering.map(p => t('lingeringLine', { id: p.instanceId })),
-                  t('lingeringHint'),
-                ]),
               },
             ]
           : []),

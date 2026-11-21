@@ -9,7 +9,6 @@
  * - formatReport 输出按 level 分组并包含换行（聊天栏可读性）
  * - plugins.pending 逐条列出缺服务的插件，沿链追到根（api-doctor 的共享判据，与 runtime 启动告警、WebUI 同一份）；
  *   只在等提供者启动的不算未就绪，列在 plugins.waiting
- * - plugins.lingering 点名旧实例超过宽限仍未停下的插件
  * - env.node 按最低版本 24.15.0 判定，不够时写明需要的版本与升级方法
  * - 诊断页过登记门槛；每次运行后推 invalidate，有错误或警告时发提示（跳到诊断页），全部通过后撤回
  */
@@ -23,7 +22,6 @@ import {
   App,
   definePlugin,
   defineService,
-  lifecycle,
   logger,
   optional,
   type PluginDefinition,
@@ -34,7 +32,6 @@ import doctorPlugin, { formatReport } from '../../packages/plugin-doctor/src/ind
 import { missingConfigError } from '../../packages/schema-config/src/index.js';
 import {
   defineTexts,
-  localize,
   resolveSource,
   resolveText,
   TextError,
@@ -69,9 +66,8 @@ afterEach(() => {
   for (const host of hosts.splice(0)) host.dispose();
 });
 
-async function boot(options: { disposeTimeoutMs?: number; before?: PluginDefinition[] } = {}) {
-  const { before = [], ...appOptions } = options;
-  const app = new App({ logLevel: 'error', ...appOptions });
+async function boot({ before = [] }: { before?: PluginDefinition[] } = {}) {
+  const app = new App({ logLevel: 'error' });
   provideEvents(app);
   const host = app.bind({ provide, services });
   const recordedCommands: Array<{ name: string; description?: string }> = [];
@@ -400,48 +396,6 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
     );
     gate.resolve();
     await registering;
-    await app.stop();
-  });
-
-  it('plugins.lingering 点名旧实例超过宽限仍未停下的插件，说法与依赖链的根一致（原文与英文）；没有时不出这一项', async () => {
-    const { app, doctor } = await boot({ disposeTimeoutMs: 20 });
-    expect((await doctor.runChecks()).checks.some(c => c.id === 'plugins.lingering')).toBe(false);
-
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let applies = 0;
-    await app.plugins.register(
-      definePlugin({
-        name: 'zz-doctor-slowstop',
-        uses: { lifecycle },
-        apply: ({ lifecycle }) => void (++applies === 1 && lifecycle.use.onDispose(() => gate)),
-      }),
-      {},
-    );
-    await app.plugins.bounce('zz-doctor-slowstop');
-    const report = await doctor.runChecks();
-    // 新实例停在 pending、只在等旧实例停下：不缺服务，plugins.pending 不写「无未就绪插件」，原因只在 plugins.lingering 报一次
-    expect(app.plugins.getPlugin('zz-doctor-slowstop')?.state).toBe('pending');
-    expect(toSource(report.checks.find(c => c.id === 'plugins.pending'))).toMatchObject({
-      level: 'ok',
-      message: '无缺服务的插件',
-    });
-    expect(report.checks.some(c => c.id === 'plugins.waiting')).toBe(false);
-    const lingering = report.checks.find(c => c.id === 'plugins.lingering');
-    expect(toSource(lingering)).toMatchObject({
-      level: 'warn',
-      message: '1 个插件的旧实例超过宽限仍未停下',
-      detail:
-        '等待 zz-doctor-slowstop 的旧实例停下\n停下后按目标态继续；一直不停时看它的日志（多为清理在等网络或外部进程），重启进程可解决',
-    });
-    expect(localize(lingering, text => resolveText(text, ['en']))).toMatchObject({
-      message: '1 plugin has an old instance still not stopped after the grace period',
-      detail:
-        'Waiting for the old instance of zz-doctor-slowstop to stop\nOnce it stops, things continue toward the target state; if it never stops, check its logs (usually cleanup is waiting on the network or an external process); restarting the process resolves it',
-    });
-    release();
     await app.stop();
   });
 

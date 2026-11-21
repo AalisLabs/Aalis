@@ -531,7 +531,6 @@ const SOURCE = {
   rootUnconfigured: '待配置：{keys, list}',
   rootFailed: '失败：{error}',
   rootStarting: '等待 {name} 启动',
-  rootLingering: '等待 {name} 的旧实例停下',
   rootWithdrawn: '在运行但没有提供 {service}',
   rootUnprovided: '没有已装的插件提供 {service}，可以在插件市场按服务搜 {service}',
   rootCycle: '互相等待成环：{instances, list}',

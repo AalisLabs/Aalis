@@ -77,8 +77,6 @@ export interface PluginListItem extends PluginBlockers {
   state: PluginState;
   /** 失败的说明（api-doctor 的 failureText） */
   error?: string | TextRef;
-  /** 旧实例超过宽限仍未停下：停下之前同一 id 不启动新实例 */
-  lingering?: boolean;
   /** 提供这个界面：不能从界面停用或卸载 */
   self?: true;
   provides: string[];

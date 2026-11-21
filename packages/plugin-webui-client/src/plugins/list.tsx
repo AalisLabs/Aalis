@@ -34,8 +34,6 @@ export interface PluginRow extends Localized<PluginBlockers> {
   error?: string;
   /** 提供这个界面：不能从界面停用或卸载 */
   self?: boolean;
-  /** 旧实例超过宽限仍未停下：停下之前不启动新实例 */
-  lingering?: boolean;
   reusable: boolean;
   provides: string[];
   requiredServices: string[];
@@ -69,7 +67,6 @@ function rootOk(root: Record<string, unknown>): boolean {
       return isString(root.instance) && (root.error === undefined || isString(root.error));
     case 'disabled':
     case 'starting':
-    case 'lingering':
       return isString(root.instance);
     case 'withdrawn':
       return isString(root.instance) && isString(root.service);
@@ -122,7 +119,6 @@ function parseRow(row: unknown): PluginRow {
     state: row.state as PluginState,
     error: text(row.error),
     self: row.self === true,
-    lingering: row.lingering === true,
     reusable: row.reusable === true,
     provides: strings(row.provides),
     requiredServices: strings(row.requiredServices),
