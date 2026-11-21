@@ -61,7 +61,6 @@ export class ActivationHost {
         return settling;
       },
       afterCleanup: () => {
-        activation.dropOutbound();
         this.#owners.delete(owner);
         this.root.children.delete(activation);
       },

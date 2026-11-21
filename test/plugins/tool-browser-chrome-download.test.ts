@@ -95,7 +95,7 @@ function fakeProcess(wait: (args: readonly string[], opts?: SpawnOptions) => Pro
 }
 
 /** 启动浏览器工具，process 服务换成给的替身；debugs、errors 收调试与错误日志 */
-async function start(proc: object, disposeTimeoutMs?: number, config: Record<string, unknown> = {}) {
+async function start(proc: object, config: Record<string, unknown> = {}) {
   const hub = new LogHub();
   const debugs: string[] = [];
   const errors: string[] = [];
@@ -103,7 +103,7 @@ async function start(proc: object, disposeTimeoutMs?: number, config: Record<str
     if (entry.level === 'debug') debugs.push(entry.message);
     if (entry.level === 'error') errors.push(entry.message);
   });
-  const app = new App({ logLevel: 'debug', logHub: hub, disposeTimeoutMs });
+  const app = new App({ logLevel: 'debug', logHub: hub });
   provideEvents(app);
   apps.push(app);
   const host = app.bind({ provide });
@@ -178,7 +178,7 @@ describe('自动下载自带的 Chrome', () => {
     const proc = fakeProcess(async () => {
       throw new Error('不该下载');
     });
-    const { navigate } = await start(proc.service, undefined, { sandbox: true });
+    const { navigate } = await start(proc.service, { sandbox: true });
     const { error } = await navigate();
     expect(error).toContain(
       `puppeteer 配置里的可执行文件（${fake.cache.configured}）是默认浏览器 firefox 的，这里只启动 Chrome：在插件配置里给 Chrome 的 ` +
@@ -196,7 +196,7 @@ describe('自动下载自带的 Chrome', () => {
     const proc = fakeProcess(async () => {
       throw new Error('不该下载');
     });
-    const { navigate } = await start(proc.service, undefined, { executablePath: '/zz-chrome' });
+    const { navigate } = await start(proc.service, { executablePath: '/zz-chrome' });
     expect((await navigate()).error).toBeUndefined();
     expect(fake.launch).toHaveBeenCalledWith(
       expect.objectContaining({ browser: 'chrome', executablePath: '/zz-chrome' }),
@@ -229,12 +229,11 @@ describe('自动下载自带的 Chrome', () => {
           opts?.signal?.addEventListener('abort', () => resolve(stopped), { once: true });
         }),
     );
-    const { app, errors, navigate } = await start(proc.service, 500);
+    const { app, errors, navigate } = await start(proc.service);
     const pending = navigate();
     await vi.waitFor(() => expect(proc.spawn).toHaveBeenCalledTimes(1));
     await app.plugins.disable(browserPlugin.name);
     expect(proc.spawn.mock.calls[0][2]?.signal?.aborted).toBe(true);
-    expect(app.plugins.getStatus().find(entry => entry.instanceId === browserPlugin.name)?.lingering).toBeUndefined();
     expect((await pending).error).toBe('浏览器工具已停用');
     expect(errors).toEqual([]);
     expect(fake.launch).not.toHaveBeenCalled();

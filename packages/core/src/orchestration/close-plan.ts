@@ -77,7 +77,6 @@ export function abortInitializing(settle: Map<Activation, () => void>): void {
  */
 export async function closeActivations(
   roots: Activation[],
-  timeoutMs: number | undefined,
   logger: LogWriter,
   settle?: Map<Activation, () => void>,
 ): Promise<void> {
@@ -89,9 +88,8 @@ export async function closeActivations(
     for (const { ctx, kind } of plan) {
       // 单阶段失败不拖垮同批：与清理链「单项失败继续后续」同一政策
       try {
-        if (owned.has(ctx))
-          await (kind === 'drain' ? ctx.resources.drain(timeoutMs) : ctx.resources.disposeAsync(timeoutMs));
-        else if (kind === 'close') await ctx.disposeAsync(timeoutMs);
+        if (owned.has(ctx)) await (kind === 'drain' ? ctx.resources.drain() : ctx.resources.disposeAsync());
+        else if (kind === 'close') await ctx.disposeAsync();
       } catch (err) {
         logger.error(`关停 "${ctx.id}" 的${kind === 'drain' ? '收尾' : '关闭'}阶段抛错:`, err);
       }

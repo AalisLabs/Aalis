@@ -26,16 +26,14 @@ import { deferred } from '../helpers/deferred.js';
 // 它会在已关闭的激活上执行完剩余节点、emit 事件，并把结果写回旧 RunStore 的历史快照。
 // 拆卸还要等它收尾：被取消的 run 也要把终态写进运行历史，否则这笔写入落在拆卸返回之后，
 // bounce 时会盖掉新实例的运行历史与 once 记录。
-// 既然拆卸要等，取消就得打断阻塞中的节点：一小时的 wait、等不来回复的 agent 节点会让旧实例超过宽限、
-// 滞留不退，同一 id 的新实例要等它落定才启动，插件在整段等待里都不可用。
+// 既然拆卸要等，取消就得打断阻塞中的节点：一小时的 wait、等不来回复的 agent 节点会让拆卸一直等着，
+// 同一 id 的新实例要等它落定才启动，插件在整段等待里都不可用。
 // 触发器关掉之后再调到旧实例的定义不得重新挂上：没人再撤它，卸载后旧实例照样按时触发。
 // 驱动面全部走公开面：真 fs storage + 真 tools + app.plugins.unload / bounce（生产卸载与重启路径）。
 // ════════════════════════════════════════════════════════════
 
 /** 首节点进入后卡住的时长：远长于拆卸本身，拆卸不等在飞 run 就会先于它返回 */
 const GATE_MS = 300;
-/** 拆卸宽限：长于 GATE_MS，远短于阻塞节点的一小时 */
-const GRACE_MS = 1000;
 const WORKFLOW = '@aalis/plugin-workflow';
 
 /** 测试工具的登记形状（pluginName 由登记口填） */
@@ -58,7 +56,7 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
    * onIngress：网关替身收到 agent 节点的指令时调
    */
   async function boot(testTools: TestTool[], onIngress?: () => void): Promise<WorkflowService> {
-    app = new App({ logLevel: 'error', disposeTimeoutMs: GRACE_MS });
+    app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugin(storageLocalPlugin, {
@@ -188,9 +186,7 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
 
     expect(await app.plugins.bounce(WORKFLOW)).toBe(true);
     await app.plugins.idle();
-    const status = app.plugins.getStatus().find(p => p.instanceId === WORKFLOW);
-    expect(status?.lingering, '旧实例超过宽限仍未停下').toBeUndefined();
-    expect(status?.state).toBe('active');
+    expect(app.plugins.getPlugin(WORKFLOW)?.state).toBe('active');
     expect(recorded('zz-block')?.status).toBe('cancelled');
     expect((await runPromise).status).toBe('cancelled');
   });

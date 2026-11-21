@@ -30,7 +30,7 @@ function world() {
     error() {},
     child: () => logger,
   };
-  const app = new App({ logger, disposeTimeoutMs: 2000 });
+  const app = new App({ logger });
   apps.push(app);
   return { app, trace, cycles };
 }
@@ -201,5 +201,62 @@ describe('交叠的关闭计划', () => {
     gates.b.resolve();
     await Promise.all(unloads);
     expect(trace).toEqual(['a 收尾完', 'y 收尾', 'b 收尾完', 'x 收尾']);
+  });
+
+  it('两个管理动作的批里记着同一个激活：先返回的清掉引用、新实例起来之后，后返回的不动新实例', async () => {
+    const { app, trace } = world();
+    const sv = defineService<{ from: string }>('cpo-twice-sv');
+    const gates = { c: deferred(), p: deferred(), z: deferred() };
+    const entered = deferred();
+    let generation = 0;
+    const p = definePlugin({
+      name: 'cpo-twice-p',
+      provides: [sv],
+      uses: { provide, lifecycle },
+      apply({ provide, lifecycle }) {
+        provide.use(sv, { from: 'p' });
+        lifecycle.use.onDispose(() => gates.p.promise);
+      },
+    });
+    const c = definePlugin({
+      name: 'cpo-twice-c',
+      uses: { lifecycle, sv },
+      apply({ lifecycle }) {
+        const mine = ++generation;
+        trace.push(`c#${mine} 激活`);
+        lifecycle.use.onDispose(async () => {
+          if (mine === 1) await gates.c.promise;
+          trace.push(`c#${mine} 清理`);
+        });
+      },
+    });
+    // z 的初始化卡着：这次重算一直在途，管理动作的拆卸期间由它接着激活
+    const z = definePlugin({
+      name: 'cpo-twice-z',
+      async apply() {
+        entered.resolve();
+        await gates.z.promise;
+      },
+    });
+    await app.plugin(p);
+    await app.plugin(c);
+    void app.plugin(z);
+    await entered.promise;
+    // 重启 p 的那一批是 p 与站不住的 c；重启 c 的那一批只有 c，等的是同一次关闭
+    const bouncing = [app.plugins.bounce('cpo-twice-p'), app.plugins.bounce('cpo-twice-c')];
+    app.bind({ provide }).provide.use(sv, { from: 'root' });
+    // c 关完：重启 c 的那一批先返回、清掉引用；p 撤了登记，清理还卡着
+    gates.c.resolve();
+    await macrotask();
+    // 在途的重算接着走：c 选到根的那一家，新实例起来
+    gates.z.resolve();
+    await macrotask();
+    expect(trace).toEqual(['c#1 激活', 'c#1 清理', 'c#2 激活']);
+    // 重启 p 的那一批这时才返回：它记着的是 c 的旧激活
+    gates.p.resolve();
+    await Promise.all(bouncing);
+    await app.plugins.idle();
+    expect(await app.plugins.disable('cpo-twice-c')).toBe(true);
+    expect(trace).toEqual(['c#1 激活', 'c#1 清理', 'c#2 激活', 'c#2 清理']);
   });
 });

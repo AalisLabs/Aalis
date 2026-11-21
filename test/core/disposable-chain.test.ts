@@ -4,9 +4,9 @@ import { DefaultLogger } from '../../packages/core/src/index.js';
 import { type CleanupReporter, DisposableChain } from '../../packages/core/src/kernel/disposable-chain.js';
 
 const silent: CleanupReporter = { warn() {} };
-/** 链交给宿主记着的异步清理：测试里只记下交过几次、是否放弃等待 */
-const held: boolean[] = [];
-const hold = (_work: Promise<void>, _what: string, abandoned: boolean) => void held.push(abandoned);
+/** 链交给宿主记着的异步清理 */
+const held: Promise<void>[] = [];
+const hold = (work: Promise<void>) => void held.push(work);
 
 describe('DisposableChain', () => {
   it('逆序执行清理函数', async () => {
@@ -35,7 +35,7 @@ describe('DisposableChain', () => {
     expect(warnSpy).toHaveBeenCalled();
   });
 
-  it('取走后再 push 立即执行，异步返回值交给宿主、不算放弃等待', async () => {
+  it('取走后再 push 立即执行，异步返回值交给宿主', async () => {
     const chain = new DisposableChain(silent, hold);
     await chain.disposeAsync();
     let ran = false;
@@ -44,7 +44,7 @@ describe('DisposableChain', () => {
       ran = true;
     });
     expect(ran).toBe(true);
-    expect(held).toEqual([false]);
+    expect(held).toHaveLength(1);
   });
 
   it('重复 disposeAsync 无副作用', async () => {
@@ -126,28 +126,6 @@ describe('DisposableChain.disposeAsync', () => {
     chain.push(() => order.push(3));
     await chain.disposeAsync();
     expect(order).toEqual([3, 1]);
-  });
-
-  it('逐项超时：卡住的项被放弃，后续项照常运行，且不悬挂进程', async () => {
-    const order: string[] = [];
-    const logger = new DefaultLogger('test');
-    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    const chain = new DisposableChain(logger, hold);
-    chain.push(() => order.push('early'));
-    chain.push(
-      () =>
-        new Promise<void>(() => {
-          order.push('stuck:start'); // 永不 resolve
-        }),
-    );
-    chain.push(() => order.push('late'));
-    held.length = 0;
-    await chain.disposeAsync(30);
-    expect(order).toEqual(['late', 'stuck:start', 'early']); // 卡住项之后（逆序意义上）的 early 仍执行
-    expect(held, '放弃等待的交给宿主记着').toEqual([true]);
-    // 同时钉住序号兜底：全仓 78 处 onDispose 不传 label，[#i] 是它们唯一能拿到的标识
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('超过 30ms'));
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('[#'));
   });
 });
 

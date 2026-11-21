@@ -82,14 +82,6 @@ describe('Resources', () => {
     expect(warnings.flat().map(String).join(' ')).toContain('cleanup failed');
   });
 
-  it('preserves the existing explicit cleanup timeout and reports an in-flight task only once', async () => {
-    const { resources, warnings } = world();
-    resources.withdraw(() => new Promise<void>(() => {}), 'stuck cleanup');
-    await resources.disposeAsync(5);
-    expect(warnings).toHaveLength(1);
-    expect(warnings.flat().map(String).join(' ')).toContain('stuck cleanup');
-  });
-
   it('manual withdrawal can remove an item without executing it, while late cleanup still executes', async () => {
     const { resources } = world();
     let withdrawn = 0;

@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import type { BindingPort } from '../../packages/core/src/index.js';
 import {
   type App,
   definePlugin,
@@ -32,7 +31,7 @@ afterAll(() => {
   for (const dir of coreCopies.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function world(options?: { disposeTimeoutMs?: number; logger?: Logger }) {
+function world(options?: { logger?: Logger }) {
   const log: string[] = [];
   const saved: string[] = [];
   const warnings: string[] = [];
@@ -46,7 +45,6 @@ function world(options?: { disposeTimeoutMs?: number; logger?: Logger }) {
   const app = createInspectableApp({
     logLevel: 'error',
     logger,
-    disposeTimeoutMs: options?.disposeTimeoutMs,
   });
   apps.push(app);
   return { app, log, saved, warnings };
@@ -248,28 +246,6 @@ describe('等待业务交出来的 Promise', () => {
     });
     await activation.disposeAsync();
     expect(finished).toBe(true);
-  });
-
-  const stuck = () => new Promise<void>(() => {});
-  it.each([
-    ['手动退订启动的', (port: BindingPort<unknown>) => port.track(stuck, 'zz-aa-stuck-handle')()],
-    ['关闭时撤回的', (port: BindingPort<unknown>) => void port.track(stuck, 'zz-aa-stuck-handle')],
-    [
-      '归属表的',
-      (port: BindingPort<unknown>) =>
-        void port.registrar<string>({ key: key => key, register: () => stuck }).add('zz-aa-stuck-handle'),
-    ],
-  ])('在飞清理永不落定（%s）：超时点名一次，后续各段不再重复计时', async (_, start) => {
-    const w = world();
-    const svc = defineService<unknown, BindingPort<unknown>>('zz-aa-stuck', port => port);
-    w.app.bind({ provide }).provide.use(svc, {});
-    const activation = activationHost(w.app).create('p');
-    start(activationHost(w.app).bind(activation, { port: svc }).port.use);
-    const started = Date.now();
-    await activation.disposeAsync(60);
-    const elapsed = Date.now() - started;
-    expect(elapsed, `耗时 ${elapsed}ms`).toBeLessThan(150);
-    expect(w.warnings.filter(x => x.includes('60ms'))).toEqual([expect.stringContaining('zz-aa-stuck-handle')]);
   });
 });
 

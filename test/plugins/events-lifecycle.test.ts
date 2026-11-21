@@ -122,7 +122,7 @@ describe('监听器归登记它的那次激活', () => {
       entered();
       await gate;
     }, 'slow');
-    const closing = dying.disposeAsync(5000);
+    const closing = dying.disposeAsync();
     await inDispose;
     await host.events.use.emit('zz:plain');
     expect(hits, '清理段还卡着，监听器已经撤回').toBe(1);

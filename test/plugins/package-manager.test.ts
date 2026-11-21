@@ -11,7 +11,6 @@ import {
   type App,
   definePlugin,
   defineService,
-  type Logger,
   lifecycle,
   type PluginState,
   provide,
@@ -2320,12 +2319,8 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     const PM = '@aalis/plugin-package-manager';
     const ROOT_DIR = '/abs-pm-abort';
 
-    async function bootPm(
-      fake: ReturnType<typeof interruptibleNpm>,
-      appOptions: Parameters<typeof hostedApp>[1] = {},
-      setup?: (app: App) => void,
-    ) {
-      const { app } = hostedApp({}, appOptions);
+    async function bootPm(fake: ReturnType<typeof interruptibleNpm>, setup?: (app: App) => void) {
+      const { app } = hostedApp();
       productionApps.push(app);
       const host = app.bind({ provide, services });
       host.provide.use(defineService<object>('process'), fake.proc);
@@ -2341,23 +2336,10 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       return { app, svc };
     }
 
-    /** 宿主日志器：warn 收进 warnings，其余丢掉 */
-    function warnLog() {
-      const warnings: string[] = [];
-      const logger: Logger = {
-        debug() {},
-        info() {},
-        warn: msg => void warnings.push(msg),
-        error() {},
-        child: () => logger,
-      };
-      return { warnings, logger };
-    }
-
-    // 清理宽限只给 50ms、npm 200ms 才退：收尾超时之后靠 core 记下的未停下实例挡住新实例
+    // npm 200ms 才退：重启等旧实例的收尾（npm 退出、两份文件还原）落定才启动新实例
     it('安装在途时 bounce 本插件：新实例的第一次 npm 晚于旧实例把两份文件还原完', async () => {
       const fake = interruptibleNpm(ROOT_DIR, { exitMs: 200 });
-      const { app, svc } = await bootPm(fake, { disposeTimeoutMs: 50 });
+      const { app, svc } = await bootPm(fake);
       const first = svc().install('bar');
       await npmRuns(fake, 1);
       await app.plugins.bounce(PM);
@@ -2375,9 +2357,8 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     });
 
     // 装后回执先进了 idle()，之后才赶上 bounce：idle 要等这次关闭的计划走完，计划又在等本操作落定（onDrain）
-    it('npm 已执行完毕、装后回执正等插件静置时 bounce 本插件：收尾在清理宽限内落定，不记为未停下、不告警', async () => {
+    it('npm 已执行完毕、装后回执正等插件静置时 bounce 本插件：收尾落定，两边不互等', async () => {
       const fake = interruptibleNpm(ROOT_DIR, { npmSucceeds: true });
-      const { warnings, logger } = warnLog();
       const gate = deferred();
       const applying = deferred();
       // 新装的包登记之后激活得慢：装后回执调 idle() 时状态机还在重算
@@ -2388,7 +2369,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
           await gate.promise;
         },
       });
-      const { app, svc } = await bootPm(fake, { disposeTimeoutMs: 300, logger }, host =>
+      const { app, svc } = await bootPm(fake, host =>
         host.bind({ provide }).provide.use(pluginSource, {
           rescan: async () => {
             void host.plugins.register(slow);
@@ -2403,8 +2384,6 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       const bouncing = app.plugins.bounce(PM);
       setTimeout(() => gate.resolve(), 50);
       await bouncing;
-      expect(app.plugins.getStatus().find(p => p.instanceId === PM)?.lingering).toBeFalsy();
-      expect(warnings.filter(w => w.includes('超过'))).toEqual([]);
       expect(toSource(await installing)).toMatchObject({ ok: true, plugin: 'bar' });
     });
 

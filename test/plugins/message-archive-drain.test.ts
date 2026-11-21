@@ -89,8 +89,6 @@ describe('消息归档停用时等在途的后台写', () => {
     await t.disableWhileGated();
     expect(t.order).toContain('写完');
     expect(t.order.at(-1)).toBe('停用落定');
-    // 收尾等到了落定，不是清理宽限到点放行（放行的会记为未停下）
-    expect(t.app.plugins.getStatus().find(p => p.instanceId === messageArchivePlugin.name)?.lingering).toBeFalsy();
   });
 
   it('补描述的识图途中停用：识图这时回来、开始改写正文，停用等写完才落定，之后不再有写入', async () => {

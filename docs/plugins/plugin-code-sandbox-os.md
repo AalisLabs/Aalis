@@ -41,7 +41,7 @@ export default definePlugin({
   调用方的中止信号（`SandboxRunRequest.signal`）与本插件这次激活的合起来交给 `execFile`，由 process 服务按进程组停掉：调用方没中止、本插件停用或重启时同样停下，与调用方中止一样按非零退出拒绝、错误对象挂 `.result`，已有的输出不丢。
 - **功能性探测**：启动时真执行一次最小沙箱命令（超时 5000ms），退出码为 0 才 `available=true`——一次覆盖「存在性」+「Linux userns 是否真能用」。
   Linux 的探测命令是 `bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true`，与正式运行一样挂 `/dev` 与 `/proc`：只放开 seccomp、挂不了 `/proc` 的容器里探测即失败、按无后端，不会探测报可用、之后每次运行都失败。
-  探测带本次激活的 `lifecycle.use.signal`：启动器阻塞时停用或停机会中止探测，激活随之落定，不必等满探测超时，也不会超过宽限仍没停下、阻塞重新激活。
+  探测带本次激活的 `lifecycle.use.signal`：启动器阻塞时停用或停机会中止探测，激活随之落定，不必等满探测超时。
   因此本插件依赖 `lifecycle`。
 - **可换可叠**：未来 `-docker` / `-wasm` / `-e2b` 等不同机制各自提供 `code-sandbox`，经优先级/偏好替换。
 

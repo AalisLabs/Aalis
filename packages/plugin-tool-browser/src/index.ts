@@ -848,7 +848,7 @@ function runBrowserTools(caps: Caps): void {
     // 浏览器固定经闸连网，闸关了连接即失败，不会改为直连
     await gate?.close();
     gate = null;
-    // 不逐页关页面：browser.close() 本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来远超清理的宽限
+    // 不逐页关页面：browser.close() 本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来清理要等很久
     pages.clear();
     if (browser) {
       try {

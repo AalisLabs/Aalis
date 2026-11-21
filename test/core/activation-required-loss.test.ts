@@ -33,7 +33,6 @@ function world() {
   const app = createInspectableApp({
     logLevel: 'error',
     logger,
-    disposeTimeoutMs: 0,
   });
   apps.push(app);
   const host = app.bind({ provide, services });

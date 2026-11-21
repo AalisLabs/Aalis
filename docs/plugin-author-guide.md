@@ -157,7 +157,7 @@ lifecycle.use.onDispose(() => {
 });
 ```
 
-外部资源（OS handle、网络连接、子进程、定时器）**必须**手动清理。回调**可以是异步的**：unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径会逐项等待 promise（单项默认 5s 上限，超时放弃并 warn 点名）。
+外部资源（OS handle、网络连接、子进程、定时器）**必须**手动清理。回调**可以是异步的**：unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径会逐项等待 promise 落定，没有时限：等外部资源（网络、子进程）的清理自己设上限。
 
 ### 应该放入 `onDrain`
 
@@ -257,7 +257,7 @@ it('required 依赖到场后激活', async () => {
 
 ### 不应该在 apply 里做
 
-- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，排在它后面的插件都在等；停用、重启、停机接手时 `lifecycle.use.signal` abort 之后只有 `disposeTimeoutMs`（默认 5 秒）的宽限，到期仍没停下的，你的插件在它停下之前不会重新激活（状态带 `lingering`）。做法见下文「长任务与取消」
+- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，排在它后面的插件都在等；停用、重启、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
 - 直接修改全局 process 状态（`process.env`、信号 handler）
 - 跨插件 import 实现细节（应只 import `@aalis/api-xxx`）
 - 绕过业务层的登记方法、拿动态查询的原始实例直接登记

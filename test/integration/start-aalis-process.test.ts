@@ -769,7 +769,7 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
   }, 45_000);
 
   // 终端界面开着时 Ctrl+C 是按键：它先归还终端（退出 raw 模式）再发 SIGINT，此后 Ctrl+\ 才由终端变成 SIGQUIT。
-  // e2e-probe 的收尾拖 20 秒，正常停机要等到清理宽限（5 秒）用完；以 SIGQUIT 结束说明没等停机
+  // e2e-probe 的收尾拖 20 秒，正常停机要等它；以 SIGQUIT 结束说明没等停机
   it('终端界面开着时按 Ctrl+C：终端上出现改按 Ctrl+\\ 的提示，接着按 Ctrl+\\ 当场退出，不等停机做完', async () => {
     const dir = makeProject();
     dirs.push(dir);

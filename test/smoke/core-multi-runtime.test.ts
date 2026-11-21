@@ -22,8 +22,6 @@ const ROOT = join(HERE, '../..');
 const CORE_DIST = join(ROOT, 'packages/core/dist');
 const ORIGIN = 'https://core-smoke.invalid';
 
-const HANG_GIVEN_UP = 'warn aalis:provider DisposableChain: 异步清理 [hang] 超过 30ms，放弃等待，继续后续清理';
-const LINGERING = 'warn aalis:plugins 插件 "provider" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活';
 const EXPECTED: SmokeResult = {
   cascade: {
     consumerAlone: 'pending',
@@ -34,7 +32,7 @@ const EXPECTED: SmokeResult = {
   flushed: ['provider#1', 'provider#2'],
   signal: { beforeStop: [true, false], afterStop: [true, true], reasons: ['AbortError', 'AbortError'] },
   stopped: { consumer: 'disposed', provider: 'disposed' },
-  warnings: [HANG_GIVEN_UP, LINGERING, HANG_GIVEN_UP, LINGERING],
+  warnings: [],
 };
 
 /** 场景转译成的 ES 模块源码（没有 import，Node 以 data: URL、浏览器以虚拟源加载） */

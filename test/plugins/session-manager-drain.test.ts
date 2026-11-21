@@ -1,4 +1,4 @@
-import { LogHub, provide } from '@aalis/core';
+import { LogHub, provide, services } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
@@ -22,16 +22,15 @@ afterEach(async () => {
 });
 
 const PERSIST_INTERVAL_MS = 1000;
+/** 信号断开之后标题模型多久才回 */
+const ANSWER_MS = 50;
 
-async function boot(answerDelayMs: number, disposeTimeoutMs?: number) {
+async function boot() {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const { app } = hostedApp(
-    { logLevel: 'error' },
-    { logHub: new LogHub(), ...(disposeTimeoutMs === undefined ? {} : { disposeTimeoutMs }) },
-  );
+  const { app } = hostedApp({ logLevel: 'error' }, { logHub: new LogHub() });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, sessionManager });
+  const host = app.bind({ provide, events, sessionManager, services });
   const store = fakeMemory();
   const order: string[] = [];
   const commit = store.commitMetadata;
@@ -46,7 +45,7 @@ async function boot(answerDelayMs: number, disposeTimeoutMs?: number) {
     capabilities: ['chat'],
     chat: (req: { signal?: AbortSignal }) =>
       new Promise(resolve =>
-        req.signal?.addEventListener('abort', () => setTimeout(() => resolve({ content: '装修预算' }), answerDelayMs), {
+        req.signal?.addEventListener('abort', () => setTimeout(() => resolve({ content: '装修预算' }), ANSWER_MS), {
           once: true,
         }),
       ),
@@ -54,6 +53,8 @@ async function boot(answerDelayMs: number, disposeTimeoutMs?: number) {
   await app.plugin(sessionManagerPlugin, {});
   await app.plugins.idle();
   const sm = host.sessionManager.use;
+  // 实例本身（不经句柄）：停用时还在途的调用就是这样落到已关闭的实例上的
+  const instance = host.services.use.get(sessionManager);
   const session = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
   await host.events.use.emit('inbound:message', {
     content: '帮我算下装修预算',
@@ -65,24 +66,26 @@ async function boot(answerDelayMs: number, disposeTimeoutMs?: number) {
     const disabled = app.plugins.disable(sessionManagerPlugin.name).then(() => {
       order.push('停用落定');
     });
-    await vi.advanceTimersByTimeAsync(answerDelayMs);
+    await vi.advanceTimersByTimeAsync(ANSWER_MS);
     await disabled;
     await vi.advanceTimersByTimeAsync(PERSIST_INTERVAL_MS + 300);
   };
-  return { order, disable };
+  return { order, disable, instance, sessionId: session.id };
 }
 
 describe('会话管理停用时等在途的自动标题', () => {
   it('标题模型调用途中停用、回复随后回来：收尾等它落定，onDispose 刷盘带上标题，停用之后不再有写入', async () => {
-    const t = await boot(50);
+    const t = await boot();
     await t.disable();
     expect(t.order).toContain('写进标题');
     expect(t.order.at(-1)).toBe('停用落定');
   });
 
-  it('收尾等过了时限、标题在 onDispose 之后才回来：不再排落盘定时器，停用之后不再有写入', async () => {
-    const t = await boot(200, 20);
+  it('停用之后才落到实例上的修改：不再排落盘定时器，之后没有写入', async () => {
+    const t = await boot();
     await t.disable();
+    await t.instance?.updateSessionTitle(t.sessionId, '停用之后').catch(() => {});
+    await vi.advanceTimersByTimeAsync(PERSIST_INTERVAL_MS + 300);
     expect(t.order.at(-1)).toBe('停用落定');
   });
 });

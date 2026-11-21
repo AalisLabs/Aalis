@@ -1,4 +1,4 @@
-import { awaitWithTimeout, DisposableChain, isThenable } from '../kernel/disposable-chain.js';
+import { DisposableChain, isThenable } from '../kernel/disposable-chain.js';
 
 import type { Logger } from './logger.js';
 
@@ -23,10 +23,8 @@ export class Resources {
   readonly withdrawals: DisposableChain;
   /** 清理段：onDispose，释放自有资源 */
   readonly disposables: DisposableChain;
-  /** 本激活发起、尚未落定的异步工作（落定自删），值是诊断名：每段收口等其中没放弃等待的 */
-  readonly #inflight = new Map<Promise<void>, string>();
-  /** 其中超过宽限、收口不再等的；关完仍有未落定的工作，旧实例就还没停下（见 lingering） */
-  readonly #abandoned = new Set<Promise<void>>();
+  /** 本激活发起、尚未落定的异步工作（落定自删）：每段收口等它们落定 */
+  readonly #inflight = new Set<Promise<void>>();
   #closing = false;
   #drained?: Promise<void>;
   #completion?: Promise<void>;
@@ -43,10 +41,7 @@ export class Resources {
     this.#id = id;
     this.#logger = logger;
     this.#hooks = hooks;
-    const hold = (work: Promise<void>, what: string, abandoned: boolean): void => {
-      const held = this.#holdInflight(work, what);
-      if (abandoned) this.#abandoned.add(held);
-    };
+    const hold = (work: Promise<void>): void => this.#holdInflight(work);
     this.draining = new DisposableChain(logger, hold);
     this.withdrawals = new DisposableChain(logger, hold);
     this.disposables = new DisposableChain(logger, hold);
@@ -101,10 +96,6 @@ export class Resources {
     this.#abort.abort(new DOMException(`激活 "${this.#id}" 已开始关闭`, 'AbortError'));
   }
 
-  #timeout(what: string): (limit: number) => void {
-    return limit => this.#logger.warn(`Resources "${this.#id}": ${what}超过 ${limit}ms，放弃等待`);
-  }
-
   /**
    * 跟踪宿主的一次初始化。失败由宿主处理，关闭只等待它落定。
    * 至多 track 一次，调用方保证。
@@ -139,14 +130,13 @@ export class Resources {
    * 关闭位与取消信号同步设置；收尾回调至少晚一拍，不在调用方的栈上执行。先发布本次收尾再断信号：
    * abort 监听重入拿到的是同一个 Promise。
    */
-  drain(timeoutMs?: number): Promise<void> {
+  drain(): Promise<void> {
     if (this.#drained) return this.#drained;
     this.#closing = true;
     this.#drained = Promise.resolve().then(async () => {
-      if (this.#initialization)
-        await awaitWithTimeout(this.#initialization, timeoutMs, this.#timeout('等待初始化落定'));
-      await this.draining.disposeAsync(timeoutMs);
-      await this.#settle(timeoutMs);
+      if (this.#initialization) await this.#initialization;
+      await this.draining.disposeAsync();
+      await this.#settle();
     });
     this.abort();
     return this.#drained;
@@ -156,71 +146,35 @@ export class Resources {
    * 关闭并等它关完（幂等：重复调用拿到同一个 Promise）。关停编排在本激活的收尾段之后才调它，此刻 abort 早已发出，
    * 完成对象发布之前没有插件代码运行；等别人的在飞关闭在激活一层（Activation.disposeAsync）。
    */
-  disposeAsync(timeoutMs?: number): Promise<void> {
-    this.#completion ??= this.#teardown(timeoutMs);
+  disposeAsync(): Promise<void> {
+    this.#completion ??= this.#teardown();
     return this.#completion;
   }
 
-  async #teardown(timeoutMs?: number): Promise<void> {
-    // 收尾段（等初始化、排空收尾链）已由编排者提前执行时只等它，不再等第二遍初始化
-    await this.drain(timeoutMs);
+  async #teardown(): Promise<void> {
+    // 收尾段（等初始化、排空收尾链）已由编排者提前执行时只等它
+    await this.drain();
     for (const cut of this.#cuts) cut();
     const handover = this.#hooks.afterCut?.();
-    if (handover) await awaitWithTimeout(handover, timeoutMs, this.#timeout('等待下游交接'));
+    if (handover) await handover;
     // 撤回段整体先于清理段：清理链逆序逐项等；撤回链各项的异步部分不逐项等，进在飞记录由收口一并等。
-    // 每段收口等本激活还没落定、也没放弃等待的在飞工作（不分哪一段发起）
+    // 每段收口等本激活还没落定的在飞工作（不分哪一段发起）
     for (const chain of [this.withdrawals, this.disposables]) {
-      await chain.disposeAsync(timeoutMs);
-      await this.#settle(timeoutMs);
+      await chain.disposeAsync();
+      await this.#settle();
     }
     this.#hooks.afterCleanup?.();
   }
 
-  /**
-   * 关闭之后仍未落定的工作（超过宽限被放弃的初始化与清理，以及关闭后就地执行的清理）全部落定时兑现，期间新增的
-   * 一并等；没有时 undefined。旧实例在它兑现之前还没停下。
-   */
-  lingering(): Promise<unknown> | undefined {
-    const rest: Promise<unknown>[] = [...this.#inflight.keys()];
-    if (this.#initialization) rest.push(this.#initialization);
-    return rest.length === 0 ? undefined : Promise.all(rest).then(() => this.lingering());
+  /** 记一项在飞工作（交来的 Promise 不拒绝）。关闭不在调用方的栈上收口：同步段途中发起了关闭，拿到的句柄也来得及补登 */
+  #holdInflight(work: Promise<void>): void {
+    const settled: Promise<void> = work.then(() => void this.#inflight.delete(settled));
+    this.#inflight.add(settled);
   }
 
-  /** 记一项在飞工作、就地接住拒绝。关闭不在调用方的栈上收口：同步段途中发起了关闭，拿到的句柄也来得及补登 */
-  #holdInflight(work: PromiseLike<unknown>, what: string): Promise<void> {
-    const settled: Promise<void> = Promise.resolve(work)
-      .then(
-        () => undefined,
-        error => this.#logger.warn(`${what} 撤回拒绝（已忽略）:`, error),
-      )
-      .then(() => {
-        this.#inflight.delete(settled);
-        this.#abandoned.delete(settled);
-      });
-    this.#inflight.set(settled, what);
-    return settled;
-  }
-
-  /**
-   * 段收口：等在飞记录落定，期间新记的一并等。整次收口共用一个 timeoutMs 的时限：落定时又记进新工作的（清理里再登记、
-   * 关不掉的定时器一直往里登记）不会让收口一轮接一轮永不结束；到点没落定的放弃等待并记 warn，仍由 lingering 看到；
-   * 到点之后不再追新记的工作，等待的循环随之结束。没有未落定的工作时直接返回，不设时限、不设定时器
-   */
-  async #settle(timeoutMs?: number): Promise<void> {
-    const unsettled = () => [...this.#inflight.keys()].filter(work => !this.#abandoned.has(work));
-    let batch = unsettled();
-    if (batch.length === 0) return;
-    let expired = false;
-    const settling = (async () => {
-      for (; batch.length > 0 && !expired; batch = unsettled()) await Promise.all(batch);
-    })();
-    await awaitWithTimeout(settling, timeoutMs, limit => {
-      expired = true;
-      for (const work of unsettled()) {
-        this.#abandoned.add(work);
-        this.#logger.warn(`Resources "${this.#id}": 等待 ${this.#inflight.get(work)} 超过 ${limit}ms，放弃等待`);
-      }
-    });
+  /** 段收口：等在飞记录落定，期间新记的一并等 */
+  async #settle(): Promise<void> {
+    while (this.#inflight.size > 0) await Promise.all(this.#inflight);
   }
 
   /** 一次性撤回；异步部分与 follow / registrar 一样只进在飞记录，在段收口等一次（手动开始的也纳入这次激活的关闭） */
@@ -239,7 +193,12 @@ export class Resources {
       const result = off();
       if (!isThenable(result)) return undefined;
       const pending = Promise.resolve(result);
-      this.#holdInflight(pending, label);
+      this.#holdInflight(
+        pending.then(
+          () => undefined,
+          error => this.#logger.warn(`${label} 撤回拒绝（已忽略）:`, error),
+        ),
+      );
       return pending;
     } catch (error) {
       this.#logger.warn(`${label} 撤回抛错（已忽略）:`, error);

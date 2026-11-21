@@ -285,8 +285,8 @@ function createService(caps: Caps): PackageManagerService {
       await doc.save();
     },
   });
-  // 停用、重启与停机时中止信号已打断在途的 npm：等它退出、被打断的把 package.json 与锁文件还原之后才算收尾完。超过清理宽限
-  // 还没落定时 core 把本实例记为未停下，落定之前不启动新实例，新实例的 npm 不会与旧实例的 npm 或还原同时改这两份文件
+  // 停用、重启与停机时中止信号已打断在途的 npm：等它退出、被打断的把 package.json 与锁文件还原之后才算收尾完。
+  // 收尾落定之前 core 不启动新实例，新实例的 npm 不会与旧实例的 npm 或还原同时改这两份文件
   caps.lifecycle.use.onDrain(settled, '等在途的 npm 退出，被打断的还原 package.json 与锁文件');
   return service;
 }
@@ -619,7 +619,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
 
   /**
    * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）。收尾在等本操作落定（onDrain），而 idle、卸载本插件用到的
-   * 提供者都要等这次收尾所在的计划走完：不这样两边互等到清理宽限。等完摘掉监听，不挂在长寿的信号上
+   * 提供者都要等这次收尾所在的计划走完：不这样两边互等。等完摘掉监听，不挂在长寿的信号上
    */
   async function untilClosing(work: Promise<unknown>): Promise<void> {
     if (signal.aborted) return;

@@ -31,11 +31,6 @@ export interface PluginStatusEntry {
   error?: string;
   /** 同 {@link PluginEntry.failure} */
   failure?: unknown;
-  /**
-   * 旧实例所在的那一批关完时仍有工作没落定（它自己的清理或被拆的初始化超过 `AppOptions.disposeTimeoutMs`，或迟到登记、就地执行的清理在那时还在跑；它停下之前才登记的迟到清理也算）时为 true，否则不给。state 照常是
-   * 目标态；它停下之前同一 id 不启动新实例，停下后按目标态继续
-   */
-  lingering?: boolean;
   // 配置详情（config / configSchema）不属状态摘要——
   // 消费者经 getPlugin(instanceId) 从 entry.config / entry.definition 读取。
 }
@@ -71,10 +66,9 @@ export interface PluginManagerService {
    * 增量重载单个插件：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活。换配置走 updateConfig。
    * 插件要重启自己就调它。不换代码——要换代码走 `unload` + `register`。disabled 态被政策挡下（warn，返回 false）。
    * 不得在插件 apply / onDrain / onDispose 内 await 针对自身或自身用到的任何提供者（required、optional 或
-   * follow 跟随）的本动作：拆卸可能要等这些回调返回，两边至多互等到宽限超时（`disposeTimeoutMs` 为 0 时一直等），旧实例
-   * 超过宽限仍未停下（`lingering`）。对别的插件发起本动作，在本激活关闭期间等它同样会互等：动作的对象、或用到它的插件，
-   * 与本插件在同一批关闭里且排在本插件之后时，那份计划要等它们关完。一批里有谁、谁排在后面，回调里看不出来：
-   * onDrain / onDispose 里要发起本动作就不要等它；apply 里等它要与本激活的 `signal` 赛跑。
+   * follow 跟随）的本动作：拆卸要等这些回调返回，两边互等。对别的插件发起本动作，在本激活关闭期间等它同样会互等：
+   * 动作的对象、或用到它的插件，与本插件在同一批关闭里且排在本插件之后时，那份计划要等它们关完。一批里有谁、
+   * 谁排在后面，回调里看不出来：onDrain / onDispose 里要发起本动作就不要等它；apply 里等它要与本激活的 `signal` 赛跑。
    */
   bounce(instanceId: string): Promise<boolean>;
   /**
@@ -99,8 +93,7 @@ export interface PluginManagerService {
    * 等待插件状态机静置（无在飞/排队的 recompute，也无管理动作的挂起段）。register 与 enable 在已有重算或管理动作的拆卸在途时
    * 排队早退，需要"尘埃落定后再观察"的调用方在变更后 await 本方法。
    * 不得在插件 apply、onDrain / onDispose 以及交给 follow / registrar / track 的清理里等待本方法：它所等的重算或管理动作若正等着
-   * 这个回调返回即互等，重算等它激活的 apply 一直等到它返回，拆卸等回调（含被拆的 apply）至多到 `disposeTimeoutMs`
-   * （不设限时一直等）。
+   * 这个回调返回即互等，重算等它激活的 apply 一直等到它返回，拆卸等回调（含被拆的 apply）同样一直等。
    */
   idle(): Promise<void>;
   /**

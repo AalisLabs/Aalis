@@ -13,7 +13,6 @@ import {
 // follow 的 cleanup 可以是异步的。三项承诺分开钉：
 //   1. 拒绝有人接：拆卸 / 手动退订 / 提供者切换三条路径都不逃逸成 unhandledRejection；
 //   2. 拆卸可等待：关闭等 cleanup 落地——包括此前经手动退订或切换启动、尚未完成的那些；
-//      超时护栏与 onDispose 同一套；
 //   3. 串行交接：旧 cleanup 的 Promise 落定后才挂新提供者；等待期间关闭则不再挂。
 // ════════════════════════════════════════════════════════════
 
@@ -26,7 +25,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function makeApp(disposeTimeoutMs?: number) {
+function makeApp() {
   const warnings: string[] = [];
   const logger: Logger = {
     debug: () => {},
@@ -35,7 +34,7 @@ function makeApp(disposeTimeoutMs?: number) {
     error: () => {},
     child: () => logger,
   };
-  const app = new App({ logLevel: 'error', logger, disposeTimeoutMs });
+  const app = new App({ logLevel: 'error', logger });
   apps.push(app);
   return { app, warnings, host: app.bind({ provide }) };
 }
@@ -136,13 +135,5 @@ describe('follow 异步 cleanup', () => {
     expect(state.finished).toBe(false);
     await app.plugins.unload('watcher');
     expect(state.finished, '关闭等到了它').toBe(true);
-  });
-
-  it('超时护栏：卡住的 cleanup 按 disposeTimeoutMs 放弃并 warn，拆卸不悬挂', async () => {
-    const { app, warnings, host } = makeApp(30);
-    host.provide.use(svc, {});
-    await watch(app, () => () => new Promise<void>(() => {}));
-    await app.stop();
-    expect(warnings.some(w => w.includes('__t:ws-async') && w.includes('超过 30ms'))).toBe(true);
   });
 });

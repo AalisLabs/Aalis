@@ -2176,9 +2176,8 @@ function run(caps: Caps): void {
   // 收尾段停下全部在跑的一轮、放掉排着的（归档；按 core 的关停编排 agent 关完之前存档还在），等它们以 AbortError 收尾落定；
   // 之后到的输入一律放掉。第一方栈由 core 关停编排（optional 环成员先全部 drain）与 agent:turn:after 收口；
   // session-manager 的 onDrain 兜的是未装 agent 或钩子未挂上的路径。
-  // 超时沿用 core 对 onDrain 的 disposeTimeoutMs，不另加配置键。
   caps.lifecycle.use.onDrain(() => agentImpl.queues.shutdown(), '停下在跑的回合');
-  // 清理段再停一次：drain 超时或未走到收尾时的兜底，不再等落定；已停下的是空操作。
+  // 清理段再停一次，不等落定；已停下的是空操作。
   caps.lifecycle.use.onDispose(() => void agentImpl.queues.shutdown(), '停下在跑的回合（清理段再停一次）');
   // 会话删除：停下这个会话（见 sessionDeleted）
   caps.events.use.on('session:deleted', sessionId => agentImpl.sessionDeleted(sessionId));

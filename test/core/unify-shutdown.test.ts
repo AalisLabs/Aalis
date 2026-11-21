@@ -43,7 +43,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function makeApp(w: World, disposeTimeoutMs?: number) {
+function makeApp(w: World) {
   const logger: Logger = {
     debug() {},
     info() {},
@@ -51,7 +51,7 @@ function makeApp(w: World, disposeTimeoutMs?: number) {
     error: (...a: unknown[]) => void w.warnings.push(a.map(String).join(' ')),
     child: () => logger,
   };
-  const app = new App({ logLevel: 'error', logger, disposeTimeoutMs });
+  const app = new App({ logLevel: 'error', logger });
   apps.push(app);
   return app;
 }
@@ -159,20 +159,6 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
       w.warnings.join('\n'),
     ).toBe(true);
     expect(w.log.at(-1)).toBe('close:storage');
-  });
-
-  it('落盘永不返回：按超时放弃该项并点名，其余照常关闭', async () => {
-    const w = world();
-    w.gate = new Promise<void>(() => {});
-    const app = makeApp(w, 40);
-    await app.plugin(agentPlugin(w));
-    await app.plugin(memoryPlugin(w));
-    await app.plugin(storagePlugin(w));
-    await app.plugins.idle();
-    await app.stop();
-    expect(w.warnings.some(x => x.includes('memory:flush') && x.includes('超过 40ms'))).toBe(true);
-    expect(w.persisted).toEqual([]);
-    expect(w.log).toContain('close:storage');
   });
 
   it('提供者换过人：消费者先于它绑定过的新旧两个提供者关闭', async () => {

@@ -17,13 +17,12 @@ import { HubRegistry, hub } from '../helpers/hub.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
-// 内核与原语的边角路径：超时放弃等待、重入退订、已被整体清走后的旧句柄等。
+// 内核与原语的边角路径：重入退订、已被整体清走后的旧句柄等。
 // 这些分支平时不走，一旦出错表现为一直阻塞、漏报或把无关项点名，故逐条钉住可观察行为。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
-const never = () => new Promise<void>(() => {});
 
 function capture() {
   const warnings: string[] = [];
@@ -47,41 +46,24 @@ function world() {
   const app = createInspectableApp({
     logLevel: 'error',
     logger,
-    disposeTimeoutMs: 300,
   });
   apps.push(app);
   return { app, warnings };
 }
 
-describe('Resources 段收口等在飞撤回', () => {
-  it('超时放弃时只点名仍未落定的撤回，等待期间已落定并移出记录的不点名', async () => {
-    const { logger, warnings } = capture();
-    const life = new Resources('t', logger);
-    life.withdraw(() => sleep(5), 'fast-withdraw');
-    life.withdraw(never, 'stuck-withdraw');
-
-    await life.disposeAsync(30);
-
-    expect(warnings).toEqual(['Resources "t": 等待 stuck-withdraw 超过 30ms，放弃等待']);
-  });
-
-  it('清理链取走后迟到登记的异步清理同样由段收口等：超时的点名，期间已落定的不点名', async () => {
+describe('Resources 段收口', () => {
+  it('清理链取走后迟到登记的异步清理同样由段收口等', async () => {
     const { logger, warnings } = capture();
     const life = new Resources('t', logger);
     const order: string[] = [];
     life.disposables.push(() => {
-      life.disposables.push(() => sleep(5).then(() => void order.push('fast')), 'late-fast');
-      life.disposables.push(never, 'late-stuck');
+      life.disposables.push(() => sleep(5).then(() => void order.push('late')), 'late');
     }, 'origin');
 
-    await life.disposeAsync(30);
+    await life.disposeAsync();
 
-    expect(order, '快的迟到项在超时前已落定').toEqual(['fast']);
-    expect(warnings).toEqual([
-      'DisposableChain: 已过了这一段，迟到登记的清理 [late-fast] 就地执行',
-      'DisposableChain: 已过了这一段，迟到登记的清理 [late-stuck] 就地执行',
-      'Resources "t": 等待 迟到登记的清理 [late-stuck] 超过 30ms，放弃等待',
-    ]);
+    expect(order).toEqual(['late']);
+    expect(warnings).toEqual(['DisposableChain: 已过了这一段，迟到登记的清理 [late] 就地执行']);
   });
 });
 

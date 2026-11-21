@@ -41,17 +41,18 @@ function stream(seed: number) {
 }
 
 /**
- * strict：清理都在宽限内、apply 都响应 abort、没有非管理撤回；
- * overrun-withdraw：清理可以超过宽限乃至永不落定、apply 可以不理 abort，另有插件自己撤回登记
+ * strict：清理都短、apply 都响应 abort、没有非管理撤回；
+ * slow-withdraw：清理可以慢、apply 可以不理 abort（到点自己落定），另有插件自己撤回登记
  */
-export type Profile = 'strict' | 'overrun-withdraw';
+export type Profile = 'strict' | 'slow-withdraw';
 export interface Violation {
   inv: string;
   detail: string;
 }
 export const ACTIONS = ['register', 'unload', 'enable', 'disable', 'bounce', 'updateConfig'] as const;
-export const TIMEOUT = 40;
-type Timing = 'sync' | 'short' | 'over' | 'never';
+/** 快慢两档的分界（毫秒）：短的不到它的一半，慢的超过它 */
+export const SLOW_MS = 40;
+type Timing = 'sync' | 'short' | 'slow';
 type Impl = { id: string };
 
 class Instance {
@@ -74,7 +75,7 @@ class Instance {
 /** 随机插件世界：required 依赖只指向序号更小的提供者（无静态环），optional 依赖任意 */
 export function createWorld(seed: number, profile: Profile) {
   const r = stream(seed);
-  const overrun = profile === 'overrun-withdraw';
+  const slow = profile === 'slow-withdraw';
   const violations: Violation[] = [];
   const trace: string[] = [];
   const t0 = Date.now();
@@ -97,7 +98,6 @@ export function createWorld(seed: number, profile: Profile) {
   };
   const app = createInspectableApp({
     logger: capture('app'),
-    disposeTimeoutMs: TIMEOUT,
   });
   const host = app.bind({ services });
   // 有不在退场的提供者才算找回：撤回自己报的变更到达时，退场中的提供者可能还没摘掉
@@ -146,19 +146,17 @@ export function createWorld(seed: number, profile: Profile) {
     const priority = r.int(3);
     const pr = stream(hash(seed, i));
     let gen = 0;
-    // strict 的清理都在宽限内；apply 可以超过宽限，但响应 abort
+    // strict 的清理都短；apply 可以慢，但响应 abort
     const timing = (apply: boolean): Timing => {
       const x = pr.int(20);
       if (x < 8) return 'sync';
-      if (x < 16 || (!overrun && !apply)) return 'short';
-      return x < 19 || !overrun ? 'over' : 'never';
+      return x < 16 || (!slow && !apply) ? 'short' : 'slow';
     };
     const run = (inst: Instance, t: Timing, signal?: AbortSignal): Promise<void> | undefined => {
       if (t === 'sync') return;
       inst.pending++;
-      const ms = t === 'short' ? 1 + pr.int(TIMEOUT / 2) : TIMEOUT + 5 + pr.int(2 * TIMEOUT);
+      const ms = t === 'short' ? 1 + pr.int(SLOW_MS / 2) : SLOW_MS + 5 + pr.int(2 * SLOW_MS);
       const work = new Promise<void>((resolve, reject) => {
-        if (t === 'never') return;
         if (signal?.aborted) return reject(signal.reason);
         const timer = setTimeout(resolve, ms);
         const abort = () => {
@@ -218,7 +216,7 @@ export function createWorld(seed: number, profile: Profile) {
         }
         inst.give();
         reenter(caps.plugins.present ? caps.plugins.use : undefined);
-        return run(inst, timing(true), !overrun || pr.chance(0.5) ? caps.lifecycle.use.signal : undefined);
+        return run(inst, timing(true), !slow || pr.chance(0.5) ? caps.lifecycle.use.signal : undefined);
       },
     });
   });

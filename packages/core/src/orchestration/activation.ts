@@ -13,8 +13,6 @@ interface Edge {
   readonly pump: () => void;
   /** 撤回已发起、尚未落定 */
   settling?: Promise<void>;
-  /** 从两端摘除（幂等） */
-  readonly drop: () => void;
 }
 
 /** 内部激活记录：身份、资源寿命与依赖边。不提供服务、配置管理等能力门面。 */
@@ -60,28 +58,19 @@ export class Activation {
   retainBinding(owner: symbol, name: string, pump: () => void): (settling?: Promise<void>) => void {
     // 容器里的条目都出自仍在册的激活（撤回先于除名）
     const provider = this.#owners.get(owner)!;
-    const edge: Edge = {
-      owner,
-      required: this.declared.get(name) === true,
-      pump,
-      drop: () => {
-        this.#outbound.delete(edge);
-        provider.#inbound.delete(edge);
-      },
-    };
+    const edge: Edge = { owner, required: this.declared.get(name) === true, pump };
     this.#outbound.add(edge);
     provider.#inbound.add(edge);
-    // 每次挂载只释放一次（binding 取出 releaseEdge 即清空）；drop 本身幂等
-    return settling => {
-      if (!settling) return edge.drop();
-      edge.settling = settling;
-      settling.then(edge.drop);
+    const drop = (): void => {
+      this.#outbound.delete(edge);
+      provider.#inbound.delete(edge);
     };
-  }
-
-  /** 本激活已关完：撤回仍未落定的边不再让提供者等——自己的撤回段已按超时放弃过 */
-  dropOutbound(): void {
-    for (const edge of [...this.#outbound]) edge.drop();
+    // 每次挂载只释放一次（binding 取出 releaseEdge 即清空）
+    return settling => {
+      if (!settling) return drop();
+      edge.settling = settling;
+      settling.then(drop);
+    };
   }
 
   /**
@@ -141,11 +130,8 @@ export class Activation {
     return done;
   }
 
-  /**
-   * 关闭本激活并等它关完。已在某张关闭计划里时等那张计划关完它，不另设时限（每张计划逐项受同一上限约束，
-   * 上限为正数时先冻的总会关完）；不在任何计划里时现组一张计划。
-   */
-  disposeAsync(timeoutMs?: number): Promise<void> {
-    return this.#closing ?? closeActivations([this], timeoutMs, this.logger);
+  /** 关闭本激活并等它关完。已在某张关闭计划里时等那张计划关完它；不在任何计划里时现组一张计划。 */
+  disposeAsync(): Promise<void> {
+    return this.#closing ?? closeActivations([this], this.logger);
   }
 }

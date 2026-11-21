@@ -22,7 +22,7 @@ const WRITE_RE = /\b(?:entry|other)\.(state|activation)\s*=(?!=)/g;
 
 /** 文件 → { state 写入点数, activation 写入点数 } 的定格。 */
 const FROZEN: Record<string, { state: number; activation: number }> = {
-  // retireBatch 写一次终态、清一次激活引用（超过宽限仍未停下的不再改写为 error，改按 id 记作 lingering）；
+  // retireBatch 写一次终态、清一次激活引用；
   // activatePlugin 写 activating / active 两个状态，挂一次激活。
   'orchestration/plugin-activation.ts': { state: 3, activation: 2 },
   // enable：把 disabled/error 拉回 pending，随后交给 recompute 激活

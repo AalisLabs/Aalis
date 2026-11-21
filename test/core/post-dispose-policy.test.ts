@@ -146,7 +146,7 @@ describe('拆卸进行中（activation 在飞窗口）：迟到的 onDispose', (
     })();
     ctx.activation.resources.trackInitialization(applying);
 
-    const teardown = ctx.activation.disposeAsync(1000);
+    const teardown = ctx.activation.disposeAsync();
     release();
     await teardown;
 

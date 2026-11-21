@@ -28,13 +28,12 @@ function capturingLogger(): { logger: Logger; lines: string[] } {
   return { logger, lines };
 }
 
-function capturingApp(opts?: { disposeTimeoutMs?: number }): { app: App; lines: string[] } {
+function capturingApp(): { app: App; lines: string[] } {
   const { logger, lines } = capturingLogger();
   return {
     app: new App({
       logLevel: 'error',
       logger,
-      disposeTimeoutMs: opts?.disposeTimeoutMs,
     }),
     lines,
   };
@@ -286,7 +285,7 @@ describe('App.stop() 单飞与停机窗口', () => {
   });
 
   it('onDrain 窗口内 unload 提供者：立即 false 且消费者仍交接，不得 join 互等', async () => {
-    const { app } = capturingApp({ disposeTimeoutMs: 800 });
+    const { app } = capturingApp();
     apps.push(app);
     const store = defineService<Box>('sf-drain-unl');
     const saved: string[] = [];
@@ -331,7 +330,7 @@ describe('App.stop() 单飞与停机窗口', () => {
     const unloaded = await app.plugins.unload('store');
     const unloadMs = Date.now() - t0;
     const outcome = await Promise.race([stopping.then(() => 'ok' as const), sleep(4000).then(() => 'hung' as const)]);
-    expect({ outcome, unloaded, saved }, 'unload 应立即 false 且不得把 writer 交接拖过 disposeTimeout').toEqual(
+    expect({ outcome, unloaded, saved }, 'unload 应立即 false，停机照常完成，writer 的交接写得进去').toEqual(
       expect.objectContaining({ outcome: 'ok', unloaded: false, saved: ['writer:last'] }),
     );
     expect(unloadMs, `unload join 了在飞计划 unloadMs=${unloadMs}`).toBeLessThan(400);

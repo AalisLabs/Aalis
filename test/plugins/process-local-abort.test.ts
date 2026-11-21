@@ -139,7 +139,7 @@ describe('process-local 中止信号（POSIX，真实进程）', () => {
       await sleep(500);
       expect(probe(-run.pid)).toBeUndefined(); // SIGTERM 被忽略，组还在
       expect(await waitFor(() => probe(-run.pid) === 'ESRCH', ABORT_KILL_GRACE_MS + 2000 - 500)).toBe(true);
-      // 中止宽限加 close 收尾宽限须明显小于 core 默认停机宽限 5000ms，否则随 lifecycle.signal 中止的停用仍会超时
+      // 忽略 SIGTERM 的进程组到点被强制结束，wait() 随之落定：随 lifecycle.signal 中止的停用不被它拖住
       expect((await within(settledAt, 4000)) - abortedAt).toBeLessThan(4000);
     } finally {
       rmSync(dir, { recursive: true, force: true });

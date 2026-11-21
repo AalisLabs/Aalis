@@ -39,14 +39,10 @@ export interface PluginRecord extends Omit<PluginEntry, 'error'> {
 export interface ActivationDeps {
   host: ActivationHost;
   logger: LogWriter;
-  /** 拆卸时单个异步清理项的等待上限，也是 abort 后等在飞初始化落定的宽限（毫秒；缺省不设限） */
-  disposeTimeoutMs?: number;
-  /** 关完的激活仍有工作没落定（rest 落定时兑现）：记在实例 id 名下，落定之前同一 id 不启动新实例 */
-  linger: (instanceId: string, rest: Promise<unknown>) => void;
 }
 
 /**
- * 拆卸方的唯一形状：先写终态 → 带超时拆激活 → 清引用。单条也走这里。
+ * 拆卸方的唯一形状：先写终态 → 拆激活 → 清引用。单条也走这里。
  *
  * 这三步的**顺序**是并发正确性的承重墙：漏一步或抄错顺序就是覆写竞态。约定只有一条：
  * 「拆卸不许手写，调本函数」——由 test/architecture/state-write-sites.test.ts 的写入点定格测试机器守。
@@ -54,9 +50,7 @@ export interface ActivationDeps {
  * - 先写终态：拆卸 await 期间并发管理操作的写入必须是后写者（管理意图胜）；
  *   同时给 activatePlugin 的接管检查提供让位信号。
  * - 判据用 entry.activation 而非 state：'activating' 的在飞激活同样要拆。冻结计划后它的
- *   signal 立即 abort，收尾段至多再等 disposeTimeoutMs 让 apply 落定（Resources.drain）。
- * - 关完仍有工作没落定的（被拆的初始化或清理超过宽限，Resources.lingering）交给 deps.linger 记在 id 名下：终态照写，
- *   同一 id 等它落定才启动新实例（含卸载后同 id 重新登记）。
+ *   signal 立即 abort，收尾段等 apply 落定（Resources.drain）。
  * - 拆激活统一 try/catch：拆卸抛出不得让 entry.activation 悬置（否则
  *   重激活闸一直阻塞、插件静默不可激活）。
  * - 清引用带恒等卫：并发路径若已 join 同一次拆卸并清过引用，不重复置空。
@@ -85,15 +79,11 @@ export async function retireBatch(
     // 给定次序就是无依赖时的关闭次序；停机时根排在最后（它名下其余的激活随根补进计划）
     const roots = closing.map(item => item.activation);
     if (opts?.planRoot) roots.push(opts.planRoot);
-    await closeActivations(roots, deps.disposeTimeoutMs, deps.logger, opts?.settle);
+    await closeActivations(roots, deps.logger, opts?.settle);
   } catch (err) {
     deps.logger.error('拆卸抛错:', err);
   }
-  for (const { entry, activation } of closing) {
-    const rest = activation.resources.lingering();
-    if (rest) deps.linger(entry.instanceId, rest);
-    if (entry.activation === activation) entry.activation = undefined;
-  }
+  for (const { entry, activation } of closing) if (entry.activation === activation) entry.activation = undefined;
 }
 
 /**
@@ -156,8 +146,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     entry.state = 'active';
     logger.info(`插件已激活: ${entry.instanceId}`);
   } catch (err) {
-    // 接管让位同上：apply 拒绝也不夺回拆卸责任，资源由接手的那张计划回滚。认的是本次激活自己，不经 entry.activation：
-    // 拆卸超过时限放行后它可能已被关闭计划清掉
+    // 接管让位同上：apply 拒绝也不夺回拆卸责任，资源由接手的那张计划回滚
     if (activation.resources.disposed) {
       logger.debug(`插件 "${entry.instanceId}" 激活中止且已被接手（现态 ${entry.state}）:`, err);
       return;

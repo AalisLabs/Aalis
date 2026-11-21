@@ -241,7 +241,7 @@ describe('flow-control 禁言表持久化', () => {
     svc.setMuted('zz-b', 600, 'onebot');
 
     const stopping = app.stop();
-    // 关停只在 Promise 上推进（core 的定时器只作时限）：让出一轮宏任务，微任务清空时它已推进到等这笔写盘的那一步
+    // 关停只在 Promise 上推进：让出一轮宏任务，微任务清空时它已推进到等这笔写盘的那一步
     await new Promise(resolve => setImmediate(resolve));
     write.open();
     await stopping;

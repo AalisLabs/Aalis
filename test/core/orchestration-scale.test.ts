@@ -68,7 +68,7 @@ describe('互不依赖的插件变多时，编排里量的几项次数不按平�
       const host = hostWith(count);
       let closing!: Promise<void>;
       const total = mapLookups(() => {
-        closing = closeActivations([host.root], undefined, log);
+        closing = closeActivations([host.root], log);
       });
       await closing;
       return total;
@@ -79,7 +79,7 @@ describe('互不依赖的插件变多时，编排里量的几项次数不按平�
   it('排关闭计划时，每个激活的收尾与关闭两个阶段各经小顶堆取出一次', async () => {
     const host = hostWith(100);
     vi.mocked(heapPop).mockClear();
-    const closing = closeActivations([host.root], undefined, log);
+    const closing = closeActivations([host.root], log);
     const pops = vi.mocked(heapPop).mock.calls.length;
     await closing;
     expect(pops).toBe(2 * 101);
@@ -88,7 +88,7 @@ describe('互不依赖的插件变多时，编排里量的几项次数不按平�
   it('排关闭计划时每个激活的依赖至多算两遍：成员各一遍，找等着关的消费者时全体各一遍', async () => {
     const host = hostWith(60);
     const providers = vi.spyOn(Activation.prototype, 'providers');
-    const closing = closeActivations([host.root], undefined, log);
+    const closing = closeActivations([host.root], log);
     const calls = providers.mock.calls.length;
     providers.mockRestore();
     await closing;

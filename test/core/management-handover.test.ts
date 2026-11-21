@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   App,
   definePlugin,
@@ -8,6 +8,7 @@ import {
   optional,
   provide,
 } from '../../packages/core/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 
 // 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，去掉它之后站不住的依赖方先收尾再关，
 // 提供者之后；仍站得住的依赖方不动，提供者撤回登记之后它的调用打到剩下的那一家。
@@ -17,27 +18,8 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-/** 收集 warn / error 的宿主：断言某条告警不出现 */
-function capturing(disposeTimeoutMs?: number) {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-    child: () => logger,
-  };
-  const app = new App({
-    logLevel: 'error',
-    logger,
-    disposeTimeoutMs,
-  });
-  apps.push(app);
-  return { app, warnings };
-}
-
-function world(disposeTimeoutMs?: number) {
-  const app = new App({ logLevel: 'error', disposeTimeoutMs });
+function world() {
+  const app = new App({ logLevel: 'error' });
   apps.push(app);
   return app;
 }
@@ -227,16 +209,14 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
 });
 
 describe('两份管理关闭计划重叠', () => {
-  it('后一份计划等前一份里还没关完、依赖它服务的消费者关完，提供者才收尾（前一份关完它的总时长超过宽限也等）', async () => {
-    // 每项都在宽限 50ms 之内，前一份计划关完 b 却要约 80ms
-    const app = world(50);
+  it('后一份计划等前一份里还没关完、依赖它服务的消费者关完，提供者才收尾', async () => {
+    const app = world();
     const S = defineService<object>('t:overlap:s');
     const T = defineService<object>('t:overlap:t');
     const seen: string[] = [];
-    let entered!: () => void;
-    const cDraining = new Promise<void>(resolve => {
-      entered = resolve;
-    });
+    // c 的收尾卡在闸上：前一份计划关不完 c，也就还没轮到 b 收尾
+    const cDraining = deferred();
+    const release = deferred();
     await app.plugin(
       definePlugin({ name: 'a', provides: [S], uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }),
     );
@@ -256,19 +236,22 @@ describe('两份管理关闭计划重叠', () => {
         name: 'c',
         uses: { t: T, lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(async () => {
-            entered();
-            await new Promise(resolve => setTimeout(resolve, 40));
+          lifecycle.use.onDrain(() => {
+            cDraining.resolve();
+            return release.promise;
           });
-          lifecycle.use.onDispose(() => new Promise<void>(resolve => setTimeout(resolve, 40)));
         },
       }),
     );
     await app.plugins.idle();
     const first = app.plugins.bounce('b');
-    await cDraining;
+    await cDraining.promise;
     // b 已随前一份计划转 pending、还没收尾：后一份计划拆 a 时要等它关完
-    await Promise.all([first, app.plugins.bounce('a')]);
+    const second = app.plugins.bounce('a');
+    // 让出一轮宏任务：后一份计划不等 b 的话，此刻 a 已经撤掉 S
+    await new Promise(resolve => setTimeout(resolve, 0));
+    release.resolve();
+    await Promise.all([first, second]);
     await app.plugins.idle();
     expect(seen[0]).toBe('b 收尾时 S 在');
   });
@@ -422,7 +405,6 @@ describe('提供者清理之前，跟随者交接落定', () => {
 
 describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通知不等 watch 的回调', () => {
   const S = defineService<{ name: string; alive: boolean }>('t:handover:shared');
-  const never = () => new Promise<void>(() => {});
 
   function provider(log: string[], name: string, priority = 0) {
     return definePlugin({
@@ -459,11 +441,12 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   it.each([
     'unload',
     'disable',
-  ] as const)('%s 提供者：前一个跟随者的清理一直阻塞，后一个仍在提供者 onDispose 之前清理，watch 的订阅照常收到', async action => {
-    const app = world(50);
+  ] as const)('%s 提供者：前一个跟随者的清理还没落定时，后一个已清理完、watch 的订阅也已收到；提供者等前一个落定才清理', async action => {
+    const app = world();
     const log: string[] = [];
+    const slow = deferred();
     await app.plugin(provider(log, 'p'));
-    await app.plugin(follower(log, 'slow', never));
+    await app.plugin(follower(log, 'slow', () => slow.promise));
     await app.plugin(follower(log, 'fast', () => {}));
     await app.plugin(
       definePlugin({
@@ -475,24 +458,32 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
       }),
     );
     await app.plugins.idle();
-    await app.plugins[action]('p');
+    const acting = app.plugins[action]('p');
+    await vi.waitFor(() => {
+      expect(log).toContain('fast cleanup p alive=true');
+      expect(log).toContain('listener got changed');
+    });
+    expect(log).not.toContain('p dispose');
+    slow.resolve();
+    await acting;
     await app.plugins.idle();
-    const fast = log.indexOf('fast cleanup p alive=true');
-    expect(fast).toBeGreaterThan(-1);
-    expect(fast).toBeLessThan(log.indexOf('p dispose'));
-    expect(log).toContain('listener got changed');
+    expect(log).toContain('p dispose');
   });
 
-  it('注册更高优先级的提供者：前一个跟随者的清理一直阻塞，后一个仍换到新胜者', async () => {
-    const app = world(50);
+  it('注册更高优先级的提供者：前一个跟随者的清理还没落定，后一个已换到新胜者', async () => {
+    const app = world();
     const log: string[] = [];
+    const slow = deferred();
     await app.plugin(provider(log, 'p1'));
-    await app.plugin(follower(log, 'slow', never));
+    await app.plugin(follower(log, 'slow', () => slow.promise));
     await app.plugin(follower(log, 'fast', () => {}));
     await app.plugins.idle();
     await app.plugin(provider(log, 'p2', 10));
     await app.plugins.idle();
     expect(log).toContain('fast attach p2');
+    expect(log).not.toContain('slow attach p2');
+    slow.resolve();
+    await vi.waitFor(() => expect(log).toContain('slow attach p2'));
   });
 
   it('跟随者已在切走途中（旧清理在飞）时卸载旧提供者：提供者等这次清理落定才关', async () => {
@@ -512,7 +503,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   });
 
   it('watch 回调里 await plugins.idle() 不与撤回互等', async () => {
-    const app = world(0);
+    const app = world();
     const log: string[] = [];
     await app.plugin(provider(log, 'p'));
     await app.plugin(
@@ -538,62 +529,19 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   });
 });
 
-describe('跟随者已放弃等待的撤回不再阻塞提供者，包装型提供者不制造伪环', () => {
-  const S = defineService<{ name: string }>('t:handover:hung');
-  const never = () => new Promise<void>(() => {});
-  const provider = (name: string) =>
-    definePlugin({
-      name,
-      provides: [S],
-      uses: { provide },
-      apply({ provide }) {
-        provide.use(S, { name });
-      },
-    });
-  const handoverTimeouts = (warnings: string[]) =>
-    warnings.filter(w => w.includes('Resources "p"') && w.includes('下游交接'));
-
-  it('required 下游的跟随清理一直阻塞：它自己关闭时已按超时放弃，提供者不再等第二轮', async () => {
-    const { app, warnings } = capturing(30);
-    await app.plugin(provider('p'));
-    await app.plugin(
-      definePlugin({
-        name: 'd',
-        uses: { s: S },
-        apply({ s }) {
-          s.follow(() => never);
-        },
-      }),
-    );
-    await app.plugins.idle();
-    await app.plugins.unload('p');
-    expect(warnings.some(w => w.includes('Resources "d"'))).toBe(true);
-    expect(handoverTimeouts(warnings)).toEqual([]);
-  });
-
-  it('跟随者 bounce 时清理一直阻塞：遗留的边不拖累之后卸载提供者', async () => {
-    const { app, warnings } = capturing(30);
-    let hang = true;
-    await app.plugin(provider('p'));
-    await app.plugin(
-      definePlugin({
-        name: 'f',
-        uses: { s: optional(S) },
-        apply({ s }) {
-          s.follow(() => () => (hang ? never() : undefined));
-        },
-      }),
-    );
-    await app.plugins.idle();
-    await app.plugins.bounce('f');
-    await app.plugins.idle();
-    hang = false;
-    await app.plugins.unload('p');
-    expect(handoverTimeouts(warnings)).toEqual([]);
-  });
-
+describe('包装型提供者不制造伪环', () => {
   it('两个包装型提供者（provides 且 required 同一服务）先于底座注册：没有依赖环告警，全部激活', async () => {
-    const { app, warnings } = capturing();
+    const S = defineService<{ name: string }>('t:handover:wrapped');
+    const warnings: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
+      error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
+      child: () => logger,
+    };
+    const app = new App({ logger });
+    apps.push(app);
     const wrapper = (name: string) =>
       definePlugin({
         name,
@@ -605,7 +553,14 @@ describe('跟随者已放弃等待的撤回不再阻塞提供者，包装型提�
       });
     await app.plugin(wrapper('w1'));
     await app.plugin(wrapper('w2'));
-    await app.plugin(provider('base'));
+    await app.plugin(
+      definePlugin({
+        name: 'base',
+        provides: [S],
+        uses: { provide },
+        apply: ({ provide }) => void provide.use(S, { name: 'base' }),
+      }),
+    );
     await app.plugins.idle();
     expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual([
       'w1:active',

@@ -9,6 +9,7 @@ import { puppeteerCliPath } from '../../packages/util-chromium/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器的启动：
@@ -259,34 +260,39 @@ describe('启动单飞与停用', () => {
 });
 
 describe('停用时浏览器关闭一直阻塞或失败', () => {
-  it('已交出的浏览器关闭一直阻塞：闸照样关闭', async () => {
-    const { app, handlers } = await startBrowserTools(true, { disposeTimeoutMs: 300 });
+  it('已交出的浏览器关闭还没返回：闸已经关闭', async () => {
+    const { app, handlers } = await startBrowserTools(true);
     expect((await navigate(handlers)).error).toBeUndefined();
-    fake.closeResult.mockReturnValueOnce(new Promise<void>(() => {}));
-    await app.stop();
+    const closing = deferred();
+    fake.closeResult.mockReturnValueOnce(closing.promise);
+    const stopping = app.stop();
+    await vi.waitFor(() => expect(gateNet.servers.map(s => s.listening)).toEqual([false]));
     expect(fake.instances).toEqual([{ closed: true }]);
-    expect(gateNet.servers.map(s => s.listening)).toEqual([false]);
+    closing.resolve();
+    await stopping;
   });
 
-  it('页面关闭一直阻塞：清理不逐页关页面，直接关浏览器（页面随之关闭），宽限之内关完', async () => {
-    const { app, handlers } = await startBrowserTools(true, { disposeTimeoutMs: 500 });
+  it('页面关闭一直阻塞：清理不逐页关页面，直接关浏览器（页面随之关闭）', async () => {
+    const { app, handlers } = await startBrowserTools(true);
     expect((await navigate(handlers)).error).toBeUndefined();
     fake.pageClose.mockReturnValueOnce(new Promise<void>(() => {}));
     await app.plugins.disable(browserPlugin.name);
-    expect(app.plugins.getStatus().find(entry => entry.instanceId === browserPlugin.name)?.lingering).toBeUndefined();
     expect(fake.instances).toEqual([{ closed: true }]);
     expect(fake.pageClose).not.toHaveBeenCalled();
     await app.stop();
   });
 
-  it('启动途中停用、关闭这一代浏览器一直阻塞：闸照样关闭，调用报「浏览器工具已停用」', async () => {
-    const { app, handlers } = await startBrowserTools(true, { disposeTimeoutMs: 2_000 });
-    fake.closeResult.mockReturnValueOnce(new Promise<void>(() => {}));
+  it('启动途中停用、关闭这一代浏览器还没返回：闸已经关闭，调用报「浏览器工具已停用」', async () => {
+    const { app, handlers } = await startBrowserTools(true);
+    const closing = deferred();
+    fake.closeResult.mockReturnValueOnce(closing.promise);
     const pending = navigate(handlers);
     await new Promise(r => setTimeout(r, 20));
-    await app.stop();
+    const stopping = app.stop();
+    await vi.waitFor(() => expect(gateNet.servers.map(s => s.listening)).toEqual([false]));
     expect(fake.instances).toEqual([{ closed: true }]);
-    expect(gateNet.servers.map(s => s.listening)).toEqual([false]);
+    closing.resolve();
+    await stopping;
     expect((await pending).error).toContain('浏览器工具已停用');
   });
 

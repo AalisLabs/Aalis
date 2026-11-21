@@ -24,16 +24,6 @@ export interface AppOptions {
   /** 默认 Logger 的级别；缺省 'info'。注入了 `logger` 时不用 */
   logLevel?: LogLevel;
   /**
-   * 单个异步清理项（onDrain / onDispose 返回的 promise）的等待上限（毫秒），默认 5000。
-   * 用于插件 unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径的 disposeAsync——网络类关闭（数据库/
-   * 浏览器/MCP 连接）卡死时放弃等待该项、继续后续清理并 warn 点名。
-   * 也是停用、卸载、重启、停机撞上仍在初始化的插件时的宽限：abort 它的
-   * `lifecycle.signal` 后，自其收尾段开始至多再等这么久，到期仍未落定即不再等待。关完仍有工作没落定的旧实例停下之前，
-   * 同一 id 不启动新实例（`getStatus()` 的 `lingering`）。该值不是整个停机的期限。
-   * 传 0 表示不设限（负数与 `NaN` 同）；超过 2³¹−1（定时器的最大延迟）按 2³¹−1 计。
-   */
-  disposeTimeoutMs?: number;
-  /**
    * 注入自定义 LogHub。多 App 沙盒 / 集成测试 / 嵌入多实例场景下
    * 可以传入 `new LogHub()`使每个 App 拥有独立的日志通道，不互相串台。
    * 缺省 = `LogHub.default`（进程级共享，runtime sink 默认订阅的也是它）。注入了 `logger` 时不用
@@ -78,14 +68,12 @@ export class App {
     this.logger = quietLogger(
       options.logger ?? new DefaultLogger('aalis', options.logLevel ?? 'info', options.logHub ?? LogHub.default),
     );
-    // 定时器的最大延迟是 2³¹−1ms，更大的值（含 Infinity）会被运行时当成 1ms
-    const disposeTimeoutMs = Math.min(options.disposeTimeoutMs ?? 5000, 2 ** 31 - 1);
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
     this.#host = new ActivationHost(new ServiceContainer(), this.logger);
     const caps = this.#host.bind(this.#host.root, { provide });
 
     // 2. 插件管理器
-    this.#plugins = new PluginManager(this.#host, this.logger, disposeTimeoutMs);
+    this.#plugins = new PluginManager(this.#host, this.logger);
 
     // 3. 宿主服务：与内置五项同一登记规则（根激活、独占），只交出契约列出的方法
     caps.provide.use(appService, narrow(this, ['stop']), { exclusive: true });
@@ -162,8 +150,7 @@ export class App {
    * 一轮微任务——必须先冻闸，否则同轮排队的 bounce 会在置位前过闸、停机后留下 pending 幽灵。
    *
    * 每次调用都返回完整停机的同一 Promise，包括清理期间的调用。清理回调不得 await 或返回该 Promise，否则
-   * 会等待自身（至多等到 `disposeTimeoutMs` 后被放弃，为 0 时一直等）。
-   * 仍在初始化的插件在 `beginShutdown()` 冻结时即 abort，flight 不再等它；`disposeTimeoutMs` 为正数时停机总能结束。
+   * 会等待自身。仍在初始化的插件在 `beginShutdown()` 冻结时即 abort，flight 不再等它。
    */
   stop(): Promise<void> {
     if (this.#stopping) return this.#stopping;

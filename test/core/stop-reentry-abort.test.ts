@@ -71,8 +71,10 @@ describe('取消信号的监听器里调 stop()', () => {
 
 describe('停机冻结时取消信号的监听器里调 stop()', () => {
   it('仍在初始化的插件被 abort，监听器里经 app 服务调 stop()：拿到同一次停机，宿主根只收尾一次', async () => {
-    const app = new App({ logHub: new LogHub(), disposeTimeoutMs: 50 });
+    const app = new App({ logHub: new LogHub() });
     apps.push(app);
+    let finish!: () => void;
+    const applying = new Promise<void>(resolve => (finish = resolve));
     let stopping = 0;
     app.bind({ lifecycle }).lifecycle.use.onDrain(() => void stopping++);
     let again: Promise<void> | undefined;
@@ -85,13 +87,15 @@ describe('停机冻结时取消信号的监听器里调 stop()', () => {
         apply({ lifecycle, app }) {
           lifecycle.use.signal.addEventListener('abort', () => (again = app.use.stop()));
           entered();
-          return new Promise<void>(() => {});
+          return applying;
         },
       }),
     );
     await inApply;
     const first = app.stop();
     expect(again).toBe(first);
+    // 停机等这次 apply 落定
+    finish();
     expect(await stopWithin(app, 2000)).toBe('ok');
     expect(stopping).toBe(1);
   });

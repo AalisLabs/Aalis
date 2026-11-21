@@ -145,8 +145,8 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 ## 怎么为别的环境写宿主
 
 core 的 `App` 构造只接收环境无关的选项（`logLevel` /
-`logHub` / `logger` / `disposeTimeoutMs`，全部可省），插件发现、配置文档与重启都不经它注入。
-`startAalis` 只从配置文件读 `logLevel` 注入（改了要重启），`disposeTimeoutMs` 用 core 默认值。
+`logHub` / `logger`，全部可省），插件发现、配置文档与重启都不经它注入。
+`startAalis` 只从配置文件读 `logLevel` 注入（改了要重启）。
 `@aalis/runtime` 的包入口会引入 Node 模块，非 Node 宿主不能直接复用，要用该环境的 API 自备以下几样：
 
 - **插件发现驱动**：取得插件定义（例：Deno 用 import map、无 node_modules；浏览器打包成静态插件表），

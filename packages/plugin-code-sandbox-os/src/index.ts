@@ -41,7 +41,7 @@ const NONE = t('none');
  * 功能性探测：经 process 服务真正执行一次最小沙箱命令，退出码为 0 才算有后端。
  * 比「命令是否存在」更强——一次覆盖 存在性 + Linux unprivileged userns 是否真能用。
  * 没有后端时 problem 写怎么修与原因（日志取原文，诊断交文字对象）。
- * 停用、停机时随 signal 中止并抛出（不落成「无后端」），启动器阻塞时也不拖满停机宽限。
+ * 停用、停机时随 signal 中止并抛出（不落成「无后端」），启动器阻塞时也不拖住停机。
  */
 async function probeBackend(
   proc: ProcessService,

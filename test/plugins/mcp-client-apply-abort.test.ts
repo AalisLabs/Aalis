@@ -43,7 +43,7 @@ vi.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({
   },
 }));
 
-const GRACE_MS = 1000;
+const PROMPT_MS = 1000;
 const SERVERS = { servers: [{ id: 'fake', command: 'fake-mcp' }] };
 
 function recorder() {
@@ -80,10 +80,10 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
   it.each([
     ['握手', 'initialize', '握手中止后 SDK 关掉 transport（子进程）'],
     ['列工具', 'tools/list', '已连上的 client 随激活关闭（onDispose）关掉 transport'],
-  ])('%s挂起时停用：apply 在宽限内落定，不记连接失败，条目转 disabled，transport 被关', async (_step, method, closedBy) => {
+  ])('%s挂起时停用：apply 随 abort 落定，不记连接失败，条目转 disabled，transport 被关', async (_step, method, closedBy) => {
     fake.hang = method;
     const { logger, lines } = recorder();
-    const app = new App({ logger, disposeTimeoutMs: GRACE_MS });
+    const app = new App({ logger });
     apps.push(app);
     app.bind({ provide }).provide.use(tools, makeToolRegistry(logger));
     const registering = app.plugin(mcpClient, SERVERS);
@@ -97,7 +97,7 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
 
     expect(lines).toEqual([]);
     expect(app.plugins.getPlugin(mcpClient.name)?.state).toBe('disabled');
-    expect(elapsed, '停用应在宽限内返回').toBeLessThan(GRACE_MS);
+    expect(elapsed, '停用应很快返回').toBeLessThan(PROMPT_MS);
     expect(fake.closed, closedBy).toBe(1);
   });
 

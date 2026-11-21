@@ -670,7 +670,7 @@ async function run(caps: Caps): Promise<void> {
     return track(key, reindexRewritten(next.sessionId, next.message, indexing.get(key)));
   }
 
-  // 收尾：排着的与在途的收录写完再撤回（这时向量化与向量存储都还在，收录不随停用中止）；超过清理宽限的按 core 的规则处理
+  // 收尾：排着的与在途的收录写完再撤回（这时向量化与向量存储都还在，收录不随停用中止）
   lifecycle.use.onDrain(async () => {
     while (running.size > 0) await Promise.all(running);
   }, '等排着与在途的向量收录写完');

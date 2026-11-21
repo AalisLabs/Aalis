@@ -87,9 +87,7 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     await app.plugins.idle();
     await waitListening(port);
     await sleep(50);
-    expect(logs.filter(m => m.includes('EADDRINUSE') || m.includes('已关闭，忽略') || m.includes('放弃等待'))).toEqual(
-      [],
-    );
+    expect(logs.filter(m => m.includes('EADDRINUSE') || m.includes('已关闭，忽略'))).toEqual([]);
 
     await app.plugins.disable(id);
     await app.plugins.idle();
@@ -103,7 +101,7 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     await app.plugins.idle();
     await sleep(50);
     expect(await answers(port)).toBe(false);
-    expect(logs.filter(m => m.includes('已关闭，忽略') || m.includes('放弃等待'))).toEqual([]);
+    expect(logs.filter(m => m.includes('已关闭，忽略'))).toEqual([]);
   });
 
   /** webui-server 与一个 apply 卡在 release 之前的插件放在同一轮里激活；listened() 是记了几次「WebUI 已启动」 */

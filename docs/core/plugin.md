@@ -65,11 +65,11 @@ register(definition, config?, instanceId?, { disabled? })
 
 重算逐个激活插件，等每一个的 `apply` 返回，core 不设时限。一个 `apply` 不返回时，条目停在 `activating`，排在它后面的插件不激活；由登记引发的那次重算与 `idle()` 都一直等着。
 
-`apply` 尚未完成时被停机或管理动作接手（`disable` / `unload` / `bounce` 针对它，或随这样的动作连带到它），它的 `lifecycle.use.signal` 在关闭计划排定后立即 abort（停机在冻结时），重算不再等它；关闭时自它的收尾段开始至多再等 `disposeTimeoutMs` 让 `apply` 落定，到期仍未落定就不再等待，流程继续。被放弃的 `apply` 之后落定也不会改写条目（让位检查看这次激活是否已开始关闭），它迟到的 `provide.use` / `events.use.on` 按已关闭的激活拒收，`onDispose` 照常执行（清理段已开始执行之后登记的就地执行）。
+`apply` 尚未完成时被停机或管理动作接手（`disable` / `unload` / `bounce` 针对它，或随这样的动作连带到它），它的 `lifecycle.use.signal` 在关闭计划排定后立即 abort（停机在冻结时），重算不再等它；关闭在它的收尾段等 `apply` 落定，之后才执行收尾与清理。被接手的 `apply` 落定时不会改写条目（让位检查看这次激活是否已开始关闭），它在关闭开始之后的 `provide.use` / `events.use.on` 按已关闭的激活拒收，`onDispose` 照常登记、随清理段执行。
 
-### 旧实例停下之前不启动新实例
+### 旧实例关完之前不启动新实例
 
-一个激活所在的那一批关完时还有工作没落定（它自己的 `apply` 或某项清理超过 `disposeTimeoutMs` 被放弃等待，或迟到登记、就地执行的清理在那时还在跑；它们落定之前才登记的迟到清理也算），core 把这些工作记在实例 id 名下：条目照写目标态（如 `bounce` 为 `pending`、`disable` 为 `disabled`、依赖下线被拆的回到 `pending`、激活失败的为 `error`），`getStatus()` 对它给出 `lingering: true`，记一条 warn；这些工作全部落定之前，同一 id 不启动新实例，`bounce`、`updateConfig`、`enable`、依赖恢复与卸载后同 id 重新登记都一样。落定后去掉标记、补一次重算，按目标态继续。管理动作与 `idle()` 不等它。永不落定的工作会让这个 id 一直等下去，只有重启进程能解决。
+拆卸等这次激活在关闭完成之前交给 core 的工作（`apply`、`onDrain` / `onDispose` 返回的 Promise，`follow` / `registrar` / `track` 撤回的返回值）全部落定才返回，期间条目已是目标态（如 `bounce` 为 `pending`、`disable` 为 `disabled`、依赖下线被拆的回到 `pending`、激活失败的为 `error`）。拆卸返回之前，同一 id 不启动新实例：`bounce`、`updateConfig`、`enable` 与依赖恢复都等它，卸载中的 id 也登记不上（条目在拆卸返回之后才从注册表摘掉）。
 
 若本次激活 required 依赖的 `use` 句柄在 `apply` 中抛出的服务不可用错误原样传出，条目回到 `pending`，本次资源回滚完之后才按依赖重新激活。这类自动重试不计次数：依赖每回来一次就再装一次。几个插件的行为互相矛盾（一方装好就让另一方撤掉它必需的服务，它被拆后那个服务又回来）时会一直重试下去，其间不让出事件循环的会占住进程，core 不判断也不拦。optional 依赖、`of(id)`、`list()` 条目与 `follow` 交出的句柄的错误，其他激活传来的错误、包装后的新异常与普通业务错误仍进入 `error`；不按错误文本或“此刻恰好缺服务”猜测原因。
 
@@ -90,7 +90,7 @@ PluginManager 只有一个状态变更入口：服务上下线、注册、启停
 
 `App.stop()` 单飞：先 `beginShutdown()`（置停机态并冻计划，排队中与此后的重算请求都直接跳过）再 `idle()`（仍等待已在飞的重算和挂起段），最后 `stopAll()` 执行 drain / close。从 `beginShutdown()` 起，新发起的六个管理动作一律立即返回 false，不改变条目状态或配置，也不加入额外拆卸；清理由已有停机计划负责。每次 `stop()` 都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。
 
-停机时全部插件激活（含仍在初始化的）与宿主的根激活进同一张关停计划（无依赖关系时后注册的先关）。每个激活 drain 后 close；边规则见 [插件定义与能力](context.md)。单插件 `unload` / `disable` / `bounce` 与整机停机同一套交接保证：去掉它之后站不住的插件并入同一批，先收尾、先关，提供者之后；无依赖关系时动作的主体最先关，其余后注册的先关，与停机相同。仍站得住的插件不在批里，提供者撤回登记之后它的调用打到剩下的那一家。同批的插件之后转 pending，`bounce` 时随提供者按拓扑序重新激活。这项保证覆盖动作发起时处于 `active` 或仍在初始化的插件；仍在初始化的被 abort，按上文的宽限处理，不响应 abort 的旧实例停下之前不会重新激活。仍在 `pending` 的插件不会在提供者关闭期间开始激活（见上文 Phase B）。并发的管理动作、停机之间谁等谁见 [插件定义与能力](context.md)。
+停机时全部插件激活（含仍在初始化的）与宿主的根激活进同一张关停计划（无依赖关系时后注册的先关）。每个激活 drain 后 close；边规则见 [插件定义与能力](context.md)。单插件 `unload` / `disable` / `bounce` 与整机停机同一套交接保证：去掉它之后站不住的插件并入同一批，先收尾、先关，提供者之后；无依赖关系时动作的主体最先关，其余后注册的先关，与停机相同。仍站得住的插件不在批里，提供者撤回登记之后它的调用打到剩下的那一家。同批的插件之后转 pending，`bounce` 时随提供者按拓扑序重新激活。这项保证覆盖动作发起时处于 `active` 或仍在初始化的插件；仍在初始化的被 abort，关闭等它的 `apply` 落定，落定之前不会重新激活。仍在 `pending` 的插件不会在提供者关闭期间开始激活（见上文 Phase B）。并发的管理动作、停机之间谁等谁见 [插件定义与能力](context.md)。
 
 ## 管理动作口径
 
@@ -104,11 +104,11 @@ PluginManager 只有一个状态变更入口：服务上下线、注册、启停
 
 管理动作只改运行态（实例配置、禁用态），不写配置文档。要跨重启保留，调用方在动作成功后经 host-config 写文档并 `save()`，见 [运行态与配置文档](config.md)。
 
-`idle()` 等待状态机静置（无在飞 recompute、无排队、无挂起段）。已有重算或管理动作的拆卸在途时，`register` 与 `enable` 排队并立即返回；`disable` / `unload` / `bounce` / `updateConfig` 等自己的拆卸做完，再发起一次重算，口径相同：有在途的就排队返回，没有就等它跑完。**不得在插件 `apply`、`onDrain` / `onDispose`，以及交给 `follow` / `registrar` / `track` 的清理里等待它**——`idle()` 所等的重算或管理动作若正等着这个回调返回，就成了互等：重算等它激活的 `apply` 一直等到它返回，拆卸等回调（含被拆的 `apply`）至多到 `disposeTimeoutMs`（不设限时一直等）。
+`idle()` 等待状态机静置（无在飞 recompute、无排队、无挂起段）。已有重算或管理动作的拆卸在途时，`register` 与 `enable` 排队并立即返回；`disable` / `unload` / `bounce` / `updateConfig` 等自己的拆卸做完，再发起一次重算，口径相同：有在途的就排队返回，没有就等它跑完。**不得在插件 `apply`、`onDrain` / `onDispose`，以及交给 `follow` / `registrar` / `track` 的清理里等待它**——`idle()` 所等的重算或管理动作若正等着这个回调返回，就成了互等：重算等它激活的 `apply` 一直等到它返回，拆卸等回调（含被拆的 `apply`）同样一直等。
 
 `watch(fn)` 在插件状态可能变了时调用 `fn`：每轮重算收敛后一次（停机那一轮不通知），只登记了禁用条目、不必重算时也调一次；回调里重读 `getStatus()`，可以 `await idle()`。规则同选择层的 `watch`：登记时不调；下一个微任务调，期间的多次合并成一次；已退订的、订阅方已开始关闭的不调；抛错与拒绝只记在订阅方名下。返回退订，随订阅方的激活撤回；宿主经 `app.plugins.watch` 登记的归根激活。
 
-插件的 `apply` 与关闭回调（`onDrain` / `onDispose`）不能等待针对自身或自身用到的任何提供者（required、optional 或经 `follow` 跟随）的 `bounce` / `updateConfig` / `disable` / `unload`：这些动作的拆卸可能要等本插件的这些回调返回，回调又在等动作完成。例如在 `apply` 中 `await` 对 required 服务唯一提供者的 `bounce`：这个动作要把本插件并入同一批拆掉，拆卸要等 `apply` 返回；在 `onDrain` 里 `await` 卸载 optional 提供者也一样，那份计划要等本插件关完。动作的对象与本插件无关时，在本插件关闭期间等它也可能互等：对象本身、或用到它的插件，与本插件在同一批关闭里且排在本插件之后，那份计划要等它们关完，而它们又排在本插件之后。一批里有谁、谁排在后面，回调里看不出来，所以关闭回调（`onDrain` / `onDispose`）里要发起管理动作就不要等它；`apply` 里等它要与本激活的 `signal` 赛跑（它何时断见 [插件定义与能力](context.md) 的 `signal`）。这几种情形至多互等到宽限（`disposeTimeoutMs`）到期（为 0 时一直等下去），本插件的旧实例停下之前不会重新激活（见上文）。
+插件的 `apply` 与关闭回调（`onDrain` / `onDispose`）不能等待针对自身或自身用到的任何提供者（required、optional 或经 `follow` 跟随）的 `bounce` / `updateConfig` / `disable` / `unload`：这些动作的拆卸可能要等本插件的这些回调返回，回调又在等动作完成。例如在 `apply` 中 `await` 对 required 服务唯一提供者的 `bounce`：这个动作要把本插件并入同一批拆掉，拆卸要等 `apply` 返回；在 `onDrain` 里 `await` 卸载 optional 提供者也一样，那份计划要等本插件关完。动作的对象与本插件无关时，在本插件关闭期间等它也可能互等：对象本身、或用到它的插件，与本插件在同一批关闭里且排在本插件之后，那份计划要等它们关完，而它们又排在本插件之后。一批里有谁、谁排在后面，回调里看不出来，所以关闭回调（`onDrain` / `onDispose`）里要发起管理动作就不要等它；`apply` 里等它要与本激活的 `signal` 赛跑（它何时断见 [插件定义与能力](context.md) 的 `signal`）。这几种情形两边一直互等。
 
 ### `register(definition, config?, instanceId?, options?)`
 
@@ -122,7 +122,7 @@ PluginManager 只有一个状态变更入口：服务上下线、注册、启停
 
 ### `enable(instanceId)` / `disable(instanceId)`
 
-正常运行中启用 / 禁用。`error` 态可经 `enable` 转 `pending` 重试。`disable` 清掉上一次激活失败留下的 `error`；停用时旧实例超过宽限仍未停下的照样转 `disabled`，带 `lingering`，见上文。停机中两个动作都立即返回 false，`enable` 不会把禁用或错误条目转回 `pending`。
+正常运行中启用 / 禁用。`error` 态可经 `enable` 转 `pending` 重试。`disable` 清掉上一次激活失败留下的 `error`。停机中两个动作都立即返回 false，`enable` 不会把禁用或错误条目转回 `pending`。
 
 ### `bounce(instanceId)`
 
@@ -141,7 +141,6 @@ PluginManager 只有一个状态变更入口：服务上下线、注册、启停
 ## 反应式监听
 
 - 服务变更 → 当场记下一次重算请求（之后调用的 `idle()` 等得到它），下一个微任务才跑；同一拍里的几次变更只重算一遍
-- 旧实例停下 → 同上
 
 重算不在变更那次调用里跑：这次调用里 `follow` / `registrar` 先就地收敛，依赖方的激活与拆卸在随后的重算里；轮到重算时服务已经回来的，依赖方不拆。没有拆卸也没有激活要等的一遍重算不占着状态机，紧接着的 `register` 自己跑这一轮，返回时激活已落定。
 

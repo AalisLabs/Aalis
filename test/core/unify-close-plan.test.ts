@@ -347,6 +347,24 @@ describe('重入清理', () => {
     expect(finished).toBe(true);
   });
 
+  it('撤回的异步部分落定之后才进清理段', async () => {
+    const w = world();
+    const activation = activationHost(w.app).create('consumer');
+    const port = activationHost(w.app).bind(activation, {
+      port: defineService<unknown, BindingPort<unknown>>('zz-cp-track-order', port => port),
+    }).port;
+    const gate = deferred();
+    const order: string[] = [];
+    port.use.track(() => gate.promise.then(() => void order.push('撤回落定')));
+    activation.resources.onDispose(() => void order.push('清理'));
+    const closing = activation.disposeAsync();
+    await tick();
+    expect(order).toEqual([]);
+    gate.resolve();
+    await closing;
+    expect(order).toEqual(['撤回落定', '清理']);
+  });
+
   it('清理段里才发起的异步撤回同样被等到', async () => {
     const w = world();
     const activation = activationHost(w.app).create('consumer');
@@ -374,6 +392,43 @@ describe('重入清理', () => {
 });
 
 describe('follow 的串行交接', () => {
+  it('旧清理落定之后跟随边就摘掉：换下去的那一家不再排在跟随者之后关', async () => {
+    const w = world();
+    const d = defineService<{ from: string }>('zz-cp-settled-edge');
+    const cleaned = deferred();
+    const closed: string[] = [];
+    let withdraw!: () => void;
+    // 跟随者先注册：两个插件之间没有依赖关系时，后注册的提供者先关
+    await w.app.plugin(
+      definePlugin({
+        name: 'zz-settled-follower',
+        uses: { d: optional(d), lifecycle },
+        apply({ d, lifecycle }) {
+          d.follow(() => () => cleaned.promise);
+          lifecycle.use.onDispose(() => void closed.push('跟随者'));
+        },
+      }),
+    );
+    await w.app.plugin(
+      definePlugin({
+        name: 'zz-settled-provider',
+        provides: [d],
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          withdraw = provide.use(d, { from: 'provider' });
+          lifecycle.use.onDispose(() => void closed.push('提供者'));
+        },
+      }),
+    );
+    await w.app.plugins.idle();
+    // 提供者自己撤回登记：跟随者的旧清理开始；它落定之前这条边还在，落定之后摘掉
+    withdraw();
+    cleaned.resolve();
+    await tick();
+    await w.app.stop();
+    expect(closed).toEqual(['提供者', '跟随者']);
+  });
+
   it('主动订阅：旧退订未落定时新实例不挂，同一事件不会触发新旧两个回调', async () => {
     const w = world();
     const d = defineService<{ subscribe(): () => unknown }>('zz-cp-subscriber');

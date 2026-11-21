@@ -238,7 +238,6 @@ export const state = entry.state;
 function activationViolations(source: string): string[] {
   const allowedMethods = new Set([
     'retainBinding',
-    'dropOutbound',
     'handover',
     'closingConsumers',
     'providers',

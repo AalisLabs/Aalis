@@ -36,14 +36,14 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
   在该激活关闭后**必然消失**。
 - 经门面登记的原语条目（服务）按归属记在注册表里，不逐条进清理链：退订即原语撤回这一条（同步、幂等，只撤自己那一条）；关闭时在收尾之后、撤回链之前按归属同栈整体切断。
 - 经 `registrar` 登记到枢纽服务的条目是本激活对外可见的能力，与原语同一拍撤回，不等下游交接；异步部分在撤回链收口时等待。同一张归属表对同一个键只有一条规则：后调用者胜出（含在前一次登记的回调里重入的调用），被取代的那条随之撤回，它的旧退订不再起作用。一个激活的关闭顺序：收尾（`onDrain`）→ 切断（原语与 `registrar` 条目）→ 等挂在本激活所提供服务上的跟随者交接落定 → 撤回链（`follow` 返回的 cleanup、`track`）→ 清理链（`onDispose`）。撤回链整体先于清理链；清理链按登记的逆序逐个等；单个清理器抛错不影响其余。
-- `onDrain` 在撤回之前执行：此刻它登记的服务都还没撤回；它声明的依赖与挂在别的插件服务上的登记在不在，由下条的关停编排决定。用于停接新活、把在手的数据交给下层并等待确认。`onDispose` 在对外登记已撤回之后执行；依赖可能已不可用。异步清理在 `disposeAsync` 路径被等待（带 `disposeTimeoutMs` 护栏）；超时只是停止等待，不代表资源已释放。
-- 激活按 required 依赖对 `provides` 声明的拓扑排次序：依赖方排在首个声明提供者之后。关闭按每个激活的 drain 与 close 两阶段编排。插件用别的插件的服务：同一张计划里的、以及计划排定时已在别的计划里关着的消费者，整个 close 完，提供者才 drain；边对消费方声明的服务（required 与 optional，含尚未访问的）在编排那一刻的全部提供者建。根激活使用插件的服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不往排序图加边，由归属保证插件 close 先于根 close。依赖成环时先只让仅被 optional 边挡着的成员 drain，required 消费者仍先关完；环内每个成员的 drain 都被 required 边挡着时，环内成员先全部 drain 再关并告警——drain 期间对方仍活着，双方 `onDrain` 都能调用对方，`onDispose` 时提供者可能已收尾。归属约束与环外约束一条不松。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。`App.stop()` 把全部插件激活（含仍在初始化的）与根激活放进同一张计划。单独 `unload` / `disable` / `bounce` 走同一套分阶段关闭：去掉该插件之后站不住的插件（站得住见下文 required 依赖缺失一条）并入同一批，先收尾、先关。这项同批保证覆盖动作发起时处于 active 或仍在初始化的插件；并发的另一个管理动作里已在收尾、依赖本次要关的插件所提供服务的下游，本次动作等它关完才让提供者收尾（与停机计划等在途激活同一条规则；不另设时限，那份计划逐项受 `disposeTimeoutMs` 约束，该值为正数时总会关完）。提供者清理之前，挂在它所提供服务上的 `follow` / `registrar` 跟随者在它切断之后就地驱动交接，旧清理落定后提供者才清理（至多等 `disposeTimeoutMs`）；交接不经 `watch` 的通知，`watch` 的回调也不被等待，一个跟随者的清理阻塞时不阻塞别的跟随者。已进关闭计划、还没关到撤回段的跟随者（根激活用插件服务时的停机、optional 环、管理动作的主体反向跟随它的 required 下游、动作期间才开始关闭的下游）同样由提供者驱动：只清掉挂在这个提供者上的那一条、不再挂新的，这一条的清理因此可能早于跟随者自己的 `onDrain`；它其余的跟随仍在自己的撤回段清理。数据交接放 `onDrain`。
+- `onDrain` 在撤回之前执行：此刻它登记的服务都还没撤回；它声明的依赖与挂在别的插件服务上的登记在不在，由下条的关停编排决定。用于停接新活、把在手的数据交给下层并等待确认。`onDispose` 在对外登记已撤回之后执行；依赖可能已不可用。异步清理在 `disposeAsync` 路径被等待到落定。
+- 激活按 required 依赖对 `provides` 声明的拓扑排次序：依赖方排在首个声明提供者之后。关闭按每个激活的 drain 与 close 两阶段编排。插件用别的插件的服务：同一张计划里的、以及计划排定时已在别的计划里关着的消费者，整个 close 完，提供者才 drain；边对消费方声明的服务（required 与 optional，含尚未访问的）在编排那一刻的全部提供者建。根激活使用插件的服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不往排序图加边，由归属保证插件 close 先于根 close。依赖成环时先只让仅被 optional 边挡着的成员 drain，required 消费者仍先关完；环内每个成员的 drain 都被 required 边挡着时，环内成员先全部 drain 再关并告警——drain 期间对方仍活着，双方 `onDrain` 都能调用对方，`onDispose` 时提供者可能已收尾。归属约束与环外约束一条不松。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。`App.stop()` 把全部插件激活（含仍在初始化的）与根激活放进同一张计划。单独 `unload` / `disable` / `bounce` 走同一套分阶段关闭：去掉该插件之后站不住的插件（站得住见下文 required 依赖缺失一条）并入同一批，先收尾、先关。这项同批保证覆盖动作发起时处于 active 或仍在初始化的插件；并发的另一个管理动作里已在收尾、依赖本次要关的插件所提供服务的下游，本次动作等它关完才让提供者收尾（与停机计划等在途激活同一条规则）。提供者清理之前，挂在它所提供服务上的 `follow` / `registrar` 跟随者在它切断之后就地驱动交接，旧清理落定后提供者才清理；交接不经 `watch` 的通知，`watch` 的回调也不被等待，一个跟随者的清理阻塞时不阻塞别的跟随者。已进关闭计划、还没关到撤回段的跟随者（根激活用插件服务时的停机、optional 环、管理动作的主体反向跟随它的 required 下游、动作期间才开始关闭的下游）同样由提供者驱动：只清掉挂在这个提供者上的那一条、不再挂新的，这一条的清理因此可能早于跟随者自己的 `onDrain`；它其余的跟随仍在自己的撤回段清理。数据交接放 `onDrain`。
 - App 只有一轮生命周期：`stop()` 之后要再跑一轮就新建 App。重启不在 core：宿主以 `host-restart` 服务提供。
 - 清理走 `onDrain` / `onDispose`，bounce / unload / disable / 停机都走到。持有 App 本体的宿主读 `App.stopping`（`stop()` 一开始即为 true）。`App.stop()` 顺序：`beginShutdown()`（把根激活与全部插件激活冻进关停计划并进入停机态，排队中与新来的重算都不再跑；`apply` 尚未完成的激活此刻 abort）→ `idle()`（等待已在飞的重算和挂起段）→ 关停计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不更改条目状态或配置，也不加入额外拆卸；已有停机计划负责清理，完整完成信号是 `App.stop()`。正常运行中已在途的 `unload` 仍 join。已冻激活上 `provide` 记 warn 后忽略、不抛（校验与读取参数时的错除外）。停机完成后 `idle()` 落定。
 - 提供者换人（提供者自行撤回登记、偏好切换、更高优先级上线、管理动作拿掉选中的那一家）之后仍站得住的插件，目标状态不变，换人经选择层的 `watch` 可观察。要跟随换人用 `follow`，不要指望消费者被级联重启。提供者因自己的 required 依赖丢失而退场时，去掉它之后站不住的插件并入同一批，先收尾、先关；仍站得住的不重启（站得住见下文 required 依赖缺失一条）。
-- 激活没有时限：一个 `apply` 不返回时，条目停在 `activating`，排在它后面的插件不激活，等它的重算与 `idle()` 一直等着。仍在初始化的插件被停用、卸载、重启或停机接手时，先 abort，再自其收尾段开始至多等 `disposeTimeoutMs`，到期不再等待。`disposeTimeoutMs` 为正数时 `stop()` 总能结束。
-- 同一 instanceId 任何时刻至多一个实例在跑：激活所在的那一批关完时仍有工作没落定（它自己的 `apply` 或清理超过宽限被放弃等待，或迟到登记、就地执行的清理在那时还在跑；它们落定之前才登记的迟到清理也算），条目照写目标态，`getStatus()` 给出 `lingering: true`；这些工作全部落定之前同一 id 不启动新实例（含卸载后同 id 重新登记），落定后按目标态继续。管理动作与 `idle()` 不等它。core 只看得见交给它的工作：`apply`、`onDrain` / `onDispose` 返回的 Promise，`follow` / `registrar` / `track` 撤回的返回值。
-- required 依赖缺失 → 顶层插件停在 pending（不阻塞、不轮询）；依赖就绪自动激活（旧实例还没停下的等它停下，见上条）。在跑的插件（已激活或仍在初始化）站得住才留下，否则回到 pending。站得住：每个 required 服务都有一家站得住的提供者；宿主根登记的恒站得住，插件登记的要这个插件自己站得住，正在离开的、别的计划正关着的不算。只靠自己的登记、或只靠互相提供撑着的插件因此站不住，随提供者离开一起回到 pending。初始化期间本次 required 依赖的 `use` 句柄抛出的不可用错误原样传出时，条目回到 pending，本次激活的资源回滚完才重新激活；optional、`of(id)`、`list()` 条目与 `follow` 交出的句柄、自造/包装异常及其他激活的错误不适用。这类自动重试不计次数，依赖每回来一次就再装一次；行为互相矛盾的插件之间的来回 core 不判断、不拦。
+- 激活与拆卸都没有时限：一个 `apply` 不返回时，条目停在 `activating`，排在它后面的插件不激活，等它的重算与 `idle()` 一直等着。仍在初始化的插件被停用、卸载、重启或停机接手时，先 abort，再在其收尾段等 `apply` 落定；拆卸与 `stop()` 等下条所列的工作全部落定才返回。
+- 同一 instanceId 任何时刻至多一个实例在跑：拆卸期间条目已是目标态，拆卸返回之前同一 id 不启动新实例，卸载中的 id 也登记不上。拆卸等的是关闭完成之前交给 core 的工作：`apply`、`onDrain` / `onDispose` 返回的 Promise，`follow` / `registrar` / `track` 撤回的返回值。
+- required 依赖缺失 → 顶层插件停在 pending（不阻塞、不轮询）；依赖就绪自动激活（旧实例的拆卸还没返回的等它返回，见上条）。在跑的插件（已激活或仍在初始化）站得住才留下，否则回到 pending。站得住：每个 required 服务都有一家站得住的提供者；宿主根登记的恒站得住，插件登记的要这个插件自己站得住，正在离开的、别的计划正关着的不算。只靠自己的登记、或只靠互相提供撑着的插件因此站不住，随提供者离开一起回到 pending。初始化期间本次 required 依赖的 `use` 句柄抛出的不可用错误原样传出时，条目回到 pending，本次激活的资源回滚完才重新激活；optional、`of(id)`、`list()` 条目与 `follow` 交出的句柄、自造/包装异常及其他激活的错误不适用。这类自动重试不计次数，依赖每回来一次就再装一次；行为互相矛盾的插件之间的来回 core 不判断、不拦。
 
 ## 三、明确不承诺（实现自由区）
 
@@ -74,7 +74,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 | 层 | 成员 | 承诺 |
 |---|---|---|
-| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `of()` / `present` / `follow()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`appService` / `pluginsService`）、`App.plugin` / `App.pluginAll` / `App.bind` / `App.plugins` 与 `AppOptions` 的全部成员：宿主注入件 `logger` / `logHub`，调节项 `logLevel` / `disposeTimeoutMs`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`provides-not-registered` 带 `services`，`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
+| stable | `definePlugin` / `defineService` / `optional`、选择层 `ServiceSelection` 的 `list()` / `use` / `of()` / `present` / `follow()` 与条目 `ProviderEntry`、业务句柄的转发语义、基础服务描述符（`logger` / `config` / `lifecycle` / `provide` / `services`）、宿主描述符（`appService` / `pluginsService`）、`App.plugin` / `App.pluginAll` / `App.bind` / `App.plugins` 与 `AppOptions` 的全部成员：宿主注入件 `logger` / `logHub`，调节项 `logLevel`（接口即清单）、`PluginManagerService` 接口的全部成员（接口即清单，不在此另抄一份）、core 自己的失败所带 `code` 的取值与各自的数据属性（`CoreFailureCode`：`provides-not-registered` 带 `services`，`exclusive-conflict` 带 `service`，`service-unavailable` 带 `service` 与 `provider`） | 1.x 内不破坏 |
 | internal | `@internal` 标注成员、私有方法、激活记录类、注册表类 `ServiceContainer` 与 `PluginManager` 类、`DisposableChain` 等未从包根导出者 | 无承诺 |
 
 ## 七、1.0 之前的实况（避免误读上表）
@@ -121,7 +121,7 @@ API，就把下限抬到那个版本（如 0.13.0 这批的 runtime / plugin-cli
 
 core 源码按职责分目录，依赖方向由 `test/core/architecture.test.ts` 守卫；目录边界与公开包边界无关：
 
-- **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空与逐项超时、错误隔离与上报；链等不到的异步清理交给宿主记着。只引用本层，不认识服务、配置或激活记录。
+- **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的异步清理交给宿主记着。只引用本层，不认识服务、配置或激活记录。
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础类型，不认识激活记录、Logger 或 Config；诊断经回调送出。
 - **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（收尾、撤回、清理三条链，初始化等待，完成信号，在飞工作的记录）、配置值的安全处理（危险键闸与拷贝）、日志通道。依赖 kernel、primitives 与基础类型，不负责服务装配和插件调度。
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语和 kernel，不 import 编排层。
@@ -150,14 +150,12 @@ src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`ty
 执行完（登记时取定定义字段、拷好配置、派生好子日志器，再查重与写入；改配置时先拷好新配置，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的重复登记与撞名告警在写入并通知之后才记、
 每次激活的配置在挂上激活记录之后才拷、管理动作排定关闭计划之后才发取消信号、单飞先交出完成对象再执行）。
 
-不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。单独关闭的顺序是 drain → 切断对外登记 → 等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，收尾、撤回、清理三段收口时各等本激活还没落定、也没放弃等待的在飞工作；编排层可提前调用 drain，再按依赖图安排 close，内核不解释依赖。关闭后迟到清理仍执行，用来接住初始化期间取得的资源；超时只是停止等待，不代表资源已释放，没落定的工作留在记录里，关完时交给编排层按 id 记着；每个 Resources 至多跟踪一次初始化（调用方保证）。
+不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。单独关闭的顺序是 drain → 切断对外登记 → 等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，收尾、撤回、清理三段收口时各等本激活还没落定的在飞工作；编排层可提前调用 drain，再按依赖图安排 close，内核不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化（调用方保证）。
 
 不把切断提前到收尾之前（quiesce 前置）：`onDrain` 承诺收尾时本激活的监听、登记与声明的依赖都还在（见第二节），
 提前切断与之冲突；代价是关闭等在飞初始化期间，本激活已有的监听与登记仍对外生效。不把编排改成按条目的判别联合
 状态机（per-entry lane）：它要的收益——拆卸只有一个形状、状态写入点收拢并由机器守住——已由 `retireBatch` 与
 `test/architecture/state-write-sites.test.ts` 的写入点定格拿到。
-
-`disposeTimeoutMs` 约束清理项与 abort 之后的宽限，不是整个 stop 的总期限；设为 0（不设限）时，永不落定的 apply 或清理项仍可能让流程等待不返回。激活没有时限。
 
 ## 九、刻意不提供：按插件子树划分的服务视图
 

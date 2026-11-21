@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { validateDefinition } from '../../packages/core/src/composition/plugin-definition.js';
 import { DefaultLogger, definePlugin, type Logger, lifecycle } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
@@ -7,7 +7,7 @@ import { createActivationFixture } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ============================================================
-// disposeAsync 的时序：返回时异步清理已落定，或已超过 disposeTimeoutMs 被放弃等待。
+// disposeAsync 的时序：返回时异步清理已落定。
 //
 // 被打破的场景是全仓最常见的资源写法——apply 里先 await 拿资源、再挂
 // onDispose（memory-mongodb 的 connect + 4 个 createIndex、memory-sqlite 的
@@ -21,7 +21,7 @@ import { deferred } from '../helpers/deferred.js';
 // disposeAsync 这个内部契约本身（绕过编排直调）与父激活对子激活的级联。
 //
 // 时序不靠 sleep 赌：闸门不开 apply 就不落定，「拆卸发起时 apply 必定
-// 在飞」是结构保证，不受 CI 负载影响。唯一按时间断言的是超时兜底那条。
+// 在飞」是结构保证，不受 CI 负载影响。
 // ============================================================
 
 const activations: Activation[] = [];
@@ -93,30 +93,6 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
     expect(state.released).toBe(true);
   });
 
-  it('apply 迟迟不落定时，timeoutMs 兜底放行，不拖死停机', async () => {
-    const { host } = makeActivation();
-    const ctx = host.create('p');
-    const { state, acquire } = startPlugin(ctx, true);
-
-    // 假时钟：真实时间量不准超时（定时器按事件循环缓存的毫秒到期，Date.now 量出来可能少 1ms）
-    vi.useFakeTimers();
-    try {
-      let returned = false;
-      const disposing = ctx.disposeAsync(50).then(() => {
-        returned = true;
-      }); // 闸门永不开
-      await vi.advanceTimersByTimeAsync(49);
-      expect(returned).toBe(false); // 超时之前一直等着 apply
-      await vi.advanceTimersByTimeAsync(1);
-      await disposing; // 到了超时就放行，而不是空等 apply
-      expect(state.released).toBe(false); // 这一项确实没赶上，是超时的既定代价
-    } finally {
-      vi.useRealTimers();
-    }
-
-    acquire.resolve();
-  });
-
   it('apply 抛错也算落定，不把拆卸卡住', async () => {
     const { host } = makeActivation();
     const ctx = host.create('p');
@@ -132,7 +108,7 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
     ctx.resources.trackInitialization(applying);
     applying.catch(() => {}); // 调用方自行处理失败（activatePlugin 的 catch）
 
-    const disposing = ctx.disposeAsync(1000);
+    const disposing = ctx.disposeAsync();
     acquire.resolve();
     await disposing;
     // 抛错前挂上的 disposer 仍应被等到
@@ -189,7 +165,6 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
     const activating = activatePlugin(entry, {
       host,
       logger: new DefaultLogger('test'),
-      linger: () => {},
     });
 
     // activatePlugin 在 apply 之前就把 activation 挂上内部记录，此刻 apply 正卡在闸门里
@@ -197,7 +172,7 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
     const ctx = entry.activation;
     expect(ctx).toBeDefined();
 
-    const disposing = ctx!.disposeAsync(1000);
+    const disposing = ctx!.disposeAsync();
     acquire.resolve();
     await disposing;
 
@@ -207,12 +182,9 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 清理项的诊断标注。
-//
-// disposeAsync 超时告警本来只说「有东西超时了」，不说是哪一项——而它的文档
-// 写着「warn 点名」。卡住时既不知道是哪个插件的哪个资源，也无从下手。
+// 清理项的诊断标注：清理抛错的告警点名是哪一项，否则不知道是哪个插件的哪个资源。
 // ════════════════════════════════════════════════════════════
-describe('清理超时/抛错时点名', () => {
+describe('清理抛错时点名', () => {
   /** 造一个日志可截获的 ctx —— 诊断输出走 logger，不走返回值 */
   function ctxWithLogSink(): { ctx: Activation; lines: string[] } {
     const lines: string[] = [];
@@ -222,13 +194,6 @@ describe('清理超时/抛错时点名', () => {
     activations.push(ctx);
     return { ctx, lines };
   }
-
-  it('有 label 时点 label', async () => {
-    const { ctx, lines } = ctxWithLogSink();
-    ctx.resources.onDispose(() => new Promise(() => {}), 'lancedb-table');
-    await ctx.disposeAsync(20);
-    expect(lines.join('\n')).toMatch(/\[lancedb-table\]/);
-  });
 
   it('清理抛错记 warn 级——默认日志级别下必须可见（泄漏头号成因不许静音）', async () => {
     const lines: string[] = [];

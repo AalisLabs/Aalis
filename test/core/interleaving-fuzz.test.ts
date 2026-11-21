@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, definePlugin, defineService, lifecycle, optional, provide } from '../../packages/core/src/index.js';
-import { ACTIONS, createWorld, type Profile, TIMEOUT, type Violation } from '../helpers/interleave.js';
+import { ACTIONS, createWorld, type Profile, SLOW_MS, type Violation } from '../helpers/interleave.js';
 
 // ════════════════════════════════════════════════════════════
 // 管理动作、服务撤回、偏好（全局与按插件）切换与停机的随机交错（带种子，全程假时钟）。不变量：
@@ -8,14 +8,14 @@ import { ACTIONS, createWorld, type Profile, TIMEOUT, type Violation } from '../
 // I4 停机后没有 active / activating；I5 收尾时 required 依赖仍有提供者（依赖本身被撤下的除外）；
 // I6 停机完成前跑过 apply 的实例都执行过 onDispose；I7 stop 之后管理动作返回 false；
 // I8 同一个跟随者的清理落定之前不重挂。
-// 两档见 Profile：strict 的清理都在宽限内、没有非管理撤回；overrun-withdraw 两者都允许。任何违例都让用例失败，
+// 两档见 Profile：strict 的清理都短、没有非管理撤回；slow-withdraw 两者都允许。任何违例都让用例失败，
 // 列出种子与详情。加大种子数：AALIS_FUZZ_SEEDS=2000；复现单个种子并打印全程记录：AALIS_FUZZ_SEED=38。
 // ════════════════════════════════════════════════════════════
 
 const ONE = Number(process.env.AALIS_FUZZ_SEED);
 const SEEDS = Number(process.env.AALIS_FUZZ_SEEDS) || 150;
 const seeds = ONE ? [ONE] : Array.from({ length: SEEDS }, (_, k) => k + 1);
-const BOUND = 250 * TIMEOUT;
+const BOUND = 250 * SLOW_MS;
 
 async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
   const w = createWorld(seed, profile);
@@ -64,7 +64,7 @@ describe('插件管理随机交错', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
-  it.each(['strict', 'overrun-withdraw'] as const)(
+  it.each(['strict', 'slow-withdraw'] as const)(
     '%s：不变量全部成立',
     async profile => {
       expect(await sweep(profile)).toEqual([]);

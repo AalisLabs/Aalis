@@ -16,7 +16,7 @@ interface Store {
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-function capturingApp(opts?: { disposeTimeoutMs?: number }): { app: App; warnings: string[] } {
+function capturingApp(): { app: App; warnings: string[] } {
   const warnings: string[] = [];
   const logger: Logger = {
     debug: (...a: unknown[]) => void warnings.push(`debug:${a.map(String).join(' ')}`),
@@ -28,7 +28,6 @@ function capturingApp(opts?: { disposeTimeoutMs?: number }): { app: App; warning
   const app = new App({
     logLevel: 'error',
     logger,
-    disposeTimeoutMs: opts?.disposeTimeoutMs,
   });
   apps.push(app);
   return { app, warnings };
@@ -227,11 +226,11 @@ describe('停机已开始、关停计划执行之前', () => {
 });
 
 describe('停机中 unload 快路径', () => {
-  it('stopAll 进行中外部 await unload 再放 drainHold：交接仍在、unload 立即 false、不撞 disposeTimeout', async () => {
+  it('stopAll 进行中外部 await unload 再放 drainHold：交接仍在、unload 立即 false', async () => {
     // retireBatch 先把条目标 disposed。若 unload 先 join #closing，会与仍持 hold 的
-    // 消费者 drain 互等：writer:last 丢，撞 disposeTimeoutMs。shuttingDown 快路径须在
+    // 消费者 drain 互等。shuttingDown 快路径须在
     // disposed-join 之前，立即 false；beginShutdown 已把整棵树冻进计划，不再发起 disposeAsync。
-    const { app, warnings } = capturingApp({ disposeTimeoutMs: 800 });
+    const { app } = capturingApp();
     const hold = deferred();
     const entered = deferred();
     const saved = (
@@ -255,9 +254,5 @@ describe('停机中 unload 快路径', () => {
 
     expect({ outcome, unloaded, saved }).toEqual({ outcome: 'ok', unloaded: false, saved: ['writer:last'] });
     expect(unloadMs, `unload 应立即返回，实际 ${unloadMs}ms`).toBeLessThan(400);
-    expect(
-      warnings.filter(x => x.includes('超过 800ms')),
-      warnings.join(' | '),
-    ).toEqual([]);
   });
 });

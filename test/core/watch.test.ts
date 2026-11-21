@@ -448,7 +448,7 @@ describe('订阅的摘除', () => {
   });
 
   it('plugins.watch 交出的来源：摘掉之后重算收敛不再通知它', async () => {
-    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), quiet), quiet, 1000);
+    const manager = new PluginManager(new ActivationHost(new ServiceContainer(), quiet), quiet);
     let pokes = 0;
     let unhook = (): unknown => undefined;
     // 订阅方的替身：只接下来源，自己挂一个计数的通知

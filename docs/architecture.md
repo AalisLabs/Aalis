@@ -265,7 +265,7 @@ disabled ←─(手动禁用)─ active
 
 ### 统一状态机：`recompute()`
 
-PluginManager 只有一个状态变更入口：`recompute()`。服务变更、enable / disable / updateConfig / bounce、旧实例停下都汇入同一状态机。关机不经它：`App.stop()` 先冻好一张停机计划，`stopAll()` 执行它。
+PluginManager 只有一个状态变更入口：`recompute()`。服务变更、enable / disable / updateConfig / bounce 都汇入同一状态机。关机不经它：`App.stop()` 先冻好一张停机计划，`stopAll()` 执行它。
 
 optional 上下线与选中的那一家换人不改变目标态，不级联 bounce。有状态接线走选择层的 `follow`。
 
@@ -278,7 +278,7 @@ optional 上下线与选中的那一家换人不改变目标态，不级联 boun
 
 如本轮有变动则进入下一轮，直到稳定。
 
-整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段至多再等 `disposeTimeoutMs`，到期不再等待、继续。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段等它的 `apply` 落定。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
 ### 隔离粒度
 

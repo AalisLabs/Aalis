@@ -25,8 +25,7 @@ const CLOSE_GRACE_MS = 200;
 
 /**
  * 中止（SpawnOptions.signal）与宿主停机时从 SIGTERM 升级到整组 SIGKILL 的宽限（毫秒，仅 POSIX）。
- * 加上 CLOSE_GRACE_MS 须明显短于 core 的停机宽限（默认 5000ms）：随 lifecycle.signal 中止的子进程
- * 即使忽略 SIGTERM，停用也能在宽限内落定。
+ * 随 lifecycle.signal 中止的子进程即使忽略 SIGTERM，到点也被整组强制结束，停用不被它拖住。
  */
 export const ABORT_KILL_GRACE_MS = 2000;
 

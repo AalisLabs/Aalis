@@ -37,11 +37,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #plugins = new Map<string, PluginRecord>();
   #logger: LogWriter;
   readonly #host: ActivationHost;
-  /**
-   * 旧实例关完仍有工作没落定（清理或被拆的初始化超过宽限）的实例 id：落定之前不启动同 id 的新实例，条目卸载后照样记着
-   * （getStatus 据此给出 lingering）。落定后补一次重算
-   */
-  readonly #lingering = new Set<string>();
   /** 交给编排层自由函数（activatePlugin / retireBatch）的宿主注入件，构造一次 */
   readonly #deps: ActivationDeps;
   /** recompute 单飞标志：true 表示一次 recompute 正在进行 */
@@ -52,7 +47,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     return this.#suspendDepth > 0;
   }
   /**
-   * 有不等结果的重算请求（{@link #kick}）还没消化：请求当场记在这里、下一个微任务才跑，idle() 等得到它。目标态只看容器
+   * 有不等结果的重算请求（服务变更时发起，见构造函数）还没消化：请求当场记在这里、下一个微任务才跑，idle() 等得到它。目标态只看容器
    * 此刻的登记，几次请求合并成一次不丢信息。任何一次重算结束时清掉（此前到来的请求改动的状态它都已看到），之后才到的
    * 另跑一次；停机之后由重算的停机早退清掉。
    */
@@ -123,41 +118,22 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     for (const w of waiters) w();
   }
 
-  constructor(host: ActivationHost, logger: Logger, disposeTimeoutMs: number) {
+  constructor(host: ActivationHost, logger: Logger) {
     this.#host = host;
     // 状态改到一半时记的日志推迟交给宿主（见 deferredLogger）；交给编排层自由函数的也是这一个
     this.#logger = deferredLogger(logger.child('plugins'));
-    this.#deps = {
-      host,
-      logger: this.#logger,
-      disposeTimeoutMs,
-      linger: (id, rest) => {
-        // join 同一次拆卸的计划各报一次；同一 id 停下之前不会有第二个旧实例
-        if (this.#lingering.has(id)) return;
-        this.#lingering.add(id);
-        this.#logger.warn(`插件 "${id}" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活`);
-        void rest.then(() => {
-          this.#lingering.delete(id);
-          this.#kick(`${id} 旧实例停下`);
-        });
-      },
-    };
+    this.#deps = { host, logger: this.#logger };
 
-    // 服务可能变了就路由到统一 recompute()。
-    // 单飞/挂起/关机的取舍都在 recompute 内部处理（在飞期间并入在飞的那次，关机后跳过）。
-    host.runtime.watchServices(name => this.#kick(`服务 ${name} 变更`));
-  }
-
-  /**
-   * 不等结果地请求一次重算（服务变更、旧实例停下）：当场记进排队，idle() 等得到它；下一个微任务才跑，
-   * 到时已被别的重算消化（排队已清）就不跑。不在变更方的同步段里跑，于是：变更那次调用里的跟随（follow、registrar）
-   * 总是先就地收敛，提供者自行撤回 required 服务时，依赖方挂在它上面的跟随先清理、之后才进收尾段，不随调度忙闲而变；
-   * 同一同步段里紧接着的登记自己起重算，返回时激活已落定，不会排到一个还没开始的重算后面。报错点名触发原因，不外泄成未处理拒绝
-   */
-  #kick(why: string): void {
-    this.#queued = true;
-    queueMicrotask(() => {
-      if (this.#queued) this.#recompute().catch(err => this.#logger.error(`recompute(${why}) 报错:`, err));
+    // 服务可能变了：不等结果地请求一次重算。当场记进排队，idle() 等得到它；下一个微任务才跑，到时已被别的重算消化
+    // （排队已清）就不跑。不在变更方的同步段里跑，于是：变更那次调用里的跟随（follow、registrar）总是先就地收敛，
+    // 提供者自行撤回 required 服务时，依赖方挂在它上面的跟随先清理、之后才进收尾段，不随调度忙闲而变；同一同步段里
+    // 紧接着的登记自己起重算，返回时激活已落定，不会排到一个还没开始的重算后面。单飞/挂起/关机的取舍都在 recompute
+    // 内部处理（在飞期间并入在飞的那次，关机后跳过）。报错点名触发原因，不外泄成未处理拒绝
+    host.runtime.watchServices(name => {
+      this.#queued = true;
+      queueMicrotask(() => {
+        if (this.#queued) this.#recompute().catch(err => this.#logger.error(`recompute(服务 ${name} 变更) 报错:`, err));
+      });
     });
   }
 
@@ -424,7 +400,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       uses: entry.spec.deps.map(dep => ({ ...dep })),
       error: errorOf(entry.failure),
       failure: entry.failure,
-      lingering: this.#lingering.has(entry.instanceId) || undefined,
     }));
   }
 
@@ -551,10 +526,9 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         for (const entry of order) {
           // 已进入停机：不再启动新的实例
           if (this.#shuttingDown) break converge;
-          // 旧激活仍在拆卸中（bounce 先置 'pending'、后异步拆旧激活，拆完才清 entry.activation），或关完仍有工作
-          // 没落定：此刻重新激活会让新旧实例同 instanceId 并存——同名服务重复 provide、偏好按 contextId 二义。跳过本轮，
-          // 等管理路径收尾后、或旧实例停下后的 recompute 重新调度
-          if (entry.state !== 'pending' || entry.activation || this.#lingering.has(entry.instanceId)) continue;
+          // 旧激活仍在拆卸中（bounce 先置 'pending'、后异步拆旧激活，拆完才清 entry.activation）：此刻重新激活会让新旧实例
+          // 同 instanceId 并存——同名服务重复 provide、偏好按 contextId 二义。跳过本轮，等管理路径收尾后的 recompute 重新调度
+          if (entry.state !== 'pending' || entry.activation) continue;
           // 每个 required 服务都为它选得到一家，且那一家没进关闭计划（如被管理动作接手、flight 已不再等的在飞激活）：激活到
           // 正在关闭的实例上拿到的是旧实例，等它关完、服务下线触发重算再判定。optional 不在判据里：它的上下线不改变目标态，
           // 业务句柄每次访问解析当前那一家，有状态的接线经 follow 跟随提供者换人（Phase A 的退场另按站不站得住判）

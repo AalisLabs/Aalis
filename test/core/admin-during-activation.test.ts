@@ -18,10 +18,9 @@ import { HubRegistry, hub } from '../helpers/hub.js';
 // 激活收尾以「本次激活没有开始关闭」为继续条件（接管即让位）。
 // bounce = retireBatch(pending) + 重算；required 下游看容器现态，optional 不级联重启。
 //
-// 新旧实例不同期由三道闸分担：同一 entry 靠「激活记录未清不重新激活」
+// 新旧实例不同期由两道闸分担：同一 entry 靠「激活记录未清不重新激活」
 // （bounce 路径，白盒读 PluginRecord.activation），同 id 重装靠注册表查重
-// （unload 在拆卸完成后才 delete，窗口内 register 被 plugins.has 挡下），
-// 关完仍有工作没落定的旧实例靠按 id 记着的 lingering（卸载完成后同 id 重新登记的也挡）。
+// （unload 在拆卸完成后才 delete，窗口内 register 被 plugins.has 挡下）。
 //
 // 时序不靠 sleep 赌：apply / onDispose 进门时解析 entered、卡在 gate 上，
 // 「管理操作发起时对方必定在飞」是结构保证。
@@ -271,24 +270,6 @@ describe('disable 撞 activating 且 apply 抛错：catch 段接管让位', () =
     expect(ok).toBe(true);
     expect(app.plugins.getPlugin('gated')?.state).toBe('disabled');
     expect(host.services.use.get(gatedSvc)).toBeUndefined();
-  });
-
-  it('拆卸等 apply 超过时限、关完之后 apply 才抛错：终态仍锁 disabled，不写 error', async () => {
-    const app = new App({ logLevel: 'error', disposeTimeoutMs: 20 });
-    apps.push(app);
-    app.bind({ provide }).provide.use(hub, new HubRegistry());
-    const { definition, entered, release } = makeGatedPlugin([], { failAfterGate: true });
-    void app.plugin(definition);
-    await entered;
-
-    // 关闭计划等初始化超过时限后放行、拆完，激活记录随之清掉；这之后 apply 才拒绝
-    expect(await app.plugins.disable('gated')).toBe(true);
-    release();
-    await app.plugins.idle();
-    await new Promise(r => setTimeout(r, 0));
-
-    expect(app.plugins.getPlugin('gated')?.state).toBe('disabled');
-    expect(app.plugins.getPlugin('gated')?.error).toBeUndefined();
   });
 });
 

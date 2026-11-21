@@ -3,15 +3,12 @@ export interface CleanupReporter {
   warn(message: string, ...args: unknown[]): void;
 }
 
-/**
- * 链自己等不到的异步清理交给宿主记着（交出的 Promise 不会拒绝，拒绝链已上报）：取走后就地执行的，abandoned 为
- * false，由宿主在下一次收口时等；超过逐项上限、放弃等待的，abandoned 为 true，宿主只记着它直到落定。
- */
-type Hold = (work: Promise<void>, what: string, abandoned: boolean) => void;
+/** 链取走后才登记、就地执行的异步清理交给宿主记着：宿主此后还有收口的，由那次收口等（交出的 Promise 不会拒绝，拒绝链已上报） */
+type Hold = (work: Promise<void>) => void;
 
 interface Entry {
   fn: () => unknown;
-  /** 可选来源标注，仅用于诊断日志（超时/抛错时点名是哪一项）。 */
+  /** 可选来源标注，仅用于诊断日志（抛错时点名是哪一项）。 */
   label?: string;
 }
 
@@ -40,7 +37,7 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
  * 用途：需要累积「注册 → 卸载」副作用的宿主，提供：
  * - `push(fn, label?)` 追加清理函数（label 仅进诊断日志）
  * - `remove(fn)` 精确移除单个清理函数（不执行）
- * - `disposeAsync(timeoutMs?)` 逆序**串行等待**每个清理函数（含异步返回值）
+ * - `disposeAsync()` 逆序**串行等待**每个清理函数（含异步返回值）
  *
  * 相比散落的 `this._disposables: (() => void)[]`，集中管理能避免
  * 「忘记 push / 忘记清空 / 错误处理不一致」等低级 bug。
@@ -81,7 +78,7 @@ export class DisposableChain {
           () => undefined,
           err => this.#report(`DisposableChain: 异步清理拒绝，已忽略${who}:`, err),
         );
-        this.#hold(work, `迟到登记的清理${who}`, false);
+        this.#hold(work);
       }
     } catch (err) {
       this.#report(`DisposableChain: 迟到登记的清理${who} 执行失败:`, err);
@@ -109,13 +106,9 @@ export class DisposableChain {
    * 逆序**串行**等待所有清理函数完成。
    *
    * 串行而非并发是刻意的：逆序是本类对外承诺的语义（消费侧清理先于提供侧），
-   * 落盘类清理常有顺序依赖。单项抛错/拒绝被隔离，不中断后续清理。
-   *
-   * @param timeoutMs 单个异步清理项的等待上限；超时后放弃等待该项、交给宿主记着、
-   *        **继续执行后续清理项**（定时器/监听器仍能摘干净），并 warn 点名。
-   *        缺省或 <=0 不设限。
+   * 落盘类清理常有顺序依赖。单项抛错/拒绝被隔离，不中断后续清理；一项不落定，后面的就一直排着。
    */
-  async disposeAsync(timeoutMs?: number): Promise<void> {
+  async disposeAsync(): Promise<void> {
     if (this.#disposed) return;
     // 先清空再迭代快照：dispose 期间 disposer 常回调 remove(自身)（provide / 订阅句柄的自移除语义）。
     // 在迭代中 splice 活动数组，索引会错位、长度缩短，取到 undefined 而抛 "is not a function"；清空在前则
@@ -124,58 +117,13 @@ export class DisposableChain {
     const items = this.#items;
     this.#items = [];
     for (let i = items.length - 1; i >= 0; i--) {
-      const who = describe(items[i].label, i);
-      const fail = (err: unknown): void => this.#report(`DisposableChain: dispose 抛出，已忽略${who}:`, err);
       try {
         const ret = items[i].fn();
-        if (!isThenable(ret)) continue;
-        // 先接住拒绝再限时：超时后才到的拒绝也要上报，不能被放弃等待吞掉
-        const work = Promise.resolve(ret).then(() => undefined, fail);
-        await awaitWithTimeout(work, timeoutMs, () => {
-          this.#report(`DisposableChain: 异步清理${who} 超过 ${timeoutMs}ms，放弃等待，继续后续清理`);
-          this.#hold(work, `异步清理${who}`, true);
-        });
+        if (isThenable(ret)) await ret;
       } catch (err) {
-        fail(err);
+        this.#report(`DisposableChain: dispose 抛出，已忽略${describe(items[i].label, i)}:`, err);
       }
     }
-  }
-}
-
-/**
- * 等待一个 promise，可选超时护栏；超时则放弃等待并调 `onTimeout` 上报。
- *
- * `setTimeout`/`clearTimeout` 是各 JS 运行时共有的宿主全局，登记在 core 的宿主全局白名单里
- * （test/core/architecture.test.ts 守卫）。
- *
- * 仅供 core 内部（DisposableChain 逐项等待、Resources 等初始化、交接与段收口）复用，
- *   不从包根导出。
- * @internal
- */
-export async function awaitWithTimeout(
-  p: Promise<unknown>,
-  timeoutMs: number | undefined,
-  onTimeout: (timeoutMs: number) => void,
-) {
-  if (!timeoutMs || timeoutMs <= 0) {
-    await p;
-    return;
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const winner = await Promise.race([
-      p.then(() => 'done' as const),
-      new Promise<'timeout'>(resolve => {
-        timer = setTimeout(() => resolve('timeout'), timeoutMs);
-      }),
-    ]);
-    if (winner === 'timeout') {
-      // 不另给 p 挂 catch：p 迟到的拒绝沿上面 p.then 派生的 promise 落进已落定的 race，不会成为 unhandledRejection
-      onTimeout(timeoutMs);
-    }
-  } finally {
-    // clearTimeout 必须在 finally：悬空定时器会让事件循环保持活跃，延迟进程退出
-    clearTimeout(timer);
   }
 }
 
