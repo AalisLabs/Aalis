@@ -102,7 +102,6 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('target')?.state).toBe('active');
     expect(seen?.apiKey).toBe('sk-REAL-SECRET');
 
@@ -116,7 +115,6 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
     expect(put.status).toBe(200);
     const putText = JSON.stringify(put.body);
     expect(putText, 'PUT 响应不得回显密钥').not.toContain('sk-REAL-SECRET');
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('target')?.state).toBe('active');
 
     expect(seen?.timeoutMs, 'bounce 后内置 config 是新值').toBe(60000);
@@ -156,7 +154,6 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
         apply() {},
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('target')?.state).toBe('active');
 
     const bound = app.bind({ plugins: pluginsService, hostConfig });
@@ -173,7 +170,6 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
       ignored: ['sneaky'],
       removed: [],
     });
-    await app.plugins.idle();
     expect(
       (store.getPluginConfig('target') as { sneaky?: unknown }).sneaky,
       'PUT 未知键应裁掉（与 config-sync 同一政策）',
@@ -191,7 +187,6 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
       config: { plugins: { target: { apiKey: 'sk-PLACEHOLDER', timeoutMs: 30000, legacyKnob: 1 } } },
     });
     await registerFromDoc(app, store, definePlugin({ name: 'target', configSchema: SCHEMA, apply() {} }));
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,
@@ -231,7 +226,6 @@ describe('PUT /api/plugins/:name/config 按宿主的裁剪政策', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const host = bound.hostConfig.use;
     expect(host.trimUnknownFields, 'host-config 如实声明宿主的裁剪政策').toBe(false);
@@ -240,7 +234,6 @@ describe('PUT /api/plugins/:name/config 按宿主的裁剪政策', () => {
     const reply = await api.putPlugin('target', { timeoutMs: 60000, sneaky: true });
     expect(reply.body).toEqual({ ok: true, message: '插件 target 配置已更新', ignored: [], removed: [] });
     expect(store.getPluginConfig('target')).toMatchObject({ legacyKnob: 1, sneaky: true, timeoutMs: 60000 });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('target')?.config).toMatchObject({ legacyKnob: 1, sneaky: true });
 
     // 未知字段同在比较里：原样再存判为无改动，不重建插件
@@ -270,7 +263,6 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     // 落盘计数挂在存储层：applyPluginConfig 在宿主内部落盘，不经插件拿到的 save
     let saves = 0;
@@ -299,7 +291,6 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
       ignored: ['typoField'],
       removed: [],
     });
-    await w.app.plugins.idle();
     expect(w.applies(), '配置没变，插件（及其下游）不该被重建').toBe(1);
     expect(w.saves(), '仍要落盘：原样重试得能补上此前写文件失败的保存').toBe(1);
     expect(w.store.getPluginConfig('target')).toEqual(FULL);
@@ -322,7 +313,6 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
     const { app, store } = silentApp();
     // 运行态直接拿到 FULL，文档里没有这个插件的配置段
     await app.plugin(definePlugin({ name: 'target', configSchema: SCHEMA, apply() {} }), { ...FULL });
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,
@@ -341,7 +331,6 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
     const reply = await w.api.putPlugin('target', { ...FULL });
     expect(reply.status).toBe(200);
     expect((reply.body as { message: string }).message).toBe('插件 target 配置已更新');
-    await w.app.plugins.idle();
     expect(w.applies()).toBe(2);
     expect(w.app.plugins.getPlugin('target')?.state).toBe('active');
     expect(w.saves()).toBe(1);
@@ -376,7 +365,6 @@ describe('PUT /api/plugins/:name/config 保存前校验：拦新不追旧', () =
   async function boot(stored: Record<string, unknown>) {
     const { app, store } = silentApp({ config: { plugins: { target: stored } } });
     await registerFromDoc(app, store, definePlugin({ name: 'target', configSchema: CHECKED, apply() {} }));
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,
@@ -442,7 +430,6 @@ describe('PUT /api/plugins/:name/config 保留配置块键序', () => {
       config: { plugins: { target: { timeoutMs: 30000, apiKey: 'sk-PLACEHOLDER' } } },
     });
     await registerFromDoc(app, store, definePlugin({ name: 'target', configSchema: SCHEMA, apply() {} }));
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,
@@ -475,7 +462,6 @@ describe('PUT /api/plugins/:name/config 清空顶层字段', () => {
   async function bootNested(target: Record<string, unknown>) {
     const { app, store } = silentApp({ config: { plugins: { target } } });
     await registerFromDoc(app, store, definePlugin({ name: 'target', configSchema: NESTED, apply() {} }));
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,
@@ -510,7 +496,6 @@ describe('PUT /api/plugins/:name/config 清空顶层字段', () => {
       'retry',
       'hosts',
     ]);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('target')?.config).toEqual(expected);
   });
 
@@ -532,7 +517,6 @@ describe('PUT /api/plugins/:name/config 请求体', () => {
     const { app, store } = silentApp({ config: { plugins: { loose: structuredClone(stored) } } });
     // 不带 schema：没有裁剪兜底，下标键会原样写进配置文件
     await registerFromDoc(app, store, definePlugin({ name: 'loose', apply() {} }));
-    await app.plugins.idle();
     const bound = app.bind({ plugins: pluginsService, hostConfig });
     const api = attachRoutes({
       plugins: bound.plugins.use,

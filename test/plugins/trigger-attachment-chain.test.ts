@@ -152,7 +152,6 @@ async function setup(opts: { speak: boolean; flow?: Record<string, unknown> }) {
   await app.plugins.register(gatewayPlugin, {});
   await app.plugins.register(flowControlPlugin, opts.flow ?? {});
   await app.plugins.register(layaPlugin, { endpoint: sidecar.url, mediaWaitMs: 30 });
-  await app.plugins.idle();
   // 激活闸：required 依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const p of plugins) {
     const state = app.plugins.getPlugin(p.name)?.state;

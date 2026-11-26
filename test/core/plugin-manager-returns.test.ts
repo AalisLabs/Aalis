@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { App, config, definePlugin, LogHub, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
 //   false = 主体不在注册表，或本次动作被状态 / 政策规则挡下；true = 其余，含幂等。
@@ -41,7 +42,6 @@ describe('register 的返回值', () => {
     expect(await app.plugins.register({ name: 'a:b', apply() {} })).toBe(false);
     expect(await app.plugins.register({ name: 'root', apply() {} })).toBe(false);
 
-    await app.plugins.idle();
     expect(app.plugins.getStatus()).toEqual([]);
     expect(JSON.parse(JSON.stringify(app.plugins.getStatus()))).toEqual([]);
 
@@ -53,7 +53,6 @@ describe('register 的返回值', () => {
   it('App.plugin 对手写缺 name 同样返回 false、不登记', async () => {
     const app = silentApp();
     expect(await app.plugin({ apply() {} } as unknown as PluginDefinition)).toBe(false);
-    await app.plugins.idle();
     expect(app.plugins.getStatus()).toEqual([]);
     await app.stop();
   });
@@ -68,7 +67,6 @@ describe('register 的返回值', () => {
     expect(await app.plugins.register(reusable, {}, '')).toBe(false);
     expect(await app.plugins.register(reusable, {}, 'constructor')).toBe(false);
     expect(await app.plugins.register(reusable, {}, 'q:second')).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('q:second')?.state).toBe('active');
     expect(app.plugins.getPlugin('')).toBeUndefined();
     expect(app.plugins.getPlugin('constructor')).toBeUndefined();
@@ -93,7 +91,6 @@ describe('register 的返回值', () => {
         apply() {},
       } as unknown as PluginDefinition),
     ).toBe(false);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('bad-uses')).toBeUndefined();
     expect(
       lines.filter(l => l.startsWith('error:') && l.includes('拒绝注册') && l.includes('不是服务描述符')),
@@ -120,7 +117,7 @@ describe('register 被拒时的日志级别', () => {
     expect(await app.plugins.register(plugin('late')), '停机中').toBe(false);
     await stopping;
 
-    const refusals = lines.filter(l => /拒绝注册|不允许多实例|已注册，跳过|停机终态/.test(l)).map(l => l.split(':')[0]);
+    const refusals = lines.filter(l => /拒绝注册|不允许多实例|已注册，跳过|停机态/.test(l)).map(l => l.split(':')[0]);
     expect(refusals).toEqual(['error', 'error', 'error', 'warn', 'debug']);
   });
 });
@@ -143,7 +140,6 @@ describe('unload 的返回值', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
 
     const first = app.plugins.unload('p'); // 卡在 onDispose 上，state 已是 'disposed'
@@ -173,7 +169,6 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
   it('被规则挡下：disabled 态的 bounce 为 false', async () => {
     const app = silentApp();
     await app.plugins.register(plugin('p'));
-    await app.plugins.idle();
     expect(await app.plugins.disable('p')).toBe(true);
     expect(await app.plugins.bounce('p'), 'disabled 态 bounce').toBe(false);
     await app.stop();
@@ -189,17 +184,15 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
       definePlugin({ name: 'p', uses: { config }, apply: ({ config }) => void seen.push(config.use.v) }),
       { v: 1 },
     );
-    await app.plugins.idle();
     expect(await app.plugins.disable('p')).toBe(true);
 
     expect(await app.plugins.updateConfig('p', { v: 2 })).toBe(true);
     expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', config: { v: 2 } });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(seen, '禁用期间不激活').toEqual([1]);
     expect(warns).toEqual([]);
 
     expect(await app.plugins.enable('p')).toBe(true);
-    await app.plugins.idle();
     expect(seen).toEqual([1, 2]);
     await app.stop();
   });
@@ -224,7 +217,6 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'error', error: 'boom' });
     expect(await app.plugins.disable('p')).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
@@ -248,7 +240,6 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const unloading = app.plugins.unload('p');
     await new Promise<void>(r => setTimeout(r, 0));

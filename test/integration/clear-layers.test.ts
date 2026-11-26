@@ -20,6 +20,7 @@ import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // /clear 按层清理（同一 App 装上持有各命名空间的插件，经 /clear 指令驱动）：
@@ -78,26 +79,23 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);
 
-  await app.pluginAll([
-    ...(backend ? [] : [{ definition: memoryInMemory }]),
-    { definition: commandsPlugin, config: {} },
-    { definition: memorySummary, config: {} },
-    {
-      definition: memoryVector,
-      config: {
-        search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
-        contextExpand: { window: 0, crossSession: true },
-        indexing: { concurrency: 1, maxQueueSize: 10 },
-        crossSessionMode: 'all',
-        recallRoles: 'all',
-      },
-    },
-    { definition: todoList, config: {} },
-    { definition: onebot, config: { connections: [] } },
-    { definition: userProfile, config: {} },
-    { definition: userRelation, config: {} },
+  await Promise.all([
+    ...(backend ? [] : [app.plugin(memoryInMemory)]),
+    app.plugin(commandsPlugin, {}),
+    app.plugin(memorySummary, {}),
+    app.plugin(memoryVector, {
+      search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
+      contextExpand: { window: 0, crossSession: true },
+      indexing: { concurrency: 1, maxQueueSize: 10 },
+      crossSessionMode: 'all',
+      recallRoles: 'all',
+    }),
+    app.plugin(todoList, {}),
+    app.plugin(onebot, { connections: [] }),
+    app.plugin(userProfile, {}),
+    app.plugin(userRelation, {}),
   ]);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   const inactive = app.plugins
     .getStatus()
     .filter(p => p.state !== 'active')
@@ -208,7 +206,7 @@ describe('/clear 按层清理', () => {
   it('卸掉 memory-vector 之后 -t vector 回不认识，列出的现有类型里没有它', async () => {
     const { app, run } = await world();
     await app.plugins.disable(memoryVector.name);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const out = await run('clear', ['vector']);
     expect(out).toMatch(/^未知清理类型：vector。可用类型：all, [^。]+。说明见 \/help clear$/);
     expect(out.split('。')[1].split(', ')).not.toContain('vector');

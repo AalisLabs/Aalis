@@ -68,7 +68,6 @@ async function setup(enabledSkills?: string[], options: { settings?: boolean } =
   } as never);
   await registerFromDoc(app, store, storageLocal);
   await registerFromDoc(app, store, skillsPlugin);
-  await app.plugins.idle();
   const service = host.services.use.get(skills);
   if (!service) throw new Error('plugin-skills 未激活');
   await service.rescan();

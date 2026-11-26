@@ -67,7 +67,6 @@ async function start(config: Record<string, unknown> = {}, opts: { storage?: Sto
   const host = app.bind({ provide, events, tools, backgroundTasks });
   if (opts.storage) host.provide.use(storage, opts.storage);
   await app.plugins.register(toolsPlugin, config);
-  await app.plugins.idle();
   const runs: Run[] = [];
   const tool: Omit<RegisteredTool, 'pluginName'> = {
     definition: {
@@ -163,7 +162,6 @@ describe('plugin-tools 的转后台接线', () => {
           }),
       }),
     );
-    await w.app.plugins.idle();
     await w.run({ runInBackground: true });
     await w.run({ runInBackground: true });
     w.runs[0].finish();

@@ -386,7 +386,7 @@ class OpenAIClient {
     const url = `${this.baseUrl}/models`;
     try {
       // 无超时会让 apply() 里的 await 在「接连接不回包」的端点上停摆到 undici 兜底,
-      // 插件按拓扑序串行卡住
+      // 插件一直停在激活中
       const timeout = AbortSignal.timeout(10_000);
       const res = await fetch(url, {
         headers: this.headers,
@@ -889,7 +889,6 @@ export default definePlugin({
   subsystem: 'llm',
   configSchema,
   reusable: true,
-  provides: [llm],
   uses,
   apply: registerModels,
 });
@@ -975,7 +974,7 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
     : [];
   lifecycle.use.signal.throwIfAborted();
   const initialIds = withCustomModels(remoteIds);
-  // 一个模型都没有时抛配置错误，原因成为实例的错误信息；否则只剩 core 的「声明 provides [llm] 但未实际注册」。
+  // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
   if (initialIds.length === 0) {
     throw configError(

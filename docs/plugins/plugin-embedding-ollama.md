@@ -13,7 +13,6 @@
 export default definePlugin({
   name: '@aalis/plugin-embedding-ollama',
   subsystem: 'embedding',
-  provides: [embedding],
   uses: {
     config,
     logger,

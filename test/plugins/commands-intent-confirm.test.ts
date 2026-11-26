@@ -48,7 +48,6 @@ async function setup({
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);
   await app.plugin(authorityPlugin);
-  await app.plugins.idle();
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);

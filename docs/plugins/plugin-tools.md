@@ -19,7 +19,6 @@ export default definePlugin({
   displayName: '工具注册表',
   subsystem: 'agent',
   configSchema,
-  provides: [tools, backgroundTasks],
   uses: {
     logger, provide, events, lifecycle, config,
     storage: optional(storage),

@@ -39,7 +39,6 @@ async function boot() {
   await app.plugins.register(cronEnginePlugin, {});
   await app.plugin(sessionManagerPlugin);
   await app.plugins.register(schedulerPlugin, { jobs: [] });
-  await app.plugins.idle();
   const toolSvc = host.services.use.get(tools);
   if (!toolSvc) throw new Error('tools 服务未注册');
   toolSvc.setExecutionGuard(async () => ({ ok: true }));

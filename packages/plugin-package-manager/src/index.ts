@@ -1,4 +1,4 @@
-import { failureText, unmetDependencies } from '@aalis/api-doctor';
+import { failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { hostConfig } from '@aalis/api-host-config';
 import { hostPaths } from '@aalis/api-host-paths';
 import { hostRestart, type RestartRollback } from '@aalis/api-host-restart';
@@ -126,32 +126,45 @@ const KIND_NAMES: Readonly<Record<NonNullable<ReturnType<typeof nonMarketKind>>,
   other: t('kindOther'),
 };
 
-/** 服务依赖者闸读的插件状态：判谁在提供、谁 required 什么，以及 pending 的目标是缺还是在等（api-doctor 的共享判据） */
-type ServiceStatus = Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'error' | 'provides' | 'uses'>;
+/** 服务依赖者闸读的插件状态：谁 required 什么，以及 pending 的目标是缺还是在等（api-doctor 的共享判据） */
+type ServiceStatus = Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'error' | 'uses'>;
+
+/** 服务依赖者闸读的服务登记：当前有提供者的服务名与各条登记的登记方（core 的 services，同 api-doctor 的 servicesBySeat） */
+type ServiceRegistry = Parameters<typeof servicesBySeat>[0];
 
 /**
- * 找出「卸载 target 会断其服务依赖」的插件：target 的某个实例正在提供或马上就提供的某服务 S 没有别的插件正在提供，且有别的
- * 插件 required 依赖 S（uses 里未包 optional）→ 这些插件会被打断。卸载连同 target 的全部实例一起卸下，所以按同名的每个实例判：算在提供的是
- * active、activating，以及 pending 而只是在等的（按 api-doctor 的共享判据不缺什么，它要的在启动，启动后就提供）；disabled、
- * error 与 pending 而缺服务的不在提供。别的提供者只算 active 与 activating（替代得是确定的）。已禁用（disabled / disposed）
- * 的依赖者不算。available 是当前有提供者的服务名（services.names()）。纯函数，便于单测。
+ * 找出「卸载 target 会断其服务依赖」的插件：target 正在提供或马上就提供的某服务 S 没有别的登记方在提供，且有别的插件 required
+ * 依赖 S（uses 里未包 optional）→ 这些插件会被打断。卸载连同 target 的全部实例一起卸下，所以按同名的每个实例判。
+ * 正在提供的看服务的登记：登记方是 target 的某个实例。马上就提供的看包清单（`declared`，按插件名问）：target 有实例在激活，
+ * 或 pending 而只是在等（按 api-doctor 的共享判据不缺什么，它要的在启动，启动后就提供）时，它声明的服务都算；disabled、error、
+ * pending 而缺服务与在运行却没登记的，它声明的不算。别的提供者只算此刻登记着的（宿主的根或别的插件实例，替代得是确定的）。
+ * 两边的登记都只认 api-doctor 的 `liveSeats` 给的登记方，与判缺同一条：已被拿下、条目还没撤回的不算。
+ * 已禁用（disabled / disposed）的依赖者不算。纯函数，便于单测。
  */
 export function findServiceDependents(
   targetName: string,
   status: ReadonlyArray<ServiceStatus>,
-  available: Iterable<string>,
+  registry: ServiceRegistry,
+  declared: (pluginName: string) => readonly string[],
 ): string[] {
-  const providing = (p: Pick<PluginStatusEntry, 'state'>) => p.state === 'active' || p.state === 'activating';
-  const unmet = unmetDependencies(status, available);
-  const live = status.filter(
+  const targets = new Set(status.filter(p => p.name === targetName).map(p => p.instanceId));
+  const providedByTarget = new Set<string>();
+  const providedByOthers = new Set<string>();
+  const bySeat = servicesBySeat(registry);
+  const live = liveSeats(status);
+  for (const [seat, counts] of bySeat) {
+    if (!live.has(seat)) continue;
+    for (const name of counts.keys()) (targets.has(seat) ? providedByTarget : providedByOthers).add(name);
+  }
+  const unmet = unmetDependencies(status, bySeat, declared);
+  const starting = status.some(
     p =>
-      p.name === targetName &&
-      (providing(p) || (p.state === 'pending' && unmet.get(p.instanceId)?.lacking.length === 0)),
+      targets.has(p.instanceId) &&
+      (p.state === 'activating' || (p.state === 'pending' && unmet.get(p.instanceId)?.lacking.length === 0)),
   );
   const dependents = new Set<string>();
-  for (const svc of new Set(live.flatMap(p => p.provides ?? []))) {
-    const otherProvider = status.some(p => p.name !== targetName && providing(p) && (p.provides ?? []).includes(svc));
-    if (otherProvider) continue; // 还有别的提供者在提供，删了不致命
+  for (const svc of new Set([...providedByTarget, ...(starting ? declared(targetName) : [])])) {
+    if (providedByOthers.has(svc)) continue; // 还有别的登记方在提供，删了不致命
     for (const p of status) {
       if (
         p.name !== targetName &&
@@ -242,8 +255,9 @@ function createService(caps: Caps): PackageManagerService {
     // 与发现驱动跳过声明了已登记插件名的包同一判据：看主实例
     isPluginRegistered: name => caps.plugins.use.getPlugin(name) !== undefined,
     pluginStatus: () => caps.plugins.use.getStatus(),
-    availableServices: () => caps.services.use.names(),
-    idle: () => caps.plugins.use.idle(),
+    services: caps.services.use,
+    // 宿主不提供插件来源、或插件来源读不到这个包的包清单时认不出它的声明，只按此刻的登记判
+    declaredProvides: name => (caps.source.present ? caps.source.use.declaredProvides(name) : undefined) ?? [],
     // 重启并交付回滚凭据：由宿主在「新实例 ready 前夭折」时消费——触发者与执行者同为宿主进程，全程内存不落盘。
     restartApp: rollback => caps.restart.use.restart({ rollback }),
     // 彻底卸载：dispose 上下文并从注册表移除。
@@ -303,6 +317,7 @@ export interface PackageManagerDeps {
   projectRoot(): string;
   /** 读文本文件；不存在或读失败返回 undefined。注入以便单测。 */
   readText(absPath: string): Promise<string | undefined>;
+  /** 让宿主重新发现插件（插件来源的 `rescan`）：返回时新登记的各自这一次初始化已落定，缺 required 服务的留在 pending */
   rescanPlugins(): Promise<string[]>;
   /**
    * 以这个插件名登记的主实例是不是经插件来源加载的（插件来源的 `loaded`）；没有登记或不是经插件来源登记的为 false。
@@ -321,13 +336,10 @@ export interface PackageManagerDeps {
   isPluginRegistered(name: string): boolean;
   /** 运行时插件状态，供服务依赖者判定（{@link findServiceDependents}）、装后回执（按主实例状态说明）与卸载时按定义 name 找全部实例。 */
   pluginStatus(): ReadonlyArray<ServiceStatus>;
-  /** 当前有提供者的服务名（`services.names()`，含宿主在根上提供的），服务依赖者判定用 */
-  availableServices(): Iterable<string>;
-  /**
-   * 等插件状态机静置（plugins 服务的 `idle()`），装后回执读状态之前调用：rescan 登记新插件时若已有重算在飞，
-   * 登记只排队、立即返回，主实例还是 pending。
-   */
-  idle(): Promise<void>;
+  /** 服务的登记（core 的 `services`，含宿主在根上提供的），服务依赖者判定用 */
+  services: ServiceRegistry;
+  /** 名为 name 的插件包在包清单里声明要提供的服务（插件来源的 `declaredProvides`），服务依赖者判定用 */
+  declaredProvides(name: string): readonly string[];
   /** 彻底卸载插件（dispose + 从注册表移除）。 */
   unloadPlugin(name: string): Promise<void>;
   /**
@@ -618,18 +630,19 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）。收尾在等本操作落定（onDrain），而 idle、卸载本插件用到的
-   * 提供者都要等这次收尾所在的计划走完：不这样两边互等。等完摘掉监听，不挂在长寿的信号上
+   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）；返回等没等到它落定。收尾在等本操作落定（onDrain）：卸载本插件
+   * 用到的提供者要等这次收尾所在的计划走完，不这样两边互等；rescan 等新登记的插件初始化落定，没有上限。等完摘掉监听，不挂在
+   * 长寿的信号上
    */
-  async function untilClosing(work: Promise<unknown>): Promise<void> {
-    if (signal.aborted) return;
+  async function untilClosing(work: Promise<unknown>): Promise<boolean> {
+    if (signal.aborted) return false;
     let stopWaiting!: () => void;
-    const aborted = new Promise<void>(resolve => {
-      stopWaiting = resolve;
+    const aborted = new Promise<boolean>(resolve => {
+      stopWaiting = () => resolve(false);
     });
     signal.addEventListener('abort', stopWaiting, { once: true });
     try {
-      await Promise.race([work, aborted]);
+      return await Promise.race([work.then(() => true), aborted]);
     } finally {
       signal.removeEventListener('abort', stopWaiting);
     }
@@ -787,7 +800,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    */
   function dependentsOf(name: string): string[] {
     if (heldByHost(name)) return [];
-    return findServiceDependents(name, deps.pluginStatus(), deps.availableServices());
+    return findServiceDependents(name, deps.pluginStatus(), deps.services, plugin => deps.declaredProvides(plugin));
   }
 
   /** 注册表里该定义的全部 instanceId；一个都没登记（包没加载上）时只整理定义 name 本身。 */
@@ -819,15 +832,16 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 「声明了插件却没被发现」正是那条静默假成功——必须报失败，否则用户看到 ok 却什么也没装上。
    * 插件名即包名。就位查的是以包名登记的主实例是不是从目标包加载的，不只看名字已登记：名字被宿主直接登记的插件占着时
    * 发现驱动跳过目标包，同样报失败并写明。就位但主实例没有激活时仍回 ok：包确实装上、已进插件列表；
-   * message 按重算落定后的状态说明——激活失败（如缺配置，改好配置即可重试）、不再等的时候还在激活、等待 required 依赖。
+   * message 按 rescan 返回时的状态说明——激活失败（如缺配置，改好配置即可重试）、还在激活（这次 rescan 没有等它，例如
+   * 它是并发的另一次扫描登记的）、等待 required 依赖、停用（配置文档里留着它的停用标记时扫描带着停用登记它）。
+   * 本激活开始关闭就不等 rescan（{@link untilClosing}），按那时的状态说明；那时目标还没登记、名字也没被宿主占着的，
+   * 扫描可能还没走到登记这一步，加载不加载得上还说不准，回 ok 并写明没等到它加载。
    */
   async function settleInstall(npmPkg: string, installedPkgJsonPath: string, where: string): Promise<InstallResult> {
     const target = stripVersion(npmPkg);
     // rescan 只当副作用用（让加载器发现新包），**不看返回值**——判据是目标自身是否就位。
-    await deps.rescanPlugins();
+    const scanned = await untilClosing(deps.rescanPlugins());
     if (deps.loaded(target)) {
-      // 回执按等完（或不再等）时读到的状态写
-      await untilClosing(deps.idle());
       const main = deps.pluginStatus().find(p => p.instanceId === target);
       const settled = (message: TextRef): InstallResult => ({ ok: true, message, plugin: target });
       switch (main?.state) {
@@ -837,13 +851,16 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
           return settled(t('installedActivating', { target }));
         case 'pending':
           return settled(t('installedPending', { target }));
+        case 'disabled':
+          return settled(t('installedDisabled', { target }));
       }
       return settled(t('installedLoaded', { target }));
     }
     const meta = await readJson(installedPkgJsonPath);
     if (!declaresPlugin(meta)) return { ok: true, message: t('installedNonPlugin', { target }) };
-    if (!deps.isPluginRegistered(target)) return { ok: false, message: t('installedNotLoaded', { where }) };
-    return { ok: false, message: t('installedNameTakenByHost', { target }) };
+    if (deps.isPluginRegistered(target)) return { ok: false, message: t('installedNameTakenByHost', { target }) };
+    if (!scanned) return { ok: true, message: t('installedNotWaited', { target }) };
+    return { ok: false, message: t('installedNotLoaded', { where }) };
   }
 
   /**
@@ -1231,7 +1248,6 @@ export default definePlugin({
   name: '@aalis/plugin-package-manager',
   displayName: t('displayName'),
   subsystem: 'system',
-  provides: [packageManager],
   uses,
   apply(caps) {
     caps.provide.use(packageManager, createService(caps), { label: 'package-manager' });

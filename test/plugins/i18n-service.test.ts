@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { isSessionSettingsError } from '../../packages/api-session-settings/src/index.js';
-import { App, definePlugin } from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, provide } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { t as pluginTexts } from '../../packages/plugin-i18n/src/texts.js';
 import {
@@ -16,6 +16,7 @@ import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin, startSettings } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-i18n 的 i18n 服务：两种读者的语言链（会话读者按会话设置的 language，宿主读者取全局层即本插件配置里的 language，
@@ -70,7 +71,7 @@ async function boot(
   else provideEvents(app);
   if (options.sessions) await app.plugin(sessionValuesPlugin(options.sessions));
   await app.plugin(i18nPlugin, options.language === undefined ? {} : { language: options.language });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   expect(app.plugins.getPlugin(I18N)?.state, 'i18n 未激活').toBe('active');
   return { app, svc: app.bind({ i18n }).i18n.use };
 }
@@ -191,30 +192,44 @@ describe('render', () => {
     const { app, svc } = await boot({ hubs: true, language: ['ja'] });
     expect(svc.render(t('hi'), host)).toBe('Hello');
     await app.plugin(packPlugin('ja', 'ja', 'こんにちは'));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(svc.render(t('hi'), host)).toBe('こんにちは');
     await app.plugins.unload('test-pack-ja');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(svc.render(t('hi'), host)).toBe('Hello');
   });
 
-  it('语言包与贡献点一致：同一轮里晚于 i18n 激活的包，后面的插件在 apply 里就用得上', async () => {
+  it('语言包与贡献点一致：一起登记时晚于 i18n 发布的包，靠它的插件在 apply 里就用得上', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
+    // 先后只靠 required 依赖排定：包要 i18n，交付之后才发布 delivered；读者要 delivered
+    const delivered = defineService<object>('test-pack-delivered');
+    const pack = definePlugin({
+      name: 'test-pack-late',
+      uses: { contributions, i18n, provide },
+      apply({ contributions, provide }) {
+        contributions.use.contribute('i18n:pack', {
+          id: 'ja',
+          language: 'ja',
+          entries: { [NS]: { hi: { text: 'こんにちは', from: fingerprint('你好') } } },
+        });
+        provide.use(delivered, {});
+      },
+    });
     let seen: string | undefined;
     const reader = definePlugin({
       name: 'test-reader',
-      uses: { i18n },
+      uses: { i18n, delivered },
       apply({ i18n }) {
         seen = i18n.use.render(t('hi'), host);
       },
     });
-    await app.pluginAll([
-      { definition: i18nPlugin, config: { language: ['ja'] } },
-      ...[packPlugin('ja', 'ja', 'こんにちは'), reader].map(definition => ({ definition })),
+    await Promise.all([
+      app.plugin(i18nPlugin, { language: ['ja'] }),
+      ...[pack, reader].map(definition => app.plugin(definition)),
     ]);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(seen).toBe('こんにちは');
   });
 
@@ -245,7 +260,7 @@ describe('render', () => {
     app.bind({ contributions }).contributions.use.contribute('i18n:pack', broken);
     await app.plugin(packPlugin('ok', 'ja', 'こんにちは'));
     await app.plugin(i18nPlugin, { language: ['ja'] });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin(i18nPlugin.name)?.state).toBe('active');
     expect(app.bind({ i18n }).i18n.use.render(t('hi'), host)).toBe('こんにちは');
   });
@@ -256,7 +271,7 @@ describe('languages', () => {
     const { app, svc } = await boot({ hubs: true });
     await app.plugin(packPlugin('ja', 'ja', 'こんにちは'));
     await app.plugin(packPlugin('greg', 'en-u-ca-gregory', 'Hello'));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(svc.languages()).toEqual([
       { tag: 'de', name: 'Deutsch' },
       { tag: 'en', name: 'English' },

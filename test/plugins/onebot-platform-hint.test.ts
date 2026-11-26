@@ -36,7 +36,6 @@ async function boot() {
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
   await app.plugin(onebotPlugin, { connections: [] });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   return host;
 }

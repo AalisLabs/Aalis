@@ -41,7 +41,6 @@ describe('插件的私有目录 storage.own', () => {
       },
     });
     await app.plugins.register(plugin, {}, instanceId);
-    await app.plugins.idle();
     if (!own) throw new Error(`${name} 未激活`);
     return own;
   }
@@ -71,7 +70,6 @@ describe('插件的私有目录 storage.own', () => {
   it('取不出单段目录名的插件名：绑定时抛错，插件激活失败', async () => {
     for (const name of ['@zz/plugin-', 'plugin-', '@zz/..', '@zz/.', 'zz/.', '..', '@zz/a/b', 'a\\b']) {
       await app.plugins.register(definePlugin({ name, uses: { storage }, apply() {} }), {});
-      await app.plugins.idle();
       const entry = app.plugins.getPlugin(name);
       expect([name, entry?.state, entry?.error]).toEqual([name, 'error', expect.stringContaining('取不出目录名')]);
     }

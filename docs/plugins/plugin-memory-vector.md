@@ -13,7 +13,6 @@
 export default definePlugin({
   name: '@aalis/plugin-memory-vector',
   subsystem: 'memory',
-  provides: [semanticMemory],
   uses: {
     vectorstore,
     embedding,

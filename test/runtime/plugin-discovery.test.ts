@@ -1,6 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
-import { App, config, definePlugin, type Logger, type PluginDefinition } from '../../packages/core/src/index.js';
+import {
+  App,
+  config,
+  definePlugin,
+  defineService,
+  type Logger,
+  lifecycle,
+  type PluginDefinition,
+  provide,
+} from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
 import {
@@ -8,9 +17,11 @@ import {
   type PluginDescriptor,
   type PluginLoader,
 } from '../../packages/runtime/src/plugin-discovery.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 宿主层的插件发现：冷启动整批交给 core（返回即收敛），热扫描不等静置、只报真正登记的、
-// 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与禁用标记取自配置文档。
+// 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
+// 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与禁用标记取自配置文档。经它登记的包声明要提供的服务按
+// 加载器交来的包清单回答。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -51,19 +62,74 @@ function gated(name: string) {
   return { definition, entered, release };
 }
 
-describe('冷启动：先全部登记、再统一激活', () => {
-  it('返回时全部发现的插件已收敛，即使登记撞上在飞 run 排队', async () => {
+describe('冷启动：全部登记，等到没有正在初始化的插件才返回', () => {
+  it('别处登记、还在初始化的插件也等它落定', async () => {
     const { app, discovery } = world();
     const g = gated('occupier');
     const occupying = app.plugin(g.definition);
     await g.entered;
     const booted = definePlugin({ name: 'booted', apply() {} });
     const loading = discovery(memoryLoader([booted])).loadAll();
-    const stateAtResolve = loading.then(() => app.plugins.getPlugin('booted')?.state);
+    const statesAtResolve = loading.then(() => ['booted', 'occupier'].map(name => app.plugins.getPlugin(name)?.state));
     await new Promise(r => setTimeout(r, 10));
     g.release();
-    expect(await stateAtResolve).toBe('active');
+    expect(await statesAtResolve).toEqual(['active', 'active']);
     await occupying;
+  });
+
+  it('靠这一批里别的插件上线的服务才起的插件，返回时也已落定', async () => {
+    const { app, discovery } = world();
+    const late = defineService<object>('pd-late');
+    // 提供者过一会儿才提供：依赖方登记时缺服务、不在它的登记里等，之后才起
+    const provider = definePlugin({
+      name: 'pd-provider',
+      uses: { provide },
+      async apply({ provide }) {
+        await new Promise(r => setTimeout(r, 10));
+        provide.use(late, {});
+      },
+    });
+    const dependent = definePlugin({
+      name: 'pd-dependent',
+      uses: { late },
+      async apply() {
+        await new Promise(r => setTimeout(r, 30));
+      },
+    });
+    await discovery(memoryLoader([dependent, provider])).loadAll();
+    expect(app.plugins.getPlugin('pd-dependent')?.state).toBe('active');
+  });
+
+  it('等着的时候开始停机：插件状态的通知不再来，停机关到根激活时返回', async () => {
+    const { app, discovery } = world();
+    const late = defineService<object>('pd-late-stop');
+    const provider = definePlugin({
+      name: 'pd-provider',
+      uses: { provide },
+      async apply({ provide }) {
+        await new Promise(r => setTimeout(r, 10));
+        provide.use(late, {});
+      },
+    });
+    // 依赖方一直初始化到被停机打断：冷启动停在等它的那一步
+    const dependent = definePlugin({
+      name: 'pd-dependent',
+      uses: { late, lifecycle },
+      apply: ({ lifecycle }) =>
+        new Promise<void>(resolve => lifecycle.use.signal.addEventListener('abort', () => resolve())),
+    });
+    let returned = false;
+    const loading = discovery(memoryLoader([dependent, provider]))
+      .loadAll()
+      .then(() => {
+        returned = true;
+      });
+    await vi.waitFor(() => expect(app.plugins.getPlugin('pd-provider')?.state).toBe('active'));
+    await new Promise(r => setTimeout(r, 10));
+    expect(returned).toBe(false);
+    await app.stop();
+    await loading;
+    expect(returned).toBe(true);
   });
 
   it('配置里的 name:suffix 实例一并登记', async () => {
@@ -126,21 +192,21 @@ describe('冷启动：先全部登记、再统一激活', () => {
 });
 
 describe('热扫描', () => {
-  it('在飞 run 占着单飞时仍立即 resolve（新插件此刻 pending，事后自愈）', async () => {
+  it('别的插件还在初始化时照常返回：新登记的已落定，别的插件不等', async () => {
     const w = world();
     const { app } = w;
     const g = gated('occupier');
     const occupying = app.plugin(g.definition);
     await g.entered;
     const discovery = w.discovery(memoryLoader([definePlugin({ name: 'scanned', apply() {} })]));
+    // 等了别的插件的话，200ms 后放行它，下面读到的就不是 activating
     const timer = setTimeout(() => g.release(), 200);
     expect(await discovery.rescan()).toEqual(['scanned']);
-    expect(app.plugins.getPlugin('scanned')?.state).toBe('pending');
+    expect(app.plugins.getPlugin('scanned')?.state).toBe('active');
+    expect(app.plugins.getPlugin('occupier')?.state).toBe('activating');
     clearTimeout(timer);
     g.release();
     await occupying;
-    await app.plugins.idle();
-    expect(app.plugins.getPlugin('scanned')?.state).toBe('active');
   });
 
   it('同样收齐配置里的后缀实例，含已注册模块新增的后缀', async () => {
@@ -149,11 +215,11 @@ describe('热扫描', () => {
     const { app, store } = w;
     const discovery = w.discovery(memoryLoader([def]));
     await discovery.rescan();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-scan:work')?.state).toBe('active');
     store.setPluginConfig('rs-scan:late', {});
     await discovery.rescan();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-scan:late')?.state).toBe('active');
   });
 
@@ -170,7 +236,7 @@ describe('热扫描', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(scanned).toEqual(['late']);
     expect(app.plugins.getPlugin('late')?.state).toBe('active');
   });
@@ -221,7 +287,7 @@ describe('热重载登记配置里的后缀实例', () => {
     store.setPluginConfig('rs-gone:x', {});
 
     await d.registerConfiguredInstances();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-hot:a')?.state).toBe('active');
     expect(app.plugins.getPlugin('rs-hot:a')?.config).toEqual({ k: 1 });
     expect(app.plugins.getPlugin('rs-hot:off')?.state).toBe('disabled');
@@ -245,12 +311,12 @@ describe('热重载登记配置里的后缀实例', () => {
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-main:a', {});
     await d.registerConfiguredInstances();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await app.plugins.unload('rs-main');
 
     store.setPluginConfig('rs-main:b', {});
     await d.registerConfiguredInstances();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('rs-main:b')?.state).toBe('active');
     expect(warns).toEqual([]);
   });
@@ -263,7 +329,7 @@ describe('热重载登记配置里的后缀实例', () => {
     const d = discovery(memoryLoader([]));
     store.setPluginConfig('rs-ver:a', {});
     await d.registerConfiguredInstances();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     // 换代码走 unload + register：rs-ver:a 仍是旧定义；rs-ver:c 以旧定义登记在主实例之后，
     // 注册表里主实例前后都有旧定义，按先到或后到取都会拿到 v1
     await app.plugins.unload('rs-ver');
@@ -422,7 +488,7 @@ describe('插件名即包名', () => {
     const { loader, imports } = entries([['zz-host', 'mem', copy('pkg')]]);
     const discovery = w.discovery(loader);
     expect(await discovery.rescan()).toEqual([]);
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(imports.size).toBe(0);
     expect(w.app.plugins.getPlugin('zz-host:2')?.state).toBe('active');
     expect(ran).toEqual(['host', 'host']);
@@ -447,7 +513,7 @@ describe('插件名即包名', () => {
     await discovery.loadAll();
     w.store.setPluginConfig('zz-loaded:2', {});
     expect(await discovery.rescan()).toEqual([]);
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(version, '热扫描没有再导入').toBe(1);
     expect(w.app.plugins.getPlugin('zz-loaded:2')?.state).toBe('active');
     expect(ran).toEqual([1, 1]);
@@ -493,5 +559,77 @@ describe('插件名即包名', () => {
     expect(discovery.loaded('zz-unloaded')).toBe(false);
     expect(await discovery.rescan()).toEqual(['zz-unloaded']);
     expect(discovery.loaded('zz-unloaded')).toBe(true);
+  });
+});
+
+describe('包清单声明要提供的服务', () => {
+  /** 带包清单的条目：provides 写在 aalis.service.provides */
+  const manifested = (name: string, provides: string[]): PluginDescriptor => ({
+    name,
+    source: 'mem',
+    manifest: { name, aalis: { service: { provides } } },
+  });
+
+  it('经本来源登记的包按它的包清单回答（停用的也一样），后缀实例的插件名问到同一份；回答不重新发现，改返回值不影响下一次', async () => {
+    const w = world({ plugins: { 'zz-decl:2': {} }, disabledPlugins: ['zz-decl'] });
+    let discovered = 0;
+    const discovery = w.discovery({
+      async discover() {
+        discovered++;
+        return [manifested('zz-decl', ['zz-a', 'zz-b'])];
+      },
+      async load() {
+        return definePlugin({ name: 'zz-decl', reusable: true, apply() {} });
+      },
+    });
+    await discovery.loadAll();
+    expect(w.app.plugins.getPlugin('zz-decl')?.state).toBe('disabled');
+    expect(w.app.plugins.getPlugin('zz-decl:2')?.state).toBe('active');
+    const declared = discovery.declaredProvides('zz-decl');
+    expect(declared).toEqual(['zz-a', 'zz-b']);
+    declared?.push('zz-c');
+    expect(discovery.declaredProvides('zz-decl')).toEqual(['zz-a', 'zz-b']);
+    expect(discovered).toBe(1);
+  });
+
+  it('经本来源登记、包清单没有声明或描述符不带包清单：为空；名字由宿主直接登记、来源里没有这个包：读不到包清单', async () => {
+    const w = world();
+    await w.app.plugin(definePlugin({ name: 'zz-hosted', apply() {} }));
+    const discovery = w.discovery({
+      async discover() {
+        return [
+          { name: 'zz-plain', source: 'mem', manifest: { name: 'zz-plain' } },
+          { name: 'zz-bare', source: 'mem' },
+          manifested('zz-hosted', ['zz-a']),
+        ];
+      },
+      async load(desc) {
+        return definePlugin({ name: desc.name, apply() {} });
+      },
+    });
+    await discovery.loadAll();
+    for (const name of ['zz-plain', 'zz-bare']) expect(discovery.declaredProvides(name), name).toEqual([]);
+    for (const name of ['zz-hosted', 'zz-absent']) expect(discovery.declaredProvides(name), name).toBeUndefined();
+  });
+
+  it('同模块的实例全部卸载之后读不到包清单；装了新版的包、重扫之后读到新包清单', async () => {
+    const w = world({ plugins: { 'zz-swap:2': {} } });
+    let provides = ['zz-old'];
+    const discovery = w.discovery({
+      async discover() {
+        return [manifested('zz-swap', provides)];
+      },
+      async load() {
+        return definePlugin({ name: 'zz-swap', reusable: true, apply() {} });
+      },
+    });
+    await discovery.loadAll();
+    await w.app.plugins.unload('zz-swap');
+    expect(discovery.declaredProvides('zz-swap'), '主实例卸载了，后缀实例还在册').toEqual(['zz-old']);
+    await w.app.plugins.unload('zz-swap:2');
+    expect(discovery.declaredProvides('zz-swap')).toBeUndefined();
+    provides = ['zz-new'];
+    expect(await discovery.rescan()).toEqual(['zz-swap']);
+    expect(discovery.declaredProvides('zz-swap')).toEqual(['zz-new']);
   });
 });

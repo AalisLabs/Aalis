@@ -50,7 +50,6 @@ export default definePlugin({
   name: '@aalis/plugin-cron-engine',
   displayName: t('displayName'),
   subsystem: 'scheduler',
-  provides: [cronEngine],
   uses,
   apply(caps) {
     startEngine(caps);

@@ -225,7 +225,7 @@ describe('右侧面板与会话头', () => {
           return { items: ROWS };
         },
       },
-      { '/api/plugins': { plugins: [pluginRow('zz-sessions', { provides: [SESSION_PROTOCOL] })] } },
+      { '/api/plugins': { plugins: [pluginRow('zz-sessions', { providing: { [SESSION_PROTOCOL]: 1 } })] } },
     );
     const alert = await panel().findByRole('alert');
     expect(alert.textContent).toContain('设置没取到：设置读不出');

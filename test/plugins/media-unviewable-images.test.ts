@@ -148,7 +148,6 @@ describe('没有能看图的模型', () => {
     await registerHubs(app);
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     const host = app.bind({ provide, messageArchive });
     const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
     host.provide.use(storage, { listRoots: () => [dataRoot] } as unknown as StorageService);
@@ -305,7 +304,6 @@ async function bootWithDoctor() {
   host.provide.use(storage, store);
   await app.plugins.register(doctorPlugin, {});
   await app.plugins.register(mediaPlugin, {});
-  await app.plugins.idle();
   if (app.plugins.getPlugin(mediaPlugin.name)?.state !== 'active') throw new Error('plugin-media 没有激活');
   const service = host.services.use.get(doctor) as DoctorService;
   const check = async (): Promise<CheckResult | undefined> =>
@@ -327,7 +325,6 @@ describe('doctor 的「识图」项', () => {
     await app.plugins.register(
       definePlugin({
         name: 'eyes',
-        provides: [llm],
         uses: { provide },
         apply({ provide }) {
           provide.use(llm, seer(), { entryId: 'eyes/seer' });
@@ -335,7 +332,6 @@ describe('doctor 的「识图」项', () => {
       }),
       {},
     );
-    await app.plugins.idle();
     expect(toSource(await check())).toMatchObject({
       id: 'media.vision',
       level: 'ok',

@@ -32,7 +32,6 @@ async function world() {
   await app.plugins.register(storageLocal, {});
   await app.plugins.register(personaPlugin, {});
   await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', keepSessions: 0 });
-  await app.plugins.idle();
   const inactive = app.plugins
     .getStatus()
     .filter(p => p.state !== 'active')

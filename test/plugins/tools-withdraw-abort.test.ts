@@ -42,7 +42,6 @@ describe('普通工具调用随撤回登记中止', () => {
       },
     });
     await app.plugins.register(owner, {});
-    await app.plugins.idle();
 
     const pending = host.tools.use.execute('zz_plain', {}, toolRequest({ sessionId: 'zz-session' }));
     await expect.poll(() => signals.length).toBe(1);

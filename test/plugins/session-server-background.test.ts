@@ -25,6 +25,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { client } from '../fixtures/session-client.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务的后台任务：登记表投影成协议的形状（background/list），background/watch 之后的推送（开始、结束、停止与删除
@@ -91,7 +92,6 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.idle();
   const host = app.bind({ provide, events, hooks, tools, backgroundTasks, sessionManager, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map()));
 
@@ -117,7 +117,6 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   if (registry) await app.plugin(toolsPlugin, {});
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
   for (const name of [sessionManagerPlugin.name, sessionServerPlugin.name, ...(registry ? [toolsPlugin.name] : [])]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -521,14 +520,13 @@ async function setupWithAgent(responses: ChatResponse[]) {
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   const host = app.bind({ provide, tools, backgroundTasks, agent, sessionManager, sessionProtocol, memory });
   host.provide.use(storage, memoryStorage(new Map()));
   const runs: Run[] = [];
   registerBackgroundTool(host, runs);
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   const sm = host.sessionManager.use;
   const s = await sm.createSession({ name: 'S' });
   await sm.updateSessionTitle(s.id, 'S');

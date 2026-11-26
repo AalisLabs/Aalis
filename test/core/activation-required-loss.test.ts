@@ -11,6 +11,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const dependency = defineService<{ value: number }>('activation-required-loss');
 // apply 解构的绑定会遮住描述符；恢复提供者仍使用契约描述符。
@@ -45,7 +46,7 @@ afterEach(async () => {
 });
 
 describe('初始化期间 required 依赖消失', () => {
-  it('撤回失败激活的登记、等真实资源清理后留 pending；依赖恢复重新 apply', async () => {
+  it('被拿下的那次激活先撤回登记、等真实资源清理后留 pending；依赖恢复重新 apply', async () => {
     const { app, host } = world();
     const entered = deferred();
     const applyGate = deferred();
@@ -60,7 +61,6 @@ describe('初始化期间 required 依赖消失', () => {
       definePlugin({
         name: 'consumer',
         uses: { dependency, provide, lifecycle },
-        provides: [owned],
         async apply({ dependency, provide, lifecycle }) {
           const attempt = ++applies;
           live.add(attempt);
@@ -83,11 +83,11 @@ describe('初始化期间 required 依赖消失', () => {
     off();
     applyGate.resolve();
     await cleanupEntered.promise;
-    expect(host.services.use.get(owned.name), '登记先撤回，不能暴露失败激活').toBeUndefined();
+    expect(host.services.use.get(owned.name), '登记先撤回，不能暴露被拿下的激活').toBeUndefined();
     expect([...live], '资源清理正在等待真实完成').toEqual([1]);
     cleanupGate.resolve();
     await registering;
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(consumer(app).state).toBe('pending');
     expect(activationOf(app, 'consumer')).toBeUndefined();
     expect(consumer(app).error).toBeUndefined();
@@ -95,7 +95,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect([...live]).toEqual([]);
 
     host.provide.use(dependency, { value: 2 });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(consumer(app).state).toBe('active');
     expect(applies).toBe(2);
     expect(host.services.use.get(owned.name)).toEqual({ attempt: 2 });
@@ -130,7 +130,7 @@ describe('初始化期间 required 依赖消失', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(consumer(app).state).toBe('active');
     expect(applies).toBe(2);
     expect(trace).toEqual(['apply:1', 'cleanup:1', 'apply:2']);
@@ -170,7 +170,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect(activationOf(app, 'consumer')).toBeDefined();
     cleanupGate.resolve();
     await registering;
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(consumer(app).state).toBe('active');
     expect(trace).toEqual(['apply:1', 'cleanup:1', 'apply:2']);
   });
@@ -212,11 +212,11 @@ describe('初始化期间 required 依赖消失', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(consumer(app).state).toBe('error');
     expect(activationOf(app, 'consumer')).toBeUndefined();
     host.provide.use(dependency, { value: 2 });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(consumer(app).state).toBe('error');
     expect(applies).toBe(1);
   });
@@ -243,7 +243,7 @@ describe('初始化期间 required 依赖消失', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(applies).toBe(2);
     expect(consumer(app).state).toBe('error');
     expect(activationOf(app, 'consumer')).toBeUndefined();
@@ -269,7 +269,7 @@ describe('初始化期间 required 依赖消失', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(attempts).toBe(31);
     expect(consumer(app).state).toBe('active');
     expect([consumer(app).error, consumer(app).failure]).toEqual([undefined, undefined]);
@@ -305,7 +305,7 @@ describe('初始化期间 required 依赖消失', () => {
     const managing = action === 'stop' ? app.stop() : app.plugins[action]('consumer');
     gate.resolve();
     await Promise.all([registering, managing]);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(applies).toBe(1);
     expect(cleaned).toBe(1);
     if (action === 'unload') expect(app.plugins.getPlugin('consumer')).toBeUndefined();

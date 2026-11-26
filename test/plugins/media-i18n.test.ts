@@ -21,6 +21,7 @@ import { i18nSection, renderIn } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 媒体识别给人看的出口按读者的语言：没有能看图的识别模型时诊断项的说明与修法、/clear 清描述缓存失败的回执（网关按房间的
@@ -77,11 +78,10 @@ async function setup(language: string) {
   host.provide.use(processService, {} as never);
   host.provide.use(storage, STORAGE as never);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   const plugins = [mediaPlugin, sessionManagerPlugin, sessionSettingsPlugin, gatewayPlugin, commandsPlugin, i18nPlugin];
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

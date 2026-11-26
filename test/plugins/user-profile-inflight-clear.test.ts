@@ -87,7 +87,6 @@ async function setup(config: Record<string, unknown>, reply: unknown) {
   const cmd = captureCommands();
   host.provide.use(commands, cmd.service);
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('memory 服务未就绪');
   const mem = host.memory.use;
   await app.plugins.register(userProfile, {
@@ -95,7 +94,6 @@ async function setup(config: Record<string, unknown>, reply: unknown) {
     relationIncrementWitness: 0,
     ...config,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   const inbound = (userId: string) =>
     host.events.use.emit('inbound:message:archived', {

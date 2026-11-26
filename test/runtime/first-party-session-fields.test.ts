@@ -106,7 +106,6 @@ describe('第一方插件的按会话字段不进运行态配置', () => {
       });
       try {
         await registerFromDoc(app, store, probe);
-        await app.plugins.idle();
       } finally {
         await app.stop();
       }

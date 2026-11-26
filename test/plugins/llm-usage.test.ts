@@ -62,7 +62,6 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
   };
   const provider = definePlugin({
     name: 'fake-llm',
-    provides: [llm],
     uses: { provide, events },
     apply({ provide, events }) {
       provide.use(llm, metered(model, events.use), { entryId: 'fake-llm/m' });
@@ -83,7 +82,6 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
   app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
   await app.plugin(provider, {});
   await app.plugin(consumer, {});
-  await app.plugins.idle();
   if (!bound) throw new Error('consumer 没有激活');
   return { bound, seen, usages };
 }
@@ -198,7 +196,6 @@ describe('第一方服务商登记的模型都记账', () => {
     app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
     await app.plugin(plugin, config);
     await app.plugin(consumer, {});
-    await app.plugins.idle();
     await bound?.use.chat({ messages: [{ role: 'user', content: '在吗' }], purpose: '对话', sessionId: 's1' });
     expect(usages).toEqual([
       expect.objectContaining({

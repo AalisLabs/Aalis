@@ -48,7 +48,6 @@ async function extractWith(extractionModel: Record<string, unknown>): Promise<st
     commandsEnabled: false,
     extractionModel,
   });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
   await host.memory.use.saveMessage(SESSION, {
     role: 'user',

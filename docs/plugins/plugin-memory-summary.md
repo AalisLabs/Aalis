@@ -14,7 +14,6 @@ LLM 驱动的全量压缩：会话的用量到了自动压缩线、或会话条�
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-memory-summary',
-  provides: [compression],
   uses: {
     memory,
     llm,

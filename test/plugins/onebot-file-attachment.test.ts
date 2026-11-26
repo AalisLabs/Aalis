@@ -326,7 +326,6 @@ async function boot(
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...opts.config,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   if (opts.gateway) {
     if (opts.sessions !== false) {
@@ -344,7 +343,6 @@ async function boot(
       principalOf: (turn: OriginTurn) => principalKind(turn, isOwner),
     } as never);
     await app.plugins.register(gatewayPlugin);
-    await app.plugins.idle();
   }
   const toolHandlers = new Map<string, ToolHandler>();
   if (opts.imageSender) {
@@ -356,7 +354,6 @@ async function boot(
       registerGroup: () => () => {},
     } as never);
     await app.plugins.register(imageSenderPlugin);
-    await app.plugins.idle();
     if (app.plugins.getPlugin(imageSenderPlugin.name)?.state !== 'active') throw new Error('image-sender 未激活');
   }
   const selfInfo = protocol === 'v11' ? 'get_login_info' : 'get_self_info';

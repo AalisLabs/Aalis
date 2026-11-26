@@ -37,7 +37,6 @@ describe('plugin-asr-openai: 请求必须带超时', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await app.plugin(asrOpenai, config);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(asrOpenai.name)?.state, '插件必须真的激活').toBe('active');
     return app;
   }

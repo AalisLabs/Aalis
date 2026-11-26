@@ -13,6 +13,7 @@ import processLocal from '../../packages/plugin-process-local/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { OfflineRenderer } from '../../packages/util-chromium/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 动图路径真机 E2E：draw 的渲染计划经离线渲染库逐帧（真 Chromium）+ 真 ffmpeg 编码。
@@ -93,7 +94,7 @@ describe('draw 动画（真浏览器 + 真 ffmpeg）', () => {
       ],
     });
     await app.plugin(processLocal);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     files = app.bind({ storage }).storage.use;
   });
 
@@ -152,7 +153,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       const storage2 = app2.bind({ storage }).storage.use;
       const captured = provideCapturingTools(app2);
       await app2.plugin(drawPlugin, { idleShutdownSec: 0 });
-      await app2.plugins.idle();
+      await pluginsSettled(app2);
 
       const spinAlongPath =
         '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="120" fill="#111"/>' +
@@ -193,7 +194,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       await app4.plugin(processLocal);
       const captured = provideCapturingTools(app4);
       await app4.plugin(drawPlugin, { idleShutdownSec: 0 });
-      await app4.plugins.idle();
+      await pluginsSettled(app4);
       const out = JSON.parse(
         await captured.draw_animation(
           {
@@ -228,7 +229,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       const storage5 = app5.bind({ storage }).storage.use;
       const captured = provideCapturingTools(app5);
       await app5.plugin(drawPlugin, { idleShutdownSec: 0, scale: 2 });
-      await app5.plugins.idle();
+      await pluginsSettled(app5);
       const out = JSON.parse(
         await captured.draw_image(
           { source: '<div style="height:37px;background:#123">卡片</div>', width: 150 },
@@ -255,7 +256,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       await app3.plugin(processLocal);
       const captured = provideCapturingTools(app3);
       await app3.plugin(drawPlugin, { maxSourceKB: 1, idleShutdownSec: 0 }); // 1KB 上限
-      await app3.plugins.idle();
+      await pluginsSettled(app3);
       const big = `<svg viewBox="0 0 10 10">${'<rect/>'.repeat(500)}</svg>`; // 远超 1KB
       const out = JSON.parse(await captured.draw_image({ source: big }, { sessionId: 'onebot:t:group:1' }));
       expect(out.error).toMatch(/超过大小上限/);

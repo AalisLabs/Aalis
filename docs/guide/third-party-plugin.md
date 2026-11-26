@@ -86,7 +86,6 @@ class MyModelHandle implements LLMModel { /* ... */ }
 
 export default definePlugin({
   name: '@your-scope/plugin-my-llm',
-  provides: [llm],
   uses: { provide, lifecycle },
   apply({ provide, lifecycle }) {
     provide.use(llm, new MyModelHandle(), {
@@ -206,7 +205,7 @@ apply({ lifecycle }) {
 | 监听事件 | `uses: { events }`，`events.use.on(…)`（`@aalis/api-events` 的描述符） |
 | 给人看的文字按读者语言显示 | 写 `src/texts.ts`（`@aalis/schema-i18n` 的 `defineTexts`），声明里用 `t()`，见 [多语言：给人看的文字](./i18n.md) |
 
-这些登记方法内部已处理「服务晚上线或换人时重挂」，登记不用先看 `present`。插件加载采用单遍式，无需关心依赖顺序；若还要在方法里 **读** hub（如 `tools.use.execute`），或希望激活闸清晰，把对应描述符写成 required（不要 `optional()`）；optional 依赖调读方法前先看 `present`。
+这些登记方法内部已处理「服务晚上线或换人时重挂」，登记不用先看 `present`。各插件在它 required 的服务有人发布之后起，与登记的先后无关；若还要在方法里 **读** hub（如 `tools.use.execute`），或希望激活闸清晰，把对应描述符写成 required（不要 `optional()`）；optional 依赖调读方法前先看 `present`。
 
 ## 5.1 类型从哪里 import；依赖怎么归类
 

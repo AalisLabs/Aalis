@@ -14,7 +14,6 @@ export default definePlugin({
   name: '@aalis/plugin-contributions',
   displayName: '贡献点',
   subsystem: 'core',
-  provides: [contributions],
   uses: { provide },
   apply({ provide }) { /* 见源码 */ },
 });

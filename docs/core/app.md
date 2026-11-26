@@ -13,7 +13,7 @@ const app = new App({ logLevel: 'info' });
 ```
 
 core 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
-宿主把插件定义连同各实例的配置与禁用标记经 `app.plugin` / `app.pluginAll` 交进来。重启也是宿主的事：core 没有重启的概念，宿主以 `host-restart` 服务提供（见 [api-host-restart](../api/api-host-restart.md)）。
+宿主把插件定义连同各实例的配置与禁用标记经 `app.plugin` 交进来。重启也是宿主的事：core 没有重启的概念，宿主以 `host-restart` 服务提供（见 [api-host-restart](../api/api-host-restart.md)）。
 Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](config.md)。
 
 `AppOptions` 的字段全部可选：
@@ -59,9 +59,10 @@ life.use.onDispose(() => log.use.info('已停止'));
 
 单飞：重入返回同一 Promise。现序：
 
-1. 插件管理进入停机终态（内部的 beginShutdown，不在 `app.plugins` 的公开面上）：置停机态，把根激活与全部插件激活冻进一张计划（之后六个管理动作一律返回 false，排队中与新来的重算都不再跑；对这些激活的 `disposeAsync` 汇入该计划）。已静置时仍须先冻闸——`idle()` 会让出一轮微任务，同轮排队的 bounce 否则会在置位前过闸、留下 pending 幽灵。冻完后，`apply` 尚未完成的插件立即收到 `lifecycle.use.signal` 的 abort。这一步做完才记「正在停止...」：日志回调里发起的管理动作同样被拒，这些插件的取消监听器记的日志排在它之前
-2. `plugins.idle()`：排干在飞的 bounce / unload recompute；重算不再等已 abort 的激活
-3. 执行已冻的停机计划（内部的 stopAll）：逐项 drain / close，根激活也在这张计划里，返回时都已关完
+1. 插件管理进入停机态：把还没被拿下的插件激活的状态写成 `disposed`，与根激活排进停机计划（之后六个管理动作一律返回 false，也不再起新的激活）。排好后，`apply` 尚未完成的插件立即收到 `lifecycle.use.signal` 的 abort
+2. 执行停机计划：逐项 drain / close；停机之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的激活不改状态，计划等它们关完
+
+「正在停止...」在第 1 步做完、第 2 步的第一项开始之后记：日志回调里发起的管理动作一样被拒。
 
 清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
 
@@ -74,13 +75,9 @@ life.use.onDispose(() => log.use.info('已停止'));
 - `config` 原样生效：core 不合并默认值，也不读配置文档。入参会被拷贝（纯对象与普通数组逐层拷开，危险键 `__proto__` / `constructor` / `prototype` 跳过），调用方之后改它不影响实例；`Date`、`Map`、类实例等非纯对象按引用透传，调用方与插件都不要就地改它们。默认值回填是宿主政策：runtime 的 `withPluginConfigSync` 在登记前把 schema 派生默认值深合并进文档。
 - `options.disabled` 为 `true` 时以禁用态登记、不激活，之后经 `plugins.enable` 启用。core 不读禁用名单，由宿主按配置文档传入。
 
-resolve 语义 = 登记完成 + 尽力即时激活。有在飞 recompute 或管理动作的挂起段时本次请求排队，resolve 时激活可能尚未发生。需要「激活已落定」则 `await app.plugins.idle()`（不得在插件 apply / onDrain / onDispose 内）。`apply` 不返回的激活没有时限，本方法与 `idle()` 一直等着，见 [插件管理](plugin.md) 的「激活没有时限」。
+登记当场生效；随后的那次评估里它的 required 服务都有没在关的提供者的，起一次激活，本方法等这次激活落定（激活成功；或初始化失败、已开始回滚，不等回滚关完；或 `apply` 还没返回就被拿下）才 resolve，不等别的插件。那次评估里条件没成立的留在 `pending`、不等，之后条件成立时自己起。`apply` 不返回的激活没有时限，本方法一直等着，直到它被拿下，见 [插件管理](plugin.md) 的「激活没有时限」。
 
-### `app.pluginAll(items)`
-
-批量注册。条目为 `{ definition, config?, instanceId?, disabled? }`，各字段同 `app.plugin` 的参数；返回值与 `items` 逐项对应，口径同 `app.plugin`，单项校验失败只拒该项。
-
-整批同步登记后只重算一次：这次重算按 required 依赖的拓扑序逐个尝试激活，依赖方排在首个声明提供（`provides`）它 required 服务的插件之后；这种先后关系成环时，环上的插件与沿这种关系排在它们之后的插件排在其余插件之后，彼此按登记序。其余声明提供者不参与排序：依赖方激活时挂到此刻在场的提供者里选中的那一家，更优先的到了之后它的调用改打到新选中的那一家。同时就绪的插件按登记序激活。宿主的冷启动与热扫描都走这里。resolve 语义同 `app.plugin`。
+要登记多个就连着调 `app.plugin`（如 `await Promise.all([app.plugin(a), app.plugin(b)])`）：它们各自起，互不相干的同时初始化；required 的服务由另一个插件提供、而那个插件还没发布它的，留在 `pending`，等它发布之后再起，与登记的先后无关。
 
 ## 基础指令
 
@@ -102,8 +99,8 @@ App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-
 
 插件发现、配置文档与配置同步都属**宿主政策**。Node 宿主 `@aalis/runtime` 提供：
 
-- `createPluginDiscovery(app, loader, store)`：`loadAll()` 在冷启动时发现并导入全部插件，按配置存储取各实例的配置（解析密钥引用后）与禁用标记（含配置键里的 `name:suffix` 实例），整批交给 `app.pluginAll`，返回时已静置；`rescan()` 热扫描新出现的插件，返回本次新登记的主实例名，不等静置；`registerConfiguredInstances()` 只登记配置里尚未注册的 `name:suffix` 实例，供配置热重载调用。`loaded(name)` 回以 `name` 登记的主实例是不是经本驱动登记的。`startAalis` 把 `rescan` 与 `loaded` 作为 `plugin-source` 服务独占提供在根上（契约 `@aalis/api-plugin-source`），市场与 WebUI 经 `optional(pluginSource)` 调用。
+- `createPluginDiscovery(app, loader, store)`：`loadAll()` 在冷启动时发现并导入全部插件，按配置存储取各实例的配置（解析密钥引用后）与禁用标记（含配置键里的 `name:suffix` 实例），逐个交给 `app.plugin`，返回时没有正在初始化的插件，靠别的插件在初始化里发布的服务才起的也都起来过了；`rescan()` 热扫描新出现的插件，返回本次新登记的主实例名；`registerConfiguredInstances()` 只登记配置里尚未注册的 `name:suffix` 实例，供配置热重载调用。`loaded(name)` 回以 `name` 登记的主实例是不是经本驱动登记的；`declaredProvides(name)` 回这个包的包清单声明要提供的服务（主实例不在时看同一个包在册的后缀实例），没有在册的实例、或它不是经本驱动登记的回 `undefined`。`startAalis` 把 `rescan`、`loaded` 与 `declaredProvides` 作为 `plugin-source` 服务独占提供在根上（契约 `@aalis/api-plugin-source`），市场与 WebUI 经 `optional(pluginSource)` 调用。
 - `createConfigStore` / `installHostConfig`：配置文档与 `host-config` 服务，见 [运行态与配置文档](config.md)。
 - config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`startAalis` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
 
-core 只持有机制：各实例的运行配置与禁用态、`app.pluginAll`、`updateConfig`。不经 runtime 的嵌入式宿主需要时用这些公开 API 自行编排。
+core 只持有机制：各实例的运行配置与禁用态、`app.plugin`、`updateConfig`。不经 runtime 的嵌入式宿主需要时用这些公开 API 自行编排。

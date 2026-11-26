@@ -52,7 +52,6 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   if (opts.noContributions) {
     provideEvents(app);
     await app.plugin(hooksPlugin);
-    await app.plugins.idle();
   } else {
     await registerHubs(app);
   }
@@ -65,9 +64,8 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   for (const definition of opts.probes ?? []) await app.plugin(definition);
   if (opts.draw) await app.plugin(drawPlugin, {});
   await app.plugin(commandsPlugin, {});
-  await app.plugins.idle();
   const registry = host.commands.use as unknown as CommandRegistry;
-  expect(registry.get('clear'), '内置指令随 plugin-commands 激活登记，idle() 之后已在').toBeDefined();
+  expect(registry.get('clear'), '内置指令随 plugin-commands 激活登记，登记返回时已在').toBeDefined();
   const guardCalls: string[] = [];
   registry.setExecutionGuard(async ctx => {
     guardCalls.push(ctx.name);

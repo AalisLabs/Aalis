@@ -163,7 +163,6 @@ async function boot(
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...(opts.forward ? { forward: opts.forward } : {}),
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   if (opts.fileReader && app.plugins.getPlugin(fileReaderPlugin.name)?.state !== 'active') {
     throw new Error('文件读取未激活');

@@ -34,7 +34,6 @@ async function setup(config: Record<string, unknown> = {}) {
   // 这里只需一个占位 provider 让插件能激活（不联网、不调真模型）。
   host.provide.use(llm, { chat: async () => ({ content: '' }) } as never);
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('memory 服务未就绪');
   // 读取计数代理：透传原实现，只记 getMetadata/listMetadata 调用次数。改提供者交出的实例本身：业务句柄是转发句柄，
   // 在它上面改方法落不到提供者；插件经句柄每次调用都读到实例上的属性，覆盖原型方法即全程生效。
@@ -51,7 +50,6 @@ async function setup(config: Record<string, unknown> = {}) {
     return rawListMetadata(namespace);
   };
   await app.plugins.register(userProfile, config);
-  await app.plugins.idle();
   // 没激活时不登记贡献，「不注入」类断言会空转变绿
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   return { host, memory, reads };

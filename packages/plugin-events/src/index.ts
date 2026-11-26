@@ -66,7 +66,6 @@ export default definePlugin({
   name: '@aalis/plugin-events',
   displayName: t('displayName'),
   subsystem: 'core',
-  provides: [events],
   uses: { provide, logger },
   apply({ provide, logger }) {
     provide.use(events, new Bus(logger.use));

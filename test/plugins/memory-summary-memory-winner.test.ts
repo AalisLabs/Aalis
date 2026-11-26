@@ -9,6 +9,7 @@ import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { endTurn } from '../fixtures/memory-summary.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次摘要只认开头取到的 memory 实例。
@@ -105,7 +106,6 @@ async function setup(first: StubMemory, model: LLMModel) {
   host.provide.use(memory, first as unknown as MemoryService);
   host.provide.use(llm, model);
   await app.plugin(memorySummary);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
   return { app, host };
 }
@@ -115,7 +115,7 @@ type Booted = Awaited<ReturnType<typeof setup>>;
 async function switchWinnerMidway({ app, host }: Booted, gated: ReturnType<typeof gatedLLM>, second: StubMemory) {
   await gated.calledOnce;
   host.provide.use(memory, second as unknown as MemoryService, { priority: 10, entryId: 'memory-b' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   gated.release();
 }
 

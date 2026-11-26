@@ -189,7 +189,6 @@ describe('PluginEntry.error 的因果链摘要', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('failing');
     expect(entry?.state).toBe('error');
     return { error: entry?.error, errors };
@@ -327,7 +326,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
       apply() {},
     } as unknown as PluginDefinition;
     await expect(app.plugins.register(definition)).resolves.toBe(false);
-    expect(errors).toEqual(['插件定义校验失败，拒绝注册: {}']);
+    expect(errors).toEqual(['插件的定义、实例 id 或登记选项无效，拒绝注册: {}']);
   });
 });
 

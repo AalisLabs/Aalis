@@ -12,7 +12,6 @@ OpenAI 兼容接口的 LLM 提供者：为每个可用模型实现一个 `LLMMod
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-llm-openai',
-  provides: [llm],
   uses: {
     config,
     logger,

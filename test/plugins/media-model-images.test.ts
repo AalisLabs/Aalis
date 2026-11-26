@@ -92,7 +92,6 @@ describe('agent:llm:before 中间件：describe 模式也必须过形态闸', ()
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await app.plugin(media, { vision: { delivery: 'describe' } });
-    await app.plugins.idle();
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 
     const data = {
@@ -120,7 +119,6 @@ describe('agent:llm:before 中间件：describe 模式也必须过形态闸', ()
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await app.plugin(media, { vision: { delivery: 'describe' } });
-    await app.plugins.idle();
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 
     const data = {

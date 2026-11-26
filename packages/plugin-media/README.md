@@ -12,7 +12,7 @@ pnpm add @aalis/plugin-media
 
 `definePlugin` 默认导出：
 
-- provides：`media`
+- 提供：`media`
 - uses：`logger`、`config`、`lifecycle`、`events`、`hooks`、`provide`、`proc`（`process`）、`storage`；可选 `llm`、`agent`、`asr`、`tools`、`memory`、`sessionManager`（`session-manager`）、`authority`、`doctor`
 
 ## 文档

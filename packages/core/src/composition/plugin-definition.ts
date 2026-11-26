@@ -1,8 +1,8 @@
 // ============================================================
 // plugin-definition.ts — 插件定义与挂载
 //
-// 插件是一份定义：名字、用到的能力（uses）、提供的服务、元数据，以及拿到各服务选择层后的 apply。
-// 调度器挂载时：写入这次激活的配置 → 按 uses 装配选择层 → 调 apply。
+// 插件是一份定义：名字、用到的能力（uses）、元数据，以及拿到各服务选择层后的 apply。
+// 每次激活：写入这次激活的配置 → 按 uses 装配选择层 → 调 apply。
 // ============================================================
 
 import {
@@ -12,7 +12,6 @@ import {
   dependencies,
   isOptional,
   isOwnDescriptor,
-  type ServiceDescriptor,
   type Uses,
 } from './descriptors.js';
 import { isPlainConfigObject, isUnsafeConfigKey } from '../infrastructure/config-values.js';
@@ -43,12 +42,6 @@ export interface PluginDefinition<U = {}> extends PluginMeta {
    * 可选依赖包一层 optional()。没有默认注入：apply 只收到这里声明的各项。uses 说明依赖什么，不是授权边界。
    */
   uses?: U;
-  /**
-   * 本插件提供的服务（激活后按本次激活实际登记的条目校验确已提供）。以任何逻辑身份登记的条目
-   * （含以 `entryId` 登记的）都计入本插件；别的激活登记的同 id 条目不算。
-   */
-  // biome-ignore lint/suspicious/noExplicitAny: 描述符泛型只作推导载体
-  provides?: ServiceDescriptor<any, any>[];
   /**
    * 允许同一份定义以不同配置多次注册（`name:suffix`），每个实例有独立的激活、配置与 id。
    * 默认 false：同一份定义只能注册一次。适合多实例的有 LLM / embedding / 平台适配器、存储后端等。
@@ -114,17 +107,14 @@ export interface DefinitionSpec {
   readonly deps: readonly Dep[];
   /** 参与激活闸的服务名 */
   readonly required: readonly string[];
-  /** 声明提供的服务名；没有声明 provides 时为 undefined */
-  readonly provides: readonly string[] | undefined;
 }
 
 /**
- * 校验一份定义并返回取定的那份：name 合法，uses 为纯对象且每一项都是本份 core 造的描述符（手写的对象不收），apply 是函数，
- * provides 给了就是数组、元素都是描述符。
+ * 校验一份定义并返回取定的那份：name 合法，uses 为纯对象且每一项都是本份 core 造的描述符（手写的对象不收），apply 是函数。
  * 每个字段只读一次（getter 只执行一次），校验的与取定的是同一次读到的值
  */
 export function validateDefinition(definition: PluginDefinition): DefinitionSpec {
-  const { name, displayName, reusable, apply, uses = {}, provides } = definition;
+  const { name, displayName, reusable, apply, uses = {} } = definition;
   assertValidPluginName(name);
   if (!isPlainConfigObject(uses)) {
     throw new Error(`插件 "${name}" 的 uses 必须是纯对象（不能是数组或原始值）`);
@@ -145,20 +135,8 @@ export function validateDefinition(definition: PluginDefinition): DefinitionSpec
   if (typeof apply !== 'function') {
     throw new Error(`插件 "${name}" 的 apply 必须是函数`);
   }
-  // 空串可遍历、又是假值，不拦的话两头都放过去，到激活核对 provides 时才出错
-  if (provides !== undefined && !Array.isArray(provides)) {
-    throw new Error(`插件 "${name}" 的 provides 必须是数组`);
-  }
-  const provided: string[] = [];
-  for (const item of provides ?? []) {
-    assertOwnCopy(item, `插件 "${name}" 的 provides 元素`);
-    if (!isOwnDescriptor(item)) {
-      throw new Error(`插件 "${name}" 的 provides 含有不是描述符的元素（${String(item)}）`);
-    }
-    provided.push(item.name);
-  }
   const required = deps.filter(dep => dep.kind === 'required').map(dep => dep.service);
-  return { name, displayName, reusable, apply, uses: copy, deps, required, provides: provides && provided };
+  return { name, displayName, reusable, apply, uses: copy, deps, required };
 }
 
 /**

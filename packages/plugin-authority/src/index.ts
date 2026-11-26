@@ -45,7 +45,6 @@ export default definePlugin({
   name: '@aalis/plugin-authority',
   displayName: t('displayName'),
   subsystem: 'authority',
-  provides: [authorityService],
   uses,
   apply: run,
 });

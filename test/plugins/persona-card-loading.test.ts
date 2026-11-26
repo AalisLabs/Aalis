@@ -15,10 +15,10 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // persona 从 storage 载入角色卡：
-//   1. 冷启动同批登记时 persona 排在 storage-local 前面（按字母序加载的实际顺序）：apply 时读不到卡，
+//   1. 冷启动时 persona 与 storage-local 连着登记、各自起，storage-local 做完真实 I/O 才发布存储：apply 时读不到卡，
 //      先用内置默认；主卡完全靠跟随 storage 的首扫（refresh → reloadPrimaryCardFromCache）载入。
 //      这一步回归时人设会静默退回内置的 Aalis，其它用例都让 storage 先上线，照样全绿。
-//      storage 先上线时，激活完各张卡都已载入。
+//      storage 先上线（storage-local 初始化完才登记 persona）时，激活完各张卡都已载入。
 //   2. 非主卡的 outputFormat 缓存曾按显示名写入、按文件名删除：同名的两张卡共用先解析的那份格式，
 //      热改非主卡的 outputFormat 要重启才生效（此时 outputFormatPrompt 已是新文本，两边对不上）。
 //      现按卡对象缓存，重扫换入新卡对象后旧缓存自然失效。
@@ -85,8 +85,8 @@ describe('persona 角色卡载入（真 storage-local）', () => {
   );
 
   /**
-   * storageFirst=false 时 persona 排在 storage-local 前面同批登记；传 logHub 时收 logLevel（缺省 warn）及以上的日志；
-   * config 并进人设插件的配置
+   * storageFirst=true 时等 storage-local 初始化完再登记 persona；false 时 persona 排在 storage-local 前面连着登记；
+   * 传 logHub 时收 logLevel（缺省 warn）及以上的日志；config 并进人设插件的配置
    */
   async function boot(
     storageFirst: boolean,
@@ -107,12 +107,13 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     };
     app = new App({ logLevel: logHub ? logLevel : 'error', logHub });
     provideHostPaths(app, base);
-    await app.pluginAll([
-      ...HUB_PLUGINS.map(definition => ({ definition })),
-      { definition: sessionValuesPlugin(SESSIONS) },
-      ...(storageFirst ? [storageEntry, personaEntry] : [personaEntry, storageEntry]),
+    await Promise.all([
+      ...HUB_PLUGINS.map(definition => app.plugin(definition)),
+      app.plugin(sessionValuesPlugin(SESSIONS)),
+      ...(storageFirst ? [] : [app.plugin(personaEntry.definition, personaEntry.config)]),
+      app.plugin(storageEntry.definition, storageEntry.config),
     ]);
-    await app.plugins.idle();
+    if (storageFirst) await app.plugin(personaEntry.definition, personaEntry.config);
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');
     return getService();
   }
@@ -128,7 +129,7 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('persona 先于 storage-local 同批登记：storage 上线后首扫载入主卡', async () => {
+  it('persona 先于 storage-local 连着登记：storage 上线后首扫载入主卡', async () => {
     writeCard('default.yaml', 'name: 探针主卡\ndescription: d\nprompt: 主卡正文\n');
     const logHub = new LogHub();
     const logs: LogEntry[] = [];

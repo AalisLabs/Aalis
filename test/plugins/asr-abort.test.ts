@@ -73,7 +73,6 @@ async function boot(plugin: PluginDefinition, config: Record<string, unknown>, h
     readFile: async () => '转写文本',
   } as never);
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   if (!host.asr.present) throw new Error(`${plugin.name} 没有注册 asr`);
   return { service: host.asr.use as ASRService, execs, disable: () => app.plugins.disable(plugin.name) };
 }

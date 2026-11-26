@@ -68,7 +68,6 @@ const runsFile = () => join(base, 'state', 'workflow-runs.json');
 const approvalsDouble = (requests: ApprovalRequest[]) =>
   definePlugin({
     name: 'zz-wf-approvals',
-    provides: [approvals],
     uses: { provide },
     apply({ provide }) {
       provide.use(approvals, {
@@ -157,7 +156,6 @@ async function boot({
     },
   });
   await app.plugin(workflowPlugin, {});
-  await app.plugins.idle();
   for (const p of [storageLocalPlugin, toolsPlugin, cronEnginePlugin, authorityPlugin, workflowPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);

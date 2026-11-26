@@ -12,8 +12,6 @@ export default defineLocale<Source>()({
   unprovidedVia: '{path} → no installed plugin provides {service}',
   cycle: 'waiting on each other in a cycle: {instances, list}',
   cycleVia: '{path} → waiting on each other in a cycle: {instances, list}',
-  providesNotRegistered:
-    'Declares that it provides {services, list}, but had not registered them when activation finished',
   exclusiveConflict: 'Service {service} is registered exclusively; no other provider can be added',
   unavailable: 'Service {service} has no provider right now',
   unavailableFrom: 'Provider {provider} of service {service} is not available right now',

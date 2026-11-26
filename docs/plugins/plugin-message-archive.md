@@ -27,7 +27,6 @@ export default definePlugin({
   name: '@aalis/plugin-message-archive',
   displayName: '消息归档',
   subsystem: 'message',
-  provides: [messageArchive],
   uses: {
     memory,
     media: optional(media),

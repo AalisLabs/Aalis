@@ -43,6 +43,8 @@ const SOURCE = {
   seeLogs: '详见日志',
   installedActivating: '已安装 {target}，仍在激活，结果以插件列表为准',
   installedPending: '已安装 {target}，尚未激活，正在等待 required 依赖满足',
+  installedDisabled: '已安装 {target}，但它处于停用状态，启用后才会激活',
+  installedNotWaited: '已安装 {target}，包管理正在停用，没等到它加载，结果以插件列表为准',
   installedLoaded: '已安装并加载：{target}',
   installedNotLoaded:
     '已装到 {where}，但它声明为插件却未被加载——请检查其 keywords、入口导出，以及定义的 name 是否与包名相同',

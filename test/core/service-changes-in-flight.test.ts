@@ -13,27 +13,32 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const svcA = defineService<unknown>('qsc-a');
 const svcB = defineService<unknown>('qsc-b');
 const svcNever = defineService<unknown>('qsc-never');
+// busy 还卡着时断言结局，才分得出变化不等它就处理。卡在初始化里时等不到「没有正在初始化的插件」：断言之前只让出一轮
+// 宏任务，只绕微任务的评估与关闭在这之前都已做完
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-describe('排队的服务下线变化', () => {
+describe('别的插件初始化或关闭期间的服务下线变化', () => {
   let app: App;
   let host: {
     provide: ServiceSelection<Provide>;
     services: ServiceSelection<Services>;
   };
   let releases: Array<() => void>;
+  /** busy 还卡着时的状态：卡在初始化里是 activating，被停用、卡在 onDispose 里是 disabled */
+  const stuck = { activation: 'activating', disposal: 'disabled' } as const;
 
-  beforeEach(async () => {
+  beforeEach(() => {
     releases = [];
     app = new App({
       logLevel: 'error',
       logHub: new LogHub(),
     });
     host = app.bind({ provide, services });
-    await app.plugins.idle();
   });
 
   afterEach(async () => {
@@ -65,7 +70,6 @@ describe('排队的服务下线变化', () => {
     let done: Promise<unknown> = registering;
     if (phase === 'disposal') {
       await registering;
-      await app.plugins.idle();
       expect(app.plugins.getPlugin('busy')?.state).toBe('active');
       done = app.plugins.disable('busy');
     }
@@ -89,7 +93,6 @@ describe('排队的服务下线变化', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(name)?.state).toBe('active');
     return state;
   }
@@ -109,7 +112,6 @@ describe('排队的服务下线变化', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(name)?.state).toBe('active');
     return state;
   }
@@ -130,29 +132,30 @@ describe('排队的服务下线变化', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(name)?.state).toBe('active');
     return state;
   }
 
-  it.each(['activation', 'disposal'] as const)('%s 占用期间的 required 下线仍被消化（转 pending）', async phase => {
+  it.each([
+    'activation',
+    'disposal',
+  ] as const)('别的插件 %s 期间的 required 下线照样处理（转 pending）', async phase => {
     const resource = { alive: true };
     const remove = host.provide.use(svcA, resource);
     const state = await requiredA('consumer');
-    const busy = await pause(phase);
+    await pause(phase);
 
     remove();
-    busy.release();
-    await busy.done;
-    await app.plugins.idle();
+    await tick();
 
+    expect(app.plugins.getPlugin('busy')?.state).toBe(stuck[phase]);
     expect(state.applies).toBe(1);
     expect(state.disposes).toBe(1);
     expect(state.values).toEqual([[true]]);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
   });
 
-  it('合并多个下线服务与多次重算请求，只停用命中的 required 消费者一次', async () => {
+  it('同一个同步段里几个服务下线、另一个服务上线：只停用 required 下线服务的消费者，各一次', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const both = await requiredBoth('both');
@@ -184,18 +187,16 @@ describe('排队的服务下线变化', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('unrelated')?.state).toBe('active');
     expect(app.plugins.getPlugin('lazy')?.state).toBe('active');
-    const busy = await pause('activation');
+    await pause('activation');
 
     removeA();
     removeB();
     host.provide.use(svcNever, {});
-    busy.release();
-    await busy.done;
-    await app.plugins.idle();
+    await tick();
 
+    expect(app.plugins.getPlugin('busy')?.state).toBe('activating');
     for (const state of [both, onlyA, onlyB]) {
       expect(state.applies).toBe(1);
       expect(state.disposes).toBe(1);
@@ -207,31 +208,35 @@ describe('排队的服务下线变化', () => {
     expect(lazy).toEqual({ applies: 1, disposes: 0 });
   });
 
-  it('队列消费前服务已恢复，容器现态为真相——required 消费者不拆', async () => {
-    const remove = host.provide.use(svcA, { version: 1 });
+  it('同一个同步段里一个服务下线又恢复、另一个下线：只停用 required 后者的消费者', async () => {
+    const removeA = host.provide.use(svcA, { version: 1 });
+    const removeB = host.provide.use(svcB, {});
     const state = await requiredA('consumer');
-    const busy = await pause('activation');
+    const onlyB = await requiredB('only-b');
+    await pause('activation');
 
-    remove();
+    removeA();
     const replacement = { version: 2 };
     host.provide.use(svcA, replacement);
-    busy.release();
-    await busy.done;
-    await app.plugins.idle();
+    removeB();
+    await tick();
 
+    expect(app.plugins.getPlugin('busy')?.state).toBe('activating');
     expect(host.services.use.get(svcA)).toBe(replacement);
     expect(state.applies).toBe(1);
     expect(state.disposes).toBe(0);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
+    // 同一个同步段里另一个服务的下线照样处理：上面的「不拆」是这一段的变化处理过之后的结局
+    expect(onlyB.disposes).toBe(1);
+    expect(app.plugins.getPlugin('only-b')?.state).toBe('pending');
   });
 
   it.each([
     'activation',
     'disposal',
-  ] as const)('%s 期间新登记的 required 消费者只在最新服务状态下首次激活', async phase => {
+  ] as const)('%s 期间新登记的 required 消费者不等它、当场激活；服务随后下线，它收尾回到 pending', async phase => {
     const remove = host.provide.use(svcA, {});
-    await app.plugins.idle();
-    const busy = await pause(phase);
+    await pause(phase);
     const values: unknown[] = [];
     let disposes = 0;
     await app.plugin(
@@ -246,31 +251,29 @@ describe('排队的服务下线变化', () => {
         },
       }),
     );
+    expect(app.plugins.getPlugin('new-consumer')?.state).toBe('active');
     remove();
-    busy.release();
-    await busy.done;
-    await app.plugins.idle();
+    await tick();
 
-    // 登记时服务还在，但排队消化时已经没有——首次激活不得对着过期「在场」发生
+    expect(app.plugins.getPlugin('busy')?.state).toBe(stuck[phase]);
     expect(app.plugins.getPlugin('new-consumer')?.state).toBe('pending');
-    expect(values).toEqual([]);
-    expect(disposes).toBe(0);
+    expect(values).toEqual([true]);
+    expect(disposes).toBe(1);
   });
 
-  it('批次内有的服务恢复、有的仍缺失，仍识别后者的 required 消费者', async () => {
+  it('同一个同步段里两个服务下线、其中一个又恢复：required 另一个的消费者照样停用', async () => {
     const removeA = host.provide.use(svcA, {});
     const removeB = host.provide.use(svcB, {});
     const state = await requiredBoth('consumer');
-    const busy = await pause('activation');
+    await pause('activation');
 
     removeA();
     removeB();
     const replacement = {};
     host.provide.use(svcA, replacement);
-    busy.release();
-    await busy.done;
-    await app.plugins.idle();
+    await tick();
 
+    expect(app.plugins.getPlugin('busy')?.state).toBe('activating');
     expect(state.applies).toBe(1);
     expect(state.disposes).toBe(1);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
@@ -278,8 +281,11 @@ describe('排队的服务下线变化', () => {
     expect(host.services.use.get(svcB)).toBeUndefined();
   });
 
-  it.each(['activation', 'disposal'] as const)('%s 期间 shutdown 优先于已排队的普通变化', async phase => {
-    // optional 下线在新契约里本不会拆消费者；这里要钉的是：占用期间排进来的
+  it.each([
+    'activation',
+    'disposal',
+  ] as const)('别的插件 %s 期间普通变化之后紧接着停机：消费者只随停机关一次', async phase => {
+    // optional 下线不拆消费者；这里要测的是：别的插件初始化或关闭期间的
     // 普通变化不得在停机之外再拆一次。消费者保持 active 直到 shutdown 成批关掉。
     const remove = host.provide.use(svcA, {});
     const state = { applies: 0, disposes: 0 };
@@ -295,7 +301,6 @@ describe('排队的服务下线变化', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     const busy = await pause(phase);
 
@@ -311,7 +316,7 @@ describe('排队的服务下线变化', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('disposed');
   });
 
-  it('idle 等待排队变化引起的异步清理和重新激活', async () => {
+  it('required 下线、清理没完时服务又上线：清理完之后才重新激活', async () => {
     const remove = host.provide.use(svcA, {});
     const entered = deferred();
     const cleanup = deferred();
@@ -322,21 +327,15 @@ describe('排队的服务下线变化', () => {
         await cleanup.promise;
       },
     });
-    const busy = await pause('activation');
     remove();
-    let settled = false;
-    const idle = app.plugins.idle().then(() => {
-      settled = true;
-    });
-    busy.release();
-
-    expect(await Promise.race([entered.promise.then(() => 'cleanup'), idle.then(() => 'idle')])).toBe('cleanup');
-    expect(settled).toBe(false);
-    expect(state.applies).toBe(1);
+    await entered.promise;
     host.provide.use(svcA, { restored: true });
+    await pluginsSettled(app);
+    // 旧激活还没关完：服务回来了也不起新的
+    expect(state.applies).toBe(1);
+    expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
     cleanup.resolve();
-    await idle;
-    await busy.done;
+    await pluginsSettled(app);
     expect(state.applies).toBe(2);
     expect(state.disposes).toBe(1);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
@@ -360,7 +359,7 @@ describe('排队的服务下线变化', () => {
     await entered.promise;
     removeB();
     cleanup.resolve();
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect(both.applies).toBe(1);
     expect(both.disposes).toBe(1);

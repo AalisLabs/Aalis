@@ -56,7 +56,6 @@ describe('向量化提供者的模型下拉', () => {
       baseUrl: `${openai.url}/v1`,
       model: 'zz-openai-a',
     });
-    await app.plugins.idle();
 
     expect(modelField(embeddingOllama).dynamicOptions).toBe('embedding-ollama');
     expect(modelField(embeddingOpenai).dynamicOptions).toBe('embedding-openai');
@@ -102,7 +101,6 @@ describe('向量化提供者的 baseUrl 带查询串或片段：读配置时报�
     apps.push(app);
     await registerHubs(app);
     await app.plugins.register(plugin, { ...extra, baseUrl });
-    await app.plugins.idle();
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
@@ -141,7 +139,6 @@ describe('向量化提供者取模型列表随停用中止', () => {
     await registerHubs(app);
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}${suffix}`;
     await app.plugins.register(plugin, { ...extra, baseUrl, model: 'zz-model' });
-    await app.plugins.idle();
     const source = app
       .bind({ contributions })
       .contributions.use.collect('webui:options')

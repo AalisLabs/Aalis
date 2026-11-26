@@ -31,7 +31,6 @@ describe('/tools', () => {
     host.provide.use(storage, memoryStorage().service as never);
     await app.plugin(commandsPlugin, {});
     await app.plugin(toolSystem);
-    await app.plugins.idle();
 
     const cmd = host.commands.use.getAll().find(c => c.name === 'tools');
     if (!cmd?.handler) throw new Error('/tools 未注册');

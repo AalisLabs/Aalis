@@ -385,7 +385,6 @@ export default definePlugin({
   name: '@aalis/plugin-process-local',
   displayName: t('displayName'),
   subsystem: 'system',
-  provides: [processService],
   // storage 只被 makeTempDir 用到，缺席时其余方法照常可用：声明为可选，不拦激活。
   uses: { provide, lifecycle, logger, storage: optional(storage) },
   apply(caps) {

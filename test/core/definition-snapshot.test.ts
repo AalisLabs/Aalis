@@ -9,9 +9,10 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 定义在登记时取定：core 用到的字段（name、displayName、reusable、apply、uses、provides）当场读一次，之后各处读这一份。
-// 登记后再改定义对象不生效；读字段、拷配置、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
+// 定义在登记时取定：core 用到的字段（name、displayName、reusable、apply、uses）当场读一次，之后各处读这一份。
+// 登记后再改定义对象不生效；读选项、读字段、拷配置、派生子日志器这些会执行外部代码的步骤都在查重之前，查重与写入之间不再执行外部代码。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -39,33 +40,28 @@ describe('定义登记时取定', () => {
       displayName: counted('displayName', '计数'),
       reusable: counted('reusable', false),
       uses: counted('uses', { lifecycle }),
-      provides: counted('provides', []),
       apply: counted('apply', () => {}),
     });
     await app.plugins.register(definition);
-    await app.plugins.idle();
     app.plugins.getStatus();
     await app.plugins.bounce('counted');
-    await app.plugins.idle();
     app.plugins.getStatus();
     expect(app.plugins.getPlugin('counted')?.state).toBe('active');
-    expect(reads).toEqual({ name: 1, displayName: 1, reusable: 1, uses: 1, provides: 1, apply: 1 });
+    expect(reads).toEqual({ name: 1, displayName: 1, reusable: 1, uses: 1, apply: 1 });
   });
 
-  it('定义校验不过（uses、provides 里有不是描述符的项）：各字段同样只读一次', async () => {
+  it('定义校验不过（uses 里有不是描述符的项）：各字段同样只读一次', async () => {
     const app = makeApp();
-    for (const extra of [{ uses: { bad: 1 } }, { provides: [1] }]) {
-      let reads = 0;
-      const definition = Object.defineProperty({ apply() {}, ...extra }, 'name', {
-        get() {
-          reads++;
-          return 'bad-def';
-        },
-        enumerable: true,
-      }) as unknown as PluginDefinition;
-      expect(await app.plugins.register(definition)).toBe(false);
-      expect(reads).toBe(1);
-    }
+    let reads = 0;
+    const definition = Object.defineProperty({ apply() {}, uses: { bad: 1 } }, 'name', {
+      get() {
+        reads++;
+        return 'bad-def';
+      },
+      enumerable: true,
+    }) as unknown as PluginDefinition;
+    expect(await app.plugins.register(definition)).toBe(false);
+    expect(reads).toBe(1);
   });
 
   it('登记后就地往 uses 里加一项、把其中一项换成指向别的服务的包装：激活仍按登记时那份', async () => {
@@ -87,7 +83,6 @@ describe('定义登记时取定', () => {
     uses.extra = b;
     uses.dep = optional(b);
     await app.plugins.enable('inplace');
-    await app.plugins.idle();
     expect(seen).toEqual([['dep'], 'a']);
   });
 
@@ -106,12 +101,10 @@ describe('定义登记时取定', () => {
     const withdraw = app.bind({ provide }).provide.use(real, { v: 1 });
     const consumer = definePlugin({ name: 'needs-real', uses: { real }, apply() {} });
     await app.plugin(consumer);
-    await app.plugins.idle();
     (consumer as { uses?: object }).uses = { ghost: defineService('snapshot-ghost') };
     withdraw();
-    await app.plugins.idle();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(infos.find(line => line.includes('不可用，停用插件: needs-real'))).toContain('依赖 "snapshot-real" 不可用');
+    await pluginsSettled(app);
+    expect(infos.find(line => line.includes('插件回到等待: needs-real'))).toContain('依赖 "snapshot-real" 不可用');
   });
 
   it('apply 以登记的定义对象作 this 调用', async () => {
@@ -124,14 +117,11 @@ describe('定义登记时取定', () => {
       },
     } as PluginDefinition;
     await app.plugin(definition);
-    await app.plugins.idle();
     expect(seen).toBe(definition);
   });
 
-  it('reusable 的 getter 抛错：批量登记只拒这一条，其余照常登记并激活', async () => {
+  it('reusable 的 getter 抛错：登记返回 false、不抛，不进注册表', async () => {
     const app = makeApp();
-    let applied = 0;
-    const good = definePlugin({ name: 'good', apply: () => void applied++ });
     const weird = {
       name: 'weird',
       apply() {},
@@ -139,50 +129,8 @@ describe('定义登记时取定', () => {
         throw new Error('reusable boom');
       },
     } as PluginDefinition;
-    const results = await app.pluginAll([{ definition: good }, { definition: weird, instanceId: 'weird:1' }]);
-    await app.plugins.idle();
-    expect(results).toEqual([true, false]);
-    expect(applied).toBe(1);
-    expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual(['good:active']);
-  });
-
-  it('登记项本身读不出（为 null、字段的 getter 抛错）：批量登记只拒这一条，其余照常登记并激活', async () => {
-    const app = makeApp();
-    let applied = 0;
-    const good = definePlugin({ name: 'good', apply: () => void applied++ });
-    const throwing = {
-      definition: definePlugin({ name: 'other', apply() {} }),
-      get config(): Record<string, unknown> {
-        throw new Error('item boom');
-      },
-    };
-    const results = await app.pluginAll([{ definition: good }, null as never, throwing]);
-    await app.plugins.idle();
-    expect(results).toEqual([true, false, false]);
-    expect(applied).toBe(1);
-    expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual(['good:active']);
-  });
-
-  it('登记项的字段在原型链上或是 class 的 getter：照样读到，各只读一次', async () => {
-    const app = makeApp();
-    const inherited = Object.assign(Object.create({ disabled: true }), {
-      definition: definePlugin({ name: 'inherited', apply() {} }),
-    });
-    let reads = 0;
-    class Item {
-      get definition(): PluginDefinition {
-        reads++;
-        return definePlugin({ name: 'getter', apply() {} });
-      }
-    }
-    const results = await app.pluginAll([inherited, new Item()]);
-    await app.plugins.idle();
-    expect(results).toEqual([true, true]);
-    expect(reads).toBe(1);
-    expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual([
-      'inherited:disabled',
-      'getter:active',
-    ]);
+    expect(await app.plugin(weird, undefined, 'weird:1')).toBe(false);
+    expect(app.plugins.getStatus()).toEqual([]);
   });
 
   // 手写的定义对象（不经 definePlugin，那里另读一次）：登记时只读一次
@@ -198,7 +146,6 @@ describe('定义登记时取定', () => {
       },
     };
     await app.plugins.register({ name: 'getter-uses', uses, apply() {} } as PluginDefinition);
-    await app.plugins.idle();
     expect(reads).toBe(1);
     expect(app.plugins.getStatus()[0]).toMatchObject({
       state: 'pending',
@@ -206,13 +153,12 @@ describe('定义登记时取定', () => {
     });
   });
 
-  it('登记项的 disabled 只认 true：1 这类真值不算，照常激活', async () => {
+  it('登记选项 disabled 只认 true：1 这类真值不算，照常激活', async () => {
     const app = makeApp();
-    const results = await app.pluginAll([
-      { definition: definePlugin({ name: 'truthy', apply() {} }), disabled: 1 as unknown as boolean },
-    ]);
-    await app.plugins.idle();
-    expect(results).toEqual([true]);
+    const result = await app.plugin(definePlugin({ name: 'truthy', apply() {} }), undefined, undefined, {
+      disabled: 1 as unknown as boolean,
+    });
+    expect(result).toBe(true);
     expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual(['truthy:active']);
   });
 
@@ -227,42 +173,35 @@ describe('定义登记时取定', () => {
         return true;
       },
     } as PluginDefinition;
-    expect(await app.pluginAll([{ definition, instanceId: 'multi:1' }])).toEqual([true]);
-    await app.plugins.idle();
+    expect(await app.plugin(definition, undefined, 'multi:1')).toBe(true);
     expect(app.plugins.getPlugin('multi:1')?.state).toBe('active');
   });
 
-  it('改查状态交出的 uses 与 provides 碰不到注册表：再查照旧，重启照常激活', async () => {
+  it('改查状态交出的 uses 碰不到注册表：再查照旧，重启照常激活', async () => {
     const app = makeApp();
     const svc = defineService<{ v: number }>('snapshot-provided');
     await app.plugin(
       definePlugin({
         name: 'stat',
         uses: { provide },
-        provides: [svc],
         apply: ({ provide }) => void provide.use(svc, { v: 1 }),
       }),
     );
-    await app.plugins.idle();
     const before = structuredClone(app.plugins.getStatus());
     const [handed] = app.plugins.getStatus();
     (handed.uses[0] as { kind: string }).kind = 'optional';
-    handed.provides?.push('snapshot-extra');
     expect(app.plugins.getStatus()).toEqual(before);
     await app.plugins.bounce('stat');
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('stat')?.state).toBe('active');
   });
 
   it('配置的 getter 在拷贝时重入登记同一 id：只登记、只启动一份', async () => {
     const app = makeApp();
-    await app.plugins.idle();
     const svc = defineService<{ gen: number }>('snapshot-dup');
     let gen = 0;
     const definition = definePlugin({
       name: 'dup',
       uses: { provide },
-      provides: [svc],
       apply({ provide }) {
         provide.use(svc, { gen: ++gen });
       },
@@ -275,10 +214,44 @@ describe('定义登记时取定', () => {
       },
     };
     const outer = await app.plugin(definition, config);
-    await app.plugins.idle();
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('dup')?.config).toEqual({ mode: 'inner' });
+  });
+
+  it('登记选项的 getter 在读取时重入登记同一 id：只登记、只启动一份', async () => {
+    const app = makeApp();
+    const svc = defineService<{ gen: number }>('snapshot-dup-options');
+    let gen = 0;
+    const definition = definePlugin({
+      name: 'dup-options',
+      uses: { provide },
+      apply({ provide }) {
+        provide.use(svc, { gen: ++gen });
+      },
+    });
+    let inner: Promise<boolean> | undefined;
+    const options = {
+      get disabled() {
+        inner ??= app.plugin(definition, { mode: 'inner' });
+        return false;
+      },
+    };
+    const outer = await app.plugin(definition, { mode: 'outer' }, undefined, options);
+    expect([outer, await inner]).toEqual([false, true]);
+    expect(gen).toBe(1);
+    expect(app.plugins.getPlugin('dup-options')?.config).toEqual({ mode: 'inner' });
+  });
+
+  it('登记选项的 getter 抛错：登记返回 false、不抛，不进注册表', async () => {
+    const app = makeApp();
+    const options = {
+      get disabled(): never {
+        throw new Error('选项读取失败');
+      },
+    };
+    expect(await app.plugin(definePlugin({ name: 'odd-options', apply() {} }), {}, undefined, options)).toBe(false);
+    expect(app.plugins.getStatus()).toEqual([]);
   });
 
   it('宿主日志器的 child 在派生子日志器时重入登记同一 id：只登记、只启动一份', async () => {
@@ -287,7 +260,6 @@ describe('定义登记时取定', () => {
     const definition = definePlugin({
       name: 'dup-child',
       uses: { provide },
-      provides: [svc],
       apply({ provide }) {
         provide.use(svc, { gen: ++gen });
       },
@@ -311,9 +283,7 @@ describe('定义登记时取定', () => {
     };
     const app = new App({ logger });
     apps.push(app);
-    await app.plugins.idle();
     const outer = await app.plugin(definition, { mode: 'outer' });
-    await app.plugins.idle();
     expect([outer, await inner]).toEqual([false, true]);
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('dup-child')?.config).toEqual({ mode: 'inner' });
@@ -334,7 +304,6 @@ describe('定义登记时取定', () => {
     };
     const app = new App({ logger });
     apps.push(app);
-    await app.plugins.idle();
     expect(await app.plugin(definePlugin({ name: 'late', apply() {} }))).toBe(false);
     await stopping;
     expect(app.plugins.getStatus()).toEqual([]);

@@ -22,8 +22,8 @@ export type { SelectionBasis, ServiceInfo, ServiceView } from './primitives/serv
 // ----- 编排层：应用骨架与插件管理 -----
 export { App, type AppOptions } from './orchestration/app.js';
 export { appService, pluginsService } from './orchestration/host-services.js';
-export type { PluginRegistration } from './orchestration/plugin.js';
 
+// ----- 内置能力 -----
 export {
   config,
   type LifecycleCap,

@@ -26,7 +26,6 @@ async function start(roots: unknown) {
   apps.push(app);
   provideHostPaths(app, home);
   await app.plugin(storageLocal, { roots });
-  await app.plugins.idle();
   return app.plugins.getStatus().find(p => p.instanceId === storageLocal.name);
 }
 
@@ -58,7 +57,6 @@ describe('plugin-storage-local roots 配置', () => {
     apps.push(app);
     provideHostPaths(app, home);
     await app.plugin(storageLocal, { roots: [{ name: 'bad/name', path: '/private/canary', readable: true }] });
-    await app.plugins.idle();
     // 用户根一个都不剩时照常激活（插件自己的数据在内部根里），只告警缺了文件工具的工作根
     expect(app.plugins.getPlugin(storageLocal.name)?.state).toBe('active');
     expect(warnings.some(w => w.includes('没有可用的用户根'))).toBe(true);
@@ -76,7 +74,6 @@ describe('plugin-storage-local roots 配置', () => {
       const workspace = join(real, 'zz-workspace');
       app.bind({ provide }).provide.use(hostPaths, { ...derivePaths(real, real), workspace }, { exclusive: true });
       await app.plugin(storageLocal, config);
-      await app.plugins.idle();
       return { local: app.bind({ storage }).storage.use, workspace, real };
     }
 

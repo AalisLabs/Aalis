@@ -316,7 +316,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'embedding',
   configSchema,
-  provides: [vectorstore],
   uses,
   async apply({ storage, provide, config, logger, lifecycle }) {
     const cfg: LanceDBConfig = parseConfig(configSchema, config.use, logger.use);

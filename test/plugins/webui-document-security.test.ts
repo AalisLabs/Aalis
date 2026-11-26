@@ -38,14 +38,16 @@ describe('WebUI 的文档级安全', () => {
     provideEvents(app);
     provideHostPaths(app, base);
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dist });
-    await app.pluginAll([
-      { definition: storageLocalPlugin, config: {} },
-      {
-        definition: webuiServerPlugin,
-        config: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-      },
+    await Promise.all([
+      app.plugin(storageLocalPlugin, {}),
+      app.plugin(webuiServerPlugin, {
+        port,
+        host: '127.0.0.1',
+        autoOpen: false,
+        tokenMode: 'fixed',
+        fixedToken: TOKEN,
+      }),
     ]);
-    await app.plugins.idle();
     await waitListening(port);
   });
 

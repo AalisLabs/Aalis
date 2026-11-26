@@ -44,6 +44,7 @@ import { recordRoom } from '../fixtures/rooms.js';
 import { CLIENT, client, type Frame } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { ALL, fieldsPlugin } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话协议的出口按全局默认层的语言渲染文字对象（读者是 owner 自己，握手不带语言与时区，时间按服务进程的时区）；i18n 是
@@ -139,7 +140,6 @@ const adapterPlugin = (name: string, prefix: string, reusable = false) =>
     name,
     displayName: t('adapter'),
     reusable,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, {
@@ -240,7 +240,7 @@ async function setup({
   const settings = fieldsPlugin('@zz/session-i18n-settings', SCHEMA, TONE_ACTUAL).definition;
   await registerFromDoc(app, store, settings);
   if (withI18n) await registerFromDoc(app, store, i18nPlugin);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const name of [
     sessionServerPlugin.name,
     surfacePlugin.name,
@@ -339,7 +339,6 @@ describe('会话协议按全局默认层的语言渲染', () => {
     provideEvents(app);
     apps.push(app);
     await app.plugin(i18nPlugin);
-    await app.plugins.idle();
     const real = app.bind({ i18n }).i18n.use;
     let broken = true;
     const flaky: I18nService = {
@@ -470,7 +469,6 @@ describe('会话协议按全局默认层的语言渲染', () => {
     provideEvents(app);
     apps.push(app);
     await app.plugin(i18nPlugin);
-    await app.plugins.idle();
     const handlers = {
       'session/archive': ({ sessionId }: { sessionId: string }) => {
         throw failure('not-found', t('gone', { id: sessionId }));

@@ -30,6 +30,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 聊天出站按会话的语言：处理函数交出的文字对象由 plugin-commands 原样交给网关（content 是原文），网关按这条消息所在会话
@@ -137,7 +138,6 @@ async function setup({
   }
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await seedRooms(app.bind({ memory }).memory.use, Object.fromEntries(ROOMS.map(id => [id, id])));
   const plugins = [
     sessionManagerPlugin,
@@ -147,9 +147,9 @@ async function setup({
     sessionServerPlugin,
     ...(withI18n && !i18nService ? [i18nPlugin] : []),
   ];
-  // 与 runtime 一样一批登记
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  // 与 runtime 一样连着登记
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await pluginsSettled(app);
   for (const { name } of [memoryInMemory, ...plugins]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -157,7 +157,7 @@ async function setup({
   host.commands.use.command('zz-hello', t('helloDescription')).action(() => t('hello', { name: 'zz' }));
   host.commands.use.command('zz-long', t('longDescription')).action(() => 'ok');
   host.commands.use.command('zz-count <n:number>', '计数').action((_argv, n) => String(n));
-  expect(host.commands.use.get('clear'), '内置指令随 plugin-commands 激活登记，idle() 之后已在').toBeDefined();
+  expect(host.commands.use.get('clear'), '内置指令随 plugin-commands 激活登记，pluginsSettled 之后已在').toBeDefined();
 
   const sent: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', message => {

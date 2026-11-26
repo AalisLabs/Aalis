@@ -16,7 +16,6 @@ definePlugin({
   name: '@aalis/plugin-asr-openai',
   displayName: 'OpenAI Whisper ASR',
   subsystem: 'media',
-  provides: [asr],
   uses: {
     logger,
     config,

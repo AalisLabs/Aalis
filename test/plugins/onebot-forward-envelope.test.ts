@@ -174,7 +174,6 @@ describe('合并转发摘要在长度上限处停下', () => {
     apps.push(app);
     provideHostLanguage(app, ['en']);
     await app.plugin(i18nPlugin);
-    await app.plugins.idle();
     const { envelope } = await expand('length', app.bind({ i18n }).i18n);
     expect(envelope).toContain('甲和乙在打招呼 (cut off at the length limit)\n</forward>');
   });

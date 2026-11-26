@@ -33,6 +33,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 聊天审批：owner 的 IM 私聊与群窗口作审批面。私聊每个（owner 的 IM 身份，机器人账号）一份接入：她经这个账号亲手说话（私聊或
@@ -158,14 +159,12 @@ async function setup({
   host.provide.use(storage, memoryStorage(new Map()));
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemoryPlugin);
-  await app.plugins.idle();
   await seedRooms(host.memory.use, rooms);
 
   /** 平台收下的出站，各带平台给的消息 id */
   const outbound: Array<{ message: OutgoingMessage; id: string }> = [];
   const adapterPlugin = definePlugin({
     name: '@test/chat-adapter',
-    provides: [platform],
     uses: { provide, events },
     apply: ({ provide, events }) => {
       provide.use(platform, {
@@ -195,7 +194,6 @@ async function setup({
   const received: IncomingMessage[] = [];
   const agentPlugin = definePlugin({
     name: '@test/agent',
-    provides: [agent],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(agent, {
@@ -236,8 +234,8 @@ async function setup({
     otherSurfacePlugin,
     chatApprovalPlugin,
   ];
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -394,10 +392,8 @@ async function stubbed(presenceMs = 10 * MINUTE) {
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
-  await app.plugins.idle();
   const adapterPlugin = definePlugin({
     name: '@test/chat-adapter',
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, {
@@ -416,7 +412,6 @@ async function stubbed(presenceMs = 10 * MINUTE) {
   const attended: Array<{ who: unknown; scope: unknown; presence: boolean[]; left: boolean }> = [];
   const approvalsPlugin = definePlugin({
     name: '@test/approvals',
-    provides: [approvals],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(approvals, {
@@ -446,10 +441,8 @@ async function stubbed(presenceMs = 10 * MINUTE) {
     },
   });
   const plugins = [authorityPlugin, gatewayPlugin, adapterPlugin, approvalsPlugin, chatApprovalPlugin];
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
   await app.plugin(sessionManagerPlugin, {});
-  await app.plugins.idle();
   for (const { name } of [...plugins, sessionManagerPlugin]) {
     expect(app.plugins.getPlugin(name)?.state, name).toBe('active');
   }

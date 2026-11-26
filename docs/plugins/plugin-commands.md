@@ -12,7 +12,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-commands',
-  provides: [commands],
   uses: {
     commands: optional(commands),
     gateway,

@@ -186,7 +186,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'scheduler',
   configSchema,
-  provides: [trigger],
   uses,
   apply: run,
 });

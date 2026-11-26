@@ -95,7 +95,8 @@
       ],
       "provides": [
         "webui-server",
-        "platform"
+        "platform",
+        "webui-client"
       ],
       "required": [
         "config",

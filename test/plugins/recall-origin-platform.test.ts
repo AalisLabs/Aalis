@@ -93,7 +93,6 @@ describe('memory-history：按群判', () => {
     const host = app.bind({ provide, services });
     const assembly = app.bind({ contributions, logger });
     await app.plugin(memoryInMemory);
-    await app.plugins.idle();
     const memory = host.services.use.get(memoryService);
     if (!memory) throw new Error('memory 服务未就绪');
     await memory.commitMetadata(
@@ -112,7 +111,6 @@ describe('memory-history：按群判', () => {
     host.provide.use(tools, stub);
     await app.plugin(sessionManagerPlugin);
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
-    await app.plugins.idle();
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, memoryHistory.name);
     const passive = async (sessionId: string, platform: string): Promise<string | undefined> => {
@@ -195,7 +193,6 @@ describe('memory-vector：platform 范围按出生平台', () => {
       crossSessionMode: 'platform',
       recallRoles: 'all',
     });
-    await app.plugins.idle();
     requireActive(app, memoryVector.name);
     const passive = async (sessionId: string, platform: string): Promise<string> => {
       const messages: Message[] = [
@@ -267,7 +264,6 @@ describe('session-history：按出生平台判', () => {
     host.provide.use(memoryService, fakeMemory(WITH_OWNER_FACES) as never);
     await app.plugin(sessionManagerPlugin);
     await app.plugin(sessionTools);
-    await app.plugins.idle();
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, sessionTools.name);
     return async (ctx: { sessionId: string; platform: string }, target: string) =>

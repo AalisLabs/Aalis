@@ -27,7 +27,6 @@ async function makeService(logger?: Logger) {
   const app = new App({ logLevel: 'error' });
   const host = app.bind({ memory });
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('memory service missing');
   const mem = host.memory.use;
   const store = new RelationStore(mem);

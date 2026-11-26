@@ -32,7 +32,6 @@ const providers = [
 ].map(([name, priority]) =>
   definePlugin({
     name: name as string,
-    provides: [svc],
     uses: { provide },
     apply({ provide }) {
       provide.use(svc, { who: () => name as string }, { priority: priority as number });
@@ -74,7 +73,6 @@ async function boot(source: { path: string } | { doc: Partial<AalisConfig>; prov
       }),
     );
   }
-  await app.plugins.idle();
   /** 消费者此刻选中的那一家与依据 */
   const chosen = (name: string) => {
     const entry = selections[name].list().find(p => p.selected);

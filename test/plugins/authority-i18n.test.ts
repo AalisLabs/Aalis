@@ -28,6 +28,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 执行守卫的拒绝语是 plugin-authority 字典里的文字对象：指令一路由 plugin-commands 作为回复交出，网关按房间的语言渲染
@@ -62,7 +63,6 @@ async function setup() {
   host.provide.use(storage, memoryStorage(new Map()));
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await seedRooms(app.bind({ memory }).memory.use, Object.fromEntries(ROOMS.map(id => [id, id])));
   const plugins = [
     sessionManagerPlugin,
@@ -73,8 +73,8 @@ async function setup() {
     authorityPlugin,
     i18nPlugin,
   ];
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await pluginsSettled(app);
   for (const { name } of [memoryInMemory, ...plugins]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -196,7 +196,7 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
     await app.plugin(i18nPlugin);
     await app.plugin(authorityPlugin);
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await waitListening(port);
     const request = async (path: string, init: RequestInit = {}) =>
       (

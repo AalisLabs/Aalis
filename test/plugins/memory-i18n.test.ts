@@ -26,6 +26,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { fakeSummaryLLM } from '../fixtures/memory-summary.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 记忆增强给人看的出口按读者的语言：/clear 清摘要与向量记忆的结果行（网关按房间的语言，房间没设时随全局默认层）、正在压缩的
@@ -53,7 +54,6 @@ async function setup(language: string) {
   provideHostPaths(app, home);
   await registerHubs(app);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   const host = app.bind({ provide, memory, sessionProtocol });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   let release!: () => void;
@@ -87,8 +87,8 @@ async function setup(language: string) {
     commandsPlugin,
     i18nPlugin,
   ];
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

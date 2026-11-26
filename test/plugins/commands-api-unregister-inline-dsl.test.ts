@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { ref } from '../fixtures/service-ref.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const mkLogger = () => {
   const l = { warn() {}, debug() {}, info() {}, error() {}, child: () => mkLogger() };
@@ -36,7 +37,6 @@ async function namesAfterProviderDown(declaration: string): Promise<string[]> {
     },
   });
   await app.plugin(probe);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(probe.name)?.state;
   if (state !== 'active') throw new Error(`探针 "${probe.name}" 未激活（state=${state}）`);
 
@@ -46,9 +46,9 @@ async function namesAfterProviderDown(declaration: string): Promise<string[]> {
   ).toContain('memo.clear');
 
   handle();
-  // 服务下线经服务变更通知到达跟随者：等宏任务把微任务队列排空，再等状态机静置
+  // 服务下线经服务变更通知到达跟随者：等宏任务把微任务队列排空，再等到没有正在初始化的插件
   await new Promise(r => setTimeout(r, 0));
-  await app.plugins.idle();
+  await pluginsSettled(app);
 
   const names = registry.getAll().map(c => c.name);
   await app.stop();

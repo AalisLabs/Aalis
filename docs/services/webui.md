@@ -64,8 +64,8 @@ export interface WebuiClientProvider {
 
 **提供方**
 
-- `@aalis/plugin-webui-server` —— 参考实现。`provides: [webuiServer, platform]`（`packages/plugin-webui-server/src/index.ts`），`provide.use(webuiServer, impl)`。它同时以 `webui` 平台名登记一个 `platform` adapter：平台名标明说话的是从 WebUI 来的 owner，连接状态数的是打开着的 `/session` 连接；WebUI 的会话不经它收发。`sessionProtocol`、`approvals` 等为 optional。
-- `@aalis/plugin-webui-client` —— 默认前端（React SPA）。**不是被加载的插件**，而是带 `aalis.client: true` 标记 + `dist/index.html` 的纯静态包，被 webui-server 在这一轮插件激活收敛之后自动发现并登记成 `webui-client` 的一个 provider（`entryId` 取前端包名，偏好认它；条目归 webui-server 这次激活）。
+- `@aalis/plugin-webui-server` —— 参考实现（`packages/plugin-webui-server/src/index.ts`），`provide.use(webuiServer, impl)`。它同时以 `webui` 平台名登记一个 `platform` adapter：平台名标明说话的是从 WebUI 来的 owner，连接状态数的是打开着的 `/session` 连接；WebUI 的会话不经它收发。`sessionProtocol`、`approvals` 等为 optional。
+- `@aalis/plugin-webui-client` —— 默认前端（React SPA）。**不是被加载的插件**，而是带 `aalis.client: true` 标记 + `dist/index.html` 的纯静态包，被 webui-server 在该起的插件都起来过之后自动发现并登记成 `webui-client` 的一个 provider（`entryId` 取前端包名，偏好认它；条目归 webui-server 这次激活）。
 
 **消费方**（经 `webui.use.definePage` / `notify`）：
 
@@ -121,11 +121,11 @@ export default definePlugin({
 ### 4b. 替换前端（`webui-client`）
 
 - **纯静态包**：`package.json` 标 `aalis.client: true` + 提供 `dist/index.html`，被 webui-server 自动发现挂载，**无需 `apply`**。多前端共存时各成一个 `webui-client` provider，活跃者由「服务偏好」在 WebUI 设置「系统」里切换；卡住可访问 `/__clients` 逃生页切回。
-- **主动覆盖**：插件 `apply` 里 `provide.use(webuiClient, { getClientDir: () => myDir }, { label: '我的前端' })`，展示名优先取提供方插件的 `displayName`，没有时取 `provide.use` 的 `label` 选项。替别的包登记时 `entryId` 取被托管包的 id；条目仍归登记的激活清理，计入它的 `provides`。
+- **主动覆盖**：插件 `apply` 里 `provide.use(webuiClient, { getClientDir: () => myDir }, { label: '我的前端' })`，展示名优先取提供方插件的 `displayName`，没有时取 `provide.use` 的 `label` 选项。替别的包登记时 `entryId` 取被托管包的 id；条目仍归登记的激活清理，登记方 `seat` 也是它。
 
 ### 4c. 替换整个后端（`webui-server`）
 
-罕见。实现全部 `WebUIService` 必须方法（`addPage`、`addNotice` 要真正维护登记表，`invalidate` 要推给界面），用更高的 priority 压过默认实现，或由用户在 WebUI 设置「系统」的服务偏好 / 配置 `servicePreferences` 选中它。`definePlugin({ provides: [webuiServer], uses: { provide }, apply({ provide }) { provide.use(webuiServer, impl); } })`。同名时选中哪一家的规则见 `docs/concepts/service-model.md`：本插件偏好 > 全局偏好 > priority > 位次。
+罕见。实现全部 `WebUIService` 必须方法（`addPage`、`addNotice` 要真正维护登记表，`invalidate` 要推给界面），用更高的 priority 压过默认实现，或由用户在 WebUI 设置「系统」的服务偏好 / 配置 `servicePreferences` 选中它。`definePlugin({ uses: { provide }, apply({ provide }) { provide.use(webuiServer, impl); } })`。同名时选中哪一家的规则见 `docs/concepts/service-model.md`：本插件偏好 > 全局偏好 > priority > 位次。
 
 ## 5. 标准消费方式
 

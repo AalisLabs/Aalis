@@ -6,7 +6,7 @@
 
 - 服务注册名：`'gateway'`（描述符 `gateway`，消费方经 `gateway.use` 调用）。
 - 契约包：`@aalis/api-gateway`（`packages/api-gateway/src/index.ts`）。
-- 默认实现包：`@aalis/plugin-gateway`（`packages/plugin-gateway/src/index.ts`，`provides: [gateway]`）。
+- 默认实现包：`@aalis/plugin-gateway`（`packages/plugin-gateway/src/index.ts`）。
 
 它做两件事：
 
@@ -102,7 +102,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
   - `plugin-flow-control` → `INBOUND_PHASE.FLOW`
 
-**平台适配器既不直接调服务、也不注册相位**：它只往事件总线发 `inbound:message`、监听 `outbound:message`。例如 `@aalis/plugin-adapter-onebot`（`provides: [platform]`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器只与事件总线交互，gateway 接管编排」是有意的解耦：适配器**不需要**把 `gateway` 写进 `uses`，加载顺序也无所谓（事件是后期绑定的）。
+**平台适配器既不直接调服务、也不注册相位**：它只往事件总线发 `inbound:message`、监听 `outbound:message`。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器只与事件总线交互，gateway 接管编排」是有意的解耦：适配器**不需要**把 `gateway` 写进 `uses`，加载顺序也无所谓（事件是后期绑定的）。
 
 ## 4. 写一个 provider（替换 gateway 实现 —— 少见）
 
@@ -112,7 +112,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 会话管理在场时还要做两件事。进入相位之前先等它收录这条入站（[api-session-manager](../api/api-session-manager.md) 的 `recordInbound`），否则新房间的第一条消息在相位里读不到会话记录。收录之后按 `generationOf` 记下这个会话的代号，交给 agent 之前再取一次比对，不一致的是删除开始之前已收录的旧一代（新旧两代见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`），放掉，不交给 agent，也不回兜底的系统提示；代号记在收录之前的话，删除期间到、在收录里等删除做完的新一代会被当成旧一代放掉。
 
-`package.json` 的 `aalis.service` 与源码 `provides` / `uses` **双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'session-manager']`）：
+`package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务**双源必须同步**（参考默认实现 `packages/plugin-gateway/package.json` 的 `aalis.service.provides: ['gateway']` + `required: ['events', 'hooks', 'logger', 'provide']` + `optional: ['agent', 'authority', 'session-manager']`）：
 
 ```jsonc
 // package.json（与下方骨架的 uses 对应）
@@ -145,7 +145,6 @@ import type { IncomingMessage, OutgoingMessage } from '@aalis/schema-message';
 
 export default definePlugin({
   name: '@aalis/plugin-gateway',
-  provides: [gateway],
   uses: { provide, events, hooks, agent: optional(agent), sessionManager: optional(sessionManager) },
   apply({ provide, events, hooks, agent, sessionManager }) {
     const generationOf = (sessionId: string) =>
@@ -190,7 +189,7 @@ export default definePlugin({
 
 ## 5. 写一个平台适配器（最常见）
 
-平台适配器是「适配器如何插入」的答案。它不实现 `gateway`，也不把 gateway 写进 `uses`，只 `provides: [platform]`，与事件总线交互：
+平台适配器是「适配器如何插入」的答案。它不实现 `gateway`，也不把 gateway 写进 `uses`，只提供 `platform`，与事件总线交互：
 
 - **入站**：把平台原始消息映射成 `IncomingMessage`，`events.use.emit('inbound:message', msg)`。gateway 会自动接管相位链；适配器**不要**自己做命令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
 - **出站**：`events.use.on('outbound:message', msg)`，按 `msg.sessionId` 前缀（如 `'onebot:'`）认领属于自己平台的消息再发送（`packages/plugin-adapter-onebot/src/index.ts`）。
@@ -202,7 +201,6 @@ import { definePlugin, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@acme/plugin-example',
-  provides: [platform],
   uses: { provide, events },
   apply({ provide, events }) {
     provide.use(platform, {
@@ -248,7 +246,7 @@ export default definePlugin({
 
 - 服务模型 / 同名竞争 / DI 选择规则：`concepts/service-model.md`、`core/service.md`
 - 业务句柄是活的、provider bounce：`concepts/lazy-service-access.md`
-- 双源 manifest（`package.json aalis.service` vs `provides`/`uses`）：`concepts/manifest-metadata.md`
+- 双源 manifest（`package.json aalis.service` vs definePlugin）：`concepts/manifest-metadata.md`
 - 消息载体类型与端到端流水线：`concepts/message-llm-pipeline.md`（`IncomingMessage` / `OutgoingMessage` 在 `@aalis/schema-message`）
 - 确认 / 人在回路 / 授权：`concepts/security-model.md`、`plugins/plugin-authority.md`
 - 相位 hook / 洋葱中间件机制：`api/api-hooks.md`、`packages/api-hooks/src/index.ts`、`packages/plugin-hooks/src/index.ts`

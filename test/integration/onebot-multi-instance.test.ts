@@ -24,6 +24,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 一个 OneBot 插件装成两个实例、各带自己的机器人账号时，按会话 id 里的账号找到所属实例：
@@ -136,13 +137,16 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
     registerGroup: () => () => {},
   } as never);
 
-  await app.pluginAll([
-    { definition: onebotPlugin, config: { connections: await connections(accounts.a) }, instanceId: A },
-    { definition: onebotPlugin, config: { connections: await connections(accounts.b) }, instanceId: B },
-    { definition: sessionManagerPlugin },
-    { definition: toolOnebot },
+  // 连接先备好，四个插件在同一个同步段里连着登记
+  const connectionsA = await connections(accounts.a);
+  const connectionsB = await connections(accounts.b);
+  await Promise.all([
+    app.plugin(onebotPlugin, { connections: connectionsA }, A),
+    app.plugin(onebotPlugin, { connections: connectionsB }, B),
+    app.plugin(sessionManagerPlugin),
+    app.plugin(toolOnebot),
   ]);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const id of [A, B, sessionManagerPlugin.name, toolOnebot.name]) {
     if (app.plugins.getPlugin(id)?.state !== 'active') throw new Error(`${id} 未激活`);
   }

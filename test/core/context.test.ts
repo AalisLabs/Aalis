@@ -17,8 +17,7 @@ function makeApp() {
   apps.push(app);
   return app;
 }
-async function expectActive(app: App, id: string) {
-  await app.plugins.idle();
+function expectActive(app: App, id: string) {
   expect(app.plugins.getPlugin(id)?.state).toBe('active');
 }
 
@@ -36,7 +35,7 @@ describe('provide / services.get', () => {
         apply: ({ provide }) => void provide.use(greeter, impl),
       }),
     );
-    await expectActive(app, 'greeter');
+    expectActive(app, 'greeter');
     expect(app.bind({ services }).services.use.get(greeter)?.greet()).toBe('hello');
   });
 
@@ -49,7 +48,7 @@ describe('provide / services.get', () => {
         apply: ({ provide }) => void provide.use(svc, { run: () => 1 }),
       }),
     );
-    await expectActive(app, 'has-svc');
+    expectActive(app, 'has-svc');
     const host = app.bind({ services });
     expect(host.services.use.get(svc) !== undefined).toBe(true);
     expect(host.services.use.get('__nonexistent') !== undefined).toBe(false);
@@ -186,8 +185,8 @@ describe('services.get 即取即用语义（裸实例）', () => {
         apply: ({ provide }) => void provide.use(foo, b),
       }),
     );
-    await expectActive(app, 'plugin-a');
-    await expectActive(app, 'plugin-b');
+    expectActive(app, 'plugin-a');
+    expectActive(app, 'plugin-b');
 
     const host = app.bind({ services });
     const handle1 = host.services.use.get(foo)!;
@@ -218,7 +217,7 @@ describe('services.get 即取即用语义（裸实例）', () => {
         },
       }),
     );
-    await expectActive(app, 'foo2');
+    expectActive(app, 'foo2');
     const host = app.bind({ services });
     const handle = host.services.use.get(foo2)!;
     expect(handle.hello()).toBe('A');
@@ -252,8 +251,8 @@ describe('services.get 即取即用语义（裸实例）', () => {
         apply: ({ provide }) => void provide.use(cnt, c2),
       }),
     );
-    await expectActive(app, 'one');
-    await expectActive(app, 'two');
+    expectActive(app, 'one');
+    expectActive(app, 'two');
 
     const host = app.bind({ services });
     const h = host.services.use.get(cnt)!;

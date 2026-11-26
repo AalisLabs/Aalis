@@ -97,7 +97,6 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(personaPlugin, {});
     await app.plugin(agentPlugin, AGENT_CONFIG);
-    await app.plugins.idle();
     // 依赖没凑齐的插件停在 pending 而不报错，会让「钩子根本没跑」伪装成绿
     for (const id of [storageLocalPlugin.name, personaPlugin.name, agentPlugin.name, messageArchivePlugin.name]) {
       const state = app.plugins.getPlugin(id)?.state;
@@ -302,7 +301,6 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
         },
       }),
     );
-    await app.plugins.idle();
     for (const m of history) await host.memory.use.saveMessage(SESSION, m);
     await host.agent.use.handleMessage({
       content: '开个话题',

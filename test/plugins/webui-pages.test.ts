@@ -18,6 +18,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 声明式页面经真实 webui-server 与 HTTP：页面表、数据源与动作的服务端闸门、单元格里的媒体与文件、会话面板、
@@ -200,15 +201,11 @@ async function setup({ withStorage = true } = {}) {
       handles = definePages(webui.use, received);
     },
   });
-  await app.pluginAll([
-    ...(withStorage ? [{ definition: storageLocalPlugin, config: {} }] : []),
-    {
-      definition: webuiServerPlugin,
-      config: { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-    },
-    { definition: owner },
+  await Promise.all([
+    ...(withStorage ? [app.plugin(storageLocalPlugin, {})] : []),
+    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
+    app.plugin(owner),
   ]);
-  await app.plugins.idle();
   await waitListening(port);
 
   const base = `http://127.0.0.1:${port}`;
@@ -289,7 +286,7 @@ describe('页面表', () => {
     await app.plugins.disable(OWNER);
     expect(await keys()).toEqual([]);
     await app.plugins.enable(OWNER);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(await keys()).toEqual(['prefs', 'jobs', 'everywhere', 'panel']);
     expect(events.filter(e => e.type === 'plugins.changed').length).toBeGreaterThanOrEqual(8);
   });

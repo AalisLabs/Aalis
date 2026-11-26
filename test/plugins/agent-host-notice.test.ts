@@ -80,7 +80,6 @@ async function boot(opts: { probes?: boolean } = {}) {
     await app.plugin(promptProbe('p-hint', 'th', 'turn-hint', 'TURN-HINT-BLOCK'));
   }
   await app.plugin(agentPlugin, { systemPrompt: 'persona' });
-  await app.plugins.idle();
   for (const name of [agentPlugin.name, messageArchivePlugin.name, ...(opts.probes ? ['p-tctx', 'p-hint'] : [])]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }

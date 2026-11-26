@@ -472,7 +472,7 @@ interface AttentionResponse { items: AttentionItem[] }
 /** 插件未启动的原因：插件列表（PluginListItem）与这里共用一份，由服务端算好 */
 interface PluginBlockers {
   lacking: UnmetService[]; // pending 时缺的 required 服务，每条从直接提供者沿依赖链追到根
-  waiting: UnmetService[]; // pending 时在等的服务：根插件在启动，它启动完就有
+  waiting: UnmetService[]; // pending 时在等的服务：根插件在启动，它发布了就有
   unconfigured: string[]; // error 时必填却没填的配置项路径
 }
 ```
@@ -531,7 +531,7 @@ type LayoutOperation =
 `WebuiClientProvider`：`getClientDir()` 返回含 `index.html` 的静态目录。两条接入：
 
 - **纯静态包**：`package.json` 标 `aalis.client: true` + 含 `dist/index.html`，被 webui-server 自动发现挂载（无需 `apply`）。
-- **主动覆盖**：插件 `apply` 里 `provide.use(webuiClient, impl, { label })`，展示名优先取提供方插件的 `displayName`，没有时取 provide 的 `label` 选项。替别的包登记时 `entryId` 取被托管包的 id；条目仍归登记的激活清理，计入它的 `provides`。
+- **主动覆盖**：插件 `apply` 里 `provide.use(webuiClient, impl, { label })`，展示名优先取提供方插件的 `displayName`，没有时取 provide 的 `label` 选项。替别的包登记时 `entryId` 取被托管包的 id；条目仍归登记的激活清理，登记方 `seat` 也是它。
 
 前端自带字典（schema-i18n 的 `defineTexts`，外壳的与随它打包的库的）时，构建时把这些字典的目录条目（`CatalogEntry`）写成 JSON 数组，放在静态目录下的 `CLIENT_TEXTS_FILE`（`aalis-texts.json`）。webui-server 挂载这个前端时把它们登记进服务进程的目录：「翻译」页列得出它们的齐全度，语言包作者拿得到原文指纹。没有这个文件的前端照常挂载；读不出、不是数组时不登记，有条目不合格时合格的照登，都记告警。
 
@@ -654,7 +654,8 @@ interface PluginListItem {
   state: PluginState; // pending | activating | active | disabled | disposed | error
   error?: string;
   self?: true; // 提供这个界面：不能从界面停用或卸载
-  provides: string[];
+  declaredProvides?: string[]; // 包清单（aalis.service.provides）声明要提供的服务；读不到包清单时没有（宿主没有插件来源，或它不是经插件来源加载的）
+  providing: Record<string, number>; // 此刻实际在提供的服务：服务名 → 这个实例在服务登记里的条数；只数在运行、在激活的实例，与判缺同一条（api-doctor 的 liveSeats），被拿下之后、条目撤回之前为空
   requiredServices: string[];
   optionalServices: string[];
   servicePreferences: Record<string, string>; // 本插件偏好：它声明的服务里设了的，服务名 → 偏好的提供者
@@ -831,13 +832,13 @@ interface SystemComponent {
 interface DependencyGraphResponse {
   upstream: DependencyNode; // 它依赖谁
   downstream: DependencyNode; // 谁依赖它
-  services: { required: Array<{ service: string; providedBy: string | null }>; provides: string[] };
+  services: { required: Array<{ service: string; providedBy: string | TextRef | null }>; provides: string[] }; // provides 是它的包清单声明要提供的服务
   serviceDependents: string[]; // 卸载它会断掉服务的插件
 }
 interface DependencyNode {
   name: string;
   present: boolean; // false：本地没有这个包，链路在此中断
-  services?: { provides: string[]; requires: string[] }; // 已加载的插件才有
+  services?: { provides: string[]; requires: string[] }; // 已加载的插件才有：它的包清单声明要提供的服务与它要用的服务
   children: DependencyNode[];
 }
 ```

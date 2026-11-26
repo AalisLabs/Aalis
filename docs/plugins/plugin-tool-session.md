@@ -15,7 +15,6 @@
 export default definePlugin({
   name: '@aalis/plugin-tool-session',
   subsystem: 'session',
-  provides: [sessionHistory],
   uses: {
     tools: optional(tools),
     logger,

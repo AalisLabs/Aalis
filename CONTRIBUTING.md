@@ -163,7 +163,6 @@ const myService = defineService<{ ping(): string }>('my-service');
 export default definePlugin({
   name: '@aalis/plugin-example',
   uses: { logger, provide },
-  provides: [myService],
   apply({ logger, provide }) {
     logger.use.info('my-plugin 已加载');
     provide.use(myService, { ping: () => 'ok' });

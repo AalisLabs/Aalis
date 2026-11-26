@@ -123,7 +123,6 @@ async function boot() {
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
-  await app.plugins.idle();
   for (const p of [onebotPlugin, fileReaderPlugin, archivePlugin]) {
     if (app.plugins.getPlugin(p.name)?.state !== 'active') throw new Error(`${p.name} 未激活`);
   }

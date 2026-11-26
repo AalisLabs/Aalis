@@ -7,6 +7,7 @@ import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // mcp_set_server_enabled 改的是 mcp-client 自己的配置：updateConfig 只改运行态并 bounce 本插件，
 // 工具随后自己写配置文档并落盘，重启后开关不回退。
@@ -52,7 +53,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerFromDoc(app, store, mcpClient);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
 
     const out = await registry.execute(
@@ -61,7 +62,7 @@ describe('mcp-client 自服务开关落盘', () => {
       toolRequest({ sessionId: 't' }),
     );
     expect(out.content).toContain('已将 server "a" 设置为 enabled=true');
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect((app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(true);
     expect((store.getPluginConfig(NAME) as Servers).servers[0].enabled).toBe(true);
@@ -74,7 +75,7 @@ describe('mcp-client 自服务开关落盘', () => {
     apps.push(rebuilt.app);
     rebuilt.app.bind({ provide }).provide.use(tools, makeToolRegistry(silent));
     await registerFromDoc(rebuilt.app, rebuilt.store, mcpClient);
-    await rebuilt.app.plugins.idle();
+    await pluginsSettled(rebuilt.app);
     expect((rebuilt.app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(true);
   });
 
@@ -86,7 +87,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerFromDoc(app, store, mcpClient);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const out = await registry.execute(
       'mcp_set_server_enabled',
@@ -94,7 +95,7 @@ describe('mcp-client 自服务开关落盘', () => {
       toolRequest({ sessionId: 't' }),
     );
     expect(out.content).toContain('已将 server "7" 设置为 enabled=true');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect((store.getPluginConfig(NAME) as { servers: unknown[] }).servers[0]).toEqual({ ...server, enabled: true });
   });
 
@@ -109,7 +110,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerFromDoc(app, store, mcpClient);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const listed = await registry.execute('mcp_list_servers', {}, toolRequest({ sessionId: 't' }));
     expect(JSON.parse(listed.content)[0].id).toBe('fs');
@@ -119,7 +120,7 @@ describe('mcp-client 自服务开关落盘', () => {
       toolRequest({ sessionId: 't' }),
     );
     expect(out.content).toContain('enabled=true');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(store.getPluginConfig(NAME)).toEqual({ servers: [{ ...server, enabled: true }], extraTop: true });
   });
 
@@ -141,14 +142,14 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerFromDoc(app, store, mcpClient);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const out = await registry.execute(
       'mcp_set_server_enabled',
       { id: 'a', enabled: true },
       toolRequest({ sessionId: 't' }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     // 运行态确已切换：只回一个错误的话，agent 会以为什么都没发生
     expect((app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(true);
@@ -166,12 +167,12 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     host.provide.use(tools, registry);
     await app.plugin(mcpClient, { servers: [{ id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false }] });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
-    // bounce 会拆掉重建、引起一轮重算：这之后不该再有重算收敛
-    let recomputed = 0;
+    // bounce 会拆掉重建、插件状态随之变化：这之后不该再有插件状态的通知
+    let stateNotices = 0;
     await new Promise<void>(resolve => setTimeout(resolve, 0));
-    app.plugins.watch(() => void recomputed++);
+    app.plugins.watch(() => void stateNotices++);
 
     const out = await registry.execute(
       'mcp_set_server_enabled',
@@ -179,11 +180,11 @@ describe('mcp-client 自服务开关落盘', () => {
       toolRequest({ sessionId: 't' }),
     );
     expect(out.content).toMatch(/^失败：.*host-config/);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     // 改了却存不下，重启后会悄悄回退：运行态必须原样不动
     expect((app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(false);
     await new Promise<void>(resolve => setTimeout(resolve, 0));
-    expect(recomputed, 'updateConfig 会 bounce 本插件，随之有一轮重算').toBe(0);
+    expect(stateNotices, 'updateConfig 会 bounce 本插件，随之有插件状态的通知').toBe(0);
   });
 });

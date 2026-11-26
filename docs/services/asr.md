@@ -59,7 +59,7 @@ export interface TranscribeResult {
 | `@aalis/plugin-asr-openai` | OpenAI 兼容 `/audio/transcriptions`（OpenAI / Groq / 本地网关） | `optional: ['process','storage']`（`plugin-asr-openai/src/index.ts`） | 50 |
 | `@aalis/plugin-asr-whisper-cpp` | 本地 `whisper-cli` 二进制 + ffmpeg 转码 | `required: ['process','storage']`（`plugin-asr-whisper-cpp/src/index.ts`） | 80 |
 
-两者都 `provides: [asr]`，都在 `apply` 内 `caps.provide.use(asr, impl, { priority })` 注册（`plugin-asr-openai/src/index.ts`；`plugin-asr-whisper-cpp/src/index.ts`）。
+两者都在 `apply` 内 `caps.provide.use(asr, impl, { priority })` 注册（`plugin-asr-openai/src/index.ts`；`plugin-asr-whisper-cpp/src/index.ts`）。
 
 `uses` 一个 optional 一个 required 的原因：openai 后端只在「附件是本地路径/storage URI」时才需要 process/storage（base64/http 自带数据），所以可选；whisper-cpp 永远要落临时文件并跑 ffmpeg/whisper-cli，process/storage 是硬依赖。
 
@@ -92,7 +92,7 @@ private asrProcessors(): MediaProcessor[] {
 
 ### 最小骨架（可编译）
 
-最小必须实现：一个返回 `{ text }` 的 `transcribe`，加 `provides`/`apply`。`segments`/`language`/`meta` 全可选。
+最小必须实现：一个返回 `{ text }` 的 `transcribe`，加 `apply`。`segments`/`language`/`meta` 全可选。
 
 ```ts
 import { asr } from '@aalis/api-asr';
@@ -104,7 +104,6 @@ import { definePlugin, logger, optional, provide } from '@aalis/core';
 export default definePlugin({
   name: '@aalis/plugin-asr-mybackend',
   reusable: true,
-  provides: [asr],
   uses: {
     provide,
     logger,
@@ -132,16 +131,16 @@ export default definePlugin({
 - `provide.use(descriptor, instance, { priority, label, entryId })`（签名 `packages/core/src/composition/core-services.ts`）。同名多 provider 共存，消费方选中哪一家按「本插件偏好 > 全局偏好 > 优先级 > 位次」（`docs/concepts/service-model.md`、`docs/core/service.md`）。
 - **priority**：普通数字，越大越优先，含义自行记载。写成插件里的常量，只作提供者之间的默认先后：参考实现用 50（云）/ 80（本地，质量更高默认更优先）。不要把 priority 开成插件配置：用户要换转写后端，设 media 的 `audio.prefer`，再开一个优先级配置，同一件事就有了两个入口。服务偏好只决定 `asr.use` 打到哪一家，media 回退时按 priority 排，偏好只在优先级相同时决胜。
 - **中止信号**：`input.signal` 与本插件这次激活的信号（`lifecycle.use.signal`）合并后交给下载、请求与子进程：调用方中止、或提供方停用、重启时都停下，以中止原因拒绝；超时照旧，谁先到按谁停。参考实现都这样做。
-- **缺必填配置要抛错，不要静默 `return`**：因为声明了 `provides:['asr']` 却没 `provide`，core 激活后校验会把插件标记为 error（`docs/concepts/manifest-metadata.md` §`provides` / `plugin-activation.ts`），错误信息很难懂。参考实现的做法是抛清晰中文错误（`plugin-asr-openai/src/index.ts`、`plugin-asr-whisper-cpp/src/index.ts`）。
+- **缺必填配置要抛错，不要静默 `return`**：静默返回时插件照样算启动成功，却没有发布 `asr`，用户看不到原因；抛错时插件进入 `error`，失败说明里带着抛出的那句话。参考实现的做法是抛清晰中文错误（`plugin-asr-openai/src/index.ts`、`plugin-asr-whisper-cpp/src/index.ts`）。
 - 若你想被 media 的 `audio.prefer` 精确选中，注意 media 生成的 processor 名是 `asr:${contextId}`，可在 `provide.use` 时传 `label` 让 WebUI 列表更可读（media 在 `displayName` 里用了它，`service.ts`）。
 
 ### 双源元数据要对齐
 
 manifest 是双源的（`docs/concepts/manifest-metadata.md`）：
-- **源 A（运行时 DI，core 读）**：模块导出 `provides` / `uses`。
-- **源 B（安装前披露，市场读）**：`package.json` 的 `aalis.service.{provides,required,optional}`。core 不读源 B，市场不读源 A，两者不互相核对。
+- **源 A（运行时 DI，core 读）**：模块导出的 `uses`，与 `apply` 里 `provide.use` 发布的服务。
+- **源 B（安装前披露，市场读）**：`package.json` 的 `aalis.service.{provides,required,optional}`。其中 `provides` 另有三处读者：诊断沿依赖链追根时靠它认出没在跑的插件会提供什么，管理界面的插件详情拿它与实际在提供的服务对照，包管理卸载前预判会断谁时靠它认出在启动的插件马上会提供什么。core 不读源 B；市场的依赖图对已加载的插件另读源 A 的 `uses`。两者不互相核对。
 
-两源必须写全同一份信息，否则各自失真。典型陷阱是源 A 声明了 `provides`、源 B 却只写 `required`/`optional`（`optional`/`required`）漏了 `provides`：运行时完全正常（core 只看源 A），但 npm 市场的「装它会引入哪些服务」披露里**不会显示该插件提供 `asr`**。两个参考实现的 `package.json` 都已把两源写全：
+两源必须写全同一份信息，否则各自失真。典型陷阱是源 A 发布了 `asr`、源 B 却只写 `required`/`optional`（`optional`/`required`）漏了 `provides`：运行时完全正常（core 只看源 A），但 npm 市场的「装它会引入哪些服务」披露里**不会显示该插件提供 `asr`**；它停用、失败或在等依赖时，诊断认不出它会提供 `asr`，把依赖 `asr` 的插件缺的报成「没有已装的插件提供」；它在运行时，插件详情给 `asr` 标「插件包里没有声明」；在它启动时卸载，卸载前的预判漏掉依赖 `asr` 的插件。两个参考实现的 `package.json` 都已把两源写全：
 
 ```jsonc
 // plugin-asr-openai/package.json
@@ -227,7 +226,7 @@ process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实�
 
 - `docs/concepts/service-model.md` —— DI 按名仲裁（偏好 > 优先级 > 位次）、无 capability 选择
 - `docs/concepts/lazy-service-access.md` —— 业务句柄为什么是活的、provider bounce
-- `docs/concepts/manifest-metadata.md` —— `provides`/`uses` 双源、市场披露
+- `docs/concepts/manifest-metadata.md` —— `aalis.service` 与 definePlugin 双源、市场披露
 - `docs/concepts/storage-uri-grammar.md` —— `<root>:/path` 文法、`isStorageUri`
 - `docs/concepts/security-model.md` —— `safeFetch` SSRF 防护、storage 非沙箱
 - `docs/concepts/message-llm-pipeline.md` —— asr 在多模态/消息管线中的位置

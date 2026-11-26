@@ -1380,7 +1380,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'session',
   configSchema,
-  provides: [sessionManager],
   uses,
   apply: run,
 });

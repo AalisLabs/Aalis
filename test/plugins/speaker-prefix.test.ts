@@ -72,8 +72,7 @@ async function host(opts: { sessions?: boolean } = {}) {
   return { app, bound };
 }
 
-async function active(app: App, ...defs: { name: string }[]) {
-  await app.plugins.idle();
+function active(app: App, ...defs: { name: string }[]) {
   for (const def of defs) {
     const state = app.plugins.getPlugin(def.name)?.state;
     if (state !== 'active') throw new Error(`${def.name} 未激活（state=${state}）`);
@@ -84,7 +83,7 @@ async function active(app: App, ...defs: { name: string }[]) {
 async function archivedBy(opts: { sessions?: boolean } = {}) {
   const { app, bound } = await host(opts);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await active(app, memoryInMemory, authorityPlugin, messageArchivePlugin);
+  active(app, memoryInMemory, authorityPlugin, messageArchivePlugin);
   return async (message: IncomingMessage) => (await bound.messageArchive.use.archiveIncoming(message))?.message;
 }
 
@@ -211,7 +210,7 @@ describe('存档不在时 agent 当轮的正文', () => {
     const recorder: ChatModelRequest[] = [];
     await app.plugin(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
     await app.plugin(agentPlugin);
-    await active(app, memoryInMemory, authorityPlugin, agentPlugin);
+    active(app, memoryInMemory, authorityPlugin, agentPlugin);
     const current = () => {
       const users = (recorder.at(-1)?.messages ?? []).filter(m => m.role === 'user');
       return users.at(-1)?.content;

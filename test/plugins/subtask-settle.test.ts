@@ -51,7 +51,6 @@ async function setup() {
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(subtask, {});
-  await app.plugins.idle();
   for (const name of [sessionManagerPlugin.name, sessionSettingsPlugin.name, subtask.name]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

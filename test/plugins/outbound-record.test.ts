@@ -110,7 +110,6 @@ async function setup(opts: SetupOptions = {}) {
   });
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   if (opts.files) await app.plugin(imageSenderPlugin);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(messageArchivePlugin.name)?.state !== 'active') throw new Error('消息归档未激活');
   const archived: Message[] = [];
   host.events.use.on('assistant:message:archived', ({ message }) => {

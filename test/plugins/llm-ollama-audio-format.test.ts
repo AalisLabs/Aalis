@@ -32,7 +32,6 @@ async function start(): Promise<{ model: LLMModel; sent: Array<{ messages: Array
   provideEvents(app);
   apps.push(app);
   await app.plugin(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
-  await app.plugins.idle();
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model) throw new Error('未注册出 llm model entry');
   return { model, sent };

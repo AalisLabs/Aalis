@@ -109,7 +109,6 @@ describe('全局层', () => {
     await admin.update({ layer: { scope: 'global' } }, { plugin: 'zz-a', key: 'iterations', value: 40 });
     release.resolve();
     await bouncing;
-    await app.plugins.idle();
     expect(update).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
     expect(doc.getPluginConfig('zz-a').iterations).toBe(40);
@@ -375,7 +374,6 @@ describe('存放', () => {
     await app.plugin(sessionManagerPlugin);
     await app.plugin(sessionSettingsPlugin);
     await app.plugin(a.definition, { persona: '<插件配置>' });
-    await app.plugins.idle();
     const admin = host.sessionSettings.use;
     const { id } = await host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
     const item = { plugin: 'zz-a', key: 'persona', value: '<值>' };

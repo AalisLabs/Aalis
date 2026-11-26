@@ -34,7 +34,6 @@ async function reader(app: App, name: string) {
       },
     }),
   );
-  await app.plugins.idle();
   return out;
 }
 

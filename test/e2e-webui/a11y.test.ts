@@ -20,6 +20,7 @@ import {
   webuiStack,
 } from '../fixtures/webui-e2e.js';
 import { waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 无障碍：axe-core 经 DevTools 协议注入页面（不受页面的 CSP 管），深色主题下按桌面与手机两种宽度走主要页面——首页、
@@ -106,7 +107,7 @@ async function start() {
     cleanups,
     rooms: { [ROOM]: '读书会' },
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   const host = app.bind({ memory });
   await host.memory.use.saveMetadata('user:profile', 'onebot:10001', {

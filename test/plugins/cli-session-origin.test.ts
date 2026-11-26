@@ -27,7 +27,6 @@ afterEach(async () => {
 /** OneBot 的适配器：认领 onebot: 开头的会话 id。插件 id 排在终端之后，按会话 id 解析归属时终端排在它前面 */
 const onebotAdapter = definePlugin({
   name: 'zz-adapter-onebot',
-  provides: [platform],
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(platform, {
@@ -63,7 +62,6 @@ async function setup(stored: Record<string, Record<string, unknown>> = {}, sessi
   await app.plugin(sessionManagerPlugin);
   await app.plugin(cliPlugin, { startupView: 'chat', ...(sessionId ? { sessionId } : {}) });
   await app.plugin(onebotAdapter);
-  await app.plugins.idle();
   for (const name of [sessionManagerPlugin.name, cliPlugin.name]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

@@ -58,7 +58,6 @@ describe('会话级提示选项：真实回合与 token:request 快照', () => {
     await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(personaPlugin, { timeInjection: false });
     await app.plugin(agentPlugin, { systemPrompt: '', memoryTokenBudget: 1024, trimThresholdRatio });
-    await app.plugins.idle();
     for (const id of [storageLocalPlugin.name, sessionManagerPlugin.name, personaPlugin.name, agentPlugin.name]) {
       const state = app.plugins.getPlugin(id)?.state;
       if (state !== 'active') throw new Error(`插件 ${id} 未激活（state=${state}）`);

@@ -38,9 +38,7 @@ describe('plugin-user-profile: 事实的语言', () => {
     provideHostLanguage(app, ['ja-JP']);
     await app.plugin(i18nPlugin);
     await app.plugin(memoryInMemory);
-    await app.plugins.idle();
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0, maxFactCharsPerItem: 80 });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
     await host.memory.use.saveMessage(SESSION, {
       role: 'user',
@@ -78,9 +76,7 @@ describe('plugin-user-profile: 事实的语言', () => {
     host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
     if (personaName) host.provide.use(persona, { getSystemPrompt: () => '', getPersonaName: personaName });
     await app.plugin(memoryInMemory);
-    await app.plugins.idle();
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
     await host.memory.use.saveMessage(SESSION, {
       role: 'user',

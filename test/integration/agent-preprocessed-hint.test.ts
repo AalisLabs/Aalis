@@ -8,6 +8,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import type { IncomingMessage, MessageAttachment } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 预处理附件的提示（「综合作答、不逐项转述」）按本轮附件判：附件描述里有带描述正文的项才给。一项去掉不带描述的附件引用
@@ -32,7 +33,7 @@ async function send(message: IncomingMessage): Promise<ChatModelRequest> {
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await host.agent.use.handleMessage(message);
   const request = recorder.at(-1);
   if (!request) throw new Error('模型没有被调用');

@@ -18,7 +18,6 @@ describe('关停：active 会话自行收口落盘', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, store as never);
     await app.plugin(sessionManagerPlugin, {});
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(sessionManagerPlugin.name)?.state).toBe('active');
 
     const sm = host.sessionManager.use;

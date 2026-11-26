@@ -114,7 +114,6 @@ describe('message-archive：宿主通知归档', () => {
     await registerHubs(app);
     await app.plugin(memoryInMemory);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     const host = app.bind({ messageArchive, memory, events });
     const seen: Array<{ archivedMessage: Message }> = [];
     (host.events.use.on as (e: string, h: (d: unknown) => void) => void)('inbound:message:archived', d => {
@@ -143,7 +142,6 @@ describe('message-archive：宿主通知归档', () => {
     await registerHubs(app);
     await app.plugin(memoryInMemory);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     const host = app.bind({ messageArchive, memory, events });
     const seen: unknown[] = [];
     (host.events.use.on as (e: string, h: (d: unknown) => void) => void)('inbound:message:archived', d => {
@@ -168,7 +166,6 @@ describe('message-archive：宿主通知归档', () => {
     await registerHubs(app);
     await app.plugin(memoryInMemory);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     const host = app.bind({ messageArchive });
     const facts = { tool: 'zz_tool', status: 'failed', exitCode: 2, durationMs: 1500 };
     const archived = await host.messageArchive.use.archiveIncoming(
@@ -196,7 +193,6 @@ describe('message-archive：宿主通知归档', () => {
     await registerHubs(app);
     await app.plugin(memoryInMemory);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     const host = app.bind({ messageArchive });
     const request = await host.messageArchive.use.archiveIncoming({
       content: '[系统通知] 用户 30001 向我发出了好友申请',
@@ -240,7 +236,6 @@ describe('message-archive：宿主通知归档', () => {
     } as never);
     await app.plugins.register(gatewayPlugin, {});
     await app.plugins.register(flowControlPlugin, {});
-    await app.plugins.idle();
     for (const p of [gatewayPlugin, flowControlPlugin, messageArchivePlugin]) {
       expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
     }
@@ -288,7 +283,6 @@ async function setupVector(hits: VectorSearchResult[] = []) {
     crossSessionMode: 'all',
     recallRoles: 'all',
   });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(memoryVector.name)?.state).toBe('active');
   return { app, host, added, toolHandlers, assembly: app.bind({ contributions, logger }) };
 }
@@ -395,7 +389,6 @@ async function setupRelation(cfg: Partial<ExtractorConfig> = {}) {
   provideEvents(app);
   const host = app.bind({ provide, events, logger, memory, llm, persona, lifecycle });
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   const mem = host.memory.use;
   const calls: ChatModelRequest[] = [];
   host.provide.use(
@@ -498,12 +491,10 @@ async function setupProfile(config: Record<string, unknown>, opts: { withArchive
   } as never);
   await app.plugins.register(memoryInMemory, {});
   if (opts.withArchive) await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.idle();
   await app.plugins.register(userProfile, {
     extractEveryNMessages: 0,
     ...config,
   });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(userProfile.name)?.state).toBe('active');
   const mem = host.memory.use;
   const seedAndTrigger = async () => {

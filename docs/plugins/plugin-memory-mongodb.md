@@ -13,7 +13,6 @@
 export default definePlugin({
   name: '@aalis/plugin-memory-mongodb',
   reusable: true,
-  provides: [memory],
   apply(caps) { /* 见源码 */ },
   uses: {
     logger,

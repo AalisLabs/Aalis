@@ -16,8 +16,9 @@ import {
 
 // ════════════════════════════════════════════════════════════
 // 「开始使用」：模型列表（GET /api/models/llm）里没有一个能对话（带 chat 能力）的模型时，首页「需要处理」摘要上方出现
-// 「选一个对话模型」：列已装的、提供 llm 服务的插件与它为什么不能用（待配置去配置、停用一键启用、失败去处理、在运行但
-// 没有能对话的模型照实写），再列市场里提供 llm、还没装的包，「安装」走市场同一个确认框。市场取不到时写原因，已装的照常列。
+// 「选一个对话模型」：列已装的、提供 llm 服务的插件（包清单声明要提供 llm 的，或此刻在提供 llm 的）与它为什么不能用（待配置
+// 去配置、停用一键启用、失败去处理、在运行但没有能对话的模型照实写），再列市场里提供 llm、还没装的包，「安装」走市场同一个
+// 确认框。市场取不到时写原因，已装的照常列。
 // 有了能对话的模型就消失；插件列表或「需要处理」变了重取。手机上在第一层顶部
 // ════════════════════════════════════════════════════════════
 
@@ -46,13 +47,14 @@ afterEach(() => {
 const PLUGINS = [
   plugin('zz-openai', {
     displayName: 'OpenAI 对话',
-    provides: ['llm'],
+    declaredProvides: ['llm'],
     state: 'error',
     error: '缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效',
     unconfigured: ['apiKey'],
   }),
-  plugin('zz-local', { displayName: '本地模型', provides: ['llm'], state: 'disabled' }),
-  plugin('zz-ollama', { displayName: 'Ollama 对话', provides: ['llm'] }),
+  plugin('zz-local', { displayName: '本地模型', declaredProvides: ['llm'], state: 'disabled' }),
+  // 读不到包清单的插件，按此刻在提供 llm 认出
+  plugin('zz-ollama', { displayName: 'Ollama 对话', providing: { llm: 1 } }),
   plugin('zz-notes', { displayName: '笔记' }),
 ];
 
@@ -205,7 +207,14 @@ describe('开始使用', () => {
     await within(region).findByText('@aalis/plugin-zz-deepseek');
     const calls = (path: string) => restCalls().filter(call => call.path === path).length;
     const models = calls('/api/models/llm');
-    plugins = [...PLUGINS, plugin('@aalis/plugin-zz-deepseek', { displayName: 'DeepSeek 对话', provides: ['llm'] })];
+    plugins = [
+      ...PLUGINS,
+      plugin('@aalis/plugin-zz-deepseek', {
+        displayName: 'DeepSeek 对话',
+        declaredProvides: ['llm'],
+        providing: { llm: 1 },
+      }),
+    ];
     act(() => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
     act(() => FakeWebSocket.at('/admin').push({ type: 'attention.changed' }));
     await vi.waitFor(() => expect(calls('/api/models/llm')).toBeGreaterThanOrEqual(models + 2));

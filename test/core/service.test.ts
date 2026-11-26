@@ -32,7 +32,34 @@ describe('ServiceContainer', () => {
     expect(c.get('c')).toEqual({ v: 3 });
   });
 
-  it('namesOf 按归属列服务名，不看逻辑身份；unregisterByOwner 清掉同归属的所有条目', () => {
+  it('offered 交出归属此刻有条目的服务名：一个服务下它的条目全撤回了就不再交出；按归属摘除返回的服务名按它登记的先后', () => {
+    const c = new ServiceContainer();
+    const x = Symbol('plug-x');
+    const y = Symbol('plug-y');
+    c.register('b', { v: 0 }, 'plug-y', y);
+    const off = c.register('a', { v: 1 }, 'plug-x', x);
+    c.register('c', { v: 2 }, 'plug-x', x);
+    c.register('b', { v: 3 }, 'plug-x', x);
+    off();
+    expect([...c.offered(x)]).toEqual(['c', 'b']);
+    expect(c.unregisterByOwner(x)).toEqual(['c', 'b']);
+    expect([...c.offered(x)]).toEqual([]);
+    expect(c.getServiceNames()).toEqual(['b']);
+    expect(c.get('b')).toEqual({ v: 0 });
+  });
+
+  it('同一个归属在一个服务下登记两条、撤回其中一条：名字还在，按归属摘除时另一条也摘掉', () => {
+    const c = new ServiceContainer();
+    const x = Symbol('plug-x');
+    const off = c.register('a', { v: 1 }, 'plug-x/one', x);
+    c.register('a', { v: 2 }, 'plug-x/two', x);
+    off();
+    expect([...c.offered(x)]).toEqual(['a']);
+    expect(c.unregisterByOwner(x)).toEqual(['a']);
+    expect(c.getServiceNames()).toEqual([]);
+  });
+
+  it('unregisterByOwner 按归属清，不看逻辑身份：同归属的所有条目都清掉', () => {
     const c = new ServiceContainer();
     const x = Symbol('plug-x');
     const y = Symbol('plug-y');
@@ -40,9 +67,6 @@ describe('ServiceContainer', () => {
     c.register('__t:llm', { v: 2 }, 'plug-x/m2', x);
     c.register('__t:llm', { v: 3 }, 'plug-y', y);
     c.register('__t:llm', { v: 4 }, 'elsewhere/m3', x); // 不带 plug-x 前缀但同 owner：也要被清
-    expect(c.namesOf(x)).toEqual(['__t:llm']);
-    expect(c.namesOf(y)).toEqual(['__t:llm']);
-    expect(c.namesOf(Symbol('plug-z'))).toEqual([]);
     c.unregisterByOwner(x);
     expect(c.getAll('__t:llm')).toHaveLength(1);
     expect(c.get<{ v: number }>('__t:llm')?.v).toBe(3);

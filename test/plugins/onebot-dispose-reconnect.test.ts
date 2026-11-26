@@ -63,11 +63,7 @@ async function world(onRootDrain: (h: { dropClient: () => void; lines: string[] 
   };
   root.lifecycle.use.onDrain(() => onRootDrain({ dropClient, lines }));
   const url = `ws://127.0.0.1:${server.address().port}`;
-  await app.pluginAll([
-    { definition: contributionsPlugin },
-    { definition: onebot, config: { connections: [{ url }] } },
-  ]);
-  await app.plugins.idle();
+  await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: [{ url }] })]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   await until(() => sockets.length === 1, '适配器连上服务端');
   return { app, lines, dropClient, sockets, server };

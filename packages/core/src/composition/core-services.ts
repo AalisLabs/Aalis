@@ -25,7 +25,7 @@ export interface ProvideOptions {
   /**
    * 条目的逻辑身份（偏好与展示认它），缺省为本激活 id。一个激活登记多条时各给一个；托管自己不运行代码的包
    * （如 WebUI 服务端替扫描到的静态前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；
-   * 清理与 provides 核对仍归本激活。
+   * 清理仍归本激活。
    */
   entryId?: string;
 }
@@ -52,8 +52,8 @@ export interface LifecycleCap {
   readonly id: string;
   /**
    * 这次激活的取消信号，用于中止 apply 里发起的长任务（`fetch(url, { signal })`、循环里查 `signal.aborted`）。
-   * 停用、卸载、重启接手（针对它，或随这样的动作连带到它）时，apply 尚未完成的激活在关闭计划排定后立即 abort，
-   * 停机时在开始停机、冻结计划时即 abort；其余激活在各自的收尾段开始时 abort（`onDrain` 回调执行时已断）——依赖方先关时，提供者的信号
+   * apply 尚未完成就被拿下的激活（停用、卸载、重启针对它或连带到它，失去 required 服务，它所靠的提供者初始化失败，停机），
+   * 在关闭计划排定后立即 abort；其余激活在各自的收尾段开始时 abort（`onDrain` 回调执行时已断）——依赖方先关时，提供者的信号
    * 仍未断。reason 为 name 是 `'AbortError'` 的 `DOMException`。监听器同步执行，不得抛错：宿主会把监听器的异常
    * 当成未捕获异常（runtime 因此退出进程）。
    */
@@ -90,7 +90,7 @@ type AnyDescriptor = ServiceDescriptor<any, any>;
 
 /**
  * 发布服务：唯一的发布入口。实现按描述符的提供者类型约束；返回退订，随这次激活撤回。
- * `provides` 按登记的激活核对：以任何逻辑身份登记的条目都计入登记方，不替别的激活满足 `provides`。
+ * 从发布起这个服务就算有人提供，required 它的插件随即可以开始：没准备好就先不发布。
  */
 export type Provide = <D extends AnyDescriptor>(
   descriptor: D,
@@ -167,7 +167,7 @@ export function coreProviders(
     if (typeof name !== 'string' || name.trim() === '') {
       throw new Error('provide 的第一个参数不是服务描述符（应为 defineService 的结果）');
     }
-    // 先读完选项再判定：选项上的 getter 在这里执行完，两条告警（宿主的日志器）挪到写入之后，判定与写入之间不再有外来代码。
+    // 先读完选项再判定：选项上的 getter 在这里执行完，两条告警（宿主的日志器）在写入之后才发，判定与写入之间没有外来代码。
     // entryId 是普通读取（原型链上的照样读到），其余项只拷自有的可枚举属性；每项只读一次
     const { entryId: given, ...rest } = options ?? {};
     if (c.resources.refuses(`provide("${name}")`)) return () => {};
@@ -175,7 +175,7 @@ export function coreProviders(
     const duplicate = container.hasEntry(name, entryId, c.owner);
     const rival = container.rivalOf(name, descriptor);
     const off = container.register(name, implementation, entryId, c.owner, { ...rest, descriptor, seat: c.seat });
-    runtime.serviceChanged(name);
+    runtime.serviceChanged(name, 'registered');
     if (duplicate)
       c.logger.warn(
         `服务 "${name}" 已由本激活以 "${entryId}" provide 过一次，按 contextId 路由与设偏好只能命中其中一条。` +
@@ -189,9 +189,9 @@ export function coreProviders(
       );
     // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
     c.logger.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
-    // 重复退订、激活关闭后再退订都是空操作，不通知
+    // 重复退订、激活关闭后再退订都是空操作，不通知。已开始关闭的激活撤回条目不算自行撤回：它的条目从那时起就不算在场
     return () => {
-      if (off()) runtime.serviceChanged(name);
+      if (off()) runtime.serviceChanged(name, c.resources.disposed ? undefined : 'withdrawn');
     };
   });
   return {

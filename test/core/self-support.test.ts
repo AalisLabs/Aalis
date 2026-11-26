@@ -10,6 +10,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // required 服务只认站得住的提供者：依赖方自己的登记、只靠依赖方撑着的那一家都不算。
 // 底座走了之后，包装它的插件、互相必需的一对，连同它们的下游一起回到 pending；底座回来后全部重新激活。
@@ -54,7 +55,6 @@ async function world(shape: (app: App) => PluginDefinition[]): Promise<World> {
   await app.plugin(
     definePlugin({
       name: 'base',
-      provides: [S],
       uses: { provide },
       apply({ provide }) {
         enter('base');
@@ -76,7 +76,6 @@ async function world(shape: (app: App) => PluginDefinition[]): Promise<World> {
       },
     }),
   );
-  await app.plugins.idle();
   return {
     app,
     withdraw: () => off(),
@@ -88,7 +87,6 @@ async function world(shape: (app: App) => PluginDefinition[]): Promise<World> {
 const wrapper = (priority: number) =>
   definePlugin({
     name: 'wrapper',
-    provides: [S],
     uses: { provide, s: S },
     apply({ provide, s }) {
       enter('wrapper');
@@ -96,24 +94,22 @@ const wrapper = (priority: number) =>
     },
   });
 
-/** 只登记服务、没有别的行为的插件：provides 各登记一条，needs 逐个 required */
-const plain = (name: string, provides: Array<typeof S>, needs: Array<typeof S>, priority = 0) =>
+/** 只登记服务、没有别的行为的插件：offers 各登记一条，needs 逐个 required */
+const plain = (name: string, offers: Array<typeof S>, needs: Array<typeof S>, priority = 0) =>
   definePlugin({
     name,
-    provides,
     uses: { provide, ...Object.fromEntries(needs.map((need, i) => [`need${i}`, need])) },
     apply({ provide }) {
       enter(name);
-      for (const service of provides) provide.use(service, { call: () => name }, { priority });
+      for (const service of offers) provide.use(service, { call: () => name }, { priority });
     },
   });
 
-/** 建一个 App，一次登记这些插件并等到静置 */
+/** 建一个 App，一次登记这些插件，各等自己这一次激活落定 */
 async function started(definitions: PluginDefinition[]): Promise<App> {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
-  await app.pluginAll(definitions.map(definition => ({ definition })));
-  await app.plugins.idle();
+  await Promise.all(definitions.map(definition => app.plugin(definition)));
   return app;
 }
 
@@ -135,7 +131,6 @@ const shapes: Record<string, { build: (app: App) => PluginDefinition[]; before: 
     build: () => [
       definePlugin({
         name: 'y',
-        provides: [T],
         uses: { provide, s: S },
         apply({ provide, s }) {
           enter('y');
@@ -144,7 +139,6 @@ const shapes: Record<string, { build: (app: App) => PluginDefinition[]; before: 
       }),
       definePlugin({
         name: 'x',
-        provides: [S],
         uses: { provide, t: T },
         apply({ provide, t }) {
           enter('x');
@@ -165,11 +159,11 @@ describe('连带退场只认站得住的提供者', () => {
       const w = await world(build);
       expect(w.call()).toBe(before);
       await w.app.plugins.disable('base');
-      await w.app.plugins.idle();
+      await pluginsSettled(w.app);
       expect(states(w.app, dependents)).toEqual(dependents.map(id => `${id}:pending`));
       expect(w.call()).toBe('NONE');
       await w.app.plugins.enable('base');
-      await w.app.plugins.idle();
+      await pluginsSettled(w.app);
       expect(states(w.app, dependents)).toEqual(dependents.map(id => `${id}:active`));
       expect(w.call()).toBe(before);
     });
@@ -177,11 +171,11 @@ describe('连带退场只认站得住的提供者', () => {
     it(`${name}：底座自己撤回登记，依赖方都回到 pending；重新登记后全部重新激活`, async () => {
       const w = await world(build);
       w.withdraw();
-      await w.app.plugins.idle();
+      await pluginsSettled(w.app);
       expect(states(w.app, dependents)).toEqual(dependents.map(id => `${id}:pending`));
       expect(w.call()).toBe('NONE');
       w.restore();
-      await w.app.plugins.idle();
+      await pluginsSettled(w.app);
       expect(states(w.app, dependents)).toEqual(dependents.map(id => `${id}:active`));
       expect(w.call()).toBe(before);
     });
@@ -199,7 +193,7 @@ describe('连带退场只认站得住的提供者', () => {
         plain('second', [S], leaves === 'second' ? [T] : []),
       ]);
       await app.plugins.disable('foot');
-      await app.plugins.idle();
+      await pluginsSettled(app);
       expect(states(app, ['consumer', leaves, stays])).toEqual([
         'consumer:active',
         `${leaves}:pending`,
@@ -216,7 +210,6 @@ describe('连带退场只认站得住的提供者', () => {
     const adding = app.plugin(
       definePlugin({
         name: 'p',
-        provides: [S],
         uses: { provide },
         async apply({ provide }) {
           enter('p');
@@ -234,7 +227,7 @@ describe('连带退场只认站得住的提供者', () => {
       release.resolve();
     }
     await adding;
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(states(app, ['p', 'c'])).toEqual(['p:active', 'c:active']);
     expect(applied.get('c')).toBe(1);
   });
@@ -242,7 +235,7 @@ describe('连带退场只认站得住的提供者', () => {
   it('停用一个不相干的插件：两级依赖链上的插件都站得住，不重启', async () => {
     const app = await started([plain('p0', [T], []), plain('p1', [S], [T]), plain('c', [], [S]), plain('x', [], [])]);
     await app.plugins.disable('x');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(states(app, ['p0', 'p1', 'c'])).toEqual(['p0:active', 'p1:active', 'c:active']);
     expect([...applied.values()]).toEqual([1, 1, 1, 1]);
   });
@@ -250,7 +243,7 @@ describe('连带退场只认站得住的提供者', () => {
   it('同一个服务写在两个键上，另一个 required 服务没了：回到 pending', async () => {
     const app = await started([plain('ps', [S], []), plain('pt', [T], []), plain('d', [], [S, S, T])]);
     await app.plugins.disable('pt');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(states(app, ['ps', 'd'])).toEqual(['ps:active', 'd:pending']);
   });
 
@@ -269,9 +262,8 @@ describe('连带退场只认站得住的提供者', () => {
     root.use(S, { call: () => 'root' });
     const withdraw = root.use(T, { call: () => 'root' });
     await app.plugin(plain('d', [], [S, T]));
-    await app.plugins.idle();
     withdraw();
-    await app.plugins.idle();
-    expect(infos.filter(line => line.includes('停用插件: d'))).toEqual([`依赖 "${T.name}" 不可用，停用插件: d`]);
+    await pluginsSettled(app);
+    expect(infos.filter(line => line.includes('回到等待: d'))).toEqual([`依赖 "${T.name}" 不可用，插件回到等待: d`]);
   });
 });

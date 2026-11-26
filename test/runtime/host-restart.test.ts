@@ -69,7 +69,6 @@ describe('createHostRestart', () => {
         },
       }),
     );
-    await app.plugins.idle();
 
     const rollback: RestartRollback = { reason: '<来由>', restore: [] };
     restart.restart({ rollback });
@@ -155,7 +154,6 @@ describe('host-restart 服务', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(seen).toEqual([false]);
     expect(() => ask()).toThrow('不可用');
 

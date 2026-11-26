@@ -9,6 +9,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import todoList from '../../packages/plugin-todo-list/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // todo 的 sessionId→items 缓存随插件的这次激活存亡：服务与工具 handler 都是 apply 里的闭包，
@@ -31,7 +32,6 @@ async function boot() {
     registerGroup: () => () => {},
   } as never);
   await app.plugins.register(todoList, { enabled: true });
-  await app.plugins.idle();
   const getTodos = (sessionId: string) => host.services.use.get(todoListService)!.get(sessionId);
   return { app, host, manage: () => handlers.get('manage_todo_list')!, getTodos };
 }
@@ -58,7 +58,6 @@ describe('plugin-todo-list: 缓存随激活存亡', () => {
     await store.deleteMetadata('todo-list', 's-3');
 
     await app.plugins.register(todoList, { enabled: true });
-    await app.plugins.idle();
     expect(await getTodos('s-3')).toEqual([]);
     await app.stop();
   });
@@ -88,7 +87,7 @@ describe('plugin-todo-list: memory 换胜者后读当前胜者', () => {
     host.provide.use(memory, { getMetadata: async (ns: string, key: string) => second.get(`${ns}/${key}`) } as never, {
       priority: 10,
     });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(await getTodos('s-4')).toEqual([{ id: 1, title: 'B 的任务', status: 'completed' }]);
     expect(await getTodos('s-5'), 'B 上没有 s-5').toEqual([]);
     await app.stop();
@@ -148,7 +147,6 @@ describe('plugin-todo-list: 参与 memory:clear', () => {
   it('没有 memory 时清本次激活的本地缓存', async () => {
     const { app, host, manage, getTodos, clear, updates } = await world();
     await app.plugins.unload(memoryInMemory.name);
-    await app.plugins.idle();
     expect(host.services.use.get(memory)).toBeUndefined();
     for (const s of ['s-a', 's-c'])
       await manage()({ todoList: [{ id: 1, title: s, status: 'in-progress' }] }, { sessionId: s });

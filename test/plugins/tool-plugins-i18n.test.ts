@@ -17,6 +17,7 @@ import { i18nSection, renderIn } from '../fixtures/host-language.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具插件甲给人看的出口按读者的语言：/tools 的回复与 /clear 清待办的结果行（网关按房间的语言，房间没设时随全局默认层），
@@ -40,7 +41,6 @@ async function room(language: string) {
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   const host = app.bind({ memory });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   const plugins = [
@@ -53,8 +53,8 @@ async function room(language: string) {
     commandsPlugin,
     i18nPlugin,
   ];
-  await app.pluginAll(plugins.map(definition => ({ definition, config: {} })));
-  await app.plugins.idle();
+  await Promise.all(plugins.map(definition => app.plugin(definition, {})));
+  await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -107,7 +107,6 @@ describe('工具插件甲给人看的出口按读者的语言', () => {
     hosts.push(pages);
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     await app.plugin(browserPlugin, {});
-    await app.plugins.idle();
     const missing = await pages.act('browser', 'closePage', { rowKey: 'zz-page' });
     const all = await pages.act('browser', 'closeAllPages');
     expect([

@@ -10,8 +10,8 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
-// stop() 单飞：重入汇入同一 Promise，收尾回调里再调不另起一次停机。
-// 已静置时先冻 shuttingDown 再 await idle，避免微任务窗口里 bounce 抢跑留下 pending 幽灵。
+// stop() 只停一次：重入汇入同一 Promise，收尾回调里再调不另起一次停机。
+// stop() 在同步段里置上 shuttingDown，避免 bounce 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
 // 停机中 unload 在 disposed-join 之前立即拒绝，不与已有计划互等。
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -73,7 +73,6 @@ describe('App.stop() 单飞与停机窗口', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const [a, b] = await Promise.all([stopWithin(app, 4000), stopWithin(app, 4000)]);
     expect({ a, b, drains, closes }, lines.join(' | ')).toEqual({ a: 'ok', b: 'ok', drains: 1, closes: 1 });
@@ -98,7 +97,6 @@ describe('App.stop() 单飞与停机窗口', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const stopping = app.stop();
     const outcome = await stopWithin(app, 3000);
@@ -208,14 +206,13 @@ describe('App.stop() 单飞与停机窗口', () => {
       uses: { config },
       apply: () => void applied.push('c'),
     });
-    await app.pluginAll([
-      { definition: plain('b') },
-      { definition: configurable, config: { n: 0 } },
-      { definition: plain('off'), disabled: true },
-      { definition: plain('d') },
-      { definition: plain('u') },
+    await Promise.all([
+      app.plugin(plain('b')),
+      app.plugin(configurable, { n: 0 }),
+      app.plugin(plain('off'), undefined, undefined, { disabled: true }),
+      app.plugin(plain('d')),
+      app.plugin(plain('u')),
     ]);
-    await app.plugins.idle();
 
     await app.stop();
     const answered: Record<string, boolean> = {};
@@ -245,19 +242,18 @@ describe('App.stop() 单飞与停机窗口', () => {
       late: undefined,
     });
     expect(app.plugins.getPlugin('c')?.config).toEqual({ n: 0 });
-    expect(applied).toEqual(['b', 'c', 'd', 'u']);
+    expect([...applied].sort()).toEqual(['b', 'c', 'd', 'u']);
   });
 
   it('stop 完成后再次 stop()：立即落定', async () => {
     const { app } = capturingApp();
     apps.push(app);
     await app.plugin(definePlugin({ name: 'p', apply() {} }));
-    await app.plugins.idle();
     expect(await stopWithin(app)).toBe('ok');
     expect(await stopWithin(app, 500)).toBe('ok');
   });
 
-  it('已静置时 Promise.resolve().then(bounce) 与 stop() 并行：bounce=false 且停机后 disposed', async () => {
+  it('没有正在初始化的插件时 Promise.resolve().then(bounce) 与 stop() 并行：bounce=false 且停机后 disposed', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await app.plugin(
@@ -270,7 +266,6 @@ describe('App.stop() 单飞与停机窗口', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('store')?.state).toBe('active');
 
     const bounceP = Promise.resolve().then(() => app.plugins.updateConfig('store', { n: 1 }));
@@ -278,7 +273,7 @@ describe('App.stop() 单飞与停机窗口', () => {
     const bounced = await bounceP;
     await stopP;
     const state = app.plugins.getPlugin('store')?.state;
-    expect({ bounced, state }, '先冻 shuttingDown 再 await idle，微任务窗口内 bounce 必须被拒').toEqual({
+    expect({ bounced, state }, 'stop() 同步置上 shuttingDown，微任务窗口内 bounce 必须被拒').toEqual({
       bounced: false,
       state: 'disposed',
     });
@@ -294,7 +289,6 @@ describe('App.stop() 单飞与停机窗口', () => {
       definePlugin({
         name: 'store',
         uses: { provide, lifecycle },
-        provides: [store],
         apply({ provide, lifecycle }) {
           let closed = false;
           provide.use(store, {
@@ -322,7 +316,6 @@ describe('App.stop() 单飞与停机窗口', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('store')?.state).toBe('active');
     const stopping = app.stop();
     await gate.promise;
@@ -333,6 +326,6 @@ describe('App.stop() 单飞与停机窗口', () => {
     expect({ outcome, unloaded, saved }, 'unload 应立即 false，停机照常完成，writer 的交接写得进去').toEqual(
       expect.objectContaining({ outcome: 'ok', unloaded: false, saved: ['writer:last'] }),
     );
-    expect(unloadMs, `unload join 了在飞计划 unloadMs=${unloadMs}`).toBeLessThan(400);
+    expect(unloadMs, `unload join 了执行中的计划 unloadMs=${unloadMs}`).toBeLessThan(400);
   });
 });

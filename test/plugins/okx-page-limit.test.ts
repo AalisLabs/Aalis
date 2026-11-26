@@ -53,7 +53,6 @@ async function boot(defaultPageLimit: number, maxPageLimit: number): Promise<Map
     defaultPageLimit,
     maxPageLimit,
   });
-  await app.plugins.idle();
   await app.stop();
   return out;
 }

@@ -12,8 +12,8 @@ import { defineService, type PluginDefinition } from '@aalis/core';
 export interface PluginSourceService {
   /**
    * 重新发现插件，登记新出现且尚未注册的插件，以及配置里尚未注册的 `name:suffix` 实例（所属模块早已注册的也登记）。
-   * 返回本次新登记的主实例名。resolve = 登记 + 尽力即时激活，不等静置；
-   * 要判断某个插件是否就位，看 plugins 服务的注册表，不看返回值。
+   * 返回本次新登记的主实例名。resolve 时新登记的各自这一次初始化已落定（登记时 required 服务还没有提供者的不等，留在 pending），
+   * 别的插件不等；要判断某个插件是否就位，看 plugins 服务的注册表，不看返回值。
    */
   rescan(): Promise<string[]>;
   /**
@@ -21,9 +21,26 @@ export interface PluginSourceService {
    * 登记的为 false。名字已登记时本来源不再加载同名的包，名字已登记不等于这个包加载上了，判某个包装没装上看这里
    */
   loaded(name: string): boolean;
+  /**
+   * 名为 name 的插件包在包清单（package.json 的 `aalis.service.provides`）里声明要提供的服务名，按这个包在册的实例回答：
+   * 主实例在册看主实例，不在时看同一个包在册的 `name:suffix` 实例。没有在册的实例、或它是宿主绕过插件来源直接登记的时为
+   * undefined，读不到包清单；包没有声明或清单读不出来时为空数组。这是包自己的说法，不看它此刻有没有在跑；它实际在提供什么，
+   * 看服务的登记。
+   */
+  declaredProvides(name: string): string[] | undefined;
 }
 
 export const pluginSource = defineService<PluginSourceService>('plugin-source');
+
+/**
+ * 包清单（package.json）的 `aalis.service.provides` 里的字符串：这个包声明要提供的服务名；没声明或写法不对时为空。
+ * 本地已装的包与安装源上的清单同一读法。
+ */
+export function declaredProvidesOf(manifest: unknown): string[] {
+  const provides = (manifest as { aalis?: { service?: { provides?: unknown } } } | null | undefined)?.aalis?.service
+    ?.provides;
+  return Array.isArray(provides) ? provides.filter((item): item is string => typeof item === 'string') : [];
+}
 
 /**
  * 包是否声明自己是插件：package.json 的 keywords 含 `aalis-plugin`。加载器只收这样的包，包管理据它分开「本就不是插件」与

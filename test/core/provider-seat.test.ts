@@ -13,7 +13,6 @@ function provider(name: string, entries: string[] = [name], priority?: number) {
   return definePlugin({
     name,
     reusable: true,
-    provides: [svc],
     uses: { provide },
     apply({ provide }) {
       for (const tag of entries) provide.use(svc, { tag }, { entryId: tag, priority });
@@ -24,8 +23,7 @@ function provider(name: string, entries: string[] = [name], priority?: number) {
 async function world(...definitions: Array<ReturnType<typeof provider>>) {
   const app = new App({ logHub: new LogHub() });
   const host = app.bind({ provide, services, svc });
-  await app.pluginAll(definitions.map(definition => ({ definition })));
-  await app.plugins.idle();
+  await Promise.all(definitions.map(definition => app.plugin(definition)));
   return { app, host, order: () => host.services.use.all(svc).map(view => view.contextId) };
 }
 
@@ -34,7 +32,6 @@ describe('同优先级的提供者按登记方的位次排', () => {
     const { app, host, order } = await world(provider('a'), provider('b'));
     expect(order()).toEqual(['a', 'b']);
     await app.plugins.bounce('a');
-    await app.plugins.idle();
     expect(order()).toEqual(['a', 'b']);
     expect(host.svc.use.tag).toBe('a');
     await app.stop();
@@ -44,7 +41,6 @@ describe('同优先级的提供者按登记方的位次排', () => {
     const { app, host, order } = await world(provider('b'));
     expect(host.svc.use.tag).toBe('b');
     await app.plugin(provider('a'));
-    await app.plugins.idle();
     expect(order()).toEqual(['a', 'b']);
     expect(host.svc.use.tag).toBe('a');
     await app.stop();
@@ -67,7 +63,6 @@ describe('同优先级的提供者按登记方的位次排', () => {
     const { app, order } = await world();
     await app.plugin(provider('p', ['one']), {}, 'p:2');
     await app.plugin(provider('p', ['main']));
-    await app.plugins.idle();
     expect(order()).toEqual(['main', 'one']);
     await app.stop();
   });
@@ -77,12 +72,10 @@ describe('同优先级的提供者按登记方的位次排', () => {
     await app.plugin(
       definePlugin({
         name: 'z',
-        provides: [svc],
         uses: { provide },
         apply: ({ provide }) => void provide.use(svc, { tag: 'z' }, { seat: '' } as never),
       }),
     );
-    await app.plugins.idle();
     expect(order()).toEqual(['a', 'z']);
     await app.stop();
   });

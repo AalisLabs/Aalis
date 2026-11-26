@@ -87,7 +87,6 @@ async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'sess
     await app.plugin(surfacePlugin(out));
     expected.push(sessionServerPlugin.name, '@test/webui-surface');
   }
-  await app.plugins.idle();
   for (const name of expected) {
     const s = app.plugins.getPlugin(name)?.state;
     if (s !== 'active') throw new Error(`${name} 未激活（state=${s}）`);

@@ -80,7 +80,6 @@ async function setup() {
     first: [
       definePlugin({
         name: 'zz-tools',
-        provides: [tools],
         uses: { provide },
         apply: ({ provide }) => {
           provide.use(tools, {
@@ -94,13 +93,11 @@ async function setup() {
       }),
       definePlugin({
         name: 'zz-storage',
-        provides: [storage],
         uses: { provide },
         apply: ({ provide }) => void provide.use(storage, fileStorage),
       }),
       definePlugin({
         name: 'zz-authority',
-        provides: [authority],
         uses: { provide },
         apply: ({ provide }) =>
           void provide.use(authority, {
@@ -113,7 +110,6 @@ async function setup() {
   });
   const { app } = started;
   apps.push(app);
-  await app.plugins.idle();
   started.host.events.use.on('outbound:message', message => {
     message.delivery = Promise.resolve({ ok: true });
   });

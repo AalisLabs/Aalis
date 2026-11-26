@@ -40,7 +40,6 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
   }
   await app.plugin(commandsPlugin, {});
   await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
-  await app.plugins.idle();
   const registry = host.commands.use as unknown as CommandRegistry;
   /** anonymous：会话认不出发消息的人（没有 userId） */
   return async (line: string, anonymous = false): Promise<string> => {
@@ -214,7 +213,6 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
     await app.plugin(toolsPlugin, {});
     await app.plugin(commandsPlugin, {});
     await app.plugin(maimaiPlugin, { developerToken: 'tok' });
-    await app.plugins.idle();
     const registry = host.commands.use as unknown as CommandRegistry;
     return {
       tool: async (name: string, args: Record<string, unknown>) =>

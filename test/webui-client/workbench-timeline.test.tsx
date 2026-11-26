@@ -546,7 +546,7 @@ describe('时间线', () => {
           return { items: [userMessage('u1', '更早的一句')] };
         },
       },
-      { '/api/plugins': { plugins: [pluginRow('zz-sessions', { provides: [SESSION_PROTOCOL] })] } },
+      { '/api/plugins': { plugins: [pluginRow('zz-sessions', { providing: { [SESSION_PROTOCOL]: 1 } })] } },
     );
     const log = within(await timeline());
     fireEvent.click(log.getByRole('button', { name: '更早的消息' }));

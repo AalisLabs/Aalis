@@ -39,7 +39,6 @@ const PREFIX_ROOM = 'zz:room-1';
 
 const prefixAdapter = definePlugin({
   name: 'zz-adapter-prefix',
-  provides: [platform],
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(platform, { adapterName: 'ZZ', platform: 'zz', getConnections: () => [], sendMessage: async () => {} });
@@ -91,7 +90,6 @@ async function boot() {
   });
   await app.plugin(prefixAdapter);
   await app.plugin(sessionManagerPlugin);
-  await app.plugins.idle();
   for (const name of [onebotPlugin.name, prefixAdapter.name, sessionManagerPlugin.name]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

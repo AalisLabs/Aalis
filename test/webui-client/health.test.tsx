@@ -32,7 +32,7 @@ import { AT, backgroundTask } from './items.js';
 // ════════════════════════════════════════════════════════════
 // 运行状况：图标栏下方（手机上第一层）的「运行状况」，角标是「需要处理」的数；页面有两个标签，概况列出「需要处理」、
 // 正在运行的后台工作（按会话与会话树，可停）与各适配器的连接（打开时与本页的会话连接接上时各取一次，配手动刷新），日志按级别、插件、文字筛，筛选写进地址，订阅实时日志与取历史都带上它；
-// 两个预设：「只看错误」与「审批」（提供审批服务的实例，按插件列表的 provides 找）。插件详情的「查看日志」按插件筛好
+// 两个预设：「只看错误」与「审批」（负责审批服务的实例：此刻在提供它的，没人在提供时是包清单声明要提供它的）。插件详情的「查看日志」按插件筛好
 // ════════════════════════════════════════════════════════════
 
 let app: Harness | undefined;
@@ -58,7 +58,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const SESSIONS = plugin('zz-sessions', { displayName: '会话服务', provides: [SESSION_PROTOCOL, approvals.name] });
+const SESSIONS = plugin('zz-sessions', {
+  displayName: '会话服务',
+  declaredProvides: [SESSION_PROTOCOL, approvals.name],
+  providing: { [SESSION_PROTOCOL]: 1, [approvals.name]: 1 },
+});
 const PLUGINS = [
   SESSIONS,
   plugin('zz-im', { displayName: '即时通讯', reusable: true }),
@@ -612,7 +616,10 @@ describe('日志', () => {
       '/health/logs',
       noSessions,
       rest({
-        '/api/plugins': { plugins: [{ ...SESSIONS, provides: [SESSION_PROTOCOL] }], secretRefCounts: {} },
+        '/api/plugins': {
+          plugins: [{ ...SESSIONS, declaredProvides: [SESSION_PROTOCOL], providing: { [SESSION_PROTOCOL]: 1 } }],
+          secretRefCounts: {},
+        },
         [tail('')]: [],
       }),
     );

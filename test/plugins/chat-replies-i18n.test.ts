@@ -28,6 +28,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin, MockLLMService } from '../fixtures/mock-llm.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 第一方发到聊天里的固定文字按会话的语言：/doctor 的报告版式、/session 的版式（设置项的称呼、层名、默认会话名、默认工作区
@@ -78,7 +79,6 @@ async function setup({ withI18n = true, llm }: { withI18n?: boolean; llm?: Plugi
   } as never);
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await app
     .bind({ memory })
     .memory.use.commitMetadata(
@@ -95,9 +95,9 @@ async function setup({ withI18n = true, llm }: { withI18n?: boolean; llm?: Plugi
     { definition: doctorPlugin },
     ...(withI18n ? [{ definition: i18nPlugin }] : []),
   ];
-  // 与 runtime 一样一批登记
-  await app.pluginAll(plugins.map(({ definition, config }) => ({ definition, config: config ?? {} })));
-  await app.plugins.idle();
+  // 与 runtime 一样连着登记
+  await Promise.all(plugins.map(({ definition, config }) => app.plugin(definition, config ?? {})));
+  await pluginsSettled(app);
   for (const { definition } of [{ definition: memoryInMemory }, ...plugins]) {
     const state = app.plugins.getPlugin(definition.name)?.state;
     if (state !== 'active') throw new Error(`${definition.name} 未激活（state=${state}）`);

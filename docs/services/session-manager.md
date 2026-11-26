@@ -422,7 +422,6 @@ class MySessionManager implements SessionManagerService {
 
 export default definePlugin({
   name: '@me/plugin-session-manager',
-  provides: [sessionManager],
   uses: { provide, events, hooks, logger, memory },
   apply({ provide, events, hooks, logger, memory }) {
     if (!memory.present) {
@@ -440,7 +439,7 @@ export default definePlugin({
 });
 ```
 
-`package.json` **双源**必须与 `uses/provides` 一致（参考实现的样子，`plugin-session-manager/package.json`）：
+`package.json` **双源**必须与 `uses`、实际发布的服务一致（参考实现的样子，`plugin-session-manager/package.json`）：
 
 ```jsonc
 "keywords": ["aalis", "aalis-plugin"],
@@ -559,7 +558,7 @@ onebot 等平台派生的房间会话在首条真人入站到达时由 §6.6 的
 
 ### 7.3 持久化是延迟刷盘 + 拆卸落盘
 
-写操作走 `markDirty()` → 1s 防抖刷盘。`App.stop()` / bounce / unload 时：`lifecycle.use.onDrain` 调用 `settleActiveOnDrain()`，把仍为 `active` 的会话收口为 `completed` 并立刻落盘（`waiting` / 已终态不动；不依赖 agent 钩子）。随后 `lifecycle.use.onDispose(() => manager.shutdown())` 再刷一次（`shutdown()` 幂等：清定时器 + 置 dirty + `persist()`）（`plugin-session-manager/src/index.ts`）。session-manager 对 memory 是普通依赖：关停以激活为单位分 drain / close，消费者整个 close 完提供者才 drain，因此 drain / `onDispose` 落盘期间 memory 仍在。单独卸载 / 禁用 / 重载 memory 而没有别的 memory 后端时，本插件并入同一批先关，落盘同样成立；还有别的后端时本插件不关，按换后端处理。会话表跟随本插件选中的 memory 后端（`memory.follow`）：运行中换成另一个后端时，先把未落盘的变更写回旧后端，再从新后端读取会话表整体替换，不跨后端合并；新表加载完成前的改动仍写回旧后端，旧后端已卸载或停用时写回失败，只记 warn。读取会话表失败时按 1、3、10 秒的间隔重试三次（每次重试前记一条 warn），其间仍用原来的会话表与落盘目标。本插件激活时（启动时，或随唯一的 memory 后端卸载、停用、重载而重新激活时）等读表（含重试）结束才对外提供服务：后端持续不可用时，这次重算约多等 14 秒，拓扑序排在本插件之后的插件随之推迟激活。14 秒是三次重试间隔之和，各次读取本身的耗时另计：如 memory-mongodb 连不上库时，每次读取要等到服务器选择超时（`connectTimeoutMs`，默认 5 秒）。换后端、停用或停机会中止重试等待。重试用尽或被中止时会话列表为空，在这个后端上的会话改动不落盘，以免空表覆盖后端原有记录；重试用尽记 error，被中止（停用、停机或换后端）只记一行 info。崩溃（非正常退出）可能丢失最后 ~1s 的会话元数据变更。重写 provider 时若要更强一致性，请在关键写操作后同步落盘。
+写操作走 `markDirty()` → 1s 防抖刷盘。`App.stop()` / bounce / unload 时：`lifecycle.use.onDrain` 调用 `settleActiveOnDrain()`，把仍为 `active` 的会话收口为 `completed` 并立刻落盘（`waiting` / 已终态不动；不依赖 agent 钩子）。随后 `lifecycle.use.onDispose(() => manager.shutdown())` 再刷一次（`shutdown()` 幂等：清定时器 + 置 dirty + `persist()`）（`plugin-session-manager/src/index.ts`）。session-manager 对 memory 是普通依赖：关停以激活为单位分 drain / close，消费者整个 close 完提供者才 drain，因此 drain / `onDispose` 落盘期间 memory 仍在。单独卸载 / 禁用 / 重载 memory 而没有别的 memory 后端时，本插件并入同一批先关，落盘同样成立；还有别的后端时本插件不关，按换后端处理。会话表跟随本插件选中的 memory 后端（`memory.follow`）：运行中换成另一个后端时，先把未落盘的变更写回旧后端，再从新后端读取会话表整体替换，不跨后端合并；新表加载完成前的改动仍写回旧后端，旧后端已卸载或停用时写回失败，只记 warn。读取会话表失败时按 1、3、10 秒的间隔重试三次（每次重试前记一条 warn），其间仍用原来的会话表与落盘目标。本插件激活时（启动时，或随唯一的 memory 后端卸载、停用、重载而重新激活时）等读表（含重试）结束才对外提供服务：后端持续不可用时，这次激活约多等 14 秒，required `session-manager` 服务的插件随之推迟激活，别的插件不受影响。14 秒是三次重试间隔之和，各次读取本身的耗时另计：如 memory-mongodb 连不上库时，每次读取要等到服务器选择超时（`connectTimeoutMs`，默认 5 秒）。换后端、停用或停机会中止重试等待。重试用尽或被中止时会话列表为空，在这个后端上的会话改动不落盘，以免空表覆盖后端原有记录；重试用尽记 error，被中止（停用、停机或换后端）只记一行 info。崩溃（非正常退出）可能丢失最后 ~1s 的会话元数据变更。重写 provider 时若要更强一致性，请在关键写操作后同步落盘。
 
 ### 7.4 按会话累加 token
 
@@ -569,7 +568,7 @@ onebot 等平台派生的房间会话在首条真人入站到达时由 §6.6 的
 
 - [服务模型](../concepts/service-model.md) —— DI 按名解析、同名竞争（本插件偏好 > 全局偏好 > priority > 位次）。
 - [惰性服务访问](../concepts/lazy-service-access.md) —— 业务句柄为什么是活的。
-- [清单元数据](../concepts/manifest-metadata.md) —— `provides`/`uses` 与 `package.json aalis.service` 双源同步与校验。
+- [清单元数据](../concepts/manifest-metadata.md) —— definePlugin 与 `package.json aalis.service` 双源同步与校验。
 - [消息-LLM 流水线](../concepts/message-llm-pipeline.md) —— 会话设置的生效值如何进入 `agent:turn:before` / `agent:llm:before` / `agent:turn:after`。
 - [api-session-settings](../api/api-session-settings.md) —— 会话设置：层、读取器与管理面。
 - [Agent 服务](agent.md) —— 头号消费方。

@@ -24,6 +24,7 @@ import { provideHostLanguage } from '../fixtures/host-language.js';
 import { HUB_PLUGINS, provideEvents } from '../fixtures/hubs.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的 REST 出口按全局层的语言渲染文字对象（读者是 owner 自己，不看浏览器的语言与时区）；i18n 是真的
@@ -358,38 +359,35 @@ async function setup({
     const dir = clientDir(index, clientTexts);
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dir });
   }
-  await app.pluginAll([
-    ...(withHubs ? [...HUB_PLUGINS, packs].map(definition => ({ definition })) : []),
-    ...(withI18n && !i18nService ? [{ definition: i18nPlugin }] : []),
+  await Promise.all([
+    ...(withHubs ? [...HUB_PLUGINS, packs].map(definition => app.plugin(definition)) : []),
+    ...(withI18n && !i18nService ? [app.plugin(i18nPlugin)] : []),
     ...(i18nService
       ? [
-          {
-            definition: definePlugin({
+          app.plugin(
+            definePlugin({
               name: '@zz/i18n-double',
               uses: { provide },
               apply: ({ provide }) => {
                 provide.use(i18n, i18nService);
               },
             }),
-          },
+          ),
         ]
       : []),
-    { definition: definePlugin({ name: LACKING, uses: { absent }, apply() {} }) },
-    {
-      definition: definePlugin({
+    app.plugin(definePlugin({ name: LACKING, uses: { absent }, apply() {} })),
+    app.plugin(
+      definePlugin({
         name: FAILING,
         apply() {
           throw missingConfigError('apiKey');
         },
       }),
-    },
-    {
-      definition: webuiServerPlugin,
-      config: { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-    },
-    { definition: owner, config: { blob: FORGED } },
+    ),
+    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
+    app.plugin(owner, { blob: FORGED }),
   ]);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
 
   /** 已登录的请求；browser 为真时另带浏览器自己的语言（BROWSER） */

@@ -69,15 +69,11 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
   provideEvents(app);
   apps.push(app);
   const paths = provideHostPaths(app, home);
-  await app.pluginAll([
-    ...(options.storage === false ? [] : [{ definition: storageLocalPlugin, config: {} }]),
-    {
-      definition: webuiServerPlugin,
-      config: { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-    },
-    { definition: pageOwner(options.pluginPages ?? 3, options.panelPages ?? 3) },
+  await Promise.all([
+    ...(options.storage === false ? [] : [app.plugin(storageLocalPlugin, {})]),
+    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
+    app.plugin(pageOwner(options.pluginPages ?? 3, options.panelPages ?? 3)),
   ]);
-  await app.plugins.idle();
   await waitListening(port);
 
   const base = `http://127.0.0.1:${port}`;
@@ -208,7 +204,6 @@ describe('固定的页面', () => {
     expect((await pin('p1', 'move-up')).body.pinned).toEqual([ref('p1'), ref('p0')]);
     expect(await pin('p2'), '停用时固定不了').toMatchObject({ status: 404 });
     await app.plugins.enable(OWNER);
-    await app.plugins.idle();
     expect((await read()).body.pinned).toEqual([ref('p1'), ref('p0')]);
     await app.stop();
 
@@ -279,7 +274,6 @@ describe('会话面板的标签', () => {
     expect((await tab('close-tab', 'n0')).body.panelTabs).toEqual([...HOSTS, page('n1'), page('n0', false)]);
     expect(await tab('open-tab', 'n0'), '停用时无法打开').toMatchObject({ status: 404 });
     await app.plugins.enable(OWNER);
-    await app.plugins.idle();
     expect((await read()).body.panelTabs).toEqual([...HOSTS, page('n1'), page('n0', false)]);
     expect((await tab('open-tab', 'n0')).body.panelTabs).toEqual([...HOSTS, page('n1'), page('n0')]);
   });

@@ -1,5 +1,5 @@
 import { isSecretRef } from '@aalis/schema-config';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { listText } from '../format';
 import { tr } from '../language';
 import { isRecord, useJson } from '../rest';
@@ -39,9 +39,12 @@ function useGraph(name: string) {
   return useJson(`/api/marketplace/depgraph?${new URLSearchParams({ name })}`, parseGraph, 0);
 }
 
-/** 「名目：甲、乙」的一组，空的不列；children 是排在前面、自己画内容的几项 */
-export function Lines({ lines, children }: { lines: Array<[string, string[]]>; children?: ReactNode }) {
-  const shown = lines.filter(([, items]) => items.length > 0);
+/**
+ * 「名目：甲、乙」的一组，空的不列；内容另画的一项给现成的元素，排在它自己的位置上（要不列就给空列表）；children 是排在
+ * 前面、自己画内容的几项
+ */
+export function Lines({ lines, children }: { lines: Array<[string, string[] | ReactElement]>; children?: ReactNode }) {
+  const shown = lines.filter(([, items]) => !Array.isArray(items) || items.length > 0);
   if (shown.length === 0 && !children) return null;
   return (
     <dl className="page-info">
@@ -49,7 +52,7 @@ export function Lines({ lines, children }: { lines: Array<[string, string[]]>; c
       {shown.map(([label, items]) => (
         <div key={label} className="page-info-item">
           <dt>{label}</dt>
-          <dd>{listText(items)}</dd>
+          <dd>{Array.isArray(items) ? listText(items) : items}</dd>
         </div>
       ))}
     </dl>

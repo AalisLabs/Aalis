@@ -31,7 +31,6 @@ function makeBackend(withClearAll: boolean) {
 function memoryProvider(name: string, backend: ReturnType<typeof makeBackend>, priority: number) {
   return definePlugin({
     name,
-    provides: [memory],
     uses: { provide },
     apply({ provide }) {
       provide.use(memory, backend as unknown as MemoryService, { priority });
@@ -70,7 +69,6 @@ async function world(memA: ReturnType<typeof makeBackend>) {
     }),
   );
   await app.plugin(commandsPlugin, {});
-  await app.plugins.idle();
 
   /** 执行 /clear 或 /clear all；链阻塞期间调 during 换记忆后端，再放行 */
   async function runSwitching(name: 'clear' | 'clear.all', during: () => Promise<unknown>): Promise<string> {
@@ -82,7 +80,6 @@ async function world(memA: ReturnType<typeof makeBackend>) {
     });
     await chainReached;
     await during();
-    await app.plugins.idle();
     release();
     return String(toSource(await out));
   }

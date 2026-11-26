@@ -11,6 +11,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 动态任务整表落盘：激活时那次读若不是「文件不存在」而是别的失败（文件损坏、结构不对），
@@ -56,7 +57,6 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(schedulerPlugin, { jobs: [] });
-    await app.plugins.idle();
   };
   const svcOf = (): SchedulerService => {
     const svc = app.bind({ services }).services.use.get(scheduler);
@@ -85,7 +85,7 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
 
     await registerScheduler();
     await registerStorage();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(
       svcOf()
         .getJobs()

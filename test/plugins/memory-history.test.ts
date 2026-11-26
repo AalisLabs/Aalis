@@ -53,12 +53,10 @@ async function boot(smConfig: Record<string, unknown> = {}) {
   await registerHubs(app);
   const host = app.bind({ services, contributions, logger });
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await fileGroups(memory, GROUPS);
   await app.plugin(sessionManagerPlugin, smConfig);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
   return { app, host, memory };
 }
@@ -93,7 +91,6 @@ describe('plugin-memory-history', () => {
       excludeCurrentSession: false,
       headerText: '[TEST-HEADER]',
     });
-    await app.plugins.idle();
 
     const messages: Message[] = [
       { role: 'system', content: 'sys' },
@@ -140,7 +137,6 @@ describe('plugin-memory-history', () => {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
     });
-    await app.plugins.idle();
 
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(
@@ -168,7 +164,6 @@ describe('plugin-memory-history', () => {
     ]);
 
     await app.plugin(memoryHistory, { maxAgeMinutes: 0 });
-    await app.plugins.idle();
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(
       host,
@@ -189,7 +184,6 @@ describe('plugin-memory-history', () => {
     await saveAcross(memory, [{ sessionId: 's-a', platform: 'onebot', content: 'X', ts: Date.now() - 1000 }]);
 
     await app.plugin(memoryHistory, { injectEnabled: false });
-    await app.plugins.idle();
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(
       host,
@@ -215,7 +209,6 @@ describe('plugin-memory-history', () => {
       maxAgeMinutes: 5,
       excludeCurrentSession: false,
     });
-    await app.plugins.idle();
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(
       host,
@@ -238,7 +231,6 @@ describe('plugin-memory-history', () => {
       maxAgeMinutes: 0,
       excludeCurrentSession: false,
     });
-    await app.plugins.idle();
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(host, { messages, sessionId: 'current', platform: 'onebot' }, []);
     await assemblePromptContributions(host, { messages, sessionId: 'current', platform: 'onebot' }, []);
@@ -272,7 +264,6 @@ describe('plugin-memory-history', () => {
       limit: 10,
       perSessionLimit: 3,
     });
-    await app.plugins.idle();
 
     const messages: Message[] = [{ role: 'user', content: 'now' }];
     await assemblePromptContributions(host, { messages, sessionId: 'current', platform: 'onebot' }, []);
@@ -299,7 +290,6 @@ async function bootGuarded() {
   await registerHubs(app);
   const host = app.bind({ services, authority, tools });
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
   await fileGroups(memory, { [GUARDED_GROUP]: 'onebot', [OTHER_GROUP]: 'onebot' });
@@ -307,7 +297,6 @@ async function bootGuarded() {
   await app.plugin(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
   await registerFromDoc(app, store, memoryHistory);
-  await app.plugins.idle();
   // 守卫是 authority 激活时挂上去的：任一插件停在 pending，下面的拒绝断言会退化成恒真或恒假
   for (const p of [memoryInMemory, toolsPlugin, authorityPlugin, sessionManagerPlugin, memoryHistory]) {
     const state = app.plugins.getPlugin(p.name)?.state;

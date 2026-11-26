@@ -22,6 +22,7 @@ import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — 密钥存储与配置文档
@@ -141,10 +142,8 @@ describe('applyPluginConfig', () => {
     const w = world({ plugins: { p: { model: 'm1' } } });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
 
     const result = await w.host().applyPluginConfig('p', { model: 'm2', apiKey: 'sk-PLACEHOLDER-1' });
-    await w.app.plugins.idle();
     expect(result).toEqual({ status: 'applied', reloaded: true });
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm2', apiKey: { $secret: 'p.apiKey' } });
     expect(p.seen.at(-1)).toEqual({ model: 'm2', apiKey: 'sk-PLACEHOLDER-1' });
@@ -159,7 +158,6 @@ describe('applyPluginConfig', () => {
     const w = world({ plugins: { p: { model: 'm1', apiKey: { $secret: 'k' } } } }, { k: 'sk-PLACEHOLDER' });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
     expect(p.seen).toEqual([{ model: 'm1', apiKey: 'sk-PLACEHOLDER' }]);
 
     const result = await w.host().applyPluginConfig('p', { model: 'm1', apiKey: { $secret: 'k' } });
@@ -175,10 +173,8 @@ describe('applyPluginConfig', () => {
     const b = probe('b');
     await registerFromDoc(w.app, w.store, a.definition);
     await registerFromDoc(w.app, w.store, b.definition);
-    await w.app.plugins.idle();
 
     await w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
-    await w.app.plugins.idle();
     expect(w.store.getPluginConfig('a')).toEqual(shared);
     expect(b.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
@@ -193,10 +189,8 @@ describe('applyPluginConfig', () => {
     const b = probe('b');
     await registerFromDoc(w.app, w.store, probe('a').definition);
     await registerFromDoc(w.app, w.store, b.definition);
-    await w.app.plugins.idle();
 
     await w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('b')?.state).toBe('disabled');
     expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
     expect(b.seen).toEqual([]);
@@ -208,7 +202,6 @@ describe('applyPluginConfig', () => {
   it('落盘被拒：不记「已把……写进 secrets.yaml」，值这时只在内存里', async () => {
     const w = world({ plugins: { p: {} } });
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
     w.failSecretsSave.times = 1;
     const result = await w.host().applyPluginConfig('p', { apiKey: 'typed-PLACEHOLDER' });
     expect(isConfigSaveRefused((result as { saveError?: unknown }).saveError)).toBe(true);
@@ -219,10 +212,8 @@ describe('applyPluginConfig', () => {
     const w = world({ plugins: { p: {} } });
     const p = probe('p', { reusable: true });
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
 
     const created = await w.host().applyPluginConfig('p:b', { apiKey: 'sk-PLACEHOLDER-B' });
-    await w.app.plugins.idle();
     expect(created.status).toBe('applied');
     expect(w.app.plugins.getPlugin('p:b')?.state).toBe('active');
     expect(p.seen.at(-1)).toMatchObject({ apiKey: 'sk-PLACEHOLDER-B' });
@@ -241,7 +232,6 @@ describe('applyPluginConfig', () => {
     const w = world({ plugins: { p: { model: 'm1', apiKey: { $secret: 'k' } } } }, { k: 'v' });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
     const result = await w.host().applyPluginConfig('p', { apiKey: { $secret: 'k' }, model: 'm1' });
     expect(result).toMatchObject({ reloaded: false });
     expect(p.seen).toHaveLength(1);
@@ -257,7 +247,6 @@ describe('applyPluginConfig', () => {
       },
     });
     await registerFromDoc(w.app, w.store, n);
-    await w.app.plugins.idle();
     const result = await w.host().applyPluginConfig('n', { ratio: Number.NaN });
     expect(result).toMatchObject({ reloaded: false });
     expect(applied).toBe(1);
@@ -266,7 +255,6 @@ describe('applyPluginConfig', () => {
   it('本次提交新引入的悬空引用拒收（运行态与文档都不动）；提交前就悬空、原样带回的放行', async () => {
     const w = world({ plugins: { p: { conns: [{ url: 'a', token: { $secret: 'was-dangling' } }] } } });
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
     await expect(
       w.host().applyPluginConfig('p', {
         apiKey: { $secret: 'nowhere' },
@@ -290,7 +278,6 @@ describe('applyPluginConfig', () => {
     const w = world({ plugins: { p: {} } });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
     w.failConfigSave.on = true;
     const result = await w.host().applyPluginConfig('p', { model: 'm9' });
     expect(result.status).toBe('applied');
@@ -338,7 +325,6 @@ describe('孤儿键', () => {
     );
     await registerFromDoc(w.app, w.store, probe('p').definition);
     await registerFromDoc(w.app, w.store, probe('q').definition);
-    await w.app.plugins.idle();
 
     await w.host().applyPluginConfig('p', { conns: [{ url: 'a', token: 'new' }] });
     expect(w.savedSecrets.at(-1)).toEqual({ kept: 'k', handAdded: 'h', 'p.conns.token': 'new' });
@@ -373,7 +359,6 @@ describe('孤儿键', () => {
   it('宿主新建、后来又没人引用的键同样删掉（密钥写成、主配置被拒后按文件核对回到旧引用）', async () => {
     const w = world({ plugins: { p: { conns: [{ url: 'a', token: { $secret: 'old' } }] } } }, { old: 'o' });
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
     w.store.watch(() => {});
     w.failConfigSave.on = true;
     const result = await w.host().applyPluginConfig('p', { conns: [{ url: 'a', token: 'typed' }] });
@@ -530,7 +515,6 @@ describe('登记、同步与热重载', () => {
       w.store,
       withPluginConfigSync(w.app, w.store),
     ).loadAll();
-    await w.app.plugins.idle();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(p.seen).toEqual([
       { apiKey: 'sk-PLACEHOLDER-HAND', model: 'm1', conns: [{ url: 'u', token: 'tok-PLACEHOLDER' }] },
@@ -570,7 +554,6 @@ describe('登记、同步与热重载', () => {
       w.store,
       withPluginConfigSync(w.app, w.store),
     ).loadAll();
-    await w.app.plugins.idle();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(w.app.plugins.getPlugin('bad')).toBeUndefined();
     expect(w.store.getPluginConfig('bad:x')).toEqual({ apiKey: 'sk-PLACEHOLDER-X' });
@@ -591,7 +574,6 @@ describe('登记、同步与热重载', () => {
       w.store,
       withPluginConfigSync(w.app, w.store),
     ).loadAll();
-    await w.app.plugins.idle();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(w.savedConfigs).toEqual([]);
     expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([]);
@@ -606,7 +588,7 @@ describe('登记、同步与热重载', () => {
     h.failSecretsSave.refused = false;
     h.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: 'sk-PLACEHOLDER-NEW' } } });
     await new Promise(resolve => setTimeout(resolve, 10));
-    await h.app.plugins.idle();
+    await pluginsSettled(h.app);
     expect(h.savedConfigs).toEqual([]);
     expect(h.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([]);
     expect(h.lines.filter(l => l.startsWith('warn 配置同步落盘失败'))).toHaveLength(1);
@@ -622,14 +604,12 @@ describe('登记、同步与热重载', () => {
       withPluginConfigSync(w.app, w.store),
     );
     await discovery.loadAll();
-    await w.app.plugins.idle();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(w.lines.filter(l => l.includes('移进 secrets.yaml'))).toEqual([]);
 
     const q = probe('q');
     definitions.push(q.definition);
     expect(await discovery.rescan()).toEqual(['q']);
-    await w.app.plugins.idle();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(q.seen).toEqual([{ apiKey: 'sk-PLACEHOLDER-LATE', model: 'm1' }]);
     expect(w.savedConfigs.at(-1)?.plugins.q).toEqual({ apiKey: { $secret: 'q.apiKey' }, model: 'm1' });
@@ -641,7 +621,6 @@ describe('登记、同步与热重载', () => {
   it('写密钥文件失败（不是拒写）后文件被外部改动：已提交、还没写成的值并进新内容，文档里的引用不会落空，下次保存写入', async () => {
     const w = world({ plugins: { p: {} } }, { other: 'x' });
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
     w.store.watch(() => {});
     w.failSecretsSave.times = 1;
     w.failSecretsSave.refused = false;
@@ -666,14 +645,13 @@ describe('登记、同步与热重载', () => {
     // 替换已有的键、新建一个键，两次都被拒：运行态已换上，文件都没动
     await w.host().applyPluginConfig('p', { apiKey: 'v3-PLACEHOLDER' });
     await w.host().applyPluginConfig('q', { apiKey: 'typed-PLACEHOLDER' });
-    await w.app.plugins.idle();
     expect(p.seen.at(-1)?.apiKey).toBe('v3-PLACEHOLDER');
     expect(w.store.getPluginConfig('q')).toEqual({ apiKey: { $secret: 'q.apiKey' } });
 
     // 用户修好密钥文件，同一个键写了自己的值
     w.emit.secrets?.({ k: 'v2-PLACEHOLDER' });
     await new Promise(resolve => setTimeout(resolve, 10));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(p.seen.at(-1)?.apiKey, '文件里的值生效').toBe('v2-PLACEHOLDER');
     expect(q.seen.at(-1)?.apiKey, '没写成的新键作废').toBeUndefined();
     expect(w.store.getPluginConfig('q'), '文档退回文件上那一份（热重载补上默认值），不留指向作废键的引用').toEqual({
@@ -709,12 +687,12 @@ describe('登记、同步与热重载', () => {
     await discovery.loadAll();
     installConfigHotReload(w.app, w.store, discovery);
     await touchFile(w);
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     w.failSecretsSave.times = 1;
     await w.host().applyPluginConfig('q', { apiKey: 'typed-PLACEHOLDER' });
     w.emit.secrets?.({});
     await new Promise(resolve => setTimeout(resolve, 10));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(w.store.getPluginConfig('p')).toEqual({ model: 'm2' });
     expect(w.store.getPluginConfig('q')).toEqual({ model: 'm1' });
     expect(p.seen.at(-1)?.model).toBe('m2');
@@ -748,7 +726,6 @@ describe('登记、同步与热重载', () => {
   it('密钥文件拒写之后又保存成功（文件被原样改回）：不再按文件核对，之后无关的外部改动不撤掉文档里没保存的改动', async () => {
     const w = world({ plugins: { p: {} } }, { other: 'x' });
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
     w.store.watch(() => {});
     w.failSecretsSave.times = 1;
     await w.host().applyPluginConfig('p', { apiKey: 'typed-PLACEHOLDER' });
@@ -769,7 +746,7 @@ describe('登记、同步与热重载', () => {
 
     w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: 'new-PLACEHOLDER', model: 'm1' } } });
     await new Promise(resolve => setTimeout(resolve, 10));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(w.store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'k' }, model: 'm1' });
     expect(w.savedSecrets.at(-1)).toEqual({ k: 'new-PLACEHOLDER' });
     expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ apiKey: { $secret: 'k' }, model: 'm1' });
@@ -787,7 +764,7 @@ describe('登记、同步与热重载', () => {
 
     w.emit.config?.({ logLevel: 'error', plugins: { 'p:b': {}, 'p:c': { apiKey: 'sk-PLACEHOLDER-C' } } });
     await new Promise(resolve => setTimeout(resolve, 10));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(w.store.getPluginConfig('p:c')).toEqual({ apiKey: { $secret: 'p:c.apiKey' }, model: 'm1' });
     expect(w.app.plugins.getPlugin('p:c')?.state).toBe('active');
     expect(p.seen.at(-1)).toMatchObject({ apiKey: 'sk-PLACEHOLDER-C', model: 'm1' });
@@ -807,7 +784,7 @@ describe('登记、同步与热重载', () => {
     installConfigHotReload(w.app, w.store, discovery);
     w.emit.secrets?.({ unrelated: 'x' });
     await new Promise(resolve => setTimeout(resolve, 10));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(applied).toBe(1);
   });
 
@@ -829,7 +806,7 @@ describe('登记、同步与热重载', () => {
     installConfigHotReload(w.app, w.store, discovery);
     w.emit.secrets?.({ ka: 'a2', kb: 'b1' });
     await new Promise(resolve => setTimeout(resolve, 10));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(a.seen.map(c => c.apiKey)).toEqual(['a1', 'a2']);
     expect(b.seen.map(c => c.apiKey)).toEqual(['b1']);
   });

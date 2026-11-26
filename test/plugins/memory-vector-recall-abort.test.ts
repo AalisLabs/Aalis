@@ -53,7 +53,6 @@ async function setup() {
     contextExpand: { window: 0, crossSession: true },
     indexing: { concurrency: 1, maxQueueSize: 10 },
   });
-  await app.plugins.idle();
   const recall = handlers.get('memory_recall');
   if (!recall) throw new Error('memory_recall 未注册');
   const recallWarns = () => warns.filter(w => w.includes('memory_recall 失败'));

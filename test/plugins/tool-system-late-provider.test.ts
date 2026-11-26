@@ -7,7 +7,7 @@ import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// storage、process 是 tool-system 的 optional 依赖：不参与激活先后，本插件激活时它们在不在只看时机。之后才上线的，
+// storage、process 是 tool-system 的 optional 依赖：不在激活的条件里，本插件激活时它们在不在只看时机。之后才上线的，
 // shell、文件、cwd、cd 与 http_download 也要用得上；提供者换一家也不撤工具（撤工具会中止这条登记上在跑的调用）。替身服务，
 // 不启动进程、不碰磁盘；安全取数换成就地回响应体，不联网。
 // ════════════════════════════════════════════════════════════
@@ -61,7 +61,6 @@ async function boot() {
     registerGroup: () => () => {},
   } as never);
   await app.plugins.register(toolSystem);
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(toolSystem.name)?.state).toBe('active');
   const call = async (name: string, args: Record<string, unknown>) => {
     const tool = registered.get(name);

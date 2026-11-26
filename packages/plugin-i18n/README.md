@@ -2,7 +2,7 @@
 
 `i18n` 服务的默认提供者：按读者的语言链渲染文字对象，收语言包。契约见 `@aalis/api-i18n`，文字对象与字典见 `@aalis/schema-i18n`。
 
-- provides：`i18n`
+- 提供：`i18n`
 - uses：`provide`、`config`；`events`、`plugins`、`contributions`、`doctor`、`session-manager`、`session-settings`、`host-config`、`webui-server` 可选
 - 语言链：一律经 `@aalis/schema-i18n` 的 `normalizeLanguages` 规范化、去重（只看前 32 项，最多 8 种）。`sessionId` 读者按根会话（子会话跟根会话）：根是房间的取房间的 `language`（经会话设置的读取器按层解析），根是 owner 会话（会话种类为 owner，WebUI 与终端的会话）的与 `host` 读者一样取全局层；会话不存在的按会话 id 与入口平台解析。会话设置缺席时只取本插件配置里的值。日期与时间按服务进程的时区。
 - 配置 `language`：可按会话覆盖的插件配置字段（全局层就是这里，作者默认 `['en']`），有序多选（`ordered`），可选项来源是 `i18n-languages`，显眼程度 common，只适用于房间（owner 会话按全局层，子会话跟根会话，所以不列这一项、建子会话时也不写下），1 级能改。规范化之后不合法的语言标签拒收（与读的一侧同一个规范化，`zh_CN` 这类系统写法收下，读时整理成 `zh-CN`）；完全相同的重复项去掉，写法不同的同一语言读时规范化后去重。

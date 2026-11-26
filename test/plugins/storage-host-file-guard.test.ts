@@ -48,7 +48,6 @@ describe('storage-local 宿主控制文件兜底', () => {
         { name: 'other', path: join(base, 'other'), ...rw },
       ],
     });
-    await app.plugins.idle();
     storage = app.bind({ storage: storageService }).storage.use;
   });
 
@@ -112,7 +111,6 @@ describe('storage-local 宿主控制文件兜底', () => {
       const other = new App({ logLevel: 'error' });
       provideHostPaths(other, home);
       await other.plugin(storageLocal, { roots: [{ name: 'alias', path: `/System/Volumes/Data${base}`, ...rw }] });
-      await other.plugins.idle();
       try {
         const alias = other.bind({ storage: storageService }).storage.use;
         await expect(alias.delete('alias:/home')).rejects.toThrow('目录里有宿主的密钥文件或主配置');

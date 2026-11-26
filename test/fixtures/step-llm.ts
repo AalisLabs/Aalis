@@ -74,7 +74,6 @@ export class StepModel implements LLMModel {
 export function stepModelPlugin(model: StepModel) {
   return definePlugin({
     name: model.providerId,
-    provides: [llm],
     uses: { provide },
     apply: ({ provide }) => void provide.use(llm, model, { entryId: `${model.providerId}/${model.id}` }),
   });

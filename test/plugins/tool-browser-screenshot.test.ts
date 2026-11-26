@@ -16,6 +16,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器工具的两条实证缺陷（真 Chromium + 真本机 http 服务 + 真 fs）：
@@ -112,7 +113,7 @@ beforeAll(async () => {
   host.provide.use(webuiServer, pages.service);
   // blockPrivate:false 才连得上本机测试服务（同时不启动网络闸）
   await app.plugins.register(browserPlugin, { headless: true, blockPrivate: false });
-  await app.plugins.idle();
+  await pluginsSettled(app);
 }, 60_000);
 
 afterAll(async () => {

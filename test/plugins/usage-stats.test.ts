@@ -18,6 +18,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 记账插件：订阅 llm:usage，每次调用记一行到数据目录 state 下的账本，重启后读回；「用量统计」页按天、按周、按模型
@@ -57,7 +58,6 @@ function providerPlugin(name: string, balance?: () => Promise<LLMBalance[]>) {
   return definePlugin({
     name,
     displayName: `显示名 ${name}`,
-    provides: [llm],
     uses: { provide },
     apply({ provide }) {
       provide.use(llm, model, { entryId: `${name}/${model.id}` });
@@ -82,7 +82,6 @@ async function start(home: string, config: Record<string, unknown> = {}) {
   hosts.push(pages);
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   await app.plugin(usageStats, config);
-  await app.plugins.idle();
   const host = app.bind({ events });
   return {
     app,
@@ -247,7 +246,6 @@ describe('plugin-usage-stats', () => {
     ];
     const loose = definePlugin({
       name: 'loose-llm',
-      provides: [llm],
       uses: { provide, events },
       apply({ provide, events }) {
         const model: LLMModel = {
@@ -261,7 +259,6 @@ describe('plugin-usage-stats', () => {
       },
     });
     await first.app.plugin(loose, {});
-    await first.app.plugins.idle();
     const model = first.app.bind({ llm }).llm.use;
     for (let i = 0; i < 3; i++) await model.chat({ messages: [] });
     const expected = [{ day: '2026-10-04', input: 150, cached: 50, output: 15 }];
@@ -297,7 +294,7 @@ describe('plugin-usage-stats', () => {
     expect(stack.tabs().map(tab => tab.key)).not.toContain('balance');
 
     await stack.app.plugin(providerPlugin('plain-llm'), {});
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     expect(stack.tabs().map(tab => tab.key)).not.toContain('balance');
 
     const rich = providerPlugin('rich-llm', async () => [
@@ -309,7 +306,7 @@ describe('plugin-usage-stats', () => {
     });
     await stack.app.plugin(rich, {});
     await stack.app.plugin(broken, {});
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     expect(toSource(stack.tabs().map(tab => tab.title))).toEqual(['按天', '按周', '按模型', '余额']);
     // 各服务商按插件 id 排，不看谁先登记
     expect(toSource(await stack.pages.data<InfoItem[]>(PAGE, 'balance'))).toEqual([
@@ -320,7 +317,7 @@ describe('plugin-usage-stats', () => {
 
     await stack.app.plugins.unload(rich.name);
     await stack.app.plugins.unload(broken.name);
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     expect(stack.tabs().map(tab => tab.key)).not.toContain('balance');
   });
 

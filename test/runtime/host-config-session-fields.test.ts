@@ -71,7 +71,6 @@ describe('运行态不含带标记的字段', () => {
     const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('p')?.config).toEqual({ known: 1 });
     expect(p.seen).toEqual([{ known: 1 }]);
     expect(w.store.getPluginConfig('p')).toEqual({ known: 1, mood: 'sunny' });
@@ -122,13 +121,11 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
       if (fail) throw new Error('zz-boom');
     });
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe('error');
     const update = vi.spyOn(w.app.plugins, 'updateConfig');
     fail = false;
 
     const result = await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' });
-    await w.app.plugins.idle();
     expect(result).toEqual({ status: 'applied', reloaded: true });
     expect(update).toHaveBeenCalledWith('p', { known: 1 });
     expect(w.app.plugins.getPlugin('p')?.state).toBe('active');
@@ -153,7 +150,6 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     const unloading = w.app.plugins.unload('p');
     await draining.promise;
     expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe('disposed');
@@ -261,7 +257,6 @@ describe('host-config:changed', () => {
       },
     );
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
 
     expect((await w.host.applyPluginConfig('p', { known: 2, mood: 'sunny' })).status).toBe('applied');
     expect(w.changes).toEqual([{ instanceId: 'p' }]);
@@ -289,7 +284,6 @@ describe('host-config:changed', () => {
       w.store,
       definePlugin({ name: 'p', reusable: true, configSchema: SCHEMA, apply() {} }),
     );
-    await w.app.plugins.idle();
 
     expect((await w.host.applyPluginConfig('p:a', { known: 1 })).status).toBe('applied');
     expect(w.changes).toEqual([{ instanceId: 'p:a' }]);
@@ -325,7 +319,6 @@ describe('热重载', () => {
     const reload = async (next: Partial<AalisConfig>) => {
       push({ logLevel: 'error', plugins: {}, ...next } as AalisConfig);
       await reloading;
-      await w.app.plugins.idle();
     };
     return { ...w, reload };
   }
@@ -333,7 +326,6 @@ describe('热重载', () => {
   it('换下文档之后发一次（带 document）；换进来的文档与原来相同时不发', async () => {
     const w = watchedWorld({ plugins: { p: { known: 1, mood: 'sunny' } } });
     await registerFromDoc(w.app, w.store, probe('p').definition);
-    await w.app.plugins.idle();
 
     await w.reload({ plugins: { p: { known: 1, mood: 'sunny' } } });
     expect(w.changes, '文档没变').toEqual([]);
@@ -345,7 +337,6 @@ describe('热重载', () => {
     const w = watchedWorld({ plugins: { p: { known: 1, mood: 'sunny' } } });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    await w.app.plugins.idle();
     const update = vi.spyOn(w.app.plugins, 'updateConfig');
 
     await w.reload({ plugins: { p: { known: 1, mood: 'stormy' } } });
@@ -391,7 +382,6 @@ it('回归钉：bounce 进行中经 setPluginConfig 写同一实例的带标记�
     await hold;
   });
   await registerFromDoc(w.app, w.store, p.definition);
-  await w.app.plugins.idle();
   const before = structuredClone(w.app.plugins.getPlugin('p')?.config);
   const update = vi.spyOn(w.app.plugins, 'updateConfig');
 
@@ -402,7 +392,6 @@ it('回归钉：bounce 进行中经 setPluginConfig 写同一实例的带标记�
   w.host.setPluginConfig('p', { known: 1, mood: 'stormy' });
   release.resolve();
   await bouncing;
-  await w.app.plugins.idle();
 
   expect(update).not.toHaveBeenCalled();
   expect(w.app.plugins.getPlugin('p')?.config).toEqual(before);

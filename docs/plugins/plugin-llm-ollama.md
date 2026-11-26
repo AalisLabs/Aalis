@@ -12,7 +12,6 @@ Ollama 本地模型 LLM 服务提供者，通过 Ollama REST API 连接本地运
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-llm-ollama',
-  provides: [llm],
   uses: {
     config,
     logger,

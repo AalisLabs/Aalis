@@ -60,14 +60,14 @@ export function summary(id: string, fields: Partial<SessionSummary> = {}): Sessi
 /** 模型列表（GET /api/models/llm）里一个能对话的模型 */
 export const CHAT_MODEL = { model: 'zz-chat', provider: '测试模型', contextId: 'zz-llm', capabilities: ['chat'] };
 
-/** 插件列表（GET /api/plugins）的一行，名字取实例 id 第一个「:」之前的部分 */
+/** 插件列表（GET /api/plugins）的一行，名字取实例 id 第一个「:」之前的部分；缺省读不到包清单、此刻什么都没在提供 */
 export function pluginRow(instanceId: string, fields: Record<string, unknown> = {}) {
   return {
     name: instanceId.split(':')[0],
     instanceId,
     state: 'active',
     reusable: false,
-    provides: [],
+    providing: {},
     requiredServices: [],
     optionalServices: [],
     lacking: [],

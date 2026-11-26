@@ -28,7 +28,6 @@ async function boot(plugins: Array<[typeof asrOpenai | typeof asrWhisper, Record
   host.provide.use(processService, {} as never);
   host.provide.use(storage, {} as never);
   for (const [definition, config] of plugins) await app.plugins.register(definition, config);
-  await app.plugins.idle();
   for (const [{ name }] of plugins) expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   return host.services.use.inspect(asr).map(entry => entry.contextId);
 }
@@ -56,7 +55,6 @@ describe('asr-openai 的 baseUrl', () => {
     host.provide.use(processService, {} as never);
     host.provide.use(storage, {} as never);
     await app.plugins.register(asrOpenai, { apiKey: '<密钥>', baseUrl });
-    await app.plugins.idle();
 
     const instance = app.plugins.getPlugin(OPENAI);
     expect(instance?.state).toBe('error');

@@ -47,13 +47,11 @@ async function withCmdApp(
         },
       }),
     );
-    await app.plugins.idle();
     const state = app.plugins.getPlugin(id)?.state;
     if (state !== 'active') throw new Error(`插件 "${id}" 未激活（state=${state}）`);
   };
   const unload = async (id: string): Promise<void> => {
     await app.plugins.unload(id);
-    await app.plugins.idle();
   };
   try {
     await run({ r, load, unload });

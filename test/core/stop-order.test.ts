@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, LogHub, lifecycle, provide } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 停机时没有依赖关系的插件按登记序倒着关（后注册的先关），与激活实例挂上的先后无关：重启过的插件不被提到最前。
 // 有依赖时，同时可关的阶段里仍取登记最晚的那个。
@@ -17,9 +18,8 @@ describe('停机次序：无依赖时后注册的先关', () => {
           lifecycle.use.onDispose(() => void trail.push(`清理 ${name}`));
         },
       });
-    await app.pluginAll([{ definition: plugin('A') }, { definition: plugin('B') }]);
+    await Promise.all([app.plugin(plugin('A')), app.plugin(plugin('B'))]);
     await app.plugins.bounce('A');
-    await app.plugins.idle();
     trail.length = 0;
     await app.stop();
     expect(trail).toEqual(['收尾 B', '清理 B', '收尾 A', '清理 A']);
@@ -40,7 +40,6 @@ describe('停机次序：同时可关的取登记最晚的', () => {
       definePlugin({
         name,
         uses: { lifecycle, provide },
-        provides: [service],
         apply({ lifecycle, provide }) {
           provide.use(service, {});
           track(name, lifecycle.use);
@@ -48,15 +47,14 @@ describe('停机次序：同时可关的取登记最晚的', () => {
       });
     const host = app.bind({ sb, lifecycle });
     track('宿主', host.lifecycle.use);
-    await app.pluginAll(
+    await Promise.all(
       [
         definePlugin({ name: 'Q', uses: { lifecycle, sp }, apply: ({ lifecycle }) => track('Q', lifecycle.use) }),
         provider('P', sp),
         definePlugin({ name: 'A', uses: { lifecycle }, apply: ({ lifecycle }) => track('A', lifecycle.use) }),
         provider('B', sb),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
     await app.stop();
     expect(trail).toEqual([
       '收尾 B',
@@ -74,7 +72,8 @@ describe('停机次序：同时可关的取登记最晚的', () => {
 });
 
 // 连带退场的一批与停机同一个次序：无依赖关系时管理动作的主体最先关，其余后注册的先关。
-// 登记次序 X、P、A、B、Q，A 另 required 后登记的 Q 提供的 t，激活排在 B 之后：登记序与激活序故意不同
+// 登记次序 X、P、A、B、Q，逐个登记、各等它落定。A 另 required t，提供 t 的 Q 在 B 起来之后才登记：A 的激活排在 B 之后，
+// 登记序与激活序故意不同
 describe('连带退场的次序：无依赖时后注册的先关，主体在前', () => {
   const s = defineService<object>('so-batch-s');
   const t = defineService<object>('so-batch-t');
@@ -82,12 +81,14 @@ describe('连带退场的次序：无依赖时后注册的先关，主体在前'
   async function world() {
     const app = new App({ logHub: new LogHub() });
     const trail: string[] = [];
+    const started: string[] = [];
     let withdraw!: () => void;
     const tracked = (name: string, needs: object) =>
       definePlugin({
         name,
         uses: { lifecycle, ...needs },
         apply({ lifecycle }) {
+          started.push(name);
           lifecycle.use.onDrain(() => void trail.push(`收尾 ${name}`));
           lifecycle.use.onDispose(() => void trail.push(`清理 ${name}`));
         },
@@ -96,7 +97,6 @@ describe('连带退场的次序：无依赖时后注册的先关，主体在前'
       tracked('X', {}),
       definePlugin({
         name: 'P',
-        provides: [s],
         uses: { provide },
         apply({ provide }) {
           withdraw = provide.use(s, {});
@@ -104,10 +104,11 @@ describe('连带退场的次序：无依赖时后注册的先关，主体在前'
       }),
       tracked('A', { s, t }),
       tracked('B', { s }),
-      definePlugin({ name: 'Q', provides: [t], uses: { provide }, apply: ({ provide }) => void provide.use(t, {}) }),
+      definePlugin({ name: 'Q', uses: { provide }, apply: ({ provide }) => void provide.use(t, {}) }),
     ];
-    await app.pluginAll(definitions.map(definition => ({ definition })));
-    await app.plugins.idle();
+    for (const definition of definitions) await app.plugin(definition);
+    await pluginsSettled(app);
+    expect(started).toEqual(['X', 'B', 'A']);
     return {
       app,
       withdraw: () => withdraw(),
@@ -119,7 +120,7 @@ describe('连带退场的次序：无依赖时后注册的先关，主体在前'
   it('停用提供者：B 先收尾、先清理，A 在后', async () => {
     const { app, of } = await world();
     await app.plugins.disable('P');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(of('A', 'B', 'X')).toEqual(bThenA);
     await app.stop();
   });
@@ -127,16 +128,16 @@ describe('连带退场的次序：无依赖时后注册的先关，主体在前'
   it('提供者自己撤回登记：同样是 B 先、A 后', async () => {
     const { app, of, withdraw } = await world();
     withdraw();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(of('A', 'B', 'X')).toEqual(bThenA);
     await app.stop();
   });
 
-  it('提供者刚撤回登记、还没轮到重算时停用无关的 X：最先登记的 X 先关，站不住的 B、A 随这一批在后', async () => {
+  it('提供者刚撤回登记、还没轮到评估时停用无关的 X：最先登记的 X 先关，站不住的 B、A 随这一批在后', async () => {
     const { app, of, withdraw } = await world();
     withdraw();
     await app.plugins.disable('X');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(of('A', 'B', 'X')).toEqual(['收尾 X', '清理 X', ...bThenA]);
     await app.stop();
   });

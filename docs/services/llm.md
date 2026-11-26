@@ -110,9 +110,9 @@ interface ChatModelRequest {
 
 ### 双源 manifest 必须同步
 
-provider 既要在源码导出 `provides`，又要在 `package.json` 写 `aalis.service.provides`（见 [manifest 元数据](../concepts/manifest-metadata.md)）：
+provider 在源码里经 `provide.use` 发布 `llm`，`package.json` 的 `aalis.service.provides` 也要写上它（见 [manifest 元数据](../concepts/manifest-metadata.md)）：
 
-源码入口是 `export default definePlugin({ name, subsystem: 'llm', reusable: true, provides: [llm], uses: { config, logger, lifecycle, provide, events }, apply })`（`packages/plugin-llm-deepseek/src/index.ts`）。多实例靠 `reusable`，归组靠 `subsystem`；不要再写具名 `export const subsystem`。
+源码入口是 `export default definePlugin({ name, subsystem: 'llm', reusable: true, uses: { config, logger, lifecycle, provide, events }, apply })`（`packages/plugin-llm-deepseek/src/index.ts`）。多实例靠 `reusable`，归组靠 `subsystem`；不要再写具名 `export const subsystem`。
 
 `package.json`（`packages/plugin-llm-deepseek/package.json`）：
 ```json
@@ -147,7 +147,6 @@ class MyModelHandle implements LLMModel {
 
 export default definePlugin({
   name: '@acme/plugin-example',
-  provides: [llm],
   uses: { provide, events, logger, lifecycle, config },
   async apply({ provide, events, logger, lifecycle, config }) {
     void config;
@@ -239,7 +238,7 @@ provider 在**序列化前**（流式与非流式两条路径都要）必须先�
 
 - [服务模型](../concepts/service-model.md)——按名 DI、同名多实现、本插件偏好 > 全局偏好 > priority > 位次、`provide`。
 - [惰性服务访问](../concepts/lazy-service-access.md)——业务句柄为什么是活的、provider bounce。
-- [manifest 元数据](../concepts/manifest-metadata.md)——`provides`/`uses` 双源同步。
+- [manifest 元数据](../concepts/manifest-metadata.md)——`aalis.service` 与 definePlugin 双源同步。
 - [消息→LLM 管线](../concepts/message-llm-pipeline.md)——`prepareLLMMessages` / role 转译 / kind 前缀。
 - [安全模型](../concepts/security-model.md)——`safeFetch` SSRF 防护。
 - [core/service](../core/service.md)、[plugins/plugin-tools](../plugins/plugin-tools.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)。

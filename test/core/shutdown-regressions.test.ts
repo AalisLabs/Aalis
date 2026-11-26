@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 function quietApp(): App {
   const logger: Logger = {
@@ -28,7 +29,7 @@ async function within<T>(work: Promise<T>, ms = 1_000, label = '操作'): Promis
 }
 
 describe('停机回归', () => {
-  it('disable 的异步清理中开始 stop：释放后 stop 和 idle 均落定，消费者仅交接及清理一次', async () => {
+  it('disable 的异步清理中开始 stop：释放后 stop 落定、没有插件停在初始化中，消费者仅交接及清理一次', async () => {
     const app = quietApp();
     const store = defineService<{ save(data: string): void }>('shutdown-regressions:store');
     const entered = deferred();
@@ -40,7 +41,6 @@ describe('停机回归', () => {
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
-        provides: [store],
         apply({ provide, lifecycle }) {
           provide.use(store, { save: data => void saved.push(data) });
           lifecycle.use.onDispose(async () => {
@@ -66,7 +66,6 @@ describe('停机回归', () => {
         },
       }),
     );
-    await within(app.plugins.idle());
 
     const disabling = app.plugins.disable('provider');
     let stopping: Promise<void> | undefined;
@@ -79,7 +78,7 @@ describe('停机回归', () => {
 
     expect(await within(disabling, 1_000, 'disable')).toBe(true);
     await within(stopping!, 1_000, 'stop');
-    await within(app.plugins.idle(), 1_000, 'idle');
+    await within(pluginsSettled(app), 1_000, 'settled');
     expect(saved).toEqual(['last']);
     expect(counts).toEqual({ providerCleanup: 1, consumerDrain: 1, consumerCleanup: 1 });
   });
@@ -114,7 +113,6 @@ describe('停机回归', () => {
       }),
       { marker: 'active' },
     );
-    await within(app.plugins.idle());
     expect(Object.fromEntries(app.plugins.getStatus().map(s => [s.instanceId, s.state]))).toEqual({
       disabled: 'disabled',
       pending: 'pending',
@@ -190,6 +188,5 @@ describe('停机回归', () => {
     const { app, effects } = await setupAdminStates();
     await within(app.stop());
     await expectAdminRefused(app, effects, 'after-stop');
-    await within(app.plugins.idle());
   });
 });

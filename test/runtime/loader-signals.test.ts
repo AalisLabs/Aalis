@@ -254,6 +254,48 @@ describe('插件入口按 import 条件解析', () => {
   });
 });
 
+// 两个加载器都把读到的包清单随条目交出：发现驱动据它回答包声明要提供的服务，没在跑的插件也认得出
+describe('加载器交出包清单', () => {
+  let proj: string;
+
+  beforeEach(() => {
+    proj = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-loader-manifest-')));
+    writePkg(
+      join(proj, 'node_modules'),
+      'plugin-declares',
+      { main: 'index.mjs', keywords: ['aalis-plugin'], aalis: { service: { provides: ['zz-declared-svc'] } } },
+      'export default { name: "plugin-declares", apply() {} };\n',
+    );
+    writeFileSync(
+      join(proj, 'package.json'),
+      JSON.stringify({ name: 'proj', dependencies: { 'plugin-declares': '1.0.0' } }),
+    );
+  });
+
+  afterEach(() => {
+    rmSync(proj, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['node_modules 加载器', () => createNodeModulesPluginLoader(proj)],
+    ['扫 packages 目录的加载器', () => createFsPluginLoader(join(proj, 'node_modules'))],
+  ])('%s：停用的插件也按包清单答出它声明要提供的服务', async (_label, loader) => {
+    const app = new App({ logLevel: 'error' });
+    try {
+      const discovery = createPluginDiscovery(
+        app,
+        loader(),
+        createConfigStore({ disabledPlugins: ['plugin-declares'] }),
+      );
+      await discovery.loadAll();
+      expect(app.plugins.getPlugin('plugin-declares')?.state).toBe('disabled');
+      expect(discovery.declaredProvides('plugin-declares')).toEqual(['zz-declared-svc']);
+    } finally {
+      await app.stop();
+    }
+  });
+});
+
 // 两份 @aalis/core：加载器在 import 之前核对插件解析到的 core 是否宿主那份，不是就拒载该插件，
 // 由 App 逐插件记 error、其余插件照常加载。宿主那份经 hostCoreDir 注入，不依赖仓库真实布局。
 describe('两份 @aalis/core', () => {

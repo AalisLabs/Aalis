@@ -7,8 +7,8 @@ import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js
 
 // ════════════════════════════════════════════════════════════
 // embed()/listModels() 原先两处 fetch 都不带 signal、构造函数也不接超时参数：请求永不
-// 自行了结。apply 的启动探测 await 它，而插件激活是串行的（PluginManager.recompute 逐个
-// await activatePlugin），一个卡住的 apply 会把整条引导链钉住；索引路径上则是
+// 自行了结。apply 的启动探测 await 它，探测在发布 embedding 之前：一个卡住的 apply 让本插件一直停在
+// 初始化，required embedding 的插件都跟着等；索引路径上则是
 // memory-vector 的一个并发槽被无限期占用。
 // ════════════════════════════════════════════════════════════
 
@@ -98,7 +98,6 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
         model: 'text-embedding-3-small',
         timeoutMs: 1000,
       });
-      await app.plugins.idle();
       const applyElapsed = Date.now() - t0;
 
       expect(applyElapsed, `apply 应被 timeoutMs 掐断，实际 ${applyElapsed}ms`).toBeLessThan(15_000);
@@ -124,7 +123,6 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
       model: 'text-embedding-3-small',
       timeoutMs: 30_000,
     });
-    await app.plugins.idle();
     const svc = host.services.use.get(embedding)!;
 
     fake.mode = 'hang';
@@ -154,7 +152,6 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
       model: 'text-embedding-3-small',
       timeoutMs: 30_000,
     });
-    await app.plugins.idle();
     const svc = host.services.use.get(embedding)!;
 
     fake.mode = 'hang';

@@ -158,7 +158,6 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     apps.push(app);
     await registerHubs(app);
     await registerFromDoc(app, store, toolsPlugin);
-    await app.plugins.idle();
     expect(app.bind({ tools }).tools.use.sessionGroups('<任意会话>', 'webui')).toEqual([]);
   });
 });

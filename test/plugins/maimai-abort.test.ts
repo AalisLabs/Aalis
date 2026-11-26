@@ -46,7 +46,6 @@ async function bootTools() {
   apps.push(app);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(maimaiPlugin, { developerToken: 'tok', enableCommands: false });
-  await app.plugins.idle();
   const registry = app.bind({ services }).services.use.get(tools);
   if (!registry) throw new Error('没有工具注册表');
   return registry;
@@ -78,7 +77,6 @@ describe('maimai 查询随中止停下', () => {
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
     await app.plugin(commandsPlugin, {});
     await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
-    await app.plugins.idle();
     const registry = host.commands.use as unknown as CommandRegistry;
     const parsed = registry.parseCommand('/maimai info 123');
     if (!parsed) throw new Error('不是指令');

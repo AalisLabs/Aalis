@@ -5,6 +5,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // stdin / stdout 不是 TTY（日志重定向、容器、systemd）时 CLI 不得接管终端：
 // 不写备用屏序列、不宣告 terminal:claimed（否则 runtime 的控制台日志会停写 stdout），
@@ -42,7 +43,7 @@ describe('plugin-cli 非 TTY', () => {
     host.events.use.on('terminal:claimed', claimed);
     try {
       await app.plugin(cliPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       // 插件若停在 pending，「没接管终端」三条会一起变成恒真
       expect(app.plugins.getPlugin(cliPlugin.name)?.state, 'cli 插件未激活').toBe('active');
 

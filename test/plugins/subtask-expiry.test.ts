@@ -45,7 +45,6 @@ const exists = (hub: SubtaskHub, id: string) => hub.sm.getSession(id) !== undefi
 const backgroundPlugin = (tasks: BackgroundTask[]) =>
   definePlugin({
     name: 'zz-background',
-    provides: [backgroundTasks],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(backgroundTasks, {

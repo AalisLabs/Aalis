@@ -33,7 +33,6 @@ async function makeApp(appConfig: Record<string, unknown> = {}) {
   provideEvents(app);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(authorityPlugin, {});
-  await app.plugins.idle();
   return app;
 }
 

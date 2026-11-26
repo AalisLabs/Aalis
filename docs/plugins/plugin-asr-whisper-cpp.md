@@ -14,7 +14,6 @@ definePlugin({
   name: '@aalis/plugin-asr-whisper-cpp',
   displayName: 'Whisper.cpp 本地转写',
   subsystem: 'media',
-  provides: [asr],
   uses: {
     logger,
     config,

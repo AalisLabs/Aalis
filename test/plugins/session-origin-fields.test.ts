@@ -54,7 +54,6 @@ const adapter = (name: string, sessionTypes?: SessionTypeDecl[]): PlatformAdapte
 const adapterPlugin = (name: string, sessionTypes?: SessionTypeDecl[]) =>
   definePlugin({
     name: `zz-adapter-${name}`,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, adapter(name, sessionTypes));
@@ -89,7 +88,6 @@ async function setup(
   await app.plugin(adapterPlugin('forum', FORUM_TYPES));
   await app.plugin(adapterPlugin('plain'));
   await app.plugin(sessionManagerPlugin);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   const sm = host.sessionManager.use;

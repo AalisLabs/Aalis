@@ -22,11 +22,9 @@ async function setup(config: Record<string, unknown>) {
   const host = app.bind({ provide, events, memory: memoryService });
   host.provide.use(llm, { chat: async () => ({ content: '' }) } as never);
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('memory 服务未就绪');
   const memory: MemoryService | undefined = host.memory.use;
   await app.plugins.register(userProfile, { extractEveryNMessages: 0, ...config });
-  await app.plugins.idle();
   return { app, events: host.events, memory };
 }
 

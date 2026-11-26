@@ -242,7 +242,6 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     apps.push(app);
     await registerHubs(app);
     for (const plugin of [gatewayPlugin, toolsPlugin, commandsPlugin, authorityPlugin]) await app.plugin(plugin);
-    await app.plugins.idle();
     const host = app.bind({ tools, commands });
     host.tools.use.register({
       visibility: 'restricted',
@@ -260,7 +259,6 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     expect(await runCommand()).toBe('ok');
 
     await app.plugins.disable(authorityPlugin.name);
-    await app.plugins.idle();
     expect(JSON.parse(await callTool()).error).toContain('@aalis/plugin-authority');
     expect(await runCommand()).toContain('@aalis/plugin-authority');
   });

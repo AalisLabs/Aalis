@@ -11,6 +11,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // workflow 依赖的服务晚于本插件上线或中途下线：
@@ -105,9 +106,8 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, { enableTools: false });
-    await app.plugins.idle();
     await registerStorage();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(svcOf().getWorkflow('zz-saved'), '定义目录里的定义没有载入').toBeDefined();
 
     await runOnce();
@@ -130,7 +130,6 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, { enableTools: false });
-    await app.plugins.idle();
 
     await runOnce();
     await settle();
@@ -142,17 +141,16 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
     await registerStorage();
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, { enableTools: false });
-    await app.plugins.idle();
     await svcOf().defineWorkflow(
       { id: 'zz-kept', trigger: { type: 'manual' }, nodes: [{ id: 'a', type: 'wait', seconds: 0 }] },
       { persist: true },
     );
 
     await app.plugins.disable('@aalis/plugin-storage-local');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('@aalis/plugin-workflow')?.state).toBe('pending');
     await app.plugins.enable('@aalis/plugin-storage-local');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('@aalis/plugin-workflow')?.state).toBe('active');
     expect(svcOf().getWorkflow('zz-kept')).toBeDefined();
   });
@@ -161,11 +159,10 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
     await registerStorage();
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, {});
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('@aalis/plugin-workflow')?.state).toBe('active');
 
     await app.plugin(toolsPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const names = app
       .bind({ tools: toolsService })

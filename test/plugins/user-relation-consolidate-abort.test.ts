@@ -111,7 +111,6 @@ async function boot(opts: {
     await app.plugin(
       definePlugin({
         name: 'zz-embedding-host',
-        provides: [embedding],
         uses: { provide },
         apply: ({ provide }) => {
           provide.use(embedding, vectors);
@@ -121,7 +120,6 @@ async function boot(opts: {
   }
   await app.plugin(memoryInMemory);
   await app.plugin(userRelationPlugin, { extractionEnabled: false });
-  await app.plugins.idle();
   const bound = app.bind({ memory, userRelation });
   if (!bound.userRelation.present) throw new Error('关系图插件没有激活');
   const store = new RelationStore(bound.memory.use);
@@ -196,7 +194,6 @@ describe('关系图整理随停用中止', () => {
     expect(t.warns).toEqual([]);
 
     await t.app.plugins.enable(userRelationPlugin.name);
-    await t.app.plugins.idle();
     const rewrites: string[] = [];
     const model = {
       id: 'zz-consolidate',

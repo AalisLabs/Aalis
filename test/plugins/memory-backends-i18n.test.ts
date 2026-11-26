@@ -75,7 +75,6 @@ async function sqliteClash() {
   } as unknown as StorageService);
   for (const id of [SQLITE, `${SQLITE}:c`]) {
     await app.plugins.register(memorySqlite, {}, id);
-    await app.plugins.idle();
   }
   return app.plugins.getStatus().find(e => e.instanceId === `${SQLITE}:c`)?.failure;
 }
@@ -157,7 +156,6 @@ describe('Ollama 嵌入的诊断项：包装句按读者的语言，上游原话
       },
     } as unknown as DoctorService);
     await app.plugins.register(embeddingOllama, { baseUrl: 'http://gw.invalid:11434', model: 'zz', retries: 0 });
-    await app.plugins.idle();
     const spec = specs[0];
     if (!spec) throw new Error('没有登记诊断项');
     return (await spec.run()) as CheckResult;

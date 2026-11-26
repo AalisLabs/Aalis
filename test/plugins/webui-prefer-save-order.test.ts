@@ -65,7 +65,6 @@ function clientDir(marker: string): string {
 function clientProvider(name: string, dir: string) {
   return definePlugin({
     name,
-    provides: [webuiClient],
     uses: { provide },
     apply({ provide }) {
       provide.use(webuiClient, { getClientDir: () => dir });
@@ -102,7 +101,6 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
     // 同优先级按插件 id 排，clientA 默认胜出：A 是启动时挂载的前端，B 是切换目标。
     await app.plugin(clientProvider('clientA', dirA));
     await app.plugin(clientProvider('clientB', dirB));
-    await app.plugins.idle();
     for (const id of ['clientA', 'clientB']) {
       // 装载过激活闸：探针没激活时前端根本没登记，后面的断言会退化成「两边都是 A」
       if (app.plugins.getPlugin(id)?.state !== 'active') throw new Error(`前端探针 ${id} 未激活`);
@@ -114,7 +112,6 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
       tokenMode: 'fixed',
       fixedToken: token,
     });
-    await app.plugins.idle();
 
     const base = `http://127.0.0.1:${port}`;
     const headers = { Cookie: `aalis_webui_token=${token}` };

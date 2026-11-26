@@ -78,7 +78,6 @@ async function setup(crossSessionMode: string, sessions?: Record<string, Record<
     crossSessionMode,
     recallRoles: 'all',
   });
-  await app.plugins.idle();
   // required 依赖缺席时插件停在 pending 且不报错，「不注入」类断言会恒真
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('plugin-memory-vector 未激活');
   return { assembly, recall: toolHandlers.get('memory_recall')! };

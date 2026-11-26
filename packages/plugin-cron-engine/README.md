@@ -12,7 +12,7 @@ pnpm add @aalis/plugin-cron-engine
 
 `definePlugin` 默认导出：
 
-- provides：`cronEngine`（服务名 `cron-engine`）
+- 提供：`cronEngine`（服务名 `cron-engine`）
 - uses：`provide`、`logger`、`lifecycle`
 
 ## 文档

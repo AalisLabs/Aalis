@@ -61,7 +61,6 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       fixedToken: token,
       marketplaceRegistry: 'https://registry.example.invalid',
     });
-    await app.plugins.idle();
     await waitListening(port);
     const base = `http://127.0.0.1:${port}`;
     const response = await fetch(`${base}/api/services`, { headers });
@@ -201,10 +200,11 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       });
       expect(remoteGraph.status).toBe(200);
       const remote = (await remoteGraph.json()) as typeof current;
+      // 由谁提供按登记方认：两条 inspection-probe 都是宿主的根用各自的条目 id 登记的，写「宿主」
       expect(remote.services.required).toEqual([
         ...defaults.map(service => ({ service, providedBy: '宿主' })),
         ...HUB_PROVIDERS.map(([service, providedBy]) => ({ service, providedBy })),
-        { service: 'inspection-probe', providedBy: 'probe-b' },
+        { service: 'inspection-probe', providedBy: '宿主' },
         { service: 'missing', providedBy: null },
       ]);
     } finally {

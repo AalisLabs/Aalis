@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 被压到后台的页面上的操作（真 Chromium + 本机 http 服务）：
@@ -76,7 +77,7 @@ beforeAll(async () => {
     blockPrivate: true,
     allowedHosts: ['127.0.0.1'],
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
 }, 60_000);
 
 afterAll(async () => {

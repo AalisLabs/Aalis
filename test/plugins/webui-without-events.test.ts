@@ -23,12 +23,10 @@ describe('管理页不随事件总线下线', () => {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
-    await app.pluginAll([{ definition: webuiServerPlugin, config: { port, host: '127.0.0.1', autoOpen: false } }]);
-    await app.plugins.idle();
+    await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(webuiServerPlugin.name)?.state).toBe('active');
     expect((await fetch(`http://127.0.0.1:${port}/api/auth/status`)).ok).toBe(true);
   });
@@ -37,11 +35,9 @@ describe('管理页不随事件总线下线', () => {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
-    await app.pluginAll([{ definition: i18nPlugin }]);
-    await app.plugins.idle();
+    await app.plugin(i18nPlugin);
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(i18nPlugin.name)?.state).toBe('active');
   });
 });

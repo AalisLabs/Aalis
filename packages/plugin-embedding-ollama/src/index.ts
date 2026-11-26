@@ -217,7 +217,6 @@ export default definePlugin({
   subsystem: 'embedding',
   configSchema,
   reusable: true,
-  provides: [embedding],
   uses,
   apply: startOllamaEmbedding,
 });

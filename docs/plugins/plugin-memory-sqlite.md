@@ -20,7 +20,6 @@ export default definePlugin({
   name: '@aalis/plugin-memory-sqlite',
   subsystem: 'memory',
   reusable: true,
-  provides: [memory],
   uses: {
     storage,
     provide,

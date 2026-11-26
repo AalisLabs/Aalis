@@ -25,6 +25,7 @@ import {
 } from '../fixtures/webui-e2e.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 上手与故障的端到端：没有能对话的模型时首页的「开始使用」（待配置的模型插件与市场里可装的提供者，填好 key 后消失、能对话）；
@@ -43,7 +44,6 @@ const REPLY = '你好，我在。';
 const keyedModel = definePlugin({
   name: MODEL,
   displayName: '测试模型',
-  provides: [llm],
   configSchema: MODEL_SCHEMA,
   uses: { config, provide, events },
   apply({ config: value, provide, events }) {
@@ -53,12 +53,18 @@ const keyedModel = definePlugin({
   },
 });
 
+/**
+ * 测试插件的包清单声明要提供的服务：它们没有真的包，各自建定义时登记在这里，宿主经插件来源读到（没在提供的插件只有这样
+ * 认得出，缺服务的链经它往下追）
+ */
+const DECLARED = new Map<string, string[]>([[MODEL, [llm.name]]]);
+
 /** 一个只提供服务、什么都不做的测试插件；requires 是它 required 的服务 */
 function probe(name: string, displayName: string, provides: string[], requires: string[] = []) {
+  DECLARED.set(name, provides);
   return definePlugin({
     name,
     displayName,
-    provides: provides.map(service => defineService<object>(service)),
     uses: { provide, ...Object.fromEntries(requires.map(service => [service, defineService<object>(service)])) },
     apply({ provide }) {
       for (const service of provides) provide.use(defineService<object>(service), {});
@@ -66,12 +72,12 @@ function probe(name: string, displayName: string, provides: string[], requires: 
   });
 }
 
-/** 激活就失败的测试插件 */
+/** 激活就失败的测试插件；provides 是它的包清单声明要提供的服务 */
 function broken(name: string, displayName: string, provides: string[], message: string) {
+  DECLARED.set(name, provides);
   return definePlugin({
     name,
     displayName,
-    provides: provides.map(service => defineService<object>(service)),
     apply() {
       throw new Error(message);
     },
@@ -115,8 +121,8 @@ async function fakeRegistry(): Promise<string> {
 }
 
 /**
- * 启动运行时：没有模型的 minimal 档，市场的检索源是假的（首页的「开始使用」会去取市场）；extra 是装上后不一定能启动的
- * 测试插件，在其余插件之后登记
+ * 启动运行时：没有模型的 minimal 档，市场的检索源是假的（首页的「开始使用」会去取市场）；测试插件的包清单声明经 DECLARED
+ * 交给宿主的插件来源；extra 是装上后不一定能启动的测试插件，在其余插件之后登记
  */
 async function start(extra: PluginDefinition[]) {
   const { app, port } = await webuiStack({
@@ -124,9 +130,10 @@ async function start(extra: PluginDefinition[]) {
     extra: [],
     cleanups,
     webui: { marketplaceRegistry: await fakeRegistry() },
+    declared: DECLARED,
   });
   for (const definition of extra) await app.plugin(definition, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   return { app, origin: `http://127.0.0.1:${port}` };
 }
@@ -178,10 +185,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const entered = deferred();
     const gate = deferred();
     cleanups.push(async () => gate.resolve());
+    DECLARED.set('zz-onboard-slow', ['zz-onboard-slow-svc']);
     const slow = definePlugin({
       name: 'zz-onboard-slow',
       displayName: '慢启动',
-      provides: [defineService<object>('zz-onboard-slow-svc')],
       uses: { provide },
       async apply({ provide }) {
         entered.resolve();
@@ -198,10 +205,10 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       probe('zz-onboard-y', '环乙', ['zz-onboard-sy'], ['zz-onboard-sx']),
     ]);
     // 慢启动的 apply 停在闸上、放行之后才提供服务：这次登记要等它返回才落定，不 await；耐心在等它启动。
-    // 界面监听之后才登记：界面服务等插件状态机静置后才监听，挂着的激活会让它一直不监听
-    const registering = stack.app.pluginAll([
-      { definition: slow, config: {} },
-      { definition: probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), config: {} },
+    // 界面监听之后才登记：界面服务等到没有正在初始化的插件才监听，挂着的激活会让它一直不监听
+    const registering = Promise.all([
+      stack.app.plugin(slow, {}),
+      stack.app.plugin(probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), {}),
     ]);
     await entered.promise;
     const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups, '/health');
@@ -271,5 +278,5 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
 async function replaceMemory(app: App) {
   await app.plugins.unload('@aalis/plugin-memory-inmemory');
   await app.plugin(broken('zz-onboard-memory', '坏的记忆', [memory.name], '打不开数据库'), {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
 }

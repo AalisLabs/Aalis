@@ -61,7 +61,7 @@ export interface SandboxPolicy {
 
 返回值 `ExecResult` 复用 `process` 契约，结构是 `{ code, signal, stdout, stderr, truncated? }`。非零退出会 reject，错误对象上挂 `.result`——这与 `ProcessService.execFile` 的约定一致，详见 §5 错误处理。
 
-契约包的 `package.json` 没有 `aalis.service` 块，因为它是契约包（`keywords: ["aalis","aalis-api"]`）——导出 interface、type 与描述符 `codeSandbox`（`defineService<CodeSandboxService>('code-sandbox')`），不在运行时注册服务。真正的 `provides: [codeSandbox]` 由实现包声明（见 §4）。消费方在 `uses` 里声明 `codeSandbox: optional(codeSandbox)`，经 `codeSandbox.use` 调用；服务未就绪或实现未安装时 `codeSandbox.present` 为 `false`。
+契约包的 `package.json` 没有 `aalis.service` 块，因为它是契约包（`keywords: ["aalis","aalis-api"]`）——导出 interface、type 与描述符 `codeSandbox`（`defineService<CodeSandboxService>('code-sandbox')`），不在运行时注册服务。服务由实现包经 `provide.use(codeSandbox, …)` 发布（见 §4）。消费方在 `uses` 里声明 `codeSandbox: optional(codeSandbox)`，经 `codeSandbox.use` 调用；服务未就绪或实现未安装时 `codeSandbox.present` 为 `false`。
 
 ---
 
@@ -103,7 +103,6 @@ import { definePlugin, logger, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@acme/plugin-example',
-  provides: [codeSandbox],
   uses: { provide, logger, process: processService },
   async apply({ provide, logger, process }) {
     const log = logger.use.child('my-sandbox');
@@ -123,9 +122,9 @@ export default definePlugin({
 同名多实现时，消费方选中哪一家按「本插件偏好 > 全局偏好 > priority > 位次」——这是纯按名选择，没有能力维度的匹配（详见 [服务模型](../concepts/service-model.md)）。
 
 ### 双源元数据要同步
-`provides` / `uses` 有两套独立来源，部署时都要写对（见 [清单元数据](../concepts/manifest-metadata.md)）：
+提供的服务与 `uses` 有两套独立来源，部署时都要写对（见 [清单元数据](../concepts/manifest-metadata.md)）：
 
-- 代码导出：`provides: [codeSandbox]`、`uses: { process: processService }`。
+- 代码：`uses: { process: processService }`，`apply` 里 `provide.use(codeSandbox, …)`。
 - `package.json` 的 `aalis.service`：
 
 ```jsonc
@@ -171,7 +170,6 @@ class MyCodeSandboxService implements CodeSandboxService {
 
 export default definePlugin({
   name: '@example/plugin-code-sandbox-mybackend',
-  provides: [codeSandbox],
   uses: { provide, process: processService },
   async apply({ provide, process }) {
     const proc = process.use;
@@ -274,6 +272,6 @@ provider 实现必须落实这三条强制语义；consumer 也必须传一个�
 
 ## 7. 交叉链接
 
-- 概念：[服务模型](../concepts/service-model.md)（按名 DI / 同名多实现 / 优先级选择）· [惰性服务访问](../concepts/lazy-service-access.md)（业务句柄是活的）· [清单元数据](../concepts/manifest-metadata.md)（`provides`/`uses` 双源）· [安全模型](../concepts/security-model.md)（§4 OS 沙箱边界、§5 存储不是沙箱）· [存储 URI 文法](../concepts/storage-uri-grammar.md)。
+- 概念：[服务模型](../concepts/service-model.md)（按名 DI / 同名多实现 / 优先级选择）· [惰性服务访问](../concepts/lazy-service-access.md)（业务句柄是活的）· [清单元数据](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）· [安全模型](../concepts/security-model.md)（§4 OS 沙箱边界、§5 存储不是沙箱）· [存储 URI 文法](../concepts/storage-uri-grammar.md)。
 - 核心：[权限两轴（authority）](../plugins/plugin-authority.md)（`restricted` 工具受闸）。
 - 相关服务/插件：`process` 契约（`ExecResult` / spawn）· 消费方插件 [`plugin-tool-code-runner`](../plugins/plugin-tool-code-runner.md) · 参考实现 [`plugin-code-sandbox-os`](../plugins/plugin-code-sandbox-os.md)。

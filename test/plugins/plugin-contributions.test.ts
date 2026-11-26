@@ -166,7 +166,6 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
     });
     await app.plugin(definition);
     await app.plugins.register(definition, {}, 'dyn:2');
-    await app.plugins.idle();
     // 后注册的实例不顶替先注册者
     expect(root.contributions.use.collect(POINT).map(e => e.key)).toEqual(['dyn/blk', 'dyn:2/blk']);
 

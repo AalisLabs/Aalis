@@ -22,7 +22,6 @@ export async function attachSessionServer(app: App, home: string): Promise<{ sub
   host.provide.use(storage, memoryStorage(new Map()));
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
   const subscribed = new Promise<void>(resolve => host.events.use.on('token:request', () => resolve()));
   await host.sessionManager.use.ensureSession('cli-default', {}, { createdFrom: 'cli' });
   return { subscribed };

@@ -49,9 +49,9 @@ async function boot(): Promise<PageHost> {
   hosts.push(host);
   await registerHubs(app);
   app.bind({ provide }).provide.use(webuiServer, host.service);
-  await app.pluginAll([
-    {
-      definition: packPlugin('@zz/pack-1', {
+  await Promise.all([
+    app.plugin(
+      packPlugin('@zz/pack-1', {
         id: 'ja-1',
         language: 'ja',
         entries: {
@@ -59,9 +59,9 @@ async function boot(): Promise<PageHost> {
           [STALE_NS]: { a: { text: 'ア', from: fingerprint('甲') } },
         },
       }),
-    },
-    {
-      definition: packPlugin('@zz/pack-2', {
+    ),
+    app.plugin(
+      packPlugin('@zz/pack-2', {
         id: 'ja-2',
         language: 'ja',
         entries: {
@@ -69,10 +69,9 @@ async function boot(): Promise<PageHost> {
           [STALE_NS]: { a: { text: '古い', from: 'deadbeef' } },
         },
       }),
-    },
-    { definition: i18nPlugin },
+    ),
+    app.plugin(i18nPlugin),
   ]);
-  await app.plugins.idle();
   return host;
 }
 

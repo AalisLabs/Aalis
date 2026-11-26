@@ -34,7 +34,6 @@ async function boot(enabled: boolean) {
     registerGroup: () => () => {},
   } as never);
   await app.plugin(todoListPlugin, { enabled });
-  await app.plugins.idle();
   const updates: Array<[string, TodoItem[]]> = [];
   host.events.use.on('todo:updated', (sessionId, items) => void updates.push([sessionId, items]));
   return { app, service: host.todoList.use, handlers, updates };

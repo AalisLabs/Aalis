@@ -8,6 +8,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 登录态归打开它的根会话（真 Chromium + 本机 http 服务）：一个会话登录后（站点种下 cookie、页面写 localStorage），
@@ -88,7 +89,7 @@ beforeAll(async () => {
     blockPrivate: true,
     allowedHosts: ['127.0.0.1'],
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
 }, 60_000);
 
 afterAll(async () => {

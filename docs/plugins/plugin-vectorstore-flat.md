@@ -12,7 +12,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-vectorstore-flat',
-  provides: [vectorstore],
   uses: {
     storage,
     provide,

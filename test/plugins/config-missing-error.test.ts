@@ -66,7 +66,6 @@ describe('缺必填配置：激活失败日志只有一行，不带堆栈', () =
   it.each(cases)('$name', async ({ plugin, config, field }) => {
     const { app, errors } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
     expect(errors, `应只有一条激活失败日志，实际: ${JSON.stringify(errors)}`).toHaveLength(1);
@@ -89,7 +88,6 @@ describe('真正的程序错误仍带堆栈', () => {
       },
     });
     await app.plugin(buggy);
-    await app.plugins.idle();
 
     expect(app.plugins.getPlugin('buggy')?.state).toBe('error');
     expect(errors).toHaveLength(1);

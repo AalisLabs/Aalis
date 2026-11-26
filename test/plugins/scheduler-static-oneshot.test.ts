@@ -7,6 +7,7 @@ import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 配置里的一次性任务按闹钟做：响过就关。执行前把「任务名 + runAt」记进持久化文件，之后每次激活（宿主重启、重载本插件、
@@ -45,7 +46,6 @@ async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
   await app.plugins.register(
     definePlugin({
       name: 'zz-storage',
-      provides: [storage],
       uses: { provide },
       apply(caps) {
         caps.provide.use(storage, mem.service as never);
@@ -59,7 +59,6 @@ async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
   });
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(schedulerPlugin, { jobs });
-  await app.plugins.idle();
   return { app, started };
 }
 
@@ -82,7 +81,6 @@ describe('scheduler 配置里的一次性任务', () => {
     const mem = memoryStorage();
     const { app, started } = await boot(mem, [oneShot(PAST)]);
     await app.plugins.bounce(schedulerPlugin.name);
-    await app.plugins.idle();
     await settle();
     expect(started).toEqual(['once']);
     expect(JSON.parse(mem.files.get(JOBS) ?? 'null')).toEqual({ jobs: [], onceFired: { once: PAST } });
@@ -92,10 +90,10 @@ describe('scheduler 配置里的一次性任务', () => {
     const { app, started } = await start(memoryStorage(), [oneShot(PAST)]);
     expect(started).toEqual(['once']);
     await app.plugins.disable('zz-storage');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin(schedulerPlugin.name)?.state, '前置：scheduler 随 storage 停下').not.toBe('active');
     await app.plugins.enable('zz-storage');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await settle();
     expect(app.plugins.getPlugin(schedulerPlugin.name)?.state).toBe('active');
     expect(started).toEqual(['once']);
@@ -114,11 +112,9 @@ describe('scheduler 配置里的一次性任务', () => {
     const { app, started } = await start(memoryStorage(), [oneShot(PAST)]);
     expect(started).toEqual(['once']);
     await app.plugins.updateConfig(schedulerPlugin.name, { jobs: [oneShot(PAST_2)] });
-    await app.plugins.idle();
     await settle();
     expect(started).toEqual(['once', 'once']);
     await app.plugins.bounce(schedulerPlugin.name);
-    await app.plugins.idle();
     await settle();
     expect(started).toEqual(['once', 'once']);
   });

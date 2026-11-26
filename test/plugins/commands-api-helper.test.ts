@@ -24,6 +24,7 @@ import {
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ===== 桩 CommandService =====
 
@@ -89,12 +90,12 @@ function makeCommandService(): { svc: CommandService; cmds: Map<string, Register
 const newApp = () => new App({ logLevel: 'error' });
 
 /**
- * 提供者上下线经服务变更通知到达跟随者，并可能触发插件重算：先等宏任务把微任务队列排空，
- * 再等状态机静置。
+ * 提供者上下线经服务变更通知到达跟随者，并可能触发插件的评估：先等宏任务把微任务队列排空，
+ * 再等到没有正在初始化的插件。
  */
 async function settle(app: App): Promise<void> {
   await new Promise(r => setTimeout(r, 0));
-  await app.plugins.idle();
+  await pluginsSettled(app);
 }
 
 /**
@@ -117,7 +118,6 @@ function commandProbe(name: string, register: (commands: BoundCommands) => void)
 /** 装载探针并确认它真的激活了：停在 pending 的话下面的断言会变成对空记录的比对 */
 async function loadProbe(app: App, probe: PluginDefinition): Promise<void> {
   await app.plugin(probe);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(probe.name)?.state;
   if (state !== 'active') throw new Error(`探针 "${probe.name}" 未激活（state=${state}）`);
 }
@@ -256,7 +256,6 @@ describe('commands 门面 — hot-forward + 换人重挂', () => {
     await app.plugin(
       definePlugin({
         name: 'owner',
-        provides: [owned],
         uses: { commands: optional(commands), provide },
         apply({ commands, provide }) {
           provide.use(owned, {});
@@ -274,7 +273,6 @@ describe('commands 门面 — hot-forward + 换人重挂', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(cmds.has('ping')).toBe(true);
 
     const unloading = app.plugins.unload('owner');

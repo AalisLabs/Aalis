@@ -42,7 +42,6 @@ export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
   const toolsPlugin = definePlugin({
     name: 'zz-tools',
-    provides: [tools],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(tools, {
@@ -60,7 +59,6 @@ export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
   const agentPlugin = definePlugin({
     name: 'zz-agent',
     configSchema: SCHEMA,
-    provides: opts.withoutAgent ? [] : [agent],
     uses: { provide, sessionFields: optional(sessionFields), document: optional(ownHostConfig), config },
     apply: caps => {
       const reader = caps.sessionFields.use.fields(SCHEMA, caps);
@@ -89,7 +87,6 @@ export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
   const ingressed: Array<{ message: IncomingMessage; settle: (run: () => Promise<unknown>) => void }> = [];
   const gatewayPlugin = definePlugin({
     name: 'zz-gateway',
-    provides: [gateway],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(gateway, {

@@ -63,7 +63,6 @@ async function boot(): Promise<SkillsService> {
   app.bind({ provide }).provide.use(tools, registry);
   await app.plugins.register(storageLocal, {});
   await app.plugins.register(skillsPlugin, {});
-  await app.plugins.idle();
   const svc = app.bind({ services }).services.use.get(skills) as SkillsService;
   await svc.rescan();
   return svc;

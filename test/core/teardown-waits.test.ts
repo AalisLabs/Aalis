@@ -11,6 +11,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -89,7 +90,6 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     await app.plugin(
       definePlugin({
         name: 'late-drain',
-        provides: [offered],
         uses: { lifecycle, provide },
         apply({ lifecycle, provide }) {
           provide.use(offered, { ok: true });
@@ -159,12 +159,15 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     await app.plugin(slowToStop('slow', gate.promise, events));
     const disabling = app.plugins.disable('slow');
     expect(await settledAfterAMinute(disabling)).toBe(false);
-    void app.plugins.enable('slow');
-    expect(await settledAfterAMinute(app.plugins.idle())).toBe(false);
+    // 旧实例还没关完，起不了：启用不等，当场返回
+    expect(await settledAfterAMinute(app.plugins.enable('slow'))).toBe(true);
     expect(events).toEqual(['apply#1', 'dispose#1:start']);
+    expect(app.plugins.getPlugin('slow')?.state).toBe('pending');
     gate.resolve();
-    await app.plugins.idle();
+    expect(await disabling).toBe(true);
+    await pluginsSettled(app);
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end', 'apply#2']);
+    expect(app.plugins.getPlugin('slow')?.state).toBe('active');
     await app.stop();
   });
 
@@ -180,7 +183,6 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     gate.resolve();
     expect(await unloading).toBe(true);
     expect(await app.plugin(slowToStop('slow', Promise.resolve(), events))).toBe(true);
-    await app.plugins.idle();
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end', 'apply#1']);
     expect(app.plugins.getPlugin('slow')?.state).toBe('active');
     await app.stop();

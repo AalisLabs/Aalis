@@ -8,7 +8,7 @@
  * - generatedAt / summary 正确生成
  * - formatReport 输出按 level 分组并包含换行（聊天栏可读性）
  * - plugins.pending 逐条列出缺服务的插件，沿链追到根（api-doctor 的共享判据，与 runtime 启动告警、WebUI 同一份）；
- *   只在等提供者启动的不算未就绪，列在 plugins.waiting
+ *   没在跑的提供者经宿主插件来源的包清单声明认出，宿主不提供插件来源时认不出；只在等提供者启动的不算未就绪，列在 plugins.waiting
  * - env.node 按最低版本 24.15.0 判定，不够时写明需要的版本与升级方法
  * - 诊断页过登记门槛；每次运行后推 invalidate，有错误或警告时发提示（跳到诊断页），全部通过后撤回
  */
@@ -17,6 +17,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
+import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import {
   App,
@@ -41,6 +42,7 @@ import {
 import { provideEvents } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ===== helpers =====
 
@@ -66,7 +68,16 @@ afterEach(() => {
   for (const host of hosts.splice(0)) host.dispose();
 });
 
-async function boot({ before = [] }: { before?: PluginDefinition[] } = {}) {
+/**
+ * declared：宿主的插件来源替身答出的各插件包的包清单声明（插件名 → 服务名）；不给时宿主不提供插件来源
+ */
+async function boot({
+  before = [],
+  declared,
+}: {
+  before?: PluginDefinition[];
+  declared?: Record<string, string[]>;
+} = {}) {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   const host = app.bind({ provide, services });
@@ -75,9 +86,16 @@ async function boot({ before = [] }: { before?: PluginDefinition[] } = {}) {
   hosts.push(pages);
   host.provide.use(webuiServer, pages.service);
   host.provide.use(commands, makeCommandService(recordedCommands) as never);
+  if (declared) {
+    host.provide.use(pluginSource, {
+      rescan: async () => [],
+      loaded: () => false,
+      declaredProvides: name => declared[name],
+    });
+  }
   for (const definition of before) await app.plugins.register(definition, {});
   await app.plugins.register(doctorPlugin, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   return { app, pages, recordedCommands, doctor: host.services.use.get(doctor) as DoctorService };
 }
 
@@ -225,7 +243,7 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
       const missing = defineService<unknown>(`${name}-service`);
       await app.plugins.register(definePlugin({ name, uses: { missing }, apply() {} }), {});
     }
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const report = formatReport(await doctor.runChecks());
     for (const shown of [resolveSource(report), resolveText(report, ['en'])]) {
       const details = shown.split('\n').filter(line => line.includes('zz-doctor-lacking-'));
@@ -249,7 +267,7 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
       apply() {},
     });
     await app.plugins.register(probe, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const report = await doctor.runChecks();
     expect(toSource(report.checks.find(c => c.id === 'plugins.pending'))).toMatchObject({
@@ -285,7 +303,7 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
       }),
       {},
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const { checks } = await doctor.runChecks();
     const english = (id: string) => resolveText(textLines([checks.find(c => c.id === id)?.detail ?? '']), ['en']);
@@ -296,21 +314,25 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
     await app.stop();
   });
 
-  it('plugins.pending 沿链追到根：缺的服务由失败的插件提供时写出它与它的失败说明', async () => {
-    const { app, doctor } = await boot();
-    const rootService = defineService<object>('zz-doctor-root-svc');
+  /** 激活失败的 zz-doctor-broken（包清单声明提供 zz-doctor-root-svc）与 required 这个服务的 zz-doctor-chained */
+  async function brokenChain(declared?: Record<string, string[]>) {
+    const booted = await boot({ declared });
     const broken = definePlugin({
       name: 'zz-doctor-broken',
-      provides: [rootService],
       apply() {
         throw new Error('缺少配置项 apiKey');
       },
     });
-    const probe = definePlugin({ name: 'zz-doctor-chained', uses: { root: rootService }, apply() {} });
-    await app.plugins.register(broken, {});
-    await app.plugins.register(probe, {});
-    await app.plugins.idle();
+    const root = defineService<object>('zz-doctor-root-svc');
+    const probe = definePlugin({ name: 'zz-doctor-chained', uses: { root }, apply() {} });
+    await booted.app.plugins.register(broken, {});
+    await booted.app.plugins.register(probe, {});
+    await pluginsSettled(booted.app);
+    return booted;
+  }
 
+  it('plugins.pending 沿链追到根：缺的服务由失败的插件提供（只有包清单认得出）时写出它与它的失败说明', async () => {
+    const { app, doctor } = await brokenChain({ 'zz-doctor-broken': ['zz-doctor-root-svc'] });
     const report = await doctor.runChecks();
     expect(toSource(report.checks.find(c => c.id === 'plugins.pending')?.detail)).toBe(
       'zz-doctor-chained: 缺少服务 zz-doctor-root-svc（zz-doctor-broken 失败：缺少配置项 apiKey）',
@@ -318,15 +340,52 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
     await app.stop();
   });
 
-  it('plugins.pending 把仍在激活中的插件声明提供的服务归为等待它启动；只在等的不算未就绪，列在 plugins.waiting', async () => {
-    const { app, doctor } = await boot();
+  it('宿主不提供插件来源：认不出没在跑的插件会提供什么，照常给出诊断，写没有已装的插件提供', async () => {
+    const { app, doctor } = await brokenChain();
+    const checks = (await doctor.runChecks()).checks;
+    expect(
+      checks.some(c => c.level === 'error' && c.id === 'plugins.status'),
+      '检查项抛错了',
+    ).toBe(false);
+    expect(toSource(checks.find(c => c.id === 'plugins.pending')?.detail)).toBe(
+      'zz-doctor-chained: 缺少服务 zz-doctor-root-svc（没有已装的插件提供）',
+    );
+    await app.stop();
+  });
+
+  it('plugins.pending 沿链追到根：提供者已停用时经包清单认出它，写出它已停用', async () => {
+    const { app, doctor } = await boot({ declared: { 'zz-doctor-off': ['zz-doctor-off-svc'] } });
+    const off = defineService<object>('zz-doctor-off-svc');
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-doctor-off',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(off, {});
+        },
+      }),
+      {},
+      undefined,
+      { disabled: true },
+    );
+    await app.plugins.register(definePlugin({ name: 'zz-doctor-needs-off', uses: { off }, apply() {} }), {});
+    await pluginsSettled(app);
+
+    const report = await doctor.runChecks();
+    expect(toSource(report.checks.find(c => c.id === 'plugins.pending')?.detail)).toBe(
+      'zz-doctor-needs-off: 缺少服务 zz-doctor-off-svc（zz-doctor-off 已停用）',
+    );
+    await app.stop();
+  });
+
+  it('plugins.pending 把仍在激活中的插件（包清单声明提供、还没登记）的服务归为等待它启动；只在等的不算未就绪，列在 plugins.waiting', async () => {
+    const { app, doctor } = await boot({ declared: { 'zz-doctor-slow-provider': ['zz-doctor-slow-svc'] } });
     const slowService = defineService<object>('zz-doctor-slow-svc');
     const entered = deferred();
     const gate = deferred();
     // 激活停在闸上，放行之后才提供服务
     const provider = definePlugin({
       name: 'zz-doctor-slow-provider',
-      provides: [slowService],
       uses: { provide },
       async apply({ provide }) {
         entered.resolve();
@@ -364,14 +423,13 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
   });
 
   it('只有在等的插件：plugins.pending 为 ok', async () => {
-    const { app, doctor } = await boot();
+    const { app, doctor } = await boot({ declared: { 'zz-doctor-slow-only-provider': ['zz-doctor-slow-only'] } });
     const slowService = defineService<object>('zz-doctor-slow-only');
     const entered = deferred();
     const gate = deferred();
     // 激活停在闸上，放行之后才提供服务
     const provider = definePlugin({
       name: 'zz-doctor-slow-only-provider',
-      provides: [slowService],
       uses: { provide },
       async apply({ provide }) {
         entered.resolve();

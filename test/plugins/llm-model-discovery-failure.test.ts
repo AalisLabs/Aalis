@@ -11,8 +11,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 // - 启动时按未发现远端模型继续（customModels 照常注册），但要记一条 warn 并带上真实原因，不带堆栈。fetch
 //   网络失败的消息固定是「fetch failed」，原因（拒绝连接、DNS、TLS）在 cause 上，只拼 message 就丢了。
 // - 一个模型都没有（发现失败且没配 customModels，或已连接但列表为空）时实例转 error，错误信息写明原因；
-//   插件不抛的话，错误信息只剩 core 的「声明 provides [llm] 但未实际注册这些服务」。Ollama 的模型都是非对话模型
-//   （如只装了嵌入模型）、一个都没注册时同理。
+//   插件不抛的话实例照常转 active，却什么都不提供。Ollama 的模型都是非对话模型（如只装了嵌入模型）、一个都没注册时同理。
 // - WebUI 触发的刷新要报错并保留已注册条目。按空列表处理会把自动发现的条目全部注销，路由还回成功。
 // - 启动时发现失败后，注册结果那行日志不能再说「已连接」。
 // - 关闭 discoverModels（网关不提供模型列表）时不发发现请求、不记 warn，只注册 customModels，也不提供刷新；
@@ -130,7 +129,6 @@ describe('启动时模型发现失败：记 warn 并带上原因，customModels 
     stubFetch(mode);
     const { app, warns, modelIds } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
     expect(warns, `应只有一条发现失败的 warn: ${JSON.stringify(warns)}`).toHaveLength(1);
@@ -160,12 +158,10 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     stubFetch(mode);
     const { app, warns, errors } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
     expect(instance?.error, '错误信息没有写明原因').toContain(reason);
-    expect(instance?.error, '错误信息退回了 core 的通用文案').not.toContain('声明 provides');
     if (mode !== 'empty') {
       expect(instance?.error, '发现失败却说已连接').not.toContain('已连接');
       // 修法写在原因之前：原因里可能带着一段响应体
@@ -190,13 +186,11 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     stubFetch('ok', ['embedding']);
     const { app, warns, errors } = world();
     await app.plugin(llmOllama, config);
-    await app.plugins.idle();
 
     const instance = app.plugins.getPlugin(llmOllama.name);
     expect(instance?.state).toBe('error');
     expect(instance?.error, '错误信息没有写明原因').toContain('没有可用的对话模型');
     expect(instance?.error, '错误信息没有点名被跳过的模型').toContain(model);
-    expect(instance?.error, '错误信息退回了 core 的通用文案').not.toContain('声明 provides');
     expect(warns).toEqual([]);
     expect(errors, `应只有一条激活失败日志: ${JSON.stringify(errors)}`).toHaveLength(1);
     expect(errors[0], '配置错误的日志不该带堆栈').not.toMatch(STACK_FRAME);
@@ -218,7 +212,6 @@ describe('刷新时模型发现失败：报错并带上原因，已注册条目�
     const state = stubFetch('ok');
     const { app, modelIds } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
     const before = modelIds();
     expect(before, '前置：启动时发现了模型').toHaveLength(1);
     const [entry] = app.bind({ services }).services.use.all(llm);
@@ -240,7 +233,6 @@ describe('启动时模型发现失败：日志不说「已连接」', () => {
     stubFetch(mode);
     const { app, logs } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     const connected = logs.filter(m => m.includes('已连接'));
     if (mode === 'ok') {
@@ -265,7 +257,6 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
     const state = stubFetch('refused');
     const { app, warns, logs, modelIds } = world();
     await app.plugin(plugin, { ...config, discoverModels: false });
-    await app.plugins.idle();
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
     expect(state.discoveryCalls, '关闭后仍请求了模型列表').toBe(0);
@@ -284,7 +275,6 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
     const state = stubFetch('ok');
     const { app } = world();
     await app.plugin(plugin, { ...config, discoverModels: false });
-    await app.plugins.idle();
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
     expect(app.plugins.getPlugin(plugin.name)?.error).toContain('缺少配置项 customModels');
@@ -302,7 +292,6 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     stubFetch(mode);
     const { app } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
@@ -314,7 +303,6 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     stubFetch('html200');
     const { app, errors } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
     expect(error).toContain('响应不是 JSON: <html> <head><title>portal</title></head> </html>');
@@ -327,7 +315,6 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     stubFetch('longNotList');
     const { app } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
 
     const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
     expect(error).toContain('响应不是模型列表');
@@ -394,7 +381,6 @@ describe('baseUrl 带用户名或密码、查询串或片段，或解析不了�
     const { app, logs, errors, modelIds } = world();
     // 配了 customModels：不校验 baseUrl 的话实例照常转 active，凭据随条目名称进 WebUI 的模型下拉
     await app.plugin(plugin, { ...extra, baseUrl: url, customModels: 'mine' });
-    await app.plugins.idle();
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');

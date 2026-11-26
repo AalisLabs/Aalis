@@ -61,13 +61,13 @@ async function boot(sessions: Record<string, Record<string, unknown>>) {
   writeFileSync(join(dir, 'client.yaml'), formatCard('客户端卡', true));
   app = new App({ logLevel: 'error' });
   provideHostPaths(app, base);
-  await app.pluginAll([
-    ...HUB_PLUGINS.map(definition => ({ definition })),
-    { definition: sessionValuesPlugin(sessions) },
-    { definition: storageLocal, config: { roots: [root('workspace', join(base, 'workspace'))] } },
-    { definition: personaPlugin, config: { timeInjection: false } },
+  await Promise.all([
+    ...HUB_PLUGINS.map(definition => app!.plugin(definition)),
+    app.plugin(sessionValuesPlugin(sessions)),
+    app.plugin(storageLocal, { roots: [root('workspace', join(base, 'workspace'))] }),
   ]);
-  await app.plugins.idle();
+  // 存储已发布再登记 persona：它激活完各张卡都已载入
+  await app.plugin(personaPlugin, { timeInjection: false });
   expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
   const host = app.bind({ services, hooks });
   const svc = host.services.use.get(persona) as PersonaService;

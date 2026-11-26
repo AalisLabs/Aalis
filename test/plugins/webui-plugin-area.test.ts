@@ -24,6 +24,7 @@ import { provideEvents } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 插件区要的列表字段与管理动作：列表给子系统（插件声明的原样给）、版本、未启动的原因（缺与在等沿链追到根、待配置）与「界面所在」的标记；
 // 界面所在的插件经这些路由停用不了；重载经 bounce 重建插件，失败的插件重载即重试。
@@ -74,14 +75,13 @@ function world(doc: Partial<AalisConfig> = {}, versions: Record<string, string> 
     store,
     saved,
     async boot(...definitions: PluginDefinition[]) {
-      await app.pluginAll(
-        [panel, ...definitions].map(definition => ({
-          definition,
-          config: store.getPluginConfig(definition.name),
-          disabled: store.isPluginDisabled(definition.name),
-        })),
+      await Promise.all(
+        [panel, ...definitions].map(definition =>
+          app.plugin(definition, store.getPluginConfig(definition.name), undefined, {
+            disabled: store.isPluginDisabled(definition.name),
+          }),
+        ),
       );
-      await app.plugins.idle();
     },
     /** 列表经 JSON 往返，与界面拿到的一致（undefined 的字段不出现） */
     async rows() {
@@ -122,7 +122,7 @@ describe('插件列表', () => {
       unconfigured: [],
     });
     w.app.bind({ provide }).provide.use(store, {});
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect((await w.rows()).find(p => p.instanceId === 'zz-waiting')).toMatchObject({
       state: 'active',
       lacking: [],
@@ -213,7 +213,6 @@ describe('webui-server 自己的配置', () => {
     provideEvents(app);
     apps.push(app);
     await registerFromDoc(app, store, webuiServer);
-    await app.plugins.idle();
     await waitListening(port);
     for (const bad of [{ port: 70000 }, { port: -1 }, { port: 3000.5 }, { host: ' ' }]) {
       const res = await fetch(`http://127.0.0.1:${port}/api/plugins/${encodeURIComponent(webuiServer.name)}/config`, {
@@ -241,7 +240,6 @@ describe('webui-server 自己的配置', () => {
     provideEvents(app);
     apps.push(app);
     await registerFromDoc(app, store, webuiServer);
-    await app.plugins.idle();
     await waitListening(port);
     const agent = new Agent({ keepAlive: true, maxSockets: 1 });
     const send = (method: string, path: string) =>

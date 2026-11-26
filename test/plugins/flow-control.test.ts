@@ -46,7 +46,6 @@ describe('flow-control 按会话的参数', () => {
       host.provide.use(storage, memoryStorage(new Map()));
       await app.plugin(sessionManagerPlugin);
       await app.plugin(flowControlPlugin, { cooldownSeconds: 30 });
-      await app.plugins.idle();
       const svc = host.services.use.get(flowControl);
       if (!svc) throw new Error('flow-control 服务未注册');
       // 群按原生入站收录，会话管理记下它的聊天窗口，回复计数按它判生效范围

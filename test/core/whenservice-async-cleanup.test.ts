@@ -61,7 +61,6 @@ async function watch(app: App, attach: Parameters<ServiceSelection<{ id?: string
       },
     }),
   );
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(name)?.state).toBe('active');
   return off;
 }

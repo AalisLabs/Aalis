@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CommandService } from '@aalis/api-commands';
-import { describeUnmet, failureText, unmetDependencies } from '@aalis/api-doctor';
+import { describeUnmet, failureText, liveSeats, servicesBySeat } from '@aalis/api-doctor';
 import {
   type ApplyPluginConfigResult,
   type HostConfig,
@@ -34,7 +34,7 @@ import {
 } from '@aalis/schema-config';
 import { asText, type TextRef, textClauses, textOf } from '@aalis/schema-i18n';
 import type express from 'express';
-import { blockedStatus } from '../attention.js';
+import { blockedStatus, declaredProvides } from '../attention.js';
 import type { RouteGate } from '../gate.js';
 import { renderWith, skipSchemaDefaults } from '../localize.js';
 import { issueViews, route } from '../route.js';
@@ -105,26 +105,19 @@ function countSecretRefs(value: unknown, into: Record<string, number> = {}): Rec
 }
 
 /**
- * 管理动作受理后等重算落定，再读实例状态写回执：动作撞上在飞的重算时只排队、立即返回，立即读到的还是 pending，
- * 之后的激活失败就漏报了。
- */
-async function settledEntry(pm: PluginManagerService, instanceId: string) {
-  await pm.idle();
-  return pm.getPlugin(instanceId);
-}
-
-/**
- * 落定后既没激活也没失败的说明：required 依赖没满足（缺什么、在等谁，按 api-doctor 的共享判据
- * 沿链追到根，与插件列表同一说法）；依赖都在、只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
+ * 落定后既没激活也没失败的说明：required 依赖没满足（缺什么、在等谁，与插件列表同一份原因：按 api-doctor 的共享判据
+ * 沿链追到根）；依赖都在、只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
  */
 function notYetActive(
   pm: PluginManagerService,
-  services: Pick<Services, 'names'>,
+  { services, source }: Pick<PluginRoutesCaps, 'services' | 'source'>,
   instanceId: string,
   state: PluginState | undefined,
 ): TextRef | undefined {
   if (state !== 'pending') return undefined;
-  const unmet = unmetDependencies(pm.getStatus(), services.names()).get(instanceId);
+  const unmet = blockedStatus({ plugins: pm, bySeat: servicesBySeat(services), source }).find(
+    entry => entry.instanceId === instanceId,
+  );
   return unmet && unmet.lacking.length + unmet.waiting.length > 0
     ? t('notYetActiveBecause', { why: describeUnmet(unmet) })
     : t('notYetActive');
@@ -151,13 +144,13 @@ function refuse(
 interface PluginRoutesCaps {
   restart: Pick<ServiceSelection<HostRestart>, 'use'>;
   plugins: Pick<ServiceSelection<PluginManagerService>, 'present' | 'use'>;
-  /** 宿主的插件来源；打包宿主不提供，扫描路由随之报不可用 */
+  /** 宿主的插件来源；打包宿主不提供，扫描路由随之报不可用，列表与缺服务的追根读不到包清单 */
   source: Pick<ServiceSelection<PluginSourceService>, 'present' | 'use'>;
   /** 配置文档的读写与落盘（宿主提供；缺席时读写文档的路由返回 503） */
   hostConfig: Pick<ServiceSelection<HostConfig>, 'present' | 'use'>;
   tools: Pick<ServiceSelection<ToolService>, 'present' | 'use'>;
   commands: Pick<ServiceSelection<CommandService>, 'present' | 'use'>;
-  /** 当前有提供者的服务名：列表与回执据它判缺与在等；列表另据它读各插件的本插件偏好与此刻的选择 */
+  /** 服务的登记：列表与回执据它判缺与在等，列表另据它数各实例此刻在提供的服务、读各插件的本插件偏好与此刻的选择 */
   services: Pick<Services, 'names' | 'preferred' | 'inspect'>;
   /** 提供这个界面的插件实例：经这些路由停用不了它，列表给它标 self */
   self: string;
@@ -245,10 +238,15 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     const doc = caps.hostConfig.present ? caps.hostConfig.use : undefined;
     const sections = doc?.getAll().plugins ?? {};
     const versionOf = caps.versions();
-    const plugins = blockedStatus({ plugins: pm, services: caps.services, doc }).map(p => {
+    // 服务登记按登记方聚起来，读一遍：未启动的原因据它判缺，各实例此刻在提供的服务与条数取登记方是它的，
+    // 与判缺同样只认 liveSeats 给的登记方：已被拿下、条目还没撤回的不算在提供
+    const bySeat = servicesBySeat(caps.services);
+    const status = blockedStatus({ plugins: pm, bySeat, source: caps.source, doc });
+    const live = liveSeats(status);
+    const plugins = status.map(p => {
       const entry = pm.getPlugin(p.instanceId);
       const schema = entry?.definition?.configSchema;
-      // 线上格式照旧给 requiredServices / optionalServices：从 core 状态里唯一的依赖信息 uses 派生
+      // requiredServices / optionalServices：它必需与可选依赖的服务名，从 core 插件状态的 uses 按每项的 kind 分出
       const requiredServices = p.uses.filter(use => use.kind === 'required').map(use => use.service);
       const optionalServices = p.uses.filter(use => use.kind === 'optional').map(use => use.service);
       const declared = [...requiredServices, ...optionalServices];
@@ -261,7 +259,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         version: versionOf(p.name),
         state: p.state,
         self: p.instanceId === caps.self || undefined,
-        provides: p.provides ?? [],
+        declaredProvides: declaredProvides(caps.source, p.name),
+        providing: live.has(p.instanceId) ? Object.fromEntries(bySeat.get(p.instanceId) ?? []) : {},
         requiredServices,
         optionalServices,
         servicePreferences: Object.fromEntries(
@@ -484,11 +483,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     // 按新配置重新激活失败、转为 error：照样写入配置（原样再存即重试激活），回执按实际状态说明。
     // 禁用态只换上新配置、保持禁用，启用时按它激活
-    const after = await settledEntry(pm, pluginName);
+    const after = pm.getPlugin(pluginName);
     const failure =
       after?.state === 'error' ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
     const aside =
-      after?.state === 'disabled' ? t('disabledNewConfig') : notYetActive(pm, caps.services, pluginName, after?.state);
+      after?.state === 'disabled' ? t('disabledNewConfig') : notYetActive(pm, caps, pluginName, after?.state);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
       return;
@@ -526,10 +525,10 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     if (success) {
       doc.setPluginEnabled(pluginName, true);
       // 激活失败、转为 error：照样记为启用（重启时再激活），回执按实际状态说明。写进了配置文件就回 2xx，口径同改配置
-      const after = await settledEntry(pm, pluginName);
+      const after = pm.getPlugin(pluginName);
       const failure =
         after?.state === 'error' ? t('activateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
-      const aside = notYetActive(pm, caps.services, pluginName, after?.state);
+      const aside = notYetActive(pm, caps, pluginName, after?.state);
       if (!(await saveAfterApply(doc, res, 'restart', failure ?? aside))) return;
       res.json({
         ok: true,
@@ -593,8 +592,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       refuse(pm, res, pluginName, 'reload');
       return;
     }
-    const after = await settledEntry(pm, pluginName);
-    const aside = notYetActive(pm, caps.services, pluginName, after?.state);
+    const after = pm.getPlugin(pluginName);
+    const aside = notYetActive(pm, caps, pluginName, after?.state);
     res.json({
       ok: true,
       message:
@@ -697,11 +696,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     // 激活失败、转为 error：实例与配置照样保留并落盘（改配置保存即重试激活），回执按实际状态说明。
     // 写进了配置文件就回 2xx，口径同改配置：实例已登记，表单该收起，留着再点「创建」只会得到「已存在」
-    const after = await settledEntry(pm, instanceId);
+    const after = pm.getPlugin(instanceId);
     const failure =
       after?.state === 'error' ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
     const aside =
-      after?.state === 'disabled' ? t('instanceDisabled') : notYetActive(pm, caps.services, instanceId, after?.state);
+      after?.state === 'disabled' ? t('instanceDisabled') : notYetActive(pm, caps, instanceId, after?.state);
     if (result.saveError !== undefined) {
       reportSaveFailure(res, result.saveError, 'reload', failure ?? aside);
       return;
@@ -727,7 +726,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     const doc = docOr503(res);
     if (!doc) return;
-    // 实例删除编排：主实例保护 → 移除配置条目与禁用标记（同名重建时不再以禁用态登记）并落盘 → unload（内部含级联重算）。
+    // 实例删除编排：主实例保护 → 移除配置条目与禁用标记（同名重建时不再以禁用态登记）并落盘 → unload（去掉它之后站不住的插件随它一批关）。
     // 与其它管理路由「先生效后落盘」相反：后缀实例由配置段定义，热重载也按文件登记。先卸载后落盘时，卸载途中外部改动
     // 触发的热重载会按仍带配置段的文件把实例重新登记，落盘随后删掉配置段，留下文件里没有的在跑实例
     const { suffix } = parseInstanceId(instanceId);

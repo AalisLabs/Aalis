@@ -40,6 +40,17 @@ export async function smoke(core: typeof Core): Promise<SmokeResult> {
   /** apply 走完的先后（各插件在 apply 末尾记一笔） */
   const loaded: string[] = [];
   const states = () => Object.fromEntries(app.plugins.getStatus().map(entry => [entry.instanceId, entry.state]));
+  /** 等到没有插件在初始化：每次得知状态可能变了就重读一遍 */
+  const settled = (): Promise<void> =>
+    new Promise(resolve => {
+      const check = (): void => {
+        if (app.plugins.getStatus().some(entry => entry.state === 'activating')) return;
+        unwatch();
+        resolve();
+      };
+      const unwatch = app.plugins.watch(check);
+      check();
+    });
 
   const store = defineService<{ generation: number }>('smoke-store');
   const flushed: string[] = [];
@@ -47,7 +58,6 @@ export async function smoke(core: typeof Core): Promise<SmokeResult> {
   const provider = definePlugin({
     name: 'provider',
     uses: { provide, lifecycle },
-    provides: [store],
     async apply({ provide, lifecycle }) {
       const generation = ++generations;
       await Promise.resolve();
@@ -79,13 +89,13 @@ export async function smoke(core: typeof Core): Promise<SmokeResult> {
   await app.plugin(consumer);
   const consumerAlone = app.plugins.getPlugin('consumer')?.state;
   await app.plugin(provider);
-  await app.plugins.idle();
+  await settled();
   const cascade = { consumerAlone, loaded: loaded.splice(0), states: states() };
 
   // bounce 提供者：依赖方先拆后建；提供者的异步清理落定后才启动新实例
   loaded.length = 0;
   await app.plugins.bounce('provider');
-  await app.plugins.idle();
+  await settled();
   const bounce = { loaded: loaded.splice(0), consumerSaw: [...consumerSaw], consumerDisposed: [...consumerDisposed] };
 
   // stop：仍在的激活 abort 各自的 signal，全部插件关停

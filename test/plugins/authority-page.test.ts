@@ -129,7 +129,6 @@ async function boot(opts: BootOptions = {}) {
   if (settings) host.provide.use(sessionSettings, { getAll: () => settings } as never);
 
   await app.plugins.register(authorityPlugin, {});
-  await app.plugins.idle();
 
   const manager = host.services.use.get(authority) as AuthorityManager | undefined;
   if (!manager) throw new Error('authority 服务未注册 —— 插件未启动');

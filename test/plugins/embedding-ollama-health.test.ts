@@ -134,7 +134,6 @@ describe('plugin-embedding-ollama: 健康状况对用户可见', () => {
       retries: 0,
       ...over,
     });
-    await app.plugins.idle();
     return { host, doctor };
   }
 

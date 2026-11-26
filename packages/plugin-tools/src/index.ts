@@ -50,7 +50,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'agent',
   configSchema,
-  provides: [tools, backgroundTasks],
   uses: {
     logger,
     provide,
@@ -98,7 +97,7 @@ export default definePlugin({
     events.use.on('session:deleted', sessionId => tasks.deleteSession(sessionId));
     // 停接新活时：在跑的落成 aborted 并写盘，这时依赖的存储还在
     lifecycle.use.onDrain(() => tasks.close());
-    // 登记表读回一次：optional 依赖不参与激活顺序，存储可能晚于本插件上线，有了插件数据根才读
+    // 登记表读回一次：optional 依赖不在激活条件里，存储可能晚于本插件上线，有了插件数据根才读
     const store = caps.storage.use;
     let restoring = false;
     caps.storage.follow(() => {

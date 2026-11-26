@@ -32,7 +32,6 @@ async function boot() {
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   await app.plugin(userProfilePlugin, { extractEveryNMessages: 0 });
-  await app.plugins.idle();
   for (const { name } of [agentPlugin, userProfilePlugin]) {
     expect(app.plugins.getPlugin(name)?.state, name).toBe('active');
   }

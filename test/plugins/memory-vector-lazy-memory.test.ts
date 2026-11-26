@@ -79,7 +79,6 @@ async function setup(opts: { memory?: MemoryService } = {}) {
     crossSessionMode: 'all',
     recallRoles: 'all',
   });
-  await app.plugins.idle();
   return { app, host, memoryHandle };
 }
 

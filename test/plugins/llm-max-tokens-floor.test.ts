@@ -59,7 +59,6 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   host.provide.use(processService, {} as never);
   host.provide.use(storage, {} as never);
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   return app.plugins.getPlugin(plugin.name);
 }
 

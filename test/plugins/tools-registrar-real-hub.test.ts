@@ -62,7 +62,6 @@ describe('registrar 接真实 tools 枢纽', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     provide(tools, reg);
     await tick();
@@ -117,7 +116,6 @@ describe('registrar 接真实 tools 枢纽', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     provide(tools, a, { priority: 1, entryId: 'root/a' });
     await tick();
@@ -190,7 +188,6 @@ describe('registrar 接真实 tools 枢纽', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(registry.getAll().map(t => t.name)).toEqual(['run']);
     await registry.execute('run', {}, toolRequest({ sessionId: 's', platform: 't' }));
     expect(out).toBe('v1');

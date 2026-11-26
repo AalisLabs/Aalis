@@ -97,7 +97,6 @@ async function setup(config: Record<string, unknown>, history: Message[] = []) {
     extractEveryNMessages: 0,
     ...config,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   const inbound = async () => {
     await host.events.use.emit('inbound:message:archived', {

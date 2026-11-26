@@ -36,7 +36,6 @@ definePlugin({
   name: '@aalis/plugin-session-server',
   displayName: '会话服务',
   subsystem: 'session',
-  provides: [sessionProtocol, approvals],
   uses: {
     sessionManager,
     storage,

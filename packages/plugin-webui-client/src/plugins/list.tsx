@@ -35,7 +35,10 @@ export interface PluginRow extends Localized<PluginBlockers> {
   /** 提供这个界面：不能从界面停用或卸载 */
   self?: boolean;
   reusable: boolean;
-  provides: string[];
+  /** 包清单声明要提供的服务；读不到包清单时没有（宿主没有插件来源，或这个插件不是经它加载的） */
+  declaredProvides?: string[];
+  /** 此刻实际在提供的服务：服务名 → 登记的条数 */
+  providing: Record<string, number>;
   requiredServices: string[];
   optionalServices: string[];
   /** 本插件偏好：服务名 → 偏好的提供者（contextId），只有设了的 */
@@ -120,7 +123,12 @@ function parseRow(row: unknown): PluginRow {
     error: text(row.error),
     self: row.self === true,
     reusable: row.reusable === true,
-    provides: strings(row.provides),
+    declaredProvides: Array.isArray(row.declaredProvides) ? strings(row.declaredProvides) : undefined,
+    providing: isRecord(row.providing)
+      ? Object.fromEntries(
+          Object.entries(row.providing).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
+        )
+      : {},
     requiredServices: strings(row.requiredServices),
     optionalServices: strings(row.optionalServices),
     servicePreferences: isRecord(row.servicePreferences)
@@ -232,9 +240,16 @@ export const CHAT = 'chat';
 /** 包管理的服务名（契约 api-package-manager 的 packageManager） */
 export const PACKAGE_MANAGER = 'package-manager';
 
-/** 按服务名找提供它的插件实例（插件列表的 provides，不认插件名）；插件列表没取到或没有提供者时为 undefined */
+/**
+ * 按服务名找负责它的插件实例（插件列表里的，不认插件名）：此刻在提供它的那个；没人在提供时是包清单声明要提供它的那个，
+ * 没在跑的插件只有这样认得出。插件列表没取到或都没有时为 undefined
+ */
 export function useProvider(service: string): string | undefined {
-  return usePlugins().plugins?.find(plugin => plugin.provides.includes(service))?.instanceId;
+  const { plugins } = usePlugins();
+  return (
+    plugins?.find(plugin => Object.hasOwn(plugin.providing, service)) ??
+    plugins?.find(plugin => plugin.declaredProvides?.includes(service))
+  )?.instanceId;
 }
 
 /** 提供这个界面的插件实例：界面自己的接口出了错，看它的日志；插件列表没取到时为 undefined */

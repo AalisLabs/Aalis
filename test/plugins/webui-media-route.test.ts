@@ -45,15 +45,17 @@ describe('WebUI 媒体路由', () => {
     app = new App({ logLevel: 'error' });
     provideEvents(app);
     provideHostPaths(app, base);
-    await app.pluginAll([
-      { definition: storageLocalPlugin, config: {} },
-      {
-        definition: webuiServerPlugin,
-        config: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-      },
+    await Promise.all([
+      app.plugin(storageLocalPlugin, {}),
+      app.plugin(webuiServerPlugin, {
+        port,
+        host: '127.0.0.1',
+        autoOpen: false,
+        tokenMode: 'fixed',
+        fixedToken: TOKEN,
+      }),
     ]);
-    await app.plugins.idle();
-    // 这一轮插件激活收敛之后才开始监听：等端口能连上
+    // 没有正在初始化的插件之后才开始监听：等端口能连上
     for (let i = 0; ; i++) {
       try {
         await fetch(`http://127.0.0.1:${port}/api/media`);

@@ -7,6 +7,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 是否带 Chromium 沙箱由配置 sandbox 决定：
@@ -80,7 +81,7 @@ async function navigate(config: Record<string, unknown> = {}) {
   } as never);
   // executablePath 非空：跳过「Chrome 未安装就自动下载」那一步
   await app.plugins.register(browserPlugin, { blockPrivate: false, executablePath: '/zz-fake-chrome', ...config });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   return async (): Promise<{ error?: string }> =>
     JSON.parse(
       (await handlers.browser_navigate({ url: 'http://example.zz-test/' }, toolContext({ sessionId: 's' }))) as string,

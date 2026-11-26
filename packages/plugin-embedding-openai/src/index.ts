@@ -76,8 +76,8 @@ class OpenAIEmbeddingService implements EmbeddingService {
         Authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify({ model: this.model, input: text }),
-      // 没有超时的话这次请求永不自行了结：apply 的启动探测 await 它，卡住的 apply 一直停在激活中，排在它后面的
-      // 插件都在等；索引路径上则是 memory-vector 的一个并发槽被无限期占用。
+      // 没有超时的话这次请求永不自行了结：apply 的启动探测 await 它，卡住的 apply 一直停在激活中，required embedding
+      // 的插件都在等；索引路径上则是 memory-vector 的一个并发槽被无限期占用。
       signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal]),
     });
     if (!res.ok) {
@@ -111,7 +111,6 @@ export default definePlugin({
   subsystem: 'embedding',
   configSchema,
   reusable: true,
-  provides: [embedding],
   /** contributions 交「Embedding 模型」下拉的可选项来源，缺席时下拉没有可选项 */
   uses: { config, logger, lifecycle, provide, contributions: optional(contributions) },
   async apply({ config, logger, lifecycle, provide, contributions }) {

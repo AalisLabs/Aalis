@@ -65,7 +65,6 @@ async function setup(crossSessionMode: string) {
     crossSessionMode,
     recallRoles: 'all',
   });
-  await app.plugins.idle();
   return { app, recall: toolHandlers.get('memory_recall')! };
 }
 

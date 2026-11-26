@@ -11,7 +11,6 @@
 ```ts
 export default definePlugin({
   name: '@aalis/plugin-trigger-policy',
-  provides: [trigger],
   uses: {
     logger,
     events,

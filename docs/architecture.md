@@ -6,13 +6,13 @@
 
 Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设施（服务容器、插件生命周期），所有功能——LLM 调用、消息存储、对话编排、平台接入——由可插拔插件提供，事件、中间件钩子与贡献点也是插件提供的服务。可替换的是服务提供者；内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）不可经 `provide` 替换。
 
-插件的交界面是 `definePlugin({ name, uses, provides, apply(caps) })`：能力经描述符显式声明，按激活绑定。没有默认注入。业务服务接口由对应的 `@aalis/api-*` 包以描述符导出，core 不持有任何业务接口。详见 [api 包架构](design/api-packages.md)。
+插件的交界面是 `definePlugin({ name, uses, apply(caps) })`：能力经描述符显式声明，按激活绑定。没有默认注入。业务服务接口由对应的 `@aalis/api-*` 包以描述符导出，core 不持有任何业务接口。详见 [api 包架构](design/api-packages.md)。
 
 `@aalis/core` 对外暴露：
 
 - 运行时基础设施：`App` / `definePlugin` / `defineService` / `Logger`，以及内置能力描述符（`lifecycle` / `logger` / `config` / `provide` / `services`）
 - 扩展点 `PluginMeta`（插件定义的元数据，契约包经 declaration merging 挂字段）。事件、钩子与贡献点的扩展点 `AalisEvents` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`。服务类型随描述符走，没有服务名类型表
-- 宿主入口：`app.plugin` / `app.pluginAll` / `app.bind` / `app.plugins`
+- 宿主入口：`app.plugin` / `app.bind` / `app.plugins`
 - 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，core 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `updateConfig` / `bounce`）只改运行态，不写文档
 
 配置文档不在 core。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`AalisConfig` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / confirmOverrides 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
@@ -25,14 +25,14 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 > 业务插件同样受约束：直接 import `node:fs` / `node:child_process` / `node:os` / `node:http(s)` 被 biome 拦截，必须改走 `@aalis/api-storage` / `@aalis/api-process`。完整白名单与豁免理由见 [node-usage-policy](architecture/node-usage-policy.md)。
 
-环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `startAalis` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、禁用标记经 `app.pluginAll` 交给 core，宿主路径、日志、配置文档、热扫描与重启以服务的形式登记在根激活上：
+环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `startAalis` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、禁用标记经 `app.plugin` 交给 core，宿主路径、日志、配置文档、热扫描与重启以服务的形式登记在根激活上：
 
 | 宿主件 | 接到 core 的方式 | 默认实现（在 `@aalis/runtime`） | 职责 |
 |---|---|---|---|
 | 宿主路径 | `host-paths` 服务（`@aalis/api-host-paths`） | `startAalis` 解析数据目录与安装集（`parseHostArgs` / `resolveDataDir` / `derivePaths`） | 数据目录、安装集与数据目录布局的绝对路径 |
 | 读日志 | `host-logs` 服务（`@aalis/api-host-logs`） | `createHostLogs()`：历史读 `logs/latest.log`，实时接日志中枢 | 读日志流：最近的历史与此后的实时日志（core 只给写日志的 logger） |
 | 配置文档 | `host-config` 服务（`@aalis/api-host-config`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()` + `createConfigStore()` / `installHostConfig()` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
-| 插件发现 | `app.pluginAll`；热扫描为 `plugin-source` 服务（`@aalis/api-plugin-source`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()` + `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
+| 插件发现 | `app.plugin`；热扫描为 `plugin-source` 服务（`@aalis/api-plugin-source`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()` + `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
 | 重启 | `host-restart` 服务（`@aalis/api-host-restart`） | `createHostRestart()` + `createProcessRespawnStrategy()` / `createServiceRestartStrategy()` | 受理重启请求；`child_process.spawn` 重启进程，或交给服务管理器 |
 
 `startAalis` 的装配顺序见 [@aalis/runtime](architecture/runtime.md)。
@@ -263,22 +263,22 @@ disabled ←─(手动禁用)─ active
   └─(手动启用)─→ pending → ...
 ```
 
-### 统一状态机：`recompute()`
+### 评估：谁该拿下、谁该起
 
-PluginManager 只有一个状态变更入口：`recompute()`。服务变更、enable / disable / updateConfig / bounce 都汇入同一状态机。关机不经它：`App.stop()` 先冻好一张停机计划，`stopAll()` 执行它。
+评估是 PluginManager 唯一起激活的地方，也是除管理动作、初始化失败与停机之外唯一拿下激活的地方：登记、服务变更、重启（含改配置带出的）、其余改了登记状态的管理动作、一次初始化落定、一次激活关完，都请求一次评估（不在请求方的调用栈上做，期间的请求并进同一次）。关机不经它：`App.stop()` 进入停机态、冻好一张停机计划并执行它。
 
 optional 上下线与选中的那一家换人不改变目标态，不级联 bounce。有状态接线走选择层的 `follow`。
 
-#### 单轮两阶段（拓扑保证）
+#### 先拿下、后起
 
-每轮 recompute 先按 provider→consumer 拓扑排序（Kahn，同时就绪者按登记序），然后：
+每次评估：
 
-1. **Phase A 成批关闭**：站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条），它们之间的次序由关停编排按实际绑定决定。
-2. **Phase B 正向遍历 activate**：首个声明提供者先于消费者 active。单个激活一直等到它的 `apply` 返回，没有时限；被停用、卸载、重启或停机接手的不再等。
+1. **成批拿下**：站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）回到 pending，它们之间的次序由关停编排按实际绑定决定。
+2. **各自起**：目标是启用、上一次激活已经关完、每个 required 服务都有一家没在关的提供者的登记，起一次激活，不等它。激活没有先后，互不相干的同时初始化；服务从发布起就算有人提供，发布它的插件还在初始化也算。一个 `apply` 不返回时没有时限，只挡住 required 它还没发布的服务的插件。
 
-如本轮有变动则进入下一轮，直到稳定。
+拆卸与初始化都不在评估里等，落定时各自再请求一次评估；每个管理动作只等自己这一件（见 [插件管理](core/plugin.md) 的管理动作口径）。
 
-整体停机（`app.stop()`）单飞：先冻闸并进入停机态（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），再 `idle()`，然后执行停机计划；仍在初始化的激活在收尾段等它的 `apply` 落定。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。全部 active 插件与根激活进同一张计划：每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+整体停机（`app.stop()`）单飞：先冻闸并进入停机态，把还没被拿下的插件激活与根激活冻进停机计划（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），随即执行这张计划，之前已被拿下、还没关完的激活由计划等它们关完；仍在初始化的激活在收尾段等它的 `apply` 落定。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。计划里每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
 ### 隔离粒度
 

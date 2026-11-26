@@ -103,7 +103,6 @@ export default definePlugin({
   name: '@aalis/plugin-hooks',
   displayName: t('displayName'),
   subsystem: 'core',
-  provides: [hooks],
   uses: { provide, logger },
   apply({ provide, logger }) {
     provide.use(

@@ -38,7 +38,6 @@ async function makeModel(): Promise<LLMModel> {
     vi.fn(async () => Response.json({ models: [] })),
   );
   await app.plugin(ollama, { baseUrl: 'http://127.0.0.1:11434', customModels: 'testvision' });
-  await app.plugins.idle();
   const entries = app.bind({ llm }).llm.list();
   const model = entries.find(e => e.use.id.includes('testvision'))?.use ?? entries[0]?.use;
   if (!model) throw new Error('未注册出 llm model entry');
@@ -182,7 +181,6 @@ describe('识别失败的如实上报', () => {
     host.provide.use(processService, {} as never);
     host.provide.use(storage, {} as never);
     await app.plugin(mediaPlugin, {});
-    await app.plugins.idle();
 
     const svc = host.services.use.get(media);
     const msg = {

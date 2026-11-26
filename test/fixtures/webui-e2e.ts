@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { declaredProvidesOf, pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
 import { type App, LogHub, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import { MINIMAL_BASE } from '../../packages/create-aalis/src/cli.js';
@@ -25,6 +26,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { setupFileLogger } from '../../packages/runtime/src/file-logger.js';
 import { createHostLogs } from '../../packages/runtime/src/host-logs.js';
 import { freePort } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { hostedApp } from './app.js';
 import { provideHostPaths } from './host-paths.js';
 import { seedRooms } from './rooms.js';
@@ -111,11 +113,29 @@ export function framePackage(name: string, files: Record<string, string>, cleanu
 }
 
 /**
+ * 插件来源替身读到的包清单声明：declared 里有的取它，仓库里的真包（@aalis/x）读 packages/x/package.json；都没有时读不到
+ * 包清单，为 undefined
+ */
+function declaredOf(declared: ReadonlyMap<string, string[]> | undefined, name: string): string[] | undefined {
+  const manifest = join(import.meta.dirname, '../../packages', name.replace(/^@aalis\//, ''), 'package.json');
+  return (
+    declared?.get(name) ??
+    (name.startsWith('@aalis/') && existsSync(manifest)
+      ? declaredProvidesOf(JSON.parse(readFileSync(manifest, 'utf-8')))
+      : undefined)
+  );
+}
+
+/**
  * 创建运行时：minimal 档的插件、内存记忆、model（模型的插件，不给时不装模型）、webui-server 与 extra，逐个核已激活。
  * webui 是 webui-server 另加的配置（如市场的检索源），doc 是宿主配置文档（如脚手架写的那份），
  * rooms 是会话表里预置的已收录房间（会话 id → 名字）。界面语言写在 plugin-i18n 的插件配置（全局层），是中文（doc 写了的照它）：
  * 哪一层都没设时按英文，用例按中文的文字与读屏名找元素。
- * 日志与 runtime 一样记到 info、写进数据目录的 logs/latest.log，日志标签的历史读它。收尾登记进 cleanups
+ * 日志与 runtime 一样记到 info、写进数据目录的 logs/latest.log，日志标签的历史读它。
+ * 宿主的插件来源是替身：读得到包清单的插件 loaded 为真、declaredProvides 是包清单声明的服务；读不到的 loaded 为假、
+ * declaredProvides 为 undefined，与真宿主里不经插件来源登记的插件一样；rescan 不发现新插件。仓库里的真包读它的
+ * package.json；用例内联定义的测试插件没有包清单，由 declared 按插件名给出（每次用到时才读，之后才登记的插件在登记前补进去
+ * 即可）。收尾登记进 cleanups
  */
 export async function webuiStack(options: {
   clientDir: string;
@@ -125,8 +145,9 @@ export async function webuiStack(options: {
   webui?: Record<string, unknown>;
   doc?: Partial<AalisConfig>;
   rooms?: Record<string, string>;
+  declared?: ReadonlyMap<string, string[]>;
 }): Promise<{ app: App; port: number }> {
-  const { clientDir, model, extra, cleanups, webui, doc, rooms } = options;
+  const { clientDir, model, extra, cleanups, webui, doc, rooms, declared } = options;
   const home = mkdtempSync(join(tmpdir(), 'aalis-e2e-webui-'));
   const minimal = await Promise.all(
     MINIMAL_BASE.map(async name => ((await import(name)) as { default: PluginDefinition }).default),
@@ -154,24 +175,35 @@ export async function webuiStack(options: {
   const host = app.bind({ provide }).provide;
   host.use(hostLogs, createHostLogs(LogHub.default, fileLog, app.logger), { exclusive: true });
   host.use(webuiClient, { getClientDir: () => clientDir });
+  // 与 runtime 一样在根上提供插件来源（口径见上）：界面经它读包清单声明的服务，没在跑的提供者只有这样认得出
+  host.use(
+    pluginSource,
+    {
+      rescan: async () => [],
+      loaded: name => declaredOf(declared, name) !== undefined,
+      declaredProvides: name => declaredOf(declared, name),
+    },
+    { exclusive: true },
+  );
   const port = await freePort();
   // 房间的来源字段只经原生入站记下，而这里启动的是整条入站链（发原生入站会跑一轮回合）：要房间时内存记忆先启动，
   // 在会话管理读表之前把收录过的记录预置进去
   if (rooms) {
     await app.plugin(memoryInMemoryPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await seedRooms(app.bind({ memory }).memory.use, rooms);
   }
-  await app.pluginAll(
-    definitions.map(definition => ({
-      definition,
-      config:
+  await Promise.all(
+    definitions.map(definition =>
+      app.plugin(
+        definition,
         definition === webuiServerPlugin
           ? { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN, ...webui }
           : {},
-    })),
+      ),
+    ),
   );
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const definition of definitions) {
     expect(app.plugins.getPlugin(definition.name)?.state, `${definition.name} 未激活`).toBe('active');
   }

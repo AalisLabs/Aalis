@@ -49,7 +49,6 @@ async function actorOfTriggeredJob(
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});
   await app.plugins.register(schedulerPlugin, schedulerConfig);
-  await app.plugins.idle();
 
   let actor: Actor;
   let emitted = false;
@@ -104,7 +103,6 @@ describe('scheduler 代理身份不得由缺省推断出 owner', () => {
         await app.plugins.register(toolsPlugin, {});
         await app.plugins.register(cronEnginePlugin, {});
         await app.plugins.register(schedulerPlugin, { jobs: [{ name: 'j', interval: 3600, content: 'x', ...bad }] });
-        await app.plugins.idle();
         const entry = app.plugins.getPlugin(schedulerPlugin.name);
         expect(entry?.state, JSON.stringify(bad)).toBe('error');
         expect(entry?.error).toContain(Object.keys(bad)[0]);
@@ -167,7 +165,6 @@ describe('静态任务的执行身份只写一半：不载入，提示去改配�
         { name: 'ok', interval: 3600, content: 'x' },
       ],
     });
-    await app.plugins.idle();
     return { app, pages, svc: host.services.use.get(scheduler), toolSvc: host.services.use.get(tools) };
   }
 
@@ -239,7 +236,6 @@ describe('scheduler_create_job 的创建者取这次调用的参与者', () => {
     await app.plugins.register(toolsPlugin, {});
     await app.plugins.register(cronEnginePlugin, {});
     await app.plugins.register(schedulerPlugin, { jobs: [] });
-    await app.plugins.idle();
     const toolSvc = host.services.use.get(tools);
     if (!toolSvc) throw new Error('tools 服务未注册');
     toolSvc.setExecutionGuard(async () => ({ ok: true, by }));

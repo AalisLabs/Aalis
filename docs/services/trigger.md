@@ -71,7 +71,6 @@ import { definePlugin, lifecycle, logger, optional, provide } from '@aalis/core'
 
 export default definePlugin({
   name: '@aalis/plugin-my-trigger',
-  provides: [trigger],
   uses: {
     logger,
     lifecycle,

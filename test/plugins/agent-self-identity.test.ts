@@ -24,7 +24,6 @@ const ROOM = `onebot:${SECOND}:group:20002`;
 
 const twoAccounts = definePlugin({
   name: 'zz-two-accounts',
-  provides: [platform],
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(platform, {
@@ -57,7 +56,6 @@ describe('回复记下的自身账号随窗口', () => {
     await app.plugin(sessionManagerPlugin);
     await app.plugin(twoAccounts);
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
     for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }

@@ -110,7 +110,6 @@ async function setup(opts: SetupOptions = {}) {
     host.events.use.on('assistant:message:archived', () => new Promise(resolve => setTimeout(resolve, slow)));
   if (opts.archive) await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
   return { app, host, entries, warns };
 }

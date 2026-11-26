@@ -10,6 +10,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话用哪个模型：会话设置里全局之上哪一层设了 agent 的「模型」就用它，都没设时交给服务选择。这一项的全局层是 agent 的本插件
@@ -23,7 +24,6 @@ const PROVIDER = 'zz-llm';
 function models(answered: string[]) {
   return definePlugin({
     name: PROVIDER,
-    provides: [llm],
     uses: { provide, lifecycle },
     apply(caps) {
       for (const id of ['a', 'b']) {
@@ -59,7 +59,7 @@ async function boot(answered: string[]) {
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test bot', memoryTokenBudget: 1024 });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, sessionSettings, services });
   /** 写 agent「模型」的全局层（null 即恢复默认） */
@@ -113,7 +113,7 @@ it('重载对话代理不改它的本插件偏好', async () => {
   await setGlobal('b');
 
   expect(await app.plugins.bounce(agentPlugin.name)).toBe(true);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   expect(host.services.use.preferred(llm, forAgent)).toBe(`${PROVIDER}/b`);
 
   await app.stop();

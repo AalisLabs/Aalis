@@ -10,10 +10,12 @@ import {
   describeUnmet,
   doctor,
   failureText,
+  servicesBySeat,
   unmetDependencies,
 } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { type HostConfig, hostConfig } from '@aalis/api-host-config';
+import { type PluginSourceService, pluginSource } from '@aalis/api-plugin-source';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import {
   type BoundOf,
@@ -41,6 +43,8 @@ const uses = {
   commands: optional(commands),
   webui: optional(webuiServer),
   hostConfig: optional(hostConfig),
+  /** plugins.pending 追根：没在跑的插件会提供什么只有包清单认得出；宿主不提供插件来源时认不出 */
+  source: optional(pluginSource),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -140,9 +144,8 @@ export default definePlugin({
   name: PLUGIN_NAME,
   displayName: t('displayName'),
   subsystem: 'platform',
-  provides: [doctor],
   uses,
-  apply({ provide, logger, events, services, plugins, commands, webui, hostConfig }) {
+  apply({ provide, logger, events, services, plugins, commands, webui, hostConfig, source }) {
     // 诊断页只读本次激活的 registry：页面属于本插件，不该去查「当前胜出的 doctor」
     const page = webui.use.definePage({
       key: 'doctor',
@@ -226,7 +229,7 @@ export default definePlugin({
     });
     // 注册 builtin 检查项（与第三方插件走同一条注册路径，自然出现在 listChecks 里）。先于 provide：
     // provide 那次调用里，先激活的插件经 optional(doctor) 攒下的检查项就补登记进来，内置项要排在它们前面
-    registerBuiltinChecks(registry, plugins, services.use, hostConfig);
+    registerBuiltinChecks(registry, plugins, services.use, hostConfig, source);
     provide.use(doctor, registry);
 
     // 注册 /doctor 命令 —— chat 与 CLI 通用入口。受限（等级 2）：报告带存储根的宿主路径、
@@ -250,6 +253,7 @@ function registerBuiltinChecks(
   plugins: ServiceSelection<PluginManagerService>,
   services: Services,
   host: ServiceSelection<HostConfig>,
+  source: ServiceSelection<PluginSourceService>,
 ): void {
   reg.registerCheck({
     id: 'env.node',
@@ -296,7 +300,11 @@ function registerBuiltinChecks(
       const active = status.filter(s => s.state === 'active');
       // 缺与在等：与 runtime 启动告警、WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。
       // 没有缺的时只说「无缺服务」：pending 的插件可能还在等别的插件启动，在 plugins.waiting 里报
-      const unmet = [...unmetDependencies(status, services.names())];
+      const unmet = [
+        ...unmetDependencies(status, servicesBySeat(services), name =>
+          source.present ? source.use.declaredProvides(name) : [],
+        ),
+      ];
       const lacking = unmet.filter(([, u]) => u.lacking.length > 0);
       const waiting = unmet.filter(([, u]) => u.lacking.length === 0 && u.waiting.length > 0);
       const lines = (entries: typeof unmet) =>

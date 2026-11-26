@@ -123,10 +123,10 @@ DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs
 
 ### 双源元数据必须同步
 
-`provides` / `uses` 既要在源码导出，也要写进 `package.json` 的 `aalis.service`（见 `docs/concepts/manifest-metadata.md`）。sqlite 的两处：
+`uses` 与提供的服务既要写在源码里，也要写进 `package.json` 的 `aalis.service`（见 `docs/concepts/manifest-metadata.md`）。sqlite 的两处：
 
 源码：
-源码（`packages/plugin-memory-sqlite/src/index.ts`）：`export default definePlugin({ provides: [memory], uses: { provide, storage, … } })`。
+源码（`packages/plugin-memory-sqlite/src/index.ts`）：`export default definePlugin({ uses: { provide, storage, … } })`，`apply` 里 `provide.use(memory, …)`。
 `package.json` `aalis.service`：
 ```json
 { "service": { "provides": ["memory"], "required": ["storage"] } }
@@ -199,7 +199,6 @@ class MyMemoryService implements MemoryService {
 
 export default definePlugin({
   name: '@aalis/plugin-memory-myimpl',
-  provides: [memory],
   uses: { provide },
   apply({ provide }) {
     provide.use(memory, new MyMemoryService(), { priority: 10 });
@@ -253,5 +252,5 @@ export default definePlugin({
 
 ## 8. 交叉链接
 
-- 概念：[`docs/concepts/service-model.md`](../concepts/service-model.md)（DI 挑选规则）、[`docs/concepts/lazy-service-access.md`](../concepts/lazy-service-access.md)（业务句柄为什么是活的）、[`docs/concepts/manifest-metadata.md`](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin provides/uses 双源）、[`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)（消息如何被 archive→memory→agent 流转）、[`docs/concepts/storage-uri-grammar.md`](../concepts/storage-uri-grammar.md)（持久化路径）、[`docs/concepts/security-model.md`](../concepts/security-model.md)。
+- 概念：[`docs/concepts/service-model.md`](../concepts/service-model.md)（DI 挑选规则）、[`docs/concepts/lazy-service-access.md`](../concepts/lazy-service-access.md)（业务句柄为什么是活的）、[`docs/concepts/manifest-metadata.md`](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）、[`docs/concepts/message-llm-pipeline.md`](../concepts/message-llm-pipeline.md)（消息如何被 archive→memory→agent 流转）、[`docs/concepts/storage-uri-grammar.md`](../concepts/storage-uri-grammar.md)（持久化路径）、[`docs/concepts/security-model.md`](../concepts/security-model.md)。
 - 核心：[`docs/core/service.md`](../core/service.md)、[`docs/plugins/plugin-authority.md`](../plugins/plugin-authority.md)、[`docs/api/api-events.md`](../api/api-events.md)、[`docs/core/context.md`](../core/context.md)。

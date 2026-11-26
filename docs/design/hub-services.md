@@ -69,7 +69,6 @@ class XxxHub implements XxxService {
 export default definePlugin({
   name: '@scope/plugin-xxx',
   uses: { provide },
-  provides: [xxx],
   apply({ provide }) {
     provide.use(xxx, new XxxHub());
   },
@@ -118,7 +117,7 @@ export default definePlugin({
 
 ## 不承诺的边界
 
-- `plugins.register()` 返回 `true` 只表示已受理，激活是否落定看 `plugins.idle()`。
+- `plugins.register()` 只等这条登记自己这一次激活的结局定下，required 服务还没有提供者的当场返回、留在 pending；别的插件起没起来不等。
 - 关停顺序按声明的服务（边对它们的全部提供者建）与实际绑定编排：`App.stop()` 覆盖整次计划；单插件 `unload` / `disable` / `bounce` 只覆盖去掉它之后站不住、且动作发起时处于 active 或仍在初始化的插件（见 [core 语义契约](./core-contract.md) 生命周期不变量）。动态 `services.use.get` 不产生依赖边。
 - 枢纽登记随消费者激活撤回：撤回在消费者收尾（drain）之后、关闭（close）一开始发起，异步部分在撤回段收口时等；枢纽的提供者先于消费者关闭时，这些登记在提供者切断时就撤回。
 - 撤回登记不结束在飞的工作：已开始的事件处理、工具执行，不因注销而停止。

@@ -16,7 +16,6 @@ export default definePlugin({
   name: '@aalis/plugin-vectorstore-lancedb',
   displayName: 'LanceDB 向量库',
   subsystem: 'embedding',
-  provides: [vectorstore],
   uses: {
     storage,
     provide,

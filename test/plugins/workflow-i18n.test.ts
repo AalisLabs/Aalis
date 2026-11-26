@@ -19,6 +19,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 工作流运行的错误原因可以是文字对象：节点失败的那一句在 plugin-workflow 的字典里，接住的报错作参数、落盘前截到 200 字。
@@ -99,7 +100,7 @@ async function boot() {
   await app.plugin(i18nPlugin);
   await app.plugin(workflowPlugin, {});
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   const request = async (path: string, method = 'GET', body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/pages/${INSTANCE}/workflows/${path}`, {

@@ -302,7 +302,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'media',
   configSchema,
-  provides: [media],
   uses,
   apply: run,
 });

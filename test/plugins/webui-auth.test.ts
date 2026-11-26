@@ -575,7 +575,6 @@ describe('固定 token 的长度', () => {
     apps.push(app);
     const port = await freePort();
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken });
-    await app.plugins.idle();
     return app.plugins.getPlugin(webuiServer.name);
   }
 
@@ -606,7 +605,6 @@ describe('主机白名单的每一项是主机名', () => {
     apps.push(app);
     const port = await freePort();
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, allowedHosts });
-    await app.plugins.idle();
     return app.plugins.getPlugin(webuiServer.name);
   }
 

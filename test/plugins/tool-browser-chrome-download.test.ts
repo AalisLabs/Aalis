@@ -11,6 +11,7 @@ import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeChromeCli } from '../fixtures/puppeteer-cli.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 自带的 Chrome 没装、又没配 executablePath：启动浏览器之前经 process 服务跑 puppeteer 包里的命令行下载它。
@@ -117,7 +118,7 @@ async function start(proc: object, config: Record<string, unknown> = {}) {
   } as never);
   host.provide.use(processService, proc as never);
   await app.plugins.register(browserPlugin, { blockPrivate: false, ...config });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   const navigate = async () =>
     JSON.parse(
       (await handlers.browser_navigate({ url: 'http://example.zz-test/' }, toolContext({ sessionId: 's' }))) as string,

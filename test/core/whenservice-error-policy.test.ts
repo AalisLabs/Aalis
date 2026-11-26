@@ -51,7 +51,6 @@ describe('follow 统一错误政策', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
     expect(off).toBeTypeOf('function');
     expect(lines.find(l => l.includes('跟随回调抛错'))).toMatch(/^warn\|/);
@@ -79,7 +78,6 @@ describe('follow 统一错误政策', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
     expect(calls).toBe(0);
 
@@ -107,7 +105,6 @@ describe('follow 统一错误政策', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
     expect(seen).toEqual(['attach:1']);
     await app.plugins.unload('watcher');

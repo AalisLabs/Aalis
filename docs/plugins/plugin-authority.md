@@ -12,7 +12,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-authority',
-  provides: [authority],
   uses: {
     provide,
     hostConfig: optional(hostConfig),

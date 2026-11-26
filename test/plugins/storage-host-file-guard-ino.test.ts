@@ -54,7 +54,6 @@ describe('storage-local 宿主控制文件兜底：超过 2^53 的文件 ID', ()
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, home);
     await app.plugin(storageLocal, { roots: [{ name: 'other', path: join(base, 'other'), ...rw }] });
-    await app.plugins.idle();
     storage = app.bind({ storage: storageService }).storage.use;
   });
 

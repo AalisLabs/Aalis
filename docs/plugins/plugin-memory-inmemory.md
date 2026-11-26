@@ -14,7 +14,6 @@ definePlugin({
   name: '@aalis/plugin-memory-inmemory',
   displayName: '内存记忆',
   subsystem: 'memory',
-  provides: [memory],
   apply(caps) { caps.provide.use(memory, service, { priority: -100 }); },
   uses: {
     config,

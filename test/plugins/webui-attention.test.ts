@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalService, approvals } from '../../packages/api-approval/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   type AttentionItem,
@@ -22,12 +23,13 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 「需要处理」：webui-server 把推出未结的审批、插件故障与插件的提示汇总成一个列表，经 GET /api/attention 给出，
 // 变化时经 /admin 推 attention.changed。插件故障是失败与缺服务：缺的服务沿依赖链追到根（api-doctor 的共享判据），
-// 只在等别的插件启动的不算；失败的另列必填却没填的配置项。启动真的 webui-server，审批服务与会话管理用契约层面的替身：
-// 审批推出与结算由用例发 approval:created、approval:settled，列表照 list() 给出
+// 只在等别的插件启动的不算；失败的另列必填却没填的配置项。启动真的 webui-server，审批服务、会话管理与插件来源用契约层面的
+// 替身：审批推出与结算由用例发 approval:created、approval:settled，列表照 list() 给出；插件来源按插件名给包清单声明的服务
 // ════════════════════════════════════════════════════════════
 
 /** Node 自带的 WebSocket（undici）接受 headers，DOM 类型里没有这个重载 */
@@ -50,7 +52,6 @@ afterEach(() => void shown.splice(0));
 
 const approvalsDouble = definePlugin({
   name: 'zz-attention-approvals',
-  provides: [approvals],
   uses: { provide },
   apply({ provide }) {
     const service: ApprovalService = {
@@ -78,7 +79,6 @@ const SESSIONS: Record<string, Partial<SessionInfo>> = {
 };
 const sessionsDouble = definePlugin({
   name: 'zz-attention-sessions',
-  provides: [sessionManager],
   uses: { provide },
   apply({ provide }) {
     provide.use(sessionManager, {
@@ -105,7 +105,6 @@ const rootService = defineService<object>('zz-attention-root-svc');
 const middleService = defineService<object>('zz-attention-middle-svc');
 const failingRoot = definePlugin({
   name: 'zz-attention-root',
-  provides: [rootService],
   uses: { config, provide },
   apply({ config: value, provide }) {
     if (value.use.ok !== true) throw new Error('打不开数据库');
@@ -114,7 +113,6 @@ const failingRoot = definePlugin({
 });
 const middle = definePlugin({
   name: 'zz-attention-middle',
-  provides: [middleService],
   uses: { provide, root: rootService },
   apply({ provide }) {
     provide.use(middleService, {});
@@ -137,7 +135,6 @@ const slowService = defineService<object>('zz-attention-slow-svc');
 function slowProvider(entered: () => void, gate: Promise<void>) {
   return definePlugin({
     name: 'zz-attention-slow',
-    provides: [slowService],
     uses: { provide },
     async apply({ provide }) {
       entered();
@@ -147,6 +144,13 @@ function slowProvider(entered: () => void, gate: Promise<void>) {
   });
 }
 const patient = definePlugin({ name: 'zz-attention-patient', uses: { slow: slowService }, apply() {} });
+
+/** 各提供者的包清单声明要提供的服务：没在提供的（失败、在启动、停用）只有这样认得出，链经它往下追 */
+const DECLARED: Record<string, string[]> = {
+  [failingRoot.name]: [rootService.name],
+  [middle.name]: [middleService.name],
+  'zz-attention-slow': [slowService.name],
+};
 
 /** 没有原因的插件项：失败、缺服务的各项照下面补 */
 const clear = { lacking: [], waiting: [], unconfigured: [] };
@@ -169,6 +173,11 @@ const approval = (id: string, sessionId: string): Approval => ({
 async function start(extra: Parameters<App['plugin']>[0][] = []) {
   const app = new App({ logLevel: 'error', logger: silent });
   provideEvents(app);
+  app.bind({ provide }).provide.use(pluginSource, {
+    rescan: async () => [],
+    loaded: name => Object.hasOwn(DECLARED, name),
+    declaredProvides: name => DECLARED[name],
+  });
   apps.push(app);
   const port = await freePort();
   for (const definition of extra) await app.plugin(definition, {});
@@ -179,7 +188,7 @@ async function start(extra: Parameters<App['plugin']>[0][] = []) {
     tokenMode: 'fixed',
     fixedToken: TOKEN,
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
 
   const ws = new (WebSocket as unknown as NodeWebSocketCtor)(`ws://127.0.0.1:${port}/admin`, {

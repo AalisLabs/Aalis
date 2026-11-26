@@ -34,7 +34,6 @@ async function boot(withSessions: boolean) {
   let replies = 0;
   await app.plugin(createMockLLMPlugin({ recorder, responses: () => ({ content: `好 ${++replies}` }) }));
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const agent = app.bind({ agent: agentService }).agent.use;
   /** 这一轮发给模型的请求里有没有焦点指引 */

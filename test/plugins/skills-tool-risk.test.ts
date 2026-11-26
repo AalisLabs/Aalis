@@ -41,7 +41,6 @@ async function collectTools(): Promise<Captured[]> {
     registerGroup: () => () => {},
   } as never);
   await app.plugins.register(skillsPlugin, {});
-  await app.plugins.idle();
   // 没激活时什么都登记不了，下面「不被一并改动」这类断言会空转变绿
   if (app.plugins.getPlugin(skillsPlugin.name)?.state !== 'active') throw new Error('skills 未激活');
   await app.stop();

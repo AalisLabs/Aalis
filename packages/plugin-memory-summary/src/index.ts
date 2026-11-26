@@ -375,7 +375,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'memory',
   configSchema,
-  provides: [compression],
   uses,
   apply: run,
 });

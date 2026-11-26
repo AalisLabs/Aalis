@@ -6,6 +6,7 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
+import type { PluginSourceService } from '../../packages/api-plugin-source/src/index.js';
 import {
   App,
   config,
@@ -18,11 +19,13 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
+import { createPluginDiscovery } from '../../packages/runtime/src/plugin-discovery.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { fixedRef } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // GET /api/plugins 必须按 instanceId 归属工具 / 指令 / displayName。
 // 生产里 tools.register 的 pluginName 就是 contextId（= instanceId）；按 definition.name
@@ -44,7 +47,6 @@ function reusableDef(name = 'probe-pkg') {
     name,
     reusable: true,
     displayName: '探针包',
-    provides: [tag],
     uses: { provide, config },
     apply({ provide, config }) {
       provide.use(tag, { tag: String(config.use.tag ?? 'main') });
@@ -63,6 +65,8 @@ function mountPluginRoutes(
   extras: {
     tools?: { getAll(): Array<{ name: string; pluginName: string; visibility?: string }> };
     commands?: { getAll(): Array<{ name: string; pluginName?: string; visibility?: string }> };
+    /** 宿主的插件来源；不给即宿主没有插件来源 */
+    source?: PluginSourceService;
   } = {},
 ) {
   const { expressApp, invoke } = captureRoutes();
@@ -70,7 +74,7 @@ function mountPluginRoutes(
     expressApp,
     {
       restart: { use: { restart() {} } },
-      source: ref(),
+      source: fixedRef(extras.source),
       plugins: stub<PluginManagerService>(app.plugins),
       hostConfig: app.bind({ hostConfig }).hostConfig,
       tools: fixedRef(extras.tools as ToolService | undefined),
@@ -159,7 +163,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     });
     expect(before.find(p => p.name === 'empty')).toMatchObject({ requiredServices: [], optionalServices: [] });
     app.bind({ provide }).provide.use(needed, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect((await rows()).find(p => p.name === 'waiting')).toMatchObject({
       state: 'active',
       requiredServices: ['needed'],
@@ -169,11 +173,21 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
 
   it('激活中的插件：列表是 activating', async () => {
     const app = silentApp();
+    const entered = deferred();
     const gate = deferred();
     const { invoke } = mountPluginRoutes(app);
-    // 登记一直等着激活落定，不 await，趁它挂起时查列表
-    const registering = app.plugin(definePlugin({ name: 'hanging-probe', apply: () => gate.promise }));
+    // 登记一直等着激活落定，不 await；apply 开始之后、挂起时查列表
+    const registering = app.plugin(
+      definePlugin({
+        name: 'hanging-probe',
+        apply: () => {
+          entered.resolve();
+          return gate.promise;
+        },
+      }),
+    );
     try {
+      await entered.promise;
       const row = ((await invoke('GET /api/plugins')).body as { plugins: Array<Record<string, unknown>> }).plugins.find(
         p => p.name === 'hanging-probe',
       );
@@ -189,7 +203,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     const app = silentApp();
     await app.plugin(def, { tag: 'main' });
     await app.plugin(def, { tag: 'work' }, 'probe-pkg:work');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('probe-pkg')?.state).toBe('active');
     expect(app.plugins.getPlugin('probe-pkg:work')?.state).toBe('active');
 
@@ -270,7 +284,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     );
     apps.push(app);
     await registerFromDoc(app, store, def);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('secret-probe')?.state).toBe('active');
     expect(seen, '插件拿到的是解析后的原值').toEqual([
       {
@@ -298,7 +312,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     apps.push(app);
     await registerFromDoc(app, store, definePlugin({ name: 'blank-probe', apply() {} }));
     await registerFromDoc(app, store, definePlugin({ name: 'bare-probe', apply() {} }));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const { invoke } = mountPluginRoutes(app);
     const body = (await invoke('GET /api/plugins')).body as {
       plugins: Array<{ instanceId: string; configSection: boolean }>;
@@ -317,7 +331,7 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
       connections: [{ url: 'ws://127.0.0.1:0', accessToken: 'tok-PLACEHOLDER-ITEM' }],
       timeoutMs: 30,
     });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const { invoke } = mountPluginRoutes(app);
     const body = (await invoke('GET /api/plugins')).body as {
       plugins: Array<{ instanceId: string; configSection: boolean; config: Record<string, unknown> }>;
@@ -331,5 +345,178 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     });
     expect(probe?.configSection, '没有配置文件，也就没有配置段').toBe(false);
     expect(body.secretRefCounts).toEqual({});
+  });
+});
+
+describe('列表行：包清单声明要提供的服务与此刻实际在提供的服务', () => {
+  const store = defineService<object>('zz-prov-store');
+  const extra = defineService<object>('zz-prov-extra');
+  const declaredOnly = 'zz-prov-declared-only';
+
+  /** 多开的提供者：主实例登记 store 两条、extra 一条，后缀实例登记 store 一条 */
+  const provider = definePlugin({
+    name: 'zz-prov',
+    reusable: true,
+    uses: { provide, config },
+    apply({ provide, config }) {
+      if (config.use.main !== true) {
+        provide.use(store, {});
+        return;
+      }
+      provide.use(store, {}, { entryId: 'zz-prov/a' });
+      provide.use(store, {}, { entryId: 'zz-prov/b' });
+      provide.use(extra, {});
+    },
+  });
+  /** 宿主直接登记、没经插件来源加载的另一个提供者 */
+  const direct = definePlugin({
+    name: 'zz-direct',
+    uses: { provide },
+    apply({ provide }) {
+      provide.use(store, {});
+    },
+  });
+  /** 插件来源只加载了 zz-prov，它的包清单声明 store 与一个它没在提供的服务 */
+  const source: PluginSourceService = {
+    rescan: async () => [],
+    loaded: name => name === provider.name,
+    declaredProvides: name => (name === provider.name ? [store.name, declaredOnly] : undefined),
+  };
+
+  async function rows(app: App, from?: PluginSourceService) {
+    const { invoke } = mountPluginRoutes(app, { source: from });
+    const { body } = await invoke('GET /api/plugins');
+    return (JSON.parse(JSON.stringify(body)) as { plugins: Array<Record<string, unknown>> }).plugins;
+  }
+
+  it('实际在提供的按服务数这个实例的登记条数，别的实例与插件登记的不算在它头上；声明的按插件名问插件来源，不是经它加载的没有', async () => {
+    const app = silentApp();
+    await app.plugin(provider, { main: true });
+    await app.plugin(provider, {}, 'zz-prov:work');
+    await app.plugin(direct);
+    await pluginsSettled(app);
+    const list = await rows(app, source);
+    const row = (id: string) => list.find(p => p.instanceId === id);
+    expect(row('zz-prov')).toMatchObject({
+      declaredProvides: [store.name, declaredOnly],
+      providing: { [store.name]: 2, [extra.name]: 1 },
+    });
+    expect(row('zz-prov:work')).toMatchObject({
+      declaredProvides: [store.name, declaredOnly],
+      providing: { [store.name]: 1 },
+    });
+    expect(row('zz-direct')?.providing).toEqual({ [store.name]: 1 });
+    expect(row('zz-direct'), '没经插件来源加载，读不到它的包清单').not.toHaveProperty('declaredProvides');
+  });
+
+  it('宿主没有插件来源：读不到包清单，不给声明的；实际在提供的照数；什么都没登记的为空', async () => {
+    const app = silentApp();
+    await app.plugin(provider, { main: true });
+    await app.plugin(definePlugin({ name: 'zz-idle', apply() {} }));
+    await pluginsSettled(app);
+    const list = await rows(app);
+    const row = (id: string) => list.find(p => p.instanceId === id);
+    expect(row('zz-prov')).not.toHaveProperty('declaredProvides');
+    expect(row('zz-prov')?.providing).toEqual({ [store.name]: 2, [extra.name]: 1 });
+    expect(row('zz-idle')?.providing).toEqual({});
+  });
+
+  it('已被拿下、条目还没撤回的不算在提供：停用之后、它关到撤回之前，那一行的 providing 为空', async () => {
+    const draining = deferred();
+    const closing = definePlugin({
+      name: 'zz-prov-closing',
+      uses: { provide, lifecycle },
+      apply({ provide, lifecycle }) {
+        provide.use(store, {});
+        lifecycle.use.onDrain(() => draining.promise);
+      },
+    });
+    const app = silentApp();
+    await app.plugin(closing);
+    const disabling = app.plugins.disable(closing.name);
+    const seats = app
+      .bind({ services })
+      .services.use.inspect(store)
+      .map(entry => entry.seat);
+    const row = (await rows(app)).find(p => p.instanceId === closing.name);
+    draining.resolve();
+    await disabling;
+    expect(seats, '条目还没撤回').toEqual([closing.name]);
+    expect(row?.state).toBe('disabled');
+    expect(row?.providing).toEqual({});
+  });
+
+  it('缺服务按包清单声明的追根：没在跑的提供者只有这样认得出；管理动作的回执同一说法', async () => {
+    const needed = defineService<object>('zz-prov-needed');
+    const off = definePlugin({
+      name: 'zz-prov-off',
+      uses: { provide },
+      apply({ provide }) {
+        provide.use(needed, {});
+      },
+    });
+    const app = silentApp();
+    await app.plugin(off);
+    await app.plugin(definePlugin({ name: 'zz-prov-user', uses: { needed }, apply() {} }));
+    await app.plugins.disable(off.name);
+    await pluginsSettled(app);
+    const declaring: PluginSourceService = {
+      rescan: async () => [],
+      loaded: name => name === off.name,
+      declaredProvides: name => (name === off.name ? [needed.name] : undefined),
+    };
+    const { invoke } = mountPluginRoutes(app, { source: declaring });
+    const list = ((await invoke('GET /api/plugins')).body as { plugins: Array<Record<string, unknown>> }).plugins;
+    expect(list.find(p => p.instanceId === 'zz-prov-user')).toMatchObject({
+      state: 'pending',
+      lacking: [{ service: needed.name, chain: [off.name], root: { kind: 'disabled', instance: off.name } }],
+      waiting: [],
+    });
+    const reloaded = await invoke('POST /api/plugins/:name/reload', { params: { name: 'zz-prov-user' } });
+    expect(JSON.stringify(reloaded.body)).toContain(`${off.name} 已停用`);
+  });
+
+  it('主实例已卸载、后缀实例还在且失败：后缀实例那一行带包清单声明，必需它声明的服务的插件，根是后缀实例', async () => {
+    const needed = defineService<object>('zz-sfx-needed');
+    const pkg = definePlugin({
+      name: 'zz-sfx',
+      reusable: true,
+      uses: { provide, config },
+      apply({ provide, config }) {
+        if (config.use.fail === true) throw new Error('初始化失败');
+        provide.use(needed, {});
+      },
+    });
+    const { app, store } = hostedApp({ plugins: { 'zz-sfx:b': { fail: true } } });
+    apps.push(app);
+    // 插件来源用宿主的发现驱动：经它从包清单声明了 needed 的包登记主实例与配置里的后缀实例
+    const discovery = createPluginDiscovery(
+      app,
+      {
+        discover: async () => [
+          {
+            name: pkg.name,
+            source: 'mem',
+            manifest: { name: pkg.name, aalis: { service: { provides: [needed.name] } } },
+          },
+        ],
+        load: async () => pkg,
+      },
+      store,
+    );
+    await discovery.loadAll();
+    await app.plugin(definePlugin({ name: 'zz-sfx-user', uses: { needed }, apply() {} }));
+    await app.plugins.unload(pkg.name);
+    await pluginsSettled(app);
+    expect(app.plugins.getStatus().map(({ instanceId, state }) => [instanceId, state])).toEqual([
+      ['zz-sfx:b', 'error'],
+      ['zz-sfx-user', 'pending'],
+    ]);
+    const list = await rows(app, discovery);
+    expect(list.find(p => p.instanceId === 'zz-sfx:b')?.declaredProvides).toEqual([needed.name]);
+    expect(list.find(p => p.instanceId === 'zz-sfx-user')).toMatchObject({
+      lacking: [{ service: needed.name, chain: ['zz-sfx:b'], root: { kind: 'error', instance: 'zz-sfx:b' } }],
+      waiting: [],
+    });
   });
 });

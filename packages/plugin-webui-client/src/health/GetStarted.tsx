@@ -54,7 +54,10 @@ export function GetStarted() {
   );
 }
 
-/** 选一个对话模型：已装的对话模型插件逐个写为什么不能用、怎么处理，市场里还没装的可以直接装 */
+/**
+ * 选一个对话模型：已装的对话模型插件（包清单声明要提供 llm 的，没在跑的只有这样认得出；或此刻在提供 llm 的，读不到包清单时
+ * 只有这样认得出）逐个写为什么不能用、怎么处理，市场里还没装的可以直接装
+ */
 function ChooseModel() {
   const { plugins } = usePlugins();
   const find = useFindPlugin();
@@ -65,7 +68,7 @@ function ChooseModel() {
   const [installing, setInstalling] = useState<MarketplacePackage>();
 
   const installed = (plugins ?? [])
-    .filter(row => row.provides.includes(LLM))
+    .filter(row => row.declaredProvides?.includes(LLM) || Object.hasOwn(row.providing, LLM))
     .map(
       (row): Row => ({
         key: row.instanceId,

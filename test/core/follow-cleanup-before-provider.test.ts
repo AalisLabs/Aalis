@@ -33,7 +33,6 @@ function provider(trace: string[]) {
   return definePlugin({
     name: 'p',
     uses: { provide, lifecycle },
-    provides: [upstream],
     apply({ provide, lifecycle }) {
       const impl: Impl = { alive: true };
       provide.use(upstream, impl);
@@ -92,7 +91,6 @@ describe('跟随的清理先于提供者自己的清理', () => {
       definePlugin({
         name,
         uses: { provide, lifecycle, other: optional(theirs) },
-        provides: [mine],
         apply({ provide, lifecycle, other }) {
           const impl: Impl = { alive: true };
           provide.use(mine, impl);
@@ -106,7 +104,6 @@ describe('跟随的清理先于提供者自己的清理', () => {
       });
     await app.plugin(mutual('a', upstream, peer));
     await app.plugin(mutual('b', peer, upstream));
-    await app.plugins.idle();
     await app.stop();
     expect([...trace].sort()).toEqual(['a 的跟随清理（对方还在）', 'b 的跟随清理（对方还在）']);
   });

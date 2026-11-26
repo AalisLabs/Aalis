@@ -932,7 +932,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'storage',
   configSchema,
-  provides: [storage],
   uses,
   async apply(caps) {
     const logger = caps.logger.use.child('storage');

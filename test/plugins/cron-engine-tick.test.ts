@@ -44,7 +44,6 @@ async function withEngine(startWall: number, fn: (h: Harness) => Promise<void> |
   });
   const app = new App({ logLevel: 'warn', logHub: hub });
   await app.plugin(cronEnginePlugin, {});
-  await app.plugins.idle();
   if (app.plugins.getPlugin(cronEnginePlugin.name)?.state !== 'active')
     throw new Error('cron-engine 未激活，后面的 tick 断言会变成空转');
   const host = app.bind({ services });
@@ -177,7 +176,6 @@ describe('cron-engine 整分钟 tick', () => {
     const app = new App({ logLevel: 'warn', logHub: new LogHub() });
     try {
       await app.plugin(cronEnginePlugin, {});
-      await app.plugins.idle();
       // 根 required 绑定 cronEngine：根的收尾排在 cron-engine 收尾之后、撤回之前，窗口里 signal 已断、清理段未跑
       const host = app.bind({ cronEngine, lifecycle });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });

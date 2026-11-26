@@ -47,7 +47,6 @@ async function world(withMemory = true) {
     }),
   );
   await app.plugin(commandsPlugin, {});
-  await app.plugins.idle();
 
   async function run(name: 'clear' | 'clear.all', type?: string[]): Promise<string> {
     const cmd = host.commands.use.getAll().find(c => c.name === name);

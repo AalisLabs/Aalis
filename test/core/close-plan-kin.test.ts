@@ -49,7 +49,6 @@ describe('关停编排：父子互用', () => {
     const child = definePlugin({
       name: 'box',
       uses: { provide, lifecycle },
-      provides: [store],
       apply({ provide, lifecycle }) {
         let closed = false;
         provide.use(store, {
@@ -70,7 +69,6 @@ describe('关停编排：父子互用', () => {
       parent.store.use.save('host:last');
       w.log.push('parent-drain');
     });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('box')?.state).toBe('active');
     await w.app.stop();
     expect(cycleWarns(w.warnings), w.warnings.join(' | ')).toEqual([]);
@@ -86,7 +84,6 @@ describe('关停编排：父子互用', () => {
     const child = definePlugin({
       name: 'box',
       uses: { provide, lifecycle },
-      provides: [store],
       apply({ provide, lifecycle }) {
         let closed = false;
         provide.use(store, {
@@ -107,7 +104,6 @@ describe('关停编排：父子互用', () => {
       parent.store.use.save('host:last');
       w.log.push('parent-drain');
     });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('box')?.state).toBe('active');
     await w.app.stop();
     expect(cycleWarns(w.warnings), w.warnings.join(' | ')).toEqual([]);
@@ -124,7 +120,6 @@ describe('关停编排：父子互用', () => {
     const child = definePlugin({
       name: 'kid',
       uses: { sink, provide, lifecycle },
-      provides: [store],
       apply({ sink, provide, lifecycle }) {
         let closed = false;
         provide.use(store, {
@@ -154,7 +149,6 @@ describe('关停编排：父子互用', () => {
       parent.store.use.save('dad:last');
       w.log.push('parent-drain');
     });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('kid')?.state).toBe('active');
     await w.app.stop();
     expect(cycleWarns(w.warnings), w.warnings.join(' | ')).toEqual([]);
@@ -171,7 +165,6 @@ describe('关停编排：父子互用', () => {
     const child = definePlugin({
       name: 'leaf',
       uses: { sink: optional(sink), provide, lifecycle },
-      provides: [store],
       apply({ sink, provide, lifecycle }) {
         let closed = false;
         provide.use(store, {
@@ -201,7 +194,6 @@ describe('关停编排：父子互用', () => {
       parent.store.use.save('rootp:last');
       w.log.push('parent-drain');
     });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('leaf')?.state).toBe('active');
     await w.app.stop();
     expect(cycleWarns(w.warnings), w.warnings.join(' | ')).toEqual([]);
@@ -221,7 +213,6 @@ describe('关停编排：兄弟 / 根与兄弟混合（optional 环先全 drain 
       definePlugin({
         name: 'alpha',
         uses: { b: optional(b), provide, lifecycle },
-        provides: [a],
         apply({ b, provide, lifecycle }) {
           let closed = false;
           provide.use(a, {
@@ -244,7 +235,6 @@ describe('关停编排：兄弟 / 根与兄弟混合（optional 环先全 drain 
       definePlugin({
         name: 'beta',
         uses: { a: optional(a), provide, lifecycle },
-        provides: [b],
         apply({ a, provide, lifecycle }) {
           let closed = false;
           provide.use(b, {
@@ -263,7 +253,6 @@ describe('关停编排：兄弟 / 根与兄弟混合（optional 环先全 drain 
         },
       }),
     );
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('alpha')?.state).toBe('active');
     expect(w.app.plugins.getPlugin('beta')?.state).toBe('active');
     await w.app.stop();
@@ -280,7 +269,6 @@ describe('关停编排：兄弟 / 根与兄弟混合（optional 环先全 drain 
     const left = definePlugin({
       name: 'left',
       uses: { r: optional(r), provide, lifecycle },
-      provides: [l],
       apply({ r, provide, lifecycle }) {
         let closed = false;
         provide.use(l, {
@@ -301,7 +289,6 @@ describe('关停编排：兄弟 / 根与兄弟混合（optional 环先全 drain 
     const right = definePlugin({
       name: 'right',
       uses: { g, provide, lifecycle },
-      provides: [r],
       apply({ g, provide, lifecycle }) {
         let closed = false;
         provide.use(r, {
@@ -331,7 +318,6 @@ describe('关停编排：兄弟 / 根与兄弟混合（optional 环先全 drain 
       root.l.use.save('root:last');
       w.log.push('root-drain');
     });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('left')?.state).toBe('active');
     expect(w.app.plugins.getPlugin('right')?.state).toBe('active');
     await w.app.stop();

@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
-import { describeUnmet, unmetDependencies } from '@aalis/api-doctor';
+import { describeUnmet, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hostLogs } from '@aalis/api-host-logs';
 import { hostPaths } from '@aalis/api-host-paths';
@@ -306,7 +306,11 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   );
   host.provide.use(
     pluginSource,
-    { rescan: () => discovery.rescan(), loaded: name => discovery.loaded(name) },
+    {
+      rescan: () => discovery.rescan(),
+      loaded: name => discovery.loaded(name),
+      declaredProvides: name => discovery.declaredProvides(name),
+    },
     { exclusive: true },
   );
   // 不变量：App 构造完成后再让 sink 监听终端归属事件——登记经根绑定；事件总线由插件提供，它上线前登记留在归属表里。
@@ -351,19 +355,22 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     });
   }
 
-  // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时这一轮激活已收敛
+  // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
   await discovery.loadAll();
 
   // 加载期间已开始停机（收到了终止信号）：不再往下走（不回报父进程、不接热重载），停机走完后进程退出
   if (exiting) await exiting;
 
-  // 这一轮收敛后仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。
+  // 加载完仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。
   // 典型链条：A 缺 apiKey 激活失败（有 ERROR）→ 依赖 A 所提供服务的 B 静默挂起，
   // 用户只看到 A 的报错，会以为「只是 A 不可用」，不知道 B 也一并废了
   // （实例：embedding-openai 缺 key → memory-vector 永远不激活，向量记忆整个不工作）。
-  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn。
+  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn；没在跑的插件会提供什么按它的包清单认。
   // 判据与写法同 plugin-doctor、WebUI 与终端界面（api-doctor 的 unmetDependencies）；日志取说法的原文
-  for (const [instance, unmet] of unmetDependencies(app.plugins.getStatus(), host.services.use.names())) {
+  const unmetByInstance = unmetDependencies(app.plugins.getStatus(), servicesBySeat(host.services.use), name =>
+    discovery.declaredProvides(name),
+  );
+  for (const [instance, unmet] of unmetByInstance) {
     if (unmet.lacking.length > 0)
       app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：${describeUnmet(unmet).source}`);
   }

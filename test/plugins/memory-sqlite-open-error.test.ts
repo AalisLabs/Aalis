@@ -61,7 +61,6 @@ async function activate(path = join(dir, 'aalis.db'), resolveError?: Error, conf
   apps.push(app);
   app.bind({ provide }).provide.use(storage, fakeStorage(path, resolveError));
   await app.plugins.register(memorySqlite, config);
-  await app.plugins.idle();
   const entry = app.plugins.getStatus().find(p => p.name === '@aalis/plugin-memory-sqlite');
   const thrown = logger.errors.flat().find((a): a is Error => a instanceof Error);
   return { entry, thrown };

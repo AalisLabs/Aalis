@@ -45,7 +45,6 @@ type Sent = { model: string; request: ChatModelRequest };
 function models(sent: Sent[], toolTurns: () => boolean) {
   return definePlugin({
     name: PROVIDER,
-    provides: [llm],
     uses: { provide, lifecycle },
     apply(caps) {
       for (const [id, thinking] of [
@@ -101,7 +100,6 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
     agentPlugin,
   ];
   for (const definition of definitions) await registerFromDoc(app, store, definition);
-  await app.plugins.idle();
   for (const { name } of definitions) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }

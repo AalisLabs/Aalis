@@ -5,6 +5,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 页面卡住时的时限（真 Chromium + 本机 http 服务）：
@@ -92,7 +93,7 @@ async function startBrowserTools(defaultTimeout: number): Promise<{ app: App; ca
   } as never);
   // blockPrivate:false 才连得上本机测试服务（同时不启动网络闸）
   await app.plugins.register(browserPlugin, { headless: true, blockPrivate: false, defaultTimeout });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   return {
     app,
     call: async (tool, args) => {

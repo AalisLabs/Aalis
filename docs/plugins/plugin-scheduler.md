@@ -14,7 +14,6 @@ AI 可主动创建的定时任务系统，支持三种调度方式：cron 表达
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-scheduler',
-  provides: [scheduler],
   uses: {
     tools,
     cronEngine,

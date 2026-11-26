@@ -149,7 +149,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'message',
   configSchema,
-  provides: [messageArchive],
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);

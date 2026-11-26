@@ -33,7 +33,6 @@ describe('取消信号的监听器里调 stop()', () => {
       definePlugin({
         name: 'zz-provider',
         uses: { provide, lifecycle },
-        provides: [svc],
         apply({ provide, lifecycle }) {
           provide.use(svc, { save() {} });
           lifecycle.use.onDispose(count('zz-provider'));

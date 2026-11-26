@@ -32,7 +32,6 @@ async function boot() {
   running.push({ app, pages });
   app.bind({ provide }).provide.use(webuiServer, pages.service);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   const mem = app.bind({ memory }).memory.use;
   const service = new RelationService(new RelationStore(mem));
   await app.plugin(
@@ -42,7 +41,6 @@ async function boot() {
       apply: ({ webui, logger }) => registerRelationPages(webui.use, service, logger.use, 90),
     }),
   );
-  await app.plugins.idle();
   const alice = await service.observePerson('onebot', 'u1', 'Alice');
   const event = await service.createEvent({
     title: '周末爬山',
@@ -202,7 +200,6 @@ describe('关系图的疏密配置', () => {
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     await app.plugin(memoryInMemory);
     await app.plugin(relationPlugin, { extractionEnabled: false, ...config });
-    await app.plugins.idle();
     expect(pages.logs).toEqual([]);
     const [graph] = pages.view('user-relation').content as Array<Record<string, unknown>>;
     return graph.spacing;

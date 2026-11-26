@@ -64,7 +64,6 @@ async function setup(): Promise<{
   } as never);
 
   await app.plugins.register(subtask, {});
-  await app.plugins.idle();
   return { app, handlers, inbound };
 }
 

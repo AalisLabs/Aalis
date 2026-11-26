@@ -44,7 +44,6 @@ describe('skills updateSkill frontmatter 合并（真 fs）', () => {
     await app.plugins.register(toolsPlugin, {});
     // 技能目录是存储的内容目录 self:/skills/，即数据目录的 self/skills
     await app.plugins.register(skillsPlugin, {});
-    await app.plugins.idle();
     svc = app.bind({ services }).services.use.get(skills)!;
     await svc.rescan();
   });

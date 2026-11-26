@@ -78,7 +78,6 @@ let apps: App[];
 const approvalsDouble = (requests: ApprovalRequest[]) =>
   definePlugin({
     name: 'zz-approvals',
-    provides: [approvals],
     uses: { provide },
     apply({ provide }) {
       provide.use(approvals, {
@@ -152,7 +151,6 @@ async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {
   await app.plugin(schedulerPlugin, {});
   await app.plugin(workflowPlugin, {});
   await app.plugin(subtaskPlugin, {});
-  await app.plugins.idle();
   for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, workflowPlugin, subtaskPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);

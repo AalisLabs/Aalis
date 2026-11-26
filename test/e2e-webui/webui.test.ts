@@ -39,6 +39,7 @@ import {
 } from '../fixtures/webui-e2e.js';
 import { deferred } from '../helpers/deferred.js';
 import { waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 端到端：构建前端，启动最少插件组合的运行时（create-aalis 的 minimal 档，加内存记忆、假模型与 webui-server，
@@ -574,7 +575,7 @@ async function startStack(
       return DEPLOYED;
     },
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   const proxy = await relay(port);
   cleanups.push(proxy.close);
@@ -1218,7 +1219,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   it('需要处理：待配置的插件与插件的提示在首页摘要（手机上在第一层顶部）里，标签页标题、运行状况的角标（手机上是第一层入口的数）带上数目；「去配置」进插件详情的配置区，改好配置后少一条；提示也在发出它的插件详情里，运行状况列出同样的几条', async () => {
     const stack = await startStack({}, [noticeProbe]);
     await stack.app.plugin(needsConfig, {});
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, viewport);
     const summary = `${phone ? 'nav[aria-label="会话"]' : 'main'} ${aria('需要处理', 'region')}`;
     await page.waitForSelector(`${summary} ${text('打开工单队列')}`);
@@ -1262,7 +1263,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   it('缺必填配置无法启动的插件：树上标着待配置，详情写没填的键；照样能改配置（改了以后行尾出现撤销，正在填的输入框不挪位置、不变窄），保存即重新激活，转为运行中', async () => {
     const stack = await startStack();
     await stack.app.plugin(needsConfig, {});
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     expect(stack.app.plugins.getPlugin(NEEDS_CONFIG)?.state).toBe('error');
     const { page, problems } = await openPage(stack, viewport, '/plugins');
     const row = await page.waitForSelector(pluginLink(NEEDS_CONFIG));
@@ -2226,7 +2227,7 @@ describe('插件区', () => {
     const stack = await startStack({}, [multi]);
     const backup = `${MULTI}:backup`;
     await stack.app.plugin(multi, {}, backup);
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/plugins/${encodeURIComponent(backup)}`);
     await page.locator(`main ${aria('移除实例', 'button')}`).click();
     await page.locator(`${aria('移除实例「backup」？', 'dialog')} ${aria('移除', 'button')}`).click();
@@ -2818,7 +2819,7 @@ describe('控件与文字的比例', () => {
     }).definition;
     const stack = await startStack({ 你好: '在的。' }, [align]);
     await stack.app.plugin(needsConfig, {});
-    await stack.app.plugins.idle();
+    await pluginsSettled(stack.app);
     const { page, problems } = await openPage(stack, VIEWPORTS.phone);
     /** 两个元素看得见的框的竖直中线相差多少像素 */
     const offset = (scope: string, label: string, button: string) =>

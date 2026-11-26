@@ -56,7 +56,7 @@ export interface AgentService {
 
 ## 3. 谁提供 / 谁消费
 
-**提供方**：`@aalis/plugin-agent`。`provides: [agent]`，`provide.use(agent, agentImpl)`，未声明 priority（= 默认 0）。
+**提供方**：`@aalis/plugin-agent`。`provide.use(agent, agentImpl)`，未声明 priority（= 默认 0）。
 
 **消费方**：
 
@@ -102,7 +102,6 @@ class MyAgent implements AgentService {
 
 export default definePlugin({
   name: '@acme/plugin-my-agent',
-  provides: [agent],
   uses: { provide, llm: optional(llm) },
   apply({ provide }) {
     provide.use(agent, new MyAgent(), { priority: 50 });

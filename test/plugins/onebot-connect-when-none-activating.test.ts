@@ -7,10 +7,11 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 连接时机：这一轮激活收敛之后才连。入站消息要交给网关后面的整条处理链（触发判定、流控等），同一轮里它们可能排在
-// 适配器之后才激活；先连上的话，这段时间到的群消息会不经判定直接交给 agent。
+// 连接时机：没有正在初始化的插件之后才连。入站消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比
+// 适配器晚初始化完；先连上的话，这段时间到的群消息会不经判定直接交给 agent。
 // 连的是进程内在 127.0.0.1 启动的 ws 服务端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
 
@@ -33,7 +34,7 @@ afterEach(async () => {
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /**
- * 适配器与一个 apply 卡在 release 之前的插件放在同一轮里激活；connected() 是实现端收到的连接数，problems 是记下的 warn 与 error。
+ * 适配器与一个 apply 卡在 release 之前的插件一起登记；connected() 是实现端收到的连接数，problems 是记下的 warn 与 error。
  * accessToken 是这条连接的凭据，不给时不带
  */
 async function world(accessToken?: string) {
@@ -62,10 +63,10 @@ async function world(accessToken?: string) {
       await gate;
     },
   });
-  const loaded = app.pluginAll([
-    { definition: contributionsPlugin },
-    { definition: onebot, config: { connections: [{ url: `ws://127.0.0.1:${wss.address().port}`, accessToken }] } },
-    { definition: slow },
+  const loaded = Promise.all([
+    app.plugin(contributionsPlugin),
+    app.plugin(onebot, { connections: [{ url: `ws://127.0.0.1:${wss.address().port}`, accessToken }] }),
+    app.plugin(slow),
   ]);
   await vi.waitFor(() => expect(app.plugins.getPlugin(slow.name)?.state).toBe('activating'));
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
@@ -73,7 +74,7 @@ async function world(accessToken?: string) {
 }
 
 describe('onebot 连接时机', () => {
-  it('同一轮里排在后面的插件还在激活时不连接，这一轮收敛之后才连', async () => {
+  it('别的插件还在初始化时不连接，没有正在初始化的插件之后才连', async () => {
     const w = await world();
     await sleep(100);
     expect(w.connected()).toBe(0);
@@ -82,14 +83,14 @@ describe('onebot 连接时机', () => {
     await w.loaded;
     await vi.waitFor(() => expect(w.connected()).toBe(1));
 
-    // 之后的每一轮重算不再连一遍
+    // 之后再有插件起来也不再连一遍
     await w.app.plugin(definePlugin({ name: 'zz-later', apply() {} }));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     await sleep(100);
     expect(w.connected()).toBe(1);
   });
 
-  it('这一轮还没收敛时登记了一个禁用的插件（管理面会为它通知一次）：不连接，收敛之后才连', async () => {
+  it('还有插件在初始化时登记了一个禁用的插件（管理面会为它通知一次）：不连接，没有正在初始化的插件之后才连', async () => {
     const w = await world();
     await w.app.plugin(definePlugin({ name: 'zz-off', apply() {} }), {}, undefined, { disabled: true });
     await sleep(100);
@@ -100,18 +101,18 @@ describe('onebot 连接时机', () => {
     await vi.waitFor(() => expect(w.connected()).toBe(1));
   });
 
-  it('等这一轮收敛期间适配器被停用：收敛之后不再连接', async () => {
+  it('等别的插件初始化期间适配器被停用：之后不再连接', async () => {
     const w = await world();
     const disabled = w.app.plugins.disable(onebot.name);
     w.release();
     await w.loaded;
     expect(await disabled).toBe(true);
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     await sleep(100);
     expect(w.connected()).toBe(0);
   });
 
-  it('这一轮还没收敛就停机：不连接', async () => {
+  it('还有插件在初始化时就停机：不连接', async () => {
     const w = await world();
     const stopping = w.app.stop();
     // 还在激活的那个插件晚一点才落定：停机等它的这段时间里适配器不得开工

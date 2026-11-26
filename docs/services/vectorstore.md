@@ -45,7 +45,7 @@ export interface VectorStoreService {
 
 ## 3. 谁提供 / 谁消费
 
-提供方（`provides: [vectorstore]`）：
+提供方：
 
 - `@aalis/plugin-vectorstore-flat`：`FlatVectorStore`，`packages/plugin-vectorstore-flat/src/index.ts`，按默认 priority 注册。
 - `@aalis/plugin-vectorstore-lancedb`：`LanceDBVectorStore`，`packages/plugin-vectorstore-lancedb/src/index.ts`，以 `{ priority: 10 }` 注册（比 flat 高 → 同时装两个、没有偏好时消费方选中 lancedb）。
@@ -73,9 +73,9 @@ export interface VectorStoreService {
 }
 ```
 
-- 入口导出 `provides: [vectorstore];`
+- 入口 `apply` 里 `provide.use(vectorstore, store)`
 
-两处必须一致（`test/architecture/manifest-parity.test.ts` 守着）。若 provider 还依赖别的服务，`uses required` 也要双源同步——内置的 flat 与 lancedb 都落盘经 storage，两者都另有 `required: ['storage']`。
+两处必须一致。若 provider 还依赖别的服务，`uses required` 也要双源同步（第一方插件由 `test/architecture/manifest-parity.test.ts` 核对）——内置的 flat 与 lancedb 都落盘经 storage，两者都另有 `required: ['storage']`。
 
 可编译最小骨架：
 
@@ -128,7 +128,6 @@ function cosine(a: number[], b: number[]): number {
 
 export default definePlugin({
   name: '@aalis/plugin-vectorstore-mine',
-  provides: [vectorstore],
   uses: { provide, lifecycle },
   apply({ provide, lifecycle }) {
     const store = new MyVectorStore();
@@ -188,6 +187,6 @@ export default definePlugin({
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名、挑选规则）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（provides 双源）、[storage-uri-grammar](../concepts/storage-uri-grammar.md)、[security-model](../concepts/security-model.md)（storage 非沙箱）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名、挑选规则）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[storage-uri-grammar](../concepts/storage-uri-grammar.md)、[security-model](../concepts/security-model.md)（storage 非沙箱）。
 - 内核：[core/service](../core/service.md)、[core/context](../core/context.md)、[core/plugin.md](../core/plugin.md)。
 - 相关契约/服务：`@aalis/api-storage`（落盘后端，[api/api-storage](../api/api-storage.md)）、`@aalis/api-embedding`（产生 `queryVector`，[api/api-embedding](../api/api-embedding.md)）、消费方 `@aalis/plugin-memory-vector`（semantic-memory）。

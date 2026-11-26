@@ -28,6 +28,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { ALL, fieldsPlugin } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 从 WebUI 驱动收录过的 IM 群房间：这一轮按房间记下的出生平台（onebot）档运行。
@@ -88,7 +89,7 @@ async function loadStack() {
   };
   await app.plugin(createMockLLMPlugin({ responses: [callExec, { content: REPLY }], recorder }));
   await app.plugin(memoryInMemoryPlugin);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   // 房间先由原生入站收录过（预置进会话表）：选档读会话记下的出生平台，不看 id
   await seedRooms(app.bind({ memory }).memory.use, { [GROUP]: '<群名>', [PRIVATE]: '<对端>' });
   await app.plugin(messageArchivePlugin, { debugLogs: false });
@@ -100,7 +101,7 @@ async function loadStack() {
     await registerFromDoc(app, store, plugin);
   }
   await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   // 装载过激活闸：依赖没凑齐的插件停在 pending 而不报错，会让「整条链根本没跑」伪装成绿
   for (const plugin of [
     commandsPlugin,

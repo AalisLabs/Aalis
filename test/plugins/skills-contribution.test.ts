@@ -141,7 +141,6 @@ async function setup(config: Record<string, unknown> = {}) {
   const store = createMemoryStorage();
   host.provide.use(storage, store);
   await app.plugins.register(skillsPlugin, config);
-  await app.plugins.idle();
   const service = host.services.use.get(skills);
   if (!service) throw new Error('skills 服务未注册');
   /** 组装器只要两样能力：枚举 agent:prompt 的交付、记日志 */
@@ -191,7 +190,6 @@ describe('plugin-skills: agent:prompt 贡献', () => {
         { id: 'cx', anchor: 'context', text: 'CX' },
       ]),
     );
-    await app.plugins.idle();
 
     // 两条 system：identity 插在首条 system 之后、knowledge 插在首条非 system
     // 之前——只有一条 system 时两个落点重合，探针分不出 identity/knowledge。
@@ -269,7 +267,6 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     // 故 context 探针取数字开头（排在插件键之前）、identity 探针取 zz-（排在之后）。
     await app.plugins.register(anchorProbe('zz-probe-identity', [{ id: 'idn', anchor: 'identity', text: 'IDN' }]));
     await app.plugins.register(anchorProbe('0-probe-context', [{ id: 'cx', anchor: 'context', text: 'CX' }]));
-    await app.plugins.idle();
 
     const loaded = baseMessages();
     await assemblePromptContributions(assembly, { messages: loaded, sessionId: 's-1' }, []);

@@ -106,7 +106,6 @@ async function boot(config: Record<string, unknown> = {}): Promise<WorkflowServi
     },
   });
   await app.plugin(workflowPlugin, config);
-  await app.plugins.idle();
   return app.bind({ services }).services.use.get(workflow) as WorkflowService;
 }
 

@@ -83,7 +83,6 @@ describe('send_attachment 的 storage_uri', () => {
     provideHostPaths(app, base);
     await app.plugins.register(storageLocalPlugin, {});
     await app.plugins.register(imageSenderPlugin, {});
-    await app.plugins.idle();
     const state = app.plugins.getPlugin(imageSenderPlugin.name)?.state;
     if (state !== 'active') throw new Error(`plugin-image-sender 未激活（state=${state}）`);
   });

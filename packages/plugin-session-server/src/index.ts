@@ -89,7 +89,6 @@ export default definePlugin({
   name: '@aalis/plugin-session-server',
   displayName: t('displayName'),
   subsystem: 'session',
-  provides: [sessionProtocol, approvals],
   uses,
   apply: run,
 });

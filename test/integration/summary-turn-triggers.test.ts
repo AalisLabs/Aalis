@@ -15,6 +15,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 回合结束时的后台压缩，用量到不了压缩线时的触发：会话条数（含这一轮落库的最终回复）到了条数线，或这一轮经过了硬裁剪
@@ -58,7 +59,7 @@ async function boot(contextLength: number, { systemPrompt = 'test bot', callsToo
   await app.plugin(sessionManagerPlugin);
   await registerFromDoc(app, store, agentPlugin);
   await app.plugin(memorySummary);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const plugin of [sessionManagerPlugin, agentPlugin, memorySummary]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, `${plugin.name} 未激活`).toBe('active');
   }

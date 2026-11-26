@@ -41,7 +41,6 @@ async function setup(doc: Partial<AalisConfig> = {}, { settings = true } = {}) {
   if (settings) await app.plugin(sessionSettingsPlugin);
   host.provide.use(llm, summaryLLM.model);
   await registerFromDoc(app, store, memorySummary);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(ID)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
   const sm = host.sessionManager.use;
   const owner = await sm.createSession({ name: '本机会话' });

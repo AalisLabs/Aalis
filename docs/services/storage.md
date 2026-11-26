@@ -172,7 +172,6 @@ class MyRoot implements StorageService {
 
 export default definePlugin({
   name: '@aalis/plugin-storage-mybackend',
-  provides: [storage],
   uses: { provide },
   apply({ provide }) {
     const root: StorageRootInfo = {

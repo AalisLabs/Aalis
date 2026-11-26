@@ -40,7 +40,6 @@ async function setup(stored?: Record<string, Record<string, unknown>>) {
   const mem = fakeMemory(stored);
   host.provide.use(memory, mem as never);
   await app.plugin(sessionManagerPlugin);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   const sm = host.sessionManager.use;

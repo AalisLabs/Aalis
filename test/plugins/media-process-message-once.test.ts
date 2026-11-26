@@ -142,7 +142,6 @@ async function bootFileReader() {
     },
   } as unknown as StorageService);
   await app.plugins.register(fileReaderPlugin, {});
-  await app.plugins.idle();
   const run = (message: IncomingMessage) => host.hooks.use.run('agent:input:before', { message }, async () => {});
   return { run, writes };
 }

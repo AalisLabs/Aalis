@@ -85,6 +85,5 @@ export async function startReach(
   await app.plugin(sessionManagerPlugin);
   await registerFromDoc(app, store, authorityPlugin);
   await app.plugin(reachPlugin);
-  await app.plugins.idle();
   return { app, host, paths };
 }

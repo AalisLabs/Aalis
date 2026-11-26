@@ -30,7 +30,7 @@ import { parseLogLine } from '../../packages/schema-log/src/index.js';
 // （只走 runtime 源码），每个用例一个临时目录，既是 cwd 也经 AALIS_DATA 当数据目录，断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
 // 计时相关的用例都留足余量。
 //
-// 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守这一轮激活收敛后的告警把
+// 夹具启动后给自己发终止信号：旧日志轮转为 latest.1.log、文件日志照常写、SIGTERM 与 SIGHUP 优雅退出；另守加载完之后的告警把
 // 缺的依赖沿链追到根。命令行上出现宿主参数之外的参数时报错退出、不启动：带着它照常启动会落进不该进的实例。
 // ════════════════════════════════════════════════════════════
 
@@ -277,7 +277,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toContain('已停止');
   });
 
-  it('这一轮激活收敛后的告警把缺的沿链追到根', async () => {
+  it('加载完之后的告警把缺的沿链追到根', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_APPLY_MS: '0' });
     expect(r.signal).toBeNull();

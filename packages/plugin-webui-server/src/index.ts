@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { approvals } from '@aalis/api-approval';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
+import { servicesBySeat } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hostConfig } from '@aalis/api-host-config';
 import { hostLogs } from '@aalis/api-host-logs';
@@ -266,7 +267,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'platform',
   configSchema,
-  provides: [webuiServer, platform],
   uses,
   apply: startWebuiServer,
 });
@@ -337,8 +337,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
   }
 
-  // persist 的读回跟随 storage：storage 是 optional、不参与激活拓扑，可能晚于本插件上线
-  // （加载顺序、启动时配置出错后修好、运行时才启用）。只在 apply 里读一次会读空：内存里是新随机
+  // persist 的读回跟随 storage：storage 是 optional、不在激活条件里，可能晚于本插件上线
+  // （提供它的插件初始化得晚、启动时配置出错后修好、运行时才启用）。只在 apply 里读一次会读空：内存里是新随机
   // token，持久化的那份不生效，已登录的浏览器全部被登出；没有 token 文件时也永远无法建立。
   // follow 对已在线的 storage 同步首挂，晚上线时补读。持久化的那份优先（浏览器里 30 天的 cookie
   // 就是它）；只认第一次成功，之后 storage 换人不再换 token。
@@ -614,7 +614,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       return pm
         ? blockedStatus({
             plugins: pm,
-            services: services.use,
+            bySeat: servicesBySeat(services.use),
+            source: caps.source,
             doc: caps.hostConfig.present ? caps.hostConfig.use : undefined,
           })
         : [];
@@ -1132,7 +1133,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
   // 开门：登记扫描到的前端、挂上活跃前端、开始监听
   const open = async (): Promise<void> => {
-    // storage 在这一轮里上线的，读回此刻已发起：等它落定，listen / autoOpen / access.txt 用的就是持久化的 token
+    // storage 在开门之前上线的，读回此刻已发起：等它落定，listen / autoOpen / access.txt 用的就是持久化的 token
     if (tokenLoading) await tokenLoading;
     // 等读回期间本实例可能已开始关闭（bounce、disable、unload）。醒来照常登记、listen 的话，它成了占着端口的旧实例：
     // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
@@ -1220,9 +1221,10 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       }
     });
   };
-  // 这一轮激活收敛之后才开门：同一轮里激活的插件都已上线，主动提供前端的插件在其中，挂上的才是它（此后在改偏好、摘除前端、
-  // 插件上线或下线换了胜者时重挂）。plugins.watch 在每轮重算收敛后通知；停机打断的那一轮、本激活已开始关闭时不通知，
-  // 也就不开门。只登记了禁用条目时它也通知一次：还有插件在激活就是这一轮没收敛，等下一次
+  // 没有正在初始化的插件之后才开门：该起的插件都已上线，主动提供前端的插件在其中，挂上的才是它（此后在改偏好、摘除前端、
+  // 插件上线或下线换了胜者时重挂）。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定之后也有一次），
+  // 通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。停机开始之后、
+  // 本激活已开始关闭时不通知，也就不开门
   caps.plugins.follow(plugins => {
     const opening = plugins.watch(() => {
       if (plugins.getStatus().some(entry => entry.state === 'activating')) return;

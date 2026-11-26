@@ -20,6 +20,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { fixedRef, liveLifecycle, ref } from '../fixtures/service-ref.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 对话、子任务、摘要与识图的模型调用都带上用途与会话，经服务商登记的 metered 模型发出 llm:usage，记进用量账本：
@@ -41,7 +42,6 @@ afterEach(async () => {
 /** 看得懂图的服务商：识图的回应带用量 */
 const visionProvider = definePlugin({
   name: 'vision-llm',
-  provides: [llm],
   uses: { provide, events },
   apply({ provide, events }) {
     const model: LLMModel = {
@@ -79,7 +79,7 @@ describe('模型调用的用途与会话', () => {
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
     await app.plugin(memorySummaryPlugin);
     await app.plugin(usageStatsPlugin);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     for (const plugin of [agentPlugin, memorySummaryPlugin, usageStatsPlugin, sessionManagerPlugin]) {
       expect(app.plugins.getPlugin(plugin.name)?.state, `${plugin.name} 未激活`).toBe('active');
     }

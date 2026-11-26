@@ -53,7 +53,6 @@ export default definePlugin({
   name: '@aalis/plugin-contributions',
   displayName: t('displayName'),
   subsystem: 'core',
-  provides: [contributions],
   uses: { provide },
   apply({ provide }) {
     provide.use(contributions, new Registry());

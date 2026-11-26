@@ -365,7 +365,7 @@ const uses = {
   /** cron / interval 触发器共享的整分钟 tick 与表达式解析 */
   cronEngine,
   /**
-   * 定义（*.yaml）与运行历史的持久化出口：激活时读回。required：读回要在它上线之后（optional 不参与激活先后），
+   * 定义（*.yaml）与运行历史的持久化出口：激活时读回。required：读回要在它上线之后（optional 不在激活的条件里），
    * 它下线时随之停下、重新上线后重新读回
    */
   storage,
@@ -395,7 +395,6 @@ export default definePlugin({
     events: ['workflow:run:start', 'workflow:run:done', 'workflow:run:error', 'workflow:node:done', 'trigger:fired'],
   },
   configSchema,
-  provides: [workflow],
   uses,
   apply: run,
 });

@@ -27,7 +27,6 @@ async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw
     host.provide.use(processService, {} as never);
   }
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   return {
     state: app.plugins.getStatus().find(p => p.instanceId === plugin.name),
     registry,

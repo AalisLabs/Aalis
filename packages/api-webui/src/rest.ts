@@ -79,7 +79,16 @@ export interface PluginListItem extends PluginBlockers {
   error?: string | TextRef;
   /** 提供这个界面：不能从界面停用或卸载 */
   self?: true;
-  provides: string[];
+  /**
+   * 它的包清单（package.json 的 `aalis.service.provides`）声明要提供的服务。读不到包清单时没有：宿主没有插件来源，
+   * 或这个插件不是经插件来源加载的
+   */
+  declaredProvides?: string[];
+  /**
+   * 此刻实际在提供的服务：服务名 → 这个实例在服务登记里的条数（同一个服务可以登记几条，如模型插件每个模型一条）。只数在运行、
+   * 在激活的实例，与判缺同一条（api-doctor 的 liveSeats）：被拿下之后、关到撤回之前，它的条目还在服务登记里，这里为空
+   */
+  providing: Record<string, number>;
   requiredServices: string[];
   optionalServices: string[];
   /** 本插件偏好（用户设的、只对这个实例生效）：服务名 → 偏好的提供者（contextId），只列它声明了的、设了的服务 */
@@ -390,7 +399,7 @@ export interface SystemComponentsResponse {
 export interface DependencyNode {
   name: string;
   present: boolean;
-  /** 已加载的插件才有：它提供与要用的服务 */
+  /** 已加载的插件才有：它的包清单声明要提供的服务与它要用的服务 */
   services?: { provides: string[]; requires: string[] };
   children: DependencyNode[];
 }
@@ -400,7 +409,7 @@ export interface DependencyGraphResponse {
   upstream: DependencyNode;
   /** 谁依赖它 */
   downstream: DependencyNode;
-  /** 它要用的服务由谁提供（宿主提供的写「宿主」，没人提供为 null），与它提供的服务 */
+  /** 它要用的服务由谁提供（宿主提供的写「宿主」，没人提供为 null），与它的包清单声明要提供的服务 */
   services: { required: Array<{ service: string; providedBy: string | TextRef | null }>; provides: string[] };
   /** 卸载它会断掉服务的插件 */
   serviceDependents: string[];

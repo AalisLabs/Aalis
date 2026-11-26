@@ -47,7 +47,6 @@ async function boot(config: Record<string, unknown> = {}, respond?: () => Promis
     registerGroup: () => () => {},
   } as never);
   await app.plugins.register(okxTrading, { apiKey: 'k', secretKey: 's', passphrase: 'p', demo: true, ...config });
-  await app.plugins.idle();
   const call = (name: string, args: Record<string, unknown>, signal: AbortSignal) => {
     const tool = registered.get(name);
     if (!tool) throw new Error(`${name} 未注册`);

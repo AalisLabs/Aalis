@@ -23,7 +23,6 @@ async function world() {
   const app = new App({ logLevel: 'error', logHub: new LogHub() });
   apps.push(app);
   const host = app.bind({ provide, services, store: optional(store) });
-  await app.plugins.idle();
   host.provide.use(store, { id: 'a' }, { entryId: 'root/a' });
   host.provide.use(store, { id: 'b' }, { entryId: 'root/b' });
   await macrotask();
@@ -63,7 +62,6 @@ describe('没变就不通知', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await macrotask();
     const before = changes.length;
     off();

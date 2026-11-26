@@ -17,7 +17,6 @@ definePlugin({
   name: '@aalis/plugin-reach',
   displayName: '触及',
   subsystem: 'authority',
-  provides: [reach],
   uses: {
     provide,
     events,

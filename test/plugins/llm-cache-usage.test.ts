@@ -43,7 +43,6 @@ async function chatWith(plugin: PluginDefinition, modelId: string, usage: Record
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   await app.plugins.register(plugin, { apiKey: 'test-key' });
-  await app.plugins.idle();
   const model = app.bind({ services }).services.use.get(llm);
   if (!model) throw new Error('llm entry 未注册');
   const res = await model.chat({ messages: [{ role: 'user', content: '在吗' }] });
@@ -130,7 +129,6 @@ describe('前缀缓存命中量上报', () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     await app.plugins.register(openaiPlugin, { apiKey: 'test-key' });
-    await app.plugins.idle();
     const model = app.bind({ services }).services.use.get(llm);
     if (!model?.chatStream) throw new Error('chatStream 不可用');
 

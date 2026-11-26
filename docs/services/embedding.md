@@ -91,9 +91,9 @@ Ollama 实现（`packages/plugin-embedding-ollama/src/index.ts`）：
 - 建议：声明 `modelId`（如 `foo:<model>`），让缓存向量的消费方能识别换模型。
 - 强烈建议：启动连通性自检失败时 **warn 而非 throw**（与两个参考实现一致），让插件能装上、错误暴露在第一次真实调用。
 
-### provides / uses 双源必须同步
+### aalis.service 与 definePlugin 双源必须同步
 
-DI 靠包清单 + 代码导出**双源**声明（见 [manifest-metadata](../concepts/manifest-metadata.md)）。provider 两处都要写 `provides: ['embedding']`：
+DI 靠包清单 + 代码导出**双源**声明（见 [manifest-metadata](../concepts/manifest-metadata.md)）。provider 在 `apply` 里 `provide.use(embedding, …)`，包清单的 `provides` 也要写 `embedding`：
 
 `package.json`：
 ```jsonc
@@ -103,7 +103,7 @@ DI 靠包清单 + 代码导出**双源**声明（见 [manifest-metadata](../conc
 }
 ```
 
-`src/index.ts` 入口是 `export default definePlugin({ name, subsystem: 'embedding', reusable: true, provides: [embedding], uses: { config, logger, provide }, apply })`（`packages/plugin-embedding-openai/src/index.ts`）。同子系统归组靠定义上的 `subsystem`，多实例靠 `reusable`；不要再写具名 `export const subsystem`。
+`src/index.ts` 入口是 `export default definePlugin({ name, subsystem: 'embedding', reusable: true, uses: { config, logger, provide }, apply })`（`packages/plugin-embedding-openai/src/index.ts`）。同子系统归组靠定义上的 `subsystem`，多实例靠 `reusable`；不要再写具名 `export const subsystem`。
 
 ### 最小可编译骨架
 
@@ -132,7 +132,6 @@ export default definePlugin({
   name: '@yourscope/plugin-embedding-foo',
   subsystem: 'embedding',
   reusable: true,
-  provides: [embedding],
   uses: { provide, logger, config },
   async apply({ provide, logger, config }) {
     const endpoint = (config.use.endpoint as string) ?? 'http://localhost:9000';
@@ -156,7 +155,7 @@ export default definePlugin({
 `provide.use(descriptor, instance, { priority?, label?, entryId? })`（`packages/core/src/composition/core-services.ts`）：
 
 - `priority`：默认 `0`。同名服务竞争时，消费方选中哪一家按 **本插件偏好 > 全局偏好 > priority > 位次**；要默认压过普通后端取更高值（如 `50`）。普通第三方提供者保持 `0` 即可，让用户在 WebUI 里用 preference 选。
-- `entryId`：默认本次激活 id，是条目的逻辑身份（偏好与展示认它）；core 不检查格式，卸载清理与 `provides` 校验都按激活身份归属。一个插件想登记多个 embedding 实例（如多端点）时用 `${lifecycle.use.id}/${sub}`。
+- `entryId`：默认本次激活 id，是条目的逻辑身份（偏好与展示认它）；core 不检查格式，卸载清理按激活身份归属。一个插件想登记多个 embedding 实例（如多端点）时用 `${lifecycle.use.id}/${sub}`。
 - `label`：人类可读名，WebUI 选择器和 `list()` 返回的条目里展示（两个参考实现都用 `\`OpenAI / ${model}\`` 这种形态）。
 
 详见 [service-model](../concepts/service-model.md) 与 [core/service](../core/service.md)。
@@ -210,6 +209,6 @@ const vec = await embedding.use.embed(text);
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 同名竞争）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin provides/uses 双源）、[security-model](../concepts/security-model.md)（SSRF / safeFetch）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 同名竞争）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（SSRF / safeFetch）。
 - 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[core/plugin](../core/plugin.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)。
 - 相关服务：`vectorstore`（向量存储与检索，embedding 的直接下游）、`memory`（消息历史，memory-vector 的 optional 依赖）。

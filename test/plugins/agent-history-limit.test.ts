@@ -59,7 +59,6 @@ async function boot(responses: ChatResponse[] = [{ content: '好' }]) {
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   for (const name of [toolsPlugin.name, sessionManagerPlugin.name, sessionSettingsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }

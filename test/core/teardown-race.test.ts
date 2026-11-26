@@ -5,8 +5,8 @@ import { activationHost, createInspectableApp, rootActivation } from '../helpers
 // ════════════════════════════════════════════════════════════
 // 拆卸路径的并发正确性
 //
-// disposed 在清理开始前置位，若仅凭它早退，后来者会拿到"已完成"的假象而清理其实没落：后来者加入在飞的关闭，
-// 返回时清理已经完成。停机撞上在飞的 bounce：App.stop 先 idle 再执行冻好的停机计划，消费者落盘仍先于提供者关闭。
+// disposed 在清理开始前置位，若仅凭它早退，后来者会以为已经完成，而清理其实还没完成：后来者加入进行中的关闭，
+// 返回时清理已经完成。停机撞上进行中的 bounce：停机执行排好的停机计划，消费者落盘仍先于提供者关闭。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -66,8 +66,8 @@ describe('Activation 并发拆卸', () => {
   });
 });
 
-describe('App.stop 撞上在飞 recompute', () => {
-  it('bounce 在飞时停机，仍保持拓扑逆序：消费者落盘先于提供者关闭', async () => {
+describe('App.stop 撞上进行中的 bounce', () => {
+  it('bounce 进行中时停机，消费者照样先关：它落盘先于提供者关闭', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const order: string[] = [];
 
@@ -75,7 +75,6 @@ describe('App.stop 撞上在飞 recompute', () => {
       definePlugin({
         name: 'prov',
         uses: { provide, lifecycle },
-        provides: [store],
         apply({ provide: pub, lifecycle }) {
           pub.use(store, { write: () => order.push('write') });
           lifecycle.use.onDispose(() => {
@@ -99,9 +98,8 @@ describe('App.stop 撞上在飞 recompute', () => {
         },
       }),
     );
-    // 被 bounce 的第三个插件，制造在飞 recompute
+    // 被 bounce 的第三个插件：停机时它的重启还在途
     await app.plugin(definePlugin({ name: 'noisy', apply() {} }));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('prov')?.state).toBe('active');
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(app.plugins.getPlugin('noisy')?.state).toBe('active');

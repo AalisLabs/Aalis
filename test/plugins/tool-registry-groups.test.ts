@@ -15,7 +15,6 @@ async function withRegistry(
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   await app.plugins.register(toolsPlugin, {});
-  await app.plugins.idle();
   const { tools } = app.bind({ tools: toolsService });
   const def = (name: string) => ({
     type: 'function' as const,

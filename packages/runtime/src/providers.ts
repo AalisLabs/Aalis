@@ -158,7 +158,7 @@ export function createFsPluginLoader(rootDir: string): PluginLoader {
         }
         const dir = resolve(rootDir, entry);
         const source = pluginEntry(loaderLogger, entry, dir, pkgJson);
-        if (source) discovered.push({ name: pkgJson.name as string, source, metadata: { dir } });
+        if (source) discovered.push({ name: pkgJson.name as string, source, manifest: pkgJson, metadata: { dir } });
       }
       return discovered;
     },
@@ -172,7 +172,7 @@ export function createFsPluginLoader(rootDir: string): PluginLoader {
 // ProcessRespawnStrategy —— spawn 新 Node 进程然后退出当前
 // ============================================================
 
-/** 子进程装载的这一轮插件激活收敛后经 IPC 回传的握手消息。 */
+/** 子进程加载完插件、没有正在初始化的插件之后经 IPC 回传的握手消息。 */
 export const READY_MESSAGE = 'aalis:ready';
 
 /**

@@ -1,14 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  App,
-  definePlugin,
-  defineService,
-  type Logger,
-  lifecycle,
-  optional,
-  provide,
-} from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, lifecycle, optional, provide } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，去掉它之后站不住的依赖方先收尾再关，
 // 提供者之后；仍站得住的依赖方不动，提供者撤回登记之后它的调用打到剩下的那一家。
@@ -29,7 +22,6 @@ const M = defineService<{ gen: string }>('t:handover:mem');
 function memPlugin(log: string[], name: string, priority = 0) {
   return definePlugin({
     name,
-    provides: [M],
     uses: { provide, lifecycle },
     apply({ provide, lifecycle }) {
       provide.use(M, { gen: name }, { priority });
@@ -55,9 +47,8 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins[action](target);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     return { log, applies, state: app.plugins.getPlugin('consumer')?.state };
   }
 
@@ -83,7 +74,6 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
       await app.plugin(
         definePlugin({
           name: 'mem',
-          provides: [M],
           uses: { provide, lifecycle },
           apply({ provide, lifecycle }) {
             provide.use(M, { gen: 'mem' }, { priority: 10 });
@@ -104,10 +94,9 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
           },
         }),
       );
-      await app.plugins.idle();
       expect(read()).toBe('mem');
       await app.plugins[action]('mem');
-      await app.plugins.idle();
+      await pluginsSettled(app);
       expect(log).toEqual(['mem drain, consumer sees mem', 'mem dispose, consumer sees mem2']);
       expect(applies).toBe(1);
       expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
@@ -146,7 +135,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     await app.plugins.unload('mem');
     release();
     await registering;
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(seen).toEqual(['mem', 'mem2']);
     expect(applies).toBe(1);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
@@ -165,7 +154,6 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     const mk = (name: (typeof names)[number], dep: typeof ROOT) =>
       definePlugin({
         name,
-        provides: [svc[name]],
         uses: { provide, lifecycle, dep },
         apply({ provide, lifecycle, dep }) {
           applies[name]++;
@@ -185,10 +173,10 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
         mk('storage', ROOT),
       ])
         await app.plugin(d);
-      await app.plugins.idle();
+      await pluginsSettled(app);
       for (const n of names) applies[n] = 0;
       await app.plugins[action]('storage');
-      await app.plugins.idle();
+      await pluginsSettled(app);
       return app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`);
     };
     const expectedDrains = [
@@ -217,13 +205,10 @@ describe('两份管理关闭计划重叠', () => {
     // c 的收尾卡在闸上：前一份计划关不完 c，也就还没轮到 b 收尾
     const cDraining = deferred();
     const release = deferred();
-    await app.plugin(
-      definePlugin({ name: 'a', provides: [S], uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }),
-    );
+    await app.plugin(definePlugin({ name: 'a', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }));
     await app.plugin(
       definePlugin({
         name: 'b',
-        provides: [T],
         uses: { s: S, provide, lifecycle },
         apply({ s, provide, lifecycle }) {
           provide.use(T, {});
@@ -243,7 +228,6 @@ describe('两份管理关闭计划重叠', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const first = app.plugins.bounce('b');
     await cDraining.promise;
     // b 已随前一份计划转 pending、还没收尾：后一份计划拆 a 时要等它关完
@@ -252,7 +236,6 @@ describe('两份管理关闭计划重叠', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     release.resolve();
     await Promise.all([first, second]);
-    await app.plugins.idle();
     expect(seen[0]).toBe('b 收尾时 S 在');
   });
 
@@ -270,7 +253,6 @@ describe('两份管理关闭计划重叠', () => {
     const provider = (name: string, priority: number, onDrain?: () => Promise<void>) =>
       definePlugin({
         name,
-        provides: [S],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(S, { gen: name }, { priority });
@@ -294,7 +276,6 @@ describe('两份管理关闭计划重叠', () => {
         },
       }),
     );
-    await app.plugins.idle();
     // 还有 b 在，c 不随 a 这批走；a 收尾期间再关 b，c 剩下的那家只有另一份计划正关着的 a
     const first = app.plugins.bounce('a');
     await aDraining;
@@ -302,7 +283,7 @@ describe('两份管理关闭计划重叠', () => {
     const drainedWithB = [...seen];
     release();
     await first;
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(drainedWithB).toEqual(['b']);
     expect(seen).toEqual(['b']);
     expect(app.plugins.getPlugin('c')?.state).toBe('active');
@@ -317,7 +298,6 @@ describe('提供者清理之前，跟随者交接落定', () => {
     await app.plugin(
       definePlugin({
         name: 'p',
-        provides: [S],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           const instance = { alive: true };
@@ -343,7 +323,6 @@ describe('提供者清理之前，跟随者交接落定', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('p');
     expect(log).toEqual(['cleanup start alive=true', 'cleanup end alive=true', 'p dispose']);
     expect(app.plugins.getPlugin('follower')?.state).toBe('active');
@@ -356,7 +335,6 @@ describe('提供者清理之前，跟随者交接落定', () => {
     const provider = (name: string, priority: number) =>
       definePlugin({
         name,
-        provides: [S],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           const instance = { name, alive: true };
@@ -388,9 +366,8 @@ describe('提供者清理之前，跟随者交接落定', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('p');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(log).toEqual([
       'attach p',
       'cleanup start p alive=true',
@@ -409,7 +386,6 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
   function provider(log: string[], name: string, priority = 0) {
     return definePlugin({
       name,
-      provides: [S],
       uses: { provide, lifecycle },
       apply({ provide, lifecycle }) {
         const instance = { name, alive: true };
@@ -457,7 +433,6 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
         },
       }),
     );
-    await app.plugins.idle();
     const acting = app.plugins[action]('p');
     await vi.waitFor(() => {
       expect(log).toContain('fast cleanup p alive=true');
@@ -466,7 +441,6 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     expect(log).not.toContain('p dispose');
     slow.resolve();
     await acting;
-    await app.plugins.idle();
     expect(log).toContain('p dispose');
   });
 
@@ -477,9 +451,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     await app.plugin(provider(log, 'p1'));
     await app.plugin(follower(log, 'slow', () => slow.promise));
     await app.plugin(follower(log, 'fast', () => {}));
-    await app.plugins.idle();
     await app.plugin(provider(log, 'p2', 10));
-    await app.plugins.idle();
     expect(log).toContain('fast attach p2');
     expect(log).not.toContain('slow attach p2');
     slow.resolve();
@@ -493,18 +465,17 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     await app.plugin(
       follower(log, 'f', () => new Promise<void>(r => setTimeout(r, 20)).then(() => void log.push('f cleanup end'))),
     );
-    await app.plugins.idle();
     await app.plugin(provider(log, 'p2', 10));
-    await app.plugins.idle();
     expect(log).toContain('f cleanup p1 alive=true');
     await app.plugins.unload('p1');
     expect(log.indexOf('f cleanup end')).toBeGreaterThan(-1);
     expect(log.indexOf('f cleanup end')).toBeLessThan(log.indexOf('p1 dispose'));
   });
 
-  it('watch 回调里 await plugins.idle() 不与撤回互等', async () => {
+  it('watch 回调里等这次卸载返回：不与撤回互等', async () => {
     const app = world();
     const log: string[] = [];
+    let unloading: Promise<boolean> | undefined;
     await app.plugin(provider(log, 'p'));
     await app.plugin(
       definePlugin({
@@ -512,40 +483,30 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
         uses: { s: optional(S) },
         apply({ s }) {
           s.watch(async () => {
-            await app.plugins.idle();
+            await unloading;
             log.push('waiter settled');
           });
         },
       }),
     );
-    await app.plugins.idle();
+    unloading = app.plugins.unload('p');
     const outcome = await Promise.race([
-      app.plugins.unload('p').then(() => 'done'),
+      unloading.then(() => 'done'),
       new Promise(resolve => setTimeout(() => resolve('stuck'), 300)),
     ]);
     expect(outcome).toBe('done');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(log).toEqual(['p dispose', 'waiter settled']);
   });
 });
 
-describe('包装型提供者不制造伪环', () => {
-  it('两个包装型提供者（provides 且 required 同一服务）先于底座注册：没有依赖环告警，全部激活', async () => {
+describe('包装型提供者', () => {
+  it('两个包装型提供者（发布并 required 同一服务）先于底层提供者注册：它上线之后全部激活', async () => {
     const S = defineService<{ name: string }>('t:handover:wrapped');
-    const warnings: string[] = [];
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-      error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
-      child: () => logger,
-    };
-    const app = new App({ logger });
-    apps.push(app);
+    const app = world();
     const wrapper = (name: string) =>
       definePlugin({
         name,
-        provides: [S],
         uses: { s: S, provide },
         apply({ s, provide }) {
           provide.use(S, { name: `${name}(${s.use.name})` }, { priority: 10 });
@@ -556,18 +517,16 @@ describe('包装型提供者不制造伪环', () => {
     await app.plugin(
       definePlugin({
         name: 'base',
-        provides: [S],
         uses: { provide },
         apply: ({ provide }) => void provide.use(S, { name: 'base' }),
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`)).toEqual([
       'w1:active',
       'w2:active',
       'base:active',
     ]);
-    expect(warnings.filter(w => w.includes('依赖环'))).toEqual([]);
   });
 });
 
@@ -589,7 +548,6 @@ describe('归属表条目与原语同一拍撤掉，不等下游交接', () => {
     await app.plugin(
       definePlugin({
         name: 'hub',
-        provides: [hub],
         uses: { provide },
         apply({ provide }) {
           provide.use(hub, {
@@ -604,7 +562,6 @@ describe('归属表条目与原语同一拍撤掉，不等下游交接', () => {
     await app.plugin(
       definePlugin({
         name: 'p',
-        provides: [Q],
         uses: { h: hub, provide },
         apply({ h, provide }) {
           provide.use(Q, {});
@@ -622,7 +579,6 @@ describe('归属表条目与原语同一拍撤掉，不等下游交接', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const unloading = app.plugins.unload('p');
     await new Promise(r => setTimeout(r, 5));
     const during = names.has('tool-p');

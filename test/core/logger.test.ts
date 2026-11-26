@@ -210,7 +210,6 @@ describe('AppOptions.logger 注入（Logger 接口化）', () => {
     await app.plugin(
       definePlugin({ name: 'p', uses: { logger }, apply: ({ logger }) => logger.use.error('插件自己的错误') }),
     );
-    await app.plugins.idle();
     expect(lines).toContain('info|插件已注册: p');
     expect(lines).toContain('error|插件自己的错误');
     await app.stop();

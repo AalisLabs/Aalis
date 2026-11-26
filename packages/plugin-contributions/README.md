@@ -2,7 +2,7 @@
 
 `contributions` 服务的默认提供者：贡献点登记表。契约见 `@aalis/api-contributions`。
 
-- provides：`contributions`
+- 提供：`contributions`
 - uses：`provide`
 - 全局键为 `激活 id/局部 id`，同键为替换，旧退订按条目身份失效；`collect` 按全局键码元序给出快照，spec 按引用给出。
 

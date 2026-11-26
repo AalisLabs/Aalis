@@ -50,7 +50,6 @@ async function boot() {
   await app.plugins.register(messageArchive, { debugLogs: false });
   await app.plugins.register(sessionManagerPlugin, {});
   await app.plugins.register(agent, AGENT_CONFIG);
-  await app.plugins.idle();
   requireActive(mockLLM.name, memoryInMemory.name, messageArchive.name, sessionManagerPlugin.name, agent.name);
   const host = app.bind({ events, sessionManager });
   const seen: TokenUsageEvent[] = [];
@@ -110,7 +109,6 @@ describe('token 日志节流状态随会话删除清理', () => {
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchive, { debugLogs: false });
     await app.plugins.register(agent, AGENT_CONFIG);
-    await app.plugins.idle();
     requireActive(mockLLM.name, memoryInMemory.name, messageArchive.name, agent.name);
     const host = app.bind({ events });
     const sessionId = 'webui-token-log-reset';

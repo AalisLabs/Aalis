@@ -37,7 +37,6 @@ function heldModel(started: () => void) {
   });
   const plugin = definePlugin({
     name: 'zz-held-llm',
-    provides: [llm],
     uses: { provide, lifecycle },
     apply(caps) {
       const handle: LLMModel = {
@@ -85,7 +84,6 @@ async function bootDirect({ logger, after }: { logger?: Logger; after?: After } 
   await app.plugin(sessionManagerPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   await after?.(app);
-  await app.plugins.idle();
   for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -118,7 +116,6 @@ async function bootGateway({ after }: { after?: After } = {}) {
   await app.plugin(agentPlugin, {});
   await after?.(app);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.idle();
   for (const name of [sessionManagerPlugin.name, gatewayPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -179,7 +176,6 @@ describe('删除会话时停掉它在跑的回合', () => {
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(sessionManagerPlugin);
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
     for (const name of [sessionManagerPlugin.name, agentPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }

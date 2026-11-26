@@ -32,6 +32,7 @@ import {
 } from '../fixtures/webui-e2e.js';
 import { deferred } from '../helpers/deferred.js';
 import { waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // standard 档的端到端：照脚手架 standard 档的默认集组装——它算出的插件集（选了语义记忆，没有 Ollama 时 embedding 用
@@ -121,7 +122,7 @@ async function start() {
     doc,
   });
   for (const name of unstartable) await app.plugin(await load(name), {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   return { app, origin: `http://127.0.0.1:${port}`, logged, resume: greeting.resolve };
 }

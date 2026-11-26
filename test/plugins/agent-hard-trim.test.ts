@@ -92,7 +92,6 @@ async function boot(
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 1024 });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, tools, memory, contributions, events, hooks });
   return {

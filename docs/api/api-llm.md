@@ -228,7 +228,6 @@ import { definePlugin, lifecycle, logger, provide } from '@aalis/core';
 export default definePlugin({
   name: '@acme/plugin-example-llm',
   reusable: true,
-  provides: [llm],
   uses: { provide, events, lifecycle, logger },
   apply({ provide, events, lifecycle }) {
     const handle: LLMModel = {

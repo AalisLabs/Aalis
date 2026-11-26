@@ -5,6 +5,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 会话表跟随 memory 胜者：运行中胜者换成另一个后端（新装或启用首选后端）时，先把旧表的未落盘变更写回
 // 旧后端，再从新后端读表整体替换（换后端即换库，不跨后端合并）。落盘只删本进程显式删除过的会话，
@@ -29,9 +30,8 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
     await app.plugin(sessionManagerPlugin, {});
-    await app.plugins.idle();
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await expect.poll(() => host.sessionManager.use.getSession('old-1')?.name).toBe('上次运行的会话');
 
     await host.sessionManager.use.ensureSession('new-1', { name: '新会话', status: 'waiting' });
@@ -49,14 +49,13 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
     await app.plugin(sessionManagerPlugin, {});
-    await app.plugins.idle();
     const sm = () => host.sessionManager.use;
     // 在后备上建一个会话，赶在 1 秒防抖落盘之前换后端
     await sm().ensureSession('draft', { name: '后备上的会话', status: 'waiting' });
     expect(fallback.meta.has('draft')).toBe(false);
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await expect.poll(() => sm().getSession('old-1')?.name).toBe('上次运行的会话');
 
     expect(fallback.meta.has('draft'), '换人前未落盘的变更写回了旧后端').toBe(true);
@@ -85,7 +84,6 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
     await app.plugin(sessionManagerPlugin, {});
-    await app.plugins.idle();
     const sm = () => host.sessionManager.use;
 
     host.provide.use(memory, preferred as never, { priority: 10, entryId: 'memory-preferred' });
@@ -93,7 +91,7 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     await sm().ensureSession('draft', { name: '加载窗口里建的会话', status: 'waiting' });
     release();
     await expect.poll(() => sm().getSession('old-1')?.name).toBe('上次运行的会话');
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect(fallback.meta.get('draft')?.name, '窗口里的改动写回了旧后端').toBe('加载窗口里建的会话');
     expect(preferred.meta.has('draft')).toBe(false);
@@ -107,7 +105,6 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, store as never);
     await app.plugin(sessionManagerPlugin, {});
-    await app.plugins.idle();
 
     await host.sessionManager.use.deleteSession('drop');
     await app.stop();

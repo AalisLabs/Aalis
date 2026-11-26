@@ -17,7 +17,7 @@ describe('有限 apply 与停机接管', () => {
   it.each([
     'resolve',
     'reject',
-  ] as const)('apply %s 后让位给停机计划，资源清理完成且后续 pending 不再启动', async result => {
+  ] as const)('apply %s 后让位给停机计划，资源清理完成；不相干的插件不等它、照常激活，随停机关闭', async result => {
     const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
     const app = createInspectableApp({ logLevel: 'error', logger });
     const gate = deferred();
@@ -26,12 +26,11 @@ describe('有限 apply 与停机接管', () => {
     const live = new Set<string>();
     let cleanups = 0;
     let stopCompleted = false;
-    let pendingRan = false;
+    let nextApplies = 0;
     const registering = app.plugin(
       definePlugin({
         name: 'finite',
         uses: { provide, lifecycle },
-        provides: [owned],
         async apply({ provide, lifecycle }) {
           live.add('resource');
           provide.use(owned, { live });
@@ -50,12 +49,12 @@ describe('有限 apply 与停机接管', () => {
       definePlugin({
         name: 'next',
         apply() {
-          pendingRan = true;
+          nextApplies++;
         },
       }),
     );
     expect(app.plugins.getPlugin('finite')?.state).toBe('activating');
-    expect(app.plugins.getPlugin('next')?.state).toBe('pending');
+    expect(app.plugins.getPlugin('next')?.state).toBe('active');
     const lookup = app.bind({ services }).services;
     expect(lookup.use.get(owned.name)).toBeDefined();
     // 停机冻树时各激活交出的完成信号（joinPlan 的返回值），只在反例失败时由 finally 释放
@@ -82,14 +81,15 @@ describe('有限 apply 与停机接管', () => {
       expect(cleanups).toBe(1);
       expect([...live]).toEqual([]);
       expect(lookup.use.get(owned.name)).toBeUndefined();
-      expect(pendingRan).toBe(false);
+      expect(nextApplies).toBe(1);
       expect(app.plugins.getPlugin('finite')?.state).toBe('disposed');
+      expect(app.plugins.getPlugin('next')?.state).toBe('disposed');
       expect(activationOf(app, 'finite')).toBeUndefined();
       expect(activationOf(app, 'next')).toBeUndefined();
     } finally {
       gate.resolve();
-      // 负向实现会自等已冻结的计划。仅在反例失败时释放测试持有的完成信号，
-      // 让正常 stop 编排继续清资源；测试本身不能留下悬置 flight 或借超时假绿。
+      // 负向实现会去等自己所在、已排定的那张计划。仅在反例失败时释放测试持有的完成信号，
+      // 让正常 stop 编排继续清资源；测试本身不能留下悬着的停机，也不能靠超时让本该失败的用例通过。
       if (!stopCompleted) for (const settle of planned) settle();
       await Promise.allSettled([registering, stopping]);
       spy.mockRestore();

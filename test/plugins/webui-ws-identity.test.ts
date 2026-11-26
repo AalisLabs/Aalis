@@ -61,7 +61,6 @@ async function start() {
     resolveFile: () => undefined,
   });
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
-  await app.plugins.idle();
   await waitListening(port);
   return { port, peers, warns };
 }

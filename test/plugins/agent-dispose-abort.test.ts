@@ -36,7 +36,6 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, AGENT_CONFIG);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
 
     // agent:turn:after 是钩子而非事件，根激活用 on 收不到；鉴别信号取根激活能看到的
@@ -110,7 +109,6 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, AGENT_CONFIG);
     await app.plugin(probePlugin);
-    await app.plugins.idle();
     for (const id of [agentPlugin.name, probePlugin.name]) {
       expect(app.plugins.getPlugin(id)?.state, id).toBe('active');
     }
@@ -172,14 +170,12 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await app.plugin(createMockLLMPlugin({ latencyMs: 200, responses: [{ content: 'should-not-land' }] }));
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     // 覆盖胜者以便观测「memory 提供者」自己的 onDispose；存储仍交给 inmemory 的实例本身（业务句柄会转到新胜者，即自己）
     const inner = app.bind({ services }).services.use.get(memory)!;
     await app.plugin(
       definePlugin({
         name: 'zz-memory-dispose-tap',
         uses: { provide, lifecycle },
-        provides: [memory],
         apply({ provide, lifecycle }) {
           provide.use(memory, inner, { priority: 1000 });
           lifecycle.use.onDispose(() => {
@@ -190,7 +186,6 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
       }),
     );
     await app.plugin(agentPlugin, AGENT_CONFIG);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
     expect(app.plugins.getPlugin('zz-memory-dispose-tap')?.state).toBe('active');
 
@@ -279,7 +274,6 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, AGENT_CONFIG);
     await app.plugin(gatePlugin);
-    await app.plugins.idle();
     for (const id of [agentPlugin.name, gatePlugin.name]) {
       expect(app.plugins.getPlugin(id)?.state, `${id} 未激活则断言恒真`).toBe('active');
     }

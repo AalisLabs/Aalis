@@ -187,7 +187,6 @@ async function start(wire: Wire, timeout: number) {
   provideEvents(app);
   apps.push(app);
   await app.plugin(wire.plugin, { ...wire.config(baseUrl), timeout });
-  await app.plugins.idle();
   const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
   if (!handle) throw new Error(`${wire.plugin.name} 未登记模型`);
   return { app, handle, state, warns };

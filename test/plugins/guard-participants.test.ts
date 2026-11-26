@@ -23,7 +23,6 @@ describe('守卫上下文的参与者', () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     await app.plugins.register(toolsPlugin, {});
-    await app.plugins.idle();
     const { tools } = app.bind({ tools: toolsService });
     let seen: ExecutionGuardContext | undefined;
     tools.use.setExecutionGuard(async g => {
@@ -52,7 +51,6 @@ describe('守卫上下文的参与者', () => {
     await registerHubs(app);
     await app.plugin(gatewayPlugin);
     await app.plugin(commandsPlugin);
-    await app.plugins.idle();
     const { commands } = app.bind({ commands: commandsService });
     const seen: ExecutionGuardContext[] = [];
     commands.use.setExecutionGuard(async g => {
@@ -77,7 +75,6 @@ describe('守卫上下文的参与者', () => {
       provideEvents(app);
       await app.plugins.register(toolsPlugin, {});
       await app.plugins.register(authority, {});
-      await app.plugins.idle();
       let ran = false;
       const { tools } = app.bind({ tools: toolsService });
       tools.use.register({

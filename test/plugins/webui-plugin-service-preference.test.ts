@@ -31,7 +31,6 @@ const providers = [
 ].map(([name, priority]) =>
   definePlugin({
     name: name as string,
-    provides: [svc],
     uses: { provide },
     apply({ provide }) {
       provide.use(svc, { who: () => name as string }, { priority: priority as number });
@@ -71,7 +70,6 @@ async function start() {
     tokenMode: 'fixed',
     fixedToken: TOKEN,
   });
-  await app.plugins.idle();
   await waitListening(port);
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {

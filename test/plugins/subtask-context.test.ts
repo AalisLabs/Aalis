@@ -67,7 +67,6 @@ describe('office 的工具说明写子任务怎么用文档', () => {
     } as never);
     host.provide.use(storage, { listRoots: () => [] } as never);
     await app.plugins.register(office, {});
-    await app.plugins.idle();
     return out;
   }
 

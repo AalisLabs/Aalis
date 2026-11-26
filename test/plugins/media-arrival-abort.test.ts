@@ -108,7 +108,6 @@ async function boot(hang: Hang, frames = 2) {
   };
   const host = definePlugin({
     name: 'fake-host',
-    provides: 'asr' in hang ? [processService, storage, llm, asr] : [processService, storage, llm],
     uses: { provide },
     apply({ provide }) {
       provide.use(processService, proc);
@@ -128,7 +127,6 @@ async function boot(hang: Hang, frames = 2) {
   const bound = app.bind({ media, hooks });
   await app.plugin(host, {});
   await app.plugin(mediaPlugin, { video: { mode: 'frames+asr' }, audio: { mode: 'enabled' } });
-  await app.plugins.idle();
   if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
   const service: MediaService = bound.media.use;
   return {

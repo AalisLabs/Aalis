@@ -20,6 +20,7 @@ import { i18nSection, renderIn } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 触发与人设给人看的出口按读者的语言：Laya 的配置报错（插件失败原因）、/clear 清人设状态的结果行（网关按房间的语言，房间
@@ -47,7 +48,6 @@ async function setup(language: string, laya: Record<string, unknown> = {}) {
   provideHostPaths(app, home);
   await registerHubs(app);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
   const plugins = [
     sessionManagerPlugin,
@@ -58,11 +58,8 @@ async function setup(language: string, laya: Record<string, unknown> = {}) {
     triggerPolicyPlugin,
     i18nPlugin,
   ];
-  await app.pluginAll([
-    ...plugins.map(definition => ({ definition, config: {} })),
-    { definition: layaPlugin, config: laya },
-  ]);
-  await app.plugins.idle();
+  await Promise.all([...plugins.map(definition => app.plugin(definition, {})), app.plugin(layaPlugin, laya)]);
+  await pluginsSettled(app);
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

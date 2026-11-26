@@ -23,6 +23,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
@@ -111,7 +112,6 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(gatewayPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   const probeGate = deferred<void>();
   host.tools.use.register({
     definition: {
@@ -154,7 +154,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(cliPlugin, { startupView: 'chat' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const definition of [agentPlugin, gatewayPlugin, sessionServerPlugin, cliPlugin]) {
     const state = app.plugins.getPlugin(definition.name)?.state;
     if (state !== 'active') throw new Error(`${definition.name} 未激活（state=${state}）`);

@@ -21,7 +21,6 @@ export default definePlugin({
   name: '@aalis/plugin-todo-list',
   displayName: '任务计划',
   subsystem: 'scheduler',
-  provides: [todoList],
   uses: {
     tools: optional(tools),
     events,

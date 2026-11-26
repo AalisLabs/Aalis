@@ -171,7 +171,7 @@ export default definePlugin({
 
 ## 7. `PluginMeta`
 
-插件定义的元数据扩展点（core 对这里的字段零感知，只原样带在定义上）。`PluginDefinition` 自持 `name` / `displayName` / `subsystem` / `uses` / `provides` / `reusable` / `apply`。
+插件定义的元数据扩展点（core 对这里的字段零感知，只原样带在定义上）。`PluginDefinition` 自持 `name` / `displayName` / `subsystem` / `uses` / `reusable` / `apply`。
 
 **扩展者**：
 

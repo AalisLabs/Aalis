@@ -14,7 +14,6 @@ export default definePlugin({
   name: '@aalis/plugin-events',
   displayName: '事件',
   subsystem: 'core',
-  provides: [events],
   uses: { provide, logger },
   apply({ provide, logger }) { /* 见源码 */ },
 });
@@ -36,7 +35,7 @@ export default definePlugin({
 - npm 加载器只发现项目 `package.json` 的直接依赖：本插件要写进项目依赖（`npm i @aalis/plugin-events`），市场的「更新」不会补装它。
 - 在管理页停用本插件时，required `events` 的插件随之停在 pending；提供管理页的 plugin-webui-server 与界面语言的 plugin-i18n 把 `events` 声明为可选，照常在线，界面文字照常翻译，可以在管理页重新启用。
 - 漏装时，required `events` 的插件停在 pending，启动日志对每个这样的插件打印 `插件 "<id>" 依赖未满足，未激活：缺少服务 events（没有已装的插件提供）`，缺的服务沿依赖链追到根。
-- 嵌入式宿主把本插件与其余插件放进同一批 `app.pluginAll`，拓扑排序会让它先于消费者激活；也可以在宿主根上直接提供：`app.bind({ provide }).provide.use(events, new Bus(app.logger))`（`Bus` 从本包导入）。
+- 嵌入式宿主把本插件与其余插件一样经 `app.plugin` 登记即可，不论先后：required `events` 的插件等它发布服务之后才激活；也可以在宿主根上直接提供：`app.bind({ provide }).provide.use(events, new Bus(app.logger))`（`Bus` 从本包导入）。
 
 ## 相关
 

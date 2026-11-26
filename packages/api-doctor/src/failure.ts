@@ -12,13 +12,10 @@ import { t } from './texts.js';
 /** core 自己的失败挂的数据属性（各 code 带哪几项见 core 的 CoreFailureCode） */
 interface FailureData {
   service?: unknown;
-  services?: unknown;
   provider?: unknown;
 }
 
 const CORE_FAILURES: { readonly [C in CoreFailureCode]: (data: FailureData) => TextRef } = {
-  'provides-not-registered': ({ services }) =>
-    t('providesNotRegistered', { services: Array.isArray(services) ? services.map(String) : [] }),
   'exclusive-conflict': ({ service }) => t('exclusiveConflict', { service: String(service) }),
   'service-unavailable': ({ service, provider }) =>
     provider === undefined

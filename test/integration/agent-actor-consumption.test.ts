@@ -10,6 +10,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // actor 消费端（agent → ToolCallContext）。
@@ -50,7 +51,7 @@ async function runTurn(
     trimThresholdRatio: 1.0,
     preferredModel: '',
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
 
   let captured: ToolCallContext | undefined;
   host.tools.use.register({

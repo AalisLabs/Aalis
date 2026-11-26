@@ -66,7 +66,6 @@ describe('host-logs：先补发最近的，再接实时', () => {
     for (let i = 0; i < 5; i++) log.info(`启动期 ${i}`);
     const seen: number[] = [];
     await app.plugin(reader(log, seen));
-    await app.plugins.idle();
     log.info('历史还没读到');
     release();
     await vi.waitFor(() => expect(seen.at(-1)).toBe(6));

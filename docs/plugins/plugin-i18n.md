@@ -18,7 +18,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'core',
   configSchema,
-  provides: [i18n],
   uses: {
     provide,
     events: optional(events),                 // 语言诊断随会话设置、宿主配置的变化重算；缺席时只随插件的变化重算

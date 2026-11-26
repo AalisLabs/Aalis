@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, optional, provide } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // BindingPort.track：撤回链已取走之后登记的句柄就地执行（descriptors.ts 的契约）。撤回段开始之后就算，一次普通的 unload
 // 里 follow 的清理随撤回段执行，清理里经 binder 的 track 登记，同样要就地执行，不能丢。
@@ -35,7 +36,6 @@ describe('撤回链取走之后经 track 登记：就地执行', () => {
       definePlugin({
         name: 'provider',
         uses: { provide },
-        provides: [holder],
         apply: ({ provide }) => void provide.use(holder, { v: 1 }),
       }),
     );
@@ -49,7 +49,6 @@ describe('撤回链取走之后经 track 登记：就地执行', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('consumer');
     let released = 0;
     business!.hold(() => void released++);
@@ -65,7 +64,6 @@ describe('撤回链取走之后经 track 登记：就地执行', () => {
       definePlugin({
         name: 'provider',
         uses: { provide },
-        provides: [holder, other],
         apply({ provide }) {
           provide.use(holder, { v: 1 });
           provide.use(other, { v: 2 });
@@ -86,7 +84,6 @@ describe('撤回链取走之后经 track 登记：就地执行', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('consumer');
     expect({ cleanupRan, released }).toEqual({ cleanupRan: 1, released: 1 });
     expect(warns.filter(line => line.includes('撤回抛错'))).toEqual([]);
@@ -104,7 +101,6 @@ describe('钉住的句柄经 binder 的 track 登记的清理', () => {
       definePlugin({
         name: 'provider',
         uses: { provide },
-        provides: [holder],
         apply({ provide }) {
           withdraw = provide.use(holder, { v: 1 });
         },
@@ -122,10 +118,9 @@ describe('钉住的句柄经 binder 的 track 登记的清理', () => {
           }),
       }),
     );
-    await app.plugins.idle();
     expect(released).toBe(0);
     withdraw?.();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     expect(released).toBe(1);
   });

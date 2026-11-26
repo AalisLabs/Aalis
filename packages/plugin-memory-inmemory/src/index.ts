@@ -273,7 +273,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'memory',
   configSchema,
-  provides: [memory],
   uses: { config, logger, provide },
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);

@@ -76,7 +76,6 @@ async function withScheduler(
     jobs: options.jobs ?? [],
     ...(options.persistPath ? { persistPath: options.persistPath } : {}),
   });
-  await app.plugins.idle();
 
   const svc = () => host.services.use.get(scheduler);
   try {
@@ -493,7 +492,6 @@ describe('激活中的页面', () => {
       expect(pages.pages(), '页面在它用到的调度表就绪前登记，取数与动作会撞上未初始化的服务').toEqual([]);
       release();
       await registering;
-      await app.plugins.idle();
       const rows = await pages.data<Array<{ name: string }>>('scheduler', 'jobs');
       expect(rows.map(row => row.name).sort()).toEqual(['saved', 'static']);
     } finally {

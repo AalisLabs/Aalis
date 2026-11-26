@@ -13,6 +13,8 @@ export interface ServiceView<T = unknown> {
 
 export interface ServiceInfo {
   contextId: string;
+  /** 登记方的位次，同 {@link ServiceEntry.seat}：宿主的根是空串，插件是它的实例 id。哪个插件此刻在提供什么，按它数 */
+  seat: string;
   priority: number;
   /** 展示值，同 {@link ServiceEntry.label} */
   label?: unknown;
@@ -69,6 +71,11 @@ const NO_ENTRIES: readonly ServiceEntry[] = [];
  */
 export class ServiceContainer {
   #entries = new Map<string, ServiceEntry[]>();
+  /**
+   * 清理归属 → 它名下此刻有条目的服务名。只为快：按归属摘除条目、判谁随之被拿下时只看这些名字，不把全部服务名看一遍。
+   * 登记时记上，它在这个服务下的条目全撤回了就去掉，按归属摘除时连同条目一起清
+   */
+  readonly #owned = new Map<symbol, Set<string>>();
   /** 偏好：service name → (消费者实例 id → contextId)；键 undefined 是全局偏好 */
   readonly #preferences = new Map<string, Map<string | undefined, string>>();
 
@@ -113,6 +120,7 @@ export class ServiceContainer {
       descriptor: options?.descriptor,
     };
     list.push(entry);
+    this.#owned.set(owner, (this.#owned.get(owner) ?? new Set<string>()).add(name));
     // 按优先级降序，同优先级按位次的码元序（不看语言环境）。位次也相同时比较结果是 0，稳定排序保住登记先后：
     // 同一登记方名下的几条、不带位次直接用容器时的几条都按登记先后
     list.sort((a, b) => b.priority - a.priority || (a.seat < b.seat ? -1 : a.seat > b.seat ? 1 : 0));
@@ -124,16 +132,9 @@ export class ServiceContainer {
       if (!current || idx < 0) return false;
       current.splice(idx, 1);
       if (current.length === 0) this.#entries.delete(name);
+      if (!current.some(other => other.owner === owner)) this.#owned.get(owner)!.delete(name);
       return true;
     };
-  }
-
-  /**
-   * 该归属名下有条目的服务名
-   * @internal
-   */
-  namesOf(owner: symbol): string[] {
-    return [...this.#entries].filter(([, list]) => list.some(entry => entry.owner === owner)).map(([name]) => name);
   }
 
   /**
@@ -185,35 +186,35 @@ export class ServiceContainer {
   }
 
   /**
-   * 按清理归属移除本次激活注册的所有 entry，返回摘掉了条目的服务名。
+   * 按清理归属移除本次激活注册的所有 entry，返回摘掉了条目的服务名。只看它名下有条目的服务名，不把全部服务名看一遍。
    *
    * 按 owner 而非 contextId：同名激活（内部构造重名、拆卸在飞时同名新激活）各有各的
    * owner，互不误清。一个激活登记的多条（各带 entryId）同 owner，一并清掉。
    */
   unregisterByOwner(owner: symbol): string[] {
-    const removed: string[] = [];
-    for (const [name, list] of this.#entries) {
-      const before = list.length;
+    const removed = [...this.offered(owner)];
+    this.#owned.delete(owner);
+    for (const name of removed) {
+      const list = this.#entries.get(name)!;
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].owner === owner) list.splice(i, 1);
       }
-      if (list.length < before) removed.push(name);
       if (list.length === 0) this.#entries.delete(name);
     }
     return removed;
   }
 
+  /**
+   * 该归属名下此刻有条目的服务名（判定谁随之被拿下时取一次激活提供着哪些服务）
+   * @internal
+   */
+  offered(owner: symbol): Iterable<string> {
+    return this.#owned.get(owner) ?? [];
+  }
+
   /** 列出所有已登记的服务名 */
   getServiceNames(): string[] {
     return [...this.#entries.keys()];
-  }
-
-  /**
-   * 该消费者选中那一条的清理归属（编排用它认「这个服务现在由哪次激活提供」，不从 contextId 字符串猜）
-   * @internal
-   */
-  ownerOf(name: string, consumer?: string): symbol | undefined {
-    return this.ranked(name, consumer).entries[0]?.owner;
   }
 
   /**
@@ -225,7 +226,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 去掉 leaving 判为要走的归属的条目之后，该服务是否还有提供者（判定连带退场用）
+   * 去掉 leaving 判为要走的归属的条目之后，该服务是否还有提供者（激活条件与判定谁随之被拿下用）
    * @internal
    */
   survives(name: string, leaving: (owner: symbol) => boolean): boolean {
@@ -237,6 +238,7 @@ export class ServiceContainer {
     const { entries, basis } = this.ranked(name, consumer);
     return entries.map((entry, i) => ({
       contextId: entry.contextId,
+      seat: entry.seat,
       priority: entry.priority,
       label: entry.label,
       exclusive: entry.exclusive ?? false,

@@ -116,7 +116,6 @@ describe('建立时写下', () => {
     });
 
     await registerFromDoc(app, store, later.definition);
-    await app.plugins.idle();
     expect(traceOf(admin, 'zz-later', sub.id, at)).toMatchObject({
       values: { groups: ['<平台档>'] },
       sources: { groups: 'platform' },

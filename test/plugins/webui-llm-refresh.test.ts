@@ -93,7 +93,6 @@ async function boot(): Promise<{ app: App; port: number }> {
   await app.plugin(provider('zz-dynamic', ['m1', 'm2'], true, { m1: DEEP, m2: SWITCH }), {});
   await app.plugin(provider('zz-static', ['s1'], false), {});
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
-  await app.plugins.idle();
   await waitListening(port);
   return { app, port };
 }

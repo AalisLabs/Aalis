@@ -97,7 +97,6 @@ async function withStub(
   };
   app.bind({ provide }).provide.use(platform, adapter);
   await app.plugin(toolOnebot);
-  await app.plugins.idle();
   return { call, actions, targets };
 }
 
@@ -430,18 +429,14 @@ async function withAdapter(
   const call = toolRecorder(app);
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', msg => void inbound.push(msg));
-  await app.pluginAll([
-    { definition: memoryInMemory },
-    {
-      definition: onebotPlugin,
-      config: {
-        connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
-        ...opts.config,
-      },
-    },
-    { definition: toolOnebot },
+  await Promise.all([
+    app.plugin(memoryInMemory),
+    app.plugin(onebotPlugin, {
+      connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
+      ...opts.config,
+    }),
+    app.plugin(toolOnebot),
   ]);
-  await app.plugins.idle();
   await until(() => actions.some(a => a.action === 'get_login_info'));
   const push = (event: Record<string, unknown>) =>
     socket?.send(JSON.stringify({ self_id: Number(SELF), time: 0, ...event }));

@@ -35,6 +35,7 @@ import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 从被测模块的依赖契约推导类型，避免测试直接 import api 包（knip unlisted-dep）
 type ProcessService = PackageManagerDeps['proc'];
@@ -49,15 +50,46 @@ type ExecResult = Awaited<ReturnType<ProcessService['execFile']>>;
 
 const ROOT = '/abs';
 
-/** 一个插件的状态快照（服务依赖者闸读的几项）：requires 是它 uses 里 required 的服务 */
-function snap(name: string, state: PluginState, { provides = [] as string[], requires = [] as string[] } = {}) {
+/**
+ * 一个插件实例（服务依赖者闸读的几项）：requires 是它 uses 里 required 的服务；registers 是它此刻登记着的服务（登记方是它），
+ * declares 是它的包清单声明要提供的
+ */
+function snap(
+  name: string,
+  state: PluginState,
+  { registers = [] as string[], declares = [] as string[], requires = [] as string[] } = {},
+) {
   return {
     name,
     instanceId: name,
     state,
-    provides,
+    registers,
+    declares,
     uses: requires.map(service => ({ key: service, service, kind: 'required' as const })),
   };
+}
+type Snap = ReturnType<typeof snap>;
+
+/** 这些实例此刻的服务登记（登记方是各自的实例 id），另加宿主在根上登记的 host（登记方是空串） */
+function registryOf(plugins: readonly Snap[], host: readonly string[] = []): PackageManagerDeps['services'] {
+  const seats = new Map<string, string[]>();
+  const add = (service: string, seat: string) => seats.set(service, [...(seats.get(service) ?? []), seat]);
+  for (const service of host) add(service, '');
+  for (const plugin of plugins) for (const service of plugin.registers) add(service, plugin.instanceId);
+  return { names: () => [...seats.keys()], inspect: name => (seats.get(name) ?? []).map(seat => ({ seat })) };
+}
+
+/** 各插件包的包清单声明：按插件名，同名实例的 declares 并起来 */
+const declaredOf =
+  (plugins: readonly Snap[]) =>
+  (name: string): string[] =>
+    plugins.filter(p => p.name === name).flatMap(p => p.declares);
+
+/** 服务依赖者闸的三样输入都按这些实例给：插件状态、服务登记（另加宿主在根上登记的 host）与包清单声明 */
+function usePlugins(deps: PackageManagerDeps, plugins: Snap[], host: readonly string[] = []): void {
+  deps.pluginStatus = () => plugins;
+  deps.services = registryOf(plugins, host);
+  deps.declaredProvides = declaredOf(plugins);
 }
 
 interface Harness {
@@ -152,8 +184,8 @@ function makeHarness(
     isPluginRegistered: name => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name),
     loaded: name => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name),
     pluginStatus: () => [],
-    availableServices: () => [],
-    idle: async () => {},
+    services: { names: () => [], inspect: () => [] },
+    declaredProvides: () => [],
     unloadPlugin: vi.fn(async () => {}),
     recoveryChannelProviders: () => [],
     cleanupConfig: vi.fn(async () => {}),
@@ -205,91 +237,123 @@ describe('纯函数判据', () => {
   });
 
   describe('findServiceDependents（卸载护栏：断服务依赖检测）', () => {
-    const status = [
-      snap('@aalis/plugin-llm-openai', 'active', { provides: ['llm'] }),
-      snap('@aalis/plugin-agent', 'active', { provides: ['agent'], requires: ['llm'] }),
-      snap('@aalis/plugin-llm-deepseek', 'active', { provides: ['llm'] }),
-    ];
+    /** 按这些实例判卸载 target 会打断谁：服务登记另加宿主在根上登记的 host */
+    const dependentsOf = (target: string, plugins: Snap[], host: readonly string[] = []) =>
+      findServiceDependents(target, plugins, registryOf(plugins, host), declaredOf(plugins));
+    const openai = snap('@aalis/plugin-llm-openai', 'active', { registers: ['llm'], declares: ['llm'] });
+    const agent = snap('@aalis/plugin-agent', 'active', {
+      registers: ['agent'],
+      declares: ['agent'],
+      requires: ['llm'],
+    });
+    const deepseek = snap('@aalis/plugin-llm-deepseek', 'active', { registers: ['llm'], declares: ['llm'] });
 
-    it('删了某服务的唯一提供者 → 列出受影响的依赖方', () => {
-      const onlyProvider = [status[0], status[1]]; // 仅 openai 提供 llm，agent 需要 llm
-      expect(findServiceDependents('@aalis/plugin-llm-openai', onlyProvider, ['llm'])).toEqual(['@aalis/plugin-agent']);
+    it('删了某服务的唯一登记方 → 列出受影响的依赖方', () => {
+      expect(dependentsOf(openai.name, [openai, agent])).toEqual([agent.name]);
     });
 
-    it.each(['active', 'activating'] as const)('还有别的提供者（%s）→ 删了不致命，无依赖方阻断', state => {
-      // openai 与 deepseek 都提供 llm；删 openai，deepseek 仍在提供
-      const [openai, agent, deepseek] = status;
-      expect(
-        findServiceDependents('@aalis/plugin-llm-openai', [openai, agent, { ...deepseek, state }], ['llm']),
-      ).toEqual([]);
+    it.each(['active', 'activating'] as const)('还有别的插件登记着（%s）→ 删了不致命，无依赖方阻断', state => {
+      expect(dependentsOf(openai.name, [openai, agent, { ...deepseek, state }])).toEqual([]);
+    });
+
+    it('宿主在根上登记着同一个服务 → 删了不致命', () => {
+      expect(dependentsOf(openai.name, [openai, agent], ['llm'])).toEqual([]);
     });
 
     it('目标不提供任何服务 → 空', () => {
-      expect(findServiceDependents('@aalis/plugin-agent', status, ['llm', 'agent'])).toEqual([]);
+      expect(dependentsOf(agent.name, [openai, agent, deepseek])).toEqual([]);
     });
 
     it.each([
+      'activating',
       'disabled',
       'error',
       'pending',
-    ] as const)('另一个提供者为 %s（没在提供）→ 不算替代，照样列出依赖方', state => {
-      const [openai, agent, deepseek] = status;
-      expect(
-        findServiceDependents('@aalis/plugin-llm-openai', [openai, agent, { ...deepseek, state }], ['llm']),
-      ).toEqual(['@aalis/plugin-agent']);
+    ] as const)('另一个插件只是包清单声明了、此刻没有登记（%s）→ 不算替代，照样列出依赖方', state => {
+      expect(dependentsOf(openai.name, [openai, agent, { ...deepseek, state, registers: [] }])).toEqual([agent.name]);
+    });
+
+    it.each([
+      'error',
+      'disabled',
+      'pending',
+    ] as const)('另一个插件已是 %s、条目还没撤回 → 不算替代，照样列出依赖方', state => {
+      expect(dependentsOf(openai.name, [openai, agent, { ...deepseek, state }])).toEqual([agent.name]);
     });
 
     it.each(['disabled', 'disposed'] as const)('依赖方为 %s，不会被打断 → 不列出', state => {
-      const [openai, agent] = status;
-      expect(findServiceDependents('@aalis/plugin-llm-openai', [openai, { ...agent, state }], ['llm'])).toEqual([]);
+      expect(dependentsOf(openai.name, [openai, { ...agent, state }])).toEqual([]);
     });
 
-    it.each(['error', 'disabled'] as const)('目标自己为 %s（没在提供）→ 卸掉它断不了谁，不列出依赖方', state => {
-      const [openai, agent] = status;
+    it.each([
+      'error',
+      'disabled',
+    ] as const)('目标自己为 %s（没在提供，只有包清单声明）→ 卸掉它断不了谁，不列出依赖方', state => {
       expect(
-        findServiceDependents(
-          '@aalis/plugin-llm-openai',
-          [
-            { ...openai, state },
-            { ...agent, state: 'pending' },
-          ],
-          [],
-        ),
+        dependentsOf(openai.name, [
+          { ...openai, state, registers: [] },
+          { ...agent, state: 'pending' },
+        ]),
       ).toEqual([]);
+    });
+
+    it.each([
+      'error',
+      'disabled',
+    ] as const)('目标自己已是 %s、条目还没撤回 → 撤回后依赖方本来就缺，卸掉它断不了谁，不列出依赖方', state => {
+      expect(dependentsOf(openai.name, [{ ...openai, state }, agent])).toEqual([]);
+    });
+
+    it('目标在运行却没登记它声明的服务（运行中撤回了）→ 依赖方本来就缺，卸掉它断不了谁', () => {
+      expect(
+        dependentsOf(openai.name, [
+          { ...openai, registers: [] },
+          { ...agent, state: 'pending' },
+        ]),
+      ).toEqual([]);
+    });
+
+    it('目标在激活中：已登记的与包清单声明还没登记的都算它马上就提供的', () => {
+      const target = snap('@aalis/plugin-memory-sqlite', 'activating', {
+        registers: ['memory'],
+        declares: ['memory', 'kv'],
+      });
+      const kvUser = snap('@aalis/plugin-kv-user', 'pending', { requires: ['kv'] });
+      expect(dependentsOf(target.name, [target, kvUser])).toEqual([kvUser.name]);
     });
 
     it('目标 pending 而缺服务（按共享判据，它自己无法启动）→ 卸掉它断不了谁，不列出依赖方', () => {
       const target = snap('@aalis/plugin-memory-vector', 'pending', {
-        provides: ['semantic-memory'],
+        declares: ['semantic-memory'],
         requires: ['embedding'],
       });
       const dependent = snap('@aalis/plugin-recall', 'pending', { requires: ['semantic-memory'] });
-      expect(findServiceDependents('@aalis/plugin-memory-vector', [target, dependent], [])).toEqual([]);
+      expect(dependentsOf(target.name, [target, dependent])).toEqual([]);
     });
 
-    it('目标 pending 而只是在等（它要的在启动，启动后就提供）→ 照常列出依赖方', () => {
+    it('目标 pending 而只是在等（它要的在启动，启动后就提供）：它会提供的看包清单，照常列出依赖方', () => {
       const target = snap('@aalis/plugin-memory-vector', 'pending', {
-        provides: ['semantic-memory'],
+        declares: ['semantic-memory'],
         requires: ['embedding'],
       });
-      const upstream = snap('@aalis/plugin-embedding-ollama', 'activating', { provides: ['embedding'] });
+      const upstream = snap('@aalis/plugin-embedding-ollama', 'activating', { declares: ['embedding'] });
       const dependent = snap('@aalis/plugin-recall', 'pending', { requires: ['semantic-memory'] });
-      expect(findServiceDependents('@aalis/plugin-memory-vector', [target, upstream, dependent], [])).toEqual([
-        '@aalis/plugin-recall',
-      ]);
+      expect(dependentsOf(target.name, [target, upstream, dependent])).toEqual([dependent.name]);
     });
 
     it.each([
       ['disabled', 'active'],
       ['error', 'active'],
       ['active', 'error'],
-    ] as const)('目标两个实例为 %s、%s：任一实例在提供就列出依赖方，与实例的先后无关', (first, second) => {
+    ] as const)('目标两个实例为 %s、%s：任一实例登记着就列出依赖方，与实例的先后无关', (first, second) => {
       const name = '@aalis/plugin-memory-sqlite';
-      const main = snap(name, first, { provides: ['memory'] });
-      const extra = { ...snap(name, second, { provides: ['memory'] }), instanceId: `${name}:b` };
+      const instance = (state: PluginState, instanceId: string) => ({
+        ...snap(name, state, { registers: state === 'active' ? ['memory'] : [], declares: ['memory'] }),
+        instanceId,
+      });
       const dependent = snap('@aalis/plugin-session-manager', 'active', { requires: ['memory'] });
-      expect(findServiceDependents(name, [main, extra, dependent], ['memory'])).toEqual([
-        '@aalis/plugin-session-manager',
+      expect(dependentsOf(name, [instance(first, name), instance(second, `${name}:b`), dependent])).toEqual([
+        dependent.name,
       ]);
     });
   });
@@ -479,7 +543,6 @@ describe('install（只有一条路径：写根依赖）', () => {
     instanceId,
     state,
     error,
-    provides: [],
     uses: [],
   });
 
@@ -514,12 +577,13 @@ describe('install（只有一条路径：写根依赖）', () => {
     );
   });
 
-  it('读主实例状态前等重算落定；读到仍在激活或在等依赖的，如实说明尚未激活', async () => {
+  it('主实例状态在 rescan 返回之后读；读到仍在激活或在等依赖的，如实说明尚未激活', async () => {
     const h = makeHarness({ registered: ['@scope/foo'], json: { [rootPkg]: {} } });
-    // rescan 撞上在飞的重算时登记只排队：落定之前主实例是 pending，落定之后才转 error
+    // rescan 等新登记的这一次初始化落定才返回：返回之前主实例是 pending，返回时已转 error
     let settled = false;
-    h.deps.idle = async () => {
+    h.deps.rescanPlugins = async () => {
       settled = true;
+      return ['@scope/foo'];
     };
     h.deps.pluginStatus = () => [
       settled ? entry('@scope/foo', 'error', '缺少配置项 apiKey') : entry('@scope/foo', 'pending'),
@@ -541,6 +605,17 @@ describe('install（只有一条路径：写根依赖）', () => {
         plugin: '@scope/foo',
       });
     }
+  });
+
+  // 配置文档里留着这个包的停用标记时（例如上次卸载时没落盘），扫描带着停用登记它
+  it('主实例以停用态登记：回执写它处于停用状态，不写已加载', async () => {
+    const h = makeHarness({ registered: ['@scope/foo'], json: { [rootPkg]: {} } });
+    h.deps.pluginStatus = () => [entry('@scope/foo', 'disabled')];
+    expect(toSource(await createPackageManager(h.deps).install('@scope/foo'))).toEqual({
+      ok: true,
+      message: '已安装 @scope/foo，但它处于停用状态，启用后才会激活',
+      plugin: '@scope/foo',
+    });
   });
 });
 
@@ -1097,10 +1172,10 @@ describe('uninstall', () => {
     h.deps.isPluginRegistered = name => name === '@scope/foo';
     h.deps.loaded = () => false;
     // 宿主登记的那个插件是 svc 唯一的提供者，有插件 required 它
-    h.deps.pluginStatus = () => [
-      snap('@scope/foo', 'active', { provides: ['svc'] }),
+    usePlugins(h.deps, [
+      snap('@scope/foo', 'active', { registers: ['svc'], declares: ['svc'] }),
       snap('consumer', 'active', { requires: ['svc'] }),
-    ];
+    ]);
     const pm = createPackageManager(h.deps);
     expect(pm.serviceDependents('@scope/foo'), '卸载前的预警与卸载闸同一份判定').toEqual([]);
     const r = await pm.uninstall('@scope/foo', { removeConfig: true });
@@ -1163,10 +1238,10 @@ describe('uninstall', () => {
   // ── 闸三：服务依赖者（与市场卸载前预警同一份判定）──
   it('卸掉某服务的唯一提供者会打断 required 它的插件 → 服务层拒绝，不跑 npm', async () => {
     const h = harness(['aalis', 'aalis-plugin']);
-    h.deps.pluginStatus = () => [
-      snap('@scope/foo', 'active', { provides: ['llm'] }),
-      snap('@scope/agent', 'active', { provides: ['agent'], requires: ['llm'] }),
-    ];
+    usePlugins(h.deps, [
+      snap('@scope/foo', 'active', { registers: ['llm'], declares: ['llm'] }),
+      snap('@scope/agent', 'active', { registers: ['agent'], declares: ['agent'], requires: ['llm'] }),
+    ]);
     const pm = createPackageManager(h.deps);
     expect(pm.serviceDependents('@scope/foo'), '预警查询与闸同一份判定').toEqual(['@scope/agent']);
     const r = await pm.uninstall('@scope/foo');
@@ -1181,10 +1256,10 @@ describe('uninstall', () => {
 
   it('唯一提供者自己激活失败（如待配置）→ 依赖方本来就缺这个服务，闸放行，换一个提供者不用先停用依赖方', async () => {
     const h = harness(['aalis', 'aalis-plugin']);
-    h.deps.pluginStatus = () => [
-      snap('@scope/foo', 'error', { provides: ['embedding'] }),
-      snap('@scope/vector', 'pending', { provides: ['semantic-memory'], requires: ['embedding'] }),
-    ];
+    usePlugins(h.deps, [
+      snap('@scope/foo', 'error', { declares: ['embedding'] }),
+      snap('@scope/vector', 'pending', { declares: ['semantic-memory'], requires: ['embedding'] }),
+    ]);
     const pm = createPackageManager(h.deps);
     expect(pm.serviceDependents('@scope/foo'), '卸载前预警同一份判定').toEqual([]);
     expect((await pm.uninstall('@scope/foo')).ok).toBe(true);
@@ -1193,12 +1268,15 @@ describe('uninstall', () => {
 
   it('唯一提供者 pending 而只是在等（它要的服务的提供者在激活，宿主提供的服务算在）→ 马上就提供，照常拦下并列出依赖方', async () => {
     const h = harness(['aalis', 'aalis-plugin']);
-    h.deps.pluginStatus = () => [
-      snap('@scope/foo', 'pending', { provides: ['semantic-memory'], requires: ['embedding', 'host-config'] }),
-      snap('@scope/embed', 'activating', { provides: ['embedding'] }),
-      snap('@scope/recall', 'pending', { requires: ['semantic-memory'] }),
-    ];
-    h.deps.availableServices = () => ['host-config'];
+    usePlugins(
+      h.deps,
+      [
+        snap('@scope/foo', 'pending', { declares: ['semantic-memory'], requires: ['embedding', 'host-config'] }),
+        snap('@scope/embed', 'activating', { declares: ['embedding'] }),
+        snap('@scope/recall', 'pending', { requires: ['semantic-memory'] }),
+      ],
+      ['host-config'],
+    );
     const pm = createPackageManager(h.deps);
     expect(pm.serviceDependents('@scope/foo'), '卸载前预警同一份判定').toEqual(['@scope/recall']);
     const r = await pm.uninstall('@scope/foo');
@@ -1209,11 +1287,11 @@ describe('uninstall', () => {
 
   it('服务还有别的提供者 → 服务依赖者闸放行', async () => {
     const h = harness(['aalis', 'aalis-plugin']);
-    h.deps.pluginStatus = () => [
-      snap('@scope/foo', 'active', { provides: ['llm'] }),
-      snap('@scope/other-llm', 'active', { provides: ['llm'] }),
-      snap('@scope/agent', 'active', { provides: ['agent'], requires: ['llm'] }),
-    ];
+    usePlugins(h.deps, [
+      snap('@scope/foo', 'active', { registers: ['llm'], declares: ['llm'] }),
+      snap('@scope/other-llm', 'active', { registers: ['llm'], declares: ['llm'] }),
+      snap('@scope/agent', 'active', { registers: ['agent'], declares: ['agent'], requires: ['llm'] }),
+    ]);
     expect((await createPackageManager(h.deps).uninstall('@scope/foo')).ok).toBe(true);
   });
 
@@ -1310,7 +1388,6 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
       const descriptor = defineService<object>(service);
       return definePlugin({
         name: pkg,
-        provides: [descriptor],
         uses: { provide },
         apply(caps) {
           caps.provide.use(descriptor, {});
@@ -1346,7 +1423,7 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
     // 安装集只用来拼路径，读写都走上面的假 process 服务
     provideHostPaths(app, '/fake-app');
     await app.plugins.register(packageManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
     if (!svc) throw new Error('package-manager 服务未就绪');
     return { app, svc };
@@ -1397,11 +1474,15 @@ function testOnDisk(cmd: string, args: readonly string[]): void {
   }
 }
 
-/** 插件来源替身：注册表里的插件都当作经它从同名的包加载的，与发现驱动登记的插件一样 */
-function provideLoadedSource(app: App) {
+/**
+ * 插件来源替身：注册表里的插件都当作经它从同名的包加载的，与发现驱动登记的插件一样；declared 是各包的包清单声明
+ * （插件名 → 服务名）
+ */
+function provideLoadedSource(app: App, declared: Record<string, string[]> = {}) {
   app.bind({ provide }).provide.use(pluginSource, {
     rescan: async () => [],
     loaded: name => app.plugins.getPlugin(name) !== undefined,
+    declaredProvides: name => (app.plugins.getStatus().some(p => p.name === name) ? (declared[name] ?? []) : undefined),
   });
 }
 
@@ -1461,7 +1542,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const def = definePlugin({
       name: TARGET,
       reusable: true,
-      provides: [tag],
       uses: { provide, lifecycle },
       apply(caps) {
         caps.provide.use(tag, { id: caps.lifecycle.use.id });
@@ -1470,7 +1550,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await app.plugin(def, { slot: 'main' });
     await app.plugins.register(def, { slot: 'one' }, `${TARGET}:one`);
     await app.plugins.register(def, { slot: 'two' }, `${TARGET}:two`);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     provideLoadedSource(app);
 
     host.provide.use(
@@ -1486,7 +1566,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
 
     provideHostPaths(app, PAGE);
     await app.plugins.register(packageManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('@aalis/plugin-package-manager')?.state).toBe('active');
     const svc = host.services.use.get(packageManager);
     if (!svc) throw new Error('package-manager 未就绪');
@@ -1503,7 +1583,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const { TARGET, app, store, svc, tag, host, savedSecrets, instances } = await bootReuser();
     const r = await svc.uninstall(TARGET);
     expect(r.ok, toSource(r.message)).toBe(true);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect(instances(), '注册表不得留下 name:suffix 幽灵实例').toEqual([]);
     expect(store.getPluginConfig(TARGET)).toEqual({ slot: 'main', apiKey: { $secret: 'own' } });
@@ -1518,7 +1598,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const { TARGET, app, store, svc, savedSecrets, instances } = await bootReuser();
     const r = await svc.uninstall(TARGET, { removeConfig: true });
     expect(r.ok, toSource(r.message)).toBe(true);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect(instances()).toEqual([]);
     for (const id of [TARGET, `${TARGET}:one`, `${TARGET}:two`]) expect(store.getPluginConfig(id), id).toEqual({});
@@ -1555,7 +1635,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await app.plugin(
       definePlugin({
         name: PROVIDER,
-        provides: [dep],
         uses: { provide },
         apply(caps) {
           caps.provide.use(dep, {});
@@ -1564,7 +1643,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       {},
     );
     await app.plugin(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     provideLoadedSource(app);
 
     host.provide.use(
@@ -1579,7 +1658,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
     provideHostPaths(app, PAGE);
     await app.plugins.register(packageManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
     if (!svc) throw new Error('package-manager 未就绪');
 
@@ -1590,7 +1669,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     expect(app.plugins.getPlugin(PROVIDER)?.state).toBe('active');
   });
 
-  it('唯一提供者只是在等上游启动：照样拦下（判在等读的是当前的服务名，宿主提供的服务算在）', async () => {
+  it('唯一提供者只是在等上游启动：经包清单认出它马上就提供的，照样拦下（判在等读的是当前的服务名，宿主提供的服务算在）', async () => {
     const UPSTREAM = 'audit-pm-slow-upstream';
     const PROVIDER = 'audit-pm-waiting-provider';
     const CONSUMER = 'audit-pm-waiting-consumer';
@@ -1605,7 +1684,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     await app.plugin(
       definePlugin({
         name: PROVIDER,
-        provides: [dep],
         uses: { provide, upstream, hostConfig },
         apply(caps) {
           caps.provide.use(dep, {});
@@ -1614,7 +1692,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       {},
     );
     await app.plugin(definePlugin({ name: CONSUMER, uses: { dep }, apply() {} }), {});
-    provideLoadedSource(app);
+    provideLoadedSource(app, { [PROVIDER]: [dep.name], [UPSTREAM]: [upstream.name] });
     host.provide.use(
       defineService<object>('process'),
       mockProcess({
@@ -1627,7 +1705,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
     provideHostPaths(app, PAGE);
     await app.plugins.register(packageManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
     if (!svc) throw new Error('package-manager 未就绪');
 
@@ -1635,7 +1713,6 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     const registering = app.plugin(
       definePlugin({
         name: UPSTREAM,
-        provides: [upstream],
         uses: { provide },
         async apply(caps) {
           entered.resolve();
@@ -1687,6 +1764,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       host.provide.use(pluginSource, {
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
+        declaredProvides: name => discovery.declaredProvides(name),
       });
       host.provide.use(defineService<object>('process'), {
         readExternalFile: async (abs: string) => readFileSync(abs),
@@ -1700,7 +1778,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       await app.plugin(definePlugin({ name: 'zz-pm-hosted', apply() {} }), {});
       provideHostPaths(app, proj);
       await app.plugins.register(packageManagerPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       const svc = host.services.use.get(packageManager);
       if (!svc) throw new Error('package-manager 未就绪');
 
@@ -1749,6 +1827,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       host.provide.use(pluginSource, {
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
+        declaredProvides: name => discovery.declaredProvides(name),
       });
       const npmCalls: string[][] = [];
       host.provide.use(defineService<object>('process'), {
@@ -1763,7 +1842,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       await discovery.rescan();
       provideHostPaths(app, proj);
       await app.plugins.register(packageManagerPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       const svc = host.services.use.get(packageManager);
       if (!svc) throw new Error('package-manager 未就绪');
 
@@ -1774,7 +1853,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
           '那个插件与配置文件都没有改动。',
       });
       expect(npmCalls.filter(args => args[0] === 'uninstall')).toHaveLength(1);
-      await app.plugins.idle();
+      await pluginsSettled(app);
       expect(app.plugins.getPlugin(pkg)?.state).toBe('active');
       expect(store.getPluginConfig(pkg)).toEqual({ token: 'keep-me' });
     } finally {
@@ -1782,7 +1861,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     }
   });
 
-  it('安装时另有重算在飞：回执等它落定再读主实例状态，报出之后的激活失败', async () => {
+  it('安装时另有插件在初始化：回执不等它，按新插件自己这一次初始化落定后的状态报出激活失败', async () => {
     const proj = mkdtempSync(join(tmpdir(), 'aalis-pm-inflight-'));
     try {
       const pkg = 'zz-pm-inflight';
@@ -1805,14 +1884,10 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       productionApps.push(app);
       const host = app.bind({ provide, services });
       const discovery = createPluginDiscovery(app, createNodeModulesPluginLoader(proj), store);
-      const rescanned = deferred();
       host.provide.use(pluginSource, {
-        rescan: async () => {
-          const loaded = await discovery.rescan();
-          rescanned.resolve();
-          return loaded;
-        },
+        rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
+        declaredProvides: name => discovery.declaredProvides(name),
       });
       host.provide.use(defineService<object>('process'), {
         readExternalFile: async (abs: string) => readFileSync(abs),
@@ -1824,11 +1899,12 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       });
       provideHostPaths(app, proj);
       await app.plugins.register(packageManagerPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       const svc = host.services.use.get(packageManager);
       if (!svc) throw new Error('package-manager 未就绪');
 
-      // 让一次重算停在别的插件的 apply 里：rescan 的登记只排队、立即返回
+      // 另一个插件停在 apply 里：回执不等它。等了的话 5 秒后放行它，回执到时它就不在 activating。回执不等它时用不到这个时限，
+      // 留得宽是为了机器忙时安装本身的耗时不会先到
       const entered = deferred();
       const gate = deferred();
       const holding = app.plugin(
@@ -1842,26 +1918,19 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         {},
       );
       await entered.promise;
-
-      let replied = false;
-      const installing = svc.install(pkg);
-      const mark = () => {
-        replied = true;
-      };
-      installing.then(mark, mark);
+      const timer = setTimeout(() => gate.resolve(), 5000);
       try {
-        await rescanned.promise;
-        await new Promise(r => setTimeout(r, 20));
-        expect(replied, '重算还在飞：回执要等它落定').toBe(false);
+        expect(toSource(await svc.install(pkg))).toEqual({
+          ok: true,
+          message: `已安装 ${pkg}，但激活失败，已转为 error 态（缺少配置项 apiKey）`,
+          plugin: pkg,
+        });
+        expect(app.plugins.getPlugin('zz-pm-holder')?.state, '回执不等别的插件').toBe('activating');
       } finally {
+        clearTimeout(timer);
         gate.resolve();
         await holding;
       }
-      expect(toSource(await installing)).toEqual({
-        ok: true,
-        message: `已安装 ${pkg}，但激活失败，已转为 error 态（缺少配置项 apiKey）`,
-        plugin: pkg,
-      });
     } finally {
       rmSync(proj, { recursive: true, force: true });
     }
@@ -1881,7 +1950,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
     provideHostPaths(app, ROOT_DIR);
     await app.plugins.register(packageManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
     if (!svc) throw new Error('package-manager 未就绪');
     const r = await svc.update([{ name: 'foo', version: '1.0.1' }]);
@@ -1910,7 +1979,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
     provideHostPaths(app, ROOT_DIR);
     await app.plugins.register(packageManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
     if (!svc) throw new Error('package-manager 未就绪');
     const r = await svc.update([{ name: 'foo', version: '1.0.1' }]);
@@ -2289,15 +2358,29 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     expect(warned.join('\n')).toContain(`${ROOT}/package-lock.json`);
   });
 
-  it('装后回执等插件静置时挂在本激活信号上的监听，等完即摘掉', async () => {
+  it('卸载等卸实例时挂在本激活信号上的监听，等完即摘掉', async () => {
     const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
-    const { pm, signal } = pmWith(fake, { loaded: () => true, isPluginRegistered: () => true });
-    expect(toSource(await settleWithin(pm.install('bar')))).toMatchObject({ ok: true, plugin: 'bar' });
+    const { pm, deps, signal } = pmWith(fake);
+    expect(toSource(await settleWithin(pm.uninstall('foo')))).toMatchObject({ ok: true });
+    expect(deps.unloadPlugin).toHaveBeenCalledWith('foo');
     expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 
-  // 已断开的信号不会再发 abort：走到等插件静置时信号已断，就不能再等 idle
-  it('npm 已经执行完毕之后才中止：装上就是装上了，不还原，不等 idle，照常回执', async () => {
+  // 已断开的信号不会再发 abort：卸实例时信号已断，就不能再等那次卸载
+  it('npm 卸载执行完毕、卸实例时本激活已开始关闭：不等那次卸载，照常回执', async () => {
+    const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
+    let abort = () => {};
+    const { pm, abort: doAbort } = pmWith(fake, {
+      unloadPlugin: async () => {
+        abort();
+        await new Promise(() => {});
+      },
+    });
+    abort = doAbort;
+    expect(toSource(await settleWithin(pm.uninstall('foo')))).toMatchObject({ ok: true });
+  });
+
+  it('npm 已经执行完毕之后才中止：装上就是装上了，不还原，照常回执', async () => {
     const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
     let abort = () => {};
     const { pm, abort: doAbort } = pmWith(fake, {
@@ -2305,7 +2388,6 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
         abort();
         return [];
       },
-      idle: () => new Promise(() => {}),
       loaded: () => true,
       isPluginRegistered: () => true,
     });
@@ -2313,6 +2395,70 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
     const r = await settleWithin(pm.install('bar'));
     expect(toSource(r)).toEqual({ ok: true, message: '已安装并加载：bar', plugin: 'bar' });
     expect(fake.files.get(fake.pkgPath)).toBe('npm 改过的 package.json');
+  });
+
+  /**
+   * 装 bar（声明为插件）时扫描一直不结束，本激活在 when 时开始关闭：开始等扫描之前，或正等着时。
+   * hostHeld：插件名 bar 被宿主直接登记的插件占着
+   */
+  async function installWhileScanning(when: 'before' | 'during', hostHeld = false) {
+    const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
+    fake.files.set(`${ROOT}/node_modules/bar/package.json`, '{"name":"bar","keywords":["aalis-plugin"]}');
+    const scanning = deferred();
+    let abort = () => {};
+    const { pm, abort: doAbort } = pmWith(fake, {
+      rescanPlugins: () => {
+        if (when === 'before') abort();
+        scanning.resolve();
+        return new Promise<string[]>(() => {});
+      },
+      loaded: () => false,
+      isPluginRegistered: () => hostHeld,
+    });
+    abort = doAbort;
+    const installing = pm.install('bar');
+    await scanning.promise;
+    if (when === 'during') abort();
+    return toSource(await settleWithin(installing));
+  }
+
+  // 扫描先发现、导入，再登记：本激活开始关闭时它可能还没走到登记这一步，这个包加载不加载得上还说不准
+  it.each([
+    ['开始等扫描之前', 'before'],
+    ['正等着扫描时', 'during'],
+  ] as const)('npm 已执行完毕、扫描还没登记它，本激活在%s开始关闭：不等扫描，回 ok 并写明没等到它加载', async (_, when) => {
+    expect(await installWhileScanning(when)).toEqual({
+      ok: true,
+      message: '已安装 bar，包管理正在停用，没等到它加载，结果以插件列表为准',
+    });
+  });
+
+  it('没等到扫描结束、插件名被宿主直接登记的插件占着：扫描跳过这个包，照样报名字被占', async () => {
+    expect(await installWhileScanning('during', true)).toEqual({
+      ok: false,
+      message: '已安装 bar，但宿主已直接登记了同名的插件，这个包未加载',
+    });
+  });
+
+  it('扫描结束之后本激活才开始关闭：照扫描的结果判，声明为插件却没加载上的照样报失败', async () => {
+    const fake = interruptibleNpm(ROOT, { npmSucceeds: true });
+    const manifest = `${ROOT}/node_modules/bar/package.json`;
+    fake.files.set(manifest, '{"name":"bar","keywords":["aalis-plugin"]}');
+    let abort = () => {};
+    const { pm, abort: doAbort } = pmWith(fake, {
+      rescanPlugins: async () => [],
+      loaded: () => false,
+      isPluginRegistered: () => false,
+      readText: async abs => {
+        if (abs === manifest) abort();
+        return fake.files.get(abs);
+      },
+    });
+    abort = doAbort;
+    expect(toSource(await settleWithin(pm.install('bar')))).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('未被加载'),
+    });
   });
 
   describe('生产接线（App 真装载本插件）', () => {
@@ -2327,7 +2473,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       provideHostPaths(app, ROOT_DIR);
       setup?.(app);
       await app.plugins.register(packageManagerPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       const svc = () => {
         const s = host.services.use.get(packageManager);
         if (!s) throw new Error('package-manager 未就绪');
@@ -2356,12 +2502,12 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       expect(toSource(await first)).toEqual({ ok: false, message: STOPPED });
     });
 
-    // 装后回执先进了 idle()，之后才赶上 bounce：idle 要等这次关闭的计划走完，计划又在等本操作落定（onDrain）
-    it('npm 已执行完毕、装后回执正等插件静置时 bounce 本插件：收尾落定，两边不互等', async () => {
+    // 本插件的收尾等本操作落定（onDrain），rescan 等新插件这一次初始化落定、没有上限：本插件开始关闭时本操作就不等 rescan 了
+    it('npm 已执行完毕、rescan 正等新插件初始化时 bounce 本插件：重启不等新插件落定，回执写尚未激活', async () => {
       const fake = interruptibleNpm(ROOT_DIR, { npmSucceeds: true });
       const gate = deferred();
       const applying = deferred();
-      // 新装的包登记之后激活得慢：装后回执调 idle() 时状态机还在重算
+      // 新装的包登记之后激活得慢；rescan 同宿主的做法，等它这一次初始化落定才返回
       const slow = definePlugin({
         name: 'bar',
         async apply() {
@@ -2372,19 +2518,23 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       const { app, svc } = await bootPm(fake, host =>
         host.bind({ provide }).provide.use(pluginSource, {
           rescan: async () => {
-            void host.plugins.register(slow);
+            await host.plugins.register(slow);
             return ['bar'];
           },
           loaded: name => host.plugins.getPlugin(name) !== undefined,
+          declaredProvides: name => (host.plugins.getStatus().some(p => p.name === name) ? [] : undefined),
         }),
       );
       const installing = svc().install('bar');
       await applying.promise;
-      await new Promise(r => setTimeout(r, 20));
-      const bouncing = app.plugins.bounce(PM);
-      setTimeout(() => gate.resolve(), 50);
-      await bouncing;
-      expect(toSource(await installing)).toMatchObject({ ok: true, plugin: 'bar' });
+      const bounced = await settleWithin(app.plugins.bounce(PM));
+      gate.resolve();
+      expect(bounced).toBe(true);
+      expect(toSource(await installing)).toEqual({
+        ok: true,
+        message: '已安装 bar，仍在激活，结果以插件列表为准',
+        plugin: 'bar',
+      });
     });
 
     it('安装在途时 app.stop()：npm 被打断，stop 兑现时两份文件已还原', async () => {

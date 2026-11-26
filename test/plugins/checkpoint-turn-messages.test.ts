@@ -68,7 +68,6 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
     for (const name of [checkpointPlugin.name, agentPlugin.name, toolsPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
@@ -146,7 +145,6 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
     const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
     let turnId: string | undefined;
     host.hooks.use.middleware('agent:turn:before', async (data, next) => {
@@ -183,7 +181,6 @@ describe('停机时还在跑的回合', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-memory-cycle',
-        provides: [memory],
         uses: { provide, checkpoint: optional(checkpoint) },
         apply(caps) {
           caps.provide.use(memory, {
@@ -194,7 +191,6 @@ describe('停机时还在跑的回合', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
     // 默认动作不落定：这一轮停机时还在跑
     void app
@@ -225,7 +221,6 @@ describe('停机时还在跑的回合', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-memory',
-        provides: [memory],
         uses: { provide },
         apply(caps) {
           caps.provide.use(memory, {
@@ -243,7 +238,6 @@ describe('停机时还在跑的回合', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-late-turn',
-        provides: [authority],
         uses: { provide, lifecycle, checkpoint: optional(checkpoint) },
         apply(caps) {
           caps.provide.use(authority, {} as never);
@@ -263,7 +257,6 @@ describe('停机时还在跑的回合', () => {
         },
       }),
     );
-    await app.plugins.idle();
 
     await app.stop();
     const manifests = readdirSync(base, { recursive: true, encoding: 'utf8' }).filter(p => p.endsWith('manifest.json'));

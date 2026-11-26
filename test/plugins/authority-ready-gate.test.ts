@@ -18,9 +18,8 @@ import { type PageHost, pageHost } from '../fixtures/page-host.js';
 //
 // 旧写法 `void authority.init()`：apply 返回后等级表还是空的，这个窗口里的裁决按默认
 // 0 级走 —— 封禁用户（负等级）照样通过。窗口短但真实（load 要过一次真 fs 读）。
-// 装载**之后**刻意不调 app.plugins.idle()：要测的就是「apply 自己把加载等完了」，
-// 一 idle 就把所有异步收尾都等掉，这条回归会被静默掩盖。装载**之前**那次 idle 是另一回事：
-// 它只让 App 回到静置，好让这次装载在返回前完成激活。
+// 装载**之后**刻意不调 pluginsSettled(app)：要测的就是「apply 自己把加载等完了」，
+// 一等它就让出宏任务、把所有异步收尾都等掉，这条回归会被静默掩盖。
 // ════════════════════════════════════════════════════════════
 
 const ROOT: StorageRootInfo = {
@@ -69,16 +68,14 @@ afterEach(async () => {
 });
 
 describe('authority：storage 已在线时 apply 等完等级表加载', () => {
-  it('装载返回即可读到 users.json 里的封禁记录（未调 idle）', async () => {
+  it('装载返回即可读到 users.json 里的封禁记录（装载之后未调 pluginsSettled）', async () => {
     const { app } = hostedApp();
     provideEvents(app);
     const host = app.bind({ provide, authority });
     host.provide.use(storage, fsStorage() as never);
-    // provide 触发的反应式 recompute 还在飞时，装载请求会排队、在激活发生前就返回。
-    // 先静置一次，下面这次装载才是「返回即 apply 已执行完毕」——被测的正是 apply 自己。
-    await app.plugins.idle();
+    // 登记等它自己这一次激活落定才返回，下面这次装载返回即 apply 已执行完毕——被测的正是 apply 自己。
     await app.plugin(authorityPlugin, {});
-    // 激活若被排队，下面读到的空表说明的是「还没轮到激活」，不是「加载没被等待」：
+    // 激活若还没落定，下面读到的空表说明的是「还没轮到激活」，不是「加载没被等待」：
     // 把状态先钉死，免得这条回归换个失败原因继续「红得对不上」。
     expect(app.plugins.getPlugin(authorityPlugin.name)?.state, '装载返回时插件尚未激活').toBe('active');
 
@@ -276,9 +273,7 @@ async function bootWithoutStorage() {
   const pages = pageHost();
   hosts.push(pages);
   host.provide.use(webuiServer, pages.service);
-  await app.plugins.idle();
   await app.plugin(authorityPlugin, {}); // storage 缺席：apply 不等加载就返回
-  await app.plugins.idle();
   return { app, host, pages };
 }
 
@@ -339,7 +334,6 @@ describe('authority：加载结果的上报自身抛错', () => {
       provideEvents(app);
       const host = app.bind({ provide, authority });
       host.provide.use(storage, fsStorage() as never);
-      await app.plugins.idle();
       await app.plugin(authorityPlugin, {});
       const state = app.plugins.getPlugin(authorityPlugin.name)?.state;
       await app.stop();
@@ -357,7 +351,6 @@ describe('authority：加载结果的上报自身抛错', () => {
     provideEvents(app);
     const host = app.bind({ provide, authority });
     host.provide.use(storage, fsStorage() as never);
-    await app.plugins.idle();
     await app.plugin(authorityPlugin, {});
     const state = app.plugins.getPlugin(authorityPlugin.name)?.state;
     await app.stop();
@@ -378,7 +371,6 @@ describe('authority：加载结果的上报自身抛错', () => {
       provideEvents(app);
       const host = app.bind({ provide, authority });
       host.provide.use(storage, fsStorage() as never);
-      await app.plugins.idle();
       await app.plugin(authorityPlugin, {});
       await app.stop();
     } finally {

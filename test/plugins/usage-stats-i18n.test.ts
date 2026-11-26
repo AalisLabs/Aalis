@@ -14,6 +14,7 @@ import { i18nSection } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 用量统计页按全局层的语言：服务商的显示名是文字对象时，服务商一列与余额的标签按读者的语言写出，查余额失败的原因也是；
@@ -36,7 +37,6 @@ const providerPlugin = definePlugin({
   name: '@zz/usage-provider',
   displayName: t('provider'),
   reusable: true,
-  provides: [llm],
   uses: { provide, config },
   apply({ provide, config }) {
     const { instance, broken } = config.use as { instance: string; broken?: boolean };
@@ -73,7 +73,7 @@ async function serve(home: string, language: string, before: (app: App) => Promi
   await before(app);
   await app.plugin(usageStats, { prices: { m: '1, 0.5, 2' }, currency: 'USD' });
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   const request = async (path: string) =>
     (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } })).json();

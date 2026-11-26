@@ -43,7 +43,6 @@ describe('storage-local watch', () => {
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
     await app.plugin(storageLocal, {});
-    await app.plugins.idle();
     // 停在 pending 会让「没有事件」看起来像被测行为出错，先把激活闸的结果钉死
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     // 本插件管多个根（workspace 与各内部根），按 URI 的根名分发到 data 根
@@ -89,7 +88,6 @@ describe('storage-local watch', () => {
 
     if (action === 'bounce') await app.plugins.bounce(storageLocal.name);
     else await app.plugins.unload(storageLocal.name);
-    await app.plugins.idle();
     await sleep(100);
     // 关闭前 FSEvents 可能迟到投递的事件不算，只看关闭之后
     events.length = 0;

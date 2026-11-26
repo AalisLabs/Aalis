@@ -573,7 +573,6 @@ describe('plugin-memory-summary: 落定期间插进一条', () => {
     host.provide.use(memory, store);
     host.provide.use(llm, fakeSummaryLLM({ reply: () => '【保留原文】#2\n【目标】NEW' }).model);
     await app.plugin(memorySummary, { summaryBudgetRatio: 0.5 });
-    await app.plugins.idle();
     await store.saveMetadata('summary', 's', { summary: 'OLD' });
     const seeded = [user('问一'), calling('a'), result('a'), assistant(TAIL)];
     for (const [i, m] of seeded.entries()) await store.saveMessage('s', { ...m, timestamp: 1000 + 10 * i });

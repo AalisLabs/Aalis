@@ -48,7 +48,6 @@ async function world(onWarn: (line: string) => void = () => {}) {
       },
     }),
   );
-  await app.plugins.idle();
   lines.length = 0;
   return { app, host, cap, lines };
 }

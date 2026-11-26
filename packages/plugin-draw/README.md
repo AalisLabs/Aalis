@@ -12,7 +12,7 @@ pnpm add @aalis/plugin-draw
 
 `definePlugin` 默认导出：
 
-- provides：无
+- 提供：无
 - uses：`logger`、`lifecycle`、`config`；可选 `tools`、`storage`、`processService`（`process`）
 
 ## 文档

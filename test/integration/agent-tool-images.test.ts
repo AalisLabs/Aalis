@@ -13,6 +13,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具结果携图（analyze_image 直通分支的原语）在 agent 工具循环里的接线：
@@ -56,7 +57,7 @@ async function runTurn(vision: boolean) {
     trimThresholdRatio: 1.0,
     preferredModel: '',
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
 
   let seenCtx: ToolCallContext | undefined;
   host.tools.use.register({

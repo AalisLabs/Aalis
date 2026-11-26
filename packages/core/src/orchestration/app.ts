@@ -5,7 +5,7 @@ import { ServiceContainer } from '../primitives/services.js';
 import type { Activation } from './activation.js';
 import { ActivationHost } from './activation-host.js';
 import { appService, narrow, pluginsService } from './host-services.js';
-import { PluginManager, type PluginRegistration } from './plugin.js';
+import { PluginManager } from './plugin.js';
 import { provide } from '../composition/core-services.js';
 import type { BoundOf, Uses } from '../composition/descriptors.js';
 import type { PluginDefinition } from '../composition/plugin-definition.js';
@@ -49,7 +49,7 @@ export interface AppOptions {
  * @example
  * // 浏览器/嵌入式：插件与各自的配置由宿主直接交给 core
  * const app = new App({});
- * await app.pluginAll([{ definition: memoryPlugin, config: { maxItems: 100 } }, { definition: agentPlugin }]);
+ * await Promise.all([app.plugin(memoryPlugin, { maxItems: 100 }), app.plugin(agentPlugin)]);
  *
  * // Node 宿主由 @aalis/runtime 提供插件发现、配置文档与 fs/yaml/spawn 实现
  */
@@ -86,7 +86,6 @@ export class App {
       'disable',
       'unload',
       'register',
-      'idle',
     ]);
     const managingFor = (by: Activation): PluginManagerService => ({
       ...managing,
@@ -109,13 +108,10 @@ export class App {
   /**
    * 注册插件
    *
-   * **resolve 语义 = 登记完成 + 尽力即时激活**：
-   * 有在飞 recompute（反应式级联/另一插件正在激活）**或挂起段在途**
-   * （unload/disable/bounce 的拆卸窗口）时，本次请求排队并入其收尾，
-   * resolve 时激活可能尚未发生（排队不丢失——单飞排队见 recompute）。需要
-   * 「激活已落定」的确定时机，调用后 `await app.plugins.idle()`（不得在插件
-   * apply/onDrain/onDispose 内这样做——互等，见 idle）。apply 不返回的激活没有时限：等它的重算、本方法与 idle
-   * 都一直等，直到它被停用、卸载、重启或停机接手。
+   * 登记当场生效；随后的那次评估里它的 required 服务都有没在关的提供者的，起一次激活，本方法等这次激活落定（成功；失败、
+   * 已开始回滚，不等回滚关完；或 apply 还没返回就被拿下）才 resolve，不等别的插件。那次评估里条件没成立的留在 pending、
+   * 不等，之后条件成立时自己起。连着登记多个时它们各自起、同时初始化。apply 不返回的激活没有时限：本方法一直等，直到
+   * 它被拿下。
    *
    * @param definition 插件定义（definePlugin 的产物）
    * @param config     实例配置（纯对象，不传即 {}），原样生效：core 不合并默认值，也不读配置文档（那是宿主的事）
@@ -133,29 +129,17 @@ export class App {
   }
 
   /**
-   * 批量注册：全部登记后只重算一次。这次重算按 required 依赖的拓扑序逐个尝试激活，依赖方排在首个声明提供（`provides`）它
-   * required 服务的插件之后；这种先后关系成环时，环上的插件与沿这种关系排在它们之后的插件排在其余插件之后，彼此按登记序。
-   * 其余声明提供者不参与排序：依赖方激活时挂到此刻在场的提供者里选中的那一家，更优先的到了之后它的调用改打到新选中的那一家。
-   * 宿主冷启动与热扫描都走这里。
-   * 条目各字段同 {@link plugin} 的参数；resolve 语义同 {@link plugin}，返回值与 items 逐项对应。
-   */
-  pluginAll(items: ReadonlyArray<PluginRegistration>): Promise<boolean[]> {
-    return this.#plugins.registerAll(items);
-  }
-
-  /**
    * 停止应用。单飞：重入返回同一 Promise。
    *
-   * 先让插件管理进入停机终态（之后管理动作一律拒绝），再 `idle()` 排干在飞者，最后 stopAll。已静置时 `idle()` 仍让出
-   * 一轮微任务——必须先冻闸，否则同轮排队的 bounce 会在置位前过闸、停机后留下 pending 幽灵。
+   * 先让插件管理进入停机态（之后管理动作一律拒绝、不再起新的激活），随即执行停机计划：停机那一刻在跑的插件由这张计划关，
+   * 之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的，计划等它们关完。
    *
-   * 每次调用都返回完整停机的同一 Promise，包括清理期间的调用。清理回调不得 await 或返回该 Promise，否则
-   * 会等待自身。仍在初始化的插件在 `beginShutdown()` 冻结时即 abort，flight 不再等它。
+   * 清理回调不得 await 或返回该 Promise，否则会等待自身。仍在初始化的插件在进入停机态的同一个同步段里 abort。
    */
   stop(): Promise<void> {
     if (this.#stopping) return this.#stopping;
-    // 单飞：先交出完成对象，再同步启动停机。停机的同步段里会执行外部代码（宿主日志器、abort 监听器），那里重入只能拿到
-    // 这次的完成对象，不会再启动一次。同步启动：不能延后一轮微任务，否则 bounce 可能抢在 beginShutdown 前过闸
+    // 只停一次：先交出完成对象，再同步启动停机。停机的同步段里会执行外部代码（宿主日志器、abort 监听器），那里重入只能拿到
+    // 这次的完成对象，不会再启动一次。同步启动：不能延后一轮微任务，否则管理动作可能抢在进入停机态之前通过前置检查
     let resolve!: () => void;
     let reject!: (reason: unknown) => void;
     const done = new Promise<void>((res, rej) => {
@@ -173,12 +157,10 @@ export class App {
   }
 
   async #runStop(): Promise<void> {
-    // 先冻结再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
-    this.#plugins.beginShutdown();
+    // 先进入停机态、排好停机计划再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
+    const closed = this.#plugins.stop();
     this.logger.info('正在停止...');
-    await this.#plugins.idle();
-    // 全部插件激活与根激活进 beginShutdown 冻好的同一张关停计划，这里执行 drain/close，返回时都已关完
-    await this.#plugins.stopAll();
+    await closed;
     this.logger.info('已停止');
   }
 }

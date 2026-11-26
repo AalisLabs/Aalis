@@ -15,6 +15,7 @@ import processLocal from '../../packages/plugin-process-local/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 画→出站请求→编码 链路测试（真 App/storage/process/Chromium/ffmpeg）：
@@ -62,7 +63,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
     } as never);
     await app.plugin(drawPlugin, { idleShutdownSec: 0 });
     await app.plugin(imageSender);
-    await app.plugins.idle();
+    await pluginsSettled(app);
   });
 
   afterEach(async () => {

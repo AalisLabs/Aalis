@@ -14,7 +14,6 @@ async function setup() {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   await app.plugins.register(toolsPlugin, {});
-  await app.plugins.idle();
   let executed = 0;
   const host = app.bind({ tools: toolsService });
   host.tools.use.register({

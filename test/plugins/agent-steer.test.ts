@@ -35,6 +35,7 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 通道层：新消息从不打断在跑的一轮。每个会话同一时刻最多一轮；真人消息插进由真人消息开、还收输入的一轮（每次调用模型之前，
@@ -127,7 +128,7 @@ async function boot(
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   await opts.after?.(app);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }

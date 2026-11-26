@@ -121,7 +121,6 @@ export default definePlugin({
   subsystem: 'media',
   configSchema,
   reusable: true,
-  provides: [asr],
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);

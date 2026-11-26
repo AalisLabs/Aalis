@@ -15,6 +15,7 @@ import { memory as memoryService } from '../../packages/api-memory/src/index.js'
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /**
  * 端到端集成测试
@@ -43,7 +44,7 @@ async function loadStack(opts: { responses: ChatResponse[]; recorder?: ChatModel
     trimThresholdRatio: 1.0,
     preferredModel: '',
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
 
   return {
     app,

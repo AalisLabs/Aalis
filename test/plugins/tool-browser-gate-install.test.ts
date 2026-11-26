@@ -10,6 +10,7 @@ import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器的启动：
@@ -117,7 +118,7 @@ async function startBrowserTools(
   } as never);
   // executablePath 非空：跳过「Chrome 未安装就自动下载」那一步
   await app.plugins.register(browserPlugin, { blockPrivate, allowedHosts, executablePath: '/zz-fake-chrome' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   return { app, handlers };
 }
 

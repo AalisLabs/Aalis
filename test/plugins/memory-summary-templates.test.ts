@@ -53,7 +53,6 @@ async function setup({ withAuthority = true, todos }: { withAuthority?: boolean;
   host.provide.use(llm, summaryLLM.model);
   if (todos) host.provide.use(todoList, { get: async () => todos, clear: async () => {} });
   await app.plugin(memorySummary);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
   for (const id of [GROUP, CHANNEL, MEMBER_DM, OWNER_DM]) await recordRoom(host.events.use, id);
   const store = host.memory.use;

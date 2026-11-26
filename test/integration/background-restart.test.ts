@@ -22,6 +22,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { client } from '../fixtures/session-client.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 重启之后的后台任务：真的 agent 在一轮里发起两次可转后台的调用，都转到后台；一个在重启之前正常结束，一个还在跑。
@@ -72,7 +73,7 @@ describe('重启之后的后台任务', () => {
       await app.plugin(agentPlugin, { systemPrompt: 'test' });
       await app.plugin(sessionManagerPlugin, {});
       await app.plugin(sessionServerPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       return { app, host };
     };
     const { app, host } = await boot();

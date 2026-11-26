@@ -81,7 +81,6 @@ describe('归属表登记的旧退订句柄', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(registry.list()).toEqual(['self-unsubscribe/k=v']);
 
     await app.plugins.unload('self-unsubscribe');
@@ -215,7 +214,6 @@ describe('registrar 换提供者重挂', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(first.values()).toEqual(['a', 'b']);
 
     const second = hub(item => {

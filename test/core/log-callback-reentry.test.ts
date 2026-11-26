@@ -8,6 +8,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 宿主日志器的回调是外部代码。插件管理器在状态改到一半时记日志，回调若当场执行，里面发起的管理动作或 stop() 看到的是
 // 半截状态，写下的状态随后又被这次改动剩下的步骤覆盖。管理器的日志推迟一个微任务再交给宿主，回调看到的是改完之后的状态。
@@ -45,11 +46,11 @@ const stopWithin = (app: App, ms: number): Promise<'ok' | 'timeout'> =>
 const state = (app: App, id: string) => app.plugins.getPlugin(id)?.state;
 
 describe('日志回调里停用插件：不被这次改动写回', () => {
-  it('依赖丢失记「停用插件」时停用它：之后仍停用，依赖恢复也不再激活', async () => {
+  it('依赖丢失记「插件回到等待」时停用它：之后仍停用，依赖恢复也不再激活', async () => {
     let app!: App;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('info', '停用插件: c-a', () => {
+      hooked('info', '插件回到等待: c-a', () => {
         disabling = app.plugins.disable('c-a');
       }),
     );
@@ -57,14 +58,12 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
     const host = app.bind({ provide });
     const off = host.provide.use(dep, { v: 1 });
     for (const name of ['c-a', 'c-b']) await app.plugin(definePlugin({ name, uses: { dep }, apply() {} }));
-    await app.plugins.idle();
     off();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(await disabling).toBe(true);
-    await app.plugins.idle();
     expect(state(app, 'c-a')).toBe('disabled');
     host.provide.use(dep, { v: 2 });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect([state(app, 'c-a'), state(app, 'c-b')]).toEqual(['disabled', 'active']);
   });
 
@@ -84,9 +83,8 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(await disabling).toBe(true);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(state(app, 'boom')).toBe('disabled');
   });
 
@@ -111,22 +109,21 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(await disabling).toBe(true);
     host.provide.use(svc, { save() {} });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(state(app, 'zz-retry')).toBe('disabled');
   });
 
-  it('告警未声明的服务时停用它：终态是 disabled，服务不再上线', async () => {
+  it('记「插件已激活」时停用它：终态是 disabled，服务不再上线', async () => {
     let app!: App;
     let disabling: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('warn', '未在 provides 中声明', () => {
+      hooked('info', '插件已激活: zz-loose', () => {
         disabling = app.plugins.disable('zz-loose');
       }),
     );
-    const svc = defineService<Box>('zz-log-undeclared');
+    const svc = defineService<Box>('zz-log-activated');
     await app.plugin(
       definePlugin({
         name: 'zz-loose',
@@ -136,9 +133,8 @@ describe('日志回调里停用插件：不被这次改动写回', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(await disabling).toBe(true);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(state(app, 'zz-loose')).toBe('disabled');
     expect(app.bind({ services }).services.use.get(svc)).toBeUndefined();
   });
@@ -166,24 +162,22 @@ describe('日志回调里调 stop()：停机照常结束', () => {
   });
 });
 
-describe('排序告警的日志回调里登记插件', () => {
-  it('required 依赖成环的告警回调里登记新插件：新插件照常激活，不被过期的激活顺序漏掉', async () => {
+describe('评估途中记的日志，回调里登记插件', () => {
+  it('依赖丢失记「插件回到等待」时登记新插件：新插件照常激活', async () => {
     let app!: App;
     let late: Promise<boolean> | undefined;
     app = makeApp(
-      hooked('warn', '依赖环', () => {
+      hooked('info', '插件回到等待: zz-needs', () => {
         late = app.plugin(definePlugin({ name: 'zz-late', apply() {} }));
       }),
     );
-    const sx = defineService<Box>('zz-log-cycle-x');
-    const sy = defineService<Box>('zz-log-cycle-y');
-    await app.pluginAll([
-      { definition: definePlugin({ name: 'zz-x', uses: { y: sy }, provides: [sx], apply() {} }) },
-      { definition: definePlugin({ name: 'zz-y', uses: { x: sx }, provides: [sy], apply() {} }) },
-    ]);
-    await app.plugins.idle();
+    const dep = defineService<Box>('zz-log-eval-dep');
+    const off = app.bind({ provide }).provide.use(dep, { save() {} });
+    await app.plugin(definePlugin({ name: 'zz-needs', uses: { dep }, apply() {} }));
+    off();
+    await pluginsSettled(app);
     expect(await late).toBe(true);
-    await app.plugins.idle();
     expect(state(app, 'zz-late')).toBe('active');
+    expect(state(app, 'zz-needs')).toBe('pending');
   });
 });

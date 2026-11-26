@@ -9,6 +9,7 @@ import processLocal, {
   killAll,
   LocalProcessService,
 } from '../../packages/plugin-process-local/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 子进程生命周期：孙进程不再让 exec「安静地永不返回」。
@@ -135,7 +136,6 @@ describe('process-local 子进程生命周期', () => {
     const marker = mark('dispose');
     const app = new App({ logLevel: 'error' });
     await app.plugin(processLocal);
-    await app.plugins.idle();
     const host = app.bind({ services });
     const service = host.services.use.get(processService);
     if (!service) throw new Error('process 服务未注册');
@@ -150,7 +150,6 @@ describe('process-local 子进程生命周期', () => {
     const marker = mark('graceful');
     const app = new App({ logLevel: 'error' });
     await app.plugin(processLocal);
-    await app.plugins.idle();
     const service = app.bind({ services }).services.use.get(processService);
     if (!service) throw new Error('process 服务未注册');
     const politeRun = service.spawn('bash', ['-c', "trap 'echo bye; exit 0' TERM; echo ready; sleep 30 & wait"], {});
@@ -192,7 +191,6 @@ describe('process-local 子进程生命周期', () => {
       });
       await app.plugin(processLocal);
       await app.plugin(consumer);
-      await app.plugins.idle();
       await app.stop();
       expect(await ended).toMatchObject({ code: 0, signal: null });
     },
@@ -218,14 +216,13 @@ describe('process-local 子进程生命周期', () => {
       });
       await app.plugin(processLocal);
       await app.plugin(consumer);
-      await app.plugins.idle();
       if (!run?.pid) throw new Error('子进程未能启动');
       const pid = run.pid;
       const ended = run.wait();
       await new Promise(ready => run?.stdout?.once('data', ready));
       try {
         await app.plugins.bounce(processLocal.name);
-        await app.plugins.idle();
+        await pluginsSettled(app);
         expect(groupAlive(pid), '重启等到组里的进程都退出').toBe(false);
         expect((await ended).stdout).toBe('ready\nbye\n');
         expect(applied, '可选依赖方不随之重启').toBe(1);

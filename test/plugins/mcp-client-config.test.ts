@@ -52,7 +52,6 @@ async function start(servers: unknown[]) {
   const registry = makeToolRegistry(logger);
   app.bind({ provide }).provide.use(tools, registry);
   await app.plugin(mcpClient, { servers });
-  await app.plugins.idle();
   return { warns, registry };
 }
 

@@ -85,7 +85,6 @@ async function boot(): Promise<WorkflowService> {
   await app.plugin(toolsPlugin, {});
   await app.plugin(cronEnginePlugin, {});
   await app.plugin(workflowPlugin, {});
-  await app.plugins.idle();
   app.bind({ tools: toolsService }).tools.use.setExecutionGuard(async () => ({ ok: true }));
   return app.bind({ services }).services.use.get(workflow) as WorkflowService;
 }

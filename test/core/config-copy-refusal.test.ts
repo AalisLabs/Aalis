@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin, type Logger } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记 warn，
-// 不让 register / registerAll / bounce / updateConfig 整个拒绝，也不留下停在 pending 的前序条目。只用公开 API。
+// 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条（register 记 error，updateConfig 记 warn），
+// 不让 register / bounce / updateConfig 整个拒绝。只用公开 API。
 
 type Rec = { level: string; message: string };
 function recording(): Logger & { records: Rec[] } {
@@ -33,17 +34,16 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-async function mk(): Promise<{ app: App; log: ReturnType<typeof recording> }> {
+function mk(): { app: App; log: ReturnType<typeof recording> } {
   const log = recording();
   const app = new App({ logger: log });
   apps.push(app);
-  await app.plugins.idle();
   return { app, log };
 }
 
 describe('配置无法拷贝时管理动作返回 false', () => {
   it('register 一个 config.self = config 的插件：应返回 false、不抛、注册表不变', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     const result = await outcome(app.plugin(definePlugin({ name: 'cyc', apply() {} }), cyclic()));
     expect({ result, registered: app.plugins.getPlugin('cyc') !== undefined }).toEqual({
       result: 'resolved:false',
@@ -51,31 +51,12 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     });
   });
 
-  it('registerAll 混入环状项：其余项应正常激活，返回逐项布尔', async () => {
-    const { app } = await mk();
-    const result = await outcome(
-      app.pluginAll([
-        { definition: definePlugin({ name: 'a', apply() {} }) },
-        { definition: definePlugin({ name: 'cyc', apply() {} }), config: cyclic() },
-        { definition: definePlugin({ name: 'b', apply() {} }) },
-      ]),
-    );
-    await app.plugins.idle();
-    expect({
-      result,
-      a: app.plugins.getPlugin('a')?.state,
-      cyc: app.plugins.getPlugin('cyc')?.state,
-      b: app.plugins.getPlugin('b')?.state,
-    }).toEqual({ result: 'resolved:[true,false,true]', a: 'active', cyc: undefined, b: 'active' });
-  });
-
   it('updateConfig 带环状 config：应返回 false、保留旧配置、实例不受影响', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     let applies = 0;
     await app.plugin(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
-    await app.plugins.idle();
     const viaUpdate = await outcome(app.plugins.updateConfig('p', cyclic()));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect({
       viaUpdate,
       state: app.plugins.getPlugin('p')?.state,
@@ -90,11 +71,10 @@ describe('配置无法拷贝时管理动作返回 false', () => {
   });
 
   it('共享但无环的引用（同一对象出现两次）照常拷贝成两份', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     const shared = { k: 1 };
     const row = [1, 2];
     const ok = await app.plugin(definePlugin({ name: 'dag', apply() {} }), { x: shared, y: shared, rows: [row, row] });
-    await app.plugins.idle();
     const cfg = app.plugins.getPlugin('dag')?.config as { x: unknown; y: unknown; rows: unknown[] };
     expect(ok).toBe(true);
     expect(cfg.x).toEqual({ k: 1 });
@@ -104,7 +84,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
   });
 
   it('数组里的环同样拒收；拒因写明是环状引用，不靠调用栈溢出', async () => {
-    const { app, log } = await mk();
+    const { app, log } = mk();
     const loop: unknown[] = [];
     loop.push(loop);
     const viaArray = await app.plugin(definePlugin({ name: 'arr', apply() {} }), { loop });
@@ -115,7 +95,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
   });
 
   it('getter 或 Proxy 抛错同样只让本条返回 false，旧配置不变', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     const getterCfg: Record<string, unknown> = {};
     Object.defineProperty(getterCfg, 'k', {
       enumerable: true,
@@ -125,7 +105,6 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     });
     const viaRegister = await outcome(app.plugin(definePlugin({ name: 'g', apply() {} }), getterCfg));
     await app.plugin(definePlugin({ name: 'h', apply() {} }), { ok: 1 });
-    await app.plugins.idle();
     const proxyCfg = new Proxy(
       {},
       {
@@ -160,7 +139,7 @@ describe('配置不是纯对象：register 与 updateConfig 一样拒收', () =>
   ];
 
   it.each(shapes)('%s：register 返回 false、不登记，error 点名插件', async (_, config) => {
-    const { app, log } = await mk();
+    const { app, log } = mk();
     const ok = await app.plugin(definePlugin({ name: 'shape', apply() {} }), config as Record<string, unknown>);
     expect({ ok, registered: app.plugins.getPlugin('shape') !== undefined }).toEqual({ ok: false, registered: false });
     expect(
@@ -169,9 +148,8 @@ describe('配置不是纯对象：register 与 updateConfig 一样拒收', () =>
   });
 
   it.each(shapes)('%s：updateConfig 返回 false、保留旧配置，warn 点名插件', async (_, config) => {
-    const { app, log } = await mk();
+    const { app, log } = mk();
     await app.plugin(definePlugin({ name: 'shape', apply() {} }), { v: 1 });
-    await app.plugins.idle();
     const ok = await app.plugins.updateConfig('shape', config as Record<string, unknown>);
     expect({ ok, config: app.plugins.getPlugin('shape')?.config }).toEqual({ ok: false, config: { v: 1 } });
     expect(
@@ -180,7 +158,7 @@ describe('配置不是纯对象：register 与 updateConfig 一样拒收', () =>
   });
 
   it('不传配置即 {}', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     expect(await app.plugin(definePlugin({ name: 'none', apply() {} }))).toBe(true);
     expect(app.plugins.getPlugin('none')?.config).toEqual({});
   });
@@ -200,11 +178,9 @@ describe('登记收下的是拷贝', () => {
       }),
       cfg,
     );
-    await app.plugins.idle();
     cfg.a = 2;
     cfg.nested.list[0].push(9);
     await app.plugins.bounce('cfg-owner');
-    await app.plugins.idle();
     const registered = { a: 1, nested: { list: [[1]] } };
     expect(seen).toEqual([registered, registered]);
     expect(app.plugins.getPlugin('cfg-owner')?.config).toEqual(registered);
@@ -243,9 +219,8 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
   const quiet = (name: string) => definePlugin({ name, apply() {} });
 
   it.each(armed)('%s：拷新配置时停机，返回 false，旧配置不变', async (_, make) => {
-    const { app } = await mk();
+    const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 });
-    await app.plugins.idle();
     let stopping: Promise<void> | undefined;
     const next = make(() => {
       stopping ??= app.stop();
@@ -256,7 +231,7 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
   });
 
   it('禁用态的条目，新配置的 getter 里停机：返回 false，仍是禁用态，旧配置不变', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 }, undefined, { disabled: true });
     let stopping: Promise<void> | undefined;
     const next = armed[0][1](() => {
@@ -268,9 +243,8 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
   });
 
   it('新配置的 getter 里卸载这个插件：返回 false，卸载中的条目上仍是旧配置', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 });
-    await app.plugins.idle();
     let unloading: Promise<boolean> | undefined;
     const updating = app.plugins.updateConfig(
       'p',
@@ -283,13 +257,12 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
   });
 
   it('id 不在注册表，新配置的 getter 里登记了它：按登记之后的状态判定，返回 true 并换上新配置', async () => {
-    const { app } = await mk();
+    const { app } = mk();
     let registering: Promise<boolean> | undefined;
     const next = armed[0][1](() => {
       registering ??= app.plugin(quiet('p'), { v: 1 });
     });
     expect([await app.plugins.updateConfig('p', next), await registering]).toEqual([true, true]);
-    await app.plugins.idle();
     expect([app.plugins.getPlugin('p')?.state, app.plugins.getPlugin('p')?.config]).toEqual([
       'active',
       { v: 2, late: 1 },

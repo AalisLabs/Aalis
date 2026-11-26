@@ -297,7 +297,6 @@ describe('一个实例写过的各处', () => {
       fields: [a.definition],
     });
     await registerFromDoc(app, store, a.definition, 'zz-a:two');
-    await app.plugins.idle();
     const { id } = await sm.createSession({}, { createdFrom: 'webui' });
     expect(a.reader().get(id).persona).toBe('<一>');
     expect(a.reader('zz-a:two').get(id).persona).toBe('<二>');

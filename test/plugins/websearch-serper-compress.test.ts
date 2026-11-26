@@ -66,7 +66,6 @@ async function setup({
   if (broken !== 'no-model')
     host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never);
   await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
-  await app.plugins.idle();
   return { search: () => handlers.get('web_search')!({ query }, toolContext({ sessionId: 's' })), requests };
 }
 

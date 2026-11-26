@@ -40,7 +40,6 @@ describe('storage-local 内部路由根', () => {
 
   async function start(roots: unknown[]) {
     await app.plugin(storageLocal, { roots });
-    await app.plugins.idle();
     storage = app.bind({ storage: storageService }).storage.use;
   }
 

@@ -9,6 +9,7 @@ import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js'
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // skills 与 persona 跟随 storage（follow）：在场即挂监听并全量扫描，换代时先关旧监听再重挂。
@@ -60,7 +61,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
 
   const skillsDir = () => join(base, 'self', 'skills');
   const cardsDir = () => join(base, 'self', 'persona');
-  const consumers = () => [{ definition: personaPlugin }, { definition: skillsPlugin }];
+  const consumers = () => [app.plugin(personaPlugin), app.plugin(skillsPlugin)];
   const skillNames = (): string[] =>
     (app.bind({ services }).services.use.get(skills)?.listSkills() ?? []).map(s => s.name);
   const personaNames = async (): Promise<string[]> =>
@@ -68,16 +69,16 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
   /** 两个插件的「目录变化 → 重扫」日志条数 */
   const rescans = (): number => logs.filter(t => t.includes('目录变化')).length;
 
-  /** 同批登记：消费者排在 storage-local 前面（与按字母序加载的实际顺序一致） */
+  /** 一起登记，消费者写在 storage-local 前面：storage 对它们是 optional，各自起，谁先起都由跟随接上 */
   async function boot(): Promise<void> {
     app = new App({ logLevel: 'debug', logger: recordingLogger(logs) });
     provideHostPaths(app, base);
-    await app.pluginAll([
-      ...HUB_PLUGINS.map(definition => ({ definition })),
+    await Promise.all([
+      ...HUB_PLUGINS.map(definition => app.plugin(definition)),
       ...consumers(),
-      { definition: storageLocal },
+      app.plugin(storageLocal),
     ]);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await sleep(250); // 等 fs 监听就绪
   }
 
@@ -95,7 +96,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
   it('storage 重启后同一目录的变化仍被感知', async () => {
     await boot();
     await app.plugins.bounce(storageLocal.name);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await sleep(250);
 
     writeSkill(skillsDir(), 'zz-after-bounce');
@@ -108,7 +109,6 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     await boot();
     await app.plugins.unload(skillsPlugin.name);
     await app.plugins.unload(personaPlugin.name);
-    await app.plugins.idle();
     await sleep(300); // 让卸载前的重扫与迟到的 fs 事件落定，之后只数增量
 
     const before = rescans();
@@ -123,14 +123,12 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     writeCard(cardsDir(), 'zzpre');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await app.pluginAll([
-      ...HUB_PLUGINS.map(definition => ({ definition })),
-      { definition: storageLocal },
-      ...consumers(),
-    ]);
-    await app.plugins.idle();
-    expect(skillNames()).toEqual(['zz-pre']);
+    await Promise.all([...HUB_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
+    // 逐个登记、各自激活完当场查：连着登记时，一方即使没等首扫，也会在等另一方落定的期间扫完，查不出来
+    await app.plugin(personaPlugin);
     expect(await personaNames()).toContain('zzpre');
+    await app.plugin(skillsPlugin);
+    expect(skillNames()).toEqual(['zz-pre']);
   });
 
   it('storage 在 skills / persona 激活之后才上线：已有的技能与人设被扫到，之后的变化也被感知', async () => {
@@ -138,12 +136,11 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     writeCard(cardsDir(), 'zzpre');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await app.pluginAll([...HUB_PLUGINS.map(definition => ({ definition })), ...consumers()]);
-    await app.plugins.idle();
+    await Promise.all([...HUB_PLUGINS.map(definition => app.plugin(definition)), ...consumers()]);
     expect(skillNames()).toEqual([]);
 
     await app.plugin(storageLocal);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(await waitUntil(() => skillNames().includes('zz-pre')), '已有技能未被扫到').toBe(true);
     expect(await waitUntil(async () => (await personaNames()).includes('zzpre')), '已有人设未被扫到').toBe(true);
 

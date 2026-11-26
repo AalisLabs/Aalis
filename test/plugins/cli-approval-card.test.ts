@@ -93,14 +93,12 @@ async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setu
   host.provide.use(authority, { isOwner: owner } as never);
   // 卡上的事实按工具声明的展示种类取
   await app.plugin(toolsPlugin, {});
-  await app.plugins.idle();
   declareToolSystemDisplays(host.tools.use);
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(cliPlugin, { startupView });
   const webui: { surface?: ApprovalSurface } = {};
   await app.plugin(webuiPlugin(webui));
-  await app.plugins.idle();
   for (const name of [sessionServerPlugin.name, cliPlugin.name, '@test/webui-surface']) {
     const s = app.plugins.getPlugin(name)?.state;
     if (s !== 'active') throw new Error(`${name} 未激活（state=${s}）`);

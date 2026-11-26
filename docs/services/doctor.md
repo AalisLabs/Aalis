@@ -85,42 +85,57 @@ export interface BoundDoctor extends DoctorService {
 
 ### 缺与在等的共享判据 `unmetDependencies`
 
-插件停在 pending，是它有 required 服务此刻没有提供者。`unmetDependencies` 把每个这样的服务沿声明提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的地方，那里就是根。runtime 的启动告警、plugin-doctor 的 `plugins.pending`、WebUI 的插件列表与「需要处理」、终端界面的欢迎行与市场的卸载闸都调它，几处的判断与说法因此一致。
+`unmetDependencies` 对每个 pending 的插件，把它此刻没有提供者的 required 服务逐个沿提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的地方，那里就是根。runtime 的启动告警、plugin-doctor 的 `plugins.pending`、WebUI 的插件列表与「需要处理」、终端界面的欢迎行与市场的卸载闸都调它，几处的判断与说法因此一致。
 
 ```ts
-/** 判据读的插件状态：core 插件状态快照（PluginStatusEntry）里的这几项 */
-type PluginSnapshot = Pick<PluginStatusEntry, 'instanceId' | 'state' | 'provides' | 'uses' | 'error' | 'failure'>;
+/** 服务登记按登记方聚起来：登记方（seat：宿主的根是空串，插件是它的实例 id）→ 它登记着的服务 → 条数 */
+type ServicesBySeat = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
 type UnmetRoot =
   | { kind: 'error'; instance: string; error?: string | TextRef } // 根插件激活失败，带它的失败说明
   | { kind: 'disabled'; instance: string } // 根插件已停用
   | { kind: 'starting'; instance: string } // 根插件在启动：只是在等
-  | { kind: 'withdrawn'; instance: string; service: string } // 根插件在运行，却没在提供 service（激活后自己撤回了）
-  | { kind: 'unprovided'; service: string } // 没有已装的插件声明提供它
+  | { kind: 'withdrawn'; instance: string; service: string } // 根插件在运行，包清单声明了 service，此刻却没登记着（一直没登记，或激活后自己撤回了）
+  | { kind: 'unprovided'; service: string } // 没有已装的插件在提供或声明要提供它
   | { kind: 'cycle'; instances: string[] }; // 几个插件互相等待成环
 
 interface UnmetService {
   service: string;
-  chain: string[]; // 从直接提供者往下、一路未启动的插件实例；根是插件时最后一个就是它
+  chain: string[]; // 从直接提供者往下追到根经过的插件实例；根是插件时最后一个就是它，没有提供者与成环时是走到那里之前的
   root: UnmetRoot;
 }
 
 interface UnmetDependencies {
   lacking: UnmetService[]; // 缺：根失败、停用、在运行却没在提供、没有提供者或成环，要人处理
-  waiting: UnmetService[]; // 在等：根在启动，落定后就满足
+  waiting: UnmetService[]; // 在等：根在启动，它发布了就满足
 }
 
-/** 每个 pending 插件没满足的 required 服务，按实例 id；available 是当前有提供者的服务名（services.use.names()） */
-function unmetDependencies(plugins: readonly PluginSnapshot[], available: Iterable<string>): Map<string, UnmetDependencies>;
+/** 服务登记（core 的 services）按登记方聚起来，读一遍；判缺与数各实例在提供什么共用这一份 */
+function servicesBySeat(services: {
+  names(): string[];
+  inspect(name: string): ReadonlyArray<Pick<ServiceInfo, 'seat'>>;
+}): ServicesBySeat;
+/** 服务登记里条目算数的登记方：宿主的根（空串）与在运行、在激活的插件实例；判缺与卸载前算谁会断服务都按它认提供者 */
+function liveSeats(status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state'>[]): ReadonlySet<string>;
+/**
+ * 每个 pending 插件没满足的 required 服务，按实例 id。status 是 plugins.getStatus()，bySeat 是同一刻的 servicesBySeat，
+ * declared 按插件名给包清单声明的服务
+ */
+function unmetDependencies(
+  status: readonly Pick<PluginStatusEntry, 'name' | 'instanceId' | 'state' | 'uses' | 'error' | 'failure'>[],
+  bySeat: ServicesBySeat,
+  declared: (pluginName: string) => readonly string[] | undefined,
+): Map<string, UnmetDependencies>;
 /** 写成一句（启动告警、诊断与回执用） */
 function describeUnmet(unmet: UnmetDependencies): TextRef;
 ```
 
-- 只收普通数据：插件状态快照与当前有提供者的服务名。required 与 optional 按快照里 `uses` 每项的 `kind` 分。
-- 判缺看服务名，不看谁声明提供：宿主在根上提供的服务（`host-config`、`host-paths` 等）不在任何插件的 `provides` 里，照样不算缺。声明提供它的已装插件（卸载在途的除外）只用来往下追根。
-- 提供者自己的状态：失败、停用就是根；在激活是「在启动」；在运行却没在提供这个服务（激活之后自己撤回了，例如模型全被删掉的模型插件）也是根，它不会自己补上，算缺；pending 的接着往下追它自己没满足的服务，它缺一样就是缺，只是在等就是在等，什么都不缺（马上激活）也算在启动。追回已经走过的插件就是成环。
-- 一个服务有几个已装的提供者：有一个只是在等，这个服务就是在等（它启动完就有）；都不是时每个提供者各一条，各写到自己的根。
-- `describeUnmet` 的写法：缺的逐条写「缺少服务 <服务>（<链> 失败：<说明> / 已停用 / 在运行但没有提供 <服务> / → 没有已装的插件提供 <服务> / 互相等待成环：<插件>）」，没有链时写「缺少服务 <服务>（没有已装的插件提供）」；在等的写「等待 <实例> 启动」，同一句只写一次；各条用「；」连起来。
+- 只收普通数据：插件状态快照、按登记方聚起来的服务登记与包清单声明。required 与 optional 按状态里 `uses` 每项的 `kind` 分。
+- 有没有提供者看服务登记，只认 `liveSeats` 给的登记方的条目：宿主的根（`seat` 为空串），与在运行（`active`）或在激活（`activating`）的插件实例。插件被拿下（停用、初始化失败、失去必需的服务等）时状态当场写成目标，它登记的条目要到它关到撤回那一步才消失，这之间的条目不算有提供者。市场卸载一个插件之前算「谁会因此断掉服务」，目标与别家在提供什么也按这一条认。宿主在根上提供的服务（`host-config`、`host-paths` 等）不在任何插件名下，照样不算缺。
+- 往下追根时每个实例提供的服务取两处的并集：此刻登记着的（`seat` 是它的实例 id 的条目），与它的包清单声明要提供的（`declared`，宿主的插件来源的 `declaredProvides`）。停用、出错、在等依赖的插件没有登记着的条目时，只有 `declared` 认得出它会提供什么；宿主没有插件来源时 `declared` 什么都给不出，这些插件就认不出。卸载在途的插件不算提供者。
+- 提供者自己的状态：失败、停用就是根；在激活是「在启动」；在运行、包清单声明了这个服务、此刻却没登记着（一直没登记，或激活之后自己撤回了，例如模型全被删掉的模型插件）也是根，它不会自己补上，算缺；pending 的接着往下追它自己没满足的服务，它缺一样就是缺，只是在等就是在等，什么都不缺（还没起）也算在启动。追回已经走过的插件就是成环。
+- 一个服务有几个已装的提供者：有一个只是在等，这个服务就是在等（它发布了就有）；都不是时各提供者追到的根都列出来，链与根都相同的只算一条。
+- `describeUnmet` 的写法：缺的逐条写「缺少服务 <服务>（<链> 失败：<说明> / 已停用 / 在运行但没有提供 <服务> / → 没有已装的插件提供 <服务> / → 互相等待成环：<插件>）」，没有链时写「缺少服务 <服务>（没有已装的插件提供 / 互相等待成环：<插件>）」；在等的写「等待 <实例> 启动」，同一句只写一次；各条用「；」连起来。
 
 ---
 
@@ -134,7 +149,7 @@ function describeUnmet(unmet: UnmetDependencies): TextRef;
 
 内置检查项与第三方检查项走的是同一条 `registerCheck` 路径，在 `listChecks()` 和报告里一视同仁，第三方贡献者并非二等公民。
 
-`plugins.status` 在插件管理服务在场时产出三条结果，有在等的插件时另加一条：`plugins.active`、`plugins.errored`（逐个附激活失败原因）、`plugins.pending`（未就绪：缺服务的实例，每个一行「<实例>: \<describeUnmet 的一句>」，缺的沿依赖链追到根；有则 warn；为此 plugin-doctor 在 `uses` 里声明了 core 的 `services`，取 `services.use.names()`），`plugins.waiting`（只在等别的插件启动的实例，写法同 `plugins.pending`；ok，没有在等的插件时不出这一条）。判据是上文的 `unmetDependencies`，与 runtime 的启动告警、WebUI 的「需要处理」相同：要的服务还不在、而声明提供它的插件正在激活的，只是在等，不算未就绪。
+`plugins.status` 在插件管理服务在场时产出三条结果，有在等的插件时另加一条：`plugins.active`、`plugins.errored`（逐个附激活失败原因）、`plugins.pending`（未就绪：缺服务的实例，每个一行「<实例>: \<describeUnmet 的一句>」，缺的沿依赖链追到根；有则 warn；为此 plugin-doctor 在 `uses` 里声明了 core 的 `services`，经 `servicesBySeat` 读服务登记），`plugins.waiting`（只在等别的插件启动的实例，写法同 `plugins.pending`；ok，没有在等的插件时不出这一条）。判据是上文的 `unmetDependencies`，与 runtime 的启动告警、WebUI 的「需要处理」相同：要的服务还没有提供者、而提供它的插件（此刻登记着它或包清单声明了它的）正在激活的，只是在等，不算未就绪。
 
 `services.preferences`（服务偏好未生效）逐个看配置文档里的服务偏好（`hostConfig.getServicePreferences()`，为此 plugin-doctor 以 optional 声明 `host-config`）：全局偏好之外，`pluginServicePreferences` 里各插件的本插件偏好也一并查（`getServicePreferences({ for })`）。偏好指向的提供者不在这个服务此刻的提供者里（`services.use.inspect(name, { for })`；例如偏好的模型删了、提供它的插件停用了），这个服务就落到了别的提供者上。每个这样的偏好报一条 warn（全局偏好 id `services.preferences.<服务名>`，本插件偏好 id `services.preferences.<插件实例 id>.<服务名>`，消息点名是哪个插件的），`detail` 第一行写实际在用哪个（按偏好所在口径的解析顺序排第一的那个；没有提供者时写没有），第二行写怎么改：本插件偏好指向 WebUI 插件详情的服务偏好或配置文件的 `pluginServicePreferences`；全局偏好指向配置文件的 `servicePreferences` 或 WebUI 设置「系统」的服务偏好。不只查 llm，哪个服务的偏好悬空都报；偏好都在生效时报一条 ok。宿主没有提供配置文档时没有可查的偏好，同样报 ok。
 
@@ -254,7 +269,6 @@ class CustomDoctor implements DoctorService {
 
 export default definePlugin({
   name: '@aalis/plugin-doctor-custom',
-  provides: [doctor],
   uses: { provide, events },
   apply({ provide, events }) {
     const impl = new CustomDoctor();
@@ -268,7 +282,7 @@ export default definePlugin({
 
 - `provide.use(doctor, instance, options?)` 的 `options.priority` 默认为 0。要抢占官方 doctor，设更高的 priority（数字越大越优先）。
 - 同名时消费方选中哪一家按本插件偏好 > 全局偏好 > priority > 位次，不再有能力匹配（0.5.0 已移除）。详见 [service-model](../concepts/service-model.md) 与 [docs/core/service.md](../core/service.md)。
-- `provides` / `uses` 与 `package.json` 的 `aalis.service.provides` 双源都要写上 `'doctor'`。
+- `package.json` 的 `aalis.service.provides` 要写上 `'doctor'`，与 `provide.use` 实际发布的一致。
 - 实现里务必对每条 check 做 try/catch（官方 doctor 就是这么做的），并在每次 `runChecks` 之后发出 `'doctor:updated'`，订阅结果的 consumer 靠它得知报告换了。
 
 ---
@@ -324,6 +338,6 @@ events.use.on('doctor:updated', () => refresh());
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 优先级）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的、`follow`）、[manifest-metadata](../concepts/manifest-metadata.md)（`provides`/`uses` 双源）、[security-model](../concepts/security-model.md)（safeFetch / 脱敏）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 优先级）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的、`follow`）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（safeFetch / 脱敏）。
 - 核心：[docs/core/service.md](../core/service.md)、[docs/core/context.md](../core/context.md)（`provide` / `follow` / `on` / `emit`）、[docs/plugins/plugin-commands.md](../plugins/plugin-commands.md)（`/doctor` 入口）。
 - 同类服务文档（注册中心模式）：[services/tools.md](./tools.md)、[services/commands.md](./commands.md)、[services/storage.md](./storage.md)（`storage.roots` 检查的提供方）。

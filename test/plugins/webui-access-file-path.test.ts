@@ -129,7 +129,6 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
       autoOpen: false,
       tokenMode: 'ephemeral',
     });
-    await app.plugins.idle();
 
     // listen 回调里的日志是异步落的，轮询等它出现
     let line: string | undefined;
@@ -158,7 +157,6 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
       autoOpen: false,
       tokenMode: 'ephemeral',
     });
-    await app.plugins.idle();
 
     let failLine: string | undefined;
     for (let i = 0; i < 100 && !failLine; i++) {
@@ -197,7 +195,6 @@ describe('停机等本实例自己发起的写盘落定', () => {
     if (initial) app.bind({ provide }).provide.use(storage, initial);
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode });
-    await app.plugins.idle();
     await waitListening(port);
     return app;
   }
@@ -240,7 +237,6 @@ describe('启动日志里对 token 的说明', () => {
     apps.push(app);
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false });
-    await app.plugins.idle();
     await waitListening(port);
 
     let failLine: string | undefined;
@@ -263,7 +259,6 @@ describe('启动日志里对 token 的说明', () => {
     apps.push(app);
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed' });
-    await app.plugins.idle();
     await waitListening(port);
 
     const first = lines.find(l => l.includes('首次访问 URL'));
@@ -282,7 +277,6 @@ describe('启动日志里对 token 的说明', () => {
     app.bind({ provide }).provide.use(storage, makeFakeStorage());
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, ...config });
-    await app.plugins.idle();
     await waitListening(port);
 
     expect(lines.find(l => l.includes('首次访问 URL'))).toContain(said);

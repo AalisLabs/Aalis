@@ -175,7 +175,6 @@ export function createWorld(seed: number, profile: Profile) {
     };
     return definePlugin({
       name: id,
-      provides: [own],
       uses: { lifecycle, provide, plugins: pluginsService, ...deps },
       apply(caps) {
         const refs = caps as unknown as Record<string, ServiceSelection<Impl>>;

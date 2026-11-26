@@ -102,11 +102,7 @@ async function world(
   root.provide.use(storage, {} as never);
   root.provide.use(processService, {} as never);
   const url = `ws://127.0.0.1:${port}`;
-  await app.pluginAll([
-    { definition: contributionsPlugin },
-    { definition: onebot, config: { connections: connections(url) } },
-  ]);
-  await app.plugins.idle();
+  await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: connections(url) })]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   return { lines, url };
 }

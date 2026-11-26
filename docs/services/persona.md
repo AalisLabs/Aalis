@@ -84,7 +84,7 @@ export const persona = defineService<PersonaService>('persona');
 provide.use(persona, myService, { priority: 50, label: '我的人设引擎' });
 ```
 
-manifest 的两个来源必须同步：除了运行时的 `provides: [persona]`，还要在 `package.json` 里写静态清单 `aalis.service.provides`（供加载器与市场扫描）：
+manifest 的两个来源必须同步：除了运行时 `apply` 里的 `provide.use(persona, …)`，还要在 `package.json` 里写静态清单 `aalis.service.provides`（供加载器与市场扫描）：
 
 ```json
 "aalis": { "service": { "provides": ["persona"], "optional": ["platform"] } }
@@ -113,7 +113,6 @@ class MyPersona implements PersonaService {
 
 export default definePlugin({
   name: '@aalis/plugin-my-persona',
-  provides: [persona],
   uses: { provide, config, platform: optional(platform) },
   apply({ provide, config, platform }) {
     void platform;
@@ -125,7 +124,7 @@ export default definePlugin({
 });
 ```
 
-注意 `package.json` 的 `aalis.service.provides` 需与上面的 `provides` 保持同步。
+注意 `package.json` 的 `aalis.service.provides` 需与上面 `provide.use` 发布的服务保持同步。
 
 ## 5. 标准消费方式
 
@@ -164,6 +163,6 @@ export default definePlugin({
 
 ## 8. 交叉链接
 
-- 概念：`docs/concepts/service-model.md`（按名 DI、挑选规则）、`docs/concepts/lazy-service-access.md`（业务句柄是活的）、`docs/concepts/manifest-metadata.md`（aalis.service 与 definePlugin provides/uses 双源）、`docs/concepts/storage-uri-grammar.md`（`<root>:/path`）、`docs/concepts/message-llm-pipeline.md`（`agent:turn:before` 与 `agent:reply:before` 钩子的时序，以及 persona 在其中的位置）。
+- 概念：`docs/concepts/service-model.md`（按名 DI、挑选规则）、`docs/concepts/lazy-service-access.md`（业务句柄是活的）、`docs/concepts/manifest-metadata.md`（aalis.service 与 definePlugin 双源）、`docs/concepts/storage-uri-grammar.md`（`<root>:/path`）、`docs/concepts/message-llm-pipeline.md`（`agent:turn:before` 与 `agent:reply:before` 钩子的时序，以及 persona 在其中的位置）。
 - 服务：`docs/services/agent.md`（主消费者，system prompt 组装与重试循环）、`docs/services/storage.md`（角色卡的读取后端与 root 权限）、`docs/services/commands.md`（session 与 persona 配置）。
 - 核心：`docs/core/service.md`、`docs/core/context.md`、`docs/core/plugin.md`。

@@ -77,14 +77,10 @@ async function setup(options: { hub?: boolean } = {}) {
   provideEvents(app);
   apps.push(app);
   provideHostPaths(app, home);
-  await app.pluginAll([
-    ...(options.hub === false ? [] : [{ definition: contributionsPlugin }, { definition: themePack }]),
-    {
-      definition: webuiServerPlugin,
-      config: { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-    },
+  await Promise.all([
+    ...(options.hub === false ? [] : [app.plugin(contributionsPlugin), app.plugin(themePack)]),
+    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
   ]);
-  await app.plugins.idle();
   await waitListening(port);
   const list = async () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/themes`, { headers: { cookie: COOKIE } });
@@ -121,7 +117,6 @@ describe('GET /api/themes', () => {
     await app.plugins.disable(OWNER);
     expect((await list()).body.themes).toEqual([]);
     await app.plugins.enable(OWNER);
-    await app.plugins.idle();
     expect((await list()).body.themes.map(entry => entry.id)).toEqual([`${OWNER}/dusk`, `${OWNER}/paper`]);
   });
 

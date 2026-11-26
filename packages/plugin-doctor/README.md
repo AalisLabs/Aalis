@@ -12,8 +12,8 @@ pnpm add @aalis/plugin-doctor
 
 `definePlugin` 默认导出：
 
-- provides：`doctor`
-- uses：`provide`、`logger`、`events`、`services`；可选 `plugins`、`commands`、`webui`（`webui-server`）、`hostConfig`（`host-config`）
+- 提供：`doctor`
+- uses：`provide`、`logger`、`events`、`services`；可选 `plugins`、`commands`、`webui`（`webui-server`）、`hostConfig`（`host-config`）、`source`（`plugin-source`）
 
 ## 文档
 

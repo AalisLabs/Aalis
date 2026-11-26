@@ -34,7 +34,6 @@ describe('preview_image 跟随 media 在场', () => {
     } as never);
     provideMedia = () => host.provide.use(media, { describeImage: async () => '一只猫' } as never);
     await app.plugins.register(imageSenderPlugin, {});
-    await app.plugins.idle();
   });
 
   afterEach(async () => {
@@ -80,7 +79,6 @@ async function bootPreview() {
     },
   } as never);
   await app.plugins.register(imageSenderPlugin, {});
-  await app.plugins.idle();
   const preview = handlers.get('preview_image');
   if (!preview) throw new Error('preview_image 没有登记');
   return { app, preview, signals };

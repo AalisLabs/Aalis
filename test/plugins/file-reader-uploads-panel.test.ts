@@ -58,7 +58,6 @@ async function boot({ refuse, seed = {}, config = {} }: BootOptions = {}) {
   } as StorageService);
   host.provide.use(webuiServer, pages.service);
   await app.plugin(fileReaderPlugin, config);
-  await app.plugins.idle();
   const upload = async (sessionId: string, name: string, content: string | Buffer) => {
     const data = Buffer.from(content);
     const message: IncomingMessage = {

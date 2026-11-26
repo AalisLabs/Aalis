@@ -181,7 +181,6 @@ describe('workflow：once 记录读不出时不安排 once', () => {
       },
     });
     await app.plugin(workflowPlugin, { enableTools });
-    await app.plugins.idle();
     const state = app.plugins.getPlugin('@aalis/plugin-workflow')?.state;
     if (state !== 'active') throw new Error(`workflow 未激活（state=${state}）`);
     return app.bind({ services }).services.use.get(workflow) as WorkflowService;
@@ -340,7 +339,6 @@ describe('workflow 路径配置只接受 storage URI', () => {
     app.bind({ provide }).provide.use(storageService, memoryStorage(new Map()));
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, { enableTools: false, [key]: value });
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('@aalis/plugin-workflow');
     expect(entry?.state).toBe('error');
     expect(entry?.error).toMatch(new RegExp(`^${key}=.*不是 storage URI，请写成 <根名>:/<路径>`));

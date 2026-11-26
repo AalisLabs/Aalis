@@ -20,7 +20,6 @@ export interface PluginStatusEntry {
   /** 展示值（见 {@link PluginDefinition.displayName}） */
   displayName?: unknown;
   state: PluginState;
-  provides?: string[];
   reusable?: boolean;
   /**
    * 完整 uses 声明的快照，依赖信息只在这里：所有服务统一参与依赖解析，key 保留 apply 参数名；required 参与激活闸，
@@ -43,12 +42,15 @@ export interface PluginStatusEntry {
  * 管理动作（register / unload / enable / disable / bounce / updateConfig）的返回值同一口径：
  * **false = 主体不在注册表，或本次动作被状态 / 政策规则挡下**；**true = 其余，含主体已在目标态的幂等情形**。
  * 每个 false 分支都已记一笔日志，调用方不必重复，按级别分：
- * - error：注册被拒、该插件或实例因此不会运行——定义或实例 id 校验失败（含定义里有另一份 core 造的对象）、未声明 reusable
- *   的多实例、多实例 id 不是「name:后缀」、注册时配置无效（不是纯对象或无法拷贝）；
+ * - error：注册被拒、该插件或实例因此不会运行——登记选项读不了、定义或实例 id 校验失败（含定义里有另一份 core 造的对象）、
+ *   未声明 reusable 的多实例、多实例 id 不是「name:后缀」、注册时配置无效（不是纯对象或无法拷贝）；
  * - warn：重名（重复请求被忽略）、disabled 态的 bounce、updateConfig 的新配置无效；
  * - debug：主体不在注册表、'disposed' 终态（含卸载在途）、停机中。
- * true 只说明请求已受理，不说明激活已落定——那看 `idle()`。
- * beginShutdown 后（含停机完成后）新发起的六个管理动作一律立即返回 false，不修改状态或配置。
+ * 每个动作只等自己这一件：register、enable 等这条登记这一次激活落定（它的某个 required 服务没有没在关的提供者、或它
+ * 上一次激活还没关完时不等，留在 pending）；unload、disable 等它关完；bounce、updateConfig 等它关完，再与 register 一样等它这一次激活。
+ * 别的插件的初始化不等。「落定」是结局定下：激活成功；或初始化失败、已开始回滚（不等回滚关完）；或 apply 还没返回
+ * 就被停用、卸载、重启、停机、依赖丢失或它所靠的提供者初始化失败拿下。
+ * 停机开始后（含停机完成后）新发起的六个管理动作一律立即返回 false，不修改状态或配置。
  * 清理由已有停机计划负责，等待完整停机应在外部 await App.stop()，不要在清理回调里等待自身。
  *
  * 管理动作只改运行态，不写配置文档。要跨重启保留（启停、新配置），调用方在动作成功后经 host-config
@@ -63,7 +65,7 @@ export interface PluginManagerService {
    */
   getPlugin(instanceId: string): PluginEntry | undefined;
   /**
-   * 增量重载单个插件：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活。换配置走 updateConfig。
+   * 增量重载单个插件：按现有配置拆掉当前激活 → 转 pending → 关完之后重新激活。换配置走 updateConfig。
    * 插件要重启自己就调它。不换代码——要换代码走 `unload` + `register`。disabled 态被政策挡下（warn，返回 false）。
    * 不得在插件 apply / onDrain / onDispose 内 await 针对自身或自身用到的任何提供者（required、optional 或
    * follow 跟随）的本动作：拆卸要等这些回调返回，两边互等。对别的插件发起本动作，在本激活关闭期间等它同样会互等：
@@ -76,7 +78,10 @@ export interface PluginManagerService {
    * 保持禁用并返回 true，启用时按新配置激活
    */
   updateConfig(instanceId: string, config: Record<string, unknown>): Promise<boolean>;
-  /** 启用插件 */
+  /**
+   * 启用插件：停用着或记着失败的转回 pending，已经启用的不改状态；都等这条登记这一次激活落定。
+   * 不得在插件自己的 apply 内 await 对自身的本动作：它等的正是这一次 apply 落定。
+   */
   enable(instanceId: string): Promise<boolean>;
   /** 禁用插件。调用约束同 bounce */
   disable(instanceId: string): Promise<boolean>;
@@ -90,16 +95,12 @@ export interface PluginManagerService {
     options?: { disabled?: boolean },
   ): Promise<boolean>;
   /**
-   * 等待插件状态机静置（无在飞/排队的 recompute，也无管理动作的挂起段）。register 与 enable 在已有重算或管理动作的拆卸在途时
-   * 排队早退，需要"尘埃落定后再观察"的调用方在变更后 await 本方法。
-   * 不得在插件 apply、onDrain / onDispose 以及交给 follow / registrar / track 的清理里等待本方法：它所等的重算或管理动作若正等着
-   * 这个回调返回即互等，重算等它激活的 apply 一直等到它返回，拆卸等回调（含被拆的 apply）同样一直等。
-   */
-  idle(): Promise<void>;
-  /**
-   * 插件状态可能变了时调用 fn：每轮重算收敛后一次（停机那一轮不通知），只登记了禁用条目、不必重算时也调一次；回调里重读
-   * getStatus，可以 await idle()。
-   * 规则同选择层的 watch：登记时不调；下一个微任务调，期间的多次合并成一次；已退订的、订阅方已开始关闭的不调；
+   * 插件状态可能变了时调用 fn，含义是「请重读 getStatus」，至少调一次：一条登记被接受、一个管理动作改了登记的状态、
+   * 服务变更、一次初始化落定、一次激活关完之后都通知；停机开始之后不通知。回调里再做这些事（重启或改配置一个没停用的
+   * 插件、其余改了登记状态的管理动作、发布或撤回服务条目）会再通知一次，每次通知都做就停不下来。通知到的时候，那一刻
+   * 条件成立的登记都已在初始化中：读到没有 `activating` 的条目，就是条件成立的都起来过了；上一次激活还在关的登记那一刻
+   * 条件没成立，它关完之后自己再起。
+   * 规则同选择层的 watch：登记时不调；通知后的下一个微任务调，期间的多次合并成一次；已退订的、订阅方已开始关闭的不调；
    * 抛错与拒绝只记在订阅方名下。返回退订，随订阅方的激活撤回
    */
   watch(fn: () => void | Promise<void>): () => void;

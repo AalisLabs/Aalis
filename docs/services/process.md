@@ -129,7 +129,6 @@ class RemoteProcessService implements ProcessService {
 
 export default definePlugin({
   name: '@aalis/plugin-process-remote',
-  provides: [processService],
   uses: { provide, storage },
   apply({ provide, storage }) {
     const svc = new RemoteProcessService();

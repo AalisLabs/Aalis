@@ -12,7 +12,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-websearch-serper',
-  provides: [webSearch],
   uses: {
     tools: optional(tools),
     logger,

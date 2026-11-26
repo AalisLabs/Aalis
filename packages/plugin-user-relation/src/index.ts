@@ -655,7 +655,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'memory',
   configSchema,
-  provides: [userRelation],
   uses,
   apply: start,
 });

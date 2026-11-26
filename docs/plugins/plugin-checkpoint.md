@@ -13,7 +13,6 @@
 ```ts
 definePlugin({
   name: '@aalis/plugin-checkpoint',
-  provides: [checkpoint],
   subsystem: 'scheduler',
   uses: {
     storage,

@@ -53,7 +53,6 @@ async function start(toolGroups: unknown, port?: number) {
     toolGroups,
     allowRestricted: false,
   });
-  await app.plugins.idle();
   const entry = app.plugins.getPlugin(mcpServer.name);
   return { port: listenPort, errors, infos, state: entry?.state, error: entry?.error };
 }

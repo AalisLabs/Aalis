@@ -227,7 +227,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'tools',
   configSchema,
-  provides: [webSearch],
   uses,
   apply(caps) {
     registerSerper(caps);

@@ -101,7 +101,9 @@ export const doctor = defineService<DoctorService, BoundDoctor>('doctor', port =
 export { failureText } from './failure.js';
 export {
   describeUnmet,
-  type PluginSnapshot,
+  liveSeats,
+  type ServicesBySeat,
+  servicesBySeat,
   type UnmetDependencies,
   type UnmetRoot,
   type UnmetService,

@@ -4,6 +4,7 @@ import { App, definePlugin, type Logger, lifecycle, provide, services } from '..
 import eventsPlugin, { Bus } from '../../packages/plugin-events/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createActivationFixture } from '../helpers/activation.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // events 门面随插件激活的登记与撤回，以及提供者不在、重启、换人时的行为：经真实 App + plugin-events 驱动。
@@ -49,8 +50,7 @@ describe('监听器归登记它的那次激活', () => {
   it('on 登记的监听器收到 emit；插件卸载后撤回，兄弟插件的不动', async () => {
     const app = await withHubs();
     const trail: string[] = [];
-    await app.pluginAll([listener('a', trail), listener('b', trail)].map(definition => ({ definition })));
-    await app.plugins.idle();
+    await Promise.all([listener('a', trail), listener('b', trail)].map(definition => app.plugin(definition)));
     const host = app.bind({ events });
     await host.events.use.emit('zz:named', '1');
     expect(trail).toEqual(['a:1', 'b:1']);
@@ -82,8 +82,7 @@ describe('监听器归登记它的那次激活', () => {
     const shared = () => void calls++;
     const sharing = (name: string) =>
       definePlugin({ name, uses: { events }, apply: ({ events }) => void events.use.on('zz:plain', shared) });
-    await app.pluginAll([{ definition: sharing('l') }, { definition: sharing('r') }]);
-    await app.plugins.idle();
+    await Promise.all([app.plugin(sharing('l')), app.plugin(sharing('r'))]);
     const host = app.bind({ events });
     await host.events.use.emit('zz:plain');
     expect(calls).toBe(2);
@@ -150,7 +149,6 @@ describe('监听器归登记它的那次激活', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('late');
     let hits = 0;
     const off = facade.on('zz:plain', () => void hits++);
@@ -180,7 +178,6 @@ describe('没有提供者', () => {
     host.events.use.on('zz:named', name => void got.push(name));
     await host.events.use.emit('zz:named', 'early');
     await app.plugin(eventsPlugin);
-    await app.plugins.idle();
     await host.events.use.emit('zz:named', 'late');
     expect(got).toEqual(['late']);
   });
@@ -199,7 +196,7 @@ describe('监听器抛错', () => {
     const app = await withHubs(logger);
     const trail: string[] = [];
     const boom = new Error('boom');
-    await app.pluginAll(
+    await Promise.all(
       [
         definePlugin({
           name: 'thrower',
@@ -210,9 +207,8 @@ describe('监听器抛错', () => {
             }),
         }),
         listener('after', trail),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
     await expect(app.bind({ events }).events.use.emit('zz:named', 'x')).resolves.toBeUndefined();
     expect(trail).toEqual(['after:x']);
     expect(warns).toEqual([['事件 "zz:named" 的监听器抛错（已隔离，来自 thrower）:', boom]]);
@@ -226,14 +222,13 @@ describe('提供者重启', () => {
     const app = await withHubs();
     const host = app.bind({ events });
     host.events.use.on('zz:named', name => void trail.push(`root:${name}`));
-    await app.pluginAll([listener('a', trail, applied), listener('b', trail, applied)].map(d => ({ definition: d })));
-    await app.plugins.idle();
+    await Promise.all([listener('a', trail, applied), listener('b', trail, applied)].map(d => app.plugin(d)));
     await host.events.use.emit('zz:named', '1');
     expect(trail).toEqual(['root:1', 'a:1', 'b:1']);
 
     expect(await app.plugins.bounce('@aalis/plugin-events')).toBe(true);
-    await app.plugins.idle();
-    expect(applied, '两个 required 依赖方都随提供者重启').toEqual(['a', 'b', 'a', 'b']);
+    await pluginsSettled(app);
+    expect([...applied].sort(), '两个 required 依赖方都随提供者重启').toEqual(['a', 'a', 'b', 'b']);
     trail.length = 0;
     await host.events.use.emit('zz:named', '2');
     expect(trail, '各收到一次：旧登记没有留在新总线上').toEqual(['root:2', 'a:2', 'b:2']);
@@ -246,10 +241,9 @@ describe('第二个提供者以更高优先级上线', () => {
     const applied: string[] = [];
     const facades = new Map<string, Events>();
     const app = await withHubs();
-    await app.pluginAll(
-      [listener('a', trail, applied, facades), listener('b', trail, applied, facades)].map(d => ({ definition: d })),
+    await Promise.all(
+      [listener('a', trail, applied, facades), listener('b', trail, applied, facades)].map(d => app.plugin(d)),
     );
-    await app.plugins.idle();
     // a 在 b 之后再登记一条：按位次排，a 的两条都在 b 之前
     facades.get('a')?.on('zz:named', name => void trail.push(`a2:${name}`));
     const host = app.bind({ events, services });
@@ -261,13 +255,12 @@ describe('第二个提供者以更高优先级上线', () => {
       definePlugin({
         name: 'alt-events',
         uses: { provide },
-        provides: [events],
         apply: ({ provide }) => void provide.use(events, alt, { priority: 10 }),
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(host.services.use.get(events), '胜者已换成新总线').toBe(alt);
-    expect(applied, '依赖方没有重启').toEqual(['a', 'b']);
+    expect([...applied].sort(), '依赖方没有重启').toEqual(['a', 'b']);
     trail.length = 0;
     await host.events.use.emit('zz:named', '2');
     expect(trail, '新总线上次序相同，各收到一次').toEqual(['a:2', 'a2:2', 'b:2']);
@@ -277,7 +270,6 @@ describe('第二个提供者以更高优先级上线', () => {
     const app = await withHubs();
     const trail: string[] = [];
     await app.plugin(listener('a', trail));
-    await app.plugins.idle();
     const host = app.bind({ events, provide });
     host.provide.use(events, new Bus(), { priority: 10, entryId: 'root/alt-events' });
     await host.events.use.emit('zz:named', 'same-tick');

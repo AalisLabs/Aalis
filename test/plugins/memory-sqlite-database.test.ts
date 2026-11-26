@@ -67,7 +67,6 @@ async function activate(): Promise<{ app: App; mem: SQLiteMemoryService }> {
     resolveLocalPath: async () => join(dir, 'aalis.db'),
   } as unknown as StorageService);
   await app.plugins.register(memorySqlite, {});
-  await app.plugins.idle();
   const mem = app.bind({ services }).services.use.get(memory);
   expect(mem).toBeInstanceOf(SQLiteMemoryService);
   return { app, mem: mem as SQLiteMemoryService };

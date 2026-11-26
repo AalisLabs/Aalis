@@ -101,7 +101,6 @@ export async function participantsApp({
     await app.plugin(plugin, {});
   }
   await app.plugin(surfacesPlugin(out));
-  await app.plugins.idle();
   const { chat, webui: webuiSurface } = out;
   if (!chat || !webuiSurface) throw new Error('审批面没登记上');
   for (const id of rooms) await recordRoom(host.events.use, id);

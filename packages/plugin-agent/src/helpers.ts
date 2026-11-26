@@ -216,7 +216,7 @@ export function isSameMessage(a: Message, b: Message): boolean {
  *
  * @param available 当前满足所需能力的 entry contextId 列表（`<包名>/<模型名>`）
  * @param wanted    配置解析出的 ref；未配置则为空
- * @param erroredProviders 激活失败（error 态）且声明提供 llm 的插件实例名，用于在「一个模型都没有」时点名病因
+ * @param erroredProviders 激活失败（error 态）且包清单声明提供 llm 的插件实例名，用于在「一个模型都没有」时点名病因
  */
 export function describeLLMFailure(
   available: readonly string[],

@@ -14,8 +14,6 @@ interface Store {
   save(data: string): void;
 }
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-
 function capturingApp(): { app: App; warnings: string[] } {
   const warnings: string[] = [];
   const logger: Logger = {
@@ -34,15 +32,15 @@ function capturingApp(): { app: App; warnings: string[] } {
 }
 
 /**
- * 停机并限时等它落定。afterFreeze 在 stop() 返回的那一刻跑：停机闸已冻、关停计划已排好，计划还没开始执行；
+ * 停机并限时等它落定。afterStop 在 stop() 返回的那一刻跑：已进入停机态（管理动作一律被拒）、停机计划已排好；
  * 它返回的 Promise 也一并等。
  */
-async function stopWithin(app: App, afterFreeze?: () => unknown, ms = 2000): Promise<'ok' | 'hung'> {
+async function stopWithin(app: App, afterStop: () => unknown): Promise<'ok' | 'hung'> {
   const stopping = app.stop();
-  const during = afterFreeze?.();
+  const during = afterStop();
   return Promise.race([
     Promise.all([stopping, during]).then(() => 'ok' as const),
-    new Promise<'hung'>(r => setTimeout(() => r('hung'), ms)),
+    new Promise<'hung'>(r => setTimeout(() => r('hung'), 2000)),
   ]);
 }
 
@@ -58,7 +56,6 @@ async function storeAndWriter(
     definePlugin({
       name: 'store',
       uses: { provide, lifecycle },
-      provides: [store],
       apply({ provide, lifecycle }) {
         let closed = false;
         provide.use(store, {
@@ -87,7 +84,6 @@ async function storeAndWriter(
       },
     }),
   );
-  await app.plugins.idle();
   expect(app.plugins.getPlugin('store')?.state).toBe('active');
   expect(app.plugins.getPlugin('writer')?.state).toBe('active');
   return { saved, log, store };
@@ -128,7 +124,6 @@ describe('停机已开始、关停计划执行之前', () => {
       definePlugin({
         name: 'store',
         uses: { provide, lifecycle },
-        provides: [store],
         apply({ provide, lifecycle }) {
           const my = ++gen;
           let closed = false;
@@ -157,7 +152,6 @@ describe('停机已开始、关停计划执行之前', () => {
         },
       }),
     );
-    await app.plugins.idle();
     let bounced: boolean | undefined;
     const during = async () => {
       bounced = await app.plugins.bounce('store');
@@ -165,7 +159,7 @@ describe('停机已开始、关停计划执行之前', () => {
     expect(await stopWithin(app, during)).toBe('ok');
     expect(bounced).toBe(false);
     expect(
-      warnings.some(x => x.startsWith('debug:') && x.includes('bounce: 插件 "store" 处于停机终态')),
+      warnings.some(x => x.startsWith('debug:') && x.includes('bounce: 插件 "store" 处于停机态')),
       warnings.join(' | '),
     ).toBe(true);
     expect(gen).toBe(1);
@@ -181,7 +175,6 @@ describe('停机已开始、关停计划执行之前', () => {
   it('register：返回 false，apply 不执行', async () => {
     const { app, warnings } = capturingApp();
     await app.plugin(definePlugin({ name: 'p', apply() {} }));
-    await app.plugins.idle();
     let accepted: boolean | undefined;
     let apply = 0;
     const during = async () => {
@@ -225,11 +218,10 @@ describe('停机已开始、关停计划执行之前', () => {
   });
 });
 
-describe('停机中 unload 快路径', () => {
-  it('stopAll 进行中外部 await unload 再放 drainHold：交接仍在、unload 立即 false', async () => {
-    // retireBatch 先把条目标 disposed。若 unload 先 join #closing，会与仍持 hold 的
-    // 消费者 drain 互等。shuttingDown 快路径须在
-    // disposed-join 之前，立即 false；beginShutdown 已把整棵树冻进计划，不再发起 disposeAsync。
+describe('停机中的 unload', () => {
+  it('停机进行中外部 await unload、之后才放开消费者的收尾：消费者 onDrain 仍调得到提供者、unload 立即 false', async () => {
+    // 停机一开始就把 store 的状态写成 disposed。这时的 unload 若照「已有卸载在途」去等它关完，要到停机计划关完它才回来
+    // （清理回调里 await 它的话就与停机计划互等）：停机中的管理动作先判停机、立即返回 false，清理由停机计划负责。
     const { app } = capturingApp();
     const hold = deferred();
     const entered = deferred();
@@ -240,19 +232,27 @@ describe('停机中 unload 快路径', () => {
       })
     ).saved;
 
-    const stopping = app.stop();
-    await entered.promise;
-    expect(app.plugins.getPlugin('store')?.state, 'retireBatch 在 closeActivations 之前就把条目标 disposed').toBe(
-      'disposed',
-    );
+    let state: string | undefined;
+    let unloaded: boolean | 'still waiting' | undefined;
+    const outcome = await stopWithin(app, async () => {
+      await entered.promise;
+      state = app.plugins.getPlugin('store')?.state;
+      try {
+        // 消费者的收尾还卡着：unload 若去等进行中的关闭就回不来，与一轮宏任务比快
+        unloaded = await Promise.race([
+          app.plugins.unload('store'),
+          new Promise<'still waiting'>(resolve => setImmediate(() => resolve('still waiting'))),
+        ]);
+      } finally {
+        hold.resolve();
+      }
+    });
 
-    const t0 = Date.now();
-    const unloaded = await app.plugins.unload('store');
-    const unloadMs = Date.now() - t0;
-    hold.resolve();
-    const outcome = await Promise.race([stopping.then(() => 'ok' as const), sleep(4000).then(() => 'hung' as const)]);
-
-    expect({ outcome, unloaded, saved }).toEqual({ outcome: 'ok', unloaded: false, saved: ['writer:last'] });
-    expect(unloadMs, `unload 应立即返回，实际 ${unloadMs}ms`).toBeLessThan(400);
+    expect({ state, outcome, unloaded, saved }).toEqual({
+      state: 'disposed',
+      outcome: 'ok',
+      unloaded: false,
+      saved: ['writer:last'],
+    });
   });
 });

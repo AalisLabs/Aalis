@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 插件状态机写入点定格：entry.state / entry.activation 的赋值是并发协调的
-// 承重面（先写终态、CAS 接管、activation 闸全部以它们为判据），写入点每多
+// 插件状态机写入处数的固定期望值：entry.state / entry.activation 的赋值是并发协调所依赖的
+// 状态（管理动作的写入在后、以它为准，同一个 id 旧的关完才起新的，都以它们为判据），写入点每多
 // 一处就多一个可能漏抄约定的竞态源。
 //
 // 拆卸一律走 retireBatch（plugin-activation.ts），不许手写三步。
@@ -25,9 +25,8 @@ const FROZEN: Record<string, { state: number; activation: number }> = {
   // retireBatch 写一次终态、清一次激活引用；
   // activatePlugin 写 activating / active 两个状态，挂一次激活。
   'orchestration/plugin-activation.ts': { state: 3, activation: 2 },
-  // enable：把 disabled/error 拉回 pending，随后交给 recompute 激活
+  // enable：把 disabled/error 拉回 pending，随后交给评估激活
   'orchestration/plugin.ts': { state: 1, activation: 0 },
-  'orchestration/plugin-topology.ts': { state: 0, activation: 0 },
 };
 
 function countWrites(content: string): { state: number; activation: number } {

@@ -125,7 +125,6 @@ async function groupsOf(definition: PluginDefinition, config: Record<string, unk
   await app.plugin(cronEnginePlugin, {});
   await around.before?.(app);
   await app.plugin(definition, config);
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(definition.name)?.state).toBe('active');
   await around.after?.(app);
   return registry.getGroups().filter(group => group.pluginName === definition.name);

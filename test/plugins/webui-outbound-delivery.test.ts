@@ -70,14 +70,10 @@ async function startWebui(opts: StartOptions = {}) {
     const describe = opts.describe;
     host.provide.use(media, { describeImage: describe, describeVideo: describe } as never);
   }
-  await app.pluginAll([
-    {
-      definition: webuiServer,
-      config: { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: token },
-    },
-    ...(opts.noArchive ? [] : [{ definition: messageArchive, config: { debugLogs: false } }]),
+  await Promise.all([
+    app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: token }),
+    ...(opts.noArchive ? [] : [app.plugin(messageArchive, { debugLogs: false })]),
   ]);
-  await app.plugins.idle();
   const delivered: OutgoingMessage[] = [];
   app.bind({ events }).events.use.on('outbound:delivered', message => {
     delivered.push(message);

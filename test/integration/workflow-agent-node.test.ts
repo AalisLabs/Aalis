@@ -22,6 +22,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排的 agent 节点经网关送达（真的网关、流控与 agent，模型是能阻塞某一次调用的替身）：节点的指令在目标会话里排在在跑的一轮之后
@@ -58,7 +59,7 @@ async function boot() {
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   await app.plugin(flowControlPlugin, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const plugin of [gatewayPlugin, agentPlugin, flowControlPlugin]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');
   }
@@ -119,7 +120,7 @@ describe('编排的 agent 节点经网关送达', () => {
     const s = await boot();
     await s.app.plugin(cronEnginePlugin, {});
     await s.app.plugin(workflowPlugin, {});
-    await s.app.plugins.idle();
+    await pluginsSettled(s.app);
     const { tools: registry, workflow: service } = s.app.bind({ tools, workflow });
     await service.use.defineWorkflow(nodeTo('zz-caller'), { persist: false });
     // 没装权限插件：放行这一次调用（只看接线，不看权限）

@@ -107,7 +107,6 @@ async function boot(config: Record<string, unknown>) {
   host.provide.use(commands, registry);
   await app.plugin(memoryInMemory);
   await app.plugin(userRelationPlugin, config);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error(`关系图插件没有激活：${app.plugins.getPlugin(userRelationPlugin.name)?.error}`);
   return { app, host, calls, registry, warns, store: new RelationStore(host.memory.use) };

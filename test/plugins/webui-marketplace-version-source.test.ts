@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
-import type { Logger } from '../../packages/core/src/index.js';
+import type { Logger, PluginManagerService, ServiceInfo, ServiceSelection } from '../../packages/core/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
@@ -52,6 +52,12 @@ const PACKUMENTS: Record<string, unknown> = {
   [`${SEARCH}/zz-plugin-a/latest`]: { name: 'zz-plugin-a', version: '9.9.9' },
 };
 
+/** 本地已装的包：包名、版本、类型关键词与包清单声明提供的服务 */
+const LOCAL = [
+  ['zz-plugin-a', '1.0.0', 'aalis-plugin', ['zz-local']],
+  ['@zz/api-b', '0.1.0', 'aalis-api', []],
+] as const;
+
 let project: string;
 let requested: string[];
 
@@ -63,10 +69,7 @@ beforeEach(() => {
     JSON.stringify({ dependencies: { 'zz-plugin-a': '^1.0.0', '@zz/api-b': '^0.1.0' } }),
   );
   // zz-plugin-a 本地这版只提供 zz-local；安装源上的新版另提供 zz-vec
-  for (const [name, version, keyword, provides] of [
-    ['zz-plugin-a', '1.0.0', 'aalis-plugin', ['zz-local']],
-    ['@zz/api-b', '0.1.0', 'aalis-api', []],
-  ] as const) {
+  for (const [name, version, keyword, provides] of LOCAL) {
     mkdirSync(join(project, 'node_modules', name), { recursive: true });
     writeFileSync(
       join(project, 'node_modules', name, 'package.json'),
@@ -90,10 +93,15 @@ afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-/** `local`：本地扫描出的包名（检索源不可达时的降级列表从这里取） */
+/**
+ * `local`：本地扫描出的包名（检索源不可达时的降级列表从这里取），声明的服务取 LOCAL 里的；`plugins`：已加载的插件；
+ * `inspect`：服务登记的元数据，按解析顺序排
+ */
 function mount(
   packageManager: Pick<PackageManagerService, 'registry' | 'serviceDependents'> | undefined,
   local: string[] = [],
+  plugins: ServiceSelection<PluginManagerService> = ref(),
+  inspect: (name: string) => ServiceInfo[] = () => [],
 ) {
   const warns: string[] = [];
   const logger: Logger = {
@@ -108,14 +116,14 @@ function mount(
     expressApp as never,
     {
       logger,
-      plugins: ref(),
-      services: { inspect: () => [] },
+      plugins,
+      services: { inspect },
       packageManager: fixedRef(packageManager as PackageManagerService | undefined),
       appDir: project,
     },
     () => (_req: unknown, _res: unknown, next: () => void) => next(),
     SEARCH,
-    () => new Map(local.map(name => [name, { deps: [], provides: [] }])),
+    () => new Map(local.map(name => [name, { deps: [], provides: [...(LOCAL.find(([n]) => n === name)?.[3] ?? [])] }])),
     () => {},
   );
   const get = (path: string, query: Record<string, string> = {}) => invoke(`GET ${path}`, { query });
@@ -162,6 +170,129 @@ describe('市场的版本来源与安装源一致', () => {
     expect(graph.upstream.children.map(c => c.name)).toEqual(['@aalis/zz-dep']);
     expect(graph.services.provides).toEqual(['zz-svc']);
     expect(requested).toContain(`${INSTALL}/zz-plugin-remote`);
+  });
+
+  it('依赖图里已加载的插件：提供的服务取本地包清单声明的，要用的服务取它的 required', async () => {
+    const status = [
+      {
+        name: 'zz-plugin-a',
+        instanceId: 'zz-plugin-a',
+        state: 'disabled',
+        uses: [
+          { key: 'db', service: 'zz-db', kind: 'required' },
+          { key: 'eye', service: 'zz-eye', kind: 'optional' },
+        ],
+      },
+    ];
+    const { get } = mount(installSource, ['zz-plugin-a'], fixedRef({ getStatus: () => status } as never));
+    const graph = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body as {
+      upstream: { services?: { provides: string[]; requires: string[] } };
+      services: { required: Array<{ service: string; providedBy: unknown }>; provides: string[] };
+    };
+    expect(graph.upstream.services).toEqual({ provides: ['zz-local'], requires: ['zz-db'] });
+    expect(graph.services).toEqual({ required: [{ service: 'zz-db', providedBy: null }], provides: ['zz-local'] });
+  });
+
+  it('依赖图里要用的服务由谁提供按选中那一条的登记方认：插件登记的写它的实例 id，宿主的根登记的写「宿主」', async () => {
+    const status = [
+      {
+        name: 'zz-plugin-a',
+        instanceId: 'zz-plugin-a',
+        state: 'active',
+        uses: [
+          { key: 'model', service: 'zz-model', kind: 'required' },
+          { key: 'store', service: 'zz-store', kind: 'required' },
+        ],
+      },
+      { name: 'zz-models', instanceId: 'zz-models', state: 'active', uses: [] },
+      { name: 'zz-other', instanceId: 'zz-other', state: 'active', uses: [] },
+    ];
+    const entry = (contextId: string, seat: string, selected: boolean): ServiceInfo => ({
+      contextId,
+      seat,
+      priority: 0,
+      exclusive: false,
+      selected,
+    });
+    // 一个插件每个模型登记一条，条目 id 是「实例/模型」；宿主的根用自己的条目 id 登记
+    const registered: Record<string, ServiceInfo[]> = {
+      'zz-model': [entry('zz-models/large', 'zz-models', true), entry('zz-other/small', 'zz-other', false)],
+      'zz-store': [entry('zz-store-entry', '', true)],
+    };
+    const { get } = mount(
+      installSource,
+      ['zz-plugin-a'],
+      fixedRef({ getStatus: () => status } as never),
+      name => registered[name] ?? [],
+    );
+    const graph = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body as {
+      services: { required: Array<{ service: string; providedBy: unknown }> };
+    };
+    expect(graph.services.required).toEqual([
+      { service: 'zz-model', providedBy: 'zz-models' },
+      { service: 'zz-store', providedBy: '宿主' },
+    ]);
+  });
+
+  it('依赖图里被拿下、条目还没撤回的提供者不点名：写在运行的那一家，没有就是没人提供', async () => {
+    const using = (service: string) => ({
+      name: 'zz-plugin-a',
+      instanceId: 'zz-plugin-a',
+      state: 'active',
+      uses: [{ key: 'model', service, kind: 'required' }],
+    });
+    const entry = (seat: string, selected: boolean): ServiceInfo => ({
+      contextId: seat,
+      seat,
+      priority: 0,
+      exclusive: false,
+      selected,
+    });
+    // 选中的那一家已停用（状态当场写成目标），它的条目要到关到撤回那一步才消失
+    const status = [
+      using('zz-model'),
+      { name: 'zz-models', instanceId: 'zz-models', state: 'disabled', uses: [] },
+      { name: 'zz-other', instanceId: 'zz-other', state: 'active', uses: [] },
+    ];
+    const required = async (registered: ServiceInfo[]) => {
+      const { get } = mount(
+        installSource,
+        ['zz-plugin-a'],
+        fixedRef({ getStatus: () => status } as never),
+        () => registered,
+      );
+      const graph = (await get('/api/marketplace/depgraph', { name: 'zz-plugin-a' })).body as {
+        services: { required: Array<{ service: string; providedBy: unknown }> };
+      };
+      return graph.services.required;
+    };
+    expect(await required([entry('zz-models', true), entry('zz-other', false)])).toEqual([
+      { service: 'zz-model', providedBy: 'zz-other' },
+    ]);
+    expect(await required([entry('zz-models', true)])).toEqual([{ service: 'zz-model', providedBy: null }]);
+  });
+
+  it('依赖图里没装的包：向安装源取清单期间才上线的提供者照样点名（插件状态与服务登记读在同一刻）', async () => {
+    const status = [{ name: 'zz-models', instanceId: 'zz-models', state: 'disabled', uses: [] }];
+    let registered: ServiceInfo[] = [];
+    vi.mocked(globalThis.fetch).mockImplementationOnce(async () => {
+      status[0]!.state = 'active';
+      registered = [{ contextId: 'zz-models', seat: 'zz-models', priority: 0, exclusive: false, selected: true }];
+      return json({
+        'dist-tags': { latest: '1.0.0' },
+        versions: { '1.0.0': { aalis: { service: { required: ['zz-model'] } } } },
+      });
+    });
+    const { get } = mount(
+      installSource,
+      [],
+      fixedRef({ getStatus: () => status.map(entry => ({ ...entry })) } as never),
+      () => registered,
+    );
+    const graph = (await get('/api/marketplace/depgraph', { name: 'zz-remote' })).body as {
+      services: { required: Array<{ service: string; providedBy: unknown }> };
+    };
+    expect(graph.services.required).toEqual([{ service: 'zz-model', providedBy: 'zz-models' }]);
   });
 
   it('检索结果按搜索词在包名、描述、关键词与提供的服务上本地过滤', async () => {

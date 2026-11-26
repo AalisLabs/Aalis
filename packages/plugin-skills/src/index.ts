@@ -287,7 +287,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'skills',
   configSchema,
-  provides: [skills],
   uses,
   apply: run,
 });

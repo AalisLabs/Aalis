@@ -58,7 +58,6 @@ afterEach(async () => {
 /** 接管这个房间的 OneBot 适配器（只用来认房间，发送不经它） */
 const adapterPlugin = definePlugin({
   name: 'zz-delivery-adapter',
-  provides: [platform],
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(platform, {
@@ -90,7 +89,6 @@ async function setup() {
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(i18nPlugin);
-  await app.plugins.idle();
   for (const plugin of [sessionServerPlugin, i18nPlugin]) {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);

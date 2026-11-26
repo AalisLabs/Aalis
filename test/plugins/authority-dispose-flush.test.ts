@@ -8,6 +8,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { mkConfig, silentLogger } from '../fixtures/authority.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // users.json 落盘：save() 只把写挂到 saveChain 上就同步返回。拆卸路径必须 await flushed()，
 // 否则停机退出与 bounce 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDrain 里
@@ -183,7 +184,6 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     const host = app.bind({ provide, authority });
     host.provide.use(storage, pluginSlowStorage(done));
     await app.plugin(authorityPlugin, {});
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(authorityPlugin.name)?.state).toBe('active');
 
     if (!host.authority.present) throw new Error('authority 未发布');
@@ -212,7 +212,6 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     } as unknown as StorageService;
     const storagePlugin = definePlugin({
       name: 'test-storage',
-      provides: [storage],
       uses: { provide, authority: optional(authority) },
       apply(caps) {
         caps.provide.use(storage, store);
@@ -224,7 +223,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     const host = app.bind({ authority: optional(authority) });
     await app.plugin(authorityPlugin, {});
     await app.plugin(storagePlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await new Promise(resolve => setTimeout(resolve, 0)); // 首次读取落定，之后的改动才写盘
     host.authority.use.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
 
@@ -244,7 +243,6 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-late-change',
-        provides: [approvals],
         uses: { provide, lifecycle, authority: optional(authority) },
         apply(caps) {
           caps.provide.use(approvals, {} as never);
@@ -256,7 +254,6 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
       }),
     );
     await app.plugin(authorityPlugin, {});
-    await app.plugins.idle();
     await new Promise(resolve => setTimeout(resolve, 0)); // 首次读取落定，之后的改动才写盘
 
     await app.stop();

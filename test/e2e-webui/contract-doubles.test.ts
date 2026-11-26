@@ -20,6 +20,7 @@ import {
   webuiStack,
 } from '../fixtures/webui-e2e.js';
 import { waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 契约中立的端到端：检查点、待办与压缩由一个测试插件提供（不装第一方的检查点、待办与摘要插件），审批由一个不是授权插件的
@@ -67,7 +68,6 @@ function doubles() {
   };
   const plugin = definePlugin({
     name: 'zz-e2e-doubles',
-    provides: [checkpoint, todoList, compression],
     uses: { provide, events },
     apply({ provide, events }) {
       bus.current = events.use;
@@ -147,7 +147,6 @@ function backgroundDouble() {
   const bus: { current?: Pick<Events, 'emit'> } = {};
   const plugin = definePlugin({
     name: 'zz-e2e-background-tasks',
-    provides: [backgroundTasks],
     uses: { provide, events },
     apply({ provide, events }) {
       bus.current = events.use;
@@ -193,7 +192,7 @@ async function startDoubles() {
     cleanups,
   });
   app.bind({ services }).services.use.prefer(backgroundTasks, background.plugin.name);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   return {
     origin: `http://127.0.0.1:${port}`,

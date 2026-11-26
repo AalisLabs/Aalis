@@ -98,7 +98,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'core',
   configSchema,
-  provides: [commandsService],
   uses,
   apply: registerCommands,
 });
@@ -150,7 +149,7 @@ function registerCommands({
   // - 通常指向没有适配器接收的 internal 虚拟会话，结果写日志而不回发，避免发到虚空。
 
   /**
-   * 回到消息所在的会话。文字对象交给网关按这个会话的语言渲染，content 写原文。required 依赖在调度收敛前可能短暂缺席，
+   * 回到消息所在的会话。文字对象交给网关按这个会话的语言渲染，content 写原文。required 依赖丢失后、本插件被拿下之前可能短暂缺席，
    * 故保留事件兜底（发出原文）
    */
   async function reply(message: IncomingMessage, result: string | TextRef): Promise<void> {

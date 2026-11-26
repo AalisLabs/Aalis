@@ -13,7 +13,6 @@
 ```ts
 export default definePlugin({
   name: '@aalis/plugin-flow-control',
-  provides: [flowControl],
   uses: {
     logger,
     events,

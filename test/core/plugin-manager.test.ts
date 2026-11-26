@@ -11,6 +11,7 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // activating 窗口里的管理动作（unload / disable / bounce / updateConfig 撞上在飞 apply）
 // 由 admin-during-activation.test.ts 守；本文件钉调度稳态路径。
@@ -57,7 +58,6 @@ describe('App plugin lifecycle', () => {
   it('register → activate → unload 走完生命周期', async () => {
     const { app, state } = makeApp();
     await app.plugin(makePlugin('p1', state));
-    await app.plugins.idle();
     expect(state.applied).toEqual(['p1']);
     expect(app.plugins.getPlugin('p1')?.state).toBe('active');
 
@@ -79,7 +79,6 @@ describe('App plugin lifecycle', () => {
     });
     const provider = definePlugin({
       name: 'provider',
-      provides: [mysvc],
       uses: { provide },
       apply({ provide }) {
         provide.use(mysvc, { ok: true });
@@ -88,12 +87,11 @@ describe('App plugin lifecycle', () => {
     });
 
     await app.plugin(dependent);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
     expect(state.applied).not.toContain('consumer');
 
     await app.plugin(provider);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     expect(state.applied).toContain('consumer');
   });
@@ -101,7 +99,6 @@ describe('App plugin lifecycle', () => {
   it('禁用 active 插件 → dispose 副作用 + state 转为 disabled', async () => {
     const { app, state } = makeApp();
     await app.plugin(makePlugin('p', state));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
 
     await app.plugins.disable('p');
@@ -109,7 +106,6 @@ describe('App plugin lifecycle', () => {
     expect(state.disposed).toContain('p');
 
     await app.plugins.enable('p');
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
   });
 
@@ -123,7 +119,6 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('boom');
     expect(entry?.state).toBe('error');
     expect(entry?.error).toContain('boom-detail');
@@ -145,7 +140,6 @@ describe('App plugin lifecycle', () => {
     await app.plugin(reusable);
     await app.plugins.register(reusable, {}, 'multi:one');
     await app.plugins.register(reusable, {}, 'multi:two');
-    await app.plugins.idle();
     expect(state.applied).toContain('multi');
     expect(state.applied).toContain('multi:one');
     expect(state.applied).toContain('multi:two');
@@ -163,7 +157,6 @@ describe('App plugin lifecycle', () => {
     const { app, state } = makeApp();
     const solo = makePlugin('solo', state);
     await app.plugin(solo);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('solo')?.state).toBe('active');
     await app.plugins.register(solo, {}, 'solo:extra');
     expect(app.plugins.getPlugin('solo:extra')).toBeUndefined();
@@ -177,25 +170,10 @@ describe('App plugin lifecycle', () => {
     expect(await app.plugins.register(multi, {}, 'multi:')).toBe(false);
     expect(await app.plugins.register(makePlugin('victim', state), {})).toBe(true);
     expect(await app.plugins.register(multi, {}, 'multi:x')).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getStatus().map(s => [s.instanceId, s.name])).toEqual([
       ['victim', 'victim'],
       ['multi:x', 'multi'],
     ]);
-  });
-
-  it('provides 声明与实际注册不符 → state=error', async () => {
-    const { app } = makeApp();
-    const missing = defineService<unknown>('pm-nonexistent-svc');
-    await app.plugin(
-      definePlugin({
-        name: 'liar',
-        provides: [missing],
-        apply() {},
-      }),
-    );
-    await app.plugins.idle();
-    expect(app.plugins.getPlugin('liar')?.state).toBe('error');
   });
 
   it('optional 依赖不级联 bounce：下游每次查询拿到当前提供者', async () => {
@@ -206,7 +184,6 @@ describe('App plugin lifecycle', () => {
     await app.plugin(
       definePlugin({
         name: 'svc-provider',
-        provides: [mysvc],
         uses: { provide, config },
         apply({ provide, config }) {
           const tag = typeof config.use.tag === 'string' ? config.use.tag : 'v1';
@@ -229,12 +206,11 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('svc-consumer')?.state).toBe('active');
     expect(svc.use.tag).toBe('v1');
 
     await app.plugins.updateConfig('svc-provider', { tag: 'v2' });
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect(eventsLog).not.toContain('consumer:dispose');
     expect(svc.use.tag).toBe('v2');
@@ -256,12 +232,10 @@ describe('App plugin lifecycle', () => {
       }),
       { v: 1 },
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('rcfg')?.state).toBe('active');
     expect(log).toEqual([{ v: 1 }]);
 
     await app.plugins.updateConfig('rcfg', { v: 2 });
-    await app.plugins.idle();
     expect(log).toContainEqual({ disposed: true });
     expect(log).toContainEqual({ v: 2 });
   });
@@ -272,7 +246,6 @@ describe('App plugin lifecycle', () => {
     await app.plugin(
       definePlugin({
         name: 'svc-A',
-        provides: [serviceA],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(serviceA, { ping: () => 'pong' });
@@ -293,7 +266,6 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('cons-B')?.state).toBe('active');
 
     await app.stop();
@@ -301,13 +273,12 @@ describe('App plugin lifecycle', () => {
     expect(await app.plugins.bounce('svc-A'), '停机后拒绝重建').toBe(false);
   });
 
-  it('停机：关机标志屏蔽服务变更引起的重算', async () => {
+  it('停机：拆卸引起的服务变更不另拆消费者', async () => {
     const { app } = makeApp();
     const log: string[] = [];
     await app.plugin(
       definePlugin({
         name: 'p-svc',
-        provides: [shutdownSvc],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(shutdownSvc, {});
@@ -329,7 +300,6 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('c-svc')?.state).toBe('active');
 
     await app.stop();
@@ -354,7 +324,7 @@ describe('激活归因与级联', () => {
       }),
     );
     await app.plugin(makePlugin('victim', state));
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const victim = app.plugins.getPlugin('victim');
     expect(victim?.state).toBe('active');
@@ -366,7 +336,6 @@ describe('激活归因与级联', () => {
     await app.plugin(
       definePlugin({
         name: 'provider',
-        provides: [mysvc],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(mysvc, { ok: true });
@@ -389,21 +358,12 @@ describe('激活归因与级联', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
 
     await app.plugins.unload('provider');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
     expect(state.disposed).toContain('consumer');
-  });
-
-  it('激活过程中并发注册不丢失（recompute 排队）', async () => {
-    const { app, state } = makeApp();
-    await Promise.all([app.plugin(makePlugin('p1', state)), app.plugin(makePlugin('p2', state))]);
-    await app.plugins.idle();
-    expect(app.plugins.getPlugin('p1')?.state).toBe('active');
-    expect(app.plugins.getPlugin('p2')?.state).toBe('active');
   });
 });
 
@@ -431,10 +391,8 @@ describe('异步 dispose 编排（bounce/unload 等待落盘）', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('flusher')?.state).toBe('active');
     await app.plugins.bounce('flusher');
-    await app.plugins.idle();
     expect(timeline).toEqual(['apply(flushed=false)', 'flush-done', 'apply(flushed=true)']);
   });
 
@@ -454,7 +412,6 @@ describe('异步 dispose 编排（bounce/unload 等待落盘）', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('persister')?.state).toBe('active');
     await app.plugins.unload('persister');
     expect(persisted).toBe(true);

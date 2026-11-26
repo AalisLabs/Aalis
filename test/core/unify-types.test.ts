@@ -109,7 +109,6 @@ describe('uses → apply 的类型推导', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await app.plugin(plugin);
-    await app.plugins.idle();
     const status = app.plugins.getStatus().find(p => p.instanceId === 'typed');
     const kinds = (kind: 'required' | 'optional') => status?.uses.filter(u => u.kind === kind).map(u => u.service);
     // 登记时已写入依赖表；全部服务（含 provide / logger）都进同一激活闸。
@@ -134,7 +133,6 @@ describe('uses → apply 的类型推导', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await app.plugin(bare);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('bare')?.state).toBe('active');
     expect(app.plugins.getStatus().find(p => p.instanceId === 'bare')?.uses).toEqual([]);
   });
@@ -198,7 +196,7 @@ describe('定义对象的 name', () => {
   });
 });
 
-describe('定义对象的 uses / apply / provides', () => {
+describe('定义对象的 uses / apply', () => {
   const asDef = (value: unknown) => value as PluginDefinition;
   const apps: App[] = [];
   afterEach(async () => {
@@ -222,21 +220,6 @@ describe('定义对象的 uses / apply / provides', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     expect(await app.plugins.register(asDef({ name: 'no-apply' }))).toBe(false);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('no-apply')).toBeUndefined();
-  });
-
-  it('provides 非数组（空串、null、别的可遍历对象）：definePlugin 抛', () => {
-    for (const provides of ['', null, new Set()]) {
-      expect(() => definePlugin(asDef({ name: 'prov-shape', provides, apply() {} }))).toThrow(
-        '插件 "prov-shape" 的 provides 必须是数组',
-      );
-    }
-  });
-
-  it('provides 元素非描述符：文案含原值', () => {
-    expect(() => definePlugin(asDef({ name: 'prov-str', provides: ['zz-s5-kv'], apply() {} }))).toThrow(
-      '插件 "prov-str" 的 provides 含有不是描述符的元素（zz-s5-kv）',
-    );
   });
 });

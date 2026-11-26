@@ -16,6 +16,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // media 缺席时的图片兜底（agent 侧）：
@@ -82,7 +83,7 @@ async function loadStack(
     memoryTokenBudget: 1024,
     preferredModel: '',
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   return { app, agent: host.agent.use };
 }
 

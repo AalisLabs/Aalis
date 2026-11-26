@@ -42,7 +42,6 @@ export default definePlugin({
   name: '@aalis/plugin-gateway',
   displayName: t('displayName'),
   subsystem: 'core',
-  provides: [gateway],
   uses,
   apply: runGateway,
 });

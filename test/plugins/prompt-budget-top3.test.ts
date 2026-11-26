@@ -53,7 +53,6 @@ describe('prompt_budget_info 的 top3 与 advice', () => {
     provideEvents(app);
     await app.plugin(toolsPlugin, {});
     await app.plugin(promptBudget, {});
-    await app.plugins.idle();
     // 激活闸会把依赖不全的插件停在 pending 而不报错，那时工具不存在、事件也没人听——当场点名，
     // 免得后面的报错落在 registry.execute 上、指不出真正的原因
     for (const name of [toolsPlugin.name, promptBudget.name]) {

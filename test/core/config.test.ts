@@ -29,7 +29,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
     await app.plugin(nestedPlugin(seen), { server: { port: 9000 } });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('np')?.state).toBe('active');
     expect(seen.config).toEqual({ server: { port: 9000 } });
   });
@@ -50,7 +49,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
       }),
       payload,
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('mut')?.state).toBe('active');
     expect(payload).toEqual({
       server: { host: 'h', port: 9000 },
@@ -75,7 +73,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
       }),
       payload,
     );
-    await app.plugins.idle();
     payload.matrix[0][0] = 999;
     expect(payload.matrix).toEqual([[999, 2]]);
     expect(seen.config).toEqual({ matrix: [[1, 2, 3]] });
@@ -86,7 +83,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     const stamp = new Date('2021-01-01');
     const app = makeApp();
     await app.plugin(nestedPlugin(seen), { stamp });
-    await app.plugins.idle();
     expect(seen.config?.stamp).toBe(stamp);
     expect(seen.config?.stamp).toBeInstanceOf(Date);
   });
@@ -96,7 +92,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     const app = makeApp();
     // 对象字面量里的 __proto__ 是原型语法糖，只有 JSON.parse（配置文件）这类路径产出自有键
     await app.plugin(nestedPlugin(seen), JSON.parse('{"__proto__":{"polluted":"yes"}}'));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('np')?.state).toBe('active');
     expect(Object.getPrototypeOf(seen.config as object)).toBe(Object.prototype);
     expect((seen.config as Record<string, unknown>).polluted).toBeUndefined();
@@ -107,7 +102,6 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
     await app.plugin(nestedPlugin(seen), JSON.parse('{"constructor":{"polluted":1},"prototype":{"x":1},"ok":true}'));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('np')?.state).toBe('active');
     expect(seen.config?.ok).toBe(true);
     expect(Object.hasOwn(seen.config as object, 'constructor')).toBe(false);
@@ -137,11 +131,9 @@ describe('bounce / updateConfig 入参拷贝', () => {
         apply() {},
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const payload = { v: 2, nested: { k: 1 } };
     await app.plugins.updateConfig('p', payload);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     payload.v = 4;
     payload.nested.k = 99;
@@ -158,13 +150,11 @@ describe('bounce / updateConfig 入参拷贝', () => {
         apply() {},
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('mcp')?.state).toBe('active');
     await app.plugins.updateConfig('mcp', {
       extra: { token: 'secret' },
       servers: [{ id: 'a', enabled: true }],
     });
-    await app.plugins.idle();
     const current = app.plugins.getPlugin('mcp')?.config as {
       extra: { token: string };
       servers: Array<Record<string, unknown>>;
@@ -173,7 +163,6 @@ describe('bounce / updateConfig 入参拷贝', () => {
     servers[0] = { ...servers[0], enabled: false };
     const payload = { ...current, servers };
     await app.plugins.updateConfig('mcp', payload);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('mcp')?.state).toBe('active');
     current.extra.token = 'leaked';
     expect((app.plugins.getPlugin('mcp')?.config as { extra: { token: string } }).extra.token).toBe('secret');
@@ -192,11 +181,9 @@ describe('bounce / updateConfig 入参拷贝', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const payload = { nested: { k: 1 } };
     await app.plugins.updateConfig('p', payload);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     (seen as { nested: { k: number } }).nested.k = 7;
     expect(payload).toEqual({ nested: { k: 1 } });
@@ -221,10 +208,8 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
       }),
       { keywords: ['x', 'y'] },
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('writer')?.config).toEqual({ keywords: ['x', 'y'] });
     await app.plugins.bounce('writer');
-    await app.plugins.idle();
     expect(seen).toEqual([{ keywords: ['x', 'y'] }, { keywords: ['x', 'y'] }]);
   });
 
@@ -235,12 +220,10 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
       definePlugin({ name: 'reader', uses: { config }, apply: ({ config }) => void seen.push({ ...config.use }) }),
       { mode: 'a' },
     );
-    await app.plugins.idle();
     const view = app.plugins.getPlugin('reader')!.config;
     view.mode = 'b';
     expect(app.plugins.getPlugin('reader')?.config).toEqual({ mode: 'a' });
     await app.plugins.bounce('reader');
-    await app.plugins.idle();
     expect(seen).toEqual([{ mode: 'a' }, { mode: 'a' }]);
   });
   it('数组子类与别的类实例一样按引用透传：config.use 拿到的是同一个实例，字段保留', async () => {
@@ -254,7 +237,6 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
       definePlugin({ name: 'arr', uses: { config }, apply: ({ config }) => void got.push(config.use.list) }),
       { list: tagged },
     );
-    await app.plugins.idle();
     expect(got[0]).toBe(tagged);
     expect((got[0] as Tagged).tag).toBe('t');
   });
@@ -264,10 +246,8 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
     class Handle {}
     const { proxy, revoke } = Proxy.revocable(new Handle(), {});
     await app.plugin(definePlugin({ name: 'zz-revoked', apply() {} }), { handle: proxy });
-    await app.plugins.idle();
     revoke();
     await expect(app.plugins.bounce('zz-revoked')).resolves.toBe(true);
-    await app.plugins.idle();
     const [status] = app.plugins.getStatus();
     expect(status.state).toBe('error');
     expect(status.error).toContain('revoked');

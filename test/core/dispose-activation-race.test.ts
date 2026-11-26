@@ -160,11 +160,14 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
       config: {},
       state: 'pending',
       logger: host.root.logger.child('race-mod'),
+      order: 0,
     };
 
     const activating = activatePlugin(entry, {
       host,
       logger: new DefaultLogger('test'),
+      fall: () => Promise.resolve(),
+      released() {},
     });
 
     // activatePlugin 在 apply 之前就把 activation 挂上内部记录，此刻 apply 正卡在闸门里

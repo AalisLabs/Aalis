@@ -86,7 +86,6 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
       },
     } as never);
     await app.plugin(workflowPlugin, { enableTools: false });
-    await app.plugins.idle();
     // 插件停在 pending（required 依赖缺席）时会让整条用例悄悄空转，装载后当场判死
     for (const id of ['@aalis/plugin-storage-local', '@aalis/plugin-tools', '@aalis/plugin-cron-engine', WORKFLOW]) {
       const state = app.plugins.getPlugin(id)?.state;
@@ -185,7 +184,6 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
     await blocked;
 
     expect(await app.plugins.bounce(WORKFLOW)).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(WORKFLOW)?.state).toBe('active');
     expect(recorded('zz-block')?.status).toBe('cancelled');
     expect((await runPromise).status).toBe('cancelled');

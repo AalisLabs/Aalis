@@ -13,6 +13,7 @@ import { isTextRef, resolveText, type TextRef, toSource } from '../../packages/s
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 用户档案页：插件详情里一张带详情的表格，列出有事实的人；详情列出各条事实。只删不改：删一条事实、清空一个人，
@@ -62,7 +63,7 @@ async function setup(extract?: unknown) {
       { session: { sessionId: 'onebot:g1', platform: 'onebot', userId: 'alice', raw: '' }, options: {} },
       ...args,
     );
-  await app.plugins.idle();
+  await pluginsSettled(app);
   const mem = host.services.use.get(memory);
   if (!mem) throw new Error('memory 服务未就绪');
   await mem.saveMetadata(NS, 'onebot:alice', {
@@ -74,7 +75,6 @@ async function setup(extract?: unknown) {
   // 只有关系分、没有事实的不算有档案
   await mem.saveMetadata(NS, 'onebot:carol', { facts: [], relationScore: 3, updatedAt: 950 });
   await app.plugin(userProfile, extract === undefined ? {} : { extractEveryNMessages: 1 });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   const facts = async (key: string) =>
     ((await mem.getMetadata(NS, key))?.facts as Array<{ id: string }> | undefined)?.map(f => f.id);

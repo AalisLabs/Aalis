@@ -60,7 +60,7 @@ cd my-bot && npm start
 
 ## 写一个插件
 
-入口必须默认导出 `definePlugin` 的产物：加载器只认它。用到的能力写进 `uses`，提供的服务写进 `provides`（描述符，不是字符串）：
+入口必须默认导出 `definePlugin` 的产物：加载器只认它。用到的能力写进 `uses`（描述符，不是字符串），提供的服务在 `apply` 里经 `provide.use` 发布：
 
 ```typescript
 import { tools } from '@aalis/api-tools';

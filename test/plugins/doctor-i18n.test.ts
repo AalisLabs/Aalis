@@ -10,6 +10,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 诊断页、内置检查项与「需要处理」的提示按全局层的语言：en 拿英文，zh-CN 拿中文。真的 plugin-doctor、
@@ -41,7 +42,7 @@ async function setup(servicePreferences: Record<string, string> = {}) {
   await app.plugin(i18nPlugin);
   await app.plugin(doctorPlugin);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   const host = app.bind({ provide, doctor });
   /** 测试检查项这一次交出的结果的级别 */

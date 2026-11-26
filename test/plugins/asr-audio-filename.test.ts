@@ -47,7 +47,6 @@ async function bootAsr(
   host.provide.use(processService, services.process as never);
   host.provide.use(storage, services.storage as never);
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${plugin.name} 未激活（state=${state}）`);
   if (!host.asr.present) throw new Error('插件未注册 asr');

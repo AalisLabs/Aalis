@@ -4,7 +4,7 @@
 
 - **服务注册名**：`'media'`（描述符 `media`，消费方经 `media.use` 调用）。
 - **契约包**：`@aalis/api-media`。契约除了服务本身，还导出底层的 `MediaProcessor` 抽象。你写「非 LLM、非音频的媒体 backend」时实现 `MediaProcessor` 再 `registerProcessor`（音频 backend 写成 `asr` provider，见 [§4](#_4-写一个-provider)）；写「服务消费」时只用 `MediaService`。
-- **参考实现**：`@aalis/plugin-media`，声明 `provides=['media']`，通过 `provide.use(media, svc)` 提供，实现类是 `MediaServiceImpl`。
+- **参考实现**：`@aalis/plugin-media`，通过 `provide.use(media, svc)` 提供，实现类是 `MediaServiceImpl`。
 - **它不是沙箱**：媒体的下载与落盘走 `safeFetch`（SSRF 守卫）加 `storage`，但 storage 本身不是隔离边界，详见 [§6](#_6-能力-风险-→-影响)。
 
 这里有两层概念需要分清。`MediaService` 是一个真实可调用的服务实例，是有运行时的服务契约。`MediaProcessor` 则是给 backend 作者实现的「插件内子契约」——它不是独立的 DI 服务，而是注册进 `media` 服务内部池子的一个处理器对象。
@@ -183,7 +183,7 @@ interface LocalFileDeps {
 
 - DI 按**名字**解析，每个消费方只选中一家 `media`：本插件偏好 > 全局偏好 > priority > 位次。0.5.0 起**没有** capability-based 的服务选择——capability 概念活在 `MediaProcessor.capabilities`（实例内部池）里，不是 DI 的选择维度。见 [docs/concepts/service-model.md](../concepts/service-model.md)。
 - 业务句柄 **`media.use` 是活的**，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。
-- manifest 的双源（`package.json` 里的 `aalis.service` 与模块导出的 `provides`/`uses`）需要保持一致。见 [docs/concepts/manifest-metadata.md](../concepts/manifest-metadata.md)。
+- manifest 的双源（`package.json` 里的 `aalis.service` 与模块导出的 `uses`、`provide.use` 发布的服务）需要保持一致。见 [docs/concepts/manifest-metadata.md](../concepts/manifest-metadata.md)。
 
 ---
 
@@ -241,7 +241,6 @@ import { definePlugin, provide } from '@aalis/core';
 export default definePlugin({
   name: '@aalis/plugin-asr-xxx',
   subsystem: 'media',
-  provides: [asr],
   uses: { provide },
   apply({ provide }) {
     const impl: ASRService = {
@@ -384,6 +383,6 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名仲裁、无 capability 选择）｜[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）｜[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin provides/uses 双源）｜[storage-uri-grammar](../concepts/storage-uri-grammar.md)（`data:/` 与 data-URI 区分，直接引本服务为例）｜[security-model](../concepts/security-model.md)（SSRF / safeFetch）｜[message-llm-pipeline](../concepts/message-llm-pipeline.md)（附件占位符 `[图片 | ref:…]` 的文法）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名仲裁、无 capability 选择）｜[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）｜[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）｜[storage-uri-grammar](../concepts/storage-uri-grammar.md)（`data:/` 与 data-URI 区分，直接引本服务为例）｜[security-model](../concepts/security-model.md)（SSRF / safeFetch）｜[message-llm-pipeline](../concepts/message-llm-pipeline.md)（附件占位符 `[图片 | ref:…]` 的文法）。
 - 服务：[storage](./storage.md)（落盘后端，非沙箱）｜[process](./process.md)（ffmpeg 子进程）｜[llm](./llm.md)（vision/audio LLM 自动成 processor）｜[message](./message.md)（`MessageAttachment` / `IncomingMessage` 类型源）｜[agent](./agent.md)（输入阶段的钩子 `agent:input:before` 由它驱动）。
 - 相关契约包：`@aalis/api-asr`（音频 backend 首选契约）。

@@ -9,10 +9,10 @@ import { SESSION_PROTOCOL, useFindPlugin, usePlugins, useProvider } from '../plu
 import { byRoot, fixLink, pluginName, statusLine, unmetText } from '../plugins/status';
 import { paths } from '../routes';
 
-/** 会话服务在不在：有提供会话协议、正在运行的插件；插件列表还没取到（在取或取数出错）时为 undefined */
+/** 会话服务在不在：有插件此刻在提供会话协议；插件列表还没取到（在取或取数出错）时为 undefined */
 export function useSessionService(): boolean | undefined {
   const { plugins } = usePlugins();
-  return plugins?.some(plugin => plugin.state === 'active' && plugin.provides.includes(SESSION_PROTOCOL));
+  return plugins?.some(plugin => Object.hasOwn(plugin.providing, SESSION_PROTOCOL));
 }
 
 /**
@@ -32,13 +32,14 @@ export function SessionGate({ children, quiet = false }: { children: ReactNode; 
 }
 
 /**
- * 提供会话协议的插件缺服务时写它的链与根（记忆后端坏了，首页就看得到根因）；在等、失败或待配置时写它的状态与原因；停用着、
- * 启用着时写启用后自动连上。按钮与「需要处理」里它那一行同一个去处；没装时链到市场
+ * 包清单声明要提供会话协议的插件（此刻没人在提供，只能这样认出它）缺服务时写它的链与根（记忆后端坏了，首页就看得到根因）；
+ * 在等、失败或待配置时写它的状态与原因；停用着、启用着时写启用后自动连上。按钮与「需要处理」里它那一行同一个去处；没装或
+ * 读不到包清单时链到市场
  */
 export function ServiceAbsent() {
   const { plugins } = usePlugins();
   const find = useFindPlugin();
-  const provider = plugins?.find(plugin => plugin.provides.includes(SESSION_PROTOCOL));
+  const provider = plugins?.find(plugin => plugin.declaredProvides?.includes(SESSION_PROTOCOL));
   const description =
     provider && provider.lacking.length > 0
       ? text(

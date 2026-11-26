@@ -166,7 +166,6 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     // 工具经宿主根激活的绑定门面登记，落进 plugin-tools 的真实注册表
     const host = app.bind({ services, tools, memory, events });
     await app.plugin(toolsPlugin);
-    await app.plugins.idle();
     // media 自己取不到对话模型：交付只看工具上下文的 acceptsImages
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith(vision));
     const calls = withFakeVision(svc);
@@ -307,7 +306,6 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     provideEvents(app);
     const host = app.bind({ services, tools, memory, events });
     await app.plugin(toolsPlugin);
-    await app.plugins.idle();
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ delivery: opts.delivery }));
     const calls = withFakeVision(svc);
     const reads: string[] = [];
@@ -466,7 +464,6 @@ describe('update_image_description：只改调用所在会话', () => {
     } as unknown as MemoryService;
     const host = app.bind({ services, tools, events });
     await app.plugin(toolsPlugin);
-    await app.plugins.idle();
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({}));
     registerMediaTools({ ...host, memory: fixedRef(memoryStub), sessionManager: ref(), authority: ref() }, svc);
     const registry = host.services.use.get(tools);

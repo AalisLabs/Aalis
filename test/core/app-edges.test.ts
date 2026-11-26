@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // App 外壳的可观测行为：构造选项、注入的 logger 出错。
 
@@ -49,7 +50,6 @@ describe('构造选项', () => {
     // 注册即激活，停机走完整路径
     const applied: string[] = [];
     await app.plugin(definePlugin({ name: 'p', apply: () => void applied.push('p') }));
-    await app.plugins.idle();
     expect(applied).toEqual(['p']);
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     await app.stop();
@@ -58,7 +58,7 @@ describe('构造选项', () => {
 });
 
 describe('注入的 logger 出错', () => {
-  it('同步抛错、返回被拒的 Promise、child 派生失败：管理动作与停机照常返回，idle 落定，不外泄成未处理拒绝', async () => {
+  it('同步抛错、返回被拒的 Promise、child 派生失败：管理动作与停机照常返回，没有插件停在初始化中，不外泄成未处理拒绝', async () => {
     const escaped: unknown[] = [];
     const onEscape = (reason: unknown) => void escaped.push(reason);
     process.on('unhandledRejection', onEscape);
@@ -81,7 +81,6 @@ describe('注入的 logger 出错', () => {
       const plugin = definePlugin({
         name: 'p',
         uses: { provide, lifecycle },
-        provides: [dep],
         apply({ provide, lifecycle }) {
           provide.use(dep, {});
           lifecycle.use.onDispose(() => void disposed++);
@@ -93,11 +92,11 @@ describe('注入的 logger 出错', () => {
           throw new Error('apply failed');
         },
       });
-      expect(await app.pluginAll([{ definition: plugin }, { definition: broken }])).toEqual([true, true]);
+      expect(await Promise.all([app.plugin(plugin), app.plugin(broken)])).toEqual([true, true]);
       expect(await app.plugins.disable('p')).toBe(true);
       expect(await app.plugins.enable('p')).toBe(true);
       expect(await app.plugins.unload('p')).toBe(true);
-      await app.plugins.idle();
+      await pluginsSettled(app);
       await app.stop();
       await new Promise<void>(resolve => setImmediate(resolve));
       expect({ disposed, broken: app.plugins.getPlugin('broken')?.state, escaped }).toEqual({

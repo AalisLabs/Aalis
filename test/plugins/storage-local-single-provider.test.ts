@@ -6,6 +6,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, type Logger, services } from '../../packages/core/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // storage-local 只登记一个 storage 提供者，根在它内部路由，全部根就绪之后才登记：依赖方一激活就看得到每一个根，
@@ -42,7 +43,7 @@ describe('storage-local 整体登记一个提供者', () => {
       }),
     );
     await app.plugin(storageLocal, { roots: [] });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-storage-dependant')?.state).toBe('active');
     expect(seen.sort()).toEqual([...INTERNAL, 'workspace'].sort());
     expect(app.bind({ services }).services.use.inspect(storage)).toHaveLength(1);
@@ -50,7 +51,6 @@ describe('storage-local 整体登记一个提供者', () => {
 
   it('根名不认识：报「未知存储根」并列出已有的根', async () => {
     await app.plugin(storageLocal, { roots: [] });
-    await app.plugins.idle();
     const local = app.bind({ storage }).storage.use;
     expect(() => local.stat('nope:/a')).toThrow(/^未知存储根：nope（已注册根：.*workspace.*）$/);
   });

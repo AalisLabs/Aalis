@@ -14,7 +14,6 @@ export default definePlugin({
   name: '@aalis/plugin-hooks',
   displayName: '钩子',
   subsystem: 'core',
-  provides: [hooks],
   uses: { provide, logger },
   apply({ provide, logger }) { /* 见源码 */ },
 });
@@ -37,7 +36,7 @@ export default definePlugin({
 - `npm create aalis` 的 minimal / standard / full 档已包含本插件与 [plugin-contributions](./plugin-contributions.md)；bare 档不带任何插件，需自行安装。
 - 已有项目需执行 `npm i @aalis/plugin-hooks @aalis/plugin-contributions`。npm 加载器只发现项目 `package.json` 的直接依赖，市场的「更新」不会补装这两个包。
 - 漏装时，required `hooks` 的插件停在 pending，启动日志对每个这样的插件打印 `插件 "<id>" 依赖未满足，未激活：缺少服务 hooks（没有已装的插件提供）`，缺的服务沿依赖链追到根。
-- 嵌入式宿主把本插件与其余插件放进同一批 `app.pluginAll`，拓扑排序会让它先于消费者激活。
+- 嵌入式宿主把本插件与其余插件一样经 `app.plugin` 登记即可，不论先后：required `hooks` 的插件等它发布服务之后才激活。
 
 ## 相关
 

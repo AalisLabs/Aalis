@@ -73,7 +73,7 @@ helper 返回的条目是 core 的 `ProviderEntry<PlatformAdapter>`：`use`（�
 - **OneBot 适配器** `packages/plugin-adapter-onebot/src/index.ts` —— 协议类平台的完整范例：实现了可选方法 `canHandle`、`getSelfIdentity`、`callAction`，声明 `group`（多方）、`private`（一对一）、`channel`（多方）三个类型（显示名群聊、私聊、频道），入站消息带类型名与机器人账号（`selfId`），在插件 `apply` 里注册。它可以装多个实例（`reusable`），每个实例可带多个账号：`canHandle` 只认本实例连接里的账号（含配置里写明、连接还没上来的），会话 ID `onebot:<selfId>:…` 因此按账号路由到所属实例。还附带若干**非标准扩展方法**（`getSelfMutes` / `getSentMessages` / `handleFriendRequest` 等），通过交叉类型暴露给特定消费者（`plugin-tool-onebot`），见 §6。
 - **CLI 适配器** `packages/plugin-cli/src/index.ts` —— 最小实现的范例：只实现 `adapterName` / `platform` / `getConnections` / `sendMessage` + **显式 `canHandle`**（因为它的 sessionId 是配置直给的 `cli-default`，不带 `cli:` 前缀，必须自报接管）；不声明类型，整个平台算一个一对一类型 `private`。
 
-> 其它带 `provides: [..., 'platform']` 的插件：`plugin-webui-server`（`src/index.ts`）。注意它和 CLI 都同时 provide 别的服务名（`cli` / `webui-server`），一个插件提供多服务是允许的。
+> 其它提供 `platform` 的插件：`plugin-webui-server`（`src/index.ts`）。注意它和 CLI 都同时 provide 别的服务名（`cli` / `webui-server`），一个插件提供多服务是允许的。
 
 ### 典型消费点
 
@@ -117,7 +117,6 @@ import { definePlugin, provide } from '@aalis/core';
 export default definePlugin({
   name: '@your-scope/plugin-adapter-foo',
   subsystem: 'platform',
-  provides: [platform],
   uses: { provide, events },
   apply({ provide, events }) {
     void events;
@@ -153,7 +152,7 @@ export default definePlugin({
 - **priority**：普通数字，越大越优先。platform 通常用默认 `0`。
 - **entryId**：单插件多连接想拆成多 entry 时用 `'${lifecycle.use.id}/${sub}'`（per-entry provide，见 [service-model](../concepts/service-model.md)）；单 adapter 内自管多连接（如 OneBot 的 `states[]`）则不需要。
 - **label**：展示用，会进 `list()` / `services.use.inspect` 返回条目的 `label`。
-- **双源同步**：`provides: [platform]` 与 `package.json` 的 `aalis.service.provides` 必须一致；激活后 core 会校验「声明了 `provides` 却没真 `provide`」直接打成 error，dev-mode 还会反向 warn「provide 了但没声明」。见 [manifest-metadata](../concepts/manifest-metadata.md)。
+- **双源同步**：`package.json` 的 `aalis.service.provides` 写上 `platform`，与 `provide.use` 实际发布的服务一致。见 [manifest-metadata](../concepts/manifest-metadata.md)。
 
 ## 5. 标准消费方式
 
@@ -177,6 +176,6 @@ export default definePlugin({
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名、多 entry、per-entry provide）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的、provider bounce）、[manifest-metadata](../concepts/manifest-metadata.md)（`provides`/`uses` 双源 + `subsystem`）、[message-llm-pipeline](../concepts/message-llm-pipeline.md)（`inbound:message`/`outbound:message` 与 agent 路由）、[security-model](../concepts/security-model.md)、[storage-uri-grammar](../concepts/storage-uri-grammar.md)。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名、多 entry、per-entry provide）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的、provider bounce）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源 + `subsystem`）、[message-llm-pipeline](../concepts/message-llm-pipeline.md)（`inbound:message`/`outbound:message` 与 agent 路由）、[security-model](../concepts/security-model.md)、[storage-uri-grammar](../concepts/storage-uri-grammar.md)。
 - 核心：`docs/core/service.md`、`docs/plugins/plugin-authority.md`、`docs/core/context.md`、`docs/api/api-events.md`。
 - 相关契约包：`@aalis/schema-message`（`IncomingMessage`/`OutgoingMessage`）、`plugin-gateway`（入站路由）、`plugin-flow-control`（限速闸门后端）。

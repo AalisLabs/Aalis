@@ -30,9 +30,17 @@ export class Resources {
   #completion?: Promise<void>;
   #initialization?: Promise<void>;
   readonly #cuts = new Set<() => void>();
-  readonly #abort = new AbortController();
-  /** 取消信号：收尾段开始时 abort；初始化尚未落定的，编排者在冻结关闭计划后提前 abort（见 {@link abort}） */
-  readonly signal: AbortSignal = this.#abort.signal;
+  readonly #controller = new AbortController();
+  /** 取消信号：收尾段开始时 abort；初始化尚未落定的，编排者在排定关闭计划后提前 abort（见 {@link abort}） */
+  readonly signal: AbortSignal = this.#controller.signal;
+  #onAbort!: () => void;
+  /**
+   * {@link abort} 被调用时落定。还在初始化的激活开始关闭，编排者靠它得知，不靠 signal 上的监听：插件拿着同一个 signal，
+   * 先挂的监听能掐断后挂的（stopImmediatePropagation），也能自己派发 abort 事件
+   */
+  readonly whenAborted = new Promise<void>(resolve => {
+    this.#onAbort = resolve;
+  });
   readonly #id: string;
   readonly #logger: Logger;
   readonly #hooks: ResourceHooks;
@@ -93,7 +101,8 @@ export class Resources {
    * 调用方不得在需要保持不变量的遍历途中调用。
    */
   abort(): void {
-    this.#abort.abort(new DOMException(`激活 "${this.#id}" 已开始关闭`, 'AbortError'));
+    this.#onAbort();
+    this.#controller.abort(new DOMException(`激活 "${this.#id}" 已开始关闭`, 'AbortError'));
   }
 
   /**

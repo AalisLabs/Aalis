@@ -335,7 +335,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'session',
   configSchema,
-  provides: [sessionHistory],
   uses,
   apply(caps) {
     const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);

@@ -47,7 +47,6 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>):
   provideEvents(app);
   apps.push(app);
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   return app;
 }
 

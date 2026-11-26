@@ -12,7 +12,7 @@ pnpm add @aalis/plugin-usage-stats
 
 `definePlugin` 默认导出：
 
-- provides：无
+- 提供：无
 - uses：`config`、`logger`、`lifecycle`、`events`、`host-paths`；可选 `webui-server`（页面）、`llm`（余额）、`plugins`（服务商显示名）
 
 ## 文档

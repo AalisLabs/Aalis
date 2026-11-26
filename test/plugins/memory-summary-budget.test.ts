@@ -230,7 +230,6 @@ describe('plugin-memory-summary: 摘要预算', () => {
     await app.plugin(sessionSettingsPlugin);
     host.provide.use(llm, summaryLLM.model);
     await registerFromDoc(app, store, memorySummary);
-    await app.plugins.idle();
     const sm = host.sessionManager.use;
     const { id } = await sm.createSession({ name: '本机会话' });
     await seed(host.memory.use, id, 2);

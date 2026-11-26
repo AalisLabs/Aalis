@@ -73,24 +73,17 @@ async function boot() {
 
   app = new App({ logLevel: 'error' });
   provideHostPaths(app, base);
-  await app.pluginAll([
-    ...HUB_PLUGINS.map(definition => ({ definition })),
-    {
-      definition: storageLocal,
-      config: { roots: [root('workspace', join(base, 'workspace'))] },
-    },
-    { definition: sessionValuesPlugin({ [SESSION_BOB]: { persona: 'bob' } }) },
-    {
-      definition: personaPlugin,
-      config: { timeInjection: false },
-    },
+  await Promise.all([
+    ...HUB_PLUGINS.map(definition => app!.plugin(definition)),
+    app.plugin(storageLocal, { roots: [root('workspace', join(base, 'workspace'))] }),
+    app.plugin(sessionValuesPlugin({ [SESSION_BOB]: { persona: 'bob' } })),
   ]);
-  await app.plugins.idle();
+  // 存储已发布再登记 persona：它激活完两张卡都已载入
+  await app.plugin(personaPlugin, { timeInjection: false });
   const host = app.bind({ provide, hooks, services });
   host.provide.use(gateway, {} as never); // 满足 trigger-policy 的 required 依赖；相位判定本身不经过 gateway
   // 计数到不了阈值：没点名的消息一律吞掉，点名的记 immediate 放行
   await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 100 });
-  await app.plugins.idle();
   for (const def of [personaPlugin, triggerPolicyPlugin]) {
     const state = app.plugins.getPlugin(def.name)?.state;
     if (state !== 'active') throw new Error(`${def.name} 未激活（state=${state}）`);

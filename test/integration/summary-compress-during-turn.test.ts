@@ -9,6 +9,7 @@ import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 全量压缩期间她照常回了一轮：这一轮在切分点之后，落定后仍是活跃历史；下一轮的上下文是摘要，
@@ -42,7 +43,7 @@ it('压缩期间到达的一轮落定后仍是活跃的，下一轮的上下文�
   await app.plugin(messageArchive, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
   await app.plugin(memorySummary);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const plugin of [agentPlugin, memorySummary]) expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
   const host = app.bind({ agent, compression, memory });
   const ask = (content: string) =>

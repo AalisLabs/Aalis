@@ -40,7 +40,7 @@ class ServiceUnavailableError extends Error {
 
 /**
  * 初始化失败归因：本次激活 required 依赖的 use 句柄抛出的不可用错误，返回所缺的服务名；其余错误返回 undefined。
- * 来源身份随激活变化，重抛上一轮错误不能触发下一轮重试。
+ * 错误记着抛出它的那次激活：重抛上一次激活留下的错误，不会让这一次回到等待。
  * @internal
  */
 export function missingRequiredService(

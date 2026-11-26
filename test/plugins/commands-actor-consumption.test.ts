@@ -29,7 +29,6 @@ async function runInbound(message: Record<string, unknown>): Promise<Captured> {
   await registerHubs(app);
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);
-  await app.plugins.idle();
 
   const host = app.bind({ events, services });
   const captured: Captured = {};

@@ -60,7 +60,6 @@ async function start(models: Parameters<typeof stubFetch>[0]): Promise<(id: stri
   provideEvents(app);
   apps.push(app);
   await app.plugin(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
-  await app.plugins.idle();
   const entries = app.bind({ llm }).llm.list();
   return id => {
     const entry = entries.find(e => e.use.id === id);

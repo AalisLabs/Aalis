@@ -157,7 +157,6 @@ async function boot({
     store,
     definePlugin({ name: NAME, configSchema: SCHEMA, uses: { config, llm: optional(llm) }, apply() {} }),
   );
-  await app.plugins.idle();
   const bound = app.bind({ plugins: pluginsService, hostConfig, services });
   const { expressApp, invoke } = captureRoutes();
   registerPluginRoutes(

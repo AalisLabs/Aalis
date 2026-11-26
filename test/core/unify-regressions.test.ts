@@ -14,6 +14,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 关停编排、等待 Promise、归属表与调度中复现过的契约违例，逐条转成回归测试。
@@ -79,14 +80,14 @@ describe('关停编排', () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store');
     await w.app.plugin(sinkPlugin(w, store, 'store'));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     const host = w.app.bind({ store, lifecycle });
     host.lifecycle.use.onDrain(() => host.store.use.save('host-last'));
     await w.app.stop();
     expect(w.saved).toEqual(['store:host-last']);
   });
 
-  it('required 依赖消失的同轮级联停用：消费者先于提供者，与注册先后无关', async () => {
+  it('required 依赖消失，随之被拿下的同一批：消费者先于提供者，与注册先后无关', async () => {
     for (const consumerFirst of [true, false]) {
       const w = world();
       const gate = defineService<object>('zz-aa-gate');
@@ -121,9 +122,9 @@ describe('关停编排', () => {
       });
       await w.app.plugin(gatePlugin);
       for (const plugin of consumerFirst ? [agent, memPlugin] : [memPlugin, agent]) await w.app.plugin(plugin);
-      await w.app.plugins.idle();
+      await pluginsSettled(w.app);
       await w.app.plugins.disable('gate');
-      await w.app.plugins.idle();
+      await pluginsSettled(w.app);
       expect(w.saved, `consumerFirst=${consumerFirst} ${w.warnings.join(' | ')}`).toEqual(['agent:last']);
     }
   });
@@ -158,9 +159,9 @@ describe('关停编排', () => {
         apply: ({ mem, lifecycle }) => void lifecycle.use.onDrain(() => mem.use.save('agent:last')),
       }),
     );
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     offGate(); // 非管理撤回：mem 丢了 gate，agent 自己没丢东西
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(w.saved, w.warnings.join(' | ')).toEqual(['agent:last']);
     expect(w.app.plugins.getStatus().map(p => p.state)).toEqual(['pending', 'pending']);
   });
@@ -174,33 +175,29 @@ describe('关停编排', () => {
     const memPlugin = (name: string, priority: number, drainMs: number) =>
       definePlugin({
         name,
-        provides: [mem],
         uses: { gate, provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(mem, {}, { priority });
           lifecycle.use.onDrain(() => sleep(drainMs));
         },
       });
-    await w.app.pluginAll([
-      { definition: memPlugin('backup', 0, 40) },
-      { definition: memPlugin('main', 10, 0) },
-      {
-        definition: definePlugin({
+    await Promise.all([
+      w.app.plugin(memPlugin('backup', 0, 40)),
+      w.app.plugin(memPlugin('main', 10, 0)),
+      w.app.plugin(
+        definePlugin({
           name: 'agent',
           uses: { mem, lifecycle },
           apply: ({ mem, lifecycle }) => void lifecycle.use.onDrain(() => void seen.push(mem.present)),
         }),
-      },
+      ),
     ]);
-    await w.app.plugins.idle();
-    // 一个还没返回的激活占住重算，下面的依赖丢失在 bounce 关着 backup 的时候判定
-    const registering = w.app.plugin(definePlugin({ name: 'busy', apply: () => sleep(30) }));
-    await sleep(2);
+    await pluginsSettled(w.app);
     const bouncing = w.app.plugins.bounce('backup');
     await sleep(2);
     offGate(); // main 丢了 gate；backup 正在关，agent 的 mem 没有站得住的提供者
-    await Promise.all([registering, bouncing]);
-    await w.app.plugins.idle();
+    await bouncing;
+    await pluginsSettled(w.app);
     expect(seen, w.warnings.join(' | ')).toEqual([true]);
   });
 
@@ -221,7 +218,7 @@ describe('关停编排', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     const stopping = w.app.stop();
     await tick();
     const unloading = w.app.plugins.unload('storage');
@@ -288,7 +285,7 @@ describe('归属表', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     host.use(hub, hubB, { priority: 2, entryId: 'root/b' });
     await tick();
     const names = hubB.names();
@@ -300,18 +297,6 @@ describe('归属表', () => {
 });
 
 describe('调度与类型面', () => {
-  it('停机之后的管理操作窗口里调 idle()：必须落定', async () => {
-    const w = world();
-    await w.app.plugin(definePlugin({ name: 'p', apply() {} }));
-    await w.app.plugins.idle();
-    await w.app.plugins.disable('p');
-    await w.app.stop();
-    const unloading = w.app.plugins.unload('p');
-    const settled = await Promise.race([w.app.plugins.idle().then(() => 'settled'), sleep(300).then(() => 'hung')]);
-    await unloading;
-    expect(settled).toBe('settled');
-  });
-
   it('另一份 core 造的描述符与 optional 包装：注册时按 error 点名拒绝，定义时直接抛错；provide 只按服务名登记、照常可用', async () => {
     type CoreNs = typeof import('../../packages/core/src/index.js');
     const srcRoot = fileURLToPath(new URL('../../packages/core/src', import.meta.url));
@@ -343,7 +328,7 @@ describe('调度与类型面', () => {
     expect(() => definePlugin({ name: 'ours', uses: { logger: B.logger }, apply() {} })).toThrow(
       'https://aalis.acenyan.com/guide/third-party-plugin#two-cores',
     );
-    // 只在 apply 里 provide、没写进 provides 的外来描述符：按服务名登记，本份的消费者照常用到
+    // 外来描述符经 provide 发布：按服务名登记，本份的消费者照常用到
     const { provide: publish } = w.app.bind({ provide });
     publish.use(B.defineService<{ v: number }>('copy-svc'), { v: 1 });
     const ours = defineService<{ v: number }>('copy-svc');

@@ -7,6 +7,7 @@ import type { PluginDefinition } from '../../packages/core/src/index.js';
 import { generate } from '../../packages/create-aalis-plugin/src/cli.js';
 import { aria, openWebui, useWebuiE2E, VIEWPORTS, webuiStack } from '../fixtures/webui-e2e.js';
 import { waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 英文界面的端到端：共用的最少插件组合，plugin-i18n 的配置（全局层）写 ['en']，在桌面宽度按英文的读屏名与文字找元素。
@@ -35,7 +36,7 @@ async function start(extra: PluginDefinition[] = []): Promise<string> {
     cleanups,
     doc: { plugins: { '@aalis/plugin-i18n': { language: ['en'] } } },
   });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   return `http://127.0.0.1:${port}`;
 }

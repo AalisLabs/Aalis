@@ -41,6 +41,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-file-reader 的 agent:prompt 贡献（局部 id = file-reader-history，
@@ -197,7 +198,6 @@ async function setup(
 
   const load = async (cfg: Record<string, unknown> = config): Promise<void> => {
     await app.plugin(fileReaderPlugin, cfg);
-    await app.plugins.idle();
   };
   await load();
 
@@ -238,7 +238,7 @@ async function setup(
     preprocess,
     async tools() {
       await app.plugin(toolsPlugin, {});
-      await app.plugins.idle();
+      await pluginsSettled(app);
       const bound = app.bind({ tools }).tools;
       if (!bound.present) throw new Error('tools 服务未注册');
       // 删除工具是 restricted：没有 authority 时执行闸拒绝一切，这里放行以便走到 handler 自身的校验
@@ -320,7 +320,6 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
       // 断言恒真、变异测不出。
       await fx.app.plugin(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
       await fx.app.plugin(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
-      await fx.app.plugins.idle();
 
       // 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
       // context 与 turn-hint 落点相同，锚位断言对 turn-hint 恒真。
@@ -1195,7 +1194,6 @@ describe('plugin-file-reader: 存储地址与网址的文件附件', () => {
     try {
       await fx.app.plugin(memoryInMemoryPlugin);
       await fx.app.plugin(messageArchivePlugin, { debugLogs: false });
-      await fx.app.plugins.idle();
       const uri = 'data:/files/s/onebot/00112233445566aa.bin';
       await fx.store.writeFile(uri, 'hello');
       const { desc, message } = await fx.attach('s-q', { kind: 'file', data: uri, name: 'notes.txt' });
@@ -1355,7 +1353,6 @@ describe('plugin-file-reader: read_uploaded_file', () => {
     const fx = await setup();
     try {
       await fx.app.plugin(memoryInMemoryPlugin);
-      await fx.app.plugins.idle();
       const toolService = await fx.tools();
       const fileId = 'deadbeefdeadbeef';
       await fx.app.bind({ memory }).memory.use.saveMessage('s-r', {
@@ -1517,7 +1514,6 @@ describe('plugin-file-reader: 内联全文的结束标记', () => {
     try {
       await fx.app.plugin(memoryInMemoryPlugin);
       await fx.app.plugin(messageArchivePlugin, { debugLogs: false });
-      await fx.app.plugins.idle();
       const archive = fx.app.bind({ messageArchive }).messageArchive.use;
       const { message: uploaded } = await fx.upload('s-inj', 'report (1).txt', FORGED);
       const archived = await archive.archiveIncoming(uploaded);

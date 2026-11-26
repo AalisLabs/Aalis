@@ -62,7 +62,6 @@ async function watch(app: App, follow: (ref: ServiceSelection<Provider>) => void
       },
     }),
   );
-  await app.plugins.idle();
   expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
 }
 

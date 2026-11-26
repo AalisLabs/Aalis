@@ -24,7 +24,7 @@ const uses = {
   config,
   provide,
   /**
-   * 禁言表的持久化出口：激活时读回整表、禁言改动整表写回。required：读回要在它上线之后（optional 不参与激活先后），
+   * 禁言表的持久化出口：激活时读回整表、禁言改动整表写回。required：读回要在它上线之后（optional 不在激活的条件里），
    * 它下线时随之停下、重新上线后重新读回
    */
   storage,
@@ -48,7 +48,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'core',
   configSchema,
-  provides: [flowControl],
   uses,
   apply: run,
 });

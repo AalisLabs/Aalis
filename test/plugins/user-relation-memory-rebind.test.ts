@@ -4,6 +4,7 @@ import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // user-relation 每次调用解析当前 memory 胜者。
@@ -41,7 +42,6 @@ class StubMemory {
 function memoryProvider(name: string, priority: number, instance: StubMemory) {
   return definePlugin({
     name,
-    provides: [memory],
     uses: { provide },
     apply(caps) {
       caps.provide.use(memory, instance as unknown as MemoryService, { priority });
@@ -65,7 +65,6 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     await app.plugin(memoryProvider('mem-low', 0, low));
     await app.plugin(memoryProvider('mem-high', 10, high));
     await app.plugin(userRelationPlugin, { enabled: true, extractionEnabled: false });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
 
     const host = app.bind({ relation: userRelation, services });
@@ -74,7 +73,7 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     await before.observePerson('onebot', 'u1');
 
     host.services.use.prefer(memory, 'mem-low');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(host.relation.use, '换胜者不应重启 user-relation').toBe(before);
 
     await before.observePerson('onebot', 'u2');

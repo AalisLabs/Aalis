@@ -86,7 +86,6 @@ async function boot(
   await app.plugin(commandsPlugin);
   await app.plugin(authorityPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
   }

@@ -96,7 +96,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'core',
   configSchema,
-  provides: [i18n],
   uses,
   apply(caps) {
     const packs = packIndex(caps);
@@ -123,7 +122,7 @@ export default definePlugin({
       );
     caps.doctor.use.registerCheck({ id: CHECK_ID, category: 'config', run: check });
     // 「需要处理」：诊断的 warn 每条一项，按序编号、同号替换，少了的撤回。会话设置或宿主配置变了、插件变了（语言包与字典随插件
-    // 交付与撤回）时重算，本插件激活所在的那一轮重算收敛时的通知就是激活时的一次。运行中不随插件变动的交付与撤回没有
+    // 交付与撤回）时重算，本插件这一次初始化落定之后的那次通知就是激活时的一次。运行中不随插件变动的交付与撤回没有
     // 通知，下次重算时跟上
     let notices: NoticeHandle[] = [];
     const notify = () => {

@@ -73,11 +73,9 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
 
   it('插件重启之后，它的登记仍在原来的位置', async () => {
     const { app, trail, ran } = await world();
-    await app.pluginAll([{ definition: member('a', trail) }, { definition: member('b', trail) }]);
-    await app.plugins.idle();
+    await Promise.all([app.plugin(member('a', trail)), app.plugin(member('b', trail))]);
     expect(await ran(kind)).toEqual(['a', 'b']);
     await app.plugins.bounce('a');
-    await app.plugins.idle();
     expect(await ran(kind)).toEqual(['a', 'b']);
   });
 
@@ -85,14 +83,12 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
     const { app, trail, ran } = await world();
     await app.plugin(member('b', trail));
     await app.plugin(member('a', trail));
-    await app.plugins.idle();
     expect(await ran(kind)).toEqual(['a', 'b']);
   });
 
   it('宿主的根登记的排在所有插件之前，哪怕登记得更晚', async () => {
     const { app, host, trail, ran } = await world();
     await app.plugin(member('a', trail));
-    await app.plugins.idle();
     mark(host[kind].use, trail, 'host');
     expect(await ran(kind)).toEqual(['host', 'a']);
   });
@@ -121,7 +117,6 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
     await app.plugin(member('p', trail, ['p2-x', 'p2-a']), {}, 'p:2');
     await app.plugin(member('p', trail, ['main']));
     await app.plugin(member('k', trail, ['k-z', 'k-b']));
-    await app.plugins.idle();
     expect(await ran(kind)).toEqual(['k-z', 'k-b', 'main', 'p2-x', 'p2-a']);
   });
 });
@@ -173,7 +168,6 @@ describe('绑定口的 seat', () => {
     });
     await app.plugin(probe);
     await app.plugin(probe, {}, 'zz-probe:2');
-    await app.plugins.idle();
     expect(seen).toEqual(['zz-probe', 'zz-probe:2']);
   });
 });

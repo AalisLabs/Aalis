@@ -82,7 +82,6 @@ async function setup(stores: Array<[ReturnType<typeof fakeMemory>, number]>, adv
   const registered = app.plugin(sessionManagerPlugin);
   await vi.advanceTimersByTimeAsync(advanceMs);
   await registered;
-  await app.plugins.idle();
   return { app, host, logger, sm: () => host.sessionManager.use };
 }
 

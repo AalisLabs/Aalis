@@ -43,7 +43,6 @@ describe('内置能力', () => {
       }),
       { greeting: 'hi' },
     );
-    await app.plugins.idle();
     expect(own).toEqual({ greeting: 'hi' });
   });
 
@@ -59,7 +58,6 @@ describe('内置能力', () => {
         }),
       );
     }
-    await app.plugins.idle();
     const host = app.bind({ services });
 
     expect(host.services.use.get(kv)?.tag).toBe('a');
@@ -96,7 +94,6 @@ describe('内置能力', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const host = app.bind({ services });
     expect(host.services.use.all(face).map(view => view.contextId)).toEqual(['@scope/face-a', 'not-prefixed']);
 
@@ -107,7 +104,6 @@ describe('内置能力', () => {
   it('元数据随定义携带，宿主从插件条目上读得到', async () => {
     const app = makeApp();
     await app.plugin(definePlugin({ name: 'meta', displayName: '带元数据', __tMeta: { tag: 'x' }, apply() {} }));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('meta')?.state).toBe('active');
     const definition = app.plugins.getPlugin('meta')?.definition;
     expect(definition?.displayName).toBe('带元数据');
@@ -137,12 +133,10 @@ describe('同名服务的描述符', () => {
           provide.use(descriptor, { from: name });
         },
       });
-    await app.pluginAll([
-      { definition: provider('first', shared) },
-      { definition: provider('second', shared) },
-      { definition: provider('third', copy) },
-    ]);
-    await app.plugins.idle();
+    // 一个起完再登记下一个：告警点名的是先后两次登记
+    await app.plugin(provider('first', shared));
+    await app.plugin(provider('second', shared));
+    await app.plugin(provider('third', copy));
 
     expect(
       app

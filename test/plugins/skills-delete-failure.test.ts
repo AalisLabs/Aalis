@@ -38,7 +38,6 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('skill
     provideHostPaths(app, base);
     await app.plugins.register(storageLocal, {});
     await app.plugins.register(skillsPlugin, {});
-    await app.plugins.idle();
     svc = app.bind({ services }).services.use.get(skills)!;
     await svc.rescan();
   });

@@ -185,7 +185,6 @@ export function fieldsPlugin<const S extends ConfigSchema>(
 export function sessionValuesPlugin(values: Record<string, Record<string, unknown>>) {
   return definePlugin({
     name: 'zz-session-values',
-    provides: [sessionSettings],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(sessionSettings, {
@@ -213,7 +212,6 @@ export function traceOf(admin: SessionSettingsAdmin, plugin: string, sessionId: 
 export const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
   definePlugin({
     name,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, {
@@ -236,7 +234,6 @@ export const ONEBOT_TYPES: SessionTypeDecl[] = [
 export function modelPlugin(provider: string, models: string[]) {
   return definePlugin({
     name: provider,
-    provides: [llm],
     uses: { provide },
     apply: ({ provide }) => {
       for (const model of models) {
@@ -318,7 +315,6 @@ export async function startSettings({
     ...fields,
   ];
   for (const definition of definitions) await registerFromDoc(app, store, definition);
-  await app.plugins.idle();
   // required 依赖缺席时插件停在 pending 且不报错——核激活状态，别让「根本没有运行」冒充绿
   for (const { name } of definitions) {
     const state = app.plugins.getPlugin(name)?.state;

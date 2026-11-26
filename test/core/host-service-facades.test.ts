@@ -31,35 +31,21 @@ describe('宿主服务只交出契约方法', () => {
     expect(typeof app.bind({ services }).services.use.get(pluginsService), '容器里是「身份 → 门面」').toBe('function');
     const raw = app.bind({ plugins: pluginsService }).plugins.use;
     expect(keysOf(raw)).toEqual(
-      [
-        'bounce',
-        'disable',
-        'enable',
-        'getPlugin',
-        'getStatus',
-        'idle',
-        'register',
-        'unload',
-        'updateConfig',
-        'watch',
-      ].sort(),
+      ['bounce', 'disable', 'enable', 'getPlugin', 'getStatus', 'register', 'unload', 'updateConfig', 'watch'].sort(),
     );
-    expect((raw as unknown as Record<string, unknown>).beginShutdown).toBeUndefined();
+    expect((raw as unknown as Record<string, unknown>).stop).toBeUndefined();
   });
 
-  it('宿主侧 app.plugins 是同一组契约方法：拿不到重算、停机开关与注册表', () => {
+  it('宿主侧 app.plugins 是同一组契约方法：拿不到停机开关与注册表', () => {
     const app = world();
     expect(keysOf(app.plugins)).toEqual(keysOf(app.bind({ plugins: pluginsService }).plugins.use));
     const raw = app.plugins as unknown as Record<string, unknown>;
-    for (const internal of ['recompute', 'beginShutdown', 'stopAll', 'registerAll', 'ready']) {
-      expect(raw[internal], internal).toBeUndefined();
-    }
+    expect(raw.stop).toBeUndefined();
   });
 
   it('宿主侧 app.plugins.getPlugin 也是调用时刻的浅快照：写它进不了注册表；config 每次是一份拷贝，definition 是登记时那个对象', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'p', apply() {} }), { v: 1 });
-    await app.plugins.idle();
     const snap = app.plugins.getPlugin('p')!;
     expect(keysOf(snap)).toEqual(['config', 'definition', 'error', 'failure', 'instanceId', 'state']);
     snap.state = 'disabled';

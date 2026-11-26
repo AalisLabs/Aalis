@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次提取只认开头取到的 memory 实例。
@@ -100,7 +101,6 @@ async function runWithWinnerSwitch(opts: {
   second.metadata.set(...opts.seed('B'));
   host.provide.use(memory, first as unknown as MemoryService);
   await app.plugins.register(userProfile, { relationIncrementWitness: 0, ...opts.config });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
 
   await host.events.use.emit('inbound:message:archived', {
@@ -109,7 +109,7 @@ async function runWithWinnerSwitch(opts: {
   } as never);
   await calledOnce;
   host.provide.use(memory, second as unknown as MemoryService, { priority: 10, entryId: 'memory-b' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   release();
   return { first, second };
 }

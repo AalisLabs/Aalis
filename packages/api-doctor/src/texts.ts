@@ -13,7 +13,6 @@ const SOURCE = {
   unprovidedVia: '{path} → 没有已装的插件提供 {service}',
   cycle: '互相等待成环：{instances, list}',
   cycleVia: '{path} → 互相等待成环：{instances, list}',
-  providesNotRegistered: '声明提供 {services, list}，但激活完成时没有登记这些服务',
   exclusiveConflict: '服务 {service} 为独占登记，不能再添加提供者',
   unavailable: '服务 {service} 当前没有提供者',
   unavailableFrom: '服务 {service} 的提供者 {provider} 当前不可用',

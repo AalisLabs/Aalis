@@ -51,7 +51,6 @@ const embedOnly = { id: 'embed', contextLength: 8192, capabilities: ['embedding'
 const chatPlugin = (model: LLMModel) =>
   definePlugin({
     name: 'zz-chat',
-    provides: [llm],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(llm, model, { entryId: `zz-chat/${model.id}` });
@@ -74,7 +73,6 @@ describe('记忆摘要', () => {
     await env.app.plugin(messageArchive, { debugLogs: false });
     host.provide.use(llm, embedOnly, { entryId: 'zz-embed/embed' });
     await env.app.plugin(memorySummary);
-    await env.app.plugins.idle();
     expect(env.app.plugins.getPlugin(memorySummary.name)?.state).toBe('active');
     /** 说一句再手动压缩一次 */
     const compress = async (sessionId: string) => {
@@ -113,7 +111,6 @@ describe('记忆摘要', () => {
 
     const chat = fakeSummaryLLM();
     await app.plugin(chatPlugin(chat.model));
-    await app.plugins.idle();
     await compress('s3');
     expect(chat.requests).toHaveLength(1);
 
@@ -218,7 +215,6 @@ describe('用户画像的事实提取', () => {
     host.provide.use(llm, embedOnly, { entryId: 'zz-embed/embed' });
     await app.plugin(memoryInMemory);
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(userProfile.name)?.state).toBe('active');
     const say = async (userId: string) => {
       await host.memory.use.saveMessage('onebot:g1', {
@@ -240,7 +236,6 @@ describe('用户画像的事实提取', () => {
 
     const chat = vi.fn(async () => ({ content: '{"add": [], "update": [], "remove": []}' }));
     await app.plugin(chatPlugin({ id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never));
-    await app.plugins.idle();
     await say('u3');
     await vi.waitFor(() => expect(chat).toHaveBeenCalled());
 
@@ -272,7 +267,6 @@ describe('网页搜索的结果压缩', () => {
       registerGroup: () => () => {},
     } as never);
     await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
-    await app.plugins.idle();
     const search = () => handlers.get('web_search')!({ query: '<关键词>' }, toolContext({ sessionId: 's' }));
 
     expect(await search()).toContain('<标题>');
@@ -281,7 +275,6 @@ describe('网页搜索的结果压缩', () => {
 
     const chat = vi.fn(async () => ({ content: '<压缩后的结果>' }));
     await app.plugin(chatPlugin({ id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never));
-    await app.plugins.idle();
     expect(await search()).toBe(wrapUntrustedContent('<压缩后的结果>', '网络搜索结果'));
 
     await app.plugins.unload('zz-chat');

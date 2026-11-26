@@ -56,14 +56,13 @@ function world(config: Partial<AalisConfig>) {
     store,
     saved,
     async boot(...definitions: PluginDefinition[]) {
-      await app.pluginAll(
-        [panel, ...definitions].map(definition => ({
-          definition,
-          config: store.getPluginConfig(definition.name),
-          disabled: store.isPluginDisabled(definition.name),
-        })),
+      await Promise.all(
+        [panel, ...definitions].map(definition =>
+          app.plugin(definition, store.getPluginConfig(definition.name), undefined, {
+            disabled: store.isPluginDisabled(definition.name),
+          }),
+        ),
       );
-      await app.plugins.idle();
     },
     enable: (name: string) => call('POST /api/plugins/:name/enable', { name }),
     disable: (name: string) => call('POST /api/plugins/:name/disable', { name }),

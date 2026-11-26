@@ -51,7 +51,6 @@ async function boot() {
       ),
   } as never);
   await app.plugin(sessionManagerPlugin, {});
-  await app.plugins.idle();
   const sm = host.sessionManager.use;
   // 实例本身（不经句柄）：停用时还在途的调用就是这样落到已关闭的实例上的
   const instance = host.services.use.get(sessionManager);

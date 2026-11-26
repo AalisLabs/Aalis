@@ -19,6 +19,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { client } from '../fixtures/session-client.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话条目里的文件句柄：她发到 WebUI 会话的文件（工作区里的文件等）在条目里给会话服务签发的句柄，不给存储地址；
@@ -59,18 +60,15 @@ async function setup() {
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager, sessionProtocol });
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
-  await app.pluginAll([
-    { definition: storageLocalPlugin, config: {} },
-    { definition: memoryInMemoryPlugin },
-    { definition: messageArchivePlugin, config: { debugLogs: false } },
-    { definition: sessionManagerPlugin, config: {} },
-    { definition: sessionServerPlugin, config: {} },
-    {
-      definition: webuiServer,
-      config: { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-    },
+  await Promise.all([
+    app.plugin(storageLocalPlugin, {}),
+    app.plugin(memoryInMemoryPlugin),
+    app.plugin(messageArchivePlugin, { debugLogs: false }),
+    app.plugin(sessionManagerPlugin, {}),
+    app.plugin(sessionServerPlugin, {}),
+    app.plugin(webuiServer, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
   ]);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
 
   /** 存储根在数据目录里的位置：workspace 是默认工作区，data 是 state/，pluginData 是 state/plugins */
@@ -320,7 +318,6 @@ describe('会话条目里的文件句柄', () => {
     const before = handleOf(live.items()[0]);
 
     await app.plugins.bounce(sessionServerPlugin.name);
-    await app.plugins.idle();
     expect((await download(s.id, before)).status).toBe(403);
 
     const fresh = await watch(s.id);

@@ -58,7 +58,6 @@ describe('plugin-asr-whisper-cpp: 子进程必须带超时', () => {
     const { app, host } = makeApp(calls);
     apps.push(app);
     await app.plugin(whisper, { modelPath: '/models/ggml.bin', timeoutMs: 30_000 });
-    await app.plugins.idle();
     // 插件停在 pending（required 的 process / storage 没提供者）时 asr 也不会注册，
     // 下面的断言会退化成「没人调 execFile」而恒真，故先核激活状态
     expect(app.plugins.getPlugin(whisper.name)?.state, 'whisper 插件未激活').toBe('active');

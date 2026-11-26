@@ -57,7 +57,6 @@ describe('tool-onebot 平台闸可重入', () => {
     // 同一激活登记两家：各给一个条目 id，list() 才分得清
     host.provide.use(platform, adapter('cli'), { entryId: 'adapter-cli' });
     await app.plugin(toolOnebot);
-    await app.plugins.idle();
     expect(onebotTools()).toEqual([]);
 
     host.provide.use(platform, adapter('onebot'), { entryId: 'adapter-onebot' });
@@ -69,7 +68,6 @@ describe('tool-onebot 平台闸可重入', () => {
     const { app, host, registerCalls } = await setup();
     host.provide.use(platform, adapter('onebot'));
     await app.plugin(toolOnebot);
-    await app.plugins.idle();
     const count = registerCalls.length;
     expect(count).toBeGreaterThan(0);
 
@@ -91,7 +89,6 @@ describe('tool-onebot 在适配器缺非契约扩展时报错', () => {
       },
     });
     await app.plugin(toolOnebot);
-    await app.plugins.idle();
 
     const recallSelf = handlers.get('onebot_recall_self');
     const listSelfMutes = handlers.get('onebot_list_self_mutes');
@@ -119,7 +116,6 @@ describe('tool-onebot 专属历史工具开关', () => {
     const { app, host, onebotTools } = await setup();
     host.provide.use(platform, adapter('onebot'));
     await app.plugin(toolOnebot, { sessionHistory: { enabled: false } });
-    await app.plugins.idle();
     expect(onebotTools()).toContain('onebot_group_ban');
     expect(onebotTools()).not.toContain('onebot_get_session_history');
     expect(onebotTools()).not.toContain('onebot_resolve_session_id');

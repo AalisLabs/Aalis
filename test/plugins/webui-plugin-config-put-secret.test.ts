@@ -6,12 +6,9 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 
 // ════════════════════════════════════════════════════════════
-// PUT /api/plugins/:name/config 曾以裸 defaults 打底：`{...defaultsFrom(schema), ...body}`。
-// 而 defaultsFrom 只收录**声明了 default** 的键，apiKey / accessToken 这类 secret 多数没有
-// （deepseek、embedding-openai、llm-openai、serper、onebot 皆是）。于是请求里不带 apiKey 时
-// merged 里根本没有该键，而配置交给运行态（updateConfig → bounce）是整体替换——用户的密钥
-// 从内存态与 yaml 一起消失，且接口回 ok。
-// 修法是基线改用「默认值叠已存值」，语义才是真正的部分更新。
+// PUT /api/plugins/:name/config 是部分更新：交给宿主的配置整体替换运行态与配置文档，路由以配置文档里的已存值为基线，
+// 请求里的字段盖上去，缺的键按默认值补齐。这组用例守的是：请求没带的字段保持已存值，没有 default 的密钥（apiKey 这类）
+// 也不丢；显式传空串能清空；有 default 的字段没提交时是已存值，不回退默认值；默认值读 definition.configSchema。
 // ════════════════════════════════════════════════════════════
 
 /** 只有一家的选择层桩 */
@@ -56,7 +53,6 @@ function setup() {
           // 诱饵：生产若误读 module，defaultsFrom 会打上 FROM_MODULE，下面用例会红
           module: { configSchema: { ...SCHEMA, trap: { type: 'string', default: 'FROM_MODULE' } } },
         }),
-        idle: async () => {},
       }),
       hostConfig: stub<HostConfig>(hostConfig),
       tools: ref(),

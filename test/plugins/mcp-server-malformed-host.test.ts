@@ -59,7 +59,6 @@ describe('plugin-mcp-server: 畸形 Host 不得终止进程', () => {
       toolGroups: [],
       allowRestricted: false,
     });
-    await app.plugins.idle();
 
     const rejections: unknown[] = [];
     const onRejection = (r: unknown) => rejections.push(r);

@@ -21,6 +21,7 @@ import {
   type DoctorService,
   doctor,
 } from '../../packages/api-doctor/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ===== 桩 DoctorService =====
 
@@ -68,7 +69,6 @@ function makeDoctor(): { svc: DoctorService; specs: Map<string, CheckSpec> } {
 function doctorProvider(name: string, svc: DoctorService, priority?: number) {
   return definePlugin({
     name,
-    provides: [doctor],
     uses: { provide },
     apply(caps) {
       caps.provide.use(doctor, svc, priority === undefined ? undefined : { priority });
@@ -91,7 +91,7 @@ async function loadProbe(app: App, name: string): Promise<ServiceSelection<Bound
       },
     }),
   );
-  await app.plugins.idle();
+  await pluginsSettled(app);
   if (app.plugins.getPlugin(name)?.state !== 'active') throw new Error(`探针 "${name}" 未激活`);
   if (!bound) throw new Error(`探针 "${name}" 未交出 doctor 门面`);
   return bound;
@@ -160,7 +160,7 @@ describe('doctor 门面 — 提供者后到与换人', () => {
     expect(specs.has('deferred.a'), '提供者还没来，不该有登记落到任何 doctor 上').toBe(false);
 
     await app.plugin(doctorProvider('test-doctor', svc));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(specs.has('deferred.a'), '提供者上线应补登记挂在归属表里的检查项').toBe(true);
 
     off();
@@ -175,7 +175,7 @@ describe('doctor 门面 — 提供者后到与换人', () => {
 
     const { svc, specs } = makeDoctor();
     await app.plugin(doctorProvider('test-doctor', svc));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(specs.has('deferred.b'), '已退订的条目不该随提供者上线复活').toBe(false);
   });
 
@@ -188,7 +188,7 @@ describe('doctor 门面 — 提供者后到与换人', () => {
 
     const { svc, specs } = makeDoctor();
     await app.plugin(doctorProvider('test-doctor', svc));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(specs.has('multi.1'), '上线前已退订的那条不该登记').toBe(false);
     expect(specs.has('multi.2'), '另一条不受牵连').toBe(true);
 
@@ -206,7 +206,7 @@ describe('doctor 门面 — 提供者后到与换人', () => {
 
     // 高优先级提供者上线即成胜者
     await app.plugin(doctorProvider('test-doctor-b', second.svc, 10));
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     expect(second.specs.has('swap.x'), '换人后检查项应重挂到新胜者').toBe(true);
     expect(first.specs.has('swap.x'), '旧提供者上的登记应已撤回').toBe(false);

@@ -15,7 +15,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-session-settings',
-  provides: [sessionSettings],
   uses: {
     sessionManager,                     // 场所与本会话层存在会话管理的记录上；缺席时停在 pending
     events,

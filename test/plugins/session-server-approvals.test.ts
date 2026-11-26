@@ -31,6 +31,7 @@ import { recordRoom } from '../fixtures/rooms.js';
 import { client, DETACHED_SURFACE } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务提供的审批（approvals）：谁能产生审批、在场才问、同会话排队与频率上限、先答先得与两项核验、
@@ -77,7 +78,6 @@ afterEach(async () => {
 const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
   definePlugin({
     name,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
@@ -108,7 +108,6 @@ async function setup() {
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
-  await app.plugins.idle();
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
   const { state } = provideHostPaths(app, home);
@@ -117,7 +116,6 @@ async function setup() {
   host.provide.use(authority, { isOwner } as never);
   // 卡上的事实按工具定义上声明的展示种类取：登记与系统工具同样声明的空工具
   await app.plugin(toolsPlugin, {});
-  await app.plugins.idle();
   declareToolSystemDisplays(host.tools.use);
   await app.plugin(
     adapterPlugin('onebot-a', {
@@ -129,7 +127,6 @@ async function setup() {
   await app.plugin(sessionServerPlugin, {});
   const surfaces: Record<string, ApprovalSurface> = {};
   await app.plugin(surfacePlugin('@test/webui-surface', 'webui', surfaces));
-  await app.plugins.idle();
   for (const name of [sessionServerPlugin.name, '@test/webui-surface']) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -1124,7 +1121,6 @@ describe('审计', () => {
     const other: Record<string, ApprovalSurface> = {};
     vi.useRealTimers();
     await app.plugin(surfacePlugin('@test/other-surface', 'webui', other));
-    await app.plugins.idle();
     const c = client(host.sessionProtocol.use, { identity: OWNER, surface: other.webui });
     await c.init();
     await c.call('presence/update', { active: true });
@@ -1169,8 +1165,8 @@ describe('审批面的登记', () => {
     });
 
     await app.plugins.enable(sessionServerPlugin.name);
-    await app.plugins.idle();
-    // 登记跟着提供者重挂，idle() 放行时已接上：不认识的 id 回 not-found
+    await pluginsSettled(app);
+    // 登记跟着提供者重挂，pluginsSettled 返回时已接上：不认识的 id 回 not-found
     expect(attendance.respond({ approvalId: 'x', decision: 'approve', contentHash: 'h' })).toMatchObject({
       refusal: 'not-found',
     });

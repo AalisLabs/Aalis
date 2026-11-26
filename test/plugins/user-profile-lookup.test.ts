@@ -31,9 +31,7 @@ async function setup() {
     },
   } as never);
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   await app.plugins.register(userProfile, { extractEveryNMessages: 0 });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   await host.memory.use.saveMetadata('user:profile', 'onebot:u1', {
     facts: [

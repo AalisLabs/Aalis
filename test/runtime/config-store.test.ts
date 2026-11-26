@@ -12,6 +12,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { hostedApp, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主配置文档（runtime/config-store）：内存态、危险键闸、落盘委托、外部变更监听，
@@ -565,7 +566,7 @@ describe('启动偏好与文档的边界', () => {
     const svc = defineService<{ id: string }>('cs-pref');
     const { app } = track(hostedApp({ servicePreferences: { 'cs-pref': 'low' } }));
     const seen: string[] = [];
-    await app.pluginAll(
+    await Promise.all(
       [
         definePlugin({
           name: 'high',
@@ -574,9 +575,9 @@ describe('启动偏好与文档的边界', () => {
         }),
         definePlugin({ name: 'low', uses: { provide }, apply: ({ provide }) => void provide.use(svc, { id: 'low' }) }),
         definePlugin({ name: 'consumer', uses: { svc }, apply: ({ svc }) => void seen.push(svc.use.id) }),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(seen).toEqual(['low']);
   });
 
@@ -595,15 +596,12 @@ describe('启动偏好与文档的边界', () => {
       ),
     );
     await registerFromDoc(app, store, definePlugin({ name: 'p', uses: { config }, apply() {} }));
-    await app.plugins.idle();
     const before = structuredClone(store.getAll());
 
     expect(await app.plugins.disable('p')).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     expect(await app.plugins.enable('p')).toBe(true);
-    await app.plugins.idle();
     expect(await app.plugins.updateConfig('p', { v: 2 })).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });
 
     expect(store.getAll()).toEqual(before);
@@ -621,7 +619,6 @@ describe('启动偏好与文档的边界', () => {
       },
     });
     expect(await registerFromDoc(app, store, def, 'probe-pkg:work')).toBe(true);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('probe-pkg:work')?.state).toBe('active');
     expect(
       (store.getPluginConfig('probe-pkg:work') as { mutatedByApply?: boolean }).mutatedByApply,
@@ -689,7 +686,6 @@ describe('插件配置段须为映射', () => {
   it.each(written)('host-config 的 applyPluginConfig 收到%s：拒绝，运行态与文档都不动', async (_, section) => {
     const w = track(hostedApp({ plugins: { a: { v: 1 } } }));
     await registerFromDoc(w.app, w.store, definePlugin({ name: 'a', apply() {} }));
-    await w.app.plugins.idle();
     const doc = w.app.bind({ hostConfig }).hostConfig.use;
     await expect(doc.applyPluginConfig('a', section as Record<string, unknown>)).rejects.toThrow(
       '插件 a 的配置须为映射，不能是 null、数组或标量',

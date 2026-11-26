@@ -91,6 +91,19 @@ const hostPlugins = await Promise.all(
 );
 const i18nPlugin = withI18n === 'i18n' ? (await load('plugin-i18n/dist/index.js')).default : undefined;
 const quiet = () => {};
+// 等到没有正在初始化的插件：先让出一轮宏任务，只绕微任务的工作在这之前都已做完；还有插件在初始化就等下一次状态通知再看
+const settled = async app => {
+  for (;;) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (!app.plugins.getStatus().some(entry => entry.state === 'activating')) return;
+    await new Promise(resolve => {
+      const off = app.plugins.watch(() => {
+        off();
+        resolve();
+      });
+    });
+  }
+};
 const loader = createNodeModulesPluginLoader(appDir, { hostCoreDir: join(root, 'packages/core') });
 const report = {};
 for (const desc of await loader.discover()) {
@@ -127,12 +140,12 @@ for (const desc of await loader.discover()) {
   });
   for (const plugin of hostPlugins) await app.plugin(plugin);
   if (i18nPlugin) await app.plugin(i18nPlugin, { language: ['en'] });
-  await app.plugins.idle();
+  await settled(app);
   // 会话设置自己的指令不算：只记生成的插件登记的
   commandNames.length = 0;
   descriptions.length = 0;
   await app.plugin(await loader.load(desc));
-  await app.plugins.idle();
+  await settled(app);
   const admin = host.sessionSettings.use;
   const toolService = host.tools.use;
   const settings = admin.getAll().filter(s => s.plugin === desc.name).map(s => s.key);

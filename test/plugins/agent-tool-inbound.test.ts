@@ -25,6 +25,7 @@ import {
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具调用的回合来源（ToolCallContext.inbound）：只由 agent 工具循环填写，source 取本回合入站消息的 source。
@@ -64,7 +65,6 @@ async function observedAgentTurn(incoming: IncomingMessage) {
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -185,7 +185,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
       },
     });
     await app.plugin(workflowPlugin, { enableTools: false });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     for (const name of [toolsPlugin.name, cronEnginePlugin.name, workflowPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }

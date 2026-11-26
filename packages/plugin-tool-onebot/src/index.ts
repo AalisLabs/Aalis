@@ -574,7 +574,7 @@ export default definePlugin({
     const historyCfg: OneBotSessionHistoryConfig = { maxLimit, defaultLimit: Math.min(defaultLimitRaw, maxLimit) };
 
     // 仅当 OneBot 平台可用时才注册工具。platform 是可选的多提供者服务，OneBot 适配器可能晚于
-    // 本插件激活才上线（排在后面、WebUI 启用、市场热装、启动失败后修好），且作为非胜者上线时 follow 不触发：
+    // 本插件激活才上线（WebUI 启用、市场热装、启动失败后修好），且作为非胜者上线时 follow 不触发：
     // 故在激活时与每次 platform 提供者注册时各判一次，出现 onebot 即注册，之后不再重复。
     // 平台离场不反注册：工具调用时找不到 OneBot 连接本就会报错。
     let toolsRegistered = false;

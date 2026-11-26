@@ -6,14 +6,13 @@ import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
 
 /**
  * 事件、钩子与贡献点的默认提供者。core 不内置它们：用到 events / hooks / contributions 的插件测试，
- * 与宿主一样先把这三个插件登记进去（嵌入式宿主放进同一批 pluginAll 即可）。
+ * 与宿主一样先把这三个插件登记进去（嵌入式宿主与别的插件一起登记即可）。
  */
 export const HUB_PLUGINS = [eventsPlugin, hooksPlugin, contributionsPlugin];
 
 /** 登记三个默认提供者并等激活落定 */
 export async function registerHubs(app: App): Promise<void> {
-  await app.pluginAll(HUB_PLUGINS.map(definition => ({ definition })));
-  await app.plugins.idle();
+  await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
 }
 
 /**

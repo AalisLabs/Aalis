@@ -78,7 +78,6 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
   host.provide.use(processService, {} as never);
   host.provide.use(storage, store.service as never);
   await app.plugin(media, {});
-  await app.plugins.idle();
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   /** 描述缓存的结果行（文字按原文） */
   const clear = async (req: Omit<HookContextMap['memory:clear'], 'results'>) => {

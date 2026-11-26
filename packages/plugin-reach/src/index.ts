@@ -58,7 +58,6 @@ export default definePlugin({
   name: '@aalis/plugin-reach',
   displayName: t('displayName'),
   subsystem: 'authority',
-  provides: [reach],
   uses,
   apply: run,
 });

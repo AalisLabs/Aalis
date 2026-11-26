@@ -11,6 +11,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 禁言表持久化：storage 是 required，激活时读回整表，禁言改动整表写回；storage 下线时本插件随之停下，重新上线后重新读回。
@@ -23,9 +24,8 @@ describe('flow-control 禁言表持久化', () => {
   let base: string;
   let app: App;
 
-  const storageLocal = () => ({
-    definition: storageLocalPlugin,
-    config: {
+  const storageLocal = () =>
+    app.plugin(storageLocalPlugin, {
       roots: ['workspace'].map(name => ({
         name,
         path: join(base, name),
@@ -36,8 +36,7 @@ describe('flow-control 禁言表持久化', () => {
         writable: true,
         deletable: true,
       })),
-    },
-  });
+    });
 
   const readMutes = (): Record<string, { mutedUntil: number }> =>
     JSON.parse(readFileSync(join(base, 'state', MUTES), 'utf-8'));
@@ -103,13 +102,8 @@ describe('flow-control 禁言表持久化', () => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.pluginAll([storageLocal()]);
-    await app.plugins.idle();
-    await app.pluginAll([
-      { definition: gatewayPlugin, config: {} },
-      { definition: flowControlPlugin, config: {} },
-    ]);
-    await app.plugins.idle();
+    await storageLocal();
+    await Promise.all([app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
     expect(svcOf().isMuted('zz-old')).toBe(true);
   });
 
@@ -117,18 +111,17 @@ describe('flow-control 禁言表持久化', () => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.pluginAll([storageLocal(), { definition: gatewayPlugin, config: {} }]);
+    await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
     await app.plugin(flowControlPlugin, {});
-    await app.plugins.idle();
     svcOf().setMuted('zz-a', 600, 'onebot');
 
     await app.plugins.disable('@aalis/plugin-storage-local');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('@aalis/plugin-flow-control')?.state).toBe('pending');
     expect(app.bind({ services }).services.use.get(flowControl), 'storage 下线后流控仍在提供服务').toBeUndefined();
 
     await app.plugins.enable('@aalis/plugin-storage-local');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('@aalis/plugin-flow-control')?.state).toBe('active');
     expect(svcOf().isMuted('zz-a'), '重新激活后没有从文件读回禁言').toBe(true);
   });
@@ -142,9 +135,8 @@ describe('flow-control 禁言表持久化', () => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.pluginAll([storageLocal(), { definition: gatewayPlugin, config: {} }]);
+    await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {})]);
     await app.plugin(flowControlPlugin, {});
-    await app.plugins.idle();
     const svc = svcOf();
     // 让 data 根的第一次写变慢，第二次写就排在写链上
     const dataRoot = dataRootOf();
@@ -184,18 +176,13 @@ describe('flow-control 禁言表持久化', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-storage',
-        provides: [storage],
         uses: { provide },
         apply({ provide }) {
           provide.use(storage, p.service as never);
         },
       }),
     );
-    await app.pluginAll([
-      { definition: gatewayPlugin, config: {} },
-      { definition: flowControlPlugin, config: {} },
-    ]);
-    await app.plugins.idle();
+    await Promise.all([app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
     app.bind({ fc: flowControl });
 
     const g = gate();
@@ -223,14 +210,13 @@ describe('flow-control 禁言表持久化', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-storage-cycle',
-        provides: [storage],
         uses: { provide, flow: optional(flowControl) },
         apply(caps) {
           caps.provide.use(storage, p.service as never);
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const svc = svcOf();
     const write = gate();
     const entered = gate();
@@ -248,19 +234,15 @@ describe('flow-control 禁言表持久化', () => {
     expect(Object.keys(JSON.parse(p.files.get(URI) ?? '{}')).sort()).toEqual(['zz-a', 'zz-b']);
   });
 
-  it('按字母序整批登记（flow-control 先于 storage-local）：禁言能恢复，setMuted 后磁盘保留原有会话', async () => {
+  it('按字母序连着登记（flow-control 先于 storage-local）：禁言能恢复，setMuted 后磁盘保留原有会话', async () => {
     const until = Date.now() + 3600_000;
     writeFileSync(join(base, 'state', MUTES), JSON.stringify({ 'zz-old': { platform: 'onebot', mutedUntil: until } }));
 
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.pluginAll([
-      { definition: flowControlPlugin, config: {} },
-      { definition: gatewayPlugin, config: {} },
-      storageLocal(),
-    ]);
-    await app.plugins.idle();
+    await Promise.all([app.plugin(flowControlPlugin, {}), app.plugin(gatewayPlugin, {}), storageLocal()]);
+    await pluginsSettled(app);
     const svc = svcOf();
 
     expect(svc.isMuted('zz-old')).toBe(true);
@@ -283,12 +265,8 @@ describe('flow-control 禁言表持久化', () => {
       app = new App({ logLevel: 'error' });
       await registerHubs(app);
       provideHostPaths(app, base);
-      await app.pluginAll([
-        storageLocal(),
-        { definition: gatewayPlugin, config: {} },
-        { definition: flowControlPlugin, config: {} },
-      ]);
-      await app.plugins.idle();
+      await Promise.all([storageLocal(), app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
+      await pluginsSettled(app);
     };
 
     it.each([
@@ -338,7 +316,7 @@ describe('flow-control 禁言表持久化', () => {
       );
       await app.plugins.disable('@aalis/plugin-storage-local');
       await app.plugins.enable('@aalis/plugin-storage-local');
-      await app.plugins.idle();
+      await pluginsSettled(app);
 
       svcOf().setMuted('zz-b', 600, 'onebot');
       await expect

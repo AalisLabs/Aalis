@@ -8,7 +8,6 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 async function boot(): Promise<{ app: App; mem: MemoryService }> {
   const app = new App({ logLevel: 'error' });
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(memoryInMemory.name)?.state !== 'active') {
     throw new Error('plugin-memory-inmemory 未激活');
   }

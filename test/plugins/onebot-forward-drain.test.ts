@@ -67,7 +67,6 @@ async function receiveForward(memoryDouble: Record<string, unknown>): Promise<Ap
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   await expect.poll(() => actions.includes('get_login_info')).toBe(true);
 

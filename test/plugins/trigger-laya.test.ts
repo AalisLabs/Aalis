@@ -293,7 +293,6 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions), {});
   if (opts.process) host.provide.use(processService, opts.process);
   await app.plugins.register(layaPlugin, { endpoint: sidecar.url, ...opts.laya });
-  await app.plugins.idle();
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const def of [layaPlugin, ...(opts.realArchive ? [memoryInMemory, messageArchivePlugin] : [])]) {
     const state = app.plugins.getPlugin(def.name)?.state;

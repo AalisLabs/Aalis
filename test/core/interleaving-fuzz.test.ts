@@ -4,7 +4,7 @@ import { ACTIONS, createWorld, type Profile, SLOW_MS, type Violation } from '../
 
 // ════════════════════════════════════════════════════════════
 // 管理动作、服务撤回、偏好（全局与按插件）切换与停机的随机交错（带种子，全程假时钟）。不变量：
-// I1 同一 id 至多一个未落定的实例；I2 stop 之后不再开始 apply；I3 stop、idle 与管理调用在时限内落定；
+// I1 同一 id 至多一个未落定的实例；I2 stop 之后不再开始 apply；I3 stop 与管理调用在时限内落定；
 // I4 停机后没有 active / activating；I5 收尾时 required 依赖仍有提供者（依赖本身被撤下的除外）；
 // I6 停机完成前跑过 apply 的实例都执行过 onDispose；I7 stop 之后管理动作返回 false；
 // I8 同一个跟随者的清理落定之前不重挂。
@@ -24,7 +24,6 @@ async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
   const ops = [...ACTIONS, 'bounce', 'prefer', ...extra] as const;
   const steps = 60 + r.int(40);
   const stopAt = (steps >> 1) + r.int(steps >> 1);
-  const idleAt = r.int(stopAt);
   const waits: Array<{ what: string; since: number; done?: number }> = [];
   const watch = (what: string, promise: Promise<unknown>) => {
     const wait: (typeof waits)[number] = { what, since: Date.now() };
@@ -33,9 +32,11 @@ async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
       wait.done = Date.now();
     });
   };
-  watch('pluginAll', w.app.pluginAll(w.defs.map(definition => ({ definition, disabled: r.chance(0.1) }))));
+  watch(
+    'plugin',
+    Promise.all(w.defs.map(definition => w.app.plugin(definition, undefined, undefined, { disabled: r.chance(0.1) }))),
+  );
   for (let step = 0; step < steps; step++) {
-    if (step === idleAt) watch('idle', w.app.plugins.idle());
     if (step === stopAt) watch('stop', w.stop());
     const op = r.pick(ops);
     const i = r.int(w.n);
@@ -73,14 +74,13 @@ describe('插件管理随机交错', () => {
   );
 });
 
-// X16：消费者经 optional 依赖从 list() 现选非胜者。非胜者重启后排在消费者之后激活，停机按自然次序会先关它；
+// 消费者经 optional 依赖从 list() 现挑一家没被选中的。这一家登记在消费者之后，停机按自然次序会先关它；
 // 关停边覆盖已声明服务的全部提供者，消费者收尾时它仍在。
 it('X16：停机时消费者现选的非胜者不会先于消费者收尾', async () => {
   const svc = defineService<object>('zz-fz-x16');
   const provider = definePlugin({
     name: 'zz-x16-prov',
     reusable: true,
-    provides: [svc],
     uses: { provide },
     apply: ({ provide }) => void provide.use(svc, {}),
   });
@@ -95,14 +95,11 @@ it('X16：停机时消费者现选的非胜者不会先于消费者收尾', asyn
     },
   });
   const app = new App({ logLevel: 'error' });
-  await app.pluginAll([
-    { definition: provider, instanceId: 'zz-x16-prov:a' },
-    { definition: provider, instanceId: 'zz-x16-prov:b' },
-    { definition: consumer },
+  await Promise.all([
+    app.plugin(provider, undefined, 'zz-x16-prov:a'),
+    app.plugin(consumer),
+    app.plugin(provider, undefined, 'zz-x16-prov:b'),
   ]);
-  await app.plugins.idle();
-  await app.plugins.bounce('zz-x16-prov:b');
-  await app.plugins.idle();
   await app.stop();
   expect(seen).toBe(true);
 });

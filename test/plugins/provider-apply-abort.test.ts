@@ -117,7 +117,6 @@ describe('启动探测随 lifecycle.signal 中止', () => {
     expect(await app.plugins.disable(plugin.name)).toBe(true);
     const elapsed = Date.now() - started;
     await registering;
-    await app.plugins.idle();
 
     // 中止后 apply 不再往下走：不报探测失败、不登记服务
     expect(lines).toEqual([]);
@@ -178,7 +177,6 @@ describe('运行期刷新随 lifecycle.signal 中止', () => {
     const state = stubFetchForRefresh(hangOn);
     const { app, lines } = world();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
     const [entry] = app.bind({ services }).services.use.all(llm);
     if (!entry?.instance.refresh) throw new Error(`${plugin.name} 未登记可刷新的条目`);
 
@@ -191,7 +189,6 @@ describe('运行期刷新随 lifecycle.signal 中止', () => {
     await expect(settled).rejects.toThrow('已开始关闭');
     // 中止原样抛出，不包成「模型发现失败」：WebUI 会把它当成网关故障报出来
     await expect(settled).rejects.not.toThrow('模型发现失败');
-    await app.plugins.idle();
     expect(lines).toEqual([]);
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('disabled');
   });

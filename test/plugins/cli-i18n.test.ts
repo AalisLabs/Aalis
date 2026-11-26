@@ -119,7 +119,6 @@ async function setup({
   } as never);
   if (i18nMode === 'broken') host.provide.use(i18n, broken);
   await app.plugin(toolsPlugin, {});
-  await app.plugins.idle();
   declareToolSystemDisplays(host.tools.use);
   const plugins = [
     sessionManagerPlugin,
@@ -129,7 +128,6 @@ async function setup({
     cliPlugin,
   ];
   for (const definition of plugins) await app.plugin(definition, {});
-  await app.plugins.idle();
   for (const { name } of plugins) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -371,7 +369,6 @@ describe('送达失败的原因', () => {
       session = await attachSessionServer(app, home);
     }
     await app.plugin(cliPlugin, {});
-    await app.plugins.idle();
     await session?.subscribed;
     await settle();
     return async (message: Omit<OutgoingMessage, 'sessionId' | 'platform'>) => {

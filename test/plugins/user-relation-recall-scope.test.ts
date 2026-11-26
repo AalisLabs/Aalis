@@ -58,7 +58,6 @@ async function inject(pluginConfig: Record<string, unknown> = {}, sessions?: Rec
     groupOnly: false,
     ...pluginConfig,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
   const host = app.bind({ contributions, logger, relation: userRelation });
@@ -160,7 +159,6 @@ async function relationTools(sessions: Record<string, Record<string, unknown>>) 
     commandsEnabled: false,
     agentInjection: false,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
   const service = app.bind({ relation: userRelation }).relation.use as RelationService;
@@ -286,7 +284,6 @@ async function relationCommands(sessions: Record<string, Record<string, unknown>
     commandsEnabled: true,
     agentInjection: false,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
   const service = app.bind({ relation: userRelation }).relation.use as RelationService;
@@ -350,7 +347,6 @@ describe('plugin-user-relation：关系图范围的登记', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-session-settings',
-        provides: [sessionSettings],
         uses: { provide },
         apply: ({ provide }) => {
           provide.use(sessionSettings, {
@@ -364,7 +360,6 @@ describe('plugin-user-relation：关系图范围的登记', () => {
       }),
     );
     await app.plugin(userRelationPlugin, { extractionEnabled: false, commandsEnabled: false, ...config });
-    await app.plugins.idle();
     if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
       throw new Error('plugin-user-relation 未激活');
     return registered.includes(userRelationPlugin.name);

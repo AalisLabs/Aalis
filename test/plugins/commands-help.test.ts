@@ -272,7 +272,6 @@ async function setup(appConfig: object = {}) {
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);
   await app.plugin(authorityPlugin);
-  await app.plugins.idle();
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
@@ -391,7 +390,6 @@ describe('help: 按调用者的等级过滤', () => {
     const { app, ask } = await setup();
     expect(await ask(OWNER, '/admin reset')).toBe('reset');
     await app.plugins.disable(authorityPlugin.name);
-    await app.plugins.idle();
     expect(await ask(OWNER, '/help')).not.toContain('/admin');
     expect(await ask(OWNER, '/admin reset')).toContain('未安装权限插件');
     expect(await ask(OWNER, '/probe 苹果')).toBe('found');
@@ -417,7 +415,6 @@ describe('/status：只给计数', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(await ask(MEMBER, '/status')).toMatch(
       /^系统状态：\n\n- 插件：在跑 7 个，出错 1 个\n- 已注册工具：0 个\n- 已注册指令：\d+ 个\n\n逐项检查用 \/doctor$/,
     );

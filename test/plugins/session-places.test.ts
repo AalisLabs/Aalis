@@ -286,7 +286,6 @@ describe('场所记录', () => {
     const host = app.bind({ provide, sessionManager });
     host.provide.use(memory, fallback as never, { priority: -100 });
     await app.plugin(sessionManagerPlugin);
-    await app.plugins.idle();
     const sm = () => host.sessionManager.use;
     sm().addWorkspace(folder('switch'));
 
@@ -451,7 +450,6 @@ describe('与 authority 的可选环', () => {
     host.provide.use(memory, fakeMemory() as never);
     await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
     for (const plugin of order) await app.plugin(plugin);
-    await app.plugins.idle();
     for (const plugin of order) expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');
 
     const sm = () => host.sessionManager.use;
@@ -467,7 +465,6 @@ describe('与 authority 的可选环', () => {
     await app.plugins.disable(authorityPlugin.name);
     expect(sm().placeOf(OWNER_PRIVATE)).toEqual({ kind: 'window', key: 'onebot:private:30001' });
     await app.plugins.enable(authorityPlugin.name);
-    await app.plugins.idle();
     expect(sm().placeOf(OWNER_PRIVATE)).toEqual(DEFAULT);
 
     await app.stop();

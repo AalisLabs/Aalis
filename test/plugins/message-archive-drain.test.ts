@@ -40,7 +40,6 @@ async function boot(gated: 'saveMessage' | 'updateMessageContent') {
       }),
   } as never);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.idle();
   // 记忆后端的这一种写入：第一次卡在闸上
   const order: string[] = [];
   const gate = deferred<void>();

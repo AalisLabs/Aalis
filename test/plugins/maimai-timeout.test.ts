@@ -52,7 +52,6 @@ describe('plugin-maimai: 查分器请求必须带超时', () => {
       enableCommands: false,
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
-    await app.plugins.idle();
     const registry = app.bind({ services }).services.use.get(tools);
     expect(registry).toBeDefined();
     return registry!;

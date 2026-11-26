@@ -52,7 +52,6 @@ async function setup(register: (app: App) => Promise<unknown> = app => app.plugi
   const { app, store } = hostedApp({}, { provider: { save: () => void saves.push(1) } });
   apps.push(app);
   await register(app);
-  await app.plugins.idle();
   const bound = app.bind({ plugins: pluginsService, hostConfig });
   const { expressApp, invoke } = captureRoutes();
   registerPluginRoutes(

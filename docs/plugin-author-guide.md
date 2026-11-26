@@ -21,7 +21,7 @@
 |---|---|
 | 插件 dispose 时不主动 dispose 自己 provided 的服务实例 | **什么都不用做**，激活撤回会从容器注销 |
 | 插件 active 期间临时换一个服务实例（同名 provide 二次） | **不要这么做**。同激活同名不带 `entryId` 的二次登记会被 warn，下游按条目 id（`of(id)`、偏好）只命中其中一条。要换实现：`bounce` 自己 |
-| 插件配置变更触发热重载 | **调用 `updateConfig()`**（换上新配置再按 `bounce` 重启；`bounce` 只按现有配置重启）。PluginManager 负责拆掉激活并重算。下游**不会**一律级联重启 |
+| 插件配置变更触发热重载 | **调用 `updateConfig()`**（换上新配置再按 `bounce` 重启；`bounce` 只按现有配置重启）。PluginManager 负责拆掉激活、关完之后重新激活。下游**不会**一律级联重启 |
 
 选中的那一家换人不重启消费者。下游的业务句柄 `use` 每次访问都重新解析；有状态资源用 `follow`，登记用登记型业务层。
 
@@ -40,7 +40,7 @@ await plugins.use.bounce(lifecycle.use.id);
 | 不包 `optional()` | 包一层 `optional()` |
 |---|---|
 | 没这个服务无法 apply | 有更好，没有也能跑（功能降级） |
-| 没有站得住的提供者时停下（顶层插件转 pending） | 服务消失时可以保留主功能 |
+| 没有站得住的提供者时停下（插件转 pending） | 服务消失时可以保留主功能 |
 | 选择层与业务层与 optional **相同**（业务层是提供者形状的活句柄或契约自定义的绑定） | 只差激活闸，不差 API；用前先看 `present` |
 
 没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
@@ -58,13 +58,13 @@ await plugins.use.bounce(lifecycle.use.id);
 
 ---
 
-## 3. `provides` 的隐式约定
+## 3. 提供服务的隐式约定
 
-`provides` 是描述符数组。声明之后，激活结束时 core 按本次激活实际登记的条目校验确已提供；缺一个进入 `error`。
+插件提供的服务在 `apply` 里经 `provide.use` 发布。从发布起这个服务就算有人提供，required 它的插件随即可以开始：没准备好就先不发布。
 
-以任何逻辑身份登记的条目（含以 `entryId` 替别的包登记的）都计入本次激活。
+以任何逻辑身份登记的条目（含以 `entryId` 替别的包登记的）都计入本次激活：随它撤回，`services.inspect` 里登记方 `seat` 是本插件的实例 id。
 
-实际 `provide` 了但未在 `provides` 声明的服务名会 warn。除非有特殊理由，`provides` 应该和本次激活真正登记的服务名完全一致。
+包清单的 `aalis.service.provides` 写这个包要发布的服务，与 `provide.use` 实际发布的保持一致：市场装前披露与按服务搜读它，诊断靠它认出没在跑的插件会提供什么（见 [清单元数据](concepts/manifest-metadata.md)）。
 
 ---
 
@@ -107,7 +107,7 @@ export default definePlugin({
 声明后允许同一份定义通过 `name:suffix` 注册多次（典型用例：多个 LLM provider 配多套 API key）。需要保证：
 
 - `apply` 内**不直接注册全局命令**（会重复注册），改为通过 `commands` 服务路由，handler 内根据 `lifecycle.use.id` 区分实例
-- 如果 `provides` 服务，所有实例提供的服务**同名**，下游各按 priority + preference 选中其中一家（域能力另由 `*-api` helper 按实例/句柄元数据过滤）；服务实例之间互不串扰
+- 如果提供服务，所有实例提供的服务**同名**，下游各按 priority + preference 选中其中一家（域能力另由 `*-api` helper 按实例/句柄元数据过滤）；服务实例之间互不串扰
 - `displayName` 内最好包含配置区分信息（`` displayName: `OpenAI / ${cfg.model}` ``）让 WebUI 能区分
 
 没有多实例需求就不要声明 reusable——重复注册会从直接挡下变成静默允许，掩盖配置 bug。
@@ -177,7 +177,7 @@ lifecycle.use.onDispose(() => {
 
 依赖交接放 `lifecycle.use.onDrain`（依赖仍可用）。`onDispose` 只释放自己的资源，**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件先收尾再关，收尾时提供者仍在；随后它们转 pending（bounce 后重新激活）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
-`App.stop()` 先冻结新增绑定并进入停机态，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
+`App.stop()` 先冻结新增绑定并进入停机态，然后执行停机计划。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
 
 ---
 
@@ -198,8 +198,8 @@ lifecycle.use.onDispose(() => {
 用户在 WebUI 点保存 → WebUI 调 host-config 的 `applyPluginConfig(instanceId, newConfig)`，宿主拆出密钥、以解析后的配置调 `updateConfig`，成功后写配置文档并落盘。`updateConfig` 本身只改运行态：
 
 1. 配置先拷贝再挂进 entry
-2. 如果当前 active：`disposeAsync` 你的激活（`onDrain` 然后 `onDispose`，异步清理会被等待）→ pending → `recompute()` 按拓扑重激活
-3. 如果之前 error：直接 pending → recompute 重试
+2. 如果当前 active：`disposeAsync` 你的激活（`onDrain` 然后 `onDispose`，异步清理会被等待）→ pending → 关完之后重新激活
+3. 如果之前 error：直接 pending → 重新激活
 
 **你 apply 内不需要做任何特殊处理**。无状态服务的下游经业务句柄的下一次调用会自然打到新实例。
 
@@ -217,16 +217,15 @@ import myPlugin from './src/index.js';
 it('required 依赖到场后激活', async () => {
   const app = new App({ logLevel: 'error' });
   // 事件、钩子与贡献点由插件提供：插件用到它们时，测试里要一并登记三个默认提供者（部署里由宿主随其他插件整批发现登记）
-  await app.pluginAll([{ definition: eventsPlugin }, { definition: hooksPlugin }, { definition: contributionsPlugin }]);
+  await Promise.all([app.plugin(eventsPlugin), app.plugin(hooksPlugin), app.plugin(contributionsPlugin)]);
   await app.plugin(fakeDepProvider);
   await app.plugin(myPlugin, { /* config */ });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin('my-plugin')?.state).toBe('active');
   await app.stop();
 });
 ```
 
-构造是同步的。配置经 `app.plugin(definition, config)` 传入，core 不合并 schema 默认值；插件的 parseConfig 负责解析与默认值。测试里登记的 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 放进 devDependencies。`plugin()` 的 true 只说明请求已受理；需要「激活已落定」必须 `await app.plugins.idle()`。不得在插件 `apply` / `onDispose` 内调用 `idle()`（互等死锁）。不要用 `setTimeout` 代替 `idle()`。
+构造是同步的。配置经 `app.plugin(definition, config)` 传入，core 不合并 schema 默认值；插件的 parseConfig 负责解析与默认值。测试里登记的 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 放进 devDependencies。`plugin()` 等这条登记这一次激活的结局定下才兑现；它的 required 服务此刻还没有提供者时当场兑现、留在 `pending`，所以被依赖的插件先登记并 await，兑现之后即可断言状态。不要用 `setTimeout` 等激活。
 
 ---
 
@@ -236,7 +235,7 @@ it('required 依赖到场后激活', async () => {
 |---|---|
 | 一个独立插件实例（默认）| `app.plugin(definition, cfg)` |
 | 按会话/租户差异化配置或服务 | **键控解析**：按 key 查表（参考会话设置的读取器 `fields.get(sessionId)`），不需要上下文隔离 |
-| 同一份定义跑多套独立配置 | 定义声明 `reusable: true`，再以 `app.plugin(definition, cfg, 'name:suffix')` 注册（插件内经 `plugins.register` 同签名）；每个实例是独立的顶层激活，由调度器管理。约束见第 4 节 |
+| 同一份定义跑多套独立配置 | 定义声明 `reusable: true`，再以 `app.plugin(definition, cfg, 'name:suffix')` 注册（插件内经 `plugins.register` 同签名）；每个实例是独立的一条登记，各有自己的激活。约束见第 4 节 |
 | 完全独立的事件总线 / 日志通道 / 服务容器 | `new App(options)` 新建 App；日志通道另传独立的 `logHub` |
 
 宿主取根激活绑定用 `app.bind(uses)`，与插件同一套描述符；登记归属根激活、随 App 停止撤回。插件拿的是自己激活的绑定，不复用这里的。
@@ -257,7 +256,7 @@ it('required 依赖到场后激活', async () => {
 
 ### 不应该在 apply 里做
 
-- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，排在它后面的插件都在等；停用、重启、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
+- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，required 它还没发布的服务的插件都在等；停用、重启、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
 - 直接修改全局 process 状态（`process.env`、信号 handler）
 - 跨插件 import 实现细节（应只 import `@aalis/api-xxx`）
 - 绕过业务层的登记方法、拿动态查询的原始实例直接登记
@@ -375,7 +374,7 @@ declare module '@aalis/api-events' {
 
 没把描述符写进 `uses` 时，动态 `services.use.get('llm')` 没有类型可依凭，由调用方自行收窄。
 
-实现包的 `provides` 也用同一份描述符——保持「接口契约 → `-api` 包 / 实现 → 实现包」的单向依赖。自己写契约包时照 [契约约定](design/contract-conventions.md) 写。
+实现包的 `provide.use` 也用同一份描述符——保持「接口契约 → `-api` 包 / 实现 → 实现包」的单向依赖。自己写契约包时照 [契约约定](design/contract-conventions.md) 写。
 
 ---
 
@@ -469,8 +468,8 @@ Aalis 市场走**纯 npm 路线**，无自建服务器、无静态索引——�
    ```json
    "aalis": { "service": { "required": ["llm"], "optional": ["memory"], "provides": ["my-service"] } }
    ```
-   与 `definePlugin` 的 `uses` / `provides` 一致（描述符 `.name`；内置能力同样写）。装后市场仍会按实际定义聚合细化。
-   **`provides` 要写**：市场按服务搜靠它，卡片写「提供：…」；用户缺某个服务时，界面提示的正是「在插件市场按服务搜」。
+   `required` / `optional` 与 `definePlugin` 的 `uses` 一致，`provides` 与 `apply` 里 `provide.use` 实际发布的服务一致（都写描述符 `.name`；内置能力同样写）。装上并加载之后，市场的依赖图按运行中插件的 `uses` 取它必需的服务，它提供的服务仍读 `provides`。
+   **`provides` 要写**：市场按服务搜靠它，卡片写「提供：…」；用户缺某个服务时，界面提示的正是「在插件市场按服务搜」。诊断也靠它认出停用、出错或在等依赖的插件会提供什么。
 4. **breaking change 记 changelog**：**1.0 之前 core 的公开面可能在次版本被删**。宽 peerDep 区间是为了让不用新 API 的插件不必随次版本频繁重发，不是兼容性承诺。
    稳定性承诺自 **1.0** 起生效，条款见 `docs/design/core-contract.md`。
 5. **发布**：在插件包目录执行 `npm publish`。不发布的插件用 `npm install --install-links <插件目录>` 或 `npm pack` 出的 tarball 装进 Aalis 项目，见 [第三方插件开发者指南](guide/third-party-plugin.md#two-cores) 里拷贝安装的写法。

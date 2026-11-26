@@ -25,7 +25,6 @@ async function makeModel(): Promise<LLMModel> {
     vi.fn(async () => Response.json({ models: [] })),
   );
   await app.plugin(ollama, { baseUrl: 'http://127.0.0.1:11434', customModels: 'teststream' });
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(ollama.name)?.state;
   if (state !== 'active') throw new Error(`ollama 未激活（state=${state}）`);
   const entries = app.bind({ services }).services.use.all(llm);

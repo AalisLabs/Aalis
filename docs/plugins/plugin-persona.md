@@ -12,7 +12,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-persona',
-  provides: [persona],
   uses: {
     provide,
     config,

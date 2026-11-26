@@ -66,7 +66,6 @@ async function captureRegistrations(): Promise<Captured[]> {
     enableAlgo: true,
     enableTransfer: true,
   });
-  await app.plugins.idle();
   await app.stop();
   return captured;
 }
@@ -79,7 +78,7 @@ describe('OKX 工具权限三分结构（全量快照）', () => {
   });
 
   it('全量捕获：注册数等于三分名单总数（apply 半途出错会被激活路径吞掉，只靠 >0 挡不住）', () => {
-    // 经 App 装载时，apply 抛错只落一条 error 日志、实例转 'error'，register/idle 都不会拒绝。
+    // 经 App 装载时，apply 抛错只落一条 error 日志、实例转 'error'，register 不会拒绝。
     // 少注册一批工具时，补集与档位断言只是少了检查对象、依旧全绿——所以把闸钉在总数上。
     // 数字与三分名单同源：三个集合两两不交、并起来就是插件注册的全部工具。
     const expected = MUTATING_OKX_TOOLS.size + ACCOUNT_READ_OKX_TOOLS.size + PUBLIC_MARKET_OKX_TOOLS.size;

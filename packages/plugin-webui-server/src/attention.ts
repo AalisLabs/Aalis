@@ -2,32 +2,54 @@
 // attention.ts — 插件未启动的原因与「需要处理」
 //
 // 插件未启动的原因（缺、在等、待配置）在这里算一份，插件列表与「需要处理」共用：缺与在等按 api-doctor 的共享判据沿依赖链
-// 追到根，与 runtime 的启动告警、诊断同一说法；失败的另按配置 schema 校验它的配置，列出必填却没填的项。
+// 追到根，与 runtime 的启动告警、诊断同一说法；追根时各插件提供的服务取此刻的登记，并上包清单声明的（没在跑的提供者只有
+// 这样认得出）。失败的另按配置 schema 校验它的配置，列出必填却没填的项。
 //
 // 「需要处理」：推出未结的审批、插件故障（失败与缺服务；只在等别的插件启动的不算）与插件的提示汇总成一个列表，每项计 1，
 // 经 GET /api/attention 给出。变了就经 /admin 推 attention.changed：审批推出或结算是变化，提示的登记与撤回由页面登记表推
-// （pages.ts）；插件登记表每次重算之后比一次故障（连同链与根），变了才推（重算很频繁，多数与故障无关）。
+// （pages.ts）；插件状态每次通知可能变了（plugins.watch）之后比一次故障（连同链与根），变了才推（通知很频繁，多数与故障无关）。
 // ============================================================
 
 import type { Approval } from '@aalis/api-approval';
-import { failureText, unmetDependencies } from '@aalis/api-doctor';
+import { failureText, type ServicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import type { HostConfig } from '@aalis/api-host-config';
+import type { PluginSourceService } from '@aalis/api-plugin-source';
 import { type SessionManagerService, sessionLabel } from '@aalis/api-session-manager';
 import type { AttentionItem, Notice, PluginBlockers, WebuiAdminEvent } from '@aalis/api-webui';
-import type { PluginManagerService, PluginStatusEntry, ServiceSelection, Services } from '@aalis/core';
+import type { PluginManagerService, PluginStatusEntry, ServiceSelection } from '@aalis/core';
 import { validateConfig } from '@aalis/schema-config';
 
-/** 算插件未启动的原因要读的：插件状态与定义、当前有提供者的服务名、配置文档（宿主不提供时读运行态配置） */
+/** 宿主的插件来源（可选服务：打包宿主不提供） */
+type PluginSource = Pick<ServiceSelection<Pick<PluginSourceService, 'declaredProvides'>>, 'present' | 'use'>;
+
+/**
+ * 名为 name 的插件包在包清单里声明要提供的服务。读不到包清单时为 undefined：宿主没有插件来源，或插件来源没有登记着这个包的
+ * 实例（宿主绕过插件来源直接登记的）
+ */
+export function declaredProvides(source: PluginSource, name: string): string[] | undefined {
+  return source.present ? source.use.declaredProvides(name) : undefined;
+}
+
+/**
+ * 算插件未启动的原因要读的：插件状态与定义、按登记方聚起来的服务登记（api-doctor 的 servicesBySeat）、插件来源（读包清单）、
+ * 配置文档（宿主不提供时读运行态配置）
+ */
 interface BlockerSources {
   plugins: Pick<PluginManagerService, 'getStatus' | 'getPlugin'>;
-  services: Pick<Services, 'names'>;
+  bySeat: ServicesBySeat;
+  source: PluginSource;
   doc?: Pick<HostConfig, 'getPluginConfig'>;
 }
 
 /** 插件状态快照，每个实例带上未启动的原因 */
-export function blockedStatus({ plugins, services, doc }: BlockerSources): Array<PluginStatusEntry & PluginBlockers> {
+export function blockedStatus({
+  plugins,
+  bySeat,
+  source,
+  doc,
+}: BlockerSources): Array<PluginStatusEntry & PluginBlockers> {
   const status = plugins.getStatus();
-  const unmet = unmetDependencies(status, services.names());
+  const unmet = unmetDependencies(status, bySeat, name => declaredProvides(source, name));
   /** 必填却没填的配置项：`''` 算没填，密钥引用算填了（validateConfig 的 missing） */
   const unconfigured = (instanceId: string) => {
     const entry = plugins.getPlugin(instanceId);
@@ -93,7 +115,7 @@ export function createAttention(deps: AttentionDeps) {
     ],
     /** 审批推出或结算了 */
     changed,
-    /** 插件登记表重算过：故障（连同链与根）变了才推 */
+    /** 插件状态可能变了（plugins.watch 通知）：故障（连同链与根）变了才推 */
     pluginsChanged(): void {
       const now = JSON.stringify(faults());
       if (now === reported) return;

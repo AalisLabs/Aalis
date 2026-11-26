@@ -14,6 +14,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 const apps: App[] = [];
@@ -81,7 +82,6 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
         { name },
       );
     }
-    await app.plugins.idle();
     expect([...seen.keys()]).toEqual(['left', 'right']);
     expect(seen.get('left')?.config).toEqual({ name: 'left' });
     expect(seen.get('right')?.config).toEqual({ name: 'right' });
@@ -128,7 +128,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
       publish('middle', 1);
       await cleanupStarted.promise;
       publish('latest', 2);
-      await app.plugins.idle();
+      await pluginsSettled(app);
       expect(attached).toEqual(['old']);
       expect(cleaned).toEqual([]);
       release.resolve();

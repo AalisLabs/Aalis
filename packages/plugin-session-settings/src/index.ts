@@ -12,7 +12,6 @@ export default definePlugin({
   name: '@aalis/plugin-session-settings',
   displayName: t('displayName'),
   subsystem: 'session',
-  provides: [sessionSettings],
   uses,
   apply(caps: Caps) {
     const provider = new SessionSettingsProvider(caps);

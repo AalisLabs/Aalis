@@ -12,6 +12,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 统一服务架构纵向原型：插件不接收 Context，声明描述符、拿按激活绑定的接口。
@@ -111,7 +112,6 @@ const hubProvider = (instance: HubService, name = 'hub-provider') =>
   definePlugin({
     name,
     uses: { provide },
-    provides: [hub],
     apply({ provide }) {
       provide.use(hub, instance);
     },
@@ -137,7 +137,6 @@ describe('目标接口：声明描述符，拿按激活绑定的接口', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const host = app.bind({ services });
     expect(state(app, 'consumer')).toBe('active');
     expect(instance.list()).toEqual(['echo']);
@@ -177,7 +176,6 @@ describe('资源身份：同名不同激活互不清扫', () => {
     await app.plugin(
       definePlugin({ name: 'b', uses: { hub: copyB }, apply: ({ hub }) => void hub.use.register({ name: 'b' }) }),
     );
-    await app.plugins.idle();
     expect(instance.list()).toEqual(['a', 'b']);
     await app.plugins.unload('a');
     expect(instance.list()).toEqual(['b']);
@@ -193,7 +191,6 @@ describe('父子关闭：根与插件', () => {
     await app.plugin(
       definePlugin({ name: 'child', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'child-item' }) }),
     );
-    await app.plugins.idle();
     expect(instance.list()).toEqual(['child-item', 'parent-item']);
     await app.plugins.unload('child');
     expect(instance.list(), '关子不动父的登记').toEqual(['parent-item']);
@@ -214,7 +211,6 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
         },
       }),
     );
-    await app.plugins.idle();
     expect(first.list()).toHaveLength(20);
     const second = makeHub('second');
     offFirst();
@@ -247,13 +243,12 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.disable('hub-provider');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(state(app, 'consumer')).toBe('pending');
     expect(instance.list()).toEqual([]);
     await app.plugins.enable('hub-provider');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(state(app, 'consumer')).toBe('active');
     expect(applied).toBe(2);
     expect(instance.list()).toEqual(['item']);
@@ -268,7 +263,6 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
         apply: ({ hub }) => void hub.use.register({ name: 'queued' }),
       }),
     );
-    await app.plugins.idle();
     expect(state(app, 'early')).toBe('active');
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -308,7 +302,7 @@ describe('失败回滚', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(state(app, 'half')).toBe('error');
     expect(applied).toBe(false);
     expect(events.sort()).toEqual(['attached', 'tracked-off', 'withdrawn']);
@@ -331,7 +325,6 @@ describe('失败回滚', () => {
         },
       }),
     );
-    await app.plugins.idle();
     // 胜者换人但服务名从不落空（required 落空会走「转 pending → 重新激活」，是另一条路径）
     flaky.failOnRegister = true;
     const second = makeHub('second');
@@ -379,7 +372,6 @@ describe('关闭契约', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const escaped: unknown[] = [];
     const onEscape = (err: unknown) => escaped.push(err);
     process.on('unhandledRejection', onEscape);
@@ -473,7 +465,6 @@ describe('宿主：最小内存宿主', () => {
     await app.plugin(
       definePlugin({ name: 'p', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'from-plugin' }) }),
     );
-    await app.plugins.idle();
     expect(instance.list()).toEqual(['from-host', 'from-plugin']);
     await app.stop();
     expect(instance.list()).toEqual([]);

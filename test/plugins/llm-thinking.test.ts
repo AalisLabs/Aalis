@@ -69,7 +69,6 @@ async function start(
   provideEvents(app);
   apps.push(app);
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   const entries = app.bind({ llm }).llm.list();
   const model = (id: string): LLMModel => {
     const entry = entries.find(e => e.use.id === id);

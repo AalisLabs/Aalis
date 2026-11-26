@@ -6,13 +6,15 @@ import { dependencies, type Uses } from '../../packages/core/src/composition/des
 import type { PluginDefinition } from '../../packages/core/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// manifest 双源核对：package.json 的 aalis.service 与插件 default
-// 导出的定义对象必须一致——前者喂市场展示与依赖预检，后者是运行时
-// 真相。手工双源不核对就会漂移（漂移=元数据说谎，下游按谎言行动）。
+// manifest 双源核对：package.json 的 aalis.service 里的 required /
+// optional 与插件 default 导出的定义的 uses 必须一致——前者喂市场展示
+// 与依赖预检，后者是运行时真相。手工双源不核对就会漂移（漂移=元数据
+// 说谎，下游按谎言行动）。
 //
-// 核对源是 definePlugin 的产物：provides 取描述符 .name；uses 经
-// core 自己的 dependencies 展开（optional() 包装也走同一套归一化，
-// 不在测试里猜结构）。
+// 核对源是 definePlugin 的产物：uses 经 core 自己的 dependencies 展开
+// （optional() 包装也走同一套归一化，不在测试里猜结构）。aalis.service
+// 的 provides 在代码里没有对照物（插件提供什么看它运行时的登记），
+// 不在这里核对。
 // ════════════════════════════════════════════════════════════
 
 const PACKAGES = join(__dirname, '../../packages');
@@ -46,7 +48,7 @@ describe('manifest 双源核对', () => {
     expect(depNames({ config, lifecycle, logger, provide, services }, true).sort()).toEqual(fromModule);
   });
 
-  it('全部 aalis-plugin 包的 aalis.service 与 default 定义的 provides/uses 一致', async () => {
+  it('全部 aalis-plugin 包的 aalis.service 与 default 定义的 uses 一致', async () => {
     const drifts: string[] = [];
     let audited = 0;
     for (const pkg of readdirSync(PACKAGES)) {
@@ -54,7 +56,7 @@ describe('manifest 双源核对', () => {
       if (!existsSync(pkgJsonPath)) continue;
       const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf-8')) as {
         keywords?: string[];
-        aalis?: { service?: { provides?: string[]; required?: string[]; optional?: string[] } };
+        aalis?: { service?: { required?: string[]; optional?: string[] } };
       };
       if (!meta.keywords?.includes('aalis-plugin')) continue;
       const entry = join(PACKAGES, pkg, 'src/index.ts');
@@ -75,7 +77,6 @@ describe('manifest 双源核对', () => {
       const uses = (def.uses ?? {}) as Uses;
       const svc = meta.aalis?.service ?? {};
       const pairs: Array<[string, string[], string[]]> = [
-        ['provides', names(svc.provides), names(def.provides?.map(d => d.name))],
         ['required', names(svc.required), names(depNames(uses, true))],
         ['optional', names(svc.optional), names(depNames(uses, false))],
       ];
@@ -88,7 +89,7 @@ describe('manifest 双源核对', () => {
     expect(audited).toBeGreaterThan(50); // 防自僵：现扫描面 60 包，塌方要出声
     expect(
       drifts,
-      `双源漂移：aalis.service（市场/预检读它）与 default 定义的 provides/uses（运行时真相）必须一致。\n` +
+      `双源漂移：aalis.service（市场/预检读它）与 default 定义的 uses（运行时真相）必须一致。\n` +
         `修法=以代码为准更新 package.json（或反之，若代码漏声明）：\n${drifts.join('\n')}`,
     ).toEqual([]);
   }, 120_000);

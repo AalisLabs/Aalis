@@ -37,7 +37,6 @@ async function start() {
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, hooks, events, memory, contributions });
   const streams: StreamChunkMessage[] = [];

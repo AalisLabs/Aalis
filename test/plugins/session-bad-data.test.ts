@@ -51,7 +51,6 @@ async function setup(
   provideHostPaths(app, home);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
-  await app.plugins.idle();
   const host = app.bind({ provide, events, memory, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map()));
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
@@ -63,7 +62,6 @@ async function setup(
   }
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
   const c = client(host.sessionProtocol.use);
   await c.init();
   return { c, mem, events: host.events };

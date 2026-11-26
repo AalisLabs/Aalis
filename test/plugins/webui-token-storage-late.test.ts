@@ -9,9 +9,10 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// persist 模式的 token 跟随 storage 读回：storage 是 optional、不参与激活拓扑，同一批登记时
+// persist 模式的 token 跟随 storage 读回：storage 是 optional、不在激活条件里，一起登记时
 // webui-server 可以先于 storage-local 激活。曾经只在 apply 里读一次：那一刻没有 storage，
 // 内存里是新随机 token，持久化的那份被晾在一边——旧 cookie 与 `?token=<持久化>` 一律 401，
 // access.txt 写成新 token；没有 token 文件时也永远无法建立，persist 退化成 ephemeral。
@@ -38,9 +39,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     return /^Token: (.+)$/m.exec(readFileSync(accessFile(), 'utf-8'))?.[1];
   };
 
-  const storageLocal = () => ({
-    definition: storageLocalPlugin,
-    config: {
+  const storageLocal = () =>
+    app.plugin(storageLocalPlugin, {
       roots: ['workspace'].map(name => ({
         name,
         path: join(base, name),
@@ -51,12 +51,30 @@ describe('webui-server 的 token 与访问凭据文件', () => {
         writable: true,
         deletable: true,
       })),
-    },
-  });
-  const webui = () => ({
-    definition: webuiServerPlugin,
-    config: { port, host: '127.0.0.1', autoOpen: false },
-  });
+    });
+  const webui = () => app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+  /**
+   * webui 在前：一个占着初始化的插件挡住开门；webui-server 那次登记返回时 storage 还没上线，再登记 storage-local、等它起来，
+   * 然后放开，storage 因此在 webui-server 初始化完之后、开门之前上线
+   */
+  async function webuiThenStorage(): Promise<void> {
+    let release = () => {};
+    const gate = new Promise<void>(r => {
+      release = r;
+    });
+    const holding = app.plugin(
+      definePlugin({
+        name: 'zz-hold-open',
+        async apply() {
+          await gate;
+        },
+      }),
+    );
+    await webui();
+    await storageLocal();
+    release();
+    await holding;
+  }
 
   /** `?token=` 一键登录的状态码：302 = token 被认，401 = 不认 */
   const loginStatus = async (token: string): Promise<number> =>
@@ -95,10 +113,10 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('同批登记、webui 在前，已有持久化 token：沿用它，旧 cookie 与一键登录照常可用', async () => {
+  it('webui 在前、storage 在开门之前上线，已有持久化 token：沿用它，旧 cookie 与一键登录照常可用', async () => {
     seedToken();
-    await app.pluginAll([webui(), storageLocal()]);
-    await app.plugins.idle();
+    await webuiThenStorage();
+    await pluginsSettled(app);
     await listening();
 
     expect(await loginStatus(PERSISTED)).toBe(302);
@@ -107,9 +125,9 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     expect(readFileSync(tokenFile(), 'utf-8')).toBe(PERSISTED);
   });
 
-  it('同批登记、webui 在前，没有 token 文件：建起持久化文件，与 access.txt 一致', async () => {
-    await app.pluginAll([webui(), storageLocal()]);
-    await app.plugins.idle();
+  it('webui 在前、storage 在开门之前上线，没有 token 文件：建起持久化文件，与 access.txt 一致', async () => {
+    await webuiThenStorage();
+    await pluginsSettled(app);
     await listening();
 
     expect(existsSync(tokenFile()), 'persist 不得退化成 ephemeral').toBe(true);
@@ -123,8 +141,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     ['没有 token 文件', false],
   ])('storage 在前（%s）：行为不变', async (_label, seeded) => {
     if (seeded) seedToken();
-    await app.pluginAll([storageLocal(), webui()]);
-    await app.plugins.idle();
+    await storageLocal();
+    await webui();
     await listening();
 
     const persisted = readFileSync(tokenFile(), 'utf-8');
@@ -135,12 +153,11 @@ describe('webui-server 的 token 与访问凭据文件', () => {
 
   it('storage 在监听之后才上线：读回持久化 token 并重写 access.txt', async () => {
     seedToken();
-    await app.pluginAll([webui()]);
-    await app.plugins.idle();
+    await webui();
     await waitUntil(async () => (await loginStatus('zz-wrong')) === 401, 'WebUI 开始监听');
     expect(await loginStatus(PERSISTED), 'storage 未上线时持久化 token 读不到').toBe(401);
 
-    await app.pluginAll([storageLocal()]);
+    await storageLocal();
     await waitUntil(async () => (await loginStatus(PERSISTED)) === 302, '读回持久化 token');
     await waitUntil(() => accessToken() === PERSISTED, 'access.txt 重写为持久化 token');
     expect(readFileSync(tokenFile(), 'utf-8')).toBe(PERSISTED);
@@ -154,8 +171,8 @@ describe('webui-server 的 token 与访问凭据文件', () => {
       seedToken();
       chmodSync(tokenFile(), 0o644);
     }
-    await app.pluginAll([storageLocal(), webui()]);
-    await app.plugins.idle();
+    await storageLocal();
+    await webui();
     await listening();
 
     const mode = (file: string) => statSync(file).mode & 0o777;
@@ -182,17 +199,19 @@ describe('webui-server 的 token 与访问凭据文件', () => {
       },
     } as unknown as StorageService;
 
-    // 与 storage-local 同样经插件激活上线，排在 webui 之后
+    // 与 storage-local 同样经插件激活上线：等 webui-server 那次登记返回（它的 apply 已过）才发布；发布时这个插件自己还在
+    // 初始化，门还没开
+    const serving = webui();
     const fakeStorage = definePlugin({
       name: 'zz-fake-storage',
-      provides: [storage],
       uses: { provide },
-      apply(caps) {
+      async apply(caps) {
+        await serving;
         caps.provide.use(storage, fake);
       },
     });
-    await app.pluginAll([webui(), { definition: fakeStorage, config: {} }]);
-    await app.plugins.idle();
+    await Promise.all([serving, app.plugin(fakeStorage, {})]);
+    await pluginsSettled(app);
     setTimeout(releaseRead, 100);
     await waitUntil(() => accessWrites.length > 0, 'listen 写出 access.txt');
 

@@ -7,7 +7,7 @@ import office from '../../packages/plugin-office/src/index.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// process 是 office 的 optional 依赖：不参与激活先后，本插件激活时它在不在只看时机。之后才上线（启用、安装、
+// process 是 office 的 optional 依赖：不在激活的条件里，本插件激活时它在不在只看时机。之后才上线（启用、安装、
 // 晚一步激活）的 process 服务，pdf_convert 也要用得上。替身进程服务，不启动 LibreOffice。
 // ════════════════════════════════════════════════════════════
 
@@ -33,7 +33,6 @@ describe('office：process 晚于本插件上线', () => {
       resolveLocalPath: async (uri: string) => `/zz-host/${uri.replace(':/', '/')}`,
     } as never);
     await app.plugins.register(office, {});
-    await app.plugins.idle();
     if (!convert) throw new Error('pdf_convert 没有登记');
 
     const commands: string[] = [];

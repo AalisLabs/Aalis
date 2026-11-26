@@ -5,6 +5,7 @@ import { App, definePlugin, type Logger, provide, services } from '../../package
 import { Registry as ContributionTable } from '../../packages/plugin-contributions/src/index.js';
 import { Registry as HookTable } from '../../packages/plugin-hooks/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 钩子与贡献点由插件提供之后，提供者本身会上下线或换人。本文件钉住这几种情形下的实际行为：
@@ -37,7 +38,6 @@ let altTable: HookTable | undefined;
 const altHooks = definePlugin({
   name: 'alt-hooks',
   uses: { provide },
-  provides: [hooks],
   apply: ({ provide }) => {
     altTable = new HookTable();
     provide.use(hooks, altTable, { priority: 10 });
@@ -72,7 +72,7 @@ describe('卡链告警与无提供者', () => {
     };
     const app = world(logger);
     await registerHubs(app);
-    await app.pluginAll(
+    await Promise.all(
       [
         definePlugin({
           name: 'a-stuck',
@@ -84,9 +84,8 @@ describe('卡链告警与无提供者', () => {
           uses: { hooks },
           apply: ({ hooks }) => void hooks.use.middleware(H, async (_d, next) => next()),
         }),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
     const host = app.bind({ hooks });
     expect(await host.hooks.use.run(H, {} as never, undefined, { warnOnStall: true })).toBe(false);
     // 只核关键信息：钩子名、肇事者与被跳过的数量，措辞不比对
@@ -115,24 +114,23 @@ describe('提供者 bounce：依赖方重启，链与冷启动同序', () => {
     const trail: string[] = [];
     const applied: string[] = [];
     const app = world();
-    await app.pluginAll(
+    await Promise.all(
       [
         (await import('../../packages/plugin-hooks/src/index.js')).default,
         (await import('../../packages/plugin-contributions/src/index.js')).default,
         consumer('a', trail, applied),
         consumer('b', trail, applied),
         consumer('c', trail, applied),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
     const host = app.bind({ hooks });
     await host.hooks.use.run(H, {} as never);
     const cold = [...trail];
     expect(cold).toEqual(['a1', 'b1', 'c1']);
 
     expect(await app.plugins.bounce('@aalis/plugin-hooks')).toBe(true);
-    await app.plugins.idle();
-    expect(applied, '三个 required 消费者都随提供者重启').toEqual(['a', 'b', 'c', 'a', 'b', 'c']);
+    await pluginsSettled(app);
+    expect([...applied].sort(), '三个 required 消费者都随提供者重启').toEqual(['a', 'a', 'b', 'b', 'c', 'c']);
     trail.length = 0;
     await host.hooks.use.run(H, {} as never);
     expect(trail).toEqual(cold);
@@ -146,12 +144,11 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
     const facades = new Map<string, Hooks>();
     const app = world();
     await registerHubs(app);
-    await app.pluginAll(
-      [consumer('a', trail, applied, facades), consumer('b', trail, applied, facades)].map(definition => ({
-        definition,
-      })),
+    await Promise.all(
+      [consumer('a', trail, applied, facades), consumer('b', trail, applied, facades)].map(definition =>
+        app.plugin(definition),
+      ),
     );
-    await app.plugins.idle();
     // a 在 b 之后再登记一条：按位次排，a 的两条都在 b 之前
     facades.get('a')?.middleware(H, async (_d, next) => {
       trail.push('a2');
@@ -162,11 +159,11 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
     expect(trail).toEqual(['a1', 'a2', 'b1']);
 
     await app.plugin(altHooks);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.bind({ services }).services.use.get(hooks), '胜者已换成新表').toBe(altTable);
     trail.length = 0;
     await host.hooks.use.run(H, {} as never);
-    expect(applied, '消费者没有重启').toEqual(['a', 'b']);
+    expect([...applied].sort(), '消费者没有重启').toEqual(['a', 'b']);
     expect(trail, '归属表整批重挂，新提供者上链序相同').toEqual(['a1', 'a2', 'b1']);
   });
 
@@ -181,7 +178,7 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
     });
     const app = world();
     await registerHubs(app);
-    await app.pluginAll(
+    await Promise.all(
       [
         definePlugin({
           name: 'a-slow',
@@ -199,9 +196,8 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
           uses: { hooks },
           apply: ({ hooks }) => void hooks.use.middleware(H, async () => {}),
         }),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
     const host = app.bind({ hooks });
 
     // 对照：不换人时被截停
@@ -238,15 +234,14 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
       uses: { hooks },
       apply: ({ hooks }) => void hooks.use.middleware('__t:switch-2' as never, async () => {}),
     });
-    await app.pluginAll([slowAgain, guardAgain].map(definition => ({ definition })));
-    await app.plugins.idle();
+    await Promise.all([slowAgain, guardAgain].map(definition => app.plugin(definition)));
     let defaulted2 = false;
     const running = host.hooks.use.run('__t:switch-2' as never, {} as never, async () => {
       defaulted2 = true;
     });
     await inFirst2;
     await app.plugin(altHooks);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     reopen();
     expect(await running, '已知现状：截停者已移到新表，旧表上的在飞链把它当作已撤回跳过').toBe(true);
     expect(defaulted2).toBe(true);
@@ -255,16 +250,17 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
   it('贡献点热换：条目整体重挂，collect 结果不变（按全局键排序，与登记次序无关）', async () => {
     const app = world();
     await registerHubs(app);
-    await app.pluginAll(
-      ['x', 'y'].map(name => ({
-        definition: definePlugin({
-          name,
-          uses: { contributions },
-          apply: ({ contributions }) => void contributions.use.contribute(POINT, { id: 'blk' } as never),
-        }),
-      })),
+    await Promise.all(
+      ['x', 'y'].map(name =>
+        app.plugin(
+          definePlugin({
+            name,
+            uses: { contributions },
+            apply: ({ contributions }) => void contributions.use.contribute(POINT, { id: 'blk' } as never),
+          }),
+        ),
+      ),
     );
-    await app.plugins.idle();
     const host = app.bind({ contributions });
     const before = host.contributions.use.collect(POINT).map(h => h.key);
     expect(before).toEqual(['x/blk', 'y/blk']);
@@ -273,11 +269,10 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
       definePlugin({
         name: 'alt-contributions',
         uses: { provide },
-        provides: [contributions],
         apply: ({ provide }) => void provide.use(contributions, alt, { priority: 10 }),
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.bind({ services }).services.use.get(contributions), '胜者已换成新表').toBe(alt);
     expect(host.contributions.use.collect(POINT).map(h => h.key)).toEqual(before);
   });
@@ -285,7 +280,7 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
   it('换人那次 provide 返回时各归属表已重挂到新表：同一拍发起的链照样被截停', async () => {
     const app = world();
     await registerHubs(app);
-    await app.pluginAll(
+    await Promise.all(
       [
         definePlugin({
           name: 'a',
@@ -297,9 +292,8 @@ describe('非独占热换（第二个提供者以更高优先级上线）', () =
           uses: { hooks },
           apply: ({ hooks }) => void hooks.use.middleware(H, async () => {}),
         }),
-      ].map(definition => ({ definition })),
+      ].map(definition => app.plugin(definition)),
     );
-    await app.plugins.idle();
     const host = app.bind({ hooks, provide });
     expect(await host.hooks.use.run(H, {} as never), '对照：换人前被截停').toBe(false);
 

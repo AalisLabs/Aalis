@@ -268,7 +268,7 @@ const uses = {
   // 共享 cron tick 与表达式校验
   cronEngine,
   /**
-   * 动态任务的持久化出口：激活时读回整表、增删改整表写回。required：读回要在它上线之后（optional 不参与激活先后），
+   * 动态任务的持久化出口：激活时读回整表、增删改整表写回。required：读回要在它上线之后（optional 不在激活的条件里），
    * 它下线时随之停下、重新上线后重新读回
    */
   storage,
@@ -292,7 +292,6 @@ export default definePlugin({
     events: ['scheduler:job:start', 'scheduler:job:done', 'scheduler:job:error'],
   },
   configSchema,
-  provides: [scheduler],
   uses,
   apply: run,
 });

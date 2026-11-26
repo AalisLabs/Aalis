@@ -33,6 +33,7 @@ import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 检查点与本地存储给人看的原因按读者的语言：回滚结果里没回滚成的原因（turn/rewind 的 errors[].reason，会话协议按全局层的
@@ -108,8 +109,8 @@ describe('回滚结果里的原因按全局层的语言', () => {
       { definition: sessionServerPlugin },
       { definition: i18nPlugin },
     ];
-    await app.pluginAll(plugins.map(({ definition, config }) => ({ definition, config: config ?? {} })));
-    await app.plugins.idle();
+    await Promise.all(plugins.map(({ definition, config }) => app.plugin(definition, config ?? {})));
+    await pluginsSettled(app);
     for (const { definition } of plugins) {
       const state = app.plugins.getPlugin(definition.name)?.state;
       if (state !== 'active') throw new Error(`${definition.name} 未激活（state=${state}）`);
@@ -215,7 +216,6 @@ describe('/clear 清检查点的结果行按房间的语言', () => {
     provideHostPaths(app, paths.dir);
     await registerHubs(app);
     await app.plugin(memoryInMemory);
-    await app.plugins.idle();
     await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
     const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
       { definition: storageLocalPlugin, config: STORAGE_CONFIG(paths.workspace) },
@@ -226,8 +226,8 @@ describe('/clear 清检查点的结果行按房间的语言', () => {
       { definition: commandsPlugin },
       { definition: i18nPlugin },
     ];
-    await app.pluginAll(plugins.map(({ definition, config }) => ({ definition, config: config ?? {} })));
-    await app.plugins.idle();
+    await Promise.all(plugins.map(({ definition, config }) => app.plugin(definition, config ?? {})));
+    await pluginsSettled(app);
     const host = app.bind({ provide, events, commands, gateway, sessionSettings });
     // 权限插件的执行守卫：一律放行（/clear 要确认，没有守卫时拒绝执行）
     host.commands.use.setExecutionGuard(async () => ({ ok: true }));

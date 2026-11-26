@@ -11,7 +11,7 @@ import {
   sanitizeForCard,
 } from '@aalis/api-approval';
 import { commands } from '@aalis/api-commands';
-import { unmetDependencies } from '@aalis/api-doctor';
+import { servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hostConfig } from '@aalis/api-host-config';
 import { hostLogs } from '@aalis/api-host-logs';
@@ -24,6 +24,7 @@ import {
   platform,
   resolvePlatformBySession,
 } from '@aalis/api-platform';
+import { pluginSource } from '@aalis/api-plugin-source';
 import { isUnfiled, sessionManager } from '@aalis/api-session-manager';
 import { sessionProtocol } from '@aalis/api-session-protocol';
 import type {} from '@aalis/api-session-settings'; // declaration merging 激活点（session-settings:changed 事件）
@@ -133,10 +134,12 @@ const uses = {
   persona: optional(persona),
   /** 登记 cli 审批面：终端界面在场时审批推到这里，应答记在这个登记身份名下 */
   approvals: optional(approvals),
-  /** 等这一轮激活收敛再接管终端；欢迎行下面的指路：有没有插件无法启动 */
+  /** 等到没有正在初始化的插件再接管终端；欢迎行下面的指路：有没有插件无法启动 */
   plugins: pluginsService,
   /** 欢迎行下面的指路：/doctor 在不在 */
   commands: optional(commands),
+  /** 欢迎行下面的指路：没在跑的插件会提供什么只有包清单认得出；宿主不提供插件来源时认不出 */
+  source: optional(pluginSource),
   /** 发出入站之前给配置的会话建档，创建来源写 cli 审批面的登记名 */
   sessionManager: optional(sessionManager),
   /** 界面文字按全局层的语言显示；缺席时按原文 */
@@ -158,6 +161,7 @@ type TuiCaps = Pick<
   | 'persona'
   | 'plugins'
   | 'commands'
+  | 'source'
   | 'sessionManager'
   | 'sessionProtocol'
 >;
@@ -170,7 +174,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'platform',
   configSchema,
-  provides: [cli, platform],
   uses,
   apply: startCli,
 });
@@ -287,14 +290,15 @@ function startCli(caps: Caps): void {
     logger.use.info('stdin/stdout 非 TTY，CLI 界面未启动');
     return;
   }
-  // 日志页的内容从激活起订阅：先补发最近 2000 条，之后实时接着送，seq 连续。界面启动之前暂存（同一轮里排在后面的插件激活时
-  // 记的也在其中），启动之后交给它
+  // 日志页的内容从激活起订阅：先补发最近 2000 条，之后实时接着送，seq 连续。界面启动之前暂存（别的插件初始化时记的
+  // 也在其中），启动之后交给它
   const earlyLogs: LogEntry[] = [];
   let onLog = (entry: LogEntry): void => void earlyLogs.push(entry);
   caps.logs.use.subscribe(entry => onLog(entry), { history: 2000 });
-  // 这一轮激活收敛之后才接管终端：接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，同一轮里排在
-  // 后面的插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。plugins.watch 在每轮重算收敛后通知；停机打断的
-  // 那一轮、本激活已开始关闭时不通知，也就不接管。只登记了禁用条目时它也通知一次：还有插件在激活就是这一轮没收敛，等下一次
+  // 没有正在初始化的插件之后才接管终端：接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，还在初始化的
+  // 插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。plugins.watch 在插件状态可能变了时通知（本插件这一次
+  // 初始化落定之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。
+  // 停机开始之后、本激活已开始关闭时不通知，也就不接管
   const taking = caps.plugins.use.watch(() => {
     if (caps.plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
     taking();
@@ -413,15 +417,17 @@ class CliTui {
   }
 
   /**
-   * 有插件无法启动时在欢迎行下面指路（界面在这一轮激活收敛之后才启动，此刻的状态就是这一轮的结果）：数目是失败与缺服务
+   * 有插件无法启动时在欢迎行下面指路（界面在没有正在初始化的插件之后才启动，该起的此刻都已起来过）：数目是失败与缺服务
    * 之和（缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），与 /doctor 的「失败」「未就绪」两项一致；有 doctor
    * 指令时指向它，没有时指向日志页
    */
   private pointToUnready(): void {
     const status = this.caps.plugins.use.getStatus();
-    const lacking = [...unmetDependencies(status, this.caps.services.use.names()).values()].filter(
-      u => u.lacking.length > 0,
+    const source = this.caps.source;
+    const unmet = unmetDependencies(status, servicesBySeat(this.caps.services.use), name =>
+      source.present ? source.use.declaredProvides(name) : [],
     );
+    const lacking = [...unmet.values()].filter(u => u.lacking.length > 0);
     const count = status.filter(p => p.state === 'error').length + lacking.length;
     if (count === 0) return;
     const hint = (this.caps.commands.present ? this.caps.commands.use.has('doctor') : undefined)

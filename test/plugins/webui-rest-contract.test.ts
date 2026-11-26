@@ -42,6 +42,7 @@ import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 import { contractRoutes } from '../helpers/webui-contract.js';
 
@@ -150,7 +151,12 @@ const doubles = definePlugin({
       ],
     } as never);
     provide.use(commands, { getAll: () => [{ name: 'zz', pluginName: PROBE }] } as never);
-    provide.use(pluginSource, { rescan: async () => [], loaded: () => false });
+    // 只有本插件经插件来源加载：插件列表里它那一行带包清单声明的服务，其余的没有
+    provide.use(pluginSource, {
+      rescan: async () => [],
+      loaded: name => name === 'zz-rest-doubles',
+      declaredProvides: name => (name === 'zz-rest-doubles' ? [mixed.name] : undefined),
+    });
     provide.use(packageManager, {
       install: async () => ({ ok: true, message: '已安装 zz-plugin-remote', plugin: PROBE }),
       uninstall: async () => ({ ok: false, message: '它提供的服务还有人在用' }),
@@ -412,11 +418,10 @@ describe('管理面 REST 的回应与契约', () => {
     provideHostLogs(app, { file: join(home, 'logs', 'latest.log') });
     app.bind({ provide }).provide.use(hostRestart, { restart() {} }, { exclusive: true });
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => join(home, 'client') });
-    await app.pluginAll(
-      [storageLocalPlugin, contributionsPlugin, i18nPlugin, doubles, model, failing, probe(home)].map(definition => ({
-        definition,
-        config: definition.name === PROBE ? { level: 1 } : {},
-      })),
+    await Promise.all(
+      [storageLocalPlugin, contributionsPlugin, i18nPlugin, doubles, model, failing, probe(home)].map(definition =>
+        app.plugin(definition, definition.name === PROBE ? { level: 1 } : {}),
+      ),
     );
     registered = recordRegistrations();
     await app.plugin(webuiServerPlugin, {
@@ -427,7 +432,7 @@ describe('管理面 REST 的回应与契约', () => {
       fixedToken: TOKEN,
       marketplaceRegistry: SEARCH,
     });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await waitListening(port);
 
     const base = `http://127.0.0.1:${port}`;

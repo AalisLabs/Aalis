@@ -56,7 +56,6 @@ async function start(config: Record<string, unknown>) {
     },
   } as never);
   await app.plugins.register(mcpServer, { port, ...config });
-  await app.plugins.idle();
   const entry = app.plugins.getPlugin(mcpServer.name);
   return { app, port, calls, logs, state: entry?.state, error: entry?.error };
 }

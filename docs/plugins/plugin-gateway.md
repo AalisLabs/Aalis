@@ -11,7 +11,6 @@ Core 不再内置默认的消息路由逻辑。`plugin-gateway` 提供 `gateway`
 ```ts
 export default definePlugin({
   name: '@aalis/plugin-gateway',
-  provides: [gateway],
   uses: {
     events,
     hooks,

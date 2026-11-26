@@ -21,6 +21,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 只有人亲手写的文字才执行指令：真人入站（不带 source）照常解析；带 source 的注入只有声明了 ownerApproved 的
@@ -63,7 +64,7 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
     await app.plugin(plugin);
   }
   await app.plugin(schedulerPlugin, schedulerConfig);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin, toolsPlugin, subtaskPlugin, schedulerPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);

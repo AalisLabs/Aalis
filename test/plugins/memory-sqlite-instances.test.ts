@@ -116,7 +116,6 @@ async function start(instances: Array<[string, Record<string, unknown>]>) {
   app.bind({ provide }).provide.use(storage, fakeStorage());
   const register = async (id: string, config: Record<string, unknown>) => {
     await app.plugins.register(memorySqlite, config, id);
-    await app.plugins.idle();
   };
   for (const [id, config] of instances) await register(id, config);
   const state = (id: string) => app.plugins.getStatus().find(p => p.instanceId === id);
@@ -168,7 +167,6 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
 
     await app.plugins.unload(NAME);
     await app.plugins.bounce(`${NAME}:c`);
-    await app.plugins.idle();
     expect(state(`${NAME}:c`)?.state).toBe('active');
     expect(native.opened).toEqual([db, db, db]);
   });
@@ -214,7 +212,6 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
   it('实例自己重启（改配置）不算撞库', async () => {
     const { app, state } = await start([[NAME, {}]]);
     await app.plugins.updateConfig(NAME, { path: '', rangeQueryLimit: 100 });
-    await app.plugins.idle();
     expect(state(NAME)?.state).toBe('active');
     expect(native.opened).toEqual([join(dir, 'aalis.db'), join(dir, 'aalis.db')]);
   });

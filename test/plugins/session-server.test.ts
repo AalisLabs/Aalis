@@ -32,6 +32,7 @@ import { CLIENT, client, DETACHED_SURFACE, type Frame } from '../fixtures/sessio
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的前一半：握手；会话列表的分区、分组、状态、排序、搜索与分页，摘要的聊天窗口与场所；
@@ -64,7 +65,6 @@ type Outcome = HookContextMap['agent:turn:after']['outcome'];
 const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
   definePlugin({
     name,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
@@ -136,7 +136,7 @@ async function setup({
   const plugins = [...(settings ? [sessionSettingsPlugin] : []), ...fields.map(field => field.definition)];
   for (const plugin of plugins) await registerFromDoc(app, store, plugin);
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const name of [sessionManagerPlugin.name, sessionServerPlugin.name, ...plugins.map(p => p.name)]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
@@ -369,7 +369,6 @@ describe('会话列表', () => {
       name: 'qq-adapter',
       displayName: 'QQ 机器人',
       reusable: true,
-      provides: [platform],
       uses: { provide },
       apply: ({ provide }) => {
         provide.use(platform, {
@@ -381,7 +380,6 @@ describe('会话列表', () => {
       },
     });
     await app.plugin(reusable, {}, 'qq-adapter:work');
-    await app.plugins.idle();
     for (const id of ['onebot:10000:group:1', 'onebot:10000:group:2', 'onebot:40000:group:3', 'onebot:30000:group:4']) {
       await recordRoom(host.events.use, id, id);
     }
@@ -615,7 +613,6 @@ describe('已读', () => {
     expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { [s.id]: 2_000, [other.id]: 2_000 } });
 
     await app.plugins.bounce(sessionServerPlugin.name);
-    await app.plugins.idle();
     expect(c.disconnects).toHaveLength(1);
     const d = client(server());
     await d.init();

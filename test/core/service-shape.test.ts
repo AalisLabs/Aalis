@@ -16,6 +16,7 @@ import {
   type ServiceSelection,
   services,
 } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // caps.xxx 两层：选择层（list / use / of / present / follow）由 core 定、只读；业务层是活句柄，每次访问按
@@ -125,7 +126,7 @@ describe('业务句柄是活的', () => {
     expect(method()).toBe('b');
     host.services.use.prefer(kv, 'a');
     expect(stored.tag).toBe('a');
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('reader')?.state, '提供者换人不重启消费者').toBe('active');
   });
 
@@ -272,7 +273,7 @@ describe('选择层', () => {
       return () => void log.push(`cleanup ${tag}`);
     });
     host.services.use.prefer(kv, 'b', { for: 'consumer' });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await expect.poll(() => log).toEqual(['attach a', 'cleanup a', 'attach b']);
   });
 
@@ -348,7 +349,6 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     await app.plugin(
       definePlugin({
         name: 'hub',
-        provides: [guarded],
         uses: { provide },
         apply: ({ provide }) => void provide.use(guarded, hub),
       }),
@@ -398,9 +398,9 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
       const instance = hub();
       refs.push(new WeakRef(instance));
       const off = host.provide.use(registry, instance, { entryId: 'same' });
-      await app.plugins.idle();
+      await pluginsSettled(app);
       off();
-      await app.plugins.idle();
+      await pluginsSettled(app);
     };
     for (let i = 0; i < 5; i++) await round();
     await new Promise(resolve => setTimeout(resolve, 0));

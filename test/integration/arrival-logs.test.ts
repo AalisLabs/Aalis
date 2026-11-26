@@ -20,6 +20,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 到达序号：网关在所有入站相位之前给每条入站消息打一个这次运行内递增的序号（被指令相位吞掉的同样有），只给日志关联用。
@@ -67,7 +68,7 @@ async function boot(
   }
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const plugin of [gatewayPlugin, flowControlPlugin, triggerPolicyPlugin, agentPlugin]) {
     expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');
   }

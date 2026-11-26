@@ -92,7 +92,6 @@ async function boot() {
   };
   const host = definePlugin({
     name: 'fake-host',
-    provides: [processService, storage, llm],
     uses: { provide, events },
     apply({ provide, events }) {
       provide.use(processService, proc.service);
@@ -113,7 +112,6 @@ async function boot() {
     contextHistory: { enabled: false },
     senderContext: { enabled: false },
   });
-  await app.plugins.idle();
   if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
   const service: MediaService | undefined = bound.media.use;
   return { service, usages, calls: proc.calls };

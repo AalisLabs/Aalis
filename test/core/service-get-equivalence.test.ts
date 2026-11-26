@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
 
 // ════════════════════════════════════════════════════════════
-// 胜者解析的规格表：偏好 > 优先级 > 位次。
-// get、ownerOf 与 getAll 的首项是同一个胜者；getAll 的其余条目保持优先级与位次。
+// 挑选规则的规格表：偏好 > 优先级 > 位次。
+// get 与 getAll 的首项是选中的同一家；getAll 的其余条目保持优先级与位次。
 // ════════════════════════════════════════════════════════════
 
 interface Case {
@@ -82,14 +82,11 @@ const CASES: Case[] = [
 describe('ServiceContainer 的胜者解析', () => {
   it.each(CASES)('$label', ({ entries, preference, winner, order }) => {
     const sc = new ServiceContainer();
-    const owners = new Map<string, symbol>();
     for (const [contextId, priority, seat] of entries) {
-      owners.set(contextId, Symbol(contextId));
-      sc.register('svc', { tag: contextId }, contextId, owners.get(contextId)!, { priority, seat });
+      sc.register('svc', { tag: contextId }, contextId, Symbol(contextId), { priority, seat });
     }
     if (preference) sc.prefer('svc', preference);
     expect(sc.get<{ tag: string }>('svc')?.tag).toBe(winner);
-    expect(sc.ownerOf('svc')).toBe(winner === undefined ? undefined : owners.get(winner));
     expect(sc.getAll('svc').map(view => view.contextId)).toEqual(order);
   });
 });

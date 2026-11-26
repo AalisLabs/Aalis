@@ -24,7 +24,8 @@ import {
 //   状态  每次静下来之后与停机之后，各个插件的状态合起来是模型允许的一种样子；
 //   先后  全程的生命周期事件是规则允许的一种执行（各句见 checkOrder 的说明）。
 // 另有四句在夹具里就地查：停机开始之后发起的管理动作一律被拒；停机之后显示已关闭的，正是停机开始那一刻还活着的那些；
-// 还在初始化就被停机或管理动作接手的激活，取消信号当场断开；发起过的管理动作最终都落定（一直不落定的由场景的时限报出）。
+// 还在初始化就被拿下的激活（不论被停机、管理动作、依赖丢失还是别的插件初始化失败），取消信号当场断开；发起过的管理动作
+// 最终都落定（一直不落定的由场景的时限报出）。
 // 模型不管的那几件见它的文件头；夹具另外不查单个激活自己的时点（登记在收尾之后才撤回、收尾开始时取消信号断开、关闭之后的
 // 登记被拒收）。这些 test/core 里都另有用例。
 // 场景：几个插件、几个服务，每个插件对每个服务不相干、提供、必需或既提供又必需；初始化可以失败、可以多绕几个微任务；
@@ -32,6 +33,8 @@ import {
 // 管理动作各发一遍。小规模的把角色表穷举一遍，另加带种子的随机场景，与一组穷举和随机碰不到的定点场景。
 // 插件之间没有可选依赖：它参与关闭的先后，模型不管它，带上它 checkOrder 会把内核照它排出的先后报成违反。
 // 夹具只让出微任务，等某一步也只数微任务：内核不用定时器（它能用的宿主全局登记在 test/core/architecture.test.ts）。
+// 「静下来」由夹具自己认：发起过的管理动作都返回了，没有还在初始化的激活，被拿下的都关完了，并且之后连着 QUIET 个微任务没有
+// 新的事件。内核在两件看得见的事之间绕的微任务数超过 QUIET 的话，夹具会过早判定已静下来，表现为状态对不上，不会漏报。
 // 加大随机场景数：AALIS_MODEL_SEEDS=20000；复现单个种子并打印场景与事件：AALIS_MODEL_SEED=38。
 // ════════════════════════════════════════════════════════════
 
@@ -40,8 +43,8 @@ const SEEDS = Number(process.env.AALIS_MODEL_SEEDS) || 2000;
 
 const ROLES = ['none', 'provides', 'requires', 'both'] as const;
 type Role = (typeof ROLES)[number];
-/** 初始化怎样失败：发布之前抛错、发布之后抛错、声明了提供却不发布；no 是不失败 */
-const FAILS = ['throws-early', 'throws-late', 'unpublished'] as const;
+/** 初始化怎样失败：发布之前抛错、发布之后抛错；no 是不失败 */
+const FAILS = ['throws-early', 'throws-late'] as const;
 type Fail = 'no' | (typeof FAILS)[number];
 interface ScenarioPlugin {
   /** 对每个服务的关系 */
@@ -89,6 +92,8 @@ const latecomer = definePlugin({ name: 'zz-rm-latecomer', apply() {} });
  * 关闭时自己绕的那几拍
  */
 const LONG = 30;
+/** 连着这么多个微任务没有新的事件、也没有在途的工作，才算静下来 */
+const QUIET = LONG;
 const ticks = async (count: number): Promise<void> => {
   for (let t = 0; t < count; t++) await null;
 };
@@ -113,39 +118,44 @@ function run(sc: Scenario): Promise<string[]> {
 
   /** 活着、还没记过被拿下的激活 */
   const up = new Set<string>();
+  /** 记过被拿下、还没关完的激活 */
+  const closing = new Set<string>();
+  /** 发起了、还没返回的管理动作有几个 */
+  let flying = 0;
   /** 上一个管理动作发起的时候事件记到了第几个：等某一步的步骤从这里往后找 */
   let since = 0;
   /** 还在初始化的激活，各记它的取消信号 */
   const initializing = new Map<string, AbortSignal>();
   /**
-   * 还在初始化的激活被停机或管理动作接手，取消信号当场断开（别的情形只要求到收尾开始时断开）。用例拿「信号没断」当
+   * 还在初始化的激活被拿下，取消信号当场断开（已经初始化完的只要求到收尾开始时断开）。用例拿「信号没断」当
    * 「发布被收下了」，所以这一句就地查
    */
   const expectAborted = (id: string): void => {
-    if (initializing.get(id)?.aborted === false) problems.push(`取消信号：${id} 还在初始化就被接手，信号没有当场断开`);
+    if (initializing.get(id)?.aborted === false) problems.push(`取消信号：${id} 还在初始化就被拿下，信号没有当场断开`);
   };
   /**
-   * 看一眼各插件的状态：条目离开了在跑状态的激活，是上次看过之后被拿下的，同一次看到的算一批；其中转成出错的是初始化
-   * 失败的。每记一个事件之前、每个管理动作前后、停机开始之前各看一次，等失败被记下的步骤里每拍也看一次。taken 说这一次
-   * 看到的是一个要拿下激活的管理动作刚拿下的
+   * 看一眼各插件的状态：条目离开了在跑状态的激活，是上次看过之后被拿下的，同一次看到的记成一个事件；其中转成出错的是
+   * 初始化失败的。每记一个事件之前、每个管理动作前后、停机开始之前各看一次，等失败被记下的步骤里每个微任务也看一次
    */
-  const scan = (taken = false): void => {
+  const scan = (): void => {
     const states = new Map(app.plugins.getStatus().map(status => [status.instanceId, status.state]));
     const ids: string[] = [];
+    const failed: string[] = [];
     for (const id of up) {
       const state = states.get(id);
       if (state === 'active' || state === 'activating') continue;
       up.delete(id);
-      if (taken) expectAborted(id);
-      if (state === 'error') events.push({ kind: 'failed', id });
-      else ids.push(id);
+      closing.add(id);
+      expectAborted(id);
+      (state === 'error' ? failed : ids).push(id);
     }
-    if (ids.length > 0) events.push({ kind: 'down', ids });
+    if (ids.length + failed.length > 0) events.push({ kind: 'down', ids, failed });
   };
   const record = (kind: ActivationStep, id: string): void => {
     scan();
     if (kind === 'begin') up.add(id);
     if (kind === 'end') initializing.delete(id);
+    if (kind === 'closed') closing.delete(id);
     events.push({ kind, id });
   };
 
@@ -154,12 +164,11 @@ function run(sc: Scenario): Promise<string[]> {
     const provides = services.filter((_, s) => plugin.roles[s] === 'provides' || plugin.roles[s] === 'both');
     const requires = services.filter((_, s) => plugin.roles[s] === 'requires' || plugin.roles[s] === 'both');
     const uses: Uses = Object.fromEntries(requires.map(service => [service.name, service]));
-    /** 初始化里真正发布的 */
-    const published = plugin.fail === 'no' || plugin.fail === 'throws-late' ? provides : [];
+    /** 初始化里真正发布的：发布之前就抛错的什么都没发布 */
+    const published = plugin.fail === 'throws-early' ? [] : provides;
     let begun = 0;
     const definition = definePlugin({
       name: id,
-      provides,
       // 根给的两个能力声明成可选：声明成必需的话，停机时根在关，激活闸单凭「提供者在关」就拦住了新的激活，内核自己
       // 「停机之后不再起」的那一道查不到
       uses: { lifecycle: optional(lifecycle), provide: optional(provide), ...uses },
@@ -211,8 +220,7 @@ function run(sc: Scenario): Promise<string[]> {
       id,
       requires: requires.map(service => service.name),
       publishes: published.map(service => service.name),
-      // 什么都不提供的插件谈不上「声明了却不发布」
-      fails: plugin.fail === 'unpublished' ? provides.length > 0 : plugin.fail !== 'no',
+      fails: plugin.fail !== 'no',
     };
     return { definition, desc };
   });
@@ -229,7 +237,14 @@ function run(sc: Scenario): Promise<string[]> {
     else problems.push(`${label}：内核 ${kernel}，模型只允许 ${allowed.join(' 或 ')}`);
   };
   const settled = async (label: string): Promise<void> => {
-    await app.plugins.idle();
+    for (let quiet = 0; quiet < QUIET; ) {
+      const seen = events.length;
+      await null;
+      // 认作静下来之前再看一眼：没有经插件回调表现出来的拿下在这里记上
+      if (quiet === QUIET - 1) scan();
+      const busy = flying > 0 || initializing.size > 0 || closing.size > 0 || events.length > seen;
+      quiet = busy ? 0 : quiet + 1;
+    }
     model.settle();
     compare(label);
   };
@@ -242,8 +257,9 @@ function run(sc: Scenario): Promise<string[]> {
     scan();
     since = events.length;
     if (id !== undefined) events.push({ kind: 'manage', id, takes });
-    fired.push(call());
-    scan(takes);
+    flying++;
+    fired.push(call().finally(() => flying--));
+    scan();
   };
 
   const drive = async (): Promise<string[]> => {
@@ -257,7 +273,7 @@ function run(sc: Scenario): Promise<string[]> {
         await settled(`装载 ${desc.id} 之后`);
       }
     } else {
-      manage(() => app.pluginAll(first.map(({ definition }) => ({ definition }))));
+      manage(() => Promise.all(first.map(({ definition }) => app.plugin(definition))));
       model.register(first.map(({ desc }) => desc));
       if (sc.load === 'batch') await settled('装载之后');
     }
@@ -270,7 +286,14 @@ function run(sc: Scenario): Promise<string[]> {
       }
       if (action === 'begin' || action === 'publish' || action === 'failed') {
         // 等不到就照常往下走：只靠微任务转的循环，用例的时限打断不了，所以给个上限
-        const reached = (): boolean => events.slice(since).some(event => event.kind === action && event.id === id);
+        const reached = (): boolean =>
+          events
+            .slice(since)
+            .some(event =>
+              event.kind === 'down'
+                ? action === 'failed' && event.failed.includes(id)
+                : event.kind === action && event.id === id,
+            );
         for (let t = 0; t < 10 * LONG && !reached(); t++) {
           await null;
           if (action === 'failed') scan();
@@ -460,9 +483,10 @@ function random(seed: number): Scenario {
 }
 
 /**
- * 提供者初始化失败、正在回滚的那一段：靠它的条目站着的使用方这时还没被拿下，别的插件还能建在它上面。
+ * 提供者初始化失败、它与靠它的条目站着的使用方正在关的那一段。
  * p0 发布 s0 之后抛错，p1 必需 s0、发布 s1，p2 是 s0 的另一家提供者。重启 p0，等它发布了卸掉 p2，p1 就只靠 p0 的条目站着；
- * 再等 p0 的失败被记下，接下来就是回滚的那一段，把之后等的微任务数扫一遍。扫得比那一段长：末尾几拍落在 p1 已经退场之后
+ * 再等 p0 的失败被记下（p1 与它同一批被拿下），接下来就是关的那一段，把之后等的微任务数扫一遍。扫得比那一段长：
+ * 末尾几个微任务落在它们已经关完之后
  */
 function* duringRollback(): Generator<[name: string, sc: Scenario]> {
   const plain = { fail: 'no', beforeTicks: 0, afterTicks: 0, closeTicks: 0 } as const;
@@ -483,12 +507,12 @@ function* duringRollback(): Generator<[name: string, sc: Scenario]> {
       ...Array.from({ length: gap }, (): Step => ['tick', 0, false]),
     ];
     yield [`回滚途中停机，等 ${gap} 拍`, { plugins: trio, load: 'batch', steps, settle: false }];
-    // 停机之前先启用 p0。落在那一段里时：它记着的失败被清掉，p1 不因为这个动作被拿下
+    // 停机之前先启用 p0。落在那一段里时：它记着的失败被清掉，旧的那一次关完之前不起新的
     yield [
       `回滚途中启用失败的提供者再停机，等 ${gap} 拍`,
       { plugins: trio, load: 'batch', steps: [...steps, ['enable', 0, false]], settle: false },
     ];
-    // 停机之前先卸载、停用或重启不相干的 p3。落在那一段里时：这个动作把已经站不住的 p1 一起拿下
+    // 停机之前先卸载、停用或重启不相干的 p3。落在那一段里时：这个动作只拿下 p3，正在关的那一批照旧关完
     for (const action of ['unload', 'disable', 'bounce'] as const)
       yield [
         `回滚途中 ${action} 不相干的插件再停机，等 ${gap} 拍`,
@@ -500,8 +524,8 @@ function* duringRollback(): Generator<[name: string, sc: Scenario]> {
         },
       ];
   }
-  // 另加 p3：必需 s1，先停用着。回滚做完之前启用它，它建在 p1 上：会抛错的初始化失败，之后 p1 才退场；不抛错的随后与 p1
-  // 一起退场
+  // 另加 p3：必需 s1，先停用着。卸掉 p2 之后启用它：p0 失败之前它建在 p1 上，p0 一失败与 p1 一起被拿下；
+  // p0 失败之后 p1 已在关，它留在等待
   for (const fail of ['throws-early', 'no'] as const)
     yield [
       `回滚做完之前启用下游，下游的初始化 ${fail}`,
@@ -537,7 +561,7 @@ describe('内核与参照模型跑同一批场景', () => {
     120_000,
   );
 
-  it.skipIf(ONE)('提供者初始化失败、正在回滚的那一段：状态与先后同样对得上', async () => {
+  it.skipIf(ONE)('提供者初始化失败、它与靠它站着的插件正在关的那一段：状态与先后同样对得上', async () => {
     expect(await sweep(duringRollback())).toEqual([]);
   });
 

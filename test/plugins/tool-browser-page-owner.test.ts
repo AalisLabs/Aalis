@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 页面与登录态都归打开它的根会话（子会话归它的根会话）：
@@ -136,7 +137,7 @@ async function start() {
   host.provide.use(sessionManager, { getSession: (id: string) => SESSIONS.get(id) } as never);
   // executablePath 非空：跳过「Chrome 未安装就自动下载」那一步
   await app.plugins.register(browserPlugin, { blockPrivate: false, executablePath: '/zz-fake-chrome' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   // 接得住图：没有存储服务时截图只随结果交出
   const call = async (name: string, args: Record<string, unknown>, sessionId: string) => {
     const out = await handlers[name](args, toolContext({ sessionId, acceptsImages: true }));

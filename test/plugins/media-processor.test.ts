@@ -213,7 +213,6 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
   const llmProvider = (name: string) =>
     definePlugin({
       name,
-      provides: [llm],
       uses: { provide },
       apply(c) {
         c.provide.use(llm, {
@@ -231,7 +230,6 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
     try {
       await app.plugin(llmProvider('zz-llm-a'));
       await app.plugin(llmProvider('zz-llm-b'));
-      await app.plugins.idle();
       const host = app.bind({ llm, services });
       const s = new MediaServiceImpl(caps({ llm: host.llm }), cfg);
       // 同优先级按位次，A 在前；这一次调用同时建起缓存

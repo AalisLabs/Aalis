@@ -56,7 +56,7 @@ export interface MessageArchiveService {
 
 ## 3. 谁提供 / 谁消费
 
-**提供方**：`@aalis/plugin-message-archive`，在 `apply` 末尾 `provide.use(messageArchive, service)`（`packages/plugin-message-archive/src/index.ts`）。manifest 见 `package.json` 的 `aalis.service.provides: ['message-archive']` + 源码 `provides: [messageArchive]`。
+**提供方**：`@aalis/plugin-message-archive`，在 `apply` 末尾 `provide.use(messageArchive, service)`（`packages/plugin-message-archive/src/index.ts`）。manifest 见 `package.json` 的 `aalis.service.provides: ['message-archive']`。
 
 **典型消费点**（全部先看 `messageArchive.present` 再经 `messageArchive.use` 调用，且都列为 `uses optional`）：
 
@@ -115,7 +115,6 @@ import {
 
 export default definePlugin({
   name: '@aalis/plugin-my-archive',
-  provides: [messageArchive],
   uses: { provide, events, logger, memory, sessionManager: optional(sessionManager) },
   apply({ provide, events, logger, memory, sessionManager }) {
     const service: MessageArchiveService = {

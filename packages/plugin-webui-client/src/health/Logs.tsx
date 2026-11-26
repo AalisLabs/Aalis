@@ -153,7 +153,7 @@ export function Logs() {
   const query = logQuery(filter);
   const { loaded, error, retry, loadOlder, busy } = useLogs(query);
   const { plugins } = usePlugins();
-  /** 「审批」预设按插件列表的 provides 找提供审批服务的实例 */
+  /** 「审批」预设去负责审批服务的实例 */
   const approver = useProvider(approvals.name);
   const options = (plugins ?? [])
     .map(plugin => ({ value: plugin.instanceId, label: withInstance(labelOf(plugin), plugin.instanceId) }))

@@ -66,7 +66,6 @@ describe('memory-vector 停用时等排着与在途的收录', () => {
     };
     host.provide.use(vectorstore, store);
     await app.plugin(memoryVector, { indexing: { concurrency: 1, maxQueueSize: 10 } });
-    await app.plugins.idle();
     if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
 
     await host.events.use.emit('inbound:message:archived', archived('第一条', 1));

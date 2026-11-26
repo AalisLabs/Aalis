@@ -73,7 +73,6 @@ const fromPrivate = (content: string): IncomingMessage => ({
 function recordingAgent(received: IncomingMessage[]) {
   return definePlugin({
     name: 'zz-agent',
-    provides: [agent],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(agent, {
@@ -87,7 +86,6 @@ function recordingAgent(received: IncomingMessage[]) {
 /** 流控的禁言表落盘用：内存 storage */
 const storagePlugin = definePlugin({
   name: 'zz-storage',
-  provides: [storage],
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(storage, memoryStorage(new Map()));

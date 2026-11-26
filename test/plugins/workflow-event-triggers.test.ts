@@ -118,7 +118,6 @@ describe('订阅不可作触发源的事件的定义', () => {
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, {});
-    await app.plugins.idle();
     const registry = app.bind({ services }).services.use;
     const toolSvc = registry.get(toolsService);
     if (!toolSvc) throw new Error('tools 服务未注册');

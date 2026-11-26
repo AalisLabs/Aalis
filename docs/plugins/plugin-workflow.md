@@ -21,7 +21,6 @@ export default definePlugin({
   name: '@aalis/plugin-workflow',
   displayName: '工作流',
   subsystem: 'workflow',
-  provides: [workflow],
   uses: {
     cronEngine,
     storage,

@@ -15,6 +15,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话的深度思考档位端到端：/session.set 把模型与档位写进本会话层 → agent 每一轮按会话读，当前模型有这一档才把它装进请求，
@@ -46,7 +47,6 @@ type Sent = { model: string; request: ChatModelRequest };
 function models(sent: Sent[]) {
   return definePlugin({
     name: PROVIDER,
-    provides: [llm],
     uses: { provide, lifecycle },
     apply(caps) {
       for (const [id, thinking] of [
@@ -95,7 +95,7 @@ async function loadStack(sent: Sent[]) {
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test bot', memoryTokenBudget: 1024 });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   // 装载过激活闸：依赖没凑齐的插件停在 pending 而不报错，会让「整条链根本没跑」伪装成绿
   for (const id of [commandsPlugin.name, sessionManagerPlugin.name, sessionSettingsPlugin.name, agentPlugin.name]) {
     const state = app.plugins.getPlugin(id)?.state;

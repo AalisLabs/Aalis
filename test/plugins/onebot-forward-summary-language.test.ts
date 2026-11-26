@@ -49,7 +49,6 @@ describe('合并转发摘要的提示词', () => {
     apps.push(app);
     provideHostLanguage(app, ['ja-JP']);
     await app.plugin(i18nPlugin);
-    await app.plugins.idle();
     const asked: Array<{ role: string; content: string }[]> = [];
     const model = {
       capabilities: ['chat'],

@@ -14,6 +14,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 interface Hub {
   readonly items: string[];
@@ -46,14 +47,13 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function world(): Promise<{
+function world(): {
   app: App;
   host: { provide: ServiceSelection<Provide>; services: ServiceSelection<Services> };
-}> {
+} {
   const app = new App({ logLevel: 'error', logHub: new LogHub() });
   apps.push(app);
   const host = app.bind({ provide, services });
-  await app.plugins.idle();
   return { app, host };
 }
 
@@ -61,7 +61,6 @@ async function world(): Promise<{
 function selfServing(table: Hub) {
   return definePlugin({
     name: 'zz-self-serving',
-    provides: [registry],
     uses: { book: optional(registry), provide },
     apply({ book, provide }) {
       book.use.register('builtin');
@@ -82,31 +81,29 @@ function consumer(item: string) {
 }
 
 describe('服务变更时 core 的跟随就地收敛', () => {
-  it('自供自用的服务：idle() 放行时补登记已落定', async () => {
-    const { app } = await world();
+  it('自己提供又自己用的服务：激活落定时补登记已落定', async () => {
+    const { app } = world();
     const table = hub();
     await app.plugin(selfServing(table));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('zz-self-serving')?.state).toBe('active');
     expect(table.items).toEqual(['builtin']);
   });
 
   it('选择层的 watch 回调收到时跟随已经收敛', async () => {
-    const { app } = await world();
+    const { app } = world();
     const table = hub();
     const seen: string[][] = [];
     app.bind({ book: optional(registry) }).book.watch(() => void seen.push([...table.items]));
     await app.plugin(selfServing(table));
-    await app.plugins.idle();
     expect(seen[0]).toEqual(['builtin']);
   });
 
-  // 可选依赖的消费方照常运行；必需依赖的消费方由随后的重算拆掉（见下方 required 依赖撤回一条）。两种的登记都在撤回这次调用里摘掉
+  // 可选依赖的消费方照常运行；必需依赖的消费方由随后的评估拆掉（见下方 required 依赖撤回一条）。两种的登记都在撤回这次调用里摘掉
   it.each([
     ['可选', 'active'],
     ['必需', 'pending'],
   ])('提供者撤回时%s依赖的消费方：登记在撤回这次调用里摘掉', async (kind, settled) => {
-    const { app, host } = await world();
+    const { app, host } = world();
     const table = hub();
     const off = host.provide.use(registry, table);
     await app.plugin(
@@ -118,31 +115,29 @@ describe('服务变更时 core 的跟随就地收敛', () => {
             apply: ({ book }) => void book.use.register('consumer'),
           }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('zz-consumer')?.state).toBe('active');
     expect(table.items).toEqual(['consumer']);
     off();
     expect(table.items).toEqual([]);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-consumer')?.state).toBe(settled);
   });
 
   it('切换偏好：登记在切换这次调用里搬到新选中的那一家', async () => {
-    const { app, host } = await world();
+    const { app, host } = world();
     const first = hub();
     const second = hub();
     host.provide.use(registry, first, { entryId: 'root/first' });
     host.provide.use(registry, second, { entryId: 'root/second' });
     host.services.use.prefer(registry, 'root/first');
     await app.plugin(consumer('x'));
-    await app.plugins.idle();
     expect([first.items, second.items]).toEqual([['x'], []]);
     host.services.use.prefer(registry, 'root/second');
     expect([first.items, second.items]).toEqual([[], ['x']]);
   });
 
   it('登记回调里再 provide 另一个服务：嵌套的跟随在那次 provide 里挂上，不重复登记', async () => {
-    const { app } = await world();
+    const { app } = world();
     const table = hub();
     const second = hub();
     const both = hubService('zz-sync-both');
@@ -150,7 +145,6 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     await app.plugin(
       definePlugin({
         name: 'zz-nested',
-        provides: [registry, both],
         uses: { book: optional(registry), pair: optional(both), provide },
         apply({ book, pair, provide }) {
           book.use.register('outer');
@@ -169,20 +163,18 @@ describe('服务变更时 core 的跟随就地收敛', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('zz-nested')?.state).toBe('active');
     expect(atOnce, '嵌套的 provide 返回时它的跟随已挂上').toEqual(['inner']);
     expect([table.items, second.items]).toEqual([['outer'], ['inner']]);
   });
 
-  // 重算晚一个微任务才跑：撤回的这次调用里消费者还没被标成关闭，它的跟随就地清理；随后的重算才拆它。
-  // 调度空闲、另有激活在途、管理动作的拆卸在途时次序相同
+  // 评估晚一个微任务才做：撤回的这次调用里消费者还没被标成关闭，它的跟随就地清理；随后的评估才拆它。
+  // 没有别的激活在途、管理动作的拆卸在途时次序相同
   it.each([
-    '调度空闲',
-    '另有激活在途',
+    '没有别的激活在途',
     '管理动作的拆卸在途',
   ])('required 依赖撤回（%s）：跟随的清理在撤回这次调用里跑，消费者随后才收尾', async occupied => {
-    const { app, host } = await world();
+    const { app, host } = world();
     const feature = defineService<object>('zz-sync-required');
     const off = host.provide.use(feature, {});
     const order: string[] = [];
@@ -205,20 +197,18 @@ describe('服务变更时 core 的跟随就地收敛', () => {
         apply: ({ lifecycle }) => void lifecycle.use.onDrain(() => gate.promise),
       }),
     );
-    await app.plugins.idle();
-    if (occupied === '另有激活在途') void app.plugin(definePlugin({ name: 'zz-slow', apply: () => gate.promise }));
     if (occupied === '管理动作的拆卸在途') void app.plugins.disable('zz-held');
     off();
     expect(order).toEqual(['cleanup']);
     gate.resolve();
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-dependent')?.state).toBe('pending');
     expect(order).toEqual(['cleanup', 'drain']);
   });
 
   // 原语与归属表条目同一拍撤掉，不等下游交接：下游跟随收敛、watch 回调收到通知时，拆卸中提供者的条目都已不在
   it('提供者拆卸：本激活的归属表条目先撤，下游跟随与 watch 回调之后才收到', async () => {
-    const { app, host } = await world();
+    const { app, host } = world();
     const table = hub();
     host.provide.use(registry, table);
     const feature = defineService<object, { follow(attach: () => () => void): () => void }>(
@@ -230,32 +220,29 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     const heard: string[][] = [];
     app.bind({ feature: optional(feature) }).feature.watch(() => void heard.push([...table.items]));
     const atCleanup: string[][] = [];
-    await app.pluginAll([
-      {
-        definition: definePlugin({
+    await Promise.all([
+      app.plugin(
+        definePlugin({
           name: 'zz-provider',
-          provides: [feature],
           uses: { book: optional(registry), provide },
           apply({ book, provide }) {
             book.use.register('provider-item');
             provide.use(feature, {});
           },
         }),
-      },
-      {
-        definition: definePlugin({
+      ),
+      app.plugin(
+        definePlugin({
           name: 'zz-follower',
           uses: { f: optional(feature) },
           apply({ f }) {
             f.use.follow(() => () => void atCleanup.push([...table.items]));
           },
         }),
-      },
+      ),
     ]);
-    await app.plugins.idle();
     expect(table.items).toEqual(['provider-item']);
     await app.plugins.disable('zz-provider');
-    await app.plugins.idle();
     expect({ atCleanup, heard: heard.at(-1) }).toEqual({ atCleanup: [[]], heard: [] });
   });
 });

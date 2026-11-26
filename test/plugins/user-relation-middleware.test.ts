@@ -22,7 +22,6 @@ async function setup() {
   await registerHubs(app);
   const host = app.bind({ contributions, logger, memory });
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('no memory');
   const mem = host.memory.use;
   const service = new RelationService(new RelationStore(mem));

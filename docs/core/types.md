@@ -20,7 +20,6 @@ interface PluginDefinition<U = {}> extends PluginMeta {
   displayName?: unknown; // 展示值，core 原样转交
   subsystem?: string;
   uses?: U;
-  provides?: ServiceDescriptor<any, any>[];
   reusable?: boolean;
   apply(caps: BoundOf<U>): void | Promise<void>;
 }
@@ -70,12 +69,12 @@ interface PluginEntry {
   failure?: unknown; // 激活失败时抛出的原值
 }
 
-type CoreFailureCode = 'provides-not-registered' | 'exclusive-conflict' | 'service-unavailable';
+type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
 function parseInstanceId(instanceId: string): { moduleName: string; suffix?: string };
 ```
 
-公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是登记时的定义对象（字段已在登记时取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `provides` / `reusable`；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
+公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是登记时的定义对象（字段已在登记时取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `reusable`；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
 
 ---
 
@@ -128,7 +127,7 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 
 `BindingPort.identity` 是这次激活的不透明资源身份（`symbol`），即调用方身份，见 [资源身份](service.md#资源身份)。
 
-`ServiceInfo` 是无实例的登记元数据：`contextId`、`priority`、可选 `label`、`exclusive: boolean`、`selected: boolean`，选中的那一条另带 `basis`。由 `services.inspect(key, { for? })` 返回，顺序与选中按所查口径（给 `for` 为那个插件，不给为全局）。
+`ServiceInfo` 是无实例的登记元数据：`contextId`、`seat`（登记方的位次：宿主的根是空串，插件是它的实例 id）、`priority`、可选 `label`、`exclusive: boolean`、`selected: boolean`，选中的那一条另带 `basis`。由 `services.inspect(key, { for? })` 返回，顺序与选中按所查口径（给 `for` 为那个插件，不给为全局）。
 
 ---
 
@@ -160,7 +159,7 @@ type Provide = <D extends ServiceDescriptor<any, any>>(
 ) => () => void;
 ```
 
-`AppService` / `PluginManagerService` 见 [app.md](app.md)、[plugin.md](plugin.md)。六个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中已在途的 `unload` 仍 join。自 `beginShutdown()` 起新发起的六个动作都立即返回 false，不改条目状态或配置，也不加入额外拆卸；已有停机计划负责清理，完整完成信号是 `app.stop()`。正常运行中激活是否落定看 `idle()`。
+`AppService` / `PluginManagerService` 见 [app.md](app.md)、[plugin.md](plugin.md)。六个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的六个动作都立即返回 false，不改条目状态或配置，也不加入额外拆卸；已有停机计划负责清理，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
 
 ---
 
@@ -190,6 +189,6 @@ core 不持配置文档，也不导出配置类型；插件自己的配置视图
 
 ## 编排
 
-`App` / `AppOptions`；`PluginEntry` / `PluginState` / `parseInstanceId`；`PluginRegistration`（`app.pluginAll` 的条目）。插件加载器 `PluginLoader` / `PluginDescriptor` 在 `@aalis/runtime`，插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
+`App` / `AppOptions`；`PluginEntry` / `PluginState` / `parseInstanceId`。插件加载器 `PluginLoader` / `PluginDescriptor` 在 `@aalis/runtime`，插件包入口判定 `pluginDefinitionOf` 在 `@aalis/api-plugin-source`。
 
 事件的 `Events` / `EventHandler` / `EventBus`、钩子的 `Hooks` / `MiddlewareFn` / `MiddlewareNext` 与贡献点的 `Contributions` / `ContributionSpec` / `ContributionHandle` 见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。

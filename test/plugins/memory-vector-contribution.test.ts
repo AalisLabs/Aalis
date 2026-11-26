@@ -166,7 +166,6 @@ async function setup(opts: SetupOptions = {}) {
     crossSessionMode: opts.crossSessionMode ?? 'all',
     recallRoles: opts.recallRoles ?? 'all',
   });
-  await app.plugins.idle();
   // 激活闸：required 依赖（vectorstore / embedding）缺席时插件停在 pending 且不报错，
   // 「不注入 / 不检索」那一批断言会因此恒真。装载后直接点名状态。
   if (app.plugins.getPlugin('@aalis/plugin-memory-vector')?.state !== 'active')
@@ -299,7 +298,6 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     // 故 zz- 前缀落在其后）。否则 anchor 错标成 knowledge 时两块仍按同样次序落位，
     // 锚位断言恒真。
     await app.plugin(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
-    await app.plugins.idle();
 
     // 检索词取这一轮输入归档的正文，不带 agent 发给模型时加的时间标签（"(刚刚) "）。
     // fixture 带一轮历史：没有它时"第一条非 system"与"最后一条 user"重合，
@@ -390,7 +388,6 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
       hits: [hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '拿不到的记忆' })],
     });
     await app.plugin(anchorProbe('probe', 'probe', 'context', 'PROBE-OK'));
-    await app.plugins.idle();
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));

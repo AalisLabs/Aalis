@@ -57,7 +57,6 @@ describe('persona 坏角色卡的告警与守卫（真 fs）', () => {
     // storage 先装：persona 的 storage 是可选依赖，缺席时它照样激活，只是一张卡都读不到
     await app.plugin(storageLocal, {});
     await app.plugin(personaPlugin, {});
-    await app.plugins.idle();
     // 停在 pending 的插件一行都不跑，日志断言会退化成「什么都没发生」的假绿
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');

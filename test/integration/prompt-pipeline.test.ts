@@ -15,6 +15,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage, Message, OutgoingMessage, ToolCall } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /**
  * 提示词管线端到端集成测试
@@ -182,8 +183,8 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
 
   await app.plugin(createProbeLLMPlugin({ replies, recorder }));
   await app.plugin(memoryInMemoryPlugin);
-  // 装载请求可能排队，种子要写进真实的 memory 提供者，先静置
-  await app.plugins.idle();
+  // 种子要写进真实的 memory 提供者，先等到没有正在初始化的插件
+  await pluginsSettled(app);
   if (!host.memory.present) throw new Error('memory 服务未就绪');
   const memoryService = host.memory.use;
 
@@ -240,8 +241,8 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
     outbound.push(m);
   });
 
-  // 插件变更 API 可能排队，等尘埃落定再发消息
-  await app.plugins.idle();
+  // 等到没有正在初始化的插件再发消息
+  await pluginsSettled(app);
   for (const id of ACTIVE_IDS) {
     const state = app.plugins.getPlugin(id)?.state;
     if (state !== 'active') throw new Error(`插件 "${id}" 未激活（state=${state}）`);

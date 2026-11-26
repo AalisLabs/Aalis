@@ -11,6 +11,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 第一方插件之间互为 optional 依赖是常态（agent 用 session-manager 解析会话配置，session-manager 用
 // agent 中止回合）。optional 环成员全部 drain 完再任一 close，drain 期间对方仍活着；
@@ -39,7 +40,7 @@ describe('标准第一方组合的关停', () => {
     await app.plugin(commandsPlugin, {});
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(agentPlugin, { systemPrompt: 'test bot', preferredModel: '' });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     for (const id of ['@aalis/plugin-agent', '@aalis/plugin-session-manager', '@aalis/plugin-gateway']) {
       expect(app.plugins.getPlugin(id)?.state, id).toBe('active');
     }
@@ -61,7 +62,7 @@ describe('标准第一方组合的关停', () => {
     // 不利序：agent 先于 SM。旧 optional 让步会让后挂的 SM 整颗先关，abort 收尾时中间件已没。
     await app.plugin(agentPlugin, { systemPrompt: 'test bot', preferredModel: '' });
     await app.plugin(sessionManagerPlugin, {});
-    await app.plugins.idle();
+    await pluginsSettled(app);
     for (const id of ['@aalis/plugin-agent', '@aalis/plugin-session-manager']) {
       expect(app.plugins.getPlugin(id)?.state, id).toBe('active');
     }

@@ -36,7 +36,7 @@ function buildIdleMessage(sessionId: string, platform: string, prompt: string): 
 }
 
 /**
- * 经 gateway 注入，走完整入站相位链。gateway 是本插件的必需依赖，只在它丢失到调度收敛之间可能短暂缺席；
+ * 经 gateway 注入，走完整入站相位链。gateway 是本插件的必需依赖，只在它丢失到本插件被拿下之间可能短暂缺席；
  * 那时 inbound:message 同样无人消费（消费方就是 gateway 插件），这次注入只记一条 debug 放弃
  */
 async function injectIdle(caps: IdleCaps, msg: IncomingMessage): Promise<void> {

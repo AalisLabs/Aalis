@@ -104,7 +104,6 @@ const BACKENDS: Array<[string, Open]> = [
     async opts => {
       const app = new App({ logLevel: 'error' });
       await app.plugin(memoryInMemory, opts);
-      await app.plugins.idle();
       const mem = app.bind({ services }).services.use.get(memory);
       if (!mem) throw new Error('memory 服务未就绪');
       return { mem, stop: () => app.stop() };

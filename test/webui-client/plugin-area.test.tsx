@@ -51,7 +51,13 @@ afterEach(() => {
 
 /** 插件列表的一项 */
 const PLUGINS = [
-  plugin('zz-mongo', { displayName: '文档库', subsystem: 'memory', version: '1.2.3', provides: ['zz-store'] }),
+  plugin('zz-mongo', {
+    displayName: '文档库',
+    subsystem: 'memory',
+    version: '1.2.3',
+    declaredProvides: ['zz-store'],
+    providing: { 'zz-store': 1 },
+  }),
   plugin('zz-agent', {
     displayName: '对话代理',
     subsystem: 'agent',
@@ -70,23 +76,32 @@ const PLUGINS = [
     tools: ['zz_read', 'zz_write'],
     commands: ['zz-reset'],
   }),
-  plugin('zz-model', { displayName: '模型服务', subsystem: 'llm', state: 'disabled', provides: ['zz-model'] }),
+  plugin('zz-model', { displayName: '模型服务', subsystem: 'llm', state: 'disabled', declaredProvides: ['zz-model'] }),
   plugin('zz-model:backup', {
     displayName: '模型服务',
     subsystem: 'llm',
     state: 'error',
     error: '连不上上游',
     reusable: true,
-    provides: ['zz-model'],
+    declaredProvides: ['zz-model'],
   }),
   plugin('zz-own', { displayName: '自定义', subsystem: 'zz-group' }),
   plugin('zz-plain', { displayName: '没归类' }),
   plugin('zz-ui', { displayName: '界面服务', subsystem: 'platform', self: true }),
-  plugin('zz-sessions', { displayName: '会话服务', subsystem: 'session', provides: [SESSION_PROTOCOL] }),
+  plugin('zz-sessions', {
+    displayName: '会话服务',
+    subsystem: 'session',
+    declaredProvides: [SESSION_PROTOCOL],
+    providing: { [SESSION_PROTOCOL]: 1 },
+  }),
 ];
 
 /** 提供包管理服务的插件：市场的装卸更新由它做，失败的原因记在它的日志里 */
-const PACKAGES_PLUGIN = plugin('zz-packages', { displayName: '包管理', provides: [PACKAGE_MANAGER] });
+const PACKAGES_PLUGIN = plugin('zz-packages', {
+  displayName: '包管理',
+  declaredProvides: [PACKAGE_MANAGER],
+  providing: { [PACKAGE_MANAGER]: 1 },
+});
 
 /** 插件列表与管理动作：动作按请求记下，改了状态再回列表 */
 function pluginRest(rows: Array<Record<string, unknown>> = PLUGINS, extra: FakeRest = {}): FakeRest {
@@ -429,7 +444,7 @@ describe('详情', () => {
         displayName: '没钥匙',
         state: 'error',
         error: '缺少配置项 apiKey',
-        provides: ['zz-x'],
+        declaredProvides: ['zz-x'],
         unconfigured: ['apiKey'],
       }),
     ];
@@ -439,6 +454,107 @@ describe('详情', () => {
     );
     expect(needs(relations)).toEqual([need]);
     if (href) expect(relations.getByRole('link').getAttribute('href')).toBe(href);
+  });
+
+  it('依赖块里的提供者：要的服务写此刻在提供它的插件；可选的有人在提供时写在提供的，没人提供时写声明要提供它的、注明没在提供', async () => {
+    const rows = [
+      plugin('zz-user', { displayName: '用户', requiredServices: ['zz-db'], optionalServices: ['zz-eye', 'zz-ear'] }),
+      plugin('zz-db-a', { displayName: '库甲', declaredProvides: ['zz-db'], providing: { 'zz-db': 1 } }),
+      plugin('zz-db-b', { displayName: '库乙', state: 'disabled', declaredProvides: ['zz-db'] }),
+      plugin('zz-eye-off', { displayName: '看图乙', state: 'disabled', declaredProvides: ['zz-eye'] }),
+      // 读不到包清单的插件，按此刻的登记认出
+      plugin('zz-eye-on', { displayName: '看图甲', providing: { 'zz-eye': 1 } }),
+      plugin('zz-ear', { displayName: '听写', state: 'error', error: '连不上', declaredProvides: ['zz-ear'] }),
+    ];
+    app = await renderApp('/plugins/zz-user', {}, pluginRest(rows));
+    const relations = within(
+      (await detail().findByRole('heading', { name: '依赖与贡献' })).closest('section') as HTMLElement,
+    );
+    expect(needs(relations)).toEqual([['zz-db（库甲）']]);
+    expect(relations.getByText('zz-eye（看图甲）、zz-ear（听写，没在提供）')).toBeTruthy();
+  });
+
+  describe('提供的服务：包清单声明要提供的与此刻在提供的并排写，对不上的标出来', () => {
+    /** 打开 zz-host 的详情，取依赖块 */
+    async function provided(fields: Record<string, unknown>) {
+      app = await renderApp(
+        '/plugins/zz-host',
+        {},
+        pluginRest([plugin('zz-host', { displayName: '宿主插件', ...fields })]),
+      );
+      return (await detail().findByRole('heading', { name: '依赖与贡献' })).closest('section') as HTMLElement;
+    }
+    /** 依赖块里名目为 label 的那一项的内容；没有这一项为 undefined */
+    const itemOf = (block: HTMLElement, label: string) =>
+      [...block.querySelectorAll('dt')].find(dt => dt.textContent === label)?.nextElementSibling ?? undefined;
+    /** 一项里逐行的各段文字 */
+    const linesOf = (item: Element | undefined) =>
+      [...(item?.querySelectorAll('li') ?? [])].map(li =>
+        li.children.length > 0 ? [...li.children].map(child => child.textContent) : [li.textContent],
+      );
+    /** 标成需要处理的文字 */
+    const flagged = (block: HTMLElement) =>
+      [...block.querySelectorAll('[data-state="attention"]')].map(node => node.textContent);
+
+    it('声明了并且在提供：两项各列服务，在提供的多于一条时写条数，不标问题', async () => {
+      const block = await provided({
+        declaredProvides: ['zz-llm', 'zz-store'],
+        providing: { 'zz-llm': 3, 'zz-store': 1 },
+      });
+      expect(itemOf(block, '声明提供的服务')?.textContent).toBe('zz-llm、zz-store');
+      expect(linesOf(itemOf(block, '正在提供的服务'))).toEqual([['zz-llm（3 条）'], ['zz-store']]);
+      expect(flagged(block)).toEqual([]);
+    });
+
+    it.each([
+      ['停用的', { state: 'disabled' }, '已停用，暂时没有提供 zz-llm、zz-store'],
+      ['启动中的', { state: 'activating' }, '启动中，暂时没有提供 zz-llm、zz-store'],
+      [
+        '等着别的插件的',
+        {
+          state: 'pending',
+          waiting: [{ service: 'zz-db', chain: ['zz-db'], root: { kind: 'starting', instance: 'zz-db' } }],
+        },
+        '等待启动，暂时没有提供 zz-llm、zz-store',
+      ],
+      ['失败的', { state: 'error', error: '连不上上游' }, '失败，暂时没有提供 zz-llm、zz-store'],
+    ])('声明了却没在提供，插件是%s：照它的状态写，不标问题', async (_name, fields, line) => {
+      const block = await provided({ declaredProvides: ['zz-llm', 'zz-store'], ...fields });
+      expect(itemOf(block, '声明提供的服务')?.textContent).toBe('zz-llm、zz-store');
+      expect(linesOf(itemOf(block, '正在提供的服务'))).toEqual([[line]]);
+      expect(flagged(block)).toEqual([]);
+    });
+
+    it('声明了却没在提供，插件在运行：标成需要处理', async () => {
+      const block = await provided({ declaredProvides: ['zz-llm', 'zz-store'], providing: { 'zz-llm': 2 } });
+      expect(linesOf(itemOf(block, '正在提供的服务'))).toEqual([
+        ['zz-llm（2 条）'],
+        ['zz-store', '声明了，却没有提供'],
+      ]);
+      expect(flagged(block)).toEqual(['声明了，却没有提供']);
+    });
+
+    it('没声明却在提供：标出插件包没有声明的那个', async () => {
+      const block = await provided({ declaredProvides: ['zz-llm'], providing: { 'zz-llm': 1, 'zz-extra': 2 } });
+      expect(itemOf(block, '声明提供的服务')?.textContent).toBe('zz-llm');
+      expect(linesOf(itemOf(block, '正在提供的服务'))).toEqual([['zz-llm'], ['zz-extra（2 条）', '插件包里没有声明']]);
+      expect(flagged(block)).toEqual(['插件包里没有声明']);
+    });
+
+    it('读不到包清单（宿主没有插件来源）：只列在提供的，没有声明那一项，也不标对不上', async () => {
+      const block = await provided({ providing: { 'zz-llm': 2, 'zz-store': 1 } });
+      expect(itemOf(block, '声明提供的服务')).toBeUndefined();
+      expect(linesOf(itemOf(block, '正在提供的服务'))).toEqual([['zz-llm（2 条）'], ['zz-store']]);
+      expect(flagged(block)).toEqual([]);
+
+      app?.close();
+      app = await renderApp('/plugins/zz-host', {}, pluginRest([plugin('zz-host', { state: 'disabled' })]));
+      expect(await detail().findByText('已停用')).toBeTruthy();
+      expect(
+        detail().queryByRole('heading', { name: '依赖与贡献' }),
+        '既没有声明的也没有在提供的：不出这一块',
+      ).toBeNull();
+    });
   });
 
   it('服务偏好：它声明的、有几个提供者的服务各一行，写本插件偏好或跟随全局与此刻用的那一家及依据；改选与「跟随全局」按实例发，所选的不在时写明', async () => {
@@ -767,6 +883,7 @@ describe('会话服务未启用', () => {
         ? {
             ...row,
             state: 'pending',
+            providing: {},
             lacking: [
               {
                 service: 'zz-store',
@@ -792,6 +909,7 @@ describe('会话服务未启用', () => {
         ? {
             ...row,
             state: 'pending',
+            providing: {},
             waiting: [{ service: 'zz-store', chain: ['zz-mongo'], root: { kind: 'starting', instance: 'zz-mongo' } }],
           }
         : row.instanceId === 'zz-mongo'
@@ -812,7 +930,9 @@ describe('会话服务未启用', () => {
     name,
     href,
   ]) => {
-    const rows = PLUGINS.map(row => (row.instanceId === 'zz-sessions' ? { ...row, state: 'error', ...over } : row));
+    const rows = PLUGINS.map(row =>
+      row.instanceId === 'zz-sessions' ? { ...row, state: 'error', providing: {}, ...over } : row,
+    );
     app = await renderApp('/', { 'sessions/list': lists(() => []) }, pluginRest(rows));
     act(() => FakeWebSocket.at('/session').drop(1013, '会话服务不在'));
     const main = within(screen.getByRole('main'));

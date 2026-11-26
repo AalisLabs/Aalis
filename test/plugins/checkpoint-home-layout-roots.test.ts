@@ -35,7 +35,6 @@ describe('checkpoint × 数据目录布局的内部根', () => {
       ],
     });
     await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', keepSessions: 0 });
-    await app.plugins.idle();
     const host = app.bind({ storage: storageService, checkpoint });
     storage = host.storage.use;
     svc = host.checkpoint.use as CheckpointServiceImpl;

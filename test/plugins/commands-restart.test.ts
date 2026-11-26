@@ -29,7 +29,6 @@ async function setup() {
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);
   await app.plugin(authorityPlugin);
-  await app.plugins.idle();
   const host = app.bind({ events, provide });
   const replies: string[] = [];
   host.events.use.on('outbound:message', msg => {

@@ -211,7 +211,6 @@ describe('调用型服务的有状态消费者——follow 取代整插件重启
         },
       }),
     );
-    await app.plugins.idle();
     host.provide.use(sdk, b, { priority: 2, entryId: 'root/b' });
     await sleep(0);
     offA();

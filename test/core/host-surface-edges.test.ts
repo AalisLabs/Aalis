@@ -41,7 +41,6 @@ describe('绑定口的 all()', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(seen).toEqual({ required: ['high', 'low'], optional: ['high', 'low'] });
   });
 });
@@ -68,28 +67,23 @@ describe('provide 的登记日志', () => {
     });
     const app = track(new App({ logLevel: 'debug', logHub: hub }));
     const svc = defineService<{ id: string }>('__t:surface-log');
-    await app.pluginAll([
-      {
-        definition: definePlugin({
-          name: 'multi',
-          uses: { provide },
-          provides: [svc],
-          apply({ provide }) {
-            provide.use(svc, { id: 'a' }, { entryId: 'multi/a' });
-            provide.use(svc, { id: 'b' }, { entryId: 'multi/b' });
-          },
-        }),
-      },
-      {
-        definition: definePlugin({
-          name: 'single',
-          uses: { provide },
-          provides: [svc],
-          apply: ({ provide }) => void provide.use(svc, { id: 'single' }),
-        }),
-      },
-    ]);
-    await app.plugins.idle();
+    await app.plugin(
+      definePlugin({
+        name: 'multi',
+        uses: { provide },
+        apply({ provide }) {
+          provide.use(svc, { id: 'a' }, { entryId: 'multi/a' });
+          provide.use(svc, { id: 'b' }, { entryId: 'multi/b' });
+        },
+      }),
+    );
+    await app.plugin(
+      definePlugin({
+        name: 'single',
+        uses: { provide },
+        apply: ({ provide }) => void provide.use(svc, { id: 'single' }),
+      }),
+    );
     expect(registered.filter(m => m.includes('__t:surface-log'))).toEqual([
       '服务已注册: __t:surface-log（multi/a）',
       '服务已注册: __t:surface-log（multi/b）',

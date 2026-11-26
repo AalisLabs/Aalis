@@ -35,8 +35,7 @@ async function setup() {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries([GROUP, PRIVATE].map(id => [id, storedRoom(id)]))) as never);
-  await app.pluginAll([{ definition: sessionManagerPlugin }, { definition: sessionTools }]);
-  await app.plugins.idle();
+  await Promise.all([app.plugin(sessionManagerPlugin), app.plugin(sessionTools)]);
   const sm = host.sessionManager.use;
   return {
     /** 在 parent 下建一个子会话，返回从它里面读 target 的历史的结果 */

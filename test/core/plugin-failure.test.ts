@@ -10,6 +10,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件失败只存一份：记录上是抛出的原值 failure，error 是投影时由它现算的摘要；core 自己的失败是挂 code 与数据的普通 Error。
@@ -44,7 +45,6 @@ describe('插件失败', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('broken')!;
     expect(entry.state).toBe('error');
     expect(entry.failure).toBe(thrown);
@@ -65,10 +65,9 @@ describe('插件失败', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('flaky')!.failure).toBeInstanceOf(Error);
     await app.plugins[action]('flaky');
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('flaky')!;
     expect(entry.state).toBe('active');
     expect(entry.failure).toBeUndefined();
@@ -78,7 +77,6 @@ describe('插件失败', () => {
   it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error，error 照旧是 undefined 的说明', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'silent', apply: () => Promise.reject() }));
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('silent')!;
     expect(entry.state).toBe('error');
     expect(entry.failure).toBeInstanceOf(Error);
@@ -95,7 +93,6 @@ describe('插件失败', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.disable('broken');
     expect(app.plugins.getPlugin('broken')!.failure).toBeUndefined();
     expect(app.plugins.getPlugin('broken')!.error).toBeUndefined();
@@ -114,29 +111,35 @@ describe('插件失败', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('flaky')!.state).toBe('error');
     off();
     await app.plugins.bounce('flaky');
-    await app.plugins.idle();
     const entry = app.plugins.getPlugin('flaky')!;
     expect(entry.state).toBe('pending');
     expect(entry.failure).toBeUndefined();
     expect(entry.error).toBeUndefined();
   });
+
+  it('激活失败的那次 apply 里登记的插件照常激活', async () => {
+    const app = world();
+    let late: Promise<unknown> | undefined;
+    await app.plugin(
+      definePlugin({
+        name: 'failing',
+        async apply() {
+          await null;
+          late = app.plugin(definePlugin({ name: 'late', apply() {} }));
+          throw new Error('激活失败');
+        },
+      }),
+    );
+    await late;
+    expect(app.plugins.getPlugin('failing')?.state).toBe('error');
+    expect(app.plugins.getPlugin('late')?.state).toBe('active');
+  });
 });
 
 describe('core 自己的失败带 code', () => {
-  it('provides 声明的服务没有登记：provides-not-registered，services 列出缺的', async () => {
-    const app = world();
-    const declared = defineService<object>('__t:failure-declared');
-    await app.plugin(definePlugin({ name: 'liar', provides: [declared], apply() {} }));
-    await app.plugins.idle();
-    const entry = app.plugins.getPlugin('liar')!;
-    expect(entry.failure).toEqual(coded('provides-not-registered', { services: ['__t:failure-declared'] }));
-    expect(entry.error).toContain('声明 provides');
-  });
-
   it('独占登记期间再登记同名：exclusive-conflict，service 是服务名', async () => {
     const app = world();
     const solo = defineService<object>('__t:failure-solo');
@@ -150,7 +153,6 @@ describe('core 自己的失败带 code', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('intruder')!.failure).toEqual(
       coded('exclusive-conflict', { service: '__t:failure-solo' }),
     );
@@ -171,7 +173,6 @@ describe('core 自己的失败带 code', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const pinned = selection!.list()[0].use;
     const named = selection!.of('a');
     off();
@@ -200,7 +201,6 @@ describe('展示值原样转交', () => {
   it('插件显示名：getStatus 原样给出', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'shown', displayName: display, apply() {} }));
-    await app.plugins.idle();
     expect(app.plugins.getStatus().find(s => s.instanceId === 'shown')!.displayName).toBe(display);
   });
 
@@ -221,7 +221,6 @@ describe('展示值原样转交', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(label).toBe(display);
   });
 });

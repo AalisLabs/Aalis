@@ -195,7 +195,6 @@ async function setup(opts: SetupOptions) {
         ],
   );
   for (const [def, config] of plugins) await app.plugins.register(def, config);
-  await app.plugins.idle();
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const [def] of plugins) {
     const state = app.plugins.getPlugin(def.name)?.state;

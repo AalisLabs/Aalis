@@ -493,7 +493,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'persona',
   configSchema,
-  provides: [persona],
   uses,
   apply: run,
 });

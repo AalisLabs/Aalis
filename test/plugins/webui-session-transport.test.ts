@@ -84,17 +84,14 @@ async function startStack({ withSessionServer = true } = {}) {
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(gatewayPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   await app.plugin(sessionManagerPlugin, {});
   const sessionServer = async () => {
     await app.plugin(sessionServerPlugin, {});
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(sessionServerPlugin.name)?.state, '会话服务未激活').toBe('active');
   };
   if (withSessionServer) await sessionServer();
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
-  await app.plugins.idle();
   await waitListening(port);
   return { app, port, paths, sessionServer };
 }
@@ -118,7 +115,6 @@ async function startWithStub() {
     resolveFile: () => undefined,
   });
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
-  await app.plugins.idle();
   await waitListening(port);
   return { app, port, links };
 }

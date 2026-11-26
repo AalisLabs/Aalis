@@ -47,6 +47,9 @@ export default defineLocale<Source>()({
   seeLogs: 'see the logs for details',
   installedActivating: 'Installed {target}; it is still activating; see the plugin list for the result',
   installedPending: 'Installed {target}; not active yet, waiting for its required dependencies',
+  installedDisabled: 'Installed {target}, but it is disabled; it activates once enabled',
+  installedNotWaited:
+    'Installed {target}; the package manager is stopping and did not wait for it to load; see the plugin list for the result',
   installedLoaded: 'Installed and loaded: {target}',
   installedNotLoaded:
     'Installed into {where}, but although it declares itself a plugin it was not loaded; check its keywords, its entry export, and that the name in its definition matches the package name',

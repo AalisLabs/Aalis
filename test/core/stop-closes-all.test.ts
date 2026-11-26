@@ -11,7 +11,6 @@ describe('App.stop 关掉全部插件', () => {
     const mk = (name: string, provides?: typeof A, uses: Record<string, typeof A> = {}) =>
       definePlugin({
         name,
-        provides: provides ? [provides] : undefined,
         uses: { provide, lifecycle, ...uses },
         apply(caps) {
           if (provides) caps.provide.use(provides, { v: 1 });
@@ -22,7 +21,6 @@ describe('App.stop 关掉全部插件', () => {
     await app.plugin(mk('a', A));
     await app.plugin(mk('b', B, { a: A }));
     await app.plugin(mk('c', undefined, { b: B }));
-    await app.plugins.idle();
     expect(app.plugins.getStatus().map(p => p.state)).toEqual(['active', 'active', 'active', 'active']);
     const lookup = app.bind({ services }).services;
     await app.stop();

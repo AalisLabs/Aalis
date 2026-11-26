@@ -6,11 +6,12 @@
 
 ## 概述
 
-插件从哪里来由宿主负责，core 只接收已定义好的插件（`app.plugin` / `app.pluginAll`）。本包定义三件事，不含服务实现：
+插件从哪里来由宿主负责，core 只接收已定义好的插件（`app.plugin`）。本包定义四件事，不含服务实现：
 
 - `pluginSource` 描述符（服务名 `plugin-source`）：宿主的热扫描入口。能在运行中重新发现插件的宿主在根上提供它；打包进来的静态插件表没有可重扫的来源，不提供。
 - `declaresPlugin(manifest)`：包是不是插件。两个加载器与包管理共用这一份判定。
 - `pluginDefinitionOf(mod)`：插件包的入口判定。两个加载器共用这一份判定。
+- `declaredProvidesOf(manifest)`：包清单里声明要提供的服务名。本地已装的包与安装源上的清单共用这一份读法。
 
 ## 服务接口
 
@@ -18,15 +19,18 @@
 interface PluginSourceService {
   rescan(): Promise<string[]>;
   loaded(name: string): boolean;
+  declaredProvides(name: string): string[] | undefined;
 }
 ```
 
 - `rescan()` 重新发现插件，登记新出现且尚未注册的插件，以及配置文档里尚未注册的 `name:suffix` 实例（所属模块早已注册的也登记）。
 - 返回本次新登记的主实例名（插件名，即包名）。
-- 兑现时新插件已登记并尽力即时激活，不等状态机静置。要判断某个插件是否就位，看 plugins 服务的注册表（`getStatus()`），不看返回值。
+- 兑现时新插件已登记。要判断某个插件是否就位，看 plugins 服务的注册表（`getStatus()`），不看返回值。
 - `loaded(name)` 回以 `name` 登记的主实例是不是经本来源加载的（插件名即包名，即名为 `name` 的包加载上了没有）：没有登记或宿主绕过插件来源直接登记的回 `false`。名字已登记时本来源不再加载同名的包，名字已登记不等于这个包加载上了。要判断某个包装没装上，看它而不是只看名字已登记。
+- `declaredProvides(name)` 回名为 `name` 的插件包在包清单（`package.json` 的 `aalis.service.provides`）里声明要提供的服务名，按这个包在册的实例回答：主实例在册看主实例，不在时看同一个包在册的 `name:suffix` 实例。没有在册的实例、或它是宿主绕过插件来源直接登记的时回 `undefined`，读不到包清单；包没有声明或清单读不出来时回空数组。这是包自己的说法，不看它此刻有没有在跑；它实际在提供什么，看服务的登记（`services.inspect` 每一条的 `seat`）。诊断据它认出停用、出错或在等依赖的插件会提供什么（见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies) 的 `declared`）。
+- 两个方法的口径不同：`loaded(name)` 只看主实例，答的是「名为 `name` 的包此刻是不是经本来源加载上了」；`declaredProvides(name)` 主实例不在时看同一个包在册的后缀实例，后缀实例跑的是同一个包，包清单照样读得到。
 
-Node 宿主里，`startAalis` 用 `createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync))` 构造发现驱动：冷启动调用 `loadAll()`，把发现的插件连同配置文档里的配置（解析密钥引用后）与禁用标记整批交给 `app.pluginAll`；它的 `rescan` 与 `loaded` 以本描述符独占登记在根上。插件定义的 `name` 必须与包名相同，不一致的包在发现时报错拒载。扫描范围由加载器决定：`createNodeModulesPluginLoader` 读取项目 `package.json` 的直接依赖，`createFsPluginLoader` 扫描 `packages/` 目录。
+Node 宿主里，`startAalis` 用 `createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync))` 构造发现驱动：冷启动调用 `loadAll()`，把发现的插件连同配置文档里的配置（解析密钥引用后）与禁用标记逐个交给 `app.plugin`；它的 `rescan`、`loaded` 与 `declaredProvides` 以本描述符独占登记在根上。插件定义的 `name` 必须与包名相同，不一致的包在发现时报错拒载。扫描范围由加载器决定：`createNodeModulesPluginLoader` 读取项目 `package.json` 的直接依赖，`createFsPluginLoader` 扫描 `packages/` 目录。
 
 ## 消费方
 
@@ -42,8 +46,13 @@ const names = source.present ? await source.use.rescan() : [];
 
 | 插件 | 用途 | 宿主未提供时 |
 |---|---|---|
-| plugin-package-manager | 装完新包后让宿主发现它，按 `loaded` 判它装没装上；卸载时只卸经它从这个包加载的插件的实例 | 视同本次没有新插件、已登记的都不是经它加载的：声明为插件的包报未加载，插件名已登记的报被宿主直接登记的插件占用，卸载时只卸包 |
-| plugin-webui-server | `POST /api/plugins/scan` | 返回 503 |
+| plugin-package-manager | 装完新包后让宿主发现它，按 `loaded` 判它装没装上；卸载时只卸经它从这个包加载的插件的实例；卸载前的服务依赖者闸按 `declaredProvides` 认出目标马上就提供的服务 | 视同本次没有新插件、已登记的都不是经它加载的：声明为插件的包报未加载，插件名已登记的报被宿主直接登记的插件占用，卸载时只卸包；依赖者闸只按此刻的服务登记判 |
+| plugin-webui-server | `POST /api/plugins/scan`；插件列表每一行的 `declaredProvides`，未启动的原因与「需要处理」按 `declaredProvides` 追根 | 扫描返回 503；列表行不带 `declaredProvides`，没在跑的提供者认不出 |
+| plugin-doctor | 诊断的未就绪与在等按 `declaredProvides` 追根 | 没在跑的提供者认不出 |
+| plugin-cli | 终端界面欢迎行的未就绪数按 `declaredProvides` 追根 | 没在跑的提供者认不出 |
+| plugin-agent | 取不到对话模型时，按 `declaredProvides` 找出失败的、声明提供 `llm` 的插件实例写进说明 | 不列这些实例 |
+
+宿主的启动告警直接读发现驱动的 `declaredProvides`，与上表同一判据。各方读到 `undefined` 都当作没有声明。
 
 ## 包是不是插件
 
@@ -61,7 +70,16 @@ function pluginDefinitionOf(mod: unknown): PluginDefinition | null;
 
 模块的 `default` 须是 `definePlugin` 的产物，即带非空 `name` 与 `apply` 函数的对象；对不上返回 `null`。`default` 为函数或类时不算插件：它们继承了 `Function.prototype.apply`，只检查 `.apply` 会把 `export default function` 误判为插件，调用时执行的是 `Function.prototype.apply`，插件体不会运行。
 
+## 包清单声明的服务
+
+```ts
+function declaredProvidesOf(manifest: unknown): string[];
+```
+
+`package.json` 的 `aalis.service.provides` 里的字符串：这个包声明要提供的服务名。读不到、没有声明或不是数组时为空数组，数组里不是字符串的项略过。本地已装的包与安装源上的清单同一读法：市场卡片的「提供」与按服务搜都按它读。
+
 ## 相关
 
 - Node 宿主的加载器与装配序：[architecture/runtime](../architecture/runtime.md)
 - 插件包的 `aalis-plugin` 关键词（加载器的发现门）：[guide/third-party-plugin](../guide/third-party-plugin.md)
+- 包清单的 `aalis.service`：[concepts/manifest-metadata](../concepts/manifest-metadata.md)

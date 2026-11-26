@@ -41,7 +41,6 @@ const DATA_ROOT: StorageRootInfo = {
 /** 权限插件的等级表落盘用：读到的一律是「没有这个文件」 */
 const storagePlugin = definePlugin({
   name: 'zz-storage',
-  provides: [storage],
   uses: { provide },
   apply: ({ provide }) => {
     provide.use(storage, {

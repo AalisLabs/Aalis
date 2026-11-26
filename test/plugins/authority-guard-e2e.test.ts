@@ -40,7 +40,6 @@ async function makeApp() {
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
   await app.plugin(commandsPlugin, {});
   await app.plugin(authorityPlugin, {});
-  await app.plugins.idle();
   // 守卫是 authority 激活时挂上去的：它若停在 pending，下面三条会一起退化成「无守卫」下的恒真
   for (const p of [commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
@@ -127,7 +126,6 @@ describe('权限插件注入网络出口策略', () => {
     const { app, store } = hostedApp({ network } as never, { logger });
     provideEvents(app);
     await app.plugin(authorityPlugin, {});
-    await app.plugins.idle();
     const changeNetwork = async (next: unknown): Promise<void> => {
       store.set('network', next as never);
       await app.bind({ events }).events.use.emit('host-config:changed', { document: true });

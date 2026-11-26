@@ -49,7 +49,6 @@ async function makeStore() {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   // 装载过激活闸：没激活时服务根本不在，后面的断言会以「取不到 memory」的形式含糊失败
   if (app.plugins.getPlugin(memoryInMemory.name)?.state !== 'active') {
     throw new Error('memory 插件未激活');

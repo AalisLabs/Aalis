@@ -94,7 +94,6 @@ describe('registrar：重入替换后续键不留孤儿', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
     host.use(slots, a, { priority: 1, entryId: 'root/a' });
     await tick();
@@ -266,19 +265,12 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     );
   });
 
-  it('手写的对象、optional 包装、派生的对象与空值放进 provides：定义时拒绝', () => {
-    for (const item of [{ ...d }, optional(d), Object.create(d), null]) {
-      expect(() => definePlugin({ name: 'c', provides: [item as never], apply() {} })).toThrow('不是描述符的元素');
-    }
-  });
-
   it('抄了章的手写对象：按另一份 core 造的拒绝', () => {
     const forged = Object.defineProperty({ ...d }, Symbol.for('aalis.core.minted'), { value: true });
-    // 直接放进 uses、包在本份的 optional() 里、放进 provides，三处都点名另一份 core
+    // 直接放进 uses、包在本份的 optional() 里，两处都点名另一份 core
     for (const uses of [{ s: forged }, { s: optional(forged as never) }]) {
       expect(() => definePlugin({ name: 'c', uses: uses as never, apply() {} })).toThrow('另一份 @aalis/core');
     }
-    expect(() => definePlugin({ name: 'c', provides: [forged as never], apply() {} })).toThrow('另一份 @aalis/core');
   });
 
   it('没经 definePlugin 的定义带手写描述符：登记时拒绝并记 error', async () => {
@@ -302,7 +294,6 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
         },
       }),
     );
-    await app.plugins.idle();
     expect(ran).toBe(true);
     expect(app.plugins.getPlugin('c')?.state).toBe('active');
   });
@@ -328,7 +319,6 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     await app.plugin(
       definePlugin({
         name: 'null-prov',
-        provides: [ping],
         uses: { provide },
         apply({ provide }) {
           provide.use(ping, null as never);
@@ -345,7 +335,6 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('null-prov')?.state).toBe('error');
     expect(app.plugins.getPlugin('null-prov')?.error).toMatch(/provide 的实现不能为空/);
     expect(required).toBe('unset');
@@ -360,7 +349,6 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
     await app.plugin(
       definePlugin({
         name: 'undef-prov',
-        provides: [ping],
         uses: { provide },
         apply({ provide }) {
           provide.use(ping, undefined as never);
@@ -368,7 +356,6 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
       }),
     );
     await app.plugin(definePlugin({ name: 'undef-cons', uses: { ping }, apply() {} }));
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('undef-prov')?.state).toBe('error');
     expect(app.plugins.getPlugin('undef-prov')?.error).toMatch(/provide 的实现不能为空/);
     expect(app.plugins.getPlugin('undef-cons')?.state).toBe('pending');

@@ -2559,9 +2559,10 @@ function runAdapter(caps: Caps): void {
     states.length = 0;
   });
 
-  // 这一轮激活收敛之后才连接：入站消息要交给网关后面的整条处理链（触发判定、流控等），同一轮里它们可能排在本插件之后
-  // 才激活，先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在每轮重算收敛后通知；停机打断的那一轮、
-  // 本激活已开始关闭时不通知，也就不连。只登记了禁用条目时它也通知一次：还有插件在激活就是这一轮没收敛，等下一次
+  // 没有正在初始化的插件之后才连接：入站消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比本插件晚初始化完，
+  // 先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化
+  // 落定之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。
+  // 停机开始之后、本激活已开始关闭时不通知，也就不连
   const connecting = plugins.use.watch(() => {
     if (plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
     connecting();
@@ -2581,7 +2582,6 @@ export default definePlugin({
   subsystem: 'platform',
   configSchema,
   reusable: true,
-  provides: [platform],
   uses,
   apply: runAdapter,
 });

@@ -77,7 +77,6 @@ export type ValidateResult =
 ## 3. 谁提供 / 谁消费
 
 **提供方（唯一参考实现）**：`@aalis/plugin-cron-engine`
-- `provides: [cronEngine]`（`packages/plugin-cron-engine/src/index.ts`）
 - `package.json` 双源对应 `aalis.service.provides: ['cron-engine']`（`packages/plugin-cron-engine/package.json`）
 - 注册点 `provide.use(cronEngine, service)`（`packages/plugin-cron-engine/src/index.ts`）
 
@@ -101,7 +100,6 @@ import { matchesCron, normalizeCronExpr, validateCronExpr } from '@aalis/util-cr
 
 export default definePlugin({
   name: 'my-cron-backend',
-  provides: [cronEngine],
   uses: { provide, lifecycle },
   apply({ provide, lifecycle }) {
     const cronSubs = new Map<
@@ -158,7 +156,7 @@ export default definePlugin({
 "aalis": { "service": { "provides": ["cron-engine"] } }
 ```
 
-与代码里的 `provides: [cronEngine]` 一致（参考实现 `package.json` + `index.ts`）。详见 [manifest-metadata](../concepts/manifest-metadata.md)。
+与代码里 `provide.use(cronEngine, …)` 发布的一致（参考实现 `package.json` + `index.ts`）。详见 [manifest-metadata](../concepts/manifest-metadata.md)。
 
 实现要点（参照参考实现）：
 - 多订阅者**共享一条对齐到整分钟的 tick**：每轮 tick 结束时按「下一个整分钟边界」重排一次 `setTimeout`（`scheduleNextTick`，`packages/plugin-cron-engine/src/index.ts`），**不用 `setInterval`**——后者的误差会累积，攒够一分钟就整分钟丢触发。`runMinute` 对某个整分钟逐个 `matchesCron`。
@@ -199,6 +197,6 @@ export default definePlugin({
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名选择 / priority / entryId）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（`provides` 双源）、[security-model](../concepts/security-model.md)（触发身份与 authority）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名选择 / priority / entryId）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（触发身份与 authority）。
 - 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)、[api/api-events](../api/api-events.md)（workflow 经 `trigger:fired` / `events.use.on` 串联事件触发）。
 - 服务：[services/tools](./tools.md)（被触发的执行单元）、上层的 scheduler / workflow 插件即本服务的两个标准消费方。

@@ -177,7 +177,6 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     splitMessage: { enabled: true, delayPerChar: 0, maxDelay: 0, patterns: ['。'] },
   });
-  await app.plugins.idle();
   for (const p of [...plugins, onebotPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
@@ -461,7 +460,6 @@ describe('发出方：只有 agent 的回复设 markup', () => {
       agentPlugin,
     ];
     for (const p of plugins) await app.plugin(p, p === agentPlugin ? { systemPrompt: 'test' } : undefined);
-    await app.plugins.idle();
     for (const p of plugins) expect(app.plugins.getPlugin(p.name)?.state, `${p.name} 未激活`).toBe('active');
     const host = app.bind({ agent, events });
     const sent: OutgoingMessage[] = [];

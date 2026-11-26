@@ -34,7 +34,10 @@ const microtask = async () => {
   await Promise.resolve();
 };
 
-/** 一个已静置的 App 与它的 warn 记录 */
+/**
+ * 一个 App 与它的 warn 记录。构造 App 时宿主的根登记内置服务，排下了一次评估；调用方 await 本函数时让出执行，这次评估在这期间先做完，
+ * 之后登记的订阅才不会收到这一次的通知
+ */
 async function world() {
   const warns: string[] = [];
   const scoped = (scope: string): Logger => ({
@@ -46,7 +49,6 @@ async function world() {
   });
   const app = new App({ logger: scoped('aalis') });
   apps.push(app);
-  await app.plugins.idle();
   return { app, warns };
 }
 
@@ -57,7 +59,6 @@ const other = defineService<{ tag: string }>('watch-test:other');
 const provider = (name: string) =>
   definePlugin({
     name,
-    provides: [model],
     uses: { provide },
     apply({ provide }) {
       provide.use(model, { tag: name });
@@ -177,9 +178,9 @@ describe('选择层的 watch', () => {
   it('回调抛错或拒绝：只记在订阅方名下，别的订阅者照常收到', async () => {
     const { app, warns } = await world();
     let good = 0;
-    await app.pluginAll([
-      {
-        definition: definePlugin({
+    await Promise.all([
+      app.plugin(
+        definePlugin({
           name: 'bad',
           uses: { model: optional(model) },
           apply({ model }) {
@@ -191,14 +192,14 @@ describe('选择层的 watch', () => {
             });
           },
         }),
-      },
-      {
-        definition: definePlugin({
+      ),
+      app.plugin(
+        definePlugin({
           name: 'good',
           uses: { model: optional(model) },
           apply: ({ model }) => void model.watch(() => void good++),
         }),
-      },
+      ),
     ]);
     app.bind({ provide }).provide.use(model, { tag: 'a' });
     await tick();
@@ -233,7 +234,7 @@ describe('选择层的 watch', () => {
 });
 
 describe('plugins.watch', () => {
-  it('每轮重算收敛后通知：注册、停用、启用、重启、卸载、激活失败；登记时不调，回调里读到收敛后的状态', async () => {
+  it('注册、停用、启用、重启、卸载、激活失败之后都通知，最后一次读到动作落定后的状态；登记时不调', async () => {
     const { app } = await world();
     const seen: string[] = [];
     app.plugins.watch(
@@ -245,24 +246,30 @@ describe('plugins.watch', () => {
             .join(','),
         ),
     );
+    /** 上次取过之后通知过几次不定（每次评估做完一次），至少一次；交回最后一次读到的 */
+    const latest = () => {
+      const got = seen.splice(0);
+      expect(got.length).toBeGreaterThan(0);
+      return got.at(-1);
+    };
     await tick();
     expect(seen, '登记时不调').toEqual([]);
 
     await app.plugin(definePlugin({ name: 'a', apply() {} }));
     await tick();
-    expect(seen.splice(0)).toEqual(['a=active']);
+    expect(latest()).toBe('a=active');
 
     await app.plugins.disable('a');
     await tick();
-    expect(seen.splice(0)).toEqual(['a=disabled']);
+    expect(latest()).toBe('a=disabled');
 
     await app.plugins.enable('a');
     await tick();
-    expect(seen.splice(0)).toEqual(['a=active']);
+    expect(latest()).toBe('a=active');
 
     await app.plugins.bounce('a');
     await tick();
-    expect(seen.splice(0)).toEqual(['a=active']);
+    expect(latest()).toBe('a=active');
 
     await app.plugin(
       definePlugin({
@@ -273,14 +280,19 @@ describe('plugins.watch', () => {
       }),
     );
     await tick();
-    expect(seen.splice(0)).toEqual(['a=active,broken=error']);
+    expect(latest()).toBe('a=active,broken=error');
 
     await app.plugins.unload('a');
     await tick();
-    expect(seen.splice(0)).toEqual(['broken=error']);
+    expect(latest()).toBe('broken=error');
+
+    // 没在跑的条目卸载时没有激活要关，照样通知
+    await app.plugins.unload('broken');
+    await tick();
+    expect(latest()).toBe('');
   });
 
-  it('只登记禁用条目：不重算，名单多了一行照样通知', async () => {
+  it('只登记禁用条目：名单多了一行照样通知；被拒的登记不通知', async () => {
     const { app } = await world();
     const seen: string[] = [];
     app.plugins.watch(
@@ -301,7 +313,7 @@ describe('plugins.watch', () => {
     expect(seen).toEqual(['off=disabled']);
   });
 
-  it('插件经 uses 声明的 plugins 服务登记：回调里等 idle() 不互等，订阅方开始关闭后不调', async () => {
+  it('插件经 uses 声明的 plugins 服务登记：自己起来的那次评估里订阅已在，之后的变化照常通知，订阅方开始关闭后不调', async () => {
     const { app } = await world();
     const log: string[] = [];
     await app.plugin(
@@ -309,24 +321,25 @@ describe('plugins.watch', () => {
         name: 'observer',
         uses: { plugins: pluginsService },
         apply: ({ plugins }) =>
-          void plugins.use.watch(async () => {
-            await plugins.use.idle();
-            log.push(
-              plugins.use
-                .getStatus()
-                .map(p => p.instanceId)
-                .join(','),
-            );
-          }),
+          void plugins.use.watch(
+            () =>
+              void log.push(
+                plugins.use
+                  .getStatus()
+                  .map(p => `${p.instanceId}=${p.state}`)
+                  .join(','),
+              ),
+          ),
       }),
     );
     await tick();
-    // 自己激活的那一轮收敛时订阅已在：通知到
-    expect(log.splice(0)).toEqual(['observer']);
+    expect(log.length).toBeGreaterThan(0);
+    expect(log.splice(0).at(-1)).toBe('observer=active');
 
     await app.plugin(definePlugin({ name: 'x', apply() {} }));
     await tick();
-    expect(log.splice(0)).toEqual(['observer,x']);
+    expect(log.length).toBeGreaterThan(0);
+    expect(log.splice(0).at(-1)).toBe('observer=active,x=active');
 
     await app.plugins.disable('observer');
     await app.plugins.unload('x');
@@ -334,7 +347,7 @@ describe('plugins.watch', () => {
     expect(log).toEqual([]);
   });
 
-  it('停机那一轮不通知', async () => {
+  it('停机开始之后不通知', async () => {
     const { app } = await world();
     let calls = 0;
     await app.plugin(definePlugin({ name: 'a', apply() {} }));
@@ -344,7 +357,7 @@ describe('plugins.watch', () => {
     expect(calls).toBe(0);
   });
 
-  it('停机打断在飞的重算：那一轮也不通知', async () => {
+  it('停机时还有插件在初始化：它落定时也不通知', async () => {
     const { app } = await world();
     const seen: string[] = [];
     let stopping = false;
@@ -388,7 +401,8 @@ describe('plugins.watch', () => {
       }),
     );
     await tick();
-    expect(warns).toEqual([
+    // 每次评估做完各通知一次，同一条告警可能记几遍
+    expect([...new Set(warns)]).toEqual([
       '[aalis] Resources "root": plugins 的 watch 回调抛错，已忽略: Error: 宿主的回调',
       '[aalis:observer] Resources "observer": plugins 的 watch 回调抛错，已忽略: Error: 插件的回调',
     ]);
@@ -447,7 +461,7 @@ describe('订阅的摘除', () => {
     expect(hooked.size).toBe(0);
   });
 
-  it('plugins.watch 交出的来源：摘掉之后重算收敛不再通知它', async () => {
+  it('plugins.watch 交出的来源：摘掉之后评估做完不再通知它', async () => {
     const manager = new PluginManager(new ActivationHost(new ServiceContainer(), quiet), quiet);
     let pokes = 0;
     let unhook = (): unknown => undefined;
@@ -462,9 +476,10 @@ describe('订阅的摘除', () => {
     };
     manager.watch(() => undefined, subscriber as never);
     await manager.register(definePlugin({ name: 'watch-unhook-a', apply() {} }));
-    expect(pokes).toBe(1);
+    const before = pokes;
+    expect(before).toBeGreaterThan(0);
     unhook();
     await manager.register(definePlugin({ name: 'watch-unhook-b', apply() {} }));
-    expect(pokes).toBe(1);
+    expect(pokes).toBe(before);
   });
 });

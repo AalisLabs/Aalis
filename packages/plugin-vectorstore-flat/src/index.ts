@@ -184,7 +184,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'embedding',
   configSchema,
-  provides: [vectorstore],
   uses,
   async apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);

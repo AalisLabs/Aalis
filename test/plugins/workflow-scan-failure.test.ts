@@ -52,7 +52,6 @@ async function bootOnce(listError: string): Promise<Record<string, number>> {
   app.bind({ provide }).provide.use(storage, store.service as never);
   await app.plugin(cronEnginePlugin, {});
   await app.plugin(workflowPlugin, { enableTools: false });
-  await app.plugins.idle();
   // 插件停在 pending（required 依赖缺席）时，"没清掉记录" 会因为根本没启动而恒真
   for (const id of ['@aalis/plugin-cron-engine', '@aalis/plugin-workflow']) {
     const state = app.plugins.getPlugin(id)?.state;

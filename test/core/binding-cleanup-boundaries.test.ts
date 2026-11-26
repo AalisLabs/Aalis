@@ -109,7 +109,6 @@ describe('binding cleanup boundaries', () => {
     const definition = definePlugin({
       name: 'worker',
       uses: { provide },
-      provides: [service],
       apply({ provide }) {
         provide.use(service, {});
       },

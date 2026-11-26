@@ -1,14 +1,14 @@
-import type { PluginSourceService } from '@aalis/api-plugin-source';
-import { type App, type PluginDefinition, type PluginRegistration, parseInstanceId } from '@aalis/core';
+import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
+import { type App, lifecycle, type PluginDefinition, parseInstanceId } from '@aalis/core';
 import type { ConfigStore } from './config-store.js';
 import { describeDangling } from './secrets.js';
 
 // ============================================================
 // plugin-discovery —— 插件发现与自动加载（宿主层）
 //
-// core 只接收定义好的插件（app.plugin / app.pluginAll）。「插件从哪里来」由加载器回答，
+// core 只接收定义好的插件（app.plugin）。「插件从哪里来」由加载器回答，
 // 「发现到的怎么交给 core」在这里：先把本轮发现的定义全部导入，再连同配置文档里各实例的配置与
-// 禁用标记整批交给 core：整批登记后只重算一次。
+// 禁用标记在同一个同步段里逐个登记：它们各自起、同时初始化。
 // 本模块自身不碰 node:*，但 runtime 包入口会引入 node 模块；非 Node 宿主要自备这层驱动。
 // ============================================================
 
@@ -21,7 +21,9 @@ export interface PluginDescriptor {
   name: string;
   /** 给 loader 自己用的不透明定位串 */
   source: string;
-  /** loader 可挂任意辅助元数据（cache key、版本号、manifest 等） */
+  /** 条目所在包的包清单（package.json）：插件来源按它回答这个包声明要提供的服务；不给时视为没有声明 */
+  manifest?: Record<string, unknown>;
+  /** loader 可挂任意辅助元数据（cache key、版本号等） */
   metadata?: Record<string, unknown>;
 }
 
@@ -47,13 +49,24 @@ export interface PluginDiscoveryOptions {
 }
 
 export interface PluginDiscovery extends PluginSourceService {
-  /** 冷启动：发现并导入全部插件，整批注册，返回时已静置 */
+  /**
+   * 冷启动：发现、导入并登记全部插件，等到没有正在初始化的插件才返回（缺 required 服务的留在 pending，不算在内）。
+   * 期间开始停机的不再等插件，至迟在停机关到宿主的根激活时返回
+   */
   loadAll(): Promise<void>;
   /**
    * 登记配置文档里尚未注册的 `name:suffix` 实例，模块取注册表里该模块在册实例的定义（主实例优先）；判据与冷启动、热扫描相同。
-   * 配置热重载在同步文档之后调用。不等静置。
+   * 配置热重载在同步文档之后调用。返回时新登记的各自这一次初始化已落定（缺 required 服务的留在 pending，不等），别的插件不等。
    */
   registerConfiguredInstances(): Promise<void>;
+}
+
+/** 交给 core 的一条登记：各字段即 `app.plugin` 的参数 */
+interface Registration {
+  definition: PluginDefinition;
+  instanceId: string;
+  config: Record<string, unknown>;
+  disabled: boolean;
 }
 
 /**
@@ -83,14 +96,26 @@ export function createPluginDiscovery(
 ): PluginDiscovery {
   const log = app.logger;
 
-  const registration = (definition: PluginDefinition, instanceId = definition.name): PluginRegistration => {
+  const registration = (definition: PluginDefinition, instanceId = definition.name): Registration => {
     const { config, dangling } = doc.resolvePluginConfig(instanceId, definition.configSchema);
     if (dangling.length > 0) log.error(describeDangling(instanceId, dangling).source);
     return { definition, instanceId, config, disabled: doc.isPluginDisabled(instanceId) };
   };
 
-  /** 经本驱动交给 core 的定义：插件来源据此回答注册表里以某个名字登记的是不是经它登记的 */
-  const ours = new WeakSet<PluginDefinition>();
+  /**
+   * 在同一个同步段里逐个登记，它们各自起、同时初始化。返回值与 items 逐项对应，各等自己这一次初始化落定；
+   * 登记时 required 服务还没有提供者的不等，之后条件成立时它自己起
+   */
+  const register = (items: Registration[]): Promise<boolean[]> =>
+    Promise.all(
+      items.map(item => app.plugin(item.definition, item.config, item.instanceId, { disabled: item.disabled })),
+    );
+
+  /**
+   * 经本驱动交给 core 的定义，与它所在包的包清单声明要提供的服务（登记时从加载器交来的包清单取定）。插件来源据此回答注册表里
+   * 以某个名字登记的是不是经它登记的、那个包声明要提供什么：跟着注册表走，回答不读盘；卸掉的不再答，重扫登记的新定义带着新包清单
+   */
+  const ours = new WeakMap<PluginDefinition, string[]>();
 
   /** 以 name 登记的主实例是不是经本驱动登记的；没登记或宿主直接登记的为 false */
   const isOurs = (name: string): boolean => {
@@ -104,7 +129,7 @@ export function createPluginDiscovery(
    * 只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的。
    * 跳过与拒载都在 prepare 之前：留给 core 去拒收为时已晚，它们的 schema 已同步进同名的配置段。prepare 整批调用一次
    */
-  async function importAll(descriptors: PluginDescriptor[], fresh: boolean): Promise<PluginRegistration[]> {
+  async function importAll(descriptors: PluginDescriptor[], fresh: boolean): Promise<Registration[]> {
     const imported: PluginDefinition[] = [];
     const seen = new Map<string, PluginDescriptor>();
     for (const desc of descriptors) {
@@ -134,11 +159,11 @@ export function createPluginDiscovery(
         log.error(`加载插件 "${desc.name}" 失败:`, err);
       }
     }
-    const loaded: PluginRegistration[] = [];
+    const loaded: Registration[] = [];
     for (const definition of options ? options.prepare(imported) : imported) {
       try {
         loaded.push(registration(definition));
-        ours.add(definition);
+        ours.set(definition, declaredProvidesOf(seen.get(definition.name)?.manifest));
       } catch (err) {
         log.error(`加载插件 "${definition.name}" 失败:`, err);
       }
@@ -152,8 +177,8 @@ export function createPluginDiscovery(
    * 它的后缀实例跟已登记的定义走，与主实例跑同一份代码。
    * 冷启动、热扫描与热重载共用，任何一处都不得少收
    */
-  function configuredInstances(batch: ReadonlyMap<string, PluginDefinition> = new Map()): PluginRegistration[] {
-    const items: PluginRegistration[] = [];
+  function configuredInstances(batch: ReadonlyMap<string, PluginDefinition> = new Map()): Registration[] {
+    const items: Registration[] = [];
     for (const configKey of Object.keys(doc.get('plugins') ?? {})) {
       const { moduleName, suffix } = parseInstanceId(configKey);
       if (!suffix || app.plugins.getPlugin(configKey)) continue;
@@ -184,15 +209,30 @@ export function createPluginDiscovery(
       const loaded = await importAll(discovered, false);
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
       warnOrphanedConfig(discovered);
-      await app.pluginAll([...loaded, ...configuredInstances(known)]);
-      // 返回即全部收敛：调用方接着报没起来的插件。引导路径不在任何 apply 内，无自等死锁面。
-      await app.plugins.idle();
+      await register([...loaded, ...configuredInstances(known)]);
+      // 调用方接着报没起来的插件，要等到没有正在初始化的插件。登记只等各自这一次初始化，靠别的插件在初始化里发布的服务
+      // 才起的插件起在那之后，只有插件状态的通知看得到：通知到时条件成立的都已在初始化中，读到没有 activating 就是它们
+      // 都起来过了。停机开始之后通知不再来：开始了就不再等，正等着的那一次由根激活的取消信号叫醒，它在停机关到根激活的
+      // 收尾段时断开。每轮先判停机没开始：根激活只在停机时关，这时取得到它，信号也还没断，挂上的监听一定等得到。
+      // 引导路径不在任何 apply 内，无自等死锁面
+      while (!app.stopping && app.plugins.getStatus().some(entry => entry.state === 'activating')) {
+        const { signal } = app.bind({ lifecycle }).lifecycle.use;
+        await new Promise<void>(resolve => {
+          const wake = (): void => {
+            off();
+            signal.removeEventListener('abort', wake);
+            resolve();
+          };
+          const off = app.plugins.watch(wake);
+          signal.addEventListener('abort', wake);
+        });
+      }
     },
 
     async rescan() {
       const loaded = await importAll(await loader.discover(), true);
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
-      const results = await app.pluginAll([...loaded, ...configuredInstances(known)]);
+      const results = await register([...loaded, ...configuredInstances(known)]);
       // core 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单
       const names = loaded.filter((_, i) => results[i]).map(item => item.definition.name);
       for (const name of names) log.info(`热加载插件: ${name}`);
@@ -201,9 +241,16 @@ export function createPluginDiscovery(
 
     async registerConfiguredInstances() {
       // 主实例已卸载时用同模块任一在册实例的定义，与冷启动时这一段照常登记一致
-      await app.pluginAll(configuredInstances());
+      await register(configuredInstances());
     },
 
     loaded: isOurs,
+
+    declaredProvides(name) {
+      // 插件名即包名：后缀实例与主实例跑同一份定义，主实例卸载后取同模块在册实例的；不是经本驱动登记的读不到包清单
+      const definition = moduleDefinitionOf(app, name);
+      const declared = definition && ours.get(definition);
+      return declared && [...declared];
+    },
   };
 }

@@ -89,7 +89,6 @@ async function boot(
       apply: caps => apply(caps.config.use as Record<string, unknown>),
     }),
   );
-  await app.plugins.idle();
   const bound = app.bind({ plugins: pluginsService, hostConfig, services });
   const { expressApp, invoke } = captureRoutes();
   registerPluginRoutes(
@@ -255,7 +254,6 @@ describe('密钥：文档里是引用，页面不见原值', () => {
     expect(puts).toEqual([{ timeoutMs: 60 }]);
     expect(store.getPluginConfig('vault')).toEqual({ ...DOC, timeoutMs: 60 });
     expect(secretSaves, '密钥存储没有写入').toEqual([]);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('vault')?.config).toEqual({ ...RESOLVED, timeoutMs: 60 });
     expect(bar()?.textContent).toBe('插件 vault 配置已更新');
   });
@@ -337,7 +335,6 @@ describe('密钥：文档里是引用，页面不见原值', () => {
     expect(saved?.[item.env.$secret]).toEqual({ NEW_VAR: 'env-NEW-PLACEHOLDER' });
     expect(saved?.['vault.connections.passphrase'], '别处共用的旧键不受影响').toBe('pass-PLACEHOLDER-ITEM');
 
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('vault')?.config).toMatchObject({
       signingKey: 'sign-NEW-PLACEHOLDER',
       auth: { credential: 'cred-NEW-PLACEHOLDER' },

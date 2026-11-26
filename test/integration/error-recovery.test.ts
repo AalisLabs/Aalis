@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, lifecycle, provide } from '../../packages/core/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /**
  * 异常恢复测试：插件出错不应炸掉宿主或泄漏资源
@@ -52,7 +53,7 @@ describe('插件错误恢复', () => {
         },
       });
       await app.plugins.register(ok);
-      await app.plugins.idle(); // register 在 flight 在飞时排队早退，静置后再断言
+      await pluginsSettled(app); // 等到没有正在初始化的插件再断言
       expect(app.plugins.getPlugin('@test/ok')?.state).toBe('active');
       expect(host.marker.use.ok).toBe(true);
     } finally {
@@ -87,7 +88,7 @@ describe('插件错误恢复', () => {
       });
       await app.plugins.register(p1);
       await app.plugins.register(p2);
-      await app.plugins.idle();
+      await pluginsSettled(app);
       expect(app.plugins.getPlugin('@test/p1')?.state).toBe('active');
       expect(app.plugins.getPlugin('@test/p2')?.state).toBe('active');
       // 停掉 app；即使 p1 dispose 抛错，p2 应仍被调用
@@ -112,7 +113,7 @@ describe('插件错误恢复', () => {
         },
       });
       await app.plugins.register(bad);
-      await app.plugins.idle();
+      await pluginsSettled(app);
       // 插件激活应被拆掉，注入的 service 不应残留
       expect(host.halfLeak.present).toBe(false);
       const status = app.plugins.getStatus().find(s => s.instanceId === '@test/half');

@@ -479,7 +479,6 @@ export default definePlugin({
   subsystem: 'memory',
   reusable: true,
   configSchema,
-  provides: [memory],
   uses: {
     /** 数据库文件的位置由 storage 根解析（URI → 本地路径），没有它就无从开库 */
     storage,

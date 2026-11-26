@@ -110,7 +110,6 @@ describe('归档', () => {
     await registerHubs(app);
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     const host = app.bind({ provide, messageArchive });
     // 归档只问存储服务有哪些根
     const root = (name: 'data' | 'workspace') => ({

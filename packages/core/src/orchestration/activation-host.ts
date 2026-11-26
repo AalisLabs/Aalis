@@ -4,7 +4,7 @@ import { Activation } from './activation.js';
 import { createSelection } from '../composition/binding.js';
 import { coreProviders, provide } from '../composition/core-services.js';
 import { type BoundOf, dependencies, type Uses } from '../composition/descriptors.js';
-import type { ServiceRuntime } from '../composition/runtime.js';
+import type { ServiceChange, ServiceRuntime } from '../composition/runtime.js';
 import type { Logger } from '../infrastructure/logger.js';
 import { Resources } from '../infrastructure/resources.js';
 
@@ -15,11 +15,11 @@ export class ActivationHost {
   readonly #owners = new Map<symbol, Activation>();
 
   constructor(services: ServiceContainer, logger: Logger) {
-    const watchers = new Set<(name: string) => void>();
+    const watchers = new Set<(name: string, change?: ServiceChange) => void>();
     this.runtime = {
       services,
-      serviceChanged: name => {
-        for (const watcher of watchers) watcher(name);
+      serviceChanged: (name, change) => {
+        for (const watcher of watchers) watcher(name, change);
       },
       watchServices: watcher => {
         watchers.add(watcher);

@@ -91,7 +91,6 @@ describe('outputLanguageFor', () => {
     apps.push(app);
     const setLanguage = provideHostLanguage(app, ['ja-JP', 'zh-CN']);
     await app.plugin(i18nPlugin);
-    await app.plugins.idle();
     const selection = app.bind({ i18n }).i18n;
     expect(outputLanguageFor(selection, { host: true }, 'zh-CN')).toBe('日本語 (日本)（ja-JP）');
     setLanguage(['en', 'zh-CN']);

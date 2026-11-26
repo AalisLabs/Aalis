@@ -45,7 +45,6 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
     agentInjection: true,
     groupOnly: true,
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error('plugin-user-relation 未激活');
   const host = app.bind({ contributions, logger, relation: userRelation });

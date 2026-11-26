@@ -30,7 +30,6 @@ async function registeredTools(plugin: PluginDefinition): Promise<RegisteredTool
   await registerHubs(app);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(plugin, {});
-  await app.plugins.idle();
   // 没激活时工具表为空，「只读工具保持 public」这类断言会空转变绿
   if (app.plugins.getPlugin(plugin.name)?.state !== 'active') throw new Error(`${plugin.name} 未激活`);
   const { tools } = app.bind({ tools: toolsService });

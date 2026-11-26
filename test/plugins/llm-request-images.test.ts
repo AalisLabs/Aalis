@@ -49,7 +49,6 @@ async function modelOf(plugin: PluginDefinition): Promise<LLMModel> {
   provideEvents(app);
   apps.push(app);
   await app.plugin(plugin, { apiKey: 'test-key' });
-  await app.plugins.idle();
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model) throw new Error('没有登记出模型');
   return model;

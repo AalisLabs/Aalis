@@ -40,9 +40,7 @@ async function extract(replies: ChatResponse[]) {
   });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
-  await app.plugins.idle();
   await host.memory.use.saveMessage(SESSION, {
     role: 'user',
     content: '我喜欢猫',

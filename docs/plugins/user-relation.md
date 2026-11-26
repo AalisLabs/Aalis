@@ -14,7 +14,6 @@ export default definePlugin({
   name: '@aalis/plugin-user-relation',
   displayName: '人物关系图',
   subsystem: 'memory',
-  provides: [userRelation],
   uses: {
     memory,
     logger,

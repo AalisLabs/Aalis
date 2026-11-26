@@ -54,7 +54,6 @@ describe('checkpoint × storage (真 fs)', () => {
       coverage: 'all',
       keepSessions: 0,
     });
-    await app.plugins.idle();
     const host = app.bind({ storage: storageService, checkpoint, hooks: hooksCap });
     storage = host.storage.use;
     hooks = host.hooks.use;
@@ -339,7 +338,6 @@ describe('checkpoint × storage (真 fs)', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('zz-block-input')?.state).toBe('active');
 
     const message = { sessionId: 'h2', platform: 'webui', content: '' } as IncomingMessage;
@@ -391,7 +389,6 @@ describe('checkpoint rootDir 配置', () => {
       await registerHubs(app);
       app.bind({ provide }).provide.use(storageService, {} as never);
       await app.plugins.register(checkpointPlugin, { rootDir: 'relative/path' });
-      await app.plugins.idle();
       expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('error');
       expect(app.bind({ services }).services.use.get(checkpoint)).toBeUndefined();
     } finally {

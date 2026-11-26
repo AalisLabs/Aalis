@@ -49,7 +49,7 @@ export interface FlowControlService {
 
 ## 4. 写一个 provider
 
-替换默认实现时须实现整个 `FlowControlService`，并把 `inbound:flow` 中间件与 `outbound:message` 计数一并搬过来，否则禁言、冷却、限速闸门会失效。双源 manifest 必须同步（`package.json` 的 `aalis.service` 与源码 `provides` / `uses`，见 [concepts/manifest-metadata](../concepts/manifest-metadata.md)）。
+替换默认实现时须实现整个 `FlowControlService`，并把 `inbound:flow` 中间件与 `outbound:message` 计数一并搬过来，否则禁言、冷却、限速闸门会失效。双源 manifest 必须同步（`package.json` 的 `aalis.service` 与源码的 `uses`、`provide.use` 发布的服务，见 [concepts/manifest-metadata](../concepts/manifest-metadata.md)）。
 
 参考实现的 `package.json` → `aalis.service`：
 
@@ -72,7 +72,6 @@ import { definePlugin, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@aalis/plugin-my-flow-control',
-  provides: [flowControl],
   uses: { provide, hooks, events },
   apply({ provide, hooks, events }) {
     const mutedUntil = new Map<string, number>();
@@ -148,6 +147,6 @@ for (const [sid, s] of this.states) {
 - [plugins/plugin-flow-control](../plugins/plugin-flow-control.md)、[plugins/plugin-trigger-policy](../plugins/plugin-trigger-policy.md) — 两个相位的处理顺序与配置。
 - [services/gateway](./gateway.md) — 入站相位 `COMMAND → TRIGGER → FLOW → DISPATCH`（相位常量见 `packages/api-gateway/src/index.ts`）。
 - [concepts/service-model](../concepts/service-model.md)、[concepts/lazy-service-access](../concepts/lazy-service-access.md) — 服务选名规则、业务句柄是活的。
-- [concepts/manifest-metadata](../concepts/manifest-metadata.md) — `provides` / `uses` 双源同步。
+- [concepts/manifest-metadata](../concepts/manifest-metadata.md) — `aalis.service` 与 definePlugin 双源同步。
 - [concepts/storage-uri-grammar](../concepts/storage-uri-grammar.md) — 禁言持久化用的 `data:` root 文法。
 - [services/message-archive](./message-archive.md) — `archiveIncoming` 语义与 `inbound:message:archived` 事件。

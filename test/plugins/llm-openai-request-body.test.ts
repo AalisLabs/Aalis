@@ -37,7 +37,6 @@ async function setup(modelId: string) {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   await app.plugin(openaiPlugin, { apiKey: 'test-key' });
-  await app.plugins.idle();
   const host = app.bind({ services });
   const model = host.services.use.get(llm);
   if (!model?.chatStream) throw new Error('llm entry 未注册');

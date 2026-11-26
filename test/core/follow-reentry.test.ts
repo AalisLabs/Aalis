@@ -36,7 +36,6 @@ describe('follow 串行交接在旧清理同步改胜者时仍成立', () => {
         },
       }),
     );
-    await app.plugins.idle();
     host.services.use.prefer(S, 'prov-b');
     await new Promise(r => setTimeout(r, 50));
     expect(log).toEqual(['attach A pending=0', 'attach C pending=0']);

@@ -1,45 +1,88 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   describeUnmet,
   failureText,
-  type PluginSnapshot,
+  servicesBySeat,
   type UnmetDependencies,
   unmetDependencies,
 } from '../../packages/api-doctor/src/index.js';
+import {
+  App,
+  definePlugin,
+  defineService,
+  type Logger,
+  lifecycle,
+  type PluginState,
+  provide,
+  services,
+} from '../../packages/core/src/index.js';
 import { defineTexts, resolveText, toSource, withText } from '../../packages/schema-i18n/src/index.js';
+import { deferred } from '../helpers/deferred.js';
+
+const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 // ════════════════════════════════════════════════════════════
-// 「缺」与「在等」的共享判据：pending 插件没满足的 required 服务沿声明提供它的插件追到根。根失败、停用、没有已装的
-// 插件提供、互相等待成环是「缺」；根在启动是「在等」。runtime 的启动告警、plugin-doctor、webui-server 与 plugin-cli
-// 都调它。输入只是普通数据：插件状态快照（按 uses 的 kind 分 required 与 optional）与当前有提供者的服务名
+// 「缺」与「在等」的共享判据（packages/api-doctor/src/unmet.ts）：pending 插件没满足的 required 服务沿提供它的插件追到根。
+// 输入只是普通数据：插件状态快照（按 uses 的 kind 分 required 与 optional）、按登记方聚起来的服务登记（servicesBySeat）
+// 与按插件名问的包清单声明
 // ════════════════════════════════════════════════════════════
 
-type State = PluginSnapshot['state'];
+/** 各插件的包清单声明要提供的服务，按 plugin() 造出的状态条目记 */
+const declaredOf = new WeakMap<object, readonly string[]>();
 
-/** 一个插件的快照：requires 与 optional 是它 uses 里的服务，provides 是它声明提供的 */
+/** 一个插件的状态条目：插件名不给就是实例 id；requires 与 optional 是它 uses 里的服务。provides 是它的包清单声明，记进 declaredOf */
 function plugin(
   instanceId: string,
-  state: State,
-  fields: { requires?: string[]; optional?: string[]; provides?: string[]; error?: string } = {},
-): PluginSnapshot {
-  return {
+  state: PluginState,
+  fields: {
+    name?: string;
+    requires?: string[];
+    optional?: string[];
+    provides?: string[];
+    error?: string;
+    failure?: unknown;
+  } = {},
+) {
+  const entry = {
+    name: fields.name ?? instanceId,
     instanceId,
     state,
-    provides: fields.provides,
     error: fields.error,
+    failure: fields.failure,
     uses: [
       ...(fields.requires ?? []).map(service => ({ key: service, service, kind: 'required' as const })),
       ...(fields.optional ?? []).map(service => ({ key: service, service, kind: 'optional' as const })),
     ],
   };
+  declaredOf.set(entry, fields.provides ?? []);
+  return entry;
+}
+type Plugin = ReturnType<typeof plugin>;
+
+/** 服务登记：服务名 → 各条登记的登记方（宿主的根是空串） */
+const registry = (seats: Record<string, string[]>) => ({
+  names: () => Object.keys(seats),
+  inspect: (name: string) => (seats[name] ?? []).map(seat => ({ seat })),
+});
+
+/** 按这些插件判：包清单声明取 declaredOf 里各插件的那一份，available 是宿主在根上登记着的服务 */
+function unmetOf(plugins: readonly Plugin[], available: readonly string[] = []) {
+  return unmetDependencies(
+    plugins,
+    servicesBySeat(registry(Object.fromEntries(available.map(service => [service, ['']])))),
+    name => {
+      const entry = plugins.find(p => p.name === name);
+      return entry && declaredOf.get(entry);
+    },
+  );
 }
 
 const none: UnmetDependencies = { lacking: [], waiting: [] };
 
 interface Case {
   name: string;
-  plugins: PluginSnapshot[];
-  /** 当前有提供者的服务名 */
+  plugins: Plugin[];
+  /** 宿主在根上登记着的服务 */
   available?: string[];
   /** 要看的 pending 插件 */
   of: string;
@@ -71,7 +114,7 @@ const CASES: Case[] = [
     },
   },
   {
-    name: '没有提供者：没有已装的插件声明提供它',
+    name: '没有提供者：没有已装的插件在提供或声明要提供它',
     plugins: [plugin('a', 'pending', { requires: ['llm'] })],
     of: 'a',
     expected: { lacking: [{ service: 'llm', chain: [], root: { kind: 'unprovided', service: 'llm' } }], waiting: [] },
@@ -121,7 +164,7 @@ const CASES: Case[] = [
     },
   },
   {
-    name: '在启动：提供者 pending 而它要的都在了，马上就激活，同样是在等',
+    name: '在启动：提供者 pending 而它要的都在了（还没起），同样是在等',
     plugins: [
       plugin('a', 'pending', { requires: ['sb'] }),
       plugin('b', 'pending', { requires: ['logger'], provides: ['sb'] }),
@@ -220,7 +263,7 @@ const CASES: Case[] = [
     },
   },
   {
-    name: '一个服务两个提供者：一个在启动、一个失败时只是在等，启动完就有',
+    name: '一个服务两个提供者：一个在启动、一个失败时只是在等',
     plugins: [
       plugin('a', 'pending', { requires: ['llm'] }),
       plugin('model', 'error', { provides: ['llm'], error: '连不上' }),
@@ -272,7 +315,7 @@ const CASES: Case[] = [
     },
   },
   {
-    name: '没有提供者按当前有提供者的服务名判：宿主在根上提供的服务不在任何插件的 provides 里，不算缺',
+    name: '有没有提供者按服务登记判：宿主在根上提供的服务不在任何插件的包清单里，不算缺',
     plugins: [plugin('a', 'pending', { requires: ['host-config', 'llm'] })],
     available: ['host-config'],
     of: 'a',
@@ -291,7 +334,7 @@ const CASES: Case[] = [
     expected: { lacking: [{ service: 'llm', chain: [], root: { kind: 'unprovided', service: 'llm' } }], waiting: [] },
   },
   {
-    name: 'pending 而要的都在：什么都不缺（马上就激活）',
+    name: 'pending 而要的都在：什么都不缺',
     plugins: [plugin('a', 'pending', { requires: ['logger'] })],
     available: ['logger'],
     of: 'a',
@@ -301,34 +344,150 @@ const CASES: Case[] = [
 
 describe('unmetDependencies：缺与在等，沿链追到根', () => {
   it.each(CASES)('$name', ({ plugins, available = [], of, expected }) => {
-    expect(unmetDependencies(plugins, available).get(of)).toEqual(expected);
+    expect(unmetOf(plugins, available).get(of)).toEqual(expected);
   });
 
   it('只给 pending 的插件：失败、停用、在启动与运行中的不在结果里', () => {
-    const result = unmetDependencies(
-      [
-        plugin('a', 'pending', { requires: ['llm'] }),
-        plugin('model', 'error', { provides: ['llm'] }),
-        plugin('off', 'disabled', { requires: ['llm'] }),
-        plugin('up', 'active'),
-        plugin('slow', 'activating'),
-      ],
-      [],
-    );
+    const result = unmetOf([
+      plugin('a', 'pending', { requires: ['llm'] }),
+      plugin('model', 'error', { provides: ['llm'] }),
+      plugin('off', 'disabled', { requires: ['llm'] }),
+      plugin('up', 'active'),
+      plugin('slow', 'activating'),
+    ]);
     expect([...result.keys()]).toEqual(['a']);
   });
 
   it('同一个服务在 uses 里出现两次只算一条', () => {
-    const snapshot = plugin('a', 'pending', { requires: ['llm', 'llm'] });
-    expect(unmetDependencies([snapshot], []).get('a')?.lacking).toHaveLength(1);
+    expect(unmetOf([plugin('a', 'pending', { requires: ['llm', 'llm'] })]).get('a')?.lacking).toHaveLength(1);
   });
 
   it('环再大也会停下：十个插件首尾相接', () => {
     const ring = Array.from({ length: 10 }, (_, i) =>
       plugin(`p${i}`, 'pending', { requires: [`s${(i + 1) % 10}`], provides: [`s${i}`] }),
     );
-    const found = unmetDependencies(ring, []).get('p0');
+    const found = unmetOf(ring).get('p0');
     expect(found?.lacking[0]?.root).toEqual({ kind: 'cycle', instances: ring.map(p => p.instanceId) });
+  });
+});
+
+describe('有没有提供者：只认宿主的根与在运行、在激活的插件登记着的条目', () => {
+  const unmetOfB = (provider: Plugin[], seats: Record<string, string[]>) =>
+    unmetDependencies(
+      [...provider, plugin('b', 'pending', { requires: ['s'] })],
+      servicesBySeat(registry(seats)),
+      () => undefined,
+    ).get('b');
+
+  it.each([
+    ['error', { kind: 'error', instance: 'a', error: '初始化失败' }],
+    ['disabled', { kind: 'disabled', instance: 'a' }],
+  ] as const)('登记方 a 已是 %s、条目还没撤回：不算有提供者，必需方是缺，根是 a', (state, root) => {
+    expect(unmetOfB([plugin('a', state, { error: '初始化失败' })], { s: ['a'] })).toEqual({
+      lacking: [{ service: 's', chain: ['a'], root }],
+      waiting: [],
+    });
+  });
+
+  it.each(['active', 'activating'] as const)('登记方 a 在 %s：有提供者，不缺', state => {
+    expect(unmetOfB([plugin('a', state)], { s: ['a'] })).toEqual(none);
+  });
+
+  it('登记方是宿主的根：有提供者，不缺', () => {
+    expect(unmetOfB([], { s: [''] })).toEqual(none);
+  });
+});
+
+describe('往下追根时各实例提供的服务：此刻登记着的并上包清单声明的', () => {
+  it('包清单按插件名问，后缀实例与主实例同一份；登记着的另算在登记方名下，宿主的根登记的不算任何插件', () => {
+    const declared: Record<string, string[]> = { model: ['llm'], off: ['memory'] };
+    const unmet = unmetDependencies(
+      [
+        plugin('model:b', 'error', { name: 'model' }),
+        plugin('off', 'disabled'),
+        plugin('vector', 'error'),
+        plugin('user', 'pending', { requires: ['llm', 'memory', 'embedding', 'host-config'] }),
+      ],
+      servicesBySeat(registry({ embedding: ['vector'], 'host-config': [''] })),
+      name => declared[name] ?? [],
+    );
+    expect(unmet.get('user')?.lacking.map(({ service, chain }) => [service, chain])).toEqual([
+      ['llm', ['model:b']],
+      ['memory', ['off']],
+      ['embedding', ['vector']],
+    ]);
+  });
+
+  it('包清单的声明什么都给不出（宿主没有插件来源）：没在跑的插件认不出它会提供什么', () => {
+    const unmet = unmetDependencies(
+      [plugin('off', 'disabled', { provides: ['memory'] }), plugin('user', 'pending', { requires: ['memory'] })],
+      servicesBySeat(registry({})),
+      () => undefined,
+    );
+    expect(unmet.get('user')?.lacking).toEqual([
+      { service: 'memory', chain: [], root: { kind: 'unprovided', service: 'memory' } },
+    ]);
+  });
+});
+
+describe('servicesBySeat：服务登记按登记方聚起来', () => {
+  it('登记方 → 服务 → 条数；宿主的根是空串', () => {
+    const bySeat = servicesBySeat(registry({ llm: ['model', '', 'model'], embedding: ['model'], 'host-config': [''] }));
+    expect([...bySeat].map(([seat, counts]) => [seat, Object.fromEntries(counts)])).toEqual([
+      ['model', { llm: 2, embedding: 1 }],
+      ['', { llm: 1, 'host-config': 1 }],
+    ]);
+  });
+});
+
+describe('真的 App：提供者先发布服务、后初始化失败', () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => {
+    for (const fn of cleanups.splice(0).reverse()) await fn();
+  });
+
+  it('没有正在初始化的插件时它的条目还没撤回：必需方照样是缺，根是它失败', async () => {
+    const app = new App({ logger: silent });
+    cleanups.push(() => app.stop());
+    const service = defineService<object>('zz-unmet-published');
+    const dependentUp = deferred();
+    // 必需方关得慢：提供者的回滚要等它关完才撤回条目，判缺的这一刻条目还在登记里
+    const dependentClosed = deferred();
+    // 两道闸收尾时都放开，排在停机之前：前提没搭成或断言没过时，停机不会卡在等它们上
+    cleanups.push(
+      () => dependentUp.resolve(),
+      () => dependentClosed.resolve(),
+    );
+    const provider = definePlugin({
+      name: 'zz-unmet-provider',
+      uses: { provide },
+      async apply({ provide }) {
+        provide.use(service, {});
+        await dependentUp.promise;
+        throw new Error('初始化失败');
+      },
+    });
+    const dependent = definePlugin({
+      name: 'zz-unmet-dependent',
+      uses: { service, lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDrain(() => dependentClosed.promise);
+        dependentUp.resolve();
+      },
+    });
+    await Promise.all([app.plugin(provider), app.plugin(dependent)]);
+    const registry = app.bind({ services }).services.use;
+    expect(app.plugins.getStatus().map(({ instanceId, state }) => [instanceId, state])).toEqual([
+      [provider.name, 'error'],
+      [dependent.name, 'pending'],
+    ]);
+    expect(registry.names(), '提供者的条目还没撤回').toContain(service.name);
+    expect(
+      unmetDependencies(app.plugins.getStatus(), servicesBySeat(registry), () => undefined).get(dependent.name),
+    ).toMatchObject({
+      lacking: [{ service: service.name, chain: [provider.name], root: { kind: 'error', instance: provider.name } }],
+      waiting: [],
+    });
   });
 });
 
@@ -371,15 +530,12 @@ describe('describeUnmet：启动告警、诊断与回执里的一句', () => {
 
   it('按读者语言渲染：英文读者看到英文，根的失败说明是文字对象时照样翻译', () => {
     const exclusive = Object.assign(new Error('core 的诊断句'), { code: 'exclusive-conflict', service: 'llm' });
-    const unmet = unmetDependencies(
-      [
-        plugin('a', 'pending', { requires: ['llm', 'sa'] }),
-        { ...plugin('model', 'error', { provides: ['llm'], error: 'core 的诊断句' }), failure: exclusive },
-        plugin('b', 'pending', { requires: ['sb'], provides: ['sa'] }),
-        plugin('x', 'activating', { provides: ['sb'] }),
-      ],
-      [],
-    ).get('a');
+    const unmet = unmetOf([
+      plugin('a', 'pending', { requires: ['llm', 'sa'] }),
+      plugin('model', 'error', { provides: ['llm'], error: 'core 的诊断句', failure: exclusive }),
+      plugin('b', 'pending', { requires: ['sb'], provides: ['sa'] }),
+      plugin('x', 'activating', { provides: ['sb'] }),
+    ]).get('a');
     expect(unmet && resolveText(describeUnmet(unmet), ['en'])).toBe(
       'missing service llm (model failed: Service llm is registered exclusively; no other provider can be added); ' +
         'waiting for x to start',
@@ -394,11 +550,6 @@ describe('failureText：插件失败给人看的说明', () => {
   });
 
   it.each([
-    [
-      { code: 'provides-not-registered', services: ['a', 'b'] },
-      '声明提供 a、b，但激活完成时没有登记这些服务',
-      'Declares that it provides a, b, but had not registered them when activation finished',
-    ],
     [
       { code: 'exclusive-conflict', service: 'llm' },
       '服务 llm 为独占登记，不能再添加提供者',

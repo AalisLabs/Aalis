@@ -23,9 +23,7 @@ describe('system_time', () => {
     const registry = makeToolRegistry(app.logger);
     app.bind({ provide }).provide.use(tools, registry);
     await app.plugin(personaPlugin, { timeInjection: true });
-    await app.plugins.idle();
     await app.plugin(toolSystem);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');
     expect(app.plugins.getPlugin(toolSystem.name)?.state).toBe('active');
     expect(registry.getAll().map(tool => tool.name)).toContain('system_time');

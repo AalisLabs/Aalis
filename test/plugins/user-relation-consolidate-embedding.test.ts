@@ -30,7 +30,6 @@ describe('user-relation 整理中途换了 embedding 提供者', () => {
     const app = new App({ logLevel: 'error' });
     const host = app.bind({ memory, embedding, provide, services });
     await app.plugins.register(memoryInMemory, {});
-    await app.plugins.idle();
     const calls: string[] = [];
     const provider = (id: string, vector: number[], onEmbed?: () => void): EmbeddingService => ({
       modelId: id,

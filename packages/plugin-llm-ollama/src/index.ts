@@ -422,7 +422,7 @@ class OllamaClient {
     const url = `${this.baseUrl}/api/tags`;
     try {
       // 无超时会让 apply() 里的 await 在「接连接不回包」的端点上停摆到 undici 兜底,
-      // 插件按拓扑序串行卡住
+      // 插件一直停在激活中
       const timeout = AbortSignal.timeout(10_000);
       const res = await fetch(url, {
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
@@ -1279,7 +1279,6 @@ export default definePlugin({
   subsystem: 'llm',
   configSchema,
   reusable: true,
-  provides: [llm],
   uses,
   apply: start,
 });
@@ -1365,7 +1364,7 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
     : [];
   lifecycle.use.signal.throwIfAborted();
   const initialIds = withCustomModels(remoteIds);
-  // 一个模型都没有时抛配置错误，原因成为实例的错误信息；否则只剩 core 的「声明 provides [llm] 但未实际注册」。
+  // 一个模型都没有时抛配置错误，原因成为实例的错误信息；不抛的话插件照常激活、显示在运行，却什么都不提供。
   // 提示写在原因之前：原因里可能带着一段响应体
   if (initialIds.length === 0) {
     throw configError(

@@ -27,7 +27,6 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
   await registerHubs(app);
   await app.plugin(toolsPlugin);
   await app.plugin(toolSearch, { maxDirectTools: 1, showToolNames, maxSearchResults });
-  await app.plugins.idle();
   const host = app.bind({ hooks, tools });
   const service = host.tools.use;
   if (firstGroupTools > 0) {

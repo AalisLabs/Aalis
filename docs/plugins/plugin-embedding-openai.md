@@ -12,7 +12,6 @@ OpenAI 兼容 API 的 `EmbeddingService` 实现，向量空间标识 `modelId` �
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-embedding-openai',
-  provides: [embedding],
   uses: {
     config,
     logger,
@@ -35,7 +34,7 @@ export default definePlugin({
 
 ## 特性
 
-- `embed()` 与取模型列表的请求都带 `AbortSignal.timeout(timeoutMs)`，并接本插件这次激活的中止信号（`embed()` 另接调用方的 `signal`）：停用、重启时在飞的请求随之停下。这不是可选项：`apply()` 会 await 一次启动连通性探测，对端不应答时，它一直停在激活中，排在它后面的插件都在等；索引路径上则是 `plugin-memory-vector` 的一个并发槽被无限期占用
+- `embed()` 与取模型列表的请求都带 `AbortSignal.timeout(timeoutMs)`，并接本插件这次激活的中止信号（`embed()` 另接调用方的 `signal`）：停用、重启时在飞的请求随之停下。这不是可选项：`apply()` 会 await 一次启动连通性探测，对端不应答时，它一直停在激活中，required `embedding` 的插件都在等；索引路径上则是 `plugin-memory-vector` 的一个并发槽被无限期占用
 
 
 - 调用 `/embeddings` 端点

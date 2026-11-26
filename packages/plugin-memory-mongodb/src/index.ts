@@ -400,7 +400,6 @@ export default definePlugin({
   subsystem: 'memory',
   configSchema,
   reusable: true,
-  provides: [memory],
   uses,
   apply: connectAndProvide,
 });

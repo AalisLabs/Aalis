@@ -93,7 +93,6 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
     expect(await app.plugins.disable(mcpClient.name)).toBe(true);
     const elapsed = Date.now() - started;
     await registering;
-    await app.plugins.idle();
 
     expect(lines).toEqual([]);
     expect(app.plugins.getPlugin(mcpClient.name)?.state).toBe('disabled');

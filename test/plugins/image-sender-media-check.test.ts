@@ -155,7 +155,6 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     provideHostPaths(app, base);
     await app.plugins.register(storageLocalPlugin, {});
     await app.plugins.register(imageSenderPlugin, {});
-    await app.plugins.idle();
     const state = app.plugins.getPlugin(imageSenderPlugin.name)?.state;
     if (state !== 'active') throw new Error(`plugin-image-sender 未激活（state=${state}）`);
   });
@@ -350,7 +349,6 @@ describe('send_attachment 只读文件头，不整份载入', () => {
       msg.delivery = Promise.resolve({ ok: true });
     });
     await app.plugins.register(imageSenderPlugin, {});
-    await app.plugins.idle();
 
     const out = JSON.parse(
       await started.handlers.send_attachment({ kind: 'image', storage_uri: 'data:/big.png' }, OWNER_CALL),

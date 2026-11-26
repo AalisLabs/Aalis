@@ -40,7 +40,6 @@ describe('scheduler 一次性任务的远期 runAt', () => {
     host.provide.use(webuiServer, pages.service);
     await app.plugins.register(toolsPlugin, {});
     await app.plugins.register(schedulerPlugin, { jobs: [] });
-    await app.plugins.idle();
 
     const started: string[] = [];
     host.events.use.on('scheduler:job:start', name => {

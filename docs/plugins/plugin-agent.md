@@ -12,7 +12,6 @@
 ```ts
 definePlugin({
   name: '@aalis/plugin-agent',
-  provides: [agent],
   uses: {
     logger,
     config,

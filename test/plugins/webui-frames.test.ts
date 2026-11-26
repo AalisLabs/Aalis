@@ -21,6 +21,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件前端的服务端：登记时从声明页面的模块找到插件包根、核 webui/ 与入口；/frames/:token/ 托管 webui/ 里的文件
@@ -311,15 +312,12 @@ async function setup({ instance = OWNER } = {}) {
     uses: { webui: optional(webuiServer) },
     apply: ({ webui }) => definePages(webui.use, module, received),
   });
-  await app.pluginAll([
-    { definition: storageLocalPlugin, config: {} },
-    {
-      definition: webuiServerPlugin,
-      config: { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN },
-    },
-    { definition: owner, instanceId: instance },
+  await Promise.all([
+    app.plugin(storageLocalPlugin, {}),
+    app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
+    app.plugin(owner, undefined, instance),
   ]);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
 
   const origin = `http://127.0.0.1:${port}`;
@@ -555,7 +553,7 @@ describe('/frames/:token/ 的托管', () => {
     expect(await pageList()).toEqual([]);
     expect((await raw(port, before)).status).toBe(404);
     await app.plugins.enable(OWNER);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const after = (await frameOf('board')).src;
     expect(after).not.toBe(before);
     expect((await raw(port, after)).status).toBe(200);

@@ -45,6 +45,7 @@ import { recordRoom } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话服务（plugin-session-server）的后一半：订阅与快照、条目推送、历史、回合控制。
@@ -75,7 +76,6 @@ const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: ()
 const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
   definePlugin({
     name,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
@@ -93,7 +93,6 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugins.idle();
   const host = app.bind({
     provide,
     events,
@@ -155,7 +154,6 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
   await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => id.startsWith('onebot:10000:') }));
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
   if (app.plugins.getPlugin(sessionServerPlugin.name)?.state !== 'active') throw new Error('会话服务未激活');
   const sm = host.sessionManager.use;
   const archive = host.messageArchive.use;
@@ -474,7 +472,6 @@ describe('订阅与快照', () => {
     const first = await a.subscribe(s.id);
 
     await app.plugins.bounce(sessionServerPlugin.name);
-    await app.plugins.idle();
     expect(a.disconnects).toHaveLength(1);
 
     const b = client(server());
@@ -942,7 +939,6 @@ describe('条目', () => {
   it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录、路径与两侧逐字取自参数；没声明的不给，历史里同样解析', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
     await app.plugin(toolsPlugin, {});
-    await app.plugins.idle();
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -1079,7 +1075,6 @@ describe('条目', () => {
   it('命令的退出码按声明从结果里取：不为 0 的记为失败、展示带上退出码，为 0 的完成；结果不是 JSON、没声明取退出码的不看；历史里同样', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
     await app.plugin(toolsPlugin, {});
-    await app.plugins.idle();
     const bound = app.bind({ tools }).tools.use;
     declareToolSystemDisplays(bound);
     bound.register({
@@ -1143,7 +1138,6 @@ describe('条目', () => {
   it('回合被停止：停止时还没结束的调用落成 aborted，不管之后返回了什么，并写进工具结果的元数据；生成了没执行的同样；停止之前结束的照旧', async () => {
     const { app, server, sm, openTurn } = await setup();
     await app.plugin(toolsPlugin, {});
-    await app.plugins.idle();
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -1626,7 +1620,6 @@ describe('输入与回合', () => {
     });
     // 固定间隔 100 条：没点名的话不会被频率挑中
     await app.plugin(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 100 });
-    await app.plugins.idle();
     const gw = app.bind({ gateway }).gateway.use;
     const group = { sessionId: ROOM, platform: 'onebot', selfId: '10000', sessionType: 'group', groupId: '1' };
     const say = (content: string, userId: string) => gw.ingressMessage({ ...group, content, userId });
@@ -1658,7 +1651,6 @@ describe('输入与回合', () => {
     // 固定间隔 1 条：每句都被频率挑中；回过一句之后冷却，只有点名她的穿透
     await app.plugin(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 1 });
     await app.plugin(flowControlPlugin, { cooldownSeconds: 600 });
-    await app.plugins.idle();
     const gw = app.bind({ gateway }).gateway.use;
     const group = { sessionId: ROOM, platform: 'onebot', selfId: '10000', sessionType: 'group', groupId: '1' };
     const say = (content: string, userId: string) => gw.ingressMessage({ ...group, content, userId });
@@ -2234,12 +2226,10 @@ describe('回合控制', () => {
     provideHome(app);
     await registerHubs(app);
     await app.plugin(memoryInMemoryPlugin);
-    await app.plugins.idle();
     const host = app.bind({ provide, sessionManager, sessionProtocol });
     host.provide.use(storage, memoryStorage(new Map()));
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionServerPlugin, {});
-    await app.plugins.idle();
     const s = await host.sessionManager.use.createSession({ name: 'S' });
     const c = client(host.sessionProtocol.use);
     await c.init();
@@ -2259,12 +2249,10 @@ describe('回合控制', () => {
     provideHome(app);
     await registerHubs(app);
     await app.plugin(memoryInMemoryPlugin);
-    await app.plugins.idle();
     const host = app.bind({ provide, sessionProtocol });
     host.provide.use(storage, memoryStorage(new Map()));
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionServerPlugin, {});
-    await app.plugins.idle();
     const c = client(host.sessionProtocol.use);
     const hello = await c.init();
     expect(hello.features).toEqual({ send: false, rewind: false, compress: false, settings: false });
@@ -2340,7 +2328,6 @@ async function startAgent(
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(gatewayPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
-  await app.plugins.idle();
   const host = app.bind({ provide, tools, sessionManager, sessionProtocol, hooks, agent: agentService, memory });
   host.provide.use(storage, memoryStorage(new Map()));
   host.tools.use.register({
@@ -2353,7 +2340,7 @@ async function startAgent(
   });
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const name of [agentPlugin.name, gatewayPlugin.name, sessionServerPlugin.name]) {
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
@@ -2741,7 +2728,6 @@ describe('接 agent 与网关', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const owner = client(host.sessionProtocol.use, {
       identity: { platform: 'webui', userId: 'console' },
       surface: surfaces.webui as ApprovalSurface,

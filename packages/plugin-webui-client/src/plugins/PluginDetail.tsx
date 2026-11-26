@@ -1,7 +1,7 @@
 import type { FrameHostCapability, PageView } from '@aalis/api-webui';
 import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
-import { useEffect, useId, useState } from 'react';
+import { type ReactElement, useEffect, useId, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
@@ -324,39 +324,43 @@ function ConfigSection({
 
 /**
  * 依赖与贡献：要的服务就绪没有。缺的服务每条写链与根，根停用的一键启用它，根失败或待配置的去它那里处理（失败时启用只是重试，
- * 配置错了还会失败），没有提供者与成环只写说明；在等的写等谁启动。另写它提供的服务、工具、指令与扩展
+ * 配置错了还会失败），没有提供者与成环只写说明；在等的写等谁启动。另写它提供的服务（包清单声明的与此刻在提供的并排，见
+ * {@link providedLines}）、工具、指令与扩展
  */
 function Relations({ row }: { row: PluginRow }) {
   const { plugins } = usePlugins();
   const find = useFindPlugin();
   const { busy, run } = usePluginAction();
-  const providersOf = (service: string) => (plugins ?? []).filter(plugin => plugin.provides.includes(service));
+  /** 此刻在提供这个服务的插件 */
+  const providing = (service: string) => (plugins ?? []).filter(plugin => Object.hasOwn(plugin.providing, service));
+  /** 包清单声明要提供这个服务的插件：没在跑的只有这样认得出 */
+  const declaring = (service: string) => (plugins ?? []).filter(plugin => plugin.declaredProvides?.includes(service));
   const names = (rows: PluginRow[]) => listText(rows.map(labelOf));
   const unmet = new Set([...row.lacking, ...row.waiting].map(({ service }) => service));
-  // 宿主自己提供的服务（不在任何插件的 provides 里、此刻也不缺）不列
+  // 宿主自己提供的服务（登记方不是任何插件、此刻也不缺）不列
   const satisfied = row.requiredServices.flatMap(service => {
-    const by = providersOf(service);
+    const by = providing(service);
     return unmet.has(service) || by.length === 0 ? [] : [tr('serviceProviders', { service, providers: names(by) })];
   });
   const optional = row.optionalServices.flatMap(service => {
-    const by = providersOf(service);
-    if (by.length === 0) return [];
-    const providers = names(by);
-    return [
-      by.some(p => p.state === 'active')
-        ? tr('serviceProviders', { service, providers })
-        : tr('serviceProvidersIdle', { service, providers }),
-    ];
+    const live = providing(service);
+    if (live.length > 0) return [tr('serviceProviders', { service, providers: names(live) })];
+    const idle = declaring(service);
+    return idle.length > 0 ? [tr('serviceProvidersIdle', { service, providers: names(idle) })] : [];
   });
-  const lines: Array<[string, string[]]> = [
+  const provided = providedLines(row);
+  const lines: Array<[string, string[] | ReactElement]> = [
     [tr('relationsOptional'), optional],
-    [tr('providedServices'), row.provides],
+    [tr('declaredServices'), row.declaredProvides ?? []],
+    [tr('providingServices'), provided.length > 0 ? <ul className="plugin-needs">{provided}</ul> : []],
     [tr('relationsTools'), row.tools],
     [tr('relationsCommands'), row.commands.map(name => `/${name}`)],
     [tr('relationsEvents'), row.extends?.events ?? []],
     [tr('relationsHooks'), row.extends?.hooks ?? []],
   ];
-  if (unmet.size + satisfied.length === 0 && lines.every(([, items]) => items.length === 0)) return null;
+  if (unmet.size + satisfied.length === 0 && lines.every(([, items]) => Array.isArray(items) && items.length === 0)) {
+    return null;
+  }
   return (
     <Block title={tr('relationsTitle')}>
       <Lines lines={lines}>
@@ -414,6 +418,35 @@ function Relations({ row }: { row: PluginRow }) {
       </Lines>
     </Block>
   );
+}
+
+/**
+ * 此刻在提供的服务一行一个，多于一条的写条数。读得到包清单时另标两种对不上：在提供却没声明的（包清单漏写）；声明了却没在提供的，
+ * 插件在运行时是问题，没在运行（停用、失败、在等、启动中）时照它的状态写一句
+ */
+function providedLines(row: PluginRow): ReactElement[] {
+  const declared = row.declaredProvides;
+  const missing = (declared ?? []).filter(service => !Object.hasOwn(row.providing, service));
+  return [
+    ...Object.entries(row.providing).map(([service, count]) => (
+      <li key={`p:${service}`}>
+        <span>{count > 1 ? tr('serviceEntries', { service, count }) : service}</span>
+        {declared && !declared.includes(service) && (
+          <StatusText state="attention">{tr('serviceUndeclared')}</StatusText>
+        )}
+      </li>
+    )),
+    ...(row.state === 'active'
+      ? missing.map(service => (
+          <li key={`m:${service}`}>
+            <span>{service}</span>
+            <StatusText state="attention">{tr('serviceNotProvided')}</StatusText>
+          </li>
+        ))
+      : missing.length > 0
+        ? [<li key="idle">{tr('servicesIdle', { status: statusOf(row).short, services: missing })}</li>]
+        : []),
+  ];
 }
 
 /** 此刻选中那一家的依据 */

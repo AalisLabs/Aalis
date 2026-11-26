@@ -1,14 +1,13 @@
 // ============================================================
 // plugin-activation.ts — 插件激活路径辅助
 //
-// 从 plugin.ts 拆出的单个条目的推进与拆卸：
-//   - retireBatch：拆卸的唯一形状
-//   - activatePlugin：建激活 → 挂载定义 → 校验 provides → 标记 active/error
+// 激活的推进与拆卸：
+//   - retireBatch：拆卸一批登记
+//   - activatePlugin：起一次激活、写下它的结局；初始化失败的交给 deps.fall 拿下
 //
-// 需要的 PluginManager 状态经 deps 传入，PluginManager 自身只负责服务变更的路由与重算编排。
+// 谁该拿下、谁该起由 PluginManager 定。这里要它做的两件事（拿下一批、得知一条登记放开了）经 deps 传入。
 // ============================================================
 
-import { coreFailure } from '../types/failure.js';
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
 import type { Activation } from './activation.js';
@@ -29,16 +28,24 @@ export interface PluginRecord extends Omit<PluginEntry, 'error'> {
   readonly spec: DefinitionSpec;
   /** 登记时派生的子日志器：这条登记的每次激活都用它 */
   readonly logger: Logger;
+  /** 登记序：先登记的小。随别的激活一起被拿下的几条按它从大到小关（见 PluginManager 的 #closure） */
+  readonly order: number;
   activation?: Activation;
+  /** 最近起的那次激活落定（见 PluginManager 的 #start）；没起过为空 */
+  landing?: Promise<void>;
 }
 
 /**
- * 编排层自由函数的宿主注入件。领域数据（entry、注册表、目标态）按位置传，注入件统一收在这里，
+ * activatePlugin 与 retireBatch 要用的几样东西。entry 与目标态按位置传，其余统一收在这里，
  * 由 PluginManager 构造一次、各函数按需读取。
  */
 export interface ActivationDeps {
   host: ActivationHost;
   logger: LogWriter;
+  /** 拿下 entry（写成 target），连同去掉它之后站不住的活插件，不等它们关完（见 PluginManager 的 #takeDown） */
+  fall(entry: PluginRecord, target: PluginState): void;
+  /** entry 被拿下的那次激活关完了（拿下时没有激活的当场就是）：同一个 id 可以再起 */
+  released(entry: PluginRecord): void;
 }
 
 /**
@@ -47,52 +54,65 @@ export interface ActivationDeps {
  * 这三步的**顺序**是并发正确性的承重墙：漏一步或抄错顺序就是覆写竞态。约定只有一条：
  * 「拆卸不许手写，调本函数」——由 test/architecture/state-write-sites.test.ts 的写入点定格测试机器守。
  *
- * - 先写终态：拆卸 await 期间并发管理操作的写入必须是后写者（管理意图胜）；
- *   同时给 activatePlugin 的接管检查提供让位信号。
- * - 判据用 entry.activation 而非 state：'activating' 的在飞激活同样要拆。冻结计划后它的
- *   signal 立即 abort，收尾段等 apply 落定（Resources.drain）。
- * - 拆激活统一 try/catch：拆卸抛出不得让 entry.activation 悬置（否则
- *   重激活闸一直阻塞、插件静默不可激活）。
- * - 清引用带恒等卫：并发路径若已 join 同一次拆卸并清过引用，不重复置空。
+ * - 先写目标态：拆卸 await 期间并发管理操作的写入必须写在后面（以管理动作写下的状态为准）。activatePlugin 让不让位不看它，看这次激活
+ *   有没有进关闭计划（紧接着的 closeActivations 同步段里排进去）。
+ * - 还在初始化的激活同样拆：排进计划后它的 signal 立即 abort，收尾段等 apply 落定（Resources.drain）。
+ * - 清引用按激活各自做：一个激活关完就清它那条登记上的引用，不等同批的别人，同一个 id 随即可以再起（deps.released）；
+ *   没有激活可拆的登记写完目标态当场就是这样。排定关闭次序时抛出的（planClose：编排层自身出错，这时一个阶段都还没有执行），
+ *   各激活的 disposeAsync() 照样落定（closeActivations 的 finally），引用不会一直挂着（否则这条登记再也起不了新的激活）。
+ * - 清引用之前先看登记上挂的还是不是这次激活：一次激活可能被不止一批拿下，各挂一条回调，头一条清掉引用、放开登记，
+ *   其余的什么都不做。后一批拿下的若是已经关完、引用还没清的激活，它的回调可能排在一次评估之后，那时同一个 id 可能
+ *   已经再起，登记上挂的是新的激活。
  *
  * 「拆激活」对整批统一编排：消费者先于它依赖的提供者关闭，归属与服务依赖一起决定顺序
- * （见 close-plan.ts）。同一轮里要停的插件必须一起传入，否则它们之间的关闭次序只剩注册序。
+ * （见 close-plan.ts）。同一批要停的插件必须一起传入：分开传的各成一张计划，提供者那张不等排它时还没开始关的使用方。
  * entries 的给定次序是无依赖关系时的关闭次序。
  *
  * @param targetState 整批的目标态，或按条目给（管理动作的主体另有终态，同批的其余插件转 pending）
  * @param planRoot 停机时传根激活：宿主的根绑定（app.bind）与全部插件进同一张计划，
  *   宿主的收尾因此排在它用到的插件关闭之前。
- * @param settle 已冻的计划（`App.stop` 一开始就 freeze）；缺省由 closeActivations 现冻。
  */
 export async function retireBatch(
   entries: PluginRecord[],
   targetState: PluginState | ((entry: PluginRecord) => PluginState),
   deps: ActivationDeps,
-  opts?: { planRoot?: Activation; settle?: Map<Activation, () => void> },
+  opts?: { planRoot?: Activation },
 ): Promise<void> {
   const closing: Array<{ entry: PluginRecord; activation: Activation }> = [];
   for (const entry of entries) {
     entry.state = typeof targetState === 'function' ? targetState(entry) : targetState;
     if (entry.activation) closing.push({ entry, activation: entry.activation });
+    else deps.released(entry);
   }
+  // 停机时宿主的根激活排在最后（它名下其余的激活随它补进计划）
+  const roots = closing.map(item => item.activation);
+  if (opts?.planRoot) roots.push(opts.planRoot);
+  // 返回时各激活都已排进关闭计划（closeActivations 的同步段），disposeAsync 拿到的是那张计划关完它
+  const closed = closeActivations(roots, deps.logger);
+  for (const { entry, activation } of closing)
+    void activation.disposeAsync().then(() => {
+      if (entry.activation !== activation) return;
+      entry.activation = undefined;
+      deps.released(entry);
+    });
   try {
-    // 给定次序就是无依赖时的关闭次序；停机时根排在最后（它名下其余的激活随根补进计划）
-    const roots = closing.map(item => item.activation);
-    if (opts?.planRoot) roots.push(opts.planRoot);
-    await closeActivations(roots, deps.logger, opts?.settle);
+    await closed;
   } catch (err) {
     deps.logger.error('拆卸抛错:', err);
   }
-  for (const { entry, activation } of closing) if (entry.activation === activation) entry.activation = undefined;
 }
 
 /**
- * 尝试激活一个 pending 插件：建激活 → 挂载定义 → provides 校验。
+ * 激活一个 pending 插件：建激活 → 拷配置、装配、调 apply。
  *
- * 本次 required 依赖的 use 句柄抛出不可用错误：条目回到 pending，这次激活清理完之后重算再按依赖重新激活，不计次数。其余失败转为 error 态
- * （带 message），外层 recompute 不会重试。激活期间已被关闭计划接手的不改条目，终态归那张计划。
- * 前置条件（唯一调用方 PluginManager.#activate 由 Phase B 调用，Phase B 在同一拍里已判定）：entry 为 pending、
- * 旧激活已清，required 依赖都有提供者，且它为这些服务选中的那一家都未进关闭计划。同步段返回时 entry.activation 已是本次激活。
+ * 返回的 Promise 在 apply 落定、这次激活的状态写完时落定：写下 active；或初始化失败、已发起回滚（不等回滚关完：等它的
+ * 调用方若正在同一批里等着关，会与这一批互等）；或发现这次激活已被拿下。
+ * 本次 required 依赖的 use 句柄抛出不可用错误：登记回到 pending，这次激活清理完之后再按依赖重新激活，不计次数。其余失败记下原因、
+ * 转为 error 态，之后的评估不会重试。两种都交给 deps.fall 拿下：它已经发布的服务可能已有插件靠着起来了，那些插件随它同一批被拿下、
+ * 先关完，它才回滚。
+ * 激活期间已被拿下的不改登记，目标态归拿下它的那张关闭计划。
+ * 前置条件（唯一调用方 PluginManager.#start，在同一个同步段里已判定）：entry 为 pending、旧激活已清，required 服务都有没在关的提供者。
+ * 同步段返回时 entry.activation 已是本次激活。
  */
 export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps): Promise<void> {
   const { host, logger } = deps;
@@ -116,31 +136,12 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
       await applying;
     }
 
-    // 接管检查：本次激活已冻进某张关闭计划，拆卸与终态归那张计划，本次激活的收尾（置 active / 报 error）
-    // 全部让位，也不转入 retireBatch 再 join 计划（停机时 App 正等当前 recompute 落定才执行计划，再 join
-    // 就会与 stop 互等）。两种接手都表现为本激活已开始关闭：管理动作（retireBatch）改走 state 与冻结计划在同一同步段
-    // （closeActivations 的第一句），停机冻结根激活时名下全部激活一并冻上。检查与下方各写入之间无 await，不存在二次窗口
+    // 看是否已被拿下：本次激活已排进某张关闭计划，拆卸与目标态归那张计划，本次激活的收尾（置 active / 报 error）
+    // 全部让位。拿下都经 retireBatch（管理动作、依赖丢失、所靠的提供者初始化失败、停机），表现为本激活已开始关闭：改写 state 与
+    // 排进计划在同一同步段（closeActivations 的第一句）。检查与下方各写入之间无 await，中间插不进别的代码
     if (activation.resources.disposed) {
-      logger.debug(`插件 "${entry.instanceId}" 激活期间已被接手（现态 ${entry.state}），本次激活让位`);
+      logger.debug(`插件 "${entry.instanceId}" 激活期间已被拿下（现在是 ${entry.state}），本次激活不再写状态`);
       return;
-    }
-
-    // 按归属核对：本次激活以任何逻辑身份登记的条目都算它的，别的激活登记的同 id 条目不算
-    const provides = entry.spec.provides ?? [];
-    const registered = host.runtime.services.namesOf(activation.owner);
-    const missing = provides.filter(name => !registered.includes(name));
-    if (missing.length > 0) {
-      const message = `声明 provides [${missing.join(', ')}] 但未实际注册这些服务`;
-      throw coreFailure(message, 'provides-not-registered', { services: missing });
-    }
-
-    // 反向核对：实际注册的服务名都要在 provides 里声明。provides 供启动排序使用；关闭编排仍按激活实际持有的依赖建边
-    const undeclared = registered.filter(name => !provides.includes(name));
-    if (undeclared.length > 0) {
-      logger.warn(
-        `插件 "${entry.instanceId}" 注册了服务 [${undeclared.join(', ')}] 但未在 provides 中声明 —— ` +
-          `下游依赖排序将无法找到该 provider（仅靠 reactive 兜底），建议补全 provides 列表`,
-      );
     }
 
     entry.state = 'active';
@@ -148,18 +149,18 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   } catch (err) {
     // 接管让位同上：apply 拒绝也不夺回拆卸责任，资源由接手的那张计划回滚
     if (activation.resources.disposed) {
-      logger.debug(`插件 "${entry.instanceId}" 激活中止且已被接手（现态 ${entry.state}）:`, err);
+      logger.debug(`插件 "${entry.instanceId}" 激活中止，此前已被拿下（现在是 ${entry.state}）:`, err);
       return;
     }
     const missing = missingRequiredService(err, activation.resources, entry.spec.required);
     if (missing !== undefined) {
       logger.debug(`插件 "${entry.instanceId}" 初始化期间 required 服务不可用（缺 "${missing}"），清理后等待依赖恢复`);
-      await retireBatch([entry], 'pending', deps);
+      deps.fall(entry, 'pending');
       return;
     }
     logger.error(`插件 "${entry.instanceId}" 激活失败:`, err);
     // 抛出 undefined 时没有原值可存：换成说明它的 Error，免得 error 态没有原因
     entry.failure = err === undefined ? new Error(summarizeError(err)) : err;
-    await retireBatch([entry], 'error', deps);
+    deps.fall(entry, 'error');
   }
 }

@@ -15,6 +15,7 @@ import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import { resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { absentDoctor, fixedRef, ref } from '../fixtures/service-ref.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // code-sandbox-os 的启动探测接 lifecycle.signal：启动器阻塞时，停用与停机随 abort 落定，不被它拖住。
@@ -154,7 +155,7 @@ describe('code-sandbox-os 探测随 lifecycle.signal 中止', () => {
     expect(await app.plugins.disable(codeSandboxOs.name)).toBe(true);
     const elapsed = Date.now() - started;
     await registering;
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     // 没有 warn（被中止落成「没有沙箱后端」会记 warn）
     expect(lines).toEqual([]);
@@ -294,7 +295,6 @@ describe('doctor 的「代码沙箱」项', () => {
     host.provide.use(processService, service);
     await app.plugins.register(doctorPlugin, {});
     await app.plugins.register(codeSandboxOs, {});
-    await app.plugins.idle();
     const report = await (host.services.use.get(doctor) as DoctorService).runChecks();
     return report.checks.find(c => c.id === 'code-sandbox.backend');
   }

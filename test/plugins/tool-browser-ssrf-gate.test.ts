@@ -8,6 +8,7 @@ import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 浏览器工具的 SSRF 闸（真 Chromium + 测试自己在本机启动的 http / udp 服务）：
@@ -195,7 +196,7 @@ async function startBrowserTools(
     registerGroup: () => () => {},
   } as never);
   await app.plugins.register(browserPlugin, { headless: true, defaultTimeout: 20_000, ...config });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   return { app, handlers };
 }
 

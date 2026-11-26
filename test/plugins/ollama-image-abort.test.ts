@@ -50,7 +50,6 @@ async function boot() {
     vi.fn(async () => Response.json({ models: [] })),
   );
   await app.plugin(ollama, { baseUrl: 'http://127.0.0.1:11434', customModels: 'testvision' });
-  await app.plugins.idle();
   vi.unstubAllGlobals();
   const model = app.bind({ llm }).llm.list()[0]?.use;
   if (!model) throw new Error('未注册出模型');

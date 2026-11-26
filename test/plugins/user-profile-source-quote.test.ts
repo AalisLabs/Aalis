@@ -60,9 +60,7 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
   });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
-  await app.plugins.idle();
   for (const message of history) await host.memory.use.saveMessage(SESSION, message);
   if (facts) {
     await host.memory.use.saveMetadata(PROFILE_NS, 'onebot:u1', {

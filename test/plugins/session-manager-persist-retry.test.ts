@@ -28,7 +28,6 @@ async function setup(store: ReturnType<typeof fakeMemory>) {
   const host = app.bind({ provide, sessionManager });
   host.provide.use(memory, store as never);
   await app.plugin(sessionManagerPlugin, {});
-  await app.plugins.idle();
   return { app, sm: host.sessionManager.use };
 }
 

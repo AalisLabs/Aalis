@@ -33,7 +33,6 @@ async function activate(outputDir: string) {
   } as never);
   host.provide.use(storage, { listRoots: () => [] } as never);
   await app.plugins.register(office, { outputDir });
-  await app.plugins.idle();
   return { entry: app.plugins.getPlugin(office.name), registered, errors };
 }
 

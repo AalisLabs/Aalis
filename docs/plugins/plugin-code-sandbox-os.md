@@ -20,7 +20,6 @@
 ```ts
 export default definePlugin({
   name: '@aalis/plugin-code-sandbox-os',
-  provides: [codeSandbox],
   uses: {
     processService,
     doctor: optional(doctor),

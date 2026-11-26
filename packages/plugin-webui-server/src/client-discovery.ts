@@ -4,6 +4,8 @@
 // （忒修斯之船：任意第三方前端，带标记+dist 即被发现）。
 // 覆盖三种拓扑：monorepo（扫 packages 同级目录）/ 独立项目（扫 node_modules/@aalis 作用域 + 根 deps）。
 
+import { declaredProvidesOf } from '@aalis/api-plugin-source';
+
 interface ClientCandidate {
   id: string;
   label: string;
@@ -71,16 +73,10 @@ export interface LocalScanEntry {
   /** 该包的 keywords。离线降级路径靠它筛出 aalis 组件——缺了这些包就整批看不见。 */
   keywords?: string[];
   description?: string;
-  /** 声明提供的服务（{@link declaredProvides}）：市场按服务搜靠它 */
+  /** 声明提供的服务（{@link declaredProvidesOf}）：市场按服务搜靠它 */
   provides: string[];
   /** `dependencies/peer/optional` 的并集**包名**（不含版本区间）。 */
   deps: string[];
-}
-
-/** package.json 的 `aalis.service.provides` 里的字符串；没声明或写法不对时为空。本地与安装源上的清单同一读法 */
-export function declaredProvides(pkg: unknown): string[] {
-  const provides = (pkg as { aalis?: { service?: { provides?: unknown } } } | undefined)?.aalis?.service?.provides;
-  return Array.isArray(provides) ? provides.filter((item): item is string => typeof item === 'string') : [];
 }
 
 /**
@@ -123,7 +119,7 @@ export function collectLocalPackageDeps(
           ? pkg.keywords.filter((k): k is string => typeof k === 'string')
           : undefined,
         description: typeof pkg.description === 'string' ? pkg.description : undefined,
-        provides: declaredProvides(pkg),
+        provides: declaredProvidesOf(pkg),
         deps: [...deps],
       });
     }

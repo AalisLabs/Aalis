@@ -81,7 +81,11 @@ afterEach(() => {
 });
 
 /** 插件列表的一项 */
-const SESSIONS = plugin('zz-sessions', { displayName: '会话服务', provides: [SESSION_PROTOCOL] });
+const SESSIONS = plugin('zz-sessions', {
+  displayName: '会话服务',
+  declaredProvides: [SESSION_PROTOCOL],
+  providing: { [SESSION_PROTOCOL]: 1 },
+});
 const AUTH = plugin('zz-auth', { displayName: '权限插件' });
 const THEMES = plugin('zz-themes', { displayName: '主题包' });
 
@@ -134,7 +138,7 @@ describe('目录与路由', () => {
   });
 
   it('会话服务没启用时目录里没有「会话默认」，/settings 跳到第一个插件分区；直接打开它的地址写明会话服务未启用，链到提供者', async () => {
-    const stopped = { ...SESSIONS, state: 'disabled' };
+    const stopped = { ...SESSIONS, state: 'disabled', providing: {} };
     app = await renderApp('/settings', {}, settingsRest({}, [stopped, AUTH]));
     await vi.waitFor(() => expect(app?.where()).toBe(`/settings/p/${SETTINGS_PAGE.instance}/${SETTINGS_PAGE.key}`));
     expect(sectionNames()).toEqual(['权限', '技能', '外观', '系统']);
@@ -143,6 +147,13 @@ describe('目录与路由', () => {
     app = await renderApp('/settings/session-defaults', {}, settingsRest({}, [stopped, AUTH]));
     expect(await section().findByText('会话服务未启用')).toBeTruthy();
     expect(section().getByRole('link', { name: '去处理' }).getAttribute('href')).toBe('/plugins/zz-sessions');
+  });
+
+  it('会话服务在不在看此刻有没有插件在提供会话协议：声明了它的插件在运行却没在提供，同样没有「会话默认」', async () => {
+    const withdrawn = { ...SESSIONS, providing: {} };
+    app = await renderApp('/settings', {}, settingsRest({}, [withdrawn, AUTH]));
+    await vi.waitFor(() => expect(app?.where()).toBe(`/settings/p/${SETTINGS_PAGE.instance}/${SETTINGS_PAGE.key}`));
+    expect(sectionNames()).toEqual(['权限', '技能', '外观', '系统']);
   });
 
   it('插件列表没取到：目录与会话默认写明原因、可以重试，不当成会话服务没启用', async () => {

@@ -12,6 +12,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // /help 里 /maimai 子指令的说明与参数说明按房间的语言（房间没设时随全局默认层）；查询目标的说明按 defaultBindOnPrivateChat
@@ -32,17 +33,13 @@ async function room(language: string, defaultBindOnPrivateChat: boolean) {
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
   const plugins = [sessionManagerPlugin, sessionSettingsPlugin, gatewayPlugin, commandsPlugin, i18nPlugin];
-  await app.pluginAll([
-    ...plugins.map(definition => ({ definition, config: {} })),
-    {
-      definition: maimaiPlugin,
-      config: { developerToken: 'zz-token', enableTools: false, defaultBindOnPrivateChat },
-    },
+  await Promise.all([
+    ...plugins.map(definition => app.plugin(definition, {})),
+    app.plugin(maimaiPlugin, { developerToken: 'zz-token', enableTools: false, defaultBindOnPrivateChat }),
   ]);
-  await app.plugins.idle();
+  await pluginsSettled(app);
   for (const { name } of [...plugins, maimaiPlugin]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

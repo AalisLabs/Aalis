@@ -10,12 +10,13 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 关停数据链：Agent 把最后的数据交给 Memory，Memory 等异步落盘，Storage 最后关。
 // 排序正确与业务持久化完成分别验证：用可控 Promise 阻塞写入，证明阻塞期间下层仍可用。
 // 注册顺序刻意取最不利的（消费者先注册），Agent→Memory 刻意声明为 optional：
-// 激活排序只认 required 与首个声明提供者，这条链的关停次序不能从激活次序倒推。
+// 激活只等 required 依赖，这条链的关停次序要由 optional 的边排出来。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -67,7 +68,6 @@ const storagePlugin = (w: World) =>
   definePlugin({
     name: 'storage',
     uses: { provide, lifecycle },
-    provides: [storage],
     apply({ provide, lifecycle }) {
       provide.use(storage, {
         async write(data) {
@@ -88,7 +88,6 @@ const memoryPlugin = (w: World, name = 'memory', options?: { priority?: number }
   definePlugin({
     name,
     uses: { storage, provide, lifecycle },
-    provides: [memory],
     apply({ storage, provide, lifecycle }) {
       const buffer: string[] = [];
       provide.use(memory, { save: async data => void buffer.push(data) }, options);
@@ -122,7 +121,7 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
     await app.plugin(agentPlugin(w)); // 最不利：消费者先注册
     await app.plugin(memoryPlugin(w));
     await app.plugin(storagePlugin(w));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const host = app.bind({ services });
 
     let stopped = false;
@@ -148,7 +147,7 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
     await app.plugin(agentPlugin(w));
     await app.plugin(memoryPlugin(w));
     await app.plugin(storagePlugin(w));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const stopping = app.stop();
     await sleep(10);
     gate.reject(new Error('磁盘已满'));
@@ -167,7 +166,6 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
     await app.plugin(agentPlugin(w));
     await app.plugin(storagePlugin(w));
     await app.plugin(memoryPlugin(w, 'memory-old', { priority: 1 }));
-    await app.plugins.idle();
     const saved: string[] = [];
     // 让 agent 在运行期真的绑定到旧提供者，再让新提供者上线成为胜者
     await app.plugin(
@@ -184,9 +182,7 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugin(memoryPlugin(w, 'memory-new', { priority: 9 }));
-    await app.plugins.idle();
     await app.stop();
     const at = (x: string) => w.log.indexOf(x);
     expect(at('close:writer')).toBeLessThan(at('close:memory-old'));
@@ -221,7 +217,6 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.stop();
     expect(w.warnings.filter(x => x.includes('成环'))).toEqual([]);
     // 互为 optional 的双方 drain 期间彼此仍活着；任一方 close 不得插在对方 drain 之前
@@ -271,7 +266,6 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.stop();
     const cycle = w.warnings.filter(x => x.includes('required 依赖成环'));
     expect(cycle).toHaveLength(1);
@@ -298,7 +292,6 @@ describe('收尾段：需要下层回调确认的交接', () => {
     await app.plugin(
       definePlugin({
         name: 'lower',
-        provides: [saver],
         uses: { provide },
         apply({ provide }) {
           const acks = new Set<Ack>();
@@ -327,7 +320,6 @@ describe('收尾段：需要下层回调确认的交接', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('upper');
     expect(acked, '收尾段收得到确认；清理段时自己的登记已撤回').toEqual(['in-drain']);
   });

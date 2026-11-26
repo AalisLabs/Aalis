@@ -114,7 +114,6 @@ async function setup(opts: SetupOptions = {}) {
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
   for (const [def, config] of plugins) await app.plugins.register(def, config);
   const defs = plugins.map(([def]) => def);
-  await app.plugins.idle();
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const def of defs) {
     const state = app.plugins.getPlugin(def.name)?.state;
@@ -207,7 +206,6 @@ describe('触发插件二选一', () => {
     expect(sidecar.requests).toBe(1);
 
     expect(await h.app.plugins.enable(layaPlugin.name)).toBe(true);
-    await h.app.plugins.idle();
     expect((await h.send(groupMsg('第 3 条'))).reached).toBe(false);
     expect(sidecar.requests).toBe(2);
   });

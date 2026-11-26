@@ -263,7 +263,7 @@ my-plugin/
 - **依赖写区间**：`dependencies` 里的 `@aalis/api-*` 与 `devDependencies` 里的 `@aalis/core` 写 `>=<生成时源上的最新版> <1.0.0`。区间能被包管理器去重到与宿主同一份安装，跨次版本也不断；不写 `latest`（发布出去等于不设上限），也不写 caret（0.x 下跨次版本即断）。
 - **选了哪个扩展点，才把对应 `*-api` 进 `dependencies`**：tool→`@aalis/api-tools`、command→`@aalis/api-commands`、webui→`@aalis/api-webui`、可按会话设的配置项→`@aalis/api-session-settings`、`@aalis/api-host-config` 与 `@aalis/schema-config`。描述符是值导入，不能只放 `devDependencies`。`@aalis/schema-i18n` 总在 `dependencies` 里：字典（`src/texts.ts`）运行时要它。
 - **`test` 脚本**：`npm run build && node --test`，跑 `test/texts.test.js` 的字典自检（原文与译文都解析得了、参数对得上、各语言不缺键），不另装测试框架。
-- **`aalis.service` 与 `uses` 对齐**：`required` 固定含 `logger`；勾选的扩展点按 `optional(...)` 的服务名写进 `optional`（tool → `tools`，command → `commands`，webui → `webui-server`，可按会话设的配置项 → `session-settings` 与 `host-config`，另在 `required` 加 `config`）。一旦你增加 `provides` 或把某依赖改成 required，要**同步** `package.json` 的 `aalis.service`，否则市场「装前披露」与按服务搜都会缺项——核对纪律见 [concepts/manifest-metadata.md](../concepts/manifest-metadata.md)。
+- **`aalis.service` 与 `uses` 对齐**：`required` 固定含 `logger`；勾选的扩展点按 `optional(...)` 的服务名写进 `optional`（tool → `tools`，command → `commands`，webui → `webui-server`，可按会话设的配置项 → `session-settings` 与 `host-config`，另在 `required` 加 `config`）。一旦你经 `provide.use` 发布新的服务或把某依赖改成 required，要**同步** `package.json` 的 `aalis.service`，否则市场「装前披露」与按服务搜都会缺项——核对纪律见 [concepts/manifest-metadata.md](../concepts/manifest-metadata.md)。
 
 ### 生成的 `src/index.ts` 形状
 
@@ -401,7 +401,7 @@ const page = webui.use.definePage({
 
 ### 1. 提供一个服务
 
-在 `uses` 里声明 `provide` 与依赖的描述符，`provides` 写描述符数组，并同步 `package.json` 的 `aalis.service`：
+在 `uses` 里声明 `provide` 与依赖的描述符，在 `apply` 里经 `provide.use` 发布服务，并同步 `package.json` 的 `aalis.service`：
 
 ```ts
 import { storage } from '@aalis/api-storage';
@@ -412,7 +412,6 @@ const myService = defineService<MyService>('my-service');
 export default definePlugin({
   name: 'my-plugin',
   uses: { provide, storage },
-  provides: [myService],
   apply({ provide }) {
     provide.use(myService, new MyService(), { label: 'my-service' });
   },
@@ -465,7 +464,7 @@ export default definePlugin({
 - 启动之后怎么用（要准备什么 / 零 key 走 Ollama / CLI 与 WebUI 两个入口 / 未启动的插件怎么看）：[guide/first-run.md](./first-run.md)
 - 无法安装、无法启动：[guide/troubleshooting.md](./troubleshooting.md)
 - 插件包的完整契约与发布流程：[guide/third-party-plugin.md](./third-party-plugin.md)
-- 两套元数据源（`definePlugin` 的 provides/uses vs `package.json` aalis.service）与核对纪律：[concepts/manifest-metadata.md](../concepts/manifest-metadata.md)
+- 两套元数据源（`definePlugin` 的 uses 与实际发布的服务 vs `package.json` aalis.service）与核对纪律：[concepts/manifest-metadata.md](../concepts/manifest-metadata.md)
 - 服务模型（描述符 / 选择层与业务层 / `services.prefer` / per-entry）：[concepts/service-model.md](../concepts/service-model.md)
 - 业务句柄为什么能存起来、何时用 `follow`：[concepts/lazy-service-access.md](../concepts/lazy-service-access.md)
 - 插件作者的安全责任边界：[concepts/security-model.md](../concepts/security-model.md)

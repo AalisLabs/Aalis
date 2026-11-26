@@ -5,11 +5,12 @@ import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
-// 接管终端的时机：这一轮激活收敛之后。接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，
-// 这一轮里排在后面的插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。
+// 接管终端的时机：没有正在初始化的插件之后。接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，
+// 还在初始化的插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。
 // 启动真 TUI（假 TTY，收集 stdout 的写入）
 // ════════════════════════════════════════════════════════════
 
@@ -22,7 +23,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** 终端界面与一个 apply 卡在 release 之前的插件放在同一轮里激活；problems 是记下的 warn 与 error */
+/** 终端界面与一个 apply 卡在 release 之前的插件一起登记；problems 是记下的 warn 与 error */
 async function world() {
   cleanups.push(fakeTty(20, 100).restore);
   const writes: string[] = [];
@@ -46,7 +47,7 @@ async function world() {
       await gate.promise;
     },
   });
-  const loaded = app.pluginAll([{ definition: cliPlugin, config: {} }, { definition: slow }]);
+  const loaded = Promise.all([app.plugin(cliPlugin, {}), app.plugin(slow)]);
   await vi.waitFor(() => expect(app.plugins.getPlugin(slow.name)?.state).toBe('activating'));
   expect(app.plugins.getPlugin(cliPlugin.name)?.state).toBe('active');
   return {
@@ -60,7 +61,7 @@ async function world() {
 }
 
 describe('plugin-cli 接管终端的时机', () => {
-  it('同一轮里排在后面的插件还在激活时不接管终端，这一轮收敛之后才接管', async () => {
+  it('别的插件还在初始化时不接管终端，没有正在初始化的插件之后才接管', async () => {
     const w = await world();
     await settle();
     expect(w.takeovers()).toBe(0);
@@ -71,15 +72,15 @@ describe('plugin-cli 接管终端的时机', () => {
     await vi.waitFor(() => expect(w.takeovers()).toBe(1));
     await vi.waitFor(() => expect(w.claimed).toHaveBeenCalledTimes(1));
 
-    // 之后的每一轮重算不再接管一遍
+    // 之后再有插件起来也不再接管一遍
     await w.app.plugin(definePlugin({ name: 'zz-later', apply() {} }));
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     await settle();
     expect(w.takeovers()).toBe(1);
     expect(w.claimed).toHaveBeenCalledTimes(1);
   });
 
-  it('这一轮还没收敛时登记了一个禁用的插件（管理面会为它通知一次）：不接管，收敛之后才接管', async () => {
+  it('还有插件在初始化时登记了一个禁用的插件（管理面会为它通知一次）：不接管，没有正在初始化的插件之后才接管', async () => {
     const w = await world();
     await w.app.plugin(definePlugin({ name: 'zz-off', apply() {} }), {}, undefined, { disabled: true });
     await settle();
@@ -90,19 +91,19 @@ describe('plugin-cli 接管终端的时机', () => {
     await vi.waitFor(() => expect(w.takeovers()).toBe(1));
   });
 
-  it('等这一轮收敛期间终端界面被停用：收敛之后不接管', async () => {
+  it('等别的插件初始化期间终端界面被停用：之后不接管', async () => {
     const w = await world();
     const disabled = w.app.plugins.disable(cliPlugin.name);
     w.release();
     await w.loaded;
     expect(await disabled).toBe(true);
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     await settle();
     expect(w.takeovers()).toBe(0);
     expect(w.claimed).not.toHaveBeenCalled();
   });
 
-  it('这一轮还没收敛就停机：不接管', async () => {
+  it('还有插件在初始化时就停机：不接管', async () => {
     const w = await world();
     const stopping = w.app.stop();
     // 还在激活的那个插件晚一点才落定：停机等它的这段时间里终端界面不得开工

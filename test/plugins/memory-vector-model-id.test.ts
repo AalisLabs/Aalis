@@ -147,7 +147,6 @@ async function setup(opts: {
     crossSessionMode: 'all',
     recallRoles: 'all',
   });
-  await app.plugins.idle();
   if (app.plugins.getPlugin('@aalis/plugin-memory-vector')?.state !== 'active')
     throw new Error('plugin-memory-vector 未激活');
 

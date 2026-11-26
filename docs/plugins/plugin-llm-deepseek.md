@@ -15,7 +15,6 @@ definePlugin({
   displayName: 'DeepSeek',
   subsystem: 'llm',
   reusable: true,
-  provides: [llm],
   uses: { config, logger, lifecycle, provide, events },
   apply: registerModels,
 })

@@ -44,47 +44,30 @@ function link(earlier: Stage, later: Stage, hard: boolean): void {
   later.after.set(earlier, hard || later.after.get(earlier) === true);
 }
 
-/**
- * 截止点：本轮涉及的激活停止新增绑定、登记「正由本计划关闭」。
- * 真正的 drain/close 仍由 {@link closeActivations} 执行。已在别的计划里的激活跳过。不发取消信号，见 {@link abortInitializing}。
- */
-export function freezeActivations(roots: Activation[]): Map<Activation, () => void> {
+/** 把 roots 连同各自名下的激活排进本计划（Activation.joinPlan，设关闭标记），已排进计划的跳过。返回排进来的激活 → 让它的 disposeAsync() 落定的回调。不发取消信号 */
+function joinAll(roots: Activation[]): Map<Activation, () => void> {
   const settle = new Map<Activation, () => void>();
-  const freeze = (ctx: Activation): void => {
+  const join = (ctx: Activation): void => {
     const done = ctx.joinPlan();
-    if (!done) return; // 已在别的计划里：由那边负责关它
+    if (!done) return; // 已排进计划：别的计划里的由那边关，本计划里的前面已经记过
     settle.set(ctx, done);
-    for (const child of ctx.children) freeze(child);
+    for (const child of ctx.children) join(child);
   };
-  for (const root of roots) freeze(root);
+  for (const root of roots) join(root);
   return settle;
-}
-
-/**
- * 给计划里初始化仍在进行的激活发取消信号；其余在各自收尾段开始时 abort（Resources.drain）。监听器同步执行插件代码，可能重入
- * 发起别的计划或 stop()。管理动作的计划排定之后再发：那之后才冻进别的计划的激活不会被算进这张计划去等。停机冻的是根激活整棵树，
- * 冻完就发：此后管理动作一律拒绝，重入的 stop() 拿到的是同一次停机，没有别的计划会把它们算进去。
- */
-export function abortInitializing(settle: Map<Activation, () => void>): void {
-  for (const ctx of settle.keys()) if (ctx.resources.initializing) ctx.resources.abort();
 }
 
 /**
  * 关闭一组激活（根激活连同它名下的插件激活），返回时都已关完。roots 的给定次序就是无依赖关系时的关闭次序。
  * 逐阶段串行等待；关闭位与取消信号同步设置，收尾、撤回与清理回调都不在调用方的栈上执行（见 Resources.drain）。
- *
- * `settle` 传入时复用已冻的计划（停机：一开始就冻，之后才发起的 dispose 汇入同一张图）。
  */
-export async function closeActivations(
-  roots: Activation[],
-  logger: LogWriter,
-  settle?: Map<Activation, () => void>,
-): Promise<void> {
-  const owned = settle ?? freezeActivations(roots);
+export async function closeActivations(roots: Activation[], logger: LogWriter): Promise<void> {
+  const owned = joinAll(roots);
   try {
     const plan = planClose(roots, owned, logger);
-    // 已冻的计划（停机）在冻结时已发过取消信号
-    if (!settle) abortInitializing(owned);
+    // 给初始化仍在进行的激活发取消信号。监听器同步执行插件代码，可能重入发起别的计划或 stop()：计划排定之后再发，
+    // 那之后才排进别的计划的激活不会被算进这张计划去等
+    for (const ctx of owned.keys()) if (ctx.resources.initializing) ctx.resources.abort();
     for (const { ctx, kind } of plan) {
       // 单阶段失败不拖垮同批：与清理链「单项失败继续后续」同一政策
       try {

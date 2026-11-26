@@ -8,6 +8,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // /doctor 是受限指令（等级 2，不需确认）：报告带存储根的宿主路径与插件报错原文
@@ -32,7 +33,7 @@ async function boot() {
   await app.plugin(commandsPlugin, {});
   await app.plugin(authorityPlugin, {});
   await app.plugin(doctorPlugin, {});
-  await app.plugins.idle();
+  await pluginsSettled(app);
   // 守卫是 authority 激活时挂上去的：它没激活，下面的「被拒」就成了无守卫时的 fail-closed，测不到声明
   for (const p of [commandsPlugin, authorityPlugin, doctorPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;

@@ -8,14 +8,14 @@
 
 | 源 | 写在哪 | 谁读 | 何时读 | 干什么 |
 |---|---|---|---|---|
-| **A. 运行时定义** | `export default definePlugin({ provides, uses, … })` | **core**（`PluginManager`） | 插件**已安装并加载进进程后** | 拓扑排序、激活门控、provides 校验 |
-| **B. 安装前披露源** | `package.json` 的 `aalis.service.{provides,required,optional}` | **webui-server 的市场路由** | 插件**还在 npm 上、尚未安装时** | 给用户看「装它会引入/需要哪些服务」 |
+| **A. 运行时定义** | `export default definePlugin({ uses, … })` | **core**（`PluginManager`） | 插件**已安装并加载进进程后** | 激活门控 |
+| **B. 安装前披露源** | `package.json` 的 `aalis.service.{provides,required,optional}` | **webui-server 的市场路由**（`provides` 另有诊断、管理界面与包管理读，见下文） | 插件**还在 npm 上、尚未安装时** | 给用户看「装它会引入/需要哪些服务」 |
 
-关键事实是：**core 永远不读 `package.json`，市场永远不读运行时定义。** 作为作者，你需要把两边写成一致。本仓库用 `test/architecture/manifest-parity.test.ts` 守第一方插件：核对源是 default 导出的定义对象——`provides` 取描述符 `.name`；`uses` 经 core 的 `dependencies` 展开、按每项是否 required 分开（`optional()` 包装走同一套归一化，内置能力与其余服务同样计入）。
+关键事实是：**core 永远不读 `package.json`，市场在装前只读得到 `package.json`。** 装上并加载之后，市场的依赖图另读运行中插件的 `uses`，提供的服务仍读包清单。作为作者，你需要把两边写成一致：`aalis.service.required` / `optional` 对应 `uses`，`aalis.service.provides` 对应 `apply` 里经 `provide.use` 实际发布的服务。本仓库用 `test/architecture/manifest-parity.test.ts` 守第一方插件的 `required` / `optional`：核对源是 default 导出的定义对象，`uses` 经 core 的 `dependencies` 展开、按每项是否 required 分开（`optional()` 包装走同一套归一化，内置能力与其余服务同样计入）。
 
 除了这两套服务元数据，`package.json` 上还有几个纯关键词或标记门：`keywords` 里的类型词（如 `aalis-plugin`）决定一个包能不能被当插件加载、在市场归到哪一类；`aalis.client` 决定它能不能被当前端发现。
 
-> 运行时 DI 的**语义**（`uses` 里 required 与 optional 如何选、`provides` 的校验、`follow`）已在 `docs/plugin-author-guide.md` 第 2–3.5 节详述，本文不重复。
+> 运行时 DI 的**语义**（`uses` 里 required 与 optional 如何选、发布服务的约定、`follow`）已在 `docs/plugin-author-guide.md` 第 2–3.5 节详述，本文不重复。
 
 ---
 
@@ -25,7 +25,7 @@
 
 两加载器共用 `@aalis/api-plugin-source` 的 `pluginDefinitionOf`：入口的 **default 导出**须是 `definePlugin` 的产物（带非空 `name` 与函数 `apply` 的对象）。具名导出、函数 default、类 default、普通对象都会 warn 并跳过——「装了没反应」必须出声。default 为函数或类不算：它们天然继承 `Function.prototype.apply`，只查 `.apply` 会把函数误当插件。
 
-runtime 的发现驱动（`createPluginDiscovery`）拿到定义后整批交给 `app.pluginAll` 注册。定义的 `name` 必须与包名（`package.json` 的 `name`）相同：插件名即包名，配置键、实例 id、热扫描与卸载都按它认；不一致的包在发现时报错拒载。
+runtime 的发现驱动（`createPluginDiscovery`）拿到定义后逐个交给 `app.plugin` 注册。定义的 `name` 必须与包名（`package.json` 的 `name`）相同：插件名即包名，配置键、实例 id、热扫描与卸载都按它认；不一致的包在发现时报错拒载。
 
 典型入口（以 `@aalis/plugin-tools` 为准）：
 
@@ -43,7 +43,6 @@ export default definePlugin({
   displayName: '工具注册表',
   subsystem: 'agent',
   configSchema,
-  provides: [tools, backgroundTasks],
   uses: {
     logger, provide, events, lifecycle, config,
     sessionFields: optional(sessionFields),
@@ -67,19 +66,17 @@ export default definePlugin({
 
 未包 `optional()` 的服务参与激活闸：必须都已注册才会激活，且建成关停依赖边。包了 `optional()` 的不参与激活闸，缺席不拦激活，到场后自动接上（缺席时 `present` 为 false，访问 `use` 的成员抛错）。内置能力与 `app` / `plugins` 由根激活提供、始终在场，激活闸恒满足，也不加关停排序边；`events` / `hooks` / `contributions` / `hostConfig` 由插件或宿主提供，与其他外部服务一样受闸约束。
 
-### `provides`：激活后校验
+### 提供的服务：以实际发布为准
 
-`provides` 是描述符数组。`apply` 执行完毕后，core 按本次激活实际登记的条目检查每个名字是否确已提供。缺一个就把插件打成 `error`。
+插件在 `apply` 里经 `provide.use` 发布服务，从发布起这个服务就算有人提供。哪个插件此刻在提供什么，看服务的登记：`services.inspect(服务名)` 的每一条带登记方的位次 `seat`（宿主的根是空串，插件是它的实例 id）。
 
 以任何逻辑身份登记的条目（含以 `entryId` 替别的包登记的）都计入登记的激活；别的激活登记的同 id 条目不算。
-
-实际 `provide` 了但没有在 `provides` 里声明的服务名会 warn（下游依赖排序将无法找到该 provider）。
 
 ---
 
 ## 源 B：`package.json` 的 `aalis.service`（市场读）
 
-这块纯粹给安装前披露使用，core 完全不感知。市场路由从 npm registry 的 packument 读取 latest 版本的 `aalis.service` 和依赖名。
+core 完全不感知这块。市场路由从 npm registry 的 packument 读取 latest 版本的 `aalis.service` 和依赖名，做安装前披露。`provides` 另有三处读者，宿主的插件来源（`@aalis/api-plugin-source` 的 `declaredProvides`）按插件名交出它：诊断靠它认出停用、出错或在等依赖的插件会提供什么（这些插件此刻没有登记，只有这一处认得出）；管理界面的插件详情把它与插件实际在提供的服务并排显示；包管理卸载前预判会断谁时，靠它认出在启动的插件马上会提供什么。
 
 `PluginManifest.service` 的形状：
 
@@ -105,9 +102,9 @@ service?: { required?: string[]; optional?: string[]; provides?: string[] };
 
 用户在 WebUI 市场点开一个还没安装的包时，前端展示「装它会新增哪些服务、需要哪些、可选用哪些」。安装之前 core 拿不到运行时定义，只能靠这份静态声明。
 
-> `aalis.service` 与「安装后」披露不是一回事。插件安装好之后的能力披露走 `/api/plugins`，读的是 core 状态里的运行时 `provides` / `required` / `optional`（`PluginStatusEntry` 上为服务名数组）。源 A 一旦漂移，会让「安装前 / 安装后」的披露不一致。
+> `aalis.service` 与「安装后」披露不是一回事。插件装好并运行之后，它依赖什么以 core 状态里的 `uses` 为准（`PluginStatusEntry.uses`，每项标明 required 或 optional），它在提供什么以服务的登记为准。`aalis.service` 与它们一旦漂移，「安装前 / 安装后」的披露就不一致。
 
-`create-aalis-plugin` 生成的 `aalis.service` 总有 `required: ["logger"]`（对应生成的 `uses: { logger, … }`）；勾选了扩展点时再写出对应的 `optional`（与 `uses: { tools: optional(tools), … }` 对齐）。一旦你增加 `provides` 或改 `uses`，要同步 `package.json`。
+`create-aalis-plugin` 生成的 `aalis.service` 总有 `required: ["logger"]`（对应生成的 `uses: { logger, … }`）；勾选了扩展点时再写出对应的 `optional`（与 `uses: { tools: optional(tools), … }` 对齐）。一旦你经 `provide.use` 发布新的服务或改 `uses`，要同步 `package.json`。
 
 ---
 
@@ -115,11 +112,11 @@ service?: { required?: string[]; optional?: string[]; provides?: string[] };
 
 | 源 A（`definePlugin`） | 源 B（`package.json`） |
 |---|---|
-| `provides: [scheduler]`（描述符 `.name === 'scheduler'`） | `aalis.service.provides = ["scheduler"]` |
+| `apply` 里 `provide.use(scheduler, …)` 发布的服务（描述符 `.name === 'scheduler'`） | `aalis.service.provides = ["scheduler"]` |
 | `uses` 里未包 `optional()` 的服务（内置能力与宿主服务同样计入） | `aalis.service.required` |
 | `uses` 里 `optional()` 包装的服务 | `aalis.service.optional` |
 
-第一方核对：`test/architecture/manifest-parity.test.ts` 对每个 `keywords` 含 `aalis-plugin` 的包 `import()` 源码入口，要求 default 是插件定义，并逐项比较上述三组名字。比对走编译后的导出（或源码入口的 default），不要用正则扫源码——嵌套数组（如工具参数 `required: ['urls']`）会假阳性。
+第一方核对：`test/architecture/manifest-parity.test.ts` 对每个 `keywords` 含 `aalis-plugin` 的包 `import()` 源码入口，要求 default 是插件定义，并逐项比较后两组名字。第一组在定义里没有对照项，要作者对着 `provide.use` 写对。比对走编译后的导出（或源码入口的 default），不要用正则扫源码——嵌套数组（如工具参数 `required: ['urls']`）会假阳性。
 
 第三方仓库没有这条测试时，应用同一规则自己做 CI。
 
@@ -163,11 +160,11 @@ export function declaresPlugin(manifest: unknown): boolean {
 
 ## 注意事项与边界情形
 
-1. **两套源不自动核对。** core 不读 `package.json`，市场不读运行时定义——必须手写一致；第一方靠 `manifest-parity` 测试兜底。
-2. **`provides` 必须等于本次激活实际登记的服务名。** 少声明会导致 dev warn、或拓扑排不到你；多声明会在激活后校验失败。
+1. **两套源不自动核对。** core 不读 `package.json`，市场在装前只读得到 `package.json`——必须手写一致；第一方的 `required` / `optional` 靠 `manifest-parity` 测试兜底。
+2. **`aalis.service.provides` 要等于插件实际发布的服务名。** 少写了，市场按服务搜不到它，它没在跑时诊断也认不出它会提供这个服务，它在运行时插件详情给这一项标「插件包里没有声明」，在它启动时卸载，包管理卸载前的预判漏掉依赖这一项的插件；多写了，它在运行却没发布这一项时，诊断把它报成「在运行但没有提供」，插件详情标「声明了，却没有提供」。
 3. **市场读的是 npm packument 的 latest 版本**，不是你本地工作区——`aalis.service` 改了之后要发版才会在市场生效。
 4. **`keywords: ["aalis-plugin"]` 是加载硬门。** 漏了它，插件永远不被发现。
-5. **`aalis` 字段只有 `service` 与 `client` 两个键会被读取。** 前者供市场披露，后者控制前端发现。包类型只看 `keywords`，`aalis` 下的其它键没有代码读取，不要把行为挂在上面。
+5. **`aalis` 字段只有 `service` 与 `client` 两个键会被读取。** 前者供市场披露（`provides` 另供诊断、管理界面与包管理），后者控制前端发现。包类型只看 `keywords`，`aalis` 下的其它键没有代码读取，不要把行为挂在上面。
 6. **`extends` 写在 `definePlugin` 对象上**（`PluginMeta` 字段），不要另导出带下划线的具名绑定；消费端读 `definition.extends`。
 
 ---

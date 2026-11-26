@@ -25,7 +25,6 @@ async function setup(initial: Record<string, Record<string, unknown>> = {}) {
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(memory, fakeMemory(initial) as never);
   await app.plugin(sessionManagerPlugin);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   return { sm: host.sessionManager.use, host };

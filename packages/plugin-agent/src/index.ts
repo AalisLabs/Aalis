@@ -22,6 +22,7 @@ import { memory as memoryService } from '@aalis/api-memory';
 import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-message-archive';
 import { type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
+import { pluginSource } from '@aalis/api-plugin-source';
 import { originChatOf, rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields as sessionFieldsService } from '@aalis/api-session-settings';
 import { isStorageUri, storage as storageService } from '@aalis/api-storage';
@@ -117,6 +118,8 @@ const uses = {
   storage: optional(storageService),
   gateway: optional(gatewayService),
   plugins: optional(pluginsService),
+  /** 一个模型都没有时点名激活失败的模型插件：没在跑的插件会提供什么只有包清单认得出；宿主不提供插件来源时认不出 */
+  source: optional(pluginSource),
   /** 会话没设模型时比对本插件该生效的 llm 偏好与实际用的模型 */
   services,
 };
@@ -281,15 +284,18 @@ class DefaultAgent implements AgentService {
     await this.fields.set(sessionId, 'llm', model);
   }
 
-  /** 激活失败且声明提供 llm 的插件实例名——「一个模型都没有」时，病因通常就在它们身上（多为缺 apiKey）。 */
+  /**
+   * 激活失败、包清单声明提供 llm 的插件实例名——「一个模型都没有」时，病因通常就在它们身上（多为缺 apiKey）。出错的插件没在跑，
+   * 它会提供什么只有包清单认得出：宿主不提供插件来源时认不出，为空。
+   */
   private erroredLLMPlugins(): string[] {
-    if (!this.caps.plugins.present) return [];
-    const pm = this.caps.plugins.use;
+    if (!this.caps.plugins.present || !this.caps.source.present) return [];
+    const source = this.caps.source.use;
     // 只取实例名：这串会拼进**发到聊天**（含群聊）的文案里，error 原文可能带内网地址与端口等部署细节，
     // 原因留在日志、WebUI 与 /doctor
-    return pm
+    return this.caps.plugins.use
       .getStatus()
-      .filter(p => p.state === 'error' && p.provides?.includes('llm'))
+      .filter(p => p.state === 'error' && source.declaredProvides(p.name)?.includes(llmService.name))
       .map(p => p.instanceId);
   }
 
@@ -2318,7 +2324,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'agent',
   configSchema,
-  provides: [agentService],
   uses,
   apply: run,
 });

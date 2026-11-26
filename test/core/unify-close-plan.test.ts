@@ -12,6 +12,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 关停编排与重入清理的契约测试：复现过的反例，加上各关闭入口的覆盖。
@@ -53,7 +54,6 @@ const storageDef = (w: World, name = 'storage', options?: { entryId?: string; pr
   definePlugin({
     name,
     uses: { provide, lifecycle },
-    provides: [storage],
     apply({ provide, lifecycle }) {
       let closed = false;
       provide.use(
@@ -83,7 +83,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
     root.lifecycle.use.onDispose(() => {
       inDispose = root.storage.present ? 'alive' : 'gone';
     });
-    await w.app.plugins.idle();
     await w.app.stop();
     expect(w.saved).toEqual(['storage:root:last']);
     expect(inDispose, '根的清理段不能再用插件的服务').toBe('gone');
@@ -108,7 +107,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     await w.app.stop();
     expect(w.saved, '插件的最后状态经根落到了下层').toEqual(['storage:session-state']);
   });
@@ -140,9 +138,7 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     await w.app.plugin(storageDef(w, 'new', { priority: 9 }));
-    await w.app.plugins.idle();
     await w.app.stop();
     expect(w.warnings.filter(x => x.includes('依赖成环'))).toEqual([]);
     expect(w.log).toEqual(['close:old', 'close:consumer', 'close:new']);
@@ -171,7 +167,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
         apply: ({ provide }) => void provide.use(b, { hit() {} }),
       }),
     );
-    await w.app.plugins.idle();
     await w.app.stop();
     expect(w.warnings.filter(x => x.includes('成环'))).toEqual([]);
     expect(w.saved).toEqual(['storage:consumer:last']);
@@ -203,7 +198,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
         apply: ({ provide }) => void provide.use(b, { hit() {} }, { priority: 10 }),
       }),
     );
-    await w.app.plugins.idle();
     await w.app.stop();
     const cycle = w.warnings.filter(x => x.includes('required 依赖成环'));
     expect(cycle).toHaveLength(1);
@@ -225,7 +219,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     await w.app.stop();
     expect(w.saved).toEqual(['provider:last']);
   });
@@ -236,7 +229,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
     const provider = definePlugin({
       name: 'prov',
       uses: { provide, lifecycle },
-      provides: [store],
       apply({ provide, lifecycle }) {
         let closed = false;
         provide.use(store, {
@@ -267,7 +259,6 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
     });
     await w.app.plugin(consumer);
     await w.app.plugin(provider);
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(w.app.plugins.getPlugin('prov')?.state).toBe('active');
     await w.app.stop();
@@ -292,9 +283,8 @@ describe('各关闭入口共用同一套编排', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     await w.app.plugins.unload('storage');
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getStatus().find(s => s.instanceId === 'consumer')?.state).toBe('pending');
     expect(seenInDrain, '管理动作与整机停机同一套交接保证').toBe('alive');
   });
@@ -412,7 +402,6 @@ describe('follow 的串行交接', () => {
     await w.app.plugin(
       definePlugin({
         name: 'zz-settled-provider',
-        provides: [d],
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           withdraw = provide.use(d, { from: 'provider' });
@@ -420,7 +409,6 @@ describe('follow 的串行交接', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     // 提供者自己撤回登记：跟随者的旧清理开始；它落定之前这条边还在，落定之后摘掉
     withdraw();
     cleaned.resolve();

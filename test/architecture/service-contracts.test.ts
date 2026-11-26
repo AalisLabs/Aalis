@@ -118,8 +118,8 @@ const NARROW_FACADES: NarrowFacade[] = [
 ];
 
 /**
- * 一个源文件里 provide 只读窄面的位置：`<…>.provide.use(<窄面>, …)`、解构出的 `provide.use(<窄面>, …)` 与定义上的
- * `provides: [<窄面>]`。窄面按从契约包导入的绑定认（含 `as` 改名），属性访问按名字认（与 collectDefinitions 一致）
+ * 一个源文件里 provide 只读窄面的位置：`<…>.provide.use(<窄面>, …)` 与解构出的 `provide.use(<窄面>, …)`。
+ * 窄面按从契约包导入的绑定认（含 `as` 改名），属性访问按名字认（与 collectDefinitions 一致）
  */
 function narrowProvideSites(file: string, source: string, narrow: NarrowFacade): string[] {
   // 改名导入与属性访问的源码里都有导出名本身：没有它的文件不用解析
@@ -151,15 +151,6 @@ function narrowProvideSites(file: string, source: string, narrow: NarrowFacade):
         (ts.isIdentifier(target) && target.text === 'provide') ||
         (ts.isPropertyAccessExpression(target) && target.name.text === 'provide');
       if (provide && isNarrow(node.arguments[0])) sites.push(site(node));
-    }
-    if (
-      ts.isPropertyAssignment(node) &&
-      ts.isIdentifier(node.name) &&
-      node.name.text === 'provides' &&
-      ts.isArrayLiteralExpression(node.initializer) &&
-      node.initializer.elements.some(isNarrow)
-    ) {
-      sites.push(site(node));
     }
     ts.forEachChild(node, visit);
   };
@@ -259,17 +250,17 @@ describe('只读窄面只供消费', () => {
     expect(sites, '只读窄面只写在 uses 里；要提供服务，provide 完整的描述符').toEqual([]);
   });
 
-  it('认得改名导入、命名空间访问、解构出的 provide 与 provides，uses 里的不算', () => {
+  it('认得改名导入、命名空间访问与解构出的 provide，uses 里的不算', () => {
     const src = [
       "import { hostConfig, ownHostConfig as own } from '@aalis/api-host-config';",
       "import * as hc from '@aalis/api-host-config';",
       'caps.provide.use(own, impl);',
       'provide.use(hc.ownHostConfig, impl);',
-      "export default definePlugin({ name: 'x', provides: [own], uses: { doc: own, all: hc.ownHostConfig }, apply() {} });",
+      "export default definePlugin({ name: 'x', uses: { doc: own, all: hc.ownHostConfig }, apply() {} });",
       'caps.provide.use(hostConfig, impl);',
       'caps.services.use(own);',
     ].join('\n');
-    expect(narrowProvideSites('x.ts', src, NARROW_FACADES[0])).toEqual(['x.ts:3', 'x.ts:4', 'x.ts:5']);
+    expect(narrowProvideSites('x.ts', src, NARROW_FACADES[0])).toEqual(['x.ts:3', 'x.ts:4']);
     // 别的包导出的同名绑定不算
     const other = ["import { ownHostConfig } from '@zz/other';", 'caps.provide.use(ownHostConfig, impl);'].join('\n');
     expect(narrowProvideSites('y.ts', other, NARROW_FACADES[0])).toEqual([]);

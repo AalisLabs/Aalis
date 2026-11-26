@@ -39,7 +39,6 @@ async function setup(places: Record<string, Record<string, unknown>> = {}) {
   const host = app.bind({ provide, events, hooks, sessionManager });
   host.provide.use(memory, mem as never);
   await app.plugin(sessionManagerPlugin);
-  await app.plugins.idle();
   const sm = host.sessionManager.use;
   /** 像 /clear 那样跑一次 memory:clear：默认动作写下消息历史那一行（type 为 context），成败由 ok 定 */
   const clear = async (data: Omit<Clear, 'results'>, ok = true) => {
@@ -291,7 +290,6 @@ it('插件在 session:deleted 里看得到会话的数据还没清', async () =>
       },
     }),
   );
-  await app.plugins.idle();
   const { id } = await sm.createSession({});
   await sm.deleteSession(id);
   expect(order).toEqual(['plugin', 'clear']);

@@ -58,7 +58,6 @@ import { definePlugin, provide } from '@aalis/core';
 
 export default definePlugin({
   name: 'example-provide',
-  provides: [memory],
   uses: { provide },
   apply({ provide }) {
     provide.use(memory, myMemoryService, { label: 'SQLite memory' });
@@ -70,7 +69,7 @@ export default definePlugin({
 
 - `priority?: number`
 - `label?: unknown` —— 展示值（字符串或文字对象），core 原样转交，供管控视图展示
-- `entryId?: string` —— 条目的逻辑身份（偏好、展示与 `of(id)` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 与 `of(id)` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理与 `provides` 核对仍归本激活
+- `entryId?: string` —— 条目的逻辑身份（偏好、展示与 `of(id)` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 与 `of(id)` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
 
 内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）由根激活独占提供、始终在场，绑的是这次激活自身，不可被普通 `provide` 替换。`app` / `plugins` 是 core 提供的宿主服务；`hostConfig`（`@aalis/api-host-config`）由宿主提供；`events` / `hooks` / `contributions`（`@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`）由插件提供，默认提供者是 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions`。它们都须显式写进 `uses`。
 
@@ -95,7 +94,7 @@ caps.provide.use(llm, handle, {
 });
 ```
 
-插件卸载时按清理归属批量清理，per-entry 与主 entry 同 owner，一并清掉；`provides` 同样按归属核对。两者都不依赖 `entryId` 的格式。
+插件卸载时按清理归属批量清理，per-entry 与主 entry 同 owner，一并清掉；清理不依赖 `entryId` 的格式。
 
 ---
 
@@ -103,7 +102,7 @@ caps.provide.use(llm, handle, {
 
 ### 4.1 选择层：`list()` / `use` / `of(id)` / `present` / `follow()` / `watch()`
 
-写进 `uses` 之后，apply 里拿到的是选择层。required 与 optional 拿到的是**同一接口**——两者只差激活闸：required 缺席会让顶层插件 pending；optional 缺席不拦激活，到场后自动接上。
+写进 `uses` 之后，apply 里拿到的是选择层。required 与 optional 拿到的是**同一接口**——两者只差激活闸：required 缺席会让插件 pending；optional 缺席不拦激活，到场后自动接上。
 
 - `use`：默认业务句柄，转发给本插件当前选中的那一家；`present`：此刻能否选到一家。
 - `list()`：全部提供者（`ProviderEntry`），本插件选中的那一条在前，条目的 `use` 钉在那一条登记上。
@@ -125,13 +124,13 @@ caps.provide.use(llm, handle, {
 
 ## 5. 生命周期：激活闸、bounce、关停
 
-顶层插件：required 缺席会 pending，恢复后重新激活；选中的那一家换人不重启消费者。
+required 缺席时插件停在 pending，恢复后重新激活；选中的那一家换人不重启消费者。
 
-`bounce(instanceId)`：按现有配置拆掉当前激活 → 转 pending → 重算后重新激活。`updateConfig(instanceId, config)` 先换上新配置再按 `bounce` 重启；插件处于禁用态时只换上新配置、保持禁用，启用时按新配置激活。true 只说明请求已受理，激活是否落定看 `idle()`。停机进行中六个管理动作一律返回 false。
+`bounce(instanceId)`：按现有配置拆掉当前激活 → 转 pending → 关完之后重新激活。`updateConfig(instanceId, config)` 先换上新配置再按 `bounce` 重启；插件处于禁用态时只换上新配置、保持禁用，启用时按新配置激活。两个动作都等这个插件关完、再等它这一次激活的结局定下（关完之后条件没成立的不等、留在 pending）。停机进行中六个管理动作一律返回 false。
 
 关停以激活为单位，分收尾（drain）与关闭（close）两阶段。插件用别的插件的服务（声明的 required 与 optional，全部提供者）：消费者整个 close 完，提供者才 drain。宿主根激活使用插件服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](../core/context.md)。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。
 
-`App.stop()` 先冻结新增绑定并进入停机态，再排干在飞重算，然后执行停机计划。从 `beginShutdown()` 起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件并入同批先收尾再关，收尾时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关停边保护。
+`App.stop()` 先冻结新增绑定并进入停机态，随即执行停机计划。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件并入同批先收尾再关，收尾时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关停边保护。
 
 插件 dispose 时，容器按清理归属撤回本激活登记的全部服务。登记型 hub（工具 / 命令）由描述符的 registrar 在提供者侧按激活身份退订。
 
@@ -157,10 +156,10 @@ caps.provide.use(llm, handle, {
 
 | 来源 | 位置 | 用途 |
 | --- | --- | --- |
-| **包级 manifest** | `package.json` 的 `aalis.service.{provides,required,optional}` | 市场 / 安装前的静态披露 |
-| **运行时定义** | `export default definePlugin({ provides, uses })` | core 实际据此做依赖解析与激活时序 |
+| **包级 manifest** | `package.json` 的 `aalis.service.{provides,required,optional}` | 市场 / 安装前的静态披露；`provides` 另供诊断与管理界面 |
+| **运行时定义** | `export default definePlugin({ uses, apply })` | core 实际据此做依赖解析与激活闸；`apply` 里经 `provide.use` 发布服务 |
 
-`provides` 写描述符数组，核对时取 `.name`。`uses` 里未包 `optional()` 的服务进 `required`，包了的进 `optional`；内置能力与其余服务同样计入。核对守卫见 [清单元数据](./manifest-metadata.md)。
+`uses` 里未包 `optional()` 的服务进 `required`，包了的进 `optional`；内置能力与其余服务同样计入。`provides` 写 `provide.use` 实际发布的服务名（描述符的 `.name`）。`required` / `optional` 的核对守卫见 [清单元数据](./manifest-metadata.md)。
 
 ---
 

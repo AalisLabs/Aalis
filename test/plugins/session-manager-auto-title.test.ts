@@ -42,7 +42,6 @@ async function setup(chat: Chat = async () => ({ content: '装修预算' }), lan
   } as never);
   await app.plugin(sessionManagerPlugin, {});
   if (language) await app.plugin(i18nPlugin);
-  await app.plugins.idle();
   // required 依赖缺席时插件停在 pending 且不报错——核激活状态，别让「根本没有运行」冒充绿
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);

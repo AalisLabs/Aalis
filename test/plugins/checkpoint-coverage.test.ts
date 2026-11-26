@@ -30,7 +30,6 @@ function recordingStorage() {
   const written: string[] = [];
   const plugin = definePlugin({
     name: 'zz-storage',
-    provides: [storage],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(storage, { listRoots: () => [], writeFile: async (uri: string) => void written.push(uri) } as never);
@@ -115,7 +114,6 @@ describe('会话管理不在', () => {
     const store = recordingStorage();
     await app.plugins.register(store.plugin);
     await app.plugins.register(checkpointPlugin, { keepSessions: 0 });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(CHECKPOINT)?.state).toBe('active');
     await turnsOf(app)('t-webui', { sessionId: 'webui:console:1', platform: 'webui', userId: 'console' });
     expect(store.recorded('t-webui')).toBe(false);

@@ -5,6 +5,7 @@ import { App, definePlugin, type LifecycleCap, lifecycle, optional, provide } fr
 import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 枢纽服务的退订闭包必须按「这一次登记」比对，而不是按 name + contextId：
@@ -76,7 +77,6 @@ describe('tools 绑定：同名替换与整体重挂', () => {
         bound = b;
       }),
     );
-    await app.plugins.idle();
     const state = app.plugins.getPlugin('p')?.state;
     if (state !== 'active') throw new Error(`探针未激活（state=${state}），断言无效`);
     return { app, host, reg, offProvide, tools: bound };
@@ -101,7 +101,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     offProvide();
     const reg2 = makeToolRegistry(silentLogger());
     host.provide.use(tools, reg2);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(names(reg2), '旧登记已随替换移出归属表，换提供者不复活它').toEqual([]);
     oldOff();
     expect(names(reg2), '被替换的登记的退订闭包无动作').toEqual([]);
@@ -115,7 +115,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     offProvide();
     const reg2 = makeToolRegistry(silentLogger());
     host.provide.use(tools, reg2);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(names(reg2), '已退订的登记不随换提供者复活').toEqual([]);
     bound.register({ definition: def('t'), handler: async () => 'v2' });
     expect(await handlerOf(reg2, 't')).toBe('v2');
@@ -129,7 +129,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     const reg2 = makeToolRegistry(silentLogger());
     const registered = vi.spyOn(reg2, 'register');
     host.provide.use(tools, reg2);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     // 重挂是逐条发起的，调用次数即归属表里的条目数：刷新若各自留一条（或各自一条订阅），这里是 100
     expect(registered.mock.calls.length, '刷新不在归属表里堆条目').toBe(1);
     expect(names(reg2)).toEqual(['t']);
@@ -163,7 +163,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     offProvide();
     const reg2 = makeToolRegistry(silentLogger());
     host.provide.use(tools, reg2);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(reg2.getGroups(), '被替换的旧分组不随换提供者复活').toEqual([]);
     oldOff();
     expect(reg2.getGroups()).toEqual([]);
@@ -196,7 +196,6 @@ describe('tools 绑定：同名替换与整体重挂', () => {
         bound = b;
       }),
     );
-    await app.plugins.idle();
     bound.register({ definition: def('t'), handler: async () => '' });
     expect(names(reg), '前置：登记确实进了枢纽').toEqual(['t']);
     await app.plugins.unload('p');
@@ -216,7 +215,6 @@ describe('tools 绑定：同名替换与整体重挂', () => {
         other = b;
       }),
     );
-    await app.plugins.idle();
     bound.register({ definition: def('t-p'), handler: async () => '' });
     other.register({ definition: def('t-q'), handler: async () => '' });
     expect(names(reg).sort()).toEqual(['t-p', 't-q']);

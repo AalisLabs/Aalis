@@ -121,7 +121,7 @@ function registerSystemToolset(caps: Caps): void {
     description: 'Shell 命令执行、文件操作、系统信息查询、HTTP 请求等系统级工具',
   });
 
-  // storage、process 是 optional：不参与激活先后，可能晚于本插件上线，也可能中途换一家或下线。四组开着就登记，不跟着它们
+  // storage、process 是 optional：不在激活的条件里，可能晚于本插件上线，也可能中途换一家或下线。四组开着就登记，不跟着它们
   // 登记与撤下（撤工具会中止这条登记上在跑的调用）：业务句柄每次调用打到当时选中的那一家，不在时调用报服务不可用；
   // system、http 两组缺 storage 时照常可用，调用时现查
 

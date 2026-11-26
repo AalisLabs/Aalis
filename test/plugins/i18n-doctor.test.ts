@@ -10,6 +10,7 @@ import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { startSettings } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-i18n 的诊断 i18n.languages：各层（全局即本插件配置、平台档、平台类型档、场所）写的语言列表里有没有任何字典或
@@ -41,7 +42,6 @@ async function boot({
   const pages = pageHost();
   const webui = definePlugin({
     name: 'zz-webui',
-    provides: [webuiServer],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(webuiServer, pages.service);
@@ -175,7 +175,7 @@ describe('「需要处理」', () => {
         },
       }),
     );
-    await app.plugins.idle();
+    await pluginsSettled(app);
     expect(notices()).toEqual([]);
   });
 });

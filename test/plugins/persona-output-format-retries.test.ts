@@ -33,7 +33,6 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     // storage 先装：persona 的 storage 是可选依赖，缺席时它照样激活，只是一张卡都读不到
     await app.plugin(storageLocal, {});
     await app.plugin(personaPlugin, {});
-    await app.plugins.idle();
     // 停在 pending 的插件既不提供服务也不挂中间件，下面的钩子断言会退化成恒真
     expect(app.plugins.getPlugin(storageLocal.name)?.state, 'storage-local 未激活').toBe('active');
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');

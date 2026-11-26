@@ -2,13 +2,15 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { liveSeats } from '@aalis/api-doctor';
 import type { PackageManagerService } from '@aalis/api-package-manager';
+import { declaredProvidesOf } from '@aalis/api-plugin-source';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
 import type { Logger, PluginManagerService, ServiceSelection, Services } from '@aalis/core';
 import { TextError, type TextRef, textOf, toSource } from '@aalis/schema-i18n';
 import { classifyDepSpec, type DepOrigin, isRegistryDep, isUpgrade } from '@aalis/util-dep-spec';
 import type express from 'express';
-import { declaredProvides, type LocalScanEntry } from '../client-discovery.js';
+import type { LocalScanEntry } from '../client-discovery.js';
 import type { RouteGate } from '../gate.js';
 import { clientGone, route } from '../route.js';
 import { t } from '../texts.js';
@@ -235,7 +237,7 @@ export function localPackageLookup(
         version: pkg.version,
         keywords: pkg.keywords,
         description: pkg.description,
-        provides: declaredProvides(pkg),
+        provides: declaredProvidesOf(pkg),
       };
     } catch {
       return undefined;
@@ -427,7 +429,7 @@ async function fetchLatest(base: string, name: string, signal: AbortSignal): Pro
     if (!r.ok) return undefined;
     const manifest = (await r.json()) as { version?: unknown };
     return typeof manifest.version === 'string'
-      ? { version: manifest.version, provides: declaredProvides(manifest) }
+      ? { version: manifest.version, provides: declaredProvidesOf(manifest) }
       : undefined;
   } catch {
     return undefined;
@@ -438,7 +440,7 @@ async function fetchLatest(base: string, name: string, signal: AbortSignal): Pro
 interface MarketplaceRoutesCaps {
   logger: Logger;
   plugins: Pick<ServiceSelection<PluginManagerService>, 'present' | 'use'>;
-  /** 实际提供者元数据，包含根激活提供的服务；不得为展示实例化服务工厂。 */
+  /** 实际提供者元数据，包含根激活提供的服务；展示只读登记元数据，不取服务实例。 */
   services: Pick<Services, 'inspect'>;
   /** 可选依赖：缺席时装/卸/更新三条路由回 503，市场列表仍可浏览。 */
   packageManager: Pick<ServiceSelection<PackageManagerService>, 'present' | 'use'>;
@@ -619,17 +621,8 @@ export function registerMarketplaceRoutes(
       return;
     }
     // 图算法只认 name→依赖名[]，不该知道版本；在此把扫描结果投影成它要的形状。
-    const depMap = new Map([...getLocalPackages()].map(([n, e]) => [n, e.deps] as const));
-    const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
-    const svcOf = new Map(
-      status.map(p => [
-        p.name,
-        {
-          provides: p.provides ?? [],
-          requires: p.uses.filter(use => use.kind === 'required').map(use => use.service),
-        },
-      ]),
-    );
+    const local = getLocalPackages();
+    const depMap = new Map([...local].map(([n, e]) => [n, e.deps] as const));
     // target 本地没有（装前浏览）→ 向安装源下载 packument 取 latest 的直接依赖 + 服务，注入工作图当根种子。
     let rootServices: { provides: string[]; requires: string[] } | undefined;
     let upstreamMap = depMap;
@@ -650,6 +643,18 @@ export function registerMarketplaceRoutes(
         /* 获取失败就给空根，不阻断 */
       }
     }
+    // 插件状态在上面的等待之后读：与下面读的服务登记是同一刻的
+    const status = caps.plugins.present ? caps.plugins.use.getStatus() : [];
+    // 已加载的插件：提供的服务取本地这份包清单声明的（与未装时取安装源上的清单同一口径），要用的取它的 required
+    const svcOf = new Map(
+      status.map(p => [
+        p.name,
+        {
+          provides: local.get(p.name)?.provides ?? [],
+          requires: p.uses.filter(use => use.kind === 'required').map(use => use.service),
+        },
+      ]),
+    );
     // upstream 放宽 isRelevant 到 @aalis scope：看得见缺失的生态依赖（中断），又不带 express 这类库噪声。
     const isRelevant = (n: string) => upstreamMap.has(n) || n.startsWith('@aalis/');
     const annotate = (node: DependencyNode): DependencyNode => ({
@@ -659,13 +664,15 @@ export function registerMarketplaceRoutes(
     });
     const upstream = annotate(buildDependencyChain(name, upstreamMap, 'upstream', { isRelevant }));
     const downstream = annotate(buildDependencyChain(name, depMap, 'downstream'));
-    // 实际服务表包含根服务与按激活工厂；只读元数据，按当前偏好选出的提供者展示。
+    // 实际服务表包含根上登记的服务；只读登记元数据，不取服务实例，按当前偏好的次序展示第一家条目算数的提供者：
+    // 与判缺同样只认 liveSeats 给的登记方，已被拿下、条目还没撤回的不点名
+    const live = liveSeats(status);
     const required = (svcOf.get(name)?.requires ?? rootServices?.requires ?? []).map(svc => {
-      const provider = caps.services.inspect(svc)[0];
+      const provider = caps.services.inspect(svc).find(info => live.has(info.seat));
       return {
         service: svc,
-        // 根激活归宿主：core 的内置服务与宿主登记的 host-config / plugin-source 都在这里
-        providedBy: provider?.contextId === 'root' ? t('host') : (provider?.contextId ?? null),
+        // 按登记方（seat）认：插件是它的实例 id；宿主的根是空串，写「宿主」，core 的内置服务与宿主登记的服务都在这里
+        providedBy: provider ? provider.seat || t('host') : null,
       };
     });
     res.json({

@@ -13,7 +13,6 @@
 export default definePlugin({
   name: '@aalis/plugin-storage-local',
   subsystem: 'storage',
-  provides: [storage],
   uses: {
     provide,
     services,

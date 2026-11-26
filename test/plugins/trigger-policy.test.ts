@@ -178,7 +178,6 @@ async function setupPolicy(
   for (const [i, p] of personas.entries()) host.provide.use(persona, p, { entryId: `persona-${i}` });
   if (sessions) await app.plugins.register(sessionValuesPlugin(sessions), {});
   await app.plugins.register(triggerPolicyPlugin, config);
-  await app.plugins.idle();
   // 激活闸：required 依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   const state = app.plugins.getPlugin(triggerPolicyPlugin.name)?.state;
   if (state !== 'active') throw new Error(`trigger-policy 插件未激活（state=${state}）`);
@@ -401,7 +400,6 @@ describe('trigger-policy inbound:trigger（判定日志）', () => {
     const host = app.bind({ provide, hooks });
     host.provide.use(gateway, {} as never);
     await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 3 });
-    await app.plugins.idle();
     await runTriggerPhase(host.hooks.use, groupMsg('这是一段不该进日志的正文'));
     await runTriggerPhase(host.hooks.use, groupMsg('<at self id="bot">Aalis</at> 在吗'));
     await app.stop();

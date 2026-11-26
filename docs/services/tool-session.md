@@ -66,7 +66,6 @@ import { toSource } from '@aalis/schema-i18n';
 
 export default definePlugin({
   name: '@you/plugin-my-history',
-  provides: [sessionHistory],
   uses: { provide, sessionManager: optional(sessionManager) },
   apply({ provide, sessionManager }) {
     const svc: SessionHistoryService = {
@@ -92,7 +91,7 @@ export default definePlugin({
 ```
 
 要点：
-- **必须** `provides` / `uses` 双源与 `package.json` 的 `aalis.service.provides` 同步（[清单元数据](../concepts/manifest-metadata.md)）。
+- **必须** 让 `package.json` 的 `aalis.service` 与 `uses`、`provide.use` 实际发布的服务同步（[清单元数据](../concepts/manifest-metadata.md)）。
 - `getHistory` **必须调 `takeFrom`**，不自己判范围、不各写会话管理不在时的退路——否则读历史的工具绕过了取别的会话的规则。
 - 失败返回 `{ error }`，**不要** throw 到工具壳外。
 

@@ -61,7 +61,6 @@ describe('全局层', () => {
     apps.push(app);
     await registerHubs(app);
     await app.plugin(A.definition, { iterations: 7 });
-    await app.plugins.idle();
     expect(A.reader().get().iterations).toBe(7);
     expect(A.reader().get().persona).toBe('default');
   });
@@ -166,7 +165,6 @@ describe('fields() 校验声明', () => {
     });
     const { app } = await setup({});
     await app.plugin(bad.definition);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('zz-bad')?.state).toBe('error');
   });
 });

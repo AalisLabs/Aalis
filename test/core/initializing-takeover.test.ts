@@ -13,11 +13,12 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 激活没有时限，但可以被接手：
-// - apply 不返回的激活一直占着重算，排在它后面的插件不激活；core 不设时限。
-// - lifecycle.signal：在飞初始化在关闭计划冻完后立即 abort，其余在各自收尾段入口 abort；
+// 激活没有时限，但可以被拿下：
+// - apply 不返回的激活一直在初始化，只挡住必需它的插件，它的登记一直等到它被拿下；core 不设时限。
+// - lifecycle.signal：还在初始化的激活在关闭计划排定后立即 abort，其余在各自收尾段入口 abort；
 //   停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件，abort 后等它的 apply 落定，
 //   旧实例关完之前同一 id 不启动新实例。
 // 计时用真实定时器（标明的除外）；等待一律按条件轮询，不赌固定延时。
@@ -95,7 +96,7 @@ function world() {
 }
 
 describe('激活没有时限', () => {
-  it('apply 不返回、也不响应取消：排在后面的插件不激活；停用它之后后面的照常激活，停用本身等到 apply 落定才返回', async () => {
+  it('apply 不返回、也不响应取消：别的插件照常激活，它的登记一直等；停用它时登记返回，停用本身等到 apply 落定才返回', async () => {
     vi.useFakeTimers();
     try {
       const w = world();
@@ -103,11 +104,10 @@ describe('激活没有时限', () => {
       releases.push(gate.resolve);
       const applied: string[] = [];
       const settled: string[] = [];
-      const registered = w.app.pluginAll([
-        { definition: definePlugin({ name: 'stuck', apply: () => gate.promise }) },
-        { definition: definePlugin({ name: 'other', apply: () => void applied.push('other') }) },
-      ]);
-      void registered.then(() => void settled.push('register'));
+      const stuck = w.app.plugin(definePlugin({ name: 'stuck', apply: () => gate.promise }));
+      void stuck.then(() => void settled.push('register stuck'));
+      const other = w.app.plugin(definePlugin({ name: 'other', apply: () => void applied.push('other') }));
+      void other.then(() => void settled.push('register other'));
 
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect({
@@ -116,7 +116,7 @@ describe('激活没有时限', () => {
         stuck: w.status('stuck')?.state,
         other: w.status('other')?.state,
         warns: w.at('warn'),
-      }).toEqual({ settled: [], applied: [], stuck: 'activating', other: 'pending', warns: [] });
+      }).toEqual({ settled: ['register other'], applied: ['other'], stuck: 'activating', other: 'active', warns: [] });
 
       const disabled = w.app.plugins.disable('stuck');
       void disabled.then(() => void settled.push('disable'));
@@ -127,8 +127,14 @@ describe('激活没有时限', () => {
         stuck: w.status('stuck')?.state,
         other: w.status('other')?.state,
         warns: w.at('warn'),
-      }).toEqual({ settled: ['register'], applied: ['other'], stuck: 'disabled', other: 'active', warns: [] });
-      expect(await registered).toEqual([true, true]);
+      }).toEqual({
+        settled: ['register other', 'register stuck'],
+        applied: ['other'],
+        stuck: 'disabled',
+        other: 'active',
+        warns: [],
+      });
+      expect([await stuck, await other]).toEqual([true, true]);
 
       gate.resolve();
       expect(await disabled).toBe(true);
@@ -144,12 +150,10 @@ describe('lifecycle.signal 的时机', () => {
     const svc = defineService<object>('zz-signal-svc');
     const seen: string[] = [];
     let providerLife!: LifecycleCap;
-    let consumerLife!: LifecycleCap;
     await w.app.plugin(
       definePlugin({
         name: 'provider',
         uses: { provide, lifecycle },
-        provides: [svc],
         apply({ provide, lifecycle }) {
           providerLife = lifecycle.use;
           provide.use(svc, {});
@@ -162,7 +166,6 @@ describe('lifecycle.signal 的时机', () => {
         name: 'consumer',
         uses: { svc, lifecycle },
         apply({ lifecycle }) {
-          consumerLife = lifecycle.use;
           lifecycle.use.onDrain(
             () =>
               void seen.push(`consumer: 自己=${lifecycle.use.signal.aborted} 提供者=${providerLife.signal.aborted}`),
@@ -170,9 +173,9 @@ describe('lifecycle.signal 的时机', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     const stopping = w.app.stop();
-    expect(consumerLife.signal.aborted, '已激活的插件不在冻结时断').toBe(false);
+    // 停机计划在 stop() 的同步段里就开始执行；提供者的收尾排在消费者关完之后，此刻还没开始
+    expect(providerLife.signal.aborted, '已激活的插件不在计划排定时断').toBe(false);
     await stopping;
     expect(seen).toEqual(['consumer: 自己=true 提供者=false', 'provider: 自己=true']);
     const reason = providerLife.signal.reason as DOMException;
@@ -282,7 +285,6 @@ describe('旧实例关完之前不启动新实例', () => {
         },
       }),
     );
-    await w.app.plugins.idle();
     let bounced = false;
     const bouncing = Promise.all([w.app.plugins.bounce('slowstop'), w.app.plugins.bounce('slowstop')]);
     void bouncing.then(() => {
@@ -297,7 +299,7 @@ describe('旧实例关完之前不启动新实例', () => {
     });
     slowStop.resolve();
     expect(await within(bouncing, 2000, 'bounce')).toEqual([true, true]);
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect({ applies, state: w.status('slowstop')?.state }).toEqual({ applies: 2, state: 'active' });
   });
 
@@ -367,7 +369,6 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     const started = Date.now();
     expect(await w.app.plugins[action]('responsive')).toBe(true);
     await registering;
-    await w.app.plugins.idle();
     expect(Date.now() - started).toBeLessThan(1000);
     expect(w.at('error')).toEqual([]);
     if (action === 'disable') expect(w.status('responsive')?.state).toBe('disabled');
@@ -411,11 +412,10 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     });
     zombie.resolve();
     expect(await within(bouncing, 2000, 'bounce')).toBe(true);
-    await within(w.app.plugins.idle(), 2000, 'idle');
     expect({ applies, state: w.status('deaf')?.state }).toEqual({ applies: 2, state: 'active' });
   });
 
-  it('在飞激活被停机接手：flight 不陪着等 apply，stop 等到 apply 落定才返回', async () => {
+  it('还在初始化的激活被停机拿下：登记不陪着等 apply，stop 等到 apply 落定才返回', async () => {
     const w = world();
     const entered = deferred();
     const stopping: string[] = [];
@@ -442,7 +442,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     expect(stopping).toEqual(['根收尾']);
   });
 
-  it('apply 同步段里触发停机：登记初始化时即 abort，flight 不再等这次 apply', async () => {
+  it('apply 同步段里触发停机：登记初始化时即 abort，登记不再等这次 apply', async () => {
     const w = world();
     const entered = deferred();
     let stopping!: Promise<void>;
@@ -476,7 +476,6 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
       definePlugin({
         name: 'prov',
         uses: { provide, config, lifecycle },
-        provides: [svc],
         apply({ provide, config, lifecycle }) {
           const v = Number(config.use.v ?? 1);
           provide.use(svc, { v });
@@ -506,7 +505,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     await entered.promise;
     await w.app.plugins.updateConfig('prov', { v: 2 });
     await registering;
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
     expect(order, '下游还在用旧实例初始化，提供者不能先走').toEqual(['cons 初始化收场', 'prov#1 清理']);
     expect(seen).toEqual([1, 2]);
     expect(w.status('cons')?.state).toBe('active');
@@ -515,48 +514,45 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
   it.each([
     ['disable', 'pending'],
     ['bounce', 'active'],
-  ] as const)('先登记后初始化的在飞提供者被 %s 接手：同批依赖方等它关完再判定，最终 %s', async (action, final) => {
+  ] as const)('还在初始化的提供者被 %s 拿下、还没关完时登记的依赖方：不建在它上面，等它关完再判定，最终 %s', async (action, final) => {
     const w = world();
     const svc = defineService<{ ready: () => boolean }>('zz-letgo-provider');
     const entered = deferred();
     let applies = 0;
     const seen: boolean[] = [];
-    const registering = w.app.pluginAll([
-      {
-        definition: definePlugin({
-          name: 'prov',
-          uses: { provide, lifecycle },
-          provides: [svc],
-          async apply({ provide, lifecycle }) {
-            let ready = false;
-            provide.use(svc, { ready: () => ready });
-            if (++applies === 1) {
-              entered.resolve();
-              // 响应 abort，但收尾要一段时间：flight 已不再等它，服务仍在容器里
-              await new Promise(resolve =>
-                lifecycle.use.signal.addEventListener('abort', () => setTimeout(resolve, 50)),
-              );
-            }
-            ready = true;
-          },
-        }),
-      },
-      {
-        definition: definePlugin({
-          name: 'cons',
-          uses: { svc },
-          apply({ svc }) {
-            const ready = svc.use.ready();
-            seen.push(ready);
-            if (!ready) throw new Error('提供者尚未初始化');
-          },
-        }),
-      },
-    ]);
+    const registering = w.app.plugin(
+      definePlugin({
+        name: 'prov',
+        uses: { provide, lifecycle },
+        async apply({ provide, lifecycle }) {
+          let ready = false;
+          provide.use(svc, { ready: () => ready });
+          if (++applies === 1) {
+            entered.resolve();
+            // 响应 abort，但收尾要一段时间：已被拿下、还没关完，服务仍在容器里
+            await new Promise(resolve => lifecycle.use.signal.addEventListener('abort', () => setTimeout(resolve, 50)));
+          }
+          ready = true;
+        },
+      }),
+    );
     await entered.promise;
-    expect(await w.app.plugins[action]('prov')).toBe(true);
+    const acting = w.app.plugins[action]('prov');
+    const consuming = w.app.plugin(
+      definePlugin({
+        name: 'cons',
+        uses: { svc },
+        apply({ svc }) {
+          const ready = svc.use.ready();
+          seen.push(ready);
+          if (!ready) throw new Error('提供者尚未初始化');
+        },
+      }),
+    );
+    expect(await acting).toBe(true);
     await registering;
-    await w.app.plugins.idle();
+    await consuming;
+    await pluginsSettled(w.app);
     expect(seen, '依赖方不得激活到正在关闭、尚未初始化完的实例上').toEqual(final === 'active' ? [true] : []);
     expect(w.status('cons')?.state).toBe(final);
   });
@@ -564,62 +560,43 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
   it.each([
     ['disable', 'pending'],
     ['bounce', 'active'],
-  ] as const)('已激活的提供者被 %s、在 onDrain 里收尾时 flight 走到 pending 依赖方：等它关完再判定，最终 %s', async (action, final) => {
+  ] as const)('已激活的提供者被 %s、在 onDrain 里收尾时登记的依赖方：不建在它上面，等它关完再判定，最终 %s', async (action, final) => {
     const w = world();
     const svc = defineService<{ alive: () => boolean }>('zz-draining-provider');
-    const slowEntered = deferred();
-    const slowGate = deferred();
     const draining = deferred();
     const seen: boolean[] = [];
-    const registering = w.app.pluginAll([
-      {
-        definition: definePlugin({
-          name: 'prov',
-          uses: { provide, lifecycle },
-          provides: [svc],
-          apply({ provide, lifecycle }) {
-            let alive = true;
-            provide.use(svc, { alive: () => alive });
-            lifecycle.use.onDrain(async () => {
-              alive = false;
-              draining.resolve();
-              await sleep(80);
-            });
-          },
-        }),
-      },
-      // 无关的慢插件占着 flight：prov 进关闭计划时，排在后面的 cons 还没轮到
-      {
-        definition: definePlugin({
-          name: 'slow',
-          async apply() {
-            slowEntered.resolve();
-            await slowGate.promise;
-          },
-        }),
-      },
-      {
-        definition: definePlugin({
-          name: 'cons',
-          uses: { svc },
-          apply({ svc }) {
-            const alive = svc.use.alive();
-            seen.push(alive);
-            if (!alive) throw new Error('提供者正在关闭');
-          },
-        }),
-      },
-    ]);
-    await slowEntered.promise;
-    expect(w.status('prov')?.state).toBe('active');
-    expect(w.status('cons')?.state).toBe('pending');
+    await w.app.plugin(
+      definePlugin({
+        name: 'prov',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          let alive = true;
+          provide.use(svc, { alive: () => alive });
+          lifecycle.use.onDrain(async () => {
+            alive = false;
+            draining.resolve();
+            await sleep(80);
+          });
+        },
+      }),
+    );
     const acting = w.app.plugins[action]('prov');
-    // prov 已不在初始化，正在 onDrain 里收尾，服务仍在容器里；这时放开 flight
+    // prov 已不在初始化，正在 onDrain 里收尾，服务仍在容器里
     await draining.promise;
-    slowGate.resolve();
+    const consuming = w.app.plugin(
+      definePlugin({
+        name: 'cons',
+        uses: { svc },
+        apply({ svc }) {
+          const alive = svc.use.alive();
+          seen.push(alive);
+          if (!alive) throw new Error('提供者正在关闭');
+        },
+      }),
+    );
     expect(await acting).toBe(true);
-    await registering;
-    await w.app.plugins.idle();
+    await consuming;
+    await pluginsSettled(w.app);
     expect(seen, '依赖方不得激活到已进关闭计划的实例上').toEqual(final === 'active' ? [true] : []);
     expect(w.status('cons')?.state).toBe(final);
   });

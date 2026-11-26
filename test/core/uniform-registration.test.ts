@@ -57,7 +57,6 @@ describe('内置服务与第三方同一种登记', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('lookup')?.state).toBe('active');
     expect(ownId).toBe('lookup');
     expect(String(unknown)).toContain('内置服务 "logger" 收到的身份不属于任何在册的激活');
@@ -75,7 +74,6 @@ describe('内置服务与第三方同一种登记', () => {
         },
       }),
     );
-    await app.plugins.idle();
     const host = app.bind({ services });
     expect(host.services.use.inspect(S)).toEqual([expect.objectContaining({ contextId: 'p' })]);
     await app.plugins.unload('p');
@@ -104,7 +102,6 @@ describe('原语登记按身份整体切断，不逐条记清理链', () => {
         },
       }),
     );
-    await app.plugins.idle();
     await app.plugins.unload('cut');
     expect(seen).toEqual(['follow-cleanup mine=gone', 'onDispose mine=gone']);
   });
@@ -125,7 +122,6 @@ describe('原语登记按身份整体切断，不逐条记清理链', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(host.services.use.get(S)).toEqual({ v: 1 });
     gone.length = 0;
     off();

@@ -138,7 +138,6 @@ export function createMockLLMPlugin(options: MockLLMOptions = {}) {
   const service = new MockLLMService(options);
   return definePlugin({
     name: '@aalis/test-fixture-mock-llm',
-    provides: [llm],
     uses: { provide, events },
     apply({ provide, events }) {
       // 能力挂在 handle 自身的 `capabilities` 字段上，不是 provide 的选项

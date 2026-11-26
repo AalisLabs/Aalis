@@ -51,7 +51,6 @@ async function boot(): Promise<Harness> {
           },
         }),
       );
-      await app.plugins.idle();
       // 停在 pending 的探针一条贡献都没登记，组装断言会退化成「什么都没发生」的假绿
       expect(app.plugins.getPlugin(pluginName)?.state, `${pluginName} 未激活`).toBe('active');
     },

@@ -9,6 +9,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 包管理的装卸与更新结果：message 与 conflicts 可以是文字对象，WebUI 的市场接口按全局层的语言渲染（en 拿英文，zh-CN
@@ -52,7 +53,7 @@ async function setup(service: PackageManagerService = fake) {
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
   await app.plugin(i18nPlugin);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   await waitListening(port);
   const post = async (path: string, body: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/marketplace/${path}`, {
@@ -109,8 +110,8 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       loaded: () => false,
       isPluginRegistered: () => false,
       pluginStatus: () => [],
-      availableServices: () => [],
-      idle: async () => {},
+      services: { names: () => [], inspect: () => [] },
+      declaredProvides: () => [],
       unloadPlugin: async () => {},
       recoveryChannelProviders: () => [],
       cleanupConfig: async () => {},
@@ -208,11 +209,12 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       },
       {
         pluginStatus: () => [
-          { name: '@zz/p', instanceId: '@zz/p', state: 'active', provides: ['zz-svc'], uses: [] },
+          { name: '@zz/p', instanceId: '@zz/p', state: 'active', uses: [] },
           { name: '@zz/x', instanceId: '@zz/x', state: 'active', uses: [required] },
           { name: '@zz/y', instanceId: '@zz/y', state: 'active', uses: [required] },
         ],
-        availableServices: () => ['zz-svc'],
+        // @zz/p 登记着 zz-svc
+        services: { names: () => ['zz-svc'], inspect: () => [{ seat: '@zz/p' }] },
       },
     );
     const { post, setLanguage } = await setup(service);

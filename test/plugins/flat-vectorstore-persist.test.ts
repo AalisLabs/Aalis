@@ -7,6 +7,7 @@ import { type StorageRootInfo, type StorageService, storage } from '../../packag
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, type BoundOf, definePlugin, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import vectorstoreFlat, { FlatVectorStore } from '../../packages/plugin-vectorstore-flat/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // flat 向量库的两处落地问题：
@@ -74,7 +75,6 @@ describe('plugin-vectorstore-flat 落盘与损坏容错（真 fs）', () => {
 
   async function loadFlat(): Promise<VectorStoreService> {
     await app.plugin(vectorstoreFlat, { path: 'ws:/vectorstore' });
-    await app.plugins.idle();
     const store = host.services.use.get(vectorstore);
     if (!store) throw new Error('vectorstore 服务未就绪');
     return store;
@@ -179,7 +179,6 @@ describe('plugin-vectorstore-flat 的 storage 依赖（拓扑序）', () => {
     const state = { closed: false };
     const storagePlugin = definePlugin({
       name: 'test-storage-provider',
-      provides: [storage],
       uses: { provide, lifecycle },
       apply(caps) {
         caps.provide.use(
@@ -198,7 +197,7 @@ describe('plugin-vectorstore-flat 的 storage 依赖（拓扑序）', () => {
     expect(host.services.use.get(vectorstore), 'storage 缺位时 flat 不该激活').toBeUndefined();
 
     await app.plugins.register(storagePlugin);
-    await app.plugins.idle();
+    await pluginsSettled(app);
 
     const store = host.services.use.get(vectorstore);
     expect(store, 'storage 就绪后 flat 应被激活').toBeDefined();

@@ -36,7 +36,6 @@ async function framesAroundKey(
   provideEvents(app);
   try {
     await app.plugin(cliPlugin, { startupView });
-    await app.plugins.idle();
     // 激活闸会让缺依赖的插件停在 pending 而不报错：不核一下，下面的帧断言会在
     // 「TUI 根本没有启动」上变成对空帧的比对。
     const state = app.plugins.getPlugin(cliPlugin.name)?.state;

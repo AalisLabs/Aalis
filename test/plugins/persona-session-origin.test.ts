@@ -92,7 +92,6 @@ describe('persona 会话环境按出生平台', () => {
     );
     if (withSessionManager) await app.plugin(sessionManagerPlugin);
     await app.plugin(personaPlugin, { timeInjection: false });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');
     const found = host.services.use.get(persona);
     if (!found) throw new Error('persona 服务未就绪');

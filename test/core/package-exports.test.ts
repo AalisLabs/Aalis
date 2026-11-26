@@ -182,7 +182,7 @@ describe('exports 下包根类型面可命名', () => {
   it('公开签名引用的具名类型都从包根导出', () => {
     const { unnamed, reached } = walkPublicTypes(distDir);
     // 三处各代表一种位置：函数返回值、接口方法的回调返回值、类方法参数
-    expect([...reached]).toEqual(expect.arrayContaining(['OptionalUse', 'FollowCleanup', 'PluginRegistration']));
+    expect([...reached]).toEqual(expect.arrayContaining(['OptionalUse', 'FollowCleanup', 'LogEntry']));
     expect(unnamed, '这些类型出现在公开签名里却只能经 dist 深路径命名，须从 packages/core/src/index.ts 导出').toEqual(
       [],
     );
@@ -210,13 +210,13 @@ describe('exports 下包根类型面可命名', () => {
     );
     writeFileSync(
       join(consumer, 'src', 'index.ts'),
-      `import { type App, definePlugin, defineService, optional, type ServiceSelection } from '@aalis/core';
+      `import { definePlugin, defineService, type LogHub, optional, type ServiceSelection } from '@aalis/core';
 const dep = defineService<{ ping(): void }>('probe-dep');
 declare const ref: ServiceSelection<number>;
-declare const app: App;
+declare const hub: LogHub;
 export default definePlugin({ name: 'probe', uses: { dep: optional(dep) }, apply() {} });
 export const follow = ref.follow;
-export const pluginAll = app.pluginAll;
+export const push = hub.push;
 `,
     );
     const res = spawnSync(TSC, ['-p', consumer, '--pretty', 'false'], { encoding: 'utf-8' });

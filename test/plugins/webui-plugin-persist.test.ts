@@ -7,7 +7,6 @@ import {
   config,
   definePlugin,
   defineService,
-  lifecycle,
   optional,
   type PluginDefinition,
   type PluginManagerService,
@@ -22,6 +21,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理动作只改运行态；WebUI 的启停与改配置路由在动作成功后自己写配置文档并落盘。
 // 这里用真实 App 与真实路由：按落盘的文档重建 App，状态要与重启前一致。
@@ -49,11 +49,18 @@ const target = definePlugin({
  * `failSave`：落盘一律写入失败（权限、磁盘写满等，文件不变）。两个故障开关经返回的 `faults` 可中途改。
  * `faults.unload` 设为一个错误时，路由拿到的 unload 以它拒绝（内核的 unload 实际几乎不抛）；
  * `faults.unloadedElsewhere` 为 true 时，路由调 unload 之前实例已被别处卸掉（内核这次返回 false）。
+ * `faults.afterUnload` 设了时，路由拿到的 unload 在内核卸载返回之后先等它落定再返回：实例已离开注册表、路由还没收尾。
  * 返回的 `external(next)` 模拟配置文件被外部改成 `next`（provider 的 watch 回调），装了热重载才有反应。
  */
 function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = false, failSave = false } = {}) {
   const saved: AalisConfig[] = [];
-  const faults: { rejectSave: boolean; failSave: boolean; unload?: Error; unloadedElsewhere?: boolean } = {
+  const faults: {
+    rejectSave: boolean;
+    failSave: boolean;
+    unload?: Error;
+    unloadedElsewhere?: boolean;
+    afterUnload?: () => Promise<void>;
+  } = {
     rejectSave,
     failSave,
   };
@@ -104,6 +111,16 @@ function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = f
               },
             });
           }
+          const after = faults.afterUnload;
+          if (after) {
+            return Object.assign(Object.create(pm), {
+              unload: async (id: string) => {
+                const unloaded = await pm.unload(id);
+                await after();
+                return unloaded;
+              },
+            });
+          }
           return pm;
         },
       };
@@ -132,14 +149,13 @@ function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = f
     faults,
     external: (next: AalisConfig) => onExternal?.(next),
     async boot(...definitions: PluginDefinition[]) {
-      await app.pluginAll(
-        [panel, ...definitions].map(definition => ({
-          definition,
-          config: store.getPluginConfig(definition.name),
-          disabled: store.isPluginDisabled(definition.name),
-        })),
+      await Promise.all(
+        [panel, ...definitions].map(definition =>
+          app.plugin(definition, store.getPluginConfig(definition.name), undefined, {
+            disabled: store.isPluginDisabled(definition.name),
+          }),
+        ),
       );
-      await app.plugins.idle();
     },
     enable: (name: string) => call('POST /api/plugins/:name/enable', { name }),
     disable: (name: string) => call('POST /api/plugins/:name/disable', { name }),
@@ -165,7 +181,6 @@ async function restartFrom(saved: AalisConfig[], definition: PluginDefinition) {
   const { app, store } = hostedApp(structuredClone(snapshot), { logger: silent });
   apps.push(app);
   await registerFromDoc(app, store, definition);
-  await app.plugins.idle();
   return app.plugins.getPlugin(definition.name);
 }
 
@@ -181,13 +196,11 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect((await restartFrom(w.saved, target))?.state).toBe('disabled');
 
     expect((await w.enable('target')).status).toBe(200);
-    await w.app.plugins.idle();
     expect(w.store.isPluginDisabled('target')).toBe(false);
     expect(w.saved).toHaveLength(2);
     expect((await restartFrom(w.saved, target))?.state).toBe('active');
 
     expect((await w.put('target', { v: 5 })).status).toBe(200);
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('target')?.config).toEqual({ v: 5 });
     expect(w.store.getPluginConfig('target')).toEqual({ v: 5 });
     expect(w.saved).toHaveLength(3);
@@ -223,7 +236,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect((await restartFrom(w.saved, target))?.config).toEqual({ v: 9 });
 
     expect((await w.enable('target')).status).toBe(200);
-    await w.app.plugins.idle();
     expect(applied, '启用后按新配置激活').toEqual([1, 9]);
   });
 
@@ -340,10 +352,10 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
   const needy = definePlugin({ name: 'needy', uses: { s: defineService<object>('zz-absent') }, apply() {} });
 
   /**
-   * 先让一次重算停在 apply 里，再发请求：管理动作只排队、立即返回。让出一段时间确认回执还没到（路由在等重算落定），
-   * 再放行重算、取回执
+   * 先让另一个插件停在 apply 里，再发请求：管理动作只等它自己这一件，回执不等那个插件。等了的话 5 秒后放行它，
+   * 回执到时它就不在 activating。回执不等它时用不到这个时限，留得宽是为了机器忙时请求本身的耗时不会先到
    */
-  async function replyDuringFlight(
+  async function replyWhileOtherInitializing(
     app: App,
     holder: string,
     request: () => Promise<{ status: number; body?: unknown }>,
@@ -361,31 +373,27 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       {},
     );
     await entered.promise;
-    let replied = false;
-    const replying = request();
-    const mark = () => {
-      replied = true;
-    };
-    replying.then(mark, mark);
+    const timer = setTimeout(() => gate.resolve(), 5000);
     try {
-      await new Promise(r => setTimeout(r, 20));
-      expect(replied, '重算还在飞：回执要等它落定').toBe(false);
+      const reply = await request();
+      expect(app.plugins.getPlugin(holder)?.state, '回执不等别的插件').toBe('activating');
+      return reply;
     } finally {
+      clearTimeout(timer);
       gate.resolve();
       await registering;
     }
-    return replying;
   }
 
-  it('启用、改配置、建实例撞上在飞的重算：等它落定再读状态，报出之后的激活失败', async () => {
+  it('启用、改配置、建实例时另有插件在初始化：回执不等它，按这一条自己的初始化落定后的状态报出激活失败', async () => {
     const w = world({ logLevel: 'error', plugins: { keyed: {} }, disabledPlugins: ['keyed'] });
     await w.boot(keyed, fragile);
 
-    expect(await replyDuringFlight(w.app, 'zz-hold-enable', () => w.enable('keyed'))).toEqual({
+    expect(await replyWhileOtherInitializing(w.app, 'zz-hold-enable', () => w.enable('keyed'))).toEqual({
       status: 200,
       body: { ok: true, message: '插件 keyed 激活失败，已转为 error 态（需要配置 apiKey）；配置文件已记为启用' },
     });
-    expect(await replyDuringFlight(w.app, 'zz-hold-put', () => w.put('keyed', { apiKey: '' }))).toEqual({
+    expect(await replyWhileOtherInitializing(w.app, 'zz-hold-put', () => w.put('keyed', { apiKey: '' }))).toEqual({
       status: 200,
       body: {
         ok: true,
@@ -395,7 +403,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       },
     });
     expect(
-      await replyDuringFlight(w.app, 'zz-hold-create', () => w.createInstance('fragile', 'x', { bad: true })),
+      await replyWhileOtherInitializing(w.app, 'zz-hold-create', () => w.createInstance('fragile', 'x', { bad: true })),
     ).toEqual({
       status: 200,
       body: {
@@ -463,7 +471,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       message: '已创建实例 multi:x；配置文件的 disabledPlugins 里有它，已按禁用态登记，启用后激活',
       ignored: [],
     });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('multi:x')?.state, '残留的禁用标记要随登记生效').toBe('disabled');
     expect(w.store.getPluginConfig('multi:x')).toEqual({ v: 3 });
     expect(w.saved).toHaveLength(1);
@@ -488,7 +495,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
 
     const recreated = await w.createInstance('multi', 'x', { v: 4 });
     expect(recreated.body).toMatchObject({ ok: true, instanceId: 'multi:x' });
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('multi:x')?.state).toBe('active');
   });
 
@@ -522,10 +528,8 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expectApplied(await w.disable('target'), '重启时以文件内容为准');
     expect(w.app.plugins.getPlugin('target')?.state).toBe('disabled');
     expectApplied(await w.enable('target'), '重启时以文件内容为准');
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('target')?.state).toBe('active');
     expectApplied(await w.put('target', { v: 5 }), '按文件内容重载');
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('target')?.config).toEqual({ v: 5 });
     expectApplied(await w.createInstance('multi', 'x', { v: 3 }), '按文件内容重载');
     expect(w.app.plugins.getPlugin('multi:x')).toBeDefined();
@@ -546,10 +550,8 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expectKept(await w.disable('target'));
     expect(w.store.isPluginDisabled('target')).toBe(true);
     expectKept(await w.enable('target'));
-    await w.app.plugins.idle();
     expect(w.store.isPluginDisabled('target')).toBe(false);
     expectKept(await w.put('target', { v: 5 }));
-    await w.app.plugins.idle();
     expect(w.app.plugins.getPlugin('target')?.config).toEqual({ v: 5 });
     expect(w.store.getPluginConfig('target'), '文档保留这次改动').toEqual({ v: 5 });
     expectKept(await w.createInstance('multi', 'x', { v: 3 }));
@@ -628,41 +630,11 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     }
   });
 
-  it('删实例收尾的重算期间外部改了配置文件：热重载不会把它按旧文件重新登记成文件里没有的在跑实例', async () => {
-    // 被删的 slow-close:x 清理慢一拍，其间登记的 late 要等删除收尾的那次重算才激活；让它的 apply 一直阻塞，
-    // 热重载就能落进这段重算（没有真实的异步工作时窗口只有微任务长）
-    const initial: Partial<AalisConfig> = {
-      logLevel: 'error',
-      plugins: { 'slow-close': { who: 'main' }, 'slow-close:x': { who: 'x' } },
-    };
+  it('删实例时实例已离开注册表、路由还没收尾，外部改了配置文件：热重载不会把它按旧文件重新登记成文件里没有的在跑实例', async () => {
+    const initial: Partial<AalisConfig> = { logLevel: 'error', plugins: { 'multi:x': { v: 3 } } };
     const w = world(initial);
-    const closing = deferred();
-    const closed = deferred();
-    const slowClose = definePlugin({
-      name: 'slow-close',
-      reusable: true,
-      configSchema: { who: { type: 'string', label: 'W', default: '' } },
-      uses: { config, lifecycle },
-      apply(caps) {
-        if (caps.config.use.who !== 'x') return;
-        caps.lifecycle.use.onDispose(async () => {
-          closing.resolve();
-          await closed.promise;
-        });
-      },
-    });
-    const entered = deferred();
-    const release = deferred();
-    const late = definePlugin({
-      name: 'late',
-      async apply() {
-        entered.resolve();
-        await release.promise;
-      },
-    });
-    await w.boot(slowClose);
-    await registerFromDoc(w.app, w.store, slowClose, 'slow-close:x');
-    await w.app.plugins.idle();
+    await w.boot(multi);
+    await registerFromDoc(w.app, w.store, multi, 'multi:x');
     const discovery = createPluginDiscovery(w.app, { discover: async () => [], load: async () => null }, w.store);
     const reloaded = deferred();
     installConfigHotReload(w.app, w.store, {
@@ -671,26 +643,29 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
         reloaded.resolve();
       },
     });
+    // 内核的卸载返回之后先停住，热重载落进这一段（不停的话这一段只有微任务长）
+    const unloaded = deferred();
+    const release = deferred();
+    w.faults.afterUnload = async () => {
+      unloaded.resolve();
+      await release.promise;
+    };
 
-    const deleting = w.deleteInstance('slow-close:x');
-    await closing.promise;
-    const registering = registerFromDoc(w.app, w.store, late);
-    closed.resolve();
-    await entered.promise;
-    expect(w.app.plugins.getPlugin('slow-close:x'), '前提：已离开注册表、重算仍在途').toBeUndefined();
+    const deleting = w.deleteInstance('multi:x');
+    await unloaded.promise;
+    expect(w.app.plugins.getPlugin('multi:x'), '前提：已离开注册表、路由还没收尾').toBeUndefined();
     // 外部改了配置文件的别处：盘上是最后一次落盘的内容（从没落过盘就是初始内容）
     w.external({ ...structuredClone((w.saved.at(-1) ?? initial) as AalisConfig), logLevel: 'warn' });
+    await reloaded.promise;
     release.resolve();
     expect((await deleting).status).toBe(200);
-    await registering;
-    await reloaded.promise;
-    await w.app.plugins.idle();
+    await pluginsSettled(w.app);
 
     expect(w.store.get('logLevel'), '前提：热重载已按外部改动换了文档').toBe('warn');
     expect({
-      registered: w.app.plugins.getPlugin('slow-close:x') !== undefined,
-      inDoc: Object.hasOwn(w.store.getAll().plugins, 'slow-close:x'),
-      inFile: Object.hasOwn(w.saved.at(-1)?.plugins ?? {}, 'slow-close:x'),
+      registered: w.app.plugins.getPlugin('multi:x') !== undefined,
+      inDoc: Object.hasOwn(w.store.getAll().plugins, 'multi:x'),
+      inFile: Object.hasOwn(w.saved.at(-1)?.plugins ?? {}, 'multi:x'),
     }).toEqual({ registered: false, inDoc: false, inFile: false });
   });
 
@@ -707,7 +682,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     await w.boot(counted);
 
     expect((await w.put('target', { v: 5 })).status).toBe(500);
-    await w.app.plugins.idle();
     expect(applies).toBe(2);
     expect(w.saved).toHaveLength(0);
 
@@ -721,7 +695,6 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
       ignored: [],
       removed: [],
     });
-    await w.app.plugins.idle();
     expect(applies, '配置没变，不该再重建').toBe(2);
     expect(w.saved, '这次必须补写进文件，否则重启就丢').toHaveLength(1);
     expect((await restartFrom(w.saved, target))?.config).toEqual({ v: 5 });

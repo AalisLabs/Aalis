@@ -31,6 +31,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 会话媒体的目录约定（api-media 的 session-media）：写入方各用自己的子目录 `data:/<种类目录>/<会话目录>/<写入方>/`，
@@ -134,17 +135,16 @@ describe('onebot 入站附件落进自己的子目录', () => {
     host.provide.use(processService, {} as never);
     const inbound: IncomingMessage[] = [];
     host.events.use.on('inbound:message', (msg: IncomingMessage) => void inbound.push(msg));
-    await app.pluginAll([
-      { definition: storageLocalPlugin, config: {} },
-      { definition: memoryInMemory },
-      { definition: messageArchivePlugin, config: { debugLogs: false } },
-      { definition: sessionManagerPlugin },
-      {
-        definition: onebotPlugin,
-        config: { connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }] },
-      },
+    await Promise.all([
+      app.plugin(storageLocalPlugin, {}),
+      app.plugin(memoryInMemory),
+      app.plugin(messageArchivePlugin, { debugLogs: false }),
+      app.plugin(sessionManagerPlugin),
+      app.plugin(onebotPlugin, {
+        connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
+      }),
     ]);
-    await app.plugins.idle();
+    await pluginsSettled(app);
     const inactive = app.plugins
       .getStatus()
       .filter(p => p.state !== 'active')
@@ -230,7 +230,6 @@ describe('/clear 的附件清理归写入方', () => {
     await app.plugin(onebotPlugin, { connections: [] }, `${onebotPlugin.name}:b`);
     await app.plugin(mediaPlugin, {});
     await app.plugin(drawPlugin, {});
-    await app.plugins.idle();
     const inactive = app.plugins
       .getStatus()
       .filter(p => p.state !== 'active')

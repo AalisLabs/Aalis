@@ -58,7 +58,6 @@ describe('plugin-mcp-client 连不上时发提示', () => {
     app.bind({ provide }).provide.use(webuiServer, host.service);
 
     await app.plugin(mcpClient, { servers: [server('flaky', BROKEN), server('steady', DOUBLE)] });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(mcpClient.name)?.state).toBe('active');
     const [notice] = host.notices();
     expect(toSource(host.notices())).toEqual([
@@ -82,7 +81,6 @@ describe('plugin-mcp-client 连不上时发提示', () => {
     expect(names()).not.toContain('mcp_flaky_echo');
 
     await app.plugins.updateConfig(mcpClient.name, { servers: [server('flaky', DOUBLE), server('steady', DOUBLE)] });
-    await app.plugins.idle();
     expect(host.notices()).toEqual([]);
     expect(names()).toEqual(expect.arrayContaining(['mcp_flaky_echo', 'mcp_steady_echo']));
     expect(errors).toHaveLength(1);

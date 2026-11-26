@@ -74,7 +74,6 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   provideEvents(app);
   const host = bindHost(app);
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('no memory');
   const mem = app.bind({ services }).services.use.get(memory)!;
   const store = new RelationStore(mem);
@@ -273,7 +272,6 @@ describe('plugin-user-relation: extractor', () => {
     const app = new App({ logLevel: 'error' });
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
-    await app.plugins.idle();
     if (!host.memory.present) throw new Error('no memory');
     const mem = app.bind({ services }).services.use.get(memory)!;
     const service = new RelationService(new RelationStore(mem));
@@ -754,7 +752,6 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
     provideEvents(app);
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
-    await app.plugins.idle();
     const mem = app.bind({ services }).services.use.get(memory)!;
     const service = new RelationService(new RelationStore(mem));
     const calls: ChatModelRequest[] = [];
@@ -799,7 +796,6 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     provideEvents(app);
     const host = bindHost(app);
     await app.plugins.register(memoryInMemory, {});
-    await app.plugins.idle();
     const mem = app.bind({ services }).services.use.get(memory)!;
     const store = new RelationStore(mem);
     const service = new RelationService(store, undefined, undefined, host.lifecycle.use.signal);
@@ -868,7 +864,6 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
   /** 再挂上消息归档：输入经它落库，与生产同一形态（入站的 source 记进元数据，落库之后发 inbound:message:archived） */
   async function withArchive(app: App) {
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    await app.plugins.idle();
     return app.bind({ messageArchive }).messageArchive.use;
   }
 

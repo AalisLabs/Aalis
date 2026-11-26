@@ -18,7 +18,7 @@ pnpm add @aalis/plugin-image-sender
 
 `definePlugin` 默认导出：
 
-- provides：无
+- 提供：无
 - uses：`events`、`logger`；可选 `tools`、`hooks`、`storage`、`media`、`memory`、`sessionManager`（`session-manager`）、`authority`
 
 ## 文档

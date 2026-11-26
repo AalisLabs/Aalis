@@ -57,7 +57,6 @@ async function start(config: Record<string, unknown>) {
   provideEvents(app);
   apps.push(app);
   await app.plugin(llmOpenai, config);
-  await app.plugins.idle();
   const model = (): LLMModel => {
     const found = app.bind({ services }).services.use.all(llm)[0]?.instance;
     if (!found) throw new Error(`未登记模型：${app.plugins.getPlugin(llmOpenai.name)?.error}`);

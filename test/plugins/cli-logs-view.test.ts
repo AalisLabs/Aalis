@@ -44,7 +44,6 @@ async function setup(early: (probe: DefaultLogger) => void) {
   cleanups.push(() => app.stop());
   provideHostLogs(app, { hub, file });
   await app.plugin(cliPlugin, { startupView: 'logs' });
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(cliPlugin.name)?.state).toBe('active');
   const lastFrame = () => {
     const all = writes.join('');
@@ -54,7 +53,7 @@ async function setup(early: (probe: DefaultLogger) => void) {
 }
 
 describe('plugin-cli 日志页', () => {
-  it('没有文件日志历史：同一轮里排在后面的插件激活时记的日志也在日志页', async () => {
+  it('没有文件日志历史：终端界面初始化完、接管终端之前，别的插件初始化时记的日志也在日志页', async () => {
     cleanups.push(fakeTty(20, 100).restore);
     const writes: string[] = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
@@ -66,18 +65,22 @@ describe('plugin-cli 日志页', () => {
     provideEvents(app);
     cleanups.push(() => app.stop());
     provideHostLogs(app, { hub });
+    const cli = app.plugin(cliPlugin, { startupView: 'logs' });
     const later = definePlugin({
       name: 'zz-later',
       uses: { logger },
-      apply: ({ logger }) => void logger.use.error('排在后面的插件激活时的一条'),
+      async apply({ logger }) {
+        // 终端界面的 apply 已返回、开始收日志；本插件还在初始化，终端还没接管
+        await cli;
+        logger.use.error('接管终端之前别的插件记的一条');
+      },
     });
-    await app.pluginAll([{ definition: cliPlugin, config: { startupView: 'logs' } }, { definition: later }]);
-    await app.plugins.idle();
+    await Promise.all([cli, app.plugin(later)]);
     const lastFrame = () => {
       const all = writes.join('');
       return all.slice(all.lastIndexOf(FRAME_SPLIT)).replace(ANSI_RE, '');
     };
-    await vi.waitFor(() => expect(lastFrame()).toContain('排在后面的插件激活时的一条'));
+    await vi.waitFor(() => expect(lastFrame()).toContain('接管终端之前别的插件记的一条'));
   });
 
   it('显示补发的历史与之后的实时日志', async () => {

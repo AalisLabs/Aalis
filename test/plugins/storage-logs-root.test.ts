@@ -52,7 +52,6 @@ describe('storage-local 日志根 logs', () => {
         { name: 'logs', path: 'data', kind: 'logs', readable: true, writable: false },
       ],
     });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(storageLocal.name)?.state).toBe('active');
     const storage = app.bind({ storage: storageService }).storage.use;
     expect(new TextDecoder().decode((await storage.readFile('logs:/latest.log')) as Uint8Array)).toBe('current\n');

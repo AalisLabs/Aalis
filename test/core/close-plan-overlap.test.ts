@@ -44,13 +44,11 @@ describe('交叠的关闭计划', () => {
     // alt 与 c 都提供 sm，p 选中位次在前的 alt（cpo-alt 排在 cpo-c 前面）；c 只是没被选中的后备，但它对外提供 sm 让 p 的计划里多出一条连到 c 的边
     const alt = definePlugin({
       name: 'cpo-alt',
-      provides: [sm],
       uses: { provide },
       apply: ({ provide }) => void provide.use(sm, { from: 'alt' }),
     });
     const p = definePlugin({
       name: 'cpo-p',
-      provides: [sn],
       uses: { provide, lifecycle, sm },
       apply({ provide, lifecycle }) {
         provide.use(sn, { from: 'p' });
@@ -59,7 +57,6 @@ describe('交叠的关闭计划', () => {
     });
     const c = definePlugin({
       name: 'cpo-c',
-      provides: [sm, sk],
       uses: { provide, lifecycle, sn },
       apply({ provide, lifecycle, sn }) {
         provide.use(sm, { from: 'c' });
@@ -85,8 +82,7 @@ describe('交叠的关闭计划', () => {
           return dGate.promise;
         }),
     });
-    await app.pluginAll([alt, p, c, d].map(definition => ({ definition })));
-    await app.plugins.idle();
+    await Promise.all([alt, p, c, d].map(definition => app.plugin(definition)));
     expect(app.plugins.getStatus().map(s => s.state)).toEqual(['active', 'active', 'active', 'active']);
     cycles.length = 0;
 
@@ -109,13 +105,11 @@ describe('交叠的关闭计划', () => {
     const kGate = deferred();
     const alt = definePlugin({
       name: 'cpo-alt',
-      provides: [sk],
       uses: { provide },
       apply: ({ provide }) => void provide.use(sk, { from: 'alt' }),
     });
     const m = definePlugin({
       name: 'cpo-m',
-      provides: [sm],
       uses: { provide, lifecycle, sk: optional(sk) },
       apply({ provide, lifecycle }) {
         provide.use(sm, { from: 'm' });
@@ -124,7 +118,6 @@ describe('交叠的关闭计划', () => {
     });
     const k = definePlugin({
       name: 'cpo-k',
-      provides: [sk],
       uses: { provide, lifecycle, sm: optional(sm) },
       apply({ provide, lifecycle, sm }) {
         provide.use(sk, { from: 'k' });
@@ -135,8 +128,7 @@ describe('交叠的关闭计划', () => {
         });
       },
     });
-    await app.pluginAll([alt, m, k].map(definition => ({ definition })));
-    await app.plugins.idle();
+    await Promise.all([alt, m, k].map(definition => app.plugin(definition)));
     expect(app.plugins.getStatus().map(s => s.state)).toEqual(['active', 'active', 'active']);
     cycles.length = 0;
 
@@ -156,7 +148,6 @@ describe('交叠的关闭计划', () => {
     const sy = defineService<object>('cpo-w-sy');
     const x = definePlugin({
       name: 'cpo-w-x',
-      provides: [sx],
       uses: { provide, lifecycle },
       apply({ provide, lifecycle }) {
         provide.use(sx, {});
@@ -166,7 +157,6 @@ describe('交叠的关闭计划', () => {
     // y 用着 x 的服务，随 x 一起卸载；它自己的服务只有 a 在用
     const y = definePlugin({
       name: 'cpo-w-y',
-      provides: [sy],
       uses: { provide, lifecycle, sx },
       apply({ provide, lifecycle }) {
         provide.use(sy, {});
@@ -188,8 +178,7 @@ describe('交叠的关闭计划', () => {
           }),
       });
     const plugins = [x, y, waiting('a', { lifecycle, sx, sy }), waiting('b', { lifecycle, sx })];
-    await app.pluginAll(plugins.map(definition => ({ definition })));
-    await app.plugins.idle();
+    await Promise.all(plugins.map(definition => app.plugin(definition)));
     const unloads = [app.plugins.unload('cpo-w-a'), app.plugins.unload('cpo-w-b')];
     await Promise.all([started.a.promise, started.b.promise]);
     unloads.push(app.plugins.unload('cpo-w-x'));
@@ -203,15 +192,13 @@ describe('交叠的关闭计划', () => {
     expect(trace).toEqual(['a 收尾完', 'y 收尾', 'b 收尾完', 'x 收尾']);
   });
 
-  it('两个管理动作的批里记着同一个激活：先返回的清掉引用、新实例起来之后，后返回的不动新实例', async () => {
+  it('同一次激活被两个管理动作的批拿下：只关一次、关完起一次新实例，另一批做完时不动它', async () => {
     const { app, trace } = world();
     const sv = defineService<{ from: string }>('cpo-twice-sv');
-    const gates = { c: deferred(), p: deferred(), z: deferred() };
-    const entered = deferred();
+    const gates = { c: deferred(), p: deferred() };
     let generation = 0;
     const p = definePlugin({
       name: 'cpo-twice-p',
-      provides: [sv],
       uses: { provide, lifecycle },
       apply({ provide, lifecycle }) {
         provide.use(sv, { from: 'p' });
@@ -230,32 +217,18 @@ describe('交叠的关闭计划', () => {
         });
       },
     });
-    // z 的初始化卡着：这次重算一直在途，管理动作的拆卸期间由它接着激活
-    const z = definePlugin({
-      name: 'cpo-twice-z',
-      async apply() {
-        entered.resolve();
-        await gates.z.promise;
-      },
-    });
     await app.plugin(p);
     await app.plugin(c);
-    void app.plugin(z);
-    await entered.promise;
     // 重启 p 的那一批是 p 与站不住的 c；重启 c 的那一批只有 c，等的是同一次关闭
     const bouncing = [app.plugins.bounce('cpo-twice-p'), app.plugins.bounce('cpo-twice-c')];
     app.bind({ provide }).provide.use(sv, { from: 'root' });
-    // c 关完：重启 c 的那一批先返回、清掉引用；p 撤了登记，清理还卡着
+    // c 关完：重启 c 的那一批先返回、清掉引用；p 撤了登记，清理还卡着；c 选到根的那一家，新实例起来
     gates.c.resolve();
-    await macrotask();
-    // 在途的重算接着走：c 选到根的那一家，新实例起来
-    gates.z.resolve();
     await macrotask();
     expect(trace).toEqual(['c#1 激活', 'c#1 清理', 'c#2 激活']);
     // 重启 p 的那一批这时才返回：它记着的是 c 的旧激活
     gates.p.resolve();
     await Promise.all(bouncing);
-    await app.plugins.idle();
     expect(await app.plugins.disable('cpo-twice-c')).toBe(true);
     expect(trace).toEqual(['c#1 激活', 'c#1 清理', 'c#2 激活', 'c#2 清理']);
   });

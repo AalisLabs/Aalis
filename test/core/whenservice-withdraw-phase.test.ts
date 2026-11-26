@@ -75,7 +75,6 @@ describe('follow cleanup 走撤回段', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     await app.plugins.unload('p');
     expect(order).toEqual(['close', 'flush:late', 'flush:early']);
@@ -100,7 +99,6 @@ describe('follow cleanup 走撤回段', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     expect(hub.list(), '前置：登记已进枢纽').toEqual(['my-item']);
     expect(host.services.use.get(mine), '前置：服务已登记').toBeDefined();
@@ -132,7 +130,6 @@ describe('follow cleanup 走撤回段', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     await app.plugins.unload('p');
     expect(order).toEqual(['withdraw', 'late', 'cleanup:early']);
@@ -145,7 +142,6 @@ describe('follow cleanup 走撤回段', () => {
       definePlugin({
         name: 'child',
         uses: { provide, lifecycle },
-        provides: [depDesc],
         apply({ provide: childPub, lifecycle }) {
           childPub.use(depDesc, { id: 'child' });
           lifecycle.use.onDispose(() => {
@@ -154,7 +150,6 @@ describe('follow cleanup 走撤回段', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('child')?.state).toBe('active');
     const root = app.bind({ dep: optional(depDesc) });
     let cleanedAtCleanup: boolean | undefined;
@@ -189,7 +184,6 @@ describe('follow cleanup 走撤回段', () => {
         },
       }),
     );
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     await app.plugins.unload('p');
     expect(trace).toEqual(['挂上 old', '收尾完', '清理 old']);

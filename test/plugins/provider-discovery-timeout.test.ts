@@ -11,8 +11,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 「接连接但不回包」的端点必须有 AbortSignal 兜底。
 //
-// 三个 provider 的模型发现都在 apply() 里被 await：没有超时，插件激活按拓扑序
-// 串行停摆到 undici 的 headersTimeout（约 5 分钟）。serper 的 search_images 更糟——
+// 三个 provider 的模型发现都在 apply() 里被 await：没有超时，插件的初始化
+// 停摆到 undici 的 headersTimeout（约 5 分钟）。serper 的 search_images 更糟——
 // 挂起期间限流槽不释放，3 次就把图片搜索与网页搜索一起锁死。
 //
 // 这里守的是「请求带了 signal」这个不变量（数值本身不是契约，见各处注释）。
@@ -53,7 +53,6 @@ function captureFetch(): { signalFor: (match: string) => AbortSignal | undefined
  */
 async function load(app: App, plugin: PluginDefinition, config: Record<string, unknown>): Promise<void> {
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
 }

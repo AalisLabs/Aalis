@@ -46,7 +46,6 @@ async function setup(summaryLLM = fakeSummaryLLM()) {
   await app.plugin(sessionManagerPlugin);
   host.provide.use(llm, summaryLLM.model);
   await app.plugin(memorySummary);
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(memorySummary.name)?.state, `${memorySummary.name} 未激活`).toBe('active');
   const statuses: string[] = [];
   host.events.use.on('session:compressing', info => void statuses.push(`${info.sessionId}:${info.status}`));

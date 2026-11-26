@@ -26,6 +26,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 的 /admin：会话之外的管理面事件推送。启动真的 webui-server，经真实的 WebSocket 收发：
@@ -61,7 +62,6 @@ async function start(app: App, setup?: (app: App) => Promise<void>) {
   const port = await freePort();
   await setup?.(app);
   await app.plugin(webuiServerPlugin, { ...WEBUI_CONFIG, port });
-  await app.plugins.idle();
   await waitListening(port);
   return port;
 }
@@ -214,7 +214,6 @@ describe('/admin 管理面推送', () => {
     writeFileSync(join(dir, 'index.html'), '<!doctype html><title>A</title>');
     const client = definePlugin({
       name: 'admin-client-a',
-      provides: [webuiClient],
       uses: { provide },
       apply({ provide }) {
         provide.use(webuiClient, { getClientDir: () => dir });
@@ -243,7 +242,6 @@ describe('/admin 管理面推送', () => {
       writeFileSync(join(dir, 'mark.txt'), mark);
       return definePlugin({
         name,
-        provides: [webuiClient],
         uses: { provide },
         apply({ provide }) {
           provide.use(webuiClient, { getClientDir: () => dir });
@@ -268,7 +266,7 @@ describe('/admin 管理面推送', () => {
     const change = async (act: () => Promise<unknown>) => {
       const before = a.count('plugins.changed');
       await act();
-      await app.plugins.idle();
+      await pluginsSettled(app);
       await vi.waitFor(() => expect(a.count('plugins.changed')).toBeGreaterThan(before));
       return mark();
     };
@@ -311,7 +309,7 @@ describe('/admin 管理面推送', () => {
     const a = await openAdmin(port);
     const before = a.count('plugins.changed');
     await app.plugin(definePlugin({ name: 'zz-unrelated', apply() {} }));
-    await app.plugins.idle();
+    await pluginsSettled(app);
     await vi.waitFor(() => expect(a.count('plugins.changed')).toBeGreaterThan(before));
     expect(warns.filter(line => line.includes('前端提供者'))).toEqual([]);
   });

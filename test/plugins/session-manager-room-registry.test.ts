@@ -40,7 +40,6 @@ type Outcome = HookContextMap['agent:turn:after']['outcome'];
 const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
   definePlugin({
     name,
-    provides: [platform],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(platform, { getConnections: () => [], sendMessage: async () => {}, ...adapter } as never);
@@ -82,7 +81,6 @@ async function setup(
     await app.plugin(adapterPlugin('cli', { platform: 'cli', canHandle: id => id === 'cli-default' }));
   }
   await app.plugin(sessionManagerPlugin);
-  await app.plugins.idle();
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   const sm = host.sessionManager.use;
@@ -222,7 +220,6 @@ describe('一个会话 id 由不止一个平台认领：判不出是谁的窗口
   it('只有 OneBot 认领：照常收录，不告警；同一平台的两个实例都认领仍算一个平台', async () => {
     const { app, sm, inbound, warns } = await setup([ONEBOT]);
     await app.plugin(adapterPlugin('onebot-2', ONEBOT));
-    await app.plugins.idle();
 
     await inbound(fromGroup);
 
@@ -614,7 +611,6 @@ describe('状态在回合开始时翻 active', () => {
           }),
       }),
     );
-    await app.plugins.idle();
 
     await turn(GROUP);
     expect(sm.getSession(GROUP)?.status, '被拦下的回合不该停在进行中').not.toBe('active');

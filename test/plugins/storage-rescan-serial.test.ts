@@ -164,7 +164,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/default.yaml`]: cardYaml('Main'), [`${DIR}/a.yaml`]: cardYaml('A') });
     await bootWith(fake);
     await app.plugin(personaPlugin, { timeInjection: false });
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(persona);
     if (!svc?.listModels) throw new Error('persona 服务未就绪');
     expect((await svc.listModels()).sort()).toEqual(['a', 'default']);
@@ -189,7 +188,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/default.yaml`]: cardYaml('Main'), [`${DIR}/a.yaml`]: cardYaml('A') });
     await bootWith(fake);
     await app.plugin(personaPlugin, { timeInjection: false });
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(persona);
     if (!svc?.listModels) throw new Error('persona 服务未就绪');
     expect((await svc.listModels()).sort()).toEqual(['a', 'default']);
@@ -208,7 +206,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/s1/SKILL.md`]: skillMd('s1'), [`${DIR}/s2/SKILL.md`]: skillMd('s2') });
     await bootWith(fake);
     await app.plugin(skillsPlugin, {});
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(skills);
     if (!svc) throw new Error('skills 服务未就绪');
 
@@ -236,7 +233,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/s1/SKILL.md`]: skillMd('s1') });
     await bootWith(fake);
     await app.plugin(skillsPlugin, {});
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(skills);
     if (!svc) throw new Error('skills 服务未就绪');
 
@@ -264,7 +260,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/s1/SKILL.md`]: skillMd('s1') });
     await bootWith(fake);
     await app.plugin(skillsPlugin, {});
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(skills);
     if (!svc) throw new Error('skills 服务未就绪');
     await svc.rescan();
@@ -285,7 +280,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/s1/SKILL.md`]: skillMd('s1'), [`${DIR}/s2/SKILL.md`]: skillMd('s2') });
     await bootWith(fake);
     await app.plugin(skillsPlugin, {});
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(skills);
     if (!svc) throw new Error('skills 服务未就绪');
     await svc.rescan();
@@ -312,7 +306,6 @@ describe('persona / skills 的目录重扫', () => {
     const fake = gatedStorage({ [`${DIR}/s1/SKILL.md`]: skillMd('s1') });
     await bootWith(fake);
     await app.plugin(skillsPlugin, {});
-    await app.plugins.idle();
     const svc = app.bind({ services }).services.use.get(skills);
     if (!svc) throw new Error('skills 服务未就绪');
     await svc.rescan();
@@ -347,7 +340,6 @@ describe('persona / skills 的目录重扫', () => {
       registerGroup: () => () => {},
     } as never);
     await app.plugin(skillsPlugin, {});
-    await app.plugins.idle();
     const host = app.bind({ services, hooks });
     const svc = host.services.use.get(skills);
     const loadSkill = handlers.get('load_skill');

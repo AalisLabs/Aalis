@@ -28,7 +28,6 @@ async function makeWorld() {
   apps.push(app);
   const host = app.bind({ memory });
   await app.plugins.register(memoryInMemory, {});
-  await app.plugins.idle();
   if (!host.memory.present) throw new Error('memory service missing');
   const mem = host.memory.use;
   let afterSave: { match: (key: string) => boolean; run: () => Promise<unknown> } | undefined;

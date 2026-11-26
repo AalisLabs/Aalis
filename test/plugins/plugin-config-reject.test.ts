@@ -58,7 +58,6 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
     host.provide.use(storage, { readFile: async () => new Uint8Array(), writeFile: async () => {} } as never);
   }
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   return { app, requests, processes, registry, registerTool, registerGroup };
 }
 

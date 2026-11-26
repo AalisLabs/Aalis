@@ -17,7 +17,6 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(memoryInMemory.name)?.state).toBe('active');
   const registry = makeToolRegistry(app.logger);
   app.bind({ provide }).provide.use(tools, registry);
@@ -31,7 +30,6 @@ describe('启用开关写成坏值时拒绝', () => {
   ] as const)('$plugin.name 合法配置确实向同一个 registry 登记工具', async ({ plugin, name }) => {
     const { app, registry } = await boot();
     await app.plugin(plugin);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
     expect(registry.getAll().map(tool => tool.name)).toContain(name);
   });
@@ -43,7 +41,6 @@ describe('启用开关写成坏值时拒绝', () => {
   ])('$plugin.name 拒绝坏值且不注册工具', async ({ plugin, config }) => {
     const { app, registry } = await boot();
     await app.plugin(plugin, config);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
     expect(registry.getAll()).toEqual([]);
   });

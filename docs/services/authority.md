@@ -6,7 +6,7 @@
 
 - 服务注册名：`'authority'`（消费方经 `authority.use` 调用）。
 - 契约包：`@aalis/api-authority`（接口 + 类型 + `riskDefaults` / `resolveCapabilityPolicy` 纯函数 + 对 `@aalis/api-host-config` 的 `AalisConfig` 的 declaration merging）。
-- 参考实现包：`@aalis/plugin-authority`（`provides: [authority]`，见 `packages/plugin-authority/src/index.ts`）。
+- 参考实现包：`@aalis/plugin-authority`（见 `packages/plugin-authority/src/index.ts`）。
 
 ## 2. 契约（@aalis/api-authority）
 
@@ -170,12 +170,12 @@ provide.use(authority, new MyAuthority(...), { priority: 50 }); // 高于默认 
 
 ### 4.3 双源元数据必须同步
 
-`provides` / `uses` 有两套独立元数据源（见 docs/concepts/manifest-metadata.md），代码导出与 package.json 必须一致：
+提供的服务与 `uses` 有两套独立元数据源（见 docs/concepts/manifest-metadata.md），代码与 package.json 必须一致：
 
 ```ts
 // src/index.ts
-provides: [authority];
 uses: { commands: optional(commands), tools: optional(tools) }; // 反向注入守卫，故 optional
+// apply 里：provide.use(authority, impl)
 ```
 ```jsonc
 // package.json
@@ -223,7 +223,6 @@ class MyAuthority implements AuthorityService {
 
 export default definePlugin({
   name: '@aalis/plugin-my-authority',
-  provides: [authority],
   uses: { provide, commands: optional(commands), tools: optional(tools) },
   apply({ provide, commands, tools }) {
     const impl = new MyAuthority();
@@ -342,6 +341,6 @@ authority 在 `apply` 时把 `config.network` 注入进程级网络策略：`set
 - docs/api/api-approval.md — owner 审批：在场、排队、时限、应答核验与审计。
 - docs/concepts/service-model.md — DI 按名解析、priority、覆盖同名服务。
 - docs/concepts/lazy-service-access.md — 消费 authority 的业务句柄为什么是活的。
-- docs/concepts/manifest-metadata.md — `provides`/`uses` 双源元数据同步。
+- docs/concepts/manifest-metadata.md — `aalis.service` 与 definePlugin 双源元数据同步。
 - docs/concepts/storage-uri-grammar.md — `users.json` 等级存储经 storage 服务；storage 不是沙盒。
 - docs/plugins/plugin-tools.md / docs/plugins/plugin-commands.md — 工具/指令如何声明 `risk`/`visibility`/`confirm`。

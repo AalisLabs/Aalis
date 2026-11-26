@@ -78,7 +78,6 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
       },
     });
     await app.plugin(workflowPlugin, { enableTools: false });
-    await app.plugins.idle();
     // 插件停在 pending（required 依赖缺席）时会让整条用例悄悄空转，装载后当场判死
     for (const id of [
       '@aalis/plugin-storage-local',

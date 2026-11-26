@@ -310,7 +310,8 @@ export function renderPackageJson(a: Answers, versions: Versions): string {
   const caps = selectedCapabilityUses(a.features);
   const deps = Object.fromEntries(runtimePackages(a.features).map(pkg => [pkg, rangeOf(versions[pkg])]));
 
-  // aalis.service：声明运行时服务依赖/提供，供市场装前披露，须与 definePlugin 的 uses / provides 一致。
+  // aalis.service：声明运行时服务依赖与提供，供市场装前披露与诊断：required / optional 须与 definePlugin 的 uses 一致，
+  // provides 须与插件实际发布的服务一致。
   const json: Record<string, unknown> = {
     name: a.packageName,
     version: '0.1.0',
@@ -338,7 +339,8 @@ export function renderPackageJson(a: Answers, versions: Versions): string {
       typescript: '^5.7.0',
       '@types/node': '^22.0.0',
     },
-    // 市场据此做安装前能力披露，须与 definePlugin 的 uses / provides 保持一致：
+    // 市场据此做安装前能力披露，诊断据此认出没在跑的插件会提供什么。required / optional 与 definePlugin 的 uses 保持一致，
+    // provides 与插件经 provide.use 实际发布的服务保持一致：
     // { service: { required: ['llm'], optional: ['memory'], provides: ['my-service'] } }
     aalis: {
       service: { required: coreUses(a.features), ...(caps.length ? { optional: caps.map(c => c.service) } : {}) },

@@ -110,7 +110,6 @@ async function setup() {
   } as never);
   host.provide.use(llm, fakeSummaryLLM().model);
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   await seedRooms(host.memory.use, { [ROOM]: '群' });
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(sessionManagerPlugin, {});
@@ -124,7 +123,6 @@ async function setup() {
     fixedToken: 'zz-timeline-i18n-token-placeholder-0',
   });
   await app.plugin(i18nPlugin);
-  await app.plugins.idle();
   for (const plugin of [sessionServerPlugin, memorySummary, webuiServerPlugin, i18nPlugin]) {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);

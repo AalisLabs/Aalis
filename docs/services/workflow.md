@@ -157,9 +157,9 @@ await events.use.emit('trigger:fired' as any, {
 - `runWorkflow`：拓扑执行，返回完整 `WorkflowRun`。**务必按运行身份执行内部工具调用与投递的消息**，定时与事件触发以定义者作调用者（见 §6）。
 - `cancelRun` / `getRun` / `listRuns`：运行实例管理（`cancelRun` 可降级为始终返回 false，但参考实现经 AbortSignal 真实支持）。
 
-### aalis.service 与 definePlugin provides/uses 双源必须同步
+### aalis.service 与 definePlugin 双源必须同步
 
-DI 靠包清单 + 代码导出**双源**声明（见 [manifest-metadata](../concepts/manifest-metadata.md)）。两处都要写 `provides: ['workflow']`：
+DI 靠包清单 + 代码导出**双源**声明（见 [manifest-metadata](../concepts/manifest-metadata.md)）。包清单的 `provides` 写 `apply` 里 `provide.use` 发布的 `workflow`：
 
 `package.json`（参考 `packages/plugin-workflow/package.json` 的 `aalis.service`）：
 ```jsonc
@@ -175,7 +175,7 @@ DI 靠包清单 + 代码导出**双源**声明（见 [manifest-metadata](../conc
 }
 ```
 
-`src/index.ts` 入口是 `export default definePlugin({ name, subsystem: 'workflow', provides: [workflow], uses: { cronEngine, tools: optional(tools), storage, webui: optional(webuiServer), authority: optional(authority), events, hooks, gateway: optional(gateway), lifecycle, logger, config, provide }, apply })`（`packages/plugin-workflow/src/index.ts`）。不要再写具名 `export const subsystem`。
+`src/index.ts` 入口是 `export default definePlugin({ name, subsystem: 'workflow', uses: { cronEngine, tools: optional(tools), storage, webui: optional(webuiServer), authority: optional(authority), events, hooks, gateway: optional(gateway), lifecycle, logger, config, provide }, apply })`（`packages/plugin-workflow/src/index.ts`）。不要再写具名 `export const subsystem`。
 
 ### 最小可编译骨架
 
@@ -191,7 +191,6 @@ import { definePlugin, optional, provide } from '@aalis/core';
 export default definePlugin({
   name: '@yourscope/plugin-workflow-foo',
   subsystem: 'workflow',
-  provides: [workflow],
   uses: {
     provide,
     cronEngine,
@@ -338,6 +337,6 @@ await events.use.emit('trigger:fired', {
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 同名竞争）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin provides/uses 双源）、[storage-uri-grammar](../concepts/storage-uri-grammar.md)（定义/历史存储）、[security-model](../concepts/security-model.md)、[message-llm-pipeline](../concepts/message-llm-pipeline.md)（agent 节点经网关的 `ingressMessage` 接入主链路）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 同名竞争）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）、[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）、[storage-uri-grammar](../concepts/storage-uri-grammar.md)（定义/历史存储）、[security-model](../concepts/security-model.md)、[message-llm-pipeline](../concepts/message-llm-pipeline.md)（agent 节点经网关的 `ingressMessage` 接入主链路）。
 - 核心：[core/service](../core/service.md)、[core/context](../core/context.md)、[core/plugin](../core/plugin.md)、[api/api-events](../api/api-events.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)、[plugins/plugin-tools](../plugins/plugin-tools.md)。
 - 相关服务：[services/tools](./tools.md)（`tool` 节点的执行面 + `workflow_*` 工具）、[services/agent](./agent.md)（`agent` 节点的回复 join）、[services/storage](./storage.md)（定义/历史落盘）。相关插件：`@aalis/plugin-scheduler`（`trigger:fired` 触发源）、`@aalis/plugin-cron-engine`（cron/interval 调度底座）。

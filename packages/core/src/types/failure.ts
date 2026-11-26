@@ -5,11 +5,10 @@
 /**
  * core 自己抛出的失败带的 `code`：普通 Error 挂上 `code` 与数据属性（Node 惯例），message 是给日志的中文诊断句；
  * 展示方按 code 给说明（core 不碰字典）。
- * - `provides-not-registered`：激活完成时 provides 声明的服务没有登记；`services` 是缺的那些
  * - `exclusive-conflict`：服务为独占登记期间又登记同名提供者；`service`
  * - `service-unavailable`：业务句柄选不到提供者（name 为 `ServiceUnavailableError`）；`service`，指名或钉住的那一家另给 `provider`
  */
-export type CoreFailureCode = 'provides-not-registered' | 'exclusive-conflict' | 'service-unavailable';
+export type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
 
 /** core 自己的失败：普通 Error 挂上 code 与数据属性 */
 export function coreFailure(message: string, code: CoreFailureCode, data: Record<string, unknown>): Error {

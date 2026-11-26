@@ -27,7 +27,6 @@ async function boot() {
   await app.plugin(memoryPlugin);
   await app.plugin(createMockLLMPlugin({ responses: [{ content: '已回复' }] }));
   await app.plugin(agentPlugin);
-  await app.plugins.idle();
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent, memory, events });
   const replies: string[] = [];
@@ -59,7 +58,6 @@ describe('agent 可选归档服务', () => {
     expect(await h.host.memory.use.getHistory('missing-b', 20)).toEqual([]);
 
     await h.app.plugins.bounce(agentPlugin.name);
-    await h.app.plugins.idle();
     expect(h.warnings).toHaveLength(1);
     await h.send('after-bounce');
     expect(h.warnings).toHaveLength(2);
@@ -73,7 +71,6 @@ describe('agent 可选归档服务', () => {
     expect(h.warnings).toHaveLength(1);
 
     await h.app.plugin(archivePlugin, { debugLogs: false });
-    await h.app.plugins.idle();
     expect(h.app.plugins.getPlugin(archivePlugin.name)?.state).toBe('active');
     expect(h.host.agent.use).toBe(instance);
     await h.send('after-archive');
@@ -86,7 +83,6 @@ describe('agent 可选归档服务', () => {
     expect(h.warnings).toHaveLength(1);
 
     await h.app.plugins.unload(archivePlugin.name);
-    await h.app.plugins.idle();
     await h.send('missing-again');
     expect(h.warnings).toHaveLength(1);
     expect(await h.host.memory.use.getHistory('missing-again', 20)).toEqual([]);
@@ -103,7 +99,6 @@ describe('agent 可选归档服务', () => {
   it('空闲开话题的提示不落档，不认来源的名字：回复照发，历史里只有回复', async () => {
     const h = await boot();
     await h.app.plugin(archivePlugin, { debugLogs: false });
-    await h.app.plugins.idle();
     await h.send('idle', { userId: undefined, content: '开个话题', source: 'other-idle', triggerType: 'idle' });
     expect(h.replies).toEqual(['已回复']);
     const history = await h.host.memory.use.getHistory('idle', 20);

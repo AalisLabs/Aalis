@@ -49,12 +49,10 @@ async function setup() {
   /** 组装器只要「枚举贡献」与「记日志」两样能力，从根激活绑定即可 */
   const assembly = app.bind({ contributions, logger });
   await app.plugin(memoryInMemory);
-  await app.plugins.idle();
   const store = host.services.use.get(memory);
   if (!store) throw new Error('memory 服务未就绪');
   host.provide.use(llm, fakeLLMModel());
   await app.plugin(memorySummary);
-  await app.plugins.idle();
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') {
     throw new Error('plugin-memory-summary 未激活');
   }
@@ -143,7 +141,6 @@ describe('plugin-memory-summary: agent:prompt 贡献', () => {
     // 断言恒真、变异测不出。
     await app.plugin(anchorProbe('probe-identity', 'idn', 'identity', 'IDN'));
     await app.plugin(anchorProbe('zz-probe-knowledge', 'kn', 'knowledge', 'KN'));
-    await app.plugins.idle();
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-a' }, []);

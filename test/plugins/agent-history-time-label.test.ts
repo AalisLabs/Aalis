@@ -32,7 +32,6 @@ describe('历史消息的时间标注', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
     const host = app.bind({ agent, memory });
     const say = (content: string) =>

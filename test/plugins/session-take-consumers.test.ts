@@ -56,7 +56,6 @@ function toolRecorder() {
   const handlers = new Map<string, RegisteredTool['handler']>();
   const plugin = definePlugin({
     name: 'zz-tools',
-    provides: [tools],
     uses: { provide },
     apply: ({ provide }) => {
       provide.use(tools, {
@@ -104,7 +103,6 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
       plugins: [sessionTools, toolOnebot],
     });
     apps.push(started.app);
-    await started.app.plugins.idle();
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     return { call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, ctx) };
   }
@@ -174,7 +172,6 @@ describe('onebot_recall_self 过规则', () => {
       plugins: [toolOnebot],
     });
     apps.push(started.app);
-    await started.app.plugins.idle();
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     return { deleted, asked, call: (args: Record<string, unknown>) => recorder.call('onebot_recall_self', args, ctx) };
   }
@@ -246,7 +243,6 @@ describe('onebot_get_forward_msg 过规则', () => {
       plugins: [toolOnebot],
     });
     apps.push(started.app);
-    await started.app.plugins.idle();
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     return (id: string) => recorder.call('onebot_get_forward_msg', { id }, ctx);
   }
@@ -295,7 +291,6 @@ describe('跨会话历史过规则', () => {
     const host = app.bind({ provide, services });
     const assembly = app.bind({ contributions, logger });
     await app.plugin(memoryInMemory);
-    await app.plugins.idle();
     const memory = host.services.use.get(memoryService);
     if (!memory) throw new Error('memory 服务未就绪');
     await seedRooms(memory, { [G1]: '<群一>', [G2]: '<群二>', [PB]: '<B>', [PO]: '<owner>', [X1]: '<别的平台的群>' });
@@ -313,7 +308,6 @@ describe('跨会话历史过规则', () => {
     await app.plugin(recorder.plugin);
     await app.plugin(sessionManagerPlugin);
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, ...config });
-    await app.plugins.idle();
     for (const name of [sessionManagerPlugin.name, memoryHistory.name]) {
       const state = app.plugins.getPlugin(name)?.state;
       if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);

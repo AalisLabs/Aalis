@@ -60,7 +60,6 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   host.provide.use(hooks, new HookRegistry());
   host.provide.use(contributions, new ContributionRegistry());
   await app.plugin(plugin, config);
-  await app.plugins.idle();
   return { entry: app.plugins.getPlugin(plugin.name), calls };
 }
 

@@ -12,6 +12,7 @@ import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 配置同步政策 + 热重载编排（宿主层）
@@ -81,6 +82,8 @@ describe('加载前配置同步', () => {
     }
     return { app, store, discovery, loader, add, seen, saved };
   }
+  /** 主实例与后缀实例谁先 apply 不作保证：按 known（主实例配的 2、后缀实例配的 3）排好再比 */
+  const byKnown = (a: Record<string, unknown>, b: Record<string, unknown>) => Number(a.known) - Number(b.known);
 
   it('首次 apply、实例记录与持久化一致，主实例和后缀实例均只激活一次；首批只保存一次', async () => {
     const f = fixture();
@@ -111,8 +114,10 @@ describe('加载前配置同步', () => {
     const f = fixture(false);
     f.add('one');
     await f.discovery.loadAll();
-    expect(f.seen[0]).toEqual({ known: 2, unknown: true, nested: { typo: 'x', filled: 7 } });
-    expect(f.seen[1]).toEqual({ known: 3, unknown: true, nested: { filled: 7 } });
+    expect(f.seen.toSorted(byKnown)).toEqual([
+      { known: 2, unknown: true, nested: { typo: 'x', filled: 7 } },
+      { known: 3, unknown: true, nested: { filled: 7 } },
+    ]);
     await f.app.stop();
   });
 
@@ -258,8 +263,7 @@ describe('加载前配置同步', () => {
     expect(f.saved).toHaveLength(0);
     f.add('later');
     await f.discovery.rescan();
-    await f.app.plugins.idle();
-    expect(f.seen).toEqual([
+    expect(f.seen.toSorted(byKnown)).toEqual([
       { known: 2, nested: { filled: 7 } },
       { known: 3, nested: { filled: 7 } },
     ]);
@@ -395,7 +399,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       },
     });
     await registerFromDoc(app, store, mod);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p1')?.state).toBe('active');
     expect(applies).toBe(1);
     expect(seen).toEqual({ known: 1 });
@@ -404,8 +407,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
 
     // 模拟外部把 schema 外字段写进配置文件
     pushSnapshot?.({ logLevel: 'error', plugins: { p1: { known: 2, sneaky: true } } });
-    // watch 回调同步进入 handleConfigChanged；bounce 在首个 await 前已抬 suspendDepth，idle 等到重建落定
-    await app.plugins.idle();
+    // watch 回调同步进入 handleConfigChanged，它在首个 await 之前就发起了 updateConfig；这次重建只绕微任务，pluginsSettled 等得到它落定
+    await pluginsSettled(app);
 
     // 政策默认裁剪：sneaky 不应留在文档里（syncPluginDefaults 已写回文档）
     expect(store.getPluginConfig('p1')).toEqual({ known: 2 });
@@ -442,7 +445,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       },
     });
     await registerFromDoc(app, store, mod);
-    await app.plugins.idle();
     expect(app.plugins.getPlugin('p1')?.state).toBe('disabled');
 
     const infos: string[] = [];
@@ -458,14 +460,12 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
     });
     push?.({ logLevel: 'error', plugins: { p1: { known: 2 } }, disabledPlugins: ['p1'] });
     await reloading;
-    await app.plugins.idle();
 
     expect(app.plugins.getPlugin('p1')?.state).toBe('disabled');
     expect(seen).toEqual([]);
     expect(infos.filter(m => m.includes('p1'))).toEqual(['插件 p1 配置已变更；插件已禁用，启用时按新配置激活']);
 
     await app.plugins.enable('p1');
-    await app.plugins.idle();
     expect(seen).toEqual([{ known: 2 }]);
     await app.stop();
   });
@@ -512,8 +512,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       logLevel: 'error',
       plugins: { multi: store.getPluginConfig('multi'), 'multi:b': { server: {} } },
     });
-    // 不经热扫描：watch 回调同步进入重载，其间没有卸载与 bounce 要等，登记在首个 await 前已完成，idle 等到它激活
-    await app.plugins.idle();
+    // 不经热扫描：watch 回调同步进入重载，其间没有卸载与 bounce 要等，登记在首个 await 前已完成，pluginsSettled 等到它激活
+    await pluginsSettled(app);
     const expected = { port: 8080, server: { host: 'localhost' } };
     expect(store.getPluginConfig('multi:b')).toEqual(expected);
     expect(app.plugins.getPlugin('multi:b')?.state).toBe('active');
@@ -564,7 +564,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       const edit = (next: Record<string, Record<string, unknown>>) => push?.({ logLevel: 'error', plugins: next });
       async function settled() {
         await Promise.all(rounds);
-        await app.plugins.idle();
+        await pluginsSettled(app);
       }
       async function fileChanged(next: Record<string, Record<string, unknown>>) {
         edit(next);
@@ -579,7 +579,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       // 与 WebUI 建实例同一编排：先写文档再登记；随后落盘被拒，配置文件里没有这一段
       f.store.setPluginConfig('multi:b', { port: 9000, tag: 'mine' });
       await f.app.plugins.register(f.multi, { port: 9000, tag: 'mine' }, 'multi:b');
-      await f.app.plugins.idle();
       expect(f.app.plugins.getPlugin('multi:b')?.state).toBe('active');
 
       await f.fileChanged({ multi: { port: 8080 } });
@@ -594,7 +593,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       const f = fixture({ multi: { port: 8081 }, 'multi:b': { port: 9000, tag: 'mine' } });
       await registerFromDoc(f.app, f.store, f.multi);
       await registerFromDoc(f.app, f.store, f.multi, 'multi:b');
-      await f.app.plugins.idle();
       // 与 WebUI 删实例同一编排：先卸载，再移除配置段与禁用标记；随后落盘被拒，配置文件里仍有这一段
       await f.app.plugins.unload('multi:b');
       f.store.removePluginConfig('multi:b');
@@ -611,7 +609,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       const f = fixture({ multi: { port: 8081 }, 'multi:b': { port: 9000, tag: 'mine' } });
       await registerFromDoc(f.app, f.store, f.multi);
       await registerFromDoc(f.app, f.store, f.multi, 'multi:b');
-      await f.app.plugins.idle();
 
       await f.fileChanged({});
       expect(f.app.plugins.getPlugin('multi:b')).toBeUndefined();
@@ -624,7 +621,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       const f = fixture({ multi: { port: 8081 }, 'multi:b': { port: 9000, tag: 'mine' } });
       await registerFromDoc(f.app, f.store, f.multi);
       await registerFromDoc(f.app, f.store, f.multi, 'multi:b');
-      await f.app.plugins.idle();
 
       await f.fileChanged({ multi: { port: 8081 } });
       expect(f.app.plugins.getPlugin('multi:b')).toBeUndefined();
@@ -640,7 +636,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       await registerFromDoc(f.app, f.store, f.multi);
       await registerFromDoc(f.app, f.store, f.multi, 'multi:x');
       await registerFromDoc(f.app, f.store, f.multi, 'multi:b');
-      await f.app.plugins.idle();
       return f;
     }
 
@@ -751,7 +746,6 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
           }),
       }),
     );
-    await app.plugins.idle();
     push?.();
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     expect(

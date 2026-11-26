@@ -70,7 +70,6 @@ describe('agent：事件标记不进模型的上下文', () => {
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(sessionManagerPlugin);
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
     const host = app.bind({ agent: agentService, events, hooks, memory });
     await seedRoom(host.memory.use);
@@ -136,7 +135,6 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       crossSessionMode: 'all',
       recallRoles: 'all',
     });
-    await app.plugins.idle();
     expect(app.plugins.getPlugin(memoryVector.name)?.state).toBe('active');
     await seedRoom(host.memory.use);
     return { toolHandlers, assembly: app.bind({ contributions, logger }) };

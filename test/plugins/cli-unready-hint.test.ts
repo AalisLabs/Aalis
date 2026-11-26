@@ -9,10 +9,11 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
-// 终端界面在这一轮激活收敛之后启动，有插件无法启动时聊天页在欢迎行下面指路：数目与 /doctor 的「失败」「未就绪」两项之和一致
+// 终端界面在没有正在初始化的插件之后启动，有插件无法启动时聊天页在欢迎行下面指路：数目与 /doctor 的「失败」「未就绪」两项之和一致
 // （缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），有 doctor 指令时指向它，没有时指向日志页。
 // 启动真 TUI（假 TTY，收集 stdout 帧），插件状态与指令都是真的
 // ════════════════════════════════════════════════════════════
@@ -62,7 +63,7 @@ async function boot(
   if (withDoctor) await app.plugin(doctorPlugin, {});
   for (const definition of extra) await app.plugin(definition, {});
   if (cli) await app.plugin(cliPlugin, { startupView: 'chat' });
-  await app.plugins.idle();
+  await pluginsSettled(app);
   if (cli && app.plugins.getPlugin(cliPlugin.name)?.state !== 'active') throw new Error('plugin-cli 未激活');
   await settle();
   const frame = () => {
@@ -96,7 +97,7 @@ describe('终端欢迎行下面的指路', () => {
     expect(frame()).not.toContain('无法启动');
   });
 
-  it('同一轮里排在后面的插件激活失败：界面在这一轮收敛之后才启动，启动时已数进去', async () => {
+  it('一起登记的插件激活失败：界面在没有正在初始化的插件之后才启动，启动时已数进去', async () => {
     const entered = deferred();
     const gate = deferred();
     const late = definePlugin({
@@ -107,12 +108,9 @@ describe('终端欢迎行下面的指路', () => {
         throw new Error('连不上上游');
       },
     });
-    // 启动之后热装：终端界面与排在它后面的插件在同一轮重算里激活，后一个还卡在 apply 里时界面还没启动
+    // 启动之后热装：终端界面与另一个插件一起登记，后一个还卡在 apply 里时界面还没启动
     const { app, frame } = await boot([], { withDoctor: true, cli: false });
-    const activating = app.pluginAll([
-      { definition: cliPlugin, config: { startupView: 'chat' } },
-      { definition: late, config: {} },
-    ]);
+    const activating = Promise.all([app.plugin(cliPlugin, { startupView: 'chat' }), app.plugin(late, {})]);
     await entered.promise;
     await settle();
     expect(frame()).not.toContain('欢迎使用 Aalis。');

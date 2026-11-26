@@ -21,7 +21,7 @@
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完
 //   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它）；e2e-orphan 依赖没人提供的
 //                      e2e-missing-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
-//                      （验证这一轮激活收敛后的告警：缺的沿链追到根）
+//                      （验证加载完之后的告警：缺的沿链追到根）
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -52,7 +52,6 @@ if (mode === 'tty' || mode === 'tty-respawn') {
 
 const plugin = definePlugin({
   name: 'e2e-probe',
-  provides: [commands],
   configSchema: {
     known: { type: 'number', label: 'K', default: 7 },
     nested: { label: 'N', fields: { filled: { type: 'number', label: 'F', default: 9 } } },
@@ -94,14 +93,12 @@ const brokenService = defineService<object>('e2e-broken-svc');
 const middleService = defineService<object>('e2e-middle-svc');
 const brokenPlugin = definePlugin({
   name: 'e2e-broken',
-  provides: [brokenService],
   apply() {
     throw new Error('缺少配置项 apiKey');
   },
 });
 const middlePlugin = definePlugin({
   name: 'e2e-middle',
-  provides: [middleService],
   uses: { provide, broken: brokenService },
   apply({ provide }) {
     provide.use(middleService, {});
@@ -113,9 +110,15 @@ const inline = [
   ...(mode === 'tty' ? [(await import('../../packages/plugin-cli/src/index.js')).default] : []),
 ];
 
+/** 内联插件的包清单：没在跑的 e2e-broken 与 e2e-middle 会提供什么由此认出，启动告警沿链追到根 */
+const manifests: Record<string, Record<string, unknown>> = {
+  [brokenPlugin.name]: { aalis: { service: { provides: [brokenService.name] } } },
+  [middlePlugin.name]: { aalis: { service: { provides: [middleService.name] } } },
+};
+
 const pluginLoader = {
   async discover() {
-    return inline.map(p => ({ name: p.name, source: 'inline' }));
+    return inline.map(p => ({ name: p.name, source: 'inline', manifest: manifests[p.name] }));
   },
   async load(descriptor: { name: string }) {
     return inline.find(p => p.name === descriptor.name) ?? plugin;

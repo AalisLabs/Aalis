@@ -244,8 +244,13 @@ describe('会话列表', () => {
     expect(listRequests().filter(p => p.section === 'owner')).toHaveLength(6);
   });
 
-  it('取不到时「查看日志」链到提供会话协议的实例的日志（按 provides 找）；插件列表里没有它时不出现，不改链到别的实例', async () => {
-    let plugins = [pluginRow('zz-ui', { self: true }), pluginRow('zz-sessions', { provides: [SESSION_PROTOCOL] })];
+  it('取不到时「查看日志」链到负责会话协议的实例的日志：此刻在提供它的，没人在提供时是包清单声明要提供它的；插件列表里都没有时不出现，不改链到别的实例', async () => {
+    // 排在前面的停用插件也声明了会话协议：此刻在提供它的优先
+    let plugins = [
+      pluginRow('zz-ui', { self: true }),
+      pluginRow('zz-old', { state: 'disabled', declaredProvides: [SESSION_PROTOCOL] }),
+      pluginRow('zz-sessions', { declaredProvides: [SESSION_PROTOCOL], providing: { [SESSION_PROTOCOL]: 1 } }),
+    ];
     app = await renderApp(
       '/',
       {
@@ -260,6 +265,17 @@ describe('会话列表', () => {
     await vi.waitFor(() =>
       expect(within(alert).getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe(
         '/health/logs?plugin=zz-sessions',
+      ),
+    );
+    // 换成另一个会话服务插件，它失败了、没人在提供：按包清单认出它
+    plugins = [
+      pluginRow('zz-ui', { self: true }),
+      pluginRow('zz-sessions-2', { state: 'error', error: '打不开存储', declaredProvides: [SESSION_PROTOCOL] }),
+    ];
+    act(() => FakeWebSocket.at('/admin').push({ type: 'plugins.changed' }));
+    await vi.waitFor(() =>
+      expect(within(alert).getByRole('link', { name: '查看日志' }).getAttribute('href')).toBe(
+        '/health/logs?plugin=zz-sessions-2',
       ),
     );
     plugins = [pluginRow('zz-ui', { self: true })];

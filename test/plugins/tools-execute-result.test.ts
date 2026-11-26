@@ -13,7 +13,6 @@ async function withTools(fn: (svc: ToolService) => Promise<void>): Promise<void>
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   await app.plugins.register(toolsPlugin, {});
-  await app.plugins.idle();
   const { tools } = app.bind({ tools: toolsService });
   const def = (name: string) => ({
     type: 'function' as const,
@@ -87,7 +86,6 @@ describe('执行层的结局日志按 toolFailed 记', () => {
     provideEvents(app);
     try {
       await app.plugins.register(toolsPlugin, {});
-      await app.plugins.idle();
       const { tools } = app.bind({ tools: toolsService });
       const def = (name: string) => ({
         type: 'function' as const,

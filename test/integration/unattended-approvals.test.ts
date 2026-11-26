@@ -23,6 +23,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 无人值守：不连任何界面，owner 在自己的会话里交代一个多步任务，其中一步需要确认。整条真实链路
@@ -70,7 +71,7 @@ describe('无人值守的多步任务', () => {
     await app.plugin(sessionServerPlugin, {});
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
-    await app.plugins.idle();
+    await pluginsSettled(app);
     for (const definition of [toolsPlugin, authorityPlugin, sessionServerPlugin, agentPlugin]) {
       expect(app.plugins.getPlugin(definition.name)?.state, `${definition.name} 未激活`).toBe('active');
     }

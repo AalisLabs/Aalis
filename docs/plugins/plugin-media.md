@@ -12,7 +12,6 @@
 ```typescript
 export default definePlugin({
   name: '@aalis/plugin-media',
-  provides: [media],
   uses: {
     logger,
     config,

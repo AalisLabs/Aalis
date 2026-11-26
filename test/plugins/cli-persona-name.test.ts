@@ -45,7 +45,6 @@ describe('终端显示的人设名', () => {
       },
     } as never);
     await app.plugin(cliPlugin, { startupView: 'chat' });
-    await app.plugins.idle();
     if (app.plugins.getPlugin(cliPlugin.name)?.state !== 'active') throw new Error('plugin-cli 未激活');
     await settle();
     const frame = () => {

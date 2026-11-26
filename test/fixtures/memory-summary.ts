@@ -91,7 +91,6 @@ export async function setupSummary(
   await app.plugin(messageArchive, { debugLogs: false });
   host.provide.use(llm, model);
   await app.plugin(memorySummary, config);
-  await app.plugins.idle();
   // 激活闸：required 依赖（memory / llm）缺席时插件停在 pending 且不报错，
   // 后面的断言会红在无关的细节上、掩盖真实原因，故在此显式点名。
   if (app.plugins.getPlugin('@aalis/plugin-memory-summary')?.state !== 'active')

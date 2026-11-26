@@ -36,7 +36,6 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'scheduler',
   configSchema,
-  provides: [todoList],
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
