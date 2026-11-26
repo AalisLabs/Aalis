@@ -77,10 +77,10 @@ export interface Registrar<Item> {
 }
 
 /**
- * 绑定的资源口：契约作者接入生命周期的全部接口，不暴露激活记录，不含清扫凭据——经它登记的每一条都随这次激活
- * 关闭逐条撤回：`registrar` 的条目在切断时与原语同一拍，`follow` 与 `track` 在撤回段。bind 对每个目标调一次：`use` 的目标是
+ * 绑定的资源口：契约作者接入生命周期的全部接口，不暴露激活记录，也没有整批清理的入口——经它登记的每一条都随这次激活
+ * 关闭逐条撤回：`registrar` 的条目在切断那一步与原语一起同步撤回，`follow` 与 `track` 在撤回段。bind 对每个目标调一次：`use` 的目标是
  * 本插件选中的那一家（随偏好与上下线换人），`of(id)` 的目标固定那一家，`list()` 条目与每次 `follow` 挂载的目标钉在那一条
- * 登记上；返回值就是该目标的业务句柄。bind 可以包装业务方法（如给调用盖上调用方 id）、加登记方法，改不了选谁。
+ * 登记上；返回值就是该目标的业务句柄。bind 可以包装业务方法（如给调用附上调用方 id）、加登记方法，改不了选谁。
  * 要在转发之上加或改几个成员，用 `Object.create(port.provider, …)` 或 `Object.assign(Object.create(port.provider), …)`：
  * 没覆盖的成员沿原型链落到活句柄上。
  */
@@ -137,11 +137,11 @@ const OPTIONAL = Symbol('aalis.optional-use');
  * core 会让日志中枢等进程级身份静默分裂。
  */
 const MINTED = Symbol.for('aalis.core.minted');
-/** 本份 core 造过的描述符与 optional 包装。章与品牌都能抄到别的对象上，这份名单抄不走：定义校验只认这里面的 */
+/** 本份 core 造过的描述符与 optional 包装。检测键与品牌都能抄到别的对象上，这份名单抄不走：定义校验只认这里面的 */
 const ours = new WeakSet<object>();
 
 /**
- * 盖章、记进名单并冻结。插件登记时取定 uses 里的服务名，每次激活绑定时再读描述符的 name 与 bind：冻结之后两次读到的
+ * 挂上检测键、记进名单并冻结。插件登记时取定 uses 里的服务名，每次激活绑定时再读描述符的 name 与 bind：冻结之后两次读到的
  * 是同一个值，bind 也不会被换成别人包过的
  */
 function mint<T extends object>(value: T): T {
@@ -150,8 +150,8 @@ function mint<T extends object>(value: T): T {
 }
 
 /**
- * 另一份 core 造的对象（自己带着章却不在本份的名单里）一律拒绝。只认自有的章：以本份描述符为原型派生的对象读得到
- * 继承来的章，它不是另一份 core 造的，留给调用方按「不是描述符」拒绝
+ * 另一份 core 造的对象（自己带着检测键却不在本份的名单里）一律拒绝。只认自有的检测键：以本份描述符为原型派生的对象读得到
+ * 继承来的检测键，它不是另一份 core 造的，留给调用方按「不是描述符」拒绝
  * @internal
  */
 export function assertOwnCopy(value: unknown, what: string): void {
@@ -204,7 +204,7 @@ export function defineService<P, B>(name: string, bind?: (port: BindingPort<P>) 
   return mint({ name, bind: bind ?? (port => port.provider as unknown as B) });
 }
 
-/** 可选依赖：只是不参与激活闸；选择层与 required 完全相同。 */
+/** 可选依赖：只是不计入激活条件；选择层与 required 完全相同。 */
 export function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B> {
   return mint({ optional: descriptor, [OPTIONAL]: true });
 }
@@ -230,7 +230,7 @@ export function isOwnDescriptor(value: unknown): value is ServiceDescriptor<unkn
 type Dependency = { key: string; descriptor: ServiceDescriptor<any, any>; required: boolean };
 
 /**
- * 声明表里的各项依赖：apply 里的键、描述符、是否 required（参与激活闸）。所有服务共用激活闸与关停边
+ * 声明表里的各项依赖：apply 里的键、描述符、是否 required（计入激活条件）。所有服务共用同一套激活条件与关停边
  * @internal
  */
 export function dependencies(uses: Uses): Dependency[] {

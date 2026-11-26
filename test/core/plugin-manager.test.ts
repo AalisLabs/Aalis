@@ -13,8 +13,8 @@ import {
 } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// activating 窗口里的管理动作（unload / disable / bounce / updateConfig 撞上在飞 apply）
-// 由 admin-during-activation.test.ts 守；本文件钉调度稳态路径。
+// activating 窗口里的管理动作（unload / disable / bounce / updateConfig 撞上还没返回的 apply）
+// 由 admin-during-activation.test.ts 守；本文件测调度的常规路径。
 
 interface ScratchState {
   applied: string[];
@@ -240,7 +240,7 @@ describe('App plugin lifecycle', () => {
     expect(log).toContainEqual({ v: 2 });
   });
 
-  it('停机按拓扑逆序 dispose（消费者先关、提供者后关）', async () => {
+  it('停机时消费者先关、提供者后关', async () => {
     const { app } = makeApp();
     const order: string[] = [];
     await app.plugin(

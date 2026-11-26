@@ -22,7 +22,7 @@ export default definePlugin({
 
 `definePlugin` 在模块加载时校验声明表（`name` 合法、`uses` 每一项都是描述符或 `optional()` 包装）并原样返回，好让 `apply` 的参数类型从 `uses` 推导出来。加载器只接受 **default 导出的定义对象**。
 
-`name` 须为 trim 后非空的字符串，不含实例后缀 `:suffix`（只用于 `register` 的 instanceId），不能是 `__proto__` / `constructor` / `prototype`，也不能是 `root`（宿主根的实例 id）。危险键这一条只保证 id 写进普通对象当键（配置文档、管理面索引）时安全，读取继承属性仍要用 `Object.hasOwn`。`instanceId` 同规则（允许 `name:suffix`）。手写、未经 `definePlugin` 的对象在 `register` 还会再过同一道闸：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
+`name` 须为 trim 后非空的字符串，不含实例后缀 `:suffix`（只用于 `register` 的 instanceId），不能是 `__proto__` / `constructor` / `prototype`，也不能是 `root`（宿主根的实例 id）。危险键这一条只保证 id 写进普通对象当键（配置文档、管理面索引）时安全，读取继承属性仍要用 `Object.hasOwn`。`instanceId` 同规则（允许 `name:suffix`）。手写、未经 `definePlugin` 的对象在 `register` 还会再做一遍同样的校验：校验失败（含定义里有另一份 `@aalis/core` 造的描述符或 `optional` 包装）返回 `false` 并记 error，不抛错。定义期 `definePlugin` 抛错；登记期不抛、返回 `false`。
 
 字段：
 
@@ -38,7 +38,7 @@ export default definePlugin({
 
 ## uses 与装配
 
-声明即装配：`apply` 只收到 `uses` 里声明的各项。`uses` 说明插件依赖什么，激活闸与关停编排据此安排；它不是授权边界，插件是同进程的可信代码，经 `services` 能动态查到任何服务（见 [安全模型](../concepts/security-model.md)）。Core 基础服务与第三方服务共用容器与装配路径——都是描述符，放进 `uses`，每一项装配成一个选择层，业务层由各自的 `bind` 生成。
+只装配声明了的：`apply` 只收到 `uses` 里声明的各项。`uses` 说明插件依赖什么，激活条件与关停编排据此安排；它不是授权边界，插件是同进程的可信代码，经 `services` 能动态查到任何服务（见 [安全模型](../concepts/security-model.md)）。Core 基础服务与第三方服务共用容器与装配路径——都是描述符，放进 `uses`，每一项装配成一个选择层，业务层由各自的 `bind` 生成。
 
 ```typescript
 import { definePlugin, optional, logger, provide } from '@aalis/core';
@@ -65,7 +65,7 @@ export default definePlugin({
 - **required**（未包 `optional` 的服务）：计入激活条件。缺席则插件 `pending`，恢复后重新激活。
 - **optional**：不计入激活条件；选择层与业务层与 required 完全相同，只差在是否计入激活条件。
 - **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径；提供者按调用方身份交出属于该激活的接口，声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
-- 声明即计入关停编排（required 与 optional，访问与否无关）。
+- 声明了就计入关停编排（required 与 optional，访问与否无关）。
 
 `optional()` 的包装标记只有造出它的那一份 core 认得；描述符自有 `optional` 字段不算。
 
@@ -213,7 +213,7 @@ apply({ services }) {
 
 插件的业务调用只经 `uses` 声明的选择层。`get` / `all` 只用来查某个服务在不在、列出运行期服务名的提供者，以及取身份键（如按宿主实例记录）；声明会成环或自依赖、只能动态查的，在调用处写明原因。展示与对外输出（管理面列表、HTTP 回包、日志）用 `inspect`，不用 `all()`：后者的条目带实例，直接序列化会把提供者连同内部状态（如密钥）一起带出去。
 
-`get` / `all` 给的是原始实例，按全局口径解析（不看本插件偏好），不享有业务句柄的转发语义。查到的服务**不是声明依赖**：不参与激活闸，不自动重绑，不产生依赖边，关停期可能拿空。需要声明等待与跟随就写进 `uses`。动态查内置服务拿到的是提供者函数，不是门面：以调用方自己的身份调用才得到它自己的接口，认不出的身份即抛错。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件并入同批先关，`follow` 由提供者在切断后驱动交接。
+`get` / `all` 给的是原始实例，按全局口径解析（不看本插件偏好），不享有业务句柄的转发语义。查到的服务**不是声明依赖**：不计入激活条件，不自动重绑，不产生依赖边，关停期可能拿空。需要声明等待与跟随就写进 `uses`。动态查内置服务拿到的是提供者函数，不是门面：以调用方自己的身份调用才得到它自己的接口，认不出的身份即抛错。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件并入同批先关，`follow` 由提供者在切断后驱动交接。
 
 `services.use.inspect(key, { for? })` 只读登记元数据（`contextId` / `seat` / `priority` / `label` / `exclusive` / `selected`，选中的那一条另带 `basis`；`seat` 是登记方，宿主的根是空串，插件是它的实例 id），不含实例：给 `for`（插件实例 id）即按那个插件的解析顺序排列，与它自己的 `list()` 同一条规则；不给即全局口径。
 
@@ -258,7 +258,7 @@ lifecycle.use.onDispose(async () => {
 - 都可以返回 Promise。编排层在 unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径上走分阶段关闭，会等待异步清理。
 - `label` 仅进诊断日志，抛错时点名。
 
-关闭一律异步：关闭位在发起关闭时同步设置，`onDrain`、撤回与 `onDispose` 不在发起关闭的调用方的栈上执行（abort 监听器除外）。关停编排以激活为单位，分收尾（drain）与关闭（close）两阶段。边只来自框架管理的关系：声明的依赖（required 与 optional，含尚未访问的 optional）在编排那一刻的全部提供者，以及存活的托管绑定与尚未落地的撤回。不追踪动态查询拿到的原始实例。
+关闭一律异步：「已开始关闭」的标记在发起关闭时同步设置，`onDrain`、撤回与 `onDispose` 不在发起关闭的调用方的栈上执行（abort 监听器除外）。关停编排以激活为单位，分收尾（drain）与关闭（close）两阶段。边只来自框架管理的关系：声明的依赖（required 与 optional，含尚未访问的 optional）在编排那一刻的全部提供者，以及存活的托管绑定与尚未落地的撤回。不追踪动态查询拿到的原始实例。
 
 承诺按依赖形状分三种，不是一条无条件规则：
 
@@ -292,9 +292,9 @@ lifecycle.use.onDispose(async () => {
 | 部分 | 职责 |
 |---|---|
 | `kernel/DisposableChain` | 逆序执行、逐项等待异步清理，链取走后才登记的异步清理交给宿主记着；不认识服务或插件 |
-| `infrastructure/Resources` | 一次激活的资源记录与关闭过程：收尾、撤回、清理三条链，初始化等待，在飞工作的记录；收尾、撤回、清理三段收口时各等还没落定的在飞工作 |
+| `infrastructure/Resources` | 一次激活的资源记录与关闭过程：收尾、撤回、清理三条链，初始化等待，进行中工作的记录；收尾、撤回、清理三段结束前各等还没落定的工作 |
 | `orchestration/Activation` | 内部身份、配置视图、资源记录、根名下的插件激活和依赖边；不提供原语操作门面 |
-| `orchestration/ActivationHost` | 创建激活、经根激活登记内置服务、按 `uses` 装配能力；关闭时按归属同栈切断本激活的原语登记 |
+| `orchestration/ActivationHost` | 创建激活、经根激活登记内置服务、按 `uses` 装配能力；关闭时按归属一次同步切断本激活的原语登记 |
 | `composition/core-services` | 内置五项的描述符与提供者：提供者按调用方身份交出这次激活的 `lifecycle` / `provide` 等接口 |
 | `composition/descriptors`、`plugin-definition` | 服务与插件定义、类型推导，以及资源口契约 |
 | `composition/binding` | 选择层与活句柄、资源口：观察选中的提供者变化，负责 `follow` 交接、`registrar` 登记与逐条撤回 |

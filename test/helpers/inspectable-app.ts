@@ -5,7 +5,7 @@ import { ActivationHost } from '../../packages/core/src/orchestration/activation
 
 const hosts = new WeakMap<App, ActivationHost>();
 
-/** 白盒测试观察真实 App 的装配器；生产 App 无测试读口，也不另造一套激活树。 */
+/** 白盒测试观察真实 App 的装配器；生产 App 没有给测试读内部状态的方法，也不另造一套激活树。 */
 export function createInspectableApp(options: AppOptions): App {
   let host: ActivationHost | undefined;
   const bind = ActivationHost.prototype.bind;

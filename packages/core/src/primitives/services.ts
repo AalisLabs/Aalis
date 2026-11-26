@@ -180,7 +180,7 @@ export class ServiceContainer {
     return { entries: [selected, ...list.filter(entry => entry !== selected)], basis };
   }
 
-  /** 获取全局胜者实例（全局偏好 > 优先级 > 位次） */
+  /** 获取全局口径下选中的那一家的实例（全局偏好 > 优先级 > 位次） */
   get<T = unknown>(name: string): T | undefined {
     return this.ranked(name).entries[0]?.instance as T | undefined;
   }
@@ -188,7 +188,7 @@ export class ServiceContainer {
   /**
    * 按清理归属移除本次激活注册的所有 entry，返回摘掉了条目的服务名。只看它名下有条目的服务名，不把全部服务名看一遍。
    *
-   * 按 owner 而非 contextId：同名激活（内部构造重名、拆卸在飞时同名新激活）各有各的
+   * 按 owner 而非 contextId：同名激活（内部构造重名、拆卸还没完成时同名的新激活）各有各的
    * owner，互不误清。一个激活登记的多条（各带 entryId）同 owner，一并清掉。
    */
   unregisterByOwner(owner: symbol): string[] {
@@ -218,7 +218,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 此刻全部提供者的清理归属（关停编排给声明了该服务的激活建边、判定连带退场用）
+   * 此刻全部提供者的清理归属（关停编排给声明了该服务的激活建边、判定谁随之被拿下用）
    * @internal
    */
   ownersOf(name: string): symbol[] {

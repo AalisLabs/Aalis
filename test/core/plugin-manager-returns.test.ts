@@ -4,8 +4,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
 //   false = 主体不在注册表，或本次动作被状态 / 政策规则挡下；true = 其余，含幂等。
-// 六个动作里 enable / disable / updateConfig / bounce 早已如此，本文件钉住
-// register / unload 与 App.plugin 的转发。
+// 本文件测六个动作的返回值、register 被拒时的日志级别，与 App.plugin 的转发。
 
 function silentApp(): App {
   return new App({ logLevel: 'error' });

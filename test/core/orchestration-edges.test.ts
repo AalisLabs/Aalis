@@ -238,8 +238,8 @@ describe('非 Error 抛出值的文案', () => {
   });
 });
 
-describe('保留的安全网：故障注入', () => {
-  it('关停计划里某个激活的阶段抛错：逐阶段记 error 点名，其余激活照常关闭、计划完成（故障激活自身的清理不保证）', async () => {
+describe('故障注入：编排层内部抛错', () => {
+  it('停机计划里某个激活的阶段抛错：逐阶段记 error 点名，其余激活照常关闭、计划完成', async () => {
     const { app, at } = world();
     const disposed: string[] = [];
     app.bind({ lifecycle }).lifecycle.use.onDispose(() => void disposed.push('root'));

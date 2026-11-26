@@ -70,7 +70,7 @@ describe('交叠的关闭计划', () => {
         });
       },
     });
-    // d 的清理卡在闸门上：c 的计划里 c 要等 d 关完才收尾，p 的卸载落在这段时间里
+    // d 的清理停在还没放行的 Promise 上：c 的计划里 c 要等 d 关完才收尾，p 的卸载落在这段时间里
     const dStarted = deferred();
     const dGate = deferred();
     const d = definePlugin({
@@ -100,7 +100,7 @@ describe('交叠的关闭计划', () => {
     const { app, trace, cycles } = world();
     const sk = defineService<{ from: string }>('cpo-o-sk');
     const sm = defineService<{ from: string }>('cpo-o-sm');
-    // k 的收尾卡在闸门上，m 的卸载落在这段时间里
+    // k 的收尾停在还没放行的 Promise 上，m 的卸载落在这段时间里
     const kStarted = deferred();
     const kGate = deferred();
     const alt = definePlugin({
@@ -163,7 +163,7 @@ describe('交叠的关闭计划', () => {
         lifecycle.use.onDrain(() => void trace.push('y 收尾'));
       },
     });
-    // a、b 的收尾各卡在自己的闸门上，x 的卸载落在这段时间里
+    // a、b 的收尾各停在自己那个还没放行的 Promise 上，x 的卸载落在这段时间里
     const started = { a: deferred(), b: deferred() };
     const gates = { a: deferred(), b: deferred() };
     const waiting = (name: 'a' | 'b', uses: { lifecycle: typeof lifecycle; sx: typeof sx; sy?: typeof sy }) =>

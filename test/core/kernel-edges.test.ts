@@ -18,7 +18,7 @@ import { createInspectableApp } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
 // 内核与原语的边角路径：重入退订、已被整体清走后的旧句柄等。
-// 这些分支平时不走，一旦出错表现为一直阻塞、漏报或把无关项点名，故逐条钉住可观察行为。
+// 这些分支平时不走，一旦出错表现为一直阻塞、漏报或把无关项点名，故逐条写成用例，检查可观察的行为。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -51,8 +51,8 @@ function world() {
   return { app, warnings };
 }
 
-describe('Resources 段收口', () => {
-  it('清理链取走后迟到登记的异步清理同样由段收口等', async () => {
+describe('Resources 每段结束前的等待', () => {
+  it('清理链取走后迟到登记的异步清理同样在这一段结束前被等到', async () => {
     const { logger, warnings } = capture();
     const life = new Resources('t', logger);
     const order: string[] = [];
@@ -68,7 +68,7 @@ describe('Resources 段收口', () => {
 });
 
 describe('归属表登记的旧退订句柄', () => {
-  it('插件在 onDispose 里自行退订归属表登记：拆卸时条目已同栈撤回，旧句柄无害返回、不产生告警', async () => {
+  it('插件在 onDispose 里自行退订归属表登记：拆卸时条目已同步撤回，旧句柄无害返回、不产生告警', async () => {
     const { app, warnings } = world();
     const registry = new HubRegistry();
     app.bind({ provide }).provide.use(hub, registry);
@@ -85,7 +85,7 @@ describe('归属表登记的旧退订句柄', () => {
 
     await app.plugins.unload('self-unsubscribe');
 
-    expect(warnings, '同栈撤回后再执行的退订闭包不得抛错或告警').toEqual([]);
+    expect(warnings, '同步撤回之后再执行的退订闭包不得抛错或告警').toEqual([]);
     expect(registry.list()).toEqual([]);
   });
 });

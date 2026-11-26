@@ -9,7 +9,7 @@
 //   2. 根用插件的服务（宿主经 App.bind）：根先收尾、插件再撤回（drain → close），根收尾时插件都还活着。
 //   3. 插件用根的服务：不加边，归属已保证插件撤回时根还在。根若同时用这个插件的服务，第 2 种边让双方收尾都拿得到
 //      对方；收成 drain → drain 会让这一对成环，所以不这样收。
-// 资源内核只提供「分阶段关闭」，不认识服务；依赖政策全在这里。
+// 资源记录（Resources）不认识服务：每个激活的这两个阶段由它执行，先后在这里排。
 //
 // 依赖成环时：先只放行仅被 optional 边挡着的收尾，不告警（互为 optional 是常态，required 消费者照样先关完）；
 // 环内每个收尾都被 required 边挡着时才放行环内全部收尾并告警——drain 期间对方仍活着，双方 onDrain 都能调用对方，
@@ -20,8 +20,7 @@
 // 这里是空的），只是不替那边收尾：轮到它关闭时等那边关完。
 // 于是后一份计划拆提供者之前，会等前一份计划里还在收尾的消费者。
 //
-// 边只来自框架自己管理的关系：每个激活声明的服务（含尚未访问的 optional）在编排
-// 那一刻的全部提供者，以及存活的托管绑定与尚未落地的撤回。经 services 动态查到的服务不产生边。
+// 依赖边由 Activation.providers 给出；经 services 动态查到的服务不产生边。
 // ============================================================
 
 import type { Activation } from './activation.js';
@@ -58,8 +57,10 @@ function joinAll(roots: Activation[]): Map<Activation, () => void> {
 }
 
 /**
- * 关闭一组激活（根激活连同它名下的插件激活），返回时都已关完。roots 的给定次序就是无依赖关系时的关闭次序。
- * 逐阶段串行等待；关闭位与取消信号同步设置，收尾、撤回与清理回调都不在调用方的栈上执行（见 Resources.drain）。
+ * 关闭一组激活，各自连同它名下的激活（停机时是宿主的根激活与它名下的全部插件激活），返回时都已关完（某个阶段抛出的除外：
+ * 记 error，接着做后面的阶段）。roots 的给定次序就是无依赖关系时的关闭次序。逐阶段串行等待。关闭标记在调用的同步段里设置。
+ * 取消信号有三处断开点，先到的生效：各自收尾段开始时；初始化已在跟踪的，计划排定后同步断开；在自己 apply 的同步段里
+ * 被排进计划的，同步段返回时（Resources.trackInitialization）。收尾、撤回与清理回调都不在调用方的栈上执行（见 Resources.drain）。
  */
 export async function closeActivations(roots: Activation[], logger: LogWriter): Promise<void> {
   const owned = joinAll(roots);
@@ -102,7 +103,7 @@ function planClose(roots: Activation[], owned: Map<Activation, () => void>, logg
     close.index = stages.push(close) - 1;
   };
   for (const root of roots) visit(root);
-  // 等着关的消费者，成员按冻进计划的次序逐个去取。归组先算好与逐个现算结果一样：排计划期间在册表、关闭位与依赖都不变（visit 只读）
+  // 等着关的消费者，成员按排进计划的次序逐个去取。归组先算好与逐个现算结果一样：排计划期间在册表、关闭标记与依赖都不变（visit 只读）
   let consumersOf: Map<Activation, Activation[]> | undefined;
   for (const ctx of owned.keys()) {
     consumersOf ??= ctx.closingConsumers();
@@ -124,7 +125,7 @@ function planClose(roots: Activation[], owned: Map<Activation, () => void>, logg
     }
   }
 
-  // Kahn：就绪阶段里取自然次序最小的。卡住即有环——只放开环内的收尾，环外的约束一条不松
+  // Kahn：就绪阶段里取自然次序最小的。卡住即有环——只放行环内的收尾，环外的约束一条不松
   const order: Stage[] = [];
   const blockers = new Map(stages.map(stage => [stage, stage.after.size]));
   const remaining = new Set(stages);

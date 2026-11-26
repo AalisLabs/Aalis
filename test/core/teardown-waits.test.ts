@@ -93,7 +93,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
         uses: { lifecycle, provide },
         apply({ lifecycle, provide }) {
           provide.use(offered, { ok: true });
-          // 收尾链取走之后登记的收尾就地执行，交回的 Promise 由收尾段的收口等
+          // 收尾链取走之后登记的收尾就地执行，交回的 Promise 在收尾段结束前被等到
           lifecycle.use.onDrain(() => void lifecycle.use.onDrain(() => gate.promise));
         },
       }),
@@ -108,7 +108,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     await app.stop();
   });
 
-  it('收口期间才交来的清理一并等：前一项落定时又登记的清理，停用等它落定才返回', async () => {
+  it('段结束前等待期间才交来的清理一并等：前一项落定时又登记的清理，停用等它落定才返回', async () => {
     const { app } = world();
     const first = deferred();
     const second = deferred();
@@ -117,7 +117,7 @@ describe('拆卸一直等到交给内核的工作落定', () => {
         name: 'chained',
         uses: { lifecycle },
         apply({ lifecycle }) {
-          // 清理链取走之后登记的清理就地执行，交回的 Promise 由清理段的收口等；第一项落定前又交来第二项
+          // 清理链取走之后登记的清理就地执行，交回的 Promise 在清理段结束前被等到；第一项落定前又交来第二项
           lifecycle.use.onDispose(() => {
             lifecycle.use.onDispose(async () => {
               await first.promise;

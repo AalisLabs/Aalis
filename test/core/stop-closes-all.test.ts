@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, lifecycle, provide, services } from '../../packages/core/src/index.js';
 
-// 停机只靠关停计划（根激活 → 全部插件激活）关掉每一个插件，不依赖资源层的任何父子级联。
+// 停机只靠停机计划（根激活 → 全部插件激活）关掉每一个插件，不依赖资源层的任何父子级联。
 describe('App.stop 关掉全部插件', () => {
   it('无依赖、有依赖、二级依赖的插件在 stop 后都已清理，服务从容器消失，条目进入 disposed', async () => {
     const app = new App({ logLevel: 'error' });

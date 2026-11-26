@@ -129,7 +129,7 @@ describe('关停编排', () => {
     }
   });
 
-  it('依赖丢失的连带退场：站不住的插件同批收尾，收尾时上游仍在', async () => {
+  it('依赖丢失、随之被拿下：站不住的插件同批收尾，收尾时上游仍在', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-cascade-gate');
     const mem = defineService<Sink>('zz-aa-cascade-mem');
@@ -166,7 +166,7 @@ describe('关停编排', () => {
     expect(w.app.plugins.getStatus().map(p => p.state)).toEqual(['pending', 'pending']);
   });
 
-  it('依赖丢失的连带退场：别的计划正关着的提供者不算还在，下游同批收尾', async () => {
+  it('依赖丢失、随之被拿下：别的计划正关着的提供者不算还在，下游同批收尾', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-closing-gate');
     const mem = defineService<object>('zz-aa-closing-mem');
@@ -201,7 +201,7 @@ describe('关停编排', () => {
     expect(seen, w.warnings.join(' | ')).toEqual([true]);
   });
 
-  it('停机计划在飞时并发 unload 一个提供者：汇入计划，不抢在消费者之前拆', async () => {
+  it('停机计划执行中并发 unload 一个提供者：汇入计划，不抢在消费者之前拆', async () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store2');
     const gate = deferred();
@@ -314,7 +314,7 @@ describe('调度与类型面', () => {
       child: () => logger,
     };
     const w = world({ logger });
-    // 另一份 core 的 definePlugin 只认自己的章，能造出定义；交到宿主注册时被拒
+    // 另一份 core 的 definePlugin 只认自己的检测键，能造出定义；交到宿主注册时被拒
     expect(await w.app.plugin(B.definePlugin({ name: 'mixed', uses: { logger: B.logger }, apply() {} }))).toBe(false);
     expect(
       await w.app.plugin(

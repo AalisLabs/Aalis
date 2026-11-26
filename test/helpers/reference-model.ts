@@ -166,7 +166,7 @@ function successors(w: World, batch: Action[], defs: Definitions): World[] {
     });
   }
 
-  // 激活闸开着的登记起一次激活，放在它发布的那一刻：发布之前别人看不到它的条目。不会失败的把成功返回也并进这一步：
+  // 激活条件成立的登记起一次激活，放在它发布的那一刻：发布之前别人看不到它的条目。不会失败的把成功返回也并进这一步：
   // 发布之后到返回，别人看到的没有差别。所以活着的激活里，还在初始化的只有注定失败的
   w.regs.forEach((reg, at) => {
     const open = reg.state === 'pending' && !w.stopping && supplied(of(reg.id).requires, acts, of);

@@ -16,7 +16,7 @@ interface TscProbeConfig {
 
 /**
  * 编译一段源码，返回其中的 `error TS` 行（仓内文件按相对仓根的路径给出位置）。
- * 负向类型用例不能放进 test/（test-types 绊线要求零错），故写到临时目录再 spawn tsc。
+ * 负向类型用例不能放进 test/（test-types 检查要求 test/ 里没有类型错误），故写到临时目录再 spawn tsc。
  */
 export function runTscProbe(source: string, config: TscProbeConfig = {}): string[] {
   // 夹具必须在仓内：rootDir 固定为仓根，夹具与 path-mapped 或 include 进来的 core 源码都要在其下，

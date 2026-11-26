@@ -6,8 +6,8 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // 其余绑定照常推导。此前推导失败会退回约束类型，所有绑定都成了 never，apply 里每用一次绑定
 // 就多一条「类型为 never」的连带报错。
 //
-// 负向用例不能放进 test/（test-types 绊线要求零错），故写到临时目录、spawn tsc、断言错误落点。
-// 负向探针先确认「去掉错误就能编过」，防恒真。
+// 负向用例不能放进 test/（test-types 检查要求 test/ 里没有类型错误），故写到临时目录、spawn tsc、断言错误落点。
+// 负向探针先确认「去掉错误就能编过」，免得断言无论如何都成立。
 // ════════════════════════════════════════════════════════════
 
 const GOOD = `import { type BoundOf, config, definePlugin, lifecycle, logger } from '@aalis/core';

@@ -10,7 +10,7 @@ import {
 } from '../../packages/core/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// follow 的 cleanup 可以是异步的。三项承诺分开钉：
+// follow 的 cleanup 可以是异步的。三项承诺分开测：
 //   1. 拒绝有人接：拆卸 / 手动退订 / 提供者切换三条路径都不逃逸成 unhandledRejection；
 //   2. 拆卸可等待：关闭等 cleanup 落地——包括此前经手动退订或切换启动、尚未完成的那些；
 //   3. 串行交接：旧 cleanup 的 Promise 落定后才挂新提供者；等待期间关闭则不再挂。
@@ -88,7 +88,7 @@ describe('follow 异步 cleanup', () => {
     expect(warnings.some(w => w.includes('撤回拒绝'))).toBe(true);
   });
 
-  it('手动退订后不拆卸：清理落地即移出在飞记录，随后关闭不悬挂', async () => {
+  it('手动退订后不拆卸：清理落地即移出进行中工作的记录，随后关闭不悬挂', async () => {
     const { app, host } = makeApp();
     host.provide.use(svc, {});
     const { state, cleanup } = slowCleanup(10);
@@ -112,8 +112,8 @@ describe('follow 异步 cleanup', () => {
     });
     expect(attached).toEqual(['A']);
     offA();
-    await sleep(0); // notify 对齐后，串行交接必须仍停在 A
-    expect(attached, '串行交接：旧 cleanup 还在飞时不得挂上 B').toEqual(['A']);
+    await sleep(0); // notify 触发的跟随收敛之后，串行交接必须仍停在 A
+    expect(attached, '串行交接：旧 cleanup 还没完成时不得挂上 B').toEqual(['A']);
     expect(state.finished).toBe(false);
     await app.plugins.unload('watcher');
     expect(state.finished, '关闭等到了切换时启动的旧 cleanup').toBe(true);
@@ -124,13 +124,13 @@ describe('follow 异步 cleanup', () => {
   it('回调里自退订并返回异步 cleanup：仍被等待', async () => {
     const { app, host } = makeApp();
     const { state, cleanup } = slowCleanup(20);
-    // 服务晚于订阅上线：attach 在 registered 对齐里跑，此时 off 已赋值
+    // 服务晚于订阅上线：attach 在登记通知触发的跟随收敛里跑，此时 off 已赋值
     const off = await watch(app, () => {
       off();
       return cleanup;
     });
     host.provide.use(svc, {});
-    await sleep(0); // notify 的对齐在微任务里，attach 必须先运行
+    await sleep(0); // notify 触发的跟随收敛在微任务里，attach 必须先运行
     expect(state.finished).toBe(false);
     await app.plugins.unload('watcher');
     expect(state.finished, '关闭等到了它').toBe(true);

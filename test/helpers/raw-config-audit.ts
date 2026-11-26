@@ -9,7 +9,7 @@ export interface RawConfigAudit {
   violations: string[];
 }
 
-/** 只做绑定与类型解析，不检查诊断、不输出构建产物。virtual 供守卫的正反例使用。 */
+/** 只做绑定与类型解析，不检查诊断、不输出构建产物。virtual 供这项检查的正反例使用。 */
 export function auditRawConfig(
   root: string,
   files: string[],
@@ -232,7 +232,7 @@ export function auditRawConfig(
   return result;
 }
 
-/** 只纳入第一方插件的源码，包目录与 src 缺席时不会悄悄当作零通过。 */
+/** 只纳入第一方插件的源码，包目录与 src 缺席时不会一个文件都没查就算通过。 */
 export function readPluginSources(root: string): string[] {
   const packages = resolve(root, 'packages');
   const files: string[] = [];

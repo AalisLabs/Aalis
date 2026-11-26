@@ -14,18 +14,18 @@ import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 管理操作撞上 activating 窗口（apply 在飞）的行为锚。
+// 管理操作撞上 activating 窗口（apply 还没返回）时的行为用例。
 //
-// 拆卸方一律「先写目标态、再对在飞 ctx disposeAsync」——管理意图是后写者，
-// 激活收尾以「本次激活没有开始关闭」为继续条件（接管即让位）。
+// 拆卸方一律「先写目标态、再对还在初始化的 ctx disposeAsync」——管理动作的写入在后、以它为准，
+// 激活收尾以「本次激活没有开始关闭」为继续条件（已被拿下的，收尾时不再写状态）。
 // bounce = retireBatch(pending) + 评估；required 下游看容器现态，optional 不级联重启。
 //
-// 新旧实例不同期由两道闸分担：同一 entry 靠「激活记录未清不重新激活」
+// 新旧实例不同时在跑，由两项检查分担：同一 entry 靠「激活记录未清不重新激活」
 // （bounce 路径，白盒读 PluginRecord.activation），同 id 重装靠注册表查重
 // （unload 在拆卸完成后才 delete，窗口内 register 被 plugins.has 挡下）。
 //
 // 时序不靠 sleep 赌：apply / onDispose 进门时解析 entered、卡在 gate 上，
-// 「管理操作发起时对方必定在飞」是结构保证。
+// 「管理操作发起时对方必定还没返回」是结构保证。
 
 const gatedSvc = defineService<{ alive: boolean }>('ada-gated-svc');
 const pSvc = defineService<{ v: number }>('ada-p-svc');
@@ -39,7 +39,7 @@ function makeWorld() {
   const trace: string[] = [];
   const app = new App({ logLevel: 'error' });
   apps.push(app);
-  // 测试枢纽由根提供：插件在 apply 里登记，拆卸后登记表里不得留下幽灵条目
+  // 测试枢纽由根提供：插件在 apply 里登记，拆卸后登记表里不得留下残留的条目
   app.bind({ provide }).provide.use(hub, new HubRegistry());
   const host = app.bind({ services, hub });
   return { app, host, trace };
@@ -77,7 +77,7 @@ function makeGatedPlugin(
 }
 
 describe('unload 撞上 activating 窗口', () => {
-  it('在飞 ctx 被完整拆卸：无服务残留、无幽灵登记', async () => {
+  it('还在初始化的 ctx 被完整拆卸：无服务残留、无残留的登记', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
     const registering = app.plugin(definition);
@@ -96,7 +96,7 @@ describe('unload 撞上 activating 窗口', () => {
     expect(host.hub.use.list()).toEqual([]);
   });
 
-  it('apply 在窗口内抛错也不残留：接管让位，无 error 终态写入', async () => {
+  it('apply 在窗口内抛错也不残留：已被拿下的不写 error', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
     const registering = app.plugin(definition);
@@ -128,7 +128,7 @@ describe('disable 撞上 activating 窗口', () => {
     expect(app.plugins.getPlugin('gated')?.state).toBe('disabled');
     expect(host.services.use.get(gatedSvc)).toBeUndefined();
     expect(trace).toContain('disposed');
-    // enable 依赖的不变量：disabled 态激活记录必已清（否则重激活被闸永跳）
+    // enable 依赖的不变量：disabled 态激活记录必已清（否则重新激活会一直被跳过）
     expect(await app.plugins.enable('gated')).toBe(true);
     expect(app.plugins.getPlugin('gated')?.state).toBe('active');
   });
@@ -181,7 +181,7 @@ describe('disable 终态窗口内 provider 重载不得复活消费者', () => {
 });
 
 describe('provider 重载时 activating 的 required 下游一并收敛', () => {
-  it('provider 重载时在飞下游同样被拆并以新 provider 重激活', async () => {
+  it('provider 重载时还在初始化的下游同样被拆并以新 provider 重激活', async () => {
     const { app, host, trace } = makeWorld();
     const provider = definePlugin({
       name: 'prov',
@@ -242,7 +242,7 @@ describe('error 终态的不变量：激活记录已清', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('boom')?.state).toBe('error');
     // 复活路径畅通的鉴别性断言：enable 后第二次激活确实发生（apply 计数 +1）。
-    // 若激活记录未清，激活会被「旧 ctx 未清」闸永久跳过，attempts 停在 1。
+    // 若激活记录未清，激活会因「旧 ctx 未清」这项检查被永久跳过，attempts 停在 1。
     const ok = await app.plugins.enable('boom');
     expect(ok).toBe(true);
     expect(attempts).toBe(2);
@@ -250,7 +250,7 @@ describe('error 终态的不变量：激活记录已清', () => {
   });
 });
 
-describe('disable 撞 activating 且 apply 抛错：catch 段接管让位', () => {
+describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态', () => {
   it('终态锁 disabled 而非 error（catch 让位被删则此处写入 error）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace, { failAfterGate: true });
@@ -317,7 +317,7 @@ describe('级联拆卸窗口内 disable：终态不被拆卸收尾覆写', () =>
 });
 
 describe('unload 拆卸未完成时同 id 重装', () => {
-  it('窗口内 register 被注册表查重闸挡下；拆完重装干净（服务在场，无被扫空的假 active）', async () => {
+  it('窗口内 register 被注册表查重挡下；拆完重装干净（服务在场，无被扫空的假 active）', async () => {
     const { app, host, trace } = makeWorld();
     let releaseDispose!: () => void;
     let disposeEntered!: () => void;

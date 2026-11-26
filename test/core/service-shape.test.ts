@@ -30,7 +30,7 @@ interface Kv {
 const kv = defineService<Kv>('zz-shape-kv');
 const impl = (tag: string): Kv => ({ tag, get: () => tag });
 
-/** 登记型契约：提供者是一张登记表，业务层只有登记口 */
+/** 登记型契约：提供者是一张登记表，业务层只有登记方法 */
 interface Hub {
   items: string[];
   add(item: string): () => void;
@@ -336,7 +336,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     expect(warns).toEqual([]);
   });
 
-  it('提供者撤回时清理仍调得到它（守卫式的 setter），不告警；清理落定之后句柄才失效', async () => {
+  it('提供者撤回时清理仍调得到它（setGuard 这样的 setter），不告警；清理落定之后句柄才失效', async () => {
     interface Guarded {
       guard?: string;
       setGuard(guard?: string): void;
@@ -375,7 +375,7 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     expect(() => held.guard).toThrow(/（"guard" 钉住的 "hub" 那条登记已失效，同一个 id 的现有登记要重新取句柄）/);
   });
 
-  it('钉住的句柄退役时撤掉它的 bind 登记的切断项：提供者换人多次，旧实例都可回收', async () => {
+  it('钉住的句柄作废时撤掉它的 bind 登记的切断项：提供者换人多次，旧实例都可回收', async () => {
     setFlagsFromString('--expose_gc');
     const gc = runInNewContext('gc') as () => void;
     const { app, host } = world();
@@ -476,7 +476,7 @@ describe('自定义绑定', () => {
 });
 
 describe('缺席与初始化重试', () => {
-  it('of(id) 缺席不借用 required 的重试资格：插件转 error，说明点名那一家', async () => {
+  it('of(id) 缺席不按 required 依赖不可用处理、不自动重试：插件转 error，说明点名那一家', async () => {
     const { app, give } = world();
     give('a');
     await app.plugin(

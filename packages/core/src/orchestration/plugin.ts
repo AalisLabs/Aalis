@@ -24,7 +24,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #plugins = new Map<string, PluginRecord>();
   #logger: LogWriter;
   readonly #host: ActivationHost;
-  /** 交给编排层自由函数（activatePlugin / retireBatch）的宿主注入件，构造一次 */
+  /** 交给 activatePlugin 与 retireBatch 用的几样东西（见 ActivationDeps），构造一次 */
   readonly #deps: ActivationDeps;
   /** 排着的那一次评估（见 {@link #request}）；没有排着时为空 */
   #evaluation?: Promise<void>;
@@ -354,9 +354,9 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 退场批：seeds，加上去掉它们之后站不住的活插件（已激活，或仍在初始化），后者后注册的在前：无依赖关系时的关闭次序，
+   * 一起被拿下的一批：seeds，加上去掉它们之后站不住的活插件（已激活，或仍在初始化），后者后注册的在前：无依赖关系时的关闭次序，
    * 与停机相同。站得住按归纳定义：每个 required 服务都有一家站得住的提供者（宿主根登记的恒站得住；seeds 的、别的计划
-   * 正关着的不算）。只靠自己的登记、或只靠互相提供撑着的证明不了，随这一批退场。依赖丢失与管理动作共用。
+   * 正关着的不算）。只靠自己的登记、或只靠互相提供撑着的证明不了，随这一批被拿下。依赖丢失与管理动作共用。
    *
    * 只看可能受牵连的活插件，为的是快，结果与把全部活插件判一遍相同。不这样做，每次自行撤回、每个管理动作都要把在跑的
    * 插件整个过一遍；一个动作带出很多次自行撤回时（很多提供者被拿下，跟着它们的插件各撤回一条），代价按两者的乘积涨。
@@ -386,10 +386,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         }
     // 后注册的在前
     const live = [...reached].sort((a, b) => b.order - a.order);
-    // 这一批里可能离开的激活，各记它登记了哪些还没有着落的服务
+    // 这一批里可能离开的激活，各记它登记了哪些离了这一批就没人提供的服务
     const offers = new Map<symbol, string[]>();
     for (const entry of [...seeds, ...live]) if (entry.activation) offers.set(entry.activation.owner, []);
-    // 还没有着落（除了它们再没有别的提供者）的服务，名下记等它的活插件
+    // 离了这一批就没人提供的服务，名下记等它的活插件
     const waiting = new Map<string, PluginRecord[]>();
     for (const name of shaken) {
       if (!this.#lost(name, offers)) continue;
@@ -531,7 +531,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 }
 
-/** 有激活在跑、目标仍是 active 的条目：已激活的，与仍在初始化的 */
+/** 有激活在跑、目标仍是 active 的登记：已激活的，与仍在初始化的 */
 function running(entry: PluginRecord): boolean {
   return entry.state === 'active' || entry.state === 'activating';
 }

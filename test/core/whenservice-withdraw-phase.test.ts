@@ -13,7 +13,7 @@ import { activationHost, createInspectableApp } from '../helpers/inspectable-app
 
 // ════════════════════════════════════════════════════════════
 // follow 的 cleanup 是对外绑定的撤回：拆卸时先于全部 onDispose 执行，
-// 且此时原语登记与归属表登记已切断。这让「半拆状态不外露」对经枢纽服务登记的条目同样成立——
+// 且此时原语登记与归属表登记已切断。这让「拆到一半时外面看不到中间状态」对经枢纽服务登记的条目同样成立——
 // 用户清理跑的时候，枢纽已经不会再把活派给这次激活。
 // 契约约束的是撤回整体先于清理、清理链按取走时快照的逆序；链取走之后的迟到登记就地执行，撤回段里登记的 onDispose 还赶得上清理链。
 // ════════════════════════════════════════════════════════════
@@ -211,8 +211,8 @@ describe('follow cleanup 走撤回段', () => {
     expect(activation.resources.withdrawals.labels().length).toBe(afterFollow);
     const off2 = ref.follow(attach);
     off2();
-    expect(activation.resources.withdrawals.labels().length, '同一口复用订阅，二次跟随不叠加条目').toBe(afterFollow);
+    expect(activation.resources.withdrawals.labels().length, '资源口复用订阅，再跟随不叠加条目').toBe(afterFollow);
     host.provide.use(svcDesc, {}, { priority: 9, entryId: 'root/new' });
-    expect({ attached, cleaned }, '已退订的跟随者不得响应后续胜者变化').toEqual({ attached: 2, cleaned: 2 });
+    expect({ attached, cleaned }, '已退订的跟随者不得响应之后选中那一家的变化').toEqual({ attached: 2, cleaned: 2 });
   });
 });

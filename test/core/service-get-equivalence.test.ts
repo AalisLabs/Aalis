@@ -17,7 +17,7 @@ interface Case {
 
 const CASES: Case[] = [
   {
-    label: '偏好胜过 priority',
+    label: '偏好优先于 priority',
     entries: [
       ['a', 0],
       ['b', 10],
@@ -38,7 +38,7 @@ const CASES: Case[] = [
     order: ['b', 'a'],
   },
   {
-    label: '同 priority、同一登记方：先登记者胜（稳定排序）',
+    label: '同 priority、同一登记方：先登记的排在前面（稳定排序）',
     // 条目 id 的字母序与登记先后相反：排的不是条目 id
     entries: [
       ['z-first', 3],
@@ -79,7 +79,7 @@ const CASES: Case[] = [
   },
 ];
 
-describe('ServiceContainer 的胜者解析', () => {
+describe('ServiceContainer 怎样挑选提供者', () => {
   it.each(CASES)('$label', ({ entries, preference, winner, order }) => {
     const sc = new ServiceContainer();
     for (const [contextId, priority, seat] of entries) {

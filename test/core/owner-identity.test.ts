@@ -6,9 +6,9 @@ import { activationHost, createInspectableApp } from '../helpers/inspectable-app
 
 // ════════════════════════════════════════════════════════════
 // 两个 fork 可以用同一字符串 id：id 是逻辑身份（路由 / 显示 / 贡献键 / 偏好 / 前缀查询），
-// 清理按每次激活新鲜的 owner（symbol）。拆左侧不得清右侧；拆卸在飞时同名新激活的注册
+// 清理按每次激活新鲜的 owner（symbol）。拆左侧不得清右侧；拆卸还没完成时同名新激活的注册
 // 也不得被迟到的清理误删。公开入口不会造出同 id 的两次激活，本文件经 ActivationHost.create
-// 钉内部结构。
+// 直接测内部结构。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -22,7 +22,7 @@ const mkApp = () => {
 };
 
 describe('清理身份与逻辑身份分离', () => {
-  it('同名 fork：拆左不清右（服务）', async () => {
+  it('同名 fork：拆掉左边那个，不清掉右边那个的服务', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -35,7 +35,7 @@ describe('清理身份与逻辑身份分离', () => {
     expect(root.caps.services.use.get(defineService<{ who: string }>('svc'))?.who).toBe('R');
   });
 
-  it('同名 fork：拆左不清右（归属表登记）', async () => {
+  it('同名 fork：拆掉左边那个，不清掉右边那个的归属表登记', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -56,13 +56,13 @@ describe('清理身份与逻辑身份分离', () => {
     expect(registry.list()).toEqual(['dup/y=R', 'dup/shared=R']);
   });
 
-  it('迟到清理不碰同名新激活：旧 ctx 拆卸在飞时新 ctx 的注册完好', async () => {
+  it('迟到清理不碰同名新激活：旧 ctx 拆卸还没完成时新 ctx 的注册完好', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
     const old = bindActivationFixture(root.host, root.host.create('again'));
     old.caps.provide.use(defineService('svc'), { gen: 1 });
-    // 关闭一律异步：撤注册段在 disposeAsync() 返回之后才跑，新激活赶在它之前登记
+    // 关闭一律异步：撤回登记的那一步在 disposeAsync() 返回之后才跑，新激活赶在它之前登记
     const closing = old.activation.disposeAsync();
 
     const fresh = bindActivationFixture(root.host, root.host.create('again'));
@@ -75,7 +75,7 @@ describe('清理身份与逻辑身份分离', () => {
     ).toBe(2);
   });
 
-  it('经门面 provide 带 entryId 的 per-entry 子条目也盖 owner，随 dispose 一起清', async () => {
+  it('经门面 provide 带 entryId 的 per-entry 子条目也带上 owner，随 dispose 一起清', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);

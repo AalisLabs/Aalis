@@ -181,7 +181,7 @@ describe('初始化期间 required 依赖消失', () => {
     'prototype-forged',
     'optional',
     'foreign',
-  ] as const)('%s 错误即使撞上 required 缺席也仍为 error，不借用重试资格', async kind => {
+  ] as const)('%s 错误即使撞上 required 缺席也仍为 error，不按 required 依赖不可用处理、不自动重试', async kind => {
     const { app, host } = world();
     let foreign: unknown;
     try {
@@ -277,7 +277,7 @@ describe('初始化期间 required 依赖消失', () => {
     expect(debugs.filter(message => message.includes('等待依赖恢复'))).toHaveLength(30);
   });
 
-  it.each(['disable', 'unload', 'stop'] as const)('%s 接管在飞初始化后，缺失错误不得抢回状态或重激活', async action => {
+  it.each(['disable', 'unload', 'stop'] as const)('%s 拿下它之后，缺失错误不得抢回状态或重激活', async action => {
     const { app, host } = world();
     const entered = deferred();
     const gate = deferred();

@@ -13,12 +13,12 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 激活开头：建激活记录、把条目写成 activating、挂上记录在同一个同步段里做完，中间不执行外来代码。
 // 这一段附近的外来代码有两处：每次激活拷一份配置时，按引用透传的叶子上的 Proxy 陷阱；宿主日志器的 child。
-// 前者排在挂上记录之后：陷阱里发起的管理动作接手的是本次激活，动作返回 true 时结果与返回值一致，
+// 前者排在挂上记录之后：陷阱里发起的管理动作拿下的是本次激活，动作返回 true 时结果与返回值一致，
 // 不留下注册表之外的活实例，也不拿着旧配置上线。后者在登记时派生：每次登记一次，激活时不调用。
-// 调 apply 之前已被接手的（拷配置的陷阱里、装配函数里），不再调 apply；拷配置的陷阱里被接手的连装配也不做。
+// 调 apply 之前已被拿下的（拷配置的陷阱里、装配函数里），不再调 apply；拷配置的陷阱里被拿下的连装配也不做。
 // 登记时派生的子日志器，每次激活交给插件的是包在它外面的新的一层：插件就地改它、改它再派生出的子日志器，都只影响这一次激活。
 //
-// 陷阱只在「武装」之后的第一次触发时动手：先以禁用态登记，再武装、启用，动手的那一次就是激活时的那一次拷贝。
+// 陷阱只在打开开关之后第一次被触发时执行：先以禁用态登记，再打开开关、启用，动手的那一次就是激活时的那一次拷贝。
 
 const svc = defineService<{ tag: string }>('aew:svc');
 
@@ -36,7 +36,7 @@ function makeApp(logger?: Logger): App {
   return app;
 }
 
-/** 按引用透传的叶子（原型不是 Object.prototype）：拷配置时读它的原型，武装后的第一次读取执行 act */
+/** 按引用透传的叶子（原型不是 Object.prototype）：拷配置时读它的原型，打开开关后的第一次读取执行 act */
 function armedLeaf(act: () => void): { leaf: object; arm: () => void } {
   let armed = false;
   const leaf = new Proxy(
@@ -139,7 +139,7 @@ describe('激活开头不夹外来代码', () => {
     expect(applies).toBe(1);
   });
 
-  it('拷配置的陷阱里停机：stop 落定，条目由停机接手（disposed），不是激活失败', async () => {
+  it('拷配置的陷阱里停机：stop 落定，这条登记由停机拿下（disposed），不是激活失败', async () => {
     const app = makeApp();
     let stopping: Promise<void> | undefined;
     const { leaf, arm } = armedLeaf(() => {

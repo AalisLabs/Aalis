@@ -104,7 +104,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it.each(['a', 'c'])('cleanup 将胜者从 B 改为 %s：只清一次并重读最终胜者', async target => {
+  it.each(['a', 'c'])('cleanup 把选中的那一家从 B 改成 %s：只清一次并重读最后选中的那一家', async target => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let redirected = false;
     let off!: () => void;
@@ -129,10 +129,10 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('首挂回调同栈关闭激活：停止跟随，并立即清理回调随后返回的资源', async () => {
+  it('第一次挂载的回调里同步关闭激活：停止跟随，并立即清理回调随后返回的资源', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
-    // 公开的 lifecycle 没有关闭入口：要在 attach 同栈发起关闭，只能拿内部激活记录。
-    // disposeAsync 同步置关闭位，清理在之后的微任务里：以下同步断言落在关闭发起之后、完成之前
+    // 公开的 lifecycle 没有关闭入口：要在 attach 执行期间同步发起关闭，只能拿内部激活记录。
+    // disposeAsync 同步设关闭标记，清理在之后的微任务里：以下同步断言落在关闭发起之后、完成之前
     const activation = activationHost(app).create('watcher');
     const ref = activationHost(app).bind(activation, { x: optional(svc) }).x;
     let closing!: Promise<void>;
@@ -151,7 +151,7 @@ describe('follow 重入时的资源归属', () => {
     await closing;
   });
 
-  it('重挂回调退订：本次回调的 cleanup 不会遗失，也不会再挂后续胜者', async () => {
+  it('重挂回调退订：本次回调的 cleanup 不会遗失，也不会再挂之后选中的那一家', async () => {
     const { app, host, trace, live, released, attach } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -195,7 +195,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('回调切换胜者后抛错：仍能对齐新胜者，错误只警告一次', async () => {
+  it('回调切换了选中的那一家后抛错：仍能挂到新选中的那一家，错误只警告一次', async () => {
     const { app, host, live, attach, warnings } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -216,7 +216,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('cleanup 切换胜者后抛错：错误不阻止挂载最终胜者', async () => {
+  it('cleanup 切换了选中的那一家后抛错：错误不阻止挂载最后选中的那一家', async () => {
     const { app, host, trace, live, attach, warnings } = makeWorld();
     let off!: () => void;
     await watch(app, x => {
@@ -240,7 +240,7 @@ describe('follow 重入时的资源归属', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('挂载时发生无关服务或败者的变化：不重复挂载当前胜者', async () => {
+  it('挂载时发生无关服务或没选中的那几家变化：不重复挂载当前选中的那一家', async () => {
     const { app, host, trace, live, attach } = makeWorld();
     const unrelated = defineService('__t:ws-re-unrelated');
     let off!: () => void;

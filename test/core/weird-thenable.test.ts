@@ -3,7 +3,7 @@ import { defineService, provide } from '../../packages/core/src/index.js';
 import { createActivationFixture } from '../helpers/activation.js';
 
 // 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理。follow 交给 attach 的句柄照常在
-// 换人、清理落定之后退役，不再打到已撤下的旧实例。
+// 换人、清理落定之后作废，不再打到已撤下的旧实例。
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const weird = () =>
@@ -32,7 +32,7 @@ const call = (handle: { who(): string }): string => {
   }
 };
 
-describe('怪值返回下 follow 钉住的句柄照常退役', () => {
+describe('怪值返回下 follow 钉住的句柄照常作废', () => {
   it('attach 返回 then 会抛错的对象', async () => {
     const { a, selection } = twoProviders('zz-weird-attach');
     let pinned: { who(): string } | undefined;

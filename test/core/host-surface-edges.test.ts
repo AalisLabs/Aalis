@@ -10,7 +10,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 
-// 宿主与插件可见面上几处平时不走的出口：绑定口的 all()、默认 Logger 的级别、插件管理服务查不到插件时的返回。
+// 宿主与插件用得到的接口里几处平时测不到的返回：选择层的 list()、默认 Logger 的级别、插件管理服务查不到插件时的返回。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -21,8 +21,8 @@ function track(app: App): App {
   return app;
 }
 
-describe('绑定口的 all()', () => {
-  it('必需口与 optional 口都按胜者次序列出全部提供者的登记视图', async () => {
+describe('选择层的 list()', () => {
+  it('required 与 optional 的选择层都按挑选次序列出全部提供者的登记视图', async () => {
     const svc = defineService<{ id: string }>('__t:surface-all');
     const app = track(new App({ logLevel: 'error' }));
     const host = app.bind({ provide });

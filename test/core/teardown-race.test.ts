@@ -14,7 +14,7 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const store = defineService<{ write: () => void }>('__t:tr-store');
 
 describe('Activation 并发拆卸', () => {
-  it('并发 disposeAsync：后来者 join 在飞拆卸，返回时清理已真正完成', async () => {
+  it('并发 disposeAsync：后来者 join 进行中的拆卸，返回时清理已真正完成', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const log: string[] = [];
     const child = activationHost(app).create('slow-child');
@@ -104,7 +104,7 @@ describe('App.stop 撞上进行中的 bounce', () => {
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(app.plugins.getPlugin('noisy')?.state).toBe('active');
 
-    // 不 await：让 bounce 处于在飞状态时发起停机
+    // 不 await：让 bounce 还在进行时发起停机
     void app.plugins.bounce('noisy');
     await app.stop();
 

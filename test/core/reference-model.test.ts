@@ -30,7 +30,7 @@ import {
 // 登记被拒收）。这些 test/core 里都另有用例。
 // 场景：几个插件、几个服务，每个插件对每个服务不相干、提供、必需或既提供又必需；初始化可以失败、可以多绕几个微任务；
 // 装载（等静下来，或不等）之后做几个管理动作（等静下来比一次，或不等），最后停机（先等静下来或不等），停机一开始把六种
-// 管理动作各发一遍。小规模的把角色表穷举一遍，另加带种子的随机场景，与一组穷举和随机碰不到的定点场景。
+// 管理动作各发一遍。小规模的把角色表穷举一遍，另加带种子的随机场景，与一组手写的、穷举和随机都碰不到的特定场景。
 // 插件之间没有可选依赖：它参与关闭的先后，模型不管它，带上它 checkOrder 会把内核照它排出的先后报成违反。
 // 夹具只让出微任务，等某一步也只数微任务：内核不用定时器（它能用的宿主全局登记在 test/core/architecture.test.ts）。
 // 「静下来」由夹具自己认：发起过的管理动作都返回了，没有还在初始化的激活，被拿下的都关完了，并且之后连着 QUIET 个微任务没有
@@ -89,7 +89,7 @@ const STUCK = 10_000;
 const latecomer = definePlugin({ name: 'zz-rm-latecomer', apply() {} });
 /**
  * 比内核整个关闭流程绕的微任务还多：管理动作与停机落在初始化途中的窗口靠它打开；收尾与清理也要绕这么久，才盖得过内核
- * 关闭时自己绕的那几拍
+ * 关闭时自己绕的那几个微任务
  */
 const LONG = 30;
 /** 连着这么多个微任务没有新的事件、也没有在途的工作，才算静下来 */
@@ -169,7 +169,7 @@ function run(sc: Scenario): Promise<string[]> {
     let begun = 0;
     const definition = definePlugin({
       name: id,
-      // 根给的两个能力声明成可选：声明成必需的话，停机时根在关，激活闸单凭「提供者在关」就拦住了新的激活，内核自己
+      // 根给的两个能力声明成可选：声明成必需的话，停机时根在关，激活条件单凭「提供者在关」就不成立、拦住了新的激活，内核自己
       // 「停机之后不再起」的那一道查不到
       uses: { lifecycle: optional(lifecycle), provide: optional(provide), ...uses },
       apply(caps) {
@@ -316,7 +316,7 @@ function run(sc: Scenario): Promise<string[]> {
     scan();
     events.push({ kind: 'stop' });
     up.clear();
-    /** 停机关掉的：停机开始的这一刻内核显示在跑的。照内核显示的认，不照夹具记到的：契约没有承诺进入激活与调用初始化在同一拍 */
+    /** 停机关掉的：停机开始的这一刻内核显示在跑的。照内核显示的认，不照夹具记到的：契约没有承诺进入激活与调用初始化在同一个微任务里 */
     const halted = new Set(
       app.plugins
         .getStatus()
@@ -506,16 +506,16 @@ function* duringRollback(): Generator<[name: string, sc: Scenario]> {
       ['failed', 0, false],
       ...Array.from({ length: gap }, (): Step => ['tick', 0, false]),
     ];
-    yield [`回滚途中停机，等 ${gap} 拍`, { plugins: trio, load: 'batch', steps, settle: false }];
+    yield [`回滚途中停机，等 ${gap} 个微任务`, { plugins: trio, load: 'batch', steps, settle: false }];
     // 停机之前先启用 p0。落在那一段里时：它记着的失败被清掉，旧的那一次关完之前不起新的
     yield [
-      `回滚途中启用失败的提供者再停机，等 ${gap} 拍`,
+      `回滚途中启用失败的提供者再停机，等 ${gap} 个微任务`,
       { plugins: trio, load: 'batch', steps: [...steps, ['enable', 0, false]], settle: false },
     ];
     // 停机之前先卸载、停用或重启不相干的 p3。落在那一段里时：这个动作只拿下 p3，正在关的那一批照旧关完
     for (const action of ['unload', 'disable', 'bounce'] as const)
       yield [
-        `回滚途中 ${action} 不相干的插件再停机，等 ${gap} 拍`,
+        `回滚途中 ${action} 不相干的插件再停机，等 ${gap} 个微任务`,
         {
           plugins: [...trio, { roles: ['none', 'none'], ...plain }],
           load: 'batch',

@@ -10,7 +10,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 
-// 管理动作冻结关闭计划后给仍在初始化的激活发取消信号；监听器是插件代码，可能当场调 stop()。停机与在途的拆卸不能互等。
+// 管理动作排定关闭计划后给仍在初始化的激活发取消信号；监听器是插件代码，可能当场调 stop()。停机与在途的拆卸不能互等。
 
 type Box = { save(): void };
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -68,7 +68,7 @@ describe('取消信号的监听器里调 stop()', () => {
   });
 });
 
-describe('停机冻结时取消信号的监听器里调 stop()', () => {
+describe('停机排定计划时，取消信号的监听器里调 stop()', () => {
   it('仍在初始化的插件被 abort，监听器里经 app 服务调 stop()：拿到同一次停机，宿主根只收尾一次', async () => {
     const app = new App({ logHub: new LogHub() });
     apps.push(app);

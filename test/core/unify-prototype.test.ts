@@ -149,7 +149,7 @@ describe('目标接口：声明描述符，拿按激活绑定的接口', () => {
 });
 
 describe('资源身份：同名不同激活互不清扫', () => {
-  it('两个同 id 的激活各登记一条，拆左不清右', async () => {
+  it('两个同 id 的激活各登记一条，拆掉一个不清掉另一个的', async () => {
     const { app, host } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -193,7 +193,7 @@ describe('父子关闭：根与插件', () => {
     );
     expect(instance.list()).toEqual(['child-item', 'parent-item']);
     await app.plugins.unload('child');
-    expect(instance.list(), '关子不动父的登记').toEqual(['parent-item']);
+    expect(instance.list(), '关闭子激活不动父激活的登记').toEqual(['parent-item']);
   });
 });
 
@@ -325,7 +325,7 @@ describe('失败回滚', () => {
         },
       }),
     );
-    // 胜者换人但服务名从不落空（required 落空会走「转 pending → 重新激活」，是另一条路径）
+    // 选中的那一家换了，但这个服务名一直有提供者（required 落空会走「转 pending → 重新激活」，是另一条路径）
     flaky.failOnRegister = true;
     const second = makeHub('second');
     host.provide.use(hub, second, { priority: 9, entryId: 'root/second' });
@@ -396,7 +396,7 @@ describe('关闭契约', () => {
     const bound = activationHost(app).bind(activation, { hub }).hub;
     const off = bound.use.register({ name: 'manual', off: 'slow' });
     bound.use.register({ name: 'replaced', off: 'slow' });
-    bound.use.register({ name: 'replaced' }); // 同键替换：旧登记的慢撤回在飞
+    bound.use.register({ name: 'replaced' }); // 同键替换：旧登记的慢撤回还没完成
     off();
     expect(instance.settled).toEqual([]);
     await activation.disposeAsync();

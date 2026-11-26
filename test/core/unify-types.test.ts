@@ -12,7 +12,7 @@ import {
 } from '../../packages/core/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 类型推导：uses 声明 → apply 参数。负向用例用 @ts-expect-error 钉住——该行若不再报错，
+// 类型推导：uses 声明 → apply 参数。负向用例用 @ts-expect-error 标出——该行若不再报错，
 // tsc（test/architecture/test-types.test.ts）会把多余的 expect-error 当错误报出来。
 // 没有默认注入：没写进 uses 的能力（含 logger / config）在类型上就不存在。
 // ════════════════════════════════════════════════════════════
@@ -22,7 +22,7 @@ interface KvService {
 }
 const kv = defineService<KvService>('zz-kv');
 
-/** 登记型契约：业务层由绑定给出，登记口不带归属参数 */
+/** 登记型契约：业务层由绑定给出，登记方法不带归属参数 */
 interface Registry {
   register(item: string, owner: string): () => void;
 }
@@ -48,7 +48,7 @@ describe('uses → apply 的类型推导', () => {
     for (const app of apps.splice(0)) await app.stop().catch(() => {});
   });
 
-  it('声明即得；未声明不可见；required 与 optional 同一选择层；业务层按描述符推导', async () => {
+  it('声明了就拿得到；没声明的看不见；required 与 optional 同一选择层；业务层按描述符推导', async () => {
     const plugin = definePlugin({
       name: 'typed',
       uses: { kv, maybe: optional(kv), registry, provide, logger, hybrid: optional(hybrid) },
@@ -56,7 +56,7 @@ describe('uses → apply 的类型推导', () => {
         const n: number | undefined = caps.kv.use.get('a');
         caps.logger.use.info(String(n));
         caps.registry.use.register('x');
-        // @ts-expect-error 业务层的登记口不接受归属参数：拿不到原始枢纽
+        // @ts-expect-error 业务层的登记方法不接受归属参数：拿不到原始枢纽
         caps.registry.use.register('x', 'someone-else');
 
         // optional 与 required 是同一个选择层；use、of 与 list() 条目的 use 都是业务层类型
@@ -111,9 +111,9 @@ describe('uses → apply 的类型推导', () => {
     await app.plugin(plugin);
     const status = app.plugins.getStatus().find(p => p.instanceId === 'typed');
     const kinds = (kind: 'required' | 'optional') => status?.uses.filter(u => u.kind === kind).map(u => u.service);
-    // 登记时已写入依赖表；全部服务（含 provide / logger）都进同一激活闸。
-    // 本用例不提供 zz-kv / zz-registry，插件保持 pending——钉的是状态里的依赖声明，不是 apply 是否跑过。
-    expect(kinds('required'), '所有服务统一参与激活闸').toEqual(['zz-kv', 'zz-registry', 'provide', 'logger']);
+    // 登记时已写入依赖表；全部服务（含 provide / logger）都计入同一套激活条件。
+    // 本用例不提供 zz-kv / zz-registry，插件保持 pending——测的是状态里的依赖声明，不是 apply 是否跑过。
+    expect(kinds('required'), '所有服务都计入激活条件').toEqual(['zz-kv', 'zz-registry', 'provide', 'logger']);
     expect(kinds('optional')).toEqual(['zz-kv', 'zz-hybrid']);
     expect(status?.state).toBe('pending');
 
@@ -184,7 +184,7 @@ describe('定义对象的 name', () => {
     expect(() => assertValidInstanceId('__proto__')).toThrow(
       'instanceId "__proto__" 不能使用危险键（__proto__ / constructor / prototype）',
     );
-    // 闸只管写进普通对象当键时危险的原串；带空白的串本身不危险，id 存储时也不 trim
+    // 这项校验只管写进普通对象当键时危险的原串；带空白的串本身不危险，id 存储时也不 trim
     expect(definePlugin({ name: ' __proto__ ', apply() {} }).name).toBe(' __proto__ ');
   });
 

@@ -34,7 +34,7 @@ interface World {
   log: string[];
   persisted: string[];
   warnings: string[];
-  /** 写入闸：默认放行 */
+  /** 挡住写入的 Promise：默认放行 */
   gate: Promise<void>;
   storageClosed: boolean;
 }
@@ -167,7 +167,7 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
     await app.plugin(storagePlugin(w));
     await app.plugin(memoryPlugin(w, 'memory-old', { priority: 1 }));
     const saved: string[] = [];
-    // 让 agent 在运行期真的绑定到旧提供者，再让新提供者上线成为胜者
+    // 让 agent 在运行期真的绑定到旧提供者，再让新提供者上线、成为选中的那一家
     await app.plugin(
       definePlugin({
         name: 'writer',
@@ -228,7 +228,7 @@ describe('关停数据链：消费者先收尾、下层后关闭', () => {
     expect(lastHandoff).toBeLessThan(w.log.indexOf('close:b'));
   });
 
-  it('required 依赖成环（胜者换人造成）：环内成员先全部收尾、收尾时都拿得到对方，点名告警，停机不悬挂', async () => {
+  it('required 依赖成环（选中的那一家换了造成）：环内成员先全部收尾、收尾时都拿得到对方，点名告警，停机不悬挂', async () => {
     const w = world();
     const app = makeApp(w);
     const ping = defineService<{ hit(): void }>('zz-rping');

@@ -51,7 +51,7 @@ export interface PluginDefinition<U = {}> extends PluginMeta {
 }
 
 /**
- * id 形状的公共闸：trim 后非空，不是配置层危险键（`__proto__` / `constructor` / `prototype`）。危险键闸只保证 id 写进
+ * id 形状的公共校验：trim 后非空，不是配置层危险键（`__proto__` / `constructor` / `prototype`）。危险键这一条只保证 id 写进
  * 普通对象当键（配置文档、管理面索引）时安全，读取继承属性仍要用 Object.hasOwn。
  * `definition.name` 额外禁止 `:suffix`；`register` 第三参 instanceId 允许 `name:suffix`。
  */
@@ -70,7 +70,7 @@ function assertValidId(id: unknown, kind: 'name' | 'instanceId'): asserts id is 
   }
 }
 
-/** register 第三参：与 name 同一套闸；`:suffix` 合法（多实例）。 */
+/** register 第三参：与 name 同一套校验；`:suffix` 合法（多实例）。 */
 export function assertValidInstanceId(id: unknown): asserts id is string {
   assertValidId(id, 'instanceId');
 }
@@ -105,7 +105,7 @@ export interface DefinitionSpec {
   readonly uses: Uses;
   /** 依赖的键、服务名与是否 required（管理面的状态读它） */
   readonly deps: readonly Dep[];
-  /** 参与激活闸的服务名 */
+  /** 计入激活条件的服务名 */
   readonly required: readonly string[];
 }
 

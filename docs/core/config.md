@@ -20,7 +20,7 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 | 禁用态 | 登记时的 `{ disabled }`；`plugins.enable` / `disable` | `plugins.getStatus()`、`plugins.getPlugin(id).state` |
 | 服务偏好 | `services.use.prefer` / `unprefer`（全局，或给 `{ for }` 按插件实例） | `services.use.preferred` |
 
-- 登记时交入的配置原样生效：core 不合并默认值，也不读禁用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、不改形）。入参会被拷贝：纯对象与普通数组逐层拷开，危险键（`__proto__` / `constructor` / `prototype`）跳过，调用方之后改它不影响实例；`Date`、`Map`、类实例等非纯对象按引用透传，调用方与插件都不要就地改它们；拷贝失败（环状引用、读取抛错）时管理动作返回 false。
+- 登记时交入的配置原样生效：core 不合并默认值，也不读禁用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、也不转换成别的形状）。入参会被拷贝：纯对象与普通数组逐层拷开，危险键（`__proto__` / `constructor` / `prototype`）跳过，调用方之后改它不影响实例；`Date`、`Map`、类实例等非纯对象按引用透传，调用方与插件都不要就地改它们；拷贝失败（环状引用、读取抛错）时管理动作返回 false。
 - 管理动作（`plugins.enable` / `disable` / `updateConfig` / `bounce`、`services.use.prefer` / `unprefer`）只改运行态，不写配置文档。要跨重启保留，见下文[跨重启保留](#跨重启保留)。
 
 ## 配置文档（宿主）
@@ -113,8 +113,8 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 
 ## Node 宿主的做法（@aalis/runtime）
 
-- `createConfigStore(initial, provider?, secrets?)`：文档的内存态、危险键闸与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`createFsYamlConfigProvider` 是读写 YAML 的实现。第三个参数是密钥存储 `{ values, provider? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不改形、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。
-- `createFsYamlConfigProvider` 保存前比对盘上内容：文件里有尚未生效的外部修改（手改尚未热重载、改坏未能解析、另一个进程写过）时拒绝本次保存、不覆盖（拒绝原因为 `@aalis/api-host-config` 的 `ConfigSaveRefusedError`，用同包的 `isConfigSaveRefused` 判定；错误只带文件路径），宿主记一条告警。写入先写临时文件再改名替换，临时文件创建时即沿用原文件的权限位，没有原文件时为 0600；写临时文件或改名失败时删掉临时文件再传出原错误。拒绝之后调用方的文档已领先于文件，下一次文件变更即使内容与上次生效的那份相同也照常热重载，按文件重新核对；监听武装后立即核对一次，武装前的手改随之生效；平台不支持文件监听时记一条告警，此后手改需重启才生效。
+- `createConfigStore(initial, provider?, secrets?)`：文档的内存态、危险键检查与落盘委托。`ConfigProvider` 负责持久化（`save`）与外部变更监听（`watch`），`createFsYamlConfigProvider` 是读写 YAML 的实现。第三个参数是密钥存储 `{ values, provider? }`，`createFsSecretsProvider` 是读写 `secrets.yaml` 的实现；不给时没有密钥存储，密钥字段照旧以明文留在文档里。给了密钥存储却没给它的 `provider.save`、配置又会落盘（给了 `provider.save`）时直接抛错：否则密钥只在内存里，重启后引用落空。`plugins` 与其中每个实例的配置段都须是映射：留空（YAML 空键，解析成 `null`）读入即 `{}`，与不写、写 `{}` 同义；写成数组、字符串或数字时读入报错并点名那一段，启动时拒启，热重载时这次变更不生效，不转换形状、不换成默认值写回文件。顶层 `disabledPlugins` 须是实例 id 的列表：留空读入即 `[]`；写成字符串、映射，或列表里有不是字符串的项时，同样读入报错并点名（启动时拒启，热重载时这次变更不生效）。
+- `createFsYamlConfigProvider` 保存前比对盘上内容：文件里有尚未生效的外部修改（手改尚未热重载、改坏未能解析、另一个进程写过）时拒绝本次保存、不覆盖（拒绝原因为 `@aalis/api-host-config` 的 `ConfigSaveRefusedError`，用同包的 `isConfigSaveRefused` 判定；错误只带文件路径），宿主记一条告警。写入先写临时文件再改名替换，临时文件创建时即沿用原文件的权限位，没有原文件时为 0600；写临时文件或改名失败时删掉临时文件再传出原错误。拒绝之后调用方的文档已领先于文件，下一次文件变更即使内容与上次生效的那份相同也照常热重载，按文件重新核对；监听开始生效后立即核对一次，生效之前的手改随之生效；平台不支持文件监听时记一条告警，此后手改需重启才生效。
 - `installHostConfig(app, store, opts)`：把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好）。`opts` 与交给 `withPluginConfigSync` 的是同一份，`host-config` 的 `trimUnknownFields` 据此声明宿主是否裁剪 schema 外字段，WebUI 保存插件配置时按它行事。须在登记任何插件之前调用，偏好才先于全部提供者生效。
 - 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugin`（见 [App](app.md)）。冷启动时，`plugins` 下找不到对应插件的配置段（多为直接 `npm uninstall` 后的残留）逐段告警一次，提示已卸载的可删除该段（其中可能含密钥）；文档本身不改。
 - `withPluginConfigSync(app, store, opts)`：经 `createPluginDiscovery` 的 `prepare`，在发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留），并把密钥字段上的明文移进密钥存储，这一批有改动就落盘一次。首次 apply 拿到的就是规范化后的配置。

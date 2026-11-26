@@ -98,7 +98,7 @@ describe('选择层的 watch', () => {
     expect(seen.at(-1)).toEqual(['p1']);
   });
 
-  it('不在变更方的调用栈上调，同一拍的多次变化合并成一次', async () => {
+  it('不在变更方的调用栈上调，同一个同步段里的多次变化合并成一次', async () => {
     const { app } = await world();
     let calls = 0;
     const host = app.bind({ provide, model: optional(model) });

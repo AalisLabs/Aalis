@@ -15,13 +15,13 @@ import { deferred } from '../helpers/deferred.js';
 // disposer 到达时清理链已排空，DisposableChain.push 走 post-dispose 分支就地
 // 执行它——资源最终会关，但**异步返回值不被等待**，承诺落空。
 //
-// 可达面：PluginManager 的 unload / disable / bounce 会主动走进
-// 本窗口（先改 entry.state 让激活收尾让位，再对在飞 ctx disposeAsync——那三条
-// 路径的行为锚在 test/core/admin-during-activation.test.ts）；本文件守的是
+// 从公开入口走到这里的路径：PluginManager 的 unload / disable / bounce 会主动走进
+// 本窗口（先改 entry.state 让激活收尾让位，再对还在初始化的 ctx disposeAsync——那三条
+// 路径的行为由 test/core/admin-during-activation.test.ts 测）；本文件测的是
 // disposeAsync 这个内部契约本身（绕过编排直调）与父激活对子激活的级联。
 //
-// 时序不靠 sleep 赌：闸门不开 apply 就不落定，「拆卸发起时 apply 必定
-// 在飞」是结构保证，不受 CI 负载影响。
+// 时序不靠 sleep 赌：`acquire` 不放行 apply 就不落定，「拆卸发起时 apply 必定
+// 还没返回」是结构保证，不受 CI 负载影响。
 // ============================================================
 
 const activations: Activation[] = [];
@@ -60,13 +60,13 @@ function startPlugin(ctx: Activation, track: boolean) {
   return { applying, state, acquire };
 }
 
-describe('disposeAsync 与初始化在飞的竞态', () => {
+describe('disposeAsync 与还没完成的初始化之间的竞态', () => {
   it('登记 apply 后，disposeAsync 返回时异步清理已真正完成', async () => {
     const { host } = makeActivation();
     const ctx = host.create('p');
     const { applying, state, acquire } = startPlugin(ctx, true);
 
-    // 闸门未开 → apply 必定卡在获取里，此刻发起拆卸
+    // `acquire` 未放行 → apply 必定停在获取里，此刻发起拆卸
     const disposing = ctx.disposeAsync();
     acquire.resolve();
     await disposing;
@@ -77,12 +77,12 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
     await applying;
   });
 
-  it('变异守卫：不登记 apply 时该承诺确实落空（证明上一条不是假绿）', async () => {
+  it('反向验证：不登记 apply 时该承诺确实落空（证明实现坏掉时上一条会失败）', async () => {
     const { host } = makeActivation();
     const ctx = host.create('p');
     const { applying, state, acquire } = startPlugin(ctx, false);
 
-    // 未登记 = 改动前的行为：拆卸不等 apply，闸门未开也照样排空返回 —— 承诺落空。
+    // 未登记 = 改动前的行为：拆卸不等 apply，`acquire` 未放行也照样排空返回 —— 承诺落空。
     await ctx.disposeAsync();
     expect(state.released).toBe(false);
 
@@ -131,13 +131,13 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
   // ----- activatePlugin 的接线 -----
   //
   // 上面几条都手调 trackInitialization 模拟激活路径。这条经真实的 activatePlugin，
-  // 钉住 plugin-activation.ts 里那行登记——否则删掉它整个 test/core 仍然全绿，
+  // 让 plugin-activation.ts 里那行登记有用例覆盖——否则删掉它整个 test/core 仍然全部通过，
   // 它随时会被当成死代码清掉。
   //
   // 直接拿内部记录的 activation 拆卸而不经 PluginManager：管理入口如今会主动走进
-  // 这个窗口（先改 state 让位、再 disposeAsync，锚在 admin-during-activation），
-  // 本条钉的是更底层的直调路径——不借任何编排、裸拆在飞 ctx。
-  it('经 activatePlugin 激活的 ctx，其 apply 在飞时被拆卸也等得到 disposer', async () => {
+  // 这个窗口（先改 state 让位、再 disposeAsync，用例在 admin-during-activation），
+  // 本条测的是更底层的直调路径——不借任何编排、直接拆还在初始化的 ctx。
+  it('经 activatePlugin 激活的 ctx，其 apply 还没返回时被拆卸也等得到 disposer', async () => {
     const { host } = makeActivation();
     const acquire = deferred();
     let flushed = false;
@@ -170,7 +170,7 @@ describe('disposeAsync 与初始化在飞的竞态', () => {
       released() {},
     });
 
-    // activatePlugin 在 apply 之前就把 activation 挂上内部记录，此刻 apply 正卡在闸门里
+    // activatePlugin 在 apply 之前就把 activation 挂上内部记录，此刻 apply 正停在 `acquire` 上
     expect(entry.state).toBe('activating');
     const ctx = entry.activation;
     expect(ctx).toBeDefined();

@@ -310,7 +310,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(summarizeError(hostile)).toBe('[无法渲染的参数]');
   });
 
-  it('注册校验失败的原因用同一说明：抛出转不成原始值的对象时 register 仍兑现 false', async () => {
+  it('注册校验时抛出转不成原始值的对象：日志照样写出原因，register 返回 false', async () => {
     const hub = new LogHub();
     const errors: string[] = [];
     hub.onEntry(e => {

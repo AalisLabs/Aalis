@@ -101,7 +101,7 @@ export function createWorld(seed: number, profile: Profile) {
     logger: capture('app'),
   });
   const host = app.bind({ services });
-  // 有不在退场的提供者才算找回：撤回自己报的变更到达时，退场中的提供者可能还没摘掉
+  // 有不在关闭中的提供者才算找回：撤回自己报的变更到达时，关闭中的提供者可能还没摘掉
   activationHost(app).runtime.watchServices(name => {
     if (host.services.use.all(name).some(v => running(v.contextId))) lost.delete(name);
   });
@@ -112,7 +112,7 @@ export function createWorld(seed: number, profile: Profile) {
   for (let i = 0; i < n; i++) group.push(i > 0 && r.chance(0.35) ? group[i - 1] : i);
   const descs = new Map(group.map(k => [k, defineService<Impl>(`zz-fz-s${k}`)]));
   const ownName = (i: number) => descs.get(group[i])!.name;
-  /** 剩下的提供者都在退场也算丢失 */
+  /** 剩下的提供者都在关闭中也算丢失 */
   const lose = (i: number) => {
     if (host.services.use.all(ownName(i)).every(v => v.contextId === ids[i] || !running(v.contextId)))
       lost.add(ownName(i));

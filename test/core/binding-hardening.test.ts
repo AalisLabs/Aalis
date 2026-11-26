@@ -39,7 +39,7 @@ function world() {
   return { app, warnings, host: app.bind({ provide }).provide };
 }
 
-/** 句柄按登记身份存，同名可以并存——用来看见快照双挂，不被按名覆盖掩盖 */
+/** 句柄按登记身份存，同名可以并存——用来发现按旧快照把同一条挂了两次，不被按名覆盖掩盖 */
 function uniqueHub(tag: string) {
   const live = new Map<number, { key: string; body: string }>();
   let seq = 0;
@@ -103,7 +103,7 @@ describe('registrar：重入替换后续键不留孤儿', () => {
       during: expect.arrayContaining(['head=head-1', 'keep=keep-1', 'z=z-reenter']),
       after: [],
     });
-    expect(new Set(during.filter(x => x.startsWith('z='))).size, `z 双挂: ${during}`).toBe(1);
+    expect(new Set(during.filter(x => x.startsWith('z='))).size, `z 挂了两次: ${during}`).toBe(1);
   });
 
   it('同键替换在当前提供者上立即重挂，旧退订不误删新登记；换人只带最新条目', async () => {
@@ -138,7 +138,7 @@ describe('follow：只认函数 cleanup，thenable 拒绝被接住', () => {
       host.use(d, { tag: 'a' }, { entryId: 'root/a' });
       const activation = activationHost(app).create('c');
       const ref = activationHost(app).bind(activation, { ref: d }).ref;
-      // attach 必须同步返回 cleanup；这里故意喂 async，钉运行期接住拒绝
+      // attach 必须同步返回 cleanup；这里故意传 async，测运行期是否接住拒绝
       // @ts-expect-error 期望 TS 拒绝 async attach
       ref.follow(async () => {
         await sleep(1);
@@ -265,7 +265,7 @@ describe('描述符与 optional 包装：造出即冻结，插件定义只收本
     );
   });
 
-  it('抄了章的手写对象：按另一份 core 造的拒绝', () => {
+  it('抄了检测键的手写对象：按另一份 core 造的拒绝', () => {
     const forged = Object.defineProperty({ ...d }, Symbol.for('aalis.core.minted'), { value: true });
     // 直接放进 uses、包在本份的 optional() 里，两处都点名另一份 core
     for (const uses of [{ s: forged }, { s: optional(forged as never) }]) {

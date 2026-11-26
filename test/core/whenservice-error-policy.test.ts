@@ -3,7 +3,7 @@ import { App, definePlugin, defineService, type Logger, optional, provide } from
 
 // ════════════════════════════════════════════════════════════
 // follow 统一错误政策：attach 抛错 = warn + 订阅保持，首挂与重挂同一策略。
-// 半注册态（抛错逃出 follow 调用、无人持有退订）会让胜者变更再也唤不醒回调。
+// 半注册态（抛错逃出 follow 调用、无人持有退订）会让选中的那一家变了也再唤不醒回调。
 // ════════════════════════════════════════════════════════════
 
 const svc = defineService<{ v: number }>('__t:ws-err');

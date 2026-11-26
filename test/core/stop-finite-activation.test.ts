@@ -13,7 +13,7 @@ import { activationOf, createInspectableApp } from '../helpers/inspectable-app.j
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-describe('有限 apply 与停机接管', () => {
+describe('会返回的 apply 被停机拿下', () => {
   it.each([
     'resolve',
     'reject',
@@ -57,7 +57,7 @@ describe('有限 apply 与停机接管', () => {
     expect(app.plugins.getPlugin('next')?.state).toBe('active');
     const lookup = app.bind({ services }).services;
     expect(lookup.use.get(owned.name)).toBeDefined();
-    // 停机冻树时各激活交出的完成信号（joinPlan 的返回值），只在反例失败时由 finally 释放
+    // 停机把整棵激活树排进计划时各激活交出的完成信号（joinPlan 的返回值），只在反例失败时由 finally 释放
     const planned: Array<() => void> = [];
     const joinPlan = Activation.prototype.joinPlan;
     const spy = vi.spyOn(Activation.prototype, 'joinPlan').mockImplementation(function (this: Activation) {

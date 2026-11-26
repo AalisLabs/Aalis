@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 // enable 把 disabled/error 拉回 pending 是点名的例外。新增写入点必须：
 //   1. 先单独评估这项 core 改动；
 //   2. 对照 retireBatch JSDoc 的顺序约定自查；
-//   3. 更新本测试的定格数——这份"麻烦"是刻意的。
+//   3. 更新本测试里写死的处数——这份"麻烦"是刻意的。
 // ════════════════════════════════════════════════════════════
 
 const SRC = join(__dirname, '../../packages/core/src');
@@ -20,7 +20,7 @@ const SRC = join(__dirname, '../../packages/core/src');
 /** 赋值写入点（排除 ==/=== 比较）。 */
 const WRITE_RE = /\b(?:entry|other)\.(state|activation)\s*=(?!=)/g;
 
-/** 文件 → { state 写入点数, activation 写入点数 } 的定格。 */
+/** 文件 → { state 写入点数, activation 写入点数 } 的固定期望值。 */
 const FROZEN: Record<string, { state: number; activation: number }> = {
   // retireBatch 写一次终态、清一次激活引用；
   // activatePlugin 写 activating / active 两个状态，挂一次激活。
@@ -35,7 +35,7 @@ function countWrites(content: string): { state: number; activation: number } {
   return counts;
 }
 
-describe('插件状态机写入点定格', () => {
+describe('插件状态机写入处数与固定期望值一致', () => {
   for (const [file, expected] of Object.entries(FROZEN)) {
     it(`${file}：state=${expected.state} / activation=${expected.activation}`, () => {
       const content = readFileSync(join(SRC, file), 'utf-8');
@@ -43,7 +43,7 @@ describe('插件状态机写入点定格', () => {
       expect(
         counts,
         `${file} 的 entry.state/entry.activation 写入点数变了。若是新增拆卸路径：改用 retireBatch，` +
-          `别手写「写终态→拆→清」三步（顺序约定见其 JSDoc）；确属必要的新写入点，单独评估后更新本定格。`,
+          `别手写「写终态→拆→清」三步（顺序约定见其 JSDoc）；确属必要的新写入点，单独评估后更新这里写死的处数。`,
       ).toEqual(expected);
     });
   }
@@ -54,7 +54,7 @@ describe('插件状态机写入点定格', () => {
     expect(writes, '拆卸清引用只走 retireBatch，plugin.ts 不得直接写 entry.activation').toHaveLength(0);
   });
 
-  it('FROZEN 名单外的 core 源文件零写入点（防拆卸逻辑挪进新模块逃出定格）', () => {
+  it('FROZEN 名单外的 core 源文件零写入点（防止拆卸逻辑挪进新模块、躲过这项计数）', () => {
     const offenders: string[] = [];
     for (const name of readdirSync(SRC, { recursive: true }) as string[]) {
       if (!/\.ts$/.test(name) || name.endsWith('.d.ts') || name.replace(/\\/g, '/') in FROZEN) continue;
@@ -75,7 +75,7 @@ describe('插件状态机写入点定格', () => {
     ).toEqual({ state: 0, activation: 0 });
   });
 
-  it('正对照：额外状态写入或激活引用写入会改变定格', () => {
+  it('正对照：额外状态写入或激活引用写入会改变计数', () => {
     const file = 'orchestration/plugin-activation.ts';
     const original = readFileSync(join(SRC, file), 'utf8');
     expect(countWrites(`${original}\nentry.state = 'pending';`)).toEqual({ state: 4, activation: 2 });

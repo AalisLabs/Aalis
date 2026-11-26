@@ -5,7 +5,7 @@
 // 五项的提供者形状相同：以调用方的 port.identity 为参，交回这次激活的门面；认不出的身份抛错。业务句柄就是这份门面，
 // 装配时取一次：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（logger 不抛、config 照常可读）。
 // 动态查询拿到提供者，也只能以自己的身份取到自己的门面。
-// 原语登记按身份归属，由拆卸的同栈切断统一撤回；手动退订直接撤原语登记，不另记清理链。
+// 原语登记按身份归属，由拆卸时那一步同步切断、统一撤回；手动退订直接撤原语登记，不另记清理链。
 // ============================================================
 
 import type { ServiceInfo, ServiceView } from '../primitives/services.js';
@@ -110,13 +110,13 @@ export interface PreferenceScope {
 }
 
 /**
- * 动态查询与偏好管理（管理、展示面用）。查到的服务不是声明依赖：不参与激活闸，
+ * 动态查询与偏好管理（管理、展示面用）。查到的服务不是声明依赖：不计入激活条件，
  * 不享有重绑与关停顺序保证——需要这些保证就写进 uses。get / all 按全局口径（不看本插件偏好），inspect 不给 `for` 也是。
  * 插件的业务调用只经 uses 声明的选择层：get / all 只用来查在不在、列运行期服务名的提供者与取身份键；展示与对外输出用
  * inspect，它不含实例。偏好只由用户经管理面写（WebUI、配置），普通插件不调 prefer / unprefer。
  */
 export interface Services {
-  /** 全局胜者。按名字查时没有类型可依凭，由调用方自行收窄 */
+  /** 全局口径下选中的那一家。按名字查时没有类型可依凭，由调用方自行收窄 */
   get<K extends ServiceKey>(key: K): KeyedProvider<K> | undefined;
   all<K extends ServiceKey>(key: K): ServiceView<KeyedProvider<K>>[];
   /** 当前有提供者的全部服务名 */

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
 
 // core 只持各实例的运行配置：登记与 updateConfig 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝；危险键不进实例配置。
-// 配置文档（默认值合并、危险键闸、落盘、外部变更）在 runtime，
+// 配置文档（默认值合并、危险键检查、落盘、外部变更）在 runtime，
 // 见 test/runtime/config-store.test.ts 与 test/runtime/config-sync.test.ts。
 
 const apps: App[] = [];
@@ -33,7 +33,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     expect(seen.config).toEqual({ server: { port: 9000 } });
   });
 
-  it('插件就地改嵌套对象、数组与数组里的纯对象，都不写穿调用方传入的对象', async () => {
+  it('插件就地改嵌套对象、数组与数组里的纯对象，都改不到调用方传入的对象', async () => {
     const payload = { server: { host: 'h', port: 9000 }, hosts: ['file'], jobs: [{ name: 'once', enabled: true }] };
     const app = makeApp();
     await app.plugin(
@@ -98,7 +98,7 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
-  it('constructor / prototype 键不进插件配置（与 __proto__ 同一闸）', async () => {
+  it('constructor / prototype 键不进插件配置（与 __proto__ 同一条规则）', async () => {
     const seen: { config?: Record<string, unknown> } = {};
     const app = makeApp();
     await app.plugin(nestedPlugin(seen), JSON.parse('{"constructor":{"polluted":1},"prototype":{"x":1},"ok":true}'));
@@ -141,7 +141,7 @@ describe('bounce / updateConfig 入参拷贝', () => {
     await app.stop();
   });
 
-  it('bounce 入参里未铺开的嵌套也要拷：改旧 current.extra 不得写穿新快照', async () => {
+  it('bounce 入参里未铺开的嵌套也要拷：改旧 current.extra 不得改到新快照', async () => {
     const app = makeApp();
     await app.plugin(
       definePlugin({

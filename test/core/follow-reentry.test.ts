@@ -6,8 +6,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-describe('follow 串行交接在旧清理同步改胜者时仍成立', () => {
-  it('旧清理的 Promise 落定前不挂新实例；落定后挂的是清理里改过的胜者', async () => {
+describe('follow 串行交接在旧清理同步改了选中的那一家时仍成立', () => {
+  it('旧清理的 Promise 落定前不挂新实例；落定后挂的是清理里改选的那一家', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     const S = defineService<{ name: string }>('t:reentry:s');
@@ -26,7 +26,7 @@ describe('follow 串行交接在旧清理同步改胜者时仍成立', () => {
             log.push(`attach ${p.name} pending=${pending}`);
             return () => {
               pending++;
-              // 旧清理同步改胜者：重入的 pump 必须让步，等本次清理落定后再按新胜者挂
+              // 旧清理同步改了选中的那一家：重入的 pump 必须让步，等本次清理落定后再按新选中的那一家挂
               if (p.name === 'A') services.use.prefer(S, 'prov-c');
               return new Promise<void>(r => setTimeout(r, 10)).then(() => {
                 pending--;

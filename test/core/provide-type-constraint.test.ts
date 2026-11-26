@@ -6,8 +6,8 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 // string 的实现，必须在编译期被拒。入口是 uses 里的内置能力 provide，
 // 签名是 provide(descriptor, impl)，不再接受服务名字符串。
 //
-// 负向用例不能放进 test/（test-types 绊线要求零错），故写到临时目录、
-// spawn tsc、断言错误落点。负向探针先确认「去掉错误就能编过」，防恒真。
+// 负向用例不能放进 test/（test-types 检查要求 test/ 里没有类型错误），故写到临时目录、
+// spawn tsc、断言错误落点。负向探针先确认「去掉错误就能编过」，免得断言无论如何都成立。
 // ════════════════════════════════════════════════════════════
 
 const GOOD = `import { definePlugin, defineService, provide } from '@aalis/core';
@@ -63,7 +63,7 @@ describe('provide 生产者类型约束', () => {
 
   it('负向：impl 类型不合描述符的提供者类型 → 编译失败', () => {
     const good = runTscProbe(GOOD);
-    expect(good, '去掉错误行后必须能编过，否则本探针恒真').toEqual([]);
+    expect(good, '去掉错误行后必须能编过，否则本探针无论如何都会报错').toEqual([]);
     const errs = runTscProbe(BAD_IMPL);
     const line = badLineOf(BAD_IMPL);
     const atBad = errs.filter(e => e.includes(`fixture.ts(${line},`));
@@ -73,7 +73,7 @@ describe('provide 生产者类型约束', () => {
 
   it('负向：provide 传入服务名字符串 → 编译失败', () => {
     const good = runTscProbe(GOOD);
-    expect(good, '去掉错误行后必须能编过，否则本探针恒真').toEqual([]);
+    expect(good, '去掉错误行后必须能编过，否则本探针无论如何都会报错').toEqual([]);
     const errs = runTscProbe(BAD_STRING);
     const line = badLineOf(BAD_STRING);
     const atBad = errs.filter(e => e.includes(`fixture.ts(${line},`));

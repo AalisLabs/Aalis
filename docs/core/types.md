@@ -2,9 +2,9 @@
 
 `@aalis/core` 导出的是运行时基础设施。业务服务接口、消息、工具、命令等一律在 `@aalis/api-*` / `@aalis/schema-*`，类型随服务描述符走，core 不持有领域词汇。
 
-**源码**: `packages/core/src/index.ts`（值导出定格见 `test/core/purity.test.ts`）；类型按分层散在 `types/`、`composition/`、`infrastructure/`、`orchestration/`。
+**源码**: `packages/core/src/index.ts`（值导出的固定清单见 `test/core/purity.test.ts`）；类型按分层散在 `types/`、`composition/`、`infrastructure/`、`orchestration/`。
 
-一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`（定格见 `test/core/package-exports.test.ts`）。
+一律从包根 `@aalis/core` 导入。`package.json` 的 `exports` 只开放包根与 `@aalis/core/package.json`（读版本号用），`@aalis/core/dist/…` 等深路径报 `ERR_PACKAGE_PATH_NOT_EXPORTED`（由 `test/core/package-exports.test.ts` 核对）。
 
 领域接口请到对应契约包查阅，文档入口：[api 包](../api/README.md) 与 [服务](../services/README.md)。
 

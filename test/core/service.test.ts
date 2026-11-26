@@ -124,7 +124,7 @@ describe('ServiceContainer unregisterByOwner', () => {
   });
 });
 
-describe('ServiceContainer 枚举口', () => {
+describe('ServiceContainer 的枚举方法', () => {
   it('getAll 返回投影快照：改动返回值（数组与元素）都不影响容器', () => {
     const c = new ServiceContainer();
     c.register('__t:llm', { v: 1 }, 'plugin-a', OWNER, { priority: 5 });

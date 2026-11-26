@@ -13,9 +13,9 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // required 服务只认站得住的提供者：依赖方自己的登记、只靠依赖方撑着的那一家都不算。
-// 底座走了之后，包装它的插件、互相必需的一对，连同它们的下游一起回到 pending；底座回来后全部重新激活。
-// 两种包装型的差别在依赖方选中谁：排在底座前面时选中的是包装型，排在后面时它只是依赖方的后备。判据不看选中谁，两种同样退场。
-// 每个插件的 apply 都计次，超过三次就抛错：判错的实现会让插件在退场与重新激活之间来回，计次让它落成断言失败。
+// 底层提供者走了之后，包装它的插件、互相必需的一对，连同它们的下游一起回到 pending；底层提供者回来后全部重新激活。
+// 两种包装型的差别在依赖方选中谁：排在底层提供者前面时选中的是包装型，排在后面时它只是依赖方的后备。判据不看选中谁，两种同样被拿下。
+// 每个插件的 apply 都计次，超过三次就抛错：判错的实现会让插件在被拿下与重新激活之间来回，计次让它落成断言失败。
 
 const apps: App[] = [];
 const applied = new Map<string, number>();
@@ -38,9 +38,9 @@ const T = defineService<Callable>('t:standing:t');
 
 interface World {
   app: App;
-  /** 底座自己撤回它登记的 S */
+  /** 底层提供者自己撤回它登记的 S */
   withdraw(): void;
-  /** 底座重新登记 S */
+  /** 底层提供者重新登记 S */
   restore(): void;
   /** 下游经句柄调一次 S；没有提供者时返回 'NONE' */
   call(): string;
@@ -114,7 +114,7 @@ async function started(definitions: PluginDefinition[]): Promise<App> {
 }
 
 const shapes: Record<string, { build: (app: App) => PluginDefinition[]; before: string; dependents: string[] }> = {
-  '包装型插件排在底座前面、本插件偏好指向底座': {
+  '包装型插件排在底层提供者前面、本插件偏好指向底层提供者': {
     build: app => {
       app.bind({ services }).services.use.prefer(S, 'base', { for: 'wrapper' });
       return [wrapper(10)];
@@ -122,12 +122,12 @@ const shapes: Record<string, { build: (app: App) => PluginDefinition[]; before: 
     before: 'wrapped(base)',
     dependents: ['wrapper', 'consumer'],
   },
-  包装型插件排在底座后面: {
+  包装型插件排在底层提供者后面: {
     build: () => [wrapper(0)],
     before: 'base',
     dependents: ['wrapper', 'consumer'],
   },
-  '两个插件互相必需，靠底座起步': {
+  '两个插件互相必需，靠底层提供者起步': {
     build: () => [
       definePlugin({
         name: 'y',
@@ -153,9 +153,9 @@ const shapes: Record<string, { build: (app: App) => PluginDefinition[]; before: 
 
 const states = (app: App, ids: string[]) => ids.map(id => `${id}:${app.plugins.getPlugin(id)?.state}`);
 
-describe('连带退场只认站得住的提供者', () => {
+describe('判谁随之被拿下时只认站得住的提供者', () => {
   for (const [name, { build, before, dependents }] of Object.entries(shapes)) {
-    it(`${name}：停用底座，依赖方都回到 pending；启用后全部重新激活`, async () => {
+    it(`${name}：停用底层提供者，依赖方都回到 pending；启用后全部重新激活`, async () => {
       const w = await world(build);
       expect(w.call()).toBe(before);
       await w.app.plugins.disable('base');
@@ -168,7 +168,7 @@ describe('连带退场只认站得住的提供者', () => {
       expect(w.call()).toBe(before);
     });
 
-    it(`${name}：底座自己撤回登记，依赖方都回到 pending；重新登记后全部重新激活`, async () => {
+    it(`${name}：底层提供者自己撤回登记，依赖方都回到 pending；重新登记后全部重新激活`, async () => {
       const w = await world(build);
       w.withdraw();
       await pluginsSettled(w.app);
@@ -185,7 +185,7 @@ describe('连带退场只认站得住的提供者', () => {
     ['选中的', 'first', 'second'],
     ['没选中的', 'second', 'first'],
   ]) {
-    it(`必需的服务有两家提供，依赖方最先登记：${which}那一家随它自己的依赖退场，另一家站得住，依赖方不重启`, async () => {
+    it(`必需的服务有两家提供，依赖方最先登记：${which}那一家因它自己的依赖被拿下，另一家站得住，依赖方不重启`, async () => {
       const app = await started([
         plain('consumer', [], [S]),
         plain('foot', [T], []),

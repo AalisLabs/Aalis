@@ -10,7 +10,7 @@ import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
 
 // 只认本次激活 required 依赖的 use 目标抛出的不可用错误，转发到这个目标的句柄都算；optional、of(id)、list() 条目与
-// follow 交出的句柄是别的目标，动态查询拿到的是原始实例，都不借用重试资格。
+// follow 交出的句柄是别的目标，动态查询拿到的是原始实例，都不按「required 依赖不可用」处理，不会因此自动重试。
 class ServiceUnavailableError extends Error {
   override name = 'ServiceUnavailableError';
   readonly code: CoreFailureCode = 'service-unavailable';
@@ -102,7 +102,7 @@ export function createSelection<P, B>(
     return targets.get(id)!;
   };
   const selected = target();
-  // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后抛错；已撤回的在下次 list() 时退役
+  // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后抛错；已撤回的在下次 list() 时作废
   const listed = new Map<ServiceEntry, Target>();
   // follow 交给 attach 的句柄钉在挂上的这一条登记：同 id 换了新实例也打不到新的；这次挂载的清理落定之前一直可用
   const pin = (entry: ServiceEntry, attach: (handle: B) => FollowCleanup): FollowCleanup => {
@@ -167,7 +167,7 @@ export function createSelection<P, B>(
 /**
  * 一个目标：`use` 的是本插件选中的那一家（at 为 undefined），`of(id)` 的固定 id 那一家，钉住的是那一条登记本身（at 为
  * 登记：follow 的 retire 之前一直是它，list() 的另要它还没撤回，即 listed）。交出此刻对应的那一条（current）、跟随它的入口
- * （follow，overlap 见 Follower）、bind 给它的业务句柄（business），以及退役（retire：钉住的目标失效，名下的跟随者收尾并
+ * （follow，overlap 见 Follower）、bind 给它的业务句柄（business），以及作废（retire：钉住的目标失效，名下的跟随者收尾并
  * 退订，bind 经资源口登记的切断项与 track 一并撤掉）
  */
 function createTarget<P, B>(
@@ -196,7 +196,7 @@ function createTarget<P, B>(
   // 一个目标一条提供者订阅；每个跟随者自己一台小状态机
   interface Follower {
     attach(entry: ServiceEntry): FollowCleanup;
-    /** 归属表走的内部路径：换人不等旧撤回落定，立即挂新的（被动注册表）；它的清理逐条自行记录 */
+    /** 归属表走的内部路径：换人不等旧撤回落定，立即挂新的；它的清理逐条自行记录 */
     overlap: boolean;
     attached?: ServiceEntry;
     cleanup?: () => unknown;
@@ -210,7 +210,7 @@ function createTarget<P, B>(
   }
   const followers = new Set<Follower>();
   let unwatch: (() => unknown) | undefined;
-  /** 本目标经资源口登记的切断项与 track 的摘除：钉住的目标退役时撤掉，不留到激活关闭 */
+  /** 本目标经资源口登记的切断项与 track 的摘除：钉住的目标作废时撤掉，不留到激活关闭 */
   const owned = new Set<() => unknown>();
 
   const desired = (follower: Follower): ServiceEntry | undefined =>
@@ -279,7 +279,7 @@ function createTarget<P, B>(
     for (const follower of [...followers]) pump(follower);
   };
 
-  // 选择可能变化时让全部跟随者收敛（pump 自己去重）。拆卸窗口内的服务变更不引爆清理，由撤回段统一收
+  // 选择可能变化时让全部跟随者收敛（pump 自己去重）。拆卸期间的服务变更不触发清理，由撤回段统一清理
   const subscribe = (): void => {
     const off = scope.watchServices(service => {
       if (service === name && !scope.resources.disposed) pumpAll();
@@ -294,7 +294,7 @@ function createTarget<P, B>(
     if (scope.resources.refuses(`${name} 的跟随`)) return () => {};
     const follower: Follower = { attach, overlap, busy: false, attaching: false, cancelled: false };
     followers.add(follower);
-    // 归属表的条目是本激活对外可见的能力，关闭时与原语同一拍撤掉，不等下游交接
+    // 归属表的条目是本激活对外可见的能力，关闭时与原语在同一步里同步撤掉，不等下游交接
     if (overlap) owned.add(scope.resources.onCut(() => pump(follower)));
     if (!unwatch) subscribe();
     pump(follower);
@@ -350,8 +350,8 @@ function createTarget<P, B>(
         }
       };
 
-      // 归属表创建即跟随：同口多张归属表的重挂次序 = 创建次序（如分组先于工具），不取决于谁先被登记。
-      // 被动注册表换人时立即重挂（旧条目的撤回在后台落定、关闭会等）——走内部的 overlap 路径
+      // 归属表创建即跟随：同一个资源口上多张归属表的重挂次序 = 创建次序（如分组先于工具），不取决于谁先被登记。
+      // 归属表换人时立即重挂（旧条目的撤回在后台落定、关闭会等）——走内部的 overlap 路径
       follow(entry => {
         const target = entry.instance as P;
         provider = target;

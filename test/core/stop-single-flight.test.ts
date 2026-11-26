@@ -52,7 +52,7 @@ interface Box {
   save(data: string): void;
 }
 
-describe('App.stop() 单飞与停机窗口', () => {
+describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
   it('并发两次 stop()：都落定、drain/close 只跑一遍', async () => {
     const { app, lines } = capturingApp();
     apps.push(app);
@@ -172,7 +172,7 @@ describe('App.stop() 单飞与停机窗口', () => {
     logger.info = message => {
       if (message !== '正在停止...') return;
       calls++;
-      // 错误实现重新进入 runStop 时只记录，不再次递归，以免击穿 worker 栈。
+      // 错误实现重新进入 runStop 时只记录，不再次递归，以免 worker 的调用栈溢出。
       if (calls === 1) nested = app.stop();
     };
     app = new App({ logLevel: 'error', logger });

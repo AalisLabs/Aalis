@@ -1,9 +1,9 @@
-/** 清理器只需要错误报告能力，不依赖宿主的日志系统。 */
+/** 清理器只需要错误报告能力，不依赖使用方的日志系统。 */
 export interface CleanupReporter {
   warn(message: string, ...args: unknown[]): void;
 }
 
-/** 链取走后才登记、就地执行的异步清理交给宿主记着：宿主此后还有收口的，由那次收口等（交出的 Promise 不会拒绝，拒绝链已上报） */
+/** 链取走后才登记、就地执行的异步清理交给使用方记着：它之后还有哪一段要结束，就在那一段结束前等（交出的 Promise 不会拒绝，拒绝链已上报） */
 type Hold = (work: Promise<void>) => void;
 
 interface Entry {
@@ -34,7 +34,7 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
 /**
  * 一次性清理器链
  *
- * 用途：需要累积「注册 → 卸载」副作用的宿主，提供：
+ * 用途：需要累积「注册 → 卸载」副作用的使用方，提供：
  * - `push(fn, label?)` 追加清理函数（label 仅进诊断日志）
  * - `remove(fn)` 精确移除单个清理函数（不执行）
  * - `disposeAsync()` 逆序**串行等待**每个清理函数（含异步返回值）
@@ -44,7 +44,7 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
  */
 export class DisposableChain {
   #items: Entry[] = [];
-  /** 链是否已被取走（见 disposeAsync）；对外读口是 `disposed`。 */
+  /** 链是否已被取走（见 disposeAsync）；对外读的是 `disposed`。 */
   #disposed = false;
   readonly #logger: CleanupReporter;
   readonly #hold: Hold;
@@ -61,8 +61,8 @@ export class DisposableChain {
 
   /**
    * 追加一个清理函数。链已取走后追加会立刻执行并记一条 warn（迟到的登记多半是登记方的时序问题，但握着资源，不能忽略）；
-   * 抛错与拒绝记 warn，异步返回值交给宿主（见 {@link Hold}）。
-   * 登记方拿不到这个返回值：拒绝必须在这里接住，否则逃逸成宿主进程的 unhandledRejection。
+   * 抛错与拒绝记 warn，异步返回值交给使用方（见 {@link Hold}）。
+   * 登记方拿不到这个返回值：拒绝必须在这里接住，否则成了进程的 unhandledRejection。
    */
   push(fn: () => unknown, label?: string): void {
     if (!this.#disposed) {
@@ -85,12 +85,12 @@ export class DisposableChain {
     }
   }
 
-  /** 链序标签名单（未命名项为 undefined 占位）。测试读口，纯读不执行。 */
+  /** 链序标签名单（未命名项为 undefined 占位）。供测试读的方法，纯读不执行。 */
   labels(): ReadonlyArray<string | undefined> {
     return this.#items.map(e => e.label);
   }
 
-  /** 精确移除单个 disposable（不执行）。用于缓冲项"取消"场景。 */
+  /** 精确移除单个清理项（不执行）。链取走之后不起作用（见 disposeAsync） */
   remove(fn: () => unknown): boolean {
     const idx = this.#items.findIndex(e => e.fn === fn);
     if (idx < 0) return false;
@@ -110,9 +110,8 @@ export class DisposableChain {
    */
   async disposeAsync(): Promise<void> {
     if (this.#disposed) return;
-    // 先清空再迭代快照：dispose 期间 disposer 常回调 remove(自身)（provide / 订阅句柄的自移除语义）。
-    // 在迭代中 splice 活动数组，索引会错位、长度缩短，取到 undefined 而抛 "is not a function"；清空在前则
-    // 这些 remove 作用于空数组、安全 no-op（返回 false，符合各自移除点注释的预期），快照索引也始终稳定。
+    // 先取走整张表再逐项执行：清理项执行时可能回调 remove（Resources.trackWithdrawal 登记的撤回先摘掉自己，清理回调里
+    // 也可能取消别的项），这些 remove 落在空表上，取走时在表里的项照旧逐项执行。
     this.#disposed = true;
     const items = this.#items;
     this.#items = [];
@@ -128,7 +127,7 @@ export class DisposableChain {
 }
 
 /**
- * 执行一次诊断上报：同步抛错吞掉，返回值经 Promise.resolve 归一后挂空 catch。上报器由宿主注入
+ * 执行一次诊断上报：同步抛错吞掉，返回值经 Promise.resolve 归一后挂空 catch。上报器由使用方给
  * （logger 的 sink 可能是 stdout / 文件 / WebUI），它自身失败不得中断清理或拆卸，也不得逃逸成
  * unhandledRejection——这里是防泄漏的最后一道防线，连报告都失败时只能静默。
  *

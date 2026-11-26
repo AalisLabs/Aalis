@@ -39,7 +39,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     );
   });
 
-  it('资源口成员定格：不带服务名，binder 写在 defineService(name, …) 的闭包里', () => {
+  it('资源口的成员与固定清单一致：不带服务名，binder 写在 defineService(name, …) 的闭包里', () => {
     const shape = defineService<unknown, string[]>('__t:unified-port', port => Object.keys(port).sort());
     expect(makeApp().bind({ shape }).shape.use).toEqual([
       'follow',
@@ -168,12 +168,12 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     expect(host.services.use.get(ordinary)).toEqual({ value: 4 });
   });
 
-  it('登记型枢纽的登记随消费者撤回，在撤回回调执行前已同栈切断', async () => {
+  it('登记型枢纽的登记随消费者撤回，在撤回回调执行前已同步切断', async () => {
     const app = makeApp();
     const host = app.bind({ provide });
     const registry = new HubRegistry();
     host.provide.use(hub, registry);
-    // 绑定口交给消费者一个开关：调用时在消费者的撤回链上挂一条，撤回时记下登记表此刻的内容
+    // 这个描述符的 bind 交给消费者一个函数：调用时在消费者的撤回链上挂一条，撤回时记下登记表此刻的内容
     const atWithdrawal: string[][] = [];
     const probe = defineService<object, () => void>(
       '__t:withdrawal-probe',

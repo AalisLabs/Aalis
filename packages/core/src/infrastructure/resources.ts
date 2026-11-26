@@ -23,7 +23,7 @@ export class Resources {
   readonly withdrawals: DisposableChain;
   /** 清理段：onDispose，释放自有资源 */
   readonly disposables: DisposableChain;
-  /** 本激活发起、尚未落定的异步工作（落定自删）：每段收口等它们落定 */
+  /** 本激活发起、尚未落定的异步工作（落定自删）：每段结束前等它们落定 */
   readonly #inflight = new Set<Promise<void>>();
   #closing = false;
   #drained?: Promise<void>;
@@ -97,7 +97,7 @@ export class Resources {
   }
 
   /**
-   * 断开取消信号（幂等）。reason 为 `AbortError` 的 DOMException。监听器同步执行、属于宿主代码，
+   * 断开取消信号（幂等）。reason 为 `AbortError` 的 DOMException。监听器同步执行，是拿到 signal 的外来代码，
    * 调用方不得在需要保持不变量的遍历途中调用。
    */
   abort(): void {
@@ -106,12 +106,12 @@ export class Resources {
   }
 
   /**
-   * 跟踪宿主的一次初始化。失败由宿主处理，关闭只等待它落定。
+   * 跟踪调用方的一次初始化。失败由调用方处理，关闭只等它落定。
    * 至多 track 一次，调用方保证。
-   * 已开始关闭时（初始化的同步段里就被接手）立即 abort：与「冻结后对在飞初始化 abort」同一规则。
+   * 已开始关闭时（初始化的同步段里就被拿下）立即 abort：与「计划排定后对还在初始化的激活 abort」同一规则。
    */
   trackInitialization(initializing: Promise<unknown>): void {
-    // 落定的第一拍就清：宿主随后的收尾（含失败回滚里的关闭）看到的已是「初始化已落定」
+    // 一落定就清：调用方随后的收尾（含失败回滚里的关闭）看到的已是「初始化已落定」
     const done = (): void => {
       this.#initialization = undefined;
     };
@@ -121,22 +121,22 @@ export class Resources {
 
   /**
    * 登记一个切断项：收尾之后、等下游交接之前按登记序同步执行，用于撤掉本激活登记到别处、
-   * 对外可见的条目。异步部分由执行方自行记录，本段不等。返回摘除（登记方先退役时用）。
+   * 对外可见的条目。异步部分由执行方自行记录，本段不等。返回摘除（登记方先作废时用）。
    */
   onCut(cut: () => void): () => void {
     this.#cuts.add(cut);
     return () => this.#cuts.delete(cut);
   }
 
-  /** 只置关闭位：此后经 {@link refuses} 把关的登记拒收，清理类登记照收；收尾、撤回与清理由后续调用执行。 */
+  /** 只设关闭标记：此后经 {@link refuses} 把关的登记拒收，清理类登记照收；收尾、撤回与清理由后续调用执行。 */
   markClosing(): void {
     this.#closing = true;
   }
 
   /**
-   * 提前执行收尾段（幂等）：置关闭位、断开取消信号、等初始化落定、排空收尾链。撤回与清理不在此列——
+   * 提前执行收尾段（幂等）：设关闭标记、断开取消信号、等初始化落定、排空收尾链。撤回与清理不在此列——
    * 编排层据此把「谁先收尾」与「谁先撤回」分开安排；不调用它时 disposeAsync 照旧自己收尾。
-   * 关闭位与取消信号同步设置；收尾回调至少晚一拍，不在调用方的栈上执行。先发布本次收尾再断信号：
+   * 关闭标记与取消信号同步设置；收尾回调至少晚一个微任务，不在调用方的栈上执行。先发布本次收尾再断信号：
    * abort 监听重入拿到的是同一个 Promise。
    */
   drain(): Promise<void> {
@@ -153,7 +153,7 @@ export class Resources {
 
   /**
    * 关闭并等它关完（幂等：重复调用拿到同一个 Promise）。关停编排在本激活的收尾段之后才调它，此刻 abort 早已发出，
-   * 完成对象发布之前没有插件代码运行；等别人的在飞关闭在激活一层（Activation.disposeAsync）。
+   * 完成对象发布之前没有插件代码运行；等别人进行中的关闭在激活一层（Activation.disposeAsync）。
    */
   disposeAsync(): Promise<void> {
     this.#completion ??= this.#teardown();
@@ -166,8 +166,8 @@ export class Resources {
     for (const cut of this.#cuts) cut();
     const handover = this.#hooks.afterCut?.();
     if (handover) await handover;
-    // 撤回段整体先于清理段：清理链逆序逐项等；撤回链各项的异步部分不逐项等，进在飞记录由收口一并等。
-    // 每段收口等本激活还没落定的在飞工作（不分哪一段发起）
+    // 撤回段整体先于清理段：清理链逆序逐项等；撤回链各项的异步部分不逐项等，记进「进行中的工作」，在这一段结束前一并等。
+    // 每段结束前等本激活还没落定的工作（不分哪一段发起）
     for (const chain of [this.withdrawals, this.disposables]) {
       await chain.disposeAsync();
       await this.#settle();
@@ -175,18 +175,18 @@ export class Resources {
     this.#hooks.afterCleanup?.();
   }
 
-  /** 记一项在飞工作（交来的 Promise 不拒绝）。关闭不在调用方的栈上收口：同步段途中发起了关闭，拿到的句柄也来得及补登 */
+  /** 记一项进行中的工作（交来的 Promise 不拒绝）。关闭的各段不在调用方的栈上结束：同步段途中发起了关闭，拿到的句柄也来得及补登 */
   #holdInflight(work: Promise<void>): void {
     const settled: Promise<void> = work.then(() => void this.#inflight.delete(settled));
     this.#inflight.add(settled);
   }
 
-  /** 段收口：等在飞记录落定，期间新记的一并等 */
+  /** 每段结束前：等进行中的工作落定，期间新记的一并等 */
   async #settle(): Promise<void> {
     while (this.#inflight.size > 0) await Promise.all(this.#inflight);
   }
 
-  /** 一次性撤回；异步部分与 follow / registrar 一样只进在飞记录，在段收口等一次（手动开始的也纳入这次激活的关闭） */
+  /** 一次性撤回；异步部分与 follow / registrar 一样只记进进行中的工作，在这一段结束前等一次（手动开始的也纳入这次激活的关闭） */
   track(off: () => unknown, label: string): () => void {
     let started = false;
     return this.trackWithdrawal(() => {
@@ -196,7 +196,7 @@ export class Resources {
     }, label);
   }
 
-  /** 清理异常就地隔离；异步拒绝被观察，并在段收口等待。 */
+  /** 清理异常就地隔离；异步拒绝被观察，并在这一段结束前等待。 */
   withdraw(off: () => unknown, label: string): PromiseLike<unknown> | undefined {
     try {
       const result = off();

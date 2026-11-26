@@ -7,7 +7,7 @@ import { HubRegistry, hub } from '../helpers/hub.js';
 // post-dispose 注册政策：实际能力与窄激活记录的行为契约。
 // - 订阅类（provide/选择层 follow 与 watch/资源口 registrar 归属表/plugins.watch）：warn + no-op
 // - 清理类（onDispose、onDrain、track）：照常执行，所在那一段已开始的 warn 后就地执行（握着资源，no-op 即泄漏）
-// 本文件钉住其中 6 个入口，含幽灵副作用断言与活路径回归；两个 watch 的拒收在 watch.test.ts。
+// 本文件测其中 6 个入口，含「关闭后不留副作用」的断言与未关闭时正常路径的回归；两个 watch 的拒收在 watch.test.ts。
 // 归属表以测试枢纽 hub 为样本（events / hooks / contributions / tools 等契约包枢纽同一做法）。
 // ════════════════════════════════════════════════════════════
 
@@ -42,7 +42,7 @@ describe('订阅类 post-dispose：warn + no-op', () => {
 
     const regSpy = vi.spyOn(registry, 'register');
     const off = dead.hub.use.add('late', 'v');
-    // 迟到登记不得到达登记表；warn 是关闭守卫生效的直接证据
+    // 迟到登记不得到达登记表；warn 是「已关闭就拒收」这项检查生效的直接证据
     expect(regSpy).not.toHaveBeenCalled();
     expect(observer.hub.use.list()).toEqual([]);
     expect(off).toBeTypeOf('function');
@@ -51,7 +51,7 @@ describe('订阅类 post-dispose：warn + no-op', () => {
     await observer.activation.disposeAsync();
   });
 
-  it('provide：不产生幽灵服务，也不报服务变更', async () => {
+  it('provide：不留下不该有的服务，也不报服务变更', async () => {
     const { make, lines } = makeWorld();
     const observer = make('observer');
     const dead = make('dead');
@@ -101,7 +101,7 @@ describe('订阅类 post-dispose：warn + no-op', () => {
   });
 });
 
-describe('活路径回归：守卫对未 dispose 的 ctx 零影响', () => {
+describe('未关闭时的正常路径回归：拒收检查对未 dispose 的 ctx 没有影响', () => {
   it('三个订阅入口 + onDispose 正常注册、正常触发、dispose 正常清理', async () => {
     const { make } = makeWorld();
     const ctx = make('alive');
@@ -129,7 +129,7 @@ describe('活路径回归：守卫对未 dispose 的 ctx 零影响', () => {
   });
 });
 
-describe('拆卸进行中（activation 在飞窗口）：迟到的 onDispose', () => {
+describe('拆卸进行中（activation 的拆卸还没完成）：迟到的 onDispose', () => {
   it('窗口内迟到的 onDispose 进链被等待，不报「就地执行」', async () => {
     const { make, lines } = makeWorld();
     const ctx = make('p');

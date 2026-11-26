@@ -103,7 +103,7 @@ process.stdout.write(JSON.stringify(out));
 
 /**
  * 从包根导出出发，沿声明文件里的类型引用走遍公开签名，返回走到却不能从包根命名的类型，
- * 以及走到过的全部名字（防空转）。模块内未导出的类型别名不算：声明产出会把它就地展开。
+ * 以及走到过的全部名字（用来确认确实查到了东西）。模块内未导出的类型别名不算：声明产出会把它就地展开。
  */
 function walkPublicTypes(distDir: string): { unnamed: string[]; reached: Set<string> } {
   const entry = join(distDir, 'index.d.ts');

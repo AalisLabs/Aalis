@@ -1,10 +1,10 @@
 /**
- * 配置值的危险键闸与纯对象/数组拷贝。
+ * 配置值的危险键过滤与纯对象/数组拷贝。
  *
  * 外来 JSON / YAML 都会把 `__proto__` 解成自有键，逐键赋值会换掉结果对象的原型。
  * `constructor` / `prototype` 同属配置层无合法含义的键，一并跳过。
  *
- * 拷贝只服务「调用方与插件不得通过别名写穿实例配置」：登记与 updateConfig 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝。
+ * 拷贝只服务「调用方与插件不得经共享的引用改到实例配置」：登记与 updateConfig 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝。
  * 纯对象与普通数组逐层拷，同一条路径上再遇到自己即环，抛错；共享而无环的引用照常拷成两份。
  * Date / Map / 类实例（含数组子类）等原子值按引用透传，调用方不得依赖其不可变。
  *
@@ -54,7 +54,7 @@ export function cloneConfigObject(obj: Record<string, unknown>): Record<string, 
   return cloneEntries(obj, new Set([obj]));
 }
 
-/** 管理动作收下的配置：只收纯对象，null、数组、原始值与类实例抛错（不改形、不当空配置），再拷成自己的一份 */
+/** 管理动作收下的配置：只收纯对象，null、数组、原始值与类实例抛错（不转换成别的形状、也不当空配置），再拷成自己的一份 */
 export function ownConfigObject(value: unknown): Record<string, unknown> {
   if (!isPlainConfigObject(value)) throw new Error('配置须为纯对象，不能是 null、数组、原始值或类实例');
   return cloneConfigObject(value);

@@ -57,7 +57,7 @@ function follower(trace: string[], drain?: () => Promise<void>) {
 }
 
 describe('跟随的清理先于提供者自己的清理', () => {
-  it('同一拍里先卸提供者、再卸跟随它的下游', async () => {
+  it('在同一个同步段里先卸提供者、再卸跟随它的下游', async () => {
     const app = world();
     const trace: string[] = [];
     await app.plugin(provider(trace));

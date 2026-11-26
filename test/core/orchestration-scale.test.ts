@@ -476,13 +476,13 @@ describe('服务名变多时，摘除一次激活的条目不把全部服务名�
   });
 });
 
-// 判定连带退场（哪些活插件随提供者离开而站不住）的代价随声明与登记的条数线性涨，与登记次序、声明次序无关。
+// 判定谁随之被拿下（哪些活插件随提供者离开而站不住）的代价随声明与登记的条数线性涨，与登记次序、声明次序无关。
 // 量的是一次动作里编排向服务容器逐条看登记的次数
-describe('插件与提供者变多时，判定连带退场逐条看登记的次数不按平方涨', () => {
+describe('插件与提供者变多时，判定谁随之被拿下时逐条看登记的次数不按平方涨', () => {
   type Service = ReturnType<typeof defineService<object>>;
   const services = (name: string, count: number): Service[] =>
     Array.from({ length: count }, (_, i) => defineService<object>(`scale:${name}${i}`));
-  /** 这里的动作都不会让插件重新激活：第二次激活就抛错，判错的实现让插件在退场与重新激活之间来回时落成断言失败 */
+  /** 这里的动作都不会让插件重新激活：第二次激活就抛错，判错的实现让插件在被拿下与重新激活之间来回时落成断言失败 */
   const plugin = (name: string, provides: Service[], needs: Service[], priority = 0) => {
     let applied = false;
     return definePlugin({
@@ -523,7 +523,7 @@ describe('插件与提供者变多时，判定连带退场逐条看登记的次�
       const chain = links.map((link, i) => plugin(late(count, i), [link, shared], i === 0 ? [] : [links[i - 1]]));
       return [plugin('c', [], [shared]), ...chain.reverse()];
     },
-    'count 个包装型提供并必需同一个服务（先登记的位次靠后），底座是宿主根登记的、优先级比它们低': (count, app) => {
+    'count 个包装型提供并必需同一个服务（先登记的位次靠后），底层提供者由宿主根登记、优先级更低': (count, app) => {
       const [shared] = services('shared', 1);
       app.bind({ provide }).provide.use(shared, {});
       return Array.from({ length: count }, (_, i) => plugin(late(count, i), [shared], [shared], 1));
@@ -605,9 +605,9 @@ describe('插件与提供者变多时，判定连带退场逐条看登记的次�
     expect(await looks(shape, 200, false)).toBe(await looks(shape, 50, false));
   });
 
-  // 真有插件随依赖丢失退场的那条路。关停计划按约定给每个使用方对全部提供者建边，ownersOf 交出的条数因此随两者的乘积涨，
+  // 真有插件因依赖丢失被拿下的那条路。关闭计划按约定给每个使用方对全部提供者建边，ownersOf 交出的条数因此随两者的乘积涨，
   // 不在这里量；这里量判定与点名各自向容器问的次数
-  it('底座撤回登记，count 家提供者与 count 个依赖方随它退场：规模翻两番，逐条问登记的次数不到八倍', async () => {
+  it('底层提供者撤回登记，count 家提供者与 count 个依赖方随它被拿下：规模翻两番，逐条问登记的次数不到八倍', async () => {
     const asked = async (count: number): Promise<number> => {
       const app = new App({ logLevel: 'error' });
       const [floor, shared] = services('loss', 2);

@@ -10,7 +10,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 //
 // 设计决策：core 不拆 kernel 包——包是发布/
 // 版本化单位而非模块化单位；但内部维持单向的依赖方向，
-// 由本测试设防，使"理论上可拆"始终成立（满足特定条件时可重新评估）。
+// 由本测试检查，使"理论上可拆"始终成立（满足特定条件时可重新评估）。
 //
 // 分层即目录，自下而上，每层只许 import 本层与更低层：
 // - kernel/：资源生命周期与清理链，只认自己，不引用类型词汇、原语或编排层
@@ -22,7 +22,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 //
 // 检查的是源文件**直接** import 说明符，由 TypeScript 语法树取出（import / export-from / 副作用 import /
 // `import x = require()` / 内联 `import('...')` 类型 / 字面量动态 import），按**解析后的真实路径**判层——
-// 只比文件名会在目录移动后静默变绿；用正则取说明符会被注释、字符串和转义骗过。
+// 只比文件名的话，目录移动后这条会什么都查不出却照样通过；用正则取说明符会被注释、字符串和转义骗过。
 // types/ 按种类存放类型词汇：app.ts、plugin.ts 是编排层词汇，index.ts barrel 会把它们一并带出，
 // 下层三者都不得引用；其余为基础词汇文件，只许互相引用。下层与基础词汇文件守同一条规则，
 // 故只查直接 import 即可，不必另算传递闭包。
@@ -194,7 +194,7 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
   for (const layer of LAYERS) {
     it(`${layer}/ 只依赖本层与更低层`, () => {
       const files = walk(join(SRC_DIR, layer));
-      expect(files.length, `${layer}/ 为空——守卫在空转`).toBeGreaterThan(0);
+      expect(files.length, `${layer}/ 为空——这项检查什么都没查到`).toBeGreaterThan(0);
       const violations: string[] = [];
       for (const file of files) {
         for (const { spec } of parse(file).specifiers) {
@@ -209,7 +209,7 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
 
   it('types/ 的基础词汇文件只引用基础词汇（否则下层经它转手就触达上层）', () => {
     const files = walk(join(SRC_DIR, 'types')).filter(file => !UPPER_TYPES.has(relToSrc(file)));
-    expect(files.length, '基础词汇文件为空——守卫在空转').toBeGreaterThan(0);
+    expect(files.length, '基础词汇文件为空——这项检查什么都没查到').toBeGreaterThan(0);
     const violations: string[] = [];
     for (const file of files) {
       for (const { spec } of parse(file).specifiers) {
@@ -239,10 +239,10 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
  * ServiceTypeMap 补 `app`/`plugins`。当 `-api` 包的 `declare module '@aalis/core'` 先绑定时
  * （biome 的 import 排序让 `@aalis/api-*` 恒排在 `@aalis/core` 之前，真实代码 100% 命中），
  * TS 把两者绑成**两个不同的接口**——36 个 api 服务在 core 的签名视角里直接不存在，
- * `ctx.getService('storage')` 悄悄退回 `unknown`。build / test / biome / knip 四道门全绿。
+ * `ctx.getService('storage')` 悄悄退回 `unknown`。build / test / biome / knip 四项检查全部通过。
  *
  * ⚠️ 递归扫**整个 core/src**，不是只扫 types/。第一版只扫 types/ 一层，实测把同一段挪进
- * `orchestration/app.ts` 或 `composition/binding.ts` 就 100% 复发而守卫一声不吭——而 `app.ts`（编排层、
+ * `orchestration/app.ts` 或 `composition/binding.ts` 问题就 100% 重现，而这项检查不报错——而 `app.ts`（编排层、
  * 天然会写 App 相关声明）恰恰是最像会重犯的地方。
  *
  * 本条守的是**说明符形式**（相对路径会把接口绑成第二个 symbol），与「扩展点是否为空」
@@ -258,11 +258,11 @@ describe('core 扩展点：增广只能用裸包名说明符', () => {
     }
     expect(
       offenders,
-      '相对 declare module 会把扩展点接口绑成第二个 symbol，导致 -api 包的 declaration merging 全部失效（且四道门全绿）',
+      '相对 declare module 会把扩展点接口绑成第二个 symbol，导致 -api 包的 declaration merging 全部失效（而且 build / test / biome / knip 四项检查全部通过）',
     ).toEqual([]);
   });
 
-  // ── core 洁癖：零运行时依赖 / 环境无关 / 扩展点为空 ──
+  // ── core 的纯度要求：零运行时依赖 / 环境无关 / 扩展点为空 ──
 
   it('core 零运行时依赖', () => {
     const pkg = JSON.parse(readFileSync(join(SRC_DIR, '../package.json'), 'utf-8')) as {
@@ -276,10 +276,10 @@ describe('core 扩展点：增广只能用裸包名说明符', () => {
   });
 
   it('core 不得引用外部模块', () => {
-    // `@aalis/*` 是领域词汇倒灌，`node:*` 破坏环境无关，其它包名（含 type-only）会让发布出去的 .d.ts
+    // `@aalis/*` 会把领域词汇带进 core，`node:*` 破坏环境无关，其它包名（含 type-only）会让发布出去的 .d.ts
     // 引用未声明的包，`#别名` 则绕开按路径判层。不能只靠 biome：它的 noRestrictedImports 名单只有 8 个模块名，
     // 而**上一次真实事故**注入的 `node:events` 与 `node:path` 都不在名单里——build / test / biome / knip
-    // 四道门当时全绿。这里整类拦，不维护名单。
+    // 这四项检查当时全部通过。这里整类拦，不维护名单。
     // 路径是算出来的动态 import（变量、带插值的模板串）静态看不见指向，同样不许：插件从哪里来由宿主的
     // PluginLoader 负责，core 自己没有按路径加载任何东西的理由。
     const offenders: string[] = [];
@@ -398,13 +398,13 @@ describe('core 环境无关：只用 ES 标准库与登记的宿主全局', () =
   });
 
   it('去掉白名单时 core 缺的恰好是白名单登记的名字', () => {
-    // 证明 core 源码确实在编译范围内（否则上一条恒绿），且白名单没有 core 用不到的多余项
+    // 证明 core 源码确实在编译范围内（否则上一条无论如何都通过），且白名单没有 core 用不到的多余项
     const registered = [...new Set([...HOST_GLOBALS.matchAll(/(?:function|interface|var) (\w+)/g)].map(m => m[1]))];
     const inCore = runTscProbe('', probeConfig).filter(e => e.startsWith('packages/core/src/'));
     expect([...new Set(missingNames(inCore))]).toEqual(registered.sort());
   });
 
-  it('core 源码没有 declare 声明、不引用 globalThis、每个文件都是模块（否则能自行补出宿主全局，上面两条照样全绿）', () => {
+  it('core 源码没有 declare 声明、不引用 globalThis、每个文件都是模块（否则能自行补出宿主全局，上面两条照样通过）', () => {
     const offenders = walk(SRC_DIR).flatMap(file => parse(file).hostEscapes.map(hit => `${relToSrc(file)}:${hit}`));
     expect(offenders, '宿主全局只经 HOST_GLOBALS 登记，环境专有件由宿主经 AppOptions 注入').toEqual([]);
   });

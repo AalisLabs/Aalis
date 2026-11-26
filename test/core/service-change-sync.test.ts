@@ -57,7 +57,7 @@ function world(): {
   return { app, host };
 }
 
-/** 自供自用：apply 里先经 optional(registry) 登记，再 provide 自己那份注册表 */
+/** 自己提供又自己用：apply 里先经 optional(registry) 登记，再 provide 自己那份注册表 */
 function selfServing(table: Hub) {
   return definePlugin({
     name: 'zz-self-serving',
@@ -206,7 +206,7 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     expect(order).toEqual(['cleanup', 'drain']);
   });
 
-  // 原语与归属表条目同一拍撤掉，不等下游交接：下游跟随收敛、watch 回调收到通知时，拆卸中提供者的条目都已不在
+  // 原语与归属表条目在同一步里同步撤掉，不等下游交接：下游跟随收敛、watch 回调收到通知时，拆卸中提供者的条目都已不在
   it('提供者拆卸：本激活的归属表条目先撤，下游跟随与 watch 回调之后才收到', async () => {
     const { app, host } = world();
     const table = hub();

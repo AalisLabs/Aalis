@@ -3,8 +3,8 @@ import { DisposableChain } from '../../packages/core/src/kernel/disposable-chain
 
 // ════════════════════════════════════════════════════════════
 // 内核必须自足：链取走后的 push 就地执行、不等待异步返回值，登记方也拿不到它——
-// 拒绝若无人接，会逃逸成宿主进程的 unhandledRejection。兜底归内核，上层不跨层重复守卫。
-// 同步抛出的隔离已由 disposable-chain.test.ts 覆盖，这里只钉异步拒绝。
+// 拒绝若无人接，会逃逸成宿主进程的 unhandledRejection。兜底归内核，上层不再重复做这层保护。
+// 同步抛出的隔离已由 disposable-chain.test.ts 覆盖，这里只测异步拒绝。
 // ════════════════════════════════════════════════════════════
 
 const tick = () => new Promise(r => setTimeout(r, 0));

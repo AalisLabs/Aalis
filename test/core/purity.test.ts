@@ -7,7 +7,7 @@ import * as core from '../../packages/core/src/index.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 
 // ════════════════════════════════════════════════════════════
-// core 纯度守卫
+// core 纯度检查
 //
 // 1) 词汇禁令：呈现层/政策词汇不得出现在 core 源码——表单词汇归
 //    @aalis/schema-config，配置同步政策归 @aalis/runtime。
@@ -18,7 +18,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../packages/core/src');
 
-/** 呈现层/政策词汇黑名单：命中即说明词汇正在渗回内核 */
+/** 呈现层/政策词汇黑名单：命中即说明这些词汇又出现在了内核里 */
 const BANNED_TOKENS = [
   'ConfigSchema',
   'SchemaField',
@@ -33,7 +33,7 @@ const BANNED_TOKENS = [
   'removeExtraFields',
 ];
 
-/** 包根运行时导出定格：与 packages/core/src/index.ts 的值导出对齐，不从 index 自动派生 */
+/** 包根运行时导出的固定清单：与 packages/core/src/index.ts 的值导出对齐，不从 index 自动派生 */
 const RUNTIME_EXPORTS = [
   'App',
   'DefaultLogger',
@@ -111,7 +111,7 @@ function* walkTs(dir: string): Generator<string> {
   }
 }
 
-describe('core 词汇禁令（呈现层/政策词汇不得渗回内核）', () => {
+describe('core 词汇禁令（呈现层/政策词汇不得再进内核）', () => {
   it('core 源码不含任何表单/配置政策词汇', () => {
     const violations: string[] = [];
     for (const file of walkTs(SRC_DIR)) {
@@ -127,7 +127,7 @@ describe('core 词汇禁令（呈现层/政策词汇不得渗回内核）', () =
 });
 
 describe('core 公开面快照（增删必须是有意识的决定）', () => {
-  it('运行时导出定格', () => {
+  it('运行时导出与固定清单一致', () => {
     expect(Object.keys(core).sort()).toEqual([...RUNTIME_EXPORTS].sort());
   });
 
@@ -294,7 +294,7 @@ function activationViolations(source: string): string[] {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  if (!found) violations.push('未发现 Activation，守卫不能空转');
+  if (!found) violations.push('未发现 Activation：这项检查什么都没查到');
   return violations;
 }
 

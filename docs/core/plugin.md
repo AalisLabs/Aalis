@@ -42,7 +42,7 @@ interface PluginEntry {
 | `activating` | 正在激活（调用 `apply`） |
 | `active` | 已激活，正常运行 |
 | `disabled` | 手动禁用 |
-| `disposed` | 已卸载（单向终态） |
+| `disposed` | 已定下卸载（关完就离开注册表），或停机时由停机计划关闭；终态，不再变 |
 | `error` | 激活失败（带 `error` 信息：错误消息后接 cause 链各层的首行，以 ` ← ` 相连，至多 5 层；`AggregateError` 层之后接至多 3 条子错误的首行，以 `; ` 相连；上一层首行与本层首行相同，或以冒号接本层首行结尾时，省略本层；非 Error 的值只取首行、至多 200 字符。之后的评估不会自动重试，需 `enable` / `bounce`） |
 
 ## 生命周期流程
@@ -136,4 +136,4 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 ### `updateConfig(instanceId, config)`
 
-换上新的运行配置，再按 `bounce` 重启。入参拷贝后再挂到 entry，插件经内置 `config` 就地改嵌套不会写穿调用方的对象；配置无效（规则同 `register`）时返回 false，保留旧配置。正常运行中 `disabled` 态只换上新配置、保持禁用，返回 true，启用时按新配置激活。停机中返回 false，不更换配置。新配置在前置检查之前拷好（同 `register`）：拷贝时执行的 getter 或 Proxy 陷阱里发起的动作，前置检查按动作之后的状态判定；新配置无效时不再做前置检查。
+换上新的运行配置，再按 `bounce` 重启。入参拷贝后再挂到 entry，插件经内置 `config` 就地改嵌套不会改到调用方的对象；配置无效（规则同 `register`）时返回 false，保留旧配置。正常运行中 `disabled` 态只换上新配置、保持禁用，返回 true，启用时按新配置激活。停机中返回 false，不更换配置。新配置在前置检查之前拷好（同 `register`）：拷贝时执行的 getter 或 Proxy 陷阱里发起的动作，前置检查按动作之后的状态判定；新配置无效时不再做前置检查。

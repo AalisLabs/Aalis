@@ -49,10 +49,10 @@ export interface ActivationDeps {
 }
 
 /**
- * 拆卸方的唯一形状：先写终态 → 拆激活 → 清引用。单条也走这里。
+ * 拆卸只有这一种写法：先写目标态 → 拆激活 → 清引用。单条也走这里。
  *
- * 这三步的**顺序**是并发正确性的承重墙：漏一步或抄错顺序就是覆写竞态。约定只有一条：
- * 「拆卸不许手写，调本函数」——由 test/architecture/state-write-sites.test.ts 的写入点定格测试机器守。
+ * 并发正确性全靠这三步的**顺序**：漏一步或抄错顺序，并发的两次写入就会互相盖掉。约定只有一条：
+ * 「拆卸不许手写，调本函数」——由 test/architecture/state-write-sites.test.ts 核对各文件的状态写入处数，自动检查。
  *
  * - 先写目标态：拆卸 await 期间并发管理操作的写入必须写在后面（以管理动作写下的状态为准）。activatePlugin 让不让位不看它，看这次激活
  *   有没有进关闭计划（紧接着的 closeActivations 同步段里排进去）。
@@ -68,7 +68,7 @@ export interface ActivationDeps {
  * （见 close-plan.ts）。同一批要停的插件必须一起传入：分开传的各成一张计划，提供者那张不等排它时还没开始关的使用方。
  * entries 的给定次序是无依赖关系时的关闭次序。
  *
- * @param targetState 整批的目标态，或按条目给（管理动作的主体另有终态，同批的其余插件转 pending）
+ * @param targetState 整批的目标态，或按登记给（管理动作的主体另有目标态，同批的其余插件转 pending）
  * @param planRoot 停机时传根激活：宿主的根绑定（app.bind）与全部插件进同一张计划，
  *   宿主的收尾因此排在它用到的插件关闭之前。
  */
@@ -118,7 +118,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   const { host, logger } = deps;
 
   // 建激活记录、写状态、挂记录在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、装配函数、apply）
-  // 里发起的管理动作，接手的都是挂好的这次激活，下方照常让位。日志器与其他内置服务一样每次激活一份：登记时派生的那一个
+  // 里发起的管理动作，拿下的都是挂好的这次激活，下方照常让位。日志器与其他内置服务一样每次激活一份：登记时派生的那一个
   // 每次激活包一层新的，插件就地改它、改它再派生出的子日志器，都只影响本次激活
   const activation = host.create(entry.instanceId, quietLogger(entry.logger));
   entry.state = 'activating';
@@ -127,7 +127,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     // 配置同样每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能
     // 读不了（如登记后被撤销的 Proxy），照激活失败转 error
     activation.config = cloneConfigObject(entry.config);
-    // 按取定的 uses 装配。拷配置的陷阱里已被接手的不装配，装配函数里已被接手的不调 apply，都由下方让位
+    // 按取定的 uses 装配。拷配置的陷阱里已被拿下的不装配，装配函数里已被拿下的不调 apply，都由下方让位
     const caps = activation.resources.disposed ? undefined : host.bind(activation, entry.spec.uses);
     if (caps && !activation.resources.disposed) {
       // this 仍是定义对象。登记后再 await，让拆卸路径能先等 apply 落定（见 Resources.trackInitialization）
@@ -147,7 +147,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
     entry.state = 'active';
     logger.info(`插件已激活: ${entry.instanceId}`);
   } catch (err) {
-    // 接管让位同上：apply 拒绝也不夺回拆卸责任，资源由接手的那张计划回滚
+    // 已被拿下的同上：apply 拒绝也不改状态，资源由拿下它的那张计划回滚
     if (activation.resources.disposed) {
       logger.debug(`插件 "${entry.instanceId}" 激活中止，此前已被拿下（现在是 ${entry.state}）:`, err);
       return;

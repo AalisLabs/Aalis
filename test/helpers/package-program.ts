@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 
-// 扫 packages 源码的架构守卫共用：扫描面与编译选项、内存夹具的小程序，以及按结构认文字对象的判法（holdsTextRef）
+// 扫 packages 源码的架构检查共用：扫描面与编译选项、内存夹具的小程序，以及按结构认文字对象的判法（holdsTextRef）
 
 export const ROOT = join(import.meta.dirname, '../..');
 const PACKAGES = join(ROOT, 'packages');

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
-// 停机一开始就已冻结，清理由已有计划负责，管理动作不得抢关提供者。停机中、停机后六个管理动作一律回 false、
+// 停机一开始，停机计划就已排定，清理由已有计划负责，管理动作不得抢关提供者。停机中、停机后六个管理动作一律回 false、
 // 不改状态与配置，由 shutdown-regressions.test.ts 按各条目状态与两个阶段守。
 
 const apps: App[] = [];
@@ -89,8 +89,8 @@ async function storeAndWriter(
   return { saved, log, store };
 }
 
-describe('停机已开始、关停计划执行之前', () => {
-  it('await disable 提供者：消费者 onDrain 仍能 require', async () => {
+describe('停机已开始、停机计划执行之前', () => {
+  it('await disable 提供者：消费者 onDrain 仍调得到提供者', async () => {
     const { app } = capturingApp();
     const { saved, log } = await storeAndWriter(app, 'psa-stop-dis');
     const during = async () => {
@@ -103,7 +103,7 @@ describe('停机已开始、关停计划执行之前', () => {
     expect(log.indexOf('stopping')).toBeLessThan(log.indexOf('writer-drain'));
   });
 
-  it('fire-and-forget unload 提供者：消费者 onDrain 仍能 require', async () => {
+  it('不等结果的 unload 提供者：消费者 onDrain 仍调得到提供者', async () => {
     const { app } = capturingApp();
     const { saved, log } = await storeAndWriter(app, 'psa-stop-ul');
     const during = () => {
@@ -197,7 +197,7 @@ describe('停机已开始、关停计划执行之前', () => {
     ).toBe(true);
   });
 
-  it('宿主 provide：按冻结语义 warn 忽略，不抛', async () => {
+  it('宿主 provide：按已关闭激活拒收登记的规则 warn 忽略，不抛', async () => {
     const { app, warnings } = capturingApp();
     const extra = defineService<{ n: number }>('psa-late-prov');
     const { provide: hostProvide } = app.bind({ provide });

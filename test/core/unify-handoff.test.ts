@@ -5,7 +5,7 @@ import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
-// 服务交接与清理中复现过的反例，逐条钉住修正后的契约。
+// 服务交接与清理中复现过的反例，逐条写成用例，检查修正后的契约。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -47,7 +47,7 @@ function world() {
 }
 
 describe('异步撤回时的提供者切换', () => {
-  it('不等旧撤回落地就在新胜者上登记（旧提供者已不是胜者）；关闭等到全部在飞撤回', async () => {
+  it('不等旧撤回落地就在新选中的那一家上登记（旧提供者已不是选中的那一家）；关闭等到全部还没完成的撤回', async () => {
     const { app, host } = world();
     const gate = deferred();
     const a = makeHub(gate.promise);
@@ -57,14 +57,14 @@ describe('异步撤回时的提供者切换', () => {
     activationHost(app).bind(activation, { hub }).hub.use.register({ name: 'tool' });
     host.provide.use(hub, b, { priority: 2, entryId: 'root/b' });
     await sleep(0);
-    expect(b.list(), '新胜者上立即可用，不出现空窗').toEqual(['tool']);
-    expect(a.list(), '旧撤回在飞：旧提供者上暂留，但它已不经容器解析可见').toEqual(['tool']);
+    expect(b.list(), '新选中的那一家上立即可用，不出现空窗').toEqual(['tool']);
+    expect(a.list(), '旧撤回还没完成：旧提供者上暂留，但它已不经容器解析可见').toEqual(['tool']);
     let closed = false;
     const closing = activation.disposeAsync().then(() => {
       closed = true;
     });
     await sleep(10);
-    expect(closed, '关闭等在飞的旧撤回').toBe(false);
+    expect(closed, '关闭等还没完成的旧撤回').toBe(false);
     gate.resolve();
     await closing;
     expect(a.list()).toEqual([]);

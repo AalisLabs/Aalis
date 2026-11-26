@@ -76,7 +76,7 @@ describe('插件管理随机交错', () => {
 
 // 消费者经 optional 依赖从 list() 现挑一家没被选中的。这一家登记在消费者之后，停机按自然次序会先关它；
 // 关停边覆盖已声明服务的全部提供者，消费者收尾时它仍在。
-it('X16：停机时消费者现选的非胜者不会先于消费者收尾', async () => {
+it('停机时消费者现挑的那家（没被选中的）不会先于消费者收尾', async () => {
   const svc = defineService<object>('zz-fz-x16');
   const provider = definePlugin({
     name: 'zz-x16-prov',

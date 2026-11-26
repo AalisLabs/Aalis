@@ -26,7 +26,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const apps: App[] = [];
 const releases: Array<() => void> = [];
-/** 放行全部闸门 */
+/** 放行全部待放行的 Promise */
 function releaseAll(): void {
   for (const release of releases.splice(0)) release();
 }
@@ -61,7 +61,7 @@ async function within<T>(promise: Promise<T>, ms: number, what: string): Promise
   }
 }
 
-/** 一个放行之前不落定的闸门：用例里按需 releaseAll，测试结束时统一放行 */
+/** 一个放行之前不落定的 Promise：用例里按需 releaseAll，测试结束时统一放行 */
 function hang(): Promise<void> {
   const gate = deferred();
   releases.push(gate.resolve);
@@ -191,7 +191,7 @@ describe('lifecycle.signal 的时机', () => {
     'disable',
     'bounce',
     'stop',
-  ] as const)('在飞初始化在 %s 冻结计划后立即 abort：调用一返回 apply 就看得到', async action => {
+  ] as const)('还在初始化的激活在 %s 排定计划后立即 abort：调用一返回 apply 就看得到', async action => {
     const w = world();
     const entered = deferred();
     let life!: LifecycleCap;
@@ -231,7 +231,7 @@ describe('lifecycle.signal 的时机', () => {
     expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 
-  it('停机先冻结全部激活再 abort：在飞初始化的监听器里替已激活的插件登记服务，被拒', async () => {
+  it('停机先把全部激活排进计划再 abort：还在初始化的那个激活的监听器里替已激活的插件登记服务，被拒', async () => {
     const w = world();
     const late = defineService<object>('zz-signal-late');
     let provideAsActive!: (descriptor: typeof late, instance: object) => () => void;
@@ -262,7 +262,7 @@ describe('lifecycle.signal 的时机', () => {
     );
     await entered.promise;
     const stopping = w.app.stop();
-    expect(accepted, '监听器执行时已激活的那个也已冻结').toBe(false);
+    expect(accepted, '监听器执行时已激活的那个也已排进计划').toBe(false);
     expect(w.at('warn')).toContain('激活 "active" 已关闭，忽略 provide("zz-signal-late")');
     // 停机等这次 apply 落定
     releaseAll();
@@ -329,7 +329,7 @@ describe('旧实例关完之前不启动新实例', () => {
       },
     });
     const registering = w.app.plugin(def);
-    // 激活失败的回滚正关着它，收尾卡在闸上
+    // 激活失败的回滚正关着它，收尾停在还没放行的 Promise 上
     await draining.promise;
     const acting = w.app.plugins[action]('slowfail');
     let acted = false;
@@ -350,7 +350,7 @@ describe('旧实例关完之前不启动新实例', () => {
 });
 
 describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () => {
-  it.each(['disable', 'unload', 'bounce'] as const)('在飞激活响应 signal：%s 很快落定，不记 error', async action => {
+  it.each(['disable', 'unload', 'bounce'] as const)('apply 响应 signal：%s 很快落定，不记 error', async action => {
     const w = world();
     const entered = deferred();
     let applies = 0;
@@ -379,7 +379,7 @@ describe('停用 / 卸载 / 重启 / 停机撞上仍在初始化的插件', () =
     }
   });
 
-  it('在飞激活不响应 signal：bounce 一直等到 apply 落定，期间条目是目标态、不启动新实例', async () => {
+  it('apply 不响应 signal：bounce 一直等到 apply 落定，期间条目是目标态、不启动新实例', async () => {
     const w = world();
     const zombie = deferred();
     releases.push(zombie.resolve);

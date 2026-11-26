@@ -1,14 +1,14 @@
 # core 语义契约（1.0 承诺书）
 
 本文是 `@aalis/core` 对插件生态的**行为承诺**。1.0 起，下列不变量在任何 1.x 版本中不变；
-未列入承诺的一切（内部实现、算法、数据结构、日志文案）随时可换。守卫：
+未列入承诺的一切（内部实现、算法、数据结构、日志文案）随时可换。负责检查的测试：
 `test/core/purity.test.ts`（词汇禁令 + 公开面快照）、`test/core/architecture.test.ts`（内部分层、宿主全局白名单）；
 `pnpm run coverage:core`（只跑 `test/core`、只统计 `packages/core/src`，行、语句、函数、分支四项阈值均为 100%，
 preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 architecture 测试守）。
 
 ## 一、原语行为不变量
 
-插件在 `definePlugin({ uses })` 里声明描述符，`apply` 拿到按这次激活装配的各项选择层。没有默认注入。`uses` 说明插件依赖什么，激活闸与关停编排据此安排；它不是授权边界：插件是同进程的可信代码，经 `services` 能动态查到任何服务，core 不拦。访问控制按会话与主体做（见 [安全模型](../concepts/security-model.md)），不在插件之间。core 的原语只有一种：服务。Core 默认登记的五项基础服务（`lifecycle` / `logger` / `config` / `provide` / `services`）与第三方共用容器、描述符、`bind` 和 required / optional 规则；它们由根激活经 `provide` 以通用 `exclusive` 登记策略登记（只有 `provide` 自身直接登记一次来自举），拒绝同名第二提供者；提供者按调用方身份交出属于该激活的接口，与第三方服务一样不核对 `uses` 声明。
+插件在 `definePlugin({ uses })` 里声明描述符，`apply` 拿到按这次激活装配的各项选择层。没有默认注入。`uses` 说明插件依赖什么，激活条件与关停编排据此安排；它不是授权边界：插件是同进程的可信代码，经 `services` 能动态查到任何服务，core 不拦。访问控制按会话与主体做（见 [安全模型](../concepts/security-model.md)），不在插件之间。core 的原语只有一种：服务。Core 默认登记的五项基础服务（`lifecycle` / `logger` / `config` / `provide` / `services`）与第三方共用容器、描述符、`bind` 和 required / optional 规则；它们由根激活经 `provide` 以通用 `exclusive` 登记策略登记（只有 `provide` 自身直接登记一次来自举），拒绝同名第二提供者；提供者按调用方身份交出属于该激活的接口，与第三方服务一样不核对 `uses` 声明。
 
 **services（`provide` / `ServiceSelection` / `services`）——供需**
 - 挑选规则恒为 **本插件偏好 > 全局偏好 > 优先级 > 位次**：偏好指向的那家不在场就按下一级挑，回来后切回。位次是登记方的次序，宿主自己登记的最前，插件按实例 id 的码元序（逐个码元比较，不看语言环境），同一个插件登记的几条按登记先后，不看登记发生的时刻。选择层（`use` / `of()` / `list()` / `present` / `follow()`）按本插件的口径，`services.get` / `services.all` / `services.names` 与不给 `for` 的 `services.inspect` 按全局口径（不看本插件偏好），`services.inspect(key, { for })` 按那个插件的口径，排序同一套规则。
@@ -18,7 +18,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 - `list()` 每次调用重新枚举全部提供者，本插件选中的那一条在前。关停边对声明的服务在编排那一刻的全部提供者建，不只是选中的那一家。
 - `follow(attach)`：选中的那一条不变则不动；换人时先跑上次返回的清理，等其 Promise 落定之后才以新选中那一家的业务句柄再挂；选不到、下线与关闭时清理。交给 `attach` 的句柄钉在挂上的那一条登记上，直到这次挂载的清理落定。`attach` 必须同步——需要清理就返回函数，不需要就不返回；thenable 会被接住并 warn，不会当 cleanup。拒绝被隔离并报告，但不证明旧资源已释放。
 - 偏好只经 `services.prefer` / `unprefer` 写（给 `{ for }` 为那个插件的本插件偏好，不给为全局偏好），供管理面使用；选择层没有写偏好的入口。
-- `services.get` / `services.all` 是动态查询：不增加声明、不参与激活闸、不自动跟随、不建立依赖边，关停期可能拿空。需要声明等待与跟随就把描述符写进 `uses`。动态查到的内置服务是提供者函数，以调用方自己的身份调用得到它自己的门面，认不出的身份即抛错。
+- `services.get` / `services.all` 是动态查询：不增加声明、不计入激活条件、不自动跟随、不建立依赖边，关停期可能拿空。需要声明等待与跟随就把描述符写进 `uses`。动态查到的内置服务是提供者函数，以调用方自己的身份调用得到它自己的门面，认不出的身份即抛错。
 - 分工：要实例用 `services.get`（返回登记进容器的对象本身）或 `services.all`（每条的 `instance` 是它），展示与对外输出用 `services.inspect`（只投影登记元数据，每条带 `selected`，选中的那一条另带 `basis`，不返回实例；`label` 是提供者给的值，原样转交）。插件的业务调用只经 `uses` 声明的选择层，`get` / `all` 只用来查在不在、列运行期服务名的提供者与取身份键。
 - `provide.use(descriptor, impl, options?)` 是唯一发布入口。`options.entryId` 给条目指定逻辑身份（偏好、展示与 `of(id)` 认它，core 不检查格式），清理仍归本激活；同一激活登记同一服务的多条时各给一个。哪个插件此刻在提供什么，看实际的登记：`services.inspect` 的每一条带登记方的位次 `seat`（宿主的根是空串，插件是它的实例 id）。
 - 资源口的 `identity` 是这次激活的不透明资源身份，即调用方身份：提供者据它认出调用方、把登记归到这次激活。每次激活各不相同，同一 id 的前后两次激活也不同。
@@ -34,8 +34,8 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 - 关闭一律异步：「已开始关闭」的标记在发起关闭时同步设置，此后 `provide`、`follow`、`registrar` 与 `watch` 的新登记记一条后拒收，`onDrain` / `onDispose` / `track` 照常执行；`lifecycle.use.signal` 的 abort 时点见上条；`onDrain`、撤回与 `onDispose` 都不在发起关闭的调用方的栈上执行（abort 监听器除外）。未 await 的管理动作返回时，目标可能尚未下线。
 - 经这次激活的能力门面登记的一切副作用（服务、`onDrain` / `onDispose`、`follow` / `track` / `registrar` / `watch`，含经 `registrar` 登记的事件监听、钩子与贡献），
   在该激活关闭后**必然消失**。
-- 经门面登记的原语条目（服务）按归属记在注册表里，不逐条进清理链：退订即原语撤回这一条（同步、幂等，只撤自己那一条）；关闭时在收尾之后、撤回链之前按归属同栈整体切断。
-- 经 `registrar` 登记到枢纽服务的条目是本激活对外可见的能力，与原语同一拍撤回，不等下游交接；异步部分在撤回链收口时等待。同一张归属表对同一个键只有一条规则：后调用者胜出（含在前一次登记的回调里重入的调用），被取代的那条随之撤回，它的旧退订不再起作用。一个激活的关闭顺序：收尾（`onDrain`）→ 切断（原语与 `registrar` 条目）→ 等挂在本激活所提供服务上的跟随者交接落定 → 撤回链（`follow` 返回的 cleanup、`track`）→ 清理链（`onDispose`）。撤回链整体先于清理链；清理链按登记的逆序逐个等；单个清理器抛错不影响其余。
+- 经门面登记的原语条目（服务）按归属记在注册表里，不逐条进清理链：退订即原语撤回这一条（同步、幂等，只撤自己那一条）；关闭时在收尾之后、撤回链之前按归属一次同步全部切断。
+- 经 `registrar` 登记到枢纽服务的条目是本激活对外可见的能力，与原语在同一步里同步撤回，不等下游交接；异步部分在撤回段结束前等待。同一张归属表对同一个键只有一条规则：以后调用的那次为准（含在前一次登记的回调里重入的调用），被取代的那条随之撤回，它的旧退订不再起作用。一个激活的关闭顺序：收尾（`onDrain`）→ 切断（原语与 `registrar` 条目）→ 等挂在本激活所提供服务上的跟随者交接落定 → 撤回链（`follow` 返回的 cleanup、`track`）→ 清理链（`onDispose`）。撤回链整体先于清理链；清理链按登记的逆序逐个等；单个清理器抛错不影响其余。
 - `onDrain` 在撤回之前执行：此刻它登记的服务都还没撤回；它声明的依赖与挂在别的插件服务上的登记在不在，由下条的关停编排决定。用于停接新活、把在手的数据交给下层并等待确认。`onDispose` 在对外登记已撤回之后执行；依赖可能已不可用。异步清理在 `disposeAsync` 路径被等待到落定。
 - 激活没有先后：一条登记的目标是启用、没有记着失败、它上一次激活已经关完、每个 required 服务都有一家没在关的提供者，就起一次激活，互不相干的同时初始化。服务从发布（`provide.use`）起就算有人提供，发布它的插件还在初始化也算：没准备好就先不发布。条件成立到开始初始化之间可以隔一小段，没赶上条件又不成立的不起。
 - 每个管理动作只等自己这一件：`register` / `enable` 等这条登记这一次激活的结局定下（激活成功；初始化失败、已开始回滚，不等回滚关完；或 `apply` 还没返回就被拿下），条件没成立的不等、留在 pending；`unload` / `disable` 等它关完；`bounce` / `updateConfig` 等它关完，再与 `register` 一样等它这一次激活。别的插件的初始化不等；一个管理动作的拆卸进行期间，别的登记照常起。
@@ -47,7 +47,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 - 同一 instanceId 任何时刻至多一个实例在跑：拆卸期间条目已是目标态，它的旧实例关完之前同一 id 不启动新实例，卸载中的 id 也登记不上。拆卸等的是关闭完成之前交给 core 的工作：`apply`、`onDrain` / `onDispose` 返回的 Promise，`follow` / `registrar` / `track` 撤回的返回值。
 - required 依赖缺失 → 插件停在 pending（不阻塞、不轮询）；依赖就绪自动激活（旧实例还没关完的等它关完，见上条）。在跑的插件（已激活或仍在初始化）站得住才留下，否则被拿下、回到 pending。站得住：每个 required 服务都有一家站得住的提供者；宿主根登记的恒站得住，插件登记的要这个插件自己站得住，正在离开的、别的计划正关着的不算。只靠自己的登记、或只靠互相提供撑着的插件因此站不住，随提供者离开一起回到 pending。初始化期间本次 required 依赖的 `use` 句柄抛出的不可用错误原样传出时，条目回到 pending，本次激活的资源回滚完才重新激活；optional、`of(id)`、`list()` 条目与 `follow` 交出的句柄、自造/包装异常及其他激活的错误不适用。这类自动重试不计次数，依赖每回来一次就再装一次；行为互相矛盾的插件之间的来回 core 不判断、不拦。
 
-## 三、明确不承诺（实现自由区）
+## 三、明确不承诺（实现可以随时改）
 
 - 评估的算法与时刻、内部数据结构。
 - 日志文案与级别、诊断信息格式。上文提到告警或记 warn / debug 的地方，承诺的是留下一条记录，不是它的级别与措辞。
@@ -60,7 +60,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 1. **真实形状反复出现**——至少两个互不相关的领域在手工模拟同一交互形状；
 2. **现有原语只能不安全地表达**——用现有原语实现必然放弃某类保障（幂等/定序/隔离/……），
    而非仅仅"写起来啰嗦"；
-3. **事故实证**——已有因该形状被冒充而产生的真实缺陷记录。
+3. **事故实证**——已有因用现有原语手工模拟该形状而产生的真实缺陷记录。
 
 原语增补永远是**纯加法**（新门面动词 + 新注册表），不改变既有原语的任何不变量。
 
@@ -88,15 +88,15 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 | 0.7.0 | `Context.createScope`、`ScopedConfigManager`、`ScopedServiceContainer` |
 | 0.9.0 | `CORE_CONFIG_SCHEMA` / `ConfigSchema` 全家、`Context.once` / `hasService` / `getServiceEntries`、`PluginManager.createInstance` / `removeInstance`、`ServiceContainer.has`、`EventBus.removeAll`、`ConfigManager.syncPluginDefaults`、`AppOptions.configSync` |
 | 0.12.0 | `ServicePriority` / `ServicePriorityValue`（0.11.0 仍从包根导出，服务优先级改为裸数字后移除） |
-| 0.13.0 | 四个注册表的 `unregisterByContext`（换为 `unregisterByOwner(owner: symbol)`）；另有三处改形而非删除：`saveConfig()` 返回 `Promise<void>`、`useModule()` 返回 `ModuleHandle`、`EventBus.on` 第三参由 `string` 改为 `symbol` |
-| 0.14.0 | `ServiceContainer.unregisterEntry`（`register` 改为返回退订闭包）；改形：`ServiceContainer.register(name, instance, contextId, owner?, options?)` 与 `HookRegistry.register` 的 `contextId` 必填；`ContributionRegistry` 的注册与读取动词按 `ContributionPointMap` 约束键；`ServiceContainer` 的服务名保持开放，约束落在载荷 `ServiceOf<K>` 与 `get` / `getAll` 的按键重载上；事件键 `ready` / `restarting`（改名 `app:ready` / `app:restarting`，屏障统一 `app:` 前缀）；`PluginManagerService.enablePlugin` / `disablePlugin` / `updatePluginConfig`（改名 `enable` / `disable` / `updateConfig`；类上的 `bouncePlugin` 改 `bounce`）；改形：`PluginManagerService.register` / `unload` 由 `Promise<void>` 改 `Promise<boolean>`（六个管理动作同一口径）；行为：`plugin:loaded` 不再等监听器 |
+| 0.13.0 | 四个注册表的 `unregisterByContext`（换为 `unregisterByOwner(owner: symbol)`）；另有三处是签名改变而非删除：`saveConfig()` 返回 `Promise<void>`、`useModule()` 返回 `ModuleHandle`、`EventBus.on` 第三参由 `string` 改为 `symbol` |
+| 0.14.0 | `ServiceContainer.unregisterEntry`（`register` 改为返回退订闭包）；签名改变：`ServiceContainer.register(name, instance, contextId, owner?, options?)` 与 `HookRegistry.register` 的 `contextId` 必填；`ContributionRegistry` 的注册与读取动词按 `ContributionPointMap` 约束键；`ServiceContainer` 的服务名保持开放，约束落在载荷 `ServiceOf<K>` 与 `get` / `getAll` 的按键重载上；事件键 `ready` / `restarting`（改名 `app:ready` / `app:restarting`，屏障统一 `app:` 前缀）；`PluginManagerService.enablePlugin` / `disablePlugin` / `updatePluginConfig`（改名 `enable` / `disable` / `updateConfig`；类上的 `bouncePlugin` 改 `bounce`）；签名改变：`PluginManagerService.register` / `unload` 由 `Promise<void>` 改 `Promise<boolean>`（六个管理动作同一口径）；行为：`plugin:loaded` 不再等监听器 |
 | 0.16.0 | `PluginManager.bounce(instanceId, { module })` 的 `module` 选项（模块热替换；改用 `unload` + `register`） |
-| 0.17.0 | **删除**：包根激活记录类与 `App` 上的公开激活入口、包根的四个注册表类（`EventBus` / `HookRegistry` / `ServiceContainer` / `ContributionRegistry`）与 `PluginManager`、`App` 上的四个注册表字段与 `AppOptions` 的注册表注入、插件模块形状（具名 `name` / `inject` / `provides` 与函数 default）、全局服务类型表与 `ServiceOf`、级联 bounce 开关与 `evictDownstreamConsumers`、契约包 `useXxxService` helper、`ServiceContainer.getEntries` 与包根 `ServiceEntry`、子模块机制（`useModule` / `ModuleHandle`，含同步 `dispose()`）。**改形**：`apply` 入参改为 `uses` 装配出的绑定接口；四原语与配置 / 日志 / 生命周期改为显式能力描述符；按名取服务改为绑定接口上的取值与枚举，有状态跟随改为 `follow`；`PluginEntry` 的定义字段改为 `definition`，依赖字段改为服务名数组 `required` / `optional`，公开类型不含内部激活字段；重算只分 `changed` 与 `shutdown` 两档（不从包根导出）；`schema-config` 把配置表单声明挂到 `PluginMeta.configSchema`；`hostConfig` 为须显式声明的普通宿主服务 |
+| 0.17.0 | **删除**：包根激活记录类与 `App` 上的公开激活入口、包根的四个注册表类（`EventBus` / `HookRegistry` / `ServiceContainer` / `ContributionRegistry`）与 `PluginManager`、`App` 上的四个注册表字段与 `AppOptions` 的注册表注入、插件模块形状（具名 `name` / `inject` / `provides` 与函数 default）、全局服务类型表与 `ServiceOf`、级联 bounce 开关与 `evictDownstreamConsumers`、契约包 `useXxxService` helper、`ServiceContainer.getEntries` 与包根 `ServiceEntry`、子模块机制（`useModule` / `ModuleHandle`，含同步 `dispose()`）。**签名或类型改变**：`apply` 入参改为 `uses` 装配出的绑定接口；四原语与配置 / 日志 / 生命周期改为显式能力描述符；按名取服务改为绑定接口上的取值与枚举，有状态跟随改为 `follow`；`PluginEntry` 的定义字段改为 `definition`，依赖字段改为服务名数组 `required` / `optional`，公开类型不含内部激活字段；重算只分 `changed` 与 `shutdown` 两档（不从包根导出）；`schema-config` 把配置表单声明挂到 `PluginMeta.configSchema`；`hostConfig` 为须显式声明的普通宿主服务 |
 | 0.18.0 | **删除**：插件发现（`AppOptions.pluginLoader`、`App.autoLoadPlugins` / `rescanPlugins`、`AppService.rescanPlugins`、`PluginLoader` / `PluginDescriptor` 类型，移至 `@aalis/runtime`；`pluginDefinitionOf` 移至 `@aalis/api-plugin-source`）；配置文档（`ConfigManager` / `ConfigManagerOptions` / `ConfigProvider` / `AalisConfig`、`App.config`、`AppOptions.config` / `configProvider` / `pluginDefaults`、`App.saveConfig` / `AppService.saveConfig`、`hostConfig` 描述符与 `HostConfig` 类型；文档契约移至 `@aalis/api-host-config`，文档实现与 `ConfigProvider` 移至 `@aalis/runtime`）；内置服务 `hooks` / `contributions`、扩展点 `HookContextMap` / `ContributionPointMap` 与类型 `Hooks` / `Contributions` / `MiddlewareFn` / `MiddlewareNext` / `ContributionSpec` / `ContributionHandle`（移至 `@aalis/api-hooks` / `@aalis/api-contributions`，默认提供者为 `@aalis/plugin-hooks` / `@aalis/plugin-contributions`）；`LifecycleCap.closed`（改用 `lifecycle.signal.aborted`）；包内深路径导入（`package.json` 声明 `exports`，只开放包根 `@aalis/core` 与 `@aalis/core/package.json`，`@aalis/core/dist/…` 报 `ERR_PACKAGE_PATH_NOT_EXPORTED`）。**新增**：`App.pluginAll`、`AppOptions.name` / `logLevel` / `slowThresholdMs`、`app.plugin` 与 `plugins.register` 的第 4 参 `{ disabled }`、`LifecycleCap.signal`、`PluginStatusEntry.slow`、包根类型导出 `OptionalUse` / `FollowCleanup` / `PluginRegistration`（公开签名里的类型，封住深路径后须能从包根命名）。**行为**：登记时的配置原样生效，core 不再合并默认值、不读禁用名单；管理动作只改运行态，不写配置文档；拓扑排序中同时就绪的插件按登记序激活；`DefaultLogger` 在错误参数的 stack 之后逐层列出 `cause`（至多 5 层）与 `AggregateError` 的子错误（至多 10 条）；`PluginEntry.error` 在消息后接 cause 链摘要；`app.plugins`（插件管理面）与 `DefaultLogger` / `LogHub` 的私有成员改为 `#` 私有字段，经 `Proxy` 包装后调用方法抛 `TypeError`；激活超过 `slowThresholdMs`（默认 60000）转入后台，重算与 `register` / `idle()` / `start()` 不再等它，后台期间它经 `provide` 登记的服务不对外（依赖方保持 pending），落定后成功转 active 并上线服务、失败进 error，另触发一次重算；仍在初始化的 required 下游并入管理动作的同一批，required 依赖丢失的后台激活被拆掉；停用、卸载、重启、停机与后台激活的 required 依赖丢失都先 abort 仍在初始化的激活，自其收尾段开始至多再等 `disposeTimeoutMs`，宽限内落定的转目标态（依赖丢失为 pending），到期记 error「未在宽限内停止」，目标态为 `disabled` / `pending` 的转 `error`、依赖恢复后不自动重试；`app:*` 屏障的单个监听器至多等 `slowThresholdMs`；`services.names()` 只列有对外提供者的服务名；`disposeTimeoutMs` / `slowThresholdMs` 超过 2³¹−1 按 2³¹−1 计 |
 | 0.19.0 | 无删除。**行为**：禁用态带配置的 `bounce(id, { config })` / `updateConfig` 收下新配置、保持禁用并返回 true，启用时按新配置激活（不带配置的 `bounce` 照旧记 warn、返回 false）；`disable` 清掉上一次激活失败留下的 `error`；初始化期间 required 依赖缺失的自动重试按插件跨重算累计（`apply` 里 required 绑定抛不可用与后台激活因 required 依赖下线被拆记入同一份额度，首次取额为 2×插件数+8），用尽转 `error` 并点名所缺服务、不再自动重试，激活成功、`enable`、`bounce` / `updateConfig` 时额度清零（此前用尽后停在 `pending`）；慢激活转入后台时只记一条 warn，不再每隔 `slowThresholdMs` 提醒；`LogHub` 逐个隔离监听器，单个监听器抛错（含返回被拒的 Promise）不影响其余监听器，也不让日志调用抛出 |
-| 0.20.0 | **删除**：单层的服务引用（类型与构造函数，以及它上面的 `current` / `require()` / `all()`）；事件 `service:registered` / `service:unregistered` / `service:preference-changed`（合成 `service:changed`，「可能变了，请重读」）与 `app:starting`；`ProvideOptions.onBehalfOf`（并入 `entryId`）；`BindingPort.name`；`PluginStatusEntry.requiredServices` / `optionalServices` 与 `PluginEntry.required` / `optional`（依赖信息只在 `uses`，required 的服务名取 `uses.filter(u => u.kind === 'required').map(u => u.service)`）；`bounce` 的 `{ config }`（换配置走 `updateConfig`）；`AppOptions.now`（日志时钟随注入的 logger）。**改形**：`uses` 的每一项装配成选择层 `ServiceSelection`（`list()` / `use` / `of()` / `present` / `follow()`），业务层经活句柄调用，内置六项同样两层，`app.bind` 返回的也是选择层；`BindingPort` 删 `current()` / `require()` / `all()`、加 `provider` / `present`，`bind` 改为每个目标调一次；`defineService<P>(name)` 的业务层缺省为 `P`；`services.prefer` / `unprefer` 返回 `void`，`prefer` / `unprefer` / `preferred` / `inspect` 加 `{ for }`（本插件偏好），`ServiceInfo` 加 `selected` / `basis`；宿主侧 `getPlugin()` 交调用时刻的浅快照。**新增**：包根类型 `ServiceSelection` / `ProviderEntry` / `SelectionBasis` / `PreferenceScope`；`PluginStatusEntry.lingering`。**行为**：关闭一律异步；旧实例关完仍有工作没落定时同一 id 不启动新实例（取代「未在宽限内停止」转 `error`）；关停边建给声明服务的全部对外提供者；纯 required 依赖环全部先收尾并告警；依赖丢失的连带退场按传递闭包成批；独占期间也接受偏好；内置服务不再核对 `uses`；`start()` 单飞、`restart()` 只受理一次；sticky 补发在 App 存续期间一直有效；注入的 logger 由 App 包一层再用；插件 id 删 `#` 禁令与 trim 后的危险键复查（只放宽） |
-| 0.21.0 | 无删除。**改形**：`PluginDefinition.displayName`、`PluginStatusEntry.displayName` 与服务提供者的展示标签（`ServiceView` / `ServiceInfo` / `ProviderEntry` 的 `label`、`ProvideOptions.label`）由 `string` 放宽为 `unknown`（展示值，core 原样转交）。**新增**：`PluginEntry.failure` / `PluginStatusEntry.failure`（激活失败抛出的原值，`error` 改为由它现算）；包根类型 `CoreFailureCode`；core 自己的四种失败挂 `code` 与数据属性，`ServiceUnavailableError` 加 `code`、`service`、`provider` |
-| 0.22.0 | **删除**：事件总线（内置服务 `events` 与包根的 `events` / `Events` / `AalisEvents`，移至 `@aalis/api-events`，默认提供者为 `@aalis/plugin-events`）；core 发的八个事件 `app:ready` / `app:started` / `app:stopping` / `app:restarting` / `service:changed` / `plugins:changed` / `plugin:loaded` / `plugin:unloaded`（改用 `lifecycle.onReady`、本激活的收尾与 `watch`，后两个没有替代）；`createApp`（只留 `new App`）；`AppOptions.devMode`（两条声明告警常开）；重启（`AppOptions.restartStrategy`、`App.restart`、类型 `RestartStrategy`、应用服务的 `restart`，移至宿主服务 `host-restart`，契约在 `@aalis/api-host-restart`）；`app.plugins` 上契约以外的方法。**改形**：`plugins` 服务的提供者按调用方的激活给门面；描述符与 `optional()` 包装造出即冻结，插件定义的 `uses` / `provides` 只收本份 core 造的；插件的 `name` 不能是 `root`；同优先级的提供者按登记方的位次排，不再按登记先后。**新增**：`lifecycle.onReady`、`App.stopping`、选择层与 `plugins` 服务的 `watch`、`BindingPort.seat` |
+| 0.20.0 | **删除**：单层的服务引用（类型与构造函数，以及它上面的 `current` / `require()` / `all()`）；事件 `service:registered` / `service:unregistered` / `service:preference-changed`（合成 `service:changed`，「可能变了，请重读」）与 `app:starting`；`ProvideOptions.onBehalfOf`（并入 `entryId`）；`BindingPort.name`；`PluginStatusEntry.requiredServices` / `optionalServices` 与 `PluginEntry.required` / `optional`（依赖信息只在 `uses`，required 的服务名取 `uses.filter(u => u.kind === 'required').map(u => u.service)`）；`bounce` 的 `{ config }`（换配置走 `updateConfig`）；`AppOptions.now`（日志时钟随注入的 logger）。**签名或类型改变**：`uses` 的每一项装配成选择层 `ServiceSelection`（`list()` / `use` / `of()` / `present` / `follow()`），业务层经活句柄调用，内置六项同样两层，`app.bind` 返回的也是选择层；`BindingPort` 删 `current()` / `require()` / `all()`、加 `provider` / `present`，`bind` 改为每个目标调一次；`defineService<P>(name)` 的业务层缺省为 `P`；`services.prefer` / `unprefer` 返回 `void`，`prefer` / `unprefer` / `preferred` / `inspect` 加 `{ for }`（本插件偏好），`ServiceInfo` 加 `selected` / `basis`；宿主侧 `getPlugin()` 交调用时刻的浅快照。**新增**：包根类型 `ServiceSelection` / `ProviderEntry` / `SelectionBasis` / `PreferenceScope`；`PluginStatusEntry.lingering`。**行为**：关闭一律异步；旧实例关完仍有工作没落定时同一 id 不启动新实例（取代「未在宽限内停止」转 `error`）；关停边建给声明服务的全部对外提供者；纯 required 依赖环全部先收尾并告警；依赖丢失时随之被拿下的插件按传递闭包成批；独占期间也接受偏好；内置服务不再核对 `uses`；`start()` 重复调用共用同一次启动、`restart()` 只受理一次；sticky 补发在 App 存续期间一直有效；注入的 logger 由 App 包一层再用；插件 id 删 `#` 禁令与 trim 后的危险键复查（只放宽） |
+| 0.21.0 | 无删除。**签名或类型改变**：`PluginDefinition.displayName`、`PluginStatusEntry.displayName` 与服务提供者的展示标签（`ServiceView` / `ServiceInfo` / `ProviderEntry` 的 `label`、`ProvideOptions.label`）由 `string` 放宽为 `unknown`（展示值，core 原样转交）。**新增**：`PluginEntry.failure` / `PluginStatusEntry.failure`（激活失败抛出的原值，`error` 改为由它现算）；包根类型 `CoreFailureCode`；core 自己的四种失败挂 `code` 与数据属性，`ServiceUnavailableError` 加 `code`、`service`、`provider` |
+| 0.22.0 | **删除**：事件总线（内置服务 `events` 与包根的 `events` / `Events` / `AalisEvents`，移至 `@aalis/api-events`，默认提供者为 `@aalis/plugin-events`）；core 发的八个事件 `app:ready` / `app:started` / `app:stopping` / `app:restarting` / `service:changed` / `plugins:changed` / `plugin:loaded` / `plugin:unloaded`（改用 `lifecycle.onReady`、本激活的收尾与 `watch`，后两个没有替代）；`createApp`（只留 `new App`）；`AppOptions.devMode`（两条声明告警常开）；重启（`AppOptions.restartStrategy`、`App.restart`、类型 `RestartStrategy`、应用服务的 `restart`，移至宿主服务 `host-restart`，契约在 `@aalis/api-host-restart`）；`app.plugins` 上契约以外的方法。**签名或类型改变**：`plugins` 服务的提供者按调用方的激活给门面；描述符与 `optional()` 包装造出即冻结，插件定义的 `uses` / `provides` 只收本份 core 造的；插件的 `name` 不能是 `root`；同优先级的提供者按登记方的位次排，不再按登记先后。**新增**：`lifecycle.onReady`、`App.stopping`、选择层与 `plugins` 服务的 `watch`、`BindingPort.seat` |
 | 0.23.0 | **删除**：`AppOptions.name`（启动日志第一行固定写 `Aalis Core <版本>`）；初始化期 required 缺失的重试预算与失败码 `required-retry-exhausted`（两种情形都回到 pending、不计次数，行为互相矛盾的插件之间的来回 core 不判断、不拦）。**行为**：提供者关闭时已在关闭的跟随者挂在它上面的那一条也先清理；一次重算 `plugins.watch` 只通知一次 |
 
 因此插件生态里常见的 `peerDependencies: { "@aalis/core": ">=0.2.0 <1.0.0" }` **不是**"core 保证
@@ -110,22 +110,22 @@ API，就把下限抬到那个版本（如 0.13.0 这批的 runtime / plugin-cli
 **禁 caret，一律用宽区间**：`@aalis/core` 的 peerDep 用 `>=x.y.z <1.0.0`；`@aalis/schema-config`
 被五十余个包依赖，同样用 `workspace:>=0.9.0 <1.0.0`（发布时原样保留）。0.x 的 caret 锁死 minor——
 用了 caret，被依赖包加一个词汇就会让所有已发布消费者拒收新版，node_modules 里出现两份副本，
-而 declaration merging 按模块副本生效，扩展点的合并面会就此裂开。
+而 declaration merging 按模块副本生效，扩展点的类型合并会分成两份，彼此看不见。
 
 **发布流程不引入 changesets**：bump 档位按源码与 npm 实况的差异逐包判定，包间依赖范围与 core peer
 下限由 `test/architecture/dep-ranges.test.ts`、`test/architecture/release-claims.test.ts` 守住。
 
 **token 统计的固定桶不作为兼容残留删除**：plugin-agent 按注入者把提示词开销归入固定桶，这些桶是
 `@aalis/api-agent` 中 `TokenUsageBreakdown` 的契约字段，供 AI 自检（plugin-prompt-budget）判断；WebUI 不认桶名，按同一事件里
-产出方给的 `parts`（显示名与次序）画拆分表。改成通用的按注入者统计属于契约改形，须另行立项。
+产出方给的 `parts`（显示名与次序）画拆分表。改成通用的按注入者统计属于改契约的接口，须另行立项。
 
 ## 八、内部分层（非承诺面，改动须守）
 
-core 源码按职责分目录，依赖方向由 `test/core/architecture.test.ts` 守卫；目录边界与公开包边界无关：
+core 源码按职责分目录，依赖方向由 `test/core/architecture.test.ts` 检查；目录边界与公开包边界无关：
 
 - **资源内核** `kernel/`（`disposable-chain.ts`）：清理链、逆序排空、错误隔离与上报；链取走后才登记的异步清理交给宿主记着。只引用本层，不认识服务、配置或激活记录。
 - **协作原语** `primitives/`（services）：服务注册表及登记元数据。依赖 kernel 与基础类型，不认识激活记录、Logger 或 Config；诊断经回调送出。
-- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（收尾、撤回、清理三条链，初始化等待，完成信号，在飞工作的记录）、配置值的安全处理（危险键闸与拷贝）、日志通道。依赖 kernel、primitives 与基础类型，不负责服务装配和插件调度。
+- **基础设施** `infrastructure/`（resources、config-values、logger）：一次激活的资源记录与关闭过程（收尾、撤回、清理三条链，初始化等待，完成信号，进行中工作的记录）、配置值的安全处理（跳过危险键与拷贝）、日志通道。依赖 kernel、primitives 与基础类型，不负责服务装配和插件调度。
 - **服务装配** `composition/`：`descriptors` 保存服务描述符、类型推导与依赖提取；`binding` 保存选择层、活句柄、资源口、不可用错误与 `follow` / `watch` / `registrar`；`core-services` 定义内置五项的描述符与提供者；其余包含 runtime 接线与 plugin-definition。依赖基础设施、原语和 kernel，不 import 编排层。
 - **插件编排** `orchestration/`（app、activation、activation-host、close-plan、plugin、plugin-activation、min-heap、host-services）：创建激活、经根激活登记内置服务、启动、调度、关停，以及管理服务描述符。
 
@@ -145,19 +145,19 @@ src 根只留 `index.ts`。`types/` 按种类存放词汇；`types/app.ts`、`ty
 
 插件能力与公开管理条目类型不包含内部激活记录；宿主两服务在容器里只放契约列出的方法，`getPlugin()` 交出调用时刻的浅快照，`config` 是当前配置的一份拷贝，`definition` 是登记时的定义对象（字段已在登记时取定）。插件拿到的是窄能力对象，第三方 binder 拿到的是 BindingPort。私有成员一律写成 `#` 私有字段（不带 `_` 前缀），不用 TypeScript 的 `private` / `protected` / `public` 修饰符与构造函数参数属性：前者由 Biome 的 useConsistentMemberAccessibility 拦，后者由 core 编译选项 `erasableSyntaxOnly` 拦。公开面与分层分别由 purity / architecture 测试约束。
 
-诊断与错误的写法（文字规矩，无机器守——正则守卫经变异证明会被折行调用与含引号的英文骗过）：错误对象一律作 logger 的附加参数
+诊断与错误的写法（文字规矩，没有自动检查——用正则检查的话，变异测试证明它会被折行的调用与含引号的英文绕过）：错误对象一律作 logger 的附加参数
 （`logger.error('xxx 失败:', err)`），不内插进消息——内插只剩 message，丢掉 stack 与 cause 链；日志行编码与转义由宿主负责。
 
 外来代码（插件定义与配置里的 getter、Proxy 陷阱，宿主日志器，监听器与回调）不在判定与写入之间执行：要么在判定之前
 执行完（登记时取定定义字段、拷好配置、派生好子日志器，再查重与写入；改配置时先拷好新配置，再判定与写入；`provide` 先读完选项，再判定与写入）；要么在状态写完之后才执行（插件管理器的日志晚一个微任务交给宿主、`provide` 的重复登记与撞名告警在写入并通知之后才记、
-每次激活的配置在挂上激活记录之后才拷、管理动作排定关闭计划之后才发取消信号、单飞先交出完成对象再执行）。
+每次激活的配置在挂上激活记录之后才拷、管理动作排定关闭计划之后才发取消信号、只停一次的 `stop()` 先交出完成对象再执行）。
 
-不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。单独关闭的顺序是 drain → 切断对外登记 → 等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，收尾、撤回、清理三段收口时各等本激活还没落定的在飞工作；编排层可提前调用 drain，再按依赖图安排 close，内核不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化（调用方保证）。
+不拆 kernel 包：包是发布单位不是模块化单位；维持可拆的依赖方向，出现不依赖 core 的真实使用者时再议。资源内核不从包根导出。单独关闭的顺序是 drain → 切断对外登记 → 等切断之后的交接（afterCut）→ 撤回链 → 清理链 → afterCleanup，收尾、撤回、清理三段结束前各等本激活还没落定的工作；编排层可提前调用 drain，再按依赖图安排 close，内核不解释依赖。清理链取走之后才登记的清理就地执行（它握着资源，不能忽略）；每个 Resources 至多跟踪一次初始化（调用方保证）。
 
 不把切断提前到收尾之前（quiesce 前置）：`onDrain` 承诺收尾时本激活的监听、登记与声明的依赖都还在（见第二节），
-提前切断与之冲突；代价是关闭等在飞初始化期间，本激活已有的监听与登记仍对外生效。不把编排改成按条目的判别联合
-状态机（per-entry lane）：它要的收益——拆卸只有一个形状、状态写入点收拢并由机器守住——已由 `retireBatch` 与
-`test/architecture/state-write-sites.test.ts` 的写入点定格拿到。
+提前切断与之冲突；代价是关闭等还没完成的初始化期间，本激活已有的监听与登记仍对外生效。不把编排改成按条目的判别联合
+状态机（per-entry lane）：它要的收益——拆卸只有一个形状、状态写入点收拢并有测试自动检查——已由 `retireBatch` 与
+`test/architecture/state-write-sites.test.ts`（核对各文件的状态写入处数）拿到。
 
 ## 九、刻意不提供：按插件子树划分的服务视图
 
@@ -166,7 +166,7 @@ core 不提供 isolate 式的服务视图（同一服务名在一组插件里另
 不需要它的原因：
 
 - 同名的多个提供者本来就能并存，不需要靠分区让两家共存。
-- 「让某个插件改用另一家实现」由本插件偏好做到：`services.prefer(name, id, { for })`，配置里写 `pluginServicePreferences`。插件不用改代码，激活闸与 `follow` 都按它此刻选中的那一家生效。按调用参数选的（模型、平台）用 `of(id)` 与 `list()`；按会话选的走会话设置；要整套分开的（两个租户、两套人设）用多个进程，各用一个数据目录（`--profile`）。
+- 「让某个插件改用另一家实现」由本插件偏好做到：`services.prefer(name, id, { for })`，配置里写 `pluginServicePreferences`。插件不用改代码，激活条件与 `follow` 都按它此刻选中的那一家算。按调用参数选的（模型、平台）用 `of(id)` 与 `list()`；按会话选的走会话设置；要整套分开的（两个租户、两套人设）用多个进程，各用一个数据目录（`--profile`）。
 - 私有的服务取一个唯一的服务名即可，不需要藏起来。
 - 同一进程里它也不是安全边界：插件是可信代码（见第一节），访问控制按会话与主体做。
 - 激活只有根与插件两层，没有可以隔离的插件子树。

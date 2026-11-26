@@ -105,7 +105,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     });
   }
 
-  it('unload(选中的提供者)、还有站得住的别家：仍在初始化的依赖方不被接手，apply 接着跑完', async () => {
+  it('unload(选中的提供者)、还有站得住的别家：仍在初始化的依赖方不被拿下，apply 接着跑完', async () => {
     const app = world();
     await app.plugin(memPlugin([], 'mem', 10));
     await app.plugin(memPlugin([], 'mem2'));
@@ -122,7 +122,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
         async apply({ m, lifecycle }) {
           applies++;
           seen.push(m.use.gen);
-          // 若被接手重来，第二次不再等：断言立刻失败，不会等到超时
+          // 若被拿下重来，第二次不再等：断言立刻失败，不会等到超时
           if (applies > 1) return;
           enter();
           const { signal } = lifecycle.use;
@@ -202,7 +202,7 @@ describe('两份管理关闭计划重叠', () => {
     const S = defineService<object>('t:overlap:s');
     const T = defineService<object>('t:overlap:t');
     const seen: string[] = [];
-    // c 的收尾卡在闸上：前一份计划关不完 c，也就还没轮到 b 收尾
+    // c 的收尾停在还没放行的 Promise 上：前一份计划关不完 c，也就还没轮到 b 收尾
     const cDraining = deferred();
     const release = deferred();
     await app.plugin(definePlugin({ name: 'a', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }));
@@ -444,7 +444,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     expect(log).toContain('p dispose');
   });
 
-  it('注册更高优先级的提供者：前一个跟随者的清理还没落定，后一个已换到新胜者', async () => {
+  it('注册更高优先级的提供者：前一个跟随者的清理还没落定，后一个已换到新选中的那一家', async () => {
     const app = world();
     const log: string[] = [];
     const slow = deferred();
@@ -458,7 +458,7 @@ describe('交接逐个驱动跟随者：慢跟随者不阻塞别人，变更通�
     await vi.waitFor(() => expect(log).toContain('slow attach p2'));
   });
 
-  it('跟随者已在切走途中（旧清理在飞）时卸载旧提供者：提供者等这次清理落定才关', async () => {
+  it('跟随者已在切走途中（旧清理还没完成）时卸载旧提供者：提供者等这次清理落定才关', async () => {
     const app = world();
     const log: string[] = [];
     await app.plugin(provider(log, 'p1'));
@@ -530,7 +530,7 @@ describe('包装型提供者', () => {
   });
 });
 
-describe('归属表条目与原语同一拍撤掉，不等下游交接', () => {
+describe('归属表条目与原语在同一步里同步撤掉，不等下游交接', () => {
   it('提供者等慢跟随者交接期间：它登记到枢纽服务的条目已撤', async () => {
     interface Hub {
       add(name: string): () => void;

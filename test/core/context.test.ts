@@ -65,7 +65,7 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
     });
     expect(received).toBeNull();
     ctx.caps.provide.use(defineService('__deferred'), { mark: 1 });
-    // 服务变更通知用 microtask，等一拍
+    // 服务变更通知用 microtask，等一个微任务
     await Promise.resolve();
     expect(received).toBe(1);
   });
@@ -267,7 +267,7 @@ describe('services.get 即取即用语义（裸实例）', () => {
 });
 
 describe('follow 多 provider', () => {
-  it('败者 entry 注销不打扰胜者挂载；胜者注销后自动重挂到次优', async () => {
+  it('没选中的 entry 注销不影响选中那一家的挂载；选中的那一家注销后自动重挂到排第二的那一家', async () => {
     const ctx = makeFixture();
     const attached: string[] = [];
     const cleaned: string[] = [];
@@ -284,18 +284,18 @@ describe('follow 多 provider', () => {
     await Promise.resolve();
     expect(attached).toEqual(['winner']);
 
-    // 败者下线：胜者不变 → 不 cleanup、不重挂（旧实现会无条件 cleanup 导致永久脱挂）
+    // 没选中的下线：选中的那一家不变 → 不 cleanup、不重挂（旧实现会无条件 cleanup 导致永久脱挂）
     disposeLoser();
     await new Promise(r => setTimeout(r, 0));
     expect(cleaned).toEqual([]);
     expect(attached).toEqual(['winner']);
 
-    // 重新补一个次优，再撤胜者：应 cleanup 旧挂载并重挂到次优
+    // 重新补一个排第二的，再撤选中的那一家：应 cleanup 旧挂载并重挂到排第二的那一家
     ctx.caps.provide.use(defineService('__hub'), loser, { priority: 0, entryId: 'root/loser' });
     await new Promise(r => setTimeout(r, 0));
-    expect(attached).toEqual(['winner']); // 新败者上线同样不打扰
+    expect(attached).toEqual(['winner']); // 新上线一个不会被选中的，同样不影响
 
-    // 撤掉胜者 entry（provide 的退订自带服务变更通知）
+    // 撤掉选中的那条 entry（provide 的退订自带服务变更通知）
     disposeWinner();
     await new Promise(r => setTimeout(r, 0));
     expect(cleaned).toEqual(['winner']);
@@ -328,7 +328,7 @@ describe('follow 多 provider', () => {
     expect(attached).toEqual(['default', 'alt', 'default']);
   });
 
-  it('新败者注册（有服务变更通知但胜者不变）不触发重挂', async () => {
+  it('注册一个不会被选中的提供者（有服务变更通知但选中的那一家不变）不触发重挂', async () => {
     const ctx = makeFixture();
     let calls = 0;
     ctx.caps.provide.use(defineService('__hub'), { id: 'top' }, { priority: 100 });
@@ -448,7 +448,7 @@ describe('Activation.disposeAsync 不变量', () => {
     root.host.bind(ctx.activation, { hub }).hub.use.add('blk', 'v');
     const { hub: observer } = root.host.bind(root.activation, { hub });
     expect(observer.use.list()).toEqual(['plugin-a/blk=v']);
-    // provide 不进清理链：窗口内 svc 消失只能是原语切断的 unregisterByOwner 干的，钉住 provide 带 owner
+    // provide 不进清理链：窗口内 svc 消失只能是原语切断的 unregisterByOwner 干的，由此确认 provide 带了 owner
     ctx.caps.provide.use(defineService('svc'), { alive: true });
     let entered!: () => void;
     const flushing = new Promise<void>(r => {

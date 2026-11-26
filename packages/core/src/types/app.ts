@@ -22,7 +22,7 @@ export interface PluginStatusEntry {
   state: PluginState;
   reusable?: boolean;
   /**
-   * 完整 uses 声明的快照，依赖信息只在这里：所有服务统一参与依赖解析，key 保留 apply 参数名；required 参与激活闸，
+   * 完整 uses 声明的快照，依赖信息只在这里：所有服务统一参与依赖解析，key 保留 apply 参数名；required 计入激活条件，
    * optional（包了 optional() 的）不参与
    */
   uses: Array<{ key: string; service: string; kind: 'required' | 'optional' }>;

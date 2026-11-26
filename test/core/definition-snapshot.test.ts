@@ -134,7 +134,7 @@ describe('定义登记时取定', () => {
   });
 
   // 手写的定义对象（不经 definePlugin，那里另读一次）：登记时只读一次
-  it('uses 的项是 getter：登记只读一次，激活闸与查状态交出的依赖用的是绑定那一次读到的值', async () => {
+  it('uses 的项是 getter：登记只读一次，激活条件与查状态交出的依赖用的是绑定那一次读到的值', async () => {
     const app = makeApp();
     const a = defineService<object>('t:snapshot-a');
     const b = defineService<object>('t:snapshot-b');

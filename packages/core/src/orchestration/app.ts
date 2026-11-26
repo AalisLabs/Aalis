@@ -56,12 +56,12 @@ export interface AppOptions {
 export class App {
   /** 激活装配。根激活（host.root）是宿主绑定（{@link bind}）与核心服务的归属，不对外：宿主经 bind 取能力 */
   readonly #host: ActivationHost;
-  /** 插件管理面：只有契约列出的方法，经它登记的 watch 归根激活。编排用的内部方法经 #plugins */
+  /** 插件管理面：只有契约列出的方法，经它登记的 watch 算在根激活名下。编排用的内部方法经 #plugins */
   readonly plugins: PluginManagerService;
   readonly #plugins: PluginManager;
   readonly logger: Logger;
 
-  /** 停机单飞：重入返回同一 Promise；完成后仍保留，再调 stop() 立即落定 */
+  /** 停机只做一次：重入返回同一 Promise；完成后仍保留，再调 stop() 立即落定 */
   #stopping?: Promise<void>;
 
   constructor(options: AppOptions) {
@@ -129,7 +129,7 @@ export class App {
   }
 
   /**
-   * 停止应用。单飞：重入返回同一 Promise。
+   * 停止应用。只停一次：每次调用（含清理期间的重入）都返回完整停机的同一 Promise。
    *
    * 先让插件管理进入停机态（之后管理动作一律拒绝、不再起新的激活），随即执行停机计划：停机那一刻在跑的插件由这张计划关，
    * 之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的，计划等它们关完。
