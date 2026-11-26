@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { type Logger, LogHub, provide } from '@aalis/core';
+import { definePlugin, type Logger, LogHub, optional, provide } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
@@ -85,6 +85,52 @@ describe('authority：storage 已在线时 apply 等完等级表加载', () => {
     await app.stop();
 
     expect(banned, 'apply 返回时等级表仍是空的 —— 加载没被等待').toBeDefined();
+    expect(banned?.level).toBe(-5);
+  });
+
+  it('等级表载入之前不对外提供：载入期间别的插件在初始化里读不到空着的等级表', async () => {
+    const { app } = hostedApp();
+    provideEvents(app);
+    // 读盘卡在一道闸上：等级表载入期间看别的插件读到什么
+    let release!: () => void;
+    const reading = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const loading = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const disk = fsStorage();
+    const host = app.bind({ provide, authority });
+    host.provide.use(storage, {
+      ...disk,
+      readFile: async (uri: string) => {
+        entered();
+        await reading;
+        return disk.readFile(uri);
+      },
+    } as never);
+    let seen: number | 'absent' | undefined;
+    const reader = definePlugin({
+      name: 'zz-reader',
+      uses: { authority: optional(authority) },
+      async apply({ authority }) {
+        // 权限插件的初始化已经读到盘上、卡在闸上
+        await loading;
+        seen = authority.present
+          ? (authority.use.listUsers().find(user => user.userId === 'banned')?.level ?? 0)
+          : 'absent';
+      },
+    });
+    const registering = Promise.all([app.plugin(authorityPlugin, {}), app.plugin(reader)]);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(seen, '等级表还没载入，权限服务已经对外可用').toBe('absent');
+
+    release();
+    await registering;
+    if (!host.authority.present) throw new Error('authority 服务未注册');
+    const banned = host.authority.use.listUsers().find(user => user.userId === 'banned');
+    await app.stop();
     expect(banned?.level).toBe(-5);
   });
 });

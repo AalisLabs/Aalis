@@ -54,7 +54,6 @@ async function run(caps: Caps): Promise<void> {
   const config = caps.hostConfig.use;
 
   const manager = new AuthorityManager(config, logger.use, storage.use);
-  caps.provide.use(authorityService, manager);
   const page = defineAuthorityPage({
     webui,
     commands,
@@ -98,9 +97,10 @@ async function run(caps: Caps): Promise<void> {
       // storage 已在线时下面的 await 会让激活失败，晚上线时没人等这个 Promise，未处理的拒绝会被宿主当致命错误退出进程
       .catch(() => {});
   });
-  // storage 已在线时 follow 是同步首挂：把加载等完再让 apply 返回，避免「等级表还空着
-  // 就开始裁决」的窗口（封禁用户在这段时间按默认 0 级通过）。storage 晚上线时无从等待，仍异步。
+  // storage 已在线时 follow 是同步首挂：等级表载入之后才发布。服务一发布别的插件就能用，等级表还空着的话
+  // 封禁用户按默认 0 级通过。storage 晚上线时无从等待，照常发布，等级表在 storage 上线后异步载入。
   if (loading) await loading;
+  caps.provide.use(authorityService, manager);
 
   // 网络出口闸（SSRF）：把宿主配置 network 注入进程级 safeFetch 策略。network 是宿主文档的顶层字段，文档变了（change 带 document）
   // 就重新注入，改了即时生效；写错时经出网闸的请求一律失败、权限照常裁决，并记一条 warn，不等出网时才发现。
