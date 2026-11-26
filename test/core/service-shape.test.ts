@@ -110,11 +110,13 @@ describe('业务句柄是活的', () => {
     const { app, host, give } = world();
     give('a');
     let kvs!: ServiceSelection<Kv>;
+    let applied = 0;
     await app.plugin(
       definePlugin({
         name: 'reader',
         uses: { kv },
         apply: caps => {
+          applied++;
           kvs = caps.kv;
         },
       }),
@@ -127,7 +129,7 @@ describe('业务句柄是活的', () => {
     host.services.use.prefer(kv, 'a');
     expect(stored.tag).toBe('a');
     await pluginsSettled(app);
-    expect(app.plugins.getPlugin('reader')?.state, '提供者换人不重启消费者').toBe('active');
+    expect([app.plugins.getPlugin('reader')?.state, applied], '提供者换人不重启消费者').toEqual(['active', 1]);
   });
 
   it('of(id) 在那一家撤回后访问即抛错，同一个 id 回来后照常可用', async () => {

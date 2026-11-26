@@ -67,14 +67,16 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     await app.plugin(userRelationPlugin, { enabled: true, extractionEnabled: false });
     expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
 
-    const host = app.bind({ relation: userRelation, services });
-    // 契约只开放消费方用到的查询面；写入经实现类，提供的实例即插件内的 RelationService
-    const before = host.relation.use as RelationService;
+    const host = app.bind({ services });
+    // 契约只开放消费方用到的查询面；写入经实现类，提供的实例即插件内的 RelationService。
+    // 比的是提供的实例本身：绑定的 use 是转发到当前实例的活句柄，插件重启前后是同一个对象。
+    // 比较结果取布尔值：失败时打印实例会碰到其中缺席服务的活句柄而抛错，盖掉这条断言
+    const before = host.services.use.get(userRelation) as RelationService;
     await before.observePerson('onebot', 'u1');
 
     host.services.use.prefer(memory, 'mem-low');
     await pluginsSettled(app);
-    expect(host.relation.use, '换胜者不应重启 user-relation').toBe(before);
+    expect(host.services.use.get(userRelation) === before, '换胜者不应重启 user-relation').toBe(true);
 
     await before.observePerson('onebot', 'u2');
     const persons = (m: StubMemory) => [...m.data.keys()].filter(k => k.includes('person'));
