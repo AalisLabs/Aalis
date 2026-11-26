@@ -256,7 +256,7 @@ it('required 依赖到场后激活', async () => {
 
 ### 不应该在 apply 里做
 
-- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，required 它还没发布的服务的插件都在等；停用、重启、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
+- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，required 它还没发布的服务的插件都在等，等「没有正在初始化的插件」才开工的也都在等（聊天平台的连接、终端界面、WebUI 的监听、计划任务与编排的定时触发、宿主冷启动的返回）；停用、重启、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
 - 直接修改全局 process 状态（`process.env`、信号 handler）
 - 跨插件 import 实现细节（应只 import `@aalis/api-xxx`）
 - 绕过业务层的登记方法、拿动态查询的原始实例直接登记
@@ -266,7 +266,7 @@ it('required 依赖到场后激活', async () => {
 
 - 长任务放后台：在 apply 里发起、不 `await`，就绪状态由服务自己表达（如 `isReady()`、首次调用时等就绪）；或推迟到首次使用时再做。apply 本身尽快返回。
 - 用 `lifecycle.use.signal` 取消：`fetch(url, { signal: lifecycle.use.signal })`、`lifecycle.use.signal.addEventListener('abort', …)`、循环里查 `lifecycle.use.signal.aborted`。定时器、重连等回调里判断「本激活是否已开始关闭」也查它。
-- abort 的两个时机：apply 尚未完成时被停机或停用、卸载、重启接手，关闭计划冻结后立即 abort；其余情形在本激活的收尾段开始时 abort（`onDrain` 执行时已断，依赖你的插件先关闭时你的 signal 仍未断）。reason 是 `AbortError`。
+- abort 的两个时机：apply 尚未完成时被拿下（停机；停用、卸载、重启针对它或连带到它；失去 required 服务；它所靠的提供者初始化失败），关闭计划冻结后立即 abort；其余情形在本激活的收尾段开始时 abort（`onDrain` 执行时已断，依赖你的插件先关闭时你的 signal 仍未断）。reason 是 `AbortError`。
 - abort 监听器同步执行，不得抛错：Node 宿主把监听器的异常当成未捕获异常，runtime 会因此退出进程。
 - `apply` 还没返回时，你已经经 `provide.use` 登记的服务、经 `events.use.on` 挂的监听与经业务层登记方法（工具、指令、页面等）登记的条目都已生效，可能在 apply 完成之前就被调用：需要自身就绪的逻辑放在 apply 末尾再登记，或在回调里自查就绪。
 
