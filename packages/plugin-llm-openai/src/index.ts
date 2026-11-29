@@ -640,7 +640,9 @@ class OpenAIClient {
               for (const tc of delta.tool_calls) {
                 if (tc.function?.name || tc.function?.arguments) timer.touch();
                 const idx = tc.index ?? 0;
-                if (tc.id) {
+                // 缓冲按位次建、只建一次：有的实现每帧都重发 id，重建会把已累积的 arguments 清空，
+                // 拼出来只剩最后一帧，调用方必然解析失败
+                if (tc.id && !toolCallBuffers.has(idx)) {
                   toolCallBuffers.set(idx, { id: tc.id, name: tc.function?.name ?? '', args: '' });
                 }
                 const entry = toolCallBuffers.get(idx);
