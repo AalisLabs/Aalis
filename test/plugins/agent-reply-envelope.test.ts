@@ -25,7 +25,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 //      回合静默、被 @ 也不回。现在空输出同样重试，只是不回放空的 assistant 消息。
 //   2. 落库口径：content 存整串 JSON 信封（存档原文），解码后的可见正文另写进
 //      assistant 消息 metadata 的 VisibleContent 键；客户端渲染模式下外发的是整串 JSON，
-//      可见正文照样是回复字段。没有信封时不写这个键。交给模型的历史里她的回复取可见正文，
+//      可见正文照样是回复字段。没有信封时不写这个键。交给模型的历史里她的回复照存的原文（信封），
 //      不论这一轮的人设有没有结构化输出；token:request 的快照与真实回合同一个读法。
 //   3. 外发与落库的分工：外发的回复只带正文与这条回复的模型和 token，思考与时间线只落库
 //      （客户端经会话协议拿思考，IM 适配器只发正文）。
@@ -228,7 +228,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     expect(archived[0].metadata?.modelInfo).toStrictEqual(modelInfo);
   });
 
-  it.each(['zz-plain', 'zz-fmt'])('%s：交给模型的历史里她的回复是可见正文，快照里同样；存着的消息不动', async card => {
+  it.each(['zz-plain', 'zz-fmt'])('%s：交给模型的历史里她的回复照存的原文，快照里同样；存着的消息不动', async card => {
     const { host, recorder, say, snapshot } = await boot(card, [{ content: RAW_JSON }]);
     // 每例存新对象：内存记忆交出的就是存着的对象，交给模型时改在原对象上会改坏存档
     await host.memory.use.saveMessage(SESSION, { role: 'user', content: '早', timestamp: 999 });
@@ -238,12 +238,12 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     await say();
 
     const pastReply = (messages: readonly Message[]) => messages.find(m => m.timestamp === ENVELOPE_REPLY.timestamp);
-    expect(pastReply(recorder[0].messages)?.content).toBe('你好呀');
-    expect(pastReply(snapped)?.content).toBe('你好呀');
+    expect(pastReply(recorder[0].messages)?.content).toBe(ENVELOPE_REPLY.content);
+    expect(pastReply(snapped)?.content).toBe(ENVELOPE_REPLY.content);
     const stored = await host.memory.use.getHistory(SESSION, Infinity);
     expect(
       stored.slice(0, 2).map(m => m.content),
-      '时间标注与可见正文应换在副本上',
+      '时间标注应加在副本上',
     ).toEqual(['早', ENVELOPE_REPLY.content]);
   });
 

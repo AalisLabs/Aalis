@@ -75,7 +75,6 @@ import {
   formatTimeLabel,
   formatToolArgsForLog,
   hasAttachmentDescriptions,
-  historyForModel,
   INPUT_CONVENTIONS,
   isSameMessage,
   parseToolArguments,
@@ -1317,7 +1316,7 @@ class DefaultAgent implements AgentService {
           finalAssistantMetadata[WellKnownMetadataKeys.VisibleContent] = visibleContent;
         }
 
-        // 保存最终 assistant 回复：落库存信封原文，交给模型的历史取可见正文（historyForModel）
+        // 保存最终 assistant 回复：落库存信封原文，之后的回合交给模型的也是这一份
         await this.saveToMemory(sessionId, {
           role: 'assistant',
           content: archiveContent,
@@ -2005,7 +2004,7 @@ class DefaultAgent implements AgentService {
 
   /**
    * 交给模型的会话历史，真实回合与 token:request 的快照共用：按条数线读出的那一段（见 readHistory）清洗工具调用组，跳过控制类
-   * 与 skip 里的各条，用户消息加时间标注，她的回复取可见正文（historyForModel）。改动都在副本上：记忆服务可能直接交出存着的
+   * 与 skip 里的各条，用户消息加时间标注，其余照存的原文交出。改动都在副本上：记忆服务可能直接交出存着的
    * 消息对象。count 同 readHistory，dropped 是清洗跳过的条数；没有记忆服务时为空。不记日志：快照同样走这里，跳过的条数由真实
    * 回合的调用点记
    */
@@ -2030,7 +2029,7 @@ class DefaultAgent implements AgentService {
           continue;
         }
       }
-      messages.push(historyForModel(m));
+      messages.push(m);
     }
     return { messages, count: stored.count, dropped };
   }
