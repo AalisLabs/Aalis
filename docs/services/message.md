@@ -90,7 +90,7 @@
 | 事件名 | payload | 说明 |
 | --- | --- | --- |
 | `'inbound:message'` | `[IncomingMessage]` | 适配器流入的入站消息 |
-| `'inbound:message:archived'` | `[{ sessionId, incoming: IncomingMessage, archivedMessage: Message }]` | 入站已落库（无论是否触发回复都发） |
+| `'inbound:message:archived'` | `[{ sessionId, incoming: IncomingMessage, archivedMessage: Message }]` | 入站在会话历史里的记录定下来了，每条记录发一次（无论是否触发回复都发；一到就记下的那一条记下时不发，交给 `archiveIncoming` 补成最终的样子时发，没交给它的不发） |
 | `'outbound:message'` | `[OutgoingMessage]` | 发往平台的回复 |
 | `'outbound:delivered'` | `[OutgoingMessage]` | 送达之后的消息快照，给存档与旁观者用：`content` 只在文字送达时有，`attachments` 只含成功的附件。认领回执的适配器在送达后对每条消息都发（只有文字的也发），存档据此调 `recordOutbound` 记进会话历史；送达本身就是写进会话历史的适配器（WebUI）不发，改为直接调 `recordOutbound` |
 | `'outbound:stream'` | `[StreamChunkMessage]` | 流式片段（发往 WebUI 等前端） |

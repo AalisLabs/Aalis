@@ -129,13 +129,13 @@ for (const [sid, s] of this.states) {
 
 ## 7. 注意事项与边界情形
 
-**影子归档顺序竞态（现状未收口）**。被吞掉的入站消息会做影子归档，下次触发时作为上下文：
+**影子归档的次序**。被吞掉的入站消息会做影子归档，下次触发时作为上下文：
 
-- `flow-control` 的 `shadowArchive`（`packages/plugin-flow-control/src/index.ts`）与触发插件共用的 `archiveSwallowed`（`packages/api-trigger/src/index.ts`）都直接 `await` message-archive 的 `archiveIncoming(message)`。
-- 真正进了一轮的消息由 agent 在它进入那一轮时归档（`packages/plugin-agent/src/index.ts`），agent 在一个会话里的写入依次发生。
-- 两条路径不共享顺序，`archiveIncoming` 以 `Date.now()` 作时间戳（`packages/plugin-message-archive/src/index.ts`）。吞掉与 agent 的写入在毫秒级交错时，归档可能乱序或时间戳并列。
+- `flow-control` 的 `shadowArchive`（`packages/plugin-flow-control/src/index.ts`）与触发插件共用的 `archiveSwallowed`（`packages/api-trigger/src/index.ts`）都交给 message-archive 的 `archiveIncoming(message)`，等它记下这时的样子就往下走，不等附件识别：同一个会话后到的话不等被吞掉那一句的识别，识别落定之后由存档补上描述（[message-archive](./message-archive.md)）。
+- 群里不带来源的话过了指令相位就由 agent 的 `arrive` 记进聊天记录（`packages/plugin-agent/src/index.ts`），影子归档只把那一条补成最终的样子，位置是它到的先后。
+- 没一到就记过的（如带来源的注入被禁言或限速吞掉）影子归档另记一条，与 agent 在同一会话里的写入不共享顺序，可能落进工具调用组中间（读历史的一方按 schema-message 的 `groupToolCalls` 挪到组后）。存档每个会话一个时钟、各写入口共用（`packages/plugin-message-archive/src/index.ts`），同一会话里时间戳各不相同、不并列，排的是存档给出时间戳的先后。
 
-消息都会进档、都会发 `inbound:message:archived`，但会话内严格时序不保证。依赖严格时序的下游应以单调序列号而非 `Date.now()` 排序。闲置触发的合成提示不做影子归档（与 agent 的归档规则一致）。
+消息都会进档、都会发一次 `inbound:message:archived`（记成最终的样子时发；附件识别没落定的等落定、补上描述之后发）。闲置触发的合成提示不做影子归档（与 agent 的归档规则一致）。
 
 **其它**：
 

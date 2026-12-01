@@ -60,6 +60,7 @@ const FRAMES = ['frame-0', 'frame-1', 'frame-2', 'frame-3', 'frame-4'];
 
 function makeSvc(recognizeOnArrival = false): MediaServiceImpl {
   const cfg = {
+    recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival, delivery: 'auto', maxTokens: 300, think: false },
     animatedImage: { maxFrames: 5 },
     video: { mode: 'disabled', maxFrames: 5, framePrefix: '[画面] ' },

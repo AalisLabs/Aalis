@@ -200,6 +200,7 @@ async function setup({
     apply: ({ provide }) => {
       provide.use(agent, {
         abort: () => false,
+        arrive: async () => undefined,
         handleMessage: async (message: IncomingMessage) => {
           received.push(message);
         },

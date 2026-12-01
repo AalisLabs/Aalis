@@ -4,7 +4,7 @@ import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 
 import type { HookContextMap } from '@aalis/api-hooks'; // 也是 declaration merging 的锚点（下方 HookContextMap 增强）
 import { defineService, type Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import type { Message } from '@aalis/schema-message';
+import { CONTROL_KINDS, type Message } from '@aalis/schema-message';
 
 /** 跨会话最近消息查询参数 */
 export interface RecentMessagesAcrossSessionsQuery {
@@ -70,8 +70,8 @@ export interface MemoryService {
   getHistory(sessionId: string, limit?: number): Promise<Message[]>;
   clearSession(sessionId: string): Promise<void>;
   /**
-   * 归档一段：把最早的 count 条活跃消息（顺序与 getHistory 相同：时间，同毫秒按写入序；inmemory 只按写入序，假定时间戳
-   * 随写入递增）标为归档，其中 keep 列出的位置（这一段里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。
+   * 归档一段：把最早的 count 条活跃消息（顺序与 getHistory 相同：时间，同毫秒按写入序）标为归档，其中 keep 列出的位置（这一段
+   * 里从 0 数的下标）不归档、原样留在活跃历史里；返回归档条数。
    * count 与 keep 按位置数，事件标记也占位置（与按条数读不同），即 getHistory(sessionId, Infinity) 里的位置。
    *
    * - count 与 keep 的元素都是非负整数（调用方保证），count 为 0 时什么都不归档；大于活跃条数时这一段就是全部活跃消息。
@@ -87,14 +87,15 @@ export interface MemoryService {
   // ── 为什么这些是可选、而 metadata 五方法是必填 ──
   //
   // 判据不是「三家后端有没有全实现」（它们对两组都全实现了），而是**消费方缺了它能不能
-  // 降级**：下面这七个与 metadata 段的 `listMetadataKeys` 共八个，守卫都是有真实降级动作的
+  // 降级**：下面这八个与 metadata 段的 `listMetadataKeys` 共九个，守卫都是有真实降级动作的
   // 活分支——`deleteMessagesByTimestamps` 缺失把 checkpoint 回滚记成一条 error 返回、
+  // `replaceMessageAt` 缺失时消息存档不把后补的内容补进已记下的那一条、
   // `getFullHistory` 缺失回落 `getHistory`、`countHistory` 缺失时 agent 读全部活跃历史再数、
   // `getRecentMessagesAcrossSessions` 缺失就不注入跨会话历史、`listMetadataKeys` 缺失时整体清理
   // 退回按 `listMetadata` 枚举键。而 metadata 五方法没有可用降级：无处存 = 功能坏，守卫只能抛，
   // 于是那些守卫全是死分支，留着只会教人照抄一套永远进不去的判断。
   //
-  // 所以「另八个也补齐必填」不是欠债而是**倒退**：那会删掉这些真实降级路径，
+  // 所以「另九个也补齐必填」不是欠债而是**倒退**：那会删掉这些真实降级路径，
   // 并把第三方后端的实现门槛一次抬满。要改这条判据，先说明每处降级各自该怎么办。
 
   /**
@@ -219,6 +220,17 @@ export interface MemoryService {
   /** 指定会话 content 含 oldText 的消息（含归档）里最近的 recentLimit 条，把 oldText 替换为 newText，返回受影响的条数 */
   updateMessageContent?(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
 
+  /**
+   * 把指定会话里这个时间戳的消息（含归档，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经消息存档写下的
+   * 各条时间戳各不相同，按它认得出是哪一条
+   */
+  replaceMessageAt?(
+    sessionId: string,
+    timestamp: number,
+    content: string,
+    metadata: Record<string, unknown>,
+  ): Promise<number>;
+
   /** 按时间戳批量删除指定会话的消息（用于回滚整轮对话），返回实际删除条数 */
   deleteMessagesByTimestamps?(sessionId: string, timestamps: number[]): Promise<number>;
 }
@@ -317,6 +329,42 @@ export function historyCleared(data: HookContextMap['memory:clear']): boolean {
   if (data.types && !data.types.includes('context')) return false;
   const history = data.results.filter(result => result.type === 'context');
   return history.length > 0 && history.every(result => result.success);
+}
+
+/**
+ * 会话里最近 n 条消息，按时间升序：读含归档的历史（getFullHistory），没有时读活跃历史（getHistory）。exhausted 为真时没有更早的了：
+ * 读回的条数按读法的口径数不到 n（getFullHistory 事件标记也占条数，getHistory 只数对话消息、夹在其间的标记一并带回）。n 是非负整数
+ * 或 Infinity（同带条数的读法）
+ */
+export async function readRecent(
+  memory: Pick<MemoryService, 'getHistory' | 'getFullHistory'>,
+  sessionId: string,
+  n: number,
+): Promise<{ messages: Message[]; exhausted: boolean }> {
+  if (memory.getFullHistory) {
+    const messages = await memory.getFullHistory(sessionId, n);
+    return { messages, exhausted: messages.length < n };
+  }
+  const messages = await memory.getHistory(sessionId, n);
+  return { messages, exhausted: messages.filter(m => !CONTROL_KINDS.includes(m.kind ?? '')).length < n };
+}
+
+/**
+ * 会话里时间戳早于 before 的最近 limit 条 keep 认的消息，按时间升序；before 不给时不截。经 {@link readRecent} 读：头一次读
+ * 2 × limit 条，截完、筛完不够 limit 条且没读完时，读的条数加倍再读。读聊天记录当上下文的一方（触发判定的窗口、识图的前文）按当前
+ * 这一条的 recordedAt 截：它一到就记进了聊天记录，判定与识别期间之后到的话也已在历史里。limit 是非负整数或 Infinity（同带条数的读法）
+ */
+export async function recentBefore<T extends Message>(
+  memory: Pick<MemoryService, 'getHistory' | 'getFullHistory'>,
+  sessionId: string,
+  { before, limit, keep }: { before?: number; limit: number; keep: (message: Message) => message is T },
+): Promise<T[]> {
+  if (limit === 0) return [];
+  for (let want = 2 * limit; ; want *= 2) {
+    const { messages, exhausted } = await readRecent(memory, sessionId, want);
+    const picked = messages.filter((m): m is T => (before === undefined || (m.timestamp ?? 0) < before) && keep(m));
+    if (picked.length >= limit || exhausted) return picked.slice(-limit);
+  }
 }
 
 // ----- 记忆变更事件契约 -----

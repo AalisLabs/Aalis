@@ -26,6 +26,8 @@ const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]
 /** 两帧的 GIF：按字节判为动图 */
 const ANIMATED_GIF = Buffer.from(gif(2));
 const PNG = Buffer.from('frame');
+/** 等这条消息的一轮：识别的进度只对它报 */
+const WAITED = { turn: { id: 'turn-1' } };
 
 /** 内存里的 tmp 与 data 两个根；进程替身写的文件也落在这里 */
 function memoryStorage() {
@@ -114,7 +116,7 @@ async function boot(
   const usages: LLMUsageEvent[] = [];
   const bound = app.bind({ events, media });
   bound.events.use.on('llm:usage', usage => void usages.push(usage));
-  /** 识别的进度（session:step）：各次上报的状态与给人看的那句 */
+  /** 识别的进度（session:step）：各次上报的状态与给人看的那句。进度由等这条消息的一轮要，见 WAITED */
   const steps: string[][] = [];
   bound.events.use.on('session:step', step => void steps.push([step.kind, step.status, (step.text as TextRef).source]));
   await app.plugin(host, {});
@@ -149,7 +151,7 @@ describe('识别与转写按消息所在的会话记账', () => {
       content: '',
       attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
     } as unknown as IncomingMessage;
-    await service.processMessage(message);
+    await service.processMessage(message, WAITED);
     expect(calls).toEqual(['ffprobe', 'ffmpeg', 'ffmpeg']);
     expect(usages.map(({ purpose, sessionId }) => ({ purpose, sessionId }))).toEqual([
       { purpose: '识图', sessionId: 'onebot:t:group:2' },
@@ -163,23 +165,29 @@ describe('识别与转写按消息所在的会话记账', () => {
 
   it('没有能看图也没有能听的模型：视频不用等识别，不报这一步', async () => {
     const { service, steps } = await boot(FRAMES, 'frames+asr', ['chat']);
-    await service.processMessage({
-      sessionId: 'onebot:t:group:4',
-      platform: 'onebot',
-      content: '',
-      attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
-    } as unknown as IncomingMessage);
+    await service.processMessage(
+      {
+        sessionId: 'onebot:t:group:4',
+        platform: 'onebot',
+        content: '',
+        attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
+      } as unknown as IncomingMessage,
+      WAITED,
+    );
     expect(steps).toEqual([]);
   });
 
   it('只看帧的视频抽不出帧：识别的进度结束时报成出错', async () => {
     const { service, steps } = await boot(0, 'frames-only');
-    await service.processMessage({
-      sessionId: 'onebot:t:group:3',
-      platform: 'onebot',
-      content: '',
-      attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
-    } as unknown as IncomingMessage);
+    await service.processMessage(
+      {
+        sessionId: 'onebot:t:group:3',
+        platform: 'onebot',
+        content: '',
+        attachments: [{ kind: 'video', data: 'data:video/mp4;base64,AAAAIGZ0eXBpc29t' }],
+      } as unknown as IncomingMessage,
+      WAITED,
+    );
     expect(steps).toEqual([
       ['media', 'start', '正在识别附件'],
       ['media', 'error', '有附件没识别出来'],

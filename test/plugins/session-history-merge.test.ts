@@ -587,7 +587,7 @@ describe('服务端归并的条目', () => {
       },
     ];
     const calls = mergeArchive(raw, context(), new Map()).filter(i => i.kind === 'tool-call');
-    expect(calls.map(i => i.itemId)).toEqual(['call-1', expect.stringMatching(/^\d+-\w+\/1$/), 'call-2']);
+    expect(calls.map(i => i.itemId)).toEqual(['call-1', '2/1', 'call-2']);
   });
 
   it('工具卡带按工具定义解析好的展示：两种存档格式都按工具名与参数解析，解析不出的不给', () => {

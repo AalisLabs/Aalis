@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
-// 终端的聊天区：一张条目表，每项是一段本地行（输入回显、指令回复与系统消息、附件说明、审批结算行），或会话协议的
-// 一个时间线条目。条目按 itemId 原地更新，新的接在后面；超过上限从最早的裁。本地行在追加时就排成行，时间线条目的行在重绘时由
-// 条目算出。
+// 终端的聊天区：一张条目表，每项是一段本地行（输入回显、指令回复与系统消息、附件说明、审批结算行），或会话协议的一个时间线
+// 条目。条目按 itemId 原地更新，新的接在后面，推送带 insertBefore 的排在那一条之前（同 WebUI 的时间线）；超过上限从最早的裁。
+// 本地行在追加时就排成行，时间线条目的行在重绘时由条目算出。
 // 段与行只由时间线条目算，与 WebUI 时间线同一份输入：相邻、turnId 相同的条目成一段；一段是还在跑的这一轮的最后一段时，末尾那一组
 // 不收。回合条目不画、不进表，只用来认这一轮还在不在跑：单独记，表裁头时还在跑的一轮不会因为回合条目被裁掉就当成收了尾。本地行
 // 不切段，按到达先后插在行与行之间，落在收起的一组内部时排到这一组之后
@@ -55,21 +55,26 @@ export class ChatLog {
   }
 
   /**
-   * 条目按 itemId 原地更新、新的接在后面；回合条目只记这一轮还在不在跑。交回它是不是刚有了字的回复（未读按它计，同一项的更新
-   * 不再计）
+   * 条目按 itemId 原地更新、新的接在后面，带 insertBefore 且那一条还在的排在它之前，replace 为真的不放（它在已裁掉的更早部分里）；
+   * 回合条目只记这一轮还在不在跑，不进表：insertBefore 指向它时接在后面，它在写下回合记录之前本来就在这一轮的最下面。交回它是不是
+   * 刚有了字的回复（未读按它计，同一项的更新不再计）
    */
-  upsert(item: TimelineItem): boolean {
+  upsert(item: TimelineItem, insertBefore?: string, replace?: boolean): boolean {
     if (item.kind === 'turn') {
       if (item.outcome === undefined) this.open.add(item.turnId);
       else this.open.delete(item.turnId);
       return false;
     }
     const entry = this.byId.get(item.itemId);
+    if (!entry && replace) return false;
     const fresh = isReply(item) && !(entry && isReply(entry.item));
     if (entry) entry.item = item;
     else {
       const added = { item };
-      this.entries.push(added);
+      const anchor = insertBefore === undefined ? undefined : this.byId.get(insertBefore);
+      const at = anchor ? this.entries.indexOf(anchor) : -1;
+      if (at < 0) this.entries.push(added);
+      else this.entries.splice(at, 0, added);
       this.byId.set(item.itemId, added);
       this.trim();
     }

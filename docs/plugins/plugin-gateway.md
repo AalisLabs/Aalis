@@ -16,9 +16,11 @@ export default definePlugin({
     hooks,
     logger,
     provide,
+    services,
     agent: optional(agent),
     sessionManager: optional(sessionManager),
     authority: optional(authority),
+    i18n: optional(i18n),
     platform: optional(platform),
   },
   apply(caps) { /* 见源码 */ },
@@ -45,6 +47,10 @@ export default definePlugin({
 | `inbound:dispatch` | `InboundPhaseData` | — | `agent.handleMessage(message)`；agent 缺失时回复「Agent 服务不可用」的提示；会话删除之前的一代放掉 |
 
 `inbound:command` 排在最前：指令意图确认的回复（发出者本人对确认提示的下一条消息）在这里命中后被吞掉，不进入后续相位，也就不会被当成输入插进 agent 在跑的一轮。
+
+同一个会话的入站过了 `inbound:command` 就排进这个会话的队（指令相位里可能等意图确认，不挡后到的），交给 agent 的先后就是过了指令相位的先后，与它们在聊天记录里的先后一致：交给 `arrive` 之前等前一条定了位置（记进了聊天记录；没记的，如本机会话的话与带来源的注入，到交给 agent 为止），进 `inbound:dispatch` 之前等排在它前面的都判完（被相位挡下、处理出错、按代号放掉，或调了 agent 的 `handleMessage`：agent 按调用的先后交进通道，不等它返回）。前一条在判定相位里等识别、等判定时，后到的照样记下、照样判，判完了也等它，它被挡下或交给 agent 之后才往下交，中间夹着被挡下的也一样，后到的不越过更前面还没判完的；判定要回时它先交给 agent，后到的排在它后面。别的会话不等。队按宿主记：网关重载时在途的旧处理与重载之后到的排在同一条队里。
+
+过了 `inbound:command`、进 `inbound:trigger` 之前，代号没变的把这条交给 agent 的 `arrive`、等它返回：群里（有聊天窗口的会话）不带来源的话在这里一到就记进聊天记录，记完才判要不要回，聊天记录因此按到的先后排；记下的时间戳写在消息的 `recordedAt` 上（schema-message），之后读聊天记录当判定上下文的相位按它截到这一条之前。被指令相位吞掉的不记；agent 不在时不记。
 
 `InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; agent: AgentService | undefined; chat?: ChatScope }`
 

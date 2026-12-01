@@ -23,7 +23,9 @@ interface IncomingMessage {
   sessionType?: string;                // 平台类型名：适配器在 PlatformAdapter.sessionTypes 里声明的类型之一，会话管理建档时按它记下聊天窗口；不带时平台声明了多方类型的按其中第一个、多方，只声明了一对一类型的按第一个，没声明的按 private、一对一
   selfId?: string;                     // 收到这条消息的机器人账号（平台给出时由适配器填，如 OneBot 的 self_id）
   source?: string;                     // 系统侧注入者标识；真人消息不设。带 source 即内部注入（不经触发策略、不过冷却、不过指令解析，不进长期记忆），各自成一轮、不与别的输入叠加
-  arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，用于日志关联与比同一个会话的两条入站谁先到，不落库、不进模型
+  arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，只用于日志关联，不落库、不进模型
+  recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读聊天记录当上下文的一方按它截到这一条之前，认出一轮的输入在历史里是哪一条的一方按它认，也是这条输入的位置（placeOf）；不落库、不进模型
+  handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写）；没一到就记的输入以它为位置（placeOf）；不落库、不进模型
   ownerApproved?: boolean;             // 注入方声明：文字建立时经 owner 过目过原文，带 source 的注入只有它过指令解析，见下文
   groupName?: string;
   groupId?: string;                    // 多方聊天窗口的 id（如 OneBot 的群号，频道为 `<guild>:<channel>`）
@@ -178,12 +180,14 @@ interface OutgoingMessage {
 
 ```ts
 'inbound:message':           [message: IncomingMessage]
-'inbound:message:archived':  [message: IncomingMessage]   // 已写入 memory
+'inbound:message:archived':  [data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message }]
 'outbound:message':          [message: OutgoingMessage]
 'outbound:delivered':        [message: OutgoingMessage]
 'outbound:stream':           [chunk: StreamChunkMessage]
 'session:step':              [step: SessionStepMessage]
 ```
+
+`inbound:message:archived` 是入站消息记成了最终的样子：存档的 `archiveIncoming` 记下新一条、补完或在它到的位置另记一到就记下的那一条时发，每条一次。一到就记下（`recordArrival`）时不发；之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。
 
 `session:step` 是会话里要等上一阵的一步处理的进度（识别附件、压缩上下文等），负载 `SessionStepMessage { sessionId, stepId, kind, status, text }`。做这一步的一方在真的开始时报 `start`，等这次派发完（`emit` 返回）再报一次 `done` 或 `error`，不等的话结束可能比开始先到某个订阅方；没开始的不报，报了 `start` 的要报结束，不报的话订阅方一直当它还在做。`stepId` 由报的一方生成，在这个会话里不与别的步重复，同一步的几次上报相同；`kind` 是这一步的种类，同一种处理用同一个名字；`text` 是给人看的一句（字符串，或按读者语言显示的文字对象），`start` 时写正在做什么，`done`、`error` 时写结果。任何插件都可以报；订阅方据此显示正在做什么（会话服务画成时间线上的一行，见 [plugin-session-server](../plugins/plugin-session-server.md)），没有订阅方时照常。
 
@@ -212,6 +216,9 @@ wasAddressed(message: Pick<IncomingMessage, 'source' | 'triggerType'>): boolean;
 AT_SELF_PATTERN: RegExp;
 extractMentions(text: string): string[];
 arrivalTag(message: Pick<IncomingMessage, 'arrival'>): string;
+placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOver'>): number | undefined;
+afterCut(m: Pick<Message, 'timestamp' | 'metadata'>, cut: number): boolean;
+settledBefore(messages: readonly Pick<Message, 'metadata'>[]): number;
 groupToolCalls(messages: readonly Pick<Message, 'role' | 'toolCalls' | 'toolCallId'>[]): MessageUnit[];
 
 interface MessageUnit {
@@ -220,7 +227,7 @@ interface MessageUnit {
 }
 ```
 
-`getSenderLabel`、`prefixSender`、`getMessageName` 用于在 LLM messages 里把发言者前缀化（群聊场景必要）。`stripSenderPrefix` 去掉归档文本里烘进的发送者前缀：只在 `content` 以 `[label]: ` 开头时去掉这一段，`label` 取存档记下的 `SenderLabel`，没有时原样返回，正文自己以 `[..]: ` 开头的不动；把归档文本重排给模型或界面看、身份另有标注的一方（向量记忆的召回片段、OneBot 的撤回摘录与引用反查）用它。`buildIncomingContent` 把入站消息拼成归档文本（转发的展开换回正文里占位的位置，再加发送者前缀、引用回复、附件描述），归档与触发判定共用同一份拼法；给了说话人（`speaker`）才加发送者前缀，不看平台，谁算说话人由调用方定（参考规则是 api-message-archive 的 `speakerOf`）；归档文本是给模型看的，发言人自己写的话、附件清单与转发另记在元数据里（见下文）。`forwardPlaceholder` 是正文里一段转发所在位置的占位，适配器写进 `content`；`withForwards` 把正文里的转发占位换成对应的展开，没有对应展开的占位原样留着。`outboundMediaMessage` 是发出的图片、音频、视频与文件归档进会话历史的写法：`kind` 为 `outbound-image` / `outbound-audio` / `outbound-video` / `outbound-file`，正文是附件引用占位符（如 `[音频: 描述 | ref:data:/audio/a.mp3]`；文件的描述位记文件名，如 `[文件: 主页.html | ref:workspace:/…]`）。出站的 `source` 是 `agent` 的是她发的，`role: 'assistant'`；其余是插件发的，`role: 'notice'`，进模型时是一条系统通知，不算她的发言。时间戳与 `metadata` 由调用方补上。`outboundMarkerMessage` 是不是她回复的出站文字（`source` 不是 `agent`，如指令的回复、宿主提示）归档进会话历史的写法：一条事件标记（`role: 'system'`、`kind: 'event-marker'`，不进模型的上下文），正文是 `content`，元数据记文字对象（登记的键 `Text`，有才记）；她的回复与空文字回 `undefined`，时间戳与出站的 `Source`、`TurnId`、`CallId` 由调用方补上（与 `outboundMediaMessage` 记的附件同一条规则，见 api-message-archive 的 `recordOutbound`）。不是她回复的出站文字的归档一律用它，会话服务回看历史才能还原成同样的通知。`oneSpeaker` 判一轮的各条输入是不是同一位物理发言者（平台与账号都相同）说的：会话语义的发言者（工具调用上下文的 `userId`、人设的说话人事实）只在这时有，api-authority 的 `originTurnOf` 与人设插件都用它。`wasAddressed` 判一条输入点没点名她：真人输入（不带 `source`）的触发类型为 `direct` 或 `immediate`，没有触发类型的（没经触发判定）按 `direct` 算，带来源的注入（定时任务、编排、各种通知）不算；agent 的焦点指引与排着开的一轮的说明、档案与关系子图的主发言者都按它判。`AT_SELF_PATTERN` 是适配器按机器人账号写下的对她的 @（`<at self …>…</at>`），读的一方只认这个结构化标记、不按文字猜；文法与读它的几处见[消息到 LLM 的处理流水线](../concepts/message-llm-pipeline.md)。`extractMentions` 按同一套文法取一段文字 @ 了哪些账号（`<at id="…">` 与 `<at self id="…">` 里的账号，按出现先后去重；@全体不是账号、不算，入站写作 `<at>all</at>`，她的回复里写作 `<at id="all">`）；存档从发言人自己写的话里抽，记成 `Mentions`。`arrivalTag` 是日志行里一条输入的到达序号（` #<序号>`，带前导空格，接在动作之后；没经网关进来的为空串），网关、触发、流控与 agent 的日志据此串起同一条输入，不记正文与昵称。`groupToolCalls` 是读历史的各方共用的工具调用组归组：从带工具调用的 assistant 往后找 `toolCallId` 对得上的结果，结果找齐、遇到下一次工具调用或对不上、重复的结果就停，其间别的消息挪到这组之后、保持各自先后，回挪过之后的次序；各方只比单位的形状，组外的工具结果是 `loose`。组的结果按调用之后逐毫秒记时间戳，按时间戳读历史的存储（MongoDB、SQLite）会把组写入期间归档的别的消息（插进来的输入、被触发判定或流控吞掉的影子归档、随后的回复）排进调用与结果之间，按相邻认组会把组拆开。agent 装载历史（`partial` 与 `loose` 不发给模型）、会话服务归并时间线、记忆摘要切单位与定切分点都用它。
+`getSenderLabel`、`prefixSender`、`getMessageName` 用于在 LLM messages 里把发言者前缀化（群聊场景必要）。`stripSenderPrefix` 去掉归档文本里烘进的发送者前缀：只在 `content` 以 `[label]: ` 开头时去掉这一段，`label` 取存档记下的 `SenderLabel`，没有时原样返回，正文自己以 `[..]: ` 开头的不动；把归档文本重排给模型或界面看、身份另有标注的一方（向量记忆的召回片段、OneBot 的撤回摘录与引用反查）用它。`buildIncomingContent` 把入站消息拼成归档文本（转发的展开换回正文里占位的位置，再加发送者前缀、引用回复、附件描述），归档与触发判定共用同一份拼法；给了说话人（`speaker`）才加发送者前缀，不看平台，谁算说话人由调用方定（参考规则是 api-message-archive 的 `speakerOf`）；归档文本是给模型看的，发言人自己写的话、附件清单与转发另记在元数据里（见下文）。`forwardPlaceholder` 是正文里一段转发所在位置的占位，适配器写进 `content`；`withForwards` 把正文里的转发占位换成对应的展开，没有对应展开的占位原样留着。`outboundMediaMessage` 是发出的图片、音频、视频与文件归档进会话历史的写法：`kind` 为 `outbound-image` / `outbound-audio` / `outbound-video` / `outbound-file`，正文是附件引用占位符（如 `[音频: 描述 | ref:data:/audio/a.mp3]`；文件的描述位记文件名，如 `[文件: 主页.html | ref:workspace:/…]`）。出站的 `source` 是 `agent` 的是她发的，`role: 'assistant'`；其余是插件发的，`role: 'notice'`，进模型时是一条系统通知，不算她的发言。时间戳与 `metadata` 由调用方补上。`outboundMarkerMessage` 是不是她回复的出站文字（`source` 不是 `agent`，如指令的回复、宿主提示）归档进会话历史的写法：一条事件标记（`role: 'system'`、`kind: 'event-marker'`，不进模型的上下文），正文是 `content`，元数据记文字对象（登记的键 `Text`，有才记）；她的回复与空文字回 `undefined`，时间戳与出站的 `Source`、`TurnId`、`CallId` 由调用方补上（与 `outboundMediaMessage` 记的附件同一条规则，见 api-message-archive 的 `recordOutbound`）。不是她回复的出站文字的归档一律用它，会话服务回看历史才能还原成同样的通知。`oneSpeaker` 判一轮的各条输入是不是同一位物理发言者（平台与账号都相同）说的：会话语义的发言者（工具调用上下文的 `userId`、人设的说话人事实）只在这时有，api-authority 的 `originTurnOf` 与人设插件都用它。`recordedStamps` 交回几条输入（`{ message, archived }`，同 api-agent 的 `TurnInput`）记在会话历史里的时间戳：归档交回的那一条的，与一到就记下的那一条的 `recordedAt`（补成最终的样子时写失败了、没有归档交回的那一条，历史里照样有它）；认出一轮的输入在历史里是哪几条的一方（交给模型时去重、连对话回滚、检索片段去重）共用它。`wasAddressed` 判一条输入点没点名她：真人输入（不带 `source`）的触发类型为 `direct` 或 `immediate`，没有触发类型的（没经触发判定）按 `direct` 算，带来源的注入（定时任务、编排、各种通知）不算；agent 的焦点指引与排着开的一轮的说明、档案与关系子图的主发言者都按它判。`AT_SELF_PATTERN` 是适配器按机器人账号写下的对她的 @（`<at self …>…</at>`），读的一方只认这个结构化标记、不按文字猜；文法与读它的几处见[消息到 LLM 的处理流水线](../concepts/message-llm-pipeline.md)。`extractMentions` 按同一套文法取一段文字 @ 了哪些账号（`<at id="…">` 与 `<at self id="…">` 里的账号，按出现先后去重；@全体不是账号、不算，入站写作 `<at>all</at>`，她的回复里写作 `<at id="all">`）；存档从发言人自己写的话里抽，记成 `Mentions`。`arrivalTag` 是日志行里一条输入的到达序号（` #<序号>`，带前导空格，接在动作之后；没经网关进来的为空串），网关、触发、流控、媒体与 agent 的日志据此串起同一条输入，不记正文与昵称。`placeOf` 是一条输入的位置：一到就记下的是记下的时间戳（`recordedAt`），别的是交进 agent 通道的时刻（`handedOver`）；网关同一个会话的入站按过了指令相位的先后记下、交给 agent，没一到就记的那条交进通道之后后到的话才记，位置的先后就是交给她的先后。一轮的截断点是它第一条输入的位置，agent 记在回合记录的 `from` 上。`afterCut` 判会话历史里一条是不是在截断点之后、可能还没交给她：一到就记下、还没补成最终样子的（元数据带 `Arrived`）且时间戳不早于截断点；一轮的第一条输入交出时，位置在它之前的都已判完，之后还带 `Arrived` 的可能还在判定、排着或插进这一轮，补成了最终样子的已判完（交给过她，或定了不交）、不在此列。读历史当一轮上文、扩窗的一方跳过这些（她的回复、工具组、通知不跳过）。`settledBefore` 是手里没有一轮输入的一方（压缩、工具里的召回）用的截断点：最后一条带 `from` 的回合记录的 `from`，没有时为负无穷；只读存下来的记录。`groupToolCalls` 是读历史的各方共用的工具调用组归组：从带工具调用的 assistant 往后找 `toolCallId` 对得上的结果，结果找齐、遇到下一次工具调用或对不上、重复的结果就停，其间别的消息挪到这组之后、保持各自先后，回挪过之后的次序；各方只比单位的形状，组外的工具结果是 `loose`。组的结果在调用之后由存档的时钟逐条错开时间戳，按时间戳读历史的存储会把组写入期间归档的别的消息（插进来的输入、被触发判定或流控吞掉的影子归档、随后的回复）排进调用与结果之间，按相邻认组会把组拆开。agent 装载历史（`partial` 与 `loose` 不发给模型）、会话服务归并时间线、记忆摘要切单位与定切分点都用它。
 
 ## 存档元数据的键
 
@@ -229,7 +236,7 @@ interface MessageUnit {
 | 常量 | 键 | 谁写、写在哪 | 形状 | 谁读 |
 |---|---|---|---|---|
 | `VisibleContent` | `visibleContent` | agent：落库的回复是结构化输出的信封时，写解码后的可见正文 | 字符串，只在与 `content` 不同时写 | 检索、摘要等按语义读历史的一方，读不到退回 `content` |
-| `SpokenContent` | `spokenContent` | 存档：提问里发言人自己写的话（入站消息的 `content`；合并转发的展开不在里面，只有它的占位） | 字符串，可以是空串；只在与归档文本不同时写 | 会话服务给出提问条目的正文；用户档案核对原话 |
+| `SpokenContent` | `spokenContent` | 存档：提问里发言人自己写的话（入站消息的 `content`；合并转发的展开不在里面，只有它的占位） | 字符串，可以是空串；在与归档文本不同时写 | 会话服务给出提问条目的正文；用户档案核对原话 |
 | `Attachments` | `attachments` | 存档：提问带的附件 | `ArchivedAttachment[]`，按入站顺序；没有附件时不写 | 会话服务把文件还原成卡片、图片等按地址显示 |
 | `Forwards` | `forwards` | 存档：提问随附的转发（入站消息 `forwards` 的 id 与事实，不存展开），有才写 | `ArchivedForward[]` | 会话服务把转发画成单独的块，提问的文字里去掉它们的占位 |
 | `SenderLabel` | `senderLabel` | 存档：归档文本发送者前缀里的标签（`getSenderLabel` 的写法），只在加了前缀时写 | 字符串 | 把归档文本重排给模型或界面看的一方按它用 `stripSenderPrefix` 去掉这一层：向量记忆的召回片段、OneBot 的撤回摘录与引用反查；没有这个键的不去 |
@@ -240,10 +247,11 @@ interface MessageUnit {
 | `Source` | `source` | 存档写入站消息的 `source`（内部注入的来源，真人发言没有）；出站消息记进历史的各条（文字的事件标记与发出的附件）写出站的 `source`（如指令回复的 `command`）；插件自己写的其余记录（投递失败）写插件的名字 | 字符串 | 会话服务标出提问是不是内部注入的、认出指令的回复，插件发的附件按它定通知的种类 |
 | `HostNoticeKind` | `hostNoticeKind` | 存档：宿主通知的子类（`hostNotice.kind`） | 字符串 | 会话服务给出通知条目的种类 |
 | `HostNoticeId`、`HostNoticeFacts` | `hostNoticeId`、`hostNoticeFacts` | 存档：宿主通知的 `id` 与给界面的事实（`hostNotice.id`、`hostNotice.facts`），有才写 | 字符串；扁平的键值（值是字符串或数） | 会话服务给出通知条目的 `noticeId` 与 `facts` |
-| `TurnId` | `turnId` | 存档按 agent 归档时交来的回合写在进了一轮的输入上；agent 写在这一轮落库的回复、工具结果与停下标记（`TurnStopped`）上；平台适配器写在一轮回复的投递失败记录上；出站记进历史的各条由存档按出站消息的 `turnId` 记下（有才记） | 字符串 | 会话服务把存档归回回合、标出哪一轮的回复没发出；连对话回滚据此只删这一轮的消息 |
-| `TurnEntry` | `turnEntry` | 存档与 `TurnId` 一起写在进了一轮的输入上 | `'opened'`（开轮的）或 `'joined'`（插进在跑的一轮的） | 会话服务给出输入怎么进的这一轮 |
-| `TriggerType` | `triggerType` | 存档：入站消息的触发类型（`IncomingMessage.triggerType`），有才写 | 字符串 | 事后审计：区分真人消息与系统注入、看出触发判定放行它的理由（放行之后仍可能被流控吞掉，进没进一轮看 `TurnId`） |
-| `TurnRecord` | `turnRecord` | agent 写在这一轮最后落库的那条回复上；没有落库回复的一轮（静默、中止、出错）另落一条只带 `TurnId` 与它的事件标记（`role: 'system'`、`kind: 'event-marker'`、正文为空，不进模型、不进摘要） | `TurnRecord`：`{ outcome: 'replied' \| 'silent' \| 'aborted' \| 'error'; source?: string }`，`source` 是这一轮的来源（输入的 `source`，真人消息开的没有） | 会话服务在历史里还原这一轮的结局与来源；连对话回滚随这一轮删 |
+| `TurnId` | `turnId` | 存档按 agent 归档时交来的回合写在进了一轮的输入上（群里一到就记过的输入不写）；agent 写在这一轮落库的回复、工具结果与停下标记（`TurnStopped`）上；平台适配器写在一轮回复的投递失败记录上；出站记进历史的各条由存档按出站消息的 `turnId` 记下（有才记） | 字符串 | 会话服务把存档归回回合、标出哪一轮的回复没发出；连对话回滚据此认这一轮的消息（输入另按这一轮收下的各条的时间戳认） |
+| `TurnEntry` | `turnEntry` | 存档与 `TurnId` 一起写在进了一轮的输入上（群里一到就记过的输入不写） | `'opened'`（开轮的）或 `'joined'`（插进在跑的一轮的） | 会话服务给出输入怎么进的这一轮 |
+| `TriggerType` | `triggerType` | 存档：入站消息的触发类型（`IncomingMessage.triggerType`），有才写 | 字符串 | 事后审计：区分真人消息与系统注入、看出触发判定放行它的理由（放行之后仍可能被流控吞掉；进没进一轮，带 `TurnId` 的看得出，群里一到就记的话不记回合，存档里看不出） |
+| `TurnRecord` | `turnRecord` | agent 写在这一轮最后落库的那条回复上；没有落库回复的一轮（静默、中止、出错）另落一条只带 `TurnId` 与它的事件标记（`role: 'system'`、`kind: 'event-marker'`、正文为空，不进模型、不进摘要） | `TurnRecord`：`{ outcome: 'replied' \| 'silent' \| 'aborted' \| 'error'; source?: string; from: number }`，`source` 是这一轮的来源（输入的 `source`，真人消息开的没有），`from` 是这一轮的截断点（第一条输入的位置，`placeOf`） | 会话服务在历史里还原这一轮的结局与来源；会话摘要的压缩按最后一条的 `from` 定切分点（`settledBefore`）；连对话回滚随这一轮删 |
+| `Arrived` | `arrived` | 存档：群里一到就记下、还没判完的入站（`recordArrival` 写；交给 `archiveIncoming` 补成最终的样子、在它到的位置另记时不写） | `true` | 它在历史里的位置是到的时候：读历史的一方据此与截断点比（`afterCut`），截断点之后带着它的可能还没交给她 |
 | `CallId` | `callId` | agent 写在工具结果上；平台适配器写在经工具发出的消息的投递失败记录上；出站记进历史的各条由存档按出站消息的 `callId` 记下（有才记） | 字符串，即 `ToolCallContext.callId` | 会话服务把历史里的工具卡对回实时推送 |
 | `ModelInfo` | `modelInfo` | agent 写在这一轮最后的回复上 | 同 `OutgoingMessage.modelInfo` | 会话服务标在回复条目上 |
 | `SentRef`、`SentName` | `ref`、`name` | 存档记发出的附件时（`outboundMediaMessage` 记的那条，见 api-message-archive 的 `recordOutbound`）：原样的地址与文件名 | 字符串 | 会话服务还原发出的附件：占位符里的地址遇到「]」会截断、描述位的「]」「\|」换成了全角，优先取这两个键 |

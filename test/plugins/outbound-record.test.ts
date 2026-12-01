@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 interface SetupOptions {
-  /** 记忆后端：缺省用内存记忆（有 updateMessageContent） */
+  /** 记忆后端：缺省用内存记忆（有 replaceMessageAt） */
   memory?: MemoryService;
   /** 会话表：给了才登记会话管理 */
   sessions?: Array<Record<string, unknown>>;
@@ -203,7 +203,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     await vi.waitFor(async () => expect(await history(ROOM)).toHaveLength(1));
     const [first] = await history(ROOM);
     expect(first.content).toBe(`[图片 | ref:${url}]`);
-    expect(described).toEqual([url]);
+    await vi.waitFor(() => expect(described).toEqual([url]));
 
     description.resolve('一只橘猫');
     await vi.waitFor(async () => expect((await history(ROOM))[0].content).toBe(`[图片: 一只橘猫 | ref:${url}]`));
@@ -272,7 +272,33 @@ describe('IM 房间的出站在送达之后记进历史', () => {
     expect((await history(ROOM)).map(m => m.content)).toEqual([`[${tag} | ref:${url}]`]);
   });
 
-  it('记忆后端没有 updateMessageContent：她发的网址图片照记，不识图，也不记 warn', async () => {
+  it('同一网址的图发了两次、先发的那张先识别完：各自的描述补进各自那一条（按时间戳认）', async () => {
+    const pending: Array<(desc: string) => void> = [];
+    const { host, history } = await setup({
+      describe: () => new Promise<string>(resolve => void pending.push(resolve)),
+    });
+    for (let i = 0; i < 2; i++) {
+      await host.events.use.emit('outbound:message', {
+        sessionId: ROOM,
+        platform: 'onebot',
+        content: '',
+        source: 'agent',
+        attachments: [{ kind: 'image', data: 'https://example.invalid/same.png' }],
+      });
+    }
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[0]('第一张');
+    await vi.waitFor(async () => expect((await history(ROOM)).some(m => m.content?.includes('第一张'))).toBe(true));
+    pending[1]('第二张');
+    await vi.waitFor(async () =>
+      expect((await history(ROOM)).map(m => m.content)).toEqual([
+        expect.stringContaining('第一张'),
+        expect.stringContaining('第二张'),
+      ]),
+    );
+  });
+
+  it('记忆后端没有 replaceMessageAt：她发的网址图片照记，不识图，也不记 warn', async () => {
     const saved: Message[] = [];
     const plain = {
       saveMessage: async (_sessionId: string, message: Message) => {

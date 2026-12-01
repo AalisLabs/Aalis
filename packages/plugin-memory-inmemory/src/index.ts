@@ -26,8 +26,8 @@ interface Entry {
 
 class InMemoryFallbackService implements MemoryService {
   /**
-   * 每个会话一个按写入序的数组：留下的原文早于之后归档的消息，活跃与归档分两个数组就只能表达「归档的都在前面」，
-   * 完整历史的次序会错。getHistory、getFullHistory 与 archiveSpan 数位置都按写入序，假定时间戳随写入递增
+   * 每个会话一个按时间排（同毫秒按写入序）的数组：留下的原文早于之后归档的消息，活跃与归档分两个数组就只能表达「归档的都在
+   * 前面」，完整历史的次序会错。写入按时间戳插到位置上，getHistory、getFullHistory 与 archiveSpan 数位置都按这个次序
    */
   private sessions = new Map<string, Entry[]>();
   /** namespace → key → { data, updatedAt }。带上写入时间，与另两家后端的返回结构对齐。 */
@@ -46,7 +46,11 @@ class InMemoryFallbackService implements MemoryService {
       history = [];
       this.sessions.set(sessionId, history);
     }
-    history.push({
+    const timestamp = message.timestamp ?? Date.now();
+    // 插在最后一条不晚于它的之后：同毫秒的按写入序
+    let at = history.length;
+    while (at > 0 && (history[at - 1].message.timestamp ?? 0) > timestamp) at--;
+    history.splice(at, 0, {
       archived: false,
       message: {
         role: message.role,
@@ -56,14 +60,14 @@ class InMemoryFallbackService implements MemoryService {
         name: message.name,
         kind: message.kind,
         reasoningContent: message.reasoningContent,
-        timestamp: message.timestamp ?? Date.now(),
+        timestamp,
         metadata: message.metadata,
         segments: message.segments,
       },
     });
   }
 
-  /** 这个会话的活跃（未归档）条目，按写入序 */
+  /** 这个会话的活跃（未归档）条目，按时间（同毫秒按写入序） */
   private active(sessionId: string): Entry[] {
     return (this.sessions.get(sessionId) ?? []).filter(e => !e.archived);
   }
@@ -236,6 +240,21 @@ class InMemoryFallbackService implements MemoryService {
         entries[i].message = { ...entries[i].message, content: content.replaceAll(oldText, newText) };
         count++;
       }
+    }
+    return count;
+  }
+
+  async replaceMessageAt(
+    sessionId: string,
+    timestamp: number,
+    content: string,
+    metadata: Record<string, unknown>,
+  ): Promise<number> {
+    let count = 0;
+    for (const entry of this.sessions.get(sessionId) ?? []) {
+      if (entry.message.timestamp !== timestamp) continue;
+      entry.message = { ...entry.message, content, metadata };
+      count++;
     }
     return count;
   }

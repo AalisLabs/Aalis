@@ -7,7 +7,6 @@ import {
   formatTimeLabel,
   historyStart,
   INPUT_CONVENTIONS,
-  isSameMessage,
   readHistory,
 } from '../../packages/plugin-agent/src/helpers.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -154,26 +153,6 @@ describe('readHistory', () => {
     };
 
     expect(await readHistory(memory, 's', 20)).toEqual({ count: 3, messages: users(4) });
-  });
-});
-
-describe('isSameMessage', () => {
-  it('role + timestamp + name + content 全等则为同一消息', () => {
-    const a: Message = { role: 'user', content: 'hi', timestamp: 1000, name: 'alice' };
-    const b: Message = { role: 'user', content: 'hi', timestamp: 1000, name: 'alice' };
-    expect(isSameMessage(a, b)).toBe(true);
-  });
-
-  it('content 不同则不同', () => {
-    const a: Message = { role: 'user', content: 'hi', timestamp: 1000 };
-    const b: Message = { role: 'user', content: 'hello', timestamp: 1000 };
-    expect(isSameMessage(a, b)).toBe(false);
-  });
-
-  it('timestamp 不同则不同', () => {
-    const a: Message = { role: 'user', content: 'hi', timestamp: 1000 };
-    const b: Message = { role: 'user', content: 'hi', timestamp: 1001 };
-    expect(isSameMessage(a, b)).toBe(false);
   });
 });
 

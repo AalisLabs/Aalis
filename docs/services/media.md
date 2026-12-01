@@ -26,7 +26,7 @@ export interface MediaService {
   transcribe(attachment: MessageAttachment, opts?: TranscribeOptions): Promise<string | undefined>;
 
   // ----- 一站式：处理整条入站消息（输入阶段的中间件与触发插件用）-----
-  processMessage(msg: IncomingMessage): Promise<MediaProcessReport>;             // 把每条附件描述写进 msg._attachmentDescriptions；同一消息对象只处理一次
+  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>; // 把每条附件描述写进 msg._attachmentDescriptions；同一条消息（同一个对象与它的展开拷贝）只处理一次，结果写回传进来的对象；options.turn：等它的一轮，这一轮要等的识别报成这一轮里的一步；出错时拒绝，告警由提供者记一条
 
   // ----- 单图/单视频主动识别 + 描述缓存 -----
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>; // 带 30 天缓存；识别出错时抛出
@@ -76,7 +76,7 @@ export interface MediaProcessor {
 
 ### 事件（declaration merging）
 
-`'media:processed': [{ sessionId, report }]`。一条入站消息的所有附件处理完毕后发出，无论成功还是失败都会发，供 webui、archive、调试等消费。
+`'media:processed': [{ sessionId, report }]`。`processMessage` 处理完一条入站消息的所有附件时发出（每条消息一次，同一个对象与它的展开拷贝算一条；不论这条交没交给 agent），无论成功还是失败都会发，供 webui、archive、调试等消费。
 
 ### 会话媒体的目录约定
 
@@ -167,13 +167,13 @@ interface LocalFileDeps {
 
 | 包 | 调用 | 说明 |
 | --- | --- | --- |
-| `plugin-media`（自身挂在输入阶段的中间件） | `svc.processMessage(msg)` | 经 `buildInputMiddleware` 挂到 `agent:input:before` |
-| `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前提前识别（有等待上限）；之后输入阶段的中间件与归档不再识别第二遍 |
+| `plugin-media`（自身挂在输入阶段的中间件） | `svc.processMessage(msg)` | 经 `buildInputMiddleware` 挂到 `agent:input:before`；只在带语音、视频，或看图方式设成转文字（`vision.delivery` 为 `describe`）时等它落定，别的图不在这里等 |
+| `plugin-trigger-laya`（私有）判定前等附件识别 | 先看 `media.present`，再 `media.use.processMessage(msg)` | 模型判定前等识别落定，命中存档一到就开始的那一次（没一到就记的由它开始）；之后输入阶段的中间件与归档不再识别第二遍 |
 | `plugin-file-reader` | `media.use.describeImage(uri)` | 识别 DOCX 内嵌图；先取 `media.present ? media.use : undefined`，再判 `if (!mediaService?.describeImage) return ''` |
 | `plugin-image-sender` | `media.use.describeImage(url, { detailLevel: 'casual' })` | 给候选图打描述以挑图 |
 | `plugin-adapter-onebot` | `media.use.lookupDescription(url)` | 只复用缓存、不触发识别 |
-| `plugin-message-archive` | `media.present` → `media.use` | 归档入站时取描述（消息尚无 `_attachmentDescriptions` 时才识别）；她发出的网址图片与视频记进历史之后，在后台调 `describeImage` / `describeVideo` 补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
-| `plugin-agent` | `media.present` | 探测 media 是否在场：在场时当轮图片原样透传，缺席时自行兜底翻译 |
+| `plugin-message-archive` | `media.present` → `media.use` | 一到就记下一条入站之后开始识别它的附件（不等）；归档入站时对同一条消息（同一个对象或它的展开拷贝）调 `processMessage`（命中一到就开始的那一次，没开始的从这里开始），不等它，落定之后补上描述；她发出的网址图片与视频记进历史之后，在后台调 `describeImage` / `describeVideo` 补描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）；`uses optional:['media']` |
+| `plugin-agent` | `media.present` → `media.use.processMessage(msg, options?)` | 探测 media 是否在场：在场时当轮图片原样透传，缺席时自行兜底翻译；这一轮的主模型不能看图时，归档输入之前等开轮这一批带的图识别落定；插进这一轮的只取识别已落定的（逐条处理完时对带图的调一次、记下落定），不在插入点等。开轮、插入点与等描述时带 `options.turn`（这一轮的回合 id 与主模型能不能看图），这一轮要等的识别由 media 报成这一轮里的一步 |
 
 ---
 
@@ -370,8 +370,9 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 - **audio.prefer 下拉是 live mutate 的**：`media` 经 asr 与 llm 选择层的 `watch` 在它们的提供者可能变了时动态刷新 `configSchema.audio.fields.prefer.options`。新装 asr 或 audio-LLM 后，选项会自动出现。这意味着 `configSchema` 对象在运行时被改写，前端配置页读的是这个 live 对象。
 - **空音频描述不等于「非语音」**：模型的空响应统一标为 `[音频] 识别失败（…详见日志）`，为什么空看日志里的结束原因（`finish=`）与输出用量。不要据此判断「这段音频没人声」。
 - **输出上限只防失控**：LLM processor 的识图（`vision.maxTokens`）与转写（`audio.maxTokens`，思考与正文共用）默认都是 2048，明显高于提示词要的长度，提示词里的字数要求是软的。模型在上限处停下（模型插件报的结束原因 `finishReason` 是 `length`）时，描述与转写末尾带「（已在长度上限处截断）」，不重试、不按字数再截，写进正文与描述缓存的都是带标记的这一句。标记目前按原文语言，与识图提示词一致。
-- **图片是「识别模型 + 两个正交开关」**：`vision.prefer` 是识别模型；`vision.recognizeOnArrival`（默认开）决定图片到达是否立即识别落描述——描述进档案与向量库、可被召回，被吞掉的消息也留记忆；关掉则档案只留指针 `[图片 | ref:…]`，主模型需要时经 `analyze_image` 按需看，代价是图片内容不可被检索召回。`vision.delivery` 决定主模型需要看图（当轮附件、`analyze_image`）时怎么给：`auto`（默认）按 agent 交来的 `acceptsImages`（`agent:llm:before` 与工具上下文的，agent 按这一轮的模型在模型服务登记的能力填）——能看图则直通原图，不能看则由识别模型转文字，media 自己不查模型能力。端点没报告视觉能力的模型（如经中转站接入的）要直接看图，在模型服务的「单模型能力覆盖」（`modelCapabilities`）里给它写上 `vision`。也可显式钉死 `passthrough`/`describe`：钉死 `passthrough` 时当轮附件照样交给不能看图的模型，`analyze_image` 在不能看图的会话里仍走识别模型（结果里的图交不到模型）。`audio.mode='passthrough'` 仍是音频直通：不转写，保留原始 attachment 让主模型直接接收（需主模型 audio 能力）。
+- **图片是「识别模型 + 两个正交开关」**：`vision.prefer` 是识别模型；`vision.recognizeOnArrival`（默认开）决定图片到达是否立即识别落描述——描述进档案与向量库、可被召回，被吞掉的消息也留记忆；关掉则档案只留指针 `[图片 | ref:…]`，主模型需要时经 `analyze_image` 按需看，代价是图片内容不可被检索召回。`vision.delivery` 决定主模型需要看图（当轮附件、`analyze_image`）时怎么给：`auto`（默认）按 agent 交来的 `acceptsImages`（`agent:llm:before` 与工具上下文的，agent 按这一轮的模型在模型服务登记的能力填）——能看图则直通原图，不能看则由识别模型转文字，media 自己不查模型能力。端点没报告视觉能力的模型（如经中转站接入的）要直接看图，在模型服务的「单模型能力覆盖」（`modelCapabilities`）里给它写上 `vision`。也可显式钉死 `passthrough`/`describe`：钉死 `passthrough` 时当轮附件照样交给不能看图的模型，`analyze_image` 在不能看图的会话里仍走识别模型（结果里的图交不到模型）。当轮附件里的图等不等描述：主模型能看图、交付形态是直通时不等，原图交给主模型，描述落定后由存档补进聊天记录；主模型不能看图（agent 在归档输入之前等）或钉死 `describe`（输入阶段的中间件等）时等描述写进正文再交给她。语音、视频由输入阶段的中间件等。`audio.mode='passthrough'` 仍是音频直通：不转写，保留原始 attachment 让主模型直接接收（需主模型 audio 能力）。
 - **没有能看图的模型时图照样存下**：到达识别找不到能描述图片的识图处理器时，每张图只落盘写成不带描述的引用，这条消息另加一行 `[附了 N 张图，当前无法查看]`，不留空气泡、原图不丢；识别失败或返回空串的，引用照留、描述写「获取或识别失败，内容未知」。plugin-media 同时向 doctor 报 `service/media.vision` 警告。
+- **一条消息的识别有上限**：`processMessage` 那一次从开始处理算，图、语音、视频一共至多 `recognitionTimeoutMs`（默认 60 秒），到时还在识别的停下、还没轮到的不再开始，都按识别失败写同一句描述，不在后台接着识别；等这条消息识别的（判定、归档、开轮）不会等得更久。`analyze_image` 不受它管。
 - **describe 交付不向主模型交图**：识别是识别模型的职责，结果已作为文字拼进消息正文，出口会把这一轮各条 user 消息的 `images` 清空。再把原图递一份给主模型等于同一张图识别两遍——实测一张 57KB 的图额外多花约 1,090 token、4.7 秒预填充。`analyze_image` 在这条交付下返回文字描述。
 - **passthrough 交付的动图一律抽帧**：出口（`agent:llm:before` 中间件）把动图抽帧为多张静图（帧数上限 `animatedImage.maxFrames`）再交给主模型——主流视觉 API 对原始 GIF 只读首帧或拒收，抽帧是让"动"被看见的唯一通用形态。是不是动图按来源的字节判：视频容器，或多帧的 GIF、APNG、动态 WebP；单帧 GIF 按静图。网址来源的先下载下来判；静图按读到的字节转成 data URL 交出，类型取判定结果，读不到字节的照原样规范化。变换作用于这一轮各条带图的 user 消息（agent 只给这一轮的输入挂图，历史消息不带图），每条消息只处理一次（成败皆不重来），dryRun 估算轮跳过。`analyze_image` 在这条交付下把图随工具结果交出（`ToolExecutionResult.images`，同一出口规范化与抽帧），不经识别模型。
 - **直通必须过形态规范化**：适配器给 `attachment.data` 的是落盘的存储地址（`data:/images/…`），而 provider 只认 data URI / http / `file://` / 绝对路径。存储地址原样交出会被当作 base64 送出去，触发 `illegal base64 data at input byte N`（整轮请求 400）。出口统一物化成 data URL，已是合法形态的逐字节原样；交不出合法形态的那一张丢弃并告警。

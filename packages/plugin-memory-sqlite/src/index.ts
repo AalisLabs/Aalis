@@ -450,6 +450,16 @@ export class SQLiteMemoryService implements MemoryService {
     return count;
   }
 
+  async replaceMessageAt(
+    sessionId: string,
+    timestamp: number,
+    content: string,
+    metadata: Record<string, unknown>,
+  ): Promise<number> {
+    const stmt = this.db.prepare('UPDATE messages SET content = ?, metadata = ? WHERE sessionId = ? AND timestamp = ?');
+    return Number(stmt.run(content, JSON.stringify(metadata), sessionId, timestamp).changes);
+  }
+
   async deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number> {
     if (timestamps.length === 0) return 0;
     // 单条语句的绑定参数有上限（Node 自带的 SQLite 为 32766），分批处理

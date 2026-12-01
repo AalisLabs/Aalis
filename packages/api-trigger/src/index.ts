@@ -6,7 +6,7 @@
 // inbound:trigger 相位挂中间件。服务胜者（偏好 > 优先级 > 位次）即生效者，二选一：
 // 其余触发插件对每条消息直接放行，什么都不做。一个都不在时这个相位不做判定，消息照常往下走。
 //
-// 本包另含触发插件共用的函数：生效者判断、禁言关键词、名字表与点名识别、放行收尾与吞掉时的影子归档。
+// 本包另含触发插件共用的函数：生效者判断、禁言关键词、名字表与点名识别、放行收尾与吞掉时的影子归档、判定日志里图的样子。
 // 模块状态只有 isActiveTrigger 按每次入站记下的胜者（进程内全部副本共用一张表）；createBotNames
 // 返回的名字表各自记着告警过的故障，归调用方的激活所有。日志前缀由调用方传入。
 //
@@ -17,7 +17,12 @@ import type { MessageArchiveService } from '@aalis/api-message-archive';
 import type { PersonaService } from '@aalis/api-persona';
 import { defineService, type Logger, type ServiceSelection } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
-import { AT_SELF_PATTERN, type IncomingMessage, WellKnownNoticeTypes } from '@aalis/schema-message';
+import {
+  AT_SELF_PATTERN,
+  type IncomingMessage,
+  parseAttachmentRefs,
+  WellKnownNoticeTypes,
+} from '@aalis/schema-message';
 
 /**
  * 触发插件在 trigger 服务里的实例。服务只用来选出生效者：消费方拿选中那一条的 id 与自己的实例 id 比，
@@ -151,7 +156,10 @@ export function markTriggered(message: IncomingMessage, addressed: boolean): voi
   message.triggerType = addressed ? 'immediate' : 'interval';
 }
 
-/** 吞掉前把消息影子归档（与 flow-control 吞掉时的归档对齐）。message-archive 缺席时跳过，归档失败记 warn，不抛错 */
+/**
+ * 吞掉前把消息影子归档（与 flow-control 吞掉时的归档对齐）。不等附件识别：存档记下这时的样子就兑现，识别落定之后由它补上描述。
+ * message-archive 缺席时跳过，归档失败记 warn，不抛错
+ */
 export async function archiveSwallowed(
   message: IncomingMessage,
   archive: Pick<ServiceSelection<MessageArchiveService>, 'present' | 'use'>,
@@ -164,4 +172,30 @@ export async function archiveSwallowed(
   } catch (err) {
     logger.warn(`${tag} shadow 归档失败: ${err}`);
   }
+}
+
+// ----- 判定日志 -----
+
+/**
+ * 这句带的图此刻是否都只有图片引用、没有内容描述：描述位为空（识别执行完毕但没有描述，如没有可用的识别模型），或只有不带描述的
+ * 附件引用 `[图片 | ref:…]`（媒体服务关了图片到达即识别时写的）。识别失败的占位不算。多张图时每张都只有引用才算。附件描述还没
+ * 写回（识别还没落定、出错或媒体服务不在）或没有图片附件时为 undefined
+ */
+export function imagesPointerOnly(message: IncomingMessage): boolean | undefined {
+  const descs = message._attachmentDescriptions;
+  if (!descs) return undefined;
+  const images = (message.attachments ?? []).flatMap((a, i) => (a.kind === 'image' ? [descs[i]] : []));
+  if (images.length === 0) return undefined;
+  return images.every(d => {
+    if (!d?.trim()) return true;
+    const refs = parseAttachmentRefs(d);
+    return refs.length > 0 && refs.every(r => !r.desc);
+  });
+}
+
+/** 判定行里这句的图当时的样子（` | 图=有描述|只有引用|没有描述`，口径见 imagesPointerOnly）；不带图的为空串 */
+export function imageNote(message: IncomingMessage): string {
+  if (!message.attachments?.some(a => a.kind === 'image')) return '';
+  const pointerOnly = imagesPointerOnly(message);
+  return ` | 图=${pointerOnly === undefined ? '没有描述' : pointerOnly ? '只有引用' : '有描述'}`;
 }

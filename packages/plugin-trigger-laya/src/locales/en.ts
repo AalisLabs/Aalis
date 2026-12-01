@@ -16,9 +16,6 @@ export default defineLocale<Source>()({
     "A message that contains any of these names anywhere counts as addressing her; the active persona's name and nicknames count too. Matching is by substring: a very short name (such as a single character) also matches unrelated messages that happen to contain it.",
   muteKeywordsLabel: 'Mute keywords (comma- or newline-separated)',
   muteTimeSecondsLabel: 'Mute duration on keyword match (seconds)',
-  mediaWaitMsLabel: 'Attachment recognition wait limit (ms)',
-  mediaWaitMsDescription:
-    'Messages with images or other attachments wait for recognition to write their descriptions before going to the model; on timeout judging goes ahead and recognition continues in the background.',
   endpointLabel: 'Sidecar address',
   sidecarDirLabel: 'Sidecar directory',
   sidecarDirDescription:

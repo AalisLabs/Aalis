@@ -16,8 +16,6 @@ const SOURCE = {
     '消息正文里出现其中任一个名字就算点名，在用的人设的名字与昵称也算。按子串匹配：名字太短（如单个字）时，正好含有它的别的话也会被当成点名。',
   muteKeywordsLabel: '禁言关键词（逗号或换行分隔）',
   muteTimeSecondsLabel: '禁言关键词命中时长（秒）',
-  mediaWaitMsLabel: '附件识别等待上限（毫秒）',
-  mediaWaitMsDescription: '带图片等附件的消息先等识别写好描述再交给模型；超时照常判定，识别在后台继续。',
   endpointLabel: '侧车地址',
   sidecarDirLabel: '侧车目录',
   sidecarDirDescription:

@@ -13,7 +13,7 @@ import type { SessionInfo } from '@aalis/api-session-manager';
 import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { ServiceSelection } from '@aalis/core';
-import type { MessageAttachment } from '@aalis/schema-message';
+import type { Message, MessageAttachment } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { failure, type MethodHandlers } from './connection.js';
 import { t } from './texts.js';
@@ -51,6 +51,8 @@ interface TurnControlDeps {
   requireSession(id: string): SessionInfo;
   /** 请 agent 重发某会话的用量 */
   requestUsage(sessionId: string, platform: string): void;
+  /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
+  ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined;
 }
 
 export function createTurnControl(deps: TurnControlDeps) {
@@ -103,11 +105,15 @@ export function createTurnControl(deps: TurnControlDeps) {
       deps.requestUsage(sessionId, conn.peer.identity.platform);
       return {};
     },
-    'turn/rewind': ({ sessionId, turnId, scope }) => {
+    'turn/rewind': async ({ sessionId, turnId, scope }) => {
       requireSession(sessionId);
       if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
       const checkpoint = deps.checkpoint.use;
-      return scope === 'code' ? checkpoint.rollback(sessionId, turnId) : checkpoint.rollbackWithChat(sessionId, turnId);
+      if (scope === 'code') return checkpoint.rollback(sessionId, turnId);
+      // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
+      const { removedMessages, ...result } = await checkpoint.rollbackWithChat(sessionId, turnId);
+      const prompt = deps.ownerPrompt(sessionId, removedMessages);
+      return prompt === undefined ? result : { ...result, prompt };
     },
     'plan/clear': async ({ sessionId }) => {
       requireSession(sessionId);

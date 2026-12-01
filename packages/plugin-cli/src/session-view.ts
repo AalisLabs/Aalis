@@ -65,8 +65,8 @@ interface Waiting {
 }
 
 interface SessionViewSink {
-  /** 一个条目开始或更新（同一 itemId 覆盖） */
-  item(item: TimelineItem): void;
+  /** 一个条目开始或更新（同一 itemId 覆盖）；insertBefore 与 replace 是推送带的放置方式（见会话协议的条目推送） */
+  item(item: TimelineItem, insertBefore?: string, replace?: boolean): void;
   /** 流式增量：接在这个条目的正文后面 */
   delta(itemId: string, text: string): void;
   /** 后台任务的状态变了 */
@@ -247,7 +247,7 @@ export class SessionView {
       case 'item/started':
       case 'item/completed': {
         const push = params as Localized<SessionNotificationParams<'item/started'>>;
-        if (this.accept(push) && inTimeline(push.item)) this.sink.item(push.item);
+        if (this.accept(push) && inTimeline(push.item)) this.sink.item(push.item, push.insertBefore, push.replace);
         return;
       }
       case 'item/delta': {

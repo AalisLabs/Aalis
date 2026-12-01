@@ -342,7 +342,15 @@ describe('时间线与历史按全局默认层的语言渲染', () => {
       .notifications('item/started')
       .flatMap(({ item }) => (item.kind === 'notice' ? [item.text] : []));
     expect(started).toEqual(['Compacting the conversation']);
-    expect(shown(live.timeline(id, base))).toEqual(['Conversation compacted', 'Report n-1 is done']);
+    // 写进聊天记录的各条按存档的写入实时推出；压缩那一步做完的一行只在实时里
+    expect(shown(live.timeline(id, base))).toEqual([
+      'Conversation compacted',
+      'Conversation compacted',
+      'Report n-1 is done',
+      'zz-user poked you',
+      '旧的分隔线',
+      '坏的文字对象',
+    ]);
     const reopened = await connect();
     const { snapshot } = await reopened.subscribe(id);
     expect(shown(snapshot.items)).toEqual([

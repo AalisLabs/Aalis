@@ -61,7 +61,8 @@ export default definePlugin({
 
 1. **消息入库**: 监听 `inbound:message:archived`（入站 user 消息）与 `assistant:message:archived`
    （AI 自身落库回复，含她发出的附件的记录）两个事件，metadata 带 `role`。入站侧 embed 归档文本（message-archive
-   已烘入引用与附件描述，发送者前缀按 api-message-archive 的 `speakerOf`），说话人、平台与群取存档记在元数据里的；assistant 侧 embed 可见正文
+   已烘入引用与附件描述，发送者前缀按 api-message-archive 的 `speakerOf`；群里一到就记的那一条在它补成最终的样子时才有这个事件，
+   每条只收录一次、收的是最终的样子），说话人、平台与群取存档记在元数据里的；assistant 侧 embed 可见正文
    （落库内容是结构化输出信封时取 metadata 的 `visibleContent`，缺省为 `content`），在取得自身身份时
    embed 前经 `prefixSender` 加自身发送者前缀；
    带 `source` 的内部注入不入库（宿主通知、定时任务、编排、子任务派发、好友与入群申请等平台事件合成的通知，
@@ -71,8 +72,8 @@ export default definePlugin({
      同一条（会话与时间戳）的收录或前一次改写还在做时先等它落定，同一条的几次改写按到达的先后落定。只管她与对方的发言：先按改写后的正文算出条目（assistant 按她的
      发言，user 按存档消息的元数据，与入站收录同一份事实），算成了才按会话与时间戳删掉旧条目、写进新的；删不到的
      （原来就没收录）不收录；向量化失败时旧条目留着，记一条 warn。向量存储没有 `deleteByFilter` 时记一条 warn、
-     不重收录，免得同一条留两份。条目按会话与时间戳认：存档给同一会话的出站记录错开了时间戳，但别的写入方（如 agent
-     存她的回复）按自己的时钟写，两条在同一毫秒落库时，换掉其中一条会连带删掉另一条的向量（回滚删向量同样如此）
+     不重收录，免得同一条留两份。条目按会话与时间戳认：同一会话里经存档写下的各条时间戳各不相同（存档每个会话一个时钟，各写入口共用），
+     换掉或回滚删掉一条不会连带别的条目
    - 停用、停机时，开始关之后不再收新的消息（收录的事件监听已撤回），排着的与在途的收录在关完之前写完（向量化与向量存储是 required，这时都还在；收录不随停用中止）
 2. **语义检索**: 经 `agent:prompt` 贡献点（turn-context 锚位），组装请求时：
    - 检索词取这一轮各条输入归档的正文（与入库时同一份正文，带发送者前缀与附件描述）按先后相接，embed 为查询向量；
@@ -83,7 +84,10 @@ export default definePlugin({
      扩出前后各 N 条邻居还原情景（`contextExpand.crossSession` 关闭时不扩展其他会话的命中）；事件标记（`CONTROL_KINDS`，
      如压缩分隔线、指令的回复）不在范围查询里，role 为 system 的记录（投递回报、停下标记，只写给所在会话下一轮的模型）
      取回后跳过，两者都不带出，也不占 N 条的名额；
-     否则只注入命中本身。结果与当前会话已有内容去重。指令类消息
+     否则只注入命中本身。这一次请求里已有的消息（上文各条、这一轮各条输入，按会话与记下的时间戳认，不按正文）不收；扩窗读的是
+     会话历史，当前会话里这一轮截断点（第一条输入的位置）之后一到就记下、还没补成最终样子的各条（排着等下一轮的、还在触发判定里
+     的、插进这一轮的，schema-message 的 `afterCut`）在里面，命中点前后的邻居不收它们：它们之后作为一轮的输入交给模型，模型不会在
+     这一轮先看到一句之后才轮到它回的话；截断点之前的与已补成最终样子的（判完了）照常带出。命中出自向量，存档把它们记成最终的样子时才收录，不会是命中。指令类消息
      （`DIRECTIVE_KINDS`，见 [schema-message](../api/schema-message.md#kind-常量)）不是任何人的发言，不作为邻居带出
    - 注入为独立 system 消息；assistant/notice/tool 消息按角色标注
      （`Assistant·你自己` 等），AI 自己的历史回复不会以他人发言形态回流；正文优先取 metadata 的
@@ -96,7 +100,9 @@ export default definePlugin({
      角色标注不随该开关关闭。存量未打 role 的旧向量按对方对待
 3. **主动召回**: 注册 `memory_recall` 工具，按任意 query 检索，与被动注入共用同一检索排序
    （候选放大、模型过滤、角色过滤、minScore、可见范围、时间衰减、`user` 模式的同用户加权）与扩窗取数；同用户加权的
-   用户是调用的物理发言者（`ToolCallContext.userId`），这一轮几个人说话时没有它、不加权；`scope` 与 `contextWindow` / `crossSession` 参数只能比插件配置更窄，不能更宽
+   用户是调用的物理发言者（`ToolCallContext.userId`），这一轮几个人说话时没有它、不加权；`scope` 与 `contextWindow` / `crossSession` 参数只能比插件配置更窄，不能更宽。
+   工具没有这一轮的输入，截断点取存下来的最后一条回合记录的（schema-message 的 `settledBefore`，比这一轮的早，之间到的话已在
+   交给模型的上文里）：调用所在会话里它之后一到就记下、还没补成最终样子的各条与被动注入一样不作为命中点前后的邻居给
 
 可见范围为同平台时（这个会话的 `crossSessionMode` 为 `platform`，或 `memory_recall` 传 `scope: 'platform'`），被动注入与 `memory_recall` 按同一个当前平台取：IM 房间（群与私聊，含其子任务）取会话管理记下的出生平台（`originPlatform`，子会话取根会话的；见 [api-session-manager](../api/api-session-manager.md)），不论这一轮从哪个入口驱动，owner 从 WebUI 往群里插话时不会召回 owner 自己 WebUI 会话的记忆；没有出生平台的会话（WebUI、CLI 等）取入口平台。向量入库时记下的平台（`metadata.platform`）是那一轮的入口平台，user 与 assistant 两侧同一口径：owner 从 WebUI 往房间里插的话和那一轮的回复记为 `webui`。候选向量记下的平台等于当前平台，或它所在会话记下的出生平台等于当前平台，即算同平台；平台都不从会话 ID 推。
 

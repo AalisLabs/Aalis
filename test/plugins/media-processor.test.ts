@@ -29,6 +29,7 @@ function caps(over: Partial<MediaServiceCaps> = {}): MediaServiceCaps {
 }
 
 const cfg = {
+  recognitionTimeoutMs: 60_000,
   vision: { maxTokens: 300, think: false },
   audio: { maxTokens: 1024, think: true },
   video: { maxTokens: 300, think: false },

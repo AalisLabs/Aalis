@@ -374,6 +374,19 @@ export class MongoMemoryService implements MemoryService {
     return count;
   }
 
+  async replaceMessageAt(
+    sessionId: string,
+    timestamp: number,
+    content: string,
+    metadata: Record<string, unknown>,
+  ): Promise<number> {
+    const { matchedCount } = await this.collection.updateMany(
+      { sessionId, timestamp },
+      { $set: { content, metadata } },
+    );
+    return matchedCount;
+  }
+
   async deleteMessagesByTimestamps(sessionId: string, timestamps: number[]): Promise<number> {
     if (timestamps.length === 0) return 0;
     const r = await this.collection.deleteMany({ sessionId, timestamp: { $in: timestamps } });

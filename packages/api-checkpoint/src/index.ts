@@ -11,6 +11,7 @@
 
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
+import type { Message } from '@aalis/schema-message';
 
 export interface CheckpointService {
   /**
@@ -51,6 +52,10 @@ export interface RollbackResult {
 export interface RollbackWithChatResult extends RollbackResult {
   /** 实际从记忆里删除的消息条数 */
   deletedMessages: number;
+  /**
+   * 这次删掉的各条，删之前的样子，按时间先后（会话服务据此把那一轮 owner 发的话放回输入框）；没删成、没有要删的为空
+   */
+  removedMessages: Message[];
   /** 消息删除是否成功；失败时 errors 里也记有原因 */
   chatDeleted: boolean;
 }

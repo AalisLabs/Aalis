@@ -32,7 +32,7 @@ export const trigger = defineService<TriggerService>('trigger');
 | `createBotNames(persona, logger, tag)` | 建一个名字表，返回 `(triggerNames, message) => string[]`（`persona` 只用 `present` 与 `use`）：每次调用按 `message` 的会话现取别名与在用的人设（`persona.use`，按触发插件自己的服务偏好选出）的名字、昵称的并集，去重、去空，别名在前。人设按会话取，与 agent 同一取法：这条消息的 `{ sessionId, platform }` 交给它的 `getPersonaName` / `getNickNames`，人设服务按这个会话的「人设」取卡。读名字抛错时名字表只剩别名，记一条 warn，同一原因只记一次（读成功一次后再出错会再记）。触发插件激活时建一个 |
 | `isAddressed(message, names, opts)` | 是否被点名：戳一戳只看 `triggerOnPoke`，不做 @ 与名字检测；其余消息看 `triggerOnAt` 的 `<at self>` 与名字检测（`names` 里任一个出现在正文里即命中，`names` 通常取自 `createBotNames`） |
 | `markTriggered(message, addressed)` | 放行收尾：点名写 `triggerType = 'immediate'`，否则 `'interval'`；不动授权身份，被频率挑中的话照旧按说它的人算 |
-| `archiveSwallowed(message, archive, logger, tag)` | 吞掉前影子归档；先看 `archive.present`，message-archive 缺席时跳过，失败记 warn |
+| `archiveSwallowed(message, archive, logger, tag)` | 吞掉前影子归档，不等附件识别（识别落定之后由存档补上描述）；先看 `archive.present`，message-archive 缺席时跳过，失败记 warn |
 
 ## 3. 谁提供 / 谁消费
 
@@ -114,7 +114,8 @@ export default definePlugin({
 - 带 `source` 的内部注入（闲置触发、定时任务、workflow）直接放行，不改 `triggerType`（workflow agent 节点的 `proactive` 原样保留）。
 - 生效范围判断先于禁言关键词：否则群聊的禁言关键词会作用到私聊等生效范围外的会话。第一方触发插件的生效范围是 api-gateway 导出的「生效范围」字段，可按会话设。
 - 名字表取自在用的人设，按会话取：会话改用别的角色卡时，算点名的是那张卡的名字、昵称，主卡的不算，别的会话不受影响。同时装了多个人设插件时，只有触发插件按服务偏好选出的那一家的名字算点名；给 agent 单设了人设偏好时，触发插件要设同一个。人设读名字出错不影响判定：只剩别名。
-- 放行顺序：api-trigger 不要求触发插件按到达先后放行，也不提供共用的顺序处理。判定要等外部（附件识别、模型服务）时，同一会话先到的消息可能晚于后到的放行，后果见 §6。放行之后由 agent 的通道层按入队先后叠加或排队，不按网关的到达序号重排（序号用于日志关联，agent 另据它认一条输入是不是在跑的一轮开出之后才到的）。
+- 放行顺序：api-trigger 不要求触发插件按到达先后放行，也不提供共用的顺序处理。判定要等外部（附件识别、模型服务）时，同一会话先到的消息可能晚于后到的判完；交给 agent 的先后由网关按过了指令相位的先后排（[gateway](./gateway.md)），后到的判完了也等先到的判完，后果见 §6。之后由 agent 的通道层按交进的先后叠加或排队。
+- 读聊天记录当判定上下文时按消息的 `recordedAt` 截到这一条之前（api-memory 的 `recentBefore`）：群里不带来源的话过了指令相位就记进了聊天记录，判定时读到的记录里已有这一条与之后到的话。没有 `recordedAt` 的（agent 不在、没记成）照读到的用。
 - 判定日志不含消息正文与昵称。
 
 ## 5. 行为不变量
@@ -125,12 +126,12 @@ export default definePlugin({
 - **owner 自己的会话不经本相位**。房间类别为 `owner-only` 的会话由 plugin-gateway 跳过 `inbound:trigger`（[结构性放行](../plugins/plugin-gateway.md#结构性放行)），触发插件收不到这些消息，不必按平台或生效范围另做判断。
 - **一个都不在时不做判定**。触发插件都停用或都没装时，`inbound:trigger` 相位不做判定，消息直接进入 flow 相位，不写 `triggerType`，与没装触发插件一致：agent 对每条消息都处理，只受 flow-control 的禁言、冷却与限速约束（冷却与限速只挡非 `immediate` 的消息，此时所有消息都不是 `immediate`）。
 - **状态与配置不共享**。禁言关键词与时长、点名的别名与开关、生效范围由各触发插件在自己的配置里分别设置（都可按会话覆盖），只有生效者的起作用：切换后按新生效者的配置执行，只在一边配了禁言关键词的，切到另一边后这些关键词不再生效；要在切换后保持一致，两边须同样配置。各触发插件的状态只属于自己：trigger-policy 的计数、活跃指数与闲置活动时间只统计它生效时经过的消息，不生效期间不计数；闲置主动开口到点时它不生效就跳过（不注入，也不记为 bot 开口），agent 回复也不记。
-- **附件只识别一次**。要看附件描述的触发插件自己调 media 的 `processMessage` 启动识别（Laya 判定前至多等 `mediaWaitMs`）；放行与吞掉都不等识别执行完毕。media 的 `processMessage` 按消息对象只处理一次，media 挂在输入阶段的中间件与归档对同一个消息对象调用时命中这次识别（在途则等它），不再识别第二遍。trigger-policy 不看附件，不启动识别。
+- **附件一到就开始识别，只识别一次**。群里不带来源的话过了指令相位、记进聊天记录时，存档把带附件的交给 media 的 `processMessage` 开始识别（[message-archive](./message-archive.md) 的 `recordArrival`），不管判定由哪个触发插件做。要看附件描述的触发插件判定前对同一条消息调 `processMessage`，等这句的识别落定（识别完或失败）再判，不另设上限（Laya；一条消息的识别由 media 的 `recognitionTimeoutMs` 限时）；没一到就记的由这一调用开始识别。media 的 `processMessage` 对同一条消息（同一个对象与它的展开拷贝）只处理一次，判定、media 挂在输入阶段的中间件与归档对它调用时命中这次识别（在途则等它），不再识别第二遍。trigger-policy 不看附件，判定前不等识别。
 
 ## 6. 注意事项与边界情形
 
 - trigger-policy 从不生效切回生效时，计数接着它上次生效时的状态算，不包含不生效期间的消息；闲置调度用的"最近活动"也只来自它生效时经过的消息与 bot 回复，切回后第一轮闲置可能按较早的活动时间到点。
-- 模型类触发插件在判定之内等附件识别（Laya 至多 `mediaWaitMs`），带附件的消息可能晚于同一会话后到、不用等识别的消息放行。先到的消息晚放行不停下后到的那一轮（会话设成打断时也一样，打断只认后到的话）：先发图再说一句时，文字那一轮照常回；图判为开口时插进那一轮的下一次模型调用，或排到下一轮，剩下的只是上下文更完整；判为不开口时到判定结束才影子归档，只出现在之后回合的历史里。被吞掉的消息与排着、还没进一轮的输入不在历史里，在跑的一轮越长，读历史的触发判定少的上下文越多。放行与排队都不按网关给每条入站打的到达序号重排。trigger-policy 同步判定，放行顺序即到达顺序。识别可能与 agent 的预处理链并发；media 与 file-reader 的写回都按写回那一刻的消息只补不换，不会互相覆盖。
+- 模型类触发插件在判定之内等附件识别落定（一条消息的识别至多 media 的 `recognitionTimeoutMs`），同一会话后到的话照样判，判完了等带附件的那一句判完才交给 agent：先发图再说一句时，图判为开口，它先交给 agent、开这一轮，那一句在这一轮开出之前就到了，插进这一轮、排在图后面（会话设成结束后追加或打断时也一样，这两种只对这一轮开出之后才到的话起作用）；图判为不开口时影子归档只把它一到就记下的那一条补成最终的样子，那一句随即交给 agent。代价是图最后没回时，后到的话也等它识别落定才交给 agent。判定的消息（群里不带来源的话）在判定之前已记进聊天记录（消息上的 `recordedAt`，见 [api-gateway](../api/api-gateway.md)），聊天记录按到的先后排：图在它到的位置，不在判定结束的位置；被吞掉的、排着还没进一轮的也都在历史里。网关给每条入站打的到达序号只用于日志关联。trigger-policy 同步判定，放行顺序即到达顺序。识别可能与 agent 的预处理链并发；media 与 file-reader 的写回都按写回那一刻的消息只补不换，不会互相覆盖。
 
 ## 7. 交叉链接
 

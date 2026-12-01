@@ -1,0 +1,461 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { type HookContextMap, hooks, type MiddlewareFn } from '../../packages/api-hooks/src/index.js';
+import { type ChatModelRequest, LLMCapabilities } from '../../packages/api-llm/src/index.js';
+import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { App, type Logger, provide } from '../../packages/core/src/index.js';
+import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
+import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import type { IncomingMessage, Message, MessageAttachment } from '../../packages/schema-message/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
+import { storedRoom } from '../fixtures/rooms.js';
+import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { recordingLogger, sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+
+// ════════════════════════════════════════════════════════════
+// 她这一轮的输入自己带的图：这一轮的主模型能看图、看图方式是直通时，进这一轮之前不等这张图的描述，原图照常交给主模型，描述
+// 识别落定后由存档补进这条聊天记录；主模型不能看图、或看图方式设成转文字时等描述写进正文再交给她。语音、视频照旧等。
+//
+// 真实的 agent、存档（内存记忆）与 MediaServiceImpl（识别模型换成可卡住的替身），media 挂在输入阶段的中间件由测试宿主登记；
+// 主模型是能卡住某一次调用的替身，按用例给它看图的能力。会话是本机会话（不一到就记），各用例用不同的图片地址，避开描述缓存。
+//
+// 上文里的图不等：她开一轮时读上文，前面的图识别已落定的给描述，还没落定的给正文里的图片引用；落定后那一条补上描述，下一轮
+// 的上文里看得到。群里的话按适配器的写法在正文里带图片引用。
+// ════════════════════════════════════════════════════════════
+
+const LOCAL = 'webui:local-1';
+const ROOM = 'onebot:10000:group:20001';
+const silent = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as Logger;
+
+const apps: App[] = [];
+/** 各用例的识别闸门：停之前都放开，没走到放行那一步的用例也停得下 */
+const gates: Array<() => void> = [];
+afterEach(async () => {
+  for (const release of gates.splice(0)) release();
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+/** 能亲眼看图的主模型替身 */
+class VisionModel extends StepModel {
+  override readonly capabilities = [
+    LLMCapabilities.Chat,
+    LLMCapabilities.ToolCalling,
+    LLMCapabilities.Streaming,
+    LLMCapabilities.Vision,
+  ];
+}
+
+const image = (name: string): MessageAttachment => ({ kind: 'image', data: `data:/images/webui-local-1/${name}.jpg` });
+const voice = (name: string): MessageAttachment => ({ kind: 'audio', data: `data:/audio/webui-local-1/${name}.ogg` });
+
+const input = (content: string, attachments: MessageAttachment[]): IncomingMessage => ({
+  sessionId: LOCAL,
+  platform: 'webui',
+  userId: 'owner',
+  content,
+  attachments,
+});
+
+/** 交给主模型的这一条输入（带 content 的那条 user 消息） */
+const userTurn = (request: ChatModelRequest | undefined, content: string) =>
+  request?.messages.find(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(content));
+
+async function boot({
+  sees = false,
+  delivery = 'auto',
+  decide,
+  warns,
+  before,
+}: {
+  /** 收集各处的告警：给了就用记下告警的日志 */
+  warns?: string[];
+  /** 输入阶段排在媒体的中间件之前的一个中间件 */
+  before?: MiddlewareFn<HookContextMap['agent:input:before']>;
+  /** 主模型能不能看图 */
+  sees?: boolean;
+  /** media 的看图方式 */
+  delivery?: 'auto' | 'passthrough' | 'describe';
+  /** 主模型怎么答：不给即第 n 次答「回n」 */
+  decide?: ConstructorParameters<typeof StepModel>[0];
+} = {}) {
+  const log = warns ? recordingLogger(warns) : silent;
+  const app = new App(warns ? { logger: log } : { logLevel: 'error' });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, events, hooks, memory, messageArchive, agent });
+  // 会话媒体在 data 根里：存档只把根表里有的根认作附件地址
+  const files = memoryStorage(new Map());
+  const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
+  host.provide.use(storage, { ...files, listRoots: () => [...files.listRoots(), dataRoot] });
+  const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
+  host.provide.use(sessionManager, {
+    ...sessionTableManager([local, storedRoom(ROOM)]),
+    recordInbound: async () => {},
+    generationOf: () => 0,
+  } as never);
+
+  // 识别模型替身：看图与听语音各一个闸门，放行前不返回
+  const recognition = { images: 0, voices: 0, vision: deferred(), hearing: deferred() };
+  gates.push(recognition.vision.resolve, recognition.hearing.resolve);
+  const cfg = {
+    recognitionTimeoutMs: 60_000,
+    vision: { recognizeOnArrival: true, delivery, maxTokens: 300, think: false, prompt: '' },
+    audio: { mode: 'enabled', prefer: '', language: '' },
+    video: { mode: 'disabled' },
+    animatedImage: { maxFrames: 4 },
+    contextHistory: { enabled: false, maxMessages: 0 },
+    senderContext: { enabled: false, profileMaxChars: 0 },
+  } as unknown as MediaConfigResolved;
+  const svc = new MediaServiceImpl(emptyMediaCaps(log), cfg);
+  svc.registerProcessor({
+    name: 'fake-vision',
+    capabilities: ['vision'],
+    describe: async () => {
+      recognition.images++;
+      await recognition.vision.promise;
+      return { descriptions: ['一只橘猫'] };
+    },
+  } as MediaProcessor);
+  svc.registerProcessor({
+    name: 'fake-ear',
+    capabilities: ['audio'],
+    transcribe: async () => {
+      recognition.voices++;
+      await recognition.hearing.promise;
+      return { text: '早上好' };
+    },
+  } as MediaProcessor);
+  host.provide.use(media, svc);
+  if (before) host.hooks.use.middleware('agent:input:before', before);
+  host.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
+
+  const answer = decide ?? ((_request, n) => ({ content: `回${n}` }));
+  const model = sees ? new VisionModel(answer) : new StepModel(answer);
+  await app.plugin(stepModelPlugin(model));
+  await app.plugin(sessionValuesPlugin({}));
+  await app.plugin(toolsPlugin, { enabledToolGroups: [] });
+  await app.plugin(memoryInMemoryPlugin);
+  await app.plugin(messageArchivePlugin, { debugLogs: false });
+  await app.plugin(agentPlugin, { systemPrompt: 'test' });
+  await pluginsSettled(app);
+
+  const archived: Message[] = [];
+  host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
+  const history = async (sessionId = LOCAL) => (await host.memory.use.getFullHistory?.(sessionId, Infinity)) ?? [];
+  /** 交给 agent：它在这一条处理完时才兑现，用例不等它，看主模型收到了什么 */
+  const send = (message: IncomingMessage) => host.agent.use.handleMessage(message);
+  return { host, model, recognition, archived, history, send };
+}
+
+/** 群里一句话：正文按适配器的写法带上图片引用 */
+const roomSay = (content: string, attachments: MessageAttachment[] = []): IncomingMessage => ({
+  sessionId: ROOM,
+  platform: 'onebot',
+  userId: '30001',
+  nickname: '甲',
+  content: [content, ...attachments.map(a => `[图片 | ref:${a.data}]`)].join(' '),
+  attachments,
+  ...(attachments.length === 0 && { triggerType: 'immediate' as const }),
+});
+
+/** 等到条件成立（轮询，最多 ms 毫秒），返回最终的值 */
+async function eventually(cond: () => boolean, ms = 1000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 5));
+  return cond();
+}
+
+describe('主模型能看图、直通：进这一轮之前不等图的描述', () => {
+  it('识别没落定就开轮：原图交给主模型，正文里还没有描述；落定后那一条补上描述，入站已归档发一次', async () => {
+    const s = await boot({ sees: true });
+    void s.send(input('看看这个', [image('pass-1')]));
+
+    expect(await eventually(() => s.model.requests.length === 1), '识别没落定也开轮').toBe(true);
+    const given = userTurn(s.model.requests[0], '看看这个');
+    expect(given?.images).toEqual(['data:/images/webui-local-1/pass-1.jpg']);
+    expect(given?.content).not.toContain('一只橘猫');
+    expect(s.recognition.images).toBe(1);
+
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.archived.length === 1)).toBe(true);
+    const [recorded] = (await s.history()).filter(m => m.role === 'user');
+    expect(recorded.content).toContain('一只橘猫');
+    expect(s.archived[0].content).toContain('一只橘猫');
+    expect(s.recognition.images, '整条链只识别一次').toBe(1);
+  });
+
+  it('看图方式钉成直通时同样不等', async () => {
+    const s = await boot({ sees: true, delivery: 'passthrough' });
+    void s.send(input('看看这个', [image('pass-2')]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    s.recognition.vision.resolve();
+  });
+});
+
+describe('等描述写进正文再交给她', () => {
+  it('主模型不能看图：识别落定之前不开轮；交给主模型的正文带描述', async () => {
+    const s = await boot({ sees: false });
+    void s.send(input('看看这个', [image('blind-1')]));
+
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
+    await new Promise(r => setTimeout(r, 50));
+    expect(s.model.requests, '识别没落定不开轮').toEqual([]);
+
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    expect(userTurn(s.model.requests[0], '看看这个')?.content).toContain('一只橘猫');
+    expect(s.recognition.images).toBe(1);
+  });
+
+  it('看图方式设成转文字：主模型能看图也等描述', async () => {
+    const s = await boot({ sees: true, delivery: 'describe' });
+    void s.send(input('看看这个', [image('describe-1')]));
+
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
+    await new Promise(r => setTimeout(r, 50));
+    expect(s.model.requests).toEqual([]);
+
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    expect(userTurn(s.model.requests[0], '看看这个')?.content).toContain('一只橘猫');
+  });
+
+  it('带语音的：主模型能看图也等转写', async () => {
+    const s = await boot({ sees: true });
+    void s.send(input('听听这个', [voice('voice-1')]));
+
+    expect(await eventually(() => s.recognition.voices === 1)).toBe(true);
+    await new Promise(r => setTimeout(r, 50));
+    expect(s.model.requests).toEqual([]);
+
+    s.recognition.hearing.resolve();
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    expect(userTurn(s.model.requests[0], '听听这个')?.content).toContain('早上好');
+  });
+});
+
+describe('同一条消息只识别一次', () => {
+  it('输入阶段的中间件按契约换成展开拷贝：一到就开始的那次识别被拷贝命中，不再识别一遍；交给主模型的正文带描述', async () => {
+    const s = await boot({ sees: false });
+    s.host.hooks.use.middleware('agent:input:before', async (data, next) => {
+      data.message = { ...data.message };
+      await next();
+    });
+    const picture = roomSay('看图', [
+      { kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/copy-agent-1.jpg' },
+    ]);
+    await s.host.agent.use.arrive(picture);
+    void s.send(picture);
+    expect(await eventually(() => s.recognition.images > 0)).toBe(true);
+    await new Promise(r => setTimeout(r, 50));
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    expect(s.recognition.images).toBe(1);
+    expect(userTurn(s.model.requests[0], '看图')?.content).toContain('一只橘猫');
+  });
+
+  it('本机会话一轮在跑时插进带图的输入，排在媒体的中间件之前的中间件换成展开拷贝、还没往下走：插入点等它时与之后的处理命中同一次识别', async () => {
+    const copied = deferred();
+    const proceed = deferred();
+    gates.push(proceed.resolve);
+    const s = await boot({
+      sees: false,
+      decide: (_request, n) => (n === 1 ? callTool('no_such_tool', {}, 'call-1') : { content: `回${n}` }),
+      before: async (data, next) => {
+        if (data.message.content === '看看这个') {
+          data.message = { ...data.message };
+          copied.resolve();
+          await proceed.promise;
+        }
+        await next();
+      },
+    });
+    const first = s.model.hold(1);
+    void s.send(input('先说一句', []));
+    await first.entered;
+    void s.send(input('看看这个', [image('copy-joined-1')]));
+    await copied.promise;
+    first.release();
+    expect(await eventually(() => s.model.requests.length === 2), '插入点不等它').toBe(true);
+    proceed.resolve();
+    s.recognition.vision.resolve();
+    expect(await eventually(() => userTurn(s.model.requests.at(-1), '看看这个') !== undefined)).toBe(true);
+    expect(userTurn(s.model.requests.at(-1), '看看这个')?.content).toContain('一只橘猫');
+    expect(s.recognition.images).toBe(1);
+  });
+});
+
+describe('等描述期间这一轮被停下：不再等', () => {
+  it('清消息历史（不归档的停下）：不等识别落定就清；这一轮的输入不归档，识别落定之后也不归档、不发入站已归档', async () => {
+    const s = await boot({ sees: false });
+    void s.send(input('看看这个', [image('cleared-1')]));
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
+
+    let cleared = false;
+    const clearing = s.host.agent.use.clearing([LOCAL], async () => {
+      cleared = true;
+    });
+    expect(await eventually(() => cleared, 300), '不等识别落定').toBe(true);
+    await clearing;
+    s.recognition.vision.resolve();
+    await new Promise(r => setTimeout(r, 50));
+    expect(s.archived).toEqual([]);
+    expect((await s.history()).filter(m => m.role === 'user')).toEqual([]);
+    expect(s.model.requests).toEqual([]);
+  });
+
+  it('停止键（归档的停下）：不等识别落定、以中止收尾，这一轮的输入照常归档；识别落定之后那一条补上描述', async () => {
+    const s = await boot({ sees: false });
+    const outcomes: string[] = [];
+    s.host.hooks.use.middleware('agent:turn:after', async ({ outcome }, next) => {
+      outcomes.push(outcome);
+      await next();
+    });
+    void s.send(input('看看这个', [image('stopped-1')]));
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
+
+    s.host.agent.use.abort(LOCAL);
+    expect(await eventually(() => outcomes.length === 1, 300), '不等识别落定').toBe(true);
+    expect(outcomes).toEqual(['aborted']);
+    expect((await s.history()).filter(m => m.role === 'user')).toHaveLength(1);
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.archived.length === 1)).toBe(true);
+    expect(s.archived[0].content).toContain('一只橘猫');
+    expect(s.model.requests).toEqual([]);
+  });
+});
+
+describe('识别出错只记一条告警', () => {
+  it('这条消息的识别被拒（附件的 data 不是字符串）：输入阶段、开轮与归档都接住，只有媒体服务记一条', async () => {
+    const warns: string[] = [];
+    const s = await boot({ sees: false, warns });
+    void s.send(input('看看这个', [{ kind: 'image', data: 42 as never }]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    await new Promise(r => setTimeout(r, 50));
+    expect(warns.filter(w => w.includes('startsWith is not a function'))).toHaveLength(1);
+  });
+
+  it('带语音的输入阶段要等识别：被拒时中间件接住，这条照常交给模型，同样只记一条', async () => {
+    const warns: string[] = [];
+    const s = await boot({ sees: false, warns });
+    void s.send(input('听听这个', [{ kind: 'audio', data: 42 as never }]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    expect(userTurn(s.model.requests[0], '听听这个')).toBeDefined();
+    await new Promise(r => setTimeout(r, 50));
+    expect(warns.filter(w => w.includes('startsWith is not a function'))).toHaveLength(1);
+  });
+});
+
+describe('插进来的输入不挡正在跑的一轮', () => {
+  it('主模型不能看图、一轮在跑时插进带图的输入：识别没落定时下一次调用照常发出、不带它与排在它后面的；落定之后的那次按先后带上，正文带描述', async () => {
+    const s = await boot({
+      sees: false,
+      decide: (_request, n) => (n <= 2 ? callTool('no_such_tool', {}, `call-${n}`) : { content: `回${n}` }),
+    });
+    const first = s.model.hold(1);
+    const second = s.model.hold(2);
+    void s.send(input('先说一句', []));
+    await first.entered;
+    void s.send(input('看看这个', [image('joined-1')]));
+    void s.send(input('再补一句', []));
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
+    first.release();
+
+    expect(await eventually(() => s.model.requests.length === 2), '识别没落定也照常调模型').toBe(true);
+    expect(userTurn(s.model.requests[1], '看看这个')).toBeUndefined();
+    expect(userTurn(s.model.requests[1], '再补一句'), '排在没落定的后面的也不越过它').toBeUndefined();
+
+    s.recognition.vision.resolve();
+    await new Promise(r => setTimeout(r, 50));
+    second.release();
+    expect(await eventually(() => s.model.requests.length === 3)).toBe(true);
+    const third = s.model.requests[2];
+    expect(userTurn(third, '看看这个')?.content).toContain('一只橘猫');
+    const order = third.messages.map(m => (typeof m.content === 'string' ? m.content : ''));
+    expect(order.findIndex(c => c.includes('看看这个'))).toBeLessThan(order.findIndex(c => c.includes('再补一句')));
+  });
+
+  it('这一轮没有下一次调用就收尾：没落定的那一条开下一轮，开轮时等它的识别，正文带描述', async () => {
+    const s = await boot({ sees: false });
+    const first = s.model.hold(1);
+    void s.send(input('先说一句', []));
+    await first.entered;
+    void s.send(input('看看这个', [image('joined-2')]));
+    expect(await eventually(() => s.recognition.images === 1)).toBe(true);
+    first.release();
+
+    await new Promise(r => setTimeout(r, 50));
+    expect(s.model.requests, '下一轮等识别落定才调模型').toHaveLength(1);
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.model.requests.length === 2)).toBe(true);
+    expect(userTurn(s.model.requests[1], '看看这个')?.content).toContain('一只橘猫');
+  });
+});
+
+describe('上文里的图不等', () => {
+  it('本机会话：上一轮直通的图识别没落定，下一轮的上文里给它的图片引用；落定之后补成描述', async () => {
+    const s = await boot({ sees: true });
+    void s.send(input('看看这个', [image('ctx-local')]));
+    expect(await eventually(() => s.model.requests.length === 1)).toBe(true);
+    // 这一轮答完、收尾之后再说一句：上一轮那张图还在识别
+    await new Promise(r => setTimeout(r, 50));
+    void s.send(input('再说一句', []));
+    expect(await eventually(() => s.model.requests.length === 2)).toBe(true);
+    const earlier = userTurn(s.model.requests[1], '看看这个');
+    expect(earlier?.content).toContain('[图片 | ref:data:/images/webui-local-1/ctx-local.jpg]');
+    expect(earlier?.images ?? []).toEqual([]);
+
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.archived.some(m => m.content?.includes('一只橘猫')))).toBe(true);
+    const [recorded] = (await s.history()).filter(m => m.role === 'user');
+    expect(recorded.content).toContain('[图片: 一只橘猫 | ref:data:/images/webui-local-1/ctx-local.jpg]');
+    expect(recorded.content).not.toContain('[图片 | ref:');
+  });
+
+  it('前面判定不回的图识别没落定：开轮不等它，上文里给它的图片引用；落定后那一条补上描述，下一轮的上文里看得到', async () => {
+    const s = await boot({ sees: false });
+    const archive = s.host.messageArchive.use;
+    // 群里一张图到了、判定不回：一到就记下（开始识别），判完补成最终的样子
+    const picture = roomSay('看图', [
+      { kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/ctx-1.jpg' },
+    ]);
+    await s.host.agent.use.arrive(picture);
+    await archive.archiveIncoming(picture);
+    expect(s.recognition.images).toBe(1);
+
+    const first = roomSay('在吗');
+    await s.host.agent.use.arrive(first);
+    void s.send(first);
+    expect(await eventually(() => s.model.requests.length === 1), '上文里的图识别没落定也开轮').toBe(true);
+    const context = JSON.stringify(s.model.requests[0].messages);
+    const pointer = '[图片 | ref:data:/images/onebot_10000_group_20001/onebot/ctx-1.jpg]';
+    const mentions = s.model.requests[0].messages
+      .map(m => (typeof m.content === 'string' ? m.content : ''))
+      .filter(content => content.includes('ctx-1.jpg'));
+    expect(mentions.length).toBeGreaterThan(0);
+    for (const content of mentions) expect(content.split(pointer), '正文里已有的引用不重复').toHaveLength(2);
+    expect(context).not.toContain('一只橘猫');
+
+    s.recognition.vision.resolve();
+    expect(await eventually(() => s.archived.some(m => m.content?.includes('一只橘猫')))).toBe(true);
+    const second = roomSay('再看看');
+    await s.host.agent.use.arrive(second);
+    void s.send(second);
+    expect(await eventually(() => s.model.requests.length === 2)).toBe(true);
+    expect(JSON.stringify(s.model.requests[1].messages)).toContain('一只橘猫');
+  });
+});

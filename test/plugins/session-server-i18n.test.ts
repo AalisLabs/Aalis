@@ -222,6 +222,7 @@ async function setup({
       errors: [{ uri: 'workspace:/a.txt', reason: t('locked') }],
       alsoChangedBy: [],
       deletedMessages: 0,
+      removedMessages: [],
       chatDeleted: true,
     }),
   } satisfies Pick<CheckpointService, 'rollback' | 'rollbackWithChat'> as never);
@@ -524,10 +525,9 @@ describe('会话协议按全局默认层的语言渲染', () => {
         snapshot = (await late.subscribe(ROOM)).snapshot;
       },
     );
-    await host.events.use.emit('inbound:message:archived', {
+    await host.events.use.emit('message-archive:written', {
       sessionId: ROOM,
-      incoming: message,
-      archivedMessage: { role: 'user', content: FORGED as unknown as string, timestamp: 1 },
+      message: { role: 'user', content: FORGED as unknown as string, timestamp: 1 },
     });
 
     const items = pushed(watcher, 'item/started')

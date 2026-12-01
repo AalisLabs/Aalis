@@ -16,6 +16,7 @@ import { type Message, WellKnownKinds } from '../../packages/schema-message/src/
 // - countHistory 与按条数的 getHistory 只数对话消息：事件标记（CONTROL_KINDS）不占条数，getHistory(…, limit) 读出第
 //   limit+1 新的对话消息之后的全部活跃消息，夹在其间的标记一并带回；archiveSpan 按位置数，标记也占位置。
 // - updateMessageContent 改最近 recentLimit 条含 oldText（按字面，区分大小写）的消息，归档的也算。
+// - replaceMessageAt 按时间戳换掉那一条的正文与元数据，归档的也算，归档与否不变。
 //
 // mongodb 的集合用内存替身，不经 apply（apply 会直连真实的 mongod）。替身照服务端的规矩：limit(0) 表示不限条数、
 // limit 不是整数时报错、没有这个字段的文档不落在 $nin 的列表里；排序键全部平票时按写入的逆序排——这是对抗方向：归档的
@@ -49,7 +50,7 @@ function fakeCollection() {
   const docs: Doc[] = [];
   const set = (hit: Doc[], update: { $set: Record<string, unknown> }) => {
     for (const d of hit) Object.assign(d, update.$set);
-    return { modifiedCount: hit.length };
+    return { matchedCount: hit.length, modifiedCount: hit.length };
   };
   return {
     insertOne: async (doc: Record<string, unknown>) => {
@@ -366,5 +367,31 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
 
     expect(await mem.updateMessageContent!('s', 'img_A', 'new', 1)).toBe(1);
     expect(contents(await mem.getHistory('s'))).toEqual(['new', 'imgXA', 'IMG_a']);
+  });
+});
+
+describe.each(BACKENDS)('%s：replaceMessageAt', (_name, open) => {
+  let stop: () => Promise<void> = async () => {};
+  afterEach(() => stop());
+
+  it('按时间戳换掉这一条的正文与元数据（含归档，归档与否不变），回改到的条数；别的条、别的会话不动，没有这个时间戳回 0', async () => {
+    const opened = await open();
+    stop = opened.stop;
+    const { mem } = opened;
+    for (const m of numbered(3)) await mem.saveMessage('s', { ...m, metadata: { k: 'old' } });
+    await mem.saveMessage('other', { ...msg('别的会话', 2000), metadata: { k: 'old' } });
+    await mem.archiveSpan('s', { count: 2, keep: [] });
+
+    expect(await mem.replaceMessageAt?.('s', 2000, '新', { k: 'new' })).toBe(1);
+    expect(await mem.replaceMessageAt?.('s', 9999, '无', {})).toBe(0);
+    expect((await mem.getFullHistory?.('s', Infinity))?.map(m => [m.content, m.metadata])).toEqual([
+      ['m0', { k: 'old' }],
+      ['新', { k: 'new' }],
+      ['m2', { k: 'old' }],
+    ]);
+    expect(contents(await mem.getHistory('s', Infinity))).toEqual(['m2']);
+    expect((await mem.getHistory('other', Infinity)).map(m => [m.content, m.metadata])).toEqual([
+      ['别的会话', { k: 'old' }],
+    ]);
   });
 });

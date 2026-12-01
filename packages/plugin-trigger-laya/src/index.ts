@@ -19,7 +19,7 @@ import { audienceIncludes, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { media } from '@aalis/api-media';
-import { memory } from '@aalis/api-memory';
+import { memory, recentBefore } from '@aalis/api-memory';
 import { messageArchive, speakerOf } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
 import { processService } from '@aalis/api-process';
@@ -29,6 +29,8 @@ import {
   archiveSwallowed,
   createBotNames,
   hitsMuteKeyword,
+  imageNote,
+  imagesPointerOnly,
   isActiveTrigger,
   isAddressed,
   markTriggered,
@@ -44,11 +46,9 @@ import {
   getMessageName,
   type IncomingMessage,
   type Message,
-  parseAttachmentRefs,
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { toWellFormedText } from '@aalis/util-text-normalize';
-import { waitForAttachmentDescriptions } from './attachments.js';
 import { configSchema, normalizeConfig } from './config.js';
 import { createSelfCheck } from './self-check.js';
 import { type Sidecar, sidecarTarget, superviseSidecar } from './sidecar.js';
@@ -84,24 +84,20 @@ function str(v: unknown): string | undefined {
 }
 
 /**
- * 历史 → 侧车窗口：只留 user / assistant 且正文是字符串的行，取最后 limit 行；nick 取 metadata.nickname，缺失回落
- * name（归档时为 userId）。先过滤再取行，与侧车渲染回归 replay_data.py 的取法一致：只有工具调用的 assistant 行
- * 以空串落库，照常计入窗口，到侧车渲染时才丢弃；正文不是字符串的行（目前只有 subtask 在子任务会话里合成的
+ * 进侧车窗口的行：user / assistant 且正文是字符串。先过滤再取行，与侧车渲染回归 replay_data.py 的取法一致：只有工具调用的
+ * assistant 行以空串落库，照常计入窗口，到侧车渲染时才丢弃；正文不是字符串的行（目前只有 subtask 在子任务会话里合成的
  * report 行）只在这里滤掉
  */
-function toRows(history: Message[], limit: number): LayaRow[] {
-  const rows: LayaRow[] = [];
-  for (const m of history) {
-    if ((m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
-    rows.push({
-      role: m.role,
-      content: m.content,
-      userId: str(m.metadata?.[WellKnownMetadataKeys.UserId]),
-      nick: str(m.metadata?.[WellKnownMetadataKeys.Nickname]) ?? m.name,
-    });
-  }
-  return rows.slice(-limit);
-}
+const isRow = (m: Message): m is Message & { role: 'user' | 'assistant'; content: string } =>
+  (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string';
+
+/** 窗口的行 → 侧车的行：nick 取 metadata.nickname，缺失回落 name（归档时为 userId） */
+const toRow = (m: Message & { role: 'user' | 'assistant'; content: string }): LayaRow => ({
+  role: m.role,
+  content: m.content,
+  userId: str(m.metadata?.[WellKnownMetadataKeys.UserId]),
+  nick: str(m.metadata?.[WellKnownMetadataKeys.Nickname]) ?? m.name,
+});
 
 /** 侧车错误响应体 `{"error": "<code>"}` 里的错误码（只含码，不含消息内容） */
 function errorCode(text: string): string {
@@ -119,24 +115,6 @@ function errorCode(text: string): string {
 const IMAGE_WINDOW = 20;
 /** 其中图片只有指针的达到这么多条，生效时诊断项报 warn */
 const POINTER_ONLY_WARN = 10;
-
-/**
- * 判定时这条消息的图片是否都只有指针、没有内容描述。只有指针：描述位为空（识别执行完毕但没有描述，如没有可用的
- * 识别模型），或只有不带描述的附件引用 `[图片 | ref:…]`（media 关了图片到达即识别时写的）。识别失败的占位不算
- * （media 每次失败另记 warn）。多张图时每张都只有指针才算。附件识别还没写回（超过 mediaWaitMs、识别抛错、media
- * 缺席）或没有图片附件时返回 undefined，不计入：前者由自检汇总的「缺附件描述」反映，media 缺席见依赖说明
- */
-function imagesPointerOnly(message: IncomingMessage): boolean | undefined {
-  const descs = message._attachmentDescriptions;
-  if (!descs) return undefined;
-  const images = (message.attachments ?? []).flatMap((a, i) => (a.kind === 'image' ? [descs[i]] : []));
-  if (images.length === 0) return undefined;
-  return images.every(d => {
-    if (!d?.trim()) return true;
-    const refs = parseAttachmentRefs(d);
-    return refs.length > 0 && refs.every(r => !r.desc);
-  });
-}
 
 /** 一次判定：模型给出的，或兜底（speak = 是否被点名）及原因 */
 type Verdict =
@@ -362,12 +340,16 @@ function run(caps: Caps): void {
     if (state?.kind === 'waiting') return fallback('侧车重启中');
 
     const sid = message.sessionId;
-    // 窗口是最近 historyRows 条 user / assistant 且正文是字符串的行：多取一倍，过滤后再取（见 toRows）
-    const fetched = cfg.historyRows * 2;
-    const history = await (mem.getFullHistory?.(sid, fetched) ?? mem.getHistory(sid, fetched));
-    // 当前消息与归档用同一个 buildIncomingContent 拼、说话人按同一个 speakerOf 给，附件描述先等识别（有上限，超时照常判定）；
-    // 两边仍可能不一致（识别超时、文件描述晚写入等），由运行期自检计数
-    await waitForAttachmentDescriptions(message, caps.media, cfg.mediaWaitMs, logger.use);
+    // 窗口是这一条之前最近 historyRows 条 user / assistant 且正文是字符串的行：这一条一到就记进了聊天记录的，截到它之前
+    // （它本身与判定期间之后到的话已在历史里）
+    const history = await recentBefore(mem, sid, { before: message.recordedAt, limit: cfg.historyRows, keep: isRow });
+    // 当前消息与归档用同一个 buildIncomingContent 拼、说话人按同一个 speakerOf 给。带附件的先等这句的识别落定（识别完或失败；一条
+    // 消息的识别由媒体服务限时，出错由它记告警），看了内容再判；识别一到就已开始，这里命中同一次。两边仍可能不一致（识别出错、文件描述
+    // 晚写入等），由运行期自检计数
+    if (caps.media.present && message.attachments?.length) {
+      await caps.media.use.processMessage(message).catch(() => {});
+    }
+    // 描述没写回的（识别出错、媒体服务不在）不计入：前者由自检汇总的「缺附件描述」反映
     const pointerOnly = imagesPointerOnly(message);
     if (pointerOnly !== undefined) {
       recentImages.push(pointerOnly);
@@ -383,7 +365,7 @@ function run(caps: Caps): void {
     // 计入熔断）；历史行经库往返后本来也是 U+FFFD。自检记的仍是换之前的 cur，与归档事件带的原文同一口径
     const body = JSON.stringify(
       {
-        rows: toRows(history, cfg.historyRows),
+        rows: history.map(toRow),
         cur,
         curUserId: message.userId,
         // 与历史行同一口径：昵称缺失时回落 userId（归档时的 name），训练导出同样如此
@@ -502,17 +484,16 @@ function run(caps: Caps): void {
       logger.use.warn(`[laya] 判定异常，本条按后备判定只回点名: ${err}`);
       verdict = { speak: addressed, fallback: '判定异常' };
     }
-    // 判定日志：不含正文与昵称，带到达序号
+    // 判定日志：不含正文与昵称，带到达序号；带图的写明图当时有描述还是只有引用
     const detail =
       'fallback' in verdict
         ? `后备判定=${verdict.fallback}`
         : `logit=${verdict.logit.toFixed(3)} | 阈值=${verdict.threshold} | 版本=${verdict.version}`;
     logger.use.debug(
-      `[laya] 判定${arrivalTag(message)} | session=${sid} | speak=${verdict.speak} | addressed=${addressed} | ${detail} | ` +
-        `耗时=${Date.now() - started}ms`,
+      `[laya] 判定${arrivalTag(message)} | session=${sid} | speak=${verdict.speak} | addressed=${addressed} | ${detail}` +
+        `${imageNote(message)} | 耗时=${Date.now() - started}ms`,
     );
 
-    // 放行与吞掉都不等判定期间启动的附件识别（见 attachments.ts）
     if (!verdict.speak) {
       await archiveSwallowed(message, caps.messageArchive, logger.use, '[laya]');
       return; // swallow

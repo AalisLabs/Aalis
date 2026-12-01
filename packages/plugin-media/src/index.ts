@@ -43,6 +43,15 @@ const name = '@aalis/plugin-media';
 const DESCRIPTION_KIND_NOUNS = { image: 'kindImage', video: 'kindVideo' } as const;
 
 const configSchema = defineConfig({
+  recognitionTimeoutMs: {
+    type: 'number',
+    label: t('recognitionTimeoutMsLabel'),
+    default: 60_000,
+    min: 1,
+    integer: true,
+    onInvalid: 'error',
+    description: t('recognitionTimeoutMsDescription'),
+  },
   vision: {
     label: t('visionLabel'),
     fields: {
@@ -237,6 +246,7 @@ const configSchema = defineConfig({
 
 function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
   return {
+    recognitionTimeoutMs: cfg.recognitionTimeoutMs,
     vision: {
       recognizeOnArrival: cfg.vision.recognizeOnArrival,
       delivery: cfg.vision.delivery,
@@ -443,8 +453,8 @@ function run(caps: Caps): void {
   // 注册 analyze_image / update_image_description 工具
   registerMediaTools(caps, svc);
 
-  // 挂到输入阶段：每条输入进一轮之前识别它的附件，随本次激活撤回
-  caps.hooks.use.middleware('agent:input:before', buildInputMiddleware(caps, svc));
+  // 挂到输入阶段：每条带附件的输入进一轮之前交给 processMessage，下一步用得着结果的才等，随本次激活撤回
+  caps.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
   logger.info(
     `媒体识别已挂到输入阶段 (vision=${cfg.vision.recognizeOnArrival ? 'recognize-on-arrival' : 'pointer-only'}/${cfg.vision.delivery}, audio=${cfg.audio.mode}, video=${cfg.video.mode})`,
   );

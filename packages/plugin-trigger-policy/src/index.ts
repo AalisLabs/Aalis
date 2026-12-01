@@ -11,6 +11,7 @@ import {
   archiveSwallowed,
   createBotNames,
   hitsMuteKeyword,
+  imageNote,
   isActiveTrigger,
   isAddressed,
   markTriggered,
@@ -209,9 +210,9 @@ function run(caps: Caps): void {
 
     const addressed = isAddressed(message, botNames(e.triggerNames, message), e);
     const decision = decide(s, e, addressed);
-    // 判定日志：不含消息正文，带到达序号
+    // 判定日志：不含消息正文，带到达序号与这句的图当时有没有描述（不等识别，判的是这时的样子）
     logger.use.debug(
-      `[trigger] 判定${arrivalTag(message)} | session=${sessionId} | speak=${decision.speak} | addressed=${addressed} | reason=${decision.reason}`,
+      `[trigger] 判定${arrivalTag(message)} | session=${sessionId} | speak=${decision.speak} | addressed=${addressed} | reason=${decision.reason}${imageNote(message)}`,
     );
     if (!decision.speak) {
       await archiveSwallowed(message, messageArchive, logger.use, '[trigger]');

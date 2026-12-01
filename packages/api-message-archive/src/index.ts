@@ -1,3 +1,4 @@
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
 import { roomClass, rootSessionOf, type SessionInfo } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
@@ -41,11 +42,40 @@ export interface ArchiveNoticeOptions {
   data?: Record<string, unknown>;
 }
 
+/**
+ * 同一会话里经存档写进会话历史的各条时间戳各不相同，与记忆里这个会话已存着的各条也不同（回滚按时间戳删，按时间戳改一条）：每个会话
+ * 一个时钟，四个写入口（saveMessage、recordArrival 与 archiveIncoming 记的新一条、recordOutbound、archiveNotice）共用，想要的时间戳
+ * （saveMessage 是消息带的，archiveNotice 是 options.timestamp，没有时与其余入口一样取此刻）晚于这个会话上一条、也晚于这个会话在记忆里
+ * 存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒；别的会话的时间戳不影响它。删了会话时钟不归零：之后的一代接着往后排，与删除
+ * 之前的一代不会撞上同一个时间戳（删除之前一到就记下的话之后补的时候，按时间戳改不到新一代的哪一条）。同一会话的各条按调用的先后写进记忆、发
+ * message-archive:written：这个会话里先调用的都写完、通知完，才取时间戳写这一条，时间戳的先后就是调用的先后。只有一处例外：
+ * archiveIncoming 补一到就记下的那一条、那一条已被删掉时另记的一条不取时间戳，用那一条的（见 archiveIncoming）
+ */
 export interface MessageArchiveService {
   saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void>;
   /**
-   * 归档一条入站消息。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式（opened 开轮，joined 插进在跑的一轮）记进
-   * 元数据的 TurnId、TurnEntry；没进一轮的（被触发判定或流控吞掉的、被放掉的）不给。
+   * 话一到就记：记的是调用时它的样子（不等附件识别）、不带回合，元数据带 Arrived（schema-message）；记下之后把这一条的时间戳写在消息的
+   * recordedAt 上，这时不发 inbound:message:archived。之后交给 archiveIncoming 的带着这个 recordedAt（同一个对象或它的拷贝）时补这一条、
+   * 不另记，兑现之前交给 archiveIncoming 的另记一条。记忆后端不支持按时间戳改（没有 replaceMessageAt）时补不了，不一到就记、不写
+   * recordedAt，照旧在交给 archiveIncoming 时记。带附件的在记下之后（不记的照样）交给媒体服务开始识别（api-media 的
+   * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
+   * 这一次。
+   *
+   * 空闲开话题的提示（triggerType 为 idle）不落档、不识别（同 archiveIncoming）
+   */
+  recordArrival(message: IncomingMessage): Promise<void>;
+  /**
+   * 把一条入站消息记成最终的样子，发一次 inbound:message:archived。同一条消息只交给它一次：被相位吞掉的由吞掉它的一方交，交给 agent 的
+   * 由 agent 在它进了一轮或被放掉时交。不等附件识别：记下调用时的样子就兑现；附件的识别（api-media 的 processMessage，对传入的消息
+   * 对象，识别结果写回入参）还没落定的，落定之后按同一个时间戳把那一条补成带描述的样子，这时才发 inbound:message:archived。补的这一笔
+   * 由存档在后台做完，停用时等它；那一条在这之前已被删掉（清了消息历史、删了会话）的不补、不发。记忆后端不支持按时间戳改（没有
+   * replaceMessageAt）时补不了，等识别落定再记、再兑现。
+   * - 不带 recordedAt 的（没经 recordArrival 记过）记一条新的。turn 是它进的那一轮（agent 开轮或插入时给）：回合 id 与进入方式
+   *   （opened 开轮，joined 插进在跑的一轮）记进元数据的 TurnId、TurnEntry；没进一轮的（被触发判定或流控吞掉的、被放掉的）不给。
+   * - 带 recordedAt 的按那一条的时间戳把它补成现在的样子（记忆的 replaceMessageAt）：正文与元数据，不再带 Arrived（交到这里的都已
+   *   判完）、不记回合（turn 不起作用），不发 memory:messages-rewritten。那一条已被删掉（清了消息历史，按时间戳改不到）时在它到的位置
+   *   另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 Arrived、不记回合。
+   * 交回兑现时记下的那一条：识别还没落定的不带描述。
    *
    * 空闲开话题的提示（triggerType 为 idle）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 undefined，不发
    * inbound:message:archived。调用方不必自己挡
@@ -64,10 +94,9 @@ export interface MessageArchiveService {
    *    outboundMediaMessage 记（她发的 role assistant，插件发的 role notice），元数据带 SentRef，文件的描述位写文件名、另带
    *    SentName；没有地址的（data URL、file:// 与本机路径）记成事件标记，正文与元数据的文字对象是 {@link unaddressedText}，
    *    不把内容写进正文。
-   * 3. 每条记录的元数据带出站的 Source、TurnId 与 CallId，都是有才记；同一会话里出站记录的时间戳各不相同（按会话与时间戳认
-   *    消息的下游据此分得开，如向量记忆换掉改写过的条目）。
+   * 3. 每条记录的元数据带出站的 Source、TurnId 与 CallId，都是有才记。
    * 4. 图、音、视频的描述取附件带的，发出即记、不等识图。她发的网址图片与视频没带描述时，参考实现记完之后在后台识图，补到后经
-   *    记忆的 updateMessageContent 改写这一条、发 memory:messages-rewritten；记忆后端不支持改写时不补。
+   *    记忆的 replaceMessageAt 按时间戳改写这一条、发 memory:messages-rewritten；记忆后端没有 replaceMessageAt 时不补。
    *
    * 全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。
    */
@@ -84,8 +113,7 @@ export interface MessageArchiveService {
 
 /**
  * 出站附件记进会话历史用的地址（{@link MessageArchiveService.recordOutbound} 第 2 条）：ref，没有 ref 时 data 是网址或存储地址的
- * 取 data；data URL、file:// 与本机路径没有。发送前要改写 data 的适配器（如换成自己落盘的副本）先按它把原来的地址留在 ref 上，
- * 旁观出站的一方（如会话服务的实时推送）按它给出与历史相同的附件
+ * 取 data；data URL、file:// 与本机路径没有。发送前要改写 data 的适配器（如换成自己落盘的副本）先按它把原来的地址留在 ref 上
  */
 export function outboundAddress(att: MessageAttachment): string | undefined {
   return att.ref ?? (isWebUrl(att.data) || isStorageUri(att.data) ? att.data : undefined);
@@ -134,6 +162,19 @@ export function speakerOf(
   if (birth === undefined || birth === incoming.platform || !isOwner(platform, userId)) return own;
   const account = authority?.ownerOn(birth);
   return account ? { userId: account.userId } : own;
+}
+
+declare module '@aalis/api-events' {
+  interface AalisEvents {
+    /**
+     * 经存档写进会话历史的一条写完了，message 是写下的那一条（带记下的时间戳）；四个写入口（saveMessage、recordArrival 与
+     * archiveIncoming 记的新一条、recordOutbound、archiveNotice）写的每一条都发。同一会话里按时间戳的先后发，下一条等这一次派发完
+     * 才写：旁观会话历史的一方（如会话服务的时间线）按收到的先后就排出与历史相同的次序，时间戳取了、还没写完的那一条不会落在后取的
+     * 之后。例外是 archiveIncoming 在一到就记下的那一条的位置另记的一条：它的时间戳早于之后写下的，旁观的一方收到早于已收到的时间戳
+     * 时按历史重排。监听方当场处理完，不要等同一会话的存档写入（会互相等住）
+     */
+    'message-archive:written': [data: { sessionId: string; message: Message }];
+  }
 }
 
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----

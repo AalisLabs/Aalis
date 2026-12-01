@@ -681,7 +681,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
-  it('会话里的一步（如识别附件）：新会话里发消息，处理期间对话区有一行转圈的说明、这条消息还没出现；做完后这条消息排在那一行上面，那一行不再转圈', async () => {
+  it('会话里的一步（如识别附件）：新会话里发消息，处理期间对话区有一行转圈的说明、这条消息还没出现；做完后那一行拿掉（它不进聊天记录，刷新之后同样没有），这条消息出现', async () => {
     const release = deferred();
     const probe = definePlugin({
       name: 'zz-step-probe',
@@ -715,10 +715,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
         element.querySelector('.spin') !== null,
       ]),
     );
-    expect(shown).toEqual([
-      ['提问', false],
-      ['附件看完了', false],
-    ]);
+    expect(shown).toEqual([['提问', false]]);
     expect(problems).toEqual([]);
   }, 60_000);
 

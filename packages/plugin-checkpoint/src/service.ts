@@ -5,7 +5,7 @@ import { isStorageNotFound, isStorageUri, type StorageService } from '@aalis/api
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
-import { WellKnownMetadataKeys } from '@aalis/schema-message';
+import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
 import { t } from './texts.js';
 
@@ -41,7 +41,10 @@ export interface TurnManifest {
   startedAt: number;
   endedAt?: number;
   files: CheckpointFileRecord[];
-  /** 这一轮对话消息的时间戳（只记属于这一轮的，见 commitTurn），rollbackWithChat 据此删除消息与向量条目 */
+  /**
+   * 这一轮对话消息的时间戳（只记属于这一轮的，见 commitTurn），rollbackWithChat 据此删除消息与向量条目；提交时没取到（抓取被拒、
+   * 记忆后端没有按时间段取消息的方法、提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
+   */
   messageTimestamps?: number[];
 }
 
@@ -59,6 +62,8 @@ interface TurnSummary {
 /** 进行中的回合：清单 + 本回合已快照的 uri（去重）+ 备份文件计数器 */
 interface ActiveTurn {
   manifest: TurnManifest;
+  /** 这一轮收下的各条输入记在会话历史里的时间戳，提交时取：群里一到就记的输入不带回合 id，按回合 id 认不出 */
+  received: () => number[];
   snapshotted: Set<string>;
   blobIndex: number;
 }
@@ -104,13 +109,19 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── 生命周期 ────────────
 
   /**
-   * 在一轮里跑 fn：fn 的异步上下文里发生的存储改动记进这一轮，fn 结束（含抛错）即提交。
-   * 开始与结束在同一次调用里配对，同一会话并发的几轮互不结束对方。提交失败只告警：回复已经发出，
-   * 这一轮只是不能回滚。
+   * 在一轮里跑 fn：fn 的异步上下文里发生的存储改动记进这一轮，fn 结束（含抛错）即提交；received 在提交时交出这一轮收下的
+   * 各条输入记在会话历史里的时间戳（不给时没有）。开始与结束在同一次调用里配对，同一会话并发的几轮互不结束对方。提交失败只
+   * 告警：回复已经发出，这一轮只是不能回滚。
    */
-  async runTurn<T>(turnId: string, sessionId: string, fn: () => Promise<T>): Promise<T> {
+  async runTurn<T>(
+    turnId: string,
+    sessionId: string,
+    fn: () => Promise<T>,
+    received: () => number[] = () => [],
+  ): Promise<T> {
     const turn: ActiveTurn = {
       manifest: { turnId, sessionId, startedAt: Date.now(), files: [] },
+      received,
       snapshotted: new Set(),
       blobIndex: 0,
     };
@@ -140,8 +151,9 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 提交一个回合：补 endedAt + 抓消息时间戳 + 落盘 manifest + 触发 GC。无改动则跳过。
-   * 消息只记时间窗里属于这一轮的：元数据的回合 id 是这一轮的（输入、工具调用组、回复、带回合 id 的出站记录与投递失败记录，
-   * 经工具发出的也带它）。同一时间窗里别的来源的输入与别的回合的产出不记，回滚时不连带删掉
+   * 消息只记属于这一轮的：这一轮收下的各条输入（received 交出的，不看时间），与这一轮开始之后（不设上界）元数据的回合 id 是这一轮
+   * 的（工具调用组、回复、带回合 id 的出站记录与投递失败记录，经工具发出的也带它；本机会话的输入也带）。同一段时间里别的来源的输入
+   * 与别的回合的产出不记，回滚时不连带删掉
    */
   private async commitTurn(turn: ActiveTurn): Promise<void> {
     const m = turn.manifest;
@@ -151,10 +163,13 @@ export class CheckpointServiceImpl implements CheckpointService {
     try {
       const memory = this._memory?.use;
       if (memory && typeof memory.getMessagesBySessionRange === 'function') {
-        // 宽松边界 200ms，用于容纳 archiveIncoming/saveMessage 时钟偏差
-        const msgs = await memory.getMessagesBySessionRange(m.sessionId, m.startedAt - 200, m.endedAt + 200);
+        // 从这一轮开始时的墙钟（放宽 200ms 容纳各方取时间的先后）读到末尾：这一轮写下的各条，存档给的时间戳不早于这一轮里的时刻，
+        // 却可能远晚于结束时的墙钟（存档按会话错开，这个会话存着的最后一条晚于此刻时之后各条都排在它后面，如重启之前墙钟偏快、
+        // 重启之后被校回），按结束时的墙钟截会漏掉
+        const msgs = await memory.getMessagesBySessionRange(m.sessionId, m.startedAt - 200, Number.POSITIVE_INFINITY);
         const ours = msgs.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.TurnId] === m.turnId);
-        m.messageTimestamps = ours.map(msg => msg.timestamp).filter((t): t is number => typeof t === 'number');
+        const stamps = ours.map(msg => msg.timestamp).filter((t): t is number => typeof t === 'number');
+        m.messageTimestamps = [...new Set([...turn.received(), ...stamps])];
       }
     } catch (err) {
       this.logger.warn(`抓取本轮消息时间戳失败: ${(err as Error).message}`);
@@ -441,6 +456,7 @@ export class CheckpointServiceImpl implements CheckpointService {
         errors: [{ uri: '', reason: t('noCheckpoint') }],
         alsoChangedBy: [],
         deletedMessages: 0,
+        removedMessages: [],
         chatDeleted: false,
       };
     }
@@ -449,12 +465,18 @@ export class CheckpointServiceImpl implements CheckpointService {
     const result: RollbackWithChatResult = {
       ...fileResult,
       deletedMessages: 0,
+      removedMessages: [],
       chatDeleted: false,
     };
 
-    const timestamps = manifest.messageTimestamps ?? [];
+    const timestamps = manifest.messageTimestamps;
+    if (timestamps === undefined) {
+      result.errors.push({ uri: '', reason: t('messagesNotCaptured') });
+      result.ok = false;
+      return result;
+    }
     if (timestamps.length === 0) {
-      // 无消息可删（例如旧 checkpoint），仅文件回滚生效
+      // 这一轮没有消息，只有文件回滚
       result.chatDeleted = true;
       return result;
     }
@@ -467,7 +489,14 @@ export class CheckpointServiceImpl implements CheckpointService {
         result.ok = false;
         return result;
       }
+      // 删之前按时间先后逐条读出要删的各条，交给调用方：按整段时间一次读会被记忆后端的条数上限截断，这一轮的输入可能远早于它结束，
+      // 中间夹着的别的消息多了，靠后的就读不到
+      const removed: Message[] = [];
+      for (const at of [...timestamps].sort((a, b) => a - b)) {
+        removed.push(...((await memory.getMessagesBySessionRange?.(sessionId, at, at)) ?? []));
+      }
       result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
+      result.removedMessages = removed;
       result.chatDeleted = true;
     } catch (err) {
       result.errors.push({ uri: '', reason: t('deleteMessagesFailed', { error: textOf(err) }) });

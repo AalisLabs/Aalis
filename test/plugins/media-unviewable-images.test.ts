@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
@@ -19,6 +20,7 @@ import { defineTexts, resolveText, toSource } from '../../packages/schema-i18n/s
 import {
   buildIncomingContent,
   type IncomingMessage,
+  type Message,
   parseAttachmentRefs,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
@@ -47,6 +49,7 @@ const LANDED = /^\[图片 \| ref:data:\/images\/webui-default\/media\/[0-9a-f]{1
 
 function cfg(recognizeOnArrival: boolean): MediaConfigResolved {
   return {
+    recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival, delivery: 'auto', maxTokens: 300, think: false },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
@@ -150,16 +153,17 @@ describe('没有能看图的模型', () => {
     await registerHubs(app);
     await app.plugins.register(memoryInMemory, {});
     await app.plugins.register(messageArchivePlugin, { debugLogs: false });
-    const host = app.bind({ provide, messageArchive });
+    const host = app.bind({ provide, events, messageArchive });
     const dataRoot = { name: 'data', kind: 'data', browsable: true, readable: true, writable: true, deletable: true };
     host.provide.use(storage, { listRoots: () => [dataRoot] } as unknown as StorageService);
     host.provide.use(media, new MediaServiceImpl(emptyMediaCaps(logger), cfg(true)));
+    const archived: Message[] = [];
+    host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
 
-    const archived = await host.messageArchive.use.archiveIncoming(
-      webui([{ kind: 'image', data: png('c1') }], '看看这个'),
-    );
-    if (!archived) throw new Error('没落档');
-    const { message } = archived;
+    // 存档不等识别：处理落定后补成的样子随入站已归档发出
+    await host.messageArchive.use.archiveIncoming(webui([{ kind: 'image', data: png('c1') }], '看看这个'));
+    await vi.waitFor(() => expect(archived).toHaveLength(1));
+    const [message] = archived;
     expect(message.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([{ kind: 'image', ref: written[0] }]);
     // 没有会话管理：判不出房间类别，正文写这条消息自己的说话人
     expect(message.content?.split('\n')).toEqual(['[console]: 看看这个', expect.stringMatching(LANDED), UNVIEWABLE(1)]);

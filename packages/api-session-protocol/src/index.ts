@@ -532,7 +532,9 @@ const inputBase = {
 const itemBase = {
   /** 会话里唯一；tool-call 的 itemId 就是工具调用的 callId（存档里没记 callId 的旧数据与没有执行的调用除外） */
   itemId: z.string(),
-  /** 所在回合的 id：进了某一轮的输入（提问与通知）带它；被吞掉的、被放掉的输入与回合外的宿主事件没有 */
+  /**
+   * 所在回合的 id：进了某一轮的输入（提问与通知）带它；群里一到就记下的输入、被吞掉的、被放掉的输入与回合外的宿主事件没有
+   */
   turnId: z.string().optional(),
   at: z.number(),
 };
@@ -543,7 +545,7 @@ const itemBase = {
  * - user-message：说话人自己写的话与附件（给模型看的发送者前缀、引用与附件描述不在文字里；存档没记发言人写的话的旧提问，文字是
  *   存档正文原样）；随这条提问转发来的聊天记录在 forwards，每项带给界面的事实（条数、参与者、转发的文字，界面画成单独的块；
  *   获取失败、展开出错或适配器关掉了展开的没有事实），文字里没有它们的占位；进了一轮的带 turnId 与 entry（见 inputBase），
- *   与通知一样；
+ *   与通知一样，群里一到就记下的不带、按到的先后单独出现；
  * - agent-message：她的文字与附件（可以只有附件）、模型与这一轮的 token；房间里没发出去的（工具调用之前说的、重试丢掉的、没回复就收尾的一轮里说的、
  *   平台没收下的）带 undelivered。没回复就收尾的一轮说的话不落库，只在实时推送里，历史里没有这几条；其余几种历史里同样标出；
  * - reasoning：思考文字；
@@ -560,7 +562,8 @@ const itemBase = {
  * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
  *   会话里的一步（schema-message 的 session:step，如识别附件、压缩）从开始推到结束：topic 是它的 kind，text 是报的一方给的那句，
  *   带 step，在做的为 running，做完、出错后为 ended、text 换成结果那一句；kind 与别的通知种类同名时同样按 step 认它是一步。
- *   在某一轮里、这一轮报出结局之前开始的带这一轮的 turnId。它只在实时推送与在做时的快照里（按开始的时刻排），不进历史。
+ *   在某一轮里、这一轮报出结局之前开始的带这一轮的 turnId。它只在实时推送与在做时的快照里，不进历史：排在开始时这个会话里写下的
+ *   最后一条之后，快照里同样。客户端收到 ended 就拿掉这一行：刷新之后没有它，结果在聊天记录里的另有一条（如压缩的分隔线）。
  *   宿主通知（schema-message 的 hostNotice）的 topic 是它的 kind，另带 noticeId（hostNotice.id）与 facts（hostNotice.facts，
  *   给界面的事实，键由定义这个 kind 的契约约定）；text 是给人看的那句（hostNotice.text），通知没给时是写给模型的正文。
  *   界面认得的 kind 按事实画成状态、不显示 text，如后台任务的结束通知（api-tools 的 BACKGROUND_TASK_NOTICE，noticeId
@@ -576,8 +579,10 @@ const itemBase = {
  *   parts 是产出方给的拆分表，显示名与次序照它，界面不认分项；compressAt 是实际压缩的使用率（会话服务取压缩服务给的
  *   自动压缩线与裁剪预算占窗口比例中较小的那个），没有压缩服务或不自动压缩时没有；
  * - turn：回合开始与结束（outcome）。source 是这一轮的来源（开轮那条输入的 source），真人消息开的没有；历史里由 agent 写的回合
- *   记录还原，排在这一轮最后落库的那条之后，带 outcome；没写回合记录的（旧存档、第三方 agent）历史里没有；
- * - queue：这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后；进了一轮的记进聊天记录才移走），整份替换；每个会话
+ *   记录还原，排在记着回合记录的那一条（这一轮最后落库的那条）之后，带 outcome；没写回合记录的（旧存档、第三方 agent）历史里没有。
+ *   实时与在跑时的快照里同一个位置：写下回合记录之前它在这一轮的最下面，之后推出的条目排在它之前（见条目推送的 insertBefore），写下
+ *   时就落在那里；
+ * - queue：这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后；进了一轮的补完或记进聊天记录才移走），整份替换；每个会话
  *   一条，itemId 固定为 queue。它不是时间线上的一条，界面画在输入框上方；各条写说话人、给人看的那句（宿主通知与平台事件合成的
  *   入站是它们的文字对象，同通知）与附件个数。会话服务重启之后，到下一次排队变化之前没有。
  */
@@ -766,7 +771,21 @@ export const SessionHistoryResultSchema = z.object({
 
 const pushBase = { sessionId: z.string(), epoch: z.string(), seq: z.number().int().nonnegative() };
 
-export const ItemPushParamsSchema = z.object({ ...pushBase, item: SessionItemSchema });
+/**
+ * 条目的开始与完成。insertBefore 只在客户端第一次放入这个条目时起作用：排在这个 itemId 的条目之前，客户端没有那个条目时接在
+ * 最后；已经有同一 itemId 的照旧原地覆盖。她一轮里这一步的输出（思考、正文、工具卡）还没写进聊天记录时，这期间新出现的别的条目
+ * 带它、指向这一步的第一条：这一步留在最下面，写进聊天记录时就落在那里。这一轮还没写下回合记录时，她的输出带它、指向回合条目，
+ * 没有还没写进聊天记录的输出时新出现的别的条目同样指向回合条目：回合条目留在这一轮的最下面，写下回合记录时落在那里。都与按记下
+ * 的先后排的历史同序。replace 为真的只换掉客户端
+ * 已有的同一 itemId，没有就不放：落了库的消息被改写（补完识别结果、写回图片描述）时按同一个 itemId 重推，客户端没有的在还没翻出
+ * 或已裁掉的更早部分里
+ */
+export const ItemPushParamsSchema = z.object({
+  ...pushBase,
+  item: SessionItemSchema,
+  insertBefore: z.string().optional(),
+  replace: z.literal(true).optional(),
+});
 
 /** 流式增量：text 接在这个条目的流式文字后面（消息与思考的正文，tool-call 的输出） */
 export const ItemDeltaParamsSchema = z.object({ ...pushBase, itemId: z.string(), text: z.string() });
@@ -797,7 +816,10 @@ export const TurnRewindParamsSchema = z.object({
   scope: z.enum(['code', 'code-and-chat']),
 });
 
-/** 回滚结果，含义同 api-checkpoint 的 RollbackResult；连对话一起回滚时另有删掉的消息数 */
+/**
+ * 回滚结果，含义同 api-checkpoint 的 RollbackResult；连对话一起回滚时另有删掉的消息数，删掉的输入里有 owner 发的提问时另有 prompt：
+ * 它们的文字（同时间线上提问条目的文字），空行连起来，客户端放回输入框
+ */
 export const TurnRewindResultSchema = z.object({
   ok: z.boolean(),
   restored: z.array(z.string()),
@@ -806,6 +828,7 @@ export const TurnRewindResultSchema = z.object({
   alsoChangedBy: z.array(z.object({ uri: z.string(), turnIds: z.array(z.string()) })),
   deletedMessages: z.number().int().nonnegative().optional(),
   chatDeleted: z.boolean().optional(),
+  prompt: z.string().optional(),
 });
 
 // ════════════════════════════════════════════════════════════

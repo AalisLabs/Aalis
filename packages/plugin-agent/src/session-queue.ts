@@ -4,15 +4,15 @@
 // 输入一到就交给通道，它的逐条处理在交给通道之后开始，结果挂在这条输入上：处理后的那一条，或被丢掉（中间件丢掉、处理出错）。
 // 会话空闲时由这条开一轮，它的处理是这一轮的第一步；待插入与排队的当场开始处理。被丢掉的从所在的一轮、待插入或排队里撤出。
 // 真人消息（不带 source）到时由真人消息开的一轮在跑，按这个会话「新消息进来的方式」分三种：插进这一轮（它还收输入时；这一轮
-// 在每次调用模型之前取走处理完的待插入，按入队先后，前面一条还没处理完时后面的等它）、排到它之后、停下它并排到队首（与停一轮
-// 同一条路）。后两种只对这一轮开出之后才到的话起作用，先到而进通道晚的照插进这一轮的走法。其余的、插不进的排队；一轮结束
-// 后取队首：队首是真人消息时队里的真人消息一起开下一轮，队首是带来源的注入时只开它，那一轮同样先等这一批处理完。开下一轮的是
+// 在每次调用模型之前取走处理完的待插入，按入队先后，前面一条还没处理完、或取的一方还不收它时后面的等它）、排到它之后、停下它并排到队首（与停一轮
+// 同一条路）。后两种只对这一轮开出之后才到 agent 的话起作用，开出之前就到了、进通道晚的照插进这一轮的走法。其余的、插不进的
+// 排队；一轮结束后取队首：队首是真人消息时队里的真人消息一起开下一轮，队首是带来源的注入时只开它，那一轮同样先等这一批处理完。开下一轮的是
 // 这一批里入队最早那条的调用，回合跑在它的异步上下文里（注入方据此认出自己那一轮），其余各条等这一轮结束。停一轮可以连同排队与
 // 待插入的一起放掉；放掉的在这个会话在跑的一轮收尾时由 agent 按先后归档（各自等处理完才归档），agent 在一个会话里的写入因此
 // 不交错。不归档的停止不等逐条处理：这一轮与放掉的输入（含收尾时已交给 agent、还没归档的）当场作废，还在做的处理完结果
 // 不用。一轮被停下即不再收输入。关闭（停机）之后到的以放掉落定（要归档）。按住的会话（清消息历史期间）到的输入等放开再交。
-// 等候的集合（排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没记进聊天记录的）变了时报给 onWaiting：列进去的一直列到
-// 它记进聊天记录、被放掉或被丢掉。
+// 等候的集合（排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没归档的）变了时报给 onWaiting：列进去的一直列到它归档
+// （一到就记下的是补完那一条）、被放掉或被丢掉。
 // ============================================================
 
 import { actorOf } from '@aalis/api-authority';
@@ -51,6 +51,8 @@ export interface Turn {
   reason?: string;
   /** 停下它的人：有人停时才有 */
   stoppedBy?: StoppedBy;
+  /** 被不归档的停止作废了（见 {@link SessionQueues.stop}）：还没开始归档的输入不再归档 */
+  discarded?: boolean;
 }
 
 /** 停下一轮的人，与入站的授权身份同一形状 */
@@ -63,7 +65,7 @@ interface Running {
   readonly batch: readonly Entry[];
   /** 进了这一轮的输入（开轮的与插进来的，被丢掉的撤出）：这一轮落定时一起落定 */
   readonly members: Entry[];
-  /** 开轮的这一批里最大的到达序号：序号比它大的是这一轮开出之后才到的 */
+  /** 这一轮开出时到了 agent 的输入的先后号已经数到几（见 {@link SessionQueues.arrived}）：比它大的是这一轮开出之后才到的 */
   readonly horizon: number;
   /** 还收输入：最后一次模型调用返回最后的回复之后、被停下之后、或这一轮收尾时为假 */
   accepting: boolean;
@@ -83,7 +85,7 @@ interface Channel {
   joining: Entry[];
   /** 放掉、由 agent 在这一轮收尾时处理的，按先后；agent 处理完一条才撤出它 */
   dropped: Entry[];
-  /** 从排队或待插入进了在跑的一轮、进来时已经处理完（列在等候的集合里）的：记进聊天记录、这一轮落定或作废时移出 */
+  /** 从排队或待插入进了在跑的一轮、进来时已经处理完（列在等候的集合里）的：归档、这一轮落定或作废时移出 */
   entering: Entry[];
 }
 
@@ -100,6 +102,9 @@ export class SessionQueues {
   /** 按住的范围：sessions 不给即全部会话，放开时 released 落定 */
   readonly #holds = new Set<{ readonly sessions?: ReadonlySet<string>; readonly released: Promise<void> }>();
   #seq = 0;
+  /** 到了 agent 的输入各自的先后号（见 {@link arrived}），与已经数到几 */
+  readonly #arrivals = new WeakMap<IncomingMessage, number>();
+  #arrived = 0;
   #closed = false;
 
   constructor(private readonly onWaiting: (sessionId: string, waiting: readonly IncomingMessage[]) => void) {}
@@ -125,13 +130,21 @@ export class SessionQueues {
   }
 
   /**
+   * 一条输入到了 agent：入站在判定要不要回之前交来，之后才交给通道（还在判定里、排在同一个会话前一条后面时晚交）。给它记一个先后号，
+   * {@link place} 据此认它是不是在跑的一轮开出之后才到的
+   */
+  arrived(message: IncomingMessage): void {
+    this.#arrivals.set(message, ++this.#arrived);
+  }
+
+  /**
    * 交一条刚到的输入，prepare 是它的逐条处理：交出处理后的那一条，被丢掉时没有，抛错同被丢掉。已关闭时放掉（要归档，处理由
    * 调用方自己做）；会话空闲时由这次调用开轮，它的处理是这一轮的第一步（见 {@link opened}）；别的当场开始处理。在跑的一轮由真人消息开、
    * 这条也是真人消息时按 whileBusy：join 在这一轮还收输入时待插入；queue 排队；interrupt 把这条排到队首、由它开下一轮（先排着的
    * 注入在它之后；不然先开的是注入那一轮，而它不被打断），这一轮还停得下的先停下它（同 {@link stop}，停下它的人是这条输入的授权
-   * 身份）。queue 与 interrupt 只对这一轮开出之后才到的话起作用：到达序号不比开轮那一批大的（先到而在触发判定里等过的），不是
-   * 这一轮开出之后才说的话，照 join 走；没有到达序号的当作刚到。其余排队。待插入与排队的 ready 在它所在的一轮结束、或被放掉、
-   * 撤出时交出 undefined，轮到它开轮时交出那一轮
+   * 身份）。queue 与 interrupt 只对这一轮开出之后才到的话起作用：这一轮开出之前就到了 agent（{@link arrived}）、交进通道晚的
+   * （在触发判定里、排在同一个会话前一条后面等过的），不是这一轮开出之后才说的话，照 join 走；没经 arrived 的当作刚到。其余排队。
+   * 待插入与排队的 ready 在它所在的一轮结束、或被放掉、撤出时交出 undefined，轮到它开轮时交出那一轮
    */
   place(
     message: IncomingMessage,
@@ -156,9 +169,7 @@ export class SessionQueues {
     if (!running) return { route: 'open', turn: this.#open(channel, [entry], false) };
     entry.start();
     const human = running.turn.human && !message.source;
-    const { arrival } = message;
-    // 这条是在这一轮开出之后才到的；没有序号的当作刚到
-    const late = arrival === undefined || arrival > running.horizon;
+    const late = (this.#arrivals.get(message) ?? Number.POSITIVE_INFINITY) > running.horizon;
     const interrupts = human && whileBusy === 'interrupt' && late;
     const route = human && running.accepting && (whileBusy === 'join' || !late) ? 'join' : 'queue';
     if (interrupts) {
@@ -181,14 +192,14 @@ export class SessionQueues {
   }
 
   /**
-   * 取这一轮待插入、处理完的输入（按入队先后，取到第一条还没处理完的为止：后面处理完的也等它），它们随之进了这一轮；不收输入时
-   * 为空
+   * 取这一轮待插入、处理完、ready 认了的输入（按入队先后，取到第一条还没处理完或 ready 不认的为止：后面的也等它），它们随之进了
+   * 这一轮；不收输入时为空
    */
-  take(turn: Turn): IncomingMessage[] {
+  take(turn: Turn, ready: (message: IncomingMessage) => boolean = () => true): IncomingMessage[] {
     const channel = this.#channels.get(turn.sessionId);
     const running = channel?.running;
     if (!channel || running?.turn !== turn || !running.accepting) return [];
-    const pending = channel.joining.findIndex(entry => entry.kept === undefined);
+    const pending = channel.joining.findIndex(entry => entry.kept === undefined || !ready(entry.message));
     const taken = channel.joining.splice(0, pending < 0 ? channel.joining.length : pending);
     if (taken.length === 0) return [];
     running.members.push(...taken);
@@ -197,7 +208,7 @@ export class SessionQueues {
   }
 
   /**
-   * 进了一轮的这一条记进了聊天记录：它列在等候的集合里时移出。按对象认：agent 归档的就是 {@link opened} 与 {@link take} 交出的那一条
+   * 进了一轮的这一条归档了：它列在等候的集合里时移出。按对象认：agent 归档的就是 {@link opened} 与 {@link take} 交出的那一条
    */
   archived(message: IncomingMessage): void {
     const channel = this.#channels.get(message.sessionId);
@@ -205,6 +216,14 @@ export class SessionQueues {
     if (!channel || at < 0) return;
     channel.entering.splice(at, 1);
     this.#report(message.sessionId, channel);
+  }
+
+  /** 这一轮待插入、还没取走的输入（按入队先后）；不收输入时为空 */
+  joining(turn: Turn): IncomingMessage[] {
+    const channel = this.#channels.get(turn.sessionId);
+    return channel?.running?.turn === turn && channel.running.accepting
+      ? channel.joining.map(entry => entry.message)
+      : [];
   }
 
   /** 这一轮不再收输入：还没插进去的转为排队，排在队首 */
@@ -219,8 +238,8 @@ export class SessionQueues {
   /**
    * 停下这个会话在跑的一轮（turnId 给了而对不上时什么也不停）：它不再收输入，待插入的转为排队、之后到的排队，开下一轮；queued
    * 为真时连同排队与待插入的一起放掉。archive 为假时不等逐条处理：这一轮与放掉的输入（这一次与之前放掉、agent 还没归档的）
-   * 当场作废，不归档，还在做的处理完结果不用；已经交给 agent 逐条归档的（第一步落定之后的开轮这一批、插入点取走的）不收回，
-   * 照样归档完。by 是停下它的人。返回是否停下了在跑的一轮
+   * 当场作废（这一轮记下 discarded），不归档，还在做的处理完结果不用；agent 已经开始逐条归档的（开轮这一批开始归档之后、插入点
+   * 取走的）不收回，照样归档完。by 是停下它的人。返回是否停下了在跑的一轮
    */
   stop(
     sessionId: string,
@@ -246,6 +265,7 @@ export class SessionQueues {
       this.#report(sessionId, channel);
     }
     if (!archive && channel) {
+      if (channel.running) channel.running.turn.discarded = true;
       for (const entry of [...(channel.running?.members ?? []), ...channel.dropped]) {
         entry.start = undefined;
         entry.kept = false;
@@ -307,7 +327,7 @@ export class SessionQueues {
     const batch = head.message.source ? [head] : channel.queue.filter(entry => !entry.message.source).sort(bySeq);
     channel.queue = channel.queue.filter(entry => !batch.includes(entry));
     const next = this.#open(channel, batch, ran);
-    // 这一批里已经处理完的本来就列着，接着列到记进聊天记录
+    // 这一批里已经处理完的本来就列着，接着列到归档
     channel.entering.push(...batch.filter(entry => entry.kept));
     if (left) this.#report(turn.sessionId, channel);
     batch[0].wake(next);
@@ -362,9 +382,16 @@ export class SessionQueues {
     };
     let resolve!: () => void;
     const done = new Promise<void>(r => (resolve = r));
-    // 到达序号从 1 起：没有序号的不抬高它
-    const horizon = Math.max(0, ...batch.map(entry => entry.message.arrival ?? 0));
-    channel.running = { turn, batch, members: [...batch], horizon, accepting: true, ended: false, done, resolve };
+    channel.running = {
+      turn,
+      batch,
+      members: [...batch],
+      horizon: this.#arrived,
+      accepting: true,
+      ended: false,
+      done,
+      resolve,
+    };
     return turn;
   }
 
@@ -393,7 +420,7 @@ export class SessionQueues {
     entry.wake(undefined);
   }
 
-  /** 报这个会话等候的集合：排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没记进聊天记录的，按入队先后 */
+  /** 报这个会话等候的集合：排队与待插入的里处理完的，加上从这两处进了在跑的一轮、还没归档的，按入队先后 */
   #report(sessionId: string, channel: Channel): void {
     this.onWaiting(
       sessionId,

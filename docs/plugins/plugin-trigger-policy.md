@@ -41,7 +41,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 
 房间类别为 `owner-only` 的会话（owner 自己的会话）入站不经本相位：plugin-gateway 跳过它（[结构性放行](./plugin-gateway.md#结构性放行)），生效范围怎么配都不计数、不判定、不识别禁言关键词，也不进状态表、不排闲置话题。会话在本插件建过状态之后才变成 `owner-only` 的（如 owner 先在私聊里说过话、之后才登记为 owner），已建的状态与闲置定时器留到本插件停用或重启，其间闲置话题到点照常注入，注入直达 agent。
 
-判定流程（记入站、判定、清零在同一个同步段里做完，放行顺序即到达顺序）：
+判定流程（记下这条、判定、清零接连做完，中间不等别的事，也不看附件、不等识别，所以放行的先后就是到的先后）：
 
 0. 本插件不是生效的触发插件（`trigger` 服务选中的是另一家）→ `next()`，什么都不做：不计数、不识别、不归档。生效者每次入站只取一次，判定途中切换偏好不会让同一条消息被判两次。
 1. 带 `source` 的内部注入（闲置触发、定时任务、workflow）→ `next()` 跳过策略：不计数，不改写 `triggerType`（workflow agent 节点的 `proactive` 原样保留）。真人消息由平台适配器投递，不设 `source`。从别的平台往房间里插话（owner 从 WebUI 往群里发，api-session-manager 的 `fromElsewhere`）同样直接放行。
@@ -66,10 +66,10 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 **判定日志**：每条判定一行 debug 日志，不含消息正文：
 
 ```
-[trigger] 判定 | session=<会话> | speak=<true|false> | addressed=<true|false> | reason=<reason>
+[trigger] 判定 #<到达序号> | session=<会话> | speak=<true|false> | addressed=<true|false> | reason=<reason> [| 图=<有描述|只有引用|没有描述>]
 ```
 
-`reason` 形如 `计数=3/5 指数=0.412 (阈值=0.850)`，点名时为 `点名`。
+到达序号是网关打的（没经网关进来的不带）。`reason` 形如 `计数=3/5 指数=0.412 (阈值=0.850)`，点名时为 `点名`。带图的一句写明它的图判定时的样子（不等识别，判的是这时的样子）：`有描述`（识别写回了内容描述，识别失败的占位也算），`只有引用`（只有不带描述的图片引用），`没有描述`（识别还没落定、出错没写回，或媒体服务不在）；不带图的不写这一段。
 
 ## 与模型触发插件二选一
 
@@ -77,7 +77,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 
 - **切到 Laya**：在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`，或在 WebUI 设置「系统」的服务偏好里把 `trigger` 切到「Laya 模型」（即时生效）。
 - **切到规则判定（即时）**：在 WebUI 设置「系统」的服务偏好里把 `trigger` 切到「规则（计数/评分）」，下一条消息起由本插件判定。
-- **停用 Laya**：下一条消息起由本插件接手。
+- **停用 Laya**：从下一条消息起改由本插件判定。
 - 手改 `aalis.config.yaml` 的 `servicePreferences` 随配置热重载生效。
 
 本插件的计数、活跃指数与闲置活动时间只统计它生效时经过的消息与 bot 回复；从不生效切回生效时，计数接着它上次生效时的状态算。

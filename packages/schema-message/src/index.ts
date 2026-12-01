@@ -215,9 +215,20 @@ export interface IncomingMessage {
   source?: string;
   /**
    * 到达序号：网关在入站相位之前给每条入站消息打的，这次运行内递增（网关重载后从头计）。用于日志关联（见
-   * {@link arrivalTag}）与比同一个会话的两条入站谁先到；不落库、不进模型；没经网关进来的没有
+   * {@link arrivalTag}）；不落库、不进模型；没经网关进来的没有
    */
   arrival?: number;
+  /**
+   * 一到就记下的那一条在会话历史里的时间戳：消息存档的 recordArrival 记下之后写上，读聊天记录当上下文的一方按它截到这一条之前，
+   * 认出一轮的输入在历史里是哪一条的一方按它认（见 {@link recordedStamps}），它也是这条输入的位置（见 {@link placeOf}）；不落库、
+   * 不进模型；没一到就记的没有
+   */
+  recordedAt?: number;
+  /**
+   * 这条入站交接完的时刻（Date.now()）：进了 agent 的通道（agent 写）。没一到就记的输入以交进通道的时刻为位置（见
+   * {@link placeOf}）。不落库、不进模型
+   */
+  handedOver?: number;
   /**
    * 注入方的声明：这段文字在建立时经 owner 过目过原文（owner 自己写下，或每次由 owner 审批），算作 owner 亲手写的。
    * 注入方必须同时设 source；只给经 owner 过目原文的文字设，第一方的设置方在仓内守卫里登记
@@ -369,6 +380,54 @@ export function selfInitiatedActor(platform: string): { platform: string; userId
  */
 export function oneSpeaker(inputs: readonly Pick<IncomingMessage, 'platform' | 'userId'>[]): boolean {
   return inputs.every(m => m.platform === inputs[0].platform && m.userId === inputs[0].userId);
+}
+
+/**
+ * 一条输入的位置：一到就记下的是记下的时间戳（recordedAt），别的是交进 agent 通道的时刻（handedOver）。网关同一个会话的入站按过了
+ * 指令相位的先后记下、交给 agent，没一到就记的那条交进通道之后，后到的话才记，位置的先后就是交给她的先后。一轮的截断点是它第一条
+ * 输入的位置（见 {@link afterCut}）
+ */
+export function placeOf(message: Pick<IncomingMessage, 'recordedAt' | 'handedOver'>): number | undefined {
+  return message.recordedAt ?? message.handedOver;
+}
+
+/**
+ * 会话历史里这一条在截断点 cut 之后、可能还没交给她：一到就记下、还没补成最终样子的（元数据带 Arrived）、时间戳不早于 cut。网关按
+ * 到的先后交给 agent：一轮的第一条输入交出时，位置在它之前的都已判完（被挡下，或已交给 agent、进了更早的一轮）；之后还带 Arrived 的
+ * 可能还在判定、排着或插进这一轮。补成了最终样子的已判完（交给过她，或定了不交、只当上下文），不在此列。读历史当一轮上文、压缩、
+ * 扩窗的一方都跳过这些，她的回复、工具组、通知与别的记录不跳过
+ */
+export function afterCut(m: Pick<Message, 'timestamp' | 'metadata'>, cut: number): boolean {
+  return m.metadata?.[WellKnownMetadataKeys.Arrived] === true && (m.timestamp ?? 0) >= cut;
+}
+
+/**
+ * 手里没有一轮的输入的一方（压缩、工具里的召回）用的截断点：这些消息里最后一条带 from 的回合记录的 from（{@link TurnRecord}），没有
+ * 时为负无穷。那一轮开出时位置在 from 之前的都已判完，之后开的各轮截断点都不早于它，还没交给她的都在它之后。只读存下来的记录
+ */
+export function settledBefore(messages: readonly Pick<Message, 'metadata'>[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const record = messages[i].metadata?.[WellKnownMetadataKeys.TurnRecord] as Partial<TurnRecord> | undefined;
+    if (typeof record?.from === 'number') return record.from;
+  }
+  return Number.NEGATIVE_INFINITY;
+}
+
+/**
+ * 几条输入记在会话历史里的时间戳：归档交回的那一条的（archived），与一到就记下的那一条的（recordedAt：补成最终的样子时写失败了，
+ * 没有归档交回的那一条，历史里照样有它）。认出一轮的输入在历史里是哪几条的一方（交给模型时去重、连对话回滚、检索片段去重）共用
+ */
+export function recordedStamps(
+  inputs: readonly {
+    readonly message: Pick<IncomingMessage, 'recordedAt'>;
+    readonly archived?: Pick<Message, 'timestamp'>;
+  }[],
+): Set<number> {
+  return new Set(
+    inputs.flatMap(({ message, archived }) =>
+      [archived?.timestamp, message.recordedAt].filter((at): at is number => at !== undefined),
+    ),
+  );
 }
 
 /**
@@ -571,11 +630,15 @@ declare module '@aalis/api-events' {
      */
     'assistant:message:archived': [data: { sessionId: string; message: Message }];
     /**
-     * 入站消息已落库（来自 message-archive.archiveIncoming）。无论是否触发 agent 回复都会发出。
+     * 入站消息在会话历史里的记录定下来了，经 message-archive.archiveIncoming 记成最终的样子时发一次：没一到就记过的记下新一条时，
+     * 群里一到就记下的（message-archive.recordArrival，这时不发）补成最终的样子或在它到的位置另记时，带的是写下的样子；附件识别还没
+     * 落定的，等落定之后补上描述时才发。一到就记下、
+     * 之后没交给 archiveIncoming 的（被相位挡下而挡下它的一方没归档、处理出错、放掉、被丢掉、所在的一轮被拦下）历史里留着到的时候
+     * 那一条，不发。无论是否触发 agent 回复都会发出。
      *
      * payload 字段：
      * - `incoming`：原始入参（含 platform/userId/nickname/groupName/triggerType 等会话上下文，未必持久化）
-     * - `archivedMessage`：实际写入 memory 的 `Message`（经过预处理变换后的最终内容，可能与 `incoming.content` 不同）
+     * - `archivedMessage`：实际写入 memory 的 `Message`（archiveIncoming 记下的是经过预处理变换后的最终内容，可能与 `incoming.content` 不同）
      */
     'inbound:message:archived': [data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message }];
     'outbound:message': [message: OutgoingMessage];
@@ -740,13 +803,17 @@ export type ArchivedForward = Omit<ForwardedChat, 'content'>;
  *   会话服务据此标出提问是不是内部注入的、认出指令的回复。
  * - `HostNoticeKind`、`HostNoticeId`、`HostNoticeFacts`：宿主通知的子类（`hostNotice.kind`）、id（`hostNotice.id`）与给界面的
  *   事实（`hostNotice.facts`），存档写；会话服务据此给出通知条目的种类、id 与事实。
- * - `TurnId`：所在回合的 id（字符串）。进了一轮的输入由存档按 agent 归档时交来的回合记下，agent 写在这一轮落库的回复、工具
+ * - `TurnId`：所在回合的 id（字符串）。进了一轮的输入由存档按 agent 归档时交来的回合记下（群里一到就记下的不带），agent 写在这一轮落库的回复、工具
  *   结果与停下标记上，平台适配器写在一轮回复的投递失败记录上，出站记进历史的各条由写方按出站消息的 turnId 记下（有才记）；
- *   会话服务据此把存档归回回合、标出哪一轮的回复没发出，连对话回滚据此只删这一轮的消息。
+ *   会话服务据此把存档归回回合、标出哪一轮的回复没发出，连对话回滚据此认出这一轮落库的消息（这一轮收下的输入另按它们的时间戳认）。
  * - `TurnEntry`：输入怎么进的这一轮（字符串）：`opened` 是开轮的，`joined` 是插进在跑的一轮的。与 `TurnId` 一起由存档记下。
+ * - `Arrived`：群里一到就记下、还没判完的入站（true），存档在一到就记下时写；补成最终的样子、在它到的位置另记时不写（交给存档的
+ *   archiveIncoming 时已判完：交给了她，或定了不交）。它在历史里的位置是到的时候，不是进一轮的时候；在截断点之后带着它的可能还在
+ *   判定、排着或要插进一轮（{@link afterCut}）。
  * - `TriggerType`：入站消息的触发类型（字符串，即 {@link IncomingMessage}.triggerType），存档写。记的是触发判定放行这条时的
- *   结论，供事后审计区分真人消息与系统注入、看出它被放行的理由；放行之后仍可能被流控吞掉，进没进一轮看 `TurnId`。
- * - `TurnRecord`：一轮的结局与来源（{@link TurnRecord}）。agent 记在这一轮最后落库的那条回复上，没有落库回复的一轮另落一条只带
+ *   结论，供事后审计区分真人消息与系统注入、看出它被放行的理由；放行之后仍可能被流控吞掉。进了一轮的带 `TurnId`（群里一到就
+ *   记下的除外，它们不记进没进一轮）。
+ * - `TurnRecord`：一轮的结局、来源与截断点（{@link TurnRecord}）。agent 记在这一轮最后落库的那条回复上，没有落库回复的一轮另落一条只带
  *   `TurnId` 与它的事件标记（role system、kind EventMarker、正文为空，属于 {@link CONTROL_KINDS}）；会话服务据此在历史里还原
  *   这一轮的结局。
  * - `CallId`：工具调用的 id（字符串，即 `ToolCallContext.callId`）。agent 写在工具结果上，平台适配器写在经工具发出的
@@ -787,6 +854,7 @@ export const WellKnownMetadataKeys = {
   HostNoticeFacts: 'hostNoticeFacts',
   TurnId: 'turnId',
   TurnEntry: 'turnEntry',
+  Arrived: 'arrived',
   TriggerType: 'triggerType',
   TurnRecord: 'turnRecord',
   CallId: 'callId',
@@ -799,10 +867,12 @@ export const WellKnownMetadataKeys = {
   Text: 'text',
 } as const;
 
-/** 一轮的回合记录（{@link WellKnownMetadataKeys} 的 `TurnRecord`）：结局，与这一轮的来源（输入的 source，真人消息开的没有） */
+/** 一轮的回合记录（{@link WellKnownMetadataKeys} 的 `TurnRecord`）：结局、这一轮的来源（输入的 source，真人消息开的没有）与截断点 */
 export interface TurnRecord {
   outcome: 'replied' | 'silent' | 'aborted' | 'error';
   source?: string;
+  /** 这一轮的截断点：第一条输入的位置（{@link placeOf}）。会话历史里早于它到的话都已交给过她或定了不交（见 {@link settledBefore}） */
+  from: number;
 }
 
 /**

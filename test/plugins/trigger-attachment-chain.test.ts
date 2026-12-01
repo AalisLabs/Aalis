@@ -6,6 +6,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
@@ -16,22 +17,25 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
+import policyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
+import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
-// 附件识别整条链：Laya 判定前启动的识别，放行与吞掉都不等它
+// 附件识别整条链：图一到就开始识别，同一条消息只识别一次
 //
-// Laya 要看附件描述：判定前启动识别并最多等 mediaWaitMs；之后放行（交给 flow 相位与 agent）和吞掉
-// （影子归档）都不等识别完成。media 挂在输入阶段的中间件与归档对同一个消息对象调 processMessage，按对象记忆命中
-// 这次识别（在途则等它），整条链只识别一次。
+// 群里的话过了指令相位交给 agent 的 arrive，存档一到就记下它时就开始识别附件，装的是哪种触发插件都一样。用模型判定的
+// 触发插件（Laya）判带图的一句之前等这句的识别落定，看了内容再判，没有上限；按规则判定的（trigger-policy）不看内容，
+// 判定前不等。media 挂在输入阶段的中间件、判定与归档对同一个消息对象调 processMessage，按对象记忆命中这次识别（在途则
+// 等它），整条链只识别一次。被判定或流控吞掉的，结论一出钩子就返回，同一个会话后到的话随即往下走；这一句的那一条在识别落定后
+// 由存档补上描述、发一次入站已归档。
 //
-// 真实插件：gateway + flow-control + trigger-laya + message-archive（内存 memory 与 storage）；侧车是本地假服务。
-// media 是真实的 MediaServiceImpl，识别模型换成可卡住的替身；agent 替身按真实 agent 的顺序先跑 media
-// 输入阶段的中间件、再归档。每个用例用不同的图片 URL，避开描述缓存。
+// 真实插件：gateway + flow-control + 触发插件 + message-archive（内存 memory 与 storage）；侧车是本地假服务。
+// media 是真实的 MediaServiceImpl，识别模型换成可卡住的替身；agent 替身照真实 agent 在群里的做法，arrive 经存档一到就记，
+// handleMessage 先跑 media 输入阶段的中间件、再归档。每个用例用不同的图片 URL，避开描述缓存。
 // ════════════════════════════════════════════════════════════
 
 const AT = '<at self id="10000">Aalis</at> ';
@@ -81,13 +85,15 @@ afterEach(async () => {
   }
 });
 
-/** 假侧车：每次打分计数，按 speak 回 logit ±3（阈值 0） */
+/** 假侧车：每次打分记下当前消息（cur），按 speak 回 logit ±3（阈值 0） */
 async function startSidecar(speak: boolean) {
-  const state = { url: '', decided: 0 };
+  const state = { url: '', curs: [] as string[] };
   const server = createServer((req, res) => {
-    req.resume();
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
-      state.decided++;
+      if (req.method === 'POST')
+        state.curs.push((JSON.parse(Buffer.concat(chunks).toString('utf8')) as { cur: string }).cur);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ logit: speak ? 3 : -3, threshold: 0, version: 'v-test' }));
     });
@@ -98,17 +104,35 @@ async function startSidecar(speak: boolean) {
   return state;
 }
 
-async function setup(opts: { speak: boolean; flow?: Record<string, unknown> }) {
+/**
+ * trigger 选装哪种触发插件（缺省 Laya）：Laya 按 speak 判；trigger-policy 按固定间隔计数（缺省每 100 条，interval 可改），点名的回、
+ * 别的到数才回。测试宿主在判定相位登记的中间件排在触发插件之前（宿主的位次在插件之前）
+ */
+async function setup(opts: {
+  speak?: boolean;
+  flow?: Record<string, unknown>;
+  trigger?: 'laya' | 'policy';
+  interval?: number;
+  /** media 的「接触到图片立即识别」：缺省开 */
+  recognizeOnArrival?: boolean;
+}) {
   const app = new App({ logLevel: 'error' });
   booted.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, hooks, gateway, messageArchive });
+  const host = app.bind({ provide, events, hooks, gateway, messageArchive, memory });
   host.provide.use(storage, memoryStorage(new Map()));
 
   // 识别模型替身：放行闸门前不返回，记调用次数
   const vision = { calls: 0, gate: deferred() };
   const cfg = {
-    vision: { recognizeOnArrival: true, delivery: 'describe', maxTokens: 300, think: false, prompt: '' },
+    recognitionTimeoutMs: 60_000,
+    vision: {
+      recognizeOnArrival: opts.recognizeOnArrival ?? true,
+      delivery: 'describe',
+      maxTokens: 300,
+      think: false,
+      prompt: '',
+    },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
@@ -127,10 +151,11 @@ async function setup(opts: { speak: boolean; flow?: Record<string, unknown> }) {
   } as MediaProcessor);
   host.provide.use(media, svc);
 
-  const preprocess = buildInputMiddleware({ events: host.events, logger: fixedRef(silent) }, svc);
+  const preprocess = buildInputMiddleware(svc);
   const entered: IncomingMessage[] = [];
   host.provide.use(agent, {
     abort: () => false,
+    arrive: (msg: IncomingMessage) => host.messageArchive.use.recordArrival(msg),
     async handleMessage(msg: IncomingMessage) {
       entered.push(msg);
       await preprocess({ message: msg }, async () => {
@@ -144,68 +169,112 @@ async function setup(opts: { speak: boolean; flow?: Record<string, unknown> }) {
     archived.push(archivedMessage.content ?? '');
   });
 
-  const sidecar = await startSidecar(opts.speak);
+  const sidecar = await startSidecar(opts.speak ?? true);
 
-  const plugins = [memoryInMemory, messageArchivePlugin, gatewayPlugin, flowControlPlugin, layaPlugin];
+  const trigger = opts.trigger === 'policy' ? policyPlugin : layaPlugin;
+  const plugins = [memoryInMemory, messageArchivePlugin, gatewayPlugin, flowControlPlugin, trigger];
   await app.plugins.register(memoryInMemory, {});
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   await app.plugins.register(gatewayPlugin, {});
   await app.plugins.register(flowControlPlugin, opts.flow ?? {});
-  await app.plugins.register(layaPlugin, { endpoint: sidecar.url, mediaWaitMs: 30 });
+  if (opts.trigger === 'policy')
+    await app.plugins.register(policyPlugin, { intervalMode: 'fixed', fixedInterval: opts.interval ?? 100 });
+  else await app.plugins.register(layaPlugin, { endpoint: sidecar.url });
   // 激活闸：required 依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const p of plugins) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
 
+  /** 判定相位里、轮到触发插件之前卡住这一条：reached 在它卡住时落定，release 放它往下走 */
+  const holdBeforeTrigger = (message: IncomingMessage) => {
+    const reached = deferred();
+    const gate = deferred();
+    host.hooks.use.middleware('inbound:trigger', async (data, next) => {
+      if (data.message === message) {
+        reached.resolve();
+        await gate.promise;
+      }
+      await next();
+    });
+    return { reached: reached.promise, release: () => gate.resolve() };
+  };
+
   return {
     vision,
     entered,
     archived,
-    decided: () => sidecar.decided,
+    curs: sidecar.curs,
+    holdBeforeTrigger,
+    history: async () => (await host.memory.use.getFullHistory?.(SESSION, Infinity)) ?? [],
     send: (msg: IncomingMessage) => host.gateway.use.ingressMessage(msg),
     reply: () =>
       host.gateway.use.dispatchOutbound({ content: '好的', sessionId: SESSION, platform: 'onebot', source: 'agent' }),
   };
 }
 
-describe('附件识别整条链只识别一次', () => {
-  it('放行不等识别：识别未完成时 agent 已收到消息，输入阶段的中间件等完这次识别，归档不再识别', async () => {
+describe('图一到就开始识别', () => {
+  it.each([
+    'laya',
+    'policy',
+  ] as const)('判定相位还没轮到触发插件（%s）时，这条的图已在识别；整条链只识别一次', async trigger => {
+    const h = await setup({ trigger, speak: false });
+    const msg = imageMsg(`chain-arrival-${trigger}`);
+    const held = h.holdBeforeTrigger(msg);
+
+    const pending = h.send(msg);
+    await held.reached;
+    expect(await eventually(() => h.vision.calls === 1), '记进聊天记录时就开始识别').toBe(true);
+
+    held.release();
+    h.vision.gate.resolve();
+    await pending;
+    await flush();
+    expect(h.vision.calls).toBe(1);
+    expect(h.archived).toHaveLength(1);
+    expect(h.archived[0]).toContain('一只橘猫');
+  });
+});
+
+describe('用模型判定的触发插件等识别落定再判', () => {
+  it('识别没完不判、不交给 agent；识别完再判，侧车看到描述；交给 agent 之后输入阶段与归档不再识别', async () => {
     const h = await setup({ speak: true });
     const msg = imageMsg('chain-release');
 
     const pending = h.send(msg);
-    expect(await eventually(() => h.entered.length === 1), '识别未完成时就该交给 agent').toBe(true);
-    expect(msg._attachmentDescriptions).toBeUndefined();
-    expect(msg.triggerType).toBe('interval');
+    expect(await eventually(() => h.vision.calls === 1)).toBe(true);
+    await sleep(50);
+    expect(h.curs, '识别没完不问侧车').toEqual([]);
+    expect(h.entered).toHaveLength(0);
 
     h.vision.gate.resolve();
     await pending;
     await flush();
+    expect(h.curs).toHaveLength(1);
+    expect(h.curs[0]).toContain('一只橘猫');
+    expect(msg.triggerType).toBe('interval');
+    expect(h.entered).toEqual([msg]);
     expect(h.vision.calls, '判定、输入阶段的中间件、归档共用一次识别').toBe(1);
     expect(h.archived).toHaveLength(1);
     expect(h.archived[0]).toContain('一只橘猫');
   });
 
-  it('trigger 相位吞掉：归档命中判定启动的识别，等它写好描述', async () => {
+  it('判不回、吞掉：归档带描述，只识别一次', async () => {
     const h = await setup({ speak: false });
     const msg = imageMsg('chain-trigger-swallow');
 
     const pending = h.send(msg);
-    expect(await eventually(() => h.decided() === 1)).toBe(true);
-    await flush(); // 吞掉后的归档已开始
-    expect(h.vision.calls, '归档不该对拷贝再识别一遍').toBe(1);
-
     h.vision.gate.resolve();
     await pending;
     await flush();
+    expect(h.curs[0]).toContain('一只橘猫');
     expect(h.vision.calls).toBe(1);
     expect(h.entered).toHaveLength(0);
     expect(h.archived).toHaveLength(1);
     expect(h.archived[0]).toContain('一只橘猫');
   });
 
-  it('flow 相位吞掉（回复后冷却）：归档同样命中判定启动的识别', async () => {
+  it('flow 相位吞掉（回复后冷却）：归档带描述，只识别一次', async () => {
     const h = await setup({ speak: true, flow: { cooldownSeconds: 60 } });
     // 先有一条消息经过 flow 相位建出会话状态，agent 回复后进入冷却
     await h.send(groupMsg(`${AT}在吗`));
@@ -214,10 +283,6 @@ describe('附件识别整条链只识别一次', () => {
 
     const msg = imageMsg('chain-flow-swallow');
     const pending = h.send(msg);
-    expect(await eventually(() => h.decided() === 2)).toBe(true);
-    await flush();
-    expect(h.vision.calls, '归档不该对拷贝再识别一遍').toBe(1);
-
     h.vision.gate.resolve();
     await pending;
     await flush();
@@ -225,5 +290,93 @@ describe('附件识别整条链只识别一次', () => {
     expect(h.entered, '冷却中的 interval 被 flow 相位吞掉').toHaveLength(1);
     expect(h.archived).toHaveLength(2);
     expect(h.archived[1]).toContain('一只橘猫');
+  });
+});
+
+describe('按规则判定的触发插件判定前不等识别', () => {
+  it('点名带图：识别没完就判、交给 agent；输入阶段的中间件等完这次识别，归档不再识别', async () => {
+    const h = await setup({ trigger: 'policy' });
+    const msg = groupMsg(`${AT}看图`, {
+      attachments: [{ kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/chain-policy.jpg' }],
+    });
+
+    const pending = h.send(msg);
+    expect(await eventually(() => h.entered.length === 1), '识别未完成时就该交给 agent').toBe(true);
+    expect(msg.triggerType).toBe('immediate');
+    expect(msg._attachmentDescriptions).toBeUndefined();
+
+    h.vision.gate.resolve();
+    await pending;
+    await flush();
+    expect(h.vision.calls).toBe(1);
+    expect(h.archived).toHaveLength(1);
+    expect(h.archived[0]).toContain('一只橘猫');
+  });
+});
+
+describe('吞掉时不等识别', () => {
+  it('判不回、吞掉（按规则判定）：结论一出就往下走，后到的点名随即交给 agent；识别落定后那一条补上描述，入站已归档发一次', async () => {
+    const h = await setup({ trigger: 'policy' });
+    const msg = imageMsg('chain-policy-swallow');
+
+    await h.send(msg);
+    expect(h.vision.calls, '识别在途').toBe(1);
+    const [arrived] = await h.history();
+    expect(arrived.content).not.toContain('一只橘猫');
+
+    const later = groupMsg(`${AT}在吗`);
+    await h.send(later);
+    expect(h.entered, '后到的不等前一句的识别').toEqual([later]);
+
+    h.vision.gate.resolve();
+    expect(await eventually(() => h.archived.length === 2)).toBe(true);
+    await flush();
+    expect(h.archived).toHaveLength(2);
+    expect(h.archived.find(c => c.includes('看图'))).toContain('一只橘猫');
+    const [image] = await h.history();
+    expect(image.timestamp).toBe(arrived.timestamp);
+    expect(image.content).toContain('一只橘猫');
+    expect(h.vision.calls).toBe(1);
+  });
+
+  it('flow 相位吞掉（按规则判定放行、回复后冷却）：结论一出就往下走；识别落定后那一条补上描述，入站已归档发一次', async () => {
+    const h = await setup({ trigger: 'policy', interval: 1, flow: { cooldownSeconds: 60 } });
+    await h.send(groupMsg(`${AT}在吗`));
+    expect(h.entered).toHaveLength(1);
+    await h.reply();
+
+    const msg = imageMsg('chain-flow-swallow-policy');
+    await h.send(msg);
+    expect(msg.triggerType).toBe('interval');
+    expect(h.entered, '冷却中的 interval 被 flow 相位吞掉').toHaveLength(1);
+    expect(h.vision.calls, '识别在途').toBe(1);
+    await flush();
+    expect(h.archived, '识别没落定不发').toHaveLength(1);
+
+    h.vision.gate.resolve();
+    expect(await eventually(() => h.archived.length === 2)).toBe(true);
+    expect(h.archived[1]).toContain('一只橘猫');
+    expect(h.vision.calls).toBe(1);
+  });
+});
+
+describe('关了接触到图片立即识别', () => {
+  it.each([
+    ['laya', true],
+    ['laya', false],
+    ['policy', false],
+  ] as const)('%s 判%s：整条链不调识别模型，聊天记录与入站已归档里没有描述', async (trigger, speak) => {
+    const h = await setup({ trigger, speak, recognizeOnArrival: false });
+    const msg = groupMsg(`${trigger === 'policy' ? '' : AT}看图`, {
+      attachments: [{ kind: 'image', data: `data:/images/onebot_10000_group_20001/onebot/chain-off-${trigger}.jpg` }],
+    });
+
+    await h.send(msg);
+    expect(await eventually(() => h.archived.length === 1)).toBe(true);
+    await flush();
+    expect(h.vision.calls).toBe(0);
+    expect(h.archived[0]).not.toContain('一只橘猫');
+    const [recorded] = await h.history();
+    expect(recorded.content).not.toContain('一只橘猫');
   });
 });

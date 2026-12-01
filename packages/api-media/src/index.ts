@@ -141,10 +141,14 @@ export interface MediaService {
    * 一站式：处理整条 IncomingMessage 的所有 attachments，
    * 把每条附件的文本描述写入 msg._attachmentDescriptions（与 attachments 同长度；
    * 本服务不写描述的位，如文件，保留调用前已有的值）。
-   * 同一消息对象重复调用共享同一次处理（进行中则等它、返回同一份报告），不重复识别。
-   * 由提供者挂在 `agent:input:before` 上的中间件调用；触发插件判定前要看附件描述时也会提前调用。
+   * 同一条消息只处理一次：同一个消息对象与它的展开拷贝（`{ ...msg }`，处理途中与之后做的都算）重复调用共享同一次处理（进行中则等
+   * 它、返回同一份报告），不重复识别，结果写回这次传进来的那个对象；结构化克隆、JSON 拷贝算另一条消息。
+   * 消息存档一到就记下一条入站时调用（开始识别）；提供者挂在 `agent:input:before` 上的中间件、要看附件描述的触发插件与存档归档时
+   * 调用；agent 对每条带附件的输入在逐条处理开始时调用，带图的处理完再调一次（记下识别什么时候落定，插入点据此取，不论主模型能
+   * 不能看图），这一轮等它时带上 options.turn。拿到的都是同一次处理。处理完发一次 media:processed。
+   * 处理出错时拒绝，由提供者记一条告警；各调用方拿到的是同一次拒绝，接住即可，不另记。
    */
-  processMessage(msg: IncomingMessage): Promise<MediaProcessReport>;
+  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport>;
 
   // ===== 单图、单视频识别与描述缓存（image-rec 合并而来）=====
 
@@ -222,6 +226,18 @@ export interface DescribeOptions {
   signal?: AbortSignal;
 }
 
+/** processMessage 的选项 */
+export interface ProcessMessageOptions {
+  /**
+   * 调用方是等着这条消息的一轮，在这一轮的异步上下文里调：id 是这一轮的回合 id，acceptsImages 是这一轮的主模型能不能亲眼看图
+   * （还不知道时不给）。这一轮要等的识别还在等识别模型时，提供者在调用方的异步上下文里报一步（schema-message 的 session:step，
+   * 会话服务按报开始时的异步上下文把它归到这一轮），处理完报结束。这一轮要等的是带的语音、视频，与交给这一轮的主模型的是描述的图
+   * （acceptsImages 为 false，或看图方式设成转文字；不给 acceptsImages 时只看看图方式）。一次识别在每个这样等它的回合里各报一次；
+   * 这之前已落定的、这一轮不等的不报。不带这一项的调用（一到就开始的、判定与归档时等它的）不报
+   */
+  turn?: { id: string; acceptsImages?: boolean };
+}
+
 export interface TranscribeOptions {
   language?: string;
   /** 中止信号：调用方不再要结果时下载、转码与转写随之停下 */
@@ -246,8 +262,8 @@ export interface MediaProcessReport {
 declare module '@aalis/api-events' {
   interface AalisEvents {
     /**
-     * 一条入站消息的所有附件已处理完（成功或失败均会发）。
-     * 用于 webui / archive / 调试日志。
+     * 一条入站消息的所有附件已处理完（成功或失败均会发）：processMessage 对每条消息（同一个对象与它的展开拷贝算一条）的那一次
+     * 处理完时发一次，不论这条交没交给 agent。用于 webui / archive / 调试日志。
      */
     'media:processed': [data: { sessionId: string; report: MediaProcessReport }];
   }

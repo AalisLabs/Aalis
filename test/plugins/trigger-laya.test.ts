@@ -209,12 +209,23 @@ function fakeMemory(history: Message[] = HISTORY) {
 /** 假 media：记下被识别的消息，识别完给图片写描述（文件附件不写） */
 function fakeMedia(finish: (msg: IncomingMessage) => Promise<void> = async () => {}) {
   const calls: IncomingMessage[] = [];
+  // 与媒体服务一样按消息对象只处理一次，写回只补自己的位（文件的描述位留给别人写的）
+  const processed = new WeakMap<IncomingMessage, Promise<unknown>>();
+  const run = async (msg: IncomingMessage) => {
+    calls.push(msg);
+    await finish(msg);
+    const prev = msg._attachmentDescriptions;
+    msg._attachmentDescriptions = msg.attachments?.map((a, i) => (a.kind === 'file' ? prev?.[i] : '[图片: 一只猫]'));
+    return { total: 1, successCount: 1, items: [] };
+  };
   const svc = {
-    async processMessage(msg: IncomingMessage) {
-      calls.push(msg);
-      await finish(msg);
-      msg._attachmentDescriptions = msg.attachments?.map(a => (a.kind === 'file' ? undefined : '[图片: 一只猫]'));
-      return { total: 1, successCount: 1, items: [] };
+    processMessage(msg: IncomingMessage) {
+      let pending = processed.get(msg);
+      if (!pending) {
+        pending = run(msg);
+        processed.set(msg, pending);
+      }
+      return pending;
     },
   };
   return { svc, calls };
@@ -381,6 +392,28 @@ describe('plugin-trigger-laya：请求与判定', () => {
     expect(body.rows[0]).toMatchObject({ content: '乙: 转发�', nick: '乙�' });
   });
 
+  it('这一条一到就记进了聊天记录、判定期间又来两句：窗口截到它之前，它本身与之后的两句不进窗口，之前的照旧、够 historyRows 行', async () => {
+    const row = (content: string, timestamp: number): Message => ({
+      role: 'user',
+      content,
+      name: '30002',
+      timestamp,
+      metadata: { userId: '30002', nickname: '乙' },
+    });
+    const mem = fakeMemory([
+      row('乙: 一', 1000),
+      row('乙: 二', 2000),
+      { role: 'notice', content: '[notice/poke] 丙 戳了戳 Aalis', timestamp: 3000 },
+      row('乙: 三', 4000),
+      row('甲: 这一条', 5000),
+      row('乙: 之后一', 6000),
+      row('乙: 之后二', 7000),
+    ]);
+    const { send } = await setup({ laya: { historyRows: 3 }, memory: mem });
+    await send(groupMsg('这一条', { recordedAt: 5000 }));
+    expect(sidecar.requests[0].body.rows.map(r => r.content)).toEqual(['乙: 一', '乙: 二', '乙: 三']);
+  });
+
   it('没有 getFullHistory 的 memory 回落 getHistory；historyRows 可配；无引用时 replyTo 为 null', async () => {
     const mem = { getHistory: vi.fn(async () => HISTORY) };
     const { send } = await setup({ laya: { historyRows: 20 }, memory: mem });
@@ -467,6 +500,26 @@ describe('plugin-trigger-laya：请求与判定', () => {
     );
     expect(lines[0].message).not.toContain('不该进日志');
     expect(lines[0].message).not.toContain('甲');
+  });
+
+  it('判定日志写明这句的图当时有描述还是只有图片引用，不带图的不写', async () => {
+    const media = {
+      async processMessage(msg: IncomingMessage) {
+        msg._attachmentDescriptions = msg.attachments?.map(a =>
+          a.data.endsWith('pointer.jpg') ? `[图片 | ref:${a.data}]` : '[图片: 一只猫]',
+        );
+        return { total: 1, successCount: 1, items: [] };
+      },
+    };
+    const { send, logs } = await setup({ media });
+    await send(groupMsg('一', { attachments: [{ kind: 'image', data: 'https://example.invalid/described.jpg' }] }));
+    await send(groupMsg('二', { attachments: [{ kind: 'image', data: 'https://example.invalid/pointer.jpg' }] }));
+    await send(groupMsg('三'));
+    expect(decisions(logs).map(e => e.message.match(/ \| 图=([^ |]+)/)?.[1] ?? null)).toEqual([
+      '有描述',
+      '只有引用',
+      null,
+    ]);
   });
 
   it('非法或留空的配置值回退默认：阈值用侧车的、历史 80 行；endpoint 末尾斜杠去掉', async () => {
@@ -649,17 +702,35 @@ describe('plugin-trigger-laya：判定各步骤', () => {
     expect(warns[0]).toMatch(/^\[laya\] 人设读名字失败.*persona 故障/);
   });
 
-  it('附件识别超过 mediaWaitMs：照常判定（cur 缺描述），识别在后台继续，只识别一次', async () => {
+  it('带附件的一句等识别落定再判，没有上限（原先默认的 8 秒过了也等）：侧车看到描述，只识别一次', async () => {
     const gate = deferred();
     const { svc, calls } = fakeMedia(() => gate.promise);
-    const { send } = await setup({ laya: { mediaWaitMs: 20 }, media: svc });
+    const { send } = await setup({ media: svc });
     const message = groupMsg('看图', { attachments: [{ kind: 'image', data: 'https://example.invalid/a.jpg' }] });
-    const r = await send(message);
-    expect(r.reached).toBe(true);
-    expect(sidecar.requests[0].body.cur).not.toContain('一只猫');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = send(message);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(8_500);
+    vi.useRealTimers();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(sidecar.requests, '识别没落定不问侧车').toEqual([]);
     gate.resolve();
-    await vi.waitFor(() => expect(message._attachmentDescriptions).toEqual(['[图片: 一只猫]']));
+    expect((await pending).reached).toBe(true);
+    expect(sidecar.requests[0].body.cur).toContain('一只猫');
     expect(calls).toHaveLength(1);
+  });
+
+  it('识别出错：按这时的样子照常判定；告警由媒体服务记，本插件不另记', async () => {
+    const failing = {
+      processMessage: async () => {
+        throw new Error('识别模型不可用');
+      },
+    };
+    const { send, logs } = await setup({ media: failing });
+    const r = await send(groupMsg('看图', { attachments: [{ kind: 'image', data: 'https://example.invalid/a.jpg' }] }));
+    expect(r.reached).toBe(true);
+    expect(sidecar.requests).toHaveLength(1);
+    expect(byLevel(logs, 'warn').filter(line => line.includes('识别模型不可用'))).toEqual([]);
   });
 
   it('名字表按会话取人设：两个会话用不同的卡，点名识别与发给侧车的 selfNames 各用各的，不串', async () => {
@@ -1160,13 +1231,15 @@ describe('plugin-trigger-laya：诊断项', () => {
       expect((await diagnose()).message).toContain(`近 20 条带图消息有 10 ${BLIND}`);
     });
 
-    it('不计入：附件识别超过 mediaWaitMs 还没写回、media 缺席', async () => {
-      const gate = deferred();
-      const { svc } = fakeMedia(() => gate.promise);
-      const slow = await setup({ laya: { mediaWaitMs: 20 }, media: svc });
-      for (let i = 0; i < 10; i++) await slow.send(groupMsg(`慢 ${i}`, { attachments: [IMAGE] }));
-      expect((await slow.diagnose()).level).toBe('ok');
-      gate.resolve();
+    it('不计入：附件识别出错没写回、media 缺席', async () => {
+      const failing = {
+        processMessage: async () => {
+          throw new Error('识别模型不可用');
+        },
+      };
+      const failed = await setup({ media: failing });
+      for (let i = 0; i < 10; i++) await failed.send(groupMsg(`出错 ${i}`, { attachments: [IMAGE] }));
+      expect((await failed.diagnose()).level).toBe('ok');
 
       const noMedia = await setup();
       for (let i = 0; i < 10; i++) await noMedia.send(groupMsg(`无 media ${i}`, { attachments: [IMAGE] }));
@@ -1651,10 +1724,9 @@ describe('plugin-trigger-laya：运行期自检', () => {
   });
 
   it('真实归档：只比对向侧车发了请求的判定，每结清 200 条记一行 info，只含计数', async () => {
-    // messageId 为 slow 的消息识别要等闸门：判定等不到（mediaWaitMs 很短），归档前才写好
-    const gate = deferred();
-    const recognizer = fakeMedia(msg => (msg.messageId === 'slow' ? gate.promise : Promise.resolve()));
-    const { host, send, logs } = await setup({ realArchive: true, media: recognizer.svc, laya: { mediaWaitMs: 10 } });
+    // 判定时 media 不在、归档前才装上：判定时 cur 缺附件描述，归档时识别写好
+    const recognizer = fakeMedia();
+    const { host, send, logs } = await setup({ realArchive: true });
     const archive = host.messageArchive.use;
     const lines = () => logs.filter(e => e.message.startsWith('[laya] 自检'));
     let n = 0;
@@ -1675,8 +1747,8 @@ describe('plugin-trigger-laya：运行期自检', () => {
     await decideThenArchive(groupMsg('没有消息 ID'));
     expect(sidecar.requests).toHaveLength(1);
 
-    // 图片识别超过 mediaWaitMs：判定时 cur 缺描述，归档前才写好
-    await decideThenArchive(next({ messageId: 'slow', attachments: [IMAGE] }), () => gate.resolve());
+    // 判定时没有 media、归档前才装上：判定时 cur 缺描述，归档时才识别
+    await decideThenArchive(next({ attachments: [IMAGE] }), () => host.provide.use(media, recognizer.svc as never));
     // 文件描述在归档前才写入（file-reader 在 agent 预处理阶段）
     const file = next({ attachments: [FILE] });
     await decideThenArchive(file, () => {

@@ -12,6 +12,7 @@ import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { parseConfig } from '@aalis/schema-config';
 import { textOf } from '@aalis/schema-i18n';
+import { recordedStamps } from '@aalis/schema-message';
 import { configSchema } from './config.js';
 import { CheckpointServiceImpl, normalizeConfig } from './service.js';
 import { t } from './texts.js';
@@ -104,7 +105,7 @@ function run(caps: Caps): void {
 
   hooks.use.middleware('agent:turn:before', async (data, next) => {
     if (covered(data.sessionId, data.inputs[0].message.platform)) {
-      await service.runTurn(data.turnId, data.sessionId, next);
+      await service.runTurn(data.turnId, data.sessionId, next, () => [...recordedStamps(data.inputs)]);
     } else {
       await next();
     }

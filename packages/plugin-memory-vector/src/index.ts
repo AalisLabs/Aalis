@@ -4,7 +4,7 @@ import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
-import { memory } from '@aalis/api-memory';
+import { memory, recentBefore } from '@aalis/api-memory';
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
 import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -25,10 +25,14 @@ import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf, toSource } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
 import {
+  afterCut,
   CONTROL_KINDS,
   DIRECTIVE_KINDS,
   extractMentions,
+  placeOf,
   prefixSender,
+  recordedStamps,
+  settledBefore,
   stripSenderPrefix,
   WellKnownKinds,
   WellKnownMetadataKeys,
@@ -402,6 +406,14 @@ async function run(caps: Caps): Promise<void> {
     const mode = fields.get(sessionId, { platform }).crossSessionMode;
     return { visibility: MODE_VISIBILITY.get(mode) ?? 'session', userBoost: mode === 'user' };
   }
+
+  /**
+   * 扩窗带出的邻居要不要跳过：当前会话里截断点 cut 之后一到就记下、还没补成最终样子的（schema-message 的 afterCut：还在判定、排着
+   * 或插在这一轮里的话，它们之后作为一轮的输入交给模型，扩窗带出来的话模型先看到一句之后才轮到它回的话）。扩窗读的是会话历史，它们
+   * 在里面；命中出自向量，存档把它们记成最终的样子时才发入站已归档、这时才收录，不会是它们
+   */
+  const unsettled = (sid: string, m: Message, curSessionId: string | undefined, cut: number) =>
+    sid === curSessionId && afterCut(m, cut);
 
   // === embedding 模型（向量空间）===
   // 只有同一模型算出的向量才能互相比较。索引时 metadata 记下提供者的 modelId；本版之前写入的
@@ -951,6 +963,10 @@ async function run(caps: Caps): Promise<void> {
 
         // 命中点 + 上下文窗口扩展（合并区间，去重）
         const W = cfg.contextExpand.window;
+        const windows =
+          W > 0
+            ? await loadPivotWindows(topResults, cfg.contextExpand.crossSession, curSessionId, data.signal)
+            : new Map<string, PivotWindow>();
         const collected = new Map<string, { sessionId: string; msg: Message }>();
         // sid|ts 占位集：messageKey 含 role，扩窗路径（真实 role，如 proactive 代发任务落的 notice）与
         // 兜底路径（强制 user）会对同一逻辑消息各持一 key、双份注入——兜底以此集判断
@@ -958,48 +974,51 @@ async function run(caps: Caps): Promise<void> {
         const collectedSidTs = new Set<string>();
         const markSidTs = (sid: string, ts: number | undefined) => collectedSidTs.add(`${sid}|${ts ?? 0}`);
 
-        // 当前对话已有的内容用于去重，按可见正文比：命中的 assistant 向量存的是可见正文，扩窗带出的邻居与
-        // 历史里的同一条回复都取 visibleText，落库的是结构化输出信封时也对得上。
-        const currentContents = new Set(data.messages.map(m => visibleText(m).trim()).filter(Boolean));
+        // 这一次请求里已经有的消息（上文各条、这一轮各条输入归档的与一到就记下的）不收，按会话与记下的时间戳认，不按正文（交给模型的
+        // 输入带时间标注、回复取可见正文，与记下的正文对不上）
+        const excluded = new Set(
+          [...data.messages.map(m => m.timestamp), ...recordedStamps(data.inputs)].flatMap(ts =>
+            ts === undefined ? [] : [`${curSessionId}|${ts}`],
+          ),
+        );
+        // 扩窗带出的邻居另不收当前会话里这一轮截断点（第一条输入的位置）之后一到就记下、还没补成最终样子的（见 unsettled）
+        const cut = placeOf(data.inputs[0].message) ?? Number.NEGATIVE_INFINITY;
 
-        if (W > 0) {
-          const windows = await loadPivotWindows(topResults, cfg.contextExpand.crossSession, curSessionId, data.signal);
-          for (const [sid, { sorted, idxByPivot }] of windows) {
-            // 对每个 pivot 取 ±W 条
-            for (const [pivotTs, idx] of idxByPivot) {
-              if (idx < 0) {
-                // pivot 在 messages 表里找不到（消息表已老化清理），从向量 metadata 兜底插入
-                const cand = topResults.find(r => r.metadata.sessionId === sid && r.metadata.timestamp === pivotTs);
-                if (cand) {
-                  const fakeMsg: Message = {
-                    role: ((cand.metadata.role as Message['role']) ?? 'user') as Message['role'],
-                    content: (cand.metadata.content as string) ?? '',
-                    timestamp: pivotTs,
-                    name: cand.metadata.userId as string | undefined,
-                    metadata: cand.metadata,
-                  };
-                  const key = messageKey(sid, fakeMsg);
-                  if (!collected.has(key)) {
-                    collected.set(key, { sessionId: sid, msg: fakeMsg });
-                    markSidTs(sid, pivotTs);
-                  }
-                }
-                continue;
-              }
-              const start = Math.max(0, idx - W);
-              const end = Math.min(sorted.length, idx + W + 1);
-              for (let i = start; i < end; i++) {
-                const m = sorted[i];
-                if (!m.content) continue;
-                // 指令类（代发任务、宿主通知）不是任何人的发言，不随邻居带出。命中点本身不在此列：
-                // 在这里跳过，下面的兜底会按向量元数据把它补成 user 行
-                if (i !== idx && DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
-                if (currentContents.has(visibleText(m).trim())) continue;
-                const key = messageKey(sid, m);
+        for (const [sid, { sorted, idxByPivot }] of windows) {
+          // 对每个 pivot 取 ±W 条
+          for (const [pivotTs, idx] of idxByPivot) {
+            if (idx < 0) {
+              // pivot 在 messages 表里找不到（消息表已老化清理，或范围查询被后端的条数上限截掉），从向量 metadata 兜底插入
+              const cand = topResults.find(r => r.metadata.sessionId === sid && r.metadata.timestamp === pivotTs);
+              if (cand && !excluded.has(`${sid}|${pivotTs}`)) {
+                const fakeMsg: Message = {
+                  role: ((cand.metadata.role as Message['role']) ?? 'user') as Message['role'],
+                  content: (cand.metadata.content as string) ?? '',
+                  timestamp: pivotTs,
+                  name: cand.metadata.userId as string | undefined,
+                  metadata: cand.metadata,
+                };
+                const key = messageKey(sid, fakeMsg);
                 if (!collected.has(key)) {
-                  collected.set(key, { sessionId: sid, msg: m });
-                  markSidTs(sid, m.timestamp);
+                  collected.set(key, { sessionId: sid, msg: fakeMsg });
+                  markSidTs(sid, pivotTs);
                 }
+              }
+              continue;
+            }
+            const start = Math.max(0, idx - W);
+            const end = Math.min(sorted.length, idx + W + 1);
+            for (let i = start; i < end; i++) {
+              const m = sorted[i];
+              if (!m.content) continue;
+              // 指令类（代发任务、宿主通知）不是任何人的发言，不随邻居带出。命中点本身不在此列：
+              // 在这里跳过，下面的兜底会按向量元数据把它补成 user 行
+              if (i !== idx && DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
+              if (excluded.has(`${sid}|${m.timestamp}`) || unsettled(sid, m, curSessionId, cut)) continue;
+              const key = messageKey(sid, m);
+              if (!collected.has(key)) {
+                collected.set(key, { sessionId: sid, msg: m });
+                markSidTs(sid, m.timestamp);
               }
             }
           }
@@ -1020,7 +1039,7 @@ async function run(caps: Caps): Promise<void> {
             metadata: r.metadata,
           };
           if (!fakeMsg.content) continue;
-          if (currentContents.has(fakeMsg.content.trim())) continue;
+          if (excluded.has(`${sid}|${ts}`)) continue;
           // 该 (sid,ts) 已被扩窗以真实角色收录（可能非 user，如代发任务 notice）→ 不再造 user 拷贝
           if (collectedSidTs.has(`${sid}|${ts}`)) continue;
           const key = messageKey(sid, fakeMsg);
@@ -1175,28 +1194,40 @@ async function run(caps: Caps): Promise<void> {
         // 仅当 effectiveWindow > 0 且 memory 服务支持范围查询时启用
         type CtxEntry = { ts: number; role: string; text: string };
         const contextBySessionPivot = new Map<string, CtxEntry[]>(); // key = `${sid}|${ts}`
-        if (effectiveWindow > 0) {
-          const windows = await loadPivotWindows(top, effectiveCrossSession, curSessionId, callCtx.signal);
-          for (const [sid, { sorted, idxByPivot }] of windows) {
-            for (const [pivotTs, idx] of idxByPivot) {
-              if (idx < 0) continue;
-              const start = Math.max(0, idx - effectiveWindow);
-              const end = Math.min(sorted.length, idx + effectiveWindow + 1);
-              const ctxArr: CtxEntry[] = [];
-              for (let i = start; i < end; i++) {
-                if (i === idx) continue; // 命中本身不重复
-                const m = sorted[i];
-                if (!m.content) continue;
-                // 指令类（代发任务、宿主通知）不是任何人的发言，不随邻居带出
-                if (DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
-                ctxArr.push({
-                  ts: m.timestamp ?? 0,
-                  role: m.role,
-                  text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
-                });
-              }
-              if (ctxArr.length > 0) contextBySessionPivot.set(`${sid}|${pivotTs}`, ctxArr);
+        const windows =
+          effectiveWindow > 0
+            ? await loadPivotWindows(top, effectiveCrossSession, curSessionId, callCtx.signal)
+            : new Map<string, PivotWindow>();
+        // 扩窗带出的邻居不给当前会话里截断点之后一到就记下、还没补成最终样子的（见 unsettled）。工具没有这一轮的输入，取存下来的
+        // 最后一条回合记录的截断点（schema-message 的 settledBefore）：比这一轮的早，之间到的话已在交给模型的上文里
+        const records =
+          windows.has(curSessionId) && memory.present
+            ? await recentBefore(memory.use, curSessionId, {
+                limit: 1,
+                keep: (m): m is Message => m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined,
+              })
+            : [];
+        const cut = settledBefore(records);
+        for (const [sid, { sorted, idxByPivot }] of windows) {
+          for (const [pivotTs, idx] of idxByPivot) {
+            if (idx < 0) continue;
+            const start = Math.max(0, idx - effectiveWindow);
+            const end = Math.min(sorted.length, idx + effectiveWindow + 1);
+            const ctxArr: CtxEntry[] = [];
+            for (let i = start; i < end; i++) {
+              if (i === idx) continue; // 命中本身不重复
+              const m = sorted[i];
+              if (!m.content) continue;
+              // 指令类（代发任务、宿主通知）不是任何人的发言，不随邻居带出
+              if (DIRECTIVE_KINDS.includes(m.kind ?? '')) continue;
+              if (unsettled(sid, m, curSessionId, cut)) continue;
+              ctxArr.push({
+                ts: m.timestamp ?? 0,
+                role: m.role,
+                text: renderMessage(m, cfg.search.perItemMaxChars, typeLabel),
+              });
             }
+            if (ctxArr.length > 0) contextBySessionPivot.set(`${sid}|${pivotTs}`, ctxArr);
           }
         }
 

@@ -11,13 +11,11 @@ import { t } from '../texts';
 // 文件改动，命令与外部工具的效果撤不回；这一轮有转到后台的调用的另写明它们在这一轮结束之后写的文件不会撤回（回合提交之后的
 // 写入不进这一轮的检查点）。
 // 结果如实回报：恢复与删除了几个文件、删掉几条消息；之后的回合也改过的文件，那些改动一并撤掉了，点名写出；没能回滚的写原因。
-// 对话真的删掉了的，那一轮 owner 发的文字放回输入框，不自动发，附件不放回
+// 结果带回删掉的输入里 owner 发的文字（prompt）时放回输入框，不自动发，附件不放回
 
 export interface RewindTarget {
   turnId: string;
   scope: 'code' | 'code-and-chat';
-  /** 那一轮 owner 发的文字 */
-  prompt?: string;
   /** 这一轮有转到后台的调用（工具卡带 taskId） */
   backgrounded: boolean;
 }
@@ -43,11 +41,11 @@ export function RewindDialog({
   const sessions = useProvider(SESSION_PROTOCOL);
   const [busy, setBusy] = useState(false);
 
-  const rewind = async ({ turnId, scope, prompt }: RewindTarget) => {
+  const rewind = async ({ turnId, scope }: RewindTarget) => {
     setBusy(true);
     try {
       const result = await client.request('turn/rewind', { sessionId, turnId, scope });
-      if (prompt !== undefined && (result.deletedMessages ?? 0) > 0) restore(prompt);
+      if (result.prompt !== undefined) restore(result.prompt);
       const changes = [
         result.restored.length > 0 && t('rewindRestored', { count: result.restored.length }),
         result.deleted.length > 0 && t('rewindDeletedFiles', { count: result.deleted.length }),

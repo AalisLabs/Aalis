@@ -12,7 +12,7 @@ Gateway 是 Aalis 的运行时编排中枢，负责：
   ```
   inbound:command → inbound:trigger → inbound:flow → inbound:dispatch
   ```
-  任一相位 handler 不调用 `next()` 即"吞掉"消息，后续相位不再触发。`inbound:trigger` 判定要不要开口并写 `triggerType`，`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
+  任一相位 handler 不调用 `next()` 即"吞掉"消息，后续相位不再触发。过了 `inbound:command`，网关先把这条交给 `agent.arrive`、等它返回（群里不带来源的话在这里一到就记进聊天记录），再进 `inbound:trigger`。`inbound:trigger` 判定要不要开口并写 `triggerType`，`inbound:flow` 按禁言、冷却、限速把关（`immediate` 穿透冷却与限速）。`inbound:dispatch` 默认动作是调用 `agent.handleMessage(message)`。默认实现 plugin-gateway 对房间类别为 `owner-only` 的会话（owner 自己的会话）跳过 `inbound:trigger` 与 `inbound:flow`（插件页「结构性放行」）。
 - **出站**：提供 `dispatchOutbound()` 接口，运行 `outbound:dispatch` 钩子链；默认动作是 emit `outbound:message` 给平台 adapter。
 
 ## 关键类型
@@ -26,9 +26,11 @@ interface InboundPhaseData {
 }
 ```
 
-四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。
+四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
+
+网关过了 `inbound:command` 把这条交给 agent 的 `arrive`：群里（有聊天窗口的会话）不带来源的话一到就记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）。之后的相位判定时，这一条与之后到的话已在聊天记录里，读聊天记录当上下文的相位按它截到这一条之前（api-memory 的 `recentBefore`）；本机会话的话、带来源的注入与没记成的没有 `recordedAt`，读到的照用。
 
 ## 回复策略的生效范围
 

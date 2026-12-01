@@ -229,18 +229,19 @@ interface SettingLayerInfo {
 | `session/subscribe` | `{ sessionId }` | 快照 `{ epoch, seq, session, items, approvals, before? }` |
 | `session/unsubscribe` | `{ sessionId }` | `{}` |
 | `session/history` | `{ sessionId, before?, limit? }` | `{ items, before? }` |
-| `item/started`、`item/completed`（通知） | `{ sessionId, epoch, seq, item }` | — |
+| `item/started`、`item/completed`（通知） | `{ sessionId, epoch, seq, item, insertBefore?, replace? }` | — |
 | `item/delta`（通知） | `{ sessionId, epoch, seq, itemId, text }` | — |
 | `session/resync`（通知） | `{ sessionId, epoch, seq }` | — |
 
 - **快照**：订阅一律先回快照，内容是最近一页历史、在途回合已产出的条目、会话当前的计划（`plan`）与最近一次用量（`usage`），以及这个会话推出、还没结的审批（`approvals`，见下文「审批」）。还没有用量时，服务端在快照之后请 agent 算一次，结果按推送到达。一条连接可以订阅多个会话；重复订阅同一个会话等于重新取快照。
 - **推送与去重**：之后的推送带 `epoch`（会话服务每次启动换一个）与 `seq`。`seq` 在一个 `epoch` 内递增，同一会话的推送 `seq` 递增但不一定连续。客户端丢掉 `seq` 不大于快照的推送；`epoch` 变了就重新订阅。快照回应发出之前，这条连接收不到这个会话的推送。不按 `seq` 补发，快照本身就能从断线中恢复。
-- **条目的增量与正本**：`item/started` 放入一个条目；`item/delta` 的 `text` 接在条目的流式文字后面（消息与思考的正文，`tool-call` 的输出）；`item/completed` 里的全文是唯一正本，按 `itemId` 覆盖。一次成形的条目不经 `started` 直接 `completed`；同一个条目可以再次 `completed`，例如平台的送达结果晚到。
-- **历史与在途回合**：快照里的历史是已收尾回合的存档归并；取快照时还没收尾、或之后才结束或开始的回合，它落了库的消息不进这份历史，由在途条目与之后的推送给出。回合结束之后还在等平台送达结果的（房间里的回复、经工具发进房间的消息）也算没收尾，迟到的送达结果按快照里同一个 `itemId` 推出。提问、通知与她发出的附件按存档推送，与历史里同一条消息的 `itemId` 相同，两边重叠时按 `itemId` 合并；进了一轮的提问与通知带这一轮的 `turnId`，这一轮还没收尾时由在途条目给出。快照里在途条目按时间并进历史，这一轮进行期间别人说的话照样排在它的条目中间。
+- **条目的增量与正本**：`item/started` 放入一个条目；`item/delta` 的 `text` 接在条目的流式文字后面（消息与思考的正文，`tool-call` 的输出）；`item/completed` 里的全文是唯一正本，按 `itemId` 覆盖。一次成形的条目不经 `started` 直接 `completed`；同一个条目可以再次 `completed`，例如平台的送达结果晚到。新的条目接在最后；带 `insertBefore` 的排在那个 `itemId` 的条目之前，客户端没有那一条时接在最后。`insertBefore` 只在第一次放入这个条目时起作用，已有的同一 `itemId` 原地覆盖、不挪位置。带 `replace: true` 的只换掉客户端已有的同一 `itemId`，没有就不放：落了库的消息被改写（一到就记下的那一条补完识别结果、写回图片描述）时按同一个 `itemId` 重推，客户端没有的在还没翻出或已裁掉的更早部分里。存档消息的 `itemId` 是它的时间戳（成组归并的加序号），改写之后不变。
+- **历史与在途回合**：快照里的历史是已收尾回合的存档归并；取快照时还没收尾、或之后才结束或开始的回合，它落了库的消息不进这份历史，由在途条目与之后的推送给出。回合结束之后还在等平台送达结果的（房间里的回复、经工具发进房间的消息）也算没收尾，迟到的送达结果按快照里同一个 `itemId` 推出。提问、通知、发出的附件与不是她回复的外发按存档写下的推送，与历史里同一条消息的 `itemId` 相同，两边重叠时按 `itemId` 合并；进了一轮的提问与通知带这一轮的 `turnId`，这一轮还没收尾时由在途条目给出；群里一到就记下的提问不带 `turnId`，记下时就单独推出，不并进回合。快照里在途条目按位置（见「先后」）并进历史，这一轮进行期间别人说的话照样排在它的条目中间。
+- **先后**：只按存档的时钟定，写进了聊天记录的条目按记下的先后排。她一轮里一步的输出（思考、正文、工具卡）推出时还没写进聊天记录，排在最下面、按出现先后：这期间新出现的别的条目（如别人说的话、她发出的附件、指令的回复、会话里的一步）推送时带 `insertBefore` 指向这一步的第一条，快照里同样排在这一步之前；存档写下她这一轮的产出（这一步的工具调用组、回复或回合记录）时这一步就落在那里。不是她回复的外发（指令的回复、宿主提示、插件发的附件）送达、记进聊天记录时才推出。回合条目排在这一轮的回合记录处：写下回合记录之前它在这一轮的最下面，她的输出推出时带 `insertBefore` 指向它，她没有还没写进聊天记录的输出时新出现的别的条目同样指向它，写下回合记录时它就落在那里，与历史从回合记录还原的位置相同。会话里的一步不进聊天记录，排在开始时已写下的之后，做完客户端就拿掉。实时看到的、这一轮在跑时取的快照与收尾之后的历史里同序。
 - **`session/resync`**：会话的历史被改写（如 `turn/rewind` 连对话一起回滚、`/clear` 清掉了消息历史），之前收到的条目作废，客户端重新订阅取快照。
 - **`session/history`**：取更早的一页，`before` 取快照或上一页的 `before`，缺省是最新一页。`limit` 是这一页最多归并多少条存档消息（缺省 100、最大 200）；一轮的工具调用组不拆在两页，所以一页可能略多。`before` 指向的消息已不在存档里（被回滚删掉）时回 `not-found`。
 
-条目（`SessionItemSchema`，按 `kind` 区分）统一带 `itemId`、`at`，多数带 `turnId`（所在回合的 id：进了某一轮的输入带它，被触发判定或流控吞掉的、被放掉的输入与回合外的宿主事件没有）：
+条目（`SessionItemSchema`，按 `kind` 区分）统一带 `itemId`、`at`，多数带 `turnId`（所在回合的 id：进了某一轮的输入带它，群里一到就记下的输入、被触发判定或流控吞掉的、被放掉的输入与回合外的宿主事件没有）：
 
 | kind | 内容 |
 |---|---|
@@ -248,11 +249,11 @@ interface SettingLayerInfo {
 | `agent-message` | 文字与附件（可以只有附件）、`model`：生成这条回复的服务商与模型，以及这一轮的 token（`promptTokens` 是这一轮最后一次调用的上下文，`completionTokens` 是这一轮各次调用的输出合计；服务商没报时没有），实时与历史里还原的一致；房间里没发出去的带 `undelivered.reason`（房间的子会话没有窗口，不带）：工具调用之前说的话（她只把一轮最后的回复发进群）、重试丢掉的那版、没回复就收尾的一轮（静默、中止、出错）里最后一次工具调用之后说的话、平台没收下或发送出错的回复（逐条发出停在中途的写明只发出了前几条，结果未知的写可能已经发出、没等到平台确认） |
 | `reasoning` | 思考文字 |
 | `tool-call` | `itemId` 就是工具调用的 callId；存档里没记 callId 的旧数据除外，它们在历史里的 `itemId` 是别的不透明 id。工具名、参数、状态（generating、running、completed、failed、denied、aborted）、流式输出（`exec` 等）、结果、耗时；结果是带 `error` 的 JSON 对象、或 `display` 里的退出码不为 0 时为 failed。模型还在生成参数时卡片已推出，状态是 generating，只有工具名、`args` 为空；开始执行时同一个 `itemId` 转为 running。回合被停止时还没结束的调用（工具返回时回合的中止信号已触发，包括生成了还没执行的）为 aborted，停止之后工具照样返回了结果也不改；历史里没有结果的调用（重启或中断）同样为 aborted。生成了却没有执行、回合不是被停止的（达到工具调用上限、回合出错）在回合结束时以 failed 收尾；生成了却没有执行的带 `notExecuted`、没有 `result`，界面据此写出没有执行，它们不落库、历史里没有。参数不合法、执行前出错这类没有执行就失败的调用，按回给模型的错误收成 failed，历史里同样以 callId 为 id。`display` 是按工具定义上声明的展示种类解析好的展示（见下文），没声明的没有，界面走通用卡。这次调用的审批推给了审批面时带 `approvalId`（挂上时再推一次 `item/started`），结算后带 `approvalId` 与 `settlement`（再推一次），发起时就结算、没推给审批面的同样带；没批准的（拒绝、没人应答、撤销）状态是 denied。房间里经工具发出、平台收下的消息，工具卡带 `sentToRoom`。转到后台的调用带 `taskId`（后台任务的 id，见下文「后台任务」）：卡片本身以转后台时回给模型的那段结果收尾（completed），任务的状态、耗时、最后一行与输出按 `taskId` 看后台任务；后台任务登记里已经找不到的（超出保留被清掉），只画这次调用本身 |
-| `notice` | 宿主事件，`topic` 区分种类：宿主通知取通知的种类（如 `background-task`），存档里的压缩分隔线为 `event-marker`，达到工具调用上限为 `tool-limit`（带 `canContinue`，可以 `turn/continue`）。会话里的一步（schema-message 的 `session:step`，如识别附件、压缩）的 `topic` 取它的种类（压缩为 `compress`）：从开始推到结束，`text` 是报的一方给的那句，带 `step`，在做的为 `running`，做完、出错后为 `ended`、`text` 换成结果那一句，种类与别的通知同名时同样按 `step` 认它是一步；在某一轮里、这一轮报出结局之前开始的带这一轮的 `turnId`；它只在实时推送与在做时的快照里（按开始的时刻排），不进历史。不是她发的外发消息（`OutgoingMessage.source` 不是 `agent`）也是通知，文字一条、每个附件各一条（有地址的附件那几条 `text` 为空、带这个附件；没有地址的是存档记的那一句，如「[图片] 名字」，不带附件）：指令的回复为 `command-reply`（`COMMAND_REPLY_TOPIC`，`text` 是整段回复），其余（宿主提示、插件发的附件等）为 `event-marker`；实时与历史一样：message-archive 在送达之后记进历史（WebUI 自己的会话在认领时记，见 [schema-message](./schema-message.md) 的 `outboundMarkerMessage` 与 `outboundMediaMessage`；送达之前与平台没收下的见下文「不落库的」）。宿主通知另带 `noticeId`（`hostNotice.id`）与 `facts`（`hostNotice.facts`，给界面的事实，键由定义这个种类的契约约定，见 [schema-message](./schema-message.md#宿主通知-hostnotice)）。宿主通知的 `text` 取 `hostNotice.text`，没给时是写给模型的正文；界面认得的种类按事实画成状态、不显示 `text`，如后台任务的结束通知（[api-tools](./api-tools.md#结束通知) 的 `BACKGROUND_TASK_NOTICE`，`noticeId` 是任务 id）。平台事件合成或转成的入站（带 schema-message 的 `IncomingMessage.text`，如好友申请、戳一戳）不是谁的发言，同样是通知：`topic` 是它的通知子类型（`IncomingMessage.noticeType`），没有时是它的来源（`IncomingMessage.source`），`text` 是给人看的那句 |
+| `notice` | 宿主事件，`topic` 区分种类：宿主通知取通知的种类（如 `background-task`），存档里的压缩分隔线为 `event-marker`，达到工具调用上限为 `tool-limit`（带 `canContinue`，可以 `turn/continue`）。会话里的一步（schema-message 的 `session:step`，如识别附件、压缩）的 `topic` 取它的种类（压缩为 `compress`）：从开始推到结束，`text` 是报的一方给的那句，带 `step`，在做的为 `running`，做完、出错后为 `ended`、`text` 换成结果那一句，种类与别的通知同名时同样按 `step` 认它是一步；在某一轮里、这一轮报出结局之前开始的带这一轮的 `turnId`；它只在实时推送与在做时的快照里，排在开始时这个会话里写下的最后一条之后，不进历史；客户端收到 `ended` 就拿掉这一行，刷新之后同样没有它，结果在聊天记录里的另有一条（如压缩的分隔线）。不是她发的外发消息（`OutgoingMessage.source` 不是 `agent`）也是通知，文字一条、每个附件各一条（有地址的附件那几条 `text` 为空、带这个附件；没有地址的是存档记的那一句，如「[图片] 名字」，不带附件）：指令的回复为 `command-reply`（`COMMAND_REPLY_TOPIC`，`text` 是整段回复），其余（宿主提示、插件发的附件等）为 `event-marker`；实时与历史一样：message-archive 在送达之后记进历史，记下时推出（WebUI 自己的会话在认领时记，见 [schema-message](./schema-message.md) 的 `outboundMarkerMessage` 与 `outboundMediaMessage`），送达之前与平台没收下的不推。宿主通知另带 `noticeId`（`hostNotice.id`）与 `facts`（`hostNotice.facts`，给界面的事实，键由定义这个种类的契约约定，见 [schema-message](./schema-message.md#宿主通知-hostnotice)）。宿主通知的 `text` 取 `hostNotice.text`，没给时是写给模型的正文；界面认得的种类按事实画成状态、不显示 `text`，如后台任务的结束通知（[api-tools](./api-tools.md#结束通知) 的 `BACKGROUND_TASK_NOTICE`，`noticeId` 是任务 id）。平台事件合成或转成的入站（带 schema-message 的 `IncomingMessage.text`，如好友申请、戳一戳）不是谁的发言，同样是通知：`topic` 是它的通知子类型（`IncomingMessage.noticeType`），没有时是它的来源（`IncomingMessage.source`），`text` 是给人看的那句 |
 | `plan` | 待办，整份替换；每个会话一条，`itemId` 固定为 `plan` |
 | `usage` | 最近一次的 token 用量与分项；每个会话一条，`itemId` 固定为 `usage`，整份替换。它不是时间线上的一条，界面画在会话头部（用量百分比与拆分表）。`parts` 是产出方给的拆分表（显示名、token 数，按显示的次序，不含为回复预留的 `maxTokens`），界面照它画行、不认分项；某一项带 `injectors` 时是它按注入者的明细，键是注入者的全局键「插件实例 id/局部 id」，界面按实例前缀合并到插件；`compressAt` 是这个会话实际压缩的用量比例（与 `usageRatio` 同一口径）：取压缩服务按会话给的自动压缩线与 `tokenBudget / contextWindow` 中较小的那个，没有压缩服务或不按用量压缩时没有 |
-| `turn` | 回合开始时推出，`source` 是这一轮的来源（开轮那条输入的 `source`，真人消息开的没有）；结束时带结局（`outcome` 取 replied、silent、aborted、error；被下游拦下、没有结局的一轮为 silent）。历史里由 agent 写的回合记录（schema-message 的 `TurnRecord`）还原，排在这一轮最后落库的那条之后，带 `source` 与 `outcome`；没写回合记录的（旧存档、不写的第三方 agent）历史里没有回合条目。被下游拦下的一轮 agent 不写记录，历史里同样没有 |
-| `queue` | 这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后；进了一轮的记进聊天记录才移走），整份替换；每个会话一条，`itemId` 固定为 `queue`。它不是时间线上的一条，界面画在输入框上方。`entries` 各条写说话人、给人看的那句（宿主通知与平台事件合成的入站是它们的文字对象，同通知）与附件个数；记进聊天记录时从列表里移走，在时间线上作为这一轮的输入出现。快照带当前的列表（空的不带）；会话服务重启之后，到下一次排队变化之前没有 |
+| `turn` | 回合开始时推出，`source` 是这一轮的来源（开轮那条输入的 `source`，真人消息开的没有）；结束时带结局（`outcome` 取 replied、silent、aborted、error；被下游拦下、没有结局的一轮为 silent）。历史里由 agent 写的回合记录（schema-message 的 `TurnRecord`）还原，排在记着回合记录的那一条（这一轮最后落库的那条）之后，带 `source` 与 `outcome`；实时与在跑时的快照里同一个位置（见上面的「先后」）；没写回合记录的（旧存档、不写的第三方 agent）历史里没有回合条目。被下游拦下的一轮 agent 不写记录，历史里同样没有 |
+| `queue` | 这个会话排着的输入（排着与待插入、已过逐条处理的，按入队先后），整份替换；每个会话一条，`itemId` 固定为 `queue`。它不是时间线上的一条，界面画在输入框上方。`entries` 各条写说话人、给人看的那句（宿主通知与平台事件合成的入站是它们的文字对象，同通知）与附件个数。一条进了一轮之后，记进聊天记录时从列表里移走、在时间线上作为这一轮的输入出现；群里的话一到就已在时间线上、同时列在这里，补成最终的样子时才移走。快照带当前的列表（空的不带）；会话服务重启之后，到下一次排队变化之前没有 |
 
 附件（`ItemAttachmentSchema`）有 `kind`、`src`、`name`。`src`：图片、音频、视频是媒体地址（存储地址或网址），其他文件是网址，或会话服务签发的不透明句柄（存储里的文件）。取不到可下载的来源时没有 `src`，只有名字，例如入站时只有内联数据、没有落盘的上传。
 
@@ -289,7 +290,7 @@ interface ApprovalSettlement {
 - **工具结果的元数据**：会话服务在工具结果落库之前（agent 的 `agent:tool:after` 钩子），把审批的结算、「平台已收下经它发出的消息」、「回合停止时这次调用还没结束」、命令的退出码与转到后台的任务 id 写进这次结果的元数据，历史里的工具卡据此带上 `approvalId`、`settlement`、`sentToRoom`、`taskId`，状态为 aborted，`display` 带上退出码（结果过长时 agent 落库的是截断后的结果，从中取不到）。
 - **投递失败**：回复平台没收下时，适配器在存档里记一条投递失败（schema-message 的 `OutboundDeliveryFailed`，带这一轮的 `turnId`），历史据此给那一轮的回复标 `undelivered`。
 - **重试与工具调用之前**：重试丢掉的几版与工具调用之前说的话由存档的时间线推出，历史里同样标 `undelivered`。
-- **不落库的**：没回复就收尾的一轮（静默）最后说的话不落库，只在实时推送里，历史里没有这几条。不是她发的外发消息（指令的回复、宿主提示、插件发的附件等）在发出时推出，送达之后才记进存档：送达之前订阅的快照里没有，送达之后的历史里才有；平台没收下时只在实时推送里。这类消息由 message-archive 记，没装它时不落库，只在实时推送里。
+- **不落库的**：没回复就收尾的一轮（静默）最后说的话不落库，只在实时推送里，历史里没有这几条。不是她发的外发消息（指令的回复、宿主提示、插件发的附件等）送达之后由 message-archive 记进存档、记下时才推出：送达之前与平台没收下的不出现，没装存档插件时也不出现。
 - **发起时就被拒的审批**：发起时没人在场、发起者不能产生审批、超过频率上限，审批没推给审批面，工具卡照样带 `approvalId` 与 `settlement`、状态是 denied，结算同样写进工具结果的元数据；不推 `approval/requested`，不算「需要我处理」。
 
 ## 回合控制
@@ -300,7 +301,7 @@ interface ApprovalSettlement {
 | `turn/continue` | `{ sessionId }` | `{}`；工具调用达到上限后请她接着做 |
 | `turn/abort` | `{ sessionId, turnId? }` | `{}`；停下这个会话在跑的一轮（排着的随即开下一轮），带 `turnId` 时只在那一轮还在跑时停，对不上回 `expected-turn-mismatch` |
 | `session/compress` | `{ sessionId }` | `{}`；调压缩服务，压完才回，进度以 `compress` 通知推送，之后推最新用量。没压成（摘要模型不在或失败、期间会话被清空或历史被改动）回 `internalError`，错误信息写明原因，压缩通知同样写明失败；这个会话正在压缩时直接拒绝，同样回 `internalError`，时间线上没有新的通知 |
-| `turn/rewind` | `{ sessionId, turnId, scope: 'code' \| 'code-and-chat' }` | 回滚结果，字段同 [api-checkpoint](./api-checkpoint.md) 的 `RollbackResult`，连对话一起回滚时另有 `deletedMessages`、`chatDeleted`；回合 id 就是 agent 的 `turnId`。检查点只按已提交（收尾）的回合回滚，在跑的回合没有可回滚的清单；界面只在这个会话没有回合在跑时，给已收尾的回合出回滚入口 |
+| `turn/rewind` | `{ sessionId, turnId, scope: 'code' \| 'code-and-chat' }` | 回滚结果，字段同 [api-checkpoint](./api-checkpoint.md) 的 `RollbackResult`，连对话一起回滚时另有 `deletedMessages`、`chatDeleted`，删掉的输入里有 owner 发的提问时另有 `prompt`（它们的文字，同提问条目的文字，空行连起来；客户端放回输入框）；回合 id 就是 agent 的 `turnId`。检查点只按已提交（收尾）的回合回滚，在跑的回合没有可回滚的清单；界面只在这个会话没有回合在跑时，给已收尾的回合出回滚入口 |
 | `plan/clear` | `{ sessionId }` | `{}` |
 
 发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，不是的（如存储地址）不合参数。种类由会话服务按文件头判定，data URL 的类型头换成判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。所需的服务（网关、agent、检查点、压缩、待办）不在时，`turn/send` 与 `turn/continue`、`turn/abort`、`turn/rewind`、`session/compress`、`plan/clear` 回 `unsupported`。

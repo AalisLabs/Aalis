@@ -12,9 +12,9 @@
 // - 任何读取失败/服务缺失都**静默跳过**，绝不阻断 vision 主流程。
 // ============================================================
 
-import type { MemoryService } from '@aalis/api-memory';
+import { type MemoryService, recentBefore } from '@aalis/api-memory';
 import type { Logger, ServiceSelection } from '@aalis/core';
-import type { IncomingMessage } from '@aalis/schema-message';
+import type { IncomingMessage, Message } from '@aalis/schema-message';
 
 /** 构造上下文用到的能力：读历史与画像的 memory（可缺席），以及记降级原因的 logger */
 export interface ContextCaps {
@@ -78,9 +78,14 @@ async function loadSenderProfileSummary(
   }
 }
 
+/** 进最近前文的：双方说的话 */
+const isChat = (m: Message): m is Message & { role: 'user' | 'assistant' } =>
+  m.role === 'user' || m.role === 'assistant';
+
 /**
  * 从 IncomingMessage + memory 历史构造上下文文本。
- * 优先级：当前消息 > 引用消息 > 最近 N 条历史 > 发送者画像。
+ * 优先级：当前消息 > 引用消息 > 最近 N 条历史 > 发送者画像。最近前文是这一条之前双方说的最近 N 条：这一条一到就记进了聊天记录
+ * 的（带 recordedAt），识别时它与之后到的话已在历史里，截到它之前
  */
 export async function buildIncomingImageContext(
   caps: ContextCaps,
@@ -103,13 +108,13 @@ export async function buildIncomingImageContext(
     try {
       const memory = caps.memory.present ? caps.memory.use : undefined;
       if (memory) {
-        const history = await memory.getHistory(msg.sessionId, beforeLimit);
+        const history = await recentBefore(memory, msg.sessionId, {
+          before: msg.recordedAt,
+          limit: beforeLimit,
+          keep: isChat,
+        });
         if (history.length > 0) {
-          const formatted = history
-            .filter(m => m.role === 'user' || m.role === 'assistant')
-            .map(m => `${m.role}: ${compactText(m.content, 220)}`)
-            .join('\n');
-          if (formatted) lines.push(`最近前文:\n${formatted}`);
+          lines.push(`最近前文:\n${history.map(m => `${m.role}: ${compactText(m.content, 220)}`).join('\n')}`);
         }
       }
     } catch (err) {

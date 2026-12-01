@@ -35,7 +35,14 @@ const caps = emptyMediaCaps(logger);
 function makeSvc(description = '猫在沙发上'): { svc: MediaServiceImpl; describeCount: () => number } {
   let n = 0;
   const cfg = {
-    vision: { recognizeOnArrival: true, delivery: 'describe', maxTokens: 300, think: false, prompt: '' },
+    recognitionTimeoutMs: 60_000,
+    vision: {
+      recognizeOnArrival: true,
+      delivery: 'describe',
+      maxTokens: 300,
+      think: false,
+      prompt: '',
+    },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
@@ -250,7 +257,14 @@ describe('截断的描述原样进缓存', () => {
       },
     } as unknown as LLMModel;
     const cfg = {
-      vision: { recognizeOnArrival: true, delivery: 'describe', maxTokens: 2048, think: false, prompt: '' },
+      recognitionTimeoutMs: 60_000,
+      vision: {
+        recognizeOnArrival: true,
+        delivery: 'describe',
+        maxTokens: 2048,
+        think: false,
+        prompt: '',
+      },
       audio: { mode: 'disabled', maxTokens: 2048, think: true },
       video: { mode: 'disabled' },
       animatedImage: { maxFrames: 4 },

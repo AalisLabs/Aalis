@@ -57,7 +57,14 @@ const visionProvider = definePlugin({
 });
 
 const MEDIA_CONFIG = {
-  vision: { recognizeOnArrival: true, delivery: 'describe', maxTokens: 300, think: false, prompt: '' },
+  recognitionTimeoutMs: 60_000,
+  vision: {
+    recognizeOnArrival: true,
+    delivery: 'describe',
+    maxTokens: 300,
+    think: false,
+    prompt: '',
+  },
   audio: { mode: 'disabled' },
   video: { mode: 'disabled' },
   animatedImage: { maxFrames: 4 },

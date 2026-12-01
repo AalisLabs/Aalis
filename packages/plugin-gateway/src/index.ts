@@ -1,4 +1,4 @@
-import { type AgentService, agent } from '@aalis/api-agent';
+import { agent } from '@aalis/api-agent';
 import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import type { GatewayService, InboundPhase, InboundPhaseData } from '@aalis/api-gateway';
@@ -7,7 +7,7 @@ import { hooks } from '@aalis/api-hooks';
 import { i18n, localizeFor } from '@aalis/api-i18n';
 import { getPlatformAdapters, platform, sessionTypesOf } from '@aalis/api-platform';
 import { roomClass, sessionManager } from '@aalis/api-session-manager';
-import { type BoundOf, definePlugin, logger, optional, provide } from '@aalis/core';
+import { type BoundOf, definePlugin, logger, optional, pluginsService, provide, services } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { arrivalTag, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -18,12 +18,13 @@ import { t } from './texts.js';
 // 会话管理在场时入站相位之前先等它收录这条消息的会话，交给 agent 之前按它给的代号认出删除之前的一代；会话管理与 authority
 // 还用来判房间类别（结构性放行），authority 缺席时没有人是 owner。没有 source 的入站按这个平台适配器的类型声明算聊天窗口
 // （data.chat），平台服务缺席时按没声明类型算。
-// 出站消息带文字对象时按会话的语言渲染进 content；i18n 缺席或渲染抛错时按原文
+// 出站消息带文字对象时按会话的语言渲染进 content；i18n 缺席或渲染抛错时按原文。services 取宿主实例：同一个会话入站的先后按宿主记
 const uses = {
   events,
   hooks,
   logger,
   provide,
+  services,
   agent: optional(agent),
   sessionManager: optional(sessionManager),
   authority: optional(authority),
@@ -38,6 +39,22 @@ type Caps = BoundOf<typeof uses>;
  */
 const OWNER_ONLY_SKIPPED: ReadonlySet<InboundPhase> = new Set([INBOUND_PHASE.TRIGGER, INBOUND_PHASE.FLOW]);
 
+/**
+ * 一条排进会话队里的入站：placed 在它定了位置（记进了聊天记录，没记的交给了 agent）时落定，handed 在它与排在它前面的都判完时落定
+ */
+interface InLine {
+  placed: Promise<void>;
+  handed: Promise<void>;
+  /** handed 已落定：后到的据此知道要不要等它（只给日志） */
+  settled?: boolean;
+}
+
+/**
+ * 各宿主上各会话的队尾（宿主实例 → 会话 id → 这个会话最后排进来、还没判完的一条），按宿主身份记：网关重载时在途的旧处理与重载
+ * 之后到的排在同一条队里。弱引用不延长宿主寿命
+ */
+const hosts = new WeakMap<object, Map<string, InLine>>();
+
 export default definePlugin({
   name: '@aalis/plugin-gateway',
   displayName: t('displayName'),
@@ -46,7 +63,18 @@ export default definePlugin({
   apply: runGateway,
 });
 
-function runGateway({ events, hooks, logger, provide, agent, sessionManager, authority, i18n, platform }: Caps): void {
+function runGateway({
+  events,
+  hooks,
+  logger,
+  provide,
+  services,
+  agent,
+  sessionManager,
+  authority,
+  i18n,
+  platform,
+}: Caps): void {
   logger.use.info(`消息网关已启动 (入站相位: ${INBOUND_PHASE_ORDER.join(' → ')}, 出站: outbound:dispatch)`);
 
   /** 会话的房间类别是不是 owner-only（子会话取根会话的）；会话管理缺席时判不出，按否 */
@@ -69,15 +97,43 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
     return sessionManager.present ? sessionManager.use.generationOf(sessionId) : undefined;
   }
 
-  /** 到达序号：每条入站在所有相位之前加一（给日志关联，下游另据它比同一个会话里谁先到；重载后从头计） */
+  /** 到达序号：每条入站在所有相位之前加一（给日志关联；重载后从头计） */
   let arrivals = 0;
 
-  /** 调用 agent 处理消息；agent 不可用时给出兜底回复。 */
-  async function defaultDispatch(message: IncomingMessage, agentService: AgentService | undefined): Promise<void> {
-    if (agentService) {
-      await agentService.handleMessage(message);
-      return;
-    }
+  // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
+  const host = services.use.get(pluginsService);
+  const lines = (host && hosts.get(host)) ?? new Map<string, InLine>();
+  if (host) hosts.set(host, lines);
+
+  /**
+   * 排进这个会话的队，交回前一条（没有时为空）与这一条的两个落定：place 定了位置，hand 判完（含定了位置）。前面的都判完时它仍是队尾
+   * 就摘掉。handed 算上前面的：被挡下的一条自己不等前一条，后到的等它时一并等到更前面还没判完的，不越过去
+   */
+  function enqueue(sessionId: string) {
+    let place!: () => void;
+    let judged!: () => void;
+    const before = lines.get(sessionId);
+    const mine: InLine = {
+      placed: new Promise(r => (place = r)),
+      handed: new Promise<void>(r => (judged = r)).then(() => before?.handed),
+    };
+    lines.set(sessionId, mine);
+    void mine.handed.then(() => {
+      mine.settled = true;
+      if (lines.get(sessionId) === mine) lines.delete(sessionId);
+    });
+    return {
+      before,
+      place,
+      hand: () => {
+        place();
+        judged();
+      },
+    };
+  }
+
+  /** agent 不可用：给出兜底回复 */
+  async function replyUnavailable(message: IncomingMessage): Promise<void> {
     logger.use.warn('Agent 服务不可用，消息将不会被处理');
     const text = t('agentUnavailable');
     await dispatchOutbound({
@@ -99,6 +155,12 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
    *   4. inbound:dispatch — 默认动作：调用 agent.handleMessage（plugin-gateway 提供）
    *
    * 前三相位任一被 swallow 即视为"消息已被中间件处理"，不进入 dispatch。
+   * 指令相位放行、会话代号没变时，判定之前先交给 agent 的 arrive（群里不带来源的话在这里记进聊天记录，记下的时间戳写在消息的
+   * recordedAt 上，读聊天记录当上下文的相位据它截到这一条之前）。
+   * 同一个会话的入站过了指令相位就排进这个会话的队（指令相位里可能等意图确认，不挡后到的），交给 agent 的先后就是过了指令相位的
+   * 先后，与它们在聊天记录里的先后一致：arrive 等前一条定了位置（记进了聊天记录；没记的交给了 agent）；dispatch 相位等排在它前面的都判完
+   * （被相位挡下、处理出错、按代号放掉，或调了 agent 的 handleMessage：agent 按调用的先后交进通道）。前一条在判定相位里等识别、
+   * 等判定时，后到的照样记下、照样判，判完了也等它；它被挡下或交给 agent 之后才往下交。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
    * 会话管理在场时先等它收录（recordInbound）：新房间的第一条消息进入相位时会话已建档、带聊天窗口，各读取方按记下的字段取。
    * 收录之后记下这个会话的代号，dispatch 的默认动作交给 agent 之前再取一次：变了的是删除开始之前已收录的旧一代，放掉，不交给
@@ -115,6 +177,8 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
       chat: chatOf(message),
     };
 
+    /** 这一条在会话队里的位子：过了指令相位才有 */
+    let line: ReturnType<typeof enqueue> | undefined;
     try {
       if (sessionManager.present) await sessionManager.use.recordInbound(message);
       const generation = generationOf(message.sessionId);
@@ -143,7 +207,22 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
           );
           return;
         }
+        // 过了指令相位：排进会话的队，等前一条定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。
+        // 会话删除之前的一代不记（派发时同样放掉）
+        if (phase === INBOUND_PHASE.COMMAND) {
+          line = enqueue(message.sessionId);
+          logger.use.debug(`[${phase}] 排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
+          await line.before?.placed;
+          if (generationOf(message.sessionId) === generation) await data.agent?.arrive(data.message);
+          if (data.message.recordedAt !== undefined) line.place();
+        }
       }
+      if (line?.before && !line.before.settled) {
+        logger.use.debug(
+          `[${INBOUND_PHASE.DISPATCH}] 判完了，等前面的话${arrivalTag(message)}: session=${message.sessionId}`,
+        );
+      }
+      await line?.before?.handed;
 
       // 终相：dispatch —— 默认动作为调用 agent
       const t0 = performance.now();
@@ -154,7 +233,10 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
           );
           return;
         }
-        await defaultDispatch(data.message, data.agent);
+        // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回
+        const handled = data.agent?.handleMessage(data.message);
+        line?.hand();
+        await (handled ?? replyUnavailable(data.message));
       });
       events.use.emit('gateway:phase:done', {
         phase: INBOUND_PHASE.DISPATCH,
@@ -165,6 +247,8 @@ function runGateway({ events, hooks, logger, provide, agent, sessionManager, aut
       });
     } catch (err) {
       logger.use.warn(`入站处理异常: ${err}`);
+    } finally {
+      line?.hand();
     }
   }
 

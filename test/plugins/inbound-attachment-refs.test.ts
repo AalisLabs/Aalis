@@ -120,7 +120,12 @@ async function boot() {
       return saved.get(sessionId) ?? [];
     },
   } as never);
-  host.provide.use(media, { lookupDescription: () => null, rememberDescriptionAlias() {} } as never);
+  // 文件附件媒体服务不处理（描述由文件读取写），归档照常交给它
+  host.provide.use(media, {
+    lookupDescription: () => null,
+    rememberDescriptionAlias() {},
+    processMessage: async () => ({ total: 0, successCount: 0, items: [] }),
+  } as never);
   await app.plugins.register(fileReaderPlugin, {});
   await app.plugins.register(archivePlugin, { debugLogs: false });
   const inbound: IncomingMessage[] = [];

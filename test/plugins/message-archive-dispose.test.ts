@@ -25,17 +25,20 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function boot(gated: 'saveMessage' | 'updateMessageContent') {
+async function boot(gated: 'saveMessage' | 'replaceMessageAt') {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks });
   await app.plugin(memoryInMemoryPlugin);
+  /** 识图开始了 */
+  const describing = deferred<void>();
   host.provide.use(media, {
     // 在识图时停用：信号断开时这张图恰好识别回来。开始关之后才发起的识图拿到已断开的信号，与真的 media 一样当场以中止原因拒绝
     describeImage: (_url: string, opts?: { signal?: AbortSignal }) =>
       new Promise<string>((resolve, reject) => {
         if (opts?.signal?.aborted) return reject(opts.signal.reason);
+        describing.resolve();
         opts?.signal?.addEventListener('abort', () => resolve('一只橘猫'), { once: true });
       }),
   } as never);
@@ -70,7 +73,7 @@ async function boot(gated: 'saveMessage' | 'updateMessageContent') {
     await disabled;
     await new Promise(resolve => setTimeout(resolve, 20));
   };
-  return { app, host, order, disableWhileGated };
+  return { app, host, order, describing: describing.promise, disableWhileGated };
 }
 
 const delivered = (): OutgoingMessage => ({
@@ -91,8 +94,9 @@ describe('消息归档停用时等在途的后台写', () => {
   });
 
   it('补描述的识图途中停用：识图这时回来、开始改写正文，停用等写完才落定，之后不再有写入', async () => {
-    const t = await boot('updateMessageContent');
+    const t = await boot('replaceMessageAt');
     await t.host.events.use.emit('outbound:delivered', delivered());
+    await t.describing;
     await t.disableWhileGated();
     expect(t.order).toContain('写完');
     expect(t.order.at(-1)).toBe('停用落定');

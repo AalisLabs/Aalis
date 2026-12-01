@@ -3,6 +3,9 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Multimodal media recognition',
+  recognitionTimeoutMsLabel: 'Recognition limit per message (ms)',
+  recognitionTimeoutMsDescription:
+    "How long recognizing one message's attachments (images, audio, video) may take in total, from the start of processing; when it is reached, what is still being recognized stops and what has not started is not started, and both count as failed. The image-viewing tool is not bound by it. Must be a positive integer, otherwise the instance goes into error",
   visionLabel: 'Image recognition',
   visionPreferLabel: 'Recognition model',
   visionPreferDescription:

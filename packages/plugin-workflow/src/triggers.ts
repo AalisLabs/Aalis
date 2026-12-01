@@ -21,6 +21,7 @@ export const BLOCKED_EVENT_TRIGGERS: ReadonlySet<string> = new Set([
   'inbound:message',
   'inbound:message:archived',
   'assistant:message:archived',
+  'message-archive:written',
   'outbound:message',
   'outbound:delivered',
   'outbound:stream',

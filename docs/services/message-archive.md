@@ -17,7 +17,9 @@
 ```ts
 export interface MessageArchiveService {
   saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void>;
-  /** 空闲开话题的提示（triggerType 为 idle）不落档，回 undefined */
+  /** 话一到就记：记调用时的样子（不等附件识别）、不带回合、带 Arrived，时间戳写在消息的 recordedAt 上，带附件的记下之后交给媒体服务开始识别（不等它）；之后交来带这个 recordedAt 的消息时补这一条（不再带 Arrived） */
+  recordArrival(message: IncomingMessage): Promise<void>;
+  /** 把入站消息记成最终的样子；空闲开话题的提示（triggerType 为 idle）不落档，回 undefined */
   archiveIncoming(message: IncomingMessage, turn?: { turnId: string; entry: 'opened' | 'joined' }): Promise<ArchiveIncomingResult | undefined>;
   /** 按送达的快照把出站消息记进会话历史，所有平台一条规则；全部记录写完才兑现，写失败时以原因拒绝 */
   recordOutbound(message: OutgoingMessage): Promise<void>;
@@ -30,9 +32,16 @@ export interface MessageArchiveService {
 
 方法语义：
 
-- **`saveMessage`**（必需）：直写一条已成形的 `Message` 到指定会话。最薄的一层——直接转发给 `memory.saveMessage`，`options.debugLabel` 仅用于按配置打调试日志（`packages/plugin-message-archive/src/index.ts`）。role 为 `assistant`、有正文且不带工具调用的落库后发 `assistant:message:archived`。用于写已成形的条目（如 agent 的回复、subtask 的系统提示、投递失败提示）。
-- **`archiveIncoming`**（必需，核心）：接收一条 `IncomingMessage`，做完整烘焙——调用 `media` 识别附件（消息尚无附件描述时；对传入的消息对象调用，识别结果写回入参，触发判定已启动的识别在这里命中，不再识别第二遍）、拼接发送者前缀 / 引用回复 / 附件描述（拼法是 `@aalis/schema-message` 的 `buildIncomingContent`，说话人按本包的 `speakerOf` 给，见下）、从发言人自己写的话里抽取 @提及（schema-message 的 `extractMentions`，记成 `Mentions`）、写会话身份 `metadata`；给了 `turn`（agent 开轮或插入时给）时另记它进的这一轮：回合 id 与进入方式（`opened` 开轮、`joined` 插进在跑的一轮）记成登记的键 `TurnId`、`TurnEntry`，没进一轮的（被触发判定或流控吞掉的影子归档）不给；平台事件合成的入站带 `IncomingMessage.text` 时记进元数据 `Text`（参数截到 200 字），带 `noticeType` 时 `kind` 记成它，role 仍是 `user`，读历史的一方据此画成通知；落库后**发出 `inbound:message:archived` 事件**，返回最终 `Message` + content（`packages/plugin-message-archive/src/index.ts`）。空闲开话题的提示（`triggerType: 'idle'`）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 `undefined`、不发事件，agent、流控与触发插件不必各自挡。
-- **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`（有才记），同一会话里出站记录的时间戳各不相同。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.updateMessageContent` 改写那一条并发 `memory:messages-rewritten`，记忆后端不支持改写时不补。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
+- **时间戳与写入的先后**：同一会话里经存档写进会话历史的各条时间戳各不相同，连对话回滚按时间戳删、补一条按时间戳认都靠这一点。每个会话一个时钟，四个写入口（`saveMessage`、`recordArrival` 与 `archiveIncoming` 记的新一条、`recordOutbound`、`archiveNotice`）共用（`archiveIncoming` 在一到就记下的那一条的位置另记的一条除外，见下）：想要的时间戳（`saveMessage` 是消息带的，`archiveNotice` 是 `options.timestamp`，没有时与其余入口一样取此刻）晚于这个会话上一条、也晚于这个会话在记忆里存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒：时间戳与记忆里已存着的也不同，宿主重启之前墙钟偏快、重启之后被校回时照样成立（参考实现每个会话在这次激活里头一次写进某一家记忆之前读一次它存着的最后一条）。别的会话的时间戳不影响这个会话：一个会话存着的最后一条晚于此刻时，只有这个会话之后各条排在它后面。同一会话的各条按调用的先后写进记忆：先调用的都写完、通知完才取时间戳写这一条，时间戳的先后就是调用的先后；每写完一条发 `message-archive:written`（`{ sessionId, message }`，`message` 是写下的那一条），下一条等这次派发完才写，前一条写失败不拦后一条。旁观会话历史的一方（会话服务的时间线）按收到的先后就排出与历史相同的次序；只有在一到就记下的那一条的位置另记的一条时间戳早于已写下的，旁观的一方收到早于已收到的时间戳时按历史重排。监听方当场处理完，不要等同一会话的存档写入（会互相等住）。
+- **`saveMessage`**（必需）：直写一条已成形的 `Message` 到指定会话。最薄的一层——时间戳按上一条的规则取，再转发给 `memory.saveMessage`，`options.debugLabel` 仅用于按配置打调试日志（`packages/plugin-message-archive/src/index.ts`）。role 为 `assistant`、有正文且不带工具调用的落库后发 `assistant:message:archived`。用于写已成形的条目（如 agent 的回复、subtask 的系统提示、投递失败提示）。
+- **`recordArrival`**（必需）：话一到就记。agent 的 `arrive` 对群里（有聊天窗口的会话）不带来源的话调它，网关过了指令相位、按到的先后交来，聊天记录因此按到的先后排。记的是调用时这条消息的样子：拼法与元数据同 `archiveIncoming`，但不等附件识别、不带回合，元数据另带 `Arrived`（schema-message）；落库后把这一条的时间戳写在消息的 `recordedAt` 上（schema-message，不落库、不进模型），这时不发 `inbound:message:archived`。之后交给 `archiveIncoming` 的带着这个 `recordedAt`（同一个对象，或中间件换成的拷贝）时补这一条、不另记；兑现之前交来的另记一条。记忆后端不支持按时间戳改（没有 `replaceMessageAt`）时补不了：不一到就记、不写 `recordedAt`，照旧在交给 `archiveIncoming` 时记。带附件的在记下之后（不记的照样）交给媒体服务的 `processMessage` 开始识别、不等它：图一到就开始识别，不管判定由哪个触发插件做；之后判定、输入阶段与 `archiveIncoming` 对同一条消息（同一个对象或它的展开拷贝）要识别结果时命中这一次。空闲开话题的提示不落档、不识别。
+- **一到就记下的话与读历史的一方**：存档不记哪些话还没落定。网关同一个会话交给 agent 的先后照到的先后（[gateway](./gateway.md)），读历史的一方只按存下来的记录截：交给模型的一轮上文跳过这一轮第一条输入之后带 `Arrived` 的各条（schema-message 的 `afterCut`：还在判定、排着或插进这一轮的话，它们作为输入交给模型）；改动已记下的历史的一方（会话摘要的压缩）停在最后一条回合记录的截断点之后第一条带 `Arrived` 的之前（`settledBefore`），免得把之后还要作为一轮的输入交给模型的话压进摘要。`Arrived` 只在还没判完的那一条上：交给 `archiveIncoming` 的都已判完（交给了她，或定了不交、只当上下文），补成最终的样子时不再带，读历史的一方照常读它；没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、存档不在或补的那一笔写失败等）一直带着，截断点越过它之后照常读。存档重载、暂时不在、清了消息历史、删了会话都不留要补救的状态。
+- **`archiveIncoming`**（必需，核心）：把一条 `IncomingMessage` 记成最终的样子。不等附件识别：做完整烘焙、记下调用时的样子就兑现；带附件的交给 `media` 的 `processMessage`（对传入的消息对象调用，识别结果写回入参；一到就记下时开始的识别在这里命中，不再识别第二遍），识别还没落定的，落定之后按同一个时间戳把那一条再补成带描述的样子，这时才**发出 `inbound:message:archived` 事件**；补的这一笔由存档在后台做完，停用时等它，那一条在这之前已被删掉（清了消息历史、删了会话）的不补、不发。记忆后端不支持按时间戳改（没有 `replaceMessageAt`）时补不了，等识别落定再记、再兑现。烘焙：拼接发送者前缀 / 引用回复 / 附件描述（拼法是 `@aalis/schema-message` 的 `buildIncomingContent`，说话人按本包的 `speakerOf` 给，见下）、从发言人自己写的话里抽取 @提及（schema-message 的 `extractMentions`，记成 `Mentions`）、写会话身份 `metadata`；平台事件合成的入站带 `IncomingMessage.text` 时记进元数据 `Text`（参数截到 200 字），带 `noticeType` 时 `kind` 记成它，role 仍是 `user`，读历史的一方据此画成通知。记法分两种：
+  - 没经 `recordArrival` 记过的（含记失败的）记一条新的。给了 `turn`（agent 开轮或插入时给）时另记它进的这一轮：回合 id 与进入方式（`opened` 开轮、`joined` 插进在跑的一轮）记成登记的键 `TurnId`、`TurnEntry`；没进一轮的（被触发判定或流控吞掉的影子归档、被放掉的）不给。
+  - 带 `recordedAt` 的（经 `recordArrival` 记过）按那一条的时间戳把它补成现在的样子（记忆的 `replaceMessageAt`）：换正文与元数据，不再带 `Arrived`、不记回合（`turn` 不起作用），时间戳仍是到的时刻，不发 `memory:messages-rewritten`。那一条已被删掉时（清了消息历史、删了会话，按时间戳改不到）在它到的位置另记一条：时间戳就是那一条的，聊天记录照到的先后，同样不带 `Arrived`、不记回合。删了会话时钟不归零，之后的一代各条的时间戳都在删除之前的一代之后，另记的一条不会撞上新一代的哪一条。交回的都是补完的那一条：时间戳是那一条的，正文与元数据是调用时的样子（agent 据此把补完的正文交给这一轮的模型；识别还没落定的不带描述）。
+
+  返回补过或新记的那一条与它的正文（`packages/plugin-message-archive/src/index.ts`）。空闲开话题的提示（`triggerType: 'idle'`）不落档：它是写给模型的话，不是谁的发言，也不是要留档的事件；回 `undefined`、不发事件，agent、流控与触发插件不必各自挡。
+- **`recordOutbound`**（必需）：出站消息记进会话历史的唯一实现，所有平台一条规则。不是她回复的文字记成事件标记（`outboundMarkerMessage`）；附件逐个记、不分来源与种类，按有没有地址分（`outboundAddress`：`ref`，没有时 `data` 是存储地址或网址的取 `data`），有地址的按 `outboundMediaMessage` 记（她发的 role `assistant`，插件发的 role `notice`），元数据带 `SentRef`（文件另带 `SentName`），没有地址的（data URL、`file://` 与本机路径）记成事件标记「[种类] 名字」（`unaddressedText`）并带同一句的文字对象。每条记录带出站的 `Source`、`TurnId`、`CallId`（有才记）。图、音、视频的描述取附件带的，发出即记、不等识图；参考实现给她发的、没带描述的网址图片与视频在后台补描述，补到后经 `memory.replaceMessageAt` 按时间戳改写那一条并发 `memory:messages-rewritten`，记忆后端没有 `replaceMessageAt` 时不补。全部记录写完才兑现（不等后台的识图），写失败时以原因拒绝，已写成的几条不撤回。要记的内容在调用时同步取走：调用之后对消息的改写不算，调用方不必另做快照。
 - **`archiveNotice?`**（可选）：把平台 notice/事件（禁言、撤回、入群等）作为 `role:'notice'` 系统条目入档，`kind` 取 `noticeType`。返回 `null` 表示内容为空被跳过。
 - **`findByMessageId?`**（可选）：按平台侧 `messageId` 在最近 `scanLimit`（夹取 1..500，缺省 100）条历史里从新往旧反查归档原文，命中我方已烘焙的富文本（含图片描述）。未命中返回 `null`。
 
@@ -41,9 +50,9 @@ export interface MessageArchiveService {
 - `ArchiveIncomingResult { message: Message; content: string }`——`message` 是落库实体，`content` 是烘焙后的纯文本。
 - `ArchiveNoticeOptions`：`sessionId` / `noticeType` / `content` 必填（`content` 为人类可读描述，作为 system 消息正文写入）；`text?` 是给人看的那句（文字对象，`content` 写它按原文渲染的整句），记成元数据 `Text`，界面按读者语言显示；`subType` / `platform` / `userId` / `targetId` / `groupId` / `operatorId` / `timestamp` / `data` 可选，`data` 整体透传进 `metadata`。字段语义对齐 OneBot v11/v12 notice 规范。
 - `Message`（来自 `@aalis/schema-message`，`packages/schema-message/src/index.ts`）：`role` + `content: string | null` + 可选 `name` / `kind` / `timestamp` / `metadata`。
-- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。
+- `inbound:message:archived` 事件 payload（`packages/schema-message/src/index.ts`）：`{ sessionId, incoming: IncomingMessage, archivedMessage: Message }`。注意 `archivedMessage.content` 可能已不同于 `incoming.content`（已烘焙）。`archiveIncoming` 把一条入站记成最终的样子时发一次（记的新一条、补完或另记的那一条；附件识别没落定的，落定之后补上描述时发）；同一条消息只交给它一次（被相位吞掉的由吞掉它的一方交，交给 agent 的由 agent 交）。`recordArrival` 记下时不发；一到就记下、之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、按代号放掉、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。向量记忆的收录、判定的运行期自检、用户档案与关系图的计数据此各只见到一次，见到的是最终记下的样子。
 
-> `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上；会话服务的实时推送按这两样给出与历史相同的通知。运行时服务由 `plugin-message-archive` 提供。
+> `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上。运行时服务由 `plugin-message-archive` 提供。
 
 **发送者前缀**：`speakerOf(incoming, { sessionManager?, authority? })` 给出入站正文前缀里的说话人（交给 `buildIncomingContent`），存档、触发判定（plugin-trigger-laya 发给侧车的当前消息）与 agent 给没有归档的输入自己拼的当轮正文都按它，判定方看到的与存档逐字一致。两个服务按调用方可选依赖的在场情况给，依次：
 
@@ -60,20 +69,22 @@ export interface MessageArchiveService {
 
 **典型消费点**（`plugin-agent` 与 `plugin-trigger-laya` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
 
-- `plugin-agent`：主链路。输入在进入一轮时经 `archiveIncoming` 归档（带回合 id 与进入方式），禁言、停机与全部停止放掉的在那一轮收尾时归档（不带回合 id，会话删除与清消息历史放掉的不归档），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
+- `plugin-agent`：主链路。群里（有聊天窗口的会话）不带来源的话在网关交来 `arrive` 时经 `recordArrival` 一到就记；输入在进入一轮时经 `archiveIncoming` 归档（没一到就记过的带回合 id 与进入方式，一到就记过的补成最终的样子），禁言、停机与全部停止放掉的在那一轮收尾时归档（不带回合 id，会话删除与清消息历史放掉的不归档），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文；`saveMessage` 入档投递失败提示（一处）。
-- `plugin-flow-control` / 触发插件（`plugin-trigger-policy` 等）：把被流控/触发判定「吞掉」的入站消息做 **shadow 归档**（`plugin-flow-control/src/index.ts`；触发插件经 `api-trigger/src/index.ts` 的 `archiveSwallowed`）。
+- `plugin-flow-control` / 触发插件（`plugin-trigger-policy` 等）：把被流控/触发判定「吞掉」的入站消息做 **shadow 归档**（`plugin-flow-control/src/index.ts`；触发插件经 `api-trigger/src/index.ts` 的 `archiveSwallowed`），一到就记过的只补那一条。
 - `plugin-webui-server`：发往 WebUI 自己会话的出站消息经 `recordOutbound` 记进历史，记成了回执才算送达（WebUI 的收件箱就是会话历史）。
 - `plugin-subtask` / `plugin-memory-summary`：`saveMessage` 写系统/摘要条目（`plugin-subtask/src/index.ts`，`plugin-memory-summary/src/index.ts`）。
 - `plugin-user-profile`：不直接调服务，而是监听 `inbound:message:archived` 事件做后台事实提取。
 
 ## 4. 写一个 provider
 
-最小必须实现：`saveMessage` + `archiveIncoming` + `recordOutbound`。可选：`archiveNotice`（不实现则 OneBot 等 `if (!archive?.archiveNotice) return;` 静默跳过）、`findByMessageId`（不实现则引用反查回退到平台重新拉取）。消费方一律先判 `archive?.method` 再调，所以漏实现可选方法不会崩，只是降级。
+最小必须实现：`saveMessage` + `recordArrival` + `archiveIncoming` + `recordOutbound`。可选：`archiveNotice`（不实现则 OneBot 等 `if (!archive?.archiveNotice) return;` 静默跳过）、`findByMessageId`（不实现则引用反查回退到平台重新拉取）。消费方一律先判 `archive?.method` 再调，所以漏实现可选方法不会崩，只是降级。
 
 依赖：归档必须落到某个持久层。参考实现用 `memory`（`required`）+ `media`（`optional`，仅做附件识别）。
 
 入站正文的发送者前缀照参考实现调 `speakerOf` 再交给 `buildIncomingContent`：触发判定拼的当前消息按同一规则，两边不一致时判定看到的与历史里存下的那条不同。加了前缀时记下 `SenderLabel`，否则读的一方去不掉前缀；`Mentions` 用 `extractMentions` 从入站消息的 `content` 抽。空闲开话题的提示（`triggerType: 'idle'`）回 `undefined`、不落档。
+
+时间戳照参考实现由四个写入口共用的时钟给（见 §2）：撞了的话连对话回滚按时间戳会多删，按时间戳补一条会补错。`recordArrival` 记下之后把时间戳写在消息的 `recordedAt` 上；`archiveIncoming` 拿到带 `recordedAt` 的消息时按时间戳补那一条（记忆的 `replaceMessageAt`），不另记：另记的话聊天记录里同一句话有两条。删了会话时钟不归零：删除之前一到就记下、之后才补的话按时间戳改不到新一代的哪一条。记下时不发 `inbound:message:archived`，记成最终的样子时才发：按记录收录、计数的下游（向量记忆、用户档案、关系图、判定的运行期自检）各只见到一次，见到的是最终的样子。
 
 出站：参考实现另监听两个事件，替换实现要同样做（见下面的骨架），否则房间、终端与子会话里发出的消息不落库，只在实时推送里：
 
@@ -99,7 +110,7 @@ manifest 双源必须同步写（`package.json` `aalis.service` 与源码 `expor
 
 ```ts
 import { events } from '@aalis/api-events';
-import { memory } from '@aalis/api-memory';
+import { memory, readRecent } from '@aalis/api-memory';
 import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import type { MessageArchiveService } from '@aalis/api-message-archive';
 import { sessionManager } from '@aalis/api-session-manager';
@@ -117,23 +128,73 @@ export default definePlugin({
   name: '@aalis/plugin-my-archive',
   uses: { provide, events, logger, memory, sessionManager: optional(sessionManager) },
   apply({ provide, events, logger, memory, sessionManager }) {
+    type Stamped = Message & { timestamp: number };
+    // 每个会话一个时钟，四个写入口共用：同一会话里各条时间戳各不相同，也不与记忆里已存着的相同（回滚按时间戳删，补一条按时间戳认）
+    const clocks = new Map<string, number>();
+    const stamp = (sessionId: string, wanted = Date.now()) => {
+      const at = Math.max(wanted, (clocks.get(sessionId) ?? 0) + 1);
+      clocks.set(sessionId, at);
+      return at;
+    };
+    // 时钟每次启动从 0 起：每个会话头一次写之前读一次它存着的最后一条，这个会话的时钟不低于它（参考实现另按记忆的提供者分开记）。
+    // 删会话时忘掉下限、时钟不归零：之后的一代接着往后排，删除之前一到就记下的话之后补的时候改不到新一代的哪一条
+    const floors = new Map<string, Promise<void>>();
+    function floorOf(sessionId: string): Promise<void> {
+      const floor =
+        floors.get(sessionId) ??
+        readRecent(memory.use, sessionId, 1).then(({ messages }) => {
+          for (const { timestamp } of messages)
+            clocks.set(sessionId, Math.max(clocks.get(sessionId) ?? 0, timestamp ?? 0));
+        });
+      floors.set(sessionId, floor);
+      return floor;
+    }
+    events.use.on('session:deleted', sessionId => void floors.delete(sessionId));
+    // 同一会话的各条按调用的先后写：接在这个会话最后一次写入（连同它的 message-archive:written 派发）后面，轮到时才取时间戳；
+    // 给了 at 的（补一到就记下的那一条、它已被删掉时）用它，不取
+    const writing = new Map<string, Promise<unknown>>();
+    function write(sessionId: string, message: Message, { wanted, at }: { wanted?: number; at?: number } = {}) {
+      const done = (writing.get(sessionId) ?? Promise.resolve()).then(async () => {
+        await floorOf(sessionId);
+        const stored: Stamped = { ...message, timestamp: at ?? stamp(sessionId, wanted) };
+        await memory.use.saveMessage(sessionId, stored);
+        await events.use.emit('message-archive:written', { sessionId, message: stored });
+        return stored;
+      });
+      writing.set(sessionId, done.catch(() => {}));
+      return done;
+    }
+    const arrived = { [WellKnownMetadataKeys.Arrived]: true };
+
+    // 入站记成最终的样子了：发 inbound:message:archived，每条一次
+    function announce(incoming: IncomingMessage, archivedMessage: Message): void {
+      events.use
+        .emit('inbound:message:archived', { sessionId: incoming.sessionId, incoming, archivedMessage })
+        .catch(err => logger.use.debug(`inbound:message:archived 分发失败: ${err}`));
+    }
+
     const service: MessageArchiveService = {
       async saveMessage(sessionId, message) {
-        await memory.use.saveMessage(sessionId, message);
+        await write(sessionId, message, { wanted: message.timestamp });
+      },
+      async recordArrival(incoming: IncomingMessage) {
+        // 空闲开话题的提示不落档；补不了（后端不能按时间戳改）的不一到就记。记下时不发 inbound:message:archived
+        if (incoming.triggerType === 'idle' || !memory.use.replaceMessageAt) return;
+        const stored = await write(incoming.sessionId, { role: 'user', content: incoming.content, metadata: arrived });
+        incoming.recordedAt = stored.timestamp;
       },
       async archiveIncoming(incoming: IncomingMessage) {
-        // 空闲开话题的提示不落档
         if (incoming.triggerType === 'idle') return undefined;
-        const content = incoming.content;
-        const message: Message = { role: 'user', content, timestamp: Date.now() };
-        await memory.use.saveMessage(incoming.sessionId, message);
-        events.use
-          .emit('inbound:message:archived', {
-            sessionId: incoming.sessionId,
-            incoming,
-            archivedMessage: message,
-          })
-          .catch(err => logger.use.debug(`inbound:message:archived 分发失败: ${err}`));
+        const { sessionId, content, recordedAt } = incoming;
+        let message: Stamped;
+        if (recordedAt === undefined) message = await write(sessionId, { role: 'user', content });
+        else {
+          // 一到就记过的：按时间戳补那一条、不再带 Arrived，不另记（参考实现不等附件识别，落定之后再补上描述）；那一条已被删掉时在它到的位置另记
+          const entry: Message = { role: 'user', content };
+          const replaced = (await memory.use.replaceMessageAt?.(sessionId, recordedAt, content, {})) ?? 0;
+          message = replaced > 0 ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
+        }
+        announce(incoming, message);
         return { message, content };
       },
       async recordOutbound(msg: OutgoingMessage) {
@@ -143,13 +204,14 @@ export default definePlugin({
         const records: Message[] = marker ? [marker] : [];
         for (const att of msg.attachments ?? []) {
           const address = outboundAddress(att);
-          // 没有地址的：参考实现记成事件标记，正文是 unaddressedText(att)；另有 Source、TurnId、CallId 与时间戳各不相同，见契约说明
+          // 没有地址的：参考实现记成事件标记，正文是 unaddressedText(att)；另有 Source、TurnId、CallId，见契约说明
           if (address === undefined) continue;
           const desc = att.kind === 'file' ? att.name : att.description;
-          const record = outboundMediaMessage(att.kind, address, { desc, source: msg.source });
-          records.push({ ...record, metadata: { [WellKnownMetadataKeys.SentRef]: address } });
+          const sent = outboundMediaMessage(att.kind, address, { desc, source: msg.source });
+          records.push({ ...sent, metadata: { [WellKnownMetadataKeys.SentRef]: address } });
         }
-        for (const record of records) await memory.use.saveMessage(sessionId, { ...record, timestamp: Date.now() });
+        // 同时排进这个会话的写入，夹不进别的写入
+        await Promise.all(records.map(entry => write(sessionId, entry)));
       },
     };
 
@@ -194,25 +256,24 @@ await messageArchive.use.archiveIncoming(message);
 
 ## 6. 归档的次序（重点）
 
-`archiveIncoming` **不是天然有序的**。`memory.saveMessage` 是异步写，多条入站消息若并发 `await archiveIncoming(...)`，落库顺序取决于各自 await 的完成时机——会出现**乱序归档**：后到的消息先落库，下一轮拉历史时漏看前一条输入，或时间线错乱。
+聊天记录按时间戳排。经存档写下的各条时间戳各不相同（§2），同一会话里按调用的先后递增：`saveMessage`、`recordArrival`、`recordOutbound` 与 `archiveNotice` 按调用的先后排，`archiveIncoming` 记新的一条时按调用的那一刻排（不等附件识别），补一到就记过的那一条时不改时间戳，那一条已被删掉、在它到的位置另记时用它的时间戳。几个调用方并发写同一会话时，次序就是各自调用的先后；同一会话的写入与 `message-archive:written` 也按这个先后（§2），存储写得慢的一条不会被后调用的赶到前面。
 
-主链路的次序由 `plugin-agent` 的通道层保证（`packages/plugin-agent/src/index.ts`）：每个会话同一时刻最多一轮，输入在进入一轮时归档——开轮的在 `agent:turn:before` 的默认动作里等这一批逐条处理完之后按入队先后逐条归档，插进来的在插入点逐条归档，禁言、停机与全部停止放掉的在这个会话在跑的一轮收尾时按先后归档，归档完这一轮才落定（会话删除与清消息历史放掉的不归档）。agent 在一个会话里的写入（输入、工具调用组、回复）都在这一轮的流程里依次发生，不交错；存档次序因此与当时发给模型的次序一致，排着、还没进一轮的输入不在历史里。
+主链路分两种：
 
-> ⚠️ **注意：旁路的 shadow 归档不在这条顺序里。**
-> `plugin-flow-control` 与触发插件直接 `await` message-archive 的 `archiveIncoming(message)`（`plugin-flow-control/src/index.ts`、`api-trigger/src/index.ts` 的 `archiveSwallowed`），与 agent 在同一会话里的写入彼此无序：被吞掉的消息若在工具调用组写入期间影子归档，可能落进组中间。
+- 群里（有聊天窗口的会话）不带来源的话由 agent 的 `arrive` 经 `recordArrival` 一到就记：网关过了指令相位就交来，记完才往下判，聊天记录按过指令相位的先后排，与触发判定等了多久、什么时候进一轮无关。之后它进了一轮、被吞掉或被放掉时只补那一条，位置不变；排着、还没进一轮的已在历史里。
+- 本机会话（WebUI、终端）的话与带来源的注入由 `plugin-agent` 的通道层在进入一轮时归档（`packages/plugin-agent/src/index.ts`）：每个会话同一时刻最多一轮，开轮的在 `agent:turn:before` 的默认动作里等这一批逐条处理完之后按入队先后逐条归档，插进来的在插入点逐条归档，禁言、停机与全部停止放掉的在这个会话在跑的一轮收尾时按先后归档，归档完这一轮才落定（会话删除与清消息历史放掉的不归档）。agent 在一个会话里的写入（这些输入、工具调用组、回复）都在这一轮的流程里依次发生，不交错；这些输入的存档次序因此与当时发给模型的次序一致，排着、还没进一轮的不在历史里。
+
+> ⚠️ **注意：不在 agent 这一轮流程里的写入可能夹进她的工具调用组。**
+> 群里一到就记的话，以及旁路的 shadow 归档另记的一条（`plugin-flow-control` 与触发插件都交给 message-archive 的 `archiveIncoming(message)`，见 `plugin-flow-control/src/index.ts`、`api-trigger/src/index.ts` 的 `archiveSwallowed`；一到就记过的只补那一条，不另记），与 agent 写一组的几次调用之间没有先后约束，取到的时间戳可能夹在组里的调用与结果之间、落进组中间。
 >
-> 现状：服务契约本身**不提供**跨调用方的串行保证。
-> 规避：
-> 1. **provider 侧**：在实现内部用 per-`sessionId` 队列对 `saveMessage`/`archiveIncoming` 的落库做串行化，让有序性变成服务的硬保证，所有调用方（含 shadow）自动受益。
-> 2. **读历史侧**（第一方已这样做）：读历史的各方（agent 装载历史、会话服务的时间线、记忆摘要）按 schema-message 的 `groupToolCalls` 归组，夹在工具调用组中间的消息挪到组后。
-> 3. `Message.timestamp` 都取 `Date.now()`（`plugin-message-archive/src/index.ts`），毫秒级近邻消息可能撞同值——下游排序不要只靠 timestamp，需保留落库顺序。
+> 读历史的各方（agent 装载历史、会话服务的时间线、记忆摘要）按 schema-message 的 `groupToolCalls` 归组，夹在工具调用组中间的消息挪到组后。
 
 ## 7. 能力 / 风险 → 影响
 
 - **跨会话隔离**：`sessionId` 是唯一隔离维度，provider 必须严格按 `sessionId` 分桶落库，绝不能把 A 会话的消息写进 B。`triggerType: 'proactive'` 的代发任务（如 workflow 的 agent 节点）被特殊标成 `role:'notice'` + `kind:'cross-session-delegation'`，避免目标会话回看历史时把派发任务误读为「曾有用户说过」。宿主通知（带 `hostNotice`）同理标成 `role:'notice'` + `kind:'host-notice'`，且只归档 `content`：注入方包好的不可信段 `hostNotice.untrusted` 不写进消息与 metadata，provider 也不得把它落库。
 - **审计溯源**：`archiveIncoming` 把 `triggerType` / `source` 写进 `metadata`（schema-message 登记的键 `TriggerType`、`Source`），用于区分真实用户消息 vs 系统注入，也是事后审计「agent 在某群做过什么」的依据。provider 应保留这些字段。
 - **本服务无 authority/SSRF/沙盒语义**：它不发起网络请求、不做权限判定。但若你的归档实现要落到外部存储，写文件请走 `storage` 的 `'<root>:/path'` 文法（注意 storage 不是沙箱，见 `docs/concepts/storage-uri-grammar.md`），下载远端资源请走 `safeFetch`（SSRF 防护，见 `docs/concepts/security-model.md`）。
-- **附件富信息**：`archiveIncoming` 是图片/语音/视频描述合入对话文本的唯一入口，归档文本给模型看。发言人自己写的话、附件清单与随附的转发另记在 `metadata` 里（schema-message 登记的键 `SpokenContent`、`Attachments`、`Forwards`，见 [schema-message 的「存档元数据的键」](../api/schema-message.md#存档元数据的键)）：发言人写的话只在与归档文本不同时记；附件清单记种类、名字与地址，地址怎么取、转发记什么见 [plugin-message-archive](../plugins/plugin-message-archive.md)。会话服务回看历史与实时推送的提问取这三样，附件描述（含文件读取插件内联的全文）不进气泡。
+- **附件富信息**：`archiveIncoming` 是把图片/语音/视频描述合入对话文本的入口（`recordArrival` 只拼到的那一刻已有的描述；识别在它记下之后开始，`archiveIncoming` 在识别落定之后补上描述），归档文本给模型看。描述还没写好的图在参考实现里先写成它的引用，识别落定之后补成描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)）。发言人自己写的话、附件清单与随附的转发另记在 `metadata` 里（schema-message 登记的键 `SpokenContent`、`Attachments`、`Forwards`，见 [schema-message 的「存档元数据的键」](../api/schema-message.md#存档元数据的键)）：发言人写的话在与归档文本不同时记；附件清单记种类、名字与地址，地址怎么取、转发记什么见 [plugin-message-archive](../plugins/plugin-message-archive.md)。会话服务回看历史与实时推送的提问取这三样，附件描述（含文件读取插件内联的全文）不进气泡。
 
 ## 8. 交叉链接
 

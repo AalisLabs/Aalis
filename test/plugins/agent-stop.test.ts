@@ -420,10 +420,9 @@ describe('停下的一轮给下一轮的模型留一句', () => {
     await s.say({ ...GROUP, platform: 'webui', userId: 'console' }, '/stop');
     await done();
     await s.say({ ...GROUP, ...A }, '<丙>', { triggerType: 'interval' });
-    expect(following(s.model.requests.at(-1)?.messages ?? [], '<乙>')).toMatchObject({
-      kind: TURN_STOPPED,
-      content: expect.stringContaining(`被 ${OWNER_QQ.userId} 叫停`),
-    });
+    expect(s.model.requests.at(-1)?.messages.filter(isStopped)).toEqual([
+      expect.objectContaining({ content: expect.stringContaining(`被 ${OWNER_QQ.userId} 叫停`) }),
+    ]);
   });
 
   it('静默收尾与出错收尾的一轮不写停下标记：输入都归了档，只有被停下的一轮才写', async () => {

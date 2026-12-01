@@ -62,7 +62,11 @@ export class ConnectionLostError extends Error {
 /** 一个会话的订阅者：快照（初次与每次重订）、条目的开始与完成、流式增量，以及订阅失败 */
 export interface SubscriptionListener {
   snapshot(snapshot: SessionSnapshot): void;
-  item(item: SessionItem, phase: 'started' | 'completed'): void;
+  /**
+   * insertBefore 与 replace 同推送里的那两项：第一次放入这个条目时排在 insertBefore 那个 itemId 的条目之前；replace 为真的只换掉
+   * 已有的同一 itemId，没有就不放
+   */
+  item(item: SessionItem, phase: 'started' | 'completed', insertBefore?: string, replace?: boolean): void;
   delta(itemId: string, text: string): void;
   failed(error: Error): void;
 }
@@ -221,7 +225,8 @@ export function createSessionClient(): SessionClient {
       case 'item/completed': {
         const push = params as Localized<SessionNotificationParams<'item/started'>>;
         const phase = method === 'item/started' ? 'started' : 'completed';
-        for (const listener of accept(push)?.listeners ?? []) listener.item(push.item, phase);
+        for (const listener of accept(push)?.listeners ?? [])
+          listener.item(push.item, phase, push.insertBefore, push.replace);
         return;
       }
       case 'item/delta': {

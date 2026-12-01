@@ -375,7 +375,7 @@ class CliTui {
       sessionId,
       { identity: CONSOLE, surface: approvalSurface },
       {
-        item: item => this.timelineChanged(this.log.upsert(item)),
+        item: (item, insertBefore, replace) => this.timelineChanged(this.log.upsert(item, insertBefore, replace)),
         delta: (itemId, text) => this.timelineChanged(this.log.delta(itemId, text)),
         tasks: this.queueRender,
       },

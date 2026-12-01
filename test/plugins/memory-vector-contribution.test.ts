@@ -15,12 +15,19 @@ import { assemblePromptContributions } from '../../packages/plugin-agent/src/pro
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import { extractMentions, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import {
+  extractMentions,
+  type IncomingMessage,
+  type Message,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 从源码路径导入，api-agent 对 '@aalis/api-contributions' 的 declaration merging 不在
@@ -403,19 +410,63 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     expect(messages.some(m => String(m.content).includes('拿不到的记忆'))).toBe(false);
   });
 
-  it('命中内容与当轮对话重复 → 该条被去重，其余照常呈现', async () => {
+  it('这一次请求里已有的消息不收：按会话与记下的时间戳认（这一轮输入归档的、一到就记下的 recordedAt），正文带时间标注也认得', async () => {
     const { assembly } = await setup({
       hits: [
-        hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '完全一样的一句话' }),
-        hit(0.8, { sessionId: 's-a', timestamp: BASE_TS + 1000, content: '另一段旧记忆' }),
+        hit(0.9, { sessionId: 's-cur', timestamp: BASE_TS + 3000, content: '这一轮开轮的话' }),
+        hit(0.85, { sessionId: 's-cur', timestamp: BASE_TS + 4000, content: '没归档成的那句' }),
+        hit(0.8, { sessionId: 's-cur', timestamp: BASE_TS + 1000, content: '另一段旧记忆' }),
       ],
     });
-    const messages = baseMessages('完全一样的一句话');
-    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    const opened: Message = { role: 'user', content: '这一轮开轮的话', timestamp: BASE_TS + 3000 };
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      { ...opened, content: '(12:00) 这一轮开轮的话' },
+      { role: 'user', content: '(12:01) 没归档成的那句', timestamp: Date.now() },
+    ];
+    const inputs = [
+      turnInput({ sessionId: 's-cur', content: '这一轮开轮的话', recordedAt: BASE_TS + 3000 }, opened),
+      turnInput({ sessionId: 's-cur', content: '没归档成的那句', recordedAt: BASE_TS + 4000 }),
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputs);
 
     const block = String(injectedBlock(messages)?.content ?? '');
     expect(block).toContain('另一段旧记忆');
-    expect(block).not.toContain('完全一样的一句话');
+    expect(block).not.toContain('这一轮开轮的话');
+    expect(block).not.toContain('没归档成的那句');
+  });
+
+  it('上文里已有的一条（不是这一轮的输入，如她之前的回复）按会话与时间戳认，上文给的正文与记下的对不上也认得：不收，别的照收', async () => {
+    const { assembly } = await setup({
+      hits: [
+        hit(0.9, {
+          sessionId: 's-cur',
+          timestamp: BASE_TS,
+          content: '记下的那一条',
+          role: 'assistant',
+          nickname: 'Aalis',
+        }),
+        hit(0.8, { sessionId: 's-cur', timestamp: BASE_TS + 1, content: '另一段旧记忆', userId: 'u1' }),
+      ],
+    });
+    const messages: Message[] = [
+      { role: 'system', content: '人设' },
+      { role: 'assistant', content: '交给模型的那一条', timestamp: BASE_TS },
+      { role: 'user', content: '还记得我上次说的吗' },
+    ];
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    const block = String(injectedBlock(messages)?.content ?? '');
+    expect(block).toContain('另一段旧记忆');
+    expect(block).not.toContain('记下的那一条');
+  });
+
+  it('不按正文认：别的消息里说过同一句话的照样收', async () => {
+    const { assembly } = await setup({
+      hits: [hit(0.9, { sessionId: 's-a', timestamp: BASE_TS, content: '完全一样的一句话' })],
+    });
+    const messages = baseMessages('完全一样的一句话');
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
+    expect(String(injectedBlock(messages)?.content ?? '')).toContain('完全一样的一句话');
   });
 
   it('crossSessionMode=isolated → 只保留当前会话的命中', async () => {
@@ -1125,40 +1176,16 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
     expect(block).not.toContain('"mood"');
   });
 
-  it('去重：命中的可见正文已在当轮历史里（历史存的是信封）→ 不重复注入', async () => {
-    const { assembly } = await setup({
-      hits: [
-        hit(0.9, {
-          sessionId: 's-a',
-          timestamp: BASE_TS,
-          content: '信封里的回复',
-          role: 'assistant',
-          nickname: 'Aalis',
-        }),
-        hit(0.8, { sessionId: 's-a', timestamp: BASE_TS + 1, content: '另一段旧记忆', userId: 'u1' }),
-      ],
-    });
-    const messages: Message[] = [
-      { role: 'system', content: '人设' },
-      { role: 'assistant', content: ENVELOPE, metadata: VISIBLE },
-      { role: 'user', content: '还记得我上次说的吗' },
-    ];
-    await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
-    const block = String(injectedBlock(messages)?.content ?? '');
-    expect(block).toContain('另一段旧记忆');
-    expect(block).not.toContain('信封里的回复');
-  });
-
-  it('去重：扩窗带出的邻居存的是信封、当轮历史里这条回复是可见正文（agent 交出的形态）→ 不重复注入', async () => {
+  it('扩窗带出的邻居是上文里已有的一条（按时间戳认）→ 不重复注入', async () => {
     const { host, assembly } = await setup({
       withMemory: true,
       contextExpand: { window: 1 },
-      hits: [hit(0.9, { sessionId: 's-old', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
+      hits: [hit(0.9, { sessionId: 's-cur', timestamp: BASE_TS, content: 'PIVOT-Q', userId: 'u1' })],
     });
     const mem = host.services.use.get(memory);
     if (!mem) throw new Error('no memory');
-    await mem.saveMessage('s-old', { role: 'user', content: 'PIVOT-Q', timestamp: BASE_TS });
-    await mem.saveMessage('s-old', {
+    await mem.saveMessage('s-cur', { role: 'user', content: 'PIVOT-Q', timestamp: BASE_TS });
+    await mem.saveMessage('s-cur', {
       role: 'assistant',
       content: ENVELOPE,
       timestamp: BASE_TS + 60_000,
@@ -1167,7 +1194,7 @@ describe('结构化输出信封：索引与渲染取可见正文', () => {
 
     const messages: Message[] = [
       { role: 'system', content: '人设' },
-      { role: 'assistant', content: '信封里的回复', metadata: VISIBLE },
+      { role: 'assistant', content: '信封里的回复', timestamp: BASE_TS + 60_000, metadata: VISIBLE },
       { role: 'user', content: '还记得吗' },
     ];
     await assemblePromptContributions(assembly, { messages, sessionId: 's-cur' }, inputFromLastUser(messages));
@@ -1268,5 +1295,121 @@ describe('plugin-memory-vector：召回片段写出说话的位置', () => {
       '[gone/channel/u1',
       '[cli/console',
     ]);
+  });
+});
+
+describe('扩窗不带出当前会话里截断点之后一到就记下的', () => {
+  /** 带内存记忆与存档的向量记忆，命中表开着往里加；queue 在当前会话里一到就记下一句（还没补成最终的样子），交回它的那条消息 */
+  async function pendingSetup(contextExpand: Record<string, unknown>) {
+    const hits: VectorSearchResult[] = [];
+    const s = await setup({ withMemory: true, withArchive: true, contextExpand, hits });
+    const archive = s.host.services.use.get(messageArchive);
+    const inner = s.host.services.use.get(memory);
+    if (!archive || !inner) throw new Error('存档与记忆应已提供');
+    const queue = async (content: string) => {
+      const incoming: IncomingMessage = { sessionId: 's-cur', platform: 'onebot', userId: 'u2', content };
+      await archive.recordArrival(incoming);
+      if (incoming.recordedAt === undefined) throw new Error('应已记下');
+      return incoming;
+    };
+    return { ...s, hits, archive, inner, queue };
+  }
+
+  it('扩窗时消息表里定位不到命中点（后端的条数上限截掉了靠后的）：这一次请求里已有的那一条按向量元数据补时也不收', async () => {
+    const s = await pendingSetup({ window: 1 });
+    const at = BASE_TS + 3000;
+    s.hits.push(
+      hit(0.9, { sessionId: 's-cur', timestamp: at, content: '<这一轮>' }),
+      hit(0.8, { sessionId: 's-old', timestamp: BASE_TS, content: '<旧话>' }),
+    );
+    s.host.provide.use(memory, wrapMemory(s.inner, { getMessagesBySessionRange: async () => [] }), {
+      priority: 1000,
+    });
+    const messages = baseMessages();
+    await assemblePromptContributions(s.assembly, { messages, sessionId: 's-cur' }, [
+      turnInput(
+        { sessionId: 's-cur', content: '还记得我上次说的吗', recordedAt: at },
+        { role: 'user', content: '还记得我上次说的吗' },
+      ),
+    ]);
+    const block = String(injectedBlock(messages)?.content ?? '');
+    expect(block).toContain('<旧话>');
+    expect(block).not.toContain('<这一轮>');
+  });
+
+  it('memory_recall：命中点前后的邻居不给最后一条回合记录的截断点之后一到就记下的；之后一轮的截断点越过它时照常给', async () => {
+    const s = await pendingSetup({ window: 1 });
+    const before = Date.now() - 60_000;
+    await s.inner.saveMessage('s-cur', { role: 'user', content: '<旧话>', timestamp: before });
+    const incoming = await s.queue('<排着>');
+    /** 她一轮的回复，带这一轮的回合记录（截断点 from） */
+    const reply = (from: number, timestamp: number) =>
+      s.inner.saveMessage('s-cur', {
+        role: 'assistant',
+        content: '<回>',
+        timestamp,
+        metadata: { [WellKnownMetadataKeys.TurnRecord]: { outcome: 'replied', from } },
+      });
+    const after = Date.now() + 60_000;
+    await reply(before, after);
+    s.hits.push(hit(0.9, { sessionId: 's-cur', timestamp: before, content: '<旧话>' }));
+    const recall = async () =>
+      JSON.parse(await s.toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur' })) as {
+        results: Array<{ text: string; context?: Array<{ text: string }> }>;
+      };
+    const pending = await recall();
+    expect(pending.results.map(r => r.text)).toEqual([expect.stringContaining('<旧话>')]);
+    expect(pending.results[0].context).toBeUndefined();
+    await reply((incoming.recordedAt ?? 0) + 1, after + 1);
+    const settled = await recall();
+    expect(settled.results[0].context?.map(c => c.text)).toEqual([expect.stringContaining('<排着>')]);
+  });
+
+  it('memory_recall：一到就记下、已补成最终样子的（判完不回）不等截断点越过它，照常作为邻居给', async () => {
+    const s = await pendingSetup({ window: 1 });
+    const before = Date.now() - 60_000;
+    await s.inner.saveMessage('s-cur', { role: 'user', content: '<旧话>', timestamp: before });
+    const incoming = await s.queue('<判完>');
+    await s.inner.saveMessage('s-cur', {
+      role: 'assistant',
+      content: '<回>',
+      timestamp: Date.now() + 60_000,
+      metadata: { [WellKnownMetadataKeys.TurnRecord]: { outcome: 'replied', from: before } },
+    });
+    await s.archive.archiveIncoming(incoming);
+    s.hits.push(hit(0.9, { sessionId: 's-cur', timestamp: before, content: '<旧话>' }));
+    const out = JSON.parse(await s.toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur' })) as {
+      results: Array<{ text: string; context?: Array<{ text: string }> }>;
+    };
+    expect(out.results[0].context?.map(c => c.text)).toEqual([expect.stringContaining('<判完>')]);
+  });
+
+  it('写进历史之后、它的 message-archive:written 还在派发时召回：作为命中点后面的邻居也不收', async () => {
+    const s = await pendingSetup({ window: 1 });
+    const before = Date.now() - 60_000;
+    await s.inner.saveMessage('s-cur', { role: 'user', content: '<旧话>', timestamp: before });
+    s.hits.push(hit(0.9, { sessionId: 's-cur', timestamp: before, content: '<旧话>' }));
+    const reached = deferred();
+    const written = deferred();
+    s.host.events.use.on('message-archive:written', async ({ message }) => {
+      if (!String(message.content).includes('<排着>')) return;
+      reached.resolve();
+      await written.promise;
+    });
+    // 这一轮的第一条输入在它之前交进通道
+    const placedAt = Date.now() - 1;
+    const queued = s.queue('<排着>');
+    await reached.promise;
+    const messages = baseMessages();
+    const inputs = inputFromLastUser(messages).map(input => ({
+      ...input,
+      message: { ...input.message, handedOver: placedAt },
+    }));
+    await assemblePromptContributions(s.assembly, { messages, sessionId: 's-cur' }, inputs);
+    written.resolve();
+    await queued;
+    const block = String(injectedBlock(messages)?.content ?? '');
+    expect(block).toContain('<旧话>');
+    expect(block).not.toContain('<排着>');
   });
 });

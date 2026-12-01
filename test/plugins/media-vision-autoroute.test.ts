@@ -30,6 +30,7 @@ const caps = emptyMediaCaps(logger);
 function makeSvc(visionPromptOverride = ''): { svc: MediaServiceImpl; calls: DescribeInput[] } {
   const calls: DescribeInput[] = [];
   const cfg = {
+    recognitionTimeoutMs: 60_000,
     vision: {
       recognizeOnArrival: true,
       delivery: 'describe',

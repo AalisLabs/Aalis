@@ -60,6 +60,7 @@ deleteMetadata(namespace, key): Promise<void>;
 commitMetadata(ops): Promise<void>;                  // 批量提交，原子性按后端分档
 
 updateMessageContent?(sessionId, oldText, newText, recentLimit?): Promise<number>; // 含 oldText 的消息（含归档）里最近 N 条做文本替换
+replaceMessageAt?(sessionId, timestamp, content, metadata): Promise<number>; // 这个时间戳的消息（含归档）换成给的正文与元数据
 deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时间戳批删（回滚整轮）
 ```
 
@@ -81,7 +82,7 @@ deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时�
 - Hook `'memory:clear'`：统一编排各子系统的记忆清除，`scope: 'session'|'all'`，中间件把各子系统结果填进 `results[]`。persona 等插件靠监听此钩子参与清除，**不是**直接调 memory 服务。结果行的可选字段 `type` 是这一行所属的清理类型：处理某个清理类型的插件登记它（见下一条），并在各行标注它，成败都标。`/clear` 据此判断显式指定的类型有没有处理者，不标注会被回执误报为「没有已启用的插件处理」。只在清理全部会话时清的数据（跨会话的，如用户档案），由处理它的插件在会话级清理、`types` 显式含它时自己推一行未清理的结果。
 - 贡献点 `'memory:clear-type'`：清理类型的登记表，spec 是 `{ id, label }`（`ClearTypeContribution`）。`id` 是类型名（`/clear -t` 的写法、结果行的 `type`），`label` 是显示名，可以是文字对象。`/clear` 只认登记了的类型，帮助按登记表列出；同一类型可由几家登记，显示名取收集次序里第一家的。
 - Event `'memory:messages-deleted'`：消息被按时间戳删除后广播，下游存储（如向量库）据此同步清理。
-- Event `'memory:messages-rewritten'`：某会话已落库的消息正文被改写（如出站附件补上识图描述）后广播，载荷 `{ sessionId, messages }`，`messages` 是改写后的整条（时间戳不变）。改写的一方在改写成功后发（message-archive 补描述、media 的 `update_image_description`），建派生索引的下游按会话与时间戳换掉旧条目。负载带会话 id 与正文，不能当编排的触发源。
+- Event `'memory:messages-rewritten'`：某会话已落库的消息正文被改写（如出站附件补上识图描述）后广播，载荷 `{ sessionId, messages }`，`messages` 是改写后的整条（时间戳不变）。改写的一方在改写成功后发（message-archive 补描述、media 的 `update_image_description`；message-archive 把一到就记的入站补成最终的样子不发它，发的是 `inbound:message:archived`），建派生索引的下游按会话与时间戳换掉旧条目。负载带会话 id 与正文，不能当编排的触发源。
 - Event `'history:changed'`：会话历史发生结构性变化，前端据此重新拉取。
 
 ## 3. 谁提供 / 谁消费
@@ -103,7 +104,7 @@ DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs
 - **`plugin-checkpoint`**（回滚）：声明 `uses: { memory }`，经 `use` 调用 `deleteMessagesByTimestamps`，并 emit `memory:messages-deleted` / `history:changed`。
 - **`plugin-memory-summary`**（压缩）：用 `getHistory(sessionId, Infinity)` 读全部活跃历史，压成摘要后用 `archiveSpan` 归档切分点之前的消息（摘要模型挑出、原样保留的不归档），摘要本体存进 `saveMetadata` / `getMetadata`（namespace 为 `SUMMARY_NAMESPACE`）。
 - **`plugin-memory-vector`**（召回）：监听 `memory:messages-deleted` 清除同时间戳的向量，监听 `memory:messages-rewritten` 按改写后的正文重收录，用 `getMessagesBySessionRange` 扩窗，并用 `getMetadata` / `saveMetadata` 存取 embedding 模型的存量标记（namespace `memory-vector`）。
-- **`plugin-message-archive`** 与 **`plugin-media`**（改写已落库的消息）：经可选的 `updateMessageContent` 改写，改到了发 `memory:messages-rewritten`；后端没有实现它时不改写。
+- **`plugin-message-archive`** 与 **`plugin-media`**（改写已落库的消息）：message-archive 经可选的 `replaceMessageAt` 按时间戳换掉一条（一到就记的入站补成最终的样子、出站附件补描述），media 经可选的 `updateMessageContent` 改正文；补描述与写回描述改到了发 `memory:messages-rewritten`，后端没有实现对应方法时不改写。
 - 其余广泛消费：`session-manager`、`user-profile`、`user-relation`、`media`、`commands`、`todo-list`、`tool-session`、`maimai`、`adapter-onebot`、`image-sender` 等。
 
 ## 4. 写一个 provider
@@ -115,10 +116,11 @@ DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs
 - 不实现 `getRecentMessagesAcrossSessions` → 跨会话历史注入功能直接 no-op。
 - 不实现 `clearAll` → 含 `context` 的 `/clear all`（含不带类型的）整条拒绝执行、不清任何类型；不含 `context` 的类型照常清理。
 - 不实现 `deleteMessagesByTimestamps` → checkpoint 回滚失效。
+- 不实现 `replaceMessageAt` → message-archive 不补已记下的那一条：群里一到就记的话留着到的时候的样子（到时还没识别的附件没有描述），她发出的网址图片与视频不补描述。
 - 不实现 `countHistory` → 设了历史条数上限的会话，plugin-agent 每轮读全部活跃历史再切出发给模型的那一段，读量随会话增长。
 - 不实现 `listMetadataKeys` → 各插件经 `/clear` 整体清空命名空间时按 `listMetadata` 枚举键，读不出的条目留在库里。
 
-参考实现（sqlite、inmemory）都完整实现了可选面。如果要实现一个能替换默认 memory 的完整后端，建议对齐它们。**metadata 五方法是必填的**（`saveMetadata` / `getMetadata` / `listMetadata` / `deleteMetadata` / `commitMetadata`）——不实现则无法通过编译；它们没有可用的降级路径（缺少存储后端即功能不可用），消费方直接调用、不带存在性守卫。其余八个方法可选，消费方一律带存在性守卫（如 `if (memory.getFullHistory) … else 回落 getHistory`），缺失只触发功能降级、不会崩溃。`listMetadata` 遇到读不出的条目（数据损坏、不是对象）要跳过并记一条点名 namespace 与 key 的 warn，不让整个命名空间读失败；读不到写入时间时 `updatedAt` 返回 0。`listMetadataKeys` 只列键、不读 `data`，读不出的条目也要列出：插件整体清空命名空间时经 `clearMetadataNamespaces` 按它列键，连这些条目一并删除（见 [api-memory](../api/api-memory.md)）。
+参考实现（sqlite、inmemory）都完整实现了可选面。如果要实现一个能替换默认 memory 的完整后端，建议对齐它们。**metadata 五方法是必填的**（`saveMetadata` / `getMetadata` / `listMetadata` / `deleteMetadata` / `commitMetadata`）——不实现则无法通过编译；它们没有可用的降级路径（缺少存储后端即功能不可用），消费方直接调用、不带存在性守卫。其余九个方法可选，消费方一律带存在性守卫（如 `if (memory.getFullHistory) … else 回落 getHistory`），缺失只触发功能降级、不会崩溃。`listMetadata` 遇到读不出的条目（数据损坏、不是对象）要跳过并记一条点名 namespace 与 key 的 warn，不让整个命名空间读失败；读不到写入时间时 `updatedAt` 返回 0。`listMetadataKeys` 只列键、不读 `data`，读不出的条目也要列出：插件整体清空命名空间时经 `clearMetadataNamespaces` 按它列键，连这些条目一并删除（见 [api-memory](../api/api-memory.md)）。
 
 ### 双源元数据必须同步
 
@@ -238,7 +240,7 @@ export default definePlugin({
 
 - **本服务不做 authority 鉴权**。memory 是内部基础设施服务，调用方拿到引用即可读写任意 `sessionId` 的全部消息；没有 visibility/risk 分级，也没有逐调用确认。跨会话隔离完全依赖调用方传入正确的 `sessionId`，以及 `getRecentMessagesAcrossSessions` 的 `excludeSessionIds` / `platform` 过滤。**provider 不得自行添加额外鉴权门**，否则会破坏 agent 流水线。authority 模型见 `docs/plugins/plugin-authority.md` 与 `docs/concepts/security-model.md`。
 - **持久化要走 storage 契约**。sqlite 后端不直接拼接文件系统路径，而是用 `caps.storage.use.resolveLocalPath(uri, 'write')` 解析 `'<root>:/path'`（默认 `data:/aalis.db`）。storage 不是沙箱（见 `docs/concepts/storage-uri-grammar.md`），但通过它可以拿到框架统一的根隔离与路径解析；自写 provider 落盘时应沿用这种方式，而不是裸用 `fs`。
-- **删除与改写要广播**。实现 `deleteMessagesByTimestamps` 的 provider，删除后下游（向量库、前端）靠 `memory:messages-deleted` / `history:changed` 事件同步；`updateMessageContent` 改写之后靠 `memory:messages-rewritten`。emit 事件是**动手的消费方**（删除是 checkpoint，改写是 message-archive 与 media）的责任，不是 memory 服务自身。
+- **删除与改写要广播**。实现 `deleteMessagesByTimestamps` 的 provider，删除后下游（向量库、前端）靠 `memory:messages-deleted` / `history:changed` 事件同步；`updateMessageContent`、`replaceMessageAt` 改写之后靠 `memory:messages-rewritten`。emit 事件是**动手的消费方**（删除是 checkpoint，改写是 message-archive 与 media）的责任，不是 memory 服务自身。
 - **PII 注意**。消息原文（含用户昵称、平台 ID 等）会原样落库。示例代码一律用占位符，不要在 configSchema、默认值或日志里硬编码真实账号信息。
 
 ## 7. 边界与注意事项
@@ -246,7 +248,7 @@ export default definePlugin({
 - **`getHistory` 只看未归档**，`getFullHistory` 才包含归档。`archiveSpan` 之后段里没留下的消息变为 `archived=1`，agent 上下文看不到它们；summary 正是利用这一点，把历史压成摘要再归档。新 provider 要维护 `archived` 字段，`archiveSpan` 与 `getHistory` 用同一个顺序，否则归档的不是摘要覆盖的那一段；`getFullHistory` 按原来的顺序返回，留下的与归档的照时间交错。
 - **`excludeKinds` 的 NULL 语义**：sqlite 与 mongodb 采用「`kind IS NULL` 不被排除」的保守语义，新后端应对齐，否则跨实现切换时控制类消息的过滤行为会漂移。
 - **跨会话查询的 limit 收窄与 overscan**：`getRecentMessagesAcrossSessions` 会把 `query.limit` 收窄到 `crossSessionMaxLimit`（默认 1000），且 `platform` / `excludeSessionIds` 在内存中后过滤——sqlite 用 8x overscan 拉候选再过滤。如果候选 overscan 不足，在极端过滤下可能返回不满 limit 条。
-- **`updateMessageContent` / `deleteMessagesByTimestamps` 的作用域**：前者在含 `oldText` 的消息（含归档）里取最近 `recentLimit`（默认 100）条做文本替换；后者在 sqlite 中因单条语句的绑定参数有上限（Node 自带的 SQLite 为 32766）而分 500 条一批、以事务删除。新 provider 应注意同等的批量约束。
+- **`updateMessageContent` / `replaceMessageAt` / `deleteMessagesByTimestamps` 的作用域**：第一个在含 `oldText` 的消息（含归档）里取最近 `recentLimit`（默认 100）条做文本替换；第二个把这个会话里时间戳等于给定值的各条（含归档）的正文与元数据整个换成给的（元数据不合并），返回条数，按时间戳认一条靠 message-archive 给的时间戳各不相同；最后一个在 sqlite 中因单条语句的绑定参数有上限（Node 自带的 SQLite 为 32766）而分 500 条一批、以事务删除。新 provider 应注意同等的批量约束。
 - **没有 schema 校验**：`saveMessage` 直接信任传入的 `Message`，不校验 `role` / `kind` 是否合法。脏数据由调用方（message-archive）负责清洗。
 
 ## 8. 交叉链接

@@ -102,6 +102,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   const hanging = new Map<string, Array<() => void>>();
   const agentDouble: AgentService = {
     handleMessage: async () => {},
+    arrive: async () => undefined,
     assignModel: async () => {},
     abort(sessionId, options) {
       aborted.push([sessionId, options]);

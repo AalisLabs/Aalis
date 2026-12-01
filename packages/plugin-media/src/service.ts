@@ -25,6 +25,7 @@ import type { IncomingMessage, MessageAttachment, SessionStepMessage } from '@aa
 import {
   ATTACHMENT_REF_KINDS,
   AttachmentRefKind,
+  arrivalTag,
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
@@ -74,6 +75,31 @@ type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>
 type VideoResult = { text: string } | { failure: string };
 
 /**
+ * 一条消息的识别记在消息对象上，键是这个符号：展开拷贝（`{ ...msg }`）带着它，结构化克隆与 JSON 拷贝不带。同一条消息的原对象与
+ * 它的展开拷贝据此共用一次识别（见 processMessage）
+ */
+const RECOGNITION = Symbol('aalis.media.recognition');
+
+/** 一条消息的那一次识别 */
+interface Recognition {
+  /** 识别落定：交出报告与把结果写回一个消息对象的那一步；处理出错时拒绝 */
+  readonly done: Promise<{ report: MediaProcessReport; writeBack: (msg: IncomingMessage) => void }>;
+  /** 调过 processMessage 的各个对象各自拿到的：先把结果写回这个对象，再交出报告 */
+  readonly copies: WeakMap<IncomingMessage, Promise<MediaProcessReport>>;
+  /** 第一次真的要等识别模型时落定，交出要等模型的附件里有没有图、有没有别的（语音、视频） */
+  readonly modelWait: Promise<{ images: boolean; others: boolean }>;
+  /** 在等它的各个回合里报过的一步：回合 id → 这一步的 id 与开始那次上报（派发完才报结束） */
+  readonly steps: Map<string, { stepId: string; started: Promise<void> }>;
+  /** 识别已落定：之后不再报开始 */
+  over: boolean;
+}
+
+type Recognizing = IncomingMessage & { [RECOGNITION]?: Recognition };
+
+/** api-media 的 ProcessMessageOptions */
+type ProcessMessageOptions = NonNullable<Parameters<MediaService['processMessage']>[1]>;
+
+/**
  * 图片附件写进描述位的形态：带落盘的引用，没有引用的（落盘失败、正文里已有这个引用）加「[图片描述]」。抽帧识别的动图与
  * 静图同一形态，缓存命中时照样包装，不必为判动图再读一次来源
  */
@@ -92,6 +118,19 @@ function staticImageSource(data: string, bytes: Uint8Array | null): string {
 }
 
 /**
+ * 等 work 落定，signal 先中止时不再等、抛中止原因：处理器可以不理会交给它的中止信号（外部注册的），到了识别上限也不再等它，它之后
+ * 交回的结果不用
+ */
+function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
+/**
  * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史与发送者画像。三者都可缺席（各自路径降级）。
  * lifecycle 给本插件这次激活的中止信号：来消息即识别是本插件自己发起的处理，下载、ffprobe、ffmpeg 与模型调用接它；替调用方做的
  * （describe、transcribe、describeImage、describeVideo 等）把调用方的信号与它合起来（见 callSignal）。停用时这些都随之停下
@@ -106,6 +145,11 @@ export interface MediaServiceCaps {
 }
 
 export interface MediaConfigResolved {
+  /**
+   * 一条消息的识别上限（毫秒）：processMessage 那一次从开始处理算，整条共用，图、语音、视频要等模型的都接它；到时还在识别的停下、
+   * 还没轮到的不再开始，都按识别失败处理
+   */
+  recognitionTimeoutMs: number;
   vision: {
     /**
      * 接触到图片立即识别落描述：描述进档案与向量库（可召回），被吞掉的消息也有记忆。
@@ -387,25 +431,90 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 按消息对象记下的处理：触发判定可能先于输入阶段的中间件启动识别（判定模型要看附件描述），
-   * 中间件与归档再调时拿到同一次处理（进行中则等它），不重复识别。成败都不重来。
+   * 同一条消息只处理一次：记号挂在第一次交来的消息对象上，展开拷贝带着它，一到就记下时开始的识别，判定、输入阶段的中间件与归档拿
+   * 原对象或它的展开拷贝再调时拿到同一次处理（进行中则等它），不重复识别，结果写回各自交来的那个对象。成败都不重来。处理完发一次
+   * media:processed；处理出错（被拒）时在这里记一条告警，各调用方拿到同一次拒绝、接住即可，不各记一条。带 options.turn 的是等它的
+   * 一轮：这一轮要等的识别还在等模型时，在调用方的异步上下文里报一步（见 reportIn）
    */
-  private readonly processed = new WeakMap<IncomingMessage, Promise<MediaProcessReport>>();
-
-  processMessage(msg: IncomingMessage): Promise<MediaProcessReport> {
-    let pending = this.processed.get(msg);
-    if (!pending) {
-      pending = this.recognizeMessage(msg);
-      this.processed.set(msg, pending);
+  processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport> {
+    const recognition = (msg as Recognizing)[RECOGNITION] ?? this.recognize(msg);
+    if (options?.turn) this.reportIn(recognition, msg.sessionId, options.turn);
+    let settled = recognition.copies.get(msg);
+    if (!settled) {
+      settled = recognition.done.then(({ report, writeBack }) => {
+        writeBack(msg);
+        return report;
+      });
+      recognition.copies.set(msg, settled);
     }
-    return pending;
+    return settled;
   }
 
-  private async recognizeMessage(msg: IncomingMessage): Promise<MediaProcessReport> {
+  /** 开始识别这条消息，记号挂在它上面 */
+  private recognize(msg: Recognizing): Recognition {
+    let waited!: (kinds: { images: boolean; others: boolean }) => void;
+    const state: Omit<Recognition, 'done'> = {
+      copies: new WeakMap(),
+      modelWait: new Promise(resolve => (waited = resolve)),
+      steps: new Map(),
+      over: false,
+    };
+    const done = this.recognizeMessage(msg, state, waited);
+    done.catch(err => this.logger.warn(`附件识别出错${arrivalTag(msg)}（session=${msg.sessionId}）:`, err));
+    const recognition = Object.assign(state, { done });
+    msg[RECOGNITION] = recognition;
+    return recognition;
+  }
+
+  /**
+   * 等这条消息的一轮（turn）：这一轮要等的识别（语音、视频，与 turnWaits 认的图）第一次等模型时（已在等的当下）还没落定，就在调用
+   * 方的异步上下文里报一步的开始（会话服务据此把它显示成这一轮里的一步）；一次识别在每个回合里只报一次，结束由识别落定时报
+   */
+  private reportIn(
+    recognition: Recognition,
+    sessionId: string,
+    turn: NonNullable<ProcessMessageOptions['turn']>,
+  ): void {
+    void recognition.modelWait.then(({ images, others }) => {
+      if (recognition.over || recognition.steps.has(turn.id)) return;
+      if (!others && !(images && this.turnWaits('image', turn.acceptsImages))) return;
+      const stepId = crypto.randomUUID();
+      const started = this.step(sessionId, stepId, 'start', t(others ? 'recognizing' : 'recognizingImage'));
+      recognition.steps.set(turn.id, { stepId, started });
+    });
+  }
+
+  /**
+   * 一轮要不要等这种附件的识别：语音、视频要等（转写与画面的描述要写进正文）；图在交给这一轮的主模型的是描述时要等（主模型不能
+   * 看图，或看图方式设成转文字），acceptsImages 不给时（还不知道这一轮的主模型）只看看图方式。输入阶段的中间件按它定等不等
+   */
+  turnWaits(kind: MessageAttachment['kind'], acceptsImages?: boolean): boolean {
+    if (kind === 'audio' || kind === 'video') return true;
+    return kind === 'image' && (acceptsImages === false || this.resolveDelivery(true) === 'describe');
+  }
+
+  /** 报一步的进度（session:step） */
+  private step(sessionId: string, stepId: string, status: SessionStepMessage['status'], text: TextRef): Promise<void> {
+    return this.caps.events.use.emit('session:step', { sessionId, stepId, kind: 'media', status, text });
+  }
+
+  /**
+   * 识别这条消息的附件，交出报告与写回一个消息对象的那一步。第一次真的要等识别模型时落定 waited（描述现成的、只留指针的、直通的、
+   * 没有能用的模型的不算），处理完给等过它的各回合报结束：要等的附件有没识别出来的（中途停用时还没处理的也算）报成出错
+   */
+  private async recognizeMessage(
+    msg: IncomingMessage,
+    recognition: Omit<Recognition, 'done'>,
+    waited: (kinds: { images: boolean; others: boolean }) => void,
+  ): Promise<{ report: MediaProcessReport; writeBack: (msg: IncomingMessage) => void }> {
     const signal = this.caps.lifecycle.use.signal;
     const attachments = normalizeAttachments(msg);
     const report: MediaProcessReport = { total: attachments.length, successCount: 0, items: [] };
-    if (attachments.length === 0) return report;
+    if (attachments.length === 0) return { report, writeBack: () => {} };
+    // 这条消息的识别上限，从开始处理算、整条共用：要等模型的附件（读取、抽帧、识别与转写）都接它，到时还在识别的停下、还没轮到的
+    // 不再开始，都按识别失败处理（见下面的 catch）
+    const deadline = AbortSignal.timeout(this.cfg.recognitionTimeoutMs);
+    const within = AbortSignal.any([signal, deadline]);
 
     // 多模态上下文：在进入任何 processor 调用前构造一次，后续复用。
     const ctxText = this.cfg.contextHistory.enabled
@@ -429,11 +538,6 @@ export class MediaServiceImpl implements MediaService {
 
     const descriptions: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const vision = this.imageDescriber();
-    /**
-     * 识别的进度（session:step）：这条消息第一次真的要等识别模型时报开始（描述现成的、只留指针的、直通的、没有能用的模型的
-     * 不报），处理完报结束，要等的附件有没识别出来的（中途停用时还没处理的也算）报成出错。要等的只有图时写识图，另有语音或
-     * 视频时写识别附件
-     */
     const hears = this.cfg.audio.mode === 'enabled' && !!this.pickProcessor('audio', this.cfg.audio.prefer)?.transcribe;
     // 视频的帧交给看图的模型，音轨（frames+asr）交给听语音的模型：两样都没有就不用等
     const watches = this.cfg.video.mode !== 'disabled' && (!!vision || (this.cfg.video.mode === 'frames+asr' && hears));
@@ -444,24 +548,32 @@ export class MediaServiceImpl implements MediaService {
         : att.kind === 'audio'
           ? hears
           : att.kind === 'video' && watches;
-    const imagesOnly = !attachments.some(a => a.kind !== 'image' && needsModel(a));
-    let stepId: string | undefined;
-    let unrecognized = false;
-    const step = (id: string, status: SessionStepMessage['status'], text: TextRef) =>
-      this.caps.events.use.emit('session:step', { sessionId: msg.sessionId, stepId: id, kind: 'media', status, text });
-    const working = async () => {
-      if (stepId) return;
-      stepId = crypto.randomUUID();
-      await step(stepId, 'start', t(imagesOnly ? 'recognizingImage' : 'recognizing'));
+    /** 要等识别模型的附件里有没有图、有没有别的：要等的只有图时这一步写识图，另有语音或视频时写识别附件 */
+    const kinds = {
+      images: attachments.some(a => a.kind === 'image' && needsModel(a)),
+      others: attachments.some(a => a.kind !== 'image' && needsModel(a)),
     };
+    let unrecognized = false;
+    /** 一张图识别结束的一行：到达序号、会话、耗时与成败，不记正文与昵称 */
+    const recognitionEnded = (began: number, outcome: '成功' | '失败') =>
+      this.logger.debug(
+        `识图结束${arrivalTag(msg)} | session=${msg.sessionId} | 耗时=${Date.now() - began}ms | ${outcome}`,
+      );
+    const working = () => waited(kinds);
 
     for (let i = 0; i < attachments.length; i++) {
       const att = attachments[i];
       const item: MediaProcessReport['items'][number] = { kind: att.kind };
       /** 这张静态图落盘后的引用；识别失败时照留 */
       let imageRef: string | null = null;
+      /** 这张图开始识别的时刻（到达即识别、要等识别模型时才有）：结束时记一行耗时与成败 */
+      let began: number | undefined;
       /** 这个附件要等识别模型：它没识别出来（模型出错、没返回内容、停用时还没处理）才算这一步出错 */
       const waits = needsModel(att);
+      /** 这个附件的处理接的信号：要等模型的受这条消息的识别上限管，不要模型的照旧只随停用停下 */
+      const limit = waits ? within : signal;
+      /** 要等模型的到了识别上限就不再等（处理器不理会中止信号时也不等） */
+      const bounded = <T>(work: Promise<T>): Promise<T> => (waits ? settleBy(work, deadline) : work);
       /** 落盘失败但还能识别：记进条目并告警，描述照写、只是不带引用 */
       const unstored = (err: unknown): null => {
         item.error = err instanceof Error ? err.message : String(err);
@@ -469,8 +581,10 @@ export class MediaServiceImpl implements MediaService {
         return null;
       };
       try {
-        // 已停用：后面的附件不再发起新的处理（外部注册的处理器不接中止信号，已发起的会运行结束）
+        // 已停用：后面的附件不再发起新的处理
         signal.throwIfAborted();
+        // 到了这条消息的识别上限：要等模型的不再开始
+        if (waits) deadline.throwIfAborted();
         if (att.kind === 'image') {
           if (!this.cfg.vision.recognizeOnArrival || !vision) {
             // 只留指针：不识别（关了到达即识别，或没有模型看得到图）。OneBot 适配器已把 ref 写进正文；WebUI 等平台的
@@ -485,15 +599,18 @@ export class MediaServiceImpl implements MediaService {
             if (cached) {
               item.description = imageDescription(cached, await landImage(i).catch(unstored));
             } else {
-              await working();
+              working();
               // 先落盘：识别失败或返回空串时引用照留，原图不丢
               imageRef = await landImage(i).catch(unstored);
+              began = Date.now();
+              // 开始一行与结束那一行配对（动图抽帧与静图同一行）：到达序号与会话，不记正文与昵称
+              this.logger.debug(`识图开始${arrivalTag(msg)} | session=${msg.sessionId}`);
               // 动图（多帧的 GIF、APNG、动态 WebP 与视频容器）走视频帧流程获得综合描述，按读到的字节判；抽不出帧的退回
               // 整图识别，与直通同一条规则
-              const bytes = await readSourceBytes(att.data, signal);
+              const bytes = await readSourceBytes(att.data, within);
               const frames =
                 bytes && needsFrames(bytes)
-                  ? await this.processVideo(att, signal, ctxText, 'animated', msg.sessionId, bytes)
+                  ? await bounded(this.processVideo(att, within, ctxText, 'animated', msg.sessionId, bytes))
                   : undefined;
               let raw = frames && 'text' in frames ? frames.text : undefined;
               if (raw === undefined) {
@@ -506,19 +623,22 @@ export class MediaServiceImpl implements MediaService {
                 this.logger.info(
                   `[vision.describe] source=auto promptChars=${basePrompt.length} (session=${msg.sessionId})`,
                 );
-                const r = await vision.describe({
-                  attachments: [{ ...att, data: staticImageSource(att.data, bytes) }],
-                  mode: 'single',
-                  maxTokens: this.cfg.vision.maxTokens,
-                  basePrompt,
-                  context: ctxText,
-                  sessionId: msg.sessionId,
-                  signal,
-                });
+                const r = await bounded(
+                  vision.describe({
+                    attachments: [{ ...att, data: staticImageSource(att.data, bytes) }],
+                    mode: 'single',
+                    maxTokens: this.cfg.vision.maxTokens,
+                    basePrompt,
+                    context: ctxText,
+                    sessionId: msg.sessionId,
+                    signal: within,
+                  }),
+                );
                 raw = r.descriptions[0];
                 if (!raw) throw new Error('识别模型没有返回内容');
               }
               item.description = imageDescription(raw, imageRef);
+              recognitionEnded(began, '成功');
               // 缓存只存裸描述：无上下文时键空间与 describeImage（转发/工具路径）
               // 共用同一内容哈希；带上下文时退回会话内私有键（见 rememberDescription）。
               // 存格式化文本会让另一侧拿到嵌套包装，存裸描述则各消费点按自己的形态包装。
@@ -533,8 +653,10 @@ export class MediaServiceImpl implements MediaService {
             // passthrough：不转写，attachment 原样保留，由主模型直接理解（需主模型有 audio 能力）
             item.description = undefined;
           } else if (this.cfg.audio.mode === 'enabled') {
-            if (waits) await working();
-            const text = await this.transcribe(att, { context: ctxText, sessionId: msg.sessionId });
+            if (waits) working();
+            const text = await bounded(
+              this.transcribe(att, { context: ctxText, sessionId: msg.sessionId, signal: limit }),
+            );
             item.cap = 'audio';
             if (!text && waits) unrecognized = true;
             // 空响应不等于“非语音”：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
@@ -543,8 +665,8 @@ export class MediaServiceImpl implements MediaService {
           }
         } else if (att.kind === 'video') {
           if (this.cfg.video.mode !== 'disabled') {
-            if (waits) await working();
-            const result = await this.processVideo(att, signal, ctxText, 'video', msg.sessionId);
+            if (waits) working();
+            const result = await bounded(this.processVideo(att, limit, ctxText, 'video', msg.sessionId));
             item.description = 'text' in result ? result.text : result.failure;
             if (!('text' in result) && waits) unrecognized = true;
             descriptions[i] = item.description;
@@ -556,13 +678,19 @@ export class MediaServiceImpl implements MediaService {
         }
         if (item.description) report.successCount++;
       } catch (err) {
+        if (began !== undefined) recognitionEnded(began, '失败');
         if (waits) unrecognized = true;
-        item.error = err instanceof Error ? err.message : String(err);
+        item.error =
+          waits && deadline.aborted
+            ? `识别超时（${this.cfg.recognitionTimeoutMs / 1000} 秒）`
+            : err instanceof Error
+              ? err.message
+              : String(err);
         if (signal.aborted) {
           // 停用、停机时中止不是识别失败：不告警，描述位不写「未能识别」；已落盘的图只留指针，按需看还找得到它
           if (imageRef) descriptions[i] = formatAttachmentRef({ kind: AttachmentRefKind.Image, ref: imageRef });
         } else {
-          this.logger.warn(`附件处理失败 [${att.kind}]: ${item.error}`);
+          this.logger.warn(`附件处理失败${arrivalTag(msg)} [${att.kind}]: ${item.error}（session=${msg.sessionId}）`);
           // 把失败如实写进描述位：留空的话渲染出来只是个裸占位，LLM 无从区分
           // 「这里有张图但没识别出来」和「这条消息本来就没图」。写一句实话，
           // 它才能据此追问或跳过，而不是被一段幻觉描述当成事实放入上下文。已落盘的图带上引用，按需看还找得到它
@@ -584,23 +712,29 @@ export class MediaServiceImpl implements MediaService {
       }
     }
 
-    // 写回 IncomingMessage：只补不换，都按写回这一刻的消息读。识别期间 file-reader 可能已把文件附件
-    // 换成 aalis-file:// 引用、写好文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；触发判定启动的识别，放行时
-    // 也不等它执行完毕），整表覆盖会把引用改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType 与
+    recognition.over = true;
+    const ended = unrecognized ? t('unrecognized') : t(kinds.others ? 'recognized' : 'recognizedImage');
+    await Promise.all(
+      [...recognition.steps.values()].map(async ({ stepId, started }) => {
+        await started;
+        await this.step(msg.sessionId, stepId, unrecognized ? 'error' : 'done', ended);
+      }),
+    );
+    await this.caps.events.use.emit('media:processed', { sessionId: msg.sessionId, report });
+    // 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件
+    // 换成 aalis-file:// 引用、写好文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段
+    // 不一定等它），整表覆盖会把引用改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType 与
     // 落盘的地址（ref），描述只填本插件写了的位（文件、直通音频等保留已有值）
-    msg.attachments = (msg.attachments ?? []).map((a, i) => ({
-      ...a,
-      ...(!a.mimeType && attachments[i]?.mimeType ? { mimeType: attachments[i].mimeType } : {}),
-      ...(landed[i] ? { ref: landed[i] } : {}),
-    }));
-    const prev = msg._attachmentDescriptions;
-    msg._attachmentDescriptions = prev ? descriptions.map((d, i) => d ?? prev[i]) : descriptions;
-    if (stepId) {
-      await (unrecognized
-        ? step(stepId, 'error', t('unrecognized'))
-        : step(stepId, 'done', t(imagesOnly ? 'recognizedImage' : 'recognized')));
-    }
-    return report;
+    const writeBack = (target: IncomingMessage) => {
+      target.attachments = (target.attachments ?? []).map((a, i) => ({
+        ...a,
+        ...(!a.mimeType && attachments[i]?.mimeType ? { mimeType: attachments[i].mimeType } : {}),
+        ...(landed[i] ? { ref: landed[i] } : {}),
+      }));
+      const prev = target._attachmentDescriptions;
+      target._attachmentDescriptions = prev ? descriptions.map((d, i) => d ?? prev[i]) : descriptions;
+    };
+    return { report, writeBack };
   }
 
   /**

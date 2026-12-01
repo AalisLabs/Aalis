@@ -77,6 +77,7 @@ function recordingAgent(received: IncomingMessage[]) {
     apply: ({ provide }) => {
       provide.use(agent, {
         abort: () => false,
+        arrive: async () => undefined,
         handleMessage: async (message: IncomingMessage) => void received.push(message),
       } as never);
     },

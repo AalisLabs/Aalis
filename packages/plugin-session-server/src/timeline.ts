@@ -4,14 +4,24 @@
 // 在途回合的条目由 agent 的事件实时拼出：回合开始（带这一轮的来源）与结束、流式的思考与正文、工具调用与它的输出、她的回复。
 // 工具卡在模型生成参数时就出现（流式的生成进度带着这次调用的 callId），开始执行时转为 running；生成了却没有执行的
 // 在回合结束时收尾。回合被停止时还没结束的调用（工具返回时回合的中止信号已触发）落成 aborted，之后工具返回什么都不改。
-// 落了库才有的条目（提问、通知、她发出的附件）按存档推送，与历史归并出同一个 itemId；带这个会话的回合 id 的（进了这一轮的提问与
-// 通知、回合里发出的附件）在这一轮还没收尾时并进这一轮，快照的历史跳过它、由在途条目给出，别的会话的回合 id 不算。不是她发的外发消息（指令回复、
-// 宿主提示、插件发的附件）推成通知：文字一条、每个附件各一条，与送达之后记进存档的几条在历史里还原的相同，带文字对象（text）
-// 时给出它而不是 content，由连接按读者渲染；时间线自己的固定句（工具调用上限、没发出的原因）取本插件的字典，平台给的
-// 送达原因原样作参数。会话里的一步（session:step，如识别附件、压缩）画成一条通知，文字由报的一方给，带 step（在做、做完）。
-// 排着、还没记进聊天记录的输入按 agent:queue 记下每个会话最近的一份，整份推成 queue 条目（列着的这段时间它们不在存档里）。
-// 快照 = 已收尾回合的历史，按时间并上还没收尾的回合已产出的条目与在做的步骤 + 会话当前的计划、用量与排着的输入 + 未结的审批。推送带 epoch
-// （每次启动换一个）与 seq（这次启动内递增），客户端丢掉 seq 不大于快照的推送。审批本身经连接级推送送达，工具卡上只挂它的 id。
+// 写进聊天记录的条目（提问、通知、她发出的附件、不是她回复的外发）按存档的写入通知（message-archive:written）推送，与历史归并出同一个
+// itemId（时间戳）；带这个会话的回合 id 的（进了这一轮的提问与通知、回合里的外发）在这一轮还没收尾时并进这一轮，快照的历史跳过它、
+// 由在途条目给出，别的会话的回合 id 不算。落了库的消息被改写（写回图片描述），或一到就记下的那一条补成最终的样子（补上识别结果）时按同一个
+// itemId 重推，只换掉客户端已有的。
+// 不是她发的外发（指令回复、宿主提示、插件发的附件）送达记进存档时才出现：文字一条、每个附件各一条，派发与送达之间别人说的话排在它
+// 之前，与历史同序。带文字对象（text）的给出它而不是 content，由连接按读者渲染；时间线自己的固定句（工具调用上限、没发出的原因）取本
+// 插件的字典，平台给的送达原因原样作参数。会话里的一步（session:step，如识别附件、压缩）画成一条通知，文字由报的一方给，带 step
+// （在做、做完）。排着的输入（列到归档为止：群里一到就记的同时已在存档里，补完才移走）按 agent:queue 记下每个会话最近的一份，整份推成
+// queue 条目。快照 = 已收尾回合的历史，按位置并上还没收尾的回合的条目与在做的步骤 + 会话当前的计划、用量与排着的输入 + 未结的审批。
+// 推送带 epoch（每次启动换一个）与 seq（这次启动内递增），客户端丢掉 seq 不大于快照的推送。审批本身经连接级推送送达，工具卡上只挂它的 id。
+//
+// 先后只按存档的时钟定。存档同一会话的各条按时间戳的先后写、先后通知，按收到写入通知的先后推出的条目就是历史的次序；唯一的例外是
+// 一到就记下的那一条被清掉之后在它到的位置另记的一条，它早于已推出的条目，这时订着的连接重新取快照。她一轮里一步的
+// 输出（思考、正文、工具卡、工具调用上限的通知）推出时还没写进聊天记录：排在最下面、按出现先后，这期间新出现的别的条目推送时带
+// insertBefore 排到这一步之前；存档写下她这一轮的产出（这一步的工具调用组、回复或回合记录）时这一步以那一条的时间戳落定，之后的接在
+// 它后面。回合条目排在这一轮的回合记录处，与历史从回合记录还原它的位置相同：写下回合记录之前它在这一轮的最下面，她的输出推出时带
+// insertBefore 排在它之前，她没有还没落定的输出时新出现的别的条目同样排在它之前；写下回合记录时它以那一条的时间戳落定。在做的步骤
+// 不进聊天记录，排在出现时这个会话里写下的最后一条之后。快照里各条按这些位置并进历史，与实时、收尾之后的历史同序。
 //
 // 回合结束之后还在等平台送达结果的，也算没收尾：迟到的结果按实时条目的 itemId 推出，这段时间里订阅的快照
 // 照样给出实时条目，两边对得上。存档里另有记录：回复没收下的由适配器记投递失败，经工具发出、收下了的、审批的结算、
@@ -27,6 +37,7 @@ import type { TokenUsageEvent } from '@aalis/api-agent';
 import type { Approval, ApprovalSettlement } from '@aalis/api-approval';
 import type { HookContextMap } from '@aalis/api-hooks';
 import { compressionLine, type MemoryService } from '@aalis/api-memory';
+import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的类型（AalisEvents 增强），本插件按它推条目
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type {
   SessionItem,
@@ -47,6 +58,7 @@ import {
   type OutgoingMessage,
   type SessionStepMessage,
   type StreamChunkMessage,
+  WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { type MethodHandlers, type ServerConnection, settlementItem } from './connection.js';
 import type { DisplayOf } from './display.js';
@@ -56,13 +68,11 @@ import {
   HISTORY_PAGE,
   type IsOwner,
   type MergeContext,
-  markerTopic,
   notAccepted,
-  outboundAttachmentPart,
+  producedBy,
   RETRIED,
   readHistory,
   replyModel,
-  type SignFile,
   spokenText,
   turnOf,
 } from './history.js';
@@ -73,19 +83,32 @@ type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;
 type Streamed = Item<'agent-message'> | Item<'reasoning'>;
 
 /**
- * 历史与还没收尾的回合的条目按时间并成一段，两边各自的先后不变，同一时刻历史在前：这一轮的输入由在途条目给出，这一轮进行期间
- * 别人说的话在历史里，并起来与实时看到的同序。收尾之后的历史按落库的时刻排，与这里不全同序：她某一步的输出（思考、正文、
- * 工具卡，最后的回复也算）出现之后、这一步落库之前别人说的话，这里排在这一步之后，收尾之后排在它之前（工具调用组等工具执行完毕、
- * 回复等写完才落库）。在做的步骤同样按开始的时刻并进来
+ * 条目在时间线上的位置，先比时间戳、再比 side：写进了聊天记录的是 [记下的时间戳, 0]；她还没写进的输出是 [Infinity, 0]；回合条目是
+ * [写下回合记录的时间戳, 1]，还没写下时是 [Infinity, 1]（这一轮的最下面）；在做的步骤出现时这个会话里写下的最后一条是 last 的为
+ * [last, 1]，还一条都没写下的为 [之后写下的第一条, -1]
  */
-function byTime(history: readonly SessionItem[], ongoing: readonly SessionItem[]): SessionItem[] {
+type Place = readonly [at: number, side: -1 | 0 | 1];
+/** Infinity 与 Infinity 相减得 NaN，按相等算，再比 side */
+const compare = (a: Place, b: Place) => a[0] - b[0] || a[1] - b[1];
+
+/**
+ * 历史（各条按读回的次序，stamps 是它们还原自的存档消息的时间戳）与不在历史里的条目（在途回合的、在做的步骤）按位置并成一段：
+ * 后者按位置排好，插在第一条位置在它之后的历史之前，位置相同的历史在前、它们之间按原来的先后
+ */
+function merge(
+  history: readonly SessionItem[],
+  stamps: readonly number[],
+  others: readonly SessionItem[],
+  placeOf: (item: SessionItem) => Place,
+): SessionItem[] {
+  const sorted = others.map(item => ({ item, place: placeOf(item) })).sort((a, b) => compare(a.place, b.place));
   const merged: SessionItem[] = [];
   let next = 0;
-  for (const item of history) {
-    while (next < ongoing.length && ongoing[next].at < item.at) merged.push(ongoing[next++]);
+  history.forEach((item, i) => {
+    while (next < sorted.length && compare(sorted[next].place, [stamps[i], 0]) < 0) merged.push(sorted[next++].item);
     merged.push(item);
-  }
-  return [...merged, ...ongoing.slice(next)];
+  });
+  return [...merged, ...sorted.slice(next).map(({ item }) => item)];
 }
 
 /** 房间里她没回复就收尾的一轮，说过的话按怎么收的尾写原因 */
@@ -106,8 +129,14 @@ interface Turn {
   receipts: number;
   /** 回合条目：开始时带这一轮的来源，收尾时带结局 */
   item: Item<'turn'>;
-  /** 这一轮已推出的条目（回合条目在最前），按出现的顺序 */
+  /** 写下这一轮的回合记录（schema-message 的 TurnRecord）的时间戳：回合条目落定在这里；还没写下时它在这一轮的最下面（见 Place） */
+  recorded?: number;
+  /** 这一轮已推出的条目，按出现先后；快照按位置排 */
   items: Map<string, SessionItem>;
+  /** 她这一步还没写进聊天记录的输出的 itemId，按出现的先后 */
+  unlanded: string[];
+  /** 她已写进聊天记录的各步输出落定时的时间戳：快照按它与历史并 */
+  landed: Map<string, number>;
   next: number;
   /** 正在流式输出的思考或正文 */
   streaming?: Streamed;
@@ -154,26 +183,56 @@ export function createTimeline(deps: TimelineDeps) {
   const pending: number[] = [];
   /** 每个会话最近一次的用量与它的平台，不含压缩线：压缩线在推送与取快照时现取 */
   const usages = new Map<string, { item: Item<'usage'>; platform: string }>();
-  /** 进行中的步骤（session:step），按会话、再按 stepId */
-  const steps = new Map<string, Map<string, Item<'notice'>>>();
+  /** 进行中的步骤（session:step），按会话、再按 stepId；after 同 Turn 的 */
+  const steps = new Map<string, Map<string, { item: Item<'notice'>; after: number | null }>>();
+  /** 各会话经存档写下的条目：本插件这次激活里收到的第一条与最后一条的时间戳 */
+  const writtenAt = new Map<string, { first: number; last: number }>();
   /** 每个会话排着的输入（agent:queue 最近一次报的），空了就不留 */
   const queues = new Map<string, Item<'queue'>>();
   /** 回合的异步上下文：她的回复与定稿校验经它认出属于哪一轮 */
   const scope = new AsyncLocalStorage<Turn>();
 
-  const emit = (sessionId: string, method: 'item/started' | 'item/completed', item: SessionItem) =>
-    deps.notify(sessionId, method, { sessionId, epoch, seq: ++seq, item });
+  /** 推一条条目；placement 是推送带的放置方式（新的排在哪一条之前、只换已有的） */
+  const emit = (
+    sessionId: string,
+    method: 'item/started' | 'item/completed',
+    item: SessionItem,
+    placement: Pick<SessionNotificationParams<'item/completed'>, 'insertBefore' | 'replace'> = {},
+  ) => deps.notify(sessionId, method, { sessionId, epoch, seq: ++seq, item, ...placement });
+  /**
+   * 这个会话里新出现的别的条目要排在它之前的那一条：她这一步还没写进聊天记录的输出的第一条；没有时是在跑、还没写下回合记录的一轮的
+   * 回合条目。agent 在收尾之前写下回合记录，收尾时还没写下的是被下游拦下、不写记录的一轮（历史里没有它），之后的不再排在它之前，
+   * 免得下一轮的条目排进它前面
+   */
+  const anchorOf = (sessionId: string) => {
+    for (const turn of turns.values()) {
+      if (turn.sessionId !== sessionId) continue;
+      const anchor =
+        turn.unlanded[0] ?? (turn.recorded === undefined && turn.end === undefined ? turn.turnId : undefined);
+      if (anchor !== undefined) return anchor;
+    }
+    return undefined;
+  };
+  /** 推出新的条目（不是她这一轮的输出）：排在 anchorOf 那一条之前 */
+  const emitNew = (sessionId: string, method: 'item/started' | 'item/completed', item: SessionItem) => {
+    const before = anchorOf(sessionId);
+    emit(sessionId, method, item, before === undefined ? {} : { insertBefore: before });
+  };
+  /** 在做的步骤此刻出现：记下这个会话里写下的最后一条（见 Place） */
+  const lastWritten = (sessionId: string) => writtenAt.get(sessionId)?.last ?? null;
+  /** 步骤出现时写下的最后一条换成位置 */
+  const placeAfter = (sessionId: string, after: number | null): Place =>
+    after !== null ? [after, 1] : [writtenAt.get(sessionId)?.first ?? Infinity, -1];
   const emitDelta = (sessionId: string, itemId: string, text: string) =>
     deps.notify(sessionId, 'item/delta', { sessionId, epoch, seq: ++seq, itemId, text });
-  const complete = (turn: Turn, item: SessionItem) => emit(turn.sessionId, 'item/completed', item);
-  const signerOf =
-    (sessionId: string): SignFile =>
-    (uri, name) =>
-      deps.signFile(sessionId, uri, name);
+  /** 推这一轮的条目：写下回合记录之前，新的排在回合条目之前（它在这一轮的最下面）；已有的原地覆盖 */
+  const push = (turn: Turn, method: 'item/started' | 'item/completed', item: SessionItem) =>
+    emit(turn.sessionId, method, item, turn.recorded === undefined ? { insertBefore: turn.turnId } : {});
+  const complete = (turn: Turn, item: SessionItem) => push(turn, 'item/completed', item);
   const mergeContext = (sessionId: string): MergeContext => ({
     isOwner: deps.isOwner,
     room: deps.isRoom(sessionId),
-    signFile: signerOf(sessionId),
+    signFile: (uri, name) => deps.signFile(sessionId, uri, name),
     display: deps.displayOf,
   });
 
@@ -191,9 +250,17 @@ export function createTimeline(deps: TimelineDeps) {
     return { platform, userId, nickname, source, owner: deps.isOwner(platform, userId) };
   }
 
-  function add<T extends SessionItem>(turn: Turn, item: T): T {
+  /** 她这一步的输出：同一 itemId 原地覆盖，新的接在最后、记进还没写进聊天记录的这一步 */
+  function produce<T extends SessionItem>(turn: Turn, item: T): T {
+    if (!turn.items.has(item.itemId)) turn.unlanded.push(item.itemId);
     turn.items.set(item.itemId, item);
     return item;
+  }
+
+  /** 存档写下了她这一轮的产出（时间戳 at）：这一步落定在 at，之后新出现的条目接在它后面 */
+  function land(turn: Turn, at: number): void {
+    for (const itemId of turn.unlanded) turn.landed.set(itemId, at);
+    turn.unlanded = [];
   }
 
   function closeStream(turn: Turn): void {
@@ -225,14 +292,14 @@ export function createTimeline(deps: TimelineDeps) {
       kind === 'reasoning'
         ? { kind, ...base }
         : { kind, ...base, attachments: [] as Item<'agent-message'>['attachments'] };
-    add(turn, item);
+    produce(turn, item);
     turn.streaming = item;
     if (item.kind === 'agent-message') turn.candidates.push(item);
-    emit(turn.sessionId, 'item/started', item);
+    push(turn, 'item/started', item);
   }
 
   function message(turn: Turn, text: string): Item<'agent-message'> {
-    return add(turn, {
+    return produce(turn, {
       kind: 'agent-message',
       itemId: `${turn.turnId}/${++turn.next}`,
       turnId: turn.turnId,
@@ -242,7 +309,10 @@ export function createTimeline(deps: TimelineDeps) {
     });
   }
 
-  /** 她这一轮的回复：最后一版流式正文就是它（没有流式输出时新增一条），之前的几版在房间里是重试丢掉的 */
+  /**
+   * 她这一轮的回复：最后一版流式正文就是它（没有流式正文时是写下回复时新增的那一条，见 written；没写下的在这里新增），之前的几版
+   * 在房间里是重试丢掉的。agent 先落库回复再发出：写下回复时这一步已落定
+   */
   function reply(turn: Turn, out: OutgoingMessage): void {
     const open = turn.streaming;
     turn.streaming = undefined;
@@ -295,7 +365,7 @@ export function createTimeline(deps: TimelineDeps) {
 
   /**
    * 这个会话不进历史的存档消息：属于 shown 里的回合（取快照时还没收尾，由在途条目给出），或这个会话里取快照（seq 为 at）
-   * 之后才结束、才开始的回合（由推送给出）。别的会话的回合不算：带它的 id 的条目不并进它（见 archived）
+   * 之后才结束、才开始的回合（由推送给出）。别的会话的回合不算：带它的 id 的条目不并进它（见 written）
    */
   const skipFor = (sessionId: string, at: number, shown: ReadonlySet<string>) => (stored: Message) => {
     const turnId = turnOf(stored);
@@ -345,13 +415,15 @@ export function createTimeline(deps: TimelineDeps) {
       receipts: 0,
       item,
       items: new Map([[turnId, item]]),
+      unlanded: [],
+      landed: new Map(),
       next: 0,
       candidates: [],
       replies: [],
       sent: new Map(),
     };
     turns.set(turnId, turn);
-    emit(sessionId, 'item/started', item);
+    emitNew(sessionId, 'item/started', item);
     return {
       run: <T>(fn: () => Promise<T>) => scope.run(turn, fn),
       end: () => end(turn),
@@ -395,8 +467,9 @@ export function createTimeline(deps: TimelineDeps) {
     if (chunk.toolCallProgress) generating(turn, chunk.toolCallProgress);
     if (!chunk.done) return;
     closeStream(turn);
+    // 达到工具调用上限：这一轮输出的最后一条，与她这一步一起落定
     if (chunk.toolLimitReached) {
-      const notice = add(turn, {
+      const notice = produce(turn, {
         kind: 'notice',
         itemId: `${turn.turnId}/${++turn.next}`,
         turnId: turn.turnId,
@@ -416,7 +489,7 @@ export function createTimeline(deps: TimelineDeps) {
    */
   function generating(turn: Turn, { callId, name }: NonNullable<StreamChunkMessage['toolCallProgress']>): void {
     if (!name || turn.items.has(callId)) return;
-    const item = add(turn, {
+    const item = produce(turn, {
       kind: 'tool-call',
       itemId: callId,
       turnId: turn.turnId,
@@ -425,7 +498,7 @@ export function createTimeline(deps: TimelineDeps) {
       args: {},
       status: 'generating',
     });
-    emit(turn.sessionId, 'item/started', item);
+    push(turn, 'item/started', item);
   }
 
   function tool(info: ToolExecuteMessage): void {
@@ -436,7 +509,7 @@ export function createTimeline(deps: TimelineDeps) {
       // 生成参数时出过的卡由这一条换掉，位置不变
       dropCandidates(turn, turn.room ? BEFORE_TOOL_UNSENT : undefined);
       const display = deps.displayOf(info.toolName, info.args);
-      const item = add(turn, {
+      const item = produce(turn, {
         kind: 'tool-call',
         itemId: info.callId,
         turnId: turn.turnId,
@@ -446,7 +519,7 @@ export function createTimeline(deps: TimelineDeps) {
         status: 'running',
         ...(display ? { display } : {}),
       });
-      emit(turn.sessionId, 'item/started', item);
+      push(turn, 'item/started', item);
       return;
     }
     const item = turn.items.get(info.callId);
@@ -537,53 +610,75 @@ export function createTimeline(deps: TimelineDeps) {
     if (turn) closeStream(turn);
   }
 
+  /** 她的外发：回复与它的送达结果；不是她发的外发送达记进存档时才出现（见 written） */
   function outbound(out: OutgoingMessage): void {
     const running = current();
     const turn = running?.sessionId === out.sessionId ? running : undefined;
     if (turn && out.callId) turn.sent.set(out.callId, out);
-    if (out.source === 'agent') {
-      // 她发的只有附件的消息落库后按存档推送
-      if (!out.content.trim()) return;
-      if (turn) reply(turn, out);
-      else {
-        const itemId = `out/${crypto.randomUUID()}`;
-        emit(out.sessionId, 'item/completed', {
-          kind: 'agent-message',
-          itemId,
-          at: Date.now(),
-          text: out.content,
-          attachments: [],
-        });
-      }
-      return;
-    }
-    // 不是她发的：文字一条、每个附件各一条通知，字段同 history 的 archivedItem 由存档的几条还原的
-    const sign = signerOf(out.sessionId);
-    const parts = [
-      ...(out.content.trim() ? [{ text: out.text ?? out.content, attachments: [] }] : []),
-      ...(out.attachments ?? []).map(att => outboundAttachmentPart(att, sign)),
-    ];
-    for (const part of parts) {
-      const notice: Item<'notice'> = {
-        kind: 'notice',
-        itemId: turn ? `${turn.turnId}/${++turn.next}` : `out/${crypto.randomUUID()}`,
-        turnId: turn?.turnId,
+    // 她发的只有附件的消息落库后按存档推送
+    if (out.source !== 'agent' || !out.content.trim()) return;
+    if (turn) reply(turn, out);
+    else {
+      const itemId = `out/${crypto.randomUUID()}`;
+      emitNew(out.sessionId, 'item/completed', {
+        kind: 'agent-message',
+        itemId,
         at: Date.now(),
-        topic: markerTopic(out.source),
-        ...part,
-      };
-      if (turn) complete(turn, add(turn, notice));
-      else emit(out.sessionId, 'item/completed', notice);
+        text: out.content,
+        attachments: [],
+      });
     }
   }
 
-  /** 落了库的提问、通知与她发出的附件；带这个会话的回合 id、这一轮还没收尾的并进这一轮 */
-  function archived(sessionId: string, stored: Message): void {
+  /**
+   * 存档写下了一条（message-archive:written）。她这一轮的产出（这一步的工具调用组、回复与回合记录，schema-message 的 TurnRecord）：
+   * 这一轮还没写进聊天记录的输出落定在它的时间戳；提问、通知、她与插件发出的附件、不是她回复的外发推成条目，带这个会话的回合 id、
+   * 这一轮还没收尾的并进这一轮
+   */
+  function written(sessionId: string, stored: Message): void {
+    const at = stored.timestamp ?? 0;
+    const seen = writtenAt.get(sessionId);
+    // 早于这个会话已写下的（一到就记下的那一条被清掉之后在它到的位置另记的）：按收到的先后排不出历史的次序，重新取快照
+    if (seen && at < seen.last) {
+      resync(sessionId);
+      return;
+    }
+    if (seen) seen.last = at;
+    else writtenAt.set(sessionId, { first: at, last: at });
+    const turnId = turnOf(stored);
+    const turn = turnId === undefined ? undefined : turns.get(turnId);
+    const ours = turn?.sessionId === sessionId;
+    if (ours && producedBy(stored)) {
+      // 没有流式正文的回复（只报不答的宿主通知那一轮，模型只出了思考的）在写下时出现，发出时补上模型与送达结果：等到发出才出现的话，
+      // 写下与发出之间写进聊天记录的会排到它前面
+      if (stored.role === 'assistant' && !stored.toolCalls?.length && turn.candidates.length === 0) {
+        const visible = stored.metadata?.[WellKnownMetadataKeys.VisibleContent];
+        const said = message(turn, typeof visible === 'string' ? visible : (stored.content ?? ''));
+        turn.candidates.push(said);
+        push(turn, 'item/started', said);
+      }
+      land(turn, at);
+      if (stored.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined) turn.recorded = at;
+      return;
+    }
     const item = archivedItem(stored, mergeContext(sessionId));
     if (!item) return;
-    const turn = item.turnId === undefined ? undefined : turns.get(item.turnId);
-    if (turn?.sessionId === sessionId && (turn.end === undefined || turn.receipts > 0)) add(turn, item);
-    emit(sessionId, 'item/completed', item);
+    if (ours && (turn.end === undefined || turn.receipts > 0)) turn.items.set(item.itemId, item);
+    emitNew(sessionId, 'item/completed', item);
+  }
+
+  /**
+   * 落了库的消息换成了新的样子（memory:messages-rewritten 的图片描述写回，入站记成最终的样子时的 inbound:message:archived）：
+   * 按同一个 itemId 重推，标明只换掉客户端已有的；这一轮还没收尾、已并进它的一并换掉
+   */
+  function rewritten(sessionId: string, messages: readonly Message[]): void {
+    for (const stored of messages) {
+      const item = archivedItem(stored, mergeContext(sessionId));
+      if (!item) continue;
+      const turn = item.turnId === undefined ? undefined : turns.get(item.turnId);
+      if (turn?.sessionId === sessionId && turn.items.has(item.itemId)) turn.items.set(item.itemId, item);
+      emit(sessionId, 'item/completed', item, { replace: true });
+    }
   }
 
   function plan(sessionId: string, entries: TodoItem[]): void {
@@ -644,14 +739,15 @@ export function createTimeline(deps: TimelineDeps) {
         attachments: [],
         step: 'running',
       };
+      const step = { item, after: lastWritten(sessionId) };
       const open = steps.get(sessionId);
-      if (open) open.set(stepId, item);
-      else steps.set(sessionId, new Map([[stepId, item]]));
-      emit(sessionId, 'item/started', item);
+      if (open) open.set(stepId, step);
+      else steps.set(sessionId, new Map([[stepId, step]]));
+      emitNew(sessionId, 'item/started', item);
       return;
     }
     const open = steps.get(sessionId);
-    const item = open?.get(stepId);
+    const item = open?.get(stepId)?.item;
     if (!open || !item) return;
     open.delete(stepId);
     if (open.size === 0) steps.delete(sessionId);
@@ -668,10 +764,21 @@ export function createTimeline(deps: TimelineDeps) {
     usages.delete(sessionId);
     queues.delete(sessionId);
     steps.delete(sessionId);
+    writtenAt.delete(sessionId);
   }
 
   const isRunning = (sessionId: string) =>
     [...turns.values()].some(turn => turn.sessionId === sessionId && turn.end === undefined);
+
+  /** 这几条存档消息里 owner 发的提问的文字（同提问条目的文字），空行连起来；没有时没有 */
+  function ownerPrompt(sessionId: string, messages: readonly Message[]): string | undefined {
+    const context = mergeContext(sessionId);
+    const asked = messages.flatMap(message => {
+      const item = archivedItem(message, context);
+      return item?.kind === 'user-message' && item.speaker.owner && item.text ? [item.text] : [];
+    });
+    return asked.join('\n\n') || undefined;
+  }
 
   // ───────── 方法 ─────────
 
@@ -686,7 +793,8 @@ export function createTimeline(deps: TimelineDeps) {
     const usage = usages.get(sessionId);
     const open = unsettledOf(sessionId);
     const ongoing = structuredClone(open.flatMap(turn => [...turn.items.values()]));
-    const inProgress = structuredClone([...(steps.get(sessionId)?.values() ?? [])]);
+    const running = [...(steps.get(sessionId)?.values() ?? [])];
+    const inProgress = structuredClone(running.map(({ item }) => item));
     const extras = structuredClone(
       [usage && withCompressAt(sessionId, usage), queues.get(sessionId)].filter(item => item !== undefined),
     );
@@ -708,12 +816,23 @@ export function createTimeline(deps: TimelineDeps) {
         release();
         if (!usage) deps.requestUsage(sessionId, conn.peer.identity.platform);
       });
+      // 她各步输出与回合条目落没落定取到读完历史为止：读的期间写下的在历史里，按这期间落没落定排。写进了聊天记录的取条目的时刻
+      // （记下的时间戳），在做的步骤按出现时写下的最后一条（见 Place）
+      const places = new Map<string, Place>([
+        ...open.flatMap(turn => [
+          [turn.turnId, [turn.recorded ?? Infinity, 1]] as const,
+          ...[...turn.landed].map(([itemId, stamp]) => [itemId, [stamp, 0]] as const),
+          ...turn.unlanded.map(itemId => [itemId, [Infinity, 0]] as const),
+        ]),
+        ...running.map(({ item, after }) => [item.itemId, placeAfter(sessionId, after)] as const),
+      ]);
+      const placeOf = (item: SessionItem): Place => places.get(item.itemId) ?? [item.at, 0];
       return {
         epoch,
         seq: at,
         session: deps.summarize(info),
         items: [
-          ...byTime(byTime(history.items, ongoing), inProgress),
+          ...merge(history.items, history.stamps, [...ongoing, ...inProgress], placeOf),
           ...extras,
           ...(entries.length > 0 ? [planItem(entries)] : []),
         ],
@@ -735,22 +854,24 @@ export function createTimeline(deps: TimelineDeps) {
       conn.unsubscribe(sessionId);
       return {};
     },
-    'session/history': ({ sessionId, before, limit }) => {
+    'session/history': async ({ sessionId, before, limit }) => {
       deps.requireSession(sessionId);
       const shown = new Set(unsettledOf(sessionId).map(turn => turn.turnId));
-      return readHistory(
+      const { stamps: _, ...page } = await readHistory(
         deps.memory.use,
         sessionId,
         { before, limit: limit ?? HISTORY_PAGE, skip: skipFor(sessionId, seq, shown) },
         mergeContext(sessionId),
         deps.logger,
       );
+      return page;
     },
   };
 
   return {
     handlers,
     isRunning,
+    ownerPrompt,
     begin,
     /** agent:turn:after：记下这一轮的结局，收尾时用 */
     outcome: (turnId: string, outcome: Outcome) => {
@@ -764,7 +885,8 @@ export function createTimeline(deps: TimelineDeps) {
     toolMetadata,
     replyCheck,
     outbound,
-    archived,
+    written,
+    rewritten,
     plan,
     queue,
     usage,

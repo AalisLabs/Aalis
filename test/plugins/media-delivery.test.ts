@@ -56,6 +56,7 @@ const toolUri = (n: number) => `data:image/png;base64,${Buffer.concat([PNG_HEAD,
 
 function cfgWith(vision: Partial<MediaConfigResolved['vision']>): MediaConfigResolved {
   return {
+    recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival: true, delivery: 'auto', maxTokens: 300, think: false, ...vision },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },

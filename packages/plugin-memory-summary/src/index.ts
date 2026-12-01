@@ -17,7 +17,14 @@ import { config, definePlugin, lifecycle, logger, optional, provide } from '@aal
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
-import { CONTROL_KINDS, groupToolCalls, WellKnownKinds, WellKnownMetadataKeys } from '@aalis/schema-message';
+import {
+  afterCut,
+  CONTROL_KINDS,
+  groupToolCalls,
+  settledBefore,
+  WellKnownKinds,
+  WellKnownMetadataKeys,
+} from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import { t } from './texts.js';
 
@@ -98,12 +105,18 @@ function formatMsgForSummary(m: Message, nameByToolCallId: ReadonlyMap<string, s
 }
 
 /**
- * 切分点：快照的最后一条是没写全的工具调用组（按 groupToolCalls 归组；快照恰好读在 agent 写这一组的几次写入之间）的调用或结果时
- * 退到这组的 assistant 之前，它、夹在组里的别的消息与随后写入的结果都留在活跃历史里；否则为快照末尾
+ * 切分点：先停在最后一条回合记录的截断点（schema-message 的 settledBefore）之后第一条一到就记下、还没补成最终样子的话之前
+ * （afterCut）：截断点之前到的话在那一轮开出时都已交给过她或定了不交，补成了最终样子的也已判完；其余的可能还在判定、排着或要插进
+ * 一轮，之后作为一轮的输入交给模型，压进摘要的话它在那一轮出现两次。没有时到快照末尾。只看存下来的记录：存档不在、重载过都一样。
+ * 到这里为止的最后一条是没写全的工具调用组（按 groupToolCalls 归组；快照恰好读在 agent 写这一组的几次写入之间，或这一组的结果在
+ * 那条输入之后）的调用或结果时，再退到这组的 assistant 之前，它、夹在组里的别的消息与随后写入的结果都留在活跃历史里
  */
 function cutPoint(snapshot: Message[]): number {
-  const last = groupToolCalls(snapshot).find(({ at }) => at.includes(snapshot.length - 1));
-  return last?.shape === 'partial' ? last.at[0] : snapshot.length;
+  const from = settledBefore(snapshot);
+  const first = snapshot.findIndex(m => afterCut(m, from));
+  const head = first < 0 ? snapshot : snapshot.slice(0, first);
+  const last = groupToolCalls(head).find(({ at }) => at.includes(head.length - 1));
+  return last?.shape === 'partial' ? last.at[0] : head.length;
 }
 
 const toolCallIds = (m: Message) => m.toolCalls?.map(call => call.id).join() ?? '';

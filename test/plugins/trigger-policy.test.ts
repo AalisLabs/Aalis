@@ -410,4 +410,33 @@ describe('trigger-policy inbound:trigger（判定日志）', () => {
     expect(lines[0].message).not.toContain('不该进日志');
     expect(lines[1].message).toContain('speak=true | addressed=true | reason=点名');
   });
+
+  it('判定行写明这句的图当时有描述、只有图片引用还是还没有描述，不带图的不写', async () => {
+    const logHub = new LogHub();
+    const lines: string[] = [];
+    logHub.onEntry(e => {
+      if (e.message.startsWith('[trigger] 判定')) lines.push(e.message);
+    });
+    const app = new App({ logLevel: 'debug', logHub });
+    await registerHubs(app);
+    const host = app.bind({ provide, hooks });
+    host.provide.use(gateway, {} as never);
+    await app.plugins.register(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 100 });
+    const withImage = (content: string, desc?: string): IncomingMessage => ({
+      ...groupMsg(content),
+      attachments: [{ kind: 'image', data: 'https://example.invalid/a.jpg' }],
+      ...(desc === undefined ? {} : { _attachmentDescriptions: [desc] }),
+    });
+    await runTriggerPhase(host.hooks.use, withImage('一', '[图片: 一只猫 | ref:https://example.invalid/a.jpg]'));
+    await runTriggerPhase(host.hooks.use, withImage('二', '[图片 | ref:https://example.invalid/a.jpg]'));
+    await runTriggerPhase(host.hooks.use, withImage('三'));
+    await runTriggerPhase(host.hooks.use, groupMsg('四'));
+    await app.stop();
+    expect(lines.map(line => line.match(/ \| 图=([^ |]+)/)?.[1] ?? null)).toEqual([
+      '有描述',
+      '只有引用',
+      '没有描述',
+      null,
+    ]);
+  });
 });

@@ -34,6 +34,7 @@ const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
 
 function svcWith(): MediaServiceImpl {
   const cfg = {
+    recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival: true, delivery: 'auto', maxTokens: 300, think: false, prompt: '' },
     audio: { mode: 'disabled' },
     video: { mode: 'disabled' },

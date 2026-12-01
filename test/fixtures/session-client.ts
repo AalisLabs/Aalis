@@ -118,29 +118,34 @@ export function client(server: SessionProtocolService, peer: Omit<SessionPeer, '
 
   /**
    * 客户端的时间线：快照里的条目，按序叠上之后的推送。丢掉 seq 不大于快照的推送；
-   * started 与 completed 按 itemId 放入或覆盖，delta 接在消息、思考的正文或工具输出后面。
+   * started 与 completed 按 itemId 覆盖，新的排在 insertBefore 那一条之前、没有那一条时接在后面，标了 replace 的不放；delta 接在
+   * 消息、思考的正文或工具输出后面。
    */
   const timeline = (sessionId: string, base: { snapshot: Snapshot; from: number }) => {
-    const items = new Map<string, Localized<SessionItem>>(
-      base.snapshot.items.map(item => [item.itemId, structuredClone(item)]),
-    );
+    const items: Localized<SessionItem>[] = base.snapshot.items.map(item => structuredClone(item));
+    const indexOf = (itemId: string) => items.findIndex(item => item.itemId === itemId);
     for (const frame of frames.slice(base.from)) {
       const params = frame.params as { sessionId?: string; seq?: number } | undefined;
       if (!frame.method?.startsWith('item/') || params?.sessionId !== sessionId) continue;
       if ((params.seq ?? 0) <= base.snapshot.seq) continue;
       if (frame.method === 'item/delta') {
         const { itemId, text } = sessionNotifications['item/delta'].parse(frame.params);
-        const item = items.get(itemId);
+        const item = items[indexOf(itemId)];
         if (!item) throw new Error(`delta 指向不存在的条目 ${itemId}`);
         if (item.kind === 'tool-call') item.output = (item.output ?? '') + text;
         else if (item.kind === 'agent-message' || item.kind === 'reasoning') item.text += text;
         else throw new Error(`delta 指向 ${item.kind} 条目`);
         continue;
       }
-      const { item } = sessionNotifications['item/completed'].parse(frame.params);
-      items.set(item.itemId, item as Localized<SessionItem>);
+      const { item, insertBefore, replace } = sessionNotifications['item/completed'].parse(frame.params);
+      const known = indexOf(item.itemId);
+      const ahead = insertBefore === undefined ? -1 : indexOf(insertBefore);
+      if (known >= 0) items[known] = item as Localized<SessionItem>;
+      else if (replace) continue;
+      else if (ahead >= 0) items.splice(ahead, 0, item as Localized<SessionItem>);
+      else items.push(item as Localized<SessionItem>);
     }
-    return [...items.values()];
+    return items;
   };
 
   return {

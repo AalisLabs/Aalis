@@ -31,7 +31,7 @@ interface CheckpointService {
 ```
 
 - `beforeMutate`：存储每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一 URI 在一轮里只备份最早的原内容；`loadOriginal` 只有「不存在」与「是目录」返回 `null`，读不出来要抛出，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。`toUri` 只对 `rename` 有意义，回滚时据它原路移回。
-- `rollbackWithChat`：先回滚文件，再按这一轮记下的消息时间戳删除这一轮的对话消息，并发出 `memory:messages-deleted` 与 `history:changed`。记下的只是属于这一轮的消息：元数据的回合 id 是这一轮的（参考实现的判法见 [plugin-checkpoint](../plugins/plugin-checkpoint.md)），同一时间段里别的回合与别人的消息不删。
+- `rollbackWithChat`：先回滚文件，再按这一轮记下的消息时间戳删除这一轮的对话消息，并发出 `memory:messages-deleted` 与 `history:changed`。记下的只是属于这一轮的消息：这一轮收下的各条输入与元数据的回合 id 是这一轮的（参考实现的判法见 [plugin-checkpoint](../plugins/plugin-checkpoint.md)），同一时间段里别的回合与别人的消息不删。
 
 列出回合、读取清单与清理检查点是实现自己的事（plugin-checkpoint 的 `memory:clear` 中间件），不在契约里。
 
@@ -48,9 +48,13 @@ interface RollbackResult {
 
 interface RollbackWithChatResult extends RollbackResult {
   deletedMessages: number;
+  /** 这次删掉的各条，删之前的样子，按时间先后；没删成、没有要删的为空 */
+  removedMessages: Message[];
   chatDeleted: boolean;
 }
 ```
+
+`removedMessages` 交出删掉的各条：会话服务据此把那一轮 owner 发的话放回输入框（群里一到就记的输入不带回合 id，客户端按回合认不出）。参考实现删之前按记下的时间戳逐条读出它们（记忆的 `getMessagesBySessionRange`，每次只取一个时间戳，不受按整段时间读的条数上限截断；没有这个方法时为空）。提交这一轮时没取到它的消息（抓取被拒、记忆后端没有按时间段取消息的方法、提供者撤回了登记）的，`chatDeleted` 为 false，`errors` 里写明原因；这一轮本来就没有消息的，`chatDeleted` 为 true，删了 0 条。
 
 `alsoChangedBy` 列出这一轮改过、同一会话里另有回合也改过的文件（含移动的目标端，按这一轮清单里的顺序）与那些回合的 id（按开始时间）。回滚把文件恢复成这一轮第一次改动前的内容，那些回合在这之后做的改动会一并被撤掉。在这一轮开始前就已结束的回合不算，已提交的与还在跑的回合都算；时间戳只到毫秒，结束与开始落在同一毫秒的按算处理。回滚照常执行，`alsoChangedBy` 只是如实告知，由调用方决定怎么提示。
 

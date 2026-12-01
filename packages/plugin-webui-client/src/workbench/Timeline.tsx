@@ -71,8 +71,8 @@ const notOutput = (item: TimelineItem) => isInput(item) || isStep(item);
 const opens = (item: TimelineItem) => 'entry' in item && item.entry === 'opened';
 
 /**
- * 同一 turnId 相邻的条目成一段。回合条目不占段：实时推送里它随这一轮的第一条推出，历史里排在最后落库的那条之后，与这一轮的
- * 条目之间夹着别的消息时它单独那一段不要；这一轮没有别的条目时它自成一段
+ * 同一 turnId 相邻的条目成一段。回合条目不占段：它排在这一轮的回合记录处（实时、快照与历史同一个位置，写下回合记录之前在这一轮的
+ * 最下面），与这一轮的条目之间夹着别的消息时它单独那一段不要；这一轮没有别的条目时它自成一段
  */
 function toBlocks(items: readonly TimelineItem[]): Block[] {
   const runs: Array<Pick<Block, 'key' | 'turnId' | 'items'>> = [];
@@ -194,14 +194,6 @@ interface TimelineProps {
   openLog(taskId: string): void;
 }
 
-/** 这一轮 owner 的各条输入（开轮的与插进来的）的文字，空行连起来 */
-function promptOf(items: readonly TimelineItem[], turnId: string): string | undefined {
-  const asked = items.flatMap(item =>
-    item.kind === 'user-message' && item.turnId === turnId && item.speaker.owner && item.text ? [item.text] : [],
-  );
-  return asked.join('\n\n') || undefined;
-}
-
 export function Timeline(props: TimelineProps) {
   const { items, before, loadEarlier } = props;
   const { blocks, silent } = useMemo(() => {
@@ -233,7 +225,6 @@ export function Timeline(props: TimelineProps) {
                 setRewinding({
                   turnId: block.turnId as string,
                   scope,
-                  prompt: promptOf(items, block.turnId as string),
                   // 按整轮判：一轮在跑时插进来的消息把它隔成几段，回滚撤销的是整轮
                   backgrounded: items.some(
                     item => item.turnId === block.turnId && item.kind === 'tool-call' && item.taskId !== undefined,

@@ -78,6 +78,7 @@ function doubles() {
         rollbackWithChat: async (_sessionId, turnId) => ({
           ...rollback(turnId),
           deletedMessages: 0,
+          removedMessages: [],
           chatDeleted: true,
         }),
       });

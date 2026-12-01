@@ -156,6 +156,7 @@ async function setup(opts: SetupOptions = {}): Promise<Harness> {
   };
   host.provide.use(agent, {
     abort: () => false,
+    arrive: async () => undefined,
     async handleMessage(msg: IncomingMessage) {
       received.push(msg);
       await opts.hold?.(msg);

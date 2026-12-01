@@ -1,0 +1,160 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
+import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
+import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { registerHubs } from '../fixtures/hubs.js';
+import { storedRoom } from '../fixtures/rooms.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+
+// ════════════════════════════════════════════════════════════
+// 网关按先后：同一个会话的入站过了指令相位就排进一条队。记进聊天记录（agent 的 arrive）等前一条定了位置（记下了；没记的到交给
+// agent 为止），交给 agent 等它前面的都判完（被挡下、出错、放掉，或已交给 agent）。别的会话不等；网关重载时在途的旧一条与新到的照样
+// 排在同一条队里。
+// ════════════════════════════════════════════════════════════
+
+const ROOM = 'onebot:10000:group:20001';
+
+const apps: App[] = [];
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+});
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+
+async function setup() {
+  const app = new App({ logLevel: 'error' });
+  apps.push(app);
+  await registerHubs(app);
+  const host = app.bind({ provide, events, hooks, gateway });
+  /** agent 替身收到的调用，按先后：arrive:正文、handle:正文 */
+  const calls: string[] = [];
+  /** 卡住 arrive 的正文与它们的门 */
+  const arriveGates = new Map<string, ReturnType<typeof deferred<void>>>();
+  let at = 0;
+  host.provide.use(agent, {
+    async arrive(message: IncomingMessage) {
+      calls.push(`arrive:${message.content}`);
+      await arriveGates.get(message.content)?.promise;
+      // 群里不带来源的记进聊天记录，像存档那样写上记下的时间戳
+      if (!message.source) message.recordedAt = ++at;
+    },
+    async handleMessage(message: IncomingMessage) {
+      calls.push(`handle:${message.content}`);
+      message.handedOver = Date.now();
+    },
+  } as never);
+  host.provide.use(sessionManager, {
+    ...sessionTableManager([storedRoom(ROOM)]),
+    recordInbound: async () => {},
+  } as never);
+  await app.plugin(gatewayPlugin);
+  await pluginsSettled(app);
+  /** 卡住正文是 content 的那条在 phase 相位，release 放它往下走 */
+  const holdAt = (phase: 'inbound:command' | 'inbound:trigger', content: string) => {
+    const reached = deferred();
+    const gate = deferred();
+    host.hooks.use.middleware(phase, async ({ message }, next) => {
+      if (message.content === content) {
+        reached.resolve();
+        await gate.promise;
+      }
+      await next();
+    });
+    return { reached: reached.promise, release: () => gate.resolve() };
+  };
+  const send = (content: string, extra: Partial<IncomingMessage> = {}) =>
+    host.gateway.use.ingressMessage({ sessionId: ROOM, platform: 'onebot', userId: '1', content, ...extra });
+  return { app, host, calls, arriveGates, holdAt, send };
+}
+
+describe('网关按先后', () => {
+  it('记下的先后：前一条还没记下时，后一条等它', async () => {
+    const s = await setup();
+    const gate = deferred();
+    s.arriveGates.set('<甲>', gate);
+    const first = s.send('<甲>');
+    await tick();
+    const second = s.send('<乙>');
+    await tick();
+    expect(s.calls).toEqual(['arrive:<甲>']);
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(s.calls).toEqual(['arrive:<甲>', 'arrive:<乙>', 'handle:<甲>', 'handle:<乙>']);
+  });
+
+  it('没记进聊天记录的一条（带来源的注入）：后到的话等它交给 agent 才记', async () => {
+    const s = await setup();
+    const held = s.holdAt('inbound:trigger', '<注入>');
+    const injected = s.send('<注入>', { source: 'scheduler' });
+    await held.reached;
+    const later = s.send('<乙>');
+    await tick();
+    expect(s.calls).toEqual(['arrive:<注入>']);
+    held.release();
+    await Promise.all([injected, later]);
+    expect(s.calls).toEqual(['arrive:<注入>', 'handle:<注入>', 'arrive:<乙>', 'handle:<乙>']);
+  });
+
+  it('先到的一条在指令相位里等着（如等意图确认）：后到的话不等它', async () => {
+    const s = await setup();
+    const held = s.holdAt('inbound:command', '<指令>');
+    const command = s.send('<指令>');
+    await held.reached;
+    await s.send('<乙>');
+    expect(s.calls).toEqual(['arrive:<乙>', 'handle:<乙>']);
+    held.release();
+    await command;
+  });
+
+  it('前一条判定出错、派发相位不往下走：后一条照常交给 agent', async () => {
+    const s = await setup();
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (message.content === '<出错>') throw new Error('判定出错');
+      await next();
+    });
+    s.host.hooks.use.middleware('inbound:dispatch', async ({ message }, next) => {
+      if (message.content !== '<吞掉>') await next();
+    });
+    await Promise.all([s.send('<出错>'), s.send('<吞掉>'), s.send('<乙>')]);
+    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<乙>']);
+  });
+
+  it('先到的一条还在判定里、中间夹一条被挡下的：后到的不越过先到的', async () => {
+    const s = await setup();
+    const held = s.holdAt('inbound:trigger', '<甲>');
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (message.content !== '<挡下>') await next();
+    });
+    const first = s.send('<甲>');
+    await held.reached;
+    await s.send('<挡下>');
+    const later = s.send('<乙>');
+    await tick();
+    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual([]);
+    held.release();
+    await Promise.all([first, later]);
+    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
+  });
+
+  it('网关重载时还在判定里的一条：重载之后到的话照样等它判完', async () => {
+    const s = await setup();
+    const held = s.holdAt('inbound:trigger', '<甲>');
+    const first = s.send('<甲>');
+    await held.reached;
+    await s.app.plugins.reload(gatewayPlugin.name);
+    await pluginsSettled(s.app);
+    const second = s.send('<乙>');
+    await tick();
+    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual([]);
+    held.release();
+    await Promise.all([first, second]);
+    expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
+  });
+});

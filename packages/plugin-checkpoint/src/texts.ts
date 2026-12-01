@@ -31,6 +31,7 @@ const SOURCE = {
   noCheckpoint: 'checkpoint 不存在',
   noDeleteByTimestamps: '当前 memory 后端不支持 deleteMessagesByTimestamps',
   deleteMessagesFailed: '删除消息失败：{error}',
+  messagesNotCaptured: '这一轮提交时没取到这一轮的消息，对话没有回滚',
 } as const;
 export type Source = typeof SOURCE;
 

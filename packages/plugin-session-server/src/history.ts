@@ -14,8 +14,7 @@
 // 按适配器记的投递失败标出，与实时推送一致。
 // ════════════════════════════════════════════════════════════
 
-import type { MemoryService } from '@aalis/api-memory';
-import { outboundAddress, unaddressedText } from '@aalis/api-message-archive';
+import { type MemoryService, readRecent } from '@aalis/api-memory';
 import {
   ApprovalSettlementSchema,
   COMMAND_REPLY_TOPIC,
@@ -29,12 +28,10 @@ import { isTextRef, type TextRef } from '@aalis/schema-i18n';
 import {
   type ArchivedAttachment,
   type ArchivedForward,
-  CONTROL_KINDS,
   type ContentSegment,
   type ForwardFacts,
   groupToolCalls,
   type Message,
-  type MessageAttachment,
   type OutgoingMessage,
   parseAttachmentRefs,
   WellKnownKinds,
@@ -71,10 +68,9 @@ export const notAccepted = (
 
 /**
  * 事件标记还原成的通知的 topic：来源（出站消息的 source，存档记在 Source 键上）是 command 的是指令的回复，
- * 其余（宿主提示、压缩分隔线等）是事件标记。实时推送按出站消息的 source 取同一个
+ * 其余（宿主提示、压缩分隔线等）是事件标记
  */
-export const markerTopic = (source: unknown) =>
-  source === 'command' ? COMMAND_REPLY_TOPIC : WellKnownKinds.EventMarker;
+const markerTopic = (source: unknown) => (source === 'command' ? COMMAND_REPLY_TOPIC : WellKnownKinds.EventMarker);
 
 /** 给会话里的文件签发下载句柄（绑定所在的会话）：存储地址与文件名 → 句柄；不签发的回 undefined */
 export type SignFile = (uri: string, name: string) => string | undefined;
@@ -133,17 +129,6 @@ function restored(
   }
   const fileName = name ?? ref.slice(ref.lastIndexOf('/') + 1);
   return { kind, name: fileName, src: isWebUrl(ref) ? ref : signFile(ref, fileName) };
-}
-
-/**
- * 出站消息的一个附件推成的通知里的文字与附件，与存档记它的一样（api-message-archive 的 recordOutbound）：有地址的
- * （outboundAddress）带这个附件、文字为空，文件带名字；没有地址的是存档记的那一句（unaddressedText），不带附件
- */
-export function outboundAttachmentPart(att: MessageAttachment, signFile: SignFile) {
-  const address = outboundAddress(att);
-  return address === undefined
-    ? { text: unaddressedText(att), attachments: [] }
-    : { text: '', attachments: [restored(att.kind, address, att.kind === 'file' ? att.name : undefined, signFile)] };
 }
 
 /**
@@ -223,22 +208,33 @@ function noticeFacts(value: unknown): Record<string, string | number> | undefine
 }
 
 /**
- * 存档消息的条目 id：时间戳加内容摘要。实时推送从同一条存档消息算出同一个 id，快照里的历史与之后的推送重叠时按 id 合并。
- * 成组归并的条目在这一组第一条消息的 id 后面加序号
+ * 存档消息的条目 id：时间戳（同一会话里经存档写下的各条时间戳各不相同）。实时推送从同一条存档消息算出同一个 id，快照里的历史与之后
+ * 的推送重叠时按 id 合并；正文与元数据改写之后 id 不变。成组归并的条目在这一组第一条消息的 id 后面加序号；读回的一段里同一时间戳
+ * 有几条的见 {@link itemIdsOf}
  */
 function archivedItemId(message: Message): string {
-  const key = [
-    message.role,
-    message.kind ?? '',
-    String(message.metadata?.[WellKnownMetadataKeys.UserId] ?? ''),
-    message.content ?? '',
-  ].join('\u0000');
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    hash ^= key.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
+  return String(message.timestamp ?? 0);
+}
+
+/**
+ * 读回的一段里各条的条目 id：同一时间戳有几条的，除存储里最后一条外按它之后还有几条同一时间戳的加序号（`<时间戳>~<n>`），其余同
+ * {@link archivedItemId}。经存档写下的各条时间戳各不相同，存储里同一时间戳的几条是不经存档直接写进记忆的：读回的是存储里有的，
+ * 条目 id 照样各不相同。从新往旧数：历史从最新的读起，读的条数变了，读到的各条序号不变
+ */
+function itemIdsOf(stored: readonly Message[]): (message: Message) => string {
+  const after = new Map<number, number>();
+  const nth = new Map<Message, number>();
+  for (let i = stored.length - 1; i >= 0; i--) {
+    const message = stored[i] as Message;
+    const at = message.timestamp ?? 0;
+    const n = after.get(at) ?? 0;
+    after.set(at, n + 1);
+    if (n > 0) nth.set(message, n);
   }
-  return `${message.timestamp ?? 0}-${(hash >>> 0).toString(36)}`;
+  return message => {
+    const n = nth.get(message);
+    return n === undefined ? archivedItemId(message) : `${archivedItemId(message)}~${n}`;
+  };
 }
 
 type ReplyModel = NonNullable<Extract<SessionItem, { kind: 'agent-message' }>['model']>;
@@ -304,12 +300,16 @@ function recordedTurn(message: Message): Item<'turn'> | undefined {
  * 单独成条的存档消息：提问、通知（含压缩分隔线、指令的回复与平台事件合成的入站）、发出的附件（她发的是只有附件的她的消息，
  * 插件发的是带附件的通知，topic 同事件标记按来源取）。都带归进的回合 id（{@link turnOf}），与实时推送一样并进回合；进了一轮的
  * 提问与通知另带进入方式；随提问转发来的聊天记录另成 forwards（只带给界面的事实），文字里去掉它们的占位。她的回复
- * 与工具调用要成组归并，带回合记录的（只带记录的事件标记）、其余系统消息与组外的工具结果不显示，都回 undefined
+ * 与工具调用要成组归并，带回合记录的（只带记录的事件标记）、其余系统消息与组外的工具结果不显示，都回 undefined。itemId 缺省
+ * 按 {@link archivedItemId}
  */
-export function archivedItem(message: Message, { isOwner, signFile }: MergeContext): SessionItem | undefined {
+export function archivedItem(
+  message: Message,
+  { isOwner, signFile }: MergeContext,
+  itemId = archivedItemId(message),
+): SessionItem | undefined {
   const meta = message.metadata;
   if (meta?.[WellKnownMetadataKeys.TurnRecord] !== undefined) return undefined;
-  const itemId = archivedItemId(message);
   const turnId = turnOf(message);
   const at = message.timestamp ?? 0;
   const recorded = meta?.[WellKnownMetadataKeys.Text];
@@ -372,6 +372,9 @@ export function archivedItem(message: Message, { isOwner, signFile }: MergeConte
 
 /** 成组的消息：她的回复（不是发出的附件）与带 toolCallId 的工具结果 */
 const inGroup = (m: Message) => (m.role === 'assistant' && !sentRefs(m)) || (m.role === 'tool' && !!m.toolCallId);
+
+/** agent 为她这一轮写下的产出：这一步的工具调用组、回复（成组的消息）与回合记录（只带记录的事件标记） */
+export const producedBy = (m: Message) => inGroup(m) || m.metadata?.[WellKnownMetadataKeys.TurnRecord] !== undefined;
 
 /** cur 接着 prev 在同一组：都是成组的消息，且属于同一轮（旧数据没记回合的不分） */
 function sameGroup(prev: Message, cur: Message): boolean {
@@ -461,7 +464,7 @@ function recordedApproval(metadata: Record<string, unknown> | undefined) {
 }
 
 /**
- * 一组归并成条目。工具卡以 callId 为 id（与实时推送相同），旧存档没有 callId 时按这一组第一条消息的 id 加序号；
+ * 一组归并成条目。工具卡以 callId 为 id（与实时推送相同），旧存档没有 callId 时按这一组第一条消息的 id（base）加序号；
  * 参数不是对象的（旧存档里模型给出的 null、数组等）按空参数显示。带时间线的回复记着整轮：这一轮被并入的输入或先落库的
  * 附件把它隔成了几组时，前几组已出过的工具卡在 shownCalls 里，从最后一张出过的之后接着出。房间里以回复收尾的一组，
  * 最后一次工具调用之后的最后一条是回复，failures 里有这一轮的就标平台没收下；其余她说的话标未发出
@@ -471,9 +474,9 @@ function mergeGroup(
   context: MergeContext,
   failures: ReadonlyMap<string, TextRef>,
   shownCalls: ReadonlySet<string>,
+  base: string,
 ): SessionItem[] {
   const { ordered, lastAt, model, results, replied } = groupTimeline(group);
-  const base = archivedItemId(group[0] as Message);
   const turnId = group.map(turnOf).find(id => id !== undefined);
   const items: SessionItem[] = [];
   const id = () => `${base}/${items.length}`;
@@ -565,29 +568,39 @@ function replyFailures(raw: readonly Message[]): Map<string, TextRef> {
 
 /**
  * 一段存档消息（按 groupToolCalls 挪过的次序）归并成条目，顺序同它；记着回合记录的那条之后接这一轮的回合条目。一张工具卡只出
- * 一次（见 mergeGroup）。failures 见 replyFailures
+ * 一次（见 mergeGroup）。failures 见 replyFailures；idOf 给各条消息的条目 id，缺省按 {@link archivedItemId}。给了 stamps 时按条目的
+ * 先后填进各条目还原自的存档消息的时间戳：成组归并的取这一组第一条的（时间线在写下它时落定这一步），回合条目取记着回合记录的那条的
  */
 export function mergeArchive(
   raw: readonly Message[],
   context: MergeContext,
   failures: ReadonlyMap<string, TextRef>,
+  idOf: (message: Message) => string = archivedItemId,
+  stamps: number[] = [],
 ): SessionItem[] {
   const items: SessionItem[] = [];
+  const push = (item: SessionItem, from: Message) => {
+    items.push(item);
+    stamps.push(from.timestamp ?? 0);
+  };
   const shownCalls = new Set<string>();
   for (let i = 0; i < raw.length; ) {
     const message = raw[i] as Message;
     let end = i + 1;
     if (message.role === 'assistant' && inGroup(message)) {
       while (end < raw.length && sameGroup(raw[end - 1] as Message, raw[end] as Message)) end++;
-      for (const item of mergeGroup(raw.slice(i, end), context, failures, shownCalls)) {
+      for (const item of mergeGroup(raw.slice(i, end), context, failures, shownCalls, idOf(message))) {
         if (item.kind === 'tool-call') shownCalls.add(item.itemId);
-        items.push(item);
+        push(item, message);
       }
     } else {
-      const item = archivedItem(message, context);
-      if (item) items.push(item);
+      const item = archivedItem(message, context, idOf(message));
+      if (item) push(item, message);
     }
-    items.push(...raw.slice(i, end).flatMap(m => recordedTurn(m) ?? []));
+    for (const m of raw.slice(i, end)) {
+      const turn = recordedTurn(m);
+      if (turn) push(turn, m);
+    }
     i = end;
   }
   return items;
@@ -639,7 +652,8 @@ function wellFormed(message: Message): boolean {
 }
 
 /**
- * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并。
+ * 读一页历史：before 是上一页第一条存档消息的 id，缺省从最新的读起；读回的一段按 groupToolCalls 挪过次序之后取 limit 条归并，另交回
+ * 各条目还原自的存档消息的时间戳（见 {@link mergeArchive}）。
  * 页的开头落在一组回复与工具调用中间、一轮中间（与前一条记着同一个回合 id，如插进来的输入），或落在组外的工具结果上（读的这一段
  * 把它的组切开了，调用在更早的存档里）时往前扩，免得一组、一轮拆在两页：一轮最后那条回复的时间线带着这一轮全部的话与工具卡，
  * 拆开的话前半轮在两页各出一遍。skip 挑出不进历史的消息（在途回合落了库的那些），它们照样占位置，分页不受影响；字段不对的消息（{@link wellFormed}）
@@ -651,20 +665,15 @@ export async function readHistory(
   page: { before?: string; limit: number; skip: (message: Message) => boolean },
   context: MergeContext,
   logger: Pick<Logger, 'warn'>,
-): Promise<{ items: SessionItem[]; before?: string }> {
-  const read = (n: number) =>
-    memory.getFullHistory ? memory.getFullHistory(sessionId, n) : memory.getHistory(sessionId, n);
-  // 读回的条数按读法的口径数：getFullHistory 事件标记也占条数，兜底的 getHistory 只数对话消息（夹在其间的标记一并带回）
-  const counted = (stored: Message[]) =>
-    memory.getFullHistory ? stored.length : stored.filter(m => !CONTROL_KINDS.includes(m.kind ?? '')).length;
+): Promise<{ items: SessionItem[]; stamps: number[]; before?: string }> {
   for (let want = page.limit + 1; ; want *= 2) {
-    const stored = await read(want);
-    const exhausted = counted(stored) < want;
+    const { messages: stored, exhausted } = await readRecent(memory, sessionId, want);
+    const idOf = itemIdsOf(stored);
     const kept = stored.filter(wellFormed);
     const units = groupToolCalls(kept);
     const raw = units.flatMap(({ at }) => at.map(i => kept[i] as Message));
     const loose = new Set(units.flatMap(({ at, shape }) => (shape === 'loose' ? at.map(i => kept[i]) : [])));
-    const end = page.before === undefined ? raw.length : raw.findIndex(m => archivedItemId(m) === page.before);
+    const end = page.before === undefined ? raw.length : raw.findIndex(m => idOf(m) === page.before);
     if (end < 0) {
       if (exhausted) throw failure('not-found', t('historyCursorExpired', { before: String(page.before) }));
       continue;
@@ -680,11 +689,14 @@ export async function readHistory(
     const dropped = stored.length - raw.length;
     if (dropped > 0) logger.warn(`会话 ${sessionId} 的存档里读到 ${dropped} 条字段不对的消息，没进历史`);
     // 回复的投递失败记在回复之后，可能落在更新的一页：从这一页的开头往后全看
+    const stamps: number[] = [];
     const items = mergeArchive(
       raw.slice(start, end).filter(m => !page.skip(m)),
       context,
       replyFailures(raw.slice(start)),
+      idOf,
+      stamps,
     );
-    return start > 0 ? { items, before: archivedItemId(raw[start] as Message) } : { items };
+    return start > 0 ? { items, stamps, before: idOf(raw[start] as Message) } : { items, stamps };
   }
 }

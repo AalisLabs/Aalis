@@ -9,12 +9,12 @@ import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
-// processMessage 按消息对象只处理一次
+// processMessage 对同一条消息（同一个对象与它的展开拷贝）只处理一次
 //
 // 触发判定（判定模型要看附件描述）可能先于输入阶段（agent:input:before）启动识别，输入阶段再调时
 // 必须拿到同一次处理，否则同一条消息识别两遍——语音与视频没有描述缓存，延迟与算力翻倍。
@@ -26,20 +26,38 @@ import { deferred } from '../helpers/deferred.js';
 // 写回那一刻的消息只补不换，file-reader 换好的 aalis-file:// 引用与另一方的描述都保留。
 // ════════════════════════════════════════════════════════════
 
-const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+const warns: string[] = [];
+const logger = {
+  info: () => {},
+  debug: () => {},
+  warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
+} as unknown as Logger;
 
-/** visionGate：识别模型在它落定前不返回，用来把识别卡在途中 */
+/** visionGate：识别模型在它落定前不返回，用来把识别卡在途中。processed 记下发出的 media:processed */
 function makeSvc(visionGate?: Promise<void>) {
   const calls = { vision: 0, audio: 0 };
+  const processed: Array<{ sessionId: string; report: unknown }> = [];
   const cfg = {
-    vision: { recognizeOnArrival: true, delivery: 'describe', maxTokens: 300, think: false, prompt: '' },
+    recognitionTimeoutMs: 60_000,
+    vision: {
+      recognizeOnArrival: true,
+      delivery: 'describe',
+      maxTokens: 300,
+      think: false,
+      prompt: '',
+    },
     audio: { mode: 'enabled' },
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
     senderContext: { enabled: false, profileMaxChars: 0 },
   } as unknown as MediaConfigResolved;
-  const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg);
+  const events = {
+    emit: async (name: string, data: { sessionId: string; report: unknown }) => {
+      if (name === 'media:processed') processed.push(data);
+    },
+  };
+  const svc = new MediaServiceImpl({ ...emptyMediaCaps(logger), events: fixedRef(events as never) }, cfg);
   svc.registerProcessor({
     name: 'fake-vision',
     capabilities: ['vision'],
@@ -57,7 +75,7 @@ function makeSvc(visionGate?: Promise<void>) {
       return { text: '你好' };
     },
   } as MediaProcessor);
-  return { svc, calls };
+  return { svc, calls, processed };
 }
 
 const message = (attachments: IncomingMessage['attachments'], descs?: IncomingMessage['_attachmentDescriptions']) =>
@@ -69,7 +87,7 @@ const message = (attachments: IncomingMessage['attachments'], descs?: IncomingMe
     _attachmentDescriptions: descs,
   }) as IncomingMessage;
 
-describe('processMessage 按消息对象只处理一次', () => {
+describe('processMessage 对同一条消息只处理一次', () => {
   it('同一消息并发与先后调用共享一次处理：图片与语音各只识别一次，返回同一份报告', async () => {
     const { svc, calls } = makeSvc();
     const msg = message([
@@ -84,6 +102,56 @@ describe('processMessage 按消息对象只处理一次', () => {
     expect(later).toBe(first);
     expect(msg._attachmentDescriptions?.[0]).toContain('一只橘猫');
     expect(msg._attachmentDescriptions?.[1]).toBe('[音频] 你好');
+  });
+
+  it('处理完发一次 media:processed（谁先调、交没交给 agent 都一样），同一个对象再调不再发', async () => {
+    const gate = deferred();
+    const { svc, processed } = makeSvc(gate.promise);
+    const msg = message([{ kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/once-3.jpg' }]);
+
+    const pending = svc.processMessage(msg);
+    expect(processed, '处理完才发').toEqual([]);
+    gate.resolve();
+    const report = await pending;
+    await svc.processMessage(msg);
+    expect(processed).toEqual([{ sessionId: msg.sessionId, report }]);
+  });
+
+  it('处理被拒（附件的 data 不是字符串）：记一条告警，带到达序号与会话；同一个对象再调拿到同一次拒绝，不再记', async () => {
+    const { svc } = makeSvc();
+    warns.length = 0;
+    const msg = { ...message([{ kind: 'image', data: 42 as never }]), arrival: 9 };
+    for (let i = 0; i < 3; i++) await expect(svc.processMessage(msg)).rejects.toThrow(TypeError);
+    expect(warns).toEqual([expect.stringMatching(/^附件识别出错 #9（session=.+）: TypeError/)]);
+  });
+
+  it('展开拷贝（识别途中与落定之后做的）与原对象共用一次处理：拷贝再调不再识别，交回同一份报告，识别结果写到拷贝上；media:processed 只发一次', async () => {
+    const gate = deferred();
+    const { svc, calls, processed } = makeSvc(gate.promise);
+    const msg = message([{ kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/copy-1.jpg' }]);
+
+    const first = svc.processMessage(msg);
+    const during = { ...msg, content: '<改写过>' };
+    const second = svc.processMessage(during);
+    gate.resolve();
+    const report = await first;
+    expect(await second).toBe(report);
+    expect(during._attachmentDescriptions?.[0]).toContain('一只橘猫');
+    expect(msg._attachmentDescriptions?.[0]).toContain('一只橘猫');
+
+    const after = { ...msg };
+    expect(await svc.processMessage(after)).toBe(report);
+    expect(calls.vision).toBe(1);
+    expect(processed).toHaveLength(1);
+  });
+
+  it('展开拷贝拿到原对象那一次的拒绝，不再记告警', async () => {
+    const { svc } = makeSvc();
+    warns.length = 0;
+    const msg = message([{ kind: 'image', data: 42 as never }]);
+    await expect(svc.processMessage(msg)).rejects.toThrow(TypeError);
+    await expect(svc.processMessage({ ...msg })).rejects.toThrow(TypeError);
+    expect(warns).toHaveLength(1);
   });
 
   it('file-reader 先写好文件描述：图片照常识别，文件描述不被冲掉', async () => {

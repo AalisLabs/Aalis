@@ -1,22 +1,42 @@
 import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { media } from '@aalis/api-media';
-import { memory } from '@aalis/api-memory';
-import type { ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
+import { type MemoryService, memory, readRecent } from '@aalis/api-memory';
+import type { ArchiveIncomingResult, ArchiveNoticeOptions, MessageArchiveService } from '@aalis/api-message-archive';
 import { messageArchive, outboundAddress, speakerOf, unaddressedText } from '@aalis/api-message-archive';
 import { sessionManager } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl, parseUriRoot, storage } from '@aalis/api-storage';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  type ProviderEntry,
+  pluginsService,
+  provide,
+  services,
+} from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, type TextRef, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
-import type { ArchivedAttachment, IncomingMessage, Message, OutgoingMessage } from '@aalis/schema-message';
+import type {
+  ArchivedAttachment,
+  IncomingMessage,
+  Message,
+  MessageAttachment,
+  OutgoingMessage,
+} from '@aalis/schema-message';
 import {
+  AttachmentRefKind,
   buildIncomingContent,
   extractMentions,
+  formatAttachmentRef,
   getMessageName,
   getSenderLabel,
   outboundMarkerMessage,
   outboundMediaMessage,
+  parseAttachmentRefs,
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
@@ -42,15 +62,42 @@ function addressOf(value: string | undefined, roots: ReadonlySet<string>): strin
 }
 
 /**
- * 入站附件的清单：地址取附件的 data；data 不是地址（内联数据、本机路径、预处理换上的私有引用）时，取预处理时写在附件 ref 上的
- * 落盘地址（如媒体识别把上传的图片落盘后、文件读取把 data 换成文件引用前写的）。不从附件描述里取：描述里有群友起的文件名，
- * 媒体判据把这份清单当作系统记下的引用
+ * 一个入站附件的地址：取它的 data；data 不是地址（内联数据、本机路径、预处理换上的私有引用）时，取预处理时写在附件 ref 上的
+ * 落盘地址（如媒体识别把上传的图片落盘后、文件读取把 data 换成文件引用前写的）
+ */
+function attachmentAddress({ data, ref }: MessageAttachment, roots: ReadonlySet<string>): string | undefined {
+  return addressOf(data, roots) ?? addressOf(ref, roots);
+}
+
+/**
+ * 入站附件的清单，地址见 {@link attachmentAddress}。不从附件描述里取：描述里有群友起的文件名，媒体判据把这份清单当作系统记下的
+ * 引用
  */
 function attachmentList(incoming: IncomingMessage, roots: ReadonlySet<string>): ArchivedAttachment[] {
-  return (incoming.attachments ?? []).map(({ kind, name, data, ref: landed }) => {
-    const ref = addressOf(data, roots) ?? addressOf(landed, roots);
+  return (incoming.attachments ?? []).map(attachment => {
+    const { kind, name } = attachment;
+    const ref = attachmentAddress(attachment, roots);
     return { kind, ...(name ? { name } : {}), ...(ref ? { ref } : {}) };
   });
+}
+
+/**
+ * 附件描述位，描述还没写好（识别还没落定）的图先写成它的引用：读上文的一方看得到这里有张图、按需看找得到它，识别落定之后存档补成
+ * 带描述的样子。地址见 {@link attachmentAddress}；地址不明的，与正文里已有它的引用的（适配器按消息段写下的）不写
+ */
+function describedOrReferenced(
+  incoming: IncomingMessage,
+  roots: ReadonlySet<string>,
+): IncomingMessage['_attachmentDescriptions'] {
+  const descriptions = incoming._attachmentDescriptions;
+  const attachments = incoming.attachments ?? [];
+  const inContent = new Set(parseAttachmentRefs(incoming.content).map(r => r.ref));
+  const slots = attachments.map((attachment, i) => {
+    if (descriptions?.[i] || attachment.kind !== 'image') return descriptions?.[i];
+    const ref = attachmentAddress(attachment, roots);
+    return ref && !inContent.has(ref) ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref }) : undefined;
+  });
+  return slots.some(Boolean) ? slots : descriptions;
 }
 
 /** 给人看的那句记进 metadata：参数截到 200 字（同其余落盘方）；截完退成字符串的不记，读历史的一方照旧显示正文 */
@@ -58,6 +105,9 @@ function recordText(meta: Record<string, unknown>, text: TextRef | undefined): v
   const cut = text && truncateParams(text, 200);
   if (isTextRef(cut)) meta[WellKnownMetadataKeys.Text] = cut;
 }
+
+/** 入站进的那一轮：回合 id 与进入方式 */
+type ArchiveTurn = { turnId: string; entry: 'opened' | 'joined' };
 
 /** 她发的网址图片与视频补描述时等识图的上限：视频要抽帧加转写，放得更宽 */
 const DESCRIBE_TIMEOUT_MS = { image: 25_000, video: 30_000 } as const;
@@ -141,6 +191,7 @@ const uses = {
   lifecycle,
   config,
   provide,
+  services,
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -152,8 +203,9 @@ export default definePlugin({
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    // 本插件自己发起的后台写（送达之后记出站、补描述）记在这里：清理时等它们落定。开始关时监听与服务已撤、信号已断，识图停在
-    // 当前这一步，已经开始的写入写完；memory 是 required，它的提供者等本插件关完才开始关
+    // 本插件自己发起的后台写（送达之后记出站、补描述、入站识别落定之后补那一条）记在这里：清理时等它们落定。开始关时监听与服务已撤、
+    // 信号已断，识图停在当前这一步，已经开始的写入写完；入站的识别是媒体服务的，等它落定（图有上限，媒体服务停用时随之停下）再补；
+    // memory 是 required，它的提供者等本插件关完才开始关
     const running = new Set<Promise<unknown>>();
     const track = (work: Promise<unknown>): void => {
       running.add(work);
@@ -161,7 +213,7 @@ export default definePlugin({
     };
     caps.lifecycle.use.onDispose(async () => {
       while (running.size > 0) await Promise.all(running);
-    }, '等在途的出站记录与补描述');
+    }, '等在途的出站记录、补描述与入站补写');
     const archive = createArchiveService(caps, cfg.debugLogs, track);
     caps.provide.use(messageArchive, archive);
     // 适配器送达之后发的快照记进会话历史；不等它写完，免得阻塞同一事件的其它监听
@@ -184,17 +236,96 @@ export default definePlugin({
   },
 });
 
+/** 经存档记下的一条：时间戳由存档的时钟给 */
+type Stamped = Message & { timestamp: number };
+
+/**
+ * 各宿主上存档的时钟（宿主实例 → 会话 id → 这个会话上一条记下的时间戳），按宿主身份记：插件重载不丢；新 App 各起一份。弱引用不延长
+ * 宿主寿命。同一会话里经存档写进会话历史的各条按它往后错开，时间戳各不相同（回滚按时间戳删，补正文按时间戳认）；连写把它排到此刻
+ * 之后时，重载之后马上写的照样排在后面。各会话各一个：契约只要同一会话里各不相同，一个会话存着的时间戳不推别的会话。每次启动从 0
+ * 起，记忆里已存的各条由下限挡住（见 createArchiveService 的 floors）。删了会话不归零：删除之前一到就记下、之后才补的话按时间戳改，
+ * 新一代的时间戳都在它之后，改不到新一代的哪一条
+ */
+const hosts = new WeakMap<object, Map<string, number>>();
+
 function createArchiveService(
-  { memory, media, storage, sessionManager, authority, events, logger, lifecycle }: Caps,
+  { memory, media, storage, sessionManager, authority, events, logger, lifecycle, services }: Caps,
   debugLogs: boolean,
   /** 记下本插件自己发起的后台写，清理时等它们落定 */
   track: (work: Promise<unknown>) => void,
 ): MessageArchiveService {
-  // 经 memory 的业务句柄调用：一次激活内胜者也可能换人（偏好变更、更高优先级的提供者登场），
-  // 句柄每次调用都打到当时选中的那一家。
+  // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
+  const host = services.use.get(pluginsService);
+  const clocks = (host && hosts.get(host)) ?? new Map<string, number>();
+  if (host) hosts.set(host, clocks);
+  /** 这个会话下一条记下的时间戳：想要的（缺省为此刻）晚于这个会话上一条就照用，否则取上一条加 1 毫秒 */
+  const stamp = (sessionId: string, wanted = Date.now()): number => {
+    const at = Math.max(wanted, (clocks.get(sessionId) ?? 0) + 1);
+    clocks.set(sessionId, at);
+    return at;
+  };
+
+  /**
+   * 时钟的下限，按会话与记忆的提供者（会话 id → 提供者 id → 那一次读）：这个会话在那一家里存着的最后一条的时间戳。时钟每次启动从
+   * 0 起，重启之前墙钟偏快、重启之后被校回时，此刻比已存的还早，不挡的话新写的会与已有的同一毫秒。这次激活里头一次往某一家写某个
+   * 会话之前读一次（换了一家的另读），只抬这个会话的时钟；读失败的不记，下一次写再读
+   */
+  const floors = new Map<string, Map<string, Promise<void>>>();
+  function floorIn(provider: ProviderEntry<MemoryService>, sessionId: string): Promise<void> {
+    const known = floors.get(sessionId) ?? new Map<string, Promise<void>>();
+    floors.set(sessionId, known);
+    const read = known.get(provider.id);
+    if (read) return read;
+    const floor = readRecent(provider.use, sessionId, 1).then(({ messages }) => {
+      for (const { timestamp } of messages) {
+        if (Number.isFinite(timestamp))
+          clocks.set(sessionId, Math.max(clocks.get(sessionId) ?? 0, timestamp as number));
+      }
+    });
+    known.set(provider.id, floor);
+    floor.catch(() => known.delete(provider.id));
+    return floor;
+  }
+
+  /** 各会话排着的最后一件（写入连同它的 message-archive:written 派发）的落定：同一会话的下一件接在它后面 */
+  const writing = new Map<string, Promise<unknown>>();
+  /** 排进这个会话：前一件落定（成败都算）之后才做，交回这一件 */
+  function queued<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    const done = (writing.get(sessionId) ?? Promise.resolve()).then(work);
+    const settled = done.catch(() => {});
+    writing.set(sessionId, settled);
+    void settled.then(() => {
+      if (writing.get(sessionId) === settled) writing.delete(sessionId);
+    });
+    return done;
+  }
+  /**
+   * 写一条进会话历史、发 message-archive:written，交回记下的那一条（写失败时以原因拒绝）。同一会话里按调用的先后一条接一条写，
+   * 前一条写失败不拦后一条。要写的内容在调用时取走，轮到这一条时才取时间戳（wanted 是想要的，见 stamp），时间戳的先后就是调用的
+   * 先后；at 给了时照用它、不取时间戳（补记在一到就记下的那一条的位置，见 complete）。定下限与写入固定当时选中的同一家记忆（一次
+   * 激活内胜者也可能换人：偏好变更、更高优先级的提供者登场），选不到时经业务句柄照常抛错
+   */
+  function write(
+    sessionId: string,
+    message: Message,
+    { wanted, at }: { wanted?: number; at?: number } = {},
+  ): Promise<Stamped> {
+    const entry = { ...message };
+    return queued(sessionId, async () => {
+      const provider = memory.list().find(each => each.selected);
+      if (provider) await floorIn(provider, sessionId);
+      const stored = { ...entry, timestamp: at ?? stamp(sessionId, wanted) };
+      await (provider?.use ?? memory.use).saveMessage(sessionId, stored);
+      await events.use.emit('message-archive:written', { sessionId, message: stored });
+      return stored;
+    });
+  }
+  // 会话删了：下限随会话忘掉，之后再写这个会话的重新读；时钟不归零（见 hosts）
+  events.use.on('session:deleted', sessionId => void floors.delete(sessionId));
+
   async function saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void> {
-    await memory.use.saveMessage(sessionId, message);
-    void announce(sessionId, message);
+    const stored = await write(sessionId, message, { wanted: message.timestamp });
+    void announce(sessionId, stored);
     if (debugLogs && options?.debugLabel) {
       logger.use.debug(options.debugLabel);
     }
@@ -211,16 +342,16 @@ function createArchiveService(
   }
 
   /**
-   * 她发的网址图片与视频记完之后补描述：识图拿到描述就把这一条正文里的附件引用换成带描述的（只改这个会话里最近一条含它的），
-   * 改到了发 memory:messages-rewritten。记忆后端不支持改写或媒体服务不在时不补；识图超时或失败记一条 warn，这一条保持不带描述
+   * 她发的网址图片与视频记完之后补描述：识图拿到描述就按时间戳把这一条的正文换成带描述的，改到了发 memory:messages-rewritten。
+   * 记忆后端不支持按时间戳改或媒体服务不在时不补；识图超时或失败记一条 warn，这一条保持不带描述
    */
   async function describeLater(
     sessionId: string,
-    record: Message,
+    record: Stamped,
     { kind, url }: NonNullable<OutboundRecord['pending']>,
   ) {
     const mem = memory.use;
-    if (!mem.updateMessageContent || !media.present) return;
+    if (!mem.replaceMessageAt || !media.present) return;
     const service = media.use;
     // 补描述是本插件自己发起的：识别接本插件这次激活的信号，停用、停机时随之停下；时限同样交给识别
     const desc = (
@@ -229,14 +360,171 @@ function createArchiveService(
       )
     ).trim();
     if (!desc) return;
-    const before = outboundMediaMessage(kind, url, { source: 'agent' }).content;
     const { content } = outboundMediaMessage(kind, url, { desc, source: 'agent' });
-    if ((await mem.updateMessageContent(sessionId, before, content, 1)) === 0) return;
+    if ((await mem.replaceMessageAt(sessionId, record.timestamp, content, record.metadata ?? {})) === 0) return;
     await events.use.emit('memory:messages-rewritten', { sessionId, messages: [{ ...record, content }] });
   }
 
-  /** 上次出站记录用掉的时间戳：同一毫秒里的几次出站往后错开，同一会话里的出站记录时间戳各不相同 */
-  let lastOutboundAt = 0;
+  /**
+   * 这条入站附件的识别落定（识别完或失败）：调媒体服务的 processMessage，识别结果写回入参。processMessage 对同一条消息（同一个对象与它的
+   * 展开拷贝）只处理一次：一到就记下时开始的、判定与输入阶段等过的在这里命中（在途则等它），没开始的（没一到就记过的）从这里开始；
+   * 对结构化克隆、JSON 拷贝调用会再识别一遍。
+   * 没有附件或媒体服务不在时没有识别。识别完时归档调试日志开着的记一行；识别出错照这时的样子记（告警由媒体服务记）
+   */
+  function recognition(incoming: IncomingMessage): Promise<void> | undefined {
+    if (!incoming.attachments?.length || !media.present) return undefined;
+    return media.use.processMessage(incoming).then(
+      report => {
+        if (debugLogs && report.total > 0) {
+          logger.use.debug(`附件识别完成: ${report.successCount}/${report.total} 个成功 | ${incoming.content}`);
+        }
+      },
+      () => undefined,
+    );
+  }
+
+  /**
+   * 入站消息此刻在会话历史里的样子（不含时间戳）与它的归档正文；给了 turn 的记回合，arrived 为真的（一到就记下、还没判完的那一条）
+   * 记 Arrived
+   */
+  function entryOf(
+    incoming: IncomingMessage,
+    { turn, arrived = false }: { turn?: ArchiveTurn; arrived?: boolean } = {},
+  ): { working: IncomingMessage; message: Message; content: string } {
+    const roots = new Set(storage.present ? storage.use.listRoots().map(root => root.name) : []);
+    const working: IncomingMessage = {
+      ...incoming,
+      attachments: incoming.attachments ? incoming.attachments.map(a => ({ ...a })) : incoming.attachments,
+      _attachmentDescriptions: describedOrReferenced(incoming, roots),
+    };
+
+    const speaker = speakerOf(working, {
+      sessionManager: sessionManager.present ? sessionManager.use : undefined,
+      authority: authority.present ? authority.use : undefined,
+    });
+    const content = buildIncomingContent(working, speaker);
+
+    // 把会话身份信息存入 metadata，供向量检索/上下文渲染等场景使用
+    const meta: Record<string, unknown> = {};
+    if (working.userId) meta[WellKnownMetadataKeys.UserId] = working.userId;
+    if (working.nickname) meta[WellKnownMetadataKeys.Nickname] = working.nickname;
+    if (working.platform) meta[WellKnownMetadataKeys.Platform] = working.platform;
+    if (working.groupId) meta[WellKnownMetadataKeys.GroupId] = working.groupId;
+    if (working.groupName) meta[WellKnownMetadataKeys.GroupName] = working.groupName;
+    if (working.sessionType) meta[WellKnownMetadataKeys.SessionType] = working.sessionType;
+    // 平台侧消息 ID（如 OneBot message_id），用于"引用回复"反查归档原文
+    if (working.messageId) meta[WellKnownMetadataKeys.MessageId] = working.messageId;
+    // 发言人写的话、附件清单与转发：归档正文拼进了发送者前缀、转发的展开、引用与附件描述（给模型看），读历史给人看的一方取
+    // 这三样；转发只记 id 与事实，展开已在归档正文里
+    if (working.content !== content) {
+      meta[WellKnownMetadataKeys.SpokenContent] = working.content;
+    }
+    if (working.forwards?.length) {
+      meta[WellKnownMetadataKeys.Forwards] = working.forwards.map(({ id, facts }) => (facts ? { id, facts } : { id }));
+    }
+    // 加了发送者前缀时记下用的标签：把归档正文重排给模型或界面看的一方按它去掉这一层
+    const label = speaker && getSenderLabel(speaker.nickname, speaker.userId);
+    if (label) meta[WellKnownMetadataKeys.SenderLabel] = label;
+    const attachments = attachmentList(working, roots);
+    if (attachments.length > 0) meta[WellKnownMetadataKeys.Attachments] = attachments;
+    // 触发与来源溯源：用于区分真实用户消息 vs proactive 代发任务/调度等系统注入，也方便事后审计"agent 在 X 群做过什么"
+    if (working.triggerType) meta[WellKnownMetadataKeys.TriggerType] = working.triggerType;
+    if (working.source) meta[WellKnownMetadataKeys.Source] = working.source;
+    // 一到就记下、还没判完的：读历史的一方据此认出截断点之后可能还在判定、排着或要插进一轮的话
+    if (arrived) meta[WellKnownMetadataKeys.Arrived] = true;
+    // 进了哪一轮、怎么进的：会话服务据此把它归回回合，连对话回滚据此只删这一轮的
+    if (turn) {
+      meta[WellKnownMetadataKeys.TurnId] = turn.turnId;
+      meta[WellKnownMetadataKeys.TurnEntry] = turn.entry;
+    }
+    // 平台事件合成的入站给人看的那句：读历史的一方据此把它画成通知
+    recordText(meta, working.text);
+    // 被 @ 的人只从发言人自己写的话里取：引用、附件描述与转发里别人 @ 的不算
+    const mentions = extractMentions(working.content);
+    if (mentions.length > 0) meta[WellKnownMetadataKeys.Mentions] = mentions;
+
+    // proactive 代发任务（如 workflow agent 节点）：作为 notice 角色 + kind='cross-session-delegation' 落盘，
+    // 与 plugin-agent 的 buildMessages 保持一致，避免目标会话下次回看历史时
+    // 把派发任务误读为「曾经有用户说过这个」。
+    //
+    // 宿主通知同样落成 notice，kind='host-notice'。只归档宿主正文：注入方包好的不可信段
+    // （hostNotice.untrusted）不写进消息也不写进 metadata——归档的 notice 出口转成 system，
+    // 之后这个房间每一轮都看得到它，不可信段只能在当轮出现。子类、id、给界面的事实与给人看的文字另记，读历史的一方据此画通知
+    if (working.hostNotice) {
+      const { kind, id, facts, text } = working.hostNotice;
+      meta[WellKnownMetadataKeys.HostNoticeKind] = kind;
+      if (id) meta[WellKnownMetadataKeys.HostNoticeId] = id;
+      if (facts) meta[WellKnownMetadataKeys.HostNoticeFacts] = facts;
+      recordText(meta, text);
+    }
+    const directive = working.hostNotice
+      ? WellKnownKinds.HostNotice
+      : working.triggerType === 'proactive'
+        ? WellKnownKinds.CrossSessionDelegation
+        : undefined;
+
+    // 平台事件转成的入站（如戳一戳）仍是 user 消息，子类（noticeType）记成 kind，读历史的一方据此给出通知的种类
+    const message: Message = {
+      role: directive ? 'notice' : 'user',
+      kind: directive ?? working.noticeType,
+      content,
+      name: directive ? undefined : getMessageName(working.userId),
+      metadata: Object.keys(meta).length > 0 ? meta : undefined,
+    };
+
+    return { working, message, content };
+  }
+
+  /** 通知监听者：这条入站在会话历史里的记录定下来了（archivedMessage 是写下的那一条），与 agent 是否回复无关 */
+  function announceIncoming(incoming: IncomingMessage, archivedMessage: Message): void {
+    events.use
+      .emit('inbound:message:archived', { sessionId: incoming.sessionId, incoming, archivedMessage })
+      .catch(err => logger.use.debug(`inbound:message:archived 事件分发失败: ${err}`));
+  }
+
+  /** 交给 archiveIncoming 的这条在会话历史里的样子：一到就记下的（带 recordedAt）不加回合，不再带 Arrived（交到这里的都已判完） */
+  const finalEntryOf = (incoming: IncomingMessage, turn?: ArchiveTurn) =>
+    entryOf(incoming, incoming.recordedAt !== undefined ? {} : { turn });
+
+  /**
+   * 记成这时的样子，不发 inbound:message:archived。没一到就记过的记一条新的（给了 turn 的记回合）；一到就记下的按那个时间戳补成现在
+   * 的样子，那一条已不在（随消息历史清掉了、会话删了，或记忆换了一家）时在它到的位置另记：这个会话的时钟已过了这个时间戳（删了会话也
+   * 不归零），删掉它之后没有别的条目用它，不会撞上
+   */
+  async function record(
+    incoming: IncomingMessage,
+    turn?: ArchiveTurn,
+  ): Promise<{ working: IncomingMessage; message: Stamped; content: string }> {
+    const { recordedAt } = incoming;
+    const { working, message: entry, content } = finalEntryOf(incoming, turn);
+    const { sessionId } = working;
+    let message: Stamped;
+    if (recordedAt === undefined) message = await write(sessionId, entry);
+    else {
+      const replaced = (await memory.use.replaceMessageAt?.(sessionId, recordedAt, content, entry.metadata ?? {})) ?? 0;
+      message = replaced > 0 ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
+    }
+    if (debugLogs && working.attachments?.length) {
+      logger.use.debug(
+        `附件消息已写入记忆: session=${sessionId}, attachments=${working.attachments.length} | ${content}`,
+      );
+    }
+    return { working, message, content };
+  }
+
+  /**
+   * 识别落定之后把记下的那一条（recorded）按它的时间戳补成现在的样子，发 inbound:message:archived。与记下时一样的不改；那一条已不在
+   * （记下之后清了消息历史、删了会话）时不补、不发：不把清掉的话记回去
+   */
+  async function complete(incoming: IncomingMessage, recorded: Stamped, turn?: ArchiveTurn): Promise<void> {
+    const { working, message: entry, content } = finalEntryOf(incoming, turn);
+    const { sessionId } = working;
+    const metadata = entry.metadata ?? {};
+    if (content !== recorded.content || JSON.stringify(metadata) !== JSON.stringify(recorded.metadata ?? {})) {
+      if (((await memory.use.replaceMessageAt?.(sessionId, recorded.timestamp, content, metadata)) ?? 0) === 0) return;
+    }
+    announceIncoming(working, { ...entry, timestamp: recorded.timestamp });
+  }
 
   return {
     saveMessage,
@@ -244,23 +532,21 @@ function createArchiveService(
     async recordOutbound(msg: OutgoingMessage): Promise<void> {
       // 要记的内容在第一次等待之前取走（契约：调用之后对消息的改写不算）
       const { sessionId } = msg;
-      const at = Math.max(Date.now(), lastOutboundAt + 1);
-      const records = outboundRecords(msg).map(({ message, pending }, i) => ({
-        message: { ...message, timestamp: at + i },
+      // 各条同时排进这个会话的写入，夹不进别的写入
+      const records = outboundRecords(msg).map(({ message, pending }) => ({
         pending,
+        announced: write(sessionId, message).then(async stored => {
+          await announce(sessionId, stored);
+          return stored;
+        }),
       }));
-      lastOutboundAt = Math.max(lastOutboundAt, at + records.length - 1);
-      const announced: Promise<void>[] = [];
-      for (const { message } of records) {
-        await memory.use.saveMessage(sessionId, message);
-        announced.push(announce(sessionId, message));
-      }
+      await Promise.all(records.map(({ announced }) => announced));
       // 补描述等这一条的落库通知派发完再开始：改写通知赶在它前面到的话，收录它的一方（memory-vector）删不到还没收录的旧条目
-      records.forEach(({ message, pending }, i) => {
+      records.forEach(({ pending, announced }) => {
         if (!pending) return;
         track(
-          announced[i]
-            .then(() => describeLater(sessionId, message, pending))
+          announced
+            .then(stored => describeLater(sessionId, stored, pending))
             .catch(err => {
               // 停用、停机时中止不是补不上：不告警
               if (!lifecycle.use.signal.aborted)
@@ -270,128 +556,37 @@ function createArchiveService(
       });
     },
 
-    async archiveIncoming(incoming: IncomingMessage, turn?: { turnId: string; entry: 'opened' | 'joined' }) {
+    async recordArrival(incoming: IncomingMessage): Promise<void> {
+      if (incoming.triggerType === 'idle') return;
+      // 补不了的不一到就记（见契约），照旧在交给 archiveIncoming 时记
+      if (memory.use.replaceMessageAt) {
+        const { working, message } = entryOf(incoming, { arrived: true });
+        incoming.recordedAt = (await write(working.sessionId, message)).timestamp;
+      }
+      // 附件一到就开始识别，在记下之后（识别读的前文截到这一条之前）。判定、交给 agent 与归档对同一条消息（同一个对象或它的展开
+      // 拷贝）等它时命中这一次，出错由媒体服务记一条告警
+      if (incoming.attachments?.length && media.present) void media.use.processMessage(incoming).catch(() => {});
+    },
+
+    async archiveIncoming(incoming: IncomingMessage, turn?: ArchiveTurn): Promise<ArchiveIncomingResult | undefined> {
       // 空闲开话题的提示是写给模型的话，不是谁的发言，也不是要留档的事件：不落档、不发 inbound:message:archived
       if (incoming.triggerType === 'idle') return undefined;
-
-      // 调用 plugin-media 一站式处理（识别 attachments 并写回 _attachmentDescriptions）
-      // 仅在还没预处理过（_attachmentDescriptions 未预设）时才调用，避免重复识别。
-      // 对传入的消息对象调用（识别结果随之写回入参）：processMessage 按消息对象只处理一次，
-      // 触发判定已启动的识别在这里命中（在途则等它），对拷贝调用会再识别一遍
-      if (incoming.attachments && incoming.attachments.length > 0 && !incoming._attachmentDescriptions) {
-        const mediaSvc = media.present ? media.use : undefined;
-        if (mediaSvc) {
-          const report = await mediaSvc.processMessage(incoming);
-          if (debugLogs && report.total > 0) {
-            logger.use.debug(`附件识别完成: ${report.successCount}/${report.total} 个成功 | ${incoming.content}`);
-          }
-        }
-      }
-
-      const working: IncomingMessage = {
-        ...incoming,
-        attachments: incoming.attachments ? incoming.attachments.map(a => ({ ...a })) : incoming.attachments,
-        _attachmentDescriptions: incoming._attachmentDescriptions
-          ? [...incoming._attachmentDescriptions]
-          : incoming._attachmentDescriptions,
-      };
-
-      const speaker = speakerOf(working, {
-        sessionManager: sessionManager.present ? sessionManager.use : undefined,
-        authority: authority.present ? authority.use : undefined,
-      });
-      const content = buildIncomingContent(working, speaker);
-
-      // 把会话身份信息存入 metadata，供向量检索/上下文渲染等场景使用
-      const meta: Record<string, unknown> = {};
-      if (working.userId) meta[WellKnownMetadataKeys.UserId] = working.userId;
-      if (working.nickname) meta[WellKnownMetadataKeys.Nickname] = working.nickname;
-      if (working.platform) meta[WellKnownMetadataKeys.Platform] = working.platform;
-      if (working.groupId) meta[WellKnownMetadataKeys.GroupId] = working.groupId;
-      if (working.groupName) meta[WellKnownMetadataKeys.GroupName] = working.groupName;
-      if (working.sessionType) meta[WellKnownMetadataKeys.SessionType] = working.sessionType;
-      // 平台侧消息 ID（如 OneBot message_id），用于"引用回复"反查归档原文
-      if (working.messageId) meta[WellKnownMetadataKeys.MessageId] = working.messageId;
-      // 发言人写的话、附件清单与转发：归档正文拼进了发送者前缀、转发的展开、引用与附件描述（给模型看），读历史给人看的一方取
-      // 这三样；转发只记 id 与事实，展开已在归档正文里
-      if (working.content !== content) meta[WellKnownMetadataKeys.SpokenContent] = working.content;
-      if (working.forwards?.length) {
-        meta[WellKnownMetadataKeys.Forwards] = working.forwards.map(({ id, facts }) =>
-          facts ? { id, facts } : { id },
+      const recognized = recognition(incoming);
+      // 不等识别：先记成这时的样子，识别落定之后按同一个时间戳补上描述，那时才发 inbound:message:archived。记忆后端不能按时间戳改时
+      // 补不了，等识别落定再记
+      const patchable = !!memory.use.replaceMessageAt;
+      if (recognized && !patchable) await recognized;
+      const { working, message, content } = await record(incoming, turn);
+      if (recognized && patchable) {
+        track(
+          recognized
+            .then(() => complete(incoming, message, turn))
+            .catch(err =>
+              logger.use.warn(`[message-archive] 识别落定之后没能补上那一条（session=${working.sessionId}）:`, err),
+            ),
         );
-      }
-      // 加了发送者前缀时记下用的标签：把归档正文重排给模型或界面看的一方按它去掉这一层
-      const label = speaker && getSenderLabel(speaker.nickname, speaker.userId);
-      if (label) meta[WellKnownMetadataKeys.SenderLabel] = label;
-      const roots = new Set(storage.present ? storage.use.listRoots().map(root => root.name) : []);
-      const attachments = attachmentList(working, roots);
-      if (attachments.length > 0) meta[WellKnownMetadataKeys.Attachments] = attachments;
-      // 触发与来源溯源：用于区分真实用户消息 vs proactive 代发任务/调度等系统注入，也方便事后审计"agent 在 X 群做过什么"
-      if (working.triggerType) meta[WellKnownMetadataKeys.TriggerType] = working.triggerType;
-      if (working.source) meta[WellKnownMetadataKeys.Source] = working.source;
-      // 进了哪一轮、怎么进的：会话服务据此把它归回回合，连对话回滚据此只删这一轮的
-      if (turn) {
-        meta[WellKnownMetadataKeys.TurnId] = turn.turnId;
-        meta[WellKnownMetadataKeys.TurnEntry] = turn.entry;
-      }
-      // 平台事件合成的入站给人看的那句：读历史的一方据此把它画成通知
-      recordText(meta, working.text);
-      // 被 @ 的人只从发言人自己写的话里取：引用、附件描述与转发里别人 @ 的不算
-      const mentions = extractMentions(working.content);
-      if (mentions.length > 0) meta[WellKnownMetadataKeys.Mentions] = mentions;
-
-      // proactive 代发任务（如 workflow agent 节点）：作为 notice 角色 + kind='cross-session-delegation' 落盘，
-      // 与 plugin-agent 的 buildMessages 保持一致，避免目标会话下次回看历史时
-      // 把派发任务误读为「曾经有用户说过这个」。
-      //
-      // 宿主通知同样落成 notice，kind='host-notice'。只归档宿主正文：注入方包好的不可信段
-      // （hostNotice.untrusted）不写进消息也不写进 metadata——归档的 notice 出口转成 system，
-      // 之后这个房间每一轮都看得到它，不可信段只能在当轮出现。子类、id、给界面的事实与给人看的文字另记，读历史的一方据此画通知
-      if (working.hostNotice) {
-        const { kind, id, facts, text } = working.hostNotice;
-        meta[WellKnownMetadataKeys.HostNoticeKind] = kind;
-        if (id) meta[WellKnownMetadataKeys.HostNoticeId] = id;
-        if (facts) meta[WellKnownMetadataKeys.HostNoticeFacts] = facts;
-        recordText(meta, text);
-      }
-      const directive = working.hostNotice
-        ? WellKnownKinds.HostNotice
-        : working.triggerType === 'proactive'
-          ? WellKnownKinds.CrossSessionDelegation
-          : undefined;
-
-      // 平台事件转成的入站（如戳一戳）仍是 user 消息，子类（noticeType）记成 kind，读历史的一方据此给出通知的种类
-      const message: Message = {
-        role: directive ? 'notice' : 'user',
-        kind: directive ?? working.noticeType,
-        content,
-        name: directive ? undefined : getMessageName(working.userId),
-        timestamp: Date.now(),
-        metadata: Object.keys(meta).length > 0 ? meta : undefined,
-      };
-
-      await memory.use.saveMessage(working.sessionId, message);
-
-      if (debugLogs && working.attachments?.length) {
-        logger.use.debug(
-          `附件消息已写入记忆: session=${working.sessionId}, attachments=${working.attachments.length} | ${content}`,
-        );
-      }
-
-      // 通知监听者：入站消息已落库（用于触发用户档案事实提取等后台任务）
-      // 与 agent 是否回复无关，落了档的入站都会发出
-      events.use
-        .emit('inbound:message:archived', {
-          sessionId: working.sessionId,
-          incoming: working,
-          archivedMessage: message,
-        })
-        .catch(err => logger.use.debug(`inbound:message:archived 事件分发失败: ${err}`));
-
-      return {
-        message,
-        content,
-      };
+      } else announceIncoming(working, message);
+      return { message, content };
     },
 
     async archiveNotice(opts: ArchiveNoticeOptions): Promise<Message | null> {
@@ -408,15 +603,16 @@ function createArchiveService(
       if (opts.data) Object.assign(metadata, opts.data);
       recordText(metadata, opts.text);
 
-      const message: Message = {
-        role: 'notice',
-        kind: opts.noticeType,
-        content: text,
-        timestamp: opts.timestamp ?? Date.now(),
-        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
-      };
-
-      await memory.use.saveMessage(opts.sessionId, message);
+      const message = await write(
+        opts.sessionId,
+        {
+          role: 'notice',
+          kind: opts.noticeType,
+          content: text,
+          metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+        },
+        { wanted: opts.timestamp },
+      );
 
       if (debugLogs) {
         logger.use.debug(

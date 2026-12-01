@@ -36,12 +36,6 @@ export const configSchema = defineConfig({
     label: t('muteTimeSecondsLabel'),
     default: 60,
   },
-  mediaWaitMs: {
-    type: 'number',
-    label: t('mediaWaitMsLabel'),
-    default: 8000,
-    description: t('mediaWaitMsDescription'),
-  },
   endpoint: { type: 'string', label: t('endpointLabel'), default: 'http://127.0.0.1:17878', onInvalid: 'error' },
   sidecarDir: {
     type: 'string',
@@ -99,7 +93,6 @@ export function normalizeConfig(cfg: ParsedConfig): LayaConfig {
     triggerNames: splitNames(cfg.triggerNames),
     muteKeywords: splitNames(cfg.muteKeywords),
     muteTimeSeconds: cfg.muteTimeSeconds > 0 ? Math.floor(cfg.muteTimeSeconds) : configSchema.muteTimeSeconds.default,
-    mediaWaitMs: cfg.mediaWaitMs >= 0 ? cfg.mediaWaitMs : configSchema.mediaWaitMs.default,
     timeoutMs: cfg.timeoutMs > 0 ? cfg.timeoutMs : configSchema.timeoutMs.default,
     historyRows:
       Number.isInteger(cfg.historyRows) && cfg.historyRows > 0 ? cfg.historyRows : configSchema.historyRows.default,

@@ -10,6 +10,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
+import { media } from '../../packages/api-media/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
@@ -22,6 +23,8 @@ import { App, definePlugin, type Logger, provide, services } from '../../package
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
+import { buildInputMiddleware } from '../../packages/plugin-media/src/input-middleware.js';
+import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
@@ -44,6 +47,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { recordRoom } from '../fixtures/rooms.js';
+import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
 import { client } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
@@ -65,6 +69,7 @@ function provideHome(app: App): void {
   provideHostPaths(app, home);
 }
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -86,7 +91,8 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
 
 /**
  * 会话服务连同会话管理、消息归档与内存记忆。checkpoint、待办、agent 与 authority 是替身：
- * 记下调用，按用例给结果。slowHistory 为真时读历史要等 releaseHistory 放行。
+ * 记下调用，按用例给结果。slowHistory 为真时读历史（多于一条的）要等 releaseHistory 放行：存档头一次写某个会话之前只读它最后
+ * 一条给时钟定下限，不卡它。
  */
 async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
   const app = new App({ logLevel: 'error', logger: silent });
@@ -111,6 +117,8 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
   host.provide.use(storage, { ...files, listRoots: () => [...files.listRoots(), dataRoot] });
 
   const rewinds: Array<[string, string, string]> = [];
+  /** 连对话回滚时检查点交出的删掉的各条：用例按需填 */
+  const removedMessages: Message[] = [];
   host.provide.use(checkpoint, {
     async rollback(sessionId: string, turnId: string) {
       rewinds.push(['code', sessionId, turnId]);
@@ -125,7 +133,8 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
         deleted: ['workspace:/b.txt'],
         errors: [],
         alsoChangedBy: [{ uri: 'workspace:/b.txt', turnIds: ['other'] }],
-        deletedMessages: 3,
+        deletedMessages: removedMessages.length,
+        removedMessages,
         chatDeleted: true,
       };
     },
@@ -149,7 +158,7 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
     const read = mem.getFullHistory?.bind(mem);
     if (!read) throw new Error('内存记忆应有 getFullHistory');
     mem.getFullHistory = async (sessionId, limit) => {
-      await gate.promise;
+      if (limit !== 1) await gate.promise;
       return read(sessionId, limit);
     };
   }
@@ -306,6 +315,7 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
     archive,
     plans,
     rewinds,
+    removedMessages,
     openTurn,
     releaseHistory: () => gate.resolve(),
     server: () => host.sessionProtocol.use,
@@ -320,6 +330,8 @@ function shape(item: SessionItem): Record<string, unknown> {
 
 describe('订阅与快照', () => {
   it('快照：已结束回合的历史加在途回合已产出的条目；之后的推送接上，不重不漏', async () => {
+    // 时钟停在同一毫秒：存档把这期间的各条往后错开，上一轮的回复比在途回合开始的时刻晚，在途的条目仍排在它之后
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now());
     const { server, sm, openTurn } = await setup();
     const s = await sm.createSession({ name: 'S' });
 
@@ -348,15 +360,15 @@ describe('订阅与快照', () => {
     const sub = await c.subscribe(s.id);
     expect(sub.snapshot.epoch).toEqual(expect.any(String));
     expect(sub.snapshot.session.id).toBe(s.id);
-    // 在途回合落了库的提问与工具调用组不进历史，由在途条目给出，回合条目在最前
+    // 在途回合落了库的提问与工具调用组不进历史，由在途条目给出；还没写下回合记录，回合条目在这一轮的最下面
     expect(sub.snapshot.items.map(shape)).toEqual([
       expect.objectContaining({ kind: 'user-message', text: '第一问' }),
       { kind: 'agent-message', text: '第一答', attachments: [] },
-      { kind: 'turn' },
       expect.objectContaining({ kind: 'user-message', text: '第二问', entry: 'opened' }),
       { kind: 'reasoning', text: '想一想' },
       { kind: 'agent-message', text: '我来查', attachments: [] },
       { kind: 'tool-call', name: 'exec', args: { command: 'ls' }, status: 'running', output: 'a.txt\n' },
+      { kind: 'turn' },
     ]);
 
     await t.toolOutput('call-1', 'b.txt\n');
@@ -378,7 +390,6 @@ describe('订阅与快照', () => {
     const items = c.timeline(s.id, sub);
     expect(new Set(items.map(i => i.itemId)).size, 'itemId 不重复').toBe(items.length);
     expect(items.slice(2).map(shape)).toEqual([
-      expect.objectContaining({ kind: 'turn', outcome: 'replied' }),
       expect.objectContaining({ kind: 'user-message', text: '第二问' }),
       { kind: 'reasoning', text: '想一想' },
       { kind: 'agent-message', text: '我来查', attachments: [] },
@@ -392,12 +403,13 @@ describe('订阅与快照', () => {
         durationMs: expect.any(Number),
       },
       { kind: 'agent-message', text: '查好了', attachments: [], model: { provider: 'p', model: 'm' } },
+      expect.objectContaining({ kind: 'turn', outcome: 'replied' }),
     ]);
     expect(items.find(i => i.kind === 'tool-call')?.itemId, 'tool-call 的 itemId 就是 callId').toBe('call-1');
     expect(items.slice(2).every(i => i.turnId === t.turnId)).toBe(true);
   });
 
-  it('读历史期间发生的事：订阅回应之前不推这个会话的条目；之后补上，与历史重叠的按 itemId 合并', async () => {
+  it('读历史期间发生的事：订阅回应之前不推这个会话的条目；之后补上，与历史重叠的按 itemId 合并，按读的期间她那一步落没落库排', async () => {
     const { server, sm, openTurn, archive, releaseHistory } = await setup({ slowHistory: true });
     const s = await sm.createSession({ name: 'S' });
     const c = client(server());
@@ -414,7 +426,11 @@ describe('订阅与快照', () => {
     await new Promise(resolve => setTimeout(resolve, 5));
     await archive.archiveIncoming({ content: '插话', sessionId: s.id, platform: 'webui', userId: 'console' });
     await running.replyCheck();
+    // agent 先写下回复再发出
+    await running.save({ role: 'assistant', content: '一半，另一半' });
     await running.reply('一半，另一半');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await archive.archiveIncoming({ content: '又一句', sessionId: s.id, platform: 'webui', userId: 'console' });
     await running.finish('replied');
     const t = openTurn(s.id, { content: '提问' });
     await t.ask();
@@ -429,15 +445,17 @@ describe('订阅与快照', () => {
     // 快照里在跑那轮的正文取在订阅那一刻，读历史期间的增量随后接上，不重复
     const items = c.timeline(s.id, sub);
     expect(new Set(items.map(i => i.itemId)).size, 'itemId 不重复').toBe(items.length);
-    // 在跑那轮已产出的条目按时间并进历史，排在之后落库的插话之前；后开的那一轮在订阅那一刻之后才开始：它的提问不进这份快照的
-    // 历史，随它的回合条目推出
+    // 插话落库时在跑那轮的回复还没落库、又一句落库时已落库：插话排在回复之前、又一句排在它之后，与收尾之后的历史同序。两轮都没写
+    // 回合记录（这里不经 agent），回合条目排在这一轮的最下面，在跑时落库的又一句也在它之前。后开的那一轮在订阅那一刻之后才开始：
+    // 它的提问不进这份快照的历史，随推送出现
     expect(items.map(i => [i.kind, 'text' in i ? i.text : i.turnId])).toEqual([
-      ['turn', running.turnId],
-      ['agent-message', '一半，另一半'],
       ['user-message', '插话'],
-      ['turn', t.turnId],
+      ['agent-message', '一半，另一半'],
+      ['user-message', '又一句'],
+      ['turn', running.turnId],
       ['user-message', '提问'],
       ['agent-message', '回答'],
+      ['turn', t.turnId],
     ]);
   });
 
@@ -584,6 +602,101 @@ describe('订阅与快照', () => {
 });
 
 describe('条目', () => {
+  it('存档里的消息被改写（一到就记下的那一条补完）：按同一个 itemId 重推，订着的客户端原地换掉；推送标明只换已有的，客户端没有的不放', async () => {
+    const { server, host, archive } = await setup();
+    await recordRoom(host.events.use, ROOM, '群');
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    const said: IncomingMessage = { content: '<到的时候>', sessionId: ROOM, platform: 'onebot', userId: '424242' };
+    await archive.recordArrival(said);
+    const [arrived] = c.timeline(ROOM, sub);
+    await archive.archiveIncoming({ ...said, content: '<补完>' });
+    expect(c.timeline(ROOM, sub).map(i => [i.itemId, 'text' in i ? i.text : i.kind])).toEqual([
+      [arrived?.itemId, '<补完>'],
+    ]);
+    // 客户端没有的那一条（更早、没翻出的历史里的）：推送标明只换已有的
+    await host.events.use.emit('memory:messages-rewritten', {
+      sessionId: ROOM,
+      messages: [{ role: 'user', content: '<更早的>', timestamp: 1, metadata: { platform: 'onebot', userId: '1' } }],
+    });
+    const pushed = c.frames.at(-1);
+    expect(pushed).toMatchObject({ method: 'item/completed', params: { item: { itemId: '1' }, replace: true } });
+    expect(c.timeline(ROOM, sub)).toHaveLength(1);
+  });
+
+  it('没一到就记的那一条在附件识别落定之后补上落盘的地址：按同一个 itemId 重推，订着的客户端原地换掉', async () => {
+    const { server, sm, host, archive } = await setup();
+    const landed = 'data:/images/s/media/cat.png';
+    const recognized = deferred<void>();
+    // 媒体服务的替身：识别落定时把内联交来的图落了盘（地址写在附件的 ref 上），描述带上它
+    host.provide.use(media, {
+      async processMessage(message: IncomingMessage) {
+        await recognized.promise;
+        message.attachments = message.attachments?.map(a => ({ ...a, ref: landed }));
+        message._attachmentDescriptions = [`[图片: 一只橘猫 | ref:${landed}]`];
+        return { total: 1, successCount: 1, items: [{ kind: 'image', description: '一只橘猫' }] };
+      },
+    } as never);
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    const sub = await c.subscribe(s.id);
+    await archive.archiveIncoming({
+      content: '看看这个',
+      sessionId: s.id,
+      platform: 'webui',
+      userId: 'console',
+      attachments: [{ kind: 'image', name: 'cat.png', data: 'data:image/png;base64,AAAA' }],
+    });
+    const [asked] = c.timeline(s.id, sub);
+    expect(asked).toMatchObject({ kind: 'user-message', attachments: [{ kind: 'image', name: 'cat.png' }] });
+    expect((asked as { attachments: Array<{ src?: string }> }).attachments[0].src).toBeUndefined();
+
+    recognized.resolve();
+    await vi.waitFor(() =>
+      expect(c.timeline(s.id, sub).map(shape)).toEqual([
+        {
+          kind: 'user-message',
+          text: '看看这个',
+          attachments: [{ kind: 'image', name: 'cat.png', src: landed }],
+          speaker: { platform: 'webui', userId: 'console', owner: true },
+        },
+      ]),
+    );
+    expect(c.timeline(s.id, sub).map(item => item.itemId)).toEqual([asked?.itemId]);
+  });
+
+  it('清消息历史时还在判定里的一句补记在它到的位置（早于已推出的条目）：订着的连接收到 session/resync，重取的历史按到的先后', async () => {
+    const { server, host, archive } = await setup();
+    await recordRoom(host.events.use, ROOM, '群');
+    const c = client(server());
+    await c.init();
+    await c.subscribe(ROOM);
+    const said = (content: string): IncomingMessage => ({
+      content,
+      sessionId: ROOM,
+      platform: 'onebot',
+      userId: '424242',
+    });
+    const first = said('<甲>');
+    await archive.recordArrival(first);
+    const data: HookContextMap['memory:clear'] = { scope: 'session', sessionId: ROOM, results: [] };
+    await host.hooks.use.run('memory:clear', data, async () => {
+      await host.memory.use.clearSession(ROOM);
+      data.results.push({ source: 'memory', type: 'context', success: true, message: '' });
+    });
+    const later = said('<乙>');
+    await archive.recordArrival(later);
+    await archive.archiveIncoming(later);
+    const resynced = () => c.notifications('session/resync').length;
+    const before = resynced();
+    await archive.archiveIncoming(first);
+    expect(resynced()).toBe(before + 1);
+    const { items } = await c.call('session/history', { sessionId: ROOM });
+    expect(items.map(i => ('text' in i ? i.text : i.kind))).toEqual(['<甲>', '<乙>']);
+  });
+
   it('turn：开始时推出，带这一轮的来源（真人消息开的没有），结束带结局；被下游拦下、没有结局的一轮按 silent 收尾', async () => {
     const { server, host, openTurn } = await setup();
     await recordRoom(host.events.use, ROOM, '群');
@@ -1035,10 +1148,10 @@ describe('条目', () => {
     expect(
       items.map(i => i.kind),
       '卡片排在生成它之前说的话后面',
-    ).toEqual(['turn', 'agent-message', 'tool-call', 'tool-call']);
+    ).toEqual(['agent-message', 'tool-call', 'tool-call', 'turn']);
   });
 
-  it('房间里达到工具调用上限：生成了、没执行的调用之前说的话就是回复，不标「未发出」', async () => {
+  it('房间里达到工具调用上限：生成了、没执行的调用之前说的话就是回复，不标「未发出」；达到上限的通知排在这一步的话与调用之后', async () => {
     const { server, host, openTurn } = await setup();
     await recordRoom(host.events.use, ROOM, '群');
     host.events.use.on('outbound:message', msg => {
@@ -1054,8 +1167,10 @@ describe('条目', () => {
     await t.replyCheck();
     await t.reply('先说到这');
     await t.finish('replied');
-    const said = c.timeline(ROOM, sub).filter(i => i.kind === 'agent-message');
+    const items = c.timeline(ROOM, sub);
+    const said = items.filter(i => i.kind === 'agent-message');
     expect(said.map(i => [i.text, i.undelivered])).toEqual([['先说到这', undefined]]);
+    expect(items.map(i => i.kind)).toEqual(['agent-message', 'tool-call', 'notice', 'turn']);
   });
 
   it('工具结果带 error 的记为失败；达到工具调用上限的一轮收尾时给一条可以继续的 notice', async () => {
@@ -1582,8 +1697,8 @@ describe('条目', () => {
     await turn.think('想一下');
     await turn.inside(() => step('b', 'error', '识别失败'));
     const inTurn = c.timeline(s.id, sub).filter(i => i.turnId === turn.turnId);
-    expect(inTurn.map(i => i.kind)).toEqual(['turn', 'notice', 'reasoning']);
-    expect(inTurn[1]).toMatchObject({ topic: 'media', text: '识别失败', step: 'ended' });
+    expect(inTurn.map(i => i.kind)).toEqual(['notice', 'reasoning', 'turn']);
+    expect(inTurn[0]).toMatchObject({ topic: 'media', text: '识别失败', step: 'ended' });
     await turn.finish('silent');
     // 这一轮被停下时还在做的一步：照旧显示在做，做完时才收尾
     const stopped = openTurn(s.id);
@@ -1761,7 +1876,7 @@ describe('输入与回合', () => {
     expect(inputsOf((await c.call('session/history', { sessionId: ROOM })).items)).toEqual(expected);
   });
 
-  it('经网关真被触发判定吞掉的一条（这一轮在跑时群里别人没点名她的话）：规则版的影子归档不带回合 id，实时与刷新后都在这一轮之外', async () => {
+  it('经网关真被触发判定吞掉的一条（这一轮在跑时群里别人没点名她的话）：群里的话一到就记、不带回合 id，开轮的与被吞的实时与刷新后都在这一轮之外、按到的先后', async () => {
     const entered = deferred();
     const release = deferred();
     const { app, c } = await startAgent([callProbe, { content: '完成' }], async () => {
@@ -1784,14 +1899,14 @@ describe('输入与回合', () => {
     const turnId = c.timeline(ROOM, sub).find(i => i.kind === 'turn')?.turnId;
     expect(turnId).toEqual(expect.any(String));
     const expected = [
-      [expect.stringContaining('<点名>'), turnId, 'opened'],
+      [expect.stringContaining('<点名>'), undefined, undefined],
       ['<没点名>', undefined, undefined],
     ];
     expect(inputsOf(c.timeline(ROOM, sub))).toEqual(expected);
     expect(inputsOf((await c.call('session/history', { sessionId: ROOM })).items)).toEqual(expected);
   });
 
-  it('经网关真被流控吞掉的一条（冷却中、这一轮在跑时群里过了频率闸的话）：流控的影子归档不带回合 id，实时与刷新后都在这一轮之外', async () => {
+  it('经网关真被流控吞掉的一条（冷却中、这一轮在跑时群里过了频率闸的话）：群里的话一到就记、不带回合 id，开轮的与被吞的实时与刷新后都在这一轮之外、按到的先后', async () => {
     const entered = deferred();
     const release = deferred();
     const { app, c } = await startAgent([{ content: '<回一句>' }, callProbe, { content: '完成' }], async () => {
@@ -1813,11 +1928,11 @@ describe('输入与回合', () => {
     release.resolve();
     await opened;
 
-    const [first, second] = c.timeline(ROOM, sub).flatMap(i => (i.kind === 'turn' ? [i.turnId] : []));
+    const [, second] = c.timeline(ROOM, sub).flatMap(i => (i.kind === 'turn' ? [i.turnId] : []));
     expect(second).toEqual(expect.any(String));
     const expected = [
-      ['<先说一句>', first, 'opened'],
-      [expect.stringContaining('<点名>'), second, 'opened'],
+      ['<先说一句>', undefined, undefined],
+      [expect.stringContaining('<点名>'), undefined, undefined],
       ['<冷却中>', undefined, undefined],
     ];
     expect(inputsOf(c.timeline(ROOM, sub))).toEqual(expected);
@@ -1859,8 +1974,6 @@ describe('输入与回合', () => {
   it('房间里回合在跑时重连：她这一轮还没有输出时别人说的话夹在它的条目中间，快照与这一轮收尾之后的历史同序', async () => {
     const { server, host, archive, openTurn } = await setup();
     await recordRoom(host.events.use, ROOM, '群');
-    // 时间线按时间排，前后两条错开一毫秒以上
-    const later = () => new Promise(resolve => setTimeout(resolve, 5));
     const t = openTurn(ROOM, { content: '<开轮>' });
     await t.ask();
     await later();
@@ -1887,6 +2000,406 @@ describe('输入与回合', () => {
     const settled = visible((await fresh.subscribe(ROOM)).snapshot.items);
     expect(settled).toEqual(['<开轮>', '<之后别人的话>', 'tool-call']);
     expect(visible(snapshot.items)).toEqual(settled);
+  });
+
+  /** 房间里的一轮与看它的几种办法：实时（一直开着的连接）与此刻新订阅取的快照，条目按 visible 列出 */
+  async function watchRoom(visible: (items: SessionItem[]) => string[]) {
+    const started = await setup();
+    await recordRoom(started.host.events.use, ROOM, '群');
+    const c = client(started.server());
+    await c.init();
+    const sub = await c.subscribe(ROOM);
+    return {
+      ...started,
+      live: () => visible(c.timeline(ROOM, sub)),
+      fresh: async () => {
+        const other = client(started.server());
+        await other.init();
+        return visible((await other.subscribe(ROOM)).snapshot.items);
+      },
+      /** 群里有人说了一句：记进存档，不带回合 */
+      said: (content: string, userId: string) =>
+        started.archive.archiveIncoming({ content, sessionId: ROOM, platform: 'onebot', userId }),
+    };
+  }
+  /** 时间线按时间排：前后两条错开一毫秒以上 */
+  const later = () => new Promise(resolve => setTimeout(resolve, 5));
+
+  it('房间里她这一步的输出还没落库时别人说的话排在这一步之前，回合条目在这一轮的最下面、写下回合记录时落定：实时、这一轮在跑时取的快照、收尾之后的历史三处同序', async () => {
+    const { openTurn, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i =>
+        i.kind === 'user-message' || i.kind === 'agent-message' || i.kind === 'reasoning'
+          ? [i.text]
+          : i.kind === 'tool-call'
+            ? [i.itemId]
+            : i.kind === 'turn'
+              ? [`turn:${i.outcome ?? ''}`]
+              : [],
+      ),
+    );
+    await said('<甲>', '30001');
+    await later();
+    const t = openTurn(ROOM, { content: '<甲>', userId: '30001' });
+    await t.think('想');
+    await later();
+    await t.text('我先查一下');
+    await later();
+    // 思考与正文还在流
+    await said('<乙>', '30002');
+    expect(live()).toEqual(['<甲>', '<乙>', '想', '我先查一下', 'turn:']);
+    expect(await fresh()).toEqual(live());
+    await t.toolStart('call-1', 'probe');
+    await later();
+    // 工具在跑：这一步（思考、正文与调用）等它返回才落库
+    await said('<丙>', '30003');
+    expect(live()).toEqual(['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', 'turn:']);
+    expect(await fresh()).toEqual(live());
+    await t.toolEnd('call-1', 'probe', 'ok');
+    await t.save({
+      role: 'assistant',
+      content: '我先查一下',
+      reasoningContent: '想',
+      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
+    });
+    await t.save({ role: 'tool', content: 'ok', toolCallId: 'm1', metadata: { callId: 'call-1' } });
+    await later();
+    // 这一步落库了：之后说的话接在它后面
+    await said('<丁>', '30004');
+    await later();
+    expect(live()).toEqual(['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', '<丁>', 'turn:']);
+    expect(await fresh()).toEqual(live());
+    await t.text('查好了');
+    await later();
+    // 回复还在流
+    await said('<戊>', '30005');
+    expect(live()).toEqual(['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', '<丁>', '<戊>', '查好了', 'turn:']);
+    expect(await fresh()).toEqual(live());
+    // agent 的收尾：定稿校验、结束流、落库回复，再经出站的中间件发出
+    await t.replyCheck();
+    await t.streamDone();
+    await t.save({ role: 'assistant', content: '查好了', metadata: { turnRecord: { outcome: 'replied' } } });
+    await later();
+    // 回复连同回合记录已落库、还没发出
+    await said('<己>', '30006');
+    await later();
+    expect(live()).toEqual([
+      '<甲>',
+      '<乙>',
+      '<丙>',
+      '想',
+      '我先查一下',
+      'call-1',
+      '<丁>',
+      '<戊>',
+      '查好了',
+      'turn:',
+      '<己>',
+    ]);
+    expect(await fresh()).toEqual(live());
+    await t.reply('查好了');
+    await later();
+    // 回复发出之后，这一轮收尾之前
+    await said('<庚>', '30007');
+    const settled = ['<甲>', '<乙>', '<丙>', '想', '我先查一下', 'call-1', '<丁>', '<戊>', '查好了'];
+    expect(live()).toEqual([...settled, 'turn:', '<己>', '<庚>']);
+    expect(await fresh()).toEqual(live());
+    await t.finish('replied');
+    expect(live()).toEqual([...settled, 'turn:replied', '<己>', '<庚>']);
+    expect(await fresh()).toEqual(live());
+  });
+
+  /** 存储写正文含 marker 的那一条时卡住，等 release 放行 */
+  function holdSave(app: App, marker: string) {
+    const gate = deferred();
+    const mem = app.bind({ services }).services.use.get(memory);
+    if (!mem) throw new Error('应有记忆服务');
+    const save = mem.saveMessage.bind(mem);
+    mem.saveMessage = async (sessionId, message) => {
+      if (String(message.content).includes(marker)) await gate.promise;
+      return save(sessionId, message);
+    };
+    return { release: () => gate.resolve() };
+  }
+  const userTextsAndCalls = (items: SessionItem[]) =>
+    items.flatMap(i => (i.kind === 'user-message' ? [i.text] : i.kind === 'tool-call' ? [i.itemId] : []));
+  const toolGroup = (t: ReturnType<Awaited<ReturnType<typeof setup>>['openTurn']>) =>
+    t
+      .save({
+        role: 'assistant',
+        content: null,
+        toolCalls: [{ id: 'm1', type: 'function', function: { name: 'probe', arguments: '{}' } }],
+      })
+      .then(() => t.save({ role: 'tool', content: 'ok', toolCallId: 'm1', metadata: { callId: 'call-1' } }));
+
+  it('群里一句话的时间戳取在她这一步写库之前、存储写得慢：她这一步等存档真写下才落定，实时、在跑时的快照与收尾之后的历史同序', async () => {
+    const { app, openTurn, live, fresh, said } = await watchRoom(userTextsAndCalls);
+    const slow = holdSave(app, '<慢>');
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.toolStart('call-1', 'probe');
+    const saying = said('<慢>', '30002');
+    await later();
+    await t.toolEnd('call-1', 'probe', 'ok');
+    // agent 写这一组：时间戳取在慢的那一条之后
+    const group = toolGroup(t);
+    await later();
+    slow.release();
+    await saying;
+    await group;
+    expect(live()).toEqual(['<慢>', 'call-1']);
+    expect(await fresh()).toEqual(live());
+    await t.finish('silent');
+    expect(live()).toEqual(['<慢>', 'call-1']);
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('她这一步的工具都返回了、agent 还没写这一组时别人说的话：仍排在这一步之前，三处同序', async () => {
+    const { openTurn, live, fresh, said } = await watchRoom(userTextsAndCalls);
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.toolStart('call-1', 'probe');
+    await t.toolEnd('call-1', 'probe', 'ok');
+    await later();
+    await said('<返回之后>', '30002');
+    await later();
+    await toolGroup(t);
+    expect(live()).toEqual(['<返回之后>', 'call-1']);
+    expect(await fresh()).toEqual(live());
+    await t.finish('silent');
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('上一轮的回复送达得慢、下一轮先送达收尾：这时打开的快照与实时、之后的历史同序', async () => {
+    const { openTurn, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i => (i.kind === 'user-message' || i.kind === 'agent-message' ? [i.text] : [])),
+    );
+    const answer = async (t: ReturnType<typeof openTurn>, text: string, delivery: Promise<OutboundDeliveryResult>) => {
+      await t.text(text);
+      await t.replyCheck();
+      await t.streamDone();
+      await t.save({ role: 'assistant', content: text, metadata: { turnRecord: { outcome: 'replied' } } });
+      await t.reply(text, { delivery });
+      await t.finish('replied');
+    };
+    const slowDelivery = deferred<OutboundDeliveryResult>();
+    await said('<一问>', '30001');
+    await later();
+    await answer(openTurn(ROOM, { content: '<一问>', userId: '30001' }), '<一回>', slowDelivery.promise);
+    await later();
+    await said('<二问>', '30002');
+    await later();
+    await answer(openTurn(ROOM, { content: '<二问>', userId: '30002' }), '<二回>', Promise.resolve({ ok: true }));
+    await later();
+    const order = ['<一问>', '<一回>', '<二问>', '<二回>'];
+    expect(live()).toEqual(order);
+    expect(await fresh()).toEqual(order);
+    slowDelivery.resolve({ ok: true });
+    await later();
+    expect(await fresh()).toEqual(order);
+  });
+
+  it('没有流式输出的回复（只报不答的宿主通知那一轮）在写下时出现：写下与发出之间别人说的话排在它之后，三处同序', async () => {
+    const { openTurn, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i => (i.kind === 'user-message' || i.kind === 'agent-message' ? [i.text] : [])),
+    );
+    const t = openTurn(ROOM, { content: '<通知>', source: 'host' });
+    await t.streamDone();
+    await t.save({ role: 'assistant', content: '<转述>', metadata: { turnRecord: { outcome: 'replied' } } });
+    await later();
+    await said('<写下之后>', '30001');
+    await t.reply('<转述>');
+    expect(live()).toEqual(['<转述>', '<写下之后>']);
+    expect(await fresh()).toEqual(live());
+    await t.finish('replied');
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('不是她回复的外发（指令的回复）在派发与送达之间别人说了话：送达记进存档时才出现，实时与刷新之后同序', async () => {
+    const { host, archive, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i => (i.kind === 'user-message' || i.kind === 'notice' ? [String(i.text)] : [])),
+    );
+    const out: OutgoingMessage = { sessionId: ROOM, platform: 'onebot', content: '<指令的回复>', source: 'command' };
+    await host.events.use.emit('outbound:message', out);
+    await later();
+    await said('<别人的话>', '30001');
+    await later();
+    await archive.recordOutbound(out);
+    expect(live()).toEqual(['<别人的话>', '<指令的回复>']);
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('她这一步还没落库时出现的别的条目（这次调用发出的图、宿主提示与指令的回复、会话里的一步）同样排在这一步之前：实时与这一轮在跑时取的快照同序，收尾之后的历史里落了库的几条同序', async () => {
+    const { host, archive, openTurn, live, fresh } = await watchRoom(items =>
+      items.flatMap(i =>
+        i.kind === 'tool-call'
+          ? [i.itemId]
+          : i.kind === 'agent-message' && i.text === ''
+            ? ['<图>']
+            : i.kind === 'user-message' || i.kind === 'agent-message' || i.kind === 'notice'
+              ? [String(i.text)]
+              : [],
+      ),
+    );
+    /** 发出即推给界面，送达之后记进存档 */
+    const send = async (out: OutgoingMessage) => {
+      await host.events.use.emit('outbound:message', out);
+      await archive.recordOutbound(out);
+    };
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.text('我发张图');
+    await t.toolStart('call-1', 'send_image');
+    await later();
+    const base = { sessionId: ROOM, platform: 'onebot', turnId: t.turnId };
+    await t.inside(() =>
+      send({
+        ...base,
+        content: '',
+        source: 'agent',
+        callId: 'call-1',
+        attachments: [{ kind: 'image', data: 'https://example.invalid/cat.png' }],
+      }),
+    );
+    await later();
+    await t.inside(() => send({ ...base, content: '<宿主提示>', source: 'system' }));
+    await later();
+    await send({ sessionId: ROOM, platform: 'onebot', content: '<指令的回复>', source: 'command' });
+    await later();
+    const step = (status: 'start' | 'done', text: string) =>
+      host.events.use.emit('session:step', { sessionId: ROOM, stepId: 'see', kind: 'media', status, text });
+    await step('start', '正在识图');
+    await later();
+    await archive.archiveIncoming({ content: '<别人的话>', sessionId: ROOM, platform: 'onebot', userId: '30001' });
+    const during = ['<图>', '<宿主提示>', '<指令的回复>', '正在识图', '<别人的话>', '我发张图', 'call-1'];
+    expect(live()).toEqual(during);
+    expect(await fresh()).toEqual(during);
+
+    await step('done', '识图完成');
+    await t.toolEnd('call-1', 'send_image', '{"ok":true}');
+    await t.save({
+      role: 'assistant',
+      content: '我发张图',
+      toolCalls: [{ id: 'm1', type: 'function', function: { name: 'send_image', arguments: '{}' } }],
+    });
+    await t.save({ role: 'tool', content: '{"ok":true}', toolCallId: 'm1', metadata: { callId: 'call-1' } });
+    await t.finish('silent');
+    // 会话里的一步做完了不留
+    expect(await fresh()).toEqual(live().filter(text => text !== '识图完成'));
+  });
+
+  it('一步里并行的几次调用：先返回一次之后、另一次还在跑或已被停下还没返回时，别人说的话仍排在这一步之前；存档写下这一组之后的接在它后面', async () => {
+    const { host, openTurn, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i => (i.kind === 'user-message' ? [i.text] : i.kind === 'tool-call' ? [i.itemId] : [])),
+    );
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.toolStart('call-a', 'probe');
+    await t.toolStart('call-b', 'probe');
+    await later();
+    await t.toolEnd('call-b', 'probe', 'b');
+    await said('<乙>', '30002');
+    await later();
+    expect(live()).toEqual(['<乙>', 'call-a', 'call-b']);
+    // 这一轮被停下：a 的结果过了 agent:tool:after（卡片落成 aborted），还没返回
+    const stop = new AbortController();
+    stop.abort();
+    await t.inside(() =>
+      host.hooks.use.run('agent:tool:after', {
+        name: 'probe',
+        result: 'a',
+        toolCallContext: {
+          sessionId: ROOM,
+          actor: { platform: 'webui', userId: 'console' },
+          turnId: t.turnId,
+          callId: 'call-a',
+          signal: stop.signal,
+        },
+        metadata: {},
+      }),
+    );
+    await said('<丙>', '30003');
+    await later();
+    expect(live()).toEqual(['<乙>', '<丙>', 'call-a', 'call-b']);
+    expect(await fresh()).toEqual(live());
+    await t.toolEnd('call-a', 'probe', 'a');
+    await t.save({
+      role: 'assistant',
+      content: null,
+      toolCalls: ['a', 'b'].map(x => ({
+        id: `m${x}`,
+        type: 'function' as const,
+        function: { name: 'probe', arguments: '{}' },
+      })),
+    });
+    for (const x of ['a', 'b'])
+      await t.save({ role: 'tool', content: x, toolCallId: `m${x}`, metadata: { callId: `call-${x}` } });
+    await later();
+    await said('<丁>', '30004');
+    expect(live()).toEqual(['<乙>', '<丙>', 'call-a', 'call-b', '<丁>']);
+    expect(await fresh()).toEqual(live());
+  });
+
+  it('没写进聊天记录的话在存档写下这一轮的回合记录时落定：出错收尾的一轮，之前别人说的话排在它前面，之后送达的出错通知排在它后面；实时与快照同序', async () => {
+    const { host, archive, openTurn, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i =>
+        i.kind === 'user-message' || i.kind === 'agent-message' || i.kind === 'notice' ? [String(i.text)] : [],
+      ),
+    );
+    const t = openTurn(ROOM, { content: '<开轮>' });
+    await t.text('说到一半');
+    await later();
+    await said('<乙>', '30002');
+    await later();
+    // agent 出错收尾：结束流，发出出错的通知（这一轮的系统消息），写下回合记录；通知送达之后记进存档
+    await t.streamDone();
+    const failed: OutgoingMessage = {
+      sessionId: ROOM,
+      platform: 'onebot',
+      content: '<出错了>',
+      source: 'system',
+      turnId: t.turnId,
+    };
+    await t.inside(() => host.events.use.emit('outbound:message', failed));
+    expect(live()).toEqual(['<乙>', '说到一半']);
+    await t.save({
+      role: 'system',
+      kind: WellKnownKinds.EventMarker,
+      content: '',
+      metadata: { turnRecord: { outcome: 'error' } },
+    });
+    await later();
+    await said('<丙>', '30003');
+    await archive.recordOutbound(failed);
+    expect(live()).toEqual(['<乙>', '说到一半', '<丙>', '<出错了>']);
+    expect(await fresh()).toEqual(live());
+    await t.finish('error');
+    expect(live()).toEqual(['<乙>', '说到一半', '<丙>', '<出错了>']);
+    expect(await fresh()).toEqual(['<乙>', '<丙>', '<出错了>']);
+  });
+
+  it.each([
+    'aborted',
+    'error',
+    'silent',
+  ] as const)('群里一轮没有任何输出就收尾（%s）、这期间别人说了一句：回合条目在实时、在跑时的快照与收尾之后的历史里同一个位置', async outcome => {
+    const { openTurn, live, fresh, said } = await watchRoom(items =>
+      items.flatMap(i => (i.kind === 'user-message' ? [i.text] : i.kind === 'turn' ? [`turn:${i.outcome ?? ''}`] : [])),
+    );
+    await said('<甲>', '30001');
+    await later();
+    const t = openTurn(ROOM, { content: '<甲>', userId: '30001' });
+    await later();
+    await said('<乙>', '30002');
+    await later();
+    const during = await fresh();
+    expect(during).toEqual(live());
+    // agent 收尾：写下回合记录（没有落库的回复，另落一条只带记录的事件标记），再发 agent:turn:after
+    await t.save({
+      role: 'system',
+      kind: WellKnownKinds.EventMarker,
+      content: '',
+      metadata: { turnRecord: { outcome } },
+    });
+    await t.finish(outcome);
+    expect(live()).toEqual(['<甲>', '<乙>', `turn:${outcome}`]);
+    expect(await fresh()).toEqual(live());
+    expect(during).toEqual(['<甲>', '<乙>', 'turn:']);
   });
 
   it('房间里被停下的一轮说过的话写「没有发出：这一轮已停止」', async () => {
@@ -1945,6 +2458,62 @@ describe('输入与回合', () => {
 });
 
 describe('历史', () => {
+  it('存档消息的条目 id 只取时间戳：一到就记下的那一条补写之后，指向它的翻页游标照样有效、条目 id 不变', async () => {
+    const { server, archive, host } = await setup();
+    await recordRoom(host.events.use, ROOM, '群');
+    const c = client(server());
+    await c.init();
+    const said = (content: string): IncomingMessage => ({
+      content,
+      sessionId: ROOM,
+      platform: 'onebot',
+      userId: '424242',
+    });
+    const first = said('<甲>');
+    await archive.recordArrival(first);
+    const later = said('<乙>');
+    await archive.recordArrival(later);
+    const page = await c.call('session/history', { sessionId: ROOM, limit: 1 });
+    expect(page.items.map(i => ('text' in i ? i.text : i.kind))).toEqual(['<乙>']);
+    await archive.archiveIncoming({ ...later, content: '<乙改>' });
+    const earlier = await c.call('session/history', { sessionId: ROOM, limit: 1, before: page.before });
+    expect(earlier.items.map(i => ('text' in i ? i.text : i.kind))).toEqual(['<甲>']);
+    const again = await c.call('session/history', { sessionId: ROOM, limit: 1 });
+    expect(again.items.map(i => [i.itemId, 'text' in i ? i.text : i.kind])).toEqual([[page.items[0].itemId, '<乙改>']]);
+  });
+
+  it('同一时间戳有几条（不经存档直接写进记忆的）：条目 id 按存储里的先后加序号，各种页长翻页都一样', async () => {
+    const { server, sm, host } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const asked = (content: string, timestamp: number): Message => ({
+      role: 'user',
+      content,
+      timestamp,
+      metadata: { platform: 'webui', userId: 'console' },
+    });
+    for (const m of [asked('<一>', 10), asked('<二>', 10), asked('<三>', 10), asked('<四>', 11)]) {
+      await host.memory.use.saveMessage(s.id, m);
+    }
+    const c = client(server());
+    await c.init();
+    const whole = (await c.call('session/history', { sessionId: s.id })).items;
+    const ids = whole.map(i => i.itemId);
+    expect(new Set(ids).size).toBe(4);
+    for (const limit of [1, 2, 3]) {
+      const pages: SessionItem[][] = [];
+      let before: string | undefined;
+      do {
+        const page = await c.call('session/history', { sessionId: s.id, limit, before });
+        pages.unshift(page.items);
+        before = page.before;
+      } while (before !== undefined);
+      expect(
+        pages.flat().map(i => i.itemId),
+        `页长 ${limit}`,
+      ).toEqual(ids);
+    }
+  });
+
   it('按时间戳读历史的存储把插进来的输入排进了工具调用组（调用与结果之间）：归并时挪到组后，工具卡带着结果；各种页长翻页都不拆开这一组，拼起来与整读相同', async () => {
     const { server, sm, archive } = await setup();
     const s = await sm.createSession({ name: 'S' });
@@ -2364,11 +2933,67 @@ describe('回合控制', () => {
     const code = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code' });
     expect(code).toEqual({ ok: true, restored: ['workspace:/a.txt'], deleted: [], errors: [], alsoChangedBy: [] });
     const chat = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-2', scope: 'code-and-chat' });
-    expect(chat).toMatchObject({ deletedMessages: 3, chatDeleted: true, alsoChangedBy: [{ turnIds: ['other'] }] });
+    expect(chat).toEqual({
+      ok: true,
+      restored: [],
+      deleted: ['workspace:/b.txt'],
+      errors: [],
+      alsoChangedBy: [{ uri: 'workspace:/b.txt', turnIds: ['other'] }],
+      deletedMessages: 0,
+      chatDeleted: true,
+    });
     expect(rewinds).toEqual([
       ['code', s.id, 't-1'],
       ['code-and-chat', s.id, 't-2'],
     ]);
+  });
+
+  it.each([
+    ['房间里（群里的输入不带回合 id）', ROOM, false],
+    ['工作区会话（输入带回合 id）', undefined, true],
+  ] as const)('连对话回滚：%s，结果带回删掉的输入里 owner 发的各条文字，空行连起来；删掉的消息本身不上线', async (_name, room, local) => {
+    const { server, sm, host, removedMessages } = await setup();
+    if (room) await recordRoom(host.events.use, room, '群');
+    const sessionId = room ?? (await sm.createSession({ name: 'S' })).id;
+    const turnId = local ? { [WellKnownMetadataKeys.TurnId]: 't-1' } : {};
+    const owner = { [WellKnownMetadataKeys.Platform]: 'webui', [WellKnownMetadataKeys.UserId]: 'console', ...turnId };
+    removedMessages.push(
+      {
+        role: 'user',
+        content: '[我]: 把配置改成生产的',
+        timestamp: 1,
+        metadata: { ...owner, [WellKnownMetadataKeys.SpokenContent]: '把配置改成生产的' },
+      },
+      {
+        role: 'user',
+        content: '别人插的话',
+        timestamp: 2,
+        metadata: { [WellKnownMetadataKeys.Platform]: 'onebot', [WellKnownMetadataKeys.UserId]: '20001' },
+      },
+      { role: 'user', content: '顺便把日志级别也调低', timestamp: 3, metadata: owner },
+      { role: 'assistant', content: '改好了', timestamp: 4, metadata: { [WellKnownMetadataKeys.TurnId]: 't-1' } },
+    );
+    const c = client(server());
+    await c.init();
+    const chat = await c.call('turn/rewind', { sessionId, turnId: 't-1', scope: 'code-and-chat' });
+    expect(chat.prompt).toBe('把配置改成生产的\n\n顺便把日志级别也调低');
+    expect(JSON.stringify(c.frames.at(-1))).not.toContain('改好了');
+  });
+
+  it('连对话回滚删掉的输入里没有 owner 发的：结果不带 prompt', async () => {
+    const { server, sm, removedMessages } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    removedMessages.push({
+      role: 'user',
+      content: '别人的话',
+      timestamp: 1,
+      metadata: { platform: 'onebot', userId: '2' },
+    });
+    const c = client(server());
+    await c.init();
+    expect(await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code-and-chat' })).not.toHaveProperty(
+      'prompt',
+    );
   });
 
   it('没有网关、agent、检查点、待办服务时，对应的方法回 unsupported；网关不在时不发入站消息', async () => {
@@ -2493,6 +3118,34 @@ const callProbe: ChatResponse = {
   content: '先查一下',
   toolCalls: [{ id: 'model-id', type: 'function', function: { name: PROBE, arguments: '{"q":1}' } }],
 };
+
+/** 媒体服务（看图模型在 gate 落定之前不返回），连同它挂在输入阶段的中间件；delivery 是看图方式 */
+function provideRecognition(app: App, gate: Promise<void>, delivery: 'auto' | 'describe' = 'auto') {
+  const host = app.bind({ provide, events, hooks });
+  const cfg = {
+    recognitionTimeoutMs: 60_000,
+    vision: { recognizeOnArrival: true, delivery, maxTokens: 300, think: false, prompt: '' },
+    audio: { mode: 'disabled' },
+    video: { mode: 'disabled' },
+    animatedImage: { maxFrames: 4 },
+    contextHistory: { enabled: false, maxMessages: 0 },
+    senderContext: { enabled: false, profileMaxChars: 0 },
+  } as unknown as MediaConfigResolved;
+  const svc = new MediaServiceImpl({ ...emptyMediaCaps(silent), events: fixedRef(host.events.use) }, cfg);
+  svc.registerProcessor({
+    name: 'zz-gated-vision',
+    capabilities: ['vision'],
+    describe: async () => {
+      await gate;
+      return { descriptions: ['一只橘猫'] };
+    },
+  });
+  host.provide.use(media, svc);
+  host.hooks.use.middleware('agent:input:before', buildInputMiddleware(svc));
+}
+
+/** 时间线里识别附件那一步（session:step，kind 为 media）的各条 */
+const mediaSteps = (items: SessionItem[]) => items.filter(i => i.kind === 'notice' && i.topic === 'media');
 
 async function startAgent(
   responses: ChatResponse[],
@@ -2701,6 +3354,131 @@ describe('接 agent 与网关', () => {
     ]);
   });
 
+  it('群里的图一到就开始识别、主模型不能看图、开轮之后等它：识图是这一轮里的一步，带这一轮的回合 id；开轮之前不显示', async () => {
+    const { app, c } = await startAgent([{ content: '回1' }, { content: '回2' }], async () => 'ok');
+    const gate = deferred();
+    provideRecognition(app, gate.promise);
+    const gw = app.bind({ gateway }).gateway.use;
+    const group = { sessionId: ROOM, platform: 'onebot', selfId: '10000', sessionType: 'group', groupId: '1' };
+    await gw.ingressMessage({ ...group, userId: '424242', content: '<先说一句>' });
+    const sub = await c.subscribe(ROOM);
+    const picture = 'data:/images/onebot_10000_group_1/onebot/turn-step-1.jpg';
+    const beforeOpen: number[] = [];
+    app.bind({ hooks }).hooks.use.middleware('agent:turn:before', async (_data, next) => {
+      beforeOpen.push(mediaSteps(c.timeline(ROOM, sub)).length);
+      await next();
+    });
+    try {
+      const sent = gw.ingressMessage({
+        ...group,
+        userId: '424242',
+        content: `<看图> [图片 | ref:${picture}]`,
+        attachments: [{ kind: 'image', data: picture }],
+      });
+      await vi.waitFor(() => expect(mediaSteps(c.timeline(ROOM, sub))).toHaveLength(1));
+      await vi.waitFor(() => expect(beforeOpen).toHaveLength(1));
+      gate.resolve();
+      await sent;
+    } finally {
+      gate.resolve();
+    }
+
+    const items = c.timeline(ROOM, sub);
+    const turnId = items.filter(i => i.kind === 'turn').at(-1)?.turnId;
+    expect(turnId).toEqual(expect.any(String));
+    expect(mediaSteps(items)).toEqual([expect.objectContaining({ turnId, step: 'ended' })]);
+    expect(beforeOpen, '开轮之前不显示').toEqual([0]);
+  });
+
+  it('本机会话开轮的话带图、看图方式设成转文字：输入阶段等它的识别时，识图是这一轮里的一步，等的时候就显示', async () => {
+    const { app, s, c, sub } = await startAgent([{ content: '看到了' }], async () => 'ok');
+    const gate = deferred();
+    provideRecognition(app, gate.promise, 'describe');
+    let waiting: SessionItem[] = [];
+    try {
+      void c.call('turn/send', {
+        sessionId: s.id,
+        content: '<看图>',
+        attachments: [
+          { data: `data:image/png;base64,${Buffer.concat([PNG_HEAD, Buffer.from([8])]).toString('base64')}` },
+        ],
+      });
+      await vi.waitFor(() => expect(mediaSteps(c.timeline(s.id, sub))).toHaveLength(1));
+      waiting = mediaSteps(c.timeline(s.id, sub));
+      gate.resolve();
+      await vi.waitFor(() =>
+        expect(
+          c
+            .timeline(s.id, sub)
+            .filter(i => i.kind === 'turn')
+            .at(-1),
+        ).toHaveProperty('outcome'),
+      );
+    } finally {
+      gate.resolve();
+    }
+
+    const items = c.timeline(s.id, sub);
+    const turnId = items.filter(i => i.kind === 'turn').at(-1)?.turnId;
+    expect(turnId).toEqual(expect.any(String));
+    expect(waiting).toEqual([expect.objectContaining({ turnId, step: 'running' })]);
+    expect(mediaSteps(items)).toEqual([expect.objectContaining({ turnId, step: 'ended' })]);
+  });
+
+  it('本机会话一轮在跑时插进来带图的话、主模型不能看图：插入点等它的识别时，识图是这一轮里的一步', async () => {
+    const tools = [deferred<string>(), deferred<string>()];
+    let calls = 0;
+    const { app, host, s, c, sub } = await startAgent([callProbe, callProbe, { content: '看到了' }], () => {
+      const tool = tools[calls++];
+      return tool ? tool.promise : Promise.resolve('ok');
+    });
+    const gate = deferred();
+    provideRecognition(app, gate.promise);
+    const inputs: string[] = [];
+    host.hooks.use.middleware('agent:input:before', async (data, next) => {
+      inputs.push(data.message.content);
+      await next();
+    });
+    let waited: SessionItem[] = [];
+    try {
+      void c.call('turn/send', { sessionId: s.id, content: '<开轮>' });
+      await vi.waitFor(() => expect(calls).toBe(1));
+      await c.call('turn/send', {
+        sessionId: s.id,
+        content: '<看图>',
+        attachments: [
+          { data: `data:image/png;base64,${Buffer.concat([PNG_HEAD, Buffer.from([7])]).toString('base64')}` },
+        ],
+      });
+      await vi.waitFor(() => expect(inputs).toContain('<看图>'));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      waited = mediaSteps(c.timeline(s.id, sub));
+      tools[0].resolve('ok');
+      await vi.waitFor(() => expect(calls).toBe(2));
+      await vi.waitFor(() => expect(mediaSteps(c.timeline(s.id, sub))).toHaveLength(1));
+      gate.resolve();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      tools[1].resolve('ok');
+      await vi.waitFor(() =>
+        expect(
+          c
+            .timeline(s.id, sub)
+            .filter(i => i.kind === 'turn')
+            .at(-1),
+        ).toHaveProperty('outcome'),
+      );
+    } finally {
+      gate.resolve();
+      for (const tool of tools) tool.resolve('ok');
+    }
+
+    const items = c.timeline(s.id, sub);
+    const turns = items.filter(i => i.kind === 'turn');
+    expect(turns).toHaveLength(1);
+    expect(mediaSteps(items)).toEqual([expect.objectContaining({ turnId: turns[0].turnId, step: 'ended' })]);
+    expect(waited, '这一轮的插入点还没等它时不显示').toEqual([]);
+  });
+
   it('输入还在逐条处理（等识别）时这一轮已经在跑：会话显示在跑，turn/abort 按回合 id 停得下；处理完的输入带着处理结果归进这一轮，这一轮以中止收尾', async () => {
     const reached = deferred();
     const gate = deferred();
@@ -2793,7 +3571,7 @@ describe('接 agent 与网关', () => {
       ['user-message', '<不用回>'],
       ['turn', 'silent', undefined],
     ]);
-    expect(visible(history).toSorted()).toEqual(visible(c.timeline(s.id, sub)).toSorted());
+    expect(visible(c.timeline(s.id, sub)), '实时与刷新之后同序').toEqual(visible(history));
   });
 
   it('空闲开话题开的一轮（输入不归档）：回合条目带来源，刷新之后历史里同样', async () => {
@@ -2813,7 +3591,7 @@ describe('接 agent 与网关', () => {
       ['agent-message', '<开个话题>'],
       ['turn', 'replied', 'idle-trigger'],
     ]);
-    expect(visible(history).toSorted()).toEqual(visible(c.timeline(s.id, sub)).toSorted());
+    expect(visible(c.timeline(s.id, sub)), '实时与刷新之后同序').toEqual(visible(history));
   });
 
   /** 排着的消息那一条 */
@@ -3013,19 +3791,16 @@ describe('接 agent 与网关', () => {
     const fresh = client(host.sessionProtocol.use);
     await fresh.init();
     const history = sequence((await fresh.subscribe(s.id)).snapshot.items);
-    /** 发出的图（只有附件的那条）与其余各条分开比 */
-    const isSent = (i: Record<string, unknown>) => i.kind === 'agent-message' && i.text === '';
-    const sent = [{ kind: 'agent-message', text: '', attachments: [{ kind: 'image', src: picture.data }] }];
-    expect(live.filter(i => !isSent(i))).toEqual([
+    // 发出的图在第二组落库之前落库：实时与刷新后都排在第二组之前
+    expect(live).toEqual([
       { kind: 'user-message', text: '<找张图发来>', attachments: [] },
       { kind: 'agent-message', text: '先查一下', attachments: [] },
       { kind: 'tool-call', itemId: calls[0]?.callId, status: 'completed', result: '{"call":1}', settled: undefined },
+      { kind: 'agent-message', text: '', attachments: [{ kind: 'image', src: picture.data }] },
       { kind: 'agent-message', text: '再发图', attachments: [] },
       { kind: 'tool-call', itemId: calls[1]?.callId, status: 'completed', result: '{"call":2}', settled: undefined },
       { kind: 'agent-message', text: '好了', attachments: [] },
     ]);
-    expect(history.filter(i => !isSent(i))).toEqual(live.filter(i => !isSent(i)));
-    expect(live.filter(isSent)).toEqual(sent);
-    expect(history.filter(isSent)).toEqual(sent);
+    expect(history).toEqual(live);
   });
 });

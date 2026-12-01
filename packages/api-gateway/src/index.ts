@@ -24,7 +24,8 @@ import { t } from './texts.js';
  * 入站相位共享数据结构
  *
  * 同一条消息在 `inbound:command` → `inbound:trigger` → `inbound:flow` → `inbound:dispatch`
- * 四个相位间被同一对象引用传递。
+ * 四个相位间被同一对象引用传递：中间件就地改它，不换成别的对象。交给 agent 的 arrive 与 handleMessage 的都是它（一到就记下的
+ * 时间戳写在它上面，见 api-message-archive 的 recordArrival）。
  */
 export interface InboundPhaseData {
   message: IncomingMessage;

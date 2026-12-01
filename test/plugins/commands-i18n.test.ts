@@ -10,6 +10,7 @@ import { gateway, INBOUND_PHASE } from '../../packages/api-gateway/src/index.js'
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -19,6 +20,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
@@ -189,7 +191,7 @@ async function setup({
   };
   /** 告警里带着 i18n 抛出的那个错的 */
   const renderWarnings = () => warn.mock.calls.filter(call => call.includes(BROKEN));
-  return { host, ask, session, connect, renderWarnings };
+  return { app, host, ask, session, connect, renderWarnings };
 }
 
 /** 时间线里通知的文字 */
@@ -224,8 +226,15 @@ describe('指令回复按会话的语言', () => {
     expect(out.text).toMatchObject({ i18n: NS, key: 'hello', params: { name: 'zz' } });
   });
 
-  it('回复发往 WebUI 会话：连接按全局层的语言看到通知（没设时按 en）', async () => {
+  it('回复发往 WebUI 会话：送达记进存档之后，连接按全局层的语言看到通知（没设时按 en）', async () => {
     const s = await setup();
+    await s.app.plugin(messageArchivePlugin, { debugLogs: false });
+    // WebUI 自己的会话：出站记进存档即算送达（同 plugin-webui-server 的认领）
+    const archive = s.app.bind({ messageArchive }).messageArchive;
+    s.host.events.use.on('outbound:message', message => {
+      if (message.platform !== OWNER.platform || message.delivery) return;
+      message.delivery = archive.use.recordOutbound(message).then(() => ({ ok: true as const }));
+    });
     const c = await s.connect();
     const { session } = await c.call('session/create', {});
     const base = await c.subscribe(session.id);

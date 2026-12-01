@@ -36,6 +36,7 @@ interface MemoryService {
   commitMetadata(ops: readonly MetadataOp[]): Promise<void>;
 
   updateMessageContent?(sessionId: string, oldText: string, newText: string, recentLimit?: number): Promise<number>;
+  replaceMessageAt?(sessionId: string, timestamp: number, content: string, metadata: Record<string, unknown>): Promise<number>;
   deleteMessagesByTimestamps?(sessionId: string, timestamps: number[]): Promise<number>;
 }
 ```
@@ -49,6 +50,7 @@ interface MemoryService {
   - 位置按调用这一刻的活跃历史算。调用方读快照之后若有写入插进这一段（时间戳早于段尾的晚到消息、按时间戳删除），归档的会错位：调用方要在调用之前核对快照。之后追加的新消息在这一段之外，不受影响。
   - 原子性按后端分档（与 `commitMetadata` 同一口径）：sqlite 与 inmemory 全成或全不成；mongodb 是一次 `updateMany`，不是事务，中途出错时可能只归档了一部分。
   - 归档的消息不再进 `getHistory`；`getFullHistory` 照样有，按原来的顺序（留下的与归档的照时间交错）。
+- **`replaceMessageAt`**：把指定会话里这个时间戳的消息（含归档的，归档与否不变）的正文与元数据换成给的，返回改到的条数。同一会话里经 message-archive 写下的各条时间戳各不相同，按它认得出是哪一条。可选：缺了它，message-archive 不把后补的内容补进已记下的那一条（群里一到就记的话留着到的时候的样子，她发出的网址图片与视频不补描述）。
 
 ## 消费方式
 
@@ -65,6 +67,10 @@ export default definePlugin({
   },
 });
 ```
+
+`readRecent(memory, sessionId, n)`：会话里最近 `n` 条消息，按时间升序，读含归档的历史（`getFullHistory`，没有时读 `getHistory`），另交回 `exhausted`：读回的条数按读法的口径数（`getHistory` 不数事件标记）不到 `n`，没有更早的了。按条数往前翻、不够再加倍读的一方（`recentBefore`，给界面分页读历史的一方）都经它读。
+
+`recentBefore(memory, sessionId, { before, limit, keep })`：会话里时间戳早于 `before` 的最近 `limit` 条 `keep`（类型守卫）认的消息，按时间升序；`before` 不给时不截。经 `readRecent` 读，头一次读 `2 × limit` 条，截完、筛完不够 `limit` 条且没读完时，读的条数加倍再读。读聊天记录当上下文的一方（触发判定的窗口、识图的前文）按当前这一条的 `recordedAt`（schema-message）截：它一到就记进了聊天记录，判定与识别期间之后到的话也已在历史里。
 
 ## 跨会话取料的范围
 
@@ -161,7 +167,7 @@ function compressionDue(usage: CompressionUsage, lines: CompressionLines): boole
 ```
 
 - `memory:messages-deleted`：某会话的若干消息被按时间戳删除（回滚），由动手的检查点发。
-- `memory:messages-rewritten`：某会话已落库的消息正文被改写（`updateMessageContent`），由改写的一方在改写成功后发，`messages` 是改写后的整条（时间戳不变）。第一方的发出方有两个：message-archive 给她发出的网址图片与视频补上识图描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)），media 的 `update_image_description` 写回描述。建派生索引的下游按会话与时间戳换掉旧条目：plugin-memory-vector 删掉旧条目，删到了才按改写后的正文重收录。
+- `memory:messages-rewritten`：某会话已落库的消息正文被改写（`updateMessageContent`，或 `replaceMessageAt` 按时间戳换），由改写的一方在改写成功后发，`messages` 是改写后的整条（时间戳不变）。第一方的发出方有两个：message-archive 给她发出的网址图片与视频补上识图描述（见 [plugin-message-archive](../plugins/plugin-message-archive.md)），media 的 `update_image_description` 写回描述。message-archive 把一到就记的入站补成最终的样子不发它，发的是 `inbound:message:archived`。建派生索引的下游按会话与时间戳换掉旧条目：plugin-memory-vector 删掉旧条目，删到了才按改写后的正文重收录。
 - `history:changed`：会话历史发生结构性变化，会话服务据此通知订阅的客户端重新取快照。
 
 三个事件的负载都带会话 id，不能当编排的触发源。

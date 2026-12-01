@@ -515,6 +515,7 @@ describe('真实写入方产出的路径判据都接受', () => {
     const { files, storage } = memStorage();
     setMediaRuntime({ proc: {} as never, storage });
     const cfg = {
+      recognitionTimeoutMs: 60_000,
       vision: { recognizeOnArrival: false, delivery: 'auto', maxTokens: 300, think: false },
       audio: { mode: 'disabled' },
       video: { mode: 'disabled' },

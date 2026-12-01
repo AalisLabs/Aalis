@@ -43,6 +43,7 @@ function setup(delivery: 'describe' | 'auto' = 'describe', activation = new Abor
     },
   };
   const cfg = {
+    recognitionTimeoutMs: 60_000,
     vision: { recognizeOnArrival: true, delivery, maxTokens: 300, think: false, prompt: '' },
     audio: { maxTokens: 1024, think: true },
     video: { maxTokens: 300, think: false },

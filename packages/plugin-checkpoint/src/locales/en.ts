@@ -31,4 +31,6 @@ export default defineLocale<Source>()({
   noCheckpoint: 'The checkpoint does not exist',
   noDeleteByTimestamps: 'The current memory backend does not support deleteMessagesByTimestamps',
   deleteMessagesFailed: 'Deleting messages failed: {error}',
+  messagesNotCaptured:
+    "This turn's messages were not captured when it was committed; the conversation was not rolled back",
 });

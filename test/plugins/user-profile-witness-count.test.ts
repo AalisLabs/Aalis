@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { type Events, events } from '../../packages/api-events/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory as memoryService } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -58,6 +61,29 @@ describe('plugin-user-profile: 旁观计数与旁观加分解耦', () => {
     const profile = await memory.getMetadata(PROFILE_NS, 'onebot:u1');
     expect(profile?.interactionCount).toBe(2);
     expect(Number(profile?.relationScore ?? 0)).toBeCloseTo(0.2, 5);
+    await app.stop();
+  });
+});
+
+describe('plugin-user-profile: 一句话只计一次', () => {
+  it('一到就记下的那一条被清掉、补的时候另记一条：入站已归档只在补成最终的样子时发一次，旁观计数只算一次', async () => {
+    const { app, memory } = await setup({ relationIncrementWitness: 0 });
+    await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+    const archive = app.bind({ messageArchive }).messageArchive.use;
+    const incoming: IncomingMessage = {
+      sessionId: 'onebot:g1',
+      platform: 'onebot',
+      userId: 'u1',
+      nickname: '小明',
+      content: '<一句>',
+    };
+    await archive.recordArrival(incoming);
+    await memory.clearSession('onebot:g1');
+    await archive.archiveIncoming(incoming);
+    await new Promise<void>(r => setTimeout(r, 20));
+
+    const profile = await memory.getMetadata(PROFILE_NS, 'onebot:u1');
+    expect(profile?.interactionCount).toBe(1);
     await app.stop();
   });
 });

@@ -39,6 +39,17 @@ describe('plugin-memory-inmemory', () => {
     expect(h[1].role).toBe('assistant');
   });
 
+  it('按时间排（同毫秒按写入序）：时间戳更早、写得更晚的插到它的位置上，读、按位置归档与完整历史都按这个次序', async () => {
+    await mem.saveMessage('s', msg('user', 'c', 30));
+    await mem.saveMessage('s', msg('user', 'a', 10));
+    await mem.saveMessage('s', msg('user', 'b1', 20));
+    await mem.saveMessage('s', msg('user', 'b2', 20));
+    expect((await mem.getHistory('s', 100)).map(m => m.content)).toEqual(['a', 'b1', 'b2', 'c']);
+    await mem.archiveSpan('s', { count: 1, keep: [] });
+    expect((await mem.getHistory('s', 100)).map(m => m.content)).toEqual(['b1', 'b2', 'c']);
+    expect((await mem.getFullHistory?.('s', 100))?.map(m => m.content)).toEqual(['a', 'b1', 'b2', 'c']);
+  });
+
   it('getHistory limit 取尾部', async () => {
     for (let i = 0; i < 10; i++) await mem.saveMessage('s', msg('user', `m${i}`));
     const h = await mem.getHistory('s', 3);

@@ -1045,7 +1045,7 @@ function registerUserProfile({
   }, '等在途的档案写入');
 
   // ─── 事实提取触发：每条入站消息落库后立即计数，与 agent 是否回复无关 ───
-  // 监听 message-archive 在 archiveIncoming 落库成功后发出的 inbound:message:archived 事件，
+  // 监听 message-archive 在入站记录定下来时（每条记录一次）发出的 inbound:message:archived 事件，
   // 确保缓冲消息（onebot saveBufferedMessage 等不触发 agent 回复的路径）也能纳入计数。
   events.use.on('inbound:message:archived', data => {
     const { sessionId, incoming } = data;

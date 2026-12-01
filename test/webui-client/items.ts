@@ -113,9 +113,14 @@ export function snapshot(
 
 let seq = 100;
 
-/** 服务端推一个条目或增量（seq 递增，接在快照之后） */
-export function push(phase: 'started' | 'completed', item: SessionItem, sessionId = 's1'): void {
-  FakeWebSocket.at('/session').notify(`item/${phase}`, { sessionId, epoch: EPOCH, seq: ++seq, item });
+/** 服务端推一个条目或增量（seq 递增，接在快照之后）；placement 是推送里的 insertBefore 与 replace */
+export function push(
+  phase: 'started' | 'completed',
+  item: SessionItem,
+  sessionId = 's1',
+  placement: { insertBefore?: string; replace?: true } = {},
+): void {
+  FakeWebSocket.at('/session').notify(`item/${phase}`, { sessionId, epoch: EPOCH, seq: ++seq, item, ...placement });
 }
 
 export function pushDelta(itemId: string, text: string, sessionId = 's1'): void {

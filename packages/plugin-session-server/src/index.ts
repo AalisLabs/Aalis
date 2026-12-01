@@ -59,7 +59,7 @@ const uses = {
    * （agent:tool:after）写上历史要还原的结局；memory:clear 之后重新取快照
    */
   hooks,
-  /** session:* 事件推列表增量，agent、工具与存档的事件推条目（含 agent:queue 报的排着的输入） */
+  /** session:* 事件推列表增量，agent、工具、存档的写入与记忆改写的事件推条目（含 agent:queue 报的排着的输入） */
   events,
   lifecycle,
   logger,
@@ -191,6 +191,7 @@ async function run(caps: Caps): Promise<void> {
     todoList: caps.todoList,
     requireSession: sessions.requireSession,
     requestUsage,
+    ownerPrompt: timeline.ownerPrompt,
   });
   const background = createBackground({
     tasks: caps.backgroundTasks,
@@ -333,10 +334,13 @@ async function run(caps: Caps): Promise<void> {
   events.use.on('tool:output', timeline.toolOutput);
   events.use.on('background:changed', background.changed);
   events.use.on('outbound:message', timeline.outbound);
+  events.use.on('message-archive:written', ({ sessionId, message }) => timeline.written(sessionId, message));
+  events.use.on('memory:messages-rewritten', ({ sessionId, messages }) => timeline.rewritten(sessionId, messages));
+  // 入站记成了最终的样子：一到就记下的那一条补完了，或附件识别落定之后补上了（落盘的地址这时才有）。时间线上它是先前写下的样子，
+  // 按最终的样子换掉客户端已有的；记下就是最终样子的，换成一样的
   events.use.on('inbound:message:archived', ({ sessionId, archivedMessage }) =>
-    timeline.archived(sessionId, archivedMessage),
+    timeline.rewritten(sessionId, [archivedMessage]),
   );
-  events.use.on('assistant:message:archived', ({ sessionId, message }) => timeline.archived(sessionId, message));
   events.use.on('todo:updated', timeline.plan);
   events.use.on('agent:queue', ({ sessionId, waiting }) => timeline.queue(sessionId, waiting));
   events.use.on('token:usage', timeline.usage);

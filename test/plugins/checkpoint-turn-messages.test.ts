@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
@@ -29,17 +30,21 @@ import {
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { recordRoom } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 连对话回滚按回合认消息：一轮提交时只记时间窗里属于这一轮的消息，即元数据的回合 id 是这一轮的（输入、工具调用组、回复、
-// 带回合 id 的出站记录与投递失败记录，经工具发出的照写方的写法同时带回合 id 与调用 id）。这一轮进行期间同一会话里别人的
-// 消息（被触发判定或流控吞掉、影子归档的，不带回合 id）不记进这一轮，回滚时不删（以前按时间窗全删）。
+// 连对话回滚按回合认消息：一轮提交时记下属于这一轮的消息。这一轮收下的各条输入按它们记在会话历史里的时间戳认（归档交回的那一条
+// 与一到就记下的那一条，群里的输入不带回合 id、记下的时刻也可能早于这一轮开始，不看时间窗）；其余按时间窗里元数据的回合 id 是
+// 这一轮的认（工具调用组、回复、回合记录、带回合 id 的出站记录与投递失败记录，经工具发出的照写方的写法同时带回合 id 与调用 id；
+// 本机会话的输入也带）。这一轮进行期间同一会话里别人的消息（被触发判定或流控吞掉、影子归档的，不带回合 id）不记进这一轮，回滚时
+// 不删。
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_probe';
 const SESSION = 'test:checkpoint-turn';
+const ROOM = 'onebot:10000:group:20001';
 const callProbe: ChatResponse = {
   content: null,
   toolCalls: [{ id: 'call-1', type: 'function', function: { name: PROBE, arguments: '{}' } }],
@@ -56,7 +61,13 @@ afterEach(async () => {
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 describe('连对话回滚只删这一轮的消息', () => {
-  it('这一轮的输入、工具调用组、回复与带它回合 id 的记录删掉；期间别人的消息留着', async () => {
+  it.each([
+    ['本机会话', { session: SESSION, room: false }],
+    ['群里（话一到就记，输入不带回合 id）', { session: ROOM, room: true }],
+  ] as const)('%s：这一轮的输入、工具调用组、回复与带它回合 id 的记录删掉；期间别人的消息留着', async (_name, {
+    session,
+    room,
+  }) => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
@@ -79,11 +90,12 @@ describe('连对话回滚只删这一轮的消息', () => {
     for (const name of [checkpointPlugin.name, agentPlugin.name, toolsPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
-    const host = app.bind({ agent: agentService, tools, hooks, memory, messageArchive, checkpoint });
+    const host = app.bind({ agent: agentService, tools, hooks, memory, messageArchive, checkpoint, events });
+    if (room) await recordRoom(host.events.use, session);
     const message = (content: string, extra: Partial<IncomingMessage> = {}): IncomingMessage => ({
       content,
-      sessionId: SESSION,
-      platform: 'test',
+      sessionId: session,
+      platform: room ? 'onebot' : 'test',
       userId: 'u1',
       ...extra,
     });
@@ -99,7 +111,7 @@ describe('连对话回滚只删这一轮的消息', () => {
         const archive = host.messageArchive.use;
         await tick();
         // 经工具发出的附件没送达：平台适配器记一条投递失败记录，带出站消息的回合 id 与调用 id
-        await archive.saveMessage(SESSION, {
+        await archive.saveMessage(session, {
           role: 'system',
           kind: WellKnownKinds.OutboundDeliveryFailed,
           content: '<投递失败>',
@@ -108,10 +120,12 @@ describe('连对话回滚只删这一轮的消息', () => {
         });
         await tick();
         // 这一轮进行期间，同一会话里别人的一句被触发判定吞掉、影子归档
-        await archive.archiveIncoming(message('<B>', { userId: 'u2' }));
+        const other = message('<B>', { userId: 'u2' });
+        if (room) await host.agent.use.arrive(other);
+        await archive.archiveIncoming(other);
         await tick();
         // 带这一轮回合 id 的出站记录
-        await archive.saveMessage(SESSION, {
+        await archive.saveMessage(session, {
           role: 'assistant',
           kind: 'outbound-image',
           content: '<发出的图>',
@@ -123,8 +137,10 @@ describe('连对话回滚只删这一轮的消息', () => {
       },
     });
 
-    await host.agent.use.handleMessage(message('<A>'));
-    const contents = async () => (await host.memory.use.getHistory(SESSION, 50)).map(m => m.content);
+    const opening = message('<A>');
+    if (room) await host.agent.use.arrive(opening);
+    await host.agent.use.handleMessage(opening);
+    const contents = async () => (await host.memory.use.getHistory(session, 50)).map(m => m.content);
     expect(await contents()).toEqual([
       expect.stringContaining('<A>'),
       '<投递失败>',
@@ -135,9 +151,14 @@ describe('连对话回滚只删这一轮的消息', () => {
       '<A 的回复>',
     ]);
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, turnA as string);
+    const before = await host.memory.use.getFullHistory?.(session, Infinity);
+    const result = await host.checkpoint.use.rollbackWithChat(session, turnA as string);
     expect(result.chatDeleted).toBe(true);
     expect(await contents()).toEqual([expect.stringContaining('<B>')]);
+    expect(result.removedMessages, '交出删掉的各条（删之前的样子，按时间先后）').toEqual(
+      before?.filter(m => !m.content?.includes('<B>')),
+    );
+    expect(result.deletedMessages).toBe(result.removedMessages.length);
   });
 
   it('没有回复的一轮的回合记录（只带记录的事件标记）随这一轮一起删', async () => {
@@ -167,10 +188,47 @@ describe('连对话回滚只删这一轮的消息', () => {
         const record = m.metadata?.turnRecord;
         return record === undefined ? [] : [[m.kind, m.metadata?.[WellKnownMetadataKeys.TurnId], record]];
       });
-    expect(await records()).toEqual([[WellKnownKinds.EventMarker, turnId, { outcome: 'silent' }]]);
+    expect(await records()).toEqual([
+      [WellKnownKinds.EventMarker, turnId, { outcome: 'silent', from: expect.any(Number) }],
+    ]);
 
     await host.checkpoint.use.rollbackWithChat(SESSION, turnId as string);
     expect(await host.memory.use.getHistory(SESSION, 50)).toEqual([]);
+  });
+});
+
+describe('会话的时钟跑在墙钟前面', () => {
+  // 存档按会话错开时间戳，下限是这个会话存着的最后一条：重启之前墙钟偏快、重启之后被校回时，这一轮写下的各条时间戳都晚于此刻
+  it('会话里存着时间戳晚于此刻的一条：这一轮的输入与回复的时间戳都晚于这一轮结束时的墙钟，连对话回滚照样删全', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    dirs.push(base);
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    provideHostPaths(app, base);
+    await app.plugin(storageLocalPlugin, {});
+    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    await app.plugin(createMockLLMPlugin({ responses: [{ content: '<回复>' }] }));
+    await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugin(sessionManagerPlugin, {});
+    const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
+    let turnId: string | undefined;
+    host.hooks.use.middleware('agent:turn:before', async (data, next) => {
+      turnId = data.turnId;
+      await next();
+    });
+    const earlier: Message = { role: 'user', content: '<上一次运行>', timestamp: Date.now() + 600_000 };
+    await host.memory.use.saveMessage(SESSION, earlier);
+
+    await host.agent.use.handleMessage({ content: '<甲>', sessionId: SESSION, platform: 'test', userId: 'u1' });
+    const history = () => host.memory.use.getFullHistory?.(SESSION, Infinity);
+    expect((await history())?.map(m => m.content)).toEqual(['<上一次运行>', expect.stringContaining('<甲>'), '<回复>']);
+
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, turnId as string);
+    expect(result.chatDeleted).toBe(true);
+    expect(await history()).toEqual([earlier]);
   });
 });
 
@@ -404,7 +462,7 @@ describe('记忆的提供者自己撤回登记', () => {
     return { app, host, turn, written, withdraw: () => withdraw() };
   }
 
-  it('一轮进行中撤回：这一轮的清单照样落盘，提供者回来之后改过的文件回滚得了', async () => {
+  it('一轮进行中撤回：这一轮的清单照样落盘，提供者回来之后改过的文件回滚得了；提交时没取到这一轮的消息，对话不报删成', async () => {
     const { app, host, turn, written, withdraw } = await world();
     const ended = deferred();
     const running = turn(ended.promise);
@@ -421,7 +479,8 @@ describe('记忆的提供者自己撤回登记', () => {
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
     expect(await written()).toBe(true);
     const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
+    expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
     expect(await written()).toBe(false);
   });
 
@@ -436,5 +495,104 @@ describe('记忆的提供者自己撤回登记', () => {
     expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
     expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('删除消息失败') }]);
     expect(await written()).toBe(false);
+  });
+});
+
+describe('连对话回滚读要删的各条', () => {
+  /**
+   * 存储、记忆提供者与 checkpoint；消息存在提供者之外。range 是按时间段取消息的写法：limit 截到按时间升序的前几条（同 sqlite 与
+   * mongodb 的 rangeQueryLimit），throws 为真时抓取被拒，absent 为真时记忆后端没有这个方法
+   */
+  async function world(range: { limit?: number; throws?: boolean; absent?: boolean } = {}) {
+    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    dirs.push(base);
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    provideHostPaths(app, base);
+    await app.plugin(storageLocalPlugin, {});
+    const stored: Array<Message & { timestamp: number }> = [];
+    const getMessagesBySessionRange = async (_sessionId: string, from: number, to: number) => {
+      if (range.throws) throw new Error('抓取被拒');
+      return stored.filter(m => m.timestamp >= from && m.timestamp <= to).slice(0, range.limit ?? Infinity);
+    };
+    await app.plugin(
+      definePlugin({
+        name: 'zz-memory',
+        uses: { provide },
+        apply(caps) {
+          caps.provide.use(memory, {
+            ...(range.absent ? {} : { getMessagesBySessionRange }),
+            deleteMessagesByTimestamps: async (_sessionId: string, timestamps: number[]) => {
+              const before = stored.length;
+              stored.splice(0, before, ...stored.filter(m => !timestamps.includes(m.timestamp)));
+              return before - stored.length;
+            },
+          } as never);
+        },
+      }),
+    );
+    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    const host = app.bind({ hooks, storage, checkpoint });
+    /** 跑一轮：输入是 inputs（带归档的那一条），轮里写一个文件，再做 during */
+    const turn = (inputs: Array<{ message: IncomingMessage; archived?: Message }>, during: () => void = () => {}) =>
+      host.hooks.use.run('agent:turn:before', { turnId: 'zz-turn', sessionId: SESSION, inputs }, async () => {
+        await host.storage.use.writeFile('workspace:/a.txt', 'x');
+        during();
+      });
+    return { host, stored, turn };
+  }
+  const say = (content: string): IncomingMessage => ({ content, sessionId: SESSION, platform: 'test' });
+
+  it('要删的各条之间隔着超过按时间段一次取得到的条数：删掉的各条照样都在结果里', async () => {
+    const { host, stored, turn } = await world({ limit: 3 });
+    // 群里的输入一到就记，比这一轮开始早得多；之后别人又说了几句，都在这一轮开始之前
+    const early = Date.now() - 10_000;
+    const input = { role: 'user' as const, content: '<A>', timestamp: early };
+    stored.push(input);
+    for (let i = 1; i <= 4; i++) stored.push({ role: 'user', content: `<别人${i}>`, timestamp: early + i });
+    const reply = {
+      role: 'assistant' as const,
+      content: '<回复>',
+      metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-turn' },
+    };
+    await turn([{ message: say('<A>'), archived: input }], () => stored.push({ ...reply, timestamp: Date.now() }));
+
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    expect(result.chatDeleted).toBe(true);
+    expect(result.removedMessages.map(m => m.content)).toEqual(['<A>', '<回复>']);
+    expect(stored.map(m => m.content)).toEqual(['<别人1>', '<别人2>', '<别人3>', '<别人4>']);
+  });
+
+  it('一到就记下的输入补写失败（只有 recordedAt、没有归档的那一条）：按记下的时间戳照样删掉，不多删别人的', async () => {
+    const { host, stored, turn } = await world();
+    const early = Date.now() - 10_000;
+    stored.push({ role: 'user', content: '<A>', timestamp: early });
+    stored.push({ role: 'user', content: '<别人>', timestamp: early + 1 });
+    await turn([{ message: { ...say('<A>'), recordedAt: early } }]);
+
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    expect(result.chatDeleted).toBe(true);
+    expect(result.removedMessages.map(m => m.content)).toEqual(['<A>']);
+    expect(stored.map(m => m.content)).toEqual(['<别人>']);
+  });
+
+  it.each([
+    ['抓取被拒', { throws: true }],
+    ['记忆后端没有按时间段取消息的方法', { absent: true }],
+  ])('提交时没取到这一轮的消息（%s）：对话不报删成，写明原因；文件照样回滚', async (_name, range) => {
+    const { host, turn } = await world(range);
+    await turn([{ message: say('<A>') }]);
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0, restored: [] });
+    expect(result.deleted).toEqual(['workspace:/a.txt']);
+    expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
+  });
+
+  it('这一轮没有消息：对话报删成，删了 0 条', async () => {
+    const { host, turn } = await world();
+    await turn([{ message: say('<A>') }]);
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    expect(result).toMatchObject({ ok: true, chatDeleted: true, deletedMessages: 0, errors: [] });
   });
 });

@@ -63,7 +63,8 @@
         "events",
         "hooks",
         "logger",
-        "provide"
+        "provide",
+        "services"
       ]
     }
   }

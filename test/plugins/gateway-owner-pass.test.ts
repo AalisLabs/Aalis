@@ -152,6 +152,7 @@ async function setup(opts: SetupOptions) {
   });
   host.provide.use(agent, {
     abort: () => false,
+    arrive: async () => undefined,
     async handleMessage(msg: IncomingMessage) {
       received.push(msg);
       await host.gateway.use.dispatchOutbound({

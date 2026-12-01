@@ -87,17 +87,26 @@ function fakeService(replies: Record<string, Reply> = {}) {
 /** 接上假会话服务的会话视图，sink 记下交给聊天区的条目与增量 */
 function attach(fake: ReturnType<typeof fakeService>) {
   const items: TimelineItem[] = [];
+  /** 带放置方式的推送：itemId、insertBefore 与 replace */
+  const placed: Array<[string, string | undefined, boolean | undefined]> = [];
   const deltas: Array<[string, string]> = [];
   const warn = vi.fn();
   const logger = { debug() {}, info() {}, warn, error() {}, child: () => logger } as unknown as Logger;
   const view = new SessionView(
     SESSION,
     { identity: { platform: 'cli', userId: 'console' }, surface: {} as SessionPeer['surface'] },
-    { item: item => void items.push(item), delta: (itemId, text) => void deltas.push([itemId, text]), tasks() {} },
+    {
+      item: (item, insertBefore, replace) => {
+        items.push(item);
+        if (insertBefore !== undefined || replace !== undefined) placed.push([item.itemId, insertBefore, replace]);
+      },
+      delta: (itemId, text) => void deltas.push([itemId, text]),
+      tasks() {},
+    },
     logger,
   );
   view.attach(fake.service);
-  return { view, items, deltas, warn };
+  return { view, items, placed, deltas, warn };
 }
 
 const pushed = (seq: number, item: TimelineItem, epoch = EPOCH) => ({ sessionId: SESSION, epoch, seq, item });
@@ -111,6 +120,18 @@ describe('终端的会话视图：帧的规则', () => {
     const v = attach(fake);
     await v.view.ensureSubscribed();
     expect(v.items.map(item => item.itemId)).toEqual(['t1', 'a1']);
+  });
+
+  it('推送带的 insertBefore 与 replace 照样交给聊天区', async () => {
+    const fake = fakeService();
+    const v = attach(fake);
+    await v.view.ensureSubscribed();
+    fake.push('item/completed', { ...pushed(1, said('a2', '<插到前面>')), insertBefore: 'a1' });
+    fake.push('item/completed', { ...pushed(2, said('a1', '<改写>')), replace: true });
+    expect(v.placed).toEqual([
+      ['a2', 'a1', undefined],
+      ['a1', undefined, true],
+    ]);
   });
 
   it('seq 不大于快照的与已经交过的推送丢掉', async () => {

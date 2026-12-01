@@ -25,7 +25,11 @@ export class StepModel implements LLMModel {
   readonly requests: ChatModelRequest[] = [];
   readonly #holds = new Map<number, { entered: Gate; release: Gate }>();
 
-  readonly capabilities = [LLMCapabilities.Chat, LLMCapabilities.ToolCalling, LLMCapabilities.Streaming];
+  readonly capabilities: LLMModel['capabilities'] = [
+    LLMCapabilities.Chat,
+    LLMCapabilities.ToolCalling,
+    LLMCapabilities.Streaming,
+  ];
 
   constructor(
     private readonly decide: (request: ChatModelRequest, n: number) => ChatResponse,

@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import type { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -12,7 +13,7 @@ import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
-import type { Message } from '../../packages/schema-message/src/index.js';
+import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
@@ -87,7 +88,10 @@ async function setup(opts: SetupOptions = {}) {
     },
     async save() {},
   };
+  /** 按条件删过的各次条件 */
+  const deletes: Array<Record<string, unknown>> = [];
   const deleteByFilter = async (filter: Record<string, unknown>) => {
+    deletes.push(filter);
     const before = entries.length;
     entries.splice(0, entries.length, ...entries.filter(entry => !matches(entry, filter)));
     return before - entries.length;
@@ -114,7 +118,7 @@ async function setup(opts: SetupOptions = {}) {
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(memoryVector, { indexing: opts.indexing ?? { concurrency: 1, maxQueueSize: 10 } });
   if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
-  return { app, host, entries, warns };
+  return { app, host, entries, deletes, warns };
 }
 
 const herImage = (content: string): Message => ({
@@ -400,5 +404,105 @@ describe('改写的两个发出方', () => {
     const after = `[阿一(30001)]: 看图 [图片: 一只狗 | ref:${image}]`;
     expect(rewritten).toEqual([[{ ...message, content: after }]]);
     await vi.waitFor(() => expect(entries.map(entry => entry.content)).toEqual([after]));
+  });
+});
+
+describe('群里一到就记的话补成最终的样子', () => {
+  /**
+   * 带存档的向量记忆；embedded 记下每次向量化的文本，archived 记下入站已归档的那一条，rewritten 记下改写通知。recognize 给了时登记
+   * 识别附件的媒体服务，交回它作各附件的描述；clearHistory 像 /clear 那样经清理链清这个会话的消息历史
+   */
+  async function arrivalSetup(opts: { recognize?: string } = {}) {
+    const embedded: string[] = [];
+    const s = await setup({
+      archive: true,
+      embedder: {
+        async embed(text) {
+          embedded.push(text);
+          return [0.1, 0.2, 0.3];
+        },
+      },
+    });
+    const { recognize } = opts;
+    if (recognize)
+      s.host.provide.use(media, {
+        processMessage: async (message: IncomingMessage) => {
+          message._attachmentDescriptions = (message.attachments ?? []).map(() => recognize);
+          return { total: 1, successCount: 1 };
+        },
+      } as never);
+    const rewritten: Message[][] = [];
+    const archived: Message[] = [];
+    s.host.events.use.on('memory:messages-rewritten', ({ messages }) => void rewritten.push(messages));
+    s.host.events.use.on('inbound:message:archived', ({ archivedMessage }) => void archived.push(archivedMessage));
+    const clearHistory = async () => {
+      const data: HookContextMap['memory:clear'] = { scope: 'session', sessionId: SESSION, results: [] };
+      await s.host.hooks.use.run('memory:clear', data, async () => {
+        await s.host.memory.use.clearSession(SESSION);
+        data.results.push({ source: 'memory', type: 'context', success: true, message: '' });
+      });
+    };
+    /** 等收录排完 */
+    const idle = () => new Promise(resolve => setTimeout(resolve, 20));
+    return {
+      ...s,
+      embedded,
+      rewritten,
+      archived,
+      clearHistory,
+      idle,
+      archive: s.app.bind({ messageArchive }).messageArchive.use,
+    };
+  }
+
+  it('一到就记下的不收录：收录等它经 archiveIncoming 记成最终的样子（没交给它的一直不收录）', async () => {
+    const { entries, embedded, archive, idle } = await arrivalSetup();
+    const message: IncomingMessage = { ...userIncoming, content: '<一句>' };
+    await archive.recordArrival(message);
+    await idle();
+    expect(entries).toEqual([]);
+    expect(embedded).toEqual([]);
+  });
+
+  it('带图的群话：补完时按补完的样子收录一次，只向量化一次，不删向量、不发改写通知', async () => {
+    const { entries, embedded, deletes, rewritten, archive, idle } = await arrivalSetup({ recognize: '一只猫' });
+    const message: IncomingMessage = {
+      ...userIncoming,
+      content: '<看图>',
+      attachments: [{ kind: 'image', data: 'https://example.invalid/a.png' }],
+    };
+    await archive.recordArrival(message);
+    await archive.archiveIncoming({ ...message, triggerType: 'direct' });
+    await vi.waitFor(() => expect(entries).toHaveLength(1));
+    await idle();
+    expect(entries.map(entry => entry.content)).toEqual([expect.stringContaining('一只猫')]);
+    expect(embedded).toEqual([expect.stringContaining('一只猫')]);
+    expect(deletes).toEqual([]);
+    expect(rewritten).toEqual([]);
+  });
+
+  it('判定放行之后补完时只多了触发类型：这一句只向量化一次；历史里那一条照样记下触发类型', async () => {
+    const { host, entries, embedded, archive, idle } = await arrivalSetup();
+    const message: IncomingMessage = { ...userIncoming, content: '<一句>' };
+    await archive.recordArrival(message);
+    await archive.archiveIncoming({ ...message, triggerType: 'direct' });
+    await vi.waitFor(() => expect(entries).toHaveLength(1));
+    await idle();
+    expect(embedded).toHaveLength(1);
+    const [stored] = await host.memory.use.getHistory(SESSION, 10);
+    expect(stored.metadata?.[WellKnownMetadataKeys.TriggerType]).toBe('direct');
+  });
+
+  it('补的时候那一条已被清掉（清消息历史期间还在判定）：在它到的位置另记，入站已归档发一次，向量记忆只收录一次', async () => {
+    const { entries, embedded, archived, archive, clearHistory, idle } = await arrivalSetup();
+    const message: IncomingMessage = { ...userIncoming, content: '<一句>' };
+    await archive.recordArrival(message);
+    await clearHistory();
+    const final = await archive.archiveIncoming({ ...message, triggerType: 'direct' });
+    expect(final?.message.timestamp).toBe(message.recordedAt);
+    await vi.waitFor(() => expect(entries.map(entry => entry.timestamp)).toEqual([message.recordedAt]));
+    await idle();
+    expect(archived).toEqual([final?.message]);
+    expect(embedded).toHaveLength(1);
   });
 });

@@ -193,16 +193,6 @@ export async function readHistory(
   return { messages: messages.filter((_, i) => !leftover.has(i)), count };
 }
 
-/** 比较两条消息是否在 role/timestamp/name/content 维度上等价（不比较 toolCalls / id） */
-export function isSameMessage(a: Message, b: Message): boolean {
-  return (
-    a.role === b.role &&
-    (a.timestamp ?? 0) === (b.timestamp ?? 0) &&
-    (a.name ?? '') === (b.name ?? '') &&
-    (a.content ?? '') === (b.content ?? '')
-  );
-}
-
 /**
  * LLM 解析失败时的可诊断说明（纯函数）：给人看的文字对象，发进聊天时按会话的语言显示，写日志取 toSource。
  *

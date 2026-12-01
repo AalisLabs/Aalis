@@ -22,7 +22,12 @@ import { memory as memoryService } from '@aalis/api-memory';
 import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-message-archive';
 import { type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
-import { originChatOf, rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
+import {
+  originChatOf,
+  rootSessionOf,
+  sessionKind,
+  sessionManager as sessionManagerService,
+} from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields as sessionFieldsService } from '@aalis/api-session-settings';
 import { isStorageUri, storage as storageService } from '@aalis/api-storage';
 import {
@@ -54,6 +59,7 @@ import type {
   TurnRecord,
 } from '@aalis/schema-message';
 import {
+  afterCut,
   arrivalTag,
   buildIncomingContent,
   CONTROL_KINDS,
@@ -61,6 +67,8 @@ import {
   getMessageName,
   getSenderLabel,
   groupToolCalls,
+  placeOf,
+  recordedStamps,
   WellKnownKinds,
   WellKnownMetadataKeys,
   wasAddressed,
@@ -75,7 +83,6 @@ import {
   formatToolArgsForLog,
   hasAttachmentDescriptions,
   INPUT_CONVENTIONS,
-  isSameMessage,
   parseToolArguments,
   queuedNote,
   readHistory,
@@ -161,6 +168,22 @@ function getModelMaxOutput(llm: Pick<LLMModel, 'maxOutputTokens'>): number {
 /** 条目固定的那个模型写成模型引用 */
 const refOf = (entry: ProviderEntry<LLMModel>): ModelRef => ({ provider: entry.use.providerId, model: entry.use.id });
 
+/** 这条输入带图 */
+const hasImage = (message: IncomingMessage): boolean => message.attachments?.some(a => a.kind === 'image') === true;
+
+/** 等 work 落定，signal 先中止时不再等（work 照样跑完，结果不用）；work 不拒绝 */
+function untilStopped(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const stop = () => resolve();
+    signal.addEventListener('abort', stop, { once: true });
+    void work.then(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    });
+  });
+}
+
 /** 一轮的结局 */
 type TurnOutcome = HookContextMap['agent:turn:after']['outcome'];
 
@@ -212,6 +235,10 @@ class DefaultAgent implements AgentService {
 
   /** 各会话的通道：在跑的一轮、待插入与排队的输入（见 session-queue.ts）。停机由 run() 直接经它停，清消息历史经 clearing */
   readonly queues: SessionQueues;
+  /** 各会话正在写的「一到就记」（见 arrive）：清消息历史在清之前等它们写完 */
+  private readonly arriving = new Map<string, Set<Promise<unknown>>>();
+  /** 逐条处理完、带的图识别已落定（识别完或失败）的输入：主模型不能看图时插入点只取落定了的（见 runTurn 的 insertJoined） */
+  private readonly described = new WeakSet<IncomingMessage>();
 
   /**
    * 节流日志状态：记录每个 session 上次 token:usage 日志的"轮次"与 ratio 桶。
@@ -313,6 +340,9 @@ class DefaultAgent implements AgentService {
     const release = this.queues.hold(sessionIds);
     try {
       await this.queues.stopAll(sessionIds ?? this.queues.sessions(), { archive: false, reason });
+      // 按住之前已在写的「一到就记」等它写完：写在清之后落下的会留在清空的历史里
+      const ids = sessionIds ?? [...this.arriving.keys()];
+      await Promise.all(ids.flatMap(id => [...(this.arriving.get(id) ?? [])]));
       await clear();
     } finally {
       release();
@@ -537,25 +567,52 @@ class DefaultAgent implements AgentService {
     this.logger.debug(lines.join('\n'));
   }
 
+  /**
+   * 按住（清消息历史、删会话）期间到的这一条等放开，交回放开时会话是不是换了一代（等的期间会话管理开始删了它，这是删除之前的
+   * 一代）。held 由调用方同步取：没被按住的不经这里、不让出事件循环，按住不会在取与往下走之间开始而漏过这一条
+   */
+  private async replacedAfter(held: Promise<void>, sessionId: string): Promise<boolean> {
+    const sm = this.caps.sessionManager.use;
+    const generation = sm.generationOf(sessionId);
+    await held;
+    return sm.generationOf(sessionId) !== generation;
+  }
+
+  async arrive(incoming: IncomingMessage): Promise<void> {
+    this.queues.arrived(incoming);
+    const { sessionId } = incoming;
+    const session = this.caps.sessionManager.use.getSession(sessionId);
+    if (incoming.source || !session || sessionKind(session) !== 'room') return;
+    // 按住期间到的等放开再记；删除之前的一代不记
+    const held = this.queues.held(sessionId);
+    if (held && (await this.replacedAfter(held, sessionId))) return;
+    const writing = this.caps.messageArchive.use
+      .recordArrival(incoming)
+      .catch((err: unknown) => this.logger.warn('入站消息没能一到就记进聊天记录:', err));
+    const set = this.arriving.get(sessionId) ?? new Set();
+    this.arriving.set(sessionId, set.add(writing));
+    await writing;
+    set.delete(writing);
+    if (set.size === 0) this.arriving.delete(sessionId);
+  }
+
+  /** 交给通道，等这条落定（所在的一轮结束，或它被放掉、被丢掉）才返回 */
   async handleMessage(incoming: IncomingMessage): Promise<void> {
     const { sessionId } = incoming;
-    // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间代号变了（会话管理开始删了这个会话）的是删除之前的一代，放掉、
-    // 不归档
+    // 清消息历史与删会话期间按住的会话等放开再交给通道；删除之前的一代放掉、不归档
     const held = this.queues.held(sessionId);
-    if (held) {
-      const sm = this.caps.sessionManager.use;
-      const generation = sm.generationOf(sessionId);
-      await held;
-      if (sm.generationOf(sessionId) !== generation) {
-        this.logRoute(incoming, '放掉');
-        return;
-      }
+    if (held && (await this.replacedAfter(held, sessionId))) {
+      this.logRoute(incoming, '放掉');
+      return;
     }
     // 一到就交给通道。新消息进来的方式在这条到的时候读，按它的入口平台（与开轮时读设置同一种读法）。逐条处理由通道开始：开轮的
     // 那一条在这一轮的第一步，别的当场开始
     let processing: Promise<IncomingMessage | undefined> | undefined;
     const prepare = () => (processing = this.prepareInput(incoming));
     const { whileBusy } = this.fields.get(sessionId, { platform: incoming.platform });
+    // 交进通道（或停机之后被放掉）：标上交接完的时刻（没一到就记的以它为位置）。在交之前标：逐条处理在交的当下就可能开始，处理后的
+    // 那一条带着它
+    incoming.handedOver = Date.now();
     const placement = this.queues.place(incoming, whileBusy, prepare);
     if (placement.route === 'drop') {
       this.logRoute(incoming, '放掉');
@@ -584,12 +641,30 @@ class DefaultAgent implements AgentService {
    * （丢掉这条）时没有
    */
   private async prepareInput(message: IncomingMessage): Promise<IncomingMessage | undefined> {
+    // 带附件的在中间件之前开始识别（一到就开始了的命中那一次）：识别记在交进通道的这一条上，中间件换成的展开拷贝带着它，等这一条
+    // 的一轮拿它报识别那一步（见 awaiting）时认得出
+    this.awaiting(message);
     const data: HookContextMap['agent:input:before'] = { message };
     let processed: IncomingMessage | undefined;
     await this.caps.hooks.use.run('agent:input:before', data, async () => {
       processed = data.message;
     });
-    return processed;
+    // 带图的记下识别什么时候落定，插入点据此当场判断（media 对同一条消息只识别一次，这里命中已开始的那一次）
+    const kept = processed;
+    if (kept && hasImage(kept) && this.caps.media.present) {
+      const settled = () => void this.described.add(kept);
+      this.caps.media.use.processMessage(kept).then(settled, settled);
+    }
+    return kept;
+  }
+
+  /**
+   * 带附件的输入交给媒体服务处理（同一条消息只处理一次，已开始的命中那一次）。给了 turn 的是这一轮在等它：这一轮要等的识别还在等
+   * 模型时，由媒体服务在这里的异步上下文（这一轮的）报一步。处理出错由媒体服务记告警
+   */
+  private awaiting(message: IncomingMessage, turn?: { id: string; acceptsImages?: boolean }): void {
+    if (!message.attachments?.length || !this.caps.media.present) return;
+    void this.caps.media.use.processMessage(message, turn && { turn }).catch(() => {});
   }
 
   /** 每条输入一行 debug：去向、到达序号、会话与回合，不记正文与昵称 */
@@ -613,6 +688,8 @@ class DefaultAgent implements AgentService {
     let outcome: TurnOutcome | undefined;
     try {
       await this.caps.hooks.use.run('agent:turn:before', { turnId, sessionId, inputs }, async () => {
+        // 第一步等这一批逐条处理完：其中要等的识别（输入阶段等的语音、视频与转文字的图）算这一轮里的一步
+        for (const message of turn.batch) this.awaiting(message, { id: turnId });
         const prepared = await this.queues.opened(turn);
         for (let i = inputs.length - 1; i >= 0; i--) {
           const message = prepared[i];
@@ -661,7 +738,14 @@ class DefaultAgent implements AgentService {
     const { platform } = first;
     const reportOnly = first.hostNotice?.reportOnly === true;
     const noticeLinks = reportOnly ? (first.content.match(NOTICE_URL) ?? []) : [];
-    const recordOf = (outcome: TurnOutcome): TurnRecord => ({ outcome, ...(first.source && { source: first.source }) });
+    // 截断点：第一条输入的位置。会话历史里在它之后一到就记下、还没补成最终样子的话不进上文（还在判定的；排着的、插进来的作为输入
+    // 交给模型），读上文时已判完、补成了最终样子的照常进；回合记录记下它，压缩据此认哪些到了的话已交给过她或定了不交
+    const cut = placeOf(first) ?? Number.NEGATIVE_INFINITY;
+    const recordOf = (outcome: TurnOutcome): TurnRecord => ({
+      outcome,
+      from: cut,
+      ...(first.source && { source: first.source }),
+    });
     // 回合记录一轮只写一次：回复了的随回复落库时写下，之后外发或 agent:turn:after 的中间件出错不再另记一条
     let recorded = false;
     /** 这一轮落过工具调用组 */
@@ -700,20 +784,31 @@ class DefaultAgent implements AgentService {
       return outcome;
     };
 
-    for (const input of inputs) {
-      input.archived = await this.archiveIncomingMessage(input.message, { turnId, entry: 'opened' });
-      this.queues.archived(input.message);
+    // 这一轮的设置在开轮时读一次（下一轮再读，改了不必重载）：插进来的输入不重读，同一轮里换模型或工具列表会改掉之后各次调用的
+    // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的。逐条处理期间被停下的不读设置、不解析模型
+    const settings = signal.aborted ? undefined : this.fields.get(sessionId, { platform });
+    const resolved = settings && this.resolveLLM(settings.llm);
+    // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），工具上下文与 agent:llm:before 同一个值
+    const acceptsImages = resolved?.use.capabilities.includes(LLMCapabilities.Vision) === true;
+    // 不能看图的：输入带的图等识别落定、描述写进正文再归档（交给模型的正文取归档交回的），这一轮被停下时不再等。能看图的不等，原图
+    // 直通，描述落定后由存档补进聊天记录
+    if (resolved && !acceptsImages)
+      await this.describedImages(
+        inputs.map(({ message }) => message),
+        turn,
+      );
+    // 被不归档的停止（清消息历史、删会话）作废了的：输入不归档，同逐条处理期间被它停下的
+    if (!turn.discarded) {
+      for (const input of inputs) {
+        input.archived = await this.archiveIncomingMessage(input.message, { turnId, entry: 'opened' });
+        this.queues.archived(input.message);
+      }
     }
-    // 逐条处理期间被停下的：归档完就收尾，不读设置、不解析模型、不往会话里发东西
-    if (signal.aborted) {
+    // 逐条处理期间（没读设置）或等描述期间被停下的：归档完（作废的不归档）就收尾，不往会话里发东西
+    if (!settings || signal.aborted) {
       await this.caps.events.use.emit('outbound:stream', { sessionId, turnId, platform, done: true });
       return end('aborted');
     }
-
-    // 这一轮的设置在开轮时读一次（下一轮再读，改了不必重载）：插进来的输入不重读，同一轮里换模型或工具列表会改掉之后各次调用的
-    // 前缀。同一会话的输入会话相同，入口平台只对没有出生平台的会话起作用，取开轮那条的
-    const settings = this.fields.get(sessionId, { platform });
-    const resolved = this.resolveLLM(settings.llm);
     if (!resolved) {
       const why = this.explainLLMFailure(settings.llm);
       this.logger.warn(`LLM 解析失败，无法处理消息：${toSource(why)}`);
@@ -724,9 +819,6 @@ class DefaultAgent implements AgentService {
       return signal.aborted ? end('aborted') : end('error', { error: why });
     }
     const llm = resolved.use;
-    // 这一轮的主模型能不能亲眼看图：按模型服务登记的能力（端点报告或单模型能力覆盖），
-    // 工具上下文与 agent:llm:before 同一个值
-    const acceptsImages = llm.capabilities.includes(LLMCapabilities.Vision);
 
     const maxTokens = getModelMaxOutput(llm);
     const contextLength = llm.contextLength;
@@ -743,7 +835,7 @@ class DefaultAgent implements AgentService {
 
       // 多方与否取根会话记下的聊天窗口，开轮时取一次：说明文字与焦点指引同一个出处
       const multiParty = originChatOf(sessionId, this.caps.sessionManager)?.multiParty === true;
-      const built = await this.buildMessages(turn, inputs, historyLimit, acceptsImages, multiParty, personaOpts);
+      const built = await this.buildMessages(turn, inputs, cut, historyLimit, acceptsImages, multiParty, personaOpts);
       const messages = built.messages;
       /** 会话历史的条数：这一轮开头的活跃条数（含没发给模型的），加本回合追加的工具调用、结果与插进来的输入 */
       let historyMessages = built.historyMessages;
@@ -804,10 +896,17 @@ class DefaultAgent implements AgentService {
 
       /**
        * 插入点（调用模型之前，组装与 agent:llm:before 之后、硬裁剪之前）：取这一轮待插入的输入，逐条归档、追加到消息末尾、挂上
-       * 各自的图，再增量组装、重跑 agent:llm:before（插进来的图要经它规范化），然后再取，取空为止
+       * 各自的图，再增量组装、重跑 agent:llm:before（插进来的图要经它规范化），然后再取，取空为止。主模型不能看图时只取不带图、
+       * 或图的识别已落定的前缀（交给它的正文要带描述），不在这里等：没落定的留在待插入里，之后的调用再取，这一轮收尾时转为排队、
+       * 开下一轮（开轮时等它的识别）
        */
+      const ready = acceptsImages
+        ? undefined
+        : (message: IncomingMessage) => !hasImage(message) || !this.caps.media.present || this.described.has(message);
       const insertJoined = async (data: typeof llmBeforeData) => {
-        for (let taken = this.queues.take(turn); taken.length > 0; taken = this.queues.take(turn)) {
+        // 还没取走的这一轮在等：其中要等的识别算这一轮里的一步
+        for (const message of this.queues.joining(turn)) this.awaiting(message, { id: turnId, acceptsImages });
+        for (let taken = this.queues.take(turn, ready); taken.length > 0; taken = this.queues.take(turn, ready)) {
           const joined: TurnInput[] = [];
           for (const message of taken) {
             joined.push({ message, archived: await this.archiveIncomingMessage(message, { turnId, entry: 'joined' }) });
@@ -815,11 +914,14 @@ class DefaultAgent implements AgentService {
             this.logRoute(message, '插入', turnId);
           }
           inputs.push(...joined);
+          // 读上文时已经记下的（群里的话一到就记）已算在这一轮开头的历史条数里，不再计。它们那时在截断点之后、还没补成最终的样子，
+          // 没进上文
+          const counted = [...recordedStamps(joined)].filter(at => built.read.has(at)).length;
           // 多方房间里插进被点名的：在它们之前另加一块列出至今被点名的各条，不改前面那块（之后各次请求仍以之前的为前缀）
           const focus = multiParty && joined.some(input => wasAddressed(input.message)) ? this.focusOf(inputs) : null;
           if (focus) data.messages.push(focus);
           for (const input of joined) data.messages.push(await this.inputMessage(input, acceptsImages));
-          historyMessages += joined.length;
+          historyMessages += joined.length - counted;
           await assemblePromptContributions(this.caps, data, inputs, {
             buildTimeoutMs: this.promptBuildTimeoutMs,
             signal,
@@ -1401,32 +1503,40 @@ class DefaultAgent implements AgentService {
 
   /**
    * 构建发送给 LLM 的消息列表。历史按会话的条数线成段丢弃（见 readHistory）：historyLimit 为 0 或没设置时发全部活跃历史，
-   * 跳过这一轮各条输入的归档。historyMessages 是会话活跃历史里对话消息的条数（事件标记不算；含已归档的这一轮的输入与没发给
-   * 模型的部分），与之后的清洗、裁剪无关；history 是发出的历史那一段的消息对象，硬裁剪按它认出历史。历史之后依次是易变块、
+   * 跳过这一轮各条输入的归档与截断点 cut 之后一到就记下、还没判完的各条（见 modelHistory）。historyMessages 是会话活跃历史里对话
+   * 消息的条数（事件标记不算；含已归档的这一轮的输入与没发给模型的部分），与之后的清洗、裁剪无关；history 是发出的历史那一段的消息
+   * 对象，硬裁剪按它认出历史；read 是读出的那一段各条的时间戳（含跳过的）。历史之后依次是易变块、
    * 由排着的真人消息开的一轮的说明、多方房间里有被点名的输入时的焦点指引、各条输入。acceptsImages 是这一轮的主模型能不能看图，
    * media 缺席时由它定当轮的图交不交
    */
   private async buildMessages(
     turn: Turn,
     inputs: readonly TurnInput[],
+    cut: number,
     historyLimit: number | undefined,
     acceptsImages: boolean,
     multiParty: boolean,
     personaOpts: PersonaSessionOptions,
-  ): Promise<{ messages: Message[]; historyMessages: number; history: ReadonlySet<Message> }> {
+  ): Promise<{
+    messages: Message[];
+    historyMessages: number;
+    history: ReadonlySet<Message>;
+    read: ReadonlySet<number>;
+  }> {
     const messages: Message[] = [];
     let historyMessages = 0;
+    let read: ReadonlySet<number> = new Set();
     const { sessionId } = turn;
 
     // 1. 系统提示
     const systemPrompt = this.buildSystemPrompt(personaOpts);
     messages.push({ role: 'system', content: systemPrompt, metadata: { injector: 'persona' } });
 
-    // 2. 历史消息：跳过这一轮已归档的输入
+    // 2. 历史消息：跳过这一轮的输入
     try {
-      const archived = inputs.flatMap(input => (input.archived ? [input.archived] : []));
-      const past = await this.modelHistory(sessionId, historyLimit, archived);
+      const past = await this.modelHistory(sessionId, historyLimit, { skip: recordedStamps(inputs), cut });
       historyMessages = past.count;
+      read = past.read;
       if (past.dropped > 0) {
         this.logger.warn(`历史消息中发现不完整工具调用组，已跳过 ${past.dropped} 条 (session=${sessionId})`);
       }
@@ -1449,7 +1559,7 @@ class DefaultAgent implements AgentService {
         content: `[宿主通知]\n${first.content}${untrusted ? `\n\n${untrusted}` : ''}`,
         metadata: { injector: WellKnownKinds.HostNotice },
       });
-      return { messages, historyMessages, history };
+      return { messages, historyMessages, history, read };
     }
 
     // 3a. proactive 分支：系统代发给本会话的任务指令（如 workflow 的 agent 节点）
@@ -1467,7 +1577,7 @@ class DefaultAgent implements AgentService {
           `不是用户请求。处理时不要使用「您」「请问」等面向用户的措辞，按指令直接执行并简明回报结果。\n`,
         metadata: { injector: WellKnownKinds.CrossSessionDelegation },
       });
-      return { messages, historyMessages, history };
+      return { messages, historyMessages, history, read };
     }
 
     // 3b. 普通用户消息分支
@@ -1505,14 +1615,14 @@ class DefaultAgent implements AgentService {
 
     for (const input of inputs) messages.push(await this.inputMessage(input, acceptsImages));
 
-    return { messages, historyMessages, history };
+    return { messages, historyMessages, history, read };
   }
 
   /**
    * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
    * （空闲开话题的提示不落档、归档失败）按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、
-   * api-message-archive 的 speakerOf）。时间取归档时间戳，即进入这一轮的时刻：之后进历史时是同一个标注，前缀不变。带图的挂上它
-   * 自己的图。空闲开话题的提示以 system 交出
+   * api-message-archive 的 speakerOf）。时间取归档时间戳（群里一到就记下的是到的时刻，别的是进入这一轮的时刻）：之后进历史时
+   * 是同一个标注，前缀不变。带图的挂上它自己的图。空闲开话题的提示以 system 交出
    */
   private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
     const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));
@@ -2007,33 +2117,36 @@ class DefaultAgent implements AgentService {
     assistantMessage: Message,
     toolMessages: Message[],
   ): Promise<void> {
+    // 同一个时间戳交给存档：它的时钟把这一组的各条按写入先后往后错开
     const timestamp = Date.now();
     await this.saveToMemory(sessionId, { ...assistantMessage, timestamp });
-    for (let i = 0; i < toolMessages.length; i++) {
+    for (const toolMessage of toolMessages) {
       // 工具交出的图只服务本回合的主模型（data URI 体积大、历史回看也不再需要它），不落库
-      const { images: _transient, ...persisted } = toolMessages[i];
-      await this.saveToMemory(sessionId, { ...persisted, timestamp: timestamp + i + 1 });
+      const { images: _transient, ...persisted } = toolMessage;
+      await this.saveToMemory(sessionId, { ...persisted, timestamp });
     }
   }
 
   /**
-   * 交给模型的会话历史，真实回合与 token:request 的快照共用：按条数线读出的那一段（见 readHistory）清洗工具调用组，跳过控制类
-   * 与 skip 里的各条，用户消息加时间标注，其余照存的原文交出。改动都在副本上：记忆服务可能直接交出存着的
-   * 消息对象。count 同 readHistory，dropped 是清洗跳过的条数；没有记忆服务时为空。不记日志：快照同样走这里，跳过的条数由真实
-   * 回合的调用点记
+   * 交给模型的会话历史，真实回合与 token:request 的快照共用：按条数线读出的那一段（见 readHistory）清洗工具调用组，跳过控制类；
+   * 在一轮里（给了 turn）另跳过这一轮的输入（时间戳在 skip 里的）与截断点 cut 之后一到就记下、还没补成最终样子的各条（schema-message
+   * 的 afterCut：还在判定、排着或插进这一轮的话），用户消息加时间标注，其余照存的原文交出。改动都在副本上：
+   * 记忆服务可能直接交出存着的消息对象。count 同 readHistory，dropped 是清洗跳过的条数，read 是读出的那一段各条的时间戳（含跳过的）；
+   * 没有记忆服务时为空。不记日志：快照同样走这里，跳过的条数由真实回合的调用点记
    */
   private async modelHistory(
     sessionId: string,
     historyLimit: number | undefined,
-    skip: readonly Message[] = [],
-  ): Promise<{ messages: Message[]; count: number; dropped: number }> {
-    if (!this.caps.memory.present) return { messages: [], count: 0, dropped: 0 };
+    turn?: { skip: ReadonlySet<number>; cut: number },
+  ): Promise<{ messages: Message[]; count: number; dropped: number; read: ReadonlySet<number> }> {
+    if (!this.caps.memory.present) return { messages: [], count: 0, dropped: 0, read: new Set() };
     const stored = await readHistory(this.caps.memory.use, sessionId, historyLimit);
     const { kept, dropped } = this.sanitizeToolCallHistory(stored.messages);
     const now = Date.now();
     const messages: Message[] = [];
     for (const m of kept) {
-      if (skip.some(input => isSameMessage(m, input))) continue;
+      // 这一轮的输入按时间戳认（存档写下的各条时间戳各不相同；补过附件描述的正文与读到的未必相同）
+      if (turn && ((m.timestamp !== undefined && turn.skip.has(m.timestamp)) || afterCut(m, turn.cut))) continue;
       if (CONTROL_KINDS.includes(m.kind ?? '')) continue;
       // 为用户消息注入时间标注，帮助 LLM 理解时间先后
       if (m.role === 'user' && m.timestamp && m.content) {
@@ -2045,7 +2158,8 @@ class DefaultAgent implements AgentService {
       }
       messages.push(m);
     }
-    return { messages, count: stored.count, dropped };
+    const read = new Set(stored.messages.flatMap(m => (m.timestamp === undefined ? [] : [m.timestamp])));
+    return { messages, count: stored.count, dropped, read };
   }
 
   /**
@@ -2062,7 +2176,27 @@ class DefaultAgent implements AgentService {
     return { kept, dropped };
   }
 
-  /** 归档一条输入：进了一轮的带回合 id 与进入方式（开轮 opened，插进来 joined），放掉的不带 */
+  /**
+   * 等这几条输入带的图识别落定（描述写回消息），这一轮被停下时不再等：这一轮的主模型不能看图时，交给它的正文要带描述。media 对同一条
+   * 消息只识别一次，在途的命中那一次，还在等模型时由它报成这一轮里的一步；media 不在时没有描述可等。识别出错照这时的样子交出（告警
+   * 由 media 记）
+   */
+  private async describedImages(messages: readonly IncomingMessage[], turn: Turn): Promise<void> {
+    if (!this.caps.media.present) return;
+    const media = this.caps.media.use;
+    const { turnId, controller } = turn;
+    const described = Promise.all(
+      messages
+        .filter(hasImage)
+        .map(message => media.processMessage(message, { turn: { id: turnId, acceptsImages: false } }).catch(() => {})),
+    );
+    await untilStopped(described, controller.signal);
+  }
+
+  /**
+   * 归档一条输入：进了一轮的带回合 id 与进入方式（开轮 opened，插进来 joined），放掉的不带；一到就记下过的，存档只补那一条、
+   * 不记回合
+   */
   private async archiveIncomingMessage(
     message: IncomingMessage,
     turn?: { turnId: string; entry: 'opened' | 'joined' },

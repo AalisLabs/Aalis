@@ -645,29 +645,47 @@ describe('时间线', () => {
     expect(within(await timeline()).getByText('回来了')).toBeTruthy();
   });
 
-  it('会话里的一步：在做的那一行转圈（快照里来的也转），做完不转；开这一轮的提问晚到也排在这一段的最前面，并进来的照到的先后', async () => {
+  it('会话里的一步：在做的那一行转圈（快照里来的也转），做完拿掉；开这一轮的提问晚到也排在这一段的最前面，并进来的照到的先后', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
-        snapshot([turn('t1'), notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' })]),
+        snapshot([notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }), turn('t1')]),
     });
     const region = await timeline();
-    const row = () => within(region).getByText(/识图/).closest('.notice') as HTMLElement;
-    expect(row().querySelector('.spin')).toBeTruthy();
+    const row = () => within(region).queryByText(/识图/)?.closest('.notice') as HTMLElement | null | undefined;
+    expect(row()?.querySelector('.spin')).toBeTruthy();
     act(() => {
-      push('completed', notice('step/1', '识图完成', { turnId: 't1', topic: 'media', step: 'ended' }));
       push('completed', userMessage('u1', '这只猫在干什么', { turnId: 't1', entry: 'opened' }));
       push('started', reasoning('r1', '图里是一只橘猫'));
       push('completed', userMessage('u2', '它几岁了', { turnId: 't1', entry: 'joined' }));
     });
     await vi.waitFor(() => expect(within(region).getByText('它几岁了')).toBeTruthy());
-    expect(row().querySelector('.spin')).toBeNull();
-    const shown = [...region.querySelectorAll('.message[data-from="user"], .notice, .reasoning')].map(el =>
-      ['这只猫在干什么', '识图完成', '思考', '它几岁了'].find(text => el.textContent?.includes(text)),
-    );
-    expect(shown).toEqual(['这只猫在干什么', '识图完成', '思考', '它几岁了']);
+    const shown = () =>
+      [...region.querySelectorAll('.message[data-from="user"], .notice, .reasoning')].map(el =>
+        ['这只猫在干什么', '正在识图', '思考', '它几岁了'].find(text => el.textContent?.includes(text)),
+      );
+    expect(shown()).toEqual(['这只猫在干什么', '正在识图', '思考', '它几岁了']);
+    act(() => push('completed', notice('step/1', '识图完成', { turnId: 't1', topic: 'media', step: 'ended' })));
+    await vi.waitFor(() => expect(row()).toBeUndefined());
+    expect(within(region).queryByText('识图完成')).toBeNull();
+    expect(shown()).toEqual(['这只猫在干什么', '思考', '它几岁了']);
   });
 
-  it('会话里的一步不算她这一轮的产出：没有回复的一轮里有做完的一步，照旧没有回滚、照旧并进「N 轮没有回复」；种类与通知种类同名时照样画成一行步骤', async () => {
+  it('会话里的一步做完就不留（它不进聊天记录，刷新之后同样没有）：压缩时实时只剩分隔线那一行「对话已压缩」，与刷新之后一样', async () => {
+    app = await renderApp('/s/s1', { 'session/subscribe': () => snapshot([]) });
+    const region = await timeline();
+    act(() => {
+      push('started', notice('step/c', '正在压缩对话', { topic: 'compress', step: 'running' }));
+    });
+    await vi.waitFor(() => expect(within(region).getByText('正在压缩对话')).toBeTruthy());
+    act(() => {
+      push('completed', notice('1000', '对话已压缩', { topic: 'event-marker' }));
+      push('completed', notice('step/c', '对话已压缩', { topic: 'compress', step: 'ended' }));
+    });
+    await vi.waitFor(() => expect(within(region).queryByText('正在压缩对话')).toBeNull());
+    expect(within(region).getAllByText('对话已压缩')).toHaveLength(1);
+  });
+
+  it('会话里的一步不算她这一轮的产出：没有回复的一轮里有还在做的一步，照旧没有回滚、照旧并进「N 轮没有回复」；种类与通知种类同名时照样画成一行步骤', async () => {
     const asked = (itemId: string, text: string, turnId: string) =>
       userMessage(itemId, text, { turnId, entry: 'opened' });
     app = await renderApp('/s/s1', {
@@ -676,16 +694,16 @@ describe('时间线', () => {
           asked('u1', '第一句', 't1'),
           turn('t1', { outcome: 'silent' }),
           asked('u2', '第二句', 't2'),
-          notice('step/2', '识图完成', { turnId: 't2', topic: 'command-reply', step: 'ended' }),
+          notice('step/2', '正在识图', { turnId: 't2', topic: 'command-reply', step: 'running' }),
           turn('t2', { outcome: 'silent' }),
         ]),
     });
     const region = await timeline();
     const log = within(region);
-    await vi.waitFor(() => expect(log.getByText('识图完成')).toBeTruthy());
+    await vi.waitFor(() => expect(log.getByText('正在识图')).toBeTruthy());
     expect(log.queryAllByRole('button', { name: '回滚这一轮' })).toHaveLength(0);
     expect([...region.querySelectorAll('.turn-outcome')].map(node => node.textContent)).toEqual(['2 轮没有回复']);
-    expect(log.getByText('识图完成').closest('.notice')).toBeTruthy();
+    expect(log.getByText('正在识图').closest('.notice')).toBeTruthy();
     expect(region.querySelector('.command-reply')).toBeNull();
   });
 
@@ -695,17 +713,20 @@ describe('时间线', () => {
     const other = { platform: 'onebot', userId: '2', nickname: '路人', owner: false };
     act(() => {
       push('started', turn('t1'));
-      push('started', notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }));
-      push('completed', userMessage('o1', '别人的一句', { speaker: other }));
-      push('completed', notice('step/1', '识图完成', { turnId: 't1', topic: 'media', step: 'ended' }));
-      push('completed', userMessage('u1', '这只猫在干什么', { turnId: 't1', entry: 'opened' }));
-      push('completed', agentMessage('a1', '在晒太阳', { turnId: 't1' }));
+      push('started', notice('step/1', '正在识图', { turnId: 't1', topic: 'media', step: 'running' }), 's1', {
+        insertBefore: 't1',
+      });
+      push('completed', userMessage('o1', '别人的一句', { speaker: other }), 's1', { insertBefore: 't1' });
+      push('completed', userMessage('u1', '这只猫在干什么', { turnId: 't1', entry: 'opened' }), 's1', {
+        insertBefore: 't1',
+      });
+      push('started', agentMessage('a1', '在晒太阳', { turnId: 't1' }), 's1', { insertBefore: 't1' });
     });
     await vi.waitFor(() => expect(region.textContent).toContain('在晒太阳'));
     const shown = [...region.querySelectorAll('.message, .notice')].map(el =>
-      ['识图完成', '别人的一句', '这只猫在干什么', '在晒太阳'].find(text => el.textContent?.includes(text)),
+      ['正在识图', '别人的一句', '这只猫在干什么', '在晒太阳'].find(text => el.textContent?.includes(text)),
     );
-    expect(shown).toEqual(['别人的一句', '这只猫在干什么', '识图完成', '在晒太阳']);
+    expect(shown).toEqual(['别人的一句', '这只猫在干什么', '正在识图', '在晒太阳']);
   });
 
   it('会话里的一步：开轮的提问到之前这一轮先后有两步、中间隔着别人的话，并到提问后面时两步照开始的先后排', async () => {
@@ -727,6 +748,40 @@ describe('时间线', () => {
       texts.find(text => el.textContent?.includes(text)),
     );
     expect(shown).toEqual(['<别人的话>', '<别人又一句>', '<开轮提问>', '<第一步>', '<第二步>', '<回复>']);
+  });
+
+  it('推送里带 insertBefore 的新条目排在那一条之前（她这一步还没落库时别人说的话）；那一条不在时接在最后，已有的条目原地更新', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([userMessage('u1', '<甲的话>'), turn('t1')]),
+    });
+    const region = await timeline();
+    const other = { platform: 'onebot', userId: '2', nickname: '路人', owner: false };
+    act(() => {
+      push('started', agentMessage('a1', '<写到一半>'));
+      push('completed', userMessage('u2', '<乙的话>', { speaker: other }), 's1', { insertBefore: 'a1' });
+      push('completed', userMessage('u3', '<丙的话>', { speaker: other }), 's1', { insertBefore: 'zz-missing' });
+      push('completed', userMessage('u2', '<乙改过的话>', { speaker: other }), 's1', { insertBefore: 'u1' });
+    });
+    await vi.waitFor(() => expect(within(region).getByText('<丙的话>')).toBeTruthy());
+    const texts = ['<甲的话>', '<乙改过的话>', '<写到一半>', '<丙的话>'];
+    const shown = [...region.querySelectorAll('.message')].map(el =>
+      texts.find(text => el.textContent?.includes(text)),
+    );
+    expect(shown).toEqual(texts);
+  });
+
+  it('推送标了只换已有的（落了库的消息被改写）：已有的原地换掉，没有的不放（它在还没翻出的更早历史里）', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () => snapshot([userMessage('u1', '<到的时候>')], { before: 'older' }),
+    });
+    const region = await timeline();
+    act(() => {
+      push('completed', userMessage('u1', '<补完>'), 's1', { replace: true });
+      push('completed', userMessage('u0', '<更早的改写>'), 's1', { replace: true });
+    });
+    await vi.waitFor(() => expect(within(region).getByText('<补完>')).toBeTruthy());
+    expect(within(region).queryByText('<到的时候>')).toBeNull();
+    expect(within(region).queryByText('<更早的改写>')).toBeNull();
   });
 
   it('会话里的一步：整段只有步骤的一段不出回滚（这一轮被清掉、识图还在做时只剩这一行），步骤不进聊天记录，这一段没有可回滚的', async () => {
@@ -756,13 +811,13 @@ describe('时间线', () => {
           asked('u1', '第一句', 't1'),
           turn('t1', { outcome: 'silent' }),
           userMessage('x1', '被吞掉的一张图'),
-          notice('step/x', '识图完成', { topic: 'media', step: 'ended' }),
+          notice('step/x', '正在识图', { topic: 'media', step: 'running' }),
           asked('u2', '第二句', 't2'),
           turn('t2', { outcome: 'silent' }),
         ]),
     });
     const region = await timeline();
-    await vi.waitFor(() => expect(within(region).getByText('识图完成')).toBeTruthy());
+    await vi.waitFor(() => expect(within(region).getByText('正在识图')).toBeTruthy());
     expect([...region.querySelectorAll('.turn-outcome')].map(node => node.textContent)).toEqual(['2 轮没有回复']);
   });
 
@@ -1424,37 +1479,25 @@ describe('收起、没有回复与运行指示', () => {
 });
 
 describe('回滚放回输入框', () => {
-  const rewound = (scope: string) => ({
-    ok: true,
-    restored: [],
-    deleted: [],
-    errors: [],
-    alsoChangedBy: [],
-    ...(scope === 'code-and-chat' ? { deletedMessages: 2, chatDeleted: true } : {}),
-  });
-
-  it('连对话一起回滚：那一轮 owner 的各条输入（开轮的与插进来的）空行连起来放回输入框，别人的不放，附件不放回、不自动发；只回滚文件时输入框不动', async () => {
+  it('连对话一起回滚：服务端交回的那一轮 owner 的文字放回输入框（群里的输入不带回合 id 也一样），附件不放回、不自动发；只回滚文件时输入框不动', async () => {
+    const prompt = '把配置改成生产的\n\n顺便把日志级别也调低';
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
-          userMessage('u0', '上一轮的', { turnId: 't0', entry: 'opened' }),
-          turn('t0', { outcome: 'replied' }),
-          agentMessage('a0', '好', { turnId: 't0' }),
-          userMessage('u1', '把配置改成生产的', {
-            turnId: 't1',
-            entry: 'opened',
-            attachments: [{ kind: 'file', name: '配置.yaml' }],
-          }),
+          userMessage('u1', '把配置改成生产的', { attachments: [{ kind: 'file', name: '配置.yaml' }] }),
           turn('t1', { outcome: 'replied' }),
-          userMessage('u2', '别人插的话', {
-            turnId: 't1',
-            entry: 'joined',
-            speaker: { platform: 'onebot', userId: '20001', owner: false },
-          }),
-          userMessage('u3', '顺便把日志级别也调低', { turnId: 't1', entry: 'joined' }),
+          userMessage('u2', '别人插的话', { speaker: { platform: 'onebot', userId: '20001', owner: false } }),
+          userMessage('u3', '顺便把日志级别也调低'),
           agentMessage('a1', '改好了', { turnId: 't1' }),
         ]),
-      'turn/rewind': ({ scope }) => rewound(scope),
+      'turn/rewind': ({ scope }) => ({
+        ok: true,
+        restored: [],
+        deleted: [],
+        errors: [],
+        alsoChangedBy: [],
+        ...(scope === 'code-and-chat' ? { deletedMessages: 4, chatDeleted: true, prompt } : {}),
+      }),
       'turn/send': () => ({}),
     });
     const log = within(await timeline());
@@ -1468,7 +1511,7 @@ describe('回滚放回输入框', () => {
     await rewind('回滚文件改动');
     expect(box.value).toBe('');
     await rewind('回滚文件改动与这一轮对话');
-    expect(box.value).toBe('把配置改成生产的\n\n顺便把日志级别也调低');
+    expect(box.value).toBe(prompt);
     expect(main().queryByRole('list', { name: '附件' })).toBeNull();
     expect(requests('turn/send')).toEqual([]);
   });

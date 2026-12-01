@@ -5,6 +5,9 @@ import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '多模态媒体识别',
+  recognitionTimeoutMsLabel: '一条消息的识别上限（毫秒）',
+  recognitionTimeoutMsDescription:
+    '一条消息的附件（图片、语音、视频）从开始处理到识别完一共最多这么久；到时还在识别的停下、还没轮到的不再开始，都按识别失败处理。看图工具不受它管。须为正整数，否则实例转为出错',
   visionLabel: '图像识别',
   visionPreferLabel: '识别模型',
   visionPreferDescription: '把图片转成文字描述的模型。留空则自动选择优先级最高的能看图的模型。',
