@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { App, type AppOptions, LogHub, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
-import { puppeteerCliPath } from '../../packages/util-chromium/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -15,9 +14,10 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 浏览器的启动：
 // - 网络闸先于浏览器启动；闸启动失败（监听失败）就不启动浏览器，报闸的错误，下次调用重新尝试。
-//   「请确保已安装 Chrome」的提示只跟在浏览器本身启动失败后面，闸的错误与 Chrome 装没装无关。提示里的安装命令用 node 跑
-//   util-chromium 依赖的那份 puppeteer 的命令行：puppeteer 是间接依赖，不提升依赖的布局下 npx 会另取一份、装上别的版本的 Chrome。
-// - 并发的首次调用共用同一次启动；启动途中插件被停用时，这一代浏览器由启动方自己关掉（不等关闭落定），调用报错。
+// - 浏览器本身启动失败时报它的原话，不附安装 Chrome 的命令：失败的原因不止没装，自带的没装时启动器自己写明安装命令
+//   （见 tool-browser-chrome-download 与 util-chromium-launch）。
+// - 并发的首次调用共用同一次启动；启动途中插件被停用时调用报错：还没交给 puppeteer 的不再启动浏览器，启动完成（第一个页面
+//   开出来）、还没交出的由启动方自己关掉，停用等这次关闭落定（还在启动的由启动器强杀，见 tool-browser-abort）。
 // - 浏览器崩溃后重启沿用同一道闸，不另行启动监听。
 // - 经管道连浏览器：这里只断言启动参数带 pipe: true；宿主不经停机退出时浏览器随之退出，
 //   由 test/utils/util-chromium-launch.test.ts 守。
@@ -45,7 +45,6 @@ const fake = vi.hoisted(() => {
   const launch = vi.fn(async () => {
     const state = { closed: false };
     instances.push(state);
-    await new Promise(r => setTimeout(r, 200));
     const page = {
       setDefaultTimeout: () => {},
       goto,
@@ -59,6 +58,11 @@ const fake = vi.hoisted(() => {
         return !state.closed;
       },
       on: () => {},
+      off: () => {},
+      // 第一个页面 200 毫秒后开出，其间不听取消：停用落在这段里的，第一个页面与停用同时到
+      waitForTarget: () => new Promise(r => setTimeout(r, 200)),
+      // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
+      process: () => null,
       close: () => {
         state.closed = true;
         return closeResult();
@@ -166,14 +170,13 @@ function openConnections(server: Server): Promise<number> {
 }
 
 describe('网络闸启动失败', () => {
-  it('不启动浏览器，报闸的错误、不附安装 Chrome 的提示；下次调用重新启动闸', async () => {
+  it('不启动浏览器，报闸的错误；下次调用重新启动闸', async () => {
     const { app, handlers } = await startBrowserTools();
     try {
       gateNet.failListen = true;
       const first = await navigate(handlers);
       expect(first.error).toContain('浏览器网络闸启动失败');
       expect(first.error).toContain('zz-listen 失败');
-      expect(first.error).not.toContain('请确保已安装 Chrome');
       expect(fake.launch).not.toHaveBeenCalled();
 
       gateNet.failListen = false;
@@ -216,15 +219,12 @@ describe('浏览器进程', () => {
 });
 
 describe('浏览器本身启动失败', () => {
-  it('报启动失败并附安装 Chrome 的确切命令', async () => {
+  it('报启动失败的原话，不附安装 Chrome 的命令', async () => {
     const { app, handlers } = await startBrowserTools();
     try {
       fake.launch.mockRejectedValueOnce(new Error('zz-launch 失败'));
       const out = await navigate(handlers);
-      expect(out.error).toContain('zz-launch 失败');
-      expect(out.error).toContain(
-        `请确保已安装 Chrome: "${process.execPath}" "${puppeteerCliPath()}" browsers install chrome`,
-      );
+      expect(out.error).toBe('浏览器启动失败: zz-launch 失败');
     } finally {
       await app.stop();
     }
@@ -243,7 +243,7 @@ describe('启动单飞与停用', () => {
     expect(gateNet.servers.map(s => s.listening)).toEqual([false]);
   });
 
-  it('启动途中停用：调用报错，这一代浏览器被关掉；停用后到达的调用不再启动闸与浏览器', async () => {
+  it('启动途中停用：调用报错，浏览器不再启动；停用后到达的调用不再启动闸与浏览器', async () => {
     const { app, handlers } = await startBrowserTools();
     // 停用落在闸还没监听上的时候：收尾要等这次启动落定，才关得到随后才启动好的闸
     gateNet.listenDelayMs = 100;
@@ -251,11 +251,10 @@ describe('启动单飞与停用', () => {
     await new Promise(r => setTimeout(r, 20));
     await app.stop();
     expect((await pending).error).toContain('浏览器工具已停用');
-    expect(fake.instances).toEqual([{ closed: true }]);
 
     const late = await navigate(handlers);
     expect(late.error).toContain('浏览器工具已停用');
-    expect(fake.launch).toHaveBeenCalledTimes(1);
+    expect(fake.launch).not.toHaveBeenCalled();
     expect(gateNet.servers.map(s => s.listening)).toEqual([false]);
   });
 });
@@ -283,7 +282,7 @@ describe('停用时浏览器关闭一直阻塞或失败', () => {
     await app.stop();
   });
 
-  it('启动途中停用、关闭这一代浏览器还没返回：闸已经关闭，调用报「浏览器工具已停用」', async () => {
+  it('第一个页面与停用同时到、关闭这一代浏览器还没返回：闸已经关闭，调用报「浏览器工具已停用」', async () => {
     const { app, handlers } = await startBrowserTools(true);
     const closing = deferred();
     fake.closeResult.mockReturnValueOnce(closing.promise);
@@ -297,7 +296,7 @@ describe('停用时浏览器关闭一直阻塞或失败', () => {
     expect((await pending).error).toContain('浏览器工具已停用');
   });
 
-  it('启动途中停用、关闭这一代浏览器失败：调用仍报「浏览器工具已停用」，关闭失败记 warn', async () => {
+  it('第一个页面与停用同时到、关闭这一代浏览器失败：调用仍报「浏览器工具已停用」，关闭失败记 warn', async () => {
     const hub = new LogHub();
     const warns: string[] = [];
     hub.onEntry(entry => {
@@ -309,7 +308,7 @@ describe('停用时浏览器关闭一直阻塞或失败', () => {
     await new Promise(r => setTimeout(r, 20));
     await app.stop();
     expect((await pending).error).toBe('浏览器工具已停用');
-    expect(warns).toContainEqual(expect.stringContaining('停用时关闭新启动的浏览器失败: zz-close 失败'));
+    expect(warns).toContainEqual(expect.stringContaining('关闭浏览器失败: zz-close 失败'));
   });
 });
 

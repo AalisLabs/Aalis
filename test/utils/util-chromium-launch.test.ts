@@ -1,7 +1,19 @@
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OfflineRenderer, type RenderRequest, RenderUnavailableError } from '../../packages/util-chromium/src/index.js';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import puppeteer from '../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js';
+import {
+  ChromiumLaunchError,
+  ChromiumSetupError,
+  launchChromium,
+  OfflineRenderer,
+  type RenderRequest,
+  RenderUnavailableError,
+} from '../../packages/util-chromium/src/index.js';
+import { puppeteerCliPath } from '../../packages/util-chromium/src/launch.js';
+import { chromiumProfiles } from '../helpers/chromium-profiles.js';
 
 // ════════════════════════════════════════════════════════════
 // 启动与沙箱（真 Chromium）：
@@ -11,6 +23,10 @@ import { OfflineRenderer, type RenderRequest, RenderUnavailableError } from '../
 // - sandbox 为真：不带这两项启动，启动失败就抛 RenderUnavailableError，不加 --no-sandbox 再启动，下次渲染照样带沙箱启动。
 // - 宿主这一侧的连接一断，浏览器随之退出：宿主不经停机退出（崩溃、被 SIGKILL、未捕获异常）时系统关掉宿主持有的
 //   全部句柄，浏览器不能整组留下（崩溃与 SIGKILL 时 exit 钩子也不跑）。用例照此关掉与浏览器的连接和子进程的全部管道来模拟。
+// - 要启动的可执行文件不在时，系统临时目录里不留用户数据目录：调用方给的、puppeteer 配置里的不在，交给 puppeteer 启动时由它
+//   报出，抛 ChromiumLaunchError、消息是它的原话；没给路径、自带的 Chrome 没装，还没交给 puppeteer，抛 ChromiumSetupError，写明
+//   没装、该在哪、安装命令。没给路径时求自带 Chrome 的路径，puppeteer 在那一步抛的错（缓存里的 .metadata 不是合法 JSON、平台
+//   不受支持）同样抛 ChromiumSetupError、消息是它的原话；建不了用户数据目录也是。
 // 「带沙箱启动失败」由外包的 launch 模拟：参数里没有 --no-sandbox 就抛错。
 // ════════════════════════════════════════════════════════════
 
@@ -39,7 +55,11 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
     probe.browsers.push(browser as (typeof probe.browsers)[number]);
     return browser;
   };
-  return { ...actual, default: { ...actual.default, launch }, launch };
+  // 默认导出换掉 launch，其余照转真的 puppeteer（含读它私有状态的 getter）
+  const puppeteer = new Proxy(actual.default, {
+    get: (target, key) => (key === 'launch' ? launch : Reflect.get(target, key)),
+  });
+  return { ...actual, default: puppeteer, launch };
 });
 
 const ENTRY = 'https://render.invalid/';
@@ -126,9 +146,10 @@ describe('沙箱', () => {
   });
 
   it('sandbox 为假也启动失败时抛 RenderUnavailableError，只启动一次', async () => {
+    // 在的可执行文件、却不是 Chrome：启动失败
     const broken = new OfflineRenderer({
       sandbox: false,
-      executablePath: '/nonexistent/works-chrome',
+      executablePath: process.execPath,
       idleShutdownSec: 0,
       logger: { debug: () => {}, info: () => {}, warn: () => {} },
     });
@@ -138,9 +159,102 @@ describe('沙箱', () => {
   });
 });
 
+describe('启动之前就失败', () => {
+  /** 真的 puppeteer 的配置：用例临时改，改完还原 */
+  const { configuration } = puppeteer as unknown as { configuration: Record<string, unknown> };
+  /** 用例自己的临时目录（见 chromiumProfiles）；用例要用时在 root 下建 puppeteer 的缓存根 */
+  let root: string;
+  let profiles: string;
+  let restore: () => void;
+  beforeEach(() => {
+    ({ root, profiles, restore } = chromiumProfiles(configuration, 'zz-chromium-launch-'));
+  });
+  afterEach(() => restore());
+
+  const launchFails = (executablePath: string | undefined, headless: boolean | 'shell' = true) =>
+    launchChromium({
+      headless,
+      executablePath,
+      args: [],
+      protocolTimeout: 0,
+      sandbox: false,
+      logger: { warn() {} },
+    }).then(
+      () => expect.unreachable('不该启动成功'),
+      (err: unknown) => err as Error,
+    );
+
+  it.each([
+    [
+      '调用方给的',
+      () => ({
+        executablePath: '/nonexistent/zz-chrome',
+        message: 'Browser was not found at the configured executablePath (/nonexistent/zz-chrome)',
+      }),
+    ],
+    [
+      'puppeteer 配置里的（PUPPETEER_EXECUTABLE_PATH、.puppeteerrc）',
+      () => {
+        configuration.executablePath = '/nonexistent/zz-configured-chrome';
+        return {
+          executablePath: undefined,
+          message:
+            'Tried to find the browser at the configured path (/nonexistent/zz-configured-chrome), but no executable was found.',
+        };
+      },
+    ],
+  ])('配置的可执行文件不在（%s）：抛 ChromiumLaunchError，消息是 puppeteer 的原话，不在系统临时目录留下用户数据目录', async (_label, configure) => {
+    const { executablePath, message } = configure();
+    const err = await launchFails(executablePath);
+    expect(err).toBeInstanceOf(ChromiumLaunchError);
+    expect(err.message).toBe(message);
+    expect(readdirSync(profiles)).toEqual([]);
+  });
+
+  // 无头模式为 shell 时启动的是 headless shell，装的也是它
+  it.each([
+    [true, 'chrome'],
+    ['shell', 'chrome-headless-shell'],
+  ] as const)('没给路径、自带的浏览器没装（headless=%s）：抛 ChromiumSetupError，写明没装、该在哪、怎么装，不在系统临时目录留下用户数据目录', async (headless, browser) => {
+    configuration.cacheDirectory = '/nonexistent/zz-puppeteer-cache';
+    const err = await launchFails(undefined, headless);
+    expect(err).toBeInstanceOf(ChromiumSetupError);
+    const install = `"${process.execPath}" "${puppeteerCliPath()}" browsers install ${browser}`;
+    expect(err.message).toMatch(
+      new RegExp(`^自带的 ${browser} 没装（应在 /nonexistent/zz-puppeteer-cache/${browser}/[^）]+）`),
+    );
+    expect(err.message.endsWith(`，安装：${install}`)).toBe(true);
+    expect(readdirSync(profiles)).toEqual([]);
+  });
+
+  // 安装途中崩溃时 .metadata 只写了一半：puppeteer 求自带 Chrome 的路径要读它，JSON 解析失败
+  it('没给路径、puppeteer 缓存里的 .metadata 不是合法 JSON：求路径时抛的错是 ChromiumSetupError，消息是它的原话', async () => {
+    const cache = join(root, 'cache');
+    mkdirSync(join(cache, 'chrome'), { recursive: true });
+    writeFileSync(join(cache, 'chrome', '.metadata'), '{"aliases": {');
+    configuration.cacheDirectory = cache;
+
+    const err = await launchFails(undefined);
+    expect(err).toBeInstanceOf(ChromiumSetupError);
+    expect(err.cause).toBeInstanceOf(SyntaxError);
+    expect(err.message).toBe((err.cause as Error).message);
+    expect(readdirSync(profiles)).toEqual([]);
+  });
+
+  it('建不了用户数据目录（puppeteer 配置里的临时目录不在）：抛 ChromiumSetupError，消息是文件系统的原话，不交给 puppeteer 启动', async () => {
+    configuration.temporaryDirectory = '/nonexistent/zz-puppeteer-tmp';
+
+    const err = await launchFails(process.execPath);
+    expect(err).toBeInstanceOf(ChromiumSetupError);
+    expect((err.cause as NodeJS.ErrnoException).code).toBe('ENOENT');
+    expect(err.message).toBe((err.cause as Error).message);
+    expect(probe.launches).toEqual([]);
+  });
+});
+
 describe('带沙箱真实启动（真浏览器）', () => {
-  // 本机不套外层沙箱时是渲染成功；套在外层 Seatbelt 里（如 agent 的沙箱 shell）时带沙箱启动不是立刻失败，
-  // 而是等到 puppeteer 的启动时限（30 秒）后抛 RenderUnavailableError，所以用例时限放到 60 秒
+  // 本机不套外层沙箱时是渲染成功。套在外层沙箱里（如 macOS 上 agent 的沙箱 shell）时握手照常完成、第一个页面不出现，Chrome
+  // 随即自己退出，抛 RenderUnavailableError；Chrome 不退出时要等到等第一个页面的时限（30 秒），所以用例时限放到 60 秒
   it('渲染成功或抛 RenderUnavailableError，二者之一，并写明是哪一种', async () => {
     const { renderer } = makeRenderer(true);
     const result = await renderer.renderPng(req).then(

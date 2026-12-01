@@ -3,9 +3,9 @@ import { OfflineRenderer, type RenderRequest, StepTimeoutError } from '../../pac
 
 // ════════════════════════════════════════════════════════════
 // 渲染步骤卡住时（真 Chromium）：
-// - 截图卡住：约在步骤时限抛 StepTimeoutError，这一代浏览器被关掉（不等关上下文），下次渲染重新启动。不关浏览器时，
-//   底层截图一直未返回、持有浏览器级的锁，收尾的关上下文要等它，要到 CDP 命令的时限才返回。
-// - 同一代里被锁挡住的在飞渲染随之失败，不等到那条截图命令的时限。
+// - 截图卡住：约在步骤时限抛 StepTimeoutError，这一代浏览器被关掉（不等关上下文），下次渲染重新启动。
+// - 渲染进程卡死时，同一个浏览器里别的在飞渲染的截图命令也不返回（实测：开页、加载照常，截图命令要等卡住的页面关掉才返回）；
+//   这一代浏览器关掉时它们随之失败，不等到各自截图的时限。
 // - 没套步骤时限的 CDP 调用（动画的时长探测）阻塞时，以两倍步骤时限为上限。
 // - 取消：signal 一断，渲染立刻以取消原因失败；阻塞的那一代照样由步骤时限换掉，之后的渲染照常。
 // 卡死是真的：让渲染进程的主线程陷入死循环，截图等不到新帧（puppeteer 的 launch、上下文与截图外包一层，被测代码不动）。
@@ -51,7 +51,7 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
           if (probe.hangNextScreenshot) {
             probe.hangNextScreenshot = false;
             probe.hungAt = Date.now();
-            // 卡住的上下文也关不掉：真实的关闭要等截图锁，这里让它永不落定
+            // 关这个上下文永不落定（浏览器本身卡住时关闭一直不返回）：超时之后等它就过不了用例里的时限
             context.close = () => new Promise<void>(() => {});
             evaluate('for(;;){}').catch(() => {});
             await new Promise(r => setTimeout(r, 300));
@@ -131,7 +131,7 @@ describe('渲染步骤卡住（真浏览器）', () => {
     expect(error).toBeInstanceOf(StepTimeoutError);
     expect(error?.message).toBe('渲染步骤超时（screenshot）');
     expect(elapsed).toBeGreaterThanOrEqual(STEP_MS - 50);
-    // 不关浏览器时要等截图命令到 CDP 时限（两倍步骤时限）失败、锁释放，收尾的关上下文才落定
+    // 关卡住的上下文永不落定（见上面的替身），等它就过不了这个上限
     expect(elapsed).toBeLessThan(STEP_MS + 1000);
     await vi.waitFor(() => expect(probe.browsers[0].connected).toBe(false));
 
@@ -139,7 +139,7 @@ describe('渲染步骤卡住（真浏览器）', () => {
     expect(probe.browsers).toHaveLength(2);
   }, 60_000);
 
-  it('同一代里被截图锁挡住的在飞渲染随之失败，不等到那条截图命令的时限', async () => {
+  it('同一代里截图命令跟着卡住的在飞渲染随之失败，不等到它自己截图的时限', async () => {
     const r = makeRenderer();
     await r.renderPng(req);
 
@@ -151,7 +151,7 @@ describe('渲染步骤卡住（真浏览器）', () => {
     // 机器忙时第二次渲染走到截图那一步可能超过 waitFor 默认的 1 秒；这里只等它卡上，不计时
     await vi.waitFor(() => expect(probe.hungAt).toBeGreaterThan(0), { timeout: 10_000 });
     await new Promise(res => setTimeout(res, 500));
-    // 截图未返回时，同一浏览器里的另一次渲染要等截图锁
+    // 另一次渲染在自己的上下文里开页、加载照常，截图命令跟着卡住，直到这一代浏览器关掉
     const blocked = r.renderPng(req).then(
       () => null,
       (err: Error) => err,

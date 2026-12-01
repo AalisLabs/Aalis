@@ -20,6 +20,7 @@ import {
   sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
+import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
 // 子进程环境只从凭据来：在场所的主目录下用 owner 的 login shell 取完整环境（同一个主目录取到一次就一直用），取不到时用守护
@@ -191,17 +192,9 @@ describe('取 login shell 的环境', () => {
     );
     await expect.poll(() => readFileSync(`${hang}.pid`, 'utf8')).toMatch(/^\d+\n$/);
     const pid = Number(readFileSync(`${hang}.pid`, 'utf8'));
-    const alive = () => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
     await app.plugins.disable('@aalis/plugin-reach');
     // 取环境的时限是 10 秒，这里只等 poll 的 5 秒：停下来的只能是中止
-    await expect.poll(alive).toBe(false);
+    await expect.poll(() => alive(pid)).toBe(false);
     expect(await failure).toMatchObject({ name: 'AbortError' });
     expect(warns.filter(line => line.includes('login shell'))).toEqual([]);
   });

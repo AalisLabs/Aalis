@@ -8,6 +8,7 @@ import { type ExecResult, processService, type SpawnOptions } from '../../packag
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
+import { puppeteerCliPath } from '../../packages/util-chromium/src/launch.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeChromeCli } from '../fixtures/puppeteer-cli.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -40,6 +41,11 @@ const fake = vi.hoisted(() => {
     return {
       connected: true,
       on: () => {},
+      off: () => {},
+      // 第一个页面随即开出
+      waitForTarget: async () => ({}),
+      // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
+      process: () => null,
       close: async () => {},
       createBrowserContext: async () => ({ newPage: async () => page }),
     };
@@ -47,9 +53,10 @@ const fake = vi.hoisted(() => {
   /**
    * 缓存根与自带 Chrome 的可执行文件路径，每条用例前设好；configured 是 puppeteer 配置里指定的可执行文件
    * （PUPPETEER_EXECUTABLE_PATH、.puppeteerrc），空串为没配，配了的 executablePath() 交回它；browser 是 puppeteer 配置里的
-   * 默认浏览器（PUPPETEER_BROWSER、.puppeteerrc），不是 chrome 时 executablePath() 交回那个浏览器的路径
+   * 默认浏览器（PUPPETEER_BROWSER、.puppeteerrc）；last 是上次启动的浏览器（lastLaunchedBrowser），空串为本进程还没启动过、
+   * 取默认浏览器。executablePath() 按上次启动的浏览器的版本求路径，那不是 chrome 时交回的不是 Chrome 的
    */
-  const cache = { dir: '', exe: '', configured: '', browser: 'chrome' };
+  const cache = { dir: '', exe: '', configured: '', browser: 'chrome', last: '' };
   return { launch, cache };
 });
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', () => ({
@@ -57,9 +64,14 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
     launch: fake.launch,
     executablePath: () =>
       fake.cache.configured ||
-      (fake.cache.browser === 'chrome' ? fake.cache.exe : `${fake.cache.dir}/${fake.cache.browser}/zz-browser`),
+      ((fake.cache.last || fake.cache.browser) === 'chrome'
+        ? fake.cache.exe
+        : `${fake.cache.dir}/${fake.cache.browser}/zz-browser`),
     get defaultBrowser() {
       return fake.cache.browser;
+    },
+    get lastLaunchedBrowser() {
+      return fake.cache.last || fake.cache.browser;
     },
     get configuration() {
       return { cacheDirectory: fake.cache.dir, executablePath: fake.cache.configured || undefined };
@@ -69,6 +81,8 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
 }));
 
 const PUPPETEER = join(dirname(fileURLToPath(import.meta.url)), '../../packages/util-chromium/node_modules/puppeteer');
+/** 安装自带 Chrome 的命令：用 node 跑 util-chromium 依赖的那份 puppeteer 的命令行 */
+const INSTALL_CHROME = `"${process.execPath}" "${puppeteerCliPath()}" browsers install chrome`;
 
 const apps: App[] = [];
 beforeEach(async () => {
@@ -76,6 +90,7 @@ beforeEach(async () => {
   fake.cache.exe = join(fake.cache.dir, 'chrome', 'mac_arm-1.2.3', 'chrome-mac', 'zz-chrome');
   fake.cache.configured = '';
   fake.cache.browser = 'chrome';
+  fake.cache.last = '';
 });
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -148,21 +163,21 @@ describe('自动下载自带的 Chrome', () => {
     expect(fake.launch).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    [
-      '指定了别的可执行文件（PUPPETEER_EXECUTABLE_PATH、.puppeteerrc）而它不在',
-      () => {
-        fake.cache.configured = join(fake.cache.dir, 'zz-missing-chrome');
-      },
-    ],
-    [
-      '的默认浏览器不是 Chrome（PUPPETEER_BROWSER、.puppeteerrc）',
-      () => {
-        fake.cache.browser = 'firefox';
-      },
-    ],
-  ])('puppeteer 配置里%s：不下载自带的，交给 puppeteer 按 Chrome 启动', async (_label, configure) => {
-    configure();
+  it('puppeteer 配置里指定了别的可执行文件（PUPPETEER_EXECUTABLE_PATH、.puppeteerrc）而它不在：不下载自带的，报 puppeteer 的原话、不附安装命令', async () => {
+    fake.cache.configured = join(fake.cache.dir, 'zz-missing-chrome');
+    const notFound = `Tried to find the browser at the configured path (${fake.cache.configured}), but no executable was found.`;
+    fake.launch.mockRejectedValueOnce(new Error(notFound));
+    const proc = fakeProcess(async () => {
+      throw new Error('不该下载');
+    });
+    const { navigate } = await start(proc.service);
+    // 装自带的帮不上忙：启动的是配置里的那个
+    expect((await navigate()).error).toBe(`浏览器启动失败: ${notFound}`);
+    expect(proc.spawn).not.toHaveBeenCalled();
+  });
+
+  it('puppeteer 配置里的默认浏览器不是 Chrome（PUPPETEER_BROWSER、.puppeteerrc）：不下载自带的；还没启动过时它按那个浏览器的版本求路径，求不准，交给 puppeteer 按 Chrome 启动', async () => {
+    fake.cache.browser = 'firefox';
     const proc = fakeProcess(async () => {
       throw new Error('不该下载');
     });
@@ -173,6 +188,20 @@ describe('自动下载自带的 Chrome', () => {
     expect(fake.launch).toHaveBeenCalledWith(expect.objectContaining({ browser: 'chrome' }));
   });
 
+  it('默认浏览器不是 Chrome、本进程启动过 Chrome、自带的没装：报没装、该在哪与安装命令，安装命令只给一次', async () => {
+    fake.cache.browser = 'firefox';
+    fake.cache.last = 'chrome';
+    const proc = fakeProcess(async () => {
+      throw new Error('不该下载');
+    });
+    const { navigate } = await start(proc.service);
+    expect((await navigate()).error).toBe(
+      `浏览器启动失败: 自带的 chrome 没装（应在 ${fake.cache.exe}），安装：${INSTALL_CHROME}`,
+    );
+    expect(proc.spawn).not.toHaveBeenCalled();
+    expect(fake.launch).not.toHaveBeenCalled();
+  });
+
   it('puppeteer 配置里默认浏览器不是 Chrome、又指定了可执行文件（那是它的）：不当 Chrome 启动，报错写明原因与改法，不提沙箱', async () => {
     fake.cache.browser = 'firefox';
     fake.cache.configured = join(fake.cache.dir, 'zz-firefox');
@@ -181,12 +210,11 @@ describe('自动下载自带的 Chrome', () => {
     });
     const { navigate } = await start(proc.service, { sandbox: true });
     const { error } = await navigate();
-    expect(error).toContain(
-      `puppeteer 配置里的可执行文件（${fake.cache.configured}）是默认浏览器 firefox 的，这里只启动 Chrome：在插件配置里给 Chrome 的 ` +
-        'executablePath，或去掉 puppeteer 配置里的可执行文件（PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 executablePath）后重新启动 ' +
-        'Aalis（应用内的重启沿用原来的环境变量），改用自带的 Chrome。',
+    expect(error).toBe(
+      `浏览器启动失败: puppeteer 配置里的可执行文件（${fake.cache.configured}）是默认浏览器 firefox 的，这里只启动 Chrome：` +
+        '在插件配置里给 Chrome 的 executablePath，或去掉 puppeteer 配置里的可执行文件（PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 ' +
+        'executablePath）后重新启动 Aalis（应用内的重启沿用原来的环境变量），改用自带的 Chrome',
     );
-    expect(error).not.toContain('沙箱');
     expect(proc.spawn).not.toHaveBeenCalled();
     expect(fake.launch).not.toHaveBeenCalled();
   });
@@ -240,7 +268,7 @@ describe('自动下载自带的 Chrome', () => {
     expect(fake.launch).not.toHaveBeenCalled();
   });
 
-  it('输出按管道收、不写进宿主的终端，全文进调试日志；下载失败时报错带上 stderr 的结尾', async () => {
+  it('输出按管道收、不写进宿主的终端，全文进调试日志；下载失败时报错带上 stderr 的结尾与手动安装的命令', async () => {
     const stderr = `zz-用法开头\n${'zz-用法 '.repeat(800)}\nError: zz-下载失败的原因\n    at zz-调用栈`;
     const proc = fakeProcess(async () => ({ stdout: '', stderr, code: 1, signal: null }));
     const { debugs, navigate } = await start(proc.service);
@@ -250,6 +278,8 @@ describe('自动下载自带的 Chrome', () => {
     expect(proc.spawn.mock.calls[0][2]?.stdio ?? 'pipe').toBe('pipe');
     expect(result.error).toContain('Error: zz-下载失败的原因');
     expect(result.error).not.toContain('zz-用法开头');
+    expect(result.error?.endsWith(`；可手动安装：${INSTALL_CHROME}`)).toBe(true);
+    expect(result.error?.split('browsers install')).toHaveLength(2);
     expect(debugs.some(message => message.includes('zz-用法开头') && message.includes('zz-下载失败的原因'))).toBe(true);
     expect(fake.launch).not.toHaveBeenCalled();
   });

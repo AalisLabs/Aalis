@@ -11,12 +11,20 @@
 //        浏览器自己的后台请求）都落到死端口上；同时压住 macOS 上 Chrome 默认走系统代理。
 // 主框架在加载后被导航出去（如 meta refresh 指向清单外）时，导航同样被中止，Chrome 换上自己的错误页：渲染随之失败，
 // 或截到错误页。调用方把渲染失败当作「没看到内容」处理。
-// 不落盘；puppeteer 的用户数据目录由它自己在系统临时目录建与删。
+// 不落盘；浏览器的用户数据目录由 launchChromium 在临时目录建与删。
 // ============================================================
 
 import type { Browser, BrowserContext, HTTPRequest, Page } from 'puppeteer';
 import { type AnimationOptions, type FramesResult, PAUSE_AND_PROBE, planFrames, seekScript } from './animation.js';
-import { ChromiumLaunchError, type ChromiumLaunchOptions, launchChromium, PuppeteerConfigError } from './launch.js';
+import {
+  ChromiumLaunchError,
+  type ChromiumLaunchOptions,
+  ChromiumSetupError,
+  closeChromium,
+  errorText,
+  launchChromium,
+  PuppeteerConfigError,
+} from './launch.js';
 
 export interface OfflineRendererOptions {
   /** 为真时带 Chromium 沙箱启动，无法启动就报 RenderUnavailableError、不回落；为假时带 --no-sandbox 启动 */
@@ -59,7 +67,10 @@ export interface RenderRequest {
   signal?: AbortSignal;
 }
 
-/** 浏览器无法启动：puppeteer 加载失败、puppeteer 的配置用不了，或 Chromium 启动失败（含带沙箱时沙箱不可用）。 */
+/**
+ * 浏览器无法启动：puppeteer 加载失败、puppeteer 的配置用不了、启动 Chromium 之前出错（自带的没装、建不了用户数据目录），或
+ * Chromium 启动失败（含带沙箱时沙箱不可用）。
+ */
 export class RenderUnavailableError extends Error {
   override name = 'RenderUnavailableError';
 }
@@ -91,11 +102,16 @@ function checkRequest(req: RenderRequest): void {
   }
 }
 
-/** 调用方一取消就以取消原因失败；里面的渲染照常收尾（关上下文、换代、释放并发槽）。 */
-function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+/**
+ * 等 work，调用方一取消（含交进来时已取消）就以取消原因失败、不再等；work 照常做完，结果与失败都不再交出。没有信号时就是
+ * work 本身。离线渲染等渲染（里面照常收尾：关上下文、换代、释放并发槽），浏览器工具等共用的启动与页面上的操作，都用它。
+ */
+export function abortable<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
 }
@@ -116,8 +132,6 @@ function route(request: HTTPRequest, resources: ReadonlyMap<string, RenderResour
 
 const clampHeight = (h: number, max: number): number => Math.max(1, Math.min(Math.ceil(h) || 1, Math.floor(max)));
 
-const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
-
 const NETWORK_ARGS = [
   '--host-resolver-rules=MAP * 127.0.0.1:1',
   '--proxy-server=http://127.0.0.1:1',
@@ -132,8 +146,11 @@ export class OfflineRenderer {
   private readonly idleShutdownMs: number;
   private browser: Browser | null = null;
   private launching: Promise<Browser> | null = null;
+  /** 这里发起、还没落定的关浏览器（步骤超时换代、空闲关停、dispose）：dispose 等它们落定 */
+  private readonly closing = new Set<Promise<void>>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
-  private disposed = false;
+  /** dispose 时断开：交给启动，正在启动的浏览器随之强杀；之后的渲染不再启动 */
+  private readonly stopping = new AbortController();
   private active = 0;
   private waiters: Array<() => void> = [];
 
@@ -147,9 +164,11 @@ export class OfflineRenderer {
       executablePath: opts.executablePath,
       args: NETWORK_ARGS,
       // 单条 CDP 命令的时限（puppeteer 默认 180 秒）。取步骤时限的两倍：套了步骤时限的调用总由步骤计时器先判超时；
-      // 没套的调用（开上下文与页面、设视口、动画的时长探测与逐帧定格、关上下文、关浏览器）阻塞时以它为上限
+      // 没套的调用（开上下文与页面、设视口、动画的时长探测与逐帧定格、关上下文）阻塞时以它为上限
       protocolTimeout: this.stepTimeoutMs * 2,
       sandbox: opts.sandbox,
+      signal: this.stopping.signal,
+      logger: opts.logger,
     };
   }
 
@@ -173,18 +192,18 @@ export class OfflineRenderer {
   }
 
   async dispose(): Promise<void> {
-    this.disposed = true;
+    this.stopping.abort(new Error('离线渲染已停用'));
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const b = this.browser ?? (this.launching ? await this.launching.catch(() => null) : null);
     this.browser = null;
-    if (b) await b.close().catch(() => {});
+    if (b) this.closeBrowser(b);
+    await Promise.all(this.closing);
   }
 
   private async run<T>(req: RenderRequest, fn: (page: Page, box: Box) => Promise<T>): Promise<T> {
     checkRequest(req);
     req.signal?.throwIfAborted();
-    const work = this.withPage(req, fn);
-    return req.signal ? abortable(work, req.signal) : work;
+    return abortable(this.withPage(req, fn), req.signal);
   }
 
   private async launch(): Promise<Browser> {
@@ -194,21 +213,29 @@ export class OfflineRenderer {
       this.logger.info(`离线渲染 Chromium 已启动（${sandbox ? '带沙箱' : '不带沙箱'}）`);
       return browser;
     } catch (err) {
+      // 启动途中 dispose：以停用的原因失败，不报成启动失败
+      this.stopping.signal.throwIfAborted();
       const launchFailed = sandbox ? 'Chromium 带沙箱启动失败' : 'Chromium 启动失败';
       const failed =
         err instanceof ChromiumLaunchError
           ? launchFailed
-          : err instanceof PuppeteerConfigError
-            ? 'puppeteer 的配置用不了'
-            : '加载 puppeteer 失败';
+          : err instanceof ChromiumSetupError
+            ? '启动 Chromium 之前出错'
+            : err instanceof PuppeteerConfigError
+              ? 'puppeteer 的配置用不了'
+              : '加载 puppeteer 失败';
       throw new RenderUnavailableError(`离线渲染不可用：${failed}（${errorText(err)}）`, { cause: err });
     }
   }
 
   private async ensureBrowser(): Promise<Browser> {
-    if (this.disposed) throw new Error('离线渲染已停用');
+    this.stopping.signal.throwIfAborted();
     if (this.browser?.connected) return this.browser;
     if (!this.launching) {
+      // 手上的已断开（浏览器进程退出了）：照 closeBrowser 收掉，不留在手上。留着的话 dispose 见手上有浏览器就不等在途的
+      // 启动，这次启动被强杀后删用户数据目录还没做完 dispose 就落定
+      if (this.browser) this.closeBrowser(this.browser);
+      this.browser = null;
       this.launching = this.launch().finally(() => {
         this.launching = null;
       });
@@ -220,8 +247,8 @@ export class OfflineRenderer {
 
   /**
    * 给加载之后的步骤（等字体、量高、截图：不受 puppeteer 的 timeout 约束）套步骤时限，防极端 CSS 慢渲染一直占用并发槽。
-   * 时限只让等待方先失败，底层 CDP 调用仍未返回；截图还持有浏览器级的锁，关上下文与别的渲染开新页都要等它。
-   * 所以超时抛 StepTimeoutError，由 withPage 关掉这一代浏览器。
+   * 时限只让等待方先失败，底层 CDP 调用仍未返回；渲染进程卡死时，同一个浏览器里别的渲染发出的截图命令也不返回（实测：
+   * 开页、加载照常，截图命令要等卡住的页面关掉才返回）。超时抛 StepTimeoutError，由 withPage 关掉这一代浏览器。
    */
   private withTimeout<T>(p: Promise<T>, label: string): Promise<T> {
     return Promise.race([
@@ -233,17 +260,21 @@ export class OfflineRenderer {
   }
 
   /**
-   * 关掉这一代浏览器，不等关闭落定（浏览器进程本身卡住时，puppeteer 在 protocolTimeout 后强杀进程）。
-   * 未返回的 CDP 调用随连接断开失败、锁随之释放，同一代里其它在飞的渲染一并失败；下次渲染懒启动新的一代。
+   * 关掉这一代浏览器，不等关闭落定（dispose 等）。未返回的 CDP 调用随连接断开失败、锁随之释放，同一代里其它在飞的渲染一并
+   * 失败；下次渲染懒启动新的一代。
    */
   private retire(browser: Browser, reason: string): void {
     // 已不是当前这一代（别的超时已换代、空闲关停或停用）：关闭已由那一方发起
     if (this.browser !== browser) return;
     this.browser = null;
     this.logger.warn(`${reason}，关闭这一代 Chromium，下次渲染时重新启动`);
-    browser
-      .close()
-      .catch(err => this.logger.warn(`关闭 Chromium 失败: ${err instanceof Error ? err.message : String(err)}`));
+    this.closeBrowser(browser);
+  }
+
+  /** 照 closeChromium 关（浏览器不回关闭命令、或收了却不退出时，宽限后强杀），记进 closing 直到落定 */
+  private closeBrowser(browser: Browser): void {
+    const done = closeChromium(browser).finally(() => this.closing.delete(done));
+    this.closing.add(done);
   }
 
   private async acquireSlot(): Promise<void> {
@@ -270,7 +301,7 @@ export class OfflineRenderer {
       const b = this.browser;
       this.browser = null;
       if (b) {
-        b.close().catch(() => {});
+        this.closeBrowser(b);
         this.logger.info('离线渲染空闲，Chromium 已关停');
       }
     }, this.idleShutdownMs);
@@ -306,7 +337,7 @@ export class OfflineRenderer {
     } catch (err) {
       if (err instanceof StepTimeoutError && browser) {
         this.retire(browser, err.message);
-        // 不等关上下文：它要等一直未返回的截图释放锁
+        // 这一代浏览器已在关，上下文随之关掉，不另等关上下文（浏览器本身卡住时它一直不返回）
         context = null;
       }
       throw err;

@@ -55,7 +55,7 @@ const fake = vi.hoisted(() => {
       },
       bringToFront: async () => touched('bringToFront'),
       click: async () => touched('click'),
-      type: async () => touched('type'),
+      focus: async () => touched('focus'),
       screenshot: async () => {
         touched('screenshot');
         return Buffer.from('zz-png');
@@ -72,6 +72,11 @@ const fake = vi.hoisted(() => {
     const browser = {
       connected: true,
       on: () => {},
+      off: () => {},
+      // 第一个页面随即开出
+      waitForTarget: async () => ({}),
+      // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
+      process: () => null,
       close: async () => {},
       createBrowserContext: async () => {
         if (ctl.failContext) {

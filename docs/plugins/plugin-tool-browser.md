@@ -49,7 +49,7 @@ export default definePlugin({
 
 | 工具 | 说明 |
 |---|---|
-| `browser_navigate` | 打开指定 URL（可用 pageId 复用本会话打开的页面、用 waitFor 等待 CSS 选择器），返回 pageId、标题、URL 和截断后的页面文本 |
+| `browser_navigate` | 打开指定 URL（可用 pageId 复用本会话打开的页面、用 waitFor 等待 CSS 选择器），返回 pageId、标题、URL 和截断后的页面文本；为开新页面关掉了最久没访问的页面时带上 `closedPageId`（见下节） |
 | `browser_get_text` | 获取页面文本，可按 CSS 选择器取特定元素 |
 | `browser_click` | 点击页面元素 |
 | `browser_type` | 在输入框中输入文本（默认先清空，可选回车提交） |
@@ -65,7 +65,7 @@ export default definePlugin({
 
 会话删除时（`session:deleted`）关掉它的上下文，连同页面与登录态；删子会话不动根会话的。
 
-会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）声明 `risk: 'sensitive'`。`maxPages` 是进程级的上限，超出时关闭全部页面里最久没访问的那个，可能属于别的会话。
+会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）声明 `risk: 'sensitive'`。`maxPages` 是进程级的上限，超出时关闭全部页面里最久没访问的那个，可能属于别的会话。`browser_navigate` 为开新页面关掉了它时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
 
 ## SSRF 防护
 
@@ -97,13 +97,21 @@ base64 任何情况下都不进文本结果：整张 PNG 的 base64 有几十万
 
 ## 浏览器实例
 
-Chromium 按需启动，进程级共享一个实例与一张页面表；并发的首次调用共用同一次启动。是否带 Chromium 沙箱由 `sandbox` 决定：默认不带（以 `--no-sandbox --disable-setuid-sandbox` 启动）；打开后带沙箱启动失败时，调用报启动失败并写明可以在配置里关掉 `sandbox`，不回落到不带沙箱，下次调用照样带沙箱启动。取实例时检查连接是否存活：崩溃或被杀之后再调工具会重新启动浏览器，并清空页面表（此前的 `pageId` 随之失效，需重新 `browser_navigate`）。插件停用时若浏览器正在启动，启动完成后随即关闭，发起启动的调用返回错误。
+Chromium 按需启动，进程级共享一个实例与一张页面表；并发的首次调用共用同一次启动。是否带 Chromium 沙箱由 `sandbox` 决定：默认不带（以 `--no-sandbox --disable-setuid-sandbox` 启动）；打开后带沙箱启动失败时，调用报启动失败并写明可以在配置里关掉 `sandbox`，不回落到不带沙箱，下次调用照样带沙箱启动。取实例时检查连接是否存活：崩溃或被杀之后再调工具会重新启动浏览器，并清空页面表（此前的 `pageId` 随之失效，需重新 `browser_navigate`）。启动后等浏览器开出第一个页面最多 30 秒（与 `defaultTimeout` 无关）；浏览器启动后随即退出的（如带沙箱启动、宿主本身又跑在沙箱里）随即报启动失败，不等满 30 秒。插件停用时若浏览器还在启动（握手还没完成，或握手之后还在等第一个页面），正在启动的浏览器随即被强杀，不等到握手或等第一个页面的时限；启动完成（第一个页面开出来）、还没交出的随即关掉，发起启动的调用返回错误。关浏览器（插件停用、截图超时换代、启动完成还没交出时被停用）2 秒内没关完就强杀浏览器进程，`defaultTimeout` 为 0 时也不一直挂着；浏览器自己断开的那一代（进程崩溃、被杀）同样照这样收掉。插件停用等这些关闭都落定，浏览器进程已经退出的等它的用户数据目录删完。做法见 [util-chromium](../utils/util-chromium.md#启动器)。
 
-`executablePath` 留空时读的 puppeteer 配置来自环境变量 `PUPPETEER_EXECUTABLE_PATH` 或 `.puppeteerrc`。没配 `executablePath`、puppeteer 的配置也没指定别的可执行文件、自带的 Chrome 又没装时，首次启动前经 process 服务跑 puppeteer 包里的命令行下载它，时限 5 分钟。启动的一律是 Chrome，不随 puppeteer 配置里的默认浏览器（网络闸的参数 Firefox 不认）；默认浏览器配成别的时不自动下载，没装时由启动报错，puppeteer 配置里又指定了那个浏览器的可执行文件、而本插件没配 `executablePath` 时不启动它，报错写明原因。下载的输出不写进宿主的终端，全文记在调试日志里；失败时报错带上命令行 stderr 的结尾（命令行失败时先打一整屏用法，报错在最后）。插件停用时在途的下载随之中止，在途的调用报「浏览器工具已停用」。下载先装进 puppeteer 缓存目录下本次新建的临时目录，装完整体改名到位（见 [util-chromium](../utils/util-chromium.md#启动器)）：下载或解压途中被打断（停用、停机或超时）不在缓存里留下不完整的安装，下次调用照常重新下载。
+`executablePath` 留空时读的 puppeteer 配置来自环境变量 `PUPPETEER_EXECUTABLE_PATH` 或 `.puppeteerrc`。没配 `executablePath`、puppeteer 的配置也没指定别的可执行文件、自带的 Chrome 又没装时，首次启动前经 process 服务跑 puppeteer 包里的命令行下载它，时限 5 分钟。启动的一律是 Chrome，不随 puppeteer 配置里的默认浏览器（网络闸的参数 Firefox 不认）；默认浏览器配成别的时不自动下载，没装时由启动报错，puppeteer 配置里又指定了那个浏览器的可执行文件、而本插件没配 `executablePath` 时不启动它，报错写明原因。下载的输出不写进宿主的终端，全文记在调试日志里；失败时报错带上命令行 stderr 的结尾（命令行失败时先打一整屏用法，报错在最后）与手动安装的命令。浏览器本身启动失败时报它的原话，不附安装命令（自带的 Chrome 没装时原话里已写明安装命令）。插件停用时在途的下载随之中止，在途的调用随之停下：经工具执行器调用时报撤回登记的原因（「工具 browser_navigate 已撤回登记」）。下载先装进 puppeteer 缓存目录下本次新建的临时目录，装完整体改名到位（见 [util-chromium](../utils/util-chromium.md#启动器)）：下载或解压途中被打断（停用、停机或超时）不在缓存里留下不完整的安装，下次调用照常重新下载。
 
 每个页面（`pageId`）独占一个浏览器窗口，`headless=false` 时即各自一个系统窗口。`browser_click`、`browser_type` 与 `browser_screenshot` 操作前先把目标页切到前台：页面自己用 `window.open` 或 `target=_blank` 开出的窗口会把原页压到后台，而无头 Chrome 的后台页不做渲染，点击、默认先清空的输入与按选择器截图会一直等不到结果。
 
-`browser_screenshot`（含切到前台与按选择器找元素）限时 `defaultTimeout`。截图卡住（如页面的渲染进程卡死）时，底层的截图命令一直未返回，并持有浏览器级的锁，同一浏览器里开新页、关页面与其它页面的截图都排在它后面；到时限后工具返回超时错误，并关掉这一代浏览器（不等关闭落定），页面表随之清空，此前的 `pageId` 全部失效，下次调用重新启动浏览器。其余操作里的单条 CDP 命令以 `defaultTimeout` 的两倍为上限（启动时设为 `protocolTimeout`，puppeteer 默认 180 秒），阻塞时返回 puppeteer 的超时错误。`defaultTimeout` 为 0 时两者都不设时限。
+`browser_screenshot`（含切到前台与按选择器找元素）限时 `defaultTimeout`。截图卡住（如页面的渲染进程卡死）时，底层的截图命令一直未返回，并持有这一页所在浏览器上下文（每个根会话一个）的截图锁，同一上下文里开新页、关页面与其它页面的截图都排在它后面；渲染进程卡死时，同一个浏览器里别的上下文（别的根会话）发出的截图命令也不返回（在离线渲染上实测）。所以到时限后工具返回超时错误，并关掉这一代浏览器（不等关闭落定），页面表随之清空，此前的 `pageId` 全部失效，下次调用重新启动浏览器。其余操作里的单条 CDP 命令以 `defaultTimeout` 的两倍为上限（启动时设为 `protocolTimeout`，puppeteer 默认 180 秒），阻塞时返回 puppeteer 的超时错误。`defaultTimeout` 为 0 时两者都不设时限。
+
+## 停下
+
+调用被停下（这一轮被停下，或插件停用、重启撤回了工具）时：
+
+- 在页面上做事的工具（`browser_navigate`、`browser_get_text`、`browser_click`、`browser_type`、`browser_screenshot`、`browser_get_links`）立即返回。还没有步骤发给页面的（`browser_navigate` 停在开页途中）以停下的原因报错，已经为开新页面关掉了最早页面的除外（见下一条）；已有步骤发给页面的，交回停下的原因（`stopped`）、发出了哪几步（`steps`，如 `goto`、`click`、`type`、`press`；最后一步停下时可能还没做完，之后的没有发出）与这一页是否已关（`pageClosed`），不按一步都没做的失败报：停下的一轮也把工具结果存进历史，报成失败时模型以为没做，下一轮可能再做一遍（如再提交一次表单）。这一页没有别的调用在用时关掉：页面先从页面表里摘掉，未返回的导航、取文本、点击与输入随之失败，此前的 `pageId` 失效。截图期间关页面要等截图做完，调用不等，页面在截图做完后关掉。页面按根会话共用，子会话、MCP 的调用、编排节点都可能同时在同一页上做事：同一页上还有别的调用在用时只停止等待、不关页，最后一个用它的调用停下时才关。停下之后，这次调用还没发给页面的步骤不再发出（如输入之后的按回车、点击之后取标题），已经发出的不撤回，页面没有马上关时在途的那一步照样做完；`browser_type` 逐字发键，在途的只是正在敲的那个字，余下的字不再敲。
+- `browser_navigate` 开新页面的每一步（关掉超出 `maxPages` 的最早页面、等共用的浏览器启动与会话的浏览器上下文、开页）停下即返回；共用的启动照常做完、交给同时在等的调用，开页途中停下的，页面开好后关掉。已经关掉了最早的页面之后停下的不报错，交回停下的结果并以 `closedPageId` 写明关掉的那一页：还没有步骤发给新页面时 `steps` 为空、`pageClosed` 为真，已有步骤发出的同上一条。
+- `browser_close_page` 关页面一直不返回时（同一上下文里有截图在做、浏览器卡住）停下即返回，交回关闭已发出（`steps` 为 `close`，`pageClosed` 为真）：页面已从页面表里摘掉。
 
 ## 浏览器页
 

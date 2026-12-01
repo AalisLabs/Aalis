@@ -10,6 +10,7 @@ import processLocal, {
   LocalProcessService,
 } from '../../packages/plugin-process-local/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { alive as processAlive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
 // 子进程生命周期：孙进程不再让 exec「安静地永不返回」。
@@ -41,15 +42,6 @@ const alive = (marker: string): boolean => {
 };
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
-
-const groupAlive = (group: number): boolean => {
-  try {
-    process.kill(-group, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** 轮询等待标记进程消失，最多 ms 毫秒 */
 const waitGone = async (marker: string, ms: number): Promise<boolean> => {
@@ -107,8 +99,8 @@ describe('process-local 子进程生命周期', () => {
       const handle = svc.spawn('sh', ['-c', 'sleep 2 & echo hi'], {});
       await handle.wait();
       const group = -handle.pid!;
-      expect(() => process.kill(group, 0), '防空跑：直接子进程退出时组里还有 sleep').not.toThrow();
-      await vi.waitFor(() => expect(() => process.kill(group, 0)).toThrow(), { timeout: 5000 });
+      expect(processAlive(group), '防空跑：直接子进程退出时组里还有 sleep').toBe(true);
+      await vi.waitFor(() => expect(processAlive(group)).toBe(false), { timeout: 5000 });
       vi.runOnlyPendingTimers();
       kill.mockClear();
       await fresh.killAll();
@@ -222,11 +214,11 @@ describe('process-local 子进程生命周期', () => {
       try {
         await app.plugins.reload(processLocal.name);
         await pluginsSettled(app);
-        expect(groupAlive(pid), '重启等到组里的进程都退出').toBe(false);
+        expect(processAlive(-pid), '重启等到组里的进程都退出').toBe(false);
         expect((await ended).stdout).toBe('ready\nbye\n');
         expect(applied, '可选依赖方不随之重启').toBe(1);
       } finally {
-        if (groupAlive(pid)) process.kill(-pid, 'SIGKILL');
+        if (processAlive(-pid)) process.kill(-pid, 'SIGKILL');
         await app.stop();
       }
     },
@@ -256,17 +248,17 @@ describe.skipIf(!posix)('process-local 宿主退出时收掉它启动的进程�
       void exited.then(() => fail(new Error('宿主没报组号就退出了')));
     });
     const groups = line.trim().split(' ').map(Number);
-    for (const group of groups) leftovers.push(() => groupAlive(group) && process.kill(-group, 'SIGKILL'));
+    for (const group of groups) leftovers.push(() => processAlive(-group) && process.kill(-group, 'SIGKILL'));
     return { host, groups };
   }
 
   it('宿主被 kill -9：照停机的规矩收掉，忽略 SIGTERM 的宽限后被 SIGKILL', async () => {
     const { host, groups } = await startHost();
     const [plain, stubborn] = groups as [number, number];
-    expect([groupAlive(plain), groupAlive(stubborn)]).toEqual([true, true]);
+    expect([processAlive(-plain), processAlive(-stubborn)]).toEqual([true, true]);
     host.kill('SIGKILL');
-    await vi.waitFor(() => expect(groupAlive(plain)).toBe(false), { timeout: 1000 });
-    expect(groupAlive(stubborn), '忽略 SIGTERM 的还在宽限里').toBe(true);
-    await vi.waitFor(() => expect(groupAlive(stubborn)).toBe(false), { timeout: ABORT_KILL_GRACE_MS + 1000 });
+    await vi.waitFor(() => expect(processAlive(-plain)).toBe(false), { timeout: 1000 });
+    expect(processAlive(-stubborn), '忽略 SIGTERM 的还在宽限里').toBe(true);
+    await vi.waitFor(() => expect(processAlive(-stubborn)).toBe(false), { timeout: ABORT_KILL_GRACE_MS + 1000 });
   });
 });

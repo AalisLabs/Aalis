@@ -123,7 +123,10 @@
 - **`plugin-tool-browser/src/index.ts`** — `node:fs`（动态导入，`existsSync`）+ `node:crypto`（`createHash`）+ `node:net`（`createServer` / `connect` / `isIP`）
   从 `@aalis/util-chromium` 取得自带 Chrome 的路径后，用 `existsSync` 判断是否已下载，属于 puppeteer 包的本地资产管理需求，storage 服务覆盖不到。没下载时调 `installBundledChrome`，它给出的命令行（puppeteer 包里的命令行脚本）经 `ProcessService.spawn` 用 node 跑。`node:net` 用于浏览器网络闸：在 `127.0.0.1` 启动 SOCKS5 服务接收浏览器的全部 TCP 连接，判定通过后由插件进程连接目标。`node:crypto` 的 `createHash` 取截图 PNG 内容的 sha256 作文件名。
 
-- **`util-chromium/src/install.ts`** — `node:fs/promises`（`access` / `mkdir` / `mkdtemp` / `readdir` / `readFile` / `rename` / `rm` / `writeFile`）
+- **`util-chromium/src/launch.ts`** — `node:fs/promises`（`access` / `mkdtemp` / `readlink` / `rm` / `rmdir`）+ `node:os`（`tmpdir`）
+  启动前查自带的 Chrome 在 puppeteer 缓存里装没装，没装就写明该在哪与安装命令。浏览器的用户数据目录由这里建（puppeteer 配置里的临时目录，没配时是系统临时目录），启动失败或浏览器进程退出后删：交给 puppeteer 建的话，它在启动途中建好目录之后、起进程之前出错的不删，启动失败时删目录也不等。删之前顺着 Chrome 留在里面的链接删掉它进程单例的目录（在临时目录里，被强杀、崩溃时 Chrome 来不及删）。这些都是本机路径，不在任何存储根里。两处各用行内的 `biome-ignore` 写明理由，不整个文件放开。
+
+- **`util-chromium/src/install.ts`** — `node:fs/promises`（`mkdir` / `mkdtemp` / `readdir` / `readFile` / `rename` / `rm` / `writeFile`）
   `installBundledChrome` 让 puppeteer 的命令行装进缓存根下新建的临时目录，装完整目录改名到最终位置，并清掉宿主中途崩溃留下的临时目录、把版本别名并进缓存的 `.metadata`。puppeteer 的缓存目录不在任何存储根里，命令行由调用方经自己的 `ProcessService` 跑，本模块不碰子进程。
 
 ### 记忆后端

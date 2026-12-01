@@ -19,14 +19,16 @@ import {
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
 import {
+  abortable,
   type Browser,
   type BrowserContext,
+  bundledChromeInstallCommand,
   bundledChromePath,
   ChromiumLaunchError,
+  closeChromium,
   installBundledChrome,
   launchChromium,
   type Page,
-  puppeteerCliPath,
 } from '@aalis/util-chromium';
 import {
   assertAddressesSafe,
@@ -53,6 +55,8 @@ interface PageSlot {
   url: string;
   title: string;
   lastAccess: number;
+  /** 正在这一页上做事、还没停下的调用数，见 usePage */
+  users: number;
 }
 
 /** 下载 Chrome 失败时报错里带的 stderr 结尾长度：命令行失败时先打一整屏用法，报错与调用栈在最后 */
@@ -168,6 +172,8 @@ function runBrowserTools(caps: Caps): void {
 
   let browser: Browser | null = null;
   let launching: Promise<Browser> | null = null;
+  /** 这一代插件发起、还没落定的关浏览器（启动完成还没交出时被停用、截图超时换代、浏览器自己断开、停用）：停用等它们落定 */
+  const closing = new Set<Promise<void>>();
   let gate: NetworkGate | null = null;
   const pages = new Map<string, PageSlot>();
   /**
@@ -215,6 +221,47 @@ function runBrowserTools(caps: Caps): void {
       await slot.page.close();
     } catch {}
     return true;
+  }
+
+  /**
+   * 在这一页上做事，理会调用的中止信号：断开时这次调用不再等，这一页没有别的调用在用就关掉（先从页面表里摘掉）。页面按根会话
+   * 共用，子会话、MCP 的调用、编排节点可能同时在同一页上做事：还有别的调用在用时只停止等待、不关页，已经发给页面的操作不撤回。
+   * 关页让未返回的导航、取文本、点击、输入随之失败；截图期间关页面要等截图做完（puppeteer 关页面前等同一上下文里的截图），
+   * 所以还要停止等待。页面不马上关的这两种情形下 work 照样往下走，所以 work 的每一步都经 send 发：先看信号，断开了就不再发
+   * （输入之后的按回车、点击之后取标题都不发给页面），发出的记下名字。进来之前就已停下的以停下的原因结束；进来之后停下的已有
+   * 步骤发出（work 的第一步随调用同步发出），抛 StoppedOnPage 照实交回
+   */
+  async function usePage<T>(
+    id: string,
+    slot: PageSlot,
+    signal: AbortSignal | undefined,
+    work: (send: Send) => Promise<T>,
+  ): Promise<T> {
+    // 停下的那一刻就不算在用：同一信号一起停下的几次调用，最后一次看到没人在用、关掉这一页
+    const stop = () => {
+      if (--slot.users === 0) void closePage(id);
+    };
+    slot.users++;
+    if (signal?.aborted) stop();
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', stop, { once: true });
+    const steps: string[] = [];
+    const send: Send = (name, run) => {
+      signal?.throwIfAborted();
+      steps.push(name);
+      return run();
+    };
+    try {
+      return await abortable(work(send), signal);
+    } catch (err) {
+      // 页面关没关按交回这一刻的页面表算：同一信号一起停下的几次调用，最后一次停下时关页，这时都已关
+      if (signal?.aborted) throw new StoppedOnPage(stoppedReport(signal.reason, steps, pages.get(id) !== slot));
+      throw err;
+    } finally {
+      signal?.removeEventListener('abort', stop);
+      // 停下的已在 stop 里减过
+      if (!signal?.aborted) slot.users--;
+    }
   }
 
   // 浏览器页：打开着的页面。页面表增删、导航后标题与地址变了都让它重取
@@ -279,7 +326,7 @@ function runBrowserTools(caps: Caps): void {
     logger.info('Chrome 未安装，正在自动下载...');
     // 装法（先装进缓存里的临时目录、装完整体改名到位）归 util-chromium，这里只跑它给的命令行：走 ProcessService，避免直接
     // import node:child_process。停用时由 process 服务停掉下载。输出按管道收，不写进宿主的终端（全屏界面会被写花），全文进
-    // 调试日志；失败的报错带上 stderr 的结尾
+    // 调试日志；失败的报错带上 stderr 的结尾与手动安装的命令
     await installBundledChrome(async ({ args, env, timeoutMs }) => {
       const result = await proc
         .spawn(process.execPath, args, { env, timeout: timeoutMs, signal: lifecycle.use.signal })
@@ -290,6 +337,9 @@ function runBrowserTools(caps: Caps): void {
         throw new Error(`下载 Chrome 失败: ${detail.slice(-CLI_STDERR_TAIL)}`);
       }
       return result.stdout;
+    }).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`${msg}；可手动安装：${bundledChromeInstallCommand('chrome')}`, { cause: err });
     });
     logger.info('Chrome 下载完成');
   }
@@ -336,7 +386,7 @@ function runBrowserTools(caps: Caps): void {
       if (!config.executablePath) {
         await ensureChrome();
       }
-      // 信号、管道与沙箱参数由共用启动器给，浏览器在插件停用时关
+      // 信号、管道与沙箱参数由共用启动器给，浏览器在插件停用时关；启动途中停用时启动器强杀正在启动的浏览器
       instance = await launchChromium({
         headless: config.headless,
         executablePath: config.executablePath,
@@ -346,65 +396,61 @@ function runBrowserTools(caps: Caps): void {
         // 取它的两倍，让操作自己的超时先报，一直阻塞的命令以此为上限。defaultTimeout 为 0（不设时限）时它也是 0，同样不设时限
         protocolTimeout: config.defaultTimeout * 2,
         sandbox: config.sandbox,
+        signal: lifecycle.use.signal,
+        logger,
       });
     } catch (err) {
-      // 下载 Chrome 途中插件被停用（下载随之中止）：与启动期间停用同一口径，不当成启动失败
+      // 下载 Chrome 或启动途中插件被停用（下载随之中止，正在启动的浏览器被强杀）：不当成启动失败
       if (lifecycle.use.signal.aborted) throw new Error('浏览器工具已停用');
       const msg = err instanceof Error ? err.message : String(err);
       logger.error(`启动浏览器失败: ${msg}`);
-      // 只在带沙箱而 Chromium 本身启动失败时提沙箱
+      // 只在带沙箱而 Chromium 本身启动失败时提沙箱。不附安装 Chrome 的命令：启动失败的原因不止没装，自带的没装时启动器的
+      // 报错已写明安装命令，自动下载失败的已附上
       const sandboxHint =
         config.sandbox && err instanceof ChromiumLaunchError
           ? '；若是沙箱不可用（如 Linux 上以 root 运行、容器里），可在浏览器工具的配置里关掉「Chromium 沙箱」（sandbox）'
           : '';
-      // 安装命令用 node 跑 util-chromium 依赖的那份 puppeteer 的命令行：它是间接依赖，不提升依赖的布局下 npx 会另取一份、
-      // 装上别的版本的 Chrome
-      throw new Error(
-        `浏览器启动失败: ${msg}。请确保已安装 Chrome: "${process.execPath}" "${puppeteerCliPath()}" browsers install chrome${sandboxHint}`,
-      );
+      throw new Error(`浏览器启动失败: ${msg}${sandboxHint}`);
     }
-    // 启动期间插件被停用：onDispose 只关得到已交出的实例，这一代在这里关掉。
-    // 不等关闭落定：onDispose 要等这次启动落定才关闸，关闭阻塞时闸也跟着阻塞
+    // 启动完成、还没交出时插件被停用：这一代在这里关掉，不交给发起启动的调用。不等关闭落定：onDispose 要等这次启动落定才关闸，
+    // 关闭阻塞时闸也跟着阻塞；onDispose 关闸之后等它
     if (lifecycle.use.signal.aborted) {
-      instance
-        .close()
-        .catch(err => logger.warn(`停用时关闭新启动的浏览器失败: ${err instanceof Error ? err.message : String(err)}`));
+      closeBrowser(instance);
       throw new Error('浏览器工具已停用');
     }
     browser = instance;
-    instance.on('disconnected', () => {
-      // 只清自己那一代：迟到的旧实例事件不能把刚启动的新实例与它的页面一起清掉
-      if (browser !== instance) return;
-      browser = null;
-      pages.clear();
-      contexts.clear();
-      browserPage.invalidate();
-    });
+    instance.on('disconnected', () => retireBrowser(instance, '浏览器断开'));
     logger.info('浏览器已启动');
     return browser;
   }
 
   /**
-   * 关掉这一代浏览器，不等关闭落定（浏览器进程本身卡住时，puppeteer 在 protocolTimeout 后强杀进程），
-   * 页面表一起清，下次调用重新启动。一直未返回的 CDP 调用随连接断开失败，它们持有的锁随之释放
+   * 关掉这一代浏览器，不等关闭落定（停用时等），页面表一起清，下次调用重新启动。一直未返回的 CDP 调用随连接断开失败，它们
+   * 持有的锁随之释放。浏览器自己断开（进程崩溃、被杀）的这一代也经这里：只从手上摘掉的话，删它的用户数据目录没有人等，宿主
+   * 随即退出时目录留在临时目录里
    */
   function retireBrowser(instance: Browser, reason: string): void {
-    // 已不是当前这一代（崩溃后已重启、已被关掉）：它的页面已不在表里，关闭也不归这里
+    // 已不是当前这一代（崩溃后已重启、已被关掉；迟到的旧实例的断开事件）：它的页面已不在表里，关闭也不归这里
     if (browser !== instance) return;
     browser = null;
     pages.clear();
     contexts.clear();
     browserPage.invalidate();
     logger.warn(`${reason}，关闭这一代浏览器，下次调用时重新启动`);
-    instance
-      .close()
-      .catch((err: unknown) => logger.warn(`关闭浏览器失败: ${err instanceof Error ? err.message : String(err)}`));
+    closeBrowser(instance);
+  }
+
+  /** 照 closeChromium 关（关不掉的宽限后强杀），记进 closing 直到落定 */
+  function closeBrowser(instance: Browser): void {
+    const done = closeChromium(instance).finally(() => closing.delete(done));
+    closing.add(done);
   }
 
   /**
    * 截图（含切前台与找元素）的时限，取 defaultTimeout；为 0 时不设时限，与 puppeteer 对 0 的约定一致。
-   * 截图卡住（如渲染进程卡死）时底层调用一直未返回，并持有浏览器级的锁，同一浏览器里开新页、关页面与别的截图
-   * 都排在它后面，所以时限一到就关掉这一代浏览器，而不只是让这次调用先失败
+   * 截图卡住（如渲染进程卡死）时底层调用一直未返回，并持有这一页所在上下文（每个根会话一个）的截图锁，同一上下文里开新页、
+   * 关页面与别的截图都排在它后面；渲染进程卡死时，同一个浏览器里别的上下文发出的截图命令也不返回（离线渲染上实测，见
+   * util-chromium 的 engine.ts）。所以时限一到就关掉这一代浏览器，而不只是让这次调用先失败
    */
   async function withScreenshotTimeout<T>(slot: PageSlot, capture: Promise<T>): Promise<T> {
     if (!config.defaultTimeout) return capture;
@@ -429,8 +475,17 @@ function runBrowserTools(caps: Caps): void {
 
   // ── 获取或创建页面 ──
 
-  /** 取调用所在的根会话打开的这个页面；没有给、不存在或是别的会话打开的，都为它开一个新页面 */
-  async function getOrCreatePage(id: string | undefined, sessionId: string): Promise<{ id: string; slot: PageSlot }> {
+  /**
+   * 取调用所在的根会话打开的这个页面；没有给、不存在或是别的会话打开的，都为它开一个新页面。页数到上限时先关掉最久没访问的
+   * 那一页，经 closed 交出它的 pageId：之后开页成功、停下还是出错，这一页都已关掉。开页的每一步都理会调用的中止信号，断开时
+   * 不再等；新开的页面交出之后，调用方在它上面做事时（见 usePage）理会
+   */
+  async function getOrCreatePage(
+    id: string | undefined,
+    sessionId: string,
+    signal: AbortSignal | undefined,
+    closed: (oldest: string) => void,
+  ): Promise<{ id: string; slot: PageSlot }> {
     const own = ownPage(id, sessionId);
     if (id && own) {
       own.lastAccess = Date.now();
@@ -451,20 +506,37 @@ function runBrowserTools(caps: Caps): void {
             oldestTime = v.lastAccess;
           }
         }
-        if (oldest) await closePage(oldest);
+        // 先从表里摘掉；关闭一直不返回时（那个上下文里有截图在做、浏览器卡住）停下即不再等
+        if (oldest) {
+          closed(oldest);
+          await abortable(closePage(oldest), signal);
+        }
       }
 
-      const b = await ensureBrowser();
+      // 共用的启动与上下文只停止等待、不打断：启动归插件的生命周期管，同时在等的别的调用还要用它们
+      const b = await abortable(ensureBrowser(), signal);
       // 会话已删除就不再为它建上下文
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       // 每页独占一个窗口：同一窗口里的标签页会互相压到后台，而后台页上的点击等操作会一直阻塞（见 browser_click）
-      const page = await (await contextOf(b, pending.owner)).newPage({ type: 'window' });
+      const opened = (await abortable(contextOf(b, pending.owner), signal)).newPage({ type: 'window' });
+      // 开页排在同一上下文里在做的截图后面：停下时不再等，页面开好后关掉、不登记
+      const page = await abortable(opened, signal).catch((err: unknown) => {
+        void opened.then(late => late.close()).catch(() => {});
+        throw err;
+      });
       // 开页途中会话被删：删除时已关掉它的上下文，这一页随之关闭，不登记
       if (pending.deleted) throw new Error('调用所在的会话已删除');
       page.setDefaultTimeout(config.defaultTimeout);
       // 随机串而不是递增序号：序号的空档会透露别的会话开过几页
       const newId = `page_${randomUUID().slice(0, 8)}`;
-      const slot: PageSlot = { page, owner: pending.owner, url: 'about:blank', title: '', lastAccess: Date.now() };
+      const slot: PageSlot = {
+        page,
+        owner: pending.owner,
+        url: 'about:blank',
+        title: '',
+        lastAccess: Date.now(),
+        users: 0,
+      };
       pages.set(newId, slot);
       browserPage.invalidate();
       return { id: newId, slot };
@@ -502,7 +574,9 @@ function runBrowserTools(caps: Caps): void {
       type: 'function',
       function: {
         name: 'browser_navigate',
-        description: '在浏览器中打开指定 URL。返回页面标题和文本内容摘要。',
+        description:
+          '在浏览器中打开指定 URL。返回页面标题和文本内容摘要。开新页面时页面数已到上限，先关掉最久没访问的页面，' +
+          '结果里的 closedPageId 写明关了哪一页（停下、出错时也写），那个 pageId 随之失效。',
         parameters: {
           type: 'object',
           properties: {
@@ -515,26 +589,47 @@ function runBrowserTools(caps: Caps): void {
       },
     },
     handler: async (args, callCtx) => {
+      // 为开新页面关掉的最早页面（可能是别的会话的）：成功、停下与出错的结果里都写明，不让模型以为它还开着
+      let closedPageId: string | undefined;
       try {
         const targetUrl = args.url as string;
         const urlError = validateUrl(targetUrl, config);
         if (urlError) return JSON.stringify({ error: urlError });
-        const { id, slot } = await getOrCreatePage(args.pageId as string | undefined, callCtx.sessionId);
-        await slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout });
-        if (args.waitFor) {
-          await slot.page.waitForSelector(args.waitFor as string, { timeout: config.defaultTimeout });
-        }
-        slot.url = slot.page.url();
-        slot.title = (await slot.page.title()).slice(0, 300); // 截断防超长 <title> 夹带注入
-        browserPage.invalidate();
-        const text = await slot.page.evaluate(() => document.body?.innerText ?? '');
-        return JSON.stringify({
-          pageId: id,
-          title: slot.title,
-          url: slot.url,
-          text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`),
+        const { id, slot } = await getOrCreatePage(
+          args.pageId as string | undefined,
+          callCtx.sessionId,
+          callCtx.signal,
+          oldest => {
+            closedPageId = oldest;
+          },
+        );
+        return await usePage(id, slot, callCtx.signal, async send => {
+          await send('goto', () =>
+            slot.page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: config.defaultTimeout }),
+          );
+          if (args.waitFor) {
+            await send('waitForSelector', () =>
+              slot.page.waitForSelector(args.waitFor as string, { timeout: config.defaultTimeout }),
+            );
+          }
+          slot.url = slot.page.url();
+          slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+          browserPage.invalidate();
+          const text = await send('evaluate', () => slot.page.evaluate(() => document.body?.innerText ?? ''));
+          return JSON.stringify({
+            pageId: id,
+            closedPageId,
+            title: slot.title,
+            url: slot.url,
+            text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`),
+          });
         });
       } catch (err) {
+        if (err instanceof StoppedOnPage) return JSON.stringify({ ...err.report, closedPageId });
+        // 关掉最早的页面之后、还没有步骤发给新页面时停下：已经关了一页，照停下的结果交回，不报成一件都没做
+        if (closedPageId !== undefined && callCtx.signal?.aborted) {
+          return JSON.stringify({ ...stoppedReport(callCtx.signal.reason, [], true), closedPageId });
+        }
         const msg = err instanceof Error ? err.message : String(err);
         // 启动了网络闸时，闸的拒绝与目标连不上在浏览器侧是同一个错误码，补一句说明
         return JSON.stringify({
@@ -542,6 +637,7 @@ function runBrowserTools(caps: Caps): void {
             config.blockPrivate && msg.includes('net::ERR_SOCKS_CONNECTION_FAILED')
               ? `${msg}（浏览器网络闸未接通：目标是内网或本机地址时被 blockPrivate 拦截，目标无法解析、无法连接，或宿主配置的 network 段写错时也报此错）`
               : msg,
+          closedPageId,
         });
       }
     },
@@ -569,19 +665,20 @@ function runBrowserTools(caps: Caps): void {
       const slot = ownPage(args.pageId, callCtx.sessionId);
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        let text: string;
-        if (args.selector) {
-          text = await slot.page.evaluate((sel: string) => {
-            const el = document.querySelector(sel) as HTMLElement | null;
-            return el?.innerText ?? `未找到元素: ${sel}`;
-          }, args.selector as string);
-        } else {
-          text = await slot.page.evaluate(() => document.body?.innerText ?? '');
-        }
+        const text = await usePage(args.pageId as string, slot, callCtx.signal, send =>
+          send('evaluate', () =>
+            args.selector
+              ? slot.page.evaluate((sel: string) => {
+                  const el = document.querySelector(sel) as HTMLElement | null;
+                  return el?.innerText ?? `未找到元素: ${sel}`;
+                }, args.selector as string)
+              : slot.page.evaluate(() => document.body?.innerText ?? ''),
+          ),
+        );
         slot.lastAccess = Date.now();
         return JSON.stringify({ text: wrapUntrustedContent(truncate(text), `网页 ${slot.url}`) });
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return failed(err);
       }
     },
   });
@@ -610,17 +707,19 @@ function runBrowserTools(caps: Caps): void {
       const slot = ownPage(args.pageId, callCtx.sessionId);
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        // 页面自己开出的窗口或标签页会把它压到后台，后台页不执行渲染，puppeteer 的点击等它进入视口会一直阻塞
-        await slot.page.bringToFront();
-        await slot.page.click(args.selector as string);
-        await slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {});
-        slot.url = slot.page.url();
-        slot.title = (await slot.page.title()).slice(0, 300); // 截断防超长 <title> 夹带注入
+        await usePage(args.pageId as string, slot, callCtx.signal, async send => {
+          // 页面自己开出的窗口或标签页会把它压到后台，后台页不执行渲染，puppeteer 的点击等它进入视口会一直阻塞
+          await send('bringToFront', () => slot.page.bringToFront());
+          await send('click', () => slot.page.click(args.selector as string));
+          await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
+          slot.url = slot.page.url();
+          slot.title = (await send('title', () => slot.page.title())).slice(0, 300); // 截断防超长 <title> 夹带注入
+        });
         slot.lastAccess = Date.now();
         browserPage.invalidate();
         return JSON.stringify({ ok: true, url: slot.url, title: slot.title });
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return failed(err);
       }
     },
   });
@@ -653,19 +752,26 @@ function runBrowserTools(caps: Caps): void {
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         const selector = args.selector as string;
-        await slot.page.bringToFront(); // 同 browser_click
-        if (args.clear !== false) {
-          await slot.page.click(selector, { clickCount: 3 });
-        }
-        await slot.page.type(selector, args.text as string);
-        if (args.submit) {
-          await slot.page.keyboard.press('Enter');
-          await slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {});
-        }
+        await usePage(args.pageId as string, slot, callCtx.signal, async send => {
+          await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click
+          if (args.clear !== false) await send('click', () => slot.page.click(selector, { clickCount: 3 }));
+          // 同 page.type 先聚焦、再逐字发键，每个字之前看信号：同一页上还有别的调用在用时停下不关页，整段输入会把余下的字敲完
+          await send('type', async () => {
+            await slot.page.focus(selector);
+            for (const char of args.text as string) {
+              callCtx.signal?.throwIfAborted();
+              await slot.page.keyboard.type(char);
+            }
+          });
+          if (args.submit) {
+            await send('press', () => slot.page.keyboard.press('Enter'));
+            await send('waitForNetworkIdle', () => slot.page.waitForNetworkIdle({ timeout: 5000 }).catch(() => {}));
+          }
+        });
         slot.lastAccess = Date.now();
         return JSON.stringify({ ok: true });
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return failed(err);
       }
     },
   });
@@ -694,16 +800,21 @@ function runBrowserTools(caps: Caps): void {
       const slot = ownPage(args.pageId, callCtx.sessionId);
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
-        const buffer = await withScreenshotTimeout(
-          slot,
-          (async () => {
-            await slot.page.bringToFront(); // 同 browser_click：按选择器截图同样先等元素进入视口
-            if (!args.selector) {
-              return slot.page.screenshot({ fullPage: args.fullPage === true, encoding: 'binary' });
-            }
-            const el = await slot.page.$(args.selector as string);
-            return el ? el.screenshot({ encoding: 'binary' }) : null;
-          })(),
+        // 停下时截图卡住的，照旧由截图时限关掉这一代浏览器：不再等的只是这次调用
+        const buffer = await usePage(args.pageId as string, slot, callCtx.signal, send =>
+          withScreenshotTimeout(
+            slot,
+            (async () => {
+              await send('bringToFront', () => slot.page.bringToFront()); // 同 browser_click：按选择器截图同样先等元素进入视口
+              if (!args.selector) {
+                return send('screenshot', () =>
+                  slot.page.screenshot({ fullPage: args.fullPage === true, encoding: 'binary' }),
+                );
+              }
+              const el = await send('$', () => slot.page.$(args.selector as string));
+              return el ? send('screenshot', () => el.screenshot({ encoding: 'binary' })) : null;
+            })(),
+          ),
         );
         if (!buffer) return JSON.stringify({ error: `未找到元素: ${args.selector}` });
         slot.lastAccess = Date.now();
@@ -752,7 +863,7 @@ function runBrowserTools(caps: Caps): void {
         }
         return JSON.stringify({ error: '截图落盘失败，且调用方接不住图片' });
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return failed(err);
       }
     },
   });
@@ -780,17 +891,21 @@ function runBrowserTools(caps: Caps): void {
       if (!slot) return JSON.stringify({ error: '页面不存在' });
       try {
         const limit = (args.limit as number) || 50;
-        const links = await slot.page.evaluate((max: number) => {
-          const anchors = Array.from(document.querySelectorAll('a[href]'));
-          return anchors.slice(0, max).map(a => ({
-            text: (a as HTMLAnchorElement).innerText.trim().slice(0, 100),
-            href: (a as HTMLAnchorElement).href,
-          }));
-        }, limit);
+        const links = await usePage(args.pageId as string, slot, callCtx.signal, send =>
+          send('evaluate', () =>
+            slot.page.evaluate((max: number) => {
+              const anchors = Array.from(document.querySelectorAll('a[href]'));
+              return anchors.slice(0, max).map(a => ({
+                text: (a as HTMLAnchorElement).innerText.trim().slice(0, 100),
+                href: (a as HTMLAnchorElement).href,
+              }));
+            }, limit),
+          ),
+        );
         slot.lastAccess = Date.now();
         return JSON.stringify({ links: wrapUntrustedContent(JSON.stringify(links), `网页 ${slot.url}`) });
       } catch (err) {
-        return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+        return failed(err);
       }
     },
   });
@@ -814,12 +929,17 @@ function runBrowserTools(caps: Caps): void {
         },
       },
     },
-    handler: async (args, callCtx) =>
-      JSON.stringify(
-        ownPage(args.pageId, callCtx.sessionId) && (await closePage(args.pageId as string))
-          ? { ok: true }
-          : { error: '页面不存在' },
-      ),
+    handler: async (args, callCtx) => {
+      if (!ownPage(args.pageId, callCtx.sessionId)) return JSON.stringify({ error: '页面不存在' });
+      // 页面先从表里摘掉、随即发出关闭（closePage 不抛错，失败只能是停下）；关闭一直不返回时（同一上下文里有截图在做、浏览器
+      // 卡住）停下即不再等，交回关闭已发出
+      try {
+        await abortable(closePage(args.pageId as string), callCtx.signal);
+        return JSON.stringify({ ok: true });
+      } catch {
+        return JSON.stringify(stoppedReport(callCtx.signal?.reason, ['close'], true));
+      }
+    },
   });
 
   // 会话删除时摘掉它的页面与上下文，在后台关掉上下文（页面随之关闭），不等关闭落定：浏览器卡住时关闭会一直排着，不能阻塞删除。
@@ -842,26 +962,54 @@ function runBrowserTools(caps: Caps): void {
   // ── 清理 ──
 
   lifecycle.use.onDispose(async () => {
-    // 在途的启动先落定：它看到信号已断会自己关掉那一代浏览器；它的失败已经交给发起它的那次工具调用
+    // 在途的启动先落定：还在启动的被启动器强杀、启动随之失败，启动完成还没交出的由它自己关掉那一代；它的失败已经交给
+    // 发起它的那次工具调用
     await launching?.catch(() => {});
-    // 闸先关，不排在浏览器的关闭后面（那一步没有时限，阻塞时闸就一直开着）。
+    // 闸先关：关浏览器要等它退出（不回关闭命令时等到宽限后强杀），这期间页面不再经闸连网。
     // 浏览器固定经闸连网，闸关了连接即失败，不会改为直连
     await gate?.close();
     gate = null;
-    // 不逐页关页面：browser.close() 本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来清理要等很久
+    // 不逐页关页面：关浏览器本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来清理要等很久
     pages.clear();
-    if (browser) {
-      try {
-        await browser.close();
-      } catch {}
-      browser = null;
-    }
+    if (browser) closeBrowser(browser);
+    browser = null;
+    await Promise.all(closing);
   });
 
   logger.info(`浏览器工具已启用 (headless=${config.headless}, maxPages=${config.maxPages})`);
 }
 
 // ──────────── 辅助函数 ────────────
+
+/** 发给页面的一步：调用停下了就不发（抛停下的原因），发出的记下名字 */
+type Send = <R>(name: string, run: () => Promise<R>) => Promise<R>;
+
+/**
+ * 调用停下时已经做了事（有步骤发给了页面，或 browser_navigate 为开新页面关掉了最早的页面），交回的结果：停下的原因、发出了
+ * 哪几步（最后一步停下时可能还没做完，之后的没有发出）、这一页是否已关（从页面表里摘掉，pageId 失效）。不按一步都没做的失败报：
+ * 停下的一轮也把工具结果存进历史，报成失败时模型以为没做，下一轮可能再做一遍（如再提交一次表单）
+ */
+function stoppedReport(reason: unknown, steps: readonly string[], pageClosed: boolean) {
+  return {
+    stopped: reason instanceof Error ? reason.message : String(reason),
+    steps,
+    pageClosed,
+    note: `调用被停下：steps 是已发给页面的步骤，最后一步可能还没做完，之后的没有发出；${pageClosed ? '这一页已关闭，pageId 失效' : '同一页上还有别的调用在用，这一页还开着'}`,
+  };
+}
+
+/** 已有步骤发给页面之后停下：report 是交回的结果（见 stoppedReport） */
+class StoppedOnPage extends Error {
+  constructor(readonly report: ReturnType<typeof stoppedReport>) {
+    super(report.stopped);
+  }
+}
+
+/** 工具失败时交回的结果：已有步骤发给页面之后停下的交回照实的报告，其余报错误 */
+function failed(err: unknown): string {
+  if (err instanceof StoppedOnPage) return JSON.stringify(err.report);
+  return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
+}
 
 /**
  * URL 安全校验：协议白名单 + 内网/本地封锁

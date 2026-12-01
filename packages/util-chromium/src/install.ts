@@ -9,9 +9,9 @@
 // 这里只碰 puppeteer 的缓存目录，它不在存储服务的根里，所以直接用 node:fs/promises。
 // ============================================================
 
-import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import { puppeteerCliPath } from './launch.js';
+import { configurationOf, exists, puppeteerCliPath } from './launch.js';
 
 /** 一次安装的时限：调用方须在到时停掉命令行，过期临时目录的判定以它为界 */
 const INSTALL_TIMEOUT_MS = 300_000;
@@ -31,20 +31,14 @@ export interface ChromeInstallRun {
   timeoutMs: number;
 }
 
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
-
 /**
  * 下载 puppeteer 自带的 Chrome 并装进它的缓存。run 由调用方经自己的进程服务执行，给时限与中止信号；退出码不为 0 时抛错，
  * 正常时交回 stdout
  */
 export async function installBundledChrome(run: (request: ChromeInstallRun) => Promise<string>): Promise<void> {
   const { default: puppeteer } = await import('puppeteer');
-  // configuration 不在 puppeteer 的公开类型里；命令行（cli.js）与启动时找自带的 Chrome 用的都是它的 cacheDirectory
-  const cacheDir = (puppeteer as unknown as { configuration: { cacheDirectory: string } }).configuration.cacheDirectory;
+  // 命令行（cli.js）与启动时找自带的 Chrome 用的都是 puppeteer 配置里的 cacheDirectory（puppeteer 读配置时总会填上）
+  const cacheDir = configurationOf(puppeteer).cacheDirectory!;
   await mkdir(cacheDir, { recursive: true });
   await removeStaleStaging(cacheDir);
   const staging = await mkdtemp(join(cacheDir, `${STAGING_PREFIX}${Date.now()}-`));

@@ -13,7 +13,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 是否带 Chromium 沙箱由配置 sandbox 决定：
 // - 不配（默认 false）：带 --no-sandbox --disable-setuid-sandbox 启动。
 // - 配 true：不带这两项启动；无法启动就报启动失败，报错写明可以在配置里关掉沙箱，不加 --no-sandbox 再启动，
-//   下次调用照样带沙箱启动（不记住失败）。
+//   下次调用照样带沙箱启动（不记住失败）。还没启动 Chromium 就失败的（下载不成、建不了用户数据目录）报错不提沙箱。
 // puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是这个文件自己的临时目录；不启动网络闸（blockPrivate=false）。
 // ════════════════════════════════════════════════════════════
 
@@ -32,6 +32,11 @@ const fake = vi.hoisted(() => {
     return {
       connected: true,
       on: () => {},
+      off: () => {},
+      // 第一个页面随即开出
+      waitForTarget: async () => ({}),
+      // 替身没有浏览器进程：启动器随即删掉它建的用户数据目录
+      process: () => null,
       close: async () => {},
       createBrowserContext: async () => ({ newPage: async () => page }),
     };
