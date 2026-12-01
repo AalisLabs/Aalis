@@ -41,7 +41,7 @@ await plugins.use.reload(lifecycle.use.id);
 |---|---|
 | 没这个服务无法 apply | 有更好，没有也能跑（功能降级） |
 | 没有站得住的提供者时停下（插件转 pending） | 服务消失时可以保留主功能 |
-| 选择层与业务层与 optional **相同**（业务层是提供者形状的活句柄或契约自定义的绑定） | 只差激活闸，不差 API；用前先看 `present` |
+| 选择层与业务层与 optional **相同**（业务层是提供者形状的活句柄或契约自定义的绑定） | 只差算不算激活条件，不差 API；用前先看 `present` |
 
 没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
 
@@ -83,6 +83,7 @@ sessionManager.follow(sm => {
 - 交给 `attach` 的是选中那一家的业务句柄，钉在挂上的那一条登记上，直到这次挂载的清理落定。
 - 换人时先跑上次清理，等 Promise 落定（完成或被拒）才挂新选中的那一家；等待期间多次切换合并到最新。
 - 拒绝被隔离并报告，不证明旧资源已释放。旧清理永不落定会阻塞交接。
+- 提供者开始关时同样先跑这次清理，等它落定才做自己的清理（required 与 optional 的跟随都等）。清理要自己停下这次挂载上的工作，不要等本插件的 `lifecycle.use.signal`：换人时它不会断；本插件被定下要关、还在等 required 它的插件关完时也还没断，而那些插件可能正等着这次清理。
 
 往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
@@ -169,9 +170,9 @@ lifecycle.use.onDispose(() => {
 
 通过 `events.use.on` / `hooks.use.middleware` / `provide.use` / 业务层的 `register` 登记的东西都会随激活撤回，不必再在清理里手动退订（退订是幂等的，多调一次无害，只是多余）。
 
-### 事件处理器里的异步工作
+### 已经进来、还在跑的调用
 
-撤回只摘掉监听，不等已经在执行的处理器：处理器里发起的异步工作，在你的 `onDispose` 执行期间可能仍在跑。要在关闭前完成的，自己记下这些 Promise，在 `onDispose` 里等；要停下的，传 `lifecycle.use.signal`。处理器里另行发起、没有 `return` 或 `await` 的 Promise，`emit` 不等它，它的拒绝也不经监听器的错误隔离，要自己接住。
+撤回只挡住之后的新调用，不等已经在执行的：撤回之前进到本插件的调用（别的插件对你发布的服务的调用、事件处理器、钩子、工具与指令的执行）和它们发起的异步工作，在你的 `onDispose` 执行期间可能仍在跑。core 只等交给它的工作（`apply`、`onDispose` 返回的 Promise 等，见 [PluginManager](core/plugin.md)）。要在关闭前完成的，自己记下这些 Promise，在 `onDispose` 里先等它们落定、再释放它们用着的资源；要停下的，传 `lifecycle.use.signal`。事件处理器里另行发起、没有 `return` 或 `await` 的 Promise，`emit` 不等它，它的拒绝也不经监听器的错误隔离，要自己接住。
 
 ### 边界：在清理回调里访问其它服务
 
@@ -362,7 +363,7 @@ declare module '@aalis/api-events' {
 | ③ | `uses: { x }`（required）+ `x.use.…` | 已声明依赖；激活时 provider 应在，但收敛间隙仍可能短暂选不到（访问成员抛 `ServiceUnavailableError`） |
 | ④ | `optional(x)` + 先看 `x.present` 再 `x.use.…` | 探测性可选依赖 |
 
-反模式：没写进 `uses`，又去 `services.use.get` 当依赖用——无激活闸、无关停边。`get` / `all` / `inspect` 各自的用途见 [动态查询](core/context.md#动态查询-services)。
+反模式：没写进 `uses`，又去 `services.use.get` 当依赖用：它不算激活条件，也不排关闭的先后。`get` / `all` / `inspect` 各自的用途见 [动态查询](core/context.md#动态查询-services)。
 
 `follow` 比自己经 `watch` 跟随轻量：已就绪立刻同步触发、反复上下线重接、关闭自动清理。
 
