@@ -6,6 +6,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type Hooks, hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { trigger } from '../../packages/api-trigger/src/index.js';
 import { App, type LogEntry, LogHub, provide, services } from '../../packages/core/src/index.js';
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
@@ -22,7 +23,7 @@ import { deferred } from '../helpers/deferred.js';
 // trigger 服务的胜者（偏好 > 优先级 > 位次）即生效者，另一个对每条消息直接放行、什么都不做。
 // 都启用、没有偏好时规则生效（Laya 的优先级 -10 低于规则的 0，两者都是插件里的常量）；配置文件的 servicePreferences 指向 Laya
 // 时 Laya 生效；偏好切到规则即时生效；停用 Laya 后规则在下一条消息接手；两个都不在时 inbound:trigger
-// 不做判定。侧车是本地假服务，memory 是内存替身。
+// 不做判定。侧车是本地假服务，memory 与 message-archive 是内存替身。
 // ════════════════════════════════════════════════════════════
 
 const RULE_LABEL = '规则（计数/评分）';
@@ -112,6 +113,8 @@ async function setup(opts: SetupOptions = {}) {
     },
   } as never);
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
+  // Laya 的 required 依赖：吞掉的消息归档（这里不记）
+  host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
   for (const [def, config] of plugins) await app.plugins.register(def, config);
   const defs = plugins.map(([def]) => def);
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿

@@ -9,6 +9,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
@@ -26,7 +27,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 触发与人设给人看的出口按读者的语言：Laya 的配置报错（插件失败原因）、/clear 清人设状态的结果行（网关按房间的语言，房间
 // 没设时随全局默认层）。真的触发、人设、网关、指令与 plugin-i18n；生效的触发插件是 trigger-policy，
-// Laya 不是生效者，不连侧车。人设要的存储用真 storage-local。
+// Laya 不是生效者，不连侧车。人设要的存储用真 storage-local，Laya 要的消息存档用真 message-archive。
 // ════════════════════════════════════════════════════════════
 
 const CHAT = 'zz-chat';
@@ -52,6 +53,7 @@ async function setup(language: string, laya: Record<string, unknown> = {}) {
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
   const plugins = [
     storageLocal,
+    messageArchivePlugin,
     sessionManagerPlugin,
     sessionSettingsPlugin,
     gatewayPlugin,

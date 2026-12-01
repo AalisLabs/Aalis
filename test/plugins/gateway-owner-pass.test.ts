@@ -7,6 +7,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type LogEntry, LogHub, type PluginDefinition, provide } from '../../packages/core/src/index.js';
@@ -27,7 +28,8 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 //
 // 经真实插件（gateway + session-manager + flow-control + 触发插件）走入站相位链；规则版（trigger-policy）与
 // Laya 版各一遍，生效范围的四个取值同时下发给触发插件与流控。agent 是记录型假件，每条都回复（回复经网关出站，
-// 流控按生效范围记冷却与限速）；authority 只给 owner 谓词；Laya 的侧车是本地假服务，判定恒为不开口；memory 与 storage 是内存替身。
+// 流控按生效范围记冷却与限速）；authority 只给 owner 谓词；Laya 的侧车是本地假服务，判定恒为不开口；memory 与 storage 是内存替身，
+// Laya 版另装不记的 message-archive 替身。
 // 触发插件配成未点名的消息一律不开口、带禁言关键词，流控配成回复后冷却并限速一次：走了相位的消息会被吞。
 // ════════════════════════════════════════════════════════════
 
@@ -173,6 +175,8 @@ async function setup(opts: SetupOptions) {
   }
 
   const sidecar = opts.trigger === 'laya' ? await startSidecar() : undefined;
+  // Laya 的 required 依赖：吞掉的消息归档（这里不记）
+  if (sidecar) host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
   const plugins: Array<[PluginDefinition, Record<string, unknown>]> = [[gatewayPlugin, {}]];
   if (!opts.noSessionManager) plugins.push([sessionManagerPlugin, {}]);
   plugins.push([

@@ -1221,6 +1221,19 @@ describe('plugin-trigger-laya：随停用中止', () => {
     expect(logs.filter(e => e.message.includes('侧车请求失败'))).toEqual([]);
   });
 
+  // message-archive 是必需依赖：提供者离开前本插件先被拿下，在途的这条按后备判定吞掉时提供者还在
+  it('message-archive 的提供者离开时判定请求在途：本插件先被拿下、请求随之断开，这条按后备判定吞掉后照样归档', async () => {
+    sidecar.reply = () => 'hang';
+    const { app, send, logs } = await setup({ realArchive: true, laya: { timeoutMs: 3_000 } });
+    const pending = send(groupMsg('随便聊聊'));
+    await expect.poll(() => sidecar.requests.length).toBe(1);
+    await app.plugins.disable(messageArchivePlugin.name);
+    expect((await pending).reached).toBe(false);
+    const history = await app.bind({ memory }).memory.use.getHistory(GROUP_SID);
+    expect(history.map(m => m.content)).toEqual([sidecar.requests[0].body.cur]);
+    expect(decisions(logs).at(-1)?.message).toContain('后备判定=已中止');
+  });
+
   it('诊断项探 /health 途中停用：请求随之断开，检查以中止原因抛出，不报连不上', async () => {
     sidecar.health = 'hang';
     const { app, diagnose } = await setup({ laya: { timeoutMs: 30_000 } });

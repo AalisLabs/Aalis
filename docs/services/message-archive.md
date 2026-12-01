@@ -58,7 +58,7 @@ export interface MessageArchiveService {
 
 **提供方**：`@aalis/plugin-message-archive`，在 `apply` 末尾 `provide.use(messageArchive, service)`（`packages/plugin-message-archive/src/index.ts`）。manifest 见 `package.json` 的 `aalis.service.provides: ['message-archive']`。
 
-**典型消费点**（全部先看 `messageArchive.present` 再经 `messageArchive.use` 调用，且都列为 `uses optional`）：
+**典型消费点**（`plugin-agent` 与 `plugin-trigger-laya` 把它列为 `required`；其余调服务的都列为 `uses optional`，先看 `messageArchive.present` 再经 `messageArchive.use` 调用）：
 
 - `plugin-agent`：主链路。输入在进入一轮时经 `archiveIncoming` 归档（带回合 id 与进入方式），禁言、停机与全部停止放掉的在那一轮落定之后归档（不带回合 id，会话删除与清消息历史放掉的不归档），并用 `saveMessage` 回档 assistant 产物（`packages/plugin-agent/src/index.ts`）。
 - `plugin-adapter-onebot`：`archiveNotice` 入档群事件；`findByMessageId` 反查引用原文；`saveMessage` 入档投递失败提示（一处）。

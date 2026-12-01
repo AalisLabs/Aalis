@@ -168,8 +168,8 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
-  // 缺席时被吞掉的消息不进档，判定照常
-  messageArchive: optional(messageArchive),
+  // 被吞掉的消息由本插件归档。必需：提供者被停用、卸载、重启或随停机关闭、又没有别的提供者时，本插件先被拿下，这时在判的那条按后备判定吞掉后照样归档
+  messageArchive,
   // 缺席时不等附件识别，cur 里缺附件描述
   media: optional(media),
   // 缺席时判定不可用：没有历史窗口无从判定，按兜底只回点名

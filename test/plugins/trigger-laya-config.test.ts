@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { trigger } from '../../packages/api-trigger/src/index.js';
-import { App, services } from '../../packages/core/src/index.js';
+import { App, provide, services } from '../../packages/core/src/index.js';
 import { configSchema, normalizeConfig } from '../../packages/plugin-trigger-laya/src/config.js';
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
@@ -66,6 +67,8 @@ describe('trigger-laya 配置解析', () => {
     const app = new App({ logLevel: 'error' });
     try {
       await registerHubs(app);
+      // 本插件的必需依赖：缺了停在 pending，走不到读配置
+      app.bind({ provide }).provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
       await app.plugins.register(layaPlugin, { endpoint: { host: 'bad' }, sidecarDir: '/tmp/fake-sidecar' });
       expect(app.plugins.getPlugin(layaPlugin.name)?.state).toBe('error');
       expect(app.bind({ services }).services.use.get(trigger)).toBeUndefined();
