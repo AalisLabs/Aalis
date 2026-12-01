@@ -22,6 +22,7 @@ const BOUND = 250 * SLOW_MS;
 async function runWorld(seed: number, profile: Profile): Promise<Violation[]> {
   const w = createWorld(seed, profile);
   const { r } = w;
+  // 列两次的（reload、withdraw）抽到的机会加倍
   const extra = profile === 'strict' ? [] : (['withdraw', 'withdraw', 'reprovide'] as const);
   const ops = [...ACTIONS, 'reload', 'prefer', ...extra] as const;
   const steps = 60 + r.int(40);

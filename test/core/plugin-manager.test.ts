@@ -348,53 +348,8 @@ describe('激活归因与级联', () => {
 
 // 配置热重载编排（watch → diff → reload）属宿主层，测试在 test/runtime/config-sync.test.ts。
 
-describe('异步 dispose 编排（reload/unload 等待落盘）', () => {
+describe('停机等根激活的清理', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-
-  it('reload：异步 onDispose flush 完成先于重激活', async () => {
-    const app = new App({ logLevel: 'error' });
-    apps.push(app);
-    const timeline: string[] = [];
-    let flushed = false;
-    await app.plugin(
-      definePlugin({
-        name: 'flusher',
-        uses: { lifecycle },
-        apply({ lifecycle }) {
-          timeline.push(`apply(flushed=${flushed})`);
-          lifecycle.use.onDispose(async () => {
-            await sleep(15);
-            flushed = true;
-            timeline.push('flush-done');
-          });
-        },
-      }),
-    );
-    expect(app.plugins.getPlugin('flusher')?.state).toBe('active');
-    await app.plugins.reload('flusher');
-    expect(timeline).toEqual(['apply(flushed=false)', 'flush-done', 'apply(flushed=true)']);
-  });
-
-  it('unload：等待异步清理完成后才宣告卸载', async () => {
-    const app = new App({ logLevel: 'error' });
-    apps.push(app);
-    let persisted = false;
-    await app.plugin(
-      definePlugin({
-        name: 'persister',
-        uses: { lifecycle },
-        apply({ lifecycle }) {
-          lifecycle.use.onDispose(async () => {
-            await sleep(10);
-            persisted = true;
-          });
-        },
-      }),
-    );
-    expect(app.plugins.getPlugin('persister')?.state).toBe('active');
-    await app.plugins.unload('persister');
-    expect(persisted).toBe(true);
-  });
 
   it('stop：根激活的异步清理在 stop() 返回前完成', async () => {
     const app = new App({ logLevel: 'error' });

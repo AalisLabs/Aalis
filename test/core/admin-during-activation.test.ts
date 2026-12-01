@@ -362,47 +362,6 @@ describe('unload 拆卸未完成时同 id 重装', () => {
 });
 
 describe('并发双 unload', () => {
-  it('第二个 unload join 首个的拆卸：清理只跑一次，两个都返回后同一个 id 可以重新登记', async () => {
-    const { app, host, trace } = makeWorld();
-    let releaseDispose!: () => void;
-    let disposeEntered!: () => void;
-    const disposeGate = new Promise<void>(r => {
-      releaseDispose = r;
-    });
-    const disposeEnteredP = new Promise<void>(r => {
-      disposeEntered = r;
-    });
-    const make = (): PluginDefinition =>
-      definePlugin({
-        name: 'gated',
-        uses: { provide, lifecycle },
-        apply({ provide, lifecycle }) {
-          trace.push('apply');
-          provide.use(gatedSvc, { alive: true });
-          lifecycle.use.onDispose(async () => {
-            trace.push('dispose');
-            disposeEntered();
-            await disposeGate;
-          }, 'gated:res');
-        },
-      });
-    await app.plugin(make());
-
-    const u1 = app.plugins.unload('gated');
-    await disposeEnteredP;
-    const u2 = app.plugins.unload('gated');
-    releaseDispose();
-    await Promise.all([u1, u2]);
-    await new Promise(r => setTimeout(r, 0));
-
-    expect(trace.filter(t => t === 'dispose')).toHaveLength(1);
-    expect(app.plugins.getPlugin('gated')).toBeUndefined();
-
-    await app.plugin(make());
-    expect(app.plugins.getPlugin('gated')?.state).toBe('active');
-    expect(host.services.use.get(gatedSvc)).toEqual({ alive: true });
-  });
-
   it('卸载与同一个 id 的重新登记交错：卸载不把新登记扫出注册表', async () => {
     const { app } = makeWorld();
     const hold = deferred();

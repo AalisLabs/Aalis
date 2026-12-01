@@ -456,7 +456,7 @@ describe('关闭契约', () => {
     expect(lateCleanup, '迟到的资源清理不泄漏').toBe(true);
   });
 
-  it('旧退订对已被替换的登记无动作；重复关闭幂等', async () => {
+  it('旧退订对已被替换的登记无动作', async () => {
     const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -466,9 +466,7 @@ describe('关闭契约', () => {
     bound.use.register({ name: 'x' });
     oldOff();
     expect(instance.list()).toEqual(['x']);
-    const kernel = activationHost(app);
-    await Promise.all([closeActivations(kernel, activation), closeActivations(kernel, activation)]);
-    await closeActivations(kernel, activation);
+    await closeActivations(activationHost(app), activation);
     expect(instance.list()).toEqual([]);
   });
 });

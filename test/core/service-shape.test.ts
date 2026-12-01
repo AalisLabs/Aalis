@@ -212,6 +212,35 @@ describe('选择层', () => {
     expect(kvs.list()[0].use.get()).toBe('new');
   });
 
+  it('已撤回的条目在下一次 list() 时作废：它的句柄经 bind 登记的撤回随即执行，不留到本激活关闭', async () => {
+    const { app, host } = world();
+    const released: number[] = [];
+    let bound = 0;
+    const tracked = defineService<Kv, Kv>('zz-shape-tracked', port => {
+      const nth = ++bound;
+      port.track(() => void released.push(nth));
+      return port.provider;
+    });
+    const off = host.provide.use(tracked, impl('a'));
+    let selection!: ServiceSelection<Kv>;
+    await app.plugin(
+      definePlugin({
+        name: 'lister',
+        uses: { tracked: optional(tracked) },
+        apply({ tracked }) {
+          selection = tracked;
+        },
+      }),
+    );
+    // 第 1 次 bind 是 use 的，第 2 次是这一条 list() 条目的
+    expect(selection.list()[0].use.get()).toBe('a');
+    expect(bound).toBe(2);
+    off();
+    expect(released).toEqual([]);
+    expect(selection.list()).toEqual([]);
+    expect(released).toEqual([2]);
+  });
+
   it('本插件偏好优先于全局偏好，只作用于那一个插件', async () => {
     const { app, host, give } = world();
     give('a');

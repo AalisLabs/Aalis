@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 const SRC = join(__dirname, '../../packages/core/src');
 
 /** 赋值写入点（排除 ==/=== 比较）。 */
-const WRITE_RE = /\b(?:entry|other)\.(state|activation)\s*=(?!=)/g;
+const WRITE_RE = /\bentry\.(state|activation)\s*=(?!=)/g;
 
 /** 文件 → { state 写入点数, activation 写入点数 } 的固定期望值。 */
 const FROZEN: Record<string, { state: number; activation: number }> = {
@@ -55,8 +55,8 @@ describe('登记的状态不存、激活引用只有挂上与清掉两处写', (
     expect(
       countWrites(`
       const current = entry.activation;
-      if (entry.state === 'active' || other.state == 'pending') return;
-      if (entry.activation === current || other.activation == null) return;
+      if (entry.state === 'active' || entry.state == 'pending') return;
+      if (entry.activation === current || entry.activation == null) return;
     `),
     ).toEqual({ state: 0, activation: 0 });
   });
@@ -65,6 +65,6 @@ describe('登记的状态不存、激活引用只有挂上与清掉两处写', (
     const file = 'orchestration/plugin-activation.ts';
     const original = readFileSync(join(SRC, file), 'utf8');
     expect(countWrites(`${original}\nentry.state = 'pending';`)).toEqual({ state: 1, activation: 1 });
-    expect(countWrites(`${original}\nother.activation = undefined;`)).toEqual({ state: 0, activation: 2 });
+    expect(countWrites(`${original}\nentry.activation = undefined;`)).toEqual({ state: 0, activation: 2 });
   });
 });

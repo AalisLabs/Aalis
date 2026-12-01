@@ -177,8 +177,6 @@ describe('lifecycle.signal 的时机', () => {
     expect(reason).toBeInstanceOf(DOMException);
     expect(reason.name).toBe('AbortError');
     expect(reason.message).toContain('provider');
-    // @ts-expect-error closed 已删除，改用 signal.aborted
-    expect(providerLife.closed).toBeUndefined();
   });
 
   it.each([

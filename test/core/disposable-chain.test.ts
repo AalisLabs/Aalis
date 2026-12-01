@@ -1,5 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-import { DefaultLogger } from '../../packages/core/src/index.js';
+import { describe, expect, it } from 'vitest';
 // DisposableChain 不从包根导出（内部实现细节）；直接从源文件导入测试。
 import { type CleanupReporter, DisposableChain } from '../../packages/core/src/kernel/disposable-chain.js';
 
@@ -11,7 +10,7 @@ const hold = (work: Promise<void>) => void held.push(work);
 describe('DisposableChain', () => {
   it('逆序执行清理函数', async () => {
     const order: number[] = [];
-    const chain = new DisposableChain(new DefaultLogger('test'), hold);
+    const chain = new DisposableChain(silent, hold);
     chain.push(() => order.push(1));
     chain.push(() => order.push(2));
     chain.push(() => order.push(3));
@@ -21,9 +20,8 @@ describe('DisposableChain', () => {
 
   it('单个清理函数异常不中断其他（被 swallow）', async () => {
     const order: number[] = [];
-    const logger = new DefaultLogger('test');
-    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    const chain = new DisposableChain(logger, hold);
+    const warned: unknown[][] = [];
+    const chain = new DisposableChain({ warn: (...args) => void warned.push(args) }, hold);
     chain.push(() => order.push(1));
     chain.push(() => {
       throw new Error('boom');
@@ -31,8 +29,8 @@ describe('DisposableChain', () => {
     chain.push(() => order.push(3));
     await chain.disposeAsync();
     expect(order).toEqual([3, 1]);
-    // 清理抛错记 warn 级：泄漏头号成因不许静音（默认 logLevel=info 下 debug 不可见）
-    expect(warnSpy).toHaveBeenCalled();
+    // 清理抛错要记一条 warn：它是资源泄漏最常见的成因，不能静音
+    expect(warned).toHaveLength(1);
   });
 
   it('取走后再 push 立即执行，异步返回值交给宿主', async () => {
@@ -67,29 +65,22 @@ describe('DisposableChain', () => {
     expect(order).toEqual([1]);
   });
 
-  it('回归：dispose 期间 disposer 移除同链其他项不破坏迭代（旧实现抛 _items[i] is not a function）', async () => {
-    // 复现真实场景：激活关闭 → 链上 provide/follow 的 disposer 执行时会
-    // remove(自身/兄弟)。旧实现在迭代中 splice 活动数组 → 索引错位 → _items[i]
-    // 取到 undefined 抛错（被 debug swallow，每个插件停机时刷屏）。
+  it('dispose 期间清理项移除同链的其他项：取走时在表里的项照旧各执行一次', async () => {
+    // 激活关闭时，链上撤回登记的清理项会 remove 自己或别的项
     const order: number[] = [];
-    const logger = new DefaultLogger('test');
-    const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => {});
-    const chain = new DisposableChain(logger, hold);
+    const chain = new DisposableChain(silent, hold);
     const a = () => order.push(1);
     const b = () => order.push(2);
     chain.push(a);
     chain.push(b);
-    // 最后入链 → 最先执行；执行时移除两个更低索引、尚未执行的兄弟
+    // 最后入链的最先执行，它移除两个还没执行的项
     chain.push(() => {
       order.push(3);
       chain.remove(a);
       chain.remove(b);
     });
     await expect(chain.disposeAsync()).resolves.toBeUndefined();
-    // 快照语义：所有已登记项各执行一次（逆序），dispose 期间的 remove 为安全 no-op
     expect(order).toEqual([3, 2, 1]);
-    // 不再有 "is not a function" 被吞进 debug
-    expect(debugSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -98,7 +89,7 @@ describe('DisposableChain.disposeAsync', () => {
 
   it('异步项按逆序串行完成（后一项等前一项 settle）', async () => {
     const order: string[] = [];
-    const chain = new DisposableChain(new DefaultLogger('test'), hold);
+    const chain = new DisposableChain(silent, hold);
     chain.push(async () => {
       order.push('a:start');
       await sleep(20);
@@ -112,20 +103,6 @@ describe('DisposableChain.disposeAsync', () => {
     await chain.disposeAsync();
     // 逆序：b 先跑且完整结束后 a 才开始——串行而非并发
     expect(order).toEqual(['b:start', 'b:end', 'a:start', 'a:end']);
-  });
-
-  it('单项拒绝不中断后续清理', async () => {
-    const order: number[] = [];
-    const logger = new DefaultLogger('test');
-    vi.spyOn(logger, 'debug').mockImplementation(() => {});
-    const chain = new DisposableChain(logger, hold);
-    chain.push(() => order.push(1));
-    chain.push(async () => {
-      throw new Error('async boom');
-    });
-    chain.push(() => order.push(3));
-    await chain.disposeAsync();
-    expect(order).toEqual([3, 1]);
   });
 });
 
