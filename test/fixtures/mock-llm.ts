@@ -47,6 +47,8 @@ export interface MockLLMOptions {
   hold?: (request: ChatModelRequest) => Promise<void> | undefined;
   /** 登记视觉能力（agent 据此判断主模型能不能亲眼看图），缺省不登记 */
   vision?: boolean;
+  /** 为假时不登记对话能力：模型服务在，agent 却解析不出能对话的模型；缺省登记 */
+  chat?: boolean;
 }
 
 export class MockLLMService implements LLMModel {
@@ -72,7 +74,7 @@ export class MockLLMService implements LLMModel {
   constructor(options: MockLLMOptions = {}) {
     this.contextLength = options.contextLength ?? 8192;
     this.capabilities = [
-      LLMCapabilities.Chat,
+      ...(options.chat === false ? [] : [LLMCapabilities.Chat]),
       LLMCapabilities.ToolCalling,
       LLMCapabilities.Streaming,
       ...(options.vision ? [LLMCapabilities.Vision] : []),

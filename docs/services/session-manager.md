@@ -185,7 +185,7 @@ interface SessionInfo {
 
 1. 同一会话 id 放行；两边的根会话都判得出且是同一个（同一棵会话树）放行。两个判不出的根会话不算相同。
 2. 任一边的根会话判不出：拒绝，原因是契约导出的 `TAKE_UNKNOWN`。判不出的有：不在会话表里、父会话链断了、按 id 兜底建档的空记录（§2.5）、有出生平台却没有聊天窗口（升级前的旧记录，等下一条原生入站补记）。过了这一步，根会话只有两种：IM 房间（出生平台加聊天窗口）与 owner 的面（有创建来源：WebUI、终端与项目会话）。
-3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等；全部放行。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。
+3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等；全部放行。范围经会话设置按会话读，会话设置不在时读不出某个会话收窄过的范围，拒绝（不退回全局层的值）。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。
 
 范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样，owner 也不例外。同平台之内不分群与一对一窗口，也不分机器人账号；谁能让她去取由各工具自己的门槛管。
 
@@ -193,7 +193,7 @@ interface SessionInfo {
 
 ## 3. 谁提供 / 谁消费
 
-**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时只取插件配置里的值。没有 `memory` 时直接拒绝启动（`index.ts`）。
+**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时跨会话取用一律拒（§2.8）。没有 `memory` 时直接拒绝启动（`index.ts`）。
 
 **典型消费点**：
 
@@ -205,7 +205,7 @@ interface SessionInfo {
 | `plugin-subtask` | `createChildSession(parentId, { inputContext: task, metadata })` 派发子任务（metadata 里是会话设置的 `childMetadata`）；`agent:turn:after` 里 `completeSession()` 回报父会话；按 `status` 与 `lastTurn` 报子任务的状态，交回结果后闲置到期 `deleteSession()` | `plugin-subtask/src/index.ts` |
 | `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7） | `plugin-session-server/src/sessions.ts` |
 | `plugin-memory-summary` | 选摘要模板读会话记录与 `roomClass`（可选依赖，缺席时用工作模板） | `plugin-memory-summary/src/index.ts` |
-| `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；可选依赖，缺席时按 `internal` 照旧内联 | `plugin-file-reader/src/index.ts` |
+| `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；必需依赖 | `plugin-file-reader/src/index.ts` |
 | `plugin-trigger-policy`、`plugin-trigger-laya`、`plugin-flow-control` | 按 `fromElsewhere` 认出从别的平台往房间里插话，直接放行 | 各自的 `src/index.ts` |
 | `plugin-tool-session`、`plugin-tool-onebot`、`plugin-memory-history` | 取别的会话的历史与消息前调 `takeFrom`（§2.8） | 各自的 `src/index.ts` |
 | `plugin-image-sender`、`plugin-media` | 经 api-media 的 `mediaScopeOf` 取别的会话的媒体：先调 `takeFrom`（§2.8），按目录名反查媒体所属的会话用 `getSession` 与 `listSessions` | `api-media/src/scope.ts` |
@@ -575,7 +575,7 @@ onebot 等平台派生的房间会话在首条真人入站到达时由 §6.6 的
 
 ### 7.3 持久化是延迟刷盘 + 拆卸落盘
 
-写操作走 `markDirty()` → 1s 防抖刷盘。`App.stop()` / reload / unload / disable 时，`lifecycle.use.onDispose` 里先等在途的自动标题落定，再由 `shutdown()` 把仍为 `active` 的会话收口为 `completed`（`waiting` / 已终态不动）、清定时器、整批落盘，之后的改动不再排落盘（`plugin-session-manager/src/index.ts`）。收口不依赖 agent 钩子：agent 与本插件互为 optional，关闭没有先后，进行中的回合可能在这次落盘之后才结束。每次落盘是两张表的全量快照，经一次 `commitMetadata` 整批提交，一批里墓碑的删除都在记录的写入之前：后端不保证一批原子（memory-mongodb 按序执行、遇错即停）时，停在半途少的是还没写到的新记录，不会旧的没删、新的已写（如取消登记后马上再登记同一个目录，重启后两条登记）；失败时下一次落盘把完整状态重写一遍。落盘串行：同一时间只有一批在途，不靠后端保证几批按发出先后生效。在途时不另排落盘，它落定后在途期间有改动的再过 1 秒发出（在途时照样每秒排一次的话，后端一批慢于 1 秒、改动不断时等着的越积越多）；关闭时的落盘与换后端前的清理等它落定再取快照、发出；换后端时等它落定再换表（它失败时，它的改动随换表时的写回补进旧后端），写回旧后端的那一次用换表时取的旧表快照，排在它后面发出。读表时把坏记录移到 `-rejected` 的那一批打在正在加载的那个后端上，不在此列。在途的那一批一直不落定时（后端的一次提交不返回），后面的都等着它：停机与卸载时清理等它落定，内核不计时，单独卸载停在这里，停机至多等到宿主的停机上限；重载或随 memory 重启的会话管理要等它停下才重新激活，依赖它的插件随之起不来；运行中换后端同样等它，换表与之后往新后端的落盘都等它。session-manager 对 memory 是 required：memory 的提供者等本插件关完才开始关，清理里落盘时 memory 仍在。单独卸载 / 禁用 / 重载 memory 而没有别的 memory 后端时，本插件随之被定下要关、先关完，落盘同样成立；还有别的后端时本插件不关，按换后端处理。会话表跟随本插件选中的 memory 后端（`memory.follow`）：运行中换成另一个后端时，先把未落盘的变更写回旧后端，再从新后端读取会话表整体替换，不跨后端合并；新表加载完成前的改动仍写回旧后端，旧后端的那一条登记已撤回时（卸载、停用，或重载：重载出的新实例是另一条登记）写回失败、这些改动丢掉，只记 warn。读取会话表失败时按 1、3、10 秒的间隔重试三次（每次重试前记一条 warn），其间仍用原来的会话表与落盘目标。本插件激活时（启动时，或随唯一的 memory 后端卸载、停用、重载而重新激活时）等读表（含重试）结束才对外提供服务：后端持续不可用时，这次激活约多等 14 秒，required `session-manager` 服务的插件随之推迟激活，别的插件不受影响。14 秒是三次重试间隔之和，各次读取本身的耗时另计：如 memory-mongodb 连不上库时，每次读取要等到服务器选择超时（`connectTimeoutMs`，默认 5 秒）。换后端、停用或停机会中止重试等待。重试用尽或被中止时会话列表为空，在这个后端上的会话改动不落盘，以免空表覆盖后端原有记录；重试用尽记 error，被中止（停用、停机或换后端）只记一行 info。崩溃（非正常退出）可能丢失最后一批落定之后的会话元数据变更：约 1 秒的防抖，加上在途那一批的提交耗时。重写 provider 时若要更强一致性，请在关键写操作后同步落盘。
+写操作走 `markDirty()` → 1s 防抖刷盘。`App.stop()` / reload / unload / disable 时，`lifecycle.use.onDispose` 里先等在途的自动标题落定，再由 `shutdown()` 把仍为 `active` 的会话收口为 `completed`（`waiting` / 已终态不动）、清定时器、整批落盘，之后的改动不再排落盘（`plugin-session-manager/src/index.ts`）。agent 必需本插件：停机或单独停下本插件时 agent 先关完，停下的那一轮先经回合钩子记下结局（`aborted`），再到这里落盘。这里的收口兜的是回合钩子没收口的 `active`：没装 agent 时的；装了 agent 也有：建会话不给状态时一建就是 `active`（`createChildSession` 建的子任务即是），首轮还没开始就停机的由这里收成 `completed`。每次落盘是两张表的全量快照，经一次 `commitMetadata` 整批提交，一批里墓碑的删除都在记录的写入之前：后端不保证一批原子（memory-mongodb 按序执行、遇错即停）时，停在半途少的是还没写到的新记录，不会旧的没删、新的已写（如取消登记后马上再登记同一个目录，重启后两条登记）；失败时下一次落盘把完整状态重写一遍。落盘串行：同一时间只有一批在途，不靠后端保证几批按发出先后生效。在途时不另排落盘，它落定后在途期间有改动的再过 1 秒发出（在途时照样每秒排一次的话，后端一批慢于 1 秒、改动不断时等着的越积越多）；关闭时的落盘与换后端前的清理等它落定再取快照、发出；换后端时等它落定再换表（它失败时，它的改动随换表时的写回补进旧后端），写回旧后端的那一次用换表时取的旧表快照，排在它后面发出。读表时把坏记录移到 `-rejected` 的那一批打在正在加载的那个后端上，不在此列。在途的那一批一直不落定时（后端的一次提交不返回），后面的都等着它：停机与卸载时清理等它落定，内核不计时，单独卸载停在这里，停机至多等到宿主的停机上限；重载或随 memory 重启的会话管理要等它停下才重新激活，依赖它的插件随之起不来；运行中换后端同样等它，换表与之后往新后端的落盘都等它。session-manager 对 memory 是 required：memory 的提供者等本插件关完才开始关，清理里落盘时 memory 仍在。单独卸载 / 禁用 / 重载 memory 而没有别的 memory 后端时，本插件随之被定下要关、先关完，落盘同样成立；还有别的后端时本插件不关，按换后端处理。会话表跟随本插件选中的 memory 后端（`memory.follow`）：运行中换成另一个后端时，先把未落盘的变更写回旧后端，再从新后端读取会话表整体替换，不跨后端合并；新表加载完成前的改动仍写回旧后端，旧后端的那一条登记已撤回时（卸载、停用，或重载：重载出的新实例是另一条登记）写回失败、这些改动丢掉，只记 warn。读取会话表失败时按 1、3、10 秒的间隔重试三次（每次重试前记一条 warn），其间仍用原来的会话表与落盘目标。本插件激活时（启动时，或随唯一的 memory 后端卸载、停用、重载而重新激活时）等读表（含重试）结束才对外提供服务：后端持续不可用时，这次激活约多等 14 秒，required `session-manager` 服务的插件随之推迟激活，别的插件不受影响。14 秒是三次重试间隔之和，各次读取本身的耗时另计：如 memory-mongodb 连不上库时，每次读取要等到服务器选择超时（`connectTimeoutMs`，默认 5 秒）。换后端、停用或停机会中止重试等待。重试用尽或被中止时会话列表为空，在这个后端上的会话改动不落盘，以免空表覆盖后端原有记录；重试用尽记 error，被中止（停用、停机或换后端）只记一行 info。崩溃（非正常退出）可能丢失最后一批落定之后的会话元数据变更：约 1 秒的防抖，加上在途那一批的提交耗时。重写 provider 时若要更强一致性，请在关键写操作后同步落盘。
 
 ### 7.4 按会话累加 token
 

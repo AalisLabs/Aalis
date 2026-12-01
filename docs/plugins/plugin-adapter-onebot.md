@@ -18,6 +18,7 @@ export default definePlugin({
     storage,
     processService,
     events,
+    gateway,                        // 收到的消息只有它收：不在时本插件跟着停下
     logger,
     lifecycle,
     config,
@@ -131,7 +132,7 @@ onebot:{selfId}:{detailType}:{targetId}
 
 文字段里能拼成 at、转发与附件引用标记的起始字符换成全角：`<at`、`<forward` 开头的 `<` 换成 `＜`，`| ref:` 里的 `|` 换成 `丨`，其余照原样。相邻的文字段（中间只隔着引用这类不出字的段时也算）连成一串再换，分在两段里的半个标记也认得出。昵称与分享标题同样处理（v12 没有消息段、退回 `alt_message` 时也一样），通知与申请合成的正文里的文件名、戳一戳的人的昵称与验证信息也一样；识别模型写的图片描述（引用消息里查到的、合并转发里识别出的）与转发摘要是模型写的字，图上写着什么就可能写出什么，同样转义。手打的标记因此不算标记：不算点名，不记进 @ 了谁，不当附件引用，也不触发合并转发展开。
 
-适配器不做流控或触发判定：消息事件解析后直接以 `inbound:message` 发出，由生效的触发插件（如 `@aalis/plugin-trigger-policy`）与 `@aalis/plugin-flow-control` 在 `inbound:trigger` / `inbound:flow` 相位决定是否响应。机器人自身的群禁言与解禁事件，以及启动或重连后按 `shut_up_timestamp` 恢复的禁言状态，通过 `flow-control` 服务的 `setMuted` 同步。
+网关是必需依赖：交出的入站只有它收，它不在时群里的话没人收，聊天记录里也没有，所以网关不在的那段时间适配器跟着停下（连接断开），网关回来再起。适配器不做流控或触发判定：消息事件解析后直接以 `inbound:message` 发出，由生效的触发插件（如 `@aalis/plugin-trigger-policy`）与 `@aalis/plugin-flow-control` 在 `inbound:trigger` / `inbound:flow` 相位决定是否响应。机器人自身的群禁言与解禁事件，以及启动或重连后按 `shut_up_timestamp` 恢复的禁言状态，通过 `flow-control` 服务的 `setMuted` 同步。
 
 好友申请、入群邀请与加群申请（request 事件）合成为 `[系统通知] …` 消息发出，提示 agent 调用对应的 onebot 工具处理：好友申请与入群邀请发往申请人的私聊会话，加群申请发往该群的会话。这些消息带 `source: 'onebot-request'`，属于系统侧注入：不经触发判定，不受回复后冷却约束，禁言与限速照常；在 agent 里各自成一轮，排在同一会话在跑的一轮之后，与真人消息互不打断。待处理的申请按收到它的账号登记（群请求另按申请类型与群号），处理成功才删；工具交来的账号或申请类型对不上、没有这条申请时报错（可能已处理）。合成的消息另带给人看的那句（`IncomingMessage.text`，如「用户 \<id> 向我发出了好友申请」），WebUI 画成通知行，`content` 照旧写给模型。私聊里的入群邀请卡片（只有一个 json 段，应用名 `com.tencent.qun.invite`）与入群邀请事件重复，一律丢掉、记一条 debug，不看之前有没有收到邀请事件；别的卡片照常入站。
 

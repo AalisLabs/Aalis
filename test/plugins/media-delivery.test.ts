@@ -23,6 +23,7 @@ import type { IncomingMessage, Message } from '../../packages/schema-message/src
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 /** analyze_image 直通分支的远端下载桩：只替换 safeFetchBuffer，其余走原实现；seen 记下下载的网址，next 为空时按下载失败抛错 */
@@ -165,6 +166,8 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     provideEvents(app);
     // 工具经宿主根激活的绑定门面登记，落进 plugin-tools 的真实注册表
     const host = app.bind({ services, tools, memory, events });
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
     // media 自己取不到对话模型：交付只看工具上下文的 acceptsImages
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith(vision));
@@ -305,6 +308,8 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     const host = app.bind({ services, tools, memory, events });
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ delivery: opts.delivery }));
     const calls = withFakeVision(svc);
@@ -463,6 +468,8 @@ describe('update_image_description：只改调用所在会话', () => {
       },
     } as unknown as MemoryService;
     const host = app.bind({ services, tools, events });
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({}));
     registerMediaTools({ ...host, memory: fixedRef(memoryStub), sessionManager: ref(), authority: ref() }, svc);

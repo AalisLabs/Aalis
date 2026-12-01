@@ -3,6 +3,7 @@ import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.j
 import { media as mediaService } from '../../packages/api-media/src/index.js';
 import type {} from '../../packages/api-memory/src/index.js'; // declaration merging：memory:clear 钩子类型
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import {
@@ -15,6 +16,7 @@ import {
 import media from '../../packages/plugin-media/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述缓存参与 memory:clear（/clear 与删除会话），按图片、视频各回一行、各标 type。
@@ -76,6 +78,7 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
   await registerHubs(app);
   const host = app.bind({ provide, hooks, media: mediaService, services });
   host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store.service as never);
   await app.plugin(media, {});
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');

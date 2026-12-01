@@ -9,6 +9,7 @@ import { defineTexts } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -84,6 +85,8 @@ async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
   provideEvents(app);
   apps.push(app);
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
+  // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   if (withI18n) await app.plugin(i18nPlugin);
   await app.plugin(owner);

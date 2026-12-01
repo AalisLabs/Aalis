@@ -7,6 +7,7 @@ import toolSearch from '../../packages/plugin-tool-search/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { defineTexts } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 const t = defineTexts({
@@ -25,6 +26,8 @@ async function world(showToolNames = true, firstGroupTools = 0, maxSearchResults
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
+  // 工具注册表必需会话设置：替身，各会话没有自己的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin);
   await app.plugin(toolSearch, { maxDirectTools: 1, showToolNames, maxSearchResults });
   const host = app.bind({ hooks, tools });

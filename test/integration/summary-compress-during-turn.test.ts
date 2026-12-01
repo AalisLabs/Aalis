@@ -7,6 +7,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
 import messageArchive from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -40,6 +41,7 @@ it('压缩期间到达的一轮落定后仍是活跃的，下一轮的上下文�
     }),
   );
   await app.plugin(memoryInMemory);
+  await app.plugin(sessionManagerPlugin);
   await app.plugin(messageArchive, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
   await app.plugin(memorySummary);

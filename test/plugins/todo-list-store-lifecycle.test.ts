@@ -12,8 +12,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// todo 的 sessionId→items 缓存随插件的这次激活存亡：服务与工具 handler 都是 apply 里的闭包，
-// 共用同一份缓存。插件重载后不得命中上一次激活的陈旧条目；有 memory 时回源，没有就是空。
+// todo 的清单只存在 memory 里：服务与工具 handler 每次读写当前选中的后端，不留本地缓存。
 // ════════════════════════════════════════════════════════════
 
 type ToolHandler = (args: Record<string, unknown>, ctx: unknown) => Promise<string>;
@@ -36,32 +35,7 @@ async function boot() {
   return { app, host, manage: () => handlers.get('manage_todo_list')!, getTodos };
 }
 
-describe('plugin-todo-list: 缓存随激活存亡', () => {
-  it('两个 App 各装一份：互不相干', async () => {
-    const first = await boot();
-    await first.manage()({ todoList: [{ id: 1, title: '写测试', status: 'in-progress' }] }, { sessionId: 's-1' });
-    expect(await first.getTodos('s-1')).toHaveLength(1);
-    const second = await boot();
-    expect(await second.getTodos('s-1')).toEqual([]);
-    expect(await first.getTodos('s-1'), '另一个 App 的装载不影响这一个').toHaveLength(1);
-    await first.app.stop();
-    await second.app.stop();
-  });
-
-  it('卸载再装：不命中上一次激活的缓存；memory 里的条目被清掉后读到的是空', async () => {
-    const { app, host, manage, getTodos } = await boot();
-    await manage()({ todoList: [{ id: 1, title: '写测试', status: 'in-progress' }] }, { sessionId: 's-3' });
-    expect(await getTodos('s-3')).toHaveLength(1);
-
-    await app.plugins.unload(todoList.name);
-    const store = host.services.use.get(memory) as MemoryService;
-    await store.deleteMetadata('todo-list', 's-3');
-
-    await app.plugins.register(todoList, { enabled: true });
-    expect(await getTodos('s-3')).toEqual([]);
-    await app.stop();
-  });
-
+describe('plugin-todo-list: 清单只存在 memory 里', () => {
   it('状态原样保存并经服务读回', async () => {
     const { app, manage, getTodos } = await boot();
     await manage()({ todoList: [{ id: 1, title: '写测试', status: 'completed' }] }, { sessionId: 's-2' });
@@ -77,7 +51,7 @@ describe('plugin-todo-list: memory 换胜者后读当前胜者', () => {
     const first = host.services.use.get(memory) as MemoryService;
     await first.saveMetadata('todo-list', 's-4', { items: [{ id: 1, title: 'A 的任务', status: 'in-progress' }] });
     expect(await getTodos('s-4')).toEqual([{ id: 1, title: 'A 的任务', status: 'in-progress' }]);
-    // 经工具写入的会话同时落进本地 store：有 memory 时 store 也不得充当读缓存
+    // 经工具写入的会话同样不留读缓存：后端换人后读到的是新后端里的
     await manage()({ todoList: [{ id: 1, title: 'A 上新写的', status: 'not-started' }] }, { sessionId: 's-5' });
     expect(await getTodos('s-5')).toEqual([{ id: 1, title: 'A 上新写的', status: 'not-started' }]);
 
@@ -140,31 +114,6 @@ describe('plugin-todo-list: 参与 memory:clear', () => {
     expect(updates.sort()).toEqual([
       ['s-a', []],
       ['s-b', []],
-    ]);
-    await app.stop();
-  });
-
-  it('没有 memory 时清本次激活的本地缓存', async () => {
-    const { app, host, manage, getTodos, clear, updates } = await world();
-    await app.plugins.unload(memoryInMemory.name);
-    expect(host.services.use.get(memory)).toBeUndefined();
-    for (const s of ['s-a', 's-c'])
-      await manage()({ todoList: [{ id: 1, title: s, status: 'in-progress' }] }, { sessionId: s });
-    updates.length = 0;
-
-    await clear('session');
-    expect(await getTodos('s-a')).toEqual([]);
-    expect(await getTodos('s-c')).toHaveLength(1);
-
-    // 本地缓存里还有 memory 在场时经工具写入的 s-b
-    expect(toSource(await clear('all'))).toEqual([
-      { source: 'todo-list', success: true, message: '所有会话待办已清空（2 个会话）' },
-    ]);
-    expect(await getTodos('s-c')).toEqual([]);
-    expect(updates).toEqual([
-      ['s-a', []],
-      ['s-b', []],
-      ['s-c', []],
     ]);
     await app.stop();
   });

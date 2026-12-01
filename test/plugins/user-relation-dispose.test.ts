@@ -15,6 +15,7 @@ import type { EntityNode, EventNode, PersonNode } from '../../packages/plugin-us
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -106,6 +107,8 @@ async function boot(config: Record<string, unknown>) {
   registry.setExecutionGuard(async () => ({ ok: true }));
   host.provide.use(commands, registry);
   await app.plugin(memoryInMemory);
+  // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(userRelationPlugin, config);
   if (app.plugins.getPlugin(userRelationPlugin.name)?.state !== 'active')
     throw new Error(`关系图插件没有激活：${app.plugins.getPlugin(userRelationPlugin.name)?.error}`);

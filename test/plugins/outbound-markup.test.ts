@@ -16,10 +16,12 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
@@ -171,6 +173,8 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
   host.events.use.on('outbound:message', msg => void outgoing.push(msg));
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
+  // 适配器必需网关：要跑指令的装真的，其余装替身
+  if (!opts.commands) provideGateway(app);
   const plugins = [memoryInMemoryPlugin, ...(opts.commands ? [gatewayPlugin, commandsPlugin] : [])];
   for (const p of plugins) await app.plugin(p);
   await app.plugin(onebotPlugin, {
@@ -447,16 +451,17 @@ describe('onebot：她回复里媒体标记的网址先经 safeFetch 取下来',
 });
 
 describe('发出方：只有 agent 的回复设 markup', () => {
-  async function bootAgent(withModel: boolean) {
+  /** chat 为假时模型不带对话能力，agent 解析不出模型 */
+  async function bootAgent(chat: boolean) {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
     const plugins = [
-      ...(withModel
-        ? [createMockLLMPlugin({ throwOnce: new Error('<模型出错>'), responses: [{ content: '好' }] })]
-        : []),
+      createMockLLMPlugin({ throwOnce: new Error('<模型出错>'), responses: [{ content: '好' }], chat }),
       memoryInMemoryPlugin,
       messageArchivePlugin,
+      // agent 的必需依赖
+      sessionManagerPlugin,
       agentPlugin,
     ];
     for (const p of plugins) await app.plugin(p, p === agentPlugin ? { systemPrompt: 'test' } : undefined);

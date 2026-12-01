@@ -26,6 +26,7 @@ import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import {
   DELIVERY_WAIT_MS,
@@ -227,6 +228,7 @@ async function setup({
     toolsPlugin,
     authorityPlugin,
     sessionManagerPlugin,
+    sessionSettingsPlugin,
     sessionServerPlugin,
     gatewayPlugin,
     adapterPlugin,

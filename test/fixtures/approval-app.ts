@@ -21,8 +21,10 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from './app.js';
+import { provideGateway } from './gateway.js';
 import { provideHostPaths } from './host-paths.js';
 import { registerHubs } from './hubs.js';
 import { recordRoom } from './rooms.js';
@@ -87,6 +89,7 @@ export async function approvalApp({
   const { app } = hostedApp(config);
   apps.push(app);
   await registerHubs(app);
+  provideGateway(app);
   await app.plugin(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
@@ -94,7 +97,15 @@ export async function approvalApp({
   const host = app.bind({ provide, events, tools, sessionManager, sessionProtocol, authority });
   host.provide.use(storage, files);
   const out: { webui?: ApprovalSurface; chat?: ApprovalSurface } = {};
-  for (const plugin of [...before, toolsPlugin, authorityPlugin, sessionManagerPlugin, sessionServerPlugin, ...after]) {
+  for (const plugin of [
+    ...before,
+    toolsPlugin,
+    authorityPlugin,
+    sessionManagerPlugin,
+    sessionSettingsPlugin,
+    sessionServerPlugin,
+    ...after,
+  ]) {
     await app.plugin(plugin, {});
   }
   await app.plugin(surfacesPlugin(out));

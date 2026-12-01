@@ -9,6 +9,7 @@ import { App, definePlugin, lifecycle, provide, services } from '../../packages/
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
@@ -34,6 +35,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     // 每个 chunk 前等 300ms：给拆卸留出「回合在飞」的窗口
     await app.plugin(createMockLLMPlugin({ latencyMs: 300, responses: [{ content: '回复内容' }] }));
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, AGENT_CONFIG);
     expect(app.plugins.getPlugin(agentPlugin.name)?.state, 'agent 未激活则整条断言恒真').toBe('active');
@@ -106,6 +108,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
 
     await app.plugin(createMockLLMPlugin({ responses: [{ content: '不应调用' }], recorder }));
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, AGENT_CONFIG);
     await app.plugin(probePlugin);
@@ -169,6 +172,7 @@ describe('plugin-agent 拆卸时中止在飞回合', () => {
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ latencyMs: 200, responses: [{ content: 'should-not-land' }] }));
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     // 覆盖胜者以便观测「memory 提供者」自己的 onDispose；存储仍交给 inmemory 的实例本身（业务句柄会转到新胜者，即自己）
     const inner = app.bind({ services }).services.use.get(memory)!;
@@ -271,6 +275,7 @@ describe('plugin-agent 提交点前被中止的回合不落库、不外发', () 
     await registerHubs(app);
     await app.plugin(createMockLLMPlugin({ responses }));
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, AGENT_CONFIG);
     await app.plugin(gatePlugin);

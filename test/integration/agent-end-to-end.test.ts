@@ -12,6 +12,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { llm as llmService } from '../../packages/api-llm/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -36,6 +37,7 @@ async function loadStack(opts: { responses: ChatResponse[]; recorder?: ChatModel
 
   await app.plugin(createMockLLMPlugin({ responses: opts.responses, recorder: opts.recorder }));
   await app.plugin(memoryInMemoryPlugin);
+  await app.plugin(sessionManagerPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, {
     systemPrompt: 'you are a test bot',

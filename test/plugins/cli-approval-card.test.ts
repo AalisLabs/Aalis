@@ -19,7 +19,9 @@ import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -86,6 +88,7 @@ async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setu
   const app = new App({ logLevel: 'error', logger: silent });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   await app.plugin(memoryInMemoryPlugin);
   const { state } = provideHostPaths(app, home);
   const host = app.bind({ provide, events, approvals, tools, sessionManager });
@@ -95,6 +98,7 @@ async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setu
   await app.plugin(toolsPlugin, {});
   declareToolSystemDisplays(host.tools.use);
   await app.plugin(sessionManagerPlugin, {});
+  await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(cliPlugin, { startupView });
   const webui: { surface?: ApprovalSurface } = {};

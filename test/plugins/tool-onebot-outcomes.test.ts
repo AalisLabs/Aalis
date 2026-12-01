@@ -12,6 +12,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { buildIncomingContent, type IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
@@ -77,6 +78,7 @@ async function withStub(
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const call = toolRecorder(app);
   const { provide: services } = app.bind({ provide });
   if (host.storage) services.use(storage, host.storage as never);
@@ -423,6 +425,7 @@ async function withAdapter(
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

@@ -270,8 +270,8 @@ const uses = {
   tools: optional(tools),
   webui: optional(webuiServer),
   storage: storage,
-  /** 启用的技能按调用所在的会话读；缺席时只取本插件配置里的值 */
-  sessionFields: optional(sessionFields),
+  /** 启用的技能按调用所在的会话读：必需，它不在时只取本插件配置里的值，会话里收窄掉的技能照样能用 */
+  sessionFields,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   contributions,

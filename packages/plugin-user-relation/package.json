@@ -68,7 +68,8 @@
         "lifecycle",
         "logger",
         "memory",
-        "provide"
+        "provide",
+        "session-settings"
       ],
       "optional": [
         "llm",
@@ -79,7 +80,6 @@
         "commands",
         "platform",
         "host-config",
-        "session-settings",
         "session-manager",
         "i18n"
       ],

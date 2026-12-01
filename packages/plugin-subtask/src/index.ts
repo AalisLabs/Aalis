@@ -192,6 +192,10 @@ const uses = {
   logger,
   config,
   sessionManager: optional(sessionManager),
+  /**
+   * 子会话回复后在它的历史里补上报告给父会话的那一组（合成的调用与结果）。可选：不在时只是这一组补不上，子任务照样完成；在飞的
+   * 回合与没落定的追问只记在这一次激活里，存档单独重载时本插件跟着重启的话这些就丢了，会按旧一轮的回复提前完成
+   */
   messageArchive: optional(messageArchive),
   /**
    * 给子会话写子任务模型（assignModel）；工具参数指定的模型按它的实例 id 认「模型」这一项。不在时要指定模型的子任务不建
@@ -202,7 +206,10 @@ const uses = {
    * 设置）、读本插件的子任务模型。不在时不建子会话：子会话无法写下父会话此刻的设置
    */
   sessionSettings: optional(sessionSettings),
-  /** 追问经它送达（落定时知道）；不在时追问发不出 */
+  /**
+   * 派发的消息由它收下交给 agent（经 inbound:message），追问经它送达（落定时知道）；不在时建子任务与追问都回错误。可选：在飞的
+   * 回合与没落定的追问只记在这一次激活里，网关单独重载时本插件跟着重启的话这些就丢了
+   */
   gateway: optional(gateway),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
@@ -399,6 +406,9 @@ function registerSubtask(
       if (!sessionSettings.present) {
         return JSON.stringify({ error: '会话设置不在，不能创建子任务：子会话要在创建时写下本会话此刻的设置' });
       }
+      // 派发的消息只有网关收：它不在时消息没人收，建了的子任务一直报进行中
+      const noGateway = JSON.stringify({ error: '消息网关不可用，任务发不出，不能创建子任务' });
+      if (!gateway.present) return noGateway;
 
       // 子会话的对话模型：工具参数 › 本会话此刻生效的子任务模型 › 随设置写下的本会话此刻的模型（不另指定）
       const text = String(args.model ?? '').trim();
@@ -440,6 +450,11 @@ function registerSubtask(
           }
         }
 
+        // 建子会话、指定模型的 await 期间网关可能下线：发之前再看一次，与发出之间不再隔 await；不在就删掉刚建的子会话
+        if (!gateway.present) {
+          await sm.deleteSession(child.id);
+          return noGateway;
+        }
         // 异步派发任务消息，触发 agent 处理（不等待完成）
         events.use.emit('inbound:message', taskMessage(callCtx, child.id, task)).catch(err => {
           logger.use.warn(`子任务消息派发失败 (${child.id}):`, err);
@@ -567,15 +582,22 @@ function registerSubtask(
       const subtaskId = String(args.subtask_id || '');
       const message = String(args.message || '');
       if (!subtaskId || !message) return JSON.stringify({ error: '缺少子任务 ID 或消息内容' });
-      if (!gateway.present) return JSON.stringify({ error: '消息网关不可用，追问发不出' });
+      const noGateway = JSON.stringify({ error: '消息网关不可用，追问发不出' });
+      if (!gateway.present) return noGateway;
 
       // 只向直接子任务发：防越权向任意会话注入消息、重激活已完成的会话
       const session = directChild(sm, subtaskId, callCtx.sessionId);
       if (!session) return JSON.stringify({ error: `${NOT_FOUND}: ${subtaskId}` });
 
       // 已完成或出错的重新激活；归档的不翻（与回合开始时同一口径）
-      if (session.status === 'completed' || session.status === 'error') {
-        await sm.updateSession(subtaskId, { status: 'active' });
+      const previous = session.status;
+      const reopened = previous === 'completed' || previous === 'error';
+      if (reopened) await sm.updateSession(subtaskId, { status: 'active' });
+      // 改状态的 await 期间网关可能下线：发之前再看一次，与发出之间不再隔 await。不在就不记追问、把状态改回去；这期间开起来的
+      // 一轮（排着的输入）不改：它收尾时按结局收口
+      if (!gateway.present) {
+        if (reopened && !inflight.has(subtaskId)) await sm.updateSession(subtaskId, { status: previous });
+        return noGateway;
       }
       // 经网关送达、不等：发出到落定之间不判到期、这期间结束的一轮不交回，追问排在子任务在跑的那一轮之后另开一轮
       followUps.set(subtaskId, (followUps.get(subtaskId) ?? 0) + 1);

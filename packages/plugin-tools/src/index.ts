@@ -1,4 +1,5 @@
 import { events } from '@aalis/api-events';
+import { gateway } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -57,14 +58,16 @@ export default definePlugin({
     events,
     lifecycle,
     config,
-    /** 按会话读「工具分组」；缺席时各会话取插件配置里的值 */
-    sessionFields: optional(sessionFields),
+    /** 按会话读「工具分组」。必需：不在时各会话取插件配置里的值，比某个会话设的宽，破坏性工具就够得着了 */
+    sessionFields,
     /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
     document: optional(ownHostConfig),
     /** 后台任务登记写进插件数据；没有时只记在内存里 */
     storage: optional(storage),
     /** 工具分组哪一层都没设时看根会话从哪里建的；缺席时一律不开 */
     sessionManager: optional(sessionManager),
+    /** 后台任务的结束通知只有它收；缺席时不发，日志写明没送到 */
+    gateway: optional(gateway),
   },
   apply(caps) {
     const { logger, events, lifecycle } = caps;
@@ -93,6 +96,7 @@ export default definePlugin({
       events: events.use,
       limits: cfg.background,
       signal: lifecycle.use.signal,
+      gateway: caps.gateway,
     });
     events.use.on('session:deleted', sessionId => tasks.deleteSession(sessionId));
     // 关闭时：经门面登记的工具在开始关时已随撤回中止，它们在跑的后台任务已落成 aborted（原因是工具撤回登记）；这里中止余下

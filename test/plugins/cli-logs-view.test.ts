@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, DefaultLogger, definePlugin, LogHub, logger } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { formatLogLine } from '../../packages/schema-log/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeTty } from '../helpers/tty.js';
@@ -41,6 +42,7 @@ async function setup(early: (probe: DefaultLogger) => void) {
   early(probe);
   const app = new App({ logLevel: 'error', logHub: hub });
   provideEvents(app);
+  provideGateway(app);
   cleanups.push(() => app.stop());
   provideHostLogs(app, { hub, file });
   await app.plugin(cliPlugin, { startupView: 'logs' });
@@ -63,6 +65,7 @@ describe('plugin-cli 日志页', () => {
     const hub = new LogHub();
     const app = new App({ logLevel: 'error', logHub: hub });
     provideEvents(app);
+    provideGateway(app);
     cleanups.push(() => app.stop());
     provideHostLogs(app, { hub });
     const cli = app.plugin(cliPlugin, { startupView: 'logs' });

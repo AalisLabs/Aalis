@@ -48,13 +48,13 @@
     "service": {
       "optional": [
         "hooks",
-        "memory",
         "tools"
       ],
       "required": [
         "config",
         "events",
         "logger",
+        "memory",
         "provide"
       ],
       "provides": [

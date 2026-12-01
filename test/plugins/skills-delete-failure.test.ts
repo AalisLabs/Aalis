@@ -7,6 +7,7 @@ import skillsPlugin, { type SkillsService, skills } from '../../packages/plugin-
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 技能删除失败要报出来：以前删不掉（根不可删、EACCES、文件锁）只记 warn，
@@ -37,6 +38,8 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('skill
     await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugins.register(storageLocal, {});
+    // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugins.register(sessionValuesPlugin({}), {});
     await app.plugins.register(skillsPlugin, {});
     svc = app.bind({ services }).services.use.get(skills)!;
     await svc.rescan();

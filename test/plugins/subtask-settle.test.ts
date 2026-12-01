@@ -10,6 +10,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -29,7 +30,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function setup() {
+/** archive 为假时不装存档 */
+async function setup({ archive = true }: { archive?: boolean } = {}) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
@@ -37,9 +39,11 @@ async function setup() {
   host.provide.use(memory, fakeMemory() as never);
   /** 经存档写进会话历史的消息（子任务自动完成时在子会话里合成的回报） */
   const archived: Array<{ sessionId: string; message: Message }> = [];
-  host.provide.use(messageArchive, {
-    saveMessage: async (sessionId: string, message: Message) => void archived.push({ sessionId, message }),
-  } as never);
+  if (archive) {
+    host.provide.use(messageArchive, {
+      saveMessage: async (sessionId: string, message: Message) => void archived.push({ sessionId, message }),
+    } as never);
+  }
   const handlers = new Map<string, Handler>();
   host.provide.use(tools, {
     register(tool: { definition: { function: { name: string } }; handler: Handler }) {
@@ -48,6 +52,8 @@ async function setup() {
     },
     registerGroup: () => () => {},
   } as never);
+  // 网关的替身：网关不在时 create_subtask 不建子任务；派发经 inbound:message 发出，这里的用例不追问，不调它
+  provideGateway(app);
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(subtask, {});
@@ -179,6 +185,20 @@ describe('子会话收口后父会话的等待随即返回', () => {
       [child.id, 'assistant', 't1'],
       [child.id, 'tool', 't1'],
     ]);
+  });
+
+  it('存档不在：照常以回复收口为 completed，只是子会话历史里没有合成的回报', async () => {
+    const { sm, parent, call, turn, archived } = await setup({ archive: false });
+    const child = await sm.createChildSession(parent.id, { name: '<子任务>' });
+
+    const waiting = call('wait_subtasks', { subtask_ids: [child.id] });
+    await turn(child.id, 'replied');
+
+    expect(await within(waiting)).toMatchObject({
+      allCompleted: true,
+      subtasks: [{ id: child.id, status: 'completed', completed: true, result: '<结果>' }],
+    });
+    expect(archived).toEqual([]);
   });
 
   it('等待中子任务被删：随即返回，按不存在回，不算超时', async () => {

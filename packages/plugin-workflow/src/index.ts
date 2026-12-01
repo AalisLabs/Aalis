@@ -6,6 +6,7 @@
 // 定义存 workspace:/workflows/*.yaml。
 // ============================================================
 
+import { agent } from '@aalis/api-agent';
 import { authority, type UserIdentity } from '@aalis/api-authority';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
@@ -378,10 +379,12 @@ const uses = {
   events,
   /** agent 节点经 'agent:turn:after' 捕获本轮回复 */
   hooks,
-  /** agent 节点经它送达指令；缺席时 agent 节点失败 */
+  /** agent 节点经它送达指令，send-message 节点派发的消息也只有它收；缺席时这两种节点失败 */
   gateway: optional(gateway),
   /** 读插件状态：没有正在初始化的插件之后才开始 cron、interval、once 触发 */
   plugins: pluginsService,
+  /** send-message 节点派发的消息只为交给她；缺席时这种节点失败 */
+  agent: optional(agent),
   lifecycle,
   logger,
   config,
@@ -512,6 +515,7 @@ async function run(caps: Caps): Promise<void> {
         events: events.use,
         hooks: hooks.use,
         gateway: caps.gateway,
+        agent: caps.agent,
         logger,
         def,
         runId,

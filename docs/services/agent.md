@@ -10,7 +10,7 @@
 - 契约包：`@aalis/api-agent`（`packages/api-agent/src/index.ts`）
 - 默认实现：`@aalis/plugin-agent`（`packages/plugin-agent/src/index.ts`，类 `DefaultAgent`）
 
-`agent` 是「编排者」而非「能力」：它本身不持有 LLM/记忆/工具，而是经 `uses` 组合 `llm` / `memory` / `persona` / `tools` / `session-manager` / `gateway`，全部 optional（缺哪个就降级，见 §6/§7）。事件、钩子与贡献点是 required 服务 `events` / `hooks` / `contributions`，由 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供；存档 `message-archive` 也是 required（清理时的停下标记、回合记录与放掉的输入要经它写进历史）。缺少任一时默认实现停在 pending。
+`agent` 是「编排者」而非「能力」：它本身不持有 LLM/记忆/工具，而是经 `uses` 组合 `memory` / `persona` / `tools` / `gateway`，都是 optional（缺哪个就降级，见 §6/§7）。事件、钩子与贡献点是 required 服务 `events` / `hooks` / `contributions`，由 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供；存档 `message-archive` 也是 required（清理时的停下标记、回合记录与放掉的输入要经它写进历史）；会话管理 `session-manager` 也是 required（每一轮开始与结束时经它的回合钩子记下结局，停下的那一轮要在它关之前记成被停下）；模型 `llm` 也是 required（停机时等模型输出的那一轮要在模型插件关之前记成被停下）。缺少任一时默认实现停在 pending。
 
 ## 2. 契约
 
@@ -140,9 +140,9 @@ export default definePlugin({
 
 登记随本次激活撤回，不必再手写 `lifecycle.use.onDispose`。
 
-**服务缺失**：`llm`、`memory`、`gateway` 等是 optional 依赖（required 的几项见 §1）。`llm` 缺失会回一条 `[系统]` 前缀诊断消息；`memory` 缺失则无历史；`gateway` 缺失则 fallback 到 `events.use.emit('outbound:message')`（**跳过审计/脱敏/限速/authority 中间件链，仅限测试/嵌入式**）。
+**服务缺失**：`memory`、`gateway` 等是 optional 依赖（required 的几项见 §1）。`memory` 缺失则无历史；`gateway` 缺失则 fallback 到 `events.use.emit('outbound:message')`（**跳过审计/脱敏/限速/authority 中间件链，仅限测试/嵌入式**）。
 
-**关停**：默认实现在 `lifecycle.use.onDispose` 里停下全部在跑的一轮、放掉排着与待插入的（与停止键同一条收尾路径，放掉的归档），等它们落定；清理开始之后交给通道的输入一律放掉（归档）、不开轮。清理时本插件已不对外发布服务，它登记的钩子、监听与指令已撤，之后到的只有开始关之前已进了 `handleMessage`、还在逐条处理或等按住的会话放开的输入。停下的一轮的停下标记与回合记录、放掉的排着与待插入的输入经 `message-archive` 写进历史，在清理返回之前写完：它是 required，提供者等本插件关完才开始关；单独 unload / disable / reload 存档的提供者而没有别的提供者时，本插件随之被定下要关、先关完。清理开始之后才交给通道的输入照样去归档，但清理不等它们：存档的提供者那时可能已开始关，写不进的记一条告警，这条输入不进历史。llm / memory / tools / session-manager / gateway 是 optional，关闭时与本插件没有先后（`packages/plugin-agent/src/index.ts`）。
+**关停**：默认实现在 `lifecycle.use.onDispose` 里停下全部在跑的一轮、放掉排着与待插入的（与停止键同一条收尾路径，放掉的归档），等它们落定；清理开始之后交给通道的输入一律放掉（归档）、不开轮。清理时本插件已不对外发布服务，它登记的钩子、监听与指令已撤，之后到的只有开始关之前已进了 `handleMessage`、还在逐条处理或等按住的会话放开的输入。停下的一轮的停下标记与回合记录、放掉的排着与待插入的输入经 `message-archive` 写进历史，在清理返回之前写完：它是 required，提供者等本插件关完才开始关；单独 unload / disable / reload 存档的提供者而没有别的提供者时，本插件随之被定下要关、先关完。清理开始之后才交给通道的输入照样去归档，但清理不等它们：存档的提供者那时可能已开始关，写不进的记一条告警，这条输入不进历史。session-manager 同是 required：本插件先关完，停下的那一轮先经它的回合钩子记成被停下，它才开始关。llm 也是 required：最后一个模型插件要关时本插件先关完，等模型输出的那一轮记成被停下，不被先关的模型插件掐断成出错。memory / tools / gateway 是 optional，关闭时与本插件没有先后（`packages/plugin-agent/src/index.ts`）。
 
 ## 6. 能力 / 风险 → 影响
 

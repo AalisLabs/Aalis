@@ -13,7 +13,9 @@ import { type App, definePlugin, lifecycle, provide, services } from '../../pack
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -63,9 +65,12 @@ interface Run {
 async function start(config: Record<string, unknown> = {}, opts: { storage?: StorageService } = {}) {
   const { app } = hostedApp();
   provideEvents(app);
+  provideGateway(app);
   apps.push(app);
   const host = app.bind({ provide, events, tools, backgroundTasks });
   if (opts.storage) host.provide.use(storage, opts.storage);
+  // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, config);
   const runs: Run[] = [];
   const tool: Omit<RegisteredTool, 'pluginName'> = {

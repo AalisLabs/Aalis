@@ -4,6 +4,7 @@ import { App, services } from '../../packages/core/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -46,6 +47,8 @@ describe('plugin-maimai: 查分器请求必须带超时', () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     apps.push(app);
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugins.register(sessionValuesPlugin({}), {});
     await app.plugins.register(toolsPlugin, {});
     await app.plugins.register(maimaiPlugin, {
       developerToken: 'tok',

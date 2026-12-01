@@ -17,6 +17,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -31,7 +32,8 @@ import { fakeTty } from '../helpers/tty.js';
 // 收成一行，与 WebUI 同一句；有失败、等审批、还在跑的不收，还在跑的这一轮最后一段末尾那一组也不收；夹着的思考随这一组收起，
 // 思考不画。Ctrl+O 全部展开或收起（审批卡在时也能按），帮助页列出。本地行（输入回显等）按到达先后插在行与行之间，落在收起的一组
 // 内部时排到这一组之后。等你批准的写成黄色，失败的写成红色。
-// 启动真的会话服务、会话管理、存档、网关、agent 与终端界面（假 TTY，收集 stdout 帧），模型是能阻塞某一次调用的替身，在终端里打字发出
+// 启动真的会话服务、会话管理、会话设置、存档、网关、agent 与终端界面（假 TTY，收集 stdout 帧），模型是能阻塞某一次调用的替身，
+// 在终端里打字发出
 // ════════════════════════════════════════════════════════════
 
 // 颜色由终端能力定、在载入时取定，测试进程不是终端：载入之前钉成基本 16 色，帧里留着颜色码（只影响这个文件的进程）
@@ -152,6 +154,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     },
   });
   await app.plugin(sessionManagerPlugin, {});
+  await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(cliPlugin, { startupView: 'chat' });
   await pluginsSettled(app);

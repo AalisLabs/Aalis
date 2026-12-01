@@ -22,7 +22,6 @@ import { memory as memoryService } from '@aalis/api-memory';
 import { messageArchive as messageArchiveService, speakerOf } from '@aalis/api-message-archive';
 import { type PersonaSessionOptions, persona as personaService } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService } from '@aalis/api-platform';
-import { pluginSource } from '@aalis/api-plugin-source';
 import { originChatOf, rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields as sessionFieldsService } from '@aalis/api-session-settings';
 import { isStorageUri, storage as storageService } from '@aalis/api-storage';
@@ -41,7 +40,6 @@ import {
   logger as loggerCap,
   optional,
   type ProviderEntry,
-  pluginsService,
   provide,
   services,
 } from '@aalis/core';
@@ -89,8 +87,8 @@ import { t } from './texts.js';
 
 // ===== 能力声明 =====
 //
-// 对话编排要碰的东西全在这里：没写进 uses 的，插件碰不到。枢纽（events、hooks、contributions）之外只有存档是必需的，
-// 其余全部 optional——少一样能力只是少一段能力（没有 memory 就没有历史、没有 tools 就把「工具不可用」回给模型、没有
+// 对话编排要碰的东西全在这里：没写进 uses 的，插件碰不到。枢纽（events、hooks、contributions）之外只有存档、会话管理与模型
+// 是必需的（不在时会写错记录，或停机时在跑的一轮被掐断成出错），其余全部 optional——少一样能力只是少一段能力（没有 memory 就没有历史、没有 tools 就把「工具不可用」回给模型、没有
 // gateway 就直接走事件总线），不该让整个 agent 停活。
 const uses = {
   logger: loggerCap,
@@ -102,7 +100,11 @@ const uses = {
   provide,
   commands: optional(commandsService),
   tools: optional(toolsService),
-  llm: optional(llmService),
+  /**
+   * 对话模型。必需：停机或模型插件停下而没有别的模型时，它的提供者等 agent 关完才开始关，agent 手上等模型输出的那一轮记成被停下，
+   * 不会被先关的模型插件掐断、记成出错
+   */
+  llm: llmService,
   memory: optional(memoryService),
   persona: optional(personaService),
   /**
@@ -111,7 +113,11 @@ const uses = {
    * 见 run() 里的清理
    */
   messageArchive: messageArchiveService,
-  sessionManager: optional(sessionManagerService),
+  /**
+   * 每一轮开始与结束时经它的钩子记下结局，子任务据此报「已停止」或「已完成」。必需依赖：它的提供者等 agent 关完才开始关，
+   * 停机时停下的那一轮照常记成被停下
+   */
+  sessionManager: sessionManagerService,
   /** 判谁是 owner：没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop 的发出者；交给 originTurnOf 取一轮的授权身份 */
   authority: optional(authorityService),
   /** 按会话读本插件的五项（模型、深度思考、最大工具迭代、历史条数上限、新消息进来的方式）；缺席时只取插件配置里的值 */
@@ -122,9 +128,6 @@ const uses = {
   media: optional(mediaService),
   storage: optional(storageService),
   gateway: optional(gatewayService),
-  plugins: optional(pluginsService),
-  /** 一个模型都没有时点名激活失败的模型插件：没在跑的插件会提供什么只有包清单认得出；宿主不提供插件来源时认不出 */
-  source: optional(pluginSource),
   /** 会话没设模型时比对本插件该生效的 llm 偏好与实际用的模型 */
   services,
 };
@@ -279,28 +282,12 @@ class DefaultAgent implements AgentService {
   /** 解析失败时说清**为什么**（取数在此，措辞在 helpers 的 describeLLMFailure，纯函数便于单测）。 */
   private explainLLMFailure(wanted: ModelRef | undefined): TextRef {
     const available = listLLMModels(this.caps.llm, { caps: ['chat'] }).map(e => e.id);
-    return describeLLMFailure(available, wanted, this.erroredLLMPlugins());
+    return describeLLMFailure(available, wanted);
   }
 
   /** 把这个会话本会话层的「模型」设成 model：经读取器写本插件的字段，会话设置不在时抛错 */
   async assignModel(sessionId: string, model: ModelRef): Promise<void> {
     await this.fields.set(sessionId, 'llm', model);
-  }
-
-  /**
-   * 激活失败、包清单声明提供 llm 的插件实例名——「一个模型都没有」时，病因通常就在它们身上（多为缺 apiKey）。按 error 判：失败的
-   * 那一刻就有值，回滚还没做完（状态仍是 deactivating）的也算。出错的插件没在跑，它会提供什么只有包清单认得出：宿主不提供插件
-   * 来源时认不出，为空。
-   */
-  private erroredLLMPlugins(): string[] {
-    if (!this.caps.plugins.present || !this.caps.source.present) return [];
-    const source = this.caps.source.use;
-    // 只取实例名：这串会拼进**发到聊天**（含群聊）的文案里，error 原文可能带内网地址与端口等部署细节，
-    // 原因留在日志、WebUI 与 /doctor
-    return this.caps.plugins.use
-      .getStatus()
-      .filter(p => p.error !== undefined && source.declaredProvides(p.name)?.includes(llmService.name))
-      .map(p => p.instanceId);
   }
 
   /**
@@ -443,10 +430,7 @@ class DefaultAgent implements AgentService {
 
   /** 记账的用途：子会话里的回合是子任务，其余是对话 */
   private purposeOf(sessionId: string): string {
-    return (this.caps.sessionManager.present ? this.caps.sessionManager.use.getSession(sessionId)?.kind : undefined) ===
-      'task'
-      ? '子任务'
-      : '对话';
+    return this.caps.sessionManager.use.getSession(sessionId)?.kind === 'task' ? '子任务' : '对话';
   }
 
   /**
@@ -553,20 +537,16 @@ class DefaultAgent implements AgentService {
     this.logger.debug(lines.join('\n'));
   }
 
-  /** 会话管理给这个会话的代号（api-session-manager 的 generationOf）；会话管理不在时没有 */
-  private generationOf(sessionId: string): number | undefined {
-    return this.caps.sessionManager.present ? this.caps.sessionManager.use.generationOf(sessionId) : undefined;
-  }
-
   async handleMessage(incoming: IncomingMessage): Promise<void> {
     const { sessionId } = incoming;
     // 清消息历史与删会话期间按住的会话等放开再交给通道；等的期间代号变了（会话管理开始删了这个会话）的是删除之前的一代，放掉、
     // 不归档
     const held = this.queues.held(sessionId);
     if (held) {
-      const generation = this.generationOf(sessionId);
+      const sm = this.caps.sessionManager.use;
+      const generation = sm.generationOf(sessionId);
       await held;
-      if (this.generationOf(sessionId) !== generation) {
+      if (sm.generationOf(sessionId) !== generation) {
         this.logRoute(incoming, '放掉');
         return;
       }
@@ -1577,7 +1557,7 @@ class DefaultAgent implements AgentService {
   /** 一条输入的说话人：与存档的发送者前缀同一条规则（api-message-archive 的 speakerOf） */
   private speakerOf(message: IncomingMessage): Pick<IncomingMessage, 'nickname' | 'userId'> | undefined {
     return speakerOf(message, {
-      sessionManager: this.caps.sessionManager.present ? this.caps.sessionManager.use : undefined,
+      sessionManager: this.caps.sessionManager.use,
       authority: this.caps.authority.present ? this.caps.authority.use : undefined,
     });
   }
@@ -2006,8 +1986,8 @@ class DefaultAgent implements AgentService {
    * 窗口，取根会话的
    */
   private buildAssistantMetadata(incoming: IncomingMessage, turnId: string): Record<string, unknown> | undefined {
-    const sm = this.caps.sessionManager.present ? this.caps.sessionManager.use : undefined;
-    const root = sm && rootSessionOf(sm.getSession(incoming.sessionId), id => sm.getSession(id));
+    const sm = this.caps.sessionManager.use;
+    const root = rootSessionOf(sm.getSession(incoming.sessionId), id => sm.getSession(id));
     const identity = getPlatformSelfIdentity(this.caps.platform, incoming.platform, root?.id ?? incoming.sessionId);
     const metadata: Record<string, unknown> = {
       [WellKnownMetadataKeys.Platform]: incoming.platform,
@@ -2296,8 +2276,8 @@ function run(caps: Caps): void {
     // platform 是调用方的入口平台（owner 面会话的快照按它选档）；会话服务对房间不填、其余填连接的平台。
     // 缺省时 IM 房间按会话记下的出生平台（子会话取根会话的）、其余按 'webui'：它还是提示词贡献方的「当前平台」
     //（按平台取跨会话料），不能缺省成空
-    const sm = caps.sessionManager.present ? caps.sessionManager.use : undefined;
-    const origin = sm && rootSessionOf(sm.getSession(data.sessionId), id => sm.getSession(id))?.originPlatform;
+    const sm = caps.sessionManager.use;
+    const origin = rootSessionOf(sm.getSession(data.sessionId), id => sm.getSession(id))?.originPlatform;
     const platform = data.platform ?? origin ?? 'webui';
 
     try {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -13,6 +14,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // file-reader 的会话面板「上传的文件」：取代宿主写死的文件标签。只在本会话有上传文件时出现，列出本会话的文件，
@@ -57,6 +59,7 @@ async function boot({ refuse, seed = {}, config = {} }: BootOptions = {}) {
     },
   } as StorageService);
   host.provide.use(webuiServer, pages.service);
+  host.provide.use(sessionManager, sessionTableManager([]));
   await app.plugin(fileReaderPlugin, config);
   const upload = async (sessionId: string, name: string, content: string | Buffer) => {
     const data = Buffer.from(content);

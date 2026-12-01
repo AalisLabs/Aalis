@@ -9,6 +9,7 @@ import cli from '../../packages/plugin-cli/src/index.js';
 import commands from '../../packages/plugin-commands/src/index.js';
 import { Registry as ContributionRegistry } from '../../packages/plugin-contributions/src/index.js';
 import { Registry as HookRegistry } from '../../packages/plugin-hooks/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import todo from '../../packages/plugin-todo-list/src/index.js';
@@ -60,6 +61,8 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
   host.provide.use(hooks, new HookRegistry());
   host.provide.use(contributions, new ContributionRegistry());
+  // todo-list 的必需依赖
+  await app.plugin(memoryInMemoryPlugin);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(plugin.name), calls };

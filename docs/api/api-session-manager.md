@@ -124,7 +124,7 @@ function takeFrom(
 2. 任一边的根会话判不出（不在会话表里、父会话链断了、`isUnfiled` 的空记录、有出生平台却没有聊天窗口）：拒绝，原因 `TAKE_UNKNOWN`。
 3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等（IM 房间取出生平台，WebUI、终端与项目会话取创建来源）；全部放行。
 
-范围是参考实现的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），对所有人一样，owner 也不例外。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
+范围是参考实现的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），对所有人一样，owner 也不例外；参考实现经会话设置读它，会话设置不在时第 3 步一律拒绝。拒绝的原因是文字对象，交给模型的取它的 `source`，不写平台名。
 
 `canTake` 是 `SessionManagerService` 的必填成员：自己实现会话管理的要实现它，没有可选写法。
 

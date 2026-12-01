@@ -14,6 +14,8 @@ import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import {
@@ -25,6 +27,7 @@ import {
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -63,6 +66,8 @@ async function observedAgentTurn(incoming: IncomingMessage) {
   await app.plugin(createMockLLMPlugin({ responses: [callProbe, { content: 'done' }] }));
   await app.plugin(toolsPlugin, {});
   await app.plugin(memoryInMemoryPlugin);
+  await app.plugin(sessionManagerPlugin);
+  await app.plugin(sessionSettingsPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   for (const name of [toolsPlugin.name, agentPlugin.name]) {
@@ -173,6 +178,8 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
     apps.push(app);
     await registerHubs(app);
     await app.plugin(toolsPlugin, {});
+    // 工具注册表必需会话设置：替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(cronEnginePlugin, {});
     const host = app.bind({ tools, services, provide });
     host.provide.use(storage, memoryStorage(new Map()));

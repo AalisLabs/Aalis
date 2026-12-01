@@ -57,13 +57,13 @@
         "hooks",
         "memory",
         "media",
-        "session-manager",
         "storage",
         "tools"
       ],
       "required": [
         "events",
-        "logger"
+        "logger",
+        "session-manager"
       ]
     }
   }

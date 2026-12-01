@@ -3,8 +3,8 @@
 // ============================================================
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-// 副作用引入：激活 api-agent 对 @aalis/api-hooks 的 HookContextMap 的 'agent:turn:after' 增广
-import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+// 也是 api-agent 对 @aalis/api-hooks 的 HookContextMap 增广（'agent:turn:after' 等 agent:* 钩子）的激活点
+import type { AgentService } from '@aalis/api-agent';
 import type { Events } from '@aalis/api-events';
 import type { GatewayService } from '@aalis/api-gateway';
 import type { Hooks } from '@aalis/api-hooks';
@@ -36,8 +36,10 @@ export interface EngineCaps {
   tools: Pick<ServiceSelection<ToolService>, 'present' | 'use'>;
   events: Events;
   hooks: Hooks;
-  /** agent 节点的送达入口：不在时 agent 节点失败 */
+  /** agent 节点的送达入口，send-message 节点派发的消息也只有它收：不在时这两种节点失败 */
   gateway: Pick<ServiceSelection<GatewayService>, 'present' | 'use'>;
+  /** send-message 节点派发的消息只为交给她：不在时这种节点失败 */
+  agent: Pick<ServiceSelection<AgentService>, 'present'>;
   logger: Logger;
 }
 
@@ -185,6 +187,9 @@ async function execSendMessage(node: SendMessageNodeSpec, ec: ExecCtx): Promise<
   const content = interpolateString(node.content, ec.vars, ec.outputs);
   const sessionId = interpolateString(node.sessionId, ec.vars, ec.outputs);
   const platform = interpolateString(node.platform ?? 'internal', ec.vars, ec.outputs);
+  // 派发的消息只有网关收、只为交给 agent：哪个不在消息都没人处理（agent 不在时网关只回一句服务不可用），节点失败、不发
+  if (!ec.gateway.present) throw new TextError(t('sendNoGateway', { session: sessionId }));
+  if (!ec.agent.present) throw new TextError(t('sendNoAgent', { session: sessionId }));
   const message: IncomingMessage = {
     content,
     sessionId,
@@ -334,7 +339,7 @@ export async function runDag(opts: RunOptions): Promise<{
   outputs: Record<string, unknown>;
   error?: string | TextRef;
 }> {
-  const { def, vars, tools, events, hooks, gateway, logger, runId, callerSessionId, signal, onNodeDone } = opts;
+  const { def, vars, tools, events, hooks, gateway, agent, logger, runId, callerSessionId, signal, onNodeDone } = opts;
   const outputs: Record<string, unknown> = {};
   // tool 节点经 toolCallContext.signal 收到取消
   const toolCallContext = { ...opts.toolCallContext, signal };
@@ -343,6 +348,7 @@ export async function runDag(opts: RunOptions): Promise<{
     events,
     hooks,
     gateway,
+    agent,
     logger,
     workflowId: def.id,
     runId,

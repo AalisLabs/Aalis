@@ -11,6 +11,7 @@ import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection } from '../fixtures/host-language.js';
@@ -23,7 +24,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 后台任务的中断原因是宿主写的文字对象（plugin-tools 的字典），经会话协议的后台任务推送按全局默认层的语言渲染：en 拿英文，
-// zh-CN 拿原文，i18n 缺席时一律原文。工具注册表、会话管理与会话服务都是真的，i18n 是真的 plugin-i18n。
+// zh-CN 拿原文，i18n 缺席时一律原文。工具注册表、会话管理、会话设置与会话服务都是真的，i18n 是真的 plugin-i18n。
 // ════════════════════════════════════════════════════════════
 
 const BG = 'zz_bg';
@@ -50,6 +51,7 @@ async function setup({ withI18n = true, language }: { withI18n?: boolean; langua
     memoryInMemoryPlugin,
     toolsPlugin,
     sessionManagerPlugin,
+    sessionSettingsPlugin,
     sessionServerPlugin,
     ...(withI18n ? [i18nPlugin] : []),
   ];

@@ -10,6 +10,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { seedRooms } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -82,6 +83,8 @@ async function setup() {
     registerGroup: () => () => {},
   } as never);
   await app.plugin(sessionManagerPlugin);
+  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
   for (const name of [sessionManagerPlugin.name, memoryHistory.name]) {
     if (app.plugins.getPlugin(name)?.state !== 'active') throw new Error(`${name} 未激活`);

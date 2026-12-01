@@ -16,6 +16,7 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -139,6 +140,8 @@ async function setup(opts: {
     },
     registerGroup: () => () => {},
   } as never);
+  // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+  await app.plugin(sessionValuesPlugin({}));
 
   await app.plugin(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },

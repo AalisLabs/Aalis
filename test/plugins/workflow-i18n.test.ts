@@ -17,6 +17,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -94,6 +95,8 @@ async function boot() {
       },
     ],
   });
+  // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   await app.plugin(cronEnginePlugin, {});
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
@@ -138,6 +141,7 @@ describe('工作流运行的错误原因', () => {
       events: { emit: async () => {} } as never,
       hooks: {} as never,
       gateway: { present: false } as never,
+      agent: { present: false },
       logger: silent,
       runId: 'zz-run',
       vars: {},

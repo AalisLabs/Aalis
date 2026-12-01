@@ -289,7 +289,11 @@ const uses = {
   asr: optional(asr),
   tools: optional(tools),
   memory: optional(memory),
-  sessionManager: optional(sessionManager),
+  /**
+   * 看图工具的媒体判据按它认别的会话。必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的媒体会被当成本会话的
+   * 放行
+   */
+  sessionManager,
   authority: optional(authority),
   doctor: optional(doctor),
   /** 登记 /clear 的 image、video 类型 */

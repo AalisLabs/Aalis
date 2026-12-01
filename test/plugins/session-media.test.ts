@@ -27,9 +27,11 @@ import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/
 import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -130,6 +132,7 @@ describe('onebot 入站附件落进自己的子目录', () => {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
+    provideGateway(app);
     provideHostPaths(app, base);
     const host = app.bind({ provide, events, sessionManager, messageArchive, memory });
     host.provide.use(processService, {} as never);
@@ -222,9 +225,11 @@ describe('/clear 的附件清理归写入方', () => {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
+    provideGateway(app);
     provideHostPaths(app, base);
     const host = app.bind({ provide, hooks, contributions });
     host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
     await app.plugin(storageLocalPlugin, {});
     await app.plugin(memoryInMemory);
     await app.plugin(onebotPlugin, { connections: [] });

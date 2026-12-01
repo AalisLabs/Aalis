@@ -23,6 +23,7 @@ import { App, definePlugin, type Logger, optional, provide } from '../../package
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -124,6 +125,7 @@ async function setup() {
     }),
   );
   await app.plugin(sessionManagerPlugin, {});
+  await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   const surfaces: Record<string, ApprovalSurface> = {};
   await app.plugin(surfacePlugin('@test/webui-surface', 'webui', surfaces));

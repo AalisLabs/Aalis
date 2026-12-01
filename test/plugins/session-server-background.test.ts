@@ -17,6 +17,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type IncomingMessage, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -80,8 +81,8 @@ function registerBackgroundTool(host: { tools: { use: { register(tool: never): u
 }
 
 /**
- * 会话服务连同会话管理、工具注册表（后台任务登记）、消息归档与内存记忆。agent 是替身：abort 记下停了哪个会话，
- * 并以 aborted 结束这个会话未结束的回合。registry 为假时不装工具注册表（没有后台任务登记）
+ * 会话服务连同会话管理、会话设置、工具注册表（后台任务登记）、消息归档与内存记忆。agent 是替身：abort 记下停了哪个会话，
+ * 并以 aborted 结束这个会话未结束的回合。registry 为假时不装工具注册表（没有后台任务登记）与只为它装的会话设置
  */
 async function setup({ registry = true }: { registry?: boolean } = {}) {
   const app = new App({ logLevel: 'error', logger: silent });
@@ -116,6 +117,7 @@ async function setup({ registry = true }: { registry?: boolean } = {}) {
   host.provide.use(agent, agentDouble);
   if (registry) await app.plugin(toolsPlugin, {});
   await app.plugin(sessionManagerPlugin, {});
+  if (registry) await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   for (const name of [sessionManagerPlugin.name, sessionServerPlugin.name, ...(registry ? [toolsPlugin.name] : [])]) {
     const state = app.plugins.getPlugin(name)?.state;
@@ -505,8 +507,8 @@ describe('没有后台任务登记', () => {
 // ════════════════════════════════════════════════════════════
 
 /**
- * 接真的 agent：会话服务、会话管理、消息归档与内存记忆，模型照 responses 依次作答，可转后台的测试工具照常登记。一个会话 S（有标题，
- * 不为起标题调模型）与一条握过手的连接
+ * 接真的 agent：会话服务、会话管理、会话设置、消息归档与内存记忆，模型照 responses 依次作答，可转后台的测试工具照常登记。
+ * 一个会话 S（有标题，不为起标题调模型）与一条握过手的连接
  */
 async function setupWithAgent(responses: ChatResponse[]) {
   const app = new App({ logLevel: 'error', logger: silent });
@@ -525,6 +527,7 @@ async function setupWithAgent(responses: ChatResponse[]) {
   const runs: Run[] = [];
   registerBackgroundTool(host, runs);
   await app.plugin(sessionManagerPlugin, {});
+  await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await pluginsSettled(app);
   const sm = host.sessionManager.use;

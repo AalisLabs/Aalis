@@ -8,7 +8,7 @@
 
 会话级待办事项管理工具，AI 在执行复杂任务时可创建和跟踪任务列表。配合子任务使用时，工具描述要求父会话把「创建子任务」「等待子任务完成」「整合结果」列为计划步骤，避免遗漏等待或丢失结果。
 
-待办经 memory 服务的 metadata 接口持久化（namespace `todo-list`，key 为会话 ID）。memory 未装时不报错，但待办只存活于本次装载的内存缓存：插件卸载或重装即清空。
+待办经 memory 服务的 metadata 接口持久化（namespace `todo-list`，key 为会话 ID）。memory 是必需依赖：没有可用的 memory 后端时本插件不运行，不会只存在内存里照样回成功、重载之后清单就没了。
 
 待办属于会话级短期上下文，以 `context` 类型参与 `memory:clear`：会话级清理（`/clear` 与删除会话）删除本会话的待办，全局清理（`/clear all`）删除全部会话的待办。
 
@@ -27,7 +27,7 @@ export default definePlugin({
     config,
     logger,
     provide,
-    memory: optional(memory),
+    memory,
     hooks: optional(hooks),
   },
   apply(caps) { /* 见源码 */ },

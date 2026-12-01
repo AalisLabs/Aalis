@@ -4,11 +4,13 @@ import type { Logger } from '@aalis/core';
 import { App, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 出口形态变换：主模型 images 字段里绝不能出现附件引用原串
@@ -87,8 +89,9 @@ describe('agent:llm:before 中间件：describe 模式也必须过形态闸', ()
     const app = new App({ logLevel: 'error' });
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
-    // media 把 process / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
+    // media 把 process / session-manager / storage 声明为 required：不放桩它就停在 pending，中间件根本没挂上。
     host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await app.plugin(media, { vision: { delivery: 'describe' } });
@@ -116,6 +119,7 @@ describe('agent:llm:before 中间件：describe 模式也必须过形态闸', ()
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
     await app.plugin(media, { vision: { delivery: 'describe' } });

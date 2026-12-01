@@ -26,6 +26,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
 import {
@@ -37,6 +38,7 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -138,6 +140,8 @@ async function setup({ slowHistory = false }: { slowHistory?: boolean } = {}) {
     },
   });
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
+  // 网关的替身：turn/send、turn/continue 发的入站消息只有网关收，它不在时回 unsupported；消息经 inbound:message 发出，不调它
+  provideGateway(app);
 
   if (slowHistory) {
     // 改提供者交出的实例本身：业务句柄是转发句柄，在它上面改方法落不到提供者
@@ -938,6 +942,7 @@ describe('条目', () => {
 
   it('工具卡带按工具定义上声明的展示种类解析好的展示：命令与工作目录、路径与两侧逐字取自参数；没声明的不给，历史里同样解析', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
@@ -1074,6 +1079,7 @@ describe('条目', () => {
 
   it('命令的退出码按声明从结果里取：不为 0 的记为失败、展示带上退出码，为 0 的完成；结果不是 JSON、没声明取退出码的不看；历史里同样', async () => {
     const { app, server, sm, archive, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(toolsPlugin, {});
     const bound = app.bind({ tools }).tools.use;
     declareToolSystemDisplays(bound);
@@ -1137,6 +1143,7 @@ describe('条目', () => {
 
   it('回合被停止：停止时还没结束的调用落成 aborted，不管之后返回了什么，并写进工具结果的元数据；生成了没执行的同样；停止之前结束的照旧', async () => {
     const { app, server, sm, openTurn } = await setup();
+    await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(toolsPlugin, {});
     declareToolSystemDisplays(app.bind({ tools }).tools.use);
     const s = await sm.createSession({ name: 'S' });
@@ -2359,20 +2366,24 @@ describe('回合控制', () => {
     ]);
   });
 
-  it('没有 agent、检查点、待办服务时，对应的方法回 unsupported', async () => {
+  it('没有网关、agent、检查点、待办服务时，对应的方法回 unsupported；网关不在时不发入站消息', async () => {
     const app = new App({ logLevel: 'error', logger: silent });
     apps.push(app);
     provideHome(app);
     await registerHubs(app);
     await app.plugin(memoryInMemoryPlugin);
-    const host = app.bind({ provide, sessionManager, sessionProtocol });
+    const host = app.bind({ provide, events, sessionManager, sessionProtocol });
     host.provide.use(storage, memoryStorage(new Map()));
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionServerPlugin, {});
     const s = await host.sessionManager.use.createSession({ name: 'S' });
+    const inbound: IncomingMessage[] = [];
+    host.events.use.on('inbound:message', msg => void inbound.push(msg));
     const c = client(host.sessionProtocol.use);
     await c.init();
     for (const [method, params] of [
+      ['turn/send', { sessionId: s.id, content: '你好' }],
+      ['turn/continue', { sessionId: s.id }],
       ['turn/abort', { sessionId: s.id }],
       ['turn/rewind', { sessionId: s.id, turnId: 't', scope: 'code' }],
       ['session/compress', { sessionId: s.id }],
@@ -2380,6 +2391,7 @@ describe('回合控制', () => {
     ] as const) {
       expect((await c.fail(method, params)).data?.code, method).toBe('unsupported');
     }
+    expect(inbound).toEqual([]);
   });
 
   it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区五项，前四项各看对话、检查点、压缩、会话设置服务在不在；服务上下线时推 features/changed', async () => {
@@ -2505,6 +2517,7 @@ async function startAgent(
     display,
   });
   await app.plugin(sessionManagerPlugin, {});
+  await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await pluginsSettled(app);
   for (const name of [agentPlugin.name, gatewayPlugin.name, sessionServerPlugin.name]) {

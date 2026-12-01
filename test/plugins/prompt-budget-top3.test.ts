@@ -6,6 +6,7 @@ import { App, services } from '../../packages/core/src/index.js';
 import promptBudget from '../../packages/plugin-prompt-budget/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -51,6 +52,8 @@ describe('prompt_budget_info 的 top3 与 advice', () => {
   it('top3 只含数值桶且等于真实前三；advice 不再教模型调 memory.compress', async () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(promptBudget, {});
     // 激活闸会把依赖不全的插件停在 pending 而不报错，那时工具不存在、事件也没人听——当场点名，

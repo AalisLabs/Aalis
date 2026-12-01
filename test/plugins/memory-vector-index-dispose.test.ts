@@ -8,6 +8,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -65,6 +66,8 @@ describe('memory-vector 停用时等排着与在途的收录', () => {
       async save() {},
     };
     host.provide.use(vectorstore, store);
+    // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(memoryVector, { indexing: { concurrency: 1, maxQueueSize: 10 } });
     if (app.plugins.getPlugin(memoryVector.name)?.state !== 'active') throw new Error('向量记忆未激活');
 

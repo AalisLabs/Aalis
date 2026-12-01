@@ -38,7 +38,7 @@
 | `tools.search` | `@aalis/plugin-tool-search` | 配置 | n/a | n/a | 重建即可用 |
 | `tools.code-runner` | `@aalis/plugin-tool-code-runner` | runner 进程池 | n/a | 否 | 重建会创建新进程池，正在执行的任务会丢失 |
 | `tools.browser` | `@aalis/plugin-tool-browser` | Playwright 会话 | n/a | 否 | 重建会断开当前浏览器会话 |
-| `todo-list` | `@aalis/plugin-todo-list` | 任务列表 | 视配置（默认内存） | 否（默认） | 默认内存态，重载即丢 |
+| `todo-list` | `@aalis/plugin-todo-list` | 无 | memory 服务 | 是 | 清单按会话存进 memory 服务，memory 是必需依赖 |
 | `user-profile` | `@aalis/plugin-user-profile` | profile 缓存 | memory 服务 | 是 | 走 memory 服务持久化 |
 
 ## 重载注意事项

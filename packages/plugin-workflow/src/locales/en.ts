@@ -73,6 +73,10 @@ export default defineLocale<Source>()({
   noTools: "The 'tools' service is unavailable",
   agentCallerSession:
     'The agent node points to the session that started this run; that turn is waiting for this run, so the node cannot start a turn (session={session})',
+  sendNoGateway:
+    "The 'gateway' service is unavailable, so the send-message node's message cannot be delivered (session={session})",
+  sendNoAgent:
+    "The 'agent' service is unavailable, so nobody would handle the send-message node's message (session={session})",
   agentNoGateway:
     "The 'gateway' service is unavailable, so the agent node's instruction cannot be delivered (session={session})",
   agentNotCompleted: 'The agent node did not complete normally (outcome={outcome}, session={session})',

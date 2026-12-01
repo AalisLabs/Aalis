@@ -18,6 +18,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -169,6 +170,8 @@ describe('workflow：once 记录读不出时不安排 once', () => {
         deletable: true,
       })),
     });
+    // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     app.bind({ tools: toolsService }).tools.use.register({

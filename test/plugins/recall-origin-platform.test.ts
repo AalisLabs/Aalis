@@ -16,6 +16,7 @@ import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
@@ -110,6 +111,8 @@ describe('memory-history：按群判', () => {
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
     await app.plugin(sessionManagerPlugin);
+    // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, memoryHistory.name);
@@ -186,6 +189,8 @@ describe('memory-vector：platform 范围按出生平台', () => {
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
     host.provide.use(sessionManager, sessionTableManager(SESSIONS));
+    // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+    await app.plugins.register(sessionValuesPlugin({}), {});
     await app.plugins.register(memoryVector, {
       search: { topK: 10, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 0, crossSession: true },
@@ -263,6 +268,8 @@ describe('session-history：按出生平台判', () => {
     } as never);
     host.provide.use(memoryService, fakeMemory(WITH_OWNER_FACES) as never);
     await app.plugin(sessionManagerPlugin);
+    // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(sessionTools);
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, sessionTools.name);

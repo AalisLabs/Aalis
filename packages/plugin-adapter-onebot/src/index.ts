@@ -2,6 +2,7 @@ import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging �
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
+import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { llm } from '@aalis/api-llm';
@@ -604,6 +605,11 @@ const uses = {
   storage,
   processService,
   events,
+  /**
+   * 收到的消息经 inbound:message 交给网关，由它经整条处理链交给 agent。必需：交出的消息只有网关收，它不在时群里的话没人收，
+   * 聊天记录里也没有；本插件随网关停下、网关回来再起
+   */
+  gateway,
   logger,
   lifecycle,
   config,

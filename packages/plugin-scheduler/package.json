@@ -36,7 +36,9 @@
     "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
     "@aalis/util-cron": "workspace:>=0.2.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0",
+    "@aalis/api-agent": "workspace:>=0.13.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -50,9 +52,11 @@
   "aalis": {
     "service": {
       "required": [
+        "agent",
         "config",
         "cron-engine",
         "events",
+        "gateway",
         "lifecycle",
         "logger",
         "plugins",

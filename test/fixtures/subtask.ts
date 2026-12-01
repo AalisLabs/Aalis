@@ -3,6 +3,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { type AalisConfig, ownHostConfig } from '../../packages/api-host-config/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type SessionFieldReader, sessionFields } from '../../packages/api-session-settings/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -33,6 +34,8 @@ export interface SubtaskHubOptions {
   withoutSettings?: boolean;
   /** zz-agent 只声明字段、不提供 agent 服务 */
   withoutAgent?: boolean;
+  /** 不装网关 */
+  withoutGateway?: boolean;
   /** assignModel 抛错 */
   assignFails?: boolean;
   plugins?: PluginDefinition[];
@@ -51,6 +54,14 @@ export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
         },
         registerGroup: () => () => {},
       } as never);
+    },
+  });
+  /** 存档的替身：子任务合成的回报写进它，用例不看写了什么，只单独重载它 */
+  const archivePlugin = definePlugin({
+    name: 'zz-archive',
+    uses: { provide },
+    apply: ({ provide }) => {
+      provide.use(messageArchive, { saveMessage: async () => {} } as never);
     },
   });
   /** 依次记下 assign（指定模型）与 dispatch（派发），看先后 */
@@ -103,7 +114,7 @@ export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
   const started = await startSettings({
     doc: { ...opts.doc, plugins: { ...opts.doc?.plugins, [subtask.name]: opts.config ?? {} } },
     settings: !opts.withoutSettings,
-    first: [toolsPlugin, gatewayPlugin],
+    first: [toolsPlugin, ...(opts.withoutGateway ? [] : [gatewayPlugin]), archivePlugin],
     plugins: [...(opts.plugins ?? []), subtask],
     fields: [agentPlugin],
   });

@@ -7,6 +7,7 @@ import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -60,6 +61,7 @@ async function start(slowWrites = false) {
   const host = app.bind({ provide, services, events });
   host.provide.use(storage, service as never);
   host.provide.use(cronEngine, cronEngineStub as never);
+  await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(schedulerPlugin, { jobs: [] });
   const svcOf = () => {

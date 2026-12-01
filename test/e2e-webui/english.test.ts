@@ -5,6 +5,7 @@ import type { Frame, Page } from 'puppeteer';
 import { describe, expect, it } from 'vitest';
 import type { PluginDefinition } from '../../packages/core/src/index.js';
 import { generate } from '../../packages/create-aalis-plugin/src/cli.js';
+import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { aria, openWebui, useWebuiE2E, VIEWPORTS, webuiStack } from '../fixtures/webui-e2e.js';
 import { waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -28,10 +29,11 @@ const SCAFFOLD = 'zz-e2e-english';
 const e2e = useWebuiE2E();
 const { cleanups } = e2e;
 
-/** 启动运行时：共用的最少插件组合加 extra，全局层的语言是英文；回地址 */
+/** 启动运行时：共用的最少插件组合、一个模型（agent 的必需依赖）加 extra，全局层的语言是英文；回地址 */
 async function start(extra: PluginDefinition[] = []): Promise<string> {
   const { app, port } = await webuiStack({
     clientDir: e2e.clientDir,
+    model: createMockLLMPlugin(),
     extra,
     cleanups,
     doc: { plugins: { '@aalis/plugin-i18n': { language: ['en'] } } },

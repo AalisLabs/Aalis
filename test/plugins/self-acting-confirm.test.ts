@@ -17,6 +17,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
+import { provideAgent } from '../fixtures/agent.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -130,6 +131,8 @@ async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {
     },
     dispatchOutbound: async () => {},
   } as never);
+  // agent 的替身：定时任务必需它，用例不执行任务
+  provideAgent(host.provide.use);
   await app.plugin(storageLocalPlugin, {
     roots: [
       {

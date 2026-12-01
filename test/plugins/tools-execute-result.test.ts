@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { type ToolService, tools as toolsService } from '../../packages/api-tools/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ToolService.execute 的结果形态：handler 返回字符串或 {content, images}，execute 一律归一为
@@ -12,6 +13,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 async function withTools(fn: (svc: ToolService) => Promise<void>): Promise<void> {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, {});
   const { tools } = app.bind({ tools: toolsService });
   const def = (name: string) => ({
@@ -85,6 +88,7 @@ describe('执行层的结局日志按 toolFailed 记', () => {
     const app = new App({ logger });
     provideEvents(app);
     try {
+      await app.plugins.register(sessionValuesPlugin({}), {});
       await app.plugins.register(toolsPlugin, {});
       const { tools } = app.bind({ tools: toolsService });
       const def = (name: string) => ({

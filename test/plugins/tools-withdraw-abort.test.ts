@@ -4,6 +4,7 @@ import { type App, definePlugin } from '../../packages/core/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -22,6 +23,8 @@ describe('普通工具调用随撤回登记中止', () => {
     provideEvents(app);
     apps.push(app);
     const host = app.bind({ tools });
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugins.register(sessionValuesPlugin({}), {});
     await app.plugins.register(toolsPlugin, {});
     const signals: Array<AbortSignal | undefined> = [];
     const owner = definePlugin({

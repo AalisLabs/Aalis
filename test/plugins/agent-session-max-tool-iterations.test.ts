@@ -56,11 +56,11 @@ async function boot(calls = 1): Promise<{
     return results < calls ? toolCall : { content: '<回复>' };
   };
   await use(app, createMockLLMPlugin({ responses }));
-  await use(app, toolsPlugin, {});
   await use(app, memoryInMemoryPlugin);
   await use(app, messageArchivePlugin, { debugLogs: false });
   await use(app, sessionManagerPlugin, {});
   await use(app, sessionSettingsPlugin, {});
+  await use(app, toolsPlugin, {});
   await use(app, agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 1024 });
   const host = app.bind(uses);
   let n = 0;

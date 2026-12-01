@@ -12,5 +12,7 @@ export default defineLocale<Source>()({
   childrenDeleted: '{count, plural, one {Deleted # child session} other {Deleted # child sessions}}',
   scopeSession: 'Taking from other sessions is limited to this session',
   scopePlatform: 'Taking from other sessions is limited to the same platform',
+  scopeUnknown:
+    'Session settings are unavailable, so the scope for taking from other sessions cannot be read; nothing is taken across sessions',
   deleteFailed: '{count, plural, one {# error} other {# errors}} while deleting sessions',
 });

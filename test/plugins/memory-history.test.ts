@@ -10,11 +10,13 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -50,8 +52,8 @@ async function fileGroups(memory: MemoryService, groups: Record<string, string>)
 }
 
 /**
- * 宿主侧装好 memory 后端与会话管理（smConfig 是会话管理的配置）。host 是根激活的绑定门面：`collect` 看到的是全局贡献，
- * 与 agent 组装器在生产里拿到的同一份视图。
+ * 宿主侧装好 memory 后端、会话管理与会话设置的替身（smConfig 是会话管理的配置）。host 是根激活的绑定门面：`collect` 看到的是
+ * 全局贡献，与 agent 组装器在生产里拿到的同一份视图。
  */
 async function boot(smConfig: Record<string, unknown> = {}) {
   const app = new App({ logLevel: 'error' });
@@ -71,6 +73,8 @@ async function boot(smConfig: Record<string, unknown> = {}) {
   );
   await app.plugin(sessionManagerPlugin, smConfig);
   if (app.plugins.getPlugin(sessionManagerPlugin.name)?.state !== 'active') throw new Error('会话管理未激活');
+  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  await app.plugin(sessionValuesPlugin({}));
   return { app, host, memory };
 }
 
@@ -324,6 +328,8 @@ async function bootGuarded() {
   await app.plugin(toolsPlugin, {});
   await app.plugin(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
+  // 会话设置是工具插件的必需依赖
+  await registerFromDoc(app, store, sessionSettingsPlugin);
   await registerFromDoc(app, store, memoryHistory);
   // 守卫是 authority 激活时挂上去的：任一插件停在 pending，下面的拒绝断言会退化成恒真或恒假
   for (const p of [memoryInMemory, toolsPlugin, authorityPlugin, sessionManagerPlugin, memoryHistory]) {

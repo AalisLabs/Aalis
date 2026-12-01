@@ -9,6 +9,7 @@ export function makeToolRegistry(logger: Logger): ToolRegistry {
     events: { emit: async () => {} },
     limits: DEFAULT_LIMITS,
     signal: new AbortController().signal,
+    gateway: { present: true },
   });
   return new ToolRegistry(logger, tasks, () => []);
 }

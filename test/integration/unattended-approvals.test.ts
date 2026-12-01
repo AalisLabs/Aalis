@@ -17,6 +17,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -68,6 +69,7 @@ describe('无人值守的多步任务', () => {
     await app.plugin(toolsPlugin, {});
     await app.plugin(authorityPlugin, {});
     await app.plugin(sessionManagerPlugin, {});
+    await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(sessionServerPlugin, {});
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });

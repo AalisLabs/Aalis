@@ -29,6 +29,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
@@ -66,8 +67,8 @@ afterEach(async () => {
 const label = (inputs: readonly TurnInput[]) => inputs.map(i => i.message.content).join('+');
 
 /**
- * decide 按这是第几次调用模型作答。给了 rooms 时另登记会话管理的桩，会话表里只有这几个已收录的房间：发送者前缀与停下标记的
- * 称呼按房间类别判
+ * decide 按这是第几次调用模型作答。会话管理是桩，会话表里只有 rooms 这几个已收录的房间（不给时是空表）：发送者前缀与停下
+ * 标记的称呼按房间类别判。会话设置是替身，哪个会话都没有设的值
  */
 async function boot(
   decide: (n: number) => ChatResponse = n => ({ content: `回${n}` }),
@@ -76,12 +77,11 @@ async function boot(
   const { app } = hostedApp({ owners: [OWNER_QQ] });
   apps.push(app);
   await registerHubs(app);
-  if (rooms) {
-    const table = sessionTableManager(rooms.map(id => storedRoom(id)));
-    app.bind({ provide }).provide.use(sessionManager, { ...table, recordInbound: async () => {} });
-  }
+  const table = sessionTableManager((rooms ?? []).map(id => storedRoom(id)));
+  app.bind({ provide }).provide.use(sessionManager, { ...table, recordInbound: async () => {} });
   const model = new StepModel((_request, n) => decide(n));
   await app.plugin(stepModelPlugin(model));
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });

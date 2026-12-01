@@ -14,6 +14,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type AppOptions, type Logger, optional, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -116,6 +117,7 @@ async function boot({
   const app = new App({ logLevel: 'error', ...options });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events, hooks, platform: optional(platform) });
   const files = new Map<string, Buffer>();
   let writes = 0;

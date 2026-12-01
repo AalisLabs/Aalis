@@ -10,6 +10,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
@@ -82,6 +83,7 @@ async function boot(protocol: 'v11' | 'v12') {
   const app = new App({ logLevel: 'error', logger });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

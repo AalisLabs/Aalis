@@ -5,6 +5,7 @@ import { type PersonaSessionOptions, persona } from '../../packages/api-persona/
 import type {} from '../../packages/api-session-settings/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeTty } from '../helpers/tty.js';
 
@@ -35,6 +36,7 @@ describe('终端显示的人设名', () => {
     cleanups.push(fakeTty(30, 120).restore);
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    provideGateway(app);
     cleanups.push(() => app.stop());
     const host = app.bind({ provide, events });
     const asked: Array<PersonaSessionOptions | undefined> = [];

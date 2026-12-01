@@ -90,13 +90,13 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
   const { app, store } = hostedApp(doc);
   apps.push(app);
   await registerHubs(app);
+  // 工具注册表必需会话设置：没有会话设置时不装它，agent 照常起来，读插件配置
   const definitions = [
     models(sent, () => toolTurns),
-    toolsPlugin,
     memoryInMemoryPlugin,
     messageArchivePlugin,
     sessionManagerPlugin,
-    ...(settings ? [sessionSettingsPlugin] : []),
+    ...(settings ? [sessionSettingsPlugin, toolsPlugin] : []),
     agentPlugin,
   ];
   for (const definition of definitions) await registerFromDoc(app, store, definition);
@@ -107,22 +107,23 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
   let executed = 0;
   /** 探针执行时停住，直到放行 */
   let probeHold: { entered: () => void; release: Promise<void> } | undefined;
-  host.tools.use.register({
-    definition: {
-      type: 'function',
-      function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
-    },
-    handler: async () => {
-      executed++;
-      const hold = probeHold;
-      probeHold = undefined;
-      if (hold) {
-        hold.entered();
-        await hold.release;
-      }
-      return 'ok';
-    },
-  });
+  if (settings)
+    host.tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async () => {
+        executed++;
+        const hold = probeHold;
+        probeHold = undefined;
+        if (hold) {
+          hold.entered();
+          await hold.release;
+        }
+        return 'ok';
+      },
+    });
   const usages: TokenUsageEvent[] = [];
   host.events.use.on('token:usage', usage => void usages.push(usage));
   const ask = (sessionId: string, platform = 'webui') =>
@@ -304,15 +305,13 @@ describe('每一轮按会话读', () => {
     expect(s.sent.at(-1)?.model, '会话设了的压过偏好').toBe('b');
   });
 
-  it('会话设置不在时读 agent 的插件配置', async () => {
+  it('会话设置不在时读 agent 的插件配置（工具注册表必需会话设置，这时没有它）', async () => {
     const s = await boot({
       settings: false,
-      doc: { plugins: { [agentPlugin.name]: { think: 'max', maxToolIterations: 3, historyLimit: 6 } } },
+      doc: { plugins: { [agentPlugin.name]: { think: 'max', historyLimit: 6 } } },
     });
     s.host.services.use.prefer(llm, `${PROVIDER}/b`, { for: agentPlugin.name });
-    s.toolTurns(true);
     await s.ask('s1');
-    expect(s.executed()).toBe(3);
     expect(s.sent.at(-1)).toMatchObject({ model: 'b', request: { think: 'max' } });
     expect(s.usages.at(-1)?.historyLimit).toBe(6);
   });

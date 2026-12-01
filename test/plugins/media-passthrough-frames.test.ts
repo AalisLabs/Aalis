@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import type { MediaProcessor } from '../../packages/api-media/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
@@ -42,6 +43,7 @@ vi.mock(import('../../packages/plugin-media/src/ffmpeg.js'), async importOrigina
 });
 
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 const dataUrl = (mime: string, bytes: Uint8Array) => `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
 
@@ -327,6 +329,7 @@ describe('agent:llm:before 中间件接线', () => {
     await registerHubs(app);
     const host = app.bind({ provide, hooks });
     host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
     // media 自己取得到的对话模型：交付不看它，只看钩子交来的 acceptsImages
     host.provide.use(llm, { id: 'm', capabilities } as never, { entryId: 'zz-p/m' });

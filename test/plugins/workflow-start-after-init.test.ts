@@ -9,6 +9,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -70,6 +71,8 @@ async function boot(files: MemoryFiles, slow: boolean) {
     validate: () => ({ ok: true }),
     nextFireTime: () => null,
   } as never);
+  // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+  await instance.plugin(sessionValuesPlugin({}));
   await instance.plugins.register(toolsPlugin, {});
   let calls = 0;
   host.tools.use.register({

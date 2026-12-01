@@ -6,6 +6,7 @@ import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import archivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import {
   type IncomingMessage,
   type Message,
@@ -41,6 +42,7 @@ async function boot() {
   await registerHubs(app);
   const model = new StepModel(() => ({ content: '已回复' }));
   await app.plugin(memoryPlugin);
+  await app.plugin(sessionManagerPlugin);
   await app.plugin(archivePlugin, { debugLogs: false });
   await app.plugin(stepModelPlugin(model));
   await app.plugin(agentPlugin);

@@ -13,6 +13,7 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { type Message, type OutgoingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -94,6 +95,7 @@ describe('agent 定稿：空流重试与可见正文落库（outputFormat 人设
     const recorder: ChatModelRequest[] = [];
     await app.plugin(createMockLLMPlugin({ responses, recorder }));
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(personaPlugin, {});
     await app.plugin(agentPlugin, AGENT_CONFIG);

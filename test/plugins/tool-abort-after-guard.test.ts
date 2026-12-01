@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -13,6 +14,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 async function setup() {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, {});
   let executed = 0;
   const host = app.bind({ tools: toolsService });

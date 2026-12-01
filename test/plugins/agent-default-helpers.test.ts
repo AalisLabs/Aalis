@@ -191,24 +191,10 @@ describe('describeLLMFailure — 让 LLM 解析失败可诊断', () => {
   // 这条曾经是一次真实事故：包改名（plugin-deepseek → plugin-llm-deepseek）后，配置里的
   // llm-ref 全部指向不存在的 entry，整机 LLM 静默全哑，而日志只说「LLM 服务不可用，请检查配置」
   // ——服务其实注册得好好的，坏的只是那条 ref。
-  it('一个 entry 都没有 → 提示去装/启用提供者插件', () => {
+  it('没有能对话的 entry → 说没有带 chat 能力的模型', () => {
     const s = explain([]);
     expect(s).toContain('未找到任何具备 chat 能力的模型');
     expect(s).not.toContain('配置指向');
-  });
-
-  // 实测过的空转路径：照文档 `--yes` 起步 → deepseek 缺 key 激活失败（ERROR 只在终端日志里）
-  // → 聊天里却说「请确认已安装并启用」，而装和启用这两条都对得上，用户会顺着错误方向排查一轮。
-  it('没有可用 entry 但有 LLM 插件处于 error 态 → 点名实例并指向 /doctor，不再让人去查装没装', () => {
-    const s = explain([], undefined, ['@aalis/plugin-llm-deepseek', '@aalis/plugin-llm-openai:main']);
-    expect(s).toMatch(
-      /激活失败：@aalis\/plugin-llm-deepseek、@aalis\/plugin-llm-openai:main。可用 \/doctor 查看原因（需要相应权限）/,
-    );
-    expect(s, '不能再指向「装没装/启没启用」这条错误路径').not.toContain('请确认已安装并启用');
-  });
-
-  it('没有可用 entry 且没有 error 态插件 → 回落到原来的通用提示', () => {
-    expect(explain([], undefined, [])).toContain('请确认已安装并启用');
   });
 
   it('有 entry 但配置 ref 对不上 → 同时报出要找的与现有的', () => {

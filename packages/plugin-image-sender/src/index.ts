@@ -48,7 +48,8 @@ const MEDIA_MARKUP = /<(image|video|record)\s+url=["']([^"']*)["']\s*\/>/g;
 const MARKUP_KIND: Record<string, MediaKind> = { image: 'image', video: 'video', record: 'audio' };
 
 // tools 与 hooks 不入激活闸：工具与中间件登记走归属表，提供者上线后自动补挂。
-// 会话管理、权限与记忆给媒体判据用，缺席时判据按它的约定取值（不取别的会话的、主体是 other、没人是 owner、历史为空）。
+// 会话管理必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的媒体会被当成本会话的放行。权限与记忆给媒体判据用，
+// 缺席时判据按它的约定取值（主体是 other、没人是 owner、历史为空）。
 const uses = {
   tools: optional(tools),
   hooks: optional(hooks),
@@ -57,7 +58,7 @@ const uses = {
   storage: optional(storage),
   media: optional(media),
   memory: optional(memory),
-  sessionManager: optional(sessionManager),
+  sessionManager,
   authority: optional(authority),
 };
 type Caps = BoundOf<typeof uses>;

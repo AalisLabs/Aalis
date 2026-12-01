@@ -1,12 +1,13 @@
 // ════════════════════════════════════════════════════════════
 // 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚、清空待办。
-// 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路。
-// 停止、压缩、回滚、清空待办转给对应的服务，服务不在回 unsupported。
+// 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
+// 没人收，回 unsupported、不发。停止、压缩、回滚、清空待办转给对应的服务，服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
 import type { CheckpointService } from '@aalis/api-checkpoint';
 import type { Events } from '@aalis/api-events';
+import type { GatewayService } from '@aalis/api-gateway';
 import type { CompressionService } from '@aalis/api-memory';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
@@ -41,6 +42,8 @@ function inboundAttachment({ data, name }: OutgoingAttachment): MessageAttachmen
 
 interface TurnControlDeps {
   events: Events;
+  /** 发出的入站消息只有它收 */
+  gateway: ServiceSelection<GatewayService>;
   agent: ServiceSelection<AgentService>;
   checkpoint: ServiceSelection<CheckpointService>;
   compression: ServiceSelection<CompressionService>;
@@ -55,6 +58,7 @@ export function createTurnControl(deps: TurnControlDeps) {
 
   /** 发一条入站消息：网关收下就回，回合的进展经条目推送 */
   function send(peer: SessionPeer, sessionId: string, content: string, attachments?: MessageAttachment[]) {
+    if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
     const { platform, userId } = peer.identity;
     return events.emit('inbound:message', {
       content,

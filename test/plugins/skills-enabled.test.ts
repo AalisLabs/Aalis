@@ -23,7 +23,7 @@ import { toolContext } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 启用的技能是技能插件自己的按会话字段 enabledSkills：作者默认 ['*']（全部技能），空列表一个都不启用，能按平台档、平台类型档、
 // 场所与会话设，只有 owner 能改；不再读人设卡。list_skills、load_skill、技能发现那一行与按触发词自动激活都按调用所在的会话
-// 取生效值；会话设置不在时取插件配置里的值。可选项来源 skills 列出 '*'（全部技能）与各技能。
+// 取生效值。可选项来源 skills 列出 '*'（全部技能）与各技能。
 // ════════════════════════════════════════════════════════════
 
 const SKILLS = '@aalis/plugin-skills';
@@ -37,7 +37,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-async function setup(enabledSkills?: string[], options: { settings?: boolean } = {}) {
+async function setup(enabledSkills?: string[]) {
   const base = mkdtempSync(join(tmpdir(), 'zz-skills-enabled-'));
   dirs.push(base);
   for (const name of ['alpha', 'beta']) {
@@ -53,7 +53,6 @@ async function setup(enabledSkills?: string[], options: { settings?: boolean } =
   const started = await startSettings({
     doc,
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
-    settings: options.settings,
   });
   const { app, store, host } = started;
   apps.push(app);
@@ -160,10 +159,5 @@ describe('按会话过滤技能', () => {
     expect(await discovery(GROUP, 'onebot')).toBeDefined();
     expect(await say(GROUP, 'onebot', '今天天气怎么样')).toEqual(['alpha']);
     expect(await listed(web.id, 'webui')).toEqual(['alpha', 'beta']);
-  });
-
-  it('会话设置不在时取插件配置里的值', async () => {
-    const { listed } = await setup(['beta'], { settings: false });
-    expect(await listed('<任意会话>', 'webui')).toEqual(['beta']);
   });
 });

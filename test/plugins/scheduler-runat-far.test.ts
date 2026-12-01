@@ -9,6 +9,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 
 // ════════════════════════════════════════════════════════════
 // 一次性任务的远期 runAt：setTimeout 的 delay 超过 2^31-1ms（约 24.8 天）会溢出成立即触发，
@@ -35,6 +36,7 @@ describe('scheduler 一次性任务的远期 runAt', () => {
     const host = app.bind({ provide, services, events });
     host.provide.use(storage, memoryStorage().service as never);
     host.provide.use(cronEngine, cronEngineStub as never);
+    await provideSchedulerDeps(app);
     // 计划任务页的「新建」经 webui-server 的真实登记表调用
     const pages = pageHost();
     host.provide.use(webuiServer, pages.service);

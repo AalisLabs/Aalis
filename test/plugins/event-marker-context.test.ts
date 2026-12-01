@@ -15,11 +15,13 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type Message, outboundMarkerMessage, WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -69,6 +71,8 @@ describe('agent：事件标记不进模型的上下文', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(sessionManagerPlugin);
+    // 会话设置是工具插件的必需依赖
+    await app.plugin(sessionSettingsPlugin);
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
     expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
     const host = app.bind({ agent: agentService, events, hooks, memory });
@@ -128,6 +132,8 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       },
       registerGroup: () => () => {},
     } as never);
+    // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(memoryVector, {
       search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
       contextExpand: { window: 1, crossSession: true },

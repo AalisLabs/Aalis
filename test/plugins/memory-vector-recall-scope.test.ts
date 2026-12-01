@@ -5,6 +5,7 @@ import { type VectorSearchResult, vectorstore } from '../../packages/api-vectors
 import { App, provide } from '../../packages/core/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // memory_recall 的 scope 只能收紧、不能放宽（工具描述里的承诺）。
@@ -58,6 +59,8 @@ async function setup(crossSessionMode: string) {
     },
     registerGroup: () => () => {},
   } as never);
+  // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(memoryVector, {
     search: { topK: 5, timeWeight: 0, userPriorityBoost: 1, perItemMaxChars: 0, minScore: 0 },
     contextExpand: { window: 0, crossSession: true },

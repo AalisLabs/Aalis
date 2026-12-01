@@ -17,6 +17,7 @@ import {
 import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-skills 的 agent:prompt 贡献（discovery / activation 两类块）：
@@ -140,6 +141,8 @@ async function setup(config: Record<string, unknown> = {}) {
   const host = app.bind({ provide, services, contributions, logger, hooks });
   const store = createMemoryStorage();
   host.provide.use(storage, store);
+  // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(skillsPlugin, config);
   const service = host.services.use.get(skills);
   if (!service) throw new Error('skills 服务未注册');

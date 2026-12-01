@@ -9,6 +9,7 @@ import { media, mediaInScope, sessionDirName } from '../../packages/api-media/sr
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
@@ -20,7 +21,9 @@ import {
   parseAttachmentRefs,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 存档的附件清单（metadata 的 Attachments）是媒体判据认的「历史里系统记下的引用」：地址只取附件的 data 与预处理时写在附件
@@ -83,6 +86,7 @@ async function boot() {
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events, hooks, messageArchive });
   const files = new Map<string, Buffer>();
   const read = (uri: string) => {
@@ -106,6 +110,7 @@ async function boot() {
     },
   } as never);
   host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
   const saved = new Map<string, Message[]>();
   host.provide.use(memory, {
     async saveMessage(sessionId: string, m: Message) {

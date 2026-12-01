@@ -12,6 +12,7 @@ import { App, type Logger, provide, services } from '../../packages/core/src/ind
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -157,6 +158,8 @@ describe('persona / skills 的目录重扫', () => {
     app = new App({ logLevel: 'debug', logger: recordingLogger(logs) });
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, fake.service as never);
+    // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
   }
 
   it('persona：扫描进行中的多次目录变化只排一次尾随重扫，新卡不被进行中那次的旧清单剔掉', async () => {

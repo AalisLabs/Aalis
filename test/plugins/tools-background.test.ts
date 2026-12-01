@@ -66,15 +66,18 @@ interface WorldOptions {
   maxPerSession?: number;
   /** 守卫：回原因即拒绝，回 null 放行 */
   guard?: (ctx: ExecutionGuardContext) => Promise<string | null>;
+  /** 网关不在：结束通知没人收 */
+  withoutGateway?: boolean;
 }
 
 function world(opts: WorldOptions = {}) {
   const emitted: Array<{ event: string; payload: unknown }> = [];
   const warnings: string[] = [];
+  const infos: string[] = [];
   const logger = {
     child: () => logger,
     debug() {},
-    info() {},
+    info: (...args: unknown[]) => infos.push(args.map(String).join(' ')),
     warn: (...args: unknown[]) => warnings.push(args.map(String).join(' ')),
     error() {},
   } as unknown as Logger;
@@ -89,6 +92,7 @@ function world(opts: WorldOptions = {}) {
     events: events as never,
     limits: { maxWaitSeconds: opts.maxWaitSeconds ?? 600, maxPerSession: opts.maxPerSession ?? 4 },
     signal: lifecycle.signal,
+    gateway: { present: !opts.withoutGateway },
   });
   const registry = new ToolRegistry(logger, tasks, () => []);
   const guarded: ExecutionGuardContext[] = [];
@@ -105,6 +109,7 @@ function world(opts: WorldOptions = {}) {
     runs,
     guarded,
     warnings,
+    infos,
     /** 插件关闭：与 core 同序，先断开本次激活的信号，再跑清理 */
     close: () => {
       lifecycle.abort();
@@ -1153,6 +1158,17 @@ describe('结束通知', () => {
     w.runs[0].finish();
     await flush();
     expect(w.notices()).toEqual([]);
+  });
+
+  it('网关不在：结束通知没人收，不发；日志写明没送到，不说已注入', async () => {
+    const w = world({ withoutGateway: true });
+    w.slow();
+    const { taskId } = parse(await w.registry.execute('zz_slow', { runInBackground: true }, turn().ctx));
+    w.runs[0].finish();
+    await flush();
+    expect(w.notices()).toEqual([]);
+    expect(w.infos.filter(line => line.includes('注入'))).toEqual([]);
+    expect(w.warnings.filter(line => line.includes(String(taskId)) && line.includes('没送到'))).toHaveLength(1);
   });
 });
 

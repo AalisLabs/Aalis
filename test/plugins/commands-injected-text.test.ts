@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { agent } from '../../packages/api-agent/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
@@ -17,6 +18,7 @@ import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { runDag } from '../../packages/plugin-workflow/src/engine.js';
 import { type IncomingMessage, selfInitiatedActor } from '../../packages/schema-message/src/index.js';
+import { provideAgent } from '../fixtures/agent.js';
 import { hostedApp } from '../fixtures/app.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -44,7 +46,7 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
   const { app } = hostedApp({ restrictedPolicy: { allow: ['tool:create_subtask', 'tool:send_to_subtask'] } });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ events, hooks, services, commands, provide, tools, gateway });
+  const host = app.bind({ events, hooks, services, commands, provide, tools, gateway, agent });
   host.provide.use(storage, memoryStorage().service as never);
   host.provide.use(sessionManager, {
     getSession: (id: string) => (id === CHILD ? { id, parentId: PARENT, status: 'active' } : undefined),
@@ -60,6 +62,8 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
     chain: () => ({ parts: [] }),
     childMetadata: () => ({}),
   } as never);
+  // agent 的替身：定时任务必需它，编排的发消息节点要它在；入站在派发相位就被记下，到不了它
+  provideAgent(host.provide.use);
   for (const plugin of [gatewayPlugin, commandsPlugin, authorityPlugin, toolsPlugin, cronEnginePlugin, subtaskPlugin]) {
     await app.plugin(plugin);
   }
@@ -147,6 +151,7 @@ describe('其余带 source 的注入：不过指令解析，当普通消息交�
       events: s.host.events.use,
       hooks: s.host.hooks.use,
       gateway: s.host.gateway,
+      agent: s.host.agent,
       logger: silentLogger(),
       def: {
         id: 'wf',

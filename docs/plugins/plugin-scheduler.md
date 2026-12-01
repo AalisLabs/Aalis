@@ -21,6 +21,8 @@ export default definePlugin({
     webui: optional(webuiServer),
     sessionManager: optional(sessionManager),
     plugins: pluginsService,
+    gateway,
+    agent,
     events,
     lifecycle,
     logger,

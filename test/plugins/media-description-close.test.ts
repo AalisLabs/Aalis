@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { rememberDescription } from '../../packages/plugin-media/src/cache.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片描述缓存是模块级共享的：本插件这次激活关掉时（onDispose）落盘一次，之后晚到的描述只进内存、不再由这次激活排落盘定时器，
@@ -27,6 +29,7 @@ async function boot(readFile: (uri: string) => Promise<unknown>) {
   await registerHubs(app);
   const host = app.bind({ provide });
   host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, {
     readFile,
     writeFile: async (uri: string) => {

@@ -97,11 +97,11 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * SessionManager 用到的能力：落盘的 memory、会话事件、memory:clear 钩子、标题生成的 LLM 与输出语言、中止读表重试的 lifecycle，
- * 与收录房间时问认领者、取类型声明、解析接管房间的适配器实例的 platform
+ * 收录房间时问认领者、取类型声明、解析接管房间的适配器实例的 platform，与取别的会话时看在不在的会话设置（sessionFields）
  */
 type ManagerCaps = Pick<
   Caps,
-  'memory' | 'events' | 'hooks' | 'logger' | 'llm' | 'i18n' | 'agent' | 'lifecycle' | 'platform'
+  'memory' | 'events' | 'hooks' | 'logger' | 'llm' | 'i18n' | 'agent' | 'lifecycle' | 'platform' | 'sessionFields'
 >;
 
 /** 回合的结局（api-agent 的 agent:turn:after） */
@@ -638,6 +638,8 @@ class SessionManager implements SessionManagerService {
     const from = platformOf(current);
     const to = platformOf(target);
     if (!current || !target || from === undefined || to === undefined) return { ok: false, reason: TAKE_UNKNOWN };
+    // 范围经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就拒
+    if (!this.caps.sessionFields.present) return { ok: false, reason: t('scopeUnknown') };
     const values = this.take.get(currentId, { platform: from });
     // 范围写坏了的按本会话
     if (values.takeScope !== 'platform' && values.takeScope !== 'all') return { ok: false, reason: t('scopeSession') };
@@ -1173,8 +1175,9 @@ class SessionManager implements SessionManagerService {
    * 关闭时打断进行中的回合与那条路径同义，沿用同一状态，不新造值。
    * waiting / completed / error / archived 不是进行中，原样保留。
    *
-   * 不靠回合结束时的收口（{@link endTurn}）：agent 与本插件互为 optional，关闭没有先后，进行中的回合可能在这次落盘之后才
-   * 结束，那时的收口不再落盘；没装 agent 时也没有回合结束。
+   * 回合结束时的收口（{@link endTurn}）在这之前：agent 必需本插件，停机或单独停下本插件时 agent 先关完，停下的那一轮先经钩子
+   * 记下结局。这里收的是回合钩子没收口的 active：没装 agent、或回合不经 agent 收尾时的；装了 agent 也有：建会话不给状态时
+   * 一建就是 active（createChildSession 建的子任务即是），首轮还没开始就停机的由这里收成 completed。
    */
   async shutdown(): Promise<void> {
     this.closed = true;
@@ -1353,8 +1356,8 @@ const uses = {
   /** 会话档案与消息历史的唯一落点：没有 memory 就没有会话管理 */
   memory,
   /**
-   * 删除会话清数据时经它的 clearing 按住这个会话；另为 agent:* 钩子的键类型。agent 也以 optional 用会话管理，两边关闭
-   * 没有先后：进行中的会话由本插件清理时自己收口（见 SessionManager.shutdown）
+   * 删除会话清数据时经它的 clearing 按住这个会话；另为 agent:* 钩子的键类型。agent 必需会话管理：关闭时 agent 先关完、停下的
+   * 那一轮先记下结局，本插件才开始关（见 SessionManager.shutdown）
    */
   agent: optional(agent),
   /** 自动标题的模型来源（没有 LLM 时退回用户消息首段） */
@@ -1367,8 +1370,8 @@ const uses = {
   /** 房间建档时问认领者、取平台的类型声明记下聊天窗口；解析接管房间的适配器实例（originInstance） */
   platform: optional(platform),
   /**
-   * 按会话读取别的会话的范围；缺席时取插件配置里的值。plugin-session-settings 以 required 用会话管理：这边可选，
-   * 读取器的登记随它上线补上
+   * 按会话读取别的会话的范围；缺席时跨会话取用一律拒（读不到某个会话收窄过的范围）。plugin-session-settings 以 required
+   * 用会话管理：这边可选，读取器的登记随它上线补上
    */
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */

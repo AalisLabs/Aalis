@@ -19,6 +19,7 @@ import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -74,6 +75,8 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
         },
       ],
     });
+    // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     const { tools, provide: root } = app.bind({ tools: toolsService, provide });

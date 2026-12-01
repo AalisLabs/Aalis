@@ -52,7 +52,6 @@
     "service": {
       "optional": [
         "host-config",
-        "session-settings",
         "tools",
         "webui-server"
       ],
@@ -65,6 +64,7 @@
         "hooks",
         "logger",
         "provide",
+        "session-settings",
         "storage"
       ]
     }

@@ -13,6 +13,7 @@ import {
 import { commands } from '@aalis/api-commands';
 import { servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
+import { gateway } from '@aalis/api-gateway';
 import { hostConfig } from '@aalis/api-host-config';
 import { hostLogs } from '@aalis/api-host-logs';
 import { i18n, localizeFor } from '@aalis/api-i18n';
@@ -121,6 +122,11 @@ const CONSOLE = { platform: 'cli', userId: 'console' };
 // platform 既被本插件提供又被状态页枚举，只能是可选依赖：required 会让激活等一个由自己提供的服务。
 const uses = {
   events,
+  /**
+   * 终端里敲的那行经 inbound:message 交给网关，由它交给 agent。必需：交出的消息只有网关收，它不在时这一行显示成发出、没人收，
+   * 聊天记录里也没有；本插件随网关停下、网关回来再起
+   */
+  gateway,
   logger,
   lifecycle,
   config,

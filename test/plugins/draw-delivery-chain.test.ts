@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -61,6 +62,8 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       },
       registerGroup: () => () => {},
     } as never);
+    // image-sender 必需会话管理：空会话表，媒体判据按目录名认出本会话的图
+    app.bind({ provide }).provide.use(sessionManager, { getSession: () => undefined, listSessions: () => [] } as never);
     await app.plugin(drawPlugin, { idleShutdownSec: 0 });
     await app.plugin(imageSender);
     await pluginsSettled(app);

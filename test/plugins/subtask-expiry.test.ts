@@ -5,11 +5,13 @@ import { type App, definePlugin, type PluginDefinition, provide } from '../../pa
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import { type SubtaskHub, startSubtaskHub } from '../fixtures/subtask.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 子会话的到期销毁：子会话的一轮结束（回复、出错、被停止都算）满 idleDeleteHours 就删掉，追问在下一轮结束时重新计时，从没跑过
 // 一轮的不计时；在飞的一轮与发出还没落定的追问由子任务插件自己记，不看会话状态。追问经网关送达、不等，在它落定时（所在的一轮
 // 结束、被放掉、在网关相位被挡下）去掉记下的；子任务那一轮结束时还有没落定的追问，这一轮的回复不交回、不完成，等追问那一轮。
+// 网关不在时追问回错误；网关或存档单独重载时子任务插件不重启，记下的不丢。
 // 子会话有在跑的后台任务时同样不删：正常结束的由结束通知开的那一轮收尾时重新计时，被停止、中断的（不发结束通知）结束时按最近
 // 一轮重判。删除只在定时器里做，延时截到 24 小时、到点重判；
 // 插件重载之后按会话记录上的 lastTurn.endedAt 补删或重排。销毁之前把回报（名字、状态、原因、结果、任务）写进父会话记录，
@@ -328,6 +330,75 @@ describe('追问经网关送达', () => {
     const reminded = await hub.reminder(parent.id);
     expect(reminded).toContain('[进行中] <子任务>');
     expect(reminded).not.toContain('[已完成]');
+  });
+
+  it('网关不在：send_to_subtask 回错误，不送达', async () => {
+    const hub = await startSubtaskHub({ withoutGateway: true });
+    apps.push(hub.app);
+    const parent = await hub.sm.createSession({ name: '<父会话>' });
+    const child = await hub.sm.createChildSession(parent.id, { name: '<子任务>', inputContext: '<任务>' });
+    const ctx = { sessionId: parent.id, platform: 'webui', userId: 'console' };
+    const reply = await hub.call('send_to_subtask', { subtask_id: child.id, message: '<追问>' }, ctx);
+    expect(reply.error).toContain('网关');
+    expect(hub.dispatched).toEqual([]);
+  });
+
+  it('把已完成翻回进行中期间网关下线：send_to_subtask 回错误、不送达，状态改回已完成，不按进行中报', async () => {
+    const hub = await startSubtaskHub();
+    apps.push(hub.app);
+    const parent = await hub.sm.createSession({ name: '<父会话>' });
+    const child = await hub.sm.createChildSession(parent.id, { name: '<子任务>', inputContext: '<任务>' });
+    const ctx = { sessionId: parent.id, platform: 'webui', userId: 'console' };
+    await hub.sm.updateSession(child.id, { status: 'completed' });
+    hub.host.events.use.on('session:updated', async session => {
+      if (session.id === child.id && session.status === 'active') await hub.app.plugins.disable('zz-gateway');
+    });
+    const reply = await hub.call('send_to_subtask', { subtask_id: child.id, message: '<追问>' }, ctx);
+    expect(reply.error).toContain('网关');
+    expect(hub.dispatched).toEqual([]);
+    expect(hub.sm.getSession(child.id)?.status).toBe('completed');
+    const checked = await hub.call('check_subtask', { subtask_ids: [child.id] }, ctx);
+    expect(checked.subtasks[0]).toMatchObject({ status: 'completed' });
+  });
+
+  it('翻回进行中期间网关下线、子会话这时开起一轮：回错误，状态不改回去，那一轮收尾时按结局收口', async () => {
+    const hub = await startSubtaskHub();
+    apps.push(hub.app);
+    const parent = await hub.sm.createSession({ name: '<父会话>' });
+    const child = await hub.sm.createChildSession(parent.id, { name: '<子任务>', inputContext: '<任务>' });
+    const ctx = { sessionId: parent.id, platform: 'webui', userId: 'console' };
+    await hub.sm.updateSession(child.id, { status: 'completed' });
+    const running = deferred<void>();
+    let turn: Promise<boolean> | undefined;
+    hub.host.events.use.on('session:updated', async session => {
+      if (turn || session.id !== child.id || session.status !== 'active') return;
+      turn = hub.turn(child.id, 'error', { error: '<原因>', during: () => running.promise });
+      await hub.app.plugins.disable('zz-gateway');
+    });
+    const reply = await hub.call('send_to_subtask', { subtask_id: child.id, message: '<追问>' }, ctx);
+    expect(reply.error).toContain('网关');
+    expect(hub.sm.getSession(child.id)?.status).toBe('active');
+    running.resolve();
+    await turn;
+    expect(hub.sm.getSession(child.id)?.status).toBe('error');
+  });
+
+  it('网关单独重载时子任务插件不重启：在飞的回合与没落定的追问只记在这一次激活里', async () => {
+    const { hub } = await setup(24);
+    const tool = hub.registered.get('send_to_subtask');
+    expect(await hub.app.plugins.reload('zz-gateway')).toBe(true);
+    await pluginsSettled(hub.app);
+    expect(hub.app.plugins.getPlugin(subtask.name)?.state).toBe('active');
+    expect(hub.registered.get('send_to_subtask'), '工具重新登记过：子任务插件随网关重启了').toBe(tool);
+  });
+
+  it('存档单独重载时子任务插件不重启：在飞的回合与没落定的追问只记在这一次激活里', async () => {
+    const { hub } = await setup(24);
+    const tool = hub.registered.get('send_to_subtask');
+    expect(await hub.app.plugins.reload('zz-archive')).toBe(true);
+    await pluginsSettled(hub.app);
+    expect(hub.app.plugins.getPlugin(subtask.name)?.state).toBe('active');
+    expect(hub.registered.get('send_to_subtask'), '工具重新登记过：子任务插件随存档重启了').toBe(tool);
   });
 });
 

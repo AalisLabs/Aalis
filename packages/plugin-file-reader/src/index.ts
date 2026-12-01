@@ -187,8 +187,8 @@ const uses = {
   hooks: optional(hooks),
   media: optional(media),
   webui: optional(webuiServer),
-  // 判这个会话的受众里有没有别人（见 inlinesIn）
-  sessionManager: optional(sessionManager),
+  // 判这个会话的受众里有没有别人（见 inlinesIn）：必需，它不在时判不出，别人上传的文件会整份内联
+  sessionManager,
   authority: optional(authority),
 };
 type Caps = BoundOf<typeof uses>;
@@ -817,11 +817,10 @@ async function run(caps: Caps): Promise<void> {
   /**
    * 这个会话里上传的文件内不内联：受众里有别人的（房间类别 room：群、多人房间、对端不是 owner 的私聊）不内联。群与多人房间里的
    * 文件多半不是发给她逐字细读的，整份进上下文后每一轮都带着，上下文与费用明显上涨，而且是别人写的内容整份进她的上下文。只看
-   * 受众里有谁，不看平台（与 api-media 本机文件判法同一个谓词）；会话管理不在时判不出，按 internal 照旧内联；权限服务不在时
-   * 没有人是 owner
+   * 受众里有谁，不看平台（与 api-media 本机文件判法同一个谓词）；权限服务不在时没有人是 owner
    */
   function inlinesIn(sessionId: string): boolean {
-    const lookup = (id: string) => (sessionManager.present ? sessionManager.use.getSession(id) : undefined);
+    const lookup = (id: string) => sessionManager.use.getSession(id);
     return roomClass(lookup(sessionId), lookup, (p, u) => authority.present && authority.use.isOwner(p, u)) !== 'room';
   }
 

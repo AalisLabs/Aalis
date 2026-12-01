@@ -7,6 +7,7 @@ import schedulerPlugin from '../../packages/plugin-scheduler/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -43,6 +44,7 @@ async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[]) {
   provideEvents(app);
   const host = app.bind({ provide, events });
   host.provide.use(cronEngine, cronEngineStub as never);
+  await provideSchedulerDeps(app);
   await app.plugins.register(
     definePlugin({
       name: 'zz-storage',

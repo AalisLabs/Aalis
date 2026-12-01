@@ -117,7 +117,7 @@ const result = await history.getHistory({ sessionId, limit }, callCtx);
 
 - **时间区间模式**：给 `sinceTs`/`untilTs` 任一即进入区间检索；此模式恒含归档记录，结果 `includeArchived` 字段会回显实际生效值（`plugin-tool-session/src/index.ts`）。后端无原生区间查询（`memory.getMessagesBySessionRange` 缺失）时退回扫描 `RANGE_FALLBACK_SCAN=5000` 条客户端过滤，极早窗口可能不全；窗口内超 `limit` 时置 `truncated: true` 而非静默丢弃。
 - `getHistory` 强依赖 `memory` 服务：缺失直接返回 `{ error: 'memory 服务不可用' }`（`index.ts`）。所以参考实现把 `memory` 列为 `optional`（运行期检测）而非 `required`。
-- 会话管理不在、目标不在会话表里或判不出窗口时，只读得到当前会话（规则回「判不出」）。
+- 会话管理不在、目标不在会话表里或判不出窗口时，只读得到当前会话（规则回「判不出」）；会话设置不在时只读得到当前会话与它所在会话树里的（读不出范围，规则拒绝）。
 
 ---
 

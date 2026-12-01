@@ -15,6 +15,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { type FromTurn, type IncomingMessage, selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
@@ -23,6 +24,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { recordRoom } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 需要确认的工具调用 → 执行守卫 → owner 审批，整条接线：真实的工具注册表、权限插件与会话服务，
@@ -81,8 +83,13 @@ async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'sess
   await app.plugin(authorityPlugin, {});
   const out: { surface?: ApprovalSurface } = {};
   const expected = [toolsPlugin.name, authorityPlugin.name];
-  if (!withoutApprovals) {
+  if (withoutApprovals) {
+    // 工具注册表必需会话设置：替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
+  } else {
+    // 会话设置（工具注册表必需它）与会话服务都必需会话管理
     await app.plugin(sessionManagerPlugin, {});
+    await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(sessionServerPlugin, {});
     await app.plugin(surfacePlugin(out));
     expected.push(sessionServerPlugin.name, '@test/webui-surface');

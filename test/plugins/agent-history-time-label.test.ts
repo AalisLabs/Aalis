@@ -6,6 +6,8 @@ import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -30,6 +32,8 @@ describe('历史消息的时间标注', () => {
     await app.plugin(createMockLLMPlugin({ responses: [{ content: '好的' }], recorder }));
     await app.plugin(toolsPlugin, {});
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
+    await app.plugin(sessionSettingsPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
     expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');

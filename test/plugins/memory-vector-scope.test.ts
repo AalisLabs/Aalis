@@ -14,7 +14,7 @@ import { inputFromLastUser } from '../fixtures/turn-input.js';
 // ════════════════════════════════════════════════════════════
 // 跨会话检索模式（crossSessionMode，可按会话设）：生效值是召回上限，被动召回与 memory_recall 都不超过它。
 // 试点群设成不互通后，同平台别的会话（包括 owner 私聊）的向量命中不进被动召回，memory_recall 传更宽的 scope 也放不宽；
-// 哪一层填错时按不互通。会话设置不在时只按插件配置。
+// 哪一层填错时按不互通。
 // ════════════════════════════════════════════════════════════
 
 const BASE_TS = Date.UTC(2026, 0, 1, 12, 0, 0);
@@ -38,14 +38,14 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** sessions 给出时装会话设置的替身，按会话 id 交本会话层的值 */
-async function setup(crossSessionMode: string, sessions?: Record<string, Record<string, unknown>>) {
+/** sessions 是会话设置的替身按会话 id 交的本会话层的值 */
+async function setup(crossSessionMode: string, sessions: Record<string, Record<string, unknown>> = {}) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide });
   const assembly = app.bind({ contributions, logger });
-  if (sessions) await app.plugin(sessionValuesPlugin(sessions));
+  await app.plugin(sessionValuesPlugin(sessions));
   host.provide.use(embedding, {
     async embed(): Promise<number[]> {
       return [0.1, 0.2, 0.3];
@@ -139,7 +139,7 @@ describe('plugin-memory-vector：跨会话检索模式是召回上限', () => {
   });
 
   it('memory_recall 传更窄的 scope 照给', async () => {
-    const { recall: handler } = await setup('all', {});
+    const { recall: handler } = await setup('all');
     const out = await recall(handler, 'platform');
     expect(out.scope).toBe('platform');
     expect(out.texts).not.toContain('外平台记忆');
@@ -154,16 +154,5 @@ describe('plugin-memory-vector：跨会话检索模式是召回上限', () => {
     const text = await passive(atGlobal.assembly);
     expect(text).toContain('本群记忆');
     expect(text).not.toContain('私聊记忆');
-  });
-
-  it('会话设置不在：行为与插件配置一致', async () => {
-    const { assembly, recall: handler } = await setup('platform');
-    const text = await passive(assembly);
-    expect(text).toContain('本群记忆');
-    expect(text).toContain('私聊记忆');
-    expect(text).not.toContain('外平台记忆');
-    const out = await recall(handler);
-    expect(out.scope).toBe('platform');
-    expect(out.texts).toContain('私聊记忆');
   });
 });

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -24,6 +26,7 @@ describe('preview_image 跟随 media 在场', () => {
     app = new App({ logLevel: 'error' });
     provideEvents(app);
     const host = app.bind({ provide, events });
+    host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(tools, {
       register: (t: { definition: { function: { name: string } } }) => {
         const name = t.definition.function.name;
@@ -60,6 +63,7 @@ async function bootPreview() {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
   const host = app.bind({ provide });
+  host.provide.use(sessionManager, sessionTableManager([]));
   const handlers = new Map<string, RegisteredTool['handler']>();
   host.provide.use(tools, {
     register: (t: Omit<RegisteredTool, 'pluginName'>) => {

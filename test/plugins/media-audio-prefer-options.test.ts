@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { asr } from '../../packages/api-asr/src/index.js';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, type Logger, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
@@ -12,6 +13,7 @@ import type { SchemaField } from '../../packages/schema-config/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-media 的「音频识别 → 识别后端」下拉：可选项是统一池里的音频处理器（asr 服务的各提供者，与有音频能力的模型），
@@ -62,6 +64,7 @@ describe('音频识别后端的可选项', () => {
     await registerHubs(app);
     const host = app.bind({ provide });
     host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, STORAGE as never);
     await app.plugin(mediaPlugin, {});
     expect(app.plugins.getPlugin(mediaPlugin.name)?.state).toBe('active');

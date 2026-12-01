@@ -9,6 +9,7 @@ import { assemblePromptContributions } from '../../packages/plugin-agent/src/pro
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
@@ -33,6 +34,7 @@ async function boot() {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, contributions, logger, platform });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

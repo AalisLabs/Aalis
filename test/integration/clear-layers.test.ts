@@ -5,6 +5,7 @@ import { gateway } from '../../packages/api-gateway/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionFields } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type VectorStoreService, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, LogHub, provide, services } from '../../packages/core/src/index.js';
@@ -75,6 +76,8 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   host.provide.use(embedding, { modelId: 'test:A', embed: async () => [0.1, 0.2] });
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat: async () => ({ content: '{}' }) } as never);
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  // memory-vector 与 user-relation 的必需依赖：会话设置的替身，各会话没有自己的值
+  host.provide.use(sessionFields, { register: () => () => {}, chain: () => ({ parts: [] }) } as never);
   // storage / process 只为让 onebot 过激活闸：附件缓存的清理因此报失败，不在本测范围
   host.provide.use(storage, {} as never);
   host.provide.use(processService, {} as never);

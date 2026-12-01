@@ -20,7 +20,7 @@ import { turnInput } from '../fixtures/turn-input.js';
 // ════════════════════════════════════════════════════════════
 // 关系图范围（user-relation 的 recallScope，可按会话设）：为「仅本会话」时，关系图注入跳过全局热点与跨会话事件（别的会话里
 // 抽出的事件、所属跨会话话题），只留本会话的事件；人际关系与关注的事物照常注入（它们是按人的摘要，与 user-profile 的参与者
-// 事实同类）。填错时按「仅本会话」；为「全部」或会话设置不在时维持现状。关系图工具的会话作用域参数同样不超过
+// 事实同类）。填错时按「仅本会话」；为「全部」时维持现状。关系图工具的会话作用域参数同样不超过
 // 它：为「仅本会话」时只能是调用所在的会话，模型传别的会话或不传都按它；没有这个参数的工具（解析节点、最短路径、联系分数、
 // 共同邻居、列边）同样不带别的会话的事件。公开的 /relation show 与 /relation orphans 与读工具同一判据：不提档，只列本会话的事件。
 // ════════════════════════════════════════════════════════════
@@ -35,13 +35,19 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 装上关系图插件（只开注入），备好图，跑一次当前群里 u1 的注入，返回注入块正文 */
-async function inject(pluginConfig: Record<string, unknown> = {}, sessions?: Record<string, Record<string, unknown>>) {
+/**
+ * 装上关系图插件（只开注入），备好图，跑一次当前群里 u1 的注入，返回注入块正文；sessions 是会话设置的替身按会话 id 交的
+ * 本会话层的值
+ */
+async function inject(
+  pluginConfig: Record<string, unknown> = {},
+  sessions: Record<string, Record<string, unknown>> = {},
+) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemory);
-  if (sessions) await app.plugin(sessionValuesPlugin(sessions));
+  await app.plugin(sessionValuesPlugin(sessions));
   await app.plugin(userRelationPlugin, {
     extractionEnabled: false,
     toolsEnabled: false,
@@ -119,7 +125,7 @@ describe('plugin-user-relation：关系图范围', () => {
     expectSessionOnly(await inject({}, { [CUR]: { recallScope: 'session' } }));
   });
 
-  it('插件配置设成仅本会话、会话设置不在：同样收窄', async () => {
+  it('插件配置设成仅本会话、这个会话没设：同样收窄', async () => {
     expectSessionOnly(await inject({ recallScope: 'session' }));
   });
 
@@ -128,7 +134,7 @@ describe('plugin-user-relation：关系图范围', () => {
     expectSessionOnly(await inject({ recallScope: 'everything' }));
   });
 
-  it('默认全部、别的会话设成仅本会话、会话设置不在时：维持现状', async () => {
+  it('默认全部、别的会话设成仅本会话：维持现状', async () => {
     expectUnnarrowed(await inject());
     expectUnnarrowed(await inject({}, { [PRIV]: { recallScope: 'session' } }));
     expectUnnarrowed(await inject({ recallScope: 'session' }, { [CUR]: { recallScope: 'all' } }));

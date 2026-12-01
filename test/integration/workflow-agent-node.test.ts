@@ -14,6 +14,8 @@ import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { runDag } from '../../packages/plugin-workflow/src/engine.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
@@ -53,7 +55,15 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
-  for (const plugin of [stepModelPlugin(model), toolsPlugin, memoryInMemoryPlugin, gatewayPlugin, agentPlugin]) {
+  for (const plugin of [
+    stepModelPlugin(model),
+    toolsPlugin,
+    memoryInMemoryPlugin,
+    sessionManagerPlugin,
+    sessionSettingsPlugin,
+    gatewayPlugin,
+    agentPlugin,
+  ]) {
     await app.plugin(plugin, {});
   }
   await app.plugin(messageArchivePlugin, { debugLogs: false });
@@ -70,6 +80,7 @@ async function boot() {
       events: host.events.use,
       hooks: host.hooks.use,
       gateway: host.gateway,
+      agent: host.agent,
       logger: app.logger,
       def,
       runId,

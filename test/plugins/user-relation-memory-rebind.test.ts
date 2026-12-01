@@ -4,6 +4,7 @@ import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import userRelationPlugin, { type RelationService } from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -64,6 +65,8 @@ describe('plugin-user-relation: memory 换胜者后读写跟随当前胜者', ()
     const high = new StubMemory();
     await app.plugin(memoryProvider('mem-low', 0, low));
     await app.plugin(memoryProvider('mem-high', 10, high));
+    // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(userRelationPlugin, { enabled: true, extractionEnabled: false });
     expect(app.plugins.getPlugin(userRelationPlugin.name)?.state).toBe('active');
 

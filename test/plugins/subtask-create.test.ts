@@ -13,7 +13,7 @@ import { startSubtaskHub } from '../fixtures/subtask.js';
 // 子会话的对话模型 = 工具参数 model（条目 id）› 父会话此刻生效的子任务模型（本插件的按会话字段）› 父会话此刻的对话模型（随
 // childMetadata 写下），前两项有值时建好之后、派发首条消息之前写进子会话本会话层，压过写下的那个：工具参数按这次调用的授权身份
 // 经会话设置的 setAs 写（与 set_subtask_setting 同一条路，判 agent「模型」这一项与层的门槛，owner 在操作门槛里调高的照算），
-// 子任务模型调 agent 的 assignModel。会话设置不在、要指定模型而 agent 不在时不建；门槛没过、写不进时删掉刚建的子会话。
+// 子任务模型调 agent 的 assignModel。会话设置不在、网关不在、要指定模型而 agent 不在时不建；门槛没过、写不进时删掉刚建的子会话。
 // 任务名写在 title 上，metadata 不写 platform、title。
 // ════════════════════════════════════════════════════════════
 
@@ -62,6 +62,26 @@ describe('create_subtask：子会话带着写下的设置出生', () => {
     const reply = await hub.call('create_subtask', { task: '<任务>' }, CTX);
     expect(reply.error).toContain('会话设置');
     expect(hub.sm.getSession(ROOM)?.children).toEqual([]);
+    expect(hub.dispatched).toEqual([]);
+  });
+
+  it('网关不在：回错误、不建子会话（派发的消息没人收，建了子任务就一直报进行中）', async () => {
+    const hub = await setup({ withoutGateway: true });
+    const reply = await hub.call('create_subtask', { task: '<任务>' }, CTX);
+    expect(reply.error).toContain('网关');
+    expect(hub.sm.getSession(ROOM)?.children).toEqual([]);
+    expect(hub.dispatched).toEqual([]);
+  });
+
+  it('建子会话期间网关下线：回错误、删掉刚建的子会话、不派发', async () => {
+    const hub = await setup();
+    hub.host.events.use.on('session:created', async () => {
+      await hub.app.plugins.disable('zz-gateway');
+    });
+    const reply = await hub.call('create_subtask', { task: '<任务>' }, CTX);
+    expect(reply.error).toContain('网关');
+    expect(hub.sm.getSession(ROOM)?.children).toEqual([]);
+    expect(hub.sm.listSessions({ parentId: ROOM })).toEqual([]);
     expect(hub.dispatched).toEqual([]);
   });
 });

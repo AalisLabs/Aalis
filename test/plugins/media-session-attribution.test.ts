@@ -4,6 +4,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type LLMModel, type LLMUsageEvent, llm, metered } from '../../packages/api-llm/src/index.js';
 import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { type ExecResult, type ProcessService, processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
@@ -11,6 +12,7 @@ import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 识别与转写的记账归属：动图走 describeImage 时的帧识别、视频音轨的转写，发出的 llm:usage 都带上这条消息（这次调用）
@@ -101,6 +103,7 @@ async function boot(
     uses: { provide, events },
     apply({ provide, events }) {
       provide.use(processService, proc.service);
+      provide.use(sessionManager, sessionTableManager([]));
       provide.use(storage, memory.service);
       provide.use(llm, metered(model, events.use), { entryId: 'fake-host/seer' });
     },

@@ -8,6 +8,7 @@ import { App, definePlugin } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import {
   type IncomingMessage,
   type Message,
@@ -74,6 +75,7 @@ async function boot(opts: { probes?: boolean } = {}) {
   const recorder: ChatModelRequest[] = [];
   await app.plugin(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
   await app.plugin(memoryInMemory);
+  await app.plugin(sessionManagerPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   if (opts.probes) {
     await app.plugin(promptProbe('p-tctx', 'tc', 'turn-context', 'TURN-CONTEXT-BLOCK'));

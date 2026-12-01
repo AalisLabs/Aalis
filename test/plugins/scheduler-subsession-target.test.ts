@@ -6,9 +6,12 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import schedulerPlugin, { scheduler } from '../../packages/plugin-scheduler/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { provideAgent } from '../fixtures/agent.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
@@ -35,9 +38,13 @@ async function boot() {
   host.provide.use(storage, memoryStorage().service as never);
   host.provide.use(processService, {} as never);
   host.provide.use(memory, fakeMemory() as never);
+  // agent 的替身：定时任务必需它，用例不执行任务
+  provideAgent(host.provide.use);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});
   await app.plugin(sessionManagerPlugin);
+  await app.plugin(sessionSettingsPlugin);
+  await app.plugin(gatewayPlugin);
   await app.plugins.register(schedulerPlugin, { jobs: [] });
   const toolSvc = host.services.use.get(tools);
   if (!toolSvc) throw new Error('tools 服务未注册');

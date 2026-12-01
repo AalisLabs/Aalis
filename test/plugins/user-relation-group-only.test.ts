@@ -9,6 +9,7 @@ import userRelationPlugin, { type RelationService } from '../../packages/plugin-
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
@@ -38,6 +39,8 @@ async function boot(sessions: readonly Record<string, unknown>[] | undefined) {
   await registerHubs(app);
   await app.plugin(memoryInMemory);
   if (sessions) app.bind({ provide }).provide.use(sessionManager, sessionTableManager(sessions));
+  // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(userRelationPlugin, {
     extractionEnabled: false,
     toolsEnabled: false,

@@ -25,9 +25,10 @@ export default definePlugin({
     asr: optional(asr),
     tools: optional(tools),
     memory: optional(memory),
-    sessionManager: optional(sessionManager),
+    sessionManager,                     // 看图工具的媒体判据按它认别的会话：不在时认不出，本插件停下
     authority: optional(authority),
     doctor: optional(doctor),
+    contributions: optional(contributions),
   },
   apply(caps) { /* 见源码 */ },
 });

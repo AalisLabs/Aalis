@@ -13,6 +13,7 @@ const SOURCE = {
   childrenDeleted: '已删除 {count, number} 个子会话',
   scopeSession: '取别的会话的范围限于本会话',
   scopePlatform: '取别的会话的范围限于同平台',
+  scopeUnknown: '会话设置不在，读不出取别的会话的范围，不跨会话取用',
   deleteFailed: '删除会话时 {count, number} 处出错',
 } as const;
 export type Source = typeof SOURCE;

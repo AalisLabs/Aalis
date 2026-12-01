@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
@@ -7,6 +8,7 @@ import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -58,6 +60,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   await registerHubs(app);
   const host = app.bind({ provide });
   host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, {} as never);
   await app.plugin(plugin, config);
   await pluginsSettled(app);

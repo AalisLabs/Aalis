@@ -18,6 +18,7 @@ import { type Placement, SessionQueues } from '../../packages/plugin-agent/src/s
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
+import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -37,6 +38,8 @@ import { command, hanging, withCommands } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -108,7 +111,7 @@ interface Turn {
 async function boot(
   opts: {
     decide?: (request: ChatModelRequest, n: number) => ChatResponse;
-    /** 会话管理的替身：会话记录按 id 现造，代号由 deleteSession 换 */
+    /** 会话管理的替身：会话记录按 id 现造，代号由 deleteSession 换；不给时换成空会话表的替身 */
     sessions?: boolean;
     /** 装在 agent 之后的插件 */
     after?: (app: App) => Promise<void>;
@@ -118,6 +121,8 @@ async function boot(
     levels?: ReadonlyArray<readonly [UserIdentity, number]>;
     /** agent 的「新消息进来的方式」：不给即默认（处理时追加） */
     whileBusy?: 'queue' | 'interrupt';
+    /** 各会话本会话层的设置：会话 id → 这一层的值 */
+    values?: Record<string, Record<string, unknown>>;
   } = {},
 ) {
   const app = opts.levels ? hostedApp().app : new App({ logLevel: 'error' });
@@ -132,8 +137,11 @@ async function boot(
       recordInbound: async () => {},
       generationOf: (id: string) => generations.get(id) ?? 0,
     } as unknown as SessionManagerService);
+  } else {
+    host.provide.use(sessionManager, sessionTableManager([]));
   }
   await app.plugin(stepModelPlugin(model));
+  await app.plugin(sessionValuesPlugin(opts.values ?? {}));
   await app.plugin(toolsPlugin, { enabledToolGroups: opts.toolGroups ?? [] });
   if (opts.levels) {
     host.provide.use(storage, memoryStorage(new Map()));
@@ -1116,7 +1124,10 @@ describe('能停下一轮的', () => {
     const child = 'zz-steer-child';
     const s = await boot({
       decide: (_r, n) => (n === 1 ? callTool('wait_subtasks', { subtask_ids: [child] }) : { content: `回${n}` }),
-      after: app => app.plugin(subtaskPlugin, {}).then(() => undefined),
+      after: async app => {
+        await app.plugin(gatewayPlugin, {});
+        await app.plugin(subtaskPlugin, {});
+      },
       toolGroups: ['subtask'],
     });
     // 会话管理的替身：子任务是这个会话的直接子会话、一直在跑
@@ -1289,8 +1300,8 @@ describe('能停下一轮的', () => {
   });
 
   it('逐条处理期间停下的一轮归档完就收尾：这时解析不到模型的同样以 aborted 收尾，不往会话里发「[系统]」那一句，流结束标记照发', async () => {
-    const s = await boot();
-    await s.app.plugins.unload(s.model.providerId);
+    // 这个会话的模型指向不在的模型：读了设置就解析不出
+    const s = await boot({ values: { [WEBUI.sessionId]: { llm: { provider: '<不在>', model: '<不在>' } } } });
     const done: string[] = [];
     s.host.events.use.on('outbound:stream', chunk => void (chunk.done && done.push(chunk.turnId)));
     const slow = slowInput(s, '<图>');

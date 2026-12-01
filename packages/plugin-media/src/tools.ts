@@ -63,8 +63,8 @@ function recentHistory(service: MemoryService, sessionId: string): Promise<Messa
 }
 
 /**
- * 工具登记用到的能力：登记门面 tools；update_image_description 回写历史的 memory 与发改写通知的 events；判媒体归属的会话管理、
- * 权限和记忆（缺席时判据按它的约定取值）。存储取自媒体运行时
+ * 工具登记用到的能力：登记门面 tools；update_image_description 回写历史的 memory 与发改写通知的 events；判媒体归属的
+ * 会话管理（本插件必需它）、权限和记忆（这两样缺席时判据按它的约定取值）。存储取自媒体运行时
  */
 interface ToolsCaps {
   tools: ServiceSelection<BoundTools>;

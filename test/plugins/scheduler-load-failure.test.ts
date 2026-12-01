@@ -10,6 +10,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -54,6 +55,7 @@ describe('scheduler 动态任务：加载失败后拒绝整表回写', () => {
       })),
     });
   const registerScheduler = async () => {
+    await provideSchedulerDeps(app);
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(schedulerPlugin, { jobs: [] });

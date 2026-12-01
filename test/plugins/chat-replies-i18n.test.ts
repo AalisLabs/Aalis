@@ -11,7 +11,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionInfo, sessionLabel, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
@@ -64,8 +64,14 @@ afterEach(async () => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-/** withI18n 为假时没有 i18n 服务；llm 给了就装上这个模型插件，不给时一个模型都没有 */
-async function setup({ withI18n = true, llm }: { withI18n?: boolean; llm?: PluginDefinition } = {}) {
+/** withI18n 为假时没有 i18n 服务；llm 是模型插件（agent 必需模型），不给时装一个能对话的模拟模型 */
+async function setup({
+  withI18n = true,
+  llm = createMockLLMPlugin(),
+}: {
+  withI18n?: boolean;
+  llm?: PluginDefinition;
+} = {}) {
   const app = new App({ logLevel: 'error', logger: silent });
   apps.push(app);
   const home = mkdtempSync(join(tmpdir(), 'aalis-chat-replies-i18n-'));
@@ -91,7 +97,7 @@ async function setup({ withI18n = true, llm }: { withI18n?: boolean; llm?: Plugi
     },
   ]);
   const plugins: Array<{ definition: PluginDefinition; config?: Record<string, unknown> }> = [
-    ...(llm ? [{ definition: llm }] : []),
+    { definition: llm },
     { definition: messageArchivePlugin, config: { debugLogs: false } },
     { definition: sessionManagerPlugin },
     { definition: sessionSettingsPlugin },
@@ -208,14 +214,13 @@ describe('/session 按会话的语言', () => {
 });
 
 describe('agent 发到会话里的「[系统]」「[错误]」按会话的语言', () => {
-  it('解析不出模型：en 会话里整句是英文；zh-CN 是原文', async () => {
-    const s = await setup();
+  it('解析不出模型（模型不带对话能力）：en 会话里整句是英文；zh-CN 是原文', async () => {
+    const s = await setup({ llm: createMockLLMPlugin({ chat: false }) });
     expect(await s.ask((await s.session(['en'])).id, '在吗')).toEqual([
-      '[System] No model with the chat capability was found — make sure at least one model provider plugin ' +
-        '(such as @aalis/plugin-llm-deepseek) is installed and enabled.',
+      '[System] No model with the chat capability was found — none of the enabled model providers offers a chat model.',
     ]);
     expect(await s.ask((await s.session(['zh-CN'])).id, '在吗')).toEqual([
-      '[系统] 未找到任何具备 chat 能力的模型 —— 请确认已安装并启用至少一个模型提供者插件（如 @aalis/plugin-llm-deepseek）。',
+      '[系统] 未找到任何具备 chat 能力的模型 —— 启用着的模型提供者都没有能对话的模型。',
     ]);
   });
 
@@ -248,10 +253,16 @@ describe('/model 与 /persona 的分页回复按会话的语言', () => {
   it.each(
     Object.entries(REPLIES),
   )('%s 会话：21 个模型分两页，带关键词与没有匹配；没有人设服务', async (language, expected) => {
-    const s = await setup();
-    for (let i = 1; i <= 21; i++) {
-      s.host.provide.use(llm, new MockLLMService(), { entryId: `zz/m${String(i).padStart(2, '0')}` });
-    }
+    const models = definePlugin({
+      name: 'zz-models',
+      uses: { provide },
+      apply: caps => {
+        for (let i = 1; i <= 21; i++) {
+          caps.provide.use(llm, new MockLLMService(), { entryId: `zz/m${String(i).padStart(2, '0')}` });
+        }
+      },
+    });
+    const s = await setup({ llm: models });
     const room = (await s.session([language])).id;
     const replies = [];
     for (const command of ['/model', '/model -p 2', '/model zz', '/model zz-none', '/persona']) {

@@ -9,6 +9,7 @@ import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -36,7 +37,8 @@ async function setup() {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(memory, fakeMemory(Object.fromEntries([GROUP, PRIVATE].map(id => [id, storedRoom(id)]))) as never);
-  await Promise.all([app.plugin(sessionManagerPlugin), app.plugin(sessionTools)]);
+  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  await Promise.all([app.plugin(sessionManagerPlugin), app.plugin(sessionValuesPlugin({})), app.plugin(sessionTools)]);
   const sm = host.sessionManager.use;
   return {
     /** 在 parent 下建一个子会话，返回从它里面读 target 的历史的结果 */

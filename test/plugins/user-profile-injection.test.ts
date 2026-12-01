@@ -5,6 +5,7 @@ import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import userProfilePlugin from '../../packages/plugin-user-profile/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -30,6 +31,8 @@ async function boot() {
   await app.plugin(stepModelPlugin(new StepModel(() => ({ content: '好' }))));
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
+  // agent 的必需依赖
+  await app.plugin(sessionManagerPlugin);
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   await app.plugin(userProfilePlugin, { extractEveryNMessages: 0 });
   for (const { name } of [agentPlugin, userProfilePlugin]) {

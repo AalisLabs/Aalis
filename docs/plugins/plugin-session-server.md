@@ -52,6 +52,7 @@ definePlugin({
     plugins: pluginsService,
     platform: optional(platform),
     sessionSettings: optional(sessionSettings),
+    gateway: optional(gateway),
     agent: optional(agent),
     checkpoint: optional(checkpoint),
     compression: optional(compression),
@@ -73,6 +74,7 @@ definePlugin({
 - `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清掉消息历史之后通知订阅的客户端重新取快照。
 - `plugins`：房间分组的组名取适配器实例的显示名。
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
+- `gateway`：`turn/send`、`turn/continue` 发的入站消息只有它收；缺席时这两个方法回 `unsupported`、不发消息，界面按发送失败显示。
 - `agent`、`checkpoint`、`compression`、`todoList`：停止回合（含全部停止里子会话的回合）、回滚（与回滚之前查检查点）、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带计划与压缩线。
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。

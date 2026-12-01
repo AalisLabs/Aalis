@@ -1,0 +1,16 @@
+import { events } from '../../packages/api-events/src/index.js';
+import { type GatewayService, gateway } from '../../packages/api-gateway/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
+
+/**
+ * 在根上登记网关的替身：终端与 QQ 适配器把网关声明成必需，会话服务、工具注册表的结束通知在网关不在时不发。交出的入站照样经
+ * inbound:message 发出，用例在事件上看，替身不收；出站的派发直接发 outbound:message（网关的默认动作，不跑 outbound:dispatch
+ * 钩子链），与 agent 在网关不在时的做法一样
+ */
+export function provideGateway(app: App): void {
+  const host = app.bind({ provide, events });
+  const stub: Pick<GatewayService, 'dispatchOutbound'> = {
+    dispatchOutbound: message => host.events.use.emit('outbound:message', message),
+  };
+  host.provide.use(gateway, stub as never);
+}

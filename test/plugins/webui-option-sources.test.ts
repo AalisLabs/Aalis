@@ -6,6 +6,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -57,6 +58,8 @@ async function get(path: string): Promise<unknown> {
   const { app } = hostedApp({}, { logger: silent });
   apps.push(app);
   await registerHubs(app);
+  // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   await app.plugin(owner);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });

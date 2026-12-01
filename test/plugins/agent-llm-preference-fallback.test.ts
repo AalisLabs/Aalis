@@ -6,6 +6,7 @@ import { App, type Logger, type PluginDefinition, provide, services } from '../.
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, MockLLMService } from '../fixtures/mock-llm.js';
@@ -46,6 +47,7 @@ async function boot(responses: string[]) {
   await registerHubs(app);
   await use(app, createMockLLMPlugin({ responses: responses.map(content => ({ content })) }));
   await use(app, memoryInMemoryPlugin);
+  await use(app, sessionManagerPlugin);
   await use(app, messageArchivePlugin, { debugLogs: false });
   await use(app, agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 1024 });
   const host = app.bind({ events, agent, services, provide });

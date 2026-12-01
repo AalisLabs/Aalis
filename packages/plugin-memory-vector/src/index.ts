@@ -291,8 +291,8 @@ const uses = {
   sessionManager: optional(sessionManager),
   /** 召回片段的位置写平台声明的类型显示名；缺席时写类型名 */
   platform: optional(platform),
-  /** 按会话读跨会话检索模式；缺席时取插件配置里的值 */
-  sessionFields: optional(sessionFields),
+  /** 按会话读跨会话检索模式。必需：不在时按全局的范围检索，某个会话设的只检索本会话会被绕过 */
+  sessionFields,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   events,

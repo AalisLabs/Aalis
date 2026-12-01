@@ -7,12 +7,14 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { type MediaService, media } from '../../packages/api-media/src/index.js';
 import { type ExecResult, type ProcessService, processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 来消息即识别的预处理是本插件自己发起的，交给下载、ffprobe、ffmpeg 与内置 LLM 处理器的中止信号是本插件这次激活的；
@@ -111,6 +113,7 @@ async function boot(hang: Hang, frames = 2) {
     uses: { provide },
     apply({ provide }) {
       provide.use(processService, proc);
+      provide.use(sessionManager, sessionTableManager([]));
       provide.use(storage, store);
       provide.use(llm, model, { entryId: 'fake-host/seer' });
       if ('asr' in hang) provide.use(asr, ears);

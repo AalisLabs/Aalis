@@ -5,7 +5,7 @@
 
 ## 概述
 
-Agent Skills 技能系统，兼容 Anthropic Agent Skills 标准。每个技能是一个文件夹，含必需的 `SKILL.md`（YAML frontmatter 加 Markdown 正文）与可选的 `scripts/`、`references/`、`assets/` 目录。技能按渐进披露分三阶段进入上下文：Discovery、Activation、Execution。启用哪些技能是可按会话覆盖的字段 `enabledSkills`（[api-session-settings](../api/api-session-settings.md)），三个阶段都按调用所在的会话取。
+Agent Skills 技能系统，兼容 Anthropic Agent Skills 标准。每个技能是一个文件夹，含必需的 `SKILL.md`（YAML frontmatter 加 Markdown 正文）与可选的 `scripts/`、`references/`、`assets/` 目录。技能按渐进披露分三阶段进入上下文：Discovery、Activation、Execution。启用哪些技能是可按会话覆盖的字段 `enabledSkills`（[api-session-settings](../api/api-session-settings.md)），三个阶段都按调用所在的会话取。会话设置是必需依赖：它不在时本插件不运行，不会只取插件配置里的值、让会话里收窄掉的技能照样能用。
 
 ## 插件声明
 
@@ -17,7 +17,7 @@ export default definePlugin({
     tools: optional(tools),
     webui: optional(webuiServer),
     storage,
-    sessionFields: optional(sessionFields),
+    sessionFields,
     document: optional(ownHostConfig),
     contributions,
     hooks,

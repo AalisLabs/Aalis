@@ -102,7 +102,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
   - `plugin-flow-control` → `INBOUND_PHASE.FLOW`
 
-**平台适配器既不直接调服务、也不注册相位**：它只往事件总线发 `inbound:message`、监听 `outbound:message`。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器只与事件总线交互，gateway 接管编排」是有意的解耦：适配器**不需要**把 `gateway` 写进 `uses`，加载顺序也无所谓（事件是后期绑定的）。
+**平台适配器既不直接调服务、也不注册相位**：它只往事件总线发 `inbound:message`、监听 `outbound:message`。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器只与事件总线交互，gateway 接管编排」是有意的解耦：适配器不调 gateway 的接口，加载顺序也无所谓（事件是后期绑定的）。但交出的入站只有 gateway 收，它不在时消息没人收：终端（`@aalis/plugin-cli`）与 QQ 适配器把 `gateway` 写进 `uses` 声明成必需、不调用，网关不在的那段时间跟着停下。
 
 ## 4. 写一个 provider（替换 gateway 实现 —— 少见）
 
@@ -189,19 +189,21 @@ export default definePlugin({
 
 ## 5. 写一个平台适配器（最常见）
 
-平台适配器是「适配器如何插入」的答案。它不实现 `gateway`，也不把 gateway 写进 `uses`，只提供 `platform`，与事件总线交互：
+平台适配器是「适配器如何插入」的答案。它不实现 `gateway`、不调它的接口，只提供 `platform`，与事件总线交互；交出的入站只有 gateway 收，把 `gateway` 写进 `uses` 声明成必需，网关不在时适配器跟着停下，不让入站没人收：
 
 - **入站**：把平台原始消息映射成 `IncomingMessage`，`events.use.emit('inbound:message', msg)`。gateway 会自动接管相位链；适配器**不要**自己做命令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
 - **出站**：`events.use.on('outbound:message', msg)`，按 `msg.sessionId` 前缀（如 `'onebot:'`）认领属于自己平台的消息再发送（`packages/plugin-adapter-onebot/src/index.ts`）。
 
 ```ts
 import { events } from '@aalis/api-events';
+import { gateway } from '@aalis/api-gateway';
 import { platform } from '@aalis/api-platform';
 import { definePlugin, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@acme/plugin-example',
-  uses: { provide, events },
+  // gateway 只声明、不调用：交出的入站只有它收
+  uses: { provide, events, gateway },
   apply({ provide, events }) {
     provide.use(platform, {
       adapterName: 'MyPlat',

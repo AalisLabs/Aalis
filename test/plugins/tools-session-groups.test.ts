@@ -6,11 +6,11 @@ import { resolveText } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
-import { startSettings } from '../fixtures/session-settings.js';
+import { sessionValuesPlugin, startSettings } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具分组是工具注册表的按会话字段 enabledToolGroups，只有 owner 能改。ToolService.sessionGroups(sessionId, platform)
-// 交这个会话的生效值，platform 是入口平台，只对没有出生平台的会话起作用。会话设置不在时取插件配置里的值。
+// 交这个会话的生效值，platform 是入口平台，只对没有出生平台的会话起作用。
 // 哪一层都没设（生效值是 undefined）时按会话从哪里建的算：根会话（子会话取根会话的）带创建来源，即在本机的 WebUI 或终端
 // 建的，开全部分组；其余一律不开，包括聊天平台的群与私聊（对端是 owner 的私聊也不开）和内部会话。不判 owner：为了 owner
 // 开了，owner 默认用什么工具就看不出来。会话管理缺席时不开。显式写的 []（任何一层）是不开。这时的值作为字段的 actual 交给
@@ -61,16 +61,6 @@ describe('sessionGroups', () => {
     expect(registry.sessionGroups(owner.id, 'cli')).toEqual(['system']);
     await admin.update({ sessionId: owner.id }, { plugin: TOOLS, key: 'enabledToolGroups', value: ['web'] });
     expect(registry.sessionGroups(owner.id, 'cli')).toEqual(['web']);
-  });
-
-  it('会话设置不在时取插件配置里的值', async () => {
-    const { app } = await startSettings({
-      settings: false,
-      doc: { plugins: { [TOOLS]: { enabledToolGroups: ['web'] } } },
-      fields: [toolsPlugin],
-    });
-    apps.push(app);
-    expect(app.bind({ tools }).tools.use.sessionGroups('<任意会话>', 'cli')).toEqual(['web']);
   });
 });
 
@@ -153,10 +143,12 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     expect(registry.sessionGroups(webui.id, 'webui')).toEqual([]);
   });
 
-  it('会话管理缺席时一律不开', async () => {
+  it('会话管理缺席时一律不开（会话设置由不需要会话管理的一方提供）', async () => {
     const { app, store } = hostedApp({});
     apps.push(app);
     await registerHubs(app);
+    // 工具注册表必需会话设置；第一方的会话设置又必需会话管理，这里换成不需要它的替身
+    await app.plugin(sessionValuesPlugin({}));
     await registerFromDoc(app, store, toolsPlugin);
     expect(app.bind({ tools }).tools.use.sessionGroups('<任意会话>', 'webui')).toEqual([]);
   });

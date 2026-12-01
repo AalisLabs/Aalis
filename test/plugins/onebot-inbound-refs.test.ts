@@ -7,6 +7,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { hitsMuteKeyword, isAddressed } from '../../packages/api-trigger/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -23,7 +24,9 @@ import {
   parseAttachmentRefs,
 } from '../../packages/schema-message/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 入站按消息段渲染：落盘了的图片、语音、视频与文件，引用写在各自消息段的位置，落盘不了的写占位；引用消息里的图片按
@@ -135,6 +138,7 @@ async function boot(
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events, hooks });
   const files = new Map<string, Buffer>();
   const storageReads: string[] = [];
@@ -153,6 +157,7 @@ async function boot(
       return Buffer.from('LOCAL-PLACEHOLDER');
     },
   } as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
   if (opts.fileReader) await app.plugins.register(fileReaderPlugin, {});
   host.provide.use(media, {
     lookupDescription: (url: string) => DESCRIPTIONS.get(url) ?? null,

@@ -9,6 +9,8 @@ import { App, type Logger, type PluginDefinition } from '../../packages/core/src
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message, OutgoingMessage, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
@@ -46,12 +48,19 @@ async function use(app: App, module: PluginDefinition, config?: Record<string, u
   if (state !== 'active') throw new Error(`插件 ${module.name} 未激活（state=${state}）`);
 }
 
-/** 本组用例共用的一栈：钩子与贡献点提供者 + mock LLM + 工具注册表 + 记忆 + 归档 + agent */
+/**
+ * 本组用例共用的一栈：钩子与贡献点提供者 + mock LLM + 记忆 + 会话管理 + 归档 + agent；withTools 为真时另装工具注册表与它
+ * 必需的会话设置
+ */
 async function bootAgentStack(app: App, llmPlugin: PluginDefinition, withTools: boolean): Promise<void> {
   await registerHubs(app);
   await use(app, llmPlugin);
-  if (withTools) await use(app, toolsPlugin, {});
   await use(app, memoryInMemoryPlugin);
+  await use(app, sessionManagerPlugin);
+  if (withTools) {
+    await use(app, sessionSettingsPlugin);
+    await use(app, toolsPlugin, {});
+  }
   await use(app, messageArchivePlugin, { debugLogs: false });
   await use(app, agentPlugin, AGENT_CONFIG);
 }
@@ -485,7 +494,10 @@ describe('agent 错误路径：回合结束带出错原因', () => {
   it('解析不出模型：结局 error，原因是发到会话的 [系统] 那句，交出的是文字对象，它带这一轮的 turnId', async () => {
     const app = new App({ logLevel: 'error' });
     await registerHubs(app);
+    // 模型服务在，模型却不带对话能力
+    await use(app, createMockLLMPlugin({ chat: false }));
     await use(app, memoryInMemoryPlugin);
+    await use(app, sessionManagerPlugin);
     await use(app, messageArchivePlugin, { debugLogs: false });
     await use(app, agentPlugin, AGENT_CONFIG);
     const { ends, sent, turns, send } = observe(app);

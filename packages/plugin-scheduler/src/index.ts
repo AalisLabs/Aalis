@@ -1,5 +1,7 @@
+import { agent } from '@aalis/api-agent';
 import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
+import { gateway } from '@aalis/api-gateway';
 import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
@@ -288,6 +290,16 @@ const uses = {
   sessionManager: optional(sessionManager),
   /** 读插件状态：没有正在初始化的插件之后才开始到点执行 */
   plugins: pluginsService,
+  /**
+   * 到点的消息经 inbound:message 交给网关，由它经整条处理链（流控、指令等）交给 agent。必需：往 agent 交消息的只有网关，它不在
+   * 时到点的消息没人收、直接丢掉，任务却照样记成执行过（一次性任务也记成执行过）；本插件随网关停下、网关回来再起
+   */
+  gateway,
+  /**
+   * 到点的消息只为交给她，经网关交给 agent，本插件不调它。必需：她不在时网关只回一句「Agent 服务不可用」，任务却照样记成执行过
+   * （一次性任务也记成执行过、动态的随之删掉）；本插件随 agent 停下、她回来再起
+   */
+  agent,
   events,
   lifecycle,
   logger,
@@ -1344,7 +1356,7 @@ async function run(caps: Caps): Promise<void> {
     await saveChain;
   });
 
-  // 没有正在初始化的插件之后才开始到点执行：任务的消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比本插件晚
+  // 没有正在初始化的插件之后才开始到点执行：任务的消息要交给网关后面的整条处理链（流控、指令等），它们可能比本插件晚
   // 初始化完，先执行的话这段时间到点的消息会不经它们直接交给 agent。之前到点的固定间隔与 cron 不执行；过期的一次性任务这时才
   // 执行、才记为执行过，之前停机或重载本插件的之后照常执行。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定
   // 之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的

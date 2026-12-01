@@ -18,6 +18,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import { extractMentions, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -158,6 +159,8 @@ async function setup(opts: SetupOptions = {}) {
     },
     registerGroup: () => () => {},
   } as never);
+  // 会话设置是 memory-vector 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+  await app.plugin(sessionValuesPlugin({}));
 
   await app.plugin(memoryVector, {
     // timeWeight=0：排名只看语义分，杜绝「当前时间」渗进断言

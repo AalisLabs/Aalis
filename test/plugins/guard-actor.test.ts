@@ -12,6 +12,7 @@ import { selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 守卫上下文的授权身份（tools、commands → guard → authority）：
@@ -24,6 +25,8 @@ describe('守卫上下文的授权身份', () => {
   it('plugin-tools 把授权身份交给守卫，platform 保持会话值', async () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugins.register(sessionValuesPlugin({}), {});
     await app.plugins.register(toolsPlugin, {});
     const { tools } = app.bind({ tools: toolsService });
     let seen: ExecutionGuardContext | undefined;
@@ -73,6 +76,7 @@ describe('守卫上下文的授权身份', () => {
       const { app } = hostedApp();
       provideEvents(app);
       app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
+      await app.plugins.register(sessionValuesPlugin({}), {});
       await app.plugins.register(toolsPlugin, {});
       await app.plugins.register(authority, {});
       let ran = false;

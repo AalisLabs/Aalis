@@ -8,6 +8,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // skill_update 的 frontmatter 合并次序：新值必须压过旧值。
@@ -42,6 +43,8 @@ describe('skills updateSkill frontmatter 合并（真 fs）', () => {
     provideHostPaths(app, base);
     await app.plugins.register(storageLocal, {});
     await app.plugins.register(toolsPlugin, {});
+    // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugins.register(sessionValuesPlugin({}), {});
     // 技能目录是存储的内容目录 self:/skills/，即数据目录的 self/skills
     await app.plugins.register(skillsPlugin, {});
     svc = app.bind({ services }).services.use.get(skills)!;

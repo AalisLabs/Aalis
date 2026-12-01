@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { AgentService } from '../../packages/api-agent/src/index.js';
 import type { Events } from '../../packages/api-events/src/index.js';
 import type { GatewayService } from '../../packages/api-gateway/src/index.js';
 import type { Hooks } from '../../packages/api-hooks/src/index.js';
@@ -38,12 +39,13 @@ const boundTools = (toolFn?: (name: string, args: unknown) => Promise<string> | 
       : undefined,
   });
 
-/** 只有 tool 节点会真正运行的能力桩：events / hooks 收到什么都不做，没有网关 */
+/** 只有 tool 节点会真正运行的能力桩：events / hooks 收到什么都不做，没有网关与 agent */
 const toolCaps = (toolFn?: (name: string, args: unknown) => Promise<string> | string): EngineCaps => ({
   tools: fixedRef(boundTools(toolFn)),
   events: noopEvents(),
   hooks: noopHooks(),
   gateway: fixedRef<GatewayService>(undefined),
+  agent: fixedRef<AgentService>(undefined),
   logger: noopLogger(),
 });
 
@@ -93,6 +95,7 @@ const agentCaps = (
     events: noopEvents(),
     hooks,
     gateway: fixedRef(gateway),
+    agent: fixedRef({} as AgentService),
     logger: noopLogger(),
   };
 };
@@ -271,6 +274,58 @@ describe('workflow runDag', () => {
     });
     expect(res.status).toBe('success');
     expect(peak).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('workflow send-message 节点', () => {
+  const def: WorkflowDef = {
+    id: 'w',
+    trigger: { type: 'manual' },
+    nodes: [{ id: 'a', type: 'send-message', sessionId: 's', content: '<正文>' }],
+  };
+  /** 网关在或不在，agent 在或不在（缺省在）；发出的入站消息记在 emit 上 */
+  const run = (gateway: GatewayService | undefined, { agent = true } = {}) => {
+    const caps = {
+      ...toolCaps(),
+      gateway: fixedRef(gateway),
+      agent: fixedRef(agent ? ({} as AgentService) : undefined),
+    };
+    const result = runDag({
+      ...caps,
+      def,
+      runId: 'r',
+      vars: {},
+      toolCallContext: ANONYMOUS_RUN,
+      signal: new AbortController().signal,
+    });
+    return { result, emit: caps.events.emit };
+  };
+
+  it('网关在：向目标会话发一条入站消息', async () => {
+    const { result, emit } = run({} as GatewayService);
+    expect((await result).status).toBe('success');
+    expect(emit).toHaveBeenCalledWith(
+      'inbound:message',
+      expect.objectContaining({ sessionId: 's', content: '<正文>' }),
+    );
+  });
+
+  it('网关不在：节点失败，不发消息（消息只有网关收）', async () => {
+    const { result, emit } = run(undefined);
+    const res = await result;
+    expect(res.status).toBe('failed');
+    expect(res.nodes.find(n => n.id === 'a')?.status).toBe('failed');
+    expect(toSource(res.error)).toContain('gateway');
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('agent 不在：节点失败，不发消息（网关只回一句服务不可用，消息没人处理）', async () => {
+    const { result, emit } = run({} as GatewayService, { agent: false });
+    const res = await result;
+    expect(res.status).toBe('failed');
+    expect(res.nodes.find(n => n.id === 'a')?.status).toBe('failed');
+    expect(toSource(res.error)).toContain('agent');
+    expect(emit).not.toHaveBeenCalled();
   });
 });
 

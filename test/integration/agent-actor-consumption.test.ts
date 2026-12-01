@@ -6,6 +6,8 @@ import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -23,7 +25,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //      ——跨平台委派曾因覆盖把定时任务归属/平台档继承/记忆平台域/确认的分流
 //      全部路由到发起者平台；
 //   3. 无 actor 时授权身份就是物理发言者（匿名不发明身份）。
-// 同一条工具循环另钉分组闸执行面：会话没配工具分组（未装 session-manager）时
+// 同一条工具循环另钉分组闸执行面：会话没配工具分组、工具注册表配置里也没开时
 // callCtx.enabledGroups 为 []，模型按名直调有分组的工具也不执行。
 // ════════════════════════════════════════════════════════════
 
@@ -43,6 +45,8 @@ async function runTurn(
   );
   await app.plugin(toolsPlugin, {});
   await app.plugin(memoryInMemoryPlugin);
+  await app.plugin(sessionManagerPlugin);
+  await app.plugin(sessionSettingsPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, {
     systemPrompt: 'test',
@@ -103,7 +107,7 @@ describe('actor 消费端：agent 把 incoming.actor 折进 ToolCallContext 的�
 });
 
 describe('分组闸：平台档没配分组时执行面仍按「只给无分组工具」拦', () => {
-  it('会话设置不在、工具注册表配置里没开分组时，模型按名叫出有分组的工具也不执行', async () => {
+  it('会话没设分组、工具注册表配置里也没开分组时，模型按名叫出有分组的工具也不执行', async () => {
     const recorder: ChatModelRequest[] = [];
     const callCtx = await runTurn(
       { content: 'hi', sessionId: 'onebot:1:group:2', platform: 'onebot', userId: 'u1', sessionType: 'group' },

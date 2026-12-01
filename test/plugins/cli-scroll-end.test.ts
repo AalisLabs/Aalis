@@ -1,6 +1,7 @@
 import { App } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeTty } from '../helpers/tty.js';
 
@@ -34,6 +35,7 @@ async function framesAroundKey(
   });
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  provideGateway(app);
   try {
     await app.plugin(cliPlugin, { startupView });
     // 激活闸会让缺依赖的插件停在 pending 而不报错：不核一下，下面的帧断言会在

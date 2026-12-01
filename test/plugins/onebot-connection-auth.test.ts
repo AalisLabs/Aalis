@@ -9,6 +9,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -98,6 +99,7 @@ async function world(
   const logger: Logger = { debug() {}, info: record, warn: record, error: record, child: () => logger };
   const app = new App({ logger });
   provideEvents(app);
+  provideGateway(app);
   cleanups.push(() => app.stop());
   const root = app.bind({ provide });
   root.provide.use(storage, {} as never);

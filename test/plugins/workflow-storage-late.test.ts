@@ -11,6 +11,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -79,6 +80,8 @@ describe('workflow：依赖晚于本插件上线或中途下线', () => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
+    // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
   });
 
   afterEach(async () => {

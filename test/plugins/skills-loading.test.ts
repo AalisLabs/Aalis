@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { App } from '../../packages/core/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -36,6 +37,11 @@ describe('skills 技能表载入（真 storage-local）', () => {
   function start(): string[][] {
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
+    // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+    app.bind({ provide }).provide.use(sessionSettings, {
+      register: () => () => {},
+      chain: () => ({ parts: [] }),
+    } as never);
     const seen: string[][] = [];
     app.bind({ skills }).skills.follow(svc => void seen.push(svc.listSkills().map(s => s.name)));
     return seen;

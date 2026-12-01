@@ -8,6 +8,7 @@ import { registerRelationPages } from '../../packages/plugin-user-relation/src/w
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 关系图页与原始数据页：经 webui-server 的真实登记表登记（质量门槛）、取数与调动作（闸门）。
@@ -199,6 +200,8 @@ describe('关系图的疏密配置', () => {
     await registerHubs(app);
     app.bind({ provide }).provide.use(webuiServer, pages.service);
     await app.plugin(memoryInMemory);
+    // 会话设置是 user-relation 的必需依赖：替身不给任何会话层，按会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(relationPlugin, { extractionEnabled: false, ...config });
     expect(pages.logs).toEqual([]);
     const [graph] = pages.view('user-relation').content as Array<Record<string, unknown>>;

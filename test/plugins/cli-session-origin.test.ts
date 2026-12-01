@@ -6,6 +6,7 @@ import { roomClass, type SessionInfo, sessionManager } from '../../packages/api-
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fakeTty } from '../helpers/tty.js';
@@ -57,6 +58,7 @@ async function setup(stored: Record<string, Record<string, unknown>> = {}, sessi
   const app = new App({ logLevel: 'error', logger });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events, sessionManager });
   host.provide.use(memory, fakeMemory(stored) as never);
   await app.plugin(sessionManagerPlugin);

@@ -11,6 +11,7 @@ import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import { OneBotV12 } from '../../packages/plugin-adapter-onebot/src/v12.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -108,6 +109,7 @@ async function boot(protocol: 'v11' | 'v12') {
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

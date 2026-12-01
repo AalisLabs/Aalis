@@ -15,6 +15,8 @@ import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -72,6 +74,8 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugin(sessionManagerPlugin, {});
+    await app.plugin(sessionSettingsPlugin, {});
     for (const name of [checkpointPlugin.name, agentPlugin.name, toolsPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
@@ -149,6 +153,7 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    await app.plugin(sessionManagerPlugin, {});
     const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
     let turnId: string | undefined;
     host.hooks.use.middleware('agent:turn:before', async (data, next) => {

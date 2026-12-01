@@ -31,6 +31,7 @@ export default definePlugin({
     hooks,
     gateway: optional(gateway),
     plugins: pluginsService,
+    agent: optional(agent),
     lifecycle,
     logger,
     config,
@@ -79,7 +80,7 @@ export default definePlugin({
 | 类型 | 关键字段 | 说明 |
 |---|---|---|
 | `tool` | `tool`, `args` | 调用一个已注册工具；`args` 支持插值 |
-| `send-message` | `sessionId`, `content`, `platform?` | 向会话投递 `inbound:message`（fire-and-forget，不等回复）；`platform` 默认 `internal`。正文写成指令的也不执行，当普通消息交给她 |
+| `send-message` | `sessionId`, `content`, `platform?` | 向会话投递 `inbound:message`（fire-and-forget，不等回复）；`platform` 默认 `internal`。正文写成指令的也不执行，当普通消息交给她。消息只有网关收、只为交给 agent，网关或 agent 不在时节点失败、不发 |
 | `wait` | `seconds` | 等待固定秒数，不超过 2147483（约 24.8 天；等待交给定时器，超过 2^31-1 毫秒会溢出成立刻结束）：超过的定义时报错、不保存，`defsDir` 里的不载入 |
 | `agent` | `instruction`, `sessionId?`, `platform?`, `timeoutSeconds?` | 把指令派发给 agent **并等待本轮回复**；回复文本作节点结果；`platform` 默认 `workflow`。`instruction` 写成指令系统的指令也不执行，交给 agent |
 

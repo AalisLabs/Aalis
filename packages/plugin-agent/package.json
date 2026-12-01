@@ -38,7 +38,6 @@
     "@aalis/api-message-archive": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-persona": "workspace:>=0.10.0 <1.0.0",
     "@aalis/api-platform": "workspace:>=0.11.0 <1.0.0",
-    "@aalis/api-plugin-source": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
@@ -66,14 +65,10 @@
         "authority",
         "commands",
         "gateway",
-        "llm",
         "media",
         "memory",
         "persona",
         "platform",
-        "plugin-source",
-        "plugins",
-        "session-manager",
         "storage",
         "tools",
         "host-config",
@@ -88,10 +83,12 @@
         "events",
         "hooks",
         "lifecycle",
+        "llm",
         "logger",
         "message-archive",
         "provide",
-        "services"
+        "services",
+        "session-manager"
       ]
     }
   }

@@ -74,6 +74,8 @@ const SOURCE = {
   dependencyCycle: '节点存在依赖环',
   noTools: "'tools' 服务不可用",
   agentCallerSession: 'agent 节点指向发起这次运行的会话，那一轮在等这次运行，节点无法开始一轮（会话={session}）',
+  sendNoGateway: "'gateway' 服务不可用，send-message 节点的消息送不到（会话={session}）",
+  sendNoAgent: "'agent' 服务不可用，send-message 节点的消息没人处理（会话={session}）",
   agentNoGateway: "'gateway' 服务不可用，agent 节点的指令送不到（会话={session}）",
   agentNotCompleted: 'agent 节点未正常完成（outcome={outcome}，会话={session}）',
   agentTimeout: 'agent 节点超时（{seconds}s 内未收到 agent:turn:after，会话={session}）',

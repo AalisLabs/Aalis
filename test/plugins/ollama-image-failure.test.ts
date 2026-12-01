@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
@@ -9,6 +10,7 @@ import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片拿不到时的两种语义，由调用方经 requireImages 声明。
@@ -179,6 +181,7 @@ describe('识别失败的如实上报', () => {
     } as never);
     // media 的 required 依赖：本用例只走 data URL 内联路径，这两个服务都不会被调到
     host.provide.use(processService, {} as never);
+    host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
     await app.plugin(mediaPlugin, {});
 

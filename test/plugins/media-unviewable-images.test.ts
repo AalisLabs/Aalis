@@ -5,6 +5,7 @@ import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { type MediaProcessor, media } from '../../packages/api-media/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
@@ -23,6 +24,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
 // 看不了图时告诉模型。没有任何能看图的模型（没有识图处理器；主模型若能看图，它自己就是处理器）时，
@@ -301,6 +303,7 @@ async function bootWithDoctor() {
   await registerHubs(app);
   const host = app.bind({ provide, services });
   host.provide.use(processService, {} as never);
+  host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store);
   await app.plugins.register(doctorPlugin, {});
   await app.plugins.register(mediaPlugin, {});

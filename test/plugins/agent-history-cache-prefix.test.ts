@@ -282,6 +282,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
     maxTokens: 1024,
   });
   await app.plugin(memoryInMemory);
+  await app.plugin(sessionManagerPlugin);
   await app.plugin(messageArchive, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'zz cache bot' });
   await app.plugin(memorySummary, {});
@@ -353,7 +354,9 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
     customModels: 'gpt-4o',
     discoverModels: false,
   });
-  for (const plugin of [toolsPlugin, memoryInMemory]) await app.plugin(plugin, {});
+  for (const plugin of [toolsPlugin, memoryInMemory, sessionManagerPlugin, sessionSettingsPlugin]) {
+    await app.plugin(plugin, {});
+  }
   await app.plugin(messageArchive, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'zz cache bot' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');

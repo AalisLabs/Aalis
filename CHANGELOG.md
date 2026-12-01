@@ -140,6 +140,26 @@
 
 - @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
+### 几个插件的依赖改成必需
+
+依赖的服务不在的那段时间（多半是它在重启），这几个插件原先照样跑，给出的却是错的结果。改成必需以后，那段时间插件跟着停下，服务回来再起。只有服务不在时会出安全或隐私问题、数据写错或丢了却报成功、状态一直卡住的才改；只是少一块功能的保持可选。往网关交消息、网关保持可选的几处，网关不在时如实报失败，不再报成功。
+
+- @aalis/plugin-file-reader（破坏性）：session-manager 改成必需。原先它不在时判不出受众，群里、多人房间与对端不是 owner 的私聊里别人上传的文件整份内联。
+- @aalis/plugin-image-sender（破坏性）：session-manager 改成必需。原先它不在时认不出别的会话，目录名与本会话相同的别的会话的媒体直接放行。
+- @aalis/plugin-media（破坏性）：session-manager 改成必需。原先它不在时看图工具 `analyze_image` 同样认不出别的会话，目录名与本会话相同的别的会话的图直接放行。
+- @aalis/plugin-skills（破坏性）：session-settings 改成必需。原先它不在时只取插件配置里的值，会话里收窄掉的技能照样能用。
+- @aalis/plugin-todo-list（破坏性）：memory 改成必需。原先没有 memory 时清单只存在本次激活的内存里，照样回成功，重载之后就没了；这份内存存储去掉。
+- @aalis/plugin-agent（破坏性）：session-manager 改成必需。原先两者都不排关闭的先后，停机时被打断的那一轮记不下结局，记成「没开口」，子任务重启后报「已完成」；现在 agent 先关完、停下的那一轮记成被停下，子任务报「已停止」。会话管理一重载，所有会话里在跑的回合都被停下。
+- @aalis/plugin-agent（破坏性）：llm 改成必需。原先两者不排关闭的先后，停机或重启时模型插件可能先关，等模型输出的那一轮被掐断、记成出错，会话里多一句「[错误] …插件已停用或重载，这次请求中途停下」；现在 agent 先关完，那一轮记成被停下。一个模型都没有（模型插件都没启用或都激活失败）时 agent 停在等待，经网关发来的消息只得到网关的一句 Agent 服务不可用，不再回「未找到任何具备 chat 能力的模型」并点名激活失败的模型插件；不再声明 plugins 与 plugin-source。有模型但都不带对话能力时照旧回「未找到任何具备 chat 能力的模型」，说明改成「启用着的模型提供者都没有能对话的模型」。
+- @aalis/plugin-tools（破坏性）：session-settings 改成必需。原先它不在时各会话取插件配置里的工具分组，比某个会话设的宽，破坏性工具就够得着了。会话设置（或它依赖的会话管理）一重载，工具与必需工具的插件（定时任务、MCP 客户端与服务端、办公等）都跟着停下再起。
+- @aalis/plugin-memory-vector、@aalis/plugin-user-relation（破坏性）：session-settings 改成必需。原先它不在时按全局的范围检索与召回，某个会话设的只看本会话被绕过。
+- @aalis/plugin-subtask：网关不在时 `create_subtask` 回错误、不建子会话（原先照常建，派发的消息没人收，子任务一直报进行中），`send_to_subtask` 照旧回错误。gateway 与 message-archive 仍是可选：在飞的回合与没落定的追问只记在这一次激活里，网关或存档单独重载时子任务跟着重启的话这些就丢了，会按旧一轮的回复提前完成；存档不在时只是子会话历史里补不上报告给父会话的那一组（合成的调用与结果），子任务照样完成。
+- @aalis/plugin-session-manager：会话设置不在时跨会话取用一律拒（同一会话、同一棵会话树照常放行）。原先退回插件配置里的范围，某个会话收窄过的取用范围就放宽了；会话设置必需会话管理，反过来改成必需会成环，所以读不出就拒。
+- @aalis/plugin-scheduler（破坏性）：新声明 gateway 与 agent 为必需。原先网关不在时到点的消息没人收、直接丢掉；agent 不在时（如重启时她还没起来）网关只回一句 Agent 服务不可用；两种情形任务都照样记成执行过（一次性任务也记成执行过，动态的随之删掉）。
+- @aalis/plugin-cli、@aalis/plugin-adapter-onebot（破坏性）：新声明 gateway 为必需，没有网关的部署里两者不再起来。交出的消息只有网关收，原先网关不在时终端里敲的那行显示成发出、QQ 群里的话没人收，聊天记录里也没有；现在那段时间终端界面与适配器跟着停下（交还终端、断开连接），网关回来再起。
+- @aalis/plugin-session-server、@aalis/plugin-tools（新声明 gateway 为可选）、@aalis/plugin-workflow：网关不在时如实失败。原先网关不在时这几处照样把消息发进 `inbound:message`，没人收，却当成发出了；现在会话协议的 `turn/send`、`turn/continue` 回 `unsupported`、不发（WebUI 按发送失败显示），编排的 `send-message` 节点失败，后台任务的结束通知不发、日志写明没送到（原先写「已注入」）。
+- @aalis/plugin-workflow：新声明 agent 为可选，`send-message` 节点在 agent 不在时同样失败、不发。原先 agent 不在时网关只回一句 Agent 服务不可用，节点照样报发出。
+
 ### 聊天审批关闭时在送达过的卡那里说一句
 
 - @aalis/plugin-chat-approval：关闭时（停用、卸载、重载它，或审批服务的提供者要关、它随之先关），送达过某一处、还没结的卡，在那一处各发一句「exec 的审批在这里不再受理。」，等这些消息的投递回执再关完。关闭之后引用审批消息回的「同意」交给 agent 当成普通的话。停机时平台适配器可能先停下，这一句不保证发得出去。

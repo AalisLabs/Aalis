@@ -10,6 +10,7 @@ import { App, type Logger, provide, services } from '../../packages/core/src/ind
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
@@ -49,6 +50,7 @@ async function inMemory(): Promise<{ app: App; mem: MemoryService }> {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
+  provideGateway(app);
   await app.plugin(memoryInMemory);
   const mem = app.bind({ services }).services.use.get(memory);
   if (!mem) throw new Error('memory 服务未就绪');

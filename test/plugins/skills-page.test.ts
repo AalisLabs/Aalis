@@ -13,6 +13,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
@@ -62,6 +63,8 @@ async function boot(): Promise<SkillsService> {
   registry.setExecutionGuard(async () => ({ ok: true }));
   app.bind({ provide }).provide.use(tools, registry);
   await app.plugins.register(storageLocal, {});
+  // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(skillsPlugin, {});
   const svc = app.bind({ services }).services.use.get(skills) as SkillsService;
   await svc.rescan();

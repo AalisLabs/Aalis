@@ -26,7 +26,8 @@ const uses = {
   config,
   logger,
   provide,
-  memory: optional(memory),
+  // 计划存在记忆后端里：必需，它不在时存不住，照样回成功、重载之后就没了
+  memory,
   hooks: optional(hooks),
 };
 type Caps = BoundOf<typeof uses>;
@@ -40,56 +41,28 @@ export default definePlugin({
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
     // 读与清空不随工具开关：工具关掉之后，之前留下的计划照样看得到、清得掉
-    const service = createTodoList(caps);
-    caps.provide.use(todoList, service.api, { label: t('displayName') });
+    const api = createTodoList(caps);
+    caps.provide.use(todoList, api, { label: t('displayName') });
     if (!cfg.enabled) return;
-    registerTodoTool(caps, service);
+    registerTodoTool(caps, api);
   },
 });
 
-type TodoStore = ReturnType<typeof createTodoList>;
-
-function createTodoList({ events, memory }: Caps) {
-  /**
-   * sessionId → TodoItem[]：随这次激活存亡，插件重载后不会命中陈旧条目。
-   * 只在没有 memory 时充当存储，有 memory 时不作读缓存：memory 是 optional，胜者换人时
-   * 本插件不重启，读穿缓存会一直停在旧后端的清单上。
-   */
-  const store = new Map<string, TodoItem[]>();
-
-  const api: TodoListService = {
-    /** 有 memory 时每次读当前胜者，没有时读 store */
+function createTodoList({ events, memory }: Caps): TodoListService {
+  return {
+    /** 每次读当前选中的记忆后端，不缓存：后端换人时本插件不重启，缓存会一直停在旧后端的清单上 */
     async get(sessionId) {
-      if (!memory.present) return store.get(sessionId) ?? [];
-      const mem = memory.use;
-      const data = await mem.getMetadata(TODO_NAMESPACE, sessionId);
+      const data = await memory.use.getMetadata(TODO_NAMESPACE, sessionId);
       return data?.items && Array.isArray(data.items) ? (data.items as TodoItem[]) : [];
     },
     async clear(sessionId) {
-      store.delete(sessionId);
-      if (memory.present) await memory.use.deleteMetadata(TODO_NAMESPACE, sessionId);
+      await memory.use.deleteMetadata(TODO_NAMESPACE, sessionId);
       await events.use.emit('todo:updated', sessionId, []);
-    },
-  };
-
-  return {
-    store,
-    api,
-    /**
-     * 持久化依赖 memory 服务，而本插件不 require 它（没有 memory 也能当纯回合内清单用）：
-     * 无 memory 时静默 no-op，todo 只存活于这次激活的 store 里。
-     */
-    async save(sessionId: string, items: TodoItem[]): Promise<void> {
-      store.set(sessionId, items);
-      if (memory.present) await memory.use.saveMetadata(TODO_NAMESPACE, sessionId, { items });
-      await events.use.emit('todo:updated', sessionId, items);
     },
   };
 }
 
-function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, todos: TodoStore): void {
-  const { store } = todos;
-
+function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, api: TodoListService): void {
   // 注册工具分组
   tools.use.registerGroup({
     name: 'todo',
@@ -183,7 +156,8 @@ function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, todos:
         };
       });
 
-      await todos.save(callCtx.sessionId, items);
+      await memory.use.saveMetadata(TODO_NAMESPACE, callCtx.sessionId, { items });
+      await events.use.emit('todo:updated', callCtx.sessionId, items);
 
       const total = items.length;
       const completed = items.filter(i => i.status === 'completed').length;
@@ -204,19 +178,16 @@ function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, todos:
     }
     try {
       if (data.scope === 'all') {
-        const mem = memory.present ? memory.use : undefined;
         // 读不出的条目一并删除，计入会话数
-        const [keys] = mem ? await clearMetadataNamespaces(mem, [TODO_NAMESPACE], logger.use) : [[]];
-        const cleared = [...new Set([...keys, ...store.keys()])];
-        store.clear();
+        const [keys] = await clearMetadataNamespaces(memory.use, [TODO_NAMESPACE], logger.use);
         data.results.push({
           source: 'todo-list',
           success: true,
-          message: t('clearedAll', { count: cleared.length }),
+          message: t('clearedAll', { count: keys.length }),
         });
-        for (const sessionId of cleared) await events.use.emit('todo:updated', sessionId, []);
+        for (const sessionId of keys) await events.use.emit('todo:updated', sessionId, []);
       } else if (data.sessionId) {
-        await todos.api.clear(data.sessionId);
+        await api.clear(data.sessionId);
         data.results.push({ source: 'todo-list', success: true, message: t('clearedSession') });
       }
     } catch (err) {

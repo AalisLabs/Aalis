@@ -7,6 +7,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -60,6 +61,7 @@ async function receiveForward(memoryDouble: Record<string, unknown>): Promise<Ap
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { writeFile: async () => {} } as never);
   host.provide.use(processService, {} as never);

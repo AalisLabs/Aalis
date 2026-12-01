@@ -2,6 +2,7 @@ import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { MediaProcessor } from '../../packages/api-media/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
@@ -9,6 +10,7 @@ import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugi
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -124,6 +126,7 @@ async function bootFileReader() {
   booted.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
+  host.provide.use(sessionManager, sessionTableManager([]));
   const files = new Map<string, Buffer>();
   const writes: { gate?: Promise<void> } = {};
   host.provide.use(storage, {

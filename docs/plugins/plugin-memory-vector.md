@@ -20,7 +20,7 @@ export default definePlugin({
     tools: optional(tools),
     sessionManager: optional(sessionManager),
     platform: optional(platform),
-    sessionFields: optional(sessionFields),
+    sessionFields,
     document: optional(ownHostConfig),
     events,
     hooks,
@@ -28,6 +28,7 @@ export default definePlugin({
     provide,
     logger,
     config,
+    lifecycle,
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -123,4 +124,4 @@ export default definePlugin({
 - **memory**（可选）: 消息存储服务，两个用途：提供 `getMessagesBySessionRange` 时用于命中点的上下文情景扩展，缺失或不支持时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待。该服务在调用点惰性查询、能力也在调用点判定，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
 - **session-manager**（可选）: 读会话记下的出生平台，在调用点现取；缺失时当前平台取入口平台，同平台过滤只认向量记下的入口平台
 - **platform**（可选）: 召回片段的位置写类型的显示名，取平台声明里的 `label`（原文）；缺失或没声明显示名时写类型名
-- **session-settings**（可选）: 按会话读 `crossSessionMode`（见「按会话设检索范围」）；缺失时只取插件配置里的值
+- **session-settings**（必需）: 按会话读 `crossSessionMode`（见「按会话设检索范围」）。不在时本插件停下：按全局的范围检索会绕过某个会话设的只检索本会话

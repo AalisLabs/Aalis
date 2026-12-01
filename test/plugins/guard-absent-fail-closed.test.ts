@@ -15,6 +15,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { ref } from '../fixtures/service-ref.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
@@ -211,7 +212,10 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     apps.push(app);
     await registerHubs(app);
     app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
-    for (const plugin of [gatewayPlugin, toolsPlugin, commandsPlugin, authorityPlugin]) await app.plugin(plugin);
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    for (const plugin of [gatewayPlugin, sessionValuesPlugin({}), toolsPlugin, commandsPlugin, authorityPlugin]) {
+      await app.plugin(plugin);
+    }
     const host = app.bind({ tools, commands });
     host.tools.use.register({
       visibility: 'restricted',

@@ -641,8 +641,8 @@ const uses = {
   embedding: optional(embedding),
   /** 「仅在群聊中注入」按会话记下的多方标记判；缺席时判不出，不注入 */
   sessionManager: optional(sessionManager),
-  /** 按会话读关系图范围；缺席时取插件配置里的值 */
-  sessionFields: optional(sessionFields),
+  /** 按会话读关系图范围。必需：不在时按全局的范围召回，某个会话设的只召回本会话会被绕过 */
+  sessionFields,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   /** /relation 长任务的立即回执按会话的语言渲染；缺席时按原文 */

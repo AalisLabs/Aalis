@@ -5,6 +5,7 @@ import type { App } from '../../packages/core/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 取别的会话的东西一条规则（会话管理的 canTake），只按范围判，不看是谁要取：同一会话、同一棵会话树放行；任一边的根会话判不出
@@ -193,6 +194,30 @@ describe('取别的会话的东西：会话管理的 canTake', () => {
     expect(verdict).toMatchObject({ ok: false, reason: { key: row.expected } });
     if (verdict.ok) return;
     expect(toSource(verdict.reason)).not.toMatch(/onebot|webui|chat2|cli/i);
+  });
+});
+
+describe('会话设置不在', () => {
+  it('跨会话取用一律拒：某个会话收窄过的范围读不到，不退回全局的范围；同一会话、同一棵会话树照常放行', async () => {
+    const started = await startSettings({
+      adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
+      owners: [OWNER_IM],
+      stored: structuredClone(STORED),
+      places: structuredClone(PLACES),
+    });
+    apps.push(started.app);
+    const [target, key, value] = atG1('takeScope', 'session');
+    await started.admin.update(target, { plugin: SM, key, value });
+    expect(started.sm.canTake(G1, G2)).toMatchObject({ ok: false, reason: { key: 'scopeSession' } });
+
+    await started.app.plugins.unload('@aalis/plugin-session-settings');
+    await pluginsSettled(started.app);
+    expect(started.sm.canTake(G1, G2), '退回了全局的范围（同平台）').toMatchObject({
+      ok: false,
+      reason: { key: 'scopeUnknown' },
+    });
+    expect(started.sm.canTake(G1, G1)).toEqual({ ok: true });
+    expect(started.sm.canTake(CHILD, G1)).toEqual({ ok: true });
   });
 });
 

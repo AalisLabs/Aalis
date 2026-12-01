@@ -10,6 +10,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -69,6 +70,7 @@ async function boot(mem: ReturnType<typeof memoryStorage>, jobs: unknown[], slow
     nextFireTime: () => null,
   } as never);
   host.provide.use(storage, mem.service as never);
+  await provideSchedulerDeps(instance);
   pages?.dispose();
   const page = pageHost();
   pages = page;

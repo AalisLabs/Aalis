@@ -67,6 +67,7 @@
         "logger",
         "process",
         "provide",
+        "session-manager",
         "storage"
       ],
       "optional": [
@@ -76,7 +77,6 @@
         "doctor",
         "llm",
         "memory",
-        "session-manager",
         "tools"
       ],
       "provides": [

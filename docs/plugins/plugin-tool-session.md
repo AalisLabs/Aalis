@@ -64,4 +64,4 @@ interface SessionHistoryService {
 }
 ```
 
-读别的会话的结果：规则放行时照常读出；不放行时回 `{ error: 原因 }`，原因是会话管理给的一句（如「取别的会话的范围限于同平台」）。会话管理不在、目标不在会话表里或判不出窗口时只读得到当前会话。`session_get_history` 与 plugin-tool-onebot 的 `onebot_get_session_history` 都经这个服务读取，同一条规则。
+读别的会话的结果：规则放行时照常读出；不放行时回 `{ error: 原因 }`，原因是会话管理给的一句（如「取别的会话的范围限于同平台」）。会话管理不在、目标不在会话表里或判不出窗口时只读得到当前会话；会话设置不在时只读得到当前会话与它所在会话树里的。`session_get_history` 与 plugin-tool-onebot 的 `onebot_get_session_history` 都经这个服务读取，同一条规则。

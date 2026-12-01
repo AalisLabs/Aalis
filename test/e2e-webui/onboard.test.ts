@@ -12,7 +12,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
-import { MockLLMService } from '../fixtures/mock-llm.js';
+import { createMockLLMPlugin, MockLLMService } from '../fixtures/mock-llm.js';
 import {
   aria,
   attentionRows,
@@ -121,12 +121,13 @@ async function fakeRegistry(): Promise<string> {
 }
 
 /**
- * 启动运行时：没有模型的 minimal 档，市场的检索源是假的（首页的「开始使用」会去取市场）；测试插件的包清单声明经 DECLARED
- * 交给宿主的插件来源；extra 是装上后不一定能启动的测试插件，在其余插件之后登记
+ * 启动运行时：minimal 档，model 为假时没有模型（agent 停在等待，「需要处理」里列着它），市场的检索源是假的（首页的「开始使用」
+ * 会去取市场）；测试插件的包清单声明经 DECLARED 交给宿主的插件来源；extra 是装上后不一定能启动的测试插件，在其余插件之后登记
  */
-async function start(extra: PluginDefinition[]) {
+async function start(extra: PluginDefinition[], { model = false } = {}) {
   const { app, port } = await webuiStack({
     clientDir: e2e.clientDir,
+    ...(model ? { model: createMockLLMPlugin() } : {}),
     extra: [],
     cleanups,
     webui: { marketplaceRegistry: await fakeRegistry() },
@@ -196,14 +197,17 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
         provide.use(defineService<object>('zz-onboard-slow-svc'), {});
       },
     });
-    const stack = await start([
-      broken('zz-onboard-root', '链根', ['zz-onboard-c'], '打不开数据库'),
-      probe('zz-onboard-middle', '链中', ['zz-onboard-b'], ['zz-onboard-c']),
-      probe('zz-onboard-top', '链顶', [], ['zz-onboard-b']),
-      probe('zz-onboard-lonely', '孤儿', [], ['zz-onboard-nowhere']),
-      probe('zz-onboard-x', '环甲', ['zz-onboard-sx'], ['zz-onboard-sy']),
-      probe('zz-onboard-y', '环乙', ['zz-onboard-sy'], ['zz-onboard-sx']),
-    ]);
+    const stack = await start(
+      [
+        broken('zz-onboard-root', '链根', ['zz-onboard-c'], '打不开数据库'),
+        probe('zz-onboard-middle', '链中', ['zz-onboard-b'], ['zz-onboard-c']),
+        probe('zz-onboard-top', '链顶', [], ['zz-onboard-b']),
+        probe('zz-onboard-lonely', '孤儿', [], ['zz-onboard-nowhere']),
+        probe('zz-onboard-x', '环甲', ['zz-onboard-sx'], ['zz-onboard-sy']),
+        probe('zz-onboard-y', '环乙', ['zz-onboard-sy'], ['zz-onboard-sx']),
+      ],
+      { model: true },
+    );
     // 慢启动的 apply 停在闸上、放行之后才提供服务：这次登记要等它返回才落定，不 await；耐心在等它启动。
     // 界面监听之后才登记：界面服务等到没有正在初始化的插件才监听，挂着的激活会让它一直不监听
     const registering = Promise.all([

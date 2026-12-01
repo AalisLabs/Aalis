@@ -10,6 +10,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -47,6 +48,7 @@ async function actorOfTriggeredJob(
   // 那条分支在整个测试集里一次都不会执行。实测过：把它的 actor 缺省从 undefined 退回
   // `webui/console`（即持久化往返把匿名任务变回 owner 的那条腿），全量 903 个用例零转红。
   host.provide.use(storage, memoryStorage(storageSeed).service as never);
+  await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(cronEnginePlugin, {});
   await app.plugins.register(schedulerPlugin, schedulerConfig);
@@ -101,6 +103,7 @@ describe('scheduler 代理身份不得由缺省推断出 owner', () => {
       provideEvents(app);
       try {
         app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
+        await provideSchedulerDeps(app);
         await app.plugins.register(toolsPlugin, {});
         await app.plugins.register(cronEnginePlugin, {});
         await app.plugins.register(schedulerPlugin, { jobs: [{ name: 'j', interval: 3600, content: 'x', ...bad }] });
@@ -158,6 +161,7 @@ describe('静态任务的执行身份只写一半：不载入，提示去改配�
     host.provide.use(storage, memoryStorage(storageSeed).service as never);
     const pages = pageHost();
     host.provide.use(webuiServer, pages.service);
+    await provideSchedulerDeps(app);
     await app.plugins.register(toolsPlugin, {});
     await app.plugins.register(cronEnginePlugin, {});
     await app.plugins.register(schedulerPlugin, {
@@ -230,6 +234,7 @@ describe('scheduler_create_job 的创建者取这次调用的授权身份', () =
     provideEvents(app);
     const host = app.bind({ provide, services, events });
     host.provide.use(storage, memoryStorage().service as never);
+    await provideSchedulerDeps(app);
     await app.plugins.register(toolsPlugin, {});
     await app.plugins.register(cronEnginePlugin, {});
     await app.plugins.register(schedulerPlugin, { jobs: [] });

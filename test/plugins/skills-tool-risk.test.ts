@@ -5,6 +5,7 @@ import { App, provide, services } from '../../packages/core/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // skills 工具权限档定格。
@@ -44,6 +45,8 @@ async function collectTools(): Promise<Captured[]> {
     },
     registerGroup: () => () => {},
   } as never);
+  // skills 的必需依赖：会话设置的替身，各会话没有自己的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(skillsPlugin, {});
   // 没激活时什么都登记不了，下面「不被一并改动」这类断言会空转变绿
   if (app.plugins.getPlugin(skillsPlugin.name)?.state !== 'active') throw new Error('skills 未激活');

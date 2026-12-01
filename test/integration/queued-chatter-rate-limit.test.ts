@@ -8,6 +8,8 @@ import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
@@ -48,6 +50,8 @@ describe('排着的群聊与限速', () => {
     await app.plugin(stepModelPlugin(model));
     await app.plugin(toolsPlugin, {});
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
+    await app.plugin(sessionSettingsPlugin);
     await app.plugin(gatewayPlugin);
     await app.plugin(flowControlPlugin, { cooldownSeconds: 0, rateLimitWindow: 60, rateLimitMaxReplies: 2 });
     await app.plugin(triggerPolicyPlugin, { intervalMode: 'fixed', fixedInterval: 1 });

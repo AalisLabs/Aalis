@@ -23,6 +23,7 @@ import { defineTexts, TextError } from '../../packages/schema-i18n/src/index.js'
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { attachSessionServer } from '../fixtures/cli-session.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -108,6 +109,7 @@ async function setup({
   );
   cleanups.push(() => app.stop());
   await registerHubs(app);
+  provideGateway(app);
   await app.plugin(memoryInMemoryPlugin);
   provideHostPaths(app, home);
   const host = app.bind({ provide, events, approvals, tools, hostConfig });
@@ -352,6 +354,7 @@ describe('送达失败的原因', () => {
     const app = new App({ logLevel: 'error' });
     // 接会话服务时事件由它装的枢纽提供
     if (!subscribed) provideEvents(app);
+    provideGateway(app);
     cleanups.push(() => app.stop());
     const host = app.bind({ provide, events });
     let failNext = false;

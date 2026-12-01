@@ -7,7 +7,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // 关停时 session-manager 必须自己把仍 active 的会话收口并落盘。
-// 不能指望回合结束时的收口：agent 与会话管理互为 optional，关闭没有先后，进行中的回合可能在会话管理落盘之后才结束。
+// 回合钩子收不到的 active 只能靠这里：没装 agent 时的；装了 agent 时，建会话不给状态的一建就是 active，首轮还没开始就停机的。
 // 本用例不装 agent，专门守这一条。
 
 describe('关停：active 会话自行收口落盘', () => {

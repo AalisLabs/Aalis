@@ -15,6 +15,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -31,6 +32,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 真 storage-local + 真 skills / persona。技能与人设在存储的内容目录里（数据目录的 self/skills、self/persona），
 // 目录按数据目录布局派生、不能配置。
 // ════════════════════════════════════════════════════════════
+
+/** 每个场景先登记的插件：事件、钩子与贡献点，加上 skills 的必需依赖会话设置（替身，各会话没有自己的值） */
+const BASE_PLUGINS = [...HUB_PLUGINS, sessionValuesPlugin({})];
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const waitUntil = async (pred: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<boolean> => {
@@ -119,7 +123,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     app = new App({ logLevel: 'debug', logger: recordingLogger(logs) });
     provideHostPaths(app, base);
     await Promise.all([
-      ...HUB_PLUGINS.map(definition => app.plugin(definition)),
+      ...BASE_PLUGINS.map(definition => app.plugin(definition)),
       ...consumers(),
       app.plugin(storageLocal),
     ]);
@@ -163,7 +167,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
       ]),
     );
     app.bind({ provide }).provide.use(storage, other, { priority: -10 });
-    await Promise.all([...HUB_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
+    await Promise.all([...BASE_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
     await Promise.all(consumers());
     expect(skillNames()).toEqual(['zz-local']);
     expect(await personaNames()).toContain('zzlocal');
@@ -187,7 +191,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
   it('运行中 storage-local 上线、成为选中的那家：skills / persona 不重启，关掉旧的一家上的监听、在它上面重挂', async () => {
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
+    await Promise.all(BASE_PLUGINS.map(definition => app.plugin(definition)));
     // 先只有根上提供的内存存储（优先级低于 storage-local），它的监听只记挂上与关掉的次数
     const watches = { on: 0, off: 0 };
     const first = Object.assign(Object.create(memoryStorage(new Map())) as StorageService, {
@@ -220,7 +224,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
   // 头一家上补建目录前的 stat 停住时，优先级更高的另一家上线、成为选中的那家，它上面的扫描停在列目录；这时放行头一家
   it('初始化途中选中的存储换成另一家：skills 等在另一家上扫完才对外', async () => {
     app = new App({ logLevel: 'error' });
-    await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
+    await Promise.all(BASE_PLUGINS.map(definition => app.plugin(definition)));
     const host = app.bind({ provide, contributions });
     const skill = (name: string) => `---\nname: ${name}\ndescription: d\n---\nbody\n`;
     const one = held(
@@ -269,7 +273,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
 
   it('初始化途中选中的存储换成另一家：persona 等在另一家上扫完才对外', async () => {
     app = new App({ logLevel: 'error' });
-    await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
+    await Promise.all(BASE_PLUGINS.map(definition => app.plugin(definition)));
     const host = app.bind({ provide, contributions });
     const card = (name: string) => `name: ${name}\ndescription: d\nprompt: p\n`;
     const one = held(memoryStorage(new Map([['self:/persona/zzone.yaml', card('zzone')]])), 'stat', 'self:/persona');
@@ -311,7 +315,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     for (let steps = 0, published = false; !published; steps++) {
       if (steps > 500) throw new Error('服务一直没有发布');
       app = new App({ logLevel: 'error' });
-      await Promise.all(HUB_PLUGINS.map(definition => app.plugin(definition)));
+      await Promise.all(BASE_PLUGINS.map(definition => app.plugin(definition)));
       const host = app.bind({ provide, services });
       host.provide.use(storage, memoryStorage(new Map()), { entryId: 'one' });
       const registering = app.plugin(plugin);
@@ -346,7 +350,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     writeCard(cardsDir(), 'zzpre');
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    await Promise.all([...HUB_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
+    await Promise.all([...BASE_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
     // 逐个登记、各自激活完当场查：连着登记时，一方即使没等首扫，也会在等另一方落定的期间扫完，查不出来
     await app.plugin(personaPlugin);
     expect(await personaNames()).toContain('zzpre');

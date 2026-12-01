@@ -5,6 +5,7 @@ import subtask from '../../packages/plugin-subtask/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具能力策略守卫
@@ -28,6 +29,8 @@ interface RegisteredTool {
 async function registeredTools(plugin: PluginDefinition): Promise<RegisteredTool[]> {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
+  // 工具注册表必需会话设置：替身，各会话没有自己的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(plugin, {});
   // 没激活时工具表为空，「只读工具保持 public」这类断言会空转变绿

@@ -9,6 +9,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { attachSessionServer } from '../fixtures/cli-session.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeTty } from '../helpers/tty.js';
 
@@ -44,6 +45,7 @@ async function headlessCli(run: (cli: Cli) => Promise<void>, before?: (app: App)
   const offLog = LogHub.default.onEntry(e => entries.push(e));
   const app = new App({ logLevel: 'info' });
   provideEvents(app);
+  provideGateway(app);
   const host = bindHost(app);
   const delivered: OutgoingMessage[] = [];
   host.events.use.on('outbound:delivered', msg => void delivered.push(msg));
@@ -246,6 +248,7 @@ describe('plugin-cli 附件', () => {
     const app = new App({ logLevel: 'error' });
     // 接会话服务时事件由它装的枢纽提供
     if (!subscribed) provideEvents(app);
+    provideGateway(app);
     const host = app.bind({ events });
     const settle = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
     try {

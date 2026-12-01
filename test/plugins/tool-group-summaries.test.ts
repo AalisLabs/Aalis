@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -29,17 +30,22 @@ import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js
 import websearchPlugin from '../../packages/plugin-websearch-serper/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { provideAgent } from '../fixtures/agent.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 工具插件登记的每个分组都带给人看的一句概述（summary），是文字对象：WebUI 设置里分组选项按读者的语言显示它，description 照旧
-// 只给模型。每个插件单独在一个 App 里启动，存储是内存替身、进程服务是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的
-// cron-engine（定时与编排要它），要凭据的插件给占位凭据。OKX 的概述按模拟盘与实盘分两句；mcp-client 按服务器桥接的分组也有，服务器是一启动就退出的 node 进程。
+// 只给模型。每个插件单独在一个 App 里启动，存储是内存替身，进程服务、会话管理（空会话表）、会话设置（不带值）、网关与 agent 是
+// 空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它），要凭据的插件给占位凭据。
+// OKX 的概述按模拟盘与实盘分两句；mcp-client 按服务器桥接的分组也有，服务器是一启动就退出的 node 进程。
 // tool-onebot 只在出现 OneBot 平台时登记，激活之后另登记一个 OneBot 平台的替身；user-profile 要记忆（内存实现）与对话模型（替身），
-// user-relation 只要记忆，同用这一份。
+// todo-list 与 user-relation 只要记忆，同用这一份。
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
@@ -87,7 +93,7 @@ const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Arou
   ['tool-browser', browserPlugin, ['browser']],
   ['tool-math', mathPlugin, ['math']],
   ['tool-session', sessionToolPlugin, ['session-history']],
-  ['todo-list', todoListPlugin, ['todo']],
+  ['todo-list', todoListPlugin, ['todo'], {}, memoryAndModel],
   ['file-reader', fileReaderPlugin, ['file-reader']],
   ['draw', drawPlugin, ['draw']],
   ['office', officePlugin, ['office']],
@@ -122,6 +128,10 @@ async function groupsOf(definition: PluginDefinition, config: Record<string, unk
   const pages = pageHost();
   hosts.push(pages);
   host.provide.use(webuiServer, pages.service);
+  host.provide.use(sessionManager, sessionTableManager([]));
+  provideGateway(app);
+  provideAgent(host.provide.use);
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(cronEnginePlugin, {});
   await around.before?.(app);
   await app.plugin(definition, config);

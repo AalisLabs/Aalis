@@ -63,6 +63,7 @@
         "events",
         "lifecycle",
         "logger",
+        "session-manager",
         "storage"
       ],
       "optional": [
@@ -70,7 +71,6 @@
         "hooks",
         "media",
         "webui-server",
-        "session-manager",
         "authority"
       ]
     }

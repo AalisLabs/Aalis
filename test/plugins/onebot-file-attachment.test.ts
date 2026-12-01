@@ -34,6 +34,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -214,10 +215,10 @@ type ToolHandler = (args: Record<string, unknown>, ctx: ToolCallContext) => Prom
 /**
  * imageSender 为真时另装 plugin-image-sender，经 sendAttachment 调它的 send_attachment；gateway 为真时另装网关，经 dispatch
  * 派发出站，会话表里有 GROUP 与 PRIVATE、PRIVATE 的对端与 WebUI 的 console 是 owner，owner 在 onebot 登记的账号是 PRIVATE 的
- * 对端（sessions 为假时不装会话管理）；post 从实现端推一个 v11 事件，inbound 是适配器发出的入站。replyToSend 是实现端怎么回
- * 发送与上传：failText 只让发消息失败、上传照常成功。failSendAt 让第 N 次 send_* 回失败，failActions 让这些动作回给定的返回码
- * 与原话。config 并进适配器的配置。media 是 media 服务的替身，只给出站会调到的那个方法。callAction 经平台路由调 GROUP 所在
- * 实例的动作，drop 断开实现端的连接
+ * 对端；不装网关时会话表是空的；post 从实现端推一个 v11 事件，inbound 是适配器发出的入站。
+ * replyToSend 是实现端怎么回发送与上传：failText 只让发消息失败、上传照常成功。failSendAt 让第 N 次 send_* 回失败，failActions
+ * 让这些动作回给定的返回码与原话。config 并进适配器的配置。media 是 media 服务的替身，只给出站会调到的那个方法。callAction 经
+ * 平台路由调 GROUP 所在实例的动作，drop 断开实现端的连接
  */
 async function boot(
   opts: {
@@ -225,7 +226,6 @@ async function boot(
     files?: Record<string, Buffer>;
     imageSender?: boolean;
     gateway?: boolean;
-    sessions?: boolean;
     replyToSend?: 'ok' | 'fail' | 'failText' | 'hold';
     failSendAt?: number;
     failActions?: Record<string, { retcode: number; message: string }>;
@@ -322,20 +322,22 @@ async function boot(
     clearSession: async () => {},
   } as unknown as MemoryService);
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
+  // 适配器必需网关：要经它派发的装真的，其余装替身
+  if (opts.gateway) await app.plugins.register(gatewayPlugin);
+  else provideGateway(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...opts.config,
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
+  const ids = opts.gateway ? [GROUP, PRIVATE] : [];
+  const rooms = new Map(ids.map(id => [id, storedRoom(id) as unknown as SessionInfo]));
+  host.provide.use(sessionManager, {
+    getSession: (id: string) => rooms.get(id),
+    listSessions: () => [...rooms.values()],
+    canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
+  } as never);
   if (opts.gateway) {
-    if (opts.sessions !== false) {
-      const rooms = new Map([GROUP, PRIVATE].map(id => [id, storedRoom(id) as unknown as SessionInfo]));
-      host.provide.use(sessionManager, {
-        getSession: (id: string) => rooms.get(id),
-        listSessions: () => [...rooms.values()],
-        canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
-      } as never);
-    }
     const isOwner = (p: string, u?: string) => (p === 'onebot' && u === '30001') || (p === 'webui' && u === 'console');
     host.provide.use(authority, {
       isOwner,
@@ -343,7 +345,6 @@ async function boot(
       principalOf: (turn: OriginTurn) => principalKind(turn, isOwner),
       turnActorOf: ([first]: readonly UserIdentity[]) => first,
     } as never);
-    await app.plugins.register(gatewayPlugin);
   }
   const toolHandlers = new Map<string, ToolHandler>();
   if (opts.imageSender) {
@@ -1378,25 +1379,6 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(textOf(t.sent())).toEqual(['一', '二', '哨兵']);
   });
 
-  it('会话管理不在：群里的标记照样转换或去掉', async () => {
-    const t = await boot({
-      imageSender: true,
-      gateway: true,
-      sessions: false,
-      files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG },
-    });
-    await t.dispatch({
-      sessionId: GROUP,
-      source: 'agent',
-      markup: true,
-      content: `一<image url="file:///zz/placeholder.png"/>二<image url="data:/images/${GROUP_DIR}/a.png"/>`,
-    });
-    await t.flush();
-    const segments = segmentsOf(t.sent(), 'send_group_msg');
-    expect(segments.filter(s => s.type === 'image').map(s => decode(s.data.file))).toEqual([PNG]);
-    expect(JSON.stringify(t.actions)).not.toContain('placeholder.png');
-  });
-
   it('owner 私聊里 owner 那一轮：本机文件的标记转成同类附件发出、送达之后记进历史；别的会话的按取用规则判，替身不放行，留在正文里由适配器去掉', async () => {
     const elsewhere = 'data:/downloads/zz-placeholder.jpg';
     const other = `data:/images/${GROUP_DIR}/a.png`;
@@ -1416,23 +1398,6 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(JSON.stringify(t.actions)).not.toContain(other);
     await until(() => t.imageNotes().length === 1);
     expect(t.imageNotes().map(n => n.message.metadata?.ref)).toEqual([elsewhere]);
-  });
-
-  it('会话管理不在：反查不出图所在的会话，私聊里别的会话的存储地址留在正文里由适配器去掉', async () => {
-    const t = await boot({
-      imageSender: true,
-      gateway: true,
-      sessions: false,
-      files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG },
-    });
-    const content = `一<image url="data:/images/${GROUP_DIR}/a.png"/>二`;
-    const message: OutgoingMessage = { sessionId: PRIVATE, source: 'agent', markup: true, content };
-    await t.dispatch(message);
-    expect(message.content).toBe(content);
-    expect(reasonOf(await message.delivery)).toContain('不是网址');
-    await t.flush(PRIVATE);
-    expect(segmentsOf(t.sent(), 'send_private_msg').filter(s => s.type !== 'text')).toEqual([]);
-    expect(textOf(t.sent(), PRIVATE)).toEqual(['一', '二', '哨兵']);
   });
 });
 

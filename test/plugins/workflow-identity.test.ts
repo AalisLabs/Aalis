@@ -19,6 +19,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排的运行身份取定义者与调用者里不是 owner 的一方。定义者由本插件自己的入口记下（workflow_define 取调用者的授权身份，
@@ -130,6 +131,8 @@ async function boot({
       },
     ],
   });
+  // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   await app.plugin(cronEnginePlugin, {});
   if (requests) await app.plugin(approvalsDouble(requests), {});

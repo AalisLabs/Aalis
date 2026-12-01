@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
+import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -37,6 +38,7 @@ describe('plugin-cli 非 TTY', () => {
 
     const app = new App({ logLevel: 'info' });
     provideEvents(app);
+    provideGateway(app);
     // 宿主侧按根激活取绑定接口：事件订阅与平台枚举都走公开门面
     const host = app.bind({ events, platform });
     const claimed = vi.fn();

@@ -18,6 +18,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { seedRooms } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -55,6 +56,8 @@ async function loadStack() {
   await app.plugin(triggerPolicyPlugin, {});
   await app.plugin(flowControlPlugin, {});
   await app.plugin(sessionManagerPlugin, {});
+  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(memoryHistoryPlugin, { maxAgeMinutes: 0, perSessionLimit: 0 });
   await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);

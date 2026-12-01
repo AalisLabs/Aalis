@@ -10,6 +10,7 @@ import { selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -34,6 +35,8 @@ async function makeApp(appConfig: Record<string, unknown> = {}) {
   const { app } = hostedApp(appConfig);
   provideEvents(app);
   app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
+  // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+  await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(authorityPlugin, {});
   return app;

@@ -6,6 +6,7 @@
 
 import type { UserIdentity, Verdict } from '@aalis/api-authority';
 import type { Events } from '@aalis/api-events';
+import type { GatewayService } from '@aalis/api-gateway';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -21,7 +22,7 @@ import {
   type ToolExecutionResult,
   toolFailed,
 } from '@aalis/api-tools';
-import type { Logger } from '@aalis/core';
+import type { Logger, ServiceSelection } from '@aalis/core';
 import { asText, type TextRef, toSource, truncateParams } from '@aalis/schema-i18n';
 import type { FromTurn, IncomingMessage } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -209,6 +210,8 @@ interface BackgroundTasksDeps {
   limits: BackgroundLimits;
   /** 本次激活的中止信号：本插件开始关时断开，此后不再接可转后台的调用 */
   signal: AbortSignal;
+  /** 结束通知只有网关收：它不在时不发 */
+  gateway: Pick<ServiceSelection<GatewayService>, 'present'>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -312,6 +315,7 @@ export class BackgroundTasks implements BackgroundTaskService {
   private readonly logger: Logger;
   private readonly events: Pick<Events, 'emit'>;
   private readonly signal: AbortSignal;
+  private readonly gateway: Pick<ServiceSelection<GatewayService>, 'present'>;
   private readonly records = new Map<string, TaskRecord>();
   /** 占着位置的可转后台调用：从过守卫之前到落定 */
   private readonly calls = new Set<Call>();
@@ -328,6 +332,7 @@ export class BackgroundTasks implements BackgroundTaskService {
     this.events = deps.events;
     this.limits = deps.limits;
     this.signal = deps.signal;
+    this.gateway = deps.gateway;
   }
 
   // ---- 服务 ----
@@ -664,9 +669,14 @@ export class BackgroundTasks implements BackgroundTaskService {
   /**
    * 结束通知只放宿主取得的事实：任务 id、工具名、结局与退出码、用时，正文写给模型，同样的事实另给界面，给人看的那句另写
    * （不带给模型的用法提示）。参数由模型写出（可能受过注入），输出与结果受外部内容左右，都不进通知（通知以 system 呈现且
-   * 会归档）；它们由模型用 background_output 取，以 tool 角色进上下文。只有正常结束（completed、failed）的通知
+   * 会归档）；它们由模型用 background_output 取，以 tool 角色进上下文。只有正常结束（completed、failed）的通知。网关不在时
+   * 通知没人收：不发，日志写明没送到
    */
   private notify({ task }: TaskRecord, status: BackgroundTaskNoticeFacts['status'], target: NoticeTarget): void {
+    if (!this.gateway.present) {
+      this.logger.warn(`后台任务 ${task.id} 已结束，网关不在，结束通知没送到会话 ${task.sessionId}`);
+      return;
+    }
     const durationMs = (task.endedAt ?? task.startedAt) - task.startedAt;
     const { exitCode } = task;
     const failedExit = status === 'failed' && exitCode !== undefined && exitCode !== 0;

@@ -31,6 +31,7 @@ runtime 的发现驱动（`createPluginDiscovery`）拿到定义后逐个交给 
 
 ```ts
 import { events } from '@aalis/api-events';
+import { gateway } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -45,10 +46,11 @@ export default definePlugin({
   configSchema,
   uses: {
     logger, provide, events, lifecycle, config,
-    sessionFields: optional(sessionFields),
+    sessionFields,
     document: optional(ownHostConfig),
     storage: optional(storage),
     sessionManager: optional(sessionManager),
+    gateway: optional(gateway),
   },
   apply(caps) {
     // …
@@ -58,7 +60,7 @@ export default definePlugin({
 });
 ```
 
-对应的 `aalis.service`：`provides` 为 `tools`、`background-tasks`；`required` 为 `config`、`events`、`lifecycle`、`logger`、`provide`；`optional` 为 `storage`、`host-config`、`session-settings`、`session-manager`。
+对应的 `aalis.service`：`provides` 为 `tools`、`background-tasks`；`required` 为 `config`、`events`、`lifecycle`、`logger`、`provide`、`session-settings`；`optional` 为 `storage`、`host-config`、`session-manager`、`gateway`。
 
 `configSchema` 由 `@aalis/schema-config` 经 declaration merging 挂到 `PluginMeta` 上，是配置的唯一声明来源。`extends` 由 `@aalis/api-webui` 挂到 `PluginMeta`，写在 `definePlugin({ extends: { events, hooks } })` 里，供前端展示；webui-server 读 `entry.definition.extends`。
 

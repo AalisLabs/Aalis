@@ -11,6 +11,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { isTextRef, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -210,6 +211,8 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
     await registerHubs(app);
     const host = app.bind({ provide, commands: commandsService, tools });
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(commandsPlugin, {});
     await app.plugin(maimaiPlugin, { developerToken: 'tok' });

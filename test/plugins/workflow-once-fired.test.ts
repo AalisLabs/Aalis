@@ -14,6 +14,7 @@ import { type TriggerCaps, TriggerManager } from '../../packages/plugin-workflow
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ref } from '../fixtures/service-ref.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // once 触发器一生只触发一次：firedAt 与运行历史同落 runsFile，
@@ -64,6 +65,8 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
         },
       ],
     });
+    // tools 的必需依赖：会话设置的替身，各会话没有自己的值
+    await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(cronEnginePlugin, {});
     // 宿主侧登记测试工具：与插件同一套描述符装配，登记归属根激活

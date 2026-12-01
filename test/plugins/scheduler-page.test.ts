@@ -14,6 +14,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -69,6 +70,7 @@ async function withScheduler(
   host.provide.use(storage, store.service as never);
   const pages = pageHost();
   host.provide.use(webuiServer, pages.service);
+  await provideSchedulerDeps(app);
   await app.plugins.register(toolsPlugin, {});
   if (options.cronEngine) host.provide.use(cronEngine, options.cronEngine);
   else await app.plugins.register(cronEnginePlugin, {});
@@ -481,6 +483,7 @@ describe('激活中的页面', () => {
     } as never);
     const pages = pageHost();
     host.provide.use(webuiServer, pages.service);
+    await provideSchedulerDeps(app);
     try {
       await app.plugins.register(toolsPlugin, {});
       await app.plugins.register(cronEnginePlugin, {});

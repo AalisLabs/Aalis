@@ -212,23 +212,17 @@ export function isSameMessage(a: Message, b: Message): boolean {
  * 实际发生过：整机 LLM 全哑，日志只有一句「LLM 服务不可用，请检查配置」，而服务其实
  * 好好地注册着，坏的只是那条 ref。
  *
- * 故按「一个 entry 都没有」与「有 entry 但 ref 对不上」分开报，后者把要找的和现有的都列出来。
+ * 故按「没有能对话的 entry」与「有 entry 但 ref 对不上」分开报，后者把要找的和现有的都列出来。模型服务是 agent 的必需依赖，
+ * agent 在跑时至少有一个 entry，没有能对话的只会是在的 entry 都不带 chat 能力。
  *
  * @param available 当前满足所需能力的 entry contextId 列表（`<包名>/<模型名>`）
  * @param wanted    配置解析出的 ref；未配置则为空
- * @param erroredProviders 激活失败（error 态）且包清单声明提供 llm 的插件实例名，用于在「一个模型都没有」时点名病因
  */
 export function describeLLMFailure(
   available: readonly string[],
   wanted?: { provider?: string; model?: string },
-  erroredProviders?: readonly string[],
 ): TextRef {
-  if (available.length === 0) {
-    // 最常见的成因是 LLM 插件装了也启用了、只是缺 apiKey 而激活失败。能点名就点名，省掉用户一轮空转；
-    // 这条文案会**发进聊天**，只点名实例，原因指向 /doctor。/doctor 是受限指令，收到提示的人不一定能用，故注明要权限。
-    if (erroredProviders && erroredProviders.length > 0) return t('llmNoneErrored', { plugins: erroredProviders });
-    return t('llmNone');
-  }
+  if (available.length === 0) return t('llmNone');
   if (wanted?.provider && wanted?.model) {
     // 只列前 LIST_MAX 个：这条文案会**发进聊天**，而 ollama 是自动发现本机全部模型逐个注册
     // entry 的——实测 40 个模型拼出 1874 字符，且每条消息都发一次。截断后给出总数，

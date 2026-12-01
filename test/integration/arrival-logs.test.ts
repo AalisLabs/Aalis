@@ -12,6 +12,8 @@ import flowControlPlugin from '../../packages/plugin-flow-control/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -64,7 +66,15 @@ async function boot(
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const model = new StepModel(decide);
   await app.plugin(stepModelPlugin(model));
-  for (const plugin of [toolsPlugin, memoryInMemoryPlugin, gatewayPlugin, flowControlPlugin, triggerPolicyPlugin]) {
+  for (const plugin of [
+    toolsPlugin,
+    memoryInMemoryPlugin,
+    sessionManagerPlugin,
+    sessionSettingsPlugin,
+    gatewayPlugin,
+    flowControlPlugin,
+    triggerPolicyPlugin,
+  ]) {
     await app.plugin(plugin, {});
   }
   await app.plugin(messageArchivePlugin, { debugLogs: false });

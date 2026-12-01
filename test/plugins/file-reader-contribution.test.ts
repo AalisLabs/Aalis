@@ -39,6 +39,7 @@ import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js
 import { png, storedZip } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -171,8 +172,8 @@ interface Fixture {
 }
 
 /**
- * sessions 给了时登记会话表桩（房间记录用 storedRoom），owners 给了时登记只实现 isOwner 的权限桩；都不给时判不出受众，
- * 按 internal 照旧内联
+ * 会话表桩一律登记，sessions 是表里的记录（房间记录用 storedRoom，不给时是空表）；owners 给了时登记只实现 isOwner 的权限桩。
+ * 不在表里的会话判不出受众，按 internal 照旧内联
  */
 async function setup(
   config: Record<string, unknown> = {},
@@ -188,7 +189,7 @@ async function setup(
   const store = createMemoryStorage();
   host.provide.use(storage, store);
   if (opts.media) host.provide.use(media, opts.media as MediaService);
-  if (opts.sessions) host.provide.use(sessionManager, sessionTableManager(opts.sessions));
+  host.provide.use(sessionManager, sessionTableManager(opts.sessions ?? []));
   const { owners } = opts;
   if (owners) {
     const isOwner = (platform: string, userId: string) =>
@@ -237,6 +238,8 @@ async function setup(
     },
     preprocess,
     async tools() {
+      // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
+      await app.plugin(sessionValuesPlugin({}));
       await app.plugin(toolsPlugin, {});
       await pluginsSettled(app);
       const bound = app.bind({ tools }).tools;

@@ -15,6 +15,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage, Message, OutgoingMessage, ToolCall } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 /**
@@ -220,6 +221,8 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
 
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(sessionManagerPlugin);
+  // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+  await app.plugin(sessionValuesPlugin({}));
   await app.plugin(memoryHistoryPlugin, {
     injectEnabled: true,
     maxAgeMinutes: 0,
