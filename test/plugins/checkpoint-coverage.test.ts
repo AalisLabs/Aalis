@@ -4,6 +4,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
@@ -113,6 +114,7 @@ describe('会话管理不在', () => {
     await registerHubs(app);
     const store = recordingStorage();
     await app.plugins.register(store.plugin);
+    await app.plugins.register(memoryInMemoryPlugin);
     await app.plugins.register(checkpointPlugin, { keepSessions: 0 });
     expect(app.plugins.getPlugin(CHECKPOINT)?.state).toBe('active');
     await turnsOf(app)('t-webui', { sessionId: 'webui:console:1', platform: 'webui', userId: 'console' });

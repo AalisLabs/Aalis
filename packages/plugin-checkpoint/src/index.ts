@@ -28,8 +28,13 @@ const uses = {
    * 收尾与清理里的 flushAll 都写得动。
    */
   storage,
-  /** 只有「回滚整轮对话」用得到（抓消息时间戳、删消息）；没有 memory 也能做纯文件回滚 */
-  memory: optional(memory),
+  /**
+   * 提交一轮时取这一轮消息的时间戳写进清单，连对话回滚按它删消息。
+   *
+   * 声明成 required 同时决定关停次序：本插件关完 memory 才收尾，单独停用或重载唯一的 memory 提供者时本插件也随之先关，
+   * 拆卸时提交还在跑的回合取得到消息时间戳。
+   */
+  memory,
   /** 登记 /clear 的 checkpoint 类型 */
   contributions: optional(contributions),
   /** 判会话的受众（房间类别，子会话取根会话的）：coverage 为按受众时用；会话管理缺席时判不出，不记 */
@@ -143,9 +148,7 @@ function run(caps: Caps): void {
     await next();
   });
 
-  // 拆卸时提交所有还在跑的回合，避免崩溃/重载时丢失。在收尾里提交：抓本轮消息时间戳要用 optional 的 memory，memory 的
-  // 提供者经 optional 依赖又用到本插件时两者成环，关停先放行环内的收尾，本插件清理时 memory 可能已撤下。
-  // 清理再提交一遍收尾之后、撤回钩子之前才开始的回合
+  // 拆卸时提交所有还在跑的回合，避免崩溃/重载时丢失：交接放在收尾里，清理再提交一遍收尾之后、撤回钩子之前才开始的回合
   lifecycle.use.onDrain(() => service.flushAll());
   lifecycle.use.onDispose(() => service.flushAll());
 

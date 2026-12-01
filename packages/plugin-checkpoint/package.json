@@ -59,11 +59,11 @@
         "hooks",
         "lifecycle",
         "logger",
+        "memory",
         "provide",
         "storage"
       ],
       "optional": [
-        "memory",
         "contributions",
         "session-manager",
         "authority",

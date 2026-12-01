@@ -146,17 +146,18 @@ export class CheckpointServiceImpl implements CheckpointService {
   private async commitTurn(turn: ActiveTurn): Promise<void> {
     const m = turn.manifest;
     m.endedAt = Date.now();
-    // 在持久化前抓取本轮对话的消息时间戳（供 rollbackWithChat 使用）；即使无文件改动，只要有消息就持久化
-    const memory = this._memory?.present ? this._memory.use : undefined;
-    if (memory && typeof memory.getMessagesBySessionRange === 'function') {
-      try {
+    // 在持久化前抓取本轮对话的消息时间戳（供 rollbackWithChat 使用）；即使无文件改动，只要有消息就持久化。
+    // memory 的提供者自己撤回登记之后、本插件关完之前取不到它（访问句柄的成员就抛）：同样算抓取失败，改过文件的照写清单
+    try {
+      const memory = this._memory?.use;
+      if (memory && typeof memory.getMessagesBySessionRange === 'function') {
         // 宽松边界 200ms，用于容纳 archiveIncoming/saveMessage 时钟偏差
         const msgs = await memory.getMessagesBySessionRange(m.sessionId, m.startedAt - 200, m.endedAt + 200);
         const ours = msgs.filter(({ metadata }) => metadata?.[WellKnownMetadataKeys.TurnId] === m.turnId);
         m.messageTimestamps = ours.map(msg => msg.timestamp).filter((t): t is number => typeof t === 'number');
-      } catch (err) {
-        this.logger.warn(`抓取本轮消息时间戳失败: ${(err as Error).message}`);
       }
+    } catch (err) {
+      this.logger.warn(`抓取本轮消息时间戳失败: ${(err as Error).message}`);
     }
     if (m.files.length === 0 && (!m.messageTimestamps || m.messageTimestamps.length === 0)) {
       this.logger.debug(`checkpoint 回合无改动，跳过 ${m.turnId}`);
@@ -458,14 +459,14 @@ export class CheckpointServiceImpl implements CheckpointService {
       return result;
     }
 
-    const memory = this._memory?.present ? this._memory.use : undefined;
-    if (!memory || typeof memory.deleteMessagesByTimestamps !== 'function') {
-      result.errors.push({ uri: '', reason: t('noDeleteByTimestamps') });
-      result.ok = false;
-      return result;
-    }
-
+    // memory 取不到时（提供者自己撤回了登记）访问句柄的成员就抛：与删除失败一样报在结果里，文件回滚已经做完
     try {
+      const memory = this._memory?.use;
+      if (!memory || typeof memory.deleteMessagesByTimestamps !== 'function') {
+        result.errors.push({ uri: '', reason: t('noDeleteByTimestamps') });
+        result.ok = false;
+        return result;
+      }
       result.deletedMessages = await memory.deleteMessagesByTimestamps(sessionId, timestamps);
       result.chatDeleted = true;
     } catch (err) {

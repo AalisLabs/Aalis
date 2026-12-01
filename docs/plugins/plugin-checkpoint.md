@@ -16,7 +16,7 @@ definePlugin({
   subsystem: 'scheduler',
   uses: {
     storage,
-    memory: optional(memory),
+    memory,
     contributions: optional(contributions),
     sessionManager: optional(sessionManager),
     authority: optional(authority),
@@ -59,4 +59,4 @@ definePlugin({
 
 ## 拆卸顺序
 
-`storage` 声明为 required，不只是因为快照要经它落盘，更是为了关停次序。关停以激活为单位分 drain / close：checkpoint 对 storage 是普通依赖，消费者整个 close 完提供者才 drain；单独禁用或热重载 storage 而没有别的 storage 提供者时，本插件并入同一批先关。因此拆卸时提交还在跑的回合（`flushAll()`）总能调 `storage.use.writeFile`。提交放在 `lifecycle.use.onDrain`：它要向 optional 的 memory 抓这一轮的消息时间戳，memory 的提供者经 optional 依赖又用到本插件时两者成环，关停先放行环内的收尾，清理时 memory 可能已撤下。`onDispose` 再提交一遍收尾之后才开始的回合。
+`storage` 与 `memory` 声明为 required，不只是因为快照与清单要经 storage 落盘、提交一轮时要向 memory 取这一轮消息的时间戳（连对话回滚按它删消息），更是为了关停次序。关停以激活为单位分 drain / close：checkpoint 对它们是普通依赖，消费者整个 close 完提供者才 drain；单独禁用或热重载 storage 或 memory 而没有别的提供者时，本插件并入同一批先关。因此拆卸时提交还在跑的回合（`flushAll()`）总能调 `storage.use.writeFile`，也取得到这一轮的消息时间戳。提交放在 `lifecycle.use.onDrain`（数据交接放收尾），`onDispose` 再提交一遍收尾之后、撤回钩子之前才开始的回合。

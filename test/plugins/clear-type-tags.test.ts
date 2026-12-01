@@ -6,6 +6,7 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
@@ -31,6 +32,7 @@ async function world() {
   provideHostPaths(app, base);
   await app.plugins.register(storageLocal, {});
   await app.plugins.register(personaPlugin, {});
+  await app.plugins.register(memoryInMemoryPlugin);
   await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', keepSessions: 0 });
   const inactive = app.plugins
     .getStatus()

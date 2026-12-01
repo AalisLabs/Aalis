@@ -9,6 +9,7 @@ import { App, definePlugin, provide, services } from '../../packages/core/src/in
 import { configSchema } from '../../packages/plugin-checkpoint/src/config.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import { CheckpointServiceImpl, normalizeConfig } from '../../packages/plugin-checkpoint/src/service.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -49,6 +50,7 @@ describe('checkpoint × storage (真 fs)', () => {
         // data:/ 与 tmp:/ 是内部根（数据目录的 state/ 与 tmp/），不在用户 roots 里声明
       ],
     });
+    await app.plugins.register(memoryInMemoryPlugin);
     await app.plugins.register(checkpointPlugin, {
       rootDir: 'data:/checkpoints',
       coverage: 'all',
@@ -388,6 +390,7 @@ describe('checkpoint rootDir 配置', () => {
     try {
       await registerHubs(app);
       app.bind({ provide }).provide.use(storageService, {} as never);
+      await app.plugins.register(memoryInMemoryPlugin);
       await app.plugins.register(checkpointPlugin, { rootDir: 'relative/path' });
       expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('error');
       expect(app.bind({ services }).services.use.get(checkpoint)).toBeUndefined();

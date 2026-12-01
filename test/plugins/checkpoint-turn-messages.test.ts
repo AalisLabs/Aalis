@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
@@ -9,6 +9,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, lifecycle, optional, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -17,14 +18,18 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import {
   type IncomingMessage,
+  type Message,
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 连对话回滚按回合认消息：一轮提交时只记时间窗里属于这一轮的消息，即元数据的回合 id 是这一轮的（输入、工具调用组、回复、
@@ -166,9 +171,9 @@ describe('连对话回滚只删这一轮的消息', () => {
 });
 
 describe('停机时还在跑的回合', () => {
-  // memory 的提供者经 optional 依赖又用到 checkpoint 时两者成环，关停先放行环内的收尾，后登记的 memory 可能先关完、撤下服务，
-  // 拆卸时提交这一轮就抓不到它的消息时间戳，连对话回滚删不掉这一轮的消息
-  it('memory 提供者与 checkpoint 经 optional 依赖成环且先关：提交照样记下这一轮的消息时间戳', async () => {
+  // memory 的提供者经 optional 依赖又用到 checkpoint 时两者成环；checkpoint 对 memory 是 required，环里它先关完，memory 才收尾，
+  // 拆卸时提交这一轮取得到消息时间戳
+  it('memory 提供者经 optional 依赖用到 checkpoint、两者成环：停机时提交照样记下这一轮的消息时间戳', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
@@ -262,5 +267,170 @@ describe('停机时还在跑的回合', () => {
     const manifests = readdirSync(base, { recursive: true, encoding: 'utf8' }).filter(p => p.endsWith('manifest.json'));
     expect(manifests, '这一轮没有提交').toHaveLength(1);
     expect(JSON.parse(readFileSync(join(base, manifests[0]), 'utf8')).messageTimestamps).toEqual([at]);
+  });
+});
+
+describe('记忆的提供者在一轮进行中停用', () => {
+  // 提交一轮时向 memory 取这一轮消息的时间戳，连对话回滚按它删。提供者在一轮进行中停用时，checkpoint 随之先关、在收尾里
+  // 提交这一轮，这时 memory 还在；提供者回来之后，连对话回滚删得掉这一轮的消息
+  it.each([
+    ['改了文件的一轮', true],
+    ['只有对话的一轮', false],
+  ])('这一轮结束后提供者又启用：连对话回滚删掉这一轮的消息（%s）', async (_name, editsFile) => {
+    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    dirs.push(base);
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    provideHostPaths(app, base);
+    await app.plugin(storageLocalPlugin, {});
+    // 消息存在提供者之外（如数据库）的记忆后端：提供者停用再启用，消息还在
+    const stored: Array<Message & { timestamp: number }> = [];
+    await app.plugin(
+      definePlugin({
+        name: 'zz-memory',
+        uses: { provide },
+        apply(caps) {
+          caps.provide.use(memory, {
+            getMessagesBySessionRange: async (_sessionId: string, from: number, to: number) =>
+              stored.filter(m => m.timestamp >= from && m.timestamp <= to),
+            deleteMessagesByTimestamps: async (_sessionId: string, timestamps: number[]) => {
+              const before = stored.length;
+              stored.splice(0, before, ...stored.filter(m => !timestamps.includes(m.timestamp)));
+              return before - stored.length;
+            },
+          } as never);
+        },
+      }),
+    );
+    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    const host = app.bind({ hooks, storage, checkpoint });
+    const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
+    const reached = deferred();
+    const ended = deferred();
+    const turn = host.hooks.use.run(
+      'agent:turn:before',
+      { turnId: 'zz-turn', sessionId: SESSION, inputs: [input] },
+      async () => {
+        if (editsFile) await host.storage.use.writeFile('workspace:/a.txt', 'x');
+        stored.push({
+          role: 'user',
+          content: '<A>',
+          timestamp: Date.now(),
+          metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-turn' },
+        });
+        reached.resolve();
+        await ended.promise;
+      },
+    );
+    await reached.promise;
+
+    expect(await app.plugins.disable('zz-memory')).toBe(true);
+    ended.resolve();
+    await turn;
+    expect(await app.plugins.enable('zz-memory')).toBe(true);
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
+
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    expect(result).toMatchObject({ chatDeleted: true, deletedMessages: 1 });
+    expect(stored).toEqual([]);
+  });
+});
+
+describe('记忆的提供者自己撤回登记', () => {
+  // 撤回当场生效，checkpoint 随后被拿下，这期间 memory 取不到。回合的清单与备份存在 storage 里，不靠 memory：
+  // 提交照样写下清单，连对话回滚照样把文件回滚完、把删不了消息报在结果里
+
+  /** 存储、一个能自己撤回登记的记忆提供者与 checkpoint；消息存在提供者之外 */
+  async function world() {
+    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    dirs.push(base);
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    provideHostPaths(app, base);
+    await app.plugin(storageLocalPlugin, {});
+    const stored: Array<Message & { timestamp: number }> = [];
+    let withdraw = (): void => {};
+    await app.plugin(
+      definePlugin({
+        name: 'zz-memory',
+        uses: { provide },
+        apply(caps) {
+          withdraw = caps.provide.use(memory, {
+            getMessagesBySessionRange: async (_sessionId: string, from: number, to: number) =>
+              stored.filter(m => m.timestamp >= from && m.timestamp <= to),
+            deleteMessagesByTimestamps: async () => 0,
+          } as never);
+        },
+      }),
+    );
+    await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
+    const host = app.bind({ hooks, storage, checkpoint });
+    /** 跑一轮：写一个文件、记一条属于这一轮的消息，到 gate 落定才结束 */
+    const turn = (gate: Promise<void>, reached = deferred()) => ({
+      reached: reached.promise,
+      done: host.hooks.use.run(
+        'agent:turn:before',
+        {
+          turnId: 'zz-turn',
+          sessionId: SESSION,
+          inputs: [{ message: { content: '<A>', sessionId: SESSION, platform: 'test' } }],
+        },
+        async () => {
+          await host.storage.use.writeFile('workspace:/a.txt', 'x');
+          stored.push({
+            role: 'user',
+            content: '<A>',
+            timestamp: Date.now(),
+            metadata: { [WellKnownMetadataKeys.TurnId]: 'zz-turn' },
+          });
+          reached.resolve();
+          await gate;
+        },
+      ),
+    });
+    /** 那一轮写的文件还在不在 */
+    const written = () =>
+      host.storage.use.stat('workspace:/a.txt').then(
+        () => true,
+        () => false,
+      );
+    return { app, host, turn, written, withdraw: () => withdraw() };
+  }
+
+  it('一轮进行中撤回：这一轮的清单照样落盘，提供者回来之后改过的文件回滚得了', async () => {
+    const { app, host, turn, written, withdraw } = await world();
+    const ended = deferred();
+    const running = turn(ended.promise);
+    await running.reached;
+
+    withdraw();
+    ended.resolve();
+    await running.done;
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('pending');
+
+    expect(await app.plugins.bounce('zz-memory')).toBe(true);
+    // checkpoint 被拿下之后的清理还在进行时状态已显示 pending：等到它清理完、随提供者回来又起来
+    await vi.waitFor(() => expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active'));
+    expect(await written()).toBe(true);
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    expect(result.ok).toBe(true);
+    expect(await written()).toBe(false);
+  });
+
+  it('连对话回滚途中撤回：文件照样回滚完，删不了消息报在结果里，不抛', async () => {
+    const { host, turn, written, withdraw } = await world();
+    await turn(Promise.resolve()).done;
+    expect(await written()).toBe(true);
+
+    const rolling = host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    withdraw();
+    const result = await rolling;
+    expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
+    expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('删除消息失败') }]);
+    expect(await written()).toBe(false);
   });
 });

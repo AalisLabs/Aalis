@@ -7,6 +7,7 @@ import { type StorageService, storage as storageService } from '../../packages/a
 import { App } from '../../packages/core/src/index.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
 import type { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -34,6 +35,7 @@ describe('checkpoint × 数据目录布局的内部根', () => {
         { name: 'ws', path: join(base, 'ws'), kind: 'workspace', readable: true, writable: true, deletable: true },
       ],
     });
+    await app.plugins.register(memoryInMemoryPlugin);
     await app.plugins.register(checkpointPlugin, { rootDir: 'data:/checkpoints', keepSessions: 0 });
     const host = app.bind({ storage: storageService, checkpoint });
     storage = host.storage.use;
