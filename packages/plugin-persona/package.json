@@ -56,7 +56,6 @@
     "service": {
       "optional": [
         "platform",
-        "storage",
         "session-manager",
         "host-config",
         "session-settings",
@@ -69,7 +68,8 @@
         "config",
         "hooks",
         "logger",
-        "provide"
+        "provide",
+        "storage"
       ]
     }
   }

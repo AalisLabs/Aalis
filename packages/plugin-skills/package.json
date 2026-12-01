@@ -53,7 +53,6 @@
       "optional": [
         "host-config",
         "session-settings",
-        "storage",
         "tools",
         "webui-server"
       ],
@@ -65,7 +64,8 @@
         "contributions",
         "hooks",
         "logger",
-        "provide"
+        "provide",
+        "storage"
       ]
     }
   }

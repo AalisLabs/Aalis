@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 
 // ════════════════════════════════════════════════════════════
 // skills 工具权限档定格。
@@ -28,6 +30,8 @@ async function collectTools(): Promise<Captured[]> {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
   const host = app.bind({ provide, services });
+  // skills 的必需依赖：空的内存存储，技能表为空
+  host.provide.use(storage, memoryStorage(new Map()));
   host.provide.use(tools, {
     register(tool: Captured & { definition: { function: { name: string } } }) {
       captured.push({

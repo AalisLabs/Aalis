@@ -30,7 +30,7 @@ describe('persona 角色卡 outputFormatRetries（真 fs + 真钩子）', () => 
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    // storage 先装：persona 的 storage 是可选依赖，缺席时它照样激活，只是一张卡都读不到
+    // storage 先装：persona 要等存储在场才激活，这样登记它时就当场激活完
     await app.plugin(storageLocal, {});
     await app.plugin(personaPlugin, {});
     // 停在 pending 的插件既不提供服务也不挂中间件，下面的钩子断言会退化成恒真

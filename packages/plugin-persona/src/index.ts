@@ -479,7 +479,7 @@ const uses = {
   /** 登记 /clear 的 persona 类型 */
   contributions: optional(contributionsCap),
   platform: optional(platformService),
-  storage: optional(storageService),
+  storage: storageService,
   sessionManager: optional(sessionManagerService),
   /** 按会话读本插件的四项；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFields),
@@ -584,7 +584,7 @@ async function run(caps: Caps): Promise<void> {
     return sawInvalid ? INVALID : undefined;
   }
 
-  /** 扫描人设目录，预填 cache。目录不存在算零张卡；列不出（storage 缺席、读错误）时抛错，由 scanOnce 记 warn、不剔卡。 */
+  /** 扫描人设目录，预填 cache。目录不存在算零张卡；列不出（读错误）时抛错，由 scanOnce 记 warn、不剔卡。 */
   async function scanAll(svc: PersonaServiceImpl): Promise<Set<string>> {
     const seenNames = new Set<string>();
     let result: Awaited<ReturnType<StorageService['list']>>;
@@ -631,7 +631,6 @@ async function run(caps: Caps): Promise<void> {
   const service = new PersonaServiceImpl(card, { statePersistence, timeInjection, timeZone }, options =>
     fields.get(options?.sessionId, { platform: options?.platform }),
   );
-  provide.use(persona, service);
 
   /** 全量扫描 → cache（listModels / 动态切换用），剔除已消失的卡，并按 cache 刷新主卡 */
   async function scanOnce(reason: string): Promise<void> {
@@ -667,6 +666,48 @@ async function run(caps: Caps): Promise<void> {
     });
     return scanning;
   }
+
+  // 跟随 storage：挂上即补建人设目录、挂监听、全量扫描；选中的存储换成另一家时，先跑上次返回的清理关掉挂在旧的一家上的
+  // 监听，再在新的一家上重挂。storage 是必需依赖，follow 当场挂上：等最近挂上的那一遍扫完才发布人设服务、
+  // 挂钩子（这期间选中的存储换了的，接着等新的一家上的那一遍），对外时各张卡已按存储载入。
+  // 上面读主卡期间提供者都离开的，本插件已被拿下：follow 不挂，下面的发布与登记也都不生效。
+  let latest: Promise<void> | undefined;
+  caps.storage.follow(() => {
+    const offs: Array<() => void> = [];
+    let cancelled = false;
+    latest = (async () => {
+      // 首启人设目录尚不存在时 watch 会 ENOENT：先补建。
+      // 与监听分开：只读根 / 符号链接目录上 mkdir 会抛，不能连带放弃对已存在目录的监听。
+      try {
+        await storage.stat(cardsDir);
+      } catch {
+        try {
+          await storage.mkdir(cardsDir);
+        } catch {
+          /* 建不了就照旧：下面的监听会给出失败原因 */
+        }
+      }
+      if (cancelled) return;
+      // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）
+      try {
+        offs.push(storage.watch(cardsDir, () => void refresh(`目录变化已重新加载（${cardsDir}）`)));
+      } catch (err) {
+        logger.use.warn(`persona 目录监听失败（${cardsDir}）：${err}`);
+      }
+      await refresh('扫描完成');
+    })();
+    return () => {
+      cancelled = true;
+      for (const off of offs.splice(0)) off();
+    };
+  });
+  let scanned: Promise<void> | undefined;
+  do {
+    scanned = latest;
+    await scanned;
+  } while (scanned !== latest);
+
+  provide.use(persona, service);
 
   // 参与 memory:clear 清除当前会话的 persona 状态；登记 persona 类型，/clear -t 才选得中
   caps.contributions.use.contribute('memory:clear-type', { id: 'persona', label: t('clearType') });
@@ -890,40 +931,4 @@ async function run(caps: Caps): Promise<void> {
       }
     }
   });
-
-  // 跟随 storage：在场即补建人设目录、挂监听、全量扫描；提供者换代（重启 / 改配置 / 晚上线）时重挂。
-  // 换代时 follow 先跑上次返回的清理，关掉挂在旧提供者上的监听。
-  // 此刻 storage 在场就等这一遍扫完：激活完各张卡已按存储加载；不在场则等它上线再挂。
-  let first: Promise<void> | undefined;
-  caps.storage.follow(() => {
-    const offs: Array<() => void> = [];
-    let cancelled = false;
-    const task = (async () => {
-      // 首启人设目录尚不存在时 watch 会 ENOENT：先补建。
-      // 与监听分开：只读根 / 符号链接目录上 mkdir 会抛，不能连带放弃对已存在目录的监听。
-      try {
-        await storage.stat(cardsDir);
-      } catch {
-        try {
-          await storage.mkdir(cardsDir);
-        } catch {
-          /* 建不了就照旧：下面的监听会给出失败原因 */
-        }
-      }
-      if (cancelled) return;
-      // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）
-      try {
-        offs.push(storage.watch(cardsDir, () => void refresh(`目录变化已重新加载（${cardsDir}）`)));
-      } catch (err) {
-        logger.use.warn(`persona 目录监听失败（${cardsDir}）：${err}`);
-      }
-      await refresh('扫描完成');
-    })();
-    first ??= task;
-    return () => {
-      cancelled = true;
-      for (const off of offs.splice(0)) off();
-    };
-  });
-  await first;
 }

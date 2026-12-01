@@ -16,7 +16,7 @@ export default definePlugin({
   uses: {
     tools: optional(tools),
     webui: optional(webuiServer),
-    storage: optional(storage),
+    storage,
     sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
     contributions,
@@ -58,6 +58,8 @@ export default definePlugin({
 1. Discovery：`discoveryEnabled` 开启时，通过 `agent:prompt` 贡献点向 system prompt 注入一行静态路标，提示 agent 用 `list_skills` 检索、`load_skill` 加载；不注入技能清单本身。这个会话一个技能都没启用时不注入
 2. Activation：调用 `load_skill(name)`，或在 `triggersEnabled` 开启时由 `agent:input:before` 中间件以 frontmatter `triggers` 正则匹配用户消息自动激活（只在这个会话启用的技能里找）
 3. Execution：`discoveryEnabled` 开启时，已激活技能的 SKILL.md 正文与附属资源清单经 `agent:prompt` 贡献注入该会话后续的模型调用，agent 按指令使用 scripts/references；关闭时不注入激活正文
+
+`storage` 是必需依赖：有存储在场本插件才激活，初始化里扫完技能目录才发布服务、挂钩子、登记工具与贡献；选中的存储换成另一家时在新的一家上重挂监听并重扫。各会话已激活的技能记在这次激活里：本插件重启（改它的配置，或没有别的存储可用时存储提供者重启、改配置）后，会话要重新激活技能。
 
 ## 技能的设置页
 

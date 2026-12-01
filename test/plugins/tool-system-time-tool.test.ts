@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
@@ -21,7 +23,10 @@ describe('system_time', () => {
     apps.push(app);
     await registerHubs(app);
     const registry = makeToolRegistry(app.logger);
-    app.bind({ provide }).provide.use(tools, registry);
+    const host = app.bind({ provide });
+    host.provide.use(tools, registry);
+    // persona 的必需依赖：空的内存存储
+    host.provide.use(storage, memoryStorage(new Map()));
     await app.plugin(personaPlugin, { timeInjection: true });
     await app.plugin(toolSystem);
     expect(app.plugins.getPlugin(personaPlugin.name)?.state).toBe('active');

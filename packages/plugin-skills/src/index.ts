@@ -269,7 +269,7 @@ function validateSkillRelPath(relPath: string): string {
 const uses = {
   tools: optional(tools),
   webui: optional(webuiServer),
-  storage: optional(storage),
+  storage: storage,
   /** 启用的技能按调用所在的会话读；缺席时只取本插件配置里的值 */
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
@@ -455,7 +455,7 @@ async function run(caps: Caps): Promise<void> {
       try {
         result = await storage.list(uri);
       } catch (err) {
-        // 根目录列不出（storage 缺席、读错误）时整次扫描失败、保留上一版缓存，别拿空结果把技能全部替换掉；
+        // 根目录列不出（读错误）时整次扫描失败、保留上一版缓存，别拿空结果把技能全部替换掉；
         // 根目录不存在算零个技能，子目录列不出照旧跳过
         if (depth === 0 && !isStorageNotFound(err)) throw err;
         return;
@@ -524,36 +524,9 @@ async function run(caps: Caps): Promise<void> {
     return all.filter(s => set.has(s.name));
   }
 
-  // 「启用的技能」下拉的可选项：'*'（全部技能）在前，其余是现有的技能，说明取技能的 description
-  contributions.use.contribute('webui:options', {
-    id: 'skills',
-    list: () => [
-      { value: '*', label: t('allSkills') },
-      ...[...skillsCache.values()].map(s => ({ value: s.name, label: s.name, description: s.description })),
-    ],
-  });
-
   // ── 注入源标记 ──
   const DISCOVERY_SOURCE = 'skills-discovery';
   const ACTIVATION_SOURCE_PREFIX = 'skills-activation:';
-
-  // ── Discovery: agent:prompt 贡献（knowledge 槽）注入一行静态路标 ──
-  // 不注入技能清单本身：清单随技能增删变化会打前缀缓存，且体积随技能数线性膨胀。
-  // 路标是常量文本，具体技能靠 list_skills 检索（keyword 匹配 / offset 翻页）。
-  if (config.discoveryEnabled) {
-    contributions.use.contribute('agent:prompt', {
-      id: DISCOVERY_SOURCE,
-      anchor: 'knowledge',
-      build(view) {
-        if (getAllowedSkills(view.sessionId, view.platform).length === 0) return null;
-        return (
-          '存在可复用技能库。当任务可能有现成技能（专项工作流、操作指引等）时，' +
-          '先调用 list_skills 检索（可传 keyword，翻页用 offset），' +
-          '再调用 load_skill(name) 加载所需技能的完整指令。'
-        );
-      },
-    });
-  }
 
   // ── 激活正文：每个被激活过的 skill 一份贡献（knowledge 槽）──
   // spec 在技能首次激活时注册（同名幂等）；build 按 view.sessionId 判断该会话
@@ -599,34 +572,6 @@ async function run(caps: Caps): Promise<void> {
     });
   }
 
-  // ── 自动激活：agent:input:before 监听 user message 文本 ──
-  if (config.triggersEnabled) {
-    hooks.use.middleware('agent:input:before', async (data, next) => {
-      const sessionId = data.message?.sessionId;
-      const text = data.message?.content;
-      if (sessionId && typeof text === 'string' && text.length > 0) {
-        const visible = getAllowedSkills(sessionId, data.message.platform);
-        const session = ensureSessionSet(sessionId);
-        // ReDoS 兜底：triggers 现仅由 sensitive 门禁的 skill 工具写入，但仍对被测输入截断上界，
-        // 使任意（含病态回溯）正则的匹配耗时有界。触发匹配只需看开头一段，2000 字符足够。
-        const probe = text.length > 2000 ? text.slice(0, 2000) : text;
-        for (const skill of visible) {
-          if (session.has(skill.name)) continue;
-          const regexes = getTriggersFor(skill);
-          for (const re of regexes) {
-            if (re.test(probe)) {
-              session.add(skill.name);
-              contributeActivation(skill.name);
-              logger.info(`skill "${skill.name}" 已自动激活 (session=${sessionId}, regex=${re})`);
-              break;
-            }
-          }
-        }
-      }
-      await next();
-    });
-  }
-
   /** 写一个附属文件：校验相对路径与大小上限后落盘，返回规范化后的相对路径 */
   async function writeSkillFile(dirUri: string, f: SkillFileInput): Promise<string> {
     const rel = validateSkillRelPath(f.relPath);
@@ -658,7 +603,7 @@ async function run(caps: Caps): Promise<void> {
       }
       const folderName = sanitizeFolderName(input.name);
       const dirUri = joinUri(skillsDir, folderName);
-      // 目标目录不能已存在：stat 报不存在才创建，别的错误（没有权限、存储不可用）照样抛出
+      // 目标目录不能已存在：stat 报不存在才创建，别的错误（如没有权限）照样抛出
       const found = await storage.stat(dirUri).catch((err: unknown) => {
         if (isStorageNotFound(err)) return undefined;
         throw err;
@@ -800,6 +745,109 @@ async function run(caps: Caps): Promise<void> {
       return s ? [...s] : [];
     },
   };
+
+  // ── 跟随 storage：挂上即补建目录、挂监听、全量扫描；选中的存储换成另一家时，先关掉挂在旧的一家上的监听再重挂 ──
+  // storage 是必需依赖，初始化时一定在场，follow 当场挂上：等最近挂上的那一遍扫完才登记贡献、钩子、服务与工具（这期间选中的
+  // 存储换了的，接着等新的一家上的那一遍），对外时技能表已按存储载入。
+  // 设置页在前面先登记：每次扫描收尾都要经它的句柄通知界面重取。
+  async function rescanAndLog(level: 'info' | 'debug', reason: string): Promise<void> {
+    try {
+      await service.rescan();
+      logger[level](`skills ${reason} uri=${skillsDir}，现有 ${skillsCache.size} 个技能`);
+    } catch (err) {
+      logger.warn(`扫描 skills 失败（${reason}）：${err}`);
+    }
+  }
+  let latest: Promise<void> | undefined;
+  caps.storage.follow(() => {
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    latest = (async () => {
+      // 首启目录尚不存在时 watch 会 ENOENT：先补建；与监听分开，mkdir 失败（只读根 / 符号链接）不连带放弃监听
+      try {
+        await storage.stat(skillsDir);
+      } catch {
+        try {
+          await storage.mkdir(skillsDir);
+        } catch {
+          /* 建不了就照旧：下面的监听会给出失败原因 */
+        }
+      }
+      if (cancelled) return;
+      // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）。
+      // storage 层只按路径去抖，多次触发的合并靠 rescanSkills 的串行化
+      try {
+        off = storage.watch(skillsDir, () => void rescanAndLog('debug', '目录变化，已重新扫描'));
+      } catch (err) {
+        logger.warn(`skills 目录监听启动失败，请手动调用 skill_rescan: ${err}`);
+      }
+      await rescanAndLog('info', '已扫描');
+    })();
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  });
+  let scanned: Promise<void> | undefined;
+  do {
+    scanned = latest;
+    await scanned;
+  } while (scanned !== latest);
+
+  // 「启用的技能」下拉的可选项：'*'（全部技能）在前，其余是现有的技能，说明取技能的 description
+  contributions.use.contribute('webui:options', {
+    id: 'skills',
+    list: () => [
+      { value: '*', label: t('allSkills') },
+      ...[...skillsCache.values()].map(s => ({ value: s.name, label: s.name, description: s.description })),
+    ],
+  });
+
+  // ── Discovery: agent:prompt 贡献（knowledge 槽）注入一行静态路标 ──
+  // 不注入技能清单本身：清单随技能增删变化会打前缀缓存，且体积随技能数线性膨胀。
+  // 路标是常量文本，具体技能靠 list_skills 检索（keyword 匹配 / offset 翻页）。
+  if (config.discoveryEnabled) {
+    contributions.use.contribute('agent:prompt', {
+      id: DISCOVERY_SOURCE,
+      anchor: 'knowledge',
+      build(view) {
+        if (getAllowedSkills(view.sessionId, view.platform).length === 0) return null;
+        return (
+          '存在可复用技能库。当任务可能有现成技能（专项工作流、操作指引等）时，' +
+          '先调用 list_skills 检索（可传 keyword，翻页用 offset），' +
+          '再调用 load_skill(name) 加载所需技能的完整指令。'
+        );
+      },
+    });
+  }
+
+  // ── 自动激活：agent:input:before 监听 user message 文本 ──
+  if (config.triggersEnabled) {
+    hooks.use.middleware('agent:input:before', async (data, next) => {
+      const sessionId = data.message?.sessionId;
+      const text = data.message?.content;
+      if (sessionId && typeof text === 'string' && text.length > 0) {
+        const visible = getAllowedSkills(sessionId, data.message.platform);
+        const session = ensureSessionSet(sessionId);
+        // ReDoS 兜底：triggers 现仅由 sensitive 门禁的 skill 工具写入，但仍对被测输入截断上界，
+        // 使任意（含病态回溯）正则的匹配耗时有界。触发匹配只需看开头一段，2000 字符足够。
+        const probe = text.length > 2000 ? text.slice(0, 2000) : text;
+        for (const skill of visible) {
+          if (session.has(skill.name)) continue;
+          const regexes = getTriggersFor(skill);
+          for (const re of regexes) {
+            if (re.test(probe)) {
+              session.add(skill.name);
+              contributeActivation(skill.name);
+              logger.info(`skill "${skill.name}" 已自动激活 (session=${sessionId}, regex=${re})`);
+              break;
+            }
+          }
+        }
+      }
+      await next();
+    });
+  }
 
   provide.use(skills, service);
 
@@ -1202,48 +1250,4 @@ async function run(caps: Caps): Promise<void> {
       return JSON.stringify({ ok: true, count: skillsCache.size });
     },
   });
-
-  // ── 跟随 storage：在场即补建目录、挂监听、全量扫描；提供者换代（重启 / 改配置 / 晚上线）时重挂 ──
-  // 换代时 follow 先跑上次返回的清理，关掉挂在旧提供者上的监听。
-  // 此刻 storage 在场就等这一遍扫完：激活完技能已加载；不在场则等它上线再挂。
-  async function rescanAndLog(level: 'info' | 'debug', reason: string): Promise<void> {
-    try {
-      await service.rescan();
-      logger[level](`skills ${reason} uri=${skillsDir}，现有 ${skillsCache.size} 个技能`);
-    } catch (err) {
-      logger.warn(`扫描 skills 失败（${reason}）：${err}`);
-    }
-  }
-  let first: Promise<void> | undefined;
-  caps.storage.follow(() => {
-    let off: (() => void) | undefined;
-    let cancelled = false;
-    const task = (async () => {
-      // 首启目录尚不存在时 watch 会 ENOENT：先补建；与监听分开，mkdir 失败（只读根 / 符号链接）不连带放弃监听
-      try {
-        await storage.stat(skillsDir);
-      } catch {
-        try {
-          await storage.mkdir(skillsDir);
-        } catch {
-          /* 建不了就照旧：下面的监听会给出失败原因 */
-        }
-      }
-      if (cancelled) return;
-      // 先挂监听再扫描：扫描期间的改动不会漏掉（由它触发的重扫排在本次扫描之后）。
-      // storage 层只按路径去抖，多次触发的合并靠 rescanSkills 的串行化
-      try {
-        off = storage.watch(skillsDir, () => void rescanAndLog('debug', '目录变化，已重新扫描'));
-      } catch (err) {
-        logger.warn(`skills 目录监听启动失败，请手动调用 skill_rescan: ${err}`);
-      }
-      await rescanAndLog('info', '已扫描');
-    })();
-    first ??= task;
-    return () => {
-      cancelled = true;
-      off?.();
-    };
-  });
-  await first;
 }

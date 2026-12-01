@@ -23,7 +23,7 @@ import { deferred } from '../helpers/deferred.js';
 //   - 以前扫描一开始就清空缓存，扫描期间 list_skills / load_skill / 贡献点读到的是空的或半截的缓存；
 //   - 以前只有 service.rescan 清已编译的 triggers，load_skill / list_skills 的按需重扫之后仍用旧正则；
 //   - 扫描在飞时经服务的写入会被收尾替换盖掉，写入时排一次尾随重扫按盘上实况重建。
-// 根目录列不出（storage 缺席、读错误，不是「不存在」）时整次扫描失败：以前按空目录处理，
+// 根目录列不出（读错误，不是「不存在」）时整次扫描失败：以前按空目录处理，
 // skills 用空结果替换缓存、persona 剔掉全部非主卡，且不留日志。
 // 内存 storage 提供者：能卡住下一次对某目录的 list（目录清单在卡住前取好），能手动触发 watch 回调，
 // 并记录每个目录被 list 的次数，用来数实际跑了几次扫描。

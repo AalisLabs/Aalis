@@ -6,19 +6,20 @@ import type {} from '../../packages/api-agent/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type PersonaService, persona } from '../../packages/api-persona/src/index.js';
 import { createBotNames } from '../../packages/api-trigger/src/index.js';
-import { App, type LogEntry, LogHub, type LogLevel, services } from '../../packages/core/src/index.js';
+import { App, type LogEntry, LogHub, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // persona 从 storage 载入角色卡：
-//   1. 冷启动时 persona 与 storage-local 连着登记、各自起，storage-local 做完真实 I/O 才发布存储：apply 时读不到卡，
-//      先用内置默认；主卡完全靠跟随 storage 的首扫（refresh → reloadPrimaryCardFromCache）载入。
-//      这一步回归时人设会静默退回内置的 Aalis，其它用例都让 storage 先上线，照样全绿。
-//      storage 先上线（storage-local 初始化完才登记 persona）时，激活完各张卡都已载入。
+//   1. 人设服务一发布，各张卡已按存储载入：发布那一刻起别的插件就会用它（触发判定按主卡的名字与昵称认点名）。
+//      冷启动时 persona 与 storage-local 连着登记，storage-local 做完真实 I/O 才发布存储：storage 是 persona 的必需依赖，
+//      persona 等它在场才初始化，发布时主卡是存储里的 default.yaml，不是内置的 Aalis。
+//      主卡之外的各张卡也在发布之前扫完：storage 先在场时，发布那一刻按会话选的卡已经在，不回落主卡。
 //   2. 非主卡的 outputFormat 缓存曾按显示名写入、按文件名删除：同名的两张卡共用先解析的那份格式，
 //      热改非主卡的 outputFormat 要重启才生效（此时 outputFormatPrompt 已是新文本，两边对不上）。
 //      现按卡对象缓存，重扫换入新卡对象后旧缓存自然失效。
@@ -86,15 +87,19 @@ describe('persona 角色卡载入（真 storage-local）', () => {
 
   /**
    * storageFirst=true 时等 storage-local 初始化完再登记 persona；false 时 persona 排在 storage-local 前面连着登记；
-   * 传 logHub 时收 logLevel（缺省 warn）及以上的日志；config 并进人设插件的配置
+   * 传 logHub 时收 warn 及以上的日志；config 并进人设插件的配置；atPublish 在人设服务发布的那一刻同步调用
    */
   async function boot(
     storageFirst: boolean,
     {
       logHub,
-      logLevel = 'warn',
       config = {},
-    }: { logHub?: LogHub; logLevel?: LogLevel; config?: Record<string, unknown> } = {},
+      atPublish,
+    }: {
+      logHub?: LogHub;
+      config?: Record<string, unknown>;
+      atPublish?: (svc: PersonaService) => void;
+    } = {},
   ): Promise<PersonaService> {
     const personaEntry = {
       definition: personaPlugin,
@@ -105,8 +110,10 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       definition: storageLocal,
       config: { roots: [root('workspace', join(base, 'workspace'))] },
     };
-    app = new App({ logLevel: logHub ? logLevel : 'error', logHub });
+    app = new App({ logLevel: logHub ? 'warn' : 'error', logHub });
     provideHostPaths(app, base);
+    // 跟随人设服务：它一发布就同步挂上
+    if (atPublish) app.bind({ persona }).persona.follow(svc => atPublish(svc));
     await Promise.all([
       ...HUB_PLUGINS.map(definition => app.plugin(definition)),
       app.plugin(sessionValuesPlugin(SESSIONS)),
@@ -114,6 +121,8 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       app.plugin(storageEntry.definition, storageEntry.config),
     ]);
     if (storageFirst) await app.plugin(personaEntry.definition, personaEntry.config);
+    // 连着登记时 persona 等 storage-local 发布存储才开始初始化，登记返回时它可能还在初始化
+    else await pluginsSettled(app);
     expect(app.plugins.getPlugin(personaPlugin.name)?.state, 'persona 未激活').toBe('active');
     return getService();
   }
@@ -129,19 +138,25 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('persona 先于 storage-local 连着登记：storage 上线后首扫载入主卡', async () => {
-    writeCard('default.yaml', 'name: 探针主卡\ndescription: d\nprompt: 主卡正文\n');
-    const logHub = new LogHub();
-    const logs: LogEntry[] = [];
-    logHub.onEntry(e => logs.push(e));
-    const svc = await boot(false, { logHub, logLevel: 'info' });
-    // 前提：apply 时 storage 尚未上线，没读到主卡——否则本用例测的是 apply 而不是首扫
-    expect(
-      logs.some(e => e.message.includes('使用内置默认角色')),
-      '前提不成立：apply 时已读到主卡',
-    ).toBe(true);
-    expect(await waitUntil(() => svc.getPersonaName() === '探针主卡'), 'storage 上线后主卡未载入').toBe(true);
-    expect(svc.getSystemPrompt()).toContain('主卡正文');
+  it('persona 与 storage-local 连着登记：人设服务发布时主卡的名字、昵称与提示词已按存储载入', async () => {
+    writeCard('default.yaml', 'name: 探针主卡\nnick_name: [小探]\ndescription: d\nprompt: 主卡正文\n');
+    const seen: Array<[string, string[], boolean]> = [];
+    await boot(false, {
+      atPublish: svc =>
+        void seen.push([svc.getPersonaName(), svc.getNickNames?.() ?? [], svc.getSystemPrompt().includes('主卡正文')]),
+    });
+    expect(seen, '发布时用的是内置默认角色').toEqual([['探针主卡', ['小探'], true]]);
+  });
+
+  it('storage 先在场：人设服务发布时主卡之外的各张卡已扫完', async () => {
+    writeCard('default.yaml', 'name: Main\ndescription: m\nprompt: m\n');
+    writeCard('b.yaml', 'name: Bob\ndescription: b\nprompt: b\n');
+    const seen: Array<[string, Promise<string[]> | undefined]> = [];
+    await boot(true, { atPublish: svc => void seen.push([svc.getPersonaName(as('b')), svc.listModels?.()]) });
+    expect(seen.length, '人设服务只发布一次').toBe(1);
+    const [[name, models]] = seen;
+    expect(name, '发布时按会话选的卡回落了主卡').toBe('Bob');
+    expect((await models)?.sort()).toEqual(['b', 'default']);
   });
 
   it('人设卡在存储的内容目录（self/persona）里', async () => {

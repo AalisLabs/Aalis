@@ -4,11 +4,13 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { type PersonaService, persona } from '../../packages/api-persona/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { App, type BoundOf, provide, services } from '../../packages/core/src/index.js';
 import personaPlugin from '../../packages/plugin-persona/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
@@ -46,6 +48,8 @@ describe('persona 会话环境按出生平台', () => {
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     host = app.bind(hostUses);
+    // persona 的必需依赖：空的内存存储，人设用内置的默认角色
+    host.provide.use(storage, memoryStorage(new Map()));
     const rooms = [GROUP, PRIVATE, CHANNEL, OTHER_ACCOUNT_GROUP, FORUM_ROOM];
     host.provide.use(
       memory,
