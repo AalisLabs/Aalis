@@ -1406,3 +1406,45 @@ describe('群窗口：不是只有 owner 能批的审批发在发起它的群里
     expect((await r.result).approved).toBe(true);
   });
 });
+
+describe('关闭：送达过、还没结的卡在那里说一句不再受理', () => {
+  const GONE = `${PROBE} 的审批在这里不再受理。`;
+
+  it('停用聊天审批：私聊里送达过、还没结的那张收到一句不再受理，已经批了的那张不发；之后引用它回「同意」交给 agent', async () => {
+    const s = await setup();
+    await s.say('帮我清一下');
+    const first = s.call();
+    await s.reply('同意', (await s.requested()).id);
+    expect(await first.result).toBe('ran');
+    s.call();
+    const { id } = await s.requested(2);
+    await s.app.plugins.disable('@aalis/plugin-chat-approval');
+    await vi.waitFor(() => expect(s.lines('不再受理')).toHaveLength(1));
+    expect(s.lines('不再受理', OWNER_DM)).toEqual([GONE]);
+    const answer = await s.reply('同意', id);
+    expect(s.received.map(m => m.messageId)).toContain(answer.messageId);
+  });
+
+  it('停用聊天审批：群里送达过、还没结的那张，群里收到一句不再受理', async () => {
+    const s = await setup();
+    await s.say('我在', { ...group(), userId: L1.userId });
+    s.ask();
+    await s.posted();
+    await s.app.plugins.disable('@aalis/plugin-chat-approval');
+    await vi.waitFor(() => expect(s.lines('不再受理')).toHaveLength(1));
+    expect(s.lines('不再受理', GROUP)).toEqual([GONE]);
+  });
+
+  it('停用会话服务（审批服务的提供者）：聊天审批先关完，私聊收到一句不再受理，不再收到撤销', async () => {
+    const s = await setup();
+    await s.say('帮我清一下');
+    const r = s.call();
+    await s.requested();
+    await s.app.plugins.disable('@aalis/plugin-session-server');
+    await r.result;
+    await vi.waitFor(() => expect(s.lines('不再受理')).toHaveLength(1));
+    await settle();
+    expect(s.lines('不再受理', OWNER_DM)).toEqual([GONE]);
+    expect(s.lines('审批已撤销')).toEqual([]);
+  });
+});

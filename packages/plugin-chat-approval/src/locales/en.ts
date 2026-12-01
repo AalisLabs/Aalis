@@ -25,4 +25,5 @@ export default defineLocale<Source>()({
   answerRefused: 'The answer did not take effect: {reason}',
   expired: 'The approval for {tool} has expired.',
   cancelled: 'The approval for {tool} has been cancelled.',
+  closed: 'The approval for {tool} can no longer be answered here.',
 });

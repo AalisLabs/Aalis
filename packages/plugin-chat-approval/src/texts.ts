@@ -25,6 +25,7 @@ const SOURCE = {
   answerRefused: '应答没有生效：{reason}',
   expired: '{tool} 的审批已过期。',
   cancelled: '{tool} 的审批已撤销。',
+  closed: '{tool} 的审批在这里不再受理。',
 } as const;
 export type Source = typeof SOURCE;
 

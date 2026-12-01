@@ -270,12 +270,15 @@ function runChatApproval({
     });
   }
 
+  /** 发一句到这一处，本插件开始关之后不发、不再等回执（关闭时那一句直接用 post） */
+  const send = (place: Place, text: TextRef) => post(place, text, signal);
+
   /**
-   * 发一句到这一处：宿主提示，正文按纯文字发，网关按会话的语言渲染；交回投递结果，不抛。停用之后不发；网关不在、没有适配器
-   * 接手、发送或回执出错的是没送达；等满时限、等的时候停用了、适配器报结果未知的是结果未知
+   * 发一句到这一处：宿主提示，正文按纯文字发，网关按会话的语言渲染；交回投递结果，不抛。给了 until 的，它断开之后不发、不再等
+   * 回执；网关不在、没有适配器接手、发送或回执出错的是没送达；等满时限、等的时候 until 断开、适配器报结果未知的是结果未知
    */
-  async function send(place: Place, text: TextRef): Promise<Delivery> {
-    if (signal.aborted || !gateway.present) return { state: 'failed' };
+  async function post(place: Place, text: TextRef, until?: AbortSignal): Promise<Delivery> {
+    if (until?.aborted || !gateway.present) return { state: 'failed' };
     const message: OutgoingMessage = {
       content: toSource(text),
       text,
@@ -286,7 +289,7 @@ function runChatApproval({
     try {
       await gateway.use.dispatchOutbound(message);
       if (!message.delivery) return { state: 'failed' };
-      const result = await awaitDelivery(message.delivery, signal);
+      const result = await awaitDelivery(message.delivery, until);
       if (result?.ok) return { state: 'delivered', messageIds: result.messageIds ?? [] };
       return { state: result && !result.unconfirmed ? 'failed' : 'unknown' };
     } catch (err) {
@@ -382,6 +385,17 @@ function runChatApproval({
     sweep();
     for (const place of placesOf(message, who)) attendeeOf(place, who).attendance.presence(true);
   }
+
+  // 关闭：截应答的中间件已经撤了，之后引用审批消息回的「同意」交给 agent 当成普通的话。送达过、还没结的卡在那一处各说一句
+  // 这里不再受理（网关是必需的，它等本插件关完才关）
+  lifecycle.use.onDispose(async () => {
+    const notices = [...chats.values(), ...windows.values()].flatMap(place =>
+      [...place.shown.values()]
+        .filter(({ sent }) => sent === 'delivered')
+        .map(({ approval }) => post(place, t('closed', { tool: sanitizeForCard(approval.tool) }))),
+    );
+    await Promise.all(notices);
+  });
 
   // 在场：监听入站事件，没点名、在触发相位就被吞掉的群聊也算
   events.use.on('inbound:message', message => {

@@ -140,6 +140,10 @@
 
 - @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
+### 聊天审批关闭时在送达过的卡那里说一句
+
+- @aalis/plugin-chat-approval：关闭时（停用、卸载、重载它，或审批服务的提供者要关、它随之先关），送达过某一处、还没结的卡，在那一处各发一句「exec 的审批在这里不再受理。」，等这些消息的投递回执再关完。关闭之后引用审批消息回的「同意」交给 agent 当成普通的话。停机时平台适配器可能先停下，这一句不保证发得出去。
+
 ### 数据目录布局加 `places`
 
 聊天窗口各自的文件夹放在 `<数据目录>/places/<平台段>/<类型段>/<目标段>/`（各段由窗口键的三段转义而来，见「场所与主目录」一节）。布局里先有这个目录：初始化时建出 `places/`，它下面的内容不归宿主控制面、不在拒读清单里；项目自己的 `.aalis/` 在里面照样算落点。
