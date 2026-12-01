@@ -21,6 +21,7 @@ import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/rou
 import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { freePort, waitListening } from '../helpers/net.js';
@@ -211,6 +212,7 @@ describe('webui-server 自己的配置', () => {
       { logger: silent, provider },
     );
     provideEvents(app);
+    provideMemoryStorage(app);
     apps.push(app);
     await registerFromDoc(app, store, webuiServer);
     await waitListening(port);
@@ -238,6 +240,7 @@ describe('webui-server 自己的配置', () => {
       { logger: silent },
     );
     provideEvents(app);
+    provideMemoryStorage(app);
     apps.push(app);
     await registerFromDoc(app, store, webuiServer);
     await waitListening(port);

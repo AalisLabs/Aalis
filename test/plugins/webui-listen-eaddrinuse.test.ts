@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { App, LogHub } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -28,6 +29,7 @@ describe('webui-server：监听端口被占', () => {
     });
     const app = new App({ logLevel: 'warn', logHub });
     provideEvents(app);
+    provideMemoryStorage(app);
     try {
       await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
       const hit = () => errors.some(m => m.includes('WebUI 监听') && m.includes('EADDRINUSE'));

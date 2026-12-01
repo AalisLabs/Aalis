@@ -404,7 +404,8 @@ describe('一轮的几段回复与工具调用', () => {
     });
     for (let i = 0; i < 305; i++) await s.notify(`<第 ${i} 条>`);
     await settle();
-    expect(s.frame()).not.toContain('欢迎使用');
+    // 欢迎行画的时候现算、排在最前，不是聊天区的一项，不裁
+    expect(s.frame()).toContain('欢迎使用');
     expect(s.frame()).not.toContain('<第 4 条>');
     expect(s.frame()).toContain('<第 5 条>');
     expect(s.frame()).toContain('<第 304 条>');

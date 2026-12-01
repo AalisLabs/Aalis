@@ -168,7 +168,6 @@ export default defineLocale<Source>()({
   notStorageUri: 'Not a storage address',
   notMedia: 'Only images, video and audio are served',
   fileMissing: 'The file does not exist',
-  noStorageLayout: 'The storage service is absent, so layout records cannot be read or written',
   layoutReadFailed: 'Failed to read the layout records',
   layoutOpInvalid:
     "The operation must be '{ op, page }' or '{ op, tab }': pin, unpin, move-up and move-down take page ('{ instance, pageKey }'); open-tab, close-tab, tab-up and tab-down take tab ('{ host }' or '{ instance, pageKey }'); remove-tab takes only a plugin tab ('{ instance, pageKey }'); host tabs can only be closed, not removed",

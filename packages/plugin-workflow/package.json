@@ -61,7 +61,6 @@
         "hooks",
         "lifecycle",
         "logger",
-        "plugins",
         "provide",
         "storage"
       ],

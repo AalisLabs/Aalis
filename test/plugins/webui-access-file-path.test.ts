@@ -1,5 +1,5 @@
 import type { Logger } from '@aalis/core';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
@@ -16,14 +16,13 @@ import { freePort, waitListening } from '../helpers/net.js';
 
 const ABS = '/tmp/aalis-test-root/webui/access.txt';
 const ACCESS_URI = 'data:/webui/access.txt';
-const TOKEN_URI = 'data:/webui/token';
 
 /**
- * existing：事先就有的文件与内容。held：写这些文件时等对应的 Promise 兑现才落定，别的写入过 5ms 落定。
+ * held：写这些文件时等对应的 Promise 兑现才落定，别的写入过 5ms 落定。
  * writing 是此刻还没落定的写入
  */
 function makeFakeStorage(
-  opts: { failWrite?: boolean; existing?: Record<string, string>; held?: Record<string, Promise<void>> } = {},
+  opts: { failWrite?: boolean; held?: Record<string, Promise<void>> } = {},
 ): StorageService & { written: Set<string>; writing: Set<string> } {
   const written = new Set<string>();
   const writing = new Set<string>();
@@ -55,7 +54,6 @@ function makeFakeStorage(
       }
     },
     async readFile(uri: string) {
-      if (opts.existing?.[uri] !== undefined) return opts.existing[uri];
       if (!written.has(uri)) throw new Error(`ENOENT: ${uri}`);
       return '';
     },
@@ -187,14 +185,14 @@ describe('停机等本实例自己发起的写盘落定', () => {
     return { opened, open };
   }
 
-  /** 启动本插件并等到监听之后（access.txt 此时已开始写）；不给 initial 时本插件在没有存储的情况下启动，存储由用例之后再提供 */
-  async function start(tokenMode: 'ephemeral' | 'persist', initial?: StorageService) {
+  /** 启动本插件并等到监听之后（access.txt 此时已开始写） */
+  async function start(files: StorageService) {
     const app = new App({ logLevel: 'error', logger: makeCapturingLogger([]) });
     provideEvents(app);
     apps.push(app);
-    if (initial) app.bind({ provide }).provide.use(storage, initial);
+    app.bind({ provide }).provide.use(storage, files);
     const port = await freePort();
-    await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode });
+    await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
     await waitListening(port);
     return app;
   }
@@ -202,7 +200,7 @@ describe('停机等本实例自己发起的写盘落定', () => {
   it('监听之后写 access.txt 途中停机：stop 返回时这次写入已落定', async () => {
     const write = gate();
     const fake = makeFakeStorage({ held: { [ACCESS_URI]: write.opened } });
-    const app = await start('ephemeral', fake);
+    const app = await start(fake);
     expect([...fake.writing]).toEqual([ACCESS_URI]);
     const stopped = app.stop();
     write.open();
@@ -210,46 +208,22 @@ describe('停机等本实例自己发起的写盘落定', () => {
     expect([...fake.writing]).toEqual([]);
     expect(fake.written).toContain(ACCESS_URI);
   });
-
-  it('storage 晚于本插件上线、读回 token 后重写 access.txt 途中停机：stop 返回时读回引起的写入都已落定', async () => {
-    const write = gate();
-    const fake = makeFakeStorage({
-      existing: { [TOKEN_URI]: 'zz-persisted-token-placeholder' },
-      held: { [ACCESS_URI]: write.opened },
-    });
-    const app = await start('persist');
-    // 读回的 token 与内存里的不同：按它重写 access.txt，再按凭据重写 token 文件
-    app.bind({ provide }).provide.use(storage, fake);
-    await vi.waitFor(() => expect([...fake.writing]).toEqual([ACCESS_URI]));
-    const stopped = app.stop();
-    write.open();
-    await stopped;
-    expect([...fake.writing]).toEqual([]);
-    expect([...fake.written].sort()).toEqual([ACCESS_URI, TOKEN_URI]);
-  });
 });
 
 describe('启动日志里对 token 的说明', () => {
-  it('没有 storage：不说 token 已持久化、不指向写不出的文件，修法写明要 storage 或固定凭据', async () => {
+  it('storage 写不进：不说 token 已持久化、不指向写不出的文件', async () => {
     const lines: string[] = [];
     const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
+    app.bind({ provide }).provide.use(storage, makeFakeStorage({ failWrite: true }));
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 
-    let failLine: string | undefined;
-    for (let i = 0; i < 100 && !failLine; i++) {
-      failLine = lines.find(l => l.includes('访问凭据未能写入'));
-      if (!failLine) await new Promise(r => setTimeout(r, 20));
-    }
     const first = lines.find(l => l.includes('首次访问 URL'));
     expect(first).toContain('token 尚未持久化，仅本次启动有效');
     expect(first).not.toContain('access.txt');
-    expect(failLine).toContain('启用提供 storage 的插件后重启');
-    expect(failLine).not.toContain('写权限');
-    expect(failLine).toContain('把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 32 个字符的 token');
   });
 
   it('tokenMode 选了 fixed 而 fixedToken 留空（按 persist 处理）：不说 token 来自配置', async () => {
@@ -257,17 +231,18 @@ describe('启动日志里对 token 的说明', () => {
     const app = new App({ logLevel: 'debug', logger: makeCapturingLogger(lines) });
     provideEvents(app);
     apps.push(app);
+    app.bind({ provide }).provide.use(storage, makeFakeStorage());
     const port = await freePort();
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed' });
     await waitListening(port);
 
     const first = lines.find(l => l.includes('首次访问 URL'));
-    expect(first).toContain('token 尚未持久化，仅本次启动有效');
+    expect(first).toContain('token 已持久化到 storage data:/webui/token，重启沿用');
     expect(first).not.toContain('fixedToken');
   });
 
   it.each([
-    ['有 storage、persist 模式', {}, 'token 已持久化到 storage data:/webui/token，重启沿用'],
+    ['persist 模式', {}, 'token 已持久化到 storage data:/webui/token，重启沿用'],
     ['fixedToken 有值', { tokenMode: 'fixed', fixedToken: 'k'.repeat(32) }, 'token 来自配置 fixedToken，固定不变'],
   ])('%s：照实说', async (_name, config, said) => {
     const lines: string[] = [];

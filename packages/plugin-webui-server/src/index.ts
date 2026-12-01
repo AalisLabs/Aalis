@@ -218,10 +218,10 @@ function localScanDirs(appDir: string | undefined): string[] {
   return appDir ? [join(appDir, 'packages'), join(appDir, 'node_modules', '@aalis')] : [];
 }
 
-// storage 等一律 optional：webui 是管理面，任何被管对象缺席都只该让对应页面降级，不该把
-// 整个控制台拖进 pending。storage 尤其不能 required——storage 的提供者重载会让它
-// 暂时消失，webui-server 跟着重启会断开所有连接、清空页面登记表（登记门面随后重挂）。
-// events 同理：总线由插件提供、可以在管理页停用，required 的话停用它本插件随之下线，停用又已写进配置，只能手改配置文件
+// 被管对象一律 optional：webui 是管理面，任何被管对象缺席都只该让对应页面降级，不该把整个控制台拖进 pending。
+// storage 是必需：登录令牌存在里面，监听、自动打开、写 access.txt 与第一个请求的认证之前都要读回。storage 的提供者重载时
+// 本插件跟着重起，连接全部断开、页面登记表清空（登记门面随后重挂），网页自动重连。
+// events 不能必需：总线由插件提供、可以在管理页停用，required 的话停用它本插件随之下线，停用又已写进配置，只能手改配置文件
 // 救回。监听经归属表登记，总线不在时留着，回来后补挂
 const uses = {
   events: optional(events),
@@ -239,7 +239,7 @@ const uses = {
   plugins: optional(pluginsService),
   source: optional(pluginSource),
   packageManager: optional(packageManager),
-  storage: optional(storage),
+  storage,
   commands: optional(commands),
   // platform 既被本插件提供又被平台页枚举：required 会让激活等一个由自己提供的服务
   platform: optional(platform),
@@ -299,31 +299,23 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     throw configError(t('tokenTooShort', { min: FIXED_TOKEN_MIN_LENGTH, length: fixedToken.length }));
   }
   let authToken = fixedToken || Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('hex');
-  /** 监听成功后的访问 URL；持久化 token 晚于监听读回时，据此重写 access.txt */
-  let listeningUrl: string | undefined;
-
-  // 本激活自己发起、没有请求在等的写盘（token 与 access.txt）：关闭时等它们落定。停机、停用或重载返回之后本实例不再往
-  // 数据目录里写，接手的实例写下的 access.txt 也不会被旧实例晚到的一次盖掉
-  const pendingWrites = new Set<Promise<void>>();
-  function trackWrite(work: () => Promise<void>): Promise<void> {
-    const running = work().finally(() => pendingWrites.delete(running));
-    pendingWrites.add(running);
-    return running;
-  }
+  // 本激活自己发起、没有请求在等的写 access.txt（开始监听时写，一次激活至多一次）：关闭时等它落定。停机、停用或重载返回之后
+  // 本实例不再往数据目录里写，接手的实例写下的 access.txt 也不会被旧实例晚到的一次盖掉
+  let accessWrite: Promise<void> | undefined;
   lifecycle.use.onDispose(async () => {
-    await Promise.all(pendingWrites);
-  }, '等 token 与访问凭据落盘');
+    await accessWrite;
+  }, '等访问凭据落盘');
 
   /** 返回是否真的写成了：调用方据此决定能不能宣称「凭据已写入」。说明行按全局层的语言写 */
-  async function writeAccessFile(url: string, token: string): Promise<boolean> {
+  async function writeAccessFile(url: string): Promise<boolean> {
     const lines = textLines([
       t('accessTitle'),
       t('accessGenerated', { time: new Date().toISOString() }),
       t('accessMode', { mode: uiConfig.tokenMode }),
       '',
       `URL: ${url}`,
-      `Token: ${token}`,
-      t('accessLogin', { url: `${url}?token=${token}` }),
+      `Token: ${authToken}`,
+      t('accessLogin', { url: `${url}?token=${authToken}` }),
       '',
       t('accessHint'),
     ]);
@@ -336,50 +328,38 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
   }
 
-  // persist 的读回跟随 storage：storage 是 optional、不在激活条件里，可能晚于本插件上线
-  // （提供它的插件初始化得晚、启动时配置出错后修好、运行时才启用）。只在 apply 里读一次会读空：内存里是新随机
-  // token，持久化的那份不生效，已登录的浏览器全部被登出；没有 token 文件时也永远无法建立。
-  // follow 对已在线的 storage 同步首挂，晚上线时补读。持久化的那份优先（浏览器里 30 天的 cookie
-  // 就是它）；只认第一次成功，之后 storage 换人不再换 token。
-  let tokenSettled = uiConfig.tokenMode === 'ephemeral' || fixedToken !== '';
+  // persist：监听、自动打开、写 access.txt 与第一个请求的认证都用持久化的那份（浏览器里 30 天的 cookie 就是它），这里先读回，
+  // 没有就写下这次生成的
   // token 重新生成后旧页面失效，即使同一 App 已打开过，也要给出新的登录页。
   let tokenFresh = fixedToken === '';
-  let tokenLoading: Promise<void> | undefined;
-  caps.storage.follow(() => {
-    if (tokenSettled) return;
-    tokenLoading = trackWrite(async () => {
-      try {
-        const raw = await storage.readFile(tokenFileUri, 'utf-8');
-        const existing = (typeof raw === 'string' ? raw : raw.toString('utf-8')).trim();
-        if (existing) {
-          tokenSettled = true;
-          tokenFresh = false;
-          if (existing !== authToken) {
-            authToken = existing;
-            if (listeningUrl) await writeAccessFile(listeningUrl, authToken);
-          }
-          // 读回的照样按凭据重写一遍：文件原先的权限（别处拷来、按默认权限写下的）一律收紧
-          await storage
-            .writeFile(tokenFileUri, existing, { secret: true })
-            .catch((err: Error) =>
-              logger.use.warn(`token 文件没能按凭据重写，别的系统用户可能读得到它: ${err.message}`),
-            );
-          return;
-        }
-      } catch {
-        /* 不存在或读不了 */
-      }
+  /** persist 的 token 存进了 storage，重启沿用 */
+  let tokenPersisted = false;
+  if (uiConfig.tokenMode !== 'ephemeral' && !fixedToken) {
+    const existing = await storage.readFile(tokenFileUri, 'utf-8').then(
+      raw => (typeof raw === 'string' ? raw : raw.toString('utf-8')).trim(),
+      () => '', // 不存在或读不了
+    );
+    if (existing) {
+      authToken = existing;
+      tokenFresh = false;
+      tokenPersisted = true;
+      // 读回的照样按凭据重写一遍：文件原先的权限（别处拷来、按默认权限写下的）一律收紧
+      await storage
+        .writeFile(tokenFileUri, existing, { secret: true })
+        .catch((err: Error) => logger.use.warn(`token 文件没能按凭据重写，别的系统用户可能读得到它: ${err.message}`));
+    } else {
       try {
         await storage.writeFile(tokenFileUri, authToken, { secret: true });
-        tokenSettled = true;
+        tokenPersisted = true;
       } catch (err) {
         logger.use.warn(`持久化 token 失败，本次仍可使用但重启会再生成: ${(err as Error).message}`);
       }
-    });
-  });
-  // storage 已在线时 follow 是同步首挂：等读回完成再继续，认证从第一个请求起就用持久化的 token
-  if (tokenLoading) await tokenLoading;
-  const auth = createAuthSystem(() => authToken, localizer, [uiConfig.host, ...uiConfig.allowedHosts]);
+    }
+  }
+  // 读写 token 期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
+  // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
+  lifecycle.use.signal.throwIfAborted();
+  const auth = createAuthSystem(authToken, localizer, [uiConfig.host, ...uiConfig.allowedHosts]);
 
   const expressApp = express();
   // 回应里的文字按全局层的语言渲染：中间件最早挂上，之后的路由与中间件回的 JSON 都经过它
@@ -438,8 +418,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 一条 webui-client 服务 provider，再由服务解析（偏好 > 优先级 > 位次）定出活跃前端。
   let clientDist = '';
   let staticMiddleware: express.RequestHandler | null = null;
-  /** 开门时登记过扫描到的前端、挂过活跃前端；之后才跟着插件的上线与下线重挂 */
-  let clientsReady = false;
 
   function mountStaticDir(dir: string): void {
     if (existsSync(dir)) {
@@ -569,7 +547,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     gate,
   );
   // 页面：插件经 webui-server 的绑定接口登记，页面的数据源与动作、插件前端的文件、会话面板与布局记录的路由按这张登记表分派
-  const pageFiles = createPageFiles(() => (caps.storage.present ? storage.listRoots() : []));
+  const pageFiles = createPageFiles(() => storage.listRoots());
   const pages = createPageRegistry({
     logger: logger.use,
     send: event => admin.send(event),
@@ -581,7 +559,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     {
       registry: pages,
       layout: createLayoutStore(storage.own, logger.use),
-      storageReady: () => caps.storage.present,
       send: event => admin.send(event),
       logger: logger.use,
       texts: plugin => frameTexts(i18nDeps, plugin),
@@ -956,7 +933,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       admin.send({ type: 'plugins.changed' });
       attention.pluginsChanged();
       // 主动提供前端的插件运行中上线或下线，webui-client 的胜者随之换人：目录换了才重挂
-      const dir = clientsReady ? activeClientDir() : undefined;
+      const dir = activeClientDir();
       if (dir && dir !== clientDist) remountActiveClient();
     }),
   );
@@ -1129,109 +1106,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     }
   }
 
-  // 开门：登记扫描到的前端、挂上活跃前端、开始监听
-  const open = async (): Promise<void> => {
-    // storage 在开门之前上线的，读回此刻已发起：等它落定，listen / autoOpen / access.txt 用的就是持久化的 token
-    if (tokenLoading) await tokenLoading;
-    // 等读回期间本实例可能已开始关闭（reload、disable、unload）。醒来照常登记、listen 的话，它成了占着端口的旧实例：
-    // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
-    if (lifecycle.use.signal.aborted) return;
-    discoverAndProvideClients();
-    // 活跃前端 = 解析后的 webui-client 服务（servicePreferences 偏好 > 优先级 > 位次）；零前端则 404。
-    const activeDir = currentClientDir();
-    if (activeDir) {
-      clientDist = activeDir;
-      mountStaticDir(activeDir);
-      logger.use.info(`活跃前端: ${activeDir}`);
-    } else {
-      logger.use.warn('未发现任何前端（webui-client provider）；前端路由将 404，请安装一个 aalis.client 包');
-    }
-    clientsReady = true;
-
-    // 监听失败（典型 EADDRINUSE：3000 被别的 dev server 占了）是 bind 之后**异步 emit** 的，
-    // 不在任何调用栈内，外层 try/catch 接不住 —— 无人处理即 uncaughtException →
-    // runtime 的 process.exit(1)，把聊天适配器、定时任务连同整个 bot 一起终止。
-    // 契约本该是「WebUI 无法启动、其余照常运行」（plugin-activation 的插件失败隔离）。
-    //
-    // **必须挂在 wss 上，挂 server 上是死代码。** `new WebSocketServer({ server })` 构造时
-    // 已给 http server 挂了一条 'error' 监听（内容是 `this.emit.bind(this, 'error')`，转发给
-    // wss）并排在最前；EventEmitter 按注册顺序调用，它 emit 到无监听器的 wss 上会同步抛出、
-    // 中断 emit 循环，后注册在 server 上的 handler 因此永远轮不到。
-    wss.on('error', (err: Error) => {
-      logger.use.error(
-        `WebUI 监听 ${uiConfig.host}:${uiConfig.port} 失败: ${err.message}；WebUI 不可用，其余功能照常运行`,
-      );
-    });
-    server.listen(uiConfig.port, uiConfig.host, () => {
-      // 通配绑定地址（0.0.0.0 / ::）是"听在哪"，不是"从哪访问"——直接拼进 URL 会让
-      // autoOpen 打开空白页、access.txt 给出不可点的链接（host 改 0.0.0.0 后实测）。
-      // 展示/打开一律用回环；局域网访问地址由用户按本机 IP 自行替换。
-      const displayHost = uiConfig.host === '0.0.0.0' || uiConfig.host === '::' ? '127.0.0.1' : uiConfig.host;
-      const url = `http://${displayHost}:${uiConfig.port}/`;
-      listeningUrl = url;
-      const accessUrl = `${url}?token=${authToken}`;
-      logger.use.info(`WebUI 已启动: ${url}`);
-      // 多前端时提示恢复页 URL：万一切到无切换 UI 的前端被卡住，可在此切回（详见 client-switch-page.ts）。
-      if (clientCandidates.length > 1) {
-        logger.use.info(`检测到多个前端；若卡在某前端无切换入口，可访问恢复页切回: ${url}__clients`);
-      }
-      const tokenHint =
-        uiConfig.tokenMode === 'ephemeral'
-          ? 'token 仅本次启动有效，重启轮换'
-          : fixedToken
-            ? 'token 来自配置 fixedToken，固定不变'
-            : tokenSettled
-              ? 'token 已持久化到 storage data:/webui/token，重启沿用'
-              : 'token 尚未持久化，仅本次启动有效';
-      // 不把 token 打进日志（会落 latest.log / 被 /api/logs/* 回放 / 贴日志求助时外泄）。
-      // 仅打不带 token 的 URL；完整一键登录链接在 access.txt 里（按凭据写，只给本机用户读），写成了下面另记一条
-      logger.use.info(`首次访问 URL（${tokenHint}）: ${url}`);
-      void trackWrite(async () => {
-        // 先把文件写出来，再解析它的绝对路径：resolveLocalPath 走 realpath，文件尚未落盘会抛
-        // ENOENT 被吞掉，于是「绝对路径」退化成原样重复一遍 URI——偏偏首启（新用户唯一需要
-        // 这行的时刻）必然命中，二次启动因文件已在反而正常。两者原先都是 void，谁先到看调度。
-        if (!(await writeAccessFile(url, authToken))) {
-          // 写失败上面已 warn 过；再打一条「已写入」只会让人去找一个不存在的文件
-          const fix = caps.storage.present
-            ? '修好数据目录 state/webui/ 的写权限后重启'
-            : '启用提供 storage 的插件后重启';
-          logger.use.warn(
-            `访问凭据未能写入 ${accessFileUri}：${fix}；` +
-              `或把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 ${FIXED_TOKEN_MIN_LENGTH} 个字符的 token，用它在登录页登录`,
-          );
-          return;
-        }
-        let absHint = accessFileUri;
-        try {
-          if (storage.resolveLocalPath) {
-            absHint = await storage.resolveLocalPath(accessFileUri, 'read');
-          }
-        } catch (err) {
-          logger.use.debug(`解析访问凭据文件绝对路径失败: ${(err as Error).message}`);
-        }
-        logger.use.info(`访问凭据已写入: ${accessFileUri}（绝对路径: ${absHint}）`);
-      });
-      // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
-      const host = services.use.get(pluginsService);
-      if (uiConfig.autoOpen && (tokenFresh || !host || !browserOpenedFor.has(host))) {
-        if (host) browserOpenedFor.add(host);
-        openBrowser(accessUrl, caps.process.use);
-      }
-    });
-  };
-  // 没有正在初始化的插件之后才开门：该起的插件都已上线，主动提供前端的插件在其中，挂上的才是它（此后在改偏好、摘除前端、
-  // 插件上线或下线换了选中的那一家时重挂）。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定之后也有一次），
-  // 通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的不等：关不完的
-  // 插件不该挡住开门。停机开始之后、本激活已被定下要关时不通知，也就不开门
-  caps.plugins.follow(plugins => {
-    const opening = plugins.watch(() => {
-      if (plugins.getStatus().some(entry => entry.state === 'activating')) return;
-      opening();
-      return open();
-    });
-    return opening;
-  });
-
   lifecycle.use.onDispose(() => {
     // 连接还开着时先告诉管理页服务端要关了，它据此在重连上以后整页重新加载；连接一关就发不出去了
     admin.send({ type: 'server.closing' });
@@ -1276,4 +1150,84 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     addNotice: pages.addNotice,
   };
   provide.use(webuiServer, webuiService);
+
+  // 开门：登记扫描到的前端、挂上活跃前端、开始监听。激活时就开门，不等别的插件：主动提供前端的插件之后才上线的，插件状态变了时
+  // 换成它（见上文推 plugins.changed 的那一段）。放在最后：关闭时收口连接、关服务端的清理已经登记
+  discoverAndProvideClients();
+  // 活跃前端 = 解析后的 webui-client 服务（servicePreferences 偏好 > 优先级 > 位次）；零前端则 404。
+  const activeDir = currentClientDir();
+  if (activeDir) {
+    clientDist = activeDir;
+    mountStaticDir(activeDir);
+    logger.use.info(`活跃前端: ${activeDir}`);
+  } else {
+    logger.use.warn('未发现任何前端（webui-client provider）；前端路由将 404，请安装一个 aalis.client 包');
+  }
+
+  // 监听失败（典型 EADDRINUSE：3000 被别的 dev server 占了）是 bind 之后**异步 emit** 的，
+  // 不在任何调用栈内，外层 try/catch 接不住 —— 无人处理即 uncaughtException →
+  // runtime 的 process.exit(1)，把聊天适配器、定时任务连同整个 bot 一起终止。
+  // 契约本该是「WebUI 无法启动、其余照常运行」（plugin-activation 的插件失败隔离）。
+  //
+  // **必须挂在 wss 上，挂 server 上是死代码。** `new WebSocketServer({ server })` 构造时
+  // 已给 http server 挂了一条 'error' 监听（内容是 `this.emit.bind(this, 'error')`，转发给
+  // wss）并排在最前；EventEmitter 按注册顺序调用，它 emit 到无监听器的 wss 上会同步抛出、
+  // 中断 emit 循环，后注册在 server 上的 handler 因此永远轮不到。
+  wss.on('error', (err: Error) => {
+    logger.use.error(
+      `WebUI 监听 ${uiConfig.host}:${uiConfig.port} 失败: ${err.message}；WebUI 不可用，其余功能照常运行`,
+    );
+  });
+  server.listen(uiConfig.port, uiConfig.host, () => {
+    // 通配绑定地址（0.0.0.0 / ::）是"听在哪"，不是"从哪访问"——直接拼进 URL 会让
+    // autoOpen 打开空白页、access.txt 给出不可点的链接（host 改 0.0.0.0 后实测）。
+    // 展示/打开一律用回环；局域网访问地址由用户按本机 IP 自行替换。
+    const displayHost = uiConfig.host === '0.0.0.0' || uiConfig.host === '::' ? '127.0.0.1' : uiConfig.host;
+    const url = `http://${displayHost}:${uiConfig.port}/`;
+    const accessUrl = `${url}?token=${authToken}`;
+    logger.use.info(`WebUI 已启动: ${url}`);
+    // 多前端时提示恢复页 URL：万一切到无切换 UI 的前端被卡住，可在此切回（详见 client-switch-page.ts）。
+    if (clientCandidates.length > 1) {
+      logger.use.info(`检测到多个前端；若卡在某前端无切换入口，可访问恢复页切回: ${url}__clients`);
+    }
+    const tokenHint =
+      uiConfig.tokenMode === 'ephemeral'
+        ? 'token 仅本次启动有效，重启轮换'
+        : fixedToken
+          ? 'token 来自配置 fixedToken，固定不变'
+          : tokenPersisted
+            ? 'token 已持久化到 storage data:/webui/token，重启沿用'
+            : 'token 尚未持久化，仅本次启动有效';
+    // 不把 token 打进日志（会落 latest.log / 被 /api/logs/* 回放 / 贴日志求助时外泄）。
+    // 仅打不带 token 的 URL；完整一键登录链接在 access.txt 里（按凭据写，只给本机用户读），写成了下面另记一条
+    logger.use.info(`首次访问 URL（${tokenHint}）: ${url}`);
+    accessWrite = (async () => {
+      // 先把文件写出来，再解析它的绝对路径：resolveLocalPath 走 realpath，文件尚未落盘会抛
+      // ENOENT 被吞掉，于是「绝对路径」退化成原样重复一遍 URI——偏偏首启（新用户唯一需要
+      // 这行的时刻）必然命中，二次启动因文件已在反而正常。两者原先都是 void，谁先到看调度。
+      if (!(await writeAccessFile(url))) {
+        // 写失败上面已 warn 过；再打一条「已写入」只会让人去找一个不存在的文件
+        logger.use.warn(
+          `访问凭据未能写入 ${accessFileUri}：修好数据目录 state/webui/ 的写权限后重启；` +
+            `或把 tokenMode 设为 fixed、在 fixedToken 里填一个至少 ${FIXED_TOKEN_MIN_LENGTH} 个字符的 token，用它在登录页登录`,
+        );
+        return;
+      }
+      let absHint = accessFileUri;
+      try {
+        if (storage.resolveLocalPath) {
+          absHint = await storage.resolveLocalPath(accessFileUri, 'read');
+        }
+      } catch (err) {
+        logger.use.debug(`解析访问凭据文件绝对路径失败: ${(err as Error).message}`);
+      }
+      logger.use.info(`访问凭据已写入: ${accessFileUri}（绝对路径: ${absHint}）`);
+    })();
+    // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
+    const host = services.use.get(pluginsService);
+    if (uiConfig.autoOpen && (tokenFresh || !host || !browserOpenedFor.has(host))) {
+      if (host) browserOpenedFor.add(host);
+      openBrowser(accessUrl, caps.process.use);
+    }
+  });
 }

@@ -8,6 +8,7 @@ import { App, definePlugin, type Logger, provide, services } from '../../package
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 
 // webui-server 开门时把扫描到的前端包登记成 webui-client 的条目（优先级 -1），reload 出来的新实例与冷启动一样重新登记；
 // 主动 provide webui-client 的插件优先级更高，默认胜出。
@@ -39,6 +40,7 @@ it('reload 与冷启动一样：扫描到的前端重新登记，主动覆盖仍
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
   const app = new App({ logger });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   provideHostPaths(app, dir);
   await app.plugin(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
@@ -72,6 +74,7 @@ it('包清单声明要提供的服务等于它登记的服务：代扫描到的�
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
   const app = new App({ logger });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   provideHostPaths(app, dir);
   await app.plugin(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });

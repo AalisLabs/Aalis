@@ -59,7 +59,6 @@
         "gateway",
         "lifecycle",
         "logger",
-        "plugins",
         "provide",
         "storage",
         "tools"

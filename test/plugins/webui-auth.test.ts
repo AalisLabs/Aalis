@@ -12,6 +12,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { createLocalizer } from '../../packages/plugin-webui-server/src/localize.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -108,7 +109,7 @@ const LOCALIZER = createLocalizer({ present: false } as never, {} as Logger);
 
 /** hostNames：IP 地址与 localhost 之外认的主机名（监听地址与 allowedHosts） */
 function makeAuth(hostNames: readonly string[] = []) {
-  return createAuthSystem(() => TOKEN, LOCALIZER, hostNames);
+  return createAuthSystem(TOKEN, LOCALIZER, hostNames);
 }
 
 type Handler = (req: unknown, res: unknown, next: () => Promise<void>) => unknown;
@@ -573,6 +574,7 @@ describe('固定 token 的长度', () => {
   async function activate(fixedToken: string) {
     const app = new App({ logLevel: 'error', logger: silent });
     provideEvents(app);
+    provideMemoryStorage(app);
     apps.push(app);
     const port = await freePort();
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken });
@@ -604,6 +606,7 @@ describe('主机白名单的每一项是主机名', () => {
   async function activate(allowedHosts: string[]) {
     const app = new App({ logLevel: 'error', logger: silent });
     provideEvents(app);
+    provideMemoryStorage(app);
     apps.push(app);
     const port = await freePort();
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, allowedHosts });

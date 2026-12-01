@@ -13,7 +13,7 @@ pnpm add @aalis/plugin-workflow
 `definePlugin` 默认导出：
 
 - 提供：`workflow`
-- uses：`cronEngine`、`storage`、`events`、`hooks`、`plugins`（`pluginsService`）、`lifecycle`、`logger`、`config`、`provide`；可选 `tools`、`webui`（`webui-server`）、`authority`、`gateway`
+- uses：`cronEngine`、`storage`、`events`、`hooks`、`lifecycle`、`logger`、`config`、`provide`；可选 `tools`、`webui`（`webui-server`）、`authority`、`gateway`、`agent`
 
 ## 文档
 

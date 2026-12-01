@@ -9,6 +9,7 @@ import { defineTexts } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -38,6 +39,7 @@ async function setup(servicePreferences: Record<string, string> = {}) {
   const port = await freePort();
   const { app } = hostedApp({ ...i18nSection(['en']), servicePreferences }, { logger: silent });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   await app.plugin(i18nPlugin);
   await app.plugin(doctorPlugin);

@@ -25,6 +25,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -58,6 +59,7 @@ afterEach(async () => {
 async function start(app: App, setup?: (app: App) => Promise<void>) {
   apps.push(app);
   provideEvents(app);
+  provideMemoryStorage(app);
   provideHostLogs(app);
   const port = await freePort();
   await setup?.(app);

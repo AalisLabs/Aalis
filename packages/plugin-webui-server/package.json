@@ -78,7 +78,6 @@
         "host-paths",
         "host-restart",
         "plugins",
-        "storage",
         "commands",
         "platform",
         "process",
@@ -103,7 +102,8 @@
         "lifecycle",
         "logger",
         "provide",
-        "services"
+        "services",
+        "storage"
       ]
     }
   }

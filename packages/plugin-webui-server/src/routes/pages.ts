@@ -3,7 +3,7 @@
 //
 // 路径与返回形状见 api-webui 的 page.ts。页面的数据源与动作要把调用者交给插件，这两条路由自己解析身份（与 gate 同一判定）；
 // 其余用 gate。闸门与校验在 pages.ts，这里只把请求交过去、把结果连同它要的渲染选项写回。插件前端的字典是这一页所属插件
-// 的（插件名取实例 id 第一个「:」之前的部分），原样交出。布局记录存在插件数据里，存储服务不在时回 503。
+// 的（插件名取实例 id 第一个「:」之前的部分），原样交出。布局记录存在插件数据里。
 // ============================================================
 
 import type { UserIdentity } from '@aalis/api-authority';
@@ -22,8 +22,6 @@ export function registerPageRoutes(
   deps: {
     registry: PageRegistry;
     layout: LayoutStore;
-    /** 存储服务在不在：布局记录读写要它 */
-    storageReady(): boolean;
     send(event: WebuiAdminEvent): void;
     logger: Logger;
     /** 一个插件的字典，交给插件前端 */
@@ -74,11 +72,7 @@ export function registerPageRoutes(
     reply(res, await registry.act(instance, pageKey, action, req.body, { caller }, req.socket.remoteAddress ?? '未知'));
   });
 
-  const storageMissing = (res: express.Response<ErrorResponse>) =>
-    res.status(503).json({ error: t('noStorageLayout') });
-
   route(expressApp, 'GET /api/layout', gate(), async (_req, res) => {
-    if (!deps.storageReady()) return storageMissing(res);
     try {
       res.json(await layout.read());
     } catch (err) {
@@ -88,7 +82,6 @@ export function registerPageRoutes(
   });
 
   route(expressApp, 'POST /api/layout', gate(), async (req, res) => {
-    if (!deps.storageReady()) return storageMissing(res);
     const operation = parseLayoutOperation(req.body);
     if (!operation) {
       return res.status(400).json({ error: t('layoutOpInvalid') });

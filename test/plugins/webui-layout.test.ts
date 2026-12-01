@@ -53,7 +53,7 @@ const pageOwner = (pluginPages: number, panelPages: number) =>
     },
   });
 
-async function setup(options: { home?: string; pluginPages?: number; panelPages?: number; storage?: boolean } = {}) {
+async function setup(options: { home?: string; pluginPages?: number; panelPages?: number } = {}) {
   const home = options.home ?? mkdtempSync(join(tmpdir(), 'aalis-webui-layout-'));
   if (!options.home) homes.push(home);
   const port = await freePort();
@@ -70,7 +70,7 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
   apps.push(app);
   const paths = provideHostPaths(app, home);
   await Promise.all([
-    ...(options.storage === false ? [] : [app.plugin(storageLocalPlugin, {})]),
+    app.plugin(storageLocalPlugin, {}),
     app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
     app.plugin(pageOwner(options.pluginPages ?? 3, options.panelPages ?? 3)),
   ]);
@@ -424,11 +424,5 @@ describe('存储', () => {
     await expect(store.apply({ op: 'close-tab', tab: { host: 'plan' } })).rejects.toThrow('磁盘满了');
     expect(await store.read()).toEqual({ pinned: [ref('p0')], panelTabs: HOSTS });
     expect((await store.apply({ op: 'pin', page: ref('p2') })).records.pinned).toEqual([ref('p0'), ref('p2')]);
-  });
-
-  it('存储服务不在时回 503', async () => {
-    const { read, pin } = await setup({ storage: false });
-    expect(await read()).toEqual({ status: 503, body: { error: '存储服务不在，布局记录读写不了' } });
-    expect((await pin('p0')).status).toBe(503);
   });
 });

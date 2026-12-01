@@ -4,6 +4,7 @@ import eventsPlugin from '../../packages/plugin-events/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -23,6 +24,7 @@ describe('管理页不随事件总线下线', () => {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
+    provideMemoryStorage(app);
     await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 
@@ -35,6 +37,7 @@ describe('管理页不随事件总线下线', () => {
     const app = new App({ logLevel: 'error' });
     cleanups.push(() => app.stop());
     await registerHubs(app);
+    provideMemoryStorage(app);
     await app.plugin(i18nPlugin);
 
     expect(await app.plugins.disable(eventsPlugin.name)).toBe(true);

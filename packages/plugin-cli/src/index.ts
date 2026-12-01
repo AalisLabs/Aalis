@@ -140,7 +140,7 @@ const uses = {
   persona: optional(persona),
   /** 登记 cli 审批面：终端界面在场时审批推到这里，应答记在这个登记身份名下 */
   approvals: optional(approvals),
-  /** 等到没有正在初始化的插件再接管终端；欢迎行下面的指路：有没有插件无法启动 */
+  /** 欢迎行下面的指路：有没有插件无法启动，插件状态变了就重画 */
   plugins: pluginsService,
   /** 欢迎行下面的指路：/doctor 在不在 */
   commands: optional(commands),
@@ -213,7 +213,7 @@ function startCli(caps: Caps): void {
   const adapter: PlatformAdapter = {
     adapterName: 'CLI',
     platform: 'cli',
-    // 终端界面在跑才有连接；后台运行（非 TTY）与界面启动之前没有连接，不是离线
+    // 终端界面在跑才有连接；后台运行（非 TTY）或接管终端失败时没有连接，不是离线
     getConnections(): PlatformConnection[] {
       return tui?.isRunning() ? [{ id: sessionId, platform: 'cli', status: 'online' }] : [];
     },
@@ -296,23 +296,22 @@ function startCli(caps: Caps): void {
     logger.use.info('stdin/stdout 非 TTY，CLI 界面未启动');
     return;
   }
-  // 日志页的内容从激活起订阅：先补发最近 2000 条，之后实时接着送，seq 连续。界面启动之前暂存（别的插件初始化时记的
-  // 也在其中），启动之后交给它
-  const earlyLogs: LogEntry[] = [];
-  let onLog = (entry: LogEntry): void => void earlyLogs.push(entry);
-  caps.logs.use.subscribe(entry => onLog(entry), { history: 2000 });
-  // 没有正在初始化的插件之后才接管终端：接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，还在初始化的
-  // 插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。plugins.watch 在插件状态可能变了时通知（本插件这一次
-  // 初始化落定之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。
-  // 正在关的不等：关不完的插件不该挡住接管。停机开始之后、本激活已被定下要关时不通知，也就不接管
-  const taking = caps.plugins.use.watch(() => {
-    if (caps.plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
-    taking();
-    const started = new CliTui(caps, cliConfig, sessionId, approvalSurface, localize, earlyLogs);
-    onLog = entry => started.appendLog(entry);
-    tui = started;
-    tui.start();
-  });
+  // 自己起来就接管终端，不等别的插件：一个插件启动卡住时终端照样能用
+  const started = new CliTui(caps, cliConfig, sessionId, approvalSurface, localize);
+  // 先挂上再接管：接管时画的第一帧里平台连接已是在线
+  tui = started;
+  // 接管到一半出错（如切原始模式时终端已经不在）：经 stop 撤回已做的各步（宣告的接管归还、备用屏退出），之后与没有终端可接管时
+  // 一样：不画界面、不订日志，发往 cli 会话的消息退化为一行日志。原因在归还之后记：控制台恢复输出才打得出来。插件照常在线
+  try {
+    started.start();
+  } catch (err) {
+    started.stop();
+    tui = null;
+    logger.use.error('接管终端失败:', err);
+    return;
+  }
+  // 日志页的内容从接管起订阅：先补发最近 2000 条（激活之前的也在其中），之后实时接着送，seq 连续
+  caps.logs.use.subscribe(entry => started.appendLog(entry), { history: 2000 });
 }
 
 function parseView(value: unknown, fallback: CLIView): CLIView {
@@ -339,8 +338,10 @@ class CliTui {
   /** 经会话协议订阅终端的会话，条目进聊天区 */
   private readonly session: SessionView;
   private unfollow?: () => void;
-  /** 日志页的条目：界面启动之前暂存的那一批，之后由插件入口的订阅经 appendLog 一条条接着 */
-  private logLines: LogEntry[];
+  /** 插件状态变了就重画（欢迎行下面的指路随之现算）的订阅 */
+  private unwatch?: () => void;
+  /** 日志页的条目：插件入口的订阅经 appendLog 一条条接着（先补发最近的一批） */
+  private logLines: LogEntry[] = [];
   private logScroll = 0;
   private logWrap = false;
   private statusScroll = 0;
@@ -360,10 +361,8 @@ class CliTui {
     private sessionId: string,
     private readonly approvalSurface: ApprovalSurface,
     private readonly localize: Localize,
-    earlyLogs: LogEntry[],
   ) {
     this.view = config.startupView === 'last' ? config.lastView : config.startupView;
-    this.logLines = earlyLogs.slice();
     // 以本地终端身份接入审批面（与输入消息的 userId 相同）。有按键才上报在场。卡上的文字按全局层的语言渲染，事实原样
     this.attendance = this.approvalSurface.attend(CONSOLE, {
       requested: approval => {
@@ -405,16 +404,15 @@ class CliTui {
     input.resume();
     process.once('exit', this.restoreOnExit);
 
-    const welcome = t('welcome', { key: chalk.cyan('Ctrl+G') });
-    this.log.append([chalk.gray(this.formatCont()) + chalk.gray(this.localize(welcome))]);
-    this.pointToUnready();
+    // 插件状态变了（含 i18n、指令服务与诊断插件起来）：重画，欢迎行与指路按此刻的语言与插件状态现算
+    this.unwatch = this.caps.plugins.use.watch(this.queueRender);
     // 她的输出取会话协议里本会话的条目：会话服务在就接上，换提供者时断开旧的、接上新的
     this.unfollow = this.caps.sessionProtocol.follow(service => this.session.attach(service));
 
     input.on('keypress', this.handleKeypress);
     output.on('resize', this.queueRender);
     // 设置变了（全局层的语言、终端会话的人设，在宿主配置文档或会话设置里）：界面立即按新的设置重绘。聊天区的本地行写进时定住，
-    // 她的回复与工具行随当前设置重绘
+    // 欢迎行与指路、她的回复与工具行随当前设置重绘
     this.caps.events.use.on('session-settings:changed', this.queueRender);
     this.caps.events.use.on('host-config:changed', this.queueRender);
 
@@ -423,11 +421,13 @@ class CliTui {
   }
 
   /**
-   * 有插件无法启动时在欢迎行下面指路（界面在没有正在初始化的插件之后才启动，该起的此刻都已起来过；失败的按失败说明认，
-   * 回滚还没做完的也算）：数目是失败与缺服务之和（缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），与 /doctor 的
-   * 「失败」「未就绪」两项一致；有 doctor 指令时指向它，没有时指向日志页
+   * 聊天区最前面的欢迎行，与有插件无法启动时它下面指路的一行，画的时候按此刻的语言与插件状态现算。指路的数目是失败的（按失败
+   * 说明认，回滚还没做完的也算）与缺服务的（按 api-doctor 的共享判据，只在等别的插件启动的不算）之和，与 /doctor 的「失败」
+   * 「未就绪」两项一致；有 doctor 指令时指向它，没有时指向日志页；数目为 0 时没有这一行
    */
-  private pointToUnready(): void {
+  private greeting(): string[] {
+    const head = chalk.gray(this.formatCont());
+    const welcome = head + chalk.gray(this.localize(t('welcome', { key: chalk.cyan('Ctrl+G') })));
     const status = this.caps.plugins.use.getStatus();
     const source = this.caps.source;
     const unmet = unmetDependencies(status, servicesBySeat(this.caps.services.use), name =>
@@ -435,11 +435,11 @@ class CliTui {
     );
     const lacking = [...unmet.values()].filter(u => u.lacking.length > 0);
     const count = status.filter(p => p.error !== undefined).length + lacking.length;
-    if (count === 0) return;
+    if (count === 0) return [welcome];
     const hint = (this.caps.commands.present ? this.caps.commands.use.has('doctor') : undefined)
       ? t('unreadyDoctor', { count, command: chalk.cyan('/doctor') })
       : t('unreadyLogs', { count, key: chalk.cyan('Ctrl+L') });
-    this.log.append([chalk.gray(this.formatCont()) + chalk.yellow(this.localize(hint))]);
+    return [welcome, head + chalk.yellow(this.localize(hint))];
   }
 
   stop(): void {
@@ -447,6 +447,7 @@ class CliTui {
     this.closing = true;
     this.running = false;
     this.unfollow?.();
+    this.unwatch?.();
     input.off('keypress', this.handleKeypress);
     output.off('resize', this.queueRender);
     process.off('exit', this.restoreOnExit);
@@ -502,7 +503,6 @@ class CliTui {
       visibleLen(this.assistantLabel()), // assistant
       visibleLen(`❯ ${this.config.prompt}`), // user
       visibleLen('◆ System'), // system
-      visibleLen('∘'), // welcome
     );
   }
 
@@ -915,11 +915,11 @@ class CliTui {
 
   private getChatViewLines(width: number): string[] {
     const inner = width - 2; // 缩进 2 列
-    // 宽度感知截断为单行；超长内容直接尾部省略。
-    return this.log
+    // 欢迎行与指路在最前，聊天区的各项接在后面。宽度感知截断为单行；超长内容直接尾部省略。
+    const items = this.log
       .layout(this.session.taskRunning)
-      .flatMap(part => ('lines' in part ? part.lines : this.rowLines(part.row)))
-      .map(raw => `  ${clipAnsi(raw, inner)}`);
+      .flatMap(part => ('lines' in part ? part.lines : this.rowLines(part.row)));
+    return [...this.greeting(), ...items].map(raw => `  ${clipAnsi(raw, inner)}`);
   }
 
   /**

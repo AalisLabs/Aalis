@@ -13,6 +13,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -67,6 +68,7 @@ async function serve(home: string, language: string, before: (app: App) => Promi
   const port = await freePort();
   const { app } = hostedApp(i18nSection([language]), { logger: silent });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   provideHostPaths(app, home);
   await app.plugin(i18nPlugin);

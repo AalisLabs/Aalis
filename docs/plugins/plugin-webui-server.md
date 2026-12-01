@@ -28,7 +28,7 @@ export default definePlugin({
     plugins: optional(pluginsService),
     source: optional(pluginSource),
     packageManager: optional(packageManager),
-    storage: optional(storage),
+    storage,                                // 登录令牌存在里面：监听之前读回，不在时本插件不起
     commands: optional(commands),
     platform: optional(platform),
     process: optional(processService),
@@ -71,7 +71,7 @@ WebUI 使用单个访问 token + HttpOnly cookie 认证。HTTP 请求与 WebSock
 | `persist`（默认） | 首次生成后写入 `data:/webui/token`，重启沿用 | 同时写出 `data:/webui/access.txt` |
 | `fixed` | 来自配置 `fixedToken`，不变；至少 32 个字符（去掉首尾空白后计），短了插件激活失败并写明原因；空则降级 persist。`fixedToken` 是密钥字段，值存进 `secrets.yaml`，WebUI 不回显；配置文件不支持环境变量插值，写 `${VAR}` 会被当作字面量 | 同上 |
 
-persist 模式的读回跟随 storage 服务：storage 晚于 WebUI 上线时（加载顺序、运行时才启用），WebUI 先用临时 token，storage 上线后读回 `data:/webui/token` 并改用它，同时重写 `access.txt`；没有 token 文件时把当前 token 写进去。已用临时 token 登录的浏览器此时需要重新登录。
+storage 是必需依赖：它不在时本插件不起，提供它的插件重载时本插件跟着重起，连接断开，网页自动重连。persist 模式在监听、自动打开浏览器、写 `access.txt` 与第一个请求的认证之前读回 `data:/webui/token`，没有 token 文件时把这次生成的写进去。
 
 `token` 与 `access.txt` 都按凭据写（存储的 `secret` 写法）：只给运行 Aalis 的系统用户读（0600），数据目录在别人也进得去的位置时同样读不到；读回的 token 文件按凭据重写一遍，原先权限更宽的一并收紧。
 
@@ -80,7 +80,7 @@ persist 模式的读回跟随 storage 服务：storage 晚于 WebUI 上线时（
 - **URI**: `data:/webui/access.txt`
 - **物理路径**: `data` 存储根对应目录下的 `webui/access.txt`，即数据目录的 `state/webui/access.txt`；启动日志 `访问凭据已写入: ... （绝对路径: ...）` 直接给出
 - **内容**: 注释 + `URL:` + `Token:` + `一键登录:`（带 `?token=` 的完整 URL）
-- **写不进去时**：启动日志写「访问凭据未能写入」与两种修法：修好数据目录 `state/webui/` 的写权限后重启（没有提供 storage 的插件时，启用它后重启）；或改用 `tokenMode: fixed`，在 `fixedToken` 里填一个至少 32 个字符的 token，用它登录。`ephemeral` 模式的 token 只写在这个文件里，文件写不成就没有别处可查
+- **写不进去时**：启动日志写「访问凭据未能写入」与两种修法：修好数据目录 `state/webui/` 的写权限后重启；或改用 `tokenMode: fixed`，在 `fixedToken` 里填一个至少 32 个字符的 token，用它登录。`ephemeral` 模式的 token 只写在这个文件里，文件写不成就没有别处可查
 
 > 历史路径 `data/webui-access.txt` 早已被 `data/webui/access.txt` 取代；数据目录布局调整后 `data` 根映射到 `state/`，现行文件是 `<数据目录>/state/webui/access.txt`（URI 仍是 `data:/webui/access.txt`），不要再读数据目录 `data/` 下的旧文件。
 
@@ -290,7 +290,7 @@ socket.onmessage = event => {
 
 - 按操作写（`POST /api/layout`）：固定、取消、上移、下移带 `page`（`{ op, page }`），会话面板标签的打开、关闭、上移、下移带 `tab`（`{ op, tab }`，`tab` 是宿主标签 `{ host }` 或页面），移出（`remove-tab`）只带插件标签。操作排队逐个应用，每个操作落盘成功才算数，两台设备同时改各自生效；落盘失败回 500，记录不变。
 - 固定只收此刻登记着、位置为 `plugin` 的页面，打开插件标签只收位置为 `session` 的页面；其余只动记录，所属插件停用时也能改。关闭只把标签标为关、位置不动，插件标签第一次打开时追加在末尾；移出把插件标签从表里删掉，再打开时追加在末尾，宿主标签只能关、不能移出（回 400）。每个列表最多 50 条（会话面板的标签连同宿主标签算），满了回 409，移出用不着的插件标签之后才能打开新的。
-- 文件读出时只留形状对的、不重复的条目，认不出的宿主标签一并丢掉；缺的宿主标签按宿主的顺序补在末尾、开着。内容坏了记告警，按没有记录起步，下次改动时覆盖；读不出来（权限、存储不可用）回 500，下次再读。存储服务不在时两条路由回 503。
+- 文件读出时只留形状对的、不重复的条目，认不出的宿主标签一并丢掉；缺的宿主标签按宿主的顺序补在末尾、开着。内容坏了记告警，按没有记录起步，下次改动时覆盖；读不出来（权限、存储不可用）回 500，下次再读。
 - 记录变了推 `layout.changed`。只有 owner 能读写：只有 owner 能登录 WebUI，在线用户能进 WebUI 时再按身份分开存。
 
 ## 需要处理
@@ -315,7 +315,7 @@ socket.onmessage = event => {
 
 ## 前端挂载与切换
 
-前端不内置在 server 里——它是 `webui-client` 服务的 **provider**：每个前端包用 `package.json` 标 `aalis.client: true` + 构建出 `dist/index.html`，server 在没有正在初始化的插件之后才发现前端、开始监听（主动提供前端的插件这时都已上线）：由 `client-discovery.ts` 按标记**动态发现**并各注册一个 provider（无硬编码包名，第三方可自带前端）。
+前端不内置在 server 里——它是 `webui-client` 服务的 **provider**：每个前端包用 `package.json` 标 `aalis.client: true` + 构建出 `dist/index.html`，server 激活时就发现前端、开始监听，不等别的插件（主动提供前端的插件之后才上线的，按下面的规则换成它）：由 `client-discovery.ts` 按标记**动态发现**并各注册一个 provider（无硬编码包名，第三方可自带前端）。
 
 扫描的目录是安装集（`host-paths` 的 `app`）下的 `packages/` 与 `node_modules/@aalis`，另按安装集 `package.json` 的依赖解析前端包。宿主不提供 `host-paths` 时没有可扫的目录，发现不到任何前端，整个 WebUI 前端不可用，页面路径回 404「前端未就绪」，只剩 HTTP 接口；同时市场列表（`/api/marketplace`）与系统组件（`/api/system-components`）判断不了已装的包，返回 503。Node 宿主 `@aalis/runtime` 总会提供 `host-paths`。
 

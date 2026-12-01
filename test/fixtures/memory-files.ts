@@ -1,4 +1,5 @@
-import type { StorageService } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 
 /** 文件表：键是完整 URI；文本以字符串存，二进制以字节存 */
 export type MemoryFiles = Map<string, string | Uint8Array>;
@@ -75,4 +76,9 @@ export function memoryStorage(files: MemoryFiles): StorageService {
       for (const key of hits) files.delete(key);
     },
   } as unknown as StorageService;
+}
+
+/** 在根上登记一个空的内存 storage：给把 storage 声明成必需的插件（如管理界面），用例不看它存了什么 */
+export function provideMemoryStorage(app: App): void {
+  app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
 }

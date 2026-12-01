@@ -12,7 +12,7 @@ import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
@@ -615,7 +615,6 @@ const uses = {
   config,
   contributions,
   provide,
-  plugins: pluginsService,
   llm: optional(llm),
   /** 缺席即降级：不登记落盘附件的描述别名，收发主干照常 */
   media: optional(media),
@@ -633,7 +632,7 @@ const uses = {
 type Caps = BoundOf<typeof uses>;
 
 function runAdapter(caps: Caps): void {
-  const { contributions, events, lifecycle, logger, media, messageArchive, flowControl, plugins } = caps;
+  const { contributions, events, lifecycle, logger, media, messageArchive, flowControl } = caps;
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const storage = caps.storage.use;
   const proc = caps.processService.use;
@@ -1461,7 +1460,6 @@ function runAdapter(caps: Caps): void {
   function doConnect(state: ConnectionState): void {
     if (lifecycle.use.signal.aborted) return;
 
-    state.status = 'connecting';
     logger.use.info(`正在连接 OneBot: ${state.config.url} (协议: ${state.protocol?.version ?? '待检测'})`);
 
     const headers: Record<string, string> = {};
@@ -1469,8 +1467,10 @@ function runAdapter(caps: Caps): void {
       headers.Authorization = `Bearer ${state.config.accessToken}`;
     }
 
+    // 建立连接时当场抛错（如凭据里有请求头放不下的字符）的不改状态：它没在连，照旧是离线
     const ws = new WebSocket(state.config.url, { headers });
     state.ws = ws;
+    state.status = 'connecting';
 
     // 握手被拒、连接超时时先记下原因再自己断开：断开引出的 error（WebSocket was closed before the connection was
     // established）不是新的错，不再记
@@ -2642,21 +2642,18 @@ function runAdapter(caps: Caps): void {
     } while (inboundTails.size > 0);
   }, '等排着的入站交完、转发原文落盘');
 
-  // 没有正在初始化的插件之后才连接：入站消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比本插件晚初始化完，
-  // 先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定
-  // 之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的
-  // 不等：关不完的插件不该挡住连接。停机开始之后、本激活已被定下要关时不通知，也就不连
-  const connecting = plugins.use.watch(() => {
-    if (plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
-    connecting();
-    for (const connConfig of connections) {
-      if (!connConfig.url) {
-        logger.use.warn('OneBot 连接配置缺少 url，跳过');
-        continue;
-      }
-      connectOne(connConfig);
+  // 激活就连接，不等别的插件。建立连接时当场抛错（如凭据里有请求头放不下的字符）只挡住这一条：记下原因，别的连接与适配器照常
+  for (const connConfig of connections) {
+    if (!connConfig.url) {
+      logger.use.warn('OneBot 连接配置缺少 url，跳过');
+      continue;
     }
-  });
+    try {
+      connectOne(connConfig);
+    } catch (err) {
+      logger.use.error(`连接 OneBot 失败: ${connConfig.url}`, err);
+    }
+  }
 }
 
 export default definePlugin({

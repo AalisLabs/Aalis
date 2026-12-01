@@ -5,6 +5,7 @@ import { type SessionPeer, sessionProtocol } from '../../packages/api-session-pr
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -51,6 +52,7 @@ async function start() {
   const port = await freePort();
   const app = new App({ logLevel: 'warn', logger });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   const peers: SessionPeer[] = [];
   app.bind({ provide }).provide.use(sessionProtocol, {

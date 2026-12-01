@@ -8,6 +8,7 @@ import { defineTexts } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -48,6 +49,7 @@ async function setup(service: PackageManagerService = fake) {
   const port = await freePort();
   const { app } = hostedApp(i18nSection(['en']), { logger: silent });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   app.bind({ provide }).provide.use(packageManager, service);
   const setLanguage = (language: string[]) => setHostLanguage(app, language);

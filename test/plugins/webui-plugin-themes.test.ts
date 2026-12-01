@@ -15,6 +15,7 @@ import contributionsPlugin from '../../packages/plugin-contributions/src/index.j
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -75,6 +76,7 @@ async function setup(options: { hub?: boolean } = {}) {
   };
   const app = new App({ logLevel: 'warn', logger });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   provideHostPaths(app, home);
   await Promise.all([

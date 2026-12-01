@@ -30,7 +30,6 @@ export default definePlugin({
     events,
     hooks,
     gateway: optional(gateway),
-    plugins: pluginsService,
     agent: optional(agent),
     lifecycle,
     logger,
@@ -52,13 +51,11 @@ export default definePlugin({
 
 ## 触发器
 
-`cron`、`interval`、`once` 从没有正在初始化的插件之后才开始触发：此前到点的 `cron` 与 `interval` 不触发，过期的 `once` 这时才补触发、才记下 `firedAt`（定义从本插件激活起就在列表里）。
-
 | 类型 | 字段 | 说明 |
 |---|---|---|
 | `cron` | `expr` | 按 cron 表达式周期触发，经 `cron-engine` 服务订阅 |
 | `interval` | `seconds` | 每隔 `seconds` 秒触发（向下取整，最小 1），经 `cron-engine` 以 `@every <N>s` 订阅；`seconds` 要是大于 0、不超过 2147483（约 24.8 天）的数 |
-| `once` | `runAt` | 在指定时间触发一次，**一生只触发一次**：触发即把 `firedAt` 记入运行历史文件（`runsFile`），此后重启进程、重新注册、重复 `workflow_define` 都不再触发；**定义不存在时记录随之清除**——`workflow_remove` 清掉记录（有文件的定义删不掉文件时报错，定义与记录都保留；只在内存里的定义照常删除），手动删掉 `defsDir` 里的 yaml 也会在下次启动扫描定义后补清，同 id 重建都算新工作流。`runAt` 须能被 `Date.parse` 解析；时间已过且从未触发过的补触发一次。运行历史文件读不出（不存在以外的读取错误、解析失败、结构不对）时无从判断是否触发过，本次运行不安排任何 once（含 `runAt` 在未来的），也不再写入该文件，`workflow_define` 定义 once 时回执带 `note` 说明本次运行不会触发，工作流页「新建或覆盖」保存 once、「启用」启用 once 时同样显示这句说明；修复文件后重启，或用 `workflow_run` 手动执行 |
+| `once` | `runAt` | 在指定时间触发一次，**一生只触发一次**：触发即把 `firedAt` 记入运行历史文件（`runsFile`），此后重启进程、重新注册、重复 `workflow_define` 都不再触发；**定义不存在时记录随之清除**——`workflow_remove` 清掉记录（有文件的定义删不掉文件时报错，定义与记录都保留；只在内存里的定义照常删除），手动删掉 `defsDir` 里的 yaml 也会在下次启动扫描定义后补清，同 id 重建都算新工作流。`runAt` 须能被 `Date.parse` 解析；时间已过且从未触发过的补触发一次；补触发时用到的服务（如 agent、网关、工具）还没起来的，这次运行失败、照样记成触发过，不再补。运行历史文件读不出（不存在以外的读取错误、解析失败、结构不对）时无从判断是否触发过，本次运行不安排任何 once（含 `runAt` 在未来的），也不再写入该文件，`workflow_define` 定义 once 时回执带 `note` 说明本次运行不会触发，工作流页「新建或覆盖」保存 once、「启用」启用 once 时同样显示这句说明；修复文件后重启，或用 `workflow_run` 手动执行 |
 | `event` | `event`, `filter?` | 订阅指定事件；`filter` 的每个键须与事件第一个参数的同名顶层字段严格相等；事件参数数组以运行变量 `args` 注入 |
 | `manual` | — | 不注册触发器，仅手动运行 |
 

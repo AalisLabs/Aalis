@@ -115,9 +115,12 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       services: { required: Array<{ service: string; providedBy: string | null }> };
       serviceDependents: string[];
     };
-    // 本插件必选的只有宿主内置的五项：事件总线由插件提供、可以停用，是可选依赖
+    // 本插件必选的是宿主内置的五项与存储（登录令牌存在里面；这里由宿主登记替身）：事件总线由插件提供、可以停用，是可选依赖
     expect(current.services.required).toEqual(
-      ['logger', 'lifecycle', 'config', 'provide', 'services'].map(service => ({ service, providedBy: '宿主' })),
+      ['logger', 'lifecycle', 'config', 'provide', 'services', 'storage'].map(service => ({
+        service,
+        providedBy: '宿主',
+      })),
     );
     // 卸载前预警取 package-manager 的服务依赖者判定；服务缺席时为空
     expect(current.serviceDependents).toEqual([]);

@@ -6,17 +6,7 @@ import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type NoticeHandle, type PageContext, webuiServer } from '@aalis/api-webui';
-import {
-  type BoundOf,
-  config,
-  definePlugin,
-  defineService,
-  lifecycle,
-  logger,
-  optional,
-  pluginsService,
-  provide,
-} from '@aalis/core';
+import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { IncomingMessage } from '@aalis/schema-message';
@@ -288,8 +278,6 @@ const uses = {
   webui: optional(webuiServer),
   /** 认调用所在的会话是不是子会话（在子会话里建任务要写明目标）；没有会话管理就没有子会话 */
   sessionManager: optional(sessionManager),
-  /** 读插件状态：没有正在初始化的插件之后才开始到点执行 */
-  plugins: pluginsService,
   /**
    * 到点的消息经 inbound:message 交给网关，由它经整条处理链（流控、指令等）交给 agent。必需：往 agent 交消息的只有网关，它不在
    * 时到点的消息没人收、直接丢掉，任务却照样记成执行过（一次性任务也记成执行过）；本插件随网关停下、网关回来再起
@@ -322,7 +310,7 @@ export default definePlugin({
 
 async function run(caps: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-  const { cronEngine, storage, webui, sessionManager, plugins, events, lifecycle, logger, provide, tools } = caps;
+  const { cronEngine, storage, webui, sessionManager, events, lifecycle, logger, provide, tools } = caps;
   const config = resolveConfig(cfg);
 
   const runtimes = new Map<string, JobRuntime>();
@@ -742,12 +730,6 @@ async function run(caps: Caps): Promise<void> {
     );
   }
 
-  /**
-   * 没有正在初始化的插件之后置位（见文末的 plugins.watch）：之前载入与新建的任务只进调度表，定时器与 cron 订阅都不挂，
-   * 置位时一并挂上，之后的当场挂
-   */
-  let started = false;
-
   function initJob(jobCfg: SchedulerJobConfig): void {
     if (runtimes.has(jobCfg.name)) return;
     clearUnscheduled(jobCfg.name);
@@ -775,34 +757,13 @@ async function run(caps: Caps): Promise<void> {
       timer: null,
       cronDispose: null,
       lastRun: 0,
-      nextRun: 0,
+      nextRun: estimateNextRun(jobCfg, 0),
       running: false,
       runCount: 0,
       lastResult: '',
       // 优先采用持久化的 paused 字段；若未设置则回落到 enabled 状态（禁用即视作暂停）
       paused: jobCfg.paused === true || !jobCfg.enabled,
     };
-    if (started) schedule(rt);
-
-    runtimes.set(jobCfg.name, rt);
-    jobsPage.invalidate();
-    const scheduleHint = jobCfg.cron
-      ? `(cron: ${jobCfg.cron})`
-      : jobCfg.interval
-        ? `(interval: ${jobCfg.interval}s)`
-        : jobCfg.runAt
-          ? `(runAt: ${jobCfg.runAt})`
-          : '(no schedule)';
-    logger.use.info(`任务已注册: ${jobCfg.name} ${scheduleHint}`);
-  }
-
-  /**
-   * 挂上任务的定时器或 cron 订阅，并估下次执行：没有正在初始化的插件之后才挂（见 started）。固定间隔从挂上的这一刻起算；
-   * 挂上之前不知道下次，计划任务页不显示倒计时
-   */
-  function schedule(rt: JobRuntime): void {
-    const jobCfg = rt.config;
-    rt.nextRun = estimateNextRun(jobCfg, 0);
 
     // 固定间隔调度。间隔无效（见 intervalProblem）的不排、发提示：服务入口已当场拒收，这里只剩配置文件与存量文件里的任务
     if (jobCfg.interval !== undefined && jobCfg.enabled) {
@@ -862,6 +823,17 @@ async function run(caps: Caps): Promise<void> {
         logger.use.warn(`任务 ${jobCfg.name} 的 runAt 无法解析: ${jobCfg.runAt}`);
       }
     }
+
+    runtimes.set(jobCfg.name, rt);
+    jobsPage.invalidate();
+    const scheduleHint = jobCfg.cron
+      ? `(cron: ${jobCfg.cron})`
+      : jobCfg.interval
+        ? `(interval: ${jobCfg.interval}s)`
+        : jobCfg.runAt
+          ? `(runAt: ${jobCfg.runAt})`
+          : '(no schedule)';
+    logger.use.info(`任务已注册: ${jobCfg.name} ${scheduleHint}`);
   }
 
   /**
@@ -1022,8 +994,7 @@ async function run(caps: Caps): Promise<void> {
       if (!rt) return false;
       rt.paused = false;
       rt.config.paused = false;
-      // 定时器挂上之前不知道下次（见 schedule）
-      if (started) rt.nextRun = estimateNextRun(rt.config, rt.lastRun);
+      rt.nextRun = estimateNextRun(rt.config, rt.lastRun);
       if (dynamicJobs.has(jobName)) {
         dynamicJobs.set(jobName, { ...rt.config });
         saveDynamicJobs();
@@ -1354,19 +1325,6 @@ async function run(caps: Caps): Promise<void> {
     runtimes.clear();
     // 等排队中的写盘落定再结束拆卸：否则重启时新实例读到的文件还没有这次改动，app.stop() 返回后也仍有写在飞
     await saveChain;
-  });
-
-  // 没有正在初始化的插件之后才开始到点执行：任务的消息要交给网关后面的整条处理链（流控、指令等），它们可能比本插件晚
-  // 初始化完，先执行的话这段时间到点的消息会不经它们直接交给 agent。之前到点的固定间隔与 cron 不执行；过期的一次性任务这时才
-  // 执行、才记为执行过，之前停机或重载本插件的之后照常执行。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定
-  // 之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的
-  // 不等：关不完的插件不该挡住执行。停机开始之后、本激活已被定下要关时不通知，也就不开始
-  const starting = plugins.use.watch(() => {
-    if (plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
-    starting();
-    started = true;
-    for (const rt of runtimes.values()) schedule(rt);
-    jobsPage.invalidate();
   });
 
   logger.use.info(`计划任务调度器已启动 (${config.jobs.length} 个任务)`);

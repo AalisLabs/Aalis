@@ -55,7 +55,7 @@ async function setup(early: (probe: DefaultLogger) => void) {
 }
 
 describe('plugin-cli 日志页', () => {
-  it('没有文件日志历史：终端界面初始化完、接管终端之前，别的插件初始化时记的日志也在日志页', async () => {
+  it('没有文件日志历史：终端界面起来、接管终端之后，别的插件初始化时记的日志也在日志页', async () => {
     cleanups.push(fakeTty(20, 100).restore);
     const writes: string[] = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
@@ -73,9 +73,9 @@ describe('plugin-cli 日志页', () => {
       name: 'zz-later',
       uses: { logger },
       async apply({ logger }) {
-        // 终端界面的 apply 已返回、开始收日志；本插件还在初始化，终端还没接管
+        // 终端界面的 apply 已返回、已接管终端并开始收日志；本插件还在初始化
         await cli;
-        logger.use.error('接管终端之前别的插件记的一条');
+        logger.use.error('终端界面起来之后别的插件初始化时记的一条');
       },
     });
     await Promise.all([cli, app.plugin(later)]);
@@ -83,7 +83,7 @@ describe('plugin-cli 日志页', () => {
       const all = writes.join('');
       return all.slice(all.lastIndexOf(FRAME_SPLIT)).replace(ANSI_RE, '');
     };
-    await vi.waitFor(() => expect(lastFrame()).toContain('接管终端之前别的插件记的一条'));
+    await vi.waitFor(() => expect(lastFrame()).toContain('终端界面起来之后别的插件初始化时记的一条'));
   });
 
   it('显示补发的历史与之后的实时日志', async () => {

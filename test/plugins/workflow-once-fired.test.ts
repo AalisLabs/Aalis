@@ -208,9 +208,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
 
 const DAY = 86_400_000;
 
-/**
- * once 分支只排自己的定时器：cron-engine 与事件总线一旦被碰就当场报错，免得哪天走岔了路还静默通过。已 start，登记即挂
- */
+/** once 分支只排自己的定时器：cron-engine 与事件总线一旦被碰就当场报错，免得哪天走岔了路还静默通过 */
 function onceManager(fired: string[], ledger: Map<string, number>): TriggerManager {
   const noopLogger = { info() {}, warn() {}, error() {}, debug() {} } as unknown as Logger;
   const unusable = (what: string) => (): never => {
@@ -222,7 +220,7 @@ function onceManager(fired: string[], ledger: Map<string, number>): TriggerManag
     logger: noopLogger,
     signal: new AbortController().signal,
   };
-  const manager = new TriggerManager(
+  return new TriggerManager(
     caps,
     id => {
       fired.push(id);
@@ -235,8 +233,6 @@ function onceManager(fired: string[], ledger: Map<string, number>): TriggerManag
       },
     },
   );
-  manager.start();
-  return manager;
 }
 
 describe('once 触发器的定时（假时钟）', () => {

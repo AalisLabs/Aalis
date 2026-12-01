@@ -31,7 +31,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
-import { memoryStorage } from '../fixtures/memory-files.js';
+import { memoryStorage, provideMemoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
 
@@ -101,6 +101,7 @@ async function startWithStub() {
   const port = await freePort();
   const app = new App({ logLevel: 'error', logger: silent });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   const links: Array<{ peer: SessionPeer; received: string[]; closes: number; send(frame: string): void }> = [];
   app.bind({ provide }).provide.use(sessionProtocol, {

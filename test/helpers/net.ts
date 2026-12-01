@@ -23,7 +23,7 @@ export function isListening(port: number): Promise<boolean> {
   });
 }
 
-/** webui-server 在没有正在初始化的插件之后才监听：等登录状态接口答得上来 */
+/** webui-server 激活之后才开始监听，绑定端口是异步的：等登录状态接口答得上来 */
 export async function waitListening(port: number): Promise<void> {
   await vi.waitFor(
     async () => {

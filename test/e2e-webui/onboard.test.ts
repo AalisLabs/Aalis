@@ -209,7 +209,6 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       { model: true },
     );
     // 慢启动的 apply 停在闸上、放行之后才提供服务：这次登记要等它返回才落定，不 await；耐心在等它启动。
-    // 界面监听之后才登记：界面服务等到没有正在初始化的插件才监听，挂着的激活会让它一直不监听
     const registering = Promise.all([
       stack.app.plugin(slow, {}),
       stack.app.plugin(probe('zz-onboard-patient', '耐心', [], ['zz-onboard-slow-svc']), {}),

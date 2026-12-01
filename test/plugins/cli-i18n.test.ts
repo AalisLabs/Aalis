@@ -25,9 +25,10 @@ import { hostedApp } from '../fixtures/app.js';
 import { attachSessionServer } from '../fixtures/cli-session.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { HUB_PLUGINS, provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
@@ -232,6 +233,29 @@ describe('终端界面按全局层的语言', () => {
     await settle();
     expect(s.frame()).toContain(ZH.help);
     expect(s.frame()).not.toContain(EN.help);
+  });
+
+  it('i18n 在终端界面接管之后才起来（同一段里依次登记事件、钩子、贡献点、终端界面、i18n）：欢迎行随之换成全局层的语言', async () => {
+    const writes: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      writes.push(String(chunk));
+      return true;
+    });
+    cleanups.push(fakeTty(40, 120).restore);
+    const { app } = hostedApp({ plugins: { [i18nPlugin.name]: { language: ['en'] } } });
+    cleanups.push(() => app.stop());
+    provideGateway(app);
+    await Promise.all([...HUB_PLUGINS, cliPlugin, i18nPlugin].map(definition => app.plugin(definition, {})));
+    await pluginsSettled(app);
+    await settle();
+    const frames = writes
+      .join('')
+      .split(FRAME_SPLIT)
+      .map(frame => frame.replace(ANSI_RE, ''));
+    // 接管时 i18n 还没起来：第一帧是原文
+    expect(frames[1]).toContain(ZH.welcome);
+    expect(frames.at(-1)).toContain(EN.welcome);
+    expect(frames.at(-1)).not.toContain(ZH.welcome);
   });
 
   it.each([

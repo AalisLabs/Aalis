@@ -9,6 +9,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { defineTexts, localize, resolveText, TextError } from '../../packages/schema-i18n/src/index.js';
 import type { Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort } from '../helpers/net.js';
@@ -59,6 +60,7 @@ async function startWebui(opts: StartOptions = {}) {
   const token = 'outbound-delivery-test-token-0000';
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  provideMemoryStorage(app);
   apps.push(app);
   const host = app.bind({ provide, events });
   const saved: Array<{ sessionId: string; message: Message }> = [];

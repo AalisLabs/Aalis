@@ -193,8 +193,7 @@ export interface AuthSystem {
 /**
  * 创建单 token 认证系统（单 owner）。
  *
- * - token 由调用方经 getToken 提供，每次校验现取：persist 模式下 storage 晚上线时，调用方会把
- *   启动时的临时 token 换成读回的持久化 token（见 index.ts 的 token 解析）
+ * - token 由调用方给出，这次激活里不变（persist 模式在创建之前已从 storage 读回，见 index.ts 的 token 解析）
  * - HttpOnly + SameSite=Strict cookie；`?token=` 一键登录；同源 POST /api/auth/login 提交
  * - 请求的 Host 先按 {@link hostAllowed} 核对，hostNames 是 IP 地址与 localhost 之外认的主机名（监听地址与 allowedHosts）；
  *   不认的回 421，不进登录的比对与计数，带着 cookie 也不放行
@@ -208,7 +207,7 @@ export interface AuthSystem {
  * - 登录页与回应里的文字按全局层的语言（localizer）
  */
 export function createAuthSystem(
-  getToken: () => string,
+  token: string,
   localizer: Pick<Localizer, 'render' | 'languages'>,
   hostNames: readonly string[],
 ): AuthSystem {
@@ -257,7 +256,7 @@ export function createAuthSystem(
 
   function tokenAuthed(req: Pick<IncomingMessage, 'headers'>): boolean {
     const cookieToken = parseCookieValue(req.headers.cookie, TOKEN_COOKIE);
-    return !!cookieToken && tokenEquals(cookieToken, getToken());
+    return !!cookieToken && tokenEquals(cookieToken, token);
   }
 
   function identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined {
@@ -296,7 +295,6 @@ export function createAuthSystem(
         res.type('html').send(loginPage(note));
         return;
       }
-      const token = getToken();
       if (tokenEquals(qToken, token)) {
         failures.delete(address);
         res.setHeader('Set-Cookie', buildSetCookie(TOKEN_COOKIE, token, cookieMaxAge));
@@ -322,7 +320,6 @@ export function createAuthSystem(
         return;
       }
       const body = (req.body as { token?: unknown } | undefined) ?? {};
-      const token = getToken();
       if (typeof body.token === 'string' && tokenEquals(body.token, token)) {
         failures.delete(address);
         res.setHeader('Set-Cookie', buildSetCookie(TOKEN_COOKIE, token, cookieMaxAge));

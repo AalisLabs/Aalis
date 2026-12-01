@@ -102,8 +102,6 @@ export class TriggerManager {
   private cronDisposers = new Map<string, () => void>();
   private onceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private eventDisposers = new Map<string, () => void>();
-  /** start 之前登记的 cron、interval、once 定义：那时不挂，start 时挂上；start 之后为 null，登记即挂 */
-  private waiting: Map<string, WorkflowDef> | null = new Map();
 
   constructor(caps: TriggerCaps, fire: FireFn, once: OnceLedger) {
     this.cronEngine = caps.cronEngine;
@@ -114,15 +112,11 @@ export class TriggerManager {
     this.once = once;
   }
 
-  /** 注册一个 workflow 的触发器；幂等，重复注册先 unregister。开始关之后不再注册；cron、interval、once 在 start 之前只记下 */
+  /** 注册一个 workflow 的触发器；幂等，重复注册先 unregister。开始关之后不再注册 */
   register(def: WorkflowDef): void {
     this.unregister(def.id);
     if (this.signal.aborted || def.enabled === false) return;
     const t = def.trigger;
-    if (this.waiting && (t.type === 'cron' || t.type === 'interval' || t.type === 'once')) {
-      this.waiting.set(def.id, def);
-      return;
-    }
     switch (t.type) {
       case 'cron': {
         try {
@@ -219,18 +213,7 @@ export class TriggerManager {
     }
   }
 
-  /**
-   * 开始 cron、interval、once 触发：start 之前登记的这时挂上（过期的 once 这时才补触发、才记下 firedAt），之后登记的当场挂。
-   * event 触发不等它
-   */
-  start(): void {
-    const waiting = this.waiting;
-    this.waiting = null;
-    for (const def of waiting?.values() ?? []) this.register(def);
-  }
-
   unregister(workflowId: string): void {
-    this.waiting?.delete(workflowId);
     const cd = this.cronDisposers.get(workflowId);
     if (cd) {
       cd();

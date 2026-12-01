@@ -21,6 +21,7 @@ import {
 } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -173,6 +174,7 @@ const approval = (id: string, sessionId: string): Approval => ({
 async function start(extra: Parameters<App['plugin']>[0][] = []) {
   const app = new App({ logLevel: 'error', logger: silent });
   provideEvents(app);
+  provideMemoryStorage(app);
   app.bind({ provide }).provide.use(pluginSource, {
     rescan: async () => [],
     loaded: name => Object.hasOwn(DECLARED, name),

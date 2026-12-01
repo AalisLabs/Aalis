@@ -159,7 +159,6 @@ const SOURCE = {
   notStorageUri: '不是存储地址',
   notMedia: '只提供图片、视频与音频',
   fileMissing: '文件不存在',
-  noStorageLayout: '存储服务不在，布局记录读写不了',
   layoutReadFailed: '读取布局记录失败',
   layoutOpInvalid:
     "操作要是 '{ op, page }' 或 '{ op, tab }'：pin、unpin、move-up、move-down 带 page（'{ instance, pageKey }'），open-tab、close-tab、tab-up、tab-down 带 tab（'{ host }' 或 '{ instance, pageKey }'），remove-tab 只带插件标签 tab（'{ instance, pageKey }'），宿主标签只能关闭、不能移出",

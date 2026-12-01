@@ -17,7 +17,7 @@ import { type BoundTools, tools } from '@aalis/api-tools';
 import { type BoundWebui, markdownCode, webuiServer } from '@aalis/api-webui';
 import type { NodeRunInfo, TriggerSpec, WorkflowDef, WorkflowRun, WorkflowService } from '@aalis/api-workflow';
 import { workflow } from '@aalis/api-workflow';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import { validateIntervalSeconds } from '@aalis/util-cron';
@@ -381,8 +381,6 @@ const uses = {
   hooks,
   /** agent 节点经它送达指令，send-message 节点派发的消息也只有它收；缺席时这两种节点失败 */
   gateway: optional(gateway),
-  /** 读插件状态：没有正在初始化的插件之后才开始 cron、interval、once 触发 */
-  plugins: pluginsService,
   /** send-message 节点派发的消息只为交给她；缺席时这种节点失败 */
   agent: optional(agent),
   lifecycle,
@@ -661,17 +659,6 @@ async function run(caps: Caps): Promise<void> {
     for (const abort of aborts.values()) abort.abort();
     await Promise.allSettled(running);
     await runStore.flushed();
-  });
-
-  // 没有正在初始化的插件之后才开始 cron、interval、once 触发：运行要调别的插件的工具、往会话里发消息，它们可能比本插件晚
-  // 初始化完。此前到点的 cron 与 interval 不触发，过期的 once 这时才补触发、才记下 firedAt，此前停机或重载本插件的之后照常
-  // 触发。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定之后也有一次），通知到时条件成立的插件都已在初始化中：
-  // 读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的不等：关不完的插件不该挡住触发。停机开始之后、
-  // 本激活已被定下要关时不通知，也就不开始
-  const starting = caps.plugins.use.watch(() => {
-    if (caps.plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
-    starting();
-    triggers.start();
   });
 
   logger.info(`工作流插件已启动 (${loader.list().length} 个定义已加载)`);

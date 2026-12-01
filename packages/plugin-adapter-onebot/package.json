@@ -69,7 +69,6 @@
         "lifecycle",
         "logger",
         "memory",
-        "plugins",
         "process",
         "provide",
         "storage"

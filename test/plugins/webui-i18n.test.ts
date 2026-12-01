@@ -293,7 +293,7 @@ interface SetupOptions {
   withHubs?: boolean;
   /** 全局层的语言（plugin-i18n 的插件配置），缺省 zh-CN，setLanguage 改它 */
   language?: string[];
-  /** 给了就另给存储的替身，写下的文件记在这里 */
+  /** 存储的替身写下的文件记在这里 */
   written?: Map<string, string>;
   /** 给了就另给前端：入口 index.html 是这一段 */
   index?: string;
@@ -354,7 +354,7 @@ async function setup({
     },
   });
   const setLanguage = provideHostLanguage(app, language, { [OWNER]: { blob: FORGED } });
-  if (written) app.bind({ provide }).provide.use(storage, memoryStorage(written));
+  app.bind({ provide }).provide.use(storage, memoryStorage(written ?? new Map()));
   if (index !== undefined) {
     const dir = clientDir(index, clientTexts);
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dir });
