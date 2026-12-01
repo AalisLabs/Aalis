@@ -1,4 +1,36 @@
 import type { BoundTools } from '@aalis/api-tools';
+
+/**
+ * 等额本金期数（月）的上界：100 年。常见最长的房贷在 30 到 50 年，100 年已包住。表逐期算到最后一期，不设上界时
+ * Infinity 让循环永不结束、占住整个进程
+ */
+const MAX_LOAN_MONTHS = 1200;
+/**
+ * 折旧使用年限的上界：100 年。房屋建筑物这类最长的折旧年限在几十年，100 年已包住。折旧表逐年一行，不设上界时
+ * Infinity 让双倍余额递减法的表一直长到内存耗尽
+ */
+const MAX_USEFUL_LIFE = 100;
+
+/**
+ * npv、irr 的 cashflows 项数的上界：按日记的现金流 100 年是 36525 项，10 万项已包住。irr 每次迭代走一遍 cashflows、最多
+ * 1000 次，迭代不收敛时走满：10 万项约 0.35 秒；不设上界时 100 万项要占住进程三秒多
+ */
+const MAX_CASHFLOWS = 100000;
+
+/**
+ * npv 与 irr 的 cashflows 不给，或是不超过 MAX_CASHFLOWS 项、每一项都是有限数的数组。它们逐项走 cashflows，执行器不按声明
+ * 查类型：带 length 的对象让循环按 length 走，字符串按字符取项；不是有限数的项让结果成了 NaN 或无穷，序列化成 null 当结果交回
+ */
+function isCashflows(value: unknown): value is number[] | null | undefined {
+  return (
+    value == null ||
+    (Array.isArray(value) && value.length <= MAX_CASHFLOWS && value.every(v => Number.isFinite(Number(v))))
+  );
+}
+const CASHFLOWS_INVALID = JSON.stringify({
+  error: `cashflows 必须是数组，最多 ${MAX_CASHFLOWS} 项，每一项是有限数`,
+});
+
 export function registerFinancialTools(tools: BoundTools): void {
   tools.register({
     definition: {
@@ -90,6 +122,9 @@ export function registerFinancialTools(tools: BoundTools): void {
             const P = Number(args.principal ?? 0);
             const annualRate = Number(args.rate ?? 0);
             const months = Math.round(Number(args.periods ?? 0));
+            if (!(months >= 1 && months <= MAX_LOAN_MONTHS)) {
+              return JSON.stringify({ error: `期数（月）取整后必须在 1 到 ${MAX_LOAN_MONTHS} 之间` });
+            }
             const r = annualRate / 12;
             const principalPart = P / months;
             let totalInterest = 0;
@@ -141,7 +176,8 @@ export function registerFinancialTools(tools: BoundTools): void {
           }
 
           case 'npv': {
-            const cashflows = args.cashflows as number[] | undefined;
+            const { cashflows } = args;
+            if (!isCashflows(cashflows)) return CASHFLOWS_INVALID;
             const r = Number(args.rate ?? 0);
             if (!cashflows || cashflows.length === 0) {
               return JSON.stringify({ error: '需要 cashflows 数组' });
@@ -154,7 +190,8 @@ export function registerFinancialTools(tools: BoundTools): void {
           }
 
           case 'irr': {
-            const cashflows = args.cashflows as number[] | undefined;
+            const { cashflows } = args;
+            if (!isCashflows(cashflows)) return CASHFLOWS_INVALID;
             if (!cashflows || cashflows.length < 2) {
               return JSON.stringify({ error: '至少需要 2 个现金流' });
             }
@@ -207,7 +244,9 @@ export function registerFinancialTools(tools: BoundTools): void {
             const life = Math.round(Number(args.usefulLife ?? 0));
             const method = String(args.method ?? 'straight_line');
 
-            if (life <= 0) return JSON.stringify({ error: '使用年限必须为正数' });
+            if (!(life >= 1 && life <= MAX_USEFUL_LIFE)) {
+              return JSON.stringify({ error: `使用年限取整后必须在 1 到 ${MAX_USEFUL_LIFE} 之间` });
+            }
 
             if (method === 'straight_line') {
               const annual = (cost - salvage) / life;

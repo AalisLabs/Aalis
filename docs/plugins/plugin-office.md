@@ -56,6 +56,8 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片限时 15
 
 创建工作簿，添加工作表，批量写入单元格，合并单元格，设置公式、样式、数据验证、条件格式，保存到输出目录。`excel_add_chart` 不会实际嵌入图表（ExcelJS 不支持），只返回失败提示，并建议改用 `ppt_add_chart`。
 
+逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。
+
 ### PowerPoint (pptx)
 
 创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内），定义自定义母版，保存到输出目录。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。

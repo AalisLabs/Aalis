@@ -1,9 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
+import type { BoundTools, RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { safeEval } from '../../packages/plugin-tool-math/src/lib/expression.js';
+import { registerFinancialTools } from '../../packages/plugin-tool-math/src/tools/financial.js';
 import { registerNumberTheoryTools } from '../../packages/plugin-tool-math/src/tools/number-theory.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { toolContext } from '../fixtures/tool-call.js';
+import { callWithin } from '../fixtures/tool-call.js';
+
+type Tool = Omit<RegisteredTool, 'pluginName'>;
+
+function registered(register: (tools: BoundTools) => void): Tool {
+  let tool: Tool | undefined;
+  register(
+    stubBoundTools({
+      onRegister: t => {
+        tool = t;
+      },
+    }),
+  );
+  if (!tool) throw new Error('工具未注册');
+  return tool;
+}
+
+const numberTheory = () => registered(registerNumberTheoryTools);
 
 // ════════════════════════════════════════════════════════════
 // math_eval comb/perm 迭代上界：防不受信任访客传超大 n/k 阻塞事件循环。
@@ -22,29 +40,478 @@ describe('comb/perm DoS 上界', () => {
   });
 });
 
-// math_number_theory 的 gcd/lcm/阶乘/组合/排列直接交给 lib/expression 的共享实现，
-// 取整、取绝对值与范围校验只在那一处；越界由外层 catch 转成工具 error。
-describe('math_number_theory 沿用共享数论函数的规整与校验', () => {
-  async function numberTheory(args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    let tool: Omit<RegisteredTool, 'pluginName'> | undefined;
-    registerNumberTheoryTools(
-      stubBoundTools({
-        onRegister: t => {
-          tool = t;
-        },
-      }),
-    );
-    if (!tool) throw new Error('math_number_theory 未注册');
-    return JSON.parse((await tool.handler(args, toolContext({ sessionId: 's', enabledGroups: undefined }))) as string);
-  }
+// math_number_theory 的 gcd 交给 lib/expression 的共享实现；最小公倍数、阶乘、组合数、排列数用精确的整数运算，取整、取绝对值
+// 与共享实现相同，结果交回十进制字符串（入口另查整数参数是安全整数，见下）；越界由外层 catch 转成工具 error。
+describe('math_number_theory 的取整与取绝对值', () => {
+  it('非整数与负数照常规整；阶乘只收非负整数', async () => {
+    const tool = numberTheory();
+    expect(await callWithin(1000, tool, { operation: 'gcd', numbers: [-12.4, 18, 30] })).toEqual({ gcd: 6 });
+    expect(await callWithin(1000, tool, { operation: 'lcm', numbers: [-4, 6.2] })).toEqual({ lcm: '12' });
+    expect(await callWithin(1000, tool, { operation: 'combination', n: 5.4, k: 2 })).toEqual({
+      n: 5.4,
+      k: 2,
+      result: '10',
+    });
+    expect(await callWithin(1000, tool, { operation: 'permutation', n: 5, k: 1.6 })).toEqual({
+      n: 5,
+      k: 1.6,
+      result: '20',
+    });
+    expect(await callWithin(1000, tool, { operation: 'factorial', n: 5 })).toEqual({ n: 5, factorial: '120' });
+    expect(await callWithin(1000, tool, { operation: 'factorial', n: 3.5 })).toEqual({ error: '阶乘仅支持非负整数' });
+    expect(await callWithin(1000, tool, { operation: 'factorial', n: -1 })).toEqual({ error: '阶乘仅支持非负整数' });
+  });
+});
 
-  it('非整数与负数照常规整；阶乘越界给出共享实现的报错', async () => {
-    expect(await numberTheory({ operation: 'gcd', numbers: [-12.4, 18, 30] })).toEqual({ gcd: 6 });
-    expect(await numberTheory({ operation: 'lcm', numbers: [-4, 6.2] })).toEqual({ lcm: 12 });
-    expect(await numberTheory({ operation: 'combination', n: 5.4, k: 2 })).toMatchObject({ result: 10 });
-    expect(await numberTheory({ operation: 'permutation', n: 5, k: 1.6 })).toMatchObject({ result: 20 });
-    expect(await numberTheory({ operation: 'factorial', n: 5 })).toMatchObject({ factorial: 120 });
-    expect(await numberTheory({ operation: 'factorial', n: 3.5 })).toEqual({ error: '阶乘仅支持非负整数' });
-    expect(await numberTheory({ operation: 'factorial', n: 171 })).toEqual({ error: '阶乘溢出（最大支持 170!）' });
+// ════════════════════════════════════════════════════════════
+// 数论与金融的算法都是同步循环：一次调用跑不完就占住整个进程，停机的计时器也不动。入口限规模：
+// 数论的整数参数须是安全整数，入口以内的数都算得完（见下一组）；金融的期数、年限须在上界以内；当成数组用的参数须是数组。
+// ════════════════════════════════════════════════════════════
+
+describe('math_number_theory 在入口限规模', () => {
+  // 模型写 1e999 时参数解析出 Infinity，不是数字的字符串取出来是 NaN：扩展欧几里得永不结束，别的运算交回不对的结果或报出与参数
+  // 对不上的错。超过安全整数的数加 1 不再变大，它经 JSON 传进来时也不一定是调用方写的那个数，模幂照算会交回不是原题的结果，
+  // 能精确表示的（如 1e20）同样拒绝
+  it.each([
+    ['is_prime', { n: Number.POSITIVE_INFINITY }],
+    ['mod_inverse', { n: 3, m: Number.POSITIVE_INFINITY }],
+    ['mod_inverse', { n: 'x', m: 7 }],
+  ])('%s %o：当场回错误，不进循环', async (operation, extra) => {
+    const out = await callWithin(1000, numberTheory(), { operation, ...extra });
+    expect(out.error).toMatch(/^\w+ 必须是有限数，取整后绝对值不超过 9007199254740991$/);
+  });
+
+  // 每种运算用到的每个参数都查：别的参数给能算的小数，只有这一个超出，报的就是它（gcd、lcm 没给 numbers 时用 n、k）
+  it.each([
+    ...['gcd', 'lcm', 'combination', 'permutation'].flatMap(op => [
+      [op, 'n'],
+      [op, 'k'],
+    ]),
+    ['mod_pow', 'n'],
+    ['mod_pow', 'k'],
+    ['mod_pow', 'm'],
+    ['mod_inverse', 'n'],
+    ['mod_inverse', 'm'],
+    ...[
+      'is_prime',
+      'prime_factors',
+      'nth_prime',
+      'fibonacci',
+      'factorial',
+      'euler_totient',
+      'is_perfect',
+      'divisors',
+      'digital_root',
+    ].map(op => [op, 'n']),
+  ])('%s 的 %s 超出安全整数：当场回错误', async (operation, key) => {
+    const out = await callWithin(1000, numberTheory(), { operation, n: 7, k: 3, m: 11, [key]: 1e20 });
+    expect(out.error).toBe(`${key} 必须是有限数，取整后绝对值不超过 9007199254740991`);
+  });
+
+  // 只有 end 超出：2^53 之后加 1 不再变大，相邻的整数分不出，区间里超出的那些数算不准
+  it('primes_in_range 只有 end 超出安全整数：当场回错误', async () => {
+    const out = await callWithin(1000, numberTheory(), {
+      operation: 'primes_in_range',
+      start: 9007199254740980,
+      end: 9007199254740994,
+    });
+    expect(out.error).toBe('end 必须是有限数，取整后绝对值不超过 9007199254740991');
+  });
+
+  // 没给 end 时拿 n 当 end，同上一条
+  it('primes_in_range 没给 end、n 超出安全整数：当场回错误', async () => {
+    const out = await callWithin(1000, numberTheory(), {
+      operation: 'primes_in_range',
+      start: 9007199254740980,
+      n: 9007199254740994,
+    });
+    expect(out.error).toBe('n 必须是有限数，取整后绝对值不超过 9007199254740991');
+  });
+
+  // 只有 start 超出：Infinity（模型写的 1e999）让区间筛一步不走，把空的素数表当结果交回
+  it('primes_in_range 只有 start 超出安全整数：当场回错误', async () => {
+    const out = await callWithin(1000, numberTheory(), {
+      operation: 'primes_in_range',
+      start: Number.POSITIVE_INFINITY,
+      end: 100,
+    });
+    expect(out.error).toBe('start 必须是有限数，取整后绝对值不超过 9007199254740991');
+  });
+
+  // 与 math_financial 同一口径：入口只查这种运算用到的参数，用不到的带着什么都照常算
+  it.each([
+    ['gcd 给了 numbers，不用 n', { operation: 'gcd', numbers: [12, 18], n: 1e20 }, { gcd: 6 }],
+    ['is_prime 不用 numbers', { operation: 'is_prime', n: 7, numbers: '7' }, { n: 7, isPrime: true }],
+    [
+      'primes_in_range 给了 end，不用 n',
+      { operation: 'primes_in_range', start: 2, end: 10, n: Number.POSITIVE_INFINITY },
+      { start: 2, end: 10, primes: [2, 3, 5, 7] },
+    ],
+  ])('%s：不查用不到的参数', async (_label, args, expected) => {
+    expect(await callWithin(1000, numberTheory(), args)).toEqual(expected);
+  });
+
+  it.each([
+    ['gcd', [1e18, 1e17]],
+    ['lcm', [4, Number.POSITIVE_INFINITY]],
+  ])('%s 的 numbers %o：多数版本的各项同样须是安全整数', async (operation, numbers) => {
+    const out = await callWithin(1000, numberTheory(), { operation, numbers });
+    expect(out.error).toBe('numbers 的每一项必须是有限数，取整后绝对值不超过 9007199254740991');
+  });
+
+  // 执行器不按声明查类型：带 length 的对象让循环按 length 走（1e15 走不完），字符串按字符取项，都绕过逐项的检查
+  it.each([
+    ['gcd', { 0: 12, 1: 18, length: 1e15 }],
+    ['lcm', { 0: Number.POSITIVE_INFINITY, 1: 3, length: 2 }],
+    ['gcd', '1e999'],
+  ])('%s 的 numbers 不是数组 %o：当场回错误', async (operation, numbers) => {
+    const out = await callWithin(1000, numberTheory(), { operation, numbers });
+    expect(out).toEqual({ error: 'numbers 必须是数组' });
+  });
+
+  it('安全整数以内照常算，上限本身也收', async () => {
+    const tool = numberTheory();
+    expect(await callWithin(1000, tool, { operation: 'prime_factors', n: 2 ** 52 })).toEqual({
+      n: 2 ** 52,
+      factors: [{ factor: 2, count: 52 }],
+    });
+    expect(await callWithin(1000, tool, { operation: 'is_prime', n: Number.MAX_SAFE_INTEGER })).toEqual({
+      n: Number.MAX_SAFE_INTEGER,
+      isPrime: false,
+    });
+    expect(await callWithin(1000, tool, { operation: 'mod_inverse', n: 3, m: 7 })).toEqual({
+      n: 3,
+      modulus: 7,
+      inverse: 5,
+    });
+  });
+});
+
+// ════════════════════════════════════════════════════════════
+// 入口以内的数都算得完、结果精确：质数判定与因数分解用 Miller–Rabin 与 Pollard rho，第 n 个素数与区间素数用筛法；阶乘、
+// 组合数、排列数、最小公倍数用整数运算，交回十进制字符串，超过 Number.MAX_VALUE 的回错误。
+// 时限与 vitest 的用例时限相同，只拦退回慢算法、一直算下去的情形，不按耗时断言（同步循环占住事件循环，用例的时限打断不了）。
+// ════════════════════════════════════════════════════════════
+
+const LIMIT = 30_000;
+/** 安全整数以内最大的素数 */
+const MAX_SAFE_PRIME = 9007199254740881;
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const factorialOf = (n: number) => range(1, n).reduce((acc, i) => acc * BigInt(i), 1n);
+
+/** 逐个试除的分解，作比对用 */
+function trialFactors(n: number): { factor: number; count: number }[] {
+  const factors: { factor: number; count: number }[] = [];
+  let rest = Math.abs(n);
+  for (let d = 2; d * d <= rest; d++) {
+    let count = 0;
+    while (rest % d === 0) {
+      rest /= d;
+      count++;
+    }
+    if (count > 0) factors.push({ factor: d, count });
+  }
+  if (rest > 1) factors.push({ factor: rest, count: 1 });
+  return factors;
+}
+
+/** 逐个试除的质数判定，作比对用：遇到第一个因子就停 */
+function trialIsPrime(n: number): boolean {
+  for (let d = 2; d * d <= n; d++) if (n % d === 0) return false;
+  return n >= 2;
+}
+
+/** 抽查大数用的 Miller–Rabin：底数取前 12 个素数，对 3.18×10^23 以内的数是确定的 */
+function referenceIsPrime(n: number): boolean {
+  if (n % 2 === 0) return n === 2;
+  const big = BigInt(n);
+  const powMod = (base: bigint, exp: bigint) => {
+    let result = 1n;
+    for (let b = base % big, e = exp; e > 0n; e >>= 1n, b = (b * b) % big) if (e & 1n) result = (result * b) % big;
+    return result;
+  };
+  let d = big - 1n;
+  let s = 0;
+  while (d % 2n === 0n) {
+    d /= 2n;
+    s++;
+  }
+  return [2n, 3n, 5n, 7n, 11n, 13n, 17n, 19n, 23n, 29n, 31n, 37n].every(a => {
+    let x = powMod(a, d);
+    if (x === 1n || x === big - 1n) return true;
+    for (let i = 1; i < s; i++) {
+      x = (x * x) % big;
+      if (x === big - 1n) return true;
+    }
+    return false;
+  });
+}
+
+describe('math_number_theory 在入口以内算得完、结果精确', () => {
+  const tool = numberTheory();
+  const call = (args: Record<string, unknown>) => callWithin(LIMIT, tool, args);
+
+  it('入口上限附近的素数：判定、分解、欧拉函数、因数列表、完全数', async () => {
+    const p = MAX_SAFE_PRIME;
+    expect(await call({ operation: 'is_prime', n: p })).toEqual({ n: p, isPrime: true });
+    expect(await call({ operation: 'prime_factors', n: p })).toEqual({ n: p, factors: [{ factor: p, count: 1 }] });
+    expect(await call({ operation: 'euler_totient', n: p })).toEqual({ n: p, totient: p - 1 });
+    expect(await call({ operation: 'divisors', n: p })).toEqual({ n: p, divisors: [1, p] });
+    expect(await call({ operation: 'is_perfect', n: p })).toEqual({ n: p, isPerfect: false });
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(await call({ operation: 'is_perfect', n: max })).toEqual({ n: max, isPerfect: false });
+  });
+
+  it('两个接近 √(2^53) 的素数之积', async () => {
+    const [p, q] = [94906247, 94906249];
+    const n = p * q;
+    expect(await call({ operation: 'is_prime', n })).toEqual({ n, isPrime: false });
+    expect(await call({ operation: 'prime_factors', n })).toEqual({
+      n,
+      factors: [
+        { factor: p, count: 1 },
+        { factor: q, count: 1 },
+      ],
+    });
+    expect(await call({ operation: 'euler_totient', n })).toEqual({ n, totient: (p - 1) * (q - 1) });
+    expect(await call({ operation: 'divisors', n })).toEqual({ n, divisors: [1, p, q, n] });
+  });
+
+  it('有小因子的大数照常', async () => {
+    const n = 2 ** 52;
+    expect(await call({ operation: 'euler_totient', n })).toEqual({ n, totient: 2 ** 51 });
+    expect(await call({ operation: 'divisors', n })).toEqual({ n, divisors: range(0, 52).map(i => 2 ** i) });
+    const mixed = 2 ** 10 * 3 ** 5 * 41 * 43 * 9973;
+    expect(await call({ operation: 'prime_factors', n: mixed })).toEqual({ n: mixed, factors: trialFactors(mixed) });
+  });
+
+  // 对前几个素数底数都是强伪素数：底数取少了会判成素数
+  it.each([
+    [3215031751, [151, 751, 28351]],
+    [2152302898747, [6763, 10627, 29947]],
+    [3474749660383, [1303, 16927, 157543]],
+    [341550071728321, [10670053, 32010157]],
+  ])('强伪素数 %d 判为合数并分解正确', async (n, primes) => {
+    expect(await call({ operation: 'is_prime', n })).toEqual({ n, isPrime: false });
+    expect(await call({ operation: 'prime_factors', n })).toEqual({
+      n,
+      factors: primes.map(factor => ({ factor, count: 1 })),
+    });
+  });
+
+  it.each([6, 28, 496, 8128, 33550336, 8589869056, 137438691328])('完全数 %d', async n => {
+    expect(await call({ operation: 'is_perfect', n })).toEqual({ n, isPerfect: true });
+  });
+
+  // 去掉小素数之后还是合数的才用到 Pollard rho：比对的数里含 41 以上素数的两两乘积与立方
+  it('质数判定、因数分解、欧拉函数、因数列表、完全数在小范围与逐个试除相同', async () => {
+    const primes = range(41, 113).filter(trialIsPrime);
+    const numbers = [
+      ...range(-3, 1000),
+      ...primes.flatMap((p, i) => primes.slice(i).map(q => p * q)),
+      ...primes.map(p => p ** 3),
+    ];
+    for (const n of numbers) {
+      const factors = trialFactors(n);
+      const divisors = range(1, Math.abs(n)).filter(d => n % d === 0);
+      const totient =
+        n > 0 ? factors.reduce((acc, { factor, count }) => acc * factor ** (count - 1) * (factor - 1), 1) : 0;
+      expect(await call({ operation: 'is_prime', n })).toEqual({ n, isPrime: trialIsPrime(n) });
+      expect(await call({ operation: 'prime_factors', n })).toEqual({ n, factors });
+      expect(await call({ operation: 'euler_totient', n })).toEqual({ n, totient });
+      expect(await call({ operation: 'divisors', n })).toEqual({ n, divisors });
+      expect(await call({ operation: 'is_perfect', n })).toEqual({
+        n,
+        isPerfect: n > 0 && divisors.reduce((a, b) => a + b, 0) === 2 * n,
+      });
+    }
+  });
+
+  it('第 n 个素数：小的 n 与逐个试除相同，大的照常', async () => {
+    const primes = range(2, 2000).filter(trialIsPrime);
+    for (let n = 1; n <= 300; n++) {
+      expect(await call({ operation: 'nth_prime', n })).toEqual({ n, prime: primes[n - 1] });
+    }
+    expect(await call({ operation: 'nth_prime', n: 78498 })).toEqual({ n: 78498, prime: 999983 });
+    expect(await call({ operation: 'nth_prime', n: 100000 })).toEqual({ n: 100000, prime: 1299709 });
+  });
+
+  it.each([
+    [-10, 3000],
+    [0, 1],
+    [2, 2],
+    [4, 4],
+    [97, 97],
+    // 区间里有 √end 以内素数的平方
+    [10007 ** 2 - 300, 10007 ** 2 + 300],
+    [1e9 - 2000, 1e9 + 2000],
+    [1e10, 1e10 + 3000],
+  ])('区间素数 [%d, %d] 与逐个试除相同', async (start, end) => {
+    expect(await call({ operation: 'primes_in_range', start, end })).toEqual({
+      start,
+      end,
+      primes: range(Math.max(start, 2), end).filter(trialIsPrime),
+    });
+  });
+
+  it('贴着入口上限、宽 10^6 的区间算得完：两端各抽查一段，与逐个 Miller–Rabin 相同', async () => {
+    const end = Number.MAX_SAFE_INTEGER;
+    const start = end - 1_000_000;
+    const out = await call({ operation: 'primes_in_range', start, end });
+    expect(out).toMatchObject({ start, end, primes: expect.any(Array) });
+    const primes = out.primes as number[];
+    expect(primes.filter(p => p <= start + 3000)).toEqual(range(start, start + 3000).filter(referenceIsPrime));
+    expect(primes.filter(p => p >= end - 3000)).toEqual(range(end - 3000, end).filter(referenceIsPrime));
+    expect(primes.at(-1)).toBe(MAX_SAFE_PRIME);
+  });
+
+  it('阶乘、组合数、排列数、最小公倍数交回精确的十进制字符串', async () => {
+    const factorial170 = String(factorialOf(170));
+    expect(await call({ operation: 'factorial', n: 0 })).toEqual({ n: 0, factorial: '1' });
+    expect(await call({ operation: 'factorial', n: 23 })).toEqual({ n: 23, factorial: '25852016738884976640000' });
+    expect(await call({ operation: 'factorial', n: 170 })).toEqual({ n: 170, factorial: factorial170 });
+    expect(await call({ operation: 'combination', n: 60, k: 30 })).toEqual({
+      n: 60,
+      k: 30,
+      result: '118264581564861424',
+    });
+    expect(await call({ operation: 'combination', n: 100, k: 50 })).toEqual({
+      n: 100,
+      k: 50,
+      result: '100891344545564193334812497256',
+    });
+    expect(await call({ operation: 'permutation', n: 30, k: 20 })).toEqual({
+      n: 30,
+      k: 20,
+      result: '73096577329197271449600000',
+    });
+    expect(await call({ operation: 'permutation', n: 170, k: 170 })).toEqual({ n: 170, k: 170, result: factorial170 });
+    expect(await call({ operation: 'lcm', numbers: range(1, 50) })).toEqual({ lcm: '3099044504245996706400' });
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(await call({ operation: 'lcm', n: max, k: max - 1 })).toEqual({ lcm: '81129638414606654674191240921090' });
+  });
+
+  it('k 很大但结果小的照常，k 不在 0 到 n 之间的为 0', async () => {
+    const n = Number.MAX_SAFE_INTEGER;
+    expect(await call({ operation: 'combination', n, k: n - 1 })).toEqual({ n, k: n - 1, result: String(n) });
+    expect(await call({ operation: 'combination', n, k: n })).toEqual({ n, k: n, result: '1' });
+    expect(await call({ operation: 'combination', n: 1e15, k: 1e15 - 2 })).toEqual({
+      n: 1e15,
+      k: 1e15 - 2,
+      result: '499999999999999500000000000000',
+    });
+    expect(await call({ operation: 'permutation', n, k: 1 })).toEqual({ n, k: 1, result: String(n) });
+    expect(await call({ operation: 'combination', n: 5, k: 6 })).toEqual({ n: 5, k: 6, result: '0' });
+    expect(await call({ operation: 'permutation', n: 5, k: -1 })).toEqual({ n: 5, k: -1, result: '0' });
+  });
+
+  it('结果超过 Number.MAX_VALUE 的回错误，不超过的照常', async () => {
+    const tooLarge = { error: `结果大于 ${Number.MAX_VALUE}，超出可算的范围` };
+    expect(await call({ operation: 'factorial', n: 171 })).toEqual(tooLarge);
+    expect(await call({ operation: 'factorial', n: Number.MAX_SAFE_INTEGER })).toEqual(tooLarge);
+    expect(await call({ operation: 'combination', n: 2000, k: 1000 })).toEqual(tooLarge);
+    expect(await call({ operation: 'combination', n: 1030, k: 515 })).toEqual(tooLarge);
+    expect(await call({ operation: 'combination', n: 1029, k: 514 })).toEqual({
+      n: 1029,
+      k: 514,
+      result: String(factorialOf(1029) / factorialOf(514) / factorialOf(515)),
+    });
+    expect(await call({ operation: 'permutation', n: 171, k: 171 })).toEqual(tooLarge);
+    expect(await call({ operation: 'lcm', numbers: range(1, 709) })).toEqual(tooLarge);
+    expect((await call({ operation: 'lcm', numbers: range(1, 708) })).lcm).toHaveLength(307);
+  });
+
+  it('有 0 时最小公倍数为 0，前面的项再大也是', async () => {
+    expect(await call({ operation: 'lcm', numbers: [...range(1, 709), 0] })).toEqual({ lcm: '0' });
+  });
+});
+
+describe('math_financial 的期数、年限与现金流在入口限规模', () => {
+  const financial = () => registered(registerFinancialTools);
+
+  it.each([Number.POSITIVE_INFINITY, 1201, 0, 'x'])('等额本金的期数 %s：当场回错误', async periods => {
+    const out = await callWithin(1000, financial(), {
+      operation: 'loan_payment_principal',
+      principal: 120000,
+      rate: 0.05,
+      periods,
+    });
+    expect(out.error).toBe('期数（月）取整后必须在 1 到 1200 之间');
+  });
+
+  it.each([
+    ['double_declining', Number.POSITIVE_INFINITY],
+    ['double_declining', 101],
+  ])('%s 折旧的年限 %s：当场回错误', async (method, usefulLife) => {
+    const out = await callWithin(1000, financial(), {
+      operation: 'depreciation',
+      assetCost: 10000,
+      salvageValue: 1000,
+      usefulLife,
+      method,
+    });
+    expect(out.error).toBe('使用年限取整后必须在 1 到 100 之间');
+  });
+
+  // npv 逐项累加，irr 每次迭代逐项走一遍、最多 1000 次：带 length 的对象让循环按 length 走（1e15 走不完），字符串按字符取项，
+  // 不是有限数的项让结果成了 NaN 或无穷，交回 null
+  it.each([
+    ['npv', { length: 1e15 }],
+    ['irr', { 0: -100, 1: 110, length: 1e15 }],
+    ['npv', '-100,110'],
+    ['npv', [-100, Number.POSITIVE_INFINITY]],
+    ['irr', [-100, 'x']],
+  ])('%s 的 cashflows %o：当场回错误', async (operation, cashflows) => {
+    const out = await callWithin(1000, financial(), { operation, rate: 0.1, cashflows });
+    expect(out).toEqual({ error: 'cashflows 必须是数组，最多 100000 项，每一项是有限数' });
+  });
+
+  // 这一组现金流第一步就把牛顿迭代的利率带到 -0.5 附近，后面的 0 项除以下溢成 0 的幂得 NaN，之后每次迭代都走满：
+  // 项数不设上界时 100 万项要算三秒多
+  const neverConverges = (length: number) => Array.from({ length }, (_, i) => [-1.405, 1][i] ?? 0);
+
+  it.each(['npv', 'irr'])('%s 的 cashflows 超过 100000 项：当场回错误', async operation => {
+    const out = await callWithin(1000, financial(), { operation, rate: 0.1, cashflows: neverConverges(100001) });
+    expect(out).toEqual({ error: 'cashflows 必须是数组，最多 100000 项，每一项是有限数' });
+  });
+
+  it('irr 的 cashflows 正好 100000 项、迭代走满 1000 次：2 秒内算完', async () => {
+    const out = await callWithin(2000, financial(), { operation: 'irr', cashflows: neverConverges(100000) });
+    expect(out).toEqual({ error: '无法收敛计算 IRR' });
+  });
+
+  it('别的操作不用 cashflows，不查它：带着格式不对的 cashflows 照常算', async () => {
+    const out = await callWithin(1000, financial(), {
+      operation: 'compound_interest',
+      principal: 100,
+      rate: 0.12,
+      periods: 1,
+      periodsPerYear: 1,
+      cashflows: 'x',
+    });
+    expect(out.futureValue).toBeCloseTo(112, 9);
+  });
+
+  it('上界以内照常算', async () => {
+    const npv = await callWithin(1000, financial(), { operation: 'npv', rate: 0.1, cashflows: [-100, 110] });
+    expect(npv.npv).toBeCloseTo(0, 9);
+    const irr = await callWithin(1000, financial(), { operation: 'irr', cashflows: [-100, 110] });
+    expect(irr.irr).toBeCloseTo(0.1, 9);
+    const loan = await callWithin(1000, financial(), {
+      operation: 'loan_payment_principal',
+      principal: 120000,
+      rate: 0.06,
+      periods: 1200,
+    });
+    expect(loan.firstMonthPayment).toBeCloseTo(700, 6);
+    const dep = await callWithin(1000, financial(), {
+      operation: 'depreciation',
+      assetCost: 10000,
+      salvageValue: 0,
+      usefulLife: 100,
+      method: 'straight_line',
+    });
+    expect(dep.schedule).toHaveLength(100);
   });
 });
