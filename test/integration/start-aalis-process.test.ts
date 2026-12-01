@@ -222,6 +222,18 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     );
   }, 30_000);
 
+  it('有插件的初始化满 30 秒还没返回：日志里点出它，等它返回后照常启动完、停机', async () => {
+    const dir = project();
+    // 内联插件 e2e-slow 的初始化要 32 秒，启动等它
+    const r = await run(dir, [], { AALIS_E2E_APPLY_MS: '32000' }, 50_000);
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(0);
+    // 恰好一条、点的是 e2e-slow：接上了，只接了一次；这 32 秒里一直在等依赖的那几个插件不点
+    const log = readLog(dir);
+    expect(log.split('的初始化过了 30 秒还没返回，仍在等')).toHaveLength(2);
+    expect(log).toContain('插件 \\"e2e-slow\\" 的初始化过了 30 秒还没返回，仍在等');
+  }, 60_000);
+
   it('SIGHUP（关掉所在的终端时 shell 发给前台作业）与 SIGTERM 一样走完停机：关闭日志落盘、放掉实例锁，exit 0', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_SIGNAL: 'SIGHUP' });

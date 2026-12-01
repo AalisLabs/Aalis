@@ -41,6 +41,7 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
+import { reportSlowActivations } from './slow-activations.js';
 import { stopWithin } from './stop.js';
 
 // ============================================================
@@ -310,6 +311,8 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
 
   // 宿主的根绑定：事件订阅、服务查询与宿主服务登记都经它，随 App 停止撤回
   const host = app.bind({ events, provide, services });
+  // 初始化迟迟不返回的插件由宿主点出来（内核不计时），先于任何插件登记接上
+  reportSlowActivations(app);
   // 宿主路径、日志与配置文档先于任何插件接上：插件激活时就要用到，文档里的服务偏好要在全部提供者上线前生效。
   // 日志接 App 写的那个中枢（runtime 不注入，即默认中枢），历史读本轮的文件日志
   host.provide.use(hostPaths, paths, { exclusive: true });
