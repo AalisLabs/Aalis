@@ -129,6 +129,10 @@ shell 工具只有 `exec`。`exec` 声明命令类展示（命令在 `command`�
 `collectFiles()` 在递归进入目录前先用 exclude 测试目录路径，命中则整棵子树短路。
 对 `node_modules` / `.git` 等大目录是 O(命中即跳)，不会逐文件遍历再丢弃。
 
+### 停下
+
+`file_search` 的目录搜索与 `file_tree` 理会这次调用的中止信号：`file_search` 目录遍历每进一层、逐文件扫描每扫一个文件之前，`file_tree` 每列一个目录之前，都看一眼，停下即返回错误，不再往下走。
+
 ### 截断提示
 
 `file_search` 结果默认 50 条，最多 200 条（`maxResults`）；超出时 `advice` 字段会建议缩小搜索范围或追加 `include`。

@@ -217,21 +217,23 @@ type OneBotActionFailure = Error & { unsupported?: boolean };
 
 /**
  * 按顺序调候选动作名，只有实现端回不支持该动作时才换下一个；其余错误（超时、没权限、对方不在群）原样抛出，不换个动作再做
- * 一次。戳一戳的动作名各实现端不同：NapCat 是 group_poke、friend_poke 与 send_poke，没有 send_group_poke，群里在 NapCat 上
- * 只有 group_poke 一个，后面的候选留给别的实现端
+ * 一次。换下一个之前看这次调用的 signal，停下了就不再发。戳一戳的动作名各实现端不同：NapCat 是 group_poke、friend_poke 与
+ * send_poke，没有 send_group_poke，群里在 NapCat 上只有 group_poke 一个，后面的候选留给别的实现端
  */
 async function callFirstSupported(
   platform: PlatformRef,
   selfId: string,
   actions: readonly string[],
   params: Record<string, unknown>,
+  signal: AbortSignal | undefined,
 ): Promise<unknown> {
   const [action, ...rest] = actions;
   try {
     return await callAction(platform, selfId, action, params);
   } catch (err) {
     if (rest.length === 0 || (err as OneBotActionFailure).unsupported !== true) throw err;
-    return callFirstSupported(platform, selfId, rest, params);
+    signal?.throwIfAborted();
+    return callFirstSupported(platform, selfId, rest, params, signal);
   }
 }
 
@@ -542,6 +544,10 @@ async function assertAdminPermission(
 
 // ===== 插件入口 =====
 
+// 变更动作（禁言、踢人、撤回、处理申请等）在等过别的事（查权限、取适配器、上一个动作名不支持）之后才发的，处理函数发之前看这次
+// 调用的中止信号，停下了就不发；一进处理函数就发的不用看，执行器调处理函数之前看过。已经发出的照旧等回执：结果未知，不能当成
+// 没发生。
+
 /**
  * OneBot 工具按职责语义拆成三组（彼此互不重叠）：
  * - onebot-daily：只读查询 + 日常低风险互动（戳一戳、点赞）
@@ -646,6 +652,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const duration = typeof args.duration === 'number' ? args.duration : 60;
 
       await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_ban', {
         group_id: Number(groupId),
@@ -694,6 +701,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const { selfId, groupId } = resolveGroupTarget(platform, callCtx, args);
 
       await assertAdminPermission(platform, selfId, groupId);
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_whole_ban', {
         group_id: Number(groupId),
@@ -726,6 +734,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const { selfId, groupId } = resolveGroupTarget(platform, callCtx, args);
 
       await assertAdminPermission(platform, selfId, groupId, String(args.user_id));
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_kick', {
         group_id: Number(groupId),
@@ -791,6 +800,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const { selfId, groupId } = resolveGroupTarget(platform, callCtx, args);
 
       await assertAdminPermission(platform, selfId, groupId);
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_card', {
         group_id: Number(groupId),
@@ -823,6 +833,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const { selfId, groupId } = resolveGroupTarget(platform, callCtx, args);
 
       await assertAdminPermission(platform, selfId, groupId);
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_name', {
         group_id: Number(groupId),
@@ -855,6 +866,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const { selfId, groupId } = resolveGroupTarget(platform, callCtx, args);
 
       await assertAdminPermission(platform, selfId, groupId, undefined, true);
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_special_title', {
         group_id: Number(groupId),
@@ -889,6 +901,7 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
       const { selfId, groupId } = resolveGroupTarget(platform, callCtx, args);
 
       await assertAdminPermission(platform, selfId, groupId, undefined, true);
+      callCtx.signal?.throwIfAborted();
 
       await callAction(platform, selfId, 'set_group_admin', {
         group_id: Number(groupId),
@@ -988,6 +1001,9 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
         throw new Error('没有可撤回的记录：机器人近期未在该会话发送消息，或已超出记录时窗（约 30 分钟）。');
       }
       const targets = recent.slice(0, count);
+      // 一条都还没撤时停下：以中止原因结束。撤过之后停下：不再撤下一条，撤过的照实交回、写明剩下几条没撤（适配器已忘掉撤掉的，
+      // 报成失败的话，照原 count 重撤会撤到更早的消息）
+      callCtx.signal?.throwIfAborted();
       const recalled: string[] = [];
       const failed: string[] = [];
       for (const t of targets) {
@@ -1000,13 +1016,16 @@ function registerGroupManagementTools(caps: GroupManagementCaps, bundle: OneBotT
             `${t.preview ? `「${t.preview}」` : `msg=${t.messageId}`}: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
+        if (callCtx.signal?.aborted) break;
       }
+      const left = targets.length - recalled.length - failed.length;
+      const stopped = left > 0 ? `；调用被停下，剩下的 ${left} 条没撤` : '';
       if (recalled.length === 0) {
-        throw new Error(`撤回失败：${failed.join('；')}`);
+        throw new Error(`撤回失败：${failed.join('；')}${stopped}`);
       }
       let msg = `已撤回机器人发送的 ${recalled.length} 条消息：${recalled.join('、')}`;
       if (failed.length > 0) msg += `；另有 ${failed.length} 条撤回失败：${failed.join('；')}`;
-      return msg;
+      return msg + stopped;
     },
   });
 
@@ -1659,10 +1678,13 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         if (!argUserId) {
           throw new Error('群聊戳一戳必须显式提供 user_id（要戳的对象）。');
         }
-        await callFirstSupported(platform, selfId, ['group_poke', 'send_group_poke'], {
-          group_id: Number(groupId),
-          user_id: Number(argUserId),
-        });
+        await callFirstSupported(
+          platform,
+          selfId,
+          ['group_poke', 'send_group_poke'],
+          { group_id: Number(groupId), user_id: Number(argUserId) },
+          callCtx.signal,
+        );
         return `已在群 ${groupId} 戳了 ${argUserId} 一下`;
       }
 
@@ -1671,7 +1693,13 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
       if (!userId) {
         throw new Error('无法判断戳一戳目标：当前不在 OneBot 会话内，请显式传入 group_id+user_id 或 user_id。');
       }
-      await callFirstSupported(platform, selfId, ['friend_poke', 'send_poke'], { user_id: Number(userId) });
+      await callFirstSupported(
+        platform,
+        selfId,
+        ['friend_poke', 'send_poke'],
+        { user_id: Number(userId) },
+        callCtx.signal,
+      );
       return `已戳了 ${userId} 一下`;
     },
   });
@@ -1881,7 +1909,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
   const { group, personal } = bundle;
   /**
    * 处理申请的账号与 OneBot 适配器：申请挂在收到它的实例上，按当前会话（或 self_id）的账号路由。
-   * 申请的通知注入在收到它的账号的会话里，在那里调用即落到对的实例与账号
+   * 申请的通知注入在收到它的账号的会话里，在那里调用即落到对的实例与账号。取到适配器之后看这次调用的中止信号，停下了就不处理
    */
   async function requestHandler(
     callCtx: ToolCallContext,
@@ -1892,6 +1920,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
       | Partial<RequestAdapter>
       | undefined;
     if (typeof adapter?.handleFriendRequest !== 'function') throw new Error('未找到支持请求处理的 OneBot 适配器');
+    callCtx.signal?.throwIfAborted();
     return { selfId, adapter: adapter as RequestAdapter };
   }
 

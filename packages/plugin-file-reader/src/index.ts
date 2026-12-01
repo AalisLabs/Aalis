@@ -22,6 +22,7 @@ import {
 } from '@aalis/util-file-signature';
 import { safeFetch } from '@aalis/util-network-guard';
 import { truncateChars } from '@aalis/util-text-normalize';
+import type { getDocumentProxy } from 'unpdf';
 import { formatImageSection, recognizeImages } from './doc-images.js';
 import { t } from './texts.js';
 
@@ -104,7 +105,7 @@ type Extraction = { text: string } | { unreadable: string; retry?: true };
 /**
  * 按内容认定的格式名与提取结果，PDF 与 DOCX 要解析才知道，给解析的做法。格式名即会话面板与工具输出里的「类型」：PDF、DOCX、
  * OLE（旧版 doc、xls、ppt），UTF-8 文本，认得出的媒体格式（PNG、MP3…）。附件报的 MIME 与扩展名是别人写的标签，不看。
- * parse 的 signal 交给解析里发出的请求（DOCX 内嵌图片的识图），中止时抛中止原因
+ * parse 理会 signal：PDF 逐页看它、中止时销毁文档，DOCX 交给内嵌图片的识图；中止时抛中止原因
  */
 type Content = { format: string } & (
   | { extraction: Extraction }
@@ -415,7 +416,7 @@ async function run(caps: Caps): Promise<void> {
    */
   function detectFormat(data: Buffer): Content {
     const doc = detectDocumentFormat(data);
-    if (doc === 'PDF') return { format: doc, parse: () => extractPdf(data) };
+    if (doc === 'PDF') return { format: doc, parse: signal => extractPdf(data, signal) };
     if (doc === 'DOCX') return { format: doc, parse: signal => extractDocx(data, signal) };
     if (doc === 'OLE') {
       return { format: doc, extraction: { unreadable: '旧版 Office 文档（.doc/.xls/.ppt），请另存为新格式后重传' } };
@@ -464,17 +465,45 @@ async function run(caps: Caps): Promise<void> {
     return extraction;
   }
 
-  async function extractPdf(buffer: Buffer): Promise<Extraction> {
+  /**
+   * 逐页取文字，每页之前让出一次事件循环、看 signal：pdf.js 在 Node 里经微任务传消息，一次取全部页时整份解析都不让出事件循环，
+   * 停下要等整份解析完才进得来。中止时销毁文档，抛中止原因，不按解析失败报；读完同样销毁。销毁时 pdf.js 把等着的取页文字
+   * 按已经取到的交回、不失败（取页文字等着读字体、CMap 时），所以取完最后一页还要再看一次 signal：截断的正文不交回，也就
+   * 不缓存。页内文字与多页合并的写法同 unpdf 的 extractText（mergePages）
+   */
+  async function extractPdf(buffer: Buffer, signal: AbortSignal | undefined): Promise<Extraction> {
+    let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | undefined;
+    const destroy = () => void pdf?.loadingTask.destroy().catch(() => {});
+    signal?.addEventListener('abort', destroy, { once: true });
     try {
-      // unpdf：维护中的 pdf.js 封装，带版面重建，科学/LaTeX 文档文本质量优于旧 pdf-parse，
-      // 且自带 serverless 构建（可移植到 worker 环境）。mergePages 把多页合并为单串。
-      const { extractText, getDocumentProxy } = await import('unpdf');
-      const pdf = await getDocumentProxy(new Uint8Array(buffer));
-      const text = (await extractText(pdf, { mergePages: true })).text.trim();
+      // unpdf：维护中的 pdf.js 封装，自带 serverless 构建（可移植到 worker 环境）；这里只用它开文档，文字逐页取。告警级别调到
+      // 只报错（verbosity 0）：pdf.js 的告警（读到不规整的文件，停下时销毁文档、在途的取页文字被打断）经 console.warn 直接打到
+      // 宿主的终端
+      const unpdf = await import('unpdf');
+      pdf = await unpdf.getDocumentProxy(new Uint8Array(buffer), { verbosity: 0 });
+      const pages: string[] = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        signal?.throwIfAborted();
+        const { items } = await (await pdf.getPage(i)).getTextContent();
+        pages.push(items.map(item => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : '')).join(''));
+      }
+      signal?.throwIfAborted();
+      // 压掉行内多余的空白，留下换行，连续空行至多留一行
+      const text = pages
+        .join('\n')
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ ?\n ?/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
       return text ? { text } : { unreadable: 'PDF 里没有可提取的文字' };
     } catch (err) {
+      signal?.throwIfAborted();
       logger.use.warn('PDF 解析失败:', err);
       return { unreadable: `PDF 解析失败：${errorText(err)}`, retry: true };
+    } finally {
+      signal?.removeEventListener('abort', destroy);
+      await pdf?.loadingTask.destroy();
     }
   }
 

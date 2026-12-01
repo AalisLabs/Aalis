@@ -568,7 +568,7 @@ function relPathFromRoot(rootUri: string, childUri: string): string {
 /**
  * 递归收集目录下所有非隐藏的文件 URI（深度优先、字典序稳定）。
  *
- * 用于 file_search 在目录上的批量搜索。失败的子目录会被跳过而不抛出。
+ * 用于 file_search 在目录上的批量搜索。失败的子目录会被跳过而不抛出。每进一层目录前看 signal，停下即抛中止原因。
  *
  * 关键：**目录级 exclude 在 walk 时早停**，命中的目录及其子树根本不进入，
  * 这才是避免 maxSearchBytes 预算被 node_modules 等噪声目录耗尽的根本手段。
@@ -579,9 +579,11 @@ async function collectFiles(
   rootUri: string,
   exclude: readonly CompiledGlob[],
   include: readonly CompiledGlob[] | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<string[]> {
   const out: string[] = [];
   async function walk(uri: string): Promise<void> {
+    signal?.throwIfAborted();
     const result = await storage.list(uri).catch(() => null);
     if (!result) return;
     const entries = [...result.entries]
@@ -1181,7 +1183,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         // nextStartLine，循环当场停）：maxResults 耗尽=同文件最后一条命中行 +1；
         // maxSearchBytes 耗尽=同文件最后扫描行 +1。
         if (info.isDirectory) {
-          const files = await collectFiles(storage, uri, excludePatterns, includePatterns);
+          const files = await collectFiles(storage, uri, excludePatterns, includePatterns, callCtx.signal);
           const startFile = typeof args.startFile === 'string' ? (args.startFile as string).trim() : '';
           // 遍历顺序由 collectFiles 定（深度优先、字典序、稳定），故「跳过 startFile 之前的文件」可复现
           const startIndex = startFile ? files.findIndex(f => relPathFromRoot(uri, f) === startFile) : 0;
@@ -1202,6 +1204,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           let next: { file: string; line: number } | undefined;
 
           for (let idx = 0; idx < pending.length; idx++) {
+            callCtx.signal?.throwIfAborted();
             const fileUri = pending[idx];
             // 只有续搜的首个文件从 startLine 起；其余文件整篇扫
             const fileStartLine = idx === 0 && startFile ? startLine : 1;
@@ -1345,8 +1348,10 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         let totalDirs = 0;
         let excluded = 0;
 
+        // 每列一个目录之前看 signal，停下即抛中止原因（同 file_search 的目录遍历）
         async function walk(currentUri: string, prefix: string, depth: number): Promise<void> {
           if (depth > maxDepth) return;
+          callCtx.signal?.throwIfAborted();
           const result = await storage.list(currentUri).catch(() => null);
           if (!result) return;
           const entries = result.entries

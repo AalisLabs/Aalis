@@ -7,6 +7,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // apply 里 await 的启动探测（连通性检查、模型发现）接 lifecycle.signal：停用、重启、停机时 apply 随 abort 落定。
@@ -154,15 +155,6 @@ function stubFetchForRefresh(hangOn: string): { armed: boolean; hung: string[] }
     }),
   );
   return state;
-}
-
-/** ms 内未落定即以「未落定」拒绝 */
-function within<T>(pending: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${ms}ms 内未落定`)), ms);
-  });
-  return Promise.race([pending, expired]).finally(() => clearTimeout(timer));
 }
 
 const refreshCases: Array<{ name: string; plugin: PluginDefinition; config: Record<string, unknown>; hangOn: string }> =

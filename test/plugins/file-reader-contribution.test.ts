@@ -36,7 +36,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
-import { png, storedZip } from '../fixtures/file-heads.js';
+import { png, storedZip, textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
@@ -673,34 +673,11 @@ describe('plugin-file-reader: agent:prompt 贡献', () => {
   });
 });
 
-/** 最小合法 PDF（未压缩、纯 ASCII，xref 偏移按实际字节算）：一页 Helvetica 写一行文字 */
-function minimalPdf(text: string): Buffer {
-  const stream = `BT /F1 24 Tf 72 700 Td (${text}) Tj ET`;
-  const objs = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ];
-  let body = '%PDF-1.4\n';
-  const offsets: number[] = [];
-  objs.forEach((o, i) => {
-    offsets.push(Buffer.byteLength(body));
-    body += `${i + 1} 0 obj\n${o}\nendobj\n`;
-  });
-  const xref = Buffer.byteLength(body);
-  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  body += offsets.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
-  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(body, 'latin1');
-}
-
 describe('plugin-file-reader: PDF 抽文本（unpdf）', () => {
   it('上传小 PDF → 正文抽出并 inline 到附件描述，按存的时候判出的格式提取，不从存储再读一遍', async () => {
     const fx = await setup();
     try {
-      const { id, desc } = await fx.upload('s-pdf', 'hello.pdf', minimalPdf('Hello unpdf'), 'application/pdf');
+      const { id, desc } = await fx.upload('s-pdf', 'hello.pdf', textPdf(['Hello unpdf']), 'application/pdf');
       expect(desc).toContain('--- 文件内容 ---');
       expect(desc).toContain('Hello unpdf');
       expect(fx.store.reads).not.toContain(`pluginData:/file-reader/s-pdf/${id}.pdf`);
@@ -935,7 +912,7 @@ describe('plugin-file-reader: 按内容判文本与文档', () => {
     try {
       const toolService = await fx.tools();
       await fx.upload('s-t', 'a.ts', 'const x = 1;', 'video/mp2t');
-      await fx.upload('s-t', 'hello.pdf', minimalPdf('Hello'), 'application/pdf');
+      await fx.upload('s-t', 'hello.pdf', textPdf(['Hello']), 'application/pdf');
       const listed = await toolService.execute('list_uploaded_files', {}, toolRequest({ sessionId: 's-t' }));
       expect(listed.content).toMatch(/- a\.ts \(ID: [0-9a-f]{16}, 类型: 文本,/);
       expect(listed.content).toMatch(/- hello\.pdf \(ID: [0-9a-f]{16}, 类型: PDF,/);

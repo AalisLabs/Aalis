@@ -245,7 +245,7 @@ export function buildMcpServer(tools: ToolService, config: Pick<Config, 'allowRe
     };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async request => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const toolName = request.params.name;
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
 
@@ -259,9 +259,11 @@ export function buildMcpServer(tools: ToolService, config: Pick<Config, 'allowRe
       };
     }
 
-    // 授权身份是 MCP 客户端自己：等级按 mcp:mcp-client 这个身份裁决
+    // 授权身份是 MCP 客户端自己：等级按 mcp:mcp-client 这个身份裁决。
+    // 中止信号：客户端取消这次调用（notifications/cancelled）时断开；连接断开、被新连接挤掉、本插件停下时关掉连接，SDK 同样
+    // 中止在途的请求
     const client = { platform: 'mcp', userId: 'mcp-client' };
-    const callCtx: ToolCallRequest = { sessionId: 'mcp-server', ...client, actor: client };
+    const callCtx: ToolCallRequest = { sessionId: 'mcp-server', ...client, actor: client, signal: extra.signal };
 
     try {
       const result = await tools.execute(toolName, args, callCtx);

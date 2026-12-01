@@ -89,6 +89,47 @@ export function storedZip(entries: Record<string, string | Uint8Array>): Buffer 
   return Buffer.concat([...parts, directory, end]);
 }
 
+/**
+ * 未压缩、纯 ASCII 的 PDF（xref 偏移按实际字节算）：pages 每一项一页，用 Helvetica 写成一行。给了 toUnicode 时字体带上这张
+ * ToUnicode 映射：键是页里写的单个字符，值是取文字时它对应的文字（可以是几个字符，如带空格的）
+ */
+export function textPdf(pages: readonly string[], toUnicode?: Readonly<Record<string, string>>): Buffer {
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  const kids: string[] = [];
+  for (const text of pages) {
+    const stream = `BT /F1 24 Tf 72 700 Td (${text}) Tj ET`;
+    kids.push(`${objs.length + 1} 0 R`);
+    objs.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${objs.length + 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    );
+  }
+  objs[1] = `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${pages.length} >>`;
+  if (toUnicode) {
+    const hex = (code: number, digits: number) => code.toString(16).padStart(digits, '0');
+    const chars = Object.entries(toUnicode).map(
+      ([from, to]) => `<${hex(from.charCodeAt(0), 2)}> <${[...to].map(c => hex(c.charCodeAt(0), 4)).join('')}>`,
+    );
+    const cmap =
+      '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Zz def /CMapType 2 def ' +
+      `1 begincodespacerange <00> <FF> endcodespacerange ${chars.length} beginbfchar ${chars.join(' ')} endbfchar ` +
+      'endcmap CMapName currentdict /CMap defineresource pop end end';
+    objs.push(`<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`);
+    objs[2] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode ${objs.length} 0 R >>`;
+  }
+  let body = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(Buffer.byteLength(body));
+    body += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(body);
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  body += offsets.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, 'latin1');
+}
+
 /** 存储根里常见的非媒体文件（内容均为占位符）。 */
 export const FAKE_YAML = 'server:\n  token: PLACEHOLDER-TOKEN\n  port: 0\n';
 export const FAKE_TOKEN = 'sk-PLACEHOLDER-0000000000000000\n';

@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
@@ -28,6 +28,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 // - 两个群请求工具各认自己的申请类型：入群邀请不能用审批加群申请的工具批；没有这条申请时报错。
 // - 合并转发里的图经 get_image 换成存储地址时，读出来按文件头认：是图片才转成 data URI（类型取判定结果），不是的交原地址。
 //   图片段里写的只有网址与 base64 的 data URL 当来源，别的只交给 get_image 换地址，换不出就不识别。
+// - 停下之后不再发出变更：查权限、取适配器之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
+//   撤回自己的消息撤过之后停下，不再撤下一条，撤过的照实交回、写明剩下的没撤；一条都还没撤时以中止原因结束。
 // 群请求与转发缓存两组启动真适配器加本地的假 OneBot 实现端（记忆用内存实现，转发缓存的持久化层落在里面），其余各组的平台是
 // 宿主桩（tools 同样是只记处理函数的桩）。
 // ════════════════════════════════════════════════════════════
@@ -371,6 +373,110 @@ describe('账号', () => {
     const { call, targets } = await withStub(async () => ({}));
     await call('onebot_get_group_info', { self_id: '20000' });
     expect(targets).toEqual(['onebot:20000:internal:0']);
+  });
+});
+
+describe('停下之后不再发出变更', () => {
+  it.each([
+    ['onebot_group_ban', 'set_group_ban', { user_id: '30001' }],
+    ['onebot_group_whole_ban', 'set_group_whole_ban', { enable: true }],
+    ['onebot_group_kick', 'set_group_kick', { user_id: '30001' }],
+    ['onebot_set_group_card', 'set_group_card', { user_id: '30001', card: 'zz' }],
+    ['onebot_set_group_name', 'set_group_name', { group_name: 'zz' }],
+    ['onebot_set_group_special_title', 'set_group_special_title', { user_id: '30001', special_title: 'zz' }],
+    ['onebot_set_group_admin', 'set_group_admin', { user_id: '30001', enable: true }],
+  ])('%s：查机器人自身信息途中停下，查询随后失败（照常跳过权限检查），不发出 %s', async (name, _action, args) => {
+    let fail = () => {};
+    const { call, actions } = await withStub(async (act, params) => {
+      if (act === 'get_group_member_info' && String(params.user_id) === SELF) {
+        await new Promise<never>((_, reject) => {
+          fail = () => reject(timedOut());
+        });
+      }
+      return { role: 'member' };
+    });
+    const ac = new AbortController();
+    const result = Promise.resolve(call(name, args, GROUP, ac.signal));
+    await expect.poll(() => actions.length).toBe(1);
+    ac.abort();
+    fail();
+
+    await expect(result).rejects.toBe(ac.signal.reason);
+    expect(actions).toEqual(['get_group_member_info']);
+  });
+
+  describe('onebot_recall_self：停下之后不再撤下一条，撤过的照实交回', () => {
+    const sent = () => ['一', '二', '三'].map((preview, i) => ({ messageId: String(i + 1), ts: 0, preview }));
+
+    it('撤第一条途中停下：它照旧等回执，结果写明撤了哪条、剩下的没撤，后面的不再撤', async () => {
+      const ac = new AbortController();
+      const { call, actions } = await withStub(
+        async action => {
+          if (action === 'delete_msg') ac.abort(new Error('zz-停下'));
+          return {};
+        },
+        { getSentMessages: sent },
+      );
+
+      await expect(Promise.resolve(call('onebot_recall_self', { count: 3 }, GROUP, ac.signal))).resolves.toBe(
+        '已撤回机器人发送的 1 条消息：「一」；调用被停下，剩下的 2 条没撤',
+      );
+      expect(actions).toEqual(['delete_msg']);
+    });
+
+    it('撤第一条失败、其间停下：报撤回失败，写明剩下的没撤', async () => {
+      const ac = new AbortController();
+      const { call, actions } = await withStub(
+        async action => {
+          ac.abort(new Error('zz-停下'));
+          throw new Error(`<${action} 的原话>`);
+        },
+        { getSentMessages: sent },
+      );
+
+      await expect(Promise.resolve(call('onebot_recall_self', { count: 3 }, GROUP, ac.signal))).rejects.toThrow(
+        /^撤回失败：「一」: <delete_msg 的原话>；调用被停下，剩下的 2 条没撤$/,
+      );
+      expect(actions).toEqual(['delete_msg']);
+    });
+
+    it('一条都还没撤时停下：以中止原因结束，一条也不撤', async () => {
+      const ac = new AbortController();
+      const { call, actions } = await withStub(async () => ({}), { getSentMessages: sent });
+      const result = Promise.resolve(call('onebot_recall_self', { count: 3 }, GROUP, ac.signal));
+      ac.abort();
+
+      await expect(result).rejects.toBe(ac.signal.reason);
+      expect(actions).toEqual([]);
+    });
+  });
+
+  it('onebot_poke：实现端回不支持时已经停下，不换动作名再戳', async () => {
+    const ac = new AbortController();
+    const { call, actions } = await withStub(async action => {
+      ac.abort(new Error('zz-停下'));
+      throw unsupported(action);
+    });
+
+    await expect(Promise.resolve(call('onebot_poke', { user_id: '30001' }, GROUP, ac.signal))).rejects.toThrow(
+      'zz-停下',
+    );
+    expect(actions).toEqual(['group_poke']);
+  });
+
+  it.each([
+    ['onebot_handle_friend_request', { user_id: '30001', approve: true }],
+    ['onebot_approve_join_request', { user_id: '30001', group_id: '20002', approve: true }],
+    ['onebot_handle_group_invite', { user_id: '30001', group_id: '20002', approve: true }],
+  ])('%s：取适配器途中停下，不处理申请', async (name, args) => {
+    const handle = vi.fn(async () => 'zz');
+    const { call } = await withStub(async () => ({}), { handleFriendRequest: handle, handleGroupRequest: handle });
+    const ac = new AbortController();
+    const result = Promise.resolve(call(name, args, GROUP, ac.signal));
+    ac.abort();
+
+    await expect(result).rejects.toBe(ac.signal.reason);
+    expect(handle).not.toHaveBeenCalled();
   });
 });
 

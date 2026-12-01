@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodeSandboxService, SandboxRunRequest } from '../../packages/api-code-sandbox/src/index.js';
 import type { ExecResult, ProcessService, SpawnHandle, SpawnOptions } from '../../packages/api-process/src/index.js';
 import type { BoundStorage, StorageService } from '../../packages/api-storage/src/index.js';
@@ -15,6 +15,8 @@ import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { absentDoctor, fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { alive } from '../helpers/processes.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 代码执行声明可转后台，只认执行器给这次调用的中止信号，不另设超时：run_python、run_javascript 在沙箱与无沙箱
@@ -43,41 +45,6 @@ const PY_HEARTBEAT = `import time\nwhile True:\n    with open('${HEARTBEAT}', 'a
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
-/** 对 pid（负数为进程组）发 0 号信号只探测不打：存在返回 undefined，否则返回错误码 */
-const probe = (target: number): string | undefined => {
-  try {
-    process.kill(target, 0);
-    return undefined;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code;
-  }
-};
-
-/** 轮询条件，ms 内成立返回 true */
-const waitFor = async (cond: () => boolean, ms: number): Promise<boolean> => {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (cond()) return true;
-    await sleep(50);
-  }
-  return cond();
-};
-
-/** ms 内落定则返回结果，否则抛错：变异下 handler 要一直等到脚本超时，不让用例拖到那时 */
-async function within<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      p,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${ms}ms 内未落定`)), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 type Handler = RegisteredTool['handler'];
 
 const SESSION = 'zz-slice1-session';
@@ -97,7 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const pid of pids.splice(0)) {
-    if (probe(-pid) !== undefined) continue;
+    if (!alive(-pid)) continue;
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
@@ -220,7 +187,7 @@ async function expectStopsOnAbort(handler: Handler, code: string, onlyAborted = 
   const ac = new AbortController();
   const pending = call(handler, { code }, ac.signal);
   // 防空跑：脚本确实在运行、心跳在增长
-  expect(await waitFor(() => heartbeats() >= 2, 10_000)).toBe(true);
+  await vi.waitFor(() => expect(heartbeats()).toBeGreaterThanOrEqual(2), { timeout: 10_000 });
   ac.abort();
   const res = await within(pending, 3000);
   if (onlyAborted || res.note === undefined) expect(res).toMatchObject({ aborted: true, message: '代码已中止' });

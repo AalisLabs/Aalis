@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ExecResult, SpawnHandle, SpawnOptions } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { ABORT_KILL_GRACE_MS, LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
+import { alive } from '../helpers/processes.js';
+import { settledFlag, within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // SpawnOptions.signal：中止在 process-local 一处实现，按进程组停干净。
@@ -23,46 +25,11 @@ const proc = new LocalProcessService({} as unknown as StorageService);
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
-/** 对 pid（负数为进程组）发 0 号信号只探测不打：存在返回 undefined，否则返回错误码（不存在为 ESRCH） */
-const probe = (target: number): string | undefined => {
-  try {
-    process.kill(target, 0);
-    return undefined;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code;
-  }
-};
-
-/** 轮询条件，ms 内成立返回 true */
-const waitFor = async (cond: () => boolean, ms: number): Promise<boolean> => {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    if (cond()) return true;
-    await sleep(50);
-  }
-  return cond();
-};
-
-/** ms 内落定则返回结果，否则抛错：变异下 wait() 永不落定，不让用例拖到 sleep 30 结束 */
-async function within<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      p,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${ms}ms 内未落定`)), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 interface Run {
   handle: SpawnHandle;
   pid: number;
   done: Promise<ExecResult>;
-  settled: boolean;
+  settled: () => boolean;
 }
 
 const runs: Run[] = [];
@@ -71,22 +38,15 @@ const runs: Run[] = [];
 function start(cmd: string, args: string[], opts: SpawnOptions): Run {
   const handle = proc.spawn(cmd, args, opts);
   if (handle.pid === undefined) throw new Error(`${cmd} 未能启动`);
-  const run: Run = { handle, pid: handle.pid, done: handle.wait(), settled: false };
-  run.done.then(
-    () => {
-      run.settled = true;
-    },
-    () => {
-      run.settled = true;
-    },
-  );
+  const done = handle.wait();
+  const run: Run = { handle, pid: handle.pid, done, settled: settledFlag(done) };
   runs.push(run);
   return run;
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const run of runs.splice(0)) if (!run.settled) run.handle.kill('SIGKILL');
+  for (const run of runs.splice(0)) if (!run.settled()) run.handle.kill('SIGKILL');
 });
 
 describe('process-local 中止信号（POSIX，真实进程）', () => {
@@ -97,7 +57,7 @@ describe('process-local 中止信号（POSIX，真实进程）', () => {
     ac.abort();
     const res = await within(run.done, 3000);
     expect(res.signal).toBe('SIGTERM');
-    expect(probe(run.pid)).toBe('ESRCH');
+    expect(alive(run.pid)).toBe(false);
   });
 
   it.skipIf(!posix)('孙进程同死：中止后 3 秒内整个进程组不存在，孙进程收到的是 SIGTERM', async () => {
@@ -114,10 +74,10 @@ describe('process-local 中止信号（POSIX，真实进程）', () => {
         { signal: ac.signal },
       );
       // 等陷阱装好再中止：只等固定时长的话，负载高时 SIGTERM 先于 trap 到达，孙进程不写标记就退出
-      expect(await waitFor(() => existsSync(ready), 3000)).toBe(true);
-      expect(probe(-run.pid)).toBeUndefined(); // 防空跑：进程组确实启动了
+      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 3000 });
+      expect(alive(-run.pid)).toBe(true); // 防空跑：进程组确实启动了
       ac.abort();
-      expect(await waitFor(() => probe(-run.pid) === 'ESRCH', 3000)).toBe(true);
+      await vi.waitFor(() => expect(alive(-run.pid)).toBe(false), { timeout: 3000 });
       await within(run.done, 3000);
       expect(existsSync(marker)).toBe(true);
     } finally {
@@ -132,13 +92,13 @@ describe('process-local 中止信号（POSIX，真实进程）', () => {
       const ac = new AbortController();
       const run = start('sh', ['-c', 'trap "" TERM; touch "$0"; sleep 30', ready], { signal: ac.signal });
       // 同上一例：等忽略 SIGTERM 的陷阱装好再中止
-      expect(await waitFor(() => existsSync(ready), 3000)).toBe(true);
+      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 3000 });
       const abortedAt = Date.now();
       const settledAt = run.done.then(() => Date.now());
       ac.abort();
       await sleep(500);
-      expect(probe(-run.pid)).toBeUndefined(); // SIGTERM 被忽略，组还在
-      expect(await waitFor(() => probe(-run.pid) === 'ESRCH', ABORT_KILL_GRACE_MS + 2000 - 500)).toBe(true);
+      expect(alive(-run.pid)).toBe(true); // SIGTERM 被忽略，组还在
+      await vi.waitFor(() => expect(alive(-run.pid)).toBe(false), { timeout: ABORT_KILL_GRACE_MS + 2000 - 500 });
       // 忽略 SIGTERM 的进程组到点被强制结束，wait() 随之落定：随 lifecycle.signal 中止的停用不被它拖住
       expect((await within(settledAt, 4000)) - abortedAt).toBeLessThan(4000);
     } finally {

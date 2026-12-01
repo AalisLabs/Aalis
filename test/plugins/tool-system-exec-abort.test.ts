@@ -10,6 +10,8 @@ import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/
 import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { alive } from '../helpers/processes.js';
+import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // exec 声明可转后台，只认执行器给这次调用的中止信号（前台时随回合中止，转后台之后随停止、撤回与停用中止），不另设超时。
@@ -24,31 +26,6 @@ import { toolContext } from '../fixtures/tool-call.js';
 const posix = process.platform !== 'win32';
 
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
-
-/** 对 pid（负数为进程组）发 0 号信号只探测不打：存在返回 undefined，否则返回错误码（不存在为 ESRCH） */
-const probe = (target: number): string | undefined => {
-  try {
-    process.kill(target, 0);
-    return undefined;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code;
-  }
-};
-
-/** ms 内落定则返回结果，否则抛错：变异下 handler 要等命令执行完毕，不让用例拖到 sleep 结束 */
-async function within<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      p,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${ms}ms 内未落定`)), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 type Handler = RegisteredTool['handler'];
 
@@ -65,7 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const pid of pids.splice(0)) {
-    if (probe(-pid) !== undefined) continue;
+    if (!alive(-pid)) continue;
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
@@ -121,12 +98,12 @@ describe('exec 接住中止（POSIX，真实进程）', () => {
     const pending = call(exec, { command: 'sleep 120' }, ac.signal);
     await sleep(200);
     expect(pids).toHaveLength(1);
-    expect(probe(pids[0])).toBeUndefined(); // 防空跑：命令确实在跑
+    expect(alive(pids[0])).toBe(true); // 防空跑：命令确实在跑
     ac.abort();
     const res = await within(pending, 3000);
     expect(res).toMatchObject({ aborted: true, message: '命令已中止' });
-    expect(probe(pids[0])).toBe('ESRCH');
-    expect(probe(-pids[0])).toBe('ESRCH');
+    expect(alive(pids[0])).toBe(false);
+    expect(alive(-pids[0])).toBe(false);
   });
 
   it.skipIf(!posix)('回归：带信号未中止时正常返回退出码与输出', async () => {
