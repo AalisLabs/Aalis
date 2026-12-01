@@ -37,7 +37,7 @@ import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js
 import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { storedRoom } from '../fixtures/rooms.js';
+import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 出站的文件附件与内联前的文件头核对。
@@ -325,20 +325,17 @@ async function boot(
   // 适配器必需网关：要经它派发的装真的，其余装替身
   if (opts.gateway) await app.plugins.register(gatewayPlugin);
   else provideGateway(app);
+  // 会话管理是适配器的必需依赖：按旧写法 id 找房间的替身，取别的会话一律判不出
+  host.provide.use(sessionManager, {
+    ...roomsDouble(),
+    listSessions: () => (opts.gateway ? [GROUP, PRIVATE] : []).map(id => storedRoom(id) as unknown as SessionInfo),
+    canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
+  } as never);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...opts.config,
   });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
-  const ids = opts.gateway ? [GROUP, PRIVATE] : [];
-  const rooms = new Map(ids.map(id => [id, storedRoom(id) as unknown as SessionInfo]));
-  host.provide.use(sessionManager, {
-    getSession: (id: string) => rooms.get(id),
-    listSessions: () => [...rooms.values()],
-    canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
-    // 收到的消息交出之前按代号认删除之前的一代：这里不删会话
-    generationOf: () => 0,
-  } as never);
   if (opts.gateway) {
     const isOwner = (p: string, u?: string) => (p === 'onebot' && u === '30001') || (p === 'webui' && u === 'console');
     host.provide.use(authority, {

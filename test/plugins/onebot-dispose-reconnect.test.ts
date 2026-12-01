@@ -11,6 +11,7 @@ import contributionsPlugin from '../../packages/plugin-contributions/src/index.j
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 开始关（lifecycle.signal 已断）之后就不再重连：scheduleReconnect 不排新定时器，已排的定时器
@@ -59,6 +60,7 @@ async function world(whileClosing: (h: { dropClient: () => void; lines: string[]
   const app = new App({ logger });
   provideEvents(app);
   provideGateway(app);
+  provideRooms(app);
   cleanups.push(() => app.stop());
   const root = app.bind({ provide, events, platform });
   root.provide.use(storage, {} as never);

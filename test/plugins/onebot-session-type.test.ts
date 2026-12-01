@@ -17,7 +17,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 // ════════════════════════════════════════════════════════════
 // OneBot 入站带的平台类型名与聊天窗口：适配器把实现端给的消息类型原样带成类型名，会话管理按它的声明记下聊天窗口。
 // 声明里没有的类型（如部分 v11 实现扩展的 guild）按多方记下并告警，不当成一对一：否则第一个发言的若是 owner，
-// 这个多人窗口就成了 owner 的一对一。频道的窗口 id 是 `<guild>:<channel>`，消息上的 groupId 与会话 id 的目标段一致。
+// 这个多人窗口就成了 owner 的一对一。频道的窗口 id 是 `<guild>:<channel>`，消息上的 groupId 与聊天窗口记下的目标一致。
 // 本地启动一个假的 OneBot 实现端推送消息事件。
 // ════════════════════════════════════════════════════════════
 
@@ -137,7 +137,7 @@ describe('OneBot 入站的平台类型名', () => {
     expect(t.warns.filter(w => w.includes('没有声明'))).toHaveLength(1);
   });
 
-  it('v12 的频道消息：groupId 是 `<guild>:<channel>`，与会话 id 的目标段一致，记成聊天窗口的目标', async () => {
+  it('v12 的频道消息：groupId 是 `<guild>:<channel>`，记成聊天窗口的目标', async () => {
     const t = await boot('v12');
 
     const msg = await t.push({
@@ -151,7 +151,7 @@ describe('OneBot 入站的平台类型名', () => {
       time: 0,
     });
 
-    expect(msg).toMatchObject({ sessionId: `onebot:${SELF}:channel:40001:50001`, sessionType: 'channel' });
+    expect(msg.sessionType).toBe('channel');
     expect(msg.groupId).toBe('40001:50001');
     expect(t.sm.getSession(msg.sessionId)?.originChat).toMatchObject({
       type: 'channel',

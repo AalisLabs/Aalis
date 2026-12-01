@@ -97,7 +97,7 @@ export function registerRelationTools(
       '- event / entity 节点 ID：UUID 字符串（不含冒号）。',
       '- 只知道名字 / 不确定 ID 时，**先调 user_relation_resolve_node** 把关键词解析成 ID 再传给其它工具。',
       '- 工具收到不存在的 ID 会返回 `{ "error": "节点 "xxx" 不存在", "hint": ... }`；看到这种返回**就是 ID 错了**，不是系统问题，请改用 resolve_node / search_persons 重新拿 ID，不要继续猜参数。',
-      '- session_scope：这个会话的关系图范围是「仅本会话」时一律按本会话，传别的会话不起作用。',
+      '- session_scope：取值是会话 ID 或 "global"（跨会话的事件）。会话 ID 由系统给，不能按平台、账号或群号拼：用工具结果里事件带的 sessionScope，或用平台的解析会话 ID 工具（如 onebot_resolve_session_id）按群号或 QQ 号查。这个会话的关系图范围是「仅本会话」时一律按本会话，传别的会话不起作用。',
       '',
       '🧭 常见任务 → 推荐工具（避免选错）：',
       '- "查 A 与 B 关系紧密 / 是否认识" → 先 `user_relation_resolve_node`（拿到完整 ID）→ `user_relation_score`（**两节点之间** Katz+AA 联系分）',
@@ -220,7 +220,7 @@ export function registerRelationTools(
             session_scope: {
               type: 'string',
               description:
-                '仅保留属于该会话作用域的事件（例 onebot_xxx_group_yyy 或 "global"）。不传=不过滤。重要：你要讨论“某群内”的事勿忘传，否则跨群事件会被当成证据。',
+                '仅保留属于该会话作用域的事件：一个会话 ID 或 "global"。会话 ID 由系统给，不能按平台、账号或群号拼：用工具结果里事件带的 sessionScope，或用平台的解析会话 ID 工具查。不传=不过滤。重要：你要讨论“某群内”的事勿忘传，否则跨群事件会被当成证据。',
             },
           },
           required: ['node_id'],

@@ -11,6 +11,7 @@ import { resolveText } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 请求事件（好友申请、入群邀请、加群申请）合成的「[系统通知] …」是系统侧注入，要带 source：
@@ -72,6 +73,7 @@ describe('plugin-adapter-onebot：请求事件的系统通知', () => {
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideGateway(app);
+    provideRooms(app);
     const host = app.bind({ provide, events });
     host.provide.use(storage, { listRoots: () => [] } as never);
     host.provide.use(processService, {} as never);

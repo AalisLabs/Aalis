@@ -144,7 +144,7 @@ const SOURCE = {
   wsNotConnected: 'WebSocket 未连接',
   actionFailed: 'OneBot action {action} 失败（retcode={retcode}）',
   actionFailedDetail: 'OneBot action {action} 失败（retcode={retcode}）：{detail}',
-  badSessionId: '无法解析 sessionId: {sessionId}',
+  notRoom: '会话 {sessionId} 没有记下 OneBot 的账号与聊天窗口',
   connectionDown: 'OneBot 连接不可用：selfId={selfId}',
   connectionDownBecause: 'OneBot 连接不可用：selfId={selfId} ({reason})',
   noConnection: '未找到对应连接',

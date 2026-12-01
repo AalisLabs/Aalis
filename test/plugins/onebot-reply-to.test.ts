@@ -13,6 +13,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 出站的回复引用（OutgoingMessage.replyTo）：onebot 只给第一条分条加引用段，v11 与 v12 各按自己的消息段写法；
@@ -110,6 +111,7 @@ async function boot(protocol: 'v11' | 'v12') {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

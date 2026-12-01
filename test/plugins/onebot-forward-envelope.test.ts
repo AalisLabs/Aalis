@@ -6,13 +6,13 @@ import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, type ServiceSelection } from '../../packages/core/src/index.js';
-import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { type ExpandedForward, forwardedChat } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
+import { noForwardMedia } from '../fixtures/forward-store.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fixedRef } from '../fixtures/service-ref.js';
@@ -139,12 +139,7 @@ async function expand(
     sendAction: async () => reply,
   });
   const id = `F-${finishReason}`;
-  const forwards = await expander.expandForwards(
-    null,
-    [{ type: 'forward', data: { id } }],
-    's',
-    storeInSession({} as StorageService, 's'),
-  );
+  const forwards = await expander.expandForwards(null, [{ type: 'forward', data: { id } }], 's', noForwardMedia);
   const envelope = withForwards(`<forward id="${id}">[合并转发消息]</forward>`, forwards);
   return { forwards, envelope, requests, cached: await expander.getOrLoadForward(id) };
 }

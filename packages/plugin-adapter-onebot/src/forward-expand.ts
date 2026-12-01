@@ -79,7 +79,7 @@ export interface ForwardExpanderDeps<TState> {
   /** 默认摘要 prompt 的输出语言：取全局层的语言列表（缺席时按中文） */
   i18n: ServiceSelection<I18nService>;
   /**
-   * storage 的业务句柄，按 URI 路由到对应根：媒体落盘写 data 根、音频转码写 tmp 根。
+   * storage 的业务句柄，按 URI 路由到对应根：转发里的语音转码写 tmp 根（媒体存在哪由 expandForwards 收到的 store 定）。
    * 缺对应根时抛错，落盘回退原始 src。
    */
   storage: StorageService;
@@ -98,8 +98,8 @@ export interface ForwardExpander<TState> {
   getOrLoadForward(id: string): Promise<ForwardEntry | undefined>;
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
-   * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。转发里的媒体经 store 落盘：收到这条消息的一方给它收到的附件的那个
-   * 存法，与直接收到的附件同一条规则（还在路上时清理不删）。没有 forward 段时交空数组
+   * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。转发里的媒体经 store 存：收消息时是这一条消息的附件的存法，
+   * 随它丢弃时一并删掉、还在路上时清理不删。没有 forward 段时交空数组
    */
   expandForwards(
     state: TState,

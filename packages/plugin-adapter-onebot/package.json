@@ -73,6 +73,7 @@
         "process",
         "provide",
         "services",
+        "session-manager",
         "storage"
       ],
       "optional": [
@@ -81,8 +82,7 @@
         "i18n",
         "llm",
         "media",
-        "message-archive",
-        "session-manager"
+        "message-archive"
       ],
       "provides": [
         "platform"

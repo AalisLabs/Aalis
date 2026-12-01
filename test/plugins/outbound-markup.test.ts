@@ -24,6 +24,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 出站正文默认按纯文字发：只有带 markup 的（她的回复）才把 <at>、<image|record|video url>、<reply>、<face> 解析成
@@ -173,8 +174,9 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
   host.events.use.on('outbound:message', msg => void outgoing.push(msg));
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
-  // 适配器必需网关：要跑指令的装真的，其余装替身
+  // 适配器必需网关：要跑指令的装真的，其余装替身；必需的会话管理装按旧写法 id 找房间的替身
   if (!opts.commands) provideGateway(app);
+  provideRooms(app);
   const plugins = [memoryInMemoryPlugin, ...(opts.commands ? [gatewayPlugin, commandsPlugin] : [])];
   for (const p of plugins) await app.plugin(p);
   await app.plugin(onebotPlugin, {

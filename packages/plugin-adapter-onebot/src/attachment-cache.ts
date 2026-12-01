@@ -5,8 +5,8 @@
 //   data:/{kind}s/{会话目录}/onebot/{sha256-16}.{ext}（@aalis/api-media 的会话媒体目录约定）
 //
 // 设计要点：
-// - cacheOneAttachment 负责下载与音频的 ffmpeg 转码，存这一步交给调用方给的 store（收到的消息的附件，连同它的合并转发与引用里
-//   的媒体，经 api-media 的 inboundMedia 存；发出的附件经 writeSessionMedia 存）；get_record 由调用方负责
+// - cacheOneAttachment 负责下载与音频的 ffmpeg 转码，存这一步交给调用方给的 store（收到的消息的附件，连同它与它引用的
+//   消息里合并转发的媒体，经 api-media 的 inboundMedia 存；发出的附件经 writeSessionMedia 存）；get_record 由调用方负责
 // - 下载与转码接调用方给的中止信号（本插件这次激活的）：停用、停机时随之停下，不等各自的时限
 // - 单文件 size cap 由调用方传入，超限直接返回 null
 // - 文件名按内容寻址，自然去重（api-media 的命名约定）
@@ -29,7 +29,7 @@ export const MEDIA_WRITER = 'onebot';
 /** 存一份附件、交回它的存储地址（落在 `data:/{kind}s/{会话目录}/onebot/` 下） */
 export type StoreAttachment = (kind: AttachmentKind, bytes: Buffer<ArrayBuffer>, ext: string) => Promise<string>;
 
-/** 这个会话里不经 inboundMedia 的存法（发出时缓存的附件）：直接存进本适配器的子目录 */
+/** 发出时缓存的附件的存法：不经 inboundMedia，直接存进这个会话里本适配器的子目录 */
 export function storeInSession(storage: Pick<StorageService, 'writeFile'>, sessionId: string): StoreAttachment {
   return (kind, bytes, ext) => writeSessionMedia(storage, { kind, sessionId, writer: MEDIA_WRITER }, bytes, ext);
 }

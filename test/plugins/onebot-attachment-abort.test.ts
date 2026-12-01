@@ -14,6 +14,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 import { settledFlag } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
@@ -97,6 +98,7 @@ async function boot(replies: Record<string, unknown> = {}) {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { writeFile: async () => {}, readFile: async () => WAV } as never);
   const transcodes: Array<AbortSignal | undefined> = [];

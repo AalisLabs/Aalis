@@ -241,7 +241,7 @@ const SESSION = 'onebot:test:group:1';
 
 interface Harness {
   expander: ReturnType<typeof createForwardExpander<object>>;
-  /** 收到这条消息的那个存法：转发里的媒体经它落盘 */
+  /** 展开时交给展开器的存附件函数：存进会话 SESSION 的目录 */
   store: StoreAttachment;
   writes: string[];
   describeCalls: string[];
@@ -289,7 +289,6 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
       writes.push(uri);
     },
   };
-  h.store = storeInSession(storage as unknown as StorageService, SESSION);
   const proc = {
     readExternalFile: async () => {
       throw new Error('测试环境无外部文件');
@@ -322,6 +321,8 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
     ...overrides,
   };
 
+  const files = opts.brokenDownload ? fixedRef<StorageService>(undefined).use : (storage as unknown as StorageService);
+  h.store = storeInSession(files, SESSION);
   h.expander = createForwardExpander<object>({
     logger,
     // 本文件测的是两阶段解析结构：原文持久化与摘要模型缺席，展开只走内存缓存
@@ -331,7 +332,7 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
     i18n: fixedRef<I18nService>(undefined),
     // storage：缺席时访问即抛错；在场时直接给本夹具的单根假 storage——两阶段结构与根路由无关，
     // 根路由见 onebot-forward-storage-roots.test.ts
-    storage: opts.brokenDownload ? fixedRef<StorageService>(undefined).use : (storage as unknown as StorageService),
+    storage: files,
     processService: fixedRef(opts.brokenDownload ? undefined : (proc as unknown as ProcessService)),
     forwardCfg,
     attachmentMaxBytes: 20 * 1024 * 1024,

@@ -16,6 +16,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -118,6 +119,7 @@ async function boot({
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, events, hooks, platform: optional(platform) });
   const files = new Map<string, Buffer>();
   let writes = 0;

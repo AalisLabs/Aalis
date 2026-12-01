@@ -11,6 +11,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -123,6 +124,7 @@ async function boot(db: ReturnType<typeof database>) {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, events, platform });
   host.provide.use(storage, { writeFile: async () => {} } as never);
   host.provide.use(processService, {} as never);

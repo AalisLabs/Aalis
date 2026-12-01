@@ -10,6 +10,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 私聊里的入群邀请卡片（应用名 com.tencent.qun.invite）与入群邀请事件（request/group/invite）是同一件事，按卡片类型丢掉、
@@ -77,6 +78,7 @@ async function boot() {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

@@ -13,6 +13,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
@@ -59,7 +60,7 @@ async function until(cond: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
-/** 假实现端（一律回成功）+ onebot 适配器 + 按前缀兜底的适配器 + 会话管理 */
+/** 假实现端（一律回成功）+ onebot 适配器 + 按前缀兜底的适配器 + 会话管理（会话表里预置群的房间记录） */
 async function boot() {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>(resolve => server.once('listening', resolve));
@@ -86,7 +87,7 @@ async function boot() {
   const host = app.bind({ provide, events, platform, sessionManager });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
-  host.provide.use(memory, fakeMemory() as never);
+  host.provide.use(memory, fakeMemory({ [GROUP]: storedRoom(GROUP) }) as never);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });

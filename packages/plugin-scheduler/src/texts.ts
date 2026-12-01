@@ -17,7 +17,8 @@ const SOURCE = {
   runAtLabel: '一次性运行时间',
   runAtDescription: 'ISO 字符串；执行一次后自动禁用。',
   sessionIdLabel: '目标会话 ID',
-  sessionIdDescription: '任务消息发往的会话 ID。可以是真实群/用户会话，也可以自定义（如 scheduler::daily）。',
+  sessionIdDescription:
+    '任务消息发往的会话 ID。发往群或私聊时从会话列表取它的 ID（聊天平台的会话 ID 由系统给，不按群号拼）；也可以自定义（如 scheduler::daily）。',
   platformLabel: '目标平台',
   platformDescription: '任务消息的平台标识（如 internal、webui、onebot）。仅用于消息路由。',
   actorPlatformLabel: '执行身份-平台',

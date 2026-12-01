@@ -11,6 +11,7 @@ import contributionsPlugin from '../../packages/plugin-contributions/src/index.j
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 连接鉴权：accessToken 放在握手请求头里；实现端拒绝时日志写得出原因。拒绝有两种形态：握手时直接回 HTTP 状态码
@@ -100,6 +101,7 @@ async function world(
   const app = new App({ logger });
   provideEvents(app);
   provideGateway(app);
+  provideRooms(app);
   cleanups.push(() => app.stop());
   const root = app.bind({ provide });
   root.provide.use(storage, {} as never);

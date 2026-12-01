@@ -23,7 +23,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { sessionTableManager } from '../fixtures/session-table.js';
+import { roomsDouble } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 存档的附件清单（metadata 的 Attachments）是媒体判据认的「历史里系统记下的引用」：地址只取附件的 data 与预处理时写在附件
@@ -110,7 +110,7 @@ async function boot() {
     },
   } as never);
   host.provide.use(processService, {} as never);
-  host.provide.use(sessionManager, sessionTableManager([]));
+  host.provide.use(sessionManager, roomsDouble() as never);
   const saved = new Map<string, Message[]>();
   host.provide.use(memory, {
     async saveMessage(sessionId: string, m: Message) {

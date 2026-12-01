@@ -16,7 +16,7 @@ export default defineLocale<Source>()({
   runAtDescription: 'An ISO string; disabled automatically after running once.',
   sessionIdLabel: 'Target session ID',
   sessionIdDescription:
-    'ID of the session task messages are sent to. Can be a real group or user session, or a custom one (such as scheduler::daily).',
+    'ID of the session task messages are sent to. For a group or private chat, copy its ID from the session list (chat sessions get system-assigned IDs, not ones built from the group number); or use a custom one (such as scheduler::daily).',
   platformLabel: 'Target platform',
   platformDescription:
     'Platform identifier of task messages (such as internal, webui, onebot). Only used for message routing.',

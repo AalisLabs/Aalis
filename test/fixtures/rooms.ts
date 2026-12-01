@@ -3,8 +3,15 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { type Events, events } from '../../packages/api-events/src/index.js';
 import { gateway, windowKey } from '../../packages/api-gateway/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
-import { type SessionInfo, sessionKind } from '../../packages/api-session-manager/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import {
+  type RoomAddress,
+  type SessionInfo,
+  type SessionManagerService,
+  sessionKind,
+  sessionManager,
+  TAKE_UNKNOWN,
+} from '../../packages/api-session-manager/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 
 // ════════════════════════════════════════════════════════════
@@ -126,4 +133,31 @@ export async function roomCommands(
     await vi.waitFor(() => expect(sent.length).toBe(before + 1));
     return sent[before].content;
   };
+}
+
+/**
+ * 会话管理的替身，给只看平台适配器的用例：按地址找或建房间，房间的 id 用旧写法 `<平台>:<账号>:<类型名>:<目标>`（升级前的房间
+ * 就是这种 id，记录里记齐了平台、账号与聊天窗口），记录同 {@link sessionInfoOf}：旧写法的 id 都当作已有的房间，用例里按群号写的
+ * 会话 id 照旧可用。参考实现以随机 id 建档，见 onebot-room-ids.test.ts。取别的会话只放行同一会话（与会话管理不在时一样）；
+ * 入站收录不做事，不删会话，代号一直是 0
+ */
+export function roomsDouble(): Pick<
+  SessionManagerService,
+  'getSession' | 'findRoom' | 'openRoom' | 'recordInbound' | 'generationOf' | 'canTake'
+> {
+  const room = ({ platform, selfId = '', type, targetId }: RoomAddress) =>
+    sessionInfoOf(`${platform}:${selfId}:${type}:${targetId}`);
+  return {
+    getSession: id => (id.split(':').length >= 4 ? sessionInfoOf(id) : undefined),
+    findRoom: room,
+    openRoom: room,
+    recordInbound: async () => {},
+    generationOf: () => 0,
+    canTake: (current, target) => (current === target ? { ok: true } : { ok: false, reason: TAKE_UNKNOWN }),
+  };
+}
+
+/** 在根上登记 {@link roomsDouble}：QQ 适配器把会话管理声明成必需。交回撤回这个替身的函数 */
+export function provideRooms(app: App): () => void {
+  return app.bind({ provide }).provide.use(sessionManager, roomsDouble() as never);
 }

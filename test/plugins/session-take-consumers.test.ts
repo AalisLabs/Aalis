@@ -28,8 +28,10 @@ import { toolContext } from '../fixtures/tool-call.js';
 // 范围取默认（同平台），另有几条只把取的一方或只把目标的本会话层设成本会话：范围按取的一方判。
 // - 读历史的两个工具都经会话历史服务的 getHistory；拒绝时服务回 { error: 原因 }，session_get_history 照交，
 //   onebot_get_session_history 报错
-// - onebot_get_msg 取到的消息按它所在的窗口拼出会话 id 过规则；判不出对端的（她自己发的私聊消息）按判不出拒绝，不放行时报错
-// - onebot_recall_self 指定的目标会话过规则，不放行时在读发出记录之前报错：报错里没有她在那里说的话，也不撤回
+// - onebot_get_msg 取到的消息按它所在的窗口找会话过规则；判不出对端的（她自己发的私聊消息）按判不出拒绝，那个窗口还没有会话的
+//   报错，不放行时报错
+// - onebot_recall_self 指定的目标会话过规则，不放行时在读发出记录之前报错：报错里没有她在那里说的话，也不撤回；指定的群或人还
+//   没有会话时同样报错
 // - onebot_get_forward_msg 取的转发按收到它的会话过规则，有一个过得了就行：命中适配器缓存的与没展开过、要按 id 当场获取的一样，
 //   当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
 // - 跨会话历史：被动注入与 recent_messages 同一种判法。查询超取后逐条过规则，被拒的再多也不占名额
@@ -46,6 +48,8 @@ const P9 = `onebot:${SELF}:private:30009`;
 /** 别的平台的群 */
 const X1 = 'chat2:777:group:40001';
 const A = { platform: 'onebot', userId: '30001' };
+/** 平台替身认得的账号：工具的平台动作按账号找实例（OneBot 适配器的扩展 callActionAs） */
+const ACCOUNT = [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }];
 const OWNER = { platform: 'onebot', userId: '39999' };
 
 const apps: App[] = [];
@@ -101,11 +105,12 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
         {
           platform: 'onebot',
           sessionTypes: ONEBOT_TYPES,
-          callAction: async (_sessionId: string, action: string, params: Record<string, unknown>) => {
+          getConnections: () => ACCOUNT,
+          callActionAs: async (_selfId: string, action: string, params: Record<string, unknown>) => {
             if (action !== 'get_msg') throw new Error(`没有动作 ${action}`);
             return MESSAGES[String(params.message_id)];
           },
-        },
+        } as Partial<PlatformAdapter>,
       ],
       owners: [OWNER],
       stored: Object.fromEntries([G1, PB, X1].map(id => [id, storedRoom(id)])),
@@ -119,7 +124,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     return { call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, callCtx) };
   }
 
-  it('session_get_history 与 onebot_get_session_history：群里读同平台别人的私聊放行；别的平台的、会话表里没有的回原因', async () => {
+  it('session_get_history 与 onebot_get_session_history：群里读同平台别人的私聊放行；别的平台的回原因，还没有会话的报错', async () => {
     const { call } = await setup();
     expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toMatchObject({ ok: true });
     expect(JSON.parse(await call('session_get_history', { session_id: X1 }))).toEqual({
@@ -128,10 +133,10 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     const onebot = (targetId: string) =>
       call('onebot_get_session_history', { target_type: 'private', target_id: targetId });
     expect(JSON.parse(await onebot('30002'))).toMatchObject({ ok: true, sessionId: PB });
-    await expect(onebot('30009')).rejects.toThrow('判不出');
+    await expect(onebot('30009')).rejects.toThrow('还没有会话');
   });
 
-  it('onebot_get_msg：本群与同平台别人私聊里的照常；她自己发的私聊消息、会话表里没有的私聊里的判不出，报错不带原文', async () => {
+  it('onebot_get_msg：本群与同平台别人私聊里的照常；她自己发的私聊消息、没有会话的私聊里的判不出，报错不带原文与号码', async () => {
     const { call } = await setup();
     const get = (id: number) => call('onebot_get_msg', { message_id: String(id) });
     expect(JSON.parse(await get(101))).toMatchObject({ message: '<群里的>' });
@@ -144,6 +149,7 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     const unknown = await refused(105);
     expect(unknown).toContain('判不出');
     expect(unknown).not.toContain('<会话表里没有的私聊里的>');
+    expect(unknown).not.toContain('30009');
     const own = await refused(104);
     expect(own).toContain('判不出');
     expect(own).not.toContain('<她发的私聊消息>');
@@ -187,11 +193,12 @@ describe('onebot_recall_self 过规则', () => {
     const recorder = toolRecorder();
     const deleted: unknown[] = [];
     const asked: string[] = [];
-    // getSentMessages 是 OneBot 适配器的扩展方法，不在平台契约里
+    // getSentMessages 与 callActionAs 是 OneBot 适配器的扩展方法，不在平台契约里
     const adapter = {
       platform: 'onebot',
       sessionTypes: ONEBOT_TYPES,
-      callAction: async (_sessionId: string, action: string, params: Record<string, unknown>) => {
+      getConnections: () => ACCOUNT,
+      callActionAs: async (_selfId: string, action: string, params: Record<string, unknown>) => {
         if (action !== 'delete_msg') throw new Error(`没有动作 ${action}`);
         deleted.push(params.message_id);
         return null;
@@ -219,7 +226,7 @@ describe('onebot_recall_self 过规则', () => {
     };
   }
 
-  it('本会话与同平台别人的私聊照常撤回；会话表里没有的私聊回原因，不读发出记录、不撤回，报错不带她在那里说的话', async () => {
+  it('本会话与同平台别人的私聊照常撤回；还没有会话的私聊报错，不读发出记录、不撤回，报错不带她在那里说的话', async () => {
     const { call, deleted, asked } = await setup();
     expect(await call({})).toContain('<群里她说的>');
     expect(await call({ user_id: '30002' })).toContain('<B 私聊里她说的>');
@@ -228,7 +235,7 @@ describe('onebot_recall_self 过规则', () => {
       () => '',
       (err: Error) => err.message,
     );
-    expect(refused).toContain('判不出');
+    expect(refused).toContain('还没有会话');
     expect(refused).not.toContain('<会话表里没有的私聊里她说的>');
     expect(deleted).toEqual([201, 203]);
     expect(asked).not.toContain(P9);
@@ -295,11 +302,12 @@ describe('onebot_get_forward_msg 过规则', () => {
         {
           platform: 'onebot',
           sessionTypes: ONEBOT_TYPES,
-          callAction: async (_sessionId: string, action: string, params: Record<string, unknown>) => {
+          getConnections: () => ACCOUNT,
+          callActionAs: async (_selfId: string, action: string, params: Record<string, unknown>) => {
             if (action !== 'get_forward_msg') throw new Error(`没有动作 ${action}`);
             return FORWARDS[String(params.id)];
           },
-        },
+        } as Partial<PlatformAdapter>,
       ],
       owners: [OWNER],
       stored: Object.fromEntries([G1, G2, PB, X1].map(id => [id, storedRoom(id)])),

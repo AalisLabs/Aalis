@@ -114,7 +114,13 @@ const cases: Array<[string, PluginDefinition, PluginDefinition, PluginDefinition
     'QQ 适配器：网关不在时群里的话没人收，聊天记录里也没有',
     onebotPlugin,
     gatewayPlugin,
-    [processDep, memoryInMemoryPlugin],
+    [processDep, memoryInMemoryPlugin, sessionTable],
+  ],
+  [
+    'QQ 适配器：会话管理不在时收到的消息没有会话可落，回复也认不出该发到哪个群',
+    onebotPlugin,
+    sessionTable,
+    [processDep, memoryInMemoryPlugin, gatewayPlugin],
   ],
 ];
 

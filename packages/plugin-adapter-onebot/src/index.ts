@@ -2,7 +2,7 @@ import type {} from '@aalis/api-agent'; // declaration merging 激活点（agent
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
-import { gateway, inOrder, type Tails } from '@aalis/api-gateway';
+import { chatScopeOf, gateway, inOrder, type Tails } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { llm } from '@aalis/api-llm';
@@ -11,7 +11,7 @@ import { memory } from '@aalis/api-memory';
 import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
-import { sessionManager } from '@aalis/api-session-manager';
+import { type RoomAddress, roomAddressOf, sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import {
   type BoundOf,
@@ -396,54 +396,12 @@ export function buildRecallNoticeContent(opts: {
   return `[notice/${isGroup ? 'group_recall' : 'friend_recall'}] ${head}${detail}`;
 }
 
-/** 频道的窗口 id `<guild>:<channel>`：会话 id 的目标段与入站消息的 groupId 都用它 */
-function channelWindowId(guildId?: string, channelId?: string): string {
-  return `${guildId ?? 'unknown'}:${channelId ?? 'unknown'}`;
-}
-
-/** 生成 sessionId: onebot:{selfId}:{detailType}:{targetId} */
-function makeSessionId(
-  selfId: string,
-  detailType: string,
-  userId?: string,
-  groupId?: string,
-  guildId?: string,
-  channelId?: string,
-): string {
-  let targetId: string;
-  if (detailType === 'private') {
-    targetId = userId ?? 'unknown';
-  } else if (detailType === 'group') {
-    targetId = groupId ?? 'unknown';
-  } else if (detailType === 'channel') {
-    targetId = channelWindowId(guildId, channelId);
-  } else {
-    targetId = 'unknown';
-  }
-  return `onebot:${selfId}:${detailType}:${targetId}`;
-}
-
-/** 本平台的类型：消息带的类型名（v11 的 message_type、v12 的 detail_type）与会话 id 的第三段，群与频道多方、私聊一对一 */
+/** 本平台的类型：消息带的类型名（v11 的 message_type、v12 的 detail_type）与聊天窗口记下的类型名，群与频道多方、私聊一对一 */
 const SESSION_TYPES: readonly SessionTypeDecl[] = [
   { name: 'group', label: t('typeGroup'), multiParty: true },
   { name: 'private', label: t('typePrivate'), multiParty: false },
   { name: 'channel', label: t('typeChannel'), multiParty: true },
 ];
-
-/** 解析 sessionId 回连接信息 */
-function parseSessionId(sessionId: string): {
-  selfId: string;
-  detailType: string;
-  targetId: string;
-} | null {
-  const parts = sessionId.split(':');
-  if (parts[0] !== 'onebot' || parts.length < 4) return null;
-  return {
-    selfId: parts[1],
-    detailType: parts[2],
-    targetId: parts.slice(3).join(':'),
-  };
-}
 
 /** 生成唯一 echo ID */
 let echoCounter = 0;
@@ -627,6 +585,11 @@ const uses = {
    * 聊天记录里也没有；本插件随网关停下、网关回来再起
    */
   gateway,
+  /**
+   * 收到的消息与通知按平台、账号与聊天窗口找或建会话（openRoom），出站、认领、平台动作与上传按会话记下的账号与窗口取。必需：
+   * 它不在时收到的消息没有会话可落，回复也认不出该发到哪个群
+   */
+  sessionManager,
   logger,
   lifecycle,
   config,
@@ -641,10 +604,6 @@ const uses = {
    */
   memory,
   messageArchive: optional(messageArchive),
-  /**
-   * 收到的消息在交出之前按会话的代号认出删除之前的一代（generationOf），不交出、存下的附件删掉；缺席时没有删除，不核
-   */
-  sessionManager: optional(sessionManager),
   flowControl: optional(flowControl),
   hooks: optional(hooks),
   /** 默认合并转发摘要的输出语言（全局层的语言列表），缺席时按中文 */
@@ -659,13 +618,11 @@ function runAdapter(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const storage = caps.storage.use;
   const proc = caps.processService.use;
+  const rooms = caps.sessionManager.use;
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
   const host = caps.services.use.get(pluginsService);
   const receivedMedia = (host && receivedMediaOf.get(host)) ?? inboundMedia(MEDIA_WRITER);
   if (host) receivedMediaOf.set(host, receivedMedia);
-  /** 会话的代号：收到时与交出时不同的是删除之前的一代（会话管理缺席时没有，不核） */
-  const generationOf = (id: string) =>
-    caps.sessionManager.present ? caps.sessionManager.use.generationOf(id) : undefined;
   const connections: OneBotConnectionConfig[] = cfg.connections;
   for (const conn of connections) {
     if (!URL.canParse(conn.url) || !['ws:', 'wss:'].includes(new URL(conn.url).protocol)) {
@@ -720,22 +677,43 @@ function runAdapter(caps: Caps): void {
   //  1. archivePlatformNotice —— 平台事件入档
   //  2. recoverSelfMute / 群禁言 notice → flow-control.setMuted（由 flow-control 插件实际暂停触发）
 
-  /** 自禁言记录（sessionId → untilTs，毫秒），用于 adapter.getSelfMutes() */
-  const selfMuted = new Map<string, number>();
-  /** 已通过 shut_up_timestamp 完成恢复检查的会话集合 */
-  const muteRecoveryChecked = new Set<string>();
+  /**
+   * 自禁言记录，按群（{@link muteKey}）记、不按会话：账号、群号、解禁时间（毫秒）与告诉过流控的会话 id，用于 adapter.getSelfMutes()。
+   * 群里的会话删掉、另建之后还是这一条，交出另建的会话里的事之前把剩下的禁言告诉流控（见 {@link carryMute}）
+   */
+  const selfMuted = new Map<string, { selfId: string; groupId: string; untilTs: number; sessionId: string }>();
+  /** 已通过 shut_up_timestamp 完成恢复检查的群（{@link muteKey}）→ 它的账号：这个账号重连后清掉，下一条消息再查 */
+  const muteRecoveryChecked = new Map<string, string>();
+  /** 账号 selfId 在群 groupId 的自禁言的键 */
+  const muteKey = (selfId: string, groupId: string) => `${selfId}:${groupId}`;
   /** 机器人自身近期发出消息记录，支撑 adapter.getSentMessages() / 撤回自己发的消息 */
   const sentTracker = new SentMessageTracker();
 
-  function setSelfMute(sessionId: string, durationSec: number): void {
+  /** 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁），记下并告诉流控这个群此刻的会话 sessionId */
+  function setSelfMute(sessionId: string, selfId: string, groupId: string, durationSec: number): void {
     const flow = flowControl.present ? flowControl.use : undefined;
+    const key = muteKey(selfId, groupId);
     if (durationSec > 0) {
-      selfMuted.set(sessionId, Date.now() + durationSec * 1000);
+      selfMuted.set(key, { selfId, groupId, untilTs: Date.now() + durationSec * 1000, sessionId });
       flow?.setMuted(sessionId, durationSec, 'onebot');
     } else {
-      selfMuted.delete(sessionId);
+      selfMuted.delete(key);
       flow?.setMuted(sessionId, 0);
     }
+  }
+
+  /**
+   * 群里的会话换了（那里的会话删掉、另建了）而账号在这个群还在禁言：把剩下的禁言告诉流控、记在这个会话下。收到这个会话里的事时
+   * 调（排队交出之前），第一条消息到流控时它已知禁言；自禁言的通知先记下禁言再排队，到这里已对上
+   */
+  function carryMute(sessionId: string): void {
+    const address = addressOf(sessionId);
+    if (address?.type !== 'group' || address.selfId === undefined) return;
+    const mute = selfMuted.get(muteKey(address.selfId, address.targetId));
+    const remainingSec = mute ? Math.ceil((mute.untilTs - Date.now()) / 1000) : 0;
+    if (!mute || mute.sessionId === sessionId || remainingSec <= 0) return;
+    mute.sessionId = sessionId;
+    if (flowControl.present) flowControl.use.setMuted(sessionId, remainingSec, 'onebot');
   }
 
   // ── 平台 notice 入档 ──
@@ -783,29 +761,35 @@ function runAdapter(caps: Caps): void {
     return states.find(s => s.selfId != null && String(s.selfId) === target);
   }
 
-  /** 会话 id 里的账号是本实例的连接（含配置里写明、连接还没上来的）：会话路由与出站认领都按它判断 */
-  function ownsAccount(sessionId: string): boolean {
-    const parsed = parseSessionId(sessionId);
-    return parsed !== null && findStateBySelfId(parsed.selfId) !== undefined;
+  // ── 会话：按平台、账号与聊天窗口找或建，收发按会话记下的账号与窗口 ──
+
+  /**
+   * 账号 selfId 在这个聊天窗口的会话：按地址找，没有就建（会话管理的 openRoom）。窗口按消息上的类型名、群号与对端账号算
+   * （api-gateway 的 chatScopeOf：多方取群号，一对一取对端账号），与会话管理记下的聊天窗口同一口径
+   */
+  function roomOf(selfId: string, chat: Pick<IncomingMessage, 'sessionType' | 'groupId' | 'userId'>): string {
+    const { type, targetId } = chatScopeOf({ platform: 'onebot', ...chat }, SESSION_TYPES);
+    return rooms.openRoom({ platform: 'onebot', selfId, type, targetId }).id;
   }
 
-  function parseGroupSessionId(sessionId: string): { selfId?: string; groupId?: string } {
-    // 形如 onebot:{selfId}:group:{groupId}
-    const parts = sessionId.split(':');
-    if (parts.length >= 4 && parts[0] === 'onebot' && parts[2] === 'group') {
-      return { selfId: parts[1], groupId: parts.slice(3).join(':') };
-    }
-    return {};
+  /** 会话记下的本平台房间的地址（账号与聊天窗口）：本平台房间的根会话才有，子会话没有窗口 */
+  function addressOf(sessionId: string): RoomAddress | undefined {
+    const address = roomAddressOf(rooms.getSession(sessionId));
+    return address?.platform === 'onebot' ? address : undefined;
   }
 
-  /** 启动/重连后通过 get_group_member_info.shut_up_timestamp 恢复禁言状态（每会话一次） */
-  async function recoverSelfMuteIfNeeded(sessionId: string): Promise<void> {
-    if (muteRecoveryChecked.has(sessionId)) return;
-    muteRecoveryChecked.add(sessionId);
-    const existing = selfMuted.get(sessionId) ?? 0;
+  /** 会话记下的账号是本实例的连接（含配置里写明、连接还没上来的）：会话路由与出站认领都按它判断 */
+  function ownsRoom(sessionId: string): boolean {
+    return findStateBySelfId(addressOf(sessionId)?.selfId) !== undefined;
+  }
+
+  /** 启动/重连后通过 get_group_member_info.shut_up_timestamp 恢复禁言状态（每个群一次） */
+  async function recoverSelfMuteIfNeeded(sessionId: string, selfId: string, groupId: string): Promise<void> {
+    const key = muteKey(selfId, groupId);
+    if (muteRecoveryChecked.has(key)) return;
+    muteRecoveryChecked.set(key, selfId);
+    const existing = selfMuted.get(key)?.untilTs ?? 0;
     if (Date.now() < existing) return;
-    const { selfId, groupId } = parseGroupSessionId(sessionId);
-    if (!selfId || !groupId) return;
     const state = findStateBySelfId(selfId);
     if (!state || state.status !== 'online') return;
     try {
@@ -818,7 +802,7 @@ function runAdapter(caps: Caps): void {
       const nowSec = Math.floor(Date.now() / 1000);
       if (ts > nowSec) {
         const remainSec = ts - nowSec;
-        setSelfMute(sessionId, remainSec);
+        setSelfMute(sessionId, selfId, groupId, remainSec);
         logger.use.info(
           `[禁言恢复] session=${sessionId} 检测到 shut_up_timestamp=${ts}，剩余 ${remainSec}s，已恢复禁言状态`,
         );
@@ -976,26 +960,24 @@ function runAdapter(caps: Caps): void {
 
     // 0. 优先查我们自己的归档：命中即可拿到已烘焙了图片描述、forward 摘要等的"富文本"原文，
     //    避免再走 OneBot get_msg（且能跨 URL 鉴权失效）。
-    if (sessionId) {
-      const archive = messageArchive.present ? messageArchive.use : undefined;
-      if (archive?.findByMessageId) {
-        try {
-          const archived = await archive.findByMessageId(sessionId, messageId);
-          if (archived) {
-            const {
-              [WellKnownMetadataKeys.UserId]: rawUserId,
-              [WellKnownMetadataKeys.Nickname]: rawNickname,
-              [WellKnownMetadataKeys.SenderLabel]: label,
-            } = archived.metadata ?? {};
-            const userId = rawUserId != null ? String(rawUserId) : undefined;
-            const nickname = rawNickname != null ? String(rawNickname) : undefined;
-            // 归档正文带发送者前缀，引用渲染层会再加发送者标签：按存档记下的标签去掉这一层，避免重复
-            const body = stripSenderPrefix(archived.content ?? '', typeof label === 'string' ? label : undefined);
-            return { content: body || undefined, userId, nickname };
-          }
-        } catch (err) {
-          logger.use.debug(`引用消息归档反查失败: ${err}`);
+    const archive = messageArchive.present ? messageArchive.use : undefined;
+    if (archive?.findByMessageId) {
+      try {
+        const archived = await archive.findByMessageId(sessionId, messageId);
+        if (archived) {
+          const {
+            [WellKnownMetadataKeys.UserId]: rawUserId,
+            [WellKnownMetadataKeys.Nickname]: rawNickname,
+            [WellKnownMetadataKeys.SenderLabel]: label,
+          } = archived.metadata ?? {};
+          const userId = rawUserId != null ? String(rawUserId) : undefined;
+          const nickname = rawNickname != null ? String(rawNickname) : undefined;
+          // 归档正文带发送者前缀，引用渲染层会再加发送者标签：按存档记下的标签去掉这一层，避免重复
+          const body = stripSenderPrefix(archived.content ?? '', typeof label === 'string' ? label : undefined);
+          return { content: body || undefined, userId, nickname };
         }
+      } catch (err) {
+        logger.use.debug(`引用消息归档反查失败: ${err}`);
       }
     }
 
@@ -1182,12 +1164,12 @@ function runAdapter(caps: Caps): void {
     pieces: (OutgoingPiece | Promise<OutgoingPiece | undefined>)[],
     replyTo?: string,
   ): Promise<{ messageIds: string[]; sent: number; failure?: unknown }> {
-    const parsed = parseSessionId(sessionId);
-    if (!parsed) throw new TextError(t('badSessionId', { sessionId }));
+    const address = addressOf(sessionId);
+    if (!address) throw new TextError(t('notRoom', { sessionId }));
 
-    const state = findStateBySelfId(parsed.selfId);
+    const state = findStateBySelfId(address.selfId);
     if (!state || state.status !== 'online' || !state.ws || !state.protocol) {
-      // 经路由与出站认领到这里的账号都是本实例的；认不出的账号由路由处报错并列出各实例的已知账号
+      // 经路由与出站认领到这里的账号都是本实例的；账号不属于任何实例的会话没有适配器认领，在路由处报错
       const reason = !state
         ? t('noConnection')
         : state.status !== 'online'
@@ -1195,7 +1177,7 @@ function runAdapter(caps: Caps): void {
           : !state.ws
             ? t('wsEmpty')
             : t('protocolNotReady');
-      throw new TextError(t('connectionDownBecause', { selfId: parsed.selfId, reason }));
+      throw new TextError(t('connectionDownBecause', { selfId: address.selfId ?? '?', reason }));
     }
 
     const messageIds: string[] = [];
@@ -1212,8 +1194,8 @@ function runAdapter(caps: Caps): void {
         }
       }
       const { action, params } = state.protocol.buildSendMessage({
-        detailType: parsed.detailType,
-        targetId: parsed.targetId,
+        detailType: address.type,
+        targetId: address.targetId,
         segments: withReply(segments, sent === 0 ? replyTo : undefined),
       });
 
@@ -1266,6 +1248,40 @@ function runAdapter(caps: Caps): void {
     return undefined;
   }
 
+  /**
+   * 以账号 selfId 向实现端发一个动作：连接不可用时抛错。合并转发先查收到时记下的条目（展开结果与收到它的会话），没展开过的交给
+   * 工具过了取用判定再按 id 获取
+   */
+  async function accountAction(
+    selfId: string | undefined,
+    action: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const state = findStateBySelfId(selfId);
+    if (!state || state.status !== 'online' || !state.ws) {
+      throw new Error(`OneBot 连接不可用: selfId=${selfId ?? '?'}`);
+    }
+
+    if (action === 'get_forward_msg') {
+      const id = String(params.id ?? '');
+      if (id) {
+        // 内存缓存，落空再读持久化层（重启后场景）
+        const entry = await getOrLoadForward(id);
+        // 展开过的返回完整原文 + 摘要（如果有）、截断标志与收到它的会话。工具层按这些会话过取用判定，再用 fullText 渲染。
+        if (entry?.fullText !== undefined) return { __aalisForwardEntry: true, ...entry };
+        // 没展开过的（关掉展开、获取失败、什么也没展开出来、嵌套的）返回收到它的会话与按 id 当场获取的办法：工具层过了取用判定才获取。
+        // 从没收到过的会话为空
+        return {
+          __aalisForwardReceipt: true,
+          sessionIds: entry?.sessionIds ?? [],
+          fetch: () => fetchForward(sendAction, state, id),
+        };
+      }
+    }
+
+    return sendAction(state, action, params);
+  }
+
   // ----- PlatformAdapter 实现 -----
 
   const adapter = {
@@ -1289,12 +1305,12 @@ function runAdapter(caps: Caps): void {
     },
 
     /**
-     * 只认本实例连接里的账号（含配置里写明、连接还没上来的）：同一插件装多个实例时，会话、平台动作与
-     * 合成会话 id 都按 id 里的账号路由到所属实例。离线的已知账号照样认领，由发送处报出连接不可用。
+     * 只认会话记下的账号是本实例连接的房间（含配置里写明、连接还没上来的账号）：同一插件装多个实例时，会话按记下的账号
+     * 路由到所属实例。只认根会话，子会话没有窗口。离线的已知账号照样认领，由发送处报出连接不可用。
      */
-    canHandle: ownsAccount,
+    canHandle: ownsRoom,
 
-    /** 给了会话只回那个会话的账号；不给会话时本实例恰好一个已知账号才回它，多个账号时说不出是哪个，不回 */
+    /** 给了会话只回那个会话记下的账号；不给会话时本实例恰好一个已知账号才回它，多个账号时说不出是哪个，不回 */
     getSelfIdentity(sessionId?: string) {
       const known = states.filter(s => s.selfId);
       const state =
@@ -1302,7 +1318,7 @@ function runAdapter(caps: Caps): void {
           ? known.length === 1
             ? known[0]
             : undefined
-          : findStateBySelfId(parseSessionId(sessionId)?.selfId);
+          : findStateBySelfId(addressOf(sessionId)?.selfId);
       if (!state) return undefined;
       return {
         platform: 'onebot',
@@ -1317,34 +1333,16 @@ function runAdapter(caps: Caps): void {
       if (failure !== undefined) throw failure;
     },
 
+    /** 按会话记下的账号调平台原生 API（见 {@link accountAction}） */
     async callAction(sessionId: string, action: string, params: Record<string, unknown>): Promise<unknown> {
-      const parsed = parseSessionId(sessionId);
-      if (!parsed) throw new Error(`无法解析 sessionId: ${sessionId}`);
+      const address = addressOf(sessionId);
+      if (!address) throw new TextError(t('notRoom', { sessionId }));
+      return accountAction(address.selfId, action, params);
+    },
 
-      const state = findStateBySelfId(parsed.selfId);
-      if (!state || state.status !== 'online' || !state.ws) {
-        throw new Error(`OneBot 连接不可用: selfId=${parsed.selfId}`);
-      }
-
-      // 合并转发：先查收到时记下的条目（展开结果与收到它的会话），没展开过的交给工具过了取用判定再按 id 获取
-      if (action === 'get_forward_msg') {
-        const id = String(params.id ?? '');
-        if (id) {
-          // 内存缓存，落空再读持久化层（重启后场景）
-          const entry = await getOrLoadForward(id);
-          // 展开过的返回完整原文 + 摘要（如果有）、截断标志与收到它的会话。工具层按这些会话过取用判定，再用 fullText 渲染。
-          if (entry?.fullText !== undefined) return { __aalisForwardEntry: true, ...entry };
-          // 没展开过的（关掉展开、获取失败、什么也没展开出来、嵌套的）返回收到它的会话与按 id 当场获取的办法：工具层过了取用判定才获取。
-          // 从没收到过的会话为空
-          return {
-            __aalisForwardReceipt: true,
-            sessionIds: entry?.sessionIds ?? [],
-            fetch: () => fetchForward(sendAction, state, id),
-          };
-        }
-      }
-
-      return sendAction(state, action, params);
+    /** 非标准扩展：以账号 selfId 调平台原生 API，不经会话（见 {@link accountAction}）。账号的平台动作都走它 */
+    callActionAs(selfId: string, action: string, params: Record<string, unknown>): Promise<unknown> {
+      return accountAction(selfId, action, params);
     },
 
     /**
@@ -1354,15 +1352,9 @@ function runAdapter(caps: Caps): void {
     getSelfMutes(): Array<{ selfId: string; groupId: string; untilTs: number; remainingSec: number }> {
       const now = Date.now();
       const out: Array<{ selfId: string; groupId: string; untilTs: number; remainingSec: number }> = [];
-      for (const [sid, untilTs] of selfMuted) {
-        if (untilTs > now) {
-          const { selfId, groupId } = parseGroupSessionId(sid);
-          if (selfId && groupId) {
-            out.push({ selfId, groupId, untilTs, remainingSec: Math.ceil((untilTs - now) / 1000) });
-          }
-        } else {
-          selfMuted.delete(sid);
-        }
+      for (const [key, { selfId, groupId, untilTs }] of selfMuted) {
+        if (untilTs > now) out.push({ selfId, groupId, untilTs, remainingSec: Math.ceil((untilTs - now) / 1000) });
+        else selfMuted.delete(key);
       }
       return out;
     },
@@ -1385,20 +1377,20 @@ function runAdapter(caps: Caps): void {
      * 不重试：上传超时多半是文件还在传，重试会在群文件里留两份。
      */
     async uploadFile(sessionId: string, file: string, name: string): Promise<void> {
-      const parsed = parseSessionId(sessionId);
-      if (!parsed) throw new TextError(t('badSessionId', { sessionId }));
-      const state = findStateBySelfId(parsed.selfId);
+      const address = addressOf(sessionId);
+      if (!address) throw new TextError(t('notRoom', { sessionId }));
+      const state = findStateBySelfId(address.selfId);
       if (!state || state.status !== 'online' || !state.ws || !state.protocol) {
-        throw new TextError(t('connectionDown', { selfId: parsed.selfId }));
+        throw new TextError(t('connectionDown', { selfId: address.selfId ?? '?' }));
       }
       if (state.protocol.version !== 'v11') throw new TextError(t('v12NoFile'));
-      const targetId = Number(parsed.targetId) || parsed.targetId;
-      if (parsed.detailType === 'group') {
+      const targetId = Number(address.targetId) || address.targetId;
+      if (address.type === 'group') {
         await sendAction(state, 'upload_group_file', { group_id: targetId, file, name });
-      } else if (parsed.detailType === 'private') {
+      } else if (address.type === 'private') {
         await sendAction(state, 'upload_private_file', { user_id: targetId, file, name });
       } else {
-        throw new TextError(t('typeNoFile', { type: parsed.detailType }));
+        throw new TextError(t('typeNoFile', { type: address.type }));
       }
     },
 
@@ -1441,6 +1433,7 @@ function runAdapter(caps: Caps): void {
         : `已拒绝 ${userId} 的${typeLabel}（群 ${groupId}）${reason ? `，理由: ${reason}` : ''}`;
     },
   } as PlatformAdapter & {
+    callActionAs(selfId: string, action: string, params: Record<string, unknown>): Promise<unknown>;
     getSelfMutes(): Array<{ selfId: string; groupId: string; untilTs: number; remainingSec: number }>;
     getSentMessages(sessionId: string, limit?: number): Array<{ messageId: string; ts: number; preview: string }>;
     forgetSentMessage(sessionId: string, messageId: string): void;
@@ -1682,12 +1675,11 @@ function runAdapter(caps: Caps): void {
       }
     }
 
-    // 3. 重置该 selfId 下所有群会话的「自禁言恢复检查」标记，
+    // 3. 重置该 selfId 下各群的「自禁言恢复检查」标记（按账号与群号记），
     //    确保重连后下一条消息会重新通过 shut_up_timestamp 校验当前禁言状态
     if (state.selfId) {
-      const prefix = `onebot:${state.selfId}:group:`;
-      for (const sid of Array.from(muteRecoveryChecked)) {
-        if (sid.startsWith(prefix)) muteRecoveryChecked.delete(sid);
+      for (const [key, selfId] of muteRecoveryChecked) {
+        if (selfId === state.selfId) muteRecoveryChecked.delete(key);
       }
     }
   }
@@ -1735,16 +1727,27 @@ function runAdapter(caps: Caps): void {
   /**
    * 同一个会话里收到的事按收到的先后交出去（api-gateway 的 inOrder）。prepare 是交之前要做的事（落盘、取昵称等），收到时就开始，
    * 各件同时做；它交回的那一步（交给网关，或通知的入档）排队：带附件的消息后面收到的不越过它，网关打的到达序号与收到的
-   * 先后一致。不同会话互不等待；抛的错记一条告警、调 failed，不拦后面的
+   * 先后一致。不同会话互不等待；抛的错记一条告警、把 upload 记作不交了，不拦后面的。
+   * 收到时就找或建了会话，记下它的代号：准备期间这个会话被删了（代号变了）的这一件属于删掉的那一代，不交出、不入档，下一件
+   * 另找或建会话。带附件记账（upload）的消息由交出时的 handOver 核代号，存下的附件随之删掉（删会话时的清理可能在存完之前就
+   * 跑过，之后不会再有清这个会话的）；通知在这里比代号
    */
   function deliverInOrder(
     sessionId: string,
     failure: string,
     prepare: () => Promise<() => Promise<unknown>>,
-    failed?: () => void,
+    upload?: ReturnType<InboundMedia['receive']>,
   ): void {
-    inOrder(inboundTails, sessionId, prepare).catch(err => {
-      failed?.();
+    carryMute(sessionId);
+    const generation = rooms.generationOf(sessionId);
+    inOrder(inboundTails, sessionId, async () => {
+      const deliver = await prepare();
+      return async () => {
+        if (upload || rooms.generationOf(sessionId) === generation) return deliver();
+        logger.use.debug(`会话 ${sessionId} 在准备期间删除了，这一件不交出`);
+      };
+    }).catch(err => {
+      upload?.dropped();
       logger.use.warn(`${failure}: ${err}`);
     });
   }
@@ -1793,14 +1796,12 @@ function runAdapter(caps: Caps): void {
       return;
     }
 
-    const sessionId = makeSessionId(
-      event.selfId,
-      event.detailType,
-      event.userId,
-      event.groupId,
-      event.guildId,
-      event.channelId,
-    );
+    // 类型名原样带出实现端给的消息类型：声明里没有的（如部分 v11 实现扩展的 guild）由会话管理按多方记下并告警
+    const sessionType = event.detailType;
+    // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（入站消息的 groupId 与聊天窗口的目标都用它）
+    const groupId =
+      sessionType === 'channel' ? `${event.guildId ?? 'unknown'}:${event.channelId ?? 'unknown'}` : event.groupId;
+    const sessionId = roomOf(event.selfId, { sessionType, groupId, userId: event.userId });
 
     logger.use.debug(
       `OneBot[${state.protocol.version}] 收到消息 [${event.detailType}] ${event.userId ?? '?'}: ${event.text}`,
@@ -1809,11 +1810,8 @@ function runAdapter(caps: Caps): void {
     // 注：指令解析已迁移到 plugin-commands 的 inbound:command 相位；
     // 适配器只负责将原始消息送入 inbound:message 总线，由 gateway 链路统一拦截。
 
-    // 类型名原样带出实现端给的消息类型：声明里没有的（如部分 v11 实现扩展的 guild）由会话管理按多方记下并告警
-    const sessionType = event.detailType;
-
     // 异步获取群信息、引用消息，然后送入 inbound:message
-    const upload = receivedMedia.receive(storage, sessionId, generationOf);
+    const upload = receivedMedia.receive(storage, sessionId, id => rooms.generationOf(id));
     deliverInOrder(
       sessionId,
       'OneBot 消息处理异常',
@@ -1896,9 +1894,9 @@ function runAdapter(caps: Caps): void {
         // 适配器不再做流控/触发判定 —— 一律送入 inbound:message，
         // 由生效的触发插件 / plugin-flow-control 在 inbound:trigger / inbound:flow 相位
         // 决定是否吞噬、归档、或继续派发给 agent。
-        // 启动后/重连后通过 shut_up_timestamp 懒查询恢复禁言状态（每会话一次）
-        if (sessionType === 'group') {
-          void recoverSelfMuteIfNeeded(sessionId);
+        // 启动后/重连后通过 shut_up_timestamp 懒查询恢复禁言状态（每个群一次）
+        if (sessionType === 'group' && event.groupId) {
+          void recoverSelfMuteIfNeeded(sessionId, event.selfId, event.groupId);
         }
 
         // 群消息：拉取 self 在该群的角色/头衔（带缓存），让 agent 正确认知自身权限
@@ -1936,8 +1934,7 @@ function runAdapter(caps: Caps): void {
             }),
             sessionType,
             groupName,
-            // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（与会话 id 的目标段一致）
-            groupId: sessionType === 'channel' ? channelWindowId(event.guildId, event.channelId) : event.groupId,
+            groupId,
             senderRole: event.senderRole,
             senderTitle: event.senderTitle,
             selfRole,
@@ -1954,7 +1951,7 @@ function runAdapter(caps: Caps): void {
           return events.use.emit('inbound:message', message);
         };
       },
-      upload.dropped,
+      upload,
     );
   }
 
@@ -1985,7 +1982,7 @@ function runAdapter(caps: Caps): void {
       pendingFriendRequests.set(friendRequestKey(req.selfId, req.userId), req.flag);
 
       // 将请求包装为合成消息，交由 agent 决策（以私聊会话形式发送）
-      const sessionId = makeSessionId(req.selfId, 'private', req.userId);
+      const sessionId = roomOf(req.selfId, { sessionType: 'private', userId: req.userId });
       const commentPart = req.comment ? `，验证信息："${escapeMarkup(req.comment)}"` : '';
       const content = `[系统通知] 用户 ${req.userId} 向我发出了好友申请${commentPart}。请决定是否同意，调用 onebot_handle_friend_request 工具处理（user_id="${req.userId}"）。`;
       const text = req.comment
@@ -2010,8 +2007,6 @@ function runAdapter(caps: Caps): void {
     } else if (req.requestType === 'group') {
       pendingGroupRequests.set(groupRequestKey(req.selfId, req.subType, req.userId, req.groupId), req.flag);
 
-      // 被邀请入群：以私聊形式通知（bot 还没在群里，无法发群消息）
-      const sessionId = makeSessionId(req.selfId, 'private', req.userId);
       const groupPart = `群 ${req.groupId}`;
       const commentPart = req.comment ? `，备注："${escapeMarkup(req.comment)}"` : '';
       const said = { user: req.userId, group: req.groupId };
@@ -2021,7 +2016,7 @@ function runAdapter(caps: Caps): void {
         content = `[系统通知] 用户 ${req.userId} 邀请我加入${groupPart}${commentPart}。请决定是否接受邀请，调用 onebot_handle_group_invite 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
       } else {
         // sub_type === 'add': 有人申请加入 bot 管理的群（bot 是管理员）
-        const gsId = makeSessionId(req.selfId, 'group', undefined, req.groupId);
+        const gsId = roomOf(req.selfId, { sessionType: 'group', groupId: req.groupId });
         content = `[系统通知] 用户 ${req.userId} 申请加入${groupPart}${commentPart}。请决定是否同意，调用 onebot_approve_join_request 工具处理（user_id="${req.userId}", group_id="${req.groupId}"）。`;
         deliverInOrder(
           gsId,
@@ -2044,6 +2039,8 @@ function runAdapter(caps: Caps): void {
         return;
       }
 
+      // 被邀请入群：以私聊形式通知（bot 还没在群里，无法发群消息）
+      const sessionId = roomOf(req.selfId, { sessionType: 'private', userId: req.userId });
       deliverInOrder(
         sessionId,
         '邀请事件处理失败',
@@ -2089,7 +2086,7 @@ function runAdapter(caps: Caps): void {
       if (notice.userId === selfId || (!notice.groupId && !notice.userId)) return;
       const sessionType = notice.groupId ? 'group' : 'private';
       const targetIsBot = notice.targetId === selfId || (!notice.groupId && notice.targetId == null);
-      const sessionId = makeSessionId(selfId, sessionType, notice.userId, notice.groupId);
+      const sessionId = roomOf(selfId, { sessionType, groupId: notice.groupId, userId: notice.userId });
       deliverInOrder(sessionId, 'poke 处理异常', async () => {
         // 两个昵称一起查：入站只等一个来回，与只查戳的人时一样
         const [nick, targetNick] = await Promise.all([
@@ -2128,19 +2125,19 @@ function runAdapter(caps: Caps): void {
       if (notice.groupId) {
         const isLift = notice.noticeType === 'group_member_unban' || notice.subType === 'lift_ban';
         const isSelf = notice.userId != null && notice.userId === notice.selfId;
-        const sessionId = makeSessionId(notice.selfId, 'group', undefined, notice.groupId);
+        const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
         const duration = Number(notice.data?.duration ?? 0);
         const operatorId = notice.data?.operatorId as string | undefined;
 
         // 自己被禁言/解禁：通过 flow-control.setMuted 桥接（无 flow-control 时仅维护本地 selfMuted）
         if (isSelf) {
           if (isLift) {
-            setSelfMute(sessionId, 0);
+            setSelfMute(sessionId, notice.selfId, notice.groupId, 0);
             logger.use.info(`[禁言解除] session=${sessionId} 操作者=${operatorId ?? 'unknown'}`);
           } else {
             // 时长未知时按 60s 兜底（旧 flowCfg.muteTimeSeconds 默认值）
             const dur = duration > 0 ? duration : 60;
-            setSelfMute(sessionId, dur);
+            setSelfMute(sessionId, notice.selfId, notice.groupId, dur);
             logger.use.info(
               `[被禁言] session=${sessionId} 时长=${dur}s 操作者=${operatorId ?? 'unknown'}，` +
                 `已通知 flow-control 暂停该群触发`,
@@ -2189,9 +2186,10 @@ function runAdapter(caps: Caps): void {
       notice.noticeType === 'group_message_delete'
     ) {
       const isGroup = notice.noticeType !== 'friend_recall';
+      if (isGroup ? !notice.groupId : !notice.userId) return;
       const sessionId = isGroup
-        ? makeSessionId(notice.selfId, 'group', undefined, notice.groupId)
-        : makeSessionId(notice.selfId, 'private', notice.userId);
+        ? roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId })
+        : roomOf(notice.selfId, { sessionType: 'private', userId: notice.userId });
       const operatorId = notice.data?.operatorId as string | undefined;
       const messageId = notice.data?.messageId as string | undefined;
       deliverInOrder(sessionId, 'recall 入档异常', async () => {
@@ -2252,7 +2250,7 @@ function runAdapter(caps: Caps): void {
     ) {
       if (!notice.groupId) return;
       const isJoin = notice.noticeType === 'group_increase' || notice.noticeType === 'group_member_increase';
-      const sessionId = makeSessionId(notice.selfId, 'group', undefined, notice.groupId);
+      const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
       const operatorId = notice.data?.operatorId as string | undefined;
       const isSelf = notice.userId != null && notice.userId === notice.selfId;
       deliverInOrder(sessionId, 'group_member 变动 入档异常', async () => {
@@ -2289,7 +2287,7 @@ function runAdapter(caps: Caps): void {
     // 群管理员变动
     if (notice.noticeType === 'group_admin' || notice.noticeType === 'group_member_admin') {
       if (!notice.groupId) return;
-      const sessionId = makeSessionId(notice.selfId, 'group', undefined, notice.groupId);
+      const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
       const isSelf = notice.userId != null && notice.userId === notice.selfId;
       const isSet = notice.subType === 'set' || notice.subType === 'unban' /* spurious */;
       deliverInOrder(sessionId, 'group_admin 入档异常', async () => {
@@ -2320,7 +2318,7 @@ function runAdapter(caps: Caps): void {
     // 好友添加
     if (notice.noticeType === 'friend_add' || notice.noticeType === 'friend_increase') {
       if (!notice.userId) return;
-      const sessionId = makeSessionId(notice.selfId, 'private', notice.userId);
+      const sessionId = roomOf(notice.selfId, { sessionType: 'private', userId: notice.userId });
       deliverInOrder(sessionId, 'friend_add 入档异常', async () => {
         const userNick = await resolveNickname(state, notice.userId);
         const text = t('friendAdded', { user: who(userNick, notice.userId, t('someoneSubject')) });
@@ -2340,7 +2338,7 @@ function runAdapter(caps: Caps): void {
     // 群文件上传 → 转化为 inbound:message；给人看的那句与不带 source 同戳一戳
     if (notice.noticeType === 'group_upload' && notice.groupId) {
       const selfId = notice.selfId;
-      const sessionId = makeSessionId(selfId, 'group', notice.userId, notice.groupId);
+      const sessionId = roomOf(selfId, { sessionType: 'group', groupId: notice.groupId });
       const fileName = notice.data?.fileName;
       const content = `[文件上传: ${notice.userId} 上传了 ${fileName == null ? '未知文件' : escapeMarkup(String(fileName))}]`;
 
@@ -2404,18 +2402,16 @@ function runAdapter(caps: Caps): void {
 
   /**
    * 该会话是否该由本插件实例出声——多实例（reusable）下各管各的会话，避免
-   * 每个实例都注一份同样的提示。
+   * 每个实例都注一份同样的提示。只认本平台房间的根会话，账号与窗口取会话记下的。
    *
-   * 判定取"疑罪从无"：只有当 selfId 明确指向**别的**实例时才拒绝。selfId 尚未
-   * 握手获取时 sessionId 会以 'unknown' 兜底（见 fallbackSelfId），这种判不出
+   * 判定取"疑罪从无"：只有当记下的账号明确指向**别的**实例时才拒绝。selfId 尚未
+   * 握手获取时账号以 'unknown' 兜底（见 fallbackSelfId），这种判不出
    * 归属的情形一律放行——宁可多实例下偶有重复，也不让单实例场景静默缺提示。
    */
-  function ownsSession(sessionId: string | undefined): boolean {
-    if (!sessionId) return false;
-    const parsed = parseSessionId(sessionId);
-    if (!parsed) return false;
-    if (findStateBySelfId(parsed.selfId)) return true;
-    return parsed.selfId === 'unknown' || states.every(s => s.selfId == null);
+  function hintsFor(address: RoomAddress | undefined): boolean {
+    if (!address) return false;
+    if (findStateBySelfId(address.selfId)) return true;
+    return address.selfId === 'unknown' || states.every(s => s.selfId == null);
   }
 
   // 群提示 + 事件提示同属 turn-hint 槽（落点 = 最后一条 user 消息之前）。
@@ -2427,12 +2423,12 @@ function runAdapter(caps: Caps): void {
     anchor: 'turn-hint',
     build(view) {
       // 会话不属于本实例就不出声——否则多账号并存时每个实例都注一份重复提示
-      if (!ownsSession(view.sessionId)) return null;
+      const address = view.sessionId === undefined ? undefined : addressOf(view.sessionId);
+      if (!hintsFor(address)) return null;
       const blocks: string[] = [];
 
-      // 多方的聊天窗口（群与频道）：按会话 id 里的类型查本平台声明的多方标记
-      const type = parseSessionId(view.sessionId ?? '')?.detailType;
-      if (SESSION_TYPES.some(decl => decl.name === type && decl.multiParty)) {
+      // 多方的聊天窗口（群与频道）：按会话记下的类型名查本平台声明的多方标记
+      if (SESSION_TYPES.some(decl => decl.name === address?.type && decl.multiParty)) {
         // 措辞不用「以上」——本块落点在检索材料/状态块之后，位置指代会把
         // 非历史的注入材料错误圈进去；按内容指称写成位置无关的表述。
         blocks.push(
@@ -2504,7 +2500,7 @@ function runAdapter(caps: Caps): void {
 
   events.use.on('outbound:message', msg => {
     // 多个适配器实例只认领自己的连接（与会话路由同一判断）；离线的已知连接仍需返回明确失败。
-    if (msg.delivery || !ownsAccount(msg.sessionId)) return;
+    if (msg.delivery || !ownsRoom(msg.sessionId)) return;
     // 同步交出回执，实际发送可在后台执行，不阻塞出站旁观者。
     msg.delivery = deliverOutbound(msg);
   });

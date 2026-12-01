@@ -5,16 +5,15 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 会话一律按会话记录里的字段判（出生平台、聊天窗口、所属工作区），不按 id 的写法：别的包里不按 `:` 拆会话 id 取平台、
-// 类型或目标。会话 id 的写法归适配器自己，只有它们为路由解析自己写的 id：两个 onebot 包，与 api-platform 按 id
-// 找适配器的路由兜底。
+// 会话一律按会话记录里的字段判（出生平台、聊天窗口、所属工作区），不按 id 的写法：不按 `:` 拆会话 id 取平台、类型或目标。
+// 还拆的只有 api-platform 按 id 找适配器的路由兜底。
 //
 // 按语法树查 packages/*/src：接收者的写法里带 session（如 `sessionId`、`msg.sessionId`）的 `split`、`indexOf`、
 // `lastIndexOf` 以 `:` 为参数的调用。测试不在其列。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const ALLOWED = new Set(['plugin-adapter-onebot', 'plugin-tool-onebot', 'api-platform']);
+const ALLOWED = new Set(['api-platform']);
 const SPLITTERS = new Set(['split', 'indexOf', 'lastIndexOf']);
 
 /** 一个源文件里按 `:` 拆会话 id 的调用：`行 写法` */
@@ -60,7 +59,7 @@ describe('不按 : 拆会话 id', () => {
     expect(sessionIdSplits('probe.ts', text)).toEqual(["1 sessionId.split(':')", "2 msg.sessionId.indexOf(':')"]);
   });
 
-  it('只有适配器与路由兜底拆自己写的会话 id', () => {
+  it('只有路由兜底拆会话 id', () => {
     const found = new Map<string, string[]>();
     for (const pkg of readdirSync(join(ROOT, 'packages'))) {
       const src = join(ROOT, 'packages', pkg, 'src');

@@ -11,10 +11,11 @@ import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
-// OneBot 声明的三个类型带显示名（进本插件的字典，有英文）；平台提示里「群聊历史含多位群友」那一句按会话 id 里的类型查
+// OneBot 声明的三个类型带显示名（进本插件的字典，有英文）；平台提示里「群聊历史含多位群友」那一句按会话记下的聊天窗口的类型查
 // 本插件声明的多方标记：群与频道给，私聊不给；戳一戳与群文件上传的事件提示按这一轮各条输入自带的事件种类给，不看正文。
 // 不连实现端（没有连接，提示照常出）。
 // ════════════════════════════════════════════════════════════
@@ -35,6 +36,7 @@ async function boot() {
   apps.push(app);
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, contributions, logger, platform });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);

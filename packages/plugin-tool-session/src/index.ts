@@ -274,7 +274,11 @@ function registerSessionHistoryTools(
         parameters: {
           type: 'object',
           properties: {
-            session_id: { type: 'string', description: '目标 Aalis sessionId，例如 onebot:10000:group:20001' },
+            session_id: {
+              type: 'string',
+              description:
+                '目标会话的 ID。会话 ID 由系统给，不能按群号或 QQ 号拼：取上下文里给过的会话 ID，或用平台的解析会话 ID 工具（如 onebot_resolve_session_id）查',
+            },
             limit: {
               type: 'number',
               description: `读取多少条（区间模式下为区间内上限），默认 ${cfg.defaultLimit}，最多 ${cfg.maxLimit}`,

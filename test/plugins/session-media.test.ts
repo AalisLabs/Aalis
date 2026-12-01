@@ -516,17 +516,20 @@ describe('onebot 入站附件落进自己的子目录', () => {
     return { state, host, pushImage, pushForward, sendImage, actions, inbound, release: () => held.resolve() };
   }
 
-  const landed = `data:/images/${GROUP_DIR}/onebot/${createHash('sha256').update(PNG).digest('hex').slice(0, 16)}.png`;
+  /** 这张图落在会话 sessionId 的目录里的存储地址：会话 id 由会话管理给（找或建），目录名按它算 */
+  const landedIn = (sessionId: string) =>
+    `data:/images/${sessionDirName(sessionId)}/onebot/${createHash('sha256').update(PNG).digest('hex').slice(0, 16)}.png`;
 
   it('落在 data:/images/<会话目录>/onebot/：消息的附件、正文占位符与存档的附件清单都是存储地址', async () => {
     const { state, host, pushImage } = await boot();
     const msg = await pushImage();
+    const landed = landedIn(msg.sessionId);
     expect(msg.attachments?.[0]?.data).toBe(landed);
     expect(msg.content).toContain(`ref:${landed}]`);
-    expect(readdirSync(state('images', GROUP_DIR, 'onebot'))).toHaveLength(1);
+    expect(readdirSync(state('images', sessionDirName(msg.sessionId), 'onebot'))).toHaveLength(1);
 
     await host.messageArchive.use.archiveIncoming(msg);
-    const [saved] = (await host.memory.use.getHistory(GROUP, 10)) as Message[];
+    const [saved] = (await host.memory.use.getHistory(msg.sessionId, 10)) as Message[];
     expect(saved.content).toContain(`ref:${landed}]`);
     expect(saved.metadata?.[WellKnownMetadataKeys.Attachments]).toEqual([
       { kind: 'image', name: 'a.png', ref: landed },
@@ -536,48 +539,50 @@ describe('onebot 入站附件落进自己的子目录', () => {
   it('清消息历史时这条还在路上（网关还没交接完）：它的附件不删；交接完了照常删，空了的目录一并收掉', async () => {
     const { state, host, pushImage } = await boot();
     const msg = await pushImage();
+    const dir = sessionDirName(msg.sessionId);
     const clear = () =>
-      host.hooks.use.run('memory:clear', { scope: 'session', sessionId: GROUP, types: ['image'], results: [] });
+      host.hooks.use.run('memory:clear', { scope: 'session', sessionId: msg.sessionId, types: ['image'], results: [] });
     await clear();
-    expect(readdirSync(state('images', GROUP_DIR, 'onebot')), '还在路上').toHaveLength(1);
+    expect(readdirSync(state('images', dir, 'onebot')), '还在路上').toHaveLength(1);
     msg.handedOver = Date.now();
     await clear();
-    expect(existsSync(state('images', GROUP_DIR)), '交接完了').toBe(false);
+    expect(existsSync(state('images', dir)), '交接完了').toBe(false);
   });
 
   it('清消息历史时这条还在路上：合并转发里落盘的媒体与直接收到的附件一样不删；交接完了照常删', async () => {
     const { state, host, pushForward } = await boot({ recognize: true });
     const msg = await pushForward();
-    expect(readdirSync(state('images', GROUP_DIR, 'onebot')), '转发里的图落了盘').toHaveLength(1);
+    const dir = sessionDirName(msg.sessionId);
+    expect(readdirSync(state('images', dir, 'onebot')), '转发里的图落了盘').toHaveLength(1);
     const clear = () =>
-      host.hooks.use.run('memory:clear', { scope: 'session', sessionId: GROUP, types: ['image'], results: [] });
+      host.hooks.use.run('memory:clear', { scope: 'session', sessionId: msg.sessionId, types: ['image'], results: [] });
     await clear();
-    expect(readdirSync(state('images', GROUP_DIR, 'onebot')), '还在路上').toHaveLength(1);
+    expect(readdirSync(state('images', dir, 'onebot')), '还在路上').toHaveLength(1);
     msg.handedOver = Date.now();
     await clear();
-    expect(existsSync(state('images', GROUP_DIR)), '交接完了').toBe(false);
+    expect(existsSync(state('images', dir)), '交接完了').toBe(false);
   });
 
   it('交出之前（取被引用的那条期间）删了这个会话：这一条不交出，存下的附件不留', async () => {
     const { state, host, pushImage, sendImage, actions, inbound, release } = await boot({ hold: 'get_msg' });
-    await pushImage();
+    const { sessionId } = await pushImage();
     const before = inbound.length;
     sendImage(true);
     await until(() => actions.includes('get_msg'));
-    await host.sessionManager.use.deleteSession(GROUP);
+    await host.sessionManager.use.deleteSession(sessionId);
     release();
     // 交出的话会在取完被引用的那条之后很快到：等一会儿没到即不交出
     await until(() => inbound.length > before, 300).catch(() => {});
     expect(inbound.length, '删除之前收到的这一条不交出').toBe(before);
-    expect(existsSync(state(...landed.slice('data:/'.length).split('/'))), '附件不留').toBe(false);
+    expect(existsSync(state(...landedIn(sessionId).slice('data:/'.length).split('/'))), '附件不留').toBe(false);
   });
 
   it('不装指令插件也清：删会话后它的 onebot 子目录里的文件都删掉，子目录与会话目录空了一并收掉（还在路上的那条之后按代号放掉，附件不留）', async () => {
     const { state, host, pushImage } = await boot();
-    await pushImage();
-    expect(host.sessionManager.use.getSession(GROUP)).toBeDefined();
-    await host.sessionManager.use.deleteSession(GROUP);
-    expect(existsSync(state('images', GROUP_DIR))).toBe(false);
+    const { sessionId } = await pushImage();
+    expect(host.sessionManager.use.getSession(sessionId)).toBeDefined();
+    await host.sessionManager.use.deleteSession(sessionId);
+    expect(existsSync(state('images', sessionDirName(sessionId)))).toBe(false);
     expect(readdirSync(state('images'))).toEqual([]);
   });
 });

@@ -16,7 +16,6 @@ import {
   type ServiceSelection,
   services,
 } from '../../packages/core/src/index.js';
-import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummary from '../../packages/plugin-memory-summary/src/index.js';
@@ -24,6 +23,7 @@ import messageArchive from '../../packages/plugin-message-archive/src/index.js';
 import userProfile from '../../packages/plugin-user-profile/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
+import { noForwardMedia } from '../fixtures/forward-store.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeSummaryLLM } from '../fixtures/memory-summary.js';
 import { fixedRef } from '../fixtures/service-ref.js';
@@ -191,12 +191,7 @@ describe('QQ 转发摘要', () => {
     const expand = async (id: string) =>
       withForwards(
         `<forward id="${id}">[合并转发消息]</forward>`,
-        await expander.expandForwards(
-          null,
-          [{ type: 'forward', data: { id } }],
-          's',
-          storeInSession({} as StorageService, 's'),
-        ),
+        await expander.expandForwards(null, [{ type: 'forward', data: { id } }], 's', noForwardMedia),
       );
 
     await expand('F1');

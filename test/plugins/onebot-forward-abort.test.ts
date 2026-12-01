@@ -6,8 +6,8 @@ import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
-import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
+import { noForwardMedia } from '../fixtures/forward-store.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -87,12 +87,7 @@ function harness(
     signal: controller.signal,
     sendAction: () => fetch(controller.signal),
   });
-  const run = expander.expandForwards(
-    null,
-    [{ type: 'forward', data: { id: 'F1' } }],
-    's',
-    storeInSession({} as StorageService, 's'),
-  );
+  const run = expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 's', noForwardMedia);
   return { controller, signals, warns, expander, run };
 }
 

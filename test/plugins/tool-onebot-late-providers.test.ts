@@ -4,11 +4,13 @@ import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.j
 import { App, provide } from '../../packages/core/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // tool-onebot 与可选依赖的上线顺序无关：OneBot 工具只在出现 OneBot 平台时注册，但适配器可能在它激活之后才上线，
-// 且作为 platform 的非胜者上线（follow 不触发）：平台出现时补注册一次，之后不重复。
+// 且作为 platform 的非胜者上线（follow 不触发）：平台出现时补注册一次，之后不重复。会话管理不在时，要按会话记录找会话、
+// 取当前会话的群的工具照实报会话管理不在。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10001:group:20002';
@@ -26,11 +28,12 @@ function adapter(name: string): PlatformAdapter {
   return { adapterName: name, platform: name, getConnections: () => [], sendMessage: async () => {} };
 }
 
-/** 真实 App；tools 由宿主提供桩实现，记下注册的工具名与注册调用次数 */
-async function setup() {
+/** 真实 App；tools 由宿主提供桩实现，记下注册的工具名与注册调用次数；rooms 时会话管理是按旧写法 id 找房间的替身 */
+async function setup({ rooms = true }: { rooms?: boolean } = {}) {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
   booted.push(app);
+  if (rooms) provideRooms(app);
   const host = app.bind({ provide });
 
   const registered = new Set<string>();
@@ -119,5 +122,32 @@ describe('tool-onebot 专属历史工具开关', () => {
     expect(onebotTools()).toContain('onebot_group_ban');
     expect(onebotTools()).not.toContain('onebot_get_session_history');
     expect(onebotTools()).not.toContain('onebot_resolve_session_id');
+  });
+});
+
+describe('会话管理不在', () => {
+  it('按群号找会话、取当前会话的群的工具报会话管理不在，不发动作', async () => {
+    const { app, host, handlers } = await setup({ rooms: false });
+    const actions: string[] = [];
+    host.provide.use(platform, {
+      ...adapter('onebot'),
+      getConnections: () => [{ id: 'onebot:10001', platform: 'onebot', selfId: '10001', status: 'online' }],
+      callActionAs: async (_selfId: string, action: string) => {
+        actions.push(action);
+        return {};
+      },
+    } as PlatformAdapter);
+    await app.plugin(toolOnebot);
+    const call = (name: string, args: Record<string, unknown>) => {
+      const handler = handlers.get(name);
+      if (!handler) throw new Error(`工具 ${name} 未注册`);
+      return Promise.resolve(handler(args, toolContext({ sessionId: GROUP, platform: 'onebot' })));
+    };
+
+    await expect(call('onebot_resolve_session_id', { target_type: 'group', target_id: '20002' })).rejects.toThrow(
+      '会话管理不在',
+    );
+    await expect(call('onebot_get_group_info', {})).rejects.toThrow('会话管理不在');
+    expect(actions).toEqual([]);
   });
 });

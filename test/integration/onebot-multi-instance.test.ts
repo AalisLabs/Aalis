@@ -23,15 +23,16 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 一个 OneBot 插件装成两个实例、各带自己的机器人账号时，按会话 id 里的账号找到所属实例：
+// 一个 OneBot 插件装成两个实例、各带自己的机器人账号时，按会话记下的账号找到所属实例：
 // 平台动作与消息发到那个实例的连接，会话管理按它给房间记下所属实例（会话列表据此分组），
-// tool-onebot 的动作（含合成会话 id 与显式 self_id）也发到账号所在的实例；不在 OneBot 会话里又不写 self_id 时，只有一个已知
-// 账号才用它，多个账号时报错列出账号。
+// tool-onebot 的动作（当前会话记下的账号与显式 self_id）也发到账号所在的实例；不在 OneBot 会话里又不写 self_id 时，只有一个
+// 已知账号才用它，多个账号时报错列出账号。会话表里预置几条旧写法 id 的房间记录（记齐了平台、账号与聊天窗口），用例按这些 id 写。
 // 每个在线账号对应一个进程内在 127.0.0.1 启动的假 OneBot 实现端；「配置里写明、还没连上」的账号
 // 连向一个已关闭的端口。不连任何外部服务。
 // ════════════════════════════════════════════════════════════
@@ -109,6 +110,15 @@ async function closedPortUrl(): Promise<string> {
 
 type Account = { self: string; online: boolean };
 
+/** 会话表里预置的房间（旧写法 id） */
+const ROOMS = [
+  'onebot:111:group:1',
+  'onebot:222:group:1',
+  'onebot:333:private:1',
+  'onebot:111:group:5',
+  'onebot:222:group:5',
+];
+
 /** 按给定账号装两个 OneBot 实例（a、b）、会话管理与 tool-onebot；在线账号全部连上后返回 */
 async function world(accounts: { a: Account[]; b: Account[] }) {
   const servers = new Map<string, Awaited<ReturnType<typeof fakeImplementation>>>();
@@ -129,7 +139,7 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   const host = app.bind({ provide, events, platform, sessionManager });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
-  host.provide.use(memory, fakeMemory() as never);
+  host.provide.use(memory, fakeMemory(Object.fromEntries(ROOMS.map(id => [id, storedRoom(id)]))) as never);
   const handlers = new Map<string, RegisteredTool['handler']>();
   host.provide.use(tools, {
     register(tool: Omit<RegisteredTool, 'pluginName'>) {
@@ -238,7 +248,7 @@ describe('OneBot 多实例：会话按账号路由到所属实例', () => {
   });
 });
 
-describe('会话管理按原生入站收录房间：所属实例与来源字段', () => {
+describe('收到消息时找或建的房间：所属实例与来源字段', () => {
   it('群与私聊各记下出生平台、平台类型、多方标记、机器人账号与目标，以及所属实例；临时会话的私聊带群号，目标仍是对端', async () => {
     const { server, sm } = await world(TWO_INSTANCES);
 
@@ -265,15 +275,17 @@ describe('会话管理按原生入站收录房间：所属实例与来源字段'
       sender: { user_id: 40002, nickname: '<乙>' },
     });
 
-    const recorded = (id: string) => sm().getSession(id)?.originInstance !== undefined;
-    await until(() => recorded('onebot:222:group:50001'), 'b 的群房间收录');
-    await until(() => recorded('onebot:111:private:40002'), 'a 的私聊房间收录');
-    expect(sm().getSession('onebot:222:group:50001')).toMatchObject({
+    const group = { platform: 'onebot', selfId: '222', type: 'group', targetId: '50001' };
+    const dm = { platform: 'onebot', selfId: '111', type: 'private', targetId: '40002' };
+    const recorded = (address: typeof group) => sm().findRoom(address)?.originInstance !== undefined;
+    await until(() => recorded(group), 'b 的群房间收录');
+    await until(() => recorded(dm), 'a 的私聊房间收录');
+    expect(sm().findRoom(group)).toMatchObject({
       originInstance: B,
       originPlatform: 'onebot',
       originChat: { type: 'group', multiParty: true, selfId: '222', targetId: '50001' },
     });
-    expect(sm().getSession('onebot:111:private:40002')).toMatchObject({
+    expect(sm().findRoom(dm)).toMatchObject({
       originInstance: A,
       originPlatform: 'onebot',
       originChat: { type: 'private', multiParty: false, selfId: '111', targetId: '40002' },
@@ -294,11 +306,8 @@ describe('会话管理按原生入站收录房间：所属实例与来源字段'
 });
 
 describe('tool-onebot：动作发到账号所在的实例', () => {
-  it('当前会话的账号、显式 self_id 都按账号路由（工具用的是合成会话 id）', async () => {
+  it('显式 self_id 按账号路由，不看当前会话记下的账号', async () => {
     const { actionsOf, tool } = await world(TWO_INSTANCES);
-
-    await tool('onebot_get_group_info')({}, 'onebot:222:group:5');
-    expect(actionsOf('222')).toContain('get_group_info');
 
     await tool('onebot_get_group_list')({ self_id: '222' }, 'onebot:111:group:5');
     expect(actionsOf('222')).toContain('get_group_list');
@@ -371,7 +380,7 @@ describe('tool-onebot：动作发到账号所在的实例', () => {
   });
 
   it('同一实例的两个账号各收到同一人的好友申请与入群邀请：各按收到它的账号处理，互不覆盖', async () => {
-    const { host, server, tool } = await world({
+    const { host, server, tool, sm } = await world({
       a: [
         { self: '111', online: true },
         { self: '222', online: true },
@@ -396,7 +405,8 @@ describe('tool-onebot：动作发到账号所在的实例', () => {
     const flagOf = (self: string, action: string) =>
       server(self).actions.find(a => a.action === action && a.params.flag !== undefined)?.params.flag;
     for (const self of ['111', '222']) {
-      const sessionId = `onebot:${self}:private:30001`;
+      const sessionId =
+        sm().findRoom({ platform: 'onebot', selfId: self, type: 'private', targetId: '30001' })?.id ?? '';
       await tool('onebot_handle_friend_request')({ user_id: '30001', approve: true }, sessionId);
       await tool('onebot_handle_group_invite')({ user_id: '30001', group_id: '5', approve: true }, sessionId);
       expect(flagOf(self, 'set_friend_add_request')).toBe(`friend-${self}`);
@@ -405,15 +415,15 @@ describe('tool-onebot：动作发到账号所在的实例', () => {
   });
 
   it('好友申请交给收到它的实例处理', async () => {
-    const { server, actionsOf, tool } = await world(TWO_INSTANCES);
+    const { server, actionsOf, tool, sm } = await world(TWO_INSTANCES);
     server('222').push({ post_type: 'request', request_type: 'friend', user_id: 30001, flag: 'f1', comment: '' });
 
     let result = '';
     await until(async () => {
       try {
-        result = String(
-          await tool('onebot_handle_friend_request')({ user_id: '30001', approve: true }, 'onebot:222:private:30001'),
-        );
+        const room = sm().findRoom({ platform: 'onebot', selfId: '222', type: 'private', targetId: '30001' });
+        if (!room) return false; // 申请还没到达：会话还没建
+        result = String(await tool('onebot_handle_friend_request')({ user_id: '30001', approve: true }, room.id));
         return true;
       } catch {
         return false; // 申请还没到达：报「未找到」

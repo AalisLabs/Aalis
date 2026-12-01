@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
@@ -14,6 +14,7 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { buildIncomingContent, type IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -23,18 +24,23 @@ import { toolContext } from '../fixtures/tool-call.js';
 //   没给成员信息或没给角色的同样报错，不当普通成员；机器人自身没给角色的与取不到自身信息一样跳过检查。
 // - 合并转发命中适配器缓存时，截断标志与没列出的参与人数写在结果的头一行；没命中时节点为空回「内容为空」，返回格式认不出、拉取失败都报错，
 //   报错只带适配器的原话，不猜原因。入站展开时拉取失败的不进缓存，工具照常重新拉。没展开过的（关掉展开、获取失败的）同样按收到它的
-//   会话过取用判定，过了才向实现端当场获取；从没收到过的判不出、不获取（这里没有会话管理：只取得到当前会话里收到的）。
+//   会话过取用判定，过了才向实现端当场获取；从没收到过的判不出、不获取（这里的会话管理是替身，取别的会话只放行同一会话：只取
+//   得到当前会话里收到的）。
+// - 会话管理不在时 onebot_get_msg 认不出取到的消息在哪个会话，当前群里的也按判不出来历拒绝。
 // - 群会话里写明 self_id 时动作发给写明的账号，不被会话的账号盖掉。
 // - 两个群请求工具各认自己的申请类型：入群邀请不能用审批加群申请的工具批；没有这条申请时报错。
 // - 合并转发里的图经 get_image 换成存储地址时，读出来按文件头认：是图片才转成 data URI（类型取判定结果），不是的交原地址。
 //   图片段里写的只有网址与 base64 的 data URL 当来源，别的只交给 get_image 换地址，换不出就不识别。
-// - 停下之后不再发出变更：查权限、取适配器之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
+// - 停下之后不再发出变更：查权限之后，戳一戳换动作名之前，都看这次调用的信号，停下了就不发；已经发出的照旧等回执。
 //   撤回自己的消息撤过之后停下，不再撤下一条，撤过的照实交回、写明剩下的没撤；一条都还没撤时以中止原因结束。
 // 群请求与转发缓存两组启动真适配器加本地的假 OneBot 实现端（记忆用内存实现，转发缓存的持久化层落在里面），其余各组的平台是
 // 宿主桩（tools 同样是只记处理函数的桩）。
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10001';
+const OTHER = '20000';
+/** 适配器按账号调平台动作的扩展 */
+type AccountAction = (selfId: string, action: string, params: Record<string, unknown>) => Promise<unknown>;
 const GROUP = `onebot:${SELF}:group:20002`;
 const PRIVATE = `onebot:${SELF}:private:30001`;
 
@@ -69,8 +75,8 @@ function toolRecorder(app: App) {
 }
 
 /**
- * 宿主桩：一个在线账号的 OneBot 平台，动作交给 respond，记下动作名与动作发往的会话 id（工具用账号的合成会话 id）；extra 是
- * 适配器另给的扩展方法，host 是宿主另给的存储与媒体服务
+ * 宿主桩：两个在线账号（会话的账号 SELF 与另一个 OTHER）的 OneBot 平台，动作交给 respond，记下动作名与动作发给的账号（工具按
+ * 账号调 callActionAs）；会话管理是按旧写法 id 找房间的替身。extra 是适配器另给的扩展方法，host 是宿主另给的存储与媒体服务
  */
 async function withStub(
   respond: (action: string, params: Record<string, unknown>) => Promise<unknown>,
@@ -81,20 +87,22 @@ async function withStub(
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const call = toolRecorder(app);
   const { provide: services } = app.bind({ provide });
   if (host.storage) services.use(storage, host.storage as never);
   if (host.media) services.use(media, host.media as never);
   const actions: string[] = [];
   const targets: string[] = [];
-  const adapter: PlatformAdapter = {
+  const adapter: PlatformAdapter & { callActionAs: AccountAction } = {
     adapterName: 'onebot',
     platform: 'onebot',
-    getConnections: () => [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' }],
+    getConnections: () =>
+      [SELF, OTHER].map(selfId => ({ id: `onebot:${selfId}`, platform: 'onebot', selfId, status: 'online' as const })),
     sendMessage: async () => {},
-    callAction: async (sessionId, action, params) => {
+    callActionAs: async (selfId, action, params) => {
       actions.push(action);
-      targets.push(sessionId);
+      targets.push(selfId);
       return respond(action, params);
     },
     ...extra,
@@ -371,8 +379,31 @@ describe('合并转发里的图：消息段里写的只有网址与 base64 的 d
 describe('账号', () => {
   it('群会话里写明 self_id：动作发给写明的账号，不被会话的账号盖掉', async () => {
     const { call, targets } = await withStub(async () => ({}));
-    await call('onebot_get_group_info', { self_id: '20000' });
-    expect(targets).toEqual(['onebot:20000:internal:0']);
+    await call('onebot_get_group_info', { self_id: OTHER });
+    expect(targets).toEqual([OTHER]);
+  });
+});
+
+describe('会话管理不在', () => {
+  it('onebot_get_msg 认不出取到的消息在哪个会话：当前群里的消息也按判不出来历拒绝，报错不带原文', async () => {
+    const app = new App({ logLevel: 'error' });
+    cleanups.push(() => app.stop());
+    await registerHubs(app);
+    const call = toolRecorder(app);
+    const adapter: PlatformAdapter & { callActionAs: AccountAction } = {
+      adapterName: 'onebot',
+      platform: 'onebot',
+      getConnections: () => [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }],
+      sendMessage: async () => {},
+      callActionAs: async () => ({ message_type: 'group', group_id: 20002, message: '<群里的原文>' }),
+    };
+    app.bind({ provide }).provide.use(platform, adapter);
+    await app.plugin(toolOnebot);
+    const refused = await Promise.resolve(call('onebot_get_msg', { message_id: '1' })).then(
+      () => undefined,
+      (err: Error) => err.message,
+    );
+    expect(refused).toBe('判不出会话的来历，不跨会话取用');
   });
 });
 
@@ -463,21 +494,6 @@ describe('停下之后不再发出变更', () => {
     );
     expect(actions).toEqual(['group_poke']);
   });
-
-  it.each([
-    ['onebot_handle_friend_request', { user_id: '30001', approve: true }],
-    ['onebot_approve_join_request', { user_id: '30001', group_id: '20002', approve: true }],
-    ['onebot_handle_group_invite', { user_id: '30001', group_id: '20002', approve: true }],
-  ])('%s：取适配器途中停下，不处理申请', async (name, args) => {
-    const handle = vi.fn(async () => 'zz');
-    const { call } = await withStub(async () => ({}), { handleFriendRequest: handle, handleGroupRequest: handle });
-    const ac = new AbortController();
-    const result = Promise.resolve(call(name, args, GROUP, ac.signal));
-    ac.abort();
-
-    await expect(result).rejects.toBe(ac.signal.reason);
-    expect(handle).not.toHaveBeenCalled();
-  });
 });
 
 type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
@@ -532,6 +548,7 @@ async function withAdapter(
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
+  provideRooms(app);
   const host = app.bind({ provide, events });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
@@ -551,6 +568,46 @@ async function withAdapter(
     socket?.send(JSON.stringify({ self_id: Number(SELF), time: 0, ...event }));
   return { call, actions, push, inbound };
 }
+
+describe('处理申请：按账号找所属实例，要的只是处理申请的两个方法', () => {
+  /** 当前账号在线的 OneBot 适配器，只带 methods 里的方法（不带 callActionAs） */
+  async function onlyWith(methods: Record<string, unknown>) {
+    const app = new App({ logLevel: 'error' });
+    cleanups.push(() => app.stop());
+    await registerHubs(app);
+    provideRooms(app);
+    const call = toolRecorder(app);
+    app.bind({ provide }).provide.use(platform, {
+      adapterName: 'onebot',
+      platform: 'onebot',
+      getConnections: () => [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }],
+      sendMessage: async () => {},
+      ...methods,
+    } as never);
+    await app.plugin(toolOnebot);
+    return call;
+  }
+
+  it('适配器有处理申请的两个方法、没有按账号调动作的扩展：照常处理好友申请与群请求', async () => {
+    const call = await onlyWith({
+      handleFriendRequest: async () => '<好友申请已处理>',
+      handleGroupRequest: async () => '<群请求已处理>',
+    });
+    expect(String(await call('onebot_handle_friend_request', { user_id: '30001', approve: true }, PRIVATE))).toBe(
+      '<好友申请已处理>',
+    );
+    expect(
+      String(await call('onebot_handle_group_invite', { user_id: '30001', group_id: '20002', approve: true }, PRIVATE)),
+    ).toBe('<群请求已处理>');
+  });
+
+  it('账号所在的适配器缺处理申请的方法：报它不支持处理申请', async () => {
+    const call = await onlyWith({ callActionAs: async () => ({}), handleFriendRequest: async () => '<不该调到>' });
+    await expect(call('onebot_handle_friend_request', { user_id: '30001', approve: true }, PRIVATE)).rejects.toThrow(
+      '不支持处理申请',
+    );
+  });
+});
 
 describe('群请求：各认自己的申请类型', () => {
   it('没有这条申请时报错，写明可能已处理', async () => {
