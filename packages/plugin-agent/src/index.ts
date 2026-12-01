@@ -89,8 +89,8 @@ import { t } from './texts.js';
 
 // ===== 能力声明 =====
 //
-// 对话编排要碰的东西全在这里：没写进 uses 的，插件碰不到。全部 optional——少一样能力
-// 只是少一段能力（没有 memory 就没有历史、没有 tools 就把「工具不可用」回给模型、没有
+// 对话编排要碰的东西全在这里：没写进 uses 的，插件碰不到。枢纽（events、hooks、contributions）之外只有存档是必需的，
+// 其余全部 optional——少一样能力只是少一段能力（没有 memory 就没有历史、没有 tools 就把「工具不可用」回给模型、没有
 // gateway 就直接走事件总线），不该让整个 agent 停活。
 const uses = {
   logger: loggerCap,
@@ -105,9 +105,13 @@ const uses = {
   llm: optional(llmService),
   memory: optional(memoryService),
   persona: optional(personaService),
-  messageArchive: optional(messageArchiveService),
+  /**
+   * 输入、回复、工具调用组、停下标记与回合记录都经它写进历史。收尾时停下的一轮的停下标记与回合记录、放掉的输入也经它写：它是
+   * 必需依赖，它的提供者等 agent 关完才开始关
+   */
+  messageArchive: messageArchiveService,
   sessionManager: optional(sessionManagerService),
-  /** 判谁是 owner：参与者里合一 owner 的各个身份、存档不在时当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop */
+  /** 判谁是 owner：参与者里合一 owner 的各个身份、没有归档的输入当轮正文的发送者前缀（与存档同一规则，speakerOf）、/stop */
   authority: optional(authorityService),
   /** 按会话读本插件的四项（模型、深度思考、最大工具迭代、历史条数上限）；缺席时只取插件配置里的值 */
   sessionFields: optional(sessionFieldsService),
@@ -199,9 +203,6 @@ class DefaultAgent implements AgentService {
 
   /** 各会话的通道：在跑的一轮、待插入与排队的输入（见 session-queue.ts）。停机由 run() 直接经它停，清消息历史经 clearing */
   readonly queues: SessionQueues;
-
-  /** 每次激活只在实际写入缺少归档时告警一次，不因插件加载顺序误报。 */
-  private archiveUnavailableWarned = false;
 
   /**
    * 节流日志状态：记录每个 session 上次 token:usage 日志的"轮次"与 ratio 桶。
@@ -1488,9 +1489,10 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；存档不在时
-   * 按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、api-message-archive 的 speakerOf）。时间取
-   * 归档时间戳，即进入这一轮的时刻：之后进历史时是同一个标注，前缀不变。带图的挂上它自己的图。空闲开话题的提示以 system 交出
+   * 一条输入发给模型的写法：`(时间) <归档正文>`。正文由 message-archive 烘焙（发送者前缀、引用回复、附件描述）；没有归档的
+   * （空闲开话题的提示不落档、归档失败）按同一份拼法与同一条说话人规则自己拼（schema-message 的 buildIncomingContent、
+   * api-message-archive 的 speakerOf）。时间取归档时间戳，即进入这一轮的时刻：之后进历史时是同一个标注，前缀不变。带图的挂上它
+   * 自己的图。空闲开话题的提示以 system 交出
    */
   private async inputMessage({ message, archived }: TurnInput, acceptsImages: boolean): Promise<Message> {
     const body = archived?.content ?? buildIncomingContent(message, this.speakerOf(message));
@@ -1950,26 +1952,12 @@ class DefaultAgent implements AgentService {
     return { messages: result, trimmed: true };
   }
 
-  private getArchiveForWrite() {
-    const archive = this.caps.messageArchive.present ? this.caps.messageArchive.use : undefined;
-    if (!archive && !this.archiveUnavailableWarned) {
-      this.archiveUnavailableWarned = true;
-      this.logger.warn(
-        'message-archive 服务不可用，缺席期间的新消息不会写入记忆，对话继续。请加载 @aalis/plugin-message-archive 及其 memory 依赖。',
-      );
-    }
-    return archive;
-  }
-
   /** 保存消息到记忆服务 */
   private async saveToMemory(sessionId: string, message: Message): Promise<void> {
-    const archive = this.getArchiveForWrite();
-    if (archive) {
-      try {
-        await archive.saveMessage(sessionId, message);
-      } catch (err) {
-        this.logger.warn(`保存消息到记忆失败 (session=${sessionId}):`, err);
-      }
+    try {
+      await this.caps.messageArchive.use.saveMessage(sessionId, message);
+    } catch (err) {
+      this.logger.warn(`保存消息到记忆失败 (session=${sessionId}):`, err);
     }
   }
 
@@ -2059,10 +2047,8 @@ class DefaultAgent implements AgentService {
     message: IncomingMessage,
     turn?: { turnId: string; entry: 'opened' | 'joined' },
   ): Promise<Message | undefined> {
-    const archive = this.getArchiveForWrite();
-    if (!archive) return undefined;
     try {
-      return (await archive.archiveIncoming(message, turn))?.message;
+      return (await this.caps.messageArchive.use.archiveIncoming(message, turn))?.message;
     } catch (err) {
       this.logger.warn('归档用户消息失败:', err);
       return undefined;

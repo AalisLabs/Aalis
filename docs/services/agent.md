@@ -10,7 +10,7 @@
 - 契约包：`@aalis/api-agent`（`packages/api-agent/src/index.ts`）
 - 默认实现：`@aalis/plugin-agent`（`packages/plugin-agent/src/index.ts`，类 `DefaultAgent`）
 
-`agent` 是「编排者」而非「能力」：它本身不持有 LLM/记忆/工具，而是经 `uses` 组合 `llm` / `memory` / `persona` / `tools` / `message-archive` / `session-manager` / `gateway`，全部 optional（缺哪个就降级，见 §6/§7）。事件、钩子与贡献点是 required 服务 `events` / `hooks` / `contributions`，由 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供，缺少时默认实现停在 pending。
+`agent` 是「编排者」而非「能力」：它本身不持有 LLM/记忆/工具，而是经 `uses` 组合 `llm` / `memory` / `persona` / `tools` / `session-manager` / `gateway`，全部 optional（缺哪个就降级，见 §6/§7）。事件、钩子与贡献点是 required 服务 `events` / `hooks` / `contributions`，由 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供；存档 `message-archive` 也是 required（收尾时的停下标记、回合记录与放掉的输入要经它写进历史）。缺少任一时默认实现停在 pending。
 
 ## 2. 契约
 
@@ -139,7 +139,7 @@ export default definePlugin({
 
 登记随本次激活撤回，不必再手写 `lifecycle.use.onDispose`。
 
-**服务缺失**：`agent` 全 optional 依赖。`llm` 缺失会回一条 `[系统]` 前缀诊断消息；`memory` 缺失则无历史；`gateway` 缺失则 fallback 到 `events.use.emit('outbound:message')`（**跳过审计/脱敏/限速/authority 中间件链，仅限测试/嵌入式**）。
+**服务缺失**：`llm`、`memory`、`gateway` 等是 optional 依赖（required 的几项见 §1）。`llm` 缺失会回一条 `[系统]` 前缀诊断消息；`memory` 缺失则无历史；`gateway` 缺失则 fallback 到 `events.use.emit('outbound:message')`（**跳过审计/脱敏/限速/authority 中间件链，仅限测试/嵌入式**）。
 
 **关停**：以激活为单位分 drain / close 两阶段。默认实现在 `lifecycle.use.onDrain` 里停下全部在跑的一轮、放掉排着的（与停止键同一条收尾路径），等它们落定——收尾段 memory / 钩子还在，中止后的交接与放掉的输入写得进去；之后到的输入一律放掉、不开轮；`onDispose` 再停一次，不等落定。依赖交接放 `onDrain`：根激活若用插件的服务，根 drain 先于插件 close，到根的 `onDispose` 时插件可能已关。llm / memory / gateway 等是普通依赖，消费者整个 close 完提供者才 drain，故本插件 `onDispose` 期间那些依赖仍在。单独 unload / disable / bounce 某个提供者时，本插件 required 的服务若不再有站得住的提供者，本插件也会先收尾再关（`packages/plugin-agent/src/index.ts`）。
 

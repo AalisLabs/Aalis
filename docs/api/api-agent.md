@@ -91,7 +91,7 @@ interface TokenUsagePart {
 ```ts
 interface TurnInput {
   readonly message: IncomingMessage;  // 入站消息，过了 agent:input:before
-  archived?: Message;                 // 归档进会话历史的那一条，归档之后才有；不归档的（空闲开话题）与没有存档插件时一直没有
+  archived?: Message;                 // 归档进会话历史的那一条，归档之后才有；没有归档的（空闲开话题的提示、归档失败）一直没有
 }
 ```
 

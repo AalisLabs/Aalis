@@ -69,7 +69,6 @@
         "llm",
         "media",
         "memory",
-        "message-archive",
         "persona",
         "platform",
         "plugin-source",
@@ -90,6 +89,7 @@
         "hooks",
         "lifecycle",
         "logger",
+        "message-archive",
         "provide",
         "services"
       ]

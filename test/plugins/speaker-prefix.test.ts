@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
-import { messageArchive } from '../../packages/api-message-archive/src/index.js';
+import { type MessageArchiveService, messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
@@ -207,9 +207,17 @@ describe('存档元数据：前缀用的标签与被 @ 的人', () => {
   });
 });
 
-describe('存档不在时 agent 当轮的正文', () => {
+describe('归档失败时 agent 当轮的正文', () => {
   it('与存档同一规则：owner 的 WebUI 会话里不带 [console]，owner 从 WebUI 往群里发写 owner 的账号，群里按发言人带', async () => {
     const { app, bound } = await host();
+    // 归档一律失败的存档：agent 拿不到归档正文，当轮正文自己拼
+    bound.provide.use(messageArchive, {
+      saveMessage: async () => {},
+      archiveIncoming: async () => {
+        throw new Error('归档失败');
+      },
+      recordOutbound: async () => {},
+    } as unknown as MessageArchiveService);
     const recorder: ChatModelRequest[] = [];
     await app.plugin(createMockLLMPlugin({ responses: [{ content: '收到' }], recorder }));
     await app.plugin(agentPlugin);

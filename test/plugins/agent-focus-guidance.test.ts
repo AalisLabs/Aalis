@@ -4,6 +4,8 @@ import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { type SessionManagerService, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -33,6 +35,8 @@ async function boot(withSessions: boolean) {
   }
   let replies = 0;
   await app.plugin(createMockLLMPlugin({ recorder, responses: () => ({ content: `好 ${++replies}` }) }));
+  await app.plugin(memoryInMemoryPlugin);
+  await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, { systemPrompt: 'test' });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const agent = app.bind({ agent: agentService }).agent.use;

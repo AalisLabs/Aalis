@@ -45,7 +45,7 @@ export interface MessageArchiveService {
 
 > `@aalis/api-message-archive` 是契约包（keywords 含 `aalis-api`），导出类型、`messageArchive` 描述符（`defineService<MessageArchiveService>('message-archive')`）、入站正文的说话人 `speakerOf` 与 `recordOutbound` 记法里的两样：`outboundAddress(att)`（出站附件的地址，没有时 `undefined`）与 `unaddressedText(att)`（没有地址的附件记成的那一句，文字对象）。发送前要改写 `data` 的适配器（如 onebot 换成自己落盘的副本）先按 `outboundAddress` 把原来的地址留在 `ref` 上；会话服务的实时推送按这两样给出与历史相同的通知。运行时服务由 `plugin-message-archive` 提供。
 
-**发送者前缀**：`speakerOf(incoming, { sessionManager?, authority? })` 给出入站正文前缀里的说话人（交给 `buildIncomingContent`），存档、触发判定（plugin-trigger-laya 发给侧车的当前消息）与 agent 在存档不在时自己拼的当轮正文都按它，判定方看到的与存档逐字一致。两个服务按调用方可选依赖的在场情况给，依次：
+**发送者前缀**：`speakerOf(incoming, { sessionManager?, authority? })` 给出入站正文前缀里的说话人（交给 `buildIncomingContent`），存档、触发判定（plugin-trigger-laya 发给侧车的当前消息）与 agent 给没有归档的输入自己拼的当轮正文都按它，判定方看到的与存档逐字一致。两个服务按调用方可选依赖的在场情况给，依次：
 
 1. 带 `source` 的（子任务、定时任务、编排、宿主通知、平台事件合成的通知等内部注入）不给：不是任何人的发言；
 2. 根会话的受众只有 owner（api-session-manager 的 `roomClass` 为 `owner-only`：owner 自己的 IM 私聊，WebUI、终端与第三方客户端建的会话）时不给；
@@ -186,7 +186,7 @@ if (!messageArchive.present) return;        // 服务缺失：优雅降级，不
 await messageArchive.use.archiveIncoming(message);
 ```
 
-- 把 `message-archive` 放进 `uses optional`（所有现有消费方都这么做），缺失时降级而非崩溃。
+- 存档只是增强时把 `message-archive` 放进 `uses` 的 optional，缺失时降级而非崩溃；关闭时还要靠它写下东西的（如 agent 收尾时的停下标记与回合记录）声明成 required，提供者等消费方关完才开始关。
 - 调可选方法先判存在：`if (archive?.archiveNotice)` / `if (archive?.findByMessageId)`（`plugin-adapter-onebot/src/index.ts`）。
 - 错误边界：归档失败不应阻断主链路。所有消费方都 `try/catch` 后 `logger.warn` 吞掉（如 `plugin-agent/src/index.ts`、两处 shadowArchive）。
 

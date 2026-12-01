@@ -13,6 +13,7 @@ import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.j
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import memorySummaryPlugin from '../../packages/plugin-memory-summary/src/index.js';
+import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import usageStatsPlugin from '../../packages/plugin-usage-stats/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
@@ -73,6 +74,7 @@ describe('模型调用的用途与会话', () => {
     await registerHubs(app);
     provideHostPaths(app, home);
     await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(sessionManagerPlugin);
     await app.plugin(createMockLLMPlugin({ responses: () => ({ content: '好的', usage: USAGE }) }));
     await app.plugin(visionProvider);

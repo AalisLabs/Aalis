@@ -65,8 +65,8 @@ export interface AgentService {
 }
 
 /**
- * 一轮里的一条输入。archived 是这条归档进会话历史的那一条，在 agent:turn:before 的默认动作开头归档之后才有；没有归档插件、
- * 不归档的输入（空闲开话题）一直没有
+ * 一轮里的一条输入。archived 是这条归档进会话历史的那一条，在 agent:turn:before 的默认动作开头归档之后才有；没有归档的输入
+ * （空闲开话题的提示、归档失败）一直没有
  */
 export interface TurnInput {
   readonly message: IncomingMessage;

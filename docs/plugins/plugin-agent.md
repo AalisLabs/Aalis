@@ -25,7 +25,7 @@ definePlugin({
     llm: optional(llm),
     memory: optional(memory),
     persona: optional(persona),
-    messageArchive: optional(messageArchive),
+    messageArchive,
     sessionManager: optional(sessionManager),
     authority: optional(authority),
     platform: optional(platform),
@@ -41,7 +41,7 @@ definePlugin({
 })
 ```
 
-`events`、`hooks` 与 `contributions` 是 required 服务，分别由 [`@aalis/plugin-events`](./plugin-events.md)、[`@aalis/plugin-hooks`](./plugin-hooks.md) 与 [`@aalis/plugin-contributions`](./plugin-contributions.md) 提供；缺少任一时本插件停在 pending。
+`events`、`hooks`、`contributions` 与 `message-archive` 是 required 服务，分别由 [`@aalis/plugin-events`](./plugin-events.md)、[`@aalis/plugin-hooks`](./plugin-hooks.md)、[`@aalis/plugin-contributions`](./plugin-contributions.md) 与 [`@aalis/plugin-message-archive`](./plugin-message-archive.md) 提供；缺少任一时本插件停在 pending。
 
 ## 配置
 
@@ -114,7 +114,7 @@ definePlugin({
 
 **会话删除**：收到 `session:deleted` 时停下这个会话在跑的一轮、放掉排着的（不归档），并等它收尾，之后会话管理才清它的数据（第一方会话管理把整个删除交给 `clearing`，删子会话、发事件之前就已停下并按住这个会话）：删除一个正在跑的会话（WebUI 里删除、删除子任务、清空或删除父会话连带的子会话）时，这一轮当场停下，不再写进记录、不再发出。每条输入在进 agent 时记下这个会话的代号，交给通道之前（按住期间等着的放开之后）再比，会话管理开始删除时换了代号的是删除之前的一代，放掉、不归档；删除期间到的输入怎么处理见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。等收尾没有时限：不响应中止的工具会让删除一直等到它返回。
 
-`message-archive` 是可选服务。缺席时对话仍可运行、已有历史仍可读取，但新消息不会写入记忆，当轮发给模型的正文由 Agent 按存档同一份拼法自己拼（`buildIncomingContent`，发送者前缀按 api-message-archive 的 `speakerOf`，判房间类别与 owner 用 `session-manager` 与 `authority`）；Agent 在首次实际需要写入时告警，每次激活最多一次。归档服务恢复后，后续消息自动恢复归档，缺席期间的消息不补写。`create-aalis` 的 minimal 及更完整的模板均包含归档插件。
+**存档**：输入、回复、工具调用组、停下标记与回合记录都经 `message-archive` 写进历史。停机或存档的提供者离开（停用、卸载、重载）时，本插件先收尾：停下在跑的一轮、放掉排队与待插入的输入，把停下标记、回合记录与放掉的输入写进历史，关完之后提供者才开始关。写入失败时记 warn，对话照常继续。当轮发给模型的正文取归档正文；没有归档的（空闲开话题的提示不落档、归档失败）由 Agent 按存档同一份拼法自己拼（`buildIncomingContent`，发送者前缀按 api-message-archive 的 `speakerOf`，判房间类别与 owner 用 `session-manager` 与 `authority`）。`create-aalis` 的 minimal 及更完整的模板均包含归档插件。
 
 ## 指令类回合
 
