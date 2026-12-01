@@ -9,6 +9,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { parseContentToSegments, withReply } from '../../packages/plugin-adapter-onebot/src/types.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import { OneBotV12 } from '../../packages/plugin-adapter-onebot/src/v12.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
@@ -110,6 +111,7 @@ async function boot(protocol: 'v11' | 'v12') {
   const host = app.bind({ provide, events });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
+  await app.plugins.register(memoryInMemoryPlugin, {});
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     splitMessage: { enabled: true, delayPerChar: 0, maxDelay: 0, patterns: ['。'] },

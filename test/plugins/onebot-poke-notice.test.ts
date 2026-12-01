@@ -7,6 +7,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -81,6 +82,7 @@ async function boot(protocol: Protocol, nicknames: Record<string, string> = {}) 
   host.events.use.on('inbound:message', (msg: IncomingMessage) => {
     inbound.push(msg);
   });
+  await app.plugins.register(memoryInMemoryPlugin, {});
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
   });

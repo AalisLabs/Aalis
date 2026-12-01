@@ -70,7 +70,7 @@ export interface ForwardConfig {
  */
 export interface ForwardExpanderDeps<TState> {
   logger: Logger;
-  /** 原文持久化（缺席时只走内存缓存） */
+  /** 原文持久化 */
   memory: ServiceSelection<MemoryService>;
   /** 转发内媒体识别（缺席时保留占位符） */
   media: ServiceSelection<MediaService>;
@@ -176,7 +176,7 @@ export function createConcurrencyLimited<TArg, TRet>(
  *   3) 展开随 inbound:message 的 forwards 交出，存档拼回正文里占位的位置，随历史归档进入向量库，被语义召回。
  * 每个收到的转发 id（不论展开没展开）都在同一份缓存里记下收到它的会话，工具取原文时按它们过取用判定。
  *
- * 内存缓存 1h TTL；持久化由 memory metadata 兜底（如果实现支持）。
+ * 内存缓存 1h TTL；持久化由 memory metadata 兜底。
  */
 export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>): ForwardExpander<TState> {
   const {
@@ -215,11 +215,10 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     const now = Date.now();
     for (const [k, v] of forwardCache) if (v.expiresAt < now) forwardCache.delete(k);
     // 本插件这次激活已中止（收尾已开始）时不再开始写：收尾只等此前开始的
-    const store = !signal.aborted && memory.present ? memory.use : undefined;
-    if (store) {
+    if (!signal.aborted) {
       // 持久化失败（含同步抛出的）只记日志：内存里已经记下，展开与记会话照常。在后台写，记进 persisting，收尾时等它落定
       const work = Promise.resolve()
-        .then(() => store.saveMetadata(FORWARD_METADATA_NS, id, entry as unknown as Record<string, unknown>))
+        .then(() => memory.use.saveMetadata(FORWARD_METADATA_NS, id, entry as unknown as Record<string, unknown>))
         .then(() => sweepPersisted())
         .catch((err: unknown) => logger.debug(`forward metadata 持久化失败 id=${id}: ${err}`));
       persisting.add(work);
@@ -246,8 +245,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     if (now - lastSweepAt < SWEEP_INTERVAL_MS) return;
     lastSweepAt = now;
     // 先列后删：固定同一家
-    const store = memory.list().find(p => p.selected)?.use;
-    if (!store) return;
+    const store = memory.list().find(p => p.selected)?.use ?? memory.use;
     try {
       const cutoff = Date.now() - FORWARD_PERSIST_TTL_MS;
       const stale = (await store.listMetadata(FORWARD_METADATA_NS)).filter(e => e.updatedAt < cutoff);
@@ -261,8 +259,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
   async function clearAll(): Promise<number> {
     forwardCache.clear();
-    const store = memory.list().find(p => p.selected)?.use;
-    if (!store) return 0;
+    const store = memory.list().find(p => p.selected)?.use ?? memory.use;
     // 与 sweepPersisted 同样一次批量提交，原子性按后端分档（见 api-memory 契约）；读不出的条目一并删除，计入条数
     const [keys] = await clearMetadataNamespaces(store, [FORWARD_METADATA_NS], logger);
     return keys.length;
@@ -273,12 +270,10 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 过的条目只有会话，会话为空的按没收到过
    */
   async function loadPersistedForward(id: string): Promise<ForwardEntry | undefined> {
-    if (!memory.present) return undefined;
-    const store = memory.use;
     const strings = (value: unknown) =>
       Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
     try {
-      const data = await store.getMetadata(FORWARD_METADATA_NS, id);
+      const data = await memory.use.getMetadata(FORWARD_METADATA_NS, id);
       if (!data || typeof data !== 'object') return undefined;
       const { fullText, sessionIds, nested } = data as { fullText?: unknown; sessionIds?: unknown; nested?: unknown };
       if (typeof fullText === 'string') {

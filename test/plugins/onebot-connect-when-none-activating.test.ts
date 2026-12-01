@@ -6,6 +6,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -53,6 +54,7 @@ async function world(accessToken?: string) {
   const root = app.bind({ provide });
   root.provide.use(storage, {} as never);
   root.provide.use(processService, {} as never);
+  await app.plugin(memoryInMemoryPlugin);
   let release = () => {};
   const gate = new Promise<void>(resolve => {
     release = resolve;

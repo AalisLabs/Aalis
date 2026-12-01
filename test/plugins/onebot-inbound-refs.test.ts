@@ -14,6 +14,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { segmentsToText } from '../../packages/plugin-adapter-onebot/src/types.js';
 import { OneBotV12 } from '../../packages/plugin-adapter-onebot/src/v12.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import {
   AT_SELF_PATTERN,
   buildIncomingContent,
@@ -159,6 +160,7 @@ async function boot(
   } as never);
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', (m: IncomingMessage) => void inbound.push(m));
+  await app.plugins.register(memoryInMemoryPlugin, {});
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...(opts.forward ? { forward: opts.forward } : {}),

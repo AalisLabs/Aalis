@@ -6,6 +6,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
@@ -35,6 +36,7 @@ async function boot() {
   const host = app.bind({ provide, contributions, logger, platform });
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
+  await app.plugin(memoryInMemoryPlugin);
   await app.plugin(onebotPlugin, { connections: [] });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   return host;

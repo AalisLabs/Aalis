@@ -8,6 +8,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
+import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -63,6 +64,7 @@ async function world(onRootDrain: (h: { dropClient: () => void; lines: string[] 
   };
   root.lifecycle.use.onDrain(() => onRootDrain({ dropClient, lines }));
   const url = `ws://127.0.0.1:${server.address().port}`;
+  await app.plugin(memoryInMemoryPlugin);
   await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: [{ url }] })]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   await until(() => sockets.length === 1, '适配器连上服务端');

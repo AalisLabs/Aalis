@@ -596,10 +596,6 @@ function splitImageOut(content: string): string[] {
 
 // ===== 插件入口 =====
 
-/**
- * media / memory 缺席即降级——不登记落盘附件的描述别名、转发原文只剩 1h 内存缓存，
- * 收发主干照常，故声明为 optional，不进激活闸。
- */
 const uses = {
   storage,
   processService,
@@ -611,8 +607,13 @@ const uses = {
   provide,
   plugins: pluginsService,
   llm: optional(llm),
+  /** 缺席即降级：不登记落盘附件的描述别名，收发主干照常 */
   media: optional(media),
-  memory: optional(memory),
+  /**
+   * 转发条目（展开结果与收到它的会话）存在它的元数据里，重启后按 id 取用靠它。声明成必需：它不在时收到的转发存不下，
+   * 收尾等在后台写的条目落定也要它在
+   */
+  memory,
   messageArchive: optional(messageArchive),
   flowControl: optional(flowControl),
   hooks: optional(hooks),

@@ -171,7 +171,7 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
   host.events.use.on('outbound:message', msg => void outgoing.push(msg));
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
-  const plugins = opts.commands ? [gatewayPlugin, commandsPlugin] : [];
+  const plugins = [memoryInMemoryPlugin, ...(opts.commands ? [gatewayPlugin, commandsPlugin] : [])];
   for (const p of plugins) await app.plugin(p);
   await app.plugin(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],

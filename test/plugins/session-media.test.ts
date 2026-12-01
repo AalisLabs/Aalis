@@ -226,6 +226,7 @@ describe('/clear 的附件清理归写入方', () => {
     const host = app.bind({ provide, hooks, contributions });
     host.provide.use(processService, {} as never);
     await app.plugin(storageLocalPlugin, {});
+    await app.plugin(memoryInMemory);
     await app.plugin(onebotPlugin, { connections: [] });
     await app.plugin(onebotPlugin, { connections: [] }, `${onebotPlugin.name}:b`);
     await app.plugin(mediaPlugin, {});
