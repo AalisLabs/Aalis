@@ -104,6 +104,39 @@ describe('RunStore 加载三态', () => {
   });
 });
 
+describe('RunStore 运行历史里的坏条目', () => {
+  it('runs 里有 null 与缺字段的条目：只留读得懂的，记一条告警，列出与 once 记录照常', async () => {
+    const warns: string[] = [];
+    const recording = {
+      ...logger,
+      warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')),
+    } as Logger;
+    const good = {
+      runId: 'r1',
+      workflowId: 'w',
+      status: 'success',
+      triggerSource: 'manual',
+      startedAt: 1,
+      vars: {},
+      nodes: [],
+    };
+    const file = JSON.stringify({
+      runs: [null, { runId: 'r2', workflowId: 'w', status: 'success', startedAt: 'yesterday', nodes: [] }, good],
+      onceFired: { 'zz-a': 5 },
+    });
+    const store = new RunStore(
+      { readFile: async () => file, writeFile: async () => {} } as unknown as StorageService,
+      'data:/workflow-runs.json',
+      100,
+      recording,
+    );
+    await store.init();
+    expect(store.list().map(run => run.runId)).toEqual(['r1']);
+    expect(store.onceLedgerReadable()).toBe(true);
+    expect(warns.filter(line => line.includes('运行历史'))).toHaveLength(1);
+  });
+});
+
 describe('WorkflowLoader 扫描判据', () => {
   const loaderWith = (listError: unknown) =>
     new WorkflowLoader(

@@ -45,7 +45,7 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `defsDir` | string | `'workspace:/workflows'` | 工作流定义目录：从这个目录（storage URI）加载 *.yaml 定义；模型经 workflow_define 新建的定义也写到这里。 |
-| `runsFile` | string | `'data:/workflow-runs.json'` | 运行历史文件：保存最近 N 条运行实例（storage URI）。 |
+| `runsFile` | string | `'data:/workflow-runs.json'` | 运行历史文件：保存最近 N 条运行实例（storage URI）。读回时读不懂的单条运行（如 `null`、缺字段、开始时刻不是数）略过并记一条告警，别的照常，下一次写入时不再带上它们。 |
 | `maxRuns` | number | `200` | 保留最近运行条数：超过则裁剪最旧的已结束的运行，在跑的不裁；最小 10。 |
 | `enableTools` | boolean | `true` | 注册 AI 工具：开启后向模型提供 workflow_define、workflow_run 等工具。 |
 

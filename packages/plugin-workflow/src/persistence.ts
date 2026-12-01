@@ -15,6 +15,15 @@ import { t } from './texts.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const filled = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+/** 运行历史里的一条读得懂：列出、按开始时刻排序与收口要用到的字段都在 */
+const isRun = (v: unknown): v is WorkflowRun =>
+  isObject(v) &&
+  filled(v.runId) &&
+  typeof v.workflowId === 'string' &&
+  typeof v.status === 'string' &&
+  Number.isFinite(v.startedAt) &&
+  Array.isArray(v.nodes) &&
+  v.nodes.every(isObject);
 
 export class RunStore {
   private storage: StorageService;
@@ -62,7 +71,12 @@ export class RunStore {
       const { onceFired = {}, definers = {} } = data;
       if (!isObject(onceFired)) throw new Error('onceFired 不是对象');
       if (!isObject(definers)) throw new Error('definers 不是对象');
-      if (data.runs) this.runs = data.runs as WorkflowRun[];
+      if (data.runs) {
+        // 各条彼此独立：读不懂的（null、缺字段、开始时刻不是数）略过、记一条告警，别的照常，once 记录也照常可信
+        this.runs = data.runs.filter(isRun);
+        const skipped = data.runs.length - this.runs.length;
+        if (skipped > 0) this.logger.warn(`运行历史里有 ${skipped} 条读不懂，已略过`);
+      }
       // 还在「运行中」的是进程没有正常退出时留下的（停机会中止在跑的、等它们收尾）：收口成已取消，与停机打断的同一状态；
       // 不知道停在何时，不写结束时刻。节点与引擎取消时同样收：在跑的记失败、等着的记跳过
       for (const run of this.runs) {
