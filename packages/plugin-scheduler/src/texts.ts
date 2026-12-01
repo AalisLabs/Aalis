@@ -85,7 +85,6 @@ const SOURCE = {
   statusRunning: '执行中',
   statusReady: '就绪',
   jobSucceeded: '成功',
-  jobFailed: '失败：{error}',
   badShape: '持久化任务文件的结构不对：要是对象，jobs 是任务数组，onceFired 是任务名到运行时间的对象',
   loadFailedTitle: '计划任务文件 {uri} 读不出来，里面的任务没有加载',
   loadFailedReading:

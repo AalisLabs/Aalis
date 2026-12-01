@@ -68,7 +68,7 @@ export default definePlugin({
 由 plugin-scheduler 的定时任务触发编排，两条路的现状：
 
 - `trigger:fired`：plugin-scheduler 每次执行任务时广播，但不带 `workflowId`，本插件只运行带 `workflowId` 的（见下文「事件」）；`event` 触发器订阅 `trigger:fired` 又在上面的拒绝之列。
-- `scheduler:job:start`、`scheduler:job:done`、`scheduler:job:error`：`event` 触发器可以订阅，事件参数是任务名（`scheduler:job:error` 另带失败原因），`{{vars.args[0]}}` 取任务名。第一个参数是字符串，`filter` 按对象的顶层字段比对，写了非空的 `filter` 就永远不触发；不写则每个定时任务执行都触发一次，选不出某一个任务。
+- `scheduler:job:start`、`scheduler:job:done`：`event` 触发器可以订阅，事件参数是任务名，`{{vars.args[0]}}` 取任务名。第一个参数是字符串，`filter` 按对象的顶层字段比对，写了非空的 `filter` 就永远不触发；不写则每个定时任务执行都触发一次，选不出某一个任务。
 
 所以无法让某一个定时任务触发编排。要按时间运行编排，用编排自己的 `cron`、`interval` 或 `once` 触发器；要在某个会话里做事，用 `send-message` 或 `agent` 节点指向那个会话。
 

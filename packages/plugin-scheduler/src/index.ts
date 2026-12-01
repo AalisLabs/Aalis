@@ -301,7 +301,7 @@ export default definePlugin({
   displayName: t('displayName'),
   subsystem: 'scheduler',
   extends: {
-    events: ['scheduler:job:start', 'scheduler:job:done', 'scheduler:job:error'],
+    events: ['scheduler:job:start', 'scheduler:job:done'],
   },
   configSchema,
   uses,
@@ -672,11 +672,6 @@ async function run(caps: Caps): Promise<void> {
       rt.runCount++;
       rt.lastResult = t('jobSucceeded');
       await events.use.emit('scheduler:job:done', jobName);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      rt.lastResult = t('jobFailed', { error: textOf(err) });
-      logger.use.error(`任务 "${jobName}" 执行失败: ${msg}`);
-      await events.use.emit('scheduler:job:error', jobName, msg);
     } finally {
       rt.running = false;
       jobsPage.invalidate();
@@ -1361,9 +1356,7 @@ declare module '@aalis/api-events' {
   interface AalisEvents {
     /** 任务开始执行 */
     'scheduler:job:start': [jobName: string];
-    /** 任务执行成功 */
+    /** 任务的消息已交出（投递是发出即走，之后回复成没成看不到） */
     'scheduler:job:done': [jobName: string];
-    /** 任务执行失败 */
-    'scheduler:job:error': [jobName: string, message: string];
   }
 }

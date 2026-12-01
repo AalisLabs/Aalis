@@ -23,7 +23,6 @@ const TRIGGERABLE = new Map<string, string>([
   ['terminal:released', '占用终端的插件名'],
   ['scheduler:job:start', '任务名（owner 写下或审批过）'],
   ['scheduler:job:done', '任务名（owner 写下或审批过）'],
-  ['scheduler:job:error', '任务名与宿主的失败原因'],
 ]);
 
 /** 表明负载是会话信息的名字 */
