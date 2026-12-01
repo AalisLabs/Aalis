@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ExecutionGuardContext } from '../../packages/api-authority/src/index.js';
 import { commands as commandsService } from '../../packages/api-commands/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
-import { App } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import authority from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -10,6 +11,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 
 // ════════════════════════════════════════════════════════════
 // 守卫上下文的参与者（tools、commands → guard → authority）：
@@ -73,6 +75,7 @@ describe('守卫上下文的参与者', () => {
       // authority 裁决要读配置文档（owners 等），宿主经 host-config 提供
       const { app } = hostedApp();
       provideEvents(app);
+      app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
       await app.plugins.register(toolsPlugin, {});
       await app.plugins.register(authority, {});
       let ran = false;

@@ -150,7 +150,7 @@ export class AuthorityManager implements AuthorityService {
   /**
    * 覆盖式设 target 所属的权限组（去重，空即清空）。这次新加的组须都已定义，否则抛错并列出已有的组，记录不动；原有的组
    * 即使已被删掉也照收（删组不级联，原样保存不受它影响）。
-   * 清空而记录留着时（还有等级或备注，或首次读取尚未落定）记成 `groups: []`：读取按字段合并时由它盖掉文件里的组
+   * 清空而记录留着时（还有等级或备注，或读取失败拒写期间）记成 `groups: []`：读取按字段合并时由它盖掉文件里的组
    */
   setUserGroups(target: UserIdentity, groups: readonly string[]): void {
     const key = `${target.platform}:${target.userId}`;
@@ -169,13 +169,13 @@ export class AuthorityManager implements AuthorityService {
   }
 
   /**
-   * 写回一条记录：默认等级(0)、无备注、没有组时直接清记录（保持 users.json 精简）。首次读取落定之前、读取失败拒写期间
+   * 写回一条记录：默认等级(0)、无备注、没有组时直接清记录（保持 users.json 精简）。读取失败拒写期间
    * 内存里看不到文件里的字段，删除会记成墓碑、之后读取成功时连同文件里的备注与组删掉整条记录；这时改为保留记录，
    * 读取按字段合并带上文件里的
    */
   private put(key: string, record: UserRecord): void {
     const empty = (record.level ?? DEFAULT_AUTHORITY) === DEFAULT_AUTHORITY && !record.note && !record.groups?.length;
-    if (empty && !this.store.awaitingFirstLoad && !this.store.persistBlocked) this.store.delete(key);
+    if (empty && !this.store.persistBlocked) this.store.delete(key);
     else this.store.set(key, record);
   }
 
@@ -248,10 +248,5 @@ export class AuthorityManager implements AuthorityService {
   /** 最近一次写 users.json 失败（实现层状态，不在契约里）：管理动作据此在回执里注明改动未落盘 */
   get lastSaveFailed(): boolean {
     return this.store.lastSaveFailed;
-  }
-
-  /** 首次读取 users.json 尚未落定、改动还没写盘（实现层状态，不在契约里）：管理动作据此在回执里注明 */
-  get awaitingFirstLoad(): boolean {
-    return this.store.awaitingFirstLoad;
   }
 }

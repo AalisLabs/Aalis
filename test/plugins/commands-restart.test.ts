@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-gateway/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -10,6 +11,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 
 // /restart 经宿主的 host-restart 服务发起重启：core 没有重启入口。宿主不提供这个服务时（如嵌入式宿主），
 // 指令回报失败，不抛到入站链之外。
@@ -28,8 +30,9 @@ async function setup() {
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);
-  await app.plugin(authorityPlugin);
   const host = app.bind({ events, provide });
+  host.provide.use(storage, memoryStorage().service as never);
+  await app.plugin(authorityPlugin);
   const replies: string[] = [];
   host.events.use.on('outbound:message', msg => {
     replies.push(msg.content);

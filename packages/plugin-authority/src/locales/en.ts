@@ -21,7 +21,6 @@ export default defineLocale<Source>()({
   levelSet: 'Set {target} to level {level}',
   persistBlocked:
     'this only lasts for this run and was not written to users.json, which cannot be read; fix state/users.json in the data directory and restart',
-  awaitingFirstLoad: 'not written to users.json yet (the level table has not loaded); it is written once loaded',
   saveFailedRetry: 'not written to users.json (writing failed, see the logs); retried at the next save',
   badIdentity: 'An identity must be written as “platform:user ID”; got {key}',
   commandKind: 'Command',

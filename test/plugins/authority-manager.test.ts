@@ -157,7 +157,7 @@ describe('权限组（成员存 users.json，组定义存宿主配置 authorityG
 
   it('0 级有组的记录降级不删；组也清空之后才删', async () => {
     const m = new AuthorityManager(mkConfig(GROUPS), silentLogger(), noFileStorage);
-    await m.init(); // 首次读取落定之后才按「什么都没有」清记录
+    await m.init();
     m.setUserLevel(onebot('1'), 3);
     m.setUserGroups(onebot('1'), ['search']);
     m.setUserLevel(onebot('1'), 0);
@@ -177,7 +177,7 @@ describe('setUserLevel（owner 管理；覆盖式整数）', () => {
   });
   it('默认等级(0)清记录', async () => {
     const m = new AuthorityManager(mkConfig(), silentLogger(), noFileStorage);
-    await m.init(); // 首次读取落定之后才按无备注清记录
+    await m.init();
     m.setUserLevel(onebot('1'), 5);
     m.setUserLevel(onebot('1'), 0);
     expect(m.listUsers().find(u => u.userId === '1')).toBeUndefined();
@@ -204,7 +204,7 @@ describe('持久化（v5 save/load 往返）', () => {
   it('等级经 save/init 往返存活，写出 version:5', async () => {
     const s = memStorage();
     const m = new AuthorityManager(mkConfig(), silentLogger(), s.svc);
-    await m.init(); // 首次读取落定之前 save 不写盘
+    await m.init();
     m.setUserLevel({ platform: 'onebot', userId: 'a' }, 3);
     m.save();
     await new Promise(r => setTimeout(r, 0));

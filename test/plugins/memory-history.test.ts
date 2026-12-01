@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type MemoryService, memory as memoryService } from '../../packages/api-memory/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
-import { App, logger, services } from '../../packages/core/src/index.js';
+import { App, logger, provide, services } from '../../packages/core/src/index.js';
 import { assemblePromptContributions } from '../../packages/plugin-agent/src/prompt-assembly.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
@@ -13,6 +14,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 /** 这些会话在会话表里都是群（平台各给各的）：跨会话历史按取别的会话的规则逐条过，会话表里没有的取不到 */
@@ -288,7 +290,8 @@ async function bootGuarded() {
   // authority 裁决要读配置文档（owners 等），宿主经 host-config 提供
   const { app, store } = hostedApp({ plugins: { [memoryHistory.name]: { maxAgeMinutes: 0 } } });
   await registerHubs(app);
-  const host = app.bind({ services, authority, tools });
+  const host = app.bind({ provide, services, authority, tools });
+  host.provide.use(storage, memoryStorage().service as never);
   await app.plugin(memoryInMemory);
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');

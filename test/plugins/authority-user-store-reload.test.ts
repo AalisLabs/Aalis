@@ -5,32 +5,32 @@ import { AuthorityManager } from '../../packages/plugin-authority/src/authority-
 import { mkConfig, silentLogger } from '../fixtures/authority.js';
 
 // users.json 重读与写盘失败：重读以文件重建内存表，再叠加自上次成功落盘以来改过的键（内存优先）。
-// 读取在飞或 storage 离线期间的改动还没进文件，按文件值覆盖就是静默撤回封禁；
+// 读取期间与写盘失败之后的改动还没进文件，按文件值覆盖就是静默撤回封禁；
 // 运行中从文件里删掉的记录则要随重读生效。写盘失败要留下标记，管理入口据此在回执里注明。
 // 记录里的权限组（groups）同样：读取只留非空字符串组名并去重，空数组不写盘，清空也以内存为准。
 
 /**
- * 内存 users.json：offline 时读写都抛（storage 不在线）。readGate 给出时读卡在闸上：
+ * 内存 users.json：failing 时读写都抛（存储根不可用）。readGate 给出时读卡在闸上：
  * 内容在发起读取时就已取到，闸只推迟交回（字节读完、close 等后续步骤还没走完）
  */
 type DiskUsers = Record<string, Record<string, unknown>>;
 
 function memStorage(initial: DiskUsers) {
   const disk = { text: JSON.stringify({ version: 5, users: initial }) };
-  const state: { offline: boolean; readGate?: Promise<void>; writeGate?: Promise<void>; writes: number } = {
-    offline: false,
+  const state: { failing: boolean; readGate?: Promise<void>; writeGate?: Promise<void>; writes: number } = {
+    failing: false,
     writes: 0,
   };
   const storage = {
     readFile: async () => {
       const text = disk.text;
       if (state.readGate) await state.readGate;
-      if (state.offline) throw new Error('未知存储根: data');
+      if (state.failing) throw new Error('未知存储根: data');
       return text;
     },
     writeFile: async (_uri: string, data: string) => {
       if (state.writeGate) await state.writeGate;
-      if (state.offline) throw new Error('未知存储根: data');
+      if (state.failing) throw new Error('未知存储根: data');
       state.writes++;
       disk.text = data;
     },
@@ -59,7 +59,7 @@ describe('UserStore 重读：以文件重建，未落盘的改动以内存为准
     const m = new AuthorityManager(mkConfig(), silentLogger(), disk.storage);
     await m.init();
     disk.edit({ 'onebot:a': { level: 2 } }); // 手工删掉 b
-    await m.init(); // storage 重新上线触发重读
+    await m.init(); // storage 换人触发重读
 
     expect(levelOf(m, 'b'), '重读把文件里没有的旧记录并回来了').toBeUndefined();
     m.setUserLevel({ platform: 'onebot', userId: 'c' }, 1);
@@ -85,7 +85,7 @@ describe('UserStore 重读：以文件重建，未落盘的改动以内存为准
     expect(disk.users()['onebot:x']?.level).toBe(-1);
   });
 
-  it('storage 离线期间的改动与删除：写盘失败有标记，storage 回来重读后仍以内存为准并补写', async () => {
+  it('写盘失败期间的改动与删除：有失败标记，重读后仍以内存为准并补写', async () => {
     const disk = memStorage({ 'onebot:x': { level: 3 }, 'onebot:y': { level: -2 } });
     const errors: string[] = [];
     const logger = {
@@ -98,7 +98,7 @@ describe('UserStore 重读：以文件重建，未落盘的改动以内存为准
     const m = new AuthorityManager(mkConfig(), logger, disk.storage);
     await m.init();
 
-    disk.state.offline = true;
+    disk.state.failing = true;
     m.setUserLevel({ platform: 'onebot', userId: 'x' }, -1);
     m.removeUser('onebot', 'y');
     m.save();
@@ -109,12 +109,12 @@ describe('UserStore 重读：以文件重建，未落盘的改动以内存为准
       '写盘失败应记 error',
     ).toBe(true);
 
-    disk.state.offline = false;
-    await m.init(); // storage 回来：follow 触发重读，收尾补写
+    disk.state.failing = false;
+    await m.init(); // storage 换人：follow 触发重读，收尾补写
     await m.flushed();
 
     expect(levelOf(m, 'x')).toBe(-1);
-    expect(levelOf(m, 'y'), '离线期间删掉的记录被文件值复活').toBeUndefined();
+    expect(levelOf(m, 'y'), '写盘失败期间删掉的记录被文件值复活').toBeUndefined();
     expect(disk.users()).toEqual({ 'onebot:x': { level: -1 } });
     expect(m.lastSaveFailed, '写盘成功后应清除失败标记').toBe(false);
   });
@@ -150,7 +150,7 @@ describe('UserStore 重读：以文件重建，未落盘的改动以内存为准
     m.save(); // 快照 x=-1，写卡在闸上
     const r = gate();
     disk.state.readGate = r.promise;
-    const reloading = m.init(); // storage 重新上线触发重读，取到的是写入前的内容
+    const reloading = m.init(); // storage 换人触发重读，取到的是写入前的内容
     w.open();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(disk.users()['onebot:x']?.level, '前置：写已落盘').toBe(-1);
@@ -214,20 +214,26 @@ describe('UserStore 的权限组', () => {
     expect(groupsOf(m, 'c')).toBeUndefined();
   });
 
-  it('首次读取前清空组：读完之后仍为空，文件里的等级保留', async () => {
+  it('读取失败拒写期间清空组：重读成功后仍为空，文件里的等级保留', async () => {
     const disk = memStorage({ 'onebot:x': { level: 2, groups: ['ops'] } });
     const m = new AuthorityManager(config(), silentLogger(), disk.storage);
+    disk.state.failing = true;
+    await m.init(); // 读不出 → 拒写，内存表是空的
+    disk.state.failing = false;
     m.setUserGroups({ platform: 'onebot', userId: 'x' }, []);
-    await m.init();
-    expect(groupsOf(m, 'x'), '读取用文件里的组盖掉了读取前的清空').toEqual([]);
+    await m.init(); // storage 换人，重读成功
+    expect(groupsOf(m, 'x'), '重读用文件里的组盖掉了拒写期间的清空').toEqual([]);
     expect(levelOf(m, 'x')).toBe(2);
     await m.flushed();
     expect(disk.users()['onebot:x']).toEqual({ level: 2 });
   });
 
-  it('首次读取前清空组、记录里别的都没有：读完之后没有这条记录，也不写盘', async () => {
+  it('读取失败拒写期间清空组、记录里别的都没有：重读成功后没有这条记录，也不写进文件', async () => {
     const disk = memStorage({ 'onebot:y': { level: 1 }, 'onebot:z': { groups: ['ops'] } });
     const m = new AuthorityManager(config(), silentLogger(), disk.storage);
+    disk.state.failing = true;
+    await m.init();
+    disk.state.failing = false;
     m.setUserGroups({ platform: 'onebot', userId: 'x' }, []);
     m.setUserGroups({ platform: 'onebot', userId: 'z' }, []);
     await m.init();

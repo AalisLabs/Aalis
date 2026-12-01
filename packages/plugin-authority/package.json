@@ -57,7 +57,6 @@
         "webui-server",
         "commands",
         "tools",
-        "storage",
         "approvals",
         "session-settings",
         "contributions"
@@ -69,7 +68,8 @@
         "events",
         "lifecycle",
         "logger",
-        "provide"
+        "provide",
+        "storage"
       ]
     }
   }

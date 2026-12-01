@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { commands as commandsService, type ExecutionInput } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import doctorPlugin from '../../packages/plugin-doctor/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,6 +32,7 @@ async function boot() {
   const host = app.bind({ provide, commands: commandsService, authority });
   // plugin-commands 把 gateway 声明为 required；本测直接调 execute，给一份只满足「在场」的桩
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(storage, memoryStorage().service as never);
   await app.plugin(commandsPlugin, {});
   await app.plugin(authorityPlugin, {});
   await app.plugin(doctorPlugin, {});

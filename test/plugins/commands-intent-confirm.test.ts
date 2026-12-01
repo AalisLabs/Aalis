@@ -3,7 +3,8 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -12,6 +13,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 
 // ════════════════════════════════════════════════════════════
 // 指令的确认是意图确认：人亲手输入的指令声明了 confirm，就在同一会话里向发出者本人问一句，
@@ -47,6 +49,7 @@ async function setup({
   await app.plugin(memoryInMemoryPlugin);
   await app.plugin(gatewayPlugin);
   await app.plugin(commandsPlugin);
+  app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
   await app.plugin(authorityPlugin);
   for (const p of [gatewayPlugin, commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;

@@ -2,8 +2,9 @@ import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ExecutionGuardContext } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -13,6 +14,7 @@ import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { ref } from '../fixtures/service-ref.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
@@ -241,6 +243,7 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     const { app } = hostedApp();
     apps.push(app);
     await registerHubs(app);
+    app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
     for (const plugin of [gatewayPlugin, toolsPlugin, commandsPlugin, authorityPlugin]) await app.plugin(plugin);
     const host = app.bind({ tools, commands });
     host.tools.use.register({

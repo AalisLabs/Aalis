@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { commands as commandsService, type ExecutionInput } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../packages/util-network-guard/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 
 // ════════════════════════════════════════════════════════════
 // authority 执行守卫 —— 端到端（装上去之后真的拦不拦）
@@ -38,6 +40,7 @@ async function makeApp() {
   // plugin-commands 把 gateway 声明为 required（指令结果经它出站）。本测直接调 execute，
   // 不走出站管道，给一份只满足「在场」的桩即可让它过激活闸。
   host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+  host.provide.use(storage, memoryStorage().service as never);
   await app.plugin(commandsPlugin, {});
   await app.plugin(authorityPlugin, {});
   // 守卫是 authority 激活时挂上去的：它若停在 pending，下面三条会一起退化成「无守卫」下的恒真
@@ -125,6 +128,7 @@ describe('权限插件注入网络出口策略', () => {
     };
     const { app, store } = hostedApp({ network } as never, { logger });
     provideEvents(app);
+    app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
     await app.plugin(authorityPlugin, {});
     const changeNetwork = async (next: unknown): Promise<void> => {
       store.set('network', next as never);

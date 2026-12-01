@@ -20,9 +20,10 @@ import { t } from './texts.js';
 // ===== 插件入口 =====
 
 // 裁决要读整份宿主配置（owners / deniedCapabilities / confirmOverrides…），缺了它权限系统无从裁决，
-// 故 apply 里直接用它的业务句柄、缺席即抛；但它由宿主在根上提供、没有任何插件 provide 它，写进激活闸
-// 只会让依赖图上挂一条永远解析不到提供者的告警。被守卫、被管理的那几项
-// （commands / tools / webui / storage）缺席时只是少一条接线，不该拦住权限服务本身上线。
+// 故 apply 里直接用它的业务句柄、缺席即抛；但它由宿主在根上提供、没有任何插件 provide 它，声明成 required
+// 只会让依赖图上挂一条永远解析不到提供者的告警。等级表（users.json）经 storage 读写，
+// storage 必需的缘由见下面读等级表与落盘两处。
+// 被守卫、被管理的那几项（commands / tools / webui）缺席时只是少一条接线，不该拦住权限服务本身上线。
 // approvals 缺席时需要确认的工具调用一律拒绝。权限页的两个可选项来源经贡献点交付，缺席时页上的多选没有选项。
 // 「操作门槛」里的设置项来自会话设置的只读列举，会话设置缺席时这一类为空。
 const uses = {
@@ -34,7 +35,7 @@ const uses = {
   webui: optional(webuiServer),
   commands: optional(commandsService),
   tools: optional(toolsService),
-  storage: optional(storageService),
+  storage: storageService,
   approvals: optional(approvals),
   sessionFields: optional(sessionFields),
   contributions: optional(contributionsService),
@@ -64,10 +65,18 @@ async function run(caps: Caps): Promise<void> {
     manager,
   });
 
-  // 用户等级存于 data:/users.json，读取依赖 storage 服务。storage provider 可能晚于本插件
-  // 上线（在 init 阶段直接 readFile 会失败且被静默吞 → 重启后等级不回载），故等 storage 就绪
-  // 再 load，规避初始化时序竞态。follow 对「已在线」的服务也会立即触发，故任意加载序都成立。
-  let loading: Promise<void> | undefined;
+  // 网络出口闸（SSRF）：把宿主配置 network 注入进程级 safeFetch 策略。network 是宿主文档的顶层字段，文档变了（change 带 document）
+  // 就重新注入，改了即时生效；写错时经出网闸的请求一律失败、权限照常裁决，并记一条 warn，不等出网时才发现。
+  // 安全归属在权限域；本地固定服务走裸 fetch、不过 safeFetch，故不受影响。它只取宿主配置，放在读等级表之前、不等 users.json。
+  const injectNetwork = (): void => {
+    const problem = setNetworkPolicy(config.get('network') ?? {});
+    if (problem) logger.use.warn(problem);
+  };
+  injectNetwork();
+  events.use.on('host-config:changed', change => {
+    if ('document' in change) injectNetwork();
+  });
+
   // users.json 读不出来时拒写，文件里的封禁与等级也没载入：发提示让 owner 在「需要处理」看到，重读成功后撤回
   let loadNotice: NoticeHandle | undefined;
   const reportLoad = (): void => {
@@ -83,7 +92,9 @@ async function run(caps: Caps): Promise<void> {
             detail: t('loadFailedDetail', { reason }),
           });
   };
-  // 读一次即完，storage 换人时没有要拆的东西，故不返回清理
+  // 用户等级存于 data:/users.json，经 storage 读写。follow 首挂时读一次；storage 换人后重挂，按新那一家的文件再读一次
+  // （前一次还没读完的不再算数）。读一次即完，storage 换人时没有要拆的东西，故不返回清理
+  let loading: Promise<void> | undefined;
   storage.follow(() => {
     loading = manager
       .init()
@@ -93,26 +104,19 @@ async function run(caps: Caps): Promise<void> {
         err => logger.use.warn('授权用户等级加载失败:', err),
       )
       .then(reportLoad)
-      // 上报器自身失败（宿主经 AppOptions 注入的 logger 或它的时钟抛错）不再外抛，成败两条回调都算：
-      // storage 已在线时下面的 await 会让激活失败，晚上线时没人等这个 Promise，未处理的拒绝会被宿主当致命错误退出进程
+      // 上报器自身失败（宿主经 AppOptions 注入的 logger 或它的时钟抛错）不外抛，成败两条回调都算：
+      // 发布之前的读取下面的 await 在等，抛出去会让激活失败；发布之后换人的重读没人等，未处理的拒绝会被宿主当致命错误退出进程
       .catch(() => {});
   });
-  // storage 已在线时 follow 是同步首挂：等级表载入之后才发布。服务一发布别的插件就能用，等级表还空着的话
-  // 封禁用户按默认 0 级通过。storage 晚上线时无从等待，照常发布，等级表在 storage 上线后异步载入。
-  if (loading) await loading;
+  // storage 必需，apply 开始时已有提供者，follow 同步首挂：等级表载入之后才发布。这期间 storage 换成另一家的接着等新那一家的
+  // 读取：每等完一次当场再看有没有更新的一次，没有就不让出、直接发布，换的时刻落不进读完与发布之间。
+  // 服务一发布别的插件就能用，等级表还空着的话封禁用户按默认 0 级通过
+  let loaded: Promise<void> | undefined;
+  do {
+    loaded = loading;
+    await loaded;
+  } while (loaded !== loading);
   caps.provide.use(authorityService, manager);
-
-  // 网络出口闸（SSRF）：把宿主配置 network 注入进程级 safeFetch 策略。network 是宿主文档的顶层字段，文档变了（change 带 document）
-  // 就重新注入，改了即时生效；写错时经出网闸的请求一律失败、权限照常裁决，并记一条 warn，不等出网时才发现。
-  // 安全归属在权限域；本地固定服务走裸 fetch、不过 safeFetch，故不受影响。
-  const injectNetwork = (): void => {
-    const problem = setNetworkPolicy(config.get('network') ?? {});
-    if (problem) logger.use.warn(problem);
-  };
-  injectNetwork();
-  events.use.on('host-config:changed', change => {
-    if ('document' in change) injectNetwork();
-  });
 
   // ===== 执行守卫：两轴正交闸 —— 轴 A 授权（authorize）+ 轴 B 确认（confirm，owner 也受它约束）=====
   // 多人的一轮按动作判，对每个参与者各裁决一次：都过照常执行；有人过、有人不过，这一个调用要一道参与者审批，凡自己就能做的人
@@ -205,9 +209,9 @@ async function run(caps: Caps): Promise<void> {
   });
 
   // 落盘走拆卸：停机之外，bounce / unload / disable / 依赖降级级联这些拆卸路径也要落盘，否则热重载即丢等级数据。
-  // 写盘是交给 storage 的依赖交接，在收尾里等完：storage 的提供者经 optional 依赖又用到本插件时两者成环，
-  // 关停先放行环内的收尾，本插件清理时 storage 可能已撤下。收尾之后、撤回之前指令与权限页动作照常可用，
-  // 这时排上的写在清理里再等一次。
+  // 写盘是交给 storage 的依赖交接，在收尾里等完；收尾之后、撤回之前指令与权限页动作照常可用，这时排上的写在清理里再等一次。
+  // storage 必需：它的提供者被停用、卸载、重启或随停机关闭、又没有别的 storage 可用时，要等本插件整个关完才开始关
+  // （它经 optional 依赖也用到本插件、两者成环时也一样），两处写盘时它都在。
   //
   // 必须 async 并 await flushed()：save() 只是把写挂到 saveChain 上就同步返回，
   // 而拆卸只在回调返回 thenable 时才等待——回调返回 void 时整条拆卸链一个环节都不等
@@ -305,12 +309,9 @@ function groupsReceipt(target: string, names: readonly string[]): TextRef {
 
 /**
  * 等级与组成员的管理入口（/level、/perm、权限页的设等级、设权限组、加用户与删除记录）的共同流程。
- * 先等在飞的等级表读取落定再改：首次读取完成前内存里查不到文件里的记录。storage 未上线时首次读取尚未发起，
- * 这里无从等待：改等级（含降为 0 级）保留文件里的备注、删除不随文件回来，由 setUserLevel 在首次读取落定前不删记录、
- * UserStore 的字段合并与删除墓碑保证，不靠这次等待。
+ * 先等进行中的等级表读取落定再改：权限页在首次读取之前就已登记，读完之前内存里查不到文件里的记录。
  * 等落盘结束再生成回执，改动没写进 users.json 时如实注明，别让 owner 以为封禁或提权已经落盘：
- * 加载失败而拒写时只在本次运行生效、重启即失；首次读取尚未落定（storage 未上线）时改动留在内存，读完后写盘；
- * 写盘失败时改动留在内存，下次保存时重写。
+ * 加载失败而拒写时只在本次运行生效、重启即失；写盘失败时改动留在内存，下次保存时重写。
  */
 async function applyUserChange(manager: AuthorityManager, change: () => void, message: TextRef): Promise<TextRef> {
   await manager.whenLoaded();
@@ -318,7 +319,6 @@ async function applyUserChange(manager: AuthorityManager, change: () => void, me
   manager.save();
   await manager.flushed();
   if (manager.persistBlocked) return textClauses([message, t('persistBlocked')]);
-  if (manager.awaitingFirstLoad) return textClauses([message, t('awaitingFirstLoad')]);
   if (manager.lastSaveFailed) return textClauses([message, t('saveFailedRetry')]);
   return message;
 }

@@ -1,20 +1,26 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { setImmediate } from 'node:timers';
 import { definePlugin, type Logger, LogHub, optional, provide } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import { type ToolService, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
+import { assertPortAllowed, setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// authority apply 的 ready 闸 —— storage 已在线时，apply 返回即等级表已载入
+// authority apply 的 ready 闸 —— apply 返回即等级表已载入
 //
 // 旧写法 `void authority.init()`：apply 返回后等级表还是空的，这个窗口里的裁决按默认
 // 0 级走 —— 封禁用户（负等级）照样通过。窗口短但真实（load 要过一次真 fs 读）。
@@ -67,8 +73,8 @@ afterEach(async () => {
   for (const host of hosts.splice(0)) host.dispose();
 });
 
-describe('authority：storage 已在线时 apply 等完等级表加载', () => {
-  it('装载返回即可读到 users.json 里的封禁记录（装载之后未调 pluginsSettled）', async () => {
+describe('authority：apply 等完等级表加载', () => {
+  it('storage 先在场：装载返回即可读到 users.json 里的封禁记录（装载之后未调 pluginsSettled）', async () => {
     const { app } = hostedApp();
     provideEvents(app);
     const host = app.bind({ provide, authority });
@@ -88,7 +94,7 @@ describe('authority：storage 已在线时 apply 等完等级表加载', () => {
     expect(banned?.level).toBe(-5);
   });
 
-  it('等级表载入之前不对外提供：载入期间别的插件在初始化里读不到空着的等级表', async () => {
+  it('等级表载入之前不对外提供：载入期间别的插件在初始化里读不到空着的等级表，工具服务上也还没装守卫', async () => {
     const { app } = hostedApp();
     provideEvents(app);
     // 读盘卡在一道闸上：等级表载入期间看别的插件读到什么
@@ -110,6 +116,17 @@ describe('authority：storage 已在线时 apply 等完等级表加载', () => {
         return disk.readFile(uri);
       },
     } as never);
+    // 工具服务的桩：记下装着的执行守卫。等级表还空着就装上的话，封禁用户调工具按默认 0 级裁决
+    let guard: unknown;
+    host.provide.use(tools, {
+      register: () => () => {},
+      registerGroup: () => () => {},
+      getAll: () => [],
+      getGroups: () => [],
+      setExecutionGuard: (next: unknown) => {
+        guard = next;
+      },
+    } as unknown as ToolService);
     let seen: number | 'absent' | undefined;
     const reader = definePlugin({
       name: 'zz-reader',
@@ -124,24 +141,131 @@ describe('authority：storage 已在线时 apply 等完等级表加载', () => {
     });
     const registering = Promise.all([app.plugin(authorityPlugin, {}), app.plugin(reader)]);
     await new Promise(resolve => setImmediate(resolve));
-    expect(seen, '等级表还没载入，权限服务已经对外可用').toBe('absent');
-
+    // 先记下此刻的样子、放行读取，再断言：断言不过时初始化也收得了尾
+    const early = { seen, guarded: guard !== undefined };
     release();
     await registering;
     if (!host.authority.present) throw new Error('authority 服务未注册');
     const banned = host.authority.use.listUsers().find(user => user.userId === 'banned');
+    const guarded = guard !== undefined;
     await app.stop();
+    expect(early, '等级表还没载入，权限服务已经对外可用或已装上守卫').toEqual({ seen: 'absent', guarded: false });
     expect(banned?.level).toBe(-5);
+    expect(guarded).toBe(true);
   });
 });
 
-// storage 晚于本插件上线时首载是异步的（apply 无从等待）。save 写的是全量快照：首载还没读完时
+// storage 是必需依赖：它的提供者后上线时，本插件等它上线、在初始化里读完等级表才发布权限服务。
+// 先发布的话等级表还空着，users.json 里的封禁按默认 0 级通过
+describe('authority：storage 的提供者后上线', () => {
+  it('等它上线、等级表载入之后才对外提供：封禁用户任何时刻都不按默认 0 级通过', async () => {
+    const { app } = hostedApp();
+    provideEvents(app);
+    const host = app.bind({ provide, authority });
+    const banned = { platform: 'onebot', userId: 'banned' };
+    // 权限服务每次上线或换人都看一眼：此刻封禁用户过不过 0 级的门槛
+    const passed: boolean[] = [];
+    host.authority.watch(() => {
+      if (host.authority.present) passed.push(host.authority.use.meetsLevel(banned, 0));
+    });
+    await app.plugin(authorityPlugin, {});
+    const disk = memoryStorage({
+      'data:/users.json': JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } }),
+    });
+    host.provide.use(storage, disk.service as never);
+    await pluginsSettled(app);
+    if (!host.authority.present) throw new Error('storage 上线后 authority 没有发布');
+    passed.push(host.authority.use.meetsLevel(banned, 0));
+    await app.stop();
+
+    expect(passed, '权限服务发布时等级表还空着，封禁用户按默认 0 级通过').not.toContain(true);
+  });
+});
+
+// 可以装多家 storage：初始化途中优先级更高的一家上线，选中的那家随之换掉，等级表按新的一家重读。
+// 只等头一家读完就发布的话，新的一家里的封禁在重读完之前按默认 0 级通过
+describe('authority：初始化途中选中的 storage 换成另一家', () => {
+  it('头一家读得比另一家慢：它的等级表不盖掉另一家的', async () => {
+    const { app } = hostedApp();
+    provideEvents(app);
+    const host = app.bind({ provide, authority });
+    // 头一家的 users.json 里没有封禁，另一家里有
+    const one = heldStore(JSON.stringify({ version: 5, users: { 'onebot:other': { level: 1 } } }));
+    const other = heldStore(JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } }));
+    host.provide.use(storage, one.service, { entryId: 'one' });
+    const registering = app.plugin(authorityPlugin, {});
+    await one.reading;
+    host.provide.use(storage, other.service, { entryId: 'other', priority: 10 });
+    await other.reading;
+    other.release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    one.release();
+    await registering;
+    const passes = host.authority.use.meetsLevel({ platform: 'onebot', userId: 'banned' }, 0);
+    await app.stop();
+
+    expect(passes, '头一家后读完，它的等级表盖掉了另一家的封禁').toBe(false);
+  });
+
+  it('初始化的任何一步上换成另一家：换的那一刻还没发布的，等另一家读完才发布', async () => {
+    const early: number[] = [];
+    // 逐步后移换的时刻，直到它落在发布之后：发布之前的每一步都试到
+    for (let steps = 0, published = false; !published; steps++) {
+      if (steps > 200) throw new Error('权限服务一直没有发布');
+      const { app } = hostedApp();
+      provideEvents(app);
+      const host = app.bind({ provide, authority });
+      // 头一家不停住；另一家里有封禁，读取停住
+      const one = heldStore(undefined);
+      one.release();
+      const other = heldStore(JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } }));
+      host.provide.use(storage, one.service, { entryId: 'one' });
+      const registering = app.plugin(authorityPlugin, {});
+      for (let i = 0; i < steps; i++) await Promise.resolve();
+      published = host.authority.present;
+      host.provide.use(storage, other.service, { entryId: 'other', priority: 10 });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      if (!published && host.authority.present) early.push(steps);
+      other.release();
+      await registering;
+      await app.stop();
+    }
+    expect(early, '在这几步上换成另一家之后，没等它读完就发布了').toEqual([]);
+  });
+});
+
+// 网络出口限制取自宿主配置，与等级表无关：初始化一开始就注入，不等 users.json 读完
+describe('authority：宿主配置的网络出口限制', () => {
+  afterEach(() => void setNetworkPolicy({}));
+
+  it('等级表还在读时已经生效', async () => {
+    const { app } = hostedApp({ network: { allowedPorts: [443] } });
+    provideEvents(app);
+    const store = heldStore(undefined);
+    app.bind({ provide }).provide.use(storage, store.service);
+    const registering = app.plugin(authorityPlugin, {});
+    await store.reading;
+    let blocked = false;
+    try {
+      assertPortAllowed(8080);
+    } catch {
+      blocked = true;
+    }
+    store.release();
+    await registering;
+    await app.stop();
+
+    expect(blocked, '等级表读完之前，配置的端口限制没有生效').toBe(true);
+  });
+});
+
+// 权限页在首次读取之前就已登记，读取进行中就收得到等级改动。save 写的是全量快照：首载还没读完时
 // 插进来的一次等级改动若照常落盘，就拿「只有这条改动」的内存表覆盖掉健康的 users.json；
 // 首载随后把原记录并回内存，但 dirty 已清，磁盘上一直缺这些记录。
 // 管理入口还先等首载落定再改：读完之前内存里查不到文件里的记录。
-describe('authority：storage 晚于本插件上线，首载在飞时的等级改动', () => {
+describe('authority：首次读取进行中经权限页改等级', () => {
   it('健康的 users.json 不被残缺快照覆盖，改动在首载完成后落盘', async () => {
-    const { app, pages, release, writes } = await bootLateStorage();
+    const { app, pages, release, writes } = await bootReading();
 
     // 入口先等首载落定再改，回执要等到落盘之后
     const reply = setLevel(pages, 'newbie', 3);
@@ -163,7 +287,7 @@ describe('authority：storage 晚于本插件上线，首载在飞时的等级�
       join(dir, 'users.json'),
       JSON.stringify({ version: 5, users: { 'onebot:x': { level: 5, note: '老朋友' }, 'onebot:y': { level: -1 } } }),
     );
-    const { app, pages, release } = await bootLateStorage();
+    const { app, pages, release } = await bootReading();
 
     const replies = Promise.all([setLevel(pages, 'x', 3), removeUser(pages, 'y')]);
     release();
@@ -178,7 +302,7 @@ describe('authority：storage 晚于本插件上线，首载在飞时的等级�
   it('首载读不懂 users.json：首载在飞时改等级，回执照样注明未落盘', async () => {
     const legacy = JSON.stringify({ version: 4, users: { 'onebot:banned': { tier: 'blocked' } } });
     await writeFile(join(dir, 'users.json'), legacy);
-    const { app, pages, release } = await bootLateStorage();
+    const { app, pages, release } = await bootReading();
 
     const reply = setLevel(pages, 'newbie', 3);
     release();
@@ -188,74 +312,10 @@ describe('authority：storage 晚于本插件上线，首载在飞时的等级�
     expect(message).toContain('仅本次运行生效，未写入 users.json');
     expect(await readFile(join(dir, 'users.json'), 'utf-8')).toBe(legacy);
   });
-});
 
-// storage 还没上线时首次读取尚未开始，入口无从等待，内存表是空的：删除时找不到目标，改等级也带不上文件里的备注。
-// 删除要作为墓碑记下、改等级只盖过内存里有的字段，降为 0 级也要留下记录（记成删除会连同文件里的备注删掉），
-// 否则首次读取按文件重建时，删掉的封禁与降为 0 级前的等级又回来，备注被丢掉；回执也不能报成功——这时改动还没写进 users.json。
-describe('authority：storage 上线前（首次读取尚未开始）的等级改动', () => {
-  it('删记录、降为 0 级、改有备注的用户：回执注明未写入，storage 上线读完后照样生效并落盘，备注保留', async () => {
-    await writeFile(
-      join(dir, 'users.json'),
-      JSON.stringify({
-        version: 5,
-        users: {
-          'onebot:banned': { level: -5 },
-          'onebot:mod': { level: 5 },
-          'onebot:friend': { level: 1, note: '老朋友' },
-          'onebot:pal': { level: 2, note: '同学' },
-        },
-      }),
-    );
-    const { app, host, pages } = await bootWithoutStorage();
-
-    const replies = [
-      await removeUser(pages, 'banned'),
-      await setLevel(pages, 'mod', 0),
-      await setLevel(pages, 'friend', 3),
-      await setLevel(pages, 'pal', 0),
-    ];
-    for (const message of replies)
-      expect(message, '改动还没写进 users.json，回执却报成功').toContain('未写入 users.json');
-
-    // storage 上线：follow 随后触发首次读取，读完补写
-    const disk = fsStorage();
-    let markReading = () => {};
-    const reading = new Promise<void>(r => {
-      markReading = () => r();
-    });
-    host.provide.use(storage, {
-      ...disk,
-      readFile: (uri: string) => {
-        markReading();
-        return disk.readFile(uri);
-      },
-    } as never);
-    if (!host.authority.present) throw new Error('authority 服务未注册');
-    const manager = host.authority.use as AuthorityManager;
-    await reading;
-    await manager.flushed();
-    const data = JSON.parse(await readFile(join(dir, 'users.json'), 'utf-8'));
-    await app.stop();
-
-    expect(data.users['onebot:banned'], '删掉的封禁随首次读取回来').toBeUndefined();
-    expect(data.users['onebot:mod']?.level ?? 0, '降为 0 级前的等级随首次读取回来').toBe(0);
-    expect(data.users['onebot:friend'], '首次读取前改等级，文件里的备注被丢掉').toEqual({ level: 3, note: '老朋友' });
-    expect(data.users['onebot:pal'], '首次读取前降为 0 级，整条记录连同备注被删').toEqual({ level: 0, note: '同学' });
-  });
-
-  it('回执注明等级表尚未载入：此时没有写盘，也就谈不上写入失败', async () => {
-    const { app, pages } = await bootWithoutStorage();
-    const message = await setLevel(pages, 'mod', 2);
-    await app.stop();
-
-    expect(message).toBe('onebot:mod 的等级已设为 2；未写入 users.json（等级表尚未载入），载入后写入');
-  });
-
-  it('storage 上线后首次读取在飞时停机：等读取落定再写入，原有记录保留', async () => {
-    const { app, release } = await bootLateStorage(async pages => {
-      expect(await setLevel(pages, 'newbie', 3)).toContain('等级表尚未载入');
-    });
+  it('首载进行中停机：等读取落定再写入，首载期间的改动写进去，原有记录保留', async () => {
+    const { app, pages, release } = await bootReading();
+    const reply = setLevel(pages, 'newbie', 3);
 
     let stopped = false;
     const stopping = app.stop().then(() => {
@@ -267,71 +327,41 @@ describe('authority：storage 上线前（首次读取尚未开始）的等级�
     await stopping;
     const data = JSON.parse(await readFile(join(dir, 'users.json'), 'utf-8'));
 
+    expect(await reply).toBe('onebot:newbie 的等级已设为 3');
     expect(data.users['onebot:banned']?.level, '原有封禁记录被残缺快照冲掉').toBe(-5);
-    expect(data.users['onebot:newbie']?.level, '首次读取在飞时停机，storage 上线前的改动没有写入').toBe(3);
+    expect(data.users['onebot:newbie']?.level, '首载进行中停机，首载期间的改动没有写入').toBe(3);
   });
 });
 
-// storage 上线后要过几个微任务 follow 才发起首次读取；这段间隙里 storage 已经能写，内存表却还缺文件里的记录。
-// 此时保存若照常写盘，全量快照就会覆盖健康的 users.json。
-describe('authority：storage 刚上线、首次读取尚未发起时的保存', () => {
-  it('不写盘，首次读取落定后按正常路径写入，原有记录保留', async () => {
-    const { app, host } = await bootWithoutStorage();
-    if (!host.authority.present) throw new Error('authority 服务未注册');
-    const manager = host.authority.use as AuthorityManager;
-    const disk = fsStorage();
-    const events: string[] = [];
-    let markReading = () => {};
-    const reading = new Promise<void>(r => {
-      markReading = () => r();
-    });
-    host.provide.use(storage, {
-      ...disk,
-      readFile: (uri: string) => {
-        events.push('read');
-        markReading();
-        return disk.readFile(uri);
-      },
-      writeFile: (uri: string, data: string) => {
-        events.push('write');
-        return disk.writeFile(uri, data);
-      },
-    } as never);
-    // 与 provide 同一同步段：follow 还没发起首次读取
-    manager.setUserLevel({ platform: 'onebot', userId: 'newbie' }, 3);
-    manager.save();
-    await reading;
-    await manager.flushed();
-    const data = JSON.parse(await readFile(join(dir, 'users.json'), 'utf-8'));
-    await app.stop();
-
-    expect(events[0], '首次读取发起前就写了盘').toBe('read');
-    expect(data.users['onebot:banned']?.level, '原有封禁记录被残缺快照冲掉').toBe(-5);
-    expect(data.users['onebot:newbie']?.level, '首次读取落定后没有补写').toBe(3);
-  });
-});
-
-/** storage 缺席时装上 authority；返回权限页所在的登记表 */
-async function bootWithoutStorage() {
-  const { app } = hostedApp();
-  provideEvents(app);
-  const host = app.bind({ provide, authority });
-  const pages = pageHost();
-  hosts.push(pages);
-  host.provide.use(webuiServer, pages.service);
-  await app.plugin(authorityPlugin, {}); // storage 缺席：apply 不等加载就返回
-  return { app, host, pages };
+/** 只有 users.json 的存储（text 不给即文件不存在）：读取停住，reading 落定表示已开始读，release 放行 */
+function heldStore(text: string | undefined) {
+  const gate = deferred();
+  const reading = deferred();
+  const service = {
+    listRoots: () => [ROOT],
+    readFile: async (uri: string) => {
+      reading.resolve();
+      await gate.promise;
+      if (text === undefined) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
+      return text;
+    },
+    writeFile: async () => {},
+  } as unknown as StorageService;
+  return { service, reading: reading.promise, release: gate.resolve };
 }
 
 /**
- * storage 晚于 authority 上线，首载的读取卡在闸上；返回权限页所在的登记表与放闸句柄。
- * beforeStorage 在 storage 上线之前执行（此时首次读取尚未开始）。
+ * authority 先登记、等 storage；storage 上线后它开始初始化，首次读取卡在闸上。返回权限页所在的登记表与放闸句柄
  */
-async function bootLateStorage(beforeStorage?: (pages: PageHost) => Promise<void>) {
-  const { app, host, pages } = await bootWithoutStorage();
-  await beforeStorage?.(pages);
+async function bootReading() {
+  const { app } = hostedApp();
+  provideEvents(app);
+  const host = app.bind({ provide });
+  const pages = pageHost();
+  hosts.push(pages);
+  host.provide.use(webuiServer, pages.service);
+  await app.plugin(authorityPlugin, {});
 
-  // storage 随后上线，follow 触发首载；读卡在闸上
   const disk = fsStorage();
   let release = () => {};
   const gate = new Promise<void>(r => {
@@ -359,7 +389,7 @@ async function bootLateStorage(beforeStorage?: (pages: PageHost) => Promise<void
 }
 
 // users.json 加载结果的上报本身也可能抛（宿主经 AppOptions.logger 注入的 logger 抛错），失败的告警与成功的 debug 都算：
-// 不接住的话，storage 已在线时 apply 的 await 抛出、authority 激活失败，受限能力全部 fail-closed。
+// 不接住的话，apply 的 await 抛出、authority 激活失败，受限能力全部 fail-closed。
 // 缺省 logger 经 LogHub 逐个隔离订阅者，订阅者抛错到不了插件，所以这里用会抛错的宿主 logger。
 describe('authority：加载结果的上报自身抛错', () => {
   /** 宿主注入的 logger：child 返回自身，只在指定级别遇到指定消息时抛错 */

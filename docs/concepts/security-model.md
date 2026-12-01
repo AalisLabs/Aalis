@@ -436,6 +436,7 @@ owner 与她的私聊、WebUI 与终端的会话都不带；她回复里的媒�
 4. **进程级网络策略**（`setNetworkPolicy`）：owner 经 core 的 `network` 配置可以
    关闭私网拦截（`blockPrivate:false`，用于本地自动化）、追加 `denyCidrs`（IPv4 或 IPv6 网段）、限定 `allowedPorts`。
    这项策略由 `plugin-authority` 注入，改了 `network` 段即时生效；写错时经出网闸的请求一律拒绝，直到改对。
+   权限插件没在运行时不注入，从没激活过的话策略是默认的（只拦内网地址），见 [authority 服务](../services/authority.md) 的「网络出口」。
 
 消费者侧用法很简单（一行替换 `fetch`），全仓已有十几处复用——onebot 附件下载、media、ASR、ollama、
 office、webui 图片代理、http 工具：

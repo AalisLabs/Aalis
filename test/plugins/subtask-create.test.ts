@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
-import type { App } from '../../packages/core/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { recordRoom } from '../fixtures/rooms.js';
 import { startSubtaskHub } from '../fixtures/subtask.js';
 
@@ -65,9 +67,17 @@ describe('create_subtask：子会话带着写下的设置出生', () => {
 });
 
 describe('create_subtask：子会话的模型', () => {
+  /** 权限插件必需的 storage：内存里的，由一个插件提供 */
+  const storagePlugin = definePlugin({
+    name: 'zz-storage',
+    uses: { provide },
+    apply: caps => {
+      caps.provide.use(storage, memoryStorage().service as never);
+    },
+  });
   /** 装上权限插件，CTX 的发言者是 1 级 */
   async function gated(doc: Record<string, unknown> = {}) {
-    const hub = await setup({ doc: { owners: [OWNER], ...doc }, plugins: [authorityPlugin] });
+    const hub = await setup({ doc: { owners: [OWNER], ...doc }, plugins: [storagePlugin, authorityPlugin] });
     hub.app.bind({ authority }).authority.use.setUserLevel({ platform: CTX.platform, userId: CTX.userId }, 1);
     return hub;
   }

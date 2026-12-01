@@ -97,7 +97,7 @@ describe('UserStore：加载失败后拒写，不让全量快照覆盖原数据'
     const m = new AuthorityManager(mkConfig(), silentLogger(), firstReadFails);
     await m.init(); // 读不出 → 拒写
     m.setUserLevel({ platform: 'onebot', userId: 'x' }, 0);
-    await m.init(); // storage 重新上线，重读成功
+    await m.init(); // storage 换人，重读成功
     await m.flushed();
 
     const data = JSON.parse(await readFile(file, 'utf-8'));
@@ -105,6 +105,31 @@ describe('UserStore：加载失败后拒写，不让全量快照覆盖原数据'
       level: 0,
       note: '老朋友',
     });
+  });
+
+  it('拒写期间删掉文件里有、内存里没有的记录：重读成功后它不随文件回来', async () => {
+    const file = join(dir, 'users.json');
+    await writeFile(
+      file,
+      JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 }, 'onebot:keep': { level: 2 } } }),
+    );
+    let reads = 0;
+    const firstReadFails = {
+      readFile: async (uri: string) => {
+        if (++reads === 1) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        return fsStorage().readFile(uri, 'utf-8');
+      },
+      writeFile: async (_uri: string, data: string) => writeFile(file, data),
+    } as unknown as StorageService;
+
+    const m = new AuthorityManager(mkConfig(), silentLogger(), firstReadFails);
+    await m.init(); // 读不出 → 拒写，内存表是空的
+    m.removeUser('onebot', 'banned');
+    await m.init(); // storage 换人，重读成功
+    await m.flushed();
+
+    expect(m.listUsers().map(user => user.userId)).toEqual(['keep']);
+    expect(JSON.parse(await readFile(file, 'utf-8')).users).toEqual({ 'onebot:keep': { level: 2 } });
   });
 
   it('重读在飞期间沿用上次的拒写判定：插进来的 save 不覆盖读不懂的原文件', async () => {
@@ -126,7 +151,7 @@ describe('UserStore：加载失败后拒写，不让全量快照覆盖原数据'
 
     const m = new AuthorityManager(mkConfig(), silentLogger(), slowReload);
     await m.init(); // 非 v5 → 拒写
-    // storage 重新上线时 follow 对同一个 manager 再跑一次 init；读还没回来时插进一次等级改动
+    // storage 换人时 follow 对同一个 manager 再跑一次 init；读还没回来时插进一次等级改动
     let release = () => {};
     gate = new Promise<void>(r => {
       release = () => r();
@@ -175,6 +200,76 @@ describe('UserStore：加载失败后拒写，不让全量快照覆盖原数据'
     const data = JSON.parse(await readFile(file, 'utf-8'));
     expect(data.users['onebot:banned'].level).toBe(-5);
     expect(data.users['onebot:newbie'].level).toBe(3);
+  });
+
+  // storage 换成另一家时前一次还在旧的一家上读：两次读到的是两份文件，只有后发起的那次算数
+  /** 各次读取各自停住，放行第 n 道闸时交回 results[n]（是 Error 就抛出） */
+  function overlapping(results: Array<string | Error>) {
+    const gates: Array<() => void> = [];
+    const written: string[] = [];
+    const service = {
+      readFile: async () => {
+        const result = results[gates.length];
+        await new Promise<void>(r => gates.push(r));
+        if (result instanceof Error) throw result;
+        return result;
+      },
+      writeFile: async (_uri: string, data: string) => void written.push(data),
+    } as unknown as StorageService;
+    return { service, gates, written };
+  }
+  const BANNED = JSON.stringify({ version: 5, users: { 'onebot:banned': { level: -5 } } });
+
+  it('两次 load 重叠、先发起的那次后读完：等级表是后发起的那次读到的', async () => {
+    const { service, gates, written } = overlapping([
+      JSON.stringify({ version: 5, users: { 'onebot:other': { level: 1 } } }),
+      BANNED,
+    ]);
+    const m = new AuthorityManager(mkConfig(), silentLogger(), service);
+    const first = m.init();
+    const second = m.init();
+    gates[1]();
+    await second;
+    gates[0]();
+    await first;
+    m.setUserLevel({ platform: 'onebot', userId: 'newbie' }, 3);
+    m.save();
+    await m.flushed();
+
+    expect(m.meetsLevel({ platform: 'onebot', userId: 'banned' }, 0), '先发起的那次盖掉了封禁').toBe(false);
+    expect(Object.keys(JSON.parse(written.at(-1) ?? '{}').users ?? {}).sort()).toEqual([
+      'onebot:banned',
+      'onebot:newbie',
+    ]);
+  });
+
+  it('两次 load 重叠、先发起的那次后读完且读不出：不因它拒写', async () => {
+    const { service, gates, written } = overlapping([
+      Object.assign(new Error('EACCES: permission denied, open users.json'), { code: 'EACCES' }),
+      BANNED,
+    ]);
+    const errors: string[] = [];
+    const logger = {
+      child: () => logger,
+      debug() {},
+      info() {},
+      warn() {},
+      error: (msg: string) => errors.push(msg),
+    } as unknown as Logger;
+    const m = new AuthorityManager(mkConfig(), logger, service);
+    const first = m.init();
+    const second = m.init();
+    gates[1]();
+    await second;
+    gates[0]();
+    await first;
+    m.setUserLevel({ platform: 'onebot', userId: 'newbie' }, 3);
+    m.save();
+    await m.flushed();
+
+    expect(m.persistBlocked).toBe(false);
+    expect(written).toHaveLength(1);
+    expect(errors, '不算数的那次读取照样记了「不再写入该文件」').toEqual([]);
   });
 
   it('读取抛出转不成字符串的值：load 照样解除推迟、按读不懂拒写，flushed 能落定', async () => {

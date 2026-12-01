@@ -3,6 +3,7 @@ import { agent } from '../../packages/api-agent/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
@@ -13,6 +14,7 @@ import { type IncomingMessage, WellKnownMetadataKeys } from '../../packages/sche
 import { hostedApp } from '../fixtures/app.js';
 import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -67,6 +69,7 @@ async function host(opts: { sessions?: boolean } = {}) {
   await registerHubs(app);
   const bound = app.bind({ provide, messageArchive, agent });
   if (opts.sessions !== false) bound.provide.use(sessionManager, sessionTableManager(SESSIONS));
+  bound.provide.use(storage, memoryStorage().service as never);
   await app.plugin(memoryInMemory);
   await app.plugin(authorityPlugin, {});
   return { app, bound };

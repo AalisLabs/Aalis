@@ -8,6 +8,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { mkConfig, silentLogger } from '../fixtures/authority.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // users.json 落盘：save() 只把写挂到 saveChain 上就同步返回。拆卸路径必须 await flushed()，
@@ -60,7 +61,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
   it('flushed() 等到写真正完成；不等它则写还在飞', async () => {
     const done = { written: false };
     const m = new AuthorityManager(mkConfig({ owners: [] }), silentLogger(), slowStorage(done));
-    await m.init(); // 首次读取落定之前 save 不写盘
+    await m.init();
 
     m.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5); // 封禁：安全语义，丢不得
     m.save();
@@ -146,8 +147,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
         payloads.push(data);
       },
     } as unknown as StorageService;
-    // 只让等级表那一层的日志抛：manager 自己的 debug 照常。首次读取落定之前 save 不写盘，
-    // 读取时的日志照常，读完才开始抛
+    // 只让等级表那一层的日志抛：manager 自己的 debug 照常。读取时的日志照常，读完才开始抛
     let sinkBroken = false;
     const sink = (): void => {
       if (sinkBroken) throw new Error('sink 挂了');
@@ -197,9 +197,9 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     expect(done.uri).toBe('data:/users.json');
   });
 
-  // storage 的提供者经 optional 依赖又用到 authority（如 storage-local → doctor → commands → authority）时两者成环，
-  // 关停只先放行双方收尾，后登记的 storage 可能先关完、撤下服务，authority 清理时它已不在
-  it('storage 提供者与 authority 经 optional 依赖成环且先关：停机时等级表照样写进 storage', async () => {
+  // storage 的提供者经 optional 依赖又用到 authority（如 storage-local → doctor → commands → authority）时两者成环；
+  // authority 对 storage 是必需依赖，仍是 authority 整个关完 storage 才开始关
+  it('storage 提供者经 optional 依赖用到 authority、两者成环：停机时等级表照样写进 storage', async () => {
     const payloads: string[] = [];
     const store = {
       listRoots: () => [DATA_ROOT],
@@ -224,7 +224,6 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     await app.plugin(authorityPlugin, {});
     await app.plugin(storagePlugin, {});
     await pluginsSettled(app);
-    await new Promise(resolve => setTimeout(resolve, 0)); // 首次读取落定，之后的改动才写盘
     host.authority.use.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
 
     await app.stop();
@@ -254,9 +253,72 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
       }),
     );
     await app.plugin(authorityPlugin, {});
-    await new Promise(resolve => setTimeout(resolve, 0)); // 首次读取落定，之后的改动才写盘
 
     await app.stop();
     expect(done.written, '停机返回时收尾之后排上的写还在飞').toBe(true);
+  });
+});
+
+// storage 是必需依赖：它的提供者要离开时，authority 先被拿下、整个关完，提供者才开始关。收尾与清理里的落盘都写得进去
+describe('authority 关完之前 storage 一直在', () => {
+  const alice = { platform: 'onebot', userId: 'alice' };
+
+  it('停用 storage 的提供者：authority 随之先关完，收尾里把还没落盘的改动写进 storage', async () => {
+    const disk = memoryStorage();
+    const { app } = hostedApp();
+    provideEvents(app);
+    apps.push(app);
+    const host = app.bind({ authority: optional(authority) });
+    await app.plugin(authorityPlugin, {});
+    await app.plugin(
+      definePlugin({
+        name: 'zz-storage',
+        uses: { provide },
+        apply(caps) {
+          caps.provide.use(storage, disk.service as never);
+        },
+      }),
+    );
+    await pluginsSettled(app);
+    // 改了不调 save：落盘交给收尾
+    host.authority.use.setUserLevel(alice, -5);
+
+    await app.plugins.disable('zz-storage');
+    const saved = JSON.parse(disk.files.get('data:/users.json') ?? '{}');
+    expect(saved.users?.['onebot:alice']?.level, 'storage 先关了，authority 的改动没写进去').toBe(-5);
+  });
+
+  it('storage 的提供者经 optional 依赖也用到 authority（两者成环）：停机时 authority 清理里的写照样写进 storage', async () => {
+    const disk = memoryStorage();
+    const { app } = hostedApp();
+    provideEvents(app);
+    apps.push(app);
+    // 收尾时改一次等级、不调 save：它提供 authority 经 optional 依赖用到的 approvals、自己又经 optional 依赖用到 authority，
+    // 先于 authority 登记，环内先都收尾、authority 后登记先收尾，这次改动落在 authority 收尾之后，由它的清理落盘
+    await app.plugin(
+      definePlugin({
+        name: 'zz-late-change',
+        uses: { provide, lifecycle, authority: optional(authority) },
+        apply(caps) {
+          caps.provide.use(approvals, {} as never);
+          caps.lifecycle.use.onDrain(() => caps.authority.use.setUserLevel(alice, -5));
+        },
+      }),
+    );
+    await app.plugin(authorityPlugin, {});
+    await app.plugin(
+      definePlugin({
+        name: 'zz-storage',
+        uses: { provide, authority: optional(authority) },
+        apply(caps) {
+          caps.provide.use(storage, disk.service as never);
+        },
+      }),
+    );
+    await pluginsSettled(app);
+
+    await app.stop();
+    const saved = JSON.parse(disk.files.get('data:/users.json') ?? '{}');
+    expect(saved.users?.['onebot:alice']?.level, 'authority 清理时 storage 已经撤下，改动没写进去').toBe(-5);
   });
 });

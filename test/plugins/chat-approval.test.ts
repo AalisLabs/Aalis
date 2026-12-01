@@ -391,6 +391,7 @@ async function stubbed(presenceMs = 10 * MINUTE) {
   const { app } = hostedApp({ owners: [OWNER_QQ] });
   apps.push(app);
   await registerHubs(app);
+  app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   await app.plugin(memoryInMemoryPlugin);
   const adapterPlugin = definePlugin({
     name: '@test/chat-adapter',

@@ -5,11 +5,13 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionInfo, type SessionPlace, sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { type App, type Logger, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { adapterPlugin, fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 
@@ -448,6 +450,7 @@ describe('与 authority 的可选环', () => {
     await registerHubs(app);
     const host = app.bind({ provide, events, sessionManager });
     host.provide.use(memory, fakeMemory() as never);
+    host.provide.use(storage, memoryStorage().service as never);
     await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
     for (const plugin of order) await app.plugin(plugin);
     for (const plugin of order) expect(app.plugins.getPlugin(plugin.name)?.state, plugin.name).toBe('active');

@@ -594,7 +594,7 @@ describe('未落盘时的等级管理回执', () => {
     expect(await act('deleteUser', { rowKey: 'onebot:777' })).toContain(NOTE);
   });
 
-  it('写 users.json 失败（storage 不在线等）：三个入口的回执注明未写入，写成功后附注消失', async () => {
+  it('写 users.json 失败：三个入口的回执注明未写入，写成功后附注消失', async () => {
     const SAVE_NOTE = '未写入 users.json（写入失败，见日志）';
     let failing = true;
     const { act, runCommand } = await boot({

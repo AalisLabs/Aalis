@@ -21,7 +21,6 @@ const SOURCE = {
   levelNotInteger: '等级必须是整数',
   levelSet: '已把 {target} 的等级设为 {level}',
   persistBlocked: '仅本次运行生效，未写入 users.json：它读不出来，修好数据目录里的 state/users.json 后重启',
-  awaitingFirstLoad: '未写入 users.json（等级表尚未载入），载入后写入',
   saveFailedRetry: '未写入 users.json（写入失败，见日志），下次保存时重试',
   badIdentity: '身份要写成「平台:用户 ID」，收到的是 {key}',
   commandKind: '指令',

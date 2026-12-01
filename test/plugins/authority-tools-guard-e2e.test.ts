@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { services } from '../../packages/core/src/index.js';
+import { provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { selfInitiatedActor } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { memoryStorage } from '../fixtures/memory-storage.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -31,6 +33,7 @@ async function makeApp(appConfig: Record<string, unknown> = {}) {
   // authority 读的是顶层宿主配置（restrictedPolicy / owners / confirmOverrides 等），不是插件入参
   const { app } = hostedApp(appConfig);
   provideEvents(app);
+  app.bind({ provide }).provide.use(storage, memoryStorage().service as never);
   await app.plugins.register(toolsPlugin, {});
   await app.plugins.register(authorityPlugin, {});
   return app;
