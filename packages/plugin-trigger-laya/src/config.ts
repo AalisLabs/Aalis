@@ -24,7 +24,12 @@ export const configSchema = defineConfig({
     label: t('triggerOnPokeLabel'),
     default: true,
   },
-  triggerNames: { type: 'string', label: t('triggerNamesLabel'), default: '' },
+  triggerNames: {
+    type: 'string',
+    label: t('triggerNamesLabel'),
+    description: t('triggerNamesDescription'),
+    default: '',
+  },
   muteKeywords: { type: 'string', label: t('muteKeywordsLabel'), default: '' },
   muteTimeSeconds: {
     type: 'number',

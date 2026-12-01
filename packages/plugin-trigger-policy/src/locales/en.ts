@@ -15,6 +15,8 @@ export default defineLocale<Source>()({
   triggerOnPokeDescription:
     'Pokes and similar attention actions trigger right away like an @; when off, such actions fall back to the normal willingness assessment and do not force a reply.',
   triggerNamesLabel: 'Trigger name aliases (comma- or newline-separated)',
+  triggerNamesDescription:
+    "A message that contains any of these names anywhere counts as addressing her; the active persona's name and nicknames count too. Matching is by substring: a very short name (such as a single character) also matches unrelated messages that happen to contain it.",
   muteKeywordsLabel: 'Mute keywords (comma- or newline-separated)',
   muteTimeSecondsLabel: 'Mute duration on keyword match (seconds)',
   fixedIntervalLabel: 'Fixed interval (trigger every N messages)',

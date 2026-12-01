@@ -116,7 +116,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 | `intervalMode` | select | `'both'` | 间隔模式：`fixed` / `dynamic` / `both` |
 | `triggerOnAt` | boolean | `true` | 检测 @ 提及：@ 自己算被点名，点名直接开口，回合记为 immediate |
 | `triggerOnPoke` | boolean | `true` | 戳一戳直触发：戳一戳等注意力动作视同 @ 即时触发；关闭后此类动作落回正常意愿评估，不强制回复。 |
-| `triggerNames` | string | `''` | 触发名别名（逗号或换行分隔） |
+| `triggerNames` | string | `''` | 触发名别名（逗号或换行分隔）。消息正文里出现其中任一个名字就算点名，在用的人设的名字与昵称也算。按子串匹配：名字太短（如单个字）时，正好含有它的别的话也会被当成点名。 |
 | `muteKeywords` | string | `''` | 禁言关键词（逗号或换行分隔） |
 | `muteTimeSeconds` | number | `60` | 禁言关键词命中时长（秒） |
 | `fixedInterval` | number | `5` | 固定间隔（每 N 条触发） |

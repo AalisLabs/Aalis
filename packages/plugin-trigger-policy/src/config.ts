@@ -35,7 +35,13 @@ export const configSchema = defineConfig({
     description: t('triggerOnPokeDescription'),
     session: ROOM,
   },
-  triggerNames: { type: 'string', label: t('triggerNamesLabel'), default: '', session: ROOM },
+  triggerNames: {
+    type: 'string',
+    label: t('triggerNamesLabel'),
+    description: t('triggerNamesDescription'),
+    default: '',
+    session: ROOM,
+  },
   muteKeywords: { type: 'string', label: t('muteKeywordsLabel'), default: '', session: ROOM },
   muteTimeSeconds: {
     type: 'number',

@@ -14,6 +14,8 @@ const SOURCE = {
   triggerOnPokeLabel: '戳一戳直触发',
   triggerOnPokeDescription: '戳一戳等注意力动作视同 @ 即时触发；关闭后此类动作落回正常意愿评估，不强制回复。',
   triggerNamesLabel: '触发名别名（逗号或换行分隔）',
+  triggerNamesDescription:
+    '消息正文里出现其中任一个名字就算点名，在用的人设的名字与昵称也算。按子串匹配：名字太短（如单个字）时，正好含有它的别的话也会被当成点名。',
   muteKeywordsLabel: '禁言关键词（逗号或换行分隔）',
   muteTimeSecondsLabel: '禁言关键词命中时长（秒）',
   fixedIntervalLabel: '固定间隔（每 N 条触发）',

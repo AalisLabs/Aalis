@@ -12,6 +12,8 @@ export default defineLocale<Source>()({
     'An @ to the assistant counts as a mention (as do pokes and its name). A mention does not force a reply; the model decides. When judging is unavailable, it only replies to mentions.',
   triggerOnPokeLabel: 'Pokes count as mentions',
   triggerNamesLabel: 'Mention aliases (comma- or newline-separated)',
+  triggerNamesDescription:
+    "A message that contains any of these names anywhere counts as addressing her; the active persona's name and nicknames count too. Matching is by substring: a very short name (such as a single character) also matches unrelated messages that happen to contain it.",
   muteKeywordsLabel: 'Mute keywords (comma- or newline-separated)',
   muteTimeSecondsLabel: 'Mute duration on keyword match (seconds)',
   mediaWaitMsLabel: 'Attachment recognition wait limit (ms)',
