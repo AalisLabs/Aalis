@@ -7,6 +7,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { type ProcessService, processService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -118,10 +119,10 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     const { mem } = await inMemory();
     const expander = expanderOn(mem);
     const forward = [{ type: 'forward', data: { id: 'F-s' } }];
-    await expander.expandForwards(null, forward, P);
+    await expander.expandForwards(null, forward, P, storeInSession({} as StorageService, P));
     expect((await expander.getOrLoadForward('F-s'))?.sessionIds).toEqual([P]);
-    await expander.expandForwards(null, forward, G);
-    await expander.expandForwards(null, forward, G);
+    await expander.expandForwards(null, forward, G, storeInSession({} as StorageService, G));
+    await expander.expandForwards(null, forward, G, storeInSession({} as StorageService, G));
     expect((await expander.getOrLoadForward('F-s'))?.sessionIds).toEqual([P, G]);
     await new Promise(resolve => setImmediate(resolve));
     expect(await mem.getMetadata(NS, 'F-s')).toMatchObject({ sessionIds: [P, G] });
@@ -130,13 +131,28 @@ describe('forward-expand: 条目记下收到它的会话', () => {
   it('关掉展开的、顶层获取失败的：只记下收到它的会话，写进持久化层；别的会话再收到时补上', async () => {
     const { mem } = await inMemory();
     const off = expanderOn(mem, { ...CFG, enabled: false });
-    await off.expandForwards(null, [{ type: 'forward', data: { id: 'F-off' } }], P);
-    await off.expandForwards(null, [{ type: 'forward', data: { id: 'F-off' } }], G);
+    await off.expandForwards(
+      null,
+      [{ type: 'forward', data: { id: 'F-off' } }],
+      P,
+      storeInSession({} as StorageService, P),
+    );
+    await off.expandForwards(
+      null,
+      [{ type: 'forward', data: { id: 'F-off' } }],
+      G,
+      storeInSession({} as StorageService, G),
+    );
     expect(await off.getOrLoadForward('F-off')).toEqual({ sessionIds: [P, G] });
     const failing = expanderOn(mem, CFG, async () => {
       throw new Error('<占位原话>');
     });
-    await failing.expandForwards(null, [{ type: 'forward', data: { id: 'F-fail' } }], P);
+    await failing.expandForwards(
+      null,
+      [{ type: 'forward', data: { id: 'F-fail' } }],
+      P,
+      storeInSession({} as StorageService, P),
+    );
     expect(await failing.getOrLoadForward('F-fail')).toEqual({ sessionIds: [P] });
     await new Promise(resolve => setImmediate(resolve));
     expect(await mem.getMetadata(NS, 'F-off')).toEqual({ sessionIds: [P, G] });
@@ -150,10 +166,10 @@ describe('forward-expand: 条目记下收到它的会话', () => {
     const forward = [
       { type: 'forward', data: { id: 'F-outer', content: [node([{ type: 'forward', data: { id: 'F-inner' } }])] } },
     ];
-    await expander.expandForwards(null, forward, P);
+    await expander.expandForwards(null, forward, P, storeInSession({} as StorageService, P));
     expect((await expander.getOrLoadForward('F-outer'))?.fullText).toContain('F-inner 已超过深度上限');
     expect(await expander.getOrLoadForward('F-inner')).toEqual({ sessionIds: [P] });
-    await expander.expandForwards(null, forward, G);
+    await expander.expandForwards(null, forward, G, storeInSession({} as StorageService, G));
     expect(await expander.getOrLoadForward('F-inner')).toEqual({ sessionIds: [P, G] });
   });
 

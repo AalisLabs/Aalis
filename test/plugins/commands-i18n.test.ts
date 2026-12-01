@@ -295,7 +295,7 @@ describe('内置指令的说明与回复按会话的语言', () => {
     const s = await setup();
     s.host.commands.use.setExecutionGuard(async () => ({ ok: true }));
     expect((await s.ask(await s.session(['en']), '/clear -t bogus')).content).toBe(
-      'Unknown clear type: bogus. Available types: all, context. See /help clear',
+      'Unknown clear type: bogus. Available types: all, context, audio, file, image, video. See /help clear',
     );
   });
 
@@ -306,6 +306,11 @@ describe('内置指令的说明与回复按会话的语言', () => {
     expect(lines.filter(line => line.startsWith('  - '))).toEqual([
       '  - all: All types',
       '  - context: Message history and session context (including summaries and to-dos)',
+      // 会话服务登记它存下的附件的四种
+      '  - audio: Voice cache',
+      '  - file: File cache',
+      '  - image: Image cache',
+      '  - video: Video cache',
       '  - zz-kind: Probe kind',
     ]);
   });

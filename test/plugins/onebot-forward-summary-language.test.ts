@@ -6,6 +6,7 @@ import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
+import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
@@ -73,7 +74,12 @@ describe('合并转发摘要的提示词', () => {
 
     const out = withForwards(
       '<forward id="F1">[合并转发消息]</forward>',
-      await expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 's'),
+      await expander.expandForwards(
+        null,
+        [{ type: 'forward', data: { id: 'F1' } }],
+        's',
+        storeInSession({} as StorageService, 's'),
+      ),
     );
 
     expect(out).toContain('<摘要>');

@@ -10,6 +10,7 @@ import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, type ServiceSelection } from '../../packages/core/src/index.js';
+import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
@@ -114,7 +115,12 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
 
     const out = withForwards(
       '<forward id="F1">[合并转发消息]</forward>',
-      await expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 'onebot:t:group:1'),
+      await expander.expandForwards(
+        null,
+        [{ type: 'forward', data: { id: 'F1' } }],
+        'onebot:t:group:1',
+        storeInSession(storageRef.use, 'onebot:t:group:1'),
+      ),
     );
 
     expect(described, '识别应拿到落盘后的 ref，而非原始 src').toHaveLength(1);

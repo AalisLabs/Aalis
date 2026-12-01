@@ -6,7 +6,7 @@ import type { ProcessService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type ForwardedChat, forwardPlaceholder } from '@aalis/schema-message';
-import { cacheOneAttachment } from './attachment-cache.js';
+import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
 import type { ExpandedForward, ForwardMediaTask } from './forward.js';
 import { expandForward, forwardedChat, participantsForModel } from './forward.js';
 import { rememberLandedAlias } from './media-alias.js';
@@ -98,9 +98,15 @@ export interface ForwardExpander<TState> {
   getOrLoadForward(id: string): Promise<ForwardEntry | undefined>;
   /**
    * 展开消息段里的各段转发，按出现先后交出（同一 id 只交一次），各项是给模型的信封加给界面的事实；正文里它们的占位由归档文本
-   * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。没有 forward 段时交空数组
+   * 换回展开。各段（连同嵌套在里面的）都记下这个会话收到了它。转发里的媒体经 store 落盘：收到这条消息的一方给它收到的附件的那个
+   * 存法，与直接收到的附件同一条规则（还在路上时清理不删）。没有 forward 段时交空数组
    */
-  expandForwards(state: TState, segments: OneBotMessageSegment[], sessionId: string): Promise<ForwardedChat[]>;
+  expandForwards(
+    state: TState,
+    segments: OneBotMessageSegment[],
+    sessionId: string,
+    store: StoreAttachment,
+  ): Promise<ForwardedChat[]>;
   /**
    * 清空转发原文：本展开器的内存缓存与持久化层（/clear all 用），返回持久化层删除的条数。
    * 没有按会话清理的版本：条目记下的会话只用于取用判定。
@@ -388,7 +394,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
    * 单条转发识别数量受 recognitionMaxItems 截断，超出项保持占位符。
    */
   function createMediaResolver(
-    sessionId: string,
+    store: StoreAttachment,
     mediaSvc: MediaService,
     concurrency: number,
   ): (tasks: ForwardMediaTask[]) => Promise<Map<string, string | undefined>> {
@@ -402,7 +408,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           proc,
           task.kind,
           task.src,
-          sessionId,
+          store,
           attachmentMaxBytes,
           logger,
           signal,
@@ -459,6 +465,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     state: TState,
     segments: OneBotMessageSegment[],
     sessionId: string,
+    store: StoreAttachment,
   ): Promise<ForwardedChat[]> {
     const forwards = collectForwardSegments(segments);
     const expandIds = [...new Set(forwards.map(f => f.id))];
@@ -476,7 +483,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
 
     const mediaSvc = media.present ? media.use : undefined;
     const concurrency = Math.max(1, forwardCfg.imageRecognitionConcurrency);
-    const resolveMedia = mediaSvc ? createMediaResolver(sessionId, mediaSvc, concurrency) : undefined;
+    const resolveMedia = mediaSvc ? createMediaResolver(store, mediaSvc, concurrency) : undefined;
 
     // 多 forward id 并行展开：串行 for 会让第二条转发的「取源+落盘」排在第一条的
     // 识别队列之后——正是两阶段化要消灭的事故形状（探针实证）。id 互相独立

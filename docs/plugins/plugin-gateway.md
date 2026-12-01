@@ -52,6 +52,8 @@ export default definePlugin({
 
 过了 `inbound:command`、进 `inbound:trigger` 之前，代号没变的把这条交给 agent 的 `arrive`、等它返回：群里（有聊天窗口的会话）不带来源的话在这里一到就记进聊天记录，记完才判要不要回，聊天记录因此按到的先后排；记下的时间戳写在消息的 `recordedAt` 上（schema-message），之后读聊天记录当判定上下文的相位按它截到这一条之前。被指令相位吞掉的不记；agent 不在时不记。
 
+一条入站在这里的处理到此为止（被相位挡下、放掉、交给 agent 的那一轮结束）时，还没标交接完的，网关在消息上标交接完的时刻（`handedOver`）；交给 agent 的在它进 agent 的通道时就已标上。存了附件的写入方据此判附件还在不在路上（见 api-media 的 `inboundMedia`）；没一到就记的输入以它为位置（schema-message 的 `placeOf`）。
+
 `InboundPhaseData = { message: IncomingMessage; metadata: Record<string, unknown>; agent: AgentService | undefined; chat?: ChatScope }`
 
 同一相位内多个 handler 按 **登记方的位次**（插件按实例 id，同一插件按登记先后）执行 Koa 风格洋葱模型，无优先级数字。

@@ -15,7 +15,7 @@
 import { Buffer } from 'node:buffer';
 import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
-import { clearSessionMedia, sessionMediaUri } from '@aalis/api-media';
+import { clearSessionMedia, writeSessionMedia } from '@aalis/api-media';
 import type {} from '@aalis/api-memory'; // declaration merging：memory:clear 钩子与 memory:clear-type 贡献点类型
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
@@ -266,7 +266,7 @@ function registerDraw(caps: Caps): void {
     },
     handler: async (args, callCtx) => {
       try {
-        const dir = sessionMediaUri('image', callCtx.sessionId, MEDIA_WRITER);
+        const place = { kind: 'image' as const, sessionId: callCtx.sessionId, writer: MEDIA_WRITER };
         const source = String(args.source ?? '');
         if (!source.trim()) return JSON.stringify({ error: 'source 为空' });
         if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
@@ -281,10 +281,7 @@ function registerDraw(caps: Caps): void {
         );
         const { width, height } = cssSize(png, cfg.scale);
 
-        const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(png));
-        const hash = Buffer.from(digest).toString('hex').slice(0, 16);
-        const uri = `${dir}/draw-${hash}.png`;
-        await storage.writeFile(uri, png);
+        const uri = await writeSessionMedia(storage, place, png, 'png', 'draw-');
         logger.info(`draw_image 渲染完成 mode=${plan.mode} ${width}x${height}@${cfg.scale}x → ${uri}`);
         return JSON.stringify({
           uri,
@@ -332,7 +329,7 @@ function registerDraw(caps: Caps): void {
     },
     handler: async (args, callCtx) => {
       try {
-        const dir = sessionMediaUri('image', callCtx.sessionId, MEDIA_WRITER);
+        const place = { kind: 'image' as const, sessionId: callCtx.sessionId, writer: MEDIA_WRITER };
         const source = String(args.source ?? '');
         if (!source.trim()) return JSON.stringify({ error: 'source 为空' });
         if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
@@ -363,23 +360,14 @@ function registerDraw(caps: Caps): void {
           });
         }
 
-        const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(gif));
-        const hash = Buffer.from(digest).toString('hex').slice(0, 16);
-        const uri = `${dir}/draw-${hash}.gif`;
-        await storage.writeFile(uri, gif);
+        const uri = await writeSessionMedia(storage, place, gif, 'gif', 'draw-');
         // 检查帧：首帧+中帧落盘，供 agent 在没把握时**可选**用 analyze_image 核对——
         // 不是默认路径。本地视觉推理慢（33b 单张可达数分钟），默认自检会把 2 秒的动图
         // 拖成几分钟、还挤占入站识别的产能（实测已踩），故降级为提示、由模型按需取用。
-        const midIdx = Math.floor(frames.length / 2);
+        // 与动图一样经 writeSessionMedia 写：与收这个会话目录的空目录互斥
         const checkFrames: string[] = [];
-        for (const [tag, idx] of [
-          ['f0', 0],
-          ['fmid', midIdx],
-        ] as const) {
-          const fUri = `${dir}/draw-${hash}-${tag}.png`;
-          await storage.writeFile(fUri, frames[idx]);
-          checkFrames.push(fUri);
-        }
+        for (const idx of [0, Math.floor(frames.length / 2)])
+          checkFrames.push(await writeSessionMedia(storage, place, frames[idx], 'png', 'draw-'));
         logger.info(
           `draw_animation 渲染完成 mode=${plan.mode} ${width}x${height} ${frames.length}帧@${fps}fps ` +
             `${(gif.byteLength / 1024).toFixed(0)}KB anims=${r.animationCount} → ${uri}`,

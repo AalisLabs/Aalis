@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { inOrder, type Tails } from '../../packages/plugin-adapter-onebot/src/in-order.js';
+import { inOrder, type Tails } from '../../packages/api-gateway/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // 按键排队交付：同一个键的各件，备从调用时就开始、各件同时做；交按调用的先后一件一件做。不同的键互不等待；
-// 哪一步抛的错都只报一次、不拦后面的；没有在途的键不留记录。
+// 哪一步抛的错都以这一件交回的 Promise 拒绝、不拦后面的；没有在途的键不留记录。
 // ════════════════════════════════════════════════════════════
 
 /** 一个由用例放行的门 */
@@ -33,29 +33,19 @@ describe('按键排队交付', () => {
     const log: string[] = [];
     const slow = gate();
     const delivering = gate();
-    inOrder(
-      tails,
-      'k',
-      async () => {
-        log.push('备1');
-        await slow.opened;
-        return async () => {
-          log.push('交1');
-          await delivering.opened;
-          log.push('交完1');
-        };
-      },
-      () => {},
-    );
-    inOrder(
-      tails,
-      'k',
-      async () => {
-        log.push('备2');
-        return async () => void log.push('交2');
-      },
-      () => {},
-    );
+    inOrder(tails, 'k', async () => {
+      log.push('备1');
+      await slow.opened;
+      return async () => {
+        log.push('交1');
+        await delivering.opened;
+        log.push('交完1');
+      };
+    });
+    inOrder(tails, 'k', async () => {
+      log.push('备2');
+      return async () => void log.push('交2');
+    });
     await tick();
     expect(log).toEqual(['备1', '备2']);
     slow.open();
@@ -70,21 +60,11 @@ describe('按键排队交付', () => {
     const tails: Tails = new Map();
     const log: string[] = [];
     const slow = gate();
-    inOrder(
-      tails,
-      'a',
-      async () => {
-        await slow.opened;
-        return async () => void log.push('a');
-      },
-      () => {},
-    );
-    inOrder(
-      tails,
-      'b',
-      async () => async () => void log.push('b'),
-      () => {},
-    );
+    inOrder(tails, 'a', async () => {
+      await slow.opened;
+      return async () => void log.push('a');
+    });
+    inOrder(tails, 'b', async () => async () => void log.push('b'));
     await tick();
     expect(log).toEqual(['b']);
     slow.open();
@@ -97,34 +77,14 @@ describe('按键排队交付', () => {
     const log: string[] = [];
     const errors: unknown[] = [];
     const first = gate();
-    inOrder(
-      tails,
-      'k',
-      async () => {
-        await first.opened;
-        return async () => void log.push('1');
-      },
-      err => errors.push(err),
-    );
+    inOrder(tails, 'k', async () => {
+      await first.opened;
+      return async () => void log.push('1');
+    }).catch(err => errors.push(err));
     // 这一件备的时候马上被拒，这时还没轮到它
-    inOrder(
-      tails,
-      'k',
-      () => Promise.reject(new Error('备坏了')),
-      err => errors.push(err),
-    );
-    inOrder(
-      tails,
-      'k',
-      async () => () => Promise.reject(new Error('交坏了')),
-      err => errors.push(err),
-    );
-    inOrder(
-      tails,
-      'k',
-      async () => async () => void log.push('4'),
-      err => errors.push(err),
-    );
+    inOrder(tails, 'k', () => Promise.reject(new Error('备坏了'))).catch(err => errors.push(err));
+    inOrder(tails, 'k', async () => () => Promise.reject(new Error('交坏了'))).catch(err => errors.push(err));
+    inOrder(tails, 'k', async () => async () => void log.push('4')).catch(err => errors.push(err));
     await tick();
     await tick();
     expect(unhandled).toEqual([]);
@@ -139,21 +99,11 @@ describe('按键排队交付', () => {
   it('没有在途的键不留记录：一件交完时后面还排着的不摘，都交完才摘', async () => {
     const tails: Tails = new Map();
     const second = gate();
-    inOrder(
-      tails,
-      'k',
-      async () => async () => {},
-      () => {},
-    );
-    inOrder(
-      tails,
-      'k',
-      async () => {
-        await second.opened;
-        return async () => {};
-      },
-      () => {},
-    );
+    inOrder(tails, 'k', async () => async () => {});
+    inOrder(tails, 'k', async () => {
+      await second.opened;
+      return async () => {};
+    });
     await tick();
     await tick();
     expect([...tails.keys()]).toEqual(['k']);

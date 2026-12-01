@@ -49,7 +49,7 @@ export async function framesToGif(
   frames: Buffer[],
   fps: number,
   signal?: AbortSignal,
-): Promise<Buffer> {
+): Promise<Buffer<ArrayBuffer>> {
   if (frames.length === 0) throw new Error('无帧可编码');
   const tmp = await proc.makeTempDir('draw-gif');
   try {

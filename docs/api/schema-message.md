@@ -25,7 +25,7 @@ interface IncomingMessage {
   source?: string;                     // 系统侧注入者标识；真人消息不设。带 source 即内部注入（不经触发策略、不过冷却、不过指令解析，不进长期记忆），各自成一轮、不与别的输入叠加
   arrival?: number;                    // 到达序号：网关在入站相位之前打的，这次运行内递增，只用于日志关联，不落库、不进模型
   recordedAt?: number;                 // 一到就记下的那一条的时间戳：存档的 recordArrival 写，读聊天记录当上下文的一方按它截到这一条之前，认出一轮的输入在历史里是哪一条的一方按它认，也是这条输入的位置（placeOf）；不落库、不进模型
-  handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写）；没一到就记的输入以它为位置（placeOf）；不落库、不进模型
+  handedOver?: number;                 // 交接完的时刻：进了 agent 的通道（agent 写），或网关处理完没进通道（网关写）；之前还在路上，存了附件的写入方清理时不删；没一到就记的输入以它为位置（placeOf）；不落库、不进模型
   ownerApproved?: boolean;             // 注入方声明：文字建立时经 owner 过目过原文，带 source 的注入只有它过指令解析，见下文
   groupName?: string;
   groupId?: string;                    // 多方聊天窗口的 id（如 OneBot 的群号，频道为 `<guild>:<channel>`）

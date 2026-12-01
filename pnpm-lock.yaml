@@ -1010,6 +1010,9 @@ importers:
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
+      '@aalis/api-session-manager':
+        specifier: workspace:>=0.14.1 <1.0.0
+        version: link:../api-session-manager
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage
@@ -2922,6 +2925,9 @@ importers:
       '@aalis/api-checkpoint':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-checkpoint
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -2940,6 +2946,9 @@ importers:
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
+      '@aalis/api-media':
+        specifier: workspace:>=0.14.2 <1.0.0
+        version: link:../api-media
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory

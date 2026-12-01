@@ -47,7 +47,8 @@
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0"
+    "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0",
+    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -71,6 +72,7 @@
         "memory",
         "process",
         "provide",
+        "services",
         "storage"
       ],
       "optional": [
@@ -79,7 +81,8 @@
         "i18n",
         "llm",
         "media",
-        "message-archive"
+        "message-archive",
+        "session-manager"
       ],
       "provides": [
         "platform"

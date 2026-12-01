@@ -13,7 +13,7 @@ import { type SessionInfo, TAKE_UNKNOWN } from '../../packages/api-session-manag
 import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import type { LifecycleCap, Logger } from '../../packages/core/src/index.js';
-import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { cacheOneAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { principalKind } from '../../packages/plugin-authority/src/authority-model.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
@@ -464,7 +464,7 @@ describe('真实写入方产出的路径判据都接受', () => {
         proc as never,
         kind,
         data,
-        sessionId,
+        storeInSession(storage, sessionId),
         1 << 20,
         { warn: () => {} },
         new AbortController().signal,

@@ -336,6 +336,8 @@ async function boot(
     getSession: (id: string) => rooms.get(id),
     listSessions: () => [...rooms.values()],
     canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
+    // 收到的消息交出之前按代号认删除之前的一代：这里不删会话
+    generationOf: () => 0,
   } as never);
   if (opts.gateway) {
     const isOwner = (p: string, u?: string) => (p === 'onebot' && u === '30001') || (p === 'webui' && u === 'console');

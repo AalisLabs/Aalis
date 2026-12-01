@@ -13,9 +13,10 @@ import {
   type MediaProcessor,
   type MediaProcessReport,
   type MediaService,
-  sessionMediaUri,
+  type ProcessMessageOptions,
   type TranscribeInput,
   type TranscribeOptions,
+  writeSessionMedia,
 } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
@@ -95,9 +96,6 @@ interface Recognition {
 }
 
 type Recognizing = IncomingMessage & { [RECOGNITION]?: Recognition };
-
-/** api-media 的 ProcessMessageOptions */
-type ProcessMessageOptions = NonNullable<Parameters<MediaService['processMessage']>[1]>;
 
 /**
  * 图片附件写进描述位的形态：带落盘的引用，没有引用的（落盘失败、正文里已有这个引用）加「[图片描述]」。抽帧识别的动图与
@@ -396,7 +394,7 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 对入站附件图片进行落盘，返回写进附件引用的存储地址。
    *
-   * - `data:` URI（WebUI base64）→ 解码后写进本插件的子目录 `data:/images/{会话目录}/media/{hash}.{ext}`，
+   * - `data:` URI（内联交来的 base64，入口没先存下的）→ 解码后写进本插件的子目录 `data:/images/{会话目录}/media/{hash}.{ext}`，
    *   并登记「来源 → 落盘地址」描述缓存别名（见 cache.rememberDescriptionAlias）。
    * - `http(s)://` URL → 直接返回原 URL（analyze_image 可直接处理）。
    * - 已是存储地址（如适配器已落盘）→ 原样返回。
@@ -408,19 +406,17 @@ export class MediaServiceImpl implements MediaService {
     const data = att.data;
     if (typeof data !== 'string' || !data) return null;
     if (isWebUrl(data) || isStorageUri(data)) return data;
-    // base64 data URI（WebUI 上传的原始图片）
+    // base64 data URI（入口没先存下、内联交来的图片）
     const m = data.match(/^data:([^;]+);base64,(.*)$/);
     if (!m) return null;
     const mimeType = m[1];
     const rawExt = mimeType.split('/')[1] ?? 'bin';
     const ext = rawExt === 'jpeg' ? 'jpg' : rawExt === 'svg+xml' ? 'svg' : rawExt;
     const buf = Buffer.from(m[2], 'base64');
-    const digest = await crypto.subtle.digest('SHA-256', buf);
-    const hash = Buffer.from(digest).toString('hex').slice(0, 16);
-    const ref = `${sessionMediaUri('image', sessionId, MEDIA_WRITER)}/${hash}.${ext}`;
     const { storage } = getMediaRuntime();
+    let ref: string;
     try {
-      await storage.writeFile(ref, buf);
+      ref = await writeSessionMedia(storage, { kind: 'image', sessionId, writer: MEDIA_WRITER }, buf, ext);
     } catch (err) {
       throw new Error(`图片落盘失败：${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
@@ -587,8 +583,8 @@ export class MediaServiceImpl implements MediaService {
         if (waits) deadline.throwIfAborted();
         if (att.kind === 'image') {
           if (!this.cfg.vision.recognizeOnArrival || !vision) {
-            // 只留指针：不识别（关了到达即识别，或没有模型看得到图）。OneBot 适配器已把 ref 写进正文；WebUI 等平台的
-            // base64 上传没有落盘 ref，这里落一份并写指针，否则档案里图片零痕迹、按需看无从下手。
+            // 只留指针：不识别（关了到达即识别，或没有模型看得到图）。OneBot 适配器已把 ref 写进正文；内联交来的
+            // base64 没有落盘 ref，这里落一份并写指针，否则档案里图片零痕迹、按需看无从下手。
             const ref = await landImage(i);
             item.description = ref ? formatAttachmentRef({ kind: AttachmentRefKind.Image, ref }) : undefined;
             descriptions[i] = item.description;

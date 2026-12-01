@@ -1,24 +1,36 @@
-import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import type {} from '@aalis/api-agent'; // declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
-import { gateway } from '@aalis/api-gateway';
+import { gateway, inOrder, type Tails } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { llm } from '@aalis/api-llm';
-import { clearSessionMedia, media } from '@aalis/api-media';
+import { type InboundMedia, inboundMedia, media } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
+import { sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
-import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import {
+  type BoundOf,
+  config,
+  definePlugin,
+  lifecycle,
+  logger,
+  optional,
+  pluginsService,
+  provide,
+  services,
+} from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
   ATTACHMENT_REF_KINDS,
   type ForwardedChat,
   formatAttachmentRef,
+  type IncomingMessage,
   type Message,
   type MessageAttachment,
   type OutboundDeliveryResult,
@@ -31,7 +43,7 @@ import {
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import WebSocket from 'ws';
-import { cacheOneAttachment, MEDIA_WRITER } from './attachment-cache.js';
+import { cacheOneAttachment, MEDIA_WRITER, type StoreAttachment, storeInSession } from './attachment-cache.js';
 import { capReplyMedia, inlineMarkupMedia, MEDIA_FETCH_CONCURRENCY, materializeAttachments } from './attachments.js';
 import {
   createConcurrencyLimited,
@@ -40,7 +52,6 @@ import {
   type ForwardConfig,
   fetchForward,
 } from './forward-expand.js';
-import { inOrder, type Tails } from './in-order.js';
 import { lookupDescriptionByUrl, rememberLandedAlias } from './media-alias.js';
 import { extractSentMessageId, SentMessageTracker } from './sent-messages.js';
 import { t } from './texts.js';
@@ -445,6 +456,12 @@ function nextEcho(): string {
 // image/audio/video/file 一律落盘到 data:/{kind}s/{会话目录}/onebot/{hash}.{ext}，便于人工归档、
 // 跨轮工具复用、多模态历史回放。详见 ./attachment-cache.ts。
 
+/**
+ * 各宿主收到的消息的附件，还在路上的清理不删（api-media 的 inboundMedia）。同一个宿主里几个实例共用目录、各自清理，共用一份：
+ * 哪个实例清都不删别的实例还在路上的；按宿主身份记，新 App 各起一份。弱引用不延长宿主寿命
+ */
+const receivedMediaOf = new WeakMap<object, InboundMedia>();
+
 /** 附件的种类：/clear 的类型，回执里的称呼与类型显示名（字典键） */
 const MEDIA_KINDS = [
   ['image', 'mediaImage', 'clearTypeImage'],
@@ -624,10 +641,16 @@ const uses = {
    */
   memory,
   messageArchive: optional(messageArchive),
+  /**
+   * 收到的消息在交出之前按会话的代号认出删除之前的一代（generationOf），不交出、存下的附件删掉；缺席时没有删除，不核
+   */
+  sessionManager: optional(sessionManager),
   flowControl: optional(flowControl),
   hooks: optional(hooks),
   /** 默认合并转发摘要的输出语言（全局层的语言列表），缺席时按中文 */
   i18n: optional(i18n),
+  /** 取宿主身份：同一个宿主里的实例共用收到的附件的登记 */
+  services,
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -636,6 +659,13 @@ function runAdapter(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const storage = caps.storage.use;
   const proc = caps.processService.use;
+  // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
+  const host = caps.services.use.get(pluginsService);
+  const receivedMedia = (host && receivedMediaOf.get(host)) ?? inboundMedia(MEDIA_WRITER);
+  if (host) receivedMediaOf.set(host, receivedMedia);
+  /** 会话的代号：收到时与交出时不同的是删除之前的一代（会话管理缺席时没有，不核） */
+  const generationOf = (id: string) =>
+    caps.sessionManager.present ? caps.sessionManager.use.generationOf(id) : undefined;
   const connections: OneBotConnectionConfig[] = cfg.connections;
   for (const conn of connections) {
     if (!URL.canParse(conn.url) || !['ws:', 'wss:'].includes(new URL(conn.url).protocol)) {
@@ -915,7 +945,7 @@ function runAdapter(caps: Caps): void {
    *
    * 与主消息流程对称：
    * - 复用 segmentsToText 完整渲染所有段（at / 图片 / forward 占位 / face / record / video …）
-   * - 嵌套 forward：调用 expandForwards 展开为信封+摘要，换回占位的位置
+   * - 嵌套 forward：调用 expandForwards 展开为信封+摘要，换回占位的位置；里面的媒体经 store（收到这条消息的那个存法）落盘
    * - 图片：按段查描述缓存，命中时写成 `[图片: 描述]`，未命中保留 `[图片]` 占位符
    *   （主消息流的图片识别会自动写缓存，因此先发图、后被引用的常见路径能复用）
    */
@@ -932,7 +962,8 @@ function runAdapter(caps: Caps): void {
   async function fetchReplyMessage(
     state: ConnectionState,
     messageId: string,
-    sessionId?: string,
+    sessionId: string,
+    store: StoreAttachment,
     depth = 0,
     seen = new Set<string>(),
   ): Promise<{
@@ -990,14 +1021,14 @@ function runAdapter(caps: Caps): void {
 
       // 2. 嵌套合并转发：展开为信封 + 摘要（命中现有 forward 缓存即零开销），换回占位的位置
       try {
-        content = withForwards(content, await expandForwards(state, segments, sessionId ?? 'onebot:unknown'));
+        content = withForwards(content, await expandForwards(state, segments, sessionId, store));
       } catch (err) {
         logger.use.debug(`引用消息中的合并转发展开失败: ${err}`);
       }
 
       const nestedReplyId = findReplySegmentId(segments);
       if (nestedReplyId) {
-        const nested = await fetchReplyMessage(state, nestedReplyId, sessionId, depth + 1, seen);
+        const nested = await fetchReplyMessage(state, nestedReplyId, sessionId, store, depth + 1, seen);
         if (nested?.content) {
           const nestedLabel = nested.nickname || nested.userId || '?';
           content += `\n[该引用消息又引用 ${nestedLabel} 的消息: ${nested.content}]`;
@@ -1037,6 +1068,8 @@ function runAdapter(caps: Caps): void {
   // 一次）。
   for (const [type, , label] of MEDIA_KINDS)
     contributions.use.contribute('memory:clear-type', { id: type, label: t(label) });
+  // 删了会话：它还在路上的附件随接着的清理删，还没交出的消息交出时按代号放掉
+  events.use.on('session:deleted', id => receivedMedia.forget(id));
   caps.hooks.use.middleware('memory:clear', async (data, next) => {
     const report = (line: (typeof data.results)[number]) => {
       const prev = data.results.find(r => r.source === line.source);
@@ -1059,7 +1092,7 @@ function runAdapter(caps: Caps): void {
         const kind = t(noun);
         const line = { source: `onebot-${type}`, type };
         try {
-          const count = await clearSessionMedia(storage, type, MEDIA_WRITER, sessionId);
+          const count = await receivedMedia.clear(storage, type, sessionId);
           report({ ...line, success: true, message: t('mediaCleared', { kind, count }) });
         } catch (err) {
           report({ ...line, success: false, message: t('mediaFailed', { kind, error: textOf(err) }) });
@@ -1700,12 +1733,20 @@ function runAdapter(caps: Caps): void {
   const inboundTails: Tails = new Map();
 
   /**
-   * 同一个会话里收到的事按收到的先后交出去（见 {@link inOrder}）。prepare 是交之前要做的事（落盘、取昵称等），收到时就开始，
+   * 同一个会话里收到的事按收到的先后交出去（api-gateway 的 inOrder）。prepare 是交之前要做的事（落盘、取昵称等），收到时就开始，
    * 各件同时做；它交回的那一步（交给网关，或通知的入档）排队：带附件的消息后面收到的不越过它，网关打的到达序号与收到的
-   * 先后一致。不同会话互不等待；抛的错记一条告警，不拦后面的
+   * 先后一致。不同会话互不等待；抛的错记一条告警、调 failed，不拦后面的
    */
-  function deliverInOrder(sessionId: string, failure: string, prepare: () => Promise<() => Promise<unknown>>): void {
-    inOrder(inboundTails, sessionId, prepare, err => logger.use.warn(`${failure}: ${err}`));
+  function deliverInOrder(
+    sessionId: string,
+    failure: string,
+    prepare: () => Promise<() => Promise<unknown>>,
+    failed?: () => void,
+  ): void {
+    inOrder(inboundTails, sessionId, prepare).catch(err => {
+      failed?.();
+      logger.use.warn(`${failure}: ${err}`);
+    });
   }
 
   function handleMessageEvent(state: ConnectionState, raw: OneBotRawEvent): void {
@@ -1772,134 +1813,149 @@ function runAdapter(caps: Caps): void {
     const sessionType = event.detailType;
 
     // 异步获取群信息、引用消息，然后送入 inbound:message
-    deliverInOrder(sessionId, 'OneBot 消息处理异常', async () => {
-      let groupName: string | undefined;
-      let replyTo: { messageId: string; content?: string; userId?: string; nickname?: string } | undefined;
+    const upload = receivedMedia.receive(storage, sessionId, generationOf);
+    deliverInOrder(
+      sessionId,
+      'OneBot 消息处理异常',
+      async () => {
+        let groupName: string | undefined;
+        let replyTo: { messageId: string; content?: string; userId?: string; nickname?: string } | undefined;
 
-      // ----- 统一附件落盘 -----
-      // 所有 image / audio / video / file 统一缓存到 data:/{kind}s/{会话目录}/onebot/，
-      // 让历史回放、跨轮工具调用、人工归档使用同一份目录布局。
-      //
-      // 特别地：
-      //  - audio：先调 OneBot get_record 把 QQ silk 转成可解码格式（NapCat 等
-      //    实现常忽略 out_format 参数，返回 amr 原文），随后本地 ffmpeg
-      //    强制转 16kHz mono WAV 再落盘，下游 LLM 直接消费。
-      //  - 落盘失败的项保留原 URL，正文里写占位 [图片]/[语音]/...。
-      //  - 来源见 segmentSource，语音另经 get_record 换（recordSource）；没有来源的不落盘，附件照留、data 为空。
-      const atts = event.attachments ?? [];
-      const localPaths: (string | null)[] = await Promise.all(
-        atts.map(async att => {
-          try {
-            const source = att.kind === 'audio' ? await recordSource(state, att) : att.url;
-            if (!source) return null;
-            const landed = await cacheOneAttachment(
-              storage,
-              proc,
-              att.kind,
-              source,
-              sessionId,
-              attachmentMaxBytes,
-              logger.use,
-              lifecycle.use.signal,
-            );
-            if (landed && att.kind !== 'audio') {
-              rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
+        // ----- 统一附件落盘 -----
+        // 所有 image / audio / video / file 统一缓存到 data:/{kind}s/{会话目录}/onebot/，
+        // 让历史回放、跨轮工具调用、人工归档使用同一份目录布局。
+        //
+        // 特别地：
+        //  - audio：先调 OneBot get_record 把 QQ silk 转成可解码格式（NapCat 等
+        //    实现常忽略 out_format 参数，返回 amr 原文），随后本地 ffmpeg
+        //    强制转 16kHz mono WAV 再落盘，下游 LLM 直接消费。
+        //  - 落盘失败的项保留原 URL，正文里写占位 [图片]/[语音]/...。
+        //  - 来源见 segmentSource，语音另经 get_record 换（recordSource）；没有来源的不落盘，附件照留、data 为空。
+        const atts = event.attachments ?? [];
+        const localPaths: (string | null)[] = await Promise.all(
+          atts.map(async att => {
+            try {
+              const source = att.kind === 'audio' ? await recordSource(state, att) : att.url;
+              if (!source) return null;
+              const landed = await cacheOneAttachment(
+                storage,
+                proc,
+                att.kind,
+                source,
+                upload.store,
+                attachmentMaxBytes,
+                logger.use,
+                lifecycle.use.signal,
+              );
+              if (landed && att.kind !== 'audio') {
+                rememberLandedAlias(media.present ? media.use : undefined, att.kind, att.url, landed);
+              }
+              return landed;
+            } catch (err) {
+              logger.use.debug(`OneBot 附件缓存异常 [${att.kind}]: ${err}`);
+              return null;
             }
-            return landed;
-          } catch (err) {
-            logger.use.debug(`OneBot 附件缓存异常 [${att.kind}]: ${err}`);
-            return null;
-          }
-        }),
-      );
-
-      // 落盘了的按段写成 [xxx | ref:data:/...]，重新渲染正文
-      const refs = new Map<OneBotMessageSegment, string>();
-      atts.forEach((att, i) => {
-        const local = localPaths[i];
-        if (local) refs.set(att.segment, formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[att.kind], ref: local }));
-      });
-      if (refs.size > 0) event.text = segmentsToText(event.message, event.selfId, nicknameCache, seg => refs.get(seg));
-
-      // 主动展开合并转发，LLM 不必再调用工具。展开另放 forwards，正文里留占位：转发里别人的话不算发言人写的，存档拼回原位
-      let forwards: ForwardedChat[] = [];
-      try {
-        forwards = await expandForwards(state, event.message, sessionId);
-      } catch (err) {
-        logger.use.debug(`合并转发自动展开失败: ${err}`);
-      }
-
-      // 获取群名
-      if (event.detailType === 'group' && event.groupId) {
-        const info = await getGroupInfo(state, event.groupId);
-        if (info?.name) groupName = info.name;
-      }
-
-      // 获取引用消息内容
-      if (event.replyToMessageId) {
-        const reply = await fetchReplyMessage(state, event.replyToMessageId, sessionId);
-        replyTo = {
-          messageId: event.replyToMessageId,
-          content: reply?.content,
-          userId: reply?.userId,
-          nickname: reply?.nickname,
-        };
-      }
-
-      // 适配器不再做流控/触发判定 —— 一律送入 inbound:message，
-      // 由生效的触发插件 / plugin-flow-control 在 inbound:trigger / inbound:flow 相位
-      // 决定是否吞噬、归档、或继续派发给 agent。
-      // 启动后/重连后通过 shut_up_timestamp 懒查询恢复禁言状态（每会话一次）
-      if (sessionType === 'group') {
-        void recoverSelfMuteIfNeeded(sessionId);
-      }
-
-      // 群消息：拉取 self 在该群的角色/头衔（带缓存），让 agent 正确认知自身权限
-      let selfRole: 'owner' | 'admin' | 'member' | undefined;
-      let selfTitle: string | undefined;
-      if (sessionType === 'group' && event.groupId && state.selfId) {
-        const selfInfo = await getSelfMemberInfo(state, state.selfId, event.groupId);
-        if (selfInfo) {
-          selfRole = selfInfo.role;
-          selfTitle = selfInfo.title;
-        }
-      }
-
-      return () =>
-        events.use.emit('inbound:message', {
-          content: event.text,
-          sessionId,
-          platform: 'onebot',
-          selfId: event.selfId,
-          messageId: event.messageId,
-          userId: event.userId,
-          nickname: event.nickname,
-          attachments: event.attachments?.map((a, i) => {
-            // 落盘成功 → data 用本地路径（下游 ffmpeg / vision / audio LLM
-            // 都按本地文件读取，避免远程 URL 反复下载与 QQ 鉴权过期）。
-            // 落盘失败 → 退回原 URL，下游各自尝试。
-            const local = localPaths[i];
-            return {
-              kind: a.kind,
-              data: local ?? a.url,
-              // 落盘后的音频统一是 16kHz mono WAV
-              mimeType: local && a.kind === 'audio' ? 'audio/wav' : a.mimeType,
-              name: a.name,
-            };
           }),
-          sessionType,
-          groupName,
-          // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（与会话 id 的目标段一致）
-          groupId: sessionType === 'channel' ? channelWindowId(event.guildId, event.channelId) : event.groupId,
-          senderRole: event.senderRole,
-          senderTitle: event.senderTitle,
-          selfRole,
-          selfTitle,
-          replyTo,
-          ...(forwards.length > 0 ? { forwards } : {}),
-          // triggerType 由生效的触发插件在 inbound:trigger 相位中填充
+        );
+
+        // 落盘了的按段写成 [xxx | ref:data:/...]，重新渲染正文
+        const refs = new Map<OneBotMessageSegment, string>();
+        atts.forEach((att, i) => {
+          const local = localPaths[i];
+          if (local) refs.set(att.segment, formatAttachmentRef({ kind: ATTACHMENT_REF_KINDS[att.kind], ref: local }));
         });
-    });
+        if (refs.size > 0)
+          event.text = segmentsToText(event.message, event.selfId, nicknameCache, seg => refs.get(seg));
+
+        // 主动展开合并转发，LLM 不必再调用工具。展开另放 forwards，正文里留占位：转发里别人的话不算发言人写的，存档拼回原位。
+        // 转发里的媒体与直接收到的附件同样经 upload 存：交接完之前清理不删
+        let forwards: ForwardedChat[] = [];
+        try {
+          forwards = await expandForwards(state, event.message, sessionId, upload.store);
+        } catch (err) {
+          logger.use.debug(`合并转发自动展开失败: ${err}`);
+        }
+
+        // 获取群名
+        if (event.detailType === 'group' && event.groupId) {
+          const info = await getGroupInfo(state, event.groupId);
+          if (info?.name) groupName = info.name;
+        }
+
+        // 获取引用消息内容
+        if (event.replyToMessageId) {
+          const reply = await fetchReplyMessage(state, event.replyToMessageId, sessionId, upload.store);
+          replyTo = {
+            messageId: event.replyToMessageId,
+            content: reply?.content,
+            userId: reply?.userId,
+            nickname: reply?.nickname,
+          };
+        }
+
+        // 适配器不再做流控/触发判定 —— 一律送入 inbound:message，
+        // 由生效的触发插件 / plugin-flow-control 在 inbound:trigger / inbound:flow 相位
+        // 决定是否吞噬、归档、或继续派发给 agent。
+        // 启动后/重连后通过 shut_up_timestamp 懒查询恢复禁言状态（每会话一次）
+        if (sessionType === 'group') {
+          void recoverSelfMuteIfNeeded(sessionId);
+        }
+
+        // 群消息：拉取 self 在该群的角色/头衔（带缓存），让 agent 正确认知自身权限
+        let selfRole: 'owner' | 'admin' | 'member' | undefined;
+        let selfTitle: string | undefined;
+        if (sessionType === 'group' && event.groupId && state.selfId) {
+          const selfInfo = await getSelfMemberInfo(state, state.selfId, event.groupId);
+          if (selfInfo) {
+            selfRole = selfInfo.role;
+            selfTitle = selfInfo.title;
+          }
+        }
+
+        return async () => {
+          const message: IncomingMessage = {
+            content: event.text,
+            sessionId,
+            platform: 'onebot',
+            selfId: event.selfId,
+            messageId: event.messageId,
+            userId: event.userId,
+            nickname: event.nickname,
+            attachments: event.attachments?.map((a, i) => {
+              // 落盘成功 → data 用本地路径（下游 ffmpeg / vision / audio LLM
+              // 都按本地文件读取，避免远程 URL 反复下载与 QQ 鉴权过期）。
+              // 落盘失败 → 退回原 URL，下游各自尝试。
+              const local = localPaths[i];
+              return {
+                kind: a.kind,
+                data: local ?? a.url,
+                // 落盘后的音频统一是 16kHz mono WAV
+                mimeType: local && a.kind === 'audio' ? 'audio/wav' : a.mimeType,
+                name: a.name,
+              };
+            }),
+            sessionType,
+            groupName,
+            // 多方窗口的 id：群为群号，频道为 `<guild>:<channel>`（与会话 id 的目标段一致）
+            groupId: sessionType === 'channel' ? channelWindowId(event.guildId, event.channelId) : event.groupId,
+            senderRole: event.senderRole,
+            senderTitle: event.senderTitle,
+            selfRole,
+            selfTitle,
+            replyTo,
+            ...(forwards.length > 0 ? { forwards } : {}),
+            // triggerType 由生效的触发插件在 inbound:trigger 相位中填充
+          };
+          // 收到之后这个会话删过：删除之前的一代，不交出（附件已删）
+          if (!(await upload.handOver(message))) {
+            logger.use.debug(`OneBot 会话删除之前收到的消息，不交出: session=${sessionId}`);
+            return;
+          }
+          return events.use.emit('inbound:message', message);
+        };
+      },
+      upload.dropped,
+    );
   }
 
   // ===== 请求事件处理（加好友 / 加群 / 邀请入群）=====
@@ -2483,7 +2539,7 @@ function runAdapter(caps: Caps): void {
               proc,
               att.kind,
               att.data,
-              msg.sessionId,
+              storeInSession(storage, msg.sessionId),
               attachmentMaxBytes,
               logger.use,
               lifecycle.use.signal,

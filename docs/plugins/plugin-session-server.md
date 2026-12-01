@@ -27,7 +27,7 @@ owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [pl
 - **订阅与条目**：`session/subscribe` 回快照，之后把 agent、工具与存档的事件拼成条目推给订阅的连接，见下文「条目从哪里来」。
 - **文件句柄**：条目里存储里的文件不给存储地址，给本插件签发的句柄（网址的文件直接给网址）；传输层下发文件之前经 `resolveFile` 核验，见下文「文件句柄」。
 - **历史**：`session/history` 从存档归并条目、分页，见下文「历史归并」。
-- **回合控制**：`turn/send`、`turn/continue` 以连接的身份发入站消息，`turn/send` 的附件按文件头定种类与 data URL 的类型头（见 [api-session-protocol](../api/api-session-protocol.md)）；`turn/abort` 转给 agent（`abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮，排着的随即开下一轮）；`session/compress` 调压缩服务（api-memory 的 `compression`），压完才回，没压成回错误；`turn/rewind` 转给检查点，连对话一起回滚时结果另带删掉的输入里 owner 发的提问的文字（`prompt`，同提问条目的文字，空行连起来；检查点交出的删掉的各条不上线）；`plan/clear` 转给待办服务。
+- **回合控制**：`turn/send`、`turn/continue` 以连接的身份发入站消息，`turn/send` 的附件按文件头定种类与类型（见 [api-session-protocol](../api/api-session-protocol.md)），不分种类先存下来再交出，同一会话的各条按发来的先后交出，见下文「发来的附件」；`turn/abort` 转给 agent（`abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮，排着的随即开下一轮）；`session/compress` 调压缩服务（api-memory 的 `compression`），压完才回，没压成回错误；`turn/rewind` 转给检查点，连对话一起回滚时结果另带删掉的输入里 owner 发的提问的文字（`prompt`，同提问条目的文字，空行连起来；检查点交出的删掉的各条不上线）；`plan/clear` 转给待办服务。
 - **后台任务**：可选使用后台任务登记（api-tools 的 `backgroundTasks`），投影成协议的形状（去掉模型给的参数与工具的结果，`display` 按工具声明从参数解析，同工具卡；退出码照登记的 `exitCode` 下发）。`background/list` 列全部会话的；`background/watch` 之后按 `background:changed` 推 `background/changed`：状态与上次推出的不同（开始、结束、停止）立即推，删掉的立即推 `removes`，只有最后一行与最后输出时间变了的先暂存、每秒推一次（常量 1 秒），状态变了时暂存的那次并进去。`background/output`、`background/stop` 转给登记表。`background/stopAll` 先经 agent 的 `abort(id, { queued: true, by: 连接身份 })` 停各级子会话在跑的回合、放掉它们排着的输入（只有排着的追问、没有在跑一轮的子会话同样放掉），再经登记表的 `stop` 停本会话与各级子会话在跑的任务、等它们落定；本会话自己的回合不停。没有登记表时 list、output、stop 回 `unsupported`，watch 照常，stopAll 照样停子会话的回合。
 - **工具卡的展示**：工具卡与审批卡上的事实按工具定义上声明的展示种类（api-tools 的 `display`，经 tools 服务的 `getAll()` 取）从参数里逐字取出，工具返回时按声明从结果里取命令的退出码（取在 agent 截断过长的结果之前），实时条目、历史与审批共用一份解析。
 - **审批**：提供 `approvals` 服务。审批推给在场的审批面，同一会话排队、限频，应答先答先得并核应答人与内容哈希，请求与决定成对记进审计，见下文「审批」。每条连接接入对端带来的审批面，`presence/update` 与 `approval/respond` 经它。
@@ -61,6 +61,8 @@ definePlugin({
     tools: optional(tools),
     backgroundTasks: optional(backgroundTasks),
     reach: optional(reach),
+    contributions: optional(contributions),
+    services,
   },
   apply: run,
 })
@@ -68,10 +70,10 @@ definePlugin({
 
 - `sessionManager`：会话表与增删改都经它；审批按会话的根会话的机器人账号认限定了账号的接入。
 - `sessionSettings`：会话设置的管理面：设置的各行、各层、写入与写过的各处，建子会话时写下的那一层；缺席时这些方法与建子会话回 `unsupported`。
-- `storage`：已读记录的落点；签发文件句柄时按存储根的种类挡掉插件状态。
+- `storage`：已读记录的落点；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的种类挡掉插件状态。
 - `paths`：审批的审计写在数据目录的 `state/audit/approvals.jsonl`。
 - `memory`：历史从存档归并。
-- `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清掉消息历史之后通知订阅的客户端重新取快照。
+- `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清存下的附件（见下文「发来的附件」），清掉消息历史之后通知订阅的客户端重新取快照。
 - `plugins`：房间分组的组名取适配器实例的显示名。
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
 - `gateway`：`turn/send`、`turn/continue` 发的入站消息只有它收；缺席时这两个方法回 `unsupported`、不发消息，界面按发送失败显示。
@@ -80,8 +82,24 @@ definePlugin({
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
 - `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假。
+- `contributions`：登记存下的附件所属的四种清理类型（`memory:clear-type`），`/clear -t` 才选得中；缺席时登记排队。
+- `services`：取宿主身份，发来的附件的登记按宿主共用（见下文「发来的附件」的「清理」）。
 
 没有配置项。
+
+## 发来的附件
+
+`turn/send` 的附件不分种类，先存进本插件在会话媒体目录里的子目录 `data:/<种类目录>/<会话目录>/session-server/`（[会话媒体的目录约定](../services/media.md#会话媒体的目录约定)），再随入站消息交出，与 onebot 适配器落盘后交出的同一个形状：
+
+- **种类与类型**：按文件头判定（[util-file-signature](../utils/README.md)），认不出是媒体的算文件，浏览器报的类型不看。附件的 `mimeType` 是判定格式的 MIME，文件是 `application/octet-stream`。
+- **存下**：经 api-media 的 `inboundMedia` 存，文件名按内容寻址，扩展名是判定格式的，认不出的为 `.bin`；附件的 `data` 是这个存储地址。下游按地址显示与识别，存档的附件清单记这个地址。
+- **存不下来时**（如磁盘满、没有 `data` 根）：记一条告警，`data` 照旧是内联的 data URL（类型头换成判定的类型），消息照常交出，由下游各自处理（媒体识别把图片落进自己的子目录，文件读取存一份到它的插件数据里）。与 onebot 落盘失败时退回原网址同一条规则。
+- **先后**：同一个会话里的各条按发来的先后交出（api-gateway 的 `inOrder`）。附件从收到时就开始存、各条同时存；交出这一步排队，后发的一条（不论带不带附件，`turn/continue` 也一样）等前面的都交出了、自己的附件也存完了才交，不同会话互不等待。请求在这一条交给网关之后才回。
+- **停用时**：本插件开始关之后还没交出的不再交出，请求回错误。关的时候连接随即断开，客户端按发送失败算、留着没发出的内容，这时再交出，重发时就进了两遍。
+- **交出之前再核一次**：交给网关的那一拍再核会话与网关。存附件期间会话删了（收到时取的代号变了；与平台适配器同一个做法，见 api-media 的 `inboundMedia`）的不交，请求回 `not-found`，这次存下的附件删掉：删会话时的清理可能在存完之前就跑过了，之后不会再有清这个会话的；删附件出错时请求回这个错误。网关停了的不交，请求回 `unsupported`，附件不再算在路上、留给这个会话之后的清理：文件名按内容寻址，这个会话里别的消息可能指着同一个文件。
+- **清理**：谁写的谁清。本插件登记 `image`、`audio`、`video`、`file` 四种清理类型，在 `memory:clear`（`/clear` 与删会话）里所选类型含哪种就清哪种的子目录：会话级清这个会话的，全局清各会话的，每种一行结果、标 `type`，句子是「客户端发来的<种类>已清空（N 个）」。还在路上的消息的附件不删（规则见[会话媒体的目录约定](../services/media.md#会话媒体的目录约定)的「谁清」）。哪些还在路上记在一份登记里，按宿主身份记、本插件重载不换（与 onebot 适配器同一个做法）：交给网关之后、交接完之前本插件重载的，新的一次激活清理时照样认得它们。
+
+文件存在 `data` 根里，条目里不签发句柄（见下文「文件句柄」），刷新之后与 onebot 收到的文件一样只有名字；图片、音频、视频按存储地址显示。
 
 ## 条目从哪里来
 
@@ -213,7 +231,7 @@ owner 自己的会话与房间的子会话不标：会话服务本身就是 owne
 
 ## 拆卸
 
-开始关的那一刻取消信号（`lifecycle.use.signal`）断开，没结的审批在这时按 cancelled 结算并告诉模型（审批服务已停止）：结算写进审计，推给这时还挂着的审批面上拿到过卡的客户端（把审批服务声明成必需的插件先于会话服务关完，它登记的审批面已经摘掉；可选地用它的不排先后），工具卡带上结算推给还连着的客户端；之后到来的请求直接按同样的原因拒绝。随后对外的登记一并撤回：会话协议与审批服务不再被选中，钩子与事件监听不再生效，别的插件登记在审批服务上的审批面随之摘掉。之后的清理（`lifecycle.use.onDispose`）丢掉暂存的后台任务推送，断开全部连接，原因写「会话服务已停止」，并等排着的审计写完。传输层据此关闭底层连接，客户端重连时接到新的提供者。
+开始关的那一刻取消信号（`lifecycle.use.signal`）断开，没结的审批在这时按 cancelled 结算并告诉模型（审批服务已停止）：结算写进审计，推给这时还挂着的审批面上拿到过卡的客户端（把审批服务声明成必需的插件先于会话服务关完，它登记的审批面已经摘掉；可选地用它的不排先后），工具卡带上结算推给还连着的客户端；之后到来的请求直接按同样的原因拒绝。随后对外的登记一并撤回：会话协议与审批服务不再被选中，钩子与事件监听不再生效，别的插件登记在审批服务上的审批面随之摘掉。之后的清理（`lifecycle.use.onDispose`）丢掉暂存的后台任务推送，断开全部连接，原因写「会话服务已停止」，并等排着的审计写完。开始关之后，`turn/send`、`turn/continue` 还没交出的入站消息不再交出（见上文「发来的附件」）。传输层据此关闭底层连接，客户端重连时接到新的提供者。
 
 ## 相关
 

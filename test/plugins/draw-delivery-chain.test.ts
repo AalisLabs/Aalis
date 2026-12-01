@@ -8,7 +8,7 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { cacheOneAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
@@ -105,7 +105,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       proc,
       'image',
       att?.data ?? '',
-      session,
+      storeInSession(files, session),
       10 * 1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,

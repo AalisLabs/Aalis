@@ -36,7 +36,7 @@ const PERSIST_DEBOUNCE_MS = 30_000;
 const cache = createBoundedMap<string, string>({ max: MAX_ENTRIES, ttlMs: TTL_MS });
 
 /**
- * 「来源 → 落盘 ref」别名表。网址与 data URI（WebUI 上传的 base64）本身不是存储地址，
+ * 「来源 → 落盘 ref」别名表。网址与 data URI（内联的 base64）本身不是存储地址，
  * 落盘后才有存储地址可用。
  *
  * 键空间不变：别名只把来源映到落盘的存储地址，键照它的规则取（内容哈希或存储地址），
@@ -98,7 +98,7 @@ export const VIDEO_FAILURE_TEXTS = {
  * 登记「来源 → 落盘 ref」别名。**落盘时调一次**（本插件 cacheImageRef 落盘成功处；
  * 适配器落远端 URL 时经 MediaService.rememberDescriptionAlias 调进来），
  * 此后按原始来源串读写描述都经别名落到落盘 ref 的键上：同一张图经不同来源
- * （WebUI base64 / 适配器已落盘的存储地址）进来只识别一次，且描述能进快照续命
+ * （内联的 base64 / 已落盘的存储地址）进来只识别一次，且描述能进快照续命
  * （快照只收落盘的键，原始 base64 串做键的条目重启即丢）。
  *
  * 来源与 ref 相同（http URL 与存储地址原样返回）时不登记——恒等别名无意义。
@@ -308,7 +308,7 @@ async function persist(): Promise<void> {
 async function writeSnapshot(): Promise<void> {
   // 只落落盘的键：内容哈希键，以及带会话上下文的描述、文件名不是内容哈希的描述所用的存储地址键
   // （体积可控，重启后同会话重发的图照样命中）。
-  // 网址与 data URI 做键的条目（WebUI 上传的整条 base64 data URI 可达数 MB）写进快照
+  // 网址与 data URI 做键的条目（整条 base64 data URI 可达数 MB）写进快照
   // 会让这份纯派生缓存产生数量级的写放大，且重启后也无从复用。
   const durable = cache.entries().filter(([k]) => isDurableKey(k));
   await getMediaRuntime().storage.writeFile(SNAPSHOT_URI, JSON.stringify(durable));

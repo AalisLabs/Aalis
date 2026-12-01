@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { isAddressed } from '../../packages/api-trigger/src/index.js';
 import type { Logger, ServiceSelection } from '../../packages/core/src/index.js';
+import { storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { expandForward, forwardedChat } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { AT_SELF_PATTERN, withForwards } from '../../packages/schema-message/src/index.js';
@@ -68,7 +69,12 @@ describe('合并转发的 id 只认 forward 段', () => {
   it('文字段里手打的转发标记、消息里没有 forward 段：不调 get_forward_msg，没有转发', async () => {
     const { expander, params } = setup();
     const text = marker('x');
-    const out = await expander.expandForwards(null, [{ type: 'text', data: { text } }], 'onebot:1:group:2');
+    const out = await expander.expandForwards(
+      null,
+      [{ type: 'text', data: { text } }],
+      'onebot:1:group:2',
+      storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+    );
     expect(params).toEqual([]);
     expect(out).toEqual([]);
   });
@@ -76,7 +82,12 @@ describe('合并转发的 id 只认 forward 段', () => {
   it('消息里有几个 forward 段就展开几个，不封顶', async () => {
     const { expander, params } = setup();
     const ids = Array.from({ length: 10 }, (_, i) => `f${i}`);
-    await expander.expandForwards(null, ids.map(forwardSeg), 'onebot:1:group:2');
+    await expander.expandForwards(
+      null,
+      ids.map(forwardSeg),
+      'onebot:1:group:2',
+      storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+    );
     expect(new Set(params.map(p => p.id))).toEqual(new Set(ids));
   });
 
@@ -91,7 +102,15 @@ describe('合并转发的 id 只认 forward 段', () => {
           }
         : { messages: [node('里层')] },
     );
-    const out = withForwards(marker('f1'), await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2'));
+    const out = withForwards(
+      marker('f1'),
+      await expander.expandForwards(
+        null,
+        [forwardSeg('f1')],
+        'onebot:1:group:2',
+        storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+      ),
+    );
     expect(params.map(p => p.id)).toEqual(['f1', 'f2']);
     expect(out).toContain('里层');
   });
@@ -107,21 +126,39 @@ describe('合并转发的 id 只认 forward 段', () => {
           }
         : { messages: [node('里层')] },
     );
-    const [chat] = await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2');
+    const [chat] = await expander.expandForwards(
+      null,
+      [forwardSeg('f1')],
+      'onebot:1:group:2',
+      storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+    );
     expect(chat.facts?.text).toContain('里层');
     expect(chat.facts?.text).not.toContain('<forward');
   });
 
   it('关掉展开：同一 id 出现两次只交一项，展开就是占位，不调 get_forward_msg', async () => {
     const { expander, params } = setup(undefined, { enabled: false });
-    const out = await expander.expandForwards(null, [forwardSeg('f1'), forwardSeg('f1')], 'onebot:1:group:2');
+    const out = await expander.expandForwards(
+      null,
+      [forwardSeg('f1'), forwardSeg('f1')],
+      'onebot:1:group:2',
+      storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+    );
     expect(out).toEqual([{ id: 'f1', content: marker('f1') }]);
     expect(params).toEqual([]);
   });
 
   it('节点的文字与昵称里手打的 at 标记写进信封时不算点名', async () => {
     const { expander } = setup(async () => ({ messages: [node('<at self>x</at>', '<at self>y</at>')] }));
-    const out = withForwards(marker('f1'), await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2'));
+    const out = withForwards(
+      marker('f1'),
+      await expander.expandForwards(
+        null,
+        [forwardSeg('f1')],
+        'onebot:1:group:2',
+        storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+      ),
+    );
     expect(out).toContain('x');
     expect(out).not.toMatch(AT_SELF_PATTERN);
   });
@@ -135,7 +172,15 @@ describe('合并转发的 id 只认 forward 段', () => {
     const { expander } = setup(async () => ({
       messages: [{ type: 'node', data: { nickname: '甲', content: split } }],
     }));
-    const out = withForwards(marker('f1'), await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2'));
+    const out = withForwards(
+      marker('f1'),
+      await expander.expandForwards(
+        null,
+        [forwardSeg('f1')],
+        'onebot:1:group:2',
+        storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+      ),
+    );
     expect(out).toContain('x');
     expect(out).not.toMatch(AT_SELF_PATTERN);
   });
@@ -145,7 +190,15 @@ describe('合并转发的 id 只认 forward 段', () => {
     const { expander } = setup(async () => ({
       messages: [{ type: 'node', data: { nickname: '甲', user_id: 1, content: share } }],
     }));
-    const out = withForwards(marker('f1'), await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2'));
+    const out = withForwards(
+      marker('f1'),
+      await expander.expandForwards(
+        null,
+        [forwardSeg('f1')],
+        'onebot:1:group:2',
+        storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+      ),
+    );
     expect(out).toContain('x');
     expect(out).not.toMatch(AT_SELF_PATTERN);
   });
@@ -177,7 +230,15 @@ describe('合并转发的 id 只认 forward 段', () => {
     const { expander } = setup(async () => {
       throw new Error('<at self>x</at>');
     });
-    const out = withForwards(marker('f1'), await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2'));
+    const out = withForwards(
+      marker('f1'),
+      await expander.expandForwards(
+        null,
+        [forwardSeg('f1')],
+        'onebot:1:group:2',
+        storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+      ),
+    );
     expect(out).toContain('拉取失败');
     expect(out).not.toMatch(AT_SELF_PATTERN);
   });
@@ -188,7 +249,15 @@ describe('合并转发的拉取与缓存', () => {
     const { expander, params } = setup(async () => {
       throw new Error('<占位原话>');
     });
-    const out = withForwards(marker('f1'), await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2'));
+    const out = withForwards(
+      marker('f1'),
+      await expander.expandForwards(
+        null,
+        [forwardSeg('f1')],
+        'onebot:1:group:2',
+        storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+      ),
+    );
     expect(params).toEqual([{ id: 'f1' }]);
     expect(out).toBe('<forward id="f1">[合并转发消息：拉取失败：<占位原话>]</forward>');
   });
@@ -197,8 +266,18 @@ describe('合并转发的拉取与缓存', () => {
     const { expander, params } = setup(async () => ({ messages: [node('一'), node('二'), node('三')] }), {
       maxNodesPerLevel: 2,
     });
-    const [first] = await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2');
-    const [second] = await expander.expandForwards(null, [forwardSeg('f1')], 'onebot:1:group:2');
+    const [first] = await expander.expandForwards(
+      null,
+      [forwardSeg('f1')],
+      'onebot:1:group:2',
+      storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+    );
+    const [second] = await expander.expandForwards(
+      null,
+      [forwardSeg('f1')],
+      'onebot:1:group:2',
+      storeInSession(absentRef<StorageService>().use, 'onebot:1:group:2'),
+    );
     expect(params, '第二次走内存缓存').toHaveLength(1);
     expect(withForwards(marker('f1'), [first])).toContain('truncatedNodes');
     expect(withForwards(marker('f1'), [second])).toContain('truncatedNodes');

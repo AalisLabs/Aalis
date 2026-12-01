@@ -165,7 +165,9 @@ function runGateway({
    * 会话管理在场时先等它收录（recordInbound）：新房间的第一条消息进入相位时会话已建档、带聊天窗口，各读取方按记下的字段取。
    * 收录之后记下这个会话的代号，dispatch 的默认动作交给 agent 之前再取一次：变了的是删除开始之前已收录的旧一代，放掉，不交给
    * agent、不回兜底的那句。没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。所有相位之前先打到达序号
-   * （这次运行内递增），判定、吞噬、开轮与回合结束各行据它串起这一条
+   * （这次运行内递增），判定、吞噬、开轮与回合结束各行据它串起这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
+   * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
+   * （handedOver；交给了 agent 的由 agent 在交进通道时标）
    */
   async function processInbound(message: IncomingMessage): Promise<void> {
     message.arrival = ++arrivals;
@@ -249,6 +251,7 @@ function runGateway({
       logger.use.warn(`入站处理异常: ${err}`);
     } finally {
       line?.hand();
+      message.handedOver ??= Date.now();
     }
   }
 

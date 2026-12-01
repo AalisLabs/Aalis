@@ -542,7 +542,7 @@ describe('群里的话一到就记', () => {
     expect(String(summarized?.messages.at(-1)?.content)).toContain('<丢掉>');
     expect(String(summarized?.messages.at(-1)?.content)).toContain('<拦下>');
   });
-  it('交接完（handedOver）：按住期间等在入口的不标，放开、进了 agent 的通道才标上时刻', async () => {
+  it('交接完（handedOver）：按住期间等在入口的不标，放开、进了 agent 的通道才标', async () => {
     const s = await boot();
     const message = (content: string): IncomingMessage => ({
       sessionId: LOCAL,

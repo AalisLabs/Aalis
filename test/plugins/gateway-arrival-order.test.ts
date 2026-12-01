@@ -157,4 +157,15 @@ describe('网关按先后', () => {
     await Promise.all([first, second]);
     expect(s.calls.filter(call => call.startsWith('handle:'))).toEqual(['handle:<甲>', 'handle:<乙>']);
   });
+
+  it('交接完记的是时刻：网关处理完、没交给 agent 的（被相位挡下）补上', async () => {
+    const s = await setup();
+    s.host.hooks.use.middleware('inbound:trigger', async ({ message }, next) => {
+      if (message.content !== '<挡下>') await next();
+    });
+    const message: IncomingMessage = { sessionId: ROOM, platform: 'onebot', userId: '1', content: '<挡下>' };
+    const before = Date.now();
+    await s.host.gateway.use.ingressMessage(message);
+    expect(message.handedOver).toBeGreaterThanOrEqual(before);
+  });
 });

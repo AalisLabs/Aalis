@@ -140,6 +140,17 @@
 
 - @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
+### 客户端发来的附件先存下来再交出
+
+会话协议的客户端（WebUI）发来的附件原先以内联的 data URL 交给下游，只有图片由媒体识别落盘，语音、视频与文件在存档的附件清单里没有地址，刷新之后只剩名字。现在与 onebot 收到的附件同一条规则：不分种类先存下来，消息里带存储地址，按地址显示与识别。文件存在 `data` 根里，条目里照旧不签发下载句柄，刷新之后与 onebot 收到的文件一样只有名字。
+
+- @aalis/plugin-session-server（破坏性）：`turn/send` 的附件先存进会话媒体目录里本插件的子目录 `data:/<种类目录>/<会话目录>/session-server/`（文件名是内容哈希），入站消息里附件的 `data` 是这个存储地址，`mimeType` 是按内容判定的类型；存不下来时 `data` 照旧是内联的 data URL（类型头换成判定的类型），记一条告警。同一会话的各条按发来的先后交出，后发的等前面的都交出了才交，不同会话互不等待。开始关之后还没交出的不再交出，请求回错误。交出的那一拍再核会话与网关：存附件期间会话删了的不交出、回 `not-found`，这次存下的附件删掉；网关停了的不交出、回 `unsupported`，附件留给这个会话之后的清理。登记 `image`、`audio`、`video`、`file` 四种清理类型，`/clear` 与删会话按所选类型清掉存下的附件；清消息历史时还在路上的消息（清理期间发来的、还在网关或等在 agent 入口的，清完照常处理）的附件不删，清理开始时已在 agent 通道里、被这次清理放掉的照常删，删会话时删除之前那一代还在路上的也删。哪些还在路上记在一份按宿主共用的登记里，本插件重载不换：交给网关之后、交接完之前重载的，新的一次激活清理时照样不删。`contributions` 加进可选依赖，新声明必需服务 `services`（取宿主身份）。
+- @aalis/plugin-gateway、@aalis/schema-message：一条入站处理到此为止（被相位挡下、放掉、交给 agent 的那一轮结束）时还没标交接完的，网关补标 `handedOver`；存了附件的写入方据它判附件还在不在路上。
+- @aalis/api-media（破坏性）：加 `writeSessionMedia`（按命名约定存一份会话媒体，交回存储地址；可带文件名前缀）与 `inboundMedia`（写入方收到的消息的附件：存下起到这条消息交接完为止清理不删，清理开始之后才存下的同样不删；收到时取会话的代号，`handOver` 交出之前再取，变了的不交出、存下的附件删掉；不交了的 `dropped` 留给之后的清理；删会话时 `forget`，放掉删除之前那一代还在路上的，删除开始之后收到的照旧在路上）；`clearSessionMedia` 加可选的 `keep`（删每一份之前现问，认的不删），只删列出来的文件，删完收掉列出来是空的子目录，会话目录空了一并收掉：原先列出来的都该删时整个子目录删掉，列完之后才写下的文件跟着目录一起没了。经 `writeSessionMedia` 与 `inboundMedia` 的写入和收目录按会话目录互斥：收的期间要写进来的等它收完再写，有在写的那一次不收。
+- @aalis/plugin-draw：动图的检查帧与动图一样经 `writeSessionMedia` 存（与收会话目录互斥），文件名按内容（`draw-<内容哈希>.png`），原先跟在动图的名字后面、直接写进存储。
+- @aalis/api-gateway：加 `inOrder`（同一个键的各件按调用的先后交付，准备同时做；原先在 plugin-adapter-onebot 里），收到入站的一方据此让同一个会话里收到的按先后交给网关。
+- @aalis/plugin-adapter-onebot：收到的消息的附件经 `inboundMedia` 存（连同这条消息的合并转发与引用里识别时落盘的媒体），清消息历史时还在路上的（还在触发判定里、等在 agent 入口的）不删，原先一并删掉、清完照常处理时读不到；几个实例共用一份登记，按宿主身份记，新声明必需服务 `services`。删会话时删除之前那一代还在路上的照常删，删除开始之后收到的不删；收到之后、交出之前会话删过的（取被引用的消息、群信息等期间）不交出，原先照常交出，网关当成删除之后的新一代派发，附件却已删掉。新声明可选依赖 `session-manager`（取会话的代号）。
+
 ### 群里的话一到就记进聊天记录
 
 入站消息原先要等进了一轮、被触发判定或流控吞掉、被放掉时才记进聊天记录：判定要等识别的一张图记在后到的话后面，排着的话不在历史里，聊天记录与群里看到的先后不同。现在群里（有聊天窗口的会话）不带来源的话过了指令相位就记，聊天记录按到的先后排；之后它在哪一步落定都只把那一条补成最终的样子。本机会话（WebUI、终端）的话与带来源的注入照旧在进了一轮或被放掉时记。
@@ -155,8 +166,8 @@
 - 行为变化：@aalis/plugin-agent 的群里的输入不再带回合 id 与进入方式（存档的 `TurnId`、`TurnEntry`），时间标注是到的时刻，排着的也已在聊天记录里；被中间件丢掉、所在的一轮被拦下的，到的时候记下的那一条留着。交给模型时，这一轮的输入按时间戳从读出的历史里认出、不重复（补成最终的样子时写失败的按到的时候记下的时间戳认），正文取存档交回的补完的那一条；上文截到这一轮第一条输入之前：之后一到就记下、还没补成最终样子的各条（排着等下一轮的、还在触发判定里的、插进这一轮的）不进上文，模型不会在这一轮先看到下一轮的输入；这一轮第一条输入之后到、读上文时已判完不回、经存档记成最终样子的话照常进上文，按到的先后排在这一轮的输入之前，读完上文之后才判完的这一轮看不到、下一轮在上文里，补的那一笔没写成的（存档不在、写失败、挡下它的一方没归档）等截断点越过它的一轮；插进来的输入只出现在追加在末尾的那一份，读历史时已记下的不重复计进用量的历史条数。清消息历史按住期间到的话等清完再记，清之前正在写的等写完再清。
 - 行为变化：@aalis/plugin-agent 的「新消息进来的方式」设成结束后追加或打断时，按 `arrive` 记下的先后认一条输入是不是这一轮开出之后才到的，不再按网关的到达序号比：网关按到的先后交给 agent 之后，先到的不会晚交进通道，在网关里排在前一条后面、这一轮开出之前就到了的话照处理时追加插进这一轮（先发图再说一句、图判为开口先开了这一轮时，那一句不停下它）；网关重载后到达序号从头计也不再影响这条判断。
 - @aalis/api-checkpoint（破坏性）、@aalis/plugin-checkpoint：`RollbackWithChatResult` 加 `removedMessages`：这次删掉的各条（删之前的样子，按时间先后）。连对话回滚另按这一轮收下的各条输入的时间戳删（`agent:turn:before` 的 `inputs` 上各条 `archived` 的与一到就记下的 `recordedAt`，见上面 schema-message 的 `recordedStamps`），不看时间窗：群里的输入没有回合 id，记下的时刻也可能早于这一轮开始。带这一轮回合 id 的各条从这一轮开始时的墙钟读到末尾，不再截到结束时的墙钟：存档按会话错开时间戳，这个会话存着的最后一条晚于此刻时（重启之前墙钟偏快、重启之后被校回），这一轮写下的各条都排在它后面、晚于结束时的墙钟。经存档写下的时间戳各不相同，按时间戳删不再连带同一毫秒落库的别的消息。删之前按时间戳逐条读出要删的各条：按整段时间一次读会被记忆后端的条数上限（sqlite 与 mongodb 的 `rangeQueryLimit`）截掉靠后的。提交时没取到这一轮的消息的（抓取被拒、记忆后端没有按时间段取消息的方法、提供者撤回了登记），连对话回滚报 `chatDeleted: false` 并写明原因，原先报删成、一条没删；这一轮本来就没有消息的照旧报删成。
-- @aalis/api-trigger、@aalis/plugin-trigger-laya、@aalis/plugin-trigger-policy：判定日志带上这句的图当时有没有描述（` | 图=<有描述|只有引用|没有描述>`，不带图的没有这一段），两个触发插件同一个写法，取自 api-trigger 新加的 `imageNote(message)` 与 `imagesPointerOnly(message)`。
 - @aalis/plugin-trigger-laya（破坏性）：去掉 `mediaWaitMs`。带附件的一句等它的识别落定（识别完或失败）、看了内容再判，命中一到就开始的那一次；原先最多等 8 秒，到时按只有图片引用判，识别在后台接着跑。一条消息的识别（图、语音、视频）由 plugin-media 的 `recognitionTimeoutMs` 限时。
+- @aalis/api-trigger、@aalis/plugin-trigger-laya、@aalis/plugin-trigger-policy：判定日志带上这句的图当时有没有描述（` | 图=<有描述|只有引用|没有描述>`，不带图的没有这一段），两个触发插件同一个写法，取自 api-trigger 新加的 `imageNote(message)` 与 `imagesPointerOnly(message)`。
 - @aalis/plugin-trigger-laya：判定窗口是这一条之前最近 `historyRows` 行（api-memory 的 `recentBefore`，按消息的 `recordedAt` 截），它本身与之后到的话不进窗口；截掉的、滤掉的多时加倍再读，窗口不再变短。
 - @aalis/plugin-media：识图的最近前文是这一条之前双方说的最近 `contextHistory.maxMessages` 条（api-memory 的 `recentBefore`，含已压缩归档的；按消息的 `recordedAt` 截）：原先读最近几条活跃历史再滤，一到就记下的这一条与识别期间之后到的话会混进前文，滤掉的占了条数。
 - @aalis/plugin-media、@aalis/api-media：挂在输入阶段的中间件只在带语音、视频，或看图方式设成转文字（`vision.delivery` 为 `describe`）时等识别落定，别的图不在这里等；原先每条带附件的输入都等识别做完才进一轮，主模型能看图、原图直通时也等。`media:processed` 改由 `processMessage` 处理完时发（每条消息一次，同一个对象与它的展开拷贝算一条；判定不回、没交给 agent 的也发），原先由输入阶段的中间件发，只有交给 agent 的才有。

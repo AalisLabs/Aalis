@@ -225,8 +225,9 @@ export interface IncomingMessage {
    */
   recordedAt?: number;
   /**
-   * 这条入站交接完的时刻（Date.now()）：进了 agent 的通道（agent 写）。没一到就记的输入以交进通道的时刻为位置（见
-   * {@link placeOf}）。不落库、不进模型
+   * 这条入站交接完的时刻（Date.now()）：进了 agent 的通道（agent 写），或网关对它的处理到此为止、没进通道（被相位挡下、被放掉，网关
+   * 写）。在这之前它还在路上：清消息历史时 agent 放掉的是已在通道里的，还在路上的清完照常处理，存了它附件的写入方据此清理时不删这些
+   * 附件（api-media 的 inboundMedia）。没一到就记的输入以交进通道的时刻为位置（见 {@link placeOf}）。不落库、不进模型
    */
   handedOver?: number;
   /**

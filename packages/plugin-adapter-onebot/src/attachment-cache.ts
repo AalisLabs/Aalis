@@ -5,17 +5,17 @@
 //   data:/{kind}s/{会话目录}/onebot/{sha256-16}.{ext}（@aalis/api-media 的会话媒体目录约定）
 //
 // 设计要点：
-// - cacheAttachmentBuffer 只接受 Buffer；cacheOneAttachment 负责下载与音频的 ffmpeg 转码；
-//   get_record 由调用方负责
+// - cacheOneAttachment 负责下载与音频的 ffmpeg 转码，存这一步交给调用方给的 store（收到的消息的附件，连同它的合并转发与引用里
+//   的媒体，经 api-media 的 inboundMedia 存；发出的附件经 writeSessionMedia 存）；get_record 由调用方负责
 // - 下载与转码接调用方给的中止信号（本插件这次激活的）：停用、停机时随之停下，不等各自的时限
 // - 单文件 size cap 由调用方传入，超限直接返回 null
-// - 文件名用 sha256(buffer) 前 16 字符做内容寻址，自然去重（api-media 的命名约定）
+// - 文件名按内容寻址，自然去重（api-media 的命名约定）
 // - 返回落盘的存储地址，写进附件引用
 // - loadAttachmentBuffer 各分支的来源写在分支上；入站消息段的来源解析时已滤过（见 types.ts 的 segmentSource）
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import { sessionMediaUri } from '@aalis/api-media';
+import { writeSessionMedia } from '@aalis/api-media';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
@@ -26,24 +26,12 @@ type AttachmentKind = 'image' | 'audio' | 'video' | 'file';
 /** 本适配器在会话媒体目录里的子目录名（写入方） */
 export const MEDIA_WRITER = 'onebot';
 
-/**
- * 把 Buffer 落盘到 `data:/{kind}s/{会话目录}/onebot/{hash}.{ext}`，返回这个存储地址。
- * 超过 maxBytes 时返回 null，由调用方决定降级策略。
- */
-async function cacheAttachmentBuffer(
-  storage: StorageService,
-  buf: Buffer<ArrayBuffer>,
-  kind: AttachmentKind,
-  sessionId: string,
-  ext: string,
-  maxBytes: number,
-): Promise<string | null> {
-  if (buf.byteLength > maxBytes) return null;
-  const digest = await crypto.subtle.digest('SHA-256', buf);
-  const hash = Buffer.from(digest).toString('hex').slice(0, 16);
-  const uri = `${sessionMediaUri(kind, sessionId, MEDIA_WRITER)}/${hash}.${ext.replace(/^\.+/, '') || 'bin'}`;
-  await storage.writeFile(uri, buf);
-  return uri;
+/** 存一份附件、交回它的存储地址（落在 `data:/{kind}s/{会话目录}/onebot/` 下） */
+export type StoreAttachment = (kind: AttachmentKind, bytes: Buffer<ArrayBuffer>, ext: string) => Promise<string>;
+
+/** 这个会话里不经 inboundMedia 的存法（发出时缓存的附件）：直接存进本适配器的子目录 */
+export function storeInSession(storage: Pick<StorageService, 'writeFile'>, sessionId: string): StoreAttachment {
+  return (kind, bytes, ext) => writeSessionMedia(storage, { kind, sessionId, writer: MEDIA_WRITER }, bytes, ext);
 }
 
 /**
@@ -88,8 +76,8 @@ async function loadAttachmentBuffer(
     // 存储地址只来自出站附件（本机插件发出的，如 send_attachment）。storage URI 优先：data:/ 也是 storage
     // （根名 data），不能被下面的 data: 分支误当 data-URI。
     if (isStorageUri(source)) {
-      // 读前先量：http 分支有 readBodyCapped 限额，这条此前整份读进内存再由
-      // cacheAttachmentBuffer 事后判超限——白白承受一次内存峰值，大文件足以压垮进程。
+      // 读前先量：http 分支有 readBodyCapped 限额，这条此前整份读进内存再在落盘前
+      // 判超限——白白承受一次内存峰值，大文件足以压垮进程。
       if (Number.isFinite(maxBytes)) {
         const st = await storage.stat(source);
         if (st.size > maxBytes) return null;
@@ -120,7 +108,7 @@ async function loadAttachmentBuffer(
 }
 
 /**
- * 把单个附件下载（必要时转码）后落盘，返回落盘的存储地址。失败返回 null；signal 中止时抛中止原因。
+ * 把单个附件下载（必要时转码）后经 store 落盘，返回落盘的存储地址。超过 maxBytes、失败返回 null；signal 中止时抛中止原因。
  * - audio：先 ffmpeg → 16kHz mono WAV，再以 .wav 入库（用户期望转码后存储，
  *   方便后续 LLM 反复分析；同时避免下游每次重转码）。
  * - 其他 kind：原样落盘，扩展名取文件头判定的格式（@aalis/util-file-signature），认不出的落 .bin，不按 kind 猜。
@@ -130,7 +118,7 @@ export async function cacheOneAttachment(
   proc: ProcessService,
   kind: 'image' | 'audio' | 'video' | 'file',
   source: string,
-  sessionId: string,
+  store: StoreAttachment,
   maxBytes: number,
   logger: { warn: (msg: string) => void },
   signal: AbortSignal,
@@ -152,9 +140,9 @@ export async function cacheOneAttachment(
       logger.warn(`OneBot 音频转 WAV 失败 (in=${ext}, size=${buf.byteLength}B)，保留原 URL`);
       return null;
     }
-    return await cacheAttachmentBuffer(storage, wav, 'audio', sessionId, 'wav', maxBytes);
+    return wav.byteLength > maxBytes ? null : await store('audio', wav, 'wav');
   }
-  return await cacheAttachmentBuffer(storage, buf, kind, sessionId, ext, maxBytes);
+  return buf.byteLength > maxBytes ? null : await store(kind, buf, ext);
 }
 
 /**

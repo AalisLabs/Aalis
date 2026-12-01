@@ -25,7 +25,7 @@ import { t } from './texts.js';
  *
  * 同一条消息在 `inbound:command` → `inbound:trigger` → `inbound:flow` → `inbound:dispatch`
  * 四个相位间被同一对象引用传递：中间件就地改它，不换成别的对象。交给 agent 的 arrive 与 handleMessage 的都是它（一到就记下的
- * 时间戳写在它上面，见 api-message-archive 的 recordArrival）。
+ * 时间戳写在它上面，见 api-message-archive 的 recordArrival）；网关处理完时还没标交接完的在它上面标上（schema-message 的 handedOver）。
  */
 export interface InboundPhaseData {
   message: IncomingMessage;
@@ -260,6 +260,29 @@ function dirSegment(segment: string): string {
  */
 export function windowDirSegments({ platform, type, targetId }: WindowParts): [string, string, string] {
   return [dirSegment(platform), dirSegment(type), dirSegment(targetId)];
+}
+
+/** 各键的队尾：一个键在途的最后一件；都交完时摘掉 */
+export type Tails = Map<string, Promise<unknown>>;
+
+/**
+ * 同一个键的各件按调用的先后交付，交回这一件交付的结果。prepare 从调用时就开始、各件同时做，做完交回轮到它时要做的那一步；这一步
+ * 排队：前面几件都做完了（成败不论）、这一件也备好了才做。不同的键互不等待。备的时候或那一步里抛的错以交回的 Promise 拒绝，不拦
+ * 后面的；没有在途的键不留在 tails 里。收到入站的一方（平台适配器、会话服务）用它让同一个会话里收到的按收到的先后交给网关：附件
+ * 落盘等准备同时做，网关打的到达序号与收到的先后一致
+ */
+export function inOrder<T>(tails: Tails, key: string, prepare: () => Promise<() => Promise<T>>): Promise<T> {
+  const prepared = prepare();
+  // 轮到它之前就被拒的先接住，轮到时由交回的那条链拒绝
+  prepared.catch(() => {});
+  const delivered = (tails.get(key) ?? Promise.resolve()).then(() => prepared).then(deliver => deliver());
+  const tail: Promise<unknown> = delivered
+    .catch(() => {})
+    .finally(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+  tails.set(key, tail);
+  return delivered;
 }
 
 // ----- 服务描述符（调用型：业务层就是提供者的形状）-----

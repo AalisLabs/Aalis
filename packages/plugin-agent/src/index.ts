@@ -610,8 +610,8 @@ class DefaultAgent implements AgentService {
     let processing: Promise<IncomingMessage | undefined> | undefined;
     const prepare = () => (processing = this.prepareInput(incoming));
     const { whileBusy } = this.fields.get(sessionId, { platform: incoming.platform });
-    // 交进通道（或停机之后被放掉）：标上交接完的时刻（没一到就记的以它为位置）。在交之前标：逐条处理在交的当下就可能开始，处理后的
-    // 那一条带着它
+    // 交进通道（或停机之后被放掉）：标上交接完的时刻（没一到就记的以它为位置），之后的清理放掉它时它的附件随之删。在交之前标：
+    // 逐条处理在交的当下就可能开始，处理后的那一条带着它
     incoming.handedOver = Date.now();
     const placement = this.queues.place(incoming, whileBusy, prepare);
     if (placement.route === 'drop') {

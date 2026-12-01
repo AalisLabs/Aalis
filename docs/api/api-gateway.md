@@ -26,11 +26,15 @@ interface InboundPhaseData {
 }
 ```
 
-四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）。
+四个入站相位的 payload 都是 `InboundPhaseData`，**同一消息在各相位间共享同一对象引用**——可以在 command 相位写入 metadata 让 trigger 读到。中间件就地改消息，不换成别的对象：交给 agent 的 `arrive` 与 `handleMessage` 的都是它（一到就记下的时间戳 `recordedAt` 写在它上面，见 [message-archive](../services/message-archive.md)）；网关处理完时还没标交接完的在它上面标上（`handedOver`）。
 
 `chat` 由网关对没有 `source` 的入站按这个平台适配器的类型声明算一次（`chatScopeOf`），平台服务缺席时按没声明类型算（`private` 与不带类型名的按一对一，其余按多方）；带 `source` 的内部注入没有。回复策略按它的多方标记判生效范围。
 
 网关过了 `inbound:command` 把这条交给 agent 的 `arrive`：群里（有聊天窗口的会话）不带来源的话一到就记进聊天记录，记下的时间戳写在消息的 `recordedAt` 上（schema-message）。之后的相位判定时，这一条与之后到的话已在聊天记录里，读聊天记录当上下文的相位按它截到这一条之前（api-memory 的 `recentBefore`）；本机会话的话、带来源的注入与没记成的没有 `recordedAt`，读到的照用。
+
+## 按会话保序交出
+
+`inOrder(tails, key, prepare)`：同一个键的各件按调用的先后交付，交回这一件交付的结果。`prepare` 从调用时就开始、各件同时做，做完交回轮到它时要做的那一步；这一步排队：前面几件都做完了（成败不论）、这一件也备好了才做。不同的键互不等待；备的时候或那一步里抛的错以交回的 Promise 拒绝，不拦后面的；没有在途的键不留在 `tails` 里。收到入站的一方（平台适配器、会话服务）用它让同一个会话里收到的按收到的先后交给网关：附件落盘等准备同时做，网关打的到达序号与收到的先后一致。
 
 ## 回复策略的生效范围
 

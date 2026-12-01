@@ -39,7 +39,28 @@ describe('readBodyCapped 流式限额', () => {
 
 // ── SILK 短路：QQ 语音原生格式 ffmpeg 无解码器，转码前就地跳过，不 spawn 子进程 ──
 
-import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { cacheOneAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+
+/** 落盘一个附件：经 storage 存进会话 onebot:t:group:1 里本适配器的目录（适配器给转发与发出的附件的存法） */
+const cache = (
+  storage: unknown,
+  proc: unknown,
+  kind: 'image' | 'audio' | 'video' | 'file',
+  source: string,
+  maxBytes: number,
+  logger: { warn: (msg: string) => void },
+  signal: AbortSignal,
+) =>
+  cacheOneAttachment(
+    storage as never,
+    proc as never,
+    kind,
+    source,
+    storeInSession(storage as never, 'onebot:t:group:1'),
+    maxBytes,
+    logger,
+    signal,
+  );
 
 describe('cacheOneAttachment SILK 短路', () => {
   it('SILK 音频：不尝试转码（makeTempDir 零调用）、返回 null 保留原 URL', async () => {
@@ -52,12 +73,11 @@ describe('cacheOneAttachment SILK 短路', () => {
       },
     };
     const warns: string[] = [];
-    const out = await cacheOneAttachment(
+    const out = await cache(
       storage as never,
       proc as never,
       'audio',
       source,
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: (m: string) => warns.push(m) },
       new AbortController().signal,
@@ -74,7 +94,7 @@ describe('cacheOneAttachment 语音转码', () => {
     const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(16)]);
     const written: string[] = [];
     const inputs: string[] = [];
-    const out = await cacheOneAttachment(
+    const out = await cache(
       {
         writeFile: async (uri: string) => void written.push(uri),
         readFile: async () => Buffer.alloc(300),
@@ -88,7 +108,6 @@ describe('cacheOneAttachment 语音转码', () => {
       } as never,
       'audio',
       `data:audio/mpeg;base64,${mp3.toString('base64')}`,
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
@@ -112,12 +131,11 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
       },
       writeFile: async () => {},
     };
-    const out = await cacheOneAttachment(
+    const out = await cache(
       storage as never,
       {} as never,
       'file',
       'data:/files/big.bin',
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
@@ -132,12 +150,11 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
       readFile: async () => new Uint8Array([1, 2, 3]),
       writeFile: async () => {},
     };
-    const out = await cacheOneAttachment(
+    const out = await cache(
       storage as never,
       {} as never,
       'file',
       'data:/files/small.bin',
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
@@ -153,12 +170,11 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
         throw new Error('外部文件超过上限');
       },
     };
-    const out = await cacheOneAttachment(
+    const out = await cache(
       { writeFile: async () => {} } as never,
       proc as never,
       'file',
       '/var/napcat/cache/big.mp4',
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
@@ -185,12 +201,11 @@ describe('cacheOneAttachment 落盘扩展名', () => {
     ['image', '认不出的字节', '.bin', Buffer.from('placeholder bytes, not media')],
   ] as const)('%s 附件装 %s：落盘地址以 %s 结尾', async (kind, _label, ext, data) => {
     const written: string[] = [];
-    const out = await cacheOneAttachment(
+    const out = await cache(
       { writeFile: async (uri: string) => void written.push(uri) } as never,
       {} as never,
       kind,
       `data:application/octet-stream;base64,${data.toString('base64')}`,
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
@@ -205,7 +220,7 @@ describe('cacheOneAttachment 落盘扩展名', () => {
 describe('cacheOneAttachment 中止', () => {
   it('读取途中中止、随后读取出错：抛中止原因，不当成取不到', async () => {
     const ac = new AbortController();
-    const pending = cacheOneAttachment(
+    const pending = cache(
       { writeFile: async () => {} } as never,
       {
         readExternalFile: async () => {
@@ -215,7 +230,6 @@ describe('cacheOneAttachment 中止', () => {
       } as never,
       'file',
       '/zz-napcat/cache/a.bin',
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: () => {} },
       ac.signal,
@@ -228,7 +242,7 @@ describe('cacheOneAttachment 中止', () => {
     const ac = new AbortController();
     const warns: string[] = [];
     let transcoding = false;
-    const pending = cacheOneAttachment(
+    const pending = cache(
       { writeFile: async () => {} } as never,
       {
         makeTempDir: async () => ({ uri: 'tmp:/t', path: '/zz-tmp/t', cleanup: async () => {} }),
@@ -241,7 +255,6 @@ describe('cacheOneAttachment 中止', () => {
       } as never,
       'audio',
       `data:audio/mpeg;base64,${mp3.toString('base64')}`,
-      'onebot:t:group:1',
       1024 * 1024,
       { warn: (m: string) => warns.push(m) },
       ac.signal,
