@@ -12,6 +12,7 @@ import {
   getPlatformAdapters,
   platform,
   resolvePlatformBySession,
+  resolveSessionType,
   sessionTypesOf,
 } from '@aalis/api-platform';
 import {
@@ -19,6 +20,8 @@ import {
   type NewSessionFields,
   type OriginChat,
   type PlaceInfo,
+  type RoomAddress,
+  roomAddressOf,
   rootSessionOf,
   type SessionCreation,
   type SessionInfo,
@@ -152,7 +155,7 @@ class SessionManager implements SessionManagerService {
   loading: Promise<void> = Promise.resolve();
   /** 已告警过的问题（坏数据、收录判不出的认领）：同一处只告警一次 */
   private readonly warned = new Set<string>();
-  /** 正在收录或补记的会话：同一会话并发的原生入站共用这一次 */
+  /** 正在建档或补记的会话（openRoom 建的、入站收录的）：这期间这个会话的入站等它落定，并发的原生入站共用这一次收录 */
   private readonly recording = new Map<string, Promise<void>>();
   /**
    * 正在取消登记的工作区（场所键），从 removeWorkspace 开始到它落定：这期间在它里面建根会话、再取消一次、再登记它的目录都被拒；
@@ -174,6 +177,11 @@ class SessionManager implements SessionManagerService {
   private turns = new Map<string, { sessionId: string; outcome?: TurnOutcome; error?: string | TextRef }>();
   /** 正在解析所属实例的会话记录：同一条记录不并发解析，后到的调用不等它、直接返回 */
   private resolving = new WeakSet<SessionInfo>();
+  /**
+   * 房间地址（{@link roomKey}）→ 这个地址的房间（同一地址几条记录时取 {@link earlier} 的那条）：findRoom 用到时按会话表建。
+   * 会话表里多了或少了房间（建档、补记来源字段、开始删除）与整个换掉（读表）时作废，下次用到时重建
+   */
+  private roomIndex: Map<string, SessionInfo> | undefined;
   private readonly lookup = (id: string) => this.sessions.get(id);
 
   /** take 读取的一方所在会话此刻的取别的会话的范围（生效值，坏值原样） */
@@ -252,6 +260,7 @@ class SessionManager implements SessionManagerService {
     const previous = this.store;
     const pending = previous && this.dirty ? this.snapshot().ops : undefined;
     this.sessions = loaded?.sessions ?? new Map();
+    this.roomIndex = undefined;
     this.places = loaded?.places ?? new Map();
     if (!this.places.has(DEFAULT_PLACE.key)) this.places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
     this.deleted = { [SESSIONS]: new Map(), [PLACES]: new Map() };
@@ -427,6 +436,7 @@ class SessionManager implements SessionManagerService {
   async backfillRoom(session: SessionInfo, nativeName: string | undefined, origin: RoomOrigin): Promise<void> {
     Object.assign(session, origin, session.name === undefined && nativeName ? { name: nativeName } : {});
     Object.assign(session, describeSession(session));
+    this.roomIndex = undefined;
     await this.noteWindow(session.id, nativeName);
     this.markDirty();
     await this.caps.events.use.emit('session:updated', session);
@@ -486,6 +496,7 @@ class SessionManager implements SessionManagerService {
       ...describeSession(fields),
     };
     this.sessions.set(id, session);
+    if (fields.originChat) this.roomIndex = undefined;
     this.markDirty();
     await this.caps.events.use.emit('session:created', session);
     this.caps.logger.use.info(`会话建档(ensure): ${toSource(sessionLabel(session))} (${id})`);
@@ -507,20 +518,22 @@ class SessionManager implements SessionManagerService {
    * 同时建它所在窗口的场所记录，它的显示名随出生平台的入站更新。
    * 已登记、还没记下所属实例的房间，每条真人入站都再解析一次，认领到就补记。不会拒绝：收录失败只告警。
    * 这个会话正在删除时（带 source 的也一样）先等删除做完，问认领者的期间开始删除的同样等删完再从头问：删除期间到的是新的
-   * 一代，不被这次删除停下、清掉
+   * 一代，不被这次删除停下、清掉。建档或补记还没落定的（openRoom 建的、同一会话别的入站在收录的）先等它落定再按落定之后的
+   * 记录走一遍（带 source 的也一样）
    */
   recordInbound(msg: IncomingMessage): Promise<void> {
     const { sessionId } = msg;
     const removing = this.removing.get(sessionId);
     if (removing) return removing.then(() => this.recordInbound(msg));
+    // 建档或补记还没落定的（openRoom 建的、别的入站在收录的）等它落定，再按落定之后的记录走一遍
+    const pending = this.recording.get(sessionId);
+    if (pending) return pending.then(() => this.recordInbound(msg));
     if (!sessionId || msg.source) return Promise.resolve();
     const known = this.sessions.get(sessionId);
     if (this.recorded(known, msg)) {
       this.noteRecorded(known, msg);
       return Promise.resolve();
     }
-    const pending = this.recording.get(sessionId);
-    if (pending) return pending;
     const recording = this.record(msg)
       .catch(err => this.caps.logger.use.warn(`IM 房间登记失败 (${sessionId}):`, err))
       .finally(() => this.recording.delete(sessionId));
@@ -530,6 +543,61 @@ class SessionManager implements SessionManagerService {
 
   generationOf(sessionId: string): number {
     return this.generations.get(sessionId) ?? 0;
+  }
+
+  findRoom(address: RoomAddress): SessionInfo | undefined {
+    return this.rooms().get(roomKey(address));
+  }
+
+  /**
+   * 按地址找或建 IM 房间。建档同步登记（recordRoom 在第一次等待之前已把记录放进会话表，房间索引随之作废、下次用到时重建）；
+   * session:created、窗口的场所记录与所属实例在返回之后落定，这期间记在 recording 里，这个会话的 recordInbound 等它
+   */
+  openRoom(address: RoomAddress): SessionInfo {
+    const found = this.findRoom(address);
+    if (found) return found;
+    const { platform, selfId, type, targetId } = address;
+    const adapter = getPlatformAdapters(this.caps.platform).find(a => a.platform === platform);
+    const { multiParty, undeclared } = resolveSessionType(sessionTypesOf(adapter), type);
+    const id = this.newId();
+    if (undeclared) {
+      this.warnOnce(
+        `平台「${platform}」没有声明类型「${type}」（${id}）：这个聊天窗口按多方记下。` +
+          '适配器要在 sessionTypes 里声明它发出的类型名',
+        `type:${platform}:${type}`,
+      );
+    }
+    const originChat: OriginChat = { type, multiParty, ...(selfId === undefined ? {} : { selfId }), targetId };
+    const recording = this.recordRoom(id, undefined, { originPlatform: platform, originChat })
+      .then(session => this.recordOriginInstance(session))
+      .catch(err => this.caps.logger.use.warn(`IM 房间建档失败 (${id}):`, err))
+      .finally(() => this.recording.delete(id));
+    this.recording.set(id, recording);
+    return this.sessions.get(id)!;
+  }
+
+  /** 房间地址到房间的索引，作废了就按会话表重建（见 {@link roomIndex}） */
+  private rooms(): Map<string, SessionInfo> {
+    if (!this.roomIndex) {
+      const index = new Map<string, SessionInfo>();
+      for (const session of this.sessions.values()) {
+        const address = roomAddressOf(session);
+        if (!address) continue;
+        const key = roomKey(address);
+        const known = index.get(key);
+        if (!known || earlier(session, known)) index.set(key, session);
+      }
+      this.roomIndex = index;
+    }
+    return this.roomIndex;
+  }
+
+  /** 新会话的 id：`session-` 加 8 位随机十六进制，撞上已有的会话就重抽 */
+  private newId(): string {
+    let id: string;
+    do id = `session-${crypto.randomUUID().slice(0, 8)}`;
+    while (this.sessions.has(id));
+    return id;
   }
 
   /** 不经这条入站收录或补记的会话：子会话（没有窗口），有聊天窗口或创建来源的，与出生平台不是消息平台的 */
@@ -652,10 +720,8 @@ class SessionManager implements SessionManagerService {
   async createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo> {
     if (creation && opts?.parentId) throw new Error('建档专用参数只给根会话：子会话按根会话取创建来源与所属工作区');
     const created = creation ? this.creationFields(creation) : {};
-    // 子会话的 id 同样不带父会话的 id：平台按会话 id 认领窗口，子会话没有窗口。撞上已有的会话就重抽
-    let id: string;
-    do id = `session-${crypto.randomUUID().slice(0, 8)}`;
-    while (this.sessions.has(id));
+    // 子会话的 id 同样不带父会话的 id：平台按会话 id 认领窗口，子会话没有窗口
+    const id = this.newId();
     const parent = opts?.parentId ? this.sessions.get(opts.parentId) : undefined;
 
     const now = Date.now();
@@ -780,6 +846,7 @@ class SessionManager implements SessionManagerService {
       parent.updatedAt = Date.now();
     }
     this.sessions.delete(id);
+    this.roomIndex = undefined;
     this.deleted[SESSIONS].set(id, Symbol(id));
     this.markDirty();
     let done!: () => void;
@@ -1211,6 +1278,16 @@ function describeSession(session: Pick<SessionInfo, 'parentId' | 'originPlatform
 function platformOf(root: SessionInfo | undefined): string | undefined {
   if (root?.originPlatform !== undefined) return root.originChat ? root.originPlatform : undefined;
   return root?.createdFrom;
+}
+
+/** 房间地址在索引里的键：各项原样放进数组再序列化，没有账号的与有账号的不会是同一个键 */
+function roomKey({ platform, selfId, type, targetId }: RoomAddress): string {
+  return JSON.stringify([platform, selfId ?? null, type, targetId]);
+}
+
+/** 同一地址的两条房间记录里 a 是不是先建档的那条：createdAt 小的在先，相同时 id 按字典序小的在先 */
+function earlier(a: SessionInfo, b: SessionInfo): boolean {
+  return a.createdAt !== b.createdAt ? a.createdAt < b.createdAt : a.id < b.id;
 }
 
 /** 新建的场所记录：默认工作区没有名字 */

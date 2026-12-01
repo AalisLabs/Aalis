@@ -67,18 +67,32 @@ export interface WorkspaceInfo {
   root?: string;
 }
 
-/**
- * IM 房间的聊天窗口：建档时按入站消息记下（api-gateway 的 chatScopeOf），之后不变
- */
+/** IM 房间的聊天窗口：建档时记下，之后不变 */
 export interface OriginChat {
   /** 平台类型名 */
   type: string;
   /** 多方标记：建档时按适配器的声明记下，之后不随声明改动。安全判断只认它，不认类型名 */
   multiParty: boolean;
-  /** 机器人账号：消息上带了才有 */
+  /** 机器人账号：找或建时地址里给了才有 */
   selfId?: string;
   /** 目标：多方为窗口 id（群号），一对一为对端账号；与窗口键第三段同口径 */
   targetId: string;
+}
+
+/**
+ * IM 房间的地址：平台名，与聊天窗口里的机器人账号、类型名、目标。房间按它找（findRoom）、按它找或建（openRoom），不看会话 id
+ */
+export type RoomAddress = { platform: string } & Pick<OriginChat, 'selfId' | 'type' | 'targetId'>;
+
+/**
+ * IM 房间记下的地址：有出生平台与聊天窗口的根会话才有。子会话没有（子会话没有窗口，不按根会话推），会话不在表里、记录没有聊天
+ * 窗口时也没有
+ */
+export function roomAddressOf(session: SessionInfo | undefined): RoomAddress | undefined {
+  const chat = session?.originChat;
+  if (!session || session.parentId || session.originPlatform === undefined || !chat) return undefined;
+  const { type, selfId, targetId } = chat;
+  return { platform: session.originPlatform, ...(selfId === undefined ? {} : { selfId }), type, targetId };
 }
 
 /**
@@ -367,12 +381,25 @@ export interface SessionManagerService {
   deleteSession(id: string): Promise<void>;
 
   /**
-   * 原生入站的收录与补记，可等待：这个会话正在删除时先等删除做完（删除期间到的是新的一代）；带 source 的、没有会话 id 的直接
-   * 兑现，子会话按 parentId 不收录；已收录的照旧补名、更新窗口的显示名（不等这些）；要收录或补记的问完认领者、建档或补记落定
+   * 原生入站的收录与补记，可等待：这个会话正在删除时先等删除做完（删除期间到的是新的一代）；建档或补记还没落定的（openRoom
+   * 建的、同一会话别的入站在收录的）先等它落定（带 source 的一样）；带 source 的、没有会话 id 的直接兑现，子会话按 parentId 不收录；已收录的照旧补名、更新窗口的显示名（不等这些）；要收录或补记的问完认领者、建档或补记落定
    * 之后才兑现。同一会话并发调用共用同一次收录。不会拒绝（收录失败只告警）。网关在入站相位之前等它，入站管道里的读取方看到的
    * 都是已收录的会话
    */
   recordInbound(message: IncomingMessage): Promise<void>;
+  /**
+   * 按地址找 IM 房间：会话表里记下的地址（{@link roomAddressOf}）各项都相同的根会话。同一地址有几条记录时取建档最早的
+   * （createdAt 最小，相同时 id 按字典序最小的）；没有时为 undefined。按会话表此刻的记录找：删除会话从开始删除那一步起不算，
+   * 换后端读表之后按新表
+   */
+  findRoom(address: RoomAddress): SessionInfo | undefined;
+  /**
+   * 按地址找 IM 房间，没有就建：以自生成的 id 建档（与 createSession 的一样，不由地址拼出），记下出生平台与聊天窗口（多方标记
+   * 按这个平台适配器的类型声明；声明里没有的类型名按多方记下），状态为 waiting，不取名（之后由出生平台的入站补上）。同步登记：
+   * 返回时已记进会话表，同一地址之后的调用（同一拍里的也一样）找到的就是它。session:created 与窗口的场所记录在返回之后落定，
+   * 这期间这个会话的 recordInbound 等它们落定再兑现。平台适配器收到消息与通知时用它取会话
+   */
+  openRoom(address: RoomAddress): SessionInfo;
   /**
    * 这个会话此刻的代号，分删除前后的两代：开始删除这个会话时（与让它新来的入站在 recordInbound 里等着同一步，同步地，带子会话的
    * 先于删子会话）换成这个会话没给过的值；其余时候不变，删过的 id 之后再建档也不变，所以删过的 id 的代号要一直留着。只按相等比。
