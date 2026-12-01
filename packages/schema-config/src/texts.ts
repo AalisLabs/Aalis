@@ -5,6 +5,9 @@ import en from './locales/en.js';
 const SOURCE = {
   logLevelLabel: '日志等级',
   logLevelDescription: '日志输出等级',
+  stopTimeoutSecondsLabel: '停机等待上限（秒）',
+  stopTimeoutSecondsDescription:
+    '停机或重启时等插件关完的最长时间。到时还没关完的不再等，把还在关的插件记进日志后退出；0 表示一直等',
   missing: '必填字段缺失',
   expectedGroup: '期望对象（分组），得到 {got}',
   expectedArray: '期望数组，得到 {got}',

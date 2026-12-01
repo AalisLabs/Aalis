@@ -210,6 +210,18 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(saved).toContain('servicePreferences:\n  commands: e2e-probe\n');
   });
 
+  it('停机等到配置的上限（stopTimeoutSeconds）还没停完：记下还在关的插件，写完日志照常 exit 0，不等清理做完', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
+    // 插件的清理要一分钟：等它的话到这里的时限也退不出来
+    const r = await run(dir, [], { AALIS_E2E_SLOW_MS: '60000' }, 20_000);
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(0);
+    expect(readLog(dir)).toContain(
+      '停机等了 1 秒还没做完，不再等。还在关的插件：e2e-probe（自己的初始化、撤回或清理没返回）',
+    );
+  }, 30_000);
+
   it('SIGHUP（关掉所在的终端时 shell 发给前台作业）与 SIGTERM 一样走完停机：关闭日志落盘、放掉实例锁，exit 0', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_SIGNAL: 'SIGHUP' });
@@ -482,9 +494,35 @@ describe('startAalis 数据目录（真实子进程）', () => {
     const r = await run(dir, [], { AALIS_E2E_MODE: 'restart' }, 30_000);
     expect(r.code).toBe(0);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    // 第一代停完了：等第二代报就绪才退出，第二代启动时它还在
+    expect(readFileSync(join(dir, 'gen1-alive.txt'), 'utf-8')).toBe('true');
     expect(JSON.parse(readFileSync(join(dir, 'lock.json'), 'utf8'))).toEqual({
       handoffInEnv: false,
       locks: ['instance.2.lock'],
+      selfHolds: true,
+    });
+    expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+  }, 45_000);
+
+  it('/restart 时第一代等到上限还没停完：写完日志、启动第二代后当即退出；第二代等它彻底不在了才取锁，照常持锁运行', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
+    // 两代的插件清理都要一分钟：第一代的重启、第二代收到终止信号后的停机都只等 1 秒。第一代发起第二代之后退出得慢（多活 3 秒，
+    // 这段时间锁还是它的）：第二代早就起来了，要等到它不在了才取锁
+    const r = await run(
+      dir,
+      [],
+      { AALIS_E2E_MODE: 'restart', AALIS_E2E_SLOW_MS: '60000', AALIS_E2E_LINGER_MS: '3000' },
+      30_000,
+    );
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    expect(readFileSync(join(dir, 'gen1-alive.txt'), 'utf-8'), '前提：第二代启动时第一代还没退出').toBe('true');
+    expect(Number(readFileSync(join(dir, 'gen2-lock-at.txt'), 'utf-8'))).toBeGreaterThanOrEqual(
+      Number(readFileSync(join(dir, 'gen1-exit-at.txt'), 'utf-8')),
+    );
+    expect(JSON.parse(readFileSync(join(dir, 'lock.json'), 'utf8'))).toMatchObject({
+      handoffInEnv: false,
       selfHolds: true,
     });
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
@@ -536,6 +574,28 @@ describe('startAalis 数据目录（真实子进程）', () => {
       expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('1');
       expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
       expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+    },
+    45_000,
+  );
+
+  it.each([
+    ['前台', []],
+    ['以 --service 运行', ['--service']],
+  ] as const)(
+    '%s时 /restart 的停机等到上限、途中已收到 SIGTERM：不启动第二代，随后那次停机到时的记录也写进日志文件，exit 0',
+    async (_label, argv) => {
+      const dir = tempDir();
+      writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 2\nplugins: {}\n');
+      // 插件的清理要一分钟。重启的停机先开始等、先到时；SIGTERM 在它等的途中到，引起的那次停机后到时
+      const r = await run(
+        dir,
+        [...argv],
+        { AALIS_E2E_MODE: 'restart', AALIS_E2E_SLOW_MS: '60000', AALIS_E2E_RESTART_SIGNAL: 'SIGTERM' },
+        30_000,
+      );
+      expect(r.code).toBe(0);
+      expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('1');
+      expect(readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8').split('停机等了 2 秒还没做完')).toHaveLength(3);
     },
     45_000,
   );

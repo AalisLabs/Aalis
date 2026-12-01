@@ -4,6 +4,9 @@ import type { Source } from '../texts.js';
 export default defineLocale<Source>()({
   logLevelLabel: 'Log level',
   logLevelDescription: 'Log output level',
+  stopTimeoutSecondsLabel: 'Shutdown wait limit (seconds)',
+  stopTimeoutSecondsDescription:
+    'How long a shutdown or restart waits for plugins to finish closing. When the limit is reached, the plugins still closing are logged and the process exits; 0 waits without a limit',
   missing: 'required but not set',
   expectedGroup: 'expected an object (group), got {got}',
   expectedArray: 'expected an array, got {got}',

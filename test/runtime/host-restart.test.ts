@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { hostRestart, type RestartRollback } from '../../packages/api-host-restart/src/index.js';
-import { App, definePlugin, type Logger, lifecycle, optional, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, optional, provide } from '../../packages/core/src/index.js';
 import { createHostRestart, type RestartStrategy } from '../../packages/runtime/src/providers.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主的 host-restart 服务：core 没有重启的概念，重启由宿主以服务提供。这里钉住它受理一次重启请求的行为：
-// 下一个微任务里把控制交给策略、交出的 stop 停的是本应用、只受理一次、停机已开始时拒绝、策略出错只记日志。
+// 下一个微任务里把控制交给策略、交出的 stop 是宿主给的那一个、只受理一次、停机已开始时拒绝、策略出错只记日志。
 // 怎么换新进程是策略的事，见 respawn-strategy.test.ts。
 // ════════════════════════════════════════════════════════════
 
@@ -39,36 +39,29 @@ function world(strategy: RestartStrategy) {
   const log = recordingLogger();
   const app = new App({ logLevel: 'error', logger: log });
   apps.push(app);
-  const restart = createHostRestart(app, strategy);
-  return { app, log, restart };
+  const stop = (): Promise<boolean> => app.stop().then(() => true);
+  const restart = createHostRestart(app, stop, strategy);
+  return { app, log, restart, stop };
 }
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 describe('createHostRestart', () => {
-  it('下一个微任务里把控制交给策略，不在调用方的栈上；自己不停机，交出的 stop 停的是本应用，rollback 原样交给策略', async () => {
+  it('下一个微任务里把控制交给策略，不在调用方的栈上；自己不停机，交出的 stop 是宿主给的那一个，rollback 原样交给策略', async () => {
     const order: string[] = [];
     let received: Parameters<RestartStrategy['restart']>[0] | undefined;
     let handed!: () => void;
     const handedOver = new Promise<void>(r => {
       handed = r;
     });
-    const { app, log, restart } = world({
+    const { app, restart, stop } = world({
       restart(opts) {
         order.push('strategy');
         received = opts;
         handed();
       },
     });
-    await app.plugin(
-      definePlugin({
-        name: 'p',
-        uses: { lifecycle },
-        apply({ lifecycle }) {
-          lifecycle.use.onDispose(() => void order.push('disposed'));
-        },
-      }),
-    );
+    await app.plugin(definePlugin({ name: 'p', apply() {} }));
 
     const rollback: RestartRollback = { reason: '<来由>', restore: [] };
     restart.restart({ rollback });
@@ -76,18 +69,11 @@ describe('createHostRestart', () => {
     await handedOver;
 
     expect(received?.rollback).toBe(rollback);
+    expect(received?.stop).toBe(stop);
     // 何时停由策略决定：交出控制时应用仍在运行
     expect(order).toEqual(['strategy']);
     expect(app.stopping).toBe(false);
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
-
-    const stopping = received!.stop();
-    expect(app.stopping, '策略调交给它的 stop 之后即为 true').toBe(true);
-    // 交出的 stop 就是本应用的单飞停机：与直接调 app.stop() 是同一个 Promise
-    expect(app.stop()).toBe(stopping);
-    await stopping;
-    expect(order).toEqual(['strategy', 'disposed']);
-    expect(log.messages('info')).toContain('已停止');
   });
 
   it.each([
@@ -108,7 +94,7 @@ describe('createHostRestart', () => {
 
   it('已受理后再调记 debug 后返回，停机开始后也是：只调一次策略', async () => {
     let calls = 0;
-    let received: { stop: () => Promise<void> } | undefined;
+    let received: { stop: () => Promise<boolean> } | undefined;
     const { log, restart } = world({
       restart(opts) {
         calls++;

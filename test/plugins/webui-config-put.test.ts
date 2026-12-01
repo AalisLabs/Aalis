@@ -8,7 +8,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 
 // 宿主配置：GET /api/config 给出文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录。
-// PUT /api/config 只收 CORE_CONFIG_SCHEMA 的键（logLevel）。别的顶层键回 400 并点名，什么都不写——
+// PUT /api/config 只收 CORE_CONFIG_SCHEMA 的键（logLevel、stopTimeoutSeconds）。别的顶层键回 400 并点名，什么都不写——
 // 不能静默丢弃却回复「已保存」（文档曾把 commandPrefix 记成顶层字段，用户照抄后 API 回 ok 但什么都没发生）。
 // PUT 只保存、不重启，改了要重启的键时回执写明，由前端出「重启以生效」；重启走 POST /api/restart。
 // 路由注册器只调用 app.<method>(path, ...handlers)，这里用记录处理器的假 app 直接调用，不监听端口。
@@ -100,7 +100,7 @@ describe('PUT /api/config 只收核心键', () => {
     expect(r.status).toBe(400);
     const foreign = Object.keys(body).filter(key => !Object.hasOwn(CORE_CONFIG_SCHEMA, key));
     const list = (items: string[]) => new Intl.ListFormat('zh-CN', { style: 'narrow' }).format(items);
-    expect(r.body).toEqual({ error: `只能改核心键（logLevel），不收：${list(foreign)}` });
+    expect(r.body).toEqual({ error: `只能改核心键（logLevel、stopTimeoutSeconds），不收：${list(foreign)}` });
     expect(store).toEqual(before);
     expect(calls).toEqual([]);
   });
@@ -122,6 +122,16 @@ describe('PUT /api/config 要不要重启', () => {
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ ok: true, message: '全局配置已保存，重启后生效', restartNeeded: true });
     expect(store.logLevel).toBe('debug');
+    expect(calls).toEqual(['save']);
+  });
+
+  // 停机的等待上限每次停机时现读
+  it('改 stopTimeoutSeconds → 写入并保存，不用重启', async () => {
+    const { store, calls, put } = setup();
+    const r = await put({ stopTimeoutSeconds: 0 });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, message: '全局配置已更新并保存', restartNeeded: false });
+    expect(store.stopTimeoutSeconds).toBe(0);
     expect(calls).toEqual(['save']);
   });
 
@@ -193,6 +203,27 @@ describe('POST /api/restart', () => {
 });
 
 describe('PUT /api/config 值校验', () => {
+  it('数值低于下限（stopTimeoutSeconds: -1）→ 400，不落盘', async () => {
+    const { store, calls, put } = setup();
+    const r = await put({ stopTimeoutSeconds: -1 });
+    expect(r.status).toBe(400);
+    expect((r.body as { error: string }).error).toMatch(/stopTimeoutSeconds/);
+    expect('stopTimeoutSeconds' in store).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  // 宿主用定时器计这段时间：定时器最长 2^31−1 毫秒，更长的时长会被它当成 1 毫秒
+  it('数值高于上限（stopTimeoutSeconds 换成毫秒超过 2^31−1）→ 400，不落盘；刚好不超过的收下', async () => {
+    const most = Math.floor((2 ** 31 - 1) / 1000);
+    const { store, calls, put } = setup();
+    const r = await put({ stopTimeoutSeconds: most + 1 });
+    expect(r.status).toBe(400);
+    expect((r.body as { error: string }).error).toMatch(/stopTimeoutSeconds/);
+    expect('stopTimeoutSeconds' in store).toBe(false);
+    expect(calls).toEqual([]);
+    expect((await put({ stopTimeoutSeconds: most })).status).toBe(200);
+  });
+
   it('select 取值不在范围（logLevel: nope）→ 400，不落盘', async () => {
     const { store, calls, put } = setup();
     const r = await put({ logLevel: 'nope' });

@@ -19,12 +19,16 @@
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号：验证重启途中收到终止信号时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完
+//   AALIS_E2E_LINGER_MS  'restart' 模式的第一代退出时多活这么多毫秒（同步空等，这段时间实例锁还是它的），随后把那一刻记进
+//                      cwd/gen1-exit-at.txt；第二代把自己那份实例锁建出的时刻记进 cwd/gen2-lock-at.txt。验证停机没停完的第一代
+//                      彻底不在之前第二代不取锁
 //   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它）；e2e-orphan 依赖没人提供的
 //                      e2e-missing-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
 //                      （验证加载完之后的告警：缺的沿链追到根）
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+// 'restart' 模式的第二代一进来先记下第一代那时还在不在（cwd/gen1-alive.txt）：第一代停完了的，等第二代报就绪才退出，这时还在。
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { config, definePlugin, defineService, lifecycle, logger, provide, services } from '@aalis/core';
 import { commands } from '../../packages/api-commands/src/index.js';
@@ -42,7 +46,24 @@ const mode = process.env.AALIS_E2E_MODE ?? 'daemon';
 // 'restart' 与 'tty-respawn' 模式的第一代经 host-restart 服务启动第二代进程，第二代照常运行；除此之外的第二次启动都是不该发生的
 const respawns = mode === 'restart' || mode === 'tty-respawn';
 if (gen > (respawns ? 2 : 1)) process.exit(99);
+if (mode === 'restart' && gen === 2) {
+  let alive = true;
+  try {
+    process.kill(Number(readFileSync(resolve(process.cwd(), 'gen1-pid.txt'), 'utf-8')), 0);
+  } catch {
+    alive = false;
+  }
+  writeFileSync(resolve(process.cwd(), 'gen1-alive.txt'), String(alive));
+}
 const slowMs = Number(process.env.AALIS_E2E_SLOW_MS ?? '0');
+const lingerMs = Number(process.env.AALIS_E2E_LINGER_MS ?? '0');
+// 先于 startAalis 挂上：排在它放锁的那个退出钩子之前，空等期间锁还没放
+if (mode === 'restart' && gen === 1 && lingerMs > 0) {
+  process.on('exit', () => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, lingerMs);
+    writeFileSync(resolve(process.cwd(), 'gen1-exit-at.txt'), String(Date.now()));
+  });
+}
 const startupSignal = process.env.AALIS_E2E_STARTUP_SIGNAL;
 const [restartSignal, restartAt] = (process.env.AALIS_E2E_RESTART_SIGNAL ?? '').split('@');
 const GEN2_APPLYING = resolve(process.cwd(), 'gen2-applying');
@@ -175,6 +196,10 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
   const locks = run ? readdirSync(run).filter(n => n.endsWith('.lock')) : [];
   const holderOf = (name: string) =>
     (JSON.parse(readFileSync(resolve(run ?? '', name), 'utf-8')) as { pid: number }).pid;
+  const mine = locks.find(name => holderOf(name) === process.pid);
+  if (lingerMs > 0 && mine) {
+    writeFileSync(resolve(process.cwd(), 'gen2-lock-at.txt'), String(statSync(resolve(run ?? '', mine)).mtimeMs));
+  }
   writeFileSync(
     resolve(process.cwd(), 'lock.json'),
     JSON.stringify({

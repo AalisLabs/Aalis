@@ -66,7 +66,7 @@ life.use.onDispose(() => log.use.info('已停止'));
 
 清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
 
-`stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。关闭的先后见 [插件定义与能力](context.md)。
+`stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。Node 宿主给停机设的等待上限见 [Node 宿主](../architecture/runtime.md) 的 `stopTimeoutSeconds`。关闭的先后见 [插件定义与能力](context.md)。
 
 ### `app.plugin(definition, config?, instanceId?, options?)`
 

@@ -343,7 +343,7 @@ export type SessionFieldsOf<S extends ConfigSchema> = Flatten<
 >;
 
 /**
- * core 基础设施配置（logLevel）的表单描述。
+ * 宿主配置里核心键（logLevel、stopTimeoutSeconds）的表单描述。
  *
  * core 自身不持有任何 schema——这份呈现层描述由本包代管，
  * 渲染宿主（webui-server 设置页）从这里取。
@@ -360,6 +360,15 @@ export const CORE_CONFIG_SCHEMA: ConfigSchema = {
       { label: 'warn', value: 'warn' },
       { label: 'error', value: 'error' },
     ],
+  },
+  stopTimeoutSeconds: {
+    type: 'number',
+    label: t('stopTimeoutSecondsLabel'),
+    description: t('stopTimeoutSecondsDescription'),
+    default: 30,
+    min: 0,
+    // 宿主用定时器计时：定时器最长 2^31−1 毫秒，更长的时长会被它当成 1 毫秒
+    max: 2147483,
   },
 };
 

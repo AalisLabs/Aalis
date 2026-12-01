@@ -8,7 +8,13 @@ import { hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { pluginSource } from '@aalis/api-plugin-source';
 import { App, DefaultLogger, LogHub, type LogLevel, provide, services } from '@aalis/core';
-import { CORE_CONFIG_SCHEMA, CORE_RESTART_KEYS, readFieldValue, type SchemaField } from '@aalis/schema-config';
+import {
+  CORE_CONFIG_SCHEMA,
+  CORE_RESTART_KEYS,
+  defaultsFrom,
+  readFieldValue,
+  type SchemaField,
+} from '@aalis/schema-config';
 import { isTextError, resolveText } from '@aalis/schema-i18n';
 import { createConfigStore, installHostConfig } from './config-store.js';
 import { type ConfigSyncOptions, installConfigHotReload, withPluginConfigSync } from './config-sync.js';
@@ -35,6 +41,7 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
+import { stopWithin } from './stop.js';
 
 // ============================================================
 // startAalis —— Node 宿主一行启动（独立部署与 monorepo 自托管共用）
@@ -91,6 +98,13 @@ export interface StartAalisOptions {
 
 /** respawn 时把实例锁的交接令牌交给新进程的环境变量 */
 const HANDOFF_ENV = 'AALIS_LOCK_HANDOFF';
+/**
+ * 上一个实例停机没停完、启动本进程后当即退出时设的环境变量：它里面还有没关完的插件，退出之前锁还是它的。本进程等它不在了
+ * 再取锁，两个进程不同时用一个数据目录
+ */
+const WAIT_ENV = 'AALIS_LOCK_WAIT';
+/** 等上一个实例退出的上限：它启动本进程之后当即退出，到时还在就照锁被占着处理 */
+const PREDECESSOR_EXIT_WAIT_MS = 10_000;
 
 /**
  * 启动日志里的一行版本：`<label> <版本>`。版本读自 manifest 指的那份 package.json，只在它确是 pkg 这个包、version
@@ -179,9 +193,18 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 交接令牌读到就从环境里删掉，不让插件启动的子进程与侧车继承它。
   const handoffToken = process.env[HANDOFF_ENV];
   delete process.env[HANDOFF_ENV];
+  const awaitsPredecessor = process.env[WAIT_ENV] !== undefined;
+  delete process.env[WAIT_ENV];
   let acquired: ReturnType<typeof acquireInstanceLock>;
   try {
     acquired = acquireInstanceLock(paths.run, { handoffToken });
+    for (
+      const deadline = Date.now() + PREDECESSOR_EXIT_WAIT_MS;
+      awaitsPredecessor && !acquired.ok && Date.now() < deadline;
+    ) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      acquired = acquireInstanceLock(paths.run, { handoffToken });
+    }
   } catch (err) {
     console.error(
       `[aalis] Cannot acquire the instance lock in ${paths.run}: ${err instanceof Error ? err.message : String(err)}`,
@@ -255,28 +278,32 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config));
   const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets));
   const store = loadOrExit(() => createConfigStore(config, provider, secrets));
-  // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次交给 core，逐个按 CORE_CONFIG_SCHEMA
-  // 判定，与 WebUI 设置页同一套规则：缺省的配置文档已补成默认值，不合法的告警后交给 core 默认。
-  // 改成热生效或新加启动时才读的键，同步改那一份
-  const startup: Record<string, unknown> = {};
-  for (const key of CORE_RESTART_KEYS) {
+  /** 读一个核心键，按 CORE_CONFIG_SCHEMA 判定，与 WebUI 设置页同一套规则；文档里没写的与不合法的（告警）都是 undefined */
+  const coreValue = (key: string): unknown => {
     const value = store.get(key);
     const read = readFieldValue(CORE_CONFIG_SCHEMA[key] as SchemaField, value);
-    if ('value' in read) startup[key] = read.value;
-    else {
-      new DefaultLogger('aalis:config').warn(
-        `配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`,
-      );
-    }
-  }
-  /** 停机之后、退出之前：给停机尾声的日志一个 tick 入队，再等文件日志写完，latest.log 才含完整的关闭日志 */
+    if ('value' in read) return read.value;
+    new DefaultLogger('aalis:config').warn(
+      `配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`,
+    );
+  };
+  // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次交给 core：缺省的配置文档已补成
+  // 默认值，不合法的交给 core 默认。改成热生效或新加启动时才读的键，同步改那一份
+  const startup = Object.fromEntries(CORE_RESTART_KEYS.map(key => [key, coreValue(key)]));
+  /**
+   * 停机之后、退出之前：给停机尾声的日志一个 tick 入队，再等文件日志写完，latest.log 才含完整的关闭日志。只写完、不退订：
+   * 重启被终止信号打断时进程还要接着走完那次停机，之后记的照样进文件
+   */
   const flushLogs = async (): Promise<void> => {
     await new Promise<void>(r => setImmediate(r));
-    await fileLogger?.dispose();
+    await fileLogger?.flush();
   };
   /** 终止信号（或输出断开）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
   const app = new App({ logLevel: startup.logLevel as LogLevel | undefined });
+  /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
+  const stop = (): Promise<boolean> =>
+    stopWithin(app, (coreValue('stopTimeoutSeconds') ?? defaultsFrom(CORE_CONFIG_SCHEMA).stopTimeoutSeconds) as number);
   // 版本两行由宿主记，先本包后内核：core 环境无关，不自读 package.json
   app.logger.info(versionLine('Aalis Runtime', '@aalis/runtime', '../package.json'));
   app.logger.info(versionLine('Aalis Core', '@aalis/core', '@aalis/core/package.json'));
@@ -293,9 +320,11 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
         appDir: paths.app,
         cwd: startCwd ?? paths.data,
         env: { [HANDOFF_ENV]: instanceLock.handoffToken },
+        unstoppedEnv: { [WAIT_ENV]: '1' },
         signal: terminating.signal,
+        beforeExit: flushLogs,
       });
-  host.provide.use(hostRestart, createHostRestart(app, strategy), { exclusive: true });
+  host.provide.use(hostRestart, createHostRestart(app, stop, strategy), { exclusive: true });
   installHostConfig(app, store, opts.configSync);
   // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 core
   const discovery = createPluginDiscovery(
@@ -323,7 +352,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   const shutdown = (exitCode: number): void => {
     exiting ??= (async () => {
       terminating.abort();
-      await app.stop();
+      await stop();
       await flushLogs();
       return process.exit(exitCode);
     })();

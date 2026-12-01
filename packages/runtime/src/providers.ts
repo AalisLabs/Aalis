@@ -181,19 +181,21 @@ export const READY_MESSAGE = 'aalis:ready';
  */
 export interface RestartStrategy {
   /**
-   * @param opts.stop 优雅停掉当前 App
+   * @param opts.stop 优雅停掉当前 App，交回停完了没有：宿主给的等待上限到了还没停完的是 false，这时本进程里还有没关完的插件
    * @param opts.rollback 发起方给的回滚凭据：仅当策略判定「新实例未能接管」时才使用
    */
-  restart(opts: { stop: () => Promise<void>; rollback?: RestartRollback }): void | Promise<void>;
+  restart(opts: { stop: () => Promise<boolean>; rollback?: RestartRollback }): void | Promise<void>;
 }
 
 /**
- * host-restart 服务的实现：受理一次重启请求，下一个微任务里把控制交给策略（不在调用方的栈上），自己不停机。
+ * host-restart 服务的实现：受理一次重启请求，下一个微任务里把控制交给策略（不在调用方的栈上），自己不停机；
+ * 交给策略的 stop 是宿主给的那一个（带停机的等待上限）。
  * 只受理一次：已受理过的再调记 debug 后返回（策略交出的 stop 已开始也是）；未受理过而停机已开始时抛错。
  * 策略抛错或返回被拒的 Promise 只记 error
  */
 export function createHostRestart(
-  app: Pick<App, 'stop' | 'stopping' | 'logger'>,
+  app: Pick<App, 'stopping' | 'logger'>,
+  stop: () => Promise<boolean>,
   strategy: RestartStrategy,
 ): HostRestart {
   let accepted = false;
@@ -206,7 +208,7 @@ export function createHostRestart(
       if (app.stopping) throw new Error('重启不可用：应用已开始停机');
       accepted = true;
       Promise.resolve()
-        .then(() => strategy.restart({ stop: () => app.stop(), rollback: opts?.rollback }))
+        .then(() => strategy.restart({ stop, rollback: opts?.rollback }))
         .catch(err => app.logger.error('restart 失败:', err));
     },
   };
@@ -223,8 +225,13 @@ export interface RespawnOptions {
   appDir: string;
   /** 新进程的 cwd：启动时的 cwd，命令行里相对的 --data 才能解析到同一处 */
   cwd: string;
-  /** 额外交给新进程的环境变量（实例锁的交接令牌） */
+  /** 额外交给新进程的环境变量（实例锁的交接令牌）：本进程停完了才启动新进程的那几处用 */
   env?: Record<string, string>;
+  /**
+   * 停机没停完、启动新进程后当即退出时，代替 {@link env} 交给新进程的环境变量：本进程里还有没关完的插件，实例锁不当场交出去，
+   * 宿主在这里告诉新进程等本进程不在了再取锁
+   */
+  unstoppedEnv?: Record<string, string>;
   /**
    * 等待子进程 IPC ready 的超时（毫秒，默认 30000）。
    *
@@ -238,6 +245,11 @@ export interface RespawnOptions {
    * 不等新进程退出：它在后台停下，这期间还占着实例锁。带回滚凭据时记一条说明：更新留在盘上，没有新进程替它验证。
    */
   signal?: AbortSignal;
+  /**
+   * 不等新进程报就绪就退出之前（停机没停完时）等到落定，被拒时记一条、照样往下走：宿主在这里把文件日志写完，
+   * 「还在关的是谁」那一条才进得了 latest.log
+   */
+  beforeExit?: () => Promise<void>;
 }
 
 /**
@@ -283,10 +295,10 @@ export const SERVICE_RESTART_EXIT_CODE = 75;
  * 服务形态下没有「新版启动失败就回滚」：带回滚凭据的重启（市场更新）照常退出，并记一条说明。
  *
  * `beforeExit` 在退出前等到落定（被拒时记一条、照样退出）：宿主在这里把文件日志写完，停机尾声的日志（最后几个插件的
- * 收尾、「已停止」）才进得了 latest.log。`signal` 同 {@link RespawnOptions.signal}：退出之前 abort 了就不以这个退出码抢先退出。
+ * 清理、「已停止」）才进得了 latest.log。`signal` 同 {@link RespawnOptions.signal}：退出之前 abort 了就不以这个退出码抢先退出。
  */
 export function createServiceRestartStrategy(
-  hooks: Pick<RespawnOptions, 'signal'> & { beforeExit?: () => Promise<void> } = {},
+  hooks: Pick<RespawnOptions, 'signal' | 'beforeExit'> = {},
 ): RestartStrategy {
   let restarting = false;
   return {
@@ -323,8 +335,10 @@ export function createServiceRestartStrategy(
  *
  * 时序：
  * 1. 等 500ms 让正在飞行的 HTTP/WS 响应有机会先返回客户端
- * 2. 调 `stop()` 优雅停掉当前 App；**抛错也继续**——否则进程会停在「插件已半拆、
- *    HTTP 已关、但还活着」的僵尸态，而脚手架不生成 supervisor，无人可救
+ * 2. 调 `stop()` 优雅停掉当前 App；**没停完（交回 false 或抛错）也继续**——否则进程会停在「插件已半拆、
+ *    HTTP 已关、但还活着」的僵尸态，而脚手架不生成 supervisor，无人可救。没停完时本进程里还有没关完的插件，不能与
+ *    新进程并存（同一个数据目录上两个写入方）：等 `beforeExit` 落定，spawn 新进程（交给它的是 `unstoppedEnv`，不带
+ *    实例锁的交接令牌）后当即 `exit(0)`，不走后两步，新进程起不来也不回滚
  * 3. spawn 新进程（保留 execArgv，带 IPC 通道）
  * 4. 等 ready / 夭折 / 超时三者之一：
  *    - ready 或超时 → 放手、`exit(0)`
@@ -333,7 +347,7 @@ export function createServiceRestartStrategy(
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
- * **终止信号**（`signal`）打断这个时序：第 2 步停完时已经收到的，不走第 3 步；第 4 步等待期间收到的，让新进程
+ * **终止信号**（`signal`）打断这个时序：第 2 步做完时已经收到的，不启动新进程；第 4 步等待期间收到的，让新进程
  * 停下、不再等它。两种情形都就此返回，见 `RespawnOptions.signal`。
  *
  * **单飞**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程
@@ -347,11 +361,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
   const readyTimeoutMs = opts.readyTimeoutMs ?? 30_000;
   let restarting = false;
 
-  function spawnChild(withIpc: boolean): ReturnType<typeof spawn> {
+  function spawnChild(withIpc: boolean, env = opts.env): ReturnType<typeof spawn> {
     const { exec, args } = buildRespawnCommand(opts.appDir);
     return spawn(exec, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      env: { ...process.env, ...env },
       stdio: withIpc ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
       detached: true,
     });
@@ -366,11 +380,17 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       restarting = true;
 
       await new Promise(r => setTimeout(r, 500));
+      let stopped = false;
       try {
-        await stop();
+        stopped = await stop();
       } catch (err) {
         // 无法完全停止也要往下走：僵尸态比一次不完全的重启更糟。
         console.error('[aalis] Error while stopping the app; restarting anyway:', err);
+      }
+      if (!stopped) {
+        await opts.beforeExit?.().catch(err => {
+          console.error('[aalis] Error in the pre-exit step; restarting anyway:', err);
+        });
       }
       const interrupted = (): void => {
         if (isRestartRollback(rollback)) {
@@ -379,7 +399,17 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
           );
         }
       };
+      // 最后一个 await 之后才看：停机途中与等收尾期间收到的终止信号都算数
       if (opts.signal?.aborted) return interrupted();
+      if (!stopped) {
+        if (isRestartRollback(rollback)) {
+          console.error(
+            `[aalis] The app did not finish stopping, so this process exits without waiting for the new one; if the new version fails to start, it is not rolled back automatically (${rollback.reason}).`,
+          );
+        }
+        spawnChild(false, opts.unstoppedEnv ?? {}).unref();
+        process.exit(0);
+      }
 
       const child = spawnChild(true);
       const outcome = await new Promise<'ready' | 'timeout' | 'died' | 'interrupted'>(resolveOutcome => {

@@ -206,7 +206,10 @@ plugins:
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `logLevel` | select | 'info' | 日志等级 |
+| `stopTimeoutSeconds` | number（0 到 2147483） | 30 | 停机等待上限（秒）：停机或重启时等插件关完的最长时间，0 表示一直等 |
 
-`logLevel` 只在启动时读取，改了要重启；`startAalis` 按 `CORE_CONFIG_SCHEMA` 判定，与 WebUI 设置页同一套规则：留空（YAML 空键）当作未配置，不合法的写法（不是可选值）记一条告警，同样按默认值处理。
+`logLevel` 只在启动时读取，改了要重启；`stopTimeoutSeconds` 每次停机时现读，改了不用重启。`startAalis` 按 `CORE_CONFIG_SCHEMA` 判定，与 WebUI 设置页同一套规则：留空（YAML 空键）当作未配置，不合法的写法（`logLevel` 不是可选值，`stopTimeoutSeconds` 不是有限数、小于 0 或大于 2147483，后者是定时器能计的最长时间）记一条告警，同样按默认值处理。
+
+`stopTimeoutSeconds` 是 Node 宿主给停机设的等待上限，哪些停机走它、到时做什么见 [Node 宿主](../architecture/runtime.md)。
 
 指令前缀不是顶层字段，写在 `plugins["@aalis/plugin-commands"].commandPrefix`（默认 `/`）；写到顶层不会生效。WebUI 的 `PUT /api/config` 只收上表的键，请求体里有别的顶层键时回 400 并点名，什么都不写。
