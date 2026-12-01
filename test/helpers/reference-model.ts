@@ -17,9 +17,11 @@
 //   站不住    不再站得住的激活被拿下。卸载、停用、重载与初始化失败生效的那一步，连同这时站不住的一起拿下：
 //             靠失败的那一个已发布的条目站着的，与它在同一步离开。
 //   拿下      管理动作点到、初始化失败、站不住、停机，都会拿下一次激活。被拿下的激活留不下来：模型里它当场离开，
-//             它什么时候关完、谁先关由 checkOrder 查。
+//             它什么时候开始关、什么时候关完、谁先关由 checkOrder 查。关完之前登记显示正在关，这里只算静下来之后的样子。
 //   管理动作  登记、卸载、启用、停用、重载当场改掉目标，按发起的先后生效；前后脚发起的两个动作之间，在途的工作走了
-//             多远不定。卸载、停用、重载拿下点到的激活，启用与登记不拿下谁；停用着的登记上，停用与重载什么都不做。
+//             多远不定。卸载、停用、重载拿下点到的激活，启用与登记不拿下谁；停用着的登记上，停用与重载不拿下谁。
+//   换定义    重载可以给这条登记换上新定义（必需哪些、发布哪些都可以变），当场换到登记上，停用着的登记也换。被拿下的
+//             那次激活到关完为止照它起来时的定义算，之后起的照新定义算。
 //   停机      开始之后不再起新的激活，活着的激活全部拿下，它们的登记显示已关闭；停机前已被拿下的，照它的登记显示。
 //
 // 不管的：可选依赖、同名的几家里选中哪一家、跟随与通知、登记的归属与撤回、同一个 id 卸载之后再登记、
@@ -39,11 +41,13 @@ export interface ModelPlugin {
 
 /**
  * 还登记着的一条登记，连同它显示的状态：pending 目标是启用、没有活着的激活，active 有一次活着、没被拿下的激活，
- * disabled 目标是停用，error 记着失败，disposed 被停机关掉
+ * disabled 目标是停用，error 记着失败，disposed 被停机关掉。plugin 是登记上现在的定义：活着的激活就是照它起来的
+ * （换定义的那一步把活着的激活拿下）
  */
 interface Registration {
   id: string;
   state: 'pending' | 'active' | 'disabled' | 'error' | 'disposed';
+  plugin: ModelPlugin;
 }
 
 /** 一种局面；done 是这一批动作里已经生效了几个 */
@@ -54,22 +58,19 @@ interface World {
 }
 
 type Action =
-  | { op: 'register'; ids: string[] }
-  | { op: 'unload' | 'enable' | 'disable' | 'reload'; id: string }
+  | { op: 'register'; plugins: ModelPlugin[] }
+  | { op: 'unload' | 'enable' | 'disable'; id: string }
+  | { op: 'reload'; id: string; plugin?: ModelPlugin }
   | { op: 'stop' };
 
-type Definitions = Map<string, ModelPlugin>;
-
 export class ReferenceModel {
-  #defs: Definitions = new Map();
   /** 上次静下来之后发起的动作 */
   #batch: Action[] = [];
   #worlds: World[] = [{ done: 0, stopping: false, regs: [] }];
 
   /** 登记一批，目标都是启用。每个 id 只登记一次 */
   register(plugins: ModelPlugin[]): void {
-    for (const plugin of plugins) this.#defs.set(plugin.id, plugin);
-    this.#batch.push({ op: 'register', ids: plugins.map(plugin => plugin.id) });
+    this.#batch.push({ op: 'register', plugins });
   }
 
   unload(id: string): void {
@@ -84,14 +85,14 @@ export class ReferenceModel {
     this.#batch.push({ op: 'disable', id });
   }
 
-  /** 重启与改配置都是它 */
-  reload(id: string): void {
-    this.#batch.push({ op: 'reload', id });
+  /** 原样重启、换配置、换定义都是它；plugin 是要换上的新定义（id 与登记的相同） */
+  reload(id: string, plugin?: ModelPlugin): void {
+    this.#batch.push({ op: 'reload', id, plugin });
   }
 
   /** 调用方告诉模型：到这一刻没有在途的工作了 */
   settle(): void {
-    this.#worlds = explore(this.#worlds, this.#batch, this.#defs);
+    this.#worlds = explore(this.#worlds, this.#batch);
     this.#batch = [];
   }
 
@@ -119,19 +120,21 @@ function shown(w: World): string {
   return w.regs.map(reg => `${reg.id}=${reg.state}`).join(',');
 }
 
-/** 活着、没被拿下的激活，各记插件的 id */
-function active(w: World): string[] {
-  return w.regs.filter(reg => reg.state === 'active').map(reg => reg.id);
+/** 有一次活着、没被拿下的激活的登记 */
+function active(w: World): Registration[] {
+  return w.regs.filter(reg => reg.state === 'active');
 }
 
+const definitionOf = (reg: Registration): ModelPlugin => reg.plugin;
+
 /** 站不住的激活被拿下，登记回到 pending */
-function retire(w: World, of: (id: string) => ModelPlugin): void {
-  const still = standing(active(w), of);
-  for (const reg of w.regs) if (reg.state === 'active' && !still.has(reg.id)) reg.state = 'pending';
+function retire(w: World): void {
+  const still = standing(active(w), definitionOf);
+  for (const reg of active(w)) if (!still.has(reg)) reg.state = 'pending';
 }
 
 /** 从这些局面出发，这一批动作全部生效、在途的工作全部走完时可能停在的每一种局面 */
-function explore(worlds: World[], batch: Action[], defs: Definitions): World[] {
+function explore(worlds: World[], batch: Action[]): World[] {
   const seen = new Set<string>();
   const ends: World[] = [];
   const stack = worlds.map(w => ({ ...w, done: 0 }));
@@ -140,7 +143,7 @@ function explore(worlds: World[], batch: Action[], defs: Definitions): World[] {
     const key = JSON.stringify(w);
     if (seen.has(key)) continue;
     seen.add(key);
-    const next = successors(w, batch, defs);
+    const next = successors(w, batch);
     if (next.length === 0) ends.push(w);
     else stack.push(...next);
   }
@@ -148,9 +151,8 @@ function explore(worlds: World[], batch: Action[], defs: Definitions): World[] {
 }
 
 /** 从局面 w 走一小步能到的每一种局面 */
-function successors(w: World, batch: Action[], defs: Definitions): World[] {
+function successors(w: World, batch: Action[]): World[] {
   const out: World[] = [];
-  const of = (id: string): ModelPlugin => defs.get(id)!;
   const step = (change: (next: World) => void): void => {
     const next: World = { ...w, regs: w.regs.map(reg => ({ ...reg })) };
     change(next);
@@ -161,7 +163,7 @@ function successors(w: World, batch: Action[], defs: Definitions): World[] {
   // 下一个管理动作生效。它之前在途的工作可能走了任意多步
   if (w.done < batch.length) {
     step(next => {
-      issue(next, batch[w.done], of);
+      issue(next, batch[w.done]);
       next.done += 1;
     });
   }
@@ -169,7 +171,7 @@ function successors(w: World, batch: Action[], defs: Definitions): World[] {
   // 激活条件成立的登记起一次激活，放在它发布的那一刻：发布之前别人看不到它的条目。不会失败的把成功返回也并进这一步：
   // 发布之后到返回，别人看到的没有差别。所以活着的激活里，还在初始化的只有注定失败的
   w.regs.forEach((reg, at) => {
-    const open = reg.state === 'pending' && !w.stopping && supplied(of(reg.id).requires, acts, of);
+    const open = reg.state === 'pending' && !w.stopping && supplied(reg.plugin.requires, acts, definitionOf);
     if (open)
       step(next => {
         next.regs[at].state = 'active';
@@ -177,16 +179,16 @@ function successors(w: World, batch: Action[], defs: Definitions): World[] {
   });
 
   // 注定失败的初始化各自落定：这次激活连同靠它的条目站着的一起被拿下，登记记下失败
-  for (const id of acts.filter(act => of(act).fails))
+  for (const { id } of acts.filter(act => act.plugin.fails))
     step(next => {
       next.regs.find(reg => reg.id === id)!.state = 'error';
-      retire(next, of);
+      retire(next);
     });
   return out;
 }
 
 /** 一个管理动作或停机生效：当场改目标，拿下要拿下的激活。id 没有登记着的管理动作什么都不做 */
-function issue(w: World, action: Action, of: (id: string) => ModelPlugin): void {
+function issue(w: World, action: Action): void {
   if (action.op === 'stop') {
     w.stopping = true;
     // 还活着的激活由停机拿下，它们的登记从此显示已关闭
@@ -194,7 +196,7 @@ function issue(w: World, action: Action, of: (id: string) => ModelPlugin): void 
     return;
   }
   if (action.op === 'register') {
-    for (const id of action.ids) w.regs.push({ id, state: 'pending' });
+    for (const plugin of action.plugins) w.regs.push({ id: plugin.id, state: 'pending', plugin });
     return;
   }
   const reg = w.regs.find(x => x.id === action.id);
@@ -204,12 +206,14 @@ function issue(w: World, action: Action, of: (id: string) => ModelPlugin): void 
     if (reg.state === 'disabled' || reg.state === 'error') reg.state = 'pending';
     return;
   }
-  // 停用着的登记上，停用与重载什么都不做
+  // 新定义当场换到登记上，停用着的也换
+  if (action.op === 'reload' && action.plugin) reg.plugin = action.plugin;
+  // 停用着的登记上，停用与重载不拿下谁
   if (reg.state === 'disabled' && action.op !== 'unload') return;
   // 卸载、停用、重载拿下点到的那一个，连同这时站不住的
   if (action.op === 'unload') w.regs.splice(w.regs.indexOf(reg), 1);
   else reg.state = action.op === 'disable' ? 'disabled' : 'pending';
-  retire(w, of);
+  retire(w);
 }
 
 /** nodes 里站得住的，按最小解算。of 给出一个节点必需的服务与它已经发布的服务 */
@@ -231,13 +235,15 @@ function supplied<T>(requires: string[], providers: Iterable<T>, of: (node: T) =
   return requires.every(service => [...providers].some(node => of(node).publishes.includes(service)));
 }
 
-/** 一次激活开始初始化、发布了它的条目、初始化落定、开始关（收尾开始）、收尾做完、开始清理、关完（清理做完） */
-export type ActivationStep = 'begin' | 'publish' | 'end' | 'closing' | 'drained' | 'cleaning' | 'closed';
+/** 一次激活开始初始化、发布了它的条目、初始化落定、开始关（它对外的登记撤回的那一刻）、关完（清理做完） */
+export type ActivationStep = 'begin' | 'publish' | 'end' | 'closing' | 'closed';
 
 export type LifecycleEvent =
   | { kind: ActivationStep; id: string }
   /** 有人对这个插件发起了管理动作；takes 说这个动作要拿下它的激活（卸载、停用、重载） */
   | { kind: 'manage'; id: string; takes: boolean }
+  /** 这条登记换上了新定义：之后开始的激活照它算，已经活着的照各自起来时的那一份算 */
+  | { kind: 'redefine'; plugin: ModelPlugin }
   /**
    * 这几个插件的激活被拿下了，是同一次看到的：failed 里的是初始化失败的（登记记下失败），ids 是其余的。紧跟在一个要拿下
    * 激活的管理动作后面的那一次，是那个动作造成的
@@ -250,42 +256,43 @@ export type LifecycleEvent =
 /**
  * 判一串按发生先后排好的事件是不是规则允许的一种执行，返回违反的各项（`<哪一句> <第几个事件> <说明>`）。在场与站得住
  * 照上面的定义，只在没被拿下的激活里算：
- *   各只一次        一次激活的发布、初始化落定、开始关、收尾做完、开始清理、关完各只发生一次，都在它活着的时候，后四个
- *                   按这个先后；
+ *   各只一次        一次激活的发布、初始化落定、开始关、关完各只发生一次，都在它活着的时候，开始关在关完之前；
  *   起步有依赖      一次激活开始初始化的时候，它必需的每个服务都有一个在场的条目；
  *   不无故拿下      一批被拿下的激活里，除了卸载、停用或重载点到的那一个与初始化失败的，都是去掉它们之后站不住的；
  *   拿下要带全      卸载、停用或重载点到的插件在跑，这个动作就当场拿下它；一批被拿下之后，没被拿下的激活都站得住；
  *   失败不自起      一次激活初始化失败之后，有人对这个插件发起了管理动作，它才会再开始初始化；
- *   使用方先关完    一次激活开始关的那一刻，必需它所发布的服务、被拿下得不比它晚的激活都已经关完；
+ *   使用方先关完    一次激活开始关的那一刻，必需它所发布的服务、已经被拿下的别的激活都已经关完（不论谁先被拿下）；
  *   拿下才关        一次激活开始关的时候已经被拿下；
- *   落定后才关      一次激活的初始化落定之后，它才开始关；
+ *   落定后才关完    一次激活的初始化落定之后，它才关完（开始关不等初始化落定）；
  *   至多一次        同一个 id 至多一次激活活着；
  *   停机之后        停机开始之后不再有初始化开始，停机返回时没有活着的激活。
- * 成环：两次激活同一批被拿下，并且在这一批里沿「必需对方已发布的服务」互相够得着。这样的两个之间不讲「使用方先关完」，
- * 改受「环内先收尾」管：其中一个开始清理之前，另一个已经收尾做完（切断对外登记那一步在事件里看不到，拿紧随其后的
- * 开始清理来查）。
+ * 成环：一批激活被拿下的那一刻，在被拿下、还没开始关的激活里，沿「必需对方已发布的服务」互相够得着的两个。这样的两个之间
+ * 从此不讲「使用方先关完」，谁先谁后都行。
  * 同一次看到不止一个初始化失败的：它们各是一批，谁靠谁、谁在哪一批从外面分不出来。合起来查「不无故拿下」「拿下要带全」
  * 结果不变（逐批拿下站不住的，与一次去掉这几个再拿下站不住的，留下的是同一些）；这样看到的激活彼此之间不讲
- * 「使用方先关完」与「环内先收尾」。
+ * 「使用方先关完」。
  */
 export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): string[] {
   const defs = new Map(plugins.map(plugin => [plugin.id, plugin]));
 
   interface Alive {
     id: string;
+    /** 它起来时登记上的定义 */
+    plugin: ModelPlugin;
     /** 发布了 */
     pub: boolean;
     /** 初始化落定了 */
     ended: boolean;
-    /** 关到哪一步：0 还没开始关，1 开始关了、在收尾，2 收尾做完了，3 开始清理了 */
-    stage: 0 | 1 | 2 | 3;
+    /** 开始关了：它的条目从这一刻起不在 */
+    begun: boolean;
     /** 第几批被拿下的；还没被拿下的没有 */
     batch?: number;
+    /** 成环的另一方（见上面的说明） */
+    knot: Set<Alive>;
   }
   const out: string[] = [];
   const alive: Alive[] = [];
-  /** 各批被拿下的激活，关完的也留着 */
-  const batches: Alive[][] = [];
+  let batches = 0;
   /** 实际是几批合在一起看到的那些（见上面的说明） */
   const mixed = new Set<number>();
   /** 记着失败、还没有人对它发起过管理动作的插件 */
@@ -294,25 +301,9 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
   let target: string | undefined;
   let stopping = false;
 
-  const published = (a: Alive): string[] => (a.pub ? defs.get(a.id)!.publishes : []);
+  const published = (a: Alive): string[] => (a.pub && !a.begun ? a.plugin.publishes : []);
   const needs = (x: Alive, y: Alive): boolean =>
-    x !== y && defs.get(x.id)!.requires.some(service => published(y).includes(service));
-  /** 在 from 那一批里，沿「必需对方已发布的服务」从 from 够不够得着 to */
-  const reach = (from: Alive, to: Alive): boolean => {
-    const seen = new Set([from]);
-    const stack = [from];
-    for (let x = stack.pop(); x; x = stack.pop()) {
-      for (const y of batches[from.batch!]) {
-        if (!needs(x, y)) continue;
-        if (y === to) return true;
-        if (seen.has(y)) continue;
-        seen.add(y);
-        stack.push(y);
-      }
-    }
-    return false;
-  };
-  const inCycle = (a: Alive, b: Alive): boolean => a.batch !== undefined && reach(a, b) && reach(b, a);
+    x !== y && x.plugin.requires.some(service => published(y).includes(service));
   /** 同一次看到、其实分属几批的两个：彼此的先后不查 */
   const apart = (a: Alive, b: Alive): boolean => a.batch === b.batch && mixed.has(a.batch!);
   const find = (at: number, id: string, match: (a: Alive) => boolean): Alive | undefined => {
@@ -321,11 +312,30 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
     return found;
   };
   const takeDown = (members: Alive[]): void => {
-    for (const a of members) a.batch = batches.length;
-    batches.push(members);
+    for (const a of members) a.batch = batches;
+    batches++;
+    // 被拿下、还没开始关的激活里互相够得着的，记成成环的一对
+    const waiting = alive.filter(a => a.batch !== undefined && !a.begun);
+    const reach = new Map(waiting.map(from => [from, new Set<Alive>()]));
+    for (const from of waiting) {
+      const seen = reach.get(from)!;
+      const stack = [from];
+      for (let x = stack.pop(); x; x = stack.pop())
+        for (const y of waiting)
+          if (needs(x, y) && !seen.has(y)) {
+            seen.add(y);
+            stack.push(y);
+          }
+    }
+    for (const a of waiting) for (const b of reach.get(a)!) if (b !== a && reach.get(b)!.has(a)) a.knot.add(b);
   };
 
   events.forEach((event, at) => {
+    // 换定义紧跟在点到它的那个重载后面：那个动作拿下谁，照旧在下一个事件里查
+    if (event.kind === 'redefine') {
+      defs.set(event.plugin.id, event.plugin);
+      return;
+    }
     const by = target;
     target = undefined;
     const hit = alive.find(a => a.id === by && a.batch === undefined);
@@ -337,12 +347,13 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
       if (erred.has(event.id))
         out.push(`失败不自起 ${at} ${event.id} 记着失败、没有人对它发起过管理动作，却又开始初始化`);
       if (alive.some(a => a.id === event.id)) out.push(`至多一次 ${at} ${event.id} 开始新的激活时，它上一次激活还活着`);
-      const lacks = defs
-        .get(event.id)!
-        .requires.filter(service => !alive.some(a => a.batch === undefined && published(a).includes(service)));
+      const plugin = defs.get(event.id)!;
+      const lacks = plugin.requires.filter(
+        service => !alive.some(a => a.batch === undefined && published(a).includes(service)),
+      );
       if (lacks.length > 0)
         out.push(`起步有依赖 ${at} ${event.id} 开始初始化时，它必需的 ${lacks.join('、')} 没有在场的条目`);
-      alive.push({ id: event.id, pub: false, ended: false, stage: 0 });
+      alive.push({ id: event.id, plugin, pub: false, ended: false, begun: false, knot: new Set() });
     } else if (event.kind === 'publish') {
       const a = find(at, event.id, x => !x.pub);
       if (a) a.pub = true;
@@ -360,41 +371,29 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
       const members = alive.filter(a => a.batch === undefined && [...event.ids, ...event.failed].includes(a.id));
       // 去掉点到的那一个与初始化失败的之后，没被拿下的里站得住的那些：这一批里的都不该在其中，这一批之外的都该在其中
       const kept = alive.filter(a => a.batch === undefined && a.id !== by && !event.failed.includes(a.id));
-      const stay = standing(kept, a => ({ requires: defs.get(a.id)!.requires, publishes: published(a) }));
+      const stay = standing(kept, a => ({ requires: a.plugin.requires, publishes: published(a) }));
       for (const a of kept) {
         if (members.includes(a) && stay.has(a)) out.push(`不无故拿下 ${at} ${a.id} 站得住，却被拿下了`);
         if (!members.includes(a) && !stay.has(a)) out.push(`拿下要带全 ${at} ${a.id} 站不住，却没有一起被拿下`);
       }
-      if (event.failed.length > 1) mixed.add(batches.length);
+      if (event.failed.length > 1) mixed.add(batches);
       takeDown(members);
     } else if (event.kind === 'stop') {
       stopping = true;
       takeDown(alive.filter(a => a.batch === undefined));
     } else if (event.kind === 'closing') {
-      const a = find(at, event.id, x => x.stage === 0);
+      const a = find(at, event.id, x => !x.begun);
       if (!a) return;
-      a.stage = 1;
-      if (!a.ended) out.push(`落定后才关 ${at} ${a.id} 开始关时它的初始化还没落定`);
       if (a.batch === undefined) out.push(`拿下才关 ${at} ${a.id} 开始关时还没被拿下`);
-      for (const other of alive) {
-        // 没被拿下的、比它晚拿下的不必先关完
-        if (a.batch === undefined || other.batch === undefined || other.batch > a.batch) continue;
-        if (needs(other, a) && !inCycle(a, other) && !apart(a, other))
-          out.push(`使用方先关完 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需 ${a.id} 发布的服务`);
-      }
-    } else if (event.kind === 'drained') {
-      const a = find(at, event.id, x => x.stage === 1);
-      if (a) a.stage = 2;
-    } else if (event.kind === 'cleaning') {
-      const a = find(at, event.id, x => x.stage === 2);
-      if (!a) return;
-      a.stage = 3;
       for (const other of alive)
-        if (other.stage < 2 && inCycle(a, other) && !apart(a, other))
-          out.push(`环内先收尾 ${at} ${a.id} 开始清理时，同一个环里的 ${other.id} 还没收尾做完`);
+        if (other.batch !== undefined && needs(other, a) && !a.knot.has(other) && !apart(a, other))
+          out.push(`使用方先关完 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需 ${a.id} 发布的服务`);
+      a.begun = true;
     } else if (event.kind === 'closed') {
-      const a = find(at, event.id, x => x.stage === 3);
-      if (a) alive.splice(alive.indexOf(a), 1);
+      const a = find(at, event.id, x => x.begun);
+      if (!a) return;
+      if (!a.ended) out.push(`落定后才关完 ${at} ${a.id} 关完时它的初始化还没落定`);
+      alive.splice(alive.indexOf(a), 1);
     } else {
       for (const a of alive) out.push(`停机之后 ${at} 停机返回时 ${a.id} 的激活还活着`);
     }

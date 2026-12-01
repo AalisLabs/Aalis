@@ -5,7 +5,7 @@ core 只有一种原语：服务。事件、钩子、贡献点、工具、命令
 插件经 `uses` 拿到选择层，登记方法在业务层上（`caps.xxx.use.register(...)`），core 不认识"工具""命令"是什么。
 
 这页给出三件套的范本，然后逐条列出这类登记与服务原语共享哪些保证、允许哪些差异、各由哪个测试钉住。
-消费侧的 `follow` / `registrar` 语义见 [插件定义与能力](../core/context.md)；拆卸顺序见同页生命周期节。
+消费侧的 `follow` / `registrar` 语义见 [插件定义与能力](../core/context.md)；关闭的先后见同页生命周期节。
 
 ## 三件套范本
 
@@ -90,13 +90,13 @@ export default definePlugin({
 });
 ```
 
-`registrar` 已给出：同名替换后旧退订闭包失效、不复活；提供者换人对同一激活是整体重挂（被动注册表走 overlap：立即在新提供者挂上，旧异步撤回后台落定，关闭会等）；关闭后登记 warn、不进枢纽。`@aalis/api-tools` 的 `tools` 描述符是这个形状的现行实现；`@aalis/api-hooks` 的 `hooks`、`@aalis/api-contributions` 的 `contributions` 也按这个形状实现。
+`registrar` 已给出：同名替换后旧退订闭包失效、不复活；提供者换人对同一激活是整体重挂（被动注册表走 overlap：立即在新提供者挂上，旧异步撤回后台落定，关闭会等）；被定下要关之后的登记被拒收、不进枢纽，同一次激活只记一条 warn。`@aalis/api-tools` 的 `tools` 描述符是这个形状的现行实现；`@aalis/api-hooks` 的 `hooks`、`@aalis/api-contributions` 的 `contributions` 也按这个形状实现。
 
 这个范本的前提是枢纽的 `register` 与退订闭包**同步且不抛错**。`register` 在批量重挂中途抛错，跟随只记 warn、订阅保持，
 但抛错前已登记的条目若没有句柄可撤，提供者换人时可能留在旧枢纽里；"整体重挂"的保证只对不抛错的枢纽成立。单条 `register` 对调用方抛错时，归属表里不留半条——同键替换失败时旧登记已撤，旧条目一并移出归属表，不会在下次换提供者时复活。
 
 退订是异步的枢纽（摘登记要等远端确认）不能照抄这个范本：批量撤回要用 `Promise.allSettled` 合并等待（`Promise.all` 一项拒绝就提前落定，
-其余撤回还没完成，清理段就开始了）；同步抛错的退订要转成拒绝，否则后面的条目不再撤回。`registrar` / `track` 会把异步清理挂进这次激活的在飞记录，关闭等到、拒绝被接住。
+其余撤回还没完成，清理段就开始了）；同步抛错的退订要转成拒绝，否则后面的条目不再撤回。`registrar` / `track` 会把异步清理记在这次激活名下，关闭等到、拒绝被接住。
 第一方没有这样的枢纽，这页不提供经验证的异步范本。
 
 需要跟随提供者建立**有状态**资源（SDK 句柄、订阅）而不是被动登记表时，用 `port.follow` / 选择层的 `follow`：串行交接，旧清理落定后才挂新的，与 `registrar` 的 overlap 重挂不同。
@@ -105,10 +105,10 @@ export default definePlugin({
 
 | 项 | 原语（`provide.use`） | 枢纽登记（经 `BindingPort.registrar`，含 `events.use.on` / `hooks.use.middleware` / `contributions.use.contribute`） | 钉住的测试 |
 |---|---|---|---|
-| 撤回时机 | 用户清理开始前，由 core 按归属整体摘除 | 原语切断后同一拍发起，不等下游交接；异步部分由撤回段收口等待，先于全部 `onDispose` | `test/core/whenservice-withdraw-phase.test.ts`、`test/core/binding-hardening.test.ts`、`test/core/management-handover.test.ts` |
+| 撤回时机 | 用户清理开始前，由 core 按归属整体摘除 | 与原语切断在同一个同步段里发起，不等下游交接；异步部分由撤回段收口等待，先于全部 `onDispose` | `test/core/whenservice-withdraw-phase.test.ts`、`test/core/binding-hardening.test.ts`、`test/core/management-handover.test.ts` |
 | 撤回钥匙 | 这次激活的资源身份：core 发、经资源口的 `identity` 交给 binder、拆卸时自己收；同 id 的两次激活互不误清 | 条目引用（退订闭包）；逻辑 id 只给枢纽自己的展示 / `pluginName` | `test/core/owner-identity.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
-| 异步撤回 | 无，同步摘除 | cleanup 可返回 promise；关闭等它落地（含手动退订、换人启动的在飞项），拒绝记 warn | `test/core/whenservice-async-cleanup.test.ts` |
-| 关闭后登记 | warn + no-op | `registrar.add` / `follow` 同口径 | `test/core/post-dispose-policy.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
+| 异步撤回 | 无，同步摘除 | cleanup 可返回 promise；关闭等它落地（含手动退订、换人时发起还没落定的），拒绝记 warn | `test/core/whenservice-async-cleanup.test.ts` |
+| 被定下要关之后登记 | 拒收，同一次激活只记一条 warn | `registrar.add` / `follow` 同口径 | `test/core/post-dispose-policy.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
 | 同键重复 | `provide` 同名多提供者并存 | 由能力自定并写进契约包：贡献点同局部 id 替换；事件监听与钩子中间件并存；工具与分组同一激活同名替换（helper 层）、不同激活的同名并存且位次靠前的生效（枢纽层）；命令同一激活同名替换、不同激活分层；页面并存 | `test/plugins/plugin-contributions.test.ts`、`test/plugins/hooks-lifecycle.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
 | 提供者换人 | 不适用 | `registrar`：立即在新提供者重挂，旧撤回可重叠（钩子登记带位次与登记序，重挂后链序不变）；`follow`：先跑上次 cleanup、等落定再挂新选中的那一家 | `test/core/binding-hardening.test.ts`、`test/plugins/hooks-provider-switch.test.ts` |
 | 退订闭包幂等 | 是 | 是 | 同上 |
@@ -118,7 +118,7 @@ export default definePlugin({
 ## 不承诺的边界
 
 - `plugins.register()` 只等这条登记自己这一次激活的结局定下，required 服务还没有提供者的当场返回、留在 pending；别的插件起没起来不等。
-- 关停顺序按声明的服务（边对它们的全部提供者建）与实际绑定编排：`App.stop()` 覆盖整次计划；单插件 `unload` / `disable` / `bounce` 只覆盖去掉它之后站不住、且动作发起时处于 active 或仍在初始化的插件（见 [core 语义契约](./core-contract.md) 生命周期不变量）。动态 `services.use.get` 不产生依赖边。
-- 枢纽登记随消费者激活撤回：撤回在消费者收尾（drain）之后、关闭（close）一开始发起，异步部分在撤回段收口时等；枢纽的提供者先于消费者关闭时，这些登记在提供者切断时就撤回。
-- 撤回登记不结束在飞的工作：已开始的事件处理、工具执行，不因注销而停止。
-- 经 `services.use.get` / `services.use.all` 拿到的原始实例不受关停边保护。
+- 关闭的先后只按 required 声明的服务排（同名的几家提供者都等使用方关完）；optional 与没有依赖关系的不排先后。`App.stop()` 把在跑的插件都定下要关；单插件 `unload` / `disable` / `reload` 只连带去掉它之后站不住、且动作发起时处于 active 或仍在初始化的插件（见 [core 语义契约](./core-contract.md) 生命周期不变量）。动态 `services.use.get` 不产生依赖边。
+- 枢纽登记随消费者激活撤回：在消费者开始关的那一刻发起，异步部分在撤回段收口时等；枢纽的提供者先于消费者开始关时，这些登记在提供者切断时就撤回。
+- 撤回登记不结束已在进行的工作：已开始的事件处理、工具执行，不因注销而停止。
+- 经 `services.use.get` / `services.use.all` 拿到的原始实例不受关闭先后的保护。

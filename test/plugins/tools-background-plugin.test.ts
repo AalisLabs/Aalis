@@ -144,19 +144,19 @@ describe('plugin-tools 的转后台接线', () => {
     expect(w.tasks().list()).toEqual([]);
   });
 
-  it('正常结束通知发起它的会话；停机途中、工具注册表还没开始收尾时结束的照常通知', async () => {
+  it('正常结束通知发起它的会话；停机途中、工具注册表还没开始关时结束的照常通知', async () => {
     const w = await start();
     let release!: () => void;
     const held = new Promise<void>(resolve => (release = resolve));
     let reached!: () => void;
-    const draining = new Promise<void>(resolve => (reached = resolve));
-    // 用着工具注册表的插件：停机时它先收尾，卡在收尾里的这段时间工具注册表还没开始收尾
+    const disposing = new Promise<void>(resolve => (reached = resolve));
+    // required 工具注册表的插件：停机时工具注册表等它关完才开始关，它卡在清理里的这段时间工具注册表还没开始关
     await w.app.plugin(
       definePlugin({
         name: 'zz-tool-user',
         uses: { lifecycle, tools },
         apply: caps =>
-          void caps.lifecycle.use.onDrain(() => {
+          void caps.lifecycle.use.onDispose(() => {
             reached();
             return held;
           }),
@@ -168,7 +168,7 @@ describe('plugin-tools 的转后台接线', () => {
     await w.settle();
     expect(w.notices).toHaveLength(1);
     const stopping = w.app.stop();
-    await draining;
+    await disposing;
     w.runs[1].finish();
     await w.settle();
     expect(
@@ -182,6 +182,7 @@ describe('plugin-tools 的转后台接线', () => {
     await stopping;
   });
 
+  // 经门面登记的工具在执行器开始关时随撤回中止，原因是工具撤回登记
   it('应用停机时在跑的落成 aborted 并写进插件数据', async () => {
     const files = new Map<string, string>();
     const w = await start({}, { storage: pluginDataStorage(files) });
@@ -189,7 +190,7 @@ describe('plugin-tools 的转后台接线', () => {
     await w.app.stop();
     const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
     expect(saved.tasks.map(t => [t.status, t.reason])).toEqual([
-      ['aborted', expect.objectContaining({ source: 'Aalis 停止或工具注册表停用时还在跑' })],
+      ['aborted', expect.objectContaining({ source: '工具 zz_slow 已撤回登记' })],
     ]);
   });
 
@@ -203,12 +204,49 @@ describe('plugin-tools 的转后台接线', () => {
     await w.app.plugins.unload(toolsPlugin.name);
     const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
     expect(saved.tasks.map(t => [t.status, t.reason])).toEqual([
-      ['aborted', expect.objectContaining({ source: 'Aalis 停止或工具注册表停用时还在跑' })],
+      ['aborted', expect.objectContaining({ source: '工具 zz_slow 已撤回登记' })],
       ['completed', undefined],
     ]);
   });
 
-  // 收尾到撤回登记之间执行器仍对外可用：直接登记在执行器上的工具不随宿主的门面撤回，停用之后仍查得到，代表这段窗口
+  it('直接登记在执行器上的工具不随撤回中止：停用时在跑的由本插件的清理落成 aborted 并写进插件数据', async () => {
+    const files = new Map<string, string>();
+    const w = await start({}, { storage: pluginDataStorage(files) });
+    const registry = w.app.bind({ services }).services.use.get(tools);
+    if (!registry) throw new Error('执行器未提供');
+    registry.register(
+      {
+        definition: {
+          type: 'function',
+          function: { name: 'zz_kept', description: 'zz', parameters: { type: 'object', properties: {} } },
+        },
+        background: {},
+        handler: () => new Promise(() => {}),
+      },
+      'zz-test',
+      'zz-test',
+    );
+    await registry.execute(
+      'zz_kept',
+      { runInBackground: true },
+      toolRequest({
+        sessionId: SESSION,
+        platform: 'webui',
+        userId: 'console',
+        enabledGroups: [],
+        inbound: {},
+        turnId: 'zz-turn-kept',
+        callId: 'zz-call-kept',
+      }),
+    );
+    await w.app.plugins.unload(toolsPlugin.name);
+    const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
+    expect(saved.tasks.map(t => [t.label, t.status, t.reason])).toEqual([
+      ['zz_kept', 'aborted', expect.objectContaining({ source: 'Aalis 停止或工具注册表停用时还在跑' })],
+    ]);
+  });
+
+  // 执行器开始关之后，之前直接取到执行器对象的调用方仍调得进来：直接登记在执行器上的工具不随撤回摘掉，停用之后仍查得到
   it('停用之后拿着旧执行器调可转后台的工具：不执行，回正在停用', async () => {
     const w = await start();
     const registry = w.app.bind({ services }).services.use.get(tools);

@@ -121,7 +121,7 @@ describe('重启之后的后台任务', () => {
     await vi.waitFor(() => expect(registry()).toHaveLength(2));
     expect(registry().map(task => [task.call.tool, task.status, toSource(task.reason)])).toEqual([
       [BG, 'completed', undefined],
-      [BG, 'aborted', 'Aalis 停止或工具注册表停用时还在跑'],
+      [BG, 'aborted', `工具 ${BG} 已撤回登记`],
     ]);
 
     const c = client(restarted.host.sessionProtocol.use);

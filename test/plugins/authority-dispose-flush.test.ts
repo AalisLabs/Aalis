@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { approvals } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type App, definePlugin, type Logger, lifecycle, optional, provide } from '../../packages/core/src/index.js';
@@ -12,8 +11,8 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // users.json 落盘：save() 只把写挂到 saveChain 上就同步返回。拆卸路径必须 await flushed()，
-// 否则停机退出与 bounce 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDrain 里
-// 先 save() 再 await flushed()，停机才能等到在飞写入。
+// 否则停机退出与 reload 会丢掉封禁/等级。plugin-authority 在 lifecycle.onDispose 里
+// 先 save() 再 await flushed()，停机才能等到还没写完的那次写入。
 
 /** 慢写 storage：不等待就一定观察得到（否则可能碰巧写完） */
 function slowStorage(done: { written: boolean }): StorageService {
@@ -176,7 +175,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     expect(JSON.parse(payloads.at(-1) ?? '{}').users['onebot:alice'].level, '链停在拒绝后不再真正写盘').toBe(-6);
   });
 
-  it('装配真实 plugin-authority 后 app.stop 等到收尾里的落盘', async () => {
+  it('装配真实 plugin-authority 后 app.stop 等到清理里的落盘', async () => {
     const done = { written: false } as { written: boolean; uri?: string };
     const { app } = hostedApp();
     provideEvents(app);
@@ -193,7 +192,7 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     expect(done.written, 'save() 同步返回，此刻写还在飞').toBe(false);
 
     await app.stop();
-    expect(done.written, '停机必须跑到插件收尾里的 flushed()，等到在飞写入').toBe(true);
+    expect(done.written, '停机必须跑到插件清理里的 flushed()，等到还没写完的那次写入').toBe(true);
     expect(done.uri).toBe('data:/users.json');
   });
 
@@ -230,40 +229,39 @@ describe('authority 落盘必须可被拆卸路径等待', () => {
     expect(JSON.parse(payloads.at(-1) ?? '{}').users?.['onebot:alice']?.level, '封禁没写进 storage').toBe(-5);
   });
 
-  // 收尾之后、撤回之前登记还在（指令、权限页动作照常可用），这时的改动排上写链；清理要再等一次，
-  // 否则停机返回时写还在飞，bounce 时新实例可能先读到旧文件
-  it('收尾之后才排上的写：清理时照样等它落定', async () => {
+  // required authority 的插件关完它才开始关：那些插件关的时候权限服务、指令与权限页动作照常可用，这时的改动排上写链，
+  // 由清理等完；否则停机返回时写还没完，reload 时新实例可能先读到旧文件
+  it('被定下要关之后、开始关之前排上的写：清理时照样等它落定', async () => {
     const done = { written: false } as { written: boolean; uri?: string };
     const { app } = hostedApp();
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, pluginSlowStorage(done));
-    // 与 authority 经 optional 依赖成环且先登记：环内先都收尾，authority 后登记先收尾，这里的收尾落在它收尾之后、关闭之前
+    await app.plugin(authorityPlugin, {});
     await app.plugin(
       definePlugin({
         name: 'zz-late-change',
-        uses: { provide, lifecycle, authority: optional(authority) },
+        uses: { lifecycle, authority },
         apply(caps) {
-          caps.provide.use(approvals, {} as never);
-          caps.lifecycle.use.onDrain(() => {
+          caps.lifecycle.use.onDispose(() => {
             caps.authority.use.setUserLevel({ platform: 'onebot', userId: 'alice' }, -5);
             caps.authority.use.save();
           });
         },
       }),
     );
-    await app.plugin(authorityPlugin, {});
+    expect(app.plugins.getPlugin('zz-late-change')?.state).toBe('active');
 
     await app.stop();
-    expect(done.written, '停机返回时收尾之后排上的写还在飞').toBe(true);
+    expect(done.written, '停机返回时 required authority 的插件关闭时排上的写还没写完').toBe(true);
   });
 });
 
-// storage 是必需依赖：它的提供者要离开时，authority 先被拿下、整个关完，提供者才开始关。收尾与清理里的落盘都写得进去
+// storage 是必需依赖：它的提供者要离开时，authority 随之被定下要关、整个关完，提供者才开始关。清理里的落盘写得进去
 describe('authority 关完之前 storage 一直在', () => {
   const alice = { platform: 'onebot', userId: 'alice' };
 
-  it('停用 storage 的提供者：authority 随之先关完，收尾里把还没落盘的改动写进 storage', async () => {
+  it('停用 storage 的提供者：authority 随之先关完，清理里把还没落盘的改动写进 storage', async () => {
     const disk = memoryStorage();
     const { app } = hostedApp();
     provideEvents(app);
@@ -280,45 +278,11 @@ describe('authority 关完之前 storage 一直在', () => {
       }),
     );
     await pluginsSettled(app);
-    // 改了不调 save：落盘交给收尾
+    // 改了不调 save：落盘交给清理
     host.authority.use.setUserLevel(alice, -5);
 
     await app.plugins.disable('zz-storage');
     const saved = JSON.parse(disk.files.get('data:/users.json') ?? '{}');
     expect(saved.users?.['onebot:alice']?.level, 'storage 先关了，authority 的改动没写进去').toBe(-5);
-  });
-
-  it('storage 的提供者经 optional 依赖也用到 authority（两者成环）：停机时 authority 清理里的写照样写进 storage', async () => {
-    const disk = memoryStorage();
-    const { app } = hostedApp();
-    provideEvents(app);
-    apps.push(app);
-    // 收尾时改一次等级、不调 save：它提供 authority 经 optional 依赖用到的 approvals、自己又经 optional 依赖用到 authority，
-    // 先于 authority 登记，环内先都收尾、authority 后登记先收尾，这次改动落在 authority 收尾之后，由它的清理落盘
-    await app.plugin(
-      definePlugin({
-        name: 'zz-late-change',
-        uses: { provide, lifecycle, authority: optional(authority) },
-        apply(caps) {
-          caps.provide.use(approvals, {} as never);
-          caps.lifecycle.use.onDrain(() => caps.authority.use.setUserLevel(alice, -5));
-        },
-      }),
-    );
-    await app.plugin(authorityPlugin, {});
-    await app.plugin(
-      definePlugin({
-        name: 'zz-storage',
-        uses: { provide, authority: optional(authority) },
-        apply(caps) {
-          caps.provide.use(storage, disk.service as never);
-        },
-      }),
-    );
-    await pluginsSettled(app);
-
-    await app.stop();
-    const saved = JSON.parse(disk.files.get('data:/users.json') ?? '{}');
-    expect(saved.users?.['onebot:alice']?.level, 'authority 清理时 storage 已经撤下，改动没写进去').toBe(-5);
   });
 });

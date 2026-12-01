@@ -30,7 +30,7 @@ export default definePlugin({
 });
 ```
 
-裁决要读整份配置文档（`owners`、`deniedCapabilities`、`confirmOverrides` 等），`host-config` 虽以 optional 声明，`apply` 内照样经 `hostConfig.use` 读取：宿主未提供配置文档时访问它的成员抛 `ServiceUnavailableError`，本插件激活失败。`storage` 是必需依赖：等级表（users.json）从它读、往它写，本插件在它有提供者时才激活，初始化里读完等级表才发布权限服务、给指令与工具装守卫；它的提供者被停用、卸载、重启或随停机关闭，又没有别的 storage 可用时，本插件先关完，收尾与清理里的落盘都写得进去；它回来后本插件重新激活，带 `duration` 的免确认白名单这时不生效，要在权限页重新加规则才再开始计时（见下文 `restrictedPolicy`）；另有一家时本插件不停，在那一家上重读（见下文「用户数据」）。本插件没在运行时，指令与工具按没有守卫处理（需要更高等级或确认的一律拒绝），宿主配置的网络出口限制也不注入（见 [authority 服务](../services/authority.md) 的「网络出口」）。其余 optional 依赖缺席时只少对应的接线；`approvals` 缺席时需要确认的工具调用一律拒绝；`contributions` 用来交付权限页的两个可选项来源，缺席时页上的多选没有选项。WebUI 权限页改动配置后经 `host-config` 的 `save()` 落盘。
+裁决要读整份配置文档（`owners`、`deniedCapabilities`、`confirmOverrides` 等），`host-config` 虽以 optional 声明，`apply` 内照样经 `hostConfig.use` 读取：宿主未提供配置文档时访问它的成员抛 `ServiceUnavailableError`，本插件激活失败。`storage` 是必需依赖：等级表（users.json）从它读、往它写，本插件在它有提供者时才激活，初始化里读完等级表才发布权限服务、给指令与工具装守卫；它的提供者被停用、卸载、重启或随停机关闭，又没有别的 storage 可用时，本插件先关完，清理里的落盘写得进去；它回来后本插件重新激活，带 `duration` 的免确认白名单这时不生效，要在权限页重新加规则才再开始计时（见下文 `restrictedPolicy`）；另有一家时本插件不停，在那一家上重读（见下文「用户数据」）。本插件没在运行时，指令与工具按没有守卫处理（需要更高等级或确认的一律拒绝），宿主配置的网络出口限制也不注入（见 [authority 服务](../services/authority.md) 的「网络出口」）。其余 optional 依赖缺席时只少对应的接线；`approvals` 缺席时需要确认的工具调用一律拒绝；`contributions` 用来交付权限页的两个可选项来源，缺席时页上的多选没有选项。WebUI 权限页改动配置后经 `host-config` 的 `save()` 落盘。
 
 ## 两轴正交模型
 

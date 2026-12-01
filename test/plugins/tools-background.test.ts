@@ -105,7 +105,7 @@ function world(opts: WorldOptions = {}) {
     runs,
     guarded,
     warnings,
-    /** 插件停用的收尾：与 core 同序，先断开本次激活的信号，再跑收尾 */
+    /** 插件关闭：与 core 同序，先断开本次激活的信号，再跑清理 */
     close: () => {
       lifecycle.abort();
       return tasks.close();
@@ -715,7 +715,7 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(w.runs).toEqual([]);
   });
 
-  it('plugin-tools 停用（收尾）时在跑的落成 aborted 并写盘，之后落定的不改结局、不通知', async () => {
+  it('plugin-tools 关闭时在跑的落成 aborted 并写盘，之后落定的不改结局、不通知', async () => {
     const w = world();
     const store = memoryStore();
     await w.tasks.restore(ownView(store.service, 'tools'));
@@ -734,9 +734,9 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(w.notices()).toEqual([]);
   });
 
-  // 收尾之后、撤回登记之前执行器仍对外可用（单独停用或热重载 plugin-tools 时，optional 用它的插件照常在调）。这时到的调用
-  // 片刻之后就随工具撤回登记被中止：照常执行的话，命令执行到一半就被打断
-  it('plugin-tools 停用（收尾）之后才到的可转后台调用不执行、不过守卫、不登记', async () => {
+  // 开始关之后服务已撤回，之前直接取到执行器对象的调用方仍调得进来。这时照常执行的话，命令在半路被清理中止，或在清理之后
+  // 跑起来、没人再管
+  it('plugin-tools 开始关之后才到的可转后台调用不执行、不过守卫、不登记', async () => {
     const w = world();
     const store = memoryStore();
     await w.tasks.restore(ownView(store.service, 'tools'));

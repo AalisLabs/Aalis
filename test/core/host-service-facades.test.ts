@@ -30,9 +30,16 @@ describe('宿主服务只交出契约方法', () => {
     const app = world();
     expect(typeof app.bind({ services }).services.use.get(pluginsService), '容器里是「身份 → 门面」').toBe('function');
     const raw = app.bind({ plugins: pluginsService }).plugins.use;
-    expect(keysOf(raw)).toEqual(
-      ['bounce', 'disable', 'enable', 'getPlugin', 'getStatus', 'register', 'unload', 'updateConfig', 'watch'].sort(),
-    );
+    expect(keysOf(raw)).toEqual([
+      'disable',
+      'enable',
+      'getPlugin',
+      'getStatus',
+      'register',
+      'reload',
+      'unload',
+      'watch',
+    ]);
     expect((raw as unknown as Record<string, unknown>).stop).toBeUndefined();
   });
 

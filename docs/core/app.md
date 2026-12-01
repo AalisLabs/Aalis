@@ -59,14 +59,14 @@ life.use.onDispose(() => log.use.info('已停止'));
 
 只停一次：重入返回同一 Promise。步骤：
 
-1. 插件管理进入停机态：把还没被拿下的插件激活的状态写成 `disposed`，与根激活排进停机计划（之后六个管理动作一律返回 false，也不再起新的激活）。排好后，`apply` 尚未完成的插件立即收到 `lifecycle.use.signal` 的 abort
-2. 执行停机计划：逐项 drain / close；停机之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的激活不改状态，计划等它们关完
+1. 插件管理进入停机态（之后五个管理动作一律返回 false，也不再起新的激活），同一个同步段里把还没被拿下的插件激活与根激活一起定下要关，`apply` 尚未完成的插件此刻收到 `lifecycle.use.signal` 的 abort；这些插件关完显示 `disposed`
+2. 按 required 的先后关：提供者等 required 它的插件关完才开始关，没有依赖关系的同时关，根等全部插件关完才开始关；停机之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的激活不改去向，根同样等它们关完
 
-「正在停止...」在第 1 步做完、第 2 步的第一项开始之后记：日志回调里发起的管理动作一样被拒。
+「正在停止...」在第 1 步做完之后记：日志回调里发起的管理动作一样被拒。
 
 清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
 
-`stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限。边规则见 [插件定义与能力](context.md)。
+`stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。关闭的先后见 [插件定义与能力](context.md)。
 
 ### `app.plugin(definition, config?, instanceId?, options?)`
 
@@ -103,4 +103,4 @@ App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-
 - `createConfigStore` / `installHostConfig`：配置文档与 `host-config` 服务，见 [运行态与配置文档](config.md)。
 - config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`startAalis` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
 
-core 只持有机制：各实例的运行配置与禁用态、`app.plugin`、`updateConfig`。不经 runtime 的嵌入式宿主需要时用这些公开 API 自行编排。
+core 只持有机制：各实例的运行配置与禁用态、`app.plugin`、`plugins.reload`。不经 runtime 的嵌入式宿主需要时用这些公开 API 自行编排。

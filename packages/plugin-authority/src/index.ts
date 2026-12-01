@@ -208,21 +208,19 @@ async function run(caps: Caps): Promise<void> {
     return () => svc.setExecutionGuard(undefined);
   });
 
-  // 落盘走拆卸：停机之外，bounce / unload / disable / 依赖降级级联这些拆卸路径也要落盘，否则热重载即丢等级数据。
-  // 写盘是交给 storage 的依赖交接，在收尾里等完；收尾之后、撤回之前指令与权限页动作照常可用，这时排上的写在清理里再等一次。
-  // storage 必需：它的提供者被停用、卸载、重启或随停机关闭、又没有别的 storage 可用时，要等本插件整个关完才开始关
-  // （它经 optional 依赖也用到本插件、两者成环时也一样），两处写盘时它都在。
+  // 落盘走拆卸：停机之外，reload / unload / disable / 依赖降级级联这些拆卸路径也要落盘，否则热重载即丢等级数据。
+  // 清理执行时本插件发布的权限服务、登记的指令与权限页动作都已撤回，required 本插件的插件都已关完，不再有新的改动进来，
+  // 落盘一次即可。storage 必需：它的提供者被停用、卸载、重启或随停机关闭、又没有别的 storage 可用时，要等本插件
+  // 整个关完才开始关（它经 optional 依赖也用到本插件时也一样：关闭的先后只看 required），写盘时它在。
   //
   // 必须 async 并 await flushed()：save() 只是把写挂到 saveChain 上就同步返回，
   // 而拆卸只在回调返回 thenable 时才等待——回调返回 void 时整条拆卸链一个环节都不等
-  // 这次写，停机退出与 bounce 都会静默丢掉封禁/等级。
+  // 这次写，停机退出与重载都会静默丢掉封禁/等级。
   // flushed() 无条件 await：dirty 已为 false 时 save() 会早退，要等的是先前挂上去的那次写。
-  const flush = async (): Promise<void> => {
+  lifecycle.use.onDispose(async () => {
     manager.save();
     await manager.flushed();
-  };
-  lifecycle.use.onDrain(flush);
-  lifecycle.use.onDispose(flush);
+  });
 
   // ===== 权限指令 =====
 

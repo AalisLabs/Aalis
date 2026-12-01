@@ -311,7 +311,7 @@ export class RelationExtractor {
   private readonly backoff = new Map<string, { penalty: number; skip: number }>();
   /** 归档事件监听的退订；stop() 之后不再计数 */
   private off?: () => void;
-  /** 在途的提取（连同其后的淘汰前整理与老化）：本插件收尾时等它们落定 */
+  /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
   private readonly running = new Set<Promise<void>>();
 
   constructor(
@@ -349,7 +349,7 @@ export class RelationExtractor {
     });
   }
 
-  /** 等在途的提取都落定（等待期间开始的也等）：本插件收尾时调 */
+  /** 等在途的提取都落定（等待期间开始的也等）：本插件关闭时由清理调 */
   async settled(): Promise<void> {
     while (this.running.size > 0) await Promise.all(this.running);
   }

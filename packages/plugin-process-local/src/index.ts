@@ -59,7 +59,7 @@ for g in $groups; do kill -KILL -$g 2>/dev/null; done
 `;
 
 /**
- * 看门进程的 stdin：第一个进程组登记时才启动，模块级，与进程组登记表同寿，本插件被 bounce 后的新旧实例共用。卸载本插件后
+ * 看门进程的 stdin：第一个进程组登记时才启动，模块级，与进程组登记表同寿，本插件重载后的新旧实例共用。卸载本插件后
  * 再经热扫描装上时载入的是另一份模块，另行启动一个看门进程
  */
 let watchdog: Socket | undefined;
@@ -391,9 +391,9 @@ export default definePlugin({
     const service = new LocalProcessService(caps.storage.use);
     caps.provide.use(processService, service);
     // detached 让子进程脱离宿主进程组，终端 Ctrl+C 不再直达它们——在本插件的清理里收掉，关闭等到收完。
-    // 收在清理里：停机时声明了 process 服务的插件（optional 也算）整个关完本插件才收尾（依赖成环时除外），它们先按自己的方式
-    // 停下各自的子进程（随中止信号停、发退出命令、等它写完），剩下的再收。单独停用、重启、卸载时同样收：经本插件启动的进程组
-    // 属于本插件，可选依赖它的插件不随之关闭，从 wait() 拿到被信号结束的结果
+    // 收在清理里：把 process 声明成必需的插件整个关完本插件才开始关（required 互相等的几个除外），它们先按自己的方式停下
+    // 各自的子进程（随中止信号停、发退出命令、等它写完），剩下的再收。可选地用它的插件与本插件不排先后，也不随本插件的停用、
+    // 重载、卸载关闭：经本插件启动的进程组属于本插件，它们从 wait() 拿到被信号结束的结果
     caps.lifecycle.use.onDispose(killAll);
     caps.logger.use.info('process-local 就绪');
   },

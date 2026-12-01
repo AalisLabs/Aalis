@@ -4,7 +4,7 @@ import { App, type AppOptions, definePlugin, lifecycle } from '../../packages/co
 // ════════════════════════════════════════════════════════════
 // App.stopping：应用是否已开始停机，给持有 App 本体的宿主读。
 //   - 运行中是 false；stop() 一开始即 true（重启策略发起的停机也一样），停完之后不变；
-//   - 插件的 lifecycle 只有本激活的五项，不带应用整体的状态：收尾与清理做什么，不因整机停机还是单独停用而不同。
+//   - 插件的 lifecycle 只有本激活的三项，不带应用整体的状态：清理做什么，不因整机停机还是单独停用而不同。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -25,7 +25,7 @@ describe('App.stopping', () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'p', apply() {} }));
     expect(app.stopping).toBe(false);
-    await app.plugins.bounce('p');
+    await app.plugins.reload('p');
     await app.plugins.disable('p');
     expect(app.stopping).toBe(false);
     const stopping = app.stop();
@@ -57,7 +57,7 @@ describe('App.stopping', () => {
 });
 
 describe('lifecycle 不带应用整体的状态', () => {
-  it('插件与宿主根拿到的 lifecycle 都只有 id、signal、onDrain、onDispose', async () => {
+  it('插件与宿主根拿到的 lifecycle 都只有 id、signal、onDispose', async () => {
     const app = world();
     let members: string[] | undefined;
     await app.plugin(
@@ -69,8 +69,8 @@ describe('lifecycle 不带应用整体的状态', () => {
         },
       }),
     );
-    const four = ['id', 'onDispose', 'onDrain', 'signal'];
-    expect(members).toEqual(four);
-    expect(Object.keys(app.bind({ lifecycle }).lifecycle.use).sort()).toEqual(four);
+    const three = ['id', 'onDispose', 'signal'];
+    expect(members).toEqual(three);
+    expect(Object.keys(app.bind({ lifecycle }).lifecycle.use).sort()).toEqual(three);
   });
 });

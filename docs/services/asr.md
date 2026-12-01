@@ -225,7 +225,7 @@ process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实�
 ## 7. 交叉链接
 
 - `docs/concepts/service-model.md` —— DI 按名仲裁（偏好 > 优先级 > 位次）、无 capability 选择
-- `docs/concepts/lazy-service-access.md` —— 业务句柄为什么是活的、provider bounce
+- `docs/concepts/lazy-service-access.md` —— 业务句柄为什么是活的、提供者重载
 - `docs/concepts/manifest-metadata.md` —— `aalis.service` 与 definePlugin 双源、市场披露
 - `docs/concepts/storage-uri-grammar.md` —— `<root>:/path` 文法、`isStorageUri`
 - `docs/concepts/security-model.md` —— `safeFetch` SSRF 防护、storage 非沙箱

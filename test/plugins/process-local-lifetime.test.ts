@@ -16,7 +16,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   1) 孙进程扣着同一对 pipe → 'close' 永不来，wait() 靠 'exit' + 短宽限返回；
 //   2) 超时打的是整个进程组（detached 使子进程成为组长），孙进程同死；
 //   3) detached 后 Ctrl+C 不再直达子进程 → 停机时由 killAll 按进程组收尸：先整组 SIGTERM，宽限后还有成员的整组 SIGKILL；
-//      调用方显式 detached 的不登记。收在本插件自己的清理里：用 process 服务的插件先关完、先按自己的方式停下各自的子进程；
+//      调用方显式 detached 的不登记。收在本插件自己的清理里：required 用 process 服务的插件先关完、先按自己的方式停下各自的子进程；
 //      本插件单独停用、重启、卸载时同样收：它启动的进程组属于它，它关完时不留下还在跑的；
 //   4) 直接子进程退出后组里的进程也都退了，即撤这个组的登记，停机不再对空出来、可能被复用的组号发信号；
 //   5) 宿主没走完停机就退出（kill -9 等）时，宿主进程退出后由看门进程照停机的规矩收掉仍登记的组。
@@ -167,22 +167,21 @@ describe('process-local 子进程生命周期', () => {
     expect(await waitGone(marker, 500)).toBe(true);
   });
 
-  // 用 process 服务的插件（optional 也算，同 tool-system、trigger-laya）整个关完，本插件才收尾：它们先在自己的收尾里按自己的
-  // 方式停下子进程（这里是发退出命令、等它自己退出）。本插件先下手的话，执行器把停机时在跑的命令记成自己结束（退出码 -1，
-  // 后台任务落成 failed）而不是已中止，托管侧车的插件把侧车的退出当成意外退出
+  // required 用 process 服务的插件整个关完，本插件才开始关：它们先在自己的清理里按自己的方式停下子进程（这里是发退出命令、
+  // 等它自己退出），本插件的清理之后才收剩下的
   it.skipIf(!posix)(
-    '停机：用 process 服务的插件先在自己的收尾里按自己的方式停下子进程，本插件之后才收剩下的',
+    '停机：required 用 process 服务的插件先在自己的清理里按自己的方式停下子进程，本插件之后才收剩下的',
     async () => {
       const app = new App({ logLevel: 'error' });
       let ended: Promise<ExecResult> | undefined;
       const consumer = definePlugin({
         name: 'zz-quit-consumer',
-        uses: { lifecycle, proc: optional(processService) },
+        uses: { lifecycle, proc: processService },
         apply({ lifecycle, proc }) {
           const handle = proc.use.spawn('sh', ['-c', 'read line; exit 0']);
           handle.stdin?.on('error', () => {});
           const exited = handle.wait();
-          lifecycle.use.onDrain(async () => {
+          lifecycle.use.onDispose(async () => {
             handle.stdin?.end('quit\n');
             await exited;
           });
@@ -198,7 +197,7 @@ describe('process-local 子进程生命周期', () => {
 
   // 可选依赖本插件的插件不随它重启：子进程被收掉，它从 wait() 拿到被信号结束的结果
   it.skipIf(!posix)(
-    '本插件被 bounce：它启动的进程组随它的清理收掉，先整组 SIGTERM、等它收尾退出，重启完成时组里已没有进程',
+    '本插件被 reload：它启动的进程组随它的清理收掉，先整组 SIGTERM、等它收尾退出，重启完成时组里已没有进程',
     async () => {
       const app = new App({ logLevel: 'error' });
       let run: SpawnHandle | undefined;
@@ -221,7 +220,7 @@ describe('process-local 子进程生命周期', () => {
       const ended = run.wait();
       await new Promise(ready => run?.stdout?.once('data', ready));
       try {
-        await app.plugins.bounce(processLocal.name);
+        await app.plugins.reload(processLocal.name);
         await pluginsSettled(app);
         expect(groupAlive(pid), '重启等到组里的进程都退出').toBe(false);
         expect((await ended).stdout).toBe('ready\nbye\n');

@@ -1,100 +1,94 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { validateDefinition } from '../../packages/core/src/composition/plugin-definition.js';
 import { DefaultLogger, definePlugin, type Logger, lifecycle } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
-import { activatePlugin, type PluginRecord } from '../../packages/core/src/orchestration/plugin-activation.js';
-import { createActivationFixture } from '../helpers/activation.js';
+import { activatePlugin, type PluginRecord, stateOf } from '../../packages/core/src/orchestration/plugin-activation.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ============================================================
-// disposeAsync 的时序：返回时异步清理已落定。
+// 关闭与还没完成的初始化：关完时，初始化里迟到登记的异步清理已经落定。
 //
-// 被打破的场景是全仓最常见的资源写法——apply 里先 await 拿资源、再挂
-// onDispose（memory-mongodb 的 connect + 4 个 createIndex、memory-sqlite 的
-// 开库、vectorstore-lancedb 的建表都是这个形状）。拆卸落在这个窗口里时，
-// disposer 到达时清理链已排空，DisposableChain.push 走 post-dispose 分支就地
-// 执行它——资源最终会关，但**异步返回值不被等待**，承诺落空。
+// 全仓最常见的资源写法是 apply 里先 await 拿资源、再挂 onDispose（连库之后建索引、开库、建表都是这个形状）。
+// 被定下要关时 apply 可能还停在获取里：关闭等这次初始化落定，onDispose 才赶得上进清理链、被等到；不等的话它到达时
+// 清理链已经取走，就地执行，异步返回值没人等，关完时资源还没关。
 //
-// 从公开入口走到这里的路径：PluginManager 的 unload / disable / bounce 会主动走进
-// 本窗口（先改 entry.state 让激活收尾让位，再对还在初始化的 ctx disposeAsync——那三条
-// 路径的行为由 test/core/admin-during-activation.test.ts 测）；本文件测的是
-// disposeAsync 这个内部契约本身（绕过编排直调）与父激活对子激活的级联。
+// 本文件直接在激活上测这一条（closeActivations 定下并等关完），另有一条经真实的 activatePlugin；管理动作在初始化途中
+// 拿下插件的路径由 test/core/admin-during-activation.test.ts 测。
 //
-// 时序不靠 sleep 赌：`acquire` 不放行 apply 就不落定，「拆卸发起时 apply 必定
-// 还没返回」是结构保证，不受 CI 负载影响。
+// 时序不靠计时：`acquire` 不放行，apply 就不落定，「定下要关时 apply 还没返回」是结构保证。
 // ============================================================
 
-const activations: Activation[] = [];
-afterEach(async () => {
-  for (const ctx of activations.splice(0)) {
-    if (!ctx.resources.disposed) await ctx.disposeAsync().catch(() => {});
-  }
-});
-
-function makeActivation(id = 'root') {
-  const fixture = createActivationFixture({ id });
-  activations.push(fixture.activation);
-  return fixture;
-}
-
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 /**
- * 造出竞态窗口：apply 里 `await` 一段获取，获取完才挂 disposer。
- * `acquire` 不开，apply 就停在获取里；disposer 的收尾跨一个宏任务，故未登记时
- * 它必然落在 `await disposeAsync()` 之后。
+ * 造出竞态窗口：apply 里 `await` 一段获取，获取完才挂异步清理。`acquire` 不放行，apply 就停在获取里；清理开始后停在
+ * `release` 上，由用例放行。
  *
- * @param track 是否把 apply 登记给 ctx（模拟 activatePlugin 的行为）
+ * @param track 是否把 apply 登记给资源记录（与 activatePlugin 的做法相同）
  */
 function startPlugin(ctx: Activation, track: boolean) {
   const acquire = deferred();
-  const state = { released: false };
+  const disposing = deferred();
+  const release = deferred();
+  const state = { started: false, released: false };
   const applying = (async () => {
     await acquire.promise; // 模拟 await client.connect()
     ctx.resources.onDispose(async () => {
-      await sleep(0); // 模拟异步关闭 / 落盘：跨一个宏任务
+      state.started = true;
+      disposing.resolve();
+      await release.promise; // 模拟异步关闭、落盘
       state.released = true;
     });
   })();
   if (track) ctx.resources.trackInitialization(applying);
-  return { applying, state, acquire };
+  return { applying, state, acquire, disposing, release };
 }
 
-describe('disposeAsync 与还没完成的初始化之间的竞态', () => {
-  it('登记 apply 后，disposeAsync 返回时异步清理已真正完成', async () => {
-    const { host } = makeActivation();
+describe('关闭与还没完成的初始化之间的竞态', () => {
+  it('登记了初始化的激活：关完时，初始化里迟到登记的异步清理已经落定', async () => {
+    const { host } = createActivationFixture();
     const ctx = host.create('p');
-    const { applying, state, acquire } = startPlugin(ctx, true);
+    const { applying, state, acquire, disposing, release } = startPlugin(ctx, true);
 
-    // `acquire` 未放行 → apply 必定停在获取里，此刻发起拆卸
-    const disposing = ctx.disposeAsync();
+    // `acquire` 没放行，apply 必定停在获取里，此刻定下要关
+    let closed = false;
+    const closing = closeActivations(host, ctx).then(() => {
+      closed = true;
+    });
+    await tick();
+    expect(closed).toBe(false);
     acquire.resolve();
-    await disposing;
+    await disposing.promise;
+    await tick();
+    expect(closed).toBe(false);
+    release.resolve();
+    await closing;
 
-    // 这是本测试的全部意义：返回的那一刻资源必须已经关掉，
-    // 而不是「最终会关」。App.stop 之后进程立刻退出，没有「最终」。
+    // 这是本用例的全部意义：关完的那一刻资源必须已经关掉，而不是「最终会关」。停机之后进程立刻退出，没有「最终」。
     expect(state.released).toBe(true);
     await applying;
   });
 
-  it('反向验证：不登记 apply 时该承诺确实落空（证明实现坏掉时上一条会失败）', async () => {
-    const { host } = makeActivation();
+  it('反向验证：不登记初始化时关闭不等它，上一条的承诺落空（证明实现坏掉时上一条会失败）', async () => {
+    const { host } = createActivationFixture();
     const ctx = host.create('p');
-    const { applying, state, acquire } = startPlugin(ctx, false);
+    const { applying, state, acquire, release } = startPlugin(ctx, false);
 
-    // 未登记 = 改动前的行为：拆卸不等 apply，`acquire` 未放行也照样排空返回 —— 承诺落空。
-    await ctx.disposeAsync();
-    expect(state.released).toBe(false);
+    // 没登记：关闭不等 apply，`acquire` 没放行也照样关完，承诺落空
+    await closeActivations(host, ctx);
+    expect(state.started).toBe(false);
 
-    // 但资源不会泄漏：迟到的 disposer 走 post-dispose 分支就地执行，只是没被等到。
+    // 但资源不会漏：迟到的清理在登记时就地执行，只是没被等到
     acquire.resolve();
     await applying;
-    await sleep(1);
-    expect(state.released).toBe(true);
+    expect(state.started).toBe(true);
+    release.resolve();
   });
 
-  it('apply 抛错也算落定，不把拆卸卡住', async () => {
-    const { host } = makeActivation();
+  it('apply 抛错也算落定，不把关闭卡住', async () => {
+    const { host } = createActivationFixture();
     const ctx = host.create('p');
     const acquire = deferred();
     let released = false;
@@ -108,38 +102,48 @@ describe('disposeAsync 与还没完成的初始化之间的竞态', () => {
     ctx.resources.trackInitialization(applying);
     applying.catch(() => {}); // 调用方自行处理失败（activatePlugin 的 catch）
 
-    const disposing = ctx.disposeAsync();
+    const closing = closeActivations(host, ctx);
     acquire.resolve();
-    await disposing;
-    // 抛错前挂上的 disposer 仍应被等到
+    await closing;
+    // 抛错前挂上的清理仍应被等到
     expect(released).toBe(true);
   });
 
-  it('级联：根激活的 disposeAsync 会等到名下插件激活的初始化落定', async () => {
-    const { host, activation: root } = makeActivation();
+  it('根等名下的插件激活关完：插件的初始化与迟到登记的异步清理都落定之后，根才关完', async () => {
+    const { host } = createActivationFixture();
     const child = host.create('child');
-    const { applying, state, acquire } = startPlugin(child, true);
+    const { applying, state, acquire, disposing, release } = startPlugin(child, true);
 
-    const disposing = root.disposeAsync();
+    const closing = closeActivations(host, host.root, child);
+    let rootClosed = false;
+    void host.root.closed!.then(() => {
+      rootClosed = true;
+    });
+    await tick();
+    expect(rootClosed).toBe(false);
     acquire.resolve();
-    await disposing;
+    await disposing.promise;
+    await tick();
+    expect(rootClosed).toBe(false);
+    release.resolve();
+    await host.root.closed;
 
     expect(state.released).toBe(true);
+    await closing;
     await applying;
   });
 
   // ----- activatePlugin 的接线 -----
   //
-  // 上面几条都手调 trackInitialization 模拟激活路径。这条经真实的 activatePlugin，
-  // 让 plugin-activation.ts 里那行登记有用例覆盖——否则删掉它整个 test/core 仍然全部通过，
-  // 它随时会被当成死代码清掉。
+  // 上面几条都手调 trackInitialization 模拟激活路径。这条经真实的 activatePlugin，让 plugin-activation.ts 里那行登记
+  // 有用例覆盖：否则删掉它整个 test/core 仍然全部通过，它随时会被当成死代码清掉。
   //
-  // 直接拿内部记录的 activation 拆卸而不经 PluginManager：管理入口如今会主动走进
-  // 这个窗口（先改 state 让位、再 disposeAsync，用例在 admin-during-activation），
-  // 本条测的是更底层的直调路径——不借任何编排、直接拆还在初始化的 ctx。
-  it('经 activatePlugin 激活的 ctx，其 apply 还没返回时被拆卸也等得到 disposer', async () => {
-    const { host } = makeActivation();
+  // 直接拿记录上的这次激活来关，不经 PluginManager：测的是更底层的直调路径，不借任何编排，直接关还在初始化的激活。
+  it('经 activatePlugin 起的激活，apply 还没返回时被定下要关，关完时也等到了它的清理', async () => {
+    const { host } = createActivationFixture();
     const acquire = deferred();
+    const disposing = deferred();
+    const release = deferred();
     let flushed = false;
 
     const definition = definePlugin({
@@ -148,7 +152,8 @@ describe('disposeAsync 与还没完成的初始化之间的竞态', () => {
       async apply({ lifecycle }) {
         await acquire.promise;
         lifecycle.use.onDispose(async () => {
-          await sleep(0);
+          disposing.resolve();
+          await release.promise;
           flushed = true;
         });
       },
@@ -158,26 +163,34 @@ describe('disposeAsync 与还没完成的初始化之间的竞态', () => {
       spec: validateDefinition(definition),
       instanceId: 'race-mod',
       config: {},
-      state: 'pending',
       logger: host.root.logger.child('race-mod'),
-      order: 0,
+      enabled: true,
     };
 
     const activating = activatePlugin(entry, {
       host,
       logger: new DefaultLogger('test'),
-      fall: () => Promise.resolve(),
+      fall() {},
       released() {},
     });
 
-    // activatePlugin 在 apply 之前就把 activation 挂上内部记录，此刻 apply 正停在 `acquire` 上
-    expect(entry.state).toBe('activating');
+    // activatePlugin 在 apply 之前就把这次激活挂上记录，此刻 apply 正停在 `acquire` 上
+    expect(stateOf(entry)).toBe('activating');
     const ctx = entry.activation;
     expect(ctx).toBeDefined();
 
-    const disposing = ctx!.disposeAsync();
+    let closed = false;
+    const closing = closeActivations(host, ctx!).then(() => {
+      closed = true;
+    });
+    await tick();
+    expect(closed).toBe(false);
     acquire.resolve();
-    await disposing;
+    await disposing.promise;
+    await tick();
+    expect(closed).toBe(false);
+    release.resolve();
+    await closing;
 
     expect(flushed).toBe(true);
     await activating;
@@ -188,14 +201,13 @@ describe('disposeAsync 与还没完成的初始化之间的竞态', () => {
 // 清理项的诊断标注：清理抛错的告警点名是哪一项，否则不知道是哪个插件的哪个资源。
 // ════════════════════════════════════════════════════════════
 describe('清理抛错时点名', () => {
-  /** 造一个日志可截获的 ctx —— 诊断输出走 logger，不走返回值 */
-  function ctxWithLogSink(): { ctx: Activation; lines: string[] } {
+  /** 造一个日志可截获的激活：诊断输出走 logger，不走返回值 */
+  function ctxWithLogSink() {
     const lines: string[] = [];
     const sink = (m: unknown, e?: unknown) => lines.push(`${String(m)} ${e instanceof Error ? e.message : ''}`);
     const logger: Logger = { warn: sink, debug: sink, info: sink, error: sink, child: () => logger };
-    const { activation: ctx } = createActivationFixture({ id: 'p', logger });
-    activations.push(ctx);
-    return { ctx, lines };
+    const { host, activation: ctx } = createActivationFixture({ id: 'p', logger });
+    return { host, ctx, lines };
   }
 
   it('清理抛错记 warn 级——默认日志级别下必须可见（泄漏头号成因不许静音）', async () => {
@@ -209,21 +221,20 @@ describe('清理抛错时点名', () => {
       error: tag('error'),
       child: () => logger,
     };
-    const { activation: ctx } = createActivationFixture({ id: 'p', logger });
-    activations.push(ctx);
+    const { host, activation: ctx } = createActivationFixture({ id: 'p', logger });
     ctx.resources.onDispose(() => {
       throw new Error('boom');
     }, 'mongo-client');
-    await ctx.disposeAsync();
+    await closeActivations(host, ctx);
     expect(lines.find(l => l.includes('boom'))).toMatch(/^warn\|/);
   });
 
   it('清理抛错时也点名，不是一句无主的「已忽略」', async () => {
-    const { ctx, lines } = ctxWithLogSink();
+    const { host, ctx, lines } = ctxWithLogSink();
     ctx.resources.onDispose(() => {
       throw new Error('boom');
     }, 'mongo-client');
-    await ctx.disposeAsync();
+    await closeActivations(host, ctx);
     expect(lines.join('\n')).toMatch(/\[mongo-client\].*boom|boom.*\[mongo-client\]/);
   });
 });

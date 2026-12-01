@@ -287,9 +287,8 @@ async function run(caps: Caps): Promise<void> {
   }, SWEEP_INTERVAL_MS);
   if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
 
-  // 写盘是交给 storage 的依赖交接，在收尾里等完。收尾之后、撤回之前服务仍对外可调（如宿主用着本插件时，空档里先登记的
-  // 插件收尾时经 services 现查到它），这时排上的写在清理里再等一次：storage 等本插件关完才收尾，写落在它还在的时候
-  lifecycle.use.onDrain(() => saveChain);
+  // 写盘是交给 storage 的依赖交接，在清理里等完。清理执行时本插件发布的服务已撤回，required 本插件的插件都已关完，
+  // 不再有 setMuted 进来；每次写都接在前一次之后，等此刻的 saveChain 就等全了。storage 等本插件关完才开始关，写落在它还在的时候
   lifecycle.use.onDispose(async () => {
     clearInterval(sweepTimer);
     await saveChain;

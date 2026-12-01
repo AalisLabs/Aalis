@@ -1,4 +1,4 @@
-import { App, LogHub, lifecycle, services } from '@aalis/core';
+import { App, LogHub, services } from '@aalis/core';
 import type { LogEntry } from '@aalis/schema-log';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CronEngine, cronEngine } from '../../packages/api-cron-engine/src/index.js';
@@ -172,22 +172,25 @@ describe('cron-engine 整分钟 tick', () => {
     });
   });
 
-  it('收尾段开始后到点的 tick 不再排下一轮：lifecycle.signal 已断', async () => {
+  it('开始关之后到点的 tick 不再排下一轮：lifecycle.signal 已断', async () => {
     const app = new App({ logLevel: 'warn', logHub: new LogHub() });
     try {
       await app.plugin(cronEnginePlugin, {});
-      // 根 required 绑定 cronEngine：根的收尾排在 cron-engine 收尾之后、撤回之前，窗口里 signal 已断、清理段未跑
-      const host = app.bind({ cronEngine, lifecycle });
+      // 根跟随 cronEngine：cron-engine 开始关的那一刻断开信号、撤回服务，跟随的清理当场被调，这时它自己的清理还没跑
+      const host = app.bind({ cronEngine });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
       host.cronEngine.use.subscribe('* * * * *', () => {});
       expect(vi.getTimerCount(), '订阅启动了主循环').toBe(1);
+      let before = -1;
       let pending = -1;
-      host.lifecycle.use.onDrain(() => {
+      host.cronEngine.follow(() => () => {
+        before = vi.getTimerCount();
         vi.runOnlyPendingTimers();
         pending = vi.getTimerCount();
       });
       await app.stop();
-      expect(pending, '已开始关闭还排出了下一轮 tick').toBe(0);
+      expect(before, '跟随的清理跑时 cron-engine 的清理还没清掉主循环').toBe(1);
+      expect(pending, '已开始关还排出了下一轮 tick').toBe(0);
     } finally {
       vi.useRealTimers();
       await app.stop();

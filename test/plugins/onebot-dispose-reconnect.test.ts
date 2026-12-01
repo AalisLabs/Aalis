@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { App, type Logger, lifecycle, provide } from '@aalis/core';
+import { App, type Logger, provide } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
@@ -12,9 +12,10 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import { provideEvents } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// onebot 关闭一开始（lifecycle.signal 已断）就不再重连：scheduleReconnect 不排新定时器，已排的定时器
-// 到点时 doConnect 不再建连接。signal 在本激活收尾段入口断开；这里让宿主根绑定 platform（required），
-// 根的收尾因此排在 onebot 收尾之后、撤回之前——两者之间 onebot 已断、清理段还没跑，正是这两处检查守的窗口。
+// onebot 开始关（lifecycle.signal 已断）之后就不再重连：scheduleReconnect 不排新定时器，已排的定时器
+// 到点时 doConnect 不再建连接。signal 在开始关的那一刻断开；这里让宿主的根跟随 onebot 提供的 platform，清理是异步的：
+// onebot 开始关时撤回 platform、调这个清理，等它落定之后才跑自己的清理——这段时间 onebot 的 signal 已断、连接还没关，
+// 正是这两处检查守的窗口。
 // 连的是进程内在 127.0.0.1 启动的 ws 服务端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
 
@@ -44,7 +45,8 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function world(onRootDrain: (h: { dropClient: () => void; lines: string[] }) => Promise<void>) {
+/** whileClosing 在 onebot 开始关之后、它自己的清理之前执行 */
+async function world(whileClosing: (h: { dropClient: () => void; lines: string[] }) => Promise<void>) {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise<void>(resolve => server.once('listening', () => resolve()));
   cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())));
@@ -56,13 +58,13 @@ async function world(onRootDrain: (h: { dropClient: () => void; lines: string[] 
   const app = new App({ logger });
   provideEvents(app);
   cleanups.push(() => app.stop());
-  const root = app.bind({ provide, events, lifecycle, platform });
+  const root = app.bind({ provide, events, platform });
   root.provide.use(storage, {} as never);
   root.provide.use(processService, {} as never);
   const dropClient = () => {
     for (const socket of sockets.splice(0)) socket.terminate();
   };
-  root.lifecycle.use.onDrain(() => onRootDrain({ dropClient, lines }));
+  root.platform.follow(() => () => whileClosing({ dropClient, lines }));
   const url = `ws://127.0.0.1:${server.address().port}`;
   await app.plugin(memoryInMemoryPlugin);
   await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: [{ url }] })]);
@@ -71,8 +73,8 @@ async function world(onRootDrain: (h: { dropClient: () => void; lines: string[] 
   return { app, lines, dropClient, sockets, server };
 }
 
-describe('onebot 收尾段开始后不再重连', () => {
-  it('收尾段里连接断开：不排重连定时器', async () => {
+describe('onebot 开始关之后不再重连', () => {
+  it('开始关之后、清理之前连接断开：不排重连定时器', async () => {
     let dropped = false;
     const w = await world(async ({ dropClient, lines }) => {
       dropClient();
@@ -84,13 +86,13 @@ describe('onebot 收尾段开始后不再重连', () => {
     expect(w.lines.filter(line => line.includes('后尝试重连'))).toEqual([]);
   });
 
-  it('收尾前已排的重连定时器在收尾段里到点：不再建连接', async () => {
+  it('开始关之前已排的重连定时器在开始关之后、清理之前到点：不再建连接', async () => {
     let fired = false;
     const w = await world(async () => {
       vi.advanceTimersByTime(5000);
       fired = true;
     });
-    // 只假计时器：重连定时器由测试在根的收尾段里推进，网络 I/O 照常
+    // 只假计时器：重连定时器由测试在根的跟随清理里推进，网络 I/O 照常
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     w.dropClient();
     await until(() => w.lines.some(line => line.includes('后尝试重连')), '断开后排了重连');

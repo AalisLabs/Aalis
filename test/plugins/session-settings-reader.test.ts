@@ -11,6 +11,7 @@ import { App } from '../../packages/core/src/index.js';
 import { type ConfigSchema, defineConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { ALL, fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 读取器：插件在 apply 里调 fields() 拿到它，按会话读自己的带标记字段。全局值取宿主文档里本实例那一段的原样值（没有宿主文档
@@ -165,6 +166,7 @@ describe('fields() 校验声明', () => {
     });
     const { app } = await setup({});
     await app.plugin(bad.definition);
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-bad')?.state).toBe('error');
   });
 });

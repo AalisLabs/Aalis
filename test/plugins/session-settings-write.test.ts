@@ -15,7 +15,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
-// 写入：全部校验在提供者的 update 里，不判门槛。全局层的普通字段在最新文档上只改这一个键再落盘，不经 updateConfig 与
+// 写入：全部校验在提供者的 update 里，不判门槛。全局层的普通字段在最新文档上只改这一个键再落盘，不经 reload 与
 // applyPluginConfig，插件不重载；写了 preference 的字段改声明它的插件的本插件偏好（运行态与文档），没有提供者的 contextId
 // 拒收。平台档、平台类型档改宿主文档的 sessionConfig。写宿主文档的几层落盘失败不撤回，带回 saveError。
 // 场所与本会话写进会话管理的记录，写完发 session-settings:changed；宿主文档的变化只由宿主发 host-config:changed。
@@ -52,7 +52,7 @@ const rejectedWith = async (promise: Promise<unknown>) => {
 };
 
 describe('全局层', () => {
-  it('普通字段：在最新文档上只改这一个键并落盘，不调 updateConfig 与 applyPluginConfig，插件不重载；插件详情读到同一个值', async () => {
+  it('普通字段：在最新文档上只改这一个键并落盘，不调 reload 与 applyPluginConfig，插件不重载；插件详情读到同一个值', async () => {
     let applies = 0;
     const plugin = definePlugin({
       name: 'zz-a',
@@ -70,7 +70,7 @@ describe('全局层', () => {
       save: async config => void saves.push(structuredClone(config.plugins['zz-a'])),
     });
     const provider = host.services.use.get(hostConfig) as HostConfig;
-    const update = vi.spyOn(app.plugins, 'updateConfig');
+    const update = vi.spyOn(app.plugins, 'reload');
     const apply = vi.spyOn(provider, 'applyPluginConfig');
 
     const result = await admin.update({ layer: { scope: 'global' } }, { plugin: 'zz-a', key: 'iterations', value: 50 });
@@ -85,7 +85,7 @@ describe('全局层', () => {
     expect(applies).toBe(1);
   });
 
-  it('bounce 进行中写同一实例的带标记字段：不调 updateConfig 与 applyPluginConfig，写下的值留在文档里', async () => {
+  it('reload 进行中写同一实例的带标记字段：不再调一次 reload，也不调 applyPluginConfig，写下的值留在文档里', async () => {
     let hold: Promise<void> | undefined;
     const entered = deferred();
     const plugin = definePlugin({
@@ -100,15 +100,15 @@ describe('全局层', () => {
       },
     });
     const { app, admin, doc, host } = await setup({ fields: [plugin] });
-    const update = vi.spyOn(app.plugins, 'updateConfig');
     const apply = vi.spyOn(host.services.use.get(hostConfig) as HostConfig, 'applyPluginConfig');
     const release = deferred();
     hold = release.promise;
-    const bouncing = app.plugins.bounce('zz-a');
+    const reloading = app.plugins.reload('zz-a');
+    const update = vi.spyOn(app.plugins, 'reload');
     await entered.promise;
     await admin.update({ layer: { scope: 'global' } }, { plugin: 'zz-a', key: 'iterations', value: 40 });
     release.resolve();
-    await bouncing;
+    await reloading;
     expect(update).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
     expect(doc.getPluginConfig('zz-a').iterations).toBe(40);

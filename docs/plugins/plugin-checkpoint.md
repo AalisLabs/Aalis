@@ -59,4 +59,4 @@ definePlugin({
 
 ## 拆卸顺序
 
-`storage` 与 `memory` 声明为 required，不只是因为快照与清单要经 storage 落盘、提交一轮时要向 memory 取这一轮消息的时间戳（连对话回滚按它删消息），更是为了关停次序。关停以激活为单位分 drain / close：checkpoint 对它们是普通依赖，消费者整个 close 完提供者才 drain；单独禁用或热重载 storage 或 memory 而没有别的提供者时，本插件并入同一批先关。因此拆卸时提交还在跑的回合（`flushAll()`）总能调 `storage.use.writeFile`，也取得到这一轮的消息时间戳。提交放在 `lifecycle.use.onDrain`（数据交接放收尾），`onDispose` 再提交一遍收尾之后、撤回钩子之前才开始的回合。
+`storage` 与 `memory` 声明为 required，不只是因为快照与清单要经 storage 落盘、提交一轮时要向 memory 取这一轮消息的时间戳（连对话回滚按它删消息），更是为了关闭的先后。关闭的先后只看 required：本插件关完，它们的提供者才开始关；单独禁用或热重载 storage 或 memory 而没有别的提供者时，本插件随之被定下要关，先关完。因此拆卸时提交还在跑的回合（`flushAll()`）总能调 `storage.use.writeFile`，也取得到这一轮的消息时间戳。提交放在 `lifecycle.use.onDispose`：清理执行时 `agent:turn:before` 上的中间件已撤回，不再有新的回合进来，提交一次就是全部。

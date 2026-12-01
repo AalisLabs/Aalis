@@ -8,6 +8,7 @@ import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import type { ConfigSchema, SchemaField } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 两个向量化提供者各经贡献点 webui:options 交自己的可选项来源，配置里「Embedding 模型」的下拉指向它：来源只列本实例连着的
@@ -101,6 +102,7 @@ describe('向量化提供者的 baseUrl 带查询串或片段：读配置时报�
     apps.push(app);
     await registerHubs(app);
     await app.plugins.register(plugin, { ...extra, baseUrl });
+    await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');

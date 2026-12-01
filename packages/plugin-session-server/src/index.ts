@@ -318,8 +318,9 @@ async function run(caps: Caps): Promise<void> {
     { label: t('protocolLabel') },
   );
   caps.provide.use(approvals, approval.service, { label: t('approvalsLabel') });
-  // 撤回登记之前结算没结的审批：审批面还接着，结算推得到；之后的请求直接拒绝
-  lifecycle.use.onDrain(() => approval.close(), '结算未结的审批');
+  // 取消信号在开始关的那一刻断开，先于对外登记的撤回：这时结算没结的审批，还挂着的审批面上拿到过卡的客户端收得到结算
+  // （必需审批服务的插件已先关完、它登记的审批面已摘掉；可选地用它的不排先后）；之后的请求直接拒绝
+  lifecycle.use.signal.addEventListener('abort', () => approval.close());
   // 对外登记撤回之后断开现有连接：客户端重连时接到新的提供者。停用完成之前把审计写完
   lifecycle.use.onDispose(() => {
     background.dispose();

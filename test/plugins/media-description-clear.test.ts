@@ -264,7 +264,7 @@ describe('全局清理（/clear all）', () => {
     const clearing = clear({ scope: 'all', types: ['video'] });
     await app.plugins.disable(media.name);
     read.release();
-    const failed = '视频描述缓存清空失败：激活 "@aalis/plugin-media" 已开始关闭';
+    const failed = '视频描述缓存清空失败：激活 "@aalis/plugin-media" 正在关';
     expect(await clearing).toEqual([{ source: SOURCE, type: 'video', success: false, message: failed }]);
     expect(files.get(SNAPSHOT)).toBe(seed[SNAPSHOT]);
   });

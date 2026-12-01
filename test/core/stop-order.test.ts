@@ -1,144 +1,180 @@
 import { describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, LogHub, lifecycle, provide } from '../../packages/core/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 停机时没有依赖关系的插件按登记序倒着关（后注册的先关），与激活实例挂上的先后无关：重启过的插件不被提到最前。
-// 有依赖时，同时可关的阶段里仍取登记最晚的那个。
+// 关闭的先后只看 required：提供者等 required 它所发布服务的、也被定下要关的使用方关完才开始关。没有 required 关系的插件
+// 之间不排先后，同时关：一个卡在清理里不挡另一个。
 
-describe('停机次序：无依赖时后注册的先关', () => {
-  it('先登记的 A 重启过之后停机：仍是 B 先收尾、先清理，A 在后', async () => {
+const stateOf = (app: App, id: string) => app.plugins.getPlugin(id)?.state;
+const waitingFor = (app: App, id: string) =>
+  app.plugins.getStatus().find(status => status.instanceId === id)?.waitingFor;
+
+describe('停机：没有依赖关系的同时关', () => {
+  it('A、B 互不依赖：两者的清理各等对方的清理开始，同时关才都关得完', async () => {
     const app = new App({ logHub: new LogHub() });
-    const trail: string[] = [];
-    const plugin = (name: string) =>
+    const entered = { A: deferred(), B: deferred() };
+    const plugin = (name: 'A' | 'B', other: 'A' | 'B') =>
       definePlugin({
         name,
         uses: { lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(() => void trail.push(`收尾 ${name}`));
-          lifecycle.use.onDispose(() => void trail.push(`清理 ${name}`));
+          lifecycle.use.onDispose(async () => {
+            entered[name].resolve();
+            await entered[other].promise;
+          });
         },
       });
-    await Promise.all([app.plugin(plugin('A')), app.plugin(plugin('B'))]);
-    await app.plugins.bounce('A');
-    trail.length = 0;
+    await Promise.all([app.plugin(plugin('A', 'B')), app.plugin(plugin('B', 'A'))]);
     await app.stop();
-    expect(trail).toEqual(['收尾 B', '清理 B', '收尾 A', '清理 A']);
+    expect([stateOf(app, 'A'), stateOf(app, 'B')]).toEqual(['disposed', 'disposed']);
   });
-});
 
-describe('停机次序：同时可关的取登记最晚的', () => {
-  it('消费者 Q 关完才轮到它的提供者 P，这时宿主也可以收尾：先关 P；宿主用着 B 的服务，B 的清理排在宿主收尾之后', async () => {
+  it('Q required P 的服务：Q 关完 P 才开始关，Q 卡住时不相干的 A、B 照样关完', async () => {
     const app = new App({ logHub: new LogHub() });
     const sp = defineService<object>('so-p');
-    const sb = defineService<object>('so-b');
     const trail: string[] = [];
-    const track = (name: string, use: { onDrain(run: () => void): unknown; onDispose(run: () => void): unknown }) => {
-      use.onDrain(() => void trail.push(`收尾 ${name}`));
-      use.onDispose(() => void trail.push(`清理 ${name}`));
+    const done = { A: deferred(), B: deferred() };
+    const qEntered = deferred();
+    const qGate = deferred();
+    const cleanup = (name: string, then?: () => void) => () => {
+      trail.push(`清理 ${name}`);
+      then?.();
     };
-    const provider = (name: string, service: typeof sp) =>
-      definePlugin({
-        name,
-        uses: { lifecycle, provide },
-        apply({ lifecycle, provide }) {
-          provide.use(service, {});
-          track(name, lifecycle.use);
-        },
-      });
-    const host = app.bind({ sb, lifecycle });
-    track('宿主', host.lifecycle.use);
     await Promise.all(
       [
-        definePlugin({ name: 'Q', uses: { lifecycle, sp }, apply: ({ lifecycle }) => track('Q', lifecycle.use) }),
-        provider('P', sp),
-        definePlugin({ name: 'A', uses: { lifecycle }, apply: ({ lifecycle }) => track('A', lifecycle.use) }),
-        provider('B', sb),
+        definePlugin({
+          name: 'Q',
+          uses: { lifecycle, sp },
+          apply: ({ lifecycle }) =>
+            void lifecycle.use.onDispose(async () => {
+              qEntered.resolve();
+              await qGate.promise;
+              trail.push('清理 Q');
+            }),
+        }),
+        definePlugin({
+          name: 'P',
+          uses: { lifecycle, provide },
+          apply({ lifecycle, provide }) {
+            provide.use(sp, {});
+            lifecycle.use.onDispose(cleanup('P'));
+          },
+        }),
+        definePlugin({
+          name: 'A',
+          uses: { lifecycle },
+          apply: ({ lifecycle }) => void lifecycle.use.onDispose(cleanup('A', done.A.resolve)),
+        }),
+        definePlugin({
+          name: 'B',
+          uses: { lifecycle },
+          apply: ({ lifecycle }) => void lifecycle.use.onDispose(cleanup('B', done.B.resolve)),
+        }),
       ].map(definition => app.plugin(definition)),
     );
-    await app.stop();
-    expect(trail).toEqual([
-      '收尾 B',
-      '收尾 A',
-      '清理 A',
-      '收尾 Q',
-      '清理 Q',
-      '收尾 P',
-      '清理 P',
-      '收尾 宿主',
-      '清理 B',
-      '清理 宿主',
-    ]);
+    await pluginsSettled(app);
+    expect(app.plugins.getStatus().map(status => status.state)).toEqual(['active', 'active', 'active', 'active']);
+
+    const stopping = app.stop();
+    await Promise.all([qEntered.promise, done.A.promise, done.B.promise]);
+    expect([...trail].sort()).toEqual(['清理 A', '清理 B']);
+    expect(stateOf(app, 'P')).toBe('deactivating');
+    expect(waitingFor(app, 'P')).toEqual(['Q']);
+    qGate.resolve();
+    await stopping;
+    expect(trail.slice(2)).toEqual(['清理 Q', '清理 P']);
   });
 });
 
-// 随提供者一起被拿下的一批与停机同一个次序：无依赖关系时管理动作的主体最先关，其余后注册的先关。
-// 登记次序 X、P、A、B、Q，逐个登记、各等它落定。A 另 required t，提供 t 的 Q 在 B 起来之后才登记：A 的激活排在 B 之后，
-// 登记序与激活序故意不同
-describe('随提供者一起被拿下的次序：无依赖时后注册的先关，主体在前', () => {
+// X 与谁都不相干；A、B 都 required P 的 s。A 的清理卡在 gate 上；B 的清理等 A 的清理开始后才做完：A、B 同时关才都关得完
+describe('随提供者一起被定下要关的使用方：彼此不排先后', () => {
   const s = defineService<object>('so-batch-s');
-  const t = defineService<object>('so-batch-t');
 
   async function world() {
     const app = new App({ logHub: new LogHub() });
     const trail: string[] = [];
-    const started: string[] = [];
+    const aEntered = deferred();
+    const aGate = deferred();
+    const bDone = deferred();
     let withdraw!: () => void;
-    const tracked = (name: string, needs: object) =>
-      definePlugin({
-        name,
-        uses: { lifecycle, ...needs },
-        apply({ lifecycle }) {
-          started.push(name);
-          lifecycle.use.onDrain(() => void trail.push(`收尾 ${name}`));
-          lifecycle.use.onDispose(() => void trail.push(`清理 ${name}`));
-        },
-      });
     const definitions = [
-      tracked('X', {}),
+      definePlugin({
+        name: 'X',
+        uses: { lifecycle },
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => void trail.push('清理 X')),
+      }),
       definePlugin({
         name: 'P',
-        uses: { provide },
-        apply({ provide }) {
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
           withdraw = provide.use(s, {});
+          lifecycle.use.onDispose(() => void trail.push('清理 P'));
         },
       }),
-      tracked('A', { s, t }),
-      tracked('B', { s }),
-      definePlugin({ name: 'Q', uses: { provide }, apply: ({ provide }) => void provide.use(t, {}) }),
+      definePlugin({
+        name: 'A',
+        uses: { lifecycle, s },
+        apply: ({ lifecycle }) =>
+          void lifecycle.use.onDispose(async () => {
+            aEntered.resolve();
+            await aGate.promise;
+            trail.push('清理 A');
+          }),
+      }),
+      definePlugin({
+        name: 'B',
+        uses: { lifecycle, s },
+        apply: ({ lifecycle }) =>
+          void lifecycle.use.onDispose(async () => {
+            await aEntered.promise;
+            trail.push('清理 B');
+            bDone.resolve();
+          }),
+      }),
     ];
     for (const definition of definitions) await app.plugin(definition);
-    await pluginsSettled(app);
-    expect(started).toEqual(['X', 'B', 'A']);
-    return {
-      app,
-      withdraw: () => withdraw(),
-      of: (...names: string[]) => trail.filter(line => names.includes(line.slice(3))),
-    };
+    expect(app.plugins.getStatus().map(status => status.state)).toEqual(['active', 'active', 'active', 'active']);
+    return { app, trail, withdraw: () => withdraw(), aEntered, aGate, bDone };
   }
-  const bThenA = ['收尾 B', '清理 B', '收尾 A', '清理 A'];
 
-  it('停用提供者：B 先收尾、先清理，A 在后', async () => {
-    const { app, of } = await world();
-    await app.plugins.disable('P');
-    await pluginsSettled(app);
-    expect(of('A', 'B', 'X')).toEqual(bThenA);
+  it('停用提供者 P：A、B 随它被定下要关、同时关；P 等两者都关完才开始关', async () => {
+    const { app, trail, aEntered, aGate, bDone } = await world();
+    const disabling = app.plugins.disable('P');
+    await Promise.all([aEntered.promise, bDone.promise]);
+    expect(trail).toEqual(['清理 B']);
+    expect(stateOf(app, 'P')).toBe('deactivating');
+    expect(waitingFor(app, 'P')).toContain('A');
+    aGate.resolve();
+    await disabling;
+    expect(trail).toEqual(['清理 B', '清理 A', '清理 P']);
     await app.stop();
   });
 
-  it('提供者自己撤回登记：同样是 B 先、A 后', async () => {
-    const { app, of, withdraw } = await world();
+  it('提供者自己撤回登记：A、B 被定下要关、同时关；P 照常在跑', async () => {
+    const { app, trail, withdraw, aEntered, aGate, bDone } = await world();
     withdraw();
+    await Promise.all([aEntered.promise, bDone.promise]);
+    expect(trail).toEqual(['清理 B']);
+    aGate.resolve();
     await pluginsSettled(app);
-    expect(of('A', 'B', 'X')).toEqual(bThenA);
+    expect(trail).toEqual(['清理 B', '清理 A']);
+    expect(['X', 'P', 'A', 'B'].map(id => stateOf(app, id))).toEqual(['active', 'active', 'pending', 'pending']);
     await app.stop();
   });
 
-  it('提供者刚撤回登记、还没轮到评估时停用无关的 X：最先登记的 X 先关，站不住的 B、A 随这一批在后', async () => {
-    const { app, of, withdraw } = await world();
+  it('提供者刚撤回登记、还没轮到评估时停用无关的 X：站不住的 A、B 与 X 在同一个同步段里被定下要关，X 不等它们', async () => {
+    const { app, trail, withdraw, aGate } = await world();
     withdraw();
-    await app.plugins.disable('X');
+    const disabling = app.plugins.disable('X');
+    expect(['X', 'A', 'B'].map(id => stateOf(app, id))).toEqual(['deactivating', 'deactivating', 'deactivating']);
+    await disabling;
+    expect(trail).toContain('清理 X');
+    expect(trail).not.toContain('清理 A');
+    aGate.resolve();
     await pluginsSettled(app);
-    expect(of('A', 'B', 'X')).toEqual(['收尾 X', '清理 X', ...bThenA]);
+    expect([...trail].sort()).toEqual(['清理 A', '清理 B', '清理 X']);
+    expect(['X', 'P', 'A', 'B'].map(id => stateOf(app, id))).toEqual(['disabled', 'active', 'pending', 'pending']);
     await app.stop();
   });
 });

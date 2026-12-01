@@ -218,7 +218,7 @@ export class ServiceContainer {
   }
 
   /**
-   * 此刻全部提供者的清理归属（关停编排给声明了该服务的激活建边、判定谁随之被拿下用）
+   * 此刻全部提供者的清理归属（排关闭先后时找 required 该服务的激活要让谁等、判定谁随之被拿下用）
    * @internal
    */
   ownersOf(name: string): symbol[] {

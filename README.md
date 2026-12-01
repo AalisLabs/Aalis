@@ -23,7 +23,7 @@
 | 中间件钩子 | `hooks`：`middleware` / `run`（`@aalis/api-hooks` → `@aalis/plugin-hooks`） | 有序管道：可改数据、可短路 |
 | 贡献点 | `contributions`：`contribute` / `collect`（`@aalis/api-contributions` → `@aalis/plugin-contributions`） | 往共享产物交一块料，排布权归收集方 |
 
-第二，把它们编排成反应式插件生命周期（`App` / `PluginManager`）：依赖的服务就绪即激活，required 服务下线即降级，配置变更经 `bounce` 热重载。登记随本次激活撤回。
+第二，把它们编排成反应式插件生命周期（`App` / `PluginManager`）：依赖的服务就绪即激活，required 服务下线即降级，配置变更经 `reload` 热重载。登记随本次激活撤回。
 
 消息、会话、LLM、工具、存储、权限……全部是插件。各 `@aalis/api-*` 契约包导出运行时描述符（值导入），并用 declaration merging 把事件键、钩子键、贡献点分别注入 `@aalis/api-events` 的 `AalisEvents`、`@aalis/api-hooks` 的 `HookContextMap` 与 `@aalis/api-contributions` 的 `ContributionPointMap`。服务类型随描述符走，core 不认识任何业务类型。宿主 `@aalis/runtime` 负责 core 刻意不做的事：读配置文件、发现并加载插件、重启进程。
 
@@ -84,7 +84,7 @@ export default definePlugin({
 
     logger.use.info('就绪');
     lifecycle.use.onDispose(() => {
-      // 关连接、停计时器：bounce / unload / 停机全部路径都会走到这里
+      // 关连接、停计时器：reload / unload / 停机全部路径都会走到这里
     });
   },
 });

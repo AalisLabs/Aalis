@@ -19,6 +19,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // workflow 的运行历史（含 once 记录与定义者记录）是整份快照：读不懂时必须拒写，once 也不能据空记录安排。
@@ -339,6 +340,7 @@ describe('workflow 路径配置只接受 storage URI', () => {
     app.bind({ provide }).provide.use(storageService, memoryStorage(new Map()));
     await app.plugin(cronEnginePlugin, {});
     await app.plugin(workflowPlugin, { enableTools: false, [key]: value });
+    await pluginsSettled(app);
     const entry = app.plugins.getPlugin('@aalis/plugin-workflow');
     expect(entry?.state).toBe('error');
     expect(entry?.error).toMatch(new RegExp(`^${key}=.*不是 storage URI，请写成 <根名>:/<路径>`));

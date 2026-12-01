@@ -19,10 +19,10 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
-// memory 是 memory-vector 的 optional 依赖，provider 重载不级联 bounce 本插件。
+// memory 是 memory-vector 的 optional 依赖，provider 重载不级联 reload 本插件。
 // apply 时缓存裸引用 + 快照 hasRangeQuery 会让扩窗：
 //   1. provider 晚于本插件注册时永久判为「不支持范围查询」；
-//   2. provider bounce 后仍读已失效的旧实例。
+//   2. provider reload 后仍读已失效的旧实例。
 // 这里把两种形态都钉成常驻用例。
 // ════════════════════════════════════════════════════════════
 
@@ -111,7 +111,7 @@ describe('plugin-memory-vector: memory 惰查', () => {
     await app.stop();
   });
 
-  it('memory provider 换实例（bounce）后：扩窗读新实例，不落在已失效的旧引用上', async () => {
+  it('memory provider 换实例（reload）后：扩窗读新实例，不落在已失效的旧引用上', async () => {
     // 旧 provider 在 apply 时就在场（apply 期快照会正好命中它）
     const { app, host, memoryHandle } = await setup({
       memory: makeRangeMemory([
@@ -121,7 +121,7 @@ describe('plugin-memory-vector: memory 惰查', () => {
     });
     expect(await injectedText(host)).toContain('旧实例的邻居');
 
-    // bounce：撤掉旧 provider，换上新实例
+    // reload：撤掉旧 provider，换上新实例
     memoryHandle?.();
     await new Promise(r => setTimeout(r, 0));
     host.provide.use(

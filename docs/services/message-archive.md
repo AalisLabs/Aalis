@@ -186,7 +186,7 @@ if (!messageArchive.present) return;        // 服务缺失：优雅降级，不
 await messageArchive.use.archiveIncoming(message);
 ```
 
-- 存档只是增强时把 `message-archive` 放进 `uses` 的 optional，缺失时降级而非崩溃；关闭时还要靠它写下东西的（如 agent 收尾时的停下标记与回合记录）声明成 required，提供者等消费方关完才开始关。
+- 存档只是增强时把 `message-archive` 放进 `uses` 的 optional，缺失时降级而非崩溃；关闭时还要靠它写下东西的（如 agent 的停下标记与回合记录）声明成 required，提供者等消费方关完才开始关。
 - 调可选方法先判存在：`if (archive?.archiveNotice)` / `if (archive?.findByMessageId)`（`plugin-adapter-onebot/src/index.ts`）。
 - 错误边界：归档失败不应阻断主链路。所有消费方都 `try/catch` 后 `logger.warn` 吞掉（如 `plugin-agent/src/index.ts`、两处 shadowArchive）。
 

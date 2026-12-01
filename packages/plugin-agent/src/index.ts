@@ -106,8 +106,9 @@ const uses = {
   memory: optional(memoryService),
   persona: optional(personaService),
   /**
-   * 输入、回复、工具调用组、停下标记与回合记录都经它写进历史。收尾时停下的一轮的停下标记与回合记录、放掉的输入也经它写：它是
-   * 必需依赖，它的提供者等 agent 关完才开始关
+   * 输入、回复、工具调用组、停下标记与回合记录都经它写进历史。清理时停下的一轮的停下标记与回合记录、当时排着与待插入而被放掉的
+   * 输入也经它写，在清理返回之前写完：它是必需依赖，它的提供者等 agent 关完才开始关。清理开始之后才交给通道的输入不在此列，
+   * 见 run() 里的清理
    */
   messageArchive: messageArchiveService,
   sessionManager: optional(sessionManagerService),
@@ -286,8 +287,9 @@ class DefaultAgent implements AgentService {
   }
 
   /**
-   * 激活失败、包清单声明提供 llm 的插件实例名——「一个模型都没有」时，病因通常就在它们身上（多为缺 apiKey）。出错的插件没在跑，
-   * 它会提供什么只有包清单认得出：宿主不提供插件来源时认不出，为空。
+   * 激活失败、包清单声明提供 llm 的插件实例名——「一个模型都没有」时，病因通常就在它们身上（多为缺 apiKey）。按 error 判：失败的
+   * 那一刻就有值，回滚还没做完（状态仍是 deactivating）的也算。出错的插件没在跑，它会提供什么只有包清单认得出：宿主不提供插件
+   * 来源时认不出，为空。
    */
   private erroredLLMPlugins(): string[] {
     if (!this.caps.plugins.present || !this.caps.source.present) return [];
@@ -296,7 +298,7 @@ class DefaultAgent implements AgentService {
     // 原因留在日志、WebUI 与 /doctor
     return this.caps.plugins.use
       .getStatus()
-      .filter(p => p.state === 'error' && source.declaredProvides(p.name)?.includes(llmService.name))
+      .filter(p => p.error !== undefined && source.declaredProvides(p.name)?.includes(llmService.name))
       .map(p => p.instanceId);
   }
 
@@ -2165,12 +2167,12 @@ function run(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
   const agentImpl = new DefaultAgent(caps, cfg, caps.lifecycle.use.id);
   caps.provide.use(agentService, agentImpl);
-  // 收尾段停下全部在跑的一轮、放掉排着的（归档；按 core 的关停编排 agent 关完之前存档还在），等它们以 AbortError 收尾落定；
-  // 之后到的输入一律放掉。第一方栈由 core 关停编排（optional 环成员先全部 drain）与 agent:turn:after 收口；
-  // session-manager 的 onDrain 兜的是未装 agent 或钩子未挂上的路径。
-  caps.lifecycle.use.onDrain(() => agentImpl.queues.shutdown(), '停下在跑的回合');
-  // 清理段再停一次，不等落定；已停下的是空操作。
-  caps.lifecycle.use.onDispose(() => void agentImpl.queues.shutdown(), '停下在跑的回合（清理段再停一次）');
+  // 清理时停下全部在跑的一轮、放掉排着与待插入的，等它们以 AbortError 收尾落定：停下的一轮的停下标记与回合记录、放掉的这些
+  // 输入经存档写进历史，都在清理返回之前写完；存档是 required，它的提供者等本插件关完才开始关，写的时候它还在。清理开始之后
+  // 交给通道的输入一律放掉、照样去归档，但清理不等它们。清理开始时本插件已不对外发布服务，这些是开始关之前已进了
+  // handleMessage、还在逐条处理或等按住的会话放开的；它们归档时存档的提供者可能已开始关，写不进的由 archiveIncomingMessage
+  // 记一条告警，这条输入不进历史
+  caps.lifecycle.use.onDispose(() => agentImpl.queues.shutdown(), '停下在跑的回合');
   // 会话删除：停下这个会话（见 sessionDeleted）
   caps.events.use.on('session:deleted', sessionId => agentImpl.sessionDeleted(sessionId));
   const agent = agentImpl as unknown as InternalAgent;

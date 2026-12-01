@@ -8,6 +8,7 @@ import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 三个对话模型服务的报错按读者的语言：对话请求非 2xx 与超时抛带文字对象的错误（经 agent 的「[错误] …」进聊天），上游的
@@ -126,6 +127,7 @@ describe('没有可注册的模型：插件失败原因 en 是英文、zh-CN 是
   it.each(cases)('$name', async ({ plugin, config, url, noModels }) => {
     stubFetch('html', () => Response.json({}));
     const app = await start(plugin, config);
+    await pluginsSettled(app);
     const entry = app.plugins.getStatus().find(e => e.name === plugin.name);
     expect(entry?.state).toBe('error');
 

@@ -81,21 +81,21 @@ describe('服务变更之后的评估', () => {
     const host = app.bind({ provide });
     const off = host.provide.use(dep, { v: 1 });
     let applies = 0;
-    const drains: string[] = [];
+    const disposes: string[] = [];
     await app.plugin(
       definePlugin({
         name: 'rk-steady',
         uses: { dep, lifecycle },
         apply({ lifecycle }) {
           applies++;
-          lifecycle.use.onDrain(() => void drains.push('drain'));
+          lifecycle.use.onDispose(() => void disposes.push('dispose'));
         },
       }),
     );
     off();
     host.provide.use(dep, { v: 2 });
     await pluginsSettled(app);
-    expect([applies, drains, states(app)]).toEqual([1, [], ['rk-steady=active']]);
+    expect([applies, disposes, states(app)]).toEqual([1, [], ['rk-steady=active']]);
   });
 
   it('同一个同步段里连着几次服务变更：只通知一次', async () => {
@@ -118,19 +118,19 @@ describe('服务变更之后的评估', () => {
 });
 
 describe('服务变更之后紧接着停机', () => {
-  it('必需的服务下线后在同一个同步段里停机：依赖方由停机计划关掉，只收尾一次', async () => {
+  it('必需的服务下线后在同一个同步段里停机：依赖方随停机关掉，清理只跑一次', async () => {
     const app = makeApp();
     const off = app.bind({ provide }).provide.use(dep, { v: 1 });
-    const drains: string[] = [];
+    const disposes: string[] = [];
     await app.plugin(
       definePlugin({
         name: 'rk-dependent',
         uses: { dep, lifecycle },
-        apply: ({ lifecycle }) => void lifecycle.use.onDrain(() => void drains.push('drain')),
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => void disposes.push('dispose')),
       }),
     );
     off();
     await app.stop();
-    expect([drains, app.plugins.getPlugin('rk-dependent')?.state]).toEqual([['drain'], 'disposed']);
+    expect([disposes, app.plugins.getPlugin('rk-dependent')?.state]).toEqual([['dispose'], 'disposed']);
   });
 });

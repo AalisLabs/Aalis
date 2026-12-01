@@ -72,7 +72,7 @@ function startEngine({ provide, logger, lifecycle }: Caps): void {
 
   /** 把下一轮 tick 排到下一个整分钟边界（多 20ms 余量，避免边界前一毫秒醒来空转一轮） */
   function scheduleNextTick(): void {
-    // 收尾段一开始（signal 已断）就不再排：清理段清掉的定时器不会被后续一轮重新排出来
+    // 开始关的那一刻 signal 断开，之后不再排：清理回调清掉的定时器不会被后续一轮重新排出来
     if (lifecycle.use.signal.aborted) return;
     if (tickTimer) return;
     const now = Date.now();

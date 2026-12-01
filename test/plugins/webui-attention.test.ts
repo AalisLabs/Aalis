@@ -285,13 +285,13 @@ describe('「需要处理」的读口与 attention.changed', () => {
     await attention();
     expect(pushes()).toBe(0);
 
-    await app.plugins.updateConfig(failing.name, { ok: true });
+    await app.plugins.reload(failing.name, { config: { ok: true } });
     expect(await next(0)).toEqual([needyItem]);
 
     app.bind({ provide }).provide.use(absent, {});
     expect(await next(1)).toEqual([]);
 
-    await app.plugins.updateConfig(failing.name, {});
+    await app.plugins.reload(failing.name, { config: {} });
     expect(await next(2)).toEqual([
       { kind: 'plugin', instance: failing.name, state: 'error', error: '缺少服务地址', ...clear },
     ]);

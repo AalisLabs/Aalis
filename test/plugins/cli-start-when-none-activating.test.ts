@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
-import { App, definePlugin, type Logger } from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, lifecycle } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -89,6 +89,25 @@ describe('plugin-cli 接管终端的时机', () => {
     w.release();
     await w.loaded;
     await vi.waitFor(() => expect(w.takeovers()).toBe(1));
+  });
+
+  it('有插件停用之后清理不返回、一直显示正在关：照常接管，不被它挡住', async () => {
+    const w = await world();
+    const closing = deferred();
+    cleanups.push(() => closing.resolve());
+    const stuck = definePlugin({
+      name: 'zz-stuck',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closing.promise);
+      },
+    });
+    await w.app.plugin(stuck);
+    void w.app.plugins.disable(stuck.name);
+    w.release();
+    await w.loaded;
+    await vi.waitFor(() => expect(w.takeovers()).toBe(1));
+    expect(w.app.plugins.getPlugin(stuck.name)?.state).toBe('deactivating');
   });
 
   it('等别的插件初始化期间终端界面被停用：之后不接管', async () => {

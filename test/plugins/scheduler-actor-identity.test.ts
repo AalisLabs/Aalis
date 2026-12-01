@@ -10,6 +10,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pageHost } from '../fixtures/page-host.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // scheduler 触发时的代理身份：owner 只能来自显式来源，绝不能由「字段缺失」推断
@@ -103,6 +104,7 @@ describe('scheduler 代理身份不得由缺省推断出 owner', () => {
         await app.plugins.register(toolsPlugin, {});
         await app.plugins.register(cronEnginePlugin, {});
         await app.plugins.register(schedulerPlugin, { jobs: [{ name: 'j', interval: 3600, content: 'x', ...bad }] });
+        await pluginsSettled(app);
         const entry = app.plugins.getPlugin(schedulerPlugin.name);
         expect(entry?.state, JSON.stringify(bad)).toBe('error');
         expect(entry?.error).toContain(Object.keys(bad)[0]);

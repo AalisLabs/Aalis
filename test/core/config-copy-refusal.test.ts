@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin, type Logger } from '../../packages/core/src/index.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条（register 记 error，updateConfig 记 warn），
-// 不让 register / bounce / updateConfig 整个拒绝。只用公开 API。
+// 管理动作只返回布尔：配置拷贝失败（环状引用、getter 或 Proxy 抛错）时本条返回 false、记一条（register 记 error，reload 记 warn），
+// 不让 register / reload 整个拒绝。只用公开 API。
 
 type Rec = { level: string; message: string };
 function recording(): Logger & { records: Rec[] } {
@@ -51,11 +51,11 @@ describe('配置无法拷贝时管理动作返回 false', () => {
     });
   });
 
-  it('updateConfig 带环状 config：应返回 false、保留旧配置、实例不受影响', async () => {
+  it('reload 带环状 config：应返回 false、保留旧配置、实例不受影响', async () => {
     const { app } = mk();
     let applies = 0;
     await app.plugin(definePlugin({ name: 'p', apply: () => void applies++ }), { v: 1 });
-    const viaUpdate = await outcome(app.plugins.updateConfig('p', cyclic()));
+    const viaUpdate = await outcome(app.plugins.reload('p', { config: cyclic() }));
     await pluginsSettled(app);
     expect({
       viaUpdate,
@@ -113,7 +113,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
         },
       },
     ) as Record<string, unknown>;
-    const viaUpdate = await outcome(app.plugins.updateConfig('h', proxyCfg));
+    const viaUpdate = await outcome(app.plugins.reload('h', { config: proxyCfg }));
     expect({
       viaRegister,
       gRegistered: app.plugins.getPlugin('g') !== undefined,
@@ -123,7 +123,7 @@ describe('配置无法拷贝时管理动作返回 false', () => {
   });
 });
 
-describe('配置不是纯对象：register 与 updateConfig 一样拒收', () => {
+describe('配置不是纯对象：register 与 reload 一样拒收', () => {
   // 「没给配置」在接口上只有不传一种写法（即 {}）。null 多半是上游出错，当 {} 会让插件按默认值悄悄启动；
   // 数组、原始值、类实例会被拷成 {"0": …} 之类形状变了的对象。都拒收，本条返回 false 并记一笔
   class Cfg {
@@ -147,10 +147,10 @@ describe('配置不是纯对象：register 与 updateConfig 一样拒收', () =>
     ).toBe(true);
   });
 
-  it.each(shapes)('%s：updateConfig 返回 false、保留旧配置，warn 点名插件', async (_, config) => {
+  it.each(shapes)('%s：reload 返回 false、保留旧配置，warn 点名插件', async (_, config) => {
     const { app, log } = mk();
     await app.plugin(definePlugin({ name: 'shape', apply() {} }), { v: 1 });
-    const ok = await app.plugins.updateConfig('shape', config as Record<string, unknown>);
+    const ok = await app.plugins.reload('shape', { config: config as Record<string, unknown> });
     expect({ ok, config: app.plugins.getPlugin('shape')?.config }).toEqual({ ok: false, config: { v: 1 } });
     expect(
       log.records.some(r => r.level === 'warn' && r.message.includes('"shape"') && r.message.includes('纯对象')),
@@ -180,7 +180,7 @@ describe('登记收下的是拷贝', () => {
     );
     cfg.a = 2;
     cfg.nested.list[0].push(9);
-    await app.plugins.bounce('cfg-owner');
+    await app.plugins.reload('cfg-owner');
     const registered = { a: 1, nested: { list: [[1]] } };
     expect(seen).toEqual([registered, registered]);
     expect(app.plugins.getPlugin('cfg-owner')?.config).toEqual(registered);
@@ -189,7 +189,7 @@ describe('登记收下的是拷贝', () => {
 
 // 拷新配置时执行的 getter 与 Proxy 陷阱排在判定之前：里面发起的动作改了条目或应用的状态，判定看得到；
 // 返回 false 时配置没有更换
-describe('updateConfig 先拷好新配置，再判定与写入', () => {
+describe('reload 先拷好新配置，再判定与写入', () => {
   /** 一份新配置，读它时执行一次 act：getter 与 Proxy 陷阱两种 */
   const armed: Array<[string, (act: () => void) => Record<string, unknown>]> = [
     [
@@ -225,7 +225,7 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
     const next = make(() => {
       stopping ??= app.stop();
     });
-    expect(await app.plugins.updateConfig('p', next)).toBe(false);
+    expect(await app.plugins.reload('p', { config: next })).toBe(false);
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
     await stopping;
   });
@@ -237,7 +237,7 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
     const next = armed[0][1](() => {
       stopping ??= app.stop();
     });
-    expect(await app.plugins.updateConfig('p', next)).toBe(false);
+    expect(await app.plugins.reload('p', { config: next })).toBe(false);
     expect([app.plugins.getPlugin('p')?.state, app.plugins.getPlugin('p')?.config]).toEqual(['disabled', { v: 1 }]);
     await stopping;
   });
@@ -246,12 +246,11 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
     const { app } = mk();
     await app.plugin(quiet('p'), { v: 1 });
     let unloading: Promise<boolean> | undefined;
-    const updating = app.plugins.updateConfig(
-      'p',
-      armed[0][1](() => {
+    const updating = app.plugins.reload('p', {
+      config: armed[0][1](() => {
         unloading ??= app.plugins.unload('p');
       }),
-    );
+    });
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 1 });
     expect([await updating, await unloading]).toEqual([false, true]);
   });
@@ -262,7 +261,7 @@ describe('updateConfig 先拷好新配置，再判定与写入', () => {
     const next = armed[0][1](() => {
       registering ??= app.plugin(quiet('p'), { v: 1 });
     });
-    expect([await app.plugins.updateConfig('p', next), await registering]).toEqual([true, true]);
+    expect([await app.plugins.reload('p', { config: next }), await registering]).toEqual([true, true]);
     expect([app.plugins.getPlugin('p')?.state, app.plugins.getPlugin('p')?.config]).toEqual([
       'active',
       { v: 2, late: 1 },

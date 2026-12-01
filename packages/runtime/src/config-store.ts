@@ -39,7 +39,7 @@ import {
   isUnsafeConfigKey,
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
-import { type ConfigSyncOptions, configToReload } from './config-sync.js';
+import { awaitsUnload, type ConfigSyncOptions, configToReload } from './config-sync.js';
 import { moduleDefinitionOf } from './plugin-discovery.js';
 import {
   describeDangling,
@@ -379,7 +379,7 @@ async function reloadSecretSharers(
     const refs = referencedKeys(store.getPluginConfig(status.instanceId));
     if (![...keys].some(key => refs.has(key))) continue;
     const next = configToReload(app, store, status.instanceId, '共用的密钥已更改');
-    if (next) await app.plugins.updateConfig(status.instanceId, next);
+    if (next) await app.plugins.reload(status.instanceId, { config: next });
   }
 }
 
@@ -442,12 +442,14 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     }
     let reloaded = true;
     if (entry) {
-      // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（updateConfig 即 bounce，会连带重启去掉它之后
-      // 站不住的插件），只写文档与落盘，pending、activating 的实例同样不打断。error 态的实例靠原样保存重试激活，照旧走 updateConfig；
-      // 正在卸载的（disposed）也交给 updateConfig，由它拒收
+      // 等着卸载的后缀实例（配置段已不在，见 awaitsUnload）拒收：把段写回去，下一次热重载会按它重新登记这个实例
+      if (awaitsUnload(store, instanceId)) return { status: 'refused' };
+      // 解析出的配置与运行态相同（只改了带标记的字段时也是）：不重建（reload 会连带重启去掉它之后
+      // 站不住的插件），只写文档与落盘，pending、activating 与正在关的实例同样不碰：reload 要等它关完，清理不返回时这次保存
+      // 就一直不返回。error 态的实例靠原样保存重试激活，照旧走 reload；已被停机关掉的（disposed）也交给 reload，由它拒收
       if (entry.state !== 'error' && entry.state !== 'disposed' && isDeepStrictEqual(resolved, entry.config))
         reloaded = false;
-      else if (!(await app.plugins.updateConfig(instanceId, resolved))) return { status: 'refused' };
+      else if (!(await app.plugins.reload(instanceId, { config: resolved }))) return { status: 'refused' };
       store.commitSecrets(writes);
       notifyIfChanged(
         { instanceId },

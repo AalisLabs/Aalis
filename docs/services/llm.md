@@ -237,7 +237,7 @@ provider 在**序列化前**（流式与非流式两条路径都要）必须先�
 ## 8. 交叉链接
 
 - [服务模型](../concepts/service-model.md)——按名 DI、同名多实现、本插件偏好 > 全局偏好 > priority > 位次、`provide`。
-- [惰性服务访问](../concepts/lazy-service-access.md)——业务句柄为什么是活的、provider bounce。
+- [惰性服务访问](../concepts/lazy-service-access.md)——业务句柄为什么是活的、提供者重载。
 - [manifest 元数据](../concepts/manifest-metadata.md)——`aalis.service` 与 definePlugin 双源同步。
 - [消息→LLM 管线](../concepts/message-llm-pipeline.md)——`prepareLLMMessages` / role 转译 / kind 前缀。
 - [安全模型](../concepts/security-model.md)——`safeFetch` SSRF 防护。

@@ -5,7 +5,7 @@ import { ActivationHost } from '../../packages/core/src/orchestration/activation
 
 const hosts = new WeakMap<App, ActivationHost>();
 
-/** 白盒测试观察真实 App 的装配器；生产 App 没有给测试读内部状态的方法，也不另造一套激活树。 */
+/** 白盒测试观察真实 App 的装配器；生产 App 没有给测试读内部状态的方法。 */
 export function createInspectableApp(options: AppOptions): App {
   let host: ActivationHost | undefined;
   const bind = ActivationHost.prototype.bind;
@@ -34,7 +34,13 @@ export function rootActivation(app: App): Activation {
   return activationHost(app).root;
 }
 
-/** 白盒：这个实例 id 此刻挂在激活树上的激活（关完的已摘下）；宿主侧 getPlugin 只交快照，不带内部记录 */
+/** 白盒：此刻在册的插件激活（关完的已除名），不含根 */
+export function pluginActivations(app: App): Activation[] {
+  const host = activationHost(app);
+  return [...host.owners.values()].filter(activation => activation !== host.root);
+}
+
+/** 白盒：这个实例 id 此刻在册的激活；宿主侧 getPlugin 只交快照，不带内部记录 */
 export function activationOf(app: App, instanceId: string): Activation | undefined {
-  return [...rootActivation(app).children].find(activation => activation.id === instanceId);
+  return pluginActivations(app).find(activation => activation.id === instanceId);
 }

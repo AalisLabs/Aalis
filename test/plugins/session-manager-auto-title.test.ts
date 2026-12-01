@@ -214,7 +214,7 @@ describe('标题生成期间会话被删', () => {
     const updated: string[] = [];
     host.events.use.on('session:updated', info => void updated.push(info.id));
     reply.resolve({ content: '装修预算' });
-    // 停机的收尾段等在途的标题生成落定
+    // 停机时清理先等在途的标题生成落定
     await app.stop();
     expect(updated).toEqual([]);
   });

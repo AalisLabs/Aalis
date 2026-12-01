@@ -11,7 +11,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 钩子与贡献点由插件提供之后，提供者本身会上下线或换人。本文件钉住这几种情形下的实际行为：
 //   - 卡链告警改由 plugin-hooks 的日志器发出；
 //   - 没有提供者时 run 以被拒的 Promise 传出，不执行默认动作；
-//   - 提供者 bounce：依赖方随之重启，链与冷启动同序；
+//   - 提供者 reload：依赖方随之重启，链与冷启动同序；
 //   - 非独占下第二个提供者以更高优先级上线（热换）：消费者不重启，归属表整体重挂。每条登记自带位次与登记序，
 //     新提供者按它们排链，链序与换人前相同。core 在换人那次调用里同步驱动各归属表重挂，provide 返回时新表已完整。
 //   - 已知现状：换人时正在执行的链会跳过已移走的 handler，截停者被跳过时默认动作照样执行。旧登记表分不清
@@ -109,8 +109,8 @@ describe('卡链告警与无提供者', () => {
   });
 });
 
-describe('提供者 bounce：依赖方重启，链与冷启动同序', () => {
-  it('bounce plugin-hooks 后各消费者重新激活，链序与冷启动相同', async () => {
+describe('提供者 reload：依赖方重启，链与冷启动同序', () => {
+  it('reload plugin-hooks 后各消费者重新激活，链序与冷启动相同', async () => {
     const trail: string[] = [];
     const applied: string[] = [];
     const app = world();
@@ -128,7 +128,7 @@ describe('提供者 bounce：依赖方重启，链与冷启动同序', () => {
     const cold = [...trail];
     expect(cold).toEqual(['a1', 'b1', 'c1']);
 
-    expect(await app.plugins.bounce('@aalis/plugin-hooks')).toBe(true);
+    expect(await app.plugins.reload('@aalis/plugin-hooks')).toBe(true);
     await pluginsSettled(app);
     expect([...applied].sort(), '三个 required 消费者都随提供者重启').toEqual(['a', 'a', 'b', 'b', 'c', 'c']);
     trail.length = 0;

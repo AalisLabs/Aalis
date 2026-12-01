@@ -4,7 +4,7 @@ import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-gateway/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import { brief } from '../../packages/plugin-commands/src/help.js';
@@ -16,6 +16,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // /help：所有平台同一份纯文本（QQ、终端与 WebUI 时间线里的通知都原样显示），不用加粗、反引号、代码围栏与空格对列；
@@ -421,5 +422,25 @@ describe('/status：只给计数', () => {
     expect(await ask(MEMBER, '/status')).toMatch(
       /^系统状态：\n\n- 插件：在跑 7 个，出错 1 个\n- 已注册工具：0 个\n- 已注册指令：\d+ 个\n\n逐项检查用 \/doctor$/,
     );
+  });
+
+  it('激活失败、回滚还卡在清理上（deactivating）的插件：从失败那一刻起算出错', async () => {
+    const { app, ask } = await setup();
+    const rollback = deferred();
+    const slowBroken = definePlugin({
+      name: 'zz-broken-slow',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => rollback.promise);
+        throw new Error('坏了');
+      },
+    });
+    await app.plugin(slowBroken);
+    try {
+      expect(app.plugins.getPlugin(slowBroken.name)?.state, '前置：回滚卡在清理上').toBe('deactivating');
+      expect(await ask(MEMBER, '/status')).toContain('- 插件：在跑 7 个，出错 1 个');
+    } finally {
+      rollback.resolve();
+    }
   });
 });

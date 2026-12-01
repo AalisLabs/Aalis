@@ -5,7 +5,7 @@ import { settlePendingActions } from '../../packages/plugin-adapter-onebot/src/i
 // 在飞 action 结清契约——ws 断开与插件拆卸两条清理路共用同一实现。
 //
 // 事故背景：onDispose 只 clearTimeout、不 reject
-// 也不清 map，bounce 瞬间在飞的 get_forward_msg/get_msg 的 promise 永久悬空、
+// 也不清 map，reload 瞬间在飞的 get_forward_msg/get_msg 的 promise 永久悬空、
 // 该消息静默丢失。契约：任何清理路径都必须 reject 唤醒等待方并清掉记录。
 // 在飞的 action 已经发给实现端，拒绝写明结果未知、可能已经执行，不当作没发出。
 // ════════════════════════════════════════════════════════════

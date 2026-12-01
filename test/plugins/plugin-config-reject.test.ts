@@ -17,6 +17,7 @@ import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 实际走 App 激活路径；fetch 与进程服务均由替身接管，不连接外部服务。
 const apps: App[] = [];
@@ -58,6 +59,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
     host.provide.use(storage, { readFile: async () => new Uint8Array(), writeFile: async () => {} } as never);
   }
   await app.plugin(plugin, config);
+  await pluginsSettled(app);
   return { app, requests, processes, registry, registerTool, registerGroup };
 }
 

@@ -1,19 +1,24 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type App, defineService } from '../../packages/core/src/index.js';
-import { bindActivationFixture } from '../helpers/activation.js';
+import { bindActivationFixture, closeActivations } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
-import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
+import { activationHost, createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
 // 两个 fork 可以用同一字符串 id：id 是逻辑身份（路由 / 显示 / 贡献键 / 偏好 / 前缀查询），
-// 清理按每次激活新鲜的 owner（symbol）。拆左侧不得清右侧；拆卸还没完成时同名新激活的注册
-// 也不得被迟到的清理误删。公开入口不会造出同 id 的两次激活，本文件经 ActivationHost.create
+// 清理按每次激活新鲜的 owner（symbol）。关左侧不得清右侧；旧激活被定下要关、还没撤回登记时，同名新激活的
+// 注册也不得被随后的撤回误删。公开入口不会造出同 id 的两次激活，本文件经 ActivationHost.create
 // 直接测内部结构。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const app of apps.splice(0)) {
+    // 手建的激活不归插件管理，停机不会把它们定下要关；根要等它们关完，先关掉
+    const host = activationHost(app);
+    await closeActivations(host, ...pluginActivations(app));
+    await app.stop();
+  }
 });
 const mkApp = () => {
   const app = createInspectableApp({ logLevel: 'error' });
@@ -30,7 +35,7 @@ describe('清理身份与逻辑身份分离', () => {
     const right = bindActivationFixture(root.host, root.host.create('dup'));
     left.caps.provide.use(defineService('svc'), { who: 'L' });
     right.caps.provide.use(defineService('svc'), { who: 'R' });
-    await left.activation.disposeAsync();
+    await closeActivations(host, left.activation);
     expect(root.caps.services.use.all('svc')).toHaveLength(1);
     expect(root.caps.services.use.get(defineService<{ who: string }>('svc'))?.who).toBe('R');
   });
@@ -51,19 +56,19 @@ describe('清理身份与逻辑身份分离', () => {
     leftHub.use.add('shared', 'L');
     rightHub.use.add('shared', 'R');
 
-    await left.activation.disposeAsync();
+    await closeActivations(host, left.activation);
 
     expect(registry.list()).toEqual(['dup/y=R', 'dup/shared=R']);
   });
 
-  it('迟到清理不碰同名新激活：旧 ctx 拆卸还没完成时新 ctx 的注册完好', async () => {
+  it('撤回不碰同名新激活：旧激活被定下要关、还没开始关时新激活登记的条目完好', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
     const old = bindActivationFixture(root.host, root.host.create('again'));
     old.caps.provide.use(defineService('svc'), { gen: 1 });
-    // 关闭一律异步：撤回登记的那一步在 disposeAsync() 返回之后才跑，新激活赶在它之前登记
-    const closing = old.activation.disposeAsync();
+    // 定下要关之后最早下一个微任务才开始关、撤回登记，新激活赶在它之前登记
+    const closing = closeActivations(host, old.activation);
 
     const fresh = bindActivationFixture(root.host, root.host.create('again'));
     fresh.caps.provide.use(defineService('svc'), { gen: 2 });
@@ -83,7 +88,16 @@ describe('清理身份与逻辑身份分离', () => {
     p.caps.provide.use(defineService('llm'), { m: 'a' } as never, { entryId: 'prov/a' });
     p.caps.provide.use(defineService('llm'), { m: 'b' } as never, { entryId: 'prov/b' });
     expect(root.caps.services.use.all('llm')).toHaveLength(2);
-    await p.activation.disposeAsync();
+    await closeActivations(host, p.activation);
     expect(root.caps.services.use.all('llm')).toHaveLength(0);
+  });
+
+  it('关完的激活除名：它的身份不再被认作在册的激活', async () => {
+    const app = mkApp();
+    const host = activationHost(app);
+    const gone = host.create('gone');
+    expect(host.caller(gone.owner, 'probe')).toBe(gone);
+    await closeActivations(host, gone);
+    expect(() => host.caller(gone.owner, 'probe')).toThrow('不属于任何在册的激活');
   });
 });

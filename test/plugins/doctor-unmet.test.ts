@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   describeUnmet,
   failureText,
@@ -174,6 +174,19 @@ const CASES: Case[] = [
     expected: { lacking: [], waiting: [{ service: 'sb', chain: ['b'], root: { kind: 'starting', instance: 'b' } }] },
   },
   {
+    name: '提供者正在关、没有失败：与 pending 一样往下追，根在它缺的那一层',
+    plugins: [
+      plugin('a', 'pending', { requires: ['sb'] }),
+      plugin('b', 'deactivating', { requires: ['sc'], provides: ['sb'] }),
+      plugin('c', 'disabled', { provides: ['sc'] }),
+    ],
+    of: 'a',
+    expected: {
+      lacking: [{ service: 'sb', chain: ['b', 'c'], root: { kind: 'disabled', instance: 'c' } }],
+      waiting: [],
+    },
+  },
+  {
     name: '提供者在运行却没在提供（运行中撤回了条目，例如模型全被删了）：是缺，不是在等，根写它没提供的服务',
     plugins: [plugin('a', 'pending', { requires: ['llm'] }), plugin('model', 'active', { provides: ['llm'] })],
     of: 'a',
@@ -347,13 +360,14 @@ describe('unmetDependencies：缺与在等，沿链追到根', () => {
     expect(unmetOf(plugins, available).get(of)).toEqual(expected);
   });
 
-  it('只给 pending 的插件：失败、停用、在启动与运行中的不在结果里', () => {
+  it('只给 pending 的插件：失败、停用、在启动、运行中与正在关的不在结果里', () => {
     const result = unmetOf([
       plugin('a', 'pending', { requires: ['llm'] }),
       plugin('model', 'error', { provides: ['llm'] }),
       plugin('off', 'disabled', { requires: ['llm'] }),
       plugin('up', 'active'),
       plugin('slow', 'activating'),
+      plugin('closing', 'deactivating', { requires: ['llm'] }),
     ]);
     expect([...result.keys()]).toEqual(['a']);
   });
@@ -380,12 +394,20 @@ describe('有没有提供者：只认宿主的根与在运行、在激活的插�
     ).get('b');
 
   it.each([
+    ['deactivating', { kind: 'error', instance: 'a', error: '初始化失败' }],
     ['error', { kind: 'error', instance: 'a', error: '初始化失败' }],
     ['disabled', { kind: 'disabled', instance: 'a' }],
-  ] as const)('登记方 a 已是 %s、条目还没撤回：不算有提供者，必需方是缺，根是 a', (state, root) => {
+  ] as const)('登记方 a 是 %s、带失败说明、条目还在登记里：不算有提供者，必需方是缺，根是 a', (state, root) => {
     expect(unmetOfB([plugin('a', state, { error: '初始化失败' })], { s: ['a'] })).toEqual({
       lacking: [{ service: 's', chain: ['a'], root }],
       waiting: [],
+    });
+  });
+
+  it('登记方 a 正在关、没有失败（重启、改配置、依赖没了，关完回到 pending 再起）、条目还在登记里：不算有提供者，必需方在等 a', () => {
+    expect(unmetOfB([plugin('a', 'deactivating')], { s: ['a'] })).toEqual({
+      lacking: [],
+      waiting: [{ service: 's', chain: ['a'], root: { kind: 'starting', instance: 'a' } }],
     });
   });
 
@@ -446,44 +468,55 @@ describe('真的 App：提供者先发布服务、后初始化失败', () => {
     for (const fn of cleanups.splice(0).reverse()) await fn();
   });
 
-  it('没有正在初始化的插件时它的条目还没撤回：必需方照样是缺，根是它失败', async () => {
+  it('它正在关、条目还没撤回（另一个必需方关得慢）：已关完的必需方是缺，根是它失败', async () => {
     const app = new App({ logger: silent });
     cleanups.push(() => app.stop());
     const service = defineService<object>('zz-unmet-published');
-    const dependentUp = deferred();
-    // 必需方关得慢：提供者的回滚要等它关完才撤回条目，判缺的这一刻条目还在登记里
-    const dependentClosed = deferred();
-    // 两道闸收尾时都放开，排在停机之前：前提没搭成或断言没过时，停机不会卡在等它们上
+    const fastUp = deferred();
+    const slowUp = deferred();
+    // 关得慢的必需方：提供者要等它关完才开始关、撤回条目，判缺的这一刻条目还在登记里
+    const slowClosed = deferred();
+    // 三道闸在用例结束时都放开，排在停机之前：前提没搭成或断言没过时，停机不会卡在等它们上
     cleanups.push(
-      () => dependentUp.resolve(),
-      () => dependentClosed.resolve(),
+      () => fastUp.resolve(),
+      () => slowUp.resolve(),
+      () => slowClosed.resolve(),
     );
     const provider = definePlugin({
       name: 'zz-unmet-provider',
       uses: { provide },
       async apply({ provide }) {
         provide.use(service, {});
-        await dependentUp.promise;
+        await Promise.all([fastUp.promise, slowUp.promise]);
         throw new Error('初始化失败');
       },
     });
-    const dependent = definePlugin({
-      name: 'zz-unmet-dependent',
-      uses: { service, lifecycle },
-      apply({ lifecycle }) {
-        lifecycle.use.onDrain(() => dependentClosed.promise);
-        dependentUp.resolve();
+    const fast = definePlugin({
+      name: 'zz-unmet-fast',
+      uses: { service },
+      apply() {
+        fastUp.resolve();
       },
     });
-    await Promise.all([app.plugin(provider), app.plugin(dependent)]);
+    const slow = definePlugin({
+      name: 'zz-unmet-slow',
+      uses: { service, lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => slowClosed.promise);
+        slowUp.resolve();
+      },
+    });
+    await Promise.all([app.plugin(provider), app.plugin(fast), app.plugin(slow)]);
+    await vi.waitFor(() => expect(app.plugins.getPlugin(fast.name)?.state).toBe('pending'));
     const registry = app.bind({ services }).services.use;
     expect(app.plugins.getStatus().map(({ instanceId, state }) => [instanceId, state])).toEqual([
-      [provider.name, 'error'],
-      [dependent.name, 'pending'],
+      [provider.name, 'deactivating'],
+      [fast.name, 'pending'],
+      [slow.name, 'deactivating'],
     ]);
     expect(registry.names(), '提供者的条目还没撤回').toContain(service.name);
     expect(
-      unmetDependencies(app.plugins.getStatus(), servicesBySeat(registry), () => undefined).get(dependent.name),
+      unmetDependencies(app.plugins.getStatus(), servicesBySeat(registry), () => undefined).get(fast.name),
     ).toMatchObject({
       lacking: [{ service: service.name, chain: [provider.name], root: { kind: 'error', instance: provider.name } }],
       waiting: [],

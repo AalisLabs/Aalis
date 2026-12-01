@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type App,
+  DefaultLogger,
   definePlugin,
   defineService,
   type Logger,
@@ -8,14 +9,16 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { quietLogger } from '../../packages/core/src/infrastructure/logger.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
-import { createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
 const OWNER = Symbol('owner');
 
+/** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(r => setImmediate(r));
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -121,79 +124,28 @@ describe('registrar：重入替换后续键不留孤儿', () => {
     await tick();
     expect(a.leftover(), '旧提供者上的当前登记随换人撤回').toEqual([]);
     expect(b.leftover(), '新提供者只挂最新条目').toEqual(['t=v2']);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(app), activation);
     expect(a.leftover()).toEqual([]);
     expect(b.leftover()).toEqual([]);
   });
 });
 
-describe('follow：只认函数 cleanup，thenable 拒绝被接住', () => {
-  it('async attach 稍后拒绝：无 unhandledRejection 且 warn 一次', async () => {
+describe('follow：只认函数当清理，别的返回值当作没有清理', () => {
+  it('跟随回调返回 Promise（违反同步返回的要求）：内核不接它、不告警，换人与关闭照常', async () => {
     const { app, host, warnings } = world();
-    const d = defineService<{ tag: string }>('zz-bind-async-throw');
-    const escaped: string[] = [];
-    const onEscape = (err: unknown) => escaped.push(String(err));
-    process.on('unhandledRejection', onEscape);
-    try {
-      host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-      const activation = activationHost(app).create('c');
-      const ref = activationHost(app).bind(activation, { ref: d }).ref;
-      // attach 必须同步返回 cleanup；这里故意传 async，测运行期是否接住拒绝
-      // @ts-expect-error 期望 TS 拒绝 async attach
-      ref.follow(async () => {
-        await sleep(1);
-        throw new Error('async attach boom');
-      });
-      await sleep(20);
-      await activation.disposeAsync();
-      await sleep(20);
-    } finally {
-      process.off('unhandledRejection', onEscape);
-    }
-    expect(escaped, `逃逸 ${escaped.join(' | ')}`).toEqual([]);
-    const thenableWarns = warnings.filter(w => w.includes('attach 应同步返回 cleanup'));
-    expect(thenableWarns, `warnings=${warnings.join(' | ')}`).toHaveLength(1);
-  });
-
-  it('返回的 Promise 被拒：拒绝原因记进日志，不被吞掉', async () => {
-    const { app, host, warnings } = world();
-    const d = defineService<{ tag: string }>('zz-bind-async-reason');
+    const d = defineService<{ tag: string }>('zz-bind-thenable-attach');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
     const activation = activationHost(app).create('c');
     const ref = activationHost(app).bind(activation, { ref: d }).ref;
-    // @ts-expect-error 期望 TS 拒绝 async attach
-    ref.follow(async () => {
-      throw new Error('ECONNREFUSED-zz');
-    });
-    await sleep(5);
-    expect(warnings.filter(w => w.includes('ECONNREFUSED-zz'))).toHaveLength(1);
-    await activation.disposeAsync();
-  });
-
-  it('同步函数返回已拒绝 Promise：无 unhandledRejection 且 warn 一次', async () => {
-    const { app, host, warnings } = world();
-    const d = defineService<{ tag: string }>('zz-bind-thenable-attach');
-    const escaped: string[] = [];
-    const onEscape = (err: unknown) => escaped.push(String(err));
-    process.on('unhandledRejection', onEscape);
-    try {
-      host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-      const activation = activationHost(app).create('c');
-      const ref = activationHost(app).bind(activation, { ref: d }).ref;
-      // FollowCleanup 不含 Promise；运行期仍须接住 JS 绕过
-      // @ts-expect-error 期望 TS 拒绝返回 Promise
-      ref.follow(() => Promise.reject(new Error('sync-return-reject')));
-      await sleep(15);
-      await activation.disposeAsync();
-      await sleep(15);
-    } finally {
-      process.off('unhandledRejection', onEscape);
-    }
-    expect(escaped, `逃逸 ${escaped.join(' | ')}`).toEqual([]);
-    expect(
-      warnings.filter(w => w.includes('attach 应同步返回 cleanup')),
-      `warnings=${warnings.join(' | ')}`,
-    ).toHaveLength(1);
+    const returned = new Promise<void>(() => {});
+    const then = vi.spyOn(returned, 'then');
+    // FollowCleanup 不含 Promise；运行期绕过类型时，返回值不是函数就当没有清理
+    // @ts-expect-error 期望 TS 拒绝返回 Promise
+    ref.follow(() => returned);
+    host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
+    await closeActivations(activationHost(app), activation);
+    expect(then).not.toHaveBeenCalled();
+    expect(warnings).toEqual([]);
   });
 
   it('返回数字不得当 cleanup，换人与关闭不抛', async () => {
@@ -206,7 +158,7 @@ describe('follow：只认函数 cleanup，thenable 拒绝被接住', () => {
     ref.follow(() => 1);
     host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
     await tick();
-    await activation.disposeAsync();
+    await closeActivations(activationHost(app), activation);
     expect(
       warnings.some(w => w.includes('is not a function')),
       `warnings=${warnings.join(' | ')}`,
@@ -221,7 +173,7 @@ describe('follow：只认函数 cleanup，thenable 拒绝被接住', () => {
     const ref = activationHost(app).bind(activation, { ref: d }).ref;
     // @ts-expect-error 对象不得当 cleanup
     ref.follow(() => ({ close() {} }));
-    await activation.disposeAsync();
+    await closeActivations(activationHost(app), activation);
     expect(
       warnings.some(w => w.includes('is not a function')),
       `warnings=${warnings.join(' | ')}`,
@@ -400,8 +352,8 @@ describe('defineService：造时校验 name 与 bind', () => {
   });
 });
 
-describe('uses 里同一服务既 required 又 optional：按 required 连关停边', () => {
-  it('同一份 uses 里或先后两次绑定，required 与 optional 不论谁在前，对提供者都记 required', async () => {
+describe('uses 里同一服务既 required 又 optional：关闭先后按 required 算', () => {
+  it('同一份 uses 里 required 与 optional 不论谁在前，提供者都等它关完；只 optional 的不等', async () => {
     const { host } = createActivationFixture();
     const svc = defineService<{ v: number }>('t:dual-use');
     const provider = host.create('provider');
@@ -410,20 +362,18 @@ describe('uses 里同一服务既 required 又 optional：按 required 连关停
     host.bind(both, { a: svc, b: optional(svc) });
     const bothOptionalFirst = host.create('both-optional-first');
     host.bind(bothOptionalFirst, { b: optional(svc), a: svc });
-    const rebound = host.create('rebound');
-    host.bind(rebound, { a: svc });
-    host.bind(rebound, { b: optional(svc) });
-    const reboundOptionalFirst = host.create('rebound-optional-first');
-    host.bind(reboundOptionalFirst, { b: optional(svc) });
-    host.bind(reboundOptionalFirst, { a: svc });
-    for (const consumer of [both, bothOptionalFirst, rebound, reboundOptionalFirst]) {
-      expect(consumer.providers().get(provider), consumer.id).toBe(true);
-    }
-    await host.root.disposeAsync();
+    const onlyOptional = host.create('only-optional');
+    host.bind(onlyOptional, { b: optional(svc) });
+    const consumers = [both, bothOptionalFirst];
+    host.order.decide([provider, ...consumers, onlyOptional], quietLogger(new DefaultLogger('test', 'error')));
+    expect([...provider.waitingFor].sort()).toEqual(consumers.map(consumer => consumer.id).sort());
+    await closeActivations(host, provider, ...consumers, onlyOptional, host.root);
   });
+});
 
-  // 绑定函数可以当场建归属表（创建即跟随，绑定时就连上跟随边）：依赖要先记下，这条边才按 required 记
-  it('绑定时当场连上的跟随边：提供者撤下服务、撤回还没落定时只剩这条边，它也按 required 记', async () => {
+describe('提供者开始关时等挂在它服务上的跟随者交接落定', () => {
+  // 归属表创建即跟随：提供者自己撤下服务时，跟随者的撤回当场发起；提供者随后开始关，要等这次撤回落定才清理
+  it('提供者先自己撤下服务、跟随者的撤回还没落定：开始关之后 waitingFor 点名跟随者，撤回落定后才关完', async () => {
     const { host } = createActivationFixture();
     let release!: () => void;
     const pending = new Promise<void>(resolve => {
@@ -438,9 +388,18 @@ describe('uses 里同一服务既 required 又 optional：按 required 连关停
     const consumer = host.create('consumer');
     host.bind(consumer, { h: hub }).h.use.add('k');
     off();
-    await Promise.resolve();
-    expect(consumer.providers().get(provider)).toBe(true);
+    const started = deferred();
+    provider.resources.onCut(() => started.resolve());
+    let closed = false;
+    const closing = closeActivations(host, provider).then(() => {
+      closed = true;
+    });
+    await started.promise;
+    expect(provider.waitingFor).toEqual(['consumer']);
+    await tick();
+    expect(closed).toBe(false);
     release();
-    await host.root.disposeAsync();
+    await closing;
+    await closeActivations(host, consumer, host.root);
   });
 });

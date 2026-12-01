@@ -9,7 +9,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { App, definePlugin, type Logger, services } from '../../packages/core/src/index.js';
 import { Registry as HookTable } from '../../packages/plugin-hooks/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 
 // ════════════════════════════════════════════════════════════
 // hooks 门面随插件激活的登记与撤回：经真实 App + plugin-hooks 驱动。
@@ -108,7 +108,7 @@ describe('hooks 门面：插件登记随卸载清扫', () => {
     for (let i = 0; i < 5; i++) push(`gone-${i}`)();
     expect(child.resources.withdrawals.labels()).toEqual(before);
     expect(await trace()).toEqual(['kept-0', 'kept-1', 'kept-2', 'kept-3', 'kept-4']);
-    await child.disposeAsync();
+    await closeActivations(root.host, child);
     expect(await trace()).toEqual([]);
   });
 });

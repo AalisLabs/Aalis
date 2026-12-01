@@ -486,8 +486,10 @@ describe('缺席与初始化重试', () => {
         apply: ({ kv }) => void kv.of('missing').get(),
       }),
     );
-    expect(app.plugins.getPlugin('pinned')?.state).toBe('error');
+    // 登记在失败、开始回滚时返回：失败当场记下，关完之后是 error，不回到等待
     expect(app.plugins.getPlugin('pinned')?.error).toContain('"missing" 这一家');
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin('pinned')?.state).toBe('error');
   });
 });
 

@@ -20,18 +20,18 @@
 | 场景 | 你要不要做什么 |
 |---|---|
 | 插件 dispose 时不主动 dispose 自己 provided 的服务实例 | **什么都不用做**，激活撤回会从容器注销 |
-| 插件 active 期间临时换一个服务实例（同名 provide 二次） | **不要这么做**。同激活同名不带 `entryId` 的二次登记会被 warn，下游按条目 id（`of(id)`、偏好）只命中其中一条。要换实现：`bounce` 自己 |
-| 插件配置变更触发热重载 | **调用 `updateConfig()`**（换上新配置再按 `bounce` 重启；`bounce` 只按现有配置重启）。PluginManager 负责拆掉激活、关完之后重新激活。下游**不会**一律级联重启 |
+| 插件 active 期间临时换一个服务实例（同名 provide 二次） | **不要这么做**。同激活同名不带 `entryId` 的二次登记会被 warn，下游按条目 id（`of(id)`、偏好）只命中其中一条。要换实现：`reload` 自己 |
+| 插件配置变更触发热重载 | **调用 `reload(id, { config })`**（换上新配置再重启；不带 `change` 只按现有配置重启）。PluginManager 负责关掉激活、关完之后重新激活。下游**不会**一律级联重启 |
 
 选中的那一家换人不重启消费者。下游的业务句柄 `use` 每次访问都重新解析；有状态资源用 `follow`，登记用登记型业务层。
 
-在 active 期间二次 `provide` 同一描述符（不带新 `entryId`）换实现，是反模式。正确做法是让 PluginManager 走完整 bounce：
+在 active 期间二次 `provide` 同一描述符（不带新 `entryId`）换实现，是反模式。正确做法是让 PluginManager 走完整 reload：
 
 ```typescript
-await plugins.use.bounce(lifecycle.use.id);
+await plugins.use.reload(lifecycle.use.id);
 ```
 
-`plugins` 与 `lifecycle` 都须写进 `uses`（`plugins` 是普通宿主服务，`pluginsService` 描述符）。几乎从不需要在 apply 内部替换实例：配置变了 → `updateConfig`；运行时事件让服务能力变了 → 改服务内部状态而非重新 provide。
+`plugins` 与 `lifecycle` 都须写进 `uses`（`plugins` 是普通宿主服务，`pluginsService` 描述符）。几乎从不需要在 apply 内部替换实例：配置变了 → `reload(id, { config })`；运行时事件让服务能力变了 → 改服务内部状态而非重新 provide。
 
 ---
 
@@ -79,16 +79,16 @@ sessionManager.follow(sm => {
 });
 ```
 
-- `attach` 必须同步返回 `void` 或清理函数。`async` 回调类型上被拒；运行期 thenable 会被接住并 warn，不会当清理器。
+- `attach` 必须同步返回 `void` 或清理函数。`async` 回调类型上被拒；运行期返回的不是函数就当没有清理。
 - 交给 `attach` 的是选中那一家的业务句柄，钉在挂上的那一条登记上，直到这次挂载的清理落定。
 - 换人时先跑上次清理，等 Promise 落定（完成或被拒）才挂新选中的那一家；等待期间多次切换合并到最新。
 - 拒绝被隔离并报告，不证明旧资源已释放。旧清理永不落定会阻塞交接。
 
-往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、关闭后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
+往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
-关停保护覆盖声明的服务的全部提供者：整机停机时，你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，同样等你关完才收尾。单独卸载、停用或重启某个提供者时，并入同一批先关的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）；你以 optional 声明它、它之外还有站得住的别家，或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
+关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）；你以 optional 声明它、它之外还有站得住的别家，或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
 
-长期缓存 `services.use.get` / `services.use.all(desc)[i].instance` 拿到的原始实例：关停边不保护这份引用。提供者有失效逻辑则抛，没有则可能静默成功。
+长期缓存 `services.use.get` / `services.use.all(desc)[i].instance` 拿到的原始实例：关闭的先后不保护这份引用。提供者有失效逻辑则抛，没有则可能静默成功。
 
 动态 `services.use.get` 不产生依赖边，关停期可能拿空。
 
@@ -144,7 +144,7 @@ apply({ provide, lifecycle, config, logger }) {
 
 ---
 
-## 5. dispose / drain：什么放进去、什么不放
+## 5. dispose：什么放进去、什么不放
 
 ### 应该放入 `onDispose`
 
@@ -157,13 +157,13 @@ lifecycle.use.onDispose(() => {
 });
 ```
 
-外部资源（OS handle、网络连接、子进程、定时器）**必须**手动清理。回调**可以是异步的**：unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径会逐项等待 promise 落定，没有时限：等外部资源（网络、子进程）的清理自己设上限。
+外部资源（OS handle、网络连接、子进程、定时器）**必须**手动清理。回调**可以是异步的**：unload / disable / reload、依赖丢失、激活失败的回滚与停机关掉激活时，按登记的逆序逐个等 promise 落定，没有时限：等外部资源（网络、子进程）的清理自己设上限。
 
-### 应该放入 `onDrain`
+### 交接也放在 `onDispose`
 
-收尾段：此刻本激活的监听、登记与声明的依赖都还在，用于停接新活、把在手的数据交给下层并等它确认。**依赖交接放这里**；`onDispose` 阶段依赖可能已不可用。
+`onDispose` 执行时，本激活对外的登记（发布的服务、事件监听、登记到别的服务上的条目）已经撤回，不再有新的调用进来；它 required 的服务都还在，optional 的不保证在。停下在手的活、把数据交给 required 的下层并等它确认，都放在这里。
 
-关停以激活为单位，分 drain 与 close。插件用别的插件的服务（声明的 required 与 optional，全部提供者）：消费者整个 close 完，提供者才 drain，所以整机停机时这里调下层是安全的。宿主根激活使用插件服务：根 drain 先于该插件 close，交接仍放根的 `onDrain`。插件使用根激活登记的服务（基础服务、宿主服务）：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](core/context.md)，交接放 `onDrain` 才不丢。
+关闭的先后只看 required：提供者等 required 它所发布服务的插件关完才开始关（按服务名，同名的几家提供者都等），所以这里调 required 的下层是安全的；optional 的提供者与你谁先关不定，用之前看 `present`。没有依赖关系的插件同时关。宿主根激活等全部插件激活关完才开始关：插件清理时根登记的服务（基础服务、宿主服务）都还在；根清理时插件都已关完。required 互相等的几个一起开始关，清理时对方的服务已不在，见 [插件定义与能力](core/context.md)。
 
 ### 不要放入
 
@@ -171,13 +171,13 @@ lifecycle.use.onDispose(() => {
 
 ### 事件处理器里的异步工作
 
-撤回只摘掉监听，不等已经在执行的处理器：处理器里发起的异步工作，在你的 `onDrain` / `onDispose` 执行期间可能仍在跑。要在关闭前完成的，自己记下这些 Promise，在 `onDrain` 里等；要停下的，传 `lifecycle.use.signal`。处理器里另行发起、没有 `return` 或 `await` 的 Promise，`emit` 不等它，它的拒绝也不经监听器的错误隔离，要自己接住。
+撤回只摘掉监听，不等已经在执行的处理器：处理器里发起的异步工作，在你的 `onDispose` 执行期间可能仍在跑。要在关闭前完成的，自己记下这些 Promise，在 `onDispose` 里等；要停下的，传 `lifecycle.use.signal`。处理器里另行发起、没有 `return` 或 `await` 的 Promise，`emit` 不等它，它的拒绝也不经监听器的错误隔离，要自己接住。
 
 ### 边界：在清理回调里访问其它服务
 
-依赖交接放 `lifecycle.use.onDrain`（依赖仍可用）。`onDispose` 只释放自己的资源，**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件先收尾再关，收尾时提供者仍在；随后它们转 pending（bounce 后重新激活）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+required 的服务在 `onDispose` 时都还在，交接给它们放这里。optional 的**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；关完之后它们回到 pending（reload 的提供者重新发布服务之后各自再起）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
-`App.stop()` 先冻结新增绑定并进入停机态，然后执行停机计划。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
+`App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。
 
 ---
 
@@ -195,10 +195,10 @@ lifecycle.use.onDispose(() => {
 
 ### 配置变更如何触发 reload
 
-用户在 WebUI 点保存 → WebUI 调 host-config 的 `applyPluginConfig(instanceId, newConfig)`，宿主拆出密钥、以解析后的配置调 `updateConfig`，成功后写配置文档并落盘。`updateConfig` 本身只改运行态：
+用户在 WebUI 点保存 → WebUI 调 host-config 的 `applyPluginConfig(instanceId, newConfig)`，宿主拆出密钥、以解析后的配置调 `reload(instanceId, { config })`，成功后写配置文档并落盘。`reload` 本身只改运行态：
 
 1. 配置先拷贝再挂进 entry
-2. 如果当前 active：`disposeAsync` 你的激活（`onDrain` 然后 `onDispose`，异步清理会被等待）→ pending → 关完之后重新激活
+2. 如果当前 active：关掉你的激活（按登记的逆序等 `onDispose`，异步清理会被等待；这期间显示 `deactivating`）→ 关完回到 pending → 重新激活
 3. 如果之前 error：直接 pending → 重新激活
 
 **你 apply 内不需要做任何特殊处理**。无状态服务的下游经业务句柄的下一次调用会自然打到新实例。
@@ -251,12 +251,12 @@ it('required 依赖到场后激活', async () => {
 - `hooks.use.middleware` / `hooks.use.run`
 - `x.follow(attach)` 跟随会换人的提供者
 - `tools.use.register` / `commands.use.command` / `webui.use.definePage`（经 `uses` 拿到的业务层登记方法）
-- `lifecycle.use.onDispose` / `onDrain` 清理外部资源与交接
+- `lifecycle.use.onDispose` 清理外部资源与交接
 - 启动后台 worker / 连接外部服务（发起即可，不要在 apply 里等它就绪，见下）
 
 ### 不应该在 apply 里做
 
-- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，required 它还没发布的服务的插件都在等，等「没有正在初始化的插件」才开工的也都在等（聊天平台的连接、终端界面、WebUI 的监听、计划任务与编排的定时触发、宿主冷启动的返回）；停用、重启、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
+- 长时间下载、等外部服务就绪或其它可能很久不返回的 `await`。`apply` 不返回时你的插件一直停在激活中，required 它还没发布的服务的插件都在等，等「没有正在初始化的插件」才开工的也都在等（聊天平台的连接、终端界面、WebUI 的监听、计划任务与编排的定时触发、宿主冷启动的返回）；停用、重载、停机接手时 `lifecycle.use.signal` 会 abort，但这些动作要等 `apply` 落定才结束，落定之前你的插件也不会重新激活。做法见下文「长任务与取消」
 - 直接修改全局 process 状态（`process.env`、信号 handler）
 - 跨插件 import 实现细节（应只 import `@aalis/api-xxx`）
 - 绕过业务层的登记方法、拿动态查询的原始实例直接登记
@@ -266,7 +266,7 @@ it('required 依赖到场后激活', async () => {
 
 - 长任务放后台：在 apply 里发起、不 `await`，就绪状态由服务自己表达（如 `isReady()`、首次调用时等就绪）；或推迟到首次使用时再做。apply 本身尽快返回。
 - 用 `lifecycle.use.signal` 取消：`fetch(url, { signal: lifecycle.use.signal })`、`lifecycle.use.signal.addEventListener('abort', …)`、循环里查 `lifecycle.use.signal.aborted`。定时器、重连等回调里判断「本激活是否已开始关闭」也查它。
-- abort 的两个时机：apply 尚未完成时被拿下（停机；停用、卸载、重启针对它或连带到它；失去 required 服务；它所靠的提供者初始化失败），关闭计划冻结后立即 abort；其余情形在本激活的收尾段开始时 abort（`onDrain` 执行时已断，依赖你的插件先关闭时你的 signal 仍未断）。reason 是 `AbortError`。
+- abort 的两个时机：apply 尚未完成时被拿下（停机；停用、卸载、重载针对它或连带到它；失去 required 服务；它所靠的提供者初始化失败），被定下要关的那一刻 abort；其余情形在本激活开始关的那一刻 abort（`onDispose` 执行时已断；被定下要关之后先等 required 你的插件关完，这段时间你的 signal 仍未断）。reason 是 `AbortError`。
 - abort 监听器同步执行，不得抛错：Node 宿主把监听器的异常当成未捕获异常，runtime 会因此退出进程。
 - `apply` 还没返回时，你已经经 `provide.use` 登记的服务、经 `events.use.on` 挂的监听与经业务层登记方法（工具、指令、页面等）登记的条目都已生效，可能在 apply 完成之前就被调用：需要自身就绪的逻辑放在 apply 末尾再登记，或在回调里自查就绪。
 
@@ -483,4 +483,4 @@ Aalis 市场走**纯 npm 路线**，无自建服务器、无静态索引——�
 - [docs/core/context.md](core/context.md) — 插件定义与能力
 - [docs/core/plugin.md](core/plugin.md) — PluginManager
 - [docs/design/contract-conventions.md](design/contract-conventions.md) — 写契约包时遵守的约定
-- [docs/design/service-persistence.md](design/service-persistence.md) — 各服务 bounce 时的状态保持情况
+- [docs/design/service-persistence.md](design/service-persistence.md) — 各服务 reload 时的状态保持情况

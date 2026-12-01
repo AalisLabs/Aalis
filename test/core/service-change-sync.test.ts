@@ -136,12 +136,14 @@ describe('服务变更时 core 的跟随就地收敛', () => {
     expect([first.items, second.items]).toEqual([[], ['x']]);
   });
 
-  it('登记回调里再 provide 另一个服务：嵌套的跟随在那次 provide 里挂上，不重复登记', async () => {
+  // 服务变更的通知排队送、不嵌套：登记回调里那次 provide 引出的跟随排在后面，等外层这一条送完才挂上
+  it('登记回调里再 provide 另一个服务：那次 provide 返回时它引出的跟随还没挂上，外层的 provide 返回时已挂上，不重复登记', async () => {
     const { app } = world();
     const table = hub();
     const second = hub();
     const both = hubService('zz-sync-both');
     let atOnce: string[] | undefined;
+    let afterOuter: string[] | undefined;
     await app.plugin(
       definePlugin({
         name: 'zz-nested',
@@ -160,20 +162,22 @@ describe('服务变更时 core 的跟随就地收敛', () => {
             },
           };
           provide.use(registry, nestedTable);
+          afterOuter = [...second.items];
         },
       }),
     );
     expect(app.plugins.getPlugin('zz-nested')?.state).toBe('active');
-    expect(atOnce, '嵌套的 provide 返回时它的跟随已挂上').toEqual(['inner']);
+    expect(atOnce, '嵌在回调里的 provide 返回时，它引出的跟随还没挂上').toEqual([]);
+    expect(afterOuter, '外层的 provide 返回时，它引出的跟随都已挂上').toEqual(['inner']);
     expect([table.items, second.items]).toEqual([['outer'], ['inner']]);
   });
 
-  // 评估晚一个微任务才做：撤回的这次调用里消费者还没被标成关闭，它的跟随就地清理；随后的评估才拆它。
-  // 没有别的激活在途、管理动作的拆卸在途时次序相同
+  // 评估晚一个微任务才做：撤回的这次调用里消费者还没被定下要关，它的跟随就地清理；随后的评估才把它定下要关。
+  // 没有别的插件在关、别的插件被停用而卡在清理里时次序相同
   it.each([
-    '没有别的激活在途',
-    '管理动作的拆卸在途',
-  ])('required 依赖撤回（%s）：跟随的清理在撤回这次调用里跑，消费者随后才收尾', async occupied => {
+    '没有别的插件在关',
+    '别的插件被停用、卡在清理里',
+  ])('required 依赖撤回（%s）：跟随的清理在撤回这次调用里跑，消费者之后才关', async occupied => {
     const { app, host } = world();
     const feature = defineService<object>('zz-sync-required');
     const off = host.provide.use(feature, {});
@@ -183,27 +187,27 @@ describe('服务变更时 core 的跟随就地收敛', () => {
         name: 'zz-dependent',
         uses: { f: feature, lifecycle },
         apply({ f, lifecycle }) {
-          lifecycle.use.onDrain(() => void order.push('drain'));
+          lifecycle.use.onDispose(() => void order.push('dispose'));
           f.follow(() => () => void order.push('cleanup'));
         },
       }),
     );
     const gate = deferred();
-    // 被停用时卡在收尾里的插件：停用它的管理动作因此停在拆卸段
+    // 被停用时卡在清理里的插件：停用它的管理动作因此一直等着
     await app.plugin(
       definePlugin({
         name: 'zz-held',
         uses: { lifecycle },
-        apply: ({ lifecycle }) => void lifecycle.use.onDrain(() => gate.promise),
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => gate.promise),
       }),
     );
-    if (occupied === '管理动作的拆卸在途') void app.plugins.disable('zz-held');
+    if (occupied === '别的插件被停用、卡在清理里') void app.plugins.disable('zz-held');
     off();
     expect(order).toEqual(['cleanup']);
     gate.resolve();
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-dependent')?.state).toBe('pending');
-    expect(order).toEqual(['cleanup', 'drain']);
+    expect(order).toEqual(['cleanup', 'dispose']);
   });
 
   // 原语与归属表条目在同一步里同步撤掉，不等下游交接：下游跟随收敛、watch 回调收到通知时，拆卸中提供者的条目都已不在

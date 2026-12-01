@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, type Logger, optional, provide } from '../../packages/core/src/index.js';
-import { createActivationFixture } from '../helpers/activation.js';
-import { createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
 
+/** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 describe('binding cleanup boundaries', () => {
-  it('manual withdrawal that starts closing is awaited before its asynchronous result has been returned', async () => {
+  it('手动撤回的回调里把这次激活定下要关：关闭等这次撤回交回的异步结果落定', async () => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     let release!: () => void;
     const pending = new Promise<void>(resolve => {
@@ -15,7 +16,7 @@ describe('binding cleanup boundaries', () => {
     let closing!: Promise<void>;
     const descriptor = defineService<never, { off(): void }>('manual-close', port => ({
       off: port.track(() => {
-        closing = activation.disposeAsync();
+        closing = closeActivations(host, activation);
         return pending;
       }),
     }));
@@ -29,11 +30,11 @@ describe('binding cleanup boundaries', () => {
     const premature = closed;
     release();
     await observed;
-    await host.root.disposeAsync();
+    await closeActivations(host, host.root);
     expect(premature).toBe(false);
   });
 
-  it('a throwing cleanup then getter does not block other followers or retain the old dependency edge', async () => {
+  it('跟随者的清理返回读 then 就抛错的对象：不挡别的跟随者换到新提供者，关闭照常清干净', async () => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     const service = defineService<{ label: string }>('cleanup-result');
     const first = host.create('first');
@@ -54,19 +55,13 @@ describe('binding cleanup boundaries', () => {
       };
     });
     host.bind(second, { provide }).provide.use(service, { label: 'B' }, { priority: 1 });
-    await tick();
-    // A 撤掉之后只剩跟随边能把 first 留在提供者里：声明的服务对全部在场的提供者建边
     offA();
     const during = [...active];
-    const edges = activation.providers();
-    await activation.disposeAsync();
-    await host.root.disposeAsync();
+    await closeActivations(host, activation, first, second, host.root);
     expect({ during, after: [...active] }).toEqual({ during: ['B'], after: [] });
-    expect(edges.has(first), 'a failed cleanup still settles and releases its retained edge').toBe(false);
-    expect(edges.has(second)).toBe(true);
   });
 
-  it.each(['follow', 'registrar'] as const)('%s consumes a custom cleanup thenable only once', async mode => {
+  it.each(['follow', 'registrar'] as const)('%s：清理交回的自定义 thenable 只被接一次', async mode => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     let executions = 0;
     const cleanup = {
@@ -87,8 +82,8 @@ describe('binding cleanup boundaries', () => {
     }));
     host.bind(host.root, { provide }).provide.use(resource, {});
     host.bind(activation, { resource }).resource.use.acquire();
-    await activation.disposeAsync();
-    await host.root.disposeAsync();
+    await closeActivations(host, activation);
+    await closeActivations(host, host.root);
     expect(executions).toBe(1);
   });
 
@@ -122,12 +117,12 @@ describe('binding cleanup boundaries', () => {
     });
     try {
       await app.plugin(definition);
-      const oldActivation = [...rootActivation(app).children][0];
+      const [oldActivation] = pluginActivations(app);
       fail = true;
       await expect(app.plugins.unload('worker')).resolves.toBe(true);
-      expect(rootActivation(app).children.has(oldActivation)).toBe(false);
+      expect(pluginActivations(app)).not.toContain(oldActivation);
       await expect(app.plugin(definition)).resolves.toBe(true);
-      expect([...rootActivation(app).children].map(child => child.id)).toEqual(['worker']);
+      expect(pluginActivations(app).map(activation => activation.id)).toEqual(['worker']);
       expect(warnings.flat().map(String).join(' ')).toContain(`${failure} notification failure`);
     } finally {
       fail = false;

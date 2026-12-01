@@ -5,6 +5,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 两个 asr 插件的插件配置里没有优先级：登记时的优先级是插件里的常量（只作插件作者内部排序：本地的 whisper.cpp 在云端接口
@@ -55,6 +56,7 @@ describe('asr-openai 的 baseUrl', () => {
     host.provide.use(processService, {} as never);
     host.provide.use(storage, {} as never);
     await app.plugins.register(asrOpenai, { apiKey: '<密钥>', baseUrl });
+    await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(OPENAI);
     expect(instance?.state).toBe('error');

@@ -10,16 +10,16 @@ import {
   optional,
   provide,
 } from '../../packages/core/src/index.js';
+import { closeActivations } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 关停编排与重入清理的契约测试：复现过的反例，加上各关闭入口的覆盖。
+// 关闭先后与重入清理的契约测试：复现过的反例。
 // 断言的是数据确实交接、资源确实撤销、异步确实等到，不只是调用次序。
 // ════════════════════════════════════════════════════════════
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const tick = () => new Promise<void>(r => setImmediate(r));
 
 interface Store {
@@ -50,7 +50,7 @@ function world() {
 type World = ReturnType<typeof world>;
 
 /** 一个提供 storage 的定义：关闭后 save 抛错，用来证明「调用时它还活着」 */
-const storageDef = (w: World, name = 'storage', options?: { entryId?: string; priority?: number }) =>
+const storageDef = (w: World, name: string, options: { entryId: string }) =>
   definePlugin({
     name,
     uses: { provide, lifecycle },
@@ -68,143 +68,11 @@ const storageDef = (w: World, name = 'storage', options?: { entryId?: string; pr
       );
       lifecycle.use.onDispose(() => {
         closed = true;
-        w.log.push(`close:${name}`);
       });
     },
   });
 
-describe('关停编排：归属树与服务依赖共同决定顺序', () => {
-  it('根激活用插件的服务：根的收尾先于该插件关闭；到根的清理段它已关（成文的限制）', async () => {
-    const w = world();
-    let inDispose: string | undefined;
-    const root = w.app.bind({ storage: optional(storage), lifecycle });
-    await w.app.plugin(storageDef(w));
-    root.lifecycle.use.onDrain(() => root.storage.use.save('root:last'));
-    root.lifecycle.use.onDispose(() => {
-      inDispose = root.storage.present ? 'alive' : 'gone';
-    });
-    await w.app.stop();
-    expect(w.saved).toEqual(['storage:root:last']);
-    expect(inDispose, '根的清理段不能再用插件的服务').toBe('gone');
-  });
-
-  it('插件用根提供的服务：插件先收尾关闭（把数据交给根），根随后收尾', async () => {
-    const w = world();
-    const sink = defineService<{ push(data: string): void }>('zz-cp-sink');
-    await w.app.plugin(storageDef(w));
-    const root = w.app.bind({ storage, provide, lifecycle });
-    const buffer: string[] = [];
-    root.provide.use(sink, { push: data => void buffer.push(data) });
-    root.lifecycle.use.onDrain(() => {
-      for (const data of buffer.splice(0)) root.storage.use.save(data);
-    });
-    await w.app.plugin(
-      definePlugin({
-        name: 'session',
-        uses: { sink, lifecycle },
-        apply({ sink, lifecycle }) {
-          lifecycle.use.onDrain(() => sink.use.push('session-state'));
-        },
-      }),
-    );
-    await w.app.stop();
-    expect(w.saved, '插件的最后状态经根落到了下层').toEqual(['storage:session-state']);
-  });
-
-  it('换过提供者：已落定的旧绑定不留边，不造假环', async () => {
-    const w = world();
-    const sink = defineService<{ push(data: string): void }>('zz-cp-sink2');
-    // old 既提供 storage，又用 consumer 的服务；consumer 先跟随 old 再换到 new：有效依赖 old → consumer → new，无环
-    await w.app.plugin(
-      definePlugin({
-        name: 'consumer',
-        uses: { storage: optional(storage), provide, lifecycle },
-        apply({ storage, provide, lifecycle }) {
-          provide.use(sink, { push() {} });
-          storage.follow(() => () => {});
-          lifecycle.use.onDrain(() => storage.use.save('last'));
-          lifecycle.use.onDispose(() => void w.log.push('close:consumer'));
-        },
-      }),
-    );
-    await w.app.plugin(
-      definePlugin({
-        name: 'old',
-        uses: { sink, provide, lifecycle },
-        apply({ sink, provide, lifecycle }) {
-          provide.use(storage, { save: data => void w.saved.push(`old:${data}`) }, { priority: 1 });
-          lifecycle.use.onDrain(() => sink.use.push('bye'));
-          lifecycle.use.onDispose(() => void w.log.push('close:old'));
-        },
-      }),
-    );
-    await w.app.plugin(storageDef(w, 'new', { priority: 9 }));
-    await w.app.stop();
-    expect(w.warnings.filter(x => x.includes('依赖成环'))).toEqual([]);
-    expect(w.log).toEqual(['close:old', 'close:consumer', 'close:new']);
-    expect(w.saved).toEqual(['new:last']);
-  });
-
-  it('optional 依赖成环：环内让步不告警，环外的下层仍最后关', async () => {
-    const w = world();
-    const a = defineService<{ hit(): void }>('zz-cp-a');
-    const b = defineService<{ hit(): void }>('zz-cp-b');
-    await w.app.plugin(storageDef(w));
-    await w.app.plugin(
-      definePlugin({
-        name: 'consumer',
-        uses: { b: optional(b), storage, provide, lifecycle },
-        apply({ storage, provide, lifecycle }) {
-          provide.use(a, { hit() {} });
-          lifecycle.use.onDrain(() => storage.use.save('consumer:last'));
-        },
-      }),
-    );
-    await w.app.plugin(
-      definePlugin({
-        name: 'peer',
-        uses: { a: optional(a), provide },
-        apply: ({ provide }) => void provide.use(b, { hit() {} }),
-      }),
-    );
-    await w.app.stop();
-    expect(w.warnings.filter(x => x.includes('成环'))).toEqual([]);
-    expect(w.saved).toEqual(['storage:consumer:last']);
-  });
-
-  it('required 依赖成环只在环内降级：告警只点环内的，环外的下层仍最后关', async () => {
-    const w = world();
-    const a = defineService<{ hit(): void }>('zz-cp-ra');
-    const b = defineService<{ hit(): void }>('zz-cp-rb');
-    await w.app.plugin(storageDef(w));
-    await w.app.plugin(
-      definePlugin({ name: 'seed', uses: { provide }, apply: ({ provide }) => void provide.use(b, { hit() {} }) }),
-    );
-    await w.app.plugin(
-      definePlugin({
-        name: 'consumer',
-        uses: { b, storage, provide, lifecycle },
-        apply({ storage, provide, lifecycle }) {
-          provide.use(a, { hit() {} });
-          lifecycle.use.onDrain(() => storage.use.save('consumer:last'));
-        },
-      }),
-    );
-    // peer 要 consumer 的 a，又以更高优先级顶替了 consumer 所依赖的 b：两条边都是 required
-    await w.app.plugin(
-      definePlugin({
-        name: 'peer',
-        uses: { a, provide },
-        apply: ({ provide }) => void provide.use(b, { hit() {} }, { priority: 10 }),
-      }),
-    );
-    await w.app.stop();
-    const cycle = w.warnings.filter(x => x.includes('required 依赖成环'));
-    expect(cycle).toHaveLength(1);
-    expect(cycle[0]).toContain('[peer, consumer]');
-    expect(w.saved).toEqual(['storage:consumer:last']);
-  });
-
+describe('关闭先后只看 required', () => {
   it('提供者归属按真实激活身份认，不从 entryId 字符串前缀猜', async () => {
     const w = world();
     await w.app.plugin(storageDef(w, 'provider', { entryId: 'provider/model' }));
@@ -215,7 +83,7 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
         name: 'consumer',
         uses: { storage, lifecycle },
         apply({ storage, lifecycle }) {
-          lifecycle.use.onDrain(() => storage.use.save('last'));
+          lifecycle.use.onDispose(() => storage.use.save('last'));
         },
       }),
     );
@@ -223,70 +91,44 @@ describe('关停编排：归属树与服务依赖共同决定顺序', () => {
     expect(w.saved).toEqual(['provider:last']);
   });
 
-  it('顶层 optional、消费者先于提供者注册：onDispose 仍写得到提供者', async () => {
+  it('optional 的提供者不等使用方：停机时消费者的清理卡住，提供者照样关完', async () => {
     const w = world();
     const store = defineService<Store>('zz-cp-unfav');
+    const entered = deferred();
+    const gate = deferred();
+    const providerClosed = deferred();
     const provider = definePlugin({
       name: 'prov',
       uses: { provide, lifecycle },
       apply({ provide, lifecycle }) {
-        let closed = false;
-        provide.use(store, {
-          save(data) {
-            if (closed) throw new Error('prov 已关闭');
-            w.saved.push(data);
-          },
-        });
+        provide.use(store, { save: data => void w.saved.push(data) });
         lifecycle.use.onDispose(() => {
-          closed = true;
           w.log.push('prov-close');
+          providerClosed.resolve();
         });
       },
     });
     const consumer = definePlugin({
       name: 'cons',
       uses: { store: optional(store), lifecycle },
-      apply({ store, lifecycle }) {
-        lifecycle.use.onDrain(() => {
-          store.use.save('cons:last');
-          w.log.push('cons-drain');
-        });
-        lifecycle.use.onDispose(() => {
-          store.use.save('cons-dispose');
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(async () => {
+          entered.resolve();
+          await gate.promise;
           w.log.push('cons-close');
         });
       },
     });
-    await w.app.plugin(consumer);
     await w.app.plugin(provider);
+    await w.app.plugin(consumer);
     expect(w.app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(w.app.plugins.getPlugin('prov')?.state).toBe('active');
-    await w.app.stop();
-    expect(w.saved, `log=${w.log.join('>')}`).toEqual(['cons:last', 'cons-dispose']);
-    expect(w.log.indexOf('cons-close')).toBeLessThan(w.log.indexOf('prov-close'));
-  });
-});
-
-describe('各关闭入口共用同一套编排', () => {
-  it('单独卸载提供者：正在用它的消费者先收尾，收尾时提供者仍在；随后消费者转 pending', async () => {
-    const w = world();
-    let seenInDrain: string | undefined;
-    await w.app.plugin(storageDef(w));
-    await w.app.plugin(
-      definePlugin({
-        name: 'consumer',
-        uses: { storage, lifecycle },
-        apply({ storage, lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            seenInDrain = storage.present ? 'alive' : 'gone';
-          });
-        },
-      }),
-    );
-    await w.app.plugins.unload('storage');
-    await pluginsSettled(w.app);
-    expect(w.app.plugins.getStatus().find(s => s.instanceId === 'consumer')?.state).toBe('pending');
-    expect(seenInDrain, '管理动作与整机停机同一套交接保证').toBe('alive');
+    const stopping = w.app.stop();
+    await Promise.all([entered.promise, providerClosed.promise]);
+    expect(w.log).toEqual(['prov-close']);
+    gate.resolve();
+    await stopping;
+    expect(w.log).toEqual(['prov-close', 'cons-close']);
   });
 });
 
@@ -306,7 +148,7 @@ describe('重入清理', () => {
     w.host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
     await tick();
     expect([...live], '在回调里取消：刚建立的 b 立即被清理').toEqual([]);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(w.app), activation);
     expect([...live]).toEqual([]);
   });
 
@@ -327,7 +169,7 @@ describe('重入清理', () => {
     });
     port.use.track(() => offA());
     let closed = false;
-    const closing = activation.disposeAsync().then(() => {
+    const closing = closeActivations(activationHost(w.app), activation).then(() => {
       closed = true;
     });
     await tick();
@@ -347,7 +189,7 @@ describe('重入清理', () => {
     const order: string[] = [];
     port.use.track(() => gate.promise.then(() => void order.push('撤回落定')));
     activation.resources.onDispose(() => void order.push('清理'));
-    const closing = activation.disposeAsync();
+    const closing = closeActivations(activationHost(w.app), activation);
     await tick();
     expect(order).toEqual([]);
     gate.resolve();
@@ -370,7 +212,7 @@ describe('重入清理', () => {
     );
     activation.resources.onDispose(() => off());
     let closed = false;
-    const closing = activation.disposeAsync().then(() => {
+    const closing = closeActivations(activationHost(w.app), activation).then(() => {
       closed = true;
     });
     await tick();
@@ -382,20 +224,19 @@ describe('重入清理', () => {
 });
 
 describe('follow 的串行交接', () => {
-  it('旧清理落定之后跟随边就摘掉：换下去的那一家不再排在跟随者之后关', async () => {
+  it('旧清理落定之后跟随边就摘掉：之后停机，提供者卡在自己的清理里时不再把那个跟随者算作在等的', async () => {
     const w = world();
     const d = defineService<{ from: string }>('zz-cp-settled-edge');
     const cleaned = deferred();
-    const closed: string[] = [];
+    const entered = deferred();
+    const gate = deferred();
     let withdraw!: () => void;
-    // 跟随者先注册：两个插件之间没有依赖关系时，后注册的提供者先关
     await w.app.plugin(
       definePlugin({
         name: 'zz-settled-follower',
-        uses: { d: optional(d), lifecycle },
-        apply({ d, lifecycle }) {
+        uses: { d: optional(d) },
+        apply({ d }) {
           d.follow(() => () => cleaned.promise);
-          lifecycle.use.onDispose(() => void closed.push('跟随者'));
         },
       }),
     );
@@ -405,16 +246,25 @@ describe('follow 的串行交接', () => {
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           withdraw = provide.use(d, { from: 'provider' });
-          lifecycle.use.onDispose(() => void closed.push('提供者'));
+          lifecycle.use.onDispose(async () => {
+            entered.resolve();
+            await gate.promise;
+          });
         },
       }),
     );
-    // 提供者自己撤回登记：跟随者的旧清理开始；它落定之前这条边还在，落定之后摘掉
+    // 提供者自己撤回登记：跟随者的旧清理开始，它落定之后这条边摘掉
     withdraw();
     cleaned.resolve();
-    await tick();
-    await w.app.stop();
-    expect(closed).toEqual(['提供者', '跟随者']);
+    await pluginsSettled(w.app);
+    const stopping = w.app.stop();
+    await entered.promise;
+    expect(w.app.plugins.getStatus().find(s => s.instanceId === 'zz-settled-provider')).toMatchObject({
+      state: 'deactivating',
+      waitingFor: [],
+    });
+    gate.resolve();
+    await stopping;
   });
 
   it('主动订阅：旧退订未落定时新实例不挂，同一事件不会触发新旧两个回调', async () => {
@@ -444,7 +294,7 @@ describe('follow 的串行交接', () => {
     seen.length = 0;
     bus.emit('tick');
     expect(seen).toEqual(['b']);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(w.app), activation);
   });
 
   it('排他资源：旧实例释放落定后新实例才申请；等待期间再换人只跟到最新的', async () => {
@@ -480,7 +330,7 @@ describe('follow 的串行交接', () => {
     expect(owner).toBe('c');
     expect(acquired, 'b 从未被挂上').toEqual(['a', 'c']);
     expect(w.warnings.filter(x => x.includes('租约'))).toEqual([]);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(w.app), activation);
     expect(owner).toBeUndefined();
   });
 
@@ -500,7 +350,7 @@ describe('follow 的串行交接', () => {
     await tick();
     expect(attached).toEqual(['a', 'b']);
     expect(w.warnings.some(x => x.includes('释放失败'))).toBe(true);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(w.app), activation);
   });
 
   it('截止点：旧清理阻塞 → 换提供者 → 开始关闭 → 放行旧清理 → 不再发生新挂载', async () => {
@@ -519,7 +369,7 @@ describe('follow 的串行交接', () => {
     w.host.use(d, { tag: 'b' }, { entryId: 'root/b', priority: 2 });
     await tick();
     let closed = false;
-    const closing = activation.disposeAsync().then(() => {
+    const closing = closeActivations(activationHost(w.app), activation).then(() => {
       closed = true;
     });
     await tick();
@@ -547,8 +397,8 @@ describe('follow 的串行交接', () => {
     await tick();
     off();
     gate.resolve();
-    await sleep(5);
+    await tick();
     expect(attached).toEqual(['a']);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(w.app), activation);
   });
 });

@@ -7,6 +7,7 @@ import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // maxTokens 须为正整数：三家模型插件的 maxTokens，以及 plugin-media 交给识别模型的 vision.maxTokens、audio.maxTokens。
@@ -59,6 +60,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   host.provide.use(processService, {} as never);
   host.provide.use(storage, {} as never);
   await app.plugin(plugin, config);
+  await pluginsSettled(app);
   return app.plugins.getPlugin(plugin.name);
 }
 

@@ -1241,7 +1241,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       {},
       NEEDS_CONFIG,
     );
-    await stack.app.plugins.updateConfig(NEEDS_CONFIG, { endpoint: 'http://upstream.invalid' });
+    await stack.app.plugins.reload(NEEDS_CONFIG, { config: { endpoint: 'http://upstream.invalid' } });
     await page.waitForFunction(() => document.title === '(1) Aalis');
 
     await page.goto(`${stack.origin}/plugins/${NOTICE_PROBE}`);

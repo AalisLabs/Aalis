@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 // onebot 拆卸块先 removeAllListeners() 再 terminate()/close()。ws 对 CONNECTING 套接字的
 // terminate() 走 abortHandshake → process.nextTick(emit('error'))：emit 发生在 terminate 返回
 // 之后，此时 'error' 已无人接，EventEmitter 直接抛，成为 uncaughtException——runtime 的处理器
-// 判为致命并结束进程。bounce 撞上握手在途（对端 SYN 黑洞时可长达 15s）即整个实例退出。
+// 判为致命并结束进程。reload 撞上握手在途（对端 SYN 黑洞时可长达 15s）即整个实例退出。
 //
 // 修法是在 removeAllListeners 之后补一个 no-op 'error' 监听。本测试在子进程里把这条前提从
 // 两侧钉死：不补则进程死（exit 3），补了则活（exit 0）——ws 若改了这一行为，这里会先报。

@@ -612,7 +612,7 @@ describe('已读', () => {
     await c.call('session/markSeen', { sessionId: other.id });
     expect(JSON.parse(String(files.get(SEEN_URI)))).toEqual({ seen: { [s.id]: 2_000, [other.id]: 2_000 } });
 
-    await app.plugins.bounce(sessionServerPlugin.name);
+    await app.plugins.reload(sessionServerPlugin.name);
     expect(c.disconnects).toHaveLength(1);
     const d = client(server());
     await d.init();

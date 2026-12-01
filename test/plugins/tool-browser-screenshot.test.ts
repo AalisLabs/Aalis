@@ -26,7 +26,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //      content 恒带 storage_uri（文件名取内容哈希，同图零增量），调用方接得住图
 //      时再把图随结果附上；两种情况 content 都不含 base64，note 按有没有附图分写。
 //   2) ensureBrowser 只判句柄非空，Chromium 崩溃/被杀后所有 browser_* 永久失效
-//      到插件 bounce，pages 表还列着死页面。
+//      到插件 reload，pages 表还列着死页面。
 // 另测浏览器页（webui-server 的真实登记表）：过登记门槛，开关页面推 invalidate，关不存在的页面回错误。
 //
 // 不外发：测试启动的 Chrome 不走系统代理，Chrome 自己的后台请求出不了本机（见下方 launch 替身）。

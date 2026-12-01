@@ -3,6 +3,7 @@ import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, LogHub, services } from '../../packages/core/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-llm-openai 读配置：parseConfig 管类型与默认值，插件自己的规则作用于它的结果。
@@ -57,6 +58,7 @@ async function start(config: Record<string, unknown>) {
   provideEvents(app);
   apps.push(app);
   await app.plugin(llmOpenai, config);
+  await pluginsSettled(app);
   const model = (): LLMModel => {
     const found = app.bind({ services }).services.use.all(llm)[0]?.instance;
     if (!found) throw new Error(`未登记模型：${app.plugins.getPlugin(llmOpenai.name)?.error}`);

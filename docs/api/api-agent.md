@@ -130,4 +130,4 @@ export default definePlugin({
 - `IncomingMessage` / `Message` 定义在 [schema-message](./schema-message.md)
 - `agent:turn:after` 的 `outcome` 字段是 `replied | silent | aborted | error`（四条退出路径都会触发，供生命周期订阅方收口）；结局为 `replied` 时最终回复已写进会话历史，它在最后一次模型调用之后落库，不在那次用量的 `historyMessages` 里，其余结局不落库最终回复；结局为 `error` 时 `error` 是一句原因（默认实现填发到会话的 `[错误]` 那句，或解析不出模型时 `[系统]` 那句），会话管理记进 `SessionInfo.lastTurn`，其余结局不带
 - token 自检见 [plugin-prompt-budget](../plugins/plugin-prompt-budget.md)
-- 关停时默认实现在 `lifecycle.use.onDrain` 中止在飞回合，见 [services/agent](../services/agent.md)
+- 关闭时默认实现在 `lifecycle.use.onDispose` 里停下进行中的回合并等它落定，见 [services/agent](../services/agent.md)

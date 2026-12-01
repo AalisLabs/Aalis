@@ -542,6 +542,8 @@ export default defineLocale<Source>()({
   noConnection: 'No connections',
   accountWithId: '{name} ({id})',
   stateStarting: 'Starting',
+  stateClosing: 'Closing',
+  closingWaitsFor: 'Waiting for {names, list}',
   stateLacking: 'Missing services',
   stateWaiting: 'Waiting to start',
   stateUnconfigured: 'Needs configuration',

@@ -258,6 +258,8 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         subsystem: entry?.definition?.subsystem,
         version: versionOf(p.name),
         state: p.state,
+        // 正在关的插件在等的别的激活的 id，只在 deactivating 时有（core 插件状态的 waitingFor）
+        waitingFor: p.waitingFor,
         self: p.instanceId === caps.self || undefined,
         declaredProvides: declaredProvides(caps.source, p.name),
         providing: live.has(p.instanceId) ? Object.fromEntries(bySeat.get(p.instanceId) ?? []) : {},
@@ -459,7 +461,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
 
     // 运行态、文档、密钥与落盘由宿主一步完成：解析出的配置与运行态相同、实例不在 error 态时不重建插件
-    // （updateConfig 即 bounce，会连带重启去掉它之后站不住的插件），照常写回文档并落盘：上一次保存可能写文件失败（500），
+    // （reload 会连带重启去掉它之后站不住的插件），照常写回文档并落盘：上一次保存可能写文件失败（500），
     // 原样重试要能补写；自写回不会触发 watch 重载。error 态插件靠原样保存来重试激活
     let result: ApplyPluginConfigResult;
     try {
@@ -481,11 +483,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       res.json({ ok: true, message: t('unchanged', { name: pluginName, ...notes }), ignored, removed });
       return;
     }
-    // 按新配置重新激活失败、转为 error：照样写入配置（原样再存即重试激活），回执按实际状态说明。
-    // 禁用态只换上新配置、保持禁用，启用时按它激活
+    // 按新配置重新激活失败、转为 error：照样写入配置（原样再存即重试激活），回执按实际状态说明。失败看失败说明，不看状态：
+    // 它在失败那一刻就有，这时回滚可能还没关完，状态还是 deactivating。禁用态只换上新配置、保持禁用，启用时按它激活
     const after = pm.getPlugin(pluginName);
     const failure =
-      after?.state === 'error' ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
+      after?.error !== undefined ? t('reactivateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
     const aside =
       after?.state === 'disabled' ? t('disabledNewConfig') : notYetActive(pm, caps, pluginName, after?.state);
     if (result.saveError !== undefined) {
@@ -524,10 +526,11 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     if (success) {
       doc.setPluginEnabled(pluginName, true);
-      // 激活失败、转为 error：照样记为启用（重启时再激活），回执按实际状态说明。写进了配置文件就回 2xx，口径同改配置
+      // 激活失败、转为 error：照样记为启用（重启时再激活），回执按实际状态说明。失败看失败说明、写进了配置文件就回 2xx，
+      // 口径同改配置
       const after = pm.getPlugin(pluginName);
       const failure =
-        after?.state === 'error' ? t('activateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
+        after?.error !== undefined ? t('activateFailed', { name: pluginName, reason: reasonOf(after) }) : undefined;
       const aside = notYetActive(pm, caps, pluginName, after?.state);
       if (!(await saveAfterApply(doc, res, 'restart', failure ?? aside))) return;
       res.json({
@@ -583,7 +586,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
     }
     let success: boolean;
     try {
-      success = await pm.bounce(pluginName);
+      success = await pm.reload(pluginName);
     } catch (err) {
       res.status(400).json({ error: textOf(err) });
       return;
@@ -592,12 +595,13 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       refuse(pm, res, pluginName, 'reload');
       return;
     }
+    // 失败看失败说明，口径同改配置
     const after = pm.getPlugin(pluginName);
     const aside = notYetActive(pm, caps, pluginName, after?.state);
     res.json({
       ok: true,
       message:
-        after?.state === 'error'
+        after?.error !== undefined
           ? t('reloadFailed', { name: pluginName, reason: reasonOf(after) })
           : withAside(t('reloaded', { name: pluginName }), aside),
     });
@@ -695,10 +699,10 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
     // 激活失败、转为 error：实例与配置照样保留并落盘（改配置保存即重试激活），回执按实际状态说明。
-    // 写进了配置文件就回 2xx，口径同改配置：实例已登记，表单该收起，留着再点「创建」只会得到「已存在」
+    // 失败看失败说明、写进了配置文件就回 2xx，口径同改配置：实例已登记，表单该收起，留着再点「创建」只会得到「已存在」
     const after = pm.getPlugin(instanceId);
     const failure =
-      after?.state === 'error' ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
+      after?.error !== undefined ? t('instanceFailed', { instance: instanceId, reason: reasonOf(after) }) : undefined;
     const aside =
       after?.state === 'disabled' ? t('instanceDisabled') : notYetActive(pm, caps, instanceId, after?.state);
     if (result.saveError !== undefined) {

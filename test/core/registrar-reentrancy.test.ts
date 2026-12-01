@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type App, defineService, type Logger, optional, provide } from '../../packages/core/src/index.js';
+import { closeActivations } from '../helpers/activation.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
+/** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const apps: App[] = [];
 afterEach(async () => {
@@ -83,7 +85,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     await tick();
     expect(first.values()).toEqual([]);
     expect(second.values()).toEqual(['inner']);
-    await ctx.disposeAsync();
+    await closeActivations(host, ctx);
     expect(second.values()).toEqual([]);
   });
 
@@ -103,7 +105,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
       }),
     ).toThrow('registration failed');
     expect(provider.values()).toEqual(['inner']);
-    await ctx.disposeAsync();
+    await closeActivations(host, ctx);
     expect(provider.values()).toEqual([]);
   });
 
@@ -129,7 +131,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     bound.use.add({ key: 'same', value: 'outer' });
     expect(provider.values()).toEqual(['inner']);
     let closed = false;
-    const closing = ctx.disposeAsync().then(() => {
+    const closing = closeActivations(host, ctx).then(() => {
       closed = true;
     });
     await tick();
@@ -156,7 +158,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     });
     expect(provider.values()).toEqual(['inner']);
     expect(warnings.flat().map(String).join(' ')).toContain('withdraw failed');
-    await ctx.disposeAsync();
+    await closeActivations(host, ctx);
     expect(provider.values()).toEqual([]);
   });
 
@@ -179,7 +181,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     });
     expect(provider.values()).toEqual(['inner']);
     let closed = false;
-    const closing = ctx.disposeAsync().then(() => {
+    const closing = closeActivations(host, ctx).then(() => {
       closed = true;
     });
     await tick();
@@ -206,7 +208,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
       key: 'same',
       value: 'late',
       during() {
-        closing = ctx.disposeAsync();
+        closing = closeActivations(host, ctx);
       },
       cleanup: () => pending,
     });

@@ -1,4 +1,4 @@
-import { DisposableChain, isThenable } from '../kernel/disposable-chain.js';
+import { adopt, DisposableChain, isThenable } from '../kernel/disposable-chain.js';
 
 import type { Logger } from './logger.js';
 
@@ -13,12 +13,10 @@ interface ResourceHooks {
 
 /**
  * 一次激活的资源记录与关闭过程；不了解服务或插件调度。
- * disposed 表示已开始关闭；disposables.disposed 表示清理链已被取走。两者之间仍允许登记，
- * 以接住初始化期间迟到的资源。
+ * 关闭分两步，由编排者各调一次：先设关闭标记（{@link markClosing}，此后新的登记被拒收），轮到它时再关（{@link close}）。
+ * disposed 表示已设关闭标记；disposables.disposed 表示清理链已被取走。两者之间仍允许登记清理，以接住初始化期间迟到的资源。
  */
 export class Resources {
-  /** 收尾段：默认在撤回前执行；编排者可用 drain() 提前执行。 */
-  readonly draining: DisposableChain;
   /** 撤回段：交到别人手里的登记（follow 的清理、track），整体先于清理段 */
   readonly withdrawals: DisposableChain;
   /** 清理段：onDispose，释放自有资源 */
@@ -26,16 +24,17 @@ export class Resources {
   /** 本激活发起、尚未落定的异步工作（落定自删）：每段结束前等它们落定 */
   readonly #inflight = new Set<Promise<void>>();
   #closing = false;
-  #drained?: Promise<void>;
+  /** 关闭标记设上之后已经拒收过登记：只记一条，之后的不再记 */
+  #refused = false;
   #completion?: Promise<void>;
   #initialization?: Promise<void>;
   readonly #cuts = new Set<() => void>();
   readonly #controller = new AbortController();
-  /** 取消信号：收尾段开始时 abort；初始化尚未落定的，编排者在排定关闭计划后提前 abort（见 {@link abort}） */
+  /** 取消信号：开始关时 abort；初始化还没成功返回就被定下要关的，编排者在定下时提前 abort（见 {@link abort}） */
   readonly signal: AbortSignal = this.#controller.signal;
   #onAbort!: () => void;
   /**
-   * {@link abort} 被调用时落定。还在初始化的激活开始关闭，编排者靠它得知，不靠 signal 上的监听：插件拿着同一个 signal，
+   * {@link abort} 被调用时落定。还在初始化的激活被定下要关，编排者靠它得知，不靠 signal 上的监听：插件拿着同一个 signal，
    * 先挂的监听能掐断后挂的（stopImmediatePropagation），也能自己派发 abort 事件
    */
   readonly whenAborted = new Promise<void>(resolve => {
@@ -50,25 +49,30 @@ export class Resources {
     this.#logger = logger;
     this.#hooks = hooks;
     const hold = (work: Promise<void>): void => this.#holdInflight(work);
-    this.draining = new DisposableChain(logger, hold);
     this.withdrawals = new DisposableChain(logger, hold);
     this.disposables = new DisposableChain(logger, hold);
   }
 
-  /** 已开始关闭 */
+  /** 关闭标记已设 */
   get disposed(): boolean {
     return this.#closing;
   }
 
-  /** 关闭后拒收的统一出口：已开始关闭就告警「已关闭，忽略 <what>」并回 true，调用方据此不收这次登记 */
+  /**
+   * 关闭标记设上之后拒收登记的统一出口：回 true，调用方据此不收这次登记。头一次告警并点出被拒的是什么，之后的不再记：
+   * 初始化途中被定下要关的激活，余下的登记会一条条撞上来
+   */
   refuses(what: string): boolean {
-    if (this.#closing) this.#logger.warn(`激活 "${this.#id}" 已关闭，忽略 ${what}`);
+    if (this.#closing && !this.#refused) {
+      this.#refused = true;
+      this.#logger.warn(`激活 "${this.#id}" 正在关，不再收新的登记（头一条被拒的是 ${what}）`);
+    }
     return this.#closing;
   }
 
   /**
    * 订阅「可能变了，请重读」：source 把 poke 接到变更来源上、交回摘除。每次 poke 在下一个微任务里调一次 fn，期间的多次
-   * 合并成一次；已退订、已开始关闭的不调，抛错与拒绝记 warn。订阅随撤回段摘除；返回退订。what 是被看的东西，诊断用。
+   * 合并成一次；已退订、已被定下要关的不调，抛错与拒绝记 warn。订阅随撤回段摘除；返回退订。what 是被看的东西，诊断用。
    */
   watch(what: string, source: (poke: () => void) => () => unknown, fn: () => unknown): () => void {
     if (this.refuses(`${what} 的 watch`)) return () => {};
@@ -91,80 +95,51 @@ export class Resources {
     return () => void off();
   }
 
-  /** 跟踪中的初始化尚未落定 */
-  get initializing(): boolean {
-    return this.#initialization !== undefined;
-  }
-
   /**
    * 断开取消信号（幂等）。reason 为 `AbortError` 的 DOMException。监听器同步执行，是拿到 signal 的外来代码，
    * 调用方不得在需要保持不变量的遍历途中调用。
    */
   abort(): void {
     this.#onAbort();
-    this.#controller.abort(new DOMException(`激活 "${this.#id}" 已开始关闭`, 'AbortError'));
+    this.#controller.abort(new DOMException(`激活 "${this.#id}" 正在关`, 'AbortError'));
   }
 
-  /**
-   * 跟踪调用方的一次初始化。失败由调用方处理，关闭只等它落定。
-   * 至多 track 一次，调用方保证。
-   * 已开始关闭时（初始化的同步段里就被拿下）立即 abort：与「计划排定后对还在初始化的激活 abort」同一规则。
-   */
+  /** 跟踪调用方的一次初始化。失败由调用方处理，关闭只等它落定。至多 track 一次，调用方保证。 */
   trackInitialization(initializing: Promise<unknown>): void {
-    // 一落定就清：调用方随后的收尾（含失败回滚里的关闭）看到的已是「初始化已落定」
-    const done = (): void => {
-      this.#initialization = undefined;
-    };
-    this.#initialization = initializing.then(done, done);
-    if (this.#closing) this.abort();
+    const settled = (): void => {};
+    this.#initialization = initializing.then(settled, settled);
   }
 
   /**
-   * 登记一个切断项：收尾之后、等下游交接之前按登记序同步执行，用于撤掉本激活登记到别处、
-   * 对外可见的条目。异步部分由执行方自行记录，本段不等。返回摘除（登记方先作废时用）。
+   * 登记一个切断项：开始关的那一刻按登记序同步执行，用于撤掉本激活登记到别处、对外可见的条目。
+   * 异步部分由执行方自行记录，这一步不等。返回摘除（登记方先作废时用）。
    */
   onCut(cut: () => void): () => void {
     this.#cuts.add(cut);
     return () => this.#cuts.delete(cut);
   }
 
-  /** 只设关闭标记：此后经 {@link refuses} 把关的登记拒收，清理类登记照收；收尾、撤回与清理由后续调用执行。 */
+  /** 只设关闭标记：此后经 {@link refuses} 把关的登记拒收，清理类登记照收；断开取消信号、切断与清理由 {@link close} 执行。 */
   markClosing(): void {
     this.#closing = true;
   }
 
   /**
-   * 提前执行收尾段（幂等）：设关闭标记、断开取消信号、等初始化落定、排空收尾链。撤回与清理不在此列——
-   * 编排层据此把「谁先收尾」与「谁先撤回」分开安排；不调用它时 disposeAsync 照旧自己收尾。
-   * 关闭标记与取消信号同步设置；收尾回调至少晚一个微任务，不在调用方的栈上执行。先发布本次收尾再断信号：
-   * abort 监听重入拿到的是同一个 Promise。
+   * 关闭并等它关完（幂等：重复调用拿到同一个 Promise）。次序：断开取消信号 → 切断对外登记 → 等初始化落定、等下游对已切断
+   * 资源的交接落定 → 撤回链 → 清理链。切断不等初始化落定：还在初始化的激活已发布的条目同样当场撤回。
+   * 断开取消信号与切断在调用的同步段里做，会执行外来代码（abort 监听、撤回登记的回调、跟随者的交接）：编排者不在发起
+   * 关闭的一方的栈上调它（见 ClosingOrder）。
    */
-  drain(): Promise<void> {
-    if (this.#drained) return this.#drained;
-    this.#closing = true;
-    this.#drained = Promise.resolve().then(async () => {
-      if (this.#initialization) await this.#initialization;
-      await this.draining.disposeAsync();
-      await this.#settle();
-    });
-    this.abort();
-    return this.#drained;
-  }
-
-  /**
-   * 关闭并等它关完（幂等：重复调用拿到同一个 Promise）。关停编排在本激活的收尾段之后才调它，此刻 abort 早已发出，
-   * 完成对象发布之前没有插件代码运行；等别人进行中的关闭在激活一层（Activation.disposeAsync）。
-   */
-  disposeAsync(): Promise<void> {
+  close(): Promise<void> {
     this.#completion ??= this.#teardown();
     return this.#completion;
   }
 
   async #teardown(): Promise<void> {
-    // 收尾段（等初始化、排空收尾链）已由编排者提前执行时只等它
-    await this.drain();
+    this.abort();
     for (const cut of this.#cuts) cut();
     const handover = this.#hooks.afterCut?.();
+    if (this.#initialization) await this.#initialization;
     if (handover) await handover;
     // 撤回段整体先于清理段：清理链逆序逐项等；撤回链各项的异步部分不逐项等，记进「进行中的工作」，在这一段结束前一并等。
     // 每段结束前等本激活还没落定的工作（不分哪一段发起）
@@ -196,23 +171,22 @@ export class Resources {
     }, label);
   }
 
-  /** 清理异常就地隔离；异步拒绝被观察，并在这一段结束前等待。 */
-  withdraw(off: () => unknown, label: string): PromiseLike<unknown> | undefined {
+  /** 清理异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已记下），并在这一段结束前等待。 */
+  withdraw(off: () => unknown, label: string): Promise<void> | undefined {
+    let result: unknown;
     try {
-      const result = off();
-      if (!isThenable(result)) return undefined;
-      const pending = Promise.resolve(result);
-      this.#holdInflight(
-        pending.then(
-          () => undefined,
-          error => this.#logger.warn(`${label} 撤回拒绝（已忽略）:`, error),
-        ),
-      );
-      return pending;
+      result = off();
     } catch (error) {
       this.#logger.warn(`${label} 撤回抛错（已忽略）:`, error);
       return undefined;
     }
+    if (!isThenable(result)) return undefined;
+    const settled = adopt(result).then(
+      () => undefined,
+      error => this.#logger.warn(`${label} 撤回拒绝（已忽略）:`, error),
+    );
+    this.#holdInflight(settled);
+    return settled;
   }
 
   /** 绑定撤回排在用户清理之前（撤回段）；返回值原样交给撤回链等待。 */
@@ -230,11 +204,5 @@ export class Resources {
     const entry = () => fn();
     this.disposables.push(entry, label);
     return () => this.disposables.remove(entry);
-  }
-
-  onDrain(fn: () => void | Promise<void>, label?: string): () => void {
-    const entry = () => fn();
-    this.draining.push(entry, label);
-    return () => this.draining.remove(entry);
   }
 }

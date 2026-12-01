@@ -209,7 +209,7 @@ const uses = {
   document: optional(ownHostConfig),
   /** 子会话在跑的后台任务：有的不到期销毁；不在时没有 */
   backgroundTasks: optional(backgroundTasks),
-  /** 收尾时等已到点的到期销毁做完 */
+  /** 开始关（信号断开）之后不再做到期销毁；清理等正在往下走的那次做完 */
   lifecycle,
 };
 type Caps = BoundOf<typeof uses>;
@@ -284,9 +284,9 @@ function registerSubtask(
   /** 本插件记下的一轮结束时刻；重启或重载之后没有，取会话记录上的 lastTurn.endedAt */
   const endedAt = new Map<string, number>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** 已到点、正在往下走的到期销毁：收尾时等它们做完再撤回 */
+  /** 已到点、正在往下走的到期销毁：清理等它们做完 */
   const expiring = new Set<Promise<void>>();
-  lifecycle.use.onDrain(async () => {
+  lifecycle.use.onDispose(async () => {
     while (expiring.size > 0) await Promise.all(expiring);
   }, '等在途的到期销毁');
   /** 父会话这一轮的提醒里列出过的回报（子会话 id）：这一轮回复或静默收尾时删 */
@@ -1092,7 +1092,7 @@ function registerSubtask(
       childId,
       setTimeout(
         () => {
-          // 到点的这次在途：收尾时等它做完（写回报、删子会话）；还没到点的随会话管理下线时清掉
+          // 到点的这次在途：清理等它做完（写回报、删子会话）；还没到点的在跟随撤下时清掉（会话管理下线、本插件关闭）
           const work = expire(childId).finally(() => expiring.delete(work));
           expiring.add(work);
         },
@@ -1104,7 +1104,9 @@ function registerSubtask(
   /**
    * 到点重判：一轮在飞、追问还没落定或有在跑的后台任务的等那一轮收尾、追问落定、任务结束时再排；没到期的再排；到期的写回报、删掉（父会话在它还在时已经取走
    * 过同一份结果的不写回报）。写回报要等一拍：这一拍里发出的追问让它忙起来（或会话管理换了）时撤回这条回报、不删，由那一轮收尾
-   * 或追问落定时重新排
+   * 或追问落定时重新排。本插件开始关之后一律按忙：判忙靠的回合钩子这时已撤回，之后跑起的一轮这里看不见；重新起来以后按会话
+   * 记录上的结束时间接着算到期。写回报期间开始关的同样不删，回报留着、不撤回：重新起来以后到期时同一个子会话的回报换成新写的
+   * 那一份（others 滤掉它），子会话照常删掉
    */
   async function expire(childId: string): Promise<void> {
     timers.delete(childId);
@@ -1112,7 +1114,7 @@ function registerSubtask(
     const child = sm?.getSession(childId);
     if (!sm || child?.parentId === undefined) return;
     const busy = () => inflight.has(childId) || followUps.has(childId) || hasRunningTask(childId);
-    if (busy()) return;
+    if (lifecycle.use.signal.aborted || busy()) return;
     const start = startOf(child);
     if (start === undefined) return;
     if (Date.now() < start + cfg.idleDeleteHours * HOUR_MS) {
@@ -1127,6 +1129,7 @@ function registerSubtask(
     const fresh = taken.get(childId) !== JSON.stringify(report);
     try {
       if (fresh && sm.getSession(parentId)) await writeReports(sm, parentId, [...others(), report]);
+      if (lifecycle.use.signal.aborted) return;
       if (busy() || tracked !== sm) {
         if (sm.getSession(parentId)) await writeReports(sm, parentId, others());
         return;

@@ -15,6 +15,7 @@ import { parseConfig } from '../../packages/schema-config/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw));
 
@@ -392,6 +393,7 @@ describe('checkpoint rootDir 配置', () => {
       app.bind({ provide }).provide.use(storageService, {} as never);
       await app.plugins.register(memoryInMemoryPlugin);
       await app.plugins.register(checkpointPlugin, { rootDir: 'relative/path' });
+      await pluginsSettled(app);
       expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('error');
       expect(app.bind({ services }).services.use.get(checkpoint)).toBeUndefined();
     } finally {

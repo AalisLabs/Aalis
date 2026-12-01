@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 多实例的数据库位置：path 留空时按实例派生（主实例 data:/aalis.db，`:b` 实例 data:/aalis-b.db）。两个实例打开的是
@@ -116,6 +117,7 @@ async function start(instances: Array<[string, Record<string, unknown>]>) {
   app.bind({ provide }).provide.use(storage, fakeStorage());
   const register = async (id: string, config: Record<string, unknown>) => {
     await app.plugins.register(memorySqlite, config, id);
+    await pluginsSettled(app);
   };
   for (const [id, config] of instances) await register(id, config);
   const state = (id: string) => app.plugins.getStatus().find(p => p.instanceId === id);
@@ -166,7 +168,7 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
     expect([native.wal, native.tables], '撞库的实例不设 WAL、不建表').toEqual([[db], [db]]);
 
     await app.plugins.unload(NAME);
-    await app.plugins.bounce(`${NAME}:c`);
+    await app.plugins.reload(`${NAME}:c`);
     expect(state(`${NAME}:c`)?.state).toBe('active');
     expect(native.opened).toEqual([db, db, db]);
   });
@@ -211,7 +213,7 @@ describe('plugin-memory-sqlite 多实例的数据库位置', () => {
 
   it('实例自己重启（改配置）不算撞库', async () => {
     const { app, state } = await start([[NAME, {}]]);
-    await app.plugins.updateConfig(NAME, { path: '', rangeQueryLimit: 100 });
+    await app.plugins.reload(NAME, { config: { path: '', rangeQueryLimit: 100 } });
     expect(state(NAME)?.state).toBe('active');
     expect(native.opened).toEqual([join(dir, 'aalis.db'), join(dir, 'aalis.db')]);
   });

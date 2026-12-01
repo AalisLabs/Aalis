@@ -15,6 +15,7 @@ import todo from '../../packages/plugin-todo-list/src/index.js';
 import flat from '../../packages/plugin-vectorstore-flat/src/index.js';
 import lancedb from '../../packages/plugin-vectorstore-lancedb/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const dbConnect = vi.hoisted(() =>
   vi.fn(async () => {
@@ -60,6 +61,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   host.provide.use(hooks, new HookRegistry());
   host.provide.use(contributions, new ContributionRegistry());
   await app.plugin(plugin, config);
+  await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(plugin.name), calls };
 }
 

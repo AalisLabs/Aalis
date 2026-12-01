@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defineService } from '../../packages/core/src/index.js';
-import { bindActivationFixture, createActivationFixture } from '../helpers/activation.js';
+import { bindActivationFixture, closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 
 // ════════════════════════════════════════════════════════════
@@ -33,7 +33,7 @@ describe('清理链点名', () => {
     expect(ctx.services.get('svc')).toEqual({});
     expect(ctx.services.inspect('llm')).toEqual([expect.objectContaining({ contextId: 'p/model-a' })]);
 
-    await ctx.activation.disposeAsync();
+    await closeActivations(ctx.host, ctx.activation);
     expect(registry.list()).toEqual([]);
     expect(ctx.services.get('svc')).toBeUndefined();
     expect(ctx.services.inspect('llm')).toEqual([]);
@@ -45,7 +45,7 @@ describe('清理链点名', () => {
     ctx.caps.lifecycle.use.onDispose(() => {}, 'mongo-client');
     ctx.caps.lifecycle.use.onDispose(() => {});
     expect(ctx.activation.resources.disposables.labels()).toEqual([...baseline, 'mongo-client', undefined]);
-    await ctx.activation.disposeAsync();
+    await closeActivations(ctx.host, ctx.activation);
   });
 
   it('手动退订：两条清理链都不留条目，退订即同步撤回登记', async () => {
@@ -61,7 +61,7 @@ describe('清理链点名', () => {
     expect(registry.list()).toEqual([]);
     expect(ctx.activation.resources.withdrawals.labels()).toEqual(withdrawals);
     expect(ctx.activation.resources.disposables.labels()).toEqual(disposables);
-    await ctx.activation.disposeAsync();
+    await closeActivations(ctx.host, ctx.activation);
   });
 
   it('onDispose 同一函数登记两次：撤销精确到本次登记，余下条目的逆序不翻转', async () => {
@@ -79,7 +79,7 @@ describe('清理链点名', () => {
     off();
     off(); // 幂等
     expect(ctx.activation.resources.disposables.labels()).toEqual([...baseline, 'first', 'mid']);
-    await ctx.activation.disposeAsync();
+    await closeActivations(ctx.host, ctx.activation);
     // 链按引用首匹配移除：若撤销错项（删掉 first），余下 [mid, second] 逆序执行就成了 fn→mid
     expect(log).toEqual(['mid', 'fn']);
   });

@@ -296,8 +296,10 @@ function registerBuiltinChecks(
       }
       const pm = plugins.use;
       const status = pm.getStatus();
-      const errored = status.filter(s => s.state === 'error');
+      // 失败按失败说明认：初始化失败、回滚还没做完的仍显示 deactivating
+      const errored = status.filter(s => s.error !== undefined);
       const active = status.filter(s => s.state === 'active');
+      const closing = status.filter(s => s.state === 'deactivating');
       // 缺与在等：与 runtime 启动告警、WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。
       // 没有缺的时只说「无缺服务」：pending 的插件可能还在等别的插件启动，在 plugins.waiting 里报
       const unmet = [
@@ -341,6 +343,25 @@ function registerBuiltinChecks(
                 level: 'ok' as const,
                 message: t('waiting', { count: waiting.length }),
                 detail: lines(waiting),
+              },
+            ]
+          : []),
+        // 正在关的各自在等谁：core 不计时，关不完的从这里看出卡在谁身上
+        ...(closing.length > 0
+          ? [
+              {
+                id: 'plugins.closing',
+                category: 'plugins' as const,
+                level: 'ok' as const,
+                message: t('closing', { count: closing.length }),
+                detail: textLines(
+                  closing.map(({ instanceId, waitingFor = [] }) =>
+                    t('pluginLine', {
+                      instance: instanceId,
+                      reason: waitingFor.length > 0 ? t('closingFor', { others: waitingFor }) : t('closingSelf'),
+                    }),
+                  ),
+                ),
               },
             ]
           : []),

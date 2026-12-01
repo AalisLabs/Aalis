@@ -9,6 +9,8 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import { closeActivations } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
@@ -135,7 +137,7 @@ describe('follow cleanup 走撤回段', () => {
     expect(order).toEqual(['withdraw', 'late', 'cleanup:early']);
   });
 
-  it('提供者先关：挂在它上面的跟随在它清理之前就地收掉，跟随方已在关闭中也一样', async () => {
+  it('提供者先关：挂在它上面的跟随在它清理之前就地收掉，跟随方已被定下要关、还没开始关也一样', async () => {
     const { app } = makeApp();
     let childCleaned = false;
     await app.plugin(
@@ -156,40 +158,61 @@ describe('follow cleanup 走撤回段', () => {
     root.dep.follow(() => () => {
       cleanedAtCleanup = childCleaned;
     });
-    // 根用子插件的服务：根收尾 → 子关闭（摘掉提供者）→ 根撤回。等到根自己的撤回段再收，子插件早已清理完
+    // 停机时根等名下的插件全部关完才开始关：child 开始关的那一刻根已被定下要关，根挂在 child 服务上的跟随就在这时摘掉，
+    // 早于 child 自己的清理
     await app.stop();
     expect(cleanedAtCleanup).toBe(false);
   });
 
-  it('拆卸窗口内提供者换了登记：关闭中的激活不再挂新实例，旧的那条等到自己的撤回段才清理', async () => {
+  it('被定下要关、还没开始关时提供者换了登记：这次激活不再挂新实例，旧的那条等到自己的撤回段才清理', async () => {
     const { app, host } = makeApp();
     const offDep = host.provide.use(depDesc, { id: 'old' });
+    const held = defineService('__t:ws-held');
     const trace: string[] = [];
     await app.plugin(
       definePlugin({
         name: 'p',
-        uses: { lifecycle, dep: optional(depDesc) },
-        apply({ lifecycle, dep }) {
+        uses: { lifecycle, provide, dep: optional(depDesc) },
+        apply({ lifecycle, provide, dep }) {
           dep.follow(svc => {
             trace.push(`挂上 ${svc.id}`);
             return () => void trace.push(`清理 ${svc.id}`);
           });
-          // 收尾段：本激活已进入关闭，跟随订阅尚未撤回。提供者（宿主的根）没有在关，只是换了一条登记
-          lifecycle.use.onDrain(async () => {
-            offDep();
-            host.provide.use(depDesc, { id: 'new' });
-            await new Promise(r => setTimeout(r, 10));
-            trace.push('收尾完');
-          });
+          provide.use(held, {});
+          lifecycle.use.onDispose(() => void trace.push('p 的 onDispose'));
         },
       }),
     );
+    // required p 所发布服务的插件卡在清理里：p 被定下要关之后一直等它关完，这段时间 p 还没开始关
+    const entered = deferred();
+    const gate = deferred();
+    await app.plugin(
+      definePlugin({
+        name: 'user',
+        uses: { held, lifecycle },
+        apply: ({ lifecycle }) =>
+          void lifecycle.use.onDispose(() => {
+            entered.resolve();
+            return gate.promise;
+          }),
+      }),
+    );
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
-    await app.plugins.unload('p');
-    expect(trace).toEqual(['挂上 old', '收尾完', '清理 old']);
+    const unloading = app.plugins.unload('p');
+    await entered.promise;
+    expect(app.plugins.getStatus().find(entry => entry.instanceId === 'p')?.waitingFor).toEqual(['user']);
+    // 提供者（宿主的根）没有在关，只是换了一条登记
+    offDep();
+    host.provide.use(depDesc, { id: 'new' });
+    // 让出一轮宏任务：换登记引出的工作都已做完，p 仍在等 user
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(trace).toEqual(['挂上 old']);
+    gate.resolve();
+    await unloading;
+    expect(trace).toEqual(['挂上 old', '清理 old', 'p 的 onDispose']);
   });
 
-  it('同一资源口复用一条撤回登记，手动退订的跟随者不再挂载', () => {
+  it('同一资源口复用一条撤回登记，手动退订的跟随者不再挂载', async () => {
     const { app, host } = makeApp();
     host.provide.use(svcDesc, {});
     const activation = activationHost(app).create('p');
@@ -214,5 +237,7 @@ describe('follow cleanup 走撤回段', () => {
     expect(activation.resources.withdrawals.labels().length, '资源口复用订阅，再跟随不叠加条目').toBe(afterFollow);
     host.provide.use(svcDesc, {}, { priority: 9, entryId: 'root/new' });
     expect({ attached, cleaned }, '已退订的跟随者不得响应之后选中那一家的变化').toEqual({ attached: 2, cleaned: 2 });
+    // 直接建在根名下的激活由用例自己关：根要等它关完
+    await closeActivations(activationHost(app), activation);
   });
 });

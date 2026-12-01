@@ -45,13 +45,13 @@ function provider(trace: string[]) {
 }
 
 /** 以 optional 依赖跟随 upstream 的下游：跟随的清理记下那一刻提供者的实现是否还活着 */
-function follower(trace: string[], drain?: () => Promise<void>) {
+function follower(trace: string[], cleanup?: () => Promise<void>) {
   return definePlugin({
     name: 'c',
     uses: { upstream: optional(upstream), lifecycle },
     apply({ upstream, lifecycle }) {
       upstream.follow(impl => () => void trace.push(`c 的跟随清理（提供者${impl.alive ? '还在' : '已清理'}）`));
-      if (drain) lifecycle.use.onDrain(drain);
+      if (cleanup) lifecycle.use.onDispose(cleanup);
     },
   });
 }
@@ -66,11 +66,12 @@ describe('跟随的清理先于提供者自己的清理', () => {
     expect(trace).toEqual(['c 的跟随清理（提供者还在）', 'p 清理']);
   });
 
-  it('同上，下游的收尾还要跨一圈事件循环', async () => {
+  it('同上，下游自己的清理还要跨一圈事件循环', async () => {
     const app = world();
     const trace: string[] = [];
     await app.plugin(provider(trace));
     await app.plugin(follower(trace, tick));
+    expect(app.plugins.getPlugin('c')?.state).toBe('active');
     await Promise.all([app.plugins.unload('p'), app.plugins.unload('c')]);
     expect(trace).toEqual(['c 的跟随清理（提供者还在）', 'p 清理']);
   });

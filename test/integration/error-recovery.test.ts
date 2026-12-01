@@ -37,8 +37,9 @@ describe('插件错误恢复', () => {
           throw new Error('boom on apply');
         },
       });
-      // register 不抛错（错误被 PluginManager 捕获），而是把 entry 标记为 'error'
+      // register 不抛错（错误被 PluginManager 捕获）；这次激活关完后 entry 是 'error'
       await app.plugins.register(bad);
+      await pluginsSettled(app);
       const status = app.plugins.getStatus().find(s => s.instanceId === '@test/bad-apply');
       expect(status?.state).toBe('error');
       expect(status?.error).toMatch(/boom on apply/);

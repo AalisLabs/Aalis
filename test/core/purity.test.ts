@@ -234,16 +234,9 @@ export const state = entry.state;
   });
 });
 
-/** 激活记录只保存身份、资源与依赖边，不重新长成通用能力门面。 */
+/** 激活记录只保存身份、资源、声明的依赖与关闭的进度，不重新长成通用能力门面。 */
 function activationViolations(source: string): string[] {
-  const allowedMethods = new Set([
-    'retainBinding',
-    'handover',
-    'closingConsumers',
-    'providers',
-    'joinPlan',
-    'disposeAsync',
-  ]);
+  const allowedMethods = new Set(['retain', 'handover', 'waitingFor']);
   const allowedFields = new Set([
     'id',
     'owner',
@@ -251,13 +244,13 @@ function activationViolations(source: string): string[] {
     'logger',
     'config',
     'resources',
-    'children',
-    'declared',
-    '#services',
-    '#owners',
-    '#outbound',
+    'required',
+    'ready',
+    'group',
+    'awaited',
+    'closed',
+    'settle',
     '#inbound',
-    '#closing',
   ]);
   const violations: string[] = [];
   const file = ts.createSourceFile('activation.ts', source, ts.ScriptTarget.Latest, true);
@@ -279,16 +272,10 @@ function activationViolations(source: string): string[] {
         }
       }
     }
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const receiver = node.expression.expression.getText(file);
-      if (receiver === 'this.#services' && node.expression.name.text !== 'ownersOf') {
-        violations.push(`激活记录只读取提供者身份，不执行服务操作 ${node.expression.name.text}`);
-      }
-    }
     if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
       const path = node.moduleSpecifier.text;
-      if (/\/(?:builtins|capabilities|config|definition|activation-host)\.js$/.test(path)) {
-        violations.push(`Activation 不得依赖能力实现或装配器 ${path}`);
+      if (/\/composition\/|\/(?:activation-host|services)\.js$/.test(path)) {
+        violations.push(`Activation 不得依赖服务容器、能力实现或装配器 ${path}`);
       }
     }
     ts.forEachChild(node, visit);
@@ -299,7 +286,7 @@ function activationViolations(source: string): string[] {
 }
 
 describe('内部激活记录保持窄职责，旧 Context 不得回归', () => {
-  it('Activation 不导入或实现原语门面，只读取服务归属用于依赖边', () => {
+  it('Activation 不导入或实现原语门面，也不持有服务容器', () => {
     const source = readFileSync(join(SRC_DIR, 'orchestration/activation.ts'), 'utf8');
     expect(activationViolations(source)).toEqual([]);
   });
@@ -324,8 +311,8 @@ describe('内部激活记录保持窄职责，旧 Context 不得回归', () => {
     'class Activation { provide() {} }',
     'class Activation { provide = () => {}; }',
     'class Activation { get events() { return this.bus; } }',
-    'class Activation { providers() { this.#services.register("x", {}, "id"); } }',
-    'import { events } from "../context/builtins.js"; class Activation {}',
+    'import type { ServiceContainer } from "../primitives/services.js"; class Activation {}',
+    'import { provide } from "../composition/core-services.js"; class Activation {}',
   ])('变异被拒绝：%s', source => {
     expect(activationViolations(source).length).toBeGreaterThan(0);
   });

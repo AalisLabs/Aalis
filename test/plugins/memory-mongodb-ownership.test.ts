@@ -96,7 +96,6 @@ function caps(id: string) {
   const lifecycle: LifecycleCap = {
     id,
     signal: new AbortController().signal,
-    onDrain: () => noop,
     onDispose: () => noop,
   };
   return { logger: fixedRef(logger), lifecycle: fixedRef(lifecycle), provide: fixedRef((() => noop) as never), lines };

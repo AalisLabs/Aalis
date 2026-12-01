@@ -312,7 +312,7 @@ class OneBotActionError extends Error {
 /**
  * 结清全部在飞 action：清定时器、reject 唤醒等待方、清掉记录。返回结清条数。
  * ws 断开与插件拆卸两条清理路共用——只清定时器不 reject 会让等待方的 promise
- * 永久悬空（bounce 瞬间在飞的 get_forward_msg/get_msg 静默丢失、闭包泄漏）。在飞的都已发给实现端，按结果未知结清。
+ * 永久悬空（重载瞬间在飞的 get_forward_msg/get_msg 静默丢失、闭包泄漏）。在飞的都已发给实现端，按结果未知结清。
  * @internal 导出仅为让对称性可被直接断言。
  */
 export function settlePendingActions(
@@ -611,7 +611,7 @@ const uses = {
   media: optional(media),
   /**
    * 转发条目（展开结果与收到它的会话）存在它的元数据里，重启后按 id 取用靠它。声明成必需：它不在时收到的转发存不下，
-   * 收尾等在后台写的条目落定也要它在
+   * 关闭时等在后台写的条目落定也要它在（required 的提供者等本插件关完才开始关）
    */
   memory,
   messageArchive: optional(messageArchive),
@@ -2529,8 +2529,8 @@ function runAdapter(caps: Caps): void {
 
   // ----- 生命周期 -----
 
-  // 收尾：等在后台写的转发原文落定再撤回
-  lifecycle.use.onDrain(() => forwardExpander.settled(), '等转发原文落盘');
+  // 关闭时等在后台写的转发原文落定：关完之后本实例不再往 memory 里写
+  lifecycle.use.onDispose(() => forwardExpander.settled(), '等转发原文落盘');
 
   lifecycle.use.onDispose(() => {
     selfMuted.clear();
@@ -2545,7 +2545,7 @@ function runAdapter(caps: Caps): void {
         // removeAllListeners 摘掉了 'error' 监听，而下面 terminate() 对 CONNECTING 套接字走
         // abortHandshake → process.nextTick(emit('error'))，close() 路径的套接字错误同理。
         // 无监听器的 'error' 会从 nextTick 抛成 uncaughtException，被 runtime 的处理器判为
-        // 致命并结束进程——bounce 撞上握手在途即整个实例退出（脚本实测复现）。
+        // 致命并结束进程——重载撞上握手在途即整个实例退出（脚本实测复现）。
         // 拆卸期的错误无需处理，只需有人接。
         state.ws.on('error', () => {});
         if (state.ws.readyState === 0 /* CONNECTING */) {
@@ -2561,9 +2561,9 @@ function runAdapter(caps: Caps): void {
   });
 
   // 没有正在初始化的插件之后才连接：入站消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比本插件晚初始化完，
-  // 先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化
-  // 落定之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。
-  // 停机开始之后、本激活已开始关闭时不通知，也就不连
+  // 先连上的话这段时间到的群消息会不经判定直接交给 agent。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定
+  // 之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的
+  // 不等：关不完的插件不该挡住连接。停机开始之后、本激活已被定下要关时不通知，也就不连
   const connecting = plugins.use.watch(() => {
     if (plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
     connecting();

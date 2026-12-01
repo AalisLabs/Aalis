@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type StorageRootInfo, type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 开库失败。取不到 process.getBuiltinModule 或 node:sqlite，或 node:sqlite 缺本插件要用的接口（22.16 之前、23.x）时，
@@ -61,6 +62,7 @@ async function activate(path = join(dir, 'aalis.db'), resolveError?: Error, conf
   apps.push(app);
   app.bind({ provide }).provide.use(storage, fakeStorage(path, resolveError));
   await app.plugins.register(memorySqlite, config);
+  await pluginsSettled(app);
   const entry = app.plugins.getStatus().find(p => p.name === '@aalis/plugin-memory-sqlite');
   const thrown = logger.errors.flat().find((a): a is Error => a instanceof Error);
   return { entry, thrown };

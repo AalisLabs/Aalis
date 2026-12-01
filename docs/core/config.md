@@ -16,12 +16,12 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 
 | 运行态 | 写入口 | 读入口 |
 |---|---|---|
-| 实例配置 | 登记时传入（`app.plugin` / `plugins.register`）；`plugins.updateConfig` 替换（禁用态同样替换、保持禁用，启用时按新配置激活） | 插件经内置服务 `config`（`config.use`，每次激活从当前配置拷一份，改它只影响本次激活）；管理面经 `plugins.getPlugin(id).config`（同样是拷贝） |
+| 实例配置 | 登记时传入（`app.plugin` / `plugins.register`）；`plugins.reload(id, { config })` 替换（禁用态同样替换、保持禁用，启用时按新配置激活） | 插件经内置服务 `config`（`config.use`，每次激活从当前配置拷一份，改它只影响本次激活）；管理面经 `plugins.getPlugin(id).config`（同样是拷贝） |
 | 禁用态 | 登记时的 `{ disabled }`；`plugins.enable` / `disable` | `plugins.getStatus()`、`plugins.getPlugin(id).state` |
 | 服务偏好 | `services.use.prefer` / `unprefer`（全局，或给 `{ for }` 按插件实例） | `services.use.preferred` |
 
 - 登记时交入的配置原样生效：core 不合并默认值，也不读禁用名单。不传即 `{}`；传了就须是纯对象，`null`、数组、原始值与类实例拒收，管理动作返回 false（不当空配置、也不转换成别的形状）。入参会被拷贝：纯对象与普通数组逐层拷开，危险键（`__proto__` / `constructor` / `prototype`）跳过，调用方之后改它不影响实例；`Date`、`Map`、类实例等非纯对象按引用透传，调用方与插件都不要就地改它们；拷贝失败（环状引用、读取抛错）时管理动作返回 false。
-- 管理动作（`plugins.enable` / `disable` / `updateConfig` / `bounce`、`services.use.prefer` / `unprefer`）只改运行态，不写配置文档。要跨重启保留，见下文[跨重启保留](#跨重启保留)。
+- 管理动作（`plugins.enable` / `disable` / `reload`、`services.use.prefer` / `unprefer`）只改运行态，不写配置文档。要跨重启保留，见下文[跨重启保留](#跨重启保留)。
 
 ## 配置文档（宿主）
 
@@ -118,7 +118,7 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 - `installHostConfig(app, store, opts)`：把文档以 `host-config` 服务独占登记在根激活上，并经 `services.use.prefer` 应用文档里的服务偏好（全局偏好与本插件偏好）。`opts` 与交给 `withPluginConfigSync` 的是同一份，`host-config` 的 `trimUnknownFields` 据此声明宿主是否裁剪 schema 外字段，WebUI 保存插件配置时按它行事。须在登记任何插件之前调用，偏好才先于全部提供者生效。
 - 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugin`（见 [App](app.md)）。冷启动时，`plugins` 下找不到对应插件的配置段（多为直接 `npm uninstall` 后的残留）逐段告警一次，提示已卸载的可删除该段（其中可能含密钥）；文档本身不改。
 - `withPluginConfigSync(app, store, opts)`：经 `createPluginDiscovery` 的 `prepare`，在发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留），并把密钥字段上的明文移进密钥存储，这一批有改动就落盘一次。首次 apply 拿到的就是规范化后的配置。
-- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再卸载文件里已没有配置段的 `name:suffix` 实例（冷启动同样不会登记它们），再按同一政策同步，对解析后的配置与运行态有差异的实例调用 `updateConfig`，最后经发现驱动的 `registerConfiguredInstances()` 登记文件里新出现的后缀实例，判据与冷启动、`rescan()` 相同。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根收尾时摘掉。
+- `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再卸载文件里已没有配置段的 `name:suffix` 实例（冷启动同样不会登记它们），再按同一政策同步，对解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，最后经发现驱动的 `registerConfiguredInstances()` 登记文件里新出现的后缀实例，判据与冷启动、`rescan()` 相同。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
 
 `startAalis` 的装配序为：数据目录 → 实例锁 → 文档与密钥存储 → App → host-paths、host-logs 与 host-restart → host-config → 加载政策 → 发现 → 热重载。实例锁只有 `startAalis` 取，自组装宿主不经过这一步。
 

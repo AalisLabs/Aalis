@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
 
 describe('同步重入的异步关闭观察者', () => {
-  it('清理回调仅观察关闭完成时，重入调用也等待剩余异步清理', async () => {
-    const { activation } = createActivationFixture({ id: 'reentrant-close' });
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
+  it('清理回调里再要求关同一次激活、只观察它关完：等的是同一次关闭，剩下的异步清理做完才落定', async () => {
+    const { host, activation } = createActivationFixture({ id: 'reentrant-close' });
+    const gate = deferred();
+    const started = deferred();
     const trace: string[] = [];
     let observed = false;
     let completed = false;
@@ -15,29 +14,33 @@ describe('同步重入的异步关闭观察者', () => {
 
     activation.resources.onDispose(async () => {
       trace.push('cleanup:start');
-      await gate;
+      started.resolve();
+      await gate.promise;
       trace.push('cleanup:end');
     });
     activation.resources.onDispose(() => {
-      // 只登记完成观察者，不返回或 await 此 Promise，避免清理等待自身。
-      observer = activation.disposeAsync().then(() => {
+      // 只登记完成观察者，不返回或 await 它，免得清理等自己
+      observer = closeActivations(host, activation).then(() => {
         observed = true;
         trace.push('observer:done');
       });
     });
 
-    const closing = activation.disposeAsync().then(() => {
+    const closing = closeActivations(host, activation).then(() => {
       completed = true;
     });
+    const closed = activation.closed;
     try {
-      // 原生 Promise 的微任务全部跑过后，gate 仍关闭；不使用假 Promise 或计时器。
+      await started.promise;
+      // 让出一轮宏任务：只绕微任务的工作都已做完，gate 仍关着
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(observer).toBeInstanceOf(Promise);
+      expect(activation.closed, '重入不另起一次关闭').toBe(closed);
       expect([...trace]).toEqual(['cleanup:start']);
       expect(observed).toBe(false);
       expect(completed).toBe(false);
     } finally {
-      release();
+      gate.resolve();
       await closing;
       await observer;
     }

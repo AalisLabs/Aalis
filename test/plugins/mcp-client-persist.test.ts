@@ -9,7 +9,7 @@ import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// mcp_set_server_enabled 改的是 mcp-client 自己的配置：updateConfig 只改运行态并 bounce 本插件，
+// mcp_set_server_enabled 改的是 mcp-client 自己的配置：reload 换配置只改运行态并重启本插件，
 // 工具随后自己写配置文档并落盘，重启后开关不回退。
 
 const NAME = '@aalis/plugin-mcp-client';
@@ -32,9 +32,9 @@ afterEach(async () => {
 type Servers = { servers: Array<{ id: string; enabled?: boolean }> };
 
 describe('mcp-client 自服务开关落盘', () => {
-  it('切换 enabled：bounce 自己后运行态与配置文档一致，且落盘一次', async () => {
+  it('切换 enabled：reload 自己后运行态与配置文档一致，且落盘一次', async () => {
     const saved: AalisConfig[] = [];
-    // enabled=true 的条目 bounce 后会尝试连接；Transport 测试桩直接拒绝
+    // enabled=true 的条目 reload 后会尝试连接；Transport 测试桩直接拒绝
     const server = { id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false };
     const { app, store } = hostedApp(
       { plugins: { [NAME]: { servers: [server] } } },
@@ -158,7 +158,7 @@ describe('mcp-client 自服务开关落盘', () => {
     expect(out.content).toContain('可能回退');
   });
 
-  it('宿主没提供 host-config：直接返回失败，运行态配置不变，也不 bounce', async () => {
+  it('宿主没提供 host-config：直接返回失败，运行态配置不变，也不 reload', async () => {
     // 不经 hostedApp：宿主不装配置文档，插件的 host-config 可选依赖为空；plugins 服务照常在场
     const app = new App({ logLevel: 'error', logger: silent });
     apps.push(app);
@@ -169,7 +169,7 @@ describe('mcp-client 自服务开关落盘', () => {
     await app.plugin(mcpClient, { servers: [{ id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false }] });
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
-    // bounce 会拆掉重建、插件状态随之变化：这之后不该再有插件状态的通知
+    // reload 会拆掉重建、插件状态随之变化：这之后不该再有插件状态的通知
     let stateNotices = 0;
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     app.plugins.watch(() => void stateNotices++);
@@ -185,6 +185,6 @@ describe('mcp-client 自服务开关落盘', () => {
     // 改了却存不下，重启后会悄悄回退：运行态必须原样不动
     expect((app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(false);
     await new Promise<void>(resolve => setTimeout(resolve, 0));
-    expect(stateNotices, 'updateConfig 会 bounce 本插件，随之有插件状态的通知').toBe(0);
+    expect(stateNotices, '换配置会重启本插件，随之有插件状态的通知').toBe(0);
   });
 });

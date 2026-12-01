@@ -13,8 +13,8 @@ type State = Core.PluginState;
 export interface SmokeResult {
   /** 依赖方先登记时停在 pending；提供者登记后按依赖先后激活 */
   cascade: { consumerAlone?: State; loaded: string[]; states: Record<string, State> };
-  /** bounce 提供者：依赖方随之拆掉重建，拿到新一代提供者 */
-  bounce: { loaded: string[]; consumerSaw: number[]; consumerDisposed: number[] };
+  /** 重载提供者：依赖方随之关掉再起，拿到新一代提供者 */
+  reload: { loaded: string[]; consumerSaw: number[]; consumerDisposed: number[] };
   /** 提供者每次拆卸时完成的异步清理 */
   flushed: string[];
   /** 依赖方两次激活的 lifecycle.signal：stop 前后是否已 abort，abort 的 reason 名 */
@@ -92,18 +92,18 @@ export async function smoke(core: typeof Core): Promise<SmokeResult> {
   await settled();
   const cascade = { consumerAlone, loaded: loaded.splice(0), states: states() };
 
-  // bounce 提供者：依赖方先拆后建；提供者的异步清理落定后才启动新实例
+  // 重载提供者：依赖方先关完再起；提供者的异步清理落定后才启动新实例
   loaded.length = 0;
-  await app.plugins.bounce('provider');
+  await app.plugins.reload('provider');
   await settled();
-  const bounce = { loaded: loaded.splice(0), consumerSaw: [...consumerSaw], consumerDisposed: [...consumerDisposed] };
+  const reload = { loaded: loaded.splice(0), consumerSaw: [...consumerSaw], consumerDisposed: [...consumerDisposed] };
 
   // stop：仍在的激活 abort 各自的 signal，全部插件关停
   const beforeStop = signals.map(signal => signal.aborted);
   await app.stop();
   return {
     cascade,
-    bounce,
+    reload,
     flushed,
     signal: {
       beforeStop,

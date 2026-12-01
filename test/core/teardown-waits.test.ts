@@ -1,4 +1,4 @@
-// 拆卸没有时限：停用、卸载、重启与停机一直等到这次激活交给内核的工作（apply、onDrain / onDispose 返回的 Promise）全部落定。
+// 拆卸没有时限：停用、卸载、重启与停机一直等到这次激活交给内核的工作（apply、onDispose 返回的 Promise）全部落定。
 // 内核不计时：拆卸没返回就是旧实例还在，同一个 id 的新实例在它返回之后才启动。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -83,28 +83,32 @@ describe('拆卸一直等到交给内核的工作落定', () => {
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end']);
   });
 
-  it('收尾段里才登记的收尾：它落定之前，这次激活登记的服务不撤回', async () => {
+  it('开始关时先撤回这次激活登记的服务，再跑清理：清理没落定时服务已经不在，停用还没返回', async () => {
     const { app } = world();
     const gate = deferred();
     const offered = defineService<{ ok: true }>('teardown-waits-offered');
+    const host = app.bind({ services });
+    const seen: unknown[] = [];
     await app.plugin(
       definePlugin({
-        name: 'late-drain',
+        name: 'offering',
         uses: { lifecycle, provide },
         apply({ lifecycle, provide }) {
           provide.use(offered, { ok: true });
-          // 收尾链取走之后登记的收尾就地执行，交回的 Promise 在收尾段结束前被等到
-          lifecycle.use.onDrain(() => void lifecycle.use.onDrain(() => gate.promise));
+          lifecycle.use.onDispose(() => {
+            seen.push(host.services.use.get(offered));
+            return gate.promise;
+          });
         },
       }),
     );
-    const host = app.bind({ services });
-    const disabling = app.plugins.disable('late-drain');
-    expect(await settledAfterAMinute(disabling)).toBe(false);
     expect(host.services.use.get(offered)).toEqual({ ok: true });
+    const disabling = app.plugins.disable('offering');
+    expect(await settledAfterAMinute(disabling)).toBe(false);
+    expect(seen).toEqual([undefined]);
+    expect(host.services.use.get(offered)).toBeUndefined();
     gate.resolve();
     expect(await disabling).toBe(true);
-    expect(host.services.use.get(offered)).toBeUndefined();
     await app.stop();
   });
 
@@ -143,11 +147,11 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     const gate = deferred();
     const events: string[] = [];
     await app.plugin(slowToStop('slow', gate.promise, events));
-    const bouncing = app.plugins.bounce('slow');
-    expect(await settledAfterAMinute(bouncing)).toBe(false);
+    const reloading = app.plugins.reload('slow');
+    expect(await settledAfterAMinute(reloading)).toBe(false);
     expect(events).toEqual(['apply#1', 'dispose#1:start']);
     gate.resolve();
-    expect(await bouncing).toBe(true);
+    expect(await reloading).toBe(true);
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end', 'apply#2']);
     await app.stop();
   });
@@ -162,7 +166,7 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     // 旧实例还没关完，起不了：启用不等，当场返回
     expect(await settledAfterAMinute(app.plugins.enable('slow'))).toBe(true);
     expect(events).toEqual(['apply#1', 'dispose#1:start']);
-    expect(app.plugins.getPlugin('slow')?.state).toBe('pending');
+    expect(app.plugins.getPlugin('slow')?.state).toBe('deactivating');
     gate.resolve();
     expect(await disabling).toBe(true);
     await pluginsSettled(app);
@@ -185,20 +189,6 @@ describe('同一个 id 的新实例在旧实例的拆卸返回之后才启动', 
     expect(await app.plugin(slowToStop('slow', Promise.resolve(), events))).toBe(true);
     expect(events).toEqual(['apply#1', 'dispose#1:start', 'dispose#1:end', 'apply#1']);
     expect(app.plugins.getPlugin('slow')?.state).toBe('active');
-    await app.stop();
-  });
-});
-
-describe('状态条目', () => {
-  it('拆卸在途时条目给出的是目标态', async () => {
-    const { app } = world();
-    const gate = deferred();
-    await app.plugin(slowToStop('slow', gate.promise, []));
-    const disabling = app.plugins.disable('slow');
-    expect(await settledAfterAMinute(disabling)).toBe(false);
-    expect(app.plugins.getStatus().map(entry => entry.state)).toEqual(['disabled']);
-    gate.resolve();
-    await disabling;
     await app.stop();
   });
 });

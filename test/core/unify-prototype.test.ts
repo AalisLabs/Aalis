@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   type App,
@@ -11,6 +12,9 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
+import type { Activation } from '../../packages/core/src/orchestration/activation.js';
+import { closeActivations } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -20,13 +24,14 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // core 对它一无所知。
 // ════════════════════════════════════════════════════════════
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+/** 让出一轮宏任务：只绕微任务的工作（服务变更引出的跟随、不等外部的关闭）在这之前都已做完 */
+const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 // ----- 未知第三方能力：契约（描述符 + 类型）-----
 
 interface HubItem {
   name: string;
-  /** 这条登记的退订行为：同步 / 慢异步 / 异步拒绝 / 同步抛错 */
+  /** 这条登记的退订行为：同步 / 隔一轮宏任务才落定 / 异步拒绝 / 同步抛错 */
   off?: 'sync' | 'slow' | 'reject' | 'throw';
   /** 登记时抛错（模拟业务校验失败） */
   failOnRegister?: boolean;
@@ -69,7 +74,7 @@ function makeHub(tag = 'hub'): HubService {
           throw new Error(`off ${item.name} 同步抛错`);
         }
         if (item.off === 'slow') {
-          return sleep(30).then(() => {
+          return turn().then(() => {
             remove();
             settled.push(item.name);
           });
@@ -88,9 +93,13 @@ function makeHub(tag = 'hub'): HubService {
 
 // ----- 测试世界 -----
 
-const apps: App[] = [];
+const worlds: Array<{ app: App; created: Activation[] }> = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const { app, created } of worlds.splice(0)) {
+    // 白盒建的激活不归插件管理，停机不替它们定下要关；根等名下的激活都关完才开始关，所以先关掉它们
+    await closeActivations(activationHost(app), ...created);
+    await app.stop().catch(() => {});
+  }
 });
 
 function world() {
@@ -103,8 +112,15 @@ function world() {
     child: () => logger,
   };
   const app = createInspectableApp({ logLevel: 'error', logger });
-  apps.push(app);
-  return { app, warnings, host: app.bind({ provide, services }) };
+  const created: Activation[] = [];
+  worlds.push({ app, created });
+  /** 白盒建一个插件激活（不经插件管理） */
+  const create = (id: string): Activation => {
+    const activation = activationHost(app).create(id);
+    created.push(activation);
+    return activation;
+  };
+  return { app, warnings, create, host: app.bind({ provide, services }) };
 }
 
 /** 提供 zz-hub 的插件（第三方提供者，走同一套定义入口） */
@@ -150,17 +166,17 @@ describe('目标接口：声明描述符，拿按激活绑定的接口', () => {
 
 describe('资源身份：同名不同激活互不清扫', () => {
   it('两个同 id 的激活各登记一条，拆掉一个不清掉另一个的', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
-    const left = activationHost(app).create('dup');
-    const right = activationHost(app).create('dup');
+    const left = create('dup');
+    const right = create('dup');
     activationHost(app).bind(left, { hub }).hub.use.register({ name: 'from-left' });
     activationHost(app).bind(right, { hub }).hub.use.register({ name: 'from-right' });
     expect(instance.list()).toEqual(['from-left', 'from-right']);
-    await left.disposeAsync();
+    await closeActivations(activationHost(app), left);
     expect(instance.list(), '撤回按这次激活的句柄，不按 id 字符串').toEqual(['from-right']);
-    await right.disposeAsync();
+    await closeActivations(activationHost(app), right);
     expect(instance.list()).toEqual([]);
   });
 
@@ -342,21 +358,21 @@ describe('失败回滚', () => {
   });
 
   it('登记时提供者在场且 register 抛错：原样抛给调用方，归属表里不留半条', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
-    const activation = activationHost(app).create('p');
+    const activation = create('p');
     const bound = activationHost(app).bind(activation, { hub }).hub;
     expect(() => bound.use.register({ name: 'bad', failOnRegister: true })).toThrow('拒绝登记');
     const second = makeHub('second');
     host.provide.use(hub, second, { priority: 9, entryId: 'root/second' });
-    await sleep(0);
+    await turn();
     expect(second.list(), '失败的登记不在归属表里，不会被重挂').toEqual([]);
   });
 });
 
 describe('关闭契约', () => {
-  it('批量撤回：同步抛错、异步拒绝各自隔离，慢撤回被 disposeAsync 等到；无未处理拒绝', async () => {
+  it('批量撤回：同步抛错、异步拒绝各自隔离，慢撤回被卸载等到；无未处理拒绝', async () => {
     const { app, warnings } = world();
     const instance = makeHub();
     await app.plugin(hubProvider(instance));
@@ -379,7 +395,7 @@ describe('关闭契约', () => {
       await app.plugins.unload('mixed');
       expect(instance.settled, '返回时慢撤回已落地').toEqual(['slow']);
       expect(instance.list()).toEqual([]);
-      await sleep(10);
+      await turn();
     } finally {
       process.off('unhandledRejection', onEscape);
     }
@@ -389,29 +405,27 @@ describe('关闭契约', () => {
   });
 
   it('手动退订与同键替换启动的异步撤回，由随后的关闭等到', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
-    const activation = activationHost(app).create('p');
+    const activation = create('p');
     const bound = activationHost(app).bind(activation, { hub }).hub;
     const off = bound.use.register({ name: 'manual', off: 'slow' });
     bound.use.register({ name: 'replaced', off: 'slow' });
     bound.use.register({ name: 'replaced' }); // 同键替换：旧登记的慢撤回还没完成
     off();
     expect(instance.settled).toEqual([]);
-    await activation.disposeAsync();
+    await closeActivations(activationHost(app), activation);
     expect(instance.settled.sort()).toEqual(['manual', 'replaced']);
     expect(instance.list()).toEqual([]);
   });
 
-  it('关闭中迟到的登记（apply 跨 await）：被拒并记 warn，不进枢纽；迟到的 onDispose 仍被执行', async () => {
+  it('关闭中迟到的登记（apply 跨 await）：被拒，同一次激活只记一条 warn、点出头一条，不进枢纽；迟到的 onDispose 仍被执行', async () => {
     const { app, warnings } = world();
     const instance = makeHub();
     await app.plugin(hubProvider(instance));
-    let release!: () => void;
-    const gate = new Promise<void>(r => {
-      release = r;
-    });
+    const started = deferred();
+    const gate = deferred();
     let lateCleanup = false;
     const registering = app.plugin(
       definePlugin({
@@ -419,38 +433,42 @@ describe('关闭契约', () => {
         uses: { hub, lifecycle },
         async apply({ hub, lifecycle }) {
           hub.use.register({ name: 'early' });
-          await gate;
+          started.resolve();
+          await gate.promise;
           hub.use.register({ name: 'late' });
+          hub.use.register({ name: 'later' });
           lifecycle.use.onDispose(() => {
             lateCleanup = true;
           });
         },
       }),
     );
-    await sleep(5);
+    await started.promise;
     expect(instance.list()).toEqual(['early']);
     const unloading = app.plugins.unload('late');
-    await sleep(5);
-    release();
+    gate.resolve();
     await registering;
     await unloading;
     expect(instance.list()).toEqual([]);
-    expect(warnings.some(w => w.includes('已关闭，忽略 zz-hub 登记 "late"'))).toBe(true);
+    expect(warnings.filter(w => w.includes('正在关，不再收新的登记'))).toEqual([
+      '激活 "late" 正在关，不再收新的登记（头一条被拒的是 zz-hub 登记 "late"）',
+    ]);
     expect(lateCleanup, '迟到的资源清理不泄漏').toBe(true);
   });
 
   it('旧退订对已被替换的登记无动作；重复关闭幂等', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
-    const activation = activationHost(app).create('p');
+    const activation = create('p');
     const bound = activationHost(app).bind(activation, { hub }).hub;
     const oldOff = bound.use.register({ name: 'x' });
     bound.use.register({ name: 'x' });
     oldOff();
     expect(instance.list()).toEqual(['x']);
-    await Promise.all([activation.disposeAsync(), activation.disposeAsync()]);
-    await activation.disposeAsync();
+    const kernel = activationHost(app);
+    await Promise.all([closeActivations(kernel, activation), closeActivations(kernel, activation)]);
+    await closeActivations(kernel, activation);
     expect(instance.list()).toEqual([]);
   });
 });

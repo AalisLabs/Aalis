@@ -37,7 +37,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 | `createConfigStore(initial, provider?, secrets?)` | 配置文档：内存态加危险键闸，读写方法与 `HostConfig` 相同；落盘委托给 `provider.save`（不提供表示宿主不持久化，保存立即兑现、不写盘），外部变更经 `provider.watch` 接入。`secrets`（`{ values, provider? }`）是密钥存储：给了才把密钥字段拆进它、文档里只留引用，`resolvePluginConfig(id, schema)` 把文档形态解析成交给 core 的配置；落盘时先写密钥再写文档。密钥文件拒写之后，下一次密钥文件变更按文件核对。不给时密钥照旧以明文留在文档里。本身不碰文件。 |
 | `installHostConfig(app, store, opts?)` | 把文档作为 `host-config` 服务独占登记在根激活上，并应用文档里的服务偏好。`opts` 传交给配置同步的同一份，`host-config` 的 `trimUnknownFields` 据此声明宿主的裁剪政策（缺省为裁剪）。插件拿到的 `save()` 兑现即已落盘（宿主不持久化时立即兑现、不写盘），失败以拒绝传出并已记一笔日志（拒写记告警，其它记 error）；`applyPluginConfig` 在这里实现，插件拿到的 `setPluginConfig` 拒收密钥字段上的明文。须在登记任何插件之前调用。 |
 | `withPluginConfigSync(app, store, opts?)` | 加载政策：返回交给 `createPluginDiscovery` 的 `options`（`{ prepare }`）。发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档，默认裁剪 schema 外字段，并把密钥字段上的明文移进密钥存储；这一批有改动就落盘一次（冷启动整批一次）。某个定义同步时抛错只记该条、不登记它。 |
-| `syncPluginDefaults` / `handleConfigChanged` / `installConfigHotReload` | 同一政策的其余入口，参数为 `(app, store, opts?)`，后两者在 `store` 之后另收发现驱动 `discovery`；`syncPluginDefaults` 与 `handleConfigChanged` 另收可选的尾参数 `previous`（变更前的文档，热重载时作拆密钥的基线，`installConfigHotReload` 自动传）。三者依次：为已登记实例补默认值并裁剪（在册而文档里没有配置段的后缀实例除外，它等着卸载，同步与重载都不碰）；处理外部变更（文件里已没有配置段的后缀实例卸载，其余实例解析后的配置与运行态有差异的经 `updateConfig` 重建（禁用插件只换配置、保持禁用），新出现的后缀实例经 `discovery.registerConfiguredInstances()` 登记）；接管变更监听：应用开始停机之后（`app.stopping`）到来的变更不再重载，监听在宿主根收尾时摘掉。 |
+| `syncPluginDefaults` / `handleConfigChanged` / `installConfigHotReload` | 同一政策的其余入口，参数为 `(app, store, opts?)`，后两者在 `store` 之后另收发现驱动 `discovery`；`syncPluginDefaults` 与 `handleConfigChanged` 另收可选的尾参数 `previous`（变更前的文档，热重载时作拆密钥的基线，`installConfigHotReload` 自动传）。三者依次：为已登记实例补默认值并裁剪（在册而文档里没有配置段的后缀实例除外，它等着卸载，同步与重载都不碰）；处理外部变更（文件里已没有配置段的后缀实例卸载，其余实例解析后的配置与运行态有差异的经 `reload(id, { config })` 重建（禁用插件只换配置、保持禁用），新出现的后缀实例经 `discovery.registerConfiguredInstances()` 登记）；接管变更监听：应用开始停机之后（`app.stopping`）到来的变更不再重载，监听在宿主根清理时摘掉。 |
 | `createHostRestart(app, strategy)` | `host-restart` 服务的实现（`@aalis/api-host-restart`）：受理一次重启请求，下一个微任务里把控制交给重启策略 `strategy.restart({ stop, rollback })`，停机与换新实例的时序由策略决定。只受理一次：已受理过的再调记 debug 后返回；未受理过而停机已开始时抛错；策略失败只记 error。 |
 | `createProcessRespawnStrategy({ appDir })` | 进程级重启策略（子进程重生；开发模式在安装集里找本地 tsx）。可选的 `signal` 由宿主在因终止信号发起停机时 abort：重启途中收到终止信号的，还没启动新进程就不再启动，已启动、还没报就绪的让它停下（给它的进程组发 SIGTERM；Windows 上是强制结束），进程由那次停机结束，不等新进程退出：它在后台停下，这期间还占着实例锁。 |
 | `createServiceRestartStrategy(hooks?)` / `SERVICE_RESTART_EXIT_CODE` | 服务形态的重启策略：停掉 App 后以 75 退出，由服务管理器重新启动进程（见「实例锁」的服务形态重启）。`hooks.beforeExit` 在退出前等到落定（被拒时记一条、照样退出），`startAalis` 在这里把文件日志写完；`hooks.signal` 同上，退出之前 abort 了就不以 75 退出。 |
@@ -55,7 +55,7 @@ WebUI 的历史分页与 CLI 的启动恢复都依赖这一点。
 `startAalis` 在加载器导入定义后、Core 注册之前同步插件配置：从 `configSchema` 补齐默认值，
 默认裁剪未知字段，再让首次 `apply` 读取该配置。主实例与已配置的复用实例使用同一规则；
 `configSync.trimUnknownFields: false` 可保留未知字段。同一步把密钥字段上的明文移进 `secrets.yaml`、原处换成引用。首次加载批次合并为一次保存，后续市场
-重扫描也在激活前同步并保存。配置热重载（`aalis.config.yaml` 或 `secrets.yaml` 被外部修改）复用相同规则，通过 `updateConfig` 重建有变更的插件（禁用插件只换配置、保持禁用，启用时按新配置激活），卸载文件里已没有配置段的后缀实例，并登记新出现的后缀实例。
+重扫描也在激活前同步并保存。配置热重载（`aalis.config.yaml` 或 `secrets.yaml` 被外部修改）复用相同规则，通过 `reload(id, { config })` 重建有变更的插件（禁用插件只换配置、保持禁用，启用时按新配置激活），卸载文件里已没有配置段的后缀实例，并登记新出现的后缀实例。
 直接组装 `App` 的宿主仍自行决定配置政策；Core 不解释 schema，也不替运行中的实例改配置。
 
 ## 数据目录
@@ -129,7 +129,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths`、`host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接默认日志中枢）与 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
 6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan`、`loaded` 与 `declaredProvides` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）。
-7. **热重载**：`installConfigHotReload(app, store, discovery, opts.configSync)`，文件里新出现的后缀实例经发现驱动登记；应用开始停机之后到来的变更不再重载，宿主根收尾时摘掉监听。
+7. **热重载**：`installConfigHotReload(app, store, discovery, opts.configSync)`，文件里新出现的后缀实例经发现驱动登记；应用开始停机之后到来的变更不再重载，宿主根清理时摘掉监听。
 
 ## 两种部署模型（同一套契约，两个加载器）
 

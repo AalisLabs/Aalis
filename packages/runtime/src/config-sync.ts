@@ -2,10 +2,10 @@
 // config-sync —— 插件配置同步政策 + 配置热重载编排（宿主政策层）
 //
 //   - syncPluginDefaults：schema 派生默认值回填 + 按 configSchema 裁剪未知字段 + 密钥字段上的明文移进密钥存储
-//   - handleConfigChanged / installConfigHotReload：配置外部变更的 diff + bounce 编排（后缀实例随文件增删登记或卸载）
+//   - handleConfigChanged / installConfigHotReload：配置外部变更的 diff 与重载编排（后缀实例随文件增删登记或卸载）
 //
-// 这些是**政策**（要不要裁剪、怎么合并、何时 bounce）。配置文档在 config-store，core 只持有
-// 运行态与 updateConfig 机制。不接本模块的嵌入式宿主将没有自动配置同步与热重载——需要时用
+// 这些是**政策**（要不要裁剪、怎么合并、何时重载）。配置文档在 config-store，core 只持有
+// 运行态与 reload 机制。不接本模块的嵌入式宿主将没有自动配置同步与热重载——需要时用
 // 公开 API 自行编排。
 // ============================================================
 
@@ -34,7 +34,7 @@ function rootOf(app: App): ReturnType<typeof bindRoot> {
  * 只有卸载碰它：同步会把默认值当成它的新配置段写回文件，重载会让它带着默认值重新激活。各轮热重载不排队，
  * 判断一律按当前文档现取，一轮开头的名单在它等待期间可能已经过时
  */
-function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
+export function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
   return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(store.get('plugins'), instanceId);
 }
 
@@ -130,7 +130,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
 
 /**
  * 配置外部变更时的处理：先核对服务偏好（全局与本插件），卸载文件里已没有配置段的 `name:suffix` 实例，再按启动路径同一政策同步，
- * 重新计算各插件配置并热重载差异（updateConfig → bounce），最后经发现驱动登记文件里新出现的后缀实例
+ * 重新计算各插件配置并热重载差异（reload 换配置），最后经发现驱动登记文件里新出现的后缀实例
  * （判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好的基线（不给时只应用新文档里的），也交给同步作拆密钥的基线
  * （见 {@link syncPluginDefaults}）。
  * 结束时（成功与失败都一样）文档与 `previous` 不同就发 host-config:changed（带 document）：热重载换下整份文档，不经 host-config
@@ -160,11 +160,11 @@ export async function handleConfigChanged(
     const synced = syncPluginDefaults(app, store, opts, previous);
     for (const id of synced) app.logger.debug(`热重载配置同步: ${id}`);
 
-    // 启用中的插件由 updateConfig 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
+    // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
     // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
     for (const status of app.plugins.getStatus()) {
       const next = configToReload(app, store, status.instanceId, '配置已变更');
-      if (next) await app.plugins.updateConfig(status.instanceId, next);
+      if (next) await app.plugins.reload(status.instanceId, { config: next });
     }
     // 按上面已规范化的文档登记，首次 apply 即带默认值
     await discovery.registerConfiguredInstances();
@@ -178,8 +178,8 @@ export async function handleConfigChanged(
 }
 
 /**
- * 接管配置外部变更监听（provider 不支持 watch 时为 no-op）。应用开始停机之后到来的变更不再重载；监听在宿主根收尾时
- * 摘掉（那时插件都已收尾）。startAalis 默认调用；嵌入式宿主可自行选择是否接。
+ * 接管配置外部变更监听（provider 不支持 watch 时为 no-op）。应用开始停机之后到来的变更不再重载；监听在宿主根清理时
+ * 摘掉（那时插件都已关完）。startAalis 默认调用；嵌入式宿主可自行选择是否接。
  */
 export function installConfigHotReload(
   app: App,
@@ -190,12 +190,12 @@ export function installConfigHotReload(
   store.watch(previous => {
     if (!app.stopping) void handleConfigChanged(app, store, discovery, opts, previous);
   });
-  app.bind({ lifecycle }).lifecycle.use.onDrain(() => store.unwatch());
+  app.bind({ lifecycle }).lifecycle.use.onDispose(() => store.unwatch());
 }
 
 /**
  * 按文档重新解析一个已登记实例的配置，悬空引用记 error。与运行态相同、或它是等着卸载的后缀实例时返回 undefined；不同则按状态记一行（`change` 是起因，
- * 如「配置已变更」）并返回新配置，由调用方交给 updateConfig（即 bounce；禁用态只换配置、保持禁用）。
+ * 如「配置已变更」）并返回新配置，由调用方交给 reload（禁用态只换配置、保持禁用）。
  * 热重载与改了共用密钥之后的重载共用；不在这里 await，没有改动时调用方一路同步走完
  */
 export function configToReload(

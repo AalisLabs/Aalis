@@ -298,7 +298,7 @@ function startCli(caps: Caps): void {
   // 没有正在初始化的插件之后才接管终端：接管之后直接写终端的输出落在界面那一屏上，进程退出时随界面一起收起，还在初始化的
   // 插件出的致命报错因此留不住；输入的消息也要交给后面的整条处理链。plugins.watch 在插件状态可能变了时通知（本插件这一次
   // 初始化落定之后也有一次），通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。
-  // 停机开始之后、本激活已开始关闭时不通知，也就不接管
+  // 正在关的不等：关不完的插件不该挡住接管。停机开始之后、本激活已被定下要关时不通知，也就不接管
   const taking = caps.plugins.use.watch(() => {
     if (caps.plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
     taking();
@@ -417,9 +417,9 @@ class CliTui {
   }
 
   /**
-   * 有插件无法启动时在欢迎行下面指路（界面在没有正在初始化的插件之后才启动，该起的此刻都已起来过）：数目是失败与缺服务
-   * 之和（缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），与 /doctor 的「失败」「未就绪」两项一致；有 doctor
-   * 指令时指向它，没有时指向日志页
+   * 有插件无法启动时在欢迎行下面指路（界面在没有正在初始化的插件之后才启动，该起的此刻都已起来过；失败的按失败说明认，
+   * 回滚还没做完的也算）：数目是失败与缺服务之和（缺服务按 api-doctor 的共享判据，只在等别的插件启动的不算），与 /doctor 的
+   * 「失败」「未就绪」两项一致；有 doctor 指令时指向它，没有时指向日志页
    */
   private pointToUnready(): void {
     const status = this.caps.plugins.use.getStatus();
@@ -428,7 +428,7 @@ class CliTui {
       source.present ? source.use.declaredProvides(name) : [],
     );
     const lacking = [...unmet.values()].filter(u => u.lacking.length > 0);
-    const count = status.filter(p => p.state === 'error').length + lacking.length;
+    const count = status.filter(p => p.error !== undefined).length + lacking.length;
     if (count === 0) return;
     const hint = (this.caps.commands.present ? this.caps.commands.use.has('doctor') : undefined)
       ? t('unreadyDoctor', { count, command: chalk.cyan('/doctor') })

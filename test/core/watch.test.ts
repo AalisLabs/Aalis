@@ -14,13 +14,14 @@ import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { PluginManager } from '../../packages/core/src/orchestration/plugin.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
+import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // watch：「可能变了，请重读」的订阅。选择层的 caps.xxx.watch 看一个服务的提供者与选择，plugins.watch 看插件状态，
 // 两处同一套规则：
 //   - 登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；
-//   - 已退订的、订阅方已开始关闭的不调；抛错与拒绝只记在订阅方名下；
-//   - 关闭后登记拒收；订阅随这次激活撤回。
+//   - 已退订的、订阅方已被定下要关的不调；抛错与拒绝只记在订阅方名下；
+//   - 被定下要关之后登记拒收，同一次激活只告警一条；订阅随这次激活撤回。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -151,28 +152,54 @@ describe('选择层的 watch', () => {
     expect(calls).toBe(1);
   });
 
-  it('订阅方开始关闭之后不调：收尾期间的变化、关完之后的变化都不通知', async () => {
+  it('订阅方被定下要关之后不调：开始关之前的变化、关完之后的变化都不通知', async () => {
     const { app } = await world();
     let calls = 0;
-    const host = app.bind({ provide });
+    const held = defineService<object>('watch-test:held');
     await app.plugin(
       definePlugin({
         name: 'watcher',
-        uses: { lifecycle, model: optional(model) },
+        uses: { provide, model: optional(model) },
         apply(caps) {
           caps.model.watch(() => void calls++);
-          // 收尾期间名单变了：此刻本激活已开始关闭
-          caps.lifecycle.use.onDrain(async () => {
-            host.provide.use(model, { tag: 'during-drain' }, { entryId: 'd' });
-            await tick();
-          });
+          caps.provide.use(held, {});
         },
       }),
     );
-    await app.plugins.disable('watcher');
-    host.provide.use(model, { tag: 'after-close' }, { entryId: 'e' });
-    await tick();
-    expect(calls).toBe(0);
+    // required watcher 所发布服务的插件卡在清理里：watcher 被定下要关之后一直等它关完，这段时间还没开始关
+    const entered = deferred();
+    const gate = deferred();
+    await app.plugin(
+      definePlugin({
+        name: 'user',
+        uses: { held, lifecycle },
+        apply: ({ lifecycle }) =>
+          void lifecycle.use.onDispose(() => {
+            entered.resolve();
+            return gate.promise;
+          }),
+      }),
+    );
+    // 宿主的订阅登记在 watcher 之后：它的回调被调时，同一次变更给 watcher 排下的那一次已经轮过
+    const host = app.bind({ provide, model: optional(model) });
+    let heard = deferred();
+    host.model.watch(() => heard.resolve());
+    const change = async (tag: string) => {
+      heard = deferred();
+      host.provide.use(model, { tag }, { entryId: tag });
+      await heard.promise;
+    };
+    await change('before');
+    expect(calls, '定下之前照常通知').toBe(1);
+
+    const disabling = app.plugins.disable('watcher');
+    await entered.promise;
+    expect(app.plugins.getPlugin('watcher')?.state).toBe('deactivating');
+    await change('decided');
+    gate.resolve();
+    await disabling;
+    await change('after-close');
+    expect(calls).toBe(1);
   });
 
   it('回调抛错或拒绝：只记在订阅方名下，别的订阅者照常收到', async () => {
@@ -210,7 +237,7 @@ describe('选择层的 watch', () => {
     ]);
   });
 
-  it('激活已开始关闭之后登记：拒收并告警', async () => {
+  it('激活被定下要关之后登记：拒收，同一次激活只告警一条', async () => {
     const { app, warns } = await world();
     let calls = 0;
     let selection!: { watch(fn: () => void): () => void };
@@ -226,10 +253,16 @@ describe('选择层的 watch', () => {
     await app.plugins.disable('p');
     // 拒收时交回的退订是空操作
     selection.watch(() => void calls++)();
-    app.bind({ provide }).provide.use(model, { tag: 'a' });
-    await tick();
+    selection.watch(() => void calls++);
+    // 宿主的订阅登记在后：它的回调被调时，排在它前面的那些已经轮过
+    const host = app.bind({ provide, model: optional(model) });
+    const heard = deferred();
+    host.model.watch(() => heard.resolve());
+    host.provide.use(model, { tag: 'a' });
+    await heard.promise;
     expect(calls).toBe(0);
-    expect(warns).toEqual(['[aalis:p] 激活 "p" 已关闭，忽略 watch-test:model 的 watch']);
+    // 同一次激活被拒的登记只记头一条
+    expect(warns).toEqual(['[aalis:p] 激活 "p" 正在关，不再收新的登记（头一条被拒的是 watch-test:model 的 watch）']);
   });
 });
 
@@ -267,7 +300,7 @@ describe('plugins.watch', () => {
     await tick();
     expect(latest()).toBe('a=active');
 
-    await app.plugins.bounce('a');
+    await app.plugins.reload('a');
     await tick();
     expect(latest()).toBe('a=active');
 
@@ -408,7 +441,7 @@ describe('plugins.watch', () => {
     ]);
   });
 
-  it('激活已开始关闭之后登记：拒收并告警', async () => {
+  it('激活被定下要关之后登记：拒收，同一次激活只告警一条', async () => {
     const { app, warns } = await world();
     let calls = 0;
     let handle!: { watch(fn: () => void): () => void };
@@ -423,10 +456,17 @@ describe('plugins.watch', () => {
     );
     await app.plugins.disable('observer');
     handle.watch(() => void calls++);
+    handle.watch(() => void calls++);
+    // 宿主的订阅登记在后：它的回调被调时，排在它前面的那些已经轮过
+    const heard = deferred();
+    app.plugins.watch(() => heard.resolve());
     await app.plugin(definePlugin({ name: 'x', apply() {} }));
-    await tick();
+    await heard.promise;
     expect(calls).toBe(0);
-    expect(warns).toEqual(['[aalis:observer] 激活 "observer" 已关闭，忽略 plugins 的 watch']);
+    // 同一次激活被拒的登记只记头一条
+    expect(warns).toEqual([
+      '[aalis:observer] 激活 "observer" 正在关，不再收新的登记（头一条被拒的是 plugins 的 watch）',
+    ]);
   });
 });
 
@@ -457,7 +497,7 @@ describe('订阅的摘除', () => {
     const resources = new Resources('r', quiet);
     const { hooked, hook } = source();
     resources.watch('x', hook, () => {});
-    await resources.disposeAsync();
+    await resources.close();
     expect(hooked.size).toBe(0);
   });
 

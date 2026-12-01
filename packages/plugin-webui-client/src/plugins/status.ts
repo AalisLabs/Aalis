@@ -12,7 +12,7 @@ import { labelOf, type PluginRow } from './list';
 
 interface PluginStatus {
   state?: 'attention' | 'error' | 'running' | 'inactive';
-  /** 运行中、启动中、缺服务、等待启动、待配置、失败、已停用 */
+  /** 运行中、启动中、正在关、缺服务、等待启动、待配置、失败、已停用 */
   short: string;
 }
 
@@ -35,6 +35,8 @@ export function statusOf(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigure
       return { short: tr('running') };
     case 'activating':
       return { state: 'running', short: tr('stateStarting') };
+    case 'deactivating':
+      return { state: 'running', short: tr('stateClosing') };
     case 'pending':
       return row.lacking.length > 0
         ? { state: 'attention', short: tr('stateLacking') }
@@ -72,9 +74,9 @@ export function byRoot(lacking: readonly UnmetService[]): UnmetService[] {
 }
 
 /** 写原因要读的 */
-type Reasoned = Pick<PluginRow, 'state' | 'error' | 'lacking' | 'waiting' | 'unconfigured'>;
+type Reasoned = Pick<PluginRow, 'state' | 'waitingFor' | 'error' | 'lacking' | 'waiting' | 'unconfigured'>;
 
-/** 状态与原因写成一句：「缺服务：…」「等待启动：…」「待配置：…」「失败：…」，没有原因时只写状态 */
+/** 状态与原因写成一句：「缺服务：…」「等待启动：…」「正在关：在等 …」「待配置：…」「失败：…」，没有原因时只写状态 */
 export function statusLine(row: Reasoned, find: FindPlugin): string {
   const { short } = statusOf(row);
   const reason = reasonOf(row, find);
@@ -82,14 +84,18 @@ export function statusLine(row: Reasoned, find: FindPlugin): string {
 }
 
 /**
- * 状态短句之后的原因：缺服务按根写各条链，等待启动写在等的根插件（链的最后一个），待配置写没填的键，
- * 失败写失败说明
+ * 状态短句之后的原因：缺服务按根写各条链，等待启动写在等的根插件（链的最后一个），正在关写它在等的别的插件（没在等别的
+ * 插件时不写），待配置写没填的键，失败写失败说明
  */
 export function reasonOf(row: Reasoned, find: FindPlugin): string | undefined {
   if (row.state === 'pending') {
     if (row.lacking.length > 0) return text(textClauses(byRoot(row.lacking).map(unmet => unmetText(unmet, find))));
     const waited = new Set(row.waiting.map(({ chain }) => pluginName(chain[chain.length - 1], find)));
     return waited.size > 0 ? listText([...waited]) : undefined;
+  }
+  if (row.state === 'deactivating') {
+    const waited = (row.waitingFor ?? []).map(instance => pluginName(instance, find));
+    return waited.length > 0 ? tr('closingWaitsFor', { names: waited }) : undefined;
   }
   if (row.state === 'error')
     return row.unconfigured.length > 0 ? listText(row.unconfigured) : (row.error ?? tr('reasonInLogs'));

@@ -581,7 +581,7 @@ describe('启动偏好与文档的边界', () => {
     expect(seen).toEqual(['low']);
   });
 
-  it('管理动作只改运行态：disable / enable / updateConfig 之后文档与落盘次数都不变', async () => {
+  it('管理动作只改运行态：disable / enable / reload 之后文档与落盘次数都不变', async () => {
     let saves = 0;
     const { app, store } = track(
       hostedApp(
@@ -601,7 +601,7 @@ describe('启动偏好与文档的边界', () => {
     expect(await app.plugins.disable('p')).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
     expect(await app.plugins.enable('p')).toBe(true);
-    expect(await app.plugins.updateConfig('p', { v: 2 })).toBe(true);
+    expect(await app.plugins.reload('p', { config: { v: 2 } })).toBe(true);
     expect(app.plugins.getPlugin('p')?.config).toEqual({ v: 2 });
 
     expect(store.getAll()).toEqual(before);

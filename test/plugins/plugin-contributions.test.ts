@@ -4,7 +4,7 @@ import { App, definePlugin } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { Registry } from '../../packages/plugin-contributions/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 
 // plugin-contributions 的登记表经 contributions 门面（归属表）使用：全局键、同键替换、随激活撤回。
 
@@ -14,7 +14,7 @@ const POINT = '__t:point' as never;
 
 type Spec = { id: string; payload?: string };
 
-/** 根上登记 plugin-contributions 的登记表；at(id) 建一个子激活并绑定它的 contributions 门面 */
+/** 根上登记 plugin-contributions 的登记表；at(id) 建一个子激活并绑定它的 contributions 门面，close 把一个激活关掉并等它关完 */
 function world() {
   const root = createActivationFixture();
   const registry = new Registry();
@@ -24,7 +24,11 @@ function world() {
     registry,
     caps: root.host.bind(activation, { contributions }),
   });
-  return { ...bind(root.activation), at: (id: string) => bind(root.host.create(id)) };
+  return {
+    ...bind(root.activation),
+    at: (id: string) => bind(root.host.create(id)),
+    close: (activation: Activation) => closeActivations(root.host, activation),
+  };
 }
 
 /** 单个子激活 id 的夹具（'root' 即根自身） */
@@ -101,7 +105,7 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
     const b = root.at('plugin-b');
     a.caps.contributions.use.contribute(POINT, { id: 'x' } as never);
     b.caps.contributions.use.contribute(POINT, { id: 'y' } as never);
-    await a.activation.disposeAsync();
+    await root.close(a.activation);
     const keys = root.caps.contributions.use.collect(POINT).map(e => e.key);
     expect(keys).toEqual(['plugin-b/y']);
   });
@@ -121,7 +125,8 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
   });
 
   it('同键反复重注册不在撤回链上累积闭包（替换时摘旧登记）', async () => {
-    const ctx = makeFixture('plugin-a');
+    const root = world();
+    const ctx = root.at('plugin-a');
     // 首次登记挂上一条跟随提供者的撤回（归属表随提供者换人重挂），基线取在它之后
     ctx.caps.contributions.use.contribute(POINT, { id: 'k', payload: 'v0' } as never);
     const before = ctx.activation.resources.withdrawals.labels().length;
@@ -131,7 +136,7 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
     // 贡献不逐条进撤回链，链长不变（否则 50 个旧闭包滞留、旧 build 无法 GC）
     expect(ctx.activation.resources.withdrawals.labels().length).toBe(before);
     // 不进链的那份登记仍随激活关闭整体切断
-    await ctx.activation.disposeAsync();
+    await root.close(ctx.activation);
     expect(ctx.caps.contributions.use.collect(POINT)).toHaveLength(0);
   });
 
@@ -179,9 +184,9 @@ describe('plugin-contributions 登记表 / contributions 门面', () => {
     const root = world();
     const dead = root.at('plugin-a');
     dead.caps.contributions.use.contribute(POINT, { id: 'blk', payload: 'old' } as never);
-    await dead.activation.disposeAsync();
+    await root.close(dead.activation);
 
-    // bounce 后的新实例（同 ctx.id → 同全局键）
+    // reload 后的新实例（同 ctx.id → 同全局键）
     const alive = root.at('plugin-a');
     alive.caps.contributions.use.contribute(POINT, { id: 'blk', payload: 'new' } as never);
 

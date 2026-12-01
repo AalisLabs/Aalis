@@ -948,14 +948,17 @@ describe('结算', () => {
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
   });
 
-  it('会话服务拆卸：没结的审批按 cancelled 结算并告诉模型；停用完成时审计已经写完', async () => {
+  it('会话服务拆卸：没结的审批按 cancelled 结算并告诉模型，结算推给拿到过它的连接；停用完成时审计已经写完', async () => {
     const { app, mine, connect, request, flush, auditFile } = await setup();
-    await connect();
+    const c = await connect();
     const r = request(mine);
     await flush();
     vi.useRealTimers();
     await app.plugins.disable(sessionServerPlugin.name);
     expect(r.outcome).toMatchObject({ approved: false, source: 'shutdown' });
+    expect(c.notifications('approval/settled')).toMatchObject([
+      { approvalId: pushed(c)[0].id, state: 'cancelled', source: 'shutdown' },
+    ]);
     expect(r.outcome?.approved === false && r.outcome.message).toContain('审批服务已停止');
     const lines = readFileSync(auditFile, 'utf8').split('\n').filter(Boolean);
     expect(lines.map(line => JSON.parse(line).type)).toEqual(['request', 'decision']);

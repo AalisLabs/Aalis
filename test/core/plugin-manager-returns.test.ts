@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { App, config, definePlugin, LogHub, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import { App, definePlugin, LogHub, lifecycle, type PluginDefinition } from '../../packages/core/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理动作返回值的统一口径（PluginManagerService 的 JSDoc）：
 //   false = 主体不在注册表，或本次动作被状态 / 政策规则挡下；true = 其余，含幂等。
-// 本文件测六个动作的返回值、register 被拒时的日志级别，与 App.plugin 的转发。
+// 本文件测五个动作的返回值、register 被拒时的日志级别，与 App.plugin 的转发。
 
 function silentApp(): App {
   return new App({ logLevel: 'error' });
@@ -126,33 +127,35 @@ describe('unload 的返回值', () => {
     const app = silentApp();
     expect(await app.plugins.unload('nobody')).toBe(false);
 
-    let release!: () => void;
-    const gate = new Promise<void>(r => {
-      release = r;
-    });
+    const gate = deferred();
+    const cleaning = deferred();
     await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDispose(() => gate);
+          lifecycle.use.onDispose(() => {
+            cleaning.resolve();
+            return gate.promise;
+          });
         },
       }),
     );
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
 
-    const first = app.plugins.unload('p'); // 卡在 onDispose 上，state 已是 'disposed'
-    await new Promise<void>(r => setTimeout(r, 0));
-    expect(app.plugins.getPlugin('p')?.state).toBe('disposed');
-    const second = app.plugins.unload('p'); // 撞上在途卸载：join，不是拒绝
-    release();
+    const first = app.plugins.unload('p');
+    await cleaning.promise;
+    // 卡在 onDispose 上：还在关，没离开注册表
+    expect(app.plugins.getPlugin('p')?.state).toBe('deactivating');
+    const second = app.plugins.unload('p'); // 撞上在途卸载：等那一次，不是拒绝
+    gate.resolve();
     expect(await Promise.all([first, second])).toEqual([true, true]);
     expect(app.plugins.getPlugin('p')).toBeUndefined();
     await app.stop();
   });
 });
 
-describe('enable / disable / bounce 的 false 分支（口径句里点名的「主体不在注册表」与「被规则挡下」）', () => {
+describe('enable / disable / reload 的 false 分支与停用着的登记', () => {
   it('主体不在注册表：三个动作都是 false，且各记一条 debug 而非静默', async () => {
     const hub = new LogHub();
     const lines: string[] = [];
@@ -160,49 +163,18 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
     const app = new App({ logLevel: 'debug', logHub: hub });
     expect(await app.plugins.enable('nobody')).toBe(false);
     expect(await app.plugins.disable('nobody')).toBe(false);
-    expect(await app.plugins.bounce('nobody')).toBe(false);
+    expect(await app.plugins.reload('nobody')).toBe(false);
     expect(lines.filter(l => l.startsWith('debug:') && l.includes('"nobody" 不在注册表'))).toHaveLength(3);
     await app.stop();
   });
 
-  it('被规则挡下：disabled 态的 bounce 为 false', async () => {
-    const app = silentApp();
-    await app.plugins.register(plugin('p'));
-    expect(await app.plugins.disable('p')).toBe(true);
-    expect(await app.plugins.bounce('p'), 'disabled 态 bounce').toBe(false);
-    await app.stop();
-  });
-
-  it('disabled 态的 updateConfig：只换配置、保持禁用、不记 warn，返回 true；启用时按新配置激活', async () => {
-    const hub = new LogHub();
-    const warns: string[] = [];
-    hub.onEntry(e => void (e.level === 'warn' && warns.push(e.message)));
-    const app = new App({ logLevel: 'warn', logHub: hub });
-    const seen: unknown[] = [];
-    await app.plugins.register(
-      definePlugin({ name: 'p', uses: { config }, apply: ({ config }) => void seen.push(config.use.v) }),
-      { v: 1 },
-    );
-    expect(await app.plugins.disable('p')).toBe(true);
-
-    expect(await app.plugins.updateConfig('p', { v: 2 })).toBe(true);
-    expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', config: { v: 2 } });
-    await pluginsSettled(app);
-    expect(seen, '禁用期间不激活').toEqual([1]);
-    expect(warns).toEqual([]);
-
-    expect(await app.plugins.enable('p')).toBe(true);
-    expect(seen).toEqual([1, 2]);
-    await app.stop();
-  });
-
-  it('停机进行中：disabled 态的 updateConfig 同样为 false，不换配置', async () => {
+  it('停机进行中：disabled 态的 reload 同样为 false，不换配置', async () => {
     const app = silentApp();
     await app.plugins.register(plugin('p'), { v: 1 }, undefined, { disabled: true });
     const stopping = app.stop();
-    const bounced = await app.plugins.updateConfig('p', { v: 2 });
+    const reloaded = await app.plugins.reload('p', { config: { v: 2 } });
     await stopping;
-    expect(bounced).toBe(false);
+    expect(reloaded).toBe(false);
     expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'disabled', config: { v: 1 } });
   });
 
@@ -216,6 +188,7 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
         },
       }),
     );
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('p')).toMatchObject({ state: 'error', error: 'boom' });
     expect(await app.plugins.disable('p')).toBe(true);
     expect(app.plugins.getPlugin('p')?.state).toBe('disabled');
@@ -224,28 +197,29 @@ describe('enable / disable / bounce 的 false 分支（口径句里点名的「�
     await app.stop();
   });
 
-  it("'disposed' 在途：enable / disable 为 false（终态对管理路径单向）", async () => {
+  it('卸载在途（正在关）：enable / disable 为 false（被卸载的登记对管理路径单向）', async () => {
     const app = silentApp();
-    let release!: () => void;
-    const gate = new Promise<void>(r => {
-      release = r;
-    });
+    const gate = deferred();
+    const cleaning = deferred();
     await app.plugins.register(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDispose(() => gate);
+          lifecycle.use.onDispose(() => {
+            cleaning.resolve();
+            return gate.promise;
+          });
         },
       }),
     );
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const unloading = app.plugins.unload('p');
-    await new Promise<void>(r => setTimeout(r, 0));
-    expect(app.plugins.getPlugin('p')?.state).toBe('disposed');
+    await cleaning.promise;
+    expect(app.plugins.getPlugin('p')?.state).toBe('deactivating');
     expect(await app.plugins.enable('p')).toBe(false);
     expect(await app.plugins.disable('p')).toBe(false);
-    release();
+    gate.resolve();
     await unloading;
     await app.stop();
   });
@@ -275,7 +249,7 @@ describe('拒收日志的错误', () => {
     expect(await app.plugins.register(plugin('cfg'), throwing(configError))).toBe(false);
     expect(await app.plugins.register(plugin('live'))).toBe(true);
     const updateError = new Error('新配置读取失败');
-    expect(await app.plugins.updateConfig('live', throwing(updateError))).toBe(false);
+    expect(await app.plugins.reload('live', { config: throwing(updateError) })).toBe(false);
     for (const error of [definitionError, configError, updateError]) {
       const call = calls.find(c => c.args.includes(error));
       expect(call, error.message).toBeDefined();

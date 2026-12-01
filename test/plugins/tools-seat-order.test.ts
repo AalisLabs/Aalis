@@ -158,7 +158,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     const groups = () => registry.getGroups().map(g => g.name);
     expect(names()).toEqual(['a-tool', 'b-tool']);
     expect(groups()).toEqual(['a-group', 'b-group']);
-    await app.plugins.bounce('a');
+    await app.plugins.reload('a');
     expect(names()).toEqual(['a-tool', 'b-tool']);
     expect(groups()).toEqual(['a-group', 'b-group']);
   });
@@ -188,7 +188,7 @@ describe('经绑定接口登记：插件重启不换位置', () => {
     again?.();
     expect(names()).toEqual(['t2', 't3', 't1', 'b1']);
     expect((await registry.execute('t1', {}, call)).content).toBe('新的');
-    await app.plugins.bounce('a');
+    await app.plugins.reload('a');
     expect(names()).toEqual(['t1', 't2', 't3', 'b1']);
   });
 

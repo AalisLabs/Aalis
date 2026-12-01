@@ -2,7 +2,15 @@ import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type AalisConfig, type HostConfigChange, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { type App, config, definePlugin, defineService, LogHub, lifecycle } from '../../packages/core/src/index.js';
+import {
+  type App,
+  config,
+  definePlugin,
+  defineService,
+  LogHub,
+  lifecycle,
+  provide,
+} from '../../packages/core/src/index.js';
 import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import {
   handleConfigChanged,
@@ -15,6 +23,7 @@ import { hostedApp, registerFromDoc, type TempConfigHandle, tempConfig } from '.
 import { provideEvents } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
 import { settle, waitFor } from '../helpers/fs-watch.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主配置与可按会话覆盖的字段（runtime 的 config-store、config-sync）
@@ -82,7 +91,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     'active',
     'pending',
     'activating',
-  ] as const)('%s 态：回 reloaded: false、不调 updateConfig，文档照写', async state => {
+  ] as const)('%s 态：回 reloaded: false、不调 reload，文档照写', async state => {
     const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
     const hold = deferred();
     const entered = deferred();
@@ -103,7 +112,7 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     if (state === 'activating') await entered.promise;
     else await registering;
     expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe(state);
-    const update = vi.spyOn(w.app.plugins, 'updateConfig');
+    const update = vi.spyOn(w.app.plugins, 'reload');
 
     const result = await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' });
     expect(result).toEqual({ status: 'applied', reloaded: false });
@@ -114,48 +123,93 @@ describe('applyPluginConfig：只改带标记字段时不重载', () => {
     await registering;
   });
 
-  it('error 态照旧走 updateConfig 重试激活', async () => {
+  it('error 态照旧走 reload 重试激活', async () => {
     const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
     let fail = true;
     const p = probe('p', () => {
       if (fail) throw new Error('zz-boom');
     });
     await registerFromDoc(w.app, w.store, p.definition);
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe('error');
-    const update = vi.spyOn(w.app.plugins, 'updateConfig');
+    const update = vi.spyOn(w.app.plugins, 'reload');
     fail = false;
 
     const result = await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' });
     expect(result).toEqual({ status: 'applied', reloaded: true });
-    expect(update).toHaveBeenCalledWith('p', { known: 1 });
+    expect(update).toHaveBeenCalledWith('p', { config: { known: 1 } });
     expect(w.app.plugins.getPlugin('p')?.state).toBe('active');
   });
 
-  it('正在卸载（disposed）时回 refused：文档不改、不发', async () => {
+  // 插件正在关与写文档无关：运行配置没变就只写文档。交给 reload 的话要等它关完，清理不返回时这次保存一直不返回
+  it('正在关（提供者没了、清理还没返回）：回 reloaded: false、不调 reload、不等它关完，文档照写', async () => {
     const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
-    const draining = deferred();
+    const needed = defineService<object>('hcs-needed');
+    const cleaning = deferred();
     const release = deferred();
+    await w.app.plugin(
+      definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(needed, {}) }),
+    );
     await registerFromDoc(
       w.app,
       w.store,
       definePlugin({
         name: 'p',
         configSchema: SCHEMA,
-        uses: { lifecycle },
+        uses: { needed, lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            draining.resolve();
+          lifecycle.use.onDispose(() => {
+            cleaning.resolve();
             return release.promise;
           });
         },
       }),
     );
-    const unloading = w.app.plugins.unload('p');
-    await draining.promise;
-    expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe('disposed');
+    const disabling = w.app.plugins.disable('provider');
+    await cleaning.promise;
+    expect(w.app.plugins.getPlugin('p')?.state, '前提').toBe('deactivating');
+    const update = vi.spyOn(w.app.plugins, 'reload');
 
-    expect(await w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' })).toEqual({ status: 'refused' });
-    expect(w.store.getPluginConfig('p')).toEqual({ known: 1, mood: 'sunny' });
+    const result = await Promise.race([
+      w.host.applyPluginConfig('p', { known: 1, mood: 'stormy' }),
+      new Promise(resolve => setTimeout(() => resolve('一直没返回'), 200)),
+    ]);
+    expect(result).toEqual({ status: 'applied', reloaded: false });
+    expect(update).not.toHaveBeenCalled();
+    expect(w.store.getPluginConfig('p')).toEqual({ known: 1, mood: 'stormy' });
+    release.resolve();
+    await disabling;
+  });
+
+  // 后缀实例由配置段定义：段已删、卸载还没关完时把段写回去，下一次热重载会按这一段把它重新登记
+  it('等着卸载的后缀实例（配置段已删、卸载还没关完）回 refused：配置段不写回、不发', async () => {
+    const w = world({ plugins: { 'p:a': { known: 1, mood: 'sunny' } } });
+    const cleaning = deferred();
+    const release = deferred();
+    await w.app.plugins.register(
+      definePlugin({
+        name: 'p',
+        reusable: true,
+        configSchema: SCHEMA,
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => {
+            cleaning.resolve();
+            return release.promise;
+          });
+        },
+      }),
+      { known: 1 },
+      'p:a',
+    );
+    w.store.removePluginConfig('p:a');
+    const unloading = w.app.plugins.unload('p:a');
+    await cleaning.promise;
+    expect(w.app.plugins.getPlugin('p:a')?.state, '前提').toBe('deactivating');
+    w.changes.length = 0;
+
+    expect(await w.host.applyPluginConfig('p:a', { known: 1, mood: 'stormy' })).toEqual({ status: 'refused' });
+    expect(Object.hasOwn(w.store.get('plugins'), 'p:a')).toBe(false);
     expect(w.changes).toEqual([]);
     release.resolve();
     await unloading;
@@ -272,7 +326,7 @@ describe('host-config:changed', () => {
     expect(w.changes).toEqual([{ instanceId: 'p' }, { instanceId: 'p' }]);
     failSave = false;
 
-    vi.spyOn(w.app.plugins, 'updateConfig').mockResolvedValue(false);
+    vi.spyOn(w.app.plugins, 'reload').mockResolvedValue(false);
     expect(await w.host.applyPluginConfig('p', { known: 3, mood: 'stormy' })).toEqual({ status: 'refused' });
     expect(w.changes, '已登记的实例 refused').toHaveLength(2);
   });
@@ -337,7 +391,7 @@ describe('热重载', () => {
     const w = watchedWorld({ plugins: { p: { known: 1, mood: 'sunny' } } });
     const p = probe('p');
     await registerFromDoc(w.app, w.store, p.definition);
-    const update = vi.spyOn(w.app.plugins, 'updateConfig');
+    const update = vi.spyOn(w.app.plugins, 'reload');
 
     await w.reload({ plugins: { p: { known: 1, mood: 'stormy' } } });
     expect(update).not.toHaveBeenCalled();
@@ -372,7 +426,7 @@ describe('热重载', () => {
   });
 });
 
-it('回归钉：bounce 进行中经 setPluginConfig 写同一实例的带标记字段，不调 updateConfig，运行态不变', async () => {
+it('回归钉：reload 进行中经 setPluginConfig 写同一实例的带标记字段，不再调一次 reload，运行态不变', async () => {
   const w = world({ plugins: { p: { known: 1, mood: 'sunny' } } });
   let hold: Promise<void> | undefined;
   const entered = deferred();
@@ -383,15 +437,15 @@ it('回归钉：bounce 进行中经 setPluginConfig 写同一实例的带标记�
   });
   await registerFromDoc(w.app, w.store, p.definition);
   const before = structuredClone(w.app.plugins.getPlugin('p')?.config);
-  const update = vi.spyOn(w.app.plugins, 'updateConfig');
 
   const release = deferred();
   hold = release.promise;
-  const bouncing = w.app.plugins.bounce('p');
+  const reloading = w.app.plugins.reload('p');
+  const update = vi.spyOn(w.app.plugins, 'reload');
   await entered.promise;
   w.host.setPluginConfig('p', { known: 1, mood: 'stormy' });
   release.resolve();
-  await bouncing;
+  await reloading;
 
   expect(update).not.toHaveBeenCalled();
   expect(w.app.plugins.getPlugin('p')?.config).toEqual(before);

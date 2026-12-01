@@ -135,11 +135,11 @@ type ServiceRegistry = Parameters<typeof servicesBySeat>[0];
 /**
  * 找出「卸载 target 会断其服务依赖」的插件：target 正在提供或马上就提供的某服务 S 没有别的登记方在提供，且有别的插件 required
  * 依赖 S（uses 里未包 optional）→ 这些插件会被打断。卸载连同 target 的全部实例一起卸下，所以按同名的每个实例判。
- * 正在提供的看服务的登记：登记方是 target 的某个实例。马上就提供的看包清单（`declared`，按插件名问）：target 有实例在激活，
- * 或 pending 而只是在等（按 api-doctor 的共享判据不缺什么，它要的在启动，启动后就提供）时，它声明的服务都算；disabled、error、
- * pending 而缺服务与在运行却没登记的，它声明的不算。别的提供者只算此刻登记着的（宿主的根或别的插件实例，替代得是确定的）。
- * 两边的登记都只认 api-doctor 的 `liveSeats` 给的登记方，与判缺同一条：已被拿下、条目还没撤回的不算。
- * 已禁用（disabled / disposed）的依赖者不算。纯函数，便于单测。
+ * 正在提供的看服务的登记：登记方是 target 的某个实例。马上就提供的看包清单（`declared`，按插件名问）：target 有实例在激活、
+ * 正在关（还没定下来，关完可能再起，与在激活同样对待），或 pending 而只是在等（按 api-doctor 的共享判据不缺什么，它要的在启动，
+ * 启动后就提供）时，它声明的服务都算；disabled、error、pending 而缺服务与在运行却没登记的，它声明的不算。别的提供者只算此刻
+ * 登记着的（宿主的根或别的插件实例，替代得是确定的）。两边的登记都只认 api-doctor 的 `liveSeats` 给的登记方，与判缺同一条：
+ * 正在关、条目还没撤回的不算。已禁用（disabled / disposed）的依赖者不算，正在关的照算。纯函数，便于单测。
  */
 export function findServiceDependents(
   targetName: string,
@@ -160,7 +160,9 @@ export function findServiceDependents(
   const starting = status.some(
     p =>
       targets.has(p.instanceId) &&
-      (p.state === 'activating' || (p.state === 'pending' && unmet.get(p.instanceId)?.lacking.length === 0)),
+      (p.state === 'activating' ||
+        p.state === 'deactivating' ||
+        (p.state === 'pending' && unmet.get(p.instanceId)?.lacking.length === 0)),
   );
   const dependents = new Set<string>();
   for (const svc of new Set([...providedByTarget, ...(starting ? declared(targetName) : [])])) {
@@ -299,9 +301,9 @@ function createService(caps: Caps): PackageManagerService {
       await doc.save();
     },
   });
-  // 停用、重启与停机时中止信号已打断在途的 npm：等它退出、被打断的把 package.json 与锁文件还原之后才算收尾完。
-  // 收尾落定之前 core 不启动新实例，新实例的 npm 不会与旧实例的 npm 或还原同时改这两份文件
-  caps.lifecycle.use.onDrain(settled, '等在途的 npm 退出，被打断的还原 package.json 与锁文件');
+  // 停用、重启与停机时，本插件开始关的那一刻中止信号已打断在途的 npm：清理等它退出、被打断的把 package.json 与锁文件还原
+  // 之后才算关完。关完之前 core 不启动同一个 id 的新实例，新实例的 npm 不会与旧实例的 npm 或还原同时改这两份文件
+  caps.lifecycle.use.onDispose(settled, '等在途的 npm 退出，被打断的还原 package.json 与锁文件');
   return service;
 }
 
@@ -598,7 +600,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 它会被 `process.exit` 腰斩在半路，留下半装状态。
    */
   let terminal = false;
-  /** 在途操作落定（npm 退出，被打断的已还原两份文件）；本激活收尾时等它，见 settled */
+  /** 在途操作落定（npm 退出，被打断的已还原两份文件）；本激活关闭时清理等它，见 settled */
   let current: Promise<void> = Promise.resolve();
 
   /**
@@ -606,7 +608,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    *
    * 拒绝而非排队的决定性理由：update 成功后进程立即重启，排在它后面的操作必然被腰斩。
    * 排队在这里是错的语义——「一次一个」才是这三个操作的真实约束。
-   * 本激活已开始关闭时同样拒绝：收尾段里服务还登记着，这时进来的请求不再启动 npm。
+   * 本激活已开始关闭时同样拒绝：服务这时已撤回，之前取到它的调用方再进来的请求不再启动 npm。
    */
   async function exclusive<T extends Pick<InstallResult, 'ok' | 'message'>>(
     what: TextRef,
@@ -630,9 +632,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）；返回等没等到它落定。收尾在等本操作落定（onDrain）：卸载本插件
-   * 用到的提供者要等这次收尾所在的计划走完，不这样两边互等；rescan 等新登记的插件初始化落定，没有上限。等完摘掉监听，不挂在
-   * 长寿的信号上
+   * 等 work 落定，本激活一开始关闭就不再等（work 照常往下走）；返回等没等到它落定。清理在等本操作落定（onDispose）：本插件
+   * required 的服务的提供者要等本插件关完才开始关，卸载它时不这样两边互等；rescan 等新登记的插件初始化落定，没有上限。等完摘掉
+   * 监听，不挂在长寿的信号上
    */
   async function untilClosing(work: Promise<unknown>): Promise<boolean> {
     if (signal.aborted) return false;
@@ -832,8 +834,9 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
    * 「声明了插件却没被发现」正是那条静默假成功——必须报失败，否则用户看到 ok 却什么也没装上。
    * 插件名即包名。就位查的是以包名登记的主实例是不是从目标包加载的，不只看名字已登记：名字被宿主直接登记的插件占着时
    * 发现驱动跳过目标包，同样报失败并写明。就位但主实例没有激活时仍回 ok：包确实装上、已进插件列表；
-   * message 按 rescan 返回时的状态说明——激活失败（如缺配置，改好配置即可重试）、还在激活（这次 rescan 没有等它，例如
-   * 它是并发的另一次扫描登记的）、等待 required 依赖、停用（配置文档里留着它的停用标记时扫描带着停用登记它）。
+   * message 按 rescan 返回时的状态说明——激活失败（如缺配置，改好配置即可重试；初始化失败的回滚做完之前状态是 deactivating，
+   * 失败说明已经有了，同样按激活失败说）、还在激活（这次 rescan 没有等它，例如它是并发的另一次扫描登记的；正在关、没有失败说明的
+   * 还没定下来，同这一句）、等待 required 依赖、停用（配置文档里留着它的停用标记时扫描带着停用登记它）。
    * 本激活开始关闭就不等 rescan（{@link untilClosing}），按那时的状态说明；那时目标还没登记、名字也没被宿主占着的，
    * 扫描可能还没走到登记这一步，加载不加载得上还说不准，回 ok 并写明没等到它加载。
    */
@@ -847,6 +850,12 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       switch (main?.state) {
         case 'error':
           return settled(t('installedErrored', { target, error: failureText(main) ?? t('seeLogs') }));
+        case 'deactivating': {
+          const error = failureText(main);
+          return settled(
+            error === undefined ? t('installedActivating', { target }) : t('installedErrored', { target, error }),
+          );
+        }
         case 'activating':
           return settled(t('installedActivating', { target }));
         case 'pending':

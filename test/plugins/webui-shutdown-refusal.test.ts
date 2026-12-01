@@ -5,6 +5,7 @@ import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import {
   type App,
   definePlugin,
+  lifecycle,
   optional,
   type PluginDefinition,
   pluginsService,
@@ -14,6 +15,7 @@ import type { ConfigProvider } from '../../packages/runtime/src/config-store.js'
 import { hostedApp } from '../fixtures/app.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { deferred } from '../helpers/deferred.js';
 
 // 停机开始后 core 的管理动作一律返回 false。插件还在注册表里时，路由要回「拒绝」（409），不能说插件不存在。
 // 真实 App + 真实路由，配置落盘用内存 provider；不监听端口、不连任何外部服务。
@@ -84,7 +86,16 @@ describe('停机中的启用、禁用、改配置', () => {
       plugins: { target: { v: 1 }, off: {} },
       disabledPlugins: ['off'],
     });
-    await w.boot(target, off);
+    // 关得慢的插件：停机等它关完才轮到宿主的根，几次请求都落在停机途中，插件管理服务一直都在
+    const closing = deferred();
+    const slow = definePlugin({
+      name: 'slow',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closing.promise);
+      },
+    });
+    await w.boot(target, off, slow);
     const stopping = w.app.stop();
     try {
       const replies = [await w.enable('off'), await w.disable('target'), await w.put('target', { v: 5 })];
@@ -97,6 +108,7 @@ describe('停机中的启用、禁用、改配置', () => {
       expect(w.store.isPluginDisabled('off')).toBe(true);
       expect(w.store.getPluginConfig('target')).toEqual({ v: 1 });
     } finally {
+      closing.resolve();
       await stopping;
     }
   });

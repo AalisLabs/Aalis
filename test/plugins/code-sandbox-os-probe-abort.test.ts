@@ -99,7 +99,7 @@ async function until(cond: () => boolean, what: string, ms = 2000): Promise<void
   }
 }
 
-/** 直接调插件的 apply：lifecycle 的 signal 由用例给，返回在飞的 apply、日志与提供的服务 */
+/** 直接调插件的 apply：lifecycle 的 signal 由用例给，返回还在跑的 apply、日志与提供的服务 */
 function applyWith(proc: ProcessService, signal: AbortSignal) {
   const { logger, lines } = recorder();
   let provided: CodeSandboxService | undefined;
@@ -110,7 +110,6 @@ function applyWith(proc: ProcessService, signal: AbortSignal) {
   const lifecycle: LifecycleCap = {
     id: codeSandboxOs.name,
     signal,
-    onDrain: () => () => {},
     onDispose: () => () => {},
   };
   const applying = Promise.resolve(

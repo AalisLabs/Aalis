@@ -127,7 +127,7 @@ describe('激活开头不夹外来代码', () => {
     const app = makeApp();
     let updating: Promise<boolean> | undefined;
     const { leaf, arm } = armedLeaf(() => {
-      updating = app.plugins.updateConfig('p', { v: 2 });
+      updating = app.plugins.reload('p', { config: { v: 2 } });
     });
     await app.plugin(provider(), { v: 1, leaf }, undefined, { disabled: true });
     arm();
@@ -245,7 +245,7 @@ describe('激活开头不夹外来代码', () => {
         },
       }),
     );
-    await app.plugins.bounce('lg');
+    await app.plugins.reload('lg');
     expect(seen).toHaveLength(2);
     expect(seen[0]).not.toBe(seen[1]);
     expect(patched).toEqual([false, false]);
@@ -276,7 +276,7 @@ describe('激活开头不夹外来代码', () => {
         },
       }),
     );
-    await app.plugins.bounce('lg2');
+    await app.plugins.reload('lg2');
     expect(patched).toEqual([false, false]);
   });
 
@@ -302,7 +302,7 @@ describe('激活开头不夹外来代码', () => {
         },
       }),
     );
-    await app.plugins.bounce('lg3');
+    await app.plugins.reload('lg3');
     expect(patched).toEqual([false, false]);
     expect(Object.hasOwn(app.logger, 'mark')).toBe(false);
   });
@@ -314,8 +314,8 @@ describe('激活开头不夹外来代码', () => {
     await app.plugin(provider(), { v: 1 }, undefined, { disabled: true });
     expect(derived()).toBe(1);
     await app.plugins.enable('p');
-    await app.plugins.bounce('p');
-    await app.plugins.updateConfig('p', { v: 2 });
+    await app.plugins.reload('p');
+    await app.plugins.reload('p', { config: { v: 2 } });
     expect(app.plugins.getStatus().map(item => item.state)).toEqual(['active']);
     expect(derived()).toBe(1);
   });

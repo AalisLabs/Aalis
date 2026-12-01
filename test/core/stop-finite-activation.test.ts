@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   definePlugin,
   defineService,
@@ -7,7 +7,6 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
-import { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
 
@@ -17,7 +16,7 @@ describe('会返回的 apply 被停机拿下', () => {
   it.each([
     'resolve',
     'reject',
-  ] as const)('apply %s 后让位给停机计划，资源清理完成；不相干的插件不等它、照常激活，随停机关闭', async result => {
+  ] as const)('apply %s 后停机接着把它关完，资源清理完成；不相干的插件不等它、照常激活，随停机关闭', async result => {
     const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
     const app = createInspectableApp({ logLevel: 'error', logger });
     const gate = deferred();
@@ -57,14 +56,6 @@ describe('会返回的 apply 被停机拿下', () => {
     expect(app.plugins.getPlugin('next')?.state).toBe('active');
     const lookup = app.bind({ services }).services;
     expect(lookup.use.get(owned.name)).toBeDefined();
-    // 停机把整棵激活树排进计划时各激活交出的完成信号（joinPlan 的返回值），只在反例失败时由 finally 释放
-    const planned: Array<() => void> = [];
-    const joinPlan = Activation.prototype.joinPlan;
-    const spy = vi.spyOn(Activation.prototype, 'joinPlan').mockImplementation(function (this: Activation) {
-      const done = joinPlan.call(this);
-      if (done) planned.push(done);
-      return done;
-    });
     const stopping = app.stop().then(() => {
       stopCompleted = true;
     });
@@ -87,12 +78,9 @@ describe('会返回的 apply 被停机拿下', () => {
       expect(activationOf(app, 'finite')).toBeUndefined();
       expect(activationOf(app, 'next')).toBeUndefined();
     } finally {
+      // 断言在放行 apply 之前就失败时也放行它；停机与激活失败的清理互等时不在这里陪着等，免得用例以超时告终、看不到断言
       gate.resolve();
-      // 负向实现会去等自己所在、已排定的那张计划。仅在反例失败时释放测试持有的完成信号，
-      // 让正常 stop 编排继续清资源；测试本身不能留下悬着的停机，也不能靠超时让本该失败的用例通过。
-      if (!stopCompleted) for (const settle of planned) settle();
-      await Promise.allSettled([registering, stopping]);
-      spy.mockRestore();
+      if (stopCompleted) await Promise.allSettled([registering, stopping]);
     }
   });
 });

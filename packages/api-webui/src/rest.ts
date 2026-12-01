@@ -75,6 +75,8 @@ export interface PluginListItem extends PluginBlockers {
   /** 已装的包的版本，本地查不到的不给 */
   version?: string;
   state: PluginState;
+  /** 只在正在关（deactivating）时有：它还在等的别的激活的 id（插件的实例 id，宿主的根是 root），空数组是在等它自己的初始化、撤回或清理（core 插件状态的 waitingFor） */
+  waitingFor?: string[];
   /** 失败的说明（api-doctor 的 failureText） */
   error?: string | TextRef;
   /** 提供这个界面：不能从界面停用或卸载 */

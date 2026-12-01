@@ -1,9 +1,9 @@
 import type { PluginManagerService, PluginStatusEntry } from '../types/index.js';
-import { type PluginEntry, type PluginState, parseInstanceId } from '../types/plugin.js';
+import { type PluginEntry, parseInstanceId } from '../types/plugin.js';
 
 import type { Activation } from './activation.js';
 import type { ActivationHost } from './activation-host.js';
-import { type ActivationDeps, activatePlugin, type PluginRecord, retireBatch } from './plugin-activation.js';
+import { type ActivationDeps, activatePlugin, type PluginRecord, stateOf } from './plugin-activation.js';
 import {
   assertValidInstanceId,
   type DefinitionSpec,
@@ -24,7 +24,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #plugins = new Map<string, PluginRecord>();
   #logger: LogWriter;
   readonly #host: ActivationHost;
-  /** 交给 activatePlugin 与 retireBatch 用的几样东西（见 ActivationDeps），构造一次 */
+  /** 交给 activatePlugin 用的几样东西（见 ActivationDeps），构造一次 */
   readonly #deps: ActivationDeps;
   /** 排着的那一次评估（见 {@link #request}）；没有排着时为空 */
   #evaluation?: Promise<void>;
@@ -36,18 +36,16 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    */
   readonly #requirers = new Map<string, Set<PluginRecord>>();
   /**
-   * 下一次评估要判该不该起的登记。一条登记的条件只会在这几件事之后成立：它刚登记、被启用，它被拿下之后放开了（旧激活
+   * 下一次评估要判该不该起的登记。一条登记的条件只会在这几件事之后成立：它刚登记、被启用，它被拿下之后放开了（激活
    * 关完；没有激活可关的当场放开），它缺的那个 required 服务有了新登记。所以只看这些，不把全部登记扫一遍：判该不该起的
    * 代价随变化的多少涨，不随登记的总数涨
    */
   readonly #due = new Set<PluginRecord>();
   /** 缺某个服务的登记：服务名 → 判该不该起时缺它的登记（见 {@link #open}）。这个服务有了新登记时交回待判 */
   readonly #blocked = new Map<string, Set<PluginRecord>>();
-  /** 登记过的条数：每条登记的登记序取自它 */
-  #admitted = 0;
   /**
-   * 停机态（stop 置位，之后不再复位）：六个管理动作一律拒绝，不再起新的激活。
-   * 停机计划拆卸各插件引起的服务变更因此不会把谁重新激活
+   * 停机态（stop 置位，之后不再复位）：五个管理动作一律拒绝，不再起新的激活。
+   * 停机关掉各插件引起的服务变更因此不会把谁重新激活
    */
   #shuttingDown = false;
   /** watch 的订阅：每次评估做完逐个 poke（见 {@link #request}） */
@@ -73,8 +71,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     this.#deps = {
       host,
       logger: this.#logger,
-      fall: (entry, target) => void this.#takeDown(entry, target),
-      released: entry => this.#judge(entry),
+      fall: entry => void this.#takeDown(entry),
+      released: entry => this.#released(entry),
     };
     host.runtime.watchServices((name, change) => {
       // 谁该起只随新登记变：缺这个服务的登记交回待判。谁站不住只随自行撤回变（见 #retire）
@@ -90,32 +88,26 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 请求一次评估（见 {@link #evaluate}）。登记、管理动作、服务变更、一次初始化落定、一次激活关完，凡是可能改变
    * 「谁该活着」的都只做这一件事。评估在下一个微任务里做，期间的请求并进同一次：它只看注册表与容器那一刻的样子，合并不丢信息。
    *
-   * 不在请求方的同步段里做，于是：变更服务的那次调用里，跟随（follow、registrar）总是先就地收敛，提供者自行撤回 required 服务时
-   * 依赖方挂在它上面的跟随先清理、之后才进收尾段；插件的 apply 也不在登记它的调用方的栈上执行。
+   * 不在请求方的同步段里做，于是：跟随（follow、registrar）总是先于评估收敛（最外层那次服务变更返回之前），提供者自行撤回 required 服务时
+   * 依赖方挂在它上面的跟随先清理、之后才被定下要关；插件的 apply 也不在登记它的调用方的栈上执行。
    */
   #request(): void {
-    this.#evaluation ??= Promise.resolve()
-      .then(() => {
-        this.#evaluation = undefined;
-        try {
-          this.#evaluate();
-        } finally {
-          // 做完就通知订阅方，半途出错也通知：没送出去的那些通知（见 watch）等的就是这一次
-          for (const poke of this.#watchers) poke();
-        }
-      })
-      // 评估意外抛出（编排层自己的故障）：记一条，不外泄成未处理拒绝，等它的管理动作照常返回
-      .catch(err => this.#logger.error('评估报错:', err));
+    this.#evaluation ??= Promise.resolve().then(() => {
+      this.#evaluation = undefined;
+      this.#evaluate();
+      // 做完就通知订阅方：没送出去的那些通知（见 watch）等的就是这一次
+      for (const poke of this.#watchers) poke();
+    });
   }
 
   /**
-   * 评估：照此刻的注册表与容器，把站不住的成批拿下，把条件成立的登记逐个起，待判的判完为止。都不等：拆卸与
+   * 评估：照此刻的注册表与容器，把站不住的成批拿下，把条件成立的登记逐个起，待判的判完为止。都不等：关闭与
    * 初始化各自进行，落定时各自再请求一次评估。这是除管理动作、初始化失败与停机之外唯一拿下激活的地方，也是唯一起激活的地方。
    *
-   * 先拿下、后起：判每一条之前站不住的都已当场进了关闭计划，所以判到一条登记的那一刻没在关的提供者都站得住，条件成立的
+   * 先拿下、后起：判每一条之前站不住的都已当场被定下要关，所以判到一条登记的那一刻没在关的提供者都站得住，条件成立的
    * 登记这时它 required 的每个服务都有一家站得住的提供者。逐个现判：前一个的 apply 同步段里可能卸载、停用了后面的，也可能
    * 撤回了服务条目；途中新记下的（前一个发布了服务、登记了插件）接着判。
-   * 停机之后照常评估也无事可做：在跑的登记都已写成 disposed、排进了关闭计划，没有谁可拿下，也不再起（见 {@link #open}）。
+   * 停机之后照常评估也无事可做：在跑的都已被定下要关，没有谁可拿下，也不再起（见 {@link #open}）。
    */
   #evaluate(): void {
     this.#retire();
@@ -133,9 +125,9 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 把站不住的活插件成批拿下、回到 pending，到没有新的自行撤回为止：拿下时断开的取消信号，监听里可能再撤回服务条目。
+   * 把站不住的活插件成批拿下（关完之后回到 pending），到没有新的自行撤回为止：拿下时断开的取消信号，监听里可能再撤回服务条目。
    * 在跑的插件只会在两件事之后变得站不住。一是某个激活被定下要关：定下的那一处（管理动作、初始化失败、这里、停机）当场把随之
-   * 站不住的带进同一批，它之后关到撤掉条目那一步时谁也不受影响，判站不站得住本来就不算正在关的激活的条目（见 {@link #lost}）。
+   * 站不住的一起定下，它之后撤掉条目时谁也不受影响，判站不站得住本来就不算已定下要关的激活的条目（见 {@link #lost}）。
    * 二是没在关的登记方自行撤回了条目：只有这一件要在这里判。记下的是被撤回的服务名，判的时候只从 required 它们的插件
    * 往外看（见 {@link #closure}）
    */
@@ -151,22 +143,25 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         const lacks = entry.spec.required.find(name => unmet.has(name));
         this.#logger.info(`依赖 "${lacks}" 不可用，插件回到等待: ${entry.instanceId}`);
       }
-      void retireBatch(retiring, 'pending', this.#deps);
+      this.#host.order.decide(
+        retiring.map(entry => entry.activation!),
+        this.#logger,
+      );
     }
   }
 
   /**
-   * 这条登记该起一次激活：目标是启用、没有记着失败（那是 error 态）、上一次激活已经关完、没有在停机，并且每个 required 服务都
-   * 有一家没在关的提供者（与判站不站得住同一个判据，见 {@link #lost}）。旧激活仍在拆卸时（bounce 先置 'pending'、拆完才清
-   * entry.activation）不起：新旧实例同 id 并存会让同名服务重复登记、偏好按 id 二义。正在关的提供者不算：只剩它时等它撤回
-   * 登记、别人发布之后再判；另有别家时照常起，它撤回登记之前调用可能仍打到它，与已经在跑的插件相同。optional 不在条件里。
+   * 这条登记该起一次激活：它是 pending（目标是启用、没有记着失败、没有被卸载或被停机关掉、上一次激活已经关完）、没有在停机，
+   * 并且每个 required 服务都有一家没在关的提供者（与判站不站得住同一个判据，见 {@link #lost}）。上一次激活还没关完时显示的是
+   * deactivating，不起：新旧实例同 id 并存会让同名服务重复登记、偏好按 id 二义。已定下要关的提供者不算：只剩它时等它撤回
+   * 登记、别人发布之后再判；另有别家时照常起，它开始关之前调用可能仍打到它，与已经在跑的插件相同。optional 不在条件里。
    *
    * 只差服务的，记在缺的头一个服务名下，那个服务有了新登记再判：新登记是「没有没在关的提供者」变成「有」的唯一一条路
-   * （正在关的不会变回没在关，已开始关闭的激活登记不上）。别的 required 服务来了不必判，缺的这一个没来条件就不成立；
+   * （正在关的不会变回没在关，已被定下要关的激活登记不上）。别的 required 服务来了不必判，缺的这一个没来条件就不成立；
    * 它来的时候另有缺的，改记到那一个名下。
    */
   #open(entry: PluginRecord): boolean {
-    if (entry.state !== 'pending' || entry.activation || this.#shuttingDown) return false;
+    if (stateOf(entry) !== 'pending' || this.#shuttingDown) return false;
     const lacks = entry.spec.required.find(name => this.#lost(name));
     if (lacks === undefined) return true;
     this.#blocked.set(lacks, (this.#blocked.get(lacks) ?? new Set()).add(entry));
@@ -175,8 +170,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
   /**
    * 起一次激活，不等它；activatePlugin 返回（apply 落定、状态写完）之后再请求一次评估。登记上记下「这次激活落定」供
-   * 管理动作等：成功；失败、已发起回滚；或 apply 还没返回就被拿下（取消信号断开）。被拿下的不等 apply：它的拆卸与
-   * 目标态归拿下它的那张关闭计划。
+   * 管理动作等：成功；失败、已发起回滚；或 apply 还没返回就被拿下（取消信号断开）。被拿下的不等 apply：它的关闭与
+   * 去向归拿下它的那一处。
    */
   #start(entry: PluginRecord): void {
     const landing = activatePlugin(entry, this.#deps);
@@ -252,18 +247,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
         return false;
       }
     }
-    const entry: PluginRecord = {
-      definition,
-      spec,
-      instanceId: id,
-      config: copy,
-      state: disabled ? 'disabled' : 'pending',
-      logger,
-      order: this.#admitted++,
-    };
+    const entry: PluginRecord = { definition, spec, instanceId: id, config: copy, logger, enabled: !disabled };
     this.#plugins.set(id, entry);
     for (const name of spec.required) this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
-    this.#logger.info(entry.state === 'disabled' ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
+    this.#logger.info(disabled ? `插件已注册(禁用): ${id}` : `插件已注册: ${id}`);
     this.#judge(entry);
     await this.#landed(entry);
     return true;
@@ -279,28 +266,38 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     const entry = this.#target('unload', instanceId, true);
     if (!entry) return false;
 
-    // 已有卸载在途（'disposed' 对管理动作是单向的）：不再拿下一次，等那次卸载的计划关完它，之后只确保这条登记离开注册表
-    if (entry.state === 'disposed') {
-      await entry.activation?.disposeAsync();
-      this.#forget(entry);
+    // 已有卸载在途：不再拿下一次，等它关完（关完的那一刻它已离开注册表）
+    if (entry.disposed) {
+      await entry.activation?.closed;
       return true;
     }
 
-    // 关完之后才离开注册表：注册表是登记查重的依据（plugins.has(id)），提前摘除会让同一个 id 在旧激活还在关的时候
-    // 重新登记，新旧实例同 id 并存：同名服务重复 provide、偏好按 contextId 二义。
-    await this.#takeDown(entry, 'disposed');
-    this.#forget(entry);
+    // 关完之后才离开注册表（见 #released）：注册表是登记查重的依据（plugins.has(id)），提前摘除会让同一个 id 在旧激活
+    // 还在关的时候重新登记，新旧实例同 id 并存：同名服务重复 provide、偏好按 contextId 二义。
+    entry.disposed = 'unload';
     this.#logger.info(`插件已卸载: ${instanceId}`);
-    this.#request();
+    await this.#takeDown(entry);
     return true;
   }
 
   /**
-   * 这条登记离开注册表。只删还是这一条的：并发的另一次卸载先做完之后同 id 可能已重新登记，按名字删会把新登记扫出注册表，
-   * 留下注册表外的活实例
+   * entry 的激活关完了（被拿下时本来就没有激活的，当场就是）：卸载的离开注册表，其余的交给下一次评估判该不该再起。
+   * 与激活关完在同一个同步段里：订阅方读到它不再是 deactivating 的时候，这次评估已经排上
    */
-  #forget(entry: PluginRecord): void {
-    if (this.#plugins.get(entry.instanceId) === entry) this.#plugins.delete(entry.instanceId);
+  #released(entry: PluginRecord): void {
+    entry.activation = undefined;
+    if (entry.disposed === 'unload') {
+      this.#plugins.delete(entry.instanceId);
+      this.#unindex(entry);
+    }
+    this.#judge(entry);
+  }
+
+  /**
+   * 把这条登记从它 required 的各个服务名下摘掉（见 {@link #requirers}），连同它缺着的那一个服务名下的记录（见 {@link #blocked}）：
+   * 登记离开注册表、或要换定义时
+   */
+  #unindex(entry: PluginRecord): void {
     for (const name of entry.spec.required) {
       this.#blocked.get(name)?.delete(entry);
       this.#requirers.get(name)?.delete(entry);
@@ -308,18 +305,22 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 拿下一个主体的唯一写法，返回时主体自己已经关完：管理动作（unload / disable / bounce）与初始化失败都走这里。主体写成
-   * target，连同去掉它之后站不住的活插件（见 {@link #closure}，转 pending）成一批关闭：依赖方先收尾再关，提供者之后；
-   * 仍在初始化的同样拆掉重来。仍站得住的插件不在批里，提供者撤回登记之后它的调用打到剩下的那一家。只等主体：靠它站着的
-   * 排在它之前关，随之等到；同批里排在它之后关的不等。此前就站不住、还没被评估拿下的也在这一批，无依赖关系时后注册的在前。
+   * 拿下一个主体的唯一写法，返回时主体自己已经关完：管理动作（unload / disable / reload）与初始化失败都走这里，调用方先把
+   * 主体的去向写在登记上（目标、失败、卸载）。主体的激活连同去掉它之后站不住的活插件（见 {@link #closure}）一起被定下要关：
+   * required 它的先关完，它才开始关（见 ClosingOrder）；仍在初始化的同样关掉重来。仍站得住的插件不在其中，提供者撤回登记
+   * 之后它的调用打到剩下的那一家。只等主体。此前就站不住、还没被评估拿下的也在这一批。
    *
-   * 状态当场改了，随即请求一次评估：订阅方得到通知，别的登记照常起。主体已是目标态，同批的插件旧激活没清之前不会再起
-   * （见 {@link #open}）。这一批的每一条在自己放开时交回待判：转 pending 的各自再起，重启的主体也在其中。
+   * 状态当场变了（被定下要关的显示 deactivating），随即请求一次评估：订阅方得到通知，别的登记照常起。这一批的每一条在
+   * 自己关完时交回待判（见 {@link #released}）：该再起的各自再起，重载的主体也在其中。
    */
-  async #takeDown(entry: PluginRecord, target: PluginState): Promise<void> {
-    void retireBatch(this.#closure([entry]), item => (item === entry ? target : 'pending'), this.#deps);
+  async #takeDown(entry: PluginRecord): Promise<void> {
+    this.#host.order.decide(
+      this.#closure([entry]).flatMap(item => item.activation ?? []),
+      this.#logger,
+    );
     this.#request();
-    await entry.activation?.disposeAsync();
+    if (entry.activation) await entry.activation.closed;
+    else this.#released(entry);
   }
 
   /**
@@ -332,31 +333,31 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 管理动作的前置检查，依次为：不在注册表、停机中、'disposed' 终态，挡下时经 {@link #refuse}
-   * 记一笔并返回 false。停机先于 'disposed'：清理回调里的 unload 若去 join 在途卸载，会与停机计划互等。
-   * 'disposed' 对管理路径单向（含卸载在途与停机后的遗留终态）：unload 写入终态之后要等它关完才从注册表
-   * 摘除，此窗口内把它改回 pending 会激活出注册表外的孤儿实例。joinDisposed 时交回这条登记，由 unload join 在途卸载。
+   * 管理动作的前置检查，依次为：不在注册表、停机中、卸载在途，挡下时经 {@link #refuse}
+   * 记一笔并返回 false。停机先于后一项：清理回调里的 unload 若去等在途的卸载，会与停机互等。
+   * 卸载在途的登记不再接管理动作：它关完就离开注册表。
+   * joinDisposed 时交回这条登记，由 unload 等在途的那一次。
    */
   #target(action: string, instanceId: string, joinDisposed = false): PluginRecord | false {
     const entry = this.#plugins.get(instanceId);
     if (!entry) return this.#refuse(action, instanceId, '不在注册表');
     if (this.#shuttingDown) return this.#refuse(action, instanceId, '处于停机态');
-    if (entry.state === 'disposed' && !joinDisposed) return this.#refuse(action, instanceId, '处于 disposed 终态');
+    if (entry.disposed && !joinDisposed) return this.#refuse(action, instanceId, '卸载在途');
     return entry;
   }
 
   /**
-   * 去掉 leaving（不给就是没有谁要走）与正关着的提供者之后，该服务是否已无人提供。正关着的不算在：只剩它时依赖方不并入的话
-   * 不在任何一份计划里，收尾时提供者已全部撤下；也不靠它起新的激活
+   * 去掉 leaving（不给就是没有谁要走）与已定下要关的提供者之后，该服务是否已无人提供。已定下要关的不算在：只剩它时使用方
+   * 不一起定下的话，提供者不会等它，它清理时服务已全部撤下；也不靠它起新的激活
    */
   #lost(name: string, leaving?: { has(owner: symbol): boolean }): boolean {
     return !this.#host.runtime.services.survives(name, owner => leaving?.has(owner) || this.#host.closing(owner));
   }
 
   /**
-   * 一起被拿下的一批：seeds，加上去掉它们之后站不住的活插件（已激活，或仍在初始化），后者后注册的在前：无依赖关系时的关闭次序，
-   * 与停机相同。站得住按归纳定义：每个 required 服务都有一家站得住的提供者（宿主根登记的恒站得住；seeds 的、别的计划
-   * 正关着的不算）。只靠自己的登记、或只靠互相提供撑着的证明不了，随这一批被拿下。依赖丢失与管理动作共用。
+   * 一起被拿下的一批：seeds，加上去掉它们之后站不住的活插件（已激活，或仍在初始化）。站得住按归纳定义：每个 required 服务
+   * 都有一家站得住的提供者（宿主根登记的恒站得住；seeds 的、已定下要关的不算）。只靠自己的登记、或只靠互相提供撑着的
+   * 证明不了，随这一批被拿下。依赖丢失与管理动作共用。
    *
    * 只看可能受牵连的活插件，为的是快，结果与把全部活插件判一遍相同。不这样做，每次自行撤回、每个管理动作都要把在跑的
    * 插件整个过一遍；一个动作带出很多次自行撤回时（很多提供者被拿下，跟着它们的插件各撤回一条），代价按两者的乘积涨。
@@ -366,7 +367,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 层层往外。不在其中的插件，它 required 的服务一个都没有变动，原先怎么站得住现在还怎么站得住：判这一次之前没在关的
    * 活插件都站得住，每次有激活被定下要关、每次自行撤回之后都判过。
    *
-   * 在受牵连的插件里，从 seeds 与它们的登记都不算数起往外证明，数法与排关闭计划相同：每个插件记还缺几个服务，一个不缺的
+   * 在受牵连的插件里，从 seeds 与它们的登记都不算数起往外证明：每个插件记还缺几个服务，一个不缺的
    * 站得住，它登记的服务就此有人提供，等这个服务的插件各少缺一个。每个变动过的服务看一遍它的登记（离了这一批就没人提供的再取一遍归属），
    * 受牵连插件的每条 required 声明数进、数出至多各一次：代价随受牵连的插件与它们的声明、登记的条数涨，不随登记的总数涨
    */
@@ -384,8 +385,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
           reached.add(entry);
           for (const more of services.offered(entry.activation!.owner)) shaken.add(more);
         }
-    // 后注册的在前
-    const live = [...reached].sort((a, b) => b.order - a.order);
+    const live = [...reached];
     // 这一批里可能离开的激活，各记它登记了哪些离了这一批就没人提供的服务
     const offers = new Map<symbol, string[]>();
     for (const entry of [...seeds, ...live]) if (entry.activation) offers.set(entry.activation.owner, []);
@@ -418,10 +418,10 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   async enable(instanceId: string): Promise<boolean> {
     const entry = this.#target('enable', instanceId);
     if (!entry) return false;
-    // 停用着或记着失败的转回 pending；旧激活还在关的转过去也不起（见 #open），它关完之后的评估会把它接上。
-    // 已经启用的不改状态，也不请求评估，同样等它这一次落定：正在初始化的等它，条件刚成立、还没轮到评估的等那次评估起它
-    if (entry.state === 'disabled' || entry.state === 'error') {
-      entry.state = 'pending';
+    // 停用着或记着失败的改回启用、清掉失败；旧激活还在关的这时也不起（见 #open），它关完之后的评估会把它接上。
+    // 已经启用的不改，也不请求评估，同样等它这一次落定：正在初始化的等它，条件刚成立、还没轮到评估的等那次评估起它
+    if (!entry.enabled || entry.failure !== undefined) {
+      entry.enabled = true;
       entry.failure = undefined;
       this.#logger.info(`插件已启用: ${instanceId}`);
       this.#judge(entry);
@@ -437,14 +437,15 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     const entry = this.#target('disable', instanceId);
     if (!entry) return false;
     // 已经禁用：还在关的等它关完
-    if (entry.state === 'disabled') {
-      await entry.activation?.disposeAsync();
+    if (!entry.enabled) {
+      await entry.activation?.closed;
       return true;
     }
 
+    entry.enabled = false;
     entry.failure = undefined;
-    await this.#takeDown(entry, 'disabled');
     this.#logger.info(`插件已禁用: ${instanceId}`);
+    await this.#takeDown(entry);
     return true;
   }
 
@@ -457,83 +458,101 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   getStatus(): PluginStatusEntry[] {
     // 状态摘要只含内核事实。配置详情（config / configSchema）与展示元数据（subsystem / extends）
     // 由消费者经 getPlugin(instanceId) 从 entry.config / entry.definition 读取——core 状态契约不携带。
-    // 定义的各项取自登记时取定的那份；每次交出新的数组与对象，调用方改它们碰不到注册表
-    return [...this.#plugins.values()].map(entry => ({
-      name: entry.spec.name,
-      instanceId: entry.instanceId,
-      displayName: entry.spec.displayName,
-      state: entry.state,
-      reusable: entry.spec.reusable,
-      uses: entry.spec.deps.map(dep => ({ ...dep })),
-      error: errorOf(entry.failure),
-      failure: entry.failure,
-    }));
+    // 定义的各项取自取定的那份（登记时，或 `reload` 换定义时）；每次交出新的数组与对象，调用方改它们碰不到注册表
+    return [...this.#plugins.values()].map(entry => {
+      const state = stateOf(entry);
+      return {
+        name: entry.spec.name,
+        instanceId: entry.instanceId,
+        displayName: entry.spec.displayName,
+        state,
+        reusable: entry.spec.reusable,
+        uses: entry.spec.deps.map(dep => ({ ...dep })),
+        waitingFor: state === 'deactivating' ? entry.activation!.waitingFor : undefined,
+        error: errorOf(entry.failure),
+        failure: entry.failure,
+      };
+    });
   }
 
   /** 获取单个插件：调用时刻的浅快照，不含内部记录（见 {@link PluginManagerService.getPlugin}） */
   getPlugin(instanceId: string): PluginEntry | undefined {
     const entry = this.#plugins.get(instanceId);
     if (!entry) return undefined;
-    const { definition, config, state, failure } = entry;
+    const { definition, config, failure } = entry;
+    const state = stateOf(entry);
     return { definition, instanceId, config: cloneConfigObject(config), state, error: errorOf(failure), failure };
   }
 
-  /** 换上新配置并按 bounce 重启（见 {@link PluginManagerService.updateConfig}） */
-  async updateConfig(instanceId: string, config: Record<string, unknown>): Promise<boolean> {
-    // 入参可能是调用方还要继续用的活对象（WebUI PUT / config-sync 浅铺开的 payload）。
-    // 注册表持有自己的拷贝：调用方之后改它不影响实例。不是纯对象或拷贝失败时不更换配置并拒绝。
-    // 先拷再判定：拷贝时要执行的 getter 与 Proxy 陷阱都在判定之前执行完，判定与写入之间不再有外来代码（与登记同一做法）
-    let copy: Record<string, unknown>;
-    try {
-      copy = ownConfigObject(config);
-    } catch (err) {
-      this.#logger.warn(`updateConfig: 插件 "${instanceId}" 的新配置无效，不更换配置:`, err);
-      return false;
-    }
-    const entry = this.#target('updateConfig', instanceId);
-    if (!entry) return false;
-    entry.config = copy;
-    return entry.state === 'disabled' || this.bounce(instanceId);
-  }
-
   /**
-   * 增量重载单个插件（核心入口）：按现有配置拆掉当前激活 → 转 pending → 关完之后重新激活，等这一次激活落定（关完之后
-   * 条件没成立的不等，见 {@link #landed}）；换配置走 updateConfig。`error` 态插件会被重置为 pending 重试。
+   * 重载一个插件，口径见 {@link PluginManagerService.reload}。等新的这一次激活落定（关完之后条件没成立的不等，见
+   * {@link #landed}）；记着失败的清掉失败再试。
    *
-   * 去掉本插件之后站不住的活插件（见 {@link #closure}）随之重启：先于本插件收尾、关闭，本插件重新发布服务之后各自再起；
+   * 校验过了当场换到登记上：在跑的这次激活关闭的先后看它自己的依赖声明（见 ClosingOrder），之后谁站得住按新定义算。
+   * 去掉本插件之后站不住的活插件（见 {@link #closure}）随之重启：先于本插件关完，本插件重新发布服务之后各自再起；
    * 仍站得住的不重启，空档里的调用打到剩下的那一家，本插件回来后按挑选规则再定。
-   * 不换代码：跑的仍是注册时的那份定义。要换代码走 `unload` + `register`。返回值见 {@link PluginManagerService.bounce}。
    */
-  async bounce(instanceId: string): Promise<boolean> {
-    const entry = this.#target('bounce', instanceId);
-    if (!entry) return false;
-    if (entry.state === 'disabled') {
-      this.#logger.warn(`bounce: 插件 "${instanceId}" 处于 disabled 态，跳过`);
+  async reload(
+    instanceId: string,
+    change?: { config?: Record<string, unknown>; definition?: PluginDefinition },
+  ): Promise<boolean> {
+    // 先做完会执行外来代码的几步（读 change 与新定义的字段、拷新配置：getter 与 Proxy 陷阱都在这里），之后的判定与写入
+    // 之间不再有（与登记同一做法）。入参可能是调用方还要继续用的活对象，注册表持有自己的拷贝
+    let swap: Pick<PluginRecord, 'definition' | 'spec'> | undefined;
+    let config: Record<string, unknown> | undefined;
+    try {
+      const definition = change?.definition;
+      if (definition !== undefined) swap = { definition, spec: validateDefinition(definition) };
+      const next = change?.config;
+      if (next !== undefined) config = ownConfigObject(next);
+    } catch (err) {
+      this.#logger.warn(`reload: 插件 "${instanceId}" 的新定义或新配置无效，不重载:`, err);
       return false;
     }
-
+    const entry = this.#target('reload', instanceId);
+    if (!entry) return false;
+    // 换的是同一个插件的定义：名字不同的是另一个插件，走卸载加登记。多实例的登记与登记时同一条要求
+    if (swap && (swap.spec.name !== entry.spec.name || (instanceId !== swap.spec.name && !swap.spec.reusable))) {
+      this.#logger.warn(
+        `reload: 定义 "${swap.spec.name}" 换不到插件 "${instanceId}" 上（名字须与登记的相同，多实例须声明 reusable），不重载`,
+      );
+      return false;
+    }
+    if (swap) {
+      this.#unindex(entry);
+      Object.assign(entry, swap);
+      for (const name of swap.spec.required)
+        this.#requirers.set(name, (this.#requirers.get(name) ?? new Set()).add(entry));
+    }
+    if (config) entry.config = config;
     entry.failure = undefined;
-    await this.#takeDown(entry, 'pending');
+    // 停用着的只换不起：状态条目里取自定义的几项可能变了，评估之后订阅方收到通知
+    this.#request();
+    if (!entry.enabled) return true;
+    await this.#takeDown(entry);
     await this.#landed(entry);
     return true;
   }
 
   /**
-   * 全局停机（App.stop 保证只停一次，这里只调一次），返回时全部激活都已关完。同步段里：进入停机态，把还没被拿下的插件激活（已激活或还在
-   * 初始化）写成 'disposed' 终态，与宿主的根激活排进同一张关闭计划（无依赖关系时后注册的先关），其中还在初始化的当场断开
-   * 取消信号。消费者先于它依赖的提供者关闭，下游的收尾还能把数据交给下层（见 orchestration/close-plan.ts）。之前已被别的
-   * 计划拿下、还没关完的激活不改它的状态，这张计划等它们关完。
+   * 全局停机（App.stop 保证只停一次，这里只调一次），返回时全部激活都已关完。同步段里：进入停机态，把还没被拿下的插件激活
+   * （已激活或还在初始化）记成被停机关掉，与宿主的根激活一起定下要关，其中还在初始化的当场断开取消信号。使用方先于它
+   * required 的提供者关完，根等全部插件关完（见 orchestration/closing.ts）。之前已被拿下、还没关完的激活不改它的去向，
+   * 根同样等它们关完。
    */
   stop(): Promise<void> {
     this.#shuttingDown = true;
     const live = [...this.#plugins.values()].filter(running);
-    return retireBatch(live.reverse(), 'disposed', this.#deps, { planRoot: this.#host.root });
+    for (const entry of live) entry.disposed = 'stop';
+    const { root } = this.#host;
+    this.#host.order.decide([...live.map(entry => entry.activation!), root], this.#logger);
+    return root.closed!;
   }
 }
 
-/** 有激活在跑、目标仍是 active 的登记：已激活的，与仍在初始化的 */
+/** 有激活在跑、没被定下要关的登记：已激活的，与仍在初始化的 */
 function running(entry: PluginRecord): boolean {
-  return entry.state === 'active' || entry.state === 'activating';
+  return entry.activation !== undefined && !entry.activation.resources.disposed;
 }
 
 /** 投影给管理面的失败说明：由 failure 现算 */

@@ -140,13 +140,13 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
 
   it('storage 重启后同一目录的变化仍被感知', async () => {
     await boot();
-    await app.plugins.bounce(storageLocal.name);
+    await app.plugins.reload(storageLocal.name);
     await pluginsSettled(app);
     await sleep(250);
 
-    writeSkill(skillsDir(), 'zz-after-bounce');
+    writeSkill(skillsDir(), 'zz-after-reload');
     writeCard(cardsDir(), 'zzbounce');
-    expect(await waitUntil(() => skillNames().includes('zz-after-bounce'))).toBe(true);
+    expect(await waitUntil(() => skillNames().includes('zz-after-reload'))).toBe(true);
     expect(await waitUntil(async () => (await personaNames()).includes('zzbounce'))).toBe(true);
   });
 

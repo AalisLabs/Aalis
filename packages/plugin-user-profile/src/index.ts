@@ -1033,14 +1033,14 @@ function registerUserProfile({
     await next();
   });
 
-  // 本插件自己发起的后台写（旁观关系更新、事实提取）记在这里：收尾时等它们落定再撤回。信号在收尾开始时已断，提取停在当前
-  // 这一步，已经开始的写入写完
+  // 本插件自己发起的后台写（旁观关系更新、事实提取）记在这里：清理等它们落定。信号在开始关时已断，提取停在当前这一步，已经
+  // 开始的写入写完
   const running = new Set<Promise<void>>();
   const track = (work: Promise<void>): void => {
     running.add(work);
     void work.then(() => running.delete(work));
   };
-  lifecycle.use.onDrain(async () => {
+  lifecycle.use.onDispose(async () => {
     while (running.size > 0) await Promise.all(running);
   }, '等在途的档案写入');
 

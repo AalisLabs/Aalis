@@ -27,7 +27,7 @@ import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 插件区要的列表字段与管理动作：列表给子系统（插件声明的原样给）、版本、未启动的原因（缺与在等沿链追到根、待配置）与「界面所在」的标记；
-// 界面所在的插件经这些路由停用不了；重载经 bounce 重建插件，失败的插件重载即重试。
+// 界面所在的插件经这些路由停用不了；重载经 reload 重建插件，失败的插件重载即重试。
 // 真实 App 与真实路由，配置落盘用内存 provider。路由挂在一个叫 console 的插件里，它就是「界面所在」；
 // webui-server 自己的配置校验另行启动真的 webui-server
 

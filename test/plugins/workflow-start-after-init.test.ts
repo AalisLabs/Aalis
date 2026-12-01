@@ -9,12 +9,13 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import workflowPlugin from '../../packages/plugin-workflow/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// cron、interval、once 触发从没有正在初始化的插件那一刻开始：运行要调别的插件的工具、往会话里发消息，它们可能比本插件晚
-// 初始化完。之前到点的 cron 与 interval 不触发；过期的 once（定义目录里的与初始化期间定义的）等到那一刻触发一次，之前不记下
-// firedAt：那之前停机或重载本插件的，之后照常触发。定义从本插件激活起就在列表里。
+// cron、interval、once 触发从没有正在初始化的插件那一刻开始：运行要调别的插件的工具、往会话里发消息，它们可能
+// 比本插件晚初始化完，重启中的也要关完再起。之前到点的 cron 与 interval 不触发；过期的 once（定义目录里的与初始化期间定义的）
+// 等到那一刻触发一次，之前不记下 firedAt：那之前停机或重载本插件的，之后照常触发。定义从本插件激活起就在列表里。
 // 真 tools 与 workflow + 初始化停在半途的插件（放行之前一直在初始化）+ 内存 storage + 记下订阅的假 cron-engine。
 // ════════════════════════════════════════════════════════════
 
@@ -32,6 +33,8 @@ const seeded = (): MemoryFiles =>
 
 /** 过期的 once 排 0ms 定时器，运行是异步的：等一个更晚的定时器 */
 const settle = () => new Promise(r => setTimeout(r, 50));
+/** 让出两轮宏任务：只绕微任务的通知与开始触发在这之前都已做完 */
+const turns = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
 
 const waitUntil = async (pred: () => boolean, timeoutMs = 3000): Promise<boolean> => {
   const t0 = Date.now();
@@ -156,7 +159,7 @@ describe('workflow：cron、interval、once 等别的插件都初始化完才开
 
   it('别的插件初始化完之前重载本插件：过期的 once 不记为触发过，新实例在那一刻触发一次', async () => {
     const booted = await boot(seeded(), true);
-    await booted.app.plugins.bounce(workflowPlugin.name);
+    await booted.app.plugins.reload(workflowPlugin.name);
     await settle();
     expect(booted.calls()).toBe(0);
     expect(booted.onceFired()).toEqual({});
@@ -165,6 +168,34 @@ describe('workflow：cron、interval、once 等别的插件都初始化完才开
     expect(await waitUntil(() => booted.calls() >= 1)).toBe(true);
     await settle();
     expect(booted.calls()).toBe(1);
+  });
+
+  it('有插件停用之后清理不返回、一直显示正在关：重载的本插件照常开始，不被它挡住', async () => {
+    const booted = await boot(
+      new Map([
+        ['workspace:/workflows/zz-cron.yaml', JSON.stringify(def('zz-cron', { type: 'cron', expr: '* * * * *' }))],
+      ]),
+      false,
+    );
+    await pluginsSettled(booted.app);
+    if (booted.subscriptions() !== 1) throw new Error('前置：cron 已排上');
+    const closing = deferred();
+    const stuck = definePlugin({
+      name: 'zz-stuck',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closing.promise);
+      },
+    });
+    await booted.app.plugins.register(stuck, {});
+    const disabling = booted.app.plugins.disable(stuck.name);
+    await booted.app.plugins.reload(workflowPlugin.name);
+    await turns();
+    const whileClosing = [booted.app.plugins.getPlugin(stuck.name)?.state, booted.subscriptions()];
+
+    closing.resolve();
+    await disabling;
+    expect(whileClosing).toEqual(['deactivating', 1]);
   });
 
   it('定义从本插件激活起就在列表里：别的插件还在初始化时照样列出', async () => {

@@ -152,14 +152,14 @@ export default definePlugin({
   uses,
   apply(caps) {
     const cfg = parseConfig(configSchema, caps.config.use, caps.logger.use);
-    // 本插件自己发起的后台写（送达之后记出站、补描述）记在这里：收尾时等它们落定再撤回。信号在收尾开始时已断，识图停在
-    // 当前这一步，已经开始的写入写完
+    // 本插件自己发起的后台写（送达之后记出站、补描述）记在这里：清理时等它们落定。开始关时监听与服务已撤、信号已断，识图停在
+    // 当前这一步，已经开始的写入写完；memory 是 required，它的提供者等本插件关完才开始关
     const running = new Set<Promise<unknown>>();
     const track = (work: Promise<unknown>): void => {
       running.add(work);
       void work.then(() => running.delete(work));
     };
-    caps.lifecycle.use.onDrain(async () => {
+    caps.lifecycle.use.onDispose(async () => {
       while (running.size > 0) await Promise.all(running);
     }, '等在途的出站记录与补描述');
     const archive = createArchiveService(caps, cfg.debugLogs, track);
@@ -187,7 +187,7 @@ export default definePlugin({
 function createArchiveService(
   { memory, media, storage, sessionManager, authority, events, logger, lifecycle }: Caps,
   debugLogs: boolean,
-  /** 记下本插件自己发起的后台写，收尾时等它们落定 */
+  /** 记下本插件自己发起的后台写，清理时等它们落定 */
   track: (work: Promise<unknown>) => void,
 ): MessageArchiveService {
   // 经 memory 的业务句柄调用：一次激活内胜者也可能换人（偏好变更、更高优先级的提供者登场），

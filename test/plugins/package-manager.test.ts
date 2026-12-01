@@ -273,16 +273,16 @@ describe('纯函数判据', () => {
       expect(dependentsOf(openai.name, [openai, agent, { ...deepseek, state, registers: [] }])).toEqual([agent.name]);
     });
 
-    it.each([
-      'error',
-      'disabled',
-      'pending',
-    ] as const)('另一个插件已是 %s、条目还没撤回 → 不算替代，照样列出依赖方', state => {
-      expect(dependentsOf(openai.name, [openai, agent, { ...deepseek, state }])).toEqual([agent.name]);
+    it('另一个插件正在关（deactivating）、条目还没撤回 → 不算替代，照样列出依赖方', () => {
+      expect(dependentsOf(openai.name, [openai, agent, { ...deepseek, state: 'deactivating' }])).toEqual([agent.name]);
     });
 
     it.each(['disabled', 'disposed'] as const)('依赖方为 %s，不会被打断 → 不列出', state => {
       expect(dependentsOf(openai.name, [openai, { ...agent, state }])).toEqual([]);
+    });
+
+    it('依赖方正在关（deactivating）：还没定下来，关完可能再起 → 照样列出', () => {
+      expect(dependentsOf(openai.name, [openai, { ...agent, state: 'deactivating' }])).toEqual([agent.name]);
     });
 
     it.each([
@@ -297,11 +297,11 @@ describe('纯函数判据', () => {
       ).toEqual([]);
     });
 
-    it.each([
-      'error',
-      'disabled',
-    ] as const)('目标自己已是 %s、条目还没撤回 → 撤回后依赖方本来就缺，卸掉它断不了谁，不列出依赖方', state => {
-      expect(dependentsOf(openai.name, [{ ...openai, state }, agent])).toEqual([]);
+    it('目标自己正在关（deactivating）：还没定下来、关完可能再起，与在激活同样对待，包清单声明的都算 → 列出依赖方', () => {
+      expect(dependentsOf(openai.name, [{ ...openai, state: 'deactivating' }, agent])).toEqual([agent.name]);
+      expect(dependentsOf(openai.name, [{ ...openai, state: 'deactivating', registers: [] }, agent])).toEqual([
+        agent.name,
+      ]);
     });
 
     it('目标在运行却没登记它声明的服务（运行中撤回了）→ 依赖方本来就缺，卸掉它断不了谁', () => {
@@ -577,16 +577,17 @@ describe('install（只有一条路径：写根依赖）', () => {
     );
   });
 
-  it('主实例状态在 rescan 返回之后读；读到仍在激活或在等依赖的，如实说明尚未激活', async () => {
+  it('主实例状态在 rescan 返回之后读；初始化失败、还在回滚的照失败说明写；读到仍在激活、正在关或在等依赖的，如实说明尚未激活', async () => {
     const h = makeHarness({ registered: ['@scope/foo'], json: { [rootPkg]: {} } });
-    // rescan 等新登记的这一次初始化落定才返回：返回之前主实例是 pending，返回时已转 error
+    // rescan 等新登记的这一次初始化落定才返回：返回之前主实例是 pending；初始化失败的，返回时回滚可能还没做完，状态是
+    // deactivating，失败说明已经有了
     let settled = false;
     h.deps.rescanPlugins = async () => {
       settled = true;
       return ['@scope/foo'];
     };
     h.deps.pluginStatus = () => [
-      settled ? entry('@scope/foo', 'error', '缺少配置项 apiKey') : entry('@scope/foo', 'pending'),
+      settled ? entry('@scope/foo', 'deactivating', '缺少配置项 apiKey') : entry('@scope/foo', 'pending'),
     ];
     expect(toSource(await createPackageManager(h.deps).install('@scope/foo'))).toEqual({
       ok: true,
@@ -596,6 +597,7 @@ describe('install（只有一条路径：写根依赖）', () => {
 
     for (const [state, message] of [
       ['activating', '已安装 @scope/foo，仍在激活，结果以插件列表为准'],
+      ['deactivating', '已安装 @scope/foo，仍在激活，结果以插件列表为准'],
       ['pending', '已安装 @scope/foo，尚未激活，正在等待 required 依赖满足'],
     ] as const) {
       h.deps.pluginStatus = () => [entry('@scope/foo', state)];
@@ -2482,13 +2484,13 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       return { app, svc };
     }
 
-    // npm 200ms 才退：重启等旧实例的收尾（npm 退出、两份文件还原）落定才启动新实例
-    it('安装在途时 bounce 本插件：新实例的第一次 npm 晚于旧实例把两份文件还原完', async () => {
+    // npm 200ms 才退：重启等旧实例关完（清理里等 npm 退出、两份文件还原）才启动新实例
+    it('安装在途时 reload 本插件：新实例的第一次 npm 晚于旧实例把两份文件还原完', async () => {
       const fake = interruptibleNpm(ROOT_DIR, { exitMs: 200 });
       const { app, svc } = await bootPm(fake);
       const first = svc().install('bar');
       await npmRuns(fake, 1);
-      await app.plugins.bounce(PM);
+      await app.plugins.reload(PM);
       await vi.waitFor(() => expect(app.plugins.getPlugin(PM)?.state).toBe('active'), { timeout: 3000 });
       void svc().install('baz');
       await npmRuns(fake, 2);
@@ -2502,8 +2504,8 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       expect(toSource(await first)).toEqual({ ok: false, message: STOPPED });
     });
 
-    // 本插件的收尾等本操作落定（onDrain），rescan 等新插件这一次初始化落定、没有上限：本插件开始关闭时本操作就不等 rescan 了
-    it('npm 已执行完毕、rescan 正等新插件初始化时 bounce 本插件：重启不等新插件落定，回执写尚未激活', async () => {
+    // 本插件的清理等本操作落定（onDispose），rescan 等新插件这一次初始化落定、没有上限：本插件开始关时本操作就不等 rescan 了
+    it('npm 已执行完毕、rescan 正等新插件初始化时 reload 本插件：重启不等新插件落定，回执写尚未激活', async () => {
       const fake = interruptibleNpm(ROOT_DIR, { npmSucceeds: true });
       const gate = deferred();
       const applying = deferred();
@@ -2527,9 +2529,9 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       );
       const installing = svc().install('bar');
       await applying.promise;
-      const bounced = await settleWithin(app.plugins.bounce(PM));
+      const reloaded = await settleWithin(app.plugins.reload(PM));
       gate.resolve();
-      expect(bounced).toBe(true);
+      expect(reloaded).toBe(true);
       expect(toSource(await installing)).toEqual({
         ok: true,
         message: '已安装 bar，仍在激活，结果以插件列表为准',

@@ -122,15 +122,15 @@ caps.provide.use(llm, handle, {
 
 ---
 
-## 5. 生命周期：激活闸、bounce、关停
+## 5. 生命周期：激活闸、reload、关停
 
 required 缺席时插件停在 pending，恢复后重新激活；选中的那一家换人不重启消费者。
 
-`bounce(instanceId)`：按现有配置拆掉当前激活 → 转 pending → 关完之后重新激活。`updateConfig(instanceId, config)` 先换上新配置再按 `bounce` 重启；插件处于禁用态时只换上新配置、保持禁用，启用时按新配置激活。两个动作都等这个插件关完、再等它这一次激活的结局定下（关完之后条件没成立的不等、留在 pending）。停机进行中六个管理动作一律返回 false。
+`reload(instanceId, change?)`：把当前激活关掉 → 关完回到 pending → 按登记上的定义与配置重新激活。不给 `change` 就是按现有配置重启；给 `config` 先换上新配置，给 `definition` 先换上新定义。插件处于禁用态时只换上新的、保持禁用，启用时按新的激活。它等这个插件关完、再等它这一次激活的结局定下（关完之后条件没成立的不等、留在 pending）。停机进行中五个管理动作一律返回 false。
 
-关停以激活为单位，分收尾（drain）与关闭（close）两阶段。插件用别的插件的服务（声明的 required 与 optional，全部提供者）：消费者整个 close 完，提供者才 drain。宿主根激活使用插件服务：根 drain 先于该插件 close。插件使用根激活登记的服务：不加排序边，归属保证插件 close 先于根 close。依赖成环时的处理见 [插件定义与能力](../core/context.md)。依赖交接放 `onDrain`；`onDispose` 阶段依赖可能已不可用。
+关闭的先后只看 required。插件用别的插件的服务（声明为 required 的，按服务名，全部提供者）：提供者等使用方关完才开始关；optional 与没有依赖关系的不排先后，同时关。插件使用根激活登记的服务：根等全部插件关完才开始关。宿主根激活使用插件服务：不让插件等根，根清理时插件都已关完。required 互相等时的处理见 [插件定义与能力](../core/context.md)。`onDispose` 执行时本激活对外的登记已撤回、required 的依赖都还在，依赖交接放这里；optional 的依赖可能已不可用。
 
-`App.stop()` 先冻结新增绑定并进入停机态，随即执行停机计划。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件并入同批先收尾再关，收尾时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关停边保护。
+`App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关闭先后的保护。
 
 插件 dispose 时，容器按清理归属撤回本激活登记的全部服务。登记型 hub（工具 / 命令）由描述符的 registrar 在提供者侧按激活身份退订。
 
@@ -168,7 +168,7 @@ required 缺席时插件停在 pending，恢复后重新激活；选中的那一
 1. **缓存原始实例**：`services.use.get(x)` 拿到的原始实例存进类字段，provider 换人后不会跟着换。要长期持有就用选择层的业务句柄 `caps.x.use`，有状态资源用 `follow`。
 2. **重复 provide 同名服务**：同一激活不带 `entryId` 二次 provide 会静默失效。多套配置用 `reusable` + `name:suffix`；拆子粒度用 `entryId`。
 3. **`entryId` 不按契约的格式写**：core 不检查，但依赖格式的契约 helper 会命不中（如 api-llm 的模型引用）。照所用契约的约定写，第一方契约都是 `` `${lifecycle.use.id}/${sub}` ``。
-4. **动态 `services.use.get` 当依赖**：无激活闸、无关停边、关停期可能拿空。
+4. **动态 `services.use.get` 当依赖**：不计入激活条件、不排关闭的先后，关闭期间可能取到空。
 5. **期待内核按能力选服务**：把能力写进实例元数据，靠 `*-api` helper 过滤。
 6. **manifest 与 `definePlugin` 不一致**：两条独立链路都要写、要对齐。
 7. **缺 `name` / 非法 `instanceId`**：`definePlugin` 与 `register` 两层拒绝（非空字符串、不是危险键；`name` 不含 `:suffix`；`instanceId` 允许 `name:suffix`）。

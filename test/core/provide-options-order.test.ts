@@ -10,7 +10,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 
-// provide 先把选项读完，再判定这次激活是否已关闭，随后写入容器：选项上的 getter 在读的时候执行，重复登记与撞名的
+// provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，重复登记与撞名的
 // 两条告警（宿主的日志器）在写入之后才发。判定与写入之间不执行外来代码。
 
 const apps: App[] = [];
@@ -68,7 +68,7 @@ describe('provide 先读完选项，再判定与写入', () => {
     );
     expect(host.services.use.inspect(svc)).toEqual([]);
     expect(lines.filter(line => line.includes('po:unload'))).toEqual([
-      'warn|激活 "p" 已关闭，忽略 provide("po:unload")',
+      'warn|激活 "p" 正在关，不再收新的登记（头一条被拒的是 provide("po:unload")）',
     ]);
     expect(() => off()).not.toThrow();
   });
@@ -87,7 +87,9 @@ describe('provide 先读完选项，再判定与写入', () => {
         },
       },
     );
-    expect(lines.filter(line => line.includes('po:stop'))).toEqual(['warn|激活 "p" 已关闭，忽略 provide("po:stop")']);
+    expect(lines.filter(line => line.includes('po:stop'))).toEqual([
+      'warn|激活 "p" 正在关，不再收新的登记（头一条被拒的是 provide("po:stop")）',
+    ]);
     await stopping;
   });
 

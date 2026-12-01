@@ -1,75 +1,102 @@
 import { definePlugin, defineService, lifecycle, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
+import { closeActivations } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
-// 拆卸路径的并发正确性
+// 关闭路径的并发正确性
 //
-// disposed 在清理开始前置位，若仅凭它早退，后来者会以为已经完成，而清理其实还没完成：后来者加入进行中的关闭，
-// 返回时清理已经完成。停机撞上进行中的 bounce：停机执行排好的停机计划，消费者落盘仍先于提供者关闭。
+// 关闭标记在清理开始前就设上，若后来者凭它就当成已关完，清理其实还没完成：已定下要关的再定一次不另起关闭，等的是
+// 同一次关闭，关完时清理已经完成。停机撞上进行中的 reload：使用方的清理仍先于它 required 的提供者开始关。
 // ════════════════════════════════════════════════════════════
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+/** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
+const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 const store = defineService<{ write: () => void }>('__t:tr-store');
 
-describe('Activation 并发拆卸', () => {
-  it('并发 disposeAsync：后来者 join 进行中的拆卸，返回时清理已真正完成', async () => {
+describe('激活的并发关闭', () => {
+  it('关闭途中再定下一次：等的是同一次关闭，返回时清理已真正完成', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
+    const host = activationHost(app);
     const log: string[] = [];
-    const child = activationHost(app).create('slow-child');
+    const started = deferred();
+    const release = deferred();
+    const child = host.create('slow-child');
     child.resources.onDispose(async () => {
       log.push('flush-start');
-      await sleep(40);
+      started.resolve();
+      await release.promise;
       log.push('flush-done');
     });
 
-    const first = child.disposeAsync();
-    await sleep(5); // 让第一条走进清理链
-    const second = child.disposeAsync();
+    const first = closeActivations(host, child);
+    await started.promise;
+    let secondDone = false;
+    const second = closeActivations(host, child).then(() => {
+      secondDone = true;
+    });
+    await tick();
+    expect(secondDone).toBe(false);
+    release.resolve();
     await second;
     expect(log, '第二个调用返回时异步清理必须已完成').toEqual(['flush-start', 'flush-done']);
     await first;
     await app.stop();
   });
 
-  it('根激活级联撞上半拆的插件激活：根的 disposeAsync 等到它清理落地', async () => {
+  it('插件激活已经开始关，再定下根：根等到它的清理落定才关完', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
+    const host = activationHost(app);
     const log: string[] = [];
+    const started = deferred();
+    const release = deferred();
     const parent = rootActivation(app);
-    const child = activationHost(app).create('child');
+    const child = host.create('child');
     child.resources.onDispose(async () => {
-      await sleep(40);
+      started.resolve();
+      await release.promise;
       log.push('child-flushed');
     });
 
-    void child.disposeAsync(); // 子先自行拆卸
-    await sleep(5);
-    await parent.disposeAsync(); // 根级联撞上半拆的插件激活
-    expect(log, '根返回时插件激活的异步清理必须已完成').toEqual(['child-flushed']);
+    const childClosing = closeActivations(host, child); // 插件激活先自己开始关
+    await started.promise;
+    let rootDone = false;
+    const rootClosing = closeActivations(host, parent).then(() => {
+      rootDone = true;
+    });
+    await tick();
+    expect(rootDone).toBe(false);
+    release.resolve();
+    await rootClosing;
+    expect(log, '根关完时插件激活的异步清理必须已完成').toEqual(['child-flushed']);
+    await childClosing;
     await app.stop();
   });
 
-  it('拆卸完成后再次 disposeAsync 立即返回（幂等，不重跑清理）', async () => {
+  it('关完之后再定下要关：立即返回，不重跑清理', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
+    const host = activationHost(app);
     let runs = 0;
-    const child = activationHost(app).create('idempotent');
+    const child = host.create('idempotent');
     child.resources.onDispose(async () => {
       runs++;
-      await sleep(10);
     });
-    await child.disposeAsync();
-    await child.disposeAsync();
-    await child.disposeAsync();
+    await closeActivations(host, child);
+    await closeActivations(host, child);
+    await closeActivations(host, child);
     expect(runs).toBe(1);
     await app.stop();
   });
 });
 
-describe('App.stop 撞上进行中的 bounce', () => {
-  it('bounce 进行中时停机，消费者照样先关：它落盘先于提供者关闭', async () => {
+describe('App.stop 撞上进行中的 reload', () => {
+  it('reload 进行中时停机，使用方照样先关：它落盘先于提供者的清理', async () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const order: string[] = [];
+    const flushing = deferred();
+    const flushed = deferred();
 
     await app.plugin(
       definePlugin({
@@ -89,8 +116,9 @@ describe('App.stop 撞上进行中的 bounce', () => {
         uses: { store, lifecycle },
         apply({ store: storeRef, lifecycle }) {
           lifecycle.use.onDispose(async () => {
-            await sleep(10);
-            // 落盘：此刻提供者必须还活着（声明依赖在清理段仍可调用）
+            flushing.resolve();
+            await flushed.promise;
+            // 落盘：此刻提供者必须还在（required 的服务在使用方清理时仍可调用）
             const alive = storeRef.present;
             order.push(alive ? 'consumer-flushed' : 'consumer-flush-FAILED');
             if (alive) storeRef.use.write();
@@ -98,21 +126,22 @@ describe('App.stop 撞上进行中的 bounce', () => {
         },
       }),
     );
-    // 被 bounce 的第三个插件：停机时它的重启还在途
+    // 被 reload 的第三个插件：停机时它的重启还在进行
     await app.plugin(definePlugin({ name: 'noisy', apply() {} }));
     expect(app.plugins.getPlugin('prov')?.state).toBe('active');
     expect(app.plugins.getPlugin('cons')?.state).toBe('active');
     expect(app.plugins.getPlugin('noisy')?.state).toBe('active');
 
-    // 不 await：让 bounce 还在进行时发起停机
-    void app.plugins.bounce('noisy');
-    await app.stop();
+    // 不 await：让 reload 还在进行时发起停机
+    void app.plugins.reload('noisy');
+    const stopping = app.stop();
+    await flushing.promise;
+    // 使用方的清理没落定：提供者还在等它，没开始关
+    await tick();
+    expect(order).toEqual([]);
+    flushed.resolve();
+    await stopping;
 
-    expect(order).toContain('consumer-flushed');
-    expect(order).not.toContain('consumer-flush-FAILED');
-    expect(
-      order.indexOf('consumer-flushed') < order.indexOf('provider-closed'),
-      `消费者落盘必须先于提供者关闭，实际顺序: ${order.join(' → ')}`,
-    ).toBe(true);
+    expect(order).toEqual(['consumer-flushed', 'write', 'provider-closed']);
   });
 });

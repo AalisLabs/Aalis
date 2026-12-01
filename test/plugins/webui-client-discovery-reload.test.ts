@@ -9,7 +9,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
-// webui-server 开门时把扫描到的前端包登记成 webui-client 的条目（优先级 -1），bounce 出来的新实例与冷启动一样重新登记；
+// webui-server 开门时把扫描到的前端包登记成 webui-client 的条目（优先级 -1），reload 出来的新实例与冷启动一样重新登记；
 // 主动 provide webui-client 的插件优先级更高，默认胜出。
 
 const apps: App[] = [];
@@ -27,8 +27,8 @@ async function until(cond: () => boolean, what: string): Promise<void> {
   throw new Error(`等待超时: ${what}`);
 }
 
-it('bounce 与冷启动一样：扫描到的前端重新登记，主动覆盖仍是胜者', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'aalis-webui-bounce-'));
+it('reload 与冷启动一样：扫描到的前端重新登记，主动覆盖仍是胜者', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-webui-reload-'));
   dirs.push(dir);
   const pkg = join(dir, 'packages', 'zz-client');
   mkdirSync(join(pkg, 'dist'), { recursive: true });
@@ -53,8 +53,8 @@ it('bounce 与冷启动一样：扫描到的前端重新登记，主动覆盖仍
   const entries = () => lookup.all(webuiClient).map(view => view.contextId);
   await until(() => entries().includes('zz-client'), '冷启动登记扫描到的前端');
 
-  expect(await app.plugins.bounce(webuiServer.name)).toBe(true);
-  await until(() => entries().includes('zz-client'), 'bounce 后重新登记扫描到的前端');
+  expect(await app.plugins.reload(webuiServer.name)).toBe(true);
+  await until(() => entries().includes('zz-client'), 'reload 后重新登记扫描到的前端');
 
   expect(entries()).toEqual(['zz-override', 'zz-client']);
   expect(lookup.get(webuiClient)?.getClientDir(), '主动覆盖仍是胜者').toBe(dir);

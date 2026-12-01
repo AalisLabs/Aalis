@@ -6,9 +6,9 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
-// 关停时 session-manager 必须自己把仍 active 的会话收口并立即落盘。
-// 不能指望 agent:turn:after 还在：agent↔SM 是 optional 互用，core 只保证彼此 drain
-// 期间存活，钩子在对方 close 之后不可用。本用例不装 agent，专门钉这条自立契约。
+// 关停时 session-manager 必须自己把仍 active 的会话收口并落盘。
+// 不能指望回合结束时的收口：agent 与会话管理互为 optional，关闭没有先后，进行中的回合可能在会话管理落盘之后才结束。
+// 本用例不装 agent，专门守这一条。
 
 describe('关停：active 会话自行收口落盘', () => {
   it('stop() 时 active 会话被收口落盘，waiting 不动', async () => {

@@ -29,8 +29,8 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     services: ServiceSelection<Services>;
   };
   let releases: Array<() => void>;
-  /** busy 还卡着时的状态：卡在初始化里是 activating，被停用、卡在 onDispose 里是 disabled */
-  const stuck = { activation: 'activating', disposal: 'disabled' } as const;
+  /** busy 还卡着时的状态：卡在初始化里是 activating，被停用、卡在 onDispose 里是 deactivating */
+  const stuck = { activation: 'activating', disposal: 'deactivating' } as const;
 
   beforeEach(() => {
     releases = [];
@@ -306,7 +306,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
 
     remove();
     const stopping = app.stop();
-    expect(await app.plugins.bounce('consumer'), '停机后拒绝重建').toBe(false);
+    expect(await app.plugins.reload('consumer'), '停机后拒绝重建').toBe(false);
     busy.release();
     await busy.done;
     await stopping;
@@ -316,7 +316,7 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('disposed');
   });
 
-  it('required 下线、清理没完时服务又上线：清理完之后才重新激活', async () => {
+  it('required 下线、清理没完时服务又上线：关完之后才重新激活', async () => {
     const remove = host.provide.use(svcA, {});
     const entered = deferred();
     const cleanup = deferred();
@@ -330,10 +330,11 @@ describe('别的插件初始化或关闭期间的服务下线变化', () => {
     remove();
     await entered.promise;
     host.provide.use(svcA, { restored: true });
-    await pluginsSettled(app);
+    // 清理卡着，等不到「没有正在关的插件」：只让出一轮宏任务
+    await tick();
     // 旧激活还没关完：服务回来了也不起新的
     expect(state.applies).toBe(1);
-    expect(app.plugins.getPlugin('consumer')?.state).toBe('pending');
+    expect(app.plugins.getPlugin('consumer')?.state).toBe('deactivating');
     cleanup.resolve();
     await pluginsSettled(app);
     expect(state.applies).toBe(2);

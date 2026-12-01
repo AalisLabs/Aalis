@@ -44,7 +44,7 @@ describe('定义登记时取定', () => {
     });
     await app.plugins.register(definition);
     app.plugins.getStatus();
-    await app.plugins.bounce('counted');
+    await app.plugins.reload('counted');
     app.plugins.getStatus();
     expect(app.plugins.getPlugin('counted')?.state).toBe('active');
     expect(reads).toEqual({ name: 1, displayName: 1, reusable: 1, uses: 1, apply: 1 });
@@ -191,7 +191,7 @@ describe('定义登记时取定', () => {
     const [handed] = app.plugins.getStatus();
     (handed.uses[0] as { kind: string }).kind = 'optional';
     expect(app.plugins.getStatus()).toEqual(before);
-    await app.plugins.bounce('stat');
+    await app.plugins.reload('stat');
     expect(app.plugins.getPlugin('stat')?.state).toBe('active');
   });
 

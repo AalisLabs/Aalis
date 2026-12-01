@@ -81,7 +81,7 @@ describe('PUT 插件配置：部分更新不得抹掉无 default 的密钥', () 
     expect(got()?.timeoutMs, '本次提交的字段照常生效').toBe(60000);
     expect(
       got()?.apiKey,
-      '裸 defaults 打底时该键整条消失——updateConfig 是整体替换，密钥就此从内存与 yaml 一起没了',
+      '裸 defaults 打底时该键整条消失——reload 换配置是整体替换，密钥就此从内存与 yaml 一起没了',
     ).toBe('sk-REAL-SECRET');
     expect(got()?.trap, '打底必须读 definition.configSchema，不得读 module').toBeUndefined();
   });

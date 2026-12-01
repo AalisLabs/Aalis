@@ -100,7 +100,7 @@ export class RelationService {
   private _lastConsolidate?: LastConsolidate;
   /**
    * 在途的长操作（整理、事件查重：网络调用之后写图；淘汰与孤儿清理：/relation maintain 接在整理之后；改名同步：先读再写人物
-   * 节点）：本插件收尾时等它们落定
+   * 节点）：本插件关闭时清理等它们落定
    */
   private readonly running = new Set<Promise<unknown>>();
 
@@ -160,7 +160,7 @@ export class RelationService {
   }
 
   /**
-   * 发起一次长操作并记下，落定时移出。本插件这次激活已中止（收尾已开始）时不再发起、抛中止原因：收尾只等此前发起的，几步连着做的
+   * 发起一次长操作并记下，落定时移出。本插件这次激活已中止（已开始关）时不再发起、抛中止原因：清理只等此前发起的，几步连着做的
    * （/relation maintain 的整理接淘汰、提取接老化）停在已发起的那一步
    */
   private track<T>(start: () => Promise<T>): Promise<T> {
@@ -174,7 +174,7 @@ export class RelationService {
     return work;
   }
 
-  /** 等在途的长操作都落定（等待期间开始的也等）：本插件收尾时调 */
+  /** 等在途的长操作都落定（等待期间开始的也等）：本插件关闭时由清理调 */
   async settled(): Promise<void> {
     while (this.running.size > 0) await Promise.all(this.running);
   }
@@ -220,7 +220,7 @@ export class RelationService {
    * 不创建新节点（避免水群幽灵）；不动 mentionCount / firstSeenAt / lastMentionedAt（与
    * 「显式提及」语义区分）；仅刷新 lastSeenAt。返回是否真的发生了改名。
    *
-   * 调用方：rename-watcher（订阅 inbound:message:archived，从 metadata.nickname 同步）。在途时记着，本插件收尾时等它落定
+   * 调用方：rename-watcher（订阅 inbound:message:archived，从 metadata.nickname 同步）。在途时记着，本插件关闭时清理等它落定
    */
   syncDisplayName(platform: string, userId: string, displayName: string): Promise<boolean> {
     return this.track(() => this.runSyncDisplayName(platform, userId, displayName));
@@ -1127,7 +1127,7 @@ export class RelationService {
    *   孤儿的语义就是"没人指向"，无条件清。
    * - **零参数**：刻意不暴露任何 opts，避免重新引入误用。
    *
-   * 判定口径见 `findOrphans`（与 `/relation orphans` 共用）；先删悬空边再删孤儿节点。在途时记着，本插件收尾时等它落定
+   * 判定口径见 `findOrphans`（与 `/relation orphans` 共用）；先删悬空边再删孤儿节点。在途时记着，本插件关闭时清理等它落定
    */
   pruneOrphans(): ReturnType<RelationService['runPruneOrphans']> {
     return this.track(() => this.runPruneOrphans());
@@ -1255,7 +1255,7 @@ export class RelationService {
    * 另外 utils.computePageRank 在 person→event / person→entity 单向边上加了半权反向虚拟边（系数 0.5），
    * 让"参与重要事件 / 关注热门实体"的人 PR 能拉开差距，避免无 person-person 边的人退化到 seed 常数。
    *
-   * 返回各类删除计数，便于日志/测试断言。在途时记着，本插件收尾时等它落定
+   * 返回各类删除计数，便于日志/测试断言。在途时记着，本插件关闭时清理等它落定
    */
   evictByQuota(
     quota: Parameters<RelationService['runEvictByQuota']>[0],
@@ -2285,7 +2285,7 @@ export class RelationService {
   //   形成同一 (event,entity) 对同时存在两种边类型的脏数据。
   //   part-of 边应由 extractor LLM 在提取阶段负责建立。
   // ────────────────────────────────────────────────────────────────
-  /** 整理，做法见 runConsolidate；在途时记着，本插件收尾时等它落定 */
+  /** 整理，做法见 runConsolidate；在途时记着，本插件关闭时清理等它落定 */
   consolidate(
     opts: Parameters<RelationService['runConsolidate']>[0] = {},
   ): ReturnType<RelationService['runConsolidate']> {
@@ -3793,7 +3793,7 @@ export class RelationService {
    * 与 consolidate 行为口径完全一致：sessionScope 同池 + 加权融合阈值 + mergeReject 缓存复用 + LLM 终判。
    * 但不写图，仅返回候选 + LLM 判定。
    */
-  /** 查事件重复，做法见 runFindEventDuplicates；在途时记着，本插件收尾时等它落定 */
+  /** 查事件重复，做法见 runFindEventDuplicates；在途时记着，本插件关闭时清理等它落定 */
   findEventDuplicates(
     opts: Parameters<RelationService['runFindEventDuplicates']>[0] = {},
   ): ReturnType<RelationService['runFindEventDuplicates']> {

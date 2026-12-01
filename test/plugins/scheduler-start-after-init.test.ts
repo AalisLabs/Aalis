@@ -10,12 +10,13 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 到点执行从没有正在初始化的插件那一刻开始：任务的消息要交给网关后面的整条处理链（触发判定、流控等），它们可能比本插件晚
-// 初始化完。之前到点的 cron 与固定间隔不执行；过期的一次性任务（配置里的、持久化的与初始化期间新建的）等到那一刻执行一次，
-// 之前不记为执行过：那之前停机或重载本插件的，之后照常执行。任务从本插件激活起就在服务里。
+// 到点执行从没有正在初始化的插件那一刻开始：任务的消息要交给网关后面的整条处理链（触发判定、流控等），它们可能
+// 比本插件晚初始化完，重启中的也要关完再起。之前到点的 cron 与固定间隔不执行；过期的一次性任务（配置里的、持久化的与初始化
+// 期间新建的）等到那一刻执行一次，之前不记为执行过：那之前停机或重载本插件的，之后照常执行。任务从本插件激活起就在服务里。
 // 真 tools 与 scheduler + 初始化停在半途的插件（放行之前一直在初始化）+ 内存 storage + 记下订阅的假 cron-engine
 // + webui-server 的真实页面登记表。
 // ════════════════════════════════════════════════════════════
@@ -36,6 +37,8 @@ const SEEDED = JSON.stringify({ jobs: [{ ...job('dyn', { runAt: PAST }), enabled
 
 /** 过期的一次性任务排 0ms 定时器：等一个更晚的定时器，该执行的都已执行 */
 const settle = () => new Promise(r => setTimeout(r, 20));
+/** 让出两轮宏任务：只绕微任务的通知与开始执行在这之前都已做完 */
+const turns = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
 
 let app: App | undefined;
 let pages: PageHost | undefined;
@@ -148,7 +151,7 @@ describe('scheduler：到点执行等别的插件都初始化完才开始', () =
   it('别的插件初始化完之前重载本插件：不记为执行过，新实例在那一刻执行一次', async () => {
     const mem = memoryStorage({ [JOBS]: SEEDED });
     const booted = await boot(mem, CONFIG_JOBS, true);
-    await booted.app.plugins.bounce(schedulerPlugin.name);
+    await booted.app.plugins.reload(schedulerPlugin.name);
     await settle();
     expect(booted.delivered).toEqual([]);
     expect(mem.files.get(JOBS)).toBe(SEEDED);
@@ -180,6 +183,29 @@ describe('scheduler：到点执行等别的插件都初始化完才开始', () =
     await booted.app.plugins.register(definePlugin({ name: 'zz-later', apply() {} }), {});
     await pluginsSettled(booted.app);
     expect(booted.subscriptions()).toBe(1);
+  });
+
+  it('有插件停用之后清理不返回、一直显示正在关：重载的本插件照常开始，不被它挡住', async () => {
+    const booted = await boot(memoryStorage(), [job('c', { cron: '* * * * *' })], false);
+    await pluginsSettled(booted.app);
+    if (booted.subscriptions() !== 1) throw new Error('前置：cron 已排上');
+    const closing = deferred();
+    const stuck = definePlugin({
+      name: 'zz-stuck',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closing.promise);
+      },
+    });
+    await booted.app.plugins.register(stuck, {});
+    const disabling = booted.app.plugins.disable(stuck.name);
+    await booted.app.plugins.reload(schedulerPlugin.name);
+    await turns();
+    const whileClosing = [booted.app.plugins.getPlugin(stuck.name)?.state, booted.subscriptions()];
+
+    closing.resolve();
+    await disabling;
+    expect(whileClosing).toEqual(['deactivating', 1]);
   });
 
   it('下次执行在开始的那一刻才估（固定间隔从这一刻起算），之前没有；计划任务页随之重取', async () => {

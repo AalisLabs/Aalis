@@ -1,6 +1,7 @@
 import type { ServiceContainer } from '../primitives/services.js';
 
 import { Activation } from './activation.js';
+import { ClosingOrder } from './closing.js';
 import { createSelection } from '../composition/binding.js';
 import { coreProviders, provide } from '../composition/core-services.js';
 import { type BoundOf, dependencies, type Uses } from '../composition/descriptors.js';
@@ -8,25 +9,47 @@ import type { ServiceChange, ServiceRuntime } from '../composition/runtime.js';
 import type { Logger } from '../infrastructure/logger.js';
 import { Resources } from '../infrastructure/resources.js';
 
-/** 激活的创建与装配。能力实现留在各描述符，资源清理留在 Resources。 */
+/** 激活的创建、装配与关闭先后。能力实现留在各描述符，资源清理留在 Resources。 */
 export class ActivationHost {
   readonly runtime: ServiceRuntime;
   readonly root: Activation;
-  readonly #owners = new Map<symbol, Activation>();
+  /** 激活之间的关闭先后：定下要关（decide）之后各自什么时候开始关 */
+  readonly order: ClosingOrder;
+  /** 在册的激活（含根），按清理归属的身份；关完的那一刻除名 */
+  readonly owners = new Map<symbol, Activation>();
 
   constructor(services: ServiceContainer, logger: Logger) {
-    const watchers = new Set<(name: string, change?: ServiceChange) => void>();
+    // 订阅按只看哪个服务分开放，不分服务的（只有插件管理器）在 undefined 名下。一次变更只调不分服务的与看这个服务的：
+    // 订阅很多、各看各的服务时不把全部订阅调一遍。不分服务的先调：插件管理器先记下这次变更，跟随回调里再发起的管理动作
+    // 看到的是记过之后的。名下的集合建了就留着：送的途中退订、又订阅同一个服务的，落在正被遍历的那个集合里，这一次里照样调到
+    const watchers = new Map<string | undefined, Set<(name: string, change?: ServiceChange) => void>>();
+    // 还没送出的服务变更。送的途中再来的（跟随者在挂载或清理里又发布、撤回了服务）排在后面，由正在送的那一次接着送完：
+    // 通知不嵌套，跟随一级套一级时调用栈不随级数涨。最外层那次变更返回时，它引出的跟随都已收敛
+    const queue: Array<[name: string, change?: ServiceChange]> = [];
+    let sending = false;
     this.runtime = {
       services,
       serviceChanged: (name, change) => {
-        for (const watcher of watchers) watcher(name, change);
+        queue.push([name, change]);
+        if (sending) return;
+        sending = true;
+        try {
+          for (const [next, kind] of queue)
+            for (const only of [undefined, next]) for (const watcher of watchers.get(only) ?? []) watcher(next, kind);
+        } finally {
+          queue.length = 0;
+          sending = false;
+        }
       },
-      watchServices: watcher => {
-        watchers.add(watcher);
-        return () => watchers.delete(watcher);
+      watchServices: (watcher, only) => {
+        const set = watchers.get(only) ?? new Set();
+        watchers.set(only, set.add(watcher));
+        return () => set.delete(watcher);
       },
     };
+    this.order = new ClosingOrder(services, this.owners);
     this.root = this.#make('root', logger, '');
+    this.root.ready = true;
     const providers = coreProviders(this.runtime, (identity, name) => this.caller(identity, name));
     // 自举：provide 的提供者须先在容器里，根才能经 uses 取到 provide；其余四项与第三方服务同走 provide
     this.runtime.services.register(provide.name, providers.provide, 'root', this.root.owner, { exclusive: true });
@@ -36,49 +59,51 @@ export class ActivationHost {
 
   /** 按身份认出调用方的激活；认不出就抛错 */
   caller(identity: symbol, name: string): Activation {
-    const activation = this.#owners.get(identity);
+    const activation = this.owners.get(identity);
     if (!activation) throw new Error(`内置服务 "${name}" 收到的身份不属于任何在册的激活`);
     return activation;
   }
 
-  /** 插件激活：一律挂在根激活名下。日志器由调用方备好时这里不执行外来代码 */
-  create(id: string, logger: Logger = this.root.logger.child(id)): Activation {
-    const activation = this.#make(id, logger);
-    this.root.children.add(activation);
-    return activation;
+  /**
+   * 插件激活：位次是它的 id。日志器由调用方备好时这里不执行外来代码。closed 在它关完的那一刻同步调用：
+   * 这时它已除名，等它的激活已得知
+   */
+  create(id: string, logger: Logger = this.root.logger.child(id), closed?: () => void): Activation {
+    return this.#make(id, logger, id, closed);
   }
 
-  #make(id: string, logger: Logger, seat = id): Activation {
+  #make(id: string, logger: Logger, seat: string, closed?: () => void): Activation {
     const owner = Symbol(id);
     const runtime = this.runtime;
     let removed: string[] = [];
     const resources = new Resources(id, logger, {
-      // 提供者自己的清理之前：挂在它上面的跟随者就地交接（已进关闭计划的也驱动），落定后提供者才关。服务变更等全部切断项执行完毕才通知：
-      // 本激活的原语与归属表条目一并撤掉之后，下游才收敛
+      // 提供者自己的清理之前：挂在它上面的跟随者就地交接（已被定下要关的也驱动），落定后提供者才清理。服务变更等全部切断项
+      // 执行完毕才通知：本激活的原语与归属表条目一并撤掉之后，下游才收敛
       afterCut: (): Promise<unknown> | undefined => {
         const settling = activation.handover();
         for (const name of removed) runtime.serviceChanged(name);
         return settling;
       },
       afterCleanup: () => {
-        this.#owners.delete(owner);
-        this.root.children.delete(activation);
+        this.owners.delete(owner);
+        this.order.finish(activation);
+        closed?.();
       },
     });
     // 第一个切断项：服务登记按归属整体切断，不逐条 await 让一半登记仍然对外可用
     resources.onCut(() => {
       removed = runtime.services.unregisterByOwner(owner);
     });
-    const activation = new Activation(id, owner, logger, resources, runtime.services, this.#owners, seat);
-    this.#owners.set(owner, activation);
+    const activation = new Activation(id, owner, logger, resources, seat);
+    this.owners.set(owner, activation);
     return activation;
   }
 
   bind<U extends Uses>(activation: Activation, uses: U): BoundOf<U> {
     const deps = dependencies(uses);
-    // 必须先记依赖：binder 可以当场建立需要保留到撤回落定的绑定。同一服务既 required 又 optional 时记 required
-    for (const { descriptor, required } of deps)
-      if (required || !activation.declared.has(descriptor.name)) activation.declared.set(descriptor.name, required);
+    // 根的不记：根等全部插件激活关完才开始关，不让插件等它（见 ClosingOrder）
+    if (activation.seat !== '')
+      for (const { descriptor, required } of deps) if (required) activation.required.add(descriptor.name);
     const binding = {
       id: activation.id,
       owner: activation.owner,
@@ -87,15 +112,16 @@ export class ActivationHost {
       resources: activation.resources,
       services: this.runtime.services,
       watchServices: this.runtime.watchServices,
-      retainBinding: (owner: symbol, name: string, pump: () => void) => activation.retainBinding(owner, name, pump),
+      // 容器里的条目都出自仍在册的激活（撤回先于除名）
+      retainBinding: (owner: symbol, pump: () => void) => this.owners.get(owner)!.retain(activation, pump),
     };
     const caps: Record<string, unknown> = {};
     for (const { key, descriptor, required } of deps) caps[key] = createSelection(binding, descriptor, required);
     return caps as BoundOf<U>;
   }
 
-  /** 该归属的激活已进关闭计划（容器里的条目都出自仍在册的激活：撤回先于除名） */
+  /** 该归属的激活已被定下要关（容器里的条目都出自仍在册的激活：撤回先于除名） */
   closing(owner: symbol): boolean {
-    return this.#owners.get(owner)!.resources.disposed;
+    return this.owners.get(owner)!.resources.disposed;
   }
 }

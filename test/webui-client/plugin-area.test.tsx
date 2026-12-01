@@ -96,6 +96,14 @@ const PLUGINS = [
   }),
 ];
 
+/** 正在关的插件：在等两个别的插件（实例 id） */
+const CLOSING = plugin('zz-closing', {
+  displayName: '收摊',
+  subsystem: 'agent',
+  state: 'deactivating',
+  waitingFor: ['zz-mongo', 'zz-plain'],
+});
+
 /** 提供包管理服务的插件：市场的装卸更新由它做，失败的原因记在它的日志里 */
 const PACKAGES_PLUGIN = plugin('zz-packages', {
   displayName: '包管理',
@@ -180,6 +188,13 @@ describe('实例树', () => {
     expect(tree().queryByRole('link', { name: /耐心/ })).toBeNull();
   });
 
+  it('正在关的：写「正在关」，不带标记；「只看有问题的」不留它', async () => {
+    app = await renderApp('/plugins', {}, pluginRest([...PLUGINS, CLOSING]));
+    expect((await tree().findByRole('link', { name: /收摊/ })).textContent).toBe('收摊正在关');
+    fireEvent.click(tree().getByRole('switch', { name: '只看有问题的' }));
+    expect(tree().queryByRole('link', { name: /收摊/ })).toBeNull();
+  });
+
   it('市场在树的顶上，打开着时是当前项、图标栏仍在「插件」；当前打开的插件是当前项，定义名是 market 的也一样', async () => {
     app = await renderApp('/plugins/market', {}, pluginRest([...PLUGINS, plugin('market', { displayName: '集市' })]));
     expect((await tree().findByRole('link', { name: '集市' })).getAttribute('aria-current')).toBe('page');
@@ -256,6 +271,15 @@ describe('详情', () => {
 
     app = await renderApp('/plugins/zz-agent', {}, pluginRest(withRoot({ kind: 'cycle' })));
     expect((await tree().findByRole('alert')).textContent).toContain('插件 zz-agent 缺的服务认不出');
+  });
+
+  it.each([
+    [['zz-mongo', 'zz-plain'], '在等 文档库、没归类'],
+    [[], undefined],
+  ])('正在关的：头部写「正在关」，原因写它在等的插件，没在等别的插件时不写（在等 %j）', async (waitingFor, reason) => {
+    app = await renderApp('/plugins/zz-closing', {}, pluginRest([...PLUGINS, { ...CLOSING, waitingFor }]));
+    expect(await detail().findByText('正在关', { selector: '.plugin-summary-status .status-text span' })).toBeTruthy();
+    expect(document.querySelector('.plugin-summary-reason')?.textContent).toBe(reason);
   });
 
   it('头部写包名、版本、状态与原因；停用、重载按实例发，做完重取列表；出错用 Toast 写原因', async () => {

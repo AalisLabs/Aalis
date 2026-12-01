@@ -6,7 +6,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 // 每个 App 首次监听成功都应打开，不能把「token 已持久化」误当成「本次已经开过浏览器」。
-// 同一 App 的普通 bounce 不重复打开；ephemeral 换 token 后仍要重新登录。
+// 同一 App 的普通 reload 不重复打开；ephemeral 换 token 后仍要重新登录。
 // process 用计数替身、storage 用内存表，同一张表跨两次启动模拟磁盘 token。
 
 const ACCESS = 'data:/webui/access.txt';
@@ -24,7 +24,7 @@ async function until(cond: () => boolean, what: string): Promise<void> {
   throw new Error(`等待超时: ${what}`);
 }
 
-/** 启动一次、再 bounce 一次，返回两个时点累计打开浏览器的次数 */
+/** 启动一次、再 reload 一次，返回两个时点累计打开浏览器的次数 */
 async function opensOverStartAndBounce(
   tokenMode: string,
   disk: Map<string, string>,
@@ -71,13 +71,13 @@ async function opensOverStartAndBounce(
   });
   await until(() => listened === 1, '首次监听');
   const afterStart = opened;
-  expect(await app.plugins.bounce(webuiServer.name)).toBe(true);
-  await until(() => listened === 2, 'bounce 后重新监听');
+  expect(await app.plugins.reload(webuiServer.name)).toBe(true);
+  await until(() => listened === 2, 'reload 后重新监听');
   return [afterStart, opened];
 }
 
 describe('webui-server autoOpen：每次应用启动打开，同 token 热重载不重复', () => {
-  it('persist：首次启动和再次启动各打开一次，bounce 读回同一 token 不再打开', async () => {
+  it('persist：首次启动和再次启动各打开一次，reload 读回同一 token 不再打开', async () => {
     const disk = new Map<string, string>();
     expect(await opensOverStartAndBounce('persist', disk)).toEqual([1, 1]);
     expect(await opensOverStartAndBounce('persist', disk), '再次启动').toEqual([1, 1]);
@@ -87,7 +87,7 @@ describe('webui-server autoOpen：每次应用启动打开，同 token 热重载
     expect(await opensOverStartAndBounce('ephemeral', new Map())).toEqual([1, 2]);
   });
 
-  it('fixed：启动打开一次，bounce 不重复打开', async () => {
+  it('fixed：启动打开一次，reload 不重复打开', async () => {
     expect(await opensOverStartAndBounce('fixed', new Map())).toEqual([1, 1]);
   });
 

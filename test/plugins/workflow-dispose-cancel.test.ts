@@ -25,11 +25,11 @@ import { deferred } from '../helpers/deferred.js';
 // 拆卸时在飞 run 必须真被取消：只清掉登记表的话，在飞 run 手里仍握着自己的取消信号，
 // 它会在已关闭的激活上执行完剩余节点、emit 事件，并把结果写回旧 RunStore 的历史快照。
 // 拆卸还要等它收尾：被取消的 run 也要把终态写进运行历史，否则这笔写入落在拆卸返回之后，
-// bounce 时会盖掉新实例的运行历史与 once 记录。
+// reload 时会盖掉新实例的运行历史与 once 记录。
 // 既然拆卸要等，取消就得打断阻塞中的节点：一小时的 wait、等不来回复的 agent 节点会让拆卸一直等着，
 // 同一 id 的新实例要等它落定才启动，插件在整段等待里都不可用。
 // 触发器关掉之后再调到旧实例的定义不得重新挂上：没人再撤它，卸载后旧实例照样按时触发。
-// 驱动面全部走公开面：真 fs storage + 真 tools + app.plugins.unload / bounce（生产卸载与重启路径）。
+// 驱动面全部走公开面：真 fs storage + 真 tools + app.plugins.unload / reload（生产卸载与重启路径）。
 // ════════════════════════════════════════════════════════════
 
 /** 首节点进入后卡住的时长：远长于拆卸本身，拆卸不等在飞 run 就会先于它返回 */
@@ -166,7 +166,7 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
     ['tool', { id: 'a', type: 'tool', tool: 'zz_until_abort' }],
   ];
 
-  it.each(blocking)('%s 节点阻塞中被 bounce：等待被打断，新实例照常上线', async (_, node) => {
+  it.each(blocking)('%s 节点阻塞中被 reload：等待被打断，新实例照常上线', async (_, node) => {
     // 节点已进入阻塞的同步点：tool 节点是工具被调用，agent 节点是指令送到网关，wait 节点见 waitArmed
     const entered = deferred();
     const svc = await boot(
@@ -183,7 +183,7 @@ describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {
     const runPromise = svc.runWorkflow('zz-block');
     await blocked;
 
-    expect(await app.plugins.bounce(WORKFLOW)).toBe(true);
+    expect(await app.plugins.reload(WORKFLOW)).toBe(true);
     expect(app.plugins.getPlugin(WORKFLOW)?.state).toBe('active');
     expect(recorded('zz-block')?.status).toBe('cancelled');
     expect((await runPromise).status).toBe('cancelled');

@@ -3,7 +3,7 @@ import { type Events, events } from '../../packages/api-events/src/index.js';
 import { App, definePlugin, type Logger, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import eventsPlugin, { Bus } from '../../packages/plugin-events/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -121,7 +121,7 @@ describe('监听器归登记它的那次激活', () => {
       entered();
       await gate;
     }, 'slow');
-    const closing = dying.disposeAsync();
+    const closing = closeActivations(root.host, dying);
     await inDispose;
     await host.events.use.emit('zz:plain');
     expect(hits, '清理段还卡着，监听器已经撤回').toBe(1);
@@ -226,7 +226,7 @@ describe('提供者重启', () => {
     await host.events.use.emit('zz:named', '1');
     expect(trail).toEqual(['root:1', 'a:1', 'b:1']);
 
-    expect(await app.plugins.bounce('@aalis/plugin-events')).toBe(true);
+    expect(await app.plugins.reload('@aalis/plugin-events')).toBe(true);
     await pluginsSettled(app);
     expect([...applied].sort(), '两个 required 依赖方都随提供者重启').toEqual(['a', 'a', 'b', 'b']);
     trail.length = 0;

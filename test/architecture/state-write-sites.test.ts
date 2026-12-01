@@ -3,16 +3,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 插件状态机写入处数的固定期望值：entry.state / entry.activation 的赋值是并发协调所依赖的
-// 状态（管理动作的写入在后、以它为准，同一个 id 旧的关完才起新的，都以它们为判据），写入点每多
-// 一处就多一个可能漏抄约定的竞态源。
-//
-// 拆卸一律走 retireBatch（plugin-activation.ts），不许手写三步。
-// plugin.ts 对 entry.activation 零直接写入——清引用只走 retireBatch。
-// enable 把 disabled/error 拉回 pending 是点名的例外。新增写入点必须：
-//   1. 先单独评估这项 core 改动；
-//   2. 对照 retireBatch JSDoc 的顺序约定自查；
-//   3. 更新本测试里写死的处数——这份"麻烦"是刻意的。
+// 登记显示的状态不存，由登记上的目标、失败与它的激活现算（plugin-activation.ts 的 stateOf）：core 里没有任何一处写
+// entry.state。entry.activation 只有两处写：起一次激活时挂上（activatePlugin），它关完的那个同步段里清掉
+// （PluginManager 的 #released）。「同一个 id 上一次关完才起新的」「离开 deactivating 与放开登记是同一刻」都靠这两处：
+// 多一处写就多一个可能对不上的地方。新增写入点先单独评估这项 core 改动，再更新这里写死的处数。
 // ════════════════════════════════════════════════════════════
 
 const SRC = join(__dirname, '../../packages/core/src');
@@ -22,11 +16,10 @@ const WRITE_RE = /\b(?:entry|other)\.(state|activation)\s*=(?!=)/g;
 
 /** 文件 → { state 写入点数, activation 写入点数 } 的固定期望值。 */
 const FROZEN: Record<string, { state: number; activation: number }> = {
-  // retireBatch 写一次终态、清一次激活引用；
-  // activatePlugin 写 activating / active 两个状态，挂一次激活。
-  'orchestration/plugin-activation.ts': { state: 3, activation: 2 },
-  // enable：把 disabled/error 拉回 pending，随后交给评估激活
-  'orchestration/plugin.ts': { state: 1, activation: 0 },
+  // activatePlugin 挂一次激活
+  'orchestration/plugin-activation.ts': { state: 0, activation: 1 },
+  // #released 清一次激活引用
+  'orchestration/plugin.ts': { state: 0, activation: 1 },
 };
 
 function countWrites(content: string): { state: number; activation: number } {
@@ -35,26 +28,19 @@ function countWrites(content: string): { state: number; activation: number } {
   return counts;
 }
 
-describe('插件状态机写入处数与固定期望值一致', () => {
+describe('登记的状态不存、激活引用只有挂上与清掉两处写', () => {
   for (const [file, expected] of Object.entries(FROZEN)) {
     it(`${file}：state=${expected.state} / activation=${expected.activation}`, () => {
       const content = readFileSync(join(SRC, file), 'utf-8');
-      const counts = countWrites(content);
       expect(
-        counts,
-        `${file} 的 entry.state/entry.activation 写入点数变了。若是新增拆卸路径：改用 retireBatch，` +
-          `别手写「写终态→拆→清」三步（顺序约定见其 JSDoc）；确属必要的新写入点，单独评估后更新这里写死的处数。`,
+        countWrites(content),
+        `${file} 的 entry.state/entry.activation 写入点数变了。状态由 stateOf 现算，不写；激活引用只在起激活时挂上、` +
+          `关完时清掉。确属必要的新写入点，单独评估后更新这里写死的处数。`,
       ).toEqual(expected);
     });
   }
 
-  it('orchestration/plugin.ts 对 entry.activation 零直接写入', () => {
-    const content = readFileSync(join(SRC, 'orchestration/plugin.ts'), 'utf-8');
-    const writes = [...content.matchAll(/\b(?:entry|other)\.activation\s*=(?!=)/g)];
-    expect(writes, '拆卸清引用只走 retireBatch，plugin.ts 不得直接写 entry.activation').toHaveLength(0);
-  });
-
-  it('FROZEN 名单外的 core 源文件零写入点（防止拆卸逻辑挪进新模块、躲过这项计数）', () => {
+  it('FROZEN 名单外的 core 源文件零写入点', () => {
     const offenders: string[] = [];
     for (const name of readdirSync(SRC, { recursive: true }) as string[]) {
       if (!/\.ts$/.test(name) || name.endsWith('.d.ts') || name.replace(/\\/g, '/') in FROZEN) continue;
@@ -75,11 +61,10 @@ describe('插件状态机写入处数与固定期望值一致', () => {
     ).toEqual({ state: 0, activation: 0 });
   });
 
-  it('正对照：额外状态写入或激活引用写入会改变计数', () => {
+  it('正对照：额外的状态写入或激活引用写入会改变计数', () => {
     const file = 'orchestration/plugin-activation.ts';
     const original = readFileSync(join(SRC, file), 'utf8');
-    expect(countWrites(`${original}\nentry.state = 'pending';`)).toEqual({ state: 4, activation: 2 });
-    expect(countWrites(`${original}\nother.activation = undefined;`)).toEqual({ state: 3, activation: 3 });
-    expect(countWrites(`${original}\nentry.activation = undefined;`)).not.toEqual(FROZEN[file]);
+    expect(countWrites(`${original}\nentry.state = 'pending';`)).toEqual({ state: 1, activation: 1 });
+    expect(countWrites(`${original}\nother.activation = undefined;`)).toEqual({ state: 0, activation: 2 });
   });
 });

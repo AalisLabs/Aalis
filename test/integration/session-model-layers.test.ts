@@ -112,7 +112,7 @@ it('重载对话代理不改它的本插件偏好', async () => {
   const { app, host, setGlobal } = await boot([]);
   await setGlobal('b');
 
-  expect(await app.plugins.bounce(agentPlugin.name)).toBe(true);
+  expect(await app.plugins.reload(agentPlugin.name)).toBe(true);
   await pluginsSettled(app);
   expect(host.services.use.preferred(llm, forAgent)).toBe(`${PROVIDER}/b`);
 

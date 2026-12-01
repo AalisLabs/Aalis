@@ -6,6 +6,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpServer, { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { freePort, isListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const TOKEN = 'zz-placeholder-token-0123456789abcdef';
 
@@ -53,6 +54,7 @@ async function start(toolGroups: unknown, port?: number) {
     toolGroups,
     allowRestricted: false,
   });
+  await pluginsSettled(app);
   const entry = app.plugins.getPlugin(mcpServer.name);
   return { port: listenPort, errors, infos, state: entry?.state, error: entry?.error };
 }

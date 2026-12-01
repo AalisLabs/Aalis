@@ -65,7 +65,7 @@ export interface ServiceSelection<B> {
   /**
    * 这个服务的提供者或选择可能变了时调用 fn（提供者上线、下线、偏好切换），不说明变了什么：
    * 回调里重读 `list()`、`present`。登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、
-   * 本激活已开始关闭的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。只跟选中的那一家建资源用 follow
+   * 本激活已被定下要关的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。只跟选中的那一家建资源用 follow
    */
   watch(fn: () => void | Promise<void>): () => void;
 }
@@ -230,7 +230,7 @@ export function isOwnDescriptor(value: unknown): value is ServiceDescriptor<unkn
 type Dependency = { key: string; descriptor: ServiceDescriptor<any, any>; required: boolean };
 
 /**
- * 声明表里的各项依赖：apply 里的键、描述符、是否 required（计入激活条件）。所有服务共用同一套激活条件与关停边
+ * 声明表里的各项依赖：apply 里的键、描述符、是否 required（计入激活条件与关闭的先后）。所有服务共用这一套
  * @internal
  */
 export function dependencies(uses: Uses): Dependency[] {

@@ -301,7 +301,7 @@ const uses = {
   provide,
   logger,
   config,
-  /** 停用时排着与在途的收录在收尾段写完 */
+  /** 关闭时清理等排着与在途的收录写完 */
   lifecycle,
 };
 type Caps = BoundOf<typeof uses>;
@@ -330,7 +330,7 @@ async function run(caps: Caps): Promise<void> {
     config,
     lifecycle,
   } = caps;
-  // memory 是可选依赖，provider 换人不级联 bounce 本插件：引用与能力探测都必须在调用点现算，
+  // memory 是可选依赖，provider 换人不级联重载本插件：引用与能力探测都必须在调用点现算，
   // 否则 provider 晚于本插件注册时 hasRangeQuery 永久为假，或扩窗落在已关闭的旧实例上。
   function hasRangeQuery(): boolean {
     return memory.present && typeof memory.use.getMessagesBySessionRange === 'function';
@@ -618,7 +618,7 @@ async function run(caps: Caps): Promise<void> {
     | { kind: 'user'; msg: IncomingMessage; archived: Message }
     | { kind: 'assistant' | 'rewritten'; sessionId: string; message: Message };
   const pendingIndexMessages: PendingIndexItem[] = [];
-  /** 在途的收录（数量即并发占用）：收尾段等它们与排着的落定 */
+  /** 在途的收录（数量即并发占用）：清理等它们与排着的落定 */
   const running = new Set<Promise<void>>();
   /**
    * 在途的收录与重收录，按会话与时间戳：改写项先等同一条在途的那个落定再删旧条目。识图命中缓存时改写通知紧跟着落库到来，不等
@@ -669,8 +669,9 @@ async function run(caps: Caps): Promise<void> {
     return track(key, reindexRewritten(next.sessionId, next.message, indexing.get(key)));
   }
 
-  // 收尾：排着的与在途的收录写完再撤回（这时向量化与向量存储都还在，收录不随停用中止）
-  lifecycle.use.onDrain(async () => {
+  // 清理：等排着的与在途的收录写完。向量化与向量存储是 required，这时都还在；收录不接中止信号，不随停用中止。开始关时收录的
+  // 事件监听已撤回，之后落库的消息不再收录
+  lifecycle.use.onDispose(async () => {
     while (running.size > 0) await Promise.all(running);
   }, '等排着与在途的向量收录写完');
 

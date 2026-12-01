@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, provide, services } from '../../packages/core/src/index.js';
-import { bindActivationFixture, createActivationFixture } from '../helpers/activation.js';
+import { bindActivationFixture, closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 
 function makeFixture(id = 'root') {
@@ -133,7 +134,7 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
     expect(callCount).toBe(0);
   });
 
-  it('ctx.activation.disposeAsync 触发上次 cleanup', async () => {
+  it('激活关闭时调上次的 cleanup', async () => {
     const ctx = makeFixture();
     let cleaned = false;
     ctx.caps.provide.use(defineService('__hub'), { v: 1 });
@@ -141,7 +142,7 @@ describe('follow：attach 收到钉在那一家的句柄', () => {
       cleaned = true;
     });
     await Promise.resolve();
-    await ctx.activation.disposeAsync();
+    await closeActivations(ctx.host, ctx.activation);
     expect(cleaned).toBe(true);
   });
 });
@@ -152,8 +153,8 @@ describe('Activation ownership / dispose', () => {
     ctx.caps.provide.use(defineService('__shared'), { v: 1 });
     const child = bindActivationFixture(ctx.host, ctx.host.create('child'));
     expect(child.caps.services.use.get('__shared')).toEqual({ v: 1 });
-    await child.activation.disposeAsync();
-    // fork 后 dispose 不会清父级服务
+    await closeActivations(ctx.host, child.activation);
+    // 关掉子激活不会清父级服务
     expect(ctx.caps.services.use.get('__shared')).toEqual({ v: 1 });
   });
 });
@@ -381,7 +382,7 @@ describe('disposable 闭包自移除', () => {
     ctx.caps.provide.use(svc, { v: 1 });
     await tick();
     expect(calls).toBe(0);
-    await ctx.activation.disposeAsync();
+    await closeActivations(ctx.host, ctx.activation);
     expect(ctx.activation.resources.withdrawals.labels().length).toBe(0);
   });
 
@@ -401,29 +402,41 @@ describe('disposable 闭包自移除', () => {
   });
 });
 
-describe('Activation.disposeAsync 不变量', () => {
-  const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-
-  it('disposeAsync 真正等待异步 onDispose 完成', async () => {
+describe('激活关闭的不变量', () => {
+  it('关完要等异步的 onDispose 完成', async () => {
     const ctx = makeFixture('plugin-a');
+    const entered = deferred();
+    const gate = deferred();
     let flushed = false;
     ctx.caps.lifecycle.use.onDispose(async () => {
-      await sleep(15);
+      entered.resolve();
+      await gate.promise;
       flushed = true;
     });
-    await ctx.activation.disposeAsync();
+    let closed = false;
+    const closing = closeActivations(ctx.host, ctx.activation).then(() => {
+      closed = true;
+    });
+    await entered.promise;
+    // 让出一轮宏任务：onDispose 还卡着，关闭不会在这期间做完
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(closed).toBe(false);
+    gate.resolve();
+    await closing;
     expect(flushed).toBe(true);
   });
 
-  it('disposeAsync() 内清理抛错不外泄（不同步抛出，也不拒绝）', async () => {
+  it('清理抛错不外泄：定下要关时不同步抛出，关闭也不拒绝', async () => {
     const ctx = makeFixture('plugin-a');
     ctx.caps.lifecycle.use.onDispose(() => {
       throw new Error('sync boom');
     });
-    await expect(ctx.activation.disposeAsync()).resolves.toBeUndefined();
+    await expect(closeActivations(ctx.host, ctx.activation)).resolves.toBeUndefined();
+    // 关闭过程交回的 Promise（重复调用拿到同一个）同样不拒绝
+    await expect(ctx.activation.resources.close()).resolves.toBeUndefined();
   });
 
-  it('provide、偏好切换、退订与拆卸都报一次服务变更', async () => {
+  it('provide、偏好切换、退订与关闭都报一次服务变更', async () => {
     const root = makeFixture();
     const seen: string[] = [];
     root.host.runtime.watchServices(name => void seen.push(name));
@@ -433,11 +446,11 @@ describe('Activation.disposeAsync 不变量', () => {
     root.caps.services.use.unprefer('__t:svc');
     off();
     child.caps.provide.use(defineService('__t:svc2'), { v: 2 });
-    await child.activation.disposeAsync();
+    await closeActivations(root.host, child.activation);
     expect(seen).toEqual(['__t:svc', '__t:svc', '__t:svc', '__t:svc', '__t:svc2', '__t:svc2']);
   });
 
-  it('异步 flush 窗口内：服务已不可取、归属表登记已不可见（注销先于清理链）', async () => {
+  it('onDispose 执行时：服务已不可取、归属表登记已不可见（撤回先于清理链）', async () => {
     const root = makeFixture();
     root.caps.provide.use(hub, new HubRegistry());
     const ctx = bindActivationFixture(root.host, root.host.create('plugin-a'));
@@ -459,7 +472,7 @@ describe('Activation.disposeAsync 不变量', () => {
       return gate; // 人为拉长 flush 窗口
     });
 
-    const done = ctx.activation.disposeAsync();
+    const done = closeActivations(root.host, ctx.activation);
     await flushing; // 进入等待窗口
     // 窗口内：归属表登记与服务都已撤回
     expect(observer.use.list()).toEqual([]);

@@ -9,6 +9,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 无效 roots 在 createRoot/mkdir 之前拒绝；空数组只检查解析结果，避免在工作区创建默认目录。
 const apps: App[] = [];
@@ -26,6 +27,7 @@ async function start(roots: unknown) {
   apps.push(app);
   provideHostPaths(app, home);
   await app.plugin(storageLocal, { roots });
+  await pluginsSettled(app);
   return app.plugins.getStatus().find(p => p.instanceId === storageLocal.name);
 }
 

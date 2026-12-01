@@ -192,6 +192,7 @@ describe('plugin-usage-stats', () => {
     const home = tempHome();
     mkdirSync(ledgerOf(home), { recursive: true });
     const stack = await start(home);
+    await pluginsSettled(stack.app);
     expect(stack.state()).toBe('error');
     // 写明怎么修，原因（EISDIR）跟在后面
     expect(stack.error()).toMatch(
@@ -285,6 +286,7 @@ describe('plugin-usage-stats', () => {
     expect(models.map(row => row.cost)).toEqual([7.8, null]);
 
     const broken = await start(tempHome(), { prices: { a: '2,8' } });
+    await pluginsSettled(broken.app);
     expect(broken.state()).toBe('error');
     expect(broken.error()).toContain('单价「a」');
   });

@@ -73,7 +73,7 @@ async function start(slowWrites = false) {
 it('scheduler 重启：重启前刚建的动态任务在新实例里照常存在', async () => {
   const s = await start(true);
   s.svcOf().addJob({ ...job('zz-new'), interval: 3600 });
-  await s.app.plugins.bounce(schedulerPlugin.name);
+  await s.app.plugins.reload(schedulerPlugin.name);
 
   expect(
     s
@@ -86,7 +86,7 @@ it('scheduler 重启：重启前刚建的动态任务在新实例里照常存在
 it('scheduler 重启之后拿着旧服务对象新建与修改：拒收，旧实例不挂定时器、不写盘', async () => {
   const s = await start();
   const old = s.svcOf();
-  await s.app.plugins.bounce(schedulerPlugin.name);
+  await s.app.plugins.reload(schedulerPlugin.name);
   s.svcOf().addJob({ ...job('zz-kept'), interval: 3600 });
   await expect.poll(() => s.mem.files.get('data:/scheduler-jobs.json') ?? '').toContain('zz-kept');
   const saved = s.mem.files.get('data:/scheduler-jobs.json');
@@ -143,7 +143,7 @@ describe('动态一次性任务执行途中', () => {
     await s.delivering.promise;
     expect(s.svcOf().getJobs(), '执行中在计划任务页上显示为在跑').toMatchObject([{ name: 'zz-once', running: true }]);
 
-    await s.app.plugins.bounce(schedulerPlugin.name);
+    await s.app.plugins.reload(schedulerPlugin.name);
     s.svcOf().addJob({ ...job('zz-kept'), interval: 3600 });
     await expect.poll(() => savedNames(s.mem)).toEqual(['zz-kept']);
     s.release.resolve();

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, config, definePlugin, type PluginDefinition } from '../../packages/core/src/index.js';
 
-// core 只持各实例的运行配置：登记与 updateConfig 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝；危险键不进实例配置。
+// core 只持各实例的运行配置：登记与 reload 时把入参拷进注册表，每次激活与 getPlugin 再各交一份拷贝；危险键不进实例配置。
 // 配置文档（默认值合并、危险键检查、落盘、外部变更）在 runtime，
 // 见 test/runtime/config-store.test.ts 与 test/runtime/config-sync.test.ts。
 
@@ -121,8 +121,8 @@ describe('登记入参：原样生效、拷贝、危险键不进实例配置', (
   });
 });
 
-describe('bounce / updateConfig 入参拷贝', () => {
-  it('await updateConfig 之后改 payload，entry.config 不得跟着变', async () => {
+describe('reload 入参拷贝', () => {
+  it('await reload 之后改 payload，entry.config 不得跟着变', async () => {
     const app = makeApp();
     await app.plugin(
       definePlugin({
@@ -133,7 +133,7 @@ describe('bounce / updateConfig 入参拷贝', () => {
     );
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const payload = { v: 2, nested: { k: 1 } };
-    await app.plugins.updateConfig('p', payload);
+    await app.plugins.reload('p', { config: payload });
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     payload.v = 4;
     payload.nested.k = 99;
@@ -141,7 +141,7 @@ describe('bounce / updateConfig 入参拷贝', () => {
     await app.stop();
   });
 
-  it('bounce 入参里未铺开的嵌套也要拷：改旧 current.extra 不得改到新快照', async () => {
+  it('reload 入参里未铺开的嵌套也要拷：改旧 current.extra 不得改到新快照', async () => {
     const app = makeApp();
     await app.plugin(
       definePlugin({
@@ -151,9 +151,11 @@ describe('bounce / updateConfig 入参拷贝', () => {
       }),
     );
     expect(app.plugins.getPlugin('mcp')?.state).toBe('active');
-    await app.plugins.updateConfig('mcp', {
-      extra: { token: 'secret' },
-      servers: [{ id: 'a', enabled: true }],
+    await app.plugins.reload('mcp', {
+      config: {
+        extra: { token: 'secret' },
+        servers: [{ id: 'a', enabled: true }],
+      },
     });
     const current = app.plugins.getPlugin('mcp')?.config as {
       extra: { token: string };
@@ -162,14 +164,14 @@ describe('bounce / updateConfig 入参拷贝', () => {
     const servers = [...current.servers];
     servers[0] = { ...servers[0], enabled: false };
     const payload = { ...current, servers };
-    await app.plugins.updateConfig('mcp', payload);
+    await app.plugins.reload('mcp', { config: payload });
     expect(app.plugins.getPlugin('mcp')?.state).toBe('active');
     current.extra.token = 'leaked';
     expect((app.plugins.getPlugin('mcp')?.config as { extra: { token: string } }).extra.token).toBe('secret');
     await app.stop();
   });
 
-  it('bounce 后经内置 config 就地改嵌套，调用方传入的对象不变', async () => {
+  it('reload 后经内置 config 就地改嵌套，调用方传入的对象不变', async () => {
     let seen: { nested?: { k: number } } | undefined;
     const app = makeApp();
     await app.plugin(
@@ -183,7 +185,7 @@ describe('bounce / updateConfig 入参拷贝', () => {
     );
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     const payload = { nested: { k: 1 } };
-    await app.plugins.updateConfig('p', payload);
+    await app.plugins.reload('p', { config: payload });
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
     (seen as { nested: { k: number } }).nested.k = 7;
     expect(payload).toEqual({ nested: { k: 1 } });
@@ -209,7 +211,7 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
       { keywords: ['x', 'y'] },
     );
     expect(app.plugins.getPlugin('writer')?.config).toEqual({ keywords: ['x', 'y'] });
-    await app.plugins.bounce('writer');
+    await app.plugins.reload('writer');
     expect(seen).toEqual([{ keywords: ['x', 'y'] }, { keywords: ['x', 'y'] }]);
   });
 
@@ -223,7 +225,7 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
     const view = app.plugins.getPlugin('reader')!.config;
     view.mode = 'b';
     expect(app.plugins.getPlugin('reader')?.config).toEqual({ mode: 'a' });
-    await app.plugins.bounce('reader');
+    await app.plugins.reload('reader');
     expect(seen).toEqual([{ mode: 'a' }, { mode: 'a' }]);
   });
   it('数组子类与别的类实例一样按引用透传：config.use 拿到的是同一个实例，字段保留', async () => {
@@ -247,7 +249,7 @@ describe('每次激活一份配置：与其他内置服务一样', () => {
     const { proxy, revoke } = Proxy.revocable(new Handle(), {});
     await app.plugin(definePlugin({ name: 'zz-revoked', apply() {} }), { handle: proxy });
     revoke();
-    await expect(app.plugins.bounce('zz-revoked')).resolves.toBe(true);
+    await expect(app.plugins.reload('zz-revoked')).resolves.toBe(true);
     const [status] = app.plugins.getStatus();
     expect(status.state).toBe('error');
     expect(status.error).toContain('revoked');

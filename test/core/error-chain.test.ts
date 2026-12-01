@@ -8,6 +8,7 @@ import {
   type PluginDefinition,
 } from '../../packages/core/src/index.js';
 import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 错误因果链：DefaultLogger 在最外层 stack 之后逐层列出 cause 与 AggregateError 的子错误，
@@ -189,6 +190,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
         },
       }),
     );
+    await pluginsSettled(app);
     const entry = app.plugins.getPlugin('failing');
     expect(entry?.state).toBe('error');
     return { error: entry?.error, errors };
@@ -268,7 +270,7 @@ describe('PluginEntry.error 的因果链摘要', () => {
     expect(summarizeError(badErrors), '读取 errors 抛错时不列').toBe('agg');
   });
 
-  it('非 Error 抛出值按附加参数规则渲染：转不成原始值的对象不再让激活收尾抛错', async () => {
+  it('非 Error 抛出值按附加参数规则渲染：转不成原始值的对象照常记下失败、不抛错', async () => {
     expect((await failWith(Object.create(null))).error).toBe('{}');
     expect((await failWith({ code: 'E1' })).error).toBe('{"code":"E1"}');
   });

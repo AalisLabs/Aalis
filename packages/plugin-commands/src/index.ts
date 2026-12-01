@@ -190,9 +190,9 @@ function registerCommands({
       });
   }
 
-  // 停用（含重载）时等待中的确认按取消结算：新实例不认得它们，留到时限只会在拆卸之后才回「已取消」。
-  // 在撤回登记之前结算，网关还在，取消的回复发得出去
-  lifecycle.use.onDrain(() => {
+  // 停用（含重载）、停机时等待中的确认按取消结算：新实例不认得它们，留到时限只会在关完之后才回「已取消」。结算时本插件登记的
+  // 中间件已撤，正在等确认的那几次调用照常往下走，取消的回复经网关发出
+  lifecycle.use.onDispose(() => {
     for (const settle of [...intents.values()]) settle(false);
   }, '取消等待中的意图确认');
 
@@ -262,14 +262,16 @@ function registerCommands({
       return path.length > 0 ? registry.detail(path, argv.session) : registry.overview(argv.session);
     });
 
-  // 只给计数：逐项的检查（哪个插件为什么无法启动、缺什么服务）交给 /doctor，末尾指过去
+  // 只给计数：逐项的检查（哪个插件为什么无法启动、缺什么服务）交给 /doctor，末尾指过去。出错的按 error 数：失败的那一刻就有值，
+  // 回滚还没做完（状态仍是 deactivating）的也算
   commands.use.command('status', t('statusDescription')).action(async () => {
     const status = plugins.present ? plugins.use.getStatus() : undefined;
-    const count = (state: string) => status?.filter(p => p.state === state).length ?? 0;
+    const active = status?.filter(p => p.state === 'active').length ?? 0;
+    const failed = status?.filter(p => p.error !== undefined).length ?? 0;
     return textLines([
       t('statusTitle'),
       '',
-      ...(status ? [t('statusPlugins', { active: count('active'), error: count('error') })] : []),
+      ...(status ? [t('statusPlugins', { active, error: failed })] : []),
       t('statusTools', { count: tools.present ? tools.use.getAll().length : 0 }),
       t('statusCommands', { count: registry.getAll().length }),
       '',

@@ -10,6 +10,7 @@ import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { stubPlatform, stubViewport } from '../helpers/browser.js';
 import { FakeWebSocket } from '../helpers/fake-websocket.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { choose, type Harness, installDialog, renderApp } from './harness.js';
 
 // ════════════════════════════════════════════════════════════
@@ -89,6 +90,7 @@ async function boot(
       apply: caps => apply(caps.config.use as Record<string, unknown>),
     }),
   );
+  await pluginsSettled(app);
   const bound = app.bind({ plugins: pluginsService, hostConfig, services });
   const { expressApp, invoke } = captureRoutes();
   registerPluginRoutes(

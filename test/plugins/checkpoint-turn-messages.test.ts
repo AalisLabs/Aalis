@@ -1,9 +1,8 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService } from '../../packages/api-agent/src/index.js';
-import { authority } from '../../packages/api-authority/src/index.js';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
@@ -171,8 +170,8 @@ describe('连对话回滚只删这一轮的消息', () => {
 });
 
 describe('停机时还在跑的回合', () => {
-  // memory 的提供者经 optional 依赖又用到 checkpoint 时两者成环；checkpoint 对 memory 是 required，环里它先关完，memory 才收尾，
-  // 拆卸时提交这一轮取得到消息时间戳
+  // memory 的提供者经 optional 依赖又用到 checkpoint；关闭的先后只看 required，checkpoint 对 memory 是 required，它关完 memory
+  // 才开始关，拆卸时提交这一轮取得到消息时间戳
   it('memory 提供者经 optional 依赖用到 checkpoint、两者成环：停机时提交照样记下这一轮的消息时间戳', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
@@ -213,7 +212,8 @@ describe('停机时还在跑的回合', () => {
     expect(JSON.parse(readFileSync(join(base, manifests[0]), 'utf8')).messageTimestamps).toEqual([at]);
   });
 
-  it('收尾之后、撤回钩子之前才开始的一轮：清理时照样提交', async () => {
+  // required checkpoint 的插件关完它才开始关：那些插件关的时候 checkpoint 的回合钩子照常包着新开的一轮，这一轮由清理提交
+  it('被定下要关之后、开始关之前才开始的一轮：清理时照样提交', async () => {
     const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
@@ -238,14 +238,12 @@ describe('停机时还在跑的回合', () => {
     );
     const host = app.bind({ hooks });
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
-    // 与 checkpoint 经 optional 依赖成环且后登记：环内先都收尾，它再先关完，它的清理落在 checkpoint 收尾之后、关闭之前。
     // 清理里开一轮，等这一轮进了 checkpoint 再返回；默认动作不落定，这一轮停机时还在跑
     await app.plugin(
       definePlugin({
         name: 'zz-late-turn',
-        uses: { provide, lifecycle, checkpoint: optional(checkpoint) },
+        uses: { lifecycle, checkpoint },
         apply(caps) {
-          caps.provide.use(authority, {} as never);
           caps.lifecycle.use.onDispose(
             () =>
               new Promise<void>(entered => {
@@ -262,6 +260,7 @@ describe('停机时还在跑的回合', () => {
         },
       }),
     );
+    expect(app.plugins.getPlugin('zz-late-turn')?.state).toBe('active');
 
     await app.stop();
     const manifests = readdirSync(base, { recursive: true, encoding: 'utf8' }).filter(p => p.endsWith('manifest.json'));
@@ -271,7 +270,7 @@ describe('停机时还在跑的回合', () => {
 });
 
 describe('记忆的提供者在一轮进行中停用', () => {
-  // 提交一轮时向 memory 取这一轮消息的时间戳，连对话回滚按它删。提供者在一轮进行中停用时，checkpoint 随之先关、在收尾里
+  // 提交一轮时向 memory 取这一轮消息的时间戳，连对话回滚按它删。提供者在一轮进行中停用时，checkpoint 随之先关、在清理里
   // 提交这一轮，这时 memory 还在；提供者回来之后，连对话回滚删得掉这一轮的消息
   it.each([
     ['改了文件的一轮', true],
@@ -412,9 +411,9 @@ describe('记忆的提供者自己撤回登记', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('pending');
 
-    expect(await app.plugins.bounce('zz-memory')).toBe(true);
-    // checkpoint 被拿下之后的清理还在进行时状态已显示 pending：等到它清理完、随提供者回来又起来
-    await vi.waitFor(() => expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active'));
+    expect(await app.plugins.reload('zz-memory')).toBe(true);
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
     expect(await written()).toBe(true);
     const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
     expect(result.ok).toBe(true);

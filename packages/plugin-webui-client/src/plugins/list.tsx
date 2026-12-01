@@ -10,12 +10,13 @@ import { getJson, isRecord } from '../rest';
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或管理连接重连后重取。插件区、各处的插件显示名、
 // 「会话服务未启用」与页面占位的去处都读它
 
-export type PluginState = 'pending' | 'activating' | 'active' | 'disabled' | 'disposed' | 'error';
+export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';
 
 const STATES: ReadonlySet<string> = new Set<PluginState>([
   'pending',
   'activating',
   'active',
+  'deactivating',
   'disabled',
   'disposed',
   'error',
@@ -31,6 +32,8 @@ export interface PluginRow extends Localized<PluginBlockers> {
   /** 插件声明的子系统，没声明的不给 */
   subsystem?: string;
   state: PluginState;
+  /** 正在关时它在等的别的插件（实例 id），别的时候为空 */
+  waitingFor?: string[];
   error?: string;
   /** 提供这个界面：不能从界面停用或卸载 */
   self?: boolean;
@@ -120,6 +123,7 @@ function parseRow(row: unknown): PluginRow {
     version: text(row.version),
     subsystem: text(row.subsystem),
     state: row.state as PluginState,
+    waitingFor: strings(row.waitingFor),
     error: text(row.error),
     self: row.self === true,
     reusable: row.reusable === true,

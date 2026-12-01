@@ -32,6 +32,16 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
 }
 
 /**
+ * 把外来的 thenable 接成内核自己的 Promise：它的 then 当场读取、到微任务里才被调用，读取与调用时抛的错都变成拒绝，不抛在内核的调用栈上。
+ * 不用 Promise.resolve：给它原生 Promise 时它原样交回，之后接后续调到的是这个对象自己的 then（实例上可以另挂一个），抛的错
+ * 落在内核的调用栈上。core 在接异常的处理之外要给外来 thenable 接后续时先过这里，不直接调它的 then。
+ * @internal
+ */
+export function adopt(value: PromiseLike<unknown>): Promise<unknown> {
+  return new Promise(resolve => resolve(value));
+}
+
+/**
  * 一次性清理器链
  *
  * 用途：需要累积「注册 → 卸载」副作用的使用方，提供：

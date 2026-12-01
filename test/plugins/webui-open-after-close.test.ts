@@ -3,18 +3,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
+import { App, definePlugin, LogHub, lifecycle, provide } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 开门（登记前端、listen）排在没有正在初始化的插件之后，再等 token 读回。实例在等别的插件初始化期间被关掉（bounce、disable），
-// 还有插件在初始化时应用就停机，或在等读回期间被停用，都不能再登记与监听：否则它成了占着端口的旧实例，接手的新实例 listen 报
-// EADDRINUSE，禁用之后端口照样应答。
-// 用一个 apply 卡在闸上的插件让 bounce 之后一直有插件在初始化，在新实例等它期间再关掉它；
+// 开门（登记前端、listen）排在没有正在初始化的插件之后，再等 token 读回。实例在等别的插件初始化期间被关掉
+// （reload、disable），还有插件在初始化时应用就停机，或在等读回期间被停用，都不能再登记与监听：否则它成了占着端口的旧实例，
+// 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答。
+// 用一个 apply 卡在闸上的插件让 reload 之后一直有插件在初始化，在新实例等它期间再关掉它；
 // 用一个读得慢的 storage 让实例停在等读回上，再关掉它。
 // ════════════════════════════════════════════════════════════
 
@@ -36,7 +37,7 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     for (const fn of cleanups.splice(0).reverse()) await fn();
   });
 
-  /** 放了一份扫得到的前端的数据目录：已关闭的实例若照常登记，会撞上「已关闭，忽略 provide」 */
+  /** 放了一份扫得到的前端的数据目录：已开始关闭的实例若照常登记，会撞上「正在关，不再收新的登记」 */
   function homeWithClient(): string {
     const home = mkdtempSync(join(tmpdir(), 'aalis-webui-open-'));
     cleanups.push(() => rmSync(home, { recursive: true, force: true }));
@@ -61,13 +62,13 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 
-    // bounce 之后新实例等没有正在初始化的插件才开门；慢插件的 apply 卡在闸上，放开之前一直有插件在初始化
+    // reload 之后新实例等没有正在初始化的插件才开门；慢插件的 apply 卡在闸上，放开之前一直有插件在初始化
     let release!: () => void;
     const gate = new Promise<void>(r => {
       release = r;
     });
     cleanups.push(release);
-    void app.plugins.bounce(id);
+    void app.plugins.reload(id);
     void app.plugin(
       definePlugin({
         name: 'slow',
@@ -82,13 +83,13 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     return { app, port, logs, release };
   }
 
-  it('再 bounce：只有接手的实例在监听，没有 EADDRINUSE，禁用后端口不再应答', async () => {
+  it('再 reload：只有接手的实例在监听，没有 EADDRINUSE，禁用后端口不再应答', async () => {
     const { app, port, logs, release } = await start();
-    await app.plugins.bounce(id);
+    await app.plugins.reload(id);
     release();
     await waitListening(port);
     await sleep(50);
-    expect(logs.filter(m => m.includes('EADDRINUSE') || m.includes('已关闭，忽略'))).toEqual([]);
+    expect(logs.filter(m => m.includes('EADDRINUSE') || m.includes('正在关，不再收新的登记'))).toEqual([]);
 
     await app.plugins.disable(id);
     expect(await answers(port)).toBe(false);
@@ -101,7 +102,7 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     await pluginsSettled(app);
     await sleep(50);
     expect(await answers(port)).toBe(false);
-    expect(logs.filter(m => m.includes('已关闭，忽略'))).toEqual([]);
+    expect(logs.filter(m => m.includes('正在关，不再收新的登记'))).toEqual([]);
   });
 
   /** webui-server 与一个 apply 卡在 release 之前的插件一起登记；listened() 是记了几次「WebUI 已启动」 */
@@ -158,6 +159,31 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     await w.loaded;
     await waitListening(w.port);
     expect(w.listened()).toBe(1);
+  });
+
+  it('有插件停用之后清理不返回、一直显示正在关：照常监听，不被它挡住', async () => {
+    const port = await freePort();
+    const said: string[] = [];
+    const logHub = new LogHub();
+    logHub.onEntry(e => said.push(e.message));
+    const app = new App({ logLevel: 'info', logHub });
+    provideEvents(app);
+    cleanups.push(() => app.stop());
+    const closing = deferred();
+    cleanups.push(() => closing.resolve());
+    const stuck = definePlugin({
+      name: 'stuck',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closing.promise);
+      },
+    });
+    await app.plugin(stuck);
+    void app.plugins.disable(stuck.name);
+    await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+    await waitListening(port);
+    expect(app.plugins.getPlugin(stuck.name)?.state).toBe('deactivating');
+    expect(said.filter(m => m.startsWith('WebUI 已启动'))).toHaveLength(1);
   });
 
   it('还有插件在初始化时就停机：不监听', async () => {
@@ -220,6 +246,6 @@ describe('webui-server：开门前的等待期间被关掉的实例不再登记�
     release();
     await disabling;
     expect(await answers(port)).toBe(false);
-    expect(logs.filter(m => m.includes('已关闭，忽略'))).toEqual([]);
+    expect(logs.filter(m => m.includes('正在关，不再收新的登记'))).toEqual([]);
   });
 });

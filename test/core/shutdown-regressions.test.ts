@@ -29,13 +29,13 @@ async function within<T>(work: Promise<T>, ms = 1_000, label = '操作'): Promis
 }
 
 describe('停机回归', () => {
-  it('disable 的异步清理中开始 stop：释放后 stop 落定、没有插件停在初始化中，消费者仅交接及清理一次', async () => {
+  it('disable 的异步清理中开始 stop：释放后 stop 落定、没有插件停在初始化中，消费者只清理一次、清理时提供者还在', async () => {
     const app = quietApp();
     const store = defineService<{ save(data: string): void }>('shutdown-regressions:store');
     const entered = deferred();
     const release = deferred();
     const saved: string[] = [];
-    const counts = { providerCleanup: 0, consumerDrain: 0, consumerCleanup: 0 };
+    const counts = { providerCleanup: 0, consumerCleanup: 0 };
 
     await app.plugin(
       definePlugin({
@@ -56,12 +56,9 @@ describe('停机回归', () => {
         name: 'consumer',
         uses: { store, lifecycle },
         apply({ store, lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            counts.consumerDrain++;
-            store.use.save('last');
-          });
           lifecycle.use.onDispose(() => {
             counts.consumerCleanup++;
+            store.use.save('last');
           });
         },
       }),
@@ -80,7 +77,7 @@ describe('停机回归', () => {
     await within(stopping!, 1_000, 'stop');
     await within(pluginsSettled(app), 1_000, 'settled');
     expect(saved).toEqual(['last']);
-    expect(counts).toEqual({ providerCleanup: 1, consumerDrain: 1, consumerCleanup: 1 });
+    expect(counts).toEqual({ providerCleanup: 1, consumerCleanup: 1 });
   });
 
   async function setupAdminStates() {
@@ -137,8 +134,8 @@ describe('停机回归', () => {
         enable: () => app.plugins.enable(id),
         unload: () => app.plugins.unload(id),
         disable: () => app.plugins.disable(id),
-        bounce: () => app.plugins.bounce(id),
-        updateConfig: () => app.plugins.updateConfig(id, { changed: true }),
+        reload: () => app.plugins.reload(id),
+        reconfigure: () => app.plugins.reload(id, { config: { changed: true } }),
       };
       for (const [action, run] of Object.entries(actions)) {
         results[`${id}.${action}`] = await within(run());
@@ -166,11 +163,11 @@ describe('停机回归', () => {
     expect.soft(app.plugins.getPlugin(`new-${phase}`)).toBeUndefined();
   }
 
-  it('停机进行中（宿主根卡在收尾里），各管理动作拒绝且不改变现有条目', async () => {
+  it('停机进行中（宿主根卡在清理里），各管理动作拒绝且不改变现有条目', async () => {
     const { app, effects } = await setupAdminStates();
     const entered = deferred();
     const release = deferred();
-    app.bind({ lifecycle }).lifecycle.use.onDrain(async () => {
+    app.bind({ lifecycle }).lifecycle.use.onDispose(async () => {
       entered.resolve();
       await release.promise;
     });

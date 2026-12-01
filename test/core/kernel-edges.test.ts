@@ -60,7 +60,7 @@ describe('Resources 每段结束前的等待', () => {
       life.disposables.push(() => sleep(5).then(() => void order.push('late')), 'late');
     }, 'origin');
 
-    await life.disposeAsync();
+    await life.close();
 
     expect(order).toEqual(['late']);
     expect(warnings).toEqual(['DisposableChain: 已过了这一段，迟到登记的清理 [late] 就地执行']);

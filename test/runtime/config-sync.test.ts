@@ -16,7 +16,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 配置同步政策 + 热重载编排（宿主层）
-// defaultConfig 回填、按 configSchema 裁剪未知字段、watch → diff → bounce。
+// defaultConfig 回填、按 configSchema 裁剪未知字段、watch → diff → reload。
 // core 只持有配置快照机制,政策与编排全在 runtime 的 config-sync。
 // ════════════════════════════════════════════════════════════
 
@@ -372,8 +372,8 @@ describe('syncPluginDefaults 政策', () => {
   });
 });
 
-describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () => {
-  it('watch 推送的快照裁剪 schema 外字段并 bounce：apply 重跑且内置 config 拿到新值', async () => {
+describe('配置热重载编排（watch → 同政策裁剪 → reload）', () => {
+  it('watch 推送的快照裁剪 schema 外字段并 reload：apply 重跑且内置 config 拿到新值', async () => {
     let pushSnapshot: ((next: Record<string, unknown>) => void) | undefined;
     const { app, store } = hostedApp(
       { plugins: { p1: { known: 1 } } },
@@ -407,12 +407,12 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
 
     // 模拟外部把 schema 外字段写进配置文件
     pushSnapshot?.({ logLevel: 'error', plugins: { p1: { known: 2, sneaky: true } } });
-    // watch 回调同步进入 handleConfigChanged，它在首个 await 之前就发起了 updateConfig；这次重建只绕微任务，pluginsSettled 等得到它落定
+    // watch 回调同步进入 handleConfigChanged，它在首个 await 之前就发起了 reload；这次重建只绕微任务，pluginsSettled 等得到它落定
     await pluginsSettled(app);
 
     // 政策默认裁剪：sneaky 不应留在文档里（syncPluginDefaults 已写回文档）
     expect(store.getPluginConfig('p1')).toEqual({ known: 2 });
-    // 只钉文档会假绿：去掉 updateConfig 后同步政策仍会 setPluginConfig。
+    // 只钉文档会假绿：去掉 reload 后同步政策仍会 setPluginConfig。
     // apply 次数与内置 config（即这次激活的 entry.config）才证明插件被重建且拿到新值。
     expect(applies).toBe(2);
     expect(seen).toEqual({ known: 2 });
@@ -512,7 +512,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
       logLevel: 'error',
       plugins: { multi: store.getPluginConfig('multi'), 'multi:b': { server: {} } },
     });
-    // 不经热扫描：watch 回调同步进入重载，其间没有卸载与 bounce 要等，登记在首个 await 前已完成，pluginsSettled 等到它激活
+    // 不经热扫描：watch 回调同步进入重载，其间没有卸载与 reload 要等，登记在首个 await 前已完成，pluginsSettled 等到它激活
     await pluginsSettled(app);
     const expected = { port: 8080, server: { host: 'localhost' } };
     expect(store.getPluginConfig('multi:b')).toEqual(expected);
@@ -740,7 +740,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → bounce）', () =
         name: 'zz-slow-drain',
         uses: { lifecycle },
         apply: caps =>
-          void caps.lifecycle.use.onDrain(() => {
+          void caps.lifecycle.use.onDispose(() => {
             reached();
             return held;
           }),

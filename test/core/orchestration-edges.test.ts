@@ -9,14 +9,15 @@ import {
   type PluginDefinition,
   provide,
 } from '../../packages/core/src/index.js';
-import { PluginManager } from '../../packages/core/src/orchestration/plugin.js';
-import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
-import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
+import { Resources } from '../../packages/core/src/infrastructure/resources.js';
+import { deferred } from '../helpers/deferred.js';
+import { createInspectableApp } from '../helpers/inspectable-app.js';
+import { knotIds } from '../helpers/knot-ids.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 编排层的边缘路径：required 真环、关闭计划里的混合依赖环、
-// 管理动作的幂等早退、卸载在途时的 join、注册期与激活期的非 Error 抛出值。
+// 编排层的边缘路径：required 真环、关闭先后里 required 与 optional 混成的环、
+// 管理动作的幂等早退、卸载在途时的 join、注册期与激活期的非 Error 抛出值、评估的合并。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -24,10 +25,12 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
+type Level = 'debug' | 'info' | 'warn' | 'error';
+
 function world() {
-  const lines: Array<{ level: 'debug' | 'info' | 'warn' | 'error'; text: string }> = [];
+  const lines: Array<{ level: Level; text: string }> = [];
   const record =
-    (level: 'debug' | 'info' | 'warn' | 'error') =>
+    (level: Level) =>
     (...args: unknown[]) =>
       void lines.push({ level, text: args.map(String).join(' ') });
   const logger: Logger = {
@@ -39,8 +42,7 @@ function world() {
   };
   const app = createInspectableApp({ logLevel: 'debug', logger });
   apps.push(app);
-  const at = (level: 'debug' | 'info' | 'warn' | 'error') =>
-    lines.filter(line => line.level === level).map(line => line.text);
+  const at = (level?: Level) => lines.filter(line => !level || line.level === level).map(line => line.text);
   return { app, at, host: app.bind({ provide }).provide };
 }
 
@@ -99,71 +101,66 @@ describe('required 真环', () => {
   });
 });
 
-describe('关停编排：混合依赖环', () => {
-  it('混合环先放行只被 optional 边挡着的收尾，剩下的纯 required 环再放行全部收尾并告警', async () => {
+describe('关闭先后：required 与 optional 混成的环', () => {
+  it('只把 required 互相等的几个合成一组、记一条 warn，只靠 optional 连上的不算；这一组等组外 required 它的先关完，它 required 的提供者等这一组关完', async () => {
     const w = world();
     const s = defineService<object>('zz-oe-mix-s');
     const t = defineService<object>('zz-oe-mix-t');
     const x = defineService<object>('zz-oe-mix-x');
+    const trail: string[] = [];
+    const closes = (name: string) => () => void trail.push(name);
     await w.app.plugin(
-      definePlugin({ name: 'seed', uses: { provide }, apply: ({ provide }) => void provide.use(s, {}) }),
+      definePlugin({
+        name: 'seed',
+        uses: { provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(s, {});
+          lifecycle.use.onDispose(closes('seed'));
+        },
+      }),
     );
-    // y required s、optional 用 x 的服务；x required y 的 t：x ⇄ y 是混合环
+    // y required s、optional 用 x 的服务；x required y 的 t：x 与 y 之间只有一边是 required
     await w.app.plugin(
       definePlugin({
         name: 'y',
-        uses: { s, xs: optional(x), provide },
-        apply: ({ provide }) => void provide.use(t, {}),
+        uses: { s, xs: optional(x), provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(t, {});
+          lifecycle.use.onDispose(closes('y'));
+        },
       }),
     );
     await w.app.plugin(
-      definePlugin({ name: 'x', uses: { t, provide }, apply: ({ provide }) => void provide.use(x, {}) }),
+      definePlugin({
+        name: 'x',
+        uses: { t, provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(x, {});
+          lifecycle.use.onDispose(closes('x'));
+        },
+      }),
     );
-    // w required t，又以更高优先级顶替 s：y ⇄ w 是纯 required 环
+    // w required t，又以更高优先级提供 s：y 与 w 互相 required
     await w.app.plugin(
       definePlugin({
         name: 'w',
-        uses: { t, provide },
-        apply: ({ provide }) => void provide.use(s, {}, { priority: 10 }),
+        uses: { t, provide, lifecycle },
+        apply({ provide, lifecycle }) {
+          provide.use(s, {}, { priority: 10 });
+          lifecycle.use.onDispose(closes('w'));
+        },
       }),
     );
     expect(w.app.plugins.getStatus().every(p => p.state === 'active')).toBe(true);
 
     await w.app.stop();
-    expect(w.at('debug').filter(line => line.includes('optional 依赖成环'))).toHaveLength(1);
-    expect(w.at('warn').filter(line => line.includes('required 依赖成环'))).toEqual([
-      '关停顺序：required 依赖成环 [w, y]，环内成员先全部收尾再关，有的消费者清理时提供者已收尾',
-    ]);
-  });
-
-  it('成环时放行的收尾在计划里只排一次：它的消费者关完之后不再排一遍，收尾抛错只记一笔', async () => {
-    const w = world();
-    const a = defineService<object>('zz-oe-once-a');
-    const b = defineService<object>('zz-oe-once-b');
-    // 互为 optional：停机时成环，两者的收尾先放行
-    await w.app.plugin(
-      definePlugin({
-        name: 'once-a',
-        uses: { provide, b: optional(b) },
-        apply: ({ provide }) => void provide.use(a, {}),
-      }),
-    );
-    await w.app.plugin(
-      definePlugin({
-        name: 'once-b',
-        uses: { provide, a: optional(a) },
-        apply: ({ provide }) => void provide.use(b, {}),
-      }),
-    );
-    const onceA = activationOf(w.app, 'once-a')!;
-    onceA.resources.drain = () => {
-      throw new Error('注入的收尾故障');
-    };
-    await w.app.stop();
-    expect(w.at('error').filter(text => text.startsWith('关停 "once-a" 的'))).toEqual([
-      expect.stringContaining('关停 "once-a" 的收尾阶段抛错'),
-      expect.stringContaining('关停 "once-a" 的关闭阶段抛错'),
-    ]);
+    const knots = w.at().filter(line => line.includes('互相等'));
+    expect(knots).toHaveLength(1);
+    expect(w.at('warn')).toContain(knots[0]);
+    expect(knotIds(knots[0])).toEqual(['w', 'y']);
+    expect(trail[0]).toBe('x');
+    expect(trail.slice(1, 3).sort()).toEqual(['w', 'y']);
+    expect(trail.slice(3)).toEqual(['seed']);
   });
 });
 
@@ -188,23 +185,36 @@ describe('管理动作的幂等早退', () => {
 });
 
 describe('卸载在途时再 unload', () => {
-  it('第二次返回时条目已离开注册表，可立即重新注册；第一次收尾不误删新条目', async () => {
+  it('第二次等第一次的那一次关闭：返回时条目已离开注册表，可立即重新注册；第一次做完不误删新条目', async () => {
     const w = world();
-    const missing = defineService<object>('zz-oe-missing');
-    const stale = definePlugin({ name: 'waiting', uses: { missing }, apply() {} });
+    const entered = deferred();
+    const gate = deferred();
+    const stale = definePlugin({
+      name: 'waiting',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(async () => {
+          entered.resolve();
+          await gate.promise;
+        });
+      },
+    });
     const fresh = definePlugin({ name: 'waiting', apply() {} });
     await w.app.plugin(stale);
-    expect(stateOf(w.app, 'waiting')).toBe('pending');
+    expect(stateOf(w.app, 'waiting')).toBe('active');
 
     const first = w.app.plugins.unload('waiting');
-    // 第一次已把条目写成 disposed、还没摘出注册表：第二次走 join 分支
-    expect(stateOf(w.app, 'waiting')).toBe('disposed');
+    // 第一次已把它定下要关、还没关完：第二次走 join 分支
+    expect(stateOf(w.app, 'waiting')).toBe('deactivating');
     let reRegister: Promise<boolean> | undefined;
     const second = w.app.plugins.unload('waiting').then(ok => {
       // 第二次返回的那一刻：旧条目已摘除，同名立即可注册
       reRegister = w.app.plugins.register(fresh);
       return ok;
     });
+    await entered.promise;
+    expect(stateOf(w.app, 'waiting')).toBe('deactivating');
+    gate.resolve();
     expect(await second).toBe(true);
     expect(await reRegister).toBe(true);
     expect(await first).toBe(true);
@@ -228,139 +238,60 @@ describe('非 Error 抛出值的文案', () => {
     expect(w.app.plugins.getPlugin('odd-def')).toBeUndefined();
   });
 
-  it('apply 以非 Error 值拒绝：error 态的文案是 String 化的原值', async () => {
+  it('apply 以非 Error 值拒绝：失败的那一刻 error 就是 String 化的原值，回滚关的期间是 deactivating，关完是 error', async () => {
     const w = world();
-    await w.app.plugin(definePlugin({ name: 'odd-apply', apply: () => Promise.reject(404) }));
-    const status = w.app.plugins.getStatus().find(p => p.instanceId === 'odd-apply');
-    expect(status?.state).toBe('error');
-    expect(status?.error).toBe('404');
+    const gate = deferred();
+    await w.app.plugin(
+      definePlugin({
+        name: 'odd-apply',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => gate.promise);
+          return Promise.reject(404);
+        },
+      }),
+    );
+    const status = () => w.app.plugins.getStatus().find(p => p.instanceId === 'odd-apply');
+    expect(status()).toMatchObject({ state: 'deactivating', error: '404' });
+    gate.resolve();
+    await pluginsSettled(w.app);
+    expect(status()).toMatchObject({ state: 'error', error: '404' });
     expect(w.at('error')).toContain('插件 "odd-apply" 激活失败: 404');
   });
 });
 
-describe('故障注入：编排层内部抛错', () => {
-  it('停机计划里某个激活的阶段抛错：逐阶段记 error 点名，其余激活照常关闭、计划完成', async () => {
-    const { app, at } = world();
-    const disposed: string[] = [];
-    app.bind({ lifecycle }).lifecycle.use.onDispose(() => void disposed.push('root'));
-    // 后登记的先关：a 排在 b 前面，a 的两个阶段都抛错之后，b 与根激活仍要关
-    for (const name of ['b', 'a']) {
-      await app.plugin(
-        definePlugin({
-          name,
-          uses: { lifecycle },
-          apply({ lifecycle }) {
-            lifecycle.use.onDispose(() => void disposed.push(name));
-          },
-        }),
-      );
-    }
-    const a = activationOf(app, 'a')!;
-    a.resources.drain = () => {
-      throw new Error('注入的收尾故障');
-    };
-    a.resources.disposeAsync = () => {
-      throw new Error('注入的关闭故障');
-    };
-    await app.stop();
-    expect(at('error').filter(text => text.startsWith('关停 "a" 的'))).toEqual([
-      '关停 "a" 的收尾阶段抛错: Error: 注入的收尾故障',
-      '关停 "a" 的关闭阶段抛错: Error: 注入的关闭故障',
-    ]);
-    expect(disposed).toEqual(['b', 'root']);
-  });
-
-  it('停机编排整体抛错：stop() 以该错误拒绝，再调拿到同一个结果', async () => {
+describe('评估的合并', () => {
+  it('同一个同步段里的两次登记并进一次评估：做完只通知订阅方一次', async () => {
     const { app } = world();
-    const broken = vi.spyOn(PluginManager.prototype, 'stop').mockRejectedValue(new Error('注入的停机故障'));
-    const stopping = app.stop();
-    await expect(stopping).rejects.toThrow('注入的停机故障');
-    broken.mockRestore();
-    expect(app.stop()).toBe(stopping);
-  });
-
-  it('拆卸编排整体抛错：记「拆卸抛错」，登记仍清掉激活引用，重启照常起来', async () => {
-    const { app, at } = world();
-    let applied = 0;
-    await app.plugin(definePlugin({ name: 'solo', apply: () => void applied++ }));
-    const solo = activationOf(app, 'solo')!;
-    solo.providers = () => {
-      throw new Error('注入的编排故障');
-    };
-    // 旧激活的 disposeAsync() 不落定的话 bounce 一直等：与一轮宏任务比快
-    const bounced = await Promise.race([
-      app.plugins.bounce('solo'),
-      new Promise<'still waiting'>(resolve => setImmediate(() => resolve('still waiting'))),
-    ]);
-    expect(at('error').filter(text => text.includes('拆卸抛错'))).toHaveLength(1);
-    expect([bounced, stateOf(app, 'solo'), applied]).toEqual([true, 'active', 2]);
-  });
-
-  it('服务上线触发的评估抛错（问容器某个服务有没有没在关的提供者时意外抛出）：记 error，不外泄成未处理拒绝，之后的评估照常进行', async () => {
-    const { app, at, host } = world();
-    const dep = defineService<object>('t:edges:reactive-dep');
-    await app.plugin(definePlugin({ name: 'consumer', uses: { dep }, apply() {} }));
-    expect(stateOf(app, 'consumer')).toBe('pending');
-    // 评估判一条登记该不该起时要问容器「这个服务有没有没在关的提供者」：在那里注入故障
-    const broken = vi.spyOn(ServiceContainer.prototype, 'survives').mockImplementation(() => {
-      throw new Error('注入的故障');
+    const svc = defineService<object>('t:edges:merged');
+    await pluginsSettled(app);
+    // 每次评估做完逐个 poke 订阅方：数 poke 的次数就是评估的次数
+    let evaluations = 0;
+    const watch = Resources.prototype.watch;
+    const counting = vi.spyOn(Resources.prototype, 'watch').mockImplementation(function (
+      this: Resources,
+      what,
+      source,
+      fn,
+    ) {
+      return watch.call(
+        this,
+        what,
+        poke =>
+          source(() => {
+            evaluations++;
+            poke();
+          }),
+        fn,
+      );
     });
-    host.use(dep, {});
-    await new Promise<void>(resolve => setImmediate(resolve));
-    broken.mockRestore();
-    expect(at('error')).toEqual(['评估报错: Error: 注入的故障']);
-    // 这一次评估半途抛了：排着的标记不能留着，之后登记的照常起来
-    const waited = await Promise.race([
-      app.plugin(definePlugin({ name: 'after', apply() {} })).then(() => 'settled'),
-      new Promise(resolve => setTimeout(() => resolve('hung'), 200)),
-    ]);
-    expect(waited).toBe('settled');
-    expect(stateOf(app, 'after')).toBe('active');
-  });
-
-  it('评估半途抛错：订阅插件状态的照样收到这一次通知', async () => {
-    const { app, at, host } = world();
-    const dep = defineService<object>('t:edges:fault-watch');
-    await app.plugin(definePlugin({ name: 'consumer', uses: { dep }, apply() {} }));
-    let notified = 0;
-    app.plugins.watch(() => void notified++);
-    const broken = vi.spyOn(ServiceContainer.prototype, 'survives').mockImplementation(() => {
-      throw new Error('注入的故障');
-    });
-    host.use(dep, {});
-    await new Promise<void>(resolve => setImmediate(resolve));
-    broken.mockRestore();
-    expect(at('error')).toEqual(['评估报错: Error: 注入的故障']);
-    expect(notified).toBe(1);
-  });
-
-  it('登记引出的评估抛错：记 error，等着这次评估的登记照常返回、不把错抛给调用方', async () => {
-    const { app, at } = world();
-    const svc = defineService<object>('t:edges:fault-queued');
-    const broken = vi.spyOn(ServiceContainer.prototype, 'survives').mockImplementation(() => {
-      throw new Error('注入的故障');
-    });
-    // 判 needs 该不该起时抛出。评估不落定的话登记一直等：与一轮宏任务比快
-    const registered = await Promise.race([
-      app.plugin(definePlugin({ name: 'needs', uses: { svc }, apply() {} })),
-      new Promise<'still waiting'>(resolve => setImmediate(() => resolve('still waiting'))),
-    ]);
-    broken.mockRestore();
-    expect(registered).toBe(true);
-    expect(at('error')).toEqual(['评估报错: Error: 注入的故障']);
-  });
-
-  it('同一个同步段里的两次登记并进一次评估：评估抛错只记一条 error', async () => {
-    const { app, at } = world();
-    const svc = defineService<object>('t:edges:fault-merged');
-    const broken = vi.spyOn(ServiceContainer.prototype, 'survives').mockImplementation(() => {
-      throw new Error('注入的故障');
-    });
-    // 两条登记判该不该起时都会抛出：各排一次评估的话记两条
+    app.plugins.watch(() => {});
+    counting.mockRestore();
+    // 两条登记都缺 svc、不起激活：评估只由这两次登记请求
     void app.plugin(definePlugin({ name: 'first', uses: { svc }, apply() {} }));
     void app.plugin(definePlugin({ name: 'second', uses: { svc }, apply() {} }));
-    await new Promise<void>(resolve => setImmediate(resolve));
-    broken.mockRestore();
-    expect(at('error')).toEqual(['评估报错: Error: 注入的故障']);
+    await pluginsSettled(app);
+    expect([stateOf(app, 'first'), stateOf(app, 'second')]).toEqual(['pending', 'pending']);
+    expect(evaluations).toBe(1);
   });
 });

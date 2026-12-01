@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { defineService, provide } from '../../packages/core/src/index.js';
-import { createActivationFixture } from '../helpers/activation.js';
+import { defineService, type Logger, provide } from '../../packages/core/src/index.js';
+import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 
-// 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理。follow 交给 attach 的句柄照常在
-// 换人、清理落定之后作废，不再打到已撤下的旧实例。
+// 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理；then 读得到、一调就抛的，抛错不落在内核的
+// 调用栈上，当作撤回被拒记一条告警。follow 交给 attach 的句柄照常在换人、清理落定之后作废，不再打到已撤下的旧实例。
 
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const weird = () =>
   Object.defineProperty({}, 'then', {
     get() {
@@ -13,15 +12,15 @@ const weird = () =>
     },
   });
 
-function twoProviders(name: string) {
-  const world = createActivationFixture();
+function twoProviders(name: string, logger?: Logger) {
+  const world = createActivationFixture({ logger });
   const svc = defineService<{ who(): string }>(name);
   const a = world.host.create('a');
   const b = world.host.create('b');
   world.host.bind(a, { provide }).provide.use(svc, { who: () => 'A' }, { priority: 2 });
   world.host.bind(b, { provide }).provide.use(svc, { who: () => 'B' }, { priority: 1 });
   const selection = world.host.bind(world.host.create('c'), { svc }).svc;
-  return { a, selection };
+  return { host: world.host, a, selection };
 }
 
 const call = (handle: { who(): string }): string => {
@@ -34,20 +33,19 @@ const call = (handle: { who(): string }): string => {
 
 describe('怪值返回下 follow 钉住的句柄照常作废', () => {
   it('attach 返回 then 会抛错的对象', async () => {
-    const { a, selection } = twoProviders('zz-weird-attach');
+    const { host, a, selection } = twoProviders('zz-weird-attach');
     let pinned: { who(): string } | undefined;
     selection.follow(handle => {
       pinned ??= handle;
       return weird() as never;
     });
     expect(pinned!.who()).toBe('A');
-    await a.disposeAsync();
-    await tick();
+    await closeActivations(host, a);
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 
   it('清理返回 then 会抛错的对象', async () => {
-    const { a, selection } = twoProviders('zz-weird-cleanup');
+    const { host, a, selection } = twoProviders('zz-weird-cleanup');
     let pinned: { who(): string } | undefined;
     let cleaned = 0;
     selection.follow(handle => {
@@ -57,9 +55,85 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
         return weird() as never;
       };
     });
-    await a.disposeAsync();
-    await tick();
+    await closeActivations(host, a);
     expect(cleaned).toBe(1);
     expect(call(pinned!)).toBe('ServiceUnavailableError');
+  });
+
+  it('清理返回 then 一调就抛错的对象：当作撤回被拒，记一条告警，提供者照常关完', async () => {
+    const warnings: unknown[][] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...args) => void warnings.push(args),
+      error: (...args) => void warnings.push(args),
+      child: () => logger,
+    };
+    const { host, a, selection } = twoProviders('zz-weird-then-call', logger);
+    const boom = new Error('then call boom');
+    let pinned: { who(): string } | undefined;
+    selection.follow(handle => {
+      pinned ??= handle;
+      return () =>
+        ({
+          // biome-ignore lint/suspicious/noThenProperty: 故意造的怪值，then 一调就抛
+          then() {
+            throw boom;
+          },
+        }) as never;
+    });
+    await closeActivations(host, a);
+    expect(call(pinned!)).toBe('ServiceUnavailableError');
+    const rejected = warnings.filter(args => args.includes(boom));
+    expect(rejected).toHaveLength(1);
+    expect(String(rejected[0][0])).toContain('撤回拒绝');
+  });
+
+  it('清理返回原生 Promise、它自己另挂了一个一调就抛错的 then：抛错同样不落在内核的调用栈上，句柄照常作废', async () => {
+    const { host, a, selection } = twoProviders('zz-weird-own-then');
+    let pinned: { who(): string } | undefined;
+    selection.follow(handle => {
+      pinned ??= handle;
+      return () =>
+        Object.defineProperty(Promise.resolve(), 'then', {
+          value() {
+            throw new Error('own then boom');
+          },
+        }) as never;
+    });
+    await closeActivations(host, a);
+    expect(call(pinned!)).toBe('ServiceUnavailableError');
+  });
+
+  it('登记表的退订交回 then 一调就抛错的对象：同样当作撤回被拒，记一条告警，登记方照常关完', async () => {
+    const warnings: unknown[][] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...args) => void warnings.push(args),
+      error: (...args) => void warnings.push(args),
+      child: () => logger,
+    };
+    const world = createActivationFixture({ logger });
+    const boom = new Error('then call boom');
+    // 提供者是一张登记表，登记交回的退订函数返回怪值：这个返回值不经跟随那条路，直接到撤回
+    const table = defineService<{ put(): () => unknown }, { add(): void }>('zz-weird-then-registrar', port => {
+      const ledger = port.registrar<string>({ key: item => item, register: provider => provider.put() });
+      return { add: () => void ledger.add('x') };
+    });
+    world.caps.provide.use(table, {
+      put: () => () => ({
+        // biome-ignore lint/suspicious/noThenProperty: 故意造的怪值，then 一调就抛
+        then() {
+          throw boom;
+        },
+      }),
+    });
+    const user = world.host.create('user');
+    world.host.bind(user, { table }).table.use.add();
+    await closeActivations(world.host, user);
+    const rejected = warnings.filter(args => args.includes(boom));
+    expect(rejected).toHaveLength(1);
+    expect(String(rejected[0][0])).toContain('撤回拒绝');
   });
 });

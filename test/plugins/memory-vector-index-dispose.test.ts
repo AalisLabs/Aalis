@@ -11,8 +11,8 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
-// 向量记忆停用时，排着的与在途的收录在收尾段里写完再撤回：这时向量化与向量存储都还在，收录不随停用中止，也不因撤回后
-// 取不到服务而丢。向量化与向量存储是替身，向量化等用例放行才回。
+// 向量记忆停用时，开始关之后不再收新的消息，排着的与在途的收录在关完之前写完：向量化与向量存储是 required，这时都还在，
+// 收录不随停用中止，也不因本插件的登记已撤回而丢。向量化与向量存储是替身，向量化等用例放行才回。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'onebot:10000:group:20001';
@@ -29,7 +29,7 @@ const archived = (content: string, timestamp: number) => ({
 });
 
 describe('memory-vector 停用时等排着与在途的收录', () => {
-  it('一条在途、一条排着时停用：停用落定时两条都写进了向量库', async () => {
+  it('一条在途、一条排着时停用：停用落定时两条都写进了向量库，开始关之后落库的不再收录', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
@@ -73,8 +73,9 @@ describe('memory-vector 停用时等排着与在途的收录', () => {
     await vi.waitFor(() => expect(embedded).toEqual(['第一条']));
     const disabled = app.plugins.disable(memoryVector.name);
     await new Promise(resolve => setImmediate(resolve));
+    await host.events.use.emit('inbound:message:archived', archived('第三条', 3));
     gates.get('第一条')?.resolve();
-    // 第一条写完后排着的第二条才开始，这时停用还在收尾段里
+    // 第一条写完后排着的第二条才开始，这时还在关
     await vi.waitFor(() => expect(embedded).toEqual(['第一条', '第二条']));
     await new Promise(resolve => setImmediate(resolve));
     gates.get('第二条')?.resolve();

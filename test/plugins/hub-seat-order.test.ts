@@ -75,7 +75,7 @@ describe.each(['hooks', 'events'] as const)('%s：跨插件按登记方的位次
     const { app, trail, ran } = await world();
     await Promise.all([app.plugin(member('a', trail)), app.plugin(member('b', trail))]);
     expect(await ran(kind)).toEqual(['a', 'b']);
-    await app.plugins.bounce('a');
+    await app.plugins.reload('a');
     expect(await ran(kind)).toEqual(['a', 'b']);
   });
 

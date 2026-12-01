@@ -421,29 +421,36 @@ describe('列表行：包清单声明要提供的服务与此刻实际在提供�
     expect(row('zz-idle')?.providing).toEqual({});
   });
 
-  it('已被拿下、条目还没撤回的不算在提供：停用之后、它关到撤回之前，那一行的 providing 为空', async () => {
-    const draining = deferred();
+  it('正在关、条目还没撤回的不算在提供：停用之后、它开始关之前（required 它的插件还没关完），那一行的 providing 为空，写着它在等谁', async () => {
+    const userClosed = deferred();
     const closing = definePlugin({
       name: 'zz-prov-closing',
-      uses: { provide, lifecycle },
-      apply({ provide, lifecycle }) {
+      uses: { provide },
+      apply({ provide }) {
         provide.use(store, {});
-        lifecycle.use.onDrain(() => draining.promise);
+      },
+    });
+    // required 它发布的服务、关得慢：它要等这个插件关完才开始关、撤回条目
+    const user = definePlugin({
+      name: 'zz-prov-user-slow',
+      uses: { store, lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => userClosed.promise);
       },
     });
     const app = silentApp();
     await app.plugin(closing);
+    await app.plugin(user);
     const disabling = app.plugins.disable(closing.name);
     const seats = app
       .bind({ services })
       .services.use.inspect(store)
       .map(entry => entry.seat);
     const row = (await rows(app)).find(p => p.instanceId === closing.name);
-    draining.resolve();
+    userClosed.resolve();
     await disabling;
     expect(seats, '条目还没撤回').toEqual([closing.name]);
-    expect(row?.state).toBe('disabled');
-    expect(row?.providing).toEqual({});
+    expect(row).toMatchObject({ state: 'deactivating', waitingFor: [user.name], providing: {} });
   });
 
   it('缺服务按包清单声明的追根：没在跑的提供者只有这样认得出；管理动作的回执同一说法', async () => {

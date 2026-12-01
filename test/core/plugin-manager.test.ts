@@ -4,6 +4,7 @@ import {
   config,
   definePlugin,
   defineService,
+  type Logger,
   lifecycle,
   optional,
   type PluginDefinition,
@@ -11,9 +12,10 @@ import {
   provide,
   type ServiceSelection,
 } from '../../packages/core/src/index.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-// activating 窗口里的管理动作（unload / disable / bounce / updateConfig 撞上还没返回的 apply）
+// activating 窗口里的管理动作（unload / disable / reload 撞上还没返回的 apply）
 // 由 admin-during-activation.test.ts 守；本文件测调度的常规路径。
 
 interface ScratchState {
@@ -119,6 +121,7 @@ describe('App plugin lifecycle', () => {
         },
       }),
     );
+    await pluginsSettled(app);
     const entry = app.plugins.getPlugin('boom');
     expect(entry?.state).toBe('error');
     expect(entry?.error).toContain('boom-detail');
@@ -176,7 +179,7 @@ describe('App plugin lifecycle', () => {
     ]);
   });
 
-  it('optional 依赖不级联 bounce：下游每次查询拿到当前提供者', async () => {
+  it('optional 依赖不级联 reload：下游每次查询拿到当前提供者', async () => {
     const { app } = makeApp();
     const eventsLog: string[] = [];
     let svc!: ServiceSelection<{ ok: boolean; tag?: string }>;
@@ -209,35 +212,11 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('svc-consumer')?.state).toBe('active');
     expect(svc.use.tag).toBe('v1');
 
-    await app.plugins.updateConfig('svc-provider', { tag: 'v2' });
+    await app.plugins.reload('svc-provider', { config: { tag: 'v2' } });
     await pluginsSettled(app);
 
     expect(eventsLog).not.toContain('consumer:dispose');
     expect(svc.use.tag).toBe('v2');
-  });
-
-  it('updateConfig 在 active 时触发重激活', async () => {
-    const { app } = makeApp();
-    const log: Array<Record<string, unknown>> = [];
-    await app.plugin(
-      definePlugin({
-        name: 'rcfg',
-        uses: { config, lifecycle },
-        apply({ config, lifecycle }) {
-          log.push({ ...config.use });
-          lifecycle.use.onDispose(() => {
-            log.push({ disposed: true });
-          });
-        },
-      }),
-      { v: 1 },
-    );
-    expect(app.plugins.getPlugin('rcfg')?.state).toBe('active');
-    expect(log).toEqual([{ v: 1 }]);
-
-    await app.plugins.updateConfig('rcfg', { v: 2 });
-    expect(log).toContainEqual({ disposed: true });
-    expect(log).toContainEqual({ v: 2 });
   });
 
   it('停机时消费者先关、提供者后关', async () => {
@@ -270,7 +249,7 @@ describe('App plugin lifecycle', () => {
 
     await app.stop();
     expect(order).toEqual(['cons-B.dispose', 'svc-A.dispose']);
-    expect(await app.plugins.bounce('svc-A'), '停机后拒绝重建').toBe(false);
+    expect(await app.plugins.reload('svc-A'), '停机后拒绝重建').toBe(false);
   });
 
   it('停机：拆卸引起的服务变更不另拆消费者', async () => {
@@ -303,9 +282,9 @@ describe('App plugin lifecycle', () => {
     expect(app.plugins.getPlugin('c-svc')?.state).toBe('active');
 
     await app.stop();
-    // optional 消费者不应在停机期间被反应式拆一次再被停机计划拆一次
+    // optional 消费者不因提供者撤回服务被另外拿下一次，只随停机清理一次；optional 依赖不排关闭先后
     expect(log.filter(e => e === 'c-svc.dispose')).toHaveLength(1);
-    expect(log.indexOf('c-svc.dispose')).toBeLessThan(log.indexOf('p-svc.dispose'));
+    expect(log.filter(e => e === 'p-svc.dispose')).toHaveLength(1);
   });
 });
 
@@ -367,12 +346,12 @@ describe('激活归因与级联', () => {
   });
 });
 
-// 配置热重载编排（watch → diff → bounce）属宿主层，测试在 test/runtime/config-sync.test.ts。
+// 配置热重载编排（watch → diff → reload）属宿主层，测试在 test/runtime/config-sync.test.ts。
 
-describe('异步 dispose 编排（bounce/unload 等待落盘）', () => {
+describe('异步 dispose 编排（reload/unload 等待落盘）', () => {
   const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
-  it('bounce：异步 onDispose flush 完成先于重激活', async () => {
+  it('reload：异步 onDispose flush 完成先于重激活', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     const timeline: string[] = [];
@@ -392,7 +371,7 @@ describe('异步 dispose 编排（bounce/unload 等待落盘）', () => {
       }),
     );
     expect(app.plugins.getPlugin('flusher')?.state).toBe('active');
-    await app.plugins.bounce('flusher');
+    await app.plugins.reload('flusher');
     expect(timeline).toEqual(['apply(flushed=false)', 'flush-done', 'apply(flushed=true)']);
   });
 
@@ -427,5 +406,74 @@ describe('异步 dispose 编排（bounce/unload 等待落盘）', () => {
     });
     await app.stop();
     expect(rootCleaned).toBe(true);
+  });
+});
+
+describe('管理动作的 info 日志记在目标写下的那一刻', () => {
+  it('停用还在关的时候又启用：日志的先后就是目标改动的先后；卸载的那一行不等它关完', async () => {
+    const lines: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info: (message: string) => void lines.push(message),
+      warn() {},
+      error() {},
+      child: () => logger,
+    };
+    const app = new App({ logger });
+    apps.push(app);
+    const hold = deferred();
+    await app.plugin(
+      definePlugin({
+        name: 'x',
+        uses: { lifecycle },
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => hold.promise),
+      }),
+    );
+    const admin = () => lines.filter(line => /插件已(启用|禁用|卸载)/.test(line));
+
+    const disabling = app.plugins.disable('x');
+    const enabling = app.plugins.enable('x');
+    const unloading = app.plugins.unload('x');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    // 清理还卡着：三行都已记下，先后与目标改动的先后相同
+    expect([admin(), app.plugins.getPlugin('x')?.state]).toEqual([
+      ['插件已禁用: x', '插件已启用: x', '插件已卸载: x'],
+      'deactivating',
+    ]);
+    hold.resolve();
+    expect(await Promise.all([disabling, enabling, unloading])).toEqual([true, true, true]);
+    expect(app.plugins.getPlugin('x')).toBeUndefined();
+  });
+});
+
+describe('初始化途中被定下要关', () => {
+  it('apply 之后照常返回：不记「插件已激活」，去向归定下它的那个动作', async () => {
+    const lines: string[] = [];
+    const logger: Logger = {
+      debug() {},
+      info: (message: string) => void lines.push(message),
+      warn() {},
+      error() {},
+      child: () => logger,
+    };
+    const app = new App({ logger });
+    apps.push(app);
+    const entered = deferred();
+    const gate = deferred();
+    const registering = app.plugin(
+      definePlugin({
+        name: 'x',
+        apply() {
+          entered.resolve();
+          return gate.promise;
+        },
+      }),
+    );
+    await entered.promise;
+    const disabling = app.plugins.disable('x');
+    gate.resolve();
+    await Promise.all([registering, disabling]);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect([lines, app.plugins.getPlugin('x')?.state]).toEqual([['插件已注册: x', '插件已禁用: x'], 'disabled']);
   });
 });

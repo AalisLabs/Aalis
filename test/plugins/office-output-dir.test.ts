@@ -3,6 +3,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // office.outputDir 只接受 storage URI：裸名 / 相对路径不再转换，插件拒绝激活并在错误里给出正确写法。
@@ -33,6 +34,7 @@ async function activate(outputDir: string) {
   } as never);
   host.provide.use(storage, { listRoots: () => [] } as never);
   await app.plugins.register(office, { outputDir });
+  await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(office.name), registered, errors };
 }
 

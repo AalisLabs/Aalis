@@ -13,7 +13,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 - 运行时基础设施：`App` / `definePlugin` / `defineService` / `Logger`，以及内置能力描述符（`lifecycle` / `logger` / `config` / `provide` / `services`）
 - 扩展点 `PluginMeta`（插件定义的元数据，契约包经 declaration merging 挂字段）。事件、钩子与贡献点的扩展点 `AalisEvents` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`。服务类型随描述符走，没有服务名类型表
 - 宿主入口：`app.plugin` / `app.bind` / `app.plugins`
-- 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，core 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `updateConfig` / `bounce`）只改运行态，不写文档
+- 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，core 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `reload`）只改运行态，不写文档
 
 配置文档不在 core。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`AalisConfig` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / confirmOverrides 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
 
@@ -255,36 +255,37 @@ register
   ▼
 pending ──(所有 required 依赖满足)──→ activating ──→ active
   ▲                                                    │
-  │                                                    │
-  └───(required 服务没有站得住的提供者)────────────────┘
+  │                                    (required 服务没有站得住的提供者)
+  │                                                    ▼
+  └─────────────────(关完)───────────────────── deactivating
 
-disabled ←─(手动禁用)─ active
+disabled ←─(关完)─ deactivating ←─(手动禁用)─ active
   │
   └─(手动启用)─→ pending → ...
 ```
 
 ### 评估：谁该拿下、谁该起
 
-评估是 PluginManager 唯一起激活的地方，也是除管理动作、初始化失败与停机之外唯一拿下激活的地方：登记、服务变更、重启（含改配置带出的）、其余改了登记状态的管理动作、一次初始化落定、一次激活关完，都请求一次评估（不在请求方的调用栈上做，期间的请求并进同一次）。关机不经它：`App.stop()` 进入停机态、冻好一张停机计划并执行它。
+评估是 PluginManager 唯一起激活的地方，也是除管理动作、初始化失败与停机之外唯一拿下激活的地方：登记、服务变更、重载（`reload`，含换配置、换定义）、其余改了登记状态的管理动作、一次初始化落定、一次激活关完，都请求一次评估（不在请求方的调用栈上做，期间的请求并进同一次）。停机不经它：`App.stop()` 进入停机态，把在跑的插件激活与根激活一起定下要关。
 
-optional 上下线与选中的那一家换人不改变目标态，不级联 bounce。有状态接线走选择层的 `follow`。
+optional 上下线与选中的那一家换人不改变目标态，不级联重启。有状态接线走选择层的 `follow`。
 
 #### 先拿下、后起
 
 每次评估：
 
-1. **成批拿下**：站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）回到 pending，它们之间的次序由关停编排按实际绑定决定。
+1. **成批拿下**：站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）关完回到 pending。关闭的先后只看 required：提供者等 required 它的插件关完才开始关，没有依赖关系的同时关。
 2. **各自起**：目标是启用、上一次激活已经关完、每个 required 服务都有一家没在关的提供者的登记，起一次激活，不等它。激活没有先后，互不相干的同时初始化；服务从发布起就算有人提供，发布它的插件还在初始化也算。一个 `apply` 不返回时没有时限，只挡住 required 它还没发布的服务的插件。
 
-拆卸与初始化都不在评估里等，落定时各自再请求一次评估；每个管理动作只等自己这一件（见 [插件管理](core/plugin.md) 的管理动作口径）。
+关闭与初始化都不在评估里等，落定时各自再请求一次评估；每个管理动作只等自己这一件（见 [插件管理](core/plugin.md) 的管理动作口径）。
 
-整体停机（`app.stop()`）单飞：先冻闸并进入停机态，把还没被拿下的插件激活与根激活冻进停机计划（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），随即执行这张计划，之前已被拿下、还没关完的激活由计划等它们关完；仍在初始化的激活在收尾段等它的 `apply` 落定。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。计划里每个激活 drain 后 close。边规则与依赖成环时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / bounce 同样先关去掉它之后站不住的插件，它们收尾时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+整体停机（`app.stop()`）只做一次：进入停机态，把还没被拿下的插件激活与根激活一起定下要关（`apply` 尚未完成的激活此刻收到 `lifecycle.use.signal` 的 abort），之前已被拿下、还没关完的激活不改去向，根同样等它们关完；仍在初始化的激活开始关时当场撤回它发布的登记，等它的 `apply` 落定之后才清理。每次调用都返回完整停机的同一 Promise；清理回调不能 await 或返回它，以免等待自身。提供者等 required 它的插件关完才开始关，根等全部插件关完才开始关；关闭的先后与 required 互相等时的处理见 [插件定义与能力](core/context.md)。单插件 unload / disable / reload 同样先关去掉它之后站不住的插件，它们清理时提供者仍在。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
 
 ### 隔离粒度
 
 - **完全隔离** — 需要独立事件总线、独立日志通道时，应直接 `new App(options)` 创建新的 `App` 实例（每个 `App` 自有服务容器，事件总线随各自登记的提供者插件）。`Logger` 可注入独立 `LogHub` 隔离日志缓冲。
 - 按会话/租户**差异化配置**不需要激活隔离——用键控解析（参考会话设置的读取器 `fields.get(sessionId)`）。
-- 选择层的 `follow(attach)`：选得到即以选中那一家的业务句柄调 attach，换人时先跑上次返回的清理再以新选中那一家的句柄调，选不到、下线与关闭时清理。attach 必须同步返回函数 cleanup（或不需要清理时不返回）；thenable 会被接住并 warn。这是消费枢纽型服务、建立有状态资源的入口（参见 [docs/core/context.md](core/context.md)）。
+- 选择层的 `follow(attach)`：选得到即以选中那一家的业务句柄调 attach，换人时先跑上次返回的清理再以新选中那一家的句柄调，选不到、下线与关闭时清理。attach 必须同步返回函数 cleanup（或不需要清理时不返回）。这是消费枢纽型服务、建立有状态资源的入口（参见 [docs/core/context.md](core/context.md)）。
 
 #### 激活关闭时的推荐 API
 
@@ -293,7 +294,7 @@ optional 上下线与选中的那一家换人不改变目标态，不级联 boun
 | 监听事件 | `events.use.on(event, fn)` — 关闭时自动注销 |
 | 注册中间件 | `hooks.use.middleware(hook, fn)` — 关闭时自动注销 |
 | 发布服务 | `provide.use(descriptor, impl)` — 关闭时自动注销 |
-| 清理外部资源（连接、定时器、子进程） | `lifecycle.use.onDrain` / `lifecycle.use.onDispose` |
+| 清理外部资源（连接、定时器、子进程） | `lifecycle.use.onDispose` |
 | 跟随提供者 | `x.follow(attach)` |
 
 ## 中间件钩子管道
@@ -457,7 +458,7 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
 
 事件由各 `-api` 包与插件注入，按包查见[扩展点索引 §2](extensions/index.md)，契约与派发规则见 [api-events](api/api-events.md)。
 core 自己不发事件。
-总线上没有 `dispose` 事件，清理副作用用 `lifecycle.use.onDrain` / `lifecycle.use.onDispose`；`memory:clear` 是钩子不是事件，见 [api-hooks](api/api-hooks.md)。
+总线上没有 `dispose` 事件，清理副作用用 `lifecycle.use.onDispose`；`memory:clear` 是钩子不是事件，见 [api-hooks](api/api-hooks.md)。
 
 ## 向量语义记忆
 

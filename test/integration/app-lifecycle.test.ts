@@ -25,19 +25,15 @@ describe('App 生命周期', () => {
     expect(host.hostConfig.use.get('logLevel')).toBe('warn');
   });
 
-  it('app.stop 关闭根激活：先收尾（此刻 App.stopping 已是 true）、再清理', async () => {
+  it('app.stop 关闭根激活：清理执行时 App.stopping 已是 true、根的取消信号已断', async () => {
     const app = new App({ logLevel: 'error' });
     const host = app.bind({ lifecycle });
     const seen: string[] = [];
-    host.lifecycle.use.onDrain(() => {
-      seen.push(`drain:${app.stopping}`);
-    });
     host.lifecycle.use.onDispose(() => {
-      seen.push('dispose');
+      seen.push(`dispose stopping=${app.stopping} aborted=${host.lifecycle.use.signal.aborted}`);
     });
     await app.stop();
-    expect(seen).toEqual(['drain:true', 'dispose']);
-    expect(host.lifecycle.use.signal.aborted).toBe(true);
+    expect(seen).toEqual(['dispose stopping=true aborted=true']);
   });
 
   it('两个并存 App 实例互不干扰（service 与配置文档都隔离）', () => {

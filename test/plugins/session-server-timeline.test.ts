@@ -471,7 +471,7 @@ describe('订阅与快照', () => {
     await a.init();
     const first = await a.subscribe(s.id);
 
-    await app.plugins.bounce(sessionServerPlugin.name);
+    await app.plugins.reload(sessionServerPlugin.name);
     expect(a.disconnects).toHaveLength(1);
 
     const b = client(server());

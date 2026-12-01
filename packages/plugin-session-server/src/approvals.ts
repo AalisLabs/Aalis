@@ -225,10 +225,19 @@ export function createApprovals(deps: ApprovalDeps) {
     );
   };
   /**
-   * 推给谁、算谁在场、认谁的应答都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等）
+   * 推给谁、算谁在场、认谁的应答都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等）。
+   * canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是未捕获异常：
+   * 抛错按不能批算，只告警
    */
-  const attends = (attendee: Attendee, pending: Pending) =>
-    covers(attendee, pending) && pending.req.canAnswer(attendee.who);
+  const attends = (attendee: Attendee, pending: Pending) => {
+    if (!covers(attendee, pending)) return false;
+    try {
+      return pending.req.canAnswer(attendee.who);
+    } catch (err) {
+      deps.logger.warn('审批发起方给的 canAnswer 出错，按不能批算:', err);
+      return false;
+    }
+  };
   /** 它此刻在场：最近一次活动在时限内，或推给它的卡还没结 */
   const isPresent = (attendee: Attendee, now: number) => now < attendee.until || attendee.held.size > 0;
   /** 此刻在场、覆盖这张、没报过这张没送到的客户端 */

@@ -5,6 +5,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型发现失败（不可达、非 2xx、响应不是模型列表）不等于「远端没有模型」：
@@ -158,6 +159,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     stubFetch(mode);
     const { app, warns, errors } = world();
     await app.plugin(plugin, config);
+    await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
@@ -186,6 +188,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     stubFetch('ok', ['embedding']);
     const { app, warns, errors } = world();
     await app.plugin(llmOllama, config);
+    await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(llmOllama.name);
     expect(instance?.state).toBe('error');
@@ -275,6 +278,7 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
     const state = stubFetch('ok');
     const { app } = world();
     await app.plugin(plugin, { ...config, discoverModels: false });
+    await pluginsSettled(app);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
     expect(app.plugins.getPlugin(plugin.name)?.error).toContain('缺少配置项 customModels');
@@ -292,6 +296,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     stubFetch(mode);
     const { app } = world();
     await app.plugin(plugin, config);
+    await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');
@@ -381,6 +386,7 @@ describe('baseUrl 带用户名或密码、查询串或片段，或解析不了�
     const { app, logs, errors, modelIds } = world();
     // 配了 customModels：不校验 baseUrl 的话实例照常转 active，凭据随条目名称进 WebUI 的模型下拉
     await app.plugin(plugin, { ...extra, baseUrl: url, customModels: 'mine' });
+    await pluginsSettled(app);
 
     const instance = app.plugins.getPlugin(plugin.name);
     expect(instance?.state).toBe('error');

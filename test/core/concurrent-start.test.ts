@@ -156,6 +156,7 @@ describe('插件各自启动', () => {
     const app = world();
     const hold = gate();
     const rolledBack = gate();
+    const needsClosing = gate();
     const order: string[] = [];
     const providing = app.plugin(
       definePlugin({
@@ -177,9 +178,9 @@ describe('插件各自启动', () => {
         name: 'needs',
         uses: { s: S, lifecycle },
         apply({ s, lifecycle }) {
-          // 清理时提供方的条目还在：它排在后面才回滚
+          // 清理时提供方的条目还在：它等 needs 关完才回滚
           lifecycle.use.onDispose(async () => {
-            await Promise.resolve();
+            await needsClosing.promise;
             order.push(`needs(${s.use.call()})`);
           });
         },
@@ -187,12 +188,16 @@ describe('插件各自启动', () => {
     );
     expect(state(app, 'needs')).toBe('active');
     hold.resolve();
-    // 登记在结局定下时返回：这时两个都已被拿下，回滚还没做完
+    // 登记在结局定下时返回：这时两个都已被定下要关，失败当场记下；提供方在等 needs 关完
     await providing;
-    expect(states(app, 'provider', 'needs')).toBe('provider:error needs:pending');
-    expect(order).toEqual([]);
+    expect(states(app, 'provider', 'needs')).toBe('provider:deactivating needs:deactivating');
+    expect(app.plugins.getPlugin('provider')?.error).toMatch(/初始化失败/);
+    expect(app.plugins.getStatus().find(entry => entry.instanceId === 'provider')?.waitingFor).toEqual(['needs']);
+    needsClosing.resolve();
     await rolledBack.promise;
     expect(order).toEqual(['needs(provider)', 'provider']);
+    await pluginsSettled(app);
+    expect(states(app, 'provider', 'needs')).toBe('provider:error needs:pending');
   });
 
   it('登记不等失败的回滚关完：在自己的 apply 里等着这次登记的插件被同一批拿下时，不互等', async () => {
@@ -237,33 +242,37 @@ describe('插件各自启动', () => {
     expect(states(app, 'failing', 'bridge', 'waiter')).toBe('failing:error bridge:pending waiter:pending');
   });
 
-  it('初始化途中必需的服务没了：当场拿下、取消信号断开、回到等待；服务回来再起', async () => {
+  it('初始化途中必需的服务没了：当场定下要关、取消信号断开；初始化返回、关完之后回到等待，服务已回来就再起', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
     const signals: AbortSignal[] = [];
     const hold = gate();
+    const entered = deferred();
     void app.plugin(
       definePlugin({
         name: 'needs',
         uses: { t: T, lifecycle },
         async apply({ lifecycle }) {
           signals.push(lifecycle.use.signal);
-          if (signals.length === 1) await hold.promise;
+          if (signals.length > 1) return;
+          entered.resolve();
+          await hold.promise;
         },
       }),
     );
-    await Promise.resolve();
+    await entered.promise;
     expect(state(app, 'needs')).toBe('activating');
+    const aborted = new Promise(resolve => signals[0].addEventListener('abort', resolve));
     off();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(state(app, 'needs')).toBe('pending');
-    expect(signals[0].aborted).toBe(true);
-    // 旧的那一次还没关完（初始化没返回），服务回来也不起新的
+    await aborted;
+    // 关要等初始化落定：这期间显示正在关
+    expect(state(app, 'needs')).toBe('deactivating');
+    // 旧的那一次还没关完（初始化没返回），服务回来也不起新的。初始化卡着，等不到「没有正在关的插件」：只让出一轮宏任务
     off = host.provide.use(T, { call: () => 'host' });
-    await pluginsSettled(app);
+    await turn();
     expect(signals).toHaveLength(1);
+    expect(state(app, 'needs')).toBe('deactivating');
     hold.resolve();
     await pluginsSettled(app);
     expect(state(app, 'needs')).toBe('active');
@@ -290,8 +299,12 @@ describe('插件各自启动', () => {
     });
     await turn();
     expect([state(app, 'held'), returned]).toEqual(['activating', false]);
-    void app.plugins.disable('held');
+    const disabling = app.plugins.disable('held');
     expect(await Promise.race([registering, turn().then(() => 'still waiting')])).toBe(true);
+    // 关要等初始化落定：初始化还卡着，这期间显示正在关
+    expect(state(app, 'held')).toBe('deactivating');
+    hold.resolve();
+    await disabling;
     expect(state(app, 'held')).toBe('disabled');
   });
 
@@ -301,7 +314,7 @@ describe('插件各自启动', () => {
     let off = host.provide.use(T, { call: () => 'host' });
     const hold = gate();
     let quick = 0;
-    // 一批里按登记的逆序逐个关：quick 后登记、先关完，slow-close 的清理卡着
+    // 彼此没有依赖的同时关：quick 关完就放开，slow-close 的清理卡着
     await app.plugin(
       definePlugin({
         name: 'slow-close',
@@ -312,11 +325,11 @@ describe('插件各自启动', () => {
     await app.plugin(definePlugin({ name: 'quick', uses: { t: T }, apply: () => void quick++ }));
     off();
     await turn();
-    expect(states(app, 'quick', 'slow-close')).toBe('quick:pending slow-close:pending');
+    expect(states(app, 'quick', 'slow-close')).toBe('quick:pending slow-close:deactivating');
     off = host.provide.use(T, { call: () => 'host' });
     await turn();
     // slow-close 的旧激活还没关完，不起新的；quick 不受它拖累
-    expect(states(app, 'quick', 'slow-close')).toBe('quick:active slow-close:pending');
+    expect(states(app, 'quick', 'slow-close')).toBe('quick:active slow-close:deactivating');
     expect(quick).toBe(2);
     hold.resolve();
     await pluginsSettled(app);
@@ -324,14 +337,14 @@ describe('插件各自启动', () => {
     off();
   });
 
-  it('已经关完、引用还没清的激活又被一批拿下，轮到这一批清引用时同一个 id 已再起：不清掉新激活的引用', async () => {
+  it('同批被拿下的一个在取消信号的监听里放回服务、并重启另一个：另一个关完后只起一次，登记记的是新的那次激活', async () => {
     const app = world();
     const host = app.bind({ provide });
     let off = host.provide.use(T, { call: () => 'host' });
     let running = 0;
     let armed = false;
-    // 一批里按登记的逆序逐个关：again 后登记、先关完。轮到 first 收尾、它的取消信号断开的那一刻，服务回来（排上一次评估），
-    // again 再被重启一次：这一批拿下的还是它刚关完的那次激活，清引用排在那次评估之后，那时 again 已经再起
+    // first 与 again 彼此没有依赖，同时关。first 开始关、取消信号断开的那一刻服务回来（排上一次评估），again 又被要求重启：
+    // 这时 again 的旧激活还在关。重启并进这一次关闭，旧激活关完才起新的，只起一次
     await app.plugin(
       definePlugin({
         name: 'first',
@@ -341,7 +354,7 @@ describe('插件各自启动', () => {
             if (!armed) return;
             armed = false;
             off = host.provide.use(T, { call: () => 'host' });
-            void app.plugins.bounce('again');
+            void app.plugins.reload('again');
           });
         },
       }),
@@ -478,54 +491,6 @@ describe('插件各自启动', () => {
     expect(state(app, 'slow-close')).toBe('disabled');
   });
 
-  it('选中的那一家提供者正在关、另一家站得住：必需方照常起，不等它关完', async () => {
-    const app = world();
-    const hold = gate();
-    await app.plugin(
-      definePlugin({
-        name: 'chosen',
-        uses: { provide, lifecycle },
-        apply({ provide, lifecycle }) {
-          provide.use(S, { call: () => 'chosen' }, { priority: 10 });
-          lifecycle.use.onDrain(() => hold.promise);
-        },
-      }),
-    );
-    await app.plugin(
-      definePlugin({
-        name: 'spare',
-        uses: { provide },
-        apply: ({ provide }) => void provide.use(S, { call: () => 'spare' }),
-      }),
-    );
-    const disabling = app.plugins.disable('chosen');
-    await app.plugin(definePlugin({ name: 'needs', uses: { s: S }, apply() {} }));
-    expect(states(app, 'chosen', 'needs')).toBe('chosen:disabled needs:active');
-    hold.resolve();
-    await disabling;
-    expect(state(app, 'needs')).toBe('active');
-  });
-
-  it('重启等自己关完、再起来才返回；启用等自己这一次落定', async () => {
-    const app = world();
-    let applies = 0;
-    await app.plugin(
-      definePlugin({
-        name: 'p',
-        async apply() {
-          applies++;
-          await Promise.resolve();
-          await Promise.resolve();
-        },
-      }),
-    );
-    expect(await app.plugins.bounce('p')).toBe(true);
-    expect([applies, state(app, 'p')]).toEqual([2, 'active']);
-    await app.plugins.disable('p');
-    expect(await app.plugins.enable('p')).toBe(true);
-    expect([applies, state(app, 'p')]).toEqual([3, 'active']);
-  });
-
   it('对正在关的插件再停用一次：等同一次关闭做完', async () => {
     const app = world();
     const hold = gate();
@@ -548,7 +513,7 @@ describe('插件各自启动', () => {
     expect(state(app, 'slow-close')).toBe('disabled');
   });
 
-  it('停用只等它自己关完：同一批里排在它之后关、收尾卡着的不等', async () => {
+  it('停用只等它自己关完：同一批里清理卡着的不等', async () => {
     const app = world();
     const off = app.bind({ provide }).provide.use(T, { call: () => 'host' });
     const hold = gate();
@@ -557,7 +522,7 @@ describe('插件各自启动', () => {
       definePlugin({
         name: 'x',
         uses: { t: T, lifecycle },
-        apply: ({ lifecycle }) => void lifecycle.use.onDrain(() => hold.promise),
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => hold.promise),
       }),
     );
     // 撤回与停用在同一个同步段：x 因撤回站不住，与 a 进了同一批
@@ -567,7 +532,7 @@ describe('插件各自启动', () => {
       returned = true;
     });
     await turn();
-    expect([returned, states(app, 'a', 'x')]).toEqual([true, 'a:disabled x:pending']);
+    expect([returned, states(app, 'a', 'x')]).toEqual([true, 'a:disabled x:deactivating']);
   });
 
   it('对正在初始化的插件再启用一次：等它这一次落定', async () => {
@@ -615,10 +580,12 @@ describe('插件各自启动', () => {
         },
       }),
     );
-    // 登记在结局定下时返回：已记失败，回滚卡在清理里
-    expect(state(app, 'p')).toBe('error');
+    // 登记在结局定下时返回：已记失败，回滚卡在清理里，这期间显示正在关
+    expect(state(app, 'p')).toBe('deactivating');
+    expect(app.plugins.getPlugin('p')?.error).toMatch(/初始化失败/);
     expect(await app.plugins.enable('p')).toBe(true);
-    expect([applies, state(app, 'p')]).toEqual([1, 'pending']);
+    // 启用清掉了失败，旧的那一次还在关
+    expect([applies, state(app, 'p'), app.plugins.getPlugin('p')?.failure]).toEqual([1, 'deactivating', undefined]);
     closing.resolve();
     await pluginsSettled(app);
     expect([applies, state(app, 'p')]).toEqual([2, 'active']);
@@ -691,9 +658,10 @@ describe('插件各自启动', () => {
     );
   });
 
-  it('停机：还在初始化的当场记为已关闭，正在拆卸的照它的登记显示', async () => {
+  it('停机：关的期间都显示正在关；关完之后停机关掉的显示已关闭，停机之前被停用的显示停用', async () => {
     const app = world();
     const closing = gate();
+    const entered = deferred();
     await app.plugin(
       definePlugin({
         name: 'slow-close',
@@ -705,21 +673,23 @@ describe('插件各自启动', () => {
       definePlugin({
         name: 'starting',
         uses: { lifecycle },
-        apply: ({ lifecycle }) =>
-          new Promise<void>(resolve => lifecycle.use.signal.addEventListener('abort', () => resolve())),
+        apply: ({ lifecycle }) => {
+          entered.resolve();
+          return new Promise<void>(resolve => lifecycle.use.signal.addEventListener('abort', () => resolve()));
+        },
       }),
     );
-    await Promise.resolve();
+    await entered.promise;
     const disabling = app.plugins.disable('slow-close');
     const stopping = app.stop();
-    expect(states(app, 'slow-close', 'starting')).toBe('slow-close:disabled starting:disposed');
+    expect(states(app, 'slow-close', 'starting')).toBe('slow-close:deactivating starting:deactivating');
     closing.resolve();
     await stopping;
     expect(await disabling).toBe(true);
     expect(states(app, 'slow-close', 'starting')).toBe('slow-close:disabled starting:disposed');
   });
 
-  it('停机时还在初始化的插件：取消信号断开的那一刻，它的状态已是已关闭', async () => {
+  it('停机时还在初始化的插件：取消信号断开的那一刻，它的状态已是正在关；关完是已关闭', async () => {
     const app = world();
     let seen: string | undefined;
     void app.plugin(
@@ -737,7 +707,7 @@ describe('插件各自启动', () => {
     );
     await turn();
     await app.stop();
-    expect(seen).toBe('disposed');
+    expect([seen, state(app, 'starting')]).toEqual(['deactivating', 'disposed']);
   });
 
   it('初始化的同步段里发起停机：同一次评估里还没起的不再起', async () => {
@@ -763,7 +733,7 @@ describe('插件各自启动', () => {
     expect([state(app, 'one'), state(app, 'other')].sort()).toEqual(['disposed', 'pending']);
   });
 
-  it('状态订阅：一次初始化落定、一次停用生效、一次卸载做完，各通知一次以上', async () => {
+  it('状态订阅：一次初始化落定、一次停用定下、一次停用关完、一次卸载做完，各通知一次以上', async () => {
     const app = world();
     const starting = gate();
     const closing = gate();
@@ -783,14 +753,14 @@ describe('插件各自启动', () => {
     starting.resolve();
     await turn();
     expect(seen.splice(0)).toContain('active');
-    // 停用当场生效、当场通知，不等它关完
+    // 停用当场定下要关、当场通知，不等它关完
     const disabling = app.plugins.disable('p');
     await turn();
-    expect(seen.splice(0)).toContain('disabled');
+    expect(seen.splice(0)).toContain('deactivating');
     closing.resolve();
     await disabling;
     await turn();
-    seen.length = 0;
+    expect(seen.splice(0)).toContain('disabled');
     await app.plugins.unload('p');
     await turn();
     expect(seen).toContain('gone');
@@ -880,7 +850,7 @@ describe('插件各自启动', () => {
       if (app.plugins.getStatus().some(entry => entry.state === 'activating')) return;
       seen.push(states(app, 'p'));
     });
-    expect(await app.plugins.bounce('p')).toBe(true);
+    expect(await app.plugins.reload('p')).toBe(true);
     await turn();
     off();
     expect([...new Set(seen)]).toEqual(['p:active']);

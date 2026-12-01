@@ -58,7 +58,7 @@ export default definePlugin({
 
 选中的那一家换人**不会**重启消费者。业务句柄下一次访问就打到新的那一家；有状态资源用 `follow`，登记用登记型业务层。
 
-一次 `bounce` 的流程是：拆掉当前激活 → 转入 pending → 关完之后重新 `apply`，配置不变；`updateConfig` 先换上新的运行配置，再走同一流程。销毁会把该插件登记的服务一并注销，重新激活时新实例重新 `provide`。服务名没变，实例却是全新的：业务句柄随之打到新实例，经动态查询取出的原始实例则还指着旧对象。
+一次 `reload` 的流程是：关掉当前激活 → 关完回到 pending → 重新 `apply`；不给 `change` 时定义与配置不变，给了 `config` 或 `definition` 先换上新的，再走同一流程。销毁会把该插件登记的服务一并注销，重新激活时新实例重新 `provide`。服务名没变，实例却是全新的：业务句柄随之打到新实例，经动态查询取出的原始实例则还指着旧对象。
 
 改变「选中哪一家」的信号都经同一个出口通知：选择层的 `watch(fn)`，含义是「可能变了，请重读」：
 
@@ -93,7 +93,7 @@ export default definePlugin({
 });
 ```
 
-登记型能力（工具、命令、页面）不要手写 `follow`：契约包描述符用 `BindingPort.registrar` 造业务层的登记方法，`tools.use.register` / `commands.use.command` / `webui.use.definePage` 已包含「同键替换、提供者换人整体重挂、关闭后拒收」。
+登记型能力（工具、命令、页面）不要手写 `follow`：契约包描述符用 `BindingPort.registrar` 造业务层的登记方法，`tools.use.register` / `commands.use.command` / `webui.use.definePage` 已包含「同键替换、提供者换人整体重挂、被定下要关之后拒收」。
 
 ## 多提供者与按条目调度
 
@@ -127,26 +127,26 @@ export default definePlugin({
 
 ## 注意事项
 
-- 经 `services.use.get` / `all` 取出的原始实例进类字段或闭包，就是失效引用，关停边也不保护它：提供者自己有失效逻辑则调用会抛，没有则可能静默成功（例如旧的工具表对象照样收下登记，只是没有人再读它）。要长期持有，存业务句柄（`caps.x.use`）。
-- 清理副作用走 `lifecycle.use.onDispose`，热重载、卸载与停机都会走到；需要在对外登记仍在、依赖仍可调用时交接数据，走 `lifecycle.use.onDrain`。
+- 经 `services.use.get` / `all` 取出的原始实例进类字段或闭包，就是失效引用，关闭的先后也不保护它：提供者自己有失效逻辑则调用会抛，没有则可能静默成功（例如旧的工具表对象照样收下登记，只是没有人再读它）。要长期持有，存业务句柄（`caps.x.use`）。
+- 清理副作用走 `lifecycle.use.onDispose`，热重载、卸载与停机都会走到；它执行时还能用什么见下文「关停顺序」。
 - `follow` 的 `attach` 执行期间退订或换人：刚拿到的清理器不会丢，会立刻按新目标收敛。
 - 要枚举所有并存的 provider（管控或展示），用 `x.list()`（本插件口径，条目带业务句柄）或 `services.use.all(desc)`（全局口径，原始实例），同样每次重新枚举。
 
 ## 关停顺序
 
-关停以激活为单位，分收尾（drain，`lifecycle.use.onDrain`）与关闭（close，含 `onDispose`）两阶段。依赖交接放 `onDrain`（声明的依赖仍可用）；`onDispose` 主要释放自己的资源。声明的依赖在 `onDispose` 时一般还在（下面第一条：提供者等消费者 close 完才 drain），但依赖成环时不保证这个次序，optional 依赖也可能早已下线，用之前看 `present`。
+关闭的先后只看 required。`onDispose` 执行时本激活对外的登记已经撤回，它 required 的依赖都还在：停下在手的活、把数据交给 required 的下层并等它确认、释放自己的资源，都放在这里。optional 依赖可能早已下线，用之前看 `present`。
 
-编排按依赖形状分三种，不是一条无条件规则：
+按依赖形状分三种：
 
-- 插件用别的插件的服务（声明的 required 与 optional，含尚未访问的，在编排那一刻的全部提供者，不只是选中的那一家）：消费者整个 close 完，提供者才 drain。
-- 根激活用插件的服务（宿主经 `app.bind` 绑定）：根 drain 先于该插件 close；根收尾时插件仍活着。到根 close 时插件已按归属关闭。
-- 插件用根激活登记的服务：不往排序图加边。归属保证插件 close 先于根 close，故插件 drain 时根仍活着。根若同时用这个插件的服务，上一条把根 drain 插在插件 close 之前，两笔收尾都能用到对方。
+- 插件用别的插件的服务（声明为 required 的，含尚未访问的，按服务名算全部提供者，不只是选中的那一家）：提供者等使用方关完才开始关。optional 不参与，没有依赖关系的插件同时关。
+- 插件用根激活登记的服务：根等全部插件激活关完才开始关，插件清理时根仍活着。
+- 根激活用插件的服务（宿主经 `app.bind` 绑定）：不让插件等根；根清理时插件都已关完，用不到插件的服务。
 
-依赖成环时的处理见 [插件定义与能力](../core/context.md)。
+required 互相等时的处理见 [插件定义与能力](../core/context.md)。
 
-`App.stop()` 先冻结新增绑定并进入停机态，随即执行停机计划。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `bounce` / `updateConfig` 一律立即返回 false，不改变状态或配置；拆卸由停机计划负责，停机是否完成看 `app.stop()`。
+`App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。
 
-单独 unload / disable / bounce 提供者时上述交接同样成立：去掉它之后站不住的插件并入同批，先收尾、先关，提供者之后。
+单独 unload / disable / reload 提供者时上述先后同样成立：去掉它之后站不住的插件与它一起被定下要关，先关完，提供者之后。
 
 ## 一页速查
 
@@ -158,5 +158,5 @@ export default definePlugin({
 | 把有状态资源挂到会换人的提供者上 | `x.follow(attach)`，attach 同步返回 cleanup | 不要 `async` attach；不要拿 `watch` 自己跟随 |
 | 往 hub 登记工具 / 命令 / 页面 | 业务层的登记方法（`tools.use.register` / `commands.use.command` / `webui.use.definePage`） | 不要拿 `services.use.get` 查到的原始实例直接登记（会丢掉换人重挂） |
 | 按模型或条目调度 | `x.of(id)`、`*-api` 的 `resolveXxx` helper | 不要自己重抄聚合逻辑 |
-| 清理资源（连接、定时器、外部句柄） | `lifecycle.use.onDispose`；交接在手数据用 `onDrain` | 不要在这些回调里 await `app.stop()` |
+| 清理资源（连接、定时器、外部句柄） | `lifecycle.use.onDispose`，交接在手数据也放这里 | 不要在这个回调里 await `app.stop()` |
 | 动态按名查找（无依赖边） | `services.use.get` / `services.use.all` | 不要指望关停期一定还能拿到 |

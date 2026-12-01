@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, definePlugin, defineService, lifecycle, optional, provide } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
-// 关停顺序覆盖管理动作：unload / disable / bounce 提供者时，去掉它之后站不住的依赖方先收尾再关，
-// 提供者之后；仍站得住的依赖方不动，提供者撤回登记之后它的调用打到剩下的那一家。
-// 提供者清理之前，挂在它上面、尚未进关闭计划的跟随者就地交接，落定后提供者才关。
+// 关闭先后覆盖管理动作：unload / disable / reload 提供者时，去掉它之后站不住的依赖方先关完，提供者才开始关；
+// 仍站得住的依赖方不动，提供者开始关时撤回登记，之后它的调用打到剩下的那一家。
+// 提供者清理之前，挂在它上面的跟随者就地交接，落定后提供者才清理。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -25,14 +25,13 @@ function memPlugin(log: string[], name: string, priority = 0) {
     uses: { provide, lifecycle },
     apply({ provide, lifecycle }) {
       provide.use(M, { gen: name }, { priority });
-      lifecycle.use.onDrain(() => void log.push(`${name} drain`));
       lifecycle.use.onDispose(() => void log.push(`${name} dispose`));
     },
   });
 }
 
-describe('管理动作下依赖方先收尾、提供者后关', () => {
-  async function scenario(action: 'bounce' | 'unload' | 'disable', target: string) {
+describe('管理动作下依赖方先关完、提供者才开始关', () => {
+  async function scenario(action: 'reload' | 'unload' | 'disable', target: string) {
     const app = world();
     const log: string[] = [];
     await app.plugin(memPlugin(log, 'mem', 10));
@@ -43,7 +42,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
         uses: { m: M, lifecycle },
         apply({ m, lifecycle }) {
           applies++;
-          lifecycle.use.onDrain(() => void log.push(`consumer drain sees ${m.present ? m.use.gen : 'NONE'}`));
+          lifecycle.use.onDispose(() => void log.push(`consumer dispose sees ${m.present ? m.use.gen : 'NONE'}`));
         },
       }),
     );
@@ -52,11 +51,11 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     return { log, applies, state: app.plugins.getPlugin('consumer')?.state };
   }
 
-  for (const action of ['bounce', 'unload', 'disable'] as const) {
-    it(`${action}(提供者)：依赖方先收尾且还能用到它`, async () => {
+  for (const action of ['reload', 'unload', 'disable'] as const) {
+    it(`${action}(提供者)：依赖方先关完，清理时还能用到它`, async () => {
       const { log, applies, state } = await scenario(action, 'mem');
-      expect(log.slice(0, 3)).toEqual(['consumer drain sees mem', 'mem drain', 'mem dispose']);
-      if (action === 'bounce') {
+      expect(log.slice(0, 2)).toEqual(['consumer dispose sees mem', 'mem dispose']);
+      if (action === 'reload') {
         expect(state).toBe('active');
         expect(applies).toBe(2);
       } else {
@@ -65,7 +64,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     });
   }
 
-  for (const action of ['bounce', 'unload', 'disable'] as const) {
+  for (const action of ['reload', 'unload', 'disable'] as const) {
     it(`${action}(选中的提供者)、还有站得住的别家：依赖方不重启，提供者撤回登记之后打到剩下的那一家`, async () => {
       const app = world();
       const log: string[] = [];
@@ -77,7 +76,6 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
           uses: { provide, lifecycle },
           apply({ provide, lifecycle }) {
             provide.use(M, { gen: 'mem' }, { priority: 10 });
-            lifecycle.use.onDrain(() => void log.push(`mem drain, consumer sees ${read()}`));
             lifecycle.use.onDispose(() => void log.push(`mem dispose, consumer sees ${read()}`));
           },
         }),
@@ -90,18 +88,22 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
           apply({ m, lifecycle }) {
             applies++;
             read = () => m.use.gen;
-            lifecycle.use.onDrain(() => void log.push('consumer drain'));
+            lifecycle.use.onDispose(() => void log.push('consumer dispose'));
           },
         }),
       );
       expect(read()).toBe('mem');
-      await app.plugins[action]('mem');
+      const acting = app.plugins[action]('mem');
+      // 被定下要关、还没开始关：登记都还在，照常被选中
+      expect(app.plugins.getPlugin('mem')?.state).toBe('deactivating');
+      expect(read()).toBe('mem');
+      await acting;
       await pluginsSettled(app);
-      expect(log).toEqual(['mem drain, consumer sees mem', 'mem dispose, consumer sees mem2']);
+      expect(log).toEqual(['mem dispose, consumer sees mem2']);
       expect(applies).toBe(1);
       expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
       // 重启回来的首选重新登记，调用回到它；卸载、停用的留在剩下的那一家
-      expect(read()).toBe(action === 'bounce' ? 'mem' : 'mem2');
+      expect(read()).toBe(action === 'reload' ? 'mem' : 'mem2');
     });
   }
 
@@ -141,7 +143,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     expect(app.plugins.getPlugin('consumer')?.state).toBe('active');
   });
 
-  it('多级 required 下游同批先收尾：每一级收尾时自己的依赖仍在；bounce 时整条链各重启一次', async () => {
+  it('多级 required 下游一起被定下要关：逐级先关完，每一级清理时自己的依赖仍在；reload 时整条链各重启一次', async () => {
     const names = ['storage', 'memory', 'session-manager', 'agent'] as const;
     const svc = Object.fromEntries(names.map(n => [n, defineService<{ name: string }>(`t:handover:${n}`)])) as Record<
       (typeof names)[number],
@@ -150,7 +152,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     // 链头 storage 依赖根提供的服务：根不会离开，只为让四个定义同形
     const ROOT = defineService<{ name: string }>('t:handover:root');
     const applies: Record<string, number> = {};
-    const drains: string[] = [];
+    const cleanups: string[] = [];
     const mk = (name: (typeof names)[number], dep: typeof ROOT) =>
       definePlugin({
         name,
@@ -158,14 +160,14 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
         apply({ provide, lifecycle, dep }) {
           applies[name]++;
           provide.use(svc[name], { name });
-          lifecycle.use.onDrain(() => void drains.push(`${name} sees ${dep.present ? dep.use.name : 'NONE'}`));
+          lifecycle.use.onDispose(() => void cleanups.push(`${name} sees ${dep.present ? dep.use.name : 'NONE'}`));
         },
       });
-    const run = async (action: 'unload' | 'bounce') => {
+    const run = async (action: 'unload' | 'reload') => {
       const app = world();
       app.bind({ provide }).provide.use(ROOT, { name: 'root' });
       for (const n of names) applies[n] = 0;
-      drains.length = 0;
+      cleanups.length = 0;
       for (const d of [
         mk('agent', svc['session-manager']),
         mk('memory', svc.storage),
@@ -179,7 +181,7 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
       await pluginsSettled(app);
       return app.plugins.getStatus().map(s => `${s.instanceId}:${s.state}`);
     };
-    const expectedDrains = [
+    const expectedCleanups = [
       'agent sees session-manager',
       'session-manager sees memory',
       'memory sees storage',
@@ -187,23 +189,23 @@ describe('管理动作下依赖方先收尾、提供者后关', () => {
     ];
 
     const states = await run('unload');
-    expect(drains).toEqual(expectedDrains);
+    expect(cleanups).toEqual(expectedCleanups);
     expect(states.sort()).toEqual(['agent:pending', 'memory:pending', 'session-manager:pending']);
 
-    await run('bounce');
-    expect(drains).toEqual(expectedDrains);
+    await run('reload');
+    expect(cleanups).toEqual(expectedCleanups);
     expect(applies).toEqual({ storage: 1, memory: 1, 'session-manager': 1, agent: 1 });
   });
 });
 
-describe('两份管理关闭计划重叠', () => {
-  it('后一份计划等前一份里还没关完、依赖它服务的消费者关完，提供者才收尾', async () => {
+describe('两个管理动作先后定下要关', () => {
+  it('后一个动作要关的提供者，等前一个动作里 required 它、还没关完的插件关完才开始关', async () => {
     const app = world();
     const S = defineService<object>('t:overlap:s');
     const T = defineService<object>('t:overlap:t');
     const seen: string[] = [];
-    // c 的收尾停在还没放行的 Promise 上：前一份计划关不完 c，也就还没轮到 b 收尾
-    const cDraining = deferred();
+    // c 的清理停在还没放行的 Promise 上：c 关不完，b 也就还没开始关
+    const cCleaning = deferred();
     const release = deferred();
     await app.plugin(definePlugin({ name: 'a', uses: { provide }, apply: ({ provide }) => void provide.use(S, {}) }));
     await app.plugin(
@@ -212,7 +214,7 @@ describe('两份管理关闭计划重叠', () => {
         uses: { s: S, provide, lifecycle },
         apply({ s, provide, lifecycle }) {
           provide.use(T, {});
-          lifecycle.use.onDrain(() => void seen.push(`b 收尾时 S ${s.present ? '在' : '不在'}`));
+          lifecycle.use.onDispose(() => void seen.push(`b 清理时 S ${s.present ? '在' : '不在'}`));
         },
       }),
     );
@@ -221,48 +223,55 @@ describe('两份管理关闭计划重叠', () => {
         name: 'c',
         uses: { t: T, lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            cDraining.resolve();
+          lifecycle.use.onDispose(() => {
+            cCleaning.resolve();
             return release.promise;
           });
         },
       }),
     );
-    const first = app.plugins.bounce('b');
-    await cDraining.promise;
-    // b 已随前一份计划转 pending、还没收尾：后一份计划拆 a 时要等它关完
-    const second = app.plugins.bounce('a');
-    // 让出一轮宏任务：后一份计划不等 b 的话，此刻 a 已经撤掉 S
-    await new Promise(resolve => setTimeout(resolve, 0));
+    const first = app.plugins.reload('b');
+    await cCleaning.promise;
+    // b 已被定下要关、还没关完：后一个动作关 a 时要等它关完
+    const second = app.plugins.reload('a');
+    // 让出一轮宏任务：a 不等 b 的话，此刻 a 已经撤掉 S
+    await macrotask();
+    const waiting = Object.fromEntries(app.plugins.getStatus().map(e => [e.instanceId, e.waitingFor]));
+    expect(waiting).toEqual({ a: ['b'], b: ['c'], c: [] });
     release.resolve();
     await Promise.all([first, second]);
-    expect(seen[0]).toBe('b 收尾时 S 在');
+    expect(seen[0]).toBe('b 清理时 S 在');
   });
 
-  it('另一份计划正关着的提供者不算在：再关剩下那家时，依赖方随这批先收尾，收尾时服务仍在', async () => {
+  it('被定下要关、还没开始关的提供者不算在：再关剩下那家时，依赖方随这一批先关完，清理时服务仍在', async () => {
     const app = world();
     const S = defineService<{ gen: string }>('t:overlap:closing');
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let entered!: () => void;
-    const aDraining = new Promise<void>(resolve => {
-      entered = resolve;
-    });
-    const provider = (name: string, priority: number, onDrain?: () => Promise<void>) =>
+    const A = defineService<object>('t:overlap:only-a');
+    const holding = deferred();
+    const hold = deferred();
+    const provider = (name: string, priority: number) =>
       definePlugin({
         name,
-        uses: { provide, lifecycle },
-        apply({ provide, lifecycle }) {
+        uses: { provide },
+        apply({ provide }) {
           provide.use(S, { gen: name }, { priority });
-          if (onDrain) lifecycle.use.onDrain(onDrain);
+          if (name === 'a') provide.use(A, {});
         },
       });
+    await app.plugin(provider('a', 0));
+    // h required 只有 a 提供的 A：h 的清理卡住时，a 已被定下要关、还没开始关，它在 S 上的那一条还在
+    let holds = 0;
     await app.plugin(
-      provider('a', 0, async () => {
-        entered();
-        await gate;
+      definePlugin({
+        name: 'h',
+        uses: { a: A, lifecycle },
+        apply({ lifecycle }) {
+          if (++holds > 1) return;
+          lifecycle.use.onDispose(() => {
+            holding.resolve();
+            return hold.promise;
+          });
+        },
       }),
     );
     await app.plugin(provider('b', 10));
@@ -272,19 +281,23 @@ describe('两份管理关闭计划重叠', () => {
         name: 'c',
         uses: { s: S, lifecycle },
         apply({ s, lifecycle }) {
-          lifecycle.use.onDrain(() => void seen.push(s.present ? s.use.gen : 'NONE'));
+          lifecycle.use.onDispose(() => void seen.push(s.present ? s.use.gen : 'NONE'));
         },
       }),
     );
-    // 还有 b 在，c 不随 a 这批走；a 收尾期间再关 b，c 剩下的那家只有另一份计划正关着的 a
-    const first = app.plugins.bounce('a');
-    await aDraining;
-    await app.plugins.bounce('b');
-    const drainedWithB = [...seen];
-    release();
+    // 还有 b 在，c 不随 a 这批走；a 等 h 关完期间再关 b，c 剩下的那家只有已被定下要关的 a
+    const first = app.plugins.reload('a');
+    await holding.promise;
+    expect(app.plugins.getStatus().find(e => e.instanceId === 'a')).toMatchObject({
+      state: 'deactivating',
+      waitingFor: ['h'],
+    });
+    await app.plugins.reload('b');
+    const closedWithB = [...seen];
+    hold.resolve();
     await first;
     await pluginsSettled(app);
-    expect(drainedWithB).toEqual(['b']);
+    expect(closedWithB).toEqual(['b']);
     expect(seen).toEqual(['b']);
     expect(app.plugins.getPlugin('c')?.state).toBe('active');
   });

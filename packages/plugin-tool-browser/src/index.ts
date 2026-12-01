@@ -295,7 +295,7 @@ function runBrowserTools(caps: Caps): void {
   }
 
   function ensureBrowser(): Promise<Browser> {
-    // 只判句柄非空不够：Chromium 崩溃/被杀后句柄常驻，所有 browser_* 会永久失效到插件 bounce
+    // 只判句柄非空不够：Chromium 崩溃/被杀后句柄常驻，所有 browser_* 会永久失效到插件重载
     if (browser?.connected) return Promise.resolve(browser);
     // 单飞：并发的调用共用同一次启动，不各启动一个 Chromium（后赋值的会盖掉前一个，前一个就没人关了）
     launching ??= launchBrowser().finally(() => {

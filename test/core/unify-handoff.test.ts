@@ -1,6 +1,9 @@
+import { setImmediate } from 'node:timers';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BindingPort, ServiceSelection } from '../../packages/core/src/index.js';
 import { type App, definePlugin, defineService, type Logger, provide } from '../../packages/core/src/index.js';
+import type { Activation } from '../../packages/core/src/orchestration/activation.js';
+import { closeActivations } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
@@ -8,7 +11,8 @@ import { activationHost, createInspectableApp } from '../helpers/inspectable-app
 // 服务交接与清理中复现过的反例，逐条写成用例，检查修正后的契约。
 // ════════════════════════════════════════════════════════════
 
-const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+/** 让出一轮宏任务：只绕微任务的工作（服务变更引出的跟随、不等外部的关闭）在这之前都已做完 */
+const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
 interface Item {
   name: string;
@@ -35,35 +39,46 @@ const hub = defineService<Hub, { register(item: Item): () => void }>('zz-review-
   return { register: item => book.add(item) };
 });
 
-const apps: App[] = [];
+const worlds: Array<{ app: App; created: Activation[] }> = [];
 afterEach(async () => {
-  for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const { app, created } of worlds.splice(0)) {
+    // 白盒建的激活不归插件管理，停机不替它们定下要关；根等名下的激活都关完才开始关，所以先关掉它们
+    await closeActivations(activationHost(app), ...created);
+    await app.stop().catch(() => {});
+  }
 });
 function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
   const app = createInspectableApp({ logLevel: 'error', logger });
-  apps.push(app);
-  return { app, host: { provide: app.bind({ provide }).provide } };
+  const created: Activation[] = [];
+  worlds.push({ app, created });
+  /** 白盒建一个插件激活（不经插件管理） */
+  const create = (id: string): Activation => {
+    const activation = activationHost(app).create(id);
+    created.push(activation);
+    return activation;
+  };
+  return { app, create, host: { provide: app.bind({ provide }).provide } };
 }
 
 describe('异步撤回时的提供者切换', () => {
   it('不等旧撤回落地就在新选中的那一家上登记（旧提供者已不是选中的那一家）；关闭等到全部还没完成的撤回', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const gate = deferred();
     const a = makeHub(gate.promise);
     const b = makeHub();
     host.provide.use(hub, a, { priority: 1, entryId: 'root/a' });
-    const activation = activationHost(app).create('consumer');
+    const activation = create('consumer');
     activationHost(app).bind(activation, { hub }).hub.use.register({ name: 'tool' });
     host.provide.use(hub, b, { priority: 2, entryId: 'root/b' });
-    await sleep(0);
+    await turn();
     expect(b.list(), '新选中的那一家上立即可用，不出现空窗').toEqual(['tool']);
     expect(a.list(), '旧撤回还没完成：旧提供者上暂留，但它已不经容器解析可见').toEqual(['tool']);
     let closed = false;
-    const closing = activation.disposeAsync().then(() => {
+    const closing = closeActivations(activationHost(app), activation).then(() => {
       closed = true;
     });
-    await sleep(10);
+    await turn();
     expect(closed, '关闭等还没完成的旧撤回').toBe(false);
     gate.resolve();
     await closing;
@@ -74,17 +89,17 @@ describe('异步撤回时的提供者切换', () => {
 
 describe('同键替换失败', () => {
   it('替换失败 = 该键完整撤销并抛给调用方；之后换提供者不复活旧登记', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const a = makeHub();
     const b = makeHub();
     host.provide.use(hub, a, { priority: 1, entryId: 'root/a' });
-    const activation = activationHost(app).create('consumer');
+    const activation = create('consumer');
     const bound = activationHost(app).bind(activation, { hub }).hub;
     bound.use.register({ name: 'tool' });
     expect(() => bound.use.register({ name: 'tool', fail: true })).toThrow('registration rejected');
     expect(a.list()).toEqual([]);
     host.provide.use(hub, b, { priority: 2, entryId: 'root/b' });
-    await sleep(0);
+    await turn();
     expect(b.list(), '归属表里不留旧条目').toEqual([]);
   });
 });
@@ -110,26 +125,26 @@ describe('同键替换', () => {
   };
 
   it('同键替换之后换提供者：新提供者上补登记的次序与登记到达的先后相同', async () => {
-    const { app, host } = world();
+    const { app, host, create } = world();
     const a = orderedHub();
     const b = orderedHub();
     host.provide.use(ordered, a, { priority: 1, entryId: 'root/a' });
-    const activation = activationHost(app).create('consumer');
+    const activation = create('consumer');
     const bound = activationHost(app).bind(activation, { ordered }).ordered;
     bound.use.register('x');
     bound.use.register('y');
     bound.use.register('x');
     expect(a.names()).toEqual(['y', 'x']);
     host.provide.use(ordered, b, { priority: 2, entryId: 'root/b' });
-    await sleep(0);
+    await turn();
     expect(b.names()).toEqual(['y', 'x']);
   });
 });
 
 describe('port.track 与 registrar 同一清理契约', () => {
   it('手动退订启动的异步清理被随后的关闭等到；重复退订只执行一次', async () => {
-    const { app } = world();
-    const activation = activationHost(app).create('p');
+    const { app, create } = world();
+    const activation = create('p');
     const port = activationHost(app).bind(activation, {
       port: defineService<unknown, BindingPort<unknown>>('zz-any', port => port),
     }).port;
@@ -146,10 +161,10 @@ describe('port.track 与 registrar 同一清理契约', () => {
     off();
     expect(calls).toBe(1);
     let closed = false;
-    const closing = activation.disposeAsync().then(() => {
+    const closing = closeActivations(activationHost(app), activation).then(() => {
       closed = true;
     });
-    await sleep(10);
+    await turn();
     expect(closed).toBe(false);
     gate.resolve();
     await closing;
@@ -157,8 +172,8 @@ describe('port.track 与 registrar 同一清理契约', () => {
   });
 
   it('手动退订的异步清理拒绝：被接住，不逃逸', async () => {
-    const { app } = world();
-    const activation = activationHost(app).create('p');
+    const { app, create } = world();
+    const activation = create('p');
     const port = activationHost(app).bind(activation, {
       port: defineService<unknown, BindingPort<unknown>>('zz-any', port => port),
     }).port;
@@ -167,8 +182,8 @@ describe('port.track 与 registrar 同一清理契约', () => {
     process.on('unhandledRejection', onEscape);
     try {
       port.use.track(() => Promise.reject(new Error('boom')))();
-      await activation.disposeAsync();
-      await sleep(10);
+      await closeActivations(activationHost(app), activation);
+      await turn();
     } finally {
       process.off('unhandledRejection', onEscape);
     }
@@ -212,10 +227,10 @@ describe('调用型服务的有状态消费者——follow 取代整插件重启
       }),
     );
     host.provide.use(sdk, b, { priority: 2, entryId: 'root/b' });
-    await sleep(0);
+    await turn();
     offA();
     a.closed = true;
-    await sleep(0);
+    await turn();
     expect(log).toEqual(['open:a', 'close:a', 'open:b']);
     expect(applied, '换人不重启插件').toBe(1);
     expect(stored.tag, '存下来的 use 句柄每次访问重新解析，打到新的那一家').toBe('b');
@@ -225,7 +240,7 @@ describe('调用型服务的有状态消费者——follow 取代整插件重启
     const unloading = app.plugins.unload('stateful').then(() => {
       unloaded = true;
     });
-    await sleep(10);
+    await turn();
     expect(log.at(-1)).toBe('close:b');
     expect(unloaded, '关闭等跟随块的异步清理').toBe(false);
     gate.resolve();

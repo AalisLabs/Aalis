@@ -245,7 +245,7 @@ export default definePlugin({
 ## 9. 交叉链接
 
 - 服务模型 / 同名竞争 / DI 选择规则：`concepts/service-model.md`、`core/service.md`
-- 业务句柄是活的、provider bounce：`concepts/lazy-service-access.md`
+- 业务句柄是活的、提供者重载：`concepts/lazy-service-access.md`
 - 双源 manifest（`package.json aalis.service` vs definePlugin）：`concepts/manifest-metadata.md`
 - 消息载体类型与端到端流水线：`concepts/message-llm-pipeline.md`（`IncomingMessage` / `OutgoingMessage` 在 `@aalis/schema-message`）
 - 确认 / 人在回路 / 授权：`concepts/security-model.md`、`plugins/plugin-authority.md`

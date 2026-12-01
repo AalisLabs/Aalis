@@ -1,21 +1,24 @@
-import type { ServiceContainer } from '../primitives/services.js';
-
-import { closeActivations } from './close-plan.js';
 import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
 
-/** 一条跟随边：消费方的一次托管绑定挂在提供方的服务上，两端共用同一个对象 */
+/** 一条跟随边：别的激活的一次托管绑定挂在本激活提供的服务上 */
 interface Edge {
-  /** 提供方身份 */
-  readonly owner: symbol;
-  readonly required: boolean;
+  /** 挂上来的那一方 */
+  readonly follower: Activation;
   /** 让该跟随者向它的目标收敛 */
   readonly pump: () => void;
   /** 撤回已发起、尚未落定 */
   settling?: Promise<void>;
 }
 
-/** 内部激活记录：身份、资源寿命与依赖边。不提供服务、配置管理等能力门面。 */
+/** 一起开始关的一组激活：通常只有一个；沿 required 互相等的几个合成一组（见 ClosingOrder） */
+export interface ClosingGroup {
+  readonly members: readonly Activation[];
+  /** 这一组还要等这些激活关完才开始关 */
+  readonly awaiting: Set<Activation>;
+}
+
+/** 内部激活记录：身份、资源寿命、required 的服务与关闭的进度。不提供服务、配置管理等能力门面。 */
 export class Activation {
   readonly id: string;
   readonly owner: symbol;
@@ -25,46 +28,34 @@ export class Activation {
   /** 本次激活的那份配置：插件激活建好之后填一次（见 activatePlugin），根激活恒为空 */
   config: Readonly<Record<string, unknown>> = {};
   readonly resources: Resources;
-  /** 根激活名下的插件激活；插件激活的恒为空 */
-  readonly children = new Set<Activation>();
-  readonly declared = new Map<string, boolean>();
-  readonly #services: ServiceContainer;
-  readonly #owners: Map<symbol, Activation>;
-  /** 本激活挂出去的边：关停排序据此认提供者，撤回落定前一直在 */
-  readonly #outbound = new Set<Edge>();
-  /** 挂在本激活所提供服务上的边：撤回段据此先让它们交接 */
+  /** 声明为 required 的服务名；根的不记（见 ActivationHost.bind） */
+  readonly required = new Set<string>();
+  /** 初始化已经成功返回（根激活没有初始化，建好就是）。还不是就被定下要关的，取消信号在定下时断开 */
+  ready = false;
+  /** 被定下要关、还没开始关时所在的组；开始关时清掉 */
+  group?: ClosingGroup;
+  /** 在等本激活关完的各组 */
+  readonly awaited = new Set<ClosingGroup>();
+  /** 被定下要关时才有，关完时落定 */
+  closed?: Promise<void>;
+  /** 让 {@link closed} 落定 */
+  settle!: () => void;
+  /** 挂在本激活所提供服务上的边：开始关时据此让它们交接 */
   readonly #inbound = new Set<Edge>();
-  #closing?: Promise<void>;
 
-  constructor(
-    id: string,
-    owner: symbol,
-    logger: Logger,
-    resources: Resources,
-    services: ServiceContainer,
-    owners: Map<symbol, Activation>,
-    seat: string,
-  ) {
+  constructor(id: string, owner: symbol, logger: Logger, resources: Resources, seat: string) {
     this.id = id;
     this.owner = owner;
     this.seat = seat;
     this.logger = logger;
     this.resources = resources;
-    this.#services = services;
-    this.#owners = owners;
   }
 
-  /** 登记一条跟随边，指向挂上的那一条的提供方 owner；释放时带上撤回的落定，边留到落定为止 */
-  retainBinding(owner: symbol, name: string, pump: () => void): (settling?: Promise<void>) => void {
-    // 容器里的条目都出自仍在册的激活（撤回先于除名）
-    const provider = this.#owners.get(owner)!;
-    const edge: Edge = { owner, required: this.declared.get(name) === true, pump };
-    this.#outbound.add(edge);
-    provider.#inbound.add(edge);
-    const drop = (): void => {
-      this.#outbound.delete(edge);
-      provider.#inbound.delete(edge);
-    };
+  /** 登记一条挂在本激活服务上的跟随边；释放时带上撤回的落定，边留到落定为止 */
+  retain(follower: Activation, pump: () => void): (settling?: Promise<void>) => void {
+    const edge: Edge = { follower, pump };
+    this.#inbound.add(edge);
+    const drop = (): void => void this.#inbound.delete(edge);
     // 每次挂载只释放一次（binding 取出 releaseEdge 即清空）
     return settling => {
       if (!settling) return drop();
@@ -74,9 +65,9 @@ export class Activation {
   }
 
   /**
-   * 撤回段：本激活的服务已下线，就地驱动仍挂在上面的跟随者交接，返回交接落定。逐个驱动、一并等，
-   * 慢跟随者不阻塞别人。已进关闭计划的跟随者照样驱动：它此刻应挂的是「没有」，驱动只清掉挂在本激活上的这一条，
-   * 不会挂到别家。它自己的撤回段可能排在本激活的清理之后（别的计划里才开始关的、成环时被放行的），等它来收就晚了。
+   * 本激活的服务已下线，就地驱动仍挂在上面的跟随者交接，返回交接落定。逐个驱动、一并等，慢跟随者不阻塞别人。
+   * 已被定下要关的跟随者照样驱动：它此刻应挂的是「没有」，驱动只清掉挂在本激活上的这一条，不会挂到别家。
+   * 它自己什么时候开始关与本激活无关（可选依赖、互相等的几个），等它来收就晚了。
    */
   handover(): Promise<unknown> | undefined {
     const pending: Promise<void>[] = [];
@@ -88,50 +79,13 @@ export class Activation {
   }
 
   /**
-   * 已进了关闭计划、还没关完的激活，按它依赖的提供者归组：提供者 → 依赖它所提供服务的激活（在册次序）。
-   * 同一个应用的激活共用一张在册表，由哪个激活来算结果都一样；每个激活的依赖只算一遍
+   * 被定下要关之后还在等的别的激活：还没开始关时，是它那一组等着关完的；开始关之后，是挂在它服务上、跟随还没摘完的
+   * （它跟随自己服务的那一条是它自己这一边的撤回，不算）。空的就是在等它自己的初始化、撤回或清理
    */
-  closingConsumers(): Map<Activation, Activation[]> {
-    const consumers = new Map<Activation, Activation[]>();
-    for (const other of this.#owners.values()) {
-      if (!other.resources.disposed) continue;
-      for (const provider of other.providers().keys()) {
-        const list = consumers.get(provider);
-        if (list) list.push(other);
-        else consumers.set(provider, [other]);
-      }
-    }
-    return consumers;
-  }
-
-  /**
-   * 关闭时还要用到的提供者 → 是否 required：声明的服务此刻的全部提供者（`use`、`of(id)` 与 `list()` 打到的都受保护），
-   * 与撤回还没落定的跟随边
-   */
-  providers(): Map<Activation, boolean> {
-    const providers = new Map<Activation, boolean>();
-    const depend = (owner: symbol | undefined, required: boolean): void => {
-      const provider = owner && this.#owners.get(owner);
-      if (provider && provider !== this) providers.set(provider, required || providers.get(provider) === true);
-    };
-    for (const [name, required] of this.declared)
-      for (const owner of this.#services.ownersOf(name)) depend(owner, required);
-    for (const edge of this.#outbound) depend(edge.owner, edge.required);
-    return providers;
-  }
-
-  joinPlan(): (() => void) | undefined {
-    if (this.#closing) return undefined;
-    this.resources.markClosing();
-    let done!: () => void;
-    this.#closing = new Promise<void>(resolve => {
-      done = resolve;
-    });
-    return done;
-  }
-
-  /** 关闭本激活并等它关完。已在某张关闭计划里时等那张计划关完它；不在任何计划里时现组一张计划。 */
-  disposeAsync(): Promise<void> {
-    return this.#closing ?? closeActivations([this], this.logger);
+  get waitingFor(): string[] {
+    const others = this.group
+      ? [...this.group.awaiting]
+      : [...this.#inbound].map(edge => edge.follower).filter(follower => follower !== this);
+    return [...new Set(others.map(other => other.id))];
   }
 }

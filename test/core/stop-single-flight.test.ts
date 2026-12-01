@@ -10,9 +10,9 @@ import {
 } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
-// stop() 只停一次：重入汇入同一 Promise，收尾回调里再调不另起一次停机。
-// stop() 在同步段里置上 shuttingDown，避免 bounce 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
-// 停机中 unload 在 disposed-join 之前立即拒绝，不与已有计划互等。
+// stop() 只停一次：重入汇入同一 Promise，清理回调里再调不另起一次停机。
+// stop() 在同步段里置上 shuttingDown，避免 reload 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
+// 停机中 unload 先判停机、立即拒绝，不去等正在关的那一次，不与停机互等。
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
@@ -53,32 +53,39 @@ interface Box {
 }
 
 describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
-  it('并发两次 stop()：都落定、drain/close 只跑一遍', async () => {
+  it('并发两次 stop()：都落定、每个清理只跑一遍', async () => {
     const { app, lines } = capturingApp();
     apps.push(app);
-    let drains = 0;
+    const flushing = deferred();
+    const flushGate = deferred();
+    let flushes = 0;
     let closes = 0;
     await app.plugin(
       definePlugin({
         name: 'p',
         uses: { lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(async () => {
-            drains++;
-            await sleep(40);
-          });
           lifecycle.use.onDispose(() => {
             closes++;
+          });
+          // 后登记的先跑：卡在这里时两次 stop() 都已发出
+          lifecycle.use.onDispose(async () => {
+            flushes++;
+            flushing.resolve();
+            await flushGate.promise;
           });
         },
       }),
     );
     expect(app.plugins.getPlugin('p')?.state).toBe('active');
-    const [a, b] = await Promise.all([stopWithin(app, 4000), stopWithin(app, 4000)]);
-    expect({ a, b, drains, closes }, lines.join(' | ')).toEqual({ a: 'ok', b: 'ok', drains: 1, closes: 1 });
+    const both = Promise.all([stopWithin(app, 4000), stopWithin(app, 4000)]);
+    await flushing.promise;
+    flushGate.resolve();
+    const [a, b] = await both;
+    expect({ a, b, flushes, closes }, lines.join(' | ')).toEqual({ a: 'ok', b: 'ok', flushes: 1, closes: 1 });
   });
 
-  it('收尾回调里再次请求 stop()：共享完成对象，不重复启动停机', async () => {
+  it('清理回调里再次请求 stop()：共享完成对象，不重复启动停机', async () => {
     const { app, lines } = capturingApp();
     apps.push(app);
     const log: string[] = [];
@@ -88,12 +95,13 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
         name: 'p',
         uses: { lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            log.push('drain');
+          lifecycle.use.onDispose(() => void log.push('dispose'));
+          // 后登记的先跑
+          lifecycle.use.onDispose(() => {
+            log.push('flush');
             // 不能 await 或返回这个 Promise：停机本身还要等当前回调返回
             nested = app.stop();
           });
-          lifecycle.use.onDispose(() => void log.push('dispose'));
         },
       }),
     );
@@ -104,15 +112,15 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
       outcome: 'ok',
       disposed: 'disposed',
     });
-    expect(log).toEqual(['drain', 'dispose']);
+    expect(log).toEqual(['flush', 'dispose']);
     expect(nested).toBe(stopping);
   });
 
-  it('收尾期间的外部 stop() 不提前完成，继续等收尾与异步清理真正落定', async () => {
+  it('清理期间的外部 stop() 不提前完成，继续等清理链逐个真正落定', async () => {
     const { app } = capturingApp();
     apps.push(app);
-    const drainEntered = deferred();
-    const drainGate = deferred();
+    const flushEntered = deferred();
+    const flushGate = deferred();
     const cleanupEntered = deferred();
     const cleanupGate = deferred();
     const saved: string[] = [];
@@ -121,14 +129,15 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
         name: 'writer',
         uses: { lifecycle },
         apply({ lifecycle }) {
-          lifecycle.use.onDrain(async () => {
-            drainEntered.resolve();
-            await drainGate.promise;
-          });
           lifecycle.use.onDispose(async () => {
             cleanupEntered.resolve();
             await cleanupGate.promise;
             saved.push('last-message');
+          });
+          // 后登记的先跑
+          lifecycle.use.onDispose(async () => {
+            flushEntered.resolve();
+            await flushGate.promise;
           });
         },
       }),
@@ -136,7 +145,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const first = app.stop();
     let secondDone = false;
     try {
-      await drainEntered.promise;
+      await flushEntered.promise;
       const second = app.stop();
       second.then(() => {
         secondDone = true;
@@ -146,7 +155,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
       expect(second).toBe(first);
       expect(saved).toEqual([]);
 
-      drainGate.resolve();
+      flushGate.resolve();
       await cleanupEntered.promise;
       expect(secondDone).toBe(false);
       expect(saved).toEqual([]);
@@ -158,7 +167,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
       expect(saved).toEqual(['last-message']);
       expect(app.plugins.getPlugin('writer')?.state).toBe('disposed');
     } finally {
-      drainGate.resolve();
+      flushGate.resolve();
       cleanupGate.resolve();
       await first;
     }
@@ -183,7 +192,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect(calls).toBe(1);
   });
 
-  it('「正在停止...」的日志回调里发起的六个管理动作都被拒，条目照常随停机关闭', async () => {
+  it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带配置各一次）都被拒，条目照常随停机关闭', async () => {
     const { logger } = capturingLogger();
     let app: App;
     const applied: string[] = [];
@@ -191,8 +200,8 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const asked: Record<string, Promise<boolean>> = {};
     logger.info = message => {
       if (message !== '正在停止...') return;
-      asked.bounce = app.plugins.bounce('b');
-      asked.updateConfig = app.plugins.updateConfig('c', { n: 1 });
+      asked.reload = app.plugins.reload('b');
+      asked.reconfigure = app.plugins.reload('c', { config: { n: 1 } });
       asked.enable = app.plugins.enable('off');
       asked.disable = app.plugins.disable('d');
       asked.unload = app.plugins.unload('u');
@@ -218,8 +227,8 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const answered: Record<string, boolean> = {};
     for (const [action, result] of Object.entries(asked)) answered[action] = await result;
     expect(answered).toEqual({
-      bounce: false,
-      updateConfig: false,
+      reload: false,
+      reconfigure: false,
       enable: false,
       disable: false,
       unload: false,
@@ -253,7 +262,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     expect(await stopWithin(app, 500)).toBe('ok');
   });
 
-  it('没有正在初始化的插件时 Promise.resolve().then(bounce) 与 stop() 并行：bounce=false 且停机后 disposed', async () => {
+  it('没有正在初始化的插件时 Promise.resolve().then(reload) 与 stop() 并行：reload=false 且停机后 disposed', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await app.plugin(
@@ -268,23 +277,24 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     );
     expect(app.plugins.getPlugin('store')?.state).toBe('active');
 
-    const bounceP = Promise.resolve().then(() => app.plugins.updateConfig('store', { n: 1 }));
+    const reloadP = Promise.resolve().then(() => app.plugins.reload('store', { config: { n: 1 } }));
     const stopP = app.stop();
-    const bounced = await bounceP;
+    const reloaded = await reloadP;
     await stopP;
     const state = app.plugins.getPlugin('store')?.state;
-    expect({ bounced, state }, 'stop() 同步置上 shuttingDown，微任务窗口内 bounce 必须被拒').toEqual({
-      bounced: false,
+    expect({ reloaded, state }, 'stop() 同步置上 shuttingDown，微任务窗口内 reload 必须被拒').toEqual({
+      reloaded: false,
       state: 'disposed',
     });
   });
 
-  it('onDrain 窗口内 unload 提供者：立即 false 且消费者仍交接，不得 join 互等', async () => {
+  it('停机中消费者清理期间 unload 提供者：立即 false，不去等正在关的那一次，消费者清理时仍写得进提供者', async () => {
     const { app } = capturingApp();
     apps.push(app);
-    const store = defineService<Box>('sf-drain-unl');
+    const store = defineService<Box>('sf-dispose-unl');
     const saved: string[] = [];
-    const gate = deferred();
+    const entered = deferred();
+    const hold = deferred();
     await app.plugin(
       definePlugin({
         name: 'store',
@@ -308,9 +318,9 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
         name: 'writer',
         uses: { store, lifecycle },
         apply({ store, lifecycle }) {
-          lifecycle.use.onDrain(async () => {
-            gate.resolve();
-            await sleep(80);
+          lifecycle.use.onDispose(async () => {
+            entered.resolve();
+            await hold.promise;
             store.use.save('writer:last');
           });
         },
@@ -318,14 +328,18 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     );
     expect(app.plugins.getPlugin('store')?.state).toBe('active');
     const stopping = app.stop();
-    await gate.promise;
-    const t0 = Date.now();
-    const unloaded = await app.plugins.unload('store');
-    const unloadMs = Date.now() - t0;
+    await entered.promise;
+    // 消费者的清理还卡着：unload 若去等正在关的 store 就回不来，与一轮宏任务比快
+    const unloaded = await Promise.race([
+      app.plugins.unload('store'),
+      new Promise<'still waiting'>(resolve => setImmediate(() => resolve('still waiting'))),
+    ]);
+    hold.resolve();
     const outcome = await Promise.race([stopping.then(() => 'ok' as const), sleep(4000).then(() => 'hung' as const)]);
-    expect({ outcome, unloaded, saved }, 'unload 应立即 false，停机照常完成，writer 的交接写得进去').toEqual(
-      expect.objectContaining({ outcome: 'ok', unloaded: false, saved: ['writer:last'] }),
-    );
-    expect(unloadMs, `unload join 了执行中的计划 unloadMs=${unloadMs}`).toBeLessThan(400);
+    expect({ outcome, unloaded, saved }, 'unload 应立即 false，停机照常完成，writer 清理时写得进去').toEqual({
+      outcome: 'ok',
+      unloaded: false,
+      saved: ['writer:last'],
+    });
   });
 });

@@ -190,9 +190,9 @@ async function run(caps: Caps): Promise<void> {
   if (unreadable > 0) logger.use.warn(`用量账本 ${file} 有 ${unreadable} 行读不懂，已跳过`);
   await mkdir(dirname(file), { recursive: true });
 
-  // 一行一行追加，后一行等前一行落定
+  // 一行一行追加，后一行等前一行落定。清理执行时 llm:usage 的监听已撤回，不再有新的追加，等到的就是最后一行
   let writing = Promise.resolve();
-  lifecycle.use.onDrain(() => writing, '用量账本落盘');
+  lifecycle.use.onDispose(() => writing, '用量账本落盘');
 
   const costOf = (model: string, totals: Totals): number | null => {
     const price = prices.get(model);

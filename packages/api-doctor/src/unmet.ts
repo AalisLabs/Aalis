@@ -2,9 +2,9 @@
 // unmet.ts — 「缺」与「在等」的共享判据
 //
 // 每个 pending 插件此刻没有提供者的 required 服务，沿提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的
-// 地方，那里就是根。根失败、停用、在运行却没在提供、没有已装的插件提供、互相等待成环，是「缺」：要人处理；根在启动，
-// 是「在等」：它发布了就有。启动告警、诊断、管理页的插件列表与「需要处理」、终端界面的欢迎行与市场的卸载闸都调这里，
-// 几处的判断与说法因此一致。
+// 地方，那里就是根；正在关而没有失败的插件按 pending 往下追。根失败、停用、在运行却没在提供、没有已装的插件提供、互相等待
+// 成环，是「缺」：要人处理；根在启动，是「在等」：它发布了就有。启动告警、诊断、管理页的插件列表与「需要处理」、终端界面的
+// 欢迎行与市场的卸载闸都调这里，几处的判断与说法因此一致。
 //
 // 只收普通数据：插件状态快照（core 的 `plugins.getStatus()`）与按登记方聚起来的服务登记（`servicesBySeat` 造，读一遍
 // core 的 `services`）。required 与 optional 按状态里 `uses` 每项的 kind 分。
@@ -38,8 +38,9 @@ export function servicesBySeat(services: {
 }
 
 /**
- * 服务登记里条目算数的登记方：宿主的根（空串）与在运行、在激活的插件实例。插件被拿下时状态当场写成目标，它登记的条目要到
- * 它关到撤回那一步才消失，这之间的条目不算。判缺与卸载前算谁会断服务都按这一条认提供者
+ * 服务登记里条目算数的登记方：宿主的根（空串）与在运行、在激活的插件实例。正在关的插件（deactivating）从被定下要关到开始关
+ * 之间，它登记的条目还在服务登记里，这些不算：core 判一个插件起不起得来时也不算被定下要关的提供者。判缺与卸载前算谁会断服务
+ * 都按这一条认提供者
  */
 export function liveSeats(status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state'>[]): ReadonlySet<string> {
   return new Set(['', ...status.filter(p => p.state === 'active' || p.state === 'activating').map(p => p.instanceId)]);
@@ -53,10 +54,10 @@ type PluginSnapshot = PluginStatus & { provides: readonly string[] };
 
 /**
  * 一条链的根：
- * - `error`：根插件激活失败，`error` 是它的失败说明（{@link failureText}：挂了文字对象的取它，core 自己的失败按 code，其余是
- *   core 的摘要；失败的原值不在这里）；
+ * - `error`：根插件激活失败（含失败之后还在关的），`error` 是它的失败说明（{@link failureText}：挂了文字对象的取它，core 自己的
+ *   失败按 code，其余是 core 的摘要；失败的原值不在这里）；
  * - `disabled`：根插件已停用；
- * - `starting`：根插件在启动（激活中，或它要的都在了、还没起）。只是在等，不算缺；
+ * - `starting`：根插件在启动（激活中，或它要的都在了、还没起；正在关、没有失败的也这样算）。只是在等，不算缺；
  * - `withdrawn`：根插件在运行，包清单声明了 `service`，此刻却没有登记着（一直没登记，或激活之后自己撤回了，例如模型
  *   全被删掉的模型插件）；
  * - `unprovided`：没有已装的插件在提供或声明要提供 `service`；
@@ -86,11 +87,16 @@ export interface UnmetDependencies {
   waiting: UnmetService[];
 }
 
-/** 提供者自己就是根时的情形，service 是它该提供却没在提供的；pending 的要往下追，没有 */
+/**
+ * 提供者自己就是根时的情形，service 是它该提供却没在提供的；pending 的要往下追，没有。正在关的：初始化失败的关完就是 error，
+ * 此刻就按失败说；别的与 pending 一样往下追（重启、改配置、依赖没了的关完回到 pending 再起，停用、卸载的关完再按那时的状态说）
+ */
 function rootOf(provider: PluginSnapshot, service: string): UnmetRoot | undefined {
   const instance = provider.instanceId;
   switch (provider.state) {
+    case 'deactivating':
     case 'error': {
+      if (provider.state === 'deactivating' && provider.error === undefined) return undefined;
       const error = failureText(provider);
       return { kind: 'error', instance, ...(error !== undefined && { error }) };
     }

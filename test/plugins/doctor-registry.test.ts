@@ -23,6 +23,7 @@ import {
   App,
   definePlugin,
   defineService,
+  lifecycle,
   logger,
   optional,
   type PluginDefinition,
@@ -276,6 +277,59 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
       detail:
         'zz-doctor-pending-probe: 缺少服务 zz-doctor-missing-a（没有已装的插件提供）；缺少服务 zz-doctor-missing-b（没有已装的插件提供）',
     });
+    await app.stop();
+  });
+
+  it('正在关的插件单列一项，写出各自在等谁；初始化失败、回滚还没做完的照样算进失败', async () => {
+    const { app, doctor } = await boot();
+    const held = deferred<void>();
+    const store = defineService<unknown>('zz-doctor-closing-store');
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-doctor-rolling',
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => held.promise);
+          throw new Error('起不来');
+        },
+      }),
+      {},
+    );
+    await app.plugins.register(
+      definePlugin({ name: 'zz-doctor-store', uses: { provide }, apply: ({ provide }) => void provide.use(store, {}) }),
+      {},
+    );
+    await app.plugins.register(
+      definePlugin({
+        name: 'zz-doctor-user',
+        uses: { store, lifecycle },
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => held.promise),
+      }),
+      {},
+    );
+    // 停用提供者：required 它的使用方随它一起被定下要关，使用方的清理不返回，提供者等着它
+    const disabling = app.plugins.disable('zz-doctor-store');
+    await new Promise<void>(resolve => setImmediate(resolve));
+
+    const { checks } = await doctor.runChecks();
+    expect(toSource(checks.find(c => c.id === 'plugins.errored'))).toMatchObject({
+      level: 'error',
+      message: '1 个插件激活失败',
+      detail: 'zz-doctor-rolling: 起不来',
+    });
+    expect(toSource(checks.find(c => c.id === 'plugins.closing'))).toMatchObject({
+      level: 'ok',
+      message: '3 个插件正在关',
+      detail: [
+        'zz-doctor-rolling: 在等它自己的初始化、撤回或清理',
+        'zz-doctor-store: 在等 zz-doctor-user',
+        'zz-doctor-user: 在等它自己的初始化、撤回或清理',
+      ].join('\n'),
+    });
+
+    held.resolve();
+    await disabling;
+    expect((await doctor.runChecks()).checks.some(c => c.id === 'plugins.closing')).toBe(false);
     await app.stop();
   });
 

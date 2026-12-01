@@ -58,7 +58,7 @@ declare module '@aalis/core' {
 ### 注册表条目
 
 ```typescript
-type PluginState = 'pending' | 'activating' | 'active' | 'disabled' | 'disposed' | 'error';
+type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';
 
 interface PluginEntry {
   definition: PluginDefinition;
@@ -74,7 +74,7 @@ type CoreFailureCode = 'exclusive-conflict' | 'service-unavailable';
 function parseInstanceId(instanceId: string): { moduleName: string; suffix?: string };
 ```
 
-公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是登记时的定义对象（字段已在登记时取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `reusable`；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
+公开类型不声明内部激活记录。`getPlugin()` 交出调用时刻的浅快照：之后的状态变化不改它，要最新的就再调一次或看 `getStatus()`，写它也进不了注册表；`config` 是当前配置的一份拷贝，`definition` 是这条登记的定义对象（登记时交的，`reload` 换过就是换上的那一个；字段在交来时已取定，改它不生效），状态与配置变更须经管理 API。状态摘要 `PluginStatusEntry` 同样带 `error` 与 `failure`，另含 `reusable` 与 `waitingFor`（只在 `deactivating` 时有：它还在等的别的激活的 id，空数组就是在等它自己的初始化、撤回或清理）；`uses` 是完整声明的快照，每项为 `{ key, service, kind: 'required' | 'optional' }`，保留参数别名，零声明为 `[]`。Core 基础服务也计入。配置详情经 `getPlugin(instanceId)` 从 `entry.config` / `entry.definition` 读取。
 
 ---
 
@@ -141,7 +141,6 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 interface LifecycleCap {
   readonly id: string;
   readonly signal: AbortSignal;   // 取消信号：时机见 context.md 的 lifecycle 一节
-  onDrain(fn: () => void | Promise<void>, label?: string): () => void;
   onDispose(fn: () => void | Promise<void>, label?: string): () => void;
 }
 
@@ -159,7 +158,7 @@ type Provide = <D extends ServiceDescriptor<any, any>>(
 ) => () => void;
 ```
 
-`AppService` / `PluginManagerService` 见 [app.md](app.md)、[plugin.md](plugin.md)。六个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的六个动作都立即返回 false，不改条目状态或配置，也不加入额外拆卸；已有停机计划负责清理，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
+`AppService` / `PluginManagerService` 见 [app.md](app.md)、[plugin.md](plugin.md)。五个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都立即返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
 
 ---
 

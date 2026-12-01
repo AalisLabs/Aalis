@@ -245,7 +245,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       function: {
         name: 'mcp_set_server_enabled',
         description:
-          '切换某个已配置 MCP server 的 enabled 字段并持久化；插件会自动 bounce 让变更生效。' +
+          '切换某个已配置 MCP server 的 enabled 字段并持久化；插件会自动重载让变更生效。' +
           '只能开关已存在的条目，不能新增；id 必须匹配 mcp_list_servers 返回的某项。',
         parameters: {
           type: 'object',
@@ -258,7 +258,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       },
     },
     groups: ['mcp:_meta'],
-    // 写配置 + 触发 bounce：受限能力，须被 owner/委托授予。
+    // 写配置 + 触发重载：受限能力，须被 owner/委托授予。
     visibility: 'restricted',
     handler: async args => {
       const id = typeof args.id === 'string' ? args.id : '';
@@ -294,15 +294,15 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       // 运行态、文档与落盘由宿主一步完成
       const result = await doc.applyPluginConfig(PLUGIN_NAME, next);
       if (result.status === 'refused') return '失败：插件当前不接受配置更新（停机中或正在卸载）';
-      // 落盘失败时运行态已经切换、插件已在 bounce：如实说明，别报成什么都没发生（save 自己记过日志）
+      // 落盘失败时运行态已经切换、插件已在重载：如实说明，别报成什么都没发生（save 自己记过日志）
       if (result.saveError !== undefined) {
         const err = result.saveError;
         return (
-          `已将 server "${id}" 设置为 enabled=${enabled}（运行态已生效，插件会 bounce）；` +
+          `已将 server "${id}" 设置为 enabled=${enabled}（运行态已生效，插件会重载）；` +
           `写入配置文件失败：${err instanceof Error ? err.message : String(err)}。配置文件里仍是原值，重启或配置重新载入后可能回退`
         );
       }
-      return `已将 server "${id}" 设置为 enabled=${enabled}，插件会 bounce 后生效`;
+      return `已将 server "${id}" 设置为 enabled=${enabled}，插件重载后生效`;
     },
   });
 }

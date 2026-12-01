@@ -68,7 +68,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect(await waitFor(() => warns.length === 2)).toBe(true);
   });
 
-  it('空文件与裸标量：同一道闸拒收（不再按默认值 bounce、不写回垃圾）', async () => {
+  it('空文件与裸标量：同一道闸拒收（不再按默认值 reload、不写回垃圾）', async () => {
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
     const { provider } = createFsYamlConfigProvider(file);
     const received: unknown[] = [];

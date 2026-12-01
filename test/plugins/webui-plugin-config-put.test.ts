@@ -77,7 +77,7 @@ const SCHEMA: ConfigSchema = {
 };
 
 describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
-  it('叠加 stored、PUT 响应不回显密钥、bounce 后 config 是新的且与配置文档不别名', async () => {
+  it('叠加 stored、PUT 响应不回显密钥、reload 后 config 是新的且与配置文档不别名', async () => {
     const { app, store } = silentApp({
       config: {
         plugins: {
@@ -117,7 +117,7 @@ describe('PUT /api/plugins/:name/config 与 watch 路径对齐', () => {
     expect(putText, 'PUT 响应不得回显密钥').not.toContain('sk-REAL-SECRET');
     expect(app.plugins.getPlugin('target')?.state).toBe('active');
 
-    expect(seen?.timeoutMs, 'bounce 后内置 config 是新值').toBe(60000);
+    expect(seen?.timeoutMs, 'reload 后内置 config 是新值').toBe(60000);
     expect(seen?.apiKey, '未提交的密钥必须从 stored 叠回去').toBe('sk-REAL-SECRET');
     expect(app.plugins.getPlugin('target')?.config).toMatchObject({
       apiKey: 'sk-REAL-SECRET',
@@ -247,7 +247,7 @@ describe('PUT /api/plugins/:name/config 按宿主的裁剪政策', () => {
 describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
   const FULL = { apiKey: 'sk-PLACEHOLDER', baseUrl: 'https://api.example.com', timeoutMs: 30000 };
 
-  /** 登记 target 并挂路由；save 计数经窄面外包一层，apply 计数即激活（含 bounce 重建）次数 */
+  /** 登记 target 并挂路由；save 计数经窄面外包一层，apply 计数即激活（含 reload 重建）次数 */
   async function bootTarget(opts: { config: Record<string, unknown>; failFirstApply?: boolean }) {
     const { app, store } = silentApp({ config: { plugins: { target: opts.config } } });
     let applies = 0;
@@ -278,7 +278,7 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
     return { app, store, api, applies: () => applies, saves: () => saves };
   }
 
-  it('只带 schema 外字段：回「无改动，已写回配置文件」并点名被裁字段，不 bounce，照常落盘', async () => {
+  it('只带 schema 外字段：回「无改动，已写回配置文件」并点名被裁字段，不 reload，照常落盘', async () => {
     const w = await bootTarget({ config: { ...FULL } });
     expect(w.app.plugins.getPlugin('target')?.state).toBe('active');
     expect(w.applies()).toBe(1);
@@ -324,7 +324,7 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
     expect(store.getPluginConfig('target')).toEqual(FULL);
   });
 
-  it('error 态插件原样保存：照旧走 updateConfig 重试激活并落盘', async () => {
+  it('error 态插件原样保存：照旧走 reload 重试激活并落盘', async () => {
     const w = await bootTarget({ config: { ...FULL }, failFirstApply: true });
     expect(w.app.plugins.getPlugin('target')?.state).toBe('error');
 

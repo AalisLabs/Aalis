@@ -10,7 +10,7 @@ import {
   provide,
 } from '../../packages/core/src/index.js';
 
-// 管理动作排定关闭计划后给仍在初始化的激活发取消信号；监听器是插件代码，可能当场调 stop()。停机与在途的拆卸不能互等。
+// 仍在初始化的激活被定下要关时当场断开取消信号；监听器是插件代码，可能当场调 stop()。停机与正在关的激活不能互等。
 
 type Box = { save(): void };
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -68,14 +68,14 @@ describe('取消信号的监听器里调 stop()', () => {
   });
 });
 
-describe('停机排定计划时，取消信号的监听器里调 stop()', () => {
-  it('仍在初始化的插件被 abort，监听器里经 app 服务调 stop()：拿到同一次停机，宿主根只收尾一次', async () => {
+describe('停机定下要关时，取消信号的监听器里调 stop()', () => {
+  it('仍在初始化的插件被 abort，监听器里经 app 服务调 stop()：拿到同一次停机，宿主根只清理一次', async () => {
     const app = new App({ logHub: new LogHub() });
     apps.push(app);
     let finish!: () => void;
     const applying = new Promise<void>(resolve => (finish = resolve));
     let stopping = 0;
-    app.bind({ lifecycle }).lifecycle.use.onDrain(() => void stopping++);
+    app.bind({ lifecycle }).lifecycle.use.onDispose(() => void stopping++);
     let again: Promise<void> | undefined;
     let entered!: () => void;
     const inApply = new Promise<void>(resolve => (entered = resolve));

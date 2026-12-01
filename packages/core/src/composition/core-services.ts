@@ -52,25 +52,19 @@ export interface LifecycleCap {
   readonly id: string;
   /**
    * 这次激活的取消信号，用于中止 apply 里发起的长任务（`fetch(url, { signal })`、循环里查 `signal.aborted`）。
-   * apply 尚未完成就被拿下的激活（停用、卸载、重启针对它或连带到它，失去 required 服务，它所靠的提供者初始化失败，停机），
-   * 在关闭计划排定后立即 abort；其余激活在各自的收尾段开始时 abort（`onDrain` 回调执行时已断）——依赖方先关时，提供者的信号
-   * 仍未断。reason 为 name 是 `'AbortError'` 的 `DOMException`。监听器同步执行，不得抛错：宿主会把监听器的异常
-   * 当成未捕获异常（runtime 因此退出进程）。
+   * apply 还没成功返回就被定下要关的激活（停用、卸载、重启针对它或连带到它，失去 required 服务，它所靠的提供者初始化失败，
+   * 停机），定下的那一刻 abort；其余激活在开始关的那一刻 abort：被定下要关之后它先等 required 它的插件关完，这段时间信号
+   * 未断、它照常工作。reason 为 name 是 `'AbortError'` 的 `DOMException`。监听器同步执行，不得抛错：宿主会把监听器的
+   * 异常当成未捕获异常（runtime 因此退出进程）。
    */
   readonly signal: AbortSignal;
   /**
-   * 登记收尾：在本激活撤回登记之前执行，用于停接新活、把在手数据交给下层并等待确认。
-   * 依赖可用性取决于关停图：普通消费者先关，宿主根与循环依赖采用各自的阶段顺序；
-   * 不保护动态查询、缓存裸引用或提供者主动提前释放的资源。
-   * 回调不得 await 或返回要等本激活关完才落定的 Promise，否则两边互等：
-   * 同一关闭计划中后续阶段的完成，以及对本插件所依赖的提供者（uses 里声明的服务，optional 也算）的管理动作——那份计划
-   * 要等本激活关完才让提供者收尾。对别的插件的管理动作在这里等也可能互等，要发起就不要等它（调用约束见
-   * PluginManagerService.bounce）。
-   */
-  onDrain(fn: () => void | Promise<void>, label?: string): () => void;
-  /**
-   * 登记清理（清理段）：本激活的对外登记已撤回；依赖可能已不可用，交接应放在 onDrain。
-   * 与 onDrain 一样，要发起管理动作就不要等它（可能互等）
+   * 登记清理，关闭时按登记的逆序逐个等。执行时本激活对外的登记（发布的服务、登记到别的服务上的条目）已经撤回，不再有
+   * 新的调用进来；它 required 的服务都还在（提供者等本激活关完才开始关），optional 的不保证在。把在手的数据交给 required
+   * 的下层并等待确认，放在这里。不保护动态查询、缓存的裸引用与提供者自行撤回的条目；required 互相等的几个一起开始关，
+   * 清理时对方的服务已不在。
+   * 回调不得 await 或返回要等本激活关完才落定的 Promise，否则两边互等：对本插件 required 的提供者的管理动作，要等本激活
+   * 关完才轮到提供者。对别的插件的管理动作在这里等也可能互等，要发起就不要等它（调用约束见 PluginManagerService.reload）。
    */
   onDispose(fn: () => void | Promise<void>, label?: string): () => void;
 }
@@ -111,7 +105,7 @@ export interface PreferenceScope {
 
 /**
  * 动态查询与偏好管理（管理、展示面用）。查到的服务不是声明依赖：不计入激活条件，
- * 不享有重绑与关停顺序保证——需要这些保证就写进 uses。get / all 按全局口径（不看本插件偏好），inspect 不给 `for` 也是。
+ * 不随提供者换人重绑，也不排关闭的先后：要重绑就写进 uses，要排关闭的先后就声明成 required。get / all 按全局口径（不看本插件偏好），inspect 不给 `for` 也是。
  * 插件的业务调用只经 uses 声明的选择层：get / all 只用来查在不在、列运行期服务名的提供者与取身份键；展示与对外输出用
  * inspect，它不含实例。偏好只由用户经管理面写（WebUI、配置），普通插件不调 prefer / unprefer。
  */
@@ -189,7 +183,7 @@ export function coreProviders(
       );
     // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
     c.logger.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
-    // 重复退订、激活关闭后再退订都是空操作，不通知。已开始关闭的激活撤回条目不算自行撤回：它的条目从那时起就不算在场
+    // 重复退订、激活关闭后再退订都是空操作，不通知。已被定下要关的激活撤回条目不算自行撤回：它的条目从那时起就不算在场
     return () => {
       if (off()) runtime.serviceChanged(name, c.resources.disposed ? undefined : 'withdrawn');
     };
@@ -200,7 +194,6 @@ export function coreProviders(
       entry<LifecycleCap>(lifecycle, c => ({
         id: c.id,
         signal: c.resources.signal,
-        onDrain: (fn, label) => c.resources.onDrain(fn, label),
         onDispose: (fn, label) => c.resources.onDispose(fn, label),
       })),
       entry<Logger>(logger, c => c.logger),

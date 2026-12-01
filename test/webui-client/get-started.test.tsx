@@ -139,6 +139,24 @@ describe('开始使用', () => {
     expect(region.compareDocumentPosition(attention) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('正在关的 llm 提供者：写「正在关」与它在等的插件，不给操作', async () => {
+    const closing = plugin('zz-closing', {
+      displayName: '换代中的模型',
+      declaredProvides: ['llm'],
+      state: 'deactivating',
+      waitingFor: ['zz-notes'],
+    });
+    app = await renderApp(
+      '/',
+      noSessions,
+      rest({ '/api/plugins': { plugins: [closing, ...PLUGINS.filter(row => row.instanceId === 'zz-notes')] } }),
+    );
+    const region = await card();
+    await vi.waitFor(() =>
+      expect(rows(region)[0]).toEqual({ text: '换代中的模型正在关：在等 笔记', action: undefined }),
+    );
+  });
+
   it('有能对话的模型：不出现，也不去取市场', async () => {
     app = await renderApp('/', noSessions, rest({ '/api/models/llm': { providers: [CHAT_MODEL] } }));
     await screen.findByRole('heading', { name: '新会话' });

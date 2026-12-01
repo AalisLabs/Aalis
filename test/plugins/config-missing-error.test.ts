@@ -11,6 +11,7 @@ import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { configError, missingConfigError } from '../../packages/schema-config/src/index.js';
 import { defineTexts, isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 缺必填配置时激活失败是对的，但那是配置没填，不是程序出错：日志只打一行「ConfigError: 消息」，
@@ -66,6 +67,7 @@ describe('缺必填配置：激活失败日志只有一行，不带堆栈', () =
   it.each(cases)('$name', async ({ plugin, config, field }) => {
     const { app, errors } = world();
     await app.plugin(plugin, config);
+    await pluginsSettled(app);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
     expect(errors, `应只有一条激活失败日志，实际: ${JSON.stringify(errors)}`).toHaveLength(1);
@@ -88,6 +90,7 @@ describe('真正的程序错误仍带堆栈', () => {
       },
     });
     await app.plugin(buggy);
+    await pluginsSettled(app);
 
     expect(app.plugins.getPlugin('buggy')?.state).toBe('error');
     expect(errors).toHaveLength(1);

@@ -1,6 +1,6 @@
 import type { CoreFailureCode } from '../types/failure.js';
 
-import { isThenable } from '../kernel/disposable-chain.js';
+import { adopt, isThenable } from '../kernel/disposable-chain.js';
 
 import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 
@@ -55,15 +55,15 @@ export function missingRequiredService(
 interface BindingScope {
   /** 消费方实例 id：本插件偏好认它 */
   readonly id: string;
-  /** 清理归属：原语登记与关停边认它，不是逻辑 id */
+  /** 清理归属：经它登记的条目记在这个身份名下，不是逻辑 id */
   readonly owner: symbol;
   readonly seat: string;
   readonly logger: Logger;
   readonly resources: Resources;
   readonly services: Pick<ServiceContainer, 'ranked'>;
   readonly watchServices: ServiceRuntime['watchServices'];
-  /** 登记跟随边：挂上的那一条归 owner 提供；提供者撤回时经 pump 就地驱动交接；释放时带上撤回的落定 */
-  retainBinding(owner: symbol, name: string, pump: () => void): (settling?: Promise<void>) => void;
+  /** 登记跟随边：挂上的那一条归 owner 提供；提供者开始关时经 pump 就地驱动交接；释放时带上撤回的落定 */
+  retainBinding(owner: symbol, pump: () => void): (settling?: Promise<void>) => void;
 }
 
 /**
@@ -114,16 +114,11 @@ export function createSelection<P, B>(
       pinned.retire();
       throw err;
     }
-    // 违约的异步 attach 没有清理可等：句柄当场失效，Promise 原样交回由跟随者告警
-    if (isThenable(ret)) {
-      pinned.retire();
-      return ret;
-    }
     return () => {
       let result: unknown;
       try {
         result = typeof ret === 'function' ? ret() : undefined;
-        return isThenable(result) ? Promise.resolve(result).finally(pinned.retire) : result;
+        return isThenable(result) ? adopt(result).finally(pinned.retire) : result;
       } finally {
         if (!isThenable(result)) pinned.retire();
       }
@@ -155,12 +150,7 @@ export function createSelection<P, B>(
       return selected.current() !== undefined;
     },
     follow: attach => selected.follow(entry => pin(entry, attach), false),
-    watch: fn =>
-      scope.resources.watch(
-        descriptor.name,
-        poke => scope.watchServices(service => void (service === descriptor.name && poke())),
-        fn,
-      ),
+    watch: fn => scope.resources.watch(descriptor.name, poke => scope.watchServices(poke, descriptor.name), fn),
   };
 }
 
@@ -200,7 +190,7 @@ function createTarget<P, B>(
     overlap: boolean;
     attached?: ServiceEntry;
     cleanup?: () => unknown;
-    /** 依赖边：挂上时登记，该次挂载的撤回落定后释放 */
+    /** 跟随边：挂上时登记，该次挂载的撤回落定后释放 */
     releaseEdge?: (settling?: Promise<void>) => void;
     /** 串行交接：旧清理的 Promise 尚未落定 */
     busy: boolean;
@@ -228,16 +218,9 @@ function createTarget<P, B>(
       follower.releaseEdge = undefined;
       // 旧清理同步段内的重入 pump 让步：它可能同步改选择，新的一家须等本次收敛决定
       follower.busy = true;
-      // 归属表交回的聚合只为依赖边，不再重复记录
-      const pending = cleanup && (follower.overlap ? cleanup() : withdraw(cleanup, name));
+      const settled = cleanup && withdraw(cleanup, name);
       follower.busy = false;
-      // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放依赖边；提供者撤回段等它
-      const settled = isThenable(pending)
-        ? Promise.resolve(pending).then(
-            () => undefined,
-            () => undefined,
-          )
-        : undefined;
+      // 落定（完成或被拒——被拒不代表资源已释放，只是不再等）之后释放跟随边；提供者清理之前等它
       releaseEdge!(settled);
       if (settled && !follower.overlap) {
         follower.busy = true;
@@ -252,19 +235,11 @@ function createTarget<P, B>(
     next = desired(follower);
     if (follower.attached === undefined && next !== undefined) {
       follower.attached = next;
-      follower.releaseEdge = scope.retainBinding(next.owner, name, () => pump(follower));
+      follower.releaseEdge = scope.retainBinding(next.owner, () => pump(follower));
       follower.attaching = true;
       try {
-        const ret: unknown = follower.attach(next);
-        if (typeof ret === 'function') {
-          follower.cleanup = ret as () => unknown;
-        } else if (isThenable(ret)) {
-          // attach 同步契约：不 await 取 cleanup；接住拒绝以免逃成 unhandledRejection，拒因照常记下
-          scope.logger.warn(
-            `${name} 跟随回调返回了 thenable（attach 应同步返回 cleanup 函数；该 Promise 已被接住，拒绝不会逃逸）`,
-          );
-          ret.then(undefined, err => scope.logger.warn(`${name} 跟随回调返回的 Promise 被拒:`, err));
-        }
+        const ret = follower.attach(next);
+        if (typeof ret === 'function') follower.cleanup = ret;
       } catch (err) {
         scope.logger.warn(`${name} 跟随回调抛错（订阅保持，等下次提供者变更）:`, err);
       } finally {
@@ -279,11 +254,11 @@ function createTarget<P, B>(
     for (const follower of [...followers]) pump(follower);
   };
 
-  // 选择可能变化时让全部跟随者收敛（pump 自己去重）。拆卸期间的服务变更不触发清理，由撤回段统一清理
+  // 选择可能变化时让全部跟随者收敛（pump 自己去重）。本激活被定下要关之后的服务变更不触发清理，由撤回段统一清理
   const subscribe = (): void => {
-    const off = scope.watchServices(service => {
-      if (service === name && !scope.resources.disposed) pumpAll();
-    });
+    const off = scope.watchServices(() => {
+      if (!scope.resources.disposed) pumpAll();
+    }, name);
     unwatch = scope.resources.trackWithdrawal(() => {
       off();
       pumpAll();
@@ -376,8 +351,8 @@ function createTarget<P, B>(
             const result = off ? withdraw(off, `${name} "${key}"`) : undefined;
             if (result) pending.push(result);
           }
-          // 返回聚合 Promise 只为让依赖边留到整批撤回落定；拒绝已各自接住
-          return pending.length === 0 ? undefined : Promise.allSettled(pending);
+          // 返回聚合 Promise 只为让跟随边留到整批撤回落定；拒绝已各自接住
+          return pending.length === 0 ? undefined : Promise.all(pending);
         };
       }, true);
 

@@ -528,6 +528,8 @@ const SOURCE = {
   noConnection: '没有连接',
   accountWithId: '{name}（{id}）',
   stateStarting: '启动中',
+  stateClosing: '正在关',
+  closingWaitsFor: '在等 {names, list}',
   stateLacking: '缺服务',
   stateWaiting: '等待启动',
   stateUnconfigured: '待配置',

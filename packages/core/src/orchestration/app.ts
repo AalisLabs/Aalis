@@ -80,8 +80,7 @@ export class App {
     const managing = narrow(this.#plugins, [
       'getStatus',
       'getPlugin',
-      'bounce',
-      'updateConfig',
+      'reload',
       'enable',
       'disable',
       'unload',
@@ -131,8 +130,8 @@ export class App {
   /**
    * 停止应用。只停一次：每次调用（含清理期间的重入）都返回完整停机的同一 Promise。
    *
-   * 先让插件管理进入停机态（之后管理动作一律拒绝、不再起新的激活），随即执行停机计划：停机那一刻在跑的插件由这张计划关，
-   * 之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的，计划等它们关完。
+   * 先让插件管理进入停机态（之后管理动作一律拒绝、不再起新的激活），同一个同步段里把停机那一刻在跑的插件都定下要关；
+   * 之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的，停机等它们关完。
    *
    * 清理回调不得 await 或返回该 Promise，否则会等待自身。仍在初始化的插件在进入停机态的同一个同步段里 abort。
    */
@@ -141,13 +140,11 @@ export class App {
     // 只停一次：先交出完成对象，再同步启动停机。停机的同步段里会执行外部代码（宿主日志器、abort 监听器），那里重入只能拿到
     // 这次的完成对象，不会再启动一次。同步启动：不能延后一轮微任务，否则管理动作可能抢在进入停机态之前通过前置检查
     let resolve!: () => void;
-    let reject!: (reason: unknown) => void;
-    const done = new Promise<void>((res, rej) => {
+    const done = new Promise<void>(res => {
       resolve = res;
-      reject = rej;
     });
     this.#stopping = done;
-    void this.#runStop().then(resolve, reject);
+    void this.#runStop().then(resolve);
     return done;
   }
 
@@ -157,7 +154,7 @@ export class App {
   }
 
   async #runStop(): Promise<void> {
-    // 先进入停机态、排好停机计划再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
+    // 先进入停机态、把在跑的都定下要关，再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
     const closed = this.#plugins.stop();
     this.logger.info('正在停止...');
     await closed;

@@ -96,7 +96,7 @@ import { createWsHeartbeat } from './ws-heartbeat.js';
 
 const name = '@aalis/plugin-webui-server';
 
-// 按宿主身份记打开记录：插件 bounce 保留，新 App 独立；弱引用不延长宿主寿命。
+// 按宿主身份记打开记录：插件重载保留，新 App 独立；弱引用不延长宿主寿命。
 const browserOpenedFor = new WeakSet<object>();
 
 /**
@@ -220,7 +220,7 @@ function localScanDirs(appDir: string | undefined): string[] {
 }
 
 // storage 等一律 optional：webui 是管理面，任何被管对象缺席都只该让对应页面降级，不该把
-// 整个控制台拖进 pending。storage 尤其不能 required——storage 的提供者 bounce 会让它
+// 整个控制台拖进 pending。storage 尤其不能 required——storage 的提供者重载会让它
 // 暂时消失，webui-server 跟着重启会断开所有连接、清空页面登记表（登记门面随后重挂）。
 // events 同理：总线由插件提供、可以在管理页停用，required 的话停用它本插件随之下线，停用又已写进配置，只能手改配置文件
 // 救回。监听经归属表登记，总线不在时留着，回来后补挂
@@ -303,7 +303,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /** 监听成功后的访问 URL；持久化 token 晚于监听读回时，据此重写 access.txt */
   let listeningUrl: string | undefined;
 
-  // 本激活自己发起、没有请求在等的写盘（token 与 access.txt）：收尾时等它们落定。停机、停用或重载返回之后本实例不再往
+  // 本激活自己发起、没有请求在等的写盘（token 与 access.txt）：关闭时等它们落定。停机、停用或重载返回之后本实例不再往
   // 数据目录里写，接手的实例写下的 access.txt 也不会被旧实例晚到的一次盖掉
   const pendingWrites = new Set<Promise<void>>();
   function trackWrite(work: () => Promise<void>): Promise<void> {
@@ -311,7 +311,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     pendingWrites.add(running);
     return running;
   }
-  lifecycle.use.onDrain(async () => {
+  lifecycle.use.onDispose(async () => {
     await Promise.all(pendingWrites);
   }, '等 token 与访问凭据落盘');
 
@@ -965,8 +965,6 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   events.use.on('host-config:changed', () => admin.send({ type: 'plugins.changed' }));
   events.use.on('approval:created', () => attention.changed());
   events.use.on('approval:settled', () => attention.changed());
-  // 收尾时连接都还在：告诉管理页服务端要关了，它据此在重连上以后整页重新加载
-  lifecycle.use.onDrain(() => admin.send({ type: 'server.closing' }), '通知管理页服务端正在关闭');
 
   // 发往 WebUI 自己会话的出站消息：会话历史就是 WebUI 的收件箱，页面只是查看器，打开着的页面由会话服务推送。
   // 回执表示这条消息已经由存档记进会话历史（recordOutbound），不看有没有页面在线；送达就是写进历史，不另发 outbound:delivered。
@@ -1136,7 +1134,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const open = async (): Promise<void> => {
     // storage 在开门之前上线的，读回此刻已发起：等它落定，listen / autoOpen / access.txt 用的就是持久化的 token
     if (tokenLoading) await tokenLoading;
-    // 等读回期间本实例可能已开始关闭（bounce、disable、unload）。醒来照常登记、listen 的话，它成了占着端口的旧实例：
+    // 等读回期间本实例可能已开始关闭（reload、disable、unload）。醒来照常登记、listen 的话，它成了占着端口的旧实例：
     // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
     if (lifecycle.use.signal.aborted) return;
     discoverAndProvideClients();
@@ -1223,9 +1221,9 @@ async function startWebuiServer(caps: Caps): Promise<void> {
     });
   };
   // 没有正在初始化的插件之后才开门：该起的插件都已上线，主动提供前端的插件在其中，挂上的才是它（此后在改偏好、摘除前端、
-  // 插件上线或下线换了胜者时重挂）。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定之后也有一次），
-  // 通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。停机开始之后、
-  // 本激活已开始关闭时不通知，也就不开门
+  // 插件上线或下线换了选中的那一家时重挂）。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定之后也有一次），
+  // 通知到时条件成立的插件都已在初始化中：读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的不等：关不完的
+  // 插件不该挡住开门。停机开始之后、本激活已被定下要关时不通知，也就不开门
   caps.plugins.follow(plugins => {
     const opening = plugins.watch(() => {
       if (plugins.getStatus().some(entry => entry.state === 'activating')) return;
@@ -1236,12 +1234,14 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   });
 
   lifecycle.use.onDispose(() => {
+    // 连接还开着时先告诉管理页服务端要关了，它据此在重连上以后整页重新加载；连接一关就发不出去了
+    admin.send({ type: 'server.closing' });
     heartbeat.dispose();
     pages.dispose();
     // 先把已建立的连接收口再关服务端：ws 的 close() 在 {server} 模式下只摘监听器、对
     // this.clients 一个都不动，server.close() 也只停止 accept。不主动关的话，旧 socket 在插件卸载后
     // 仍然活着，照常把帧转给会话服务，发出的消息照样进入站事件。
-    // 发 1001 触发前端既有的 onclose 重连路径，bounce 之后自动接回新实例。各端点的连接都在 wss.clients 里，
+    // 发 1001 触发前端既有的 onclose 重连路径，重载之后自动接回新实例。各端点的连接都在 wss.clients 里，
     // /session 的连接关闭时撤掉会话服务那头的连接。
     for (const ws of wss.clients) {
       try {

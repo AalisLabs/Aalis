@@ -7,6 +7,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { freePort, isListening } from '../helpers/net.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // mcp-server 的认证：token 是必填的密钥字段，至少 32 个可见 ASCII 字符；没填或写错时插件激活失败、不监听。
@@ -56,6 +57,7 @@ async function start(config: Record<string, unknown>) {
     },
   } as never);
   await app.plugins.register(mcpServer, { port, ...config });
+  await pluginsSettled(app);
   const entry = app.plugins.getPlugin(mcpServer.name);
   return { app, port, calls, logs, state: entry?.state, error: entry?.error };
 }

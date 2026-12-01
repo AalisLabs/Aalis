@@ -31,7 +31,7 @@ describe('同优先级的提供者按登记方的位次排', () => {
   it('默认那家重启之后默认仍是它', async () => {
     const { app, host, order } = await world(provider('a'), provider('b'));
     expect(order()).toEqual(['a', 'b']);
-    await app.plugins.bounce('a');
+    await app.plugins.reload('a');
     expect(order()).toEqual(['a', 'b']);
     expect(host.svc.use.tag).toBe('a');
     await app.stop();

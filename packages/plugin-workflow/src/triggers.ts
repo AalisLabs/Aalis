@@ -85,7 +85,7 @@ export interface TriggerCaps {
   events: Events;
   logger: Logger;
   /**
-   * 本次激活的中止信号：收尾开始时断开，此后不再挂新的触发器。拆卸之后仍可能调到旧实例的定义（拿着旧服务对象的调用方、
+   * 本次激活的中止信号：开始关时断开，此后不再挂新的触发器。拆卸之后仍可能调到旧实例的定义（拿着旧服务对象的调用方、
    * define 里 await 保存期间被拆卸的），那时再挂的触发器没人撤，卸载后照样按时触发
    */
   signal: AbortSignal;
@@ -114,7 +114,7 @@ export class TriggerManager {
     this.once = once;
   }
 
-  /** 注册一个 workflow 的触发器；幂等，重复注册先 unregister。收尾开始之后不再注册；cron、interval、once 在 start 之前只记下 */
+  /** 注册一个 workflow 的触发器；幂等，重复注册先 unregister。开始关之后不再注册；cron、interval、once 在 start 之前只记下 */
   register(def: WorkflowDef): void {
     this.unregister(def.id);
     if (this.signal.aborted || def.enabled === false) return;

@@ -93,7 +93,7 @@ function ChooseModel() {
       }),
     );
 
-  /** 停用的一键启用；在启动的等着；其余按「需要处理」同一条规则去处理 */
+  /** 停用的一键启用；在启动、正在关的等着；其余按「需要处理」同一条规则去处理 */
   function providerAction(row: PluginRow) {
     const id = row.instanceId;
     if (row.state === 'disabled') {
@@ -116,7 +116,13 @@ function ChooseModel() {
         </Button>
       );
     }
-    if (row.state === 'activating' || (row.state === 'pending' && row.lacking.length === 0)) return undefined;
+    if (
+      row.state === 'activating' ||
+      row.state === 'deactivating' ||
+      (row.state === 'pending' && row.lacking.length === 0)
+    ) {
+      return undefined;
+    }
     const fix = fixLink(id, row, find);
     return <ButtonLink to={fix.to}>{fix.label}</ButtonLink>;
   }

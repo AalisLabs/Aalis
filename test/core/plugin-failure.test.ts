@@ -5,11 +5,13 @@ import {
   definePlugin,
   defineService,
   type Logger,
+  lifecycle,
   optional,
   provide,
   services,
 } from '../../packages/core/src/index.js';
 import { summarizeError } from '../../packages/core/src/infrastructure/logger.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -34,27 +36,38 @@ function world() {
 const coded = (code: CoreFailureCode, data: Record<string, unknown>) => expect.objectContaining({ code, ...data });
 
 describe('插件失败', () => {
-  it('failure 是 apply 抛出的原值，error 由它现算；getStatus 与 getPlugin 一致', async () => {
+  it('failure 是 apply 抛出的原值，error 由它现算；失败的那一刻就有值，关的期间是 deactivating、关完是 error；getStatus 与 getPlugin 一致', async () => {
     const app = world();
     const thrown = new Error('外层', { cause: new Error('内层') });
+    const cleanup = deferred();
     await app.plugin(
       definePlugin({
         name: 'broken',
-        apply() {
+        uses: { lifecycle },
+        apply({ lifecycle }) {
+          lifecycle.use.onDispose(() => cleanup.promise);
           throw thrown;
         },
       }),
     );
-    const entry = app.plugins.getPlugin('broken')!;
-    expect(entry.state).toBe('error');
-    expect(entry.failure).toBe(thrown);
-    expect(entry.error).toBe(summarizeError(thrown));
-    const status = app.plugins.getStatus().find(s => s.instanceId === 'broken')!;
-    expect(status.failure).toBe(thrown);
-    expect(status.error).toBe(summarizeError(thrown));
+    const expectEntry = (state: string) => {
+      const entry = app.plugins.getPlugin('broken')!;
+      expect(entry.state).toBe(state);
+      expect(entry.failure).toBe(thrown);
+      expect(entry.error).toBe(summarizeError(thrown));
+      const status = app.plugins.getStatus().find(s => s.instanceId === 'broken')!;
+      expect(status.state).toBe(state);
+      expect(status.failure).toBe(thrown);
+      expect(status.error).toBe(summarizeError(thrown));
+    };
+    // 清理卡着：还在关
+    expectEntry('deactivating');
+    cleanup.resolve();
+    await pluginsSettled(app);
+    expectEntry('error');
   });
 
-  it.each(['enable', 'bounce'] as const)('%s 之后重新激活成功，failure 与 error 都清掉', async action => {
+  it.each(['enable', 'reload'] as const)('%s 之后重新激活成功，failure 与 error 都清掉', async action => {
     const app = world();
     let attempts = 0;
     await app.plugin(
@@ -77,6 +90,7 @@ describe('插件失败', () => {
   it('抛出 undefined（或不带值的 reject）时 failure 换成说明它的 Error，error 照旧是 undefined 的说明', async () => {
     const app = world();
     await app.plugin(definePlugin({ name: 'silent', apply: () => Promise.reject() }));
+    await pluginsSettled(app);
     const entry = app.plugins.getPlugin('silent')!;
     expect(entry.state).toBe('error');
     expect(entry.failure).toBeInstanceOf(Error);
@@ -98,7 +112,7 @@ describe('插件失败', () => {
     expect(app.plugins.getPlugin('broken')!.error).toBeUndefined();
   });
 
-  it('bounce 清掉上一次的失败：required 依赖此刻不在、转回 pending 时不留旧的失败原因', async () => {
+  it('reload 清掉上一次的失败：required 依赖此刻不在、转回 pending 时不留旧的失败原因', async () => {
     const app = world();
     const dep = defineService<object>('t:failure-dep');
     const off = app.bind({ provide }).provide.use(dep, {});
@@ -111,9 +125,10 @@ describe('插件失败', () => {
         },
       }),
     );
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('flaky')!.state).toBe('error');
     off();
-    await app.plugins.bounce('flaky');
+    await app.plugins.reload('flaky');
     const entry = app.plugins.getPlugin('flaky')!;
     expect(entry.state).toBe('pending');
     expect(entry.failure).toBeUndefined();
@@ -134,6 +149,7 @@ describe('插件失败', () => {
       }),
     );
     await late;
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('failing')?.state).toBe('error');
     expect(app.plugins.getPlugin('late')?.state).toBe('active');
   });

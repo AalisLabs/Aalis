@@ -651,7 +651,8 @@ interface PluginListItem {
   displayName?: string;
   subsystem?: string; // 插件声明的子系统，组名与顺序见 DEFAULT_SUBSYSTEM_METADATA
   version?: string; // 已装的包的版本
-  state: PluginState; // pending | activating | active | disabled | disposed | error
+  state: PluginState; // pending | activating | active | deactivating | disabled | disposed | error
+  waitingFor?: string[]; // 只在 deactivating 时有：它还在等的别的激活的 id（插件的实例 id，宿主的根是 root），空数组是在等它自己的初始化、撤回或清理
   error?: string;
   self?: true; // 提供这个界面：不能从界面停用或卸载
   declaredProvides?: string[]; // 包清单（aalis.service.provides）声明要提供的服务；读不到包清单时没有（宿主没有插件来源，或它不是经插件来源加载的）

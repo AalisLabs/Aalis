@@ -24,14 +24,14 @@ const uses = {
   /**
    * storage 是硬依赖：本插件的快照/manifest 全部经 storage 落盘。
    *
-   * 声明成 required 同时决定关停次序：本插件关完 storage 才收尾，单独停用或重载唯一的 storage 提供者时本插件也随之先关，
-   * 收尾与清理里的 flushAll 都写得动。
+   * 声明成 required 同时决定关闭的先后：本插件关完 storage 才开始关，单独停用或重载唯一的 storage 提供者时本插件也随之先关，
+   * 清理里的 flushAll 写得动。
    */
   storage,
   /**
    * 提交一轮时取这一轮消息的时间戳写进清单，连对话回滚按它删消息。
    *
-   * 声明成 required 同时决定关停次序：本插件关完 memory 才收尾，单独停用或重载唯一的 memory 提供者时本插件也随之先关，
+   * 声明成 required 同时决定关闭的先后：本插件关完 memory 才开始关，单独停用或重载唯一的 memory 提供者时本插件也随之先关，
    * 拆卸时提交还在跑的回合取得到消息时间戳。
    */
   memory,
@@ -148,8 +148,8 @@ function run(caps: Caps): void {
     await next();
   });
 
-  // 拆卸时提交所有还在跑的回合，避免崩溃/重载时丢失：交接放在收尾里，清理再提交一遍收尾之后、撤回钩子之前才开始的回合
-  lifecycle.use.onDrain(() => service.flushAll());
+  // 拆卸时提交所有还在跑的回合，避免崩溃/重载时丢失。清理执行时 agent:turn:before 上的中间件已撤回，不再有新的回合进来，
+  // 提交一次就是全部
   lifecycle.use.onDispose(() => service.flushAll());
 
   logger.info(`checkpoint 服务就绪 rootUri=${cfg.rootUri} maxFileSize=${cfg.maxFileSize}`);

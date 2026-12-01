@@ -9,15 +9,15 @@ import {
   defineService,
   type Logger,
   lifecycle,
-  optional,
   provide,
 } from '../../packages/core/src/index.js';
+import { closeActivations } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 关停编排、等待 Promise、归属表与调度中复现过的契约违例，逐条转成回归测试。
+// 关闭的先后、等待 Promise、归属表与调度中复现过的契约违例，逐条转成回归测试。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -75,19 +75,32 @@ const sinkPlugin = (w: World, descriptor: ReturnType<typeof defineService<Sink>>
     },
   });
 
-describe('关停编排', () => {
-  it('宿主根激活进同一张计划：宿主的收尾够得到插件提供的服务', async () => {
+describe('关闭的先后', () => {
+  it('宿主的根最后关：插件清理时根提供的服务还在，根的清理在全部插件关完之后', async () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store');
-    await w.app.plugin(sinkPlugin(w, store, 'store'));
+    const host = w.app.bind({ provide, lifecycle });
+    host.provide.use(store, { save: data => void w.saved.push(data) });
+    host.lifecycle.use.onDispose(() => void w.log.push('close:root'));
+    await w.app.plugin(
+      definePlugin({
+        name: 'plugin',
+        uses: { store, lifecycle },
+        apply({ store, lifecycle }) {
+          lifecycle.use.onDispose(() => {
+            store.use.save('plugin-last');
+            w.log.push('close:plugin');
+          });
+        },
+      }),
+    );
     await pluginsSettled(w.app);
-    const host = w.app.bind({ store, lifecycle });
-    host.lifecycle.use.onDrain(() => host.store.use.save('host-last'));
     await w.app.stop();
-    expect(w.saved).toEqual(['store:host-last']);
+    expect(w.saved).toEqual(['plugin-last']);
+    expect(w.log).toEqual(['close:plugin', 'close:root']);
   });
 
-  it('required 依赖消失，随之被拿下的同一批：消费者先于提供者，与注册先后无关', async () => {
+  it('required 依赖消失，一起被拿下的几个：使用方先于它 required 的提供者关完，与注册先后无关', async () => {
     for (const consumerFirst of [true, false]) {
       const w = world();
       const gate = defineService<object>('zz-aa-gate');
@@ -115,9 +128,9 @@ describe('关停编排', () => {
       });
       const agent = definePlugin({
         name: 'agent',
-        uses: { gate, mem: optional(mem), lifecycle },
+        uses: { gate, mem, lifecycle },
         apply({ mem, lifecycle }) {
-          lifecycle.use.onDrain(() => mem.use.save('agent:last'));
+          lifecycle.use.onDispose(() => mem.use.save('agent:last'));
         },
       });
       await w.app.plugin(gatePlugin);
@@ -129,7 +142,7 @@ describe('关停编排', () => {
     }
   });
 
-  it('依赖丢失、随之被拿下：站不住的插件同批收尾，收尾时上游仍在', async () => {
+  it('依赖丢失、随之被拿下：站不住的插件一起被定下要关，使用方清理时它 required 的上游仍在', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-cascade-gate');
     const mem = defineService<Sink>('zz-aa-cascade-mem');
@@ -156,7 +169,7 @@ describe('关停编排', () => {
       definePlugin({
         name: 'agent',
         uses: { mem, lifecycle },
-        apply: ({ mem, lifecycle }) => void lifecycle.use.onDrain(() => mem.use.save('agent:last')),
+        apply: ({ mem, lifecycle }) => void lifecycle.use.onDispose(() => mem.use.save('agent:last')),
       }),
     );
     await pluginsSettled(w.app);
@@ -166,19 +179,19 @@ describe('关停编排', () => {
     expect(w.app.plugins.getStatus().map(p => p.state)).toEqual(['pending', 'pending']);
   });
 
-  it('依赖丢失、随之被拿下：别的计划正关着的提供者不算还在，下游同批收尾', async () => {
+  it('依赖丢失、随之被拿下：已定下要关的提供者不算还在，使用方一起被定下，它清理时剩下的那一家还在', async () => {
     const w = world();
     const gate = defineService<object>('zz-aa-closing-gate');
     const mem = defineService<object>('zz-aa-closing-mem');
     const offGate = w.app.bind({ provide }).provide.use(gate, {});
     const seen: boolean[] = [];
-    const memPlugin = (name: string, priority: number, drainMs: number) =>
+    const memPlugin = (name: string, priority: number, cleanupMs: number) =>
       definePlugin({
         name,
         uses: { gate, provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(mem, {}, { priority });
-          lifecycle.use.onDrain(() => sleep(drainMs));
+          lifecycle.use.onDispose(() => sleep(cleanupMs));
         },
       });
     await Promise.all([
@@ -188,20 +201,20 @@ describe('关停编排', () => {
         definePlugin({
           name: 'agent',
           uses: { mem, lifecycle },
-          apply: ({ mem, lifecycle }) => void lifecycle.use.onDrain(() => void seen.push(mem.present)),
+          apply: ({ mem, lifecycle }) => void lifecycle.use.onDispose(() => void seen.push(mem.present)),
         }),
       ),
     ]);
     await pluginsSettled(w.app);
-    const bouncing = w.app.plugins.bounce('backup');
+    const reloading = w.app.plugins.reload('backup');
     await sleep(2);
-    offGate(); // main 丢了 gate；backup 正在关，agent 的 mem 没有站得住的提供者
-    await bouncing;
+    offGate(); // main 丢了 gate；backup 已在关，agent 的 mem 没有站得住的提供者
+    await reloading;
     await pluginsSettled(w.app);
     expect(seen, w.warnings.join(' | ')).toEqual([true]);
   });
 
-  it('停机计划执行中并发 unload 一个提供者：汇入计划，不抢在消费者之前拆', async () => {
+  it('停机途中又来卸载一个提供者：被拒，提供者照旧等 required 它的使用方关完', async () => {
     const w = world();
     const store = defineService<Sink>('zz-aa-store2');
     const gate = deferred();
@@ -211,7 +224,7 @@ describe('关停编排', () => {
         name: 'consumer',
         uses: { store, lifecycle },
         apply({ store, lifecycle }) {
-          lifecycle.use.onDrain(async () => {
+          lifecycle.use.onDispose(async () => {
             await gate.promise;
             store.use.save('last');
           });
@@ -223,25 +236,28 @@ describe('关停编排', () => {
     await tick();
     const unloading = w.app.plugins.unload('storage');
     await sleep(10);
-    expect(w.log, '消费者还卡在收尾上，提供者不得先关').toEqual([]);
+    expect(w.log, '使用方还卡在清理上，提供者不得先关').toEqual([]);
     gate.resolve();
-    await Promise.all([stopping, unloading]);
+    expect(await unloading).toBe(false);
+    await stopping;
     expect(w.saved).toEqual(['storage:last']);
+    expect(w.log).toEqual(['close:storage']);
   });
 });
 
 describe('等待业务交出来的 Promise', () => {
-  it('收尾段里才登记的 onDrain：同样被等到', async () => {
+  it('清理回调里才登记的清理：就地执行，同样被等到', async () => {
     const w = world();
-    const activation = activationHost(w.app).create('p');
+    const host = activationHost(w.app);
+    const activation = host.create('p');
     let finished = false;
-    activation.resources.onDrain(() => {
-      activation.resources.onDrain(async () => {
+    activation.resources.onDispose(() => {
+      activation.resources.onDispose(async () => {
         await sleep(20);
         finished = true;
       });
     });
-    await activation.disposeAsync();
+    await closeActivations(host, activation);
     expect(finished).toBe(true);
   });
 });

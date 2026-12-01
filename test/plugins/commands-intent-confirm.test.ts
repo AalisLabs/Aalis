@@ -146,11 +146,28 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     const s = await setup();
     await s.say({ content: '/probe' });
     await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
-    await s.app.plugins.bounce(commandsPlugin.name);
+    await s.app.plugins.reload(commandsPlugin.name);
     await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
     expect(s.to(DM)[1]).toContain('没有得到发出者确认');
     await s.say({ content: 'y' });
     await vi.waitFor(() => expect(s.passed.map(m => m.content)).toEqual(['y']));
+    expect(s.runs()).toBe(0);
+  });
+
+  it('停机（网关等指令插件关完才开始关）：等待中的确认按取消结算，取消的回复照样过网关的出站链发出', async () => {
+    const s = await setup();
+    const dispatched: string[] = [];
+    s.host.hooks.use.middleware('outbound:dispatch', async (data, next) => {
+      dispatched.push(data.message.content);
+      await next();
+    });
+    await s.say({ content: '/probe' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    apps.splice(apps.indexOf(s.app), 1);
+    await s.app.stop();
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    expect(s.to(DM)[1]).toContain('没有得到发出者确认');
+    expect(dispatched.at(-1)).toBe(s.to(DM)[1]);
     expect(s.runs()).toBe(0);
   });
 

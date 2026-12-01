@@ -1,28 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  App,
-  DefaultLogger,
-  definePlugin,
-  defineService,
-  lifecycle,
-  optional,
-  provide,
-} from '../../packages/core/src/index.js';
+import { App, DefaultLogger, definePlugin, defineService, optional, provide } from '../../packages/core/src/index.js';
 import { quietLogger } from '../../packages/core/src/infrastructure/logger.js';
-import { Activation } from '../../packages/core/src/orchestration/activation.js';
+import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
-import { closeActivations } from '../../packages/core/src/orchestration/close-plan.js';
-import { heapPop } from '../../packages/core/src/orchestration/min-heap.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 插件变多、依赖链变长时，编排里量的几项次数不按平方涨。每条用例量一项，量的是次数，不量耗时：
-// 结果不随机器负载变。没有用例量的不在这里下结论：依赖成环时每卡住一次仍把剩余阶段整体找一遍环。
+// 结果不随机器负载变。没有用例量的不在这里下结论：每次定下要关，都从新定下的那几个沿「等谁」把够得着、还没开始关的
+// 激活看一遍，找互相等的。
 // ════════════════════════════════════════════════════════════
-
-// 小顶堆照原样执行，只多记调用次数
-vi.mock('../../packages/core/src/orchestration/min-heap.js', { spy: true });
 
 const log = quietLogger(new DefaultLogger('test', 'error'));
 
@@ -42,45 +30,39 @@ function mapLookups(fn: () => void): number {
   return count;
 }
 
-/** 根激活名下挂 count 个互不依赖的插件激活 */
-function hostWith(count: number): ActivationHost {
-  const host = new ActivationHost(new ServiceContainer(), log);
-  for (let i = 0; i < count; i++) host.create(`p${i}`);
-  return host;
+/** action 与它引出的评估期间，逐个走过的集合元素数 */
+async function setSteps(action: () => unknown): Promise<number> {
+  const iterate = Set.prototype[Symbol.iterator];
+  let seen = 0;
+  Set.prototype[Symbol.iterator] = function (this: Set<unknown>) {
+    const all = iterate.call(this);
+    const next = all.next.bind(all);
+    all.next = () => {
+      seen++;
+      return next();
+    };
+    return all;
+  };
+  try {
+    await action();
+    await new Promise(resolve => setImmediate(resolve));
+  } finally {
+    Set.prototype[Symbol.iterator] = iterate;
+  }
+  return seen;
 }
 
-describe('互不依赖的插件变多时，编排里量的几项次数不按平方涨', () => {
-  it('互不依赖的激活数翻两番，排关闭计划的查表次数不到八倍', async () => {
-    // 排计划在 closeActivations 的同步段里：第一个 await 之前
+describe('互不依赖的插件变多时，定下要关的查表次数不按平方涨', () => {
+  it('根激活名下互不依赖的激活数翻两番，连同根一起定下要关的查表次数不到八倍', async () => {
+    // 记谁等谁在 decide 的同步段里
     const lookups = async (count: number): Promise<number> => {
-      const host = hostWith(count);
-      let closing!: Promise<void>;
-      const total = mapLookups(() => {
-        closing = closeActivations([host.root], log);
-      });
-      await closing;
+      const host = new ActivationHost(new ServiceContainer(), log);
+      for (let i = 0; i < count; i++) host.create(`p${i}`);
+      const total = mapLookups(() => host.order.decide([...host.owners.values()], log));
+      await host.root.closed;
       return total;
     };
     expect((await lookups(400)) / (await lookups(100))).toBeLessThan(8);
-  });
-
-  it('排关闭计划时，每个激活的收尾与关闭两个阶段各经小顶堆取出一次', async () => {
-    const host = hostWith(100);
-    vi.mocked(heapPop).mockClear();
-    const closing = closeActivations([host.root], log);
-    const pops = vi.mocked(heapPop).mock.calls.length;
-    await closing;
-    expect(pops).toBe(2 * 101);
-  });
-
-  it('排关闭计划时每个激活的依赖至多算两遍：成员各一遍，找等着关的消费者时全体各一遍', async () => {
-    const host = hostWith(60);
-    const providers = vi.spyOn(Activation.prototype, 'providers');
-    const closing = closeActivations([host.root], log);
-    const calls = providers.mock.calls.length;
-    providers.mockRestore();
-    await closing;
-    expect(calls).toBeLessThanOrEqual(2 * 61);
   });
 });
 
@@ -197,28 +179,6 @@ describe('等着的登记变多时，判「该不该起」的次数不按平方�
     recorded.mockRestore();
     await app.stop();
   });
-
-  /** action 与它引出的评估期间，逐个走过的集合元素数 */
-  async function setSteps(action: () => unknown): Promise<number> {
-    const iterate = Set.prototype[Symbol.iterator];
-    let seen = 0;
-    Set.prototype[Symbol.iterator] = function (this: Set<unknown>) {
-      const all = iterate.call(this);
-      const next = all.next.bind(all);
-      all.next = () => {
-        seen++;
-        return next();
-      };
-      return all;
-    };
-    try {
-      await action();
-      await new Promise(resolve => setImmediate(resolve));
-    } finally {
-      Set.prototype[Symbol.iterator] = iterate;
-    }
-    return seen;
-  }
 
   it('卸载了的登记不留在 required 的记录里：那个服务之后有条目被撤回，判谁站不住时不再看它们', async () => {
     const app = new App({ logger: log });
@@ -338,32 +298,18 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
     await app.stop();
   });
 
-  it('很多插件各在收尾里撤回自己的条目，随底层提供者被拿下或停机：正在关的激活撤回条目，同样不重判', async () => {
+  it('很多插件各发布自己的条目，停机：开始关时一并撤回条目，同样不重判', async () => {
     const count = 400;
-    const drained = async (action: (app: App) => unknown): Promise<number> => {
-      const app = new App({ logger: log });
-      const floor = defineService<object>('scale:drain-floor');
-      const own = defineService<object>('scale:drain-own');
-      const base = definePlugin({
-        name: 'base',
-        uses: { provide },
-        apply: ({ provide }) => void provide.use(floor, {}),
-      });
-      const leavers = Array.from({ length: count }, (_, i) =>
-        definePlugin({
-          name: `d${i}`,
-          uses: { provide, lifecycle, floor },
-          apply: ({ provide, lifecycle }) => void lifecycle.use.onDrain(provide.use(own, {})),
-        }),
-      );
-      await Promise.all([base, ...leavers].map(definition => app.plugin(definition)));
-      expect(states(app)).toEqual(['active']);
-      const seen = await passes(count, () => action(app));
-      await app.stop();
-      return seen;
-    };
-    expect(await drained(app => app.plugins.disable('base'))).toBeLessThan(8);
-    expect(await drained(app => app.stop())).toBeLessThan(8);
+    const app = new App({ logger: log });
+    const floor = defineService<object>('scale:leave-floor');
+    const own = defineService<object>('scale:leave-own');
+    const base = definePlugin({ name: 'base', uses: { provide }, apply: ({ provide }) => void provide.use(floor, {}) });
+    const leavers = Array.from({ length: count }, (_, i) =>
+      definePlugin({ name: `d${i}`, uses: { provide, floor }, apply: ({ provide }) => void provide.use(own, {}) }),
+    );
+    await Promise.all([base, ...leavers].map(definition => app.plugin(definition)));
+    expect(states(app)).toEqual(['active']);
+    expect(await passes(count, () => app.stop())).toBeLessThan(8);
   });
 
   it('很多互不相干的插件在跑时停用其中一个：没人必需它登记的服务，判谁站不住时注册表一遍都不看', async () => {
@@ -373,8 +319,7 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
       Array.from({ length: count }, (_, i) => app.plugin(definePlugin({ name: `lone${i}`, apply() {} }))),
     );
     expect(states(app)).toEqual(['active']);
-    // 量到的一遍是排关闭计划时找正在关的使用方，把在册的激活看一遍
-    expect(await passes(count, () => app.plugins.disable('lone7'))).toBeLessThan(1.5);
+    expect(await passes(count, () => app.plugins.disable('lone7'))).toBe(0);
     expect(app.plugins.getStatus().filter(entry => entry.state === 'active')).toHaveLength(count - 1);
     await app.stop();
   });
@@ -420,6 +365,69 @@ describe('插件变多时，评估把注册表整个看一遍的遍数不随插�
     expect(await passes(count, () => host.provide.use(shared, {}, { entryId: 'second' }))).toBeLessThan(8);
     expect(states(app)).toEqual(['active']);
     await app.stop();
+  });
+});
+
+describe('跟随与 watch 的订阅变多时，一次服务变更调到的订阅数不随订阅的总数涨', () => {
+  /** count 个互不相干的插件各发布一个自己的服务、并以 how 订阅它（optional）；停机期间逐个走过的集合元素数 */
+  async function steps(count: number, how: 'follow' | 'watch'): Promise<number> {
+    const app = new App({ logger: log });
+    await Promise.all(
+      Array.from({ length: count }, (_, i) => {
+        const mine = defineService<object>(`scale:${how}${count}:${i}`);
+        return app.plugin(
+          definePlugin({
+            name: `f${i}`,
+            uses: { provide, mine: optional(mine) },
+            apply({ provide, mine: own }) {
+              if (how === 'follow') own.follow(() => () => {});
+              else own.watch(() => {});
+              provide.use(mine, {});
+            },
+          }),
+        );
+      }),
+    );
+    expect(app.plugins.getStatus().filter(entry => entry.state === 'active')).toHaveLength(count);
+    return setSteps(() => app.stop());
+  }
+
+  it.each([
+    'follow',
+    'watch',
+  ] as const)('各自以 %s 订阅：停机时互不相干的插件同时开始关，各自的撤回都在任何一家退订之前；规模翻两番，走过的元素数不到八倍', async how => {
+    expect((await steps(400, how)) / (await steps(100, how))).toBeLessThan(8);
+  });
+});
+
+describe('沿 required 互相等的一组变大时，开始关的工作不按平方涨', () => {
+  /** count 个插件沿 required 成环（各自必需下一个发布的服务，靠宿主根发布的同名服务起来）；停机期间调了几次激活的关闭 */
+  async function closes(count: number): Promise<number> {
+    const app = new App({ logger: log });
+    const ring = Array.from({ length: count }, (_, i) => defineService<object>(`scale:ring${count}:${i}`));
+    const root = app.bind({ provide }).provide;
+    for (const service of ring) root.use(service, {});
+    await Promise.all(
+      ring.map((mine, i) =>
+        app.plugin(
+          definePlugin({
+            name: `r${i}`,
+            uses: { provide, next: ring[(i + 1) % count] },
+            apply: ({ provide }) => void provide.use(mine, {}),
+          }),
+        ),
+      ),
+    );
+    expect(app.plugins.getStatus().filter(entry => entry.state === 'active')).toHaveLength(count);
+    const closing = vi.spyOn(Resources.prototype, 'close');
+    await app.stop();
+    const total = closing.mock.calls.length;
+    closing.mockRestore();
+    return total;
+  }
+
+  it('停机时整个环合成一组、一起开始关：规模翻两番，调关闭的次数不到八倍', async () => {
+    expect((await closes(400)) / (await closes(100))).toBeLessThan(8);
   });
 });
 
@@ -605,8 +613,8 @@ describe('插件与提供者变多时，判定谁随之被拿下时逐条看登�
     expect(await looks(shape, 200, false)).toBe(await looks(shape, 50, false));
   });
 
-  // 真有插件因依赖丢失被拿下的那条路。关闭计划按约定给每个使用方对全部提供者建边，ownersOf 交出的条数因此随两者的乘积涨，
-  // 不在这里量；这里量判定与点名各自向容器问的次数
+  // 真有插件因依赖丢失被拿下的那条路。关闭先后按服务名算，同名的每一家提供者都要等每个 required 它的使用方，记谁等谁时
+  // ownersOf 交出的条数因此随两者的乘积涨，不在这里量；这里量判定与点名各自向容器问的次数
   it('底层提供者撤回登记，count 家提供者与 count 个依赖方随它被拿下：规模翻两番，逐条问登记的次数不到八倍', async () => {
     const asked = async (count: number): Promise<number> => {
       const app = new App({ logLevel: 'error' });

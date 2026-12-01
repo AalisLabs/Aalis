@@ -131,9 +131,9 @@ function describeUnmet(unmet: UnmetDependencies): TextRef;
 ```
 
 - 只收普通数据：插件状态快照、按登记方聚起来的服务登记与包清单声明。required 与 optional 按状态里 `uses` 每项的 `kind` 分。
-- 有没有提供者看服务登记，只认 `liveSeats` 给的登记方的条目：宿主的根（`seat` 为空串），与在运行（`active`）或在激活（`activating`）的插件实例。插件被拿下（停用、初始化失败、失去必需的服务等）时状态当场写成目标，它登记的条目要到它关到撤回那一步才消失，这之间的条目不算有提供者。市场卸载一个插件之前算「谁会因此断掉服务」，目标与别家在提供什么也按这一条认。宿主在根上提供的服务（`host-config`、`host-paths` 等）不在任何插件名下，照样不算缺。
+- 有没有提供者看服务登记，只认 `liveSeats` 给的登记方的条目：宿主的根（`seat` 为空串），与在运行（`active`）或在激活（`activating`）的插件实例。插件被定下要关（停用、初始化失败、失去必需的服务等）到关完都显示 `deactivating`，它登记的条目到它开始关时才撤回，这之间的条目不算有提供者：core 判一个插件起不起得来时也不算被定下要关的提供者。市场卸载一个插件之前算「谁会因此断掉服务」，目标与别家在提供什么也按这一条认。宿主在根上提供的服务（`host-config`、`host-paths` 等）不在任何插件名下，照样不算缺。
 - 往下追根时每个实例提供的服务取两处的并集：此刻登记着的（`seat` 是它的实例 id 的条目），与它的包清单声明要提供的（`declared`，宿主的插件来源的 `declaredProvides`）。停用、出错、在等依赖的插件没有登记着的条目时，只有 `declared` 认得出它会提供什么；宿主没有插件来源时 `declared` 什么都给不出，这些插件就认不出。卸载在途的插件不算提供者。
-- 提供者自己的状态：失败、停用就是根；在激活是「在启动」；在运行、包清单声明了这个服务、此刻却没登记着（一直没登记，或激活之后自己撤回了，例如模型全被删掉的模型插件）也是根，它不会自己补上，算缺；pending 的接着往下追它自己没满足的服务，它缺一样就是缺，只是在等就是在等，什么都不缺（还没起）也算在启动。追回已经走过的插件就是成环。
+- 提供者自己的状态：失败、停用就是根；正在关、带着失败说明的（初始化失败、还在回滚）也是失败的根；在激活是「在启动」；在运行、包清单声明了这个服务、此刻却没登记着（一直没登记，或激活之后自己撤回了，例如模型全被删掉的模型插件）也是根，它不会自己补上，算缺；pending 的接着往下追它自己没满足的服务，它缺一样就是缺，只是在等就是在等，什么都不缺（还没起）也算在启动；正在关、没有失败的按 pending 追（重启、改配置、失去必需服务的关完回到 pending 再起；停用、卸载的关完之后按那时的状态重判）。追回已经走过的插件就是成环。
 - 一个服务有几个已装的提供者：有一个只是在等，这个服务就是在等（它发布了就有）；都不是时各提供者追到的根都列出来，链与根都相同的只算一条。
 - `describeUnmet` 的写法：缺的逐条写「缺少服务 <服务>（<链> 失败：<说明> / 已停用 / 在运行但没有提供 <服务> / → 没有已装的插件提供 <服务> / → 互相等待成环：<插件>）」，没有链时写「缺少服务 <服务>（没有已装的插件提供 / 互相等待成环：<插件>）」；在等的写「等待 <实例> 启动」，同一句只写一次；各条用「；」连起来。
 
@@ -149,7 +149,7 @@ function describeUnmet(unmet: UnmetDependencies): TextRef;
 
 内置检查项与第三方检查项走的是同一条 `registerCheck` 路径，在 `listChecks()` 和报告里一视同仁，第三方贡献者并非二等公民。
 
-`plugins.status` 在插件管理服务在场时产出三条结果，有在等的插件时另加一条：`plugins.active`、`plugins.errored`（逐个附激活失败原因）、`plugins.pending`（未就绪：缺服务的实例，每个一行「<实例>: \<describeUnmet 的一句>」，缺的沿依赖链追到根；有则 warn；为此 plugin-doctor 在 `uses` 里声明了 core 的 `services`，经 `servicesBySeat` 读服务登记），`plugins.waiting`（只在等别的插件启动的实例，写法同 `plugins.pending`；ok，没有在等的插件时不出这一条）。判据是上文的 `unmetDependencies`，与 runtime 的启动告警、WebUI 的「需要处理」相同：要的服务还没有提供者、而提供它的插件（此刻登记着它或包清单声明了它的）正在激活的，只是在等，不算未就绪。
+`plugins.status` 在插件管理服务在场时产出三条结果，有在等的插件、有正在关的插件时各另加一条：`plugins.active`、`plugins.errored`（逐个附激活失败原因；失败之后回滚还没做完、仍显示 `deactivating` 的也算）、`plugins.pending`（未就绪：缺服务的实例，每个一行「<实例>: \<describeUnmet 的一句>」，缺的沿依赖链追到根；有则 warn；为此 plugin-doctor 在 `uses` 里声明了 core 的 `services`，经 `servicesBySeat` 读服务登记），`plugins.waiting`（只在等别的插件启动的实例，写法同 `plugins.pending`；ok，没有在等的插件时不出这一条），`plugins.closing`（正在关的实例，每个一行写它还在等谁，即 core 插件状态的 `waitingFor`，为空时写在等它自己的初始化、撤回或清理；ok，没有正在关的插件时不出这一条。core 不计时，关不完的从这一条看出卡在谁身上）。判据是上文的 `unmetDependencies`，与 runtime 的启动告警、WebUI 的「需要处理」相同：要的服务还没有提供者、而提供它的插件（此刻登记着它或包清单声明了它的）正在激活的，只是在等，不算未就绪。
 
 `services.preferences`（服务偏好未生效）逐个看配置文档里的服务偏好（`hostConfig.getServicePreferences()`，为此 plugin-doctor 以 optional 声明 `host-config`）：全局偏好之外，`pluginServicePreferences` 里各插件的本插件偏好也一并查（`getServicePreferences({ for })`）。偏好指向的提供者不在这个服务此刻的提供者里（`services.use.inspect(name, { for })`；例如偏好的模型删了、提供它的插件停用了），这个服务就落到了别的提供者上。每个这样的偏好报一条 warn（全局偏好 id `services.preferences.<服务名>`，本插件偏好 id `services.preferences.<插件实例 id>.<服务名>`，消息点名是哪个插件的），`detail` 第一行写实际在用哪个（按偏好所在口径的解析顺序排第一的那个；没有提供者时写没有），第二行写怎么改：本插件偏好指向 WebUI 插件详情的服务偏好或配置文件的 `pluginServicePreferences`；全局偏好指向配置文件的 `servicePreferences` 或 WebUI 设置「系统」的服务偏好。不只查 llm，哪个服务的偏好悬空都报；偏好都在生效时报一条 ok。宿主没有提供配置文档时没有可查的偏好，同样报 ok。
 

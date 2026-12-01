@@ -100,6 +100,25 @@ describe('冷启动：全部登记，等到没有正在初始化的插件才返�
     expect(app.plugins.getPlugin('pd-dependent')?.state).toBe('active');
   });
 
+  it('初始化失败的插件回滚时清理不返回、一直显示正在关：冷启动照常返回，不被它挡住', async () => {
+    const { app, discovery } = world();
+    let release = (): void => {};
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const failing = definePlugin({
+      name: 'pd-failing',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => held);
+        throw new Error('起不来');
+      },
+    });
+    await discovery(memoryLoader([failing, definePlugin({ name: 'pd-fine', apply() {} })])).loadAll();
+    expect(['pd-failing', 'pd-fine'].map(id => app.plugins.getPlugin(id)?.state)).toEqual(['deactivating', 'active']);
+    release();
+  });
+
   it('等着的时候开始停机：插件状态的通知不再来，停机关到根激活时返回', async () => {
     const { app, discovery } = world();
     const late = defineService<object>('pd-late-stop');

@@ -6,6 +6,7 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -41,6 +42,7 @@ describe('启用开关写成坏值时拒绝', () => {
   ])('$plugin.name 拒绝坏值且不注册工具', async ({ plugin, config }) => {
     const { app, registry } = await boot();
     await app.plugin(plugin, config);
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');
     expect(registry.getAll()).toEqual([]);
   });

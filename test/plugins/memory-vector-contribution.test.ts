@@ -20,6 +20,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 从源码路径导入，api-agent 对 '@aalis/api-contributions' 的 declaration merging 不在
 // 该路径生效——vitest 不做类型检查，用 never 断言绕过贡献点键约束（同 prompt-assembly.test.ts）。
@@ -177,7 +178,9 @@ async function setup(opts: SetupOptions = {}) {
 describe('plugin-memory-vector 配置窗口', () => {
   it.each([-1, 1.5, 'bad'])('无效 window=%s 激活失败，不能按默认窗口继续检索', async window => {
     await expect(setup({ contextExpand: { window } })).rejects.toThrow('未激活');
-    expect(apps.at(-1)?.plugins.getPlugin(memoryVector.name)?.state).toBe('error');
+    const app = apps.at(-1) as App;
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin(memoryVector.name)?.state).toBe('error');
   });
 });
 

@@ -79,14 +79,14 @@ describe('storage-local watch', () => {
     }
   });
 
-  it.each(['bounce', 'unload'] as const)('提供者关闭（%s）后旧监听器不再报事件', async action => {
+  it.each(['reload', 'unload'] as const)('提供者关闭（%s）后旧监听器不再报事件', async action => {
     const events: StorageWatchEvent[] = [];
     const unwatch = storage.watch!('data:/notes', e => {
       events.push(e);
     });
     await sleep(100); // 等 watcher 就绪
 
-    if (action === 'bounce') await app.plugins.bounce(storageLocal.name);
+    if (action === 'reload') await app.plugins.reload(storageLocal.name);
     else await app.plugins.unload(storageLocal.name);
     await sleep(100);
     // 关闭前 FSEvents 可能迟到投递的事件不算，只看关闭之后

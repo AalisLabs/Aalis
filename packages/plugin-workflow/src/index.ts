@@ -652,7 +652,7 @@ async function run(caps: Caps): Promise<void> {
   lifecycle.use.onDispose(async () => {
     triggers.dispose();
     // 中止全部在飞 run：不再调度新节点，阻塞中的 wait / agent 节点立即结束。再等它们收尾、排队中的运行历史 /
-    // once 记录写完才结束拆卸：否则 app.stop() 返回后仍有落盘在飞，bounce 时迟到的快照会盖掉新实例的记录。
+    // once 记录写完才结束拆卸：否则 app.stop() 返回后仍有落盘在飞，重载时迟到的快照会盖掉新实例的记录。
     // 不响应中止信号的工具节点会让这里一直等；同 id 的新实例要等那次 run 落定、这里返回之后才启动
     for (const abort of aborts.values()) abort.abort();
     await Promise.allSettled(running);
@@ -662,7 +662,8 @@ async function run(caps: Caps): Promise<void> {
   // 没有正在初始化的插件之后才开始 cron、interval、once 触发：运行要调别的插件的工具、往会话里发消息，它们可能比本插件晚
   // 初始化完。此前到点的 cron 与 interval 不触发，过期的 once 这时才补触发、才记下 firedAt，此前停机或重载本插件的之后照常
   // 触发。plugins.watch 在插件状态可能变了时通知（本插件这一次初始化落定之后也有一次），通知到时条件成立的插件都已在初始化中：
-  // 读到没有 activating 就是该起的都起来过了，还有就等下一次。停机开始之后、本激活已开始关闭时不通知，也就不开始
+  // 读到没有 activating 就是该起的都起来过了，还有就等下一次。正在关的不等：关不完的插件不该挡住触发。停机开始之后、
+  // 本激活已被定下要关时不通知，也就不开始
   const starting = caps.plugins.use.watch(() => {
     if (caps.plugins.use.getStatus().some(entry => entry.state === 'activating')) return;
     starting();

@@ -185,10 +185,10 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     apps.push(app);
     const reg = makeToolRegistry(silentLogger());
     app.bind({ provide }).provide.use(tools, reg);
-    return { app, reg, warnings, refusals: () => warnings.filter(w => w.includes('忽略 tools 登记')).length };
+    return { app, reg, warnings, refusals: () => warnings.filter(w => w.includes('不再收新的登记')) };
   }
 
-  it('拆卸后枢纽清空；关闭后的登记每次 warn、不进枢纽、不抛（与 core 登记面同口径）', async () => {
+  it('拆卸后枢纽清空；关完之后的登记不进枢纽、不抛，同一次激活只在头一条被拒时记 warn（与 core 登记面同口径）', async () => {
     const { app, reg, refusals } = warningWorld();
     let bound!: BoundTools;
     await app.plugin(
@@ -203,7 +203,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     for (const n of ['late1', 'late2']) {
       expect(() => bound.register({ definition: def(n), handler: async () => '' })).not.toThrow();
     }
-    expect(refusals()).toBe(2);
+    expect(refusals()).toEqual(['激活 "p" 正在关，不再收新的登记（头一条被拒的是 tools 登记 "late1"）']);
     expect(names(reg)).toEqual([]);
   });
 
@@ -222,7 +222,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     expect(names(reg), '只摘掉被卸载那次激活的登记').toEqual(['t-q']);
   });
 
-  it('拆卸窗口内（等在飞 apply）的登记与事件登记同口径：关闭即拒、warn、不进枢纽', async () => {
+  it('拆卸窗口内（apply 还没落定）的登记与事件登记同口径：被定下要关即拒、warn、不进枢纽', async () => {
     const { app, reg, refusals } = warningWorld();
     let release!: () => void;
     const gate = new Promise<void>(r => {
@@ -231,7 +231,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     let life!: LifecycleCap;
     let lateOff!: () => void;
     // 插件在 apply 里跨 await 取资源、回来再登记，是生产里的常见形状：这段窗口内管理面
-    // 可以卸载它（unload 撞上在飞 apply：先置终态，再等 apply 落定）。
+    // 可以卸载它（unload 点到 apply 还没落定的激活：当场设关闭标记、断开取消信号，等 apply 落定之后才关完）。
     const lateRegistrar = definePlugin({
       name: 'late-registrar',
       uses: { tools: optional(tools), lifecycle },
@@ -247,11 +247,13 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     expect(names(reg)).toEqual(['early']);
 
     const unloading = app.plugins.unload('late-registrar');
-    expect(life.signal.aborted, '卸载一经发起，在飞的 apply 立刻看得到').toBe(true);
+    expect(life.signal.aborted, '卸载一经发起，还没落定的 apply 立刻看得到').toBe(true);
     release();
     await mounting;
     await unloading;
-    expect(refusals(), '窗口内的登记被拒并记 warn').toBe(1);
+    expect(refusals(), '窗口内的登记被拒并记 warn').toEqual([
+      '激活 "late-registrar" 正在关，不再收新的登记（头一条被拒的是 tools 登记 "late"）',
+    ]);
     expect(names(reg)).toEqual([]);
     expect(() => lateOff(), '拒收返回的退订可调、无动作').not.toThrow();
   });

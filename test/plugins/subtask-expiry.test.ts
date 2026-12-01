@@ -234,7 +234,7 @@ describe('到期销毁', () => {
     await hub.turn(child.id, 'replied');
     await advance(50 * MINUTE);
     await hub.turn(later.id, 'replied');
-    await hub.app.plugins.bounce(subtask.name);
+    await hub.app.plugins.reload(subtask.name);
     await advance(11 * MINUTE);
     expect([exists(hub, child.id), exists(hub, later.id)]).toEqual([false, true]);
     await advance(50 * MINUTE);

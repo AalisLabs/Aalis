@@ -317,7 +317,7 @@ describe('会话条目里的文件句柄', () => {
     await vi.waitFor(() => expect(live.items()).toHaveLength(1));
     const before = handleOf(live.items()[0]);
 
-    await app.plugins.bounce(sessionServerPlugin.name);
+    await app.plugins.reload(sessionServerPlugin.name);
     expect((await download(s.id, before)).status).toBe(403);
 
     const fresh = await watch(s.id);

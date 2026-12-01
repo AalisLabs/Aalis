@@ -93,8 +93,8 @@ function assertValidPluginName(name: unknown): asserts name is string {
 type Dep = { readonly key: string; readonly service: string; readonly kind: 'required' | 'optional' };
 
 /**
- * 登记时取定的定义：core 用到的字段在校验时读一次，登记之后各处都读这一份，不回到定义对象上现读。
- * 之后再改定义对象不生效；要换定义，卸载后重新登记。
+ * 取定的定义：core 用到的字段在校验时读一次（登记时，或 `reload` 换定义时），之后各处都读这一份，不回到定义对象上现读。
+ * 之后再改定义对象不生效；要换定义，`reload` 时交一份新的。
  */
 export interface DefinitionSpec {
   readonly name: string;

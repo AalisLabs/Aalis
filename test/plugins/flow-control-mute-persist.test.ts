@@ -156,23 +156,12 @@ describe('flow-control 禁言表持久化', () => {
     expect(Object.keys(readMutes()).sort()).toEqual(['zz-a', 'zz-b', 'zz-old']);
   });
 
-  // 宿主（根激活）用着 flow-control 时，根的收尾排在它关闭之前：flow-control 收尾完之后、撤回之前的空档里，先登记的插件照
-  // 自然次序收尾，经 services 现查到它调 setMuted，这笔写排在收尾的等待之后。清理也要等它落完（storage 等本插件关完才收尾）
-  it('收尾之后、撤回之前才排上的写：清理等它落完，停机返回时已写进 storage', async () => {
+  // required flow-control 的插件关完它才开始关：那些插件关的时候服务照常可调，这时排上的写由清理等完（storage 等本插件
+  // 关完才开始关）
+  it('被定下要关之后、开始关之前排上的写：清理等它落完，停机返回时已写进 storage', async () => {
     const p = provider();
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
-    await app.plugin(
-      definePlugin({
-        name: 'zz-late-caller',
-        uses: { services, lifecycle },
-        apply({ services, lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            services.use.get(flowControl)?.setMuted('zz-late', 600, 'onebot');
-          });
-        },
-      }),
-    );
     await app.plugin(
       definePlugin({
         name: 'zz-storage',
@@ -183,7 +172,16 @@ describe('flow-control 禁言表持久化', () => {
       }),
     );
     await Promise.all([app.plugin(gatewayPlugin, {}), app.plugin(flowControlPlugin, {})]);
-    app.bind({ fc: flowControl });
+    await app.plugin(
+      definePlugin({
+        name: 'zz-late-caller',
+        uses: { lifecycle, fc: flowControl },
+        apply({ lifecycle, fc }) {
+          lifecycle.use.onDispose(() => fc.use.setMuted('zz-late', 600, 'onebot'));
+        },
+      }),
+    );
+    expect(app.plugins.getPlugin('zz-late-caller')?.state).toBe('active');
 
     const g = gate();
     p.hold.write = g.promise;
@@ -201,7 +199,7 @@ describe('flow-control 禁言表持久化', () => {
   });
 
   // storage 的提供者经 optional 依赖又用到 flow-control（如 optional 用 storage 与 flow-control 的平台适配器）时两者成环：
-  // 关停只放行被 optional 边挡着的收尾，flow-control 经 required 边照样整个关完 storage 才收尾
+  // 关闭的先后只看 required，flow-control 照样整个关完 storage 才开始关
   it('storage 提供者与 flow-control 经 optional 依赖成环：停机前排着的禁言照样写进 storage', async () => {
     const p = provider();
     app = new App({ logLevel: 'error' });

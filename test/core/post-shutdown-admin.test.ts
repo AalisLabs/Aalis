@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
 import { deferred } from '../helpers/deferred.js';
 
-// 停机一开始，停机计划就已排定，清理由已有计划负责，管理动作不得抢关提供者。停机中、停机后六个管理动作一律回 false、
-// 不改状态与配置，由 shutdown-regressions.test.ts 按各条目状态与两个阶段守。
+// 停机一开始，在跑的激活就都被定下要关，各自按 required 的先后关完；管理动作不得抢关提供者。停机中、停机后五个管理动作
+// 一律回 false、不改状态与配置，由 shutdown-regressions.test.ts 按各条目状态与两个阶段守。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -32,7 +32,7 @@ function capturingApp(): { app: App; warnings: string[] } {
 }
 
 /**
- * 停机并限时等它落定。afterStop 在 stop() 返回的那一刻跑：已进入停机态（管理动作一律被拒）、停机计划已排好；
+ * 停机并限时等它落定。afterStop 在 stop() 返回的那一刻跑：已进入停机态（管理动作一律被拒）、在跑的激活都已被定下要关；
  * 它返回的 Promise 也一并等。
  */
 async function stopWithin(app: App, afterStop: () => unknown): Promise<'ok' | 'hung'> {
@@ -47,7 +47,7 @@ async function stopWithin(app: App, afterStop: () => unknown): Promise<'ok' | 'h
 async function storeAndWriter(
   app: App,
   storeName: string,
-  onWriterDrain?: () => void | Promise<void>,
+  onWriterDispose?: () => void | Promise<void>,
 ): Promise<{ saved: string[]; log: string[]; store: ReturnType<typeof defineService<Store>> }> {
   const saved: string[] = [];
   const log: string[] = [];
@@ -76,10 +76,10 @@ async function storeAndWriter(
       name: 'writer',
       uses: { store, lifecycle },
       apply({ store, lifecycle }) {
-        lifecycle.use.onDrain(async () => {
-          if (onWriterDrain) await onWriterDrain();
+        lifecycle.use.onDispose(async () => {
+          if (onWriterDispose) await onWriterDispose();
           store.use.save('writer:last');
-          log.push('writer-drain');
+          log.push('writer-dispose');
         });
       },
     }),
@@ -89,8 +89,8 @@ async function storeAndWriter(
   return { saved, log, store };
 }
 
-describe('停机已开始、停机计划执行之前', () => {
-  it('await disable 提供者：消费者 onDrain 仍调得到提供者', async () => {
+describe('停机已开始、插件还没开始关', () => {
+  it('await disable 提供者：消费者 onDispose 里仍调得到提供者', async () => {
     const { app } = capturingApp();
     const { saved, log } = await storeAndWriter(app, 'psa-stop-dis');
     const during = async () => {
@@ -100,10 +100,10 @@ describe('停机已开始、停机计划执行之前', () => {
     };
     expect(await stopWithin(app, during)).toBe('ok');
     expect(saved, `log=${log.join('>')}`).toEqual(['writer:last']);
-    expect(log.indexOf('stopping')).toBeLessThan(log.indexOf('writer-drain'));
+    expect(log.indexOf('stopping')).toBeLessThan(log.indexOf('writer-dispose'));
   });
 
-  it('不等结果的 unload 提供者：消费者 onDrain 仍调得到提供者', async () => {
+  it('不等结果的 unload 提供者：消费者 onDispose 里仍调得到提供者', async () => {
     const { app } = capturingApp();
     const { saved, log } = await storeAndWriter(app, 'psa-stop-ul');
     const during = () => {
@@ -114,7 +114,7 @@ describe('停机已开始、停机计划执行之前', () => {
     expect(saved, `log=${log.join('>')}`).toEqual(['writer:last']);
   });
 
-  it('bounce 提供者：返回 false、不重建，停机计划仍关掉原实例', async () => {
+  it('reload 提供者：返回 false、不重建，停机照常关掉原实例', async () => {
     const { app, warnings } = capturingApp();
     const saved: string[] = [];
     const log: string[] = [];
@@ -145,27 +145,27 @@ describe('停机已开始、停机计划执行之前', () => {
         name: 'writer',
         uses: { store, lifecycle },
         apply({ store, lifecycle }) {
-          lifecycle.use.onDrain(() => {
-            log.push('writer-drain');
+          lifecycle.use.onDispose(() => {
+            log.push('writer-dispose');
             store.use.save('writer:last');
           });
         },
       }),
     );
-    let bounced: boolean | undefined;
+    let reloaded: boolean | undefined;
     const during = async () => {
-      bounced = await app.plugins.bounce('store');
+      reloaded = await app.plugins.reload('store');
     };
     expect(await stopWithin(app, during)).toBe('ok');
-    expect(bounced).toBe(false);
+    expect(reloaded).toBe(false);
     expect(
-      warnings.some(x => x.startsWith('debug:') && x.includes('bounce: 插件 "store" 处于停机态')),
+      warnings.some(x => x.startsWith('debug:') && x.includes('reload: 插件 "store" 处于停机态')),
       warnings.join(' | '),
     ).toBe(true);
     expect(gen).toBe(1);
     expect(app.plugins.getPlugin('store')?.state).toBe('disposed');
-    expect(log.indexOf('writer-drain'), `log=${log.join('>')}`).toBeGreaterThanOrEqual(0);
-    expect(log.indexOf('closed#1'), `log=${log.join('>')}`).toBeGreaterThan(log.indexOf('writer-drain'));
+    expect(log.indexOf('writer-dispose'), `log=${log.join('>')}`).toBeGreaterThanOrEqual(0);
+    expect(log.indexOf('closed#1'), `log=${log.join('>')}`).toBeGreaterThan(log.indexOf('writer-dispose'));
     expect(
       saved.some(x => x.endsWith('writer:last')),
       `saved=${saved.join(',')}`,
@@ -197,14 +197,16 @@ describe('停机已开始、停机计划执行之前', () => {
     ).toBe(true);
   });
 
-  it('宿主 provide：按已关闭激活拒收登记的规则 warn 忽略，不抛', async () => {
+  it('宿主 provide：按正在关的激活拒收登记的规则忽略、不抛，同一次激活只 warn 一条、点名头一条被拒的', async () => {
     const { app, warnings } = capturingApp();
     const extra = defineService<{ n: number }>('psa-late-prov');
+    const second = defineService<{ n: number }>('psa-late-prov-2');
     const { provide: hostProvide } = app.bind({ provide });
     let threw: string | false = false;
     const during = () => {
       try {
         hostProvide.use(extra, { n: 1 });
+        hostProvide.use(second, { n: 2 });
       } catch (err) {
         threw = err instanceof Error ? err.message : String(err);
       }
@@ -212,16 +214,16 @@ describe('停机已开始、停机计划执行之前', () => {
     expect(await stopWithin(app, during)).toBe('ok');
     expect(threw).toBe(false);
     expect(
-      warnings.some(x => x.includes('已关闭') && x.includes('provide')),
+      warnings.filter(x => x.includes('不再收新的登记')),
       warnings.join(' | '),
-    ).toBe(true);
+    ).toEqual(['激活 "root" 正在关，不再收新的登记（头一条被拒的是 provide("psa-late-prov")）']);
   });
 });
 
 describe('停机中的 unload', () => {
-  it('停机进行中外部 await unload、之后才放开消费者的收尾：消费者 onDrain 仍调得到提供者、unload 立即 false', async () => {
-    // 停机一开始就把 store 的状态写成 disposed。这时的 unload 若照「已有卸载在途」去等它关完，要到停机计划关完它才回来
-    // （清理回调里 await 它的话就与停机计划互等）：停机中的管理动作先判停机、立即返回 false，清理由停机计划负责。
+  it('停机进行中外部 await unload、之后才放开消费者的清理：消费者 onDispose 里仍调得到提供者、unload 立即 false', async () => {
+    // 停机一开始 store 就被定下要关、记成被停机关掉，等写入方关完才开始关。这时的 unload 若照「已有卸载在途」去等它关完，
+    // 要等写入方的清理放开才回来（清理回调里 await 它的话就互等）：停机中的管理动作先判停机、立即返回 false，由停机关掉它。
     const { app } = capturingApp();
     const hold = deferred();
     const entered = deferred();
@@ -238,7 +240,7 @@ describe('停机中的 unload', () => {
       await entered.promise;
       state = app.plugins.getPlugin('store')?.state;
       try {
-        // 消费者的收尾还卡着：unload 若去等进行中的关闭就回不来，与一轮宏任务比快
+        // 消费者的清理还卡着：unload 若去等正在关的那一次就回不来，与一轮宏任务比快
         unloaded = await Promise.race([
           app.plugins.unload('store'),
           new Promise<'still waiting'>(resolve => setImmediate(() => resolve('still waiting'))),
@@ -249,7 +251,7 @@ describe('停机中的 unload', () => {
     });
 
     expect({ state, outcome, unloaded, saved }).toEqual({
-      state: 'disposed',
+      state: 'deactivating',
       outcome: 'ok',
       unloaded: false,
       saved: ['writer:last'],

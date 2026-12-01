@@ -212,9 +212,9 @@ export function createPluginDiscovery(
       await register([...loaded, ...configuredInstances(known)]);
       // 调用方接着报没起来的插件，要等到没有正在初始化的插件。登记只等各自这一次初始化，靠别的插件在初始化里发布的服务
       // 才起的插件起在那之后，只有插件状态的通知看得到：通知到时条件成立的都已在初始化中，读到没有 activating 就是它们
-      // 都起来过了。停机开始之后通知不再来：开始了就不再等，正等着的那一次由根激活的取消信号叫醒，它在停机关到根激活的
-      // 收尾段时断开。每轮先判停机没开始：根激活只在停机时关，这时取得到它，信号也还没断，挂上的监听一定等得到。
-      // 引导路径不在任何 apply 内，无自等死锁面
+      // 都起来过了。正在关的不等：关不完的插件不该挡住冷启动。停机开始之后通知不再来：开始了就不再等，正等着的那一次由
+      // 根激活的取消信号叫醒，它在根激活开始关时断开（全部插件关完之后）。每轮先判停机没开始：根激活只在停机时关，这时
+      // 取得到它，信号也还没断，挂上的监听一定等得到。引导路径不在任何 apply 内，无自等死锁面
       while (!app.stopping && app.plugins.getStatus().some(entry => entry.state === 'activating')) {
         const { signal } = app.bind({ lifecycle }).lifecycle.use;
         await new Promise<void>(resolve => {

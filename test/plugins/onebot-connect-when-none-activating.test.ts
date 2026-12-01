@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { App, definePlugin, type Logger, provide } from '@aalis/core';
+import { App, definePlugin, type Logger, lifecycle, provide } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -8,6 +8,7 @@ import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -101,6 +102,25 @@ describe('onebot 连接时机', () => {
     w.release();
     await w.loaded;
     await vi.waitFor(() => expect(w.connected()).toBe(1));
+  });
+
+  it('有插件停用之后清理不返回、一直显示正在关：照常连接，不被它挡住', async () => {
+    const w = await world();
+    const closing = deferred();
+    cleanups.push(() => closing.resolve());
+    const stuck = definePlugin({
+      name: 'zz-stuck',
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closing.promise);
+      },
+    });
+    await w.app.plugin(stuck);
+    void w.app.plugins.disable(stuck.name);
+    w.release();
+    await w.loaded;
+    await vi.waitFor(() => expect(w.connected()).toBe(1));
+    expect(w.app.plugins.getPlugin(stuck.name)?.state).toBe('deactivating');
   });
 
   it('等别的插件初始化期间适配器被停用：之后不再连接', async () => {

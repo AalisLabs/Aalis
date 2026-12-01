@@ -80,7 +80,7 @@ describe('scheduler 配置里的一次性任务', () => {
   it('激活后紧接着重载本插件：过期的只执行一次，旧实例拆卸之后不再执行', async () => {
     const mem = memoryStorage();
     const { app, started } = await boot(mem, [oneShot(PAST)]);
-    await app.plugins.bounce(schedulerPlugin.name);
+    await app.plugins.reload(schedulerPlugin.name);
     await settle();
     expect(started).toEqual(['once']);
     expect(JSON.parse(mem.files.get(JOBS) ?? 'null')).toEqual({ jobs: [], onceFired: { once: PAST } });
@@ -111,10 +111,10 @@ describe('scheduler 配置里的一次性任务', () => {
   it('配置里改了 runAt 算新的一次：再执行一次，之后同样不重复', async () => {
     const { app, started } = await start(memoryStorage(), [oneShot(PAST)]);
     expect(started).toEqual(['once']);
-    await app.plugins.updateConfig(schedulerPlugin.name, { jobs: [oneShot(PAST_2)] });
+    await app.plugins.reload(schedulerPlugin.name, { config: { jobs: [oneShot(PAST_2)] } });
     await settle();
     expect(started).toEqual(['once', 'once']);
-    await app.plugins.bounce(schedulerPlugin.name);
+    await app.plugins.reload(schedulerPlugin.name);
     await settle();
     expect(started).toEqual(['once', 'once']);
   });

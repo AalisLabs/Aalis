@@ -11,7 +11,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
-// 消息归档停用时，收尾段等本插件自己发起的后台写（送达之后记出站、她发的网址图片补描述）落定再撤回：已经开始的写入写完，
+// 消息归档停用时，清理等本插件自己发起的后台写（送达之后记出站、她发的网址图片补描述）落定：已经开始的写入写完，
 // 停用落定之后不再有写入。识图替身在信号断开时才回（恰在这时回来，照常往下改写）；记忆后端的指定写入卡在一道闸上，用例
 // 放行；order 记下写入开始、写完与停用落定的先后。
 // ════════════════════════════════════════════════════════════
@@ -32,7 +32,7 @@ async function boot(gated: 'saveMessage' | 'updateMessageContent') {
   const host = app.bind({ provide, events, hooks });
   await app.plugin(memoryInMemoryPlugin);
   host.provide.use(media, {
-    // 在识图时停用：信号断开时这张图恰好识别回来。收尾开始之后才发起的识图拿到已断开的信号，与真的 media 一样当场以中止原因拒绝
+    // 在识图时停用：信号断开时这张图恰好识别回来。开始关之后才发起的识图拿到已断开的信号，与真的 media 一样当场以中止原因拒绝
     describeImage: (_url: string, opts?: { signal?: AbortSignal }) =>
       new Promise<string>((resolve, reject) => {
         if (opts?.signal?.aborted) return reject(opts.signal.reason);

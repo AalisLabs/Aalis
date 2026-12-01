@@ -255,6 +255,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('disabled');
 
     const reply = await w.enable('keyed');
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({
@@ -271,6 +272,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('active');
 
     const reply = await w.put('keyed', { apiKey: '' });
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({
@@ -299,6 +301,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     await w.boot(fragile);
 
     const reply = await w.createInstance('fragile', 'x', { bad: true });
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('fragile:x')?.state).toBe('error');
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({
@@ -316,6 +319,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     await w.boot(keyed, fragile);
 
     const enabled = await w.enable('keyed');
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
     expect(enabled.status).toBe(409);
     expect(enabled.body).toEqual({
@@ -324,6 +328,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     });
 
     const created = await w.createInstance('fragile', 'x', { bad: true });
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('fragile:x')?.state).toBe('error');
     expect(created.status).toBe(409);
     expect(created.body).toEqual({
@@ -339,6 +344,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     const kept = '改动保留在文档里，下次保存成功时一并写入';
 
     const put = await w.put('keyed', { apiKey: '' });
+    await pluginsSettled(w.app);
     expect(w.app.plugins.getPlugin('keyed')?.state).toBe('error');
     expect(put.status).toBe(500);
     expect(put.body).toEqual({

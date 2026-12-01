@@ -13,10 +13,10 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 
 // ════════════════════════════════════════════════════════════
-// 拆卸（bounce / unload / stop）必须中止在飞回合，走已有 AbortError 收尾
+// 拆卸（reload / unload / stop）必须中止进行中的回合，走已有 AbortError 收尾
 // （outbound:stream done + turn:after outcome=aborted，不把半截回复当完成投递）。
-// 关停收尾放 onDrain：此刻监听与 memory 仍在，且 drain 会等回合 Promise 落定；
-// onDispose 再停一次作兜底。只卸 agent 时，根激活还活着，用来收出站事件。
+// agent 在清理里停下回合并等它落定。agent required 存档、存档 required memory，所以这时 memory 的提供者还在，
+// 等 agent 关完才开始关。只卸 agent 时，根激活还活着，用来收出站事件。
 // ════════════════════════════════════════════════════════════
 
 const AGENT_CONFIG = {

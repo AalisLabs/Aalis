@@ -7,6 +7,7 @@ import draw from '../../packages/plugin-draw/src/index.js';
 import codeRunner from '../../packages/plugin-tool-code-runner/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 只装服务替身以满足激活依赖；不提供实际进程、文件或网络操作能力，也不调用工具 handler。
 const apps: App[] = [];
@@ -27,6 +28,7 @@ async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw
     host.provide.use(processService, {} as never);
   }
   await app.plugin(plugin, config);
+  await pluginsSettled(app);
   return {
     state: app.plugins.getStatus().find(p => p.instanceId === plugin.name),
     registry,

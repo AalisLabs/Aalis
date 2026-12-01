@@ -16,13 +16,12 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 管理操作撞上 activating 窗口（apply 还没返回）时的行为用例。
 //
-// 拆卸方一律「先写目标态、再对还在初始化的 ctx disposeAsync」——管理动作的写入在后、以它为准，
-// 激活收尾以「本次激活没有开始关闭」为继续条件（已被拿下的，收尾时不再写状态）。
-// bounce = retireBatch(pending) + 评估；required 下游看容器现态，optional 不级联重启。
+// 拿下的一方一律「先在登记上写去向（目标、卸载），再把还在初始化的激活定下要关」——以管理动作写的去向为准，
+// 激活落定时以「本次激活没有被定下要关」为继续条件（已被定下要关的，落定时不再写结局）。
+// reload = 把主体连同去掉它之后站不住的一起定下要关，关完各自再评估；required 下游看容器现态，optional 不级联重启。
 //
-// 新旧实例不同时在跑，由两项检查分担：同一 entry 靠「激活记录未清不重新激活」
-// （bounce 路径，白盒读 PluginRecord.activation），同 id 重装靠注册表查重
-// （unload 在拆卸完成后才 delete，窗口内 register 被 plugins.has 挡下）。
+// 新旧实例不同时在跑，由两项检查分担：同一条登记靠「上一次激活关完之前不起新的」（关的期间显示 deactivating），
+// 同 id 重装靠注册表查重（unload 在关完之后才离开注册表，窗口内 register 被查重挡下）。
 //
 // 时序不靠 sleep 赌：apply / onDispose 进门时解析 entered、卡在 gate 上，
 // 「管理操作发起时对方必定还没返回」是结构保证。
@@ -113,7 +112,7 @@ describe('unload 撞上 activating 窗口', () => {
 });
 
 describe('disable 撞上 activating 窗口', () => {
-  it('终态锁定 disabled，不被激活收尾覆写回 active；服务已拆', async () => {
+  it('去向锁定 disabled，不被激活落定时覆写回 active；服务已撤', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
     const registering = app.plugin(definition);
@@ -135,7 +134,7 @@ describe('disable 撞上 activating 窗口', () => {
 });
 
 describe('disable 终态窗口内 provider 重载不得复活消费者', () => {
-  it('disable 还没完成时 provider 被 bounce：消费者终态锁 disabled，不被评估复活', async () => {
+  it('disable 还没完成时 provider 被 reload：消费者终态锁 disabled，不被评估复活', async () => {
     const { app, host, trace } = makeWorld();
     const provider = definePlugin({
       name: 'prov',
@@ -169,9 +168,9 @@ describe('disable 终态窗口内 provider 重载不得复活消费者', () => {
 
     const disabling = app.plugins.disable('cons');
     await disposeEnteredP;
-    const bouncing = app.plugins.updateConfig('prov', { v: 2 });
+    const reloading = app.plugins.reload('prov', { config: { v: 2 } });
     releaseDispose();
-    await Promise.all([disabling, bouncing]);
+    await Promise.all([disabling, reloading]);
     await pluginsSettled(app);
 
     expect(app.plugins.getPlugin('cons')?.state).toBe('disabled');
@@ -215,9 +214,9 @@ describe('provider 重载时 activating 的 required 下游一并收敛', () => 
     const registering = app.plugin(consumer);
     await enteredP;
 
-    const bouncing = app.plugins.updateConfig('prov', { v: 2 });
+    const reloading = app.plugins.reload('prov', { config: { v: 2 } });
     release();
-    await Promise.all([registering, bouncing]);
+    await Promise.all([registering, reloading]);
     await pluginsSettled(app);
 
     expect(trace.filter(t => t.startsWith('cons:apply'))).toEqual(['cons:apply#1', 'cons:apply#2']);
@@ -246,6 +245,7 @@ describe('error 终态的不变量：激活记录已清', () => {
     const ok = await app.plugins.enable('boom');
     expect(ok).toBe(true);
     expect(attempts).toBe(2);
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('boom')?.state).toBe('error');
   });
 });
@@ -268,7 +268,7 @@ describe('disable 撞 activating 且 apply 抛错：catch 段不再写状态', (
   });
 });
 
-describe('级联拆卸窗口内 disable：终态不被拆卸收尾覆写', () => {
+describe('连带关闭期间 disable：去向不被关完时覆写', () => {
   it('提供者卸载、连带拆卸消费者途中停用消费者：终态 disabled，提供者回来也不重新激活', async () => {
     const { app, trace } = makeWorld();
     let releaseDispose!: () => void;
@@ -346,8 +346,8 @@ describe('unload 拆卸未完成时同 id 重装', () => {
     const unloading = app.plugins.unload('gated');
     await disposeEnteredP;
 
-    await app.plugin(make());
-    expect(app.plugins.getPlugin('gated')?.state).toBe('disposed');
+    expect(await app.plugin(make())).toBe(false);
+    expect(app.plugins.getPlugin('gated')?.state).toBe('deactivating');
     expect(trace.filter(t => t === 'apply')).toHaveLength(1);
 
     releaseDispose();
@@ -403,7 +403,7 @@ describe('并发双 unload', () => {
     expect(host.services.use.get(gatedSvc)).toEqual({ alive: true });
   });
 
-  it('两次卸载之间同一个 id 被重新登记：先卸载的那一次收尾时不把新登记扫出注册表', async () => {
+  it('卸载与同一个 id 的重新登记交错：卸载不把新登记扫出注册表', async () => {
     const { app } = makeWorld();
     const hold = deferred();
     let rounds = 0;
@@ -416,7 +416,7 @@ describe('并发双 unload', () => {
         },
       });
     await app.plugin(make());
-    // restarter 的重启与 gated 的卸载一起关完：它再起来的那次评估夹在两次卸载各自的收尾之间，apply 里重新登记 gated
+    // restarter 的重启与 gated 的卸载一起关完：restarter 再起来时 apply 里重新登记 gated，与两次卸载的返回交错
     let restarts = 0;
     let registered: Promise<boolean> | undefined;
     await app.plugin(
@@ -429,24 +429,24 @@ describe('并发双 unload', () => {
         },
       }),
     );
-    const bouncing = app.plugins.bounce('restarter');
+    const reloading = app.plugins.reload('restarter');
     const unloading = [app.plugins.unload('gated'), app.plugins.unload('gated')];
     hold.resolve();
-    await Promise.all([bouncing, ...unloading]);
+    await Promise.all([reloading, ...unloading]);
     expect(await registered).toBe(true);
     expect(rounds).toBe(2);
     expect(app.plugins.getPlugin('gated')?.state).toBe('active');
   });
 });
 
-describe('updateConfig 撞上 activating 窗口', () => {
+describe('reload 换配置撞上 activating 窗口', () => {
   it('旧实例先排空、新实例再以新配置激活（严格串行，不同期）', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
     const registering = app.plugin(definition, { n: 1 });
     await entered;
 
-    const updating = app.plugins.updateConfig('gated', { n: 2 });
+    const updating = app.plugins.reload('gated', { config: { n: 2 } });
     release();
     expect(await updating).toBe(true);
     await registering;
@@ -464,8 +464,8 @@ describe('updateConfig 撞上 activating 窗口', () => {
   });
 });
 
-describe('管理动作排定关闭计划后，仍在初始化的激活当即 abort', () => {
-  it('停用提供者：初始化中的依赖方先被 abort，另一个依赖方的收尾才开始', async () => {
+describe('管理动作把仍在初始化的激活定下要关时，当场断开它的取消信号', () => {
+  it('停用提供者：初始化中的依赖方在定下的同步段里被 abort；已激活的依赖方此刻信号未断，开始关之后才清理', async () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     const svc = defineService<{ v: number }>('zz-abort-order');
@@ -477,11 +477,15 @@ describe('管理动作排定关闭计划后，仍在初始化的激活当即 abo
         apply: ({ provide }) => void provide.use(svc, { v: 1 }),
       }),
     );
+    let activeSignal!: AbortSignal;
     await app.plugin(
       definePlugin({
         name: 'active-dep',
         uses: { s: svc, lifecycle },
-        apply: ({ lifecycle }) => void lifecycle.use.onDrain(() => void order.push('drain:active-dep')),
+        apply({ lifecycle }) {
+          activeSignal = lifecycle.use.signal;
+          lifecycle.use.onDispose(() => void order.push('dispose:active-dep'));
+        },
       }),
     );
     const entered = deferred();
@@ -499,8 +503,13 @@ describe('管理动作排定关闭计划后，仍在初始化的激活当即 abo
       }),
     );
     await entered.promise;
-    await app.plugins.disable('prov');
+    const disabling = app.plugins.disable('prov');
+    expect(order).toEqual(['abort:starting-dep']);
+    expect(activeSignal.aborted).toBe(false);
+    expect(app.plugins.getPlugin('active-dep')?.state).toBe('deactivating');
+    await disabling;
     await pluginsSettled(app);
-    expect(order).toEqual(['abort:starting-dep', 'drain:active-dep']);
+    expect(order).toEqual(['abort:starting-dep', 'dispose:active-dep']);
+    expect(activeSignal.aborted).toBe(true);
   });
 });

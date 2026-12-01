@@ -1159,35 +1159,22 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 关停收尾：仍 `active` 的会话立即收口并落盘。
+   * 关闭：仍 `active` 的会话收口为 `completed`，清定时器，整批落盘；之后的改动不再排落盘定时器。
    *
    * 枚举没有 interrupted：回合结束（含用户停止 / abort）既有收口就是 `completed`，
-   * 关停打断在飞回合与那条路径同义，沿用同一状态，不新造值。
-   * waiting / completed / error / archived 不是在飞，原样保留。
+   * 关闭时打断进行中的回合与那条路径同义，沿用同一状态，不新造值。
+   * waiting / completed / error / archived 不是进行中，原样保留。
    *
-   * 第一方栈由 core 关停编排（optional 环成员先全部 drain）与回合结束时的收口（{@link endTurn}）处理；
-   * 此处兜的是未装 agent 或钩子未挂上的路径。
-   * persist 也在这里立刻刷，不走 1s debounce——onDispose 的 shutdown 仍会再刷一次。
+   * 不靠回合结束时的收口（{@link endTurn}）：agent 与本插件互为 optional，关闭没有先后，进行中的回合可能在这次落盘之后才
+   * 结束，那时的收口不再落盘；没装 agent 时也没有回合结束。
    */
-  async settleActiveOnDrain(): Promise<void> {
-    let closed = 0;
+  async shutdown(): Promise<void> {
+    this.closed = true;
     for (const session of this.sessions.values()) {
       if (session.status !== 'active') continue;
       session.status = 'completed';
       session.updatedAt = Date.now();
-      closed++;
     }
-    if (closed > 0) this.dirty = true;
-    if (this.persistTimer) {
-      clearTimeout(this.persistTimer);
-      this.persistTimer = null;
-    }
-    await this.persist();
-  }
-
-  /** 强制持久化并清理定时器 */
-  async shutdown(): Promise<void> {
-    this.closed = true;
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
@@ -1340,9 +1327,8 @@ const uses = {
   /** 会话档案与消息历史的唯一落点：没有 memory 就没有会话管理 */
   memory,
   /**
-   * 删除会话清数据时经它的 clearing 按住这个会话；另为 agent:* 钩子的键类型。
-   * 第一方栈由 core 关停编排（optional 环成员先全部 drain）与回合结束时的收口处理；
-   * 此处 onDrain 兜的是未装 agent 或钩子未挂上的路径。
+   * 删除会话清数据时经它的 clearing 按住这个会话；另为 agent:* 钩子的键类型。agent 也以 optional 用会话管理，两边关闭
+   * 没有先后：进行中的会话由本插件清理时自己收口（见 SessionManager.shutdown）
    */
   agent: optional(agent),
   /** 自动标题的模型来源（没有 LLM 时退回用户消息首段） */
@@ -1443,10 +1429,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 自动标题：只给带创建来源的根会话（WebUI 新建的、终端建的）生成，在首条消息时生成、不等回复；IM 房间不生成，
   // owner 从 WebUI 往房间插话也不拿来给房间起名。异步生成，不阻塞消息处理；直接传入这条消息，不依赖历史
-  /**
-   * 在途的标题生成，按会话 id：同一会话同时只生成一份；收尾时等它们落定（信号已断，模型调用停在当前这一步），之后
-   * onDispose 刷盘
-   */
+  /** 在途的标题生成，按会话 id：同一会话同时只生成一份；清理时先等它们落定再落盘 */
   const titling = new Map<string, Promise<unknown>>();
   events.use.on('inbound:message', (msg: IncomingMessage) => {
     const { sessionId } = msg;
@@ -1459,19 +1442,12 @@ async function run(caps: Caps): Promise<void> {
       .finally(() => titling.delete(sessionId));
     titling.set(sessionId, work);
   });
-  lifecycle.use.onDrain(async () => {
+  // 停用、重载、卸载与停机都走这里：先等在途的标题生成落定（信号在开始关时已断，模型调用停在当前这一步），再收口仍为
+  // active 的会话、整批落盘，生成好的标题随这次落盘写下。memory 是 required，它的提供者等本插件关完才开始关
+  lifecycle.use.onDispose(async () => {
     while (titling.size > 0) await Promise.all(titling.values());
-  }, '等在途的标题生成');
-
-  // 关停收尾：仍 active 的会话在 onDrain 收口并落盘。
-  // 第一方栈由 core 关停编排（optional 环成员先全部 drain）与回合结束时的收口处理；
-  // 此处兜的是未装 agent 或钩子未挂上的路径。
-  // 持久化仍走 onDispose：覆盖 bounce / unload / updateConfig 等全部拆卸路径
-  // （只在全局停机触发的话，热重载即丢会话元数据）。
-  // 异步收尾由编排层的 disposeAsync 等待完成；停机，以及单独热重载、禁用唯一的 memory 提供者时，本插件关完
-  // memory 提供者才收尾。shutdown() 幂等：清 timer + 置 dirty + 落盘。
-  lifecycle.use.onDrain(() => manager.settleActiveOnDrain(), '收口在飞会话');
-  lifecycle.use.onDispose(() => manager.shutdown());
+    await manager.shutdown();
+  }, '等在途的标题生成，收口进行中的会话并落盘');
 
   logger.use.info('会话管理服务已启用');
 }

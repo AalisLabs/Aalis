@@ -1402,6 +1402,7 @@ describe('plugin-file-reader: read_uploaded_file', () => {
   it.each([-1, 2.5])('toolDefaultMaxLength 为 %s：读配置时报配置错误，实例转为出错', async toolDefaultMaxLength => {
     const fx = await setup({ toolDefaultMaxLength });
     try {
+      await pluginsSettled(fx.app);
       const entry = fx.app.plugins.getPlugin(fileReaderPlugin.name);
       expect(entry?.state).toBe('error');
       expect(String(entry?.error)).toContain('toolDefaultMaxLength');

@@ -38,7 +38,7 @@ export default definePlugin({
 
 ## uses 与装配
 
-只装配声明了的：`apply` 只收到 `uses` 里声明的各项。`uses` 说明插件依赖什么，激活条件与关停编排据此安排；它不是授权边界，插件是同进程的可信代码，经 `services` 能动态查到任何服务（见 [安全模型](../concepts/security-model.md)）。Core 基础服务与第三方服务共用容器与装配路径——都是描述符，放进 `uses`，每一项装配成一个选择层，业务层由各自的 `bind` 生成。
+只装配声明了的：`apply` 只收到 `uses` 里声明的各项。`uses` 说明插件依赖什么，激活条件与关闭的先后据此安排；它不是授权边界，插件是同进程的可信代码，经 `services` 能动态查到任何服务（见 [安全模型](../concepts/security-model.md)）。Core 基础服务与第三方服务共用容器与装配路径——都是描述符，放进 `uses`，每一项装配成一个选择层，业务层由各自的 `bind` 生成。
 
 ```typescript
 import { definePlugin, optional, logger, provide } from '@aalis/core';
@@ -65,7 +65,7 @@ export default definePlugin({
 - **required**（未包 `optional` 的服务）：计入激活条件。缺席则插件 `pending`，恢复后重新激活。
 - **optional**：不计入激活条件；选择层与业务层与 required 完全相同，只差在是否计入激活条件。
 - **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径；提供者按调用方身份交出属于该激活的接口，声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
-- 声明了就计入关停编排（required 与 optional，访问与否无关）。
+- required 计入关闭的先后（访问与否无关）：提供者等 required 它的插件关完才开始关；optional 不参与。
 
 `optional()` 的包装标记只有造出它的那一份 core 认得；描述符自有 `optional` 字段不算。
 
@@ -73,7 +73,7 @@ export default definePlugin({
 
 | 描述符 | 业务层（`caps.x.use`） | 作用 |
 |---|---|---|
-| `lifecycle` | `LifecycleCap` | `id`、`signal`、`onDrain`、`onDispose` |
+| `lifecycle` | `LifecycleCap` | `id`、`signal`、`onDispose` |
 | `logger` | `Logger` | 这次激活的日志器 |
 | `config` | 只读对象 | 这次激活的插件配置视图。配置文档是宿主提供的另一项服务，见下方 `host-config` |
 | `provide` | `Provide` | 唯一的服务发布入口 |
@@ -125,7 +125,7 @@ export default definePlugin({
 - `exclusive`：独占这个服务名；与已有登记冲突、或该条目存在期间添加其他提供者，都会抛错。Core 基础服务与第三方使用同一规则
 - `entryId`：条目的逻辑身份（偏好、展示与 `of(id)` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 与 `of(id)` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
 
-关停依赖按实际提供者身份建立。
+关闭的先后按登记归属算：一次激活登记了哪些服务，就等 required 这些服务的插件关完，同名的几家提供者都等。
 
 ## 选择层与业务层
 
@@ -163,7 +163,7 @@ interface ProviderEntry<B> {
 - `list()` 条目的 `use` 钉在那一条登记上：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去。
 - 一段操作（先读后写、先查后删、算向量与记下模型标识）要落在同一家上，取选中那一条的句柄：`const v = caps.x.list().find(p => p.selected)?.use`，选不到时是 `undefined`；要选不到时照样抛不可用错误，写 `?? caps.x.use`。途中那一家撤回，后续访问抛错，不会落到另一家上。比较身份就比条目 id，如 `caps.trigger.list().find(p => p.selected)?.id === caps.lifecycle.use.id`。
 - 要用提供者建立长期状态（SDK 句柄、订阅）走 `follow`。
-- 只要知道这个服务的提供者或选择可能变了（提供者上线、下线、偏好切换）走 `watch(fn)`：不说明变了什么，回调里重读 `list()`、`present`。登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、本激活已开始关闭的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。
+- 只要知道这个服务的提供者或选择可能变了（提供者上线、下线、偏好切换）走 `watch(fn)`：不说明变了什么，回调里重读 `list()`、`present`。登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、本激活已被定下要关的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。
 
 ### 句柄的边界
 
@@ -192,7 +192,7 @@ apply({ llm, lifecycle }) {
 }
 ```
 
-- **attach 必须同步**返回 `void` 或清理函数。返回 thenable 会被接住并 warn，该 Promise 的拒绝不会逃逸（拒因另记一条 warn），也**不会**被当成 cleanup。
+- **attach 必须同步**返回 `void` 或清理函数，返回值不是函数就当没有清理。
 - 选得到即以选中那一家的业务句柄调 attach；换人时先跑上次返回的清理，等它的 Promise **落定**（完成或被拒——被拒只记 warn，不代表资源已释放）之后才以新选中那一家的句柄调 attach。选不到时只清理。
 - 交给 attach 的句柄钉在挂上的那一条登记上：那一家撤回、或同一个 id 换了新实例，它仍打到原来那一家，直到这次挂载的清理落定，之后访问抛错。
 - 等待期间再换人只跟到最新的。关闭或退订之后不再挂载，哪怕旧清理后来才落定。
@@ -213,7 +213,7 @@ apply({ services }) {
 
 插件的业务调用只经 `uses` 声明的选择层。`get` / `all` 只用来查某个服务在不在、列出运行期服务名的提供者，以及取身份键（如按宿主实例记录）；声明会成环或自依赖、只能动态查的，在调用处写明原因。展示与对外输出（管理面列表、HTTP 回包、日志）用 `inspect`，不用 `all()`：后者的条目带实例，直接序列化会把提供者连同内部状态（如密钥）一起带出去。
 
-`get` / `all` 给的是原始实例，按全局口径解析（不看本插件偏好），不享有业务句柄的转发语义。查到的服务**不是声明依赖**：不计入激活条件，不自动重绑，不产生依赖边，关停期可能拿空。需要声明等待与跟随就写进 `uses`。动态查内置服务拿到的是提供者函数，不是门面：以调用方自己的身份调用才得到它自己的接口，认不出的身份即抛错。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件并入同批先关，`follow` 由提供者在切断后驱动交接。
+`get` / `all` 给的是原始实例，按全局口径解析（不看本插件偏好），不享有业务句柄的转发语义。查到的服务**不是声明依赖**：不计入激活条件，不自动重绑，不排关闭的先后，提供者关闭期间可能拿空。需要声明等待与跟随就写进 `uses`。动态查内置服务拿到的是提供者函数，不是门面：以调用方自己的身份调用才得到它自己的接口，认不出的身份即抛错。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，`follow` 由提供者在开始关时驱动交接。
 
 `services.use.inspect(key, { for? })` 只读登记元数据（`contextId` / `seat` / `priority` / `label` / `exclusive` / `selected`，选中的那一条另带 `basis`；`seat` 是登记方，宿主的根是空串，插件是它的实例 id），不含实例：给 `for`（插件实例 id）即按那个插件的解析顺序排列，与它自己的 `list()` 同一条规则；不给即全局口径。
 
@@ -236,43 +236,48 @@ async apply({ lifecycle }) {
 
 两个 abort 时机：
 
-- `apply` 尚未完成时被拿下（停机；`disable` / `unload` / `bounce` 针对它，或随这样的动作连带到它；失去 required 服务；它所靠的提供者初始化失败）：关闭计划排定后立即 abort。
-- 其余情形：在本激活的收尾段开始时 abort，`onDrain` 回调执行时已断。依赖方先关闭时，提供者的 `signal` 仍未断。
+- `apply` 尚未完成时被拿下（停机；`disable` / `unload` / `reload` 针对它，或随这样的动作连带到它；失去 required 服务；它所靠的提供者初始化失败）：被定下要关的那一刻 abort，在它自己 `apply` 的同步段里被定下的也一样。
+- 其余情形：在本激活开始关的那一刻 abort，`onDispose` 回调执行时已断。被定下要关之后，它先等 required 它的插件关完，这段时间它的 `signal` 未断、它照常工作。
 
 reason 是 name 为 `'AbortError'` 的 `DOMException`。abort 监听器同步执行，不得抛错：监听器的异常由宿主运行时按未捕获异常处理（Node 下 runtime 会因此退出进程）。
 
-### `onDrain` / `onDispose`
+### `onDispose`
 
 ```typescript
-lifecycle.use.onDrain(async () => {
-  await persistPendingWork(); // 停接新活、把在手的数据交给下层并等它确认
-}, 'flush');
-
 lifecycle.use.onDispose(async () => {
   await conn.close();
 }, 'db');
+
+lifecycle.use.onDispose(async () => {
+  await persistPendingWork(); // 停下在手的活、把数据交给 required 的下层并等它确认
+}, 'flush');
 ```
 
-- **onDrain**（收尾段，最先执行）：此刻本激活登记的服务都还没撤回；它声明的依赖与挂在别的插件服务上的登记在不在，由下文的关停编排决定。依赖交接（把最后一笔交给还活着的提供者）放这里。
-- **onDispose**（清理段）：本激活的对外登记已撤回；依赖可能已不可用，只释放自己的资源。
-- 都可以返回 Promise。编排层在 unload / disable / bounce、依赖丢失的拆卸、激活失败的回滚与停机路径上走分阶段关闭，会等待异步清理。
+- 执行时本激活对外的登记（发布的服务、登记到别的服务上的条目）已经撤回，不再有新的调用进来；它 required 的服务都还在（提供者等本激活关完才开始关，见下文），optional 的不保证在。停下在手的活、把数据交给 required 的下层并等待确认、释放自有资源，都放在这里。
+- 按登记的逆序逐个等：上例中后登记的 `flush` 先执行，落定之后才执行 `db`。都可以返回 Promise。unload / disable / reload、依赖丢失、激活失败的回滚与停机都走到，会等待异步清理。
 - `label` 仅进诊断日志，抛错时点名。
 
-关闭一律异步：「已开始关闭」的标记在发起关闭时同步设置，`onDrain`、撤回与 `onDispose` 不在发起关闭的调用方的栈上执行（abort 监听器除外）。关停编排以激活为单位，分收尾（drain）与关闭（close）两阶段。边只来自框架管理的关系：声明的依赖（required 与 optional，含尚未访问的 optional）在编排那一刻的全部提供者，以及存活的托管绑定与尚未落地的撤回。不追踪动态查询拿到的原始实例。
+关闭一律异步。一次激活的关闭有三个时刻：
 
-承诺按依赖形状分三种，不是一条无条件规则：
+- **被定下要关**（管理动作点到它、它不再站得住、它初始化失败、停机）：同步设关闭标记，此后经它的 `provide`、`follow`、`registrar` 与 `watch` 的新登记被拒收（同一次激活只记一条 warn），`onDispose` 与 `track` 照常登记，状态显示 `deactivating`；初始化还没成功返回的，`signal` 这一刻 abort。这一刻不撤任何登记：已激活的照常工作，它发布的服务照常被选中。
+- **开始关**：等 required 它所发布服务的、自己也被定下要关、还没关完的激活都关完之后；没有要等的，在定下之后的下一个微任务。这一刻在同一个同步段里 abort `signal`、撤回它发布的全部服务条目与它经 `registrar` 登记到别处的条目、驱动挂在它服务上的跟随者交接。之后依次：等它的 `apply` 落定 → 等跟随者交接落定 → 撤回链（`follow` 返回的清理、`track`）→ 清理链（`onDispose`）。
+- **关完**：状态按去向显示，等它关完的提供者得以开始关，同一个 id 可以再起。
 
-1. 插件用别的插件的服务（声明的 required 与 optional，全部提供者）：同一张计划里的、以及计划排定时已在别的计划里关着的消费者，整个 close 完，提供者才 drain。
-2. 根激活使用插件的服务（宿主经 `app.bind` 取用）：根 drain 先于该插件的 close，根 `onDrain` 期间该插件尚未关闭（可能已 drain）。
-3. 插件使用根激活登记的服务（基础服务、宿主服务，以及宿主经 `app.bind({ provide })` 发布的服务）：不加边，归属保证插件 close 先于根 close；这不保证根还没 drain。
+撤回与清理都不在发起关闭的调用方的栈上执行（`apply` 还没成功返回就被定下要关时的 abort 监听器除外）。不追踪动态查询拿到的原始实例。
 
-环：先只让仅被 optional 边挡着的成员 drain（不告警），required 消费者仍先关完；环内每个成员的 drain 都被 required 边挡着时，环内成员先全部 drain 再关并告警：drain 期间双方都能调用对方，`onDispose` 时提供者可能已收尾。环外与归属约束不松。单独 unload / disable / bounce 提供者时，去掉它之后站不住的插件（站得住见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）并入同一批关闭，上述交接同样成立；提供者因 required 依赖丢失被拿下、或发布服务之后初始化失败回滚时同此；这覆盖动作发起时处于 active 或仍在初始化的插件；并发管理动作里已在收尾、依赖本次要关的插件所提供服务的下游，本次动作等它关完才让提供者收尾。提供者自己的清理之前，挂在它上面的 `follow` 都先清理完：跟随方已在关闭中也一样，这一条 `follow` 的清理因此可能早于跟随方自己的收尾。这里保证的是框架的调用顺序与等待：插件若在 drain 中自行撤回服务或关闭连接，框架无法维持该实现可用；业务交接仍须返回可等待的 Promise，并处理失败。
+关闭的先后只看 required：
 
-关闭回调不能等待同一计划中排在自身之后的阶段。例如在 `onDrain` 中 `await app.stop()`（或返回这个 Promise）：停机要等这次收尾完成，收尾又在等停机完成，两者就会互等。收尾应等待数据交接本身完成，再由计划继续执行后续阶段。计划外的调用者仍可 `await app.stop()` 等实际关闭完成；重复请求加入已有关闭，不改变计划顺序，也不会提前兑现。对本插件所依赖的提供者（optional 也算）做管理动作同理：那份计划要等本插件关完才让提供者收尾，在 `onDrain` 或 `onDispose` 里 await 它会互等。动作的对象与本插件无关时也可能互等：它本身、或用到它的插件，与本插件在同一批关闭里且排在本插件之后时，那份计划要等它们关完。关闭回调里要发起管理动作就不要等它。
+1. 插件用别的插件的服务（声明为 required 的，按服务名，同名几家提供者都算）：提供者等 required 它的、也被定下要关的插件关完才开始关，含它被定下之后、开始关之前才被定下的。optional 不参与：optional 的提供者与使用方谁先谁后不定。没有依赖关系的插件之间没有先后，同时关。
+2. 插件使用根激活登记的服务（基础服务、宿主服务，以及宿主经 `app.bind({ provide })` 发布的服务）：根等全部插件激活关完才开始关，插件清理时这些服务都还在。
+3. 根激活使用插件的服务（宿主经 `app.bind` 取用）：不让插件等根。根的清理执行时插件都已关完，用不到插件的服务。
 
-异步清理逐项等到落定，没有时限：等外部资源（网络、子进程）的清理由插件自己设上限。
+required 互相等（成环）的几个合成一组：一起等组外的使用方，同一个同步段里一起开始关，彼此不排先后，并告警；这几个清理时对方的服务已不在。只靠 optional 连成的环不算环。一个激活迟迟关不完，只拖住等它的提供者与宿主的根（required 这些提供者的登记要等提供者回来才再起），不拖住别的激活。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）与它一起被定下要关，上述先后同样成立；提供者因 required 依赖丢失被拿下、或发布服务之后初始化失败回滚时同此；这覆盖动作发起时处于 active 或仍在初始化的插件；之前已被别的动作定下要关、还没关完、required 它所发布服务的插件，提供者同样等它关完。提供者开始关的那一刻，挂在它所提供服务上的 `follow` 就地被驱动交接，旧清理落定之后提供者才清理：跟随方已被定下要关、还没开始关的也一样，这一条 `follow` 的清理因此可能早于跟随方自己开始关。这里保证的是框架的调用顺序与等待：插件若在清理中自行撤回服务或关闭连接，框架无法维持该实现可用；业务交接仍须返回可等待的 Promise，并处理失败。
 
-`apply` 尚未完成就被关闭的激活，`signal` abort 之后在其收尾段等 `apply` 落定，再执行收尾与清理；这期间 `provide`、`follow`、`registrar` 与 `watch` 的登记被拒收，`onDrain`、`onDispose` 与 `track` 登记的清理照常执行。旧实例关完之前同一 id 不启动新实例（见 [plugin.md](plugin.md#旧实例关完之前不启动新实例)）。`register()` 会一直等一个不返回的 `apply`，直到它被拿下（停用、卸载、重启、停机、失去 required 服务或它所靠的提供者初始化失败）。
+关闭回调不能等待要等本激活关完才落定的事。例如在 `onDispose` 中 `await app.stop()`（或返回这个 Promise）：停机要等这次清理完成，清理又在等停机完成，两者就会互等。别处的调用者仍可 `await app.stop()` 等实际关闭完成；重复调用拿到同一次停机，不会提前兑现。对本插件 required 的提供者（直接 required，或隔着别的插件）做管理动作同理：提供者等本插件关完才开始关，在 `onDispose` 里 await 它会互等。对别的插件的管理动作在这里等也可能互等，`onDispose` 里要发起管理动作就不要等它；跟随（`follow`）的清理里同样不要等对被跟随的提供者的管理动作，也不要等本激活的 `signal`：被跟随的提供者开始关时先等这次清理落定，那时本激活可能还没开始关、`signal` 还没断，它若正 required 着本激活发布的服务，两边互等。调用约束见 [插件管理](plugin.md) 的管理动作口径。
+
+异步清理逐项等到落定，没有时限：等外部资源（网络、子进程）的清理由插件自己设上限。一个插件的清理不返回，它一直显示 `deactivating`，等它的提供者、宿主的根与 `App.stop()` 都一直等着。
+
+旧实例关完之前同一 id 不启动新实例（见 [plugin.md](plugin.md#旧实例关完之前不启动新实例)）。`register()` 会一直等一个不返回的 `apply`，直到它被拿下（停用、卸载、重载、停机、失去 required 服务或它所靠的提供者初始化失败）。
 
 ## 宿主入口
 
@@ -281,7 +286,7 @@ lifecycle.use.onDispose(async () => {
 - `app.plugin(definition, config?, instanceId?, options?)`：注册定义对象，配置与禁用标记由宿主传入；登记多个就连着调
 - `app.bind(uses)`：按与插件同一套描述符为**根激活**装配各项选择层（如 `app.bind({ provide }).provide.use(...)`），登记归属根激活、随 App 停止撤回
 - `app.plugins` / `app.logger`
-- `app.stopping`：应用是否已开始停机。插件读不到它，插件的收尾用 `lifecycle` 的 `signal`、`onDrain`、`onDispose`
+- `app.stopping`：应用是否已开始停机。插件读不到它，插件关闭时用 `lifecycle` 的 `signal`、`onDispose`
 
 插件拿的是自己激活的绑定，不复用 `app.bind` 的那一份。
 
@@ -292,9 +297,10 @@ lifecycle.use.onDispose(async () => {
 | 部分 | 职责 |
 |---|---|
 | `kernel/DisposableChain` | 逆序执行、逐项等待异步清理，链取走后才登记的异步清理交给宿主记着；不认识服务或插件 |
-| `infrastructure/Resources` | 一次激活的资源记录与关闭过程：收尾、撤回、清理三条链，初始化等待，进行中工作的记录；收尾、撤回、清理三段结束前各等还没落定的工作 |
-| `orchestration/Activation` | 内部身份、配置视图、资源记录、根名下的插件激活和依赖边；不提供原语操作门面 |
-| `orchestration/ActivationHost` | 创建激活、经根激活登记内置服务、按 `uses` 装配能力；关闭时按归属一次同步切断本激活的原语登记 |
+| `infrastructure/Resources` | 一次激活的资源记录与关闭过程：关闭标记，撤回、清理两条链，初始化等待，进行中工作的记录；撤回、清理两段结束前各等还没落定的工作 |
+| `orchestration/Activation` | 内部身份、配置视图、资源记录、声明的依赖与关闭的进度；不提供原语操作门面 |
+| `orchestration/ActivationHost` | 创建激活、经根激活登记内置服务、按 `uses` 装配能力；开始关时按归属一次同步切断本激活的原语登记 |
+| `orchestration/ClosingOrder` | 激活之间的关闭先后：被定下要关的激活等 required 它所发布服务的、也被定下要关的激活关完才开始关；required 互相等的几个合成一组一起开始关 |
 | `composition/core-services` | 内置五项的描述符与提供者：提供者按调用方身份交出这次激活的 `lifecycle` / `provide` 等接口 |
 | `composition/descriptors`、`plugin-definition` | 服务与插件定义、类型推导，以及资源口契约 |
 | `composition/binding` | 选择层与活句柄、资源口：观察选中的提供者变化，负责 `follow` 交接、`registrar` 登记与逐条撤回 |

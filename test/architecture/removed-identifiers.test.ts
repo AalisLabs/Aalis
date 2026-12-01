@@ -430,6 +430,17 @@ const REMOVED: Array<[string, string]> = [
   ['namesOf', '服务容器按登记方列它登记的服务名，用来核对 provides 声明：谁在提供看 services.inspect 每一条的 seat'],
   ['provides-not-registered', '声明了 provides 却没登记的失败码，随插件定义的 provides 删掉：谁在提供看实际的登记'],
   ['beginShutdown', '停机分成冻结与执行两步时的第一步：停机是一步，进入停机态的同一个同步段里冻好计划'],
+  ['lifecycle.onDrain', '收尾回调：一次激活的关闭只有清理一段，停下在手的活与交数据都放 onDispose'],
+  ['lifecycle.use.onDrain', '收尾回调：一次激活的关闭只有清理一段，停下在手的活与交数据都放 onDispose'],
+  ['`onDrain`', '收尾回调：一次激活的关闭只有清理一段，停下在手的活与交数据都放 onDispose'],
+  ['收尾回调', '收尾回调：一次激活的关闭只有清理一段，停下在手的活与交数据都放 onDispose'],
+  // bounce 是常见的词尾（debounce），只登记旧接口的调用与行文写法
+  ['.bounce(', '插件管理面的重启入口：重启、换配置、换定义并成 reload'],
+  ['`bounce`', '插件管理面的重启入口：重启、换配置、换定义并成 reload'],
+  ['.updateConfig(', '插件管理面的换配置入口：重启、换配置、换定义并成 reload'],
+  ['`updateConfig`', '插件管理面的换配置入口：重启、换配置、换定义并成 reload'],
+  ['close-plan', '按收尾与关两阶段排关闭的计划所在的模块：关闭的先后只看 required，被定下要关的等用它的都关完'],
+  ['关闭计划', '按收尾与关两阶段排关闭的计划：关闭的先后只看 required，被定下要关的等用它的都关完'],
   [
     'pluginSnapshots',
     '判缺另造插件快照的入口：unmetDependencies 直接收插件状态与 servicesBySeat，有没有提供者与往下追根读同一份服务登记',
@@ -474,6 +485,7 @@ const PAGE_SYNTAX_EXEMPT = [
 /** [包目录, 标识, 删掉的是什么]：只在这个包的源码与 package.json 里查 */
 const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['core', 'onReady', '应用启动完毕才跑的回调'],
+  ['core', 'onDrain', '收尾回调'],
   ['plugin-webui-server', 'doctor:updated', '旧 /ws 上诊断页的刷新特判'],
   ['plugin-webui-server', 'api-todo-list', '旧 /ws 推送待办'],
   [

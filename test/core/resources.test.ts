@@ -3,6 +3,7 @@ import type { Logger } from '../../packages/core/src/infrastructure/logger.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { deferred } from '../helpers/deferred.js';
 
+/** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
 function world(options: { afterCleanup?: () => void } = {}) {
@@ -18,7 +19,7 @@ function world(options: { afterCleanup?: () => void } = {}) {
 }
 
 describe('Resources', () => {
-  it('keeps phase ordering and independent cancellation without any service or activation', async () => {
+  it('不依赖服务与激活：切断、撤回、逆序清理、收尾依次执行，单项取消各自生效', async () => {
     const calls: string[] = [];
     const { resources } = world({ afterCleanup: () => calls.push('after') });
     resources.onCut(() => calls.push('before'));
@@ -26,23 +27,23 @@ describe('Resources', () => {
     resources.onDispose(same);
     resources.onDispose(() => void calls.push('middle'));
     resources.onDispose(same)();
-    resources.onDrain(() => void calls.push('drain'));
     resources.trackWithdrawal(() => calls.push('withdraw'));
     const off = resources.track(() => void calls.push('manual'), 'manual');
     off();
     expect(resources.withdrawals.labels()).not.toContain('manual');
-    await resources.disposeAsync();
-    expect(calls).toEqual(['manual', 'drain', 'before', 'withdraw', 'middle', 'same', 'after']);
+    await resources.close();
+    expect(calls).toEqual(['manual', 'before', 'withdraw', 'middle', 'same', 'after']);
   });
 
-  it('waits for a cleanup handle received after a registration callback starts closing', async () => {
+  it('登记回调里发起关闭：回调返回之后才拿到的撤回句柄，它的异步结果照样被等到', async () => {
     const { resources } = world();
     const cleanup = deferred();
     let closing!: Promise<void>;
     let withdrew = false;
-    // This is the synchronous provider register callback. The caller receives off only after it returns.
+    // 提供者同步的 register 回调：调用方在它返回之后才拿到 off
     const register = () => {
-      closing = resources.disposeAsync();
+      resources.markClosing();
+      closing = resources.close();
       return () => {
         withdrew = true;
         return cleanup.promise;
@@ -62,7 +63,7 @@ describe('Resources', () => {
     expect(closed).toBe(true);
   });
 
-  it('tracks cleanup spawned while an earlier cleanup settles, and isolates rejection', async () => {
+  it('前一项撤回落定时又交来的撤回一并等，拒绝就地隔离', async () => {
     const { resources, warnings } = world();
     const first = deferred();
     const second = deferred();
@@ -71,7 +72,7 @@ describe('Resources', () => {
       'first',
     );
     let closed = false;
-    const closing = resources.disposeAsync().then(() => {
+    const closing = resources.close().then(() => {
       closed = true;
     });
     first.resolve();
@@ -82,12 +83,12 @@ describe('Resources', () => {
     expect(warnings.flat().map(String).join(' ')).toContain('cleanup failed');
   });
 
-  it('manual withdrawal can remove an item without executing it, while late cleanup still executes', async () => {
+  it('手动摘掉的撤回项不执行；关完之后才登记的清理就地执行', async () => {
     const { resources } = world();
     let withdrawn = 0;
     const off = resources.trackWithdrawal(() => withdrawn++);
     resources.withdrawals.remove(off);
-    await resources.disposeAsync();
+    await resources.close();
     expect(withdrawn).toBe(0);
     resources.onDispose(() => {
       withdrawn++;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   App,
+  type BindingPort,
   definePlugin,
   defineService,
   type Logger,
@@ -23,15 +24,16 @@ import {
 // 真内核与参照模型（test/helpers/reference-model.ts）跑同一批场景，查两件事：
 //   状态  每次静下来之后与停机之后，各个插件的状态合起来是模型允许的一种样子；
 //   先后  全程的生命周期事件是规则允许的一种执行（各句见 checkOrder 的说明）。
-// 另有四句在夹具里就地查：停机开始之后发起的管理动作一律被拒；停机之后显示已关闭的，正是停机开始那一刻还活着的那些；
-// 还在初始化就被拿下的激活（不论被停机、管理动作、依赖丢失还是别的插件初始化失败），取消信号当场断开；发起过的管理动作
-// 最终都落定（一直不落定的由场景的时限报出）。
-// 模型不管的那几件见它的文件头；夹具另外不查单个激活自己的时点（登记在收尾之后才撤回、收尾开始时取消信号断开、关闭之后的
-// 登记被拒收）。这些 test/core 里都另有用例。
+// 另有五句在夹具里就地查：停机开始之后发起的管理动作一律被拒；停机之后显示已关闭的，正是停机开始那一刻还活着的那些；
+// 还在初始化就被拿下的激活（不论被停机、管理动作、依赖丢失还是别的插件初始化失败），取消信号当场断开；被拿下的激活到关完
+// 之前显示正在关；发起过的管理动作最终都落定（一直不落定的由场景的时限报出）。
+// 模型不管的那几件见它的文件头；夹具另外不查单个激活自己的时点（开始关时取消信号断开、关闭之后的登记被拒收）。
+// 这些 test/core 里都另有用例。
 // 场景：几个插件、几个服务，每个插件对每个服务不相干、提供、必需或既提供又必需；初始化可以失败、可以多绕几个微任务；
-// 装载（等静下来，或不等）之后做几个管理动作（等静下来比一次，或不等），最后停机（先等静下来或不等），停机一开始把六种
-// 管理动作各发一遍。小规模的把角色表穷举一遍，另加带种子的随机场景，与一组手写的、穷举和随机都碰不到的特定场景。
-// 插件之间没有可选依赖：它参与关闭的先后，模型不管它，带上它 checkOrder 会把内核照它排出的先后报成违反。
+// 装载（等静下来，或不等）之后做几个管理动作（等静下来比一次，或不等），最后停机（先等静下来或不等），停机一开始把各种
+// 管理动作各发一遍。重载有三种：原样重启、换配置、换定义（换上另一份角色表，必需哪些、发布哪些都可能变）。
+// 小规模的把角色表穷举一遍，另加带种子的随机场景，与一组手写的、穷举和随机都碰不到的特定场景。
+// 随机场景里另有可选依赖：它不参与谁该活着，也不参与关闭的先后，模型不管它，带上它结果不该有差别。
 // 夹具只让出微任务，等某一步也只数微任务：内核不用定时器（它能用的宿主全局登记在 test/core/architecture.test.ts）。
 // 「静下来」由夹具自己认：发起过的管理动作都返回了，没有还在初始化的激活，被拿下的都关完了，并且之后连着 QUIET 个微任务没有
 // 新的事件。内核在两件看得见的事之间绕的微任务数超过 QUIET 的话，夹具会过早判定已静下来，表现为状态对不上，不会漏报。
@@ -42,18 +44,21 @@ const ONE = Number(process.env.AALIS_MODEL_SEED);
 const SEEDS = Number(process.env.AALIS_MODEL_SEEDS) || 2000;
 
 const ROLES = ['none', 'provides', 'requires', 'both'] as const;
-type Role = (typeof ROLES)[number];
+/** optional 是可选地使用这个服务，只出现在随机场景里 */
+type Role = (typeof ROLES)[number] | 'optional';
 /** 初始化怎样失败：发布之前抛错、发布之后抛错；no 是不失败 */
 const FAILS = ['throws-early', 'throws-late'] as const;
 type Fail = 'no' | (typeof FAILS)[number];
 interface ScenarioPlugin {
   /** 对每个服务的关系 */
   roles: Role[];
+  /** 换定义时换上的另一份角色表（再换一次换回原来那份）；不给就换上角色相同的另一份定义 */
+  alt?: Role[];
   fail: Fail;
   /** 初始化在发布之前、之后各多绕几个微任务；都是 0 时初始化是同步的 */
   beforeTicks: number;
   afterTicks: number;
-  /** 收尾与清理各多绕几个微任务 */
+  /** 清理多绕几个微任务 */
   closeTicks: number;
 }
 /**
@@ -62,10 +67,11 @@ interface ScenarioPlugin {
  */
 type Action =
   | 'unload'
-  | 'bounce'
+  | 'reload'
   | 'disable'
   | 'enable'
-  | 'updateConfig'
+  | 'reconfigure'
+  | 'redefine'
   | 'late'
   | 'tick'
   | 'begin'
@@ -88,7 +94,17 @@ const STUCK = 10_000;
 /** 停机开始之后才来登记的插件 */
 const latecomer = definePlugin({ name: 'zz-rm-latecomer', apply() {} });
 /**
- * 比内核整个关闭流程绕的微任务还多：管理动作与停机落在初始化途中的窗口靠它打开；收尾与清理也要绕这么久，才盖得过内核
+ * 根提供的一张名册，每次激活往里登记一条。内核撤回这一条的那一刻，就是这次激活对外的登记被撤回、开始关的那一刻：
+ * 夹具靠它记下「开始关」
+ */
+interface Roster {
+  enroll(id: string): () => void;
+}
+const roster = defineService('zz-rm-roster', (port: BindingPort<Roster>) =>
+  port.registrar<string>({ key: id => id, register: (provider, id) => provider.enroll(id) }),
+);
+/**
+ * 比内核整个关闭流程绕的微任务还多：管理动作与停机落在初始化途中的窗口靠它打开；清理也要绕这么久，才盖得过内核
  * 关闭时自己绕的那几个微任务
  */
 const LONG = 30;
@@ -127,28 +143,32 @@ function run(sc: Scenario): Promise<string[]> {
   /** 还在初始化的激活，各记它的取消信号 */
   const initializing = new Map<string, AbortSignal>();
   /**
-   * 还在初始化的激活被拿下，取消信号当场断开（已经初始化完的只要求到收尾开始时断开）。用例拿「信号没断」当
+   * 还在初始化的激活被拿下，取消信号当场断开（已经初始化完的只要求到开始关时断开）。用例拿「信号没断」当
    * 「发布被收下了」，所以这一句就地查
    */
   const expectAborted = (id: string): void => {
     if (initializing.get(id)?.aborted === false) problems.push(`取消信号：${id} 还在初始化就被拿下，信号没有当场断开`);
   };
   /**
-   * 看一眼各插件的状态：条目离开了在跑状态的激活，是上次看过之后被拿下的，同一次看到的记成一个事件；其中转成出错的是
-   * 初始化失败的。每记一个事件之前、每个管理动作前后、停机开始之前各看一次，等失败被记下的步骤里每个微任务也看一次
+   * 看一眼各插件的状态：条目离开了在跑状态的激活，是上次看过之后被拿下的，同一次看到的记成一个事件；其中记着失败的是
+   * 初始化失败的。被拿下、还没关完的都该显示正在关。每记一个事件之前、每个管理动作前后、停机开始之前各看一次，
+   * 等失败被记下的步骤里每个微任务也看一次
    */
   const scan = (): void => {
-    const states = new Map(app.plugins.getStatus().map(status => [status.instanceId, status.state]));
+    const shown = new Map(app.plugins.getStatus().map(status => [status.instanceId, status]));
     const ids: string[] = [];
     const failed: string[] = [];
     for (const id of up) {
-      const state = states.get(id);
+      const state = shown.get(id)?.state;
       if (state === 'active' || state === 'activating') continue;
       up.delete(id);
       closing.add(id);
       expectAborted(id);
-      (state === 'error' ? failed : ids).push(id);
+      (shown.get(id)?.failure === undefined ? ids : failed).push(id);
     }
+    for (const id of closing)
+      if (shown.get(id)?.state !== 'deactivating')
+        problems.push(`状态：${id} 被拿下、还没关完，却显示 ${shown.get(id)?.state}`);
     if (ids.length + failed.length > 0) events.push({ kind: 'down', ids, failed });
   };
   const record = (kind: ActivationStep, id: string): void => {
@@ -159,38 +179,38 @@ function run(sc: Scenario): Promise<string[]> {
     events.push({ kind, id });
   };
 
-  const plugins = sc.plugins.map((plugin, i) => {
+  app.bind({ provide }).provide.use(roster, { enroll: id => () => record('closing', id) });
+
+  /** 照一份角色表给插件 i 造一份定义，连同模型里对应的那一份 */
+  const define = (plugin: ScenarioPlugin, i: number, roles: Role[], counter: { begun: number }) => {
     const id = `p${i}`;
-    const provides = services.filter((_, s) => plugin.roles[s] === 'provides' || plugin.roles[s] === 'both');
-    const requires = services.filter((_, s) => plugin.roles[s] === 'requires' || plugin.roles[s] === 'both');
-    const uses: Uses = Object.fromEntries(requires.map(service => [service.name, service]));
+    const provides = services.filter((_, s) => roles[s] === 'provides' || roles[s] === 'both');
+    const requires = services.filter((_, s) => roles[s] === 'requires' || roles[s] === 'both');
+    const uses: Uses = Object.fromEntries([
+      ...requires.map(service => [service.name, service]),
+      ...services.filter((_, s) => roles[s] === 'optional').map(service => [service.name, optional(service)]),
+    ]);
     /** 初始化里真正发布的：发布之前就抛错的什么都没发布 */
     const published = plugin.fail === 'throws-early' ? [] : provides;
-    let begun = 0;
     const definition = definePlugin({
       name: id,
-      // 根给的两个能力声明成可选：声明成必需的话，停机时根在关，激活条件单凭「提供者在关」就不成立、拦住了新的激活，内核自己
+      // 根给的三样声明成可选：声明成必需的话，停机时根在关，激活条件单凭「提供者在关」就不成立、拦住了新的激活，内核自己
       // 「停机之后不再起」的那一道查不到
-      uses: { lifecycle: optional(lifecycle), provide: optional(provide), ...uses },
+      uses: { lifecycle: optional(lifecycle), provide: optional(provide), roster: optional(roster), ...uses },
       apply(caps) {
-        const { signal, onDrain, onDispose } = caps.lifecycle.use;
-        if (++begun > RUNAWAY) {
+        const { signal, onDispose } = caps.lifecycle.use;
+        if (++counter.begun > RUNAWAY) {
           abort(new Error(`${id} 初始化了 ${RUNAWAY} 次以上，内核停不下来：${JSON.stringify(sc)}`));
           return new Promise<void>(() => {});
         }
         record('begin', id);
         initializing.set(id, signal);
-        // 清理与收尾都在开头登记：初始化失败的也要有「开始关」与「关完」
+        // 名册与清理都在开头登记：初始化失败的也要有「开始关」与「关完」。清理最先登记，所以最后跑，它做完就是关完
         onDispose(async () => {
-          record('cleaning', id);
           await ticks(plugin.closeTicks);
           record('closed', id);
         });
-        onDrain(async () => {
-          record('closing', id);
-          await ticks(plugin.closeTicks);
-          record('drained', id);
-        });
+        caps.roster.use.add(id);
         const publish = (): void => {
           if (plugin.fail === 'throws-early') throw new Error(`${id} 初始化失败`);
           for (const service of published) caps.provide.use(service, {});
@@ -223,8 +243,15 @@ function run(sc: Scenario): Promise<string[]> {
       fails: plugin.fail !== 'no',
     };
     return { definition, desc };
+  };
+  /** 每个插件两份定义：登记用的那一份，与换定义时换上的另一份 */
+  const plugins = sc.plugins.map((plugin, i) => {
+    const counter = { begun: 0 };
+    return [define(plugin, i, plugin.roles, counter), define(plugin, i, plugin.alt ?? plugin.roles, counter)];
   });
-  const descs = plugins.map(plugin => plugin.desc);
+  /** 各插件登记上现在是哪一份 */
+  const current = plugins.map(() => 0);
+  const descs = plugins.map(([base]) => base.desc);
 
   /** 内核显示的样子是不是模型允许的一种：是就让模型只留这一种往下走 */
   const compare = (label: string): void => {
@@ -265,7 +292,7 @@ function run(sc: Scenario): Promise<string[]> {
   const drive = async (): Promise<string[]> => {
     // 步骤里留到后面才登记的，装载时先不装
     const held = sc.steps.filter(([action]) => action === 'late').map(([, target]) => target);
-    const first = plugins.filter((_, i) => !held.includes(i));
+    const first = plugins.filter((_, i) => !held.includes(i)).map(([base]) => base);
     if (sc.load === 'serial') {
       for (const { definition, desc } of first) {
         manage(() => app.plugin(definition));
@@ -301,10 +328,30 @@ function run(sc: Scenario): Promise<string[]> {
         continue;
       }
       if (action === 'late') {
-        manage(() => app.plugin(plugins[target].definition));
+        manage(() => app.plugin(plugins[target][0].definition));
         model.register([descs[target]]);
-      } else if (action === 'bounce' || action === 'updateConfig') {
-        manage(() => (action === 'bounce' ? app.plugins.bounce(id) : app.plugins.updateConfig(id, { v: 1 })), id, true);
+      } else if (action === 'redefine') {
+        const next = plugins[target][1 - current[target]];
+        manage(
+          () => {
+            const reloading = app.plugins.reload(id, { definition: next.definition });
+            // 内核收下了新定义（登记还在、没有在卸载）：之后起的激活照它算
+            if (app.plugins.getPlugin(id)?.definition === next.definition) {
+              current[target] = 1 - current[target];
+              events.push({ kind: 'redefine', plugin: next.desc });
+            }
+            return reloading;
+          },
+          id,
+          true,
+        );
+        model.reload(id, next.desc);
+      } else if (action === 'reload' || action === 'reconfigure') {
+        manage(
+          () => (action === 'reload' ? app.plugins.reload(id) : app.plugins.reload(id, { config: { v: 1 } })),
+          id,
+          true,
+        );
         model.reload(id);
       } else {
         manage(() => app.plugins[action](id), id, action !== 'enable');
@@ -325,15 +372,18 @@ function run(sc: Scenario): Promise<string[]> {
     );
     const stopped = app.stop();
     for (const id of halted) expectAborted(id);
-    // 停机一开始，六种管理动作就一律被拒：返回 false，不改状态（状态在下面与模型比）
+    // 停机一开始，各种管理动作就一律被拒：返回 false，不改状态（状态在下面与模型比），也不换定义
+    const kept = app.plugins.getPlugin('p0')?.definition;
     const refused = await Promise.all([
       app.plugin(latecomer),
       app.plugins.unload('p0'),
       app.plugins.enable('p0'),
       app.plugins.disable('p0'),
-      app.plugins.bounce('p0'),
-      app.plugins.updateConfig('p0', { v: 1 }),
+      app.plugins.reload('p0'),
+      app.plugins.reload('p0', { config: { v: 1 } }),
+      app.plugins.reload('p0', { definition: plugins[0][1 - current[0]].definition }),
     ]);
+    if (app.plugins.getPlugin('p0')?.definition !== kept) problems.push('停机开始之后的重载换掉了 p0 的定义');
     if (refused.some(Boolean)) problems.push(`停机开始之后的管理动作没有全部被拒：${refused.join(',')}`);
     await stopped;
     events.push({ kind: 'stopped' });
@@ -367,7 +417,7 @@ function scripts(n: number): Array<Pick<Scenario, 'load' | 'steps' | 'settle'>> 
   for (const when of WHEN) list.push({ load: 'nowait', steps: [[when, 0, false]], settle: false });
   for (let t = 0; t < n; t++) {
     list.push({ load: 'batch', steps: [['unload', t, true]], settle: false });
-    list.push({ load: 'batch', steps: [['bounce', t, true]], settle: false });
+    list.push({ load: 'batch', steps: [['reload', t, true]], settle: false });
     list.push({
       load: 'batch',
       steps: [
@@ -380,8 +430,34 @@ function scripts(n: number): Array<Pick<Scenario, 'load' | 'steps' | 'settle'>> 
     list.push({
       load: 'batch',
       steps: [
-        ['bounce', t, false],
+        ['reload', t, false],
         ['tick', 0, false],
+      ],
+      settle: false,
+    });
+    // 换定义：换过去，再换回来；不等就停机；停用着换，再启用
+    list.push({
+      load: 'batch',
+      steps: [
+        ['redefine', t, true],
+        ['redefine', t, true],
+      ],
+      settle: false,
+    });
+    list.push({
+      load: 'batch',
+      steps: [
+        ['redefine', t, false],
+        ['tick', 0, false],
+      ],
+      settle: false,
+    });
+    list.push({
+      load: 'batch',
+      steps: [
+        ['disable', t, true],
+        ['redefine', t, true],
+        ['enable', t, true],
       ],
       settle: false,
     });
@@ -399,9 +475,17 @@ function scripts(n: number): Array<Pick<Scenario, 'load' | 'steps' | 'settle'>> 
         load: 'nowait',
         steps: [
           [when, 0, false],
-          ['bounce', t, false],
+          ['reload', t, false],
         ],
         settle: false,
+      });
+      list.push({
+        load: 'nowait',
+        steps: [
+          [when, 0, false],
+          ['redefine', t, false],
+        ],
+        settle: true,
       });
       list.push({
         load: 'batch',
@@ -429,7 +513,7 @@ function scripts(n: number): Array<Pick<Scenario, 'load' | 'steps' | 'settle'>> 
         steps: [
           ['disable', t, false],
           ['tick', 0, false],
-          ['bounce', u, false],
+          ['reload', u, false],
         ],
         settle: true,
       });
@@ -438,7 +522,7 @@ function scripts(n: number): Array<Pick<Scenario, 'load' | 'steps' | 'settle'>> 
   return list;
 }
 
-/** 四档时序：全同步；初始化绕几个微任务，收尾与清理绕得久；迟迟不发布；发布得早、返回得晚 */
+/** 四档时序：全同步；初始化绕几个微任务，清理绕得久；迟迟不发布；发布得早、返回得晚 */
 const TIMINGS = [
   { beforeTicks: 0, afterTicks: 0, closeTicks: 0 },
   { beforeTicks: 1, afterTicks: 1, closeTicks: LONG },
@@ -456,7 +540,16 @@ function* exhaustive(n: number, k: number, last: Fail): Generator<[name: string,
       for (const [at, script] of scripts(n).entries())
         yield [
           `${n}x${k} 末位 ${last} 角色表 ${code} 时序 ${timing} 脚本 ${at}`,
-          { plugins: roles.map((row, i) => ({ roles: row, fail: i === n - 1 ? last : 'no', ...shape })), ...script },
+          {
+            // 换定义时换上后一个插件的那份角色表
+            plugins: roles.map((row, i) => ({
+              roles: row,
+              alt: roles[(i + 1) % n],
+              fail: i === n - 1 ? last : 'no',
+              ...shape,
+            })),
+            ...script,
+          },
         ];
   }
 }
@@ -465,17 +558,20 @@ function random(seed: number): Scenario {
   const r = stream(seed);
   const n = 2 + r.int(6);
   const k = 1 + r.int(3);
+  const roles = (): Role[] =>
+    Array.from({ length: k }, () =>
+      r.pick(['none', 'none', 'provides', 'provides', 'requires', 'requires', 'both', 'optional'] as const),
+    );
   const plugins: ScenarioPlugin[] = Array.from({ length: n }, () => ({
-    roles: Array.from({ length: k }, () =>
-      r.pick(['none', 'none', 'provides', 'provides', 'requires', 'requires', 'both'] as const),
-    ),
+    roles: roles(),
+    alt: r.chance(0.5) ? roles() : undefined,
     fail: r.chance(0.75) ? 'no' : r.pick(FAILS),
     beforeTicks: r.pick([0, 1, 2, LONG]),
     afterTicks: r.pick([0, 1, 2, LONG]),
     closeTicks: r.pick([0, 1, 2, LONG]),
   }));
   const steps: Step[] = Array.from({ length: r.int(6) }, () => {
-    const action = r.pick(['unload', 'bounce', 'disable', 'enable', 'updateConfig', 'tick'] as const);
+    const action = r.pick(['unload', 'reload', 'disable', 'enable', 'reconfigure', 'redefine', 'tick'] as const);
     return action === 'tick' ? ['tick', 0, false] : [action, r.int(n), r.chance(0.5)];
   });
   if (r.chance(0.2)) steps.splice(r.int(steps.length + 1), 0, ['late', n - 1, r.chance(0.5)]);
@@ -496,7 +592,7 @@ function* duringRollback(): Generator<[name: string, sc: Scenario]> {
     { roles: ['provides', 'none'], ...plain },
   ];
   const alone: Step[] = [
-    ['bounce', 0, false],
+    ['reload', 0, false],
     ['publish', 0, false],
     ['unload', 2, false],
   ];
@@ -513,7 +609,7 @@ function* duringRollback(): Generator<[name: string, sc: Scenario]> {
       { plugins: trio, load: 'batch', steps: [...steps, ['enable', 0, false]], settle: false },
     ];
     // 停机之前先卸载、停用或重启不相干的 p3。落在那一段里时：这个动作只拿下 p3，正在关的那一批照旧关完
-    for (const action of ['unload', 'disable', 'bounce'] as const)
+    for (const action of ['unload', 'disable', 'reload'] as const)
       yield [
         `回滚途中 ${action} 不相干的插件再停机，等 ${gap} 个微任务`,
         {
