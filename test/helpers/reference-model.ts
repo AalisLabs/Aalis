@@ -265,14 +265,22 @@ export type LifecycleEvent =
  *   拿下才关        一次激活开始关的时候已经被拿下；
  *   落定后才关完    一次激活的初始化落定之后，它才关完（开始关不等初始化落定）；
  *   至多一次        同一个 id 至多一次激活活着；
- *   停机之后        停机开始之后不再有初始化开始，停机返回时没有活着的激活。
+ *   停机之后        停机开始之后不再有初始化开始，停机返回时没有活着的激活；
+ *   不白等          一次激活被拿下之后，从没有要等的那一刻（它被拿下，或必需它所发布的服务、已被拿下的别的激活里最后一个
+ *                   关完；成环的几个合起来算）到开始关，不超过 prompt 个微任务：别的激活关得再慢也不拖住它。
+ * 每个事件带着它发生时的微任务计数 tick，由调用方数；它没在数的那一段里各事件计数相同，那一段查不出白等，也不会误报。
+ * prompt 由调用方给：比内核从没有要等的到开始关自己要绕的微任务多，比场景里一次慢的初始化或清理少。
  * 成环：一批激活被拿下的那一刻，在被拿下、还没开始关的激活里，沿「必需对方已发布的服务」互相够得着的两个。这样的两个之间
  * 从此不讲「使用方先关完」，谁先谁后都行。
  * 同一次看到不止一个初始化失败的：它们各是一批，谁靠谁、谁在哪一批从外面分不出来。合起来查「不无故拿下」「拿下要带全」
  * 结果不变（逐批拿下站不住的，与一次去掉这几个再拿下站不住的，留下的是同一些）；这样看到的激活彼此之间不讲
  * 「使用方先关完」。
  */
-export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): string[] {
+export function checkOrder(
+  plugins: ModelPlugin[],
+  events: Array<LifecycleEvent & { tick: number }>,
+  prompt: number,
+): string[] {
   const defs = new Map(plugins.map(plugin => [plugin.id, plugin]));
 
   interface Alive {
@@ -287,6 +295,8 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
     begun: boolean;
     /** 第几批被拿下的；还没被拿下的没有 */
     batch?: number;
+    /** 被拿下之后，从这个计数起没有要等的了 */
+    free: number;
     /** 成环的另一方（见上面的说明） */
     knot: Set<Alive>;
   }
@@ -311,8 +321,11 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
     if (!found) out.push(`各只一次 ${at} 这个事件对不上 ${id} 活着的激活`);
     return found;
   };
-  const takeDown = (members: Alive[]): void => {
-    for (const a of members) a.batch = batches;
+  const takeDown = (members: Alive[], tick: number): void => {
+    for (const a of members) {
+      a.batch = batches;
+      a.free = tick;
+    }
     batches++;
     // 被拿下、还没开始关的激活里互相够得着的，记成成环的一对
     const waiting = alive.filter(a => a.batch !== undefined && !a.begun);
@@ -353,7 +366,7 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
       );
       if (lacks.length > 0)
         out.push(`起步有依赖 ${at} ${event.id} 开始初始化时，它必需的 ${lacks.join('、')} 没有在场的条目`);
-      alive.push({ id: event.id, plugin, pub: false, ended: false, begun: false, knot: new Set() });
+      alive.push({ id: event.id, plugin, pub: false, ended: false, begun: false, free: 0, knot: new Set() });
     } else if (event.kind === 'publish') {
       const a = find(at, event.id, x => !x.pub);
       if (a) a.pub = true;
@@ -377,10 +390,13 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
         if (!members.includes(a) && !stay.has(a)) out.push(`拿下要带全 ${at} ${a.id} 站不住，却没有一起被拿下`);
       }
       if (event.failed.length > 1) mixed.add(batches);
-      takeDown(members);
+      takeDown(members, event.tick);
     } else if (event.kind === 'stop') {
       stopping = true;
-      takeDown(alive.filter(a => a.batch === undefined));
+      takeDown(
+        alive.filter(a => a.batch === undefined),
+        event.tick,
+      );
     } else if (event.kind === 'closing') {
       const a = find(at, event.id, x => !x.begun);
       if (!a) return;
@@ -388,11 +404,15 @@ export function checkOrder(plugins: ModelPlugin[], events: LifecycleEvent[]): st
       for (const other of alive)
         if (other.batch !== undefined && needs(other, a) && !a.knot.has(other) && !apart(a, other))
           out.push(`使用方先关完 ${at} ${a.id} 开始关时 ${other.id} 还没关完，${other.id} 必需 ${a.id} 发布的服务`);
+      if (event.tick - a.free > prompt)
+        out.push(`不白等 ${at} ${a.id} 没有要等的了，过了 ${event.tick - a.free} 个微任务才开始关`);
       a.begun = true;
     } else if (event.kind === 'closed') {
       const a = find(at, event.id, x => x.begun);
       if (!a) return;
       if (!a.ended) out.push(`落定后才关完 ${at} ${a.id} 关完时它的初始化还没落定`);
+      // 等它的提供者（连同与提供者成环的）从这一刻起少等一个
+      for (const b of alive) if ([b, ...b.knot].some(k => needs(a, k))) b.free = event.tick;
       alive.splice(alive.indexOf(a), 1);
     } else {
       for (const a of alive) out.push(`停机之后 ${at} 停机返回时 ${a.id} 的激活还活着`);

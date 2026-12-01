@@ -24,9 +24,10 @@ import {
 // 真内核与参照模型（test/helpers/reference-model.ts）跑同一批场景，查两件事：
 //   状态  每次静下来之后与停机之后，各个插件的状态合起来是模型允许的一种样子；
 //   先后  全程的生命周期事件是规则允许的一种执行（各句见 checkOrder 的说明）。
-// 另有五句在夹具里就地查：停机开始之后发起的管理动作一律被拒；停机之后显示已关闭的，正是停机开始那一刻还活着的那些；
+// 另有六句在夹具里就地查：停机开始之后发起的管理动作一律被拒；停机之后显示已关闭的，正是停机开始那一刻还活着的那些；
 // 还在初始化就被拿下的激活（不论被停机、管理动作、依赖丢失还是别的插件初始化失败），取消信号当场断开；被拿下的激活到关完
-// 之前显示正在关；发起过的管理动作最终都落定（一直不落定的由场景的时限报出）。
+// 之前显示正在关；发起过的管理动作最终都落定（一直不落定的由场景的时限报出）；状态订阅的回调读到没有正在初始化的插件时，
+// 条件成立的登记都已起来过。
 // 模型不管的那几件见它的文件头；夹具另外不查单个激活自己的时点（开始关时取消信号断开、关闭之后的登记被拒收）。
 // 这些 test/core 里都另有用例。
 // 场景：几个插件、几个服务，每个插件对每个服务不相干、提供、必需或既提供又必需；初始化可以失败、可以多绕几个微任务；
@@ -110,6 +111,13 @@ const roster = defineService('zz-rm-roster', (port: BindingPort<Roster>) =>
 const LONG = 30;
 /** 连着这么多个微任务没有新的事件、也没有在途的工作，才算静下来 */
 const QUIET = LONG;
+/** 夹具只靠微任务连着转这么多次：一个场景正常远用不到；再多就是内核在互等，得让出宏任务，时限的定时器才响得了 */
+const SPIN = 100 * LONG;
+/**
+ * 一次激活从没有要等的到开始关，夹具数到的微任务不超过这么多（checkOrder 的「不白等」）。比内核自己要绕的多，比 LONG 少：
+ * 白等一次慢的初始化或清理就超出
+ */
+const PROMPT = LONG / 2;
 const ticks = async (count: number): Promise<void> => {
   for (let t = 0; t < count; t++) await null;
 };
@@ -117,7 +125,10 @@ const ticks = async (count: number): Promise<void> => {
 /** 让内核与模型跑这个场景，返回对不上的各项 */
 function run(sc: Scenario): Promise<string[]> {
   const problems: string[] = [];
-  const events: LifecycleEvent[] = [];
+  const events: Array<LifecycleEvent & { tick: number }> = [];
+  /** 夹具让出过多少个微任务：记事件时带上，只有驱动场景的这一边在数 */
+  let now = 0;
+  const log = (event: LifecycleEvent): void => void events.push({ ...event, tick: now });
   const services = sc.plugins[0].roles.map((_, s) => defineService<object>(`zz-rm-s${s}`));
   // 两种跑不完的情形都让这个场景当场报错、点出场景。内核反复初始化同一个插件停不下来：只靠微任务转，用例的时限打断不了，
   // 所以让那一次初始化不再落定。内核互等：什么都不再发生，到时限报错。还有一种拦不了：内核只靠微任务空转、又不再调用
@@ -169,14 +180,14 @@ function run(sc: Scenario): Promise<string[]> {
     for (const id of closing)
       if (shown.get(id)?.state !== 'deactivating')
         problems.push(`状态：${id} 被拿下、还没关完，却显示 ${shown.get(id)?.state}`);
-    if (ids.length + failed.length > 0) events.push({ kind: 'down', ids, failed });
+    if (ids.length + failed.length > 0) log({ kind: 'down', ids, failed });
   };
   const record = (kind: ActivationStep, id: string): void => {
     scan();
     if (kind === 'begin') up.add(id);
     if (kind === 'end') initializing.delete(id);
     if (kind === 'closed') closing.delete(id);
-    events.push({ kind, id });
+    log({ kind, id });
   };
 
   app.bind({ provide }).provide.use(roster, { enroll: id => () => record('closing', id) });
@@ -253,6 +264,19 @@ function run(sc: Scenario): Promise<string[]> {
   const current = plugins.map(() => 0);
   const descs = plugins.map(([base]) => base.desc);
 
+  // 状态订阅：回调读到没有正在初始化的插件时，条件成立的登记都已起来过。条件照看得见的算：等着的登记必需的每个服务，
+  // 都有一个显示在跑的插件发布了它（显示在跑的，是照登记上现在这份定义起来、已经发布过的）
+  app.plugins.watch(() => {
+    const shown = app.plugins.getStatus();
+    if (shown.some(({ state }) => state === 'activating')) return;
+    const supplied = plugins.flatMap((pair, i) =>
+      shown.find(status => status.instanceId === `p${i}`)?.state === 'active' ? pair[current[i]].desc.publishes : [],
+    );
+    for (const { instanceId, state, uses } of shown)
+      if (state === 'pending' && uses.every(use => use.kind !== 'required' || supplied.includes(use.service)))
+        problems.push(`状态订阅：通知到时没有正在初始化的插件，${instanceId} 的条件成立却还等着`);
+  });
+
   /** 内核显示的样子是不是模型允许的一种：是就让模型只留这一种往下走 */
   const compare = (label: string): void => {
     const kernel = app.plugins
@@ -264,9 +288,11 @@ function run(sc: Scenario): Promise<string[]> {
     else problems.push(`${label}：内核 ${kernel}，模型只允许 ${allowed.join(' 或 ')}`);
   };
   const settled = async (label: string): Promise<void> => {
-    for (let quiet = 0; quiet < QUIET; ) {
+    for (let quiet = 0, turns = 0; quiet < QUIET; turns++) {
       const seen = events.length;
-      await null;
+      // 转满上限还没静下来的，改成每次让出一轮宏任务：内核互等时时限的定时器要有机会响
+      await (turns < SPIN ? null : new Promise<void>(resolve => setImmediate(resolve)));
+      now++;
       // 认作静下来之前再看一眼：没有经插件回调表现出来的拿下在这里记上
       if (quiet === QUIET - 1) scan();
       const busy = flying > 0 || initializing.size > 0 || closing.size > 0 || events.length > seen;
@@ -283,7 +309,7 @@ function run(sc: Scenario): Promise<string[]> {
   const manage = (call: () => Promise<unknown>, id?: string, takes = false): void => {
     scan();
     since = events.length;
-    if (id !== undefined) events.push({ kind: 'manage', id, takes });
+    if (id !== undefined) log({ kind: 'manage', id, takes });
     flying++;
     fired.push(call().finally(() => flying--));
     scan();
@@ -309,6 +335,7 @@ function run(sc: Scenario): Promise<string[]> {
       const id = `p${target}`;
       if (action === 'tick') {
         await null;
+        now++;
         continue;
       }
       if (action === 'begin' || action === 'publish' || action === 'failed') {
@@ -323,6 +350,7 @@ function run(sc: Scenario): Promise<string[]> {
             );
         for (let t = 0; t < 10 * LONG && !reached(); t++) {
           await null;
+          now++;
           if (action === 'failed') scan();
         }
         continue;
@@ -338,7 +366,7 @@ function run(sc: Scenario): Promise<string[]> {
             // 内核收下了新定义（登记还在、没有在卸载）：之后起的激活照它算
             if (app.plugins.getPlugin(id)?.definition === next.definition) {
               current[target] = 1 - current[target];
-              events.push({ kind: 'redefine', plugin: next.desc });
+              log({ kind: 'redefine', plugin: next.desc });
             }
             return reloading;
           },
@@ -361,7 +389,7 @@ function run(sc: Scenario): Promise<string[]> {
     }
     if (sc.settle) await settled('停机之前');
     scan();
-    events.push({ kind: 'stop' });
+    log({ kind: 'stop' });
     up.clear();
     /** 停机关掉的：停机开始的这一刻内核显示在跑的。照内核显示的认，不照夹具记到的：契约没有承诺进入激活与调用初始化在同一个微任务里 */
     const halted = new Set(
@@ -385,8 +413,17 @@ function run(sc: Scenario): Promise<string[]> {
     ]);
     if (app.plugins.getPlugin('p0')?.definition !== kept) problems.push('停机开始之后的重载换掉了 p0 的定义');
     if (refused.some(Boolean)) problems.push(`停机开始之后的管理动作没有全部被拒：${refused.join(',')}`);
+    // 停机途中接着数微任务，数到上限为止：内核互等的话不能一直转下去，时限的定时器要有机会响
+    let halting = true;
+    void stopped.then(() => {
+      halting = false;
+    });
+    for (let t = 0; t < SPIN && halting; t++) {
+      await null;
+      now++;
+    }
     await stopped;
-    events.push({ kind: 'stopped' });
+    log({ kind: 'stopped' });
     await Promise.all(fired);
     model.stop();
     compare('停机之后');
@@ -394,7 +431,7 @@ function run(sc: Scenario): Promise<string[]> {
     for (const { instanceId, state } of app.plugins.getStatus())
       if ((state === 'disposed') !== halted.has(instanceId))
         problems.push(`停机之后：${instanceId} ${halted.has(instanceId) ? '是' : '不是'}停机关掉的，却显示 ${state}`);
-    problems.push(...checkOrder(descs, events));
+    problems.push(...checkOrder(descs, events, PROMPT));
     if (ONE) console.info(JSON.stringify(sc), '\n', events.map(event => JSON.stringify(event)).join('\n'));
     return problems;
   };
