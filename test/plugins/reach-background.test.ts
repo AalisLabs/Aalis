@@ -1,21 +1,26 @@
 import { existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { App, Logger } from '../../packages/core/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import { ownerTurn, type ReachDirs, reachDirs, removeDirs, sessionTmpIn, startReach } from '../fixtures/reach-host.js';
+import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及插件删本会话临时区在后台跑：启动时的清扫不阻塞激活，删会话不等删临时区；出错记 warn，收尾时等它们落定。
+// 停下时清扫不再往下扫，正在删的那一个照等。
 // 删除经 node:fs/promises 的 rm，用例按路径把它挡住，看挡住期间别的照常往前走。
 // ════════════════════════════════════════════════════════════
 
-/** 被挡住的 rm：路径 → 放行（按原样删）或以给的错误失败 */
-const { gates } = vi.hoisted(() => ({
+/** 被挡住的 rm：路径 → 放行（按原样删）或以给的错误失败；removing 记下调过 rm 的路径 */
+const { gates, removing } = vi.hoisted(() => ({
   gates: new Map<string, { promise: Promise<void>; open: () => void; fail: (err: Error) => void }>(),
+  removing: [] as string[],
 }));
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const rm: typeof actual.rm = (path, options) => {
+    removing.push(String(path));
     const gate = gates.get(String(path));
     return gate ? gate.promise.then(() => actual.rm(path, options)) : actual.rm(path, options);
   };
@@ -51,6 +56,7 @@ beforeEach(() => {
   savedHome = process.env.HOME;
   process.env.HOME = dirs.user;
   warns.length = 0;
+  removing.length = 0;
 });
 
 afterEach(async () => {
@@ -83,6 +89,29 @@ describe('本会话临时区的删除在后台跑', () => {
     gate.open();
     await app.stop();
     expect(existsSync(stale)).toBe(false);
+  });
+
+  it('停下时清扫不再往下扫：正在删的那一个删完，后面的不再删', async () => {
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    const stale = ['session-gone-a', 'session-gone-b'].map(id => sessionTmpIn(dirs.data, id));
+    for (const path of stale) {
+      mkdirSync(path, { recursive: true });
+      utimesSync(path, old, old);
+    }
+    const [gateA, gateB] = stale.map(block);
+
+    const { app } = await start();
+    await vi.waitFor(() => expect(removing.filter(path => stale.includes(path))).toHaveLength(1));
+    const stopping = app.stop();
+    // 插件被定下要关之后，下一个微任务开始关、断开这次激活的信号
+    await vi.waitFor(() => expect(app.plugins.getPlugin(reachPlugin.name)?.state).toBe('deactivating'));
+    await macrotask();
+
+    gateA.open();
+    gateB.open();
+    await stopping;
+    expect(stale.filter(path => existsSync(path))).toHaveLength(1);
+    expect(removing.filter(path => stale.includes(path))).toHaveLength(1);
   });
 
   it('删会话不等删临时区；删不掉时记 warn，写明会话与目录', async () => {

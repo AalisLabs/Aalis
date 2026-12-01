@@ -928,8 +928,18 @@ describe('本会话临时区', () => {
       utimesSync(join(dirs.data, 'tmp', 'sessions', name), old, old);
     }
 
-    // 清扫在后台跑，收尾时等它执行完毕
-    await (await start({ stored })).app.stop();
+    // 清扫在后台跑，停下时不再往下扫：等这一轮扫完（删掉了的时候记一条 debug）再停
+    const debugs: string[] = [];
+    const logger: Logger = {
+      debug: (...args: unknown[]) => void debugs.push(args.map(String).join(' ')),
+      info() {},
+      warn() {},
+      error() {},
+      child: () => logger,
+    };
+    const { app } = await start({ stored, logger });
+    await vi.waitFor(() => expect(debugs).toContain('清掉 2 个会话的临时区'));
+    await app.stop();
     expect(existsSync(tmpOf('session-gone')), '会话表里没有、7 天没改动').toBe(false);
     expect(existsSync(tmpOf('session-unknown-fresh')), '会话表里没有、最近改过').toBe(true);
     expect(existsSync(tmpOf('session-stale')), '7 天没改动').toBe(false);
@@ -952,7 +962,7 @@ describe('本会话临时区', () => {
     const warns: string[] = [];
     const logger = { warn: (...args: unknown[]) => void warns.push(args.map(String).join(' ')) };
     const sweep = (sessionOf: (id: string) => SessionInfo | undefined) =>
-      sweepSessionTmp(join(dirs.data, 'tmp'), sessionOf, Date.now(), logger);
+      sweepSessionTmp(join(dirs.data, 'tmp'), sessionOf, Date.now(), logger, new AbortController().signal);
     beforeEach(() => {
       warns.length = 0;
     });

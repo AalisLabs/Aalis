@@ -301,11 +301,11 @@ async function run(caps: Caps): Promise<void> {
     deleting.set(sessionId, done);
   });
 
-  // 清扫在后台排队跑，启动时的那一轮不阻塞激活
+  // 清扫在后台排队跑，启动时的那一轮不阻塞激活；停下时不再往下扫
   let sweeping = Promise.resolve();
   const sweep = () => {
     sweeping = sweeping
-      .then(() => sweepSessionTmp(paths.tmp, lookup, Date.now(), logger.use))
+      .then(() => sweepSessionTmp(paths.tmp, lookup, Date.now(), logger.use, lifecycle.use.signal))
       .then(removed => {
         if (removed.length > 0) logger.use.debug(`清掉 ${removed.length} 个会话的临时区`);
       })

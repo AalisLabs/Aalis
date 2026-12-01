@@ -22,12 +22,16 @@ export const SWEEP_EVERY_MS = DAY_MS;
 export const sessionTmpOf = (tmp: string, sessionId: string) =>
   join(tmp, 'sessions', Buffer.from(sessionId).toString('hex'));
 
-/** 清扫一遍，返回删掉的会话 id。逐个临时区处理：一个看不了或删不掉的记 warn（写明目录与原因），不挡别的 */
+/**
+ * 清扫一遍，返回删掉的会话 id。逐个临时区处理：一个看不了或删不掉的记 warn（写明目录与原因），不挡别的。signal 断开后不再处理
+ * 下一个，正在处理的那一个照常看完、删完
+ */
 export async function sweepSessionTmp(
   tmp: string,
   sessionOf: (sessionId: string) => SessionInfo | undefined,
   now: number,
   logger: Pick<Logger, 'warn'>,
+  signal: AbortSignal,
 ): Promise<string[]> {
   const root = join(tmp, 'sessions');
   const names = await readdir(root).catch(err => {
@@ -36,6 +40,7 @@ export async function sweepSessionTmp(
   });
   const removed: string[] = [];
   for (const name of names) {
+    if (signal.aborted) break;
     const sessionId = Buffer.from(name, 'hex').toString();
     // 名字不是某个会话 id 的编码：不是本会话临时区，不动
     if (Buffer.from(sessionId).toString('hex') !== name) continue;
