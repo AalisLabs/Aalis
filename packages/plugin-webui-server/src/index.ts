@@ -970,13 +970,14 @@ async function startWebuiServer(caps: Caps): Promise<void> {
 
   // 发往 WebUI 自己会话的出站消息：会话历史就是 WebUI 的收件箱，页面只是查看器，打开着的页面由会话服务推送。
   // 回执表示这条消息已经由存档记进会话历史（recordOutbound），不看有没有页面在线；送达就是写进历史，不另发 outbound:delivered。
-  // owner 从 WebUI 驱动的 IM 房间（根会话记下了出生平台）由那个平台的适配器认领，子会话没有窗口、由存档认领
+  // owner 从 WebUI 驱动的 IM 房间（根会话记下了出生平台）由那个平台的适配器认领，子会话没有窗口、由存档认领。
+  // 这两样都要查会话表才判得出：会话管理不在时不认领，免得把该发到房间的消息记成已送达
   events.use.on('outbound:message', (msg: OutgoingMessage) => {
-    if (msg.delivery || msg.platform !== 'webui') return;
-    const sm = caps.sessions.present ? caps.sessions.use : undefined;
-    const session = sm?.getSession(msg.sessionId);
+    if (msg.delivery || msg.platform !== 'webui' || !caps.sessions.present) return;
+    const sm = caps.sessions.use;
+    const session = sm.getSession(msg.sessionId);
     if (session?.parentId) return;
-    const root = sm && rootSessionOf(session, id => sm.getSession(id));
+    const root = rootSessionOf(session, id => sm.getSession(id));
     if (root?.originPlatform !== undefined) return;
     if (!caps.archive.present) {
       msg.delivery = Promise.resolve({ ok: false as const, error: t('archiveAbsent') });

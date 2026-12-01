@@ -305,7 +305,7 @@ socket.onmessage = event => {
 
 ## WebUI 会话的收件箱
 
-发往 WebUI 自己会话的出站消息（`outbound:message` 的 `platform` 为 `webui`，会话不是 IM 房间也不是子会话）由本插件认领投递回执：会话历史就是 WebUI 的收件箱，页面只是查看器，打开着的页面由会话服务推送。回执成功表示这条消息已经由 message-archive 的 `recordOutbound` 记进会话历史，不看有没有页面在线；送达本身就是写进历史，本插件不发 `outbound:delivered`。owner 从 WebUI 驱动的 IM 房间（根会话有 session-manager 记下的出生平台，按会话字段判、不看会话 id 的写法）由那个平台的适配器认领；子会话（会话记录有 `parentId`）没有窗口，由 message-archive 认领；不带 `platform` 的出站消息本插件不认领；已有回执的消息不覆盖。
+发往 WebUI 自己会话的出站消息（`outbound:message` 的 `platform` 为 `webui`，会话不是 IM 房间也不是子会话）由本插件认领投递回执：会话历史就是 WebUI 的收件箱，页面只是查看器，打开着的页面由会话服务推送。回执成功表示这条消息已经由 message-archive 的 `recordOutbound` 记进会话历史，不看有没有页面在线；送达本身就是写进历史，本插件不发 `outbound:delivered`。owner 从 WebUI 驱动的 IM 房间（根会话有 session-manager 记下的出生平台，按会话字段判、不看会话 id 的写法）由那个平台的适配器认领；子会话（会话记录有 `parentId`）没有窗口，由 message-archive 认领；这两样都要查会话表，session-manager 不在时本插件不认领；不带 `platform` 的出站消息本插件不认领；已有回执的消息不覆盖。
 
 记法与别的平台相同，见 [plugin-message-archive](./plugin-message-archive.md)：她的文字回复由 agent 存档；不是她说的文字记成事件标记；附件按有没有地址分，有地址的按 `outboundMediaMessage` 记（她发的是她的消息，插件发的是带附件的通知），没有地址的（data URL 等）记成事件标记 `[文件] 名称` 一类，内容不进历史；她发的网址图片与视频发出即记、回执不等识图，描述在后台补上。
 

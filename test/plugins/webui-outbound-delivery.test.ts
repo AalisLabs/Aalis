@@ -26,6 +26,15 @@ const t = defineTexts({
   source: { diskFull: '磁盘满了' } as const,
 });
 
+const blank = { children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
+/** 在 WebUI 里建的会话：多数用例往它发 */
+const OFFLINE = {
+  id: 'webui-offline',
+  name: 'webui-offline',
+  ...blank,
+  createdFrom: 'webui',
+} as unknown as SessionInfo;
+
 const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
@@ -36,8 +45,10 @@ interface StartOptions {
   noArchive?: boolean;
   /** 记忆的写入：缺省记进 saved */
   save?: (sessionId: string, message: Message) => Promise<void>;
-  /** 会话表：给了就登记一个只有 getSession 的会话管理 */
+  /** 会话表：登记成一个只有 getSession 的会话管理。缺省只有 WebUI 自己建的那个会话 */
   sessions?: SessionInfo[];
+  /** 不登记会话管理 */
+  noSessionManager?: boolean;
   /** 识图：给了就登记一个媒体服务 */
   describe?: (url: string) => Promise<string>;
 }
@@ -62,8 +73,8 @@ async function startWebui(opts: StartOptions = {}) {
     updateMessageContent: async () => 0,
   };
   host.provide.use(memory, store as MemoryService);
-  if (opts.sessions) {
-    const table = new Map(opts.sessions.map(s => [s.id, s]));
+  if (!opts.noSessionManager) {
+    const table = new Map((opts.sessions ?? [OFFLINE]).map(s => [s.id, s]));
     host.provide.use(sessionManager, { getSession: (id: string) => table.get(id) } as never);
   }
   if (opts.describe) {
@@ -172,7 +183,6 @@ describe('WebUI outbound delivery confirmation', () => {
     const ROOM = 'onebot:123:private:456';
     /** WebUI 的会话：按字段认出，不看 id 的写法 */
     const MINE = 'zz:session-mine';
-    const blank = { children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
     const sessions = [
       storedRoom(ROOM),
       { id: 'session-room-task', name: 'task', ...blank, parentId: ROOM },
@@ -207,6 +217,18 @@ describe('WebUI outbound delivery confirmation', () => {
       expect(await send(image(sessionId, 'webui'))).toEqual({ ok: true });
       expect(saved.map(s => s.sessionId)).toEqual([sessionId]);
     });
+  });
+
+  it('claims nothing while the session manager is absent: whether the session is a room of another platform cannot be told', async () => {
+    const { send, saved } = await startWebui({ noSessionManager: true });
+    const message: OutgoingMessage = {
+      sessionId: 'onebot:123:private:456',
+      platform: 'webui',
+      content: 'reply',
+      source: 'agent',
+    };
+    expect(await send(message)).toBeUndefined();
+    expect(saved).toEqual([]);
   });
 
   it('does not claim a message that names no platform: another transport may own that session', async () => {
