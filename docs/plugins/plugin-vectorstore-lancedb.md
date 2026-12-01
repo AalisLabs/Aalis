@@ -49,7 +49,7 @@ export default definePlugin({
 - `deleteByFilter` 把过滤条件转为 LanceDB 原生 SQL 谓词原地删除，空过滤器不删除任何记录
 - 压实、`deleteByFilter`、`clear` 三种表结构操作串行执行
 - 自动持久化，`save()` 为空操作
-- dispose 时关闭表句柄
+- dispose 时先等在途的压实、`deleteByFilter`、`clear` 做完（压实没有中止参数，压实途中关表会让进程段错误退出），排着还没开始的压实不再执行，再关闭表句柄与数据库连接；激活时连上库之后的任何一步失败（如表目录在、却不是有效的数据集，读条数出错）同样这样收尾
 
 ## 配置校验
 

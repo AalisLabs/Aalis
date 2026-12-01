@@ -79,6 +79,8 @@ export class LanceDBVectorStore implements VectorStoreService {
    * 导致向量删除不生效（旧向量残留被继续召回）甚至表损坏。三者一律排到本链上串行执行。
    */
   private structuralOps: Promise<unknown> = Promise.resolve();
+  /** 关闭开始后置上：排着还没开始的压实不再起 */
+  private closed = false;
   private logger?: {
     info: (msg: string, ...a: unknown[]) => void;
     warn: (msg: string, ...a: unknown[]) => void;
@@ -109,15 +111,22 @@ export class LanceDBVectorStore implements VectorStoreService {
     return run;
   }
 
-  /** 初始化连接（必须在使用前调用） */
+  /**
+   * 初始化连接（必须在使用前调用）。没初始化成就不留下开着的连接：连上库之后的一步失败时（如表目录在、却不是有效的数据集）
+   * 关掉库再抛
+   */
   async init(): Promise<void> {
     this.db = await connect(this.dbPath);
-
-    // 尝试打开已有表
-    const tableNames = await this.db.tableNames();
-    if (tableNames.includes(this.tableName)) {
-      this.table = await this.db.openTable(this.tableName);
-      this.runOptimize();
+    try {
+      // 尝试打开已有表
+      const tableNames = await this.db.tableNames();
+      if (tableNames.includes(this.tableName)) {
+        this.table = await this.db.openTable(this.tableName);
+        this.runOptimize();
+      }
+    } catch (err) {
+      this.db.close();
+      throw err;
     }
   }
 
@@ -197,7 +206,7 @@ export class LanceDBVectorStore implements VectorStoreService {
     // 经串行锁执行：与 deleteByFilter/clear 互斥。锁内读 this.table（而非捕获旧引用），
     // 确保压实的是当前表——若排队期间 /clear 重建了表，则压实新表；若表已被清空则跳过。
     this.optimizing = this.serialize(async () => {
-      const t = this.table;
+      const t = this.closed ? null : this.table;
       if (!t) return null;
       // 关键：显式传 cleanupOlderThan（否则沿用默认 7 天保留窗 → 压实作废的数据文件要留 7 天，
       // 高频压实下 data/ 累到数百 GB）。cleanupOlderThan = 现在 - 保留窗，deleteUnverified 才能真正
@@ -297,12 +306,19 @@ export class LanceDBVectorStore implements VectorStoreService {
     // LanceDB 自动持久化，无需手动 save
   }
 
+  /**
+   * 先等在途的结构操作做完，再关表、关库。压实没有中止参数，只能等它做完：压实途中关表，进程在原生层段错误退出
+   * （@lancedb/lancedb 0.27.1 实测）。
+   */
   async close(): Promise<void> {
+    this.closed = true;
+    await this.structuralOps;
     if (this.table) {
       this.table.close();
       this.table = null;
     }
     this.tableInit = null;
+    this.db.close();
   }
 }
 
@@ -333,15 +349,15 @@ export default definePlugin({
     );
 
     await store.init();
+    // 打开库之后就登记：后面的步骤失败时，打开的库、表与启动时起的压实同样由它收。建库跨 await，激活可能已在关闭：迟到的
+    // 清理照样被执行
+    lifecycle.use.onDispose(async () => {
+      await store.close();
+    }, 'lancedb:store.close');
 
     const count = await store.size();
     logger.use.info(`LanceDB 向量数据库已加载: ${count} 条记录, URI=${dbUri}, 表=${cfg.tableName}`);
 
     provide.use(vectorstore, store, { priority: 10 });
-
-    // 建库跨 await，激活可能已在关闭：迟到的清理照样被执行
-    lifecycle.use.onDispose(async () => {
-      await store.close();
-    }, 'lancedb:store.close');
   },
 });

@@ -14,6 +14,7 @@ import type { OutgoingMessage } from '../../packages/schema-message/src/index.js
 import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { settledFlag } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // 附件的下载与语音转码接本插件这次激活的中止信号：入站消息、出站附件与合并转发里的媒体，停用时在途的下载随之断开、
@@ -144,15 +145,6 @@ async function boot(replies: Record<string, unknown> = {}) {
   };
 }
 
-/** 投递结果落定了没有：落定之前为 false */
-function settledFlag(delivery: Promise<unknown> | undefined) {
-  const flag = { settled: false };
-  void delivery?.finally(() => {
-    flag.settled = true;
-  });
-  return flag;
-}
-
 describe('onebot 附件随停用中止', () => {
   it('入站附件下载途中停用：到上游的请求随之断开，不等满 30 秒的下载时限', async () => {
     const upstream = await hangingUpstream();
@@ -167,10 +159,11 @@ describe('onebot 附件随停用中止', () => {
     const upstream = await hangingUpstream();
     const t = await boot();
     const msg = await t.send({ content: '', attachments: [{ kind: 'image', data: upstream.url }] });
+    if (!msg.delivery) throw new Error('适配器没有挂上投递结果');
     const delivery = settledFlag(msg.delivery);
     await expect.poll(() => upstream.seen.requested).toBe(true);
     await t.disable();
-    await expect.poll(() => delivery.settled).toBe(true);
+    await expect.poll(() => delivery()).toBe(true);
     await expect.poll(() => upstream.seen.open).toBe(0);
   });
 
@@ -178,10 +171,11 @@ describe('onebot 附件随停用中止', () => {
     const upstream = await hangingUpstream();
     const t = await boot();
     const msg = await t.send({ content: `一<image url="${upstream.url}"/>二`, markup: true });
+    if (!msg.delivery) throw new Error('适配器没有挂上投递结果');
     const delivery = settledFlag(msg.delivery);
     await expect.poll(() => upstream.seen.requested).toBe(true);
     await t.disable();
-    await expect.poll(() => delivery.settled).toBe(true);
+    await expect.poll(() => delivery()).toBe(true);
     await expect.poll(() => upstream.seen.open).toBe(0);
   });
 
