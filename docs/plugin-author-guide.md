@@ -159,7 +159,7 @@ lifecycle.use.onDispose(() => {
 });
 ```
 
-外部资源（OS handle、网络连接、子进程、定时器）**必须**手动清理。回调**可以是异步的**：unload / disable / reload、依赖丢失、激活失败的回滚与停机关掉激活时，按登记的逆序逐个等 promise 落定，没有时限：等外部资源（网络、子进程）的清理自己设上限。
+外部资源（OS handle、网络连接、子进程、定时器）**必须**手动清理。回调**可以是异步的**：unload / disable / reload、依赖丢失、激活失败的回滚与停机关掉激活时，按登记的逆序逐个等 promise 落定，没有时限：让手上的事（网络请求、子进程）理会 `signal` 尽快结束，清理等它们做完，不要到时放手不等。
 
 ### 交接也放在 `onDispose`
 
@@ -177,7 +177,7 @@ lifecycle.use.onDispose(() => {
 
 ### 边界：在清理回调里访问其它服务
 
-required 的服务在 `onDispose` 时都还在，交接给它们放这里。optional 的**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；关完之后它们回到 pending（reload 的提供者重新发布服务之后各自再起）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空。
+required 的服务在 `onDispose` 时都还在，交接给它们放这里。optional 的**不能**假定 `x.present` 还为真：选不到就跳过，不要把只能在 dispose 时落盘的数据攒到最后（每次写点后就保存）。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；关完之后它们回到 pending（reload 的提供者重新发布服务之后各自再起）。
 
 `App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。
 

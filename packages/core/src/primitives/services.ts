@@ -47,8 +47,9 @@ export interface ServiceEntry {
   seat: string;
   contextId: string;
   /**
-   * 清理归属：注册方本次激活的身份。与 `contextId`（逻辑身份，供
-   * 路由 / 显示 / 偏好）分开——同名激活各有各的 owner，一方拆卸不清另一方。
+   * 清理归属：注册方本次激活的身份。与 `contextId`（逻辑身份，供路由 / 显示 / 偏好）分开：逻辑身份可以重名
+   * （entryId 由登记方自己起；同一次激活里重名只告警、照样登记，不同激活之间不查），各次激活各有各的 owner，
+   * 一方关闭不清另一方。
    * @internal
    */
   owner: symbol;
@@ -188,8 +189,7 @@ export class ServiceContainer {
   /**
    * 按清理归属移除本次激活注册的所有 entry，返回摘掉了条目的服务名。只看它名下有条目的服务名，不把全部服务名看一遍。
    *
-   * 按 owner 而非 contextId：同名激活（内部构造重名、拆卸还没完成时同名的新激活）各有各的
-   * owner，互不误清。一个激活登记的多条（各带 entryId）同 owner，一并清掉。
+   * 按 owner 而非 contextId（理由见 ServiceEntry.owner）；一个激活登记的多条（各带 entryId）同 owner，一并清掉。
    */
   unregisterByOwner(owner: symbol): string[] {
     const removed = [...this.offered(owner)];
