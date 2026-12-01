@@ -3,7 +3,7 @@
 //
 // 环境变量：
 //   AALIS_E2E_MODE     'daemon'（默认；startAalis 返回后把宿主装配的结果记进 cwd 下的几个文件，再自发 AALIS_E2E_SIGNAL（缺省 SIGTERM；
-//                      逗号隔开的几个依次发），验证文件日志与优雅退出；给了 AALIS_E2E_OUTPUT_ERROR 时 stdout 的底层写从此以这个错误码
+//                      逗号隔开的几个依次发；写成 host-shutdown 的那一项改为经宿主的 host-shutdown 服务请求关机），验证文件日志与优雅退出；给了 AALIS_E2E_OUTPUT_ERROR 时 stdout 的底层写从此以这个错误码
 //                      失败，再经 console.log 写一行，这时只在给了 AALIS_E2E_SIGNAL 时才发信号）|
 //                      'default-loader'（同 'daemon'，但不传插件加载器）| 'no-app-dir'（不传 appDir）|
 //                      'tty'（守护进程，另载终端界面插件，e2e-probe 收尾时记一条 warn、经控制台日志写到 stderr；未捕获的异常
@@ -14,10 +14,10 @@
 //                      父进程的 pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
 //   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 startAalis（空格隔开，可以为空），如 --service；不设则不传，startAalis 读进程的命令行
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
-//   AALIS_E2E_STARTUP_SIGNAL  startAalis 还没返回时给自己发这个信号，验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
+//   AALIS_E2E_STARTUP_SIGNAL  startAalis 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机），验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
-//                      给自己发这个信号：验证重启途中收到终止信号时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
+//                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
 //                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完
 //   AALIS_E2E_LINGER_MS  'restart' 模式的第一代退出时多活这么多毫秒（同步空等，这段时间实例锁还是它的），随后把那一刻记进
 //                      cwd/gen1-exit-at.txt；第二代把自己那份实例锁建出的时刻记进 cwd/gen2-lock-at.txt。验证停机没停完的第一代
@@ -30,12 +30,13 @@
 // 'restart' 模式的第二代一进来先记下第一代那时还在不在（cwd/gen1-alive.txt）：第一代停完了的，等第二代报就绪才退出，这时还在。
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { config, definePlugin, defineService, lifecycle, logger, provide, services } from '@aalis/core';
+import { config, definePlugin, defineService, lifecycle, logger, optional, provide, services } from '@aalis/core';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { hostPaths } from '../../packages/api-host-paths/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
+import { hostShutdown } from '../../packages/api-host-shutdown/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type StartAalisOptions, startAalis } from '../../packages/runtime/src/start.js';
 
@@ -79,8 +80,8 @@ const plugin = definePlugin({
     // 密钥字段：值存进 secrets.yaml，first-config.json 记下的是解析后的原值
     token: { type: 'string', label: 'T', secret: true },
   },
-  uses: { provide, lifecycle, config, logger },
-  async apply({ provide, lifecycle, config, logger }) {
+  uses: { provide, lifecycle, config, logger, shutdown: optional(hostShutdown) },
+  async apply({ provide, lifecycle, config, logger, shutdown }) {
     writeFileSync(resolve(process.cwd(), 'first-config.json'), JSON.stringify(config.use));
     if (gen === 2 && restartAt === 'gen2') writeFileSync(GEN2_APPLYING, '');
     // 指令服务的替身：配置文档里的服务偏好指向它
@@ -91,7 +92,9 @@ const plugin = definePlugin({
       if (startupSignal) writeFileSync(resolve(process.cwd(), 'disposed'), '');
     });
     if (startupSignal) {
-      process.kill(process.pid, startupSignal);
+      // 插件经宿主请求关机，与给自己发终止信号是两种入口
+      if (startupSignal === 'host-shutdown') shutdown.use.shutdown();
+      else process.kill(process.pid, startupSignal);
       await new Promise<void>(r => setTimeout(r, 1000));
     }
   },
@@ -158,6 +161,11 @@ const app = await startAalis(opts);
 if (mode === 'tty') writeFileSync(resolve(process.cwd(), 'ready'), String(process.pid));
 // 'restart' 模式的第一代：守护进程启动后请求重启。前台由重启策略启动第二代进程并交出实例锁，第二代就绪后
 // 第一代退出；以 --service 启动时第一代停掉后以服务重启的退出码结束，由服务管理器重新启动进程（这里没有服务管理器）。
+/** 给自己发一个信号；写成 host-shutdown 的改为经宿主的 host-shutdown 服务请求关机 */
+function interrupt(signal: string): void {
+  if (signal === 'host-shutdown') app.bind({ services }).services.use.get(hostShutdown)!.shutdown();
+  else process.kill(process.pid, signal);
+}
 if (respawns && gen === 1) {
   writeFileSync(resolve(process.cwd(), 'gen1-pid.txt'), String(process.pid));
   (app.bind({ services }).services.use.get('host-restart') as { restart(): void }).restart();
@@ -165,9 +173,9 @@ if (respawns && gen === 1) {
     const poll = setInterval(() => {
       if (!existsSync(GEN2_APPLYING)) return;
       clearInterval(poll);
-      process.kill(process.pid, restartSignal);
+      interrupt(restartSignal);
     }, 20);
-  } else if (restartSignal) setTimeout(() => process.kill(process.pid, restartSignal), 800);
+  } else if (restartSignal) setTimeout(() => interrupt(restartSignal), 800);
 }
 if (mode === 'tty-respawn' && gen === 2) {
   process.on('exit', code => writeFileSync(resolve(process.cwd(), 'gen2-exit.txt'), String(code)));
@@ -216,7 +224,7 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
     }),
   );
   const root = app.bind({ provide });
-  const exclusive = [hostPaths, hostLogs, hostConfig, hostRestart, pluginSource].filter(descriptor => {
+  const exclusive = [hostPaths, hostLogs, hostConfig, hostRestart, hostShutdown, pluginSource].filter(descriptor => {
     try {
       root.provide.use(descriptor as never, {} as never)();
       return false;
@@ -238,5 +246,5 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
     app.logger.info('e2e 写出错已处理');
   }
   const signals = process.env.AALIS_E2E_SIGNAL ?? (outputError ? '' : 'SIGTERM');
-  for (const signal of signals.split(',').filter(Boolean)) process.kill(process.pid, signal);
+  for (const signal of signals.split(',').filter(Boolean)) interrupt(signal);
 }

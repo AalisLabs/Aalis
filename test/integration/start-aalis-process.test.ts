@@ -201,6 +201,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
       'host-logs',
       'host-config',
       'host-restart',
+      'host-shutdown',
       'plugin-source',
     ]);
     // 配置同步裁掉 schema 外字段、回填默认值后落盘，服务偏好随文档写回，不被裁
@@ -210,17 +211,25 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(saved).toContain('servicePreferences:\n  commands: e2e-probe\n');
   });
 
-  it('停机等到配置的上限（stopTimeoutSeconds）还没停完：记下还在关的插件，写完日志照常 exit 0，不等清理做完', async () => {
-    const dir = project();
-    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
-    // 插件的清理要一分钟：等它的话到这里的时限也退不出来
-    const r = await run(dir, [], { AALIS_E2E_SLOW_MS: '60000' }, 20_000);
-    expect(r.signal).toBeNull();
-    expect(r.code).toBe(0);
-    expect(readLog(dir)).toContain(
-      '停机等了 1 秒还没做完，不再等。还在关的插件：e2e-probe（自己的初始化、撤回或清理没返回）',
-    );
-  }, 30_000);
+  it.each([
+    ['SIGTERM', '前台', []],
+    ['host-shutdown', '前台', []],
+    ['host-shutdown', '以 --service 运行', ['--service']],
+  ] as const)(
+    '%s 引起的停机（%s）等到配置的上限（stopTimeoutSeconds）还没停完：记下还在关的插件，写完日志照常 exit 0，不等清理做完',
+    async (signal, _label, argv) => {
+      const dir = project();
+      writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
+      // 插件的清理要一分钟：等它的话到这里的时限也退不出来
+      const r = await run(dir, [...argv], { AALIS_E2E_SLOW_MS: '60000', AALIS_E2E_SIGNAL: signal }, 20_000);
+      expect(r.signal).toBeNull();
+      expect(r.code).toBe(0);
+      expect(readLog(dir)).toContain(
+        '停机等了 1 秒还没做完，不再等。还在关的插件：e2e-probe（自己的初始化、撤回或清理没返回）',
+      );
+    },
+    30_000,
+  );
 
   it('有插件的初始化满 30 秒还没返回：日志里点出它，等它返回后照常启动完、停机', async () => {
     const dir = project();
@@ -244,10 +253,20 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   });
 
+  it('插件经宿主的 host-shutdown 请求关机：与 SIGTERM 一样走完停机，关闭日志落盘、放掉实例锁，exit 0', async () => {
+    const dir = project();
+    const r = await run(dir, [], { AALIS_E2E_SIGNAL: 'host-shutdown' });
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(0);
+    expect(readLog(dir)).toContain('已停止');
+    expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+  });
+
   it.each([
     'SIGTERM',
     'SIGINT',
     'SIGHUP',
+    'host-shutdown',
   ])('启动途中（插件还在激活）收到 %s 同样走完停机：插件收尾执行、关闭日志落盘、放掉实例锁，exit 0', async when => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_STARTUP_SIGNAL: when });
@@ -569,17 +588,19 @@ describe('startAalis 数据目录（真实子进程）', () => {
   }, 45_000);
 
   it.each([
-    ['前台', []],
-    ['以 --service 运行', ['--service']],
+    ['前台', 'SIGTERM', []],
+    ['以 --service 运行', 'SIGTERM', ['--service']],
+    ['前台', 'host-shutdown', []],
+    ['以 --service 运行', 'host-shutdown', ['--service']],
   ] as const)(
-    '%s时 /restart 的停机途中收到 SIGTERM：停下，不启动第二代，exit 0',
-    async (_label, argv) => {
+    '%s时 /restart 的停机途中收到 %s：停下，不启动第二代，exit 0',
+    async (_label, signal, argv) => {
       const dir = tempDir();
       writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
       const r = await run(
         dir,
         [...argv],
-        { AALIS_E2E_MODE: 'restart', AALIS_E2E_SLOW_MS: '1500', AALIS_E2E_RESTART_SIGNAL: 'SIGTERM' },
+        { AALIS_E2E_MODE: 'restart', AALIS_E2E_SLOW_MS: '1500', AALIS_E2E_RESTART_SIGNAL: signal },
         30_000,
       );
       expect(r.code).toBe(0);

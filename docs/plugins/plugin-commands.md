@@ -22,8 +22,8 @@ export default definePlugin({
     plugins: optional(pluginsService),
     contributions: optional(contributions),
     i18n: optional(i18n),
-    app: appService,
     restart: optional(hostRestart),
+    shutdown: optional(hostShutdown),
     events,
     hooks,
     lifecycle,
@@ -49,8 +49,8 @@ export default definePlugin({
 | `/status` | — | 系统状态：插件在跑与出错的个数（插件管理服务不在时不写这一行）、已注册的工具数与指令数，末尾写「逐项检查用 /doctor」。不列服务名 | public |
 | `/clear` | `[--type/-t <type>]` | 清空当前会话指定类型；默认全部类型；清了消息历史时它的子会话一并删除 | restricted（risk: sensitive，等级 1，需确认 confirm: session） |
 | `/clear all` | `[--type/-t <type>]` | 【危险】清空全部会话中指定类型的内容；不指定类型时清空全部类型 | restricted（risk: dangerous，等级 2，需确认 confirm: session） |
-| `/shutdown` | — | 关闭应用 | restricted |
-| `/restart` | — | 重启应用 | restricted |
+| `/shutdown` | — | 关闭应用：先把「正在关闭应用…」发到发指令的会话（适配器交回投递回执的，等回执结算，最多 90 秒；发没发成都照常关机），再经宿主的 `host-shutdown` 服务关机（与 Ctrl+C 同一条停机，受停机的等待上限管）。宿主不提供时回报失败。注入的 `/shutdown` 也先发这一句，出站带的是执行身份的平台：执行身份与会话不在同一个平台时，这一句可能发不进这个会话（如网页会话、执行身份在 QQ），也可能由执行身份那个平台的入口认领、记进这个会话（如执行身份在网页、会话是 internal）；都照常关机 | restricted |
+| `/restart` | — | 重启应用：与 `/shutdown` 一样先把「正在重启应用…」发到发指令的会话、等回执结算（最多 90 秒），再经宿主的 `host-restart` 服务重启。宿主不提供时回报失败。注入的 `/restart` 也先发这一句，平台的取法同 `/shutdown` | restricted |
 
 `/model`、`/stop` 由 plugin-agent 注册，`/tools` 由 plugin-tool-system 注册，`/authority`、`/level`、`/perm` 由 plugin-authority 注册，详见各自页面。
 
@@ -66,7 +66,7 @@ export default definePlugin({
 
 ## 只认人亲手写的文字
 
-指令只从两种消息里解析：不带 `source` 的真人入站（平台适配器、WebUI 与终端），与声明了 `ownerApproved` 的注入。其余带 `source` 的注入不论 `source` 写成什么，正文都不当指令，按普通消息往下走、交给她。带声明的注入问不到发出者：指令免 `session` 档的确认，等级按消息的 `actor` 判，结果写日志、不回发。判据与为什么这样挡见 [security-model](../concepts/security-model.md#注入的文字不执行指令)。
+指令只从两种消息里解析：不带 `source` 的真人入站（平台适配器、WebUI 与终端），与声明了 `ownerApproved` 的注入。其余带 `source` 的注入不论 `source` 写成什么，正文都不当指令，按普通消息往下走、交给她。带声明的注入问不到发出者：指令免 `session` 档的确认，等级按消息的 `actor` 判，结果写日志、不回发（`/shutdown` 与 `/restart` 例外：它们先在会话里说一句再请宿主，见上表）。判据与为什么这样挡见 [security-model](../concepts/security-model.md#注入的文字不执行指令)。
 
 ## 开头对她的 @
 

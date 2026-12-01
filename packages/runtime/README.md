@@ -10,7 +10,7 @@ pnpm add @aalis/runtime
 
 ## 提供 / 依赖
 
-宿主组装件，不是插件；`startAalis` 在根上独占登记 `host-paths`（`@aalis/api-host-paths`）、`host-logs`（`@aalis/api-host-logs`）、`host-config`（`@aalis/api-host-config`）、`plugin-source`（`@aalis/api-plugin-source`）与 `host-restart`（`@aalis/api-host-restart`）五个服务。主要导出：`startAalis`、数据目录的 `parseHostArgs` / `resolveDataDir` / `derivePaths` / `isDataDirInitialized` / `initDataDir`、`createNodeModulesPluginLoader`、`createFsPluginLoader`、`createPluginDiscovery`、`createConfigStore`、`installHostConfig`、`createHostLogs`、`withPluginConfigSync`、`createFsYamlConfigProvider`、`createFsSecretsProvider`、`createHostRestart`、`createProcessRespawnStrategy`。peer：`@aalis/core`（`>=0.22.0 <1.0.0`）。
+宿主组装件，不是插件；`startAalis` 在根上独占登记 `host-paths`（`@aalis/api-host-paths`）、`host-logs`（`@aalis/api-host-logs`）、`host-config`（`@aalis/api-host-config`）、`plugin-source`（`@aalis/api-plugin-source`）、`host-restart`（`@aalis/api-host-restart`）与 `host-shutdown`（`@aalis/api-host-shutdown`）六个服务。主要导出：`startAalis`、数据目录的 `parseHostArgs` / `resolveDataDir` / `derivePaths` / `isDataDirInitialized` / `initDataDir`、`createNodeModulesPluginLoader`、`createFsPluginLoader`、`createPluginDiscovery`、`createConfigStore`、`installHostConfig`、`createHostLogs`、`withPluginConfigSync`、`createFsYamlConfigProvider`、`createFsSecretsProvider`、`createHostRestart`、`createProcessRespawnStrategy`。peer：`@aalis/core`（`>=0.22.0 <1.0.0`）。
 
 ```ts
 import { dirname } from 'node:path';

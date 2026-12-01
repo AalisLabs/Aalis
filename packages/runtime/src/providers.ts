@@ -240,7 +240,7 @@ export interface RespawnOptions {
    */
   readyTimeoutMs?: number;
   /**
-   * 宿主因终止信号（或输出断开）发起停机时 abort。重启途中 abort 了，操作者要的是停下：还没启动新进程的不再启动；
+   * 宿主因终止信号、输出断开或插件请求的关机发起停机时 abort。重启途中 abort 了，操作者要的是停下：还没启动新进程的不再启动；
    * 已启动、还没报就绪的让它停下（见 `terminate`）。随后策略就此返回、不自行退出，进程由那次停机按它的退出码结束，
    * 不等新进程退出：它在后台停下，这期间还占着实例锁。带回滚凭据时记一条说明：更新留在盘上，没有新进程替它验证。
    */
@@ -323,7 +323,7 @@ export function createServiceRestartStrategy(
       } catch (err) {
         console.error('[aalis] Error in the pre-exit step; restarting anyway:', err);
       }
-      // 最后一个 await 之后才看：停机途中与等收尾期间收到的终止信号都算数
+      // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
       if (hooks.signal?.aborted) return;
       process.exit(SERVICE_RESTART_EXIT_CODE);
     },
@@ -347,7 +347,7 @@ export function createServiceRestartStrategy(
  * 第 4 步是「更新 core 从不可逆赌博变成可接受操作」的关键：没有它，新 core 启动失败时
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
- * **终止信号**（`signal`）打断这个时序：第 2 步做完时已经收到的，不启动新进程；第 4 步等待期间收到的，让新进程
+ * **宿主发起停机**（`signal` abort）打断这个时序：第 2 步做完时已经收到的，不启动新进程；第 4 步等待期间收到的，让新进程
  * 停下、不再等它。两种情形都就此返回，见 `RespawnOptions.signal`。
  *
  * **单飞**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程
@@ -395,11 +395,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       const interrupted = (): void => {
         if (isRestartRollback(rollback)) {
           console.error(
-            `[aalis] Restart interrupted by a termination signal; the update stays in place and is not rolled back automatically (${rollback.reason}).`,
+            `[aalis] Restart interrupted by a shutdown; the update stays in place and is not rolled back automatically (${rollback.reason}).`,
           );
         }
       };
-      // 最后一个 await 之后才看：停机途中与等收尾期间收到的终止信号都算数
+      // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
       if (opts.signal?.aborted) return interrupted();
       if (!stopped) {
         if (isRestartRollback(rollback)) {
@@ -414,13 +414,13 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       const child = spawnChild(true);
       const outcome = await new Promise<'ready' | 'timeout' | 'died' | 'interrupted'>(resolveOutcome => {
         const timer = setTimeout(() => resolveOutcome('timeout'), readyTimeoutMs);
-        // 新进程还没报就绪时来了终止信号：当场让它停下（宿主的停机随后就退出本进程），不等它就绪
+        // 新进程还没报就绪时宿主发起了停机：当场让它停下（宿主的停机随后就退出本进程），不等它就绪
         const onAbort = (): void => {
           terminate(child);
           done('interrupted');
         };
-        // 新进程报就绪、退出或被打断时摘掉监听（超时与就绪一样随即退出本进程，不必摘）：它已退出之后（回滚途中）再来的终止信号
-        // 不该再发给它的进程组号，那个号可能已归别的进程
+        // 新进程报就绪、退出或被打断时摘掉监听（超时与就绪一样随即退出本进程，不必摘）：它已退出之后（回滚途中）再来的 abort
+        // 不该再给它的进程组号发信号，那个号可能已归别的进程
         const done = (o: 'ready' | 'timeout' | 'died' | 'interrupted') => {
           clearTimeout(timer);
           opts.signal?.removeEventListener('abort', onAbort);

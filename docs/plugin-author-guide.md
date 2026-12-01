@@ -52,6 +52,7 @@ await plugins.use.reload(lifecycle.use.id);
 - `hostPaths`（数据目录与安装集的绝对路径，`@aalis/api-host-paths`）：由宿主提供，Node 宿主同样会提供。插件要定位这些目录时声明它，不读 `process.cwd()`。
 - `hostLogs`（读日志流，`@aalis/api-host-logs`）：由宿主提供，Node 宿主同样会提供。写日志用 `logger`；要读整个日志流（日志页一类）时声明它，不直接订阅 core 的日志中枢 `LogHub`（有 architecture 守卫）。
 - `hostRestart`（请求宿主重启，`@aalis/api-host-restart`）：由宿主提供，不能重启的宿主（如嵌入式宿主）不提供；写成 `optional(hostRestart)`，先看 `present`。
+- `hostShutdown`（请求宿主关机，`@aalis/api-host-shutdown`）：由宿主提供，不能由插件关掉的宿主不提供；写成 `optional(hostShutdown)`，先看 `present`。不要经 `appService` 的 `stop()` 自己停应用再结束进程：那样不受宿主的停机等待上限管。
 - `events` / `hooks` / `contributions`（`@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`）：由插件提供，默认提供者是 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions`。部署里缺了它们，依赖它们的插件停在 pending。
 
 `uses` 的值是描述符（或 `optional()` 包着的描述符），不是字符串。领域能力（LLM 的 tool-calling / vision）不是 core DI 的一维：用各域 `*-api` helper 按实例 / 句柄元数据过滤（见第 10 节）。

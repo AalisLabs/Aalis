@@ -6,23 +6,14 @@ import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE, type InboundPhaseData } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { hostRestart } from '@aalis/api-host-restart';
+import { hostShutdown } from '@aalis/api-host-shutdown';
 import { i18n } from '@aalis/api-i18n';
 import { type ClearTypeContribution, memory } from '@aalis/api-memory';
 import { tools } from '@aalis/api-tools';
-import {
-  appService,
-  type BoundOf,
-  config,
-  definePlugin,
-  lifecycle,
-  logger,
-  optional,
-  pluginsService,
-  provide,
-} from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
-import { AT_SELF_PATTERN } from '@aalis/schema-message';
+import { AT_SELF_PATTERN, awaitDelivery, type OutgoingMessage } from '@aalis/schema-message';
 import { CommandRegistry } from './commands.js';
 import { t } from './texts.js';
 
@@ -80,9 +71,10 @@ const uses = {
   contributions: optional(contributions),
   /** 回复与帮助按这条指令所在会话的语言渲染；缺席时按原文 */
   i18n: optional(i18n),
-  app: appService,
   /** /restart 请宿主重启；宿主不提供重启时指令回报失败 */
   restart: optional(hostRestart),
+  /** /shutdown 请宿主关机；宿主不提供关机时指令回报失败 */
+  shutdown: optional(hostShutdown),
   events,
   hooks,
   /** 停用时结算等待中的意图确认 */
@@ -112,8 +104,8 @@ function registerCommands({
   plugins,
   contributions,
   i18n,
-  app,
   restart,
+  shutdown,
   events,
   hooks,
   lifecycle,
@@ -146,22 +138,26 @@ function registerCommands({
   //   创建者匿名时不得回填 owner（在触发路径把空 actor 补成 `webui:console` 之类，等于开了一条 owner 快速通道）；
   // - 没人可问，免 session 档的确认（skipConfirm；authorize 仍生效，always 档照常要确认、无从确认即拒）；
   //   免确认只对创建者是 owner 的注入生效（执行守卫按授权身份判），别人建的任务里需要确认的指令照旧直接拒；
-  // - 通常指向没有适配器接收的 internal 虚拟会话，结果写日志而不回发，避免发到虚空。
+  // - 通常指向没有适配器接收的 internal 虚拟会话，结果写日志而不回发，避免发到虚空。/shutdown 与 /restart 例外：它们在处理函数里先说一句再请宿主。
 
   /**
-   * 回到消息所在的会话。文字对象交给网关按这个会话的语言渲染，content 写原文。required 依赖丢失后、本插件被拿下之前可能短暂缺席，
+   * 发到消息所在的会话，平台取调用方给的（/shutdown 与 /restart 给的是执行身份的平台，注入时可能与会话的不同）。文字对象交给网关按这个会话的语言渲染，content 写原文。required 依赖丢失后、本插件被拿下之前可能短暂缺席，
    * 故保留事件兜底（发出原文）
    */
-  async function reply(message: IncomingMessage, result: string | TextRef): Promise<void> {
-    const out = {
+  async function reply(
+    message: Pick<IncomingMessage, 'sessionId' | 'platform'>,
+    result: string | TextRef,
+  ): Promise<OutgoingMessage> {
+    const out: OutgoingMessage = {
       ...(isTextRef(result) ? { content: toSource(result), text: result } : { content: result }),
       sessionId: message.sessionId,
       platform: message.platform,
-      source: 'command' as const,
+      source: 'command',
     };
     const gatewayService = gateway.present ? gateway.use : undefined;
     if (gatewayService) await gatewayService.dispatchOutbound(out);
     else await events.use.emit('outbound:message', out);
+    return out;
   }
 
   // ===== 意图确认：人亲手输入、声明了 confirm 的指令，在同一会话里问发出者本人 =====
@@ -279,19 +275,29 @@ function registerCommands({
     ]);
   });
 
-  commands.use.command('shutdown', t('shutdownDescription'), { visibility: 'restricted' }).action(async () => {
-    const host = app.use;
-    setTimeout(async () => {
-      await host.stop();
-      process.exit(0);
-    }, 500);
-    return t('shuttingDown');
-  });
+  /**
+   * 请宿主关机或重启：停机一开始插件就陆续关闭，指令返回之后才发的回话发不出去。先把这一句发出去，认领它的适配器交回了投递
+   * 回执的（实际发送在后台）等回执结算，最多等投递回执的上限；发没发成都照常请宿主，这条指令不另回。宿主入口由调用方先取出：
+   * 宿主不提供时取它就回报失败，不先说这一句
+   */
+  async function sayThenRequest(
+    session: Pick<IncomingMessage, 'sessionId' | 'platform'>,
+    text: TextRef,
+    request: () => void,
+  ) {
+    const out = await reply(session, text);
+    if (out.delivery) await awaitDelivery(out.delivery);
+    request();
+    return undefined;
+  }
 
-  commands.use.command('restart', t('restartDescription'), { visibility: 'restricted' }).action(async () => {
-    restart.use.restart();
-    return t('restarting');
-  });
+  commands.use
+    .command('shutdown', t('shutdownDescription'), { visibility: 'restricted' })
+    .action(({ session }) => sayThenRequest(session, t('shuttingDown'), shutdown.use.shutdown));
+
+  commands.use
+    .command('restart', t('restartDescription'), { visibility: 'restricted' })
+    .action(({ session }) => sayThenRequest(session, t('restarting'), restart.use.restart));
 
   // ===== /clear —— 清空记忆 =====
   // 默认清当前会话；全局清理通过显式危险子指令 /clear all 进入，避免把高危语义藏在普通选项里。

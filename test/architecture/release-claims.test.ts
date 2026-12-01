@@ -10,9 +10,10 @@ const CORE_PEER_023_DIRS = ['api-doctor'];
 const CORE_PEER_022 = '>=0.22.0 <1.0.0';
 /**
  * 2026-11-13 一节：用到事件契约、lifecycle 当时新增的成员、watch、登记位次或 host-restart 的包与 core 0.21 不能混装，下限抬到 0.22：
- * 57 个原有的，加 api-events、plugin-events、api-host-restart 三个新包；其中 api-doctor 在 2026-11-14 一节抬到 0.23，剩 59 个
+ * 57 个原有的，加 api-events、plugin-events、api-host-restart 三个新包；其中 api-doctor 在 2026-11-14 一节抬到 0.23，剩 59 个。
+ * 之后新加的 api-host-shutdown 与 api-host-restart 同一个理由、同一个下限，共 60 个
  */
-const CORE_PEER_022_COUNT = 59;
+const CORE_PEER_022_COUNT = 60;
 const CORE_PEER_021 = '>=0.21.0 <1.0.0';
 /**
  * 2026-10-31 一节发布的包里带 core peer 的 107 个一律抬到 0.21（新版插件的显示名与页面标题是文字对象，core 0.21 起才收）；
@@ -68,7 +69,7 @@ function gte(a: [number, number, number], b: [number, number, number]): boolean 
 }
 
 describe('发布声明（2026-11-14 一节）', () => {
-  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，59 个为 >=0.22.0 <1.0.0，45 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
+  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，60 个为 >=0.22.0 <1.0.0，45 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
     const hits: Array<{ dir: string; spec: string }> = [];
     for (const dir of dirs()) {
       const manifest = readManifest(dir);

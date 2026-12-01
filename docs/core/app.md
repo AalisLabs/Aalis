@@ -13,7 +13,7 @@ const app = new App({ logLevel: 'info' });
 ```
 
 core 不感知"文件系统 / 进程 / 终端"等任何 I/O 概念，也不持有配置文档。插件从哪里来、配置存在哪里由宿主负责：
-宿主把插件定义连同各实例的配置与禁用标记经 `app.plugin` 交进来。重启也是宿主的事：core 没有重启的概念，宿主以 `host-restart` 服务提供（见 [api-host-restart](../api/api-host-restart.md)）。
+宿主把插件定义连同各实例的配置与禁用标记经 `app.plugin` 交进来。重启与关机也是宿主的事：core 没有重启的概念，`stop()` 只把插件关完、不结束进程；宿主以 `host-restart`、`host-shutdown` 服务提供（见 [api-host-restart](../api/api-host-restart.md)、[api-host-shutdown](../api/api-host-shutdown.md)）。
 Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](config.md)。
 
 `AppOptions` 的字段全部可选：

@@ -6,6 +6,7 @@ import { events } from '@aalis/api-events';
 import { hostLogs } from '@aalis/api-host-logs';
 import { hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
+import { hostShutdown } from '@aalis/api-host-shutdown';
 import { pluginSource } from '@aalis/api-plugin-source';
 import { App, DefaultLogger, LogHub, type LogLevel, provide, services } from '@aalis/core';
 import {
@@ -299,7 +300,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     await new Promise<void>(r => setImmediate(r));
     await fileLogger?.flush();
   };
-  /** 终止信号（或输出断开）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
+  /** 终止信号、输出断开或插件请求的关机（host-shutdown）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
   const app = new App({ logLevel: startup.logLevel as LogLevel | undefined });
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
@@ -349,7 +350,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   consoleHandle.bindEvents(host.events.use);
 
   // ── 优雅退出（防止重复调用）──
-  // 在加载插件之前就接上：加载与启动期间收到的终止信号同样走完停机，已激活的插件照常收尾
+  // 在加载插件之前就接上：加载与启动期间发起的停机同样走完，已激活的插件照常收尾
   let exiting: Promise<never> | undefined;
   /** 走完停机后以 exitCode 退出。停机途中再来的不另行执行一次，退出码按先来的那次 */
   const shutdown = (exitCode: number): void => {
@@ -360,6 +361,8 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
       return process.exit(exitCode);
     })();
   };
+  // 插件请宿主关机（如 /shutdown）与终止信号走同一条停机，受停机的等待上限管，停完以 0 退出。下一个微任务里才开始，不在调用方的栈上
+  host.provide.use(hostShutdown, { shutdown: () => queueMicrotask(() => shutdown(0)) }, { exclusive: true });
   // 停机要等插件收尾，停机途中再按 Ctrl+C 不打断它（npm start 一次 Ctrl+C 本就送来两个 SIGINT）。要立即退出改按 Ctrl+\：
   // 不接 SIGQUIT，按默认动作当场结束，卡住的事件循环也拦不住；Windows 上对应的是 Ctrl+Break（SIGBREAK）。
   // 提示是给按着键的人看的，直接写 stderr，不经日志：日志级别与控制台输出的设置都可能把它滤掉
@@ -390,7 +393,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 每个定义交给 Core 前已经规范化；首次 apply 与配置快照用同一份字段。返回时没有正在初始化的插件
   await discovery.loadAll();
 
-  // 加载期间已开始停机（收到了终止信号）：不再往下走（不回报父进程、不接热重载），停机走完后进程退出
+  // 加载期间已开始停机：不再往下走（不回报父进程、不接热重载），停机走完后进程退出
   if (exiting) await exiting;
 
   // 加载完仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。

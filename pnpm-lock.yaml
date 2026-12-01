@@ -438,6 +438,18 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/api-host-shutdown:
+    devDependencies:
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
   packages/api-i18n:
     dependencies:
       '@aalis/api-contributions':
@@ -1454,6 +1466,9 @@ importers:
       '@aalis/api-host-restart':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-restart
+      '@aalis/api-host-shutdown':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-host-shutdown
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -4112,6 +4127,9 @@ importers:
       '@aalis/api-host-restart':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-restart
+      '@aalis/api-host-shutdown':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-host-shutdown
       '@aalis/api-plugin-source':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-plugin-source
