@@ -61,8 +61,8 @@ export class App {
   readonly #plugins: PluginManager;
   readonly logger: Logger;
 
-  /** 停机只做一次：重入返回同一 Promise；完成后仍保留，再调 stop() 立即落定 */
-  #stopping?: Promise<void>;
+  /** 停机做完时落定（根激活关完、记下「已停止」之后）：每次 stop() 交回的都是它 */
+  readonly #stopped: Promise<void>;
 
   constructor(options: AppOptions) {
     this.logger = quietLogger(
@@ -70,6 +70,7 @@ export class App {
     );
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
     this.#host = new ActivationHost(new ServiceContainer(), this.logger);
+    this.#stopped = this.#host.root.closed.then(() => this.logger.info('已停止'));
     const caps = this.#host.bind(this.#host.root, { provide });
 
     // 2. 插件管理器
@@ -130,34 +131,24 @@ export class App {
   /**
    * 停止应用。只停一次：每次调用（含清理期间的重入）都返回完整停机的同一 Promise。
    *
-   * 先让插件管理进入停机态（之后管理动作一律拒绝、不再起新的激活），同一个同步段里把停机那一刻在跑的插件都定下要关；
+   * 同一个同步段里把停机那一刻在跑的插件与根激活一起定下要关，从此是停机态（管理动作一律拒绝、不再起新的激活）；
    * 之前已被管理动作、依赖丢失或初始化失败拿下、还没关完的，停机等它们关完。
    *
-   * 清理回调不得 await 或返回该 Promise，否则会等待自身。仍在初始化的插件在进入停机态的同一个同步段里 abort。
+   * 清理回调不得 await 或返回该 Promise，否则会等待自身。仍在初始化的插件在同一个同步段里 abort。
    */
   stop(): Promise<void> {
-    if (this.#stopping) return this.#stopping;
-    // 只停一次：先交出完成对象，再同步启动停机。停机的同步段里会执行外部代码（宿主日志器、abort 监听器），那里重入只能拿到
-    // 这次的完成对象，不会再启动一次。同步启动：不能延后一轮微任务，否则管理动作可能抢在进入停机态之前通过前置检查
-    let resolve!: () => void;
-    const done = new Promise<void>(res => {
-      resolve = res;
-    });
-    this.#stopping = done;
-    void this.#runStop().then(resolve);
-    return done;
+    // 只停一次：停机的同步段里，根激活先于外来代码（abort 监听器、宿主日志器）被定下要关，那里重入读到已在停机，拿到的是
+    // 同一个完成对象。同步发起：不能延后一轮微任务，否则管理动作可能抢在进入停机态之前通过前置检查。
+    // 先定下、再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
+    if (!this.stopping) {
+      this.#plugins.stop();
+      this.logger.info('正在停止...');
+    }
+    return this.#stopped;
   }
 
-  /** 应用是否已开始停机：运行中为 false，`stop()` 一开始即 true（宿主重启时发起的也一样），停完之后不变 */
+  /** 应用是否已开始停机（根激活已被定下要关）：运行中为 false，`stop()` 一开始即 true（宿主重启时发起的也一样），停完之后不变 */
   get stopping(): boolean {
-    return this.#stopping !== undefined;
-  }
-
-  async #runStop(): Promise<void> {
-    // 先进入停机态、把在跑的都定下要关，再记日志：日志器是宿主的代码，它在回调里发起的管理动作此时已一律被拒
-    const closed = this.#plugins.stop();
-    this.logger.info('正在停止...');
-    await closed;
-    this.logger.info('已停止');
+    return this.#host.root.resources.disposed;
   }
 }

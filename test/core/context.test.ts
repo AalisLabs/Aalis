@@ -432,8 +432,6 @@ describe('激活关闭的不变量', () => {
       throw new Error('sync boom');
     });
     await expect(closeActivations(ctx.host, ctx.activation)).resolves.toBeUndefined();
-    // 关闭过程交回的 Promise（重复调用拿到同一个）同样不拒绝
-    await expect(ctx.activation.resources.close()).resolves.toBeUndefined();
   });
 
   it('provide、偏好切换、退订与关闭都报一次服务变更', async () => {

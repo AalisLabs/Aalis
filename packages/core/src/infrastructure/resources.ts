@@ -26,7 +26,6 @@ export class Resources {
   #closing = false;
   /** 关闭标记设上之后已经拒收过登记：只记一条，之后的不再记 */
   #refused = false;
-  #completion?: Promise<void>;
   #initialization?: Promise<void>;
   readonly #cuts = new Set<() => void>();
   readonly #controller = new AbortController();
@@ -125,17 +124,12 @@ export class Resources {
   }
 
   /**
-   * 关闭并等它关完（幂等：重复调用拿到同一个 Promise）。次序：断开取消信号 → 切断对外登记 → 等初始化落定、等下游对已切断
-   * 资源的交接落定 → 撤回链 → 清理链。切断不等初始化落定：还在初始化的激活已发布的条目同样当场撤回。
+   * 关闭并等它关完，交回的 Promise 不拒绝。次序：断开取消信号 → 切断对外登记 → 等初始化落定、等下游对已切断资源的
+   * 交接落定 → 撤回链 → 清理链。切断不等初始化落定：还在初始化的激活已发布的条目同样当场撤回。
    * 断开取消信号与切断在调用的同步段里做，会执行外来代码（abort 监听、撤回登记的回调、跟随者的交接）：编排者不在发起
    * 关闭的一方的栈上调它（见 ClosingOrder）。
    */
-  close(): Promise<void> {
-    this.#completion ??= this.#teardown();
-    return this.#completion;
-  }
-
-  async #teardown(): Promise<void> {
+  async close(): Promise<void> {
     this.abort();
     for (const cut of this.#cuts) cut();
     const handover = this.#hooks.afterCut?.();

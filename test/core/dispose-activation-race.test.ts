@@ -116,7 +116,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
     const closing = closeActivations(host, host.root, child);
     let rootClosed = false;
-    void host.root.closed!.then(() => {
+    void host.root.closed.then(() => {
       rootClosed = true;
     });
     await tick();

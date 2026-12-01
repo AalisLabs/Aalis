@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Logger } from '../../packages/core/src/index.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 
@@ -13,8 +13,8 @@ function gate() {
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function stubLogger(warn = vi.fn()): Logger {
-  const logger: Logger = { debug() {}, info() {}, warn, error() {}, child: () => logger };
+function stubLogger(): Logger {
+  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
   return logger;
 }
 
@@ -100,23 +100,5 @@ describe('Resources 的关闭过程', () => {
     released.open();
     await closing;
     expect(trace).toEqual(['abort', 'cut', 'start', 'end', 'finished']);
-  });
-
-  it('清理失败隔离；重复 close 拿到同一个 Promise，不再清理', async () => {
-    const trace: string[] = [];
-    const warn = vi.fn();
-    const life = new Resources('t', stubLogger(warn));
-    for (const name of ['a', 'b', 'c']) {
-      life.disposables.push(() => trace.push(name));
-      life.disposables.push(async () => {
-        throw new Error(name);
-      });
-    }
-    const closing = life.close();
-    expect(life.close()).toBe(closing);
-    await closing;
-    await life.close();
-    expect(trace).toEqual(['c', 'b', 'a']);
-    expect(warn).toHaveBeenCalledTimes(3);
   });
 });

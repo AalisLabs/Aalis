@@ -43,11 +43,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   readonly #due = new Set<PluginRecord>();
   /** 缺某个服务的登记：服务名 → 判该不该起时缺它的登记（见 {@link #open}）。这个服务有了新登记时交回待判 */
   readonly #blocked = new Map<string, Set<PluginRecord>>();
-  /**
-   * 停机态（stop 置位，之后不再复位）：五个管理动作一律拒绝，不再起新的激活。
-   * 停机关掉各插件引起的服务变更因此不会把谁重新激活
-   */
-  #shuttingDown = false;
   /** watch 的订阅：每次评估做完逐个 poke（见 {@link #request}） */
   readonly #watchers = new Set<() => void>();
 
@@ -161,7 +156,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
    * 它来的时候另有缺的，改记到那一个名下。
    */
   #open(entry: PluginRecord): boolean {
-    if (stateOf(entry) !== 'pending' || this.#shuttingDown) return false;
+    if (stateOf(entry) !== 'pending' || this.#host.root.resources.disposed) return false;
     const lacks = entry.spec.required.find(name => this.#lost(name));
     if (lacks === undefined) return true;
     this.#blocked.set(lacks, (this.#blocked.get(lacks) ?? new Set()).add(entry));
@@ -230,7 +225,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     // 派生失败时沿用上一层，不抛
     const logger = this.#host.root.logger.child(id);
 
-    if (this.#shuttingDown) return this.#refuse('register', id, '处于停机态');
+    if (this.#host.root.resources.disposed) return this.#refuse('register', id, '处于停机态');
     if (this.#plugins.has(id)) {
       this.#logger.warn(`插件 "${id}" 已注册，跳过`);
       return false;
@@ -266,7 +261,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
     const entry = this.#target('unload', instanceId, true);
     if (!entry) return false;
 
-    // 已有卸载在途：不再拿下一次，等它关完（关完的那一刻它已离开注册表）
+    // 已有卸载在途：不再拿下一次，等它关完（关完的那一刻它已离开注册表）。被卸载的登记没有激活时，它在拿下它的那个同步段
+    // 末尾才放开：那一段里断开的取消信号，监听重入到这里时没有激活可等
     if (entry.disposed) {
       await entry.activation?.closed;
       return true;
@@ -333,7 +329,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 管理动作的前置检查，依次为：不在注册表、停机中、卸载在途，挡下时经 {@link #refuse}
+   * 管理动作的前置检查，依次为：不在注册表、停机中（根激活已被定下要关）、卸载在途，挡下时经 {@link #refuse}
    * 记一笔并返回 false。停机先于后一项：清理回调里的 unload 若去等在途的卸载，会与停机互等。
    * 卸载在途的登记不再接管理动作：它关完就离开注册表。
    * joinDisposed 时交回这条登记，由 unload 等在途的那一次。
@@ -341,7 +337,7 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   #target(action: string, instanceId: string, joinDisposed = false): PluginRecord | false {
     const entry = this.#plugins.get(instanceId);
     if (!entry) return this.#refuse(action, instanceId, '不在注册表');
-    if (this.#shuttingDown) return this.#refuse(action, instanceId, '处于停机态');
+    if (this.#host.root.resources.disposed) return this.#refuse(action, instanceId, '处于停机态');
     if (entry.disposed && !joinDisposed) return this.#refuse(action, instanceId, '卸载在途');
     return entry;
   }
@@ -535,18 +531,13 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
   }
 
   /**
-   * 全局停机（App.stop 保证只停一次，这里只调一次），返回时全部激活都已关完。同步段里：进入停机态，把还没被拿下的插件激活
-   * （已激活或还在初始化）记成被停机关掉，与宿主的根激活一起定下要关，其中还在初始化的当场断开取消信号。使用方先于它
-   * required 的提供者关完，根等全部插件关完（见 orchestration/closing.ts）。之前已被拿下、还没关完的激活不改它的去向，
-   * 根同样等它们关完。
+   * 停机在管理器里的这一步（对外的语义见 App.stop，它保证只调一次）：把还没被拿下的插件激活记成被停机关掉，与宿主的
+   * 根激活同一批定下要关。根设上关闭标记就是停机态，在这之前不执行外来代码（取消信号的监听在账记完之后才调）。
    */
-  stop(): Promise<void> {
-    this.#shuttingDown = true;
+  stop(): void {
     const live = [...this.#plugins.values()].filter(running);
     for (const entry of live) entry.disposed = 'stop';
-    const { root } = this.#host;
-    this.#host.order.decide([...live.map(entry => entry.activation!), root], this.#logger);
-    return root.closed!;
+    this.#host.order.decide([...live.map(entry => entry.activation!), this.#host.root], this.#logger);
   }
 }
 

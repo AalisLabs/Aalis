@@ -30,12 +30,9 @@ export class ClosingOrder {
    * logger 记互相等的那几个：记账途中调用，须是推迟交出的那一种（不当场执行宿主的代码）。
    */
   decide(batch: readonly Activation[], logger: LogWriter): void {
-    const fresh = batch.filter(ctx => !ctx.closed);
+    const fresh = batch.filter(ctx => !ctx.resources.disposed);
     for (const ctx of fresh) {
       ctx.resources.markClosing();
-      ctx.closed = new Promise(resolve => {
-        ctx.settle = resolve;
-      });
       ctx.group = { members: [ctx], awaiting: new Set() };
       // 一个提供者与一个使用方都被定下时，由后记到的那一个记下「提供者等使用方」，同一批里也一样，所以每一对只记一次。
       // 等谁：required 它所发布服务的、已记下还没关完的；根另等其余在册的全部激活

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -29,13 +29,13 @@ describe('同步重入的异步关闭观察者', () => {
     const closing = closeActivations(host, activation).then(() => {
       completed = true;
     });
-    const closed = activation.closed;
+    const close = vi.spyOn(activation.resources, 'close');
     try {
       await started.promise;
       // 让出一轮宏任务：只绕微任务的工作都已做完，gate 仍关着
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(observer).toBeInstanceOf(Promise);
-      expect(activation.closed, '重入不另起一次关闭').toBe(closed);
+      expect(close, '重入不另起一次关闭').toHaveBeenCalledTimes(1);
       expect([...trace]).toEqual(['cleanup:start']);
       expect(observed).toBe(false);
       expect(completed).toBe(false);

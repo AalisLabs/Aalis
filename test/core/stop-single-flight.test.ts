@@ -11,7 +11,7 @@ import {
 import { deferred } from '../helpers/deferred.js';
 
 // stop() 只停一次：重入汇入同一 Promise，清理回调里再调不另起一次停机。
-// stop() 在同步段里置上 shuttingDown，避免 reload 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
+// stop() 在同步段里进入停机态，避免 reload 在那个微任务的空隙里抢在停机之前执行、留下一条停在 pending 的条目。
 // 停机中 unload 先判停机、立即拒绝，不去等正在关的那一次，不与停机互等。
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -181,7 +181,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     logger.info = message => {
       if (message !== '正在停止...') return;
       calls++;
-      // 错误实现重新进入 runStop 时只记录，不再次递归，以免 worker 的调用栈溢出。
+      // 错误实现再次发起停机时只记录，不再次递归，以免 worker 的调用栈溢出。
       if (calls === 1) nested = app.stop();
     };
     app = new App({ logLevel: 'error', logger });
@@ -190,6 +190,32 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     await stopping;
     expect(nested).toBe(stopping);
     expect(calls).toBe(1);
+  });
+
+  it('还在初始化的插件在取消信号的监听里再调 stop()：拿到同一个完成对象，不重复启动停机', async () => {
+    const { app, lines } = capturingApp();
+    apps.push(app);
+    let nested: Promise<void> | undefined;
+    void app.plugin(
+      definePlugin({
+        name: 'starting',
+        uses: { lifecycle },
+        apply: ({ lifecycle }) =>
+          new Promise<void>(resolve => {
+            lifecycle.use.signal.addEventListener('abort', () => {
+              nested = app.stop();
+              resolve();
+            });
+          }),
+      }),
+    );
+    await sleep(0);
+    expect(app.plugins.getPlugin('starting')?.state).toBe('activating');
+    const stopping = app.stop();
+    // 监听在停机的同步段里执行：这时根激活已被定下要关
+    expect(nested).toBe(stopping);
+    await stopping;
+    expect(lines.filter(line => line === 'info:正在停止...')).toHaveLength(1);
   });
 
   it('「正在停止...」的日志回调里发起的五个管理动作（reload 带与不带配置各一次）都被拒，条目照常随停机关闭', async () => {
@@ -282,7 +308,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     const reloaded = await reloadP;
     await stopP;
     const state = app.plugins.getPlugin('store')?.state;
-    expect({ reloaded, state }, 'stop() 同步置上 shuttingDown，微任务窗口内 reload 必须被拒').toEqual({
+    expect({ reloaded, state }, 'stop() 同步进入停机态，微任务窗口内 reload 必须被拒').toEqual({
       reloaded: false,
       state: 'disposed',
     });

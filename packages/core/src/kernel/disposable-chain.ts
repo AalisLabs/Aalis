@@ -119,7 +119,6 @@ export class DisposableChain {
    * 落盘类清理常有顺序依赖。单项抛错/拒绝被隔离，不中断后续清理；一项不落定，后面的就一直排着。
    */
   async disposeAsync(): Promise<void> {
-    if (this.#disposed) return;
     // 先取走整张表再逐项执行：清理项执行时可能回调 remove（Resources.trackWithdrawal 登记的撤回先摘掉自己，清理回调里
     // 也可能取消别的项），这些 remove 落在空表上，取走时在表里的项照旧逐项执行。
     this.#disposed = true;

@@ -13,7 +13,7 @@ import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { deferred } from '../helpers/deferred.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
 import { knotIds } from '../helpers/knot-ids.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 编排层的边缘路径：required 真环、关闭先后里 required 与 optional 混成的环、
@@ -185,7 +185,7 @@ describe('管理动作的幂等早退', () => {
 });
 
 describe('卸载在途时再 unload', () => {
-  it('第二次等第一次的那一次关闭：返回时条目已离开注册表，可立即重新注册；第一次做完不误删新条目', async () => {
+  it('再来的 unload 等在途的那一次关完：返回时条目已离开注册表，可立即重新注册；清理已经在跑时才来的同样等', async () => {
     const w = world();
     const entered = deferred();
     const gate = deferred();
@@ -214,12 +214,53 @@ describe('卸载在途时再 unload', () => {
     });
     await entered.promise;
     expect(stateOf(w.app, 'waiting')).toBe('deactivating');
+    let late = false;
+    const third = w.app.plugins.unload('waiting').then(ok => {
+      late = true;
+      return ok;
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(late).toBe(false);
     gate.resolve();
     expect(await second).toBe(true);
     expect(await reRegister).toBe(true);
     expect(await first).toBe(true);
+    expect(await third).toBe(true);
     expect(w.app.plugins.getPlugin('waiting')?.definition).toBe(fresh);
     expect(stateOf(w.app, 'waiting')).toBe('active');
+  });
+
+  it('被卸载的登记没有激活，同一批被拿下的插件在取消信号的监听里再 unload 它：返回 true，返回时条目已离开注册表', async () => {
+    const w = world();
+    const service = defineService<object>('zz-oe-join-s');
+    const withdraw = w.host.use(service, {});
+    await w.app.plugin(definePlugin({ name: 'idle', apply() {} }), undefined, undefined, { disabled: true });
+    let again: Promise<boolean> | undefined;
+    let left: unknown = 'not yet';
+    void w.app.plugin(
+      definePlugin({
+        name: 'starting',
+        uses: { service, lifecycle },
+        apply: ({ lifecycle }) =>
+          new Promise<void>(resolve => {
+            lifecycle.use.signal.addEventListener('abort', () => {
+              again = w.app.plugins.unload('idle').then(ok => {
+                left = stateOf(w.app, 'idle');
+                return ok;
+              });
+              resolve();
+            });
+          }),
+      }),
+    );
+    await macrotask();
+    expect(stateOf(w.app, 'starting')).toBe('activating');
+    // 提供者自行撤回、还没评估：卸载 idle 的那一批把站不住的 starting 一起拿下，它的监听在定下的同步段里重入。
+    // 这时 idle 还在注册表里、标着卸载在途，而它没有激活可等
+    withdraw();
+    expect(await w.app.plugins.unload('idle')).toBe(true);
+    expect(await again).toBe(true);
+    expect(left).toBeUndefined();
   });
 });
 

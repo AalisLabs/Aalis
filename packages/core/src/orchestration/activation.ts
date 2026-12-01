@@ -36,10 +36,12 @@ export class Activation {
   group?: ClosingGroup;
   /** 在等本激活关完的各组 */
   readonly awaited = new Set<ClosingGroup>();
-  /** 被定下要关时才有，关完时落定 */
-  closed?: Promise<void>;
   /** 让 {@link closed} 落定 */
   settle!: () => void;
+  /** 关完时落定（见 ClosingOrder.finish）。有没有被定下要关看 resources.disposed */
+  readonly closed = new Promise<void>(resolve => {
+    this.settle = resolve;
+  });
   /** 挂在本激活所提供服务上的边：开始关时据此让它们交接 */
   readonly #inbound = new Set<Edge>();
 
