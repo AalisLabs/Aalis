@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DefaultLogger, defineService, provide, services } from '../../packages/core/src/index.js';
-import { quietLogger } from '../../packages/core/src/infrastructure/logger.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
 
 describe('服务变更的通知带上是哪一种', () => {
   it('新登记带 registered，没在关的登记方自行撤回带 withdrawn（重复退订不通知）；改偏好、被定下要关的激活撤回自己的条目、开始关时的整体撤回不带', async () => {
-    const log = quietLogger(new DefaultLogger('test', 'error'));
+    const log = new DefaultLogger('test', 'error');
     const host = new ActivationHost(new ServiceContainer(), log);
     const seen: unknown[][] = [];
     host.runtime.watchServices((name, change) => void seen.push([name, change]));
@@ -37,7 +36,7 @@ describe('服务变更的通知带上是哪一种', () => {
 
 describe('订阅可以只看一个服务', () => {
   it('只看一个服务的订阅在别的服务变更时不被调用；不分服务的每次都调，并先于只看这个服务的；退订之后不再调', () => {
-    const host = new ActivationHost(new ServiceContainer(), quietLogger(new DefaultLogger('test', 'error')));
+    const host = new ActivationHost(new ServiceContainer(), new DefaultLogger('test', 'error'));
     const seen: string[] = [];
     const offOne = host.runtime.watchServices(name => void seen.push(`只看 s：${name}`), 'only:s');
     const offAll = host.runtime.watchServices(name => void seen.push(`不分服务：${name}`));

@@ -193,7 +193,7 @@ describe('reload 入参拷贝', () => {
   });
 });
 
-describe('每次激活一份配置：与其他内置服务一样', () => {
+describe('每次激活一份配置', () => {
   it('插件就地改 config.use：只影响这一次激活，下次激活与管理面看到的仍是当前配置', async () => {
     const app = makeApp();
     const seen: unknown[] = [];

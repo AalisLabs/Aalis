@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DefaultLogger, defineService } from '../../packages/core/src/index.js';
-import { quietLogger } from '../../packages/core/src/infrastructure/logger.js';
 import { bindActivationFixture, closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 
@@ -197,7 +196,7 @@ describe('清理类迟到登记一律告警并就地执行', () => {
     const { ref } = dead.host.bind(dead.activation, { ref: defineService('__t:pd-late-follow') });
     let followed = 0;
     // 定下要关的同一个同步段里：还没开始关，登记已一律拒收
-    dead.host.order.decide([dead.activation], quietLogger(new DefaultLogger('test', 'error')));
+    dead.host.order.decide([dead.activation], new DefaultLogger('test', 'error'));
     dead.caps.provide.use(defineService('__t:pd-late-svc'), { v: 1 });
     dead.hub.use.add('late', 'v');
     ref.follow(() => void followed++);

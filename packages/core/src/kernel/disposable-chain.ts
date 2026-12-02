@@ -1,4 +1,4 @@
-/** 清理器只需要错误报告能力，不依赖使用方的日志系统。 */
+/** 清理器只需要错误报告能力，不依赖使用方的日志系统。报告器须不抛错（使用方保证）。 */
 export interface CleanupReporter {
   warn(message: string, ...args: unknown[]): void;
 }
@@ -64,11 +64,6 @@ export class DisposableChain {
     this.#hold = hold;
   }
 
-  /** 报告清理问题；reporter 自身失败不得中断剩余清理，见 {@link reportQuietly}。 */
-  #report(message: string, ...args: unknown[]): void {
-    reportQuietly(() => this.#logger.warn(message, ...args));
-  }
-
   /**
    * 追加一个清理函数。链已取走后追加会立刻执行并记一条 warn（迟到的登记多半是登记方的时序问题，但握着资源，不能忽略）；
    * 抛错与拒绝记 warn，异步返回值交给使用方（见 {@link Hold}）。
@@ -80,18 +75,18 @@ export class DisposableChain {
       return;
     }
     const who = describe(label);
-    this.#report(`DisposableChain: 已过了这一段，迟到登记的清理${who} 就地执行`);
+    this.#logger.warn(`DisposableChain: 已过了这一段，迟到登记的清理${who} 就地执行`);
     try {
       const ret = fn();
       if (isThenable(ret)) {
         const work = Promise.resolve(ret).then(
           () => undefined,
-          err => this.#report(`DisposableChain: 异步清理拒绝，已忽略${who}:`, err),
+          err => this.#logger.warn(`DisposableChain: 异步清理拒绝，已忽略${who}:`, err),
         );
         this.#hold(work);
       }
     } catch (err) {
-      this.#report(`DisposableChain: 迟到登记的清理${who} 执行失败:`, err);
+      this.#logger.warn(`DisposableChain: 迟到登记的清理${who} 执行失败:`, err);
     }
   }
 
@@ -129,24 +124,8 @@ export class DisposableChain {
         const ret = items[i].fn();
         if (isThenable(ret)) await ret;
       } catch (err) {
-        this.#report(`DisposableChain: dispose 抛出，已忽略${describe(items[i].label, i)}:`, err);
+        this.#logger.warn(`DisposableChain: dispose 抛出，已忽略${describe(items[i].label, i)}:`, err);
       }
     }
-  }
-}
-
-/**
- * 执行一次诊断上报：同步抛错吞掉，返回值经 Promise.resolve 归一后挂空 catch。上报器由使用方给
- * （logger 的 sink 可能是 stdout / 文件 / WebUI），它自身失败不得中断清理或拆卸，也不得逃逸成
- * unhandledRejection——这里是防泄漏的最后一道防线，连报告都失败时只能静默。
- *
- * 供 core 内部（清理链、日志中枢、不抛的 Logger）复用，不从包根导出。
- * @internal
- */
-export function reportQuietly(call: () => unknown): void {
-  try {
-    Promise.resolve(call()).catch(() => {});
-  } catch {
-    /* 上报器自身失败不再向外传播 */
   }
 }

@@ -64,7 +64,7 @@ export default definePlugin({
 
 - **required**（未包 `optional` 的服务）：计入激活条件。缺席则插件 `pending`，恢复后重新激活。
 - **optional**：不计入激活条件；选择层与业务层与 required 完全相同，只差在是否计入激活条件。
-- **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径；提供者按调用方身份交出属于该激活的接口，声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
+- **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径；提供者按调用方身份交出给它的接口（`lifecycle`、`config`、`provide` 每次激活一份，`logger` 每条插件登记一份，`services` 各方共用），声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
 - required 计入关闭的先后（访问与否无关）：提供者等 required 它的插件关完才开始关；optional 不参与。
 
 `optional()` 的包装标记只有造出它的那一份 core 认得；描述符自有 `optional` 字段不算。
@@ -74,12 +74,12 @@ export default definePlugin({
 | 描述符 | 业务层（`caps.x.use`） | 作用 |
 |---|---|---|
 | `lifecycle` | `LifecycleCap` | `id`、`signal`、`onDispose` |
-| `logger` | `Logger` | 这次激活的日志器 |
+| `logger` | `Logger` | 这个插件的日志器：登记时派生，各次激活共用同一个。不要就地改它，要加作用域用 `child` |
 | `config` | 只读对象 | 这次激活的插件配置视图。配置文档是宿主提供的另一项服务，见下方 `host-config` |
 | `provide` | `Provide` | 唯一的服务发布入口 |
 | `services` | `Services` | 动态查询与偏好。查到的不是声明依赖 |
 
-五项的业务句柄在装配时就取好这次激活的门面：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（`logger` 不抛、`config` 照常可读）。对根以外的 id 调 `of` 当场抛错。
+五项的业务句柄在装配时就取好这次激活的门面：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（`logger` 照常记、`config` 照常可读）。对根以外的 id 调 `of` 当场抛错。
 
 事件（`events`）、钩子（`hooks`）与贡献点（`contributions`）不是 Core 基础服务，由插件 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供，描述符从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 

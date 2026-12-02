@@ -222,7 +222,6 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
       return false;
     }
 
-    // 派生失败时沿用上一层，不抛
     const logger = this.#host.root.logger.child(id);
 
     if (this.#host.root.resources.disposed) return this.#refuse('register', id, '处于停机态');

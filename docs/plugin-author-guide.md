@@ -43,7 +43,7 @@ await plugins.use.reload(lifecycle.use.id);
 | 没有站得住的提供者时停下（插件转 pending） | 服务消失时可以保留主功能 |
 | 选择层与业务层与 optional **相同**（业务层是提供者形状的活句柄或契约自定义的绑定） | 只差算不算激活条件，不差 API；用前先看 `present` |
 
-没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
+没有默认注入：`apply` 只收到 `uses` 里声明的各项，内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）也一样；不声明 `lifecycle` / `logger` 不影响框架对这次激活的管理。`logger` 是登记时派生的那一个，各次激活共用：不要就地改它，要加作用域用 `child`；日志方法经它调用，不要拆下来单独传（缺省的日志器拆下来调用会抛 `TypeError`）。`uses` 说明插件依赖什么，不是授权边界：插件是同进程的可信代码（见 [安全模型](concepts/security-model.md)）。
 
 以下是普通服务，同样须显式 uses：
 

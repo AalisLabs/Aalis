@@ -14,7 +14,7 @@ import type { ActivationHost } from './activation-host.js';
 import { missingRequiredService } from '../composition/binding.js';
 import type { DefinitionSpec } from '../composition/plugin-definition.js';
 import { cloneConfigObject } from '../infrastructure/config-values.js';
-import { type Logger, type LogWriter, quietLogger, summarizeError } from '../infrastructure/logger.js';
+import { type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
 
 /**
  * 注册表里的记录：公开的 {@link PluginEntry} 里的定义、id、配置与失败，加上取定的定义、子日志器、目标与这次激活
@@ -71,12 +71,11 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
   const { definition, spec } = entry;
 
   // 建激活记录与挂记录在同一个同步段里做完，中间不执行外来代码：之后的外来代码（拷配置时的陷阱、装配函数、apply）
-  // 里发起的管理动作，拿下的都是挂好的这次激活，下方照常让位。日志器与其他内置服务一样每次激活一份：登记时派生的那一个
-  // 每次激活包一层新的，插件就地改它、改它再派生出的子日志器，都只影响本次激活
-  const activation = host.create(entry.instanceId, quietLogger(entry.logger), () => deps.released(entry));
+  // 里发起的管理动作，拿下的都是挂好的这次激活，下方照常让位
+  const activation = host.create(entry.instanceId, entry.logger, () => deps.released(entry));
   entry.activation = activation;
   try {
-    // 配置同样每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能
+    // 配置每次激活一份：插件改它只影响本次激活，碰不到注册表与下一次激活。按引用透传的叶子此刻可能
     // 读不了（如登记后被撤销的 Proxy），照激活失败处理
     activation.config = cloneConfigObject(entry.config);
     // 按取定的 uses 装配。拷配置的陷阱里已被定下要关的不装配，装配函数里已被定下要关的不调 apply，都由下方让位

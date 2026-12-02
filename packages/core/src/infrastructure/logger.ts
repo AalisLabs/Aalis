@@ -1,5 +1,3 @@
-import { reportQuietly } from '../kernel/disposable-chain.js';
-
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface LogEntry {
@@ -19,7 +17,6 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
   warn: 2,
   error: 3,
 };
-const LEVELS = Object.keys(LEVEL_PRIORITY) as LogLevel[];
 
 /**
  * 日志中枢：纯 pub-sub 通道。
@@ -29,7 +26,7 @@ const LEVELS = Object.keys(LEVEL_PRIORITY) as LogLevel[];
  * - **零状态**：不持有任何 buffer，订阅之前推送的条目不补发
  * - **写一次，多处订阅**：`push` 同步广播给开始分发时已订阅的 `onEntry` 订阅者：分发途中新订阅的
  *   不收这一条，途中退订的跳过；每次订阅一条，同一函数订阅两次各收一份、各自退订。单个订阅者抛错（含返回被拒的
- *   Promise）不影响其余订阅者，也不让日志调用抛出。订阅者本身就是日志的去处，它的失败无处可报，就此丢弃（见 reportQuietly）
+ *   Promise）不影响其余订阅者，也不让日志调用抛出。订阅者本身就是日志的去处，它的失败无处可报，就此丢弃
  *
  * 每个 `App` 拥有自己的 LogHub（沙盒、集成测试可独立通道）；
  * `LogHub.default` 是进程级共享中枢，供未注入自定义 hub 的 Logger 使用。
@@ -57,24 +54,33 @@ export class LogHub {
 
   /** 接收一条日志（Logger 内部调用） */
   push(entry: LogEntry): void {
-    for (const sub of [...this.#listeners]) if (this.#listeners.has(sub)) reportQuietly(() => sub.fn(entry));
+    for (const sub of [...this.#listeners]) {
+      if (!this.#listeners.has(sub)) continue;
+      try {
+        Promise.resolve(sub.fn(entry)).catch(() => {});
+      } catch {
+        // 订阅者的失败无处可报
+      }
+    }
   }
 }
 
 /**
  * 日志接口 —— core 各子系统与插件持有的最小日志面。
  *
- * core 不绑定具体实现：宿主可经 `AppOptions.logger` 注入任意实现
- * （如 pino/winston 适配对象）；缺省使用 {@link DefaultLogger}（写入
- * LogHub 管线，runtime 的 console/file/webui sink 监听该管线）。
- * 注入自定义实现后 LogHub 管线不再由 core 写入，日志后端由注入方自理。
+ * core 不绑定具体实现：宿主经 `AppOptions.logger` 注入（注入之后日志去哪里见那里），缺省是 {@link DefaultLogger}。
+ * 注入的实现须保证：四个日志方法与 `child` 不抛错，日志方法不返回 thenable（日志调用常被写成箭头函数的返回值，
+ * 交回要等的地方）；`child` 交回的也是满足这些要求的 Logger。
  */
 export interface Logger {
   debug(message: string, ...args: unknown[]): void;
   info(message: string, ...args: unknown[]): void;
   warn(message: string, ...args: unknown[]): void;
   error(message: string, ...args: unknown[]): void;
-  /** 派生带子作用域的 Logger（登记插件时调用：每条通过定义与配置校验的登记一次，之后才被拒的登记也已调过；这条登记的各次激活共用派生出的那一个） */
+  /**
+   * 派生带子作用域的 Logger。内核调用它的时机：建 App 时一次（插件管理器的 `plugins` 作用域）；登记插件时，每条通过定义与
+   * 配置校验的登记一次（之后才被拒的登记也已调过），这条登记的各次激活共用派生出的那一个
+   */
   child(scope: string): Logger;
 }
 
@@ -85,36 +91,8 @@ export interface Logger {
 export type LogWriter = Pick<Logger, LogLevel>;
 
 /**
- * 不抛的 Logger：各方法经 reportQuietly 转发，child 派生的同样包一层；派生失败时沿用这一层（少一级作用域）。派生出的不是
- * 日志器（缺日志方法，如漏写 return 的适配器返回 undefined）也算失败：否则它的每条日志都在转发时抛错、被静默吞掉。
- * @internal
- */
-export function quietLogger(inner: Logger): Logger {
-  const forward =
-    (level: LogLevel): Logger[LogLevel] =>
-    (...args) =>
-      reportQuietly(() => inner[level](...args));
-  const quiet: Logger = {
-    debug: forward('debug'),
-    info: forward('info'),
-    warn: forward('warn'),
-    error: forward('error'),
-    child: scope => {
-      try {
-        const child = inner.child(scope);
-        if (LEVELS.every(level => typeof child?.[level] === 'function')) return quietLogger(child);
-      } catch {
-        // 派生抛错：沿用这一层
-      }
-      return quiet;
-    },
-  };
-  return quiet;
-}
-
-/**
- * 推迟交付的 Logger：调用当场返回，日志在下一个微任务交给 inner，彼此的先后不变。inner 须不抛（App 交来的是
- * {@link quietLogger} 派生的）。插件管理器用它：状态改到一半时记的日志不当场执行宿主的日志代码，宿主日志回调里发起的
+ * 推迟交付的 Logger：调用当场返回，日志在下一个微任务交给 inner，彼此的先后不变。inner 须不抛（Logger 的实现方
+ * 保证）。插件管理器用它：状态改到一半时记的日志不当场执行宿主的日志代码，宿主日志回调里发起的
  * 管理动作或 stop() 看到的是改完之后的状态。插件自己的日志不推迟。
  * @internal
  */

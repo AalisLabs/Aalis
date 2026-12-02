@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { App, DefaultLogger, definePlugin, defineService, optional, provide } from '../../packages/core/src/index.js';
-import { quietLogger } from '../../packages/core/src/infrastructure/logger.js';
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
@@ -12,7 +11,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 激活看一遍，找互相等的。
 // ════════════════════════════════════════════════════════════
 
-const log = quietLogger(new DefaultLogger('test', 'error'));
+const log = new DefaultLogger('test', 'error');
 
 /** fn 同步执行期间的 Map 查表次数 */
 function mapLookups(fn: () => void): number {

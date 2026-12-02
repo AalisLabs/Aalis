@@ -5,7 +5,6 @@ import {
   definePlugin,
   defineService,
   type Logger,
-  logger as loggerService,
   provide,
   services,
 } from '../../packages/core/src/index.js';
@@ -16,7 +15,6 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 前者排在挂上记录之后：陷阱里发起的管理动作拿下的是本次激活，动作返回 true 时结果与返回值一致，
 // 不留下注册表之外的活实例，也不拿着旧配置上线。后者在登记时派生：每次登记一次，激活时不调用。
 // 调 apply 之前已被拿下的（拷配置的陷阱里、装配函数里），不再调 apply；拷配置的陷阱里被拿下的连装配也不做。
-// 登记时派生的子日志器，每次激活交给插件的是包在它外面的新的一层：插件就地改它、改它再派生出的子日志器，都只影响这一次激活。
 //
 // 陷阱只在打开开关之后第一次被触发时执行：先以禁用态登记，再打开开关、启用，动手的那一次就是激活时的那一次拷贝。
 
@@ -228,83 +226,6 @@ describe('激活开头不夹外来代码', () => {
     await app.plugins.enable('k');
     expect(await unloading).toBe(true);
     expect(binds).toBe(0);
-  });
-
-  it('插件就地改自己的日志器：只影响这一次激活，重启后拿到的是没改过的另一份', async () => {
-    const app = makeApp();
-    const seen: Logger[] = [];
-    const patched: boolean[] = [];
-    await app.plugin(
-      definePlugin({
-        name: 'lg',
-        uses: { logger: loggerService },
-        apply({ logger }) {
-          seen.push(logger.use);
-          patched.push(Object.hasOwn(logger.use, 'mark'));
-          Object.assign(logger.use, { mark: true });
-        },
-      }),
-    );
-    await app.plugins.reload('lg');
-    expect(seen).toHaveLength(2);
-    expect(seen[0]).not.toBe(seen[1]);
-    expect(patched).toEqual([false, false]);
-  });
-
-  it('宿主日志器往下一级派生不出来时，插件改 child 交回的那个日志器也只影响这一次激活', async () => {
-    // 只有根上能派生：派生出的子日志器再 child 就抛错，内核沿用上一层
-    const noop = (): void => {};
-    const leafLogger: Logger = {
-      debug: noop,
-      info: noop,
-      warn: noop,
-      error: noop,
-      child() {
-        throw new Error('只支持一级作用域');
-      },
-    };
-    const app = makeApp({ debug: noop, info: noop, warn: noop, error: noop, child: () => leafLogger });
-    const patched: boolean[] = [];
-    await app.plugin(
-      definePlugin({
-        name: 'lg2',
-        uses: { logger: loggerService },
-        apply({ logger }) {
-          const sub = logger.use.child('db');
-          patched.push(Object.hasOwn(sub, 'mark'));
-          Object.assign(sub, { mark: true });
-        },
-      }),
-    );
-    await app.plugins.reload('lg2');
-    expect(patched).toEqual([false, false]);
-  });
-
-  it('宿主根上派生不出子日志器时，插件就地改自己的日志器不影响宿主的 app.logger 与下一次激活', async () => {
-    const noop = (): void => {};
-    const app = makeApp({
-      debug: noop,
-      info: noop,
-      warn: noop,
-      error: noop,
-      child() {
-        throw new Error('不支持作用域');
-      },
-    });
-    const patched: boolean[] = [];
-    await app.plugin(
-      definePlugin({
-        name: 'lg3',
-        uses: { logger: loggerService },
-        apply({ logger }) {
-          patched.push(Object.hasOwn(logger.use, 'mark'));
-          Object.assign(logger.use, { mark: true });
-        },
-      }),
-    );
-    await app.plugins.reload('lg3');
-    expect(patched).toEqual([false, false]);
-    expect(Object.hasOwn(app.logger, 'mark')).toBe(false);
   });
 
   it('子日志器在登记时派生一次：启用、重启、改配置都不调用宿主日志器的 child', async () => {

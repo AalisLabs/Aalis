@@ -193,26 +193,41 @@ describe('AppOptions.logger 注入（Logger 接口化）', () => {
     expect(hubEntries).toEqual([]);
   });
 
-  it.each([
-    ['漏写 return 返回 undefined', () => undefined],
-    ['只有部分日志方法（有 debug、info，缺 warn、error）', () => ({ debug() {}, info() {} })],
-  ])('child 派生出的不是日志器（%s）：按派生失败处理，沿用上一层，日志不丢', async (_, child) => {
-    const { App, definePlugin, logger } = await import('../../packages/core/src/index.js');
-    const lines: string[] = [];
-    const root: import('../../packages/core/src/index.js').Logger = {
-      debug: m => lines.push(`debug|${m}`),
-      info: m => lines.push(`info|${m}`),
-      warn: m => lines.push(`warn|${m}`),
-      error: m => lines.push(`error|${m}`),
-      child: child as never,
-    };
-    const app = new App({ logger: root });
+  it('app.logger 就是注入的对象；插件各次激活拿到同一个日志器，是宿主日志器派生的', async () => {
+    const { App, definePlugin, logger: loggerService } = await import('../../packages/core/src/index.js');
+    type Logger = import('../../packages/core/src/index.js').Logger;
+    const derived: Logger[] = [];
+    const make = (): Logger => ({
+      debug() {},
+      info() {},
+      warn() {},
+      error() {},
+      child() {
+        const child = make();
+        derived.push(child);
+        return child;
+      },
+    });
+    const injected = make();
+    const app = new App({ logger: injected });
+    expect(app.logger).toBe(injected);
+
+    const seen: Logger[] = [];
     await app.plugin(
-      definePlugin({ name: 'p', uses: { logger }, apply: ({ logger }) => logger.use.error('插件自己的错误') }),
+      definePlugin({
+        name: 'p1',
+        uses: { logger: loggerService },
+        apply({ logger }) {
+          seen.push(logger.use);
+        },
+      }),
     );
-    expect(lines).toContain('info|插件已注册: p');
-    expect(lines).toContain('error|插件自己的错误');
+    await app.plugins.reload('p1');
     await app.stop();
+
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(derived).toContain(seen[0]);
   });
 });
 

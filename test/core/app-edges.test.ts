@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { App, type Logger } from '../../packages/core/src/index.js';
 
-// App 外壳的可观测行为：构造选项、注入的 logger 出错。
+// App 外壳的可观测行为：构造选项。
 
 type Level = 'debug' | 'info' | 'warn' | 'error';
 type LogRecord = { level: Level; message: string };
@@ -38,74 +37,5 @@ describe('构造选项', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     expect((['info', 'warn', 'error'] as const).flatMap(level => log.messages(level))).toEqual([]);
     expect(log.messages('debug').filter(message => !message.startsWith('服务已注册: '))).toEqual([]);
-  });
-
-  it('注入的 logger 生效', async () => {
-    const log = recordingLogger();
-    const app = track(new App({ logger: log }));
-
-    app.logger.warn('经 app.logger 写入');
-    expect(log.messages('warn')).toEqual(['经 app.logger 写入']);
-
-    // 注册即激活，停机走完整路径
-    const applied: string[] = [];
-    await app.plugin(definePlugin({ name: 'p', apply: () => void applied.push('p') }));
-    expect(applied).toEqual(['p']);
-    expect(app.plugins.getPlugin('p')?.state).toBe('active');
-    await app.stop();
-    expect(log.messages('info')).toContain('已停止');
-  });
-});
-
-describe('注入的 logger 出错', () => {
-  it('同步抛错、返回被拒的 Promise、child 派生失败：管理动作与停机照常返回，没有插件停在初始化中，不外泄成未处理拒绝', async () => {
-    const escaped: unknown[] = [];
-    const onEscape = (reason: unknown) => void escaped.push(reason);
-    process.on('unhandledRejection', onEscape);
-    try {
-      const boom = (): void => {
-        throw new Error('sink failed');
-      };
-      const logger: Logger = {
-        debug: boom,
-        info: boom,
-        warn: boom,
-        error: () => Promise.reject(new Error('sink rejected')),
-        child: () => {
-          throw new Error('child failed');
-        },
-      };
-      const app = track(new App({ logger }));
-      const dep = defineService<object>('zz-quiet-logger-dep');
-      let disposed = 0;
-      const plugin = definePlugin({
-        name: 'p',
-        uses: { provide, lifecycle },
-        apply({ provide, lifecycle }) {
-          provide.use(dep, {});
-          lifecycle.use.onDispose(() => void disposed++);
-        },
-      });
-      const broken = definePlugin({
-        name: 'broken',
-        apply() {
-          throw new Error('apply failed');
-        },
-      });
-      expect(await Promise.all([app.plugin(plugin), app.plugin(broken)])).toEqual([true, true]);
-      expect(await app.plugins.disable('p')).toBe(true);
-      expect(await app.plugins.enable('p')).toBe(true);
-      expect(await app.plugins.unload('p')).toBe(true);
-      await pluginsSettled(app);
-      await app.stop();
-      await new Promise<void>(resolve => setImmediate(resolve));
-      expect({ disposed, broken: app.plugins.getPlugin('broken')?.state, escaped }).toEqual({
-        disposed: 2,
-        broken: 'error',
-        escaped: [],
-      });
-    } finally {
-      process.off('unhandledRejection', onEscape);
-    }
   });
 });

@@ -54,7 +54,7 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 - `follow(attach)`：随提供者换人的有状态资源。换人时先跑上次返回的清理（异步的等它落定）再挂新实例，下线与关闭时清理。提供者变更的那次调用返回之前驱动它（`registrar` 同），先于选择层 `watch` 的回调；跟随的挂载或清理回调是被一次服务变更驱动的时候，回调里又发布、撤回服务的，引出的跟随排到这一次变更驱动完之后（通知不嵌套）。
 - `registrar({ key, register })`：按键登记到提供者上的条目。同键以后调用的那次为准（替换先前那条），提供者换人时整体重挂，关闭时与原语在同一步里同步撤回。
 - `track(off, label?)`：binder 自己持有、不属于任何提供者的资源，例如它自建的定时器或对外部来源的订阅。`off` 在这次激活的撤回段执行；返回一次性的退订，手动退订启动的异步清理同样由关闭等到。
-- `id` / `identity` / `logger`：这次激活的逻辑名、资源身份（见下文）与日志器。
+- `id` / `identity` / `logger`：这次激活的逻辑名与资源身份（见下文），以及它的日志器（这个插件登记时派生的那一个，各次激活共用）。
 - `provider` / `present`：目标那一家的活句柄（规则同业务句柄：每次访问成员重新解析，缺席时访问成员抛错；提供者是函数时可直接调用），与它此刻在不在。在转发之上加或改成员用 `Object.assign(Object.create(port.provider), { ... })`。
 
 跟提供者有关的状态用 `follow`，按键登记的条目用 `registrar`，两者都不合适时才用 `track`。
@@ -67,7 +67,7 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 
 事件、钩子与贡献点不是内置服务：`events` / `hooks` / `contributions` 的契约在 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`，由插件 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 以普通（非独占）登记提供，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 
-内置服务在容器中的提供者是函数 `(identity: symbol) => 门面`：传入一次激活的身份，返回属于这次激活的接口，经这个接口登记的回调与服务都归这次激活。内置描述符的 `bind` 是 `port => port.provider(port.identity)`，只用公开的资源口；业务句柄在装配时就取好这次激活的门面，本次激活拆卸之后门面照常可用。提供者按身份认出调用方的激活，认不出就抛错。与第三方服务一样，提供者不核对 `uses` 里的声明：经 `services.use.get(logger)` 动态查到的是提供者函数，以调用方自己的 `identity` 调用，得到的是它自己的门面。
+内置服务在容器中的提供者是函数 `(identity: symbol) => 门面`：传入一次激活的身份，返回给这次激活用的接口（`lifecycle`、`config`、`provide` 每次激活一份，`logger` 是它那条登记的、各次激活共用，`services` 各方共用），经这个接口登记的回调与服务都归这次激活。内置描述符的 `bind` 是 `port => port.provider(port.identity)`，只用公开的资源口；业务句柄在装配时就取好这次激活的门面，本次激活拆卸之后门面照常可用。提供者按身份认出调用方的激活，认不出就抛错。与第三方服务一样，提供者不核对 `uses` 里的声明：经 `services.use.get(logger)` 动态查到的是提供者函数，以调用方自己的 `identity` 调用，得到的是它自己的门面。
 
 ## 资源身份
 

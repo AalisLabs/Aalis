@@ -9,7 +9,6 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
-import { quietLogger } from '../../packages/core/src/infrastructure/logger.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
 import { closeActivations, createActivationFixture } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
@@ -365,7 +364,7 @@ describe('uses 里同一服务既 required 又 optional：关闭先后按 requir
     const onlyOptional = host.create('only-optional');
     host.bind(onlyOptional, { b: optional(svc) });
     const consumers = [both, bothOptionalFirst];
-    host.order.decide([provider, ...consumers, onlyOptional], quietLogger(new DefaultLogger('test', 'error')));
+    host.order.decide([provider, ...consumers, onlyOptional], new DefaultLogger('test', 'error'));
     expect([...provider.waitingFor].sort()).toEqual(consumers.map(consumer => consumer.id).sort());
     await closeActivations(host, provider, ...consumers, onlyOptional, host.root);
   });
