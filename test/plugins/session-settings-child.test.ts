@@ -33,15 +33,13 @@ const TOOLS_SCHEMA = defineConfig({
 });
 
 async function setup(options: Parameters<typeof startSettings>[0] = {}) {
-  const started = await startSettings({ adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }], ...options });
-  apps.push(started.app);
-  await started.inbound({
-    sessionId: GROUP,
-    platform: 'onebot',
-    sessionType: 'group',
-    groupId: '20001',
-    userId: '30002',
+  // 群是会话表里预置的房间（旧写法 id）
+  const started = await startSettings({
+    adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
+    rooms: { [GROUP]: undefined },
+    ...options,
   });
+  apps.push(started.app);
   const { sm, admin } = started;
   const child = (parentId = GROUP) => sm.createSession({ parentId, metadata: admin.childMetadata(parentId, at) });
   return { ...started, child };

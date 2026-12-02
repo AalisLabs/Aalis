@@ -1,5 +1,5 @@
-// 本插件自己的原文字典：配置项、聊天区的提示与审批结算行、附件说明、工具调用的一行与收起的一行、审批卡、状态页与帮助页、输入框位置的
-// 视图说明、底栏的按键提示
+// 本插件自己的原文字典：配置项、聊天区的提示、审批结算行与没有发出的一行、附件说明、工具调用的一行与收起的一行、审批卡、状态页与
+// 帮助页、输入框位置的视图说明、底栏的按键提示
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -29,6 +29,8 @@ const SOURCE = {
   settledExpired: '审批 {tool}：没有人应答，按拒绝处理',
   settledCancelled: '审批 {tool}：已撤销',
   answerRefused: '审批 {tool}：应答没有生效：{reason}',
+  notSent: '这一行没有发出：{reason}',
+  sessionRetired: '配置的会话 {session} 已删除，不会再回来，改配置里的 sessionId',
   attachmentKind: '{kind, select, image {图片} audio {音频} video {视频} file {文件} other {附件}}',
   inlineData: '内联数据',
   size: '{bytes, size}',

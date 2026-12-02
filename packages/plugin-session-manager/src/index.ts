@@ -1,14 +1,13 @@
 import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
 import { events } from '@aalis/api-events';
-import { chatScopeOf, parseWindowKey, windowKey } from '@aalis/api-gateway';
+import { parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
 import { type LLMUsageEvent, lightestThinking, llm, resolveLLMModel } from '@aalis/api-llm';
 import { historyCleared, type MemoryService, type MetadataOp, memory } from '@aalis/api-memory';
 import {
-  claimantsOf,
   getPlatformAdapters,
   platform,
   resolvePlatformBySession,
@@ -22,6 +21,7 @@ import {
   type PlaceInfo,
   type RoomAddress,
   roomAddressOf,
+  roomKey,
   rootSessionOf,
   type SessionCreation,
   type SessionInfo,
@@ -64,9 +64,11 @@ const configSchema = defineConfig({
 
 // ===== 常量 =====
 
-/** 会话表与场所记录在记忆后端元数据里的命名空间 */
+/** 会话表、场所记录与删过的会话 id 在记忆后端元数据里的命名空间 */
 const SESSIONS = 'sessions';
 const PLACES = 'places';
+/** 删过、不会再回来的会话 id（isRetired）：键是会话 id，内容为空 */
+const RETIRED = 'sessions-retired';
 /** 必填字段不对、没有载入的记录移到 `<命名空间>-rejected`：留在原处会被之后同键的建档整条覆盖 */
 const REJECTED_SUFFIX = '-rejected';
 /** 工作区的场所键前缀；默认工作区的 id 为 default */
@@ -76,8 +78,10 @@ const DEFAULT_PLACE: SessionPlace = Object.freeze({
   kind: 'workspace',
   key: `${WORKSPACE_PREFIX}${DEFAULT_WORKSPACE}`,
 });
-/** 读会话表失败后的重试间隔（毫秒）；用尽仍失败按读表失败处理 */
+/** 读会话表失败后的重试间隔（毫秒）；用尽之后按最后一档的间隔接着读，直到读出来 */
 const LOAD_RETRY_DELAYS = [1000, 3000, 10_000];
+/** 重试用尽之后接着读的间隔（毫秒）：重试间隔的最后一档 */
+const REREAD_DELAY = LOAD_RETRY_DELAYS[LOAD_RETRY_DELAYS.length - 1];
 /** 最近一轮出错原因最多留多少字 */
 const ERROR_MAX = 200;
 
@@ -100,7 +104,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * SessionManager 用到的能力：落盘的 memory、会话事件、memory:clear 钩子、标题生成的 LLM 与输出语言、中止读表重试的 lifecycle，
- * 收录房间时问认领者、取类型声明、解析接管房间的适配器实例的 platform，与取别的会话时看在不在的会话设置（sessionFields）
+ * 房间建档时取类型声明、解析接管房间的适配器实例的 platform，与取别的会话时看在不在的会话设置（sessionFields）
  */
 type ManagerCaps = Pick<
   Caps,
@@ -109,9 +113,6 @@ type ManagerCaps = Pick<
 
 /** 回合的结局（api-agent 的 agent:turn:after） */
 type TurnOutcome = HookContextMap['agent:turn:after']['outcome'];
-
-/** IM 房间收录按原生入站记下的来源字段，与收录之前解析到的接管它的适配器实例（没有适配器认领时不带） */
-type RoomOrigin = Required<Pick<SessionInfo, 'originPlatform' | 'originChat'>> & Pick<SessionInfo, 'originInstance'>;
 
 /** 场所记录：显示名、插件的扩展元数据、附加目录与项目工作区的目录 */
 interface PlaceRecord extends PlaceInfo {
@@ -123,6 +124,13 @@ interface PlaceRecord extends PlaceInfo {
 
 /** 存在记忆后端元数据里的两张表 */
 type Table = typeof SESSIONS | typeof PLACES;
+
+/** 从一个后端读出来的会话表、场所记录与删过的会话 id */
+interface Loaded {
+  sessions: Map<string, SessionInfo>;
+  places: Map<string, PlaceRecord>;
+  retired: Set<string>;
+}
 
 class SessionManager implements SessionManagerService {
   private sessions = new Map<string, SessionInfo>();
@@ -147,26 +155,57 @@ class SessionManager implements SessionManagerService {
   /**
    * 会话表所在的 memory 实例：跟随 memory 胜者。换人时先把旧表的未落盘变更写回旧实例，再从新实例读表整体替换
    * （换后端即换库，不跨后端合并）。新表加载完成前仍指向旧实例，落盘不会把旧表写进新后端；加载窗口里的改动
-   * 在换表时写回旧实例，旧的那一条登记已撤回的（卸载、停用、重载）写回失败、这些改动丢掉。读表失败时为 undefined：
+   * 在换表时写回旧实例，旧的那一条登记已撤回的（卸载、停用、重载）写回失败、这些改动丢掉。读表重试用尽、还没读出来时为 undefined：
    * 空表不能当作权威，否则落盘会用新建的空白记录覆盖后端原记录。
    */
   private store: MemoryService | undefined;
-  /** 最近一次挂接的加载；apply 等它完成再对外提供服务 */
+  /** 最近一次挂接的加载（读出来，或重试用尽、换成空表）；apply 等它完成再对外提供服务 */
   loading: Promise<void> = Promise.resolve();
-  /** 已告警过的问题（坏数据、收录判不出的认领）：同一处只告警一次 */
+  /** 重试用尽之后接着读的那一轮（见 {@link reread}），读出来或被中止时落定；挂接的清理等它 */
+  private rereading: Promise<void> = Promise.resolve();
+  /** 已告警过的问题（坏数据、声明里没有的类型名）：同一处只告警一次 */
   private readonly warned = new Set<string>();
-  /** 正在建档或补记的会话（openRoom 建的、入站收录的）：这期间这个会话的入站等它落定，并发的原生入站共用这一次收录 */
-  private readonly recording = new Map<string, Promise<void>>();
+  /**
+   * openRoom 建的档还没落定的会话（记录写进后端、session:created、窗口的场所记录与所属实例），兑现为能不能往这个会话里写
+   * （见 roomSettled）：这期间这个会话的入站等它落定
+   */
+  private readonly opening = new Map<string, Promise<boolean>>();
+  /**
+   * openRoom 登记了、还在落定的房间记录 → 它登记之后取快照的第一批落盘（提交的 Promise；还没有时为 undefined），记录还在会话表里时
+   * 这一批就写着它。落定只等这一批（见 {@link written}）：每个房间落定时各发一批的话，上一个房间落定时建场所记录又置了 dirty，
+   * 陆续到的 N 个新房间排成 N 批全表快照，后到的等前面的每一批。
+   * 这些记录在会话表里（落盘写它，同一地址再来找或建交回它，删除与换表照常摘掉它），但不对外：getSession、listSessions、findRoom
+   * 都没有它，场所改名、改附加目录也不给它发 session:updated。落定在写盘落定之后、发建档通知之前去掉它，没写进的同时从会话表里
+   * 撤回：别人看到的会话与收到的事件都在建档通知之后，撤回时没有别人已经看到的要收回
+   */
+  private readonly unwritten = new Map<SessionInfo, Promise<void> | undefined>();
   /**
    * 正在取消登记的工作区（场所键），从 removeWorkspace 开始到它落定：这期间在它里面建根会话、再取消一次、再登记它的目录都被拒；
    * 记录要等删完会话树才删，读取照样看得到它
    */
   private readonly unregistering = new Set<string>();
-  /** 正在删除的会话（从摘掉、删子会话之前起，到清完数据），删除做完时兑现：这期间到的同一会话的入站等它（见 recordInbound） */
+  /**
+   * 正在删除的会话（从摘掉、删子会话之前起，到清完数据），在删除做完时兑现：这期间到的同一会话的入站等它（删过的不等、放掉，见
+   * {@link retired}；见 recordInbound）
+   */
   private readonly removing = new Map<string, Promise<void>>();
   /**
+   * 删过、不会再回来的会话 id（isRetired），从开始删除那一步起记下、一直留着：找或建与新建会话不再交出这些 id，按 id 建档
+   * （ensureSession）抛错，带着它们的入站都是删除之前的一代，删除期间与删完之后都在 recordInbound 里放掉，不往删掉的 id 下记东西。
+   * 与会话表一同读表、换表与落盘，重新激活、重启之后照样认得。记的是 id 由会话管理给的会话（只看记录上的 idGenerated，没有它的
+   * 不记）；按固定 id 建档的本机会话不记，删掉之后照常按同一个 id 补建，它的入站是新的一代。每删一个占一项，随删除次数一直增加
+   * （子会话交回结果后闲置到期就删），落盘只写新增的（见 {@link unsavedRetired}）
+   */
+  private retired = new Set<string>();
+  /**
+   * 删过的 id 里还没写进会话表所在后端的：落盘只写这些，写成了的去掉，写失败的留着随下一批写；读表时清空（换成那一家记下的，加载
+   * 窗口里新删的随换表时的写回写回旧的那一家）。{@link retired} 只增不删，后端里写成了的不必再写
+   */
+  private readonly unsavedRetired = new Set<string>();
+  /**
    * 各会话的代号（generationOf）：开始删除的次数，在 remove 里加一，没删过的为 0。只记删过的 id，一直留着（之后同一 id 再建档
-   * 也不换回去，半路上删除之前的一代才认得出来），每个删过的 id 占一项；随这次激活，会话管理重新激活时清空
+   * 也不换回去，半路上删除之前的一代才认得出来），每个删过的 id 占一项；随这次激活，会话管理重新激活时清空。新会话的 id 避开
+   * 这里的（见 {@link newId}）
    */
   private readonly generations = new Map<string, number>();
   /**
@@ -178,8 +217,8 @@ class SessionManager implements SessionManagerService {
   /** 正在解析所属实例的会话记录：同一条记录不并发解析，后到的调用不等它、直接返回 */
   private resolving = new WeakSet<SessionInfo>();
   /**
-   * 房间地址（{@link roomKey}）→ 这个地址的房间（同一地址几条记录时取 {@link earlier} 的那条）：findRoom 用到时按会话表建。
-   * 会话表里多了或少了房间（建档、补记来源字段、开始删除）与整个换掉（读表）时作废，下次用到时重建
+   * 房间地址的键（api-session-manager 的 roomKey）→ 这个地址的房间（同一地址几条记录时取建档最早的那条）：findRoom 用到时按会话表建。
+   * 会话表里多了或少了房间（建档、撤回、开始删除）与整个换掉（读表）时作废，下次用到时重建
    */
   private roomIndex: Map<string, SessionInfo> | undefined;
   private readonly lookup = (id: string) => this.sessions.get(id);
@@ -203,7 +242,7 @@ class SessionManager implements SessionManagerService {
 
   /**
    * memory 胜者的 follow 挂接：从这个实例读会话表与场所记录，整体替换内存里的这份。
-   * 返回的清理在换人或关闭时执行：中止读表重试的等待，等本次加载落定，再把未落盘的变更写回这个实例。
+   * 返回的清理在换人或关闭时执行：中止读表重试与接着读的等待，等本次加载与接着读落定，再把未落盘的变更写回这个实例。
    */
   attach(instance: MemoryService): () => Promise<void> {
     const detached = new AbortController();
@@ -214,6 +253,7 @@ class SessionManager implements SessionManagerService {
     return async () => {
       detached.abort();
       await this.loading;
+      await this.rereading;
       if (this.persistTimer) {
         clearTimeout(this.persistTimer);
         this.persistTimer = null;
@@ -224,23 +264,16 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 从 memory 元数据加载会话表与场所记录，加载完成后以它们为准、以这个实例为落盘目标。读表失败按 {@link LOAD_RETRY_DELAYS}
-   * 有限重试，其间仍用原来的表与落盘目标；用尽或被中止（换人、停机）时两张表为空且不落盘。默认工作区的记录不在时补上
-   * （随下一次落盘写进后端）。
+   * 从 memory 元数据加载会话表、场所记录与删过的会话 id，加载完成后以它们为准、以 target 为落盘目标。读表失败按
+   * {@link LOAD_RETRY_DELAYS} 重试，其间仍用原来的表与落盘目标；被中止（换人、停机）时这几样都为空且不落盘，也不建 IM 房间（见
+   * openRoom）。重试用尽时同样换成空表，再按最后一档的间隔接着读（见 {@link reread}），记一条 error。
    */
   private async load(instance: MemoryService, target: MemoryService, signal: AbortSignal): Promise<void> {
-    let loaded: { sessions: Map<string, SessionInfo>; places: Map<string, PlaceRecord> } | undefined;
+    let loaded: Loaded | undefined;
+    let exhausted = false;
     for (let attempt = 0; ; attempt++) {
       try {
-        loaded = {
-          sessions: await this.readTable(instance, SESSIONS, '会话记录', (key, data) => {
-            const read = storedSession(key, data);
-            return 'wrong' in read
-              ? read
-              : { record: { ...read.record, ...describeSession(read.record) }, dropped: read.dropped };
-          }),
-          places: await this.readTable(instance, PLACES, '场所记录', storedPlace),
-        };
+        loaded = await this.read(instance);
         break;
       } catch (err) {
         const delay = LOAD_RETRY_DELAYS[attempt];
@@ -250,10 +283,63 @@ class SessionManager implements SessionManagerService {
           if (!signal.aborted) continue;
         }
         if (signal.aborted) this.caps.logger.use.info('已中止加载会话数据（停用、停机或换后端）');
-        else this.caps.logger.use.error('加载会话数据失败，在这个后端上的会话改动不落盘（以免覆盖原有记录）:', err);
+        else {
+          exhausted = true;
+          this.caps.logger.use.error(
+            `加载会话数据失败，之后每 ${REREAD_DELAY}ms 再读一次。读出来之前会话改动不落盘` +
+              '（以免覆盖原有记录），也不建 IM 房间（建了的会话 id 重启之后找不回），聊天平台新来的消息与通知放掉；' +
+              '读出来时换上读出来的表，这期间的会话改动不留:',
+            err,
+          );
+        }
         break;
       }
     }
+    await this.swap(loaded, target);
+    // 换成空表之后才开始：接着读读出来的表不会被这次的空表盖掉
+    if (exhausted) this.rereading = this.reread(instance, target, signal);
+  }
+
+  /**
+   * 重试用尽之后接着读：按最后一档的间隔读，读出来就照 {@link swap} 换上这张表、以 target 为落盘目标；每次失败记 debug（转入时的
+   * error 已写明之后怎样）。被中止（换人、停用、停机）时不再读，在途的那一次读完照常换（同 load）。读不出来的这段时间与读表失败时
+   * 一样：空表、不落盘、不建 IM 房间；这期间在空表上的改动没有落盘，换表时不留，与重启之后读回后端里的表相同
+   */
+  private async reread(instance: MemoryService, target: MemoryService, signal: AbortSignal): Promise<void> {
+    // 先看中止再等：已中止的信号不再发 abort，等待要等满间隔
+    while (!signal.aborted) {
+      await wait(REREAD_DELAY, signal);
+      if (signal.aborted) return;
+      let loaded: Loaded;
+      try {
+        loaded = await this.read(instance);
+      } catch (err) {
+        this.caps.logger.use.debug(`再读会话数据失败，${REREAD_DELAY}ms 后再读:`, err);
+        continue;
+      }
+      await this.swap(loaded, target);
+      return;
+    }
+  }
+
+  /** 从这个实例读会话表、场所记录与删过的会话 id；读失败时抛错 */
+  private async read(instance: MemoryService): Promise<Loaded> {
+    return {
+      sessions: await this.readTable(instance, SESSIONS, '会话记录', (key, data) => {
+        const read = storedSession(key, data);
+        return 'wrong' in read
+          ? read
+          : { record: { ...read.record, ...describeSession(read.record) }, dropped: read.dropped };
+      }),
+      places: await this.readTable(instance, PLACES, '场所记录', storedPlace),
+      retired: new Set((await instance.listMetadata(RETIRED)).map(entry => entry.key)),
+    };
+  }
+
+  /**
+   * 换上读出来的表（没读出来的换成空表，不落盘），以 target 为落盘目标。默认工作区的记录不在时补上（随下一次落盘写进后端）
+   */
+  private async swap(loaded: Loaded | undefined, target: MemoryService): Promise<void> {
     // 加载窗口里旧表的改动：落盘目标此前仍是旧的那一家，换表前取快照，换表后写回。先等在途的那一批落定：它失败时复位的
     // dirty 落在它取快照的这张旧表上，写回才带得上；等完到写回发出之间不再等待，写回时没有别的批在往旧的那一家写
     while (this.flushing) await this.flushing;
@@ -262,6 +348,8 @@ class SessionManager implements SessionManagerService {
     this.sessions = loaded?.sessions ?? new Map();
     this.roomIndex = undefined;
     this.places = loaded?.places ?? new Map();
+    this.retired = loaded?.retired ?? new Set();
+    this.unsavedRetired.clear();
     if (!this.places.has(DEFAULT_PLACE.key)) this.places.set(DEFAULT_PLACE.key, newPlace(DEFAULT_PLACE));
     this.deleted = { [SESSIONS]: new Map(), [PLACES]: new Map() };
     this.dirty = false;
@@ -347,8 +435,8 @@ class SessionManager implements SessionManagerService {
    *   在途的那一批一直不落定时，后面的都等着它。
    * - 一批里先删后写：墓碑的 del 都在记录的 put 之前（del 只发给表里已经没有的键，不会与 put 是同一个键）。停在半途、进程
    *   又停了时，少的是还没写到的新记录，不会旧的没删、新的已写（取消登记后马上再登记同一个目录，重启后同一个目录两条登记）。
-   * - 幂等、可重试：每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态重写
-   *   一遍，前一次的半成品被整体覆盖。
+   * - 幂等、可重试：两张表每次写的是全量快照（不是增量），删除只针对墓碑；失败时 dirty 复位、墓碑保留，下一次落盘把完整状态
+   *   重写一遍，前一次的半成品被整体覆盖。删过的 id 只增不删，只写还没写成的，失败时留着随下一批再写。
    * 写入目标缺省取等完之后会话表所在的实例：等的期间可能已经换表，换人窗口里当前胜者可能已是新后端，旧表不能写过去。
    * 落定时在途期间有改动的随后排 1 秒后落盘（在途时不排，见 {@link schedule}）；这一批失败而在途期间没有改动的不另排，等下
    * 一次改动或停机再写。
@@ -358,18 +446,22 @@ class SessionManager implements SessionManagerService {
     while (this.flushing) await this.flushing;
     if (!this.dirty || !this.store) return;
     this.dirty = false;
-    const { ops, tombstones } = this.snapshot();
+    const { ops, tombstones, retired } = this.snapshot();
     let release!: () => void;
     this.flushing = new Promise<void>(resolve => {
       release = resolve;
     });
     let committed = false;
     try {
-      await (target ?? this.store).commitMetadata(ops);
+      const commit = (target ?? this.store).commitMetadata(ops);
+      // 登记之后头一回取快照的、还在落定的房间记录：落定等的就是这一批
+      for (const [session, batch] of this.unwritten) if (!batch) this.unwritten.set(session, commit);
+      await commit;
       committed = true;
       for (const [table, key, token] of tombstones) {
         if (this.deleted[table].get(key) === token) this.deleted[table].delete(key);
       }
+      for (const key of retired) this.unsavedRetired.delete(key);
     } finally {
       // 在途期间有没有改动：在失败复位 dirty 之前取，复位不算
       const changed = this.dirty;
@@ -380,8 +472,11 @@ class SessionManager implements SessionManagerService {
     }
   }
 
-  /** 两张表的全量快照：墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}） */
-  private snapshot(): { ops: MetadataOp[]; tombstones: Array<[Table, string, symbol]> } {
+  /**
+   * 全量快照：两张表的墓碑各一条 del 在前，每条记录一条 put 在后（见 {@link persist}），还没写成的删过的 id 各一条 put 在最后，
+   * 只写不删。它们排在墓碑之后：一批停在半途时，不会已记为删过、记录却还在会话表里（那样按地址找到的是它，之后的入站全被放掉）
+   */
+  private snapshot(): { ops: MetadataOp[]; tombstones: Array<[Table, string, symbol]>; retired: string[] } {
     const dels: MetadataOp[] = [];
     const puts: MetadataOp[] = [];
     const tombstones: Array<[Table, string, symbol]> = [];
@@ -397,13 +492,16 @@ class SessionManager implements SessionManagerService {
         puts.push({ op: 'put', namespace, key, data: data as unknown as Record<string, unknown> });
       }
     }
-    return { ops: [...dels, ...puts], tombstones };
+    const retired = [...this.unsavedRetired];
+    for (const key of retired) puts.push({ op: 'put', namespace: RETIRED, key, data: {} });
+    return { ops: [...dels, ...puts], tombstones, retired };
   }
 
   /**
    * 按精确 id 幂等 upsert：命中走 updateSession（emit `session:updated`），未命中以传入 id 建档。
    * 创建来源在建档时写；命中按 id 兜底建档留下的空记录（{@link isUnfiled}）时补写，随这次更新落盘。
-   * 终端配置的会话 id、在收录不了的会话上写设置时用
+   * 终端配置的会话 id、在会话表里没有的会话上写设置时用。删过的 id（{@link retired}，删除进行中的也是）抛错、不建档：建回来的
+   * 记录收不到入站（收录放掉），却在列表里、能挂子会话与写设置
    */
   async ensureSession(
     id: string,
@@ -411,39 +509,18 @@ class SessionManager implements SessionManagerService {
     creation?: Pick<SessionCreation, 'createdFrom'>,
   ): Promise<SessionInfo> {
     const session = this.sessions.get(id);
-    if (!session) return this.insert(id, patch, creation ? { createdFrom: creation.createdFrom } : {});
+    if (!session) {
+      if (this.retired.has(id)) throw new Error(`会话 ${id} 已删除，不会再回来：不按这个 id 建档`);
+      const created = this.register(id, patch, creation ? { createdFrom: creation.createdFrom } : {});
+      await this.announce(created);
+      return created;
+    }
     if (creation && isUnfiled(session)) session.createdFrom = creation.createdFrom;
     return this.updateSession(id, patch);
   }
 
   /**
-   * IM 房间收录：按原生入站记下的出生平台与聊天窗口建档，名字取出生平台给的群名或昵称（没有时不取名）。只给会话表里
-   * 还没有的 id 同步调用。同时确保它所在窗口的场所记录：insert 在第一次等待之前已同步占住 id、记下来源字段
-   */
-  async recordRoom(id: string, nativeName: string | undefined, origin: RoomOrigin): Promise<SessionInfo> {
-    const [created] = await Promise.all([
-      this.insert(id, { name: nativeName, status: 'waiting' }, origin),
-      this.noteWindow(id, nativeName),
-    ]);
-    return created;
-  }
-
-  /**
-   * IM 房间收录的补记：按 id 兜底建档的根会话（没有来源字段与创建来源）与升级前只记了出生平台的记录（没有聊天窗口，
-   * 出生平台与消息平台相同）收到原生入站时，记下与按这条消息建档时一样的来源字段，还没有名字的一并补上，同时确保它所在
-   * 窗口的场所记录。只给表里这条记录同步调用，由收录监听判定这个 id 归消息平台的适配器管
-   */
-  async backfillRoom(session: SessionInfo, nativeName: string | undefined, origin: RoomOrigin): Promise<void> {
-    Object.assign(session, origin, session.name === undefined && nativeName ? { name: nativeName } : {});
-    Object.assign(session, describeSession(session));
-    this.roomIndex = undefined;
-    await this.noteWindow(session.id, nativeName);
-    this.markDirty();
-    await this.caps.events.use.emit('session:updated', session);
-  }
-
-  /**
-   * 原生入站之后的窗口场所记录：会话的场所是窗口时（有出生平台的都是，owner 的 IM 私聊也一样），没有记录就建（显示名取出生平台
+   * 房间建档与原生入站之后的窗口场所记录：会话的场所是窗口时（有出生平台的都是，owner 的 IM 私聊也一样），没有记录就建（显示名取出生平台
    * 给的名字，没有时为场所键），有记录而名字变了就跟着改。建了或改了名，给场所是这个窗口的根会话各发一次
    * session:updated：会话的摘要在生成时取场所的显示名，不说话的群改了名也要刷新
    */
@@ -463,25 +540,25 @@ class SessionManager implements SessionManagerService {
 
   /**
    * 场所记录上的显示名或附加目录变了：给场所是它的根会话各发一次 session:updated（会话摘要取场所的显示名，附加目录的
-   * 读者据此重取场所）
+   * 读者据此重取场所）。还没发建档通知的房间不发（见 {@link unwritten}）
    */
   private async announcePlace(key: string): Promise<void> {
     for (const session of [...this.sessions.values()]) {
-      if (!session.parentId && this.placeOf(session.id).key === key) {
+      if (!session.parentId && !this.unwritten.has(session) && this.placeOf(session.id).key === key) {
         await this.caps.events.use.emit('session:updated', session);
       }
     }
   }
 
   /**
-   * 以传入 id 建档（emit `session:created`），fields 是只在建档时写的字段。状态缺省按有没有回合在跑：有为 active
-   * （回合结束时收口），没有为 waiting（指令回复等回合之外的出站不改状态，建成 active 就会一直停在进行中）
+   * 以传入 id 登记一条新记录（返回时已在会话表里，建档通知见 {@link announce}），fields 是只在建档时写的字段。状态缺省按有没有
+   * 回合在跑：有为 active（回合结束时收口），没有为 waiting（指令回复等回合之外的出站不改状态，建成 active 就会一直停在进行中）
    */
-  private async insert(
+  private register(
     id: string,
     patch: SessionUpdates,
-    fields: Pick<SessionInfo, 'createdFrom' | 'originPlatform' | 'originChat' | 'originInstance'>,
-  ): Promise<SessionInfo> {
+    fields: Pick<SessionInfo, 'createdFrom' | 'originPlatform' | 'originChat' | 'idGenerated'>,
+  ): SessionInfo {
     const now = Date.now();
     const session: SessionInfo = {
       id,
@@ -498,66 +575,85 @@ class SessionManager implements SessionManagerService {
     this.sessions.set(id, session);
     if (fields.originChat) this.roomIndex = undefined;
     this.markDirty();
-    await this.caps.events.use.emit('session:created', session);
-    this.caps.logger.use.info(`会话建档(ensure): ${toSource(sessionLabel(session))} (${id})`);
     return session;
   }
 
+  /** 登记好的新记录建档：emit `session:created` */
+  private async announce(session: SessionInfo): Promise<void> {
+    await this.caps.events.use.emit('session:created', session);
+    this.caps.logger.use.info(`会话建档: ${toSource(sessionLabel(session))} (${session.id})`);
+  }
+
   /**
-   * 原生入站的收录与补记。会话表里还没有记录的真人入站（不带 source）按这条消息建档：出生平台取消息的平台，聊天窗口按这个
-   * 平台的类型声明经 chatScopeOf 记下，之后不变。WebUI 与终端的会话在入站之前已建档、带创建来源，走快路径。带 source 的是
-   * 内部注入（工作流、定时任务、空闲开话题、宿主通知、好友申请与入群邀请的合成通知），不登记；子会话按 parentId 不登记（recorded）。
-   * 消息带的类型名不在平台的声明里时按多方记下，每个平台与类型名告警一次；消息没带类型名、按平台声明的第一个多方类型记下时，
-   * 每个平台告警一次。按 id 兜底建档的根会话（注入回合在未登记的房间开子任务）没有来源字段，升级前的记录只记了出生平台、没有
-   * 聊天窗口，两者都由第一条归它的适配器管的原生入站补记（backfillRoom；后者只认出生平台的入站）。
-   * 收录与补记之前问遍认领这个 id 的适配器（claimantsOf），第一个认领者随来源字段记作所属实例。认领它的平台不止一个
-   * （如终端配置的会话 id 配成了群的 id）时判不出它是谁的窗口，不收录、不补记，每个 id 告警一次：结果不能取决于
-   * 适配器的登记先后。问的期间别的入站可能已收录，问完按会话表此刻的记录判，再建档或补记。同一会话并发的调用共用这一次。
-   * 名字只采信出生平台自己的入站：多方取群名、一对一取对方昵称，缺省不取名（群的首条入站可能是不带群名的戳一戳，
-   * 不回退到昵称）。没有名字时由后到的原生入站补上，起过的名字不动；补记不成、仍没有聊天窗口的记录判不出该取哪个，不补。
-   * 同时建它所在窗口的场所记录，它的显示名随出生平台的入站更新。
-   * 已登记、还没记下所属实例的房间，每条真人入站都再解析一次，认领到就补记。不会拒绝：收录失败只告警。
-   * 这个会话正在删除时（带 source 的也一样）先等删除做完，问认领者的期间开始删除的同样等删完再从头问：删除期间到的是新的
-   * 一代，不被这次删除停下、清掉。建档或补记还没落定的（openRoom 建的、同一会话别的入站在收录的）先等它落定再按落定之后的
-   * 记录走一遍（带 source 的也一样）
+   * 入站的收录，交回要不要往下交：IM 房间由平台适配器经 openRoom 建档，这里不按消息带的 id 建档，按 id 建出的空记录也不补成
+   * 房间。带着删过的 id（{@link retired}）的交回 false（删除期间与删完之后一样，重新激活、重启之后也一样，带 source 的也一样）：
+   * 找或建与新建会话不再交出这个 id，它们都是删除之前的一代，往下交的话这一轮与存档记在会话表里没有的 id 下，之后没有删除会清
+   * 它。别的会话正在删除时先等删除做完，不被这次删除停下、清掉：按固定 id 建档的本机会话删掉之后照常补建，之后到的是新的一代。
+   * openRoom 建的档还没落定的先等它落定（带 source 的一样），没能落盘、落定之前开始删除的交回 false，落定了的按落定之后的记录再走一遍。
+   * 之后真人入站（不带 source）落在会话表里有的会话上的：出生平台自己的入站给还没取名的房间补名、更新窗口的显示名（多方取群名、
+   * 一对一取对方昵称，缺省不取名：群的首条入站可能是不带群名的戳一戳，不回退到昵称；起过的名字不动），还没记下所属实例的房间再
+   * 解析一次。这些都不等，不会拒绝
    */
-  recordInbound(msg: IncomingMessage): Promise<void> {
+  recordInbound(msg: IncomingMessage): Promise<boolean> {
     const { sessionId } = msg;
+    if (this.retired.has(sessionId)) return Promise.resolve(false);
     const removing = this.removing.get(sessionId);
     if (removing) return removing.then(() => this.recordInbound(msg));
-    // 建档或补记还没落定的（openRoom 建的、别的入站在收录的）等它落定，再按落定之后的记录走一遍
-    const pending = this.recording.get(sessionId);
-    if (pending) return pending.then(() => this.recordInbound(msg));
-    if (!sessionId || msg.source) return Promise.resolve();
-    const known = this.sessions.get(sessionId);
-    if (this.recorded(known, msg)) {
-      this.noteRecorded(known, msg);
-      return Promise.resolve();
-    }
-    const recording = this.record(msg)
-      .catch(err => this.caps.logger.use.warn(`IM 房间登记失败 (${sessionId}):`, err))
-      .finally(() => this.recording.delete(sessionId));
-    this.recording.set(sessionId, recording);
-    return recording;
+    const opening = this.opening.get(sessionId);
+    if (opening) return opening.then(settled => settled && this.recordInbound(msg));
+    const session = msg.source ? undefined : this.sessions.get(sessionId);
+    if (session) this.noteRecorded(session, msg);
+    return Promise.resolve(true);
   }
 
   generationOf(sessionId: string): number {
     return this.generations.get(sessionId) ?? 0;
   }
 
+  isRetired(sessionId: string): boolean {
+    return this.retired.has(sessionId);
+  }
+
+  /** 按地址找房间：还没发建档通知的不算（见 {@link unwritten}） */
   findRoom(address: RoomAddress): SessionInfo | undefined {
-    return this.rooms().get(roomKey(address));
+    return this.published(this.roomAt(address));
   }
 
   /**
-   * 按地址找或建 IM 房间。建档同步登记（recordRoom 在第一次等待之前已把记录放进会话表，房间索引随之作废、下次用到时重建）；
-   * session:created、窗口的场所记录与所属实例在返回之后落定，这期间记在 recording 里，这个会话的 recordInbound 等它
+   * 按地址找会话表里的房间，还没发建档通知的也算：房间索引作废了先按会话表重建，同一地址几条记录时取 createdAt 小的，相同时取
+   * id 按字典序小的
+   */
+  private roomAt(address: RoomAddress): SessionInfo | undefined {
+    if (!this.roomIndex) {
+      const index = new Map<string, SessionInfo>();
+      for (const session of this.sessions.values()) {
+        const recorded = roomAddressOf(session);
+        if (!recorded) continue;
+        const key = roomKey(recorded);
+        const known = index.get(key);
+        const first =
+          !known ||
+          (session.createdAt !== known.createdAt ? session.createdAt < known.createdAt : session.id < known.id);
+        if (first) index.set(key, session);
+      }
+      this.roomIndex = index;
+    }
+    return this.roomIndex.get(roomKey(address));
+  }
+
+  /**
+   * 按地址找或建 IM 房间。建档同步登记（返回时记录已在会话表里，房间索引随之作废、下次用到时重建，同一地址再来交回它）；落定在
+   * 返回之后（见 {@link settle}），这期间记在 opening 里，这个会话的 recordInbound 与 roomSettled 等它，对外取不到它（见
+   * {@link unwritten}）。会话表没读出来时（读出来之前的改动落不了盘）、这个平台的适配器不在时（不知道它的类型声明）抛错、不建
    */
   openRoom(address: RoomAddress): SessionInfo {
-    const found = this.findRoom(address);
+    const found = this.roomAt(address);
     if (found) return found;
+    if (!this.store) throw new Error('会话表没读出来：不建 IM 房间（建了的会话 id 重启之后找不回）');
     const { platform, selfId, type, targetId } = address;
     const adapter = getPlatformAdapters(this.caps.platform).find(a => a.platform === platform);
+    // 适配器不在（停用、重载期间）时不知道这个平台的类型声明：多方标记建档时记下、之后不改，猜错了这个窗口一直按猜的算
+    if (!adapter) throw new Error(`平台「${platform}」的适配器不在，不知道它的类型声明：不建 IM 房间`);
     const { multiParty, undeclared } = resolveSessionType(sessionTypesOf(adapter), type);
     const id = this.newId();
     if (undeclared) {
@@ -568,48 +664,93 @@ class SessionManager implements SessionManagerService {
       );
     }
     const originChat: OriginChat = { type, multiParty, ...(selfId === undefined ? {} : { selfId }), targetId };
-    const recording = this.recordRoom(id, undefined, { originPlatform: platform, originChat })
-      .then(session => this.recordOriginInstance(session))
-      .catch(err => this.caps.logger.use.warn(`IM 房间建档失败 (${id}):`, err))
-      .finally(() => this.recording.delete(id));
-    this.recording.set(id, recording);
-    return this.sessions.get(id)!;
+    const session = this.register(
+      id,
+      { status: 'waiting' },
+      { originPlatform: platform, originChat, idGenerated: true },
+    );
+    this.opening.set(
+      id,
+      this.settle(session).finally(() => this.opening.delete(id)),
+    );
+    return session;
   }
 
-  /** 房间地址到房间的索引，作废了就按会话表重建（见 {@link roomIndex}） */
-  private rooms(): Map<string, SessionInfo> {
-    if (!this.roomIndex) {
-      const index = new Map<string, SessionInfo>();
-      for (const session of this.sessions.values()) {
-        const address = roomAddressOf(session);
-        if (!address) continue;
-        const key = roomKey(address);
-        const known = index.get(key);
-        if (!known || earlier(session, known)) index.set(key, session);
-      }
-      this.roomIndex = index;
+  roomSettled(sessionId: string): Promise<boolean> {
+    return this.opening.get(sessionId) ?? Promise.resolve(true);
+  }
+
+  /**
+   * openRoom 建的房间的落定，交回能不能往这个会话里写。先等写着这条记录的那一批落盘写完（见 {@link written}），不等落盘的防抖（换
+   * 后端的读表在途时先等它读完：读完换了表的，这条记录随旧表写回旧后端，不在这张表里）；写进了才发 session:created、建窗口的场所
+   * 记录（显示名先用场所键，之后随出生平台的入站更新）、解析所属实例，交回 true，从发建档通知起对外取得到它。没写进的撤回这个
+   * 房间：从会话表里摘掉，后端里可能写下的一半随下一次落盘删掉，告警，交回 false。写盘期间开始删除的不再发建档通知，交回 false；
+   * 落定途中开始删除的同样交回 false。不会拒绝
+   */
+  private async settle(session: SessionInfo): Promise<boolean> {
+    const { id } = session;
+    let failure: unknown;
+    this.unwritten.set(session, undefined);
+    try {
+      await this.loading;
+      await this.written(session);
+    } catch (err) {
+      failure = err;
+    } finally {
+      this.unwritten.delete(session);
     }
-    return this.roomIndex;
+    // 写盘期间开始删除的（删除换了它的代号；新房间的 id 不取删过的，代号表里有它即建档之后开始了删除）：不是没写进
+    if (this.generations.has(id)) return false;
+    if (failure !== undefined || this.sessions.get(id) !== session) {
+      if (this.sessions.get(id) === session) this.unlist(id);
+      this.caps.logger.use.warn(
+        `IM 房间的记录没能写进后端，撤回这个房间 (${id})，等它落定的消息与通知放掉:`,
+        failure ?? '换后端时新读的会话表里没有它',
+      );
+      return false;
+    }
+    try {
+      await this.announce(session);
+      await this.noteWindow(id, undefined);
+      await this.recordOriginInstance(session);
+    } catch (err) {
+      this.caps.logger.use.warn(`IM 房间建档之后的通知出错 (${id}):`, err);
+    }
+    return this.sessions.get(id) === session;
   }
 
-  /** 新会话的 id：`session-` 加 8 位随机十六进制，撞上已有的会话就重抽 */
+  /**
+   * 等这条房间记录登记之后取快照的第一批落盘落定，写失败时以原因拒绝：在途的一批是登记之前取的快照时先等它落定（其间别人发的下一批
+   * 可能已取了快照），还没有时发一批（登记时置的 dirty 在取快照或读表换表之前一直在；读表换了表的，这条记录已不在表里，由落定按
+   * 会话表判）
+   */
+  private async written(session: SessionInfo): Promise<void> {
+    while (!this.unwritten.get(session) && this.flushing) await this.flushing;
+    if (!this.unwritten.get(session)) await this.persist();
+    await this.unwritten.get(session);
+  }
+
+  /**
+   * 新会话的 id：`session-` 加 8 位随机十六进制，撞上会话表里有的、这次激活里删过的、记下的删过的 id 就重抽。删过的不再交出：
+   * 删除做完之前收录、session:deleted 与清数据按 id 进行，会把同一 id 的新会话的入站放掉、数据清掉；落定也按代号表判建档之后开始的
+   * 删除；记下的删过的 id 的入站一律放掉
+   */
   private newId(): string {
     let id: string;
     do id = `session-${crypto.randomUUID().slice(0, 8)}`;
-    while (this.sessions.has(id));
+    while (this.sessions.has(id) || this.generations.has(id) || this.retired.has(id));
     return id;
   }
 
-  /** 不经这条入站收录或补记的会话：子会话（没有窗口），有聊天窗口或创建来源的，与出生平台不是消息平台的 */
-  private recorded(session: SessionInfo | undefined, msg: IncomingMessage): session is SessionInfo {
-    return (
-      session !== undefined &&
-      (Boolean(session.parentId || session.originChat || session.createdFrom) ||
-        (session.originPlatform ?? msg.platform) !== msg.platform)
-    );
+  /** 把这条记录从会话表里摘掉：房间索引作废，记墓碑（下一次落盘删掉后端里的这一条），排落盘 */
+  private unlist(id: string): void {
+    this.sessions.delete(id);
+    this.roomIndex = undefined;
+    this.deleted[SESSIONS].set(id, Symbol(id));
+    this.markDirty();
   }
 
-  /** 已收录的会话：出生平台的入站补名、更新窗口的显示名，还没记下所属实例的再解析一次（都不等） */
+  /** 会话表里有的会话收到真人入站：出生平台的入站补名、更新窗口的显示名，还没记下所属实例的再解析一次（都不等） */
   private noteRecorded(session: SessionInfo, msg: IncomingMessage): void {
     const chat = session.originChat;
     if (chat && session.originPlatform === msg.platform) {
@@ -621,65 +762,10 @@ class SessionManager implements SessionManagerService {
     void this.recordOriginInstance(session);
   }
 
-  /** 问完认领者再收录或补记，见 {@link recordInbound} */
-  private async record(msg: IncomingMessage): Promise<void> {
-    const { sessionId } = msg;
-    const claimants = await claimantsOf(this.caps.platform, sessionId, this.caps.logger.use);
-    // 问的期间开始删除这个会话的，与入口同一条规则：等删除做完再从头问
-    const removing = this.removing.get(sessionId);
-    if (removing) return removing.then(() => this.record(msg));
-    const session = this.sessions.get(sessionId);
-    if (this.recorded(session, msg)) {
-      this.noteRecorded(session, msg);
-      return;
-    }
-    const platforms = [...new Set(claimants.map(({ use: instance }) => instance.platform))];
-    if (platforms.length > 1) {
-      this.warnOnce(
-        `会话 ${sessionId} 同时由平台「${platforms.join('」「')}」认领：判不出它是哪个平台的聊天窗口，不收录。` +
-          '改配置，一个会话 id 只归一个平台',
-        `claim:${sessionId}`,
-      );
-      return;
-    }
-    // 补记只认这个 id 归消息平台的适配器管的入站：WebUI 与终端往房间插话不算
-    if (session && platforms[0] !== msg.platform) return;
-    const adapter = getPlatformAdapters(this.caps.platform).find(a => a.platform === msg.platform);
-    const scope = chatScopeOf(msg, sessionTypesOf(adapter));
-    if (scope.undeclared) {
-      this.warnOnce(
-        `平台「${scope.platform}」没有声明类型「${scope.type}」（${sessionId}）：这个聊天窗口按多方记下。` +
-          '适配器要在 sessionTypes 里声明它发出的类型名',
-        `type:${scope.platform}:${scope.type}`,
-      );
-    } else if (msg.sessionType === undefined && scope.multiParty) {
-      this.warnOnce(
-        `平台「${scope.platform}」的消息没带类型名（${sessionId}）：这个聊天窗口按类型「${scope.type}」、多方记下。` +
-          '适配器要在消息上带类型名',
-        `untyped:${scope.platform}`,
-      );
-    }
-    const originChat: OriginChat = {
-      type: scope.type,
-      multiParty: scope.multiParty,
-      ...(msg.selfId === undefined ? {} : { selfId: msg.selfId }),
-      targetId: scope.targetId,
-    };
-    const nativeName = scope.multiParty ? msg.groupName : msg.nickname;
-    const origin: RoomOrigin = {
-      originPlatform: msg.platform,
-      originChat,
-      ...(claimants[0] ? { originInstance: claimants[0].id } : {}),
-    };
-    if (session) await this.backfillRoom(session, nativeName, origin);
-    else await this.recordRoom(sessionId, nativeName, origin);
-  }
-
   /**
    * 有出生平台的房间还没记下接管它的适配器实例时，解析并记下，会话列表按它分组；已记下的不改，子任务与 owner 面
-   * 会话不记。收录与补记时实例随来源字段一起记下（收录之前已解析）；收录时没有适配器认领（适配器没装好、连接还没上来、
-   * 账号暂时不属于任何实例）的房间与读表读进来的旧房间，由之后的真人入站调它补记。解析期间会话被删除或换表的不再写回，
-   * 同一条记录的解析不并发。不会拒绝。
+   * 会话不记。openRoom 建档落定时解析一次；当时没有适配器认领（适配器没装好、连接还没上来、账号暂时不属于任何实例）的
+   * 房间与读表读进来的旧房间，由之后的真人入站调它补记。解析期间会话被删除或换表的不再写回，同一条记录的解析不并发。不会拒绝。
    */
   async recordOriginInstance(session: SessionInfo): Promise<void> {
     if (session.kind !== 'room' || session.originInstance || this.resolving.has(session)) return;
@@ -720,7 +806,7 @@ class SessionManager implements SessionManagerService {
   async createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo> {
     if (creation && opts?.parentId) throw new Error('建档专用参数只给根会话：子会话按根会话取创建来源与所属工作区');
     const created = creation ? this.creationFields(creation) : {};
-    // 子会话的 id 同样不带父会话的 id：平台按会话 id 认领窗口，子会话没有窗口
+    // 子会话的 id 同样由这里给，不带父会话的 id：子会话没有窗口
     const id = this.newId();
     const parent = opts?.parentId ? this.sessions.get(opts.parentId) : undefined;
 
@@ -736,6 +822,7 @@ class SessionManager implements SessionManagerService {
       updatedAt: now,
       inputContext: opts?.inputContext,
       metadata: opts?.metadata,
+      idGenerated: true,
       ...created,
       // 子会话的当前目录取父会话此刻的值，之后各改各的
       ...(parent?.currentDir === undefined ? {} : { currentDir: parent.currentDir }),
@@ -771,11 +858,16 @@ class SessionManager implements SessionManagerService {
   }
 
   getSession(id: string): SessionInfo | undefined {
-    return this.sessions.get(id);
+    return this.published(this.sessions.get(id));
+  }
+
+  /** 对外交出的记录：还没发建档通知的房间不交出（见 {@link unwritten}） */
+  private published(session: SessionInfo | undefined): SessionInfo | undefined {
+    return session && !this.unwritten.has(session) ? session : undefined;
   }
 
   listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[] {
-    let result = [...this.sessions.values()];
+    let result = [...this.sessions.values()].filter(s => !this.unwritten.has(s));
     if (filter) {
       if (filter.parentId !== undefined) {
         if (filter.parentId === null) {
@@ -837,18 +929,21 @@ class SessionManager implements SessionManagerService {
     // 子会话的记录在摘掉之前取好：建子会话只挂到表里的父会话上，摘掉之后谁也挂不到它下面，这一份就是全集
     const children = session.children.flatMap(childId => this.sessions.get(childId) ?? []);
 
-    // 开始删除，同一步：从表里摘掉（父会话的子会话列表变了，删除之后再给它发一次 session:updated）、换代号。这之后到的同一会话的
-    // 入站等删除做完（见 recordInbound），是新的一代；这之前已收录、还在半路上的是旧的一代，网关交给 agent 之前、agent 交给通道
-    // 之前比代号放掉、不归档
+    // 开始删除，同一步：从表里摘掉（父会话的子会话列表变了，删除之后再给它发一次 session:updated）、记为删过、换代号。这之后到的
+    // 同一会话的入站，删过的放掉（删完之后也一样：找或建与新建会话不再交出这个 id，带着它的都是旧的一代），按固定 id 建档的等删除
+    // 做完，是新的一代（见 recordInbound）；这之前已收录、还在半路上的是旧的一代，网关每个前置相位之前与交给 agent 之前、agent
+    // 交给通道之前比代号放掉、不归档
     const parent = session.parentId ? this.sessions.get(session.parentId) : undefined;
     if (parent) {
       parent.children = parent.children.filter(c => c !== id);
       parent.updatedAt = Date.now();
     }
-    this.sessions.delete(id);
-    this.roomIndex = undefined;
-    this.deleted[SESSIONS].set(id, Symbol(id));
-    this.markDirty();
+    this.unlist(id);
+    // 记为删过的是 id 由会话管理给的：只看记录上的 idGenerated，没有它的不记
+    if (session.idGenerated) {
+      this.retired.add(id);
+      this.unsavedRetired.add(id);
+    }
     let done!: () => void;
     this.removing.set(id, new Promise<void>(resolve => (done = resolve)));
     this.generations.set(id, this.generationOf(id) + 1);
@@ -918,7 +1013,7 @@ class SessionManager implements SessionManagerService {
 
   async createChildSession(parentId: string, opts?: Omit<NewSessionFields, 'parentId'>): Promise<SessionInfo> {
     // 带 source 的注入回合（定时任务、编排）可能落在还没建档的会话上：先按 id 兜底建档再挂子会话，否则 create_subtask
-    // 在这些会话里必败。兜底建档的会话没有来源字段、创建来源与名字：是房间的由之后的原生入站补记来源字段与名字
+    // 在这些会话里必败。兜底建档的会话没有来源字段、创建来源与名字；父会话的 id 删过的，兜底建档抛错，子会话不建
     if (!this.sessions.has(parentId)) await this.ensureSession(parentId);
     return this.createSession({ ...opts, parentId });
   }
@@ -948,7 +1043,8 @@ class SessionManager implements SessionManagerService {
       ? existing.kind === place.kind
       : place.kind === 'window' && !key.startsWith(WORKSPACE_PREFIX) && parseWindowKey(key) !== undefined;
     if (!known) throw new Error(`场所不存在：${key}`);
-    // 窗口的记录到它的第一条原生入站才建，这之前要记的先建上（显示名同那时没有名字的缺省）；登记着的工作区都有记录
+    // 窗口的记录在 IM 房间建档落定时建；还没有记录的窗口（还没有房间的、读表读进来缺记录的）要记的先建上（显示名同建档时的缺省）；
+    // 登记着的工作区都有记录
     const record = existing ?? newPlace({ kind: 'window', key }, key);
     this.places.set(key, record);
     if (extraRoots.length > 0) record.extraRoots = [...extraRoots];
@@ -1265,7 +1361,7 @@ class SessionManager implements SessionManagerService {
 // ===== 工具函数 =====
 
 /**
- * 会话的种类，只由父会话与出生平台推出。新建、建档、补记与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信
+ * 会话的种类，只由父会话与出生平台推出。新建、建档与加载入表时覆盖写入，调用方传的值与存储里的旧值都不采信
  */
 function describeSession(session: Pick<SessionInfo, 'parentId' | 'originPlatform'>): Pick<SessionInfo, 'kind'> {
   return { kind: sessionKind(session) };
@@ -1273,21 +1369,11 @@ function describeSession(session: Pick<SessionInfo, 'parentId' | 'originPlatform
 
 /**
  * 判得出的根会话的平台：IM 房间（出生平台加聊天窗口）取出生平台，owner 的面（有创建来源）取创建来源。不在会话表里的、按 id
- * 兜底建档的空记录与只记了出生平台的旧房间记录（等下一条原生入站补记）判不出
+ * 兜底建档的空记录与只记了出生平台、没有聊天窗口的旧房间记录判不出
  */
 function platformOf(root: SessionInfo | undefined): string | undefined {
   if (root?.originPlatform !== undefined) return root.originChat ? root.originPlatform : undefined;
   return root?.createdFrom;
-}
-
-/** 房间地址在索引里的键：各项原样放进数组再序列化，没有账号的与有账号的不会是同一个键 */
-function roomKey({ platform, selfId, type, targetId }: RoomAddress): string {
-  return JSON.stringify([platform, selfId ?? null, type, targetId]);
-}
-
-/** 同一地址的两条房间记录里 a 是不是先建档的那条：createdAt 小的在先，相同时 id 按字典序小的在先 */
-function earlier(a: SessionInfo, b: SessionInfo): boolean {
-  return a.createdAt !== b.createdAt ? a.createdAt < b.createdAt : a.id < b.id;
 }
 
 /** 新建的场所记录：默认工作区没有名字 */
@@ -1349,6 +1435,7 @@ const OPTIONAL_FIELDS: Record<string, (value: unknown) => boolean> = {
   title: isText,
   parentId: isText,
   createdFrom: isText,
+  idGenerated: value => typeof value === 'boolean',
   originPlatform: isText,
   originChat: value =>
     isRecord(value) &&
@@ -1444,7 +1531,7 @@ const uses = {
    * 两边成可选环
    */
   i18n: optional(i18n),
-  /** 房间建档时问认领者、取平台的类型声明记下聊天窗口；解析接管房间的适配器实例（originInstance） */
+  /** 房间建档时取平台的类型声明记下聊天窗口（适配器不在时不建档）；解析接管房间的适配器实例（originInstance） */
   platform: optional(platform),
   /**
    * 按会话读取别的会话的范围；缺席时跨会话取用一律拒（读不到某个会话收窄过的范围）。plugin-session-settings 以 required
@@ -1484,10 +1571,6 @@ async function run(caps: Caps): Promise<void> {
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });
-
-  // ===== IM 房间收录 =====
-  // 原生入站的收录与补记见 recordInbound；网关在入站相位之前也等它，同一会话共用同一次
-  events.use.on('inbound:message', msg => manager.recordInbound(msg));
 
   // ===== 清空连带删除子会话 =====
   // 会话的消息历史清成功（结果里 type 为 context 的行都成功了）之后，它的子会话一并删除：范围为 session 删这个会话的，为 all

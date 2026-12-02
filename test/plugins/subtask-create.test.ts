@@ -5,7 +5,6 @@ import { type App, definePlugin, provide } from '../../packages/core/src/index.j
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
-import { recordRoom } from '../fixtures/rooms.js';
 import { startSubtaskHub } from '../fixtures/subtask.js';
 
 // ════════════════════════════════════════════════════════════
@@ -28,9 +27,8 @@ afterEach(async () => {
 });
 
 async function setup(opts: Parameters<typeof startSubtaskHub>[0] = {}) {
-  const hub = await startSubtaskHub(opts);
+  const hub = await startSubtaskHub({ rooms: { [ROOM]: '群' }, ...opts });
   apps.push(hub.app);
-  await recordRoom(hub.host.events.use, ROOM, '群');
   hub.order.splice(0);
   hub.dispatched.splice(0);
   return hub;

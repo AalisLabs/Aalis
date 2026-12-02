@@ -2,7 +2,8 @@
 // sent-messages.ts — 机器人自身近期发出消息的记录
 //
 // 支撑「撤回自己发的消息」：sendMessage 时记录每条发出消息的 message_id，
-// 工具层据此撤回（delete_msg）。QQ 通常只允许撤回 ~2 分钟内的消息，故只需短时窗 + 每会话条数上限。
+// 工具层据此撤回（delete_msg）。QQ 通常只允许撤回 ~2 分钟内的消息，故只需短时窗 + 每个键条数上限。键由调用方定（适配器按账号与
+// 聊天窗口记）。
 // 纯逻辑、now 由调用方注入，便于单测。
 // ============================================================
 
@@ -33,48 +34,48 @@ function toPreview(content: string): string {
 }
 
 /**
- * 每会话维护一个「近期发出消息」环形缓冲。按会话隔离，超量按条数裁剪、整体按时窗过期。
+ * 每个键维护一个「近期发出消息」环形缓冲。按键隔离，超量按条数裁剪、整体按时窗过期。
  */
 export class SentMessageTracker {
   private store = new Map<string, SentMessageRecord[]>();
 
   constructor(
-    private readonly perSession = 20,
+    private readonly perKey = 20,
     private readonly retentionMs = 30 * 60 * 1000,
   ) {}
 
   /** 记录一条刚发出的消息。messageId 为空则忽略。 */
-  record(sessionId: string, messageId: string, content: string, now: number): void {
+  record(key: string, messageId: string, content: string, now: number): void {
     if (!messageId) return;
-    let list = this.store.get(sessionId);
+    let list = this.store.get(key);
     if (!list) {
       list = [];
-      this.store.set(sessionId, list);
+      this.store.set(key, list);
     }
     list.push({ messageId, ts: now, preview: toPreview(content) });
-    if (list.length > this.perSession) list.splice(0, list.length - this.perSession);
+    if (list.length > this.perKey) list.splice(0, list.length - this.perKey);
     this.prune(now);
   }
 
-  /** 返回该会话最近 limit 条（新→旧，过期项剔除）。 */
-  recent(sessionId: string, limit: number, now: number): SentMessageRecord[] {
-    const list = (this.store.get(sessionId) ?? []).filter(e => now - e.ts <= this.retentionMs);
+  /** 返回这个键最近 limit 条（新→旧，过期项剔除）。 */
+  recent(key: string, limit: number, now: number): SentMessageRecord[] {
+    const list = (this.store.get(key) ?? []).filter(e => now - e.ts <= this.retentionMs);
     return list.slice(-Math.max(1, limit)).reverse();
   }
 
   /** 撤回成功后移除一条，使「撤回最近一条」可重复地往前走。 */
-  forget(sessionId: string, messageId: string): void {
-    const list = this.store.get(sessionId);
+  forget(key: string, messageId: string): void {
+    const list = this.store.get(key);
     if (!list) return;
     const idx = list.findIndex(e => e.messageId === messageId);
     if (idx >= 0) list.splice(idx, 1);
-    if (list.length === 0) this.store.delete(sessionId);
+    if (list.length === 0) this.store.delete(key);
   }
 
-  /** 丢弃整体已过期（最新一条都超时）或空的会话，避免 Map 无限增长。 */
+  /** 丢弃整体已过期（最新一条都超时）或空的键，避免 Map 无限增长。 */
   private prune(now: number): void {
-    for (const [sid, l] of this.store) {
-      if (l.length === 0 || now - l[l.length - 1].ts > this.retentionMs) this.store.delete(sid);
+    for (const [key, l] of this.store) {
+      if (l.length === 0 || now - l[l.length - 1].ts > this.retentionMs) this.store.delete(key);
     }
   }
 }

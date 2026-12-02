@@ -16,7 +16,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { openRoom } from '../fixtures/rooms.js';
 import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
@@ -144,20 +144,20 @@ describe('按会话过滤技能', () => {
   });
 
   it('按群设能生效：群的场所只启用 alpha，群里只列 alpha、加载不了 beta、触发词只激活 alpha；别的会话照常全部', async () => {
-    const { sm, admin, host, listed, call, discovery, say } = await setup();
-    await recordRoom(host.events.use, GROUP, '群');
+    const { sm, admin, listed, call, discovery, say } = await setup();
+    const group = await openRoom(sm, GROUP, '群');
     await admin.update(
       { layer: { scope: 'place', key: GROUP_PLACE } },
       { plugin: SKILLS, key: 'enabledSkills', value: ['alpha'] },
     );
     const web = await sm.createSession({}, { createdFrom: 'webui' });
 
-    expect(await listed(GROUP, 'onebot')).toEqual(['alpha']);
-    expect((await call('load_skill', { name: 'beta' }, GROUP, 'onebot')).error).toBe(
+    expect(await listed(group, 'onebot')).toEqual(['alpha']);
+    expect((await call('load_skill', { name: 'beta' }, group, 'onebot')).error).toBe(
       'skill "beta" 不在这个会话启用的技能里',
     );
-    expect(await discovery(GROUP, 'onebot')).toBeDefined();
-    expect(await say(GROUP, 'onebot', '今天天气怎么样')).toEqual(['alpha']);
+    expect(await discovery(group, 'onebot')).toBeDefined();
+    expect(await say(group, 'onebot', '今天天气怎么样')).toEqual(['alpha']);
     expect(await listed(web.id, 'webui')).toEqual(['alpha', 'beta']);
   });
 });

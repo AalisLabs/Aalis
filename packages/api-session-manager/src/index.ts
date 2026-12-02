@@ -96,6 +96,14 @@ export function roomAddressOf(session: SessionInfo | undefined): RoomAddress | u
 }
 
 /**
+ * 房间地址的键：各项都相同的地址才是同一个键（没给账号的与账号为空串的不是同一个）。按地址找房间、按聊天窗口记东西时作 Map 的
+ * 键，与 findRoom 认的同一个地址同一口径
+ */
+export function roomKey({ platform, selfId, type, targetId }: RoomAddress): string {
+  return JSON.stringify([platform, selfId ?? null, type, targetId]);
+}
+
+/**
  * 会话信息
  *
  * 代表一个独立的对话会话，可拥有独立配置和树形层级关系。
@@ -142,7 +150,13 @@ export interface SessionInfo {
   /** 会话种类（{@link sessionKind}），由 session-manager 按 parentId 与出生平台推出，不收调用方传值 */
   kind: SessionKind;
   /**
-   * 出生平台：IM 房间建档时按入站消息记下，之后不变。只有有出生平台的根会话带（与 {@link originChat} 同时记下），
+   * id 由会话管理给（openRoom 与 createSession 建的：IM 房间、新建的根会话、子会话）的为 true，建档时写，之后不变；按调用方给的
+   * id 建档的（ensureSession）没有。删掉之后算不算删过只据它定（{@link SessionManagerService.isRetired}），没有它的记录不算。
+   * 不收调用方传值
+   */
+  idGenerated?: boolean;
+  /**
+   * 出生平台：IM 房间建档时（openRoom）记下，之后不变。只有有出生平台的根会话带（与 {@link originChat} 同时记下），
    * 读方不从会话 id 推；不收调用方传值
    */
   originPlatform?: string;
@@ -194,6 +208,7 @@ export type NewSessionFields = Partial<
     | 'createdAt'
     | 'updatedAt'
     | 'kind'
+    | 'idGenerated'
     | 'createdFrom'
     | 'originPlatform'
     | 'originChat'
@@ -248,8 +263,8 @@ export function originChatOf(
 }
 
 /**
- * 根会话是不是按 id 兜底建档留下的空记录：没有出生平台与创建来源（不在表里的父会话上开子会话、在会话管理收录不了的会话上
- * 写设置时建出）。对根会话问；IM 房间收到原生入站后补记出生平台，之后不再是
+ * 根会话是不是按 id 兜底建档留下的空记录：没有出生平台与创建来源（不在表里的父会话上开子会话、在会话表里没有的会话上
+ * 写设置时建出）。对根会话问
  */
 export function isUnfiled(session: Pick<SessionInfo, 'originPlatform' | 'createdFrom'>): boolean {
   return session.originPlatform === undefined && session.createdFrom === undefined;
@@ -315,7 +330,7 @@ export function takeFrom(
 
 /**
  * IM 的一对一窗口是不是授权身份自己与她的私聊：出生平台的适配器明确声明了这个窗口的类型为一对一（declared，由调用方按适配器的
- * 声明算；推断出的不算：没声明类型的平台整个按一对一记，记下的对端是收录时的第一位发言者），并且对端就是授权身份的账号、
+ * 声明算；推断出的不算：没声明类型的平台整个按一对一记，记下的对端是适配器建档时给的目标），并且对端就是授权身份的账号、
  * 授权身份的平台就是出生平台。授权身份没有账号的不算。room 是根会话
  */
 export function oneToOneWith(
@@ -348,13 +363,13 @@ export interface SessionManagerService {
   /**
    * 创建新会话，返回完整的 SessionInfo。creation 是建档专用的参数（创建来源、所属工作区），只给根会话：带 parentId
    * 时抛错；工作区没有记录时抛错。建档不写当前目录（没有值即场所的主目录）与 worktree；
-   * 子会话的当前目录取父会话此刻的值。自生成的 id 不落在平台的 id 写法里（子会话一样，不带父会话的 id）：适配器按
-   * 会话 id 认领窗口与出站，子会话没有窗口
+   * 子会话的当前目录取父会话此刻的值。自生成的 id 与平台、窗口无关（子会话一样，不带父会话的 id）：适配器按会话记下的
+   * 字段认领窗口与出站，子会话没有窗口
    */
   createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo>;
-  /** 获取指定会话（不存在返回 undefined） */
+  /** 获取指定会话（不存在返回 undefined）。openRoom 建的房间从发 session:created 起才取得到 */
   getSession(id: string): SessionInfo | undefined;
-  /** 列出会话（可按 parentId 和 status 过滤） */
+  /** 列出会话（可按 parentId 和 status 过滤）。openRoom 建的房间从发 session:created 起才列出 */
   listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[];
   /** 更新会话属性：metadata 与原有的合并（顶层键整键替换），发 `session:updated` */
   updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo>;
@@ -364,8 +379,9 @@ export interface SessionManagerService {
    * - 不存在 → 以传入 id（**不自生成**）建记录（emit `session:created`）；`status` 缺省时，这个会话有回合在跑为
    *   `active`（回合结束时收口），否则为 `waiting`
    *
-   * 用于按固定 id 落档：终端配置的会话 id、在会话管理收录不了的会话上写设置等。createSession 会自生成 id、updateSession
-   * 缺记录会抛错，故需要本方法。按 id 建出的记录不带来源字段：IM 房间的来源字段由原生入站建档时记下，按 id 建出的由之后的原生入站补记。
+   * 用于按固定 id 落档：终端配置的会话 id、在会话表里没有的会话上写设置等。createSession 会自生成 id、updateSession
+   * 缺记录会抛错，故需要本方法。按 id 建出的记录不带来源字段，不会成为 IM 房间：房间只由 openRoom 建档。
+   * id 删过（{@link isRetired}，从开始删除那一步起）时抛错、不建档：删掉的会话不再回到会话表里，建回来的记录收不到入站。
    * creation 是创建来源：建档时写；已有记录既没有创建来源、也没有出生平台（按 id 兜底建档留下的空记录）时补写，
    * 随这次更新落盘、发 `session:updated`；其余已有记录不改
    */
@@ -381,33 +397,63 @@ export interface SessionManagerService {
   deleteSession(id: string): Promise<void>;
 
   /**
-   * 原生入站的收录与补记，可等待：这个会话正在删除时先等删除做完（删除期间到的是新的一代）；建档或补记还没落定的（openRoom
-   * 建的、同一会话别的入站在收录的）先等它落定（带 source 的一样）；带 source 的、没有会话 id 的直接兑现，子会话按 parentId 不收录；已收录的照旧补名、更新窗口的显示名（不等这些）；要收录或补记的问完认领者、建档或补记落定
-   * 之后才兑现。同一会话并发调用共用同一次收录。不会拒绝（收录失败只告警）。网关在入站相位之前等它，入站管道里的读取方看到的
-   * 都是已收录的会话
+   * 入站的收录，可等待，交回这条入站要不要往下交：不按消息带的 id 建档（IM 房间由适配器经 openRoom 建档），按 id 建出的空记录
+   * 也不因入站成为房间。带着删过、不会再回来的 id（{@link isRetired}，id 由会话管理给的会话从开始删除那一步起就是）的入站都是
+   * 删除之前的一代，交回 false、不往下交，删除期间与删完之后一样，会话管理重新激活、宿主重启之后也一样，带 source 的也一样：
+   * 往下交的话这一轮与存档记在删掉的 id 下，没有谁再清它；没记成删过的会话正在删除时等删除做完，其中按固定 id 建档、删掉之后
+   * 照常补建的会话（本机会话）之后的是新的一代。openRoom 建的档还没落定的先等它落定（见 {@link roomSettled}，带 source 的
+   * 一样），没能落盘、落定之前开始删除的交回 false。落在会话表里有的会话上的真人入站（不带 source），出生平台自己的给还没取名的
+   * 房间补名、更新窗口的显示名，不等这些。不会拒绝。网关在入站相位之前等它，交回 false 的放掉，入站管道里的读取方看到的都是建档落定的会话
    */
-  recordInbound(message: IncomingMessage): Promise<void>;
+  recordInbound(message: IncomingMessage): Promise<boolean>;
   /**
    * 按地址找 IM 房间：会话表里记下的地址（{@link roomAddressOf}）各项都相同的根会话。同一地址有几条记录时取建档最早的
    * （createdAt 最小，相同时 id 按字典序最小的）；没有时为 undefined。按会话表此刻的记录找：删除会话从开始删除那一步起不算，
-   * 换后端读表之后按新表
+   * 换后端读表之后按新表，openRoom 建的房间从发 session:created 起才算
    */
   findRoom(address: RoomAddress): SessionInfo | undefined;
   /**
    * 按地址找 IM 房间，没有就建：以自生成的 id 建档（与 createSession 的一样，不由地址拼出），记下出生平台与聊天窗口（多方标记
    * 按这个平台适配器的类型声明；声明里没有的类型名按多方记下），状态为 waiting，不取名（之后由出生平台的入站补上）。同步登记：
-   * 返回时已记进会话表，同一地址之后的调用（同一拍里的也一样）找到的就是它。session:created 与窗口的场所记录在返回之后落定，
-   * 这期间这个会话的 recordInbound 等它们落定再兑现。平台适配器收到消息与通知时用它取会话
+   * 返回时已记进会话表，同一地址之后的找或建（同一拍里的也一样）交回的就是它；建档在返回之后落定（见 {@link roomSettled}）。
+   * 发 session:created 之前它不对外：getSession、listSessions、findRoom 都没有它，也不收 session:updated；没能落定而撤回的
+   * 房间从没对外出现过，撤回时不发事件。
+   * 会话表没读出来时（读表失败，读出来之前会话的改动不落盘）不建，抛错：建了的记录落不了盘，读出来之后按地址找到的是后端里原来的
+   * 房间，记在新 id 下的东西找不回。这个平台的适配器不在时（停用、重载期间）同样不建、抛错：不知道它的类型声明，多方标记建档时
+   * 记下、之后不改，猜错的一直按猜的算。平台适配器收到消息与通知、别的插件要往一个聊天窗口发消息时用它取会话，抛错的按没取到
    */
   openRoom(address: RoomAddress): SessionInfo;
   /**
-   * 这个会话此刻的代号，分删除前后的两代：开始删除这个会话时（与让它新来的入站在 recordInbound 里等着同一步，同步地，带子会话的
-   * 先于删子会话）换成这个会话没给过的值；其余时候不变，删过的 id 之后再建档也不变，所以删过的 id 的代号要一直留着。只按相等比。
-   * 网关交给 agent 的 arrive 与 handleMessage 之前、agent 在 arrive 记下与交给通道之前（按住期间等着的放开之后）据它放掉删除
-   * 开始之前已收录的旧一代（见 api-agent 的 arrive 与 handleMessage），只比这几处。
+   * openRoom 建的房间落定时兑现：记录写进了会话表所在的后端，session:created、窗口的场所记录与所属实例随后落定，交回 true。
+   * 记录没能写进后端的（写盘失败；换后端时兑现之前读进来的新表里没有它）撤回这个房间，交回 false，之后同一地址的找或建
+   * 另建；落定之前开始删除的同样交回 false。交回 true 说的是记录写进了兑现时会话表所在的后端：落定期间开始换后端、新表在兑现之后
+   * 才读完的，与之后的任何一次换后端一样，新表里没有它（换后端不跨后端合并）。不是 openRoom 正在建的会话立即兑现为 true。往
+   * openRoom 交回的会话里写东西（存附件、入档、交出入站、往里发消息）之前，在交回之后接着等它：记录没落盘的会话 id 重启之后找
+   * 不回，写下的东西成了孤儿。
+   * 兑现之后、写进去之前（如存附件期间）这个会话开始删除的：交出的入站在 {@link recordInbound} 里放掉；自己存下的东西与不经
+   * 收录的写入（附件、通知入档）由写的一方处理：开始存之前记下 {@link generationOf}，写之前再比，变了的不写、已存下的
+   * 自己删掉（删除时的清理可能在存完之前就跑过，之后没有谁会清它们）
+   */
+  roomSettled(sessionId: string): Promise<boolean>;
+  /**
+   * 这个会话此刻的代号，分删除前后的两代：开始删除这个会话时（与收录从此放掉带着这个房间 id 的入站、让别的会话新来的入站在
+   * recordInbound 里等着同一步，同步地，带子会话的先于删子会话）换成这个会话没给过的值；其余时候不变，删过的 id 之后再建档也不变，
+   * 所以删过的 id 的代号要一直留着。只按相等比。
+   * 据它比的有两类：网关每个前置相位之前与交给 agent 的 arrive、handleMessage 之前，agent 在 arrive 记下与交给通道之前（按住期间
+   * 等着的放开之后），放掉删除开始之前已收录的旧一代（见 api-agent 的 arrive 与 handleMessage）；拿到会话 id 之后、写进去之前自己先存东西的一方
+   * （平台适配器存附件与通知入档；网页端存上传的附件），怎么比见 {@link roomSettled}。
    * 会话管理不在时没有删除，两边都不比
    */
   generationOf(sessionId: string): number;
+  /**
+   * 这个 id 是不是删过、之后不会再回来的会话。记录上带着 {@link SessionInfo.idGenerated} 的会话（id 由会话管理给：IM 房间、新建的
+   * 根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 id，按 id 建档的 ensureSession 抛错），之后一直是：
+   * 跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样，换成新后端里记下的；会话表读不出来时
+   * 认不出之前删的，读出来之后照样认得。记录上没有这个标记的会话不是（按调用方给的 id 建档的 ensureSession 没有它，删掉之后照常
+   * 按同一个 id 补建）。收录据它放掉入站（见 {@link recordInbound}）；按会话 id 记着往后要做的事的一方据它认出指着删掉的会话的，
+   * 删除那一刻自己不在、没收到 session:deleted 的也认得出
+   */
+  isRetired(sessionId: string): boolean;
 
   // ---- 取别的会话的东西 ----
 
@@ -425,7 +471,7 @@ export interface SessionManagerService {
   // 会话的消息历史被清空（memory:clear 没指定类型或类型含 context，且消息历史那一行清成功）时，它的子会话一并删除：
   // 范围为 session 删这个会话的，为 all 删全部子会话
 
-  /** 创建子会话；父会话还没建档时先按 id 兜底建档（没有名字、不带来源字段，是房间的由参考实现的入站收录补记） */
+  /** 创建子会话；父会话还没建档时先按 id 兜底建档（没有名字、不带来源字段），父会话的 id 删过时抛错（见 ensureSession） */
   createChildSession(parentId: string, opts?: Omit<NewSessionFields, 'parentId'>): Promise<SessionInfo>;
   /** 获取直接子会话列表 */
   getChildren(parentId: string): SessionInfo[];
@@ -492,11 +538,15 @@ export interface SessionManagerService {
 declare module '@aalis/api-events' {
   /** 会话生命周期事件 */
   interface AalisEvents {
+    /** 新会话建档之后发。openRoom 建的房间在落定之内发、落定等监听器跑完：监听器里等这个房间的落定或它的入站收录会互相等着 */
     'session:created': [session: SessionInfo];
     /** 会话档案变了；建、删子会话时父会话的子会话列表也变了，父会话随后发一次 */
     'session:updated': [session: SessionInfo];
     'session:completed': [session: SessionInfo];
-    /** 会话已从表里摘掉、它的数据还没清时发：监听方在这里停掉这个会话在跑的东西，清理按会话存的数据也可以在这里做 */
+    /**
+     * 会话已从表里摘掉、它的数据还没清时发：监听方在这里停掉这个会话在跑的东西，清理按会话存的数据也可以在这里做。删除等监听器
+     * 跑完：监听器里等这次删除做完才兑现的东西（如按固定 id 建档的这个会话的入站收录）会互相等着
+     */
     'session:deleted': [sessionId: string];
   }
 }

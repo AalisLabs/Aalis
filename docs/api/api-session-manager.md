@@ -203,7 +203,7 @@ interface SessionManagerService {
 
 > 完整签名以源码 `index.ts` 为准；上面是消费方最常用的部分。
 
-事件：`session:created`、`session:updated`（建、删子会话时父会话的子会话列表也变了，父会话随后发一次）、`session:completed`、`session:deleted`（会话已从表里摘掉、它的数据还没清时发）。
+事件：`session:created`、`session:updated`（建、删子会话时父会话的子会话列表也变了，父会话随后发一次）、`session:completed`、`session:deleted`（会话已从表里摘掉、它的数据还没清时发）。`openRoom` 建的房间的 `session:created` 在落定之内发，删除在自己之内发 `session:deleted`，两者都等监听器跑完：前者的监听器里等这个房间的落定或入站收录、后者的监听器里等按固定 ID 建档的这个会话的入站收录，会与发射方互相等着（见 [api-events](./api-events.md)）。
 
 ## 实现者
 

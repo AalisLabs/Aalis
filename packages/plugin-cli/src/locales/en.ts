@@ -31,6 +31,8 @@ export default defineLocale<Source>()({
   settledExpired: 'Approval for {tool}: nobody answered, treated as denied',
   settledCancelled: 'Approval for {tool}: cancelled',
   answerRefused: 'Approval for {tool}: the answer did not take effect: {reason}',
+  notSent: 'This line was not sent: {reason}',
+  sessionRetired: 'the configured session {session} was deleted and will not come back; change sessionId in the config',
   attachmentKind: '{kind, select, image {Image} audio {Audio} video {Video} file {File} other {Attachment}}',
   inlineData: 'inline data',
   size: '{bytes, size}',

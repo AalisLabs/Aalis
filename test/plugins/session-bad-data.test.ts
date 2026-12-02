@@ -12,7 +12,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
-import { type IncomingMessage, type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
+import { type Message, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
@@ -118,12 +118,14 @@ describe('坏数据只坏它自己', () => {
       'webui:title': record('webui:title', { title: { text: '标题' } }),
       'webui:turn': record('webui:turn', { status: 'error', lastTurn: 'x' }),
       'webui:tokens': record('webui:tokens', { tokens: { input: 'many', output: 1 } }),
+      'webui:flag': record('webui:flag', { idGenerated: 'false' }),
       // 没有读者会因类型不对出错的字段不核
       'webui:metadata': record('webui:metadata', { metadata: 3, result: 1 }),
       ...rejected,
     });
     const { sessions } = await c.list();
     expect(sessions.map(s => s.id).sort()).toEqual([
+      'webui:flag',
       'webui:good',
       'webui:metadata',
       'webui:name',
@@ -143,6 +145,7 @@ describe('坏数据只坏它自己', () => {
       'webui:title（title）',
       'webui:turn（lastTurn）',
       'webui:tokens（tokens）',
+      'webui:flag（idGenerated）',
     ]) {
       expect(warned).toContain(dropped);
     }
@@ -224,19 +227,16 @@ describe('坏数据只坏它自己', () => {
     expect(warnings.join('\n')).toContain('session-w1 记下的工作区 w1 没有记录');
   });
 
-  it('不载入或去掉了字段的房间再来消息：建档不覆盖原记录，去掉的字段之外的配置都在', async () => {
+  it('不载入或去掉了字段的记录之后按同一个 id 建档或更新：不覆盖移开的原记录，去掉的字段之外的配置都在', async () => {
     const stripped = 'onebot:1:group:2';
     const broken = 'onebot:1:group:3';
     const original = record(broken, { children: null, config: { persona: 'Y' } });
-    const { mem, events } = await setup({
+    const { mem, sm } = await setup({
       [stripped]: record(stripped, { config: { persona: 'X' }, tokens: { input: 'many', output: 1 } }),
       [broken]: original,
     });
-    for (const sessionId of [stripped, broken]) {
-      const msg: IncomingMessage = { sessionId, platform: 'onebot', userId: '7', content: '在吗', groupId: '2' };
-      await events.use.emit('inbound:message', msg);
-    }
-    // 等新建的房间落盘
+    for (const sessionId of [stripped, broken]) await sm.ensureSession(sessionId);
+    // 等新建的记录落盘
     await vi.waitFor(async () => expect((await mem.getMetadata('sessions', broken))?.children).toEqual([]), {
       timeout: 3000,
     });

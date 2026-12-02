@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { App } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
-import { recordRoom } from '../fixtures/rooms.js';
 import { traceOf } from '../fixtures/session-settings.js';
 import { startSubtaskHub } from '../fixtures/subtask.js';
 
@@ -25,9 +24,8 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const hub = await startSubtaskHub();
+  const hub = await startSubtaskHub({ rooms: { [ROOM]: '群' } });
   apps.push(hub.app);
-  await recordRoom(hub.host.events.use, ROOM, '群');
   for (const [key, value] of Object.entries(ROOM_ONLY)) {
     await hub.admin.update({ layer: { scope: 'place', key: WINDOW } }, { plugin: 'zz-agent', key, value });
   }

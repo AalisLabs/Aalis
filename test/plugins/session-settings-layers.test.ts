@@ -4,6 +4,7 @@ import type { App } from '../../packages/core/src/index.js';
 import { defineConfig } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerFromDoc } from '../fixtures/app.js';
+import { openRoom } from '../fixtures/rooms.js';
 import {
   fieldsPlugin,
   ONEBOT_TYPES,
@@ -41,10 +42,8 @@ async function setup(options: Parameters<typeof startSettings>[0] = {}) {
     ...options,
   });
   apps.push(started.app);
-  const { inbound } = started;
-  /** 一条群消息收录这个群 */
-  const group = (sessionId = GROUP, platform = 'onebot') =>
-    inbound({ sessionId, platform, sessionType: 'group', groupId: '20001', userId: '30002', selfId: '10000' });
+  /** 找或建账号 10000 在 platform 平台群 20001 的房间（给了群名时补上），交回会话 id */
+  const group = (platform = 'onebot', name?: string) => openRoom(started.sm, `${platform}:10000:group:20001`, name);
   return { ...started, group };
 }
 
@@ -76,9 +75,9 @@ describe('层的先后', () => {
       },
       fields: [a.definition],
     });
-    await group();
+    const g = await group();
     const persona = () => {
-      const { values, sources } = traceOf(admin, 'zz-a', GROUP, at);
+      const { values, sources } = traceOf(admin, 'zz-a', g, at);
       return [values.persona, sources.persona];
     };
     expect(persona()).toEqual(['<平台档>', 'platform']);
@@ -89,10 +88,10 @@ describe('层的先后', () => {
     expect(persona()).toEqual(['<平台类型档>', 'platformType']);
     await admin.update({ layer: { scope: 'place', key: WINDOW } }, { plugin: 'zz-a', key: 'persona', value: '<场所>' });
     expect(persona()).toEqual(['<场所>', 'place']);
-    await admin.update({ sessionId: GROUP }, { plugin: 'zz-a', key: 'persona', value: '<本会话>' });
+    await admin.update({ sessionId: g }, { plugin: 'zz-a', key: 'persona', value: '<本会话>' });
     expect(persona()).toEqual(['<本会话>', 'session']);
     // 逐层恢复继承
-    await admin.update({ sessionId: GROUP }, { plugin: 'zz-a', key: 'persona', value: null });
+    await admin.update({ sessionId: g }, { plugin: 'zz-a', key: 'persona', value: null });
     await admin.update({ layer: { scope: 'place', key: WINDOW } }, { plugin: 'zz-a', key: 'persona', value: null });
     await admin.update(
       { layer: { scope: 'platformType', platform: 'onebot', type: 'group' } },
@@ -113,13 +112,13 @@ describe('层的先后', () => {
       },
       fields: [a.definition],
     });
-    await group();
-    await group('zz-im:group:1', 'zz-im');
-    const child = await sm.createSession({ parentId: GROUP });
+    const g = await group();
+    const zz = await group('zz-im');
+    const child = await sm.createSession({ parentId: g });
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
-    expect(a.reader().get(GROUP, at).persona).toBe('<onebot 的群>');
+    expect(a.reader().get(g, at).persona).toBe('<onebot 的群>');
     expect(a.reader().get(child.id, { platform: 'webui' }).persona).toBe('<onebot 的群>');
-    expect(a.reader().get('zz-im:group:1', { platform: 'zz-im' }).persona).toBe('<全局>');
+    expect(a.reader().get(zz, { platform: 'zz-im' }).persona).toBe('<全局>');
     expect(traceOf(admin, 'zz-a', webui.id, { platform: 'webui' }).sources.persona).toBe('global');
     expect(warns.filter(w => w.includes('sessionConfig.types'))).toHaveLength(1);
   });
@@ -140,9 +139,9 @@ describe('适用', () => {
       },
       fields: [other.definition, a.definition],
     });
-    await group();
+    const g = await group();
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
-    expect(other.reader().get(GROUP, at).ownerOnly, '只给 owner 会话的项在群里只取全局层').toBe('<默认>');
+    expect(other.reader().get(g, at).ownerOnly, '只给 owner 会话的项在群里只取全局层').toBe('<默认>');
     expect(a.reader().get(webui.id, { platform: 'webui' }).language).toEqual(['en']);
   });
 
@@ -210,7 +209,7 @@ describe('坏值与形状', () => {
       },
       fields: [a.definition],
     });
-    await group();
+    expect(await group(), '预置的旧写法 id 的房间按记录找到').toBe(GROUP);
     for (let i = 0; i < 3; i++) {
       const { values, sources } = traceOf(admin, 'zz-a', GROUP, at);
       expect([values.scope, sources.scope]).toEqual(['<坏值>', 'session']);
@@ -275,8 +274,8 @@ describe('一个实例写过的各处', () => {
       },
       fields: [a.definition],
     });
-    await group();
-    const child = await sm.createSession({ parentId: GROUP });
+    const g = await group();
+    const child = await sm.createSession({ parentId: g });
     await admin.update(
       { layer: { scope: 'place', key: WINDOW } },
       { plugin: 'zz-a', key: 'roomNote', value: '<备注>' },
@@ -371,7 +370,7 @@ describe('一个实例写过的各处', () => {
 
 describe('可设的层', () => {
   it('全局；平台档是已装适配器的加文档里写过的；平台类型档按平台，是声明的加写过的，声明了显示名的带上它；没有类型档，文档里的 types 段告警一次；场所工作区在前（默认工作区最前）、称呼不带平台；名字不合写法的不列、告警一次', async () => {
-    const { admin, warns, inbound } = await setup({
+    const { admin, warns, group } = await setup({
       places: {
         [PROJECT]: { key: PROJECT, kind: 'workspace', name: '论文', root: '/zz-paper', createdAt: 1, updatedAt: 1 },
       },
@@ -383,15 +382,7 @@ describe('可设的层', () => {
         } as never,
       },
     });
-    await inbound({
-      sessionId: GROUP,
-      platform: 'onebot',
-      sessionType: 'group',
-      groupId: '20001',
-      groupName: '读书会',
-      userId: '30002',
-      selfId: '10000',
-    });
+    await group('onebot', '读书会');
     expect(admin.layers()).toEqual([
       { layer: { scope: 'global' } },
       { layer: { scope: 'platform', platform: 'onebot' } },

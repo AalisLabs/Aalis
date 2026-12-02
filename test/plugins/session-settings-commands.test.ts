@@ -84,13 +84,15 @@ async function setup({
   const started = await startSettings({
     doc: { owners: [OWNER], ...doc },
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
+    // 群与私聊是会话表里预置的房间（旧写法 id）
+    rooms: { [GROUP]: undefined, [PRIVATE]: undefined },
     models: [['zz-llm', 'm1']],
     plugins,
     fields: [agent.definition, other.definition, raw.definition],
     save: save && (async () => save()),
   });
   apps.push(started.app);
-  const { app, inbound } = started;
+  const { app } = started;
   const host = app.bind({ commands, authority });
   if (withAuthority) {
     host.authority.use.setUserLevel(L1, 1);
@@ -99,8 +101,6 @@ async function setup({
     // 指令本身照常执行：这里测的是缺了权限服务时会话设置怎么答
     host.commands.use.setExecutionGuard(async () => ({ ok: true }));
   }
-  await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', userId: L1.userId });
-  await inbound({ sessionId: PRIVATE, platform: 'onebot', sessionType: 'private', userId: L1.userId });
   /** 以 who 的身份在 sessionId 里执行一条指令（按聊天里的写法拆参数），回复取渲染后的文字 */
   const run = async (who: { platform: string; userId: string }, sessionId: string, line: string) => {
     const parsed = host.commands.use.parseCommand(`/${line}`);
@@ -267,12 +267,14 @@ describe('各层的门槛', () => {
 });
 
 describe('会话与层的情形', () => {
-  it('会话管理没收录的会话先建档再写本会话层；--at place 回「还没收录」', async () => {
+  it('会话表里没有的会话先按 id 建档再写本会话层；--at place 回「判不出来历，不给场所层」', async () => {
     const { run, sm, value } = await setup();
     await run(OWNER, 'zz-unrecorded', 'session.set persona <人设>');
     expect(sm.getSession('zz-unrecorded')).toBeDefined();
     expect(value('persona', 'zz-unrecorded')).toBe('<人设>');
-    expect(await run(OWNER, 'zz-unrecorded', 'session.set --at place persona <人设>')).toContain('还没收录');
+    const placeRefused = await run(OWNER, 'zz-unrecorded', 'session.set --at place persona <人设>');
+    expect(placeRefused).toContain('判不出来历');
+    expect(placeRefused).toContain('不给它场所层');
   });
 
   it('WebUI 会话里 --at platformType 回「不属于任何平台类型档」', async () => {

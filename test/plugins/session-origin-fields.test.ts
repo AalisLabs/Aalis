@@ -27,7 +27,7 @@ import { fakeMemory } from '../fixtures/session-memory.js';
 import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话的来源字段：出生平台与聊天窗口（平台类型名、多方标记、机器人账号、目标）在 IM 房间建档时按入站消息记下，
+// 会话的来源字段：出生平台与聊天窗口（平台类型名、多方标记、机器人账号、目标）在 IM 房间建档时（找或建）按地址记下，
 // 之后不变，运行时不从会话 id 推；子会话不带，按根会话取。平台类型由适配器声明（类型名加一对一还是多方），
 // 不声明的平台整个算一个一对一类型 private，声明里没有的类型名按多方。创建来源只经会话管理的专用参数写，
 // 附加目录、worktree 与当前目录只经专用方法写。房间类别只读这些字段：受众里有谁，判不出的一律 internal。
@@ -35,7 +35,6 @@ import { ONEBOT_TYPES } from '../fixtures/session-settings.js';
 
 const GROUP = 'onebot:10000:group:20001';
 const PRIVATE = 'onebot:10000:private:30001';
-const CHANNEL = 'onebot:10000:channel:40001:50001';
 
 /** 另一个平台：类型名自定，结果与 OneBot 相同 */
 const FORUM_TYPES: SessionTypeDecl[] = [
@@ -82,7 +81,7 @@ async function setup(
   const app = new App({ logLevel: 'error', logger });
   apps.push(app);
   await registerHubs(app);
-  const host = app.bind({ provide, events, sessionManager });
+  const host = app.bind({ provide, sessionManager });
   const mem = fakeMemory(stored, places);
   host.provide.use(memory, mem as never);
   await app.plugin(adapterPlugin('onebot', ONEBOT_TYPES));
@@ -92,8 +91,7 @@ async function setup(
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
   const sm = host.sessionManager.use;
-  const inbound = (msg: Omit<IncomingMessage, 'content'>) =>
-    host.events.use.emit('inbound:message', { content: '<占位>', ...msg });
+  const inbound = (msg: Omit<IncomingMessage, 'content'>) => sm.recordInbound({ content: '<占位>', ...msg });
   return { app, sm, mem, inbound, warns };
 }
 
@@ -167,12 +165,11 @@ describe('chatScopeOf：入站消息所在的聊天窗口', () => {
   it('OneBot 群：group、多方、目标是群号；私聊：private、一对一、目标是对端；channel：多方', () => {
     expect(
       chatScopeOf({ platform: 'onebot', sessionType: 'group', groupId: '20001', userId: '30001' }, ONEBOT_TYPES),
-    ).toEqual({ platform: 'onebot', type: 'group', multiParty: true, undeclared: false, targetId: '20001' });
+    ).toEqual({ platform: 'onebot', type: 'group', multiParty: true, targetId: '20001' });
     expect(chatScopeOf({ platform: 'onebot', sessionType: 'private', userId: '30001' }, ONEBOT_TYPES)).toEqual({
       platform: 'onebot',
       type: 'private',
       multiParty: false,
-      undeclared: false,
       targetId: '30001',
     });
     expect(chatScopeOf({ platform: 'onebot', sessionType: 'channel', userId: '30001' }, ONEBOT_TYPES)).toMatchObject({
@@ -192,7 +189,6 @@ describe('chatScopeOf：入站消息所在的聊天窗口', () => {
       platform: 'webui',
       type: 'private',
       multiParty: false,
-      undeclared: false,
       targetId: 'console',
     });
     expect(chatScopeOf({ platform: 'onebot', sessionType: 'group' }, ONEBOT_TYPES).targetId).toBe('');
@@ -200,83 +196,47 @@ describe('chatScopeOf：入站消息所在的聊天窗口', () => {
 });
 
 describe('IM 房间建档时记下来源字段', () => {
-  it('OneBot 群记 group、多方，私聊记 private、一对一，channel 记多方；机器人账号与目标取自消息', async () => {
-    const { sm, inbound } = await setup();
+  it('OneBot 群记 group、多方，私聊记 private、一对一，channel 记多方；机器人账号与目标取自地址', async () => {
+    const { sm } = await setup();
 
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', userId: '30009' });
-    await inbound({ sessionId: PRIVATE, platform: 'onebot', sessionType: 'private', userId: '30001', selfId: '10000' });
-    await inbound({ sessionId: CHANNEL, platform: 'onebot', sessionType: 'channel', userId: '30002' });
+    const group = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
+    const dm = sm.openRoom({ platform: 'onebot', selfId: '10000', type: 'private', targetId: '30001' });
+    const channel = sm.openRoom({ platform: 'onebot', selfId: '10000', type: 'channel', targetId: '40001:50001' });
 
-    expect(sm.getSession(GROUP)).toMatchObject({
+    expect(group).toMatchObject({
       originPlatform: 'onebot',
       originChat: { type: 'group', multiParty: true, targetId: '20001' },
     });
-    expect(sm.getSession(GROUP)?.originChat?.selfId, '消息上没有机器人账号就不记').toBeUndefined();
-    expect(sm.getSession(PRIVATE)).toMatchObject({
+    expect(group.originChat?.selfId, '地址里没有机器人账号就不记').toBeUndefined();
+    expect(dm).toMatchObject({
       originPlatform: 'onebot',
       originChat: { type: 'private', multiParty: false, selfId: '10000', targetId: '30001' },
     });
-    expect(sm.getSession(CHANNEL)?.originChat).toMatchObject({ type: 'channel', multiParty: true });
-  });
-
-  it('消息不带类型名：平台声明了多方类型的记多方，每个平台告警一次；不声明类型的平台记 private、一对一，不告警', async () => {
-    const { sm, inbound, warns } = await setup();
-
-    await inbound({ sessionId: 'onebot:10000:group:20003', platform: 'onebot', groupId: '20003', userId: '30003' });
-    await inbound({ sessionId: 'onebot:10000:group:20004', platform: 'onebot', groupId: '20004', userId: '30004' });
-    await inbound({ sessionId: 'plain-room', platform: 'plain', userId: '<对端>' });
-
-    expect(sm.getSession('onebot:10000:group:20003')?.originChat).toEqual({
-      type: 'group',
-      multiParty: true,
-      targetId: '20003',
-    });
-    expect(sm.getSession('plain-room')).toMatchObject({
-      originPlatform: 'plain',
-      originChat: { type: 'private', multiParty: false, targetId: '<对端>' },
-    });
-    const untyped = warns.filter(w => w.includes('没带类型名'));
-    expect(untyped).toHaveLength(1);
-    expect(untyped[0]).toContain('「onebot」');
-    expect(untyped[0]).toContain('「group」');
+    expect(channel.originChat).toMatchObject({ type: 'channel', multiParty: true });
   });
 
   it('带了声明里没有的类型名：记多方，每个平台与类型名告警一次', async () => {
-    const { sm, inbound, warns } = await setup();
+    const { sm, warns } = await setup();
 
-    await inbound({ sessionId: 'plain:a', platform: 'plain', sessionType: 'group', groupId: '<群一>' });
-    await inbound({ sessionId: 'plain:b', platform: 'plain', sessionType: 'group', groupId: '<群二>' });
-    await inbound({ sessionId: 'forum:c', platform: 'forum', sessionType: 'group', groupId: '<群三>' });
+    const a = sm.openRoom({ platform: 'plain', type: 'group', targetId: '<群一>' });
+    sm.openRoom({ platform: 'plain', type: 'group', targetId: '<群二>' });
+    const c = sm.openRoom({ platform: 'forum', type: 'group', targetId: '<群三>' });
 
-    expect(sm.getSession('plain:a')?.originChat).toEqual({ type: 'group', multiParty: true, targetId: '<群一>' });
-    expect(sm.getSession('forum:c')?.originChat).toMatchObject({ type: 'group', multiParty: true });
+    expect(a.originChat).toEqual({ type: 'group', multiParty: true, targetId: '<群一>' });
+    expect(c.originChat).toMatchObject({ type: 'group', multiParty: true });
     const undeclared = warns.filter(w => w.includes('没有声明'));
     expect(undeclared).toHaveLength(2);
     expect(undeclared[0]).toContain('plain');
     expect(undeclared[1]).toContain('forum');
   });
 
-  it('入站之前已建档的会话（WebUI 新建、终端预建）不记来源字段', async () => {
+  it('已记下的来源字段之后不变：这个会话后来的消息带了别的类型名也不改', async () => {
     const { sm, inbound } = await setup();
-    const webui = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
-    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
+    const { id } = sm.openRoom({ platform: 'onebot', type: 'private', targetId: '30001' });
 
-    await inbound({ sessionId: webui.id, platform: 'webui', userId: 'console' });
-    await inbound({ sessionId: 'cli-default', platform: 'cli', userId: 'console' });
+    await inbound({ sessionId: id, platform: 'onebot', sessionType: 'group', groupId: '20001' });
 
-    for (const id of [webui.id, 'cli-default']) {
-      expect(sm.getSession(id)?.originPlatform, id).toBeUndefined();
-      expect(sm.getSession(id)?.originChat, id).toBeUndefined();
-    }
-  });
-
-  it('已记下的来源字段之后不变：同一窗口后来的消息带了别的类型名也不改', async () => {
-    const { sm, inbound } = await setup();
-    await inbound({ sessionId: PRIVATE, platform: 'onebot', sessionType: 'private', userId: '30001' });
-
-    await inbound({ sessionId: PRIVATE, platform: 'onebot', sessionType: 'group', groupId: '20001' });
-
-    expect(sm.getSession(PRIVATE)?.originChat).toEqual({ type: 'private', multiParty: false, targetId: '30001' });
+    expect(sm.getSession(id)?.originChat).toEqual({ type: 'private', multiParty: false, targetId: '30001' });
   });
 });
 
@@ -291,10 +251,10 @@ describe('来源字段只存不推', () => {
   });
 
   it('按 id 建档（/session.set、子任务兜底建档）不带来源字段；子会话不带，按根会话取', async () => {
-    const { sm, inbound } = await setup();
+    const { sm } = await setup();
     await sm.ensureSession(PRIVATE, { name: '<显示名>' });
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
-    const child = await sm.createChildSession(GROUP, { name: '<子任务>' });
+    const group = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
+    const child = await sm.createChildSession(group.id, { name: '<子任务>' });
     const fallback = await sm.createChildSession('onebot:10000:group:20002', { name: '<子任务>' });
 
     expect(sm.getSession(PRIVATE)?.originPlatform).toBeUndefined();
@@ -308,18 +268,18 @@ describe('来源字段只存不推', () => {
 
   it('来源字段、创建来源、所属工作区、worktree 与当前目录随会话表落盘，附加目录随场所表落盘，重启后仍在', async () => {
     const first = await setup();
-    await first.inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', selfId: '1' });
+    const { id: group } = first.sm.openRoom({ platform: 'onebot', selfId: '1', type: 'group', targetId: '20001' });
     const { workspace } = first.sm.addWorkspace('/x');
     const work = await first.sm.createSession({ name: '<工作>' }, { createdFrom: 'webui', workspace: workspace.id });
     const child = await first.sm.createChildSession(work.id, { name: '<子任务>' });
     await first.sm.setCurrentDir(child.id, '/x/sub');
     await first.sm.setExtraRoots(first.sm.placeOf(work.id), ['/y']);
     await first.sm.addWorktree(child.id, '/x-wt');
-    await first.sm.setExtraRoots(first.sm.placeOf(GROUP), ['/g']);
+    await first.sm.setExtraRoots(first.sm.placeOf(group), ['/g']);
     await first.app.stop();
 
     const second = await setup(Object.fromEntries(first.mem.meta), Object.fromEntries(first.mem.places));
-    expect(second.sm.getSession(GROUP)).toMatchObject({
+    expect(second.sm.getSession(group)).toMatchObject({
       originPlatform: 'onebot',
       originChat: { type: 'group', multiParty: true, selfId: '1', targetId: '20001' },
     });
@@ -328,7 +288,7 @@ describe('来源字段只存不推', () => {
       workspace: workspace.id,
       worktrees: ['/x-wt'],
     });
-    expect(second.sm.getPlace(second.sm.placeOf(GROUP).key)?.extraRoots).toEqual(['/g']);
+    expect(second.sm.getPlace(second.sm.placeOf(group).key)?.extraRoots).toEqual(['/g']);
     expect(second.sm.getPlace(second.sm.placeOf(work.id).key)?.extraRoots).toEqual(['/y']);
     expect(second.sm.placeOf(work.id)).toEqual({ kind: 'workspace', key: `workspace:${workspace.id}` });
     expect(second.sm.getSession(child.id)?.currentDir).toBe('/x/sub');
@@ -598,7 +558,7 @@ describe('附加目录、worktree 与当前目录', () => {
   });
 
   it('不在项目工作区里的根会话（WebUI 的、IM 房间）所在的场所也能写附加目录，它们也能记 worktree；子会话的场所是根会话的、写的是同一份，子会话里记的 worktree 记到根会话上，子会话改当前目录不影响父会话', async () => {
-    const { sm, inbound } = await setup();
+    const { sm } = await setup();
     const plain = await sm.createSession({ name: '<聊天>' }, { createdFrom: 'webui' });
     await sm.setCurrentDir(plain.id, '/x');
     const child = await sm.createChildSession(plain.id, { name: '<子任务>' });
@@ -623,27 +583,29 @@ describe('附加目录、worktree 与当前目录', () => {
     expect(sm.getSession(plain.id)?.worktrees, '已记过的不重复记').toEqual(['/x-wt']);
     for (const id of [child.id, grandchild.id]) expect(sm.getSession(id), id).not.toHaveProperty('worktrees');
 
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
-    await sm.setExtraRoots(sm.placeOf(GROUP), ['/g']);
-    await sm.addWorktree(GROUP, '/g-wt');
-    expect(sm.getSession(GROUP)).toMatchObject({ worktrees: ['/g-wt'] });
-    expect(sm.getPlace(sm.placeOf(GROUP).key)?.extraRoots).toEqual(['/g']);
+    const { id: group } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
+    expect(await sm.roomSettled(group)).toBe(true);
+    await sm.setExtraRoots(sm.placeOf(group), ['/g']);
+    await sm.addWorktree(group, '/g-wt');
+    expect(sm.getSession(group)).toMatchObject({ worktrees: ['/g-wt'] });
+    expect(sm.getPlace(sm.placeOf(group).key)?.extraRoots).toEqual(['/g']);
   });
 
   it('附加目录记在场所上：同一个工作区里的会话共用一份，别的工作区与窗口没有；改了给这个场所的每个根会话各发一次 session:updated；删了加目录的那个会话目录还在', async () => {
-    const { app, sm, inbound } = await setup();
+    const { app, sm } = await setup();
     const one = await sm.createSession({ name: '<一>' }, { createdFrom: 'webui' });
     const two = await sm.createSession({ name: '<二>' }, { createdFrom: 'webui' });
     const child = await sm.createChildSession(one.id, { name: '<子任务>' });
     const work = await project(sm);
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    const { id: group } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '20001' });
+    await sm.roomSettled(group);
     const extraOf = (id: string) => sm.getPlace(sm.placeOf(id).key)?.extraRoots;
     const updated: string[] = [];
     app.bind({ events }).events.use.on('session:updated', s => void updated.push(s.id));
 
     await sm.setExtraRoots(sm.placeOf(child.id), ['/y']);
     expect([extraOf(one.id), extraOf(two.id), extraOf(child.id)]).toEqual([['/y'], ['/y'], ['/y']]);
-    expect([extraOf(work.id), extraOf(GROUP)]).toEqual([undefined, undefined]);
+    expect([extraOf(work.id), extraOf(group)]).toEqual([undefined, undefined]);
     expect(updated.sort()).toEqual([one.id, two.id].sort());
     for (const id of [one.id, two.id, child.id]) expect(sm.getSession(id), id).not.toHaveProperty('extraRoots');
 

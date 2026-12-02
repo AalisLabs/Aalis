@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -27,7 +28,7 @@ import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
 
 // ════════════════════════════════════════════════════════════
@@ -70,7 +71,7 @@ const adapterPlugin = definePlugin({
 });
 
 /**
- * 会话服务连同会话管理、内存记忆、消息归档与 i18n，房间已收录；存储与 owner 判定是替身。全局默认层的语言是 en，
+ * 会话服务连同会话管理、内存记忆、消息归档与 i18n，房间是会话表里预置的；存储与 owner 判定是替身。全局默认层的语言是 en，
  * setLanguage 改它。平台没收下她发进房间的消息：送达结果的原因是文字对象，并像适配器一样记下投递失败
  */
 async function setup() {
@@ -80,12 +81,14 @@ async function setup() {
   homes.push(home);
   provideHostPaths(app, home);
   await registerHubs(app);
-  const host = app.bind({ provide, events, hooks, messageArchive, sessionManager, sessionProtocol });
+  const host = app.bind({ provide, events, hooks, memory, messageArchive, sessionManager, sessionProtocol });
   host.provide.use(storage, memoryStorage(new Map()));
   host.provide.use(authority, { isOwner: () => false } as never);
   await app.plugin(adapterPlugin);
   await app.plugin(memoryInMemory);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
+  // 房间是会话表里预置的记录（旧写法 id）
+  await seedRooms(host.memory.use, { [ROOM]: '群' });
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(i18nPlugin);
@@ -93,7 +96,6 @@ async function setup() {
     const state = app.plugins.getPlugin(plugin.name)?.state;
     if (state !== 'active') throw new Error(`${plugin.name} 未激活（state=${state}）`);
   }
-  await recordRoom(host.events.use, ROOM, '群');
   const error = t('disbanded');
   host.events.use.on('outbound:message', msg => {
     if (msg.sessionId !== ROOM || msg.delivery) return;

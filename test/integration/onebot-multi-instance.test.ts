@@ -1,6 +1,5 @@
-import { createRequire } from 'node:module';
 import { type AddressInfo, createServer } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import {
@@ -21,6 +20,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
+import { A, B, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -37,67 +37,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 连向一个已关闭的端口。不连任何外部服务。
 // ════════════════════════════════════════════════════════════
 
-/** 用到的 ws 服务端面（ws 是 onebot 包的依赖，test/ 解析不到它的类型） */
-type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
-type WsServer = {
-  on(event: 'connection', cb: (socket: WsSocket) => void): void;
-  once(event: 'listening', cb: () => void): void;
-  address(): AddressInfo;
-  clients: Set<WsSocket>;
-  close(cb: () => void): void;
-};
-const { WebSocketServer } = createRequire(
-  new URL('../../packages/plugin-adapter-onebot/package.json', import.meta.url),
-)('ws') as { WebSocketServer: new (opts: { host: string; port: number }) => WsServer };
-
-const A = `${onebotPlugin.name}:a`;
-const B = `${onebotPlugin.name}:b`;
-
-const cleanups: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const c of cleanups.splice(0).reverse()) await c();
-});
-
-async function until(cond: () => boolean | Promise<boolean>, what: string, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!(await cond())) {
-    if (Date.now() - start > ms) throw new Error(`等待超时: ${what}`);
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
-
-/** 假 OneBot 实现端：记下收到的 action，一律回成功；发消息类回一个 message_id，供「撤回自己发的消息」 */
-async function fakeImplementation(selfId: string) {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>(r => server.once('listening', r));
-  cleanups.push(
-    () =>
-      new Promise<void>(r => {
-        for (const c of server.clients) c.terminate();
-        server.close(() => r());
-      }),
-  );
-  const actions: Array<{ action: string; params: Record<string, unknown> }> = [];
-  let socket: WsSocket | undefined;
-  let nextMessageId = 1;
-  server.on('connection', ws => {
-    socket = ws;
-    ws.on('message', raw => {
-      const req = JSON.parse(raw.toString()) as { action: string; params: Record<string, unknown>; echo?: string };
-      if (!req.echo) return;
-      actions.push({ action: req.action, params: req.params });
-      const data = req.action === 'get_login_info' ? { user_id: selfId } : { message_id: nextMessageId++ };
-      ws.send(JSON.stringify({ status: 'ok', retcode: 0, data, echo: req.echo }));
-    });
-  });
-  return {
-    url: `ws://127.0.0.1:${server.address().port}`,
-    actions,
-    /** 以这个账号的身份推一个事件给适配器 */
-    push: (event: Record<string, unknown>) =>
-      socket?.send(JSON.stringify({ self_id: Number(selfId), time: 0, ...event })),
-  };
-}
+const { cleanups, fakeImplementation } = useFakeOnebot();
 
 /** 一个已关闭的本地端口：连上去立即被拒，连接停在未上线 */
 async function closedPortUrl(): Promise<string> {

@@ -17,7 +17,7 @@ import { type AalisConfig, ConfigSaveRefusedError, saveFailureText } from '../..
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   ErrorFrameSchema,
   RPC_ERROR_CODES,
@@ -37,7 +37,7 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { openRoom, roomAddress, roomOf, storedRoom } from '../fixtures/rooms.js';
 import { CLIENT, client, DETACHED_SURFACE, type Frame } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, OTHER_SCHEMA, SCHEMA } from '../fixtures/session-settings.js';
@@ -111,12 +111,13 @@ function clock(at: number): void {
 }
 
 /**
- * stored：会话表里预置的记录；files：插件数据（已读记录）；doc：宿主配置文档（插件配置与 sessionConfig）；
+ * stored：会话表里预置的记录；mem：记忆后端（给了就不用 stored）；files：插件数据（已读记录）；doc：宿主配置文档（插件配置与 sessionConfig）；
  * unreadable：这些 URI 存在但读不出来（权限错，不是不存在）；save：宿主配置的落盘；settings 为 false 时不装会话设置插件；
  * checkDir：给了就装提供触及服务的插件，判目录用它
  */
 async function setup({
   stored = {},
+  mem = fakeMemory(stored),
   files = new Map<string, string | Uint8Array>(),
   doc = {},
   unreadable = [],
@@ -126,6 +127,7 @@ async function setup({
   checkDir,
 }: {
   stored?: Record<string, Record<string, unknown>>;
+  mem?: ReturnType<typeof fakeMemory>;
   files?: Map<string, string | Uint8Array>;
   doc?: Partial<AalisConfig>;
   unreadable?: string[];
@@ -149,7 +151,7 @@ async function setup({
   provideHome(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, services, sessionManager, sessionProtocol });
-  host.provide.use(memory, fakeMemory(stored) as never);
+  host.provide.use(memory, mem as never);
   const disk = memoryStorage(files);
   const readFile = disk.readFile.bind(disk);
   disk.readFile = (async (uri: string, encoding?: BufferEncoding) => {
@@ -159,8 +161,10 @@ async function setup({
   if (unwritable) disk.writeFile = async () => Promise.reject(new Error('ENOSPC: 磁盘已满'));
   host.provide.use(storage, disk);
   const onebot = { platform: 'onebot', sessionTypes: ONEBOT_TYPES };
-  await app.plugin(adapterPlugin('onebot-a', { ...onebot, canHandle: id => /^onebot:1000[01]:/.test(id) }));
-  await app.plugin(adapterPlugin('onebot-b', { ...onebot, canHandle: id => id.startsWith('onebot:20000:') }));
+  // 两个 onebot 实例按会话记下的账号认领：a 管 10000 与 10001，b 管 20000
+  const accountOf = (id: string) => roomAddressOf(host.sessionManager.use.getSession(id))?.selfId ?? '';
+  await app.plugin(adapterPlugin('onebot-a', { ...onebot, canHandle: id => /^1000[01]$/.test(accountOf(id)) }));
+  await app.plugin(adapterPlugin('onebot-b', { ...onebot, canHandle: id => accountOf(id) === '20000' }));
   await app.plugin(adapterPlugin('cli', { platform: 'cli', canHandle: id => id === 'cli-default' }));
   await app.plugin(sessionManagerPlugin);
   if (checkDir) await app.plugin(reachPlugin(checkDir));
@@ -282,27 +286,27 @@ describe('握手', () => {
 
 describe('会话列表', () => {
   it('两区：我的会话在前、房间在后，section 只取一区；房间行带平台、实例、账号与聊天窗口，每个会话带场所', async () => {
-    const { host, server, sm } = await setup();
+    const { server, sm } = await setup();
     const mine = await sm.createSession({ name: '周报' }, { createdFrom: 'webui' });
     clock(2_000);
-    await recordRoom(host.events.use, 'onebot:10000:group:20001', '读书会');
+    await openRoom(sm, 'onebot:10000:group:20001', '读书会');
     clock(3_000);
-    await recordRoom(host.events.use, 'onebot:20000:private:30001', '小明');
+    await openRoom(sm, 'onebot:20000:private:30001', '小明');
     const c = client(server());
     await c.init();
 
     const all = await c.list();
     expect(all.sessions.map(s => [s.id, s.section])).toEqual([
       [mine.id, 'owner'],
-      ['onebot:20000:private:30001', 'rooms'],
-      ['onebot:10000:group:20001', 'rooms'],
+      [roomOf(sm, 'onebot:20000:private:30001'), 'rooms'],
+      [roomOf(sm, 'onebot:10000:group:20001'), 'rooms'],
     ]);
     expect((await c.list({ section: 'owner' })).sessions.map(s => s.id)).toEqual([mine.id]);
     expect((await c.list({ section: 'rooms' })).sessions.map(s => s.id)).toEqual([
-      'onebot:20000:private:30001',
-      'onebot:10000:group:20001',
+      roomOf(sm, 'onebot:20000:private:30001'),
+      roomOf(sm, 'onebot:10000:group:20001'),
     ]);
-    expect(all.sessions.find(s => s.id === 'onebot:10000:group:20001')).toMatchObject({
+    expect(all.sessions.find(s => s.id === roomOf(sm, 'onebot:10000:group:20001'))).toMatchObject({
       title: '读书会',
       kind: 'room',
       platform: 'onebot',
@@ -311,7 +315,7 @@ describe('会话列表', () => {
       chat: { type: 'group', multiParty: true },
       place: { key: 'onebot:group:20001', kind: 'window', name: '读书会' },
     });
-    expect(all.sessions.find(s => s.id === 'onebot:20000:private:30001')).toMatchObject({
+    expect(all.sessions.find(s => s.id === roomOf(sm, 'onebot:20000:private:30001'))).toMatchObject({
       chat: { type: 'private', multiParty: false },
       place: { key: 'onebot:private:30001', kind: 'window', name: '小明' },
     });
@@ -327,17 +331,17 @@ describe('会话列表', () => {
   });
 
   it('「我的」区：出错、完成未读、运行中依次排在前面，其余按最后活动从新到旧；房间不记未读', async () => {
-    const { host, server, sm, turn } = await setup();
+    const { server, sm, turn } = await setup();
     const ids: Record<string, string> = {};
     for (const [i, name] of ['A', 'B', 'C', 'D', 'E'].entries()) {
       clock(1_000 + i);
       ids[name] = (await sm.createSession({ name })).id;
     }
-    await recordRoom(host.events.use, 'onebot:10000:group:1', '群');
+    await openRoom(sm, 'onebot:10000:group:1', '群');
     clock(5_000);
     await turn(ids.D, 'replied');
     await turn(ids.B, 'error');
-    await turn('onebot:10000:group:1', 'replied');
+    await turn(roomOf(sm, 'onebot:10000:group:1'), 'replied');
     const held = deferred();
     const running = turn(ids.C, 'replied', () => held.promise);
     const c = client(server());
@@ -353,7 +357,7 @@ describe('会话列表', () => {
       ['E', false, false, false],
       ['A', false, false, false],
     ]);
-    const room = await c.summary('onebot:10000:group:1');
+    const room = await c.summary(roomOf(sm, 'onebot:10000:group:1'));
     expect(room).toMatchObject({ unread: false, lastReplyAt: 5_000 });
 
     held.resolve();
@@ -362,8 +366,8 @@ describe('会话列表', () => {
   });
 
   it('房间按最后活动排；按接管的适配器实例分组，组里有房间数与账号数，没记下实例的按平台成一组；组不受搜索影响', async () => {
-    const { host, server } = await setup();
-    for (const [at, id] of [
+    const { server, sm } = await setup();
+    for (const [at, spec] of [
       [1_000, 'onebot:10000:group:1'],
       [1_500, 'onebot:10000:private:5'],
       [2_000, 'onebot:20000:private:3'],
@@ -371,18 +375,18 @@ describe('会话列表', () => {
       [4_000, 'onebot:30000:group:4'],
     ] as const) {
       clock(at);
-      await recordRoom(host.events.use, id, id);
+      await openRoom(sm, spec, spec);
     }
     const c = client(server());
     await c.init();
 
     const rooms = await c.list({ section: 'rooms' });
     expect(rooms.sessions.map(s => [s.id, s.instance])).toEqual([
-      ['onebot:30000:group:4', undefined],
-      ['onebot:10001:group:2', 'onebot-a'],
-      ['onebot:20000:private:3', 'onebot-b'],
-      ['onebot:10000:private:5', 'onebot-a'],
-      ['onebot:10000:group:1', 'onebot-a'],
+      [roomOf(sm, 'onebot:30000:group:4'), undefined],
+      [roomOf(sm, 'onebot:10001:group:2'), 'onebot-a'],
+      [roomOf(sm, 'onebot:20000:private:3'), 'onebot-b'],
+      [roomOf(sm, 'onebot:10000:private:5'), 'onebot-a'],
+      [roomOf(sm, 'onebot:10000:group:1'), 'onebot-a'],
     ]);
     const groups = [
       { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 3, accounts: 2, attention: 0 },
@@ -391,12 +395,12 @@ describe('会话列表', () => {
     ];
     expect(rooms.groups).toEqual(groups);
     const searched = await c.list({ query: 'group:2' });
-    expect(searched.sessions.map(s => s.id)).toEqual(['onebot:10001:group:2']);
+    expect(searched.sessions.map(s => s.id)).toEqual([roomOf(sm, 'onebot:10001:group:2')]);
     expect(searched.groups).toEqual(groups);
   });
 
   it('一组房间：instance 只列这个实例接管的，platform 只列这个平台还没记下实例的；已归档的房间不进分组；组名是实例的显示名', async () => {
-    const { app, host, server, sm } = await setup();
+    const { app, server, sm } = await setup();
     const reusable = definePlugin({
       name: 'qq-adapter',
       displayName: 'QQ 机器人',
@@ -405,25 +409,30 @@ describe('会话列表', () => {
       apply: ({ provide }) => {
         provide.use(platform, {
           platform: 'onebot',
-          canHandle: (id: string) => id.startsWith('onebot:40000:'),
+          canHandle: (id: string) => roomAddressOf(sm.getSession(id))?.selfId === '40000',
           getConnections: () => [],
           sendMessage: async () => {},
         } as never);
       },
     });
     await app.plugin(reusable, {}, 'qq-adapter:work');
-    for (const id of ['onebot:10000:group:1', 'onebot:10000:group:2', 'onebot:40000:group:3', 'onebot:30000:group:4']) {
-      await recordRoom(host.events.use, id, id);
+    for (const spec of [
+      'onebot:10000:group:1',
+      'onebot:10000:group:2',
+      'onebot:40000:group:3',
+      'onebot:30000:group:4',
+    ]) {
+      await openRoom(sm, spec, spec);
     }
-    await sm.updateSession('onebot:10000:group:2', { status: 'archived' });
+    await sm.updateSession(roomOf(sm, 'onebot:10000:group:2'), { status: 'archived' });
     const c = client(server());
     await c.init();
     const ids = async (params: Parameters<typeof c.list>[0]) => (await c.list(params)).sessions.map(s => s.id);
 
-    expect(await ids({ instance: 'onebot-a' })).toEqual(['onebot:10000:group:1']);
-    expect(await ids({ instance: 'onebot-a', archived: true })).toEqual(['onebot:10000:group:2']);
-    expect(await ids({ instance: 'qq-adapter:work' })).toEqual(['onebot:40000:group:3']);
-    expect(await ids({ platform: 'onebot' })).toEqual(['onebot:30000:group:4']);
+    expect(await ids({ instance: 'onebot-a' })).toEqual([roomOf(sm, 'onebot:10000:group:1')]);
+    expect(await ids({ instance: 'onebot-a', archived: true })).toEqual([roomOf(sm, 'onebot:10000:group:2')]);
+    expect(await ids({ instance: 'qq-adapter:work' })).toEqual([roomOf(sm, 'onebot:40000:group:3')]);
+    expect(await ids({ platform: 'onebot' })).toEqual([roomOf(sm, 'onebot:30000:group:4')]);
     expect((await c.fail('sessions/list', { instance: 'onebot-a', platform: 'onebot' })).code).toBe(
       RPC_ERROR_CODES.invalidParams,
     );
@@ -442,20 +451,21 @@ describe('会话列表', () => {
   });
 
   it('搜索：名称、标题、id 与「平台:群号」都能命中，不分大小写', async () => {
-    const { host, server, sm } = await setup();
+    const { server, sm } = await setup();
     const weekly = await sm.createSession({ name: '会话 1' });
     await sm.updateSessionTitle(weekly.id, 'Weekly Report');
-    await recordRoom(host.events.use, 'onebot:10000:group:20001', '读书会');
-    await recordRoom(host.events.use, 'onebot:10000:group:20002', '跑团');
+    await openRoom(sm, 'onebot:10000:group:20001', '读书会');
+    await openRoom(sm, 'onebot:10000:group:20002', '跑团');
     const c = client(server());
     await c.init();
     const ids = async (query: string) => (await c.list({ query })).sessions.map(s => s.id);
 
     expect(await ids('weekly')).toEqual([weekly.id]);
     expect(await ids('会话 1')).toEqual([weekly.id]);
-    expect(await ids('读书')).toEqual(['onebot:10000:group:20001']);
-    expect(await ids('20002')).toEqual(['onebot:10000:group:20002']);
-    expect(await ids('ONEBOT:20001')).toEqual(['onebot:10000:group:20001']);
+    expect(await ids('读书')).toEqual([roomOf(sm, 'onebot:10000:group:20001')]);
+    const team = roomOf(sm, 'onebot:10000:group:20002');
+    expect(await ids(team.slice(-6).toUpperCase())).toEqual([team]);
+    expect(await ids('ONEBOT:20001')).toEqual([roomOf(sm, 'onebot:10000:group:20001')]);
     expect(await ids('qq:20001')).toEqual([]);
   });
 
@@ -482,12 +492,12 @@ describe('会话列表', () => {
   });
 
   it('parentId 列出直接子会话，子会话归在根会话的区里、不进根列表；父会话不存在回 not-found', async () => {
-    const { host, server, sm } = await setup();
+    const { server, sm } = await setup();
     const root = await sm.createSession({ name: '根' }, { createdFrom: 'webui' });
     const child = await sm.createChildSession(root.id, { name: '子' });
     const grandchild = await sm.createChildSession(child.id, { name: '孙' });
-    await recordRoom(host.events.use, 'onebot:10000:group:1', '群');
-    const roomChild = await sm.createChildSession('onebot:10000:group:1', { name: '群里的子任务' });
+    await openRoom(sm, 'onebot:10000:group:1', '群');
+    const roomChild = await sm.createChildSession(roomOf(sm, 'onebot:10000:group:1'), { name: '群里的子任务' });
     const c = client(server());
     await c.init();
 
@@ -500,10 +510,10 @@ describe('会话列表', () => {
     expect((await c.list({ parentId: child.id })).sessions.map(s => [s.id, s.section])).toEqual([
       [grandchild.id, 'owner'],
     ]);
-    expect((await c.list({ parentId: 'onebot:10000:group:1' })).sessions.map(s => [s.id, s.section])).toEqual([
-      [roomChild.id, 'rooms'],
-    ]);
-    // 没收录的根会话（按 id 兜底建出的空记录）没有场所层，摘要里不给场所；它的子会话同样没有
+    expect(
+      (await c.list({ parentId: roomOf(sm, 'onebot:10000:group:1') })).sessions.map(s => [s.id, s.section]),
+    ).toEqual([[roomChild.id, 'rooms']]);
+    // 按 id 兜底建出的空记录（根会话）没有场所层，摘要里不给场所；它的子会话同样没有
     const unfiled = await sm.ensureSession('zz-unfiled');
     const underUnfiled = await sm.createChildSession(unfiled.id, { name: '空记录下的子会话' });
     expect((await c.summary(unfiled.id)).place).toBeUndefined();
@@ -514,7 +524,7 @@ describe('会话列表', () => {
     const [deep] = (await c.list({ parentId: child.id })).sessions;
     expect(deep).toMatchObject({ place: { key: 'workspace:default', kind: 'workspace' } });
     expect(deep.chat).toBeUndefined();
-    const [inRoom] = (await c.list({ parentId: 'onebot:10000:group:1' })).sessions;
+    const [inRoom] = (await c.list({ parentId: roomOf(sm, 'onebot:10000:group:1') })).sessions;
     expect(inRoom).toMatchObject({
       chat: { type: 'group', multiParty: true },
       place: { key: 'onebot:group:1', kind: 'window', name: '群' },
@@ -525,7 +535,7 @@ describe('会话列表', () => {
 
 describe('watch 增量', () => {
   it('建档、改名、子会话增删与删除各推一条增量，带最新的分组；没 watch 的连接收不到，连接关闭后不再推送', async () => {
-    const { host, server, sm } = await setup();
+    const { server, sm } = await setup();
     const watcher = client(server());
     const quiet = client(server());
     await watcher.init();
@@ -561,7 +571,7 @@ describe('watch 增量', () => {
         .at(-1)?.childCount,
     ).toBe(0);
 
-    await recordRoom(host.events.use, 'onebot:10000:group:1', '群');
+    await openRoom(sm, 'onebot:10000:group:1', '群');
     expect(changes().at(-1)?.groups).toEqual([
       { platform: 'onebot', instance: 'onebot-a', label: 'onebot-a', rooms: 1, accounts: 1, attention: 0 },
     ]);
@@ -574,6 +584,47 @@ describe('watch 增量', () => {
     const seen = watcher.frames.length;
     await sm.createSession({ name: '关闭之后' });
     expect(watcher.frames.length).toBe(seen);
+  });
+
+  it('新房间的记录写盘失败撤回：落定期间拉的列表、别的会话变动推的分组、同一窗口另一个账号的房间改窗口名推的增量里都没有它', async () => {
+    const OTHER = 'onebot:10001:group:20001';
+    const mem = fakeMemory({ [OTHER]: storedRoom(OTHER) });
+    const writing = deferred();
+    const fail = deferred();
+    mem.commitMetadata = async () => {
+      writing.resolve();
+      await fail.promise;
+      throw new Error('<写盘失败>');
+    };
+    const { server, sm } = await setup({ mem });
+    const c = client(server());
+    await c.init();
+    await c.call('sessions/watch', {});
+    const room = sm.openRoom(roomAddress('onebot:10000:group:20001'));
+    await writing.promise;
+    expect((await c.list()).sessions.map(s => s.id)).toEqual([OTHER]);
+    await sm.createSession({ name: '<别的会话>' });
+    await sm.recordInbound({
+      content: '<消息>',
+      sessionId: OTHER,
+      platform: 'onebot',
+      selfId: '10001',
+      sessionType: 'group',
+      groupId: '20001',
+      groupName: '<新群名>',
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    fail.resolve();
+    expect(await sm.roomSettled(room.id)).toBe(false);
+
+    const pushed = c.notifications('sessions/changed');
+    expect(
+      pushed.flatMap(n => n.upserts).some(s => s.place?.name === '<新群名>'),
+      '那个账号的房间照常推',
+    ).toBe(true);
+    expect(pushed.flatMap(n => n.upserts.map(s => s.id))).not.toContain(room.id);
+    for (const { groups } of pushed) expect(groups.reduce((sum, g) => sum + g.rooms, 0)).toBe(1);
+    expect((await c.list()).sessions.map(s => s.id)).not.toContain(room.id);
   });
 
   it('回合开始与结束推送运行状态', async () => {
@@ -879,10 +930,10 @@ describe('会话设置', () => {
   });
 
   it('按层读写：layers 回可以设的各层（只带层与称呼，窗口另带平台与类型名，不带计数）与层表；一层的行解析到这一层为止；写一层回写完之后的行', async () => {
-    const { host, server } = await setup({
+    const { server, sm } = await setup({
       doc: { sessionConfig: { platformTypes: { onebot: { group: { 'zz-agent': { think: 'high' } } } } } },
     });
-    await recordRoom(host.events.use, ROOM, '群');
+    const opened = await openRoom(sm, ROOM, '群');
     const c = client(server());
     await c.init();
 
@@ -905,7 +956,7 @@ describe('会话设置', () => {
       value: '<群备注>',
     });
     expect(find(written.items, 'roomNote')).toMatchObject({ value: '<群备注>', source: 'place' });
-    const room = await c.call('session/config/get', { sessionId: ROOM });
+    const room = await c.call('session/config/get', { sessionId: opened });
     expect(find(room.items, 'think')).toMatchObject({ effective: 'high', source: 'platformType' });
     expect(room.platform, '房间按出生平台取平台档').toBe('onebot');
 
@@ -1075,7 +1126,7 @@ describe('工作区', () => {
   const DIRS = { home: '/zz-home', extra: [] };
 
   it('sessions/list 带 workspaces：默认工作区在前，其后按登记先后；会话数含各级子会话与已归档的，空记录的根会话与没取名的工作区会话算在默认工作区，房间不算；不受分区、搜索与分页影响', async () => {
-    const { host, server, sm } = await setup();
+    const { server, sm } = await setup();
     // 登记先后与名字的先后相反：按登记先后列，不按名字排
     const b = sm.addWorkspace('/zz/b').workspace;
     const a = sm.addWorkspace('/zz/a').workspace;
@@ -1086,7 +1137,7 @@ describe('工作区', () => {
     await sm.updateSession(archived.id, { status: 'archived' });
     await sm.createSession({ name: 'D' }, { createdFrom: 'webui' });
     await sm.ensureSession('zz-unfiled');
-    await recordRoom(host.events.use, 'onebot:10000:group:1', '群');
+    await openRoom(sm, 'onebot:10000:group:1', '群');
     const c = client(server());
     await c.init();
 

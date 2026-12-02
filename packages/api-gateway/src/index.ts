@@ -186,8 +186,6 @@ export interface ChatScope {
   type: string;
   /** 多方为 true，一对一为 false；安全判断只认它，不认类型名 */
   multiParty: boolean;
-  /** 消息带的类型名不在平台的声明里（已按多方处理），调用方据此告警 */
-  undeclared: boolean;
   /** 目标：多方为窗口 id（群号），一对一为对端账号；消息上没有时为空串 */
   targetId: string;
 }
@@ -201,9 +199,9 @@ export function chatScopeOf(
   message: Pick<IncomingMessage, 'platform' | 'sessionType' | 'groupId' | 'userId'>,
   types: readonly SessionTypeDecl[],
 ): ChatScope {
-  const { name, multiParty, undeclared } = resolveSessionType(types, message.sessionType);
+  const { name, multiParty } = resolveSessionType(types, message.sessionType);
   const targetId = (multiParty ? message.groupId : message.userId) ?? '';
-  return { platform: message.platform, type: name, multiParty, undeclared, targetId };
+  return { platform: message.platform, type: name, multiParty, targetId };
 }
 
 /** 窗口键的三段：平台、类型名、目标 */

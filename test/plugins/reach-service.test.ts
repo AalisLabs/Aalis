@@ -26,8 +26,6 @@ import {
   sessionTmpIn,
   startReach,
 } from '../fixtures/reach-host.js';
-import { recordRoom } from '../fixtures/rooms.js';
-import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -40,6 +38,8 @@ const MEMBER = '30001';
 const OWNER_DM = `onebot:10000:private:${OWNER_QQ}`;
 const MEMBER_DM = `onebot:10000:private:${MEMBER}`;
 const GROUP = 'onebot:10000:group:20001';
+/** 同一个群，经另一个机器人账号 */
+const GROUP_B = 'onebot:20000:group:20001';
 
 let dirs: ReachDirs;
 let savedHome: string | undefined;
@@ -57,8 +57,10 @@ afterEach(async () => {
   removeDirs(dirs);
 });
 
+/** 起触及与会话管理；会话表里预置这几个房间（旧写法 id）：两个私聊、两个机器人账号在同一个群里各一个会话 */
 async function start(opts: Parameters<typeof startReach>[1] = {}) {
-  const started = await startReach(dirs, opts);
+  const rooms = { [OWNER_DM]: undefined, [MEMBER_DM]: undefined, [GROUP]: undefined, [GROUP_B]: undefined };
+  const started = await startReach(dirs, { rooms, ...opts });
   apps.push(started.app);
   const sm = started.host.sessionManager.use;
   const svc = started.host.reach.use;
@@ -86,8 +88,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
   });
 
   it('owner 亲手发起的在 WebUI、她的 IM 私聊、群、往别人的私聊插话与内部会话里都有；群成员、别人私聊里的对方、自主回合与没有回合的调用没有', async () => {
-    const { host, svc, sm, webui } = await start();
-    for (const id of [OWNER_DM, MEMBER_DM, GROUP]) await recordRoom(host.events.use, id);
+    const { svc, sm, webui } = await start();
     await sm.ensureSession('workflow::daily');
     const exec = async (turn: OriginTurn) => (await svc.forCall(turn)).exec;
     expect(await exec(ownerTurn(webui))).toBe('sandbox');
@@ -114,8 +115,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
   });
 
   it('owner 在群里亲手发起：主目录是这个群的窗口文件夹，工作区档可写', async () => {
-    const { host, paths, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { paths, svc } = await start();
     const cred = await svc.forCall(handTurn(GROUP, OWNER_QQ));
     const home = join(paths.places, 'onebot', 'group', '20001');
     expect(cred).toMatchObject({ exec: 'sandbox', home });
@@ -124,8 +124,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
   });
 
   it('群里没点名、被频率触发挑中的话按说话的人算：owner 的有，群成员的没有', async () => {
-    const { host, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { svc } = await start();
     const picked = (userId: string) =>
       originTurnOf([{ content: '<闲聊>', sessionId: GROUP, platform: 'onebot', userId, triggerType: 'interval' }]);
     expect((await svc.forCall(picked(OWNER_QQ))).exec).toBe('sandbox');
@@ -133,8 +132,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
   });
 
   it('续做随发起它的那一轮：owner 那一轮的续做在群里也有，群成员那一轮的没有', async () => {
-    const { host, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { svc } = await start();
     const resume = (userId: string) => {
       const identity = { platform: 'onebot', userId };
       return originTurnOf([
@@ -152,8 +150,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
   });
 
   it('没有本地效果的凭据：读写执行一律拒，不带主目录，没有子进程环境与沙箱策略', async () => {
-    const { host, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { svc } = await start();
     const cred = await svc.forCall(handTurn(GROUP, MEMBER));
     expect(isReachCredential(cred)).toBe(true);
     expect(Object.isFrozen(cred)).toBe(true);
@@ -206,12 +203,11 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
 
   it('找不到根会话的子会话没有本地效果：根会话删除卡住期间，它下面还没删到的子会话', async () => {
     const { app, sm, svc } = await start();
-    const proj = join(dirs.base, 'code', 'proj');
-    mkdirSync(proj, { recursive: true });
-    const root = await projectSession(sm, proj);
+    // 按固定 id 建档的根会话（如终端的会话）：删掉之后照常按 id 建得回来，id 由会话管理给的建不回来
+    const root = (await sm.ensureSession('zz-root', {}, { createdFrom: 'cli' })).id;
     const first = await sm.createChildSession(root, {});
     const second = await sm.createChildSession(root, {});
-    expect(await svc.forCall(ownerTurn(second.id)), '删之前').toMatchObject({ exec: 'sandbox', home: proj });
+    expect((await svc.forCall(ownerTurn(second.id))).exec, '删之前').toBe('sandbox');
     const hold = hanging('memory:clear', first.id);
     await hold.install(app);
     await pluginsSettled(app);
@@ -220,7 +216,7 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     await hold.entered;
     expect(sm.getSession(second.id), '还没删到').toBeDefined();
     expect((await svc.forCall(ownerTurn(second.id))).exec).toBe('none');
-    // 根会话的 id 这时被按 id 建回来（如给没收录的会话写设置）：建回来的那一条不认这个子会话，不是它的根会话
+    // 根会话的 id 这时被按 id 建回来（如终端又发了一行）：建回来的那一条不认这个子会话，不是它的根会话
     await sm.ensureSession(root);
     expect((await svc.forCall(ownerTurn(second.id))).exec, '根会话的 id 被建回之后').toBe('none');
     hold.release();
@@ -256,9 +252,7 @@ describe('主目录、附加目录与档位', () => {
   });
 
   it('主目录（homeOf，按会话所在的场所取）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
-    const { host, paths, sm, svc, webui } = await start();
-    const GROUP_B = 'onebot:20000:group:20001';
-    for (const id of [GROUP, GROUP_B, MEMBER_DM, OWNER_DM]) await recordRoom(host.events.use, id);
+    const { paths, sm, svc, webui } = await start();
     await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
     await sm.ensureSession('workflow::daily');
     const unfiledChild = (await sm.createChildSession('onebot:10000:group:20009', {})).id;
@@ -290,30 +284,9 @@ describe('主目录、附加目录与档位', () => {
     expect(homes).toEqual(expected);
   });
 
-  it('按 id 兜底建档、之后补记成房间的会话：主目录随补记之后的场所，从默认工作区目录变成窗口文件夹', async () => {
-    const { app, host, paths, sm, svc } = await start();
-    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
-    await pluginsSettled(app);
-    const id = 'onebot:10000:group:20009';
-    await sm.ensureSession(id);
-    expect(svc.homeOf(sm.placeOf(id))).toBe(paths.workspace);
-
-    await recordRoom(host.events.use, id);
-    expect(sm.getSession(id)?.originChat, '补记了来源字段').toBeDefined();
-    expect(svc.homeOf(sm.placeOf(id))).toBe(join(paths.places, 'onebot', 'group', '20009'));
-  });
-
   it('窗口键的各段转义之后才拼进主目录：目标里有 ..、分隔符与大写时，主目录仍在 places 里', async () => {
-    const { host, paths, sm, svc } = await start();
-    const id = 'zz-room';
-    await host.events.use.emit('inbound:message', {
-      sessionId: id,
-      platform: 'onebot',
-      sessionType: 'group',
-      groupId: '../../X',
-      content: '<占位>',
-    });
-    await new Promise<void>(resolve => setImmediate(resolve));
+    const { paths, sm, svc } = await start();
+    const { id } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '../../X' });
     expect(svc.homeOf(sm.placeOf(id))).toBe(
       join(paths.places, 'onebot', 'group', '_002e_002e_002f_002e_002e_002f_0058'),
     );
@@ -351,8 +324,7 @@ describe('主目录、附加目录与档位', () => {
   });
 
   it('场所的种类与键对不上：addDir 抛错、removeDir 交回 undefined，那个键的场所上记着的附加目录不动', async () => {
-    const { host, sm, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { sm, svc } = await start();
     const window = sm.placeOf(GROUP);
     const [notes, more] = ['notes', 'more'].map(name => dir(join(dirs.base, 'code', name)));
     await sm.setExtraRoots(window, [notes]);
@@ -363,8 +335,7 @@ describe('主目录、附加目录与档位', () => {
   });
 
   it('owner 的 IM 私聊与 WebUI 的会话：主目录各是自己场所的文件夹、都可写，主目录以外的判定相同', async () => {
-    const { host, paths, svc, webui } = await start();
-    await recordRoom(host.events.use, OWNER_DM);
+    const { paths, svc, webui } = await start();
     const fromWeb = await svc.forCall(ownerTurn(webui));
     const fromDm = await svc.forCall({
       sessionId: OWNER_DM,
@@ -404,8 +375,7 @@ describe('主目录、附加目录与档位', () => {
     const outerWritable = (cred: ReachCredential) => cred.allows('write', join(outer, 'objects', 'ab'));
 
     it('默认工作区与窗口会话不把那个仓库的 git 目录算成可写', async () => {
-      const { host, svc, webui } = await start();
-      await recordRoom(host.events.use, GROUP);
+      const { svc, webui } = await start();
       for (const id of [webui, GROUP]) {
         expect(outerWritable(await svc.forCall(ownerTurn(id))), id).toBe(false);
       }
@@ -421,8 +391,7 @@ describe('主目录、附加目录与档位', () => {
     });
 
     it('附加目录是数据目录里的一个文件夹：那个仓库的 git 目录同样不可写', async () => {
-      const { host, paths, sm, svc } = await start();
-      await recordRoom(host.events.use, GROUP);
+      const { paths, sm, svc } = await start();
       const shared = join(paths.workspace, 'shared');
       mkdirSync(shared, { recursive: true });
       await sm.setExtraRoots(sm.placeOf(GROUP), [shared]);
@@ -435,8 +404,7 @@ describe('主目录、附加目录与档位', () => {
       const real = dirs.data;
       dirs.data = join(dirs.base, 'data-link');
       symlinkSync(real, dirs.data);
-      const { host, sm, svc } = await start();
-      await recordRoom(host.events.use, GROUP);
+      const { sm, svc } = await start();
       const shared = join(real, 'workspace', 'shared');
       mkdirSync(shared, { recursive: true });
       await sm.setExtraRoots(sm.placeOf(GROUP), [shared]);
@@ -450,13 +418,12 @@ describe('主目录、附加目录与档位', () => {
     });
 
     it('默认工作区里一个自己是仓库的项目：登记成项目工作区、或它里面的子目录作附加目录时，它自己的 git 目录照常可写', async () => {
-      const { host, paths, sm, svc } = await start();
+      const { paths, sm, svc } = await start();
       const proj = join(paths.workspace, 'proj');
       const own = gitRepo(proj);
       // 窗口会话的附加目录是仓库里的子目录：git 目录在主目录与附加目录之外，只有往上找到了才可写
       const docs = join(proj, 'docs');
       mkdirSync(docs);
-      await recordRoom(host.events.use, GROUP);
       await sm.setExtraRoots(sm.placeOf(GROUP), [docs]);
       for (const id of [await projectSession(sm, proj), GROUP]) {
         const cred = await svc.forCall(ownerTurn(id));
@@ -467,11 +434,10 @@ describe('主目录、附加目录与档位', () => {
     });
 
     it('默认工作区自己是仓库：窗口会话拿它里面的子目录作附加目录时，它的 git 目录可写，外层仓库的不可写', async () => {
-      const { host, paths, sm, svc } = await start();
+      const { paths, sm, svc } = await start();
       const own = gitRepo(paths.workspace);
       const sub = join(paths.workspace, 'sub');
       mkdirSync(sub, { recursive: true });
-      await recordRoom(host.events.use, GROUP);
       await sm.setExtraRoots(sm.placeOf(GROUP), [sub]);
       const cred = await svc.forCall(ownerTurn(GROUP));
       expect(cred.allows('write', join(own, 'objects', 'ab'))).toBe(true);
@@ -641,7 +607,6 @@ describe('子任务随派它的那一轮', () => {
 
   it('群里 owner 那一轮签发过凭据，之后群成员那一轮派的子任务没有本地效果', async () => {
     const { host, sm, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
     const owner = await svc.forCall({
       sessionId: GROUP,
       platform: 'onebot',
@@ -849,8 +814,7 @@ describe('本会话临时区', () => {
   });
 
   it('有本地效果时建好（0700），没有本地效果不建；删会话时删', async () => {
-    const { host, sm, svc, webui } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { sm, svc, webui } = await start();
     await svc.forCall({
       sessionId: GROUP,
       platform: 'onebot',
@@ -1006,8 +970,7 @@ describe('本会话临时区', () => {
 
 describe('窗口文件夹', () => {
   it('建会话、收入站、取主目录、签发凭据都不建窗口文件夹', async () => {
-    const { host, paths, sm, svc } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { paths, sm, svc } = await start();
     const child = (await sm.createChildSession(GROUP, {})).id;
     for (const id of [GROUP, child]) {
       expect(svc.homeOf(sm.placeOf(id)), id).toBe(join(paths.places, 'onebot', 'group', '20001'));

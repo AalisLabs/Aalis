@@ -10,6 +10,7 @@ import {
 import { App } from '../../packages/core/src/index.js';
 import { type ConfigSchema, defineConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { openRoom } from '../fixtures/rooms.js';
 import { ALL, fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -139,13 +140,12 @@ describe('fields() 校验声明', () => {
     });
     expect(() => assertSessionFields(OPEN)).not.toThrow();
     const open = fieldsPlugin('zz-open', OPEN);
-    const { admin, sm, inbound } = await setup({
+    const { admin, sm } = await setup({
       adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
       doc: { sessionConfig: { platformTypes: { onebot: { group: { 'zz-open': { open: '<群>' } } } } } },
       fields: [open.definition],
     });
-    const group = 'onebot:10000:group:20001';
-    await inbound({ sessionId: group, platform: 'onebot', sessionType: 'group', groupId: '20001', userId: '30002' });
+    const group = await openRoom(sm, 'onebot:10000:group:20001');
     expect(open.reader().get(group, { platform: 'onebot' }).open).toBe('<群>');
 
     const { id: webui } = await sm.createSession({}, { createdFrom: 'webui' });

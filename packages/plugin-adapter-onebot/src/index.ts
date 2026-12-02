@@ -11,7 +11,7 @@ import { memory } from '@aalis/api-memory';
 import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
-import { type RoomAddress, roomAddressOf, sessionManager } from '@aalis/api-session-manager';
+import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import {
   type BoundOf,
@@ -686,7 +686,10 @@ function runAdapter(caps: Caps): void {
   const muteRecoveryChecked = new Map<string, string>();
   /** 账号 selfId 在群 groupId 的自禁言的键 */
   const muteKey = (selfId: string, groupId: string) => `${selfId}:${groupId}`;
-  /** 机器人自身近期发出消息记录，支撑 adapter.getSentMessages() / 撤回自己发的消息 */
+  /**
+   * 机器人自身近期发出消息记录，支撑 adapter.getSentMessages() / 撤回自己发的消息。按账号与聊天窗口（roomKey）记、不按会话：那里的
+   * 会话删掉、另建之后照样撤得回删除之前发的
+   */
   const sentTracker = new SentMessageTracker();
 
   /** 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁），记下并告诉流控这个群此刻的会话 sessionId */
@@ -703,8 +706,9 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 群里的会话换了（那里的会话删掉、另建了）而账号在这个群还在禁言：把剩下的禁言告诉流控、记在这个会话下。收到这个会话里的事时
-   * 调（排队交出之前），第一条消息到流控时它已知禁言；自禁言的通知先记下禁言再排队，到这里已对上
+   * 群里的会话换了（那里的会话删掉、另建了）而账号在这个群还在禁言：把剩下的禁言告诉流控、记在这个会话下。收到这个会话里的事、
+   * 会话落定之后调（交出之前）：第一条消息到流控时它已知禁言；会话管理在建档通知之前取不到新会话，没能落定的也就不告诉流控。
+   * 自禁言的通知先记下禁言再排队，到这里已对上
    */
   function carryMute(sessionId: string): void {
     const address = addressOf(sessionId);
@@ -1208,7 +1212,7 @@ function runAdapter(caps: Caps): void {
       // 记录发出消息的 message_id，支撑「撤回自己发的消息」（每分条各自独立的 id）
       const sentId = extractSentMessageId(sendResult);
       if (sentId) {
-        sentTracker.record(sessionId, sentId, text, Date.now());
+        sentTracker.record(roomKey(address), sentId, text, Date.now());
         messageIds.push(sentId);
       }
       sent++;
@@ -1360,15 +1364,18 @@ function runAdapter(caps: Caps): void {
     },
 
     /**
-     * 非标准扩展：返回机器人自身在某会话近期发出的消息（新→旧），用于「撤回自己发的消息」。
+     * 非标准扩展：返回机器人自身在某会话的聊天窗口近期发出的消息（新→旧），用于「撤回自己发的消息」。按会话记下的账号与窗口取，
+     * 那里的会话删掉、另建之前发的也在；不是本平台房间的会话没有
      */
     getSentMessages(sessionId: string, limit = 10) {
-      return sentTracker.recent(sessionId, limit, Date.now());
+      const address = addressOf(sessionId);
+      return address ? sentTracker.recent(roomKey(address), limit, Date.now()) : [];
     },
 
     /** 非标准扩展：撤回成功后从记录中移除一条（使「撤回最近一条」可重复往前走）。 */
     forgetSentMessage(sessionId: string, messageId: string): void {
-      sentTracker.forget(sessionId, messageId);
+      const address = addressOf(sessionId);
+      if (address) sentTracker.forget(roomKey(address), messageId);
     },
 
     /**
@@ -1620,7 +1627,9 @@ function runAdapter(caps: Caps): void {
           );
         }
       } catch (err) {
-        logger.use.debug('OneBot 消息解析失败:', err);
+        // 解析不了的帧只记调试日志；处理事件时抛的错（如会话管理不建会话）照实告警：这一件放掉了
+        if (err instanceof SyntaxError) logger.use.debug('OneBot 消息解析失败:', err);
+        else logger.use.warn('OneBot 事件处理出错，这一件放掉:', err);
       }
     });
 
@@ -1728,9 +1737,11 @@ function runAdapter(caps: Caps): void {
    * 同一个会话里收到的事按收到的先后交出去（api-gateway 的 inOrder）。prepare 是交之前要做的事（落盘、取昵称等），收到时就开始，
    * 各件同时做；它交回的那一步（交给网关，或通知的入档）排队：带附件的消息后面收到的不越过它，网关打的到达序号与收到的
    * 先后一致。不同会话互不等待；抛的错记一条告警、把 upload 记作不交了，不拦后面的。
-   * 收到时就找或建了会话，记下它的代号：准备期间这个会话被删了（代号变了）的这一件属于删掉的那一代，不交出、不入档，下一件
-   * 另找或建会话。带附件记账（upload）的消息由交出时的 handOver 核代号，存下的附件随之删掉（删会话时的清理可能在存完之前就
-   * 跑过，之后不会再有清这个会话的）；通知在这里比代号
+   * 收到时就找或建了会话，记下它的代号。新建的会话等它落定（会话管理的 roomSettled：记录落了盘）才做 prepare：没落盘的会话 id
+   * 重启之后找不回，往里存附件、入档都成了孤儿；建档没能落盘的这一件不交出、不入档（会话管理撤回这个会话并告警），下一件另找或建。
+   * 准备期间这个会话被删了（代号变了）的这一件属于删掉的那一代，同样不交出、不入档，下一件另找或建会话。带附件记账（upload）的
+   * 消息由交出时的 handOver 核代号，存下的附件随之删掉（删会话时的清理可能在存完之前就跑过，之后不会再有清这个会话的）；通知在
+   * 这里比代号，它的入档不经会话管理的收录
    */
   function deliverInOrder(
     sessionId: string,
@@ -1738,13 +1749,15 @@ function runAdapter(caps: Caps): void {
     prepare: () => Promise<() => Promise<unknown>>,
     upload?: ReturnType<InboundMedia['receive']>,
   ): void {
-    carryMute(sessionId);
     const generation = rooms.generationOf(sessionId);
     inOrder(inboundTails, sessionId, async () => {
-      const deliver = await prepare();
+      const settled = await rooms.roomSettled(sessionId);
+      if (settled) carryMute(sessionId);
+      const deliver = settled ? await prepare() : undefined;
       return async () => {
-        if (upload || rooms.generationOf(sessionId) === generation) return deliver();
-        logger.use.debug(`会话 ${sessionId} 在准备期间删除了，这一件不交出`);
+        if (deliver && (upload || rooms.generationOf(sessionId) === generation)) return deliver();
+        logger.use.debug(`会话 ${sessionId} 在准备期间删除了或建档没能落盘，这一件不交出`);
+        upload?.dropped();
       };
     }).catch(err => {
       upload?.dropped();

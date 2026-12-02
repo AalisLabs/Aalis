@@ -14,6 +14,7 @@ import {
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
@@ -28,7 +29,7 @@ import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { roomInbound, seedRooms } from '../fixtures/rooms.js';
 import { client, DETACHED_SURFACE } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
 import { deferred } from '../helpers/deferred.js';
@@ -101,7 +102,8 @@ interface AuditLine {
   [key: string]: unknown;
 }
 
-async function setup() {
+/** otherBot：会话表里另有经另一个机器人账号的同一个群 */
+async function setup({ otherBot = false }: { otherBot?: boolean } = {}) {
   /** 记下的 info 日志 */
   const infos: string[] = [];
   const logger: Logger = { ...silent, info: message => void infos.push(message), child: () => logger };
@@ -112,8 +114,14 @@ async function setup() {
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
   const { state } = provideHostPaths(app, home);
-  const host = app.bind({ provide, events, hooks, sessionManager, sessionProtocol, approvals, tools });
+  const host = app.bind({ provide, events, hooks, memory, sessionManager, sessionProtocol, approvals, tools });
   host.provide.use(storage, memoryStorage(new Map()));
+  // 会话表里预置的房间（旧写法 id）：群与 owner 与机器人的私聊，otherBot 时另有经另一个机器人账号的同一个群
+  const rooms = [ROOM, OWNER_DM, ...(otherBot ? [ROOM_OTHER_BOT] : [])];
+  await seedRooms(
+    host.memory.use,
+    Object.fromEntries(rooms.map(room => [room, room === OWNER_DM ? 'owner 私聊' : '读书会'])),
+  );
   host.provide.use(authority, { isOwner } as never);
   // 卡上的事实按工具定义上声明的展示种类取：登记与系统工具同样声明的空工具
   await app.plugin(toolsPlugin, {});
@@ -135,8 +143,7 @@ async function setup() {
   }
   const sm = host.sessionManager.use;
   const mine = (await sm.createSession({ name: '我的' }, { createdFrom: 'webui' })).id;
-  await recordRoom(host.events.use, ROOM, '读书会');
-  await recordRoom(host.events.use, OWNER_DM, 'owner 私聊');
+  for (const room of rooms) await roomInbound(sm, room);
 
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
 
@@ -514,8 +521,7 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
 
 describe('限定机器人账号的接入', () => {
   it('只算、只收、只能应答这一轮的授权身份是它、且经这个机器人账号的审批：WebUI 发起的、往群里插话的、经别的账号的都不归它', async () => {
-    const { host, mine, surfaces, connect, request, flush } = await setup();
-    await recordRoom(host.events.use, ROOM_OTHER_BOT, '读书会');
+    const { mine, surfaces, connect, request, flush } = await setup({ otherBot: true });
     const got: Approval[] = [];
     const dm = surfaces.webui.attend(OWNER_QQ, { requested: a => void got.push(a), settled() {} }, { selfId: SELF });
     dm.presence(true);
@@ -815,8 +821,7 @@ describe('子会话里的审批：按会话树', () => {
   });
 
   it('限定机器人账号的接入按根会话的账号认：子会话里只有 owner 能批的推到根会话经这个账号的私聊接入，另一个账号的根会话下的不推', async () => {
-    const { host, sm, surfaces, request, flush } = await setup();
-    await recordRoom(host.events.use, ROOM_OTHER_BOT, '读书会');
+    const { sm, surfaces, request, flush } = await setup({ otherBot: true });
     const dm: Approval[] = [];
     surfaces.webui.attend(OWNER_QQ, { requested: a => void dm.push(a), settled() {} }, { selfId: SELF }).presence(true);
     const child = (await sm.createChildSession(ROOM)).id;

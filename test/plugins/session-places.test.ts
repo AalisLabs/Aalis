@@ -9,9 +9,11 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { type SessionInfo, type SessionPlace, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { hanging } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { openRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -65,7 +67,9 @@ async function setup(options: Partial<Parameters<typeof startSettings>[0]> = {})
   /** 场所 key 这一层的一行 */
   const placeRow = (key: string, field: string) =>
     admin.rows({ layer: { scope: 'place', key } }).find(row => row.plugin === 'zz-a' && row.key === field);
-  return { ...started, setPlace, placeRow };
+  /** 一条原生入站的收录（这里不装网关：收录由网关在入站相位之前调） */
+  const inbound = (msg: Omit<IncomingMessage, 'content'>) => started.sm.recordInbound({ content: '<占位>', ...msg });
+  return { ...started, setPlace, placeRow, inbound };
 }
 
 const record = (id: string, fields: Partial<SessionInfo> = {}) => ({
@@ -157,27 +161,22 @@ describe('placeOf', () => {
     }
   });
 
-  it('按 id 兜底建档的房间：第一条原生入站补记来源字段之后变为窗口', async () => {
-    const { sm, inbound } = await setup({ stored, places, owners: OWNERS });
-    const id = 'onebot:10000:group:20009';
-    await inbound({ sessionId: id, platform: 'onebot', sessionType: 'group', groupId: '20009', groupName: '<群>' });
-    await expect.poll(() => sm.placeOf(id)).toEqual({ kind: 'window', key: 'onebot:group:20009' });
-    expect(sm.getPlace('onebot:group:20009')).toMatchObject({ kind: 'window', name: '<群>' });
-  });
-
   it('类型名不合段写法（适配器发出带冒号或空的类型名）：场所键不二义，场所层的视图照样在平台档之上', async () => {
-    const { sm, inbound, placeRow } = await setup({
+    const { sm, placeRow } = await setup({
       doc: { sessionConfig: { platforms: { zz: { 'zz-a': { persona: '<平台>' } } } } },
       adapters: [{ platform: 'zz' }],
     });
-    await inbound({ sessionId: 'zz:1', platform: 'zz', sessionType: 'a:b', groupId: 'c' });
-    await inbound({ sessionId: 'zz:2', platform: 'zz', sessionType: 'a', groupId: 'b:c' });
-    await inbound({ sessionId: 'zz:3', platform: 'zz', sessionType: '', groupId: 'z' });
+    const ids = [
+      ['a:b', 'c'],
+      ['a', 'b:c'],
+      ['', 'z'],
+    ].map(([type, targetId]) => sm.openRoom({ platform: 'zz', type, targetId }).id);
+    await Promise.all(ids.map(id => sm.roomSettled(id)));
 
-    const keys = ['zz:1', 'zz:2', 'zz:3'].map(id => sm.placeOf(id).key);
+    const keys = ids.map(id => sm.placeOf(id).key);
     expect(new Set(keys).size).toBe(3);
     expect(placeRow(keys[2], 'persona')?.source).toBe('platform');
-    expect(reader().get('zz:3').persona).toBe('<平台>');
+    expect(reader().get(ids[2]).persona).toBe('<平台>');
   });
 });
 
@@ -322,27 +321,9 @@ describe('场所记录', () => {
 
   it('房间建档时建窗口的记录：显示名取群名或对方昵称，改名后跟着更新；owner 的 IM 私聊一样建', async () => {
     const { sm, inbound } = await setup({ owners: OWNERS });
-    await inbound({
-      sessionId: GROUP,
-      platform: 'onebot',
-      sessionType: 'group',
-      groupId: '20001',
-      groupName: '<群名>',
-    });
-    await inbound({
-      sessionId: OTHER_PRIVATE,
-      platform: 'onebot',
-      sessionType: 'private',
-      userId: '30002',
-      nickname: '<乙>',
-    });
-    await inbound({
-      sessionId: OWNER_PRIVATE,
-      platform: 'onebot',
-      sessionType: 'private',
-      userId: '30001',
-      nickname: '<我>',
-    });
+    const group = await openRoom(sm, GROUP, '<群名>');
+    await openRoom(sm, OTHER_PRIVATE, '<乙>');
+    await openRoom(sm, OWNER_PRIVATE, '<我>');
 
     expect(sm.getPlace(WINDOW)).toEqual({ kind: 'window', key: WINDOW, name: '<群名>' });
     expect(sm.getPlace('onebot:private:30002')).toMatchObject({ name: '<乙>' });
@@ -350,7 +331,7 @@ describe('场所记录', () => {
     expect(sm.getPlace('workspace:default')).toEqual(DEFAULT);
 
     await inbound({
-      sessionId: GROUP,
+      sessionId: group,
       platform: 'onebot',
       sessionType: 'group',
       groupId: '20001',
@@ -360,40 +341,40 @@ describe('场所记录', () => {
   });
 
   it('窗口改名：同一窗口里各机器人账号的会话各发一次 session:updated，好让摘要里场所的显示名跟着变', async () => {
-    const { host, inbound } = await setup();
-    const message = { platform: 'onebot', sessionType: 'group', groupId: '20001', groupName: '<群名>' };
-    await inbound({ sessionId: GROUP, ...message });
-    await inbound({ sessionId: GROUP_B, ...message });
+    const { host, sm, inbound } = await setup();
+    const group = await openRoom(sm, GROUP, '<群名>');
+    const groupB = await openRoom(sm, GROUP_B, '<群名>');
     const updated: string[] = [];
     host.events.use.on('session:updated', session => void updated.push(session.id));
 
-    await inbound({ sessionId: GROUP, ...message, groupName: '<新群名>' });
-    await expect.poll(() => updated.sort()).toEqual([GROUP, GROUP_B].sort());
+    const message = { platform: 'onebot', sessionType: 'group', groupId: '20001' };
+    await inbound({ sessionId: group, ...message, groupName: '<新群名>' });
+    await expect.poll(() => updated.sort()).toEqual([group, groupB].sort());
   });
 
   it('删掉房间会话，同一个窗口里别的机器人账号再来消息建出的新会话照样取到场所的设置', async () => {
-    const { sm, inbound, setPlace, placeRow } = await setup();
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    const { sm, setPlace, placeRow } = await setup();
+    const group = await openRoom(sm, GROUP);
     await setPlace(WINDOW, 'persona', '<场所人设>');
-    await sm.deleteSession(GROUP);
+    await sm.deleteSession(group);
 
-    await inbound({ sessionId: GROUP_B, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    const groupB = await openRoom(sm, GROUP_B);
     expect(placeRow(WINDOW, 'persona')?.value).toBe('<场所人设>');
-    expect(reader().get(GROUP_B).persona).toBe('<场所人设>');
+    expect(reader().get(groupB).persona).toBe('<场所人设>');
   });
 
   it('给默认工作区设的值只有 WebUI 的新会话取到，owner 的 IM 私聊与群取不到；owner 的 IM 私聊取它自己窗口的', async () => {
-    const { sm, inbound, setPlace } = await setup({ owners: OWNERS });
+    const { sm, setPlace } = await setup({ owners: OWNERS });
     await setPlace('workspace:default', 'think', 'high');
     const mine = await sm.createSession({}, { createdFrom: 'webui' });
-    await inbound({ sessionId: OWNER_PRIVATE, platform: 'onebot', sessionType: 'private', userId: '30001' });
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    const ownerPrivate = await openRoom(sm, OWNER_PRIVATE);
+    const group = await openRoom(sm, GROUP);
     await setPlace('onebot:private:30001', 'persona', '<私聊人设>');
 
     expect(reader().get(mine.id, { platform: 'webui' }).think).toBe('high');
-    expect(reader().get(OWNER_PRIVATE).think).toBeUndefined();
-    expect(reader().get(OWNER_PRIVATE).persona).toBe('<私聊人设>');
-    expect(reader().get(GROUP).think).toBeUndefined();
+    expect(reader().get(ownerPrivate).think).toBeUndefined();
+    expect(reader().get(ownerPrivate).persona).toBe('<私聊人设>');
+    expect(reader().get(group).think).toBeUndefined();
   });
 
   it('记忆后端换胜者：新后端的场所记录整体替换，旧后端的未落盘改动写回旧后端', async () => {
@@ -595,23 +576,27 @@ describe('工作区', () => {
   });
 
   it('取消登记卡在第一个根会话时，第二个被单独删掉、又按 id 建回（默认工作区）：建回来的留着', async () => {
-    const { app, sm } = await setup();
-    const { workspace: added } = sm.addWorkspace(folder('reused-id'));
-    const first = await sm.createSession({ name: '<甲>' }, { createdFrom: 'webui', workspace: added.id });
-    const second = await sm.createSession({ name: '<乙>' }, { createdFrom: 'webui', workspace: added.id });
-    const hold = hanging('memory:clear', first.id);
+    // 读表读进来、没有 idGenerated 的记录：删掉之后照常按 id 建得回来，id 由会话管理给的建不回来
+    const { app, sm } = await setup({
+      stored: {
+        'zz-first': record('zz-first', { createdFrom: 'webui', workspace: 'w7' }),
+        'zz-second': record('zz-second', { createdFrom: 'webui', workspace: 'w7' }),
+      },
+      places: { 'workspace:w7': workspace('w7', folder('reused-id')) },
+    });
+    const hold = hanging('memory:clear', 'zz-first');
     await hold.install(app);
     await pluginsSettled(app);
 
-    const removing = sm.removeWorkspace(added.id);
+    const removing = sm.removeWorkspace('w7');
     await hold.entered;
-    await sm.deleteSession(second.id);
-    await sm.createChildSession(second.id, { name: '<子任务>' });
-    expect(sm.placeOf(second.id)).toEqual(DEFAULT);
+    await sm.deleteSession('zz-second');
+    await sm.createChildSession('zz-second', { name: '<子任务>' });
+    expect(sm.placeOf('zz-second')).toEqual(DEFAULT);
     hold.release();
     await removing;
-    expect(sm.getSession(second.id)).toBeDefined();
-    expect(sm.getSession(first.id)).toBeUndefined();
+    expect(sm.getSession('zz-second')).toBeDefined();
+    expect(sm.getSession('zz-first')).toBeUndefined();
   });
 
   it.each(['', 'rel/dir'])('记下的目录要是绝对路径：给 %j 被拒，什么都不记', async dir => {
@@ -637,7 +622,7 @@ describe('工作区', () => {
     const dir = folder('reordered');
     const { workspace: old } = sm.addWorkspace(dir);
     await vi.waitFor(() => expect(mem.places.has(`workspace:${old.id}`)).toBe(true), { timeout: 3000 });
-    const batches: Array<Array<{ op: string; key: string }>> = [];
+    const batches: Array<ReadonlyArray<{ op: string; key: string }>> = [];
     const commit = mem.commitMetadata;
     mem.commitMetadata = async ops => {
       batches.push(ops);
@@ -701,14 +686,14 @@ describe('当前目录', () => {
   it('任何会话都能记当前目录，重启后仍在；会话不存在时被拒', async () => {
     const first = await setup();
     const mine = await first.sm.createSession({}, { createdFrom: 'webui' });
-    await first.inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001' });
+    const group = await openRoom(first.sm, GROUP);
     await first.sm.setCurrentDir(mine.id, TMP);
-    await first.sm.setCurrentDir(GROUP, TMP);
+    await first.sm.setCurrentDir(group, TMP);
     await expect(first.sm.setCurrentDir('<不存在>', TMP)).rejects.toThrow();
     await first.app.stop();
 
     const second = await setup({ stored: Object.fromEntries(first.mem.meta) });
     expect(second.sm.getSession(mine.id)?.currentDir).toBe(TMP);
-    expect(second.sm.getSession(GROUP)?.currentDir).toBe(TMP);
+    expect(second.sm.getSession(group)?.currentDir).toBe(TMP);
   });
 });

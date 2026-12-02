@@ -15,18 +15,19 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { command, hanging, withCommands } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
 // 删除会话时停掉这个会话在跑的回合：会话管理把整个删除（删子会话、发 session:deleted、清数据）交给 agent 的 clearing，它先停下
 // 这个会话在跑的一轮、放掉排着的，等它收尾，并从这时起按住这个会话到清完，所以清数据一定在回合停下之后。被停的一轮不落库、
-// 不外发；别的会话的回合照常执行完毕。新旧两代按会话管理给的代号分：开始删除的同一步换代号，网关在收录之后记下、交给 agent 之前比，
-// agent 对被按住的输入在等放开之前记下、放开之后比，只比这两处。删除开始之前已过会话管理收录、删除
-// 开始之后才到这两处的是旧的一代，放掉、不归档，房间按下一条重新建档后也不在新的历史里；在触发判定或流控相位里挂过删完时刻、
-// 随后被吞掉的不经这两处，照旧影子归档，进了重新建档的房间的历史。删除期间（带子会话的从删子会话起）经网关到的同一会话的消息
-// 在收录里等删除做完，是新的一代：照常处理，存档不被这次删除清掉。/clear 清的期间到的照旧清完再处理，清的当中删掉它的子会话
-// 也一样。
+// 不外发；别的会话的回合照常执行完毕。新旧两代按会话管理给的代号分：开始删除的同一步换代号，网关在收录之后记下、每个前置相位
+// 之前与交给 agent 之前比，agent 对被按住的输入在等放开之前记下、放开之后比。删除开始之前已过会话管理收录、删除开始之后才到这些
+// 比对处的是旧的一代，放掉、不归档，不再跑之后的相位，也不在同一个群另找或建的新会话的历史里；在触发判定或流控相位里挂过删除开始、
+// 随后被吞掉影子归档的，存档不往删掉的会话 id 下写，同样不在新会话里。群的会话由适配器按地址找或建：删除开始之后
+// （带子会话的从删子会话起）同一个群到的消息落在另建的新会话里，照常处理，存档不被这次删除清掉。/clear 清的期间到的照旧清完
+// 再处理，清的当中删掉它的子会话也一样。
 // ════════════════════════════════════════════════════════════
 
 /** 流出第一块后停住，直到 release 或请求被中止（与真实服务商一样响应中止信号） */
@@ -101,16 +102,22 @@ async function bootDirect({ logger, after }: { logger?: Logger; after?: After } 
   return { app, model, host, outcomes, doomed, say, historyOf };
 }
 
-/** bootGateway 里的群：第一条原生入站由会话管理建档 */
-const GROUP = 'onebot:10000:group:20001';
+/** bootGateway 里的群：群 20001 经账号 10000 的地址，会话由适配器按它找或建 */
+const GROUP = { platform: 'onebot', selfId: '10000', type: 'group', targetId: '20001' };
 
-/** 会话管理、网关与 agent 的一套：onebot 的群经网关入站；记下各轮的输入与结局 */
+/** 会话管理、网关与 agent 的一套：onebot 的群经网关入站（声明了类型的 onebot 适配器在）；记下各轮的输入与结局 */
 async function bootGateway({ after }: { after?: After } = {}) {
   const model = new StepModel((_request, n) => ({ content: `回${n}` }));
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
-  for (const plugin of [stepModelPlugin(model), memoryInMemoryPlugin, sessionManagerPlugin, gatewayPlugin]) {
+  for (const plugin of [
+    stepModelPlugin(model),
+    memoryInMemoryPlugin,
+    adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }),
+    sessionManagerPlugin,
+    gatewayPlugin,
+  ]) {
     await app.plugin(plugin, {});
   }
   await app.plugin(agentPlugin, {});
@@ -125,21 +132,28 @@ async function bootGateway({ after }: { after?: After } = {}) {
     outcomes.push([data.inputs.map(input => input.message.content).join('+'), data.outcome]);
     await next();
   });
+  const sm = host.sessionManager.use;
+  /** 群里的一条：像适配器一样先按地址找或建会话，再经网关交出 */
   const ingress = (content: string) =>
     host.gateway.use.ingressMessage({
       content,
-      sessionId: GROUP,
+      sessionId: sm.openRoom(GROUP).id,
       platform: 'onebot',
       userId: '30001',
       sessionType: 'group',
       selfId: '10000',
       groupId: '20001',
     });
+  /** 此刻这个群的会话 id；还没有时为 undefined */
+  const room = () => sm.findRoom(GROUP)?.id;
   /**
    * 在入站相位（缺省指令相位）阻塞正文为 content 的那一条：它已过会话管理收录、还没交给 agent。entered 在阻塞时落定，release
    * 之后放行
    */
-  const holdInPhase = (content: string, phase: 'inbound:command' | 'inbound:dispatch' = 'inbound:command') => {
+  const holdInPhase = (
+    content: string,
+    phase: 'inbound:command' | 'inbound:trigger' | 'inbound:dispatch' = 'inbound:command',
+  ) => {
     const entered = deferred();
     const gate = deferred();
     host.hooks.use.middleware(phase, async (data, next) => {
@@ -151,8 +165,10 @@ async function bootGateway({ after }: { after?: After } = {}) {
     });
     return { entered: entered.promise, release: () => gate.resolve() };
   };
-  const historyOf = async () => (await host.memory.use.getHistory(GROUP, Infinity)).map(m => [m.role, m.content]);
-  return { model, host, sm: host.sessionManager.use, outcomes, ingress, holdInPhase, historyOf };
+  /** 会话 id 的消息历史，缺省为此刻这个群的会话 */
+  const historyOf = async (id = room() ?? '') =>
+    (await host.memory.use.getHistory(id, Infinity)).map(m => [m.role, m.content]);
+  return { model, host, sm, outcomes, ingress, room, holdInPhase, historyOf };
 }
 
 /** 让排着的微任务与 I/O 回调执行完毕 */
@@ -212,10 +228,9 @@ describe('删除会话时停掉它在跑的回合', () => {
   it.each([
     ['停下旧的一轮', 'agent:turn:after'],
     ['清数据', 'memory:clear'],
-  ] as const)('删除期间（%s时）经网关到的同一房间的消息是新的一代：等删除做完再处理，房间按它重新建档，照常回复，存档不被这次删除清掉', async (_label, on) => {
-    const { model, host, sm, outcomes, ingress, historyOf } = await bootGateway();
-    // 删除的这一段里阻塞，新的一条在这时到达：停下旧的一轮之后、它落定之前，或清数据时。在收录里等着的它要到删除做完才放行，
-    // 收录之后才记下代号
+  ] as const)('删除期间（%s时）同一个群到的消息落在另建的新会话里：照常回复，存档不被这次删除清掉', async (_label, on) => {
+    const { model, host, sm, outcomes, ingress, room, historyOf } = await bootGateway();
+    // 删除的这一段里阻塞，新的一条在这时到达：停下旧的一轮之后、它落定之前，或清数据时
     const entered = deferred();
     const gate = deferred();
     const hang = async () => {
@@ -236,9 +251,8 @@ describe('删除会话时停掉它在跑的回合', () => {
     const held = model.hold(1);
     const a = ingress('<甲>');
     await held.entered;
-    const first = sm.getSession(GROUP);
-    expect(first?.originChat?.multiParty, '第一条入站把这个群建了档').toBe(true);
-    const deleting = sm.deleteSession(GROUP);
+    const first = room() ?? '';
+    const deleting = sm.deleteSession(first);
     await entered.promise;
     const b = ingress('<乙>');
     await settle();
@@ -249,9 +263,13 @@ describe('删除会话时停掉它在跑的回合', () => {
       ['<甲>', 'aborted'],
       ['<乙>', 'replied'],
     ]);
-    const second = sm.getSession(GROUP);
-    expect(second, '删除做完之后按新的一条重新建档').not.toBe(first);
-    expect(second).toMatchObject({ kind: 'room', originPlatform: 'onebot', originChat: { multiParty: true } });
+    const second = room();
+    expect(second, '删除开始之后同一个群另建了新会话').not.toBe(first);
+    expect(sm.getSession(second ?? '')).toMatchObject({
+      kind: 'room',
+      originPlatform: 'onebot',
+      originChat: { multiParty: true },
+    });
     expect(await historyOf()).toEqual([
       ['user', expect.stringContaining('<乙>')],
       ['assistant', '回2'],
@@ -280,16 +298,17 @@ describe('删除会话时停掉它在跑的回合', () => {
 
   it.each([
     ['指令相位', '删完之后、下一条到达之前', 'inbound:command', false],
-    ['指令相位', '房间按下一条重新建档之后', 'inbound:command', true],
+    ['指令相位', '下一条在同一个群另建的新会话里处理完之后', 'inbound:command', true],
     ['派发相位（交给 agent 之前的中间件）', '删完之后、下一条到达之前', 'inbound:dispatch', false],
-  ] as const)('删除开始之前已过会话管理、在%s里挂过删完时刻的一条是旧的一代（%s放行）：放掉、不回复、不归档，新房间的历史里没有它', async (_where, _when, phase, later) => {
-    const { model, sm, outcomes, ingress, holdInPhase, historyOf } = await bootGateway();
-    // 这一条的收录把这个群建了档，之后挂在入站相位里
+  ] as const)('删除开始之前已过会话管理、在%s里挂过删完时刻的一条是旧的一代（%s放行）：放掉、不回复、不归档，新会话的历史里没有它', async (_where, _when, phase, later) => {
+    const { model, sm, outcomes, ingress, room, holdInPhase, historyOf } = await bootGateway();
+    // 这一条交出之前这个群已找或建了会话，它挂在入站相位里
     const slow = holdInPhase('<慢>', phase);
     const late = ingress('<慢>');
     await slow.entered;
-    await sm.deleteSession(GROUP);
-    expect(sm.getSession(GROUP), '删完时会话已不在表里').toBeUndefined();
+    const old = room() ?? '';
+    await sm.deleteSession(old);
+    expect(sm.getSession(old), '删完时会话已不在表里').toBeUndefined();
     if (later) await ingress('<丙>');
     slow.release();
     await late;
@@ -297,15 +316,37 @@ describe('删除会话时停掉它在跑的回合', () => {
 
     expect(outcomes).toEqual([['<丙>', 'replied']]);
     expect(model.requests, '慢的那条不开轮').toHaveLength(1);
-    expect(sm.getSession(GROUP), '下一条把这个群重新建了档').toBeDefined();
+    expect(room(), '下一条落在另建的新会话里').not.toBe(old);
     expect(await historyOf()).toEqual([
       ['user', expect.stringContaining('<丙>')],
       ['assistant', '回1'],
     ]);
   });
 
-  it('删除开始之前已过会话管理、在触发判定相位里挂过删完时刻、随后被吞掉的一条：不经代号比对，照旧影子归档，进了按下一条重新建档的房间的历史', async () => {
-    const { host, sm, outcomes, ingress, historyOf } = await bootGateway();
+  it.each([
+    ['指令相位', 'inbound:command', ['inbound:trigger', 'inbound:flow']],
+    ['触发判定相位', 'inbound:trigger', ['inbound:flow']],
+  ] as const)('删除开始之前已过会话管理、在%s里挂过删除开始的一条：之后的前置相位不再跑', async (_where, phase, later) => {
+    const { host, sm, outcomes, ingress, room, holdInPhase } = await bootGateway();
+    const reached: string[] = [];
+    for (const each of later)
+      host.hooks.use.middleware(each, async (data, next) => {
+        if (data.message.content === '<慢>') reached.push(each);
+        await next();
+      });
+    const slow = holdInPhase('<慢>', phase);
+    const late = ingress('<慢>');
+    await slow.entered;
+    await sm.deleteSession(room() ?? '');
+    slow.release();
+    await late;
+
+    expect(reached).toEqual([]);
+    expect(outcomes).toEqual([]);
+  });
+
+  it('删除开始之前已过会话管理、在触发判定相位里挂过删完时刻、随后被吞掉影子归档的一条：存档不往删掉的会话 id 下写，不在新会话的历史里', async () => {
+    const { host, sm, outcomes, ingress, room, historyOf } = await bootGateway();
     const entered = deferred();
     const gate = deferred();
     host.hooks.use.middleware('inbound:trigger', async (data, next) => {
@@ -320,34 +361,35 @@ describe('删除会话时停掉它在跑的回合', () => {
     });
     const late = ingress('<慢>');
     await entered.promise;
-    await sm.deleteSession(GROUP);
+    const old = room() ?? '';
+    await sm.deleteSession(old);
     gate.resolve();
     await late;
     await ingress('<丙>');
 
     expect(outcomes).toEqual([['<丙>', 'replied']]);
+    expect(await historyOf(old)).toEqual([]);
     expect(await historyOf()).toEqual([
-      ['user', expect.stringContaining('<慢>')],
       ['user', expect.stringContaining('<丙>')],
       ['assistant', '回1'],
     ]);
   });
 
-  it('删带子会话的会话：删子会话之前就停下它在跑的一轮；删子会话期间到它的消息在收录里等删除做完，是新的一代，房间按它重新建档，照常回复，不被这次删除清掉', async () => {
+  it('删带子会话的会话：删子会话之前就停下它在跑的一轮；删子会话期间同一个群到的消息落在另建的新会话里，照常回复，不被这次删除清掉', async () => {
     const hang = hanging('session:deleted');
-    const { model, sm, outcomes, ingress, historyOf } = await bootGateway({ after: hang.install });
+    const { model, sm, outcomes, ingress, room, historyOf } = await bootGateway({ after: hang.install });
     const held = model.hold(1);
     const first = ingress('<甲>');
     await held.entered;
-    await sm.createChildSession(GROUP, { name: '<子>' });
-    const deleting = sm.deleteSession(GROUP);
+    const old = room() ?? '';
+    await sm.createChildSession(old, { name: '<子>' });
+    const deleting = sm.deleteSession(old);
     // 先删子会话：挂在它的 session:deleted 上
     await hang.entered;
     expect(outcomes, '删子会话之前就停下了').toEqual([['<甲>', 'aborted']]);
     const during = ingress('<删子会话期间>');
     await settle();
-    expect(model.requests, '删的期间不开轮').toHaveLength(1);
-    expect(sm.getSession(GROUP), '删除做完之前不按它重新建档').toBeUndefined();
+    expect(room(), '删除开始之后同一个群另建了新会话').not.toBe(old);
     hang.release();
     await Promise.all([first, deleting, during]);
 
@@ -355,7 +397,7 @@ describe('删除会话时停掉它在跑的回合', () => {
       ['<甲>', 'aborted'],
       ['<删子会话期间>', 'replied'],
     ]);
-    expect(sm.getSession(GROUP), '删除做完之后按这一条重新建档').toBeDefined();
+    expect(sm.getSession(old), '旧会话删掉了').toBeUndefined();
     expect(await historyOf()).toEqual([
       ['user', expect.stringContaining('<删子会话期间>')],
       ['assistant', '回2'],
@@ -383,7 +425,7 @@ describe('删除会话时停掉它在跑的回合', () => {
   });
 
   it('清数据的一家抛错、删除没做完：删除开始之前已过会话管理、这期间才交给 agent 的那条照样是旧的一代，放掉、不归档；之后的照常处理', async () => {
-    const { model, host, sm, outcomes, ingress, holdInPhase, historyOf } = await bootGateway();
+    const { model, host, sm, outcomes, ingress, room, holdInPhase, historyOf } = await bootGateway();
     const entered = deferred();
     const gate = deferred();
     host.hooks.use.middleware('memory:clear', async () => {
@@ -394,7 +436,7 @@ describe('删除会话时停掉它在跑的回合', () => {
     const slow = holdInPhase('<迟到>');
     const late = ingress('<迟到>');
     await slow.entered;
-    const deleting = sm.deleteSession(GROUP);
+    const deleting = sm.deleteSession(room() ?? '');
     await entered.promise;
     slow.release();
     await settle();

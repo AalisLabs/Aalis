@@ -200,8 +200,8 @@ export class SessionSettingsProvider implements SessionSettingsService {
   }
 
   /**
-   * 一个会话取哪几层：子会话一律按根会话取平台、聊天窗口的类型与场所。不在表里的会话、根会话是空记录（或父会话链断了）的没有
-   * 种类、类型与场所，平台取入口平台；有记录的另带本会话层
+   * 一个会话取哪几层：子会话一律按根会话取平台、聊天窗口的类型与场所。不在表里的会话、根会话是空记录（或父会话链断了）的不取
+   * 种类、类型与场所层（会话管理的 placeOf 把它们归默认工作区，设置不按它取），平台取入口平台；有记录的另带本会话层
    */
   contextOf(sessionId: string, at: SessionAt = {}): SessionContext {
     const sm = this.sm;

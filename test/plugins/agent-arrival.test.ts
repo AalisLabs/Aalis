@@ -99,7 +99,7 @@ async function boot({
   let generation = 0;
   host.provide.use(sessionManager, {
     ...sessionTableManager([storedRoom(ROOM), local]),
-    recordInbound: async () => {},
+    recordInbound: async () => true,
     generationOf: () => generation,
   } as never);
   const model = new StepModel((request, n) =>

@@ -15,7 +15,9 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import { hostedApp, registerFromDoc } from './app.js';
 import { provideHostPaths } from './host-paths.js';
 import { registerHubs } from './hubs.js';
+import { seedRooms } from './rooms.js';
 import { fakeMemory } from './session-memory.js';
+import { adapterPlugin, ONEBOT_TYPES } from './session-settings.js';
 
 // 触及插件的测试件：一个 zz- 前缀的临时目录里放实例数据目录、安装集与操作系统用户的主目录，启动会话管理（内存替身的
 // 会话表）、本地存储、本地进程、权限与触及插件。owner 是本机控制台与 onebot 的 <owner>。
@@ -76,7 +78,13 @@ export function removeDirs(dirs: ReachDirs): void {
  */
 export async function startReach(
   dirs: ReachDirs,
-  opts: { appPath?: string; stored?: Record<string, Record<string, unknown>>; logger?: Logger } = {},
+  opts: {
+    appPath?: string;
+    stored?: Record<string, Record<string, unknown>>;
+    /** 会话表里预置的房间（旧写法 id → 名字），见 rooms 测试件的 seedRooms */
+    rooms?: Record<string, string | undefined>;
+    logger?: Logger;
+  } = {},
 ) {
   const { app, store } = hostedApp(
     { owners: [{ platform: 'onebot', userId: OWNER_QQ }] },
@@ -85,9 +93,13 @@ export async function startReach(
   await registerHubs(app);
   const paths = provideHostPaths(app, dirs.data, opts.appPath ?? dirs.app);
   const host = app.bind({ provide, events, sessionManager, reach });
-  host.provide.use(memory, fakeMemory(opts.stored) as never);
+  const mem = fakeMemory(opts.stored);
+  if (opts.rooms) await seedRooms(mem, opts.rooms);
+  host.provide.use(memory, mem as never);
   await app.plugin(storageLocalPlugin);
   await app.plugin(processLocalPlugin);
+  // 找或建按平台的类型声明记下聊天窗口
+  await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
   await app.plugin(sessionManagerPlugin);
   await registerFromDoc(app, store, authorityPlugin);
   await app.plugin(reachPlugin);

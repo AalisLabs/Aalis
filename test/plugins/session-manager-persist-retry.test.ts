@@ -181,7 +181,8 @@ describe('session-manager 落盘串行', () => {
   });
 
   it('换后端：加载窗口里还在往旧后端写的那一批落定之后才换表、写回旧后端；换表之后的改动写进新后端', async () => {
-    const fallback = fakeMemory({ keep: session('keep'), drop: session('drop') });
+    // drop 的 id 由会话管理给：删掉即记为删过，这一笔同样只写回旧后端
+    const fallback = fakeMemory({ keep: session('keep'), drop: { ...session('drop'), idGenerated: true } });
     const preferred = fakeMemory();
     const load = holdLoad(preferred);
     const { app, host, sm } = await setup(fallback);
@@ -207,6 +208,10 @@ describe('session-manager 落盘串行', () => {
     expect([...fallback.meta.keys()], '删掉的不回到旧后端，新后端的表不写进旧后端').toEqual(['keep']);
     expect(fallback.meta.get('keep')?.name).toBe('<改名>');
     expect([...preferred.meta.keys()], '旧表不写进新后端').toEqual([fresh.id]);
+    const retired = async (store: typeof fallback) =>
+      (await store.listMetadata('sessions-retired')).map(entry => entry.key);
+    expect(await retired(fallback)).toEqual(['drop']);
+    expect(await retired(preferred), '旧表里删过的 id 不写进新后端').toEqual([]);
   });
 
   it('换后端：加载窗口里往旧后端的那一批失败，它的改动随换表时的写回补进旧后端', async () => {

@@ -78,7 +78,7 @@ async function boot(
   apps.push(app);
   await registerHubs(app);
   const table = sessionTableManager((rooms ?? []).map(id => storedRoom(id)));
-  app.bind({ provide }).provide.use(sessionManager, { ...table, recordInbound: async () => {} });
+  app.bind({ provide }).provide.use(sessionManager, { ...table, recordInbound: async () => true });
   const model = new StepModel((_request, n) => decide(n));
   await app.plugin(stepModelPlugin(model));
   await app.plugin(sessionValuesPlugin({}));

@@ -197,8 +197,9 @@ export interface IncomingMessage {
    */
   _attachmentDescriptions?: Array<string | undefined>;
   /**
-   * 平台类型名：适配器在 PlatformAdapter.sessionTypes 里声明的类型之一（如 OneBot 的 group、private、channel）。会话管理在
-   * IM 房间建档时按它记下聊天窗口；判是不是多方读会话记录的 originChat.multiParty（子会话取根会话的），不看消息上的它。
+   * 平台类型名：适配器在 PlatformAdapter.sessionTypes 里声明的类型之一（如 OneBot 的 group、private、channel）。网关按它算这条
+   * 入站的聊天范围，平台适配器按同一口径算找或建会话的地址（api-gateway 的 chatScopeOf）；会话的聊天窗口按建档时地址里的类型名
+   * 记下。判是不是多方读会话记录的 originChat.multiParty（子会话取根会话的），不看消息上的它。
    * 不带时，平台声明了多方类型的按其中第一个、多方，只声明了一对一类型的按第一个，没声明的按 private、一对一
    * （api-platform 的 resolveSessionType）
    */

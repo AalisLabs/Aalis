@@ -1,6 +1,6 @@
 import { expect, vi } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
-import { type Events, events } from '../../packages/api-events/src/index.js';
+import { events } from '../../packages/api-events/src/index.js';
 import { gateway, windowKey } from '../../packages/api-gateway/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import {
@@ -15,20 +15,26 @@ import { type App, provide } from '../../packages/core/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// IM 房间的测试件。房间的来源字段（出生平台与聊天窗口）只在会话管理收到原生入站、按这条消息建档时记下，
-// 按 id 建档（ensureSession）建不出房间：用例经原生入站收录房间（与生产路径相同），或把收录过的记录预置进会话表。
-// 会话 id 用 OneBot 的写法 `onebot:<机器人账号>:<类型名>:<目标>`，测试件按它拆出消息上的字段。
+// IM 房间的测试件。房间只由会话管理按地址找或建（openRoom）建档，会话 id 是随机的；按 id 建档（ensureSession）建不出房间。
+// 用例经找或建开房间（与生产路径相同），或把记齐了来源字段的记录预置进会话表（升级前的房间就是这样，id 用旧写法）。
+// 地址写成 `<平台>:<机器人账号>:<类型名>:<目标>` 的简写，预置的记录也拿它当 id，测试件按它拆出地址与消息上的字段。
 // ════════════════════════════════════════════════════════════
 
-/** 会话 id 拆出的平台、机器人账号、类型名与目标 */
-function parse(sessionId: string) {
-  const [platform = '', selfId = '', sessionType = '', ...target] = sessionId.split(':');
+/** 地址的简写拆出的平台、机器人账号、类型名与目标 */
+function parse(spec: string) {
+  const [platform = '', selfId = '', sessionType = '', ...target] = spec.split(':');
   return { platform, selfId, sessionType, targetId: target.join(':') };
 }
 
-/** 房间会话 id 对应的原生入站：private 带对端账号与昵称，其余类型带群号与群名；name 缺省时消息上不带名字 */
-function roomInbound(sessionId: string, name?: string): IncomingMessage {
-  const { platform, selfId, sessionType, targetId } = parse(sessionId);
+/** 地址的简写 `<平台>:<机器人账号>:<类型名>:<目标>` 拆出的房间地址 */
+export function roomAddress(spec: string): RoomAddress {
+  const { platform, selfId, sessionType, targetId } = parse(spec);
+  return { platform, selfId, type: sessionType, targetId };
+}
+
+/** 房间 sessionId 出生平台的一条原生入站，地址按简写 spec：private 带对端账号与昵称，其余类型带群号与群名；name 缺省时不带名字 */
+function nativeInbound(sessionId: string, spec: string, name?: string): IncomingMessage {
+  const { platform, selfId, sessionType, targetId } = parse(spec);
   return {
     content: '<占位>',
     sessionId,
@@ -39,15 +45,40 @@ function roomInbound(sessionId: string, name?: string): IncomingMessage {
   };
 }
 
-/** 发一条原生入站收录房间，等建档与所属实例的解析落定（只让出一次事件循环，不经定时器） */
-export async function recordRoom(events: Pick<Events, 'emit'>, sessionId: string, name?: string): Promise<void> {
-  await events.emit('inbound:message', roomInbound(sessionId, name));
+/**
+ * 经会话管理按地址找或建房间，等建档落定（session:created、窗口的场所记录与所属实例），交回会话 id。给了名字时由一条出生
+ * 平台的原生入站补上：private 取对端昵称，其余类型取群名（与入站补名同一条路）
+ */
+export async function openRoom(
+  sm: Pick<SessionManagerService, 'openRoom' | 'recordInbound'>,
+  spec: string,
+  name?: string,
+): Promise<string> {
+  const { id } = sm.openRoom(roomAddress(spec));
+  await sm.recordInbound(nativeInbound(id, spec, name));
   await new Promise<void>(resolve => setImmediate(resolve));
+  return id;
 }
 
 /**
- * 会话表里一条已收录的房间记录，来源字段与 OneBot 的声明相同（private 为一对一，其余类型为多方），供预置会话表：
- * 入站要经网关的用例发原生入站会执行整条相位链，改用预置
+ * 会话表里预置的房间（旧写法 id）收到一条它出生平台的原生入站，经会话管理收录：记下所属实例，等它落定（只让出一次事件循环，
+ * 不经定时器）
+ */
+export async function roomInbound(sm: Pick<SessionManagerService, 'recordInbound'>, sessionId: string): Promise<void> {
+  await sm.recordInbound(nativeInbound(sessionId, sessionId));
+  await new Promise<void>(resolve => setImmediate(resolve));
+}
+
+/** 会话管理里这个地址的房间的 id：没有时抛错 */
+export function roomOf(sm: Pick<SessionManagerService, 'findRoom'>, spec: string): string {
+  const room = sm.findRoom(roomAddress(spec));
+  if (!room) throw new Error(`没有房间：${spec}`);
+  return room.id;
+}
+
+/**
+ * 会话表里一条房间记录，id 用旧写法（地址的简写），记齐了来源字段：与 OneBot 的声明相同（private 为一对一，其余类型为
+ * 多方），供预置会话表。要固定 id 的用例预置它，不经找或建
  */
 export function storedRoom(sessionId: string, name?: string): Record<string, unknown> {
   const { platform, selfId, sessionType, targetId } = parse(sessionId);
@@ -65,7 +96,7 @@ export function storedRoom(sessionId: string, name?: string): Record<string, unk
 }
 
 /**
- * session-manager 替身回的会话档：OneBot 写法的房间 id（四段）带上收录时记下的出生平台与聊天窗口（与预置会话表的
+ * session-manager 替身回的会话档：旧写法的房间 id（四段）带上建档时记下的出生平台与聊天窗口（与预置会话表的
  * {@link storedRoom} 相同），种类按父会话与出生平台推出，与参考实现同一口径
  */
 export function sessionInfoOf(id: string, parentId?: string): SessionInfo {
@@ -89,16 +120,19 @@ export function sessionInfoOf(id: string, parentId?: string): SessionInfo {
 }
 
 /**
- * 把已收录的房间（会话 id → 名字）预置进记忆后端：会话表里的房间记录，与它们所在窗口的场所记录（同一窗口一条，显示名取
- * 先列的那个房间的名字，与房间建档时建的一样）。要在会话管理读表之前调用：启动了整条入站链的用例发原生入站会跑一轮回合，
- * 改用预置
+ * 把房间（旧写法 id → 名字）预置进记忆后端：会话表里的房间记录，与它们所在窗口的场所记录（同一窗口一条，显示名取
+ * 先列的那个房间的名字，没有名字时为场所键，与房间建档时建的一样）。要在会话管理读表之前调用
  */
-export async function seedRooms(memory: Pick<MemoryService, 'commitMetadata'>, rooms: Record<string, string>) {
+export async function seedRooms(
+  memory: Pick<MemoryService, 'commitMetadata'>,
+  rooms: Record<string, string | undefined>,
+) {
   const windows = new Map<string, Record<string, unknown>>();
   for (const [id, name] of Object.entries(rooms)) {
     const { platform, sessionType, targetId } = parse(id);
     const key = windowKey({ platform, type: sessionType, targetId });
-    if (!windows.has(key)) windows.set(key, { key, kind: 'window', name, config: {}, createdAt: 0, updatedAt: 0 });
+    if (!windows.has(key))
+      windows.set(key, { key, kind: 'window', name: name ?? key, config: {}, createdAt: 0, updatedAt: 0 });
   }
   await memory.commitMetadata([
     ...Object.entries(rooms).map(([id, name]) => ({
@@ -137,13 +171,13 @@ export async function roomCommands(
 
 /**
  * 会话管理的替身，给只看平台适配器的用例：按地址找或建房间，房间的 id 用旧写法 `<平台>:<账号>:<类型名>:<目标>`（升级前的房间
- * 就是这种 id，记录里记齐了平台、账号与聊天窗口），记录同 {@link sessionInfoOf}：旧写法的 id 都当作已有的房间，用例里按群号写的
- * 会话 id 照旧可用。参考实现以随机 id 建档，见 onebot-room-ids.test.ts。取别的会话只放行同一会话（与会话管理不在时一样）；
- * 入站收录不做事，不删会话，代号一直是 0
+ * 就是这种 id，记录里记齐了平台、账号与聊天窗口），记录同 {@link sessionInfoOf}：旧写法的 id 都当作已有的房间、一建即落定，
+ * 用例里按群号写的会话 id 照旧可用。参考实现以随机 id 建档，见 onebot-room-ids.test.ts。取别的会话只放行同一会话（与会话管理
+ * 不在时一样）；入站收录不做事、一律往下交，不删会话，代号一直是 0，没有删过的会话
  */
 export function roomsDouble(): Pick<
   SessionManagerService,
-  'getSession' | 'findRoom' | 'openRoom' | 'recordInbound' | 'generationOf' | 'canTake'
+  'getSession' | 'findRoom' | 'openRoom' | 'roomSettled' | 'recordInbound' | 'generationOf' | 'isRetired' | 'canTake'
 > {
   const room = ({ platform, selfId = '', type, targetId }: RoomAddress) =>
     sessionInfoOf(`${platform}:${selfId}:${type}:${targetId}`);
@@ -151,13 +185,15 @@ export function roomsDouble(): Pick<
     getSession: id => (id.split(':').length >= 4 ? sessionInfoOf(id) : undefined),
     findRoom: room,
     openRoom: room,
-    recordInbound: async () => {},
+    roomSettled: async () => true,
+    recordInbound: async () => true,
     generationOf: () => 0,
+    isRetired: () => false,
     canTake: (current, target) => (current === target ? { ok: true } : { ok: false, reason: TAKE_UNKNOWN }),
   };
 }
 
-/** 在根上登记 {@link roomsDouble}：QQ 适配器把会话管理声明成必需。交回撤回这个替身的函数 */
-export function provideRooms(app: App): () => void {
-  return app.bind({ provide }).provide.use(sessionManager, roomsDouble() as never);
+/** 在根上登记 {@link roomsDouble}：QQ 适配器把会话管理声明成必需 */
+export function provideRooms(app: App): void {
+  app.bind({ provide }).provide.use(sessionManager, roomsDouble() as never);
 }

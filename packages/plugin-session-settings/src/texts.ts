@@ -45,7 +45,7 @@ const SOURCE = {
   valueArgument:
     '值：取余下的内容，按指令的分词规则读：含空格、换行或引号时整段加引号，引号与反斜杠照主机系统终端的写法；以 - 开头时前面加 --。列表与映射写 []、文字写 "" 即设成空',
   authorityAbsent: '要装上权限插件才能在聊天里改设置',
-  notFiled: '这个会话还没收录，没有场所层',
+  notFiled: '这个会话判不出来历（不是聊天平台的群或私聊，也不是网页或终端建的），会话设置不给它场所层',
   noPlatformType: '这个会话没有聊天窗口，不属于任何平台类型档',
   placeLayer: '{layer}「{name}」',
   namedLayer: '{layer}「{name}」',

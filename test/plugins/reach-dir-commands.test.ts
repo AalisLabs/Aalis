@@ -19,7 +19,6 @@ import {
   removeDirs,
   startReach,
 } from '../fixtures/reach-host.js';
-import { recordRoom } from '../fixtures/rooms.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -52,7 +51,8 @@ afterEach(async () => {
 
 /** 起触及（连同会话管理与权限），再起指令插件：触及在指令服务上线之前登记的指令，上线之后照常可用 */
 async function start() {
-  const started = await startReach(dirs);
+  // 会话表里预置的房间（旧写法 id）：群与 owner 的私聊
+  const started = await startReach(dirs, { rooms: { [GROUP]: undefined, [OWNER_DM]: undefined } });
   const { app, host, paths } = started;
   apps.push(app);
   const bound = app.bind({ provide, commands, authority });
@@ -98,8 +98,7 @@ describe('/dir 这一组', () => {
 
   it('门槛：1 级的敲 /dir status、/dir add、/dir rm 都被拒，附加目录不变；2 级的能看能加能去', async () => {
     const extra = dir(join(dirs.base, 'code', 'proj'));
-    const { host, run, extraOf, setLevel } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { run, extraOf, setLevel } = await start();
     setLevel(MEMBER, 1);
     expect(await run(MEMBER, GROUP, 'dir status')).toContain('权限不足');
     expect(await run(MEMBER, GROUP, `dir add ${extra}`)).toContain('权限不足');
@@ -138,8 +137,7 @@ describe('/dir add', () => {
     const real = dir(join(dirs.base, 'code', 'proj'));
     const link = join(dirs.base, 'proj-link');
     symlinkSync(real, link);
-    const { host, sm, run, extraOf } = await start();
-    for (const id of [GROUP, OWNER_DM]) await recordRoom(host.events.use, id);
+    const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
     const rooms: [sessionId: string, who: { platform: string; userId: string }][] = [
@@ -194,7 +192,7 @@ describe('/dir add', () => {
     expect([extraOf(same), extraOf(nested)?.length, added.length]).toEqual([[a], 1, 2]);
   });
 
-  it('还没收录进会话表的会话里敲：先按 id 建档，目录记到它所在的场所上（空记录的场所是默认工作区）', async () => {
+  it('会话表里没有的会话里敲：先按 id 建档，目录记到它所在的场所上（按 id 建出的空记录的场所是默认工作区）', async () => {
     const proj = dir(join(dirs.base, 'code', 'p'));
     const { run, extraOf } = await start();
     const unlisted = 'onebot:10000:group:77777';
@@ -206,8 +204,7 @@ describe('/dir add', () => {
 describe('/dir status', () => {
   it('列出主目录与附加目录，没有附加目录时写「无」；子会话列根会话所在场所的', async () => {
     const [a, b] = ['a', 'b'].map(name => dir(join(dirs.base, 'code', name)));
-    const { host, paths, sm, run } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { paths, sm, run } = await start();
     const groupHome = join(paths.places, 'onebot', 'group', '20001');
     expect(await run(OWNER_IM, GROUP, 'dir status')).toBe(`主目录：${groupHome}\n附加目录：无`);
     await run(OWNER_IM, GROUP, `dir add ${a}`);

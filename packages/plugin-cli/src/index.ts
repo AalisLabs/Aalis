@@ -678,7 +678,12 @@ class CliTui {
     if (index < 0) return;
     const [card] = this.cards.splice(index, 1);
     if (index === 0) this.choice = undefined;
-    this.log.append([`${this.formatHead(chalk.yellow('◆ System'))}${this.localize(line(sanitizeForCard(card.tool)))}`]);
+    this.systemLine(line(sanitizeForCard(card.tool)));
+  }
+
+  /** 聊天区留一行系统消息（审批结算、一行没有发出） */
+  private systemLine(text: TextRef): void {
+    this.log.append([`${this.formatHead(chalk.yellow('◆ System'))}${this.localize(text)}`]);
     if (this.view !== 'chat') this.unreadChat++;
     this.queueRender();
   }
@@ -729,10 +734,19 @@ class CliTui {
     // 适配器不再内联解析：未注册命令被放行为普通消息进入 agent，命中命令
     // 由该相位执行并经 outbound:message 回送渲染到 TUI，与 onebot/webui 一致。
     // shutdown/restart 的 TUI 清理由 lifecycle.onDispose(() => this.stop()) 兜底。
-    // 一行没发出去只记 warn，不挡后面的行
-    this.delivering = this.delivering
-      .then(() => this.deliver(text))
-      .catch(err => this.caps.logger.use.warn('终端消息没有发出:', err));
+    // 一行没发出去不挡后面的行
+    this.delivering = this.delivering.then(() => this.deliver(text)).catch(err => this.notSent(err));
+  }
+
+  /**
+   * 一行没发出去：记 warn，聊天区留一行写明原因。配置的会话删过、不会再回来的（会话管理不再按这个 id 建档），原因写成去改配置里的
+   * sessionId
+   */
+  private notSent(err: unknown): void {
+    this.caps.logger.use.warn('终端消息没有发出:', err);
+    const sm = this.caps.sessionManager;
+    const retired = sm.present && sm.use.isRetired(this.sessionId);
+    this.systemLine(t('notSent', { reason: retired ? t('sessionRetired', { session: this.sessionId }) : textOf(err) }));
   }
 
   /**

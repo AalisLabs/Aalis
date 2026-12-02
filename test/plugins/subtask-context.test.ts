@@ -4,7 +4,6 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
-import { recordRoom } from '../fixtures/rooms.js';
 import { startSubtaskHub } from '../fixtures/subtask.js';
 
 // ════════════════════════════════════════════════════════════
@@ -22,9 +21,8 @@ afterEach(async () => {
 
 describe('子任务上下文与 create_subtask 的说明', () => {
   it('子会话的系统提示带协作规则，不写文档的 docId 与保存；create_subtask 的说明不点名别的插件的工具', async () => {
-    const hub = await startSubtaskHub();
+    const hub = await startSubtaskHub({ rooms: { [ROOM]: '群' } });
     apps.push(hub.app);
-    await recordRoom(hub.host.events.use, ROOM, '群');
     const created = await hub.call('create_subtask', { task: '<任务>', name: '<任务名>' }, CTX);
 
     const messages: Message[] = [

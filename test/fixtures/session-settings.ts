@@ -29,6 +29,7 @@ import { type ConfigSchema, defineConfig } from '../../packages/schema-config/sr
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { hostedApp, registerFromDoc } from './app.js';
 import { registerHubs } from './hubs.js';
+import { seedRooms } from './rooms.js';
 import { fakeMemory } from './session-memory.js';
 
 // 会话设置的测试件：几份带标记字段的 schema、只声明这些字段并交出读取器的插件（代替拥有这些功能的插件），以及装好会话管理
@@ -262,7 +263,8 @@ export function recordingLogger(warns: string[], scope = ''): Logger {
 
 /**
  * 启动一个装好会话管理与会话设置的宿主，插件一律按文档登记（配置与禁用标记取自文档）：doc 是宿主配置文档；adapters 各由一个
- * 插件提供，插件名为 zz-adapter-<平台>-<序号>；stored 与 places 预置会话表与场所记录；owners 给出时由一个替身 authority
+ * 插件提供，插件名为 zz-adapter-<平台>-<序号>；stored 与 places 预置会话表与场所记录，rooms 另预置房间（旧写法 id → 名字，见 rooms
+ * 测试件的 seedRooms）；owners 给出时由一个替身 authority
  * 认定这些身份是 owner；models 是 llm 服务的模型（[provider, model]）；save 接宿主配置的落盘；settings 为 false 时不装会话设置；
  * first 在会话管理之前登记，plugins 在会话设置之后、fields 之前登记。warns 收集告警。调用方负责停掉返回的 app
  */
@@ -273,6 +275,7 @@ export async function startSettings({
   plugins = [],
   stored = {},
   places = {},
+  rooms = {},
   adapters = [],
   owners,
   models = [],
@@ -285,6 +288,7 @@ export async function startSettings({
   plugins?: PluginDefinition[];
   stored?: Record<string, Record<string, unknown>>;
   places?: Record<string, Record<string, unknown>>;
+  rooms?: Record<string, string | undefined>;
   adapters?: Partial<PlatformAdapter>[];
   owners?: Array<{ platform: string; userId: string }>;
   models?: Array<[provider: string, model: string]>;
@@ -296,6 +300,7 @@ export async function startSettings({
   await registerHubs(app);
   const host = app.bind({ provide, events, services, hostConfig, sessionManager, sessionSettings });
   const mem = fakeMemory(stored, places);
+  await seedRooms(mem, rooms);
   // memory 是会话管理的 required 依赖：不先摆上，插件会停在 pending
   host.provide.use(memory, mem as never);
   if (owners) {

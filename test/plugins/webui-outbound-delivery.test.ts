@@ -77,7 +77,7 @@ async function startWebui(opts: StartOptions = {}) {
   host.provide.use(memory, store as MemoryService);
   if (!opts.noSessionManager) {
     const table = new Map((opts.sessions ?? [OFFLINE]).map(s => [s.id, s]));
-    host.provide.use(sessionManager, { getSession: (id: string) => table.get(id) } as never);
+    host.provide.use(sessionManager, { getSession: (id: string) => table.get(id), isRetired: () => false } as never);
   }
   if (opts.describe) {
     const describe = opts.describe;

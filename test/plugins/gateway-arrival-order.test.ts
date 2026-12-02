@@ -52,7 +52,7 @@ async function setup() {
   } as never);
   host.provide.use(sessionManager, {
     ...sessionTableManager([storedRoom(ROOM)]),
-    recordInbound: async () => {},
+    recordInbound: async () => true,
   } as never);
   await app.plugin(gatewayPlugin);
   await pluginsSettled(app);

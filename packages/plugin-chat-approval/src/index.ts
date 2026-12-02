@@ -372,16 +372,12 @@ function runChatApproval({
   }
 
   /**
-   * 有人亲手说了话：先撤掉不在场的接入，再对他接入的各处上报在场（还没有接入就建）。这条消息的会话还不在会话表里时（她第一次
-   * 私聊这个账号、群里的第一条消息，会话与这条入站同拍建档），先等会话管理收录这条入站（同一条共用同一次）
+   * 有人亲手说了话：先撤掉不在场的接入，再对他接入的各处上报在场（还没有接入就建）。聊天平台的会话在交出这条入站之前已由适配器
+   * 找或建，按会话记录就认得出它的窗口
    */
   async function spoke(message: IncomingMessage): Promise<void> {
     const who = handOf(message);
-    if (!who) return;
-    if (sessionManager.present && !sessionManager.use.getSession(message.sessionId)) {
-      await sessionManager.use.recordInbound(message);
-    }
-    if (signal.aborted) return;
+    if (!who || signal.aborted) return;
     sweep();
     for (const place of placesOf(message, who)) attendeeOf(place, who).attendance.presence(true);
   }

@@ -30,7 +30,22 @@ afterEach(async () => {
 
 type Clear = HookContextMap['memory:clear'];
 
-async function setup(places: Record<string, Record<string, unknown>> = {}) {
+/**
+ * 读表读进来的会话记录，没有 idGenerated：删掉之后不算删过，能按同一个 id 建回（id 由会话管理给的会话删掉之后不再按 id 建档）
+ */
+const stored = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  children: [],
+  status: 'waiting',
+  createdAt: 1,
+  updatedAt: 1,
+  ...extra,
+});
+
+async function setup(
+  places: Record<string, Record<string, unknown>> = {},
+  sessions: Record<string, Record<string, unknown>> = {},
+) {
   const warns: string[] = [];
   const logHub = new LogHub();
   logHub.onEntry(entry => void (entry.level === 'warn' && warns.push(entry.message)));
@@ -38,7 +53,7 @@ async function setup(places: Record<string, Record<string, unknown>> = {}) {
   apps.push(app);
   await registerHubs(app);
   const order: string[] = [];
-  const mem = fakeMemory({}, places);
+  const mem = fakeMemory(sessions, places);
   mem.clearSession = async () => void order.push('clear');
   const host = app.bind({ provide, events, hooks, sessionManager });
   host.provide.use(memory, mem as never);
@@ -69,7 +84,8 @@ describe('删除会话', () => {
 
   it('代号：开始删除的同一步换（带子会话的不等删完子会话），删完同一 id 再建档也不换回去；连带删掉的子会话各自换，别的会话不变', async () => {
     const { sm } = await setup();
-    const parent = await sm.createSession({ name: '<父会话>' });
+    // 按固定 id 建档：删掉之后能按同一个 id 再建档（id 由会话管理给的删掉之后不再建档）
+    const parent = await sm.ensureSession('zz-parent', { name: '<父会话>' });
     const child = await sm.createSession({ parentId: parent.id });
     const other = await sm.createSession({ name: '<另一个会话>' });
     const before = new Map([parent, child, other].map(({ id }) => [id, sm.generationOf(id)]));
@@ -157,10 +173,15 @@ describe('删除会话', () => {
   });
 
   it('删一个会话卡在它的第一个子会话时，第二个子会话被单独删掉、又按 id 建回（连同下面新开的子会话）：建回来的留着', async () => {
-    const { app, sm } = await setup();
-    const parent = await sm.createSession({ name: '<父会话>' });
-    const first = await sm.createSession({ parentId: parent.id });
-    const second = await sm.createSession({ parentId: parent.id });
+    const { app, sm } = await setup(
+      {},
+      {
+        'zz-parent': stored('zz-parent', { children: ['zz-first', 'zz-second'] }),
+        'zz-first': stored('zz-first', { parentId: 'zz-parent' }),
+        'zz-second': stored('zz-second', { parentId: 'zz-parent' }),
+      },
+    );
+    const [parent, first, second] = [{ id: 'zz-parent' }, { id: 'zz-first' }, { id: 'zz-second' }];
     const hold = hanging('memory:clear', first.id);
     await hold.install(app);
     await pluginsSettled(app);
@@ -179,7 +200,13 @@ describe('删除会话', () => {
   });
 
   it('删一个会话停回合期间（还没开始删子会话），子会话被单独删掉、又按 id 建回：建回来的留着', async () => {
-    const { app, host, sm } = await setup();
+    const { app, host, sm } = await setup(
+      {},
+      {
+        'zz-parent': stored('zz-parent', { children: ['zz-child'] }),
+        'zz-child': stored('zz-child', { parentId: 'zz-parent' }),
+      },
+    );
     const entered = deferred();
     const stopped = deferred();
     let holding = '';
@@ -194,8 +221,7 @@ describe('删除会话', () => {
       },
     } as never);
     await pluginsSettled(app);
-    const parent = await sm.createSession({ name: '<父会话>' });
-    const child = await sm.createSession({ parentId: parent.id });
+    const [parent, child] = [{ id: 'zz-parent' }, { id: 'zz-child' }];
     holding = parent.id;
 
     const deleting = sm.deleteSession(parent.id);
@@ -259,8 +285,16 @@ describe('清空连带删除子会话', () => {
   });
 
   it('删全部子会话卡在第一个时，第二个被单独删掉、又按 id 建回：建回来的留着，不算进删掉的个数', async () => {
-    const { app, sm, clear, parent, childA, grandchild } = await tree();
-    const childC = await sm.createSession({ parentId: parent.id });
+    const { app, sm, clear } = await setup(
+      {},
+      {
+        'zz-parent': stored('zz-parent', { children: ['zz-a', 'zz-c'] }),
+        'zz-a': stored('zz-a', { parentId: 'zz-parent', children: ['zz-grandchild'] }),
+        'zz-grandchild': stored('zz-grandchild', { parentId: 'zz-a' }),
+        'zz-c': stored('zz-c', { parentId: 'zz-parent' }),
+      },
+    );
+    const [parent, childA, grandchild, childC] = ['zz-parent', 'zz-a', 'zz-grandchild', 'zz-c'].map(id => ({ id }));
     const hold = hanging('memory:clear', childA.id);
     await hold.install(app);
     await pluginsSettled(app);

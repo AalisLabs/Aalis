@@ -50,7 +50,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { seedRooms } from '../fixtures/rooms.js';
 import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
 import { client } from '../fixtures/session-client.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
@@ -183,6 +183,8 @@ async function setup({
   const gate = deferred();
 
   await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => id.startsWith('onebot:10000:') }));
+  // 群 ROOM 是会话表里预置的房间记录（旧写法 id，记齐了平台、账号与聊天窗口）
+  await seedRooms(host.memory.use, { [ROOM]: '群' });
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   if (app.plugins.getPlugin(sessionServerPlugin.name)?.state !== 'active') throw new Error('会话服务未激活');
@@ -625,7 +627,6 @@ describe('订阅与快照', () => {
 describe('条目', () => {
   it('存档里的消息被改写（一到就记下的那一条补完）：按同一个 itemId 重推，订着的客户端原地换掉；推送标明只换已有的，客户端没有的不放', async () => {
     const { server, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -690,7 +691,6 @@ describe('条目', () => {
 
   it('清消息历史时还在判定里的一句补记在它到的位置（早于已推出的条目）：订着的连接收到 session/resync，重取的历史按到的先后', async () => {
     const { server, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const c = client(server());
     await c.init();
     await c.subscribe(ROOM);
@@ -719,8 +719,7 @@ describe('条目', () => {
   });
 
   it('turn：开始时推出，带这一轮的来源（真人消息开的没有），结束带结局；被下游拦下、没有结局的一轮按 silent 收尾', async () => {
-    const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, openTurn } = await setup();
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -737,7 +736,6 @@ describe('条目', () => {
 
   it('房间里没发出去的标「未发出」：重试丢掉的那版、静默结束的、平台没收下的；owner 自己的会话不标', async () => {
     const { server, sm, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const mine = await sm.createSession({ name: '我的' });
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId === ROOM && !msg.delivery)
@@ -781,7 +779,6 @@ describe('条目', () => {
 
   it('房间里分条只发出了一部分的回复标「只发出了前 K 条」，不套「没有发出」', async () => {
     const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId === ROOM && !msg.delivery)
         msg.delivery = Promise.resolve({ ok: false, error: '<占位原因>', sentPieces: 1 });
@@ -804,7 +801,6 @@ describe('条目', () => {
 
   it('房间里结果未知的回复标「可能已经发出，没等到平台确认」，不套「没有发出」', async () => {
     const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId === ROOM && !msg.delivery)
         msg.delivery = Promise.resolve({ ok: false, error: '<占位原因>', unconfirmed: true });
@@ -827,7 +823,6 @@ describe('条目', () => {
 
   it('房间里工具调用之前说的话没有发进群，标「未发出」；之后的回复照常；重新订阅后历史里同样标出', async () => {
     const { server, sm, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const mine = await sm.createSession({ name: '我的' });
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId === ROOM && !msg.delivery) msg.delivery = Promise.resolve({ ok: true });
@@ -894,8 +889,7 @@ describe('条目', () => {
   });
 
   it('房间的子会话没有窗口：她在里面说的话不交给平台，都不标「未发出」，重新订阅后历史里一样；房间本身照旧标', async () => {
-    const { server, sm, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, sm, openTurn } = await setup();
     const task = await sm.createChildSession(ROOM, { name: '<子任务>' });
     const c = client(server());
     await c.init();
@@ -945,7 +939,6 @@ describe('条目', () => {
 
   it('回合结束之后、送达结果到达之前订阅的连接：迟到的结果落在快照里的同一条回复上，不多出一条', async () => {
     const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const settle = deferred<OutboundDeliveryResult>();
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId === ROOM && !msg.delivery) msg.delivery = settle.promise;
@@ -975,7 +968,6 @@ describe('条目', () => {
 
   it('平台的送达结果以拒绝结算：回复标「发送出错」，经工具发出的不标，都不留未处理的拒绝', async () => {
     const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const deliveries: Array<ReturnType<typeof deferred<OutboundDeliveryResult>>> = [];
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId !== ROOM || msg.delivery) return;
@@ -1023,7 +1015,6 @@ describe('条目', () => {
 
   it('房间里经工具发出、平台收下的消息：工具卡标「已发出」并写进工具结果的元数据；没收下的不标', async () => {
     const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId !== ROOM || msg.delivery) return;
       msg.delivery = Promise.resolve(msg.callId === 'call-ok' ? { ok: true } : { ok: false, error: '上传失败' });
@@ -1174,7 +1165,6 @@ describe('条目', () => {
 
   it('房间里达到工具调用上限：生成了、没执行的调用之前说的话就是回复，不标「未发出」；达到上限的通知排在这一步的话与调用之后', async () => {
     const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     host.events.use.on('outbound:message', msg => {
       if (msg.sessionId === ROOM && !msg.delivery) msg.delivery = Promise.resolve({ ok: true });
     });
@@ -1314,7 +1304,6 @@ describe('条目', () => {
 
   it('入站与她发出的附件按存档推送：用户消息带说话人，宿主通知是 notice（带通知的 id 与给界面的事实），发出的图片是只有附件的消息', async () => {
     const { server, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -1644,7 +1633,6 @@ describe('条目', () => {
 
   it('房间的用量按出生平台算：订阅之后、手动压缩之后请求用量都不填平台', async () => {
     const { server, host } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     host.provide.use(compression, { compressAt: () => 0.7, compress: async () => {} });
     const requests: Array<{ sessionId: string; platform?: string }> = [];
     host.events.use.on('token:request', req => void requests.push(req));
@@ -1805,7 +1793,6 @@ describe('条目', () => {
 
   it('会话里的一步：还在做的按开始的时刻并进快照，与早就开着的连接看到的先后一样', async () => {
     const { server, host, archive, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -1838,8 +1825,7 @@ describe('输入与回合', () => {
     items.flatMap(i => (i.kind === 'user-message' || i.kind === 'notice' ? [[i.text, i.turnId, i.entry]] : []));
 
   it('进了一轮的输入（提问与通知）带回合 id 与进入方式（开轮的 opened、插进来的 joined），线上不带是否被点名；实时推送与刷新后的历史一致', async () => {
-    const { server, host, archive, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive, openTurn } = await setup();
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -1879,8 +1865,7 @@ describe('输入与回合', () => {
   });
 
   it('不在回合里的输入（被触发判定或流控吞掉、影子归档的）不带回合 id，也不带进入方式', async () => {
-    const { server, host, archive, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive, openTurn } = await setup();
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -1993,8 +1978,7 @@ describe('输入与回合', () => {
   });
 
   it('房间里回合在跑时重连：她这一轮还没有输出时别人说的话夹在它的条目中间，快照与这一轮收尾之后的历史同序', async () => {
-    const { server, host, archive, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive, openTurn } = await setup();
     const t = openTurn(ROOM, { content: '<开轮>' });
     await t.ask();
     await later();
@@ -2026,7 +2010,6 @@ describe('输入与回合', () => {
   /** 房间里的一轮与看它的几种办法：实时（一直开着的连接）与此刻新订阅取的快照，条目按 visible 列出 */
   async function watchRoom(visible: (items: SessionItem[]) => string[]) {
     const started = await setup();
-    await recordRoom(started.host.events.use, ROOM, '群');
     const c = client(started.server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -2424,8 +2407,7 @@ describe('输入与回合', () => {
   });
 
   it('房间里被停下的一轮说过的话写「没有发出：这一轮已停止」', async () => {
-    const { server, host, openTurn } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, openTurn } = await setup();
     const c = client(server());
     await c.init();
     const sub = await c.subscribe(ROOM);
@@ -2480,8 +2462,7 @@ describe('输入与回合', () => {
 
 describe('历史', () => {
   it('存档消息的条目 id 只取时间戳：一到就记下的那一条补写之后，指向它的翻页游标照样有效、条目 id 不变', async () => {
-    const { server, archive, host } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive } = await setup();
     const c = client(server());
     await c.init();
     const said = (content: string): IncomingMessage => ({
@@ -2638,8 +2619,7 @@ describe('历史', () => {
   });
 
   it('重试的各版正文各成一条：房间里最后一版是回复，之前的标「未发出」；owner 自己的会话不标', async () => {
-    const { server, sm, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, sm, archive } = await setup();
     const mine = await sm.createSession({ name: '我的' });
     for (const sessionId of [ROOM, mine.id]) {
       await archive.saveMessage(sessionId, {
@@ -2708,8 +2688,7 @@ describe('历史', () => {
   });
 
   it('刷新后仍在：平台没收下的回复按投递失败记录标出，已发出与审批的结局按工具结果的元数据还原', async () => {
-    const { server, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive } = await setup();
     const save = (m: Message) => archive.saveMessage(ROOM, m);
     const settlement = { state: 'expired', source: 'absent', at: 7 } as const;
     await save({
@@ -2778,8 +2757,7 @@ describe('历史', () => {
   });
 
   it('刷新后仍在：投递失败记录带已发出条数时，回复标「只发出了前 K 条」', async () => {
-    const { server, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive } = await setup();
     await archive.saveMessage(ROOM, {
       role: 'assistant',
       content: '第一条。第二条。',
@@ -2807,8 +2785,7 @@ describe('历史', () => {
   });
 
   it('刷新后仍在：投递失败记录列着结果未知的项时，回复标「可能已经发出，没等到平台确认」', async () => {
-    const { server, host, archive } = await setup();
-    await recordRoom(host.events.use, ROOM, '群');
+    const { server, archive } = await setup();
     await archive.saveMessage(ROOM, { role: 'assistant', content: '回复', timestamp: 1, metadata: { turnId: 't1' } });
     await archive.saveMessage(ROOM, {
       role: 'system',
@@ -3226,8 +3203,7 @@ describe('回合控制', () => {
     ['房间里（群里的输入不带回合 id）', ROOM, false],
     ['工作区会话（输入带回合 id）', undefined, true],
   ] as const)('连对话回滚：%s，结果带回删掉的输入里 owner 发的各条文字，空行连起来；删掉的消息本身不上线', async (_name, room, local) => {
-    const { server, sm, host, removedMessages } = await setup();
-    if (room) await recordRoom(host.events.use, room, '群');
+    const { server, sm, removedMessages } = await setup();
     const sessionId = room ?? (await sm.createSession({ name: 'S' })).id;
     const turnId = local ? { [WellKnownMetadataKeys.TurnId]: 't-1' } : {};
     const owner = { [WellKnownMetadataKeys.Platform]: 'webui', [WellKnownMetadataKeys.UserId]: 'console', ...turnId };
@@ -3449,6 +3425,7 @@ async function startAgent(
     handler: (_args, ctx) => probe(ctx),
     display,
   });
+  await seedRooms(host.memory.use, { [ROOM]: '群' });
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});

@@ -213,8 +213,7 @@ export async function webuiStack(options: {
     { exclusive: true },
   );
   const port = await freePort();
-  // 房间的来源字段只经原生入站记下，而这里启动的是整条入站链（发原生入站会跑一轮回合）：要房间时内存记忆先启动，
-  // 在会话管理读表之前把收录过的记录预置进去
+  // 房间只由平台适配器找或建，这里没有适配器：要房间时内存记忆先启动，在会话管理读表之前把记齐了来源字段的房间记录预置进去
   if (rooms) {
     await app.plugin(memoryInMemoryPlugin, {});
     await pluginsSettled(app);

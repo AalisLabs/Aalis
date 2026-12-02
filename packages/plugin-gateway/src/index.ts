@@ -15,9 +15,9 @@ import { t } from './texts.js';
 // ----- 入口 -----
 
 // gateway 不强依赖 agent —— 没有 agent 时仍可处理出站、运行钩子链。
-// 会话管理在场时入站相位之前先等它收录这条消息的会话，交给 agent 之前按它给的代号认出删除之前的一代；会话管理与 authority
-// 还用来判房间类别（结构性放行），authority 缺席时没有人是 owner。没有 source 的入站按这个平台适配器的类型声明算聊天窗口
-// （data.chat），平台服务缺席时按没声明类型算。
+// 会话管理在场时入站相位之前先等它收录这条消息的会话（它说不往下交的放掉），每个前置相位之前与交给 agent 之前按它给的代号认出删除
+// 之前的一代；会话管理与 authority 还用来判房间类别（结构性放行），authority 缺席时没有人是 owner。没有 source 的入站按这个平台
+// 适配器的类型声明算聊天窗口（data.chat），平台服务缺席时按没声明类型算。
 // 出站消息带文字对象时按会话的语言渲染进 content；i18n 缺席或渲染抛错时按原文。services 取宿主实例：同一个会话入站的先后按宿主记
 const uses = {
   events,
@@ -163,7 +163,8 @@ function runGateway({
    * 等判定时，后到的照样记下、照样判，判完了也等它；它被挡下或交给 agent 之后才往下交。别的会话不等。
    * 房间类别为 owner-only 的会话跳过 trigger 与 flow（结构性放行），这两个相位不运行、不发 gateway:phase:done。
    * 会话管理在场时先等它收录（recordInbound）：新房间的第一条消息进入相位时会话已建档、带聊天窗口，各读取方按记下的字段取。
-   * 收录之后记下这个会话的代号，dispatch 的默认动作交给 agent 之前再取一次：变了的是删除开始之前已收录的旧一代，放掉，不交给
+   * 收录之后记下这个会话的代号，每个前置相位之前、交给 agent 的 arrive 之前与 dispatch 的默认动作交给 agent 之前再取一次：变了的是
+   * 删除开始之前已收录的旧一代，放掉，不再跑之后的相位（触发判定与流控会按删掉的会话 id 建状态、排定时器、影子归档），不交给
    * agent、不回兜底的那句。没有 source 的入站带上聊天窗口（data.chat），回复策略据它判生效范围。所有相位之前先打到达序号
    * （这次运行内递增），判定、吞噬、开轮与回合结束各行据它串起这一条。处理到此为止时（被相位挡下或吞掉、处理出错、按代号放掉、
    * agent 不在，或交给 agent 的这条落定了：handleMessage 在它所在的一轮结束、它被放掉或丢掉之后才返回）还没标交接完的标上此刻
@@ -182,14 +183,28 @@ function runGateway({
     /** 这一条在会话队里的位子：过了指令相位才有 */
     let line: ReturnType<typeof enqueue> | undefined;
     try {
-      if (sessionManager.present) await sessionManager.use.recordInbound(message);
+      if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) {
+        logger.use.debug(
+          `会话管理不收这一条${arrivalTag(message)}（删除之前的一代或建档没能落盘），放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
+        );
+        return;
+      }
       const generation = generationOf(message.sessionId);
+      /** 代号变了（删除开始之前已收录的旧一代）时记一行、交回 true：放掉，不再往下走 */
+      const stale = (phase: InboundPhase): boolean => {
+        if (generationOf(message.sessionId) === generation) return false;
+        logger.use.debug(
+          `[${phase}] 会话删除之前的一代${arrivalTag(message)}，放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
+        );
+        return true;
+      };
       // 前置相位 = INBOUND_PHASE_ORDER 中除终相 DISPATCH 外的全部（单一真相：新增相位只改 gateway-api）。
       // 任一相位被 swallow 即停止后续调度。
       const preDispatch = INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH);
       // 房间类别到第一个可跳过的相位才判，只判一次（指令相位之后；会话在相位之前已收录）
       let ownerOnly: boolean | undefined;
       for (const phase of preDispatch) {
+        if (stale(phase)) return;
         if (OWNER_ONLY_SKIPPED.has(phase)) {
           ownerOnly ??= isOwnerOnly(data.message.sessionId);
           if (ownerOnly) continue;
@@ -210,12 +225,13 @@ function runGateway({
           return;
         }
         // 过了指令相位：排进会话的队，等前一条定了位置再交给 agent 记下这一条（群里的话一到就进聊天记录），记完再判要不要回。
-        // 会话删除之前的一代不记（派发时同样放掉）
+        // 会话删除之前的一代不记、不再往下走
         if (phase === INBOUND_PHASE.COMMAND) {
           line = enqueue(message.sessionId);
           logger.use.debug(`[${phase}] 排进会话的队${arrivalTag(message)}: session=${message.sessionId}`);
           await line.before?.placed;
-          if (generationOf(message.sessionId) === generation) await data.agent?.arrive(data.message);
+          if (stale(phase)) return;
+          await data.agent?.arrive(data.message);
           if (data.message.recordedAt !== undefined) line.place();
         }
       }
@@ -229,12 +245,7 @@ function runGateway({
       // 终相：dispatch —— 默认动作为调用 agent
       const t0 = performance.now();
       const reachedEnd = await hooks.use.run(INBOUND_PHASE.DISPATCH, data, async () => {
-        if (generationOf(message.sessionId) !== generation) {
-          logger.use.debug(
-            `[${INBOUND_PHASE.DISPATCH}] 会话删除之前的一代${arrivalTag(message)}，放掉、未触达 agent: session=${message.sessionId} platform=${message.platform}`,
-          );
-          return;
-        }
+        if (stale(INBOUND_PHASE.DISPATCH)) return;
         // 调了 handleMessage 就算判完（agent 按调用的先后交进通道），不等它返回：它在这条所在的一轮结束之后才返回
         const handled = data.agent?.handleMessage(data.message);
         line?.hand();

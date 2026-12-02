@@ -288,8 +288,7 @@ describe('宿主文档里读不懂的部分', () => {
 describe('校验', () => {
   it('没登记的实例、不带标记的字段、不合字段的值、不合法的层标识、不存在的会话与场所、不适用的目标都拒收', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA);
-    const { admin, sm, inbound } = await setup({ fields: [a.definition] });
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', userId: '30002' });
+    const { admin, sm } = await setup({ fields: [a.definition], rooms: { [GROUP]: undefined } });
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
     const item = (key: string, value: unknown, plugin = 'zz-a') => ({ plugin, key, value });
     const global = { layer: { scope: 'global' } } as const;
@@ -318,8 +317,11 @@ describe('校验', () => {
 describe('事件', () => {
   it('写场所与本会话、字段登记与撤回、会话增删发 session-settings:changed；写宿主文档的几层与偏好不发，host-config:changed 只一次', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA);
-    const { app, admin, sm, host, inbound } = await setup({ fields: [a.definition], models: [['zz-llm', 'm1']] });
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', userId: '30002' });
+    const { app, admin, sm, host } = await setup({
+      fields: [a.definition],
+      models: [['zz-llm', 'm1']],
+      rooms: { [GROUP]: undefined },
+    });
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
     let settings = 0;
     const hostChanges: unknown[] = [];
@@ -351,8 +353,7 @@ describe('事件', () => {
 describe('存放', () => {
   it('场所与本会话写进会话管理的记录、随它落盘，不进宿主文档', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA);
-    const { admin, sm, doc, mem, inbound } = await setup({ fields: [a.definition] });
-    await inbound({ sessionId: GROUP, platform: 'onebot', sessionType: 'group', groupId: '20001', userId: '30002' });
+    const { admin, sm, doc, mem } = await setup({ fields: [a.definition], rooms: { [GROUP]: undefined } });
     await admin.update({ layer: { scope: 'place', key: WINDOW } }, { plugin: 'zz-a', key: 'persona', value: '<场所>' });
     await admin.update({ sessionId: GROUP }, { plugin: 'zz-a', key: 'persona', value: '<会话>' });
     const entries = (value: string) => ({

@@ -4,6 +4,7 @@ import { flowControl } from '../../packages/api-flow-control/src/index.js';
 import { gateway, INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, LogHub, provide } from '../../packages/core/src/index.js';
@@ -20,6 +21,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { seedRooms } from '../fixtures/rooms.js';
 import { callTool, StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -66,9 +68,11 @@ async function boot(
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   const model = new StepModel(decide);
   await app.plugin(stepModelPlugin(model));
+  await app.plugin(toolsPlugin, {});
+  await app.plugin(memoryInMemoryPlugin, {});
+  // 房间是会话表里预置的记录：会话只由找或建登记，网关的收录不建
+  await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: undefined });
   for (const plugin of [
-    toolsPlugin,
-    memoryInMemoryPlugin,
     sessionManagerPlugin,
     sessionSettingsPlugin,
     gatewayPlugin,

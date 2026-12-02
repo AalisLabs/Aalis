@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { authority, originTurnOf } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -22,7 +23,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
@@ -30,7 +31,7 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 // 需要确认的工具调用 → 执行守卫 → owner 审批，整条接线：真实的工具注册表、权限插件与会话服务，
 // 一个 WebUI 审批面上有一条在场的 owner 连接。探针工具人人有权调用、声明需要确认，
 // 所以每一行只看这一轮的触发者：这一轮的授权身份是 owner（人亲手发起，含它的续做与派出的子任务）就出卡，不论在哪个会话；
-// 其余直接拒、不推给任何面，模型收到对应的话。上下文按 agent 工具循环的填法构造。房间经原生入站收录。
+// 其余直接拒、不推给任何面，模型收到对应的话。上下文按 agent 工具循环的填法构造。房间是会话表里预置的记录。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'webui', userId: 'console' };
@@ -77,7 +78,7 @@ async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'sess
   const home = mkdtempSync(join(tmpdir(), 'aalis-guard-approvals-'));
   homes.push(home);
   const { state } = provideHostPaths(app, home);
-  const host = app.bind({ provide, events, tools, sessionManager, sessionProtocol, authority });
+  const host = app.bind({ provide, events, memory, tools, sessionManager, sessionProtocol, authority });
   host.provide.use(storage, memoryStorage(new Map()));
   await app.plugin(toolsPlugin, {});
   await app.plugin(authorityPlugin, {});
@@ -87,7 +88,8 @@ async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'sess
     // 工具注册表必需会话设置：替身，各会话没有自己的值
     await app.plugin(sessionValuesPlugin({}));
   } else {
-    // 会话设置（工具注册表必需它）与会话服务都必需会话管理
+    // 会话设置（工具注册表必需它）与会话服务都必需会话管理；会话表里预置这几个房间（旧写法 id）
+    await seedRooms(host.memory.use, { [ROOM]: undefined, [OWNER_DM]: undefined, [MEMBER_DM]: undefined });
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionSettingsPlugin, {});
     await app.plugin(sessionServerPlugin, {});
@@ -125,7 +127,6 @@ async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'sess
     const sm = host.sessionManager.use;
     // owner 自己的会话：与 WebUI 新建的一样带创建来源
     await sm.ensureSession(MINE, { name: '我的' }, { createdFrom: 'webui' });
-    for (const id of [ROOM, OWNER_DM, MEMBER_DM]) await recordRoom(host.events.use, id);
     if (!out.surface) throw new Error('审批面没登记上');
     conn = client(host.sessionProtocol.use, { identity: OWNER, surface: out.surface });
     await conn.init();

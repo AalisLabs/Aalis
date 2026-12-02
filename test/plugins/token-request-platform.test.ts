@@ -10,7 +10,8 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { localize, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { openRoom } from '../fixtures/rooms.js';
+import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
 // token:request 的 platform：处理器按它解析模型、会话配置与提示词贡献方的
@@ -76,10 +77,11 @@ describe('token:request 的平台归属', () => {
   });
 
   it('IM 房间缺省 platform：按会话记下的出生平台归属，子会话取根会话的，不查已注册的适配器', async () => {
-    // 不装 onebot 适配器：出生平台是建档时记下的字段，适配器没加载时同样按它
+    // 建档按 onebot 适配器的类型声明记下聊天窗口；建完停用它：出生平台是建档时记下的字段，适配器不在时同样按它
     const { seen, host } = await boot();
-    const room = 'onebot:10000:group:20001';
-    await recordRoom(host.events.use, room);
+    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
+    const room = await openRoom(host.sessionManager.use, 'onebot:10000:group:20001');
+    await app.plugins.disable('zz-onebot');
     const task = await host.sessionManager.use.createChildSession(room);
     await host.events.use.emit('token:request', { sessionId: room });
     await host.events.use.emit('token:request', { sessionId: task.id });

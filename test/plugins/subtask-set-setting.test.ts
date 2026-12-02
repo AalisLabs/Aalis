@@ -6,7 +6,6 @@ import { type App, definePlugin, provide } from '../../packages/core/src/index.j
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { recordRoom } from '../fixtures/rooms.js';
 import { fieldsPlugin, SCHEMA, startSettings } from '../fixtures/session-settings.js';
 import { startSubtaskHub } from '../fixtures/subtask.js';
 import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
@@ -57,12 +56,12 @@ describe('set_subtask_setting 的处理器', () => {
   async function setup({ withAuthority = true, withoutSettings = false } = {}) {
     const hub = await startSubtaskHub({
       doc: { owners: [OWNER] },
+      rooms: { [ROOM]: '群' },
       plugins: withAuthority ? [storagePlugin, authorityPlugin] : [],
       withoutSettings,
     });
     apps.push(hub.app);
     if (withAuthority) hub.app.bind({ authority }).authority.use.setUserLevel(L1, 1);
-    await recordRoom(hub.host.events.use, ROOM, '群');
     const child = withoutSettings
       ? await hub.sm.createChildSession(ROOM, { name: '<子任务>' })
       : await hub.sm.getSession((await hub.call('create_subtask', { task: '<任务>' }, { sessionId: ROOM })).subtaskId)!;
@@ -143,13 +142,13 @@ describe('set_subtask_setting 经工具注册表与权限守卫', () => {
     const agentFields = fieldsPlugin('zz-agent', SCHEMA);
     const started = await startSettings({
       doc: { owners: [OWNER], ...doc },
+      rooms: { [ROOM]: '群' },
       plugins: [toolsPlugin, storagePlugin, authorityPlugin, subtask],
       fields: [agentFields.definition],
     });
     apps.push(started.app);
     const host = started.app.bind({ tools, authority });
     host.authority.use.setUserLevel(L1, 1);
-    await recordRoom(started.host.events.use, ROOM, '群');
     await started.sm.ensureSession(MINE, { name: '<我的>' }, { createdFrom: 'webui' });
     const mineChild = await started.sm.createChildSession(MINE, { name: '<子任务>' });
     const roomChild = await started.sm.createChildSession(ROOM, { name: '<子任务>' });

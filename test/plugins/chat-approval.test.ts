@@ -15,10 +15,10 @@ import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
-import { type App, definePlugin, provide } from '../../packages/core/src/index.js';
+import { type App, definePlugin, optional, provide } from '../../packages/core/src/index.js';
 import { OneBotV11 } from '../../packages/plugin-adapter-onebot/src/v11.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import chatApprovalPlugin from '../../packages/plugin-chat-approval/src/index.js';
@@ -38,7 +38,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
-import { seedRooms } from '../fixtures/rooms.js';
+import { roomAddress, seedRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -167,8 +167,11 @@ async function setup({
   const outbound: Array<{ message: OutgoingMessage; id: string }> = [];
   const adapterPlugin = definePlugin({
     name: '@test/chat-adapter',
-    uses: { provide, events },
-    apply: ({ provide, events }) => {
+    uses: { provide, events, sessionManager: optional(sessionManager) },
+    apply: ({ provide, events, sessionManager }) => {
+      /** 按会话记录认领：会话管理里记下的 onebot 房间（根会话） */
+      const owns = (id: string) =>
+        sessionManager.present && roomAddressOf(sessionManager.use.getSession(id))?.platform === 'onebot';
       provide.use(platform, {
         adapterName: 'chat',
         platform: 'onebot',
@@ -182,10 +185,10 @@ async function setup({
           : {}),
         getConnections: () => [],
         sendMessage: async () => {},
-        canHandle: id => id.startsWith('onebot:'),
+        canHandle: owns,
       });
       events.use.on('outbound:message', message => {
-        if (message.delivery || !message.sessionId.startsWith('onebot:')) return;
+        if (message.delivery || !owns(message.sessionId)) return;
         const id = `m${outbound.length + 1}`;
         outbound.push({ message, id });
         message.delivery = Promise.resolve(deliver(id, message));
@@ -405,7 +408,7 @@ async function setup({
 }
 
 /**
- * 审批服务是只记接入的替身。会话管理的入站监听排在聊天审批之后（聊天审批的插件 id 在前）。替身的在场只看最近一次在场上报
+ * 审批服务是只记接入的替身。会话表里预置群（旧写法 id），owner 与账号甲的私聊由用例找或建。替身的在场只看最近一次在场上报
  * 是不是在 presenceMs 之内。emit 发一条入站（缺省是 owner 经账号甲在私聊里说的），等相位链执行完毕
  */
 async function stubbed(presenceMs = 10 * MINUTE) {
@@ -414,6 +417,7 @@ async function stubbed(presenceMs = 10 * MINUTE) {
   await registerHubs(app);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   await app.plugin(memoryInMemoryPlugin);
+  await seedRooms(app.bind({ memory }).memory.use, { [GROUP]: '读书会' });
   const adapterPlugin = definePlugin({
     name: '@test/chat-adapter',
     uses: { provide },
@@ -468,7 +472,7 @@ async function stubbed(presenceMs = 10 * MINUTE) {
   for (const { name } of [...plugins, sessionManagerPlugin]) {
     expect(app.plugins.getPlugin(name)?.state, name).toBe('active');
   }
-  const host = app.bind({ events });
+  const host = app.bind({ events, sessionManager });
   let seq = 0;
   const emit = async (over: Partial<IncomingMessage>) => {
     await host.events.use.emit('inbound:message', {
@@ -482,7 +486,7 @@ async function stubbed(presenceMs = 10 * MINUTE) {
     });
     await settle();
   };
-  return { emit, attended };
+  return { emit, attended, sm: host.sessionManager.use };
 }
 
 /** 收集 run 期间逃逸成进程级未处理拒绝的错误 */
@@ -844,15 +848,21 @@ describe('接入与在场', () => {
     expect(await before.result).toContain(ABSENT);
     expect(s.requests()).toEqual([]);
 
-    await s.say('在吗', { sessionId: OWNER_DM_B, selfId: SELF_B });
+    // 适配器收到第一条私聊时先找或建会话，等它落定再交出这条消息
+    const sm = s.host.sessionManager.use;
+    const dm = sm.openRoom(roomAddress(OWNER_DM_B)).id;
+    expect(await sm.roomSettled(dm)).toBe(true);
+    await s.say('在吗', { sessionId: dm, selfId: SELF_B });
     s.call(undefined, OWNER_QQ, GROUP_B);
     const { message } = await s.requested();
-    expect(message.sessionId).toBe(OWNER_DM_B);
+    expect(message.sessionId).toBe(dm);
   });
 
-  it('会话管理的入站监听排在聊天审批之后：她第一次私聊这个账号，第一条消息照样建接入、上报在场', async () => {
+  it('她第一次私聊这个账号：适配器交出第一条消息之前已找或建会话、等它落定，这一条即建接入、上报在场', async () => {
     const s = await stubbed();
-    await s.emit({ sessionId: OWNER_DM, sessionType: 'private' });
+    const { id } = s.sm.openRoom(roomAddress(OWNER_DM));
+    expect(await s.sm.roomSettled(id)).toBe(true);
+    await s.emit({ sessionId: id, sessionType: 'private' });
     expect(s.attended).toEqual([{ who: OWNER_QQ, scope: { selfId: SELF }, presence: [true], left: false }]);
   });
 

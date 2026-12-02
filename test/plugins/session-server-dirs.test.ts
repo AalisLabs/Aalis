@@ -6,7 +6,7 @@ import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
 import { hanging } from '../fixtures/clearing.js';
 import { dir, projectSession, type ReachDirs, reachDirs, removeDirs, startReach } from '../fixtures/reach-host.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { openRoom } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -136,10 +136,10 @@ describe('workspace/dirs/add', () => {
   });
 
   it('不是登记着的工作区回 not-found，什么都不记：键对不上、聊天窗口的键（目录本身不能用时也先回这个）', async () => {
-    const { host, sm, c } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { sm, c } = await start();
+    const group = await openRoom(sm, GROUP);
     const notes = dir(join(dirs.base, 'code', 'notes'));
-    for (const key of ['workspace:zz-none', sm.placeOf(GROUP).key]) {
+    for (const key of ['workspace:zz-none', sm.placeOf(group).key]) {
       for (const path of [notes, '~']) {
         expect((await c.fail('workspace/dirs/add', { key, path })).data?.code, `${key} ${path}`).toBe('not-found');
       }
@@ -202,10 +202,10 @@ describe('workspace/dirs/remove', () => {
   });
 
   it('不是登记着的工作区回 not-found：键对不上、聊天窗口的键（那里记着这个目录也不去掉）；判目录还没回时取消登记做完了的同样回 not-found', async () => {
-    const { host, sm, c } = await start();
-    await recordRoom(host.events.use, GROUP);
+    const { sm, c } = await start();
+    const group = await openRoom(sm, GROUP);
     const notes = dir(join(dirs.base, 'code', 'notes'));
-    const window = sm.placeOf(GROUP);
+    const window = sm.placeOf(group);
     await sm.setExtraRoots(window, [notes]);
     for (const key of ['workspace:zz-none', window.key]) {
       expect((await c.fail('workspace/dirs/remove', { key, path: notes })).data?.code, key).toBe('not-found');

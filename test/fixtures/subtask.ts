@@ -39,6 +39,8 @@ export interface SubtaskHubOptions {
   /** assignModel 抛错 */
   assignFails?: boolean;
   plugins?: PluginDefinition[];
+  /** 会话表里预置的房间（旧写法 id → 名字），见 rooms 测试件的 seedRooms */
+  rooms?: Record<string, string | undefined>;
 }
 
 export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
@@ -114,6 +116,7 @@ export async function startSubtaskHub(opts: SubtaskHubOptions = {}) {
   const started = await startSettings({
     doc: { ...opts.doc, plugins: { ...opts.doc?.plugins, [subtask.name]: opts.config ?? {} } },
     settings: !opts.withoutSettings,
+    rooms: opts.rooms,
     first: [toolsPlugin, ...(opts.withoutGateway ? [] : [gatewayPlugin]), archivePlugin],
     plugins: [...(opts.plugins ?? []), subtask],
     fields: [agentPlugin],

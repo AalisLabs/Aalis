@@ -117,6 +117,8 @@ interface SessionInfo {
 
 建、删子会话时父会话的子会话列表也变了：子会话的 `session:created` 或 `session:deleted` 之后，父会话随后发一次 `session:updated`。会话列表据此更新父会话的子会话数（[plugin-session-server](../plugins/plugin-session-server.md) 的增量推送）。
 
+`openRoom` 建的房间的 `session:created` 在落定之内发（§2.1 的 `roomSettled`），删除在自己之内发 `session:deleted`（§2.5），两者都等监听器跑完：前者的监听器里等这个房间的落定或入站收录、后者的监听器里等按固定 id 建档的这个会话的入站收录，会与发射方互相等着。
+
 **只想监听这些事件**（而不调用服务）的插件也应当依赖本 `-api` 包——它锚定了 `import type {} from '@aalis/core'` 让 augmentation 生效（`index.ts`）。
 
 ### 2.4 插件按会话、按场所存的数据（`metadata`）

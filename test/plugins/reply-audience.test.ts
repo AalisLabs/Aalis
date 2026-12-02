@@ -173,8 +173,8 @@ describe('网关算聊天窗口', () => {
     await send(fromPrivate('<私聊>'));
     await send({ ...fromGroup('<定时提醒>'), source: 'scheduler' });
     expect(seen).toEqual([
-      { platform: 'onebot', type: 'channel', multiParty: true, undeclared: false, targetId: '40001:50001' },
-      { platform: 'onebot', type: 'private', multiParty: false, undeclared: false, targetId: '30001' },
+      { platform: 'onebot', type: 'channel', multiParty: true, targetId: '40001:50001' },
+      { platform: 'onebot', type: 'private', multiParty: false, targetId: '30001' },
       undefined,
     ]);
   });
@@ -254,6 +254,7 @@ describe('按会话的参数', () => {
           platformTypes: { onebot: { private: { [FLOW]: { audience: 'all', cooldownSeconds: 600 } } } },
         },
       },
+      rooms: [PRIVATE, GROUP],
     });
     await send(fromPrivate('<私聊 1>'));
     await reply(PRIVATE);

@@ -135,8 +135,9 @@ async function boot(
   if (opts.sessions) {
     host.provide.use(sessionManager, {
       getSession: (id: string) => sessionInfoOf(id),
-      recordInbound: async () => {},
+      recordInbound: async () => true,
       generationOf: (id: string) => generations.get(id) ?? 0,
+      isRetired: () => false,
     } as unknown as SessionManagerService);
   } else {
     host.provide.use(sessionManager, sessionTableManager([]));
@@ -1102,8 +1103,9 @@ describe('能停下一轮的', () => {
       {
         getSession: (id: string) => sessionInfoOf(id, id === child ? WEBUI.sessionId : undefined),
         listSessions: () => [],
-        recordInbound: async () => {},
+        recordInbound: async () => true,
         generationOf: () => 0,
+        isRetired: () => false,
       } as unknown as SessionManagerService,
       { priority: 1000 },
     );

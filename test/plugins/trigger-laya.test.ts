@@ -299,7 +299,8 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.media) host.provide.use(media, opts.media as never);
   // 同一激活登记多家：各给一个条目 id，list() 才分得清
   for (const [i, p] of (opts.personas ?? []).entries()) host.provide.use(persona, p, { entryId: `persona-${i}` });
-  if (opts.sessionManager) host.provide.use(sessionManager, opts.sessionManager as SessionManagerService);
+  if (opts.sessionManager)
+    host.provide.use(sessionManager, { isRetired: () => false, ...opts.sessionManager } as never);
   if (opts.authority) host.provide.use(authority, opts.authority as never);
   if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions), {});
   if (opts.process) host.provide.use(processService, opts.process);

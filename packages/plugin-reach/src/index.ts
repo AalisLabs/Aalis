@@ -273,7 +273,7 @@ async function run(caps: Caps): Promise<void> {
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       const { sessionId } = argv.session;
-      // 会话管理还没收录的会话先按 id 建档，目录记到它所在的场所上（空记录的场所是默认工作区）
+      // 会话表里没有的会话先按 id 建档，目录记到它所在的场所上（按 id 建出的空记录的场所是默认工作区）
       if (!sm.getSession(sessionId)) await sm.ensureSession(sessionId);
       const place = rootedPlace(sessionId);
       if (!place) throw new TextError(t('dirNoRoot'));

@@ -91,7 +91,7 @@ async function loadStack() {
   await app.plugin(createMockLLMPlugin({ responses: [callExec, { content: REPLY }], recorder }));
   await app.plugin(memoryInMemoryPlugin);
   await pluginsSettled(app);
-  // 房间先由原生入站收录过（预置进会话表）：选档读会话记下的出生平台，不看 id
+  // 房间是会话表里预置的记录（记齐了来源字段）：选档读会话记下的出生平台，不看 id
   await seedRooms(app.bind({ memory }).memory.use, { [GROUP]: '<群名>', [PRIVATE]: '<对端>' });
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(gatewayPlugin, {});

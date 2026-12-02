@@ -104,7 +104,7 @@ async function boot({
   const local = { id: LOCAL, children: [], status: 'waiting', config: {}, createdAt: 0, updatedAt: 0 };
   host.provide.use(sessionManager, {
     ...sessionTableManager([local, storedRoom(ROOM)]),
-    recordInbound: async () => {},
+    recordInbound: async () => true,
     generationOf: () => 0,
   } as never);
 

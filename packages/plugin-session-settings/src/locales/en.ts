@@ -42,7 +42,8 @@ export default defineLocale<Source>()({
   valueArgument:
     'Value: the rest of the command, split by the command rules: quote it if it has spaces, line breaks or quotes; quotes and backslashes follow the terminal rules of the host system; put -- before a value that starts with -. Write [] for an empty list or map and "" for empty text',
   authorityAbsent: 'Changing settings in chat needs the authority plugin',
-  notFiled: 'This session has not been recorded yet, so it has no place layer',
+  notFiled:
+    'Where this session came from is unknown (it is neither a chat-platform group or private chat nor created in the WebUI or terminal), so session settings give it no place layer',
   noPlatformType: 'This session has no chat window, so it belongs to no platform-type profile',
   placeLayer: '{layer} “{name}”',
   namedLayer: '{layer} “{name}”',

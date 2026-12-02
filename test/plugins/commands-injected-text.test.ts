@@ -51,7 +51,7 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
   host.provide.use(sessionManager, {
     getSession: (id: string) => (id === CHILD ? { id, parentId: PARENT, status: 'active' } : undefined),
     listSessions: () => [],
-    recordInbound: async () => {},
+    recordInbound: async () => true,
     generationOf: () => 0,
     createChildSession: async () => ({ id: CHILD }),
     updateSession: async () => {},

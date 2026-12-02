@@ -67,6 +67,7 @@ async function setup(opts: SetupOptions = {}) {
     host.provide.use(sessionManager, {
       getSession: (id: string) => table.get(id),
       listSessions: () => [...table.values()],
+      isRetired: () => false,
     } as never);
   }
   const described: string[] = [];

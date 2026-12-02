@@ -12,7 +12,7 @@ import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
   SESSION_PROTOCOL_VERSION,
   type SessionItem,
@@ -20,7 +20,7 @@ import {
 } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type BackgroundTaskService, backgroundTasks } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, type Logger, optional, provide, services } from '../../packages/core/src/index.js';
 import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import {
@@ -41,7 +41,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { openRoom, roomInbound, seedRooms } from '../fixtures/rooms.js';
 import { CLIENT, client, type Frame } from '../fixtures/session-client.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { ALL, fieldsPlugin } from '../fixtures/session-settings.js';
@@ -136,17 +136,18 @@ afterEach(async () => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-/** 显示名是文字对象的 OneBot 适配器，接管 id 以 prefix 开头的房间 */
-const adapterPlugin = (name: string, prefix: string, reusable = false) =>
+/** 显示名是文字对象的 OneBot 适配器，接管会话记下的账号是 account 的房间 */
+const adapterPlugin = (name: string, account: string, reusable = false) =>
   definePlugin({
     name,
     displayName: t('adapter'),
     reusable,
-    uses: { provide },
-    apply: ({ provide }) => {
+    uses: { provide, sessionManager: optional(sessionManager) },
+    apply: ({ provide, sessionManager }) => {
       provide.use(platform, {
         platform: 'onebot',
-        canHandle: (id: string) => id.startsWith(prefix),
+        canHandle: (id: string) =>
+          sessionManager.present && roomAddressOf(sessionManager.use.getSession(id))?.selfId === account,
         getConnections: () => [],
         sendMessage: async () => {},
       } as never);
@@ -206,6 +207,8 @@ async function setup({
   await registerHubs(app);
   const host = app.bind({ provide, events, hooks, services, sessionManager, sessionProtocol, approvals });
   const mem = fakeMemory();
+  // 会话表里预置的房间（旧写法 id）：两个适配器实例各接管一个
+  await seedRooms(mem, { [ROOM]: '读书会', [POOL_ROOM]: '群二' });
   host.provide.use(memory, mem as never);
   host.provide.use(storage, memoryStorage(new Map()));
   host.provide.use(authority, {
@@ -226,8 +229,8 @@ async function setup({
       chatDeleted: true,
     }),
   } satisfies Pick<CheckpointService, 'rollback' | 'rollbackWithChat'> as never);
-  await app.plugin(adapterPlugin('qq', 'onebot:10000:'));
-  await app.plugin(adapterPlugin('qq-pool', 'onebot:40000:', true), {}, 'qq-pool:work');
+  await app.plugin(adapterPlugin('qq', '10000'));
+  await app.plugin(adapterPlugin('qq-pool', '40000', true), {}, 'qq-pool:work');
   await app.plugin(sessionManagerPlugin, {});
   await registerFromDoc(app, store, sessionSettingsPlugin);
   await app.plugin(sessionServerPlugin, {});
@@ -253,8 +256,8 @@ async function setup({
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  await recordRoom(host.events.use, ROOM, '读书会');
-  await recordRoom(host.events.use, POOL_ROOM, '群二');
+  await roomInbound(host.sessionManager.use, ROOM);
+  await roomInbound(host.sessionManager.use, POOL_ROOM);
   /** 一条还没握手的连接 */
   const open = () => client(host.sessionProtocol.use, { identity: OWNER, surface: surfaces.webui as ApprovalSurface });
   const connect = async () => {
@@ -275,7 +278,7 @@ const usageLabels = (c: Client) =>
   c.notifications('item/completed').flatMap(({ item }) => (item.kind === 'usage' ? item.parts.map(p => p.label) : []));
 
 /**
- * 三处文字各自到了每条连接手里的样子：sessions/list 的分组名（结果）、sessions/changed 的分组名（连接级推送，收录一个新房间
+ * 三处文字各自到了每条连接手里的样子：sessions/list 的分组名（结果）、sessions/changed 的分组名（连接级推送，找或建一个新房间
  * 引出）、用量条目的分项名（会话推送）
  */
 async function observe(host: Host, conns: Client[]) {
@@ -283,7 +286,7 @@ async function observe(host: Host, conns: Client[]) {
     await c.call('sessions/watch', {});
     await c.subscribe(ROOM);
   }
-  await recordRoom(host.events.use, 'onebot:10000:group:3', '群三');
+  await openRoom(host.sessionManager.use, 'onebot:10000:group:3', '群三');
   await host.events.use.emit('token:usage', usage(t('part')));
   return Promise.all(
     conns.map(async c => ({

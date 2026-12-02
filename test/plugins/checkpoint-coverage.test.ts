@@ -56,26 +56,19 @@ async function setup() {
     doc: { plugins: { [CHECKPOINT]: { keepSessions: 0 } } },
     adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
     owners: [{ platform: 'onebot', userId: '30001' }],
+    // 两个群与两个私聊是会话表里预置的房间（旧写法 id）
+    rooms: Object.fromEntries([GROUP, OTHER_GROUP, OWNER_PRIVATE, OTHERS_PRIVATE].map(id => [id, undefined])),
     plugins: [store.plugin, checkpointPlugin],
   });
   apps.push(started.app);
-  /** 一条 IM 原生入站，会话管理据此收录这个房间 */
-  const im = (sessionId: string, userId: string) => {
-    const group = sessionId.includes(':group:') ? { groupId: sessionId.split(':').at(-1) } : {};
-    const sessionType = sessionId.includes(':group:') ? 'group' : 'private';
-    return started.inbound({ sessionId, platform: 'onebot', sessionType, ...group, userId, selfId: '10000' });
-  };
-  return { ...started, im, turn: turnsOf(started.app), recorded: store.recorded };
+  return { ...started, turn: turnsOf(started.app), recorded: store.recorded };
 }
 
 describe('默认只记受众只有 owner 的会话', () => {
   it('终端与 WebUI 会话、owner 自己的 IM 私聊记；群与别人的私聊不记，owner 从 WebUI 发进群的那一轮也不记', async () => {
-    const { sm, im, turn, recorded } = await setup();
+    const { sm, turn, recorded } = await setup();
     const cli = await sm.createSession({}, { createdFrom: 'cli' });
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
-    await im(GROUP, '30002');
-    await im(OWNER_PRIVATE, '30001');
-    await im(OTHERS_PRIVATE, '30002');
     await turn('t-cli', { sessionId: cli.id, platform: 'cli', userId: 'console' });
     await turn('t-webui', { sessionId: webui.id, platform: 'webui', userId: 'console' });
     await turn('t-owner-private', { sessionId: OWNER_PRIVATE, platform: 'onebot', userId: '30001' });
@@ -94,9 +87,7 @@ describe('默认只记受众只有 owner 的会话', () => {
   });
 
   it('coverage 在一个群的场所层设成「记」：只这个群记', async () => {
-    const { admin, im, turn, recorded } = await setup();
-    await im(GROUP, '30002');
-    await im(OTHER_GROUP, '30002');
+    const { admin, turn, recorded } = await setup();
     await admin.update(
       { layer: { scope: 'place', key: 'onebot:group:20001' } },
       { plugin: CHECKPOINT, key: 'coverage', value: 'all' },

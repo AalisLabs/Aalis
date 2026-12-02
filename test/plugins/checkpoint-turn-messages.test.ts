@@ -30,7 +30,7 @@ import {
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { seedRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -85,13 +85,14 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(memoryInMemoryPlugin);
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    // 群是会话表里预置的房间记录（旧写法 id）
+    if (room) await seedRooms(app.bind({ memory }).memory.use, { [session]: undefined });
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionSettingsPlugin, {});
     for (const name of [checkpointPlugin.name, agentPlugin.name, toolsPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
     const host = app.bind({ agent: agentService, tools, hooks, memory, messageArchive, checkpoint, events });
-    if (room) await recordRoom(host.events.use, session);
     const message = (content: string, extra: Partial<IncomingMessage> = {}): IncomingMessage => ({
       content,
       sessionId: session,

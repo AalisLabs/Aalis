@@ -6,6 +6,7 @@ import { sessionKind, sessionManager } from '../../packages/api-session-manager/
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
+import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 
 // 会话种类：入表时按父会话与出生平台推出并覆盖写入，调用方传的值与存储里的旧值都不采信。
 // 种类由纯函数 sessionKind 给出：子会话为 task，有出生平台为 room（含 owner 自己的私聊），其余为 owner。
@@ -27,7 +28,7 @@ async function setup(initial: Record<string, Record<string, unknown>> = {}) {
   await app.plugin(sessionManagerPlugin);
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
   if (state !== 'active') throw new Error(`session-manager 未激活（state=${state}）`);
-  return { sm: host.sessionManager.use, host };
+  return { app, sm: host.sessionManager.use, host };
 }
 
 describe('sessionKind', () => {
@@ -42,23 +43,23 @@ describe('sessionKind', () => {
 });
 
 describe('会话种类字段', () => {
-  it('WebUI 根会话与 cli-default 为 owner，子会话为 task；按原生入站建档的房间为 room，按 id 建档的不是', async () => {
-    const { sm, host } = await setup();
+  it('WebUI 根会话与 cli-default 为 owner，子会话为 task；找或建的房间为 room，按 id 建档的不是', async () => {
+    const { app, sm } = await setup();
+    await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
     const root = await sm.createSession({ name: '新会话' });
     const child = await sm.createChildSession(root.id, { name: '子会话' });
     const cli = await sm.ensureSession('cli-default');
     const byId = await sm.ensureSession('onebot:10000:group:20009');
-    await host.events.use.emit('inbound:message', {
-      content: '<占位>',
-      sessionId: GROUP,
-      platform: 'onebot',
-      sessionType: 'group',
-      groupId: '20001',
-    });
+    const room = sm.openRoom({ platform: 'onebot', selfId: '10000', type: 'group', targetId: '20001' });
 
-    expect([root.kind, child.kind, cli.kind, byId.kind]).toEqual(['owner', 'task', 'owner', 'owner']);
-    expect(sm.getSession(GROUP)?.kind).toBe('room');
-    expect((await sm.createChildSession(GROUP, { name: '子任务' })).kind).toBe('task');
+    expect([root.kind, child.kind, cli.kind, byId.kind, room.kind]).toEqual([
+      'owner',
+      'task',
+      'owner',
+      'owner',
+      'room',
+    ]);
+    expect((await sm.createChildSession(room.id, { name: '子任务' })).kind).toBe('task');
   });
 
   it('加载时不采信存储值：按父会话与出生平台重算', async () => {

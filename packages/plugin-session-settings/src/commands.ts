@@ -197,7 +197,7 @@ export class SettingsEditor {
 
   /**
    * 以 identity 的身份在 sessionId 这个会话里把 itemText 写到 layer 这一层（缺省本会话），值是 valueText 的文字读法。
-   * 会话管理还没收录的会话写本会话层之前先建档
+   * 会话表里没有的会话写本会话层之前先按 id 建档
    */
   async set(
     identity: Identity,

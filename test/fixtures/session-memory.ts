@@ -20,7 +20,7 @@ export function fakeMemory(
     places: table('places'),
     listMetadata: async (namespace: string) => [...table(namespace)].map(([key, data]) => ({ key, data })),
     commitMetadata: async (
-      ops: Array<{ op: string; namespace: string; key: string; data?: Record<string, unknown> }>,
+      ops: ReadonlyArray<{ op: string; namespace: string; key: string; data?: Record<string, unknown> }>,
     ) => {
       for (const o of ops) {
         if (o.op === 'put' && o.data) table(o.namespace).set(o.key, o.data);

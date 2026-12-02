@@ -180,8 +180,8 @@ const uses = {
   media: optional(media),
   storage: optional(storage),
   /**
-   * 认出子会话：它的出站没人认领时由这里认领；入站的发送者前缀按根会话的房间类别给（speakerOf）。不在时判不出，不认领，
-   * 入站一律写这条消息自己的说话人
+   * 认出子会话：它的出站没人认领时由这里认领；入站的发送者前缀按根会话的房间类别给（speakerOf）；删过、不会再回来的会话不往里写
+   * （isRetired）。不在时判不出，不认领，入站一律写这条消息自己的说话人；没有会话管理就没有删除，照常写
    */
   sessionManager: optional(sessionManager),
   /** 发送者前缀判谁是 owner、取 owner 在房间所在平台登记的账号；不在时没有人是 owner */
@@ -303,15 +303,19 @@ function createArchiveService(
    * 写一条进会话历史、发 message-archive:written，交回记下的那一条（写失败时以原因拒绝）。同一会话里按调用的先后一条接一条写，
    * 前一条写失败不拦后一条。要写的内容在调用时取走，轮到这一条时才取时间戳（wanted 是想要的，见 stamp），时间戳的先后就是调用的
    * 先后；at 给了时照用它、不取时间戳（补记在一到就记下的那一条的位置，见 complete）。定下限与写入固定当时选中的同一家记忆（一次
-   * 激活内胜者也可能换人：偏好变更、更高优先级的提供者登场），选不到时经业务句柄照常抛错
+   * 激活内胜者也可能换人：偏好变更、更高优先级的提供者登场），选不到时经业务句柄照常抛错。
+   * 删过、不会再回来的会话（会话管理的 isRetired）不写，交回 undefined：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。
+   * 经存档往会话历史里添一条的都经这里（一到就记、补成最终样子时改不到另记的、影子归档、她的输出、出站与平台通知），一条规则；
+   * 轮到写时才问，排在前面的写入期间开始的删除也算。按时间戳改写已有的一条（补成最终样子、补描述）不经这里：改不到时不添
    */
   function write(
     sessionId: string,
     message: Message,
     { wanted, at }: { wanted?: number; at?: number } = {},
-  ): Promise<Stamped> {
+  ): Promise<Stamped | undefined> {
     const entry = { ...message };
     return queued(sessionId, async () => {
+      if (sessionManager.present && sessionManager.use.isRetired(sessionId)) return undefined;
       const provider = memory.list().find(each => each.selected);
       if (provider) await floorIn(provider, sessionId);
       const stored = { ...entry, timestamp: at ?? stamp(sessionId, wanted) };
@@ -325,6 +329,7 @@ function createArchiveService(
 
   async function saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void> {
     const stored = await write(sessionId, message, { wanted: message.timestamp });
+    if (!stored) return;
     void announce(sessionId, stored);
     if (debugLogs && options?.debugLabel) {
       logger.use.debug(options.debugLabel);
@@ -489,21 +494,22 @@ function createArchiveService(
   /**
    * 记成这时的样子，不发 inbound:message:archived。没一到就记过的记一条新的（给了 turn 的记回合）；一到就记下的按那个时间戳补成现在
    * 的样子，那一条已不在（随消息历史清掉了、会话删了，或记忆换了一家）时在它到的位置另记：这个会话的时钟已过了这个时间戳（删了会话也
-   * 不归零），删掉它之后没有别的条目用它，不会撞上
+   * 不归零），删掉它之后没有别的条目用它，不会撞上。删过的会话不记，交回 undefined（见 write）
    */
   async function record(
     incoming: IncomingMessage,
     turn?: ArchiveTurn,
-  ): Promise<{ working: IncomingMessage; message: Stamped; content: string }> {
+  ): Promise<{ working: IncomingMessage; message: Stamped; content: string } | undefined> {
     const { recordedAt } = incoming;
     const { working, message: entry, content } = finalEntryOf(incoming, turn);
     const { sessionId } = working;
-    let message: Stamped;
+    let message: Stamped | undefined;
     if (recordedAt === undefined) message = await write(sessionId, entry);
     else {
       const replaced = (await memory.use.replaceMessageAt?.(sessionId, recordedAt, content, entry.metadata ?? {})) ?? 0;
       message = replaced > 0 ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
     }
+    if (!message) return undefined;
     if (debugLogs && working.attachments?.length) {
       logger.use.debug(
         `附件消息已写入记忆: session=${sessionId}, attachments=${working.attachments.length} | ${content}`,
@@ -536,17 +542,20 @@ function createArchiveService(
       const records = outboundRecords(msg).map(({ message, pending }) => ({
         pending,
         announced: write(sessionId, message).then(async stored => {
-          await announce(sessionId, stored);
+          if (stored) await announce(sessionId, stored);
           return stored;
         }),
       }));
       await Promise.all(records.map(({ announced }) => announced));
-      // 补描述等这一条的落库通知派发完再开始：改写通知赶在它前面到的话，收录它的一方（memory-vector）删不到还没收录的旧条目
+      // 补描述等这一条的落库通知派发完再开始：改写通知赶在它前面到的话，收录它的一方（memory-vector）删不到还没收录的旧条目。
+      // 没写（删过的会话）的不补
       records.forEach(({ pending, announced }) => {
         if (!pending) return;
         track(
           announced
-            .then(stored => describeLater(sessionId, stored, pending))
+            .then(async stored => {
+              if (stored) await describeLater(sessionId, stored, pending);
+            })
             .catch(err => {
               // 停用、停机时中止不是补不上：不告警
               if (!lifecycle.use.signal.aborted)
@@ -561,7 +570,10 @@ function createArchiveService(
       // 补不了的不一到就记（见契约），照旧在交给 archiveIncoming 时记
       if (memory.use.replaceMessageAt) {
         const { working, message } = entryOf(incoming, { arrived: true });
-        incoming.recordedAt = (await write(working.sessionId, message)).timestamp;
+        const stored = await write(working.sessionId, message);
+        // 删过的会话不记、不识别
+        if (!stored) return;
+        incoming.recordedAt = stored.timestamp;
       }
       // 附件一到就开始识别，在记下之后（识别读的前文截到这一条之前）。判定、交给 agent 与归档对同一条消息（同一个对象或它的展开
       // 拷贝）等它时命中这一次，出错由媒体服务记一条告警
@@ -576,7 +588,9 @@ function createArchiveService(
       // 补不了，等识别落定再记
       const patchable = !!memory.use.replaceMessageAt;
       if (recognized && !patchable) await recognized;
-      const { working, message, content } = await record(incoming, turn);
+      const recorded = await record(incoming, turn);
+      if (!recorded) return undefined;
+      const { working, message, content } = recorded;
       if (recognized && patchable) {
         track(
           recognized
@@ -613,6 +627,7 @@ function createArchiveService(
         },
         { wanted: opts.timestamp },
       );
+      if (!message) return null;
 
       if (debugLogs) {
         logger.use.debug(

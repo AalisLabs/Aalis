@@ -13,7 +13,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeSummaryLLM, setupSummary, systemOf } from '../fixtures/memory-summary.js';
-import { recordRoom } from '../fixtures/rooms.js';
+import { seedRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
 // 结构化摘要：两套模板按房间类别选。房间类别为 room 的根会话（多方窗口，或对端不是 owner 的一对一）用聊天模板，
@@ -45,6 +45,13 @@ async function setup({ withAuthority = true, todos }: { withAuthority?: boolean;
   const host = app.bind({ provide, events, memory, compression, sessionManager });
   await app.plugin(memoryInMemory);
   await app.plugin(messageArchive, { debugLogs: false });
+  // 会话表里预置的房间（旧写法 id）
+  await seedRooms(host.memory.use, {
+    [GROUP]: undefined,
+    [CHANNEL]: undefined,
+    [MEMBER_DM]: undefined,
+    [OWNER_DM]: undefined,
+  });
   await app.plugin(sessionManagerPlugin);
   if (withAuthority)
     host.provide.use(authority, {
@@ -54,7 +61,6 @@ async function setup({ withAuthority = true, todos }: { withAuthority?: boolean;
   if (todos) host.provide.use(todoList, { get: async () => todos, clear: async () => {} });
   await app.plugin(memorySummary);
   if (app.plugins.getPlugin(memorySummary.name)?.state !== 'active') throw new Error('plugin-memory-summary 未激活');
-  for (const id of [GROUP, CHANNEL, MEMBER_DM, OWNER_DM]) await recordRoom(host.events.use, id);
   const store = host.memory.use;
   const compressor = host.compression.use;
   /** 往会话里写一条消息再手动压缩，返回这次的摘要请求 */

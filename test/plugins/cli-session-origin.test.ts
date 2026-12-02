@@ -44,9 +44,23 @@ const onebotAdapter = definePlugin({
   },
 });
 
+/** 每一帧从这里画起 */
+const FRAME_SPLIT = '\x1b[?25l\x1b[H';
+const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
+
 async function setup(stored: Record<string, Record<string, unknown>> = {}, sessionId?: string) {
-  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-  cleanups.push(fakeTty(30, 100).restore);
+  const writes: string[] = [];
+  vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+    writes.push(String(chunk));
+    return true;
+  });
+  /** 最后一帧，去掉控制序列 */
+  const frame = () => {
+    const all = writes.join('');
+    return all.slice(Math.max(0, all.lastIndexOf(FRAME_SPLIT))).replace(ANSI_RE, '');
+  };
+  // 宽到聊天区的一行提示不折行
+  cleanups.push(fakeTty(30, 160).restore);
   const warns: string[] = [];
   const logger: Logger = {
     debug() {},
@@ -86,7 +100,7 @@ async function setup(stored: Record<string, Record<string, unknown>> = {}, sessi
     enterLine(text);
     await settle();
   };
-  return { sm, seen, sent, enterLine, say, warns };
+  return { sm, seen, sent, enterLine, say, warns, frame };
 }
 
 describe('终端的会话在入站之前建档', () => {
@@ -177,5 +191,20 @@ describe('终端的会话在入站之前建档', () => {
     const foreign = warns.filter(w => w.includes(`终端配置的会话 ${group}`));
     expect(foreign).toHaveLength(1);
     expect(foreign[0]).toContain('onebot');
+  });
+
+  it('配置的是网页新建的会话、它已删掉：这一行没有发出，聊天区写明会话已删除、去改 sessionId，不把它建回会话表', async () => {
+    const id = 'session-0000aaaa';
+    const web = { id, children: [], status: 'waiting', createdAt: 1, updatedAt: 1, createdFrom: 'webui' };
+    const { sm, sent, say, frame } = await setup({ [id]: { ...web, idGenerated: true } }, id);
+    await say('<第一条>');
+    await sm.deleteSession(id);
+
+    await say('<第二条>');
+
+    expect(sent).toEqual(['<第一条>']);
+    expect(sm.getSession(id)).toBeUndefined();
+    expect(sm.listSessions()).toEqual([]);
+    expect(frame()).toContain(`这一行没有发出：配置的会话 ${id} 已删除，不会再回来，改配置里的 sessionId`);
   });
 });

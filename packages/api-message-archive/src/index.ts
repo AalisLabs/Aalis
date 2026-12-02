@@ -50,6 +50,10 @@ export interface ArchiveNoticeOptions {
  * 之前的一代不会撞上同一个时间戳（删除之前一到就记下的话之后补的时候，按时间戳改不到新一代的哪一条）。同一会话的各条按调用的先后写进记忆、发
  * message-archive:written：这个会话里先调用的都写完、通知完，才取时间戳写这一条，时间戳的先后就是调用的先后。只有一处例外：
  * archiveIncoming 补一到就记下的那一条、那一条已被删掉时另记的一条不取时间戳，用那一条的（见 archiveIncoming）
+ *
+ * 删过、不会再回来的会话（api-session-manager 的 isRetired，轮到写时问）不往里添：删除的清理已经跑过或正在等着跑，写进去的之后没有
+ * 谁再清。各入口都一样，不写、不发写完与归档的通知：recordArrival 不写 recordedAt、不识别，archiveIncoming 回 undefined，archiveNotice
+ * 回 null。按时间戳改写已有的一条不算添。会话管理不在时没有删除，照常写
  */
 export interface MessageArchiveService {
   saveMessage(sessionId: string, message: Message, options?: { debugLabel?: string }): Promise<void>;
@@ -61,7 +65,7 @@ export interface MessageArchiveService {
    * processMessage，不等它）：之后对同一条消息（同一个对象或它的展开拷贝）要识别结果的一方（判定、输入阶段、archiveIncoming）命中
    * 这一次。
    *
-   * 空闲开话题的提示（triggerType 为 idle）不落档、不识别（同 archiveIncoming）
+   * 空闲开话题的提示（triggerType 为 idle）不落档、不识别（同 archiveIncoming）；删过的会话一样，不写 recordedAt
    */
   recordArrival(message: IncomingMessage): Promise<void>;
   /**

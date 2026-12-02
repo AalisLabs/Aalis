@@ -130,8 +130,6 @@ interface SetupOptions {
   noAuthority?: boolean;
   /** 不装会话管理 */
   noSessionManager?: boolean;
-  /** 会话表里预置的 IM 房间，缺省为群、owner 的私聊与别人的私聊 */
-  rooms?: string[];
   /** trigger-policy 的额外配置 */
   policy?: Record<string, unknown>;
 }
@@ -163,9 +161,8 @@ async function setup(opts: SetupOptions) {
       });
     },
   } as never);
-  const rooms = opts.rooms ?? [GROUP, OWNER_DM, OTHER_DM];
   host.provide.use(memory, {
-    ...fakeMemory(Object.fromEntries(rooms.map(id => [id, storedRoom(id)]))),
+    ...fakeMemory(Object.fromEntries([GROUP, OWNER_DM, OTHER_DM].map(id => [id, storedRoom(id)]))),
     getFullHistory: async () => [],
   } as never);
   host.provide.use(storage, memoryStorage(new Map()));
@@ -296,14 +293,6 @@ describe.each(TRIGGERS)('结构性放行（%s）', trigger => {
     expect(h.judged(GROUP)).toHaveLength(1);
     expect(h.judged(OTHER_DM)).toHaveLength(1);
     if (trigger === 'laya') expect(h.sidecarRequests()).toBe(2);
-  });
-
-  it('owner 第一次私聊（会话表里还没有这个房间）：会话管理在同一个入站事件上收录后即放行', async () => {
-    const h = await setup({ trigger, audience: 'all', rooms: [GROUP] });
-    h.flow().setMuted(OWNER_DM, 600, 'onebot');
-    await h.emit(fromOwnerDm(OWNER_DM, '在吗'));
-    expect(h.sm().getSession(OWNER_DM)?.originChat).toMatchObject({ multiParty: false, targetId: OWNER });
-    expect(h.dispatched(OWNER_DM)).toEqual(['在吗']);
   });
 
   it('不装 authority：owner 的 IM 私聊照常走全部相位，WebUI 会话照样放行', async () => {
