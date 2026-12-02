@@ -31,10 +31,10 @@ class ServiceUnavailableError extends Error {
     this.#origin = required ? { resources: scope.resources, name } : undefined;
   }
 
-  static missingIn(error: unknown, resources: Resources, required: readonly string[]): string | undefined {
+  static missingIn(error: unknown, resources: Resources): string | undefined {
     // 只认私有字段：品牌检查不经代理的陷阱，读原型就抛错的对象也照常判定为不是
     const origin = typeof error === 'object' && error !== null && #origin in error ? error.#origin : undefined;
-    return origin?.resources === resources && required.includes(origin.name) ? origin.name : undefined;
+    return origin?.resources === resources ? origin.name : undefined;
   }
 }
 
@@ -43,13 +43,7 @@ class ServiceUnavailableError extends Error {
  * 错误记着抛出它的那次激活：重抛上一次激活留下的错误，不会让这一次回到等待。
  * @internal
  */
-export function missingRequiredService(
-  error: unknown,
-  resources: Resources,
-  required: readonly string[],
-): string | undefined {
-  return ServiceUnavailableError.missingIn(error, resources, required);
-}
+export const missingRequiredService = ServiceUnavailableError.missingIn;
 
 /** 绑定只需要资源记录与服务读取，不持有整个激活或插件管理器。 */
 interface BindingScope {

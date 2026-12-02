@@ -9,7 +9,7 @@ import {
   type ServiceSelection,
   services,
 } from '../../packages/core/src/index.js';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
 interface Provider {
@@ -134,7 +134,7 @@ describe('follow 重入时的资源归属', () => {
     const { app, host, trace, live, released, attach } = makeWorld();
     // 公开的 lifecycle 没有关闭入口：要在 attach 执行期间同步定下关闭，只能拿内部激活记录。
     // 定下要关时同步设关闭标记，开始关在之后的微任务里：以下同步断言落在定下之后、关完之前
-    const activation = activationHost(app).create('watcher');
+    const activation = spawnActivation(activationHost(app), 'watcher');
     const ref = activationHost(app).bind(activation, { x: optional(svc) }).x;
     let closing!: Promise<void>;
     const off = ref.follow(provider => {

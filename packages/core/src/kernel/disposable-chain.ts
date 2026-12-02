@@ -96,11 +96,9 @@ export class DisposableChain {
   }
 
   /** 精确移除单个清理项（不执行）。链取走之后不起作用（见 disposeAsync） */
-  remove(fn: () => unknown): boolean {
+  remove(fn: () => unknown): void {
     const idx = this.#items.findIndex(e => e.fn === fn);
-    if (idx < 0) return false;
-    this.#items.splice(idx, 1);
-    return true;
+    if (idx >= 0) this.#items.splice(idx, 1);
   }
 
   get disposed(): boolean {

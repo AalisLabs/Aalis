@@ -7,7 +7,7 @@ declare module '@aalis/api-contributions' {
 import { describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { Registry } from '../../packages/plugin-contributions/src/index.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 
 // ════════════════════════════════════════════════════════════
 // 贡献点 '__t:lifecycle-point' 经真实的 declaration merging 登记进 @aalis/api-contributions 的 ContributionPointMap：
@@ -19,7 +19,7 @@ describe('contributions 门面：经 declaration merging 登记的贡献点', ()
   it('登记与退订对称；全局键与局部 id 往返不失真（id 含空格等字符）', async () => {
     const root = createActivationFixture();
     root.caps.provide.use(contributions, new Registry());
-    const p = root.host.create('p');
+    const p = spawnActivation(root.host, 'p');
     const bound = root.host.bind(p, { contributions }).contributions.use;
     const off = bound.contribute('__t:lifecycle-point', { id: 'a b', label: 'x' });
     expect(bound.collect('__t:lifecycle-point').map(entry => [entry.key, entry.spec.id])).toEqual([['p/a b', 'a b']]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { definePlugin, defineService, type Logger, optional, provide } from '../../packages/core/src/index.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
@@ -37,8 +37,8 @@ describe('binding cleanup boundaries', () => {
   it('跟随者的清理返回读 then 就抛错的对象：不挡别的跟随者换到新提供者，关闭照常清干净', async () => {
     const { host, activation } = createActivationFixture({ id: 'consumer' });
     const service = defineService<{ label: string }>('cleanup-result');
-    const first = host.create('first');
-    const second = host.create('second');
+    const first = spawnActivation(host, 'first');
+    const second = spawnActivation(host, 'second');
     const offA = host.bind(first, { provide }).provide.use(service, { label: 'A' });
     const { ref } = host.bind(activation, { ref: service });
     const active = new Set<string>();

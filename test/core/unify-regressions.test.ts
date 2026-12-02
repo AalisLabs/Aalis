@@ -11,7 +11,7 @@ import {
   lifecycle,
   provide,
 } from '../../packages/core/src/index.js';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -249,7 +249,7 @@ describe('等待业务交出来的 Promise', () => {
   it('清理回调里才登记的清理：就地执行，同样被等到', async () => {
     const w = world();
     const host = activationHost(w.app);
-    const activation = host.create('p');
+    const activation = spawnActivation(host, 'p');
     let finished = false;
     activation.resources.onDispose(() => {
       activation.resources.onDispose(async () => {

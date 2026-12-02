@@ -93,17 +93,17 @@ export class ServiceContainer {
     instance: unknown,
     contextId: string,
     owner: symbol,
-    options?: { priority?: number; label?: unknown; exclusive?: boolean; descriptor?: object; seat?: string },
+    options: { priority?: number; label?: unknown; exclusive?: boolean; descriptor?: object; seat?: string },
   ): () => boolean {
     // 空实现会骗过缺席判断；非有限 priority 相减得 NaN，比较器退到只比位次，排序失去全序
     if (instance === null || instance === undefined) {
       throw new Error('provide 的实现不能为空');
     }
-    if (options?.priority !== undefined && !Number.isFinite(options.priority)) {
+    if (options.priority !== undefined && !Number.isFinite(options.priority)) {
       throw new Error(`provide 的 priority 必须是有限数字（收到 ${String(options.priority)}）`);
     }
     let list = this.#entries.get(name);
-    if (list?.length && (options?.exclusive || list.some(entry => entry.exclusive))) {
+    if (list?.length && (options.exclusive || list.some(entry => entry.exclusive))) {
       throw coreFailure(`服务 "${name}" 为独占登记，不能添加另一个提供者`, 'exclusive-conflict', { service: name });
     }
     if (!list) {
@@ -112,13 +112,13 @@ export class ServiceContainer {
     }
     const entry: ServiceEntry = {
       instance,
-      exclusive: options?.exclusive,
-      priority: options?.priority ?? 0,
-      seat: options?.seat ?? '',
+      exclusive: options.exclusive,
+      priority: options.priority ?? 0,
+      seat: options.seat ?? '',
       contextId,
       owner,
-      label: options?.label,
-      descriptor: options?.descriptor,
+      label: options.label,
+      descriptor: options.descriptor,
     };
     list.push(entry);
     this.#owned.set(owner, (this.#owned.get(owner) ?? new Set<string>()).add(name));

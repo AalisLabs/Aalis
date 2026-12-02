@@ -10,7 +10,7 @@ import {
   optional,
   provide,
 } from '../../packages/core/src/index.js';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -137,7 +137,7 @@ describe('重入清理', () => {
     const w = world();
     const d = defineService<{ tag: string }>('zz-cp-reentrant');
     w.host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     const ref = activationHost(w.app).bind(activation, { ref: d }).ref;
     const live = new Set<string>();
     const off: () => void = ref.follow(p => {
@@ -154,7 +154,7 @@ describe('重入清理', () => {
 
   it('撤回途中调用另一个 track 句柄：关闭前登记的异步清理，关闭一定等到', async () => {
     const w = world();
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     const port = activationHost(w.app).bind(activation, {
       port: defineService<unknown, BindingPort<unknown>>('zz-cp-track', port => port),
     }).port;
@@ -181,7 +181,7 @@ describe('重入清理', () => {
 
   it('撤回的异步部分落定之后才进清理段', async () => {
     const w = world();
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     const port = activationHost(w.app).bind(activation, {
       port: defineService<unknown, BindingPort<unknown>>('zz-cp-track-order', port => port),
     }).port;
@@ -199,7 +199,7 @@ describe('重入清理', () => {
 
   it('清理段里才发起的异步撤回同样被等到', async () => {
     const w = world();
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     const port = activationHost(w.app).bind(activation, {
       port: defineService<unknown, BindingPort<unknown>>('zz-cp-track2', port => port),
     }).port;
@@ -281,7 +281,7 @@ describe('follow 的串行交接', () => {
       },
     });
     w.host.use(d, make('a', true), { entryId: 'root/a' });
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     activationHost(w.app)
       .bind(activation, { ref: d })
       .ref.follow(p => p.subscribe());
@@ -316,7 +316,7 @@ describe('follow 的串行交接', () => {
       },
     });
     w.host.use(d, make('a'), { entryId: 'root/a' });
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     activationHost(w.app)
       .bind(activation, { ref: d })
       .ref.follow(p => p.acquire());
@@ -339,7 +339,7 @@ describe('follow 的串行交接', () => {
     const d = defineService<{ tag: string }>('zz-cp-reject');
     const attached: string[] = [];
     w.host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     activationHost(w.app)
       .bind(activation, { ref: d })
       .ref.follow(p => {
@@ -359,7 +359,7 @@ describe('follow 的串行交接', () => {
     const gate = deferred();
     const attached: string[] = [];
     w.host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     activationHost(w.app)
       .bind(activation, { ref: d })
       .ref.follow(p => {
@@ -386,7 +386,7 @@ describe('follow 的串行交接', () => {
     const gate = deferred();
     const attached: string[] = [];
     w.host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(w.app).create('consumer');
+    const activation = spawnActivation(activationHost(w.app), 'consumer');
     const off = activationHost(w.app)
       .bind(activation, { ref: d })
       .ref.follow(p => {

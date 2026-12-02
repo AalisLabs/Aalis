@@ -9,7 +9,7 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { App, definePlugin, type Logger, services } from '../../packages/core/src/index.js';
 import { Registry as HookTable } from '../../packages/plugin-hooks/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 
 // ════════════════════════════════════════════════════════════
 // hooks 门面随插件激活的登记与撤回：经真实 App + plugin-hooks 驱动。
@@ -89,7 +89,7 @@ describe('hooks 门面：插件登记随卸载清扫', () => {
   it('middleware 不逐条进撤回链：登记与退订都不改变链长，登记随激活关闭整体切断', async () => {
     const root = createActivationFixture();
     root.caps.provide.use(hooks, new HookTable());
-    const child = root.host.create('plugin-a');
+    const child = spawnActivation(root.host, 'plugin-a');
     const caps = root.host.bind(child, { hooks });
     const trace = async () => {
       const data = { trail: [] as string[] };

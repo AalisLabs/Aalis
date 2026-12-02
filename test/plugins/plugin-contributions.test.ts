@@ -4,7 +4,7 @@ import { App, definePlugin } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { Registry } from '../../packages/plugin-contributions/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 
 // plugin-contributions 的登记表经 contributions 门面（归属表）使用：全局键、同键替换、随激活撤回。
 
@@ -26,7 +26,7 @@ function world() {
   });
   return {
     ...bind(root.activation),
-    at: (id: string) => bind(root.host.create(id)),
+    at: (id: string) => bind(spawnActivation(root.host, id)),
     close: (activation: Activation) => closeActivations(root.host, activation),
   };
 }

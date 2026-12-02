@@ -7,8 +7,8 @@ import type { Logger } from './logger.js';
  * afterCleanup：清理链之后收尾（同步）。
  */
 interface ResourceHooks {
-  afterCut?: () => Promise<unknown> | undefined;
-  afterCleanup?: () => void;
+  afterCut: () => Promise<unknown> | undefined;
+  afterCleanup: () => void;
 }
 
 /**
@@ -43,7 +43,7 @@ export class Resources {
   readonly #logger: Logger;
   readonly #hooks: ResourceHooks;
 
-  constructor(id: string, logger: Logger, hooks: ResourceHooks = {}) {
+  constructor(id: string, logger: Logger, hooks: ResourceHooks) {
     this.#id = id;
     this.#logger = logger;
     this.#hooks = hooks;
@@ -132,7 +132,7 @@ export class Resources {
   async close(): Promise<void> {
     this.abort();
     for (const cut of this.#cuts) cut();
-    const handover = this.#hooks.afterCut?.();
+    const handover = this.#hooks.afterCut();
     if (this.#initialization) await this.#initialization;
     if (handover) await handover;
     // 撤回段整体先于清理段：清理链逆序逐项等；撤回链各项的异步部分不逐项等，记进「进行中的工作」，在这一段结束前一并等。
@@ -141,7 +141,7 @@ export class Resources {
       await chain.disposeAsync();
       await this.#settle();
     }
-    this.#hooks.afterCleanup?.();
+    this.#hooks.afterCleanup();
   }
 
   /** 记一项进行中的工作（交来的 Promise 不拒绝）。关闭的各段不在调用方的栈上结束：同步段途中发起了关闭，拿到的句柄也来得及补登 */
@@ -184,7 +184,7 @@ export class Resources {
   }
 
   /** 绑定撤回排在用户清理之前（撤回段）；返回值原样交给撤回链等待。 */
-  trackWithdrawal(off: () => unknown, label?: string): () => unknown {
+  trackWithdrawal(off: () => unknown, label: string): () => unknown {
     const dispose = (): unknown => {
       this.withdrawals.remove(dispose);
       return off();

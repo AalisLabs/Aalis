@@ -102,7 +102,7 @@ export async function activatePlugin(entry: PluginRecord, deps: ActivationDeps):
       logger.debug(`插件 "${entry.instanceId}" 激活中止，此前已被定下要关:`, err);
       return;
     }
-    const missing = missingRequiredService(err, activation.resources, spec.required);
+    const missing = missingRequiredService(err, activation.resources);
     if (missing !== undefined) {
       logger.debug(`插件 "${entry.instanceId}" 初始化期间 required 服务不可用（缺 "${missing}"），清理后等待依赖恢复`);
     } else {

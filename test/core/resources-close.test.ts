@@ -49,7 +49,7 @@ describe('Resources 的关闭过程', () => {
     });
     life.signal.addEventListener('abort', () => void trace.push('abort'));
     life.onCut(() => void trace.push('cut'));
-    life.trackWithdrawal(() => trace.push('withdraw'));
+    life.trackWithdrawal(() => trace.push('withdraw'), 'withdraw');
     life.disposables.push(() => trace.push('first'));
     life.trackInitialization(
       initialization.promise.then(() => {
@@ -83,7 +83,10 @@ describe('Resources 的关闭过程', () => {
     const started = gate();
     const released = gate();
     const trace: string[] = [];
-    const life = new Resources('t', stubLogger(), { afterCleanup: () => void trace.push('finished') });
+    const life = new Resources('t', stubLogger(), {
+      afterCut: () => undefined,
+      afterCleanup: () => void trace.push('finished'),
+    });
     life.signal.addEventListener('abort', () => void trace.push('abort'));
     life.onCut(() => void trace.push('cut'));
     life.disposables.push(async () => {

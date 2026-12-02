@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type App, defineService, type Logger, optional, provide } from '../../packages/core/src/index.js';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
 /** 让手头排着的微任务都跑完：之后还没发生的，是在等别的事落定 */
@@ -67,7 +67,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const second = hub();
     if (present) publish.use(registry, first);
     const host = activationHost(app);
-    const ctx = host.create('consumer');
+    const ctx = spawnActivation(host, 'consumer');
     const bound = host.bind(ctx, { registry: optional(registry) }).registry;
     const off = bound.use.add({
       key: 'same',
@@ -94,7 +94,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = host.create('consumer');
+    const ctx = spawnActivation(host, 'consumer');
     const bound = host.bind(ctx, { registry }).registry;
     expect(() =>
       bound.use.add({
@@ -114,7 +114,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = host.create('consumer');
+    const ctx = spawnActivation(host, 'consumer');
     const bound = host.bind(ctx, { registry }).registry;
     let finish!: () => void;
     const pending = new Promise<void>(resolve => {
@@ -146,7 +146,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = host.create('consumer');
+    const ctx = spawnActivation(host, 'consumer');
     const bound = host.bind(ctx, { registry }).registry;
     bound.use.add({
       key: 'same',
@@ -167,7 +167,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = host.create('consumer');
+    const ctx = spawnActivation(host, 'consumer');
     const bound = host.bind(ctx, { registry }).registry;
     let reject!: (error: Error) => void;
     const pending = new Promise<void>((_resolve, rejectPromise) => {
@@ -197,7 +197,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = host.create('consumer');
+    const ctx = spawnActivation(host, 'consumer');
     const bound = host.bind(ctx, { registry }).registry;
     let finish!: () => void;
     const pending = new Promise<void>(resolve => {

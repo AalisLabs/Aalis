@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type App, defineService } from '../../packages/core/src/index.js';
-import { bindActivationFixture, closeActivations } from '../helpers/activation.js';
+import { bindActivationFixture, closeActivations, spawnActivation } from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 import { activationHost, createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
 
@@ -31,8 +31,8 @@ describe('清理身份与逻辑身份分离', () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
-    const left = bindActivationFixture(root.host, root.host.create('dup'));
-    const right = bindActivationFixture(root.host, root.host.create('dup'));
+    const left = bindActivationFixture(root.host, spawnActivation(root.host, 'dup'));
+    const right = bindActivationFixture(root.host, spawnActivation(root.host, 'dup'));
     left.caps.provide.use(defineService('svc'), { who: 'L' });
     right.caps.provide.use(defineService('svc'), { who: 'R' });
     await closeActivations(host, left.activation);
@@ -46,8 +46,8 @@ describe('清理身份与逻辑身份分离', () => {
     const root = bindActivationFixture(host, host.root);
     const registry = new HubRegistry();
     root.caps.provide.use(hub, registry);
-    const left = bindActivationFixture(root.host, root.host.create('dup'));
-    const right = bindActivationFixture(root.host, root.host.create('dup'));
+    const left = bindActivationFixture(root.host, spawnActivation(root.host, 'dup'));
+    const right = bindActivationFixture(root.host, spawnActivation(root.host, 'dup'));
     const leftHub = root.host.bind(left.activation, { hub }).hub;
     const rightHub = root.host.bind(right.activation, { hub }).hub;
     leftHub.use.add('x', 'L');
@@ -65,12 +65,12 @@ describe('清理身份与逻辑身份分离', () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
-    const old = bindActivationFixture(root.host, root.host.create('again'));
+    const old = bindActivationFixture(root.host, spawnActivation(root.host, 'again'));
     old.caps.provide.use(defineService('svc'), { gen: 1 });
     // 定下要关之后最早下一个微任务才开始关、撤回登记，新激活赶在它之前登记
     const closing = closeActivations(host, old.activation);
 
-    const fresh = bindActivationFixture(root.host, root.host.create('again'));
+    const fresh = bindActivationFixture(root.host, spawnActivation(root.host, 'again'));
     fresh.caps.provide.use(defineService('svc'), { gen: 2 });
 
     await closing;
@@ -84,7 +84,7 @@ describe('清理身份与逻辑身份分离', () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
-    const p = bindActivationFixture(root.host, root.host.create('prov'));
+    const p = bindActivationFixture(root.host, spawnActivation(root.host, 'prov'));
     p.caps.provide.use(defineService('llm'), { m: 'a' } as never, { entryId: 'prov/a' });
     p.caps.provide.use(defineService('llm'), { m: 'b' } as never, { entryId: 'prov/b' });
     expect(root.caps.services.use.all('llm')).toHaveLength(2);
@@ -95,7 +95,7 @@ describe('清理身份与逻辑身份分离', () => {
   it('关完的激活除名：它的身份不再被认作在册的激活', async () => {
     const app = mkApp();
     const host = activationHost(app);
-    const gone = host.create('gone');
+    const gone = spawnActivation(host, 'gone');
     expect(host.caller(gone.owner, 'probe')).toBe(gone);
     await closeActivations(host, gone);
     expect(() => host.caller(gone.owner, 'probe')).toThrow('不属于任何在册的激活');

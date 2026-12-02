@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defineService, type Logger, provide } from '../../packages/core/src/index.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 
 // 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理；then 读得到、一调就抛的，抛错不落在内核的
 // 调用栈上，当作撤回被拒记一条告警。follow 交给 attach 的句柄照常在换人、清理落定之后作废，不再打到已撤下的旧实例。
@@ -15,11 +15,11 @@ const weird = () =>
 function twoProviders(name: string, logger?: Logger) {
   const world = createActivationFixture({ logger });
   const svc = defineService<{ who(): string }>(name);
-  const a = world.host.create('a');
-  const b = world.host.create('b');
+  const a = spawnActivation(world.host, 'a');
+  const b = spawnActivation(world.host, 'b');
   world.host.bind(a, { provide }).provide.use(svc, { who: () => 'A' }, { priority: 2 });
   world.host.bind(b, { provide }).provide.use(svc, { who: () => 'B' }, { priority: 1 });
-  const selection = world.host.bind(world.host.create('c'), { svc }).svc;
+  const selection = world.host.bind(spawnActivation(world.host, 'c'), { svc }).svc;
   return { host: world.host, a, selection };
 }
 
@@ -129,7 +129,7 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
         },
       }),
     });
-    const user = world.host.create('user');
+    const user = spawnActivation(world.host, 'user');
     world.host.bind(user, { table }).table.use.add();
     await closeActivations(world.host, user);
     const rejected = warnings.filter(args => args.includes(boom));

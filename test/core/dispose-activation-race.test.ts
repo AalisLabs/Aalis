@@ -3,7 +3,7 @@ import { validateDefinition } from '../../packages/core/src/composition/plugin-d
 import { DefaultLogger, definePlugin, type Logger, lifecycle } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { activatePlugin, type PluginRecord, stateOf } from '../../packages/core/src/orchestration/plugin-activation.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ============================================================
@@ -49,7 +49,7 @@ function startPlugin(ctx: Activation, track: boolean) {
 describe('关闭与还没完成的初始化之间的竞态', () => {
   it('登记了初始化的激活：关完时，初始化里迟到登记的异步清理已经落定', async () => {
     const { host } = createActivationFixture();
-    const ctx = host.create('p');
+    const ctx = spawnActivation(host, 'p');
     const { applying, state, acquire, disposing, release } = startPlugin(ctx, true);
 
     // `acquire` 没放行，apply 必定停在获取里，此刻定下要关
@@ -73,7 +73,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
   it('反向验证：不登记初始化时关闭不等它，上一条的承诺落空（证明实现坏掉时上一条会失败）', async () => {
     const { host } = createActivationFixture();
-    const ctx = host.create('p');
+    const ctx = spawnActivation(host, 'p');
     const { applying, state, acquire, release } = startPlugin(ctx, false);
 
     // 没登记：关闭不等 apply，`acquire` 没放行也照样关完，承诺落空
@@ -89,7 +89,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
   it('apply 抛错也算落定，不把关闭卡住', async () => {
     const { host } = createActivationFixture();
-    const ctx = host.create('p');
+    const ctx = spawnActivation(host, 'p');
     const acquire = deferred();
     let released = false;
     const applying = (async () => {
@@ -111,7 +111,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
   it('根等名下的插件激活关完：插件的初始化与迟到登记的异步清理都落定之后，根才关完', async () => {
     const { host } = createActivationFixture();
-    const child = host.create('child');
+    const child = spawnActivation(host, 'child');
     const { applying, state, acquire, disposing, release } = startPlugin(child, true);
 
     const closing = closeActivations(host, host.root, child);

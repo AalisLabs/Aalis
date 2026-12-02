@@ -15,7 +15,10 @@ function world(options: { afterCleanup?: () => void } = {}) {
     error: (...args) => void warnings.push(args),
     child: () => logger,
   };
-  return { resources: new Resources('test', logger, options), warnings };
+  return {
+    resources: new Resources('test', logger, { afterCut: () => undefined, afterCleanup: () => {}, ...options }),
+    warnings,
+  };
 }
 
 describe('Resources', () => {
@@ -27,7 +30,7 @@ describe('Resources', () => {
     resources.onDispose(same);
     resources.onDispose(() => void calls.push('middle'));
     resources.onDispose(same)();
-    resources.trackWithdrawal(() => calls.push('withdraw'));
+    resources.trackWithdrawal(() => calls.push('withdraw'), 'withdraw');
     const off = resources.track(() => void calls.push('manual'), 'manual');
     off();
     expect(resources.withdrawals.labels()).not.toContain('manual');
@@ -86,7 +89,7 @@ describe('Resources', () => {
   it('手动摘掉的撤回项不执行；关完之后才登记的清理就地执行', async () => {
     const { resources } = world();
     let withdrawn = 0;
-    const off = resources.trackWithdrawal(() => withdrawn++);
+    const off = resources.trackWithdrawal(() => withdrawn++, 'withdraw');
     resources.withdrawals.remove(off);
     await resources.close();
     expect(withdrawn).toBe(0);

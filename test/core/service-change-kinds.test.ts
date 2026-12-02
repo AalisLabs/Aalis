@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DefaultLogger, defineService, provide, services } from '../../packages/core/src/index.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
+import { spawnActivation } from '../helpers/activation.js';
 
 describe('服务变更的通知带上是哪一种', () => {
   it('新登记带 registered，没在关的登记方自行撤回带 withdrawn（重复退订不通知）；改偏好、被定下要关的激活撤回自己的条目、开始关时的整体撤回不带', async () => {
@@ -9,7 +10,7 @@ describe('服务变更的通知带上是哪一种', () => {
     const host = new ActivationHost(new ServiceContainer(), log);
     const seen: unknown[][] = [];
     host.runtime.watchServices((name, change) => void seen.push([name, change]));
-    const activation = host.create('p');
+    const activation = spawnActivation(host, 'p');
     const caps = host.bind(activation, { provide, services });
     const [s, t, u] = ['s', 't', 'u'].map(name => defineService<object>(`kinds:${name}`));
     const off = caps.provide.use(s, {});

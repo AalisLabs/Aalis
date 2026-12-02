@@ -1,6 +1,6 @@
 import { definePlugin, defineService, lifecycle, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
 
@@ -23,7 +23,7 @@ describe('激活的并发关闭', () => {
     const log: string[] = [];
     const started = deferred();
     const release = deferred();
-    const child = host.create('slow-child');
+    const child = spawnActivation(host, 'slow-child');
     child.resources.onDispose(async () => {
       log.push('flush-start');
       started.resolve();
@@ -53,7 +53,7 @@ describe('激活的并发关闭', () => {
     const started = deferred();
     const release = deferred();
     const parent = rootActivation(app);
-    const child = host.create('child');
+    const child = spawnActivation(host, 'child');
     child.resources.onDispose(async () => {
       started.resolve();
       await release.promise;
@@ -79,7 +79,7 @@ describe('激活的并发关闭', () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const host = activationHost(app);
     let runs = 0;
-    const child = host.create('idempotent');
+    const child = spawnActivation(host, 'idempotent');
     child.resources.onDispose(async () => {
       runs++;
     });

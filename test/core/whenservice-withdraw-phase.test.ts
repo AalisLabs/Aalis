@@ -9,7 +9,7 @@ import {
   provide,
   services,
 } from '../../packages/core/src/index.js';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
@@ -215,7 +215,7 @@ describe('follow cleanup 走撤回段', () => {
   it('同一资源口复用一条撤回登记，手动退订的跟随者不再挂载', async () => {
     const { app, host } = makeApp();
     host.provide.use(svcDesc, {});
-    const activation = activationHost(app).create('p');
+    const activation = spawnActivation(activationHost(app), 'p');
     const ref = activationHost(app).bind(activation, { x: optional(svcDesc) }).x;
     const base = activation.resources.withdrawals.labels().length;
     let attached = 0;

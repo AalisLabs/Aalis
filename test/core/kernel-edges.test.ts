@@ -54,7 +54,7 @@ function world() {
 describe('Resources 每段结束前的等待', () => {
   it('清理链取走后迟到登记的异步清理同样在这一段结束前被等到', async () => {
     const { logger, warnings } = capture();
-    const life = new Resources('t', logger);
+    const life = new Resources('t', logger, { afterCut: () => undefined, afterCleanup: () => {} });
     const order: string[] = [];
     life.disposables.push(() => {
       life.disposables.push(() => sleep(5).then(() => void order.push('late')), 'late');

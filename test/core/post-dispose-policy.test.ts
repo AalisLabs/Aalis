@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DefaultLogger, defineService } from '../../packages/core/src/index.js';
-import { bindActivationFixture, closeActivations, createActivationFixture } from '../helpers/activation.js';
+import {
+  bindActivationFixture,
+  closeActivations,
+  createActivationFixture,
+  spawnActivation,
+} from '../helpers/activation.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 
 // ════════════════════════════════════════════════════════════
@@ -28,7 +33,7 @@ function makeWorld() {
   const registry = new HubRegistry();
   world.caps.provide.use(hub, registry);
   const make = (id: string) => {
-    const activation = world.host.create(id);
+    const activation = spawnActivation(world.host, id);
     return { ...bindActivationFixture(world.host, activation), hub: world.host.bind(activation, { hub }).hub };
   };
   return { make, lines, registry };

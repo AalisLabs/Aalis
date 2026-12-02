@@ -3,7 +3,7 @@ import { type Events, events } from '../../packages/api-events/src/index.js';
 import { App, definePlugin, type Logger, lifecycle, provide, services } from '../../packages/core/src/index.js';
 import eventsPlugin, { Bus } from '../../packages/plugin-events/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -101,7 +101,7 @@ describe('监听器归登记它的那次激活', () => {
   it('关闭时与服务登记同一拍切断：清理还没跑完的这段时间里，本激活的监听器已不再收到事件', async () => {
     const root = createActivationFixture();
     root.caps.provide.use(events, new Bus());
-    const dying = root.host.create('dying');
+    const dying = spawnActivation(root.host, 'dying');
     const caps = root.host.bind(dying, { events, lifecycle });
     const host = root.host.bind(root.activation, { events });
     let hits = 0;

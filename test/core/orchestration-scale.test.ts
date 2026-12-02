@@ -3,6 +3,7 @@ import { App, DefaultLogger, definePlugin, defineService, optional, provide } fr
 import { Resources } from '../../packages/core/src/infrastructure/resources.js';
 import { ActivationHost } from '../../packages/core/src/orchestration/activation-host.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
+import { spawnActivation } from '../helpers/activation.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -56,7 +57,7 @@ describe('互不依赖的插件变多时，定下要关的查表次数不按平�
     // 记谁等谁在 decide 的同步段里
     const lookups = async (count: number): Promise<number> => {
       const host = new ActivationHost(new ServiceContainer(), log);
-      for (let i = 0; i < count; i++) host.create(`p${i}`);
+      for (let i = 0; i < count; i++) spawnActivation(host, `p${i}`);
       const total = mapLookups(() => host.order.decide([...host.owners.values()], log));
       await host.root.closed;
       return total;

@@ -60,7 +60,7 @@ describe('DisposableChain', () => {
     const fn = () => order.push(99);
     chain.push(() => order.push(1));
     chain.push(fn);
-    expect(chain.remove(fn)).toBe(true);
+    chain.remove(fn);
     await chain.disposeAsync();
     expect(order).toEqual([1]);
   });

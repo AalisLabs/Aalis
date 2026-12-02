@@ -10,7 +10,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { ServiceContainer } from '../../packages/core/src/primitives/services.js';
-import { closeActivations, createActivationFixture } from '../helpers/activation.js';
+import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
@@ -113,7 +113,7 @@ describe('registrar：重入替换后续键不留孤儿', () => {
     const a = uniqueHub('A');
     const b = uniqueHub('B');
     host.use(slots, a, { priority: 1, entryId: 'root/a' });
-    const activation = activationHost(app).create('c');
+    const activation = spawnActivation(activationHost(app), 'c');
     const bound = activationHost(app).bind(activation, { slots }).slots;
     bound.use.add({ key: 't', body: 'v1' });
     expect(a.leftover()).toEqual(['t=v1']);
@@ -134,7 +134,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     const { app, host, warnings } = world();
     const d = defineService<{ tag: string }>('zz-bind-thenable-attach');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(app).create('c');
+    const activation = spawnActivation(activationHost(app), 'c');
     const ref = activationHost(app).bind(activation, { ref: d }).ref;
     const returned = new Promise<void>(() => {});
     const then = vi.spyOn(returned, 'then');
@@ -151,7 +151,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     const { app, host, warnings } = world();
     const d = defineService<{ tag: string }>('zz-bind-number-cleanup');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(app).create('c');
+    const activation = spawnActivation(activationHost(app), 'c');
     const ref = activationHost(app).bind(activation, { ref: d }).ref;
     // @ts-expect-error 非函数返回值不得当 cleanup
     ref.follow(() => 1);
@@ -168,7 +168,7 @@ describe('follow：只认函数当清理，别的返回值当作没有清理', (
     const { app, host, warnings } = world();
     const d = defineService<{ tag: string }>('zz-bind-object-cleanup');
     host.use(d, { tag: 'a' }, { entryId: 'root/a' });
-    const activation = activationHost(app).create('c');
+    const activation = spawnActivation(activationHost(app), 'c');
     const ref = activationHost(app).bind(activation, { ref: d }).ref;
     // @ts-expect-error 对象不得当 cleanup
     ref.follow(() => ({ close() {} }));
@@ -330,8 +330,8 @@ describe('provide：空实现与非有限 priority 拒绝', () => {
 
   it('ServiceContainer.register 同样拒空实现与非有限 priority', () => {
     const c = new ServiceContainer();
-    expect(() => c.register('x', null, 'id', OWNER)).toThrow('provide 的实现不能为空');
-    expect(() => c.register('x', undefined, 'id', OWNER)).toThrow('provide 的实现不能为空');
+    expect(() => c.register('x', null, 'id', OWNER, {})).toThrow('provide 的实现不能为空');
+    expect(() => c.register('x', undefined, 'id', OWNER, {})).toThrow('provide 的实现不能为空');
     expect(() => c.register('x', { v: 1 }, 'id', OWNER, { priority: Number.NaN })).toThrow(
       'provide 的 priority 必须是有限数字（收到 NaN）',
     );
@@ -355,13 +355,13 @@ describe('uses 里同一服务既 required 又 optional：关闭先后按 requir
   it('同一份 uses 里 required 与 optional 不论谁在前，提供者都等它关完；只 optional 的不等', async () => {
     const { host } = createActivationFixture();
     const svc = defineService<{ v: number }>('t:dual-use');
-    const provider = host.create('provider');
+    const provider = spawnActivation(host, 'provider');
     host.bind(provider, { provide }).provide.use(svc, { v: 1 });
-    const both = host.create('both');
+    const both = spawnActivation(host, 'both');
     host.bind(both, { a: svc, b: optional(svc) });
-    const bothOptionalFirst = host.create('both-optional-first');
+    const bothOptionalFirst = spawnActivation(host, 'both-optional-first');
     host.bind(bothOptionalFirst, { b: optional(svc), a: svc });
-    const onlyOptional = host.create('only-optional');
+    const onlyOptional = spawnActivation(host, 'only-optional');
     host.bind(onlyOptional, { b: optional(svc) });
     const consumers = [both, bothOptionalFirst];
     host.order.decide([provider, ...consumers, onlyOptional], new DefaultLogger('test', 'error'));
@@ -382,9 +382,9 @@ describe('提供者开始关时等挂在它服务上的跟随者交接落定', (
       const registry = port.registrar({ key: (x: string) => x, register: (p, x: string) => p.add(x) });
       return { add: (x: string) => void registry.add(x) };
     });
-    const provider = host.create('provider');
+    const provider = spawnActivation(host, 'provider');
     const off = host.bind(provider, { provide }).provide.use(hub, { add: () => () => pending });
-    const consumer = host.create('consumer');
+    const consumer = spawnActivation(host, 'consumer');
     host.bind(consumer, { h: hub }).h.use.add('k');
     off();
     const started = deferred();

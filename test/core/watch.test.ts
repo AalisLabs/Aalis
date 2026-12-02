@@ -483,7 +483,7 @@ describe('订阅的摘除', () => {
   }
 
   it('退订把订阅从来源上摘掉，重复退订无害', () => {
-    const resources = new Resources('r', quiet);
+    const resources = new Resources('r', quiet, { afterCut: () => undefined, afterCleanup: () => {} });
     const { hooked, hook } = source();
     const off = resources.watch('x', hook, () => {});
     expect(hooked.size).toBe(1);
@@ -494,7 +494,7 @@ describe('订阅的摘除', () => {
   });
 
   it('没退订的订阅在关闭的撤回段摘掉', async () => {
-    const resources = new Resources('r', quiet);
+    const resources = new Resources('r', quiet, { afterCut: () => undefined, afterCleanup: () => {} });
     const { hooked, hook } = source();
     resources.watch('x', hook, () => {});
     await resources.close();

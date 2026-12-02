@@ -30,10 +30,14 @@ export async function closeActivations(host: ActivationHost, ...batch: Activatio
   await Promise.all(batch.map(activation => activation.closed));
 }
 
+/** 建一个插件激活：日志器按 id 从根派生，关完时不另做什么 */
+export function spawnActivation(host: ActivationHost, id: string): Activation {
+  return host.create(id, host.root.logger.child(id), () => {});
+}
+
 export function createActivationFixture(options: { id?: string; logger?: Logger } = {}) {
-  // 与 App 构造同一包法：注入的 logger 出错不传进 core
   const log = options.logger ?? new DefaultLogger('test', 'error');
   const host = new ActivationHost(new ServiceContainer(), log);
-  const activation = options.id && options.id !== 'root' ? host.create(options.id) : host.root;
+  const activation = options.id && options.id !== 'root' ? spawnActivation(host, options.id) : host.root;
   return bindActivationFixture(host, activation);
 }

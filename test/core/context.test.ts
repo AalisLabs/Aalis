@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, definePlugin, defineService, type Logger, provide, services } from '../../packages/core/src/index.js';
-import { bindActivationFixture, closeActivations, createActivationFixture } from '../helpers/activation.js';
+import {
+  bindActivationFixture,
+  closeActivations,
+  createActivationFixture,
+  spawnActivation,
+} from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { HubRegistry, hub } from '../helpers/hub.js';
 
@@ -151,7 +156,7 @@ describe('Activation ownership / dispose', () => {
   it('fork 共享服务容器但拥有独立 disposables', async () => {
     const ctx = makeFixture();
     ctx.caps.provide.use(defineService('__shared'), { v: 1 });
-    const child = bindActivationFixture(ctx.host, ctx.host.create('child'));
+    const child = bindActivationFixture(ctx.host, spawnActivation(ctx.host, 'child'));
     expect(child.caps.services.use.get('__shared')).toEqual({ v: 1 });
     await closeActivations(ctx.host, child.activation);
     // 关掉子激活不会清父级服务
@@ -309,7 +314,7 @@ describe('follow 多 provider', () => {
     const cleaned: string[] = [];
 
     ctx.caps.provide.use(defineService('__llm'), { id: 'default' }, { priority: 50 });
-    const child = bindActivationFixture(ctx.host, ctx.host.create('plugin-alt'));
+    const child = bindActivationFixture(ctx.host, spawnActivation(ctx.host, 'plugin-alt'));
     child.caps.provide.use(defineService('__llm'), { id: 'alt' }, { priority: 0 });
 
     ctx.host.bind(ctx.activation, { ref: defineService<{ id: string }>('__llm') }).ref.follow(svc => {
@@ -438,7 +443,7 @@ describe('激活关闭的不变量', () => {
     const root = makeFixture();
     const seen: string[] = [];
     root.host.runtime.watchServices(name => void seen.push(name));
-    const child = bindActivationFixture(root.host, root.host.create('plugin-a'));
+    const child = bindActivationFixture(root.host, spawnActivation(root.host, 'plugin-a'));
     const off = child.caps.provide.use(defineService('__t:svc'), { v: 1 });
     root.caps.services.use.prefer('__t:svc', 'plugin-a');
     root.caps.services.use.unprefer('__t:svc');
@@ -451,7 +456,7 @@ describe('激活关闭的不变量', () => {
   it('onDispose 执行时：服务已不可取、归属表登记已不可见（撤回先于清理链）', async () => {
     const root = makeFixture();
     root.caps.provide.use(hub, new HubRegistry());
-    const ctx = bindActivationFixture(root.host, root.host.create('plugin-a'));
+    const ctx = bindActivationFixture(root.host, spawnActivation(root.host, 'plugin-a'));
     let release!: () => void;
     const gate = new Promise<void>(r => {
       release = r;

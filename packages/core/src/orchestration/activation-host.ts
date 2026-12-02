@@ -65,10 +65,10 @@ export class ActivationHost {
   }
 
   /**
-   * 插件激活：位次是它的 id。日志器由调用方备好时这里不执行外来代码。closed 在它关完的那一刻同步调用：
+   * 插件激活：位次是它的 id。日志器由调用方备好，这里不执行外来代码。closed 在它关完的那一刻同步调用：
    * 这时它已除名，等它的激活已得知
    */
-  create(id: string, logger: Logger = this.root.logger.child(id), closed?: () => void): Activation {
+  create(id: string, logger: Logger, closed: () => void): Activation {
     return this.#make(id, logger, id, closed);
   }
 

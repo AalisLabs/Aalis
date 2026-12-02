@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { BindingPort, ServiceSelection } from '../../packages/core/src/index.js';
 import { type App, definePlugin, defineService, type Logger, provide } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
-import { closeActivations } from '../helpers/activation.js';
+import { closeActivations, spawnActivation } from '../helpers/activation.js';
 import { deferred } from '../helpers/deferred.js';
 import { activationHost, createInspectableApp } from '../helpers/inspectable-app.js';
 
@@ -54,7 +54,7 @@ function world() {
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */
   const create = (id: string): Activation => {
-    const activation = activationHost(app).create(id);
+    const activation = spawnActivation(activationHost(app), id);
     created.push(activation);
     return activation;
   };
