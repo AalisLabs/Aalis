@@ -1,17 +1,7 @@
-// ----- App 服务接口 -----
+// ----- 插件管理面的接口 -----
 
 import type { PluginEntry, PluginState } from './plugin.js';
 import type { PluginDefinition } from '../composition/plugin-definition.js';
-
-/**
- * App 生命周期接口
- *
- * 管理类插件在 uses 里声明 `appService` 获取，用于触发应用级操作，无需直接导入 App 类。
- */
-export interface AppService {
-  /** 停止应用 */
-  stop(): Promise<void>;
-}
 
 /** 插件管理面 getStatus 返回的一条：一个插件实例此刻的状态 */
 export interface PluginStatusEntry {

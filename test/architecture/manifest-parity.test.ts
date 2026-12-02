@@ -27,7 +27,7 @@ const depNames = (uses: Uses, required: boolean): string[] =>
 
 /**
  * core 内置五项的描述符集合，和第三方共同参与依赖声明。增删内置能力必须同步更新本清单。
- * app / plugins 是宿主管理面的普通服务；events / hooks / contributions / host-config / plugin-source
+ * plugins 是宿主管理面的普通服务；events / hooks / contributions / host-config / plugin-source
  * 由插件或宿主提供，都不在此列。
  */
 const CORE_SERVICE_NAMES = ['config', 'lifecycle', 'logger', 'provide', 'services'] as const;

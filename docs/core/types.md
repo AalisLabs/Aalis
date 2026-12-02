@@ -135,7 +135,7 @@ function optional<P, B>(descriptor: ServiceDescriptor<P, B>): OptionalUse<P, B>;
 
 值导出（插件放进 `uses`）：`lifecycle`、`logger`、`config`、`provide`、`services`。`events` / `hooks` / `contributions` 不在 core，从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入。
 
-宿主服务：`appService`、`pluginsService`。两类都由根激活经 `provide` 独占登记，共用同一套服务协议，都须显式 `uses`；上面五项的提供者按调用方激活交出接口，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
+宿主服务：`pluginsService`。两类都由根激活经 `provide` 独占登记，共用同一套服务协议，都须显式 `uses`；上面五项的提供者按调用方激活交出接口，见 [内置服务的登记](service.md#内置服务的登记)。配置文档的 `hostConfig` 在 `@aalis/api-host-config`，由宿主提供。
 
 ```typescript
 interface LifecycleCap {
@@ -158,7 +158,7 @@ type Provide = <D extends ServiceDescriptor<any, any>>(
 ) => () => void;
 ```
 
-`AppService` / `PluginManagerService` 见 [app.md](app.md)、[plugin.md](plugin.md)。五个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都立即返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
+`PluginManagerService` 见 [plugin.md](plugin.md)。五个管理动作返回 `Promise<boolean>`：正常运行中 false = 主体不在注册表或被状态 / 政策挡下（含定义或实例 id 校验失败），true = 请求已受理，含幂等；正常运行中对正在卸载的实例再调 `unload`，会等那一次卸载做完。自进入停机态起新发起的五个动作都立即返回 false，不改条目状态或配置，也不再拿下谁；关闭由这次停机负责，完整完成信号是 `app.stop()`。每个动作只等自己这一件，各自等到什么见 [plugin.md](plugin.md) 的管理动作口径。
 
 ---
 

@@ -18,7 +18,6 @@
 
 | 服务名 | 提供方插件 | 内存态内容 | 持久化来源 | 重载是否保留 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `app` | `@aalis/core` | App 实例 | n/a | n/a | 由 host 注入，永不重载 |
 | `plugins` | `@aalis/core` | PluginManager | n/a | n/a | 由 host 注入，永不重载 |
 | `host-config` | `@aalis/runtime`（宿主） | 配置文档与密钥存储 | `aalis.config.yaml`、`secrets.yaml` | n/a | 由宿主在根上提供，永不重载；改插件配置用 `applyPluginConfig`（运行态、文档、密钥与落盘一步完成）；启停等管理动作不写文档，要跨重启保留由调用方写文档后 `save()` |
 | `events` | `@aalis/plugin-events` | 监听器表 | n/a | 否（由登记方重建） | 没有别的站得住的提供者时，重载时必选依赖它的插件先关完，它重新发布服务之后各自重新激活并重新登记；每条登记按登记方的位次落回原处，次序与冷启动相同 |

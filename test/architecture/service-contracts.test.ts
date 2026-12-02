@@ -193,9 +193,9 @@ function readManifests(): Map<string, Manifest> {
 describe('每个服务名只有一处 defineService', () => {
   const { byName, dynamic } = scanDefinitions();
 
-  it('扫描面覆盖契约包、插件就地定义、core 内置五项与宿主两项', () => {
+  it('扫描面覆盖契约包、插件就地定义、core 内置五项与插件管理服务', () => {
     expect(byName.size).toBeGreaterThan(40);
-    for (const name of ['lifecycle', 'logger', 'config', 'provide', 'services', 'app', 'plugins']) {
+    for (const name of ['lifecycle', 'logger', 'config', 'provide', 'services', 'plugins']) {
       expect(byName.has(name), `core 的 ${name} 应被识别`).toBe(true);
     }
     expect(byName.get('user-relation')).toEqual([expect.stringMatching(/^packages\/api-user-relation\/src\//)]);

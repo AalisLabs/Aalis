@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
-import { App, appService, defineService, lifecycle, pluginsService, provide } from '../../packages/core/src/index.js';
+import { App, defineService, lifecycle, pluginsService, provide } from '../../packages/core/src/index.js';
 import { hostedApp, tempConfig } from '../fixtures/app.js';
 
 /**
@@ -64,10 +64,9 @@ describe('App 生命周期', () => {
     }
   });
 
-  it('内置 app / plugins 服务经描述符可取', () => {
+  it('内置 plugins 服务经描述符可取', () => {
     const app = new App({ logLevel: 'error' });
-    const host = app.bind({ appService, pluginsService });
-    expect(host.appService.present).toBe(true);
+    const host = app.bind({ pluginsService });
     expect(host.pluginsService.present).toBe(true);
     expect(host.pluginsService.use.getStatus()).toEqual(app.plugins.getStatus());
   });

@@ -33,7 +33,6 @@ const HOST_SERVICES = new Set([
   'config',
   'provide',
   'services',
-  'app',
   'plugins',
   'host-config',
   'host-paths',

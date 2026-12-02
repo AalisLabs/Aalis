@@ -38,7 +38,6 @@ const RUNTIME_EXPORTS = [
   'App',
   'DefaultLogger',
   'LogHub',
-  'appService',
   'config',
   'definePlugin',
   'defineService',

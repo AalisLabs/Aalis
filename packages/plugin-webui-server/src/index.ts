@@ -40,7 +40,6 @@ import {
   webuiServer,
 } from '@aalis/api-webui';
 import {
-  appService,
   type BoundOf,
   config,
   definePlugin,
@@ -1212,8 +1211,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
         }
         logger.use.info(`访问凭据已写入: ${accessFileUri}（绝对路径: ${absHint}）`);
       });
-      // 记的是宿主实例本身（业务句柄每次激活各一个，认不出同一个宿主）
-      const host = services.use.get(appService);
+      // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
+      const host = services.use.get(pluginsService);
       if (uiConfig.autoOpen && (tokenFresh || !host || !browserOpenedFor.has(host))) {
         if (host) browserOpenedFor.add(host);
         openBrowser(accessUrl, caps.process.use);

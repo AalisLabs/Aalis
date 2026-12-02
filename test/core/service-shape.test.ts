@@ -3,7 +3,6 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   App,
-  appService,
   config,
   definePlugin,
   defineService,
@@ -95,7 +94,6 @@ describe('两层形状', () => {
       config,
       provide,
       services,
-      appService,
       pluginsService,
       kv,
       custom,

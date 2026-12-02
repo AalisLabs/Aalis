@@ -31,7 +31,7 @@ describe('内置服务与第三方同一种登记', () => {
   it('五项都由根激活独占登记，第三方不能顶替，服务页看到的元数据与宿主服务同形', () => {
     const app = world();
     const host = app.bind({ provide, services });
-    for (const name of [...BUILTINS, 'app', 'plugins']) {
+    for (const name of [...BUILTINS, 'plugins']) {
       expect(host.services.use.inspect(name), name).toEqual([
         expect.objectContaining({ contextId: 'root', exclusive: true }),
       ]);

@@ -83,11 +83,10 @@ export default definePlugin({
 
 事件（`events`）、钩子（`hooks`）与贡献点（`contributions`）不是 Core 基础服务，由插件 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供，描述符从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 
-宿主管理面另有两个服务，同样由根激活独占登记、通过 `uses` 声明：
+宿主管理面另有一个服务，同样由根激活独占登记、通过 `uses` 声明：
 
 | 描述符 | 服务名 | 说明 |
 |---|---|---|
-| `appService` | `app` | 停机 |
 | `pluginsService` | `plugins` | 插件管理动作与状态 |
 
 宿主还可以在根上提供自己的服务，core 不保证它们在场，插件宜以 `optional` 声明并在缺席时降级。Node 宿主 `@aalis/runtime` 的 `startAalis` 提供六项：
@@ -274,7 +273,7 @@ lifecycle.use.onDispose(async () => {
 
 required 互相等（成环）的几个合成一组：一起等组外的使用方，同一个同步段里一起开始关，彼此不排先后，并告警；这几个清理时对方的服务已不在。只靠 optional 连成的环不算环。一个激活迟迟关不完，只拖住等它的提供者与宿主的根（required 这些提供者的登记要等提供者回来才再起），不拖住别的激活。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）与它一起被定下要关，上述先后同样成立；提供者因 required 依赖丢失被拿下、或发布服务之后初始化失败回滚时同此；这覆盖动作发起时处于 active 或仍在初始化的插件；之前已被别的动作定下要关、还没关完、required 它所发布服务的插件，提供者同样等它关完。提供者开始关的那一刻，挂在它所提供服务上的 `follow` 就地被驱动交接，旧清理落定之后提供者才清理：跟随方已被定下要关、还没开始关的也一样，这一条 `follow` 的清理因此可能早于跟随方自己开始关。这里保证的是框架的调用顺序与等待：插件若在清理中自行撤回服务或关闭连接，框架无法维持该实现可用；业务交接仍须返回可等待的 Promise，并处理失败。
 
-关闭回调不能等待要等本激活关完才落定的事。例如在 `onDispose` 中 `await app.stop()`（或返回这个 Promise）：停机要等这次清理完成，清理又在等停机完成，两者就会互等。别处的调用者仍可 `await app.stop()` 等实际关闭完成；重复调用拿到同一次停机，不会提前兑现。对本插件 required 的提供者（直接 required，或隔着别的插件）做管理动作同理：提供者等本插件关完才开始关，在 `onDispose` 里 await 它会互等。对别的插件的管理动作在这里等也可能互等，`onDispose` 里要发起管理动作就不要等它；跟随（`follow`）的清理里同样不要等对被跟随的提供者的管理动作，也不要等本激活的 `signal`：被跟随的提供者开始关时先等这次清理落定，那时本激活可能还没开始关、`signal` 还没断，它若正 required 着本激活发布的服务，两边互等。调用约束见 [插件管理](plugin.md) 的管理动作口径。
+关闭回调不能等待要等本激活关完才落定的事。例如宿主代码在登记到根激活上的 `onDispose` 中 `await app.stop()`（或返回这个 Promise）：停机要等这次清理完成，清理又在等停机完成，两者就会互等。别处的调用者仍可 `await app.stop()` 等实际关闭完成；重复调用拿到同一次停机，不会提前兑现。对本插件 required 的提供者（直接 required，或隔着别的插件）做管理动作同理：提供者等本插件关完才开始关，在 `onDispose` 里 await 它会互等。对别的插件的管理动作在这里等也可能互等，`onDispose` 里要发起管理动作就不要等它；跟随（`follow`）的清理里同样不要等对被跟随的提供者的管理动作，也不要等本激活的 `signal`：被跟随的提供者开始关时先等这次清理落定，那时本激活可能还没开始关、`signal` 还没断，它若正 required 着本激活发布的服务，两边互等。调用约束见 [插件管理](plugin.md) 的管理动作口径。
 
 异步清理逐项等到落定，没有时限。清理要等的事（网络请求、子进程）让它理会本激活的 `signal`、尽快结束，清理等它做完；不要自己设时限、到时放手：放手之后那件事还在后台跑，而这次激活已经显示关完。一个插件的清理不返回，它一直显示 `deactivating`，等它的提供者、宿主的根与 `App.stop()` 都一直等着；Node 宿主给停机设的等待上限见 [Node 宿主](../architecture/runtime.md) 的 `stopTimeoutSeconds`。
 

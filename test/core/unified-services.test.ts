@@ -35,7 +35,7 @@ describe('统一服务：第一方和第三方经过相同的容器与消费者�
     const app = makeApp();
     const host = app.bind({ services });
     expect(host.services.use.names().sort()).toEqual(
-      ['lifecycle', 'logger', 'config', 'provide', 'services', 'app', 'plugins'].sort(),
+      ['lifecycle', 'logger', 'config', 'provide', 'services', 'plugins'].sort(),
     );
   });
 

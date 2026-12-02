@@ -28,7 +28,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 
 - 初始化服务容器、logger 及根激活
 - 创建 `ActivationHost`：直接登记 `provide` 的提供者来自举，再由根激活经 `provide` 独占登记其余四项基础服务
-- 创建 `PluginManager`，由根激活经 `provide` 独占登记 `appService` / `pluginsService`：`appService` 在容器里是只有 `stop` 的对象，`pluginsService` 在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；App / PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
+- 创建 `PluginManager`，由根激活经 `provide` 独占登记 `pluginsService`：它在容器里是按调用方的激活交出门面的函数，门面上只有契约列出的方法；PluginManager 本体不外露；`getPlugin` 交出调用时刻的浅快照，不含内部激活记录
 
 配置文档与其中的服务偏好由宿主接入，不在构造时处理：runtime 的 `installHostConfig` 在登记任何插件之前应用偏好。
 
@@ -64,7 +64,7 @@ life.use.onDispose(() => log.use.info('已停止'));
 
 「正在停止...」在第 1 步做完之后记：日志回调里发起的管理动作一样被拒。
 
-清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。
+宿主登记在根激活上的清理回调不能 `await app.stop()`，也不能直接返回该 Promise：停机正等待这些回调返回，二者会互等。需要请求停机时可以调用 `void app.stop()`；完整停机完成由外部宿主等待。插件拿不到 App，要关机的插件用宿主提供的 [`host-shutdown`](../api/api-host-shutdown.md)。
 
 `stop()` 等到仍在初始化的插件的 `apply` 与全部清理项落定才返回，没有时限：一个插件的清理不返回，`stop()` 就一直不落定，这个插件一直显示 `deactivating`，`getStatus()` 里它的 `waitingFor` 给出它在等谁（空数组就是在等它自己的初始化、撤回或清理）。Node 宿主给停机设的等待上限见 [Node 宿主](../architecture/runtime.md) 的 `stopTimeoutSeconds`。关闭的先后见 [插件定义与能力](context.md)。
 

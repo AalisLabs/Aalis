@@ -4,7 +4,7 @@ import { ServiceContainer } from '../primitives/services.js';
 
 import type { Activation } from './activation.js';
 import { ActivationHost } from './activation-host.js';
-import { appService, narrow, pluginsService } from './host-services.js';
+import { pluginsService } from './host-services.js';
 import { PluginManager } from './plugin.js';
 import { provide } from '../composition/core-services.js';
 import type { BoundOf, Uses } from '../composition/descriptors.js';
@@ -75,20 +75,20 @@ export class App {
     // 2. 插件管理器
     this.#plugins = new PluginManager(this.#host, this.logger);
 
-    // 3. 宿主服务：与内置五项同一登记规则（根激活、独占），只交出契约列出的方法
-    caps.provide.use(appService, narrow(this, ['stop']), { exclusive: true });
-    const managing = narrow(this.#plugins, [
-      'getStatus',
-      'getPlugin',
-      'reload',
-      'enable',
-      'disable',
-      'unload',
-      'register',
-    ]);
+    // 3. 插件管理服务：与内置五项同一登记规则（根激活、独占），只交出契约列出的方法
+    const plugins = this.#plugins;
+    const managing: Omit<PluginManagerService, 'watch'> = {
+      getStatus: plugins.getStatus.bind(plugins),
+      getPlugin: plugins.getPlugin.bind(plugins),
+      reload: plugins.reload.bind(plugins),
+      enable: plugins.enable.bind(plugins),
+      disable: plugins.disable.bind(plugins),
+      unload: plugins.unload.bind(plugins),
+      register: plugins.register.bind(plugins),
+    };
     const managingFor = (by: Activation): PluginManagerService => ({
       ...managing,
-      watch: fn => this.#plugins.watch(fn, by),
+      watch: fn => plugins.watch(fn, by),
     });
     this.plugins = managingFor(this.#host.root);
     caps.provide.use(pluginsService, identity => managingFor(this.#host.caller(identity, pluginsService.name)), {

@@ -74,8 +74,8 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
         }
       >;
     };
-    // 根激活归宿主：core 内置五项、宿主两项与宿主登记的 host-config 都标「宿主」，与市场依赖图同一标签
-    for (const name of ['lifecycle', 'logger', 'config', 'provide', 'services', 'app', 'plugins', 'host-config']) {
+    // 根激活归宿主：core 内置五项、插件管理服务与宿主登记的 host-config 都标「宿主」，与市场依赖图同一标签
+    for (const name of ['lifecycle', 'logger', 'config', 'provide', 'services', 'plugins', 'host-config']) {
       expect(body.services[name].providers).toEqual([
         expect.objectContaining({
           contextId: 'root',
@@ -177,7 +177,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
     expect(((await managedGraph.json()) as typeof current).serviceDependents).toEqual(['zz-dep']);
     expect(serviceDependents).toHaveBeenCalledWith(webuiServer.name);
 
-    const defaults = ['lifecycle', 'logger', 'config', 'provide', 'services', 'app', 'plugins', 'host-config'];
+    const defaults = ['lifecycle', 'logger', 'config', 'provide', 'services', 'plugins', 'host-config'];
     const remoteRequired = [...defaults, ...HUB_PROVIDERS.map(([service]) => service), 'inspection-probe', 'missing'];
     const originalFetch = globalThis.fetch;
     const registry = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {

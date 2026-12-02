@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   App,
-  appService,
   definePlugin,
   defineService,
   lifecycle,
-  optional,
   pluginsService,
   provide,
   services,
@@ -717,10 +715,9 @@ describe('插件各自启动', () => {
     const stopper = (name: string) =>
       definePlugin({
         name,
-        uses: { app: optional(appService) },
-        apply({ app }) {
+        apply() {
           applied++;
-          void app.use.stop();
+          void app.stop();
         },
       });
     void app.plugin(stopper('one'));
