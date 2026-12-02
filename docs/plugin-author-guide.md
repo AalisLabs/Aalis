@@ -88,7 +88,7 @@ sessionManager.follow(sm => {
 
 往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
-关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的 required 依赖缺失一条）；你以 optional 声明它、它之外还有站得住的别家，或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
+关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的规则 5）；你以 optional 声明它、它之外还有站得住的别家，或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
 
 长期缓存 `services.use.get` / `services.use.all(desc)[i].instance` 拿到的原始实例：关闭的先后不保护这份引用。提供者有失效逻辑则抛，没有则可能静默成功。
 

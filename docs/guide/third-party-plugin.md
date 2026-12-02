@@ -192,7 +192,7 @@ apply({ lifecycle }) {
 }
 ```
 
-`onDispose` 执行时本激活对外的登记已经撤回，它 required 的服务都还在：停下在手的活、把数据交给 required 的下层并等它确认，也放在这里。关闭的先后只看 required：提供者等 required 它所发布服务的插件关完才开始关（按服务名，同名的几家提供者都等）；optional 依赖可能早已下线，没有依赖关系的插件同时关，required 互相等的几个一起开始关、清理时对方的服务已不在。`App.stop()` 进入停机态，把在跑的插件都定下要关。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住的定义见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）与它一起被定下要关、先关完，它们清理时提供者仍在。
+`onDispose` 执行时本激活对外的登记已经撤回，它 required 的服务都还在：停下在手的活、把数据交给 required 的下层并等它确认，也放在这里。关闭的先后只看 required：提供者等 required 它所发布服务的插件关完才开始关（按服务名，同名的几家提供者都等）；optional 依赖可能早已下线，没有依赖关系的插件同时关，required 互相等的几个一起开始关、清理时对方的服务已不在。`App.stop()` 进入停机态，把在跑的插件都定下要关。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件（站得住的定义见 [core 语义契约](../design/core-contract.md) 的规则 5）与它一起被定下要关、先关完，它们清理时提供者仍在。
 
 ## 5. 工具 / 命令 / WebUI 扩展点
 

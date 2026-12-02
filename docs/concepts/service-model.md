@@ -124,7 +124,7 @@ required 缺席时插件停在 pending，恢复后重新激活；选中的那一
 
 关闭的先后只看 required。插件用别的插件的服务（声明为 required 的，按服务名，全部提供者）：提供者等使用方关完才开始关；optional 与没有依赖关系的不排先后，同时关。插件使用根激活登记的服务：根等全部插件关完才开始关。宿主根激活使用插件服务：不让插件等根，根清理时插件都已关完。required 互相等时的处理见 [插件定义与能力](../core/context.md)。`onDispose` 执行时本激活对外的登记已撤回、required 的依赖都还在，依赖交接放这里；optional 的依赖可能已不可用。
 
-`App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的 required 依赖缺失一条）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关闭先后的保护。
+`App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的规则 5）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关闭先后的保护。
 
 插件 dispose 时，容器按清理归属撤回本激活登记的全部服务。登记型 hub（工具 / 命令）由描述符的 registrar 在提供者侧按激活身份退订。
 

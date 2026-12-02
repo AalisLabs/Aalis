@@ -178,7 +178,7 @@ export function coreProviders(
       );
     // 一个激活登记多个条目（每个模型、每个存储根各一条）时带上条目 id，否则同名的登记行无从区分
     c.logger.debug(entryId === c.id ? `服务已注册: ${name}` : `服务已注册: ${name}（${entryId}）`);
-    // 重复退订、激活关闭后再退订都是空操作，不通知。已被定下要关的激活撤回条目不算自行撤回：它的条目从那时起就不算在场
+    // 重复退订、激活关闭后再退订都是空操作，不通知。已被定下要关的激活撤回条目不算自行撤回：靠它站着的在它被定下时已一起定下
     return () => {
       if (off()) runtime.serviceChanged(name, c.resources.disposed ? undefined : 'withdrawn');
     };
