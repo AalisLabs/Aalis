@@ -752,7 +752,7 @@ describe('会话协议 schema 往返', () => {
     expect(placeKindInSync).toBe(true);
   });
 
-  it('摘要：已收录的会话带场所（键、类别、显示名），空记录没有；聊天窗口只带类型名与多方标记', () => {
+  it('摘要：不是空记录的会话带场所（键、类别、显示名），空记录没有；聊天窗口只带类型名与多方标记', () => {
     const schema = sessionMethods['session/create'].result;
     const { place: _, ...placeless } = summary;
     expect(roundTrip(schema, { session: placeless })).toEqual({ session: placeless });

@@ -19,7 +19,7 @@ import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 // 宿主通知（如后台任务的结束通知）与代发任务的指令归档为 notice，kind 属于 DIRECTIVE_KINDS。
 // 它们只对所在会话的那一轮有意义；memory-history 按 user、assistant、notice 取别的会话的近期消息，
 // 不排除这些 kind 时，试点群的宿主通知正文会进同平台其他会话（包括 owner 私聊）的 turn-context，
-// recent_messages 也能读出来。普通 notice（戳一戳等事件）照旧带上。两个会话已收录，同平台的群按取别的会话的规则取得到。
+// recent_messages 也能读出来。普通 notice（戳一戳等事件）照旧带上。两个会话的记录预置在会话表里（记齐了来源字段），同平台的群按取别的会话的规则取得到。
 // ════════════════════════════════════════════════════════════
 
 /** 当前会话：owner 的私聊（占位号） */

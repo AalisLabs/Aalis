@@ -33,6 +33,7 @@ export interface MessageArchiveService {
 方法语义：
 
 - **时间戳与写入的先后**：同一会话里经存档写进会话历史的各条时间戳各不相同，连对话回滚按时间戳删、补一条按时间戳认都靠这一点。每个会话一个时钟，四个写入口（`saveMessage`、`recordArrival` 与 `archiveIncoming` 记的新一条、`recordOutbound`、`archiveNotice`）共用（`archiveIncoming` 在一到就记下的那一条的位置另记的一条除外，见下）：想要的时间戳（`saveMessage` 是消息带的，`archiveNotice` 是 `options.timestamp`，没有时与其余入口一样取此刻）晚于这个会话上一条、也晚于这个会话在记忆里存着的最后一条就照用，否则记成两者中较晚的加 1 毫秒：时间戳与记忆里已存着的也不同，宿主重启之前墙钟偏快、重启之后被校回时照样成立（参考实现每个会话在这次激活里头一次写进某一家记忆之前读一次它存着的最后一条）。别的会话的时间戳不影响这个会话：一个会话存着的最后一条晚于此刻时，只有这个会话之后各条排在它后面。同一会话的各条按调用的先后写进记忆：先调用的都写完、通知完才取时间戳写这一条，时间戳的先后就是调用的先后；每写完一条发 `message-archive:written`（`{ sessionId, message }`，`message` 是写下的那一条），下一条等这次派发完才写，前一条写失败不拦后一条。旁观会话历史的一方（会话服务的时间线）按收到的先后就排出与历史相同的次序；只有在一到就记下的那一条的位置另记的一条时间戳早于已写下的，旁观的一方收到早于已收到的时间戳时按历史重排。监听方当场处理完，不要等同一会话的存档写入（会互相等住）。
+- **删过的会话不写**：往删过、不会再回来的会话（[api-session-manager](../api/api-session-manager.md) 的 `isRetired`）里添的一条不写，不发 `message-archive:written`、`inbound:message:archived` 与 `assistant:message:archived`：删除的清理已经跑过或正在等着跑，写进去的之后没有谁再清。往会话历史里添一条的入口都按这一条（一到就记、补成最终样子时改不到另记的、被触发判定或流控吞掉时的影子归档、`saveMessage`、`recordOutbound`、`archiveNotice`）；轮到写时才问，排在同一会话前一条写入后面期间开始的删除也算。这时 `recordArrival` 不写 `recordedAt`、不识别，`archiveIncoming` 回 `undefined`，`archiveNotice` 回 `null`。按时间戳改写已有的一条（补成最终样子、补描述）不添，照常改：改到的那一条随删除清掉。会话管理不在时没有删除，照常写。
 - **`saveMessage`**（必需）：直写一条已成形的 `Message` 到指定会话。最薄的一层——时间戳按上一条的规则取，再转发给 `memory.saveMessage`，`options.debugLabel` 仅用于按配置打调试日志（`packages/plugin-message-archive/src/index.ts`）。role 为 `assistant`、有正文且不带工具调用的落库后发 `assistant:message:archived`。用于写已成形的条目（如 agent 的回复、subtask 的系统提示、投递失败提示）。
 - **`recordArrival`**（必需）：话一到就记。agent 的 `arrive` 对群里（有聊天窗口的会话）不带来源的话调它，网关过了指令相位、按到的先后交来，聊天记录因此按到的先后排。记的是调用时这条消息的样子：拼法与元数据同 `archiveIncoming`，但不等附件识别、不带回合，元数据另带 `Arrived`（schema-message）；落库后把这一条的时间戳写在消息的 `recordedAt` 上（schema-message，不落库、不进模型），这时不发 `inbound:message:archived`。之后交给 `archiveIncoming` 的带着这个 `recordedAt`（同一个对象，或中间件换成的拷贝）时补这一条、不另记；兑现之前交来的另记一条。记忆后端不支持按时间戳改（没有 `replaceMessageAt`）时补不了：不一到就记、不写 `recordedAt`，照旧在交给 `archiveIncoming` 时记。带附件的在记下之后（不记的照样）交给媒体服务的 `processMessage` 开始识别、不等它：图一到就开始识别，不管判定由哪个触发插件做；之后判定、输入阶段与 `archiveIncoming` 对同一条消息（同一个对象或它的展开拷贝）要识别结果时命中这一次。空闲开话题的提示不落档、不识别。
 - **一到就记下的话与读历史的一方**：存档不记哪些话还没落定。网关同一个会话交给 agent 的先后照到的先后（[gateway](./gateway.md)），读历史的一方只按存下来的记录截：交给模型的一轮上文跳过这一轮第一条输入之后带 `Arrived` 的各条（schema-message 的 `afterCut`：还在判定、排着或插进这一轮的话，它们作为输入交给模型）；改动已记下的历史的一方（会话摘要的压缩）停在最后一条回合记录的截断点之后第一条带 `Arrived` 的之前（`settledBefore`），免得把之后还要作为一轮的输入交给模型的话压进摘要。`Arrived` 只在还没判完的那一条上：交给 `archiveIncoming` 的都已判完（交给了她，或定了不交、只当上下文），补成最终的样子时不再带，读历史的一方照常读它；没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、存档不在或补的那一笔写失败等）一直带着，截断点越过它之后照常读。存档重载、暂时不在、清了消息历史、删了会话都不留要补救的状态。
@@ -153,8 +154,10 @@ export default definePlugin({
     // 同一会话的各条按调用的先后写：接在这个会话最后一次写入（连同它的 message-archive:written 派发）后面，轮到时才取时间戳；
     // 给了 at 的（补一到就记下的那一条、它已被删掉时）用它，不取
     const writing = new Map<string, Promise<unknown>>();
+    // 删过的会话不写（轮到写时问），交回 undefined
     function write(sessionId: string, message: Message, { wanted, at }: { wanted?: number; at?: number } = {}) {
       const done = (writing.get(sessionId) ?? Promise.resolve()).then(async () => {
+        if (sessionManager.present && sessionManager.use.isRetired(sessionId)) return undefined;
         await floorOf(sessionId);
         const stored: Stamped = { ...message, timestamp: at ?? stamp(sessionId, wanted) };
         await memory.use.saveMessage(sessionId, stored);
@@ -181,12 +184,13 @@ export default definePlugin({
         // 空闲开话题的提示不落档；补不了（后端不能按时间戳改）的不一到就记。记下时不发 inbound:message:archived
         if (incoming.triggerType === 'idle' || !memory.use.replaceMessageAt) return;
         const stored = await write(incoming.sessionId, { role: 'user', content: incoming.content, metadata: arrived });
+        if (!stored) return; // 删过的会话不记、不识别
         incoming.recordedAt = stored.timestamp;
       },
       async archiveIncoming(incoming: IncomingMessage) {
         if (incoming.triggerType === 'idle') return undefined;
         const { sessionId, content, recordedAt } = incoming;
-        let message: Stamped;
+        let message: Stamped | undefined;
         if (recordedAt === undefined) message = await write(sessionId, { role: 'user', content });
         else {
           // 一到就记过的：按时间戳补那一条、不再带 Arrived，不另记（参考实现不等附件识别，落定之后再补上描述）；那一条已被删掉时在它到的位置另记
@@ -194,6 +198,7 @@ export default definePlugin({
           const replaced = (await memory.use.replaceMessageAt?.(sessionId, recordedAt, content, {})) ?? 0;
           message = replaced > 0 ? { ...entry, timestamp: recordedAt } : await write(sessionId, entry, { at: recordedAt });
         }
+        if (!message) return undefined; // 删过的会话不记
         announce(incoming, message);
         return { message, content };
       },

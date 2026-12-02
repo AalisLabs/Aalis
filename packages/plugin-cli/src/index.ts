@@ -217,7 +217,7 @@ function startCli(caps: Caps): void {
     getConnections(): PlatformConnection[] {
       return tui?.isRunning() ? [{ id: sessionId, platform: 'cli', status: 'online' }] : [];
     },
-    // sessionId 由配置直接给出（不带 platform 前缀），需显式声明只接管自己的 sessionId
+    // sessionId 由配置直接给出，只接管这一个会话
     canHandle(sid: string): boolean {
       return sid === sessionId;
     },
@@ -750,9 +750,10 @@ class CliTui {
   }
 
   /**
-   * 发出一行。会话在入站之前建档、写创建来源：入站时会话表里已有它，房间收录不会把它当成 IM 房间；会话被删后下一条消息
-   * 照样补建。已有的记录只有按 id 兜底建档留下的空记录（没有创建来源与出生平台，如会话被删后定时任务在它里面派了
-   * 子任务）补写创建来源，其余不动。配置的 id 由别的平台适配器认领（配错了）时不建档、不写创建来源：配错的 id 不能把
+   * 发出一行。会话在入站之前建档、写创建来源：入站时会话表里已有它、带着创建来源，网关判房间类别时认得出是 owner 自己的
+   * 会话；按固定 id 建档的会话被删后下一条消息照样补建，配置的是 id 由会话管理给的会话（网页新建的）时，它删掉之后会话管理
+   * 不再按这个 id 建档、抛错，这一行没有发出（见 notSent）。已有的记录只有按 id 兜底建档留下的空记录（没有创建来源与出生平台，如会话被删后
+   * 定时任务在它里面派了子任务）补写创建来源，其余不动。配置的 id 由别的平台适配器认领（配错了）时不建档、不写创建来源：配错的 id 不能把
    * 别人的窗口变成 owner 自己的会话。userId 'console'：本地终端身份（物理访问 = 运维者本人），命中 authority 的
    * cli:console owner 快速通道；缺省 userId 会被当成匿名回退 defaultAuthority
    */

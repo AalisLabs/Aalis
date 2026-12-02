@@ -106,7 +106,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
   - `plugin-flow-control` → `INBOUND_PHASE.FLOW`
 
-**平台适配器既不直接调服务、也不注册相位**：它只往事件总线发 `inbound:message`、监听 `outbound:message`。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器只与事件总线交互，gateway 接管编排」是有意的解耦：适配器不调 gateway 的接口，加载顺序也无所谓（事件是后期绑定的）。但交出的入站只有 gateway 收，它不在时消息没人收：终端（`@aalis/plugin-cli`）与 QQ 适配器把 `gateway` 写进 `uses` 声明成必需、不调用，网关不在的那段时间跟着停下。
+**平台适配器不调网关的接口、也不注册相位**：它与网关之间只经事件总线，往上发 `inbound:message`、监听 `outbound:message`（会话向会话管理取，见 §5）。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器与网关只经事件总线交互，gateway 接管编排」是有意的解耦：适配器不调 gateway 的接口，加载顺序也无所谓（事件是后期绑定的）。但交出的入站只有 gateway 收，它不在时消息没人收：终端（`@aalis/plugin-cli`）与 QQ 适配器把 `gateway` 写进 `uses` 声明成必需、不调用，网关不在的那段时间跟着停下。
 
 ## 4. 写一个 provider（替换 gateway 实现 —— 少见）
 
@@ -114,7 +114,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
 
 **最小必须实现**：`ingressMessage` 与 `dispatchOutbound` 两个方法 + 监听 `inbound:message` 把消息送入 `ingressMessage`。**可选但强烈建议**：保留相位调度与 `gateway:phase:done` 遥测，否则现有 `plugin-commands` / `plugin-flow-control` 等相位插件会失效；保留结构性放行，否则 owner 自己的会话会被触发判定与流控挡住。
 
-会话管理在场时还要做两件事。进入相位之前先等它收录这条入站（[api-session-manager](../api/api-session-manager.md) 的 `recordInbound`），否则新房间的第一条消息在相位里读不到会话记录。收录之后按 `generationOf` 记下这个会话的代号，交给 agent 之前再取一次比对，不一致的是删除开始之前已收录的旧一代（新旧两代见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`），放掉，不交给 agent，也不回兜底的系统提示；代号记在收录之前的话，删除期间到、在收录里等删除做完的新一代会被当成旧一代放掉。
+会话管理在场时还要做两件事。进入相位之前先等它收录这条入站（[api-session-manager](../api/api-session-manager.md) 的 `recordInbound`）：适配器经 `openRoom` 找或建的新房间，记录落盘、建档通知与窗口的场所记录在交回 id 之后才落定，不等的话第一条消息在相位里可能还读不到它们；收录交回 `false` 的（带着删过的 id，是删除之前的一代；建档没能落盘）放掉，不进相位、不回兜底的系统提示：只看代号的话，这个房间建档还没落定时开始删除，在收录里等着的那一条会在删完之后按新的一代交给 agent。收录之后按 `generationOf` 记下这个会话的代号，每个前置相位之前与交给 agent 之前再取一次比对，不一致的是删除开始之前已收录的旧一代（新旧两代见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`），放掉，不再跑之后的相位，不交给 agent，也不回兜底的系统提示：只在交给 agent 之前比的话，触发判定与流控照样跑完，按删掉的会话 id 建状态、排定时器、影子归档；代号记在收录之前的话，按固定 id 建档的本机会话删除期间到、在收录里等删除做完的新一代会被当成旧一代放掉。
 
 交给 agent 的 `arrive`（[api-agent](../api/api-agent.md)，代号没变的才交，等它返回）、同一个会话的排队与补标交接完照 §2.2 做。不调 `arrive` 的话群里的话要等进了一轮、被吞掉或被放掉才记进聊天记录，聊天记录按落定的先后排，读聊天记录的触发判定也拿不到截断点（消息不带 `recordedAt`）。不排的话带图的一句在判定里等识别时，后到的话先交给 agent，她收到的先后与聊天记录相反；读历史的一方按位置截也就不成立，排着、还在判定的话会进上文或被压进摘要。指令相位不排：等意图确认可能等 60 秒，排进去会挡住后到的。不补标交接完的话没交给 agent 的（被相位挡下的）在收到它的写入方眼里一直在路上，附件清理时不删。
 
@@ -196,7 +196,8 @@ export default definePlugin({
       const data: InboundPhaseData = { message, metadata: {}, agent: agentSvc };
       let line: ReturnType<typeof enqueue> | undefined;
       try {
-        if (sessionManager.present) await sessionManager.use.recordInbound(message);
+        // 会话管理说不往下交的（删除之前的一代、建档没能落盘）放掉
+        if (sessionManager.present && !(await sessionManager.use.recordInbound(message))) return;
         const generation = generationOf(message.sessionId);
         for (const phase of INBOUND_PHASE_ORDER.filter(p => p !== INBOUND_PHASE.DISPATCH)) {
           const reachedEnd = await hooks.use.run(phase, data);
@@ -243,28 +244,31 @@ export default definePlugin({
 
 平台适配器是「适配器如何插入」的答案。它不实现 `gateway`、不调它的接口，只提供 `platform`，与事件总线交互；交出的入站只有 gateway 收，把 `gateway` 写进 `uses` 声明成必需，网关不在时适配器跟着停下，不让入站没人收：
 
-- **入站**：把平台原始消息映射成 `IncomingMessage`，`events.use.emit('inbound:message', msg)`。gateway 会自动接管相位链；适配器**不要**自己做命令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
-- **出站**：`events.use.on('outbound:message', msg)`，按 `msg.sessionId` 前缀（如 `'onebot:'`）认领属于自己平台的消息再发送（`packages/plugin-adapter-onebot/src/index.ts`）。
+- **入站**：经会话管理按地址找或建会话、等它落定，再把平台原始消息映射成带这个会话 id 的 `IncomingMessage`，`events.use.emit('inbound:message', msg)`；取会话的做法、哪些放掉与 `sessionManager` 要声明成必需见 [platform 的会话 ID 约定](platform.md#会话-id-约定)。gateway 会自动接管相位链；适配器**不要**自己做命令/流控/触发判定（这些是相位插件的职责，参考 `packages/plugin-adapter-onebot/src/index.ts` 注释「适配器不再做流控/触发判定」）。
+- **出站**：`events.use.on('outbound:message', msg)`，按会话记下的地址（api-session-manager 的 `roomAddressOf`）认领属于自己平台的消息再发送，平台适配器的 `canHandle` 用同一个判定（`packages/plugin-adapter-onebot/src/index.ts`）。
 
 ```ts
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { platform } from '@aalis/api-platform';
+import { roomAddressOf, sessionManager } from '@aalis/api-session-manager';
 import { definePlugin, provide } from '@aalis/core';
 
 export default definePlugin({
   name: '@acme/plugin-example',
   // gateway 只声明、不调用：交出的入站只有它收
-  uses: { provide, events, gateway },
-  apply({ provide, events }) {
+  uses: { provide, events, gateway, sessionManager },
+  apply({ provide, events, sessionManager }) {
+    const ownsRoom = (sid: string) => roomAddressOf(sessionManager.use.getSession(sid))?.platform === 'myplat';
     provide.use(platform, {
       adapterName: 'MyPlat',
       platform: 'myplat',
       getConnections: () => [],
+      canHandle: ownsRoom,
       async sendMessage() {},
     });
     events.use.on('outbound:message', async msg => {
-      if (!msg.sessionId.startsWith('myplat:')) return;
+      if (!ownsRoom(msg.sessionId)) return;
     });
   },
 });

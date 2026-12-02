@@ -120,7 +120,7 @@ async function setup({
   doc?: Parameters<typeof startSettings>[0]['doc'];
   types?: SessionTypeDecl[] | null;
   extra?: Parameters<typeof startSettings>[0]['plugins'];
-  /** 会话表里预置的已收录房间 */
+  /** 会话表里预置的房间（记齐了来源字段） */
   rooms?: string[];
 } = {}) {
   const received: IncomingMessage[] = [];

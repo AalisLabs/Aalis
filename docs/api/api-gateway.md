@@ -8,7 +8,7 @@
 
 Gateway 是 Aalis 的运行时编排中枢，负责：
 
-- **入站**：监听 `inbound:message` 事件，会话管理在场时先等它收录这条入站（api-session-manager 的 `recordInbound`），再按 `INBOUND_PHASE_ORDER` 顺序串行触发四个相位的钩子链：
+- **入站**：监听 `inbound:message` 事件，会话管理在场时先等它收录这条入站（api-session-manager 的 `recordInbound`，它说不往下交的放掉），再按 `INBOUND_PHASE_ORDER` 顺序串行触发四个相位的钩子链：
   ```
   inbound:command → inbound:trigger → inbound:flow → inbound:dispatch
   ```
@@ -51,14 +51,13 @@ function audienceIncludes(audience: string, multiParty: boolean): boolean;
 
 ## 聊天窗口
 
-`chatScopeOf` 是入站消息所在聊天窗口的解析：平台取 `message.platform`；类型名与多方标记按这个平台的类型声明解析（api-platform 的 `sessionTypesOf` 与 `resolveSessionType`：不带类型名时，平台声明了多方类型的按其中第一个、多方，没声明或只有一对一类型的按 `private`、一对一；声明里没有的类型名按多方并标出 `undeclared`）；目标按多方标记取，多方取 `groupId`、一对一取 `userId`。OneBot 的临时会话在私聊消息上也带群号，所以目标按类型取，不按消息上有没有 `groupId` 取。session-manager 收录 IM 房间时用它记下聊天窗口。
+`chatScopeOf` 是入站消息所在聊天窗口的解析：平台取 `message.platform`；类型名与多方标记按这个平台的类型声明解析（api-platform 的 `sessionTypesOf` 与 `resolveSessionType`：不带类型名时，平台声明了多方类型的按其中第一个、多方，没声明或只有一对一类型的按 `private`、一对一；声明里没有的类型名按多方）；目标按多方标记取，多方取 `groupId`、一对一取 `userId`。OneBot 的临时会话在私聊消息上也带群号，所以目标按类型取，不按消息上有没有 `groupId` 取。平台适配器按它算出找或建 IM 房间的地址里的类型名与目标，与会话管理记下的聊天窗口同一口径。
 
 ```ts
 interface ChatScope {
   platform: string;
   type: string;         // 平台类型名
   multiParty: boolean;  // 安全判断只认它，不认类型名
-  undeclared: boolean;  // 类型名不在平台的声明里（已按多方处理），调用方据此告警
   targetId: string;     // 多方为群号，一对一为对端账号；消息上没有时为空串
 }
 function chatScopeOf(
@@ -82,7 +81,7 @@ function parseWindowKey(key: string): { platform: string; type: string; targetId
 | OneBot 私聊，对端 `<对端>` | `onebot:private:<对端>` |
 | OneBot 频道 | `onebot:channel:<频道组>:<频道>` |
 
-会话的出生平台与聊天窗口是会话记录上的字段（`originPlatform`、`originChat`），IM 房间建档时按入站消息记下，读方一律读字段，不从会话 ID 推。
+会话的出生平台与聊天窗口是会话记录上的字段（`originPlatform`、`originChat`），IM 房间建档时按 `openRoom` 收到的地址记下，读方一律读字段，不从会话 ID 推。
 
 `windowDirSegments` 把窗口键的三段各自转成一个文件夹名，聊天窗口的文件夹就是场所目录（`HostPaths.places`）下的这三段：
 

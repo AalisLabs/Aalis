@@ -13,7 +13,8 @@ import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端的会话由 plugin-cli 在发出入站之前建档，创建来源写它登记的审批面名 cli：与 WebUI 新建的会话一样是
-// owner 的会话，入站时会话表里已有记录，房间收录不会把它当成 IM 房间。会话被删后下一条消息照样补建；按 id 兜底建档
+// owner 的会话，入站时会话表里已有记录、带着创建来源。按固定 id 建档的会话被删后下一条消息照样补建；配置的是网页新建的会话
+// （id 由会话管理给）时，它删掉之后不再建档，这一行没有发出，聊天区写明原因；按 id 兜底建档
 // 留下的空记录（没有创建来源与出生平台）补写创建来源，其余已有的记录不改。启动真 TUI（假 TTY），按键输入发消息。
 // ════════════════════════════════════════════════════════════
 
@@ -25,7 +26,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** OneBot 的适配器：认领 onebot: 开头的会话 id。插件 id 排在终端之后，按会话 id 解析归属时终端排在它前面 */
+/** 按会话 id 认领的平台适配器：认领 onebot: 开头的会话 id。插件 id 排在终端之后，按会话 id 解析归属时终端排在它前面 */
 const onebotAdapter = definePlugin({
   name: 'zz-adapter-onebot',
   uses: { provide },
@@ -136,7 +137,7 @@ describe('终端的会话在入站之前建档', () => {
     expect(seen[1]).toMatchObject({ id: 'cli-default', createdFrom: 'cli' });
   });
 
-  it('会话被删后子任务兜底重建的空记录：终端说话时补写创建来源，是 owner 的会话，不被补记成房间', async () => {
+  it('会话被删后子任务兜底重建的空记录：终端说话时补写创建来源，是 owner 的会话，不记出生平台与聊天窗口', async () => {
     const { sm, seen, say } = await setup();
     // 会话被删后定时任务在它里面派子任务：父会话按 id 兜底建档，没有创建来源与出生平台
     await sm.createChildSession('cli-default', { name: '<子任务>' });
@@ -179,7 +180,7 @@ describe('终端的会话在入站之前建档', () => {
     expect(sm.getSession('cli-default')?.createdFrom).toBe(fields.createdFrom);
   });
 
-  it('配置的会话 id 由别的平台适配器认领：不建档、不写创建来源，告警一次；房间收录判不出是谁的窗口，也不收录', async () => {
+  it('配置的会话 id 由别的平台适配器认领：不建档、不写创建来源，告警一次', async () => {
     const group = 'onebot:10000:group:20001';
     const { sm, say, warns } = await setup({}, group);
 

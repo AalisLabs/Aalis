@@ -102,7 +102,7 @@ interface SetupOptions {
   files?: Map<string, string>;
   /** agent 收到消息后先等它（模拟回合在途） */
   hold?: (msg: IncomingMessage) => Promise<void>;
-  /** 装上会话管理，会话表里预置这些已收录的房间（带出生平台与聊天窗口） */
+  /** 装上会话管理，会话表里预置这些房间（带出生平台与聊天窗口） */
   rooms?: string[];
   /** 会话设置的替身：会话 id → 本会话层的值 */
   sessions?: Record<string, Record<string, unknown>>;

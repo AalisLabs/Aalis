@@ -67,7 +67,7 @@ afterEach(async () => {
 const label = (inputs: readonly TurnInput[]) => inputs.map(i => i.message.content).join('+');
 
 /**
- * decide 按这是第几次调用模型作答。会话管理是桩，会话表里只有 rooms 这几个已收录的房间（不给时是空表）：发送者前缀与停下
+ * decide 按这是第几次调用模型作答。会话管理是桩，会话表里只有 rooms 这几个房间（不给时是空表）：发送者前缀与停下
  * 标记的称呼按房间类别判。会话设置是替身，哪个会话都没有设的值
  */
 async function boot(

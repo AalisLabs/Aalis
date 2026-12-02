@@ -37,7 +37,7 @@ const PLAIN_ROOM = 'room-plain';
 /** id 写成 onebot 群的样子，会话表里却没有出生平台（按 id 建档的） */
 const UNRECORDED = 'onebot:10000:group:20009';
 
-/** 会话表：两个已收录的群与一个 id 不带平台前缀的房间 */
+/** 会话表：两个预置的群与一个 id 不带平台前缀的房间 */
 const SESSIONS = [storedRoom(GROUP), storedRoom(OTHER_GROUP), { ...storedRoom(GROUP), id: PLAIN_ROOM }];
 /** 另加 owner 在 WebUI 建的两个会话：取别的会话的规则要判得出它们 */
 const WITH_OWNER_FACES: Record<string, Record<string, unknown>> = Object.fromEntries(

@@ -209,11 +209,6 @@ async function setup(opts: SetupOptions) {
     flow: () => host.flowControl.use,
     /** 真人入站经网关：等整条相位链执行完毕 */
     send: (msg: IncomingMessage) => host.gateway.use.ingressMessage(msg),
-    /** 平台适配器的投递：发入站事件，会话管理在同一个事件上收录房间 */
-    emit: async (msg: IncomingMessage) => {
-      await host.events.use.emit('inbound:message', msg);
-      await flush();
-    },
     dispatched: (sid: string) => received.filter(m => m.sessionId === sid).map(m => m.content),
     replies: (sid: string) => replied.filter(id => id === sid).length,
     /** 触发插件对这个会话的判定日志（两个插件同一格式） */

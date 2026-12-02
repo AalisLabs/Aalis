@@ -287,7 +287,7 @@ async function run(caps: Caps): Promise<void> {
     ],
   });
 
-  // 会话目录名：sessionId 含 `:`（onebot:<self>:group:<gid>），Windows 文件名不收冒号，与附件落盘同一套替换。
+  // 会话目录名：sessionId 可能含 `:`（如 workflow::<id>），Windows 文件名不收冒号，与附件落盘同一套替换。
   function sessionDirName(sessionId: string): string {
     return sessionId.replace(/[:/\\]/g, '_');
   }

@@ -125,7 +125,7 @@ interface SetupOptions {
   withArchive?: boolean;
   /** 覆盖查询 embedding 行为，用于取消传播等异步边界测试 */
   embedImpl?: (text: string, options?: EmbeddingRequestOptions) => Promise<number[]>;
-  /** 装上会话管理桩，会话表里是这些已收录的房间 */
+  /** 装上会话管理桩，会话表里是这些记齐了来源字段的房间 */
   rooms?: string[];
   /** 装上这些平台适配器（声明类型） */
   adapters?: Pick<PlatformAdapter, 'platform' | 'sessionTypes'>[];

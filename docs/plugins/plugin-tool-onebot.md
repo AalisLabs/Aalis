@@ -37,10 +37,12 @@ export default definePlugin({
 解析优先级：
 
 1. 显式传入的 `group_id` / `user_id` / `self_id`
-2. 回退到当前会话的 OneBot 上下文（如果当前会话恰好是 onebot 群/私聊）。子任务会话不算 OneBot 会话，账号不从根会话推
+2. 回退到当前会话的 OneBot 上下文：会话管理里记下的这个会话的账号与聊天窗口（如果当前会话恰好是 onebot 群/私聊）。子任务会话不算 OneBot 会话，账号不从根会话推。会话管理不在时判不出当前会话是哪个群或私聊，要用它的工具报错时写明是会话管理不在
 3. 都没有时，`self_id` 取各 OneBot 实例的已知账号（不论在不在线）：恰好一个就用它；没有则报错；多于一个时报错，列出各账号与连接状态，要求用 `self_id` 写明。
 
 这意味着 LLM 不需要切到目标群的会话再调工具——一次性把目标 ID 传进来即可。
+
+按群号或 QQ 号找会话的工具（`onebot_resolve_session_id`、`onebot_get_session_history`、写了 `group_id` 或 `user_id` 的 `onebot_recall_self`、`onebot_get_msg` 取到的消息所在的会话）查会话管理的 `findRoom`（平台、账号与聊天窗口）：会话 ID 由会话管理给，不按群号拼。调用方给的群或人在这个账号上还没有会话（会话在机器人收到那里的消息或通知时才建，删掉之后等下一条再建）时报错，不顺手建空会话；会话管理不在时同样报错。`onebot_get_msg` 取到的消息所在的窗口没有会话时按判不出来历拒绝，报错不带那里的群号或 QQ 号：号码取自消息、不是调用方给的，不先于取用判定透露出去。
 
 ## 注册工具
 
@@ -68,7 +70,7 @@ export default definePlugin({
 | `onebot_get_group_member_list` | 群成员列表，支持关键词、角色筛选与分页 |
 | `onebot_get_group_honor_info` | 群荣誉（龙王、群聊之火等） |
 | `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话过会话管理的跨会话规则（几处之一过得了就行，经 `approveFor` 交出）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
-| `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话按会话管理的跨会话规则判，经工具调用上下文的 `approveFor` 交出，规则不放行时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）拒绝 |
+| `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话按会话管理的跨会话规则判，经工具调用上下文的 `approveFor` 交出，规则不放行时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
 | `onebot_get_self_mute_status` | 查询机器人在某群被禁言剩余时长 |
 | `onebot_list_self_mutes` | 列出所有"我在被禁言"的群 |
 
@@ -96,10 +98,10 @@ export default definePlugin({
 
 | 工具 | 说明 |
 |---|---|
-| `onebot_resolve_session_id` | 把（self_id, target_type, target_id）解析成 Aalis 内部 sessionId |
+| `onebot_resolve_session_id` | 查（self_id, target_type, target_id）这个群或私聊的会话 ID；还没有会话时报错 |
 | `onebot_get_session_history` | 按 QQ 群/私聊号读取最近若干条历史 |
 
-这两个工具可从任意会话调用。`onebot_resolve_session_id` 只拼会话 id、不读历史；`onebot_get_session_history` 能读哪些会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛不同：本插件的工具都不声明 risk，`onebot_get_session_history` 等级 0 也能用（`session_get_history` 要等级 1），默认能读同平台别的群与私聊；要挡就把这个群取别的会话的范围设成本会话。
+这两个工具可从任意会话调用。`onebot_resolve_session_id` 只查会话 id、不读历史；`onebot_get_session_history` 能读哪些会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛不同：本插件的工具都不声明 risk，`onebot_get_session_history` 等级 0 也能用（`session_get_history` 要等级 1），默认能读同平台别的群与私聊；要挡就把这个群取别的会话的范围设成本会话。
 
 ### 请求处理（无配置开关）
 
@@ -132,12 +134,12 @@ export default definePlugin({
 
 ## 行为说明
 
-- **adapter 调用**：内部以合成 sessionId `onebot:<selfId>:internal:0` 经 `@aalis/api-platform` 的 `callPlatformAction` 发出，按 selfId 路由到账号所属的 OneBot 实例（适配器的 `canHandle`），适配器再按 selfId 定位连接，因此与目标会话类型无关。装了多个 OneBot 实例时，动作总是发到账号所在的实例。
+- **adapter 调用**：平台动作按账号找实例：各 OneBot 实例的已知账号（`getConnections`，不论在不在线）里有它的那个，经适配器的非标准扩展 `callActionAs(selfId, action, params)` 发出，适配器再按账号定位连接，与目标会话无关。装了多个 OneBot 实例时，动作总是发到账号所在的实例；没有实例认得这个账号时报错，列出各实例已知的账号与连接状态。
 - **结局**：失败一律报错（执行层按失败记，日志与 WebUI 的工具卡显示失败，模型拿到的是带 `error` 的结果），成功才返回结果。`onebot_recall_self` 全部撤回失败时报错，部分失败仍返回成功并列出失败项。报错只带适配器的原话，不猜原因。
-- **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话（或 `self_id`）的账号找到收到申请的实例，申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例；`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
+- **扩展方法按实例取**：撤回自己发的消息（`onebot_recall_self`）按目标会话找到发出消息的实例；处理好友申请、加群申请与入群邀请按当前会话记下的（或 `self_id` 写明的）账号找到收到申请的实例，经它的扩展方法 `handleFriendRequest`、`handleGroupRequest` 处理（缺了报这个实例不支持处理申请），申请通知注入在收到它的账号的会话里，在那里调用即落到对的实例；`onebot_list_self_mutes` 汇总所有实例记下的自身禁言。
 - **群请求认申请类型**：`onebot_approve_join_request` 只处理加群申请，`onebot_handle_group_invite` 只处理入群邀请，账号与类型一起交给适配器，对不上或没有这条申请时报错（可能已处理）。
 - **换动作名只看不支持**：戳一戳的动作名各实现端不同，只在实现端回不支持该动作时才改用另一个动作名（群里 `group_poke` 之后 `send_group_poke`，私聊 `friend_poke` 之后 `send_poke`）；超时、没权限等别的错误原样报出，不换个动作再戳一次。
 - **图像识别联动**：没展开过、按 id 当场获取的转发，`onebot_get_forward_msg` 会把转发消息中的图片交给 `media` 服务的 `describeImage`（若可用；`get_image` 给的地址原样交过去，由 media 读出来按文件头认），识别结果以 `[图片: 描述]` 的形式嵌入返回文本；缓存命中时直接返回适配器缓存的原文与摘要，展开时截断过的在头一行注明「已截断（嵌套超深、节点超限）」中的对应项。
 - **转发里的图从哪读**：图片段里写的只有网址与 base64 的 data URL 直接交给识图；别的（文件名、本机路径、像存储地址的串）只当 `get_image` 的 `file` 参数，读的是实现端交回的地址，换不出地址的不识别、写 `[图片]`。
 - **权限预检**：禁言、全员禁言、踢人、设置群名片、改群名、设置专属头衔、设管理员这些工具会先调用 `assertAdminPermission`，检查机器人在目标群的角色（专属头衔与设管理员要求群主，禁言与踢人还会比较目标成员的角色），不满足时报错，执行层按失败记；取不到机器人自身成员信息或其中没有角色时跳过检查（真不够权限时实现端的返回码会报出来），查不到目标成员时报错带适配器的原话，实现端回成功却没给成员信息或没给角色时同样报错（写明没给的是哪样），不当成普通成员。
-- **停下之后不再发出变更**：调用被停下（这一轮被停下，或本插件停用、重启撤回了工具）之后不再发出变更动作。权限预检之后、处理好友申请与群请求取到适配器之后、戳一戳换动作名之前，都先看这次调用的中止信号，停下了就不发，调用以中止原因结束；已经发出的照旧等回执（结果未知，不能当成没发生）。`onebot_recall_self` 开始撤之前停下的以中止原因结束；撤完一条看一次，停下了就不再撤下一条，撤过的照实交回：结果照常列出撤了哪几条、哪几条失败，并写明剩下几条因调用被停下没撤（一条也没撤成时照旧报撤回失败，同样写明）。查询类动作没有中止，停下之后照旧等回执。
+- **停下之后不再发出变更**：调用被停下（这一轮被停下，或本插件停用、重启撤回了工具）之后不再发出变更动作。权限预检之后、戳一戳换动作名之前，都先看这次调用的中止信号，停下了就不发，调用以中止原因结束；已经发出的照旧等回执（结果未知，不能当成没发生）。`onebot_recall_self` 开始撤之前停下的以中止原因结束；撤完一条看一次，停下了就不再撤下一条，撤过的照实交回：结果照常列出撤了哪几条、哪几条失败，并写明剩下几条因调用被停下没撤（一条也没撤成时照旧报撤回失败，同样写明）。查询类动作没有中止，停下之后照旧等回执。
