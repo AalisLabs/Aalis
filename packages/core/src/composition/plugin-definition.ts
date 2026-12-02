@@ -5,6 +5,8 @@
 // 每次激活：写入这次激活的配置 → 按 uses 装配选择层 → 调 apply。
 // ============================================================
 
+import { isPlainConfigObject, isUnsafeConfigKey } from '../infrastructure/config-values.js';
+
 import {
   assertOwnCopy,
   type BoundOf,
@@ -14,7 +16,6 @@ import {
   isOwnDescriptor,
   type Uses,
 } from './descriptors.js';
-import { isPlainConfigObject, isUnsafeConfigKey } from '../infrastructure/config-values.js';
 
 /**
  * 插件元数据的扩展点：core 对这里的字段零感知，只原样带在插件定义上。配置表单（configSchema）由

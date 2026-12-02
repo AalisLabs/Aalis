@@ -4,10 +4,11 @@ import { adopt, isThenable } from '../kernel/disposable-chain.js';
 
 import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 
-import type { BindingPort, FollowCleanup, Registrar, ServiceDescriptor, ServiceSelection } from './descriptors.js';
-import type { ServiceRuntime } from './runtime.js';
 import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
+
+import type { BindingPort, FollowCleanup, Registrar, ServiceDescriptor, ServiceSelection } from './descriptors.js';
+import type { ServiceRuntime } from './runtime.js';
 
 // 只认本次激活 required 依赖的 use 目标抛出的不可用错误，转发到这个目标的句柄都算；optional、of(id)、list() 条目与
 // follow 交出的句柄是别的目标，动态查询拿到的是原始实例，都不按「required 依赖不可用」处理，不会因此自动重试。

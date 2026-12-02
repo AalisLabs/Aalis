@@ -191,6 +191,19 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
     expect(dirs.sort(), '新增/删除 core 源码目录时请同步更新本测试的分层口径').toEqual([...LAYERS, 'types'].sort());
   });
 
+  it('导入排序的分组照分层列：types、各层自下而上、同目录的在最后', () => {
+    const biome = JSON.parse(readFileSync(join(SRC_DIR, '../../../biome.json'), 'utf-8')) as {
+      overrides: {
+        includes: string[];
+        assist?: { actions: { source: { organizeImports: { options: { groups: unknown[] } } } } };
+      }[];
+    };
+    const core = biome.overrides.find(o => o.includes.includes('packages/core/src/**') && o.assist);
+    expect(
+      core?.assist?.actions.source.organizeImports.options.groups.filter(group => group !== ':BLANK_LINE:'),
+    ).toEqual([...['types', ...LAYERS].map(dir => [`../${dir}/**`, `./${dir}/**`]), ['./**']]);
+  });
+
   for (const layer of LAYERS) {
     it(`${layer}/ 只依赖本层与更低层`, () => {
       const files = walk(join(SRC_DIR, layer));

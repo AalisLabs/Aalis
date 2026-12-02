@@ -1,13 +1,15 @@
 import type { ServiceContainer } from '../primitives/services.js';
 
-import { Activation } from './activation.js';
-import { ClosingOrder } from './closing.js';
+import type { Logger } from '../infrastructure/logger.js';
+import { Resources } from '../infrastructure/resources.js';
+
 import { createSelection } from '../composition/binding.js';
 import { coreProviders, provide } from '../composition/core-services.js';
 import { type BoundOf, dependencies, type Uses } from '../composition/descriptors.js';
 import type { ServiceChange, ServiceRuntime } from '../composition/runtime.js';
-import type { Logger } from '../infrastructure/logger.js';
-import { Resources } from '../infrastructure/resources.js';
+
+import { Activation } from './activation.js';
+import { ClosingOrder } from './closing.js';
 
 /** 激活的创建、装配与关闭先后。能力实现留在各描述符，资源清理留在 Resources。 */
 export class ActivationHost {

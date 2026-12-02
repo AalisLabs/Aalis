@@ -10,8 +10,9 @@
 
 import type { ServiceContainer } from '../primitives/services.js';
 
-import type { Activation, ClosingGroup } from './activation.js';
 import type { LogWriter } from '../infrastructure/logger.js';
+
+import type { Activation, ClosingGroup } from './activation.js';
 
 export class ClosingOrder {
   /** 服务名 → required 它、被定下要关、还没关完的激活 */

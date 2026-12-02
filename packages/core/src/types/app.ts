@@ -1,7 +1,8 @@
 // ----- 插件管理面的接口 -----
 
-import type { PluginEntry, PluginState } from './plugin.js';
 import type { PluginDefinition } from '../composition/plugin-definition.js';
+
+import type { PluginEntry, PluginState } from './plugin.js';
 
 /** 插件管理面 getStatus 返回的一条：一个插件实例此刻的状态 */
 export interface PluginStatusEntry {

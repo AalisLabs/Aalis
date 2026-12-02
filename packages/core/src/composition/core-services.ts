@@ -11,10 +11,11 @@
 
 import type { ServiceInfo, ServiceView } from '../primitives/services.js';
 
-import { defineService, type ProviderOf, type ServiceDescriptor } from './descriptors.js';
-import type { ServiceRuntime } from './runtime.js';
 import type { Logger } from '../infrastructure/logger.js';
 import type { Resources } from '../infrastructure/resources.js';
+
+import { defineService, type ProviderOf, type ServiceDescriptor } from './descriptors.js';
+import type { ServiceRuntime } from './runtime.js';
 
 /** `provide` 的登记选项 */
 export interface ProvideOptions {

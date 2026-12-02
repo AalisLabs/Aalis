@@ -1,17 +1,19 @@
 import type { PluginManagerService, PluginStatusEntry } from '../types/index.js';
 import { type PluginEntry, parseInstanceId } from '../types/plugin.js';
 
-import type { Activation } from './activation.js';
-import type { ActivationHost } from './activation-host.js';
-import { type ActivationDeps, activatePlugin, type PluginRecord, stateOf } from './plugin-activation.js';
+import { cloneConfigObject, ownConfigObject } from '../infrastructure/config-values.js';
+import { deferredLogger, type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
+
 import {
   assertValidInstanceId,
   type DefinitionSpec,
   type PluginDefinition,
   validateDefinition,
 } from '../composition/plugin-definition.js';
-import { cloneConfigObject, ownConfigObject } from '../infrastructure/config-values.js';
-import { deferredLogger, type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
+
+import type { Activation } from './activation.js';
+import type { ActivationHost } from './activation-host.js';
+import { type ActivationDeps, activatePlugin, type PluginRecord, stateOf } from './plugin-activation.js';
 
 /**
  * 插件管理器

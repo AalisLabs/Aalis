@@ -2,14 +2,16 @@ import type { PluginManagerService } from '../types/app.js';
 
 import { ServiceContainer } from '../primitives/services.js';
 
+import { DefaultLogger, type Logger, LogHub, type LogLevel } from '../infrastructure/logger.js';
+
+import { provide } from '../composition/core-services.js';
+import type { BoundOf, Uses } from '../composition/descriptors.js';
+import type { PluginDefinition } from '../composition/plugin-definition.js';
+
 import type { Activation } from './activation.js';
 import { ActivationHost } from './activation-host.js';
 import { pluginsService } from './host-services.js';
 import { PluginManager } from './plugin.js';
-import { provide } from '../composition/core-services.js';
-import type { BoundOf, Uses } from '../composition/descriptors.js';
-import type { PluginDefinition } from '../composition/plugin-definition.js';
-import { DefaultLogger, type Logger, LogHub, type LogLevel } from '../infrastructure/logger.js';
 
 // ----- 应用配置选项 -----
 

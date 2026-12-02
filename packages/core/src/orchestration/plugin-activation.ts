@@ -9,12 +9,14 @@
 
 import type { PluginEntry, PluginState } from '../types/plugin.js';
 
-import type { Activation } from './activation.js';
-import type { ActivationHost } from './activation-host.js';
-import { missingRequiredService } from '../composition/binding.js';
-import type { DefinitionSpec } from '../composition/plugin-definition.js';
 import { cloneConfigObject } from '../infrastructure/config-values.js';
 import { type Logger, type LogWriter, summarizeError } from '../infrastructure/logger.js';
+
+import { missingRequiredService } from '../composition/binding.js';
+import type { DefinitionSpec } from '../composition/plugin-definition.js';
+
+import type { Activation } from './activation.js';
+import type { ActivationHost } from './activation-host.js';
 
 /**
  * 注册表里的记录：公开的 {@link PluginEntry} 里的定义、id、配置与失败，加上取定的定义、子日志器、目标与这次激活
