@@ -154,17 +154,20 @@ describe('OneBot 多实例：会话按账号路由到所属实例', () => {
     expect(actionsOf('111')).not.toContain('send_group_msg');
   });
 
-  it('认不出的账号：报错列出各实例已知的账号与连接状态', async () => {
-    const { host } = await world(TWO_INSTANCES);
+  it('工具写明的账号没有实例认得：报错列出各实例已知的账号与连接状态，哪个实例都不发', async () => {
+    const { actionsOf, tool } = await world(TWO_INSTANCES);
 
-    const error = await callPlatformAction(host.platform, 'onebot:999:group:5', 'get_group_info', {}).then(
+    const error = await Promise.resolve(
+      tool('onebot_get_group_info')({ self_id: '999', group_id: '5' }, 'session-abcd1234'),
+    ).then(
       () => undefined,
       (err: Error) => err.message,
     );
 
-    expect(error).toContain('onebot:999:group:5');
+    expect(error).toContain('999');
     expect(error).toContain(`${A}: 111(online)`);
     expect(error).toMatch(new RegExp(`${B}: 222\\(online\\)、333\\((offline|connecting)\\)`));
+    expect([...actionsOf('111'), ...actionsOf('222')]).not.toContain('get_group_info');
   });
 
   it('机器人自身身份取账号所在实例的', async () => {

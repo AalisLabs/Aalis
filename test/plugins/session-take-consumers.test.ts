@@ -3,6 +3,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { roomAddressOf, type SessionManagerService } from '../../packages/api-session-manager/src/index.js';
 import type { SessionSettingsAdmin } from '../../packages/api-session-settings/src/index.js';
 import {
   type RegisteredTool,
@@ -193,10 +194,13 @@ describe('onebot_recall_self 过规则', () => {
     const recorder = toolRecorder();
     const deleted: unknown[] = [];
     const asked: string[] = [];
+    /** 启动之后的会话管理：适配器按会话记录认领 onebot 的房间 */
+    let sm: SessionManagerService | undefined;
     // getSentMessages 与 callActionAs 是 OneBot 适配器的扩展方法，不在平台契约里
     const adapter = {
       platform: 'onebot',
       sessionTypes: ONEBOT_TYPES,
+      canHandle: (id: string) => roomAddressOf(sm?.getSession(id))?.platform === 'onebot',
       getConnections: () => ACCOUNT,
       callActionAs: async (_selfId: string, action: string, params: Record<string, unknown>) => {
         if (action !== 'delete_msg') throw new Error(`没有动作 ${action}`);
@@ -216,6 +220,7 @@ describe('onebot_recall_self 过规则', () => {
       plugins: [toolOnebot],
     });
     apps.push(started.app);
+    sm = started.sm;
     await scopeToSession(started.admin, sessionScoped);
     const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
     const callCtx = approveFor ? { ...ctx, approveFor } : ctx;

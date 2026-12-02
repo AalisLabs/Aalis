@@ -70,17 +70,12 @@ export interface PlatformAdapter {
   /**
    * 判断该 adapter 是否能处理给定 sessionId（**路由用**）。
    *
-   * - `resolvePlatformBySession(source, sid)`、`claimantsOf(source, sid)` 枚举所有 adapter 调此方法定位归属
-   * - 未实现时 helper 默认 fallback 为 `sessionId.startsWith(this.platform + ':')`
-   *   —— 只适合同一平台只装一个实例的适配器
-   * - sessionId 不携带 platform 前缀的 adapter（如 cli 的自定义 sessionId）
-   *   **必须**显式实现此方法
-   * - 能装多个实例的适配器（如 onebot）**必须**实现此方法，只认自己实例的会话：
-   *   前缀兜底会让第一个实例接下所有同平台会话
+   * - `resolvePlatformBySession(source, sid)` 枚举所有 adapter 调此方法定位归属
+   * - 未实现的 adapter 不认领任何会话：要收发消息的适配器必须实现。IM 房间按会话记下的字段判（出生平台与聊天窗口里的
+   *   账号，见 api-session-manager 的 roomAddressOf），不看 id 的写法；能装多个实例的只认自己实例的账号
    *
-   * 与 LLMService.supportsModel 的设计意图对称：每个 provider 自报"我接不接这个 key"，
-   * 路由优先本方法，前缀只是未实现时的兜底。会话 id 的写法归适配器自己：选层、场所与会话列表都读会话记下的字段，
-   * 不看 id。
+   * 与 LLMService.supportsModel 的设计意图对称：每个 provider 自报"我接不接这个 key"。会话 id 由会话管理给，选层、
+   * 场所与会话列表都读会话记下的字段，不看 id。
    */
   canHandle?(sessionId: string): boolean | Promise<boolean>;
   /** 获取当前平台账号自身身份；多连接平台可用 sessionId 定位具体连接 */
@@ -200,27 +195,8 @@ export function getPlatformSelfIdentity(
 }
 
 /**
- * 这个 adapter 认不认领 sessionId：优先 `canHandle`，否则 fallback 为 `sessionId.startsWith(platform + ':')`（只适合
- * 同平台单实例的适配器）。`canHandle` 抛错按不认领，告警
- */
-async function claims(
-  { use, id }: ProviderEntry<PlatformAdapter>,
-  sessionId: string,
-  logger?: Pick<Logger, 'warn'>,
-): Promise<boolean> {
-  try {
-    return typeof use.canHandle === 'function'
-      ? await use.canHandle(sessionId)
-      : sessionId.startsWith(`${use.platform}:`);
-  } catch (err) {
-    logger?.warn(`canHandle 抛错 [${id}]:`, err);
-    return false;
-  }
-}
-
-/**
- * 按 sessionId 找到接管它的 adapter 条目（带插件实例 id `id`）：按 `list()` 的顺序第一个认领它的。
- * 只在部分 adapter 里找时，source 给一个只列它们的 `list`
+ * 按 sessionId 找到接管它的 adapter 条目（带插件实例 id `id`）：按 `list()` 的顺序第一个认领它的，认领按 `canHandle`，没实现的
+ * 不认领，`canHandle` 抛错按不认领、告警。只在部分 adapter 里找时，source 给一个只列它们的 `list`
  */
 export async function resolvePlatformBySession(
   source: Adapters,
@@ -228,42 +204,18 @@ export async function resolvePlatformBySession(
   logger?: Pick<Logger, 'warn'>,
 ): Promise<ProviderEntry<PlatformAdapter> | undefined> {
   for (const entry of source.list()) {
-    if (await claims(entry, sessionId, logger)) return entry;
+    try {
+      if (typeof entry.use.canHandle === 'function' && (await entry.use.canHandle(sessionId))) return entry;
+    } catch (err) {
+      logger?.warn(`canHandle 抛错 [${entry.id}]:`, err);
+    }
   }
   return undefined;
 }
 
-/**
- * 认领 sessionId 的全部 adapter 条目，按 `list()` 的选择顺序：判定与 {@link resolvePlatformBySession} 相同，逐个问，不在第一个认领者
- * 处停（第一个就是它解析到的那个）。用来看出一个 id 是不是同时归几个平台
- */
-export async function claimantsOf(
-  source: Adapters,
-  sessionId: string,
-  logger?: Pick<Logger, 'warn'>,
-): Promise<ProviderEntry<PlatformAdapter>[]> {
-  const claimants: ProviderEntry<PlatformAdapter>[] = [];
-  for (const entry of source.list()) {
-    if (await claims(entry, sessionId, logger)) claimants.push(entry);
-  }
-  return claimants;
-}
-
-/**
- * 没有 adapter 接管时的报错。会话 id 带平台前缀时，列出这个平台各实例的已知账号与连接状态，
- * 分得清是账号写错、账号不属于任何实例，还是连接没上来。
- */
-function unroutable(source: Adapters, sessionId: string): Error {
-  const prefix = sessionId.split(':')[0];
-  const known = source
-    .list()
-    .filter(({ use }) => use.platform === prefix)
-    .map(({ use, id }) => {
-      const connections = use.getConnections().map(c => `${c.selfId ?? '?'}(${c.status})`);
-      return `${id}: ${connections.join('、') || '无连接'}`;
-    });
-  const detail = known.length > 0 ? `（已知连接：${known.join('；')}）` : '';
-  return new Error(`没有 platform adapter 能处理 sessionId="${sessionId}"${detail}`);
+/** 没有 adapter 接管时的报错 */
+function unroutable(sessionId: string): Error {
+  return new Error(`没有 platform adapter 能处理 sessionId="${sessionId}"`);
 }
 
 /** 按 sessionId 路由发送纯文本消息 */
@@ -274,7 +226,7 @@ export async function sendPlatformMessage(
   options?: { skipSplit?: boolean },
 ): Promise<void> {
   const adapter = (await resolvePlatformBySession(source, sessionId))?.use;
-  if (!adapter) throw unroutable(source, sessionId);
+  if (!adapter) throw unroutable(sessionId);
   return adapter.sendMessage(sessionId, content, options);
 }
 
@@ -286,7 +238,7 @@ export async function callPlatformAction(
   params: Record<string, unknown>,
 ): Promise<unknown> {
   const adapter = (await resolvePlatformBySession(source, sessionId))?.use;
-  if (!adapter) throw unroutable(source, sessionId);
+  if (!adapter) throw unroutable(sessionId);
   if (typeof adapter.callAction !== 'function') {
     throw new Error(`platform adapter "${adapter.adapterName}" 不支持 callAction`);
   }

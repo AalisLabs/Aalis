@@ -3,11 +3,11 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { claimantsOf, platform } from '../../packages/api-platform/src/index.js';
+import { platform, resolvePlatformBySession } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { App, definePlugin, provide } from '../../packages/core/src/index.js';
+import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
@@ -17,9 +17,9 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
-// 子会话没有窗口：它的 id 由会话管理给，不是哪个平台的窗口 id，平台适配器不认领它，出站不交给平台。父会话靠子任务的
-// 结果与提醒拿到结果，WebUI 经会话服务的时间线看子会话。此前子会话的 id 是「父会话 id::随机串」：群里建的子任务，
-// 她的回复由 onebot 按 id 里的账号认领，目标拆成「群号::随机串」发出。本地启动一个假的 OneBot 实现端。
+// 子会话没有窗口：它的 id 由会话管理给，记录里没有出生平台与聊天窗口，平台适配器按记录认领时不认领它，出站不交给平台。
+// 父会话靠子任务的结果与提醒拿到结果，WebUI 经会话服务的时间线看子会话。此前子会话的 id 是「父会话 id::随机串」：群里建的
+// 子任务，她的回复由 onebot 按 id 里的账号认领，目标拆成「群号::随机串」发出。本地启动一个假的 OneBot 实现端。
 // ════════════════════════════════════════════════════════════
 
 type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
@@ -36,16 +36,6 @@ const { WebSocketServer } = createRequire(
 
 const SELF = '10000';
 const GROUP = `onebot:${SELF}:group:20001`;
-/** 没实现 canHandle 的平台：按 `zz:` 前缀兜底认领 */
-const PREFIX_ROOM = 'zz:room-1';
-
-const prefixAdapter = definePlugin({
-  name: 'zz-adapter-prefix',
-  uses: { provide },
-  apply: ({ provide }) => {
-    provide.use(platform, { adapterName: 'ZZ', platform: 'zz', getConnections: () => [], sendMessage: async () => {} });
-  },
-});
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -60,7 +50,7 @@ async function until(cond: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
-/** 假实现端（一律回成功）+ onebot 适配器 + 按前缀兜底的适配器 + 会话管理（会话表里预置群的房间记录） */
+/** 假实现端（一律回成功）+ onebot 适配器 + 会话管理（会话表里预置群的房间记录） */
 async function boot() {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>(resolve => server.once('listening', resolve));
@@ -91,9 +81,8 @@ async function boot() {
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
-  await app.plugin(prefixAdapter);
   await app.plugin(sessionManagerPlugin);
-  for (const name of [onebotPlugin.name, prefixAdapter.name, sessionManagerPlugin.name]) {
+  for (const name of [onebotPlugin.name, sessionManagerPlugin.name]) {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
@@ -120,13 +109,11 @@ describe('子会话的出站不交给平台', () => {
     expect((await t.send(child.id)).delivery).toBeUndefined();
   });
 
-  it('子会话的 id 不归任何平台：按账号认领的 onebot 与按前缀兜底的适配器都不认领', async () => {
+  it('子会话的 id 不归任何平台：按记录认领的 onebot 认领群、不认领群里的子会话', async () => {
     const t = await boot();
 
-    for (const parent of [GROUP, PREFIX_ROOM]) {
-      expect(await claimantsOf(t.platforms, parent), parent).toHaveLength(1);
-      const child = await t.sm.createChildSession(parent);
-      expect(await claimantsOf(t.platforms, child.id), `${parent} 的子会话`).toEqual([]);
-    }
+    expect(await resolvePlatformBySession(t.platforms, GROUP)).toBeDefined();
+    const child = await t.sm.createChildSession(GROUP);
+    expect(await resolvePlatformBySession(t.platforms, child.id)).toBeUndefined();
   });
 });

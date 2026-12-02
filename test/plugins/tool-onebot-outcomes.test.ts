@@ -5,6 +5,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { roomAddressOf } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -87,7 +88,7 @@ async function withStub(
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
-  provideRooms(app);
+  const rooms = provideRooms(app);
   const call = toolRecorder(app);
   const { provide: services } = app.bind({ provide });
   if (host.storage) services.use(storage, host.storage as never);
@@ -97,6 +98,8 @@ async function withStub(
   const adapter: PlatformAdapter & { callActionAs: AccountAction } = {
     adapterName: 'onebot',
     platform: 'onebot',
+    // 按会话记录认领：会话管理的替身把旧写法 id 都当作已有的房间
+    canHandle: id => roomAddressOf(rooms.getSession(id))?.platform === 'onebot',
     getConnections: () =>
       [SELF, OTHER].map(selfId => ({ id: `onebot:${selfId}`, platform: 'onebot', selfId, status: 'online' as const })),
     sendMessage: async () => {},

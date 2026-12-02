@@ -193,7 +193,9 @@ export function roomsDouble(): Pick<
   };
 }
 
-/** 在根上登记 {@link roomsDouble}：QQ 适配器把会话管理声明成必需 */
-export function provideRooms(app: App): void {
-  app.bind({ provide }).provide.use(sessionManager, roomsDouble() as never);
+/** 在根上登记 {@link roomsDouble}：QQ 适配器把会话管理声明成必需。交回登记的替身 */
+export function provideRooms(app: App): ReturnType<typeof roomsDouble> {
+  const rooms = roomsDouble();
+  app.bind({ provide }).provide.use(sessionManager, rooms as never);
+  return rooms;
 }

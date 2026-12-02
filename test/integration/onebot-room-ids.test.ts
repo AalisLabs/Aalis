@@ -781,21 +781,4 @@ describe('工具按会话记录与账号', () => {
     await expect(Promise.resolve(tool('onebot_recall_self')({ group_id: '50009' }, room))).rejects.toThrow(missing);
     expect(sm().listSessions(), '找不到时不建会话').toHaveLength(count);
   });
-
-  it('平台动作按账号找实例：写明的 self_id 发到它所在的实例；没有实例认得的账号报错列出各实例的账号', async () => {
-    const { server, nth, tool } = await world();
-    server('111').push(groupMessage(50001, '<消息>'));
-    const room = (await nth(1)).sessionId;
-    await tool('onebot_get_group_list')({ self_id: '222' }, room);
-    expect(server('222').actions.map(a => a.action)).toContain('get_group_list');
-    expect(server('111').actions.map(a => a.action)).not.toContain('get_group_list');
-
-    const error = await Promise.resolve(tool('onebot_get_group_list')({ self_id: '999' }, room)).then(
-      () => undefined,
-      (err: Error) => err.message,
-    );
-    expect(error).toContain('999');
-    expect(error).toContain(`${A}: 111(online)`);
-    expect(error).toContain(`${B}: 222(online)`);
-  });
 });

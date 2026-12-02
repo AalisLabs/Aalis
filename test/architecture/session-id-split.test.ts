@@ -5,15 +5,14 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 会话一律按会话记录里的字段判（出生平台、聊天窗口、所属工作区），不按 id 的写法：不按 `:` 拆会话 id 取平台、类型或目标。
-// 还拆的只有 api-platform 按 id 找适配器的路由兜底。
+// 会话一律按会话记录里的字段判（出生平台、聊天窗口、所属工作区），不按 id 的写法：会话 id 由会话管理给，哪个包都不按 `:`
+// 拆它取平台、账号、类型或目标。
 //
 // 按语法树查 packages/*/src：接收者的写法里带 session（如 `sessionId`、`msg.sessionId`）的 `split`、`indexOf`、
 // `lastIndexOf` 以 `:` 为参数的调用。测试不在其列。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
-const ALLOWED = new Set(['api-platform']);
 const SPLITTERS = new Set(['split', 'indexOf', 'lastIndexOf']);
 
 /** 一个源文件里按 `:` 拆会话 id 的调用：`行 写法` */
@@ -59,20 +58,16 @@ describe('不按 : 拆会话 id', () => {
     expect(sessionIdSplits('probe.ts', text)).toEqual(["1 sessionId.split(':')", "2 msg.sessionId.indexOf(':')"]);
   });
 
-  it('只有路由兜底拆会话 id', () => {
-    const found = new Map<string, string[]>();
+  it('没有包按 : 拆会话 id', () => {
+    const found: string[] = [];
     for (const pkg of readdirSync(join(ROOT, 'packages'))) {
       const src = join(ROOT, 'packages', pkg, 'src');
       if (!existsSync(src)) continue;
       for (const file of sourceFiles(src)) {
         const hits = sessionIdSplits(file, readFileSync(file, 'utf8'));
-        if (hits.length > 0) found.set(relative(ROOT, file), hits);
+        if (hits.length > 0) found.push(`${relative(ROOT, file)}: ${hits.join('、')}`);
       }
     }
-    const packageOf = (file: string) => file.split('/')[1] ?? '';
-    const outside = [...found].filter(([file]) => !ALLOWED.has(packageOf(file)));
-    expect(outside.map(([file, hits]) => `${file}: ${hits.join('、')}`)).toEqual([]);
-    // 守卫没扫空：准许的包确实在拆
-    expect(new Set([...found.keys()].map(packageOf))).toEqual(ALLOWED);
+    expect(found).toEqual([]);
   });
 });
