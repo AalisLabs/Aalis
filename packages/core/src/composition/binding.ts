@@ -240,8 +240,9 @@ function createTarget<P, B>(
       } finally {
         follower.attaching = false;
       }
-      // 回调里取消了自己、或挂载途中又换了人：刚拿到的清理器不能丢，立刻按新目标收敛
-      if (follower.cancelled || scope.resources.disposed || follower.attached !== desired(follower)) pump(follower);
+      // 回调里取消了自己、本激活被定下要关、或挂载途中又换了人（前两种 desired 交回 undefined）：刚拿到的清理器不能丢，
+      // 立刻按新目标收敛
+      if (follower.attached !== desired(follower)) pump(follower);
     }
   };
 
