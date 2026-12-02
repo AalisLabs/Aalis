@@ -48,7 +48,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 
 停机的等待上限是配置文档的顶层键 `stopTimeoutSeconds`（秒，默认 30，0 表示一直等），管理界面的系统设置里能改。终止信号、输出断开、插件请求的关机（`host-shutdown`）引起的停机与重启（`host-restart`）都至多等这么久，每次停机时现读，改了不用重启。core 不计时：一个插件的清理不返回，`App.stop()` 就一直不落定。到时记一条 error，点出还在关的插件与各自在等谁（`getStatus()` 的 `waitingFor`），然后照常写完日志、退出进程。重启的照常换新进程：服务形态的以 75 退出，进程重生的见上表 `createProcessRespawnStrategy` 一行。
 
-插件的初始化同样没有时限：core 一直等，不因为慢而拿下它。一个条目停在 `activating` 满 30 秒时，宿主记一条 warn 点出它，这一次初始化只记一条。被定下要关的不算（它显示 `deactivating`），停机时还没关完的由上面的停机上限报。时长从宿主经状态通知看到它在初始化算起，不随系统时间的调整变；状态通知是合并过的，两次通知之间关完又起了一次的与前一次算同一次。
+插件的初始化与关闭同样没有时限：core 一直等，不因为慢而拿下它。一个条目停在 `activating` 满 30 秒时，宿主记一条 warn 点出它；停在 `deactivating` 满 30 秒时同样记一条，写明它在等谁（对方还没关完，或还没交还挂在它服务上的跟随），或是它自己的初始化、撤回或清理没返回。同一次只记一条。停机期间不记：那时还没关完的由上面的停机上限报。时长从宿主经状态通知看到它进了这个状态算起，不随系统时间的调整变；状态通知是合并过的，两次通知之间离开又回到同一个状态的与前一次算同一次。
 
 文件日志写数据目录的 `logs/latest.log`，`fileLog: false` 关掉。启动时先轮转旧日志：上一轮的改名为
 `latest.1.log`（编号插在扩展名前），已有的依次后移，保留 5 份，更早的删除。每次守护进程启动都算一轮，
@@ -129,7 +129,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 0. **数据目录与安装集**：解析数据目录（见「数据目录」），处理 `--init`，没初始化就退出；没传插件加载器而安装集里没有 `package.json` 时也退出。
 1. **实例锁**：取实例锁（见「实例锁」），被占用就退出。之后才装日志 sink、写日志：第二个实例不会把正在用的 `latest.log` 轮转走。
 2. **文档与密钥**：`createFsYamlConfigProvider(<数据目录>/aalis.config.yaml)` 读 YAML，`createFsSecretsProvider(<数据目录>/secrets.yaml)` 读密钥，`createConfigStore(config, provider, secrets)` 建配置文档。任一文件写坏或读不了时一行报错退出（exit 1），报错不含文件内容。
-3. **App**：`new App({ logLevel })`，随后记两行版本（先本包，后 core；core 不记版本），`logLevel` 取自文档，按 `CORE_CONFIG_SCHEMA` 判定、不合法的告警后交给 core 默认。接着接上对初始化迟迟不返回的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
+3. **App**：`new App({ logLevel })`，随后记两行版本（先本包，后 core；core 不记版本），`logLevel` 取自文档，按 `CORE_CONFIG_SCHEMA` 判定、不合法的告警后交给 core 默认。接着接上对初始化或关闭迟迟不结束的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths`、`host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接默认日志中枢）与 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
 6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan`、`loaded` 与 `declaredProvides` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）。

@@ -63,7 +63,7 @@ register(definition, config?, instanceId?, { disabled? })
 
 ### 激活没有时限
 
-core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `activating`，只有 required 它还没发布的服务的插件等着，别的插件照常起；等它的 `register` / `enable` / `reload` 一直等着。[Node 宿主](../architecture/runtime.md) 在它满 30 秒时记一条 warn 点出它。
+core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `activating`，只有 required 它还没发布的服务的插件等着，别的插件照常起；等它的 `register` / `enable` / `reload` 一直等着。[Node 宿主](../architecture/runtime.md) 在它满 30 秒时记一条 warn 点出它，停在 `deactivating` 满 30 秒的同样记一条。
 
 `apply` 尚未完成时被拿下（停机；`disable` / `unload` / `reload` 针对它，或随这样的动作连带到它；失去 required 服务；它所靠的提供者初始化失败），它的 `lifecycle.use.signal` 在被定下要关的那一刻 abort，等它的 `register` / `enable` / `reload` 随之返回；它开始关时已发布的登记当场撤回，清理等 `apply` 落定之后才执行。被拿下之后 `apply` 才落定的，不会改写条目（落定时先看这次激活是否已被定下要关），它被定下要关之后的 `provide.use` 与经 `registrar` 的登记被拒收（同一次激活只记一条 warn），`onDispose` 照常登记、随清理段执行。
 

@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { App, definePlugin, defineService, type Logger, lifecycle } from '../../packages/core/src/index.js';
-import { reportSlowActivations } from '../../packages/runtime/src/slow-activations.js';
+import { App, definePlugin, defineService, type Logger, lifecycle, provide } from '../../packages/core/src/index.js';
+import { reportSlowPlugins } from '../../packages/runtime/src/slow-plugins.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 宿主点出初始化迟迟不返回的插件。内核不计时：一个 apply 不返回，条目一直停在 activating，没有别的迹象。
 // 这里钉住：停在 activating 满 30 秒记一条 warn 点出它，每个条目这一次初始化只记一条；按时返回的不记、不留定时器；
-// 被定下要关的不算（停机时还没关完的由停机等待的上限报）；计时不随系统时间的调整变；App 停完之后不留定时器。
+// 计时不随系统时间的调整变；App 停完之后不留定时器。
+// 运行中停在「正在关」的同一个办法：满 30 秒记一条，写明它在等谁，还是它自己的初始化、撤回或清理没返回；按时关完的不记。
+// 初始化卡住时被拿下的，初始化那一条不记，从被定下要关重新算。停机期间不记：没关完的由停机等待的上限报。
 // ════════════════════════════════════════════════════════════
 
 function world() {
@@ -21,7 +23,7 @@ function world() {
     child: () => logger,
   };
   const app = new App({ logger });
-  reportSlowActivations(app);
+  reportSlowPlugins(app);
   return { app, warnings };
 }
 
@@ -31,7 +33,7 @@ const said = (name: string) => `插件 "${name}" 的初始化过了 30 秒还没
 
 afterEach(() => void vi.useRealTimers());
 
-describe('reportSlowActivations', () => {
+describe('reportSlowPlugins：初始化', () => {
   it('初始化满 30 秒还没返回：记一条点出它，之后不再排定时器', async () => {
     const { app, warnings } = world();
     const gate = deferred();
@@ -185,18 +187,6 @@ describe('reportSlowActivations', () => {
     await app.stop();
   });
 
-  it('被定下要关的不算：初始化途中停机，到 30 秒不记', async () => {
-    const { app, warnings } = world();
-    const gate = deferred();
-    const registering = app.plugin(waits('slow', gate.promise));
-    await vi.advanceTimersByTimeAsync(10_000);
-    const stopping = app.stop();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(warnings).toEqual([]);
-    gate.resolve();
-    await Promise.all([registering, stopping]);
-  });
-
   it('App 停完之后不留定时器', async () => {
     const { app } = world();
     const gate = deferred();
@@ -206,5 +196,103 @@ describe('reportSlowActivations', () => {
     gate.resolve();
     await Promise.all([registering, stopping]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+/** 清理等到 gate 落定才返回的插件 */
+const lingers = (name: string, gate: Promise<void>) =>
+  definePlugin({
+    name,
+    uses: { lifecycle },
+    apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => gate),
+  });
+const closingSaid = (name: string, why: string) => `插件 "${name}" 的关闭过了 30 秒还没做完：${why}`;
+const OWN = '自己的初始化、撤回或清理没返回';
+
+describe('reportSlowPlugins：运行中的关闭', () => {
+  it('卸载一个清理不返回的插件：正在关满 30 秒记一条点出它，之后不再记', async () => {
+    const { app, warnings } = world();
+    const gate = deferred();
+    await app.plugin(lingers('stuck', gate.promise));
+    const unloading = app.plugins.unload('stuck');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(warnings).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(warnings).toEqual([closingSaid('stuck', OWN)]);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(warnings).toHaveLength(1);
+    gate.resolve();
+    await unloading;
+    await app.stop();
+  });
+
+  it('按时关完的不记，不留定时器', async () => {
+    const { app, warnings } = world();
+    const gate = deferred();
+    await app.plugin(lingers('brief', gate.promise));
+    const unloading = app.plugins.unload('brief');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(vi.getTimerCount()).toBe(1);
+    gate.resolve();
+    await unloading;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(warnings).toEqual([]);
+    await app.stop();
+  });
+
+  it('在等别的插件关完的，写明它在等谁', async () => {
+    const { app, warnings } = world();
+    const gate = deferred();
+    const svc = defineService<object>('slow-test:svc');
+    await app.plugin(
+      definePlugin({ name: 'provider', uses: { provide }, apply: ({ provide }) => void provide.use(svc, {}) }),
+    );
+    await app.plugin(
+      definePlugin({
+        name: 'user',
+        uses: { svc, lifecycle },
+        apply: ({ lifecycle }) => void lifecycle.use.onDispose(() => gate.promise),
+      }),
+    );
+    const disabling = app.plugins.disable('provider');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(warnings).toEqual([closingSaid('provider', '在等 user'), closingSaid('user', OWN)]);
+    gate.resolve();
+    await disabling;
+    await app.stop();
+  });
+
+  it('初始化卡住时被卸载：初始化那一条不记，从被定下要关算起满 30 秒记关闭的那一条', async () => {
+    const { app, warnings } = world();
+    const gate = deferred();
+    void app.plugin(waits('hung', gate.promise));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const unloading = app.plugins.unload('hung');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(warnings).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(warnings).toEqual([closingSaid('hung', OWN)]);
+    gate.resolve();
+    await unloading;
+    await app.stop();
+  });
+
+  it('停机期间不记：停机时还在初始化的、停机时才开始关的、停机前就卡在正在关的都不记', async () => {
+    const { app, warnings } = world();
+    const gates = { init: deferred(), early: deferred(), late: deferred() };
+    const registering = app.plugin(waits('init', gates.init.promise));
+    await app.plugin(lingers('early', gates.early.promise));
+    await app.plugin(lingers('late', gates.late.promise));
+    const unloading = app.plugins.unload('early');
+    await vi.advanceTimersByTimeAsync(10_000);
+    const stopping = app.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(warnings).toEqual([]);
+    gates.init.resolve();
+    gates.early.resolve();
+    gates.late.resolve();
+    await Promise.all([registering, unloading, stopping]);
   });
 });

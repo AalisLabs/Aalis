@@ -1,4 +1,5 @@
 import type { App } from '@aalis/core';
+import { closingBlocker } from './slow-plugins.js';
 
 /**
  * 停掉 App，至多等 seconds 秒，0 表示一直等；交回停完了没有。内核不计时：一个插件的清理不返回，`stop()` 就一直不落定。
@@ -17,11 +18,7 @@ export async function stopWithin(app: Pick<App, 'stop' | 'plugins' | 'logger'>, 
   const closing = app.plugins
     .getStatus()
     .filter(entry => entry.state === 'deactivating')
-    .map(({ instanceId, waitingFor }) =>
-      waitingFor?.length
-        ? `${instanceId}（在等 ${waitingFor.join('、')}）`
-        : `${instanceId}（自己的初始化、撤回或清理没返回）`,
-    );
+    .map(entry => `${entry.instanceId}（${closingBlocker(entry)}）`);
   app.logger.error(
     `停机等了 ${seconds} 秒还没做完，不再等。${
       closing.length > 0 ? `还在关的插件：${closing.join('、')}` : '插件都已关完，没返回的是宿主自己的清理'
