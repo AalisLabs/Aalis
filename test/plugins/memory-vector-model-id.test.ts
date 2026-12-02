@@ -326,7 +326,7 @@ describe('plugin-memory-vector: embedding 模型标识', () => {
     expect(warns).toHaveLength(1);
 
     // 更高优先级的提供者接手，之后算查询向量的是 test:C。
-    // 同一上下文有意再登记一个提供者，显式 entryId 免去重复 provide 的告警
+    // 同一上下文有意再登记一个提供者，显式 entryId 让它与前一条各有各的条目 id
     host.provide.use(embedding, makeEmbedder('test:C'), { priority: 10, entryId: 'root/zz-embed-c' });
     for (const text of [await injected(), await recalled(), await injected()]) {
       expect(text).toContain('丙模型记忆');

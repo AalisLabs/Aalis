@@ -142,4 +142,4 @@ interface Services {
 
 宿主要用内置五项的接口经 `app.bind`，如 `app.bind({ lifecycle }).lifecycle.use`；动态查询与登记元数据经 `app.bind({ services }).services.use`。
 
-哪个插件此刻在提供什么，看实际的登记：`services.inspect` 的每一条带登记方的位次 `seat`（宿主的根是空串，插件是它的实例 id），本次激活以任何逻辑身份登记的条目都算它的。条目 id 的格式由服务契约约定，core 不检查。同一激活以同一 id 重复登记同一服务会 warn。
+哪个插件此刻在提供什么，看实际的登记：`services.inspect` 的每一条带登记方的位次 `seat`（宿主的根是空串，插件是它的实例 id），本次激活以任何逻辑身份登记的条目都算它的。条目 id 的格式由服务契约约定，core 不检查。

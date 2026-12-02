@@ -48,7 +48,7 @@ export interface ServiceEntry {
   contextId: string;
   /**
    * 清理归属：注册方本次激活的身份。与 `contextId`（逻辑身份，供路由 / 显示 / 偏好）分开：逻辑身份可以重名
-   * （entryId 由登记方自己起；同一次激活里重名只告警、照样登记，不同激活之间不查），各次激活各有各的 owner，
+   * （entryId 由登记方自己起，重名照样登记：按它找命中排在前面的那一条），各次激活各有各的 owner，
    * 一方关闭不清另一方。
    * @internal
    */
@@ -136,14 +136,6 @@ export class ServiceContainer {
       if (!current.some(other => other.owner === owner)) this.#owned.get(owner)!.delete(name);
       return true;
     };
-  }
-
-  /**
-   * 该归属是否已以这个逻辑身份登记过该服务
-   * @internal
-   */
-  hasEntry(name: string, contextId: string, owner: symbol): boolean {
-    return this.#entries.get(name)?.some(entry => entry.owner === owner && entry.contextId === contextId) === true;
   }
 
   /**

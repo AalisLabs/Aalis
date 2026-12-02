@@ -73,12 +73,6 @@ export default definePlugin({
 
 内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）由根激活独占提供、始终在场，绑的是这次激活自身，不可被普通 `provide` 替换。`app` / `plugins` 是 core 提供的宿主服务；`hostConfig`（`@aalis/api-host-config`）由宿主提供；`events` / `hooks` / `contributions`（`@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`）由插件提供，默认提供者是 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions`。它们都须显式写进 `uses`。
 
-### 2.2 同一激活默认只 provide 一次同名服务
-
-同一个激活对同一个服务名默认只能 `provide` 一次。以同一 id 重复 provide（都不带 `entryId`，或带了相同的 `entryId`）会 warn：下游按条目 id 路由（`of(id)`、设偏好）只能命中其中一条。
-
-要在同一个插件里跑多套配置（例如多个 API key），在定义上声明 `reusable: true`，再用 `name:suffix` 注册多个插件实例。要在单实例里拆子粒度，用 `entryId`。
-
 ---
 
 ## 3. Per-entry 与 entryId 约定
@@ -166,7 +160,7 @@ required 缺席时插件停在 pending，恢复后重新激活；选中的那一
 ## 9. 常见错误与边界情形
 
 1. **缓存原始实例**：`services.use.get(x)` 拿到的原始实例存进类字段，provider 换人后不会跟着换。要长期持有就用选择层的业务句柄 `caps.x.use`，有状态资源用 `follow`。
-2. **重复 provide 同名服务**：同一激活不带 `entryId` 二次 provide 会静默失效。多套配置用 `reusable` + `name:suffix`；拆子粒度用 `entryId`。
+2. **重复 provide 同名服务**：同一激活不带 `entryId` 二次 provide，两条都登记上，但按条目 id 找（`of(id)`、偏好）只命中排在前面的那一条。多套配置用 `reusable` + `name:suffix`；拆子粒度用 `entryId`。
 3. **`entryId` 不按契约的格式写**：core 不检查，但依赖格式的契约 helper 会命不中（如 api-llm 的模型引用）。照所用契约的约定写，第一方契约都是 `` `${lifecycle.use.id}/${sub}` ``。
 4. **动态 `services.use.get` 当依赖**：不计入激活条件、不排关闭的先后，关闭期间可能取到空。
 5. **期待内核按能力选服务**：把能力写进实例元数据，靠 `*-api` helper 过滤。

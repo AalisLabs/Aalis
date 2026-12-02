@@ -10,8 +10,8 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 
-// provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，重复登记与撞名的
-// 两条告警（宿主的日志器）在写入之后才发。判定与写入之间不执行外来代码。
+// provide 先把选项读完，再判定这次激活是否已被定下要关，随后写入容器：选项上的 getter 在读的时候执行，撞名的告警
+// （宿主的日志器）在写入之后才发。判定与写入之间不执行外来代码。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -117,7 +117,7 @@ describe('provide 先读完选项，再判定与写入', () => {
 
   it('entryId 按普通读取取值：原型上的访问器照样读到，各条以各自的 id 登记', async () => {
     const svc = defineService<object>('po:proto');
-    const { host, cap, lines } = await world();
+    const { host, cap } = await world();
     class ModelEntry {
       constructor(readonly model: string) {}
       get entryId() {
@@ -127,23 +127,6 @@ describe('provide 先读完选项，再判定与写入', () => {
     cap(svc, {}, new ModelEntry('a'));
     cap(svc, {}, new ModelEntry('b'));
     expect(host.services.use.inspect(svc).map(info => info.contextId)).toEqual(['model-a', 'model-b']);
-    expect(lines.filter(line => line.startsWith('warn|'))).toEqual([]);
-  });
-
-  it('重复登记与撞名的告警发出时，这一条已经登记好', async () => {
-    const svc = defineService<object>('po:warned');
-    const twin = defineService<object>('po:warned');
-    const seen: Array<[string, number]> = [];
-    const { host, cap } = await world(line => {
-      const kind = line.includes('provide 过一次') ? '重复' : line.includes('两个不同的描述符对象') ? '撞名' : line;
-      seen.push([kind, host.services.use.inspect(svc).length]);
-    });
-    cap(svc, {});
-    cap(twin, {});
-    expect(seen).toEqual([
-      ['重复', 2],
-      ['撞名', 2],
-    ]);
   });
 
   it('告警发出时，跟随这项服务的一方已经换到新登记的这一条', async () => {
@@ -152,11 +135,11 @@ describe('provide 先读完选项，再判定与写入', () => {
     const { app, cap } = await world(() => void events.push('warn'));
     app.bind({ svc: optional(svc) }).svc.follow(handle => void events.push(`follow ${handle.n}`));
     cap(svc, { n: 1 });
-    cap(svc, { n: 2 }, { priority: 1 });
+    cap(defineService<{ n: number }>('po:notified'), { n: 2 }, { priority: 1 });
     expect(events).toEqual(['follow 1', 'follow 2', 'warn']);
   });
 
-  it('登记没成（独占冲突）时不发这两条告警', async () => {
+  it('登记没成（独占冲突）时不发撞名的告警', async () => {
     const svc = defineService<object>('po:exclusive');
     const twin = defineService<object>('po:exclusive');
     const { host, cap, lines } = await world();

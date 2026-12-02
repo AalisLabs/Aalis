@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { App, definePlugin, defineService, type Logger, provide, services } from '../../packages/core/src/index.js';
+import { App, definePlugin, defineService, provide, services } from '../../packages/core/src/index.js';
 
 // 一条登记归登记它的那次激活，不看条目的逻辑身份（entryId）：inspect 每一条的 seat 是登记方的位次（宿主的根是空串，
-// 插件是它的实例 id），登记方关闭时它的条目随之撤回，重复登记的告警只对同一次激活发。
+// 插件是它的实例 id），登记方关闭时它的条目随之撤回。
 
 const apps: App[] = [];
 
@@ -11,21 +11,13 @@ afterEach(async () => {
 });
 
 function world() {
-  const warnings: string[] = [];
-  const logger: Logger = {
-    debug() {},
-    info() {},
-    warn: (...args) => void warnings.push(args.map(String).join(' ')),
-    error() {},
-    child: () => logger,
-  };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logLevel: 'error' });
   apps.push(app);
   const host = app.bind({ provide, services });
   /** 该服务此刻各条的逻辑身份与位次 */
   const seats = (service: { name: string }) =>
     host.services.use.inspect(service.name).map(({ contextId, seat }) => [contextId, seat]);
-  return { app, warnings, host, seats };
+  return { app, host, seats };
 }
 
 describe('inspect 的每一条带登记方的位次 seat', () => {
@@ -111,28 +103,6 @@ describe('inspect 的每一条带登记方的位次 seat', () => {
     expect(seats(service)).toEqual([
       ['root', ''],
       ['b', 'b'],
-    ]);
-  });
-});
-
-describe('重复 provide 的告警', () => {
-  it('同一激活以同一条目 id 再登记同一服务才告警', async () => {
-    const service = defineService<{ n: number }>('__t:owner-duplicate');
-    const { app, warnings } = world();
-    await app.plugin(
-      definePlugin({
-        name: 'dup',
-        uses: { provide },
-        apply({ provide }) {
-          provide.use(service, { n: 1 }, { entryId: 'dup/sub' });
-          provide.use(service, { n: 2 });
-          provide.use(service, { n: 3 });
-        },
-      }),
-    );
-
-    expect(warnings.filter(line => line.includes('provide 过一次'))).toEqual([
-      expect.stringContaining('服务 "__t:owner-duplicate" 已由本激活以 "dup" provide 过一次'),
     ]);
   });
 });
