@@ -13,7 +13,7 @@ import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { INBOUND_PHASE } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { memory } from '../../packages/api-memory/src/index.js';
+import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { roomAddressOf, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -39,6 +39,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { roomAddress, seedRooms } from '../fixtures/rooms.js';
+import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -118,6 +119,7 @@ const apps: App[] = [];
 const homes: string[] = [];
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const app of apps.splice(0)) await app.stop();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -136,7 +138,7 @@ function group(sessionId = GROUP): Partial<IncomingMessage> {
 /**
  * declared 为假时适配器不声明会话类型：私聊的一对一是推断出来的。deliver 给出平台对一条出站（带它的平台消息 id）的
  * 投递结果；owners 是配置里的 owner；rooms 是预置进会话表的房间（会话 id → 名字）；swallowGroup 为真时触发相位吞掉
- * 群消息（如没点名、没被挑中的群聊）
+ * 群消息（如没点名、没被挑中的群聊）；commitFails 给了时记忆后端的整批写入在它为真时失败（磁盘满、后端出错）
  */
 async function setup({
   declared = true,
@@ -144,12 +146,14 @@ async function setup({
   owners = [OWNER_QQ],
   rooms = { [OWNER_DM]: 'owner', [GROUP]: '读书会', [OWNER_NUMBER_GROUP]: '群' },
   swallowGroup = false,
+  commitFails,
 }: {
   declared?: boolean;
   deliver?: (id: string, message: OutgoingMessage) => OutboundDeliveryResult | Promise<OutboundDeliveryResult>;
   owners?: Array<{ platform: string; userId: string }>;
   rooms?: Record<string, string>;
   swallowGroup?: boolean;
+  commitFails?: () => boolean;
 } = {}) {
   const { app } = hostedApp({ owners });
   apps.push(app);
@@ -162,6 +166,15 @@ async function setup({
   // 房间要在会话管理读表之前预置进记忆后端
   await app.plugin(memoryInMemoryPlugin);
   await seedRooms(host.memory.use, rooms);
+  if (commitFails) {
+    // 在内存版之上另提供一个优先的记忆后端：整批写入先问 commitFails，别的照转给内存版
+    const inner = host.memory.list().find(p => p.id === memoryInMemoryPlugin.name)!.use;
+    const commitMetadata: MemoryService['commitMetadata'] = async ops => {
+      if (commitFails()) throw new Error('<写盘失败>');
+      return inner.commitMetadata(ops);
+    };
+    host.provide.use(memory, wrapMemory(inner, { commitMetadata }), { priority: 0 });
+  }
 
   /** 平台收下的出站，各带平台给的消息 id */
   const outbound: Array<{ message: OutgoingMessage; id: string }> = [];
@@ -204,6 +217,8 @@ async function setup({
       provide.use(agent, {
         abort: () => false,
         arrive: async () => undefined,
+        // 删会话交给它的清理：没有回合要停，直接跑
+        clearing: (_ids: readonly string[], run: () => Promise<void>) => run(),
         handleMessage: async (message: IncomingMessage) => {
           received.push(message);
         },
@@ -841,7 +856,68 @@ describe('接入与在场', () => {
     expect(message.sessionId).toBe(OWNER_DM_B);
   });
 
-  it('只与账号甲有私聊时经乙说话不建接入，经乙发起的不推到甲；之后她私聊乙，第一条消息（与建档同一拍）即建', async () => {
+  it('她与这个账号的私聊会话删掉之后再来私聊：适配器另建的新会话接替那一处，之后的审批推到新会话', async () => {
+    const s = await setup();
+    await s.say('在吗');
+    const sm = s.host.sessionManager.use;
+    await sm.deleteSession(OWNER_DM);
+    // 适配器收到她的下一条私聊时按地址找或建：旧会话删了，另建一个新 id 的会话，等它落定再交出
+    const dm = sm.openRoom(roomAddress(OWNER_DM)).id;
+    expect(dm).not.toBe(OWNER_DM);
+    expect(await sm.roomSettled(dm)).toBe(true);
+    await s.say('又在了', { sessionId: dm });
+    s.call(undefined, OWNER_QQ, dm);
+    const { message } = await s.requested();
+    expect(message.sessionId).toBe(dm);
+  });
+
+  it('私聊会话删掉之后，在另建的私聊会话里引用删除之前推来的审批卡回「同意」：认得出，工具执行，这条回复不交给 agent', async () => {
+    const s = await setup();
+    await s.say('帮我清一下', group());
+    const r = s.call(undefined, OWNER_QQ, GROUP);
+    const { id } = await s.requested();
+    const sm = s.host.sessionManager.use;
+    await sm.deleteSession(OWNER_DM);
+    const dm = sm.openRoom(roomAddress(OWNER_DM)).id;
+    expect(await sm.roomSettled(dm)).toBe(true);
+    const answer = await s.reply('同意', id, { sessionId: dm });
+    await vi.waitFor(() => expect(s.runs()).toBe(1));
+    expect(await r.result).toBe('ran');
+    expect(s.received.map(m => m.messageId)).not.toContain(answer.messageId);
+  });
+
+  it('私聊会话删掉之后、她再私聊之前：只有她能批的审批照样推到她与这个账号的私聊，那里还没有会话就按地址另建', async () => {
+    const s = await setup();
+    await s.say('帮我清一下', group());
+    const sm = s.host.sessionManager.use;
+    await sm.deleteSession(OWNER_DM);
+    const r = s.call(undefined, OWNER_QQ, GROUP);
+    const { message, id } = await s.requested();
+    const dm = sm.findRoom(roomAddress(OWNER_DM))?.id;
+    expect(dm).toBeDefined();
+    expect(dm).not.toBe(OWNER_DM);
+    expect(message.sessionId).toBe(dm);
+    await s.reply('同意', id, { sessionId: dm });
+    expect(await r.result).toBe('ran');
+  });
+
+  it('私聊会话删掉之后，删除之前推到那里的卡等满时限：过期那一行发到她与这个账号此刻的私聊', async () => {
+    const s = await setup();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    await s.say('帮我清一下', group());
+    const r = s.call(undefined, OWNER_QQ, GROUP);
+    await s.requested();
+    const sm = s.host.sessionManager.use;
+    await sm.deleteSession(OWNER_DM);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(await r.result).toContain('300 秒');
+    await vi.waitFor(() => expect(s.lines('已过期')).toHaveLength(1));
+    const dm = sm.findRoom(roomAddress(OWNER_DM))?.id;
+    expect(dm).not.toBe(OWNER_DM);
+    expect(s.lines('已过期', dm)).toHaveLength(1);
+  });
+
+  it('只与账号甲有私聊时经乙说话不建接入，经乙发起的不推到甲；之后她私聊乙，第一条消息即建', async () => {
     const s = await setup({ rooms: { [OWNER_DM]: 'owner', [GROUP_B]: '读书会' } });
     await s.say('帮我清一下', group(GROUP_B));
     const before = s.call(undefined, OWNER_QQ, GROUP_B);
@@ -1154,6 +1230,37 @@ describe('发不出去与停用', () => {
     await vi.advanceTimersByTimeAsync(GRACE_MS);
     await vi.waitFor(() => expect(r.content).toEqual(expect.stringContaining(ABSENT)));
   });
+
+  it('私聊会话删掉之后推审批、按地址另建的会话记录写不进后端：不往那里发，按没送达处理，宽限之后按不在场结', async () => {
+    let failing = false;
+    const s = await setup({ commitFails: () => failing });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const sent: string[] = [];
+    s.host.events.use.on('outbound:message', message => void sent.push(message.sessionId));
+    await s.say('帮我清一下', group());
+    const sm = s.host.sessionManager.use;
+    await sm.deleteSession(OWNER_DM);
+    failing = true;
+    const r = s.call(undefined, OWNER_QQ, GROUP);
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    await vi.waitFor(() => expect(r.content).toEqual(expect.stringContaining(ABSENT)));
+    expect(sm.findRoom(roomAddress(OWNER_DM))).toBeUndefined();
+    expect(sent).toEqual([]);
+  });
+
+  it('私聊会话删掉之后、平台适配器停用期间推审批：不建会话（不知道这个平台的类型声明），按没送达处理，宽限之后按不在场结', async () => {
+    const s = await setup();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    await s.say('帮我清一下', group());
+    const sm = s.host.sessionManager.use;
+    await sm.deleteSession(OWNER_DM);
+    await s.app.plugins.disable('@test/chat-adapter');
+    const r = s.call(undefined, OWNER_QQ, GROUP);
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    await vi.waitFor(() => expect(r.content).toEqual(expect.stringContaining(ABSENT)));
+    expect(sm.findRoom(roomAddress(OWNER_DM))).toBeUndefined();
+    expect(s.requests()).toEqual([]);
+  });
 });
 
 describe('群窗口：不是只有 owner 能批的审批发在发起它的群里', () => {
@@ -1386,6 +1493,29 @@ describe('群窗口：不是只有 owner 能批的审批发在发起它的群里
       { who: L0, scope, presence: [true, true], left: false },
       { who: L1, scope, presence: [true], left: false },
     ]);
+  });
+
+  it('群里的会话删掉、另建几次，每次有人说话：这个窗口只记一处，接入限定此刻的根会话', async () => {
+    const s = await stubbed();
+    const sets = vi.spyOn(Map.prototype, 'set');
+    const say = (sessionId: string) =>
+      s.emit({ sessionId, sessionType: 'group', selfId: SELF, groupId: GROUP_ID, userId: L1.userId });
+    const roots = [GROUP];
+    await say(GROUP);
+    for (let i = 0; i < 3; i++) {
+      await s.sm.deleteSession(roots[roots.length - 1]);
+      const room = s.sm.openRoom(roomAddress(GROUP)).id;
+      await s.sm.roomSettled(room);
+      roots.push(room);
+      await say(room);
+    }
+    const places = new Set(
+      sets.mock.calls
+        .map(([, value]) => value)
+        .filter(value => typeof value === 'object' && value !== null && 'attendees' in value && 'shown' in value),
+    );
+    expect(places.size).toBe(1);
+    expect(s.attended.map(({ scope }) => scope)).toEqual(roots.map(window => ({ window })));
   });
 
   it('owner 那一轮派的两个子任务里各发起一张 1 级以上能批的审批：群里各发一条，发在根会话这个群里，各在工具那行之后带自己的「子任务：」一行；能批的人引用第一条回「同意」只批第一张，第二张照旧等', async () => {

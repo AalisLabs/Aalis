@@ -2,11 +2,13 @@
 // 聊天审批：IM 里的审批面（登记名 chat），两种接入：
 // - owner 的 IM 私聊：每个（owner 的 IM 身份，机器人账号）一份，限定这个账号。她经这个账号亲手说话（私聊与群里，点没点名都算）
 //   即在场；她经这个账号发起的、只有她能批的审批推到她与这个账号的私聊，卡上写来源；
-// - 群窗口：每个（群窗口，发言者）一份，限定这个窗口（根会话）。他在这个群里亲手说话即在场；这个群发起的、不是只有 owner 能批的
-//   审批（连同它的子会话里的）、他能批的发在这个群里，同一张只发一条。
+// - 群窗口：每个（群窗口此刻的根会话，发言者）一份，限定这个根会话。他在这个群里亲手说话即在场；这个群发起的、不是只有 owner
+//   能批的审批（连同它的子会话里的）、他能批的发在这个群里，同一张只发一条。
 // 子会话里的审批另写一行是哪个子任务（审批对象的来源链）。
-// 引用那条审批消息回复「同意」或「拒绝 原因」即结，回复不交给 agent。审批服务说接入已不在场时撤掉，再说话时重建。只经契约组合，
-// 不认平台：owner 取权限服务的判定，一对一取出生平台的适配器的声明，群窗口取会话表记下的多方标记，引用取投递结果里的平台消息 id。
+// 引用那条审批消息回复「同意」或「拒绝 原因」即结，回复不交给 agent。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），
+// 不按会话 id：那里的会话删掉之后，经会话管理按地址找或建的会话接着用。审批服务说接入已不在场时撤掉，再说话时重建。只经契约
+// 组合，不认平台：owner 取权限服务的判定，一对一取出生平台的适配器的声明，群窗口取会话表记下的多方标记，引用取投递结果里的平台
+// 消息 id。
 // ════════════════════════════════════════════════════════════
 
 import {
@@ -23,7 +25,15 @@ import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { getPlatformAdapters, platform } from '@aalis/api-platform';
-import { oneToOneWith, rootSessionOf, type SessionInfo, sessionManager } from '@aalis/api-session-manager';
+import {
+  oneToOneWith,
+  type RoomAddress,
+  roomAddressOf,
+  roomKey,
+  rootSessionOf,
+  type SessionInfo,
+  sessionManager,
+} from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { AT_SELF_PATTERN, awaitDelivery, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
@@ -152,14 +162,16 @@ interface Attendee {
 
 /** 发审批消息的一处：owner 与一个机器人账号的私聊，或一个群窗口 */
 interface Place {
-  /** 私聊的会话 id，或群窗口的根会话 id */
-  sessionId: string;
-  platform: string;
-  /** 这里的接入的限定：私聊限定机器人账号，群窗口限定这个窗口 */
+  /** 聊天窗口的地址：往这里发消息时按它找或建会话，引用按它认 */
+  address: RoomAddress;
+  /**
+   * 此刻在这里接入的限定：私聊限定机器人账号，群窗口限定这个窗口此刻的根会话 id（那里的会话删掉、另建之后换成新的，之前的接入
+   * 不再在场时撤掉）
+   */
   scope: AttendScope;
   /** 推到这里、还没结的审批：同一张在这里只发一条 */
   shown: Map<string, Shown>;
-  /** 这里的接入，按身份：私聊只有 owner 的一份，群窗口每个发言者一份 */
+  /** 这里的接入，按身份与接入时的限定：私聊只有 owner 的一份，群窗口每个（根会话，发言者）一份 */
   attendees: Map<string, Attendee>;
 }
 
@@ -178,17 +190,16 @@ function runChatApproval({
   const surface = approvals.use.registerSurface('chat');
   /** owner 的私聊，每个（身份，机器人账号）一处 */
   const chats = new Map<string, Place>();
-  /** 群窗口，按根会话 id */
+  /** 群窗口，按聊天窗口的地址：那里的会话删掉、另建之后还是这一处 */
   const windows = new Map<string, Place>();
-  /** 审批消息的平台消息 id（按私聊或群窗口）→ 那张审批的 id */
+  /** 审批消息的平台消息 id（按聊天窗口）→ 那张审批的 id */
   const quoted = createBoundedMap<string, string>({ max: MEMORY });
-  /** 应答过的入站消息 id（按私聊或群窗口） */
+  /** 应答过的入站消息 id（按聊天窗口） */
   const answered = createBoundedMap<string, true>({ max: MEMORY });
-  const keyOf = (sessionId: string, messageId: string) => `${sessionId}\n${messageId}`;
+  const keyOf = (address: RoomAddress, messageId: string) => `${roomKey(address)}\n${messageId}`;
   const whoKey = ({ platform, userId }: ApprovalIdentity) => `${platform}\n${userId}`;
-  const placeOf = (sessionId: string, platform: string, scope: AttendScope): Place => ({
-    sessionId,
-    platform,
+  const placeOf = (address: RoomAddress, scope: AttendScope): Place => ({
+    address,
     scope,
     shown: new Map(),
     attendees: new Map(),
@@ -210,7 +221,7 @@ function runChatApproval({
    * （实现端上报了机器人自己发的消息、机器人账号又登记成 owner 时，那个身份没有这样的私聊）。WebUI 与终端的会话没有出生平台，
    * 找不到
    */
-  function privateChatOf(owner: ApprovalIdentity, selfId: string | undefined): string | undefined {
+  function privateChatOf(owner: ApprovalIdentity, selfId: string | undefined): SessionInfo | undefined {
     if (!sessionManager.present || !platform.present) return undefined;
     const adapters = getPlatformAdapters(platform);
     const declared = (root: SessionInfo) =>
@@ -219,33 +230,42 @@ function runChatApproval({
         ?.sessionTypes?.find(type => type.name === root.originChat?.type)?.multiParty === false;
     return sessionManager.use
       .listSessions({ parentId: null })
-      .find(root => root.originChat?.selfId === selfId && oneToOneWith(root, owner, declared(root)))?.id;
+      .find(root => root.originChat?.selfId === selfId && oneToOneWith(root, owner, declared(root)));
   }
 
-  /** 她与这个机器人账号的私聊这一处；她与这个账号还没有私聊时没有，等她来私聊 */
+  /**
+   * 她与这个机器人账号的私聊这一处；她与这个账号还没有私聊时没有，等她来私聊。认得之后按这个聊天窗口记着：那里的会话删掉之后
+   * 照样往这里推、认引用，接入与推过的审批照留
+   */
   function chatOf(owner: ApprovalIdentity, selfId: string | undefined): Place | undefined {
     const key = `${whoKey(owner)}\n${selfId ?? ''}`;
     const known = chats.get(key);
     if (known) return known;
-    const sessionId = privateChatOf(owner, selfId);
-    if (sessionId === undefined) return undefined;
-    const chat = placeOf(sessionId, owner.platform, { selfId });
+    const address = roomAddressOf(privateChatOf(owner, selfId));
+    if (address === undefined) return undefined;
+    const chat = placeOf(address, { selfId });
     chats.set(key, chat);
     return chat;
   }
 
   /**
    * 这条消息所在的群窗口这一处：会话是会话表里聊天窗口记成多方的根会话（只有 IM 房间的根会话记聊天窗口），消息从它的出生平台
-   * 来（从 WebUI 往群里插话的不是在群里说的）。不是在群窗口里说的没有
+   * 来（从 WebUI 往群里插话的不是在群里说的）。不是在群窗口里说的没有。那里的会话删掉、另建之后还是这一处，接入的限定换成此刻的
+   * 根会话
    */
   function windowOf({ sessionId, platform: from }: IncomingMessage): Place | undefined {
     const room = sessionManager.present ? sessionManager.use.getSession(sessionId) : undefined;
-    if (!room?.originChat?.multiParty || room.originPlatform !== from) return undefined;
-    const known = windows.get(sessionId);
-    if (known) return known;
-    const place = placeOf(sessionId, from, { window: sessionId });
-    windows.set(sessionId, place);
-    return place;
+    const address = roomAddressOf(room);
+    if (!address || !room?.originChat?.multiParty || address.platform !== from) return undefined;
+    const key = roomKey(address);
+    const known = windows.get(key);
+    if (!known) {
+      const place = placeOf(address, { window: sessionId });
+      windows.set(key, place);
+      return place;
+    }
+    if (known.scope.window !== sessionId) known.scope = { window: sessionId };
+    return known;
   }
 
   /** 他说这条消息时接入的各处：owner 与这个机器人账号的私聊（她在私聊与群里说的都算），与这条消息所在的群窗口 */
@@ -274,19 +294,22 @@ function runChatApproval({
   const send = (place: Place, text: TextRef) => post(place, text, signal);
 
   /**
-   * 发一句到这一处：宿主提示，正文按纯文字发，网关按会话的语言渲染；交回投递结果，不抛。给了 until 的，它断开之后不发、不再等
-   * 回执；网关不在、没有适配器接手、发送或回执出错的是没送达；等满时限、等的时候 until 断开、适配器报结果未知的是结果未知
+   * 发一句到这一处：宿主提示，正文按纯文字发，网关按会话的语言渲染；交回投递结果，不抛。发到这个聊天窗口此刻的会话，还没有
+   * 会话（那里的会话删掉了）就经会话管理按地址找或建，等它落定再发。给了 until 的，它断开之后不发、不再等回执；网关或会话管理
+   * 不在、建不了会话、没有适配器接手、发送或回执出错的是没送达；等满时限、等的时候 until 断开、适配器报结果未知的是结果未知
    */
   async function post(place: Place, text: TextRef, until?: AbortSignal): Promise<Delivery> {
-    if (until?.aborted || !gateway.present) return { state: 'failed' };
-    const message: OutgoingMessage = {
-      content: toSource(text),
-      text,
-      sessionId: place.sessionId,
-      platform: place.platform,
-      source: 'system',
-    };
+    if (until?.aborted || !gateway.present || !sessionManager.present) return { state: 'failed' };
     try {
+      const { id } = sessionManager.use.openRoom(place.address);
+      if (!(await sessionManager.use.roomSettled(id)) || until?.aborted) return { state: 'failed' };
+      const message: OutgoingMessage = {
+        content: toSource(text),
+        text,
+        sessionId: id,
+        platform: place.address.platform,
+        source: 'system',
+      };
       await gateway.use.dispatchOutbound(message);
       if (!message.delivery) return { state: 'failed' };
       const result = await awaitDelivery(message.delivery, until);
@@ -299,10 +322,10 @@ function runChatApproval({
   }
 
   /**
-   * 推一张审批：发到这一处（群窗口就是它的根会话，不按审批所在的会话找）。确定没送达时这里的人看不到它：这张还在等就对拿着它的
-   * 接入报这一张没送到，审批服务只把这一张对它们算没收到（推给它们的别的照旧），他们再说话时补推。结果未知的可能已经送达：不报、
-   * 不补推，只是认不出引用它的回复。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。送达之前已经结了的
-   * 只记下消息 id（引用它的回复回「已经处理过」）
+   * 推一张审批：发到这一处的聊天窗口（群窗口就是发起它的根会话所在的窗口，不按审批所在的会话找）。确定没送达时这里的人看不到它：
+   * 这张还在等就对拿着它的接入报这一张没送到，审批服务只把这一张对它们算没收到（推给它们的别的照旧），他们再说话时补推。结果未知的
+   * 可能已经送达：不报、不补推，只是认不出引用它的回复。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。
+   * 送达之前已经结了的只记下消息 id（引用它的回复回「已经处理过」）
    */
   async function push(place: Place, shown: Shown): Promise<void> {
     const { approval } = shown;
@@ -316,13 +339,14 @@ function runChatApproval({
       }
     }
     if (delivery.state !== 'delivered') return;
-    for (const id of delivery.messageIds) quoted.set(keyOf(place.sessionId, id), approval.id);
+    for (const id of delivery.messageIds) quoted.set(keyOf(place.address, id), approval.id);
     if (waiting && delivery.messageIds.length === 0) await send(place, t('answerElsewhere'));
   }
 
-  /** 他在这一处的接入，没有就建 */
+  /** 他在这一处此刻的限定下的接入，没有就建 */
   function attendeeOf(place: Place, who: ApprovalIdentity): Attendee {
-    const key = whoKey(who);
+    const { scope } = place;
+    const key = `${whoKey(who)}\n${scope.window ?? ''}`;
     const known = place.attendees.get(key);
     if (known) return known;
     const held = new Set<string>();
@@ -350,7 +374,7 @@ function runChatApproval({
               void send(place, t(state, { tool: sanitizeForCard(entry.approval.tool) }));
           },
         },
-        place.scope,
+        scope,
       ),
     };
     place.attendees.set(key, attendee);
@@ -404,12 +428,14 @@ function runChatApproval({
     const { message } = data;
     const { replyTo } = message;
     const who = replyTo && handOf(message);
-    const place = who && placesOf(message, who).find(p => p.sessionId === message.sessionId);
-    const approvalId = replyTo && place && quoted.get(keyOf(place.sessionId, replyTo.messageId));
+    // 这条消息所在的聊天窗口：会话是 IM 房间的根会话才有
+    const here = sessionManager.present ? roomAddressOf(sessionManager.use.getSession(message.sessionId)) : undefined;
+    const place = who && here && placesOf(message, who).find(p => roomKey(p.address) === roomKey(here));
+    const approvalId = replyTo && place && quoted.get(keyOf(place.address, replyTo.messageId));
     const answer = approvalId && answerOf(message.content);
     if (!who || !place || !approvalId || !answer) return next();
     if (message.messageId !== undefined) {
-      const key = keyOf(place.sessionId, message.messageId);
+      const key = keyOf(place.address, message.messageId);
       if (answered.get(key)) return;
       answered.set(key, true);
     }
