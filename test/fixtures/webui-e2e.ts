@@ -209,6 +209,7 @@ export async function webuiStack(options: {
       rescan: async () => [],
       loaded: name => declaredOf(declared, name) !== undefined,
       declaredProvides: name => declaredOf(declared, name),
+      loadFailure: () => undefined,
     },
     { exclusive: true },
   );

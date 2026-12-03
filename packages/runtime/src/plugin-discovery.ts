@@ -133,18 +133,27 @@ export function createPluginDiscovery(
   const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
     options ? options.prepare(definitions) : definitions;
 
+  /** 包名 → 上一次导入没成的原因，见插件来源契约的 `loadFailure` */
+  const failures = new Map<string, string>();
+  const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
   /**
-   * 导入一个描述符的定义。交不出的都是 undefined：入口不是插件定义（加载器已按入口约定判定并告警）、定义名与包名不同
-   * （拒载，报错）、导入失败（报错）
+   * 导入一个描述符的定义。交不出的都是 undefined，原因记进 `failures`：入口不是插件定义（加载器已按入口约定判定并告警）、
+   * 定义名与包名不同（拒载，报错）、导入失败（报错）。每次导入先清掉这个包上一次的原因
    */
   async function importDefinition(desc: PluginDescriptor, fresh: boolean): Promise<PluginDefinition | undefined> {
+    failures.delete(desc.name);
     try {
       const definition =
         fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
-      if (!definition) return undefined;
-      if (definition.name === desc.name) return definition;
-      log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
+      if (!definition) failures.set(desc.name, '入口没有默认导出插件定义');
+      else if (definition.name === desc.name) return definition;
+      else {
+        failures.set(desc.name, `定义的 name 是 "${definition.name}"，与包名不同`);
+        log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
+      }
     } catch (err) {
+      failures.set(desc.name, reasonOf(err));
       log.error(`加载插件 "${desc.name}" 失败:`, err);
     }
     return undefined;
@@ -182,6 +191,7 @@ export function createPluginDiscovery(
         loaded.push(registration(definition));
         ours.set(definition, declaredProvidesOf(seen.get(definition.name)?.manifest));
       } catch (err) {
+        failures.set(definition.name, reasonOf(err));
         log.error(`加载插件 "${definition.name}" 失败:`, err);
       }
     }
@@ -293,6 +303,8 @@ export function createPluginDiscovery(
     },
 
     loaded: isOurs,
+
+    loadFailure: name => failures.get(name),
 
     declaredProvides(name) {
       // 插件名即包名：后缀实例与主实例跑同一份定义，主实例卸载后取同模块在册实例的；不是经本驱动登记的读不到包清单

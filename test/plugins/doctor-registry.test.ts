@@ -92,6 +92,7 @@ async function boot({
       rescan: async () => [],
       loaded: () => false,
       declaredProvides: name => declared[name],
+      loadFailure: () => undefined,
     });
   }
   for (const definition of before) await app.plugins.register(definition, {});

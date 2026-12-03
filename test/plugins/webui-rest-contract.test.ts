@@ -156,6 +156,7 @@ const doubles = definePlugin({
       rescan: async () => [],
       loaded: name => name === 'zz-rest-doubles',
       declaredProvides: name => (name === 'zz-rest-doubles' ? [mixed.name] : undefined),
+      loadFailure: () => undefined,
     });
     provide.use(packageManager, {
       install: async () => ({ ok: true, message: '已安装 zz-plugin-remote', plugin: PROBE }),

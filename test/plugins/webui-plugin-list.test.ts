@@ -381,6 +381,7 @@ describe('列表行：包清单声明要提供的服务与此刻实际在提供�
     rescan: async () => [],
     loaded: name => name === provider.name,
     declaredProvides: name => (name === provider.name ? [store.name, declaredOnly] : undefined),
+    loadFailure: () => undefined,
   };
 
   async function rows(app: App, from?: PluginSourceService) {
@@ -471,6 +472,7 @@ describe('列表行：包清单声明要提供的服务与此刻实际在提供�
       rescan: async () => [],
       loaded: name => name === off.name,
       declaredProvides: name => (name === off.name ? [needed.name] : undefined),
+      loadFailure: () => undefined,
     };
     const { invoke } = mountPluginRoutes(app, { source: declaring });
     const list = ((await invoke('GET /api/plugins')).body as { plugins: Array<Record<string, unknown>> }).plugins;

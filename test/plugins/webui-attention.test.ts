@@ -179,6 +179,7 @@ async function start(extra: Parameters<App['plugin']>[0][] = []) {
     rescan: async () => [],
     loaded: name => Object.hasOwn(DECLARED, name),
     declaredProvides: name => DECLARED[name],
+    loadFailure: () => undefined,
   });
   apps.push(app);
   const port = await freePort();

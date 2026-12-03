@@ -1573,6 +1573,7 @@ function provideLoadedSource(app: App, declared: Record<string, string[]> = {}) 
     rescan: async () => [],
     loaded: name => app.plugins.getPlugin(name) !== undefined,
     declaredProvides: name => (app.plugins.getStatus().some(p => p.name === name) ? (declared[name] ?? []) : undefined),
+    loadFailure: () => undefined,
   });
 }
 
@@ -1855,6 +1856,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
         declaredProvides: name => discovery.declaredProvides(name),
+        loadFailure: () => undefined,
       });
       host.provide.use(defineService<object>('process'), {
         readExternalFile: async (abs: string) => readFileSync(abs),
@@ -1918,6 +1920,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
         declaredProvides: name => discovery.declaredProvides(name),
+        loadFailure: () => undefined,
       });
       const npmCalls: string[][] = [];
       host.provide.use(defineService<object>('process'), {
@@ -1978,6 +1981,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
         declaredProvides: name => discovery.declaredProvides(name),
+        loadFailure: () => undefined,
       });
       host.provide.use(defineService<object>('process'), {
         readExternalFile: async (abs: string) => readFileSync(abs),
@@ -2613,6 +2617,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
           },
           loaded: name => host.plugins.getPlugin(name) !== undefined,
           declaredProvides: name => (host.plugins.getStatus().some(p => p.name === name) ? [] : undefined),
+          loadFailure: () => undefined,
         }),
       );
       const installing = svc().install('bar');

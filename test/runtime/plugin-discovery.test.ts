@@ -21,7 +21,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
 // 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与禁用标记取自配置文档。经它登记的包声明要提供的服务按
-// 加载器交来的包清单回答。
+// 加载器交来的包清单回答；发现了却没加载上的包，原因按包名问得到。
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -813,5 +813,79 @@ describe('给已登记的包换代码', () => {
     await discovery.loadAll();
     pkg.now = definePlugin({ name: 'zz-hot', apply() {} });
     expect(await discovery.reload('zz-hot')).toBe(false);
+  });
+});
+
+describe('没加载上的原因', () => {
+  /** 照剧本答的加载器：按名字交回定义、null（入口不是插件定义）或抛出给的东西；reload 与 load 同一个剧本 */
+  function scripted(script: Record<string, PluginDefinition | null | { throws: unknown }>): PluginLoader {
+    const load: PluginLoader['load'] = async desc => {
+      const outcome = script[desc.name];
+      if (outcome && 'throws' in outcome) throw outcome.throws;
+      return outcome ?? null;
+    };
+    return {
+      async discover() {
+        return Object.keys(script).map(name => ({ name, source: 'stub' }));
+      },
+      load,
+      reload: load,
+    };
+  }
+  const fine = (name: string): PluginDefinition => definePlugin({ name, apply() {} });
+
+  it('导入抛错、入口不是插件定义、定义名与包名不同、备登记项时出错：各记下原因；加载上的与没试过的没有', async () => {
+    const { app, discovery } = world({}, recording().logger);
+    const source = discovery(
+      scripted({
+        'zz-throws': { throws: new Error('Cannot find module ./missing.js') },
+        'zz-throws-text': { throws: '不是 Error 的东西' },
+        'zz-no-default': null,
+        'zz-misnamed': fine('zz-other'),
+        // 手写定义绕过 definePlugin 的定义期校验：实例 id 撞上危险键，文档拒取
+        constructor: { name: 'constructor', apply() {} } as PluginDefinition,
+        'zz-fine': fine('zz-fine'),
+      }),
+    );
+    await source.loadAll();
+    expect(source.loadFailure('zz-throws')).toBe('Cannot find module ./missing.js');
+    expect(source.loadFailure('zz-throws-text')).toBe('不是 Error 的东西');
+    expect(source.loadFailure('zz-no-default')).toBe('入口没有默认导出插件定义');
+    expect(source.loadFailure('zz-misnamed')).toBe('定义的 name 是 "zz-other"，与包名不同');
+    expect(source.loadFailure('constructor')).toBe('插件 id 不合法：constructor');
+    expect(app.plugins.getPlugin('zz-fine')?.state).toBe('active');
+    expect(source.loadFailure('zz-fine')).toBeUndefined();
+    expect(source.loadFailure('zz-never-seen')).toBeUndefined();
+  });
+
+  it('之后的热扫描导入成了：原因清掉；还是不成的换成这一次的原因', async () => {
+    const { discovery } = world({}, recording().logger);
+    const script: Parameters<typeof scripted>[0] = {
+      'zz-fixed': { throws: new Error('第一次') },
+      'zz-still': { throws: new Error('第一次') },
+    };
+    const source = discovery(scripted(script));
+    await source.loadAll();
+    expect(source.loadFailure('zz-fixed')).toBe('第一次');
+    script['zz-fixed'] = fine('zz-fixed');
+    script['zz-still'] = null;
+    expect(await source.rescan()).toEqual(['zz-fixed']);
+    expect(source.loadFailure('zz-fixed')).toBeUndefined();
+    expect(source.loadFailure('zz-still')).toBe('入口没有默认导出插件定义');
+  });
+
+  it('给已登记的包换代码没换成：记下这一次的原因，在册的照旧；下一次换成了清掉', async () => {
+    const { app, discovery } = world({}, recording().logger);
+    const first = fine('zz-hot');
+    const script: Parameters<typeof scripted>[0] = { 'zz-hot': first };
+    const source = discovery(scripted(script));
+    await source.loadAll();
+    script['zz-hot'] = { throws: new Error('新代码有语法错误') };
+    expect(await source.reload('zz-hot')).toBe(false);
+    expect(source.loadFailure('zz-hot')).toBe('新代码有语法错误');
+    expect(app.plugins.getPlugin('zz-hot')?.definition).toBe(first);
+    script['zz-hot'] = fine('zz-hot');
+    expect(await source.reload('zz-hot')).toBe(true);
+    expect(source.loadFailure('zz-hot')).toBeUndefined();
   });
 });
