@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
-import { DATA_DIR_NAME, envPrefix, type HostPaths } from '@aalis/api-host-paths';
+import { DATA_DIR_NAME, DEFAULT_APP_NAMES, envPrefix, type HostPaths } from '@aalis/api-host-paths';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 
@@ -160,11 +160,15 @@ function toAbsolute(value: string, userHome: string, cwd: string | undefined): s
   return resolve(cwd, value);
 }
 
-/** 由数据目录、安装集与应用名派生全部路径（数据目录布局见计划书「数据目录布局」）；显示名原样带上，没给时是 `Aalis`。 */
+/** 由数据目录、安装集与应用名派生全部路径（数据目录布局见计划书「数据目录布局」）；显示名原样带上，没给时是契约包的缺省显示名。 */
 export function derivePaths(
   data: string,
   app: string,
-  { name, displayName = 'Aalis', profile }: { name: string; displayName?: string; profile?: string },
+  {
+    name,
+    displayName = DEFAULT_APP_NAMES.displayName,
+    profile,
+  }: { name: string; displayName?: string; profile?: string },
 ): HostPaths {
   // 冻结：同一个对象交给每个插件，任何一处改了它（例如改 app）都会把别的插件的装卸目录一起带偏
   return Object.freeze({

@@ -4,7 +4,7 @@ import { join, normalize } from 'node:path';
 import { describeUnmet, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hostLogs } from '@aalis/api-host-logs';
-import { envPrefix, hostPaths } from '@aalis/api-host-paths';
+import { DEFAULT_APP_NAMES, envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
 import { pluginSource } from '@aalis/api-plugin-source';
@@ -134,7 +134,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 两条输出流先在这里建好：macOS 上终端挂断之后首次取 process.stdout / process.stderr 会卡住（建流时重新打开已挂断的终端设备，
   // 一直等不到），停机路径（下面的 SIGHUP 与写出错）要用到它们。不靠哪个依赖在载入时碰巧把它们建好
   const outputs = [process.stdout, process.stderr];
-  const name = opts?.name ?? 'aalis';
+  const name = opts?.name ?? DEFAULT_APP_NAMES.name;
   const tag = `[${name}]`;
   // JS 入口可能一个参数都不传：在动数据目录之前停下，不落到缺省的数据目录
   if (typeof opts?.appDir !== 'string') {
