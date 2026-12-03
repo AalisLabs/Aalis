@@ -22,7 +22,7 @@ describe('create-aalis 插件计数', () => {
   });
 
   it('没有伴生包时与集合大小一致', () => {
-    expect(countPlugins(['@aalis/plugin-cli', '@aalis/plugin-agent'])).toBe(2);
+    expect(countPlugins(['@aalis/plugin-gateway', '@aalis/plugin-agent'])).toBe(2);
   });
 
   // 脚手架里的排除表是手抄的，真实判据却是加载器的关键词硬门（declaresPlugin）。

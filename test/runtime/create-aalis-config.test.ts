@@ -10,18 +10,18 @@ import { derivePaths, initDataDir } from '../../packages/runtime/src/data-dir.js
 // 脚手架生成的 aalis.config.yaml：插件段，不写平台档。工具分组没设时由 plugin-tools 按会话从哪里建的给
 // （在 WebUI 或终端建的开全部分组，聊天平台与内部会话不开），见 tools-session-groups.test.ts。
 
-const CLI = '@aalis/plugin-cli';
+const WEBUI = '@aalis/plugin-webui-server';
 
 const configOf = (enabled: Set<string>, keys = {}, ollama?: string) =>
   parse(renderConfig(pluginSettings(enabled, keys, ollama), 'zh-CN'));
 
 describe('create-aalis renderConfig', () => {
-  it.each([[[CLI, '@aalis/plugin-llm-deepseek']], [[]]])('不写平台档，与插件段有没有内容无关（%j）', plugins => {
+  it.each([[[WEBUI, '@aalis/plugin-llm-deepseek']], [[]]])('不写平台档，与插件段有没有内容无关（%j）', plugins => {
     expect(configOf(new Set(plugins))).not.toHaveProperty('sessionConfig');
   });
 
   it('密钥桩照旧写在插件段', () => {
-    expect(configOf(new Set([CLI, '@aalis/plugin-llm-deepseek'])).plugins['@aalis/plugin-llm-deepseek']).toEqual({
+    expect(configOf(new Set([WEBUI, '@aalis/plugin-llm-deepseek'])).plugins['@aalis/plugin-llm-deepseek']).toEqual({
       apiKey: '',
     });
   });
@@ -44,14 +44,14 @@ describe('create-aalis renderConfig', () => {
   });
 
   it('给了语言列表时写进 plugin-i18n 的插件段（按给的顺序），与别的插件段并列；没给时不写这一段', () => {
-    const settings = pluginSettings(new Set([CLI, '@aalis/plugin-llm-deepseek']), {});
+    const settings = pluginSettings(new Set([WEBUI, '@aalis/plugin-llm-deepseek']), {});
     const cfg = parse(renderConfig(settings, 'zh-CN', ['zh-CN', 'en']));
     expect(cfg.plugins['@aalis/plugin-i18n']).toEqual({ language: ['zh-CN', 'en'] });
     expect(cfg.plugins['@aalis/plugin-llm-deepseek']).toEqual({ apiKey: '' });
     expect(parse(renderConfig(pluginSettings(new Set(), {}), 'en', ['en'])).plugins).toEqual({
       '@aalis/plugin-i18n': { language: ['en'] },
     });
-    expect(configOf(new Set([CLI])).plugins['@aalis/plugin-i18n']).toBeUndefined();
+    expect(configOf(new Set([WEBUI])).plugins['@aalis/plugin-i18n']).toBeUndefined();
   });
 
   it('设了 OLLAMA_HOST 时写进已装的 Ollama 插件的 baseUrl，别的插件不带', () => {

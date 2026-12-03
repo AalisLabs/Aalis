@@ -674,7 +674,7 @@ describe('插件配置段须为映射', () => {
 describe('disabledPlugins 须为字符串列表', () => {
   // 停用名单是实例 id 的列表。留空（YAML 解析成 null）读入即 []；写成字符串、映射或列表里混了别的值是写错了，
   // 与插件段不是映射同一处置：读入时报错点名（启动失败，热重载搁置这次变更）。照收的话，字符串按子串判停用
-  // （写 "@aalis/plugin-cli" 时 plugin-cli、cli 都算停用），启停开关与写成映射时的读取直接抛 TypeError
+  // （写 "@aalis/plugin-agent" 时 plugin-agent、agent 都算停用），启停开关与写成映射时的读取直接抛 TypeError
   const doc = (disabledPlugins: unknown) => ({ logLevel: 'error', plugins: {}, disabledPlugins }) as never;
 
   it('留空读入即 []，启停照常', () => {
@@ -685,7 +685,7 @@ describe('disabledPlugins 须为字符串列表', () => {
   });
 
   it.each([
-    ['字符串', '@aalis/plugin-cli', '配置文档里的 disabledPlugins 不是列表（得到 string）'],
+    ['字符串', '@aalis/plugin-agent', '配置文档里的 disabledPlugins 不是列表（得到 string）'],
     ['映射', { a: 1 }, '配置文档里的 disabledPlugins 不是列表（得到 mapping）'],
     ['混了数字的列表', ['a', 2], '配置文档里的 disabledPlugins[1] 不是字符串（得到 number）'],
     ['有空项的列表', [null], '配置文档里的 disabledPlugins[0] 不是字符串（得到 empty）'],
