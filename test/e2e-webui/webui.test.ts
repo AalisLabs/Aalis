@@ -166,8 +166,12 @@ const LONG_NAME = '把这个季度的周报整理进 weekly_summary_final_2026_q
 /** 带原因的失败状态：窄时折行，不撑出横向滚动，也不把同一行的第一列挤成一字一行 */
 const LONG_FAILURE = '失败：上游服务返回 500 Internal Server Error，请稍后再试';
 
-/** 慢慢流出来的长回复：每块 4 个字，整段要十几秒才出完，够从面板里停掉它 */
-const SLOW_REPLY = '这是一段很长的回复，'.repeat(24);
+/** 「慢慢说」的回复：流出第一段后停在假模型的闸门上（{@link untilAborted}），直到这一轮被停下，停的时机不靠流速 */
+const HELD_REPLY = '这是一段停在半截的回复';
+
+/** 假模型的闸门：这次请求被中止时才放开（agent 拿到下一段才看中止，闸门不随中止放开的话停止会一直等） */
+const untilAborted = (request: ChatModelRequest) =>
+  new Promise<void>(resolve => request.signal?.addEventListener('abort', () => resolve(), { once: true }));
 
 /**
  * 看板的行与登记拿到的句柄：用例改了行、经句柄推 invalidate，看打开着的页面跟着变；detailLines 是详情的 info 多给的行数
@@ -2091,10 +2095,11 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   }, 60_000);
 
   it('会话面板的插件前端：关掉宿主的「后台」标签（关的是整个标签，子会话与工具调用两组一起），从「+」打开申请了读会话与停回合的面板替代它；拿到当前会话，换会话后重新挂载拿到新的；列出会话、收到会话的增量，停掉在跑的回合', async () => {
-    const stack = await startStack({ 你好: '好的。', 第二个: '第二个的回复', 慢慢说: SLOW_REPLY }, [
-      framesPlugin(),
-      backgroundProbe,
-    ]);
+    const replies = { 你好: '好的。', 第二个: '第二个的回复', 慢慢说: HELD_REPLY };
+    const reply = script(replies);
+    const stack = await startStack(replies, [framesPlugin(), backgroundProbe], undefined, undefined, request =>
+      reply(request).content === HELD_REPLY ? untilAborted(request) : undefined,
+    );
     const { page, problems } = await openPage(stack, viewport);
     await newSession(page);
     await send(page, '你好');
@@ -2161,7 +2166,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.locator(aria('子会话', 'tab')).click();
     frame = await roster(second);
 
-    // 在第二个会话里说一段慢慢流出来的话，从面板停掉它：会话停下来的状态变化推进了框架，时间线上这一轮写「已停止」
+    // 在第二个会话里说一段停在半截的话，从面板停掉它：会话停下来的状态变化推进了框架，时间线上这一轮写「已停止」
     if (phone) await page.locator(aria('返回', 'button')).click();
     await send(page, '慢慢说');
     await page.waitForSelector('::-p-aria(正在输出)');
@@ -2177,7 +2182,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     );
     if (phone) await page.locator(aria('返回', 'button')).click();
     await page.waitForSelector('.turn-outcome[data-outcome="aborted"]');
-    expect(await page.$$(text(SLOW_REPLY))).toHaveLength(0);
+    expect(await page.$$(text(HELD_REPLY))).toHaveLength(0);
     expect(problems).toEqual([]);
   }, 90_000);
 
