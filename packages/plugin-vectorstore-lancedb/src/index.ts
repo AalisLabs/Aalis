@@ -44,7 +44,7 @@ const configSchema = defineConfig({
 type LanceDBConfig = ConfigOf<typeof configSchema>;
 
 /**
- * 构造匹配 metadata_json 里某个 JSON 字段的 SQL LIKE 谓词（供 LanceDB 原生 delete 用，不载入 JS）。
+ * 构造匹配 metadata_json 里某个 JSON 字段的 SQL LIKE 谓词（供 LanceDB 原生 delete 与检索的 where 用，不载入 JS）。
  * metadata 以紧凑 JSON.stringify 存于 metadata_json 字符串列，字段形如 `"key":<json值>`，其后必跟 `,` 或 `}`。
  * 故按 `"key":<json值>` + 边界 子串匹配：字符串值自带引号（自定界），数字值靠尾随 `,`/`}` 定界，
  * 杜绝「"timestamp":1751 误配 17510」这类数字前缀误删。转义 LIKE 特殊字符（\ % _）与 SQL 单引号。
@@ -54,6 +54,12 @@ export function metaJsonFieldPredicate(key: string, value: unknown): string {
   const esc = (s: string): string => s.replace(/([\\%_])/g, '\\$1').replace(/'/g, "''");
   const e = esc(kv);
   return `(metadata_json LIKE '%${e},%' ESCAPE '\\' OR metadata_json LIKE '%${e}}%' ESCAPE '\\')`;
+}
+
+/** filter 各字段的谓词按 AND 连起来（检索与按条件删除共用）；空 filter 为 undefined */
+function filterPredicate(filter: Record<string, unknown>): string | undefined {
+  const clauses = Object.entries(filter).map(([key, value]) => metaJsonFieldPredicate(key, value));
+  return clauses.length > 0 ? clauses.join(' AND ') : undefined;
 }
 
 // ===== LanceDB 向量存储实现 =====
@@ -219,7 +225,11 @@ export class LanceDBVectorStore implements VectorStoreService {
       });
   }
 
-  async search(queryVector: number[], topK: number): Promise<VectorSearchResult[]> {
+  async search(
+    queryVector: number[],
+    topK: number,
+    filter: Record<string, unknown> = {},
+  ): Promise<VectorSearchResult[]> {
     if (!this.table) return [];
 
     const count = await this.table.countRows();
@@ -228,7 +238,11 @@ export class LanceDBVectorStore implements VectorStoreService {
     // 显式用余弦度量：默认是 L2，1-L2 既非相似度也与 flat 后端（归一化点积=余弦）量纲不一致，
     // 会让 memory-vector 的 minScore 阈值与时间加权融合在两后端含义不同。余弦距离 = 1-余弦相似度，
     // 故下面 1 - _distance = 余弦相似度，与 flat 完全一致（余弦 scale-invariant，无需归一化）。
-    const results = await this.table.query().nearestTo(queryVector).distanceType('cosine').limit(topK).toArray();
+    const query = this.table.query().nearestTo(queryVector).distanceType('cosine').limit(topK);
+    // LanceDB 默认先筛后找：交回的是匹配的向量里最近的 topK 条
+    const predicate = filterPredicate(filter);
+    if (predicate) query.where(predicate);
+    const results = await query.toArray();
 
     return results.map(row => ({
       score: 1 - (row._distance ?? 0),
@@ -261,11 +275,11 @@ export class LanceDBVectorStore implements VectorStoreService {
     // 直接 OOM 硬崩（进程被杀、不留日志、终端未复原），且逐轮回滚会 N 次触发。
     return this.serialize(async () => {
       if (!this.table) return 0;
-      const clauses = Object.entries(filter).map(([key, value]) => metaJsonFieldPredicate(key, value));
-      if (clauses.length === 0) return 0; // 空过滤器不删（防误清全库）
+      const predicate = filterPredicate(filter);
+      if (!predicate) return 0; // 空过滤器不删（防误清全库）
       const before = await this.table.countRows();
       if (before === 0) return 0;
-      await this.table.delete(clauses.join(' AND '));
+      await this.table.delete(predicate);
       const after = await this.table.countRows();
       return before - after;
     });

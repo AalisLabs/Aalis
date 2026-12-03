@@ -6,7 +6,7 @@
 
 ## 概述
 
-最小化的向量数据库服务契约：存向量、查最近邻、按 metadata 过滤删除。常被 `plugin-memory-vector` 消费做语义历史检索。描述符 `vectorstore` 不给 bind，业务层就是 `VectorStoreService` 形状的活句柄（`caps.vectorstore.use`）。
+最小化的向量数据库服务契约：存向量、查最近邻（可只在 metadata 匹配的向量里查）、按 metadata 过滤删除。常被 `plugin-memory-vector` 消费做语义历史检索。描述符 `vectorstore` 不给 bind，业务层就是 `VectorStoreService` 形状的活句柄（`caps.vectorstore.use`）。
 
 ## 关键类型
 
@@ -18,13 +18,15 @@ interface VectorSearchResult {
 
 interface VectorStoreService {
   add(vector: number[], metadata: Record<string, unknown>): Promise<void>;
-  search(queryVector: number[], topK: number): Promise<VectorSearchResult[]>;
+  search(queryVector: number[], topK: number, filter?: Record<string, unknown>): Promise<VectorSearchResult[]>;
   size(): Promise<number>;
   clear(): Promise<void>;
   deleteByFilter?(filter: Record<string, unknown>): Promise<number>;
   save(): Promise<void>;
 }
 ```
+
+`search` 给了 `filter` 时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。实现方要认这个参数，调用方靠它收窄检索的范围。
 
 ## 典型用法
 

@@ -173,6 +173,8 @@
 - @aalis/plugin-websearch-serper：`web_search` 的自然结果里，链接是搜索引擎的跳转链接（主机 `google.com` 或 `www.google.com`、路径 `/goto`，点开可能打不开）的那一条只给序号、标题与摘要，别的照旧带链接，不看排第几；工具说明加一句：没有带链接的结果是搜索服务没给出原网页网址的，要读它的原网页就换个更准的词再搜。原先跳转链接原样交出。`web-search` 服务的 `search()` 不变。
 - @aalis/plugin-memory-vector：停用、停机时排着的向量收录放掉，在途的向量化收到中止信号，清理不等整队就返回；下一次启动时在后台补收停下或崩溃时没收完的消息。插件按会话把收录进度记在记忆元数据里（namespace `memory-vector-progress`），首次启用的时刻记在 `memory-vector` 的 `progress-floor`，首次启用时不重收历史；补收的条目先按会话与时间戳删掉旧条目再写，每条消息在向量库里至多一条。记忆后端没有 `getMessagesBySessionRange`、或向量存储没有 `deleteByFilter` 时不补收，启动时记一条 warn；会话管理不在时只补收记过进度的会话，启动时记一条 info。队列满了丢掉的、向量化失败的不补。实时收录与补收用同一个判断，入站按存档记下的 `Source` 判，原先按入站消息的 `source`，第一方存档两者相同。原先停下时等排着的与在途的收录全部做完才关完（向量化不接中止信号）；没有补收，崩溃时排着与在途的那几条从此不在向量库里。
 - @aalis/runtime：更新后新版起不来、回滚的重装途中收到终止信号、输出断开或关机请求时，那次停机等重装做完才退出，做完不再启动旧版，终端上说明一句（Rolled back; the old version was not started again because a shutdown was requested.），按停机的退出码结束；重装失败照旧报出并以 1 退出。原先当即以 0 退出：重装命令被留在后台或随 Ctrl+C 一起中断，工程可能停在「声明旧版、装着新版」的状态而没有提示。
+- @aalis/api-vectorstore：`search` 加可选的第三个参数 `filter`：给了时只在 metadata 各字段都等于给定值的向量里找最近邻，匹配规则与 `deleteByFilter` 相同；没给或给空对象时在全部向量里找。提供向量存储的实现要认这个参数，调用方靠它收窄检索的范围。@aalis/plugin-vectorstore-flat 先按它筛出条目再打分；@aalis/plugin-vectorstore-lancedb 把它转成与 `deleteByFilter` 同样的谓词加在检索上，先筛后找。
+- @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。原先先取全库最近的 topK×4 条（`recallRoles: others-only` 时 ×8）再按可见范围筛：别的会话的高分向量占满这一批时，本会话分数够的向量排不进来就召回不到，别的会话越多越活跃漏得越多。按平台可见时仍是先取全库最近的再筛，别的平台的向量占多数时召回会少于 topK，甚至为零。
 
 ### 只去掉 `provides` 声明的包
 

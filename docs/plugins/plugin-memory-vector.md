@@ -80,6 +80,9 @@ export default definePlugin({
    - 检索词取这一轮各条输入归档的正文（与入库时同一份正文，带发送者前缀与附件描述）按先后相接，embed 为查询向量；
      相接之后超过 4000 字时从最早的一条丢起；这一轮的输入都没有归档（没装存档插件、空闲开话题）时不检索
    - 从 vectorstore 检索 topK×4 候选（`recallRoles: others-only` 时 ×8，补偿角色过滤损耗），按 embedding 模型（见下节）、minScore 与跨会话模式过滤后时间衰减加权重排；
+     可见范围是本会话时，检索带上 `filter: { sessionId: 当前会话 }`，由存储只在本会话的向量里找，别的会话的向量再多也不占候选；
+     按平台可见时（判断见下文「可见范围为同平台时」一段，不是单个字段相等，交不给存储）仍是先取全库最近的这些候选再筛，别的平台的向量占多数时
+     召回会少于 topK，甚至为零；
      `crossSessionMode: user` 时，这一轮各条输入的发言者本人发言或被 @ 的命中再乘 `search.userPriorityBoost`
    - 当 `contextExpand.window > 0` 且 memory 服务支持 `getMessagesBySessionRange` 时，命中点经范围查询
      扩出前后各 N 条邻居还原情景（`contextExpand.crossSession` 关闭时不扩展其他会话的命中）；事件标记（`CONTROL_KINDS`，

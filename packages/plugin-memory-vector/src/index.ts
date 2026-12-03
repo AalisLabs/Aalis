@@ -502,6 +502,8 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 检索并排序：search → 同模型 → 准入 → minScore → 可见范围 → 时间加权 → 同用户加权 → 按终分降序。
+   * 本会话可见时由存储只在本会话的向量里找（search 的 filter）：别的会话的高分向量占满全库最近的那一批时本会话的照样召回到；
+   * 可见范围仍以下面的筛选为准。按平台可见的判断不是单个字段相等，交不给存储，仍是先取全库最近的再筛。
    * 同模型：queryModelId 取自算查询向量的那个提供者；声明了时只留同模型的向量（存量向量按存量标记
    * 认定模型），未声明时不按模型过滤。
    * 准入：others-only 档过滤 AI 自身发言；存量旧向量无 role 字段，不等于 'assistant'，按对方对待。
@@ -519,7 +521,13 @@ async function run(caps: Caps): Promise<void> {
       boostUserIds: readonly string[];
     },
   ): Promise<RankedHit[]> {
-    const candidates = await vectorstore.use.search(queryVec, candidateCount);
+    const candidates = await vectorstore.use.search(
+      queryVec,
+      candidateCount,
+      scope.visibility === 'session' && scope.curSessionId !== undefined
+        ? { sessionId: scope.curSessionId }
+        : undefined,
+    );
     const legacy = queryModelId ? await legacyModelId(queryModelId) : undefined;
     const excludedModels = new Set<string>();
     const now = Date.now();
