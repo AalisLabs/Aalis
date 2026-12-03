@@ -174,12 +174,12 @@ describe('core 自己的失败带 code', () => {
     );
   });
 
-  it('选不到提供者：service-unavailable，指名缺席与钉住失效都给 provider', async () => {
+  it('选不到提供者：service-unavailable，钉住失效给 provider', async () => {
     const app = world();
     const kv = defineService<{ tag: string }>('__t:failure-kv');
     const host = app.bind({ provide });
     const off = host.provide.use(kv, { tag: 'a' }, { entryId: 'a' });
-    let selection: { use: { tag: string }; of(id: string): { tag: string }; list(): { use: { tag: string } }[] };
+    let selection: { use: { tag: string }; list(): { use: { tag: string } }[] };
     await app.plugin(
       definePlugin({
         name: 'reader',
@@ -190,7 +190,6 @@ describe('core 自己的失败带 code', () => {
       }),
     );
     const pinned = selection!.list()[0].use;
-    const named = selection!.of('a');
     off();
     const thrown = (read: () => unknown) => {
       try {
@@ -202,7 +201,6 @@ describe('core 自己的失败带 code', () => {
     };
     expect(thrown(() => selection.use.tag)).toEqual(coded('service-unavailable', { service: '__t:failure-kv' }));
     expect((thrown(() => selection.use.tag) as { provider?: string }).provider).toBeUndefined();
-    expect(thrown(() => named.tag)).toEqual(coded('service-unavailable', { service: '__t:failure-kv', provider: 'a' }));
     host.provide.use(kv, { tag: 'a2' }, { entryId: 'a' });
     expect(thrown(() => pinned.tag)).toEqual(
       coded('service-unavailable', { service: '__t:failure-kv', provider: 'a' }),

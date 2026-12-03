@@ -166,7 +166,8 @@ class SessionManager implements SessionManagerService {
   /**
    * 会话表所在的 memory 实例：跟随 memory 胜者。换人时先把旧表的未落盘变更写回旧实例，再从新实例读表整体替换
    * （换后端即换库，不跨后端合并）。新表加载完成前仍指向旧实例，落盘不会把旧表写进新后端；加载窗口里的改动
-   * 在换表时写回旧实例。读表失败时为 undefined：空表不能当作权威，否则落盘会用新建的空白记录覆盖后端原记录。
+   * 在换表时写回旧实例，旧的那一条登记已撤回的（卸载、停用、重载）写回失败、这些改动丢掉。读表失败时为 undefined：
+   * 空表不能当作权威，否则落盘会用新建的空白记录覆盖后端原记录。
    */
   private store: MemoryService | undefined;
   /** 最近一次挂接的加载；apply 等它完成再对外提供服务 */
@@ -215,9 +216,9 @@ class SessionManager implements SessionManagerService {
    */
   attach(instance: MemoryService): () => Promise<void> {
     const detached = new AbortController();
-    // 挂上的句柄只活到这次挂载的清理落定；之后的落盘（换人后的加载窗口、停机时的收尾）按条目 id 打到这一家
-    const id = this.caps.memory.list().find(p => p.selected)?.id;
-    const target = id === undefined ? instance : this.caps.memory.of(id);
+    // 挂上的句柄只活到这次挂载的清理落定；之后的落盘（换人后的加载窗口、停机时的收尾）经钉在这一条登记上的句柄打到这一家，
+    // 它撤回之后（含同一个 id 换了新实例）落盘抛错，不写进别的实例。list() 排在最前的就是此刻挂上的这一条
+    const target = this.caps.memory.list()[0].use;
     this.loading = this.load(instance, target, AbortSignal.any([detached.signal, this.caps.lifecycle.use.signal]));
     return async () => {
       detached.abort();

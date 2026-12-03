@@ -168,7 +168,6 @@ describe('QQ 转发摘要', () => {
       get use() {
         return models[0];
       },
-      of: () => models[0],
       get present() {
         return models.length > 0;
       },

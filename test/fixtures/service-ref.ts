@@ -30,7 +30,6 @@ export function ref<P>(
         use: e.instance,
       })),
     use: entries[0]?.instance ?? absent<P>(),
-    of: id => entries.find(e => e.contextId === id)?.instance ?? absent<P>(),
     present: entries.length > 0,
     follow: () => () => {},
     watch: () => () => {},

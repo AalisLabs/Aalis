@@ -1,4 +1,4 @@
-import { App, provide } from '@aalis/core';
+import { App, type Logger, provide } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -96,6 +96,59 @@ describe('session-manager 会话表跟随 memory 胜者', () => {
     expect(fallback.meta.get('draft')?.name, '窗口里的改动写回了旧后端').toBe('加载窗口里建的会话');
     expect(preferred.meta.has('draft')).toBe(false);
     await app.stop();
+  });
+
+  it('会话表所在的那一条登记撤回之后，加载窗口里的改动不写进同一个 id 的新登记，只记 warn', async () => {
+    const fallback = fakeMemory();
+    const first = fakeMemory({ 'old-1': oldSession });
+    const second = fakeMemory();
+    const list = fallback.listMetadata;
+    let gated = false;
+    let listing = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    fallback.listMetadata = async namespace => {
+      if (gated) {
+        listing = true;
+        await gate;
+      }
+      return list(namespace);
+    };
+    const warns: unknown[][] = [];
+    const logger: Logger = {
+      debug() {},
+      info() {},
+      warn: (...args) => void warns.push(args),
+      error() {},
+      child: () => logger,
+    };
+    const app = new App({ logger });
+    await registerHubs(app);
+    const host = app.bind({ provide, sessionManager });
+    host.provide.use(memory, fallback as never, { priority: -100 });
+    const withdraw = host.provide.use(memory, first as never, { priority: 10, entryId: 'memory-preferred' });
+    await app.plugin(sessionManagerPlugin, {});
+    const sm = () => host.sessionManager.use;
+    expect(sm().getSession('old-1')?.name).toBe('上次运行的会话');
+
+    // 首选后端撤回，改读后备；后备的表读完之前，同一个 id 的新实例上线
+    gated = true;
+    withdraw();
+    await expect.poll(() => listing).toBe(true);
+    await sm().ensureSession('draft', { name: '加载窗口里建的会话', status: 'waiting' });
+    host.provide.use(memory, second as never, { priority: 10, entryId: 'memory-preferred' });
+    release();
+    const writeBackFailures = () => warns.filter(args => args[0] === '换后端时写回旧后端失败:');
+    await expect.poll(writeBackFailures).toHaveLength(1);
+    await pluginsSettled(app);
+
+    expect(sm().getSession('draft'), '窗口里的改动随换表丢掉').toBeUndefined();
+    await app.stop();
+    expect(second.meta.has('draft'), '不写进同一个 id 的新登记').toBe(false);
+    expect([first.meta.has('draft'), fallback.meta.has('draft')]).toEqual([false, false]);
+    expect(writeBackFailures()).toHaveLength(1);
   });
 
   it('显式删除的会话仍从后端删掉', async () => {

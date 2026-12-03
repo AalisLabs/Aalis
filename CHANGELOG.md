@@ -81,6 +81,7 @@
 - @aalis/core（破坏性）：判断一个插件还能不能跑只看站得住：它每个 required 服务都要有一家站得住的提供者，宿主根登记的恒站得住，插件登记的要这个插件自己站得住，被定下要关的不算。既提供又 required 同一个服务的插件、只靠互相提供撑着的插件，它们之外那一家站得住的提供者离开时回到 `pending`，那一家回来后重新激活；原先只有管理动作拿掉那一家、此刻为它选中的又正是那一家时才这样；那一家自行撤回条目、因依赖丢失被拿下，或此刻为它选中的是它自己的条目时，它留在 `active`，实现里转调同名服务的，调用落到自己身上无限递归。
 - @aalis/core（破坏性）：管理动作拿掉提供者时，只有随之站不住的插件一起关；还有别家站得住的提供者的使用方不重启，提供者撤回之后它的调用打到剩下的那一家。原先此刻为它选中的那一家要走时，使用方也一起重启。提供者不经关闭、自行撤回条目而站不住的，在撤回之后被拿下。仍在初始化的也是：取消信号断开、显示 `deactivating`，等它的 `register` 随即返回，`apply` 之后成功返回也不转 `active`，关完回到 `pending`；原先它的初始化照常跑完，成功的先转 `active`、记「插件已激活」，下一轮才被拿下，`register` 等到那时才返回。
 - @aalis/plugin-user-relation：一轮关系图整理与事件去重在开头钉住此刻选中的 embedding 提供者，这一轮的向量都出自它，它中途撤回时这一轮抛错；原先中途换人后，后面的向量由另一家算。
+- @aalis/plugin-session-manager：装了不止一家 memory 时，会话表所在的那一家被重载、停用或卸载，会话管理不重启，改读剩下那一家的会话表（重载出的那一家上线后再换回去读它的）。从切到剩下那一家起、到它的会话表读完的这一段里，对会话的改动随换表丢掉、哪一家都不写，记 warn「换后端时写回旧后端失败」，改动之后一秒内这一段还没过完的另记「持久化会话失败」；它的表读完之后建的会话记在这一家，换回去之后看不到。原先会话管理随那一家一起重启，其间会话服务不可用。只有一家 memory 时仍一起重启。
 
 ### 插件定义去掉 `provides`，提供者按服务登记与包清单认
 
@@ -96,6 +97,7 @@
 
 ### core 公开面的其余改动
 
+- @aalis/core（破坏性）：删选择层的 `of(id)`。按 id 取某一家改在 `list()` 上找：`caps.x.list().find(p => p.id === id)?.use`，没有这一家时得到 `undefined`。取到的句柄钉在那一条登记上：那一家撤回之后访问抛 `ServiceUnavailableError`，经它登记的各项（契约的 `bind` 给的登记方法）一并撤掉；同一个 id 重新登记了要再找一次（原先 `of(id)` 的句柄打到新的那一条，登记的各项随之重挂）。
 - @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
 - @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记两行版本，先 `Aalis Runtime <版本>`，后 `Aalis Core <版本>`。
 - @aalis/core（破坏性）：交来的 logger（注入的或缺省的）原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；插件的 logger 是登记时派生的那一个，各次激活是同一个对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，缺省的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。
@@ -130,7 +132,7 @@
 
 ### 只改注释的包
 
-- @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
+- @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-llm、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

@@ -2,7 +2,7 @@
 
 Aalis 的服务图是活的：服务名稳定，名字背后的实例会在运行时被替换——插件热重载、或用户切换偏好 provider，都会换掉某个服务名此刻被选中的那一家。访问服务的基本原则是：**每次调用重新解析**。选择层交出的业务句柄就是按这条原则做的活的转发句柄。
 
-这篇说明这套机制为什么这样设计，以及配套手段：`follow`、登记型业务层、固定同一家与动态查询的边界。挑选规则、缺席时的行为、三种句柄（`use`、`of(id)`、`list()` 条目的 `use`）各打到哪一家与句柄的边界，以 [选择层与业务层](../core/context.md#选择层与业务层) 为准，本文不重复。
+这篇说明这套机制为什么这样设计，以及配套手段：`follow`、登记型业务层、固定同一家与动态查询的边界。挑选规则、缺席时的行为、两种句柄（`use`、`list()` 条目的 `use`）各打到哪一家与句柄的边界，以 [选择层与业务层](../core/context.md#选择层与业务层) 为准，本文不重复。
 
 ## 每次访问重新解析
 
@@ -119,7 +119,7 @@ export default definePlugin({
 });
 ```
 
-单实例、只要选中的那一家：用 `use`。多实例且要按模型或条目调度：用 `of(id)`，或对应 `*-api` 的 `resolveXxx` helper（如 `resolveLLMModel(caps.llm, ref, requiredCaps)`，基于选择层的 `list`），不要自己重抄聚合逻辑。storage 的 URI 文法见 [storage URI 文法](./storage-uri-grammar.md)。
+单实例、只要选中的那一家：用 `use`。多实例且要按模型或条目调度：在 `list()` 上按条目 `id` 找，或用对应 `*-api` 的 `resolveXxx` helper（如 `resolveLLMModel(caps.llm, ref, requiredCaps)`，基于选择层的 `list`），不要自己重抄聚合逻辑。storage 的 URI 文法见 [storage URI 文法](./storage-uri-grammar.md)。
 
 ## 动态查询没有依赖边
 
@@ -154,9 +154,9 @@ required 互相等时的处理见 [插件定义与能力](../core/context.md)。
 | --- | --- | --- |
 | 调用某服务此刻选中的那一家 | `x.use.method(...)`，句柄可以存起来 | 可选依赖不先看 `x.present` 就调 |
 | 可选依赖选不到就当没有 | `x.present ? x.use : undefined` | 不要接住 `ServiceUnavailableError` 当判空 |
-| 一段操作固定同一家 | `x.list().find(p => p.selected)?.use`（钉在那一条登记上） | 不要用 `x.of(id)` 固定：同一个 id 换了新实例它会跟过去 |
+| 一段操作固定同一家 | `x.list().find(p => p.selected)?.use`（钉在那一条登记上） | 不要存 `x.use` 当固定：它随选择换人 |
 | 把有状态资源挂到会换人的提供者上 | `x.follow(attach)`，attach 同步返回 cleanup | 不要 `async` attach；不要拿 `watch` 自己跟随 |
 | 往 hub 登记工具 / 命令 / 页面 | 业务层的登记方法（`tools.use.register` / `commands.use.command` / `webui.use.definePage`） | 不要拿 `services.use.get` 查到的原始实例直接登记（会丢掉换人重挂） |
-| 按模型或条目调度 | `x.of(id)`、`*-api` 的 `resolveXxx` helper | 不要自己重抄聚合逻辑 |
+| 按模型或条目调度 | `x.list().find(p => p.id === id)?.use`、`*-api` 的 `resolveXxx` helper | 不要自己重抄聚合逻辑 |
 | 清理资源（连接、定时器、外部句柄） | `lifecycle.use.onDispose`，交接在手数据也放这里 | 不要在这个回调里 await 管理动作：对自己必需的提供者（直接必需或隔着别的插件）必然互等，对别的插件也可能互等 |
 | 动态按名查找（无依赖边） | `services.use.get` / `services.use.all` | 不要指望关停期一定还能拿到 |

@@ -558,7 +558,8 @@ export function estimateMsgTokens(msg: Message): number {
 
 /**
  * 调用型。业务层在请求里填上调用方这次激活的实例 id（{@link ChatModelRequest.caller}），其余成员照原样转发。
- * 按模型选就是按条目 id 选：`caps.llm.of('<provider>/<model>')`；按能力筛遍历 `caps.llm.list()`，读条目的 `use.capabilities`
+ * 按模型选就是按条目 id 选：`resolveLLMModel(caps.llm, { provider, model })`；按能力筛遍历 `caps.llm.list()`，读条目的
+ * `use.capabilities`
  */
 export const llm = defineService<LLMModel, LLMModel>('llm', port =>
   // chatStream 是可选成员：取的时候才看选中的那一家有没有

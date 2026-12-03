@@ -59,10 +59,10 @@ describe('uses → apply 的类型推导', () => {
         // @ts-expect-error 业务层的登记方法不接受归属参数：拿不到原始枢纽
         caps.registry.use.register('x', 'someone-else');
 
-        // optional 与 required 是同一个选择层；use、of 与 list() 条目的 use 都是业务层类型
+        // optional 与 required 是同一个选择层；use 与 list() 条目的 use 都是业务层类型
         const selection: ServiceSelection<KvService> = caps.maybe;
-        const handles: KvService[] = [selection.use, selection.of('x'), ...selection.list().map(p => p.use)];
-        const bound: BoundRegistry[] = [caps.registry.use, caps.registry.of('x'), caps.registry.list()[0].use];
+        const handles: KvService[] = [selection.use, ...selection.list().map(p => p.use)];
+        const bound: BoundRegistry[] = [caps.registry.use, caps.registry.list()[0].use];
         const present: boolean = selection.present;
         void [handles, bound, present];
         // 不需要清理的 attach 不必显式 return

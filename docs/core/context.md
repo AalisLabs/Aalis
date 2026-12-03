@@ -79,7 +79,7 @@ export default definePlugin({
 | `provide` | `Provide` | 唯一的服务发布入口 |
 | `services` | `Services` | 动态查询与偏好。查到的不是声明依赖 |
 
-五项的业务句柄在装配时就取好这次激活的门面：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（`logger` 照常记、`config` 照常可读）。对根以外的 id 调 `of` 当场抛错。
+五项的业务句柄在装配时就取好这次激活的门面：根是唯一的提供者、活得比插件长，本次激活拆卸之后门面照常可用（`logger` 照常记、`config` 照常可读）。
 
 事件（`events`）、钩子（`hooks`）与贡献点（`contributions`）不是 Core 基础服务，由插件 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions` 提供，描述符从 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions` 导入，见 [api-events](../api/api-events.md)、[api-hooks](../api/api-hooks.md)、[api-contributions](../api/api-contributions.md)。
 
@@ -123,7 +123,7 @@ export default definePlugin({
 
 - `priority` / `label`：解析序与展示
 - `exclusive`：独占这个服务名；与已有登记冲突、或该条目存在期间添加其他提供者，都会抛错。Core 基础服务与第三方使用同一规则
-- `entryId`：条目的逻辑身份（偏好、展示与 `of(id)` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 与 `of(id)` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
+- `entryId`：条目的逻辑身份（偏好、展示与 `list()` 条目的 `id` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
 
 关闭的先后按登记归属算：一次激活登记了哪些服务，就等 required 这些服务的插件关完，同名的几家提供者都等。
 
@@ -135,7 +135,6 @@ export default definePlugin({
 interface ServiceSelection<B> {
   list(): ProviderEntry<B>[];  // 全部提供者，每次调用重新枚举；本插件选中的那一条在前
   readonly use: B;             // 默认业务句柄：转发给本插件当前选中的那一家
-  of(id: string): B;           // 固定某一家的业务句柄
   readonly present: boolean;   // 本插件此刻能否选到一家
   follow(attach: (handle: B) => void | (() => unknown)): () => void;
   watch(fn: () => void | Promise<void>): () => void; // 提供者或选择可能变了时调用 fn，回调里重读
@@ -158,9 +157,8 @@ interface ProviderEntry<B> {
 业务句柄是活的转发句柄：
 
 - `use` 每次访问成员都重新解析到本插件此刻选中的那一家，存进字段或闭包也会跟着换人；已经开始的一次调用在原来那一家上完成。
-- 选不到提供者时，访问转发到提供者的成员同步抛 `ServiceUnavailableError`，与成员本身同步还是异步无关。错误类不导出，按 `err.name === 'ServiceUnavailableError'` 或 `err.code === 'service-unavailable'` 认（另带 `service`，指名或钉住的那一家给 `provider`）；可选依赖先看 `present`，要「选不到就当没有」写 `caps.x.present ? caps.x.use : undefined`。required 依赖丢失到本插件被拿下之间也可能短暂选不到。契约 `bind` 定义的成员按契约行事：经 `registrar` 的登记方法（`tools.use.register`、`commands.use.command`、`webui.use.definePage`、`hostLogs.use.subscribe` 等）缺席时照收、上线后挂上，写成 async 函数的（如 `hooks.use.run`）得到被拒的 Promise。
-- `of(id)` 按 id 解析：那一家不在时访问成员抛错，同一个 id 回来后（含换了新实例）照常可用。
-- `list()` 条目的 `use` 钉在那一条登记上：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去。
+- 选不到提供者时，访问转发到提供者的成员同步抛 `ServiceUnavailableError`，与成员本身同步还是异步无关。错误类不导出，按 `err.name === 'ServiceUnavailableError'` 或 `err.code === 'service-unavailable'` 认（另带 `service`，钉住的那一家给 `provider`）；可选依赖先看 `present`，要「选不到就当没有」写 `caps.x.present ? caps.x.use : undefined`。required 依赖丢失到本插件被拿下之间也可能短暂选不到。契约 `bind` 定义的成员按契约行事：经 `registrar` 的登记方法（`tools.use.register`、`commands.use.command`、`webui.use.definePage`、`hostLogs.use.subscribe` 等）缺席时照收、上线后挂上（在钉住的句柄上登记的只挂在那一条登记上，同一个 id 重新登记了也不重挂：`list()` 条目的随那一条撤回一并撤掉，`follow` 交给 attach 的到这次挂载的清理落定时撤掉），写成 async 函数的（如 `hooks.use.run`）得到被拒的 Promise。
+- `list()` 条目的 `use` 钉在那一条登记上：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去。按 id 取某一家，在用的时候现找：`caps.x.list().find(p => p.id === id)?.use`。
 - 一段操作（先读后写、先查后删、算向量与记下模型标识）要落在同一家上，取选中那一条的句柄：`const v = caps.x.list().find(p => p.selected)?.use`，选不到时是 `undefined`；要选不到时照样抛不可用错误，写 `?? caps.x.use`。途中那一家撤回，后续访问抛错，不会落到另一家上。比较身份就比条目 id，如 `caps.trigger.list().find(p => p.selected)?.id === caps.lifecycle.use.id`。
 - 要用提供者建立长期状态（SDK 句柄、订阅）走 `follow`。
 - 只要知道这个服务的提供者或选择可能变了（提供者上线、下线、偏好切换）走 `watch(fn)`：不说明变了什么，回调里重读 `list()`、`present`。登记时不调；每次变化在下一个微任务里调一次，期间的多次变化合并成一次；已退订的、本激活已被定下要关的不调；抛错与拒绝只记在本激活名下。返回退订，随这次激活撤回。

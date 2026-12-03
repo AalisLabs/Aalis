@@ -233,7 +233,7 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
 
 6. **同名根与多个提供者**：参考实现在一个提供者里管全部根，`roots` 里与内部根同名或重复的项被跳过并告警
    （`plugin-storage-local/src/index.ts`），不存在同名根遮蔽。装了多个 storage 提供者时，`caps.storage.use` 只打到
-   选中的那一家，另一家的根要经 `caps.storage.of(id)` 访问。
+   选中的那一家，另一家的根要经 `caps.storage.list()` 里那一家的条目访问。
 
 7. **不是所有后端都支持 `resolveLocalPath` / `watch`**：远程协议或纯虚拟根的后端可能不实现这两个可选方法
    （`index.ts`）。业务层（`caps.storage.use`）上这两个方法恒存在，提供者不支持时由调用本身抛错（`index.ts`），

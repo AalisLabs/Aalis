@@ -89,7 +89,6 @@ interface ServiceDescriptor<P, B = P> {
 interface ServiceSelection<B> {
   list(): ProviderEntry<B>[];
   readonly use: B;
-  of(id: string): B;
   readonly present: boolean;
   follow(attach: (handle: B) => FollowCleanup): () => void;
   watch(fn: () => void | Promise<void>): () => void;

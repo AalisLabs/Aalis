@@ -14,7 +14,7 @@
 
 服务身份是描述符的 `name`。契约包装了两份也指向同一服务；binder 随消费方 import 的那份契约包走，类型与绑定实现同版本。
 
-`caps.xxx` 分两层。选择层 `ServiceSelection` 由 core 定义、每个服务都一样（`list()` / `use` / `of(id)` / `present` / `follow()` / `watch()`）；业务层由契约定义：普通调用型不给自定义 `bind`，业务层就是按提供者形状 `P` 转发的活句柄；注册型能力给 `bind`，用资源口的 `registrar` / `follow` / `track` 造自动归属的登记方法（如 `caps.tools.use.register`）。
+`caps.xxx` 分两层。选择层 `ServiceSelection` 由 core 定义、每个服务都一样（`list()` / `use` / `present` / `follow()` / `watch()`）；业务层由契约定义：普通调用型不给自定义 `bind`，业务层就是按提供者形状 `P` 转发的活句柄；注册型能力给 `bind`，用资源口的 `registrar` / `follow` / `track` 造自动归属的登记方法（如 `caps.tools.use.register`）。
 
 容器内部每个服务名对应一个 entry 列表。`llm`、`storage`、`memory` 可以同时被多个插件 `provide`——OpenAI 与 DeepSeek 并存在同一列表里。
 
@@ -69,7 +69,7 @@ export default definePlugin({
 
 - `priority?: number`
 - `label?: unknown` —— 展示值（字符串或文字对象），core 原样转交，供管控视图展示
-- `entryId?: string` —— 条目的逻辑身份（偏好、展示与 `of(id)` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 与 `of(id)` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
+- `entryId?: string` —— 条目的逻辑身份（偏好、展示与 `list()` 条目的 `id` 认它），缺省为本激活 id。一个激活登记同一服务的多条时各给一个，`list()` 才分得清；托管自己不运行代码的包（如 WebUI 服务端替扫描到的前端包登记）时取被托管包的 id。格式由服务契约约定，core 不检查；清理仍归本激活
 
 内置能力（`logger` / `config` / `lifecycle` / `provide` / `services`）由根激活独占提供、始终在场，按调用方的激活交出它的那一份（`logger` 是这个插件登记时派生的、各次激活共用，`services` 各方共用），不可被普通 `provide` 替换。`plugins` 是 core 提供的宿主服务；`hostConfig`（`@aalis/api-host-config`）由宿主提供；`events` / `hooks` / `contributions`（`@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`）由插件提供，默认提供者是 `@aalis/plugin-events` / `@aalis/plugin-hooks` / `@aalis/plugin-contributions`。它们都须显式写进 `uses`。
 
@@ -94,17 +94,16 @@ caps.provide.use(llm, handle, {
 
 ## 4. 消费方
 
-### 4.1 选择层：`list()` / `use` / `of(id)` / `present` / `follow()` / `watch()`
+### 4.1 选择层：`list()` / `use` / `present` / `follow()` / `watch()`
 
 写进 `uses` 之后，apply 里拿到的是选择层。required 与 optional 拿到的是**同一接口**，两者在激活条件与关闭先后上的差别见第 5 节。
 
 - `use`：默认业务句柄，转发给本插件当前选中的那一家；`present`：此刻能否选到一家。
-- `list()`：全部提供者（`ProviderEntry`），本插件选中的那一条在前，条目的 `use` 钉在那一条登记上。
-- `of(id)`：按 id 固定某一家的业务句柄。
+- `list()`：全部提供者（`ProviderEntry`），本插件选中的那一条在前，条目的 `use` 钉在那一条登记上；按 id 取某一家就在它上面找。
 - `follow(attach)`：跟随选中的那一家建立有状态资源。
 - `watch(fn)`：提供者或选择可能变了时调用 `fn`，回调里重读 `list()`、`present`。
 
-挑选规则、缺席时的行为与三种句柄各打到哪一家见 [选择层与业务层](../core/context.md#选择层与业务层)，`follow` 的交接见 [follow](../core/context.md#follow)。
+挑选规则、缺席时的行为与两种句柄各打到哪一家见 [选择层与业务层](../core/context.md#选择层与业务层)，`follow` 的交接见 [follow](../core/context.md#follow)。
 
 ### 4.2 动态查询：`services`
 
@@ -132,7 +131,7 @@ required 的服务没有站得住的提供者时插件停在 pending（站得住
 
 `provide.use` / `list()` / `services.get` 只认名字，没有能力参数。容器选择只走「本插件偏好 > 全局偏好 > 优先级 > 位次」。
 
-能力是实例 / handle 上的元数据，由各领域 `*-api` helper 自行过滤。以 api-llm 为例：先 `caps.llm.list()` 取全集，再按条目的 `use.capabilities` 过滤；`resolveLLMModel(caps.llm, ref, requiredCaps)` 把 `{ provider, model }` 拼成条目 id `'${provider}/${model}'` 命中那条 per-entry，按模型直接取也可以写 `caps.llm.of('<provider>/<model>')`。
+能力是实例 / handle 上的元数据，由各领域 `*-api` helper 自行过滤。以 api-llm 为例：先 `caps.llm.list()` 取全集，再按条目的 `use.capabilities` 过滤；`resolveLLMModel(caps.llm, ref, requiredCaps)` 把 `{ provider, model }` 拼成条目 id `'${provider}/${model}'` 命中那条 per-entry。
 
 如果你希望自己的 provider 被「按能力选中」，把能力写进实例的元数据字段，消费方经对应 helper 过滤。内核 DI 不做能力选择。
 
@@ -158,7 +157,7 @@ required 的服务没有站得住的提供者时插件停在 pending（站得住
 ## 9. 常见错误与边界情形
 
 1. **缓存原始实例**：`services.use.get(x)` 拿到的原始实例存进类字段，provider 换人后不会跟着换。要长期持有就用选择层的业务句柄 `caps.x.use`，有状态资源用 `follow`。
-2. **重复 provide 同名服务**：同一激活不带 `entryId` 二次 provide，两条都登记上，但按条目 id 找（`of(id)`、偏好）只命中排在前面的那一条。多套配置用 `reusable` + `name:suffix`；拆子粒度用 `entryId`。
+2. **重复 provide 同名服务**：同一激活不带 `entryId` 二次 provide，两条都登记上，但按条目 id 找（在 `list()` 上找、偏好）只命中排在前面的那一条。多套配置用 `reusable` + `name:suffix`；拆子粒度用 `entryId`。
 3. **`entryId` 不按契约的格式写**：core 不检查，但依赖格式的契约 helper 会命不中（如 api-llm 的模型引用）。照所用契约的约定写，第一方契约都是 `` `${lifecycle.use.id}/${sub}` ``。
 4. **动态 `services.use.get` 当依赖**：不计入激活条件、不排关闭的先后，关闭期间可能取到空。
 5. **期待内核按能力选服务**：把能力写进实例元数据，靠 `*-api` helper 过滤。

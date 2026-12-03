@@ -18,7 +18,7 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// caps.xxx 两层：选择层（list / use / of / present / follow）由 core 定、只读；业务层是活句柄，每次访问按
+// caps.xxx 两层：选择层（list / use / present / follow / watch）由 core 定、只读；业务层是活句柄，每次访问按
 // 「本插件偏好 > 全局偏好 > 优先级 > 位次」重新解析。偏好只经管理面 services.prefer 写，按插件的给 { for }。
 // ════════════════════════════════════════════════════════════
 
@@ -99,7 +99,7 @@ describe('两层形状', () => {
       custom,
     });
     for (const [key, selection] of Object.entries(caps))
-      expect(Object.keys(selection).sort(), key).toEqual(['follow', 'list', 'of', 'present', 'use', 'watch']);
+      expect(Object.keys(selection).sort(), key).toEqual(['follow', 'list', 'present', 'use', 'watch']);
   });
 });
 
@@ -128,19 +128,6 @@ describe('业务句柄是活的', () => {
     expect(stored.tag).toBe('a');
     await pluginsSettled(app);
     expect([app.plugins.getPlugin('reader')?.state, applied], '提供者换人不重启消费者').toEqual(['active', 1]);
-  });
-
-  it('of(id) 在那一家撤回后访问即抛错，同一个 id 回来后照常可用', async () => {
-    const { app, give } = world();
-    const off = give('a');
-    give('b');
-    const kvs = await consumer(app);
-    const a = kvs.of('a');
-    off();
-    expect(() => a.tag).toThrow(/服务 "zz-shape-kv" 不可用（"consumer" 声明的依赖当前没有 "a" 这一家）/);
-    expect(kvs.use.tag, 'use 落到还在的那一家').toBe('b');
-    give('a', 5);
-    expect(a.tag).toBe('a');
   });
 
   it('选不到时访问 use 的成员同步抛 ServiceUnavailableError，点名是哪个服务、谁声明的；present 为假', async () => {
@@ -192,7 +179,7 @@ describe('选择层', () => {
     expect(kvs.list()[1].use).toBe(entries[1].use);
   });
 
-  it('list() 条目的 use 钉在那一条登记：同一个 id 换了新实例，钉住的句柄抛错而不打到新实例，of(id) 打到新的', async () => {
+  it('list() 条目的 use 钉在那一条登记：同一个 id 换了新实例，钉住的句柄抛错而不打到新实例，重新 list() 取到新的', async () => {
     const { app, host } = world();
     const off = host.provide.use(kv, impl('old'), { entryId: 'a' });
     const kvs = await consumer(app);
@@ -206,7 +193,6 @@ describe('选择层', () => {
         message: '服务 "zz-shape-kv" 不可用（"consumer" 钉住的 "a" 那条登记已失效，同一个 id 的现有登记要重新取句柄）',
       }),
     );
-    expect(kvs.of('a').get()).toBe('new');
     expect(kvs.list()[0].use.get()).toBe('new');
   });
 
@@ -490,12 +476,11 @@ describe('自定义绑定', () => {
     const { app, host } = world();
     const caps = app.bind({ probe: optional(probe) });
     expect(caps.probe.use.present()).toBe(false);
-    host.provide.use(probe, {});
-    expect([caps.probe.use.present(), caps.probe.of('root').present(), caps.probe.of('x').present()]).toEqual([
-      true,
-      true,
-      false,
-    ]);
+    const off = host.provide.use(probe, {});
+    const pinned = caps.probe.list()[0].use;
+    expect([caps.probe.use.present(), pinned.present()]).toEqual([true, true]);
+    off();
+    expect([caps.probe.use.present(), pinned.present()]).toEqual([false, false]);
   });
 
   it('在活句柄之上包装或添加成员：没覆盖的成员照常转发，选谁仍由 core 定', async () => {
@@ -524,25 +509,56 @@ describe('自定义绑定', () => {
     expect([caps.llm.use.tag, caps.llm.use.chat({ text: 'hi' })]).toEqual(['a', 'a:hi@caller']);
     host.provide.use(llm, model('b'), { priority: 1, entryId: 'b' });
     expect([caps.llm.use.tag, caps.llm.use.chat({ text: 'hi' })]).toEqual(['b', 'b:hi@caller']);
-    expect(caps.llm.of('a').chat({ text: 'x' })).toBe('a:x@caller');
+    const a = caps.llm.list().find(p => p.id === 'a');
+    expect(a?.use.chat({ text: 'x' })).toBe('a:x@caller');
   });
 });
 
 describe('缺席与初始化重试', () => {
-  it('of(id) 缺席不按 required 依赖不可用处理、不自动重试：插件转 error，说明点名那一家', async () => {
+  it('钉住的句柄失效不按 required 依赖不可用处理、不自动重试：插件转 error，说明点名那一条', async () => {
     const { app, give } = world();
-    give('a');
+    const offA = give('a', 1);
+    give('b');
     await app.plugin(
       definePlugin({
         name: 'pinned',
         uses: { kv },
-        apply: ({ kv }) => void kv.of('missing').get(),
+        apply: ({ kv }) => {
+          const pinned = kv.list()[0].use;
+          // required 的 kv 还有 b，这次激活站得住；钉在 a 上的句柄随 a 撤回失效
+          offA();
+          void pinned.get();
+        },
       }),
     );
     // 登记在失败、开始回滚时返回：失败当场记下，关完之后是 error，不回到等待
-    expect(app.plugins.getPlugin('pinned')?.error).toContain('"missing" 这一家');
+    expect(app.plugins.getPlugin('pinned')?.error).toContain('钉住的 "a" 那条登记已失效');
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('pinned')?.state).toBe('error');
+  });
+
+  it('follow 交出的句柄作废之后同样不按 required 依赖不可用处理、不自动重试：插件转 error', async () => {
+    const { app, give } = world();
+    give('a');
+    let applied = 0;
+    await app.plugin(
+      definePlugin({
+        name: 'followed',
+        uses: { kv },
+        apply: ({ kv }) => {
+          if (applied++ > 0) return;
+          let handle!: Kv;
+          // 退订当场清理这次挂载，交出的句柄随之作废；required 的 kv 还在，这次激活站得住
+          kv.follow(h => {
+            handle = h;
+          })();
+          void handle.get();
+        },
+      }),
+    );
+    expect(app.plugins.getPlugin('followed')?.error).toContain('钉住的 "a" 那条登记已失效');
+    await pluginsSettled(app);
+    expect([app.plugins.getPlugin('followed')?.state, applied]).toEqual(['error', 1]);
   });
 });
 

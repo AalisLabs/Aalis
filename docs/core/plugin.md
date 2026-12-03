@@ -28,7 +28,7 @@ interface PluginEntry {
 | code | 情形 | 数据 |
 |---|---|---|
 | `exclusive-conflict` | 服务为独占登记期间又登记同名提供者 | `service` |
-| `service-unavailable` | 业务句柄选不到提供者（`ServiceUnavailableError`） | `service`；指名或钉住的那一家另给 `provider` |
+| `service-unavailable` | 业务句柄选不到提供者（`ServiceUnavailableError`） | `service`；钉住的那一家另给 `provider` |
 
 插件显示名 `displayName` 是展示值（字符串或文字对象，类型 `unknown`）：core 不读、不校验，原样转交给展示方。
 
@@ -71,7 +71,7 @@ core 不给 `apply` 设时限。一个 `apply` 不返回时，条目停在 `acti
 
 一次激活要等它交给 core 的工作（`apply`、`onDispose` 返回的 Promise，`follow` / `registrar` / `track` 撤回的返回值）与挂在它服务上的跟随的交接全部落定才算关完。从被定下要关到关完，条目显示 `deactivating`，关完才按去向显示（如 `reload` 与依赖下线被拿下的为 `pending`、`disable` 为 `disabled`、激活失败的为 `error`、停机关掉的为 `disposed`，卸载的离开注册表）。旧实例关完之前，同一 id 不启动新实例（一起被定下要关的激活各自关完，它的 id 就可以再起，不等别人）：`reload`、`enable` 与依赖恢复都等它，卸载中的 id 也登记不上（条目关完之后才从注册表摘掉）。
 
-若本次激活 required 依赖的 `use` 句柄在 `apply` 中抛出的服务不可用错误原样传出，条目回到 `pending`，本次资源回滚完之后才按依赖重新激活。这类自动重试不计次数：依赖每回来一次就再装一次。几个插件的行为互相矛盾（一方装好就让另一方撤掉它必需的服务，它被拆后那个服务又回来）时会一直重试下去，其间不让出事件循环的会占住进程，core 不判断也不拦。optional 依赖、`of(id)`、`list()` 条目与 `follow` 交出的句柄的错误，其他激活传来的错误、包装后的新异常与普通业务错误仍进入 `error`；不按错误文本或“此刻恰好缺服务”猜测原因。
+若本次激活 required 依赖的 `use` 句柄在 `apply` 中抛出的服务不可用错误原样传出，条目回到 `pending`，本次资源回滚完之后才按依赖重新激活。这类自动重试不计次数：依赖每回来一次就再装一次。几个插件的行为互相矛盾（一方装好就让另一方撤掉它必需的服务，它被拆后那个服务又回来）时会一直重试下去，其间不让出事件循环的会占住进程，core 不判断也不拦。optional 依赖、`list()` 条目与 `follow` 交出的句柄的错误，其他激活传来的错误、包装后的新异常与普通业务错误仍进入 `error`；不按错误文本或“此刻恰好缺服务”猜测原因。
 
 ## 评估：谁该拿下、谁该起
 

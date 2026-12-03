@@ -20,7 +20,7 @@
 | 场景 | 你要不要做什么 |
 |---|---|
 | 插件 dispose 时不主动 dispose 自己 provided 的服务实例 | **什么都不用做**，激活撤回会从容器注销 |
-| 插件 active 期间临时换一个服务实例（同名 provide 二次） | **不要这么做**。同激活同名不带 `entryId` 的二次登记照样登记上，下游按条目 id（`of(id)`、偏好）只命中其中一条。要换实现：`reload` 自己 |
+| 插件 active 期间临时换一个服务实例（同名 provide 二次） | **不要这么做**。同激活同名不带 `entryId` 的二次登记照样登记上，下游按条目 id（在 `list()` 上找、偏好）只命中其中一条。要换实现：`reload` 自己 |
 | 插件配置变更触发热重载 | **调用 `reload(id, { config })`**（换上新配置再重启；不带 `change` 只按现有配置重启）。PluginManager 负责关掉激活、关完之后重新激活。下游**不会**一律级联重启 |
 
 选中的那一家换人不重启消费者。下游的业务句柄 `use` 每次访问都重新解析；有状态资源用 `follow`，登记用登记型业务层。
@@ -88,7 +88,7 @@ sessionManager.follow(sm => {
 
 往 hub 登记（工具 / 命令 / 页面）走业务层的登记方法：`tools.use.register`、`commands.use.command`、`webui.use.definePage`。它们用 registrar：同键替换、换人整体重挂、被定下要关之后拒收。它与 `follow` 的串行交接不同，不能声称新旧资源绝无重叠。
 
-关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `of(id)` 或 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的规则 5）；你以 optional 声明它、它之外还有站得住的别家，或经 `of(id)`、`list()` 条目用到它，它照样先走：之后经 `of(id)` 与 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
+关闭的先后只看 required，按服务名算：整机停机时，你 required 的服务的每一家提供者，含你经 `list()` 条目用到的、不是此刻选中的那一家，都等你关完才开始关；optional 的不等。单独卸载、停用或重载某个提供者时，与它一起被定下要关、先关完的是去掉它之后站不住的插件（站得住的定义见 [core 语义契约](design/core-contract.md) 的规则 5）；你以 optional 声明它、它之外还有站得住的别家，或经 `list()` 条目用到它，它照样先走：之后经 `list()` 条目的访问抛 `ServiceUnavailableError`，`use` 换到下一家、选不到时同样抛错，调用处要能处理。
 
 长期缓存 `services.use.get` / `services.use.all(desc)[i].instance` 拿到的原始实例：关闭的先后不保护这份引用。提供者有失效逻辑则抛，没有则可能静默成功。
 
@@ -142,7 +142,7 @@ apply({ provide, lifecycle, config, logger }) {
 }
 ```
 
-下游的 `use` 按 preference 打到默认那一家，或在请求参数中显式传 `provider` / `model` hint，由 `*-api` helper（如 `resolveLLMModel(caps.llm, { provider, model })`）按条目 id 与 handle 元数据定位；按模型直接取写 `caps.llm.of('<provider>/<model>')`。
+下游的 `use` 按 preference 打到默认那一家，或在请求参数中显式传 `provider` / `model` hint，由 `*-api` helper（如 `resolveLLMModel(caps.llm, { provider, model })`）按条目 id 与 handle 元数据定位。
 
 ---
 

@@ -127,7 +127,7 @@ const model = resolveLLMModel(caps.llm, ref, [LLMCapabilities.Vision])?.use;
 | `10–50` | 希望盖过默认的次级提供者 |
 | `200` | 系统级别；仅供 core 与系统级使用 |
 
-上层跨 entry 调度请使用 `x.list()` / `x.of(id)` 或 `services.use.all(desc)`（只接收名字，**无** capabilities 参数）
+上层跨 entry 调度请使用 `x.list()` 或 `services.use.all(desc)`（只接收名字，**无** capabilities 参数）
 与各 `*-api` helper（`resolveLLMModel` / `listLLMModels` / `resolvePlatformBySession` 等）。
 
 `use` 默认打到本插件选中的那一家，挑选规则见 [选择层与业务层](../core/context.md#选择层与业务层)。偏好由用户在 WebUI 设置「系统」的服务偏好
@@ -146,7 +146,7 @@ for (const model of models) {
 }
 ```
 
-下游按条目 id 取其中一家（`caps.llm.of('<provider>/<model>')`），或调用各 `*-api` 中的 helper 跨实例路由。禁止再注册同名 facade entry。
+下游在 `list()` 上按条目 id 取其中一家，或调用各 `*-api` 中的 helper 跨实例路由（如 `resolveLLMModel(caps.llm, { provider, model })`）。禁止再注册同名 facade entry。
 
 ## 3. 配置 schema
 

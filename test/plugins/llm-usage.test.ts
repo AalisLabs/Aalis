@@ -141,7 +141,6 @@ describe('模型调用的记账', () => {
     expect(bound.use).toBe(model);
     const [entry] = bound.list();
     expect(bound.list()[0]?.use).toBe(entry?.use);
-    expect(bound.of(entry?.id ?? '')).toBe(bound.of(entry?.id ?? ''));
     expect([model.id, model.providerId, model.contextLength, model.capabilities]).toEqual([
       'm',
       'fake-llm',

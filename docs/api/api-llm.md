@@ -42,7 +42,7 @@ export function finishReasonOf(raw: unknown): ChatResponse['finishReason'];
 
 ## 服务接口
 
-一个 model 就是一个 `'llm'` service entry。描述符 `llm` 自定义了绑定：业务层是 `LLMModel` 形状的活句柄，`chat` / `chatStream` 在请求里填上调用方这次激活的实例 id（`caller`），其余成员照原样转发。按模型选就是按条目 id 选：`caps.llm.of('<provider>/<model>')`；按能力筛遍历 `caps.llm.list()`，读条目的 `use.capabilities`。
+一个 model 就是一个 `'llm'` service entry。描述符 `llm` 自定义了绑定：业务层是 `LLMModel` 形状的活句柄，`chat` / `chatStream` 在请求里填上调用方这次激活的实例 id（`caller`），其余成员照原样转发。按模型选就是按条目 id 选：`resolveLLMModel(caps.llm, { provider, model })`；按能力筛遍历 `caps.llm.list()`，读条目的 `use.capabilities`。
 
 ```ts
 interface LLMModel {

@@ -8,25 +8,24 @@ import type { Resources } from '../infrastructure/resources.js';
 import type { BindingPort, FollowCleanup, Registrar, ServiceDescriptor, ServiceSelection } from './descriptors.js';
 import type { ServiceRuntime } from './runtime.js';
 
-// 只认本次激活 required 依赖的 use 目标抛出的不可用错误，转发到这个目标的句柄都算；optional、of(id)、list() 条目与
+// 只认本次激活 required 依赖的 use 目标抛出的不可用错误，转发到这个目标的句柄都算；optional、list() 条目与
 // follow 交出的句柄是别的目标，动态查询拿到的是原始实例，都不按「required 依赖不可用」处理，不会因此自动重试。
 class ServiceUnavailableError extends Error {
   override name = 'ServiceUnavailableError';
   readonly code: CoreFailureCode = 'service-unavailable';
   readonly service: string;
-  /** 指名（of(id)）或钉住的那一家，没有指名时 undefined */
+  /** 钉住的那一家，use 的目标缺席时 undefined */
   readonly provider: string | undefined;
   readonly #origin: { resources: Resources; name: string } | undefined;
 
-  /** at 同 createTarget：钉住的目标失效时同一个 id 可能已有新登记，报的是钉住的那条失效，不说「没有这一家」 */
-  constructor(scope: BindingScope, name: string, required: boolean, at: string | ServiceEntry | undefined) {
-    const reason =
-      typeof at === 'object'
-        ? `钉住的 "${at.contextId}" 那条登记已失效，同一个 id 的现有登记要重新取句柄`
-        : `声明的依赖当前没有${at === undefined ? '提供者' : ` "${at}" 这一家`}`;
+  /** at 同 createTarget：钉住的目标失效时同一个 id 可能已有新登记，报的是钉住的那条失效 */
+  constructor(scope: BindingScope, name: string, required: boolean, at: ServiceEntry | undefined) {
+    const reason = at
+      ? `钉住的 "${at.contextId}" 那条登记已失效，同一个 id 的现有登记要重新取句柄`
+      : '声明的依赖当前没有提供者';
     super(`服务 "${name}" 不可用（"${scope.id}" ${reason}）`);
     this.service = name;
-    this.provider = typeof at === 'object' ? at.contextId : at;
+    this.provider = at?.contextId;
     this.#origin = required ? { resources: scope.resources, name } : undefined;
   }
 
@@ -88,15 +87,9 @@ export function createSelection<P, B>(
   descriptor: ServiceDescriptor<P, B>,
   required: boolean,
 ): ServiceSelection<B> {
-  type Target = ReturnType<typeof createTarget<P, B>>;
-  const targets = new Map<string | undefined, Target>();
-  const target = (id?: string) => {
-    if (!targets.has(id)) targets.set(id, createTarget(scope, descriptor, required && id === undefined, id));
-    return targets.get(id)!;
-  };
-  const selected = target();
+  const selected = createTarget(scope, descriptor, required);
   // list() 条目的句柄钉在那一条登记：撤回之前访问转发给它，撤回之后抛错；已撤回的在下次 list() 时作废
-  const listed = new Map<ServiceEntry, Target>();
+  const listed = new Map<ServiceEntry, ReturnType<typeof createTarget<P, B>>>();
   // follow 交给 attach 的句柄钉在挂上的这一条登记：同 id 换了新实例也打不到新的；这次挂载的清理落定之前一直可用
   const pin = (entry: ServiceEntry, attach: (handle: B) => FollowCleanup): FollowCleanup => {
     const pinned = createTarget(scope, descriptor, false, entry);
@@ -136,7 +129,6 @@ export function createSelection<P, B>(
       }));
     },
     use: selected.business,
-    of: id => target(id).business,
     get present() {
       return selected.current() !== undefined;
     },
@@ -146,28 +138,26 @@ export function createSelection<P, B>(
 }
 
 /**
- * 一个目标：`use` 的是本插件选中的那一家（at 为 undefined），`of(id)` 的固定 id 那一家，钉住的是那一条登记本身（at 为
- * 登记：follow 的 retire 之前一直是它，list() 的另要它还没撤回，即 listed）。交出此刻对应的那一条（current）、跟随它的入口
- * （follow，overlap 见 Follower）、bind 给它的业务句柄（business），以及作废（retire：钉住的目标失效，名下的跟随者收尾并
- * 退订，bind 经资源口登记的切断项与 track 一并撤掉）
+ * 一个目标：`use` 的是本插件选中的那一家（at 为 undefined），钉住的是那一条登记本身（at 为登记：follow 的 retire 之前
+ * 一直是它，list() 的另要它还没撤回，即 listed）。交出此刻对应的那一条（current）、跟随它的入口（follow，overlap 见
+ * Follower）、bind 给它的业务句柄（business），以及作废（retire：钉住的目标失效，名下的跟随者收尾并退订，bind 经资源口
+ * 登记的切断项与 track 一并撤掉）
  */
 function createTarget<P, B>(
   scope: BindingScope,
   descriptor: ServiceDescriptor<P, B>,
   required: boolean,
-  at?: string | ServiceEntry,
+  at?: ServiceEntry,
   listed = false,
 ) {
   const { name } = descriptor;
-  const id = typeof at === 'object' ? at.contextId : at;
   const withdraw = (off: () => unknown, what: string) => scope.resources.withdraw(off, what);
 
   let retired = false;
   const ranked = (): readonly ServiceEntry[] => scope.services.ranked(name, scope.id).entries;
-  const current = (): ServiceEntry | undefined => {
-    if (typeof at === 'object') return retired || (listed && !ranked().includes(at)) ? undefined : at;
-    return id === undefined ? ranked()[0] : ranked().find(entry => entry.contextId === id);
-  };
+  // 两种目标各一个函数，不写成一个函数里先判 at：业务句柄的每次调用都经这里，后一种写法实测每次调用慢约 7%
+  const current: () => ServiceEntry | undefined =
+    at === undefined ? () => ranked()[0] : () => (retired || (listed && !ranked().includes(at)) ? undefined : at);
   const instance = (): P => {
     const entry = current();
     if (!entry) throw new ServiceUnavailableError(scope, name, required, at);

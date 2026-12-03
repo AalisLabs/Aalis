@@ -3,7 +3,7 @@
 //
 // caps.xxx 分两层。上层是选择层（ServiceSelection），由 core 定义、每个服务都一样，只管选哪一家；下层是业务层，
 // 由契约定义：默认就是提供者的形状（活的转发句柄），契约给了 bind 就是 bind 的返回值。描述符把两层连起来：
-// 契约包导出描述符，消费方在 uses 里声明它，装配时 core 造选择层，每个目标（`use`、各个 `of(id)`、`list()` 条目与每次 `follow` 挂载）各调一次 bind。
+// 契约包导出描述符，消费方在 uses 里声明它，装配时 core 造选择层，每个目标（`use`、`list()` 条目与每次 `follow` 挂载）各调一次 bind。
 //
 // binder 随消费方 import 的那份契约包走：类型与绑定实现同版本，不需要宿主登记装配表，
 // 也不需要 import 时的进程全局副作用；服务身份是描述符的 name，契约包装了两份也指向同一服务。
@@ -31,10 +31,7 @@ export interface ProviderEntry<B> {
   readonly selected: boolean;
   /** 选中依据，只在选中的那一条上有 */
   readonly basis?: SelectionBasis;
-  /**
-   * 钉在这一条登记上的业务句柄：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去
-   * （`of(id)` 按 id，会跟过去）
-   */
+  /** 钉在这一条登记上的业务句柄：撤回之前访问转发给它，撤回之后访问抛错，同一个 id 换了新实例也不跟过去 */
   readonly use: B;
 }
 
@@ -49,11 +46,6 @@ export interface ServiceSelection<B> {
   list(): ProviderEntry<B>[];
   /** 默认业务句柄：转发给本插件当前选中的那一家 */
   readonly use: B;
-  /**
-   * 固定某一家的业务句柄：那一家不在时访问成员抛错，同一个 id 回来后照常可用。内置项的业务句柄在取句柄时就取门面，
-   * 对根以外的 id 调 of 当场抛错
-   */
-  of(id: string): B;
   /** 本插件此刻能否选到一家 */
   readonly present: boolean;
   /**
@@ -79,8 +71,8 @@ export interface Registrar<Item> {
 /**
  * 绑定的资源口：契约作者接入生命周期的全部接口，不暴露激活记录，也没有整批清理的入口——经它登记的每一条都随这次激活
  * 关闭逐条撤回：`registrar` 的条目在切断那一步与原语一起同步撤回，`follow` 与 `track` 在撤回段。bind 对每个目标调一次：`use` 的目标是
- * 本插件选中的那一家（随偏好与上下线换人），`of(id)` 的目标固定那一家，`list()` 条目与每次 `follow` 挂载的目标钉在那一条
- * 登记上；返回值就是该目标的业务句柄。bind 可以包装业务方法（如给调用附上调用方 id）、加登记方法，改不了选谁。
+ * 本插件选中的那一家（随偏好与上下线换人），`list()` 条目与每次 `follow` 挂载的目标钉在那一条登记上；返回值就是该目标的
+ * 业务句柄。bind 可以包装业务方法（如给调用附上调用方 id）、加登记方法，改不了选谁。
  * 要在转发之上加或改几个成员，用 `Object.create(port.provider, …)` 或 `Object.assign(Object.create(port.provider), …)`：
  * 没覆盖的成员沿原型链落到活句柄上。
  */

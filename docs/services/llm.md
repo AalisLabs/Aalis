@@ -4,7 +4,7 @@
 
 `llm` 是 Aalis 的 **LLM 对话服务**：把一次「消息列表 + 工具定义 → 文本/思考/工具调用」的推理调用抽象成统一契约，屏蔽 OpenAI / DeepSeek / Ollama 等后端差异。
 
-- 服务注册名：`'llm'`（描述符 `llm`，消费方经 `llm.use` 调用；按模型选用 `llm.of('<provider>/<model>')`）。
+- 服务注册名：`'llm'`（描述符 `llm`，消费方经 `llm.use` 调用；按模型选用 `resolveLLMModel(llm, { provider, model })`）。
 - 契约包：`@aalis/api-llm`（`packages/api-llm/src/index.ts`），导出 `llm` 描述符与 `resolveLLMModel` 等 helper。
 - 关键设计：**每个 model 是一个独立 entry**。一个 provider 插件（如 OpenAI）会按 `listModels()` 结果为**每个模型**单独 `provide.use(llm, handle, …)`，entry 已绑定具体 `(provider, model)`，`ChatModelRequest` 不再携带 `model` 字段（`packages/api-llm/src/index.ts`）。
 
@@ -75,7 +75,7 @@ interface ChatModelRequest {
 
 - `resolveLLMModel(source, ref?, requiredCaps?): ProviderEntry<LLMModel> | undefined`——`source` 是 `Pick<ServiceSelection<LLMModel>, 'list'>`（传 `caps.llm` 即可），在 `list()` 上把 `{ provider?, model? }` 解析为最匹配的条目。解析顺序：① provider+model 都有 → 拼条目 id `${provider}/${model}` 精确查；② 仅 provider → 该 provider 下首个；③ 仅 model → 按模型自己的 `use.id` 严格匹配；④ 都空 → 取首个满足能力者（本插件选中的那一家在前，其余按挑选规则排）。
 - `listLLMModels(source, { caps? }): ProviderEntry<LLMModel>[]`——列举（可按能力过滤），供 `/model` 列表与前端下拉。
-- 条目是 core 的 `ProviderEntry<LLMModel>`：`{ id, label?, priority, selected, basis?, use }`，`use` 是这个模型的业务句柄，钉在这一条登记上（与按 id 解析的 `llm.of(id)` 不同，见 [选择层与业务层](../core/context.md#选择层与业务层)）。按模型选直接 `caps.llm.of('<provider>/<model>')`；按能力筛遍历 `caps.llm.list()`，读 `p.use.capabilities`。
+- 条目是 core 的 `ProviderEntry<LLMModel>`：`{ id, label?, priority, selected, basis?, use }`，`use` 是这个模型的业务句柄，钉在这一条登记上（见 [选择层与业务层](../core/context.md#选择层与业务层)）。按模型选用 `resolveLLMModel(caps.llm, { provider, model })`；按能力筛遍历 `caps.llm.list()`，读 `p.use.capabilities`。
 - `ModelRef`：`{ provider?, model? }`，由 ConfigSchema `type: 'llm-ref'` 字段编辑，YAML 存为嵌套对象。
 - `requestedThinking(model, request)`：提供者用，请求带的档位不是这个模型声明的（含模型不能调时带了）就抛错。
 - `lightestThinking(model)`：消费方用，机械任务要压低思考时带模型最浅的一档；模型不能调时为 `undefined`。
@@ -162,7 +162,7 @@ export default definePlugin({
 ```
 
 要点：
-- **`entryId` 必须是 `${lifecycle.use.id}/${modelId}`**——`resolveLLMModel` 用条目 `id === \`${provider}/${model}\`` 精确命中，`llm.of(...)` 也按它找（`packages/api-llm/src/index.ts`）；不按此约定会导致 `llm-ref` 选择失效。
+- **`entryId` 必须是 `${lifecycle.use.id}/${modelId}`**——`resolveLLMModel` 用条目 `id === \`${provider}/${model}\`` 精确命中（`packages/api-llm/src/index.ts`）；不按此约定会导致 `llm-ref` 选择失效。
 - 不要传 `priority`，默认 `0` 即可；用户通过 preference 选默认 model（见 §5）。同名多 provider 并存时，消费方选中哪一家按本插件偏好 > 全局偏好 > priority > 位次（[服务模型](../concepts/service-model.md)）。
 - `capabilities` 要**如实**反映该 model 实际能力——它驱动 media 的多模态处理器注册与前端过滤（§6）。
 - `provide.use` 返回 dispose 函数；实现 `refresh()` 时缓存它以便增删 entry（`packages/plugin-llm-ollama/src/index.ts`）。
