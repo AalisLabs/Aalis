@@ -159,6 +159,8 @@ export default withMermaid(defineConfig({
   lang: 'zh-CN',
   cleanUrls: true,
   lastUpdated: true,
+  // 构建时生成 sitemap.xml，供搜索引擎收录
+  sitemap: { hostname: 'https://aalis.acenyan.com' },
   // 只预加载框架、主题与页面自身；mermaid 的图表模块与 katex 只有两篇用到，降为空闲时的 prefetch
   shouldPreload: (link) => /\/(framework|theme)\.|\.md\./.test(link),
   markdown: {
