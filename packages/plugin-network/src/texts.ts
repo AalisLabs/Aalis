@@ -59,6 +59,9 @@ const SOURCE = {
   duplicateEgress: '出口名 {name} 重复，只用第一个。',
   duplicateInstance: '插件实例 {instance} 指定了两次出口，只用第一条。',
   tunnelRefused: '代理出口 {egress} 没有建立到 {target} 的隧道：代理回应 {status}。',
+  publicProxyBadTarget: '本机代理只收 CONNECT（主机:端口）与绝对地址形式的 http 请求。',
+  publicProxyRefused: '本机代理没有接通 {target}：{reason}',
+  publicProxyError: '本机代理出错：{reason}',
   envProxyIgnored: '环境变量里的代理设置（{names, list}）不起作用：出站连接只按网络出口的配置走。',
   egressSummary:
     '网络出口：默认 {default}；{count, plural, =0 {没有按实例指定的出口} other {按实例指定 {assignments, list}}}',

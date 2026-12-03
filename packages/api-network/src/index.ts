@@ -45,6 +45,11 @@ export interface Network {
    * 本机回环写进 NO_PROXY；直连时不写。
    */
   childEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string | undefined>;
+  /**
+   * 一个只放行公网单播地址的本机 HTTP 代理的地址（形如 http://127.0.0.1:端口）：经它的连接按 fetchUntrusted 的规则判目标，
+   * 再按本实例的出口转出。给自己不判目标的程序用（浏览器、沙箱里的命令）。
+   */
+  publicProxy(): Promise<string>;
 }
 
 /** 提供者：每个方法多收调用方的实例 id，由 bind 填上 */
@@ -58,4 +63,5 @@ export const network = defineService<NetworkProvider, Network>('network', port =
   agentFor: url => port.provider.agentFor(port.id, url),
   routeFor: host => port.provider.routeFor(port.id, host),
   childEnv: base => port.provider.childEnv(port.id, base),
+  publicProxy: () => port.provider.publicProxy(port.id),
 }));

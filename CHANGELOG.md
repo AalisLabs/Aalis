@@ -507,8 +507,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 网络出口
 
-- 新包 @aalis/api-network：`network` 服务描述符与契约 `Network`。两道出站门：`fetchFixed` 连本实例配置里写的固定服务，`fetchUntrusted` 取模型、用户或外来消息给的网址、按出口策略判目标；给自带网络栈的库、只认代理参数的驱动与子进程的连法：`agentFor`、`routeFor`、`childEnv`。调用方的插件实例 id 由 bind 填上。
-- 新包 @aalis/plugin-network：网络服务的实现。具名出口（HTTP 代理）与默认出口（初始直连），按插件实例指定出口；连本机回环的一律直连；出口策略（只放行公网地址、另外拒绝的网段、只允许的端口、不判地址的主机）在这里配，写错一项时取不可信网址一律拒绝。环境变量里的代理设置不起作用，启动日志写明。独占登记，不能开第二个实例。
+- 新包 @aalis/api-network：`network` 服务描述符与契约 `Network`。两道出站门：`fetchFixed` 连本实例配置里写的固定服务，`fetchUntrusted` 取模型、用户或外来消息给的网址、按出口策略判目标；给自带网络栈的库、只认代理参数的驱动与子进程的连法：`agentFor`、`routeFor`、`childEnv`；只放行公网地址的本机代理：`publicProxy`，给浏览器与沙箱里的命令用。调用方的插件实例 id 由 bind 填上。
+- 新包 @aalis/plugin-network：网络服务的实现。具名出口（HTTP 代理）与默认出口（初始直连），按插件实例指定出口；连本机回环的一律直连；出口策略（只放行公网地址、另外拒绝的网段、只允许的端口、不判地址的主机）在这里配，写错一项时取不可信网址一律拒绝。本机代理每个出口一个，在 127.0.0.1 的随机端口上，只收 CONNECT 与绝对地址形式的 http 请求，按出口策略判目标、按调用方的出口转出，不认证。环境变量里的代理设置不起作用，启动日志写明。独占登记，不能开第二个实例。
 - @aalis/api-process：新增 `withoutProxyVariables(env)`，去掉代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`），交回新对象。
 - create-aalis：`minimal` 起各档多装 `@aalis/plugin-network`。
 

@@ -9,7 +9,7 @@ import { isIP, type LookupFunction } from 'node:net';
 import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
 import { Agent, type Dispatcher } from 'undici';
 import { bareHost, type CidrLists, inCidrs, nonPublicKind } from './addresses.js';
-import type { Egresses } from './egress.js';
+import { type Egress, type Egresses, toward } from './egress.js';
 import { t } from './texts.js';
 
 /** 出口策略 */
@@ -25,6 +25,12 @@ export interface Policy {
 
 /** 写错时只留那句报错：取不可信目标一律抛它 */
 export type PolicyState = Policy | { readonly invalid: TextRef };
+
+/** 判过的目标怎么连：way 是走法（目标是本机回环的为直连）；checked 为假的是不判地址的主机，直连时照普通解析连 */
+export interface Judged {
+  readonly way: Egress;
+  readonly checked: boolean;
+}
 
 /** 跳转跟随的上限 */
 const MAX_REDIRECTS = 5;
@@ -97,47 +103,53 @@ function redirectInit(init: RequestInit, status: number, from: URL, to: URL): Re
   return toGet ? { ...init, method: 'GET', body: null, headers } : { ...init, headers };
 }
 
-/** 取不可信网址的一方：直连用的两个连接器归它，随网络服务关闭 */
+/** 判不可信的目标：取不可信网址与本机代理共用；直连用的两个连接器归它，随网络服务关闭 */
 export class Untrusted {
-  /** 直连判过地址的目标：连接时的解析经 pinnedLookup；undici 的默认时限 */
-  readonly #pinned: Agent;
+  /** 直连判过地址的目标时连接用的解析：在同一次解析里再判，只交回判过的结果 */
+  readonly lookup: LookupFunction = pinnedLookup(() => this.policy());
+  /** 直连判过地址的目标：连接时的解析经 lookup；undici 的默认时限 */
+  readonly #pinned = new Agent({ connect: { lookup: this.lookup } });
   /** 直连不判地址的主机：照普通解析连 */
   readonly #plain = new Agent();
 
   constructor(
     private readonly state: PolicyState,
     private readonly egresses: Egresses,
-  ) {
-    this.#pinned = new Agent({ connect: { lookup: pinnedLookup(() => this.#policy()) } });
-  }
+  ) {}
 
-  #policy(): Policy {
+  /** 出口策略；写错时抛那句报错 */
+  policy(): Policy {
     if ('invalid' in this.state) throw new TextError(this.state.invalid);
     return this.state;
   }
 
   /**
-   * 判一跳并选出它的连接器。次序：协议、端口、不判地址的主机（只判到端口为止）、本机的主机名、地址；目标是本机回环或出口是
-   * 直连的直连，其余交给实例的代理出口。经代理出口时本机解析不出就拒
+   * 判一个目标的端口、主机名与地址（协议由调用方判），交回怎么连。次序：端口、不判地址的主机（只判到端口为止）、本机的
+   * 主机名、地址。走法：目标是本机回环的直连，其余按 egress；经代理出口时本机解析不出就拒
    */
+  async judge(egress: Egress, host: string, port: number, signal?: AbortSignal): Promise<Judged> {
+    const policy = this.policy();
+    if (policy.allowedPorts && !policy.allowedPorts.has(port)) {
+      throw new TextError(t('portNotAllowed', { port: String(port) }));
+    }
+    const way = toward(egress, host);
+    if (policy.trustedHosts.has(host)) return { way, checked: false };
+    if (policy.blockPrivate && (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local'))) {
+      throw new TextError(t('localName', { host }));
+    }
+    assertAddresses(policy, host, isIP(host) ? [host] : await resolve(host, way.kind === 'proxy', signal));
+    return { way, checked: true };
+  }
+
+  /** 判一跳并选出它的连接器：协议只收 http 与 https，其余按 judge；经代理出口的交给它的连接器 */
   async #hop(target: URL, caller: string, signal: AbortSignal | undefined): Promise<Dispatcher> {
-    const policy = this.#policy();
     if (target.protocol !== 'http:' && target.protocol !== 'https:') {
       throw new TextError(t('protocolNotAllowed', { protocol: target.protocol }));
     }
     const port = Number(target.port) || (target.protocol === 'https:' ? 443 : 80);
-    if (policy.allowedPorts && !policy.allowedPorts.has(port)) {
-      throw new TextError(t('portNotAllowed', { port: String(port) }));
-    }
-    const host = bareHost(target.hostname);
-    const egress = this.egresses.toward(caller, host);
-    const proxied = egress.kind === 'proxy' ? egress.untrusted : undefined;
-    if (policy.trustedHosts.has(host)) return proxied ?? this.#plain;
-    if (policy.blockPrivate && (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local'))) {
-      throw new TextError(t('localName', { host }));
-    }
-    assertAddresses(policy, host, isIP(host) ? [host] : await resolve(host, proxied !== undefined, signal));
-    return proxied ?? this.#pinned;
+    const { way, checked } = await this.judge(this.egresses.of(caller), bareHost(target.hostname), port, signal);
+    if (way.kind === 'proxy') return way.untrusted;
+    return checked ? this.#pinned : this.#plain;
   }
 
   async fetchUntrusted(caller: string, url: string, init: RequestInit = {}): Promise<Response> {

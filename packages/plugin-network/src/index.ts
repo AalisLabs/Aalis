@@ -11,6 +11,7 @@ import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import { cidrLists, hostKey, parseCidr } from './addresses.js';
 import { Egresses, type ProxySpec } from './egress.js';
+import { PublicProxies } from './public-proxy.js';
 import { t } from './texts.js';
 import { type PolicyState, Untrusted } from './untrusted.js';
 
@@ -223,8 +224,9 @@ export default definePlugin({
     const policy = policyOf(cfg.policy);
     if ('invalid' in policy) logger.use.error(policy.invalid.source);
     const untrusted = new Untrusted(policy, egresses);
+    const publicProxies = new PublicProxies(egresses, untrusted, logger.use);
     lifecycle.use.onDispose(async () => {
-      await Promise.all([egresses.close(), untrusted.close()]);
+      await Promise.all([egresses.close(), untrusted.close(), publicProxies.close()]);
     });
 
     const kept = withoutProxyVariables(process.env);
@@ -246,6 +248,7 @@ export default definePlugin({
         agentFor: (caller, url) => egresses.agentFor(caller, url),
         routeFor: (caller, host) => egresses.routeFor(caller, host),
         childEnv: (caller, base) => egresses.childEnv(caller, base),
+        publicProxy: caller => publicProxies.address(caller),
       },
       { exclusive: true },
     );

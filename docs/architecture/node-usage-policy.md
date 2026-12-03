@@ -69,7 +69,7 @@
 |  |  | `plugin-usage-stats/src/index.ts` | `appendFile` / `mkdir` / `createReadStream` 追加与按行读回用量账本：只追加的记录，存储服务没有追加写与按行读 |
 |  |  | `plugin-reach` | 宿主路径的真实路径（安装集、用户主目录、守护进程的入口、链接装进来的包、清单里各规则的根）、按 `.git` 找仓库的 git 目录、本会话临时区（0700、清扫）、沙箱用的 npm 配置副本：这些路径不在存储根内，临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后存储服务的宿主路径根要经触及凭据，而凭据正是本插件签发的 |
 | `node:child_process` | 走 `@aalis/api-process`（`spawn`/`execFile`） | `plugin-process-local` | ProcessService 的当前实现 |
-| `node:http` / `node:https` | 出站走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：给认 `http.Agent` 的库交连接池，经代理出口时用 `CONNECT` 建隧道 |
+| `node:http` / `node:https` | 出站走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：给认 `http.Agent` 的库交连接池，经代理出口时用 `CONNECT` 建隧道；只放行公网地址的本机代理 |
 |  |  | `api-network`（仅 `node:http`） | 契约里 `agentFor` 交回的 `http.Agent` 类型 |
 |  |  | `plugin-webui-server` | HTTP **入站**服务 + WebSocket 升级 |
 |  |  | `plugin-mcp-server` | HTTP/SSE **入站**端点 |
@@ -100,8 +100,8 @@
 - **`plugin-process-local`** — `node:child_process`（`spawn`）+ `node:fs/promises`（`readFile`）
   `ProcessService` 的当前实现：负责 `spawn`/`execFile`/`makeTempDir`/`readExternalFile`。`readExternalFile` 用于 OneBot 实现端动作的应答这类场景，源端给的是 OS 直读路径（如 `/tmp/xxx.jpg`），不属于任何 storage 根，所以刻意绕过 storage 沙箱直接 `fs.readFile`；该方法不受沙箱约束，调用方自行保证路径安全。
 
-- **`plugin-network`** — `node:http`（`request` / `Agent`）+ `node:https`（`Agent`）+ `node:tls`（`connect`）+ `node:dns/promises`（`lookup`）+ `node:net`（`BlockList` / `isIP`）
-  网络服务（`@aalis/api-network`）的实现。`agentFor` 交给认 `http.Agent` 的库的连接池：经代理出口时每个连接先用 `node:http` 的 `request` 向代理发 `CONNECT` 建隧道，安全连接在隧道上用 `node:tls` 做 TLS。取不可信网址时先用 `node:dns/promises` 解析、按 `BlockList` 判地址。fetch 的连接器（直连与 HTTP 代理）来自 `undici`。
+- **`plugin-network`** — `node:http`（`request` / `Agent` / `createServer`）+ `node:https`（`Agent`）+ `node:tls`（`connect`）+ `node:dns/promises`（`lookup`）+ `node:net`（`BlockList` / `isIP` / `connect`）
+  网络服务（`@aalis/api-network`）的实现。`agentFor` 交给认 `http.Agent` 的库的连接池：经代理出口时每个连接先用 `node:http` 的 `request` 向代理发 `CONNECT` 建隧道，安全连接在隧道上用 `node:tls` 做 TLS。取不可信网址时先用 `node:dns/promises` 解析、按 `BlockList` 判地址。fetch 的连接器（直连与 HTTP 代理）来自 `undici`。只放行公网地址的本机代理用 `createServer` 在 `127.0.0.1` 上听，判过的目标直连时用 `node:net` 的 `connect`（连接时的解析再判一遍），经代理出口时同样建 `CONNECT` 隧道。
 
 - **`api-network`** — `node:http`（仅类型 `Agent`）
   契约里 `agentFor` 的返回类型。

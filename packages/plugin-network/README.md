@@ -1,6 +1,6 @@
 # @aalis/plugin-network
 
-`network` 服务的默认提供者：按插件实例选出口（直连，或一个具名的 HTTP 代理），连本机回环的一律直连；取模型、用户或外来消息给的网址时按出口策略判目标。契约见 `@aalis/api-network`。
+`network` 服务的默认提供者：按插件实例选出口（直连，或一个具名的 HTTP 代理），连本机回环的一律直连；取模型、用户或外来消息给的网址与经本机代理的连接按出口策略判目标。契约见 `@aalis/api-network`。
 
 - 提供：`network`（独占登记，不能开第二个实例）
 - uses：`config`、`lifecycle`、`logger`、`provide`，可选 `contributions`、`plugins`

@@ -36,7 +36,7 @@ interface ProxyEgress {
   readonly untrusted: ProxyAgent;
 }
 
-type Egress = { readonly kind: 'direct' } | ProxyEgress;
+export type Egress = { readonly kind: 'direct' } | ProxyEgress;
 
 const DIRECT: Egress = { kind: 'direct' };
 
@@ -68,7 +68,12 @@ function proxyEgress(name: string, { address, username, password }: ProxySpec): 
  * 经代理出口的 CONNECT 隧道：代理答 200 之后的套接字交给 done，别的回应按 tunnelRefused 失败。目标是 IPv6 地址时写成
  * [地址]:端口
  */
-function tunnel(egress: ProxyEgress, host: string, port: number, done: (err: Error | null, socket?: Socket) => void) {
+export function tunnel(
+  egress: ProxyEgress,
+  host: string,
+  port: number,
+  done: (err: Error | null, socket?: Socket) => void,
+) {
   const target = `${host.includes(':') ? `[${host}]` : host}:${port}`;
   const { route } = egress;
   const credentials = route.username || route.password ? `${route.username ?? ''}:${route.password ?? ''}` : undefined;
@@ -112,6 +117,11 @@ function tunnelAgent(egress: ProxyEgress, secure: boolean): HttpAgent {
   return agent;
 }
 
+/** 连 hostname 时的走法：目标是本机回环的一律直连，其余按 egress */
+export function toward(egress: Egress, hostname: string): Egress {
+  return isLoopbackHost(hostname) ? DIRECT : egress;
+}
+
 /**
  * 实例到出口的对照与各出口的连法。出口按调用方实例选：instanceEgress 里的优先，没有的走默认出口；名字是 direct 为直连，
  * 是 proxies 里的为那个代理，都不是的出口没有定义，出站一律拒绝
@@ -149,14 +159,8 @@ export class Egresses {
     return egress;
   }
 
-  /** 调用方连 hostname 时的出口：先按实例取（没有定义的照样抛），目标是本机回环的一律直连 */
-  toward(caller: string, hostname: string): Egress {
-    const egress = this.of(caller);
-    return isLoopbackHost(hostname) ? DIRECT : egress;
-  }
-
   async fetchFixed(caller: string, url: string | URL, init?: RequestInit): Promise<Response> {
-    const egress = this.toward(caller, new URL(url).hostname);
+    const egress = toward(this.of(caller), new URL(url).hostname);
     // dispatcher 是 Node 自带 fetch 认的扩展字段，DOM 的 RequestInit 里没有，带它的选项按 RequestInit 断言
     return fetch(url, { ...init, dispatcher: egress.kind === 'direct' ? this.#direct : egress.fixed } as RequestInit);
   }
@@ -164,13 +168,13 @@ export class Egresses {
   agentFor(caller: string, url: string | URL): HttpAgent {
     const { protocol, hostname } = new URL(url);
     const secure = protocol === 'https:' || protocol === 'wss:';
-    const egress = this.toward(caller, hostname);
+    const egress = toward(this.of(caller), hostname);
     if (egress.kind === 'proxy') return tunnelAgent(egress, secure);
     return secure ? new HttpsAgent() : new HttpAgent();
   }
 
   routeFor(caller: string, host: string): Route {
-    const egress = this.toward(caller, host);
+    const egress = toward(this.of(caller), host);
     return egress.kind === 'direct' ? egress : egress.route;
   }
 

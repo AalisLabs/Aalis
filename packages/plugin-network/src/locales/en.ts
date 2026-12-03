@@ -66,6 +66,9 @@ export default defineLocale<Source>()({
   duplicateEgress: 'The egress name {name} is used twice; only the first one is used.',
   duplicateInstance: 'Plugin instance {instance} is assigned an egress twice; only the first entry is used.',
   tunnelRefused: 'Proxy egress {egress} did not open a tunnel to {target}: the proxy answered {status}.',
+  publicProxyBadTarget: 'The local proxy accepts only CONNECT (host:port) and http requests in absolute form.',
+  publicProxyRefused: 'The local proxy did not connect {target}: {reason}',
+  publicProxyError: 'Local proxy error: {reason}',
   envProxyIgnored:
     'Proxy settings in environment variables ({names, list}) have no effect: outbound connections follow only the network egress settings.',
   egressSummary:
