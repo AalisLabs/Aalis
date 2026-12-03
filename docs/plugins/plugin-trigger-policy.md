@@ -31,7 +31,7 @@ export default definePlugin({
 });
 ```
 
-本插件向 `trigger` 服务提供自己的实例（标签「规则（计数/评分）」，优先级 0），并以 optional 声明 `trigger` 本身：经它判断自己是不是生效的触发插件，写 required 会把激活闸架在自己的产出上。`flow-control` 缺席时不设禁言：禁言关键词照样吞掉当条消息，但不会写入禁言期。`session-manager` 用来判从别的平台往房间里插话（入口平台与房间的出生平台不同），缺席时判不出。`session-settings` 用来按会话读生效范围与参数，缺席时取插件配置里的值。
+本插件向 `trigger` 服务提供自己的实例（标签「规则（计数/评分）」，优先级 0），并以 optional 声明 `trigger` 本身：经它判断自己是不是生效的触发插件，写 required 的话自己发布的那一条不算数，要另有站得住的触发插件它才起，一家都没有时它回到等待。`flow-control` 缺席时不设禁言：禁言关键词照样吞掉当条消息，但不会写入禁言期。`session-manager` 用来判从别的平台往房间里插话（入口平台与房间的出生平台不同），缺席时判不出。`session-settings` 用来按会话读生效范围与参数，缺席时取插件配置里的值。
 
 ## 接入相位
 
@@ -41,7 +41,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 
 房间类别为 `owner-only` 的会话（owner 自己的会话）入站不经本相位：plugin-gateway 跳过它（[结构性放行](./plugin-gateway.md#结构性放行)），生效范围怎么配都不计数、不判定、不识别禁言关键词，也不进状态表、不排闲置话题。会话在本插件建过状态之后才变成 `owner-only` 的（如 owner 先在私聊里说过话、之后才登记为 owner），已建的状态与闲置定时器留到本插件停用或重启，其间闲置话题到点照常注入，注入直达 agent。
 
-判定流程（同步完成：记入站、判定、清零在同一拍做完，放行顺序即到达顺序）：
+判定流程（记入站、判定、清零在同一个同步段里做完，放行顺序即到达顺序）：
 
 0. 本插件不是生效的触发插件（`trigger` 服务选中的是另一家）→ `next()`，什么都不做：不计数、不识别、不归档。生效者每次入站只取一次，判定途中切换偏好不会让同一条消息被判两次。
 1. 带 `source` 的内部注入（闲置触发、定时任务、workflow）→ `next()` 跳过策略：不计数，不改写 `triggerType`（workflow agent 节点的 `proactive` 原样保留）。真人消息由平台适配器投递，不设 `source`。从别的平台往房间里插话（owner 从 WebUI 往群里发，api-session-manager 的 `fromElsewhere`）同样直接放行。

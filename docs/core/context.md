@@ -62,7 +62,7 @@ export default definePlugin({
 });
 ```
 
-- **required**（未包 `optional` 的服务）：计入激活条件。缺席则插件 `pending`，恢复后重新激活。
+- **required**（未包 `optional` 的服务）：计入激活条件。没有站得住的提供者时插件停在 `pending`，有了之后重新激活。
 - **optional**：不计入激活条件；选择层与业务层与 required 完全相同，只差在是否计入激活条件。
 - **Core 基础服务**（`logger` / `config` / `lifecycle` / `provide` / `services`）：构造 `App` 时由根激活经 `provide` 独占登记（`provide` 自身直接登记一次），与第三方服务同一条路径；提供者按调用方身份交出给它的接口（`lifecycle`、`config`、`provide` 每次激活一份，`logger` 每条插件登记一份，`services` 各方共用），声明同样计入 required / optional。它们在加载插件前已经可用；不声明也不影响框架管理资源，只是 `apply` 拿不到对应接口。见 [内置服务的登记](service.md#内置服务的登记)。
 - required 计入关闭的先后（访问与否无关）：提供者等 required 它的插件关完才开始关；optional 不参与。
@@ -292,11 +292,11 @@ required 互相等（成环）的几个合成一组：一起等组外的使用�
 
 ## 内部职责
 
-旧 `Context` 类已拆解。服务装配、资源管理与插件编排按职责组织，所有服务共用描述符、容器和绑定路径：
+服务装配、资源管理与插件编排按职责组织，所有服务共用描述符、容器和绑定路径：
 
 | 部分 | 职责 |
 |---|---|
-| `kernel/DisposableChain` | 逆序执行、逐项等待异步清理，链取走后才登记的异步清理交给宿主记着；不认识服务或插件 |
+| `kernel/DisposableChain` | 逆序执行、逐项等待异步清理，链取走后才登记的异步清理交给使用方记着；不认识服务或插件 |
 | `infrastructure/Resources` | 一次激活的资源记录与关闭过程：关闭标记，撤回、清理两条链，初始化等待，进行中工作的记录；撤回、清理两段结束前各等还没落定的工作 |
 | `orchestration/Activation` | 内部身份、配置视图、资源记录、声明的依赖与关闭的进度；不提供原语操作门面 |
 | `orchestration/ActivationHost` | 创建激活、经根激活登记内置服务、按 `uses` 装配能力；开始关时按归属一次同步切断本激活的原语登记 |

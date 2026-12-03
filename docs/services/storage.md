@@ -213,7 +213,7 @@ export default definePlugin({
 });
 ```
 
-业务句柄 `storage.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。**不要把 `services.use.get(storage)` 拿到的原始实例存进字段**：提供者换人后旧引用失效（有失效逻辑则抛，无则静默成功）；关停边不保护这份引用。
+业务句柄 `storage.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。**不要把 `services.use.get(storage)` 拿到的原始实例存进字段**：提供者换人后旧引用失效（有失效逻辑则抛，无则静默成功）；关闭的先后不保护这份引用。
 
 ### 5.2 required 还是 optional
 

@@ -148,7 +148,7 @@ export class App {
     return this.#stopped;
   }
 
-  /** 应用是否已开始停机（根激活已被定下要关）：运行中为 false，`stop()` 一开始即 true（宿主重启时发起的也一样），停完之后不变 */
+  /** 应用是否已开始停机（根激活已被定下要关）：运行中为 false，`stop()` 一开始即 true，停完之后不变 */
   get stopping(): boolean {
     return this.#host.root.resources.disposed;
   }

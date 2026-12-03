@@ -96,7 +96,7 @@ caps.provide.use(llm, handle, {
 
 ### 4.1 选择层：`list()` / `use` / `of(id)` / `present` / `follow()` / `watch()`
 
-写进 `uses` 之后，apply 里拿到的是选择层。required 与 optional 拿到的是**同一接口**——两者只差激活闸：required 缺席会让插件 pending；optional 缺席不拦激活，到场后自动接上。
+写进 `uses` 之后，apply 里拿到的是选择层。required 与 optional 拿到的是**同一接口**，两者在激活条件与关闭先后上的差别见第 5 节。
 
 - `use`：默认业务句柄，转发给本插件当前选中的那一家；`present`：此刻能否选到一家。
 - `list()`：全部提供者（`ProviderEntry`），本插件选中的那一条在前，条目的 `use` 钉在那一条登记上。
@@ -108,7 +108,7 @@ caps.provide.use(llm, handle, {
 
 ### 4.2 动态查询：`services`
 
-管理、展示面用 `services.use.get` / `all` / `names` / `inspect` / `prefer`；`inspect(key, { for })` 给出那个插件的解析顺序与选中依据。按描述符查带类型，按运行期字符串查则由调用方收窄。`get` / `all` 给的是原始实例，存起来不会跟着换人。动态查询**不产生依赖边**，不参与激活闸，关停期可能拿空。需要保证就写进 `uses`。
+管理、展示面用 `services.use.get` / `all` / `names` / `inspect` / `prefer`；`inspect(key, { for })` 给出那个插件的解析顺序与选中依据。按描述符查带类型，按运行期字符串查则由调用方收窄。`get` / `all` 给的是原始实例，存起来不会跟着换人。动态查询**不产生依赖边**，不计入激活条件，关停期可能拿空。需要保证就写进 `uses`。
 
 ### 4.3 登记型业务层
 
@@ -116,15 +116,13 @@ caps.provide.use(llm, handle, {
 
 ---
 
-## 5. 生命周期：激活闸、reload、关停
+## 5. 生命周期：激活条件、reload、关停
 
-required 缺席时插件停在 pending，恢复后重新激活；选中的那一家换人不重启消费者。
+required 的服务没有站得住的提供者时插件停在 pending（站得住的定义见 [core 语义契约](../design/core-contract.md) 的规则 5），有了之后重新激活；optional 缺席不拦激活，到场后自动接上；选中的那一家换人不重启消费者。
 
-`reload(instanceId, change?)`：把当前激活关掉 → 关完回到 pending → 按登记上的定义与配置重新激活。不给 `change` 就是按现有配置重启；给 `config` 先换上新配置，给 `definition` 先换上新定义。插件处于禁用态时只换上新的、保持禁用，启用时按新的激活。它等这个插件关完、再等它这一次激活的结局定下（关完之后条件没成立的不等、留在 pending）。停机进行中五个管理动作一律返回 false。
+`reload(instanceId, change?)`：把当前激活关掉 → 关完回到 pending → 按登记上的定义与配置重新激活。不给 `change` 就是按现有配置重启；给 `config` 先换上新配置，给 `definition` 先换上新定义。插件处于禁用态时只换上新的、保持禁用，启用时按新的激活。它等这个插件关完、再等它这一次激活的结局定下（关完之后条件没成立的不等、留在 pending）。
 
-关闭的先后只看 required。插件用别的插件的服务（声明为 required 的，按服务名，全部提供者）：提供者等使用方关完才开始关；optional 与没有依赖关系的不排先后，同时关。插件使用根激活登记的服务：根等全部插件关完才开始关。宿主根激活使用插件服务：不让插件等根，根清理时插件都已关完。required 互相等时的处理见 [插件定义与能力](../core/context.md)。`onDispose` 执行时本激活对外的登记已撤回、required 的依赖都还在，依赖交接放这里；optional 的依赖可能已不可用。
-
-`App.stop()` 进入停机态，把在跑的插件都定下要关。从进入停机态起，新发起的 `register` / `unload` / `enable` / `disable` / `reload` 一律立即返回 false，不改变状态或配置；关闭由这次停机负责，停机是否完成看 `app.stop()`。单独 unload / disable / reload 提供者时，去掉它之后站不住的插件与它一起被定下要关、先关完，它们清理时提供者仍在；仍站得住的不动，提供者撤回登记之后它的调用打到剩下的那一家（站得住的定义见 [core 语义契约](../design/core-contract.md) 的规则 5）。动态 `services.use.get` 不产生依赖边，关停期间可能取到空；它拿到的原始实例不受关闭先后的保护。
+关闭的先后只看 required。`onDispose` 执行时还能用什么、按依赖形状分的三种情形、`App.stop()` 的停机态与单独 unload / disable / reload 提供者时的先后，见 [惰性服务访问](lazy-service-access.md) 的「关停顺序」一节。
 
 插件 dispose 时，容器按清理归属撤回本激活登记的全部服务。登记型 hub（工具 / 命令）由描述符的 registrar 在提供者侧按激活身份退订。
 
@@ -151,7 +149,7 @@ required 缺席时插件停在 pending，恢复后重新激活；选中的那一
 | 来源 | 位置 | 用途 |
 | --- | --- | --- |
 | **包级 manifest** | `package.json` 的 `aalis.service.{provides,required,optional}` | 市场 / 安装前的静态披露；`provides` 另供诊断与管理界面 |
-| **运行时定义** | `export default definePlugin({ uses, apply })` | core 实际据此做依赖解析与激活闸；`apply` 里经 `provide.use` 发布服务 |
+| **运行时定义** | `export default definePlugin({ uses, apply })` | core 实际据此做依赖解析、判激活条件；`apply` 里经 `provide.use` 发布服务 |
 
 `uses` 里未包 `optional()` 的服务进 `required`，包了的进 `optional`；内置能力与其余服务同样计入。`provides` 写 `provide.use` 实际发布的服务名（描述符的 `.name`）。`required` / `optional` 的核对守卫见 [清单元数据](./manifest-metadata.md)。
 

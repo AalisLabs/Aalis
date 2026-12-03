@@ -8,7 +8,7 @@
 
 | 源 | 写在哪 | 谁读 | 何时读 | 干什么 |
 |---|---|---|---|---|
-| **A. 运行时定义** | `export default definePlugin({ uses, … })` | **core**（`PluginManager`） | 插件**已安装并加载进进程后** | 激活门控 |
+| **A. 运行时定义** | `export default definePlugin({ uses, … })` | **core**（`PluginManager`） | 插件**已安装并加载进进程后** | 定激活条件与关闭的先后 |
 | **B. 安装前披露源** | `package.json` 的 `aalis.service.{provides,required,optional}` | **webui-server 的市场路由**（`provides` 另有诊断、管理界面与包管理读，见下文） | 插件**还在 npm 上、尚未安装时** | 给用户看「装它会引入/需要哪些服务」 |
 
 关键事实是：**core 永远不读 `package.json`，市场在装前只读得到 `package.json`。** 装上并加载之后，市场的依赖图另读运行中插件的 `uses`，提供的服务仍读包清单。作为作者，你需要把两边写成一致：`aalis.service.required` / `optional` 对应 `uses`，`aalis.service.provides` 对应 `apply` 里经 `provide.use` 实际发布的服务。本仓库用 `test/architecture/manifest-parity.test.ts` 守第一方插件的 `required` / `optional`：核对源是 default 导出的定义对象，`uses` 经 core 的 `dependencies` 展开、按每项是否 required 分开（`optional()` 包装走同一套归一化，内置能力与其余服务同样计入）。
@@ -62,9 +62,9 @@ export default definePlugin({
 
 `configSchema` 由 `@aalis/schema-config` 经 declaration merging 挂到 `PluginMeta` 上，是配置的唯一声明来源。`extends` 由 `@aalis/api-webui` 挂到 `PluginMeta`，写在 `definePlugin({ extends: { events, hooks } })` 里，供前端展示；webui-server 读 `entry.definition.extends`。
 
-### `uses`：激活闸 + 关停边
+### `uses`：激活条件与关闭的先后
 
-未包 `optional()` 的服务参与激活闸：必须都已注册才会激活，且建成关停依赖边。包了 `optional()` 的不参与激活闸，缺席不拦激活，到场后自动接上（缺席时 `present` 为 false，访问 `use` 的成员抛错）。内置能力与 `plugins` 由根激活提供、始终在场，激活闸恒满足，也不加关停排序边；`events` / `hooks` / `contributions` / `hostConfig` 由插件或宿主提供，与其他外部服务一样受闸约束。
+未包 `optional()` 的服务计入激活条件：每个都有站得住的提供者才会激活（[core 语义契约](../design/core-contract.md)规则 5、6）；它与提供者都要关时，提供者等它关完才开始关（required 互相等的除外，见规则 13）。包了 `optional()` 的不计入激活条件，缺席不拦激活，到场后自动接上（缺席时 `present` 为 false，访问 `use` 的成员抛错）。内置能力与 `plugins` 由根激活提供、始终在场，插件不会因它们而等，关闭的先后也不因它们而变；`events` / `hooks` / `contributions` / `hostConfig` 由插件或宿主提供，与其他外部服务一样计入激活条件。
 
 ### 提供的服务：以实际发布为准
 

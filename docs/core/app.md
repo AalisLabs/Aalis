@@ -38,7 +38,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 |---|---|---|
 | `plugins` | `PluginManagerService` | 插件管理面（与插件经 `pluginsService` 拿到的同一契约） |
 | `logger` | `Logger` | 日志器 |
-| `stopping` | `boolean` | 应用是否已开始停机：运行中为 false，`stop()` 一开始即 true（宿主重启时发起的也一样），停完之后不变 |
+| `stopping` | `boolean` | 应用是否已开始停机：运行中为 false，`stop()` 一开始即 true，停完之后不变 |
 
 根激活不对外。宿主经 `bind` 取能力；插件经自己激活上的 `uses` 取能力。原语注册表不外露：宿主查询服务、看元数据经 `app.bind({ services })`，消费服务经 `app.bind({ x: descriptor })`。
 

@@ -70,7 +70,7 @@ export interface ServiceSelection<B> {
   watch(fn: () => void | Promise<void>): () => void;
 }
 
-/** 注册型能力的归属表：同键替换、目标换人整体重挂、关闭后拒收、异步撤回被关闭等待。 */
+/** 注册型能力的归属表：同键替换、目标换人整体重挂、从被定下要关起拒收新登记、异步撤回被关闭等待。 */
 export interface Registrar<Item> {
   /** 登记一条；返回退订（按条目身份，旧退订对已被替换的登记无动作） */
   add(item: Item): () => void;
