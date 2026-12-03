@@ -1,10 +1,12 @@
-// node:fs/node:path 仅用于发现前端 dist 静态目录（位于工作区外部），
+// node:fs/node:path 用于发现前端 dist 静态目录（位于工作区外部）与写数据目录 run 目录下的运行文件，
 // 已在 biome.json noRestrictedImports 中作为基础设施例外列出。
 
 import { Buffer } from 'node:buffer';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
+import type { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { approvals } from '@aalis/api-approval';
@@ -1181,13 +1183,49 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       `WebUI 监听 ${uiConfig.host}:${uiConfig.port} 失败: ${err.message}；WebUI 不可用，其余功能照常运行`,
     );
   });
+  // 运行文件：本机的客户端据它找到这个实例，内容是地址与带着就算已认证的 Cookie 串。开始监听时写，关闭时删；
+  // 内容已不是这次写的（别的 WebUI 服务实例后来写了它）就留着
+  const runFile = caps.paths.present ? join(caps.paths.use.run, 'webui.json') : undefined;
+  /** 写下的内容，没写成时为 undefined */
+  let runFileWrite: Promise<string | undefined> | undefined;
+  lifecycle.use.onDispose(async () => {
+    const written = await runFileWrite;
+    if (runFile === undefined || written === undefined) return;
+    try {
+      if ((await readFile(runFile, 'utf-8')) === written) await rm(runFile);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+        logger.use.warn(`删运行文件失败: ${(err as Error).message}`);
+    }
+  }, '删运行文件');
   server.listen(uiConfig.port, uiConfig.host, () => {
     // 通配绑定地址（0.0.0.0 / ::）是"听在哪"，不是"从哪访问"——直接拼进 URL 会让
     // autoOpen 打开空白页、access.txt 给出不可点的链接（host 改 0.0.0.0 后实测）。
     // 展示/打开一律用回环；局域网访问地址由用户按本机 IP 自行替换。
     const displayHost = uiConfig.host === '0.0.0.0' || uiConfig.host === '::' ? '127.0.0.1' : uiConfig.host;
-    const url = `http://${displayHost}:${uiConfig.port}/`;
+    // 端口取实际监听的：配成 0 时由系统挑。IPv6 地址在 URL 里要加方括号
+    const { port } = server.address() as AddressInfo;
+    const url = `http://${displayHost.includes(':') ? `[${displayHost}]` : displayHost}:${port}/`;
     const accessUrl = `${url}?token=${authToken}`;
+    if (runFile !== undefined) {
+      // 按凭据写（0600）：先写随机名的临时文件再改名盖过去，读的一方读不到写了一半的
+      const content = `${JSON.stringify({ url, cookie: auth.cookie })}\n`;
+      const staging = `${runFile}.${crypto.randomUUID()}`;
+      runFileWrite = (async () => {
+        try {
+          await mkdir(dirname(runFile), { recursive: true, mode: 0o700 });
+          await writeFile(staging, content, { mode: 0o600, flag: 'wx' });
+          await rename(staging, runFile);
+          return content;
+        } catch (err) {
+          logger.use.warn(`运行文件 ${runFile} 没能写入，本机的客户端找不到这个实例: ${(err as Error).message}`);
+          await rm(staging, { force: true }).catch((cleanup: Error) =>
+            logger.use.warn(`删运行文件的临时文件 ${staging} 失败: ${cleanup.message}`),
+          );
+          return undefined;
+        }
+      })();
+    }
     logger.use.info(`WebUI 已启动: ${url}`);
     // 多前端时提示恢复页 URL：万一切到无切换 UI 的前端被卡住，可在此切回（详见 client-switch-page.ts）。
     if (clientCandidates.length > 1) {

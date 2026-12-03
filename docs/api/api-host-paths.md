@@ -24,7 +24,7 @@ interface HostPaths {
   readonly state: string;     // 插件状态：数据库、向量库、checkpoint、各插件的数据目录
   readonly logs: string;      // 文件日志 latest.log 所在目录
   readonly cache: string;     // 缓存
-  readonly run: string;       // 实例锁（runtime 自用）；以后还放 socket
+  readonly run: string;       // 实例锁（runtime 自用）与本机客户端用的运行文件（连接地址与凭据）
   readonly tmp: string;       // 临时区
   readonly self: string;      // 存下来就会自己生效的内容：人设、技能等，各插件按目录名分开
   readonly workspace: string; // 默认工作区：owner 本机默认工作区的真实文件夹

@@ -60,7 +60,7 @@
 |---|---|---|---|
 | `node:fs` / `node:fs/promises` | 走 `@aalis/api-storage` | `plugin-storage-local` | StorageService 的当前实现 |
 |  |  | `plugin-process-local` | `readExternalFile()`：用于 OneBot 实现端动作应答里交回的 `/tmp/...` 等不在任何 storage 根内的绝对路径 |
-|  |  | `plugin-webui-server` | `existsSync` 探测前端 dist 目录（位于工作区外、由 webui-client 提供） |
+|  |  | `plugin-webui-server` | `existsSync` 探测前端 dist 目录（位于工作区外、由 webui-client 提供）；写数据目录的运行文件 `run/webui.json`（`run/` 不在存储根里） |
 |  |  | `create-aalis-plugin` | 脚手架 CLI，物理生成新插件目录 |
 |  |  | `plugin-tool-browser` | 判断自带的 Chrome 是否已下载（包资产管理） |
 |  |  | `plugin-memory-sqlite/src/index.ts` | `statSync` 取数据库文件的设备号与 inode，判断两个实例是否打开了同一个库 |
@@ -108,8 +108,8 @@
 
 ### 入站网络服务
 
-- **`plugin-webui-server`** — `node:http`（`createServer`）+ `node:fs`（`existsSync`）
-  Express + ws 实现的 WebUI 后台。`existsSync` 用于探测 `webui-client` 的 dist 目录是否存在；服务启动后浏览器拉取的用户文件都走 `storage.createReadStream`，不直接 `fs.readFile` 工作区内容。`autoOpen` 打开浏览器走 `ProcessService.spawn`。
+- **`plugin-webui-server`** — `node:http`（`createServer`）+ `node:fs`（`existsSync`）+ `node:fs/promises`（`mkdir` / `writeFile` / `rename` / `readFile` / `rm`）
+  Express + ws 实现的 WebUI 后台。`existsSync` 用于探测 `webui-client` 的 dist 目录是否存在；`node:fs/promises` 写与删数据目录的运行文件 `run/webui.json`（本机客户端连接用的地址与凭据），`run/` 不在存储根里，要按凭据写、先写临时文件再改名；服务启动后浏览器拉取的用户文件都走 `storage.createReadStream`，不直接 `fs.readFile` 工作区内容。`autoOpen` 打开浏览器走 `ProcessService.spawn`。
 
 - **`plugin-mcp-server`** — `node:http`（`createServer`）+ `node:crypto`（`createHash` / `timingSafeEqual`）
   HTTP/SSE 形式的 MCP 服务端，对外暴露工具/资源/提示词。每个请求的访问令牌两边先取 SHA-256 摘要再定时比较：Web Crypto 没有定时比较。

@@ -187,6 +187,8 @@ export interface AuthSystem {
   verifyWsClient(req: IncomingMessage): boolean;
   /** 解析调用者身份：单 token 模式 → `webui:console`（owner 级，单人语义）；未认证 → undefined。 */
   identify(req: Pick<IncomingMessage, 'headers'>): UserIdentity | undefined;
+  /** 带着就算已认证的 Cookie 请求头的值（`<cookie 名>=<token>`），写进运行文件给本机的客户端 */
+  readonly cookie: string;
 }
 
 /**
@@ -363,7 +365,7 @@ export function createAuthSystem(
     return tokenAuthed(req);
   }
 
-  return { install, verifyWsClient, identify };
+  return { install, verifyWsClient, identify, cookie: `${tokenCookie}=${encodeURIComponent(token)}` };
 }
 
 /**

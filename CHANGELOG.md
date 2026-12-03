@@ -515,6 +515,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-process：新增 `withoutProxyVariables(env)`，去掉代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`），交回新对象。
 - create-aalis：`minimal` 起各档多装 `@aalis/plugin-network`。
 
+### 终端客户端
+
+- @aalis/plugin-webui-server：开始监听后把运行文件写进数据目录的 `run/webui.json`，内容是一行 JSON：访问地址 `url` 与 Cookie 请求头的值 `cookie`（带着它的请求与 `/session` 的升级都算已登录），按凭据写（0600），先写临时文件再改名；停机、停用或重载时删掉，内容已不是这次写的就留着。宿主不提供 host-paths 时不写。
+- @aalis/plugin-webui-server：访问凭据文件 `access.txt`、启动日志与自动打开的登录链接里的地址，端口改取实际监听的，原先取配置值，`port` 配 0 时写成 0；监听地址是 IPv6 地址（如 `::1`）时地址带方括号，原先不带，拼出的链接打不开。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

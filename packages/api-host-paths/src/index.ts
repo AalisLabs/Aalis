@@ -53,7 +53,7 @@ export interface HostPaths {
   readonly state: string;
   readonly logs: string;
   readonly cache: string;
-  /** 运行期文件：runtime 的实例锁，以后还放 socket */
+  /** 运行期文件：runtime 的实例锁，以及让本机客户端找到这个实例的运行文件（连接地址与凭据，只给本机用户读写） */
   readonly run: string;
   /** 临时区，按会话分子目录 */
   readonly tmp: string;
