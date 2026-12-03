@@ -116,7 +116,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   cache/                       缓存
   run/                         实例锁（以后还放 socket）
   tmp/                         临时文件
-  self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/skills）
+  self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/skills）；self/plugins 归宿主，下面是数据目录里的插件包
   workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根与触及的默认主目录都指向它
   places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），窗口自己的文件夹第一次要用时才建
 ```
@@ -148,7 +148,7 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 3. **App**：`new App({ logLevel })`，随后记两行版本（先本包，后 core；core 不记版本），`logLevel` 取自文档，按 `CORE_CONFIG_SCHEMA` 判定、不合法的告警后交给 core 默认。接着接上对初始化或关闭迟迟不结束的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths`、`host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接默认日志中枢）与 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
-6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan`、`loaded` 与 `declaredProvides` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）。
+6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，后面接上数据目录的 `self/plugins`；配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan`、`loaded` 与 `declaredProvides` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）。
 7. **热重载**：`installConfigHotReload(app, store, discovery, opts.configSync)`，文件里新出现的后缀实例经发现驱动登记；应用开始停机之后到来的变更不再重载，宿主根清理时摘掉监听。
 
 ## 两种部署模型（同一套契约，两个加载器）
@@ -161,6 +161,19 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   `pnpm dev --init`）。FS 系列（`createFsPluginLoader` /
   `createFsYamlConfigProvider` / `createProcessRespawnStrategy`）只在 `@aalis/runtime` 定义一处，
   monorepo 与独立部署共用，无重复实现。
+
+## 数据目录里的插件包（`self/plugins`）
+
+`startAalis` 把加载器包一层：`<数据目录>/self/plugins/` 下每个真实的子目录是一个插件包，不经安装集，认法与别处相同
+（包清单的 `keywords` 含 `aalis-plugin`，入口按 `import()` 的规则解析）。目录不存在时启动时建出。
+
+- 发现时排在宿主的加载器交来的之后。同名的两份只加载前一份，所以装进安装集的包不会被这里同名的包顶掉。
+- 这里的包引 `@aalis/` 打头的包时解析到宿主那一份：依次从安装集目录、宿主的加载器发现的各插件包目录解析，第一个解析
+  得出的算数（契约包往往只是各插件的依赖，从安装集根上解析不到）。所以包自己不用装 `@aalis/*`，装了也用不到，进程里
+  仍只有宿主那一份；别的依赖装在包自己的文件夹里。
+- 只装真实路径落在这个目录里的模块：符号链接的子目录不收；入口、或这里的模块引的文件经符号链接落到目录之外的，导入失败并
+  写明落到了哪。写这个目录是受管的，链接指向的地方不是。Node 内置模块与宿主的 `@aalis/` 包不在此限。
+- 只支持 ES 模块。
 
 ## 怎么为别的环境写宿主
 

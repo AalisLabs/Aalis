@@ -42,6 +42,7 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
+import { withSelfPlugins } from './self-plugins.js';
 import { reportSlowPlugins } from './slow-plugins.js';
 import { stopWithin } from './stop.js';
 
@@ -349,13 +350,14 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
       });
   host.provide.use(hostRestart, createHostRestart(app, stop, strategy), { exclusive: true });
   installHostConfig(app, store, opts.configSync);
-  // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 core
-  const discovery = createPluginDiscovery(
-    app,
+  // 数据目录 self/plugins 下的插件包接在宿主的加载器之后
+  const loader = withSelfPlugins(
     opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app),
-    store,
-    withPluginConfigSync(app, store, opts.configSync),
+    join(paths.self, 'plugins'),
+    paths.app,
   );
+  // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 core
+  const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync));
   host.provide.use(
     pluginSource,
     {

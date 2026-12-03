@@ -350,6 +350,29 @@ describe('startAalis 启动与停机（真实子进程）', () => {
       'warn 插件 "e2e-chained" 依赖未满足，未激活：缺少服务 e2e-middle-svc（e2e-middle → e2e-broken 失败：缺少配置项 apiKey）',
     ]);
   });
+
+  it('数据目录 self/plugins 下的插件包随冷启动装载，排在宿主的加载器交来的之后', async () => {
+    const dir = project();
+    const mine = join(dir, 'self', 'plugins', 'mine');
+    mkdirSync(mine, { recursive: true });
+    writeFileSync(
+      join(mine, 'package.json'),
+      JSON.stringify({
+        name: 'zz-self',
+        version: '1.0.0',
+        type: 'module',
+        main: 'index.js',
+        keywords: ['aalis-plugin'],
+      }),
+    );
+    writeFileSync(join(mine, 'index.js'), "export default { name: 'zz-self', apply() {} };\n");
+    const r = await run(dir, []);
+    expect(r.signal).toBeNull();
+    expect(r.code).toBe(0);
+    const log = readLog(dir);
+    expect(log).toContain('发现 2 个插件');
+    expect(log).toContain('插件已激活: zz-self');
+  });
 });
 
 describe('startAalis 数据目录（真实子进程）', () => {
