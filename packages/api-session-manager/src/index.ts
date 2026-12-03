@@ -234,19 +234,14 @@ export interface SessionCreation {
 }
 
 /**
- * 会话树的根会话：沿父会话上溯；会话不在表里、某一级父会话不在表里，或父会话链成环（坏数据）时为 undefined
+ * 会话树的根会话：沿父会话上溯；会话不在表里或某一级父会话不在表里时为 undefined
  */
 export function rootSessionOf(
   info: SessionInfo | undefined,
   lookup: (id: string) => SessionInfo | undefined,
 ): SessionInfo | undefined {
-  const visited = new Set<string>();
   let session = info;
-  while (session?.parentId) {
-    if (visited.has(session.id)) return undefined;
-    visited.add(session.id);
-    session = lookup(session.parentId);
-  }
+  while (session?.parentId) session = lookup(session.parentId);
   return session;
 }
 

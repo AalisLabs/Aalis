@@ -322,15 +322,22 @@ class SessionManager implements SessionManagerService {
     }
   }
 
-  /** 从这个实例读会话表、场所记录与删过的会话 id；读失败时抛错 */
+  /** 从这个实例读会话表、场所记录与删过的会话 id；读失败时抛错。会话表的父子关系在这里理顺（见 {@link untangle}） */
   private async read(instance: MemoryService): Promise<Loaded> {
+    const sessions = await this.readTable(instance, SESSIONS, '会话记录', (key, data) => {
+      const read = storedSession(key, data);
+      return 'wrong' in read
+        ? read
+        : { record: { ...read.record, ...describeSession(read.record) }, dropped: read.dropped };
+    });
+    const untangled = untangle(sessions);
+    if (untangled.length > 0)
+      this.caps.logger.use.warn(
+        '会话记录的父子关系成环或对不上，理顺后照常载入（成环的父会话链上各条去掉父会话，子会话列表去掉父会话不是它的项）：' +
+          untangled.join('、'),
+      );
     return {
-      sessions: await this.readTable(instance, SESSIONS, '会话记录', (key, data) => {
-        const read = storedSession(key, data);
-        return 'wrong' in read
-          ? read
-          : { record: { ...read.record, ...describeSession(read.record) }, dropped: read.dropped };
-      }),
+      sessions,
       places: await this.readTable(instance, PLACES, '场所记录', storedPlace),
       retired: new Set((await instance.listMetadata(RETIRED)).map(entry => entry.key)),
     };
@@ -1479,6 +1486,43 @@ function storedSession(
     .map(([field]) => field);
   for (const field of dropped) delete record[field];
   return { record: record as unknown as SessionInfo, dropped };
+}
+
+/**
+ * 理顺读回的会话表的父子关系，交回改过的会话 id：成环的父会话链上各条去掉父会话、成为根会话（种类随之重算），子会话列表里在表里、
+ * 父会话却不是这一条的项去掉。之后沿父会话上溯一定停在根会话或不在表里的父会话上；子会话列表只剩父会话链的反向与不在表里的项，
+ * 沿它下行同样一定会停
+ */
+function untangle(sessions: Map<string, SessionInfo>): string[] {
+  const changed = new Set<string>();
+  // 每条只走一次：从一条往上走到根会话、不在表里的父会话或走过的会话为止；停在这一趟走过的会话上时，从它起到末尾是一个环
+  const walked = new Set<string>();
+  for (const start of sessions.values()) {
+    const path: SessionInfo[] = [];
+    let at: SessionInfo | undefined = start;
+    while (at && !walked.has(at.id)) {
+      walked.add(at.id);
+      path.push(at);
+      at = at.parentId === undefined ? undefined : sessions.get(at.parentId);
+    }
+    const loop = at ? path.indexOf(at) : -1;
+    if (loop < 0) continue;
+    for (const session of path.slice(loop)) {
+      delete session.parentId;
+      Object.assign(session, describeSession(session));
+      changed.add(session.id);
+    }
+  }
+  for (const session of sessions.values()) {
+    const children = session.children.filter(id => {
+      const child = sessions.get(id);
+      return child === undefined || child.parentId === session.id;
+    });
+    if (children.length === session.children.length) continue;
+    session.children = children;
+    changed.add(session.id);
+  }
+  return [...changed];
 }
 
 /**

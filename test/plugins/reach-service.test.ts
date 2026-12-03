@@ -188,19 +188,6 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     );
   });
 
-  it('找不到根会话的子会话没有本地效果：父会话链成环（坏数据）', async () => {
-    const looped = (id: string, other: string) => ({
-      id,
-      parentId: other,
-      children: [other],
-      status: 'waiting',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    const { svc } = await start({ stored: { 'zz-a': looped('zz-a', 'zz-b'), 'zz-b': looped('zz-b', 'zz-a') } });
-    expect((await svc.forCall(ownerTurn('zz-a'))).exec).toBe('none');
-  });
-
   it('找不到根会话的子会话没有本地效果：根会话删除卡住期间，它下面还没删到的子会话', async () => {
     const { app, sm, svc } = await start();
     // 按固定 id 建档的根会话（如终端的会话）：删掉之后照常按 id 建得回来，id 由会话管理给的建不回来

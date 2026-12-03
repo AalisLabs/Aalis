@@ -176,15 +176,13 @@ async function run(caps: Caps): Promise<void> {
   const deleting = new Map<string, Promise<void>>();
 
   /**
-   * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个，或链成环。根会话正在删、
+   * 子会话不挂在会话树上：沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个。根会话正在删、
    * 它下面还没删到的子会话是这样（这期间根会话的 id 又被按 id 建回来时，建回来的那一条不认它）；读回的坏数据同样
    */
   function detached(session: SessionInfo): boolean {
-    const seen = new Set<string>();
     for (let child = session; child.parentId; ) {
       const parent = lookup(child.parentId);
-      if (!parent?.children.includes(child.id) || seen.has(child.id)) return true;
-      seen.add(child.id);
+      if (!parent?.children.includes(child.id)) return true;
       child = parent;
     }
     return false;
@@ -192,7 +190,7 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 会话的主目录、它所在场所的附加目录（同一个场所里的会话共用）与根会话上的 worktree：子会话随根会话；找不到根会话的
-   * （不在会话表里、父会话链断了或成环）附加目录与 worktree 都为空
+   * （不在会话表里或父会话链断了）附加目录与 worktree 都为空
    */
   function dirsOf(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
@@ -206,7 +204,7 @@ async function run(caps: Caps): Promise<void> {
     return (record?.kind === place.kind && record.extraRoots) || [];
   }
 
-  /** 会话所在的场所；找不到根会话的（不在会话表里、父会话链断了或成环）没有，不能把它的附加目录记到别的场所上 */
+  /** 会话所在的场所；找不到根会话的（不在会话表里或父会话链断了）没有，不能把它的附加目录记到别的场所上 */
   function rootedPlace(sessionId: string) {
     const root = rootSessionOf(sm.getSession(sessionId), lookup);
     return root && sm.placeOf(root.id);

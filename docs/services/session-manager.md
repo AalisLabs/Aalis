@@ -150,7 +150,7 @@ interface SessionInfo {
 
 会话之间的差别按字段判，不按会话 id 的写法，也不靠 id 里有没有冒号：
 
-- **来源字段**（`originPlatform`、`originChat`）：IM 房间的出生平台与聊天窗口，经 `openRoom` 建档时按地址记下（§6.6），之后不变，聊天窗口的多方标记也不随适配器的声明改动。只有房间的根会话带，子会话按根会话取（纯函数 `rootSessionOf(info, lookup)`；父会话链断了或成环的坏数据没有根会话）。按 id 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录不带，入站也不把它补成房间，是空记录（§2.5）；读表时缺这两个字段的记录按没有出生平台，运行时不从 id 推。
+- **来源字段**（`originPlatform`、`originChat`）：IM 房间的出生平台与聊天窗口，经 `openRoom` 建档时按地址记下（§6.6），之后不变，聊天窗口的多方标记也不随适配器的声明改动。只有房间的根会话带，子会话按根会话取（纯函数 `rootSessionOf(info, lookup)`；父会话链断了的没有根会话）。按 id 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录不带，入站也不把它补成房间，是空记录（§2.5）；读表时缺这两个字段的记录按没有出生平台，运行时不从 id 推。
 - **创建来源**（`createdFrom`）：建这个会话的审批面的登记名，只在建档时经专用参数写：`createSession` 的第二个参数与 `ensureSession` 的第三个参数（`SessionCreation`），不并进 `NewSessionFields`。只有两个写入方：会话服务在 owner 连接调用 `session/create` 时写这条连接所在审批面的登记名（`webui`），终端在发出入站之前给它配置的会话建档时写 `cli`。`ensureSession` 碰上已有的记录时只给按 id 兜底建档留下的空记录（没有创建来源与出生平台）补写，随这次更新落盘、发 `session:updated`，其余不写。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，会话服务建子会话时不传，子会话按根会话取。
 - **所属工作区**（`workspace`）：只在建档时经 `SessionCreation` 写，只用于根会话（带了 `parentId` 抛错）。`workspace` 是工作区的 id，须有记录，不带或带 `default` 即默认工作区、不记。
 - **worktree**（`worktrees`）：任何根会话都有，没有时不写；建档不写，只经 `addWorktree`（已记过的不重复记）改，子会话里调用也写到根会话上、由根会话发 `session:updated`，子会话按根会话实时看到。

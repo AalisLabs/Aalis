@@ -408,28 +408,6 @@ describe('roomClass：按会话字段判受众里有谁', () => {
   ])('%s → %s', (id, expected) => {
     expect(classOf(id)).toBe(expected);
   });
-
-  it('父会话链成环（坏数据：指向自己、两条互指）：上溯到走过的会话即停，没有根会话，房间类别为 internal', () => {
-    const loops = new Map<string, SessionInfo>(
-      [
-        session('self-loop', { parentId: 'self-loop' }),
-        session('loop-a', { parentId: 'loop-b' }),
-        session('loop-b', { parentId: 'loop-a' }),
-        session('loop-a::c', { parentId: 'loop-a' }),
-      ].map(s => [s.id, s]),
-    );
-    let steps = 0;
-    const lookup = (id: string) => {
-      if (++steps > 100) throw new Error('上溯没有停');
-      return loops.get(id);
-    };
-    for (const id of loops.keys()) {
-      steps = 0;
-      expect(rootSessionOf(loops.get(id), lookup), id).toBeUndefined();
-      steps = 0;
-      expect(roomClass(loops.get(id), lookup, isOwner), id).toBe('internal');
-    }
-  });
 });
 
 describe('fromElsewhere：从别的平台发进房间的入站', () => {

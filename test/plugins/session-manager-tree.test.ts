@@ -20,7 +20,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 删掉、又按同一个 id 建回来的会话不删。会话的消息历史被清空（memory:clear 没指定类型或类型含 context，且消息历史那一行清成功）
 // 时它的子会话一并删除：范围为 session 删这个会话的，为 all 删全部子会话，结果里加一行「已删除 N 个子会话」，某个子会话的删除
 // 抛错同样不拦住其余的；只清别的类型、消息历史没清成、删除会话自己触发的清理都不删。场所记录带插件的 metadata，经 updatePlace
-// 合并式改；listPlaces 默认工作区在前。建会话时 metadata 里的 title、inputContext 不当成同名字段。
+// 合并式改；listPlaces 默认工作区在前。建会话时 metadata 里的 title、inputContext 不当成同名字段。读会话表时理顺成环或对不上的
+// 父子关系。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -386,6 +387,40 @@ describe('会话字段', () => {
     await sm.ensureSession('zz-unfiled', {}, { createdFrom: 'cli' });
     expect(isUnfiled(sm.getSession('zz-unfiled')!)).toBe(false);
     expect(isUnfiled({ originPlatform: 'onebot' })).toBe(false);
+  });
+});
+
+// 只在会话管理这一层看读进来的记录：父子关系成环时，读会话表之外沿父会话链或子会话列表走的读者在改动之前会走不完
+describe('读表时理顺父子关系', () => {
+  it('成环的父会话链上各条去掉父会话、成为根会话；子会话列表去掉父会话不指回它的项；记一条告警点名改过的会话', async () => {
+    const { sm, warns } = await setup(
+      {},
+      {
+        // 两条互为父会话，zz-c 挂在环上的 zz-a 下面
+        'zz-a': stored('zz-a', { parentId: 'zz-b', children: ['zz-b', 'zz-c'] }),
+        'zz-b': stored('zz-b', { parentId: 'zz-a', children: ['zz-a'] }),
+        'zz-c': stored('zz-c', { parentId: 'zz-a' }),
+        // 自己是自己的父会话
+        'zz-s': stored('zz-s', { parentId: 'zz-s', children: ['zz-s'] }),
+        // 父会话链不成环，子会话列表成环；不在表里的子会话项留着
+        'zz-p': stored('zz-p', { children: ['zz-q', 'zz-gone'] }),
+        'zz-q': stored('zz-q', { parentId: 'zz-p', children: ['zz-p'] }),
+      },
+    );
+    const family = (id: string) => {
+      const session = sm.getSession(id);
+      return { parentId: session?.parentId, children: session?.children, kind: session?.kind };
+    };
+    expect(family('zz-a')).toEqual({ parentId: undefined, children: ['zz-c'], kind: 'owner' });
+    expect(family('zz-b')).toEqual({ parentId: undefined, children: [], kind: 'owner' });
+    expect(family('zz-c')).toEqual({ parentId: 'zz-a', children: [], kind: 'task' });
+    expect(family('zz-s')).toEqual({ parentId: undefined, children: [], kind: 'owner' });
+    expect(family('zz-p')).toEqual({ parentId: undefined, children: ['zz-q', 'zz-gone'], kind: 'owner' });
+    expect(family('zz-q')).toEqual({ parentId: 'zz-p', children: [], kind: 'task' });
+    const warned = warns.filter(line => line.includes('父子关系'));
+    expect(warned).toHaveLength(1);
+    for (const id of ['zz-a', 'zz-b', 'zz-s', 'zz-q']) expect(warned[0]).toContain(id);
+    for (const id of ['zz-c', 'zz-p']) expect(warned[0]).not.toContain(id);
   });
 });
 
