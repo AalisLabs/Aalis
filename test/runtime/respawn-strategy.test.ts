@@ -18,7 +18,7 @@ import {
 // - 停机没停完（宿主的等待上限到了）时本进程里还有没关完的插件：启动新进程后当即退出，不与它并存；这时不把实例锁的交接令牌
 //   交给新进程，交的是让它等本进程不在了再取锁的那一份环境；
 // - 回滚的依赖重装必须看退出码：非 0 与信号终止（null）都不得宣告「已回滚」并重新启动旧版进程。
-// 子进程由 spawn 替身按脚本队列逐个出队（下一拍触发），process.exit 抛哨兵中止执行——
+// 子进程由 spawn 替身按脚本队列逐个出队（经 setImmediate 触发），process.exit 抛哨兵中止执行——
 // 只 mock 不抛的话，执行会越过 exit 继续跑进回滚分支。
 // ════════════════════════════════════════════════════════════
 
@@ -291,7 +291,7 @@ describe('createProcessRespawnStrategy', () => {
       readyTimeoutMs: 5000,
       signal: terminating.signal,
     });
-    // 新进程启动后一直不报就绪；下一拍终止信号到
+    // 新进程启动后一直不报就绪；随即终止信号到
     spawned.scripts.push(() => terminating.abort());
     await strategy.restart({
       stop: async () => true,

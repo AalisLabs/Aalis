@@ -334,7 +334,7 @@ export function createServiceRestartStrategy(
  * Node 进程重启策略：spawn 一个 detached 子进程接管，确认其启动成功后再退出当前进程。
  *
  * 时序：
- * 1. 等 500ms 让正在飞行的 HTTP/WS 响应有机会先返回客户端
+ * 1. 等 500ms 让还没发完的 HTTP/WS 响应有机会先返回客户端
  * 2. 调 `stop()` 优雅停掉当前 App；**没停完（交回 false 或抛错）也继续**——否则进程会停在「插件已半拆、
  *    HTTP 已关、但还活着」的僵尸态，而脚手架不生成 supervisor，无人可救。没停完时本进程里还有没关完的插件，不能与
  *    新进程并存（同一个数据目录上两个写入方）：等 `beforeExit` 落定，spawn 新进程（交给它的是 `unstoppedEnv`，不带
@@ -350,7 +350,7 @@ export function createServiceRestartStrategy(
  * **宿主发起停机**（`signal` abort）打断这个时序：第 2 步做完时已经收到的，不启动新进程；第 4 步等待期间收到的，让新进程
  * 停下、不再等它。两种情形都就此返回，见 `RespawnOptions.signal`。
  *
- * **单飞**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程
+ * **只受理一次**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程
  * （最长 30s）。经 host-restart 服务来的请求在 {@link createHostRestart} 已经只受理一次；策略也可以
  * 不经它单独使用，所以这里自己再挡：不设防会 spawn 出两个 detached 子进程——非独占端口的部署
  * （如 onebot 反向 WS）两个都能活，每条消息回两遍，而它们自成进程组，Ctrl+C 打不到。

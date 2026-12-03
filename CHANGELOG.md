@@ -10,11 +10,127 @@
 
 ## 未发布
 
+### 插件各自启动，去掉「启动完毕」
+
+- @aalis/core（破坏性）：激活不再按依赖排成一队逐个起。一条登记在目标是启用、没有记着失败、同一个 id 没有活着的激活、没在停机，并且每个 required 服务都有站得住的提供者时就起；条件成立的各自起、同时初始化，谁先起不作保证。服务从 `provide` 起就算有人提供，发布它的插件还在初始化也算，required 它的插件随即可以起：没准备好的服务先不发布。发布之后初始化失败的被定下要关：靠它的服务起来的插件先关完，它才开始关。`apply` 不在登记调用的同步段里执行，原先内核没在等别的激活或关闭时当场执行。原先排激活次序时遇到 required 依赖成环记的 warn「topoSortByDeps: 检测到 required 依赖环…」不再有。
+- @aalis/core：还在 `pending` 的插件，它 required 的服务此刻为它选中的那一家已被定下要关、另有一家站得住的提供者时照常起，被定下要关的那一家撤回登记之前，它的调用仍打到那一家；原先等那一家关完才起，起来之后用的是剩下的那一家。
+- @aalis/core（破坏性）：删 `App.start()` 与 `lifecycle.onReady`，内核不再记「正在启动...」「启动完成」。插件在 `apply` 里做完自己的事；要在该起的插件都起来过之后做事，订阅 `plugins.watch`，读到没有 `activating` 的条目为止。
+- @aalis/core（破坏性）：删 `App.pluginAll`、类型 `PluginRegistration` 与 `plugins.idle()`。`app.plugin` 与 `plugins.register` 只等这条登记这一次激活落定（成功；初始化失败，不等它关完；或 `apply` 还没返回就被拿下），不等别的插件；登记时条件没成立的不等，之后条件成立时它自己起；连着登记的各自起。依赖方起的时候用的是此刻已发布的提供者里选中的那一家：排在后面的提供者先发布时，依赖方在 `apply` 里用上的是它，排在前面的那一家发布之后按挑选规则换过去，依赖方不重启；原先 `pluginAll`（宿主冷启动与热扫描都走它）让依赖方等声明提供者里排第一的那一家激活完成，直接挂到它上面。`enable` 对已经启用的插件同样等它这一次落定，`disable` 对已经停用、还没关完的插件等它关完，原先都当场返回。
+- @aalis/core（破坏性）：`register` 的第 4 参（登记选项）读不了时记 error、返回 false，原先把错抛给调用方。定义、实例 id、登记选项无效时的那条 error 由「插件定义校验失败，拒绝注册」改为「插件的定义、实例 id 或登记选项无效，拒绝注册」。
+- @aalis/core：拿下依赖丢失的插件时的日志由「依赖 X 不可用，停用插件」改为「依赖 X 不可用，插件回到等待」。
+- @aalis/core：「插件已禁用: X」「插件已卸载: X」两条 info 改在停用、卸载被受理的那一刻记，不等它关完；原先关完之后才记，停用还没关完又启用的，「插件已启用」记在「插件已禁用」之前。
+- @aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（缺的追到哪个根，同样改按服务登记与包清单声明认提供者，见 @aalis/api-doctor 一条），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
+- @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
+- @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
+- @aalis/plugin-scheduler、@aalis/plugin-workflow：到点执行在 `plugins.watch` 读到没有 `activating` 的插件之后才开始，两者为此新增 required `plugins`。plugin-scheduler：此前到点的固定间隔与 cron 不执行，过期的一次性任务这时才执行、才记为执行过；下次执行时间在挂上定时器时才估，此前计划任务页不显示倒计时，固定间隔从挂上的那一刻起算；手动的立即执行不等。plugin-workflow：cron、interval、once 触发器同样等到这时才挂上。有插件的 `apply` 一直不返回时两者一直不开始；原先挂定时器与触发器不看别的插件。
+- @aalis/plugin-persona、@aalis/plugin-skills：跟随 storage 扫完人设卡、技能目录的第一遍才登记服务、贡献与钩子，技能插件的工具也是（storage 换人时等最新的那一遍），原先先登记、在就绪回调里扫；技能插件的 `apply` 改为异步。两者不再声明 `lifecycle`。
+- @aalis/plugin-tool-onebot、@aalis/plugin-trigger-policy、@aalis/plugin-trigger-laya：原先放在就绪回调里的事改在激活时做：tool-onebot 激活时就按平台在不在登记工具（不再声明 `lifecycle`），平台比它晚发布时先记一条 info「未检测到 OneBot 平台，暂不注册 OneBot 工具（平台上线后自动补注册）」、平台上线后补登记，原先在就绪时判、适配器起得来时不记这一条；trigger-policy 的平台级空闲计时从激活起算；trigger-laya 是生效的触发插件时就托管侧车，去掉「应用已就绪」这个条件：排在它前面的触发插件比它晚发布时，侧车先启动、那一家上线后停掉。
+- @aalis/plugin-authority：等级表 users.json 第一次载入之后才发布权限服务；原先先发布，storage 还没有提供者时改等级的回执带「未写入 users.json（等级表尚未载入），载入后写入」，这句去掉。storage 换成另一家时前一次读取还没读完的，只有最后发起的那次读取算数；原先先发起的那次后读完时，会按换之前那一家的文件重建等级表。网络策略在激活开头注入。
+
+### 内核不计时，宿主给停机设上限
+
+- @aalis/core（破坏性）：删「激活超过阈值转入后台」：删 `AppOptions.slowThresholdMs` 与 `PluginStatusEntry.slow`。`apply` 不返回的激活没有时限，等它的 `register` 一直等，直到它被停用、卸载、重载、停机或依赖丢失拿下；它在初始化里发布的服务照常算有人提供，内核里只挡住 required 它还没发布的服务的插件；等到没有 `activating` 的插件才做的事（宿主冷启动之后的报就绪与接上配置文件的热重载，管理页开门、OneBot 连接、终端界面与定时执行，见各自的条目）在它被拿下之前一直不做。原先转入后台时记的 warn「插件 "X" 激活超过 Nms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放」不再有。
+- @aalis/core（破坏性）：删清理宽限：删 `AppOptions.disposeTimeoutMs` 与 `PluginStatusEntry.lingering`。关闭一直等到这次激活交给内核的工作（`apply`、`onDispose` 返回的 Promise，`follow`、`registrar`、`track` 的撤回）全部落定；关完之前同一个 id 不起新的激活，卸载中的 id 登记不上。原先单项默认至多等 5000 毫秒，超过的旧实例显示 `lingering`；超过时记的 warn（「插件 "X" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活」「DisposableChain: 异步清理… 超过 Nms，放弃等待，继续后续清理」「Resources "X": …超过 Nms，放弃等待」）不再有。
+- @aalis/schema-config、@aalis/runtime（破坏性）：核心配置键 `slowThresholdMs` 删除，配置文件里留着的不再起作用；新增 `stopTimeoutSeconds`（停机等待上限，秒，默认 30，0 表示一直等，最大 2147483），每次停机时现读，改了不用重启；写错的值在那次停机时记一条 warn「配置项 stopTimeoutSeconds 的值 … 不可用：…，按默认值处理」，按默认值等。`CORE_RESTART_KEYS` 只剩 `logLevel`。
+- @aalis/runtime：终止信号、输出断开、`host-shutdown` 引起的停机与 `host-restart` 的重启都至多等 `stopTimeoutSeconds`：到时记一条 error，点出还在关的插件与各自在等谁（插件都已关完时写明没返回的是宿主自己的清理），然后照常写完日志、退出进程。
+- @aalis/runtime：重启到时还没停完的，服务形态照常以重启退出码退出；进程重生的先写完日志、启动新进程后当即退出，不等新进程报就绪，这一次新版起不来不自动回滚，带回滚凭据的重启在 stderr 写一句「The app did not finish stopping, so this process exits without waiting for the new one; …」。新进程等旧进程退出之后再取实例锁（环境变量 `AALIS_LOCK_WAIT`，至多等 10 秒，到时还被占着按锁被占处理）。
+- @aalis/runtime（破坏性）：`createHostRestart(app, stop, strategy)` 多收一个停机函数；`RestartStrategy.restart` 收到的 `stop` 改为交回 `Promise<boolean>`（停完了没有）；`RespawnOptions` 加 `unstoppedEnv` 与 `beforeExit`。
+- @aalis/runtime：插件停在 `activating` 或 `deactivating` 满 30 秒时记一条 warn 点出它，关闭的那条写明在等谁；同一次只记一次，停机期间不记。
+- @aalis/plugin-webui-server：`PUT /api/config` 只收 `logLevel` 与 `stopTimeoutSeconds`，带 `slowThresholdMs` 回 400；改 `stopTimeoutSeconds` 不标「重启后生效」。核心键按提交的值原样写进配置文档，不再按表单声明换算。
+- @aalis/api-webui（破坏性）、@aalis/plugin-webui-server、@aalis/plugin-webui-client：插件列表的行去掉 `slow` 与 `lingering`。管理动作的回执去掉「仍在激活（超过慢激活阈值，已转入后台）」与「等待 X 的旧实例停下」，停用的回执不再写「超过宽限仍未停下」「配置文件已记为禁用」。启用、停用、重载、保存插件配置、新建实例、删除实例与重新扫描的请求等到动作返回才回应，没有时限：插件的 `apply` 或清理不返回时一直不回（旧实例还没关完时的启用照旧当即回应，关完之后才激活），启用与停用都在动作返回之后才写进配置文档；原先激活至多等慢激活阈值、关闭至多等清理宽限，到时照写。
+- @aalis/api-doctor（破坏性）、@aalis/plugin-doctor（破坏性）：依赖追溯的根去掉 `lingering` 一类。诊断删 `plugins.slow` 与 `plugins.lingering` 两项，加 `plugins.closing`（ok 级，有正在关的插件时才有这一项，列出正在关的插件与各自在等谁，或写明在等它自己的初始化、撤回或清理）。
+- @aalis/api-plugin-source、@aalis/runtime：`rescan()` 与 @aalis/runtime 的 `registerConfiguredInstances()` 交回时新登记的插件各自这一次初始化已落定（登记时缺 required 服务的留在 `pending`、不等），没有时限；原先激活超过阈值的转入后台，内核正在等别的激活或关闭时也不等新登记的，都当即交回。
+- @aalis/plugin-package-manager：安装随 `rescan()` 一直等到新插件落定，或包管理自己开始关，不再另等别的插件（原先 `rescan()` 之后还等插件状态都静下来才读新插件的状态写回执，另有插件在初始化时回执跟着等它）；卸载同样一直等到那个插件关完，或包管理自己开始关，原先至多等清理宽限。安装回执「仍在激活」去掉「超过慢激活阈值，已转入后台」；装好了但处于停用状态的回「已安装 X，但它处于停用状态，启用后才会激活」，原先回「已安装并加载：X」；新增一种回执：包管理正在停用、没等到它加载。
+
 ### `/shutdown` 经宿主关机
 
 - 新包 @aalis/api-host-shutdown：`host-shutdown` 服务描述符与 `HostShutdown`（`shutdown()`：请求宿主走完停机后退出）。
-- @aalis/runtime：在根上独占提供 `host-shutdown`，与终止信号走同一条停机，受停机的等待上限 `stopTimeoutSeconds` 管，停完以 0 退出。
-- @aalis/plugin-commands（破坏性）：`/shutdown` 先把「正在关闭应用…」发到发指令的会话、等适配器的投递回执结算（最多 90 秒，发没发成都照常关机），再请宿主关机；不再自己停应用、自己结束进程，有插件清理卡住时也在上限到时退出。宿主不提供 `host-shutdown` 时回报失败，原先在这样的宿主上也能停。注入的 `/shutdown` 也先发这一句（此前注入的指令只记日志），出站带的是执行身份的平台：执行身份与会话不在同一个平台时，这一句可能发不进这个会话（如网页会话、执行身份在 QQ），也可能由执行身份那个平台的入口认领、记进这个会话（如执行身份在网页、会话是 internal）；都照常关机。`/restart` 同样先把「正在重启应用…」发出去、等回执结算，再请宿主重启；原先它在请宿主之后才回话，以服务形态运行时这一句发不出去。注入的 `/restart` 也先发这一句。依赖里去掉 `app`。
+- @aalis/runtime：在根上独占提供 `host-shutdown`，与终止信号走同一条停机，停完或到等待上限都以 0 退出。重启途中受理的关机让重启停下：还没启动新进程的不再启动，已启动、还没报就绪的让它停下；带回滚凭据时写到 stderr 的说明由 `Restart interrupted by a termination signal; …` 改为 `Restart interrupted by a shutdown; …`。
+- @aalis/plugin-commands（破坏性）：`/shutdown` 先把「正在关闭应用…」发到发指令的会话、等适配器的投递回执结算（最多 90 秒，发没发成都照常关机），再请宿主关机；不再自己停应用、自己结束进程，有插件清理卡住时也在上限到时退出。宿主不提供 `host-shutdown` 时回报失败，原先在这样的宿主上也能停。注入的 `/shutdown` 也先发这一句（此前注入的指令只记日志），出站带的是执行身份的平台：执行身份与会话不在同一个平台时，这一句可能发不进这个会话（如网页会话、执行身份在 QQ），也可能由执行身份那个平台的入口认领、记进这个会话（如执行身份在网页、会话是 internal）；都照常关机。`/restart` 同样先把「正在重启应用…」发出去、等回执结算，再请宿主重启；原先它在请宿主之后才回话。注入的 `/restart` 也先发这一句。依赖里去掉 `app`。
+
+### 关闭只按 required 排先后，清理只有一段
+
+- @aalis/core（破坏性）：删 `lifecycle.onDrain`，只留 `onDispose`。关闭不再把 required 与 optional 依赖一起排成一张表、逐个执行：一次激活被定下要关之后，等 required 它所发布的服务、同样被定下要关的激活都关完，再开始关；没有要等的在下一个微任务开始，互不相干的同时关；optional 依赖不排先后。required 互相等的几个合成一组一起开始关，记一条 warn「关闭先后：required 依赖互相等 […]，这几个一起开始关，各自清理时对方的服务已不在」，取代原先成环时的告警；optional 依赖成环的那条 debug 不再有。
+- @aalis/core：开始关的那一刻撤回这次激活对外的全部登记（原先等 `apply` 落定、`onDrain` 执行完才撤回），挂在它服务上的跟随当场交接；再等 `apply` 落定、跟随的交接落定与撤回链，最后按登记的逆序逐个等 `onDispose`。清理执行时它 required 的服务都还在（required 互相等的、提供者自行撤回条目的除外），optional 的不保证在。宿主的根不在此列：根等全部插件关完才开始关，插件开始关不等根（根挂在插件服务上的跟随照样当场交接、等它落定），根经 `app.bind` 用的插件服务在根清理时都已撤回；原先根的 `onDrain` 排在它用到的插件关闭之前，那时这些服务还在。一个 `onDispose` 不返回的激活只拖住等它的提供者（沿 required 逐级往上）与宿主的根，`app.stop()` 因此不落定，别的激活照常关完；跟随的清理不返回的，还拖住它所跟随的那个服务的提供者。
+- @aalis/core（破坏性）：插件状态加 `deactivating`：一次激活从被定下要关到关完都显示它，关完才显示去向。`PluginStatusEntry.waitingFor` 只在 `deactivating` 时有，给出它还在等的别的激活的 id（宿主的根是 `root`），空数组是在等它自己的初始化、撤回或清理。卸载途中显示 `deactivating`、关完离开注册表；`disposed` 只给被停机关掉的，原先卸载途中也显示 `disposed`。
+- @aalis/core：`apply` 还没成功返回就被定下要关的，在定下的那一刻断开取消信号，在它自己 `apply` 的同步段里被定下的也一样；其余在开始关时断开，被定下到开始关之间照常工作。取消原因由「激活 "X" 已开始关闭」改为「激活 "X" 正在关」；被定下要关之后的新登记被拒收时，同一次激活只记一条「激活 "X" 正在关，不再收新的登记（头一条被拒的是 …）」，原先每次记一条「激活 "X" 已关闭，忽略 …」。
+- @aalis/core：服务变更引出的跟随不嵌套着驱动：跟随（`follow`、`registrar`）的挂载或清理回调里又发布、撤回服务的，引出的跟随排到外层这一次变更驱动完之后，内层的那次调用返回时还没驱动，外层的返回时都已驱动；原先在内层那次调用里当场驱动。跟随链很长时（每一级在挂载时发布下一级跟随的服务）头上的服务发布、撤回因此不再栈溢出，一万级照常全部挂上、全部清理；原先一千级上下（随调用栈的深浅而变）之后的挂不上，撤回时已挂上的也可能清不全；发布与撤回的调用不抛错，日志里有时留下带「RangeError: Maximum call stack size exceeded」的 warn（「跟随回调抛错」「撤回抛错」两种），有时一条都没有。
+- @aalis/core：`follow` 的回调返回 Promise（它应同步返回清理函数）时不再记 warn，也不再替它接住拒绝；交给它的句柄到这次挂载被清理时才失效，原先当场失效。
+- @aalis/core：`follow` 的清理返回的 thenable 不寻常时，交给这次挂载的句柄照常失效。返回原生 Promise、它自己另挂了一个一调就抛错的 `then` 的：记 warn「撤回拒绝」，句柄失效；原先记「撤回抛错」，句柄一直可用，提供者关完之后照旧打到它的实例。返回的对象 `then` 头一次读到不是函数、之后读到函数的：按普通返回值算，句柄当场失效；原先句柄一直可用，后来读到的那个 `then` 不回调时提供者的关闭等到清理的宽限才放弃。
+- @aalis/plugin-session-server：没结的审批改在本插件的取消信号断开时结算，原先在 `onDrain` 回调里；这时审批发起方给的 `canAnswer` 抛错的，记一条 warn、按不能批算。
+- @aalis/plugin-memory-summary：本插件开始关之后，还没开始归档的在途压缩放弃：没写摘要的不写，已写的回滚到写入前，都不归档；已开始归档的照常归档完，「对话已压缩」的分隔标记经 optional 的消息归档写，那时它已撤回的就不写；清理等它们落定。原先已经拿到摘要的照常写摘要、归档并写分隔标记，`onDrain` 等它们做完。
+- @aalis/plugin-subtask：本插件开始关之后不再做到期销毁；写回报期间开始关的不删子会话，回报留着，重新起来以后到期时换成新写的那一份。清理等正在往下走的那次做完。
+- @aalis/plugin-tools：本插件开始关时还登记着的工具里，经 `tools` 服务登记的（插件在 `uses` 里声明后登记的、宿主经 `app.bind` 登记的）随登记撤回中止，它们在跑的后台任务落成 aborted，原因是「工具 X 已撤回登记」，原先是「Aalis 停止或工具注册表停用时还在跑」；直接登记在执行器对象上的仍由清理落成 aborted，原因照旧。落成 aborted 之后写盘的那一步改在清理里做，这时 optional 的存储不保证还在。停机时正在执行的前台调用，先随登记撤回结束的，结果是「工具 X 已撤回登记」的错误、不带已中止的标记，会话历史里显示成失败；原先工具的登记方晚于 agent 关的（宿主登记的、agent 可选地用到的服务的提供者登记的），这次调用随回合中止结束，结果是「This operation was aborted」，显示成已中止。
+- @aalis/plugin-process-local：只有把 `process` 声明成必需的插件先于它关完；可选地用它的插件与它不排先后，停机时它可能先收掉这些插件起的进程组，这些进程的 `wait()` 随之落定。原先可选地用它的插件也先关完。
+- 原先写在 `onDrain` 里的事并进 `onDispose`，改在各自撤回登记之后做（见上面删 `onDrain` 与开始关两条）：@aalis/plugin-adapter-onebot（转发原文落盘）、@aalis/plugin-agent（停下在跑的回合）、@aalis/plugin-authority、@aalis/plugin-checkpoint、@aalis/plugin-flow-control、@aalis/plugin-memory-vector、@aalis/plugin-message-archive、@aalis/plugin-package-manager、@aalis/plugin-session-manager（等标题生成、收口进行中的会话并落盘合成一项）、@aalis/plugin-usage-stats、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-webui-server，以及 @aalis/runtime 的配置文件监听。
+- @aalis/plugin-gateway：停机开始时还在入站流程里的消息，走完流程时 agent 或会话管理已撤回的，放掉、不进历史。原先停机在等在跑的回合停下时，这期间走完入站流程的消息照常交给 agent、记进历史（不开新的一轮）。
+- @aalis/plugin-commands：等待中的意图确认在清理里按取消结算，「操作已取消：…」照样交给网关，停机时平台适配器与会话服务对出站消息的订阅不保证还在，这一句可能发不到用户；原先在撤回登记之前结算，发得到。
+- @aalis/plugin-session-manager：停机开始时还没删完的会话（如删除在等这个会话在跑的一轮停下），会话与它的消息历史照常删掉，别的插件挂在 `memory:clear` 上、清各自按会话存的数据的那一步这时不保证还在，没调到的那些数据留着。原先 agent 可选地用到的服务的提供者这时都还在，它们的照常清。
+- @aalis/plugin-webui-client：插件状态认识 `deactivating`，显示「正在关」与「在等 …」；首页的「开始使用」对正在关的模型插件不给处理按钮，与正在启动的一样等着。
+- @aalis/plugin-doctor：`plugins.errored` 按失败说明数（初始化失败之后还在关的也算），文字改为「N 个插件激活失败」，没有时写「没有激活失败的插件」。@aalis/plugin-commands 的 `/status` 的失败数、@aalis/plugin-cli 欢迎行下面指路的那个数同样按失败说明数，@aalis/plugin-agent 在一个模型都没有时点名的激活失败的模型插件同样按失败说明认。@aalis/plugin-package-manager：装完正在关的插件按有没有失败说明给回执。
+
+### 重启、换配置、换定义并成 `reload`
+
+- @aalis/core（破坏性）：删 `plugins.bounce` 与 `plugins.updateConfig`，新增 `plugins.reload(instanceId, { config?, definition? })`：都不给是原样重启，给 `config` 换运行配置，给 `definition` 换定义（换代码）；三种都把记着的失败清掉再试。新定义过与 `register` 相同的校验，名字须与这条登记的相同，多实例的还须声明 `reusable`；新配置须为纯对象。有一样不过就记 warn（「reload: 插件 "X" 的新定义或新配置无效，不重载」，或「reload: 定义 "X" 换不到插件 "Y" 上（名字须与登记的相同，多实例须声明 reusable），不重载」）、返回 false、什么都不动。过了当场换到登记上，在跑的这一次带着它起来时的定义与配置关完，新的一次按新的起；`reload` 等它关完，再等新的一次落定。停用着的只换不起、返回 true（原先不带配置的 `bounce` 对停用着的记 warn、返回 false）。
+- @aalis/runtime：配置热重载与保存插件配置改用 `reload`。运行配置没变的保存照旧不重载（激活失败的照旧重载一次），插件正在关时也不等它关完；这样的保存对卸载途中、配置段还在的实例（主实例，以及配置段还没删掉的后缀实例）也照写配置文档（原先拒收），运行配置变了的照旧拒收。等着卸载的后缀实例（配置段已不在）拒收保存。配置热重载与运行配置变了的保存都等 `reload`（在跑的这一次关完、新的这一次落定），给还没登记的实例保存配置（新建实例）与热重载都等新登记的实例这一次初始化落定，都没有时限：有实例的 `apply` 或清理不返回时，这次保存一直不返回，热重载不记「配置热重载完成」、也不发 `host-config:changed`；原先关闭至多等清理宽限、激活超过阈值的转入后台，都接着往下走。
+- @aalis/plugin-webui-server：插件重载接口（`POST /api/plugins/:name/reload`）改用 `reload`；管理动作的回执在动作返回时读插件状态（不再等全部插件静下来），失败按失败说明认。
+- @aalis/plugin-mcp-client：工具 `mcp_set_server_enabled` 的说明与回执里「bounce」改为「重载」。
+
+### 只看站得住，提供者换人不重启使用方
+
+- @aalis/core（破坏性）：判断一个插件还能不能跑只看站得住：它每个 required 服务都要有一家站得住的提供者，宿主根登记的恒站得住，插件登记的要这个插件自己站得住，被定下要关的不算。既提供又 required 同一个服务的插件、只靠互相提供撑着的插件，它们之外那一家站得住的提供者离开时回到 `pending`，那一家回来后重新激活；原先只有管理动作拿掉那一家、此刻为它选中的又正是那一家时才这样；那一家自行撤回条目、因依赖丢失被拿下，或此刻为它选中的是它自己的条目时，它留在 `active`，实现里转调同名服务的，调用落到自己身上无限递归。
+- @aalis/core（破坏性）：管理动作拿掉提供者时，只有随之站不住的插件一起关；还有别家站得住的提供者的使用方不重启，提供者撤回之后它的调用打到剩下的那一家。原先此刻为它选中的那一家要走时，使用方也一起重启。提供者不经关闭、自行撤回条目而站不住的，在撤回之后被拿下。仍在初始化的也是：取消信号断开、显示 `deactivating`，等它的 `register` 随即返回，`apply` 之后成功返回也不转 `active`，关完回到 `pending`；原先它的初始化照常跑完，成功的先转 `active`、记「插件已激活」，下一轮才被拿下，`register` 等到那时才返回。
+- @aalis/plugin-user-relation：一轮关系图整理与事件去重在开头钉住此刻选中的 embedding 提供者，这一轮的向量都出自它，它中途撤回时这一轮抛错；原先中途换人后，后面的向量由另一家算。
+
+### 插件定义去掉 `provides`，提供者按服务登记与包清单认
+
+- @aalis/core（破坏性）：删插件定义的 `provides` 与它的核对：失败码 `provides-not-registered`、「登记了没声明」的提醒、`PluginStatusEntry.provides`。旧定义里写着的 `provides` 不再起作用。
+- @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加 `declaredProvides(name)`：那个插件的包清单（`package.json` 的 `aalis.service.provides`）声明要提供的服务，读不到包清单时为 `undefined`；新增 `declaredProvidesOf(manifest)`。
+- @aalis/runtime：插件来源实现 `declaredProvides`，包清单在登记时取定；`PluginDescriptor` 加 `manifest`。
+- @aalis/api-doctor（破坏性）：`unmetDependencies(status, bySeat, declared)` 改签名：一个服务有没有人提供，只数服务登记里宿主的根与 `active`、`activating` 的实例的条目；往下追提供者时，每个插件按包清单声明与它登记着的服务认，`active` 却没登记它声明的服务的，根是 `withdrawn`；新增 `servicesBySeat`、`liveSeats` 与类型 `ServicesBySeat`；包根不再导出 `PluginSnapshot`；删 `provides-not-registered` 的说明。`deactivating` 的插件带失败说明的按失败算追溯的根，不带的照等待中的往下追。
+- @aalis/api-webui（破坏性）：`PluginListItem` 删 `provides`，加 `declaredProvides`（包清单声明的，读不到时没有）、`providing`（此刻实际在提供的服务 → 登记条数，只数 `active`、`activating` 的实例）与 `waitingFor`。依赖图里插件的 `provides` 改为包清单声明的服务。
+- @aalis/plugin-webui-server：插件列表按上面的字段给；依赖图的「由谁提供」只认 `active`、`activating` 的实例与宿主的登记，写登记方的实例 id（原先写登记条目的 id），宿主写「宿主」；包清单的 `provides` 加 `webui-client`。
+- @aalis/plugin-webui-client：插件详情分「声明提供的服务」与「正在提供的服务」两栏，声明了却没有提供、在提供却没声明的分别写明；找某个服务的提供者先看正在提供的，再看声明的，声明了的那几家没在提供时写「没在提供」（原先写「没在运行」）。判会话服务在不在改看此刻有没有插件在提供会话协议，还在初始化、已经发布的也算，原先只认 `active` 的。宿主不提供插件来源时只认得出此刻在提供的：「会话服务未启用」的提示把没在跑的会话协议插件当成没装（链到市场），首页的「开始使用」选对话模型只列此刻在提供 llm 的。
+- @aalis/plugin-cli、@aalis/plugin-doctor、@aalis/plugin-agent、@aalis/plugin-package-manager、@aalis/plugin-webui-server：判缺依赖（plugin-webui-server 是插件列表、「需要处理」与管理动作回执里的缺什么、在等谁）、卸载会断掉谁、找激活失败的模型插件，改按服务登记与包清单声明认提供者，前三个各自新增可选依赖 `plugin-source`；宿主不提供插件来源时，只认得出各插件此刻登记着的服务。@aalis/plugin-package-manager 判卸载会断掉谁时，正在关的实例按马上会提供它包清单声明的服务算。
+- @aalis/plugin-package-manager（破坏性）：导出函数 `findServiceDependents(targetName, status, registry, declared)` 改签名：第三参由有提供者的服务名改为服务登记的查询面（内置能力 `services`），第四参按插件名给包清单声明的服务。`PackageManagerDeps` 删 `availableServices()` 与 `idle()`，加必填的 `services` 与 `declaredProvides(name)`。
+
+### core 公开面的其余改动
+
+- @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
+- @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记两行版本，先 `Aalis Runtime <版本>`，后 `Aalis Core <版本>`。
+- @aalis/core（破坏性）：交来的 logger（注入的或缺省的）原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；插件的 logger 是登记时派生的那一个，各次激活是同一个对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，缺省的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。
+- @aalis/core：`stop()` 先进入停机态、把在跑的插件与根一起定下要关，再记「正在停止...」：日志器回调里发起的管理动作一律返回 false，原先仍被接受。
+- @aalis/core：同一次激活以同一个条目 id 重复 `provide` 不再告警。
+- @aalis/core（破坏性，类型）：`ServiceInfo`（`services.inspect` 的条目）加必填的 `seat`：登记方的位次，宿主的根是空串，插件是它的实例 id。手写这个接口的对象（如测试里的替身）要补上才能通过类型检查。
+- @aalis/core（破坏性）：`plugins.watch` 的通知时机变了：一条登记被接受、一个管理动作改了登记的状态、服务变更、一次初始化落定、一次激活关完之后都通知，通知到时可能还有 `activating`、`deactivating` 的条目；原先每轮重算收敛后通知一次。停机开始之后不通知。
+
+### 去掉命令行子命令
+
+- @aalis/runtime（破坏性）：带指令名启动（`node index.mjs <指令> [参数]`）另起一次性实例执行指令的入口去掉；包根删 `tryDispatchSubcommand`，`HostArgs` 删 `rest`。启动命令只认 `--data`、`--profile`、`--init`、`--service`（`--` 照旧跳过），别的参数报「Unknown argument X: the start command takes --data, --profile, --init, --service」、以 2 退出、不启动（不认识的 `--` 参数原先也以 2 退出，报的是「Unknown host option X: host options before any subcommand are --data, --profile, --init, --service」）。数据目录没初始化时 stderr 的提示去掉「(before any subcommand)」。
+
+### 第一方插件把可选依赖改成必需
+
+清理或初始化里要靠的上游改声明成 required：上游没有站得住的提供者时这个插件不激活（留在 `pending`）；在跑的时候上游不再有站得住的提供者（如唯一的一家被停用、卸载、重载，或它自己被拿下），这个插件随之关掉，上游回来后重新激活，记在这一次激活里的状态从头开始（原先照常运行）；这个插件关完之前上游不开始关。
+
+- @aalis/plugin-agent（破坏性）：`message-archive` 改为必需，原先缺席时记一条 warn、新消息不写入记忆，这条 warn 去掉。
+- @aalis/plugin-adapter-onebot（破坏性）、@aalis/plugin-checkpoint（破坏性）：`memory` 改为必需。
+- @aalis/plugin-authority（破坏性）、@aalis/plugin-persona（破坏性）、@aalis/plugin-skills（破坏性）：`storage` 改为必需。plugin-authority 没在运行时（storage 没有提供者，或唯一的一家正在重载）指令与工具按没有守卫处理：需要更高等级或确认的一律拒绝；它从没激活过时宿主配置的 `network` 也没注入，只拦内网地址。原先没有 storage 照常激活，等级表为空，守卫与网络策略照常生效。
+- @aalis/plugin-trigger-laya（破坏性）：`message-archive` 改为必需。
+
+### 其余修复
+
+- @aalis/plugin-session-manager：自动生成的标题在模型返回时核对会话还在表里，不在就不写、不发 `session:updated`；原先写到已删的会话对象上并通知订阅方。
+- @aalis/plugin-webui-server：会话管理不在时不认领 `webui` 平台的出站消息，原先照样认领：消息存档在时把该发到房间的消息记成已送达，不在时回执失败。
+- @aalis/plugin-webui-server：启动日志里 token 的说明照实说：没有持久化时写「token 尚未持久化，仅本次启动有效」；「token 来自配置 fixedToken」只在真用了配置里的 token 时说；「首次访问 URL」那一条不再预告 access.txt，写成了另有一条给出位置；写不成时，没有 storage 的提示启用提供 storage 的插件后重启。
+- @aalis/runtime：文件日志写不进去时经日志中枢记一条 error「日志文件 X 写不进去（错误码）：这期间的日志不在文件里。同样的失败不再提示」，同一种失败只记一条；原先静默丢弃。
+
+### 只去掉 `provides` 声明的包
+
+- @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp、@aalis/plugin-code-sandbox-os、@aalis/plugin-contributions、@aalis/plugin-cron-engine、@aalis/plugin-embedding-ollama、@aalis/plugin-embedding-openai、@aalis/plugin-events、@aalis/plugin-hooks、@aalis/plugin-i18n、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama、@aalis/plugin-llm-openai、@aalis/plugin-media、@aalis/plugin-memory-inmemory、@aalis/plugin-memory-mongodb、@aalis/plugin-memory-sqlite、@aalis/plugin-reach、@aalis/plugin-session-settings、@aalis/plugin-storage-local、@aalis/plugin-todo-list、@aalis/plugin-tool-session、@aalis/plugin-vectorstore-flat、@aalis/plugin-vectorstore-lancedb、@aalis/plugin-websearch-serper：插件定义去掉 `provides`，其余只改注释或 README 里的说法，行为不变。
+
+### 只改注释的包
+
+- @aalis/api-agent、@aalis/api-commands、@aalis/api-host-restart、@aalis/api-package-manager、@aalis/api-process、create-aalis、create-aalis-plugin、@aalis/plugin-draw、@aalis/plugin-image-sender、@aalis/plugin-memory-history、@aalis/plugin-prompt-budget、@aalis/plugin-tool-browser、@aalis/plugin-tool-system：只改注释或 README 里的说法，行为与生成内容不变。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

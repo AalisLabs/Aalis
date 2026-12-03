@@ -363,7 +363,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
       return process.exit(exitCode);
     })();
   };
-  // 插件请宿主关机（如 /shutdown）与终止信号走同一条停机，受停机的等待上限管，停完以 0 退出。下一个微任务里才开始，不在调用方的栈上
+  // 插件请宿主关机（如 /shutdown）与终止信号走同一条停机，受停机的等待上限管，停完或到上限都以 0 退出。下一个微任务里才开始，不在调用方的栈上
   host.provide.use(hostShutdown, { shutdown: () => queueMicrotask(() => shutdown(0)) }, { exclusive: true });
   // 停机要等插件收尾，停机途中再按 Ctrl+C 不打断它（npm start 一次 Ctrl+C 本就送来两个 SIGINT）。要立即退出改按 Ctrl+\：
   // 不接 SIGQUIT，按默认动作当场结束，卡住的事件循环也拦不住；Windows 上对应的是 Ctrl+Break（SIGBREAK）。

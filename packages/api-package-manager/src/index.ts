@@ -25,7 +25,7 @@ export interface PackageManagerService {
    */
   uninstall(pluginName: string, options?: UninstallOptions): Promise<{ ok: boolean; message: string | TextRef }>;
   /**
-   * 卸载 name 会打断哪些插件：name 正在提供（它的某个实例登记着）或马上就提供（它有实例在激活，或 pending 而只是在等，按
+   * 卸载 name 会打断哪些插件：name 正在提供（它的某个实例登记着）或马上就提供（它有实例在激活、正在关，或 pending 而只是在等，按
    * api-doctor 的共享判据；会提供什么按包清单的声明）的某服务没有别的登记方（宿主的根或别的插件）在提供，而它们 required
    * 该服务（已禁用的不算）；name 的实例都没在提供、也不会马上提供时（失败、停用、pending 而缺服务、在运行却没登记）卸掉它
    * 断不了谁，为空。卸载闸与市场的卸载前预警共用这一份判定。name 是插件名，即包名；这个名字被宿主直接登记的插件占着时卸的
