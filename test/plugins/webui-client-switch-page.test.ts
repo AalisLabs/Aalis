@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLIENT_SWITCH_SCRIPT,
-  CLIENT_SWITCH_TEXTS,
+  clientSwitchTexts,
   renderClientSwitchPage,
 } from '../../packages/plugin-webui-server/src/client-switch-page.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
@@ -13,7 +13,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 // 若将来重命名 /api/services 或 .../prefer 接口，本测试会提醒同步更新本页。
 // ════════════════════════════════════════════════════════════
 
-const html = renderClientSwitchPage(toSource(CLIENT_SWITCH_TEXTS));
+const html = renderClientSwitchPage(toSource(clientSwitchTexts('Aalis')));
 
 describe('renderClientSwitchPage', () => {
   it('是一份完整的 HTML 文档', () => {

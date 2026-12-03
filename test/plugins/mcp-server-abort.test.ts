@@ -44,7 +44,7 @@ function probeTools() {
 describe('mcp-server 交给工具的中止信号', () => {
   it('客户端取消这次调用：信号断开', async () => {
     const { seen, service } = probeTools();
-    const server = buildMcpServer(service as never, { toolGroups: [], allowRestricted: false });
+    const server = buildMcpServer(service as never, { toolGroups: [], allowRestricted: false }, 'aalis');
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'zz-client', version: '0.0.1' }, { capabilities: {} });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

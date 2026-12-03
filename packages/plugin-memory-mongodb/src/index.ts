@@ -1,4 +1,4 @@
-import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
+import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import {
   type MemoryService,
   type MetadataEntry,
@@ -451,11 +451,11 @@ export async function openAndProvide(
   client: MongoClient,
   mongoConfig: MongoMemoryConfig,
   { logger, lifecycle, provide }: Omit<Caps, 'config' | 'paths'>,
-  /** 本次激活所在的数据目录（宿主经 host-paths 给出；宿主不提供时不做归属检查） */
-  owner?: Pick<HostPaths, 'data' | 'profile'>,
+  /** 本次激活所在的应用与数据目录（宿主经 host-paths 给出；宿主不提供时按缺省的应用名，不做归属检查） */
+  owner?: Pick<HostPaths, 'name' | 'data' | 'profile'>,
 ): Promise<void> {
   const { suffix } = parseInstanceId(lifecycle.use.id);
-  const database = mongoConfig.database || deriveDatabase(owner?.profile, suffix);
+  const database = mongoConfig.database || deriveDatabase(owner ?? DEFAULT_APP_NAMES, suffix);
   if (Buffer.byteLength(database) > 63) {
     throw configError(t('databaseTooLong', { database, instance: lifecycle.use.id }));
   }
@@ -528,13 +528,14 @@ export async function openAndProvide(
 }
 
 /**
- * 库名留空时的派生：主数据目录 aalis，profile 数据目录 aalis_<p>，带后缀的实例再加后缀（aalis-b、aalis_<p>_b）。
- * profile 只含小写字母、数字与连字符，不含下划线：profile 与后缀之间用下划线接，两段拆得开，
- * profile test-b 的主实例（aalis_test-b）与 profile test 的 :b 实例（aalis_test_b）不会撞名。
+ * 库名留空时的派生，以应用名开头（下面以缺省的 aalis 为例）：主数据目录 aalis，profile 数据目录 aalis_<p>，带后缀的实例
+ * 再加后缀（aalis-b、aalis_<p>_b）。应用名只含小写字母与数字；profile 只含小写字母、数字与连字符，不含下划线：profile
+ * 与后缀之间用下划线接，两段拆得开，profile test-b 的主实例（aalis_test-b）与 profile test 的 :b 实例（aalis_test_b）
+ * 不会撞名。
  */
-function deriveDatabase(profile: string | undefined, suffix: string | undefined): string {
-  if (profile === undefined) return suffix ? `aalis-${suffix}` : 'aalis';
-  return suffix ? `aalis_${profile}_${suffix}` : `aalis_${profile}`;
+function deriveDatabase({ name, profile }: Pick<HostPaths, 'name' | 'profile'>, suffix: string | undefined): string {
+  if (profile === undefined) return suffix ? `${name}-${suffix}` : name;
+  return suffix ? `${name}_${profile}_${suffix}` : `${name}_${profile}`;
 }
 
 /**

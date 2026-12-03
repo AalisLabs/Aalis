@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import type {} from '../../packages/api-host-config/src/index.js';
@@ -6,6 +8,7 @@ import type {} from '../../packages/api-session-settings/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
+import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { fakeTty } from '../helpers/tty.js';
 
@@ -26,8 +29,8 @@ afterEach(async () => {
 });
 
 describe('终端显示的人设名', () => {
-  /** 启动终端界面；返回发一条回复之后的最后一帧（去掉控制序列）与收到的人设选项 */
-  async function terminal(getPersonaName: (options?: PersonaSessionOptions) => string) {
+  /** 启动终端界面；返回发一条回复之后的最后一帧（去掉控制序列）与收到的人设选项。给了 displayName 时宿主提供 host-paths */
+  async function terminal(getPersonaName: (options?: PersonaSessionOptions) => string, displayName?: string) {
     const writes: string[] = [];
     vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
       writes.push(String(chunk));
@@ -37,6 +40,8 @@ describe('终端显示的人设名', () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     provideGateway(app);
+    if (displayName !== undefined)
+      provideHostPaths(app, join(tmpdir(), 'cli-persona-name-unused'), undefined, 'zz', displayName);
     cleanups.push(() => app.stop());
     const host = app.bind({ provide, events });
     const asked: Array<PersonaSessionOptions | undefined> = [];
@@ -73,6 +78,14 @@ describe('终端显示的人设名', () => {
     const { frame } = await terminal(() => '');
     expect(frame()).toContain('✦ Aalis');
     expect(frame()).toContain('Aalis · -');
+  });
+
+  it('宿主给了显示名：头部、欢迎行与卡没取名时的署名都写它', async () => {
+    const { frame } = await terminal(() => '', '<显示名>');
+    expect(frame()).toContain('✦ <显示名>');
+    expect(frame()).toContain('欢迎使用 <显示名>。');
+    expect(frame()).toContain('<显示名> · -');
+    expect(frame()).not.toContain('Aalis');
   });
 
   it('会话设置或宿主配置变了：立即按新的名字重绘', async () => {

@@ -16,7 +16,7 @@ import {
 } from 'react';
 import { Link, matchPath, Outlet, useLocation, useNavigate } from 'react-router';
 import { Badge } from '../components/Badge';
-import { PRODUCT } from '../connection';
+import { appDisplayName } from '../connection';
 import { useAttention } from '../health/attention';
 import { shortcutLabel, shortcutOf } from '../keys';
 import { text, tr } from '../language';
@@ -162,10 +162,10 @@ export function Shell() {
     [drawer, toggle, change, widths, save],
   );
 
-  // 标签页标题前的数：「需要处理」加「我的」区完成未读的会话，都为 0 时只有产品名
+  // 标签页标题前的数：「需要处理」加「我的」区完成未读的会话，都为 0 时只有应用的显示名
   const count = attention + unread;
   useEffect(() => {
-    document.title = count > 0 ? `(${count}) ${PRODUCT}` : PRODUCT;
+    document.title = count > 0 ? `(${count}) ${appDisplayName()}` : appDisplayName();
   }, [count]);
 
   // 抽屉里的左栏点了会话、换了地址就收回

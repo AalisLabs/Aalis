@@ -23,6 +23,7 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
+    paths: optional(hostPaths),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -46,7 +47,7 @@ export default definePlugin({
 
 ## 角色卡格式
 
-人设以 YAML 文件定义，放在存储的内容目录 `self:/persona/`（`caps.storage.use.content`，即数据目录的 `self/persona`）下，目录不能配置；文件名（不含 `.yaml` / `.yml` 后缀）即会话设置 `persona` 的取值。主卡是 `default`（`default.yaml`），会话没设人设、或设的卡找不到时用它；目录里没有 `default.yaml`（或它解析失败）时，主卡是内置的默认角色。存储是必需依赖：有存储在场插件才激活，激活时扫完该目录才发布人设服务、挂钩子。插件监听该目录（需存储支持 watch），文件变化后自动重新加载；选中的存储换成另一家时，在新的一家上重挂监听并重新扫描；没有别的存储可用时，存储提供者重启或改配置会让本插件先停下，存储回来后重新激活；各会话的角色状态（`statePersistence`）记在这次激活里，重新激活后从头开始。
+人设以 YAML 文件定义，放在存储的内容目录 `self:/persona/`（`caps.storage.use.content`，即数据目录的 `self/persona`）下，目录不能配置；文件名（不含 `.yaml` / `.yml` 后缀）即会话设置 `persona` 的取值。主卡是 `default`（`default.yaml`），会话没设人设、或设的卡找不到时用它；目录里没有 `default.yaml`（或它解析失败）时，主卡是内置的默认角色，名字是应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。存储是必需依赖：有存储在场插件才激活，激活时扫完该目录才发布人设服务、挂钩子。插件监听该目录（需存储支持 watch），文件变化后自动重新加载；选中的存储换成另一家时，在新的一家上重挂监听并重新扫描；没有别的存储可用时，存储提供者重启或改配置会让本插件先停下，存储回来后重新激活；各会话的角色状态（`statePersistence`）记在这次激活里，重新激活后从头开始。
 
 ```yaml
 name: Alice

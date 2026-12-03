@@ -256,7 +256,7 @@ describe('「后台」标签', () => {
         label: 'draw_image',
         status: 'aborted',
         endedAt: AT + 1000,
-        reason: 'Aalis 重启时还在跑',
+        reason: '应用重启时还在跑',
       }),
     ];
     app = await renderApp('/s/s1/background', handlers({ tasks }));
@@ -265,7 +265,7 @@ describe('「后台」标签', () => {
     expect(row('http_download').textContent).toContain('失败');
     expect(within(row('http_download')).getByText('连接被拒绝').getAttribute('data-status')).toBe('failed');
     expect(row('draw_image').textContent).toContain('已中断');
-    expect(row('draw_image').textContent).toContain('Aalis 重启时还在跑');
+    expect(row('draw_image').textContent).toContain('应用重启时还在跑');
   });
 
   it('命令行：等宽单行、过长时中间省略，悬停与点开看全；工作目录写最后两级；在跑的耗时实时走；别的种类写工具名', async () => {

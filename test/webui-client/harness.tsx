@@ -288,14 +288,16 @@ export function restCalls(): Array<FakeRequest & { path: string }> {
 /**
  * 在 url 上渲染整个前端，等界面画出来、会话连接握手完成；rest 是假的 REST 回应。url 给成几条时，前面的是打开页面之前就有的
  * 历史。page 是服务端写进页面的语言块：缺省照 GET /api/i18n/languages 的回应，false 是没有这一块（直接打开 /index.html、
- * 开发模式）
+ * 开发模式）；displayName 是入口页 application-name 里的显示名，缺省是入口文件里写的那个
  */
 export async function renderApp(
   url: string | string[],
   handlers: FakeHandlers,
   rest?: FakeRest,
-  { page }: { page?: PageLanguage | false } = {},
+  { page, displayName = 'Aalis' }: { page?: PageLanguage | false; displayName?: string } = {},
 ): Promise<Harness> {
+  const nameTag = Object.assign(document.createElement('meta'), { name: 'application-name', content: displayName });
+  document.head.append(nameTag);
   const routes = stubRest(rest);
   const written = page === undefined ? pageLanguageOf(routes['/api/i18n/languages']) : page;
   if (written) {
@@ -347,6 +349,7 @@ export async function renderApp(
       setLanguage({ chain: [], timeZone: 'UTC', packs: new Map() });
       document.documentElement.lang = '';
       document.getElementById(PAGE_LANGUAGE_ID)?.remove();
+      nameTag.remove();
     },
   };
 }

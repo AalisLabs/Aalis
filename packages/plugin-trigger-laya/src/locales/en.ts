@@ -53,7 +53,7 @@ export default defineLocale<Source>()({
     'sidecar restarting ({seconds}s so far; it exited {count, plural, one {once} other {# times in a row}} before)',
   restarting: '{reason}, restarting in {wait}s ({count} in a row)',
   external:
-    'the sidecar is not managed by this plugin: another sidecar was already running on the port before the first launch; to have this plugin manage it, stop that one first (uninstall it if it is a system service), then restart Aalis or switch the trigger preference away and back',
+    'the sidecar is not managed by this plugin: another sidecar was already running on the port before the first launch; to have this plugin manage it, stop that one first (uninstall it if it is a system service), then restart this application or switch the trigger preference away and back',
   blind:
     '{count} of the last {total} messages with images had only image pointers and no content descriptions when judged: “Image recognition → Recognize images on arrival” is off in “Multimodal media recognition” (vision.recognizeOnArrival), or no recognition model is available',
   notManaged: 'not managing the sidecar: {problem}',

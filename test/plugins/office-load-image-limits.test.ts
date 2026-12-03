@@ -188,6 +188,7 @@ describe('doc_add_image / ppt_add_image：嵌不进的格式明确报错', () =>
       sessions,
       storageWith(files).storage,
       'data:/docs',
+      'Aalis',
     );
     return out;
   }
@@ -233,7 +234,7 @@ describe('doc_add_image / ppt_add_image：下载随这次调用中止', () => {
     const onRegister = (t: Omit<RegisteredTool, 'pluginName'>) => {
       out[t.definition.function.name] = t;
     };
-    register(stubBoundTools({ onRegister }), sessions, noStorage, 'data:/docs');
+    register(stubBoundTools({ onRegister }), sessions, noStorage, 'data:/docs', 'Aalis');
     const ctx = toolContext({ sessionId: 's' });
     const { docId } = JSON.parse((await out[create].handler({ filename }, ctx)) as string);
     if (name === 'ppt_add_image') await out.ppt_add_slide.handler({ docId }, ctx);

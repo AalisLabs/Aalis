@@ -14,7 +14,7 @@ import { servicesBySeat } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hostConfig } from '@aalis/api-host-config';
 import { hostLogs } from '@aalis/api-host-logs';
-import { hostPaths } from '@aalis/api-host-paths';
+import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { i18n } from '@aalis/api-i18n';
 import { llm, modelRefOf, resolveLLMModel } from '@aalis/api-llm';
@@ -70,9 +70,9 @@ import { ADMIN_PATH, createAdminChannel } from './admin-channel.js';
 import { blockedStatus, createAttention } from './attention.js';
 import { createAuthSystem, isHostName, openBrowser, originAllowed } from './auth.js';
 import { collectLocalPackageDeps, type DiscoveryEnv, discoverClients, pickFreshClients } from './client-discovery.js';
-import { CLIENT_SWITCH_SCRIPT, CLIENT_SWITCH_TEXTS, renderClientSwitchPage } from './client-switch-page.js';
+import { CLIENT_SWITCH_SCRIPT, clientSwitchTexts, renderClientSwitchPage } from './client-switch-page.js';
 import { createRouteGate } from './gate.js';
-import { pageLanguageOf, withPageLanguage } from './html.js';
+import { pageLanguageOf, withAppName, withPageLanguage } from './html.js';
 import { createLayoutStore } from './layout.js';
 import { createLocalizer } from './localize.js';
 import { logMatcher, parseLogFilter } from './logs.js';
@@ -283,6 +283,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   const storage = caps.storage.use;
   // 给人看的文字按全局层的语言渲染（localize.ts）：回应、登录页与恢复页、access.txt
   const localizer = createLocalizer(caps.i18n, logger.use);
+  /** 应用名与显示名：宿主经 host-paths 给出，不提供时按缺省 */
+  const names = caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES;
   /** 多语言路由与插件前端的字典要的：i18n、语言包的来源与全局层的语言链 */
   const i18nDeps = { i18n: caps.i18n, contributions: caps.contributions, localizer };
 
@@ -309,7 +311,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   /** 返回是否真的写成了：调用方据此决定能不能宣称「凭据已写入」。说明行按全局层的语言写 */
   async function writeAccessFile(url: string): Promise<boolean> {
     const lines = textLines([
-      t('accessTitle'),
+      t('accessTitle', { app: names.displayName }),
       t('accessGenerated', { time: new Date().toISOString() }),
       t('accessMode', { mode: uiConfig.tokenMode }),
       '',
@@ -359,7 +361,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 读写 token 期间本实例可能已被定下要关（reload、disable、unload）：不再往下登记与监听，否则它成了占着端口的旧实例，
   // 接手的新实例 listen 报 EADDRINUSE，禁用之后端口照样应答
   lifecycle.use.signal.throwIfAborted();
-  const auth = createAuthSystem(authToken, localizer, [uiConfig.host, ...uiConfig.allowedHosts]);
+  const auth = createAuthSystem(authToken, localizer, [uiConfig.host, ...uiConfig.allowedHosts], names);
 
   const expressApp = express();
   // 回应里的文字按全局层的语言渲染：中间件最早挂上，之后的路由与中间件回的 JSON 都经过它
@@ -968,7 +970,7 @@ async function startWebuiServer(caps: Caps): Promise<void> {
   // 闸的 POST /api/services/webui-client/prefer，本页零新增后端逻辑（见 client-switch-page.ts）。
   // 注册在 SPA 兜底之前，故 `/__clients` 被本路由先接走、不落到前端 index.html。
   route(expressApp, 'GET /__clients', (_req, res) => {
-    const text = localizer.render(CLIENT_SWITCH_TEXTS);
+    const text = localizer.render(clientSwitchTexts(names.displayName));
     res.type('html').send(renderClientSwitchPage({ ...text, lang: pageLanguageOf(text.lang, localizer.languages()) }));
   });
   route(expressApp, 'GET /__clients.js', (_req, res) => {
@@ -994,7 +996,8 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       // 每次再验证：页面随全局层的语言变
       const lang = pageLanguageOf(localizer.render(t('pageLanguage')), localizer.languages());
       res.set('Cache-Control', 'public, max-age=0');
-      res.type('html').send(withPageLanguage(readFileSync(indexPath, 'utf-8'), lang, interfaceLanguage(localizer)));
+      const html = withPageLanguage(readFileSync(indexPath, 'utf-8'), lang, interfaceLanguage(localizer));
+      res.type('html').send(withAppName(html, names.displayName));
     } else {
       res.status(404).json({ error: t('noClient') });
     }

@@ -21,6 +21,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { missingConfigError } from '../../packages/schema-config/src/index.js';
 import { catalogEntries, defineTexts, fingerprint, TextError } from '../../packages/schema-i18n/src/index.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
+import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS, provideEvents } from '../fixtures/hubs.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
 import { freePort, waitListening } from '../helpers/net.js';
@@ -299,6 +300,8 @@ interface SetupOptions {
   index?: string;
   /** 前端目录里随前端打包的字典文件的内容 */
   clientTexts?: string;
+  /** 给了就由宿主提供 host-paths，应用名与显示名是这两个；不给时 host-paths 缺席 */
+  host?: { name: string; displayName: string };
 }
 
 async function setup({
@@ -309,6 +312,7 @@ async function setup({
   written,
   index,
   clientTexts,
+  host,
 }: SetupOptions = {}) {
   const port = await freePort();
   const quiet = () => {};
@@ -354,6 +358,11 @@ async function setup({
     },
   });
   const setLanguage = provideHostLanguage(app, language, { [OWNER]: { blob: FORGED } });
+  if (host) {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-webui-i18n-host-')));
+    dirs.push(home);
+    provideHostPaths(app, home, home, host.name, host.displayName);
+  }
   app.bind({ provide }).provide.use(storage, memoryStorage(written ?? new Map()));
   if (index !== undefined) {
     const dir = clientDir(index, clientTexts);
@@ -398,7 +407,7 @@ async function setup({
         ...init,
         headers: {
           ...(browser ? BROWSER : {}),
-          cookie: [`aalis_webui_token=${TOKEN}`, ...(browser ? [BROWSER.cookie] : [])].join('; '),
+          cookie: [`${host?.name ?? 'aalis'}_webui_token=${TOKEN}`, ...(browser ? [BROWSER.cookie] : [])].join('; '),
           ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
           ...(init.headers as Record<string, string> | undefined),
         },
@@ -710,6 +719,45 @@ describe('webui-server 自己的文字按全局层的语言', () => {
     const lines = written.get('data:/webui/access.txt')?.split('\n') ?? [];
     expect(lines[0]).toBe(title);
     expect(lines).toContain(`${login}http://127.0.0.1:${port}/?token=${TOKEN}`);
+  });
+});
+
+describe('应用名与显示名', () => {
+  // 显示名里放 HTML 的特殊字符与字符串替换的 $&：写进页面的都要转义，替换时不被当成替换模式
+  const HOST = { name: 'zz', displayName: '<甲>$&' };
+  const SHOWN = '&lt;甲&gt;$&amp;';
+  // 入口文件里 meta 写的不是显示名，看得出服务端有没有写进去；标题是前端自己的，服务端不动
+  const entry =
+    '<!doctype html><html><head><title>前端的标题</title><meta name="application-name" content="入口文件里的"></head></html>';
+
+  it('宿主给了：登录页与恢复页的标题、前端入口的 application-name、access.txt 首行写显示名，前端的标题不动；登录 cookie 按应用名', async () => {
+    const written = new Map<string, string>();
+    const { request, anonymous, port } = await setup({ host: HOST, index: entry, written });
+    const login = await (await anonymous()).text();
+    expect(login).toContain(`<title>${SHOWN} WebUI 登录</title>`);
+    expect(login).toContain(`<h1>${SHOWN} WebUI</h1>`);
+    expect(await (await request('/')).text()).toBe(
+      `<!doctype html><html lang="zh-CN"><head><title>前端的标题</title><meta name="application-name" content="${SHOWN}">` +
+        `<script type="application/json" id="${PAGE_LANGUAGE_ID}">${JSON.stringify({
+          chain: ['zh-CN'],
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        })}</script></head></html>`,
+    );
+    expect(await (await request('/__clients')).text()).toContain(`<title>切换前端 · ${SHOWN}</title>`);
+    await vi.waitFor(() => expect(written.has('data:/webui/access.txt')).toBe(true));
+    expect(written.get('data:/webui/access.txt')?.split('\n')[0]).toBe('# <甲>$& WebUI 访问凭据（自动生成）');
+    const signIn = await fetch(`http://127.0.0.1:${port}/?token=${TOKEN}`, { redirect: 'manual' });
+    expect(signIn.headers.get('set-cookie')).toMatch(/^zz_webui_token=/);
+  });
+
+  it('宿主不提供 host-paths：按缺省，应用名 aalis、显示名 Aalis', async () => {
+    const { request, anonymous, port } = await setup({ index: entry });
+    expect(await (await anonymous()).text()).toContain('<h1>Aalis WebUI</h1>');
+    expect(await (await request('/')).text()).toContain(
+      '<title>前端的标题</title><meta name="application-name" content="Aalis">',
+    );
+    const signIn = await fetch(`http://127.0.0.1:${port}/?token=${TOKEN}`, { redirect: 'manual' });
+    expect(signIn.headers.get('set-cookie')).toMatch(/^aalis_webui_token=/);
   });
 });
 

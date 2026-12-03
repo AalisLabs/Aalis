@@ -16,7 +16,7 @@ export default definePlugin({
   name: '@aalis/plugin-mcp-server',
   displayName: 'MCP 服务端',
   subsystem: 'tools',
-  uses: { tools, logger, lifecycle, config },
+  uses: { tools, logger, lifecycle, config, paths: optional(hostPaths) },
   apply(caps) { /* 见源码 */ },
 });
 ```
@@ -92,6 +92,7 @@ MCP 协议不传 session / user 概念，server 每次调用注入合成 `ToolCa
 
 - `@modelcontextprotocol/sdk` ^1.29.0
 - uses required: `tools`
+- uses optional: `paths`（`@aalis/api-host-paths`）：自报的服务端名字是 `<应用名>-mcp-server`（宿主不提供时应用名是 `aalis`）
 
 ## 已知限制
 

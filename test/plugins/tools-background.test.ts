@@ -746,7 +746,7 @@ describe('停止、撤回、停用与会话删除', () => {
     expect(w.runs[0].ctx.signal?.aborted).toBe(true);
     expect(w.tasks.list()[0]).toMatchObject({
       status: 'aborted',
-      reason: { source: 'Aalis 停止或工具注册表停用时还在跑' },
+      reason: { source: '应用停止或工具注册表停用时还在跑' },
     });
     expect(store.saved()?.tasks[0]).toMatchObject({ status: 'aborted' });
     w.runs[0].finish();
@@ -874,7 +874,7 @@ describe('落盘', () => {
     ...over,
   });
 
-  it('读回时还在跑的落成 aborted（原因写 Aalis 重启时还在跑），结束的保持原来的结局；坏条目丢掉并告警', async () => {
+  it('读回时还在跑的落成 aborted（原因写应用重启时还在跑），结束的保持原来的结局；坏条目丢掉并告警', async () => {
     const w = world();
     const store = memoryStore({
       tasks: [
@@ -885,7 +885,7 @@ describe('落盘', () => {
     });
     await w.tasks.restore(ownView(store.service, 'tools'));
     expect(w.tasks.list().map(t => [t.id, t.status, toSource(t.reason)])).toEqual([
-      ['bg_old_1', 'aborted', 'Aalis 重启时还在跑'],
+      ['bg_old_1', 'aborted', '应用重启时还在跑'],
       ['bg_old_2', 'completed', undefined],
     ]);
     expect(w.tasks.list()[0].endedAt).toBe(2_000);

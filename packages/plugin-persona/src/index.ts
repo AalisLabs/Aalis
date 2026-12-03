@@ -3,6 +3,7 @@ import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging �
 import { contributions as contributionsCap } from '@aalis/api-contributions';
 import { hooks as hooksCap } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
+import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import type {} from '@aalis/api-memory'; // 本包唯一的 declaration merging 激活点（memory:clear 钩子与 memory:clear-type 贡献点）——删掉会丢键类型，不可删
 import { type PersonaService, type PersonaSessionOptions, persona } from '@aalis/api-persona';
 import { getPlatformSelfIdentity, platform as platformService, sessionTypeLabel } from '@aalis/api-platform';
@@ -485,6 +486,8 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
+  /** 找不到主卡时内置默认角色的名字是应用的显示名；缺席时按缺省 */
+  paths: optional(hostPaths),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -616,7 +619,7 @@ async function run(caps: Caps): Promise<void> {
     logger.use.info(`已加载角色卡: ${card.name} (${found.uri})`);
   } else {
     card = {
-      name: 'Aalis',
+      name: (caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES).displayName,
       description: '一个友好的 AI 助手',
       prompt: '请友好、专业地与用户交流。',
     };

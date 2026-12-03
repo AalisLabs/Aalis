@@ -15,6 +15,7 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { type ToolCallRequest, type ToolService, tools as toolsService } from '@aalis/api-tools';
 import {
   type BoundOf,
@@ -22,6 +23,7 @@ import {
   definePlugin,
   lifecycle as lifecycleService,
   logger as loggerService,
+  optional,
 } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
@@ -89,10 +91,12 @@ const uses = {
   logger: loggerService,
   lifecycle: lifecycleService,
   config: configService,
+  /** 自报的名字按应用名派生；缺席时按缺省 */
+  paths: optional(hostPaths),
 };
 type Caps = BoundOf<typeof uses>;
 
-async function run({ tools, logger, lifecycle, config: rawConfig }: Caps): Promise<void> {
+async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps): Promise<void> {
   const config: Config = parseConfig(configSchema, rawConfig.use, logger.use);
   if (!config.bind.trim()) throw configError(t('bindEmpty'));
 
@@ -147,7 +151,7 @@ async function run({ tools, logger, lifecycle, config: rawConfig }: Caps): Promi
       const transport = new SSEServerTransport('/messages', res);
       currentTransport = transport;
 
-      mcpServer = buildMcpServer(toolService, config);
+      mcpServer = buildMcpServer(toolService, config, (paths.present ? paths.use : DEFAULT_APP_NAMES).name);
       await mcpServer.connect(transport);
       logger.use.info('MCP client 已通过 SSE 连接');
 
@@ -205,12 +209,16 @@ async function run({ tools, logger, lifecycle, config: rawConfig }: Caps): Promi
 }
 
 /**
- * 构造一个 MCP server 实例并装好 ListTools / CallTool 路由。
+ * 构造一个 MCP server 实例并装好 ListTools / CallTool 路由，自报的名字是 `<name>-mcp-server`（name 是应用名）。
  * 不绑定 transport；调用方负责 `server.connect(transport)`。
  * 导出以便集成测试通过 InMemoryTransport 直连，避开 HTTP/SSE 层。
  */
-export function buildMcpServer(tools: ToolService, config: Pick<Config, 'allowRestricted' | 'toolGroups'>): McpServer {
-  const server = new McpServer({ name: 'aalis-mcp-server', version: '0.1.0' }, { capabilities: { tools: {} } });
+export function buildMcpServer(
+  tools: ToolService,
+  config: Pick<Config, 'allowRestricted' | 'toolGroups'>,
+  name: string,
+): McpServer {
+  const server = new McpServer({ name: `${name}-mcp-server`, version: '0.1.0' }, { capabilities: { tools: {} } });
 
   // 暴露策略（allowRestricted + toolGroups 白名单）：ListTools 与 CallTool 必须共用同一谓词，
   // 否则分组限制只在发现期生效、执行期可被知道工具名的 client 绕过。

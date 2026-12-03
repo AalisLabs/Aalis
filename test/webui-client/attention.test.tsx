@@ -501,7 +501,7 @@ describe('插件详情', () => {
 });
 
 describe('标签页标题', () => {
-  it('产品名前面是「需要处理」的数加工作区里完成未读的会话数（不在会话区时也算）；都为 0 时只有产品名', async () => {
+  it('显示名前面是「需要处理」的数加工作区里完成未读的会话数（不在会话区时也算）；都为 0 时只有显示名', async () => {
     let items = ITEMS;
     const mine = [summary('s1', { unread: true }), summary('s2'), summary('s3', { unread: true })];
     app = await renderApp(
@@ -510,12 +510,13 @@ describe('标签页标题', () => {
         'sessions/list': lists(p => (p.section === 'owner' ? mine : [])),
       },
       rest(() => ({ items })),
+      { displayName: '示例应用' },
     );
-    await vi.waitFor(() => expect(document.title).toBe('(9) Aalis'));
+    await vi.waitFor(() => expect(document.title).toBe('(9) 示例应用'));
 
     items = [];
     act(() => FakeWebSocket.at('/admin').push({ type: 'attention.changed' }));
-    await vi.waitFor(() => expect(document.title).toBe('(2) Aalis'));
+    await vi.waitFor(() => expect(document.title).toBe('(2) 示例应用'));
 
     act(() =>
       server().notify('sessions/changed', {
@@ -525,6 +526,6 @@ describe('标签页标题', () => {
         workspaces: [HOME_WORKSPACE],
       }),
     );
-    expect(document.title).toBe('Aalis');
+    expect(document.title).toBe('示例应用');
   });
 });

@@ -247,7 +247,7 @@ describe('plugin-tools 的转后台接线', () => {
     await w.app.plugins.unload(toolsPlugin.name);
     const saved = JSON.parse(files.get(FILE) ?? '{}') as { tasks: Array<Record<string, unknown>> };
     expect(saved.tasks.map(t => [t.label, t.status, t.reason])).toEqual([
-      ['zz_kept', 'aborted', expect.objectContaining({ source: 'Aalis 停止或工具注册表停用时还在跑' })],
+      ['zz_kept', 'aborted', expect.objectContaining({ source: '应用停止或工具注册表停用时还在跑' })],
     ]);
   });
 

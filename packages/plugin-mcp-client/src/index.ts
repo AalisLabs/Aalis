@@ -14,6 +14,7 @@
  */
 
 import { type HostConfig, hostConfig as hostConfigService } from '@aalis/api-host-config';
+import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
 import { takenBackgroundParams, tools as toolsService, wrapUntrustedContent } from '@aalis/api-tools';
 import { type BoundWebui, webuiServer } from '@aalis/api-webui';
@@ -50,6 +51,8 @@ interface Caps {
   config: ServiceSelection<Readonly<Record<string, unknown>>>;
   hostConfig: ServiceSelection<HostConfig>;
   webui: ServiceSelection<BoundWebui>;
+  /** 握手时自报的名字按应用名派生；缺席时按缺省 */
+  paths: ServiceSelection<HostPaths>;
 }
 
 const configSchema = defineConfig({
@@ -329,7 +332,8 @@ async function connectServer(caps: Caps, spec: ServerSpec): Promise<void> {
     env: spec.env,
   });
 
-  const client = new Client({ name: 'aalis-mcp-client', version: '0.1.0' }, { capabilities: {} });
+  const { name } = caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES;
+  const client = new Client({ name: `${name}-mcp-client`, version: '0.1.0' }, { capabilities: {} });
 
   // 握手与列工具随停用或停机中止（握手中止时 SDK 自己关掉子进程）。SDK 给传入的 signal 挂 abort 监听且从不摘除，
   // 直接传长寿的 lifecycle.signal 会逐次累积监听器：这里经本段专用的 controller 桥接，结束时摘掉桥
@@ -479,6 +483,7 @@ export default definePlugin({
     config: configService,
     hostConfig: optional(hostConfigService),
     webui: optional(webuiServer),
+    paths: optional(hostPaths),
   },
   configSchema,
   apply: run,

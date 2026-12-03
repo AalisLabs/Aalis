@@ -5,7 +5,7 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: '代码沙箱（OS）',
   none: '没有可用的 OS 沙箱，「代码执行器」的「隔离模式」选「自动」时会拒绝执行代码',
-  noPlatform: '这个平台（{platform}）没有 OS 沙箱后端：要用沙箱就在 macOS、Linux 或 WSL 上运行 Aalis',
+  noPlatform: '这个平台（{platform}）没有 OS 沙箱后端：要用沙箱就在 macOS、Linux 或 WSL 上运行本应用',
   fixSeatbelt: 'sandbox-exec 是 macOS 自带的，确认 /usr/bin/sandbox-exec 能执行后重载本插件',
   fixBwrap:
     '装上 bubblewrap（bwrap），并开启非特权用户命名空间（unprivileged user namespaces）；在容器里运行时还要能挂 /proc。改好后重载本插件',

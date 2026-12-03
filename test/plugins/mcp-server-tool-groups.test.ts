@@ -121,6 +121,7 @@ describe('plugin-mcp-server toolGroups', () => {
         execute,
       } as never,
       parsed as never,
+      'aalis',
     );
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test', version: '0.0.1' }, { capabilities: {} });

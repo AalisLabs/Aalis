@@ -1,3 +1,4 @@
+import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { processService } from '@aalis/api-process';
 import { isStorageUri, storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
@@ -46,8 +47,17 @@ const configSchema = defineConfig({
 
 // ===== 插件入口 =====
 
-// process 只被 pdf_convert 用到（调 LibreOffice），缺它其余工具照常工作，故 optional。
-const uses = { tools, storage, processService: optional(processService), logger, lifecycle, config };
+// process 只被 pdf_convert 用到（调 LibreOffice），缺它其余工具照常工作，故 optional。host-paths 给 Word 文档的默认作者
+// （应用的显示名），缺它按缺省。
+const uses = {
+  tools,
+  storage,
+  processService: optional(processService),
+  paths: optional(hostPaths),
+  logger,
+  lifecycle,
+  config,
+};
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -79,7 +89,8 @@ function registerOffice(caps: Caps): void {
   const tools = withToolGroups(caps.tools.use, ['office']);
 
   if (cfg.docx.enabled) {
-    registerDocxTools(tools, sessions, storage, outputUri);
+    const author = (caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES).displayName;
+    registerDocxTools(tools, sessions, storage, outputUri, author);
     logger.use.info('Word (docx) 工具已启用');
   }
 

@@ -5,7 +5,7 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: '会话工具',
   sessionHistory: '会话历史读取',
-  groupSummary: '按 Aalis sessionId 读取近期会话历史，用于核实跨会话上下文',
+  groupSummary: '按 sessionId 读取近期会话历史，用于核实跨会话上下文',
   enabledLabel: '启用会话历史读取工具',
   maxLimitLabel: '单次最多读取条数',
   maxLimitDescription: '读取会话历史一次最多返回的条数，模型要的更多时按这个值算。建议 50~200。',

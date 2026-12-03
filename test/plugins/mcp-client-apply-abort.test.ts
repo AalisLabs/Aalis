@@ -120,6 +120,7 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
       config: fixedRef(SERVERS),
       hostConfig: ref(),
       webui: { notify: () => ({ clear() {} }) } as never,
+      paths: ref(),
     });
 
     expect(lines).toEqual([]);

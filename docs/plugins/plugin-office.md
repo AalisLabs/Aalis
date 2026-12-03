@@ -18,6 +18,7 @@ export default definePlugin({
     tools,
     storage,
     processService: optional(processService),
+    paths: optional(hostPaths),                  // Word 文档的默认作者
     logger,
     lifecycle,
     config,
@@ -50,7 +51,7 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片限时 15
 
 ### Word (docx)
 
-创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到输出目录。转 PDF 使用 PDF 类的 `pdf_convert`。
+创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到输出目录。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
 
 ### Excel (xlsx)
 

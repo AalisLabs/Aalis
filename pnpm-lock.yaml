@@ -1371,6 +1371,9 @@ importers:
       '@aalis/api-host-logs':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-logs
+      '@aalis/api-host-paths':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-host-paths
       '@aalis/api-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-i18n
@@ -2135,6 +2138,9 @@ importers:
       '@aalis/api-host-config':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-config
+      '@aalis/api-host-paths':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-host-paths
       '@aalis/api-tools':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-tools
@@ -2163,6 +2169,9 @@ importers:
 
   packages/plugin-mcp-server:
     dependencies:
+      '@aalis/api-host-paths':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-host-paths
       '@aalis/api-tools':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-tools
@@ -2547,6 +2556,9 @@ importers:
 
   packages/plugin-office:
     dependencies:
+      '@aalis/api-host-paths':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-host-paths
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -2667,6 +2679,9 @@ importers:
       '@aalis/api-host-config':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-config
+      '@aalis/api-host-paths':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-host-paths
       '@aalis/api-persona':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-persona

@@ -14,8 +14,11 @@ import type { ConnectionState } from './protocol/socket';
 
 export type Approval = SessionNotificationParams<'approval/requested'>['approval'];
 
-/** 产品名：标签页标题与房间里她的回复用它 */
-export const PRODUCT = 'Aalis';
+/**
+ * 应用的显示名：服务端写进入口页的 application-name（开发模式是入口文件里写的缺省值）；标签页标题与房间里她的回复用它
+ */
+export const appDisplayName = () =>
+  (document.querySelector('meta[name="application-name"]') as HTMLMetaElement).content;
 
 interface Connection {
   session: SessionClient;

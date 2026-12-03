@@ -643,7 +643,7 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     ['npm error code ENOSPC\nnpm error syscall write', '磁盘空间不够（ENOSPC）：腾出空间后重试'],
     [
       'npm error code EACCES\nnpm error syscall mkdir\nnpm error path /abs/node_modules/foo',
-      '没有写入权限（EACCES）：把项目目录与 npm 的缓存目录（npm config get cache 查看）改回运行 Aalis 的用户所有后重试，不要用 sudo',
+      '没有写入权限（EACCES）：把项目目录与 npm 的缓存目录（npm config get cache 查看）改回运行本应用的用户所有后重试，不要用 sudo',
     ],
     [
       'npm error code EBADPLATFORM\nnpm error notsup Unsupported platform for @lancedb/lancedb-darwin-x64@0.27.1: wanted {"os":"darwin","cpu":"x64"}',
@@ -659,7 +659,7 @@ describe('npm 失败的回执：写认出的原因与修法，整段输出进日
     ],
     [
       'npm error path /abs/node_modules/puppeteer\nnpm error command failed\nnpm error Error: Failed to set up chrome v130.0.6723.58!',
-      '下载浏览器失败：这个插件装的时候要下载 Chrome。把镜像地址（环境变量 PUPPETEER_CHROME_DOWNLOAD_BASE_URL）设进启动 Aalis 的环境，重新启动 Aalis 后再装（应用内的重启沿用原来的环境变量）',
+      '下载浏览器失败：这个插件装的时候要下载 Chrome。把镜像地址（环境变量 PUPPETEER_CHROME_DOWNLOAD_BASE_URL）设进启动本应用的环境，重新启动本应用后再装（应用内的重启沿用原来的环境变量）',
     ],
     [
       'npm error path /abs/node_modules/zz-native-addon\nnpm error command failed\nnpm error gyp ERR! stack Error: not found: make',

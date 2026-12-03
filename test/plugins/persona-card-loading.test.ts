@@ -87,7 +87,8 @@ describe('persona 角色卡载入（真 storage-local）', () => {
 
   /**
    * storageFirst=true 时等 storage-local 初始化完再登记 persona；false 时 persona 排在 storage-local 前面连着登记；
-   * 传 logHub 时收 warn 及以上的日志；config 并进人设插件的配置；atPublish 在人设服务发布的那一刻同步调用
+   * 传 logHub 时收 warn 及以上的日志；config 并进人设插件的配置；atPublish 在人设服务发布的那一刻同步调用；displayName 是
+   * 宿主给的应用显示名，不给时按缺省
    */
   async function boot(
     storageFirst: boolean,
@@ -95,10 +96,12 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       logHub,
       config = {},
       atPublish,
+      displayName,
     }: {
       logHub?: LogHub;
       config?: Record<string, unknown>;
       atPublish?: (svc: PersonaService) => void;
+      displayName?: string;
     } = {},
   ): Promise<PersonaService> {
     const personaEntry = {
@@ -111,7 +114,7 @@ describe('persona 角色卡载入（真 storage-local）', () => {
       config: { roots: [root('workspace', join(base, 'workspace'))] },
     };
     app = new App({ logLevel: logHub ? 'warn' : 'error', logHub });
-    provideHostPaths(app, base);
+    provideHostPaths(app, base, base, 'aalis', displayName);
     // 跟随人设服务：它一发布就同步挂上
     if (atPublish) app.bind({ persona }).persona.follow(svc => atPublish(svc));
     await Promise.all([
@@ -157,6 +160,10 @@ describe('persona 角色卡载入（真 storage-local）', () => {
     const [[name, models]] = seen;
     expect(name, '发布时按会话选的卡回落了主卡').toBe('Bob');
     expect((await models)?.sort()).toEqual(['b', 'default']);
+  });
+
+  it('没有主卡：用内置的默认角色，名字是应用的显示名', async () => {
+    expect((await boot(true, { displayName: '示例应用' })).getPersonaName()).toBe('示例应用');
   });
 
   it('人设卡在存储的内容目录（self/persona）里', async () => {

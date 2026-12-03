@@ -218,10 +218,14 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
         return { content: 'ok' };
       },
     };
-    const server = buildMcpServer(stub as never, {
-      toolGroups: [],
-      allowRestricted: false,
-    });
+    const server = buildMcpServer(
+      stub as never,
+      {
+        toolGroups: [],
+        allowRestricted: false,
+      },
+      'aalis',
+    );
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

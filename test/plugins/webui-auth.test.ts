@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_APP_NAMES } from '../../packages/api-host-paths/src/index.js';
 import { BUILTIN_THEMES, DEFAULT_THEMES } from '../../packages/api-webui/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
 import {
@@ -109,7 +110,7 @@ const LOCALIZER = createLocalizer({ present: false } as never, {} as Logger);
 
 /** hostNames：IP 地址与 localhost 之外认的主机名（监听地址与 allowedHosts） */
 function makeAuth(hostNames: readonly string[] = []) {
-  return createAuthSystem(TOKEN, LOCALIZER, hostNames);
+  return createAuthSystem(TOKEN, LOCALIZER, hostNames, DEFAULT_APP_NAMES);
 }
 
 type Handler = (req: unknown, res: unknown, next: () => Promise<void>) => unknown;

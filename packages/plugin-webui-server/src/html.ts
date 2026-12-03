@@ -35,6 +35,18 @@ export function withPageLanguage(html: string, lang: string, language: PageLangu
 }
 
 /**
+ * 前端入口写上应用的显示名：`<meta name="application-name">` 的内容换成它，前端从这个 meta 读；入口文件里没有这个 meta 的
+ * 不写。`<title>` 是前端自己的，不动
+ */
+export function withAppName(html: string, displayName: string): string {
+  const name = escapeHtml(displayName);
+  return html.replace(
+    /(<meta\s+name="application-name"\s+content=")[^"]*"/i,
+    (_tag, head: string) => `${head}${name}"`,
+  );
+}
+
+/**
  * 页面实际用的语言，写进 `<html lang>`：取字典键 pageLanguage 渲染出的译文。第三方语言包可以把它译成任意字符串，规范化
  * 不了时用全局层语言链的第一项；链为空（i18n 缺席）时渲染的是原文 zh-CN，本来就规范化得了
  */

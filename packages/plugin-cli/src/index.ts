@@ -16,6 +16,7 @@ import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hostConfig } from '@aalis/api-host-config';
 import { hostLogs } from '@aalis/api-host-logs';
+import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { i18n, localizeFor } from '@aalis/api-i18n';
 import { persona } from '@aalis/api-persona';
 import {
@@ -133,6 +134,8 @@ const uses = {
   provide,
   services,
   hostConfig: optional(hostConfig),
+  /** 头部、欢迎行与没有人设名时的署名写应用的显示名；缺席时按缺省 */
+  paths: optional(hostPaths),
   /** 日志页：订阅时补发最近的历史（启动期的也在里面），之后接实时 */
   logs: optional(hostLogs),
   platform: optional(platform),
@@ -163,6 +166,7 @@ type TuiCaps = Pick<
   | 'lifecycle'
   | 'services'
   | 'hostConfig'
+  | 'paths'
   | 'platform'
   | 'persona'
   | 'plugins'
@@ -427,7 +431,8 @@ class CliTui {
    */
   private greeting(): string[] {
     const head = chalk.gray(this.formatCont());
-    const welcome = head + chalk.gray(this.localize(t('welcome', { key: chalk.cyan('Ctrl+G') })));
+    const welcome =
+      head + chalk.gray(this.localize(t('welcome', { app: this.appDisplayName(), key: chalk.cyan('Ctrl+G') })));
     const status = this.caps.plugins.use.getStatus();
     const source = this.caps.source;
     const unmet = unmetDependencies(status, servicesBySeat(this.caps.services.use), name =>
@@ -492,9 +497,14 @@ class CliTui {
       : undefined;
   }
 
-  /** 她的回复前的标签：人设的名字，没有人设服务或卡没取名时写产品名 */
+  /** 应用的显示名：宿主经 host-paths 给出，不提供时按缺省 */
+  private appDisplayName(): string {
+    return (this.caps.paths.present ? this.caps.paths.use : DEFAULT_APP_NAMES).displayName;
+  }
+
+  /** 她的回复前的标签：人设的名字，没有人设服务或卡没取名时写应用的显示名 */
   private assistantLabel(): string {
-    return `✦ ${this.personaName() ?? 'Aalis'}`;
+    return `✦ ${this.personaName() ?? this.appDisplayName()}`;
   }
 
   /** 所有标签对齐到同一列宽，确保 │ 竖线垂直对齐 */
@@ -880,7 +890,7 @@ class CliTui {
   private renderHeader(width: number): string {
     // 卡没取名时写 -，同状态页
     const persona = this.personaName() ?? '-';
-    const left = ` ${chalk.bold.magenta('●')} ${chalk.bold('Aalis')} ${chalk.gray('·')} ${chalk.cyan(persona)} `;
+    const left = ` ${chalk.bold.magenta('●')} ${chalk.bold(this.appDisplayName())} ${chalk.gray('·')} ${chalk.cyan(persona)} `;
     const tabs = (['chat', 'logs', 'status', 'help'] as CLIView[])
       .map(v => {
         const label = v.toUpperCase();

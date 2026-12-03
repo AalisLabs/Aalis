@@ -132,11 +132,13 @@ const alignMap: Record<string, (typeof AlignmentType)[keyof typeof AlignmentType
   justify: AlignmentType.JUSTIFIED,
 };
 
+/** author 是没给作者时写进文档属性的作者 */
 export function registerDocxTools(
   tools: BoundTools,
   sessions: DocSessionManager,
   storage: StorageService,
   outputUri: string,
+  author: string,
 ) {
   // ---- doc_create ----
   tools.register({
@@ -698,7 +700,7 @@ export function registerDocxTools(
 
       const doc = new Document({
         title: meta.title ? String(meta.title) : undefined,
-        creator: meta.author ? String(meta.author) : 'Aalis',
+        creator: meta.author ? String(meta.author) : author,
         numbering: {
           config: [
             {

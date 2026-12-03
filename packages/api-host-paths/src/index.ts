@@ -16,6 +16,12 @@ import { defineService } from '@aalis/core';
  */
 export const DATA_DIR_NAME = 'data';
 
+/** 宿主没另给时的应用名与显示名（{@link HostPaths} 的 name、displayName）；宿主不提供 host-paths 时，用这两个名字的插件按它 */
+export const DEFAULT_APP_NAMES: Pick<HostPaths, 'name' | 'displayName'> = Object.freeze({
+  name: 'aalis',
+  displayName: 'Aalis',
+});
+
 /**
  * 本实例的环境变量名的前缀：应用名的大写加下划线，应用名是 `aalis` 时为 `AALIS_`。宿主读的（数据目录、profile）与它在
  * 两代进程之间用的都以它开头

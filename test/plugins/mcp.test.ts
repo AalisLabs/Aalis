@@ -150,10 +150,14 @@ describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 A
       handler: async () => 'boom',
     });
 
-    const server = buildMcpServer(tools, {
-      toolGroups: [],
-      allowRestricted: opts.allowRestricted ?? false,
-    });
+    const server = buildMcpServer(
+      tools,
+      {
+        toolGroups: [],
+        allowRestricted: opts.allowRestricted ?? false,
+      },
+      'aalis',
+    );
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
@@ -238,10 +242,14 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
       groups: ['b'],
       handler: async () => 'b-ok',
     });
-    const server = buildMcpServer(tools, {
-      toolGroups: ['a'], // 只暴露 a 组
-      allowRestricted: true,
-    });
+    const server = buildMcpServer(
+      tools,
+      {
+        toolGroups: ['a'], // 只暴露 a 组
+        allowRestricted: true,
+      },
+      'aalis',
+    );
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
     await Promise.all([server.connect(st), client.connect(ct)]);
@@ -275,10 +283,14 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
       groups: ['x'],
       handler: async () => 'x',
     });
-    const server = buildMcpServer(tools, {
-      toolGroups: ['*'],
-      allowRestricted: true,
-    });
+    const server = buildMcpServer(
+      tools,
+      {
+        toolGroups: ['*'],
+        allowRestricted: true,
+      },
+      'aalis',
+    );
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
     await Promise.all([server.connect(st), client.connect(ct)]);

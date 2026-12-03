@@ -36,7 +36,7 @@ export default defineLocale<Source>()({
   dirNotDir: 'Not a directory: {path}',
   dirTooBroad: 'Cannot be the user home directory itself or the root directory: {path}',
   dirProtected:
-    '{path} is in a protected area (secrets, credentials, browser data, the Aalis data directory and running code)',
+    '{path} is in a protected area (secrets, credentials, browser data, the data directory and running code of this application)',
   dirHoldsProtected: '{path} contains a protected entry ({inner}); the scope is too broad',
   dirOverlaps: '{path} overlaps the home directory, an extra directory or a session worktree here ({other})',
   dirDescription:

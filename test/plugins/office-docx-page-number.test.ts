@@ -1,39 +1,15 @@
-import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerDocxTools } from '../../packages/plugin-office/src/tools/docx.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { readZipEntries } from '../fixtures/zip-entries.js';
 
 // ════════════════════════════════════════════════════════════
 // doc_set_header_footer 的 showPageNumber：页脚写入 PAGE 域；
 // 与页脚文字同在时以分隔符隔开。
 // ════════════════════════════════════════════════════════════
-
-/** 从 zip 里取出文件名匹配的条目文本（经中央目录定位，只处理 store / deflate 两种压缩方式） */
-function readZipEntries(zip: Buffer, match: RegExp): string[] {
-  const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  const count = zip.readUInt16LE(eocd + 10);
-  let p = zip.readUInt32LE(eocd + 16);
-  const out: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const method = zip.readUInt16LE(p + 10);
-    const size = zip.readUInt32LE(p + 20);
-    const nameLen = zip.readUInt16LE(p + 28);
-    const extraLen = zip.readUInt16LE(p + 30);
-    const commentLen = zip.readUInt16LE(p + 32);
-    const local = zip.readUInt32LE(p + 42);
-    const name = zip.toString('utf8', p + 46, p + 46 + nameLen);
-    if (match.test(name)) {
-      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
-      const raw = zip.subarray(start, start + size);
-      out.push((method === 8 ? inflateRawSync(raw) : raw).toString('utf8'));
-    }
-    p += 46 + nameLen + extraLen + commentLen;
-  }
-  return out;
-}
 
 async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
   const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
@@ -52,6 +28,7 @@ async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
     new DocSessionManager(),
     storage as never,
     'workspace:/',
+    'Aalis',
   );
   const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });
   const { docId } = JSON.parse((await tools.doc_create.handler({ filename: 'a.docx' }, ctx)) as string);

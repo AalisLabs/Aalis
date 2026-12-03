@@ -474,27 +474,32 @@ describe('时间线', () => {
     expect(log.queryAllByRole('button', { name: '回滚这一轮' })).toHaveLength(0);
   });
 
-  it('驱动别人的房间时顶部有提示条；房间里逐条写说话人（她的回复写产品名），没发出的回复写明原因', async () => {
-    app = await renderApp('/s/s1', {
-      'session/subscribe': () =>
-        snapshot(
-          [
-            userMessage('u1', '今晚谁来讲', {
-              speaker: { platform: 'onebot', userId: '20001', nickname: '小林', owner: false },
-            }),
-            userMessage('u2', '我来讲', { speaker: { platform: 'webui', userId: 'console', owner: true } }),
-            agentMessage('a1', '不客气', { undelivered: { reason: '没有发出：这一轮静默结束' } }),
-          ],
-          { session: room('onebot:10000:group:20001', 'im-a', { title: '示例群 A' }) },
-        ),
-    });
+  it('驱动别人的房间时顶部有提示条；房间里逐条写说话人（她的回复写应用的显示名），没发出的回复写明原因', async () => {
+    app = await renderApp(
+      '/s/s1',
+      {
+        'session/subscribe': () =>
+          snapshot(
+            [
+              userMessage('u1', '今晚谁来讲', {
+                speaker: { platform: 'onebot', userId: '20001', nickname: '小林', owner: false },
+              }),
+              userMessage('u2', '我来讲', { speaker: { platform: 'webui', userId: 'console', owner: true } }),
+              agentMessage('a1', '不客气', { undelivered: { reason: '没有发出：这一轮静默结束' } }),
+            ],
+            { session: room('onebot:10000:group:20001', 'im-a', { title: '示例群 A' }) },
+          ),
+      },
+      undefined,
+      { displayName: '示例应用' },
+    );
     const log = within(await timeline());
     expect(main().getByText('你正在以 owner 身份在「示例群 A」发言')).toBeTruthy();
     expect(main().getByText('group · onebot')).toBeTruthy();
     expect(log.getByText('小林')).toBeTruthy();
     expect(log.getByText('你')).toBeTruthy();
     const reply = log.getByText('不客气').closest('.message') as HTMLElement;
-    expect(within(reply).getByText('Aalis')).toBeTruthy();
+    expect(within(reply).getByText('示例应用')).toBeTruthy();
     expect(log.getByText('没有发出：这一轮静默结束')).toBeTruthy();
   });
 

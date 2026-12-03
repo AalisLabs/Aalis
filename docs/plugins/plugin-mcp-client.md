@@ -21,6 +21,7 @@ export default definePlugin({
     config,
     hostConfig: optional(hostConfig),
     webui: optional(webuiServer),
+    paths: optional(hostPaths),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -85,6 +86,7 @@ plugins:
 - `@modelcontextprotocol/sdk` ^1.29.0
 - `uses.tools`：required，描述符来自 `@aalis/api-tools`
 - `uses.webui`：optional，描述符来自 `@aalis/api-webui`，用来发连不上的提示
+- `uses.paths`：optional，描述符来自 `@aalis/api-host-paths`：握手时自报的客户端名字是 `<应用名>-mcp-client`（宿主不提供时应用名是 `aalis`）
 
 ## 已知限制
 

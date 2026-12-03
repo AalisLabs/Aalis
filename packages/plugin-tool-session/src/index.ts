@@ -251,7 +251,7 @@ function registerSessionHistoryTools(
     name: 'session-history',
     label: t('sessionHistory'),
     summary: t('groupSummary'),
-    description: '按 Aalis sessionId 读取近期会话历史，用于核实跨会话上下文',
+    description: '按 sessionId 读取近期会话历史，用于核实跨会话上下文',
   });
 
   tools.use.register({
@@ -261,7 +261,7 @@ function registerSessionHistoryTools(
       function: {
         name: 'session_get_history',
         description: [
-          '按 Aalis sessionId 读取指定会话的消息。',
+          '按 sessionId 读取指定会话的消息。',
           '两种模式：',
           '①【条数】默认——读最近若干条（limit 控制），不含指令回复等非对话记录；',
           '  凑不满又略去了这类记录时，结果带 omittedNonConversation（略去的条数）。',

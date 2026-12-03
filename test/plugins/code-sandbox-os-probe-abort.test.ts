@@ -36,7 +36,7 @@ const FIX: Partial<Record<NodeJS.Platform, string>> = {
     '装上 bubblewrap（bwrap），并开启非特权用户命名空间（unprivileged user namespaces）；在容器里运行时还要能挂 /proc。改好后重载本插件',
 };
 const UNSUPPORTED = (platform: string) =>
-  `这个平台（${platform}）没有 OS 沙箱后端：要用沙箱就在 macOS、Linux 或 WSL 上运行 Aalis`;
+  `这个平台（${platform}）没有 OS 沙箱后端：要用沙箱就在 macOS、Linux 或 WSL 上运行本应用`;
 
 const EXITED: ExecResult = { code: 0, signal: null, stdout: '', stderr: '' };
 

@@ -139,7 +139,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 ### Cookie
 
-- 名称：`aalis_webui_token`
+- 名称：`<应用名>_webui_token`，应用名取 host-paths 的 `name`（宿主不提供时是 `aalis`）：同一台机器上应用名不同的实例登录互不顶掉。cookie 不分端口，应用名相同的两个实例共用这一个 cookie，登录一个会顶掉另一个的
 - 属性：`HttpOnly; SameSite=Strict; Path=/; Max-Age=30d`
 - 进程重启且 tokenMode=ephemeral 时 cookie 自动失效。
 
@@ -322,6 +322,8 @@ socket.onmessage = event => {
 **挂载哪个**：`servicePreferences['webui-client']` > provider 优先级 > 位次。扫描到的前端由本插件以优先级 -1 代登记，插件主动提供的（缺省 0）默认胜出。改偏好（`POST /api/services/webui-client/prefer` `{contextId}`，owner 闸；默认前端在设置「系统」的服务偏好里改）后**实时重挂静态目录，向 `/admin` 推 `client.reload`**，无需重启进程；主动提供前端的插件运行中上线或下线、胜者换了目录时同样重挂。运行中提供者一家不剩时照旧托管最后挂上的目录、不重挂，刚变成这样时告警一次：`已没有前端提供者（webui-client），仍在托管最后挂上的前端目录: <目录>`。
 
 **前端的字典**：挂载一个前端时，读它静态目录下的 `aalis-texts.json`（api-webui 的 `CLIENT_TEXTS_FILE`，随前端打包的字典的目录条目），逐条登记进服务进程的目录（schema-i18n 的 `registerCatalogEntry`），「翻译」页因此列得出外壳的字典。没有这个文件照常挂载；读不出、不是数组时不登记，有条目不合格时合格的照登，都记告警。目录没有删除，换掉的前端的字典留着。
+
+**应用的显示名**（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）写在登录页与恢复页的标题、访问凭据文件的第一行，以及回给浏览器的前端 `index.html` 的 `<meta name="application-name">` 里（入口文件里没有这个 meta 的不写），前端从这个 meta 读；`<title>` 是前端自己的，不改。
 
 **SPA 后备路由**：活跃前端的目录里没有的路径（不在 `/api/` 下）一律回它的 `index.html`，在 `/s/:id` 这类地址上刷新也能加载；`/assets/` 下缺失的文件回 404，不回 `index.html`，免得旧页面引用的、换了构建就不在的脚本被当成 HTML 执行。页面只在源的根上提供，不支持挂在反向代理的子路径下。
 

@@ -11,14 +11,14 @@ export default defineLocale<Source>()({
   tooManyTargets: 'Too many update targets: the arguments exceed {budget} bytes in total; submit them in batches',
   npmDisk: 'Not enough disk space (ENOSPC): free some space and retry',
   npmPermission:
-    'No write permission (EACCES): give the project directory and the npm cache directory (see npm config get cache) back to the user running Aalis, then retry; do not use sudo',
+    'No write permission (EACCES): give the project directory and the npm cache directory (see npm config get cache) back to the user running this application, then retry; do not use sudo',
   npmPlatform:
     'Dependency {pkg} does not support the system or CPU architecture of this machine (EBADPLATFORM); this plugin cannot be installed here',
   npmPlatformUnknown:
     'A dependency does not support the system or CPU architecture of this machine (EBADPLATFORM); this plugin cannot be installed here',
   npmPeer: 'Peer dependency conflict (market installs do not use legacy-peer-deps from .npmrc): {conflicts}',
   npmBrowser:
-    'Downloading the browser failed: this plugin downloads Chrome while installing. Set a mirror (environment variable PUPPETEER_CHROME_DOWNLOAD_BASE_URL) in the environment Aalis is launched from, relaunch Aalis and install again (an in-app restart keeps the previous environment variables)',
+    'Downloading the browser failed: this plugin downloads Chrome while installing. Set a mirror (environment variable PUPPETEER_CHROME_DOWNLOAD_BASE_URL) in the environment this application is launched from, relaunch it and install again (an in-app restart keeps the previous environment variables)',
   npmNative:
     'Native module {pkg} failed to compile: this machine lacks C/C++ build tools. On macOS run xcode-select --install; on Linux install build-essential and python3; on Windows install Visual Studio “Desktop development with C++”; then retry',
   npmNativeUnknown:

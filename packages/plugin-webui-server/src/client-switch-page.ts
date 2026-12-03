@@ -80,10 +80,10 @@ export const CLIENT_SWITCH_SCRIPT = `(function () {
 })();
 `;
 
-/** 恢复页的文字；带参数的以 {名} 占位交给脚本填。pageLanguage 是渲染时实际用的语言，写进 <html lang> */
-export const CLIENT_SWITCH_TEXTS = {
+/** 恢复页的文字，app 是应用的显示名；带参数的以 {名} 占位交给脚本填。pageLanguage 是渲染时实际用的语言，写进 <html lang> */
+export const clientSwitchTexts = (app: string) => ({
   lang: t('pageLanguage'),
-  title: t('switchTitle'),
+  title: t('switchTitle', { app }),
   heading: t('switchHeading'),
   intro: t('switchIntro'),
   label: t('switchLabel'),
@@ -100,10 +100,10 @@ export const CLIENT_SWITCH_TEXTS = {
     failed: t('switchFailed', { detail: '{detail}', hint: '{hint}' }),
     error: t('switchError', { error: '{error}' }),
   },
-};
+});
 
 /** 渲染前端切换恢复页的完整 HTML 文档：text 是渲染过的文字，数据由页面自身 fetch */
-export function renderClientSwitchPage(text: Localized<typeof CLIENT_SWITCH_TEXTS>): string {
+export function renderClientSwitchPage(text: Localized<ReturnType<typeof clientSwitchTexts>>): string {
   return `<!doctype html>
 <html lang="${escapeHtml(text.lang)}">
 <head>

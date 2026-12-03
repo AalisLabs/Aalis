@@ -126,6 +126,15 @@
 - @aalis/api-host-paths（破坏性）：`HostPaths` 多两项必有的：`name`（应用名）与 `displayName`（显示名，给人看的应用名字）；新增 `envPrefix(name)`（本实例环境变量名的前缀）。自己提供 `host-paths` 的宿主要补上这两项。
 - @aalis/runtime：`startAalis` 多一个选项 `displayName`（显示名，缺省 `Aalis`），原样经 `host-paths` 交给插件；`derivePaths` 第三个参数的对象多一项可选的 `displayName`。
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
+- @aalis/api-host-paths：新增 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`），宿主不提供 `host-paths` 时，用这两个名字的插件按它。
+- @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生（`<应用名>_webui_token`），没给应用名时与原先相同。
+- @aalis/plugin-cli：头部与欢迎行写应用的显示名，回复前的署名在没有人设名时也写它。
+- @aalis/plugin-office：Word 文档没给作者时，作者写应用的显示名。
+- @aalis/plugin-persona：找不到主卡时，内置默认角色的名字是应用的显示名。
+- @aalis/plugin-mcp-client、@aalis/plugin-mcp-server：自报的名字按应用名派生（`<应用名>-mcp-client`、`<应用名>-mcp-server`），没给应用名时与原先相同。plugin-mcp-server（破坏性）：导出的 `buildMcpServer` 多一个必填的参数 `name`（应用名）。
+- @aalis/plugin-memory-mongodb：`database` 留空时派生的库名以应用名开头，没给应用名时与原先相同。
+- 上面用到显示名或应用名的插件新增可选依赖 `host-paths`，宿主不提供时按 `DEFAULT_APP_NAMES`。
+- @aalis/plugin-code-sandbox-os、@aalis/plugin-package-manager、@aalis/plugin-reach、@aalis/plugin-tool-session、@aalis/plugin-trigger-laya、@aalis/plugin-tools、@aalis/util-chromium：说明与报错里提到运行着的应用时不再写「Aalis」，改称「本应用」「应用」；plugin-tools 的后台任务落成 `aborted` 的原因改为「应用重启时还在跑」「应用停止或工具注册表停用时还在跑」。
 
 ### 给已登记的插件包换代码
 

@@ -48,7 +48,7 @@ const SOURCE = {
   restartingFor: '侧车重启中（已 {seconds}s，此前连续退出 {count, number} 次）',
   restarting: '{reason}，{wait}s 后重启（连续 {count} 次）',
   external:
-    '侧车不由本插件托管：本插件首次启动侧车进程前，端口上已有别的侧车在运行；要改由本插件托管，先停掉它（系统服务要卸载），再重启 Aalis 或把 trigger 偏好切走再切回',
+    '侧车不由本插件托管：本插件首次启动侧车进程前，端口上已有别的侧车在运行；要改由本插件托管，先停掉它（系统服务要卸载），再重启本应用或把 trigger 偏好切走再切回',
   blind:
     '近 {total} 条带图消息有 {count} 条判定时只有图片指针、没有内容描述：「多模态媒体识别」未开启「图像识别 → 接触到图片立即识别」（vision.recognizeOnArrival），或没有可用的识别模型',
   notManaged: '不托管侧车：{problem}',

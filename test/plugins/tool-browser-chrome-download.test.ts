@@ -213,7 +213,7 @@ describe('自动下载自带的 Chrome', () => {
     expect(error).toBe(
       `浏览器启动失败: puppeteer 配置里的可执行文件（${fake.cache.configured}）是默认浏览器 firefox 的，这里只启动 Chrome：` +
         '在插件配置里给 Chrome 的 executablePath，或去掉 puppeteer 配置里的可执行文件（PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 ' +
-        'executablePath）后重新启动 Aalis（应用内的重启沿用原来的环境变量），改用自带的 Chrome',
+        'executablePath）后重新启动本应用（应用内的重启沿用原来的环境变量），改用自带的 Chrome',
     );
     expect(proc.spawn).not.toHaveBeenCalled();
     expect(fake.launch).not.toHaveBeenCalled();

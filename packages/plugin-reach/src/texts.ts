@@ -33,7 +33,7 @@ const SOURCE = {
   dirMissing: '目录不存在或读不到：{path}',
   dirNotDir: '不是目录：{path}',
   dirTooBroad: '不能是用户主目录本身或根目录：{path}',
-  dirProtected: '{path} 在受保护的范围里（密钥、凭据、浏览器资料、Aalis 的数据目录与运行中的代码）',
+  dirProtected: '{path} 在受保护的范围里（密钥、凭据、浏览器资料、本应用的数据目录与运行中的代码）',
   dirHoldsProtected: '{path} 里面有受保护的条目（{inner}），范围太大',
   dirOverlaps: '{path} 与这里的主目录、已有的附加目录或会话的 worktree 重叠（{other}）',
   // 指令

@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
 import type { UserIdentity } from '@aalis/api-authority';
+import type { HostPaths } from '@aalis/api-host-paths';
 import type { ProcessService } from '@aalis/api-process';
 import { BUILTIN_THEMES, type BuiltinThemeId, DEFAULT_THEMES, type ErrorResponse } from '@aalis/api-webui';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
@@ -10,8 +11,6 @@ import { escapeHtml, pageLanguageOf, textsBlock } from './html.js';
 import type { Localizer } from './localize.js';
 import { route } from './route.js';
 import { t } from './texts.js';
-
-const TOKEN_COOKIE = 'aalis_webui_token';
 
 /** 同一来源地址在一个窗口内登录失败满这么多次，到窗口结束前它的登录一律回 429（正确的 token 也不收） */
 const LOGIN_MAX_FAILURES = 10;
@@ -147,18 +146,18 @@ button:hover{background:var(--color-accent-hover)}
 button:disabled{opacity:0.6;cursor:wait}
 .err{min-height:1.375rem;color:var(--color-danger-text)}`;
 
-/** 登录页的文字；pageLanguage 是渲染时实际用的语言，写进 <html lang> */
-const LOGIN_TEXTS = {
+/** 登录页的文字，app 是应用的显示名；pageLanguage 是渲染时实际用的语言，写进 <html lang> */
+const loginTexts = (app: string) => ({
   lang: t('pageLanguage'),
-  title: t('loginTitle'),
+  title: t('loginTitle', { app }),
   hint: t('loginHint'),
   placeholder: t('tokenPlaceholder'),
   button: t('loginButton'),
   script: { tokenWrong: t('tokenWrong'), networkError: t('networkError') },
-};
+});
 
 /** 登录页：只引用同源的登录脚本，不引入别的资源。text 是渲染过的文字，note 是这次要说明的一句 */
-function loginPageHtml(text: Localized<typeof LOGIN_TEXTS> & { note?: string }) {
+function loginPageHtml(app: string, text: Localized<ReturnType<typeof loginTexts>> & { note?: string }) {
   const note = text.note ? `<p class="note">${escapeHtml(text.note)}</p>` : '';
   return `<!DOCTYPE html><html lang="${escapeHtml(text.lang)}"><head>
 <meta charset="utf-8"><title>${escapeHtml(text.title)}</title>
@@ -167,7 +166,7 @@ function loginPageHtml(text: Localized<typeof LOGIN_TEXTS> & { note?: string }) 
 ${LOGIN_STYLE}
 </style></head>
 <body><form id="f">
-<h1>Aalis WebUI</h1>
+<h1>${escapeHtml(app)} WebUI</h1>
 <p>${escapeHtml(text.hint)}</p>
 ${note}
 <input id="t" type="password" autocomplete="off" placeholder="${escapeHtml(text.placeholder)}" autofocus required>
@@ -204,13 +203,16 @@ export interface AuthSystem {
  *   地址锁住。带 cookie 的请求不计数：各种模式的 token 都够长（随机生成的 24 字节，固定的至少 32 个字符），
  *   按 cookie 逐个猜猜不中；对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住
  * - 身份恒为 `webui:console`（owner 级，单人模式语义）
- * - 登录页与回应里的文字按全局层的语言（localizer）
+ * - 登录页与回应里的文字按全局层的语言（localizer）；登录页的标题写应用的显示名，cookie 名按应用名，同一台机器上不同应用的
+ *   登录互不顶掉
  */
 export function createAuthSystem(
   token: string,
   localizer: Pick<Localizer, 'render' | 'languages'>,
   hostNames: readonly string[],
+  app: Pick<HostPaths, 'name' | 'displayName'>,
 ): AuthSystem {
+  const tokenCookie = `${app.name}_webui_token`;
   const cookieMaxAge = 30 * 24 * 3600; // 30d；进程重启 token 轮换后无效
   const names = new Set(hostNames.flatMap(name => hostnameOf(name.trim()) ?? []));
 
@@ -250,12 +252,12 @@ export function createAuthSystem(
 
   /** 登录页，note 是要说明的一句 */
   function loginPage(note?: TextRef): string {
-    const text = localizer.render({ ...LOGIN_TEXTS, note });
-    return loginPageHtml({ ...text, lang: pageLanguageOf(text.lang, localizer.languages()) });
+    const text = localizer.render({ ...loginTexts(app.displayName), note });
+    return loginPageHtml(app.displayName, { ...text, lang: pageLanguageOf(text.lang, localizer.languages()) });
   }
 
   function tokenAuthed(req: Pick<IncomingMessage, 'headers'>): boolean {
-    const cookieToken = parseCookieValue(req.headers.cookie, TOKEN_COOKIE);
+    const cookieToken = parseCookieValue(req.headers.cookie, tokenCookie);
     return !!cookieToken && tokenEquals(cookieToken, token);
   }
 
@@ -297,7 +299,7 @@ export function createAuthSystem(
       }
       if (tokenEquals(qToken, token)) {
         failures.delete(address);
-        res.setHeader('Set-Cookie', buildSetCookie(TOKEN_COOKIE, token, cookieMaxAge));
+        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie, token, cookieMaxAge));
         const rest = new URLSearchParams(req.originalUrl.slice(req.originalUrl.indexOf('?') + 1));
         rest.delete('token');
         const search = rest.toString();
@@ -322,7 +324,7 @@ export function createAuthSystem(
       const body = (req.body as { token?: unknown } | undefined) ?? {};
       if (typeof body.token === 'string' && tokenEquals(body.token, token)) {
         failures.delete(address);
-        res.setHeader('Set-Cookie', buildSetCookie(TOKEN_COOKIE, token, cookieMaxAge));
+        res.setHeader('Set-Cookie', buildSetCookie(tokenCookie, token, cookieMaxAge));
         res.json({ ok: true, identity: { platform: 'webui', userId: 'console' } });
       } else {
         recordFailure(address);
@@ -338,7 +340,7 @@ export function createAuthSystem(
 
     // 注销：清 token cookie
     route(expressApp, 'POST /api/auth/logout', (_req, res) => {
-      res.setHeader('Set-Cookie', buildClearCookie(TOKEN_COOKIE));
+      res.setHeader('Set-Cookie', buildClearCookie(tokenCookie));
       res.json({ ok: true });
     });
 
