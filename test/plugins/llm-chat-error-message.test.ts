@@ -5,6 +5,7 @@ import { App, LogHub, type PluginDefinition, services } from '../../packages/cor
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
+import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -15,6 +16,8 @@ import { provideEvents } from '../fixtures/hubs.js';
 // - 超时与连不上各一句，原始错误连同原因（可能带内网地址）只进 warn。调用方中止时原样抛出、不记 warn，agent
 //   按中止收尾；其它错误（如读流时连接被断开的 terminated）同样原样抛出，不冒充连不上。
 // - 应答是 200 但不是 JSON 时写明，响应体同样只进 warn。
+// - 这次请求写了思考字段、端点回 400 或 422 时，末尾再写明模型、档位与怎么改；没写思考字段的请求与别的状态码不加。
+//   上面几组的模型都不写思考字段（DeepSeek 与 OpenAI 的实例把思考档位配空，Ollama 的模型没报思考能力）。
 // 三家同一口径，覆盖 chat、chatStream 与 Ollama 的音频路径。fetch 用替身，不发真实请求。
 // ════════════════════════════════════════════════════════════
 
@@ -117,14 +120,14 @@ const cases = [
   {
     name: 'llm-openai',
     plugin: llmOpenai,
-    config: { apiKey: 'k', baseUrl: 'https://gw.invalid/v1', timeout: 30 },
+    config: { apiKey: 'k', baseUrl: 'https://gw.invalid/v1', timeout: 30, thinkingLevels: '' },
     provider: 'LLM',
     calls: [CHAT, STREAM],
   },
   {
     name: 'llm-deepseek',
     plugin: deepseek,
-    config: { apiKey: 'k', baseUrl: 'https://gw.invalid', timeout: 30 },
+    config: { apiKey: 'k', baseUrl: 'https://gw.invalid', timeout: 30, thinkingLevels: '' },
     provider: 'DeepSeek',
     calls: [CHAT, STREAM],
   },
@@ -338,5 +341,86 @@ describe('应答是 200 但不是 JSON：写明，响应体只进 warn', () => {
     const logged = warns.filter(w => w.includes('PORTAL-MARKER'));
     expect(logged, `应答体没有进 warn: ${JSON.stringify(warns)}`).toHaveLength(1);
     expect(logged[0], 'warn 带着应答体里的换行').not.toMatch(/[\r\n]/);
+  });
+});
+
+describe('带思考字段的请求被拒（400、422）：末尾写明模型、档位与怎么改', () => {
+  const TAIL = '：模型 m 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位';
+  /** 模型 m 能思考、用各家出厂的默认档位 */
+  const thinking = [
+    {
+      name: 'llm-ollama',
+      plugin: llmOllama,
+      config: { baseUrl: 'http://127.0.0.1:11434', timeout: 30, modelCapabilities: 'm: chat,thinking' },
+      provider: 'Ollama',
+      level: 'on',
+      tail: TAIL,
+    },
+    {
+      name: 'llm-openai',
+      plugin: llmOpenai,
+      config: { apiKey: 'k', baseUrl: 'https://gw.invalid/v1', timeout: 30 },
+      provider: 'LLM',
+      level: 'medium',
+      tail: `${TAIL}，或换思考档位的写法`,
+    },
+    {
+      name: 'llm-deepseek',
+      plugin: deepseek,
+      config: { apiKey: 'k', baseUrl: 'https://gw.invalid', timeout: 30 },
+      provider: 'DeepSeek',
+      level: 'high',
+      tail: TAIL,
+    },
+  ].flatMap(c => [CHAT, STREAM].map(call => ({ ...c, call, via: call.via })));
+
+  it.each(thinking.flatMap(c => [400, 422].map(status => ({ ...c, status }))))('$name / $via / $status', async ({
+    plugin,
+    config,
+    provider,
+    call,
+    level,
+    tail,
+    status,
+  }) => {
+    const state = stubFetch();
+    state.reply = () => Response.json({ error: { message: 'upstream says no' } }, { status });
+    const { handle } = await start(plugin, config);
+
+    expect(await messageOf(() => call.run(handle))).toBe(
+      `${provider} API 错误 (${status})；上游说明：upstream says no；这次请求按思考档位「${level}」发了思考字段${tail}`,
+    );
+  });
+
+  it.each(thinking)('$name / $via / 401 等别的状态码不加', async ({ plugin, config, provider, call }) => {
+    const state = stubFetch();
+    state.reply = () => Response.json({ error: { message: 'upstream says no' } }, { status: 401 });
+    const { handle } = await start(plugin, config);
+
+    expect(await messageOf(() => call.run(handle))).toBe(
+      `${provider} API 错误 (401)：密钥无效或没有权限；上游说明：upstream says no`,
+    );
+  });
+
+  it('Ollama 音频路径：off 写了 reasoning_effort 时加，on 不写字段时不加', async () => {
+    const state = stubFetch();
+    state.reply = () => Response.json({ error: { message: 'upstream says no' } }, { status: 400 });
+    const { handle } = await start(llmOllama, thinking[0].config);
+
+    expect(await messageOf(() => handle.chat({ ...AUDIO_REQUEST, think: 'off' }))).toBe(
+      `Ollama API 错误 (400)；上游说明：upstream says no；这次请求按思考档位「off」发了思考字段${TAIL}`,
+    );
+    expect(await messageOf(() => handle.chat(AUDIO_REQUEST))).toBe('Ollama API 错误 (400)；上游说明：upstream says no');
+  });
+
+  it('en 读者读到英文', async () => {
+    const state = stubFetch();
+    state.reply = () => Response.json({ error: { message: 'upstream says no' } }, { status: 400 });
+    const { handle } = await start(deepseek, thinking[4].config);
+
+    const err = await errorOf(() => handle.chat(REQUEST));
+    expect(isTextError(err) && resolveText(err.text, ['en'])).toBe(
+      'DeepSeek API error (400); upstream message: upstream says no; this request sent thinking fields for level “high”: if model m does not take thinking fields, give it capabilities without thinking in the per-model capability overrides; if it only rejects this value, edit the thinking levels',
+    );
   });
 });

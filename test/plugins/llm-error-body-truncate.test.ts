@@ -199,7 +199,8 @@ describe('400 照上游原话报，不按关键词改成内容审查', () => {
     const state = stubFetch();
     state.chatStatus = 400;
     state.chatBody = body;
-    const { model } = await start(plugin, config);
+    // 思考档位配空、请求不写思考字段：写了的请求被 400 拒时末尾另有一句（见 llm-chat-error-message）
+    const { model } = await start(plugin, { ...config, thinkingLevels: '' });
     const handle = model();
     if (!handle) throw new Error(`${plugin.name} 未登记模型`);
 

@@ -16,6 +16,8 @@ export default defineLocale<Source>()({
   apiErrorHint: '{provider} API error ({status}): {hint}',
   upstreamMessage: 'upstream message: {message}',
   seeLogs: 'see the logs for details',
+  thinkingRejected:
+    'this request sent thinking fields for level “{level}”: if model {model} does not take thinking fields, give it capabilities without thinking in the per-model capability overrides; if it only rejects this value, edit the thinking levels, or switch the thinking level format',
   apiKeyDescription: 'OpenAI API key (may be left empty for local services)',
   baseUrlLabel: 'API URL',
   baseUrlDescription:

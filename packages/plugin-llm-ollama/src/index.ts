@@ -103,14 +103,21 @@ function upstreamMessage(body: string): string {
 
 /**
  * 非 2xx 应答的错误信息（会经 agent 发回会话）：状态码、常见状态码的一句提示与上游 JSON 里的说明；没有说明时
- * （不是 JSON 或没有说明字段）写「详情见日志」。响应体本身只进日志，由调用方记
+ * （不是 JSON 或没有说明字段）写「详情见日志」。这次请求写了思考字段（sent 是写进去的档位与模型）、端点回 400 或 422 时，
+ * 末尾再写明模型、档位与怎么改；不按上游说明的字面去猜是不是思考字段的事。响应体本身只进日志，由调用方记
  */
-function httpErrorMessage(provider: string, status: number, body: string): TextRef {
+function httpErrorMessage(
+  provider: string,
+  status: number,
+  body: string,
+  sent?: { model: string; level: string },
+): TextRef {
   const hint = statusHint(status);
   const message = upstreamMessage(body);
   return textClauses([
     hint ? t('apiErrorHint', { provider, status, hint }) : t('apiError', { provider, status }),
     message ? t('upstreamMessage', { message }) : t('seeLogs'),
+    ...(sent && (status === 400 || status === 422) ? [t('thinkingRejected', sent)] : []),
   ]);
 }
 
@@ -327,10 +334,13 @@ class OllamaClient {
     void this.dispatcher.close();
   }
 
-  /** 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage */
-  private apiError(status: number, body: string): Error {
+  /**
+   * 对话请求的非 2xx 应答：截断后的响应体记 warn，抛出的错误见 httpErrorMessage。level 是这次写进请求的思考档位，
+   * 不能调的模型没有、没写思考字段
+   */
+  private apiError(status: number, body: string, model: string, level: string | undefined): Error {
     this.logger.warn(`Ollama API 错误 (${status}): ${bodyExcerpt(body)}`);
-    return new TextError(httpErrorMessage('Ollama', status, body));
+    return new TextError(httpErrorMessage('Ollama', status, body, level === undefined ? undefined : { model, level }));
   }
 
   /** 本插件已停用或重载（停用之后还拿着旧句柄发来的请求）：不发，报插件已停用或重载、这次请求没有发出 */
@@ -495,7 +505,7 @@ class OllamaClient {
       throw this.requestError(err, request, startedAt);
     }
 
-    if (!response.ok) throw this.apiError(response.status, text);
+    if (!response.ok) throw this.apiError(response.status, text, model, level);
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
 
@@ -546,18 +556,20 @@ class OllamaClient {
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
     const timer = idleTimeout(this.timeout, this.signalOf(request));
-    for await (const chunk of this.readStream(body, request, timer)) {
+    for await (const chunk of this.readStream(model, body, request, timer, level)) {
       timer.pause();
       yield chunk;
       timer.resume();
     }
   }
 
-  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时 */
+  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时，level 是这次写进请求的思考档位 */
   private async *readStream(
+    model: string,
     body: Record<string, unknown>,
     request: ChatModelRequest,
     timer: ReturnType<typeof idleTimeout>,
+    level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     const reqStart = Date.now();
     const slowConnectTimer = setTimeout(() => {
@@ -584,7 +596,7 @@ class OllamaClient {
       const errorText = await response.text().catch((err: unknown) => {
         throw this.requestError(err, request, reqStart);
       });
-      throw this.apiError(response.status, errorText);
+      throw this.apiError(response.status, errorText, model, level);
     }
 
     if (!response.body) {
@@ -872,9 +884,10 @@ class OllamaClient {
       temperature: request.temperature ?? this.temperature,
     };
     // Ollama 0.20+ 的兼容路径只认 reasoning_effort、不认 /api/chat 的 think：关 → reasoning_effort: "none"，
-    // 节省 ~5-8x completion tokens（实测 935 → 155）；开按模型默认，不发；其余值作为 reasoning_effort 发
-    if (level === 'off') body.reasoning_effort = 'none';
-    else if (level !== undefined && level !== 'on') body.reasoning_effort = level;
+    // 节省 ~5-8x completion tokens（实测 935 → 155）；开按模型默认，不发；其余值作为 reasoning_effort 发。sent 是写了字段的档位，
+    // 被拒时的报错用
+    const sent = level === undefined || level === 'on' ? undefined : { model, level };
+    if (sent) body.reasoning_effort = sent.level === 'off' ? 'none' : sent.level;
 
     this.logger.debug(`请求 Ollama (OpenAI compat, audio): ${model}, ${oaiMessages.length} 条消息`);
 
@@ -913,7 +926,7 @@ class OllamaClient {
     }
     if (!resp.ok) {
       this.logger.warn(`[ollama-audio] HTTP ${resp.status} 失败 ${Date.now() - httpT0}ms: ${bodyExcerpt(respText)}`);
-      throw new TextError(httpErrorMessage('Ollama', resp.status, respText));
+      throw new TextError(httpErrorMessage('Ollama', resp.status, respText, sent));
     }
     const data = this.parseJsonBody(resp.status, respText) as {
       choices?: Array<{

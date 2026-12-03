@@ -16,6 +16,8 @@ const SOURCE = {
   apiErrorHint: '{provider} API 错误 ({status})：{hint}',
   upstreamMessage: '上游说明：{message}',
   seeLogs: '详情见日志',
+  thinkingRejected:
+    '这次请求按思考档位「{level}」发了思考字段：模型 {model} 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位，或换思考档位的写法',
   apiKeyDescription: 'OpenAI API 密钥（本地服务可留空）',
   baseUrlLabel: 'API 地址',
   baseUrlDescription:

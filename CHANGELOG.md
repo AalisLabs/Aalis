@@ -485,6 +485,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-openai（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按内置的模型名前缀表给：表里的视觉模型族带 `vision`，o 系列与 gpt-5（gpt-5-chat 除外）带 `thinking`，表外只有 `chat`。
 - @aalis/plugin-llm-openai（破坏性）：不按模型名认推理模型。新增 `maxTokensParam`，选输出上限写进 `max_tokens` 还是 `max_completion_tokens`，出厂 `max_tokens`；原先名字以 o 加数字或 gpt-5 开头的模型发 `max_completion_tokens`，其余发 `max_tokens`。`temperature` 去掉出厂值 0.7：不填时不发温度，请求带了也不发；填了时发请求带的，没带用实例的。原先名字以 o 加数字或 gpt-5 开头的模型不发温度，其余发请求带的，没带用实例的。
 - @aalis/plugin-llm-ollama（破坏性）：`/api/show` 探测不到能力的模型只有 `chat` 加适配器默认能力，不按模型名认能力。原先按内置的家族表给 `thinking` 与 `vision`，名字含 llava、vision、vl 的带 `vision`，个别型号另加 `audio`。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai、@aalis/plugin-llm-ollama：这次请求写了思考字段、端点回 400 或 422 时，报错末尾加一句，写明模型、档位与怎么改（在单模型能力覆盖里写成不含 `thinking` 的，或改思考档位；OpenAI 另提换思考档位的写法）。原先 400、422 只写状态码与上游说明（没有说明时写「详情见日志」）。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

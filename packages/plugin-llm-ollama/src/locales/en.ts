@@ -17,6 +17,8 @@ export default defineLocale<Source>()({
   apiErrorHint: '{provider} API error ({status}): {hint}',
   upstreamMessage: 'upstream message: {message}',
   seeLogs: 'see the logs for details',
+  thinkingRejected:
+    'this request sent thinking fields for level “{level}”: if model {model} does not take thinking fields, give it capabilities without thinking in the per-model capability overrides; if it only rejects this value, edit the thinking levels',
   baseUrlLabel: 'Ollama URL',
   baseUrlDescription: 'HTTP address of the local Ollama service',
   customModelsLabel: 'Custom models',
