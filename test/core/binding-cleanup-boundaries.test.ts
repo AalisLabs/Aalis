@@ -99,7 +99,7 @@ describe('binding cleanup boundaries', () => {
       error: (...args) => void warnings.push(args),
       child: () => logger,
     };
-    const app = createInspectableApp({ logLevel: 'error', logger });
+    const app = createInspectableApp({ logger });
     const service = defineService('notification-cleanup');
     const definition = definePlugin({
       name: 'worker',

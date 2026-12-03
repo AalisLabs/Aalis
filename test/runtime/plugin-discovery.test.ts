@@ -33,10 +33,10 @@ function world(doc: Partial<AalisConfig> = {}, logger?: Logger) {
   apps.push(app);
   return { app, store, discovery: (loader: PluginLoader) => createPluginDiscovery(app, loader, store) };
 }
-function memoryLoader(definitions: PluginDefinition[], names = definitions.map(d => d.name)): PluginLoader {
+function memoryLoader(definitions: PluginDefinition[]): PluginLoader {
   return {
     async discover(): Promise<PluginDescriptor[]> {
-      return names.map(name => ({ name, source: 'mem' }));
+      return definitions.map(d => ({ name: d.name, source: 'mem' }));
     },
     async load(desc) {
       return definitions.find(d => d.name === desc.name) ?? null;

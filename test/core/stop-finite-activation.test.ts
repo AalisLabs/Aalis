@@ -18,7 +18,7 @@ describe('会返回的 apply 被停机拿下', () => {
     'reject',
   ] as const)('apply %s 后停机接着把它关完，资源清理完成；不相干的插件不等它、照常激活，随停机关闭', async result => {
     const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-    const app = createInspectableApp({ logLevel: 'error', logger });
+    const app = createInspectableApp({ logger });
     const gate = deferred();
     const entered = deferred();
     const owned = defineService<{ live: Set<string> }>('finite-activation-owned');

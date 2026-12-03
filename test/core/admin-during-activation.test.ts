@@ -76,7 +76,7 @@ function makeGatedPlugin(
 }
 
 describe('unload 撞上 activating 窗口', () => {
-  it('还在初始化的 ctx 被完整拆卸：无服务残留、无残留的登记', async () => {
+  it('还在初始化的激活被完整关掉：无服务残留、无残留的登记', async () => {
     const { app, host, trace } = makeWorld();
     const { definition, entered, release } = makeGatedPlugin(trace);
     const registering = app.plugin(definition);
@@ -87,7 +87,6 @@ describe('unload 撞上 activating 窗口', () => {
     const unloading = app.plugins.unload('gated');
     release();
     await Promise.all([registering, unloading]);
-    await new Promise(r => setTimeout(r, 0)); // 冲刷异步 emit
 
     expect(app.plugins.getPlugin('gated')).toBeUndefined();
     expect(host.services.use.get(gatedSvc)).toBeUndefined();
@@ -241,7 +240,7 @@ describe('error 终态的不变量：激活记录已清', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('boom')?.state).toBe('error');
     // 复活路径畅通的鉴别性断言：enable 后第二次激活确实发生（apply 计数 +1）。
-    // 若激活记录未清，激活会因「旧 ctx 未清」这项检查被永久跳过，attempts 停在 1。
+    // 若激活记录未清，激活会因「同一个 id 还有活着的激活」被永久跳过，attempts 停在 1。
     const ok = await app.plugins.enable('boom');
     expect(ok).toBe(true);
     expect(attempts).toBe(2);

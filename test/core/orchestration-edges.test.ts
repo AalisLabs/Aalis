@@ -40,7 +40,7 @@ function world() {
     error: record('error'),
     child: () => logger,
   };
-  const app = createInspectableApp({ logLevel: 'debug', logger });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   const at = (level?: Level) => lines.filter(line => !level || line.level === level).map(line => line.text);
   return { app, at, host: app.bind({ provide }).provide };

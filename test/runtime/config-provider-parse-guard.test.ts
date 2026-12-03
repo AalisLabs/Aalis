@@ -9,8 +9,7 @@ import { atomicWrite, quiet, settle, waitFor } from '../helpers/fs-watch.js';
 // ════════════════════════════════════════════════════════════
 // FsYamlConfigProvider 解析守卫 —— 坏配置必须有信号，好配置不受影响。
 //
-// 事故背景：watch 回调曾用一个 catch 罩住读盘+解析，重复键等语法错误被
-// 静默吞掉、进程无声用旧配置跑（压缩静默死亡消耗一天半的根因链一环）。
+// 读盘与解析分开处理：重复键这类语法错误不能当成读不到，安静地沿用旧配置。
 // 契约：读不到安静返回；解析失败告警且不投递；空/非映射同一道闸拒收；
 // rawYaml 只在解析成功后推进（同一份坏内容每次保存都重新告警）。
 // ════════════════════════════════════════════════════════════
@@ -68,7 +67,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect(await waitFor(() => warns.length === 2)).toBe(true);
   });
 
-  it('空文件与裸标量：同一道闸拒收（不再按默认值 reload、不写回垃圾）', async () => {
+  it('空文件与裸标量：同一道闸拒收，不按默认值 reload、不写回垃圾', async () => {
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
     const { provider } = createFsYamlConfigProvider(file);
     const received: unknown[] = [];

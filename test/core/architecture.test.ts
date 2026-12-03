@@ -14,7 +14,7 @@ import { runTscProbe } from '../helpers/tsc-probe.js';
 //
 // 分层即目录，自下而上，每层只许 import 本层与更低层：
 // - kernel/：资源生命周期与清理链，只认自己，不引用类型词汇、原语或编排层
-// - primitives/：原语注册表（服务容器），只认 kernel 与类型词汇，不认识 Logger、Config
+// - primitives/：原语注册表（服务容器），只认 kernel 与基础词汇，不认识 Logger、Config
 // - infrastructure/：配置值拷贝、日志与资源记录，只依赖资源内核、原语与基础词汇
 // - composition/：服务描述符、绑定与工厂、默认服务和插件定义，不依赖编排层
 // - orchestration/：把下层机制编排成插件生命周期与应用骨架
@@ -41,8 +41,8 @@ const ROOT_FILES = ['index.ts'];
 const UPPER_TYPES = new Set(['types/app.ts', 'types/plugin.ts', 'types/index.ts']);
 
 interface Parsed {
-  /** 逐条记录字面量依赖与是否纯类型，避免同包的类型导入掩盖另一条值导入。 */
-  specifiers: Array<{ spec: string; typeOnly: boolean }>;
+  /** 字面量的模块说明符，逐条记录，类型导入与值导入都算 */
+  specifiers: string[];
   /** 说明符不是字面量的动态 import 个数——路径是算出来的，静态看不见它指向哪 */
   computedImports: number;
   /** `declare module 'x'` 的 x */
@@ -84,40 +84,21 @@ function parseSource(file: string, source: string): Parsed {
     if (hostEscape) {
       out.hostEscapes.push(`${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}: ${hostEscape}`);
     }
-    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const bindings = clause?.namedBindings;
-      const typeOnly =
-        clause?.isTypeOnly === true ||
-        (!clause?.name &&
-          bindings !== undefined &&
-          ts.isNamedImports(bindings) &&
-          bindings.elements.length > 0 &&
-          bindings.elements.every(element => element.isTypeOnly));
-      out.specifiers.push({ spec: node.moduleSpecifier.text, typeOnly });
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
-      const clause = node.exportClause;
-      const typeOnly =
-        node.isTypeOnly ||
-        (clause !== undefined &&
-          ts.isNamedExports(clause) &&
-          clause.elements.length > 0 &&
-          clause.elements.every(element => element.isTypeOnly));
-      out.specifiers.push({ spec: node.moduleSpecifier.text, typeOnly });
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteralLike(node.moduleSpecifier)
+    ) {
+      out.specifiers.push(node.moduleSpecifier.text);
     } else if (ts.isExternalModuleReference(node)) {
-      if (ts.isStringLiteralLike(node.expression)) {
-        out.specifiers.push({
-          spec: node.expression.text,
-          typeOnly: ts.isImportEqualsDeclaration(node.parent) && node.parent.isTypeOnly,
-        });
-      }
+      if (ts.isStringLiteralLike(node.expression)) out.specifiers.push(node.expression.text);
     } else if (ts.isImportTypeNode(node)) {
       if (ts.isLiteralTypeNode(node.argument) && ts.isStringLiteralLike(node.argument.literal)) {
-        out.specifiers.push({ spec: node.argument.literal.text, typeOnly: true });
+        out.specifiers.push(node.argument.literal.text);
       }
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const arg = node.arguments[0];
-      if (arg && ts.isStringLiteralLike(arg)) out.specifiers.push({ spec: arg.text, typeOnly: false });
+      if (arg && ts.isStringLiteralLike(arg)) out.specifiers.push(arg.text);
       else out.computedImports++;
     } else if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
       out.ambientModules.push(node.name.text);
@@ -174,7 +155,7 @@ function violation(layer: Layer, target: string): string | null {
 function externalReferenceViolations(file: string, source: Parsed): string[] {
   const rel = relToSrc(file);
   const offenders: string[] = [];
-  for (const { spec } of source.specifiers) {
+  for (const spec of source.specifiers) {
     if (resolveTarget(file, spec) !== null) continue;
     offenders.push(`${rel} → ${spec}`);
   }
@@ -189,6 +170,19 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
     const dirs = entries.filter(d => d.isDirectory()).map(d => d.name);
     expect(files, '源文件必须放进分层目录；src 根只留 barrel').toEqual(ROOT_FILES);
     expect(dirs.sort(), '新增/删除 core 源码目录时请同步更新本测试的分层口径').toEqual([...LAYERS, 'types'].sort());
+  });
+
+  it('包根只从这几个模块再导出：别的模块都是内部实现，类型也不经包根带出', () => {
+    expect(parse(join(SRC_DIR, 'index.ts')).specifiers).toEqual([
+      './types/index.js',
+      './primitives/services.js',
+      './infrastructure/logger.js',
+      './composition/core-services.js',
+      './composition/descriptors.js',
+      './composition/plugin-definition.js',
+      './orchestration/app.js',
+      './orchestration/host-services.js',
+    ]);
   });
 
   it('导入排序的分组照分层列：types、各层自下而上、同目录的在最后', () => {
@@ -210,7 +204,7 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
       expect(files.length, `${layer}/ 为空——这项检查什么都没查到`).toBeGreaterThan(0);
       const violations: string[] = [];
       for (const file of files) {
-        for (const { spec } of parse(file).specifiers) {
+        for (const spec of parse(file).specifiers) {
           const target = resolveTarget(file, spec);
           const reason = target === null ? null : violation(layer, target);
           if (reason) violations.push(`${relToSrc(file)} → ${spec}：${reason}`);
@@ -225,7 +219,7 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
     expect(files.length, '基础词汇文件为空——这项检查什么都没查到').toBeGreaterThan(0);
     const violations: string[] = [];
     for (const file of files) {
-      for (const { spec } of parse(file).specifiers) {
+      for (const spec of parse(file).specifiers) {
         const target = resolveTarget(file, spec);
         if (target === null) continue;
         const ok = target.startsWith('types/') && !UPPER_TYPES.has(target) && isSourceFile(target);
@@ -241,25 +235,15 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
       "import type { Activation } from '../orchestration/activation.js'; void import('../orchestration/activation-host.js');";
     const imports = parseSource(file, source).specifiers;
     expect(imports).toHaveLength(2);
-    for (const { spec } of imports) expect(violation('composition', resolveTarget(file, spec)!)).not.toBeNull();
+    for (const spec of imports) expect(violation('composition', resolveTarget(file, spec)!)).not.toBeNull();
   });
 });
 
 /**
- * 扩展点增广的**说明符形式**：core 内不得出现相对路径的 `declare module`。
- *
- * 守的是一次实测事故：core 曾在 `types/app.ts` 用相对 `declare module './services.js'` 给
- * ServiceTypeMap 补 `app`/`plugins`。当 `-api` 包的 `declare module '@aalis/core'` 先绑定时
- * （biome 的 import 排序让 `@aalis/api-*` 恒排在 `@aalis/core` 之前，真实代码 100% 命中），
- * TS 把两者绑成**两个不同的接口**——36 个 api 服务在 core 的签名视角里直接不存在，
- * `ctx.getService('storage')` 悄悄退回 `unknown`。build / test / biome / knip 四项检查全部通过。
- *
- * ⚠️ 递归扫**整个 core/src**，不是只扫 types/。第一版只扫 types/ 一层，实测把同一段挪进
- * `orchestration/app.ts` 或 `composition/binding.ts` 问题就 100% 重现，而这项检查不报错——而 `app.ts`（编排层、
- * 天然会写 App 相关声明）恰恰是最像会重犯的地方。
- *
- * 本条守的是**说明符形式**（相对路径会把接口绑成第二个 symbol），与「扩展点是否为空」
- * 是两件正交的事——后者由下面单独一条守。
+ * core 内不得出现相对路径的 `declare module`。core 自己用相对路径增广一个接口、契约包用裸包名
+ * `declare module '@aalis/core'` 增广同一个接口时，TS 把两边绑成两个不同的接口，契约包的增广在 core 的签名里
+ * 全部失效，而构建、用例、格式检查与未使用检查照常通过。递归扫整个 core/src：这种声明写在哪一层都一样。
+ * 这一条只管说明符的写法；扩展表是否为空由下面单独一条守。
  */
 describe('core 扩展点：增广只能用裸包名说明符', () => {
   it('core/src 下（递归）没有任何相对路径的 declare module', () => {
@@ -290,9 +274,8 @@ describe('core 扩展点：增广只能用裸包名说明符', () => {
 
   it('core 不得引用外部模块', () => {
     // `@aalis/*` 会把领域词汇带进 core，`node:*` 破坏环境无关，其它包名（含 type-only）会让发布出去的 .d.ts
-    // 引用未声明的包，`#别名` 则绕开按路径判层。不能只靠 biome：它的 noRestrictedImports 名单只有 8 个模块名，
-    // 而**上一次真实事故**注入的 `node:events` 与 `node:path` 都不在名单里——build / test / biome / knip
-    // 这四项检查当时全部通过。这里整类拦，不维护名单。
+    // 引用未声明的包，`#别名` 则绕开按路径判层。不能只靠 biome：它的 noRestrictedImports 只拦名单里的模块名，
+    // 名单之外的（如 `node:events`、`node:path`）拦不住。这里整类拦，不维护名单。
     // 路径是算出来的动态 import（变量、带插值的模板串）静态看不见指向，同样不许：插件从哪里来由宿主的
     // PluginLoader 负责，core 自己没有按路径加载任何东西的理由。
     const offenders: string[] = [];

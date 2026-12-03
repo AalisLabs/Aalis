@@ -31,10 +31,7 @@ function capturingLogger(): { logger: Logger; lines: string[] } {
 function capturingApp(): { app: App; lines: string[] } {
   const { logger, lines } = capturingLogger();
   return {
-    app: new App({
-      logLevel: 'error',
-      logger,
-    }),
+    app: new App({ logger }),
     lines,
   };
 }
@@ -184,7 +181,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
       // 错误实现再次发起停机时只记录，不再次递归，以免 worker 的调用栈溢出。
       if (calls === 1) nested = app.stop();
     };
-    app = new App({ logLevel: 'error', logger });
+    app = new App({ logger });
     apps.push(app);
     const stopping = app.stop();
     await stopping;
@@ -233,7 +230,7 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
       asked.unload = app.plugins.unload('u');
       asked.register = app.plugins.register(plain('late'));
     };
-    app = new App({ logLevel: 'error', logger });
+    app = new App({ logger });
     apps.push(app);
     const configurable = definePlugin({
       name: 'c',

@@ -43,7 +43,7 @@ function world() {
     error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
     child: () => logger,
   };
-  const app = createInspectableApp({ logLevel: 'error', logger });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   return { app, log, saved, warnings, host: app.bind({ provide }).provide };
 }

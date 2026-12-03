@@ -36,7 +36,7 @@ it('热重载里配置同步补回的默认值随这次读入落盘，保存不�
   };
   const { config, provider } = createFsYamlConfigProvider(path);
   const store = createConfigStore(config, provider);
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   installHostConfig(app, store);
   const definition = definePlugin({

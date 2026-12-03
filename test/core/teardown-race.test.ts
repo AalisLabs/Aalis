@@ -23,18 +23,18 @@ describe('激活的并发关闭', () => {
     const log: string[] = [];
     const started = deferred();
     const release = deferred();
-    const child = spawnActivation(host, 'slow-child');
-    child.resources.onDispose(async () => {
+    const activation = spawnActivation(host, 'slow');
+    activation.resources.onDispose(async () => {
       log.push('flush-start');
       started.resolve();
       await release.promise;
       log.push('flush-done');
     });
 
-    const first = closeActivations(host, child);
+    const first = closeActivations(host, activation);
     await started.promise;
     let secondDone = false;
-    const second = closeActivations(host, child).then(() => {
+    const second = closeActivations(host, activation).then(() => {
       secondDone = true;
     });
     await tick();
@@ -52,26 +52,26 @@ describe('激活的并发关闭', () => {
     const log: string[] = [];
     const started = deferred();
     const release = deferred();
-    const parent = rootActivation(app);
-    const child = spawnActivation(host, 'child');
-    child.resources.onDispose(async () => {
+    const root = rootActivation(app);
+    const plugin = spawnActivation(host, 'plugin');
+    plugin.resources.onDispose(async () => {
       started.resolve();
       await release.promise;
-      log.push('child-flushed');
+      log.push('plugin-flushed');
     });
 
-    const childClosing = closeActivations(host, child); // 插件激活先自己开始关
+    const pluginClosing = closeActivations(host, plugin); // 插件激活先自己开始关
     await started.promise;
     let rootDone = false;
-    const rootClosing = closeActivations(host, parent).then(() => {
+    const rootClosing = closeActivations(host, root).then(() => {
       rootDone = true;
     });
     await tick();
     expect(rootDone).toBe(false);
     release.resolve();
     await rootClosing;
-    expect(log, '根关完时插件激活的异步清理必须已完成').toEqual(['child-flushed']);
-    await childClosing;
+    expect(log, '根关完时插件激活的异步清理必须已完成').toEqual(['plugin-flushed']);
+    await pluginClosing;
     await app.stop();
   });
 
@@ -79,13 +79,13 @@ describe('激活的并发关闭', () => {
     const app = createInspectableApp({ logLevel: 'error' });
     const host = activationHost(app);
     let runs = 0;
-    const child = spawnActivation(host, 'idempotent');
-    child.resources.onDispose(async () => {
+    const activation = spawnActivation(host, 'idempotent');
+    activation.resources.onDispose(async () => {
       runs++;
     });
-    await closeActivations(host, child);
-    await closeActivations(host, child);
-    await closeActivations(host, child);
+    await closeActivations(host, activation);
+    await closeActivations(host, activation);
+    await closeActivations(host, activation);
     expect(runs).toBe(1);
     await app.stop();
   });

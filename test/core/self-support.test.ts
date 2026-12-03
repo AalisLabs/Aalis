@@ -192,6 +192,7 @@ describe('判谁随之被拿下时只认站得住的提供者', () => {
         plain('first', [S], leaves === 'first' ? [T] : [], 10),
         plain('second', [S], leaves === 'second' ? [T] : []),
       ]);
+      expect(app.bind({ services }).services.use.get(S)?.call()).toBe('first');
       await app.plugins.disable('foot');
       await pluginsSettled(app);
       expect(states(app, ['consumer', leaves, stays])).toEqual([

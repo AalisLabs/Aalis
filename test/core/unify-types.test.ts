@@ -163,7 +163,7 @@ describe('定义对象的 name', () => {
       }),
     ).toThrow(/实例后缀/);
 
-    expect(definePlugin({ name: 'parent#child', apply() {} }).name).toBe('parent#child');
+    expect(definePlugin({ name: 'a#b', apply() {} }).name).toBe('a#b');
     expect(() => assertValidInstanceId('mod:a#b')).not.toThrow();
 
     // 作用域包名含 '/'，不含 ':'——这是合法 name

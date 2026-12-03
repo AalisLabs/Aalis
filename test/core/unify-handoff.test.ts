@@ -42,14 +42,14 @@ const hub = defineService<Hub, { register(item: Item): () => void }>('zz-review-
 const worlds: Array<{ app: App; created: Activation[] }> = [];
 afterEach(async () => {
   for (const { app, created } of worlds.splice(0)) {
-    // 白盒建的激活不归插件管理，停机不替它们定下要关；根等名下的激活都关完才开始关，所以先关掉它们
+    // 白盒建的激活不归插件管理，停机不替它们定下要关；根等别的激活都关完才开始关，所以先关掉它们
     await closeActivations(activationHost(app), ...created);
     await app.stop().catch(() => {});
   }
 });
 function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = createInspectableApp({ logLevel: 'error', logger });
+  const app = createInspectableApp({ logger });
   const created: Activation[] = [];
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */

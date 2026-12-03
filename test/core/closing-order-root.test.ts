@@ -30,7 +30,7 @@ function world() {
   const lines: string[] = [];
   const record = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
   const logger: Logger = { debug: record, info() {}, warn: record, error: record, child: () => logger };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   return { app, log, saved, knots: () => lines.filter(line => line.includes('互相等')) };
 }
@@ -39,52 +39,48 @@ describe('关闭先后：宿主的根与插件互用', () => {
   it('根 required 用插件的服务：插件同样不等根，根清理时用不到它；不记互相等', async () => {
     const w = world();
     const store = defineService<Store>('ck-req-store');
-    const parent = w.app.bind({ store, lifecycle });
+    const root = w.app.bind({ store, lifecycle });
     await w.app.plugin(
       definePlugin({
         name: 'box',
         uses: { provide, lifecycle },
         apply({ provide, lifecycle }) {
           provide.use(store, { save: data => void w.saved.push(`box:${data}`) });
-          lifecycle.use.onDispose(() => void w.log.push('child-close'));
+          lifecycle.use.onDispose(() => void w.log.push('plugin-close'));
         },
       }),
     );
-    parent.lifecycle.use.onDispose(
-      () => void w.log.push(`parent-close，store ${parent.store.present ? '在' : '不在'}`),
-    );
+    root.lifecycle.use.onDispose(() => void w.log.push(`root-close，store ${root.store.present ? '在' : '不在'}`));
     expect(w.app.plugins.getPlugin('box')?.state).toBe('active');
     await w.app.stop();
     expect(w.knots()).toEqual([]);
-    expect(w.log).toEqual(['child-close', 'parent-close，store 不在']);
+    expect(w.log).toEqual(['plugin-close', 'root-close，store 不在']);
   });
 
   it('根 optional 用插件、插件 required 根的服务：插件清理时根的服务还在，根清理时插件已关完；不记互相等', async () => {
     const w = world();
     const store = defineService<Store>('ck-pair-store');
     const sink = defineService<Sink>('ck-pair-sink');
-    const child = definePlugin({
-      name: 'kid',
+    const box = definePlugin({
+      name: 'box',
       uses: { sink, provide, lifecycle },
       apply({ sink, provide, lifecycle }) {
-        provide.use(store, { save: data => void w.saved.push(`kid:${data}`) });
+        provide.use(store, { save: data => void w.saved.push(`box:${data}`) });
         lifecycle.use.onDispose(() => {
-          sink.use.push('kid:last');
-          w.log.push('child-close');
+          sink.use.push('box:last');
+          w.log.push('plugin-close');
         });
       },
     });
-    const parent = w.app.bind({ store: optional(store), provide, lifecycle });
-    parent.provide.use(sink, { push: data => void w.saved.push(`sink:${data}`) });
-    await w.app.plugin(child);
-    parent.lifecycle.use.onDispose(
-      () => void w.log.push(`parent-close，store ${parent.store.present ? '在' : '不在'}`),
-    );
-    expect(w.app.plugins.getPlugin('kid')?.state).toBe('active');
+    const root = w.app.bind({ store: optional(store), provide, lifecycle });
+    root.provide.use(sink, { push: data => void w.saved.push(`sink:${data}`) });
+    await w.app.plugin(box);
+    root.lifecycle.use.onDispose(() => void w.log.push(`root-close，store ${root.store.present ? '在' : '不在'}`));
+    expect(w.app.plugins.getPlugin('box')?.state).toBe('active');
     await w.app.stop();
     expect(w.knots()).toEqual([]);
-    expect(w.saved).toEqual(['sink:kid:last']);
-    expect(w.log).toEqual(['child-close', 'parent-close，store 不在']);
+    expect(w.saved).toEqual(['sink:box:last']);
+    expect(w.log).toEqual(['plugin-close', 'root-close，store 不在']);
   });
 });
 

@@ -72,7 +72,7 @@ describe('ServiceContainer', () => {
     expect(c.get<{ v: number }>('__t:llm')?.v).toBe(3);
   });
 
-  it('同 contextId 不同 owner：清一个不动另一个（同名 Context 互不误清）', () => {
+  it('同一个 id、不同 owner：清一个不动另一个', () => {
     const c = new ServiceContainer();
     const a = Symbol('dup');
     const b = Symbol('dup');

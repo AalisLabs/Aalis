@@ -28,33 +28,33 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
  *
  * @param track 是否把 apply 登记给资源记录（与 activatePlugin 的做法相同）
  */
-function startPlugin(ctx: Activation, track: boolean) {
+function startPlugin(activation: Activation, track: boolean) {
   const acquire = deferred();
   const disposing = deferred();
   const release = deferred();
   const state = { started: false, released: false };
   const applying = (async () => {
     await acquire.promise; // 模拟 await client.connect()
-    ctx.resources.onDispose(async () => {
+    activation.resources.onDispose(async () => {
       state.started = true;
       disposing.resolve();
       await release.promise; // 模拟异步关闭、落盘
       state.released = true;
     });
   })();
-  if (track) ctx.resources.trackInitialization(applying);
+  if (track) activation.resources.trackInitialization(applying);
   return { applying, state, acquire, disposing, release };
 }
 
 describe('关闭与还没完成的初始化之间的竞态', () => {
   it('登记了初始化的激活：关完时，初始化里迟到登记的异步清理已经落定', async () => {
     const { host } = createActivationFixture();
-    const ctx = spawnActivation(host, 'p');
-    const { applying, state, acquire, disposing, release } = startPlugin(ctx, true);
+    const activation = spawnActivation(host, 'p');
+    const { applying, state, acquire, disposing, release } = startPlugin(activation, true);
 
     // `acquire` 没放行，apply 必定停在获取里，此刻定下要关
     let closed = false;
-    const closing = closeActivations(host, ctx).then(() => {
+    const closing = closeActivations(host, activation).then(() => {
       closed = true;
     });
     await tick();
@@ -73,11 +73,11 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
   it('反向验证：不登记初始化时关闭不等它，上一条的承诺落空（证明实现坏掉时上一条会失败）', async () => {
     const { host } = createActivationFixture();
-    const ctx = spawnActivation(host, 'p');
-    const { applying, state, acquire, release } = startPlugin(ctx, false);
+    const activation = spawnActivation(host, 'p');
+    const { applying, state, acquire, release } = startPlugin(activation, false);
 
     // 没登记：关闭不等 apply，`acquire` 没放行也照样关完，承诺落空
-    await closeActivations(host, ctx);
+    await closeActivations(host, activation);
     expect(state.started).toBe(false);
 
     // 但资源不会漏：迟到的清理在登记时就地执行，只是没被等到
@@ -89,32 +89,32 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
   it('apply 抛错也算落定，不把关闭卡住', async () => {
     const { host } = createActivationFixture();
-    const ctx = spawnActivation(host, 'p');
+    const activation = spawnActivation(host, 'p');
     const acquire = deferred();
     let released = false;
     const applying = (async () => {
       await acquire.promise;
-      ctx.resources.onDispose(async () => {
+      activation.resources.onDispose(async () => {
         released = true;
       });
       throw new Error('apply 失败');
     })();
-    ctx.resources.trackInitialization(applying);
+    activation.resources.trackInitialization(applying);
     applying.catch(() => {}); // 调用方自行处理失败（activatePlugin 的 catch）
 
-    const closing = closeActivations(host, ctx);
+    const closing = closeActivations(host, activation);
     acquire.resolve();
     await closing;
     // 抛错前挂上的清理仍应被等到
     expect(released).toBe(true);
   });
 
-  it('根等名下的插件激活关完：插件的初始化与迟到登记的异步清理都落定之后，根才关完', async () => {
+  it('根等全部插件激活关完：插件的初始化与迟到登记的异步清理都落定之后，根才关完', async () => {
     const { host } = createActivationFixture();
-    const child = spawnActivation(host, 'child');
-    const { applying, state, acquire, disposing, release } = startPlugin(child, true);
+    const plugin = spawnActivation(host, 'plugin');
+    const { applying, state, acquire, disposing, release } = startPlugin(plugin, true);
 
-    const closing = closeActivations(host, host.root, child);
+    const closing = closeActivations(host, host.root, plugin);
     let rootClosed = false;
     void host.root.closed.then(() => {
       rootClosed = true;
@@ -176,11 +176,11 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 
     // activatePlugin 在 apply 之前就把这次激活挂上记录，此刻 apply 正停在 `acquire` 上
     expect(stateOf(entry)).toBe('activating');
-    const ctx = entry.activation;
-    expect(ctx).toBeDefined();
+    const activation = entry.activation;
+    expect(activation).toBeDefined();
 
     let closed = false;
-    const closing = closeActivations(host, ctx!).then(() => {
+    const closing = closeActivations(host, activation!).then(() => {
       closed = true;
     });
     await tick();
@@ -201,16 +201,7 @@ describe('关闭与还没完成的初始化之间的竞态', () => {
 // 清理项的诊断标注：清理抛错的告警点名是哪一项，否则不知道是哪个插件的哪个资源。
 // ════════════════════════════════════════════════════════════
 describe('清理抛错时点名', () => {
-  /** 造一个日志可截获的激活：诊断输出走 logger，不走返回值 */
-  function ctxWithLogSink() {
-    const lines: string[] = [];
-    const sink = (m: unknown, e?: unknown) => lines.push(`${String(m)} ${e instanceof Error ? e.message : ''}`);
-    const logger: Logger = { warn: sink, debug: sink, info: sink, error: sink, child: () => logger };
-    const { host, activation: ctx } = createActivationFixture({ id: 'p', logger });
-    return { host, ctx, lines };
-  }
-
-  it('清理抛错记 warn 级——默认日志级别下必须可见（泄漏头号成因不许静音）', async () => {
+  it('清理抛错记 warn 并点名是哪一项：默认日志级别下看得到，不是一句无主的「已忽略」', async () => {
     const lines: string[] = [];
     const tag = (lv: string) => (m: unknown, e?: unknown) =>
       lines.push(`${lv}|${String(m)} ${e instanceof Error ? e.message : ''}`);
@@ -221,20 +212,11 @@ describe('清理抛错时点名', () => {
       error: tag('error'),
       child: () => logger,
     };
-    const { host, activation: ctx } = createActivationFixture({ id: 'p', logger });
-    ctx.resources.onDispose(() => {
+    const { host, activation } = createActivationFixture({ id: 'p', logger });
+    activation.resources.onDispose(() => {
       throw new Error('boom');
     }, 'mongo-client');
-    await closeActivations(host, ctx);
-    expect(lines.find(l => l.includes('boom'))).toMatch(/^warn\|/);
-  });
-
-  it('清理抛错时也点名，不是一句无主的「已忽略」', async () => {
-    const { host, ctx, lines } = ctxWithLogSink();
-    ctx.resources.onDispose(() => {
-      throw new Error('boom');
-    }, 'mongo-client');
-    await closeActivations(host, ctx);
-    expect(lines.join('\n')).toMatch(/\[mongo-client\].*boom|boom.*\[mongo-client\]/);
+    await closeActivations(host, activation);
+    expect(lines.find(l => l.includes('boom'))).toMatch(/^warn\|.*\[mongo-client\]/);
   });
 });

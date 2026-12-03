@@ -39,7 +39,7 @@ describe('FsYamlConfigProvider.watch', () => {
     await settle();
     expect(unwatch).not.toBeNull();
 
-    // ① 原地写：修复前后都能触发（基线）
+    // ① 原地写：监听绑在哪里都收得到（基线）
     writeFileSync(path, 'logLevel: debug\nplugins: {}\n', 'utf-8');
     expect(await waitFor(() => seen.length >= 1)).toBe(true);
     expect(seen.at(-1)?.logLevel).toBe('debug');
@@ -51,7 +51,7 @@ describe('FsYamlConfigProvider.watch', () => {
     expect(await waitFor(() => seen.length >= 2)).toBe(true);
     expect(seen.at(-1)?.logLevel).toBe('warn');
 
-    // ③ 关键回归：替换之后再改一次。监听文件本身的旧实现在这里永久失聪。
+    // ③ 替换之后再改一次：监听绑在旧 inode 上的话，这一次就收不到
     writeFileSync(path, 'logLevel: error\nplugins: {}\n', 'utf-8');
     expect(await waitFor(() => seen.length >= 3)).toBe(true);
     expect(seen.at(-1)?.logLevel).toBe('error');

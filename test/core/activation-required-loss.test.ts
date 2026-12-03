@@ -31,10 +31,7 @@ function world() {
     error: (...args) => void errors.push(...args),
     child: () => logger,
   };
-  const app = createInspectableApp({
-    logLevel: 'error',
-    logger,
-  });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   const host = app.bind({ provide, services });
   return { app, host, errors, debugs };

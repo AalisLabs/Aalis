@@ -50,7 +50,7 @@ afterEach(async () => {
 
 function makeApp() {
   const logger: Logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => logger };
-  const app = createInspectableApp({ logLevel: 'error', logger });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   return { app, host: app.bind({ provide, services }) };
 }
@@ -139,27 +139,27 @@ describe('follow cleanup 走撤回段', () => {
 
   it('提供者先关：挂在它上面的跟随在它清理之前就地收掉，跟随方已被定下要关、还没开始关也一样', async () => {
     const { app } = makeApp();
-    let childCleaned = false;
+    let providerCleaned = false;
     await app.plugin(
       definePlugin({
-        name: 'child',
+        name: 'provider',
         uses: { provide, lifecycle },
-        apply({ provide: childPub, lifecycle }) {
-          childPub.use(depDesc, { id: 'child' });
+        apply({ provide: publish, lifecycle }) {
+          publish.use(depDesc, { id: 'provider' });
           lifecycle.use.onDispose(() => {
-            childCleaned = true;
+            providerCleaned = true;
           });
         },
       }),
     );
-    expect(app.plugins.getPlugin('child')?.state).toBe('active');
+    expect(app.plugins.getPlugin('provider')?.state).toBe('active');
     const root = app.bind({ dep: optional(depDesc) });
     let cleanedAtCleanup: boolean | undefined;
     root.dep.follow(() => () => {
-      cleanedAtCleanup = childCleaned;
+      cleanedAtCleanup = providerCleaned;
     });
-    // 停机时根等名下的插件全部关完才开始关：child 开始关的那一刻根已被定下要关，根挂在 child 服务上的跟随就在这时摘掉，
-    // 早于 child 自己的清理
+    // 停机时根等全部插件关完才开始关：提供者开始关的那一刻根已被定下要关，根挂在它服务上的跟随就在这时摘掉，
+    // 早于提供者自己的清理
     await app.stop();
     expect(cleanedAtCleanup).toBe(false);
   });
@@ -237,7 +237,7 @@ describe('follow cleanup 走撤回段', () => {
     expect(activation.resources.withdrawals.labels().length, '资源口复用订阅，再跟随不叠加条目').toBe(afterFollow);
     host.provide.use(svcDesc, {}, { priority: 9, entryId: 'root/new' });
     expect({ attached, cleaned }, '已退订的跟随者不得响应之后选中那一家的变化').toEqual({ attached: 2, cleaned: 2 });
-    // 直接建在根名下的激活由用例自己关：根要等它关完
+    // 白盒建的激活由用例自己关：根要等它关完
     await closeActivations(activationHost(app), activation);
   });
 });

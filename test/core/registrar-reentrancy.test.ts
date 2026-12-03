@@ -19,7 +19,7 @@ function world() {
     error: (...args) => void warnings.push(args),
     child: () => logger,
   };
-  const app = createInspectableApp({ logLevel: 'error', logger });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   return { app, warnings, publish: app.bind({ provide }).provide };
 }
@@ -67,8 +67,8 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const second = hub();
     if (present) publish.use(registry, first);
     const host = activationHost(app);
-    const ctx = spawnActivation(host, 'consumer');
-    const bound = host.bind(ctx, { registry: optional(registry) }).registry;
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry: optional(registry) }).registry;
     const off = bound.use.add({
       key: 'same',
       value: 'outer',
@@ -85,7 +85,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     await tick();
     expect(first.values()).toEqual([]);
     expect(second.values()).toEqual(['inner']);
-    await closeActivations(host, ctx);
+    await closeActivations(host, activation);
     expect(second.values()).toEqual([]);
   });
 
@@ -94,8 +94,8 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = spawnActivation(host, 'consumer');
-    const bound = host.bind(ctx, { registry }).registry;
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry }).registry;
     expect(() =>
       bound.use.add({
         key: 'same',
@@ -105,7 +105,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
       }),
     ).toThrow('registration failed');
     expect(provider.values()).toEqual(['inner']);
-    await closeActivations(host, ctx);
+    await closeActivations(host, activation);
     expect(provider.values()).toEqual([]);
   });
 
@@ -114,8 +114,8 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = spawnActivation(host, 'consumer');
-    const bound = host.bind(ctx, { registry }).registry;
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry }).registry;
     let finish!: () => void;
     const pending = new Promise<void>(resolve => {
       finish = resolve;
@@ -131,7 +131,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     bound.use.add({ key: 'same', value: 'outer' });
     expect(provider.values()).toEqual(['inner']);
     let closed = false;
-    const closing = closeActivations(host, ctx).then(() => {
+    const closing = closeActivations(host, activation).then(() => {
       closed = true;
     });
     await tick();
@@ -146,8 +146,8 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = spawnActivation(host, 'consumer');
-    const bound = host.bind(ctx, { registry }).registry;
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry }).registry;
     bound.use.add({
       key: 'same',
       value: 'outer',
@@ -158,7 +158,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     });
     expect(provider.values()).toEqual(['inner']);
     expect(warnings.flat().map(String).join(' ')).toContain('withdraw failed');
-    await closeActivations(host, ctx);
+    await closeActivations(host, activation);
     expect(provider.values()).toEqual([]);
   });
 
@@ -167,8 +167,8 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = spawnActivation(host, 'consumer');
-    const bound = host.bind(ctx, { registry }).registry;
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry }).registry;
     let reject!: (error: Error) => void;
     const pending = new Promise<void>((_resolve, rejectPromise) => {
       reject = rejectPromise;
@@ -181,7 +181,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     });
     expect(provider.values()).toEqual(['inner']);
     let closed = false;
-    const closing = closeActivations(host, ctx).then(() => {
+    const closing = closeActivations(host, activation).then(() => {
       closed = true;
     });
     await tick();
@@ -197,8 +197,8 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
     const provider = hub();
     publish.use(registry, provider);
     const host = activationHost(app);
-    const ctx = spawnActivation(host, 'consumer');
-    const bound = host.bind(ctx, { registry }).registry;
+    const activation = spawnActivation(host, 'consumer');
+    const bound = host.bind(activation, { registry }).registry;
     let finish!: () => void;
     const pending = new Promise<void>(resolve => {
       finish = resolve;
@@ -208,7 +208,7 @@ describe('registrar ownership survives callbacks that reenter the same key', () 
       key: 'same',
       value: 'late',
       during() {
-        closing = closeActivations(host, ctx);
+        closing = closeActivations(host, activation);
       },
       cleanup: () => pending,
     });

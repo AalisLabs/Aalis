@@ -19,7 +19,7 @@ import { activationHost, createInspectableApp } from '../helpers/inspectable-app
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 统一服务架构纵向原型：插件不接收 Context，声明描述符、拿按激活绑定的接口。
+// 从契约到使用方纵向走一遍：插件声明描述符，拿按激活绑定的接口。
 // 这里的「未知第三方能力」zz-hub 完全定义在测试里（模拟独立发布的契约包 + 提供者），
 // core 对它一无所知。
 // ════════════════════════════════════════════════════════════
@@ -96,7 +96,7 @@ function makeHub(tag = 'hub'): HubService {
 const worlds: Array<{ app: App; created: Activation[] }> = [];
 afterEach(async () => {
   for (const { app, created } of worlds.splice(0)) {
-    // 白盒建的激活不归插件管理，停机不替它们定下要关；根等名下的激活都关完才开始关，所以先关掉它们
+    // 白盒建的激活不归插件管理，停机不替它们定下要关；根等别的激活都关完才开始关，所以先关掉它们
     await closeActivations(activationHost(app), ...created);
     await app.stop().catch(() => {});
   }
@@ -111,7 +111,7 @@ function world() {
     error: () => {},
     child: () => logger,
   };
-  const app = createInspectableApp({ logLevel: 'error', logger });
+  const app = createInspectableApp({ logger });
   const created: Activation[] = [];
   worlds.push({ app, created });
   /** 白盒建一个插件激活（不经插件管理） */
@@ -124,9 +124,9 @@ function world() {
 }
 
 /** 提供 zz-hub 的插件（第三方提供者，走同一套定义入口） */
-const hubProvider = (instance: HubService, name = 'hub-provider') =>
+const hubProvider = (instance: HubService) =>
   definePlugin({
-    name,
+    name: 'hub-provider',
     uses: { provide },
     apply({ provide }) {
       provide.use(hub, instance);
@@ -198,18 +198,18 @@ describe('资源身份：同名不同激活互不清扫', () => {
   });
 });
 
-describe('父子关闭：根与插件', () => {
+describe('关闭：根与插件', () => {
   it('插件的登记归插件激活；单独卸插件只撤插件的，根绑定的登记不动', async () => {
     const { app, host } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
-    app.bind({ hub }).hub.use.register({ name: 'parent-item' });
+    app.bind({ hub }).hub.use.register({ name: 'root-item' });
     await app.plugin(
-      definePlugin({ name: 'child', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'child-item' }) }),
+      definePlugin({ name: 'mod', uses: { hub }, apply: ({ hub }) => void hub.use.register({ name: 'mod-item' }) }),
     );
-    expect(instance.list()).toEqual(['child-item', 'parent-item']);
-    await app.plugins.unload('child');
-    expect(instance.list(), '关闭子激活不动父激活的登记').toEqual(['parent-item']);
+    expect(instance.list()).toEqual(['mod-item', 'root-item']);
+    await app.plugins.unload('mod');
+    expect(instance.list(), '卸载插件不动根绑定的登记').toEqual(['root-item']);
   });
 });
 

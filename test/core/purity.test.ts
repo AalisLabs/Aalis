@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -211,19 +211,6 @@ export const state = entry.state;
     ).toBeGreaterThan(0);
   });
 
-  it('包根 export from 路径不含内部激活、资源或装配模块', () => {
-    const source = readFileSync(join(SRC_DIR, 'index.ts'), 'utf-8');
-    const paths = [
-      ...source.matchAll(/\bexport\s+(?:type\s+)?(?:\*\s+as\s+\w+\s+|\{[\s\S]*?\}\s+)?from\s+['"]([^'"]+)['"]/g),
-    ].map(m => m[1]!);
-    expect(
-      paths.filter(p =>
-        /(?:context\/(?:context|resources|capabilities)|orchestration\/activation(?:-host)?)\.js$/.test(p),
-      ),
-      `包根不得经内部实现模块再导出，实际：${paths.join(', ')}`,
-    ).toEqual([]);
-  });
-
   it('类型面不得从包根导入内部 ServiceEntry', () => {
     const errs = runTscProbe(`import type { ServiceEntry } from '@aalis/core';\n`);
     expect(
@@ -284,26 +271,10 @@ function activationViolations(source: string): string[] {
   return violations;
 }
 
-describe('内部激活记录保持窄职责，旧 Context 不得回归', () => {
+describe('内部激活记录保持窄职责', () => {
   it('Activation 不导入或实现原语门面，也不持有服务容器', () => {
     const source = readFileSync(join(SRC_DIR, 'orchestration/activation.ts'), 'utf8');
     expect(activationViolations(source)).toEqual([]);
-  });
-
-  it('旧实现文件、Context 类和 whenService 中转方法均已移除', () => {
-    expect(existsSync(join(SRC_DIR, 'context/context.ts'))).toBe(false);
-    const offenders: string[] = [];
-    for (const file of walkTs(SRC_DIR)) {
-      const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-      const visit = (node: ts.Node): void => {
-        if (ts.isClassDeclaration(node) && node.name?.text === 'Context') offenders.push(`${file}: Context`);
-        if (ts.isMethodDeclaration(node) && node.name.getText(source) === 'whenService')
-          offenders.push(`${file}: whenService`);
-        ts.forEachChild(node, visit);
-      };
-      visit(source);
-    }
-    expect(offenders).toEqual([]);
   });
 
   it.each([

@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 function makeApp() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   return app;
 }
@@ -121,7 +121,7 @@ describe('同名服务的描述符', () => {
       error() {},
       child: () => logger,
     };
-    const app = new App({ logLevel: 'error', logger });
+    const app = new App({ logger });
     apps.push(app);
     const shared = defineService<{ from: string }>('__t:same-name');
     const copy = defineService<{ from: string }>('__t:same-name');

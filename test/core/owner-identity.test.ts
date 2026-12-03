@@ -5,7 +5,7 @@ import { HubRegistry, hub } from '../helpers/hub.js';
 import { activationHost, createInspectableApp, pluginActivations } from '../helpers/inspectable-app.js';
 
 // ════════════════════════════════════════════════════════════
-// 两个 fork 可以用同一字符串 id：id 是逻辑身份（路由 / 显示 / 贡献键 / 偏好 / 前缀查询），
+// 两次激活可以用同一字符串 id：id 是逻辑身份（路由 / 显示 / 贡献键 / 偏好 / 前缀查询），
 // 清理按每次激活新鲜的 owner（symbol）。关左侧不得清右侧；旧激活被定下要关、还没撤回登记时，同名新激活的
 // 注册也不得被随后的撤回误删。公开入口不会造出同 id 的两次激活，本文件经 ActivationHost.create
 // 直接测内部结构。
@@ -27,7 +27,7 @@ const mkApp = () => {
 };
 
 describe('清理身份与逻辑身份分离', () => {
-  it('同名 fork：拆掉左边那个，不清掉右边那个的服务', async () => {
+  it('同名的两次激活：拆掉左边那个，不清掉右边那个的服务', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -40,7 +40,7 @@ describe('清理身份与逻辑身份分离', () => {
     expect(root.caps.services.use.get(defineService<{ who: string }>('svc'))?.who).toBe('R');
   });
 
-  it('同名 fork：拆掉左边那个，不清掉右边那个的归属表登记', async () => {
+  it('同名的两次激活：拆掉左边那个，不清掉右边那个的归属表登记', async () => {
     const app = mkApp();
     const host = activationHost(app);
     const root = bindActivationFixture(host, host.root);
@@ -52,7 +52,7 @@ describe('清理身份与逻辑身份分离', () => {
     const rightHub = root.host.bind(right.activation, { hub }).hub;
     leftHub.use.add('x', 'L');
     rightHub.use.add('y', 'R');
-    // 同键替换：同名兄弟登记同一局部键（全局键同为 dup/shared），后登记者顶替先登记者；左侧的迟到撤回不得删掉右侧的新占位
+    // 同键替换：同一个 id 的两次激活登记同一局部键（全局键同为 dup/shared），后登记的顶替先登记的；左侧迟到的撤回不得删掉右侧的新登记
     leftHub.use.add('shared', 'L');
     rightHub.use.add('shared', 'R');
 
@@ -76,7 +76,7 @@ describe('清理身份与逻辑身份分离', () => {
     await closing;
     expect(
       root.caps.services.use.get(defineService<{ gen: number }>('svc'))?.gen,
-      '旧 ctx 迟到的清理按 contextId 扫会把新激活的一并删掉',
+      '旧激活迟到的撤回按 id 扫会把新激活的一并删掉',
     ).toBe(2);
   });
 

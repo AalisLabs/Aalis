@@ -23,10 +23,7 @@ function capturingApp(): { app: App; warnings: string[] } {
     error: (...a: unknown[]) => void warnings.push(`error:${a.map(String).join(' ')}`),
     child: () => logger,
   };
-  const app = new App({
-    logLevel: 'error',
-    logger,
-  });
+  const app = new App({ logger });
   apps.push(app);
   return { app, warnings };
 }
@@ -46,12 +43,11 @@ async function stopWithin(app: App, afterStop: () => unknown): Promise<'ok' | 'h
 
 async function storeAndWriter(
   app: App,
-  storeName: string,
   onWriterDispose?: () => void | Promise<void>,
-): Promise<{ saved: string[]; log: string[]; store: ReturnType<typeof defineService<Store>> }> {
+): Promise<{ saved: string[]; log: string[] }> {
   const saved: string[] = [];
   const log: string[] = [];
-  const store = defineService<Store>(storeName);
+  const store = defineService<Store>('psa-store');
   await app.plugin(
     definePlugin({
       name: 'store',
@@ -86,13 +82,13 @@ async function storeAndWriter(
   );
   expect(app.plugins.getPlugin('store')?.state).toBe('active');
   expect(app.plugins.getPlugin('writer')?.state).toBe('active');
-  return { saved, log, store };
+  return { saved, log };
 }
 
 describe('停机已开始、插件还没开始关', () => {
   it('await disable 提供者：消费者 onDispose 里仍调得到提供者', async () => {
     const { app } = capturingApp();
-    const { saved, log } = await storeAndWriter(app, 'psa-stop-dis');
+    const { saved, log } = await storeAndWriter(app);
     const during = async () => {
       log.push('stopping');
       await app.plugins.disable('store');
@@ -105,7 +101,7 @@ describe('停机已开始、插件还没开始关', () => {
 
   it('不等结果的 unload 提供者：消费者 onDispose 里仍调得到提供者', async () => {
     const { app } = capturingApp();
-    const { saved, log } = await storeAndWriter(app, 'psa-stop-ul');
+    const { saved, log } = await storeAndWriter(app);
     const during = () => {
       log.push('stopping');
       void app.plugins.unload('store');
@@ -228,7 +224,7 @@ describe('停机中的 unload', () => {
     const hold = deferred();
     const entered = deferred();
     const saved = (
-      await storeAndWriter(app, 'psa-unload-hold', async () => {
+      await storeAndWriter(app, async () => {
         entered.resolve();
         await hold.promise;
       })

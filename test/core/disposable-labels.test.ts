@@ -15,71 +15,71 @@ function makeFixture(id = 'root') {
 
 describe('清理链点名', () => {
   it('服务与归属表登记不进清理链、激活关闭时一并撤回（含显式 entryId 的服务登记）；跟随按 watch:服务名 点名', async () => {
-    const ctx = makeFixture('p');
+    const fixture = makeFixture('p');
     const registry = new HubRegistry();
-    bindActivationFixture(ctx.host, ctx.host.root).caps.provide.use(hub, registry);
+    bindActivationFixture(fixture.host, fixture.host.root).caps.provide.use(hub, registry);
     // 归属表创建即跟随提供者（那条跟随按 watch:__t:hub 进撤回链），基线取在绑定之后：之后的逐条登记不再加链
-    const { hub: ledger } = ctx.host.bind(ctx.activation, { hub });
-    const baseline = ctx.activation.resources.withdrawals.labels();
+    const { hub: ledger } = fixture.host.bind(fixture.activation, { hub });
+    const baseline = fixture.activation.resources.withdrawals.labels();
     expect(baseline).toEqual(['watch:__t:hub']);
     ledger.use.add('me', 'v');
-    ctx.caps.provide.use(defineService('svc'), {});
-    ctx.caps.provide.use(defineService('llm'), {} as never, { entryId: 'p/model-a' });
-    ctx.host.bind(ctx.activation, { ref: defineService('later') }).ref.follow(() => {});
+    fixture.caps.provide.use(defineService('svc'), {});
+    fixture.caps.provide.use(defineService('llm'), {} as never, { entryId: 'p/model-a' });
+    fixture.host.bind(fixture.activation, { ref: defineService('later') }).ref.follow(() => {});
 
-    expect(ctx.activation.resources.withdrawals.labels()).toEqual([...baseline, 'watch:later']);
-    expect(ctx.activation.resources.disposables.labels()).toEqual([]);
+    expect(fixture.activation.resources.withdrawals.labels()).toEqual([...baseline, 'watch:later']);
+    expect(fixture.activation.resources.disposables.labels()).toEqual([]);
     expect(registry.list()).toEqual(['p/me=v']);
-    expect(ctx.services.get('svc')).toEqual({});
-    expect(ctx.services.inspect('llm')).toEqual([expect.objectContaining({ contextId: 'p/model-a' })]);
+    expect(fixture.services.get('svc')).toEqual({});
+    expect(fixture.services.inspect('llm')).toEqual([expect.objectContaining({ contextId: 'p/model-a' })]);
 
-    await closeActivations(ctx.host, ctx.activation);
+    await closeActivations(fixture.host, fixture.activation);
     expect(registry.list()).toEqual([]);
-    expect(ctx.services.get('svc')).toBeUndefined();
-    expect(ctx.services.inspect('llm')).toEqual([]);
+    expect(fixture.services.get('svc')).toBeUndefined();
+    expect(fixture.services.inspect('llm')).toEqual([]);
   });
 
   it('onDispose 作者标签保留，未命名项以 undefined 占位', async () => {
-    const ctx = makeFixture('p');
-    const baseline = ctx.activation.resources.disposables.labels();
-    ctx.caps.lifecycle.use.onDispose(() => {}, 'mongo-client');
-    ctx.caps.lifecycle.use.onDispose(() => {});
-    expect(ctx.activation.resources.disposables.labels()).toEqual([...baseline, 'mongo-client', undefined]);
-    await closeActivations(ctx.host, ctx.activation);
+    const fixture = makeFixture('p');
+    const baseline = fixture.activation.resources.disposables.labels();
+    fixture.caps.lifecycle.use.onDispose(() => {}, 'mongo-client');
+    fixture.caps.lifecycle.use.onDispose(() => {});
+    expect(fixture.activation.resources.disposables.labels()).toEqual([...baseline, 'mongo-client', undefined]);
+    await closeActivations(fixture.host, fixture.activation);
   });
 
   it('手动退订：两条清理链都不留条目，退订即同步撤回登记', async () => {
-    const ctx = makeFixture('p');
+    const fixture = makeFixture('p');
     const registry = new HubRegistry();
-    bindActivationFixture(ctx.host, ctx.host.root).caps.provide.use(hub, registry);
-    const { hub: ledger } = ctx.host.bind(ctx.activation, { hub });
-    const withdrawals = ctx.activation.resources.withdrawals.labels();
-    const disposables = ctx.activation.resources.disposables.labels();
+    bindActivationFixture(fixture.host, fixture.host.root).caps.provide.use(hub, registry);
+    const { hub: ledger } = fixture.host.bind(fixture.activation, { hub });
+    const withdrawals = fixture.activation.resources.withdrawals.labels();
+    const disposables = fixture.activation.resources.disposables.labels();
     const off = ledger.use.add('me', 'v');
     expect(registry.list()).toEqual(['p/me=v']);
     off();
     expect(registry.list()).toEqual([]);
-    expect(ctx.activation.resources.withdrawals.labels()).toEqual(withdrawals);
-    expect(ctx.activation.resources.disposables.labels()).toEqual(disposables);
-    await closeActivations(ctx.host, ctx.activation);
+    expect(fixture.activation.resources.withdrawals.labels()).toEqual(withdrawals);
+    expect(fixture.activation.resources.disposables.labels()).toEqual(disposables);
+    await closeActivations(fixture.host, fixture.activation);
   });
 
   it('onDispose 同一函数登记两次：撤销精确到本次登记，余下条目的逆序不翻转', async () => {
-    const ctx = makeFixture('dup');
-    const baseline = ctx.activation.resources.disposables.labels();
+    const fixture = makeFixture('dup');
+    const baseline = fixture.activation.resources.disposables.labels();
     const log: string[] = [];
     const fn = () => {
       log.push('fn');
     };
-    ctx.caps.lifecycle.use.onDispose(fn, 'first');
-    ctx.caps.lifecycle.use.onDispose(() => {
+    fixture.caps.lifecycle.use.onDispose(fn, 'first');
+    fixture.caps.lifecycle.use.onDispose(() => {
       log.push('mid');
     }, 'mid');
-    const off = ctx.caps.lifecycle.use.onDispose(fn, 'second');
+    const off = fixture.caps.lifecycle.use.onDispose(fn, 'second');
     off();
     off(); // 幂等
-    expect(ctx.activation.resources.disposables.labels()).toEqual([...baseline, 'first', 'mid']);
-    await closeActivations(ctx.host, ctx.activation);
+    expect(fixture.activation.resources.disposables.labels()).toEqual([...baseline, 'first', 'mid']);
+    await closeActivations(fixture.host, fixture.activation);
     // 链按引用首匹配移除：若撤销错项（删掉 first），余下 [mid, second] 逆序执行就成了 fn→mid
     expect(log).toEqual(['mid', 'fn']);
   });

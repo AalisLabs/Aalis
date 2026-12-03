@@ -35,7 +35,7 @@ async function world(onWarn: (line: string) => void = () => {}) {
     error: tag('error'),
     child: () => logger,
   };
-  const app = new App({ logLevel: 'debug', logger });
+  const app = new App({ logger });
   apps.push(app);
   const host = app.bind({ services });
   let cap!: Provide;

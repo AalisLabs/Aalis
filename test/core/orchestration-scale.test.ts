@@ -53,7 +53,7 @@ async function setSteps(action: () => unknown): Promise<number> {
 }
 
 describe('互不依赖的插件变多时，定下要关的查表次数不按平方涨', () => {
-  it('根激活名下互不依赖的激活数翻两番，连同根一起定下要关的查表次数不到八倍', async () => {
+  it('互不依赖的激活数翻两番，连同根一起定下要关的查表次数不到八倍', async () => {
     // 记谁等谁在 decide 的同步段里
     const lookups = async (count: number): Promise<number> => {
       const host = new ActivationHost(new ServiceContainer(), log);

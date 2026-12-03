@@ -24,7 +24,7 @@ const T = defineService<Callable>('concurrent-start:t');
 const apps: App[] = [];
 const gates: Array<{ resolve(): void }> = [];
 function world() {
-  const app = new App({ logLevel: 'error', logger: quiet });
+  const app = new App({ logger: quiet });
   apps.push(app);
   return app;
 }

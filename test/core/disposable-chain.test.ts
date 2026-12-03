@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { type CleanupReporter, DisposableChain } from '../../packages/core/src/kernel/disposable-chain.js';
 
 const silent: CleanupReporter = { warn() {} };
-/** 链交给宿主记着的异步清理 */
+/** 链交给使用方记着的异步清理 */
 const held: Promise<void>[] = [];
 const hold = (work: Promise<void>) => void held.push(work);
 
@@ -33,7 +33,7 @@ describe('DisposableChain', () => {
     expect(warned).toHaveLength(1);
   });
 
-  it('取走后再 push 立即执行，异步返回值交给宿主', async () => {
+  it('取走后再 push 立即执行，异步返回值交给使用方', async () => {
     const chain = new DisposableChain(silent, hold);
     await chain.disposeAsync();
     let ran = false;

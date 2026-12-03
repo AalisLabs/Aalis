@@ -33,30 +33,24 @@ function world() {
     error: (...a: unknown[]) => void warnings.push(a.map(String).join(' ')),
     child: () => logger,
   };
-  const app = createInspectableApp({
-    logLevel: 'error',
-    logger,
-  });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   return { app, warnings, host: app.bind({ provide }).provide };
 }
 
 /** 句柄按登记身份存，同名可以并存——用来发现按旧快照把同一条挂了两次，不被按名覆盖掩盖 */
-function uniqueHub(tag: string) {
+function uniqueHub() {
   const live = new Map<number, { key: string; body: string }>();
   let seq = 0;
   return {
-    tag,
-    live,
     register(key: string, body: string, onRegister?: () => void) {
       const id = ++seq;
       live.set(id, { key, body });
       onRegister?.();
       return () => void live.delete(id);
     },
-    leftover(key?: string) {
-      const rows = [...live.values()];
-      return key ? rows.filter(r => r.key === key).map(r => r.body) : rows.map(r => `${r.key}=${r.body}`);
+    leftover() {
+      return [...live.values()].map(r => `${r.key}=${r.body}`);
     },
   };
 }
@@ -78,7 +72,7 @@ const slots = defineService<UniqueHub, { add(slot: Slot): () => void }>('zz-bind
 describe('registrar：重入替换后续键不留孤儿', () => {
   it('合成枢纽：归属表里已有后续键，首挂时 register 重入替换该键，每键一条且关闭后空', async () => {
     const { app, host } = world();
-    const a = uniqueHub('A');
+    const a = uniqueHub();
     let bound!: { add(slot: Slot): () => void };
     await app.plugin(
       definePlugin({
@@ -110,8 +104,8 @@ describe('registrar：重入替换后续键不留孤儿', () => {
 
   it('同键替换在当前提供者上立即重挂，旧退订不误删新登记；换人只带最新条目', async () => {
     const { app, host } = world();
-    const a = uniqueHub('A');
-    const b = uniqueHub('B');
+    const a = uniqueHub();
+    const b = uniqueHub();
     host.use(slots, a, { priority: 1, entryId: 'root/a' });
     const activation = spawnActivation(activationHost(app), 'c');
     const bound = activationHost(app).bind(activation, { slots }).slots;

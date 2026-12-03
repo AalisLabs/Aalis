@@ -37,7 +37,7 @@ afterEach(async () => {
 
 function world(strategy: RestartStrategy) {
   const log = recordingLogger();
-  const app = new App({ logLevel: 'error', logger: log });
+  const app = new App({ logger: log });
   apps.push(app);
   const stop = (): Promise<boolean> => app.stop().then(() => true);
   const restart = createHostRestart(app, stop, strategy);

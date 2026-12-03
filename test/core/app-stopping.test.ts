@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { App, type AppOptions, definePlugin, lifecycle } from '../../packages/core/src/index.js';
+import { App, definePlugin, lifecycle } from '../../packages/core/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // App.stopping：应用是否已开始停机，给持有 App 本体的宿主读。
-//   - 运行中是 false；stop() 一开始即 true（重启策略发起的停机也一样），停完之后不变；
+//   - 运行中是 false；stop() 一开始即 true，停完之后不变；
 //   - 插件的 lifecycle 只有本激活的三项，不带应用整体的状态：清理做什么，不因整机停机还是单独停用而不同。
 // ════════════════════════════════════════════════════════════
 
@@ -12,8 +12,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function world(options: Partial<AppOptions> = {}) {
-  const app = new App({ logLevel: 'error', ...options });
+function world() {
+  const app = new App({ logLevel: 'error' });
   apps.push(app);
   return app;
 }

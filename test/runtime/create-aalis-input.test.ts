@@ -46,7 +46,7 @@ describe('parseIndexSelection（序号选择，兼容逗号/空格）', () => {
     expect(parseIndexSelection('2 2', 3, 'multi').ok).toBe(false);
   });
 
-  it('exclusive 单选：恰好一个 ok；多填报错（旧实现是静默取首个）', () => {
+  it('exclusive 单选：恰好一个 ok；多填报错，不静默取首个', () => {
     expect(parseIndexSelection('2', 3, 'exclusive')).toEqual({ ok: true, indices: [2] });
     expect(parseIndexSelection('1,2', 3, 'exclusive').ok).toBe(false);
   });
@@ -89,7 +89,7 @@ describe('parseYesNo（create-aalis-plugin 的 askYesNo 核心；修「No 默认
     expect(parseYesNo('  ', false)).toBe(false);
   });
 
-  it('默认为 false（如「注册斜杠命令？」）时，输入 y/yes 必须能开启（旧实现返回 false = 关，bug）', () => {
+  it('默认为 false（如「注册斜杠命令？」）时，输入 y/yes 必须能开启', () => {
     expect(parseYesNo('y', false)).toBe(true);
     expect(parseYesNo('yes', false)).toBe(true);
     expect(parseYesNo('Y', false)).toBe(true);
@@ -108,11 +108,11 @@ describe('parseYesNo（create-aalis-plugin 的 askYesNo 核心；修「No 默认
 
 // ── create-aalis：argv 位置参数（取值 flag 的值不得被当项目名）─────────────
 describe('positionalArgs（flag 取值不当位置参数）', () => {
-  it('`--tier full my-bot` 的位置参数只有 my-bot（旧实现拿 full 当项目名、丢弃 my-bot）', () => {
+  it('`--tier full my-bot` 的位置参数只有 my-bot，full 不当项目名', () => {
     expect(positionalArgs(['--tier', 'full', 'my-bot'])).toEqual(['my-bot']);
   });
 
-  it('`--registry <url> my-bot` 不再把 url 当项目名（旧实现报「非法项目名」）', () => {
+  it('`--registry <url> my-bot` 不把 url 当项目名', () => {
     expect(positionalArgs(['--registry', 'https://registry.example.com/', 'my-bot'])).toEqual(['my-bot']);
   });
 

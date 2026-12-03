@@ -53,20 +53,20 @@ describe('register 的 resolve 语义', () => {
 
   it('apply 里 await 登记另一个插件：等到它这一次激活落定，不与自己的初始化互等', async () => {
     const app = new App({ logLevel: 'error' });
-    const child = definePlugin({ name: 'child', apply() {} });
+    const inner = definePlugin({ name: 'inner', apply() {} });
     let seen: string | undefined;
     await app.plugin(
       definePlugin({
-        name: 'parent',
+        name: 'outer',
         uses: { plugins: pluginsService },
         async apply({ plugins }) {
-          await plugins.use.register(child);
-          seen = plugins.use.getPlugin('child')?.state;
+          await plugins.use.register(inner);
+          seen = plugins.use.getPlugin('inner')?.state;
         },
       }),
     );
     expect(seen).toBe('active');
-    expect(app.plugins.getPlugin('parent')?.state).toBe('active');
+    expect(app.plugins.getPlugin('outer')?.state).toBe('active');
     await app.stop();
   });
 });

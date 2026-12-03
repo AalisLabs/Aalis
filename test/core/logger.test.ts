@@ -178,8 +178,9 @@ describe('AppOptions.logger 注入（Logger 接口化）', () => {
     const hubEntries: unknown[] = [];
     hub.onEntry(e => hubEntries.push(e));
 
+    // 注入了 logger 时 logLevel 不起作用：给 error，下面照样收到 info
     const app = new App({
-      logLevel: 'debug',
+      logLevel: 'error',
       logger: make('custom'),
       logHub: hub,
     });

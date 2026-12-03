@@ -29,7 +29,7 @@ function makeWorld() {
     child: () => logger,
   } as never;
   const world = createActivationFixture({ logger });
-  // 枢纽提供者挂在根上：子激活关完后登记表仍在场可读，迟到登记若落进去看得见
+  // 枢纽提供者挂在根上：登记方的激活关完后登记表仍在场可读，迟到登记若落进去看得见
   const registry = new HubRegistry();
   world.caps.provide.use(hub, registry);
   const make = (id: string) => {
@@ -98,31 +98,31 @@ describe('订阅类：关完之后拒收、不留副作用', () => {
 
   it('订阅类拒收不污染记录：资源清理链与枢纽登记表全零增长', async () => {
     const { make, registry } = makeWorld();
-    const ctx = make('p');
-    const { ref } = ctx.host.bind(ctx.activation, { ref: defineService('y') });
-    await closeActivations(ctx.host, ctx.activation);
-    ctx.hub.use.add('z', 'v');
-    ctx.caps.provide.use(defineService('x'), {});
+    const fixture = make('p');
+    const { ref } = fixture.host.bind(fixture.activation, { ref: defineService('y') });
+    await closeActivations(fixture.host, fixture.activation);
+    fixture.hub.use.add('z', 'v');
+    fixture.caps.provide.use(defineService('x'), {});
     ref.follow(() => {});
-    expect(ctx.activation.resources.disposables.labels()).toEqual([]);
+    expect(fixture.activation.resources.disposables.labels()).toEqual([]);
     expect(registry.list()).toEqual([]);
-    expect(ctx.activation.resources.disposables.labels()).toHaveLength(0);
+    expect(fixture.activation.resources.disposables.labels()).toHaveLength(0);
   });
 });
 
 describe('未关闭时的正常路径回归：拒收检查对没被定下要关的激活没有影响', () => {
   it('三个订阅入口 + onDispose 正常注册、正常触发、关闭时正常清理', async () => {
     const { make } = makeWorld();
-    const ctx = make('alive');
+    const fixture = make('alive');
     const peer = make('peer');
     const calls: string[] = [];
 
-    ctx.hub.use.add('a', 'v');
-    ctx.caps.provide.use(defineService('alive-svc'), { v: 1 });
-    ctx.host.bind(ctx.activation, { ref: defineService('alive-svc') }).ref.follow(() => {
+    fixture.hub.use.add('a', 'v');
+    fixture.caps.provide.use(defineService('alive-svc'), { v: 1 });
+    fixture.host.bind(fixture.activation, { ref: defineService('alive-svc') }).ref.follow(() => {
       calls.push('when');
     });
-    ctx.caps.lifecycle.use.onDispose(() => {
+    fixture.caps.lifecycle.use.onDispose(() => {
       calls.push('cleanup');
     });
 
@@ -130,7 +130,7 @@ describe('未关闭时的正常路径回归：拒收检查对没被定下要关�
     expect(peer.caps.services.use.get('alive-svc')).toEqual({ v: 1 });
     expect(peer.hub.use.list()).toEqual(['alive/a=v']);
 
-    await closeActivations(ctx.host, ctx.activation);
+    await closeActivations(fixture.host, fixture.activation);
     expect(calls).toContain('cleanup');
     expect(peer.caps.services.use.get('alive-svc')).toBeUndefined();
     expect(peer.hub.use.list()).toEqual([]);
@@ -141,7 +141,7 @@ describe('未关闭时的正常路径回归：拒收检查对没被定下要关�
 describe('关闭途中（激活还没关完）：迟到的 onDispose', () => {
   it('等初始化期间迟到的 onDispose 进链被等待，不报「就地执行」', async () => {
     const { make, lines } = makeWorld();
-    const ctx = make('p');
+    const fixture = make('p');
     let release!: () => void;
     const gate = new Promise<void>(r => {
       release = r;
@@ -149,13 +149,13 @@ describe('关闭途中（激活还没关完）：迟到的 onDispose', () => {
     let released = false;
     const applying = (async () => {
       await gate;
-      ctx.caps.lifecycle.use.onDispose(() => {
+      fixture.caps.lifecycle.use.onDispose(() => {
         released = true;
       }, 'late-conn');
     })();
-    ctx.activation.resources.trackInitialization(applying);
+    fixture.activation.resources.trackInitialization(applying);
 
-    const closing = closeActivations(ctx.host, ctx.activation);
+    const closing = closeActivations(fixture.host, fixture.activation);
     release();
     await closing;
 
@@ -174,13 +174,13 @@ describe('清理类迟到登记一律告警并就地执行', () => {
     );
     const owner = make('owner');
     owner.caps.provide.use(holder, { v: 1 });
-    const ctx = make('p');
-    const bound = ctx.host.bind(ctx.activation, { holder }).holder;
-    await closeActivations(ctx.host, ctx.activation);
+    const fixture = make('p');
+    const bound = fixture.host.bind(fixture.activation, { holder }).holder;
+    await closeActivations(fixture.host, fixture.activation);
     const ran: string[] = [];
-    ctx.caps.lifecycle.use.onDispose(() => void ran.push('dispose'), 'late-dispose');
+    fixture.caps.lifecycle.use.onDispose(() => void ran.push('dispose'), 'late-dispose');
     bound.use.hold(() => void ran.push('track'), 'late-track');
-    ctx.caps.lifecycle.use.onDispose(() => {
+    fixture.caps.lifecycle.use.onDispose(() => {
       throw new Error('late boom');
     }, 'late-boom');
     expect(ran).toEqual(['dispose', 'track']);

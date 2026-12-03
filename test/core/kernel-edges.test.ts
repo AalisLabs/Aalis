@@ -43,10 +43,7 @@ afterEach(async () => {
 
 function world() {
   const { logger, warnings } = capture();
-  const app = createInspectableApp({
-    logLevel: 'error',
-    logger,
-  });
+  const app = createInspectableApp({ logger });
   apps.push(app);
   return { app, warnings };
 }

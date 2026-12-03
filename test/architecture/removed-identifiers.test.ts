@@ -443,6 +443,7 @@ const REMOVED: Array<[string, string]> = [
   ['关闭计划', '按收尾与关两阶段排关闭的计划：关闭的先后只看 required，被定下要关的等用它的都关完'],
   ['appService', 'core 的 app 服务（只有 stop）的描述符：插件请求停机经宿主的 host-shutdown 服务'],
   ['AppService', 'core 的 app 服务（只有 stop）的接口：插件请求停机经宿主的 host-shutdown 服务'],
+  ['whenService', '按服务名等提供者到位再挂载的方法：跟随选中的那一家用选择层的 follow'],
   ['quietLogger', 'App 给注入的日志器另包的一层：不抛错是对注入实现的要求'],
   ['reportQuietly', '清理链给报告器设的防：不抛错是对报告器的要求；日志中枢对订阅者的隔离写在 push 里'],
   [

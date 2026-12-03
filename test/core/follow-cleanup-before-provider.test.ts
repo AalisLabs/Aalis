@@ -20,7 +20,7 @@ const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 const apps: App[] = [];
 function world() {
   const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   return app;
 }

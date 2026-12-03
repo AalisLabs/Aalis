@@ -22,7 +22,7 @@ export function bindActivationFixture(host: ActivationHost, activation: Activati
 }
 
 /**
- * 把这些激活定下要关，等它们都关完。先后照内核的规则：required 别人所发布服务的先关完。要关根激活时，它名下还活着的
+ * 把这些激活定下要关，等它们都关完。先后照内核的规则：required 别人所发布服务的先关完。要关根激活时，别的还活着的
  * 激活须一并给出（或先前已定下）
  */
 export async function closeActivations(host: ActivationHost, ...batch: Activation[]): Promise<void> {

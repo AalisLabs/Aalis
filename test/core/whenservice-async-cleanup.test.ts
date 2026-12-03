@@ -34,7 +34,7 @@ function makeApp() {
     error: () => {},
     child: () => logger,
   };
-  const app = new App({ logLevel: 'error', logger });
+  const app = new App({ logger });
   apps.push(app);
   return { app, warnings, host: app.bind({ provide }) };
 }
@@ -50,18 +50,18 @@ function slowCleanup(ms: number, reject?: string) {
   return { state, cleanup };
 }
 
-async function watch(app: App, attach: Parameters<ServiceSelection<{ id?: string }>['follow']>[0], name = 'watcher') {
+async function watch(app: App, attach: Parameters<ServiceSelection<{ id?: string }>['follow']>[0]) {
   let off!: () => void;
   await app.plugin(
     definePlugin({
-      name,
+      name: 'watcher',
       uses: { x: optional(svc) },
       apply({ x }) {
         off = x.follow(attach);
       },
     }),
   );
-  expect(app.plugins.getPlugin(name)?.state).toBe('active');
+  expect(app.plugins.getPlugin('watcher')?.state).toBe('active');
   return off;
 }
 
