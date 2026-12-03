@@ -1,8 +1,20 @@
-// 本包自己的原文字典：请求带了模型没有的思考档位时的报错，模型引用不合形状时的原因
+// 本包自己的原文字典：思考档位的通用名字，提供者思考档位配置的错误，请求带了模型没有的思考档位时的报错，模型引用不合形状
+// 时的原因
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
+  levelOff: '关',
+  levelOn: '开',
+  levelMinimal: '最低',
+  levelLow: '低',
+  levelMedium: '中',
+  levelHigh: '高',
+  levelXhigh: '很高',
+  levelMax: '最高',
+  levelRepeated: '思考档位里「{level}」写了两遍',
+  defaultNotListed: '默认档位「{level}」不在思考档位（{levels}）里',
+  backgroundNotListed: '后台调用档位「{level}」不在思考档位（{levels}）里',
   noSuchLevel: '模型 {model} 没有思考档位「{level}」',
   badModelRef: '要是带 provider 与 model 的对象，两项都是非空字符串',
 } as const;

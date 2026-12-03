@@ -5,7 +5,6 @@ import type {
   ChatStreamChunk,
   LLMCapability,
   LLMModel,
-  ThinkingLevel,
   ThinkingLevels,
   ToolCallProgress,
 } from '@aalis/api-llm';
@@ -17,6 +16,7 @@ import {
   llm,
   metered,
   requestedThinking,
+  thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
@@ -111,17 +111,14 @@ function httpErrorMessage(provider: string, status: number, body: string): TextR
 // ===== 深度思考的档位 =====
 
 /**
- * 能思考的模型（能力里有 thinking 的）允许的档位，由浅到深，各带它的请求体字段。自动：开启思考，强度由 DeepSeek 按场景
- * 在高与最高之间选。v4 系列不发 thinking 会保持开启，所以关也要明说
+ * 一个思考档位写成的请求体字段：off 关思考，on 开思考、不指定强度，其余值开思考并作为强度（reasoning_effort）发。v4 系列
+ * 不发 thinking 会保持开启，所以关也要明说
  */
-const LEVELS = {
-  off: { label: t('levelOff'), fields: { thinking: { type: 'disabled' } } },
-  high: { label: t('levelHigh'), fields: { thinking: { type: 'enabled' }, reasoning_effort: 'high' } },
-  auto: { label: t('levelAuto'), fields: { thinking: { type: 'enabled' } } },
-  max: { label: t('levelMax'), fields: { thinking: { type: 'enabled' }, reasoning_effort: 'max' } },
-} as const;
-
-const THINKING_LEVELS: ThinkingLevel[] = Object.entries(LEVELS).map(([id, { label }]) => ({ id, label }));
+function thinkingFields(level: string): Record<string, unknown> {
+  if (level === 'off') return { thinking: { type: 'disabled' } };
+  if (level === 'on') return { thinking: { type: 'enabled' } };
+  return { thinking: { type: 'enabled' }, reasoning_effort: level };
+}
 
 // ===== 配置 schema =====
 
@@ -199,12 +196,23 @@ const configSchema = defineConfig({
     default: false,
     description: t('forceJsonOutputDescription'),
   },
-  thinking: {
-    type: 'select',
-    label: t('thinkingLabel'),
-    default: 'auto',
-    options: THINKING_LEVELS.map(level => ({ label: level.label, value: level.id })),
-    description: t('thinkingDescription'),
+  thinkingLevels: {
+    type: 'string',
+    label: t('thinkingLevelsLabel'),
+    default: 'off, low, high, max',
+    description: t('thinkingLevelsDescription'),
+  },
+  thinkingDefault: {
+    type: 'string',
+    label: t('thinkingDefaultLabel'),
+    default: 'high',
+    description: t('thinkingDefaultDescription'),
+  },
+  thinkingBackground: {
+    type: 'string',
+    label: t('thinkingBackgroundLabel'),
+    default: 'off',
+    description: t('thinkingBackgroundDescription'),
   },
 });
 
@@ -423,7 +431,7 @@ class DeepSeekClient {
 
   /**
    * chat / chatStream 共用的请求体（两侧只差 stream 标志；分开写曾让两侧漂移）。level 是这次的思考档位，不能调的模型
-   * 没有，按关发
+   * 没有，不写思考字段
    */
   private buildRequestBody(
     model: string,
@@ -441,11 +449,10 @@ class DeepSeekClient {
     };
     if (stream) body.stream = true;
 
-    // 档位已经 requestedThinking 核过、是 LEVELS 里的一档；不能调的模型没有档位，按关
-    const { fields } = LEVELS[(level ?? 'off') as keyof typeof LEVELS];
-    Object.assign(body, fields);
-    // 思考模式下 temperature 不生效，只在关闭时带
-    if (fields.thinking.type === 'disabled') body.temperature = request.temperature ?? this.temperature;
+    // 档位已经 requestedThinking 核过；不能调的模型没有档位，不写思考字段
+    if (level !== undefined) Object.assign(body, thinkingFields(level));
+    // 思考模式下 temperature 不生效，只在不思考时带
+    if (level === undefined || level === 'off') body.temperature = request.temperature ?? this.temperature;
 
     if (tools && tools.length > 0) {
       body.tools = tools;
@@ -464,7 +471,7 @@ class DeepSeekClient {
     const { body, messages, tools } = this.buildRequestBody(model, request, level, false);
 
     this.logger.debug(
-      `请求 DeepSeek (思考 ${level ?? 'off'}): ${body.model}, ${messages.length} 条消息, ${tools?.length ?? 0} 个工具`,
+      `请求 DeepSeek${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息, ${tools?.length ?? 0} 个工具`,
     );
 
     const startedAt = Date.now();
@@ -546,7 +553,7 @@ class DeepSeekClient {
     this.refuseIfClosed();
     const { body, messages } = this.buildRequestBody(model, request, level, true);
 
-    this.logger.debug(`流式请求 DeepSeek (思考 ${level ?? 'off'}): ${body.model}, ${messages.length} 条消息`);
+    this.logger.debug(`流式请求 DeepSeek${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息`);
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
     const timer = idleTimeout(this.timeout, this.signalOf(request));
@@ -935,21 +942,16 @@ class DeepSeekModelHandle implements LLMModel {
     readonly maxOutputTokens: number,
     /** 该 model 的能力元数据（供 media 发现/下拉展示读取，非 DI 选择机制）。 */
     readonly capabilities: readonly LLMCapability[],
-    /** 能思考的模型才有：默认档取实例配置 */
+    /** 能思考的模型才有：档位取实例配置 */
     readonly thinking?: ThinkingLevels,
   ) {}
 
   async chat(request: ChatModelRequest): Promise<ChatResponse> {
-    return this.client.chat(this.id, request, this.levelOf(request));
+    return this.client.chat(this.id, request, requestedThinking(this, request));
   }
 
   async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    yield* this.client.chatStream(this.id, request, this.levelOf(request));
-  }
-
-  /** 这次的档位：请求带了按请求，没带按默认档；不能调的模型没有 */
-  private levelOf(request: ChatModelRequest): string | undefined {
-    return requestedThinking(this, request) ?? this.thinking?.default;
+    yield* this.client.chatStream(this.id, request, requestedThinking(this, request));
   }
 }
 
@@ -975,6 +977,11 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
   checkBaseUrl(cfg.baseUrl);
+  const thinking = thinkingLevelsOf({
+    levels: cfg.thinkingLevels,
+    default: cfg.thinkingDefault,
+    background: cfg.thinkingBackground,
+  });
   if (!cfg.discoverModels && customModels.length === 0) {
     throw missingConfigError('customModels', t('customModelsRequired'));
   }
@@ -1024,7 +1031,7 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
       cfg.contextLength,
       cfg.maxTokens,
       capabilities,
-      capabilities.includes(Thinking) ? { levels: THINKING_LEVELS, default: cfg.thinking } : undefined,
+      capabilities.includes(Thinking) ? thinking : undefined,
     );
     provide.use(llm, metered(handle, events.use), {
       label: `${baseLabel} / ${modelId}`,
@@ -1034,9 +1041,9 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
 
   logger.use.info(
     !cfg.discoverModels
-      ? `未开启模型发现: ${cfg.baseUrl}，注册 customModels 里的 ${allModelIds.length} 个 model entry (默认思考档位 ${cfg.thinking})`
+      ? `未开启模型发现: ${cfg.baseUrl}，注册 customModels 里的 ${allModelIds.length} 个 model entry`
       : discoveryError
-        ? `模型发现失败: ${cfg.baseUrl}，注册 customModels 里的 ${allModelIds.length} 个 model entry (默认思考档位 ${cfg.thinking})`
-        : `已连接: ${cfg.baseUrl}，注册 ${allModelIds.length} 个 model entry (默认思考档位 ${cfg.thinking})`,
+        ? `模型发现失败: ${cfg.baseUrl}，注册 customModels 里的 ${allModelIds.length} 个 model entry`
+        : `已连接: ${cfg.baseUrl}，注册 ${allModelIds.length} 个 model entry`,
   );
 }

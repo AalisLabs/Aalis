@@ -16,6 +16,7 @@ import {
   llm,
   metered,
   requestedThinking,
+  thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
@@ -107,48 +108,16 @@ function httpErrorMessage(provider: string, status: number, body: string): TextR
   ]);
 }
 
-const LOW_TO_HIGH = [
-  { id: 'low', label: t('levelLow') },
-  { id: 'medium', label: t('levelMedium') },
-  { id: 'high', label: t('levelHigh') },
-];
-
 /**
- * reasoning_effort 写法下模型的档位，按模型族给：gpt-5.1 起（gpt-5.<n>）多一档关（none），不带字段时就是关；gpt-5 本身
- * 最浅是最低（minimal）；o1-mini 与 o1-preview 会思考却不收这个字段，不声明；其余能思考的模型是低、中、高
+ * 思考档位的两种写法（thinkingParam）：一个档位写成的请求体字段。reasoning_effort 写法原样发；thinking 写法（DeepSeek 风格
+ * 的端点）off 关思考，on 开思考、不指定强度，其余值开思考并作为强度（reasoning_effort）发
  */
-function effortLevels(model: string): ThinkingLevels | undefined {
-  const lower = model.toLowerCase();
-  if (/^o1-(mini|preview)/.test(lower)) return undefined;
-  if (/^gpt-5\.\d/.test(lower))
-    return { levels: [{ id: 'none', label: t('levelOff') }, ...LOW_TO_HIGH], default: 'none' };
-  if (lower.startsWith('gpt-5')) {
-    return { levels: [{ id: 'minimal', label: t('levelMinimal') }, ...LOW_TO_HIGH], default: 'medium' };
-  }
-  return { levels: LOW_TO_HIGH, default: 'medium' };
-}
-
-/**
- * 思考档位的两种写法（thinkingParam）：能思考的模型（能力里有 thinking 的）按实例选的写法声明档位，fields 把档位翻成
- * 请求体字段。请求带了档位才发，没带时不发、按端点自己的默认，默认档写的就是端点的默认
- */
-const THINKING_STYLES: Record<
-  'reasoning_effort' | 'thinking',
-  { levels(model: string): ThinkingLevels | undefined; fields(level: string): Record<string, unknown> }
-> = {
-  reasoning_effort: {
-    levels: effortLevels,
-    fields: level => ({ reasoning_effort: level }),
-  },
-  thinking: {
-    levels: () => ({
-      levels: [
-        { id: 'off', label: t('levelOff') },
-        { id: 'on', label: t('levelOn') },
-      ],
-      default: 'on',
-    }),
-    fields: level => ({ thinking: { type: level === 'on' ? 'enabled' : 'disabled' } }),
+const THINKING_PARAMS: Record<'reasoning_effort' | 'thinking', (level: string) => Record<string, unknown>> = {
+  reasoning_effort: level => ({ reasoning_effort: level }),
+  thinking: level => {
+    if (level === 'off') return { thinking: { type: 'disabled' } };
+    if (level === 'on') return { thinking: { type: 'enabled' } };
+    return { thinking: { type: 'enabled' }, reasoning_effort: level };
   },
 };
 
@@ -222,6 +191,24 @@ const configSchema = defineConfig({
       { label: t('thinkingParamThinking'), value: 'thinking' },
     ],
     description: t('thinkingParamDescription'),
+  },
+  thinkingLevels: {
+    type: 'string',
+    label: t('thinkingLevelsLabel'),
+    default: 'low, medium, high',
+    description: t('thinkingLevelsDescription'),
+  },
+  thinkingDefault: {
+    type: 'string',
+    label: t('thinkingDefaultLabel'),
+    default: 'medium',
+    description: t('thinkingDefaultDescription'),
+  },
+  thinkingBackground: {
+    type: 'string',
+    label: t('thinkingBackgroundLabel'),
+    default: 'low',
+    description: t('thinkingBackgroundDescription'),
   },
 });
 
@@ -318,7 +305,7 @@ class OpenAIClient {
     this.timeout = Math.min(cfg.timeout * 1000, IDLE_TIMEOUT_MAX_MS);
     this.temperature = cfg.temperature;
     this.maxTokens = cfg.maxTokens;
-    this.thinkingFields = THINKING_STYLES[cfg.thinkingParam].fields;
+    this.thinkingFields = THINKING_PARAMS[cfg.thinkingParam];
     this.logger = logger;
   }
 
@@ -415,7 +402,7 @@ class OpenAIClient {
     }
   }
 
-  /** level 是请求带的思考档位，没带时不发字段 */
+  /** level 是这次的思考档位，不能调的模型没有，不写思考字段 */
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
     const messages = prepareLLMMessages(request.messages).map(m => this.toAPIMessage(m));
@@ -863,7 +850,7 @@ class OpenAIModelHandle implements LLMModel {
     readonly maxOutputTokens: number,
     /** 该 model 的能力元数据（供 media 发现/下拉展示读取，非 DI 选择机制）。 */
     readonly capabilities: readonly LLMCapability[],
-    /** 能调思考的模型才有：按实例选的写法与模型族 */
+    /** 能思考的模型才有：档位取实例配置 */
     readonly thinking: ThinkingLevels | undefined,
     /** Provider 级共享的 refresh 闭包；webui 按 providerId 找到该 provider 的任一 entry 调一次即可。关闭模型发现时没有 */
     readonly refresh?: () => Promise<{ added: string[]; removed: string[]; total: number }>,
@@ -900,6 +887,11 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
   checkBaseUrl(cfg.baseUrl);
+  const thinking = thinkingLevelsOf({
+    levels: cfg.thinkingLevels,
+    default: cfg.thinkingDefault,
+    background: cfg.thinkingBackground,
+  });
   // 官方端点不收不带 key 的请求：留空时激活就报缺 apiKey，不等第一次调用才回 401；兼容端点（本地服务等）可以不要 key，
   // 所以只按 host 认官方（按前缀匹配会误伤 api.openai.com.cn 这类镜像域名）
   const isOfficialOpenAI = new URL(cfg.baseUrl).hostname === 'api.openai.com';
@@ -930,7 +922,7 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
       cfg.contextLength,
       cfg.maxTokens,
       capabilities,
-      capabilities.includes(Thinking) ? THINKING_STYLES[cfg.thinkingParam].levels(modelId) : undefined,
+      capabilities.includes(Thinking) ? thinking : undefined,
       refresh,
     );
     const dispose = provide.use(llm, metered(handle, events.use), {

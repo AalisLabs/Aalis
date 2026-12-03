@@ -30,6 +30,7 @@ const DEEP: ThinkingLevels = {
     { id: 'max', label: '最高' },
   ],
   default: 'high',
+  background: 'off',
 };
 
 /** 开关型：与 DEEP 同名的档位 off 名字不同，labels 取先登记的 */
@@ -39,6 +40,7 @@ const SWITCH: ThinkingLevels = {
     { id: 'on', label: '思考' },
   ],
   default: 'on',
+  background: 'off',
 };
 
 const LABELS = { off: '关', high: '高', max: '最高', on: '思考' };

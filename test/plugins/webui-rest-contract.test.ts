@@ -197,6 +197,7 @@ const model = definePlugin({
           { id: 'high', label: '高' },
         ],
         default: 'high',
+        background: 'off',
       },
       chat: async () => ({ content: '' }),
       refresh,

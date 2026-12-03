@@ -24,7 +24,7 @@ interface LLMModel {
   // 能力元数据：chat/vision/tool_calling/audio/video…——领域数据，不是 DI 选择机制
   readonly capabilities: readonly LLMCapability[];
 
-  // 能调深度思考的模型允许的档位：由浅到深、各有 id 与显示名、一个默认档；不能调的不声明
+  // 能调深度思考的模型允许的档位：由浅到深、各有 id 与显示名、一个默认档、一个后台调用档；不能调的不声明
   readonly thinking?: ThinkingLevels;
 
   chat(request: ChatModelRequest): Promise<ChatResponse>;
@@ -77,7 +77,8 @@ interface ChatModelRequest {
 - `listLLMModels(source, { caps? }): ProviderEntry<LLMModel>[]`——列举（可按能力过滤），供 `/model` 列表与前端下拉。
 - 条目是 core 的 `ProviderEntry<LLMModel>`：`{ id, label?, priority, selected, basis?, use }`，`use` 是这个模型的业务句柄，钉在这一条登记上（见 [选择层与业务层](../core/context.md#选择层与业务层)）。按模型选用 `resolveLLMModel(caps.llm, { provider, model })`；按能力筛遍历 `caps.llm.list()`，读 `p.use.capabilities`。
 - `ModelRef`：`{ provider?, model? }`，由 ConfigSchema `type: 'llm-ref'` 字段编辑，YAML 存为嵌套对象。
-- `requestedThinking(model, request)`：提供者用，请求带的档位不是这个模型声明的（含模型不能调时带了）就抛错。
+- `requestedThinking(model, request)`：提供者用，这次请求的档位：带了按带的，没带按模型的默认档；带的档位不是这个模型声明的（含模型不能调时带了）就抛错。
+- `thinkingLevelsOf(spec)`：提供者用，把实例配置里的档位列表、默认档位与后台调用档位读成模型声明的档位，配错时抛配置错误。
 - `lightestThinking(model)`：消费方用，机械任务要压低思考时带模型最浅的一档；模型不能调时为 `undefined`。
 
 > 关键：`resolveLLMModel` / `listLLMModels` 的 `requiredCaps` 过滤源是 **模型自带的 `use.capabilities` 元数据**，不依赖 core 的能力选择（core 0.5.0 起已移除能力维度的 DI 选择）。
@@ -230,7 +231,7 @@ provider 在**序列化前**（流式与非流式两条路径都要）必须先�
 
 5. **`chatStream` 是可选的，但 agent 直接 `chatStream!()`**：agent 用非空断言调用（`packages/plugin-agent/src/index.ts`），意味着被选为对话 model 的 entry 实际需要实现 `chatStream`。只实现 `chat` 的 model 不应被 preference 选为对话默认（可只用于 media 处理器等只调 `chat` 的场景）。
 
-6. **`think` 的语义**：`request.think === undefined` 表示「按模型的默认档」，带了就必须是模型声明的档位之一，提供者经 `requestedThinking` 拒绝别的值。各提供者按自己的协议翻译：DeepSeek 总是明说 `thinking.type`（v4 系列不发会保持开启），Ollama 对能思考的模型总是明说 `think`（原生思考模型省略字段会默认思考，content 可能为空），OpenAI 只在请求带了档位时发字段（`packages/plugin-llm-*/src/index.ts`）。
+6. **`think` 的语义**：`request.think === undefined` 表示「按模型的默认档」，带了就必须是模型声明的档位之一，提供者经 `requestedThinking` 拒绝别的值。三家对能思考的模型都把这次的档位写进请求（没带时写默认档），各按自己的协议写成线上字段：DeepSeek 写 `thinking.type`（v4 系列不发会保持开启），强度写 `reasoning_effort`；Ollama 写 `think`（原生思考模型省略字段会默认思考，content 可能为空）；OpenAI 按实例选的写法（`packages/plugin-llm-*/src/index.ts`）。
 
 7. **per-model entry 的登记先后要稳定**：Ollama 并行探测能力时保留顺序（`packages/plugin-llm-ollama/src/index.ts`），因为同一个插件登记的几条在相同 priority 下按登记先后排（[服务模型](../concepts/service-model.md)）。
 

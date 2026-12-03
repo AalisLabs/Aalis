@@ -2,6 +2,17 @@ import { defineLocale } from '@aalis/schema-i18n';
 import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
+  levelOff: 'Off',
+  levelOn: 'On',
+  levelMinimal: 'Minimal',
+  levelLow: 'Low',
+  levelMedium: 'Medium',
+  levelHigh: 'High',
+  levelXhigh: 'Extra high',
+  levelMax: 'Max',
+  levelRepeated: 'The thinking level “{level}” is listed twice',
+  defaultNotListed: 'The default level “{level}” is not among the thinking levels ({levels})',
+  backgroundNotListed: 'The background level “{level}” is not among the thinking levels ({levels})',
   noSuchLevel: 'Model {model} has no thinking level “{level}”',
   badModelRef: 'must be an object with provider and model, both non-empty strings',
 });

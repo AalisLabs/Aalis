@@ -16,10 +16,6 @@ export default defineLocale<Source>()({
   apiErrorHint: '{provider} API error ({status}): {hint}',
   upstreamMessage: 'upstream message: {message}',
   seeLogs: 'see the logs for details',
-  levelOff: 'Off',
-  levelHigh: 'High',
-  levelAuto: 'Auto',
-  levelMax: 'Max',
   apiKeyDescription: 'DeepSeek API key',
   baseUrlLabel: 'API URL',
   baseUrlDescription:
@@ -52,9 +48,15 @@ export default defineLocale<Source>()({
   forceJsonOutputLabel: 'Force JSON output',
   forceJsonOutputDescription:
     "When on, requests without tools ask the model for JSON output, for use with a persona card's output format. The system prompt must contain the word json.",
-  thinkingLabel: 'Default thinking level',
-  thinkingDescription:
-    'The level models that can think use when a request names no level; the session setting “Thinking” takes precedence. Auto: thinking on, with DeepSeek choosing between High and Max.',
+  thinkingLevelsLabel: 'Thinking levels',
+  thinkingLevelsDescription:
+    'Comma-separated, from lightest to deepest; each is the value sent to DeepSeek: off turns thinking off; on turns it on without naming an effort; any other value turns thinking on and is sent as reasoning_effort (the official API takes low, high and max). The session setting “Thinking” picks from these. Leave it empty for no adjustable level; requests then carry no thinking fields.',
+  thinkingDefaultLabel: 'Default level',
+  thinkingDefaultDescription:
+    'Used when the session setting “Thinking” is unset or set to a level not among the thinking levels; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
+  thinkingBackgroundLabel: 'Background level',
+  thinkingBackgroundDescription:
+    'Used by background mechanical tasks such as summaries, session titles, information extraction and image recognition; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
   requestTimeout: 'DeepSeek request timed out: no new output within {seconds} s; you can raise timeout in the config',
   pluginClosed: 'The DeepSeek plugin was disabled or reloaded; this request was not sent',
   pluginStopped: 'The DeepSeek plugin was disabled or reloaded; this request was stopped midway',

@@ -1,24 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  type ChatModelRequest,
-  type LLMModel,
-  lightestThinking,
-  llm,
-  requestedThinking,
-  type ThinkingLevels,
-} from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, type LLMModel, lightestThinking, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
-import { isTextError, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 
 // ════════════════════════════════════════════════════════════
-// 深度思考的档位：能调思考的模型声明它允许的档位（由浅到深、各有 id 与显示名、一个默认档），不能调的不声明；请求按
-// 档位 id 指定，各提供者把档位翻成自己的线上字段。这里用桩 fetch 截下真实适配器发出的请求体，逐档核对（对话与流式
-// 两条路径各发一遍）。
+// 深度思考的档位：每个模型插件实例配一串档位（由浅到深）、一个默认档位、一个后台调用档位，能思考的模型都用这一套；
+// 请求按档位 id 指定，没带时按默认档位，档位一律写进请求，各提供者把档位写成自己的线上字段。这里用桩 fetch 截下真实
+// 适配器发出的请求体，逐值核对（对话与流式两条路径各发一遍）。
 // ════════════════════════════════════════════════════════════
 
 type Body = Record<string, unknown>;
@@ -69,6 +63,7 @@ async function start(
   provideEvents(app);
   apps.push(app);
   await app.plugin(plugin, config);
+  await pluginsSettled(app);
   const entries = app.bind({ llm }).llm.list();
   const model = (id: string): LLMModel => {
     const entry = entries.find(e => e.use.id === id);
@@ -85,7 +80,7 @@ async function start(
     }
     return sent.slice(from);
   };
-  return { model, send, sent };
+  return { app, model, send, sent };
 }
 
 /** 请求体里与思考有关的字段 */
@@ -96,10 +91,25 @@ const thinkingFields = (body: Body) => ({
   temperature: 'temperature' in body,
 });
 
+const OFF = { id: 'off', label: '关' };
+const ON = { id: 'on', label: '开' };
+const LOW = { id: 'low', label: '低' };
+const MEDIUM = { id: 'medium', label: '中' };
+const HIGH = { id: 'high', label: '高' };
+const MAX = { id: 'max', label: '最高' };
+
+/** DeepSeek 与 OpenAI 的两个模型：能力由单模型能力覆盖定，zz-think 会思考，zz-plain 不会 */
+const MODELS = { 'zz-think': [], 'zz-plain': [] };
+const CAPS = 'zz-think: chat,thinking\nzz-plain: chat';
+
 describe('请求的思考字段只收档位 id（编译期）', () => {
   const GOOD = `import type { ChatModelRequest, ThinkingLevels } from '@aalis/api-llm';
 const request: ChatModelRequest = { messages: [], think: 'high' };
-const levels: ThinkingLevels = { levels: [{ id: 'off', label: '关' }, { id: 'on', label: '开' }], default: 'on' };
+const levels: ThinkingLevels = {
+  levels: [{ id: 'off', label: '关' }, { id: 'on', label: '开' }],
+  default: 'on',
+  background: 'off',
+};
 export { levels, request };
 `;
   const BAD = `${GOOD}export const flag: ChatModelRequest = { messages: [], think: true }; // BAD
@@ -119,184 +129,163 @@ export { levels, request };
 });
 
 describe('DeepSeek', () => {
-  const MODELS = { 'deepseek-v4-pro': [], 'deepseek-chat': [] };
-  const LEVELS: ThinkingLevels['levels'] = [
-    { id: 'off', label: '关' },
-    { id: 'high', label: '高' },
-    { id: 'auto', label: '自动' },
-    { id: 'max', label: '最高' },
-  ];
+  const config = (extra: Record<string, unknown> = {}) => ({ apiKey: 'test-key', modelCapabilities: CAPS, ...extra });
 
-  it('能思考的模型声明关、高、自动、最高四档，默认档取实例配置（缺省为自动）；不能思考的模型不声明', async () => {
-    const { model } = await start(deepseekPlugin, { apiKey: 'test-key' }, MODELS);
-    expect(toSource(model('deepseek-v4-pro').thinking)).toEqual({ levels: LEVELS, default: 'auto' });
-    expect(model('deepseek-chat').thinking).toBeUndefined();
-    const configured = await start(deepseekPlugin, { apiKey: 'test-key', thinking: 'max' }, MODELS);
-    expect(configured.model('deepseek-v4-pro').thinking?.default).toBe('max');
+  it('出厂档位：关、低、高、最高，默认高，后台关；不能思考的模型不声明', async () => {
+    const { model } = await start(deepseekPlugin, config(), MODELS);
+    expect(toSource(model('zz-think').thinking)).toEqual({
+      levels: [OFF, LOW, HIGH, MAX],
+      default: 'high',
+      background: 'off',
+    });
+    expect(model('zz-plain').thinking).toBeUndefined();
   });
 
+  it('档位取实例配置，自己加的值照写', async () => {
+    const custom = { thinkingLevels: 'off, on, turbo', thinkingDefault: 'turbo', thinkingBackground: 'on' };
+    const { model } = await start(deepseekPlugin, config(custom), MODELS);
+    expect(toSource(model('zz-think').thinking)).toEqual({
+      levels: [OFF, ON, { id: 'turbo', label: 'turbo' }],
+      default: 'turbo',
+      background: 'on',
+    });
+  });
+
+  const enabled = { thinking: { type: 'enabled' }, think: undefined, temperature: false };
   for (const [level, fields] of [
     ['off', { thinking: { type: 'disabled' }, reasoning_effort: undefined, think: undefined, temperature: true }],
-    ['high', { thinking: { type: 'enabled' }, reasoning_effort: 'high', think: undefined, temperature: false }],
-    ['auto', { thinking: { type: 'enabled' }, reasoning_effort: undefined, think: undefined, temperature: false }],
-    ['max', { thinking: { type: 'enabled' }, reasoning_effort: 'max', think: undefined, temperature: false }],
+    ['on', { ...enabled, reasoning_effort: undefined }],
+    ['low', { ...enabled, reasoning_effort: 'low' }],
+    ['high', { ...enabled, reasoning_effort: 'high' }],
+    ['max', { ...enabled, reasoning_effort: 'max' }],
+    ['turbo', { ...enabled, reasoning_effort: 'turbo' }],
   ] as const) {
-    it(`档位 ${level} 的线上字段`, async () => {
-      const { send } = await start(deepseekPlugin, { apiKey: 'test-key' }, MODELS);
-      const sent = await send('deepseek-v4-pro', { think: level });
+    it(`档位 ${level} 的线上字段：off 关思考并带温度，on 开思考不带强度，其余值开思考并作为强度发`, async () => {
+      const { send } = await start(
+        deepseekPlugin,
+        config({ thinkingLevels: 'off, on, low, high, max, turbo' }),
+        MODELS,
+      );
+      const sent = await send('zz-think', { think: level });
       expect(sent.map(({ body }) => thinkingFields(body))).toEqual([fields, fields]);
     });
   }
 
-  it('实例配置是默认档：请求没带档位按它，请求带了按请求', async () => {
-    const { send } = await start(deepseekPlugin, { apiKey: 'test-key', thinking: 'max' }, MODELS);
-    const [byDefault] = await send('deepseek-v4-pro');
-    expect(thinkingFields(byDefault.body)).toMatchObject({ thinking: { type: 'enabled' }, reasoning_effort: 'max' });
-    const [byRequest] = await send('deepseek-v4-pro', { think: 'off' });
+  it('请求没带档位按默认档位写进请求，带了按请求', async () => {
+    const { send } = await start(deepseekPlugin, config({ thinkingDefault: 'max' }), MODELS);
+    const byDefault = await send('zz-think');
+    expect(byDefault.map(({ body }) => thinkingFields(body).reasoning_effort)).toEqual(['max', 'max']);
+    const [byRequest] = await send('zz-think', { think: 'off' });
     expect(thinkingFields(byRequest.body)).toMatchObject({ thinking: { type: 'disabled' }, temperature: true });
   });
 
-  it('不能思考的模型按关发；请求带档位被拒', async () => {
-    const { send } = await start(deepseekPlugin, { apiKey: 'test-key', thinking: 'max' }, MODELS);
-    const sent = await send('deepseek-chat');
-    expect(sent.map(({ body }) => thinkingFields(body).thinking)).toEqual([{ type: 'disabled' }, { type: 'disabled' }]);
-    await expect(send('deepseek-chat', { think: 'high' })).rejects.toThrow('没有思考档位「high」');
+  it('没有档位的模型不写思考字段、发温度；请求带档位被拒', async () => {
+    const { send } = await start(deepseekPlugin, config(), MODELS);
+    const sent = await send('zz-plain');
+    const none = { thinking: undefined, reasoning_effort: undefined, think: undefined, temperature: true };
+    expect(sent.map(({ body }) => thinkingFields(body))).toEqual([none, none]);
+    await expect(send('zz-plain', { think: 'high' })).rejects.toThrow('没有思考档位「high」');
+  });
+
+  it('思考档位空着：能思考的模型也没有档位，不写思考字段', async () => {
+    const { model, send } = await start(deepseekPlugin, config({ thinkingLevels: '' }), MODELS);
+    expect(model('zz-think').thinking).toBeUndefined();
+    const sent = await send('zz-think');
+    expect(sent.every(({ body }) => !('thinking' in body) && !('reasoning_effort' in body))).toBe(true);
   });
 
   it('请求带了模型没有的档位被拒，不发请求', async () => {
-    const { send, sent } = await start(deepseekPlugin, { apiKey: 'test-key' }, MODELS);
-    await expect(send('deepseek-v4-pro', { think: 'on' })).rejects.toThrow('没有思考档位「on」');
+    const { send, sent } = await start(deepseekPlugin, config(), MODELS);
+    await expect(send('zz-think', { think: 'auto' })).rejects.toThrow('没有思考档位「auto」');
     expect(sent).toEqual([]);
   });
-});
 
-describe('requestedThinking', () => {
-  it('带了模型没有的档位：抛给人看的错（api-llm 的字典），en 读者读到英文', () => {
-    const model = {
-      id: 'zz-model',
-      thinking: {
-        levels: [
-          { id: 'off', label: '关' },
-          { id: 'on', label: '开' },
-        ],
-        default: 'on',
-      },
-    };
-    let thrown: unknown;
-    try {
-      requestedThinking(model, { think: 'max' });
-    } catch (err) {
-      thrown = err;
-    }
-    expect(isTextError(thrown) && resolveText(thrown.text, ['en'])).toBe('Model zz-model has no thinking level “max”');
+  it('默认档位或后台调用档位不在思考档位里：实例转为出错，原因写明是哪个值', async () => {
+    const { app } = await start(deepseekPlugin, config({ thinkingDefault: 'auto' }), MODELS);
+    const instance = app.plugins.getPlugin(deepseekPlugin.name);
+    expect(instance?.state).toBe('error');
+    expect(instance?.error).toContain('默认档位「auto」不在思考档位（off, low, high, max）里');
   });
 });
 
 describe('OpenAI', () => {
-  it('缺省写成 reasoning_effort：能思考的模型声明低、中、高三档（默认中），各档原样发；不带档位时不发字段', async () => {
-    const { model, send } = await start(openaiPlugin, { apiKey: 'test-key' }, { o3: [], 'gpt-4o': [] });
-    expect(toSource(model('o3').thinking)).toEqual({
-      levels: [
-        { id: 'low', label: '低' },
-        { id: 'medium', label: '中' },
-        { id: 'high', label: '高' },
-      ],
+  const config = (extra: Record<string, unknown> = {}) => ({ apiKey: 'test-key', modelCapabilities: CAPS, ...extra });
+  const effortFields = (body: Body) => [body.reasoning_effort, body.thinking];
+
+  it('出厂写法 reasoning_effort：档位低、中、高，默认中，后台低；没带档位按默认档位写进请求', async () => {
+    const { model, send } = await start(openaiPlugin, config(), MODELS);
+    expect(toSource(model('zz-think').thinking)).toEqual({
+      levels: [LOW, MEDIUM, HIGH],
       default: 'medium',
+      background: 'low',
     });
-    expect(model('gpt-4o').thinking).toBeUndefined();
-    for (const level of ['low', 'medium', 'high']) {
-      const sent = await send('o3', { think: level });
-      expect(sent.map(({ body }) => [body.reasoning_effort, 'thinking' in body])).toEqual([
-        [level, false],
-        [level, false],
-      ]);
-    }
-    const plain = await send('o3');
-    expect(plain.every(({ body }) => !('reasoning_effort' in body) && !('thinking' in body))).toBe(true);
-    await expect(send('gpt-4o', { think: 'low' })).rejects.toThrow('没有思考档位「low」');
+    expect(model('zz-plain').thinking).toBeUndefined();
+    const sent = await send('zz-think');
+    expect(sent.map(({ body }) => effortFields(body))).toEqual([
+      ['medium', undefined],
+      ['medium', undefined],
+    ]);
   });
 
-  it('reasoning_effort 的档位按模型族给：gpt-5.1 起多一档关且默认关，gpt-5 最浅是最低，o1-mini 与 o1-preview 不收这个字段，gpt-5-chat 不是推理模型', async () => {
-    const LOW_TO_HIGH = [
-      { id: 'low', label: '低' },
-      { id: 'medium', label: '中' },
-      { id: 'high', label: '高' },
-    ];
-    const families: Array<[string, ThinkingLevels | undefined]> = [
-      ['o3', { levels: LOW_TO_HIGH, default: 'medium' }],
-      ['o4-mini', { levels: LOW_TO_HIGH, default: 'medium' }],
-      ['gpt-5', { levels: [{ id: 'minimal', label: '最低' }, ...LOW_TO_HIGH], default: 'medium' }],
-      ['gpt-5-mini', { levels: [{ id: 'minimal', label: '最低' }, ...LOW_TO_HIGH], default: 'medium' }],
-      ['gpt-5.1', { levels: [{ id: 'none', label: '关' }, ...LOW_TO_HIGH], default: 'none' }],
-      ['gpt-5.2-pro', { levels: [{ id: 'none', label: '关' }, ...LOW_TO_HIGH], default: 'none' }],
-      ['o1-mini', undefined],
-      ['o1-preview', undefined],
-      ['gpt-5-chat-latest', undefined],
-    ];
-    const { model } = await start(
-      openaiPlugin,
-      { apiKey: 'test-key' },
-      Object.fromEntries(families.map(([id]) => [id, []])),
-    );
-    for (const [id, levels] of families) expect(toSource(model(id).thinking), id).toEqual(levels);
-    expect(lightestThinking(model('gpt-5.1'))).toBe('none');
-    expect(lightestThinking(model('gpt-5'))).toBe('minimal');
-    expect(model('o1-mini').capabilities).toContain('thinking');
-    expect(model('gpt-5-chat-latest').capabilities).not.toContain('thinking');
-  });
-
-  it('写成 thinking.type：能思考的模型（能力覆盖里写了 thinking 的）声明关、开两档（默认开）', async () => {
-    const config = {
-      apiKey: 'test-key',
-      thinkingParam: 'thinking',
-      modelCapabilities: 'relay-v4: chat,tool_calling,streaming,thinking',
-    };
-    const { model, send } = await start(openaiPlugin, config, { 'relay-v4': [], 'relay-chat': [] });
-    expect(toSource(model('relay-v4').thinking)).toEqual({
-      levels: [
-        { id: 'off', label: '关' },
-        { id: 'on', label: '开' },
-      ],
-      default: 'on',
-    });
-    expect(model('relay-chat').thinking).toBeUndefined();
-    for (const [level, type] of [
-      ['off', 'disabled'],
-      ['on', 'enabled'],
-    ]) {
-      const sent = await send('relay-v4', { think: level });
-      expect(sent.map(({ body }) => [body.thinking, 'reasoning_effort' in body])).toEqual([
-        [{ type }, false],
-        [{ type }, false],
+  it('reasoning_effort 写法：档位原样发，含 off、none 与自己加的', async () => {
+    const levels = { thinkingLevels: 'off, none, low, turbo', thinkingDefault: 'low', thinkingBackground: 'off' };
+    const { send } = await start(openaiPlugin, config(levels), MODELS);
+    for (const level of ['off', 'none', 'low', 'turbo']) {
+      const sent = await send('zz-think', { think: level });
+      expect(
+        sent.map(({ body }) => effortFields(body)),
+        level,
+      ).toEqual([
+        [level, undefined],
+        [level, undefined],
       ]);
     }
-    const plain = await send('relay-v4');
-    expect(plain.every(({ body }) => !('thinking' in body))).toBe(true);
+  });
+
+  it('thinking.type 写法：off 关，on 开且不带强度，其余值开思考并作为 reasoning_effort 发', async () => {
+    const levels = { thinkingLevels: 'off, on, high', thinkingDefault: 'on', thinkingBackground: 'off' };
+    const { send } = await start(openaiPlugin, config({ thinkingParam: 'thinking', ...levels }), MODELS);
+    for (const [level, fields] of [
+      ['off', [undefined, { type: 'disabled' }]],
+      ['on', [undefined, { type: 'enabled' }]],
+      ['high', ['high', { type: 'enabled' }]],
+    ] as const) {
+      const sent = await send('zz-think', { think: level });
+      expect(
+        sent.map(({ body }) => effortFields(body)),
+        level,
+      ).toEqual([fields, fields]);
+    }
+  });
+
+  it('没有档位的模型不写思考字段；请求带档位被拒', async () => {
+    const { send } = await start(openaiPlugin, config(), MODELS);
+    const sent = await send('zz-plain');
+    expect(sent.every(({ body }) => !('reasoning_effort' in body) && !('thinking' in body))).toBe(true);
+    await expect(send('zz-plain', { think: 'low' })).rejects.toThrow('没有思考档位「low」');
   });
 });
 
 describe('Ollama', () => {
-  const MODELS = { 'qwen3:8b': ['completion', 'tools', 'thinking'], 'llama3.1:8b': ['completion', 'tools'] };
-  const LEVELS: ThinkingLevels['levels'] = [
-    { id: 'off', label: '关' },
-    { id: 'on', label: '开' },
-  ];
+  const OLLAMA_MODELS = { 'qwen3:8b': ['completion', 'tools', 'thinking'], 'llama3.1:8b': ['completion', 'tools'] };
   const AUDIO: Partial<ChatModelRequest> = {
     messages: [{ role: 'user', content: '听听', audios: ['data:audio/wav;base64,UklGRg=='] }],
   };
 
-  it('报告了思考能力的模型声明关、开两档，默认档取实例配置（缺省为开）；没报告的不声明', async () => {
-    const { model } = await start(ollamaPlugin, {}, MODELS);
-    expect(toSource(model('qwen3:8b').thinking)).toEqual({ levels: LEVELS, default: 'on' });
+  it('出厂档位关、开，默认开，后台关；只给报告了思考能力的模型', async () => {
+    const { model } = await start(ollamaPlugin, {}, OLLAMA_MODELS);
+    expect(toSource(model('qwen3:8b').thinking)).toEqual({ levels: [OFF, ON], default: 'on', background: 'off' });
     expect(model('llama3.1:8b').thinking).toBeUndefined();
   });
 
-  it('原生接口：档位翻成 think 开关；没带档位按实例配置的默认档，带了按请求', async () => {
-    const { send } = await start(ollamaPlugin, { thinking: 'off' }, MODELS);
+  it('原生接口：off、on 写成 think 开关，其余值原样写进 think；没带档位按默认档位', async () => {
+    const levels = { thinkingLevels: 'off, on, high', thinkingDefault: 'off', thinkingBackground: 'off' };
+    const { send } = await start(ollamaPlugin, levels, OLLAMA_MODELS);
     for (const [request, think] of [
       [{}, false],
       [{ think: 'on' }, true],
       [{ think: 'off' }, false],
+      [{ think: 'high' }, 'high'],
     ] as const) {
       const sent = await send('qwen3:8b', request);
       expect(
@@ -310,7 +299,7 @@ describe('Ollama', () => {
   });
 
   it('不能调的模型不发 think；请求带档位被拒', async () => {
-    const { send } = await start(ollamaPlugin, {}, MODELS);
+    const { send } = await start(ollamaPlugin, {}, OLLAMA_MODELS);
     const sent = await send('llama3.1:8b');
     expect(sent.every(({ body }) => !('think' in body))).toBe(true);
     await expect(send('llama3.1:8b', { think: 'on' })).rejects.toThrow('没有思考档位「on」');
@@ -323,21 +312,26 @@ describe('Ollama', () => {
       { 'qwen3:32b': null, 'deepseek-r1:14b': null, 'gemma4:e4b': null, 'qwen3-coder:30b': null },
     );
     for (const id of ['qwen3:32b', 'deepseek-r1:14b', 'gemma4:e4b']) {
-      expect(toSource(model(id).thinking), id).toEqual({ levels: LEVELS, default: 'on' });
+      expect(toSource(model(id).thinking), id).toEqual({ levels: [OFF, ON], default: 'on', background: 'off' });
     }
     expect(model('qwen3-coder:30b').thinking).toBeUndefined();
     const sent = await send('qwen3:32b', { think: lightestThinking(model('qwen3:32b')) });
     expect(sent.map(({ body }) => body.think)).toEqual([false, false]);
   });
 
-  it('音频走兼容接口：关是 reasoning_effort none，开不发', async () => {
-    const { send } = await start(ollamaPlugin, {}, MODELS);
+  it('音频走兼容接口：off 写 reasoning_effort none，on 不写，其余值写成 reasoning_effort', async () => {
+    const levels = { thinkingLevels: 'off, on, high', thinkingDefault: 'on', thinkingBackground: 'off' };
+    const { send } = await start(ollamaPlugin, levels, OLLAMA_MODELS);
     for (const [level, effort] of [
       ['off', 'none'],
       ['on', undefined],
+      ['high', 'high'],
     ] as const) {
       const sent = await send('qwen3:8b', { ...AUDIO, think: level });
-      expect(sent.map(({ path, body }) => [path, body.reasoning_effort, 'think' in body])).toEqual([
+      expect(
+        sent.map(({ path, body }) => [path, body.reasoning_effort, 'think' in body]),
+        level,
+      ).toEqual([
         ['/v1/chat/completions', effort, false],
         ['/v1/chat/completions', effort, false],
       ]);

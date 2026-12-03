@@ -44,13 +44,15 @@ export default definePlugin({
 | `maxTokens` | number | `4096` | 最大 Token：单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错 |
 | `contextLength` | number | `8192` | 上下文长度：模型上下文窗口大小（num_ctx） |
 | `keepAlive` | string | `'5m'` | 模型保活时间：模型在显存中保留的时间，如 5m、1h、0（立即卸载） |
-| `thinking` | select | `'on'` | 默认思考档位：能思考的模型在请求没指定档位时用这一档，会话设置的「深度思考」优先。 |
+| `thinkingLevels` | string | `'off, on'` | 思考档位：逗号分隔，由浅到深，写的是发给 Ollama 的 think 的值：off、on 是关与开，其余值原样发（如 gpt-oss 的 low、medium、high）。只用于能力里有 thinking 的模型。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带 think。 |
+| `thinkingDefault` | string | `'on'` | 默认档位：会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |
+| `thinkingBackground` | string | `'off'` | 后台调用档位：摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |
 
 ## 工作方式
 
 1. 对话请求走 Ollama 原生 `/api/chat` 端点；消息含音频输入时改走 OpenAI 兼容的 `/v1/chat/completions`（原生 `/api/chat` 不支持音频）。音频的 `input_audio.format` 按 data URL 写明的类型给（`mpeg`、`mp3` 给 mp3，`wav`、`x-wav`、`wave` 给 wav；类型后面可以带参数，如 `;rate=16000`），只收这两种：Ollama 的兼容接口不看 format、按文件头认音频，只认 wav 与 mp3。别的类型（如 ogg、m4a、flac）在发请求前报错、写明是哪种，不猜成 wav；不是 data URL 的（本地路径、链接、不带前缀的 base64）同样在发请求前报错，插件不读路径与链接
 2. 支持流式输出：`/api/chat` 以换行分隔的 JSON（NDJSON）逐块返回；带音频的请求不走流式，整段结果作为单个块交付
-3. 思考档位：能力里有 `thinking` 的模型声明关、开两档（`off`、`on`），默认档取实例配置 `thinking`；请求带了档位按请求，没带按默认档，带了别的档位拒绝。`/api/chat` 上翻成 `think: false` / `think: true`，能思考的模型总是明说（原生思考模型省略字段会默认思考，content 可能为空）；音频走的兼容路径只认 `reasoning_effort`，关发 `reasoning_effort: "none"`，开不发。没有思考能力的模型不声明档位，也不发 `think`。发了 `think`（档位开或关）时思考由 Ollama 管，只走原生的 `thinking` 字段，正文里字面写出的 `<think>` 照原样交出；没发 `think` 时才把正文里 `<think>` 与 `</think>` 之间的内容当思考。音频走的兼容路径同一条规则：有思考档位的模型正文照原样，没有档位的才按标签解析。`/api/show` 探测失败时按家族表，表里原生思考的族（qwen3、deepseek-r1、gemma4）同样带思考能力，qwen3-coder 不带
+3. 思考档位：能力里有 `thinking` 的模型声明实例配置的档位（`thinkingLevels`、`thinkingDefault`、`thinkingBackground`，名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）；请求带了档位按请求，没带按默认档位，带了别的档位拒绝。`/api/chat` 上 `off` 写成 `think: false`，`on` 写成 `think: true`，其余值原样写进 `think`（如 gpt-oss 的 `low`、`medium`、`high`），能思考的模型总是明说（原生思考模型省略字段会默认思考，content 可能为空）；音频走的兼容路径只认 `reasoning_effort`，`off` 发 `reasoning_effort: "none"`，`on` 不发，其余值写成 `reasoning_effort`。没有思考能力的模型与 `thinkingLevels` 空着时不声明档位，也不发 `think`。发了 `think`（档位开或关）时思考由 Ollama 管，只走原生的 `thinking` 字段，正文里字面写出的 `<think>` 照原样交出；没发 `think` 时才把正文里 `<think>` 与 `</think>` 之间的内容当思考。音频走的兼容路径同一条规则：有思考档位的模型正文照原样，没有档位的才按标签解析。`/api/show` 探测失败时按家族表，表里原生思考的族（qwen3、deepseek-r1、gemma4）同样带思考能力，qwen3-coder 不带
 4. 启动时经 `/api/tags` 发现已安装模型，与 `customModels` 合并后注册（发现与能力探测在停用或停机时中止）；发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`。没有可注册的模型（发现失败且未配置 `customModels`，已连接但没有已安装的模型，或模型都是非对话模型）时实例转为出错，错误信息先写怎么修（确认 Ollama 在运行、`baseUrl` 写对，或 `ollama pull` 一个对话模型），再写原因。之后可经模型条目的 `refresh`（由 WebUI 触发）重新发现，按差异增删条目，无需重启插件；发现失败时刷新报错（消息带 URL 与原因），停用或停机时进行中的刷新随之中止并报错，这两种情况都不增删条目
 5. 服务不提供 `/api/tags`（如只转发对话接口的反向代理）时关闭 `discoverModels`：启动时不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段），能力照常经 `/api/show` 探测；模型条目不提供 `refresh`，WebUI 的「刷新」会提示该 provider 不支持运行时刷新
 6. `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是带 `content`（没发 `think` 时含 `<think>` 标签里的）、`thinking` 或 `tool_calls` 的帧；工具调用要等 Ollama 生成完整才一次给出，生成期间不算输出。带音频的请求不流式。大模型或长上下文出第一段内容慢，这段等待也算停顿。超时报「Ollama 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。对话请求经插件自己的连接池发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限，也不走全局 dispatcher，经 `NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它不起作用

@@ -17,8 +17,6 @@ export default defineLocale<Source>()({
   apiErrorHint: '{provider} API error ({status}): {hint}',
   upstreamMessage: 'upstream message: {message}',
   seeLogs: 'see the logs for details',
-  levelOff: 'Off',
-  levelOn: 'On',
   baseUrlLabel: 'Ollama URL',
   baseUrlDescription: 'HTTP address of the local Ollama service',
   customModelsLabel: 'Custom models',
@@ -45,9 +43,15 @@ export default defineLocale<Source>()({
   contextLengthDescription: "Size of the model's context window (num_ctx)",
   keepAliveLabel: 'Model keep-alive',
   keepAliveDescription: 'How long the model stays in GPU memory, such as 5m, 1h, or 0 (unload immediately)',
-  thinkingLabel: 'Default thinking level',
-  thinkingDescription:
-    'The level models that can think use when a request names no level; the session setting “Thinking” takes precedence.',
+  thinkingLevelsLabel: 'Thinking levels',
+  thinkingLevelsDescription:
+    'Comma-separated, from lightest to deepest; each is the value sent as Ollama’s think: off and on turn it off and on, any other value is sent as is (such as low, medium and high for gpt-oss). Only for models whose capabilities include thinking. The session setting “Thinking” picks from these. Leave it empty for no adjustable level; requests then carry no think.',
+  thinkingDefaultLabel: 'Default level',
+  thinkingDefaultDescription:
+    'Used when the session setting “Thinking” is unset or set to a level not among the thinking levels; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
+  thinkingBackgroundLabel: 'Background level',
+  thinkingBackgroundDescription:
+    'Used by background mechanical tasks such as summaries, session titles, information extraction and image recognition; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
   requestTimeout: 'Ollama request timed out: no new output within {seconds} s; you can raise timeout in the config',
   pluginClosed: 'The Ollama plugin was disabled or reloaded; this request was not sent',
   pluginStopped: 'The Ollama plugin was disabled or reloaded; this request was stopped midway',

@@ -38,20 +38,21 @@ definePlugin({
 | `contextLength` | number | `131072` | 上下文长度：模型上下文窗口大小 |
 | `strictToolCalls` | boolean | `false` | Strict 工具调用：开启后所有工具定义都用 strict 模式，模型给的参数严格符合 JSON Schema。 |
 | `forceJsonOutput` | boolean | `false` | 强制 JSON 输出：开启后不带工具的请求要求模型输出 JSON，配合角色卡的输出格式使用。系统提示里须含 json 字样。 |
-| `thinking` | select | `'auto'` | 默认思考档位：能思考的模型在请求没指定档位时用这一档，会话设置的「深度思考」优先。自动：开启思考，强度由 DeepSeek 在高与最高之间选。 |
+| `thinkingLevels` | string | `'off, low, high, max'` | 思考档位：逗号分隔，由浅到深，写的是发给 DeepSeek 的值：off 关闭思考；on 开启思考、不指定强度；其余值开启思考，并作为 reasoning_effort 发（官方认 low、high、max）。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带思考字段。 |
+| `thinkingDefault` | string | `'high'` | 默认档位：会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |
+| `thinkingBackground` | string | `'off'` | 后台调用档位：摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |
 
 ## 特性
 
-- **思考档位**: 能力里有 `thinking` 的模型（按名字推断的 v4、reasoner 等，或单模型能力覆盖里写了 `thinking` 的）声明关、高、自动、最高四档（`off`、`high`、`auto`、`max`），默认档取实例配置 `thinking`；请求带了档位按请求，没带按默认档，带了别的档位拒绝。档位翻成请求体字段：
+- **思考档位**: 能力里有 `thinking` 的模型（按名字推断的 v4、reasoner 等，或单模型能力覆盖里写了 `thinking` 的）声明实例配置的档位（`thinkingLevels`、`thinkingDefault`、`thinkingBackground`，名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）；请求带了档位按请求，没带按默认档位，带了别的档位拒绝。这次的档位一律写进请求体：
 
   | 档位 | `thinking.type` | `reasoning_effort` | `temperature` |
   |---|---|---|---|
   | `off` | `disabled` | 不发 | 发 |
-  | `high` | `enabled` | `high` | 不发 |
-  | `auto` | `enabled` | 不发 | 不发 |
-  | `max` | `enabled` | `max` | 不发 |
+  | `on` | `enabled` | 不发 | 不发 |
+  | 其余值 | `enabled` | 这个值 | 不发 |
 
-  不能思考的模型不声明档位，一律按 `off` 发（v4 系列不发 `thinking` 会保持开启）。思考内容在非流式响应中通过 `reasoningContent` 返回，在流式响应中通过 `reasoningDelta` 逐段返回
+  v4 系列不发 `thinking` 会保持开启，所以关也要明说。不能思考的模型与 `thinkingLevels` 空着时没有档位，不写思考字段、照常发 `temperature`。思考内容在非流式响应中通过 `reasoningContent` 返回，在流式响应中通过 `reasoningDelta` 逐段返回
 - **Strict 工具调用**: 启用 `strictToolCalls` 后，每个工具定义的 `function` 字段带上 `strict: true`；关闭时沿用各工具自身声明的 `strict`（参考 api-docs.deepseek.com）
 - **强制 JSON 输出**: 启用 `forceJsonOutput` 后，不带工具的请求携带 `response_format: {type:"json_object"}`，配合角色卡的 `outputFormat` 可提升格式遵循率；带工具的请求不加（`json_object` 与工具调用互斥，工具调用走 `tool_calls` 字段）。system prompt 里须含 json 字样，启用 `outputFormat` 的角色卡自动满足
 - **SSE 流式解析**: `chatStream()` 解析 SSE 事件流，累积 tool_calls delta

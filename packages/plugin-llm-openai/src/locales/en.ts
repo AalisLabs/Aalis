@@ -16,12 +16,6 @@ export default defineLocale<Source>()({
   apiErrorHint: '{provider} API error ({status}): {hint}',
   upstreamMessage: 'upstream message: {message}',
   seeLogs: 'see the logs for details',
-  levelOff: 'Off',
-  levelOn: 'On',
-  levelMinimal: 'Minimal',
-  levelLow: 'Low',
-  levelMedium: 'Medium',
-  levelHigh: 'High',
   apiKeyDescription: 'OpenAI API key (may be left empty for local services)',
   baseUrlLabel: 'API URL',
   baseUrlDescription:
@@ -49,10 +43,20 @@ export default defineLocale<Source>()({
   contextLengthLabel: 'Context length',
   contextLengthDescription: "Size of the model's context window",
   thinkingParamLabel: 'Thinking level format',
-  thinkingParamEffort: 'reasoning_effort: levels by model family (official OpenAI and most compatible endpoints)',
-  thinkingParamThinking: 'thinking.type: off and on (DeepSeek-style endpoints or relays)',
+  thinkingParamEffort: 'reasoning_effort: the level is sent as is (official OpenAI and most compatible endpoints)',
+  thinkingParamThinking:
+    'thinking.type: off turns thinking off and on turns it on; any other value turns it on and is sent as reasoning_effort (DeepSeek-style endpoints or relays)',
   thinkingParamDescription:
-    'How models that can think send their thinking level; nothing is sent when a request names no level. If the endpoint rejects requests because it does not recognize the field, switch to the other format, or remove thinking for that model in the per-model capability overrides.',
+    'How the thinking level is written into requests. When switching formats, change the thinking levels, default level and background level together: the thinking.type format usually uses off, on, with default on and background off.',
+  thinkingLevelsLabel: 'Thinking levels',
+  thinkingLevelsDescription:
+    'Comma-separated, from lightest to deepest; each is the value sent to the endpoint, written into the request in the thinking level format. The session setting “Thinking” picks from these. Leave it empty for no adjustable level; requests then carry no thinking fields.',
+  thinkingDefaultLabel: 'Default level',
+  thinkingDefaultDescription:
+    'Used when the session setting “Thinking” is unset or set to a level not among the thinking levels; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
+  thinkingBackgroundLabel: 'Background level',
+  thinkingBackgroundDescription:
+    'Used by background mechanical tasks such as summaries, session titles, information extraction and image recognition; must be one of the thinking levels, otherwise the instance goes into error. Not used when the thinking levels are empty.',
   requestTimeout: 'LLM request timed out: no new output within {seconds} s; you can raise timeout in the config',
   pluginClosed: 'The LLM plugin was disabled or reloaded; this request was not sent',
   pluginStopped: 'The LLM plugin was disabled or reloaded; this request was stopped midway',

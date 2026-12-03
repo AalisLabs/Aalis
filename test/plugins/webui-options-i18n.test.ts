@@ -74,6 +74,7 @@ const owner = definePlugin({
           { id: 'on', label: t('on') },
         ],
         default: 'on',
+        background: 'off',
       },
     } as unknown as LLMModel;
     provide.use(llm, model, { entryId: `${lifecycle.use.id}/m1` });

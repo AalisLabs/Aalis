@@ -32,6 +32,7 @@ const DEEP: ThinkingLevels = {
     { id: 'max', label: '最高' },
   ],
   default: 'high',
+  background: 'off',
 };
 const SWITCH: ThinkingLevels = {
   levels: [
@@ -39,6 +40,7 @@ const SWITCH: ThinkingLevels = {
     { id: 'on', label: '开' },
   ],
   default: 'on',
+  background: 'off',
 };
 
 type Sent = { model: string; request: ChatModelRequest };

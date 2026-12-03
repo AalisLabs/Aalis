@@ -78,26 +78,29 @@ thinking        会思考（产出 reasoning_content）；能不能按请求调�
 ```ts
 interface ThinkingLevel { readonly id: string; readonly label: string | TextRef }
 interface ThinkingLevels {
-  readonly levels: readonly ThinkingLevel[]; // 由浅到深，至少两档；开关型就是「关、开」两档
+  readonly levels: readonly ThinkingLevel[]; // 由浅到深，至少一档
   readonly default: string;                  // 请求没带档位时用的那一档，须是 levels 里的一个
+  readonly background: string;               // 后台调用（摘要、标题、提取这类机械任务）带的那一档，须是 levels 里的一个
 }
 
 export function requestedThinking(model, request): string | undefined;
 export function lightestThinking(model): string | undefined;
+export function thinkingLevelsOf(spec: { levels: string; default: string; background: string }): ThinkingLevels | undefined;
 ```
 
-- 档位由各提供者按自己的协议定义（id 是它自己的写法），不做跨服务商的统一档位表。请求的 `think` 填其中一档的 id，没带时按模型的默认档；模型不能调时不带。
-- 提供者把档位翻成线上字段之前先过 `requestedThinking`：请求带了模型没有的档位（含模型不能调时带了档位）时它抛给人看的错（`TextError`），请求不发出去。
+- 档位的 id 是提供者实例配置里写的值。请求的 `think` 填其中一档的 id，没带时按模型的默认档；模型不能调时不带。
+- 提供者把档位写成线上字段之前先过 `requestedThinking`：请求带了按带的，没带时返回模型的默认档，模型不能调时为 `undefined`；请求带了模型没有的档位（含模型不能调时带了档位）时它抛给人看的错（`TextError`），请求不发出去。提供者把它返回的档位一律写进请求，怎么写成线上字段归各提供者。
+- `thinkingLevelsOf` 把提供者实例配置里的三项（档位列表、默认档位、后台调用档位）读成 `ThinkingLevels`：列表逗号分隔、由浅到深，去掉首尾空白，空项不算，一项都没有时为 `undefined`（这个实例的模型不能调档）；同一个值写两遍、默认档位或后台调用档位不在列表里时抛配置错误（`configError`），消息写明是哪个值。`off`、`none`、`on`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 取本包字典里的名字（关、关、开、最低、低、中、高、很高、最高），别的值照写。
 - 摘要、标题、结构化提取这类机械任务要压低思考时，带 `lightestThinking(model)`（最浅的一档；模型不能调时为 `undefined`）。
 - 会话设置「深度思考」存的是档位 id，可选项按会话生效的模型现取（plugin-agent 的字段，见 [plugin-agent](../plugins/plugin-agent.md)）。
 
-各提供者的档位：
+各提供者的档位都取实例配置 `thinkingLevels`、`thinkingDefault`、`thinkingBackground`，只声明给能力里有 `thinking` 的模型：
 
-| 提供者 | 哪些模型声明 | 档位 | 默认档 |
+| 提供者 | 出厂档位 | 出厂默认档 | 出厂后台调用档 |
 |---|---|---|---|
-| DeepSeek | 能力里有 `thinking` 的 | 关、高、自动、最高 | 实例配置 `thinking` |
-| OpenAI | 能力里有 `thinking` 的；`reasoning_effort` 写法下 o1-mini、o1-preview 不声明 | 按实例配置 `thinkingParam`：`reasoning_effort` 写法按模型族，gpt-5.1 起为关、低、中、高，gpt-5 为最低、低、中、高，其余为低、中、高；`thinking` 写法为关、开 | 端点自己的默认（gpt-5.1 起为关，其余为中；`thinking` 写法为开） |
-| Ollama | 能力里有 `thinking` 的 | 关、开 | 实例配置 `thinking` |
+| DeepSeek | `off, low, high, max` | `high` | `off` |
+| OpenAI（`reasoning_effort` 写法） | `low, medium, high` | `medium` | `low` |
+| Ollama | `off, on` | `on` | `off` |
 
 消费方：
 

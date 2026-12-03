@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：配置项、思考档位名与给人看的报错（经 agent 进会话、作插件失败原因）
+// 本插件自己的原文字典：配置项与给人看的报错（经 agent 进会话、作插件失败原因）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -16,10 +16,6 @@ const SOURCE = {
   apiErrorHint: '{provider} API 错误 ({status})：{hint}',
   upstreamMessage: '上游说明：{message}',
   seeLogs: '详情见日志',
-  levelOff: '关',
-  levelHigh: '高',
-  levelAuto: '自动',
-  levelMax: '最高',
   apiKeyDescription: 'DeepSeek API 密钥',
   baseUrlLabel: 'API 地址',
   baseUrlDescription: 'API 端点完整前缀（官方无版本段）；插件只在其后拼 /chat/completions 与 /models',
@@ -47,9 +43,15 @@ const SOURCE = {
   forceJsonOutputLabel: '强制 JSON 输出',
   forceJsonOutputDescription:
     '开启后不带工具的请求要求模型输出 JSON，配合角色卡的输出格式使用。系统提示里须含 json 字样。',
-  thinkingLabel: '默认思考档位',
-  thinkingDescription:
-    '能思考的模型在请求没指定档位时用这一档，会话设置的「深度思考」优先。自动：开启思考，强度由 DeepSeek 在高与最高之间选。',
+  thinkingLevelsLabel: '思考档位',
+  thinkingLevelsDescription:
+    '逗号分隔，由浅到深，写的是发给 DeepSeek 的值：off 关闭思考；on 开启思考、不指定强度；其余值开启思考，并作为 reasoning_effort 发（官方认 low、high、max）。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带思考字段。',
+  thinkingDefaultLabel: '默认档位',
+  thinkingDefaultDescription:
+    '会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。',
+  thinkingBackgroundLabel: '后台调用档位',
+  thinkingBackgroundDescription:
+    '摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。',
   requestTimeout: 'DeepSeek 请求超时：{seconds} 秒内没有收到新的生成内容，可在配置里调大 timeout',
   pluginClosed: 'DeepSeek 插件已停用或重载，这次请求没有发出',
   pluginStopped: 'DeepSeek 插件已停用或重载，这次请求中途停下',

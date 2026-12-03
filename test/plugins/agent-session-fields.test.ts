@@ -36,6 +36,7 @@ const DEEP: ThinkingLevels = {
     { id: 'max', label: '最高' },
   ],
   default: 'off',
+  background: 'off',
 };
 const PROBE = 'zz_fields_probe';
 

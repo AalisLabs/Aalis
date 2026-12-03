@@ -7,6 +7,7 @@ import type { Events } from '@aalis/api-events';
 import type { ToolDefinition } from '@aalis/api-tools';
 import type { ProviderEntry, ServiceSelection } from '@aalis/core';
 import { defineService } from '@aalis/core';
+import { configError, type SchemaField } from '@aalis/schema-config';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { t } from './texts.js';
@@ -329,8 +330,8 @@ export function idleTimeout(
 // ----- 深度思考的档位 -----
 
 /**
- * 一个思考档位：id 是提供者自己的写法（请求的 think 填它），label 给人看，可以是文字对象（@aalis/schema-i18n），出口按读者语言
- * 渲染；给模型或写日志的取 toSource
+ * 一个思考档位：id 是提供者配置里写的值（请求的 think 填它），label 给人看，可以是文字对象（@aalis/schema-i18n），出口按
+ * 读者语言渲染；给模型或写日志的取 toSource
  */
 export interface ThinkingLevel {
   readonly id: string;
@@ -338,27 +339,73 @@ export interface ThinkingLevel {
 }
 
 /**
- * 模型允许的思考档位：levels 由浅到深排、至少两档（开关型就是「关、开」两档），default 是请求没带档位时用的那一档，
- * 须是 levels 里的一个。档位由各提供者按自己的协议定义并翻成线上字段，不做跨服务商的统一档位表
+ * 模型允许的思考档位：levels 由浅到深排、至少一档；default 是请求没带档位时用的那一档，background 是后台调用（摘要、标题、
+ * 提取这类机械任务）带的那一档，两者都是 levels 里的一个。提供者把这次的档位一律写进请求，怎么写成线上字段归各提供者
  */
 export interface ThinkingLevels {
   readonly levels: readonly ThinkingLevel[];
   readonly default: string;
+  readonly background: string;
 }
 
 /**
- * 请求带的思考档位：没带时为 undefined；带了却不在模型声明的档位里（含模型不能调时带了档位）时抛给人看的错（TextError）。
- * 提供者把档位翻成线上字段之前先过它，调用方要先按模型声明的档位选
+ * 这次请求的档位：带了按带的，没带按模型的默认档；模型不能调时为 undefined。带了却不在模型声明的档位里（含模型不能调时
+ * 带了档位）时抛给人看的错（TextError）。提供者把档位写成线上字段之前先过它，调用方要先按模型声明的档位选
  */
 export function requestedThinking(
   model: Pick<LLMModel, 'id' | 'thinking'>,
   request: Pick<ChatModelRequest, 'think'>,
 ): string | undefined {
   const { think } = request;
-  if (think !== undefined && !model.thinking?.levels.some(level => level.id === think)) {
+  if (think === undefined) return model.thinking?.default;
+  if (!model.thinking?.levels.some(level => level.id === think)) {
     throw new TextError(t('noSuchLevel', { model: model.id, level: think }));
   }
   return think;
+}
+
+/** 常见的档位值取通用名字（本包字典的键），别的值照写 */
+const LEVEL_NAMES = new Map<string, `level${'Off' | 'On' | 'Minimal' | 'Low' | 'Medium' | 'High' | 'Xhigh' | 'Max'}`>([
+  ['off', 'levelOff'],
+  ['none', 'levelOff'],
+  ['on', 'levelOn'],
+  ['minimal', 'levelMinimal'],
+  ['low', 'levelLow'],
+  ['medium', 'levelMedium'],
+  ['high', 'levelHigh'],
+  ['xhigh', 'levelXhigh'],
+  ['max', 'levelMax'],
+]);
+
+/**
+ * 提供者实例配置里的三项读成模型声明的档位：levels 逗号分隔、由浅到深，去掉首尾空白，空项不算，一项都没有时为 undefined
+ * （这个实例的模型不能调档，default 与 background 不查）。同一个值写了两遍、default 或 background 不在其中时抛配置错误
+ * （configError），消息写明是哪个值。名字：off、none、on、minimal、low、medium、high、xhigh、max 取本包字典里的名字，
+ * 别的照写
+ */
+export function thinkingLevelsOf(spec: {
+  levels: string;
+  default: string;
+  background: string;
+}): ThinkingLevels | undefined {
+  const ids = spec.levels
+    .split(',')
+    .map(id => id.trim())
+    .filter(Boolean);
+  if (ids.length === 0) return undefined;
+  const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (repeated !== undefined) throw configError(t('levelRepeated', { level: repeated }));
+  const levels = ids.join(', ');
+  if (!ids.includes(spec.default)) throw configError(t('defaultNotListed', { level: spec.default, levels }));
+  if (!ids.includes(spec.background)) throw configError(t('backgroundNotListed', { level: spec.background, levels }));
+  return {
+    levels: ids.map(id => {
+      const name = LEVEL_NAMES.get(id);
+      return { id, label: name ? t(name) : id };
+    }),
+    default: spec.default,
+    background: spec.background,
+  };
 }
 
 /** 模型最浅的一档：机械任务（摘要、标题、结构化提取）要压低思考时带它；模型不能调时为 undefined */
@@ -397,9 +444,7 @@ export const LLMCapabilities = {
 } as const satisfies LLMCapabilityRegistry;
 
 // SchemaFieldTypes 属配置表单词汇,扩展点随词汇一起住在 @aalis/schema-config
-// （import 使本文件对其构成 module augmentation 而非 ambient 声明）。
-import type { SchemaField } from '@aalis/schema-config';
-
+// （本文件 import 了它，所以这里是 module augmentation 而非 ambient 声明）。
 declare module '@aalis/schema-config' {
   interface SchemaFieldTypes {
     /**

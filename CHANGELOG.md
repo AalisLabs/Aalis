@@ -466,6 +466,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-client：共用对话框的按钮行里，危险的确认（危险的主要按钮）在对话框打开后 500 毫秒内的点按不算数，按点按发生的时刻判断；这段时间内在它上面按下，焦点也不被带过去。删会话、回滚一轮、卸载插件、移除实例、声明式页面的 `destructive` 动作同是这一条。插件前端的宿主对话框原有的同一条规则（外链的确认也在内）改用同一份实现，判法不变；它的 `destructive` 确认同样在这段时间内按下不带走焦点，外链的确认照旧。
 - @aalis/plugin-webui-client：整个界面里（登录页与插件前端的隔离框架里够不到），按住回车不放时自动重复的那几下不再点有焦点的按钮、不再提交表单，各组件自己的回车处理也收不到它；在多行输入里按住的不拦（只认第一下就落在它里面、又不带 Ctrl、Cmd 的；照常换行，它自己的回车处理照常收到；带 Ctrl、Cmd 的重复照拦；第一下就带着它们的，松开之后接着按住的也照拦），别的键照常重复。
 
+### 深度思考的档位做成实例配置，不按模型名认能力
+
+- @aalis/api-llm（破坏性）：`ThinkingLevels` 加必填的 `background`（后台调用档位）；`requestedThinking` 在请求没带档位时返回模型的默认档，原先返回 `undefined`。新增 `thinkingLevelsOf`，把提供者实例配置里的档位列表、默认档位与后台调用档位读成 `ThinkingLevels`，同一个值写两遍、默认档位或后台调用档位不在列表里时抛配置错误；`off`、`none`、`on`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 的名字由本包的字典给，别的值照写。
+- @aalis/plugin-llm-deepseek（破坏性）：删配置项 `thinking`（默认思考档位，可选关、高、自动、最高，出厂自动），档位 `auto` 随之没有；新增 `thinkingLevels`（出厂 `off, low, high, max`）、`thinkingDefault`（出厂 `high`）与 `thinkingBackground`（出厂 `off`）。`off` 关思考并带温度，`on` 开思考、不带 `reasoning_effort`，其余值开思考并作为 `reasoning_effort` 发。没有档位的模型不写思考字段，原先按关发 `thinking: {type: disabled}`。启动日志去掉「默认思考档位」半句。
+- @aalis/plugin-llm-openai（破坏性）：档位改取新增的 `thinkingLevels`（出厂 `low, medium, high`）、`thinkingDefault`（出厂 `medium`）与 `thinkingBackground`（出厂 `low`），原先按 `thinkingParam` 与模型族给（`reasoning_effort` 写法下 gpt-5.1 起为 `none`、`low`、`medium`、`high`，gpt-5 为 `minimal` 起，o1-mini 与 o1-preview 不声明，其余为 `low`、`medium`、`high`；`thinking` 写法为 `off`、`on`）。请求没带档位时按默认档位写进请求，原先不写思考字段。`thinking` 写法下 `off`、`on` 以外的值开思考并作为 `reasoning_effort` 发。
+- @aalis/plugin-llm-ollama（破坏性）：删配置项 `thinking`（默认思考档位，关或开，出厂开）；新增 `thinkingLevels`（出厂 `off, on`）、`thinkingDefault`（出厂 `on`）与 `thinkingBackground`（出厂 `off`）。`off`、`on` 以外的值原样写进 `think`，带音频的请求写成 `reasoning_effort`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

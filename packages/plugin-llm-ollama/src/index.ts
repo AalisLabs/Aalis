@@ -5,7 +5,6 @@ import type {
   ChatStreamChunk,
   LLMCapability,
   LLMModel,
-  ThinkingLevel,
   ThinkingLevels,
 } from '@aalis/api-llm';
 import {
@@ -16,6 +15,7 @@ import {
   llm,
   metered,
   requestedThinking,
+  thinkingLevelsOf,
 } from '@aalis/api-llm';
 import { type ProcessService, processService } from '@aalis/api-process';
 import type { ToolDefinition } from '@aalis/api-tools';
@@ -140,12 +140,6 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
   return Buffer.concat(chunks);
 }
 
-/** 报告了思考能力的模型允许的档位：开关型，翻成 think 开关 */
-const THINKING_LEVELS: ThinkingLevel[] = [
-  { id: 'off', label: t('levelOff') },
-  { id: 'on', label: t('levelOn') },
-];
-
 const configSchema = defineConfig({
   baseUrl: {
     type: 'string',
@@ -206,12 +200,23 @@ const configSchema = defineConfig({
     default: '5m',
     description: t('keepAliveDescription'),
   },
-  thinking: {
-    type: 'select',
-    label: t('thinkingLabel'),
+  thinkingLevels: {
+    type: 'string',
+    label: t('thinkingLevelsLabel'),
+    default: 'off, on',
+    description: t('thinkingLevelsDescription'),
+  },
+  thinkingDefault: {
+    type: 'string',
+    label: t('thinkingDefaultLabel'),
     default: 'on',
-    options: THINKING_LEVELS.map(level => ({ label: level.label, value: level.id })),
-    description: t('thinkingDescription'),
+    description: t('thinkingDefaultDescription'),
+  },
+  thinkingBackground: {
+    type: 'string',
+    label: t('thinkingBackgroundLabel'),
+    default: 'off',
+    description: t('thinkingBackgroundDescription'),
   },
 });
 
@@ -501,8 +506,9 @@ class OllamaClient {
       body.tools = tools;
     }
 
-    // 能思考的模型总是明说 think：gemma4:31b 等原生思考模型省略字段会默认思考，content 可能为空。没有思考能力的模型不发
-    if (level !== undefined) body.think = level === 'on';
+    // 能思考的模型总是明说 think：gemma4:31b 等原生思考模型省略字段会默认思考，content 可能为空。off、on 写成开关，其余值
+    // 原样发（如 gpt-oss 的 low、medium、high）。没有思考能力的模型不发
+    if (level !== undefined) body.think = level === 'off' ? false : level === 'on' ? true : level;
     return { body, messages, tools };
   }
 
@@ -976,8 +982,9 @@ class OllamaClient {
       temperature: request.temperature ?? this.temperature,
     };
     // Ollama 0.20+ 的兼容路径只认 reasoning_effort、不认 /api/chat 的 think：关 → reasoning_effort: "none"，
-    // 节省 ~5-8x completion tokens（实测 935 → 155）；开按模型默认，不发
+    // 节省 ~5-8x completion tokens（实测 935 → 155）；开按模型默认，不发；其余值作为 reasoning_effort 发
     if (level === 'off') body.reasoning_effort = 'none';
+    else if (level !== undefined && level !== 'on') body.reasoning_effort = level;
 
     this.logger.debug(`请求 Ollama (OpenAI compat, audio): ${model}, ${oaiMessages.length} 条消息`);
 
@@ -1250,23 +1257,18 @@ class OllamaModelHandle implements LLMModel {
     readonly maxOutputTokens: number,
     /** 该 model 的能力元数据（供 media 发现/下拉展示读取，非 DI 选择机制）。 */
     readonly capabilities: readonly LLMCapability[],
-    /** 能思考的模型才有：默认档取实例配置 */
+    /** 能思考的模型才有：档位取实例配置 */
     readonly thinking: ThinkingLevels | undefined,
     /** Provider 级共享的 refresh 闭包；webui 按 providerId 找到该 provider 的任一 entry 调一次即可。关闭模型发现时没有 */
     readonly refresh?: () => Promise<{ added: string[]; removed: string[]; total: number }>,
   ) {}
 
   async chat(request: ChatModelRequest): Promise<ChatResponse> {
-    return this.client.chat(this.id, request, this.levelOf(request));
+    return this.client.chat(this.id, request, requestedThinking(this, request));
   }
 
   async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    yield* this.client.chatStream(this.id, request, this.levelOf(request));
-  }
-
-  /** 这次的档位：请求带了按请求，没带按默认档；不能调的模型没有 */
-  private levelOf(request: ChatModelRequest): string | undefined {
-    return requestedThinking(this, request) ?? this.thinking?.default;
+    yield* this.client.chatStream(this.id, request, requestedThinking(this, request));
   }
 }
 
@@ -1290,6 +1292,11 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
   checkBaseUrl(cfg.baseUrl);
+  const thinking = thinkingLevelsOf({
+    levels: cfg.thinkingLevels,
+    default: cfg.thinkingDefault,
+    background: cfg.thinkingBackground,
+  });
   if (!cfg.discoverModels && customModels.length === 0) {
     throw missingConfigError('customModels', t('customModelsRequired'));
   }
@@ -1319,7 +1326,7 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
       cfg.contextLength,
       cfg.maxTokens,
       capabilities,
-      capabilities.includes(Thinking) ? { levels: THINKING_LEVELS, default: cfg.thinking } : undefined,
+      capabilities.includes(Thinking) ? thinking : undefined,
       refresh,
     );
     const dispose = provide.use(llm, metered(handle, events.use), {

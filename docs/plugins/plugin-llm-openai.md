@@ -39,12 +39,15 @@ export default definePlugin({
 | `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
 | `maxTokens` | number | `4096` | 最大 Token：单次回复最大生成 token 数，须为正整数，否则实例转为出错 |
 | `contextLength` | number | `128000` | 上下文长度：模型上下文窗口大小 |
-| `thinkingParam` | select | `'reasoning_effort'` | 思考档位的写法：能思考的模型按这种写法发送思考档位，请求没指定档位时不发。端点不认这个字段而拒收请求时，换一种写法，或在单模型能力覆盖里去掉这个模型的 thinking。 |
+| `thinkingParam` | select | `'reasoning_effort'` | 思考档位的写法：思考档位怎么写进请求。换写法时把思考档位、默认档位与后台调用档位一起改：thinking.type 写法常用 off, on，默认 on，后台 off。 |
+| `thinkingLevels` | string | `'low, medium, high'` | 思考档位：逗号分隔，由浅到深，写的是发给端点的值，按「思考档位的写法」写进请求。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带思考字段。 |
+| `thinkingDefault` | string | `'medium'` | 默认档位：会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |
+| `thinkingBackground` | string | `'low'` | 后台调用档位：摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。 |
 
 ## 特性
 
 - **SSE 流式**: `chatStream()` 解析 SSE 事件流，累积 tool_calls delta
-- **思考档位**: 能力里有 `thinking` 的模型（内置表里的 o 系列与 gpt-5 系列，gpt-5-chat 除外，或单模型能力覆盖里写了 `thinking` 的）按 `thinkingParam` 声明档位（`reasoning_effort` 写法用于 OpenAI 官方与多数兼容端点，`thinking` 写法用于 DeepSeek 风格的端点或中转）——`reasoning_effort` 写法按模型族：gpt-5.1 起（`gpt-5.<n>`）为关、低、中、高（`none`、`low`、`medium`、`high`，默认关），gpt-5 为最低、低、中、高（`minimal` 起，默认中），o1-mini 与 o1-preview 不收这个字段、不声明档位，gpt-5-chat 是非推理模型、不声明档位，其余为低、中、高（默认中）；`thinking` 写法为关、开（`off`、`on`，默认开）。默认档写的是端点自己的默认。请求带了档位才发字段（`reasoning_effort: <档位>`，或 `thinking: {type: enabled|disabled}`），没带时都不发；带了别的档位拒绝。拿不准的兼容端点在 `modelCapabilities` 里给思考模型写上或去掉 `thinking`
+- **思考档位**: 能力里有 `thinking` 的模型（内置表里的 o 系列与 gpt-5 系列，gpt-5-chat 除外，或单模型能力覆盖里写了 `thinking` 的）声明实例配置的档位（`thinkingLevels`、`thinkingDefault`、`thinkingBackground`，名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）；请求带了档位按请求，没带按默认档位，带了别的档位拒绝。这次的档位一律按 `thinkingParam` 写进请求体：`reasoning_effort` 写法（OpenAI 官方与多数兼容端点）发 `reasoning_effort: <档位>`；`thinking` 写法（DeepSeek 风格的端点或中转）`off` 发 `thinking: {type: disabled}`，`on` 发 `thinking: {type: enabled}`，其余值发 `thinking: {type: enabled}` 并把这个值写成 `reasoning_effort`。出厂档位是 `reasoning_effort` 写法的 `low, medium, high`（默认 `medium`，后台 `low`）；换成 `thinking` 写法时三项一起改，常用 `off, on`（默认 `on`，后台 `off`）。拿不准的兼容端点在 `modelCapabilities` 里给思考模型写上或去掉 `thinking`
 - **动态模型列表**: 启动时请求 `/models` 发现模型（停用或停机时中止），与 `customModels` 合并（重复项会告警）后逐个注册；发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`。一个模型都没有（发现失败且未配置 `customModels`，或已连接但列表为空）时实例转为出错，错误信息先写怎么修（检查 `apiKey`、`baseUrl` 与网络，或在 `customModels` 里写明要用的模型），再写原因。模型句柄上的 `refresh()` 会重新发现，并增删已注册的条目；发现失败时报错（消息带 URL 与原因），停用或停机时中止并报错，这两种情况都不增删条目
 - **不提供 `/models` 的网关**: 关闭 `discoverModels`。启动时不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段），模型句柄不提供 `refresh()`，WebUI 模型选择框旁的「刷新」会提示该 provider 不支持运行时刷新
 - **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是 `content`、思考（`reasoning_content` 或 `reasoning`，本插件不交出）与工具调用的名字和参数；超时报「LLM 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。模型思考时不发出思考内容的（如 OpenAI 官方的推理模型），思考期间不算有新内容。对话请求经插件自己的连接池发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限，也不走全局 dispatcher，经 `NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它不起作用

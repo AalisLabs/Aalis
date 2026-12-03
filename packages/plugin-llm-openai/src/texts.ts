@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：配置项、思考档位名与给人看的报错（经 agent 进会话、作插件失败原因）
+// 本插件自己的原文字典：配置项与给人看的报错（经 agent 进会话、作插件失败原因）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -16,12 +16,6 @@ const SOURCE = {
   apiErrorHint: '{provider} API 错误 ({status})：{hint}',
   upstreamMessage: '上游说明：{message}',
   seeLogs: '详情见日志',
-  levelOff: '关',
-  levelOn: '开',
-  levelMinimal: '最低',
-  levelLow: '低',
-  levelMedium: '中',
-  levelHigh: '高',
   apiKeyDescription: 'OpenAI API 密钥（本地服务可留空）',
   baseUrlLabel: 'API 地址',
   baseUrlDescription:
@@ -47,10 +41,20 @@ const SOURCE = {
   contextLengthLabel: '上下文长度',
   contextLengthDescription: '模型上下文窗口大小',
   thinkingParamLabel: '思考档位的写法',
-  thinkingParamEffort: 'reasoning_effort：档位按模型族（OpenAI 官方与多数兼容端点）',
-  thinkingParamThinking: 'thinking.type：关、开（DeepSeek 风格的端点或中转）',
+  thinkingParamEffort: 'reasoning_effort：档位原样发（OpenAI 官方与多数兼容端点）',
+  thinkingParamThinking:
+    'thinking.type：off 关、on 开，其余值开启思考并作为 reasoning_effort 发（DeepSeek 风格的端点或中转）',
   thinkingParamDescription:
-    '能思考的模型按这种写法发送思考档位，请求没指定档位时不发。端点不认这个字段而拒收请求时，换一种写法，或在单模型能力覆盖里去掉这个模型的 thinking。',
+    '思考档位怎么写进请求。换写法时把思考档位、默认档位与后台调用档位一起改：thinking.type 写法常用 off, on，默认 on，后台 off。',
+  thinkingLevelsLabel: '思考档位',
+  thinkingLevelsDescription:
+    '逗号分隔，由浅到深，写的是发给端点的值，按「思考档位的写法」写进请求。会话设置的「深度思考」从这里选。空着表示不能调档，请求不带思考字段。',
+  thinkingDefaultLabel: '默认档位',
+  thinkingDefaultDescription:
+    '会话设置的「深度思考」没设、或设的那一档不在思考档位里时用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。',
+  thinkingBackgroundLabel: '后台调用档位',
+  thinkingBackgroundDescription:
+    '摘要、会话标题、信息提取、识图这类后台的机械任务用这一档；须是思考档位里的一个，否则实例转为出错。思考档位空着时不用。',
   requestTimeout: 'LLM 请求超时：{seconds} 秒内没有收到新的生成内容，可在配置里调大 timeout',
   pluginClosed: 'LLM 插件已停用或重载，这次请求没有发出',
   pluginStopped: 'LLM 插件已停用或重载，这次请求中途停下',
