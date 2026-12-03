@@ -53,6 +53,7 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
     listSessions: () => [],
     recordInbound: async () => true,
     generationOf: () => 0,
+    isRetired: () => false,
     createChildSession: async () => ({ id: CHILD }),
     updateSession: async () => {},
   } as never);

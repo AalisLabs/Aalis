@@ -1,6 +1,6 @@
 // 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项与配置报错，计划任务页的文字、调度与状态两列、动作回执与报错
-// （服务拒收的原因同 scheduler_create_job 等工具共用，工具取原文），「最近结果」一列，持久化文件读不出、任务排不上与执行身份只
-// 写一半的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job 共用，工具取原文）
+// （服务拒收的原因同 scheduler_create_job 等工具共用，工具取原文），「最近结果」一列，持久化文件读不出、任务排不上、目标会话已
+// 删除与执行身份只写一半的提示，保存回执与拒写期间的附注（附注与 scheduler_create_job 共用，工具取原文）
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -62,6 +62,8 @@ const SOURCE = {
   jobMissing: '任务 {name} 不存在',
   triggerNow: '立即执行',
   jobRunning: '任务 {name} 正在执行，这次没有再触发',
+  targetDeletedTrigger: '任务 {name} 的目标会话已删除，这次没有执行',
+  targetDeletedDropped: '任务 {name} 的目标会话已删除，这次没有执行，任务已删掉',
   triggered: '已执行 {name}',
   pause: '暂停',
   cannotPause: '任务不存在，或是一次性任务（不能暂停，只能删除重建）',
@@ -95,11 +97,14 @@ const SOURCE = {
   unscheduledTitle: '计划任务「{name}」没有排上，不会运行',
   unscheduledInConfig: '在配置文件里改正这个任务的调度方式或 timeZone，保存后生效。原因：{error}',
   unscheduledOnPage: '在计划任务页编辑这个任务，改正它的调度方式后保存。原因：{error}',
+  targetDeletedTitle: '计划任务「{name}」的目标会话已删除，不会运行',
+  targetDeletedDetail: '会话 {sessionId} 已删除，不会再回来。在配置文件里改这个任务的目标会话，保存后生效。',
   halfActorTitle: '计划任务「{name}」没有载入：执行身份只写了一半',
   halfActorDetail:
     '在配置文件里把这个任务的 actorPlatform 与 actorUserId 写成一对，或两项都删掉（以 owner 身份运行），保存后生效。',
   fromConfig: '任务 "{name}" 来自配置文件，要改去配置文件里改',
   disposed: '计划任务服务已关闭，任务 {name} 没有收下',
+  targetRetired: '会话 {sessionId} 已删除，不会再回来：换一个目标会话',
   jobSaved: '已保存任务 {name}',
   notPersisted: '仅本次运行生效，未写入 {uri}：它读不出来，处理办法见「需要处理」里的提示',
 } as const;

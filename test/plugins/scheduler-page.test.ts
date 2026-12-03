@@ -16,6 +16,7 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { provideSchedulerDeps } from '../fixtures/scheduler.js';
 import { toolRequest } from '../fixtures/tool-call.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 计划任务页：新建与编辑是带输入的动作（编辑是行动作，按这一行预填），暂停与恢复按行状态显示。
@@ -319,6 +320,25 @@ describe('编辑', () => {
       ).toEqual(saved());
       expect(jobs()).toMatchObject([{ name: 'j', cron: '@daily', content: 'y' }]);
       expect(jobs()[0].interval).toBeUndefined();
+    });
+  });
+
+  it('改过的任务在持久化文件里排到最后，与页上的先后一致：重载本插件之后页上的先后不变', async () => {
+    await withScheduler(async ({ app, pages, create, jobs, files }) => {
+      await create({ ...base, name: 'a', interval: 60 });
+      await create({ ...base, name: 'b', interval: 60 });
+      const input = { interval: 120, sessionId: 'internal', platform: 'internal', content: 'y' };
+      expect(await pages.act('scheduler', 'editJob', { rowKey: 'a', input })).toEqual(saved('a'));
+      expect(jobs().map(job => job.name)).toEqual(['b', 'a']);
+      const persisted = () =>
+        (JSON.parse(files.get('data:/scheduler-jobs.json') ?? '{"jobs":[]}').jobs as Array<{ name: string }>).map(
+          job => job.name,
+        );
+      await vi.waitFor(() => expect(persisted()).toEqual(['b', 'a']));
+
+      expect(await app.plugins.reload(schedulerPlugin.name)).toBe(true);
+      await pluginsSettled(app);
+      expect(jobs().map(job => job.name)).toEqual(['b', 'a']);
     });
   });
 

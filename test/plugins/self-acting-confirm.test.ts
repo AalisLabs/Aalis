@@ -106,6 +106,7 @@ async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {
   host.provide.use(sessionManager, {
     getSession: (id: string) => (id === CHILD && childAlive ? { id, parentId: PARENT, status: 'active' } : undefined),
     listSessions: () => [],
+    isRetired: () => false,
     createChildSession: async () => {
       did.push('create');
       return { id: CHILD };

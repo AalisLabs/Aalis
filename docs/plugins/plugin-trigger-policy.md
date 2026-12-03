@@ -104,6 +104,8 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 
 注入的消息携带 `triggerType: 'idle'`、`source: 'idle-trigger'`：本相位跳过策略判定；flow 相位对它不查回复后冷却，禁言照常生效，会话在 flow-control 的生效范围内时限速也照常生效（内部注入没有网关算的聊天窗口，flow-control 按会话管理或流控状态记下的窗口判，默认的多方房间下发往群的闲置提示在限速窗口已满时被吞；闲置提示按存档的规则不落档，见 [services/message-archive.md](../services/message-archive.md)）。
 
+会话删除（`session:deleted`）时清掉本插件里这个会话的状态：session 档的闲置定时器停掉，platform 档也不再挑中它，不再往删掉的会话里注入闲置提示。删除之前已收录、在入站相位里等到删除开始之后才走到判定的消息，不再给删过、不会再回来的会话（会话管理的 `isRetired`）建状态与定时器，原样交给下一个处理者（网关随后按代号放掉它）。
+
 ## 出站联动
 
 监听 `outbound:message`：`source === 'agent'`、本插件生效且持有该会话状态时，记为 bot 开口并重排 session 档闲置触发，不复位闲置退避。

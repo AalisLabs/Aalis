@@ -69,6 +69,9 @@ export default defineLocale<Source>()({
   jobMissing: 'Task {name} does not exist',
   triggerNow: 'Run now',
   jobRunning: 'Task {name} is running, so it was not triggered again',
+  targetDeletedTrigger: 'The target session of task {name} has been deleted, so it did not run',
+  targetDeletedDropped:
+    'The target session of task {name} has been deleted, so it did not run and the task has been deleted',
   triggered: 'Ran {name}',
   pause: 'Pause',
   cannotPause: 'The task does not exist, or is a one-time task (cannot be paused, only deleted and recreated)',
@@ -104,11 +107,15 @@ export default defineLocale<Source>()({
   unscheduledInConfig:
     "Fix this task's scheduling method or timeZone in the configuration file; it takes effect once saved. Reason: {error}",
   unscheduledOnPage: 'Edit this task on the scheduled task page, fix its scheduling method and save. Reason: {error}',
+  targetDeletedTitle: 'The target session of scheduled task “{name}” has been deleted, so it will not run',
+  targetDeletedDetail:
+    "Session {sessionId} has been deleted and will not come back. Change this task's target session in the configuration file; it takes effect once saved.",
   halfActorTitle: 'Scheduled task “{name}” was not loaded: only half of the run-as identity is filled in',
   halfActorDetail:
     "In the configuration file, write this task's actorPlatform and actorUserId as a pair, or delete both (to run as the owner); it takes effect once saved.",
   fromConfig: 'Task “{name}” comes from the configuration file; change it there',
   disposed: 'The scheduler service has been closed, so task {name} was not accepted',
+  targetRetired: 'Session {sessionId} has been deleted and will not come back: choose another target session',
   jobSaved: 'Saved task {name}',
   notPersisted:
     'only effective for this run, not written to {uri}: it could not be read; see Needs attention for how to fix it',

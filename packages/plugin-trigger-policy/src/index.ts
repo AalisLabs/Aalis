@@ -55,7 +55,8 @@ const uses = {
   persona: optional(persona),
   // 缺席时被吞掉的消息不进档，判定照常
   messageArchive: optional(messageArchive),
-  // 判从别的平台往房间里插话（入口平台与房间的出生平台不同）；缺席时判不出，按消息自身判
+  // 判从别的平台往房间里插话（入口平台与房间的出生平台不同），认出删过、不会再回来的会话（不再给它建状态）；缺席时判不出，按消息
+  // 自身判，没有删除
   sessionManager: optional(sessionManager),
   /** 按会话读生效范围与参数；缺席时取插件配置里的值 */
   sessionFields: optional(sessionFields),
@@ -180,9 +181,11 @@ function run(caps: Caps): void {
     if (!audienceIncludes(e.audience, chat.multiParty)) return next();
 
     const flow = flowControl.present ? flowControl.use : undefined;
-    // 范围内的真人消息都是会话活动，禁言期内的也是：会话还没有状态（如平台禁言先于任何消息）就在这里建
+    // 范围内的真人消息都是会话活动，禁言期内的也是：会话还没有状态（如平台禁言先于任何消息）就在这里建。删过的会话不建：它的状态
+    // 已随删除事件清掉，走到这里的是删除之前已收录、在相位里等过删除开始的旧一代，网关会在之后放掉它
     let s = states.get(sessionId);
     if (!s) {
+      if (caps.sessionManager.present && caps.sessionManager.use.isRetired(sessionId)) return next();
       s = createState(message.platform);
       states.set(sessionId, s);
     }
@@ -234,6 +237,14 @@ function run(caps: Caps): void {
     if (!s) return;
     s.lastBotActivityAt = Date.now();
     rescheduleIdle(msg.sessionId);
+  });
+
+  // 会话删掉时清掉它的状态：session 档的闲置定时器停掉，platform 档也不再挑中它；在途的闲置注入回来时取不到状态，不再重排
+  events.use.on('session:deleted', sessionId => {
+    const s = states.get(sessionId);
+    if (!s) return;
+    clearSessionIdle(s);
+    states.delete(sessionId);
   });
 
   // 平台级 idle 启动；全局层改了（宿主文档变化）时原来关着的随即按新值排
