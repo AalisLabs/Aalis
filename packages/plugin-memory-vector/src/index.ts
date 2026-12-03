@@ -5,6 +5,7 @@ import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, recentBefore } from '@aalis/api-memory';
+import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
 import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
@@ -23,7 +24,7 @@ import {
 } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { textOf, toSource } from '@aalis/schema-i18n';
-import type { IncomingMessage, Message } from '@aalis/schema-message';
+import type { Message } from '@aalis/schema-message';
 import {
   afterCut,
   CONTROL_KINDS,
@@ -38,6 +39,7 @@ import {
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
+import { createProgress } from './progress.js';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
@@ -623,21 +625,37 @@ async function run(caps: Caps): Promise<void> {
     return windows;
   }
 
-  // === 索引：入站 user 消息 + assistant 落库回复，触发即写；已落库的消息被改写时换掉旧条目 ===
+  // === 索引：入站 user 消息 + assistant 落库回复，触发即写；已落库的消息被改写时换掉旧条目；启动后补收停下或崩溃时没收完的 ===
 
-  /** 待索引项：user 带归档消息（文本与时间戳都以落库形态为准）；assistant 自带；rewritten 是改写后的整条 */
-  type PendingIndexItem =
-    | { kind: 'user'; msg: IncomingMessage; archived: Message }
-    | { kind: 'assistant' | 'rewritten'; sessionId: string; message: Message };
-  const pendingIndexMessages: PendingIndexItem[] = [];
-  /** 在途的收录（数量即并发占用）：清理等它们与排着的落定 */
-  const running = new Set<Promise<void>>();
   /**
-   * 在途的收录与重收录，按会话与时间戳：改写项先等同一条在途的那个落定再删旧条目。识图命中缓存时改写通知紧跟着落库到来，不等
-   * 的话删不到还没写进去的旧条目，原来那条随后照旧写进去；同一条的几次改写也这样排成一串，按到达的先后落定
+   * 该收录的记录，实时收录与补收同一个判断：对方的发言（入站记成的 user，与代发任务、宿主通知这两种 notice）不带来源的（带来源的是
+   * 内部注入，不是谁在跟她说话，与档案插件同一判据；宿主通知按契约必带来源）；她对外可见的回复（有正文、不带工具调用，存档只对
+   * 这些发收录事件；事件标记不算）。还没补完的「一到就记下」不在这里判：实时收不到它，补收跳过它
+   */
+  function indexable(m: Message): boolean {
+    if (m.role === 'assistant') {
+      return !!m.content?.trim() && !m.toolCalls?.length && m.kind !== WellKnownKinds.EventMarker;
+    }
+    const inbound = m.role === 'user' || (m.role === 'notice' && DIRECTIVE_KINDS.includes(m.kind ?? ''));
+    return inbound && !m.metadata?.[WellKnownMetadataKeys.Source];
+  }
+
+  /** 待索引项：live 是收录事件带来的（文本与时间戳都以落库形态为准），backfill 是补收读到的，rewritten 是改写后的整条 */
+  type PendingIndexItem = { kind: 'live' | 'backfill' | 'rewritten'; sessionId: string; message: Message };
+  const pendingIndexMessages: PendingIndexItem[] = [];
+  /** 在途的收录（数量即并发占用）：清理等它们收到中止信号后退出 */
+  const running = new Set<Promise<void>>();
+  /** 等队列空出来的补收 */
+  const roomWaiters: Array<() => void> = [];
+  /**
+   * 在途的收录与重收录，按会话与时间戳：改写项与补收项先等同一条在途的那个落定再删旧条目。识图命中缓存时改写通知紧跟着落库到来，
+   * 不等的话删不到还没写进去的旧条目，原来那条随后照旧写进去；同一条的几次改写也这样排成一串，按到达的先后落定
    */
   const indexing = new Map<string, Promise<void>>();
   const entryKey = (sessionId: string, timestamp: number | undefined) => `${sessionId}\n${timestamp}`;
+  /** 补收处理过的条目：随后才到的收录事件跳过，一条消息在向量库里至多一条记录 */
+  const backfilled = new Set<string>();
+  const { signal } = lifecycle.use;
 
   function track(key: string, work: Promise<void>): Promise<void> {
     indexing.set(key, work);
@@ -649,14 +667,17 @@ async function run(caps: Caps): Promise<void> {
   function enqueueIndexMessage(item: PendingIndexItem): void {
     pendingIndexMessages.push(item);
     if (cfg.indexing.maxQueueSize > 0 && pendingIndexMessages.length > cfg.indexing.maxQueueSize) {
-      const dropped = pendingIndexMessages.splice(0, pendingIndexMessages.length - cfg.indexing.maxQueueSize).length;
-      logger.use.warn(`向量索引队列过长，已丢弃 ${dropped} 条最旧待索引消息`);
+      const dropped = pendingIndexMessages.splice(0, pendingIndexMessages.length - cfg.indexing.maxQueueSize);
+      logger.use.warn(`向量索引队列过长，已丢弃 ${dropped.length} 条最旧待索引消息`);
+      // 丢掉的算落定，不留到下次启动补收
+      for (const { kind, sessionId, message } of dropped) if (kind !== 'rewritten') settle(sessionId, message);
     }
     drainIndexQueue();
   }
 
   function drainIndexQueue(): void {
     while (
+      !signal.aborted &&
       (cfg.indexing.concurrency <= 0 || running.size < cfg.indexing.concurrency) &&
       pendingIndexMessages.length > 0
     ) {
@@ -666,32 +687,33 @@ async function run(caps: Caps): Promise<void> {
       });
       running.add(work);
     }
+    if (pendingIndexMessages.length === 0) for (const wake of roomWaiters.splice(0)) wake();
   }
 
-  /** 收录一项；出错只记 warn，不拒绝 */
-  function indexItem(next: PendingIndexItem): Promise<void> {
-    if (next.kind === 'user') {
-      return track(entryKey(next.msg.sessionId, next.archived.timestamp), indexUserMessage(next.msg, next.archived));
-    }
-    if (next.kind === 'assistant') {
-      const work = indexEntry(() => assistantEntry(next.sessionId, next.message), 'assistant 向量索引失败:');
-      return track(entryKey(next.sessionId, next.message.timestamp), work);
-    }
-    const key = entryKey(next.sessionId, next.message.timestamp);
-    return track(key, reindexRewritten(next.sessionId, next.message, indexing.get(key)));
+  function settle(sessionId: string, { timestamp }: Message): void {
+    if (timestamp !== undefined) progress.settled(sessionId, timestamp);
   }
 
-  // 清理：等排着的与在途的收录写完。向量化与向量存储是 required，这时都还在；收录不接中止信号，不随停用中止。开始关时收录的
-  // 事件监听已撤回，之后落库的消息不再收录
+  /** 收录一项；出错只记 warn，不拒绝。收录与补收做完的报给进度（开始关之后进度不再写，中止的不会记成落定） */
+  function indexItem({ kind, sessionId, message }: PendingIndexItem): Promise<void> {
+    const key = entryKey(sessionId, message.timestamp);
+    if (kind === 'rewritten') return track(key, replaceEntry(sessionId, message, indexing.get(key), true));
+    const work =
+      kind === 'backfill'
+        ? replaceEntry(sessionId, message, indexing.get(key), false)
+        : indexEntry(
+            () => entryOf(sessionId, message),
+            message.role === 'assistant' ? 'assistant 向量索引失败:' : '向量索引失败:',
+          );
+    return track(key, work).then(() => settle(sessionId, message));
+  }
+
+  // 清理：开始关时收录的事件监听已撤回，在途的向量化收到中止信号；排着的不再取（见 drainIndexQueue），等在途的退出。开始关之后
+  // 进度不再写（见 progress.ts），放掉的与中止的不算落定，位置不越过它们，下次启动补收
   lifecycle.use.onDispose(async () => {
-    while (running.size > 0) await Promise.all(running);
-  }, '等排着与在途的向量收录写完');
-
-  async function indexUserMessage(msg: IncomingMessage, archived: Message): Promise<void> {
-    // 带来源的是内部注入，不是谁在跟她说话，不进长期记忆（与档案插件同一判据；宿主通知按契约必带来源）
-    if (msg.source) return;
-    await indexEntry(() => userEntry(msg.sessionId, archived), '向量索引失败:');
-  }
+    for (const wake of roomWaiters.splice(0)) wake();
+    await Promise.all(running);
+  }, '放掉排着的向量收录，等在途的退出');
 
   /** 一条消息算成的向量条目 */
   interface VectorEntry {
@@ -699,7 +721,7 @@ async function run(caps: Caps): Promise<void> {
     metadata: Record<string, unknown>;
   }
 
-  /** 算出条目、写进向量库；不收录的（算出 undefined）不写，出错记 warn */
+  /** 算出条目、写进向量库；不收录的（算出 undefined）不写，出错记 warn（停下时中止的不记） */
   async function indexEntry(build: () => Promise<VectorEntry | undefined>, failure: string): Promise<void> {
     try {
       const entry = await build();
@@ -708,14 +730,18 @@ async function run(caps: Caps): Promise<void> {
       await store.add(entry.vec, entry.metadata);
       await store.save();
     } catch (err) {
-      logger.use.warn(failure, err);
+      if (!signal.aborted) logger.use.warn(failure, err);
     }
   }
+
+  /** 一条该收录的记录算成的向量条目：她的回复按她的发言，其余按对方的发言 */
+  const entryOf = (sessionId: string, message: Message) =>
+    message.role === 'assistant' ? assistantEntry(sessionId, message) : userEntry(sessionId, message);
 
   /**
    * 对方的一条发言算成向量条目。向量文本 = 归档文本（单一来源）：archive 已按平台规则加发送者前缀、烘入引用与附件描述；若 embed
    * 的是 incoming.content，图片消息只剩 [图片 | ref:…] 占位符，识别出的描述从未进向量空间，图片记忆不可召回。说话人与位置取存档
-   * 记在元数据里的（与入站消息同一份事实），改写后重收录时同样取它们
+   * 记在元数据里的（与入站消息同一份事实），改写后重收录、补收时同样取它们
    */
   async function userEntry(sessionId: string, archived: Message): Promise<VectorEntry | undefined> {
     const rawText = clipForEmbed(archived.content?.trim() ?? '');
@@ -726,7 +752,7 @@ async function run(caps: Caps): Promise<void> {
     // 向量空间标识与向量出自同一实例，在发起计算时一并读下：那一家中途撤回后钉住的句柄就不可用了
     const provider = pinned(embedding);
     const { modelId } = provider;
-    const vec = await provider.embed(rawText);
+    const vec = await provider.embed(rawText, { signal });
     const metadata: Record<string, unknown> = {
       sessionId,
       // 前向打角色（2026-08-27 起）：存量旧向量无此字段，检索侧按 user（对方）对待
@@ -752,26 +778,29 @@ async function run(caps: Caps): Promise<void> {
     return { vec, metadata };
   }
 
+  /** 收录事件带来的一条：该收录、补收没处理过的排进队列 */
+  function indexLive(sessionId: string, message: Message): void {
+    if (!indexable(message) || backfilled.delete(entryKey(sessionId, message.timestamp))) return;
+    enqueueIndexMessage({ kind: 'live', sessionId, message });
+  }
+
   // 与 plugin-user-profile 等「派生持久数据」插件统一锚点：仅对已成功落库的入站消息建索引，
   // 避免归档失败的消息进入向量库，也消除归档前/后两套订阅时机的不一致。
-  events.use.on('inbound:message:archived', data => {
-    enqueueIndexMessage({ kind: 'user', msg: data.incoming, archived: data.archivedMessage });
-  });
+  events.use.on('inbound:message:archived', data => indexLive(data.sessionId, data.archivedMessage));
 
   // assistant 自身发言入库（2026-08-27，recallRoles 双模式的存储侧）：
   // 经 archive.saveMessage 落库的 assistant 回复（含她发出的附件的记录）。
   // metadata 带 role='assistant'，检索側据此过滤与标注；渲染必带「Assistant·你自己」。
-  events.use.on('assistant:message:archived', data => {
-    enqueueIndexMessage({ kind: 'assistant', sessionId: data.sessionId, message: data.message });
-  });
+  events.use.on('assistant:message:archived', data => indexLive(data.sessionId, data.message));
+
+  // 存档写下的每一条：该收录的记进收录进度的未完成集合，落定才拿掉
+  events.use.on('message-archive:written', data => progress.written(data.sessionId, data.message));
 
   /** 她的一条发言算成向量条目 */
   async function assistantEntry(sessionId: string, message: Message): Promise<VectorEntry | undefined> {
     // 向量文本 = 可见正文：落库的是结构化输出信封时取解码后的回复（见 visibleText）
     const rawText = clipForEmbed(visibleText(message).trim());
     if (!rawText) return undefined;
-    // 防御性冗余：EventMarker 现产者全是 role:system、被发射门先挡；此处兜第三方发射者
-    if (message.kind === WellKnownKinds.EventMarker) return undefined;
     const meta = message.metadata ?? {};
     const nickname = (meta[WellKnownMetadataKeys.Nickname] as string | undefined) ?? '';
     // 生产者是 plugin-agent 的 buildAssistantMetadata：自身标识写在 UserId 键
@@ -783,7 +812,7 @@ async function run(caps: Caps): Promise<void> {
     const embedText = prefixSender(rawText, nickname || undefined, selfUserId || undefined);
     const provider = pinned(embedding);
     const { modelId } = provider;
-    const vec = await provider.embed(embedText);
+    const vec = await provider.embed(embedText, { signal });
     const metadata: Record<string, unknown> = {
       sessionId,
       role: 'assistant',
@@ -810,20 +839,21 @@ async function run(caps: Caps): Promise<void> {
   });
 
   /**
-   * 改写后的一条换掉旧条目：只管她与对方的发言（assistant 按她的发言，user 按存档消息的元数据），先按改写后的正文算出条目，
-   * 算成了才按会话与时间戳删掉旧条目（与回滚删向量同一写法）、写进新的；向量化失败时旧条目留着。删不到的（原来就没收录，
-   * 如宿主通知与内部注入）不收录，入站的过滤规则不必再写一遍。向量存储不支持按条件删除时不重收录，免得同一条留两份。
-   * previous 是同一条在途的那个（收录或前一次改写），先等它落定
+   * 按会话与时间戳换掉旧条目（与回滚删向量同一写法）：先按现在的正文算出条目，算成了才删掉旧条目、写进新的；向量化失败时旧条目
+   * 留着。改写过的（rewritten）只管她与对方的发言（assistant 按她的发言，user 按存档消息的元数据），删不到的（原来就没收录，如
+   * 宿主通知与内部注入）不收录，入站的过滤规则不必再写一遍；向量存储不支持按条件删除时不重收录，免得同一条留两份。补收的一条
+   * 不论删没删到都写进去：重扫到已收录过的不留两份（向量存储不支持按条件删除时不补收，见 progress.ts）。previous 是同一条在途的
+   * 那个（收录、补收或前一次改写），先等它落定
    */
-  async function reindexRewritten(
+  async function replaceEntry(
     sessionId: string,
     message: Message,
     previous: Promise<void> | undefined,
+    rewritten: boolean,
   ): Promise<void> {
     await previous;
-    const entryOf = message.role === 'assistant' ? assistantEntry : message.role === 'user' ? userEntry : undefined;
     const { timestamp } = message;
-    if (!entryOf || timestamp === undefined) return;
+    if (timestamp === undefined || (rewritten && message.role !== 'assistant' && message.role !== 'user')) return;
     try {
       const entry = await entryOf(sessionId, message);
       if (!entry) return;
@@ -832,13 +862,40 @@ async function run(caps: Caps): Promise<void> {
         logger.use.warn('当前向量存储不支持按条件删除，改写过的消息不重收录');
         return;
       }
-      if ((await store.deleteByFilter({ sessionId, timestamp })) === 0) return;
+      if ((await store.deleteByFilter({ sessionId, timestamp })) === 0 && rewritten) return;
       await store.add(entry.vec, entry.metadata);
       await store.save();
     } catch (err) {
-      logger.use.warn('改写过的消息重收录失败:', err);
+      if (!signal.aborted) logger.use.warn(rewritten ? '改写过的消息重收录失败:' : '向量补收失败:', err);
     }
   }
+
+  // 收录进度与启动后的补收（见 progress.ts）。补收读到的一条等队列空着时才放进去，不经「队满丢最旧」
+  const progress = createProgress({
+    memory: () => memory.list().find(p => p.selected)?.use,
+    canReplace: () => typeof pinned(vectorstore).deleteByFilter === 'function',
+    listSessions: () => (sessionManager.present ? sessionManager.use.listSessions().map(s => s.id) : undefined),
+    indexable,
+    async backfill(sessionId, message) {
+      while (pendingIndexMessages.length > 0 && !signal.aborted) {
+        await new Promise<void>(wake => roomWaiters.push(wake));
+      }
+      if (signal.aborted) return;
+      backfilled.add(entryKey(sessionId, message.timestamp));
+      enqueueIndexMessage({ kind: 'backfill', sessionId, message });
+    },
+    logger: logger.use,
+    signal,
+  });
+  // 启动后的补收在后台做，不挡激活；记忆晚到的，它上线时再起
+  let replaying = false;
+  const replay = () => {
+    if (replaying || !memory.present) return;
+    replaying = true;
+    void progress.start().catch(err => logger.use.warn('向量补收失败:', err));
+  };
+  replay();
+  memory.watch(replay);
 
   // === 按时间戳删除向量（供 plugin-checkpoint 回滚整轮对话使用） ===
   events.use.on('memory:messages-deleted', async data => {

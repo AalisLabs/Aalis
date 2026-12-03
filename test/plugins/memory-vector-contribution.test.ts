@@ -638,11 +638,17 @@ describe('plugin-memory-vector: agent:prompt 贡献', () => {
     // 事件键经 declaration merging 声明，测试从源码路径导入拿不到增广——
     // 以宽签名断言 emit（同文件 POINT 常量的 never 技法对双参 emit 会把实参也打成 never）
     const emitLoose = host.events.use.emit.bind(host.events.use) as (event: string, data: unknown) => Promise<void>;
+    // 存档把入站的 source 记在归档消息的元数据里（schema-message 的 Source），收录按归档消息判
     const emitArchived = (incoming: Record<string, unknown>) =>
       emitLoose('inbound:message:archived', {
         sessionId: incoming.sessionId,
         incoming,
-        archivedMessage: { role: 'user', content: incoming.content, timestamp: BASE_TS },
+        archivedMessage: {
+          role: 'user',
+          content: incoming.content,
+          timestamp: BASE_TS,
+          ...(incoming.source ? { metadata: { source: incoming.source } } : {}),
+        },
       });
 
     // 顺序关键：注入全部先于真人入队。索引队列 concurrency=1 FIFO——任何一条漏挡，

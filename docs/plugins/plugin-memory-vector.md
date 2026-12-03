@@ -74,7 +74,8 @@ export default definePlugin({
      （原来就没收录）不收录；向量化失败时旧条目留着，记一条 warn。向量存储没有 `deleteByFilter` 时记一条 warn、
      不重收录，免得同一条留两份。条目按会话与时间戳认：同一会话里经存档写下的各条时间戳各不相同（存档每个会话一个时钟，各写入口共用），
      换掉或回滚删掉一条不会连带别的条目
-   - 停用、停机时，开始关之后不再收新的消息（收录的事件监听已撤回），排着的与在途的收录在关完之前写完（向量化与向量存储是 required，这时都还在；收录不随停用中止）
+   - 停用、停机时，开始关之后不再收新的消息（收录的事件监听已撤回），排着的放掉、在途的向量化收到中止信号，清理不等整队就返回；
+     放掉的与中止的在下一次启动时补收（见下节）
 2. **语义检索**: 经 `agent:prompt` 贡献点（turn-context 锚位），组装请求时：
    - 检索词取这一轮各条输入归档的正文（与入库时同一份正文，带发送者前缀与附件描述）按先后相接，embed 为查询向量；
      相接之后超过 4000 字时从最早的一条丢起；这一轮的输入都没有归档（没装存档插件、空闲开话题）时不检索
@@ -106,6 +107,16 @@ export default definePlugin({
 
 可见范围为同平台时（这个会话的 `crossSessionMode` 为 `platform`，或 `memory_recall` 传 `scope: 'platform'`），被动注入与 `memory_recall` 按同一个当前平台取：IM 房间（群与私聊，含其子任务）取会话管理记下的出生平台（`originPlatform`，子会话取根会话的；见 [api-session-manager](../api/api-session-manager.md)），不论这一轮从哪个入口驱动，owner 从 WebUI 往群里插话时不会召回 owner 自己 WebUI 会话的记忆；没有出生平台的会话（WebUI、CLI 等）取入口平台。向量入库时记下的平台（`metadata.platform`）是那一轮的入口平台，user 与 assistant 两侧同一口径：owner 从 WebUI 往房间里插的话和那一轮的回复记为 `webui`。候选向量记下的平台等于当前平台，或它所在会话记下的出生平台等于当前平台，即算同平台；平台都不从会话 ID 推。
 
+## 停下与崩溃之后追上
+
+插件按会话记下收录进度，存在记忆元数据里（namespace `memory-vector-progress`，key 是会话 id，值 `{ upTo }`）：这个会话里时间戳不超过 `upTo`、该收录的消息都已落定（收录成功、按规则跳过，或失败并记了 warn）。被停下放掉的、被中止的不算落定。首次启用的时刻记在 namespace `memory-vector`、key `progress-floor`，没有进度的会话从这个时刻起算，首次启用时不重收历史。
+
+- **记进度**：存档每写下一条（`message-archive:written`），该收录的记进未完成集合，落定才拿掉；进度取未完成里最早的那条之前，没有未完成的取见过的最后一条。进度往前了才写，同一会话同时至多一笔在写。开始关之后不再写。该不该收录与实时收录是同一个判断（见「工作原理」第 1 条）。
+- **补收**：每次启动后在后台逐个会话读进度之后的存量（`getMessagesBySessionRange`），该收录的等收录队列空着时放进去，不经「队满丢最旧」；补收的条目先按会话与时间戳删掉旧条目再写，重扫到已收录过的不留两份，补收处理过的消息随后到的收录事件跳过。会话管理在时读进度记过的会话与会话管理列出的全部会话，不在时只读记过进度的会话（向量记忆停着时才出现的新会话不补收，启动时记一条 info）。存量读完之前这个会话的进度不往前写。启动后先来了新消息的会话当场读它的存量。还没补完的「一到就记下」的那条不在补收里，它补完时照常收录。
+- **不补收的情形**：记忆后端没有 `getMessagesBySessionRange`，或向量存储没有 `deleteByFilter` 时，启动时记一条 warn、不补收，实时收录照常，进度照记；停下或崩溃时排着的消息不进向量库。没有 memory 服务时不记进度、不补收；memory 晚到的，它上线时开始。
+- **不补的**：队列满了丢掉的最旧消息、向量化失败的消息算落定，下次启动不重试。
+- **清理不动进度**：`/clear` 的各种类型（会话级与全局）都不删收录进度与首次启用的时刻。进度记的是哪些消息已经交给过收录，清掉的向量不会在下次启动时补收回来。
+
 ## 按会话设检索范围
 
 `crossSessionMode` 可按会话设（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改）：能按平台档、平台类型档、群与单个会话分别设，被动召回与 `memory_recall` 都按调用所在会话的生效值，每次检索现读。它是这个会话的上限：`memory_recall` 的 `scope` 参数只能比它窄，传 `all` 也放不宽。某一层填错的值按最窄（不互通）处理，不回落到更宽的层。「同用户增强」只在这个会话的生效值就是 `user` 时加权：某个群收窄成 `platform` 时它在这个群里没有同用户加权。
@@ -127,7 +138,7 @@ export default definePlugin({
 
 - **vectorstore**: 向量存储服务（如 plugin-vectorstore-flat 或 plugin-vectorstore-lancedb）
 - **embedding**: 文本嵌入服务（如 plugin-embedding-ollama 或 plugin-embedding-openai）
-- **memory**（可选）: 消息存储服务，两个用途：提供 `getMessagesBySessionRange` 时用于命中点的上下文情景扩展，缺失或不支持时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待。该服务在调用点惰性查询、能力也在调用点判定，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
-- **session-manager**（可选）: 读会话记下的出生平台，在调用点现取；缺失时当前平台取入口平台，同平台过滤只认向量记下的入口平台
+- **memory**（可选）: 消息存储服务，三个用途：提供 `getMessagesBySessionRange` 时用于命中点的上下文情景扩展，缺失或不支持时退化为仅取命中本身；记忆元数据存放存量标记（见上节），缺失时存量向量按当前模型对待；记忆元数据存放收录进度，`getMessagesBySessionRange` 读补收的存量（见「停下与崩溃之后追上」），缺失时不记进度、不补收。该服务在调用点惰性查询、能力也在调用点判定，故 memory provider 晚于本插件注册或重载后无需重启即生效。plugin-memory-inmemory 的元数据不持久，与持久化向量库（plugin-vectorstore-flat / plugin-vectorstore-lancedb）搭配时，每次重启都会按当时的模型重记存量标记
+- **session-manager**（可选）: 读会话记下的出生平台，在调用点现取；缺失时当前平台取入口平台，同平台过滤只认向量记下的入口平台。启动时补收也读它列出的全部会话，缺失时只补收记过进度的会话
 - **platform**（可选）: 召回片段的位置写类型的显示名，取平台声明里的 `label`（原文）；缺失或没声明显示名时写类型名
 - **session-settings**（必需）: 按会话读 `crossSessionMode`（见「按会话设检索范围」）。不在时本插件停下：按全局的范围检索会绕过某个会话设的只检索本会话

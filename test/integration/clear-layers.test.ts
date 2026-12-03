@@ -29,7 +29,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   - context 管会话级短期上下文：消息（含归档）、摘要、待办；全局时另清 OneBot 合并转发原文。
 //   - 向量、用户档案、关系图属跨会话长期层，只在显式指定类型或不带类型的
 //     /clear all 时清；会话级 /clear 不动档案与关系图。
-//   - 会话表（sessions）与第三方绑定（maimai-binding）任何类型都不清。
+//   - 会话表（sessions）、第三方绑定（maimai-binding）与向量收录的进度（memory-vector-progress，
+//     及向量记忆激活时记进 memory-vector 的 progress-floor）任何类型都不清：进度记的是哪些消息已经
+//     交给过收录，删了它，下次启动会把清掉的又补收回来。
 // 记忆后端的 clearAll 只清消息；各命名空间由归属插件的 memory:clear 中间件清理。
 // ════════════════════════════════════════════════════════════
 
@@ -43,6 +45,7 @@ const SEED: Record<string, string[]> = {
   'user-relation': ['person:onebot:u1'],
   'user-relation-vec': ['event:e1'],
   'memory-vector': ['legacy-model'],
+  'memory-vector-progress': ['s-cur', 's-other'],
   sessions: ['s-cur', 's-other'],
   'maimai-binding': ['onebot:u1'],
 };
@@ -142,9 +145,14 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   return { app, run, snapshot, vec, mem, store };
 }
 
-/** SEED 去掉给定命名空间（整个清空）后的期望 */
+/** 各命名空间的期望：SEED 去掉给定命名空间的（整个清空），加上向量记忆激活时自己记下的 progress-floor */
 function without(...cleared: string[]): Record<string, string[]> {
-  return Object.fromEntries(Object.entries(SEED).map(([ns, keys]) => [ns, cleared.includes(ns) ? [] : [...keys]]));
+  return Object.fromEntries(
+    Object.entries(SEED).map(([ns, keys]) => [
+      ns,
+      [...(cleared.includes(ns) ? [] : keys), ...(ns === 'memory-vector' ? ['progress-floor'] : [])],
+    ]),
+  );
 }
 
 describe('/clear 按层清理', () => {
@@ -191,7 +199,7 @@ describe('/clear 按层清理', () => {
     const out = await run('clear');
     expect(out).not.toMatch(/档案|关系图/);
     expect(await snapshot()).toEqual({
-      namespaces: { ...SEED, summary: ['s-other'], 'todo-list': ['s-other'] },
+      namespaces: { ...without(), summary: ['s-other'], 'todo-list': ['s-other'] },
       messages: { 's-cur': 0, 's-other': 3 },
     });
     expect(vec).toEqual({ cleared: 0, deletedBy: [{ sessionId: 's-cur' }] });
@@ -205,7 +213,7 @@ describe('/clear 按层清理', () => {
         '关系图是跨会话数据，只在清理全部会话时清，本次未清理',
       ].join('\n'),
     );
-    expect((await snapshot()).namespaces).toEqual(SEED);
+    expect((await snapshot()).namespaces).toEqual(without());
   });
 
   it('卸掉 memory-vector 之后 -t vector 回不认识，列出的现有类型里没有它', async () => {
@@ -283,9 +291,13 @@ describe('/clear 按层清理', () => {
     const out = await run('clear.all');
 
     const left = db.prepare('SELECT namespace, key FROM metadata').all() as Array<{ namespace: string; key: string }>;
-    expect(left.map(r => `${r.namespace}/${r.key}`).sort(), '会话表与第三方绑定照旧不清').toEqual([
+    expect(left.map(r => `${r.namespace}/${r.key}`).sort(), '会话表、第三方绑定与向量收录的进度照旧不清').toEqual([
       'maimai-binding/bad',
       'maimai-binding/onebot:u1',
+      'memory-vector-progress/bad',
+      'memory-vector-progress/s-cur',
+      'memory-vector-progress/s-other',
+      'memory-vector/progress-floor',
       'sessions/bad',
       'sessions/s-cur',
       'sessions/s-other',

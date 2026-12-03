@@ -49,8 +49,9 @@ function hit(content: string, modelId?: string, offset = 0): VectorSearchResult 
 }
 
 /**
- * 只实现元数据读写删与 clearAll 的记忆替身；clearAll 按契约只清消息，替身不存消息，故不动元数据。
- * `readFailures` 次读取先抛错，`saveFails` 时写入一律抛错，`deleteFails` 时删除一律抛错
+ * 只实现元数据读写删与 clearAll 的记忆替身；clearAll 按契约只清消息，替身不存消息，故不动元数据（按范围读回空）。
+ * `readFailures` 次读取先抛错，`saveFails` 时写入一律抛错，`deleteFails` 时删除一律抛错。计数与出错只对存量标记：收录进度的起点
+ * 已记过（启动时只读一次），收录进度照常读写
  */
 function makeMetaMemory(
   opts: {
@@ -60,11 +61,23 @@ function makeMetaMemory(
     deleteFails?: boolean;
   } = {},
 ) {
-  const meta = new Map(Object.entries(opts.seed ?? {}));
+  const meta = new Map<string, Record<string, unknown>>(
+    Object.entries({ 'memory-vector|progress-floor': { at: 0 }, ...opts.seed }),
+  );
   const calls = { get: 0, save: 0, del: 0 };
   let failuresLeft = opts.readFailures ?? 0;
+  const progress = (namespace: string, key: string) => `${namespace}|${key}` !== MARKER;
   const service = {
+    async getMessagesBySessionRange(): Promise<Message[]> {
+      return [];
+    },
+    async listMetadata(namespace: string) {
+      return [...meta]
+        .filter(([k]) => k.startsWith(`${namespace}|`))
+        .map(([k, data]) => ({ key: k.slice(namespace.length + 1), data, updatedAt: 0 }));
+    },
     async getMetadata(namespace: string, key: string): Promise<Record<string, unknown> | undefined> {
+      if (progress(namespace, key)) return meta.get(`${namespace}|${key}`);
       calls.get++;
       if (failuresLeft > 0) {
         failuresLeft--;
@@ -73,6 +86,7 @@ function makeMetaMemory(
       return meta.get(`${namespace}|${key}`);
     },
     async saveMetadata(namespace: string, key: string, data: Record<string, unknown>): Promise<void> {
+      if (progress(namespace, key)) return void meta.set(`${namespace}|${key}`, data);
       calls.save++;
       if (opts.saveFails) throw new Error('元数据写入失败');
       meta.set(`${namespace}|${key}`, data);
@@ -129,6 +143,10 @@ async function setup(opts: {
     },
     async clear(): Promise<void> {},
     async save(): Promise<void> {},
+    // 支持按条件删除：启动时能补收，不记「不补收」的告警
+    async deleteByFilter(): Promise<number> {
+      return 0;
+    },
   };
   host.provide.use(vectorstore, store);
 

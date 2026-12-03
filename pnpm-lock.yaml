@@ -2485,6 +2485,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
+      '@aalis/api-message-archive':
+        specifier: workspace:>=0.9.0 <1.0.0
+        version: link:../api-message-archive
       '@aalis/api-platform':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../api-platform
