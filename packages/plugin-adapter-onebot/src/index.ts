@@ -678,10 +678,13 @@ function runAdapter(caps: Caps): void {
   //  2. recoverSelfMute / 群禁言 notice → flow-control.setMuted（由 flow-control 插件实际暂停触发）
 
   /**
-   * 自禁言记录，按群（{@link muteKey}）记、不按会话：账号、群号、解禁时间（毫秒）与告诉过流控的会话 id，用于 adapter.getSelfMutes()。
-   * 群里的会话删掉、另建之后还是这一条，交出另建的会话里的事之前把剩下的禁言告诉流控（见 {@link carryMute}）
+   * 自禁言记录，按群（{@link muteKey}）记、不按会话：账号、群号、解禁时间（毫秒）与流控里按它禁着的会话 id（还没告诉过流控时没有），
+   * 用于 adapter.getSelfMutes()。群里的会话删掉、另建之后还是这一条，交出另建的会话里的事之前把剩下的禁言告诉流控（见 {@link carryMute}）
    */
-  const selfMuted = new Map<string, { selfId: string; groupId: string; untilTs: number; sessionId: string }>();
+  const selfMuted = new Map<
+    string,
+    { selfId: string; groupId: string; untilTs: number; sessionId: string | undefined }
+  >();
   /** 已通过 shut_up_timestamp 完成恢复检查的群（{@link muteKey}）→ 它的账号：这个账号重连后清掉，下一条消息再查 */
   const muteRecoveryChecked = new Map<string, string>();
   /** 账号 selfId 在群 groupId 的自禁言的键 */
@@ -692,23 +695,23 @@ function runAdapter(caps: Caps): void {
    */
   const sentTracker = new SentMessageTracker();
 
-  /** 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁），记下并告诉流控这个群此刻的会话 sessionId */
-  function setSelfMute(sessionId: string, selfId: string, groupId: string, durationSec: number): void {
-    const flow = flowControl.present ? flowControl.use : undefined;
+  /**
+   * 账号 selfId 在群 groupId 被禁言 durationSec 秒（不大于 0 为解禁）：按群记下，不用找会话（会话管理建不了会话时照样记得下），
+   * 流控里按这条记录禁着的会话随之改。这个群此刻的会话经 {@link carryMute} 告诉流控
+   */
+  function setSelfMute(selfId: string, groupId: string, durationSec: number): void {
     const key = muteKey(selfId, groupId);
-    if (durationSec > 0) {
-      selfMuted.set(key, { selfId, groupId, untilTs: Date.now() + durationSec * 1000, sessionId });
-      flow?.setMuted(sessionId, durationSec, 'onebot');
-    } else {
-      selfMuted.delete(key);
-      flow?.setMuted(sessionId, 0);
-    }
+    const told = selfMuted.get(key)?.sessionId;
+    if (durationSec > 0)
+      selfMuted.set(key, { selfId, groupId, untilTs: Date.now() + durationSec * 1000, sessionId: told });
+    else selfMuted.delete(key);
+    if (told !== undefined && flowControl.present) flowControl.use.setMuted(told, durationSec, 'onebot');
   }
 
   /**
-   * 群里的会话换了（那里的会话删掉、另建了）而账号在这个群还在禁言：把剩下的禁言告诉流控、记在这个会话下。收到这个会话里的事、
-   * 会话落定之后调（交出之前）：第一条消息到流控时它已知禁言；会话管理在建档通知之前取不到新会话，没能落定的也就不告诉流控。
-   * 自禁言的通知先记下禁言再排队，到这里已对上
+   * 账号在这个群还在禁言、流控里按它禁着的不是会话 sessionId（还没告诉过流控，或群里的会话删掉、另建了）：把剩下的禁言告诉流控、
+   * 记在这个会话下。收到这个会话里的事（禁言通知本身也是）、会话落定之后调，各件的准备同时做、不等前面的交出：第一条消息到流控时
+   * 它已知禁言；会话管理在建档通知之前取不到新会话，没能落定的也就不告诉流控。按实现端报的禁言时间恢复禁言之后也调
    */
   function carryMute(sessionId: string): void {
     const address = addressOf(sessionId);
@@ -806,7 +809,8 @@ function runAdapter(caps: Caps): void {
       const nowSec = Math.floor(Date.now() / 1000);
       if (ts > nowSec) {
         const remainSec = ts - nowSec;
-        setSelfMute(sessionId, selfId, groupId, remainSec);
+        setSelfMute(selfId, groupId, remainSec);
+        carryMute(sessionId);
         logger.use.info(
           `[禁言恢复] session=${sessionId} 检测到 shut_up_timestamp=${ts}，剩余 ${remainSec}s，已恢复禁言状态`,
         );
@@ -2138,24 +2142,23 @@ function runAdapter(caps: Caps): void {
       if (notice.groupId) {
         const isLift = notice.noticeType === 'group_member_unban' || notice.subType === 'lift_ban';
         const isSelf = notice.userId != null && notice.userId === notice.selfId;
-        const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
         const duration = Number(notice.data?.duration ?? 0);
         const operatorId = notice.data?.operatorId as string | undefined;
+        // 自己被禁言/解禁：先按群记下，再找会话（找或建抛错时记录照样改了）。时长未知时按 60s 兜底（旧 flowCfg.muteTimeSeconds 默认值）
+        const dur = isLift ? 0 : duration > 0 ? duration : 60;
+        if (isSelf) setSelfMute(notice.selfId, notice.groupId, dur);
+        const sessionId = roomOf(notice.selfId, { sessionType: 'group', groupId: notice.groupId });
 
-        // 自己被禁言/解禁：通过 flow-control.setMuted 桥接（无 flow-control 时仅维护本地 selfMuted）
+        // 禁言由这一件的 deliverInOrder 经 carryMute 告诉流控。流控的禁言跨重启留着，这里的记录不跨：解禁时这个会话在流控里还禁着
+        // （重启之前留下、这里没记着的）也解掉
         if (isSelf) {
-          if (isLift) {
-            setSelfMute(sessionId, notice.selfId, notice.groupId, 0);
-            logger.use.info(`[禁言解除] session=${sessionId} 操作者=${operatorId ?? 'unknown'}`);
-          } else {
-            // 时长未知时按 60s 兜底（旧 flowCfg.muteTimeSeconds 默认值）
-            const dur = duration > 0 ? duration : 60;
-            setSelfMute(sessionId, notice.selfId, notice.groupId, dur);
-            logger.use.info(
-              `[被禁言] session=${sessionId} 时长=${dur}s 操作者=${operatorId ?? 'unknown'}，` +
-                `已通知 flow-control 暂停该群触发`,
-            );
-          }
+          if (isLift && flowControl.present && flowControl.use.isMuted(sessionId))
+            flowControl.use.setMuted(sessionId, 0);
+          logger.use.info(
+            isLift
+              ? `[禁言解除] session=${sessionId} 操作者=${operatorId ?? 'unknown'}`
+              : `[被禁言] session=${sessionId} 时长=${dur}s 操作者=${operatorId ?? 'unknown'}`,
+          );
         }
 
         // notice 入档（自己 / 他人都记录，便于 agent 感知群内动态）

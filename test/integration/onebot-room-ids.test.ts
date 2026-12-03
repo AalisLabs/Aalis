@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -8,6 +8,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import {
   aggregatePlatformConnections,
+  getPlatformAdapters,
   getPlatformSelfIdentity,
   platform,
   resolvePlatformBySession,
@@ -40,7 +41,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 通知不入档；删除之前她发的消息在另建的会话里照样撤得回。消息里与引用的消息里的合并转发存下的图算这条消息的附件：随它删掉，
 // 还在路上时清理不删。交出之前出错的这一件不交出，存下的附件随之后的清理删掉。缺群号或
 // 对端账号的撤回通知不建会话。账号在群里的禁言按群记：那里的会话删掉、另建之后照样解得掉、不记两条，另建的会话交出第一条
-// 消息时流控已知禁言；群里来消息时按实现端报的禁言时间恢复禁言，每个群查一次，账号重连之后再查。工具按会话记录
+// 消息时流控已知禁言，前面还有没交出的也不等；会话管理建不了会话时禁言、解禁照样记下，流控里禁着的会话照样解；流控里留着
+// 重启之前的禁言、这里没记着的，解禁时照样解；群里来消息时按实现端报的禁言时间恢复禁言，每个群查一次，账号重连之后再查。工具按会话记录
 // 取当前会话的账号与群（只认 OneBot 的群会话），按群号或 QQ 号找会话找不到时报错；上传文件按记下的窗口类型。
 // 每个在线账号对应一个进程内在 127.0.0.1 启动的假 OneBot 实现端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
@@ -97,6 +99,22 @@ function gatedStorage() {
   };
 }
 
+/** 流控的替身：muted 记下各会话禁言到什么时候 */
+function flowControlDouble() {
+  const muted = new Map<string, number>();
+  const isMuted = (sessionId: string) => (muted.get(sessionId) ?? 0) > Date.now();
+  const service = {
+    isMuted,
+    isCoolingDown: () => false,
+    isRateLimited: () => false,
+    setMuted: (sessionId: string, durationSec: number) => {
+      if (durationSec > 0) muted.set(sessionId, Date.now() + durationSec * 1000);
+      else muted.delete(sessionId);
+    },
+  };
+  return { muted, isMuted, service };
+}
+
 /**
  * 两个 OneBot 实例（a 带账号 111，b 带账号 222），会话管理（stored 预置会话表，mem 是它的记忆后端）、tool-onebot、存档与流控的
  * 替身（muted 记下流控里各会话禁言到什么时候）；存储在内存里，写入可以先挡住；warns 收告警
@@ -130,16 +148,8 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
   } as never);
   // 读历史的替身：能不能读由它按会话管理的规则判，这里只看工具找没找到会话
   host.provide.use(sessionHistory, { getHistory: async () => ({ messages: [] }) } as never);
-  const muted = new Map<string, number>();
-  host.provide.use(flowControl, {
-    isMuted: (sessionId: string) => (muted.get(sessionId) ?? 0) > Date.now(),
-    isCoolingDown: () => false,
-    isRateLimited: () => false,
-    setMuted: (sessionId: string, durationSec: number) => {
-      if (durationSec > 0) muted.set(sessionId, Date.now() + durationSec * 1000);
-      else muted.delete(sessionId);
-    },
-  });
+  const { muted, isMuted, service: flow } = flowControlDouble();
+  host.provide.use(flowControl, flow);
   const handlers = new Map<string, RegisteredTool['handler']>();
   host.provide.use(tools, {
     register(tool: Omit<RegisteredTool, 'pluginName'>) {
@@ -155,7 +165,7 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
   host.events.use.on('inbound:message', message => {
     inbound.push(message);
     filed.push(mem.meta.has(message.sessionId));
-    mutedAt.push((muted.get(message.sessionId) ?? 0) > Date.now());
+    mutedAt.push(isMuted(message.sessionId));
   });
 
   const [a, b] = [await connect('111'), await connect('222')];
@@ -193,6 +203,42 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
     return inbound[n - 1];
   };
   return { app, host, server, sm, tool, send, nth, inbound, filed, mutedAt, muted, notices, mem, store, warns };
+}
+
+/**
+ * 一个 OneBot 实例（账号 111）配会话管理的替身 rooms（用例可以换掉它的找或建）与流控的替身（muted；交出时流控里它的会话在不在
+ * 禁言记在 mutedAt）；inbound 收交给网关的入站，warns 收告警，selfMutes 列出适配器记着的自禁言（账号/群号）
+ */
+async function withRoomsDouble() {
+  const server = await fakeImplementation('111');
+  const warns: string[] = [];
+  const app = new App({ logger: recordingLogger(warns) });
+  cleanups.push(() => app.stop());
+  await registerHubs(app);
+  provideGateway(app);
+  const host = app.bind({ provide, events, platform });
+  host.provide.use(storage, gatedStorage().storage as never);
+  host.provide.use(processService, {} as never);
+  host.provide.use(memory, fakeMemory() as never);
+  const rooms = roomsDouble();
+  host.provide.use(sessionManager, rooms as never);
+  const { muted, isMuted, service: flow } = flowControlDouble();
+  host.provide.use(flowControl, flow);
+  const inbound: IncomingMessage[] = [];
+  const mutedAt: boolean[] = [];
+  host.events.use.on('inbound:message', message => {
+    inbound.push(message);
+    mutedAt.push(isMuted(message.sessionId));
+  });
+  await app.plugin(onebotPlugin, { connections: [{ url: server.url, protocol: 'v11', selfId: '111' }] });
+  await until(() => aggregatePlatformConnections(host.platform).some(c => c.status === 'online'), '账号连上');
+  const selfMutes = () =>
+    getPlatformAdapters(host.platform).flatMap(adapter =>
+      (adapter as unknown as { getSelfMutes(): Array<{ selfId: string; groupId: string }> })
+        .getSelfMutes()
+        .map(mute => `${mute.selfId}/${mute.groupId}`),
+    );
+  return { server, rooms, warns, inbound, mutedAt, muted, selfMutes };
 }
 
 const group = (selfId: string, targetId: string): RoomAddress => ({
@@ -304,26 +350,10 @@ describe('新会话的记录落了盘才往里写', () => {
   });
 
   it('会话管理不建会话（会话表没读出来，找或建抛错）：这一件放掉，记一条告警', async () => {
-    const server = await fakeImplementation('111');
-    const warns: string[] = [];
-    const app = new App({ logger: recordingLogger(warns) });
-    cleanups.push(() => app.stop());
-    await registerHubs(app);
-    provideGateway(app);
-    const host = app.bind({ provide, events, platform });
-    host.provide.use(storage, gatedStorage().storage as never);
-    host.provide.use(processService, {} as never);
-    host.provide.use(memory, fakeMemory() as never);
-    host.provide.use(sessionManager, {
-      ...roomsDouble(),
-      openRoom: () => {
-        throw new Error('<会话表没读出来>');
-      },
-    } as never);
-    const inbound: IncomingMessage[] = [];
-    host.events.use.on('inbound:message', message => void inbound.push(message));
-    await app.plugin(onebotPlugin, { connections: [{ url: server.url, protocol: 'v11', selfId: '111' }] });
-    await until(() => aggregatePlatformConnections(host.platform).some(c => c.status === 'online'), '账号连上');
+    const { server, rooms, warns, inbound } = await withRoomsDouble();
+    vi.spyOn(rooms, 'openRoom').mockImplementation(() => {
+      throw new Error('<会话表没读出来>');
+    });
     server.push(groupMessage(50001, '<没有会话可落>'));
     await until(() => warns.some(w => w.includes('<会话表没读出来>')), '记一条告警');
     expect(inbound).toEqual([]);
@@ -661,6 +691,60 @@ describe('账号在群里被禁言：记录跟着群走，不跟着会话', () =
     server('111').push(lift);
     await until(async () => (await listed(tool)).length === 0, '解禁');
     expect(muted.has(after)).toBe(false);
+  });
+
+  it('会话管理建不了会话（会话表没读出来）时又被禁言、再解禁：这个群的禁言记录照样清掉，流控里禁着的会话也解了', async () => {
+    const { server, rooms, warns, muted, selfMutes } = await withRoomsDouble();
+    server.push(ban);
+    await until(() => muted.size === 1, '流控记下禁言');
+    vi.spyOn(rooms, 'openRoom').mockImplementation(() => {
+      throw new Error('<会话表没读出来>');
+    });
+    server.push(ban);
+    server.push(lift);
+    await until(() => warns.filter(w => w.includes('<会话表没读出来>')).length === 2, '两件都放掉、记告警');
+    expect(selfMutes()).toEqual([]);
+    expect(muted.size).toBe(0);
+  });
+
+  it('被禁言时这个群前面还有没交出的：流控当场知道禁言，不等前面的交出', async () => {
+    const { server, rooms, muted } = await withRoomsDouble();
+    let settle = (_: boolean) => {};
+    const settling = vi.spyOn(rooms, 'roomSettled').mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          settle = resolve;
+        }),
+    );
+    server.push(groupMessage(50001, '<还在准备>'));
+    await until(() => settling.mock.calls.length === 1, '前面那条在等落定');
+    server.push(ban);
+    await until(() => muted.size === 1, '流控记下禁言');
+    settle(true);
+  });
+
+  it('会话管理建不了会话（会话表没读出来）时被禁言：这个群的禁言照样记下，之后这个群交出第一条消息时流控已知禁言', async () => {
+    const { server, rooms, warns, inbound, mutedAt, selfMutes } = await withRoomsDouble();
+    const opening = vi.spyOn(rooms, 'openRoom').mockImplementation(() => {
+      throw new Error('<会话表没读出来>');
+    });
+    server.push(ban);
+    await until(() => warns.some(w => w.includes('<会话表没读出来>')), '这一件放掉、记告警');
+    expect(selfMutes()).toEqual(['111/50001']);
+    opening.mockRestore();
+    server.push(groupMessage(50001, '<读出来之后>'));
+    await until(() => inbound.length === 1, '交出');
+    expect(mutedAt).toEqual([true]);
+  });
+
+  it('流控里留着重启之前的禁言、这里没记着：解禁通知照样把这个群的会话解了', async () => {
+    const { server, nth, muted, notices } = await world();
+    server('111').push(groupMessage(50001, '<一>', 1));
+    const room = (await nth(1)).sessionId;
+    muted.set(room, Date.now() + 600_000);
+    server('111').push(lift);
+    await until(() => notices.some(n => n.noticeType === 'group_ban'), '解禁通知入档');
+    expect(muted.has(room)).toBe(false);
   });
 });
 
