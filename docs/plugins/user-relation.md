@@ -313,7 +313,7 @@ $$
 - `readWindowSize`：相邻两次提取重叠 10 条左右，模型能跨批次稳定认出同一事件与关系。
 - `readScope`：取值 `same-session`（仅当前会话）、`same-platform`（同平台跨会话）、`cross-platform`（全平台跨会话）。跨会话读取时每行消息带 `[sid:<会话>]` 前缀，证据按每条消息真实的来源会话记录。same-platform 适合识别跨群共享的话题，cross-platform 适合识别跨平台的同一用户或同一事件。跨会话读取要求记忆后端实现 `getRecentMessagesAcrossSessions`。
 - `extractionDisableThinking`：提取是结构化输出任务，思考型模型（如 deepseek-v4-flash）开着思考时可能把 token 预算全花在推理上、返回空内容。
-- `consolidationModel` 用于 `/relation consolidate`、`/relation maintain` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。推荐选上下文大的模型（如 GPT-4o、Claude Opus）。
+- `consolidationModel` 用于 `/relation consolidate`、`/relation maintain` 与淘汰前的自动整理，做三件事：别名候选的语义核验、合并后摘要重写、实体层级推断（见第 2 节）。推荐选上下文大的模型。
 - `consolidationSkipLowScorePairs` 与 `consolidationLowScoreThreshold` 只作用于宽召回阶段的别名候选。综合分即节点的 `compositeScore`，两端都低于阈值说明两端都在 edge 档，合并价值低；默认阈值 0.2 与分档（`scoreToTier`）里 edge 档的边界一致。
 - `consolidateAfterEviction` 的顺序与 `/relation maintain` 一致：先整理再淘汰，PageRank 在去重后的图上算，入出度更完整。
 - `evictionEnabled`：孤立节点指没有任何边的节点；配了上限时，没到触发线既不整理也不淘汰。没有硬豁免，重要性完全由 PageRank、权重衰减与被提及次数（`mentionCount`）决定；人物、事件、实体与边的排序公式见第 1 节。
