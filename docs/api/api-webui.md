@@ -181,7 +181,7 @@ interface DeclarativePageDefinition<P, S, A> {
 | `code` | 字符串 | 等宽 |
 | `long-text` | 字符串 | 收起时只占一行、末尾省略，可以展开 |
 | `image` | 存储地址 | 宿主换成 `/api/media?uri=…` 地址，按需懒加载；空值不换 |
-| `file` | 存储地址 | 宿主换成 `{ name, handle? }`：`handle` 是下载句柄，经 `GET /api/page-file?handle=` 下载。插件私有数据的根（`data`、`pluginData`）里的文件不签发，只有名字；规则与会话条目的文件句柄同一条（api-storage 的 `canIssueFileHandle`） |
+| `file` | 存储地址 | 宿主换成 `{ name, handle? }`：`handle` 是下载句柄，经 `GET /api/page-file?handle=` 下载。插件私有数据与日志的根（`data`、`pluginData`、`logs`）里的文件不签发，只有名字；规则与会话条目的文件句柄同一条（api-storage 的 `canIssueFileHandle`） |
 
 值也可以是字符串数组：按界面的语言连成一句列出，`code` 等宽，`long-text` 可展开，别的种类按文字；空数组按空值；`image`、`file` 不收。
 

@@ -71,11 +71,12 @@ async function setup() {
   await pluginsSettled(app);
   await waitListening(port);
 
-  /** 存储根在数据目录里的位置：workspace 是默认工作区，data 是 state/，pluginData 是 state/plugins */
+  /** 存储根在数据目录里的位置：workspace 是默认工作区，data 是 state/，pluginData 是 state/plugins，logs 是日志目录 */
   const rootDirs: Record<string, string> = {
     workspace: paths.workspace,
     data: paths.state,
     pluginData: join(paths.state, 'plugins'),
+    logs: paths.logs,
   };
   const fileOf = (uri: string) => {
     const [root, rest] = uri.split(':/');
@@ -196,24 +197,27 @@ describe('会话条目里的文件句柄', () => {
     expect((await download(a.id, handle)).status, '原会话').toBe(200);
   });
 
-  it('插件状态的根（data 即 state/、pluginData）里的文件、不认识的根、不是存储地址的，都不签发：附件只有名字', async () => {
+  it('插件状态（data 即 state/、pluginData）与日志（logs）的根里的文件、不认识的根、不是存储地址的，都不签发：附件只有名字', async () => {
     const { sm, put, send, watch } = await setup();
     const s = await sm.createSession({ name: 'S' });
     put('pluginData:/file-reader/x/a.txt', 'zz-plugin-data');
+    put('logs:/aalis.log', 'zz-log');
     put('workspace:/p/ok.html', PAGE);
     const live = await watch(s.id);
 
     await send(s.id, [
       { kind: 'file', data: 'data:/webui/access.txt', name: 'access.txt' },
       { kind: 'file', data: 'pluginData:/file-reader/x/a.txt', name: 'a.txt' },
+      { kind: 'file', data: 'logs:/aalis.log', name: 'aalis.log' },
       { kind: 'file', data: 'gone:/a.txt', name: 'gone.txt' },
       { kind: 'file', data: 'workspace:/p/ok.html', name: 'ok.html' },
     ]);
-    await vi.waitFor(() => expect(live.items()).toHaveLength(4));
+    await vi.waitFor(() => expect(live.items()).toHaveLength(5));
     const attachments = live.items().flatMap(item => (item.kind === 'agent-message' ? item.attachments : []));
     expect(attachments).toEqual([
       { kind: 'file', name: 'access.txt' },
       { kind: 'file', name: 'a.txt' },
+      { kind: 'file', name: 'aalis.log' },
       { kind: 'file', name: 'gone.txt' },
       { kind: 'file', name: 'ok.html', src: expect.any(String) },
     ]);
