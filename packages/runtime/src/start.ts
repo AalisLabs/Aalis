@@ -285,8 +285,10 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     const value = store.get(key);
     const read = readFieldValue(CORE_CONFIG_SCHEMA[key] as SchemaField, value);
     if ('value' in read) return read.value;
+    // 数字照原样显示：JSON.stringify 会把 Infinity / NaN 显示成 null
+    const received = typeof value === 'number' ? String(value) : JSON.stringify(value);
     new DefaultLogger('aalis:config').warn(
-      `配置项 ${key} 的值 ${JSON.stringify(value)} 不可用：${read.invalid.source}，按默认值处理`,
+      `配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`,
     );
   };
   // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次交给 core：缺省的配置文档已补成

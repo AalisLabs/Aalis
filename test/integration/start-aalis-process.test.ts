@@ -147,6 +147,16 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(entries.map(e => e.level)).not.toContain('debug');
   });
 
+  it('stopTimeoutSeconds 写成 .inf：停机时的告警照原样显示收到的值，不显示成 null；停完 exit 0', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: .inf\nplugins: {}\n');
+    const r = await run(dir, []);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain(
+      '配置项 stopTimeoutSeconds 的值 Infinity 不可用：期望有限数值，得到 Infinity，按默认值处理',
+    );
+  });
+
   it.each([
     [['probe', 'a'], 'probe'],
     [['--data', '.', 'status'], 'status'],
