@@ -250,6 +250,8 @@ export interface RespawnOptions {
    * 宿主因终止信号、输出断开或插件请求的关机发起停机时 abort。重启途中 abort 了，操作者要的是停下：还没启动新进程的不再启动；
    * 已启动、还没报就绪的让它停下（见 `terminate`）。随后策略就此返回、不自行退出，进程由那次停机按它的退出码结束，
    * 不等新进程退出：它在后台停下，这期间还占着实例锁。带回滚凭据时记一条说明：更新留在盘上，没有新进程替它验证。
+   * 回滚途中 abort 的，还原与重装照常做完（重装失败照旧以 1 退出），做完不再启动旧版、就此返回。宿主那次停机要等策略返回
+   * 再退出：重装途中退出，工程停在「声明旧版、装着新版」的状态。
    */
   signal?: AbortSignal;
   /**
@@ -356,7 +358,7 @@ export function createServiceRestartStrategy(
  * 父进程已经退了，用户只剩手改 package.json 一条路。
  *
  * **宿主发起停机**（`signal` abort）打断这个时序：第 2 步做完时已经收到的，不启动新进程；第 4 步等待期间收到的，让新进程
- * 停下、不再等它。两种情形都就此返回，见 `RespawnOptions.signal`。
+ * 停下、不再等它；回滚途中收到的，回滚照常做完，不再启动旧版。三种情形都就此返回，见 `RespawnOptions.signal`。
  *
  * **只受理一次**：重启期间的第二次调用直接忽略。窗口是 500ms + stop 耗时 + 等 ready 的全程
  * （最长 30s）。经 host-restart 服务来的请求在 {@link createHostRestart} 已经只受理一次；策略也可以
@@ -512,6 +514,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
           );
           process.exit(1);
         }
+      }
+      // 回滚途中宿主发起了停机：工程已回到旧版，旧版不再启动。没有重装命令时还原是同步做完的，这里看到的 abort 都是重装期间到的
+      if (opts.signal?.aborted) {
+        console.error(`${tag} Rolled back; the old version was not started again because a shutdown was requested.`);
+        return;
       }
       const revived = spawnChild(false);
       revived.unref();

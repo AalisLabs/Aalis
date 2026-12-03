@@ -16,12 +16,15 @@
 //   AALIS_E2E_NAME     设了就作为应用名传给 startAalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
 //                      第二代一进来（startAalis 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
 //   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
+//   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：一开始写下 cwd/reinstalling，
+//                      过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
 //   AALIS_E2E_STARTUP_SIGNAL  startAalis 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机），验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
-//                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完
+//                      开始激活（它已接上信号处理，写下 cwd/gen2-applying）才发，配 AALIS_E2E_APPLY_MS 让第二代还没启动完；
+//                      写成 `<信号>@reinstall` 则等回滚的重装命令开始（cwd/reinstalling）才发
 //   AALIS_E2E_LINGER_MS  'restart' 模式的第一代退出时多活这么多毫秒（同步空等，这段时间实例锁还是它的），随后把那一刻记进
 //                      cwd/gen1-exit-at.txt；第二代把自己那份实例锁建出的时刻记进 cwd/gen2-lock-at.txt。验证停机没停完的第一代
 //                      彻底不在之前第二代不取锁
@@ -50,6 +53,8 @@ const mode = process.env.AALIS_E2E_MODE ?? 'daemon';
 // 'restart' 与 'tty-respawn' 模式的第一代经 host-restart 服务启动第二代进程，第二代照常运行；除此之外的第二次启动都是不该发生的
 const respawns = mode === 'restart' || mode === 'tty-respawn';
 if (gen > (respawns ? 2 : 1)) process.exit(99);
+const reinstallMs = process.env.AALIS_E2E_REINSTALL_MS;
+if (gen === 2 && reinstallMs !== undefined) process.exit(3);
 if (mode === 'restart' && gen === 2) {
   let alive = true;
   try {
@@ -75,6 +80,10 @@ if (mode === 'restart' && gen === 1 && lingerMs > 0) {
 const startupSignal = process.env.AALIS_E2E_STARTUP_SIGNAL;
 const [restartSignal, restartAt] = (process.env.AALIS_E2E_RESTART_SIGNAL ?? '').split('@');
 const GEN2_APPLYING = resolve(process.cwd(), 'gen2-applying');
+/** 第一代等哪个文件出现才给自己发信号 */
+const signalAfter = (
+  { gen2: GEN2_APPLYING, reinstall: resolve(process.cwd(), 'reinstalling') } as Record<string, string | undefined>
+)[restartAt ?? ''];
 if (mode === 'tty' || mode === 'tty-respawn') {
   process.on('uncaughtException', err => appendFileSync(resolve(process.cwd(), 'uncaught.txt'), `${String(err)}\n`));
 }
@@ -181,10 +190,31 @@ if (respawns && gen === 1) {
   app
     .bind({ services })
     .services.use.get(hostRestart)!
-    .restart(rollback === undefined ? undefined : { rollback: { reason: rollback, restore: [] } });
-  if (restartSignal && restartAt === 'gen2') {
+    .restart(
+      rollback === undefined
+        ? undefined
+        : {
+            rollback: {
+              reason: rollback,
+              restore: [],
+              ...(reinstallMs === undefined
+                ? {}
+                : {
+                    postRestore: {
+                      cmd: process.execPath,
+                      args: [
+                        '-e',
+                        `const fs = require('node:fs'); fs.writeFileSync('reinstalling', ''); setTimeout(() => fs.writeFileSync('reinstalled-at.txt', String(Date.now())), ${Number(reinstallMs)});`,
+                      ],
+                      cwd: process.cwd(),
+                    },
+                  }),
+            },
+          },
+    );
+  if (restartSignal && signalAfter) {
     const poll = setInterval(() => {
-      if (!existsSync(GEN2_APPLYING)) return;
+      if (!existsSync(signalAfter)) return;
       clearInterval(poll);
       interrupt(restartSignal);
     }, 20);

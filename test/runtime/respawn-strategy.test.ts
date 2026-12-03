@@ -260,7 +260,8 @@ describe('createProcessRespawnStrategy', () => {
     },
   );
 
-  it('新进程在就绪前退出之后才来终止信号（回滚重装途中）：不再向已退出的新进程发信号', async () => {
+  /** 新进程在就绪前退出、回滚的重装途中宿主因终止信号发起了停机，重装以 code 退出 */
+  function interruptedReinstall(code: number | null): Promise<void> {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
@@ -273,10 +274,10 @@ describe('createProcessRespawnStrategy', () => {
       child => child.emit('exit', 1), // 新进程在 ready 前夭折
       child => {
         terminating.abort(); // 重装途中终止信号到
-        child.emit('exit', 0);
+        child.emit('exit', code);
       },
     );
-    const restarting = (async () =>
+    return (async () =>
       strategy.restart({
         stop: async () => true,
         rollback: {
@@ -285,8 +286,24 @@ describe('createProcessRespawnStrategy', () => {
           postRestore: { cmd: 'npm', args: ['i'], cwd: '/' },
         },
       }))();
-    await expect(restarting).rejects.toMatchObject({ code: 1 });
+  }
+
+  it('回滚的重装途中宿主因终止信号发起了停机：重装做完不再启动旧版，也不自行退出，说明一句；不向已退出的新进程发信号', async () => {
+    await interruptedReinstall(0);
+    // 新进程与重装命令，没有第三次（旧版）
+    expect(spawned.calls).toBe(2);
     expect(spawned.kills).toBe(0);
+    expect(readFileSync(file, 'utf-8')).toBe('OLD');
+    expect(errors.join('\n')).toContain(
+      'Rolled back; the old version was not started again because a shutdown was requested.',
+    );
+  });
+
+  // Ctrl+C 同时发给前台进程组里的重装命令，它多半就此失败
+  it('回滚的重装途中宿主发起了停机而重装失败：照实报依赖重装失败并 exit(1)', async () => {
+    await expect(interruptedReinstall(null)).rejects.toMatchObject({ code: 1 });
+    expect(spawned.calls).toBe(2);
+    expect(errors.join('\n')).toContain('reinstalling dependencies failed');
   });
 
   it('新进程已启动、还没报就绪时宿主因终止信号发起了停机：让新进程停下，不等它就绪、不回滚、不自行退出；带回滚凭据时说明一句', async () => {

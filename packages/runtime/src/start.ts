@@ -348,7 +348,18 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
         signal: terminating.signal,
         beforeExit: flushLogs,
       });
-  host.provide.use(hostRestart, createHostRestart(app, stop, strategy), { exclusive: true });
+  /** 在途的重启：停机等它落定再退出（见 shutdown） */
+  let restarting: Promise<void> | undefined;
+  host.provide.use(
+    hostRestart,
+    createHostRestart(app, stop, {
+      restart(args) {
+        restarting = Promise.resolve(strategy.restart(args));
+        return restarting;
+      },
+    }),
+    { exclusive: true },
+  );
   installHostConfig(app, store, opts.configSync);
   // 数据目录 self/plugins 下的插件包接在宿主的加载器之后
   const loader = withSelfPlugins(
@@ -380,6 +391,9 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     exiting ??= (async () => {
       terminating.abort();
       await stop();
+      // 在途的重启落定再退出：它看到 abort 就停下、就此返回，只有回滚要做完（重装途中退出，工程停在「声明旧版、装着新版」的
+      // 状态）。它被拒的已由 host-restart 记了 error
+      await restarting?.catch(() => {});
       await flushLogs();
       return process.exit(exitCode);
     })();

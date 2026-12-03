@@ -667,6 +667,32 @@ describe('startAalis 数据目录（真实子进程）', () => {
     expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
   }, 45_000);
 
+  it('前台 /restart 的新版起不来、回滚的重装途中第一代收到 SIGTERM：等重装做完才退出，不再启动旧版，exit 0', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    // 第二代一进来就退出；回滚的重装命令要 1.5 秒，它一开始第一代就给自己发信号。第一代退出的时刻由夹具记下（多活 1 毫秒）
+    const r = await run(
+      dir,
+      [],
+      {
+        AALIS_E2E_MODE: 'restart',
+        AALIS_E2E_ROLLBACK: 'e2e-update',
+        AALIS_E2E_REINSTALL_MS: '1500',
+        AALIS_E2E_RESTART_SIGNAL: 'SIGTERM@reinstall',
+        AALIS_E2E_LINGER_MS: '1',
+      },
+      30_000,
+    );
+    expect(r.code).toBe(0);
+    expect(Number(readFileSync(join(dir, 'gen1-exit-at.txt'), 'utf-8'))).toBeGreaterThanOrEqual(
+      Number(readFileSync(join(dir, 'reinstalled-at.txt'), 'utf-8')),
+    );
+    // 新版那一次之后没有再启动：旧版进程会是第三代
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    expect(r.stderr).toContain('Rolled back; the old version was not started again because a shutdown was requested.');
+    expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
+  }, 45_000);
+
   it.each([
     ['前台', 'SIGTERM', []],
     ['以 --service 运行', 'SIGTERM', ['--service']],
