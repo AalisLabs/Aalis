@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-插件自己开的出站连接都经网络服务：它按调用方的插件实例选出口（直连，或配置里的一个 HTTP 代理），按出口策略判不可信的目标，给自带网络栈的库与子进程交出连法，给自己不判目标的程序（浏览器、沙箱里的命令）开只放行公网地址的本机代理。
+插件自己开的出站连接都经网络服务：它按调用方的插件实例选出口（直连，或配置里的一个 HTTP 代理），按出口策略判不可信的目标，给自带网络栈的库与子进程交出连法，给自己不判目标的程序（浏览器、沙箱里的命令）开只放行公网地址的本机代理；插件开的 HTTP 监听也经它，先核对请求的主机名与来源。
 
 - 服务注册名：描述符 `network`（`name: 'network'`）。契约给了 bind：业务层 `Network` 的每个方法由 bind 填上调用方这个插件实例的 id，调用方不传。
 - 契约包：`@aalis/api-network`（`packages/api-network/src/index.ts`）。
@@ -20,6 +20,17 @@ interface Network {
   routeFor(host: string): Route;
   childEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string | undefined>;
   publicProxy(): Promise<string>; // 本机代理的地址，形如 http://127.0.0.1:端口
+  serve(options: ServeOptions, handlers: ServeHandlers): Promise<Server>; // node:http 的 Server
+}
+
+interface ServeOptions {
+  host: string; // 监听地址，取自调用方自己的配置
+  port: number;
+}
+
+interface ServeHandlers {
+  request(req: IncomingMessage, res: ServerResponse): void;
+  upgrade?(req: IncomingMessage, socket: Duplex, head: Buffer): void; // 没有时升级请求按普通请求交给 request
 }
 
 type Route =
@@ -79,6 +90,17 @@ type NetworkProvider = {
 - 只收 `CONNECT 主机:端口` 与绝对地址形式的 `http` 请求（`GET http://主机/路径`），别的回 400。目标按 2.3 的第 2 到 5 步判（端口、不判地址的主机、主机名、地址），判不过的回 403，正文写明原因；判过的按调用方实例的出口连：经代理出口的向它发 `CONNECT` 建隧道（绝对地址形式的请求也是），目标是本机回环或出口是直连的直连，连接时的解析再判一遍、只连判过的结果。接不上的回 502。没接通的每一次记一条 debug。
 - 不认证：本机任何进程都能连它当代理用，目标限于判得过的，经代理出口时用的是那个出口（可能按流量计费）。
 
+### 2.6 监听 `serve`
+
+插件开的 HTTP 监听（管理界面、给外部程序调的服务端）经它开。不看出口，实例的出口没有定义时照常能开。
+
+1. 开监听之前：监听地址是本机回环（回环的 IP 地址 `127.0.0.0/8`、`::1`，或 `localhost`）时照开；别的名字（含 `*.localhost`）监听时要解析，不算回环。不是回环的，要网络服务的配置打开「允许监听本机以外的地址」，否则 `serve` 抛错（报错写明要打开哪一项），不监听。
+2. 每个请求先核对主机名：`Host` 解析出的主机名是 IP 地址、`localhost`、监听地址或「主机白名单」里的一个才收，否则回 421，不交给 `handlers`。DNS 重绑定的网页把自己的域名解析到本机之后，借浏览器发来的请求 `Origin` 与 `Host` 都是那个域名，同源判定拦不住，靠这一关拦下；IP 地址重绑定不了，局域网按 IP 访问照常。
+3. 再核对来源：改状态的请求（方法不是 `GET`、`HEAD`、`OPTIONS`）与升级请求带了 `Origin` 的，`Origin` 的主机与端口要等于按 `Origin` 的协议解析的 `Host`（两边的默认端口都去掉），否则回 403，不交给 `handlers`。IP 形式的 `Origin` 同样要同源。没有 `Origin` 的是浏览器之外的客户端，收下交给调用方自己的认证。
+4. 都过了才交给 `handlers.request` 或 `handlers.upgrade`。回 421、403 时正文是写明原因的纯文本。
+
+交回的是已在监听的 `Server`，调用方自己关；监听之后的服务器错误也由调用方接。经反向代理访问时，代理要把原始的 `Host` 转过来，域名要加进「主机白名单」。
+
 ---
 
 ## 3. 谁提供 / 谁消费
@@ -89,7 +111,7 @@ type NetworkProvider = {
 
 ### 消费方
 
-自己开连接的插件在 `uses` 里把 `network` 声明成必需：连固定服务的、取不可信网址的、用自带网络栈的库的、起要联网的子进程的、让浏览器或沙箱里的命令经本机代理联网的。
+自己开连接的插件在 `uses` 里把 `network` 声明成必需：连固定服务的、取不可信网址的、用自带网络栈的库的、起要联网的子进程的、让浏览器或沙箱里的命令经本机代理联网的、开监听的。
 
 ---
 
@@ -108,6 +130,7 @@ const impl: NetworkProvider = {
   routeFor: (caller, host) => { /* … */ },
   childEnv: (caller, base) => { /* … */ },
   publicProxy: caller => { /* 判目标、按 caller 的出口转出的本机代理 */ },
+  serve: (caller, options, handlers) => { /* 核对监听地址，每个请求先核对主机名与来源 */ },
 };
 
 export default definePlugin({
@@ -132,6 +155,7 @@ const page = await network.use.fetchUntrusted(urlFromModel, { signal });
 const socket = new WebSocket(url, { agent: network.use.agentFor(url) }); // 认 http.Agent 的 WebSocket 客户端库
 const env = network.use.childEnv(process.env);
 const proxy = await network.use.publicProxy(); // 交给浏览器的代理参数、沙箱里命令的 HTTP_PROXY
+const server = await network.use.serve({ host, port }, { request: handle, upgrade: onUpgrade });
 ```
 
 ---
@@ -143,6 +167,7 @@ const proxy = await network.use.publicProxy(); // 交给浏览器的代理参数
 - 本机代理软件开着 fake-ip 模式、系统的解析也交给它时，本机解析出的都是 `198.18.0.0/15` 的地址，`fetchUntrusted` 不论出口是不是代理都会被拒（经代理出口时也要先在本机解析并判）。要在代理软件里让这个进程用真实解析，或关掉 fake-ip。
 - 解析到回环的域名不算回环（只看字面）：本机服务写 `localhost` 或回环地址。
 - 本机代理不认证，本机任何进程都能经它连判得过的目标，并用上它所属的出口。
+- `serve` 的核对只管主机名与来源，认证由调用方自己做。
 - 局域网里的服务不是本机回环：默认出口设成代理时，连它的实例要指定直连。
 
 ---

@@ -4,13 +4,14 @@
 // 连它，目标限于判得过的
 // ============================================================
 
-import { Buffer } from 'node:buffer';
-import { createServer, type IncomingMessage, request, type Server, type ServerResponse, STATUS_CODES } from 'node:http';
+import type { Buffer } from 'node:buffer';
+import { createServer, type IncomingMessage, request, type Server, type ServerResponse } from 'node:http';
 import { type AddressInfo, connect, type LookupFunction, type Socket } from 'node:net';
 import type { Logger } from '@aalis/core';
 import { type TextRef, textOf } from '@aalis/schema-i18n';
 import { bareHost } from './addresses.js';
 import { type Egress, type Egresses, tunnel } from './egress.js';
+import { replyAndClose } from './reply.js';
 import { t } from './texts.js';
 import type { Judged, Untrusted } from './untrusted.js';
 
@@ -127,10 +128,7 @@ export class PublicProxies {
     client.on('error', () => {});
     const upstream = await this.#reach(egress, req);
     if ('status' in upstream) {
-      client.end(
-        `HTTP/1.1 ${upstream.status} ${STATUS_CODES[upstream.status]}\r\nContent-Type: text/plain; charset=utf-8\r\n` +
-          `Content-Length: ${Buffer.byteLength(upstream.reason)}\r\nConnection: close\r\n\r\n${upstream.reason}`,
-      );
+      replyAndClose(client, upstream.status, upstream.reason);
       return;
     }
     if (client.destroyed) {

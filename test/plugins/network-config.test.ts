@@ -45,7 +45,7 @@ function recordingApp(): { app: App; logs: { level: string; message: string }[] 
 }
 
 describe('配置校验', () => {
-  it('schema 的校验标出写错的代理地址、出口名、网段、端口与不判地址的主机', () => {
+  it('schema 的校验标出写错的代理地址、出口名、网段、端口、不判地址的主机与主机白名单', () => {
     const issues = validateConfig(networkPlugin.configSchema as never, {
       egresses: [
         { name: 'ok', url: 'http://127.0.0.1:7890' },
@@ -59,6 +59,7 @@ describe('配置校验', () => {
         allowedPorts: ['443', '0'],
         trustedHosts: ['nas.lan', '*.lan'],
       },
+      inbound: { allowedHosts: ['app.example:8443', 'https://app.example'] },
     });
     expect(issues.map(issue => issue.path)).toEqual([
       'egresses[1].url',
@@ -68,11 +69,13 @@ describe('配置校验', () => {
       'policy.denyCidrs',
       'policy.allowedPorts',
       'policy.trustedHosts',
+      'inbound.allowedHosts',
     ]);
     expect(issues.slice(4).map(issue => issue.message)).toEqual([
       expect.stringContaining('fd00::/129 不是网段'),
       expect.stringContaining('0 不是端口'),
       expect.stringContaining('*.lan 不是主机名或 IP 地址'),
+      expect.stringContaining('https://app.example 不是主机名'),
     ]);
   });
 

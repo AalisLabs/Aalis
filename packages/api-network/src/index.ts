@@ -2,13 +2,16 @@
  * @aalis/api-network — 网络出口契约
  *
  * 插件自己开的连接都经网络服务：它按调用方的插件实例选出口（直连，或配置里的一个代理），按出口策略判不可信的目标，给自带
- * 网络栈的库与子进程交出连法。调用方的实例 id 由描述符的 bind 填上，调用方不传。提供者独占登记，一个应用里只有一家。
+ * 网络栈的库与子进程交出连法；插件开的 HTTP 监听也经它，先核对请求的主机名与来源。调用方的实例 id 由描述符的 bind 填上，
+ * 调用方不传。提供者独占登记，一个应用里只有一家。
  *
  * 出口的规则：目标是本机回环的一律直连，不论实例选了哪个出口；其余按实例的出口走，没指定的走默认出口。直连用网络服务自己建的
  * 连接器，不读环境变量里的代理设置。实例的出口没有定义时，它的出站连接一律拒绝。
  */
 
-import type { Agent } from 'node:http';
+import type { Buffer } from 'node:buffer';
+import type { Agent, IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { defineService } from '@aalis/core';
 
 /** 一个连接怎么走：直连，或经一个 HTTP 代理 */
@@ -23,7 +26,19 @@ export type Route =
       readonly password?: string;
     };
 
-/** 业务层：每个方法都按调用方这个插件实例的出口 */
+/** 开监听的地址与端口，取自调用方自己的配置 */
+export interface ServeOptions {
+  readonly host: string;
+  readonly port: number;
+}
+
+/** 核对通过之后的请求与升级请求交给这里；没有 upgrade 时升级请求按普通请求交给 request */
+export interface ServeHandlers {
+  request(req: IncomingMessage, res: ServerResponse): void;
+  upgrade?(req: IncomingMessage, socket: Duplex, head: Buffer): void;
+}
+
+/** 业务层：除 serve 外，每个方法都按调用方这个插件实例的出口 */
 export interface Network {
   /**
    * 连本实例配置里写的固定服务地址（模型、检索、插件源等）：不判私网与本机。连接器不设等响应头与读响应体的时限，
@@ -50,6 +65,12 @@ export interface Network {
    * 再按本实例的出口转出。给自己不判目标的程序用（浏览器、沙箱里的命令）。
    */
   publicProxy(): Promise<string>;
+  /**
+   * 开一个 HTTP 监听。每个请求先核对：主机名要是 IP 地址、localhost、监听地址或配置里允许的主机名，不是的回 421；改状态的请求与
+   * 升级请求带了 Origin 的，要与 Host 同源，不是的回 403；不过的不交给 handlers。host 不是本机回环地址时，要网络服务的配置
+   * 允许监听本机以外的地址，否则拒绝、不监听。交回已在监听的 Server，关闭由调用方做。不看出口。
+   */
+  serve(options: ServeOptions, handlers: ServeHandlers): Promise<Server>;
 }
 
 /** 提供者：每个方法多收调用方的实例 id，由 bind 填上 */
@@ -64,4 +85,5 @@ export const network = defineService<NetworkProvider, Network>('network', port =
   routeFor: host => port.provider.routeFor(port.id, host),
   childEnv: base => port.provider.childEnv(port.id, base),
   publicProxy: () => port.provider.publicProxy(port.id),
+  serve: (options, handlers) => port.provider.serve(port.id, options, handlers),
 }));

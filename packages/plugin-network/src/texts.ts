@@ -38,10 +38,19 @@ const SOURCE = {
   trustedHostsLabel: '不判地址的主机',
   trustedHostsDescription:
     '这些主机不按上面的规则判地址，本机与局域网里的它们也取得到。写主机名或 IP 地址，不带协议与端口，按字面比对。只写确实要让模型打开的本机或内网服务，例如 localhost。',
+  inboundLabel: '入站',
+  inboundDescription: '各个监听端口先按这里核对请求的主机名与来源，再做各自的认证。',
+  allowedHostsLabel: '主机白名单',
+  allowedHostsDescription:
+    '经反向代理或域名访问时，浏览器地址栏里的主机名，不带协议与端口。IP 地址、localhost 与监听地址不用加。',
+  listenBeyondLoopbackLabel: '允许监听本机以外的地址',
+  listenBeyondLoopbackDescription:
+    '关着时各个监听端口只能绑本机回环地址（127.0.0.1、::1、localhost），把监听地址改成 0.0.0.0 或局域网地址的会被拒绝、不监听。打开之后主机名与来源的核对照旧。',
   badEgressUrl: '代理地址写成 http://主机:端口，不带账号、密码、路径、查询与片段',
   badCidr: '{entry} 不是网段：写成「地址/前缀长度」或单个地址，IPv4 或 IPv6，例如 100.64.0.0/10、fd00::/8',
   badPort: '{entry} 不是端口：写 1 到 65535 的整数，例如 443',
   badTrustedHost: '{entry} 不是主机名或 IP 地址：不带协议、端口、路径与通配符',
+  badAllowedHost: '{entry} 不是主机名：只写主机名，不带协议、用户名与路径',
   invalidUrl: '{url} 不是网址。',
   protocolNotAllowed: '只能取 http 与 https 的网址，收到的是 {protocol}。',
   portNotAllowed: '拒绝访问端口 {port}：不在只允许的端口里。',
@@ -62,6 +71,9 @@ const SOURCE = {
   publicProxyBadTarget: '本机代理只收 CONNECT（主机:端口）与绝对地址形式的 http 请求。',
   publicProxyRefused: '本机代理没有接通 {target}：{reason}',
   publicProxyError: '本机代理出错：{reason}',
+  listenRefused: '监听地址 {host} 不是本机回环地址：先在网络出口的「入站」里打开「允许监听本机以外的地址」。',
+  hostNotAllowed: '请求的主机名不在认的名单里（经反向代理或域名访问时，把它加进网络出口「入站」里的主机白名单）。',
+  crossOrigin: '请求来源与本服务不同源（经反向代理访问时，代理要转发原始的 Host）。',
   envProxyIgnored: '环境变量里的代理设置（{names, list}）不起作用：出站连接只按网络出口的配置走。',
   egressSummary:
     '网络出口：默认 {default}；{count, plural, =0 {没有按实例指定的出口} other {按实例指定 {assignments, list}}}',

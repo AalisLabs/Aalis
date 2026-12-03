@@ -11,6 +11,7 @@ import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import { cidrLists, hostKey, parseCidr } from './addresses.js';
 import { Egresses, type ProxySpec } from './egress.js';
+import { Inbound, isHostName } from './inbound.js';
 import { PublicProxies } from './public-proxy.js';
 import { t } from './texts.js';
 import { type PolicyState, Untrusted } from './untrusted.js';
@@ -154,6 +155,26 @@ const configSchema = defineConfig({
       },
     },
   },
+  inbound: {
+    label: t('inboundLabel'),
+    description: t('inboundDescription'),
+    fields: {
+      allowedHosts: {
+        type: 'multiselect',
+        label: t('allowedHostsLabel'),
+        description: t('allowedHostsDescription'),
+        default: [],
+        allowCustom: true,
+        validate: everyEntry(isHostName, entry => t('badAllowedHost', { entry })),
+      },
+      listenBeyondLoopback: {
+        type: 'boolean',
+        label: t('listenBeyondLoopbackLabel'),
+        description: t('listenBeyondLoopbackDescription'),
+        default: false,
+      },
+    },
+  },
 });
 
 /**
@@ -225,6 +246,7 @@ export default definePlugin({
     if ('invalid' in policy) logger.use.error(policy.invalid.source);
     const untrusted = new Untrusted(policy, egresses);
     const publicProxies = new PublicProxies(egresses, untrusted, logger.use);
+    const inbound = new Inbound(cfg.inbound.allowedHosts, cfg.inbound.listenBeyondLoopback);
     lifecycle.use.onDispose(async () => {
       await Promise.all([egresses.close(), untrusted.close(), publicProxies.close()]);
     });
@@ -249,6 +271,7 @@ export default definePlugin({
         routeFor: (caller, host) => egresses.routeFor(caller, host),
         childEnv: (caller, base) => egresses.childEnv(caller, base),
         publicProxy: caller => publicProxies.address(caller),
+        serve: (_caller, options, handlers) => inbound.serve(options, handlers),
       },
       { exclusive: true },
     );

@@ -41,11 +41,21 @@ export default defineLocale<Source>()({
   trustedHostsLabel: 'Hosts exempt from address checks',
   trustedHostsDescription:
     'Addresses of these hosts are not checked against the rules above, so they can be reached even on this machine or the local network. Write a host name or an IP address without scheme or port; entries are compared literally. List only local or internal services the model really needs to open, for example localhost.',
+  inboundLabel: 'Inbound',
+  inboundDescription:
+    'Every listening port first checks the host name and origin of a request against these settings, then does its own authentication.',
+  allowedHostsLabel: 'Host allowlist',
+  allowedHostsDescription:
+    'Host names in the browser address bar when a service is reached through a reverse proxy or a domain name, without scheme or port. IP addresses, localhost and the listen address need not be added.',
+  listenBeyondLoopbackLabel: 'Allow listening beyond loopback',
+  listenBeyondLoopbackDescription:
+    'When off, listening ports can bind only loopback addresses (127.0.0.1, ::1, localhost); a listen address such as 0.0.0.0 or a local network address is refused and nothing listens. When on, the host name and origin checks still apply.',
   badEgressUrl: 'Write the proxy address as http://host:port, without user name, password, path, query or fragment',
   badCidr:
     '{entry} is not a range: write address/prefix length or a single address, IPv4 or IPv6, for example 100.64.0.0/10 or fd00::/8',
   badPort: '{entry} is not a port: write an integer from 1 to 65535, for example 443',
   badTrustedHost: '{entry} is not a host name or IP address: leave out scheme, port, path and wildcards',
+  badAllowedHost: '{entry} is not a host name: write only the host name, without a scheme, user name or path',
   invalidUrl: '{url} is not a web address.',
   protocolNotAllowed: 'Only http and https addresses can be fetched; got {protocol}.',
   portNotAllowed: 'Access to port {port} refused: it is not among the allowed ports.',
@@ -69,6 +79,12 @@ export default defineLocale<Source>()({
   publicProxyBadTarget: 'The local proxy accepts only CONNECT (host:port) and http requests in absolute form.',
   publicProxyRefused: 'The local proxy did not connect {target}: {reason}',
   publicProxyError: 'Local proxy error: {reason}',
+  listenRefused:
+    'The listen address {host} is not a loopback address: first turn on Allow listening beyond loopback under Inbound in the network egress settings.',
+  hostNotAllowed:
+    'The host name of the request is not one this service accepts (when accessing through a reverse proxy or a domain name, add it to the Host allowlist under Inbound in the network egress settings).',
+  crossOrigin:
+    'The request comes from a different origin than this service (behind a reverse proxy, the proxy must forward the original Host).',
   envProxyIgnored:
     'Proxy settings in environment variables ({names, list}) have no effect: outbound connections follow only the network egress settings.',
   egressSummary:
