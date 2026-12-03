@@ -180,7 +180,7 @@ function createTarget<P, B>(
     cancelled: boolean;
   }
   const followers = new Set<Follower>();
-  let unwatch: (() => unknown) | undefined;
+  let unwatch: (() => void) | undefined;
   /** 本目标经资源口登记的切断项的摘除：钉住的目标作废时撤掉，不留到激活关闭 */
   const owned = new Set<() => unknown>();
 

@@ -87,11 +87,10 @@ export class Resources {
         })
         .catch(error => this.#logger.warn(`Resources "${this.#id}": ${what} 的 watch 回调抛错，已忽略:`, error));
     });
-    const off = this.trackWithdrawal(() => {
+    return this.trackWithdrawal(() => {
       live = false;
       unhook();
     }, `watch:${what}`);
-    return () => void off();
   }
 
   /**
@@ -173,11 +172,11 @@ export class Resources {
     return settled;
   }
 
-  /** 绑定撤回排在用户清理之前（撤回段）；返回值原样交给撤回链等待。 */
-  trackWithdrawal(off: () => unknown, label: string): () => unknown {
-    const dispose = (): unknown => {
+  /** 绑定撤回排在用户清理之前（撤回段） */
+  trackWithdrawal(off: () => void, label: string): () => void {
+    const dispose = (): void => {
       this.withdrawals.remove(dispose);
-      return off();
+      off();
     };
     this.withdrawals.push(dispose, label);
     return dispose;
