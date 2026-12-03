@@ -24,9 +24,9 @@ import { alive } from '../helpers/processes.js';
 
 // ════════════════════════════════════════════════════════════
 // 子进程环境只从凭据来：在场所的主目录下用 owner 的 login shell 取完整环境（同一个主目录取到一次就一直用），取不到时用守护
-// 进程的、1 分钟后再取；宿主执行用完整的，沙箱内同样是完整的登录环境，不按名字或值猜凭据，只去掉 AALIS_* 与 SSH_AUTH_SOCK，
-// 注入沙箱要的几项（git 的命令行配置接在原有的后面编号）。login shell 用一个假 shell：它记下每次被调用时所在的目录、模拟 rc 文件的
-// 输出与导出（全是占位值），再照常执行取环境的命令。
+// 进程的、1 分钟后再取；宿主执行用完整的，沙箱内同样是完整的登录环境，不按名字或值猜凭据，只去掉本实例的变量（应用名的前缀，
+// 缺省 AALIS_*）与 SSH_AUTH_SOCK，注入沙箱要的几项（git 的命令行配置接在原有的后面编号）。login shell 用一个假 shell：它记下
+// 每次被调用时所在的目录、模拟 rc 文件的输出与导出（全是占位值），再照常执行取环境的命令。
 // ════════════════════════════════════════════════════════════
 
 /** rc 文件导出、沙箱里不带的变量：本实例自己的与 ssh-agent 的 socket（占位值） */
@@ -120,8 +120,8 @@ afterEach(async () => {
   removeDirs(dirs);
 });
 
-async function start(logger?: Logger) {
-  const started = await startReach(dirs, logger ? { logger } : {});
+async function start(logger?: Logger, name?: string) {
+  const started = await startReach(dirs, { ...(logger && { logger }), ...(name && { name }) });
   apps.push(started.app);
   const sm = started.host.sessionManager.use;
   const svc = started.host.reach.use;
@@ -207,6 +207,14 @@ describe('沙箱内的环境', () => {
     const env = await (await svc.forCall(ownerTurn(webui))).processEnv('sandbox');
     expect(Object.keys(RC_DROPPED).filter(key => key in env)).toEqual([]);
     expect(env).toMatchObject({ ...RC_KEPT, HOME: dirs.user });
+  });
+
+  it('本实例的变量按应用名的前缀认：应用名是 zzapp 时去掉 ZZAPP_*，AALIS_* 不是这个实例的，照样带上', async () => {
+    process.env.SHELL = fakeShell({ extra: { ZZAPP_DATA: '/zz/zzapp-home' } });
+    const { svc, webui } = await start(undefined, 'zzapp');
+    const env = await (await svc.forCall(ownerTurn(webui))).processEnv('sandbox');
+    expect('ZZAPP_DATA' in env).toBe(false);
+    expect(env.AALIS_DATA).toBe(RC_DROPPED.AALIS_DATA);
   });
 
   it('注入 npm 的用户配置（去掉认证键的副本）、本机 Node 的头文件、浏览器缓存目录、关掉 pnpm 的构建产物缓存，SSH 地址的拉取走 HTTPS', async () => {

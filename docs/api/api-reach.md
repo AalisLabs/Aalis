@@ -233,7 +233,7 @@ function isReachCredential(value: unknown): value is ReachCredential;
 
 - `home` 按签发时的触及；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `require` 判不行时，`message` 写明要做什么、为什么不行、能不能申请，按原因写、不带档位名；没有本地效果的按缘由写（主体不是 owner，或这个会话关掉了本机的读写与执行）；宿主控制面与拒读清单写明不可申请。
-- `processEnv`：子进程环境只从凭据来。`host` 是 owner 的 login shell 环境；`sandbox` 是同一份环境，只去掉 `AALIS_*` 与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。
+- `processEnv`：子进程环境只从凭据来。`host` 是 owner 的 login shell 环境；`sandbox` 是同一份环境，只去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。
 
 ## 服务

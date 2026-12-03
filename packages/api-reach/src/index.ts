@@ -640,8 +640,8 @@ export interface ReachCredential {
    */
   sandboxPolicy(): SandboxPolicy;
   /**
-   * 子进程环境：取自 owner 的 login shell（在场所的主目录下取一次），宿主执行用完整的；沙箱内是同一份，只去掉 AALIS_* 与
-   * SSH_AUTH_SOCK，再注入沙箱要的几项。此刻没有本地效果的抛错。要哪一种环境由调用方给，不核对它与此刻命令在哪跑
+   * 子进程环境：取自 owner 的 login shell（在场所的主目录下取一次），宿主执行用完整的；沙箱内是同一份，只去掉本实例的变量
+   * （api-host-paths 的 envPrefix 开头的）与 SSH_AUTH_SOCK，再注入沙箱要的几项。此刻没有本地效果的抛错。要哪一种环境由调用方给，不核对它与此刻命令在哪跑
    * 对不对得上（批准过的宿主执行要用完整的）：等的期间会话的设置可能变了，执行之前按此刻的 exec 与 require 再判
    */
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;

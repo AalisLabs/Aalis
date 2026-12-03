@@ -124,7 +124,7 @@ definePlugin({
 - **宿主执行**（`host`）：完整的 login shell 环境。
 - **沙箱内**（`sandbox`）：
   - 同样是完整的登录环境，不按名字或值猜凭据：沙箱里的命令能看到你登录环境里的所有变量，令牌、密码、带密码的网址都在内。能进沙箱的只有主体是 owner 的一轮，与密钥的其余处理同一个理由：密钥不靠在出口过滤，靠权限隔离。HOME 保持 owner 的。
-  - 只去掉两样：`AALIS_*` 是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放。
+  - 只去掉两样：本实例的变量（应用名的前缀开头的，`envPrefix(name)`，缺省 `AALIS_*`）是实例自己的命名空间，不交给沙箱里的命令；`SSH_AUTH_SOCK` 是 ssh-agent 的 socket，ssh-agent 不对沙箱开放。
   - 注入 `npm_config_userconfig`：本会话临时区里的 `npmrc`，是用户主目录 `.npmrc` 去掉 npm 定义的认证键（令牌、用户名与密码、客户端证书与私钥，文件或内联）的副本，镜像源与作用域注册表照留（`~/.npmrc` 在拒读清单里，沙箱里的 npm 读这份副本）；没有 `.npmrc` 时是空文件。临时区在沙箱里可写，副本先以随机名独占创建、再改名盖过去，沙箱里的命令把 `npmrc` 换成符号链接也改写不到别处；临时区本身不是目录（被换成了链接）时拒绝。npm 的环境变量不分大小写，同名的旧值先去掉。
   - 注入 `npm_config_nodedir`：这份环境的 PATH 上第一个 `node` 所在的安装，带头文件（`include/node/node.h`）时才给。
   - 注入 `PUPPETEER_CACHE_DIR`（本会话临时区下的 `puppeteer`）与 `npm_config_side_effects_cache=false`（沙箱里构建出的产物不进 pnpm 的共享缓存）。

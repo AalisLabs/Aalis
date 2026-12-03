@@ -20,6 +20,8 @@ import { sandboxEnv } from './process-env.js';
 interface CredentialDeps {
   /** 操作系统用户的主目录：沙箱里 npm 的用户配置从这里的 .npmrc 去掉 npm 的认证键 */
   userHome: string;
+  /** 本实例环境变量名的前缀（api-host-paths 的 envPrefix）：这样开头的不交给沙箱里的命令 */
+  instancePrefix: string;
   /** 在场所的主目录下取的 login shell 环境 */
   loginEnv(home: string): Promise<Record<string, string>>;
 }
@@ -55,7 +57,8 @@ export function issueCredential(
         return local;
       };
       const login = await deps.loginEnv(live().home);
-      const env = mode === 'host' ? { ...login } : await sandboxEnv(login, live().sessionTmp, deps.userHome);
+      const env =
+        mode === 'host' ? { ...login } : await sandboxEnv(login, live().sessionTmp, deps.userHome, deps.instancePrefix);
       live();
       return env;
     },

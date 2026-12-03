@@ -24,8 +24,6 @@ const CAPTURE_TIMEOUT_MS = 10_000;
 /** 取不到时这么久之后再取 */
 const RETRY_AFTER_MS = 60_000;
 
-/** AALIS_ 开头的是实例自己的命名空间（数据目录这类本实例的配置），不交给沙箱里的命令 */
-const INSTANCE_VARS = /^AALIS_/;
 /** ssh-agent 的 socket：ssh-agent 不对沙箱开放，经 SSH 的推送要宿主执行 */
 const SSH_AGENT_SOCK = 'SSH_AUTH_SOCK';
 /**
@@ -103,13 +101,18 @@ export function loginEnvs(deps: {
 }
 
 /**
- * 沙箱里的命令拿到的环境：完整的登录环境去掉本实例的变量与 ssh-agent 的 socket，注入 npm 的用户配置（去掉认证键的副本，写在
- * 本会话临时区）、本机 Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接
- * 复用），SSH 地址的拉取走 HTTPS
+ * 沙箱里的命令拿到的环境：完整的登录环境去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的 envPrefix：数据目录这类
+ * 本实例的配置）与 ssh-agent 的 socket，注入 npm 的用户配置（去掉认证键的副本，写在本会话临时区）、本机 Node 的头文件、浏览器
+ * 的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS
  */
-export async function sandboxEnv(login: Env, sessionTmp: string, userHome: string): Promise<Env> {
+export async function sandboxEnv(
+  login: Env,
+  sessionTmp: string,
+  userHome: string,
+  instancePrefix: string,
+): Promise<Env> {
   const env = Object.fromEntries(
-    Object.entries(login).filter(([name]) => !INSTANCE_VARS.test(name) && name !== SSH_AGENT_SOCK),
+    Object.entries(login).filter(([name]) => !name.startsWith(instancePrefix) && name !== SSH_AGENT_SOCK),
   );
   const npmrc = join(sessionTmp, 'npmrc');
   const owned = await readFile(join(userHome, '.npmrc'), 'utf8').catch(err => {

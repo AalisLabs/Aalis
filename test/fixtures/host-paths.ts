@@ -7,8 +7,8 @@ import { derivePaths } from '../../packages/runtime/src/data-dir.js';
  * 像 runtime 一样在根上提供 host-paths：数据目录与安装集都指到 `home`（测试的临时目录）。
  * 要在登记依赖它的插件（storage-local、package-manager 等）之前调用。
  */
-export function provideHostPaths(app: App, home: string, appDir = home): HostPaths {
-  const paths = derivePaths(home, appDir, { name: 'aalis' });
+export function provideHostPaths(app: App, home: string, appDir = home, name = 'aalis'): HostPaths {
+  const paths = derivePaths(home, appDir, { name });
   app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true });
   return paths;
 }

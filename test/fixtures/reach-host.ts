@@ -84,6 +84,8 @@ export async function startReach(
     /** 会话表里预置的房间（旧写法 id → 名字），见 rooms 测试件的 seedRooms */
     rooms?: Record<string, string | undefined>;
     logger?: Logger;
+    /** 宿主应用的名字（HostPaths 的 name），缺省 aalis */
+    name?: string;
   } = {},
 ) {
   const { app, store } = hostedApp(
@@ -91,7 +93,7 @@ export async function startReach(
     opts.logger ? { logger: opts.logger } : {},
   );
   await registerHubs(app);
-  const paths = provideHostPaths(app, dirs.data, opts.appPath ?? dirs.app);
+  const paths = provideHostPaths(app, dirs.data, opts.appPath ?? dirs.app, opts.name);
   const host = app.bind({ provide, events, sessionManager, reach });
   const mem = fakeMemory(opts.stored);
   if (opts.rooms) await seedRooms(mem, opts.rooms);

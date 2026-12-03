@@ -12,7 +12,7 @@ import { PROJECT, reachOf } from '../fixtures/reach.js';
 // 不起插件。
 // ════════════════════════════════════════════════════════════
 
-const deps = { userHome: '/u', loginEnv: async () => ({ PATH: '/usr/bin' }) };
+const deps = { userHome: '/u', instancePrefix: 'AALIS_', loginEnv: async () => ({ PATH: '/usr/bin' }) };
 
 /** 一张凭据与换档的把手；loginEnv 不给时取环境当场交回 */
 function issue(

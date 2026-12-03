@@ -7,7 +7,7 @@ import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
-import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
+import { envPrefix, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { processService } from '@aalis/api-process';
 import {
   type AccessTier,
@@ -115,6 +115,7 @@ async function run(caps: Caps): Promise<void> {
     const real = await Promise.all(layout.map(dir => realOf(dir, lists.platform).catch(() => undefined)));
     return { userHome, dataRoots: [dataDir, ...real.filter(dir => dir !== undefined)], lists };
   };
+  const instancePrefix = envPrefix(given.name);
   const loginEnv = loginEnvs({ process: caps.process, userHome, logger: logger.use, signal: lifecycle.use.signal });
 
   /** 删会话时在后台删着的临时区 */
@@ -193,7 +194,7 @@ async function run(caps: Caps): Promise<void> {
       const principal = caps.authority.present && !orphaned ? caps.authority.use.principalOf(call) : 'other';
       const credential = issueCredential(
         await reachOf(call.sessionId, principal),
-        { userHome, loginEnv },
+        { userHome, instancePrefix, loginEnv },
         orphaned ? '这个子会话找不到根会话（父会话链断了）' : undefined,
       );
       if (credential.exec !== 'none') {
