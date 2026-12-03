@@ -131,6 +131,8 @@
 
 - @aalis/api-plugin-source：`PluginSourceService` 多一个可选方法 `reload(name)`：重新导入这个包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载，全部实例都换上了回 `true`；没换成或没全换成回 `false`（原因记日志），调用方要一个确定的结果就重启。宿主不能重新导入代码时不提供。
 - @aalis/runtime：发现驱动 `createPluginDiscovery` 的返回值多一个 `reload(name)`，`startAalis` 提供的 `plugin-source` 服务带上它。配置先按新定义的 schema 同步，再对各实例发 `plugins.reload(id, { definition, config })`。
+- @aalis/plugin-package-manager：更新只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源的 `reload` 原地换上新代码，全部换上就不重启，回执「已更新 …，已换上新代码，不用重启」（`restarting` 为 false）；安装顺带改了别的包的版本、点名的有不是插件的或承载撤销通道的（市场页、它的服务端与包管理自己）、读不到装前或装后已装的树（`node_modules/.package-lock.json`），或有一个没换上时，照旧重启接管。原先更新一律重启。
+- @aalis/plugin-webui-client：市场页更新完不用重启时重取列表，更新过的不再列成可更新，回执留在原处；原先列表不变，再点更新会按「目标版本不高于本地已装版本」拒掉。
 
 ### 其余修复
 

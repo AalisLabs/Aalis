@@ -71,6 +71,7 @@ export default defineLocale<Source>()({
   preflightFailed: 'The dependency dry run could not run: {error}',
   installFailedRetry: 'Installation failed (the project was not restarted; you can retry): {error}',
   updated: 'Updated {specs, list}; restarting…',
+  updatedReloaded: 'Updated {specs, list}; the new code is in use without a restart',
   updatedRestartUnavailable:
     'Updated {specs, list}, but the app cannot restart itself ({error}); restart it by hand for the update to take effect',
   noPackageJson:

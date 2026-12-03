@@ -762,7 +762,7 @@ export function registerMarketplaceRoutes(
     const pkgMgr = caps.packageManager.use;
     try {
       const result = await pkgMgr.update(targets);
-      // 成功时进程即将重启：先把响应刷出去，否则客户端只会看到连接被切断。
+      // 要重启时进程即将退出：先把响应刷出去，否则客户端只会看到连接被切断。
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: textOf(err) });

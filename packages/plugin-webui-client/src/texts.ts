@@ -123,7 +123,8 @@ const SOURCE = {
   selectAll: '全选',
   updateSelected: '更新所选（{count, number}）',
   marketUpdateCoreNote: '所选含内核或宿主：更新后整个应用重启，新版本启动失败会自动回滚。',
-  marketUpdateNote: '所选的一起预检、一起安装、重启一次；有一项的依赖对不上就整批不动，把它要的包一并勾上再试。',
+  marketUpdateNote:
+    '所选的一起预检、一起安装；装完只改了所选的插件时原地换上新代码，否则重启一次。有一项的依赖对不上就整批不动，把它要的包一并勾上再试。',
   marketEmpty: '市场里没有包',
   marketNoMatch: '没有符合筛选的包',
   marketSearchHint: '按服务搜只找得到在 package.json 里声明了提供服务的包',

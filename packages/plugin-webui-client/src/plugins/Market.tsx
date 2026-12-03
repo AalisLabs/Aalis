@@ -200,7 +200,8 @@ export function Market() {
     reload();
   };
 
-  // 更新的结果写在更新条上：没过预检时逐条列出冲突。成功后应用会重启，页面随管理连接重连重新加载
+  // 更新的结果写在更新条上：没过预检时逐条列出冲突。要重启时页面随管理连接重连重新加载；不用重启（原地换上了新代码，或宿主
+  // 不能自己重启）时重取列表，更新过的不再列成可更新，回执留着
   const applyUpdates = async () => {
     setUpdating(true);
     setUpdate(undefined);
@@ -215,6 +216,7 @@ export function Market() {
         message: typeof body.message === 'string' ? body.message : tr(ok ? 'updateSubmitted' : 'updateFailed'),
         conflicts: Array.isArray(body.conflicts) ? body.conflicts.filter(item => typeof item === 'string') : [],
       });
+      if (ok && body.restarting !== true) reload();
     } catch (err) {
       setUpdate({ ok: false, message: (err as Error).message, conflicts: [] });
     } finally {
@@ -255,33 +257,37 @@ export function Market() {
               onChange={value => setStatus(value as State)}
             />
           </div>
-          {updatable.length > 0 && (
+          {(updatable.length > 0 || update) && (
             <div className="market-updates">
-              <p className="market-updates-text">
-                {tr('marketUpdatable', { updatable: updatable.length, chosen: chosen.length })}
-              </p>
-              <Button
-                variant="text"
-                disabled={busy !== undefined}
-                onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
-              >
-                {tr('selectAll')}
-              </Button>
-              <Button
-                variant="primary"
-                busy={busy === 'update'}
-                disabled={chosen.length === 0 || busy !== undefined}
-                onClick={() => void applyUpdates()}
-              >
-                {tr('updateSelected', { count: chosen.length })}
-              </Button>
-              <p className="market-updates-note">
-                {tr(
-                  chosen.some(pkg => pkg.category === 'core' || pkg.category === 'runtime')
-                    ? 'marketUpdateCoreNote'
-                    : 'marketUpdateNote',
-                )}
-              </p>
+              {updatable.length > 0 && (
+                <>
+                  <p className="market-updates-text">
+                    {tr('marketUpdatable', { updatable: updatable.length, chosen: chosen.length })}
+                  </p>
+                  <Button
+                    variant="text"
+                    disabled={busy !== undefined}
+                    onClick={() => setSelected(new Set(updatable.map(pkg => pkg.name)))}
+                  >
+                    {tr('selectAll')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    busy={busy === 'update'}
+                    disabled={chosen.length === 0 || busy !== undefined}
+                    onClick={() => void applyUpdates()}
+                  >
+                    {tr('updateSelected', { count: chosen.length })}
+                  </Button>
+                  <p className="market-updates-note">
+                    {tr(
+                      chosen.some(pkg => pkg.category === 'core' || pkg.category === 'runtime')
+                        ? 'marketUpdateCoreNote'
+                        : 'marketUpdateNote',
+                    )}
+                  </p>
+                </>
+              )}
               {update && (
                 <div
                   className="market-updates-result"

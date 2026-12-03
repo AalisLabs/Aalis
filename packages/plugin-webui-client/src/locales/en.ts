@@ -125,7 +125,7 @@ export default defineLocale<Source>()({
   marketUpdateCoreNote:
     'The selection includes the core or the host: the whole app restarts after the update and rolls back automatically if the new version fails to start.',
   marketUpdateNote:
-    'The selection is checked, installed and restarted together, once; if the dependencies of any item don’t match, nothing changes — also select the packages it needs and try again.',
+    'The selection is checked and installed together; if only the selected plugins changed, their new code is loaded in place, otherwise the app restarts once. If the dependencies of any item don’t match, nothing changes — also select the packages it needs and try again.',
   marketEmpty: 'The market has no packages',
   marketNoMatch: 'No packages match the filters',
   marketSearchHint: 'Searching by service only finds packages that declare their provided services in package.json',

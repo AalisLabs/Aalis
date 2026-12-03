@@ -254,6 +254,7 @@ function createService(caps: Caps): PackageManagerService {
     rescanPlugins: async () => (await (caps.source.present ? caps.source.use.rescan() : undefined)) ?? [],
     // 宿主不提供插件来源时没有经它登记的插件：已登记的同名插件一律不是这次装的包
     loaded: name => caps.source.present && caps.source.use.loaded(name),
+    reloadPlugin: async name => (caps.source.present ? await caps.source.use.reload?.(name) : undefined) ?? false,
     // 与发现驱动跳过声明了已登记插件名的包同一判据：看主实例
     isPluginRegistered: name => caps.plugins.use.getPlugin(name) !== undefined,
     pluginStatus: () => caps.plugins.use.getStatus(),
@@ -334,6 +335,11 @@ export interface PackageManagerDeps {
    * 插件名即包名，传入的就是 npm 包名。
    */
   loaded(name: string): boolean;
+  /**
+   * 经插件来源的 reload 让名为 name 的包在册的各实例换上新代码，全部换上为 true；宿主不提供插件来源或不能重新导入代码时为
+   * false
+   */
+  reloadPlugin(name: string): Promise<boolean>;
   /** 以这个插件名登记的主实例此刻是否在注册表里：不是从目标包加载的，就是插件名被占着、目标包被跳过 */
   isPluginRegistered(name: string): boolean;
   /** 运行时插件状态，供服务依赖者判定（{@link findServiceDependents}）、装后回执（按主实例状态说明）与卸载时按定义 name 找全部实例。 */
@@ -977,8 +983,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   }
 
   /**
-   * 批量更新。形状是「一次算全量 → 整组预检 → 一次 install → 一次重启」，
-   * 重启次数恒为 1，与改了多少个包无关（语义见 {@link PackageManagerService.update}）。
+   * 批量更新。形状是「一次算全量 → 整组预检 → 一次 install → 原地重载或一次重启」，
+   * 要重启时重启次数恒为 1，与改了多少个包无关（语义见 {@link PackageManagerService.update}）。
    */
   async function updateAll(targets: UpdateTarget[]): Promise<UpdateResult> {
     const built = buildUpdateSpecs(targets);
@@ -1070,6 +1076,34 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       return { ok: false, message: t('installFailedRetry', { error: textOf(err) }) };
     }
 
+    // 被这次安装顺带改了版本的包：只看本来就在的（新增的之前没加载过；去掉的是只有点名的包的旧版用着，npm 才去掉它）
+    const named = new Set(targets.map(target => target.name));
+    const treeAfter = await readInstalledTree(deps, root);
+    const alsoChanged = [...treeBefore].filter(([name, before]) => {
+      const after = treeAfter.get(name);
+      return !named.has(name) && after !== undefined && after !== before;
+    });
+
+    // ── 原地重载 ──
+    // 只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源换上新代码，全部换上就不重启。顺带改了别的包时，已加载
+    // 它的插件用的还是旧版，进程里新旧两版并存，要重启；装前或装后的树读不到时不知道改了什么，同样重启。承载撤销通道的（卸载闸
+    // 的同一份名单）也重启：重载要关掉它这次激活，而它正在处理这次更新（包管理关闭时等在途操作，服务端在等这次的回应）
+    const reloadedAll = async () => {
+      for (const { name } of targets) if (!(await deps.reloadPlugin(name))) return false;
+      return true;
+    };
+    if (
+      treeBefore.size > 0 &&
+      treeAfter.size > 0 &&
+      alsoChanged.length === 0 &&
+      targets.every(target => deps.loaded(target.name)) &&
+      !targets.some(target => deps.recoveryChannelProviders().includes(target.name)) &&
+      (await reloadedAll())
+    ) {
+      log.info(`更新完成，已原地重载: ${specs.join(' ')}`);
+      return { ok: true, restarting: false, message: t('updatedReloaded', { specs }) };
+    }
+
     // ── 重启接管 ──
     // 回滚凭据交给宿主：只有它能观察到「新实例 ready 前夭折」。插件级失败不在此列
     // ——插件启动失败会停在 error 态且 WebUI 可见，自动回滚反而会掩盖问题。
@@ -1088,13 +1122,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       .filter((s): s is string => s !== undefined);
     // 再把「被这次安装顺带改了版本」的包一并钉回旧版（理由见上面 treeBefore 处的注释）。
     // 只回退**本来就在**的包：新增的包钉不回去（它更新前不存在），留给 npm 的 extraneous。
-    const named = new Set(targets.map(target => target.name));
-    const treeAfter = await readInstalledTree(deps, root);
-    for (const [name, before] of treeBefore) {
-      if (named.has(name)) continue;
-      const after = treeAfter.get(name);
-      if (after !== undefined && after !== before) pinned.push(`${name}@${before}`);
-    }
+    pinned.push(...alsoChanged.map(([name, before]) => `${name}@${before}`));
     try {
       deps.restartApp({
         reason: `marketplace-update:${specs.join(',')}`,

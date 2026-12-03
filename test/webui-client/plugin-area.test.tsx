@@ -1266,4 +1266,43 @@ describe('市场', () => {
       },
     ]);
   });
+
+  it('更新完不用重启：重取列表，更新过的不再列成可更新，回执留着', async () => {
+    let updated = false;
+    app = await renderApp(
+      '/market',
+      {},
+      marketRest({
+        '/api/system-components': { components: SYSTEM.map(component => ({ ...component, updatable: false })) },
+        '/api/marketplace?q=': () => ({
+          packages: updated ? PACKAGES.map(pkg => ({ ...pkg, updatable: false })) : PACKAGES,
+        }),
+        '/api/marketplace/update': () => {
+          updated = true;
+          return { ok: true, restarting: false, message: '已更新 zz-theme-ui@1.0.0，已换上新代码，不用重启' };
+        },
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '全选' }));
+    fireEvent.click(screen.getByRole('button', { name: '更新所选（1）' }));
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: /更新所选/ })).toBeNull());
+    expect(screen.getByText('已更新 zz-theme-ui@1.0.0，已换上新代码，不用重启')).toBeTruthy();
+  });
+
+  it('更新完要重启：不重取列表，等重连', async () => {
+    app = await renderApp(
+      '/market',
+      {},
+      marketRest({
+        '/api/marketplace/update': { ok: true, restarting: true, message: '已更新 zz-theme-ui@1.0.0，正在重启…' },
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '全选' }));
+    const lists = () =>
+      restCalls().filter(call => call.method === 'GET' && call.path.startsWith('/api/marketplace?')).length;
+    const before = lists();
+    fireEvent.click(screen.getByRole('button', { name: '更新所选（2）' }));
+    expect(await screen.findByText('已更新 zz-theme-ui@1.0.0，正在重启…')).toBeTruthy();
+    expect(lists()).toBe(before);
+  });
 });

@@ -189,6 +189,7 @@ function makeHarness(
     unloadPlugin: vi.fn(async () => {}),
     recoveryChannelProviders: () => [],
     cleanupConfig: vi.fn(async () => {}),
+    reloadPlugin: vi.fn(async () => true),
     restartApp: vi.fn(r => {
       opts.restarts?.push(r);
     }),
@@ -999,6 +1000,93 @@ describe('update — 流程', () => {
     expect(r.ok).toBe(false);
     expect(toSource(r.message)).toContain('workspace:');
     expect(h.execCalls.some(c => c.cmd === 'npm')).toBe(false);
+  });
+
+  describe('只换了点名的、经插件来源加载的插件包时原地重载，不重启', () => {
+    const PLUGIN = '@zz/plugin-x';
+    /**
+     * 更新 PLUGIN 1.0.0 → 1.1.0。已装的树（node_modules/.package-lock.json）在真装（不带 --dry-run 的 npm install）之前是
+     * before、之后是 after，undefined 为读不到；reload 是插件来源这一次重载的结果
+     */
+    const run = async (
+      opts: {
+        registered?: string[];
+        before?: Record<string, string>;
+        after?: Record<string, string>;
+        reload?: boolean;
+        /** 点名的包承载撤销通道（市场页、它的服务端或包管理自己） */
+        lifeline?: boolean;
+      } = {},
+    ) => {
+      const h = makeHarness({
+        text: {
+          [rootPkgPath]: JSON.stringify({ dependencies: { [PLUGIN]: '^1.0.0' } }),
+          [lockPath]: '{"lockfileVersion":3}',
+          ...installedAt(PLUGIN, '1.0.0'),
+        },
+        registered: opts.registered ?? [PLUGIN],
+      });
+      const before = 'before' in opts ? opts.before : { [PLUGIN]: '1.0.0', lib: '2.0.0' };
+      const after = 'after' in opts ? opts.after : { [PLUGIN]: '1.1.0', lib: '2.0.0' };
+      const installed = () =>
+        h.execCalls.some(c => c.cmd === 'npm' && c.args[0] === 'install' && !c.args.includes('--dry-run'));
+      const treeOf = (versions: Record<string, string> | undefined) =>
+        versions &&
+        JSON.stringify({
+          packages: Object.fromEntries(
+            Object.entries(versions).map(([name, version]) => [`node_modules/${name}`, { version }]),
+          ),
+        });
+      const read = h.deps.readText;
+      h.deps.readText = async abs =>
+        abs === `${ROOT}/node_modules/.package-lock.json` ? treeOf(installed() ? after : before) : read(abs);
+      h.deps.reloadPlugin = vi.fn(async () => opts.reload ?? true);
+      if (opts.lifeline) h.deps.recoveryChannelProviders = () => [PLUGIN];
+      const r = await createPackageManager(h.deps).update([{ name: PLUGIN, version: '1.1.0' }]);
+      return { r, reloaded: h.deps.reloadPlugin, restarted: h.deps.restartApp };
+    };
+
+    it('只改了点名的包、它经插件来源加载：经插件来源重载，不重启，回执写明', async () => {
+      const { r, reloaded, restarted } = await run();
+      expect([r.ok, r.restarting]).toEqual([true, false]);
+      expect(toSource(r.message)).toContain('不用重启');
+      expect(reloaded).toHaveBeenCalledWith(PLUGIN);
+      expect(restarted).not.toHaveBeenCalled();
+    });
+
+    it('装完多出、少了别的包不算改了它们：照样原地重载', async () => {
+      const { r, restarted } = await run({ after: { [PLUGIN]: '1.1.0', fresh: '1.0.0' } });
+      expect(r.restarting).toBe(false);
+      expect(restarted).not.toHaveBeenCalled();
+    });
+
+    it('顺带改了别的包时重启，回滚凭据把点名的与顺带改了的都钉回旧版', async () => {
+      const { restarted } = await run({ after: { [PLUGIN]: '1.1.0', lib: '2.1.0' } });
+      const rollback = vi.mocked(restarted).mock.calls[0]?.[0];
+      expect(rollback?.postRestore?.args).toEqual(expect.arrayContaining([`${PLUGIN}@1.0.0`, 'lib@2.0.0']));
+    });
+
+    it('重载没换成：照旧重启接管', async () => {
+      const { r, reloaded, restarted } = await run({ reload: false });
+      expect(reloaded).toHaveBeenCalledWith(PLUGIN);
+      expect(restarted).toHaveBeenCalledTimes(1);
+      expect(r.restarting).toBe(true);
+    });
+
+    it('安装顺带改了别的包的版本、点名的不是经插件来源加载的插件、读不到装前或装后的树、点名的承载撤销通道：都不重载，照旧重启', async () => {
+      for (const [label, opts] of [
+        ['承载撤销通道（重载它要关掉正在处理这次更新的激活）', { lifeline: true }],
+        ['顺带改了别的包', { after: { [PLUGIN]: '1.1.0', lib: '2.1.0' } }],
+        ['不是经插件来源加载的', { registered: [] }],
+        ['读不到装前的树', { before: undefined }],
+        ['读不到装后的树', { after: undefined }],
+      ] satisfies Array<[string, Parameters<typeof run>[0]]>) {
+        const { r, reloaded, restarted } = await run(opts);
+        expect(reloaded, label).not.toHaveBeenCalled();
+        expect(restarted, label).toHaveBeenCalledTimes(1);
+        expect(r.restarting, label).toBe(true);
+      }
+    });
   });
 });
 
