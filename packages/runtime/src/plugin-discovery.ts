@@ -62,6 +62,8 @@ export interface PluginDiscovery extends PluginSourceService {
    * 配置热重载在同步文档之后调用。返回时新登记的各自这一次初始化已落定（缺 required 服务的留在 pending，不等），别的插件不等。
    */
   registerConfiguredInstances(): Promise<void>;
+  /** 本驱动总是提供：导入走加载器的 `reload`，加载器没有时退化为 `load()`，与热扫描相同 */
+  reload(name: string): Promise<boolean>;
 }
 
 /** 交给 core 的一条登记：各字段即 `app.plugin` 的参数 */
@@ -127,6 +129,27 @@ export function createPluginDiscovery(
     return registered !== undefined && ours.has(registered);
   };
 
+  /** 宿主的配置同步政策放行的定义；没接政策时原样放行 */
+  const prepare = (definitions: PluginDefinition[]): PluginDefinition[] =>
+    options ? options.prepare(definitions) : definitions;
+
+  /**
+   * 导入一个描述符的定义。交不出的都是 undefined：入口不是插件定义（加载器已按入口约定判定并告警）、定义名与包名不同
+   * （拒载，报错）、导入失败（报错）
+   */
+  async function importDefinition(desc: PluginDescriptor, fresh: boolean): Promise<PluginDefinition | undefined> {
+    try {
+      const definition =
+        fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
+      if (!definition) return undefined;
+      if (definition.name === desc.name) return definition;
+      log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
+    } catch (err) {
+      log.error(`加载插件 "${desc.name}" 失败:`, err);
+    }
+    return undefined;
+  }
+
   /**
    * 导入一批描述符并备好各自的登记项；单个失败（含 id 撞上危险键、文档拒取）只记该条，不拖累其余。
    * 插件名即包名，是登记的身份：名字已登记的、同一批里已导入过同名一份的，在导入之前跳过；导入后定义名与包名不同的拒载。
@@ -147,25 +170,14 @@ export function createPluginDiscovery(
         log.warn(`插件 "${desc.name}" 发现了两份（${first.source} 与 ${desc.source}），只加载前一份`);
         continue;
       }
-      try {
-        // 加载器已按入口约定判定（pluginDefinitionOf），不是插件返回 null
-        const definition =
-          fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
-        if (!definition) continue;
-        if (definition.name !== desc.name) {
-          log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
-          continue;
-        }
-        // 导入途中并发的另一次热扫描已登记了它
-        if (app.plugins.getPlugin(desc.name)) continue;
-        seen.set(desc.name, desc);
-        imported.push(definition);
-      } catch (err) {
-        log.error(`加载插件 "${desc.name}" 失败:`, err);
-      }
+      const definition = await importDefinition(desc, fresh);
+      // 导入途中并发的另一次热扫描已登记了它
+      if (!definition || app.plugins.getPlugin(desc.name)) continue;
+      seen.set(desc.name, desc);
+      imported.push(definition);
     }
     const loaded: Registration[] = [];
-    for (const definition of options ? options.prepare(imported) : imported) {
+    for (const definition of prepare(imported)) {
       try {
         loaded.push(registration(definition));
         ours.set(definition, declaredProvidesOf(seen.get(definition.name)?.manifest));
@@ -247,6 +259,37 @@ export function createPluginDiscovery(
     async registerConfiguredInstances() {
       // 主实例已卸载时用同模块任一在册实例的定义，与冷启动时这一段照常登记一致
       await register(configuredInstances());
+    },
+
+    async reload(name) {
+      const current = moduleDefinitionOf(app, name);
+      if (!current || !ours.has(current)) {
+        log.warn(`插件 "${name}" 不是经插件来源加载的，无法重新导入`);
+        return false;
+      }
+      // 入口与包清单以盘上现在的为准
+      const desc = (await loader.discover(loaderLog)).find(d => d.name === name);
+      if (!desc) {
+        log.warn(`没有发现插件 "${name}" 的包，无法重新导入`);
+        return false;
+      }
+      const imported = await importDefinition(desc, true);
+      const [definition] = imported ? prepare([imported]) : [];
+      if (!definition) return false;
+      ours.set(definition, declaredProvidesOf(desc.manifest));
+      // 各实例一起发出、一起等：按文档取各自的配置，停用着的只换不起
+      const accepted = await Promise.all(
+        app.plugins
+          .getStatus()
+          .filter(status => status.name === name)
+          .map(status =>
+            app.plugins.reload(status.instanceId, {
+              definition,
+              config: registration(definition, status.instanceId).config,
+            }),
+          ),
+      );
+      return accepted.every(Boolean);
     },
 
     loaded: isOurs,

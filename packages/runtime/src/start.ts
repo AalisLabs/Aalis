@@ -356,6 +356,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
       rescan: () => discovery.rescan(),
       loaded: name => discovery.loaded(name),
       declaredProvides: name => discovery.declaredProvides(name),
+      reload: name => discovery.reload(name),
     },
     { exclusive: true },
   );

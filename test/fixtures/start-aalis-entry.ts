@@ -197,7 +197,8 @@ if (mode === 'tty-respawn' && gen === 2) {
   writeFileSync(resolve(process.cwd(), 'ready'), `${process.pid} ${process.ppid}`);
 }
 // startAalis 已挂好信号处理器，自发一次走优雅退出（app.stop → flush → exit 0）。
-// 退出前经宿主提供的插件来源重扫一次，记下返回的新登记名单（插件都已注册，应为空）与 e2e-probe 是不是经它加载的；
+// 退出前经宿主提供的插件来源重扫一次，记下返回的新登记名单（插件都已注册，应为空）、e2e-probe 是不是经它加载的、
+// 给一个没装的包换代码交回什么；
 // 再记下宿主交给插件的数据目录与 profile、宿主装配的配置文档：host-config 是否在根上、文档里的服务偏好是否已应用；以及宿主提供的服务里
 // 哪些拒绝再登记一个提供者。
 if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen === 2)) {
@@ -206,6 +207,8 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
   writeFileSync(resolve(process.cwd(), 'rescan.json'), JSON.stringify(rescanned ?? null));
   const loaded = host.get(pluginSource)?.loaded('e2e-probe');
   writeFileSync(resolve(process.cwd(), 'loaded.json'), JSON.stringify(loaded ?? null));
+  const reloaded = await host.get(pluginSource)?.reload?.('e2e-absent');
+  writeFileSync(resolve(process.cwd(), 'reloaded.json'), JSON.stringify(reloaded ?? null));
   const paths = host.get(hostPaths);
   writeFileSync(
     resolve(process.cwd(), 'paths.json'),

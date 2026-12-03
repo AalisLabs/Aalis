@@ -126,6 +126,11 @@
 - @aalis/api-host-paths（破坏性）：`HostPaths` 多一项必有的 `name`（应用名）；新增 `envPrefix(name)`（本实例环境变量名的前缀）。自己提供 `host-paths` 的宿主要补上 `name`。
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
 
+### 给已登记的插件包换代码
+
+- @aalis/api-plugin-source：`PluginSourceService` 多一个可选方法 `reload(name)`：重新导入这个包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载，全部实例都换上了回 `true`；没换成或没全换成回 `false`（原因记日志），调用方要一个确定的结果就重启。宿主不能重新导入代码时不提供。
+- @aalis/runtime：发现驱动 `createPluginDiscovery` 的返回值多一个 `reload(name)`，`startAalis` 提供的 `plugin-source` 服务带上它。配置先按新定义的 schema 同步，再对各实例发 `plugins.reload(id, { definition, config })`。
+
 ### 其余修复
 
 - @aalis/plugin-session-manager：自动生成的标题在模型返回时核对会话还在表里，不在就不写、不发 `session:updated`；原先写到已删的会话对象上并通知订阅方。

@@ -200,6 +200,8 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     // 宿主在根上提供了 plugin-source：重扫可调，插件都已注册，新登记名单为空；经它登记的插件答得出是经它加载的
     expect(JSON.parse(readFileSync(join(dir, 'rescan.json'), 'utf8'))).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, 'loaded.json'), 'utf8'))).toBe(true);
+    // 换代码的入口也在：不是经它加载的包交回 false
+    expect(JSON.parse(readFileSync(join(dir, 'reloaded.json'), 'utf8'))).toBe(false);
     // 宿主在根上提供了 host-config（插件读到的是规范化后的文档），并应用了文档里的服务偏好
     expect(JSON.parse(readFileSync(join(dir, 'host.json'), 'utf8'))).toEqual({
       probeConfig: { known: 3, nested: { filled: 9 } },
