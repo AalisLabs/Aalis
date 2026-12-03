@@ -31,25 +31,25 @@ export class ClosingOrder {
    * logger 记互相等的那几个：记账途中调用，须是推迟交出的那一种（不当场执行宿主的代码）。
    */
   decide(batch: readonly Activation[], logger: LogWriter): void {
-    const fresh = batch.filter(ctx => !ctx.resources.disposed);
-    for (const ctx of fresh) {
-      ctx.resources.markClosing();
-      ctx.group = { members: [ctx], awaiting: new Set() };
+    const fresh = batch.filter(activation => !activation.resources.disposed);
+    for (const activation of fresh) {
+      activation.resources.markClosing();
+      activation.group = { members: [activation], awaiting: new Set() };
       // 一个提供者与一个使用方都被定下时，由后记到的那一个记下「提供者等使用方」，同一批里也一样，所以每一对只记一次。
       // 等谁：required 它所发布服务的、已记下还没关完的；根另等其余在册的全部激活
-      for (const name of this.#services.offered(ctx.owner))
-        for (const user of this.#users.get(name) ?? []) wait(ctx.group, user);
-      if (ctx.seat === '') for (const other of this.#owners.values()) wait(ctx.group, other);
+      for (const name of this.#services.offered(activation.owner))
+        for (const user of this.#users.get(name) ?? []) wait(activation.group, user);
+      if (activation.seat === '') for (const other of this.#owners.values()) wait(activation.group, other);
       // 谁等它：把它记成使用方；它 required 的服务的提供者里，已记下还没开始关的都等它
-      for (const name of ctx.required) {
-        this.#users.set(name, (this.#users.get(name) ?? new Set()).add(ctx));
+      for (const name of activation.required) {
+        this.#users.set(name, (this.#users.get(name) ?? new Set()).add(activation));
         for (const owner of this.#services.ownersOf(name)) {
           const waiting = this.#owners.get(owner)!.group;
-          if (waiting) wait(waiting, ctx);
+          if (waiting) wait(waiting, activation);
         }
       }
     }
-    for (const knot of knots(fresh.map(ctx => ctx.group!))) {
+    for (const knot of knots(fresh.map(activation => activation.group!))) {
       const merged: ClosingGroup = { members: knot.flatMap(group => group.members), awaiting: new Set() };
       // 成员先指向新组，再把各旧组等的并过来：是不是同组看成员指着哪一组（见 wait）
       for (const member of merged.members) member.group = merged;
@@ -59,22 +59,22 @@ export class ClosingOrder {
           wait(merged, on);
         }
       logger.warn(
-        `关闭先后：required 依赖互相等 [${merged.members.map(ctx => ctx.id).join(', ')}]，这几个一起开始关，各自清理时对方的服务已不在`,
+        `关闭先后：required 依赖互相等 [${merged.members.map(member => member.id).join(', ')}]，这几个一起开始关，各自清理时对方的服务已不在`,
       );
     }
     // 监听器是外来代码，可能重入、再定下别的激活：放在账记完之后
-    for (const ctx of fresh) if (!ctx.ready) ctx.resources.abort();
-    for (const ctx of fresh) this.#advance(ctx.group!);
+    for (const activation of fresh) if (!activation.ready) activation.resources.abort();
+    for (const activation of fresh) this.#advance(activation.group!);
   }
 
-  /** ctx 关完了：等它的各组少等一个，没有要等的开始关 */
-  finish(ctx: Activation): void {
-    for (const name of ctx.required) this.#users.get(name)!.delete(ctx);
-    for (const group of ctx.awaited) {
-      group.awaiting.delete(ctx);
+  /** activation 关完了：等它的各组少等一个，没有要等的开始关 */
+  finish(activation: Activation): void {
+    for (const name of activation.required) this.#users.get(name)!.delete(activation);
+    for (const group of activation.awaited) {
+      group.awaiting.delete(activation);
       this.#advance(group);
     }
-    ctx.settle();
+    activation.settle();
   }
 
   /**
