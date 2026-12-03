@@ -505,6 +505,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-ollama（破坏性）：`/api/show` 探测不到能力的模型只有 `chat` 加适配器默认能力，不按模型名认能力。原先按内置的家族表给 `thinking` 与 `vision`，名字含 llava、vision、vl 的带 `vision`，个别型号另加 `audio`。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai、@aalis/plugin-llm-ollama：这次请求写了思考字段、端点回 400 或 422 时，报错末尾加一句，写明模型、档位与怎么改（在单模型能力覆盖里写成不含 `thinking` 的，或改思考档位；OpenAI 另提换思考档位的写法）。原先 400、422 只写状态码与上游说明（没有说明时写「详情见日志」）。
 
+### 网络出口
+
+- 新包 @aalis/api-network：`network` 服务描述符与契约 `Network`。两道出站门：`fetchFixed` 连本实例配置里写的固定服务，`fetchUntrusted` 取模型、用户或外来消息给的网址、按出口策略判目标；给自带网络栈的库、只认代理参数的驱动与子进程的连法：`agentFor`、`routeFor`、`childEnv`。调用方的插件实例 id 由 bind 填上。
+- 新包 @aalis/plugin-network：网络服务的实现。具名出口（HTTP 代理）与默认出口（初始直连），按插件实例指定出口；连本机回环的一律直连；出口策略（只放行公网地址、另外拒绝的网段、只允许的端口、不判地址的主机）在这里配，写错一项时取不可信网址一律拒绝。环境变量里的代理设置不起作用，启动日志写明。独占登记，不能开第二个实例。
+- @aalis/api-process：新增 `withoutProxyVariables(env)`，去掉代理变量一族（名字不分大小写为 `http_proxy`、`https_proxy`、`all_proxy`、`ftp_proxy`、`no_proxy`、`npm_config_proxy`、`npm_config_https_proxy`、`npm_config_noproxy`），交回新对象。
+- create-aalis：`minimal` 起各档多装 `@aalis/plugin-network`。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

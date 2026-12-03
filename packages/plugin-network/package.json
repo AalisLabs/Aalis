@@ -1,0 +1,64 @@
+{
+  "name": "@aalis/plugin-network",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AalisLabs/Aalis.git",
+    "directory": "packages/plugin-network"
+  },
+  "author": "Ace Nyan <ace@acenyan.com>",
+  "bugs": {
+    "url": "https://github.com/AalisLabs/Aalis/issues"
+  },
+  "homepage": "https://github.com/AalisLabs/Aalis#readme",
+  "description": "网络服务的实现：按插件实例选出口（直连或 HTTP 代理），按出口策略判不可信目标",
+  "type": "module",
+  "keywords": [
+    "aalis",
+    "aalis-plugin"
+  ],
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {
+    "@aalis/api-contributions": "workspace:>=0.2.1 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-process": "workspace:>=0.10.2 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0",
+    "@aalis/schema-config": "workspace:>=0.17.1 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "undici": "^6.0.0"
+  },
+  "devDependencies": {
+    "@aalis/core": "workspace:*",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "peerDependencies": {
+    "@aalis/core": ">=0.22.0 <1.0.0"
+  },
+  "aalis": {
+    "service": {
+      "provides": [
+        "network"
+      ],
+      "required": [
+        "config",
+        "lifecycle",
+        "logger",
+        "provide"
+      ],
+      "optional": [
+        "contributions",
+        "plugins"
+      ]
+    }
+  }
+}

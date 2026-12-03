@@ -27,6 +27,7 @@ const WHITELIST = new Map<string, string>([
   ['fetch plugin-webui-server/auth.ts', '登录页模板串内的浏览器端 JS'],
   ['fetch plugin-webui-server/client-switch-page.ts', '页面模板串内的浏览器端 JS'],
   ['fetch plugin-tool-code-runner/index.ts', '`fetch(` 出现在工具描述字符串里，不是调用'],
+  ['fetch plugin-network/egress.ts', '网络服务替调用方连固定服务：时限由调用方经 init.signal 给（契约写明），不另设'],
   // spawn：契约、实现方、以及寿命由外部决定的进程
   ['spawn api-process/index.ts', '契约声明，无实现'],
   ['spawn plugin-process-local/index.ts', 'ProcessService 实现方，timeout 的武装逻辑在此'],

@@ -44,6 +44,7 @@ type Tier = 'bare' | 'minimal' | 'standard' | 'full';
 // 会话 → 权限 → 消息归档 + 跨会话历史）。会话服务提供会话协议与审批：没有它，需要确认的工具调用一律被拒。
 // 对话模型、平台与记忆后端由提问选。事件、钩子与贡献点由插件提供（core 不内置），
 // gateway / agent / 指令等都 required 它们，缺了整个机器人挂起，故排在最前。多语言让各出口按读者的语言显示，没装时一律显示原文。
+// 网络服务给各插件的出站连接选出口、判不可信的目标。
 export const MINIMAL_BASE = [
   '@aalis/plugin-events',
   '@aalis/plugin-hooks',
@@ -51,6 +52,7 @@ export const MINIMAL_BASE = [
   '@aalis/plugin-i18n',
   '@aalis/plugin-storage-local',
   '@aalis/plugin-process-local',
+  '@aalis/plugin-network',
   '@aalis/plugin-gateway',
   '@aalis/plugin-commands',
   '@aalis/plugin-flow-control',

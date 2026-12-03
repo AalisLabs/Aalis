@@ -111,6 +111,28 @@ export interface ProcessService {
   readExternalFile(path: string, maxBytes?: number): Promise<Uint8Array>;
 }
 
+/** 代理变量一族（小写）：名字不分大小写 */
+const PROXY_VARIABLES = new Set([
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'ftp_proxy',
+  'no_proxy',
+  'npm_config_proxy',
+  'npm_config_https_proxy',
+  'npm_config_noproxy',
+]);
+
+/**
+ * 去掉代理变量一族：名字不分大小写为 http_proxy、https_proxy、all_proxy、ftp_proxy、no_proxy、npm_config_proxy、
+ * npm_config_https_proxy、npm_config_noproxy 的变量。交回新对象，不改入参
+ */
+export function withoutProxyVariables(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !PROXY_VARIABLES.has(name.toLowerCase())));
+}
+
 // 给本地实现使用的辅助：基于 storage 的 makeTempDir 默认骨架
 export async function makeTempDirViaStorage(storage: StorageService, prefix: string): Promise<TempDirHandle> {
   if (!storage.resolveLocalPath) {
