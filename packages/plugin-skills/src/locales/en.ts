@@ -12,7 +12,8 @@ export default defineLocale<Source>()({
   discoveryEnabledDescription:
     'Add a line pointing to the skill library to the system prompt, telling the model to search for and load skills; turning it off also stops injecting the bodies of activated skills.',
   triggersEnabledLabel: 'Enable trigger-based activation',
-  triggersEnabledDescription: 'Load a skill automatically when the triggers regex in its SKILL.md frontmatter matches.',
+  triggersEnabledDescription:
+    'Load a skill automatically when the user message contains one of the triggers in its SKILL.md frontmatter (case-insensitive).',
   skills: 'Skills',
   delete: 'Delete',
   deleteConfirm: "Delete this skill's whole directory (including scripts, references and assets)?",

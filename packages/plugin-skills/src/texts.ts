@@ -13,7 +13,8 @@ const SOURCE = {
   discoveryEnabledDescription:
     '在系统提示里加一行技能库指引，提示模型检索与加载技能；关闭时已激活技能的正文也不再注入。',
   triggersEnabledLabel: '启用 triggers 自动激活',
-  triggersEnabledDescription: '匹配 SKILL.md frontmatter 中的 triggers regex 时自动加载该 skill。',
+  triggersEnabledDescription:
+    '用户消息里出现 SKILL.md frontmatter 中的某个 triggers 词（不分大小写）时自动加载该 skill。',
   skills: '技能',
   delete: '删除',
   deleteConfirm: '删除这个技能的整个目录（含脚本、引用与资源）？',

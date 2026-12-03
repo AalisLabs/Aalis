@@ -312,7 +312,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     const { skills, assembly, hooks } = await setup();
     await skills.createSkill({ name: 'wx', description: '查询天气', triggers: ['天气'], body: 'WX-BODY' });
 
-    // contributeActivation 的第二入口：triggers regex 命中 user 消息自动激活
+    // contributeActivation 的第二入口：用户消息里出现触发词时自动激活
     await hooks.use.run('agent:input:before', {
       message: { sessionId: 's-wx', content: '今天天气怎么样' },
     } as never);
@@ -323,6 +323,23 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     const content = String(messages.find(activationOf('wx'))?.content ?? '');
     expect(content).toContain('Skill 已激活: wx');
     expect(content).toContain('WX-BODY');
+  });
+
+  it('触发词按不分大小写的子串认：消息里哪里出现都算，写成正则的照字面找，不按正则解释', async () => {
+    const { skills, hooks } = await setup();
+    await skills.createSkill({ name: 'cpp', description: '写 C++', triggers: ['C++'], body: 'B' });
+    await skills.createSkill({ name: 'dot', description: '点号', triggers: ['a.b'], body: 'B' });
+    await skills.createSkill({ name: 'wx', description: '查询天气', triggers: ['天气'], body: 'B' });
+    const say = (sessionId: string, content: string) =>
+      hooks.use.run('agent:input:before', { message: { sessionId, content } } as never);
+    await say('s-cpp', '我在学 c++');
+    await say('s-dot', 'axb 与 A.B');
+    await say('s-far', `${'x'.repeat(2100)}天气`);
+    await say('s-none', 'axb');
+    expect(skills.getLoadedSkills('s-cpp')).toEqual(['cpp']);
+    expect(skills.getLoadedSkills('s-dot')).toEqual(['dot']);
+    expect(skills.getLoadedSkills('s-far')).toEqual(['wx']);
+    expect(skills.getLoadedSkills('s-none')).toEqual([]);
   });
 
   it('激活块附带 scripts/references/assets 资源清单', async () => {

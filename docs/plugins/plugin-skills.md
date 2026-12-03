@@ -36,7 +36,7 @@ export default definePlugin({
 | `maxSkills` | number | `200` | 技能数量上限：扫描时最多加载的 skill 数量。 |
 | `enabledSkills` | multiselect | `['*']` | 启用的技能：`*` 即全部技能，空列表一个都不启用；可选项是现有的技能。可按会话设（平台档、平台类型档、群与会话），只有 owner 能改 |
 | `discoveryEnabled` | boolean | `true` | 启用 Discovery 注入：在系统提示里加一行技能库指引，提示模型检索与加载技能；关闭时已激活技能的正文也不再注入。 |
-| `triggersEnabled` | boolean | `true` | 启用 triggers 自动激活：匹配 SKILL.md frontmatter 中的 triggers regex 时自动加载该 skill。 |
+| `triggersEnabled` | boolean | `true` | 启用 triggers 自动激活：用户消息里出现 SKILL.md frontmatter 中的某个 triggers 词（不分大小写）时自动加载该 skill。 |
 
 ## 注册工具
 
@@ -56,7 +56,7 @@ export default definePlugin({
 ## 工作方式
 
 1. Discovery：`discoveryEnabled` 开启时，通过 `agent:prompt` 贡献点向 system prompt 注入一行静态路标，提示 agent 用 `list_skills` 检索、`load_skill` 加载；不注入技能清单本身。这个会话一个技能都没启用时不注入
-2. Activation：调用 `load_skill(name)`，或在 `triggersEnabled` 开启时由 `agent:input:before` 中间件以 frontmatter `triggers` 正则匹配用户消息自动激活（只在这个会话启用的技能里找）
+2. Activation：调用 `load_skill(name)`，或在 `triggersEnabled` 开启时由 `agent:input:before` 中间件在用户消息里找 frontmatter `triggers` 的各个词，出现其中一个（不分大小写的子串，不按正则解释）就自动激活（只在这个会话启用的技能里找）
 3. Execution：`discoveryEnabled` 开启时，已激活技能的 SKILL.md 正文与附属资源清单经 `agent:prompt` 贡献注入该会话后续的模型调用，agent 按指令使用 scripts/references；关闭时不注入激活正文
 
 `storage` 是必需依赖：有存储在场本插件才激活，初始化里扫完技能目录才发布服务、挂钩子、登记工具与贡献；选中的存储换成另一家时在新的一家上重挂监听并重扫。各会话已激活的技能记在这次激活里：本插件重启（改它的配置，或没有别的存储可用时存储提供者重启、改配置）后，会话要重新激活技能。

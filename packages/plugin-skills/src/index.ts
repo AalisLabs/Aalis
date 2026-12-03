@@ -25,7 +25,7 @@ import { t } from './texts.js';
 //
 // 渐进披露三阶段：
 //   1. Discovery: system prompt 只注入一行静态路标，具体技能靠 list_skills 检索
-//   2. Activation: 调用 load_skill(name) 或 triggers regex 命中自动激活
+//   2. Activation: 调用 load_skill(name)，或用户消息里出现某个触发词（triggers，不分大小写的子串）时自动激活
 //   3. Execution: SKILL.md body 注入下一轮，agent 按指令使用 scripts/references
 //
 // 启用哪些技能是按会话字段 enabledSkills（'*' 即全部技能），以上三阶段都按调用所在的会话取。
@@ -479,28 +479,9 @@ async function run(caps: Caps): Promise<void> {
       }
     };
     await walk(skillsDir, 0);
-    // 扫完整体替换；按名字缓存的已编译 triggers 随旧缓存一并作废（改了 triggers 的技能要重新编译）
+    // 扫完整体替换
     skillsCache = found;
-    compiledTriggers.clear();
     page.invalidate();
-  }
-
-  // ── 编译 triggers regex（缓存） ──
-  const compiledTriggers = new Map<string, RegExp[]>();
-  function getTriggersFor(skill: SkillDefinition): RegExp[] {
-    if (!skill.triggers || skill.triggers.length === 0) return [];
-    const cached = compiledTriggers.get(skill.name);
-    if (cached) return cached;
-    const list: RegExp[] = [];
-    for (const t of skill.triggers) {
-      try {
-        list.push(new RegExp(t, 'i'));
-      } catch (err) {
-        logger.warn(`skill "${skill.name}" trigger regex 编译失败 "${t}": ${err}`);
-      }
-    }
-    compiledTriggers.set(skill.name, list);
-    return list;
   }
 
   // ── session 加载状态 ──
@@ -662,10 +643,7 @@ async function run(caps: Caps): Promise<void> {
         for (const f of updates.files) await writeSkillFile(existing.uri, f);
       }
       const reloaded = await loadSkillFromDir(existing.uri);
-      if (reloaded) {
-        skillsCache.set(reloaded.name, reloaded);
-        compiledTriggers.delete(reloaded.name);
-      }
+      if (reloaded) skillsCache.set(reloaded.name, reloaded);
       afterWrite();
       logger.info(`技能已更新: ${skillName}`);
       return true;
@@ -682,7 +660,6 @@ async function run(caps: Caps): Promise<void> {
         }
       }
       skillsCache.delete(skillName);
-      compiledTriggers.delete(skillName);
       for (const set of sessionLoaded.values()) set.delete(skillName);
       afterWrite();
       logger.info(`技能已删除: ${skillName}`);
@@ -821,7 +798,7 @@ async function run(caps: Caps): Promise<void> {
     });
   }
 
-  // ── 自动激活：agent:input:before 监听 user message 文本 ──
+  // ── 自动激活：agent:input:before 看用户消息里有没有某个触发词（不分大小写的子串，不按正则解释） ──
   if (config.triggersEnabled) {
     hooks.use.middleware('agent:input:before', async (data, next) => {
       const sessionId = data.message?.sessionId;
@@ -829,20 +806,14 @@ async function run(caps: Caps): Promise<void> {
       if (sessionId && typeof text === 'string' && text.length > 0) {
         const visible = getAllowedSkills(sessionId, data.message.platform);
         const session = ensureSessionSet(sessionId);
-        // ReDoS 兜底：triggers 现仅由 sensitive 门禁的 skill 工具写入，但仍对被测输入截断上界，
-        // 使任意（含病态回溯）正则的匹配耗时有界。触发匹配只需看开头一段，2000 字符足够。
-        const probe = text.length > 2000 ? text.slice(0, 2000) : text;
+        const lowered = text.toLowerCase();
         for (const skill of visible) {
           if (session.has(skill.name)) continue;
-          const regexes = getTriggersFor(skill);
-          for (const re of regexes) {
-            if (re.test(probe)) {
-              session.add(skill.name);
-              contributeActivation(skill.name);
-              logger.info(`skill "${skill.name}" 已自动激活 (session=${sessionId}, regex=${re})`);
-              break;
-            }
-          }
+          const hit = skill.triggers?.find(trigger => lowered.includes(trigger.toLowerCase()));
+          if (hit === undefined) continue;
+          session.add(skill.name);
+          contributeActivation(skill.name);
+          logger.info(`skill "${skill.name}" 已自动激活 (session=${sessionId}, trigger=${hit})`);
         }
       }
       await next();
@@ -990,7 +961,7 @@ async function run(caps: Caps): Promise<void> {
             body: { type: 'string', description: 'SKILL.md 正文（markdown 指令）' },
             triggers: {
               type: 'array',
-              description: '可选：regex 字符串列表；匹配到用户消息时自动激活该 skill',
+              description: '可选：触发词列表；用户消息里出现其中一个（不分大小写）时自动激活该 skill',
             },
             license: { type: 'string', description: '可选：许可证说明' },
             frontmatter: {
@@ -1049,7 +1020,7 @@ async function run(caps: Caps): Promise<void> {
             name: { type: 'string', description: '要更新的 skill 名称' },
             description: { type: 'string', description: '新的描述' },
             body: { type: 'string', description: '新的 SKILL.md 正文' },
-            triggers: { type: 'array', description: '新的 triggers regex 列表' },
+            triggers: { type: 'array', description: '新的触发词列表' },
             license: { type: 'string', description: '新的 license' },
             frontmatter: {
               type: 'object',
