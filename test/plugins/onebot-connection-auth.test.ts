@@ -2,15 +2,19 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { App, type Logger, provide } from '@aalis/core';
+import { App, type Logger, provide, services } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
 import onebot from '../../packages/plugin-adapter-onebot/src/index.js';
 import contributionsPlugin from '../../packages/plugin-contributions/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { pageHost } from '../fixtures/page-host.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -86,6 +90,7 @@ async function wsServer(server: {
   return wss.address().port;
 }
 
+/** webui 为真时另提供网页服务（页面插件的测试台），提示记在 pages 里 */
 async function world(
   connections: (url: string) => Array<Record<string, unknown>>,
   server: {
@@ -93,11 +98,23 @@ async function world(
     onConnection?: (socket: WsSocket, req: IncomingMessage) => void;
     upgrade?: (socket: Duplex) => void;
   },
+  { webui = false } = {},
 ) {
   const port = server.upgrade ? await rawServer(server.upgrade) : await wsServer(server);
   const lines: string[] = [];
+  /** error 级的那几行（也在 lines 里） */
+  const errors: string[] = [];
   const record = (...args: unknown[]) => void lines.push(args.map(String).join(' '));
-  const logger: Logger = { debug() {}, info: record, warn: record, error: record, child: () => logger };
+  const logger: Logger = {
+    debug() {},
+    info: record,
+    warn: record,
+    error: (...args: unknown[]) => {
+      record(...args);
+      errors.push(args.map(String).join(' '));
+    },
+    child: () => logger,
+  };
   const app = new App({ logger });
   provideEvents(app);
   provideGateway(app);
@@ -106,12 +123,21 @@ async function world(
   const root = app.bind({ provide });
   root.provide.use(storage, {} as never);
   root.provide.use(processService, {} as never);
+  const pages = pageHost();
+  cleanups.push(() => pages.dispose());
+  if (webui) root.provide.use(webuiServer, pages.service);
   const url = `ws://127.0.0.1:${port}`;
   await app.plugin(memoryInMemoryPlugin);
   await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: connections(url) })]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
-  return { lines, url };
+  const adapter = () => app.bind({ services }).services.use.get(platform) as OneBotAdapter;
+  return { lines, errors, url, pages, adapter };
 }
+
+/** 适配器在 PlatformAdapter 之外交出的账号动作 */
+type OneBotAdapter = PlatformAdapter & {
+  callActionAs(selfId: string, action: string, params: Record<string, unknown>): Promise<unknown>;
+};
 
 describe('onebot 连接鉴权', () => {
   it('填了 accessToken 的连接在握手请求头里带 Authorization: Bearer <token>，没填的不带', async () => {
@@ -282,5 +308,118 @@ describe('onebot 连接鉴权', () => {
     });
     await until(() => w.lines.some(line => line.startsWith('OneBot 连接断开')), '连接断开');
     expect(w.lines.filter(line => line.includes('实现端报错'))).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════
+// 协议为 auto、连接开着而两种探测（v11 的 get_version_info、v12 的 get_version）都没得出结果：协议待定，不按 v11。这条连接
+// 不算在线（报连接中），不处理事件，发送与账号动作都报连接不可用；记一条 error，「需要处理」里发一条提示，不为此断开。
+// 下一条连接再探，探出之后定下协议、算在线，撤回提示。配置里写明协议的不探测。网页服务不在时不发提示，别的照常。
+// ════════════════════════════════════════════════════════════
+
+/** 实现端：answer 给出数据的动作回成功，别的回失败（不支持）；received 记下收到的动作 */
+const implementation = (received: string[], answer: (action: string) => unknown) => (socket: WsSocket) => {
+  socket.on('message', raw => {
+    const { action, echo } = JSON.parse(String(raw)) as { action: string; echo: string };
+    received.push(action);
+    const data = answer(action);
+    socket.send(
+      JSON.stringify(
+        data === undefined
+          ? { status: 'failed', retcode: 10002, data: null, message: 'unsupported', echo }
+          : { status: 'ok', retcode: 0, data, message: '', echo },
+      ),
+    );
+  });
+};
+const undetected = (url: string) =>
+  `OneBot 协议版本自动检测失败: ${url}，实现端对 get_version_info 与 get_version 都没给出结果，这条连接不提供服务；` +
+  '检查实现端，或在配置里给这条连接写明协议 v11 或 v12。下次连上时再探';
+
+describe('onebot 协议为 auto、两种探测都没得出结果', () => {
+  it('协议待定：不算在线，账号动作报连接不可用、不发给实现端；记一条 error，「需要处理」里有提示，不按 v11', async () => {
+    const received: string[] = [];
+    const w = await world(
+      url => [{ url, selfId: '10001' }],
+      { onConnection: implementation(received, () => undefined) },
+      { webui: true },
+    );
+    await until(() => w.errors.length > 0, '记下探测失败');
+    expect(w.errors).toEqual([undetected(w.url)]);
+    expect(w.lines.filter(line => line.includes('默认使用 v11'))).toEqual([]);
+    expect(w.adapter().getConnections()).toMatchObject([{ status: 'connecting', detail: { protocol: 'unknown' } }]);
+    await expect(w.adapter().callActionAs('10001', 'get_group_list', {})).rejects.toThrow('OneBot 连接不可用');
+    expect(received).toEqual(['get_version_info', 'get_version']);
+    expect(toSource(w.pages.notices())).toEqual([
+      expect.objectContaining({
+        id: 'protocol-undetected:0',
+        level: 'error',
+        title: `OneBot 连接 ${w.url} 认不出协议版本`,
+        detail:
+          '实现端对 v11 的 get_version_info 与 v12 的 get_version 都没给出结果，这条连接不提供服务。检查实现端是否正常，' +
+          '或在配置里给这条连接写明协议 v11 或 v12；下次连上时会再探。',
+        open: 'config',
+      }),
+    ]);
+  });
+
+  it('下一条连接再探：探出之后定下协议、算在线，撤回提示', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanups.push(() => void vi.useRealTimers());
+    const sockets: WsSocket[] = [];
+    const w = await world(
+      url => [{ url }],
+      {
+        onConnection: socket => {
+          sockets.push(socket);
+          // 第一条连接什么都回失败；之后连上的是 v11 实现
+          const first = sockets.length === 1;
+          implementation([], action =>
+            first
+              ? undefined
+              : action === 'get_version_info'
+                ? { app_name: 'zz', protocol_version: 'v11' }
+                : action === 'get_login_info'
+                  ? { user_id: 10001, nickname: 'zz-bot' }
+                  : undefined,
+          )(socket);
+        },
+      },
+      { webui: true },
+    );
+    await until(() => w.errors.length > 0, '首连探测失败');
+    expect(w.pages.notices()).toHaveLength(1);
+    sockets[0].close();
+    await until(() => w.lines.some(line => line.startsWith('OneBot 连接断开')), '首连断开');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await until(() => w.lines.includes(`OneBot 协议版本: v11 (${w.url})`), '重连后探出 v11');
+    expect(w.adapter().getConnections()).toMatchObject([{ status: 'online', detail: { protocol: 'v11' } }]);
+    expect(w.pages.notices()).toEqual([]);
+  });
+
+  it('配置里写明协议的不探测：连上就算在线，没有 error 与提示', async () => {
+    const received: string[] = [];
+    const w = await world(
+      url => [{ url, protocol: 'v12' }],
+      {
+        onConnection: implementation(received, action =>
+          action === 'get_self_info' ? { user_id: '10001', user_name: 'zz-bot' } : undefined,
+        ),
+      },
+      { webui: true },
+    );
+    await until(() => received.includes('get_self_info'), '取 self info');
+    expect(received).toEqual(['get_self_info']);
+    expect(w.adapter().getConnections()).toMatchObject([{ status: 'online', detail: { protocol: 'v12' } }]);
+    expect(w.errors).toEqual([]);
+    expect(w.pages.notices()).toEqual([]);
+  });
+
+  it('网页服务不在：不发提示，照样记 error、不算在线', async () => {
+    const w = await world(url => [{ url }], { onConnection: implementation([], () => undefined) });
+    await until(() => w.errors.length > 0, '记下探测失败');
+    expect(w.errors).toEqual([undetected(w.url)]);
+    expect(w.adapter().getConnections()).toMatchObject([{ status: 'connecting' }]);
+    expect(w.pages.notices()).toEqual([]);
   });
 });

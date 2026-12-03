@@ -48,7 +48,8 @@
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-gateway": "workspace:>=0.11.1 <1.0.0",
-    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0"
+    "@aalis/api-session-manager": "workspace:>=0.14.1 <1.0.0",
+    "@aalis/api-webui": "workspace:>=0.15.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -82,7 +83,8 @@
         "i18n",
         "llm",
         "media",
-        "message-archive"
+        "message-archive",
+        "webui-server"
       ],
       "provides": [
         "platform"

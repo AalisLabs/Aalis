@@ -34,6 +34,7 @@ export default definePlugin({
     hooks: optional(hooks),
     i18n: optional(i18n),
     services,                       // 取宿主身份：同一个宿主里的实例共用收到的附件的登记
+    webui: optional(webuiServer),   // 协议设成自动、探测没得出结果时在「需要处理」里提示
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -89,7 +90,7 @@ export default definePlugin({
 
 - **v11**: `post_type`/`message_type`，ID 为 number 类型，`send_private_msg`/`send_group_msg`
 - **v12**: `type`/`detail_type`，ID 为 string 类型，统一 `send_message`，支持 channel/guild
-- **auto**: 连接建立后主动探测，先调用 v11 的 `get_version_info`，成功即采用 v11；失败再调用 v12 的 `get_version`，成功则采用 v12；连接还在而两者都失败时回退为 v11。探测途中连接断开（如实现端回完拒绝回执就断开）时不定下协议，下次连上重新探测。协议确定前收到的事件会被丢弃
+- **auto**: 连接建立后主动探测，先调用 v11 的 `get_version_info`，成功即采用 v11；失败再调用 v12 的 `get_version`，成功则采用 v12。协议确定之前这条连接不算在线（连接列表里是 `connecting`），收到的事件丢弃，发消息与按账号调的动作（`callActionAs` 等）报连接不可用。连接还在而两者都没得出结果时协议保持待定，不为此断开：记一条 error，并在 WebUI 的「需要处理」里提示检查实现端，或在配置里给这条连接写明 `protocol`（`v11` 或 `v12`）；网页服务不在时没有这条提示（晚上线的，上线后补上），别的照常。下一条连接（实现端断开、心跳超时之后重连）重新探测，探出之后算在线、撤回提示。探测途中连接断开（如实现端回完拒绝回执就断开）时同样不定下协议，下次连上重新探测
 
 出站消息带 `replyTo`（被引用消息的平台消息 id，见 [schema-message](../api/schema-message.md#outgoingmessage)）时，只给第一条分条加引用段：v11 写作 `{ type: 'reply', data: { id } }`（id 能转成数字的按数字给），v12 写作 `{ type: 'reply', data: { message_id } }`；正文里模型自己写了 `<reply id>` 标记的，以它为准，不加第二个。现在只有 plugin-agent 回复后台任务的结束通知时带它，引用发起那次工具调用的消息。
 

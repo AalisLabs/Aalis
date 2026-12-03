@@ -75,9 +75,11 @@ async function world(...accessTokens: Array<string | undefined>) {
   const loaded = Promise.all([
     app.plugin(contributionsPlugin),
     app.plugin(onebot, {
+      // 写明协议：连上就算在线，不等探测（服务端不回任何动作，协议设成自动时探不出、一直不算在线）
       connections: (accessTokens.length > 0 ? accessTokens : [undefined]).map(accessToken => ({
         url: `ws://127.0.0.1:${wss.address().port}`,
         accessToken,
+        protocol: 'v11',
       })),
     }),
     app.plugin(slow),

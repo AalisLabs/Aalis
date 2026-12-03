@@ -153,7 +153,6 @@ export default defineLocale<Source>()({
   noConnection: 'no matching connection',
   connectionStatus: 'status={status}',
   wsEmpty: 'ws is empty',
-  protocolNotReady: 'protocol not initialized',
   v12NoFile: 'OneBot v12 connections do not support file attachments',
   typeNoFile: 'Session type {type} does not support file attachments',
   notSentFrom: 'Not sent from message {from} onward',
@@ -162,4 +161,7 @@ export default defineLocale<Source>()({
   unconfirmed:
     'Sent but not confirmed (the result is unknown and it may already have been delivered, so do not resend): {items, list}',
   nothingToSend: 'There is nothing to send',
+  protocolUndetectedTitle: 'The OneBot connection {url} cannot tell its protocol version',
+  protocolUndetectedDetail:
+    'The implementation gave no result for either the v11 get_version_info or the v12 get_version, so this connection provides no service. Check that the implementation is working, or set the protocol of this connection to v11 or v12 in the configuration; it is probed again on the next connection.',
 });

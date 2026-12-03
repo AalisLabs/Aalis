@@ -13,6 +13,7 @@ import { type PlatformAdapter, type PlatformConnection, platform, type SessionTy
 import { processService } from '@aalis/api-process';
 import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
+import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import {
   type BoundOf,
   config,
@@ -279,6 +280,8 @@ interface ConnectionState {
   selfId?: string;
   selfNickname?: string;
   protocol?: OneBotProtocol;
+  /** 协议设成自动、探测没得出结果时发的提示，探出之后撤回 */
+  protocolNotice?: NoticeHandle;
   reconnectTimer?: ReturnType<typeof setTimeout>;
   heartbeatTimer?: ReturnType<typeof setInterval>;
   lastPong: number;
@@ -610,6 +613,8 @@ const uses = {
   i18n: optional(i18n),
   /** 取宿主身份：同一个宿主里的实例共用收到的附件的登记 */
   services,
+  /** 协议设成自动、探测没得出结果时在「需要处理」里提示；缺席时不提示，别的照常 */
+  webui: optional(webuiServer),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -1177,14 +1182,13 @@ function runAdapter(caps: Caps): void {
 
     const state = findStateBySelfId(address.selfId);
     if (!state || state.status !== 'online' || !state.ws || !state.protocol) {
-      // 经路由与出站认领到这里的账号都是本实例的；账号不属于任何实例的会话没有适配器认领，在路由处报错
+      // 经路由与出站认领到这里的账号都是本实例的；账号不属于任何实例的会话没有适配器认领，在路由处报错。在线的协议都已定下
+      // （协议定下之前不算在线），这里在线时缺的只会是 ws
       const reason = !state
         ? t('noConnection')
         : state.status !== 'online'
           ? t('connectionStatus', { status: state.status })
-          : !state.ws
-            ? t('wsEmpty')
-            : t('protocolNotReady');
+          : t('wsEmpty');
       throw new TextError(t('connectionDownBecause', { selfId: address.selfId ?? '?', reason }));
     }
 
@@ -1554,7 +1558,8 @@ function runAdapter(caps: Caps): void {
 
     ws.on('open', () => {
       clearTimeout(connectTimer);
-      state.status = 'online';
+      // 协议未定（设成自动、还没探出）的不算在线：探出之后才算（见 onConnected）
+      if (state.protocol) state.status = 'online';
       state.lastPong = Date.now();
       logger.use.info(`OneBot 已连接: ${state.config.url}`);
 
@@ -1662,12 +1667,30 @@ function runAdapter(caps: Caps): void {
     if (!state.protocol) {
       const ws = state.ws;
       const detected = await detectProtocol(state);
-      // 检测途中这条连接断了（如实现端回完拒绝回执就断开）：检测失败只因连接已关，不据此定成 v11，下次连上重新检测。
+      // 检测途中这条连接断了（如实现端回完拒绝回执就断开）：检测失败只因连接已关，不据此定协议，下次连上重新检测。
       // state.ws 只在这条连接关闭之后才换成新连接，看它还开着就够
       if (ws?.readyState !== WebSocket.OPEN) return;
-      // 连接还在、两种都不认：按更常见的 v11
-      if (!detected) logger.use.warn('OneBot 版本自动检测失败，默认使用 v11 协议');
-      state.protocol = detected ?? protocolV11;
+      // 连接还在、两种都没得出结果：协议待定，这条连接不提供服务（不算在线、不处理事件，发送与账号动作报连接不可用），不为此
+      // 断开，下一条连接再探
+      if (!detected) {
+        const { url } = state.config;
+        logger.use.error(
+          `OneBot 协议版本自动检测失败: ${url}，实现端对 get_version_info 与 get_version 都没给出结果，这条连接不提供服务；` +
+            '检查实现端，或在配置里给这条连接写明协议 v11 或 v12。下次连上时再探',
+        );
+        state.protocolNotice ??= caps.webui.use.notify({
+          id: `protocol-undetected:${states.indexOf(state)}`,
+          level: 'error',
+          title: t('protocolUndetectedTitle', { url }),
+          detail: t('protocolUndetectedDetail'),
+          open: 'config',
+        });
+        return;
+      }
+      state.protocol = detected;
+      state.status = 'online';
+      state.protocolNotice?.clear();
+      state.protocolNotice = undefined;
       logger.use.info(`OneBot 协议版本: ${state.protocol.version} (${state.config.url})`);
     }
 

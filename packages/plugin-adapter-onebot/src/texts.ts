@@ -1,7 +1,7 @@
 // 本插件自己的原文字典：显示名与配置项，平台通知、请求事件合成的入站与戳一戳、群文件上传转成的入站给人看的那句（写给模型的
 // 正文另带 [notice/…]、处理办法与工具用法），三个平台类型的显示名，/clear 的附件类型显示名、清理收发附件与转发原文的回执，
-// 摘要模型在长度上限处停下时合并转发摘要末尾的标记，与投递失败的原因（两用：时间线与历史按读者的语言，发附件的工具取原文
-// 给模型）
+// 摘要模型在长度上限处停下时合并转发摘要末尾的标记，投递失败的原因（两用：时间线与历史按读者的语言，发附件的工具取原文
+// 给模型），与协议设成自动、探测没得出结果时「需要处理」里的提示
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -150,7 +150,6 @@ const SOURCE = {
   noConnection: '未找到对应连接',
   connectionStatus: '状态={status}',
   wsEmpty: 'ws 为空',
-  protocolNotReady: '协议未初始化',
   v12NoFile: 'OneBot v12 连接不支持文件附件',
   typeNoFile: '会话类型 {type} 不支持文件附件',
   notSentFrom: '从第 {from} 条起没发出',
@@ -158,6 +157,9 @@ const SOURCE = {
   unconfirmedFile: '文件 {name}',
   unconfirmed: '已发出但没等到确认，结果未知，可能已经送达，不要重发：{items, list}',
   nothingToSend: '没有可发送的内容',
+  protocolUndetectedTitle: 'OneBot 连接 {url} 认不出协议版本',
+  protocolUndetectedDetail:
+    '实现端对 v11 的 get_version_info 与 v12 的 get_version 都没给出结果，这条连接不提供服务。检查实现端是否正常，或在配置里给这条连接写明协议 v11 或 v12；下次连上时会再探。',
 } as const;
 export type Source = typeof SOURCE;
 
