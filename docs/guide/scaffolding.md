@@ -221,6 +221,20 @@ npm run build
 
 `--yes` / `-y` 跳过全部，取上表默认（即只生成 tool 扩展点，原文语言取终端的显示语言）。yes/no 输入兼容 `y/yes/true/1` 与 `n/no/false/0`。
 
+### 放进数据目录，不装进项目
+
+插件也可以直接生成在数据目录的 `self/plugins/` 下，不写进项目的依赖。宿主监听这个目录：构建出入口后自动装载，再构建时重新导入，删掉文件夹时卸下。
+
+```bash
+cd <数据目录>/self/plugins
+npm create aalis-plugin@latest my-plugin -- --yes
+cd my-plugin
+npm install
+npm run build
+```
+
+包里的 `@aalis/*` 解析到宿主那一份，装了也只用作类型；别的依赖装在这个文件夹里。只支持 ES 模块，经符号链接落到这个目录之外的不装。装载规则见 [runtime 文档](../architecture/runtime.md)的「数据目录里的插件包」一节。
+
 ### 生成了什么（插件骨架）
 
 ```

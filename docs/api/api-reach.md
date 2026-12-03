@@ -151,7 +151,7 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 **持久化与自动执行落点**（`landing`）：
 
-- 数据目录的 `self/` 整个（目录本身也算）：人设、技能等存下来就会自己生效的内容。写它按落点判：不问就能写全机的档位照写并记审计，其余有本地效果的档位要问；
+- 数据目录的 `self/` 整个（目录本身也算）：人设、技能等存下来就会自己生效的内容，以及 `self/plugins/` 里她写的插件（宿主当代码装载；在里面建指向外面的符号链接同样是写这里，链到外面的包宿主不装）。写它按落点判：不问就能写全机的档位照写并记审计，其余有本地效果的档位要问；
 - git：`.git` 本身（目录形式的，与子模块工作树里文件形式的），它里面的 `hooks/**`、`config`、`config.worktree`、`commondir`（git 把它指向的目录当共用目录，配置与钩子都从那里取）、整棵 `modules/**`（子模块的名字可以带斜杠、可以嵌套，按目录名列不全），`worktrees` 与 `worktrees/<名>` 这两级目录本身及其下的 `config.worktree`、`commondir`。代价是沙箱里的 `git worktree add`、`git worktree prune` 与子模块的拉取、检出写不了这些地方，要宿主执行。伪装裸仓库的 `HEAD` 与不叫 `.git` 的 git 目录由触及按它的 git 目录补上（见上文「这份触及的落点」）；
 - shell 与登录：各 shell 的 rc 与 profile 文件、`~/.config/fish`、`~/.ssh`、`~/.gitconfig`、`~/.config/git`；macOS 的 `~/Library/LaunchAgents`，Linux 的 `~/.config/systemd/user` 与 `~/.config/autostart`；
 - 项目里会被工具自动执行的配置：`.envrc`、`.vscode/tasks.json`、`.vscode/settings.json`、`*.code-workspace`、`.husky/**`、`.pre-commit-config.yaml`，以及其他代理与编辑器的可执行配置（`.claude/settings.json`、`.claude/settings.local.json`、`.mcp.json`、`.cursor/` 下的 `hooks.json` 等五个、`.codex/` 下的 `config.toml`、`rules/` 与 hooks）；

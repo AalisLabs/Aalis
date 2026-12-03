@@ -26,9 +26,10 @@ describe('宿主控制面', () => {
       [`${PATHS.places}/onebot/group/20001/a.md`, false],
       [PATHS.places, false],
       [`${PATHS.tmp}/sessions/7331/x`, false],
-      // self 不在控制面里，归落点（见下文「self」）
+      // self 不在控制面里，归落点（见下文「self」）；她写的插件也在里面，宿主当代码装载，写它要批而不是一律拒
       [`${PATHS.self}/skills/s/SKILL.md`, false],
       [`${PATHS.self}/persona/default.yaml`, false],
+      [`${PATHS.self}/plugins/zz/dist/index.js`, false],
       ['/opt/aalis/node_modules/@aalis/core/dist/index.js', true],
       ['/opt/aalis/dist/index.js', true],
       ['/opt/aalis/packages/core/dist/index.js', true],
@@ -259,11 +260,13 @@ describe('持久化与自动执行落点', () => {
     );
   });
 
-  it('self：整个目录都是落点（存下来就会自己生效的内容），目录本身也算', () => {
+  it('self：整个目录都是落点（存下来就会自己生效的内容，含宿主当代码装载的她写的插件），目录本身也算', () => {
     expectHits('landing', [
       [PATHS.self, true],
       [`${PATHS.self}/skills/s/SKILL.md`, true],
       [`${PATHS.self}/persona/default.yaml`, true],
+      [`${PATHS.self}/plugins`, true],
+      [`${PATHS.self}/plugins/zz/dist/index.js`, true],
       [`${PATHS.self}/zz-new/x`, true],
       [`${PATHS.data}/selfie/x`, false],
     ]);

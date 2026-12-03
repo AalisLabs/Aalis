@@ -244,7 +244,7 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
         : []),
     ],
     landing: [
-      // self：存下来就会自己生效的内容（人设、技能等），整个目录都算
+      // self：存下来就会自己生效的内容（人设、技能，以及宿主当代码装载的 self/plugins 里她写的插件），整个目录都算
       { path: paths.self },
       // git：.git 本身（子模块工作树里文件形式的也是），与它里面的落点
       named(`\\.git($|/${GIT_DIR_LANDING})`),
