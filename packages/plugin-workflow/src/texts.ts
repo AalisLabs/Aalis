@@ -2,7 +2,8 @@
 // 回执与报错（删不掉定义文件的报错与 workflow_remove 共用，工具取原文），运行的错误原因（节点失败与各节点自己的原因）、定义
 // 校验不过的原因与新定义要写的文件被另一条定义占用的报错（与 workflow_define 共用，工具取原文）、运行的状态、「立即运行」没有
 // 成功的报错，保存与启停的回执和 once 记录读不出时的附注（附注与 workflow_define 共用，工具取原文），定义的 event 触发器订阅
-// 不可作触发源的事件时的报错，定义表的定义者一列，运行表的「取消运行」、它的确认与回执，以及进程退出时中断的运行的错误原因
+// 不可作触发源的事件时的报错，定义表状态一列的「触发源不可用」（原因取触发器校验不过的那一句），定义表的定义者一列，运行表的
+// 「取消运行」、它的确认与回执，以及进程退出时中断的运行的错误原因
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -47,6 +48,7 @@ const SOURCE = {
   definitions: '定义',
   stateEnabled: '启用',
   stateDisabled: '停用',
+  stateTriggerUnavailable: '触发源不可用：{reason}',
   runs24h: '24 小时运行',
   failures24h: '24 小时失败',
   noWorkflows: '还没有工作流',

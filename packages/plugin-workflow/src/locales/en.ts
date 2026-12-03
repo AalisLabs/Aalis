@@ -45,6 +45,7 @@ export default defineLocale<Source>()({
   definitions: 'Definitions',
   stateEnabled: 'Enabled',
   stateDisabled: 'Disabled',
+  stateTriggerUnavailable: 'Trigger source unavailable: {reason}',
   runs24h: 'Runs in 24 hours',
   failures24h: 'Failures in 24 hours',
   noWorkflows: 'No workflows yet',

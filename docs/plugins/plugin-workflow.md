@@ -59,11 +59,13 @@ export default definePlugin({
 | `event` | `event`, `filter?` | 订阅指定事件；`filter` 的每个键须与事件第一个参数的同名顶层字段严格相等；事件参数数组以运行变量 `args` 注入 |
 | `manual` | — | 不注册触发器，仅手动运行 |
 
-启用的定义 `cron`、`interval`、`once` 写错的，定义时直接报错、不保存，错误写明原因：`cron` 的表达式交 `cron-engine` 校验；`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数（间隔交给定时器，超过 2^31-1 毫秒会溢出成每毫秒触发一次）；`once` 的 `runAt` 解析不了。`workflow_define` 回 `error`，工作流页「新建或覆盖」「启用」与编排服务的 `defineWorkflow` 报错。停用的定义（`enabled: false`）不注册触发器，不校验它，启用时再校验：触发器写错的定义照常能「停用」。已在 `defsDir` 里的定义照常载入、照旧注册触发器：订阅不上的（`cron` 无效、`interval` 的 `seconds` 不是数或超过上限、`once` 的 `runAt` 解析不了）记一条警告、不触发。
+启用的定义 `cron`、`interval`、`once` 写错的，定义时直接报错、不保存，错误写明原因：`cron` 的表达式交 `cron-engine` 校验；`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数（间隔交给定时器，超过 2^31-1 毫秒会溢出成每毫秒触发一次）；`once` 的 `runAt` 解析不了。`workflow_define` 回 `error`，工作流页「新建或覆盖」「启用」与编排服务的 `defineWorkflow` 报错。停用的定义（`enabled: false`）不注册触发器，不校验它，启用时再校验。已在 `defsDir` 里的定义照常载入，文件不改；启用着的、触发器写错的（与定义时拒收同一条规则，含下文订阅不可作触发源的事件的）不注册触发器、不会触发，记一条警告，写明是哪个定义、原因，要改掉触发器重新保存或删掉。
 
 `event` 触发器不接受负载带会话内容（会话 id、平台、正文等）的事件：消息与回复（`inbound:message`、`inbound:message:archived`、`assistant:message:archived`、`message-archive:written`、`outbound:message`、`outbound:delivered`、`outbound:stream`），工具调用的参数、结果与输出（`tool:execute`、`tool:output`、`background:changed`），审批（`approval:created`、`approval:settled`），附件的识别结果（`media:processed`），待办（`todo:updated`），会话档案（`session:created`、`session:updated`、`session:completed`），会话的活动（`token:usage`、`token:request`、`agent:queue`、`llm:usage`、`gateway:phase:done`、`memory:messages-deleted`、`memory:messages-rewritten`、`history:changed`、`session:step`、`session:deleted`），以及 `trigger:fired` 与编排自己的运行事件（`workflow:run:start`、`workflow:run:done`、`workflow:run:error`、`workflow:node:done`）。编排按定义者的身份运行（见下文「定义者与运行身份」），事件参数插值进 `tool` 节点的参数、`agent` 节点的指令或 `send-message` 节点的正文时，内容里不可信的部分就以定义者的身份下达，转发到别的会话还会造成跨会话泄露；单是会话 id 也让订阅者看出别人的私聊在活动。
 
-定义订阅这些事件的编排时直接报错、不保存，错误写明是哪个事件：`workflow_define` 回 `error`，工作流页「新建或覆盖」与编排服务的 `defineWorkflow` 报错。已在 `defsDir` 里的这类定义照常载入，触发器不注册，文件不改；启用着的记一条警告，写明要改掉触发器重新保存或删掉；工作流页的「启用」会重写定义文件，与定义走同一条规则，对它同样报错；「停用」照常（停用的定义不注册触发器）。这里只列第一方声明的事件。第三方插件声明的事件照常可以订阅，负载带会话内容的也一样，声明它的插件拦不住，由定义编排的人按插件的说明自己判断。
+定义订阅这些事件的编排时直接报错、不保存，错误写明是哪个事件：`workflow_define` 回 `error`，工作流页「新建或覆盖」与编排服务的 `defineWorkflow` 报错。已在 `defsDir` 里的这类定义按上文同一条规则：照常载入，触发器不注册，文件不改，启用着的记一条警告。这里只列第一方声明的事件。第三方插件声明的事件照常可以订阅，负载带会话内容的也一样，声明它的插件拦不住，由定义编排的人按插件的说明自己判断。
+
+工作流页上，触发器写错的定义（不注册、不会触发）状态写「触发源不可用」与原因（定义时报的那一句），停用了的也一样；行上没有「启用」「停用」，要改掉触发器经「新建或覆盖」重新保存，或删掉它。写错按定义时拒收的同一条规则判：`cron` 的表达式无效，`interval` 的 `seconds` 不是大于 0、不超过 2147483 的数，`once` 的 `runAt` 解析不了，`event` 订阅上面这些不可作触发源的事件。
 
 由 plugin-scheduler 的定时任务触发编排，两条路的现状：
 
@@ -165,7 +167,7 @@ nodes:
 WebUI 插件详情里的「工作流」页（`key: 'workflows'`）：
 
 - 概况：定义数、启用数、24 小时内的运行与失败次数（失败不含已取消的）；
-- 定义表：ID、名称、触发、节点数、状态（启用或停用）、定义者（没有定义者的写「匿名」）、描述。选中一个，详情里显示它的 YAML。行动作「立即运行」（运行没有成功时回错误与原因）、「启用」「停用」（按当前状态显示其一，改写磁盘上的定义）、「删除」（确认框，连同磁盘上的定义文件；不存在时回错误）；
+- 定义表：ID、名称、触发、节点数、状态（启用、停用，或触发器写错的写「触发源不可用」与原因，见上文「触发器」）、定义者（没有定义者的写「匿名」）、描述。选中一个，详情里显示它的 YAML。行动作「立即运行」（运行没有成功时回错误与原因）、「启用」「停用」（按当前状态显示其一，改写磁盘上的定义；触发源不可用的两个都没有）、「删除」（确认框，连同磁盘上的定义文件；不存在时回错误）；
 - 最近运行表：工作流、状态、触发来源、开始时间、用时、错误与运行 ID，列最近 50 次，更早而还在跑的接在后面。在跑的运行有行动作「取消运行」（确认框；调编排服务的 `cancelRun`，各节点怎么停见 [workflow 服务](../services/workflow.md#_7-边界与注意事项)「取消打断阻塞中的节点」）：记录留在运行历史里、状态为「已取消」；已结束的运行没有这个按钮，页面没刷新、运行已经结束时点了回「这次运行已经结束」。进程没有正常退出（崩溃、被强行结束）时还在跑的运行，下次载入运行历史时是「已取消」，错误写「进程退出时中断」，用时写「—」；
 - 「新建或覆盖」：带输入的动作，粘贴完整 YAML，可选不写入磁盘。
 

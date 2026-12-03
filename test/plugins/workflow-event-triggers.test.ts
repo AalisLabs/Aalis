@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
-import { type WorkflowDef, type WorkflowService, workflow } from '../../packages/api-workflow/src/index.js';
+import {
+  type TriggerSpec,
+  type WorkflowDef,
+  type WorkflowService,
+  workflow,
+} from '../../packages/api-workflow/src/index.js';
 import { App, type Logger, LogHub, provide, services } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
@@ -20,8 +25,9 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// event 触发器不订阅不可作触发源的事件：注册时记一条 warn，不碰事件总线；别的事件照常订阅。哪些事件不可作触发源由
-// test/architecture/event-trigger-sources.test.ts 守。直接驱动 TriggerManager，事件总线只记下订阅了什么。
+// 触发器写错的（触发器校验给得出原因的，如订阅不可作触发源的事件）注册时记一条 warn，不碰事件总线；写对的照常订阅。哪些事件不可
+// 作触发源由 test/architecture/event-trigger-sources.test.ts 守。直接驱动 TriggerManager，触发器校验只拒 inbound:message，事件总线
+// 只记下订阅了什么。
 // ════════════════════════════════════════════════════════════
 
 function manager() {
@@ -34,8 +40,10 @@ function manager() {
       return () => {};
     },
   };
+  const triggerError = (trigger: TriggerSpec) =>
+    trigger.type === 'event' && trigger.event === 'inbound:message' ? '<原因>' : null;
   const triggers = new TriggerManager(
-    { cronEngine: ref(), events: events as never, logger, signal: new AbortController().signal },
+    { cronEngine: ref(), events: events as never, logger, signal: new AbortController().signal, triggerError },
     () => {},
     {
       onceLedgerReadable: () => true,
@@ -53,14 +61,16 @@ const onEvent = (event: string): WorkflowDef => ({
 });
 
 describe('event 触发器订阅的事件', () => {
-  it('不可作触发源的事件：不订阅，记 warn', () => {
+  it('触发器校验给得出原因的：不订阅，记一条 warn，写明哪个定义、原因与怎么办', () => {
     const { triggers, subscribed, warnings } = manager();
     triggers.register(onEvent('inbound:message'));
     expect(subscribed).toEqual([]);
-    expect(warnings).toHaveLength(1);
+    expect(warnings).toEqual([
+      'workflow "zz-wf" 的触发器写错了，不注册、不会触发：<原因>；改掉触发器重新保存，或删掉这个定义',
+    ]);
   });
 
-  it('别的事件照常订阅', () => {
+  it('校验通过的照常订阅', () => {
     const { triggers, subscribed, warnings } = manager();
     triggers.register(onEvent('scheduler:job:done'));
     expect(subscribed).toEqual(['scheduler:job:done']);
@@ -70,7 +80,7 @@ describe('event 触发器订阅的事件', () => {
 
 // ════════════════════════════════════════════════════════════
 // 定义时就拒：订阅不可作触发源的事件的定义，经 workflow_define、工作流页「新建或覆盖」与编排服务的 defineWorkflow 都报错、
-// 写明哪个事件与原因，不保存；已在定义目录里的照常载入，触发器不注册、记 warn 写明怎么办，文件不动。
+// 写明哪个事件与原因，不保存；已在定义目录里的照常载入，触发器不注册、记 warn 写明怎么办，文件不动，工作流页上写触发源不可用。
 // 真 storage-local + 真 tools + webui-server 的真实登记表。
 // ════════════════════════════════════════════════════════════
 
@@ -170,7 +180,7 @@ describe('订阅不可作触发源的事件的定义', () => {
     const { svc } = await boot();
     expect(svc.getWorkflow('zz-wf')).toBeDefined();
     expect(warnings).toContainEqual(
-      expect.stringMatching(/"zz-wf" 的 event 触发器订阅的 "inbound:message".*；改掉触发器重新保存，或删掉这个定义$/),
+      `workflow "zz-wf" 的触发器写错了，不注册、不会触发：${REFUSED}；改掉触发器重新保存，或删掉这个定义`,
     );
     expect(readFileSync(defFile(), 'utf8')).toBe(BLOCKED_YAML);
     expect(toSource(await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-wf' }))).toEqual({
@@ -183,5 +193,25 @@ describe('订阅不可作触发源的事件的定义', () => {
       body: { error: REFUSED },
     });
     expect(svc.getWorkflow('zz-wf')?.enabled).toBe(false);
+  });
+
+  it('已在定义目录里的：工作流页的状态写触发源不可用与原因，行上不出启用、停用，停用了的同样；订阅别的事件的照常', async () => {
+    writeFileSync(defFile(), BLOCKED_YAML);
+    writeFileSync(
+      join(base, 'workspace', 'workflows', 'zz-ok.yaml'),
+      BLOCKED_YAML.replace('zz-wf', 'zz-ok').replace('inbound:message', 'scheduler:job:done'),
+    );
+    await boot();
+    const rows = async () => toSource(await pages.data('workflows', 'workflows'));
+    const unavailable = expect.objectContaining({
+      id: 'zz-wf',
+      status: { text: `触发源不可用：${REFUSED}`, state: 'attention' },
+      enabled: false,
+      disabled: false,
+    });
+    const usable = expect.objectContaining({ id: 'zz-ok', status: { text: '启用' }, enabled: true, disabled: false });
+    expect(await rows()).toEqual(expect.arrayContaining([unavailable, usable]));
+    await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-wf' });
+    expect(await rows()).toEqual(expect.arrayContaining([unavailable, usable]));
   });
 });

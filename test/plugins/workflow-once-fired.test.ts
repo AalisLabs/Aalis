@@ -219,6 +219,8 @@ function onceManager(fired: string[], ledger: Map<string, number>): TriggerManag
     events: { on: unusable('事件总线'), emit: unusable('事件总线') },
     logger: noopLogger,
     signal: new AbortController().signal,
+    // 这里的 runAt 都写对了：触发器校验一律放行
+    triggerError: () => null,
   };
   return new TriggerManager(
     caps,

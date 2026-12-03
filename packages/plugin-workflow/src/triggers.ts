@@ -9,8 +9,9 @@
 
 import type { CronEngine } from '@aalis/api-cron-engine';
 import type { Events } from '@aalis/api-events';
-import type { WorkflowDef } from '@aalis/api-workflow';
+import type { TriggerSpec, WorkflowDef } from '@aalis/api-workflow';
 import type { Logger, ServiceSelection } from '@aalis/core';
+import { type TextRef, toSource } from '@aalis/schema-i18n';
 
 // event 触发器不订阅的事件：负载带会话内容（会话 id、平台、正文等）。编排按定义者的身份运行，事件参数作为运行变量插值进 tool
 // 节点的参数、agent 节点的指令与 send-message 的正文，内容里不可信的部分就以定义者的身份下达；转发到任意 sessionId，又是跨会话
@@ -90,6 +91,8 @@ export interface TriggerCaps {
    * define 里 await 保存期间被拆卸的），那时再挂的触发器没人撤，卸载后照样按时触发
    */
   signal: AbortSignal;
+  /** 触发器写错的原因，与定义时拒收同一个判法（见 index.ts）；写对的为 null */
+  triggerError(trigger: TriggerSpec): string | TextRef | null;
 }
 
 export class TriggerManager {
@@ -97,6 +100,7 @@ export class TriggerManager {
   private events: Events;
   private logger: Logger;
   private signal: AbortSignal;
+  private triggerError: TriggerCaps['triggerError'];
   private fire: FireFn;
   private once: OnceLedger;
 
@@ -109,14 +113,25 @@ export class TriggerManager {
     this.events = caps.events;
     this.logger = caps.logger;
     this.signal = caps.signal;
+    this.triggerError = caps.triggerError;
     this.fire = fire;
     this.once = once;
   }
 
-  /** 注册一个 workflow 的触发器；幂等，重复注册先 unregister。开始关之后不再注册 */
+  /**
+   * 注册一个 workflow 的触发器；幂等，重复注册先 unregister。开始关之后不再注册。触发器写错的不注册、记一条 warn：定义时同一条
+   * 规则已经拒收，走到这里的是从定义目录载入的
+   */
   register(def: WorkflowDef): void {
     this.unregister(def.id);
     if (this.signal.aborted || def.enabled === false) return;
+    const reason = this.triggerError(def.trigger);
+    if (reason !== null) {
+      this.logger.warn(
+        `workflow "${def.id}" 的触发器写错了，不注册、不会触发：${toSource(reason)}；改掉触发器重新保存，或删掉这个定义`,
+      );
+      return;
+    }
     const t = def.trigger;
     switch (t.type) {
       case 'cron': {
@@ -162,10 +177,6 @@ export class TriggerManager {
           break;
         }
         const targetMs = Date.parse(t.runAt);
-        if (!Number.isFinite(targetMs)) {
-          this.logger.warn(`workflow ${def.id} once.runAt 无法解析: ${t.runAt}`);
-          break;
-        }
         // 先记录再触发；已有记录的不再触发
         const fireOnce = () => {
           if (this.once.onceFiredAt(def.id) !== undefined) return;
@@ -193,12 +204,6 @@ export class TriggerManager {
       }
       case 'event': {
         const evtName = t.event;
-        if (BLOCKED_EVENT_TRIGGERS.has(evtName)) {
-          this.logger.warn(
-            `workflow "${def.id}" 的 event 触发器订阅的 "${evtName}" 负载带会话内容，不能当触发源，已拒绝注册；改掉触发器重新保存，或删掉这个定义`,
-          );
-          break;
-        }
         const filter = t.filter ?? {};
         // biome-ignore lint/suspicious/noExplicitAny: 动态事件订阅，事件名不在编译期可知
         const dispose = this.events.on(evtName as any, (...args: unknown[]) => {

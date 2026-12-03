@@ -27,7 +27,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 //    别的 id 回 false、不碰文件。
 // 二、启用的定义触发器写错的当场拒收、不保存：cron 交 cron-engine 校验；interval 的 seconds 要是大于 0、不超过上限（约 24.8 天）
 //    的数，超过的交给 setInterval 会溢出成每毫秒触发；once 的 runAt 要能解析。停用的不注册触发器，不校验它，启用时再校验。
-//    定义目录里超上限的 interval 照常载入，订阅不上、不触发。
+//    定义目录里触发器写错的照常载入，按同一条规则不注册、不触发（间隔超上限、是负数、是 0、写成字符串的都一样），工作流页上
+//    写触发源不可用与原因。
 // 三、wait 节点的 seconds 与 agent 节点的 timeoutSeconds 同样交给定时器，不超过同一个上限，超过的报错、不保存。
 // 真 storage-local（workspace 根指向临时目录、可删）、真 tools 与 cron-engine；工具调用经放行一切的执行守卫。
 // ════════════════════════════════════════════════════════════
@@ -322,6 +323,19 @@ describe('写错的触发器当场拒收', () => {
     expect(svc.getWorkflow('zz-off')?.enabled).toBe(false);
   });
 
+  it('定义目录里触发器写错的：工作流页的状态写触发源不可用与原因，行上不出启用、停用，停用了的同样', async () => {
+    writeFileSync(join(defsDir(), 'zz-cron.yaml'), yamlOf('zz-cron', '  type: cron\n  expr: "61 * * * *"'));
+    await boot();
+    const unavailable = {
+      status: { text: '触发源不可用：cron 第 1 字段非法（解析为空）："61"', state: 'attention' },
+      enabled: false,
+      disabled: false,
+    };
+    expect(toSource(await pages.data('workflows', 'workflows'))).toMatchObject([unavailable]);
+    await pages.act('workflows', 'disableWorkflow', { rowKey: 'zz-cron' });
+    expect(toSource(await pages.data('workflows', 'workflows'))).toMatchObject([unavailable]);
+  });
+
   // 假时钟同 Node：setInterval 的延时超过 2^31-1 毫秒按 1 毫秒处理；只假 setInterval（interval 触发器经 cron-engine 的 @every 用它）
   it('定义目录里超过上限的 interval：照常载入，触发器订阅不上、不触发', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -334,6 +348,40 @@ describe('写错的触发器当场拒收', () => {
     expect(svc.listWorkflows().map(d => d.id)).toEqual(['zz-month']);
     await vi.advanceTimersByTimeAsync(50);
     expect(started, '溢出的话 50 毫秒里会启动 50 次运行').toEqual([]);
+  });
+
+  /** 定义目录里放进这些 interval 定义、载入，推进 ms 毫秒，交回启动过运行的定义 id */
+  async function startedWithin(ms: number, intervals: Array<[string, string]>): Promise<string[]> {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    for (const [id, seconds] of intervals) {
+      writeFileSync(join(defsDir(), `${id}.yaml`), yamlOf(id, `  type: interval\n  seconds: ${seconds}`));
+    }
+    const svc = await boot();
+    const started: string[] = [];
+    app.bind({ events }).events.use.on('workflow:run:start', run => {
+      started.push(run.workflowId);
+    });
+    expect(
+      svc
+        .listWorkflows()
+        .map(d => d.id)
+        .sort(),
+    ).toEqual(intervals.map(([id]) => id).sort());
+    await vi.advanceTimersByTimeAsync(ms);
+    return started;
+  }
+
+  it('定义目录里间隔是负数或 0 的 interval：照常载入，不注册、不触发', async () => {
+    const started = await startedWithin(3_000, [
+      ['zz-neg', '-5'],
+      ['zz-zero', '0'],
+    ]);
+    expect(started, '注册了的话按每秒一次触发').toEqual([]);
+  });
+
+  it('定义目录里间隔写成字符串的 interval：照常载入，不注册、不触发', async () => {
+    const started = await startedWithin(61_000, [['zz-str', '"60"']]);
+    expect(started, '注册了的话按 60 秒一次触发').toEqual([]);
   });
 });
 

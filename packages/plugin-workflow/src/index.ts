@@ -139,6 +139,8 @@ interface Definitions {
   define(def: WorkflowDef, persist: boolean, definer: UserIdentity | undefined): Promise<void>;
   /** 现在的定义者，没有即匿名 */
   definedBy(id: string): UserIdentity | undefined;
+  /** 触发器写错的原因（启用的定义据此拒收，工作流页据此标出触发源不可用）；写对的为 null */
+  triggerError(trigger: TriggerSpec): string | TextRef | null;
 }
 
 /**
@@ -290,20 +292,26 @@ function defineWorkflowPage(
           { action: 'removeWorkflow' },
         ],
         data: () =>
-          service.listWorkflows().map(d => ({
-            id: d.id,
-            name: d.name ?? d.id,
-            trigger: triggerSummary(d.trigger),
-            nodes: d.nodes.length,
-            status:
-              d.enabled === false
-                ? { text: t('stateDisabled'), state: 'inactive' as const }
-                : { text: t('stateEnabled') },
-            enabled: d.enabled !== false,
-            disabled: d.enabled === false,
-            description: d.description ?? '',
-            definedBy: identityText(definitions.definedBy(d.id)),
-          })),
+          service.listWorkflows().map(d => {
+            // 触发器写错的（含订阅不可作触发源的事件）不注册、不会触发，启用也被拒，停用了的同样。状态写原因，行上不出启用、停用
+            const reason = definitions.triggerError(d.trigger);
+            return {
+              id: d.id,
+              name: d.name ?? d.id,
+              trigger: triggerSummary(d.trigger),
+              nodes: d.nodes.length,
+              status:
+                reason !== null
+                  ? { text: t('stateTriggerUnavailable', { reason }), state: 'attention' as const }
+                  : d.enabled === false
+                    ? { text: t('stateDisabled'), state: 'inactive' as const }
+                    : { text: t('stateEnabled') },
+              enabled: reason === null && d.enabled !== false,
+              disabled: reason === null && d.enabled === false,
+              description: d.description ?? '',
+              definedBy: identityText(definitions.definedBy(d.id)),
+            };
+          }),
         detail: [
           {
             type: 'markdown',
@@ -431,7 +439,7 @@ async function run(caps: Caps): Promise<void> {
 
   // ── 触发管理器：内部 cron/interval/event 监听 ──
   const triggers = new TriggerManager(
-    { cronEngine: caps.cronEngine, events: events.use, logger, signal: lifecycle.use.signal },
+    { cronEngine: caps.cronEngine, events: events.use, logger, signal: lifecycle.use.signal, triggerError },
     (workflowId, source, payload) => {
       // 异步触发，不阻塞触发源；event 触发的 payload（{args}）作为 vars 注入，{{vars.X}} 才读得到
       runAsDefiner(workflowId, payload ?? {}, source).catch(err => {
@@ -560,8 +568,9 @@ async function run(caps: Caps): Promise<void> {
   }
 
   /**
-   * 触发器写错的原因：收下了也订阅不上、永远不会触发。cron 交 cron-engine 校验；interval 与定时任务的固定间隔同一条（大于 0、
-   * 不超过定时器能排的上限，超过的溢出成每毫秒触发）；once 的 runAt 要能解析；event 不能订阅不可作触发源的事件
+   * 触发器写错的原因。启用的定义给得出原因的，定义时拒收，从定义目录载入的不注册触发器（见 TriggerManager.register）。cron 交
+   * cron-engine 校验；interval 与定时任务的固定间隔同一条（大于 0、不超过定时器能排的上限，超过的溢出成每毫秒触发）；once 的
+   * runAt 要能解析；event 不能订阅不可作触发源的事件
    */
   function triggerError(trigger: TriggerSpec): string | TextRef | null {
     switch (trigger.type) {
@@ -600,7 +609,7 @@ async function run(caps: Caps): Promise<void> {
     page.invalidate();
     logger.info(`workflow 已定义: ${def.id} (持久化=${persist})`);
   }
-  const definitions: Definitions = { define, definedBy: id => loader.definedBy(id) };
+  const definitions: Definitions = { define, definedBy: id => loader.definedBy(id), triggerError };
 
   // ── WorkflowService ──
   const service: WorkflowService = {
