@@ -16,8 +16,20 @@ import { deferred } from '../helpers/deferred.js';
 
 type Chat = (req: {
   messages: { role: string; content: string }[];
+  think?: string;
   signal?: AbortSignal;
 }) => Promise<{ content: string }>;
+
+/** 替身模型的思考档位：后台调用档位故意不是最浅的一档 */
+const THINKING = {
+  levels: [
+    { id: 'off', label: '关' },
+    { id: 'low', label: '低' },
+    { id: 'high', label: '高' },
+  ],
+  default: 'high',
+  background: 'low',
+};
 
 /** language 给出时装上 i18n，全局层的语言（它的插件配置）设成它；hub 给出时日志按 warn 级写进它 */
 async function setup(chat: Chat = async () => ({ content: '装修预算' }), language?: string[], hub?: LogHub) {
@@ -34,7 +46,8 @@ async function setup(chat: Chat = async () => ({ content: '装修预算' }), lan
   const llmCalls = { chats: 0 };
   host.provide.use(llm, {
     id: 'mock',
-    capabilities: ['chat'],
+    capabilities: ['chat', 'thinking'],
+    thinking: THINKING,
     chat: (req: Parameters<Chat>[0]) => {
       llmCalls.chats++;
       return chat(req);
@@ -116,6 +129,26 @@ describe('自动标题按创建来源', () => {
     expect(title).toBe('旧标题');
     // 标题没变还可能是「生成了但写不回」；真正的契约是**根本没调 LLM**（有成本），破闸即红
     expect(llmCalls.chats, '已有标题不该再发一次 LLM chat').toBe(0);
+  });
+});
+
+describe('标题生成的思考档位', () => {
+  it('起标题的请求带模型的后台调用档位', async () => {
+    const thinks: Array<string | undefined> = [];
+    const { app, host, sm } = await setup(async req => {
+      thinks.push(req.think);
+      return { content: '装修预算' };
+    });
+    const session = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
+    await host.events.use.emit('inbound:message', {
+      content: '帮我算下装修预算',
+      sessionId: session.id,
+      platform: 'webui',
+    });
+    await waitTitle(sm, session.id);
+    await app.stop();
+
+    expect(thinks).toEqual(['low']);
   });
 });
 

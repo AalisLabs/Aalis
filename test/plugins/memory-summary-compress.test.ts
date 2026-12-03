@@ -91,6 +91,27 @@ describe('plugin-memory-summary: 压缩随停用中止', () => {
   });
 });
 
+describe('plugin-memory-summary: 思考档位', () => {
+  it('摘要请求带模型的后台调用档位（故意不是最浅的一档）', async () => {
+    const llm = fakeSummaryLLM();
+    const thinking = {
+      levels: [
+        { id: 'off', label: '关' },
+        { id: 'low', label: '低' },
+        { id: 'high', label: '高' },
+      ],
+      default: 'high',
+      background: 'low',
+    };
+    const { memory, compression } = await setup({}, { ...llm.model, thinking });
+    await seed(memory, 's', 3);
+
+    await compression.compress('s', { reason: 'manual' });
+
+    expect(llm.requests.map(request => request.think)).toEqual(['low']);
+  });
+});
+
 describe('plugin-memory-summary: 手动压缩', () => {
   it('历史只有 3 条：照常报进度，三条全部进摘要，活跃历史只剩分隔标记', async () => {
     const llm = fakeSummaryLLM();

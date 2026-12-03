@@ -599,7 +599,7 @@ const { persona } = fields.get(message.sessionId, { platform: message.platform }
 
 ### 6.5 标题生成会调 LLM
 
-自动标题是参考实现自己的行为，不在契约里：它会真发一次 LLM `chat`（模型最浅的思考档，`temperature:0.3`），有成本与延迟；只给带创建来源的根会话（WebUI 新建的、终端建的，§2.6）在首条消息时自动触发，按会话字段判，不按入口平台，且异步不阻塞消息处理（`plugin-session-manager/src/index.ts`）。提示词要的输出语言取全局层语言链的第一项（api-i18n 的 `outputLanguageFor`，读者 `{ host: true }`），i18n 缺席时按中文。IM 房间、按 id 建档的会话与子会话不生成，owner 从 WebUI 往房间插话也不拿来给房间起名。标题监听不建档：WebUI 与终端的会话在第一条消息之前都已建档。自己实现会话管理的，要不要自动起标题自行权衡。
+自动标题是参考实现自己的行为，不在契约里：它会真发一次 LLM `chat`（模型的后台调用档位，`temperature:0.3`），有成本与延迟；只给带创建来源的根会话（WebUI 新建的、终端建的，§2.6）在首条消息时自动触发，按会话字段判，不按入口平台，且异步不阻塞消息处理（`plugin-session-manager/src/index.ts`）。提示词要的输出语言取全局层语言链的第一项（api-i18n 的 `outputLanguageFor`，读者 `{ host: true }`），i18n 缺席时按中文。IM 房间、按 id 建档的会话与子会话不生成，owner 从 WebUI 往房间插话也不拿来给房间起名。标题监听不建档：WebUI 与终端的会话在第一条消息之前都已建档。自己实现会话管理的，要不要自动起标题自行权衡。
 
 ### 6.6 IM 房间：按地址找或建
 

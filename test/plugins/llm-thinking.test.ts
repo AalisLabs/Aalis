@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type ChatModelRequest, type LLMModel, lightestThinking, llm } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
@@ -315,7 +315,7 @@ describe('Ollama', () => {
       expect(toSource(model(id).thinking), id).toEqual({ levels: [OFF, ON], default: 'on', background: 'off' });
     }
     expect(model('qwen3-coder:30b').thinking).toBeUndefined();
-    const sent = await send('qwen3:32b', { think: lightestThinking(model('qwen3:32b')) });
+    const sent = await send('qwen3:32b', { think: model('qwen3:32b').thinking?.background });
     expect(sent.map(({ body }) => body.think)).toEqual([false, false]);
   });
 
@@ -336,19 +336,5 @@ describe('Ollama', () => {
         ['/v1/chat/completions', effort, false],
       ]);
     }
-  });
-});
-
-describe('最浅的一档', () => {
-  it('压低思考的调用方取模型最浅的一档；不能调的模型没有', async () => {
-    const deepseek = await start(
-      deepseekPlugin,
-      { apiKey: 'test-key' },
-      { 'deepseek-v4-pro': [], 'deepseek-chat': [] },
-    );
-    expect(lightestThinking(deepseek.model('deepseek-v4-pro'))).toBe('off');
-    expect(lightestThinking(deepseek.model('deepseek-chat'))).toBeUndefined();
-    const openai = await start(openaiPlugin, { apiKey: 'test-key' }, { o3: [] });
-    expect(lightestThinking(openai.model('o3'))).toBe('low');
   });
 });

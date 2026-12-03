@@ -39,7 +39,7 @@ const SOURCE = {
   extractionModelDescription: '建议挑一个具备 chat 能力的便宜模型；留空则使用默认的对话模型',
   extractionThinkingLabel: '提取：禁用思考模式',
   extractionThinkingDescription:
-    '开启时提取用模型最浅的思考档（能关闭思考的模型即关闭），免得思考占满输出、返回空内容；模型不能调思考时不起作用。默认开启',
+    '开启时提取用模型的后台调用档位（模型插件里配，通常是关闭思考），免得思考占满输出、返回空内容；模型不能调思考时不起作用。默认开启',
   consolidationModelLabel: '整理使用的模型',
   consolidationModelDescription:
     '整理关系图用的模型，用来核验别名、推断实体层级与重写合并后的摘要。留空时整理只规整旧边，别名与层级只统计候选、不改图。',

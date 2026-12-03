@@ -18,14 +18,7 @@
  */
 
 import type { Events } from '@aalis/api-events';
-import {
-  type ChatResponse,
-  LLMCapabilities,
-  type LLMModel,
-  lightestThinking,
-  type ModelRef,
-  resolveLLMModel,
-} from '@aalis/api-llm';
+import { type ChatResponse, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
 import type { MemoryService, RecentMessageRecord } from '@aalis/api-memory';
 import type { PersonaService } from '@aalis/api-persona';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
@@ -1608,7 +1601,7 @@ async function callLLM(
   const resp = await model.chat({
     messages,
     temperature: 0,
-    think: disableThinking ? lightestThinking(model) : undefined,
+    think: disableThinking ? model.thinking?.background : undefined,
     signal,
   });
   const text = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);

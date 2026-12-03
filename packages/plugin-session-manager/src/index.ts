@@ -5,7 +5,7 @@ import { parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
-import { type LLMUsageEvent, lightestThinking, llm, resolveLLMModel } from '@aalis/api-llm';
+import { type LLMUsageEvent, llm, resolveLLMModel } from '@aalis/api-llm';
 import { historyCleared, type MemoryService, type MetadataOp, memory } from '@aalis/api-memory';
 import {
   getPlatformAdapters,
@@ -1222,8 +1222,8 @@ class SessionManager implements SessionManagerService {
           { role: 'user', content: `请为以下对话生成标题：\n\n${contextStr}` },
         ],
         temperature: 0.3,
-        // 标题生成无需推理，用模型最浅的思考档：避免 reasoning 占满 token 预算导致 content 为空
-        think: lightestThinking(model),
+        // 标题生成无需推理，用模型的后台调用档位：避免 reasoning 占满 token 预算导致 content 为空
+        think: model.thinking?.background,
         // 本插件自己发起的：停用、停机时随之停下
         signal: this.caps.lifecycle.use.signal,
       });

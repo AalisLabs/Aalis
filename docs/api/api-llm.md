@@ -84,14 +84,13 @@ interface ThinkingLevels {
 }
 
 export function requestedThinking(model, request): string | undefined;
-export function lightestThinking(model): string | undefined;
 export function thinkingLevelsOf(spec: { levels: string; default: string; background: string }): ThinkingLevels | undefined;
 ```
 
 - 档位的 id 是提供者实例配置里写的值。请求的 `think` 填其中一档的 id，没带时按模型的默认档；模型不能调时不带。
 - 提供者把档位写成线上字段之前先过 `requestedThinking`：请求带了按带的，没带时返回模型的默认档，模型不能调时为 `undefined`；请求带了模型没有的档位（含模型不能调时带了档位）时它抛给人看的错（`TextError`），请求不发出去。提供者把它返回的档位一律写进请求，怎么写成线上字段归各提供者。
 - `thinkingLevelsOf` 把提供者实例配置里的三项（档位列表、默认档位、后台调用档位）读成 `ThinkingLevels`：列表逗号分隔、由浅到深，去掉首尾空白，空项不算，一项都没有时为 `undefined`（这个实例的模型不能调档）；同一个值写两遍、默认档位或后台调用档位不在列表里时抛配置错误（`configError`），消息写明是哪个值。`off`、`none`、`on`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 取本包字典里的名字（关、关、开、最低、低、中、高、很高、最高），别的值照写。
-- 摘要、标题、结构化提取这类机械任务要压低思考时，带 `lightestThinking(model)`（最浅的一档；模型不能调时为 `undefined`）。
+- 摘要、标题、结构化提取这类机械任务要压低思考时，带模型的后台调用档位 `model.thinking?.background`（模型不能调时为 `undefined`）。
 - 会话设置「深度思考」存的是档位 id，可选项按会话生效的模型现取（plugin-agent 的字段，见 [plugin-agent](../plugins/plugin-agent.md)）。
 
 各提供者的档位都取实例配置 `thinkingLevels`、`thinkingDefault`、`thinkingBackground`，只声明给能力里有 `thinking` 的模型：

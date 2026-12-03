@@ -1,5 +1,5 @@
 import { type I18nService, localizeFor, outputLanguageFor } from '@aalis/api-i18n';
-import { chatModelPicker, type LLMModel, lightestThinking } from '@aalis/api-llm';
+import { chatModelPicker, type LLMModel } from '@aalis/api-llm';
 import type { MediaService } from '@aalis/api-media';
 import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
 import type { ProcessService } from '@aalis/api-process';
@@ -355,7 +355,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           { role: 'user', content: userPrompt },
         ],
         temperature: 0.3,
-        think: lightestThinking(model),
+        think: model.thinking?.background,
         maxTokens: Math.max(2048, forwardCfg.summaryMaxChars * 3),
         signal,
       });

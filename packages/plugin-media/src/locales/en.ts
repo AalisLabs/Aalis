@@ -25,7 +25,7 @@ export default defineLocale<Source>()({
     'Only guards against runaway output; when the model stops at the limit, the end of the description says so. Must be a positive integer, otherwise the instance goes into error',
   thinkLabel: 'Enable thinking',
   visionThinkDescription:
-    "When on, uses the model's default thinking level, which may improve recognition but costs more tokens; when off, uses the lightest level. No effect when the model cannot adjust thinking.",
+    "When on, uses the model's default thinking level, which may improve recognition but costs more tokens; when off, uses the model's background level. No effect when the model cannot adjust thinking.",
   visionPromptLabel: 'Single-image description prompt',
   visionPromptDescription:
     'When filled in, replaces the description prompt of the auto and casual levels; the detailed and professional levels still use their built-in templates. When empty, the built-in prompts are used.\nThe built-in concise template, for reference: {prompt}',
@@ -48,7 +48,7 @@ export default defineLocale<Source>()({
   audioMaxTokensDescription:
     'Only for models that recognize audio; guards against runaway output, shared by thinking and the transcript. When the model stops at the limit, the end of the transcript says so; must be a positive integer, otherwise the instance goes into error.',
   audioThinkDescription:
-    "Only for models that recognize audio. When on, uses the model's default thinking level, for better recognition at about 5 to 8 times the tokens; when off, uses the lightest level. No effect when the model cannot adjust thinking.",
+    "Only for models that recognize audio. When on, uses the model's default thinking level, for better recognition at about 5 to 8 times the tokens; when off, uses the model's background level. No effect when the model cannot adjust thinking.",
   audioPromptLabel: 'Custom prompt',
   audioPromptDescription:
     'Only for models that recognize audio. When empty, the built-in all-round description prompt is used.\nDefault: {prompt}',

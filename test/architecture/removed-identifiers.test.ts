@@ -481,6 +481,7 @@ const REMOVED: Array<[string, string]> = [
   ['逐动作审批', '一轮里有人做不了时由做得了的人批的审批：一轮的授权身份只有一个，做不了即拒'],
   ['session:compressing', '压缩进度的专门事件，并进会话里的一步（session:step）'],
   ['scheduler:job:error', '定时任务执行失败的事件：投递是发出即走、事件派发从不抛错，它从来发不出来'],
+  ['lightestThinking', '模型最浅的一档：后台调用改带模型的后台调用档位（ThinkingLevels.background），由实例配置'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

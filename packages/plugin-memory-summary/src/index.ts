@@ -5,7 +5,7 @@ import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import type { ChatResponse, LLMModel } from '@aalis/api-llm';
-import { chatModelPicker, estimateMsgTokens, estimateTextTokens, lightestThinking, llm } from '@aalis/api-llm';
+import { chatModelPicker, estimateMsgTokens, estimateTextTokens, llm } from '@aalis/api-llm';
 import type { CompressionLines, MemoryService } from '@aalis/api-memory';
 import { clearMetadataNamespaces, compression, compressionDue, compressionLine, memory } from '@aalis/api-memory';
 import { messageArchive } from '@aalis/api-message-archive';
@@ -518,12 +518,12 @@ async function run(caps: Caps): Promise<void> {
       { role: 'system', content: system },
       { role: 'user', content: summaryRequest(previous, conversation) },
     ];
-    // 最浅的思考档写死不设配置：摘要是机械压缩任务，思考只增加耗时。
+    // 后台调用档位：摘要是机械压缩任务，思考只增加耗时。
     const request = {
       messages,
       temperature: 0.3,
       maxTokens,
-      think: lightestThinking(model),
+      think: model.thinking?.background,
       sessionId,
       purpose: '摘要',
       // 后台与手动压缩都是本插件自己发起的：停用、停机时随之停下

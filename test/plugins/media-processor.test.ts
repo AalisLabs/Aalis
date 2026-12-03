@@ -250,6 +250,26 @@ describe('MediaService LLM processor 缓存跟随 llm 偏好切换', () => {
 // 存储与临时目录物化
 // ════════════════════════════════════════════════════════════
 
+/** 识别处理器读写临时文件用的运行时：内存里的存储，临时目录是假的 */
+function stubMediaRuntime(): void {
+  const files = new Map<string, Uint8Array>();
+  setMediaRuntime({
+    proc: { makeTempDir: async () => ({ path: '/zz-tmp', uri: 'tmp:/zz', cleanup: async () => {} }) } as never,
+    storage: {
+      writeFile: async (uri: string, data: Uint8Array) => void files.set(uri, data),
+      readFile: async (uri: string) => files.get(uri),
+    } as never,
+  });
+}
+
+/** 一段最短的 WAV（文件头齐全），转写时原样交给模型 */
+const WAV_DATA_URL = `data:audio/wav;base64,${Buffer.concat([
+  Buffer.from('RIFF'),
+  Buffer.alloc(4),
+  Buffer.from('WAVE'),
+  Buffer.alloc(8),
+]).toString('base64')}`;
+
 describe('LLM 识别在长度上限处停下', () => {
   const CUT_OFF = '半截描述（已在长度上限处截断）';
   const OPTS = { vision: { maxTokens: 2048 }, audio: { maxTokens: 2048 } };
@@ -276,16 +296,7 @@ describe('LLM 识别在长度上限处停下', () => {
     return found;
   }
 
-  beforeAll(() => {
-    const files = new Map<string, Uint8Array>();
-    setMediaRuntime({
-      proc: { makeTempDir: async () => ({ path: '/zz-tmp', uri: 'tmp:/zz', cleanup: async () => {} }) } as never,
-      storage: {
-        writeFile: async (uri: string, data: Uint8Array) => void files.set(uri, data),
-        readFile: async (uri: string) => files.get(uri),
-      } as never,
-    });
-  });
+  beforeAll(stubMediaRuntime);
 
   it.each([
     ['length', CUT_OFF],
@@ -303,9 +314,8 @@ describe('LLM 识别在长度上限处停下', () => {
     ['length', CUT_OFF],
     ['stop', '半截描述'],
   ] as const)('转写：结束原因 %s → %s', async (finishReason, expected) => {
-    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(8)]);
     const r = await processor('audio', finishReason).transcribe?.({
-      attachment: { kind: 'audio', data: `data:audio/wav;base64,${wav.toString('base64')}` },
+      attachment: { kind: 'audio', data: WAV_DATA_URL },
     });
     expect(r?.text).toBe(expected);
   });
@@ -329,6 +339,53 @@ describe('LLM 识别在长度上限处停下', () => {
       audio: { maxTokens: number };
     };
     expect([parsed.vision.maxTokens, parsed.audio.maxTokens]).toEqual([2048, 2048]);
+  });
+});
+
+describe('LLM 识别的思考档位', () => {
+  beforeAll(stubMediaRuntime);
+
+  /** 包一个会思考的识别模型（后台调用档位故意不是最浅的一档），按 think 开关识图或转写一次，交回请求带的档位 */
+  async function thinkOf(cap: 'vision' | 'audio', think: boolean): Promise<Array<string | undefined>> {
+    const thinks: Array<string | undefined> = [];
+    const model = {
+      id: 'zz-model',
+      capabilities: [cap],
+      thinking: {
+        levels: [
+          { id: 'off', label: '关' },
+          { id: 'low', label: '低' },
+          { id: 'high', label: '高' },
+        ],
+        default: 'high',
+        background: 'low',
+      },
+      chat: async (request: { think?: string }) => {
+        thinks.push(request.think);
+        return { content: '<识别结果>', finishReason: 'stop' };
+      },
+    } as unknown as LLMModel;
+    const [found] = scanLLMProcessors(
+      {
+        llm: ref([{ instance: model, contextId: 'zz-provider/zz-model', priority: 0 }]),
+        logger,
+        signal: new AbortController().signal,
+      },
+      { vision: { maxTokens: 2048, think }, audio: { maxTokens: 2048, think } },
+    );
+    if (cap === 'vision') {
+      await found?.describe?.({ attachments: [{ kind: 'image', data: 'https://zz.invalid/a.png' }], mode: 'single' });
+    } else {
+      await found?.transcribe?.({ attachment: { kind: 'audio', data: WAV_DATA_URL } });
+    }
+    return thinks;
+  }
+
+  it('看图与转写：思考关着带模型的后台调用档位，开着不带档位（按模型的默认档）', async () => {
+    for (const cap of ['vision', 'audio'] as const) {
+      expect(await thinkOf(cap, false), cap).toEqual(['low']);
+      expect(await thinkOf(cap, true), cap).toEqual([undefined]);
+    }
   });
 });
 

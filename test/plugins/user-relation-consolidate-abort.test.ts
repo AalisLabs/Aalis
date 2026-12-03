@@ -5,6 +5,13 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { userRelation } from '../../packages/api-user-relation/src/index.js';
 import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import {
+  inferEntityHierarchy,
+  inferMissingParent,
+  rewriteEntitySummary,
+  verifyAliasPair,
+  verifyEventPair,
+} from '../../packages/plugin-user-relation/src/consolidate-llm.js';
 import userRelationPlugin, {
   type RelationService,
   RelationStore,
@@ -251,5 +258,50 @@ describe('关系图整理随停用中止', () => {
     expect(await rejected).toMatchObject({ name: 'AbortError' });
     await vi.waitFor(() => expect(order).toHaveLength(2));
     expect(order).toEqual(['向量已写', '整理已拒绝']);
+  });
+});
+
+describe('整理的思考档位', () => {
+  it('五种模型调用：开着「整理时禁用思考」带模型的后台调用档位（故意不是最浅的一档），关掉时不带档位', async () => {
+    for (const [disableThinking, think] of [
+      [true, 'low'],
+      [false, undefined],
+    ] as const) {
+      const thinks: Array<string | undefined> = [];
+      const model = {
+        id: 'zz-consolidate',
+        thinking: {
+          levels: [
+            { id: 'off', label: '关' },
+            { id: 'low', label: '低' },
+            { id: 'high', label: '高' },
+          ],
+          default: 'high',
+          background: 'low',
+        },
+        chat: async (request: ChatModelRequest) => {
+          thinks.push(request.think);
+          return { content: '{}' };
+        },
+      } as unknown as LLMModel;
+      const [a, b] = [entity('<甲>', 'thing'), entity('<乙>', 'thing')];
+      await verifyAliasPair(model, a, b, disableThinking);
+      await verifyEventPair(model, event('<事件甲>'), event('<事件乙>'), disableThinking);
+      await rewriteEntitySummary(
+        undefined,
+        model,
+        a,
+        { aliases: [], recentEvents: [], relatedPersons: [] },
+        disableThinking,
+      );
+      await inferEntityHierarchy(undefined, model, [{ parent: a, child: b }], disableThinking);
+      await inferMissingParent(
+        undefined,
+        model,
+        { parentName: '<父>', kind: 'thing', siblings: [a, b] },
+        disableThinking,
+      );
+      expect(thinks, String(disableThinking)).toEqual([think, think, think, think, think]);
+    }
   });
 });

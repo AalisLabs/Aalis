@@ -34,7 +34,8 @@ const EXTRACTOR_DEFAULTS = {
 } satisfies ExtractorConfig;
 
 /** 构造可注入的 fake LLM model。chat() 返回 cannedResponse（给的是回复列表时按次序回，用完了回最后一条）；记录每次请求供断言。
- *  fail.remaining > 0 时调用 reject（模拟超时/网络故障，供退避用例；Infinity=持续故障）。 */
+ *  fail.remaining > 0 时调用 reject（模拟超时/网络故障，供退避用例；Infinity=持续故障）。思考档位的后台调用档位故意不是
+ *  最浅的一档。 */
 function makeFakeLLM(cannedResponse: string | ChatResponse[]): {
   model: LLMModel;
   calls: ChatModelRequest[];
@@ -45,7 +46,16 @@ function makeFakeLLM(cannedResponse: string | ChatResponse[]): {
   const model: LLMModel = {
     id: 'fake-extractor',
     contextLength: 8000,
-    capabilities: ['chat'],
+    capabilities: ['chat', 'thinking'],
+    thinking: {
+      levels: [
+        { id: 'off', label: '关' },
+        { id: 'low', label: '低' },
+        { id: 'high', label: '高' },
+      ],
+      default: 'high',
+      background: 'low',
+    },
     chat(req: ChatModelRequest): Promise<ChatResponse> {
       calls.push(req);
       if (fail.remaining > 0) {
@@ -738,6 +748,26 @@ describe('plugin-user-relation: extractor', () => {
     // 3. 消息行带 [sid:] 前缀（两个 session 都获取到了）
     expect(userContent).toContain('[sid:sessA]');
     expect(userContent).toContain('[sid:sessB]');
+  });
+});
+
+describe('plugin-user-relation: extractor 的思考档位', () => {
+  it('开着「提取时禁用思考」时提取带模型的后台调用档位，关掉时不带档位（按模型的默认档）', async () => {
+    for (const [disableThinking, think] of [
+      [true, 'low'],
+      [false, undefined],
+    ] as const) {
+      const { app, mem, extractor, calls } = await setup(JSON.stringify({ persons: [], events: [], entities: [] }), {
+        disableThinking,
+      });
+      await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '在吗', 'Alice'));
+      await extractNow(extractor, 'sess1');
+      await app.stop();
+      expect(
+        calls.map(call => call.think),
+        String(disableThinking),
+      ).toEqual([think]);
+    }
   });
 });
 

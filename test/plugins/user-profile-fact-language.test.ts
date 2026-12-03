@@ -108,3 +108,43 @@ describe('plugin-user-profile: 事实的语言', () => {
     expect(`${system}\n${user}`).not.toContain('Aalis');
   });
 });
+
+describe('plugin-user-profile: 提取的思考档位', () => {
+  it('画像提取与输出不合格后的重试都带模型的后台调用档位（故意不是最浅的一档）', async () => {
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    const host = app.bind({ provide, events, memory });
+    const thinks: Array<string | undefined> = [];
+    const chat = vi.fn(async (req: { think?: string }) => {
+      thinks.push(req.think);
+      return { content: thinks.length === 1 ? '不是 JSON' : '{"add": [], "update": [], "remove": []}' };
+    });
+    const thinking = {
+      levels: [
+        { id: 'off', label: '关' },
+        { id: 'low', label: '低' },
+        { id: 'high', label: '高' },
+      ],
+      default: 'high',
+      background: 'low',
+    };
+    host.provide.use(llm, { id: 'stub-model', capabilities: ['chat', 'thinking'], thinking, chat } as never);
+    await app.plugin(memoryInMemory);
+    await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
+    expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
+    await host.memory.use.saveMessage(SESSION, {
+      role: 'user',
+      content: 'I like cats',
+      metadata: { userId: 'u1', platform: 'onebot' },
+    });
+
+    await host.events.use.emit('inbound:message:archived', {
+      sessionId: SESSION,
+      incoming: { userId: 'u1', platform: 'onebot' },
+    } as never);
+    await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+
+    expect(thinks).toEqual(['low', 'low']);
+  });
+});

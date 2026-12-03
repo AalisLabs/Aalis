@@ -79,7 +79,6 @@ interface ChatModelRequest {
 - `ModelRef`：`{ provider?, model? }`，由 ConfigSchema `type: 'llm-ref'` 字段编辑，YAML 存为嵌套对象。
 - `requestedThinking(model, request)`：提供者用，这次请求的档位：带了按带的，没带按模型的默认档；带的档位不是这个模型声明的（含模型不能调时带了）就抛错。
 - `thinkingLevelsOf(spec)`：提供者用，把实例配置里的档位列表、默认档位与后台调用档位读成模型声明的档位，配错时抛配置错误。
-- `lightestThinking(model)`：消费方用，机械任务要压低思考时带模型最浅的一档；模型不能调时为 `undefined`。
 
 > 关键：`resolveLLMModel` / `listLLMModels` 的 `requiredCaps` 过滤源是 **模型自带的 `use.capabilities` 元数据**，不依赖 core 的能力选择（core 0.5.0 起已移除能力维度的 DI 选择）。
 
@@ -92,7 +91,7 @@ interface ChatModelRequest {
 
 **典型消费方**：
 - `@aalis/plugin-agent`（`packages/plugin-agent/src/index.ts`，解析并消费 `chatStream`、用 `maxOutputTokens` 算 token 预算）——核心对话循环。
-- `@aalis/plugin-media`（`packages/plugin-media/src/llm-adapter.ts`）——扫描所有 `llm` entry，按 `capabilities` 把 vision/audio 模型包成 MediaProcessor（`chat({ messages, maxTokens, think })`，关掉思考链时带最浅的一档）。
+- `@aalis/plugin-media`（`packages/plugin-media/src/llm-adapter.ts`）——扫描所有 `llm` entry，按 `capabilities` 把 vision/audio 模型包成 MediaProcessor（`chat({ messages, maxTokens, think })`，关掉思考链时带模型的后台调用档位）。
 - `@aalis/plugin-websearch-serper`（`packages/plugin-websearch-serper/src/index.ts`）——可选依赖 `llm` 压缩搜索结果。
 - 其它：`plugin-memory-summary` / `plugin-user-profile` / `plugin-user-relation` / `plugin-session-manager`。
 

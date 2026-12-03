@@ -42,7 +42,7 @@ export default defineLocale<Source>()({
   extractionModelDescription: 'Pick a cheap model with chat capability; leave empty to use the default chat model',
   extractionThinkingLabel: 'Extraction: turn off thinking',
   extractionThinkingDescription:
-    'When on, extraction uses the shallowest thinking level of the model (thinking is turned off where the model allows it), so thinking does not use up the output and leave the reply empty; no effect when the model has no thinking control. On by default',
+    "When on, extraction uses the model's background level (set in the model plugin, usually thinking off), so thinking does not use up the output and leave the reply empty; no effect when the model has no thinking control. On by default",
   consolidationModelLabel: 'Model for consolidation',
   consolidationModelDescription:
     'The model used to consolidate the graph: it verifies aliases, infers entity hierarchies and rewrites summaries after merges. When empty, consolidation only tidies old edges, and aliases and hierarchies are only counted as candidates without changing the graph.',

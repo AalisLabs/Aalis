@@ -4,7 +4,7 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
-import { type ChatResponse, chatModelPicker, lightestThinking, llm } from '@aalis/api-llm';
+import { type ChatResponse, chatModelPicker, llm } from '@aalis/api-llm';
 import { clearMetadataNamespaces, type MemoryService, memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { tools } from '@aalis/api-tools';
@@ -746,7 +746,7 @@ function registerUserProfile({
         messages: baseMessages,
         temperature: 0.2,
         maxTokens: 800,
-        think: lightestThinking(extractLlm),
+        think: extractLlm.thinking?.background,
         signal: lifecycle.use.signal,
       });
       const text = (resp.content ?? '').trim();
@@ -770,7 +770,7 @@ function registerUserProfile({
           ],
           temperature: 0.2,
           maxTokens: 800,
-          think: lightestThinking(extractLlm),
+          think: extractLlm.thinking?.background,
           signal: lifecycle.use.signal,
         });
         reply = readExtractReply(retryResp);

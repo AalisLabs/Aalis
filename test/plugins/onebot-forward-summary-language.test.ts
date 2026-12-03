@@ -43,13 +43,34 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
+/** 起一个带 i18n 的应用（全局层设 ja-JP），用替身模型展开一条两个节点的合并转发，交回展开后的正文 */
+async function expandWith(model: unknown): Promise<string> {
+  const app = new App({ logLevel: 'error' });
+  provideEvents(app);
+  apps.push(app);
+  provideHostLanguage(app, ['ja-JP']);
+  await app.plugin(i18nPlugin);
+  const expander = createForwardExpander<null>({
+    logger,
+    memory: fixedRef<MemoryService>(undefined),
+    media: fixedRef<MediaService>(undefined),
+    llm: fixedRef(model as LLMModel),
+    i18n: app.bind({ i18n }).i18n,
+    storage: {} as StorageService,
+    processService: fixedRef<ProcessService>(undefined),
+    forwardCfg: CFG,
+    attachmentMaxBytes: 1024,
+    signal: new AbortController().signal,
+    sendAction: async () => ({ messages: [node('甲', 'hello'), node('乙', 'hi')] }),
+  });
+  return withForwards(
+    '<forward id="F1">[合并转发消息]</forward>',
+    await expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 's', noForwardMedia),
+  );
+}
+
 describe('合并转发摘要的提示词', () => {
   it('全局层设 ja-JP：system 写 日本語 (日本)（ja-JP），user 的目标长度按字符', async () => {
-    const app = new App({ logLevel: 'error' });
-    provideEvents(app);
-    apps.push(app);
-    provideHostLanguage(app, ['ja-JP']);
-    await app.plugin(i18nPlugin);
     const asked: Array<{ role: string; content: string }[]> = [];
     const model = {
       capabilities: ['chat'],
@@ -58,24 +79,8 @@ describe('合并转发摘要的提示词', () => {
         return { content: '<摘要>' };
       },
     };
-    const expander = createForwardExpander<null>({
-      logger,
-      memory: fixedRef<MemoryService>(undefined),
-      media: fixedRef<MediaService>(undefined),
-      llm: fixedRef(model as unknown as LLMModel),
-      i18n: app.bind({ i18n }).i18n,
-      storage: {} as StorageService,
-      processService: fixedRef<ProcessService>(undefined),
-      forwardCfg: CFG,
-      attachmentMaxBytes: 1024,
-      signal: new AbortController().signal,
-      sendAction: async () => ({ messages: [node('甲', 'hello'), node('乙', 'hi')] }),
-    });
 
-    const out = withForwards(
-      '<forward id="F1">[合并转发消息]</forward>',
-      await expander.expandForwards(null, [{ type: 'forward', data: { id: 'F1' } }], 's', noForwardMedia),
-    );
+    const out = await expandWith(model);
 
     expect(out).toContain('<摘要>');
     const [system, user] = asked[0];
@@ -84,5 +89,31 @@ describe('合并转发摘要的提示词', () => {
     );
     expect(system.content).not.toContain('简体中文');
     expect(user.content).toContain('目标字数：≤600 个字符（可超出 10% 以完整保留互动结构）。');
+  });
+});
+
+describe('合并转发摘要的思考档位', () => {
+  it('摘要请求带模型的后台调用档位（故意不是最浅的一档）', async () => {
+    const thinks: Array<string | undefined> = [];
+    const model = {
+      capabilities: ['chat', 'thinking'],
+      thinking: {
+        levels: [
+          { id: 'off', label: '关' },
+          { id: 'low', label: '低' },
+          { id: 'high', label: '高' },
+        ],
+        default: 'high',
+        background: 'low',
+      },
+      chat: async (req: { think?: string }) => {
+        thinks.push(req.think);
+        return { content: '<摘要>' };
+      },
+    };
+
+    await expandWith(model);
+
+    expect(thinks).toEqual(['low']);
   });
 });

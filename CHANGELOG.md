@@ -472,6 +472,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-deepseek（破坏性）：删配置项 `thinking`（默认思考档位，可选关、高、自动、最高，出厂自动），档位 `auto` 随之没有；新增 `thinkingLevels`（出厂 `off, low, high, max`）、`thinkingDefault`（出厂 `high`）与 `thinkingBackground`（出厂 `off`）。`off` 关思考并带温度，`on` 开思考、不带 `reasoning_effort`，其余值开思考并作为 `reasoning_effort` 发。没有档位的模型不写思考字段，原先按关发 `thinking: {type: disabled}`。启动日志去掉「默认思考档位」半句。
 - @aalis/plugin-llm-openai（破坏性）：档位改取新增的 `thinkingLevels`（出厂 `low, medium, high`）、`thinkingDefault`（出厂 `medium`）与 `thinkingBackground`（出厂 `low`），原先按 `thinkingParam` 与模型族给（`reasoning_effort` 写法下 gpt-5.1 起为 `none`、`low`、`medium`、`high`，gpt-5 为 `minimal` 起，o1-mini 与 o1-preview 不声明，其余为 `low`、`medium`、`high`；`thinking` 写法为 `off`、`on`）。请求没带档位时按默认档位写进请求，原先不写思考字段。`thinking` 写法下 `off`、`on` 以外的值开思考并作为 `reasoning_effort` 发。
 - @aalis/plugin-llm-ollama（破坏性）：删配置项 `thinking`（默认思考档位，关或开，出厂开）；新增 `thinkingLevels`（出厂 `off, on`）、`thinkingDefault`（出厂 `on`）与 `thinkingBackground`（出厂 `off`）。`off`、`on` 以外的值原样写进 `think`，带音频的请求写成 `reasoning_effort`。
+- @aalis/api-llm（破坏性）：删 `lightestThinking`（模型最浅的一档）。后台调用方改带模型的后台调用档位 `thinking.background`。
+- @aalis/plugin-memory-summary、@aalis/plugin-session-manager、@aalis/plugin-user-profile、@aalis/plugin-adapter-onebot：摘要、会话标题、画像提取（含重试）与合并转发的摘要带模型的后台调用档位，原先带模型声明的最浅一档。
+- @aalis/plugin-user-relation：「提取：禁用思考模式」「整理：禁用思考模式」开着时，提取与整理的模型调用带模型的后台调用档位，原先带最浅一档；关着时照旧不带档位。
+- @aalis/plugin-media：`vision.think`、`audio.think` 关着时，识图与转写带模型的后台调用档位，原先带最浅一档；开着时照旧不带档位。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

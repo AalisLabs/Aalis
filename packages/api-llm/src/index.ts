@@ -408,11 +408,6 @@ export function thinkingLevelsOf(spec: {
   };
 }
 
-/** 模型最浅的一档：机械任务（摘要、标题、结构化提取）要压低思考时带它；模型不能调时为 undefined */
-export function lightestThinking(model: Pick<LLMModel, 'thinking'>): string | undefined {
-  return model.thinking?.levels[0]?.id;
-}
-
 // ----- LLM 能力声明（capability 框架）-----
 
 export interface LLMCapabilityRegistry {

@@ -262,7 +262,7 @@ $$
 | `candidateEventLimit` | number | `20` | 候选事件最大数量：控制 prompt 体积 |
 | `senderNeighborhoodEdgeLimit` | number | `8` | 候选人 1 跳邻居展示上限：提取时，对窗口内每位已知发言人附带其 1 跳邻居子图（已关联的事件/实体/人际关系，按权重降序），上限条数。0 = 关闭 |
 | `extractionModel` | llm-ref | — | 提取使用的模型：建议挑一个具备 chat 能力的便宜模型；留空则使用默认的对话模型 |
-| `extractionDisableThinking` | boolean | `true` | 提取：禁用思考模式：开启时提取用模型最浅的思考档（能关闭思考的模型即关闭），免得思考占满输出、返回空内容；模型不能调思考时不起作用。默认开启 |
+| `extractionDisableThinking` | boolean | `true` | 提取：禁用思考模式：开启时提取用模型的后台调用档位（模型插件里配，通常是关闭思考），免得思考占满输出、返回空内容；模型不能调思考时不起作用。默认开启 |
 | `consolidationModel` | llm-ref | — | 整理使用的模型：整理关系图用的模型，用来核验别名、推断实体层级与重写合并后的摘要。留空时整理只规整旧边，别名与层级只统计候选、不改图。 |
 | `consolidationDisableThinking` | boolean | `true` | 整理：禁用思考模式：同「提取：禁用思考模式」，作用于整理用的模型。默认开启 |
 | `consolidationAutoLink` | boolean | `false` | Consolidate autoLink：开启且配置了整理模型时，经模型核验后自动合并别名、建层级边；没配整理模型时只统计候选、不改图。 |

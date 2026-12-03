@@ -7,7 +7,7 @@
  * 各函数的 signal 交给模型调用：中止时抛中止原因，不按调用失败回保守结果。
  */
 
-import { LLMCapabilities, type LLMModel, lightestThinking, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
+import { LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
 
 import type { EntityNode, EventNode, PersonNode } from './types.js';
@@ -178,7 +178,7 @@ export async function verifyAliasPair(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? lightestThinking(model) : undefined,
+      think: disableThinking ? model.thinking?.background : undefined,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -275,7 +275,7 @@ export async function verifyEventPair(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? lightestThinking(model) : undefined,
+      think: disableThinking ? model.thinking?.background : undefined,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -335,7 +335,7 @@ export async function rewriteEntitySummary(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0.2,
-      think: disableThinking ? lightestThinking(model) : undefined,
+      think: disableThinking ? model.thinking?.background : undefined,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -388,7 +388,7 @@ export async function inferEntityHierarchy(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? lightestThinking(model) : undefined,
+      think: disableThinking ? model.thinking?.background : undefined,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);
@@ -471,7 +471,7 @@ export async function inferMissingParent(
     const resp = await model.chat({
       messages: prompt,
       temperature: 0,
-      think: disableThinking ? lightestThinking(model) : undefined,
+      think: disableThinking ? model.thinking?.background : undefined,
       signal,
     });
     const raw = typeof resp.content === 'string' ? resp.content : JSON.stringify(resp.content);

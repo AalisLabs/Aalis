@@ -173,7 +173,7 @@ export interface MediaConfigResolved {
     language?: string;
     /** 最大输出 tokens：只防失控，思考与正文共用这份预算 */
     maxTokens: number;
-    /** 开启时按模型的默认思考档（识别质量 ↑，但 token 成本 ×5-8），关闭时用最浅的一档。默认 true */
+    /** 开启时按模型的默认思考档（识别质量 ↑，但 token 成本 ×5-8），关闭时用模型的后台调用档位。默认 true */
     think: boolean;
     /** 自定义 prompt。留空使用 LLM adapter 内置的全能描述 prompt */
     prompt?: string;
