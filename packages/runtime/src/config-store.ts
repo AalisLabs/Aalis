@@ -365,22 +365,25 @@ function definitionOf(app: App, instanceId: string): PluginDefinition | undefine
 
 /**
  * 文档里引用了 `keys` 中任一键的已登记实例，按解析后的新值重载（解析结果与运行态相同的不动）。
- * 改了被共用的密钥之后，共用它的实例跟着换上新值。
+ * 改了被共用的密钥之后，共用它的实例跟着换上新值。各实例的重载在调用的这一个同步段里全部发出，返回的 Promise 等它们
+ * 都落定：一个清理不返回的实例不挡住别的
  */
-async function reloadSecretSharers(
+function reloadSecretSharers(
   app: App,
   store: ConfigStore,
   keys: ReadonlySet<string>,
   except?: string,
-): Promise<void> {
-  if (keys.size === 0) return;
+): Promise<unknown> {
+  if (keys.size === 0) return Promise.resolve();
+  const reloads: Promise<boolean>[] = [];
   for (const status of app.plugins.getStatus()) {
     if (status.instanceId === except) continue;
     const refs = referencedKeys(store.getPluginConfig(status.instanceId));
     if (![...keys].some(key => refs.has(key))) continue;
     const next = configToReload(app, store, status.instanceId, '共用的密钥已更改');
-    if (next) await app.plugins.reload(status.instanceId, { config: next });
+    if (next) reloads.push(app.plugins.reload(status.instanceId, { config: next }));
   }
+  return Promise.all(reloads);
 }
 
 /**
@@ -468,13 +471,15 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       }
       if (!isDeepStrictEqual(previous, sectionOf(instanceId))) notify({ instanceId });
     }
-    // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）
-    await reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
-    try {
-      await save();
-    } catch (saveError) {
-      return { status: 'applied', reloaded, saveError };
-    }
+    // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）。落盘不等它们：重载发出之后就写，
+    // 一个清理不返回的共用者拖住的只是这次调用的返回，改动已经在盘上
+    const sharers = reloadSecretSharers(app, store, new Set(writes.keys()), instanceId);
+    const failed = await save().then(
+      () => undefined,
+      (saveError: unknown) => ({ saveError }),
+    );
+    await sharers;
+    if (failed) return { status: 'applied', reloaded, ...failed };
     // 写成之后才记：落盘失败时值只在内存里
     for (const { path, key } of placed) app.logger.info(`已把 ${instanceId} 的 ${path} 写进 secrets.yaml（键 ${key}）`);
     return { status: 'applied', reloaded };

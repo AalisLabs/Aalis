@@ -30,9 +30,9 @@ function rootOf(app: App): ReturnType<typeof bindRoot> {
 }
 
 /**
- * 后缀实例由配置段定义：在册而文档里没有它的段，就是等着卸载的（文件里删了它，卸载还没轮到、或被停机拒绝），不是缺配置的。
+ * 后缀实例由配置段定义：在册而文档里没有它的段，就是等着卸载的（文件里删了它，卸载还没完成、或被停机拒绝），不是缺配置的。
  * 只有卸载碰它：同步会把默认值当成它的新配置段写回文件，重载会让它带着默认值重新激活。各轮热重载不排队，
- * 判断一律按当前文档现取，一轮开头的名单在它等待期间可能已经过时
+ * 判断一律按当前文档现取
  */
 export function awaitsUnload(store: ConfigStore, instanceId: string): boolean {
   return parseInstanceId(instanceId).suffix !== undefined && !Object.hasOwn(store.get('plugins'), instanceId);
@@ -129,8 +129,8 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
 }
 
 /**
- * 配置外部变更时的处理：先核对服务偏好（全局与本插件），卸载文件里已没有配置段的 `name:suffix` 实例，再按启动路径同一政策同步，
- * 重新计算各插件配置并热重载差异（reload 换配置），最后经发现驱动登记文件里新出现的后缀实例
+ * 配置外部变更时的处理：先核对服务偏好（全局与本插件），按启动路径同一政策同步，再把各实例的动作一起发出、一起等：
+ * 卸载文件里已没有配置段的 `name:suffix` 实例，热重载配置有差异的（reload 换配置），经发现驱动登记文件里新出现的后缀实例
  * （判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好的基线（不给时只应用新文档里的），也交给同步作拆密钥的基线
  * （见 {@link syncPluginDefaults}）。
  * 结束时（成功与失败都一样）文档与 `previous` 不同就发 host-config:changed（带 document）：热重载换下整份文档，不经 host-config
@@ -147,13 +147,12 @@ export async function handleConfigChanged(
   const host = rootOf(app);
   try {
     applyServicePreferences(host.services.use, store.getAll(), previous);
-    // 后缀实例由配置段定义，冷启动只登记文件里有的；重载同样以文件为准，没有配置段的就卸载，新出现的在最后登记。
-    // 这里没卸成的，下面的同步与重载都不碰，见 awaitsUnload
-    for (const status of app.plugins.getStatus()) {
-      if (!awaitsUnload(store, status.instanceId)) continue;
-      app.logger.info(`实例 ${status.instanceId} 已不在配置文件中，正在卸载...`);
-      await app.plugins.unload(status.instanceId);
-    }
+    // 后缀实例由配置段定义，冷启动只登记文件里有的；重载同样以文件为准，没有配置段的就卸载，新出现的登记。
+    // 等着卸载的，下面的同步与重载都不碰，见 awaitsUnload
+    const gone = app.plugins
+      .getStatus()
+      .map(status => status.instanceId)
+      .filter(id => awaitsUnload(store, id));
 
     // 与启动路径同一政策先同步一遍（补 schema 派生默认值缺失字段 + 裁剪 schema 外字段）
     // ——否则热重载读入的原始快照会绕过政策，内存态与启动态在字段清理上不一致。
@@ -162,12 +161,23 @@ export async function handleConfigChanged(
 
     // 启用中的插件由 reload 引起的状态变化通知 plugins.watch 的订阅；禁用插件只换配置、状态不变，这里都不必再补发。
     // 密钥文件的变更也走这里，只有解析结果变了的实例才重载
+    const changed: Array<[string, Record<string, unknown>]> = [];
     for (const status of app.plugins.getStatus()) {
       const next = configToReload(app, store, status.instanceId, '配置已变更');
-      if (next) await app.plugins.reload(status.instanceId, { config: next });
+      if (next) changed.push([status.instanceId, next]);
     }
-    // 按上面已规范化的文档登记，首次 apply 即带默认值
-    await discovery.registerConfiguredInstances();
+
+    // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」
+    // 与 host-config:changed，别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
+    // 这时才登记得上（还在册的不重复登记）。新出现的后缀实例按上面已规范化的文档登记，首次 apply 即带默认值
+    await Promise.all([
+      ...gone.map(id => {
+        app.logger.info(`实例 ${id} 已不在配置文件中，正在卸载...`);
+        return app.plugins.unload(id).then(() => discovery.registerConfiguredInstances());
+      }),
+      ...changed.map(([id, config]) => app.plugins.reload(id, { config })),
+      discovery.registerConfiguredInstances(),
+    ]);
     app.logger.info('配置热重载完成');
   } catch (e) {
     app.logger.error('配置热重载失败:', e);

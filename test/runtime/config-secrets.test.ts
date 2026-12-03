@@ -12,6 +12,7 @@ import {
   config,
   definePlugin,
   type Logger,
+  lifecycle,
   type PluginDefinition,
   provide,
 } from '../../packages/core/src/index.js';
@@ -22,7 +23,7 @@ import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — 密钥存储与配置文档
@@ -197,6 +198,45 @@ describe('applyPluginConfig', () => {
     expect(w.lines.filter(l => l.includes('共用的密钥'))).toEqual([
       'info 插件 b 共用的密钥已更改；插件已禁用，启用时按新配置激活',
     ]);
+  });
+
+  it('共用这个键的实例里有一个清理不返回：其余共用它的照常按新值重载，改动照常落盘，这次调用等它关完才返回', async () => {
+    const shared = { apiKey: { $secret: 'shared' } };
+    const w = world(
+      { plugins: { a: { ...shared }, b: { ...shared }, c: { ...shared } } },
+      { shared: 'old-PLACEHOLDER' },
+    );
+    const release = deferred();
+    const stuck = definePlugin({
+      name: 'b',
+      configSchema: SCHEMA,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => release.promise);
+      },
+    });
+    const c = probe('c');
+    await registerFromDoc(w.app, w.store, probe('a').definition);
+    await registerFromDoc(w.app, w.store, stuck);
+    await registerFromDoc(w.app, w.store, c.definition);
+
+    let returned = false;
+    const applying = w.host().applyPluginConfig('a', { apiKey: 'new-PLACEHOLDER' });
+    void applying.then(() => {
+      returned = true;
+    });
+    try {
+      for (let i = 0; i < 100 && (c.seen.length < 2 || w.savedSecrets.length === 0); i++) await macrotask();
+      expect(c.seen.at(-1)?.apiKey).toBe('new-PLACEHOLDER');
+      expect(w.savedSecrets.at(-1)).toEqual({ shared: 'new-PLACEHOLDER' });
+      expect(w.app.plugins.getPlugin('b')?.state).toBe('deactivating');
+      expect(returned).toBe(false);
+    } finally {
+      release.resolve();
+    }
+    expect(await applying).toEqual({ status: 'applied', reloaded: true });
+    await pluginsSettled(w.app);
+    expect(w.app.plugins.getPlugin('b')?.config).toMatchObject({ apiKey: 'new-PLACEHOLDER' });
   });
 
   it('落盘被拒：不记「已把……写进 secrets.yaml」，值这时只在内存里', async () => {
@@ -767,7 +807,8 @@ describe('登记、同步与热重载', () => {
     await pluginsSettled(w.app);
     expect(w.store.getPluginConfig('p:c')).toEqual({ apiKey: { $secret: 'p:c.apiKey' }, model: 'm1' });
     expect(w.app.plugins.getPlugin('p:c')?.state).toBe('active');
-    expect(p.seen.at(-1)).toMatchObject({ apiKey: 'sk-PLACEHOLDER-C', model: 'm1' });
+    // 同一轮里 p:b 也因补了默认值而重载，两个实例谁先激活不定：只认 p:c 这一次激活拿到的值
+    expect(p.seen).toContainEqual(expect.objectContaining({ apiKey: 'sk-PLACEHOLDER-C', model: 'm1' }));
   });
 
   it('配置里有 NaN（YAML 的 .nan）：与运行态比较算相同，无关的变更不重建插件', async () => {

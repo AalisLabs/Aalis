@@ -11,8 +11,9 @@ import {
 import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { deferred } from '../helpers/deferred.js';
 import { createInspectableApp, rootActivation } from '../helpers/inspectable-app.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 配置同步政策 + 热重载编排（宿主层）
@@ -524,8 +525,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
   });
 
   describe('后缀实例以配置文件为准：没有配置段的卸载，重新出现的登记', () => {
-    /** slowToClose：这个实例的清理要等一会儿，卸载它的那一轮重载停在这里 */
-    function fixture(plugins: Record<string, Record<string, unknown>>, slowToClose?: string) {
+    /** slowToClose：这个实例的清理要等一会儿；给了 hold 就等到它兑现，关它的动作在那之前不返回 */
+    function fixture(plugins: Record<string, Record<string, unknown>>, slowToClose?: string, hold?: Promise<void>) {
       let push: ((next: Record<string, unknown>) => void) | undefined;
       const saved: Array<{ plugins: Record<string, unknown> }> = [];
       const { app, store } = hostedApp(
@@ -552,7 +553,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         uses: { config, lifecycle },
         apply({ config: cfg, lifecycle }) {
           applied.push(`${lifecycle.use.id} ${JSON.stringify(cfg.use)}`);
-          if (lifecycle.use.id === slowToClose) lifecycle.use.onDispose(() => sleep(150));
+          if (lifecycle.use.id === slowToClose) lifecycle.use.onDispose(() => hold ?? sleep(150));
         },
       });
       /** 每次激活拿到的配置 */
@@ -570,7 +571,7 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
         edit(next);
         await settled();
       }
-      return { app, store, multi, saved, applied, edit, settled, fileChanged };
+      return { app, store, multi, saved, applied, rounds, edit, settled, fileChanged };
     }
 
     it('WebUI 新建后未能落盘的实例：修好配置文件后热重载将其卸载，不按默认值重建，也不写回文件', async () => {
@@ -631,8 +632,8 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       await f.app.stop();
     });
 
-    async function threeInstances() {
-      const f = fixture({ multi: { port: 1 }, 'multi:x': { port: 2 }, 'multi:b': { port: 3 } }, 'multi:x');
+    async function threeInstances(hold?: Promise<void>) {
+      const f = fixture({ multi: { port: 1 }, 'multi:x': { port: 2 }, 'multi:b': { port: 3 } }, 'multi:x', hold);
       await registerFromDoc(f.app, f.store, f.multi);
       await registerFromDoc(f.app, f.store, f.multi, 'multi:x');
       await registerFromDoc(f.app, f.store, f.multi, 'multi:b');
@@ -651,11 +652,11 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       await f.app.stop();
     });
 
-    it('前一轮正在重载别的实例时文件删掉两个实例：后一轮还没轮到卸载的那个，前一轮不按文档重载它', async () => {
+    it('前一轮正在重载别的实例时文件删掉两个实例：两个都卸载，不按文档里已经没有的配置段重载', async () => {
       const f = await threeInstances();
-      // 前一轮：主实例换配置，停在等它重新激活上
+      // 前一轮：主实例换配置，在等它重新激活
       f.edit({ multi: { port: 5 }, 'multi:x': { port: 2 }, 'multi:b': { port: 3 } });
-      // 后一轮：两个后缀实例都删掉，停在等 multi:x 卸载上，multi:b 还在册
+      // 后一轮：两个后缀实例都删掉，multi:x 的卸载要等一会儿
       await f.fileChanged({ multi: { port: 5 } });
 
       expect(f.app.plugins.getStatus().map(s => s.instanceId)).toEqual(['multi']);
@@ -663,17 +664,76 @@ describe('配置热重载编排（watch → 同政策裁剪 → reload）', () =
       await f.app.stop();
     });
 
-    it('前一轮还在等一个实例卸载时文件把另一个删掉的实例加了回来：按当前文档看，它不再被卸载', async () => {
+    it('删掉的实例还没卸完文件又把它加了回来：卸完之后按当前文档重新登记', async () => {
       const f = await threeInstances();
       f.edit({ multi: { port: 1 } });
       await f.fileChanged({ multi: { port: 1 }, 'multi:b': { port: 3 } });
 
       expect(f.app.plugins.getStatus().map(s => s.instanceId)).toEqual(['multi', 'multi:b']);
-      expect(f.applied).toEqual(['multi {"port":1}', 'multi:x {"port":2}', 'multi:b {"port":3}']);
+      expect(f.applied).toEqual(['multi {"port":1}', 'multi:x {"port":2}', 'multi:b {"port":3}', 'multi:b {"port":3}']);
       await f.app.stop();
     });
 
-    it('重载途中开始停机：还没轮到卸载的实例不写回文件', async () => {
+    /** 让出若干轮宏任务等条件成立；一直不成立就返回，由后面的断言报错 */
+    async function until(cond: () => boolean): Promise<void> {
+      for (let i = 0; i < 100 && !cond(); i++) await macrotask();
+    }
+
+    it('一个实例重载时清理不返回：同一轮里别的实例照常重载，新出现的后缀实例照常登记；这一轮等它关完才算走完', async () => {
+      const release = deferred();
+      const f = await threeInstances(release.promise);
+      let finished = false;
+      try {
+        f.edit({ multi: { port: 1 }, 'multi:x': { port: 20 }, 'multi:b': { port: 30 }, 'multi:c': { port: 4 } });
+        void f.rounds[0].then(() => {
+          finished = true;
+        });
+        await until(() => f.applied.length === 5);
+        expect(f.applied.slice(3).sort()).toEqual(['multi:b {"port":30}', 'multi:c {"port":4}']);
+        expect(f.app.plugins.getPlugin('multi:x')?.state).toBe('deactivating');
+        expect(finished).toBe(false);
+      } finally {
+        release.resolve();
+      }
+      await f.settled();
+      expect(f.applied.at(-1)).toBe('multi:x {"port":20}');
+      await f.app.stop();
+    });
+
+    it('一个实例卸载时清理不返回：同一轮里别的实例照常卸载与重载', async () => {
+      const release = deferred();
+      const f = await threeInstances(release.promise);
+      try {
+        f.edit({ multi: { port: 5 } });
+        await until(() => f.applied.length === 4 && !f.app.plugins.getPlugin('multi:b'));
+        expect(f.app.plugins.getStatus().map(s => s.instanceId)).toEqual(['multi', 'multi:x']);
+        expect(f.applied.at(-1)).toBe('multi {"port":5}');
+      } finally {
+        release.resolve();
+      }
+      await f.settled();
+      expect(f.app.plugins.getStatus().map(s => s.instanceId)).toEqual(['multi']);
+      await f.app.stop();
+    });
+
+    it('删掉的实例还没卸完文件又把它加了回来，同一轮删掉的另一个一直关不完：它卸完之后照样重新登记', async () => {
+      const release = deferred();
+      const f = await threeInstances(release.promise);
+      try {
+        f.edit({ multi: { port: 1 } });
+        f.edit({ multi: { port: 1 }, 'multi:b': { port: 3 } });
+        await until(() => f.applied.length === 4);
+        expect(f.app.plugins.getPlugin('multi:b')?.state).toBe('active');
+        expect(f.app.plugins.getPlugin('multi:x')?.state).toBe('deactivating');
+      } finally {
+        release.resolve();
+      }
+      await f.settled();
+      expect(f.app.plugins.getStatus().map(s => s.instanceId)).toEqual(['multi', 'multi:b']);
+      await f.app.stop();
+    });
+
+    it('重载途中开始停机：配置段已经删掉的实例不写回文件', async () => {
       const f = await threeInstances();
       f.edit({ multi: { port: 1 } });
       await f.app.stop();
