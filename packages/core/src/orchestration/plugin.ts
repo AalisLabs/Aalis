@@ -50,8 +50,8 @@ export class PluginManager implements Omit<PluginManagerService, 'watch'> {
 
   /**
    * 见 {@link PluginManagerService.watch}。by 是订阅方的激活：契约里的 watch 由 App 按调用方配好再交出，宿主经 app.plugins 登记的算在根激活名下。
-   * 排着评估时这一次不送：通知排上之后又来了评估请求，可能有登记的条件刚成立、还没起，那次评估做完会再通知。回调读到
-   * 「没有正在初始化的插件」时，条件成立的登记因此都已起来过
+   * 排着评估时这一次不送：通知排上之后又来了评估请求，可能有登记的条件刚成立、还没起，那次评估做完会再通知。回调被调时
+   * 条件成立的登记因此都已在初始化中
    */
   watch(fn: () => unknown, by: Activation): () => void {
     const hook = (poke: () => void) => {
