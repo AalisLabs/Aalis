@@ -908,4 +908,72 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     expect(warned.find(w => w.includes('配置校验'))).toContain(`apiKey: ${issue?.message}`);
     await app.stop();
   });
+
+  it('加载前同步也校验：同步没改文档的实例照样记', async () => {
+    const mod = definePlugin({
+      name: 'pl',
+      configSchema: { apiKey: { type: 'string', label: 'K', required: true } },
+      apply() {},
+    });
+    const { app, store } = makeApp({});
+    const warned = captureWarnsOf(app);
+    expect(withPluginConfigSync(app, store).prepare?.([mod])).toEqual([mod]);
+    // schema 没有默认值：同步没给它写配置段
+    expect(store.getAll().plugins).toEqual({});
+    const [issue] = validateConfig(mod.configSchema, {});
+    expect(warned.find(w => w.includes('配置校验'))).toContain(`apiKey: ${issue?.message}`);
+    await app.stop();
+  });
+
+  describe('热重载（给了改动前的文档）：同步后的配置段与停用标记都没变的实例不再校验', () => {
+    const needsKey = (name: string, withNote = true) =>
+      definePlugin({
+        name,
+        configSchema: {
+          apiKey: { type: 'string', label: 'K', required: true },
+          ...(withNote ? { note: { type: 'string', label: 'N', default: '' } } : {}),
+        },
+        apply() {},
+      });
+    const checked = (warned: string[]) => warned.filter(w => w.includes('配置校验'));
+
+    it('只记配置变了的那一个；文档没变（只换了密钥文件）时一条不记', async () => {
+      const { app, store } = makeApp({});
+      const warned = captureWarnsOf(app);
+      // bare 的 schema 没有默认值，同步不给它写配置段：前后两份文档里都没有它
+      await app.plugin(needsKey('bare', false));
+      for (const name of ['kept', 'edited', 'rewritten']) await app.plugin(needsKey(name));
+      syncPluginDefaults(app, store);
+      expect(checked(warned)).toHaveLength(4);
+
+      warned.length = 0;
+      const previous = structuredClone(store.getAll());
+      store.setPluginConfig('edited', { note: 'x' });
+      // 文件里这一段被重写、少了带默认值的字段：同步补回之后与改动前相同
+      store.setPluginConfig('rewritten', {});
+      syncPluginDefaults(app, store, undefined, previous);
+      expect(checked(warned)).toHaveLength(1);
+      expect(checked(warned)[0]).toContain('edited');
+
+      warned.length = 0;
+      syncPluginDefaults(app, store, undefined, structuredClone(store.getAll()));
+      expect(checked(warned)).toEqual([]);
+      await app.stop();
+    });
+
+    it('停用着的实例经这一次启用：配置段没动也记', async () => {
+      const { app, store } = makeApp({}, ['pa']);
+      const warned = captureWarnsOf(app);
+      await registerFromDoc(app, store, needsKey('pa'));
+      syncPluginDefaults(app, store);
+      expect(checked(warned)).toEqual([]);
+
+      const previous = structuredClone(store.getAll());
+      store.setPluginEnabled('pa', true);
+      syncPluginDefaults(app, store, undefined, previous);
+      expect(checked(warned)).toHaveLength(1);
+      expect(checked(warned)[0]).toContain('pa');
+      await app.stop();
+    });
+  });
 });

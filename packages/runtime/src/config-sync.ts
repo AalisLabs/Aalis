@@ -58,6 +58,9 @@ export interface ConfigSyncOptions {
  * `previous` 是热重载前的文档：密钥字段上的明文写进它在同一位置引用的键，与 WebUI 替换同一规则。
  * 不给（启动时）就取新键。
  *
+ * 同步完校验各实例的配置、有问题的记一条 warn。校验只看同步后的配置段与停用标记：给了 `previous` 时，这两样都与它
+ * 相同的实例不再校验，结果就是上一次记过的那些，每次重载都重记会把别的日志淹掉。
+ *
  * 副作用：对每个变化条目 setPluginConfig；若有变化最终落盘，移进密钥存储的字段写成之后才记日志。
  * 插件的 configSchema 经 `getPlugin(instanceId).definition` 读取
  * （core 的状态摘要不携带配置详情）。
@@ -70,18 +73,27 @@ export function syncPluginDefaults(
 ): string[] {
   const changed: string[] = [];
   const moved: string[] = [];
-  const baseOf = (id: string) => (previous && Object.hasOwn(previous.plugins, id) ? previous.plugins[id] : undefined);
+  const sectionIn = (doc: Readonly<AalisConfig>, id: string) =>
+    Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
+  const sync = (definition: PluginDefinition, id: string): void => {
+    const base = previous && sectionIn(previous, id);
+    if (syncPluginConfig(app, store, definition, id, moved, opts, base)) changed.push(id);
+    const same =
+      previous !== undefined &&
+      isDeepStrictEqual(base, sectionIn(store.getAll(), id)) &&
+      (previous.disabledPlugins ?? []).includes(id) === store.isPluginDisabled(id);
+    if (!same) warnConfigProblems(app, store, definition, id);
+  };
   for (const status of app.plugins.getStatus()) {
     const entry = app.plugins.getPlugin(status.instanceId);
     if (!entry || awaitsUnload(store, status.instanceId)) continue;
-    const id = status.instanceId;
-    if (syncPluginConfig(app, store, entry.definition, id, moved, opts, baseOf(id))) changed.push(id);
+    sync(entry.definition, status.instanceId);
   }
   for (const id of Object.keys(store.get('plugins'))) {
     const { moduleName, suffix } = parseInstanceId(id);
     if (!suffix || app.plugins.getPlugin(id)) continue;
     const definition = moduleDefinitionOf(app, moduleName);
-    if (definition?.reusable && syncPluginConfig(app, store, definition, id, moved, opts, baseOf(id))) changed.push(id);
+    if (definition?.reusable) sync(definition, id);
   }
   if (changed.length > 0) saveSyncedConfig(app, store, moved);
   return changed;
@@ -112,7 +124,9 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
             }
           }
           for (const id of ids) {
-            if (!syncPluginConfig(app, store, definition, id, moved, opts)) continue;
+            const synced = syncPluginConfig(app, store, definition, id, moved, opts);
+            warnConfigProblems(app, store, definition, id);
+            if (!synced) continue;
             app.logger.debug(`同步插件配置: ${id}`);
             changed = true;
             void host.events.use.emit('host-config:changed', { instanceId: id });
@@ -258,20 +272,23 @@ function syncPluginConfig(
     store.commitSecrets(writes);
     merged = doc;
   }
-  // 脏值在这里只告警、不改文档也不拦登记，读取时怎么处置归插件（parseConfig 回落默认值、忽略或拒绝激活）；
-  // 禁用实例的休眠配置不产生必填缺失噪音。
-  if (!store.isPluginDisabled(id)) {
-    const problems = validateConfig(schema, merged);
-    if (problems.length > 0) {
-      const detail = problems.map(p => `${p.path}: ${p.message}`).join('；');
-      app.logger.warn(`配置校验：${id} 有 ${problems.length} 处问题：${detail}`);
-    }
-  }
   if (JSON.stringify(merged) === JSON.stringify(fileConfig)) return false;
   store.setPluginConfig(id, merged);
   // 拆出了密钥时文档换成了引用、与原段必然不同，一定走到这里
   for (const p of placed) moved.push(`${id} 的 ${p.path} 移进 secrets.yaml（键 ${p.key}）`);
   return true;
+}
+
+/**
+ * 校验一个实例同步之后的配置，有问题记一条 warn。脏值只告警、不改文档也不拦登记，读取时怎么处置归插件（parseConfig 回落
+ * 默认值、忽略或拒绝激活）；禁用实例的休眠配置不产生必填缺失噪音
+ */
+function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefinition, id: string): void {
+  if (store.isPluginDisabled(id)) return;
+  const problems = validateConfig(definition.configSchema, store.getPluginConfig(id));
+  if (problems.length === 0) return;
+  const detail = problems.map(p => `${p.path}: ${p.message}`).join('；');
+  app.logger.warn(`配置校验：${id} 有 ${problems.length} 处问题：${detail}`);
 }
 
 /** 落盘；`moved` 是这批移进密钥存储的字段，写成之后才记：拒写或写失败时明文还在配置文件里 */
