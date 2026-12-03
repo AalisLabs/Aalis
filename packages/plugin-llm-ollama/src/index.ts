@@ -14,7 +14,9 @@ import {
   LLMCapabilities,
   llm,
   metered,
+  reasoningSplitter,
   requestedThinking,
+  splitReasoning,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import { type ProcessService, processService } from '@aalis/api-process';
@@ -283,53 +285,6 @@ function finalizeToolCalls(calls: OllamaToolCall[] | undefined): ToolCall[] | un
   }));
 }
 
-// ===== <think> 标签解析辅助 =====
-
-/**
- * 检查 text 末尾是否有不完整的 tag 前缀。
- * 返回匹配到的部分长度（0 = 无匹配）。
- *
- * 例如 findPartialTag("hello<th", "<think>") → 3（匹配 "<th"）
- */
-function findPartialTag(text: string, tag: string): number {
-  // 从 tag 长度 -1 开始向下检查，直到 1
-  const maxCheck = Math.min(tag.length - 1, text.length);
-  for (let len = maxCheck; len >= 1; len--) {
-    if (text.endsWith(tag.slice(0, len))) return len;
-  }
-  return 0;
-}
-
-/**
- * 从完整文本中提取 <think>...</think> 内容。
- * 返回 { reasoning, content }，reasoning 为思考内容，content 为剩余内容。
- */
-function extractThinkTags(text: string): { reasoning: string; content: string } {
-  let reasoning = '';
-  let content = '';
-  let remaining = text;
-
-  while (remaining.length > 0) {
-    const openIdx = remaining.indexOf('<think>');
-    if (openIdx === -1) {
-      content += remaining;
-      break;
-    }
-    content += remaining.slice(0, openIdx);
-    remaining = remaining.slice(openIdx + 7);
-    const closeIdx = remaining.indexOf('</think>');
-    if (closeIdx === -1) {
-      // 未闭合的 think 标签，剩余全部视为 reasoning
-      reasoning += remaining;
-      break;
-    }
-    reasoning += remaining.slice(0, closeIdx);
-    remaining = remaining.slice(closeIdx + 8);
-  }
-
-  return { reasoning, content };
-}
-
 // ===== Ollama 客户端（共享底层 fetch 封装，多个 ModelHandle 复用） =====
 
 class OllamaClient {
@@ -544,16 +499,10 @@ class OllamaClient {
 
     const data = this.parseJsonBody(response.status, text) as OllamaChatResponse;
 
-    // 发了 think 时思考由 Ollama 管、走原生 thinking 字段，正文照原样；没发时才把正文里 <think> 标签之间的内容当思考
-    const nativeThinking = data.message.thinking || '';
-    const rawContent = data.message.content || '';
-    const { reasoning: tagReasoning, content: cleanContent } =
-      level === undefined ? extractThinkTags(rawContent) : { reasoning: '', content: rawContent };
-    const allReasoning = [nativeThinking, tagReasoning].filter(Boolean).join('');
-
+    const parts = splitReasoning({ content: data.message.content, reasoning: data.message.thinking });
     const result: ChatResponse = {
-      content: cleanContent || null,
-      reasoningContent: allReasoning || null,
+      content: parts.content || null,
+      reasoningContent: parts.reasoning || undefined,
       finishReason: finishReasonOf(data.done_reason),
     };
 
@@ -597,22 +546,18 @@ class OllamaClient {
 
     // 交出一段期间不计时：调用方处理一段的时间不算停顿
     const timer = idleTimeout(this.timeout, this.signalOf(request));
-    for await (const chunk of this.readStream(body, request, timer, level === undefined)) {
+    for await (const chunk of this.readStream(body, request, timer)) {
       timer.pause();
       yield chunk;
       timer.resume();
     }
   }
 
-  /**
-   * 发出流式请求并逐段解析，timer 管这次请求的停顿超时。parseThinkTags 为真（这次没发 think）时把正文里 <think> 标签之间的
-   * 内容当思考交出，为假时正文照原样交出
-   */
+  /** 发出流式请求并逐段解析，timer 管这次请求的停顿超时 */
   private async *readStream(
     body: Record<string, unknown>,
     request: ChatModelRequest,
     timer: ReturnType<typeof idleTimeout>,
-    parseThinkTags: boolean,
   ): AsyncIterable<ChatStreamChunk> {
     const reqStart = Date.now();
     const slowConnectTimer = setTimeout(() => {
@@ -650,10 +595,14 @@ class OllamaClient {
     const decoder = new TextDecoder();
     let buffer = '';
     const toolCallBuffers: OllamaToolCall[] = [];
+    const split = reasoningSplitter();
 
-    // <think> 标签流式解析状态
-    let inThink = false; // 当前是否在 <think> 块内
-    let tagBuffer = ''; // 未确定的部分标签缓冲（如 "<", "<th", "</thi" 等）
+    /** 收尾交出拆分器留着的，done 帧与流意外结束两处共用 */
+    function* leftover(): Generator<ChatStreamChunk> {
+      const rest = split.end();
+      if (rest.content || rest.reasoning) yield { contentDelta: rest.content, reasoningDelta: rest.reasoning };
+    }
+
     let firstChunkLogged = false;
     const streamStart = Date.now();
     const streamStallTimer = setTimeout(() => {
@@ -682,7 +631,7 @@ class OllamaClient {
 
           try {
             const data = JSON.parse(trimmed) as OllamaChatResponse;
-            // 带生成内容的帧重新计时：正文（含按标签解析出的思考）、原生思考、工具调用
+            // 带生成内容的帧重新计时：正文（含开头标签里的思考）、原生思考、工具调用
             if (data.message?.content || data.message?.thinking || data.message?.tool_calls?.length) timer.touch();
 
             // 累积工具调用
@@ -703,12 +652,7 @@ class OllamaClient {
             }
 
             if (data.done) {
-              // 刷出残留的 tagBuffer
-              if (tagBuffer) {
-                if (inThink) yield { reasoningDelta: tagBuffer };
-                else yield { contentDelta: tagBuffer };
-                tagBuffer = '';
-              }
+              yield* leftover();
 
               // 最后一个 chunk
               const chunk: ChatStreamChunk = { done: true, finishReason: finishReasonOf(data.done_reason) };
@@ -729,65 +673,10 @@ class OllamaClient {
               return;
             }
 
-            // 原生 thinking 字段（Ollama think API）
-            if (data.message?.thinking) {
-              yield { reasoningDelta: data.message.thinking };
-            }
-
-            // 发了 think：思考由 Ollama 管，正文照原样交出
-            if (data.message?.content && !parseThinkTags) {
-              yield { contentDelta: data.message.content };
-            } else if (data.message?.content) {
-              // 解析 <think> / </think> 标签，将内部内容路由为 reasoningDelta
-              let text = tagBuffer + data.message.content;
-              tagBuffer = '';
-
-              while (text.length > 0) {
-                if (inThink) {
-                  // 在 think 块内：查找 </think>
-                  const closeIdx = text.indexOf('</think>');
-                  if (closeIdx !== -1) {
-                    // 找到关闭标签
-                    const reasoning = text.slice(0, closeIdx);
-                    if (reasoning) yield { reasoningDelta: reasoning };
-                    text = text.slice(closeIdx + 8); // '</think>'.length === 8
-                    inThink = false;
-                  } else {
-                    // 未找到完整关闭标签，检查末尾是否有不完整的 "</thi..." 等
-                    const partialClose = findPartialTag(text, '</think>');
-                    if (partialClose > 0) {
-                      const safe = text.slice(0, text.length - partialClose);
-                      tagBuffer = text.slice(text.length - partialClose);
-                      if (safe) yield { reasoningDelta: safe };
-                    } else {
-                      yield { reasoningDelta: text };
-                    }
-                    text = '';
-                  }
-                } else {
-                  // 不在 think 块：查找 <think>
-                  const openIdx = text.indexOf('<think>');
-                  if (openIdx !== -1) {
-                    // 找到开启标签
-                    const before = text.slice(0, openIdx);
-                    if (before) yield { contentDelta: before };
-                    text = text.slice(openIdx + 7); // '<think>'.length === 7
-                    inThink = true;
-                  } else {
-                    // 未找到完整开启标签，检查末尾是否有不完整的 "<thi..." 等
-                    const partialOpen = findPartialTag(text, '<think>');
-                    if (partialOpen > 0) {
-                      const safe = text.slice(0, text.length - partialOpen);
-                      tagBuffer = text.slice(text.length - partialOpen);
-                      if (safe) yield { contentDelta: safe };
-                    } else {
-                      yield { contentDelta: text };
-                    }
-                    text = '';
-                  }
-                }
-              }
-            }
+            // 原生 thinking 字段与正文开头 <think> 标签里的都算思考
+            const parts = split.push({ content: data.message?.content, reasoning: data.message?.thinking });
+            if (parts.content || parts.reasoning)
+              yield { contentDelta: parts.content, reasoningDelta: parts.reasoning };
           } catch {
             /* skip malformed JSON */
           }
@@ -807,7 +696,8 @@ class OllamaClient {
       await reader.cancel().catch(() => {});
     }
 
-    // 流意外结束时补发 done
+    // 流意外结束时交出留着的、补发 done
+    yield* leftover();
     const finalChunk: ChatStreamChunk = { done: true };
     const toolCalls = finalizeToolCalls(toolCallBuffers);
     if (toolCalls) finalChunk.toolCalls = toolCalls;
@@ -1026,14 +916,20 @@ class OllamaClient {
       throw new TextError(httpErrorMessage('Ollama', resp.status, respText));
     }
     const data = this.parseJsonBody(resp.status, respText) as {
-      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+      choices?: Array<{
+        message?: { content?: string; reasoning_content?: string | null; reasoning?: string | null };
+        finish_reason?: string;
+      }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
-    const rawContent = data.choices?.[0]?.message?.content ?? '';
+    const message = data.choices?.[0]?.message;
+    const rawContent = message?.content ?? '';
     const finishReason = data.choices?.[0]?.finish_reason;
-    // 与 /api/chat 同一条规则：这次没管思考（level 为 undefined）时才把正文里 <think> 标签之间的内容当思考
-    const { reasoning, content } =
-      level === undefined ? extractThinkTags(rawContent) : { reasoning: '', content: rawContent };
+    // 与 /api/chat 同一条规则：思考字段与正文开头 <think> 标签里的都算思考
+    const { reasoning, content } = splitReasoning({
+      content: rawContent,
+      reasoning: message?.reasoning_content ?? message?.reasoning,
+    });
     const text = content.trim();
     if (audioCount > 0) {
       this.logger.info(
@@ -1045,7 +941,7 @@ class OllamaClient {
     }
     const result: ChatResponse = {
       content: text || null,
-      reasoningContent: reasoning || null,
+      reasoningContent: reasoning || undefined,
       finishReason: finishReasonOf(finishReason),
     };
     if (data.usage) {

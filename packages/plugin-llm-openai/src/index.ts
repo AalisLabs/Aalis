@@ -15,7 +15,9 @@ import {
   LLMCapabilities,
   llm,
   metered,
+  reasoningSplitter,
   requestedThinking,
+  splitReasoning,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { ToolDefinition } from '@aalis/api-tools';
@@ -254,6 +256,9 @@ interface APIChatResponse {
     message: {
       role: string;
       content: string | null;
+      /** 兼容端点给的思考，写在这两个字段之一 */
+      reasoning_content?: string | null;
+      reasoning?: string | null;
       tool_calls?: APIToolCall[];
     };
     finish_reason: string;
@@ -450,8 +455,13 @@ class OpenAIClient {
       throw new TextError(t('emptyChoices'));
     }
 
-    const result: ChatResponse = {
+    const parts = splitReasoning({
       content: choice.message.content,
+      reasoning: choice.message.reasoning_content ?? choice.message.reasoning,
+    });
+    const result: ChatResponse = {
+      content: parts.content || null,
+      reasoningContent: parts.reasoning || undefined,
       finishReason: finishReasonOf(choice.finish_reason),
     };
 
@@ -551,6 +561,13 @@ class OpenAIClient {
 
     const toolCallBuffers = new Map<number, { id: string; name: string; args: string }>();
     let finishReason: ChatStreamChunk['finishReason'];
+    const split = reasoningSplitter();
+
+    /** 收尾交出拆分器留着的，[DONE] 与流意外结束两处共用 */
+    function* leftover(): Generator<ChatStreamChunk> {
+      const rest = split.end();
+      if (rest.content || rest.reasoning) yield { contentDelta: rest.content, reasoningDelta: rest.reasoning };
+    }
 
     if (!response.body) {
       throw new TextError(t('emptyBody'));
@@ -585,6 +602,7 @@ class OpenAIClient {
           if (!trimmed?.startsWith('data: ')) continue;
           const payload = trimmed.slice(6);
           if (payload === '[DONE]') {
+            yield* leftover();
             // 组装工具调用
             const toolCalls: ToolCall[] = [];
             for (const [, tc] of [...toolCallBuffers.entries()].sort((a, b) => a[0] - b[0])) {
@@ -617,9 +635,12 @@ class OpenAIClient {
               continue;
             }
 
-            // 带生成内容的增量重新计时：思考本插件不交出，照样算（兼容端点写在 reasoning_content 或 reasoning）
-            if (delta.content || delta.reasoning_content || delta.reasoning) timer.touch();
-            if (delta.content) chunk.contentDelta = delta.content;
+            // 兼容端点的思考写在 reasoning_content 或 reasoning；带生成内容的增量重新计时
+            const reasoningField = delta.reasoning_content ?? delta.reasoning;
+            if (delta.content || reasoningField) timer.touch();
+            const parts = split.push({ content: delta.content, reasoning: reasoningField });
+            if (parts.content) chunk.contentDelta = parts.content;
+            if (parts.reasoning) chunk.reasoningDelta = parts.reasoning;
 
             // 累积工具调用；同一帧里有几个调用，进度就各报一次
             const progress: ToolCallProgress[] = [];
@@ -641,7 +662,7 @@ class OpenAIClient {
               }
             }
 
-            if (chunk.contentDelta || chunk.usage) yield chunk;
+            if (chunk.contentDelta || chunk.reasoningDelta || chunk.usage) yield chunk;
             for (const toolCallProgress of progress) yield { toolCallProgress };
           } catch {
             /* skip malformed JSON */
@@ -663,6 +684,7 @@ class OpenAIClient {
     }
 
     // If we get here without [DONE], yield done
+    yield* leftover();
     const toolCalls: ToolCall[] = [];
     for (const [, tc] of [...toolCallBuffers.entries()].sort((a, b) => a[0] - b[0])) {
       toolCalls.push({ id: tc.id, type: 'function', function: { name: tc.name, arguments: tc.args } });

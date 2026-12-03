@@ -15,7 +15,9 @@ import {
   LLMCapabilities,
   llm,
   metered,
+  reasoningSplitter,
   requestedThinking,
+  splitReasoning,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
 import type { ToolDefinition } from '@aalis/api-tools';
@@ -262,6 +264,8 @@ interface APIChatResponse {
       role: string;
       content: string | null;
       reasoning_content?: string | null;
+      /** 有的中转站把思考放在这个字段 */
+      reasoning?: string | null;
       tool_calls?: APIToolCall[];
     };
     finish_reason: string;
@@ -502,9 +506,13 @@ class DeepSeekClient {
       throw new TextError(t('emptyChoices'));
     }
 
+    const parts = splitReasoning({
+      content: choice.message.content,
+      reasoning: choice.message.reasoning_content ?? choice.message.reasoning,
+    });
     // 服务端没解析出工具调用时，模型的工具调用标记（DSML）会漏进正文：只剥离、不当调用执行（与流式分支对齐），
     // 工具调用只取服务端给的
-    let cleanContent: string | null = choice.message.content;
+    let cleanContent = parts.content;
     if (cleanContent) {
       const { sanitized, hadLeak } = stripLeakedSpecialTokens(cleanContent);
       if (hadLeak) {
@@ -517,8 +525,8 @@ class DeepSeekClient {
     }
 
     const result: ChatResponse = {
-      content: cleanContent,
-      reasoningContent: choice.message.reasoning_content ?? undefined,
+      content: cleanContent || null,
+      reasoningContent: parts.reasoning || undefined,
       finishReason: finishReasonOf(choice.finish_reason),
     };
 
@@ -612,6 +620,15 @@ class DeepSeekClient {
      * emit 给下游、等下一帧匹配上完整 DSML 时已经收不回来。
      */
     let pendingTail = '';
+    const split = reasoningSplitter();
+
+    /** 收尾交出拆分器与尾缓冲里留着的，[DONE] 与流意外结束两处共用：思考照交，正文在 DSML 泄漏之后不交 */
+    function* leftover(): Generator<ChatStreamChunk> {
+      const rest = split.end();
+      const content = dsmlDetected ? '' : pendingTail + rest.content;
+      pendingTail = '';
+      if (content || rest.reasoning) yield { contentDelta: content, reasoningDelta: rest.reasoning };
+    }
 
     /** 收尾组装 toolCalls，[DONE] 与流意外结束两处共用。只取服务端给的：漏进正文的工具调用标记只剥离、不当调用执行 */
     const finalizeToolCalls = (): ToolCall[] | undefined => {
@@ -656,12 +673,8 @@ class DeepSeekClient {
           if (!trimmed?.startsWith('data: ')) continue;
           const payload = trimmed.slice(6);
           if (payload === '[DONE]') {
-            // Flush 残留尾缓冲：流结束后 pendingTail 已不可能是 DSML 起始
-            // （DSML 都没等到下一帧），按合法字符 emit 出去
-            if (pendingTail && !dsmlDetected) {
-              yield { contentDelta: pendingTail };
-              pendingTail = '';
-            }
+            // 流结束后尾缓冲已不可能是 DSML 起始（DSML 都没等到下一帧），按合法字符交出
+            yield* leftover();
             yield { done: true, toolCalls: finalizeToolCalls(), finishReason };
             return;
           }
@@ -690,12 +703,14 @@ class DeepSeekClient {
               continue;
             }
 
+            const reasoningField = delta.reasoning_content ?? delta.reasoning;
             // 带生成内容的增量重新计时：留在尾缓冲里、DSML 泄漏后不交出的正文也算
-            if (delta.content || delta.reasoning_content) timer.touch();
+            if (delta.content || reasoningField) timer.touch();
+            const parts = split.push({ content: delta.content, reasoning: reasoningField });
             // 检测到 DSML 泄漏之后的正文不再交出
-            if (delta.content && !dsmlDetected) {
-              // 合并尾缓冲 + 本次 delta 作为本帧候选 emit 内容。可能是标记开头的尾巴都留在尾缓冲里，只在候选上找起始就够
-              const candidate = pendingTail + delta.content;
+            if (parts.content && !dsmlDetected) {
+              // 合并尾缓冲 + 本次拆出的正文作为本帧候选 emit 内容。可能是标记开头的尾巴都留在尾缓冲里，只在候选上找起始就够
+              const candidate = pendingTail + parts.content;
               // 检测 DSML 起始标记。已知变体：
               //   - 单竖线（标准）：<｜DSML｜tool_calls>
               //   - 双竖线（畸形泄漏）：<｜｜DSML｜｜tool_calls>
@@ -727,7 +742,7 @@ class DeepSeekClient {
                 }
               }
             }
-            if (delta.reasoning_content) chunk.reasoningDelta = delta.reasoning_content;
+            if (parts.reasoning) chunk.reasoningDelta = parts.reasoning;
 
             // 累积工具调用；同一帧里有几个调用，进度就各报一次
             const progress: ToolCallProgress[] = [];
@@ -770,11 +785,8 @@ class DeepSeekClient {
       await reader.cancel().catch(() => {});
     }
 
-    // 流意外结束（未见 [DONE]）也要 flush 尾缓冲
-    if (pendingTail && !dsmlDetected) {
-      yield { contentDelta: pendingTail };
-      pendingTail = '';
-    }
+    // 流意外结束（未见 [DONE]）也要交出留着的
+    yield* leftover();
     yield { done: true, toolCalls: finalizeToolCalls(), finishReason };
   }
 

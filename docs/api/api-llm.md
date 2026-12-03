@@ -117,6 +117,23 @@ export default definePlugin({
 });
 ```
 
+## 思考内容的拆分
+
+```ts
+interface ReplyDelta { readonly content?: unknown; readonly reasoning?: unknown }
+interface ReplyText { readonly content: string; readonly reasoning: string }
+
+export function reasoningSplitter(): { push(delta: ReplyDelta): ReplyText; end(): ReplyText };
+export function splitReasoning(reply: ReplyDelta): ReplyText;
+```
+
+服务商把回复拆成正文（`content` / `contentDelta`）与思考（`reasoningContent` / `reasoningDelta`）用，三个第一方服务商都用它，规则不看这次发没发思考字段：
+
+- `ReplyDelta` 的 `content` 是正文字段，`reasoning` 是服务商单独给的思考字段（`reasoning_content`、`reasoning` 或 Ollama 的 `thinking`），不是字符串的当没有。思考字段照原样算思考。
+- 正文开头（之前只有空白，或还没有正文）的一段 `<think>…</think>` 也算思考，开标签前的空白算正文。正文已经开始之后出现的 `<think>`（比如讲提示词写法的回答）、第二段 `<think>` 块、只有闭标签的都照原样算正文。思考字段与标签同时有时两者都算思考，字段的在前。
+- 流式逐段 `push`、结束时 `end`，各次交出的拼起来就是整次回复。可能是标签开头或结尾的半截留到下一段再判，其余的当段交出；`end` 交出留着的：开头的半截按正文，思考里的半截按思考。只有开标签、流就结束的，开标签之后的都是思考。流在没有收尾帧时结束也要调 `end`。
+- 不流式的整份回复用 `splitReasoning`，等于 `push` 一次再 `end`，两次交出的拼起来。
+
 ## 记账
 
 每次模型调用结束、服务商报了用量时发一条 `llm:usage` 事件，记账插件（如 [plugin-usage-stats](../plugins/plugin-usage-stats.md)）订阅它：

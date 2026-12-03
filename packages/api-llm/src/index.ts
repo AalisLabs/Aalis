@@ -408,6 +408,89 @@ export function thinkingLevelsOf(spec: {
   };
 }
 
+// ----- 思考内容的拆分 -----
+
+/** 一段回复增量：content 是正文字段，reasoning 是服务商单独给的思考字段（reasoning_content、reasoning 或 Ollama 的 thinking）；不是字符串的当没有 */
+export interface ReplyDelta {
+  readonly content?: unknown;
+  readonly reasoning?: unknown;
+}
+
+/** 拆开之后的正文与思考，没有时是空串 */
+export interface ReplyText {
+  readonly content: string;
+  readonly reasoning: string;
+}
+
+const OPEN_TAG = '<think>';
+const CLOSE_TAG = '</think>';
+
+/** text 末尾与 tag 开头重合的最长一段（不到整个 tag）的长度，没有时为 0 */
+function partialTagLength(text: string, tag: string): number {
+  for (let length = Math.min(tag.length - 1, text.length); length > 0; length--) {
+    if (text.endsWith(tag.slice(0, length))) return length;
+  }
+  return 0;
+}
+
+/**
+ * 一次回复的拆分器，流式逐段 push、结束时 end：思考字段照原样算思考；正文开头（之前只有空白，或还没有正文）的
+ * <think>…</think> 算思考，之后的正文、正文中间出现的 <think> 照原样算正文。可能是标签开头或结尾的半截留到下一段再判，
+ * end 交出留着的（开头的半截按正文，思考里的半截按思考）；只有开标签、流就结束的，开标签之后的都是思考
+ */
+export function reasoningSplitter(): { push(delta: ReplyDelta): ReplyText; end(): ReplyText } {
+  let state: 'lead' | 'think' | 'body' = 'lead';
+  let held = '';
+  return {
+    push(delta) {
+      let reasoning = typeof delta.reasoning === 'string' ? delta.reasoning : '';
+      let content = '';
+      let text = held + (typeof delta.content === 'string' ? delta.content : '');
+      held = '';
+      if (state === 'lead') {
+        const start = text.search(/\S/);
+        if (start === -1) return { content: text, reasoning };
+        content = text.slice(0, start);
+        text = text.slice(start);
+        if (text.startsWith(OPEN_TAG)) {
+          state = 'think';
+          text = text.slice(OPEN_TAG.length);
+        } else if (OPEN_TAG.startsWith(text)) {
+          held = text;
+          return { content, reasoning };
+        } else {
+          state = 'body';
+        }
+      }
+      if (state === 'think') {
+        const close = text.indexOf(CLOSE_TAG);
+        if (close === -1) {
+          const cut = text.length - partialTagLength(text, CLOSE_TAG);
+          held = text.slice(cut);
+          return { content, reasoning: reasoning + text.slice(0, cut) };
+        }
+        reasoning += text.slice(0, close);
+        text = text.slice(close + CLOSE_TAG.length);
+        state = 'body';
+      }
+      return { content: content + text, reasoning };
+    },
+    end() {
+      const rest = held;
+      held = '';
+      return state === 'think' ? { content: '', reasoning: rest } : { content: rest, reasoning: '' };
+    },
+  };
+}
+
+/** 不流式的整份回复：push 一次再 end，两次的拼起来 */
+export function splitReasoning(reply: ReplyDelta): ReplyText {
+  const split = reasoningSplitter();
+  const first = split.push(reply);
+  const rest = split.end();
+  return { content: first.content + rest.content, reasoning: first.reasoning + rest.reasoning };
+}
+
 // ----- LLM 能力声明（capability 框架）-----
 
 export interface LLMCapabilityRegistry {

@@ -79,6 +79,7 @@ interface ChatModelRequest {
 - `ModelRef`：`{ provider?, model? }`，由 ConfigSchema `type: 'llm-ref'` 字段编辑，YAML 存为嵌套对象。
 - `requestedThinking(model, request)`：提供者用，这次请求的档位：带了按带的，没带按模型的默认档；带的档位不是这个模型声明的（含模型不能调时带了）就抛错。
 - `thinkingLevelsOf(spec)`：提供者用，把实例配置里的档位列表、默认档位与后台调用档位读成模型声明的档位，配错时抛配置错误。
+- `reasoningSplitter()` / `splitReasoning(reply)`：提供者用，把回复拆成正文与思考：思考字段与正文开头的一段 `<think>…</think>` 算思考，规则见 [api-llm 的思考内容的拆分](../api/api-llm.md#思考内容的拆分)。
 
 > 关键：`resolveLLMModel` / `listLLMModels` 的 `requiredCaps` 过滤源是 **模型自带的 `use.capabilities` 元数据**，不依赖 core 的能力选择（core 0.5.0 起已移除能力维度的 DI 选择）。
 

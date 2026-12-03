@@ -8,7 +8,11 @@ import {
   idleTimeout,
   MODEL_REF_TEXT,
   modelRefOf,
+  type ReplyDelta,
+  type ReplyText,
+  reasoningSplitter,
   requestedThinking,
+  splitReasoning,
   thinkingLevelsOf,
 } from '../../packages/api-llm/src/index.js';
 import { readFieldValue } from '../../packages/schema-config/src/index.js';
@@ -217,5 +221,79 @@ describe('requestedThinking', () => {
       thrown = err;
     }
     expect(isTextError(thrown) && resolveText(thrown.text, ['en'])).toBe('Model zz-model has no thinking level “max”');
+  });
+});
+
+describe('思考内容的拆分', () => {
+  /** 各段依次 push、最后 end，拼出整次回复的正文与思考 */
+  function run(deltas: ReplyDelta[]): ReplyText {
+    const split = reasoningSplitter();
+    const parts = [...deltas.map(delta => split.push(delta)), split.end()];
+    return { content: parts.map(p => p.content).join(''), reasoning: parts.map(p => p.reasoning).join('') };
+  }
+
+  it('只看正文：整段一次、逐字符流式与 splitReasoning 三种喂法结果相同', () => {
+    const cases: Array<[string, string, ReplyText]> = [
+      ['开头的一段算思考', '<think>x</think>答', { content: '答', reasoning: 'x' }],
+      ['只有开标签（被输出上限截断）：开标签之后全是思考', '<think>想到一半', { content: '', reasoning: '想到一半' }],
+      ['开标签前有空白：空白算正文，标签照认', '\n <think>x</think>答', { content: '\n 答', reasoning: 'x' }],
+      [
+        '正文已经开始后出现的照原样',
+        '写法：<think>放推理</think>',
+        { content: '写法：<think>放推理</think>', reasoning: '' },
+      ],
+      ['只有闭标签：不认', 'x</think>答', { content: 'x</think>答', reasoning: '' }],
+      [
+        '第二段 <think> 块是正文',
+        '<think>a</think>答<think>b</think>',
+        { content: '答<think>b</think>', reasoning: 'a' },
+      ],
+      ['结束时留着的开标签半截按正文', '<thi', { content: '<thi', reasoning: '' }],
+      ['结束时思考里留着的闭标签半截按思考', '<think>想</th', { content: '', reasoning: '想</th' }],
+      ['不是 <think> 的标签照原样', '<b>粗</b>', { content: '<b>粗</b>', reasoning: '' }],
+      ['没有标签', '答', { content: '答', reasoning: '' }],
+      ['没有正文', '', { content: '', reasoning: '' }],
+    ];
+    for (const [name, text, expected] of cases) {
+      expect(splitReasoning({ content: text }), name).toEqual(expected);
+      expect(run([{ content: text }]), name).toEqual(expected);
+      expect(run([...text].map(content => ({ content }))), name).toEqual(expected);
+    }
+  });
+
+  it('标签跨数据块：留到下一段再判', () => {
+    expect(run([{ content: '<th' }, { content: 'ink>x</thi' }, { content: 'nk>答' }])).toEqual({
+      content: '答',
+      reasoning: 'x',
+    });
+  });
+
+  it('没有正文的帧（工具调用）先到，之后的 <think> 仍算开头', () => {
+    expect(run([{}, { content: '' }, { content: '<think>x</think>答' }])).toEqual({ content: '答', reasoning: 'x' });
+  });
+
+  it('思考字段与标签同时有：两者都算思考，字段的在前', () => {
+    const expected = { content: '答', reasoning: '字段标签' };
+    expect(splitReasoning({ content: '<think>标签</think>答', reasoning: '字段' })).toEqual(expected);
+    expect(run([{ reasoning: '字段' }, ...[...'<think>标签</think>答'].map(content => ({ content }))])).toEqual(
+      expected,
+    );
+  });
+
+  it('不是字符串的字段当没有', () => {
+    expect(splitReasoning({ content: null, reasoning: 42 })).toEqual({ content: '', reasoning: '' });
+    expect(run([{ content: 7, reasoning: { text: 'x' } }, { content: '答' }])).toEqual({
+      content: '答',
+      reasoning: '',
+    });
+  });
+
+  it('能定下的当段交出，只留可能是标签的半截', () => {
+    const split = reasoningSplitter();
+    expect(split.push({ content: '<think>想' })).toEqual({ content: '', reasoning: '想' });
+    expect(split.push({ content: '法</thi' })).toEqual({ content: '', reasoning: '法' });
+    expect(split.push({ content: 'nk>答' })).toEqual({ content: '答', reasoning: '' });
+    expect(split.push({ content: '<thi' })).toEqual({ content: '<thi', reasoning: '' });
+    expect(split.end()).toEqual({ content: '', reasoning: '' });
   });
 });

@@ -476,6 +476,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-memory-summary、@aalis/plugin-session-manager、@aalis/plugin-user-profile、@aalis/plugin-adapter-onebot：摘要、会话标题、画像提取（含重试）与合并转发的摘要带模型的后台调用档位，原先带模型声明的最浅一档。
 - @aalis/plugin-user-relation：「提取：禁用思考模式」「整理：禁用思考模式」开着时，提取与整理的模型调用带模型的后台调用档位，原先带最浅一档；关着时照旧不带档位。
 - @aalis/plugin-media：`vision.think`、`audio.think` 关着时，识图与转写带模型的后台调用档位，原先带最浅一档；开着时照旧不带档位。
+- @aalis/api-llm：新增 `reasoningSplitter` 与 `splitReasoning`，把回复拆成正文与思考：服务商单独给的思考字段与正文开头的一段 `<think>…</think>` 算思考，正文已经开始之后出现的 `<think>` 照原样是正文。
+- @aalis/plugin-llm-openai：交出兼容端点给的思考（`reasoning_content` 或 `reasoning` 字段，与正文开头的一段 `<think>…</think>`），非流式在 `reasoningContent`、流式在 `reasoningDelta`；原先不交出，正文开头的标签照原样留在正文里。
+- @aalis/plugin-llm-deepseek：思考另读 `reasoning` 字段（没有 `reasoning_content` 时）与正文开头的一段 `<think>…</think>`，原先只读 `reasoning_content`、标签留在正文里。
+- @aalis/plugin-llm-ollama：正文里的 `<think>` 只认开头的一段，发没发 `think` 都拆；原先只在没发 `think` 时拆，任意位置、可以多段。带音频的兼容路径另读 `reasoning_content` 与 `reasoning` 字段，原先不读。流在没有 `done` 帧时结束也交出留着的半截标签，原先丢掉。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：非流式回复的正文是空串时 `content` 为 `null`，原先是空串。@aalis/plugin-llm-ollama：没有思考时 `reasoningContent` 不带，原先为 `null`。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
