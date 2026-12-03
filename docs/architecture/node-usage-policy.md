@@ -76,6 +76,7 @@
 |  |  | `plugin-reach` | `homedir` / `userInfo`：拒读清单与落点按用户主目录生成，子进程环境取 owner 的 login shell |
 |  |  | `plugin-session-server/src/dirs.ts` | `homedir`：列本机文件夹时不给路径就从用户主目录列起 |
 | `node:sqlite` | 消息与元数据走 `@aalis/api-memory`（`memory` 服务） | `plugin-memory-sqlite/src/index.ts` | `MemoryService` 的 SQLite 实现 |
+| `node:worker_threads` | 没有对应的服务（进程服务管的是子进程） | `plugin-tool-math/src/tools/symbolic.ts` 与 `symbolic-worker.ts` | 符号计算在工作线程里算：很短的输入也可能算不完，在线程里才能按时限、停止与关闭终止它 |
 | `node:crypto` | 推荐 Web Crypto（`crypto.subtle.digest` / `crypto.randomUUID` / `crypto.getRandomValues`） | `plugin-tool-browser` | `createHash` 取截图 PNG 内容的 sha256 作文件名 |
 |  |  | `plugin-storage-local` | `randomBytes` 生成原子写临时文件名里的随机段 |
 |  |  | `runtime/src/providers.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
@@ -147,6 +148,11 @@
 
 - **`plugin-reach`** — `node:fs/promises`（`realpath` / `readlink` / `lstat` / `stat` / `readdir` / `readFile` / `writeFile` / `rename` / `mkdir` / `rm` / `access`）+ `node:os`（`homedir` / `userInfo`）
   它读写的路径不在存储根内（安装集与链接装进来的包、用户主目录、仓库的 `.git`、人给的目录（取真实路径、看是不是目录）），本会话临时区要按 0700 建、按 lstat 不跟随链接清扫，存储服务没有这些能力；存储单元之后，存储服务读写宿主路径时要经触及凭据判，而凭据正是本插件签发的。各处 import 用行内的 `biome-ignore` 写明理由。三张受保护清单按真实路径比较：安装集、用户主目录与经链接装进来的包先取真实路径；仓库的 git 目录从主目录、附加目录与 worktree 往上读 `.git`，走到数据目录就停；本会话临时区按 0700 建、随会话删、按修改时间清扫；沙箱里 npm 的用户配置是用户主目录 `.npmrc` 去掉 npm 认证键的副本，以随机名独占创建再改名到位，不跟随沙箱换上的符号链接。owner 的 login shell 取自 `SHELL`，没有时取操作系统账户登记的（`userInfo`）；本插件经 `ProcessService.execFile` 启动它。
+
+### 数学工具
+
+- **`plugin-tool-math/src/tools/symbolic.ts` 与 `symbolic-worker.ts`** — `node:worker_threads`（`Worker` / `parentPort` / `workerData`）
+  `math_symbolic` 每次调用起一个工作线程，在线程里用 mathjs 算，算完即终止。mathjs 的符号运算对很短的输入也可能算不完（如有理化 `(x+1)^5`），在主线程上算会占住整个进程，停止也停不下。线程开始算后超过 2 秒、调用被停止、插件关闭时都终止线程。没有服务提供线程，进程服务管的是子进程。`node:worker_threads` 不在受限清单里，不需要 lint 例外，`biome.json` 不用改。
 
 ### 宿主运行时
 

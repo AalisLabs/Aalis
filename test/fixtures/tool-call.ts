@@ -23,16 +23,17 @@ export function toolContext(request: RequestDraft): ToolCallContext {
 
 /**
  * 在时限内直接调工具的处理函数，回解析后的结果。处理函数里的同步循环占住事件循环，用例自己的超时打断不了；vm 的时限由另一个
- * 线程计时，能打断，到时抛 ERR_SCRIPT_EXECUTION_TIMEOUT
+ * 线程计时，能打断，到时抛 ERR_SCRIPT_EXECUTION_TIMEOUT。要带中止信号等的，经 request 给调用方的上下文
  */
 export async function callWithin(
   ms: number,
   tool: Pick<RegisteredTool, 'handler'>,
   args: Record<string, unknown>,
+  request: RequestDraft = { sessionId: 's' },
 ): Promise<Record<string, unknown>> {
   const pending = runInNewContext(
     'call()',
-    { call: () => tool.handler(args, toolContext({ sessionId: 's' })) },
+    { call: () => tool.handler(args, toolContext(request)) },
     { timeout: ms },
   ) as Promise<unknown>;
   return JSON.parse((await pending) as string);

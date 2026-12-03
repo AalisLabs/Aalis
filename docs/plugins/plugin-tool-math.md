@@ -66,4 +66,4 @@ export default definePlugin({
 | 微积分 | `math_calculus` | 数值导数（1–2 阶）/数值定积分（Simpson 法）/方程求根（牛顿法、二分法）/数列极限近似。积分分段数最多 1000000；单次调用计算超过 2 秒即中止并返回错误 |
 | 方程求解 | `math_equation` | 一元一次/二次/三次方程、线性方程组（高斯消元）、比例式 |
 | 进制转换 | `math_base_convert` | 2–36 任意进制互转、位运算（AND/OR/XOR/NOT/SHL/SHR）、IEEE 754 浮点数分析 |
-| 符号代数 | `math_symbolic` | 符号求导/化简/有理化/展开/LaTeX 输出，基于 mathjs |
+| 符号代数 | `math_symbolic` | 符号求导/化简/有理化/展开/LaTeX 输出，基于 mathjs。每次调用在单独的工作线程里算，开始算后超过 2 秒即中止并返回错误 |

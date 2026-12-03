@@ -1,5 +1,5 @@
 import { type BoundTools, tools, withToolGroups } from '@aalis/api-tools';
-import { config, definePlugin, logger, optional } from '@aalis/core';
+import { config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { t } from './texts.js';
 import { registerBaseConvertTools } from './tools/base-convert.js';
@@ -93,8 +93,8 @@ const configSchema = defineConfig({
 // ===== 插件入口 =====
 
 // 工具服务声明为可选：本插件是纯工具集，tools 缺席时只是没有落脚处（登记排队等提供者），
-// 不构成激活前提。
-const uses = { tools: optional(tools), config, logger };
+// 不构成激活前提。lifecycle 用来在关闭时终止符号计算还在算的线程。
+const uses = { tools: optional(tools), config, logger, lifecycle };
 
 export default definePlugin({
   name: '@aalis/plugin-tool-math',
@@ -102,7 +102,7 @@ export default definePlugin({
   subsystem: 'tools',
   configSchema,
   uses,
-  apply({ tools, config, logger }) {
+  apply({ tools, config, logger, lifecycle }) {
     const cfg = parseConfig(configSchema, config.use, logger.use);
 
     tools.use.registerGroup({
@@ -165,7 +165,7 @@ export default definePlugin({
     }
 
     if (cfg.symbolic.enabled) {
-      registerSymbolicTools(grouped);
+      registerSymbolicTools(grouped, lifecycle.use);
       logger.use.info('符号代数工具已启用 (mathjs)');
     }
 

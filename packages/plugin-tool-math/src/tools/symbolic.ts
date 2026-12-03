@@ -1,10 +1,16 @@
+import { Worker } from 'node:worker_threads';
 import type { BoundTools } from '@aalis/api-tools';
-import { all, create, type MathNode } from 'mathjs';
+import type { LifecycleCap } from '@aalis/core';
 
-const math = create(all, {
-  // 数值精度保持默认；符号操作走 expression tree 不依赖该值
-  number: 'number',
-});
+/** 一次计算的时限，从线程载完 mathjs、开始算时计；与 math_calculus 的时长预算相同 */
+const TIME_LIMIT_MS = 2000;
+
+/** 线程模块与本模块同目录、同扩展名：构建产物里是 .js，从源码跑（tsx、vitest）时是 .ts */
+const WORKER_URL = import.meta.url.endsWith('.ts')
+  ? new URL('./symbolic-worker.ts', import.meta.url)
+  : new URL('./symbolic-worker.js', import.meta.url);
+
+const failure = (message: string): string => JSON.stringify({ error: `符号计算失败: ${message}` });
 
 /**
  * 符号计算工具（基于 mathjs）。
@@ -17,8 +23,53 @@ const math = create(all, {
  * - 符号定积分（mathjs 不支持，需要 SymPy）
  * - 多元方程 solve（mathjs 只有数值 lusolve 和单变量根）
  * - 极限的 ε-δ 推理（仍需 LLM 自己分析路径）
+ *
+ * 很短的输入也可能算不完（如有理化 (x+1)^5），所以每次调用在新的工作线程里算，有时限、能被停下。
  */
-export function registerSymbolicTools(tools: BoundTools): void {
+export function registerSymbolicTools(tools: BoundTools, lifecycle: Pick<LifecycleCap, 'onDispose'>): void {
+  // 还没退出的线程，每次激活一份：关闭时只终止本次激活起的，并等它们退出
+  const live = new Set<Worker>();
+  lifecycle.onDispose(async () => {
+    await Promise.all([...live].map(worker => worker.terminate()));
+  }, '符号计算的工作线程');
+
+  /**
+   * 在新线程里算一次，交回线程算出的结果原文；开始算后超过时限交回超时；线程出错、没交回结果就退出时交回失败；
+   * signal 断开时以中止原因失败。都等线程退出后才落定
+   */
+  async function compute(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    const worker = new Worker(WORKER_URL, {
+      workerData: args,
+      // 不继承主线程的命令行选项：带 --input-type 等时线程起不来
+      execArgv: [],
+    });
+    live.add(worker);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        onAbort = () => reject(signal?.reason);
+        signal?.addEventListener('abort', onAbort, { once: true });
+        worker.on('message', (out: true | string) => {
+          if (out !== true) resolve(out);
+          else {
+            const timeout = failure(`计算超时（超过 ${TIME_LIMIT_MS / 1000} 秒），请简化表达式`);
+            timer = setTimeout(() => resolve(timeout), TIME_LIMIT_MS);
+          }
+        });
+        worker.on('error', err => resolve(failure(err.message)));
+        worker.on('exit', () => resolve(failure('计算线程已终止')));
+      });
+    } finally {
+      // 先等线程退出：退出前已发出的「开始算」仍会送到，计时器要在那之后清
+      await worker.terminate();
+      clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+      live.delete(worker);
+    }
+  }
+
   tools.register({
     definition: {
       type: 'function',
@@ -62,131 +113,6 @@ export function registerSymbolicTools(tools: BoundTools): void {
         },
       },
     },
-    handler: async args => {
-      try {
-        const op = String(args.operation);
-        const expr = String(args.expression);
-        if (!expr.trim()) return JSON.stringify({ error: 'expression 不能为空' });
-
-        switch (op) {
-          case 'derivative': {
-            const variable = String(args.variable ?? '').trim();
-            if (!variable) return JSON.stringify({ error: 'derivative 操作必须提供 variable' });
-            const order = Math.max(1, Math.min(10, Math.floor(Number(args.order ?? 1))));
-            let node: MathNode = math.parse(expr);
-            for (let i = 0; i < order; i++) {
-              node = math.derivative(node, variable);
-            }
-            const simplified = math.simplify(node);
-            return JSON.stringify({
-              expression: expr,
-              variable,
-              order,
-              derivative: simplified.toString(),
-              latex: simplified.toTex(),
-            });
-          }
-
-          case 'simplify': {
-            const node = math.simplify(expr);
-            return JSON.stringify({
-              expression: expr,
-              simplified: node.toString(),
-              latex: node.toTex(),
-            });
-          }
-
-          case 'rationalize': {
-            // mathjs rationalize 把多项式分式化为 P/Q 形式
-            const result = math.rationalize(expr, {}, true) as {
-              expression: MathNode;
-              variables: string[];
-              coefficients: number[];
-            };
-            return JSON.stringify({
-              expression: expr,
-              rationalized: result.expression.toString(),
-              latex: result.expression.toTex(),
-              variables: result.variables,
-            });
-          }
-
-          case 'expand': {
-            // mathjs 没有独立 expand，simplify 加 expand 友好规则
-            const node = math.simplify(expr, [
-              { l: 'n1*(n2+n3)', r: 'n1*n2 + n1*n3' },
-              { l: '(n1+n2)*n3', r: 'n1*n3 + n2*n3' },
-              { l: '(n1+n2)^2', r: 'n1^2 + 2*n1*n2 + n2^2' },
-              ...math.simplify.rules,
-            ]);
-            return JSON.stringify({
-              expression: expr,
-              expanded: node.toString(),
-              latex: node.toTex(),
-            });
-          }
-
-          case 'substitute': {
-            const scope = (args.scope ?? {}) as Record<string, unknown>;
-            if (Object.keys(scope).length === 0) {
-              return JSON.stringify({ error: 'substitute 需要 scope 提供变量赋值' });
-            }
-            // 把每个变量替换为对应表达式 (字符串或数字都允许)
-            const subs: Record<string, MathNode> = {};
-            for (const [k, v] of Object.entries(scope)) {
-              subs[k] = typeof v === 'string' ? math.parse(v) : math.parse(String(v));
-            }
-            let node = math.parse(expr);
-            node = node.transform(child => {
-              if (child.type === 'SymbolNode' && (child as unknown as { name: string }).name in subs) {
-                return subs[(child as unknown as { name: string }).name];
-              }
-              return child;
-            });
-            const simplified = math.simplify(node);
-            return JSON.stringify({
-              expression: expr,
-              scope,
-              substituted: simplified.toString(),
-              latex: simplified.toTex(),
-            });
-          }
-
-          case 'to_latex': {
-            const node = math.parse(expr);
-            return JSON.stringify({
-              expression: expr,
-              latex: node.toTex(),
-              normalized: node.toString(),
-            });
-          }
-
-          case 'evaluate': {
-            const scope = (args.scope ?? {}) as Record<string, unknown>;
-            // 数值化所有 scope 值（字符串也允许，mathjs 会自己求值）
-            const numericScope: Record<string, number> = {};
-            for (const [k, v] of Object.entries(scope)) {
-              const evaluated = typeof v === 'number' ? v : math.evaluate(String(v));
-              if (typeof evaluated !== 'number' || !Number.isFinite(evaluated)) {
-                return JSON.stringify({ error: `scope.${k} 求值非有限数: ${evaluated}` });
-              }
-              numericScope[k] = evaluated;
-            }
-            const result = math.evaluate(expr, numericScope);
-            return JSON.stringify({
-              expression: expr,
-              scope: numericScope,
-              value: typeof result === 'number' ? result : String(result),
-            });
-          }
-
-          default:
-            return JSON.stringify({ error: `未知操作: ${op}` });
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return JSON.stringify({ error: `符号计算失败: ${message}` });
-      }
-    },
+    handler: (args, ctx) => compute(args, ctx.signal),
   });
 }
