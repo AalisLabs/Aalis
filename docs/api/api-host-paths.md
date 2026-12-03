@@ -15,6 +15,7 @@
 ```ts
 interface HostPaths {
   readonly name: string;      // 应用名：宿主应用给自己起的名字，没另给时是 aalis；主配置文件名、环境变量名的前缀与日志的根 scope 由它派生
+  readonly displayName: string; // 显示名：给人看的应用名字（界面标题、横幅、对外自报的名字），没另给时是 Aalis
   readonly data: string;      // 数据目录（Node 宿主给真实路径，符号链接已解开）
   readonly profile?: string;  // 经 --profile 或环境变量 <前缀>PROFILE 选中数据目录时才有（数据目录是部署目录下的 data-<profile>）
   readonly app: string;       // 安装集
@@ -31,7 +32,7 @@ interface HostPaths {
 }
 ```
 
-除 `name` 与 `profile` 外全部是绝对路径。插件里要按应用分开的名字（如只按主机区分的 cookie）从 `name` 取。宿主在登记任何插件之前提供，运行中不会替换，所以插件可以在激活时取一次留用。
+除 `name`、`displayName` 与 `profile` 外全部是绝对路径。插件里要按应用分开的名字（如只按主机区分的 cookie）从 `name` 取。宿主在登记任何插件之前提供，运行中不会替换，所以插件可以在激活时取一次留用。
 
 第一方插件不直接拼这些路径，而是经 `@aalis/plugin-storage-local` 按它们派生的内部根访问：`state` 是 `data:/`（`state/plugins` 是 `pluginData:/`），`tmp`、`cache`、`logs`、`self` 是同名的根；`self` 放存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开；`workspace` 是默认工作区：storage-local 里没写 `path` 的用户根（缺省的 `workspace:/`）指向它，它也是触及（plugin-reach）的默认主目录。`secrets.yaml` 存配置里密钥字段的值（见 [运行态与配置文档](../core/config.md#密钥配置)），只由宿主读写；经 storage 读写 `secrets.yaml`、改写 `config` 都会被拒绝。
 

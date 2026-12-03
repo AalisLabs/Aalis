@@ -72,6 +72,8 @@ export interface StartAalisOptions {
    * 日志装好之前打到终端的提示的前缀 `[<名>]`。插件经 host-paths 服务读到它。
    */
   name?: string;
+  /** 显示名，缺省 `Aalis`：给人看的应用名字。插件经 host-paths 服务读到它，用在界面标题、横幅与对外自报的名字上 */
+  displayName?: string;
   /**
    * 安装集目录，也就是部署目录（package.json 与 node_modules 所在，源码形态另有 packages/），必须是绝对路径。
    * 源码形态的入口传仓库根，脚手架生成的入口传项目目录。`--data`、`AALIS_DATA` 都没给时数据目录在它下面：
@@ -182,7 +184,11 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   }
   // 交给插件的数据目录是真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个路径
   // （记忆库按它记归属）
-  const paths = derivePaths(realpathSync.native(declared.data), appDir, { name, profile: resolved.profile });
+  const paths = derivePaths(realpathSync.native(declared.data), appDir, {
+    name,
+    displayName: opts.displayName,
+    profile: resolved.profile,
+  });
   // 默认加载器从安装集的 package.json 找插件：缺了它会一个插件都不加载、照样启动，只留一行「发现 0 个插件」
   if (!opts.pluginLoader && !existsSync(join(paths.app, 'package.json'))) {
     console.error(

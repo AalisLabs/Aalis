@@ -160,15 +160,16 @@ function toAbsolute(value: string, userHome: string, cwd: string | undefined): s
   return resolve(cwd, value);
 }
 
-/** 由数据目录、安装集与应用名派生全部路径（数据目录布局见计划书「数据目录布局」）。 */
+/** 由数据目录、安装集与应用名派生全部路径（数据目录布局见计划书「数据目录布局」）；显示名原样带上，没给时是 `Aalis`。 */
 export function derivePaths(
   data: string,
   app: string,
-  { name, profile }: { name: string; profile?: string },
+  { name, displayName = 'Aalis', profile }: { name: string; displayName?: string; profile?: string },
 ): HostPaths {
   // 冻结：同一个对象交给每个插件，任何一处改了它（例如改 app）都会把别的插件的装卸目录一起带偏
   return Object.freeze({
     name,
+    displayName,
     data,
     ...(profile !== undefined ? { profile } : {}),
     app,

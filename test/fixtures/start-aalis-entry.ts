@@ -163,6 +163,7 @@ const opts = {
   ...(mode === 'no-app-dir' ? {} : { appDir: process.env.AALIS_E2E_APP_DIR ?? process.cwd() }),
   consoleSink: false,
   ...(process.env.AALIS_E2E_NAME === undefined ? {} : { name: process.env.AALIS_E2E_NAME }),
+  ...(process.env.AALIS_E2E_DISPLAY_NAME === undefined ? {} : { displayName: process.env.AALIS_E2E_DISPLAY_NAME }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
 } as StartAalisOptions;
 const app = await startAalis(opts);
@@ -216,7 +217,11 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
   );
   writeFileSync(
     resolve(process.cwd(), 'identity.json'),
-    JSON.stringify({ name: paths?.name ?? null, config: paths?.config ?? null }),
+    JSON.stringify({
+      name: paths?.name ?? null,
+      displayName: paths?.displayName ?? null,
+      config: paths?.config ?? null,
+    }),
   );
   // 实例锁：交接令牌已从环境里删掉；运行期间 run/ 里只有本进程这一代锁
   const run = paths?.run;

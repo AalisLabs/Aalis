@@ -909,10 +909,16 @@ describe('startAalis 应用名（真实子进程）', () => {
     // 上一轮的日志改名保留不成（最旧的那一份的位置被一个非空目录占着）：文件日志自己记一条告警，scope 是 <名>:runtime
     mkdirSync(join(dir, 'logs', 'latest.5.log', 'occupied'), { recursive: true });
     writeFileSync(join(dir, 'logs', 'latest.4.log'), 'older\n');
-    const r = await run(dir, [], { AALIS_E2E_NAME: 'myapp', MYAPP_DATA: dir, AALIS_DATA: other });
+    const r = await run(dir, [], {
+      AALIS_E2E_NAME: 'myapp',
+      AALIS_E2E_DISPLAY_NAME: 'My App',
+      MYAPP_DATA: dir,
+      AALIS_DATA: other,
+    });
     expect(r.code).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))).toEqual({
       name: 'myapp',
+      displayName: 'My App',
       config: join(realpathSync.native(dir), 'myapp.config.yaml'),
     });
     const scopes = scopesOf(dir);
@@ -923,12 +929,15 @@ describe('startAalis 应用名（真实子进程）', () => {
     expect(existsSync(join(dir, 'aalis.config.yaml'))).toBe(false);
   }, 30_000);
 
-  it('没给应用名时照旧：scope 以 aalis 开头，插件读到的应用名是 aalis', async () => {
+  it('没给应用名时照旧：scope 以 aalis 开头，插件读到的应用名是 aalis、显示名是 Aalis', async () => {
     const dir = tempDir();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warning\nplugins: {}\n');
     const r = await run(dir, []);
     expect(r.code).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8')).name).toBe('aalis');
+    expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))).toMatchObject({
+      name: 'aalis',
+      displayName: 'Aalis',
+    });
     const scopes = scopesOf(dir);
     expect(scopes).toContain('aalis:config');
     expect(scopes.filter(scope => scope !== 'aalis' && !scope?.startsWith('aalis:'))).toEqual([]);

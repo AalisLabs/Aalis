@@ -31,6 +31,8 @@ export interface HostPaths {
    * （{@link envPrefix}）与日志的根 scope 由它派生；插件里要按应用分开的名字也从它取
    */
   readonly name: string;
+  /** 显示名：给人看的应用名字，用在界面标题、横幅与对外自报的名字上，没另给时是 `Aalis`。不参与任何文件名与变量名 */
+  readonly displayName: string;
   /** 数据目录。Node 宿主给的是真实路径（符号链接已解开），同一个目录不论怎么写都是同一个字符串 */
   readonly data: string;
   /** profile 名：经 `--profile` 或环境变量 `<前缀>PROFILE` 选中数据目录时才有（数据目录是部署目录下的 `data-<profile>`） */
