@@ -3,7 +3,8 @@ import { defineService, type Logger, provide } from '../../packages/core/src/ind
 import { closeActivations, createActivationFixture, spawnActivation } from '../helpers/activation.js';
 
 // 回调返回 then 会抛错的怪值：判定是不是 thenable 本身不能抛，按普通返回值处理；then 读得到、一调就抛的，抛错不落在内核的
-// 调用栈上，当作撤回被拒记一条告警。follow 交给 attach 的句柄照常在换人、清理落定之后作废，不再打到已撤下的旧实例。
+// 调用栈上，当作撤回被拒记一条告警；then 头一次读到的不是函数的，按普通返回值处理，不管之后读到什么。follow 交给 attach 的句柄照常在换人、
+// 清理落定之后作废，不再打到已撤下的旧实例。
 
 const weird = () =>
   Object.defineProperty({}, 'then', {
@@ -11,6 +12,12 @@ const weird = () =>
       throw new Error('then getter boom');
     },
   });
+
+/** then 头一次读到的不是函数，之后读到的是一个永不落定的 then：有一处按后来读到的算，就一直等下去 */
+const flipping = () => {
+  let reads = 0;
+  return Object.defineProperty({}, 'then', { get: () => (reads++ === 0 ? undefined : () => {}) });
+};
 
 function twoProviders(name: string, logger?: Logger) {
   const world = createActivationFixture({ logger });
@@ -57,6 +64,17 @@ describe('怪值返回下 follow 钉住的句柄照常作废', () => {
     });
     await closeActivations(host, a);
     expect(cleaned).toBe(1);
+    expect(call(pinned!)).toBe('ServiceUnavailableError');
+  });
+
+  it('清理返回的对象头一次读 then 不是函数、之后是函数：按普通返回值处理，句柄当场作废，提供者照常关完', async () => {
+    const { host, a, selection } = twoProviders('zz-weird-flipping');
+    let pinned: { who(): string } | undefined;
+    selection.follow(handle => {
+      pinned ??= handle;
+      return flipping;
+    });
+    await closeActivations(host, a);
     expect(call(pinned!)).toBe('ServiceUnavailableError');
   });
 

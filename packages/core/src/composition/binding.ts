@@ -1,7 +1,5 @@
 import type { CoreFailureCode } from '../types/failure.js';
 
-import { adopt, isThenable } from '../kernel/disposable-chain.js';
-
 import type { ServiceContainer, ServiceEntry } from '../primitives/services.js';
 
 import type { Logger } from '../infrastructure/logger.js';
@@ -110,13 +108,11 @@ export function createSelection<P, B>(
       throw err;
     }
     return () => {
-      let result: unknown;
-      try {
-        result = typeof ret === 'function' ? ret() : undefined;
-        return isThenable(result) ? adopt(result).finally(pinned.retire) : result;
-      } finally {
-        if (!isThenable(result)) pinned.retire();
-      }
+      // 清理经 withdraw 执行：抛错与拒绝在那里记下，是不是异步也只在那里判。交回了落定的（不拒绝），等它落定再作废句柄；
+      // 没交回的（同步做完、抛错、没有清理）当场作废
+      const settled = typeof ret === 'function' ? scope.resources.withdraw(ret, descriptor.name) : undefined;
+      if (settled) return settled.then(pinned.retire);
+      pinned.retire();
     };
   };
   return {

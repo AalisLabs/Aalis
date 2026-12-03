@@ -402,6 +402,32 @@ describe('follow 的句柄钉在挂上的那一条登记', () => {
     expect(() => held.guard).toThrow(/（"guard" 钉住的 "hub" 那条登记已失效，同一个 id 的现有登记要重新取句柄）/);
   });
 
+  it('清理同步抛错：记一条撤回抛错的告警，句柄照常失效', async () => {
+    const { app, host, warns } = world();
+    const off = host.provide.use(marked, make());
+    let selection!: ServiceSelection<Marked>;
+    await app.plugin(
+      definePlugin({
+        name: 'follower',
+        uses: { marked: optional(marked) },
+        apply: caps => {
+          selection = caps.marked;
+        },
+      }),
+    );
+    let held!: Marked;
+    selection.follow(handle => {
+      held = handle;
+      return () => {
+        throw new Error('cleanup boom');
+      };
+    });
+    off();
+    await pluginsSettled(app);
+    expect(warns).toEqual([expect.stringContaining('撤回抛错（已忽略）')]);
+    expect(() => held.marks).toThrow(/那条登记已失效/);
+  });
+
   it('钉住的句柄作废时撤掉它的 bind 登记的切断项：提供者换人多次，旧实例都可回收', async () => {
     setFlagsFromString('--expose_gc');
     const gc = runInNewContext('gc') as () => void;
