@@ -61,22 +61,21 @@ export function metaJsonFieldPredicate(key: string, value: unknown): string {
 export class LanceDBVectorStore implements VectorStoreService {
   private db!: Connection;
   private table: LanceTable | null = null;
-  /** 首次建表的 single-flight promise：并发 add 复用它，避免「table already exists」丢向量 */
-  private tableInit: Promise<LanceTable> | null = null;
   private readonly dbPath: string;
   private readonly tableName: string;
   /** 每写入多少条后台压实一次；<=0 关闭 */
   private readonly optimizeEvery: number;
-  /** 压实时回收多久以前的旧数据文件（分钟）。带时间缓冲，保护可能在途的写入/读取；见 maybeOptimize。 */
+  /** 压实回收的保留窗（毫秒）：比它更早的旧版本连同只被它们引用的数据文件删掉；见 runOptimize */
   private readonly cleanupRetentionMs: number;
   /** 自上次压实以来的写入计数 */
   private addsSinceOptimize = 0;
-  /** 压实 single-flight：在途压实期间跳过新一轮，避免叠加（LanceDB 压实与并发写本身安全） */
+  /** 压实 single-flight：排着或在途的压实期间跳过新一轮，避免叠加 */
   private optimizing: Promise<void> | null = null;
   /**
-   * 结构性表操作串行锁。optimize / deleteByFilter / clear 都会重建或压实整张表文件，
-   * 彼此并发会踩踏同一表目录 —— 典型即「后台压实与 /clear 的 dropTable+createTable 重叠」，
-   * 导致向量删除不生效（旧向量残留被继续召回）甚至表损坏。三者一律排到本链上串行执行。
+   * 写入与结构性表操作的串行链：add、optimize、deleteByFilter、clear 一个做完下一个才开始。
+   * 压实回收带 deleteUnverified，没被任何版本引用的文件不论新旧都删，与写入重叠就会删掉在途写入的数据文件，此后压实与检索都报
+   * 找不到文件；optimize、deleteByFilter、clear 重建或压实整张表，彼此重叠会踩踏同一表目录（如后台压实与清空的删表重建重叠，
+   * 删除不生效甚至表损坏）。同一个库实例上的这些操作一律排到本链上
    */
   private structuralOps: Promise<unknown> = Promise.resolve();
   /** 关闭开始后置上：排着还没开始的压实不再起 */
@@ -101,7 +100,7 @@ export class LanceDBVectorStore implements VectorStoreService {
     this.logger = logger;
   }
 
-  /** 把结构性表操作排到同一条串行链上执行，杜绝压实与重建互相踩踏。 */
+  /** 把写入与结构性表操作排到同一条串行链上执行（见 structuralOps） */
   private serialize<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.structuralOps.then(fn, fn);
     this.structuralOps = run.then(
@@ -130,43 +129,28 @@ export class LanceDBVectorStore implements VectorStoreService {
     }
   }
 
+  /**
+   * 写入一条，经串行链（见 structuralOps）：并发的写入按发起的先后一条接一条做，排在压实、删除、清空之后的等它们做完。
+   * 还没有表句柄时这一条随打开或建表写入，不计入压实间隔
+   */
   async add(vector: number[], metadata: Record<string, unknown>): Promise<void> {
     const record = {
       vector,
       metadata_json: JSON.stringify(metadata),
     };
-
-    if (!this.table) {
-      // single-flight 建表：并发 add（索引 concurrency=10 + embed I/O 让出事件循环）会同时进此分支；
-      // 各自建表会互撞「already exists」丢向量，故复用同一 promise。
-      // 失败必须重置 tableInit：rejected promise 若留在原位，后续每次 add 都会 await 到它
-      // 原样重抛——建表竞态就从单条瞬态失败升级为整库永久僵死（如清空与在途建表交错失败一次，
-      // 此后每次索引都重放同一错误、检索恒 0，实测可累计上万次）。
-      if (!this.tableInit) {
-        this.tableInit = this.initTable(record).then(
-          t => {
-            this.table = t;
-            return t;
-          },
-          err => {
-            this.tableInit = null;
-            throw err;
-          },
-        );
-        await this.tableInit;
-        return; // 首条已随建表落库
+    await this.serialize(async () => {
+      if (!this.table) {
+        this.table = await this.initTable(record);
+        return;
       }
-      await this.tableInit; // 并发后续条目：等建表完成再 add 自己
-    }
-    await this.table!.add([record]);
-    this.maybeOptimize();
+      await this.table.add([record]);
+      this.maybeOptimize();
+    });
   }
 
   /**
-   * 表句柄初始化（single-flight 的内核）。open-first：「create 撞 already exists」类
-   * 竞态（与 clear 的 drop 交错、外部进程写入、半途状态）的共同根源是把「表不存在」
-   * 当作建表前提——先查先开，存在就 open 并补写首条，确实不存在才 create。
-   * 任何一步失败都由调用方的 reset 兜底：下一条消息重试，不留僵尸状态。
+   * 取表句柄并写入首条。open-first：表可能已由别的实例或进程建好，先查先开，存在就打开并补写首条，确实不存在才建。
+   * 失败时表句柄仍为空，下一条写入重新走这一步
    */
   private async initTable(firstRecord: Record<string, unknown>): Promise<LanceTable> {
     const names = await this.db.tableNames();
@@ -181,9 +165,8 @@ export class LanceDBVectorStore implements VectorStoreService {
   }
 
   /**
-   * 达到间隔阈值后后台压实：合并每条 add 产生的碎片，并回收 cleanupRetentionMinutes 以前的作废数据文件
-   * （见 optimize 调用处注释——不显式传窗口会沿用默认 7 天保留、data/ 膨胀到数百 GB）。
-   * 不 await（不阻塞写入延迟）、single-flight（在途压实期间跳过）、经 serialize 与 delete/clear 互斥、
+   * 达到间隔阈值后后台压实：合并每条 add 产生的碎片，并回收保留窗以前的旧版本与无主文件（见 runOptimize）。
+   * 触发它的那条写入不等它；它排在串行链上，之后发起的写入等它做完。single-flight（排着或在途的压实期间跳过）、
    * 吞错（压实失败不影响写入，下轮重试）。
    */
   private maybeOptimize(): void {
@@ -194,7 +177,7 @@ export class LanceDBVectorStore implements VectorStoreService {
   }
 
   /**
-   * 后台压实一轮（single-flight、经 serialize 与 delete/clear 互斥、吞错）。
+   * 后台压实一轮（single-flight、经串行链与写入、删除、清空互斥、吞错）。
    *
    * 除计数触发外，启动重开旧表时也调一次：写入计数是内存态、**重启即归零**，
    * 上一会话攒下的碎片否则要等本会话重新写满一个阈值才有机会合并——实测可
@@ -203,15 +186,14 @@ export class LanceDBVectorStore implements VectorStoreService {
   private runOptimize(): void {
     if (this.optimizeEvery <= 0 || this.optimizing) return;
     if (!this.table) return;
-    // 经串行锁执行：与 deleteByFilter/clear 互斥。锁内读 this.table（而非捕获旧引用），
+    // 经串行链执行：与写入、deleteByFilter、clear 互斥。链内读 this.table（而非捕获旧引用），
     // 确保压实的是当前表——若排队期间 /clear 重建了表，则压实新表；若表已被清空则跳过。
     this.optimizing = this.serialize(async () => {
       const t = this.closed ? null : this.table;
       if (!t) return null;
-      // 关键：显式传 cleanupOlderThan（否则沿用默认 7 天保留窗 → 压实作废的数据文件要留 7 天，
-      // 高频压实下 data/ 累到数百 GB）。cleanupOlderThan = 现在 - 保留窗，deleteUnverified 才能真正
-      // 回收 <7 天的作废文件。保留窗留足时间缓冲：比它更新的文件(含可能在途写入)一律不动，故对
-      // Aalis 单进程写入安全。回收现在-保留窗之前的全部作废数据文件。
+      // 显式传 cleanupOlderThan（否则沿用默认 7 天保留窗，高频压实下 data/ 累到数百 GB）：比现在减保留窗更早的旧版本
+      // 连同只被它们引用的数据文件删掉。deleteUnverified 另把没被任何版本引用的文件删掉，不论新旧（实测刚写出、还没提交的
+      // 数据文件同样被删），所以回收期间不能有本实例的在途写入：由串行链保证。别的进程同时写同一张表不在保证之内
       return t.optimize({ cleanupOlderThan: new Date(Date.now() - this.cleanupRetentionMs), deleteUnverified: true });
     })
       .then(stats => {
@@ -259,35 +241,22 @@ export class LanceDBVectorStore implements VectorStoreService {
     return this.table.countRows();
   }
 
-  /** 内部清空（不加串行锁）：供已持锁的 deleteByFilter 复用，避免自锁死。 */
-  private async clearInternal(): Promise<void> {
-    // 先让在途建表落定再拆句柄：add 不走串行锁，清空瞬间可能有 createTable 在飞——
-    // 半途拆掉 table/tableInit 会让 drop 与建表交错（本清空路径的既往竞态源头）。
-    if (this.tableInit) {
-      try {
-        await this.tableInit;
-      } catch {
-        /* 在途建表失败也继续清空——失败路径已自行重置 tableInit */
-      }
-    }
-    if (this.table) {
-      this.table.close();
-      this.table = null;
-    }
-    this.tableInit = null; // 必须与 table 同步重置，否则下次 add 会 await 到指向已删表的旧 promise → 崩
-    // 删除旧表并重置
-    const tableNames = await this.db.tableNames();
-    if (tableNames.includes(this.tableName)) {
-      await this.db.dropTable(this.tableName);
-    }
-  }
-
+  /** 删表，经串行链：在途与排在前面的写入（含建表）做完才删，之后的写入重新建表 */
   async clear(): Promise<void> {
-    await this.serialize(() => this.clearInternal());
+    await this.serialize(async () => {
+      if (this.table) {
+        this.table.close();
+        this.table = null;
+      }
+      const tableNames = await this.db.tableNames();
+      if (tableNames.includes(this.tableName)) {
+        await this.db.dropTable(this.tableName);
+      }
+    });
   }
 
   async deleteByFilter(filter: Record<string, unknown>): Promise<number> {
-    // 走串行锁：与后台压实/clear 互斥。用 LanceDB 原生 delete(SQL 谓词) 原地删除 ——
+    // 走串行链：与写入、后台压实、clear 互斥。用 LanceDB 原生 delete(SQL 谓词) 原地删除 ——
     // 绝不把整表读进 JS：query().toArray() 全表载入 + 复制重建，在大库（十万+条向量）上
     // 直接 OOM 硬崩（进程被杀、不留日志、终端未复原），且逐轮回滚会 N 次触发。
     return this.serialize(async () => {
@@ -307,8 +276,8 @@ export class LanceDBVectorStore implements VectorStoreService {
   }
 
   /**
-   * 先等在途的结构操作做完，再关表、关库。压实没有中止参数，只能等它做完：压实途中关表，进程在原生层段错误退出
-   * （@lancedb/lancedb 0.27.1 实测）。
+   * 先等串行链上排着与在途的写入和结构操作做完，再关表、关库。压实没有中止参数，只能等它做完：压实途中关表，进程在原生层
+   * 段错误退出（@lancedb/lancedb 0.27.1 实测）。
    */
   async close(): Promise<void> {
     this.closed = true;
@@ -317,7 +286,6 @@ export class LanceDBVectorStore implements VectorStoreService {
       this.table.close();
       this.table = null;
     }
-    this.tableInit = null;
     this.db.close();
   }
 }

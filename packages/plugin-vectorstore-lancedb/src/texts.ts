@@ -11,8 +11,7 @@ const SOURCE = {
   optimizeEveryLabel: '压实间隔',
   optimizeEveryDescription: '每写入多少条向量后在后台压实一次，合并碎片、回收作废的数据文件。设 0 关闭。',
   cleanupRetentionMinutesLabel: '数据文件保留窗（分钟）',
-  cleanupRetentionMinutesDescription:
-    '压实时回收多少分钟以前的作废数据文件，更新的文件一律保留。调大更保守，也更占磁盘。',
+  cleanupRetentionMinutesDescription: '压实时删掉多少分钟以前的旧版本数据。调大更保守，也更占磁盘。',
   tableNameEmpty: 'tableName 不能为空',
 } as const;
 export type Source = typeof SOURCE;

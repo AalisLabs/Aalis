@@ -12,6 +12,6 @@ export default defineLocale<Source>()({
     'Compact in the background after every this many vectors written, merging fragments and reclaiming obsolete data files. 0 turns it off.',
   cleanupRetentionMinutesLabel: 'Data file retention (minutes)',
   cleanupRetentionMinutesDescription:
-    'Compaction reclaims obsolete data files older than this many minutes; newer files are always kept. Larger is more conservative and uses more disk.',
+    'Compaction removes old table versions older than this many minutes. Larger is more conservative and uses more disk.',
   tableNameEmpty: 'tableName cannot be empty',
 });

@@ -10,11 +10,7 @@ import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 import { settledFlag } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
-// 表生命周期回归（2026-08-11 /clear all 事故）：
-// 清空与在途建表交错，一次「already exists」失败后 rejected 的 single-flight
-// promise 永不重置——此后 1.5 天每次索引 await 到同一僵尸 promise 原样重抛、
-// 检索恒 0。根修三纪律：open-first（消掉「表不存在」前提）、失败即重置
-// （竞态从永久僵死降为单条瞬态）、clear 先等在途建表落定。
+// 表生命周期：建表失败一次不让之后的写入跟着失败；表已由别的实例建好时打开它而不是再建；清空之后再写入重新建表。
 // ════════════════════════════════════════════════════════════
 
 const VEC = [0.1, 0.2, 0.3, 0.4];
@@ -50,7 +46,7 @@ describe('LanceDBVectorStore 表生命周期', () => {
     };
     await expect(store.add(VEC, { sessionId: 's', timestamp: 1 })).rejects.toThrow('already exists');
     expect(failures).toBe(1);
-    // 修复点：僵尸 promise 已重置，下一条重试走通（旧实现此处永远重抛同一错误）
+    // 建表失败时表句柄仍为空，下一条重新建表
     await store.add(VEC, { sessionId: 's', timestamp: 2 });
     expect(await store.size()).toBe(1);
   });
@@ -88,10 +84,12 @@ describe('LanceDBVectorStore 表生命周期', () => {
 interface Internals {
   db: { isOpen(): boolean };
   table: {
+    add: (...a: unknown[]) => Promise<unknown>;
     optimize: (...a: unknown[]) => Promise<unknown>;
     delete: (...a: unknown[]) => Promise<unknown>;
     isOpen(): boolean;
   };
+  runOptimize(): void;
 }
 
 const NO_STATS = { compaction: { fragmentsRemoved: 0 }, prune: { bytesRemoved: 0, oldVersionsRemoved: 0 } };
@@ -103,6 +101,55 @@ async function compactingStore(): Promise<{ store: LanceDBVectorStore; internals
   await store.add(VEC, { sessionId: 's', timestamp: 0 });
   return { store, internals: store as unknown as Internals };
 }
+
+// ════════════════════════════════════════════════════════════
+// 写入与压实回收不重叠：回收带 deleteUnverified，没被任何版本引用的文件不论新旧都会删，与写入重叠就会删掉在途写入的数据
+// 文件。写入与压实排在同一条串行链上，一个做完下一个才开始。表的写入与压实换成由用例放行的替身。
+// ════════════════════════════════════════════════════════════
+
+describe('写入与压实回收不重叠', () => {
+  it('写入还没返回时触发的压实等它返回才开始；压实进行中发起的写入等压实做完才开始', async () => {
+    const store = new LanceDBVectorStore(newDir(), 'vectors', 1_000_000, 60);
+    await store.init();
+    await store.add(VEC, { sessionId: 's', timestamp: 0 });
+    const internals = store as unknown as Internals;
+    const log: string[] = [];
+    const writes: Array<ReturnType<typeof deferred<unknown>>> = [];
+    internals.table.add = async () => {
+      const gate = deferred<unknown>();
+      const n = writes.push(gate);
+      log.push(`add${n}`);
+      await gate.promise;
+      log.push(`add${n} done`);
+      return {};
+    };
+    const compacting = deferred<unknown>();
+    internals.table.optimize = async () => {
+      log.push('optimize');
+      await compacting.promise;
+      log.push('optimize done');
+      return NO_STATS;
+    };
+
+    const first = store.add(VEC, { sessionId: 's', timestamp: 1 });
+    await vi.waitFor(() => expect(log).toEqual(['add1']));
+    internals.runOptimize();
+    for (let i = 0; i < 5; i++) await macrotask();
+    expect(log, '写入还没返回，压实不开始').toEqual(['add1']);
+    writes[0].resolve({});
+    await first;
+    await vi.waitFor(() => expect(log).toEqual(['add1', 'add1 done', 'optimize']));
+
+    const second = store.add(VEC, { sessionId: 's', timestamp: 2 });
+    for (let i = 0; i < 5; i++) await macrotask();
+    expect(log, '压实进行中，写入不开始').toEqual(['add1', 'add1 done', 'optimize']);
+    compacting.resolve(NO_STATS);
+    await vi.waitFor(() => expect(log).toEqual(['add1', 'add1 done', 'optimize', 'optimize done', 'add2']));
+    writes[1].resolve({});
+    await second;
+    await store.close();
+  });
+});
 
 describe('LanceDBVectorStore 关闭', () => {
   it('真的压实途中关闭：等它做完，进程不崩，写入的都在', async () => {
@@ -154,7 +201,7 @@ describe('LanceDBVectorStore 关闭', () => {
 
     const deleted = store.deleteByFilter({ timestamp: 0 });
     await macrotask();
-    await store.add(VEC, { sessionId: 's', timestamp: 1 }); // 计数到了，压实排在删除后面
+    internals.runOptimize(); // 压实排在删除后面
     const closing = store.close();
 
     deleting.resolve(undefined);
