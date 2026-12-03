@@ -105,9 +105,9 @@ export default definePlugin({
 
 | 项 | 原语（`provide.use`） | 枢纽登记（经 `BindingPort.registrar`，含 `events.use.on` / `hooks.use.middleware` / `contributions.use.contribute`） | 钉住的测试 |
 |---|---|---|---|
-| 撤回时机 | 用户清理开始前，由 core 按归属整体摘除 | 与原语切断在同一个同步段里发起，不等下游交接；异步部分由撤回段收口等待，先于全部 `onDispose` | `test/core/whenservice-withdraw-phase.test.ts`、`test/core/binding-hardening.test.ts`、`test/core/management-handover.test.ts` |
+| 撤回时机 | 用户清理开始前，由 core 按归属整体摘除 | 与原语切断在同一个同步段里发起，不等下游交接；异步部分由撤回段收口等待，先于全部 `onDispose` | `test/core/follow-withdraw-phase.test.ts`、`test/core/binding-hardening.test.ts`、`test/core/management-handover.test.ts` |
 | 撤回钥匙 | 这次激活的资源身份：core 发、经资源口的 `identity` 交给 binder、拆卸时自己收；同 id 的两次激活互不误清 | 条目引用（退订闭包）；逻辑 id 只给枢纽自己的展示 / `pluginName` | `test/core/owner-identity.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
-| 异步撤回 | 无，同步摘除 | cleanup 可返回 promise；关闭等它落地（含手动退订、换人时发起还没落定的），拒绝记 warn | `test/core/whenservice-async-cleanup.test.ts` |
+| 异步撤回 | 无，同步摘除 | cleanup 可返回 promise；关闭等它落地（含手动退订、换人时发起还没落定的），拒绝记 warn | `test/core/follow-async-cleanup.test.ts` |
 | 被定下要关之后登记 | 拒收，同一次激活只记一条 warn | `registrar.add` / `follow` 同口径 | `test/core/post-dispose-policy.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
 | 同键重复 | `provide` 同名多提供者并存 | 由能力自定并写进契约包：贡献点同局部 id 替换；事件监听与钩子中间件并存；工具与分组同一激活同名替换（helper 层）、不同激活的同名并存且位次靠前的生效（枢纽层）；命令同一激活同名替换、不同激活分层；页面并存 | `test/plugins/plugin-contributions.test.ts`、`test/plugins/hooks-lifecycle.test.ts`、`test/plugins/hub-registration-identity.test.ts` |
 | 提供者换人 | 不适用 | `registrar`：立即在新提供者重挂，旧撤回可重叠（钩子登记带位次与登记序，重挂后链序不变）；`follow`：先跑上次 cleanup、等落定再挂新选中的那一家 | `test/core/binding-hardening.test.ts`、`test/plugins/hooks-provider-switch.test.ts` |
