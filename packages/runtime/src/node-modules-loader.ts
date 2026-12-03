@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
@@ -148,9 +148,45 @@ function assertSameCore(hostCoreDir: string | undefined, pluginDir: unknown, plu
   );
 }
 
+/** 重新导入的模块地址上带的查询参数，值是代号 */
+const GENERATION = 'reload';
+
+/** 每次重新导入开的一代：代号 → 包目录的地址（以 / 结尾）。只增不减：ES 模块卸不掉，换下的一代留在进程里 */
+const generations = new Map<string, string>();
+
+/**
+ * 给包开新的一代，交回带代号的入口地址。模块解析钩子在第一次开代时登记：发起导入的模块带着某一代的代号、解析结果又落在
+ * 这一代的包目录里时，给结果带上同一个代号。于是这一代从入口起、包目录里的 ES 模块（含嵌在里面的 node_modules）
+ * 全部重新求值，读的是盘上现在的文件；包目录之外的依赖照常解析，全进程仍只有一份。
+ *
+ * @param dir 包目录；解析结果是解开符号链接之后的地址，所以取它的真实路径
+ */
+function freshEntry(entry: string, dir: string): string {
+  if (generations.size === 0) {
+    registerHooks({
+      resolve(specifier, context, nextResolve) {
+        const result = nextResolve(specifier, context);
+        const generation = context.parentURL ? new URL(context.parentURL).searchParams.get(GENERATION) : null;
+        if (generation === null) return result;
+        const root = generations.get(generation);
+        if (!root || !result.url.startsWith(root)) return result;
+        const url = new URL(result.url);
+        url.searchParams.set(GENERATION, generation);
+        return { ...result, url: url.href };
+      },
+    });
+  }
+  const generation = String(generations.size + 1);
+  generations.set(generation, `${pathToFileURL(realpathSync(dir)).href}/`);
+  const url = pathToFileURL(entry);
+  url.searchParams.set(GENERATION, generation);
+  return url.href;
+}
+
 /**
  * 两加载器共用的 load / reload：先经 {@link assertSameCore} 核对 core 是宿主那份，再动态 import 入口并取出定义。
- * `fresh`（reload）时以入口文件 mtime 作 import URL 的 query，强制 ESM 缓存失效。
+ * `fresh`（reload）时经 {@link freshEntry} 导入：包可能在本进程导入过，按原地址再导入拿到的是缓存里的旧模块。
+ * 包目录由两加载器的 discover 写在描述符的 `metadata.dir`
  */
 export async function importPluginDefinition(
   desc: PluginDescriptor,
@@ -158,16 +194,10 @@ export async function importPluginDefinition(
   logger: Logger,
   fresh: boolean,
 ): Promise<PluginDefinition | null> {
-  assertSameCore(hostCoreDir, desc.metadata?.dir, desc.name);
-  let cacheKey = '';
-  if (fresh) {
-    try {
-      cacheKey = `?t=${(await stat(desc.source)).mtimeMs}`;
-    } catch {
-      /* stat 失败时用空 key，让 import 自己报错 */
-    }
-  }
-  return loadPluginDefinition(await import(pathToFileURL(desc.source).href + cacheKey), desc.name, logger);
+  const dir = desc.metadata?.dir;
+  assertSameCore(hostCoreDir, dir, desc.name);
+  const url = fresh ? freshEntry(desc.source, dir as string) : pathToFileURL(desc.source).href;
+  return loadPluginDefinition(await import(url), desc.name, logger);
 }
 
 /**
@@ -191,7 +221,7 @@ export function warnLikelyPluginMissingKeyword(logger: Logger, name: string, met
  * - `discover()`：读 projectDir/package.json 的 dependencies + optionalDependencies，
  *   按 node_modules 上溯定位每个依赖的包目录并读其 package.json，按 declaresPlugin 过滤出插件；入口见 {@link pluginEntry}。
  * - `load()`：先经 {@link assertSameCore} 核对 core 是宿主那份，再用 `pathToFileURL(entry).href` 动态 import。
- * - `reload()`：用入口文件 mtime 作 import URL query 强制 ESM 缓存失效。
+ * - `reload()`：包目录里的 ES 模块整份重新导入（见 {@link importPluginDefinition}）。
  */
 export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCoreDir?: string } = {}): PluginLoader {
   assertAbsolute('Install directory', projectDir);

@@ -122,7 +122,7 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
  *
  * - `discover()`：读 dir 下每个子目录的 package.json，按 aalis-plugin 关键词收录插件，入口与 node_modules 加载器同一份解析
  * - `load()`：先经 assertSameCore 核对 core 是宿主那份，再用 `pathToFileURL(entry).href` 动态 import
- * - `reload()`：用入口文件 mtime 作为 import URL 的 query 强制 ESM 缓存失效
+ * - `reload()`：包目录里的 ES 模块整份重新导入，与 node_modules 加载器同一份实现
  */
 export function createFsPluginLoader(rootDir: string): PluginLoader {
   assertAbsolute('Packages directory', rootDir);

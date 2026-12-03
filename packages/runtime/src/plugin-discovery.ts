@@ -32,7 +32,8 @@ export interface PluginDescriptor {
  *
  * - `discover()` 列出当前可用的插件条目
  * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null
- * - `reload(descriptor)` 可选——热扫描时用（fs loader 用 mtime 做 cache buster），不提供时退化为 `load()`
+ * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入（两个内置加载器把包目录里的 ES 模块
+ *   整份换新）；热扫描时用，不提供时退化为 `load()`
  *
  * 各方法的 `logger` 由发现驱动交来：加载器的告警与报错记在它上面，不自建日志器
  */
