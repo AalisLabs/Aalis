@@ -191,9 +191,9 @@ const launch = (executablePath: string, signal?: AbortSignal) =>
     logger: { warn },
   });
 
-/** 启动一个替身浏览器；给了可执行文件的路径，不去求自带的 Chrome */
+/** 启动一个替身浏览器；给了可执行文件的路径（在的文件），不去求自带的 Chrome */
 async function launchFake() {
-  await launch('/zz-fake-chrome');
+  await launch(process.execPath);
   return launched[launched.length - 1];
 }
 
@@ -261,7 +261,7 @@ describe('launchChromium 的 signal', () => {
     ctl.noPage = true;
     const ac = new AbortController();
     const reason = new Error('zz-停下');
-    const failed = launch('/zz-fake-chrome', ac.signal).then(
+    const failed = launch(process.execPath, ac.signal).then(
       () => expect.unreachable('不该启动成功'),
       (err: unknown) => err,
     );
@@ -279,7 +279,7 @@ describe('launchChromium 的 signal', () => {
     const reason = new Error('zz-停下');
     ctl.onLaunch = () => ac.abort(reason);
 
-    await expect(launch('/zz-fake-chrome', ac.signal)).rejects.toBe(reason);
+    await expect(launch(process.execPath, ac.signal)).rejects.toBe(reason);
     expect(launched[0].kill).toHaveBeenCalledTimes(1);
     expect(launched[0].waitForTarget).not.toHaveBeenCalled();
     expect(readdirSync(profiles)).toEqual([]);
@@ -289,7 +289,7 @@ describe('launchChromium 的 signal', () => {
 describe('等第一个页面', () => {
   it('30 秒内没开出来：强杀，抛 ChromiumLaunchError 写明没开出第一个页面，落定时用户数据目录已删', async () => {
     ctl.noPage = true;
-    const failed = launch('/zz-fake-chrome').then(
+    const failed = launch(process.execPath).then(
       () => expect.unreachable('不该启动成功'),
       (err: unknown) => err as Error,
     );
@@ -345,7 +345,7 @@ describe('用户数据目录', () => {
   it('交回之前浏览器已经断开：不等第一个页面，抛 ChromiumLaunchError 写明启动后随即退出，落定时用户数据目录已删', async () => {
     ctl.disconnectedOnLaunch = true;
 
-    const err = await launch('/zz-fake-chrome').then(
+    const err = await launch(process.execPath).then(
       () => expect.unreachable('不该启动成功'),
       (e: unknown) => e as Error,
     );

@@ -206,10 +206,10 @@ async function start(config: Record<string, unknown> = {}) {
     },
     registerGroup: () => () => {},
   } as never);
-  // executablePath 非空：跳过「Chrome 未安装就自动下载」那一步
+  // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
   await app.plugins.register(browserPlugin, {
     blockPrivate: false,
-    executablePath: '/zz-fake-chrome',
+    executablePath: process.execPath,
     defaultTimeout: 0,
     ...config,
   });

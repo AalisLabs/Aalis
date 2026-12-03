@@ -140,8 +140,8 @@ async function start() {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(sessionManager, { getSession: (id: string) => SESSIONS.get(id) } as never);
-  // executablePath 非空：跳过「Chrome 未安装就自动下载」那一步
-  await app.plugins.register(browserPlugin, { blockPrivate: false, executablePath: '/zz-fake-chrome' });
+  // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
+  await app.plugins.register(browserPlugin, { blockPrivate: false, executablePath: process.execPath });
   await pluginsSettled(app);
   // 接得住图：没有存储服务时截图只随结果交出
   const call = async (name: string, args: Record<string, unknown>, sessionId: string) => {

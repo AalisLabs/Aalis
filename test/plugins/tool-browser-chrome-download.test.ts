@@ -163,17 +163,18 @@ describe('自动下载自带的 Chrome', () => {
     expect(fake.launch).toHaveBeenCalledTimes(1);
   });
 
-  it('puppeteer 配置里指定了别的可执行文件（PUPPETEER_EXECUTABLE_PATH、.puppeteerrc）而它不在：不下载自带的，报 puppeteer 的原话、不附安装命令', async () => {
+  it('puppeteer 配置里指定了别的可执行文件（PUPPETEER_EXECUTABLE_PATH、.puppeteerrc）而它不在：不下载自带的、不启动，报那个路径不在、不附安装命令', async () => {
     fake.cache.configured = join(fake.cache.dir, 'zz-missing-chrome');
-    const notFound = `Tried to find the browser at the configured path (${fake.cache.configured}), but no executable was found.`;
-    fake.launch.mockRejectedValueOnce(new Error(notFound));
     const proc = fakeProcess(async () => {
       throw new Error('不该下载');
     });
     const { navigate } = await start(proc.service);
     // 装自带的帮不上忙：启动的是配置里的那个
-    expect((await navigate()).error).toBe(`浏览器启动失败: ${notFound}`);
+    expect((await navigate()).error).toBe(
+      `浏览器启动失败: puppeteer 配置里的可执行文件不在（${fake.cache.configured}；PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 executablePath）`,
+    );
     expect(proc.spawn).not.toHaveBeenCalled();
+    expect(fake.launch).not.toHaveBeenCalled();
   });
 
   it('puppeteer 配置里的默认浏览器不是 Chrome（PUPPETEER_BROWSER、.puppeteerrc）：不下载自带的；还没启动过时它按那个浏览器的版本求路径，求不准，交给 puppeteer 按 Chrome 启动', async () => {
@@ -225,11 +226,22 @@ describe('自动下载自带的 Chrome', () => {
     const proc = fakeProcess(async () => {
       throw new Error('不该下载');
     });
-    const { navigate } = await start(proc.service, { executablePath: '/zz-chrome' });
+    // 在的文件：启动由替身接走
+    const { navigate } = await start(proc.service, { executablePath: process.execPath });
     expect((await navigate()).error).toBeUndefined();
     expect(fake.launch).toHaveBeenCalledWith(
-      expect.objectContaining({ browser: 'chrome', executablePath: '/zz-chrome' }),
+      expect.objectContaining({ browser: 'chrome', executablePath: process.execPath }),
     );
+  });
+
+  it('插件配置给了路径、自带的 Chrome 没装：不查自带的、不下载，照常用给的启动', async () => {
+    const proc = fakeProcess(async () => {
+      throw new Error('不该下载');
+    });
+    const { navigate } = await start(proc.service, { executablePath: process.execPath });
+    expect((await navigate()).error).toBeUndefined();
+    expect(proc.spawn).not.toHaveBeenCalled();
+    expect(fake.launch).toHaveBeenCalledWith(expect.objectContaining({ executablePath: process.execPath }));
   });
 
   it.each([

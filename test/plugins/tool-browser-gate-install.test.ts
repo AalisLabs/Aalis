@@ -120,8 +120,8 @@ async function startBrowserTools(
     },
     registerGroup: () => () => {},
   } as never);
-  // executablePath 非空：跳过「Chrome 未安装就自动下载」那一步
-  await app.plugins.register(browserPlugin, { blockPrivate, allowedHosts, executablePath: '/zz-fake-chrome' });
+  // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
+  await app.plugins.register(browserPlugin, { blockPrivate, allowedHosts, executablePath: process.execPath });
   await pluginsSettled(app);
   return { app, handlers };
 }

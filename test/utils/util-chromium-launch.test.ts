@@ -23,10 +23,11 @@ import { chromiumProfiles } from '../helpers/chromium-profiles.js';
 // - sandbox 为真：不带这两项启动，启动失败就抛 RenderUnavailableError，不加 --no-sandbox 再启动，下次渲染照样带沙箱启动。
 // - 宿主这一侧的连接一断，浏览器随之退出：宿主不经停机退出（崩溃、被 SIGKILL、未捕获异常）时系统关掉宿主持有的
 //   全部句柄，浏览器不能整组留下（崩溃与 SIGKILL 时 exit 钩子也不跑）。用例照此关掉与浏览器的连接和子进程的全部管道来模拟。
-// - 要启动的可执行文件不在时，系统临时目录里不留用户数据目录：调用方给的、puppeteer 配置里的不在，交给 puppeteer 启动时由它
-//   报出，抛 ChromiumLaunchError、消息是它的原话；没给路径、自带的 Chrome 没装，还没交给 puppeteer，抛 ChromiumSetupError，写明
-//   没装、该在哪、安装命令。没给路径时求自带 Chrome 的路径，puppeteer 在那一步抛的错（缓存里的 .metadata 不是合法 JSON、平台
-//   不受支持）同样抛 ChromiumSetupError、消息是它的原话；建不了用户数据目录也是。
+// - 要启动的可执行文件不在时，不交给 puppeteer、系统临时目录里不留用户数据目录，抛 ChromiumSetupError：调用方给的、puppeteer
+//   配置里的不在，写明是哪一处给的路径；没给路径、自带的 Chrome 没装，写明没装、该在哪、安装命令。没给路径时求自带 Chrome 的
+//   路径，puppeteer 在那一步抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样抛 ChromiumSetupError、消息是它的原话；
+//   建不了用户数据目录也是。
+// - 交给 puppeteer 之后启动失败：抛 ChromiumLaunchError、消息是它的原话，系统临时目录里不留用户数据目录。
 // 「带沙箱启动失败」由外包的 launch 模拟：参数里没有 --no-sandbox 就抛错。
 // ════════════════════════════════════════════════════════════
 
@@ -159,7 +160,7 @@ describe('沙箱', () => {
   });
 });
 
-describe('启动之前就失败', () => {
+describe('启动失败', () => {
   /** 真的 puppeteer 的配置：用例临时改，改完还原 */
   const { configuration } = puppeteer as unknown as { configuration: Record<string, unknown> };
   /** 用例自己的临时目录（见 chromiumProfiles）；用例要用时在 root 下建 puppeteer 的缓存根 */
@@ -171,13 +172,13 @@ describe('启动之前就失败', () => {
   });
   afterEach(() => restore());
 
-  const launchFails = (executablePath: string | undefined, headless: boolean | 'shell' = true) =>
+  const launchFails = (executablePath: string | undefined, headless: boolean | 'shell' = true, sandbox = false) =>
     launchChromium({
       headless,
       executablePath,
       args: [],
       protocolTimeout: 0,
-      sandbox: false,
+      sandbox,
       logger: { warn() {} },
     }).then(
       () => expect.unreachable('不该启动成功'),
@@ -189,7 +190,7 @@ describe('启动之前就失败', () => {
       '调用方给的',
       () => ({
         executablePath: '/nonexistent/zz-chrome',
-        message: 'Browser was not found at the configured executablePath (/nonexistent/zz-chrome)',
+        message: 'executablePath 指向的文件不在（/nonexistent/zz-chrome）',
       }),
     ],
     [
@@ -199,15 +200,16 @@ describe('启动之前就失败', () => {
         return {
           executablePath: undefined,
           message:
-            'Tried to find the browser at the configured path (/nonexistent/zz-configured-chrome), but no executable was found.',
+            'puppeteer 配置里的可执行文件不在（/nonexistent/zz-configured-chrome；PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 executablePath）',
         };
       },
     ],
-  ])('配置的可执行文件不在（%s）：抛 ChromiumLaunchError，消息是 puppeteer 的原话，不在系统临时目录留下用户数据目录', async (_label, configure) => {
+  ])('配置的可执行文件不在（%s）：抛 ChromiumSetupError，写明是哪一处给的路径，不交给 puppeteer 启动，不在系统临时目录留下用户数据目录', async (_label, configure) => {
     const { executablePath, message } = configure();
     const err = await launchFails(executablePath);
-    expect(err).toBeInstanceOf(ChromiumLaunchError);
+    expect(err).toBeInstanceOf(ChromiumSetupError);
     expect(err.message).toBe(message);
+    expect(probe.launches).toEqual([]);
     expect(readdirSync(profiles)).toEqual([]);
   });
 
@@ -249,6 +251,15 @@ describe('启动之前就失败', () => {
     expect((err.cause as NodeJS.ErrnoException).code).toBe('ENOENT');
     expect(err.message).toBe((err.cause as Error).message);
     expect(probe.launches).toEqual([]);
+  });
+
+  it('交给 puppeteer 之后启动失败（带沙箱、沙箱不可用）：抛 ChromiumLaunchError，消息是 puppeteer 的原话，不在系统临时目录留下用户数据目录', async () => {
+    probe.failSandboxed = true;
+    const err = await launchFails(process.execPath, true, true);
+    expect(err).toBeInstanceOf(ChromiumLaunchError);
+    expect(err.message).toBe('Failed to launch the browser process! No usable sandbox!（模拟）');
+    expect(probe.launches).toHaveLength(1);
+    expect(readdirSync(profiles)).toEqual([]);
   });
 });
 

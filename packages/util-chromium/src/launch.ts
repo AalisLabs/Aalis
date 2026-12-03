@@ -12,13 +12,13 @@
 //   命令行参数（沙箱、共享内存，以及浏览器工具网络闸的 --proxy-server、离线渲染封网的解析规则）它都不认，也不经管道连接，网络闸
 //   与封网随之失效。puppeteer 配置里的可执行文件是它默认浏览器的：默认浏览器不是 Chrome 时那个文件也不是，当作 Chrome 启动会一直等
 //   到协议超时，所以调用方没给路径时不启动它，抛 PuppeteerConfigError 写明原因与改法。
-// - 自带的 Chrome 没装时先报出来：调用方没给路径、puppeteer 配置里也没指定可执行文件时，先查自带的在不在，不在就抛
-//   ChromiumSetupError，写明没装、该在哪与安装命令（用这个包依赖的那份 puppeteer 的命令行）。puppeteer 自己的报错不写该在哪，
+// - 要启动的可执行文件不在时先报出来，抛 ChromiumSetupError：交给 puppeteer 启动时才报的话落进 ChromiumLaunchError，调用方
+//   会接上关沙箱的提示。调用方给的、puppeteer 配置里的不在，写明是哪一处给的路径。两样都没给时查自带的 Chrome 在不在，不在就
+//   写明没装、该在哪与安装命令（用这个包依赖的那份 puppeteer 的命令行）。puppeteer 自己的报错不写该在哪，
 //   给的安装命令是 npx，不提升依赖的布局下 npx 另取一份 puppeteer、装上别的版本。路径照 puppeteer 自己的解析求（launch 用的
 //   同一个，按无头模式分 Chrome 与 headless shell）；它求自带的路径用上次启动的浏览器（还没启动过时是默认浏览器）的版本，那不是
 //   Chrome 时求出的不是 launch 要用的，这一次不查，交给 puppeteer 报它的原话（它把上次启动的记成 Chrome，之后的启动都先查）。
-//   求路径时 puppeteer 抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样还没启动，包成 ChromiumSetupError。调用方
-//   给的、puppeteer 配置里的可执行文件不在，由 puppeteer 报它的原话。
+//   求路径时 puppeteer 抛的错（缓存里的 .metadata 不是合法 JSON、平台不受支持）同样还没启动，包成 ChromiumSetupError。
 // - 用户数据目录归这里：每次启动新建一个，经 userDataDir 交给 puppeteer（给了目录它不建也不删），上一代的 cookie 与存储不带到
 //   下一代。建在 puppeteer 自己建它时的位置：配置里的临时目录（PUPPETEER_TMP_DIR、.puppeteerrc 的 temporaryDirectory），没配时
 //   是系统临时目录；建不了时还没启动，抛 ChromiumSetupError。不让 puppeteer 建：它在 launch 里先建目录、再起进程，这之间抛错
@@ -74,18 +74,17 @@ export interface ChromiumLaunchOptions {
 const NO_SANDBOX_ARGS = ['--no-sandbox', '--disable-setuid-sandbox'];
 
 /**
- * Chromium 本身启动失败：交给 puppeteer 启动之后出的错（带沙箱时沙箱不可用、握手出错，以及调用方给的或 puppeteer 配置里的
- * 可执行文件不在，消息是 puppeteer 的原话），或启动后没开出第一个页面（写明随即退出或到了时限）。还没交给 puppeteer 就失败的
- * （ChromiumSetupError）、puppeteer 加载失败、配置用不了（PuppeteerConfigError）不是它：沙箱不可用只落在这一类，调用方据此
- * 只在它上面提沙箱
+ * Chromium 本身启动失败：交给 puppeteer 启动之后出的错（带沙箱时沙箱不可用、握手出错，消息是 puppeteer 的原话），或启动后
+ * 没开出第一个页面（写明随即退出或到了时限）。还没交给 puppeteer 就失败的（ChromiumSetupError）、puppeteer 加载失败、配置
+ * 用不了（PuppeteerConfigError）不是它：沙箱不可用只落在这一类，调用方据此只在它上面提沙箱
  */
 export class ChromiumLaunchError extends Error {
   override name = 'ChromiumLaunchError';
 }
 
 /**
- * 还没交给 puppeteer 启动就失败：自带的没装（写明没装、该在哪与安装命令）、求自带的路径时 puppeteer 抛错、建不了用户数据目录，
- * 消息是原话。Chromium 未启动，与沙箱无关
+ * 还没交给 puppeteer 启动就失败：调用方给的或 puppeteer 配置里的可执行文件不在（写明是哪一处给的路径）、自带的没装（写明
+ * 没装、该在哪与安装命令）、求自带的路径时 puppeteer 抛错、建不了用户数据目录（后两种消息是原话）。Chromium 未启动，与沙箱无关
  */
 export class ChromiumSetupError extends Error {
   override name = 'ChromiumSetupError';
@@ -115,8 +114,17 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
   try {
     // 交进来时已断开的不启动：断开的事件已经发过，上面挂的监听不会再触发，交给 puppeteer 就照常起来
     opts.signal?.throwIfAborted();
-    // 上次启动的不是 Chrome 时求不准，见文件头
-    if (!opts.executablePath && !configured && puppeteer.lastLaunchedBrowser === 'chrome') {
+    const given = opts.executablePath || configured;
+    if (given) {
+      if (!(await exists(given))) {
+        throw new Error(
+          opts.executablePath
+            ? `executablePath 指向的文件不在（${given}）`
+            : `puppeteer 配置里的可执行文件不在（${given}；PUPPETEER_EXECUTABLE_PATH，或 .puppeteerrc 的 executablePath）`,
+        );
+      }
+    } else if (puppeteer.lastLaunchedBrowser === 'chrome') {
+      // 上次启动的不是 Chrome 时求不准自带的路径，这一次不查，见文件头
       const bundledPath = puppeteer.executablePath({ browser: 'chrome', headless: opts.headless });
       if (!(await exists(bundledPath))) {
         // 无头模式为 shell 时启动与要装的都是 headless shell
@@ -157,7 +165,7 @@ export async function launchChromium(opts: ChromiumLaunchOptions): Promise<Brows
     // 调用方停下了：以停下的原因失败，不报成启动失败
     opts.signal?.throwIfAborted();
     const message = errorText(err);
-    // 用户数据目录建好之后才交给 puppeteer 启动：没建好时出的错（没装、求路径出错、建不了目录）Chromium 还没启动
+    // 用户数据目录建好之后才交给 puppeteer 启动：没建好时出的错（可执行文件不在、求路径出错、建不了目录）Chromium 还没启动
     throw userDataDir
       ? new ChromiumLaunchError(message, { cause: err })
       : new ChromiumSetupError(message, { cause: err });
@@ -314,7 +322,7 @@ export function configurationOf(puppeteer: object): Configuration {
   return (puppeteer as { configuration: Configuration }).configuration;
 }
 
-/** path 在不在（文件、目录都算）：启动前查自带的 Chrome 装没装，安装时查缓存里的东西 */
+/** path 在不在（文件、目录都算）：启动前查要启动的可执行文件，安装时查缓存里的东西 */
 export const exists = (path: string): Promise<boolean> =>
   access(path).then(
     () => true,
