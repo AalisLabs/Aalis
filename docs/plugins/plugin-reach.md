@@ -8,7 +8,7 @@
 
 按一次工具调用签发触及凭据。凭据回答「这一次调用能读写哪些文件、命令在哪执行、能不能联网」：工具从调用上下文取得凭据后转交给存储与沙箱，路径类目标要先经 `require` 判过。工具、存储与沙箱还没有接入凭据，装上本插件不改变现有工具的行为。只有主体是 owner 的调用（人亲手的一轮、这次调用的授权身份是 owner；续做与子任务的类别随发起它的那一轮，主体按这次调用的授权身份）有本地效果，不看会话的受众：owner 在群里亲手发起的一轮同样有，主目录是这个群的窗口文件夹；别人亲手发起的、自主回合与没有回合的调用一律没有。
 
-另管两样东西：本会话临时区、子进程环境。还给出场所的主目录（`homeOf`，取法见下表「主目录」一行）、判人给的目录能不能当项目工作区（`checkDir`）、给场所增删附加目录（`addDir`、`removeDir`），并登记在会话里看与改它所在场所的附加目录的 `/dir` 一组。
+另管两样东西：本会话临时区、子进程环境。还给出场所的主目录（`homeOf`，取法见下表「主目录」一行）、判人给的目录能不能当项目工作区（`checkDir`）、给场所增删附加目录（`addDir`、`removeDir`），并登记在会话里看与改它所在场所的附加目录的 `/dir` 一组。档位、越界策略与命令联网是本插件的三项按会话设置（见下文「设置」），`/mode` 看与改敲它的那个会话的档位。
 
 ## 插件声明
 
@@ -17,11 +17,15 @@ definePlugin({
   name: '@aalis/plugin-reach',
   displayName: '触及',
   subsystem: 'authority',
+  configSchema, // tier、onBoundary、commandNetwork，见下文「设置」
   uses: {
     provide,
     events,
     lifecycle,
     logger,
+    config,
+    sessionSettings,
+    document: optional(ownHostConfig),
     paths: hostPaths,
     sessionManager,
     authority: optional(authority),
@@ -32,9 +36,11 @@ definePlugin({
 });
 ```
 
+- `sessionSettings`（会话设置的管理面）是必需的：按会话读三项设置，`/mode` 经它按发出者的身份写。不在时各会话只能取插件配置里的值，降过档的会话会回到全局的档位，所以不在时本插件不激活。
+- `document` 是按会话字段的全局层（宿主配置文档里本实例的那一段），缺席时全局层取插件配置。
 - `authority` 缺席时谁都不是 owner，凭据一律没有本地效果。
 - `process` 缺席时取不到 login shell 的环境，子进程用守护进程的环境。
-- `commands` 缺席时 `/dir` 一组的登记留着，它上线后生效。
+- `commands` 缺席时 `/dir` 一组与 `/mode` 的登记留着，它上线后生效。
 
 ## 签发凭据
 
@@ -43,14 +49,14 @@ definePlugin({
 | 输入 | 取法 |
 |---|---|
 | 主体 | 权限服务的 `principalOf(call)`：类别为人亲手、这次调用的授权身份是 owner 的为 owner，不论在哪个会话；续做与子任务的类别沿 `fromTurn` 随发起它的那一轮（见下文「子任务」）；其余（自主回合、别人的一轮、没有回合的调用）为 other，没有本地效果。不挂在会话树上的子会话不看它，一律 other（见下文） |
-| 档位、越界策略、命令联网的设置 | 固定为工作区档、越界要问、按档位 |
+| 档位、越界策略、命令联网的设置 | 会话此刻的生效值，入口平台取这次调用的（见下文「设置」） |
 | 主目录 | 会话此刻的场所（会话管理的 `placeOf`，子会话随根会话）经 `homeOf` 给的文件夹，现算：窗口（IM 的群与私聊，owner 自己的私聊也一样）是 `HostPaths.places` 下的 `<平台段>/<类型段>/<目标段>`，三段由 api-gateway 的 `windowDirSegments` 按窗口键转义，同一个群里几个机器人账号是同一个文件夹；默认工作区（WebUI、终端、内部会话、按 id 兜底建档的会话）是 `HostPaths.workspace`（`<数据目录>/workspace`）；项目工作区是登记的目录。不跟 [plugin-storage-local](./plugin-storage-local.md) 的 `roots` 配置走：用户在 `roots` 里改了 `workspace` 根的路径，文件工具的 `workspace:/` 跟着变，主目录照旧是 `HostPaths.workspace`。窗口的文件夹不建：建会话、收入站、取主目录、签发凭据都不建它 |
 | 附加目录、worktree | 会话所在场所记的附加可写目录（同一个场所里的会话共用）与根会话上记的本会话树建的 worktree |
 | 仓库的 git 目录 | 从主目录、每个附加目录与 worktree 往上找 `.git`，走到数据目录就停（见下文） |
 | 本会话临时区 | `tmp/sessions/<会话 id 的 UTF-8 十六进制>/` |
 | 三张清单 | 激活时算好（见下文「清单」） |
 
-主体、主目录、附加目录、worktree 与仓库的 git 目录在签发时取好。
+主体、主目录、附加目录、worktree 与仓库的 git 目录在签发时取好；三项设置每次判的时候现读，改了之后同一张凭据的下一次判定就按新的。
 
 不挂在会话树上的子会话（沿父会话链往上，有一级父会话不在会话表里、或它的子会话列表里没有这一个：根会话正在删、它下面的子会话还没删到，这期间根会话的 id 又被按 id 建回来的也算；或读回的坏数据）按没有本地效果签发，主体为 other，不看 `principalOf`，回给模型的缘由是「这个子会话找不到根会话（父会话链断了）」：会话管理的 `placeOf` 对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵会话树的。
 
@@ -72,6 +78,18 @@ definePlugin({
 - 越界策略为直接拒绝的：写明原因与越界策略；
 - 要问 owner 的：写明原因，并说明这里没有可用的审批；
 - 没有本地效果的按缘由写：主体不是 owner 的写明这一轮不只有 owner 的话，不挂在会话树上的子会话写明找不到根会话（父会话链断了）；档位没有本地效果的写明这个会话关掉了本机的读写与执行。
+
+## 设置
+
+三项都经 [api-session-settings](../api/api-session-settings.md) 登记成可按会话覆盖的项，适用全部会话种类，只有 owner 能改。
+
+| 项 | 可选值 | 没设时 | 位置 |
+|---|---|---|---|
+| `tier` 档位 | `off`、`readonly`、`isolated`、`workspace`、`full`（规则见 [api-reach](../api/api-reach.md)） | `workspace` | 输入框旁 |
+| `onBoundary` 越界策略 | `ask`（问 owner）、`deny`（直接拒绝） | `ask` | 高级 |
+| `commandNetwork` 命令联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
+
+三项都声明了 `fixedInChild`：子会话建立时，建它的插件经管理面的 `childMetadata` 照抄父会话此刻的三项，之后固定，父会话改了不变，子会话里也改不了（子会话的设置里不列，`/mode`、`/session.set` 与父会话的 `set_subtask_setting` 都被拒）。
 
 ## 清单
 
@@ -104,6 +122,8 @@ definePlugin({
 | `/dir rm <目录>` | 调 `removeDir`：去掉了回「已移除附加目录 <记下的写法>」；没有对得上的回「附加目录里没有 <给的写法>」，主目录、找不到根会话的会话也是这一句。照 `/dir status` 列出的写法给去得掉 |
 
 目录是指令里的一个词，照指令的分词规则写（引号与反斜杠照主机系统终端的写法，见 [plugin-commands](./plugin-commands.md#选项解析形式)）：名字里带空白的要加引号（macOS、Linux 上也可以用反斜杠转义），不加时多出来的词报错、什么都不改；macOS、Linux 上名字里带引号、反斜杠的同样要括起来或转义，Windows 上反斜杠原样写。`/dir status` 列出来的每个目录都写成照抄回去读得回来的一个词：不带空白、引号、反斜杠的原样；其余的在 macOS、Linux 上用单引号括起来（里面的单引号写成 `'\''`），在 Windows 上带空白的用双引号括起来（结尾的反斜杠写两个）。
+
+另有 `/mode`：不带参数时列出这个会话此刻的档位与五档的名字和说明；`/mode <档位>` 把敲它的那个会话自己那一层的档位改成它，场所与全局不变。写入交给会话设置的 `setAs`，按发出者的身份，与 `/session.set <实例 id>/tier <档位>` 是同一份实现：档位名的认法、门槛（只有 owner）与回执都是会话设置的。指令本身是 `risk: 'sensitive'`。
 
 ## 本会话临时区
 

@@ -1,9 +1,33 @@
-// 本插件自己的原文字典：显示名、目录不能用的原因、/dir 一组的说明与回话
+// 本插件自己的原文字典：显示名、三项按会话设置、目录不能用的原因、/dir 一组与 /mode 的说明与回话
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '触及',
+  // 按会话设置
+  tierLabel: '档位',
+  tierDescription:
+    '这个会话在本机能读到哪、不问能写到哪、命令在哪跑。会话的目录指它的主目录与附加目录；五档的说明用 /mode 看',
+  tierOff: '关闭',
+  tierOffSummary: '不读写本机的文件，不跑命令',
+  tierReadonly: '只读',
+  tierReadonlySummary: '命令在沙箱里跑，默认不联网；能读整台机器（受保护的除外）；不问就能写的只有本会话的临时区',
+  tierIsolated: '隔离',
+  tierIsolatedSummary: '命令在沙箱里跑，不联网；读与写都只在会话的目录里，别处要问',
+  tierWorkspace: '工作区',
+  tierWorkspaceSummary: '命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+  tierFull: '全权',
+  tierFullSummary: '命令在本机跑；读写整台机器（受保护的除外），不问',
+  onBoundaryLabel: '越界策略',
+  onBoundaryDescription: '要做的事超出档位不问就许的范围时：问 owner，或直接拒绝。设成直接拒绝时，要问的一律直接拒绝',
+  onBoundaryAsk: '问',
+  onBoundaryDeny: '直接拒绝',
+  commandNetworkLabel: '命令联网',
+  commandNetworkDescription:
+    '命令在沙箱里跑的档位不另申请时联不联网：沙箱里的命令、工具访问网址与联网的服务都按它；按档位即取这一档的默认。命令在本机跑的档位不受它管；隔离档不认这一项，一直是关，单次可以申请',
+  commandNetworkTier: '按档位',
+  commandNetworkOn: '开',
+  commandNetworkOff: '关',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',
@@ -25,6 +49,12 @@ const SOURCE = {
   dirRemoved: '已移除附加目录 {path}',
   dirNotListed: '附加目录里没有 {path}',
   dirNoRoot: '这个会话找不到根会话（父会话链断了），附加目录记不上',
+  // /mode
+  modeDescription: '看当前会话的档位与五档的说明。带档位时把当前会话改成那一档',
+  modeArgument: '档位的名字，照 /mode 列出的写',
+  modeCurrent: '这个会话的档位：{tier}',
+  modeTier: '{name}（{label}）：{summary}',
+  modeHint: '改这个会话的档位：/mode <档位的名字>',
 } as const;
 export type Source = typeof SOURCE;
 

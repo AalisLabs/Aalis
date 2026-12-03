@@ -49,6 +49,17 @@
   flex: 1;
 }
 
+/* 快捷切换的几个选择框分这一行余下的宽度、各自最宽到自己的内容：放不下时长的先让，短的不被挤掉字。封顶照旧（整个选择框
+   12rem），挪到值上：扣掉两侧内边距、图标与间距 */
+.composer-bar > .select {
+  flex: 1000 1 0;
+  max-width: max-content;
+}
+
+.composer-bar > .select > .select-value {
+  max-width: calc(12rem - 2 * var(--space-2) - var(--icon-sm) - var(--space-1));
+}
+
 .composer-files {
   display: flex;
   flex-wrap: wrap;

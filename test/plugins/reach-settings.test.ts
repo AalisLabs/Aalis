@@ -1,0 +1,227 @@
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { authority } from '../../packages/api-authority/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
+import { ACCESS_TIERS, type ReachCredential, type ReachRequest } from '../../packages/api-reach/src/index.js';
+import { type SessionSettingsLayer, sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import {
+  dir,
+  OWNER_QQ,
+  OWNER_TURN,
+  ownerTurn,
+  projectSession,
+  type ReachDirs,
+  reachDirs,
+  removeDirs,
+  startReach,
+} from '../fixtures/reach-host.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+
+// ════════════════════════════════════════════════════════════
+// 档位、越界策略与命令联网是触及插件的三项按会话设置：哪一层都没设时是工作区档、越界要问、联网按档位；凭据每次按会话此刻
+// 生效的值判，改了立即生效。子会话建立时照抄父会话此刻的值，之后固定：父会话改了不变，子会话里也改不了。/mode 列出档位，
+// 带档位时改敲它的那个会话自己这一层，门槛与值的认法由会话设置判。
+// ════════════════════════════════════════════════════════════
+
+const REACH = reachPlugin.name;
+const MEMBER = { platform: 'onebot', userId: '30001' };
+const OWNER_IM = { platform: 'onebot', userId: OWNER_QQ };
+const GROUP = 'onebot:10000:group:20001';
+
+let dirs: ReachDirs;
+let savedHome: string | undefined;
+const apps: App[] = [];
+
+beforeEach(() => {
+  dirs = reachDirs();
+  savedHome = process.env.HOME;
+  process.env.HOME = dirs.user;
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  process.env.HOME = savedHome;
+  removeDirs(dirs);
+});
+
+/** 起触及（连同会话设置与一个群），再起指令插件；登记一个项目工作区并在里面建一个 owner 的会话 */
+async function start() {
+  const started = await startReach(dirs, { rooms: { [GROUP]: undefined } });
+  const { app, host } = started;
+  apps.push(app);
+  const bound = app.bind({ provide, commands, authority, sessionSettings });
+  // 指令插件把网关声明为必需；这里直接调 execute，给一份只满足「在场」的桩
+  bound.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} } as never);
+  await app.plugin(commandsPlugin, {});
+  await pluginsSettled(app);
+  const sm = host.sessionManager.use;
+  const admin = () => bound.sessionSettings.use;
+  const project = dir(join(dirs.base, 'proj'));
+  const session = await projectSession(sm, project);
+  /** 写触及的一项：缺省写这个会话自己那一层 */
+  const set = (
+    key: string,
+    value: unknown,
+    target: { sessionId: string } | { layer: SessionSettingsLayer } = { sessionId: session },
+  ) => admin().update(target, { plugin: REACH, key, value });
+  /** 触及的各项在一处的行：键 → 行 */
+  const rowsOf = (target: { sessionId: string } | { layer: SessionSettingsLayer }) =>
+    Object.fromEntries(
+      admin()
+        .rows(target)
+        .filter(row => row.plugin === REACH)
+        .map(row => [row.key, row]),
+    );
+  /** 以 who 的身份在 sessionId 里执行一行指令，回复取渲染后的文字 */
+  const run = async (who: { platform: string; userId: string }, sessionId: string, line: string) => {
+    const parsed = bound.commands.use.parseCommand(`/${line}`);
+    if (!parsed) throw new Error(`不是指令：${line}`);
+    return String(
+      await bound.commands.use.execute(parsed.name, {
+        sessionId,
+        platform: who.platform,
+        userId: who.userId,
+        args: parsed.args,
+        raw: parsed.raw,
+      }),
+    );
+  };
+  return { ...started, sm, svc: host.reach.use, admin, project, session, set, rowsOf, run };
+}
+
+const write = (path: string): ReachRequest => ({ effect: 'write', path });
+
+/** require 的结果写成短码：allow，或不许时回给模型的话 */
+async function verdict(cred: ReachCredential, request: ReachRequest): Promise<string> {
+  const v = await cred.require(request);
+  return v.allowed ? 'allow' : v.message;
+}
+
+describe('三项设置', () => {
+  it('登记成可按会话覆盖的项：档位在输入框旁，另两项在高级；哪一层都没设时是工作区档、越界要问、联网按档位', async () => {
+    const { rowsOf, session } = await start();
+    const rows = rowsOf({ sessionId: session });
+    expect(
+      Object.fromEntries(Object.entries(rows).map(([key, row]) => [key, [row.prominence, row.effective, row.source]])),
+    ).toEqual({
+      tier: ['composer', 'workspace', 'default'],
+      onBoundary: ['advanced', 'ask', 'default'],
+      commandNetwork: ['advanced', 'tier', 'default'],
+    });
+  });
+
+  it('档位的可选项就是契约里的五档，先后相同', async () => {
+    const { rowsOf, session } = await start();
+    expect(rowsOf({ sessionId: session }).tier?.field.options?.map(option => option.value)).toEqual([...ACCESS_TIERS]);
+  });
+
+  it('群同样有这三项；子会话里不列（建立时照抄，之后固定）', async () => {
+    const { sm, rowsOf, session } = await start();
+    const child = (await sm.createChildSession(session, {})).id;
+    expect(Object.keys(rowsOf({ sessionId: GROUP })).sort()).toEqual(['commandNetwork', 'onBoundary', 'tier']);
+    expect(rowsOf({ sessionId: child })).toEqual({});
+  });
+
+  it('凭据按会话此刻生效的档位判：本会话层改了，同一张凭据的下一次判定就按新的；全局层同样生效', async () => {
+    const { svc, project, session, set } = await start();
+    const cred = await svc.forCall(ownerTurn(session));
+    const inProject = join(project, 'a.txt');
+    expect([cred.exec, cred.allows('write', inProject)]).toEqual(['sandbox', true]);
+
+    await set('tier', 'readonly');
+    expect([cred.exec, cred.allows('write', inProject)]).toEqual(['sandbox', false]);
+    await set('tier', 'off');
+    expect(cred.exec).toBe('none');
+
+    await set('tier', null);
+    await set('tier', 'full', { layer: { scope: 'global' } });
+    expect(cred.exec).toBe('host');
+  });
+
+  it('会话没有出生平台时按这次调用的入口平台取平台档：凭据与 /mode 列出的都按它', async () => {
+    const { svc, run, project, session, set } = await start();
+    await set('tier', 'readonly', { layer: { scope: 'platform', platform: OWNER_TURN.platform } });
+    const cred = await svc.forCall(ownerTurn(session));
+    expect(cred.allows('write', join(project, 'a.txt'))).toBe(false);
+    expect(await run(OWNER_TURN, session, 'mode')).toContain('这个会话的档位：只读');
+  });
+
+  it('越界策略：要问时回「要 owner 批准」，设成直接拒绝后回「越界策略是直接拒绝」', async () => {
+    const { svc, session, set } = await start();
+    const cred = await svc.forCall(ownerTurn(session));
+    const outside = write(join(dirs.base, 'elsewhere', 'a.txt'));
+    expect(await verdict(cred, outside)).toContain('要 owner 批准');
+    await set('onBoundary', 'deny');
+    expect(await verdict(cred, outside)).toContain('越界策略是直接拒绝');
+  });
+
+  it('命令联网：按档位时工作区档联网；设成关就不联网，只读档设成开就联网', async () => {
+    const { svc, session, set } = await start();
+    const cred = await svc.forCall(ownerTurn(session));
+    expect(cred.sandboxPolicy().network).toBe('on');
+    await set('commandNetwork', 'off');
+    expect(cred.sandboxPolicy().network).toBe('off');
+    await set('tier', 'readonly');
+    await set('commandNetwork', 'on');
+    expect(cred.sandboxPolicy().network).toBe('on');
+  });
+
+  it('子会话建立时照抄父会话此刻的三项，之后固定：父会话改了不变；在子会话里敲 /mode、父会话经 setAs 改子会话都被拒', async () => {
+    const { svc, sm, admin, run, project, session, set } = await start();
+    await set('tier', 'readonly');
+    await set('onBoundary', 'deny');
+    await set('commandNetwork', 'on');
+    const child = (
+      await sm.createChildSession(session, { metadata: admin().childMetadata(session, { platform: 'webui' }) })
+    ).id;
+    await set('tier', 'workspace');
+    await set('onBoundary', 'ask');
+    await set('commandNetwork', 'off');
+    expect(await run(OWNER_TURN, child, 'mode full')).toContain('档位（tier）在子会话里固定');
+    for (const [key, value] of [
+      ['tier', 'full'],
+      ['onBoundary', 'ask'],
+      ['commandNetwork', 'off'],
+    ]) {
+      const receipt = await admin().setAs(OWNER_TURN, child, `${REACH}/${key}`, value as string);
+      expect(receipt.ok, key).toBe(false);
+    }
+    const cred = await svc.forCall(ownerTurn(child));
+    expect(cred.allows('write', join(project, 'a.txt'))).toBe(false);
+    expect(await verdict(cred, write(join(dirs.base, 'elsewhere', 'a.txt')))).toContain('越界策略是直接拒绝');
+    expect(cred.sandboxPolicy().network).toBe('on');
+  });
+});
+
+describe('/mode', () => {
+  it('不带参数：列出这个会话此刻的档位与五档的说明', async () => {
+    const { run, session } = await start();
+    const listed = await run(OWNER_TURN, session, 'mode');
+    expect(listed).toContain('这个会话的档位：工作区');
+    for (const tier of ACCESS_TIERS) expect(listed, tier).toContain(`${tier}（`);
+  });
+
+  it('owner 在群里敲 /mode readonly：改的是这个群会话自己那一层，场所与全局不变，凭据随之', async () => {
+    const { svc, run, rowsOf } = await start();
+    const cred = await svc.forCall({ sessionId: GROUP, ...OWNER_IM, actor: OWNER_IM, inbound: {} });
+    const inHome = join(cred.home ?? '', 'x.txt');
+    expect(cred.allows('write', inHome)).toBe(true);
+    await run(OWNER_IM, GROUP, 'mode readonly');
+    expect(rowsOf({ sessionId: GROUP }).tier?.value).toBe('readonly');
+    expect(rowsOf({ layer: { scope: 'place', key: 'onebot:group:20001' } }).tier?.value).toBeUndefined();
+    expect(rowsOf({ layer: { scope: 'global' } }).tier?.value).toBeUndefined();
+    expect(cred.allows('write', inHome)).toBe(false);
+  });
+
+  it('不够门槛的人敲被拒，回会话设置给的原因，值不变；不认识的档位名被拒', async () => {
+    const { run, rowsOf } = await start();
+    expect(await run(MEMBER, GROUP, 'mode full')).toContain('权限不足');
+    expect(rowsOf({ sessionId: GROUP }).tier?.value).toBeUndefined();
+    expect(await run(OWNER_IM, GROUP, 'mode zz-none')).toContain('的值不合法');
+    expect(rowsOf({ sessionId: GROUP }).tier?.value).toBeUndefined();
+  });
+});

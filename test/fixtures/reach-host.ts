@@ -11,6 +11,7 @@ import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import processLocalPlugin from '../../packages/plugin-process-local/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { hostedApp, registerFromDoc } from './app.js';
 import { provideHostPaths } from './host-paths.js';
@@ -20,7 +21,7 @@ import { fakeMemory } from './session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from './session-settings.js';
 
 // 触及插件的测试件：一个 zz- 前缀的临时目录里放实例数据目录、安装集与操作系统用户的主目录，启动会话管理（内存替身的
-// 会话表）、本地存储、本地进程、权限与触及插件。owner 是本机控制台与 onebot 的 <owner>。
+// 会话表）、本地存储、本地进程、权限、会话设置与触及插件。owner 是本机控制台与 onebot 的 <owner>。
 
 export const OWNER_QQ = '99999';
 export const OWNER_TURN = { platform: 'webui', userId: 'console' } as const;
@@ -104,6 +105,7 @@ export async function startReach(
   await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
   await app.plugin(sessionManagerPlugin);
   await registerFromDoc(app, store, authorityPlugin);
+  await app.plugin(sessionSettingsPlugin);
   await app.plugin(reachPlugin);
   return { app, host, paths };
 }

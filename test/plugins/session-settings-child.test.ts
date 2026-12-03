@@ -7,7 +7,8 @@ import { ALL, fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings, traceOf } from 
 // ════════════════════════════════════════════════════════════
 // 子会话建立时写下父会话此刻的生效值（childMetadata 并进建会话的 metadata）：适用于子会话、不是只能设到场所的每一项，按子会话
 // 的种类解析，严格字段的坏值照原样写；没有值的取声明它的插件交的 actual；父会话自己那一层里没登记实例的条目原样带上。之后
-// 父会话与上面各层再改都不影响这些项；之后才登记的字段按上面各层取。孙会话从它的父会话写。
+// 父会话与上面各层再改都不影响这些项；之后才登记的字段按上面各层取。孙会话从它的父会话写。标了 fixedInChild 的项在子会话里
+// 固定：建立时同样照抄，之后子会话那一层不收写入与清除，子会话的一组行不列它。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -125,6 +126,42 @@ describe('建立时写下', () => {
       values: { persona: '<子会话>' },
       sources: { persona: 'session' },
     });
+  });
+});
+
+describe('子会话里固定的项', () => {
+  const FIXED = fieldsPlugin(
+    'zz-fixed',
+    defineConfig({
+      level: {
+        type: 'select',
+        label: '级别',
+        options: [
+          { label: '低', value: 'low' },
+          { label: '高', value: 'high' },
+        ],
+        default: 'low',
+        session: { prominence: 'common', fixedInChild: true },
+      },
+    }),
+  );
+
+  it('建立时照抄父会话此刻的值；之后子会话那一层写与清除都被拒，值不变；子会话的一组行不列它，父会话照常列、照常改', async () => {
+    const { admin, child } = await setup({ fields: [FIXED.definition] });
+    const item = { plugin: 'zz-fixed', key: 'level' };
+    await admin.update({ sessionId: GROUP }, { ...item, value: 'high' });
+    const sub = await child();
+    const level = () => FIXED.reader().get(sub.id, at).level;
+    expect(level()).toBe('high');
+    for (const value of ['low', null]) {
+      await expect(admin.update({ sessionId: sub.id }, { ...item, value }), String(value)).rejects.toThrow(
+        '级别（level）在子会话里固定',
+      );
+    }
+    await admin.update({ sessionId: GROUP }, { ...item, value: 'low' });
+    expect(level()).toBe('high');
+    expect(admin.rows({ sessionId: sub.id, at }).filter(row => row.plugin === 'zz-fixed')).toEqual([]);
+    expect(traceOf(admin, 'zz-fixed', GROUP, at).values).toEqual({ level: 'low' });
   });
 });
 

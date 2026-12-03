@@ -2778,6 +2778,9 @@ importers:
       '@aalis/api-gateway':
         specifier: workspace:>=0.11.1 <1.0.0
         version: link:../api-gateway
+      '@aalis/api-host-config':
+        specifier: workspace:>=0.5.0 <1.0.0
+        version: link:../api-host-config
       '@aalis/api-host-paths':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-host-paths
@@ -2790,6 +2793,12 @@ importers:
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
+      '@aalis/api-session-settings':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-session-settings
+      '@aalis/schema-config':
+        specifier: workspace:>=0.17.1 <1.0.0
+        version: link:../schema-config
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n

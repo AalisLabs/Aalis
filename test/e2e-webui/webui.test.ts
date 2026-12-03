@@ -1036,6 +1036,30 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
+  it('装了触及时输入框旁有档位：选成只读后本会话这一层是它；与模型并排时档位的值不被挤掉字', async () => {
+    const stack = await startStack({}, [reachPlugin]);
+    const session = await stack.app
+      .bind({ sessionManager })
+      .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
+    const { page, problems } = await openPage(stack, viewport, `/s/${encodeURIComponent(session.id)}`);
+    const tier = `main ${aria('档位', 'combobox')}`;
+    await (await page.waitForSelector(tier))?.click();
+    await page.locator(aria('只读', 'option')).click();
+    const own = () =>
+      stack.app
+        .bind({ sessionSettings })
+        .sessionSettings.use.rows({ sessionId: session.id })
+        .find(each => each.plugin === reachPlugin.name && each.key === 'tier')?.value;
+    await vi.waitFor(() => expect(own()).toBe('readonly'), { timeout: 10_000 });
+    await vi.waitFor(async () => expect(await page.$eval(tier, element => element.textContent)).toBe('只读'));
+    const value = await page.$eval(`${tier} .select-value`, element => ({
+      cut: element.scrollWidth > element.clientWidth,
+      text: element.textContent,
+    }));
+    expect(value).toEqual({ cut: false, text: '只读' });
+    expect(problems).toEqual([]);
+  }, 60_000);
+
   it('新建工作区：点进一个子文件夹少的文件夹，列表换了之后按钮行不挪到原先各行所在的位置上（双击进一层的第二下不会落到挪上来的按钮上）', async () => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-e2e-folders-')));
     for (let i = 1; i <= 20; i++) mkdirSync(join(base, `zz-${String(i).padStart(2, '0')}`));

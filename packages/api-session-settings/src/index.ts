@@ -32,6 +32,11 @@ declare module '@aalis/schema-config' {
     /** 只能设到场所为止：本会话层不收它，会话记录上存着的值也不参与解析 */
     narrowest?: 'place';
     /**
+     * 子会话里固定：建立时与别的项一样照抄父会话此刻的值，之后子会话那一层不收写入与清除，子会话的一组行不列它。有父会话的
+     * 会话都算子会话
+     */
+    fixedInChild?: true;
+    /**
      * 显眼程度：composer 也出现在输入框旁的快捷切换（同一组最多两项，多出的按先后退到 common），common 在设置里排在前面，
      * advanced 收进默认折叠的「高级」，按实例分组
      */
@@ -489,7 +494,10 @@ export const sessionFields = defineService<SessionSettingsService, SessionFields
   getAll: () => port.provider.getAll(),
 }));
 
-/** 管理面：只给会话服务与子任务插件（建子会话、父会话改子会话的设置）。显式列出交出的方法，不经原型链 */
+/**
+ * 管理面：只给会话服务、建子会话的插件（建子会话、父会话改子会话的设置）与给自己的项做短指令的插件（经 setAs 写本会话层）。
+ * 显式列出交出的方法，不经原型链
+ */
 export const sessionSettings = defineService<SessionSettingsService, SessionSettingsAdmin>('session-settings', port => {
   const provider = port.provider;
   return {

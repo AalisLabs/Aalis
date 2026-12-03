@@ -3,6 +3,34 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Reach',
+  tierLabel: 'Access tier',
+  tierDescription:
+    "How far this session reaches on this machine: what it can read, where it can write without asking, and where commands run. The session's folders are its home folder and extra folders; /mode explains the five tiers",
+  tierOff: 'Off',
+  tierOffSummary: 'No reading or writing local files, no commands',
+  tierReadonly: 'Read-only',
+  tierReadonlySummary:
+    "Commands run in the sandbox, offline by default; reads the whole machine (protected paths excepted); writes without asking only to this session's temporary folder",
+  tierIsolated: 'Isolated',
+  tierIsolatedSummary:
+    "Commands run in the sandbox, offline; reads and writes only inside the session's folders, anything else needs asking",
+  tierWorkspace: 'Workspace',
+  tierWorkspaceSummary:
+    "Commands run in the sandbox, online by default; reads the whole machine (protected paths excepted); writes without asking inside the session's folders, anything else needs asking",
+  tierFull: 'Full access',
+  tierFullSummary:
+    'Commands run on this machine; reads and writes the whole machine (protected paths excepted) without asking',
+  onBoundaryLabel: 'Out-of-bounds policy',
+  onBoundaryDescription:
+    'When an action goes beyond what the tier allows without asking: ask the owner, or refuse outright. When set to refuse, everything that would ask is refused',
+  onBoundaryAsk: 'Ask',
+  onBoundaryDeny: 'Refuse',
+  commandNetworkLabel: 'Command network',
+  commandNetworkDescription:
+    "Whether tiers that run commands in the sandbox go online without a separate request: sandboxed commands, tools opening URLs and online services all follow it; 'By tier' takes the tier's default. Tiers that run commands on this machine are not affected; the isolated tier ignores it and stays offline, single requests can be approved",
+  commandNetworkTier: 'By tier',
+  commandNetworkOn: 'On',
+  commandNetworkOff: 'Off',
   dirForm: 'Only absolute paths or paths starting with ~ are accepted: {path}',
   dirMissing: 'Directory does not exist or cannot be read: {path}',
   dirNotDir: 'Not a directory: {path}',
@@ -27,4 +55,9 @@ export default defineLocale<Source>()({
   dirRemoved: 'Removed extra directory {path}',
   dirNotListed: 'Not an extra directory: {path}',
   dirNoRoot: 'This session has no root session (its parent chain is broken), so the extra directory cannot be recorded',
+  modeDescription: "Show this session's tier and the five tiers. With a tier, switch this session to it",
+  modeArgument: 'The tier name, as listed by /mode',
+  modeCurrent: "This session's access tier: {tier}",
+  modeTier: '{name} ({label}): {summary}',
+  modeHint: "Change this session's tier: /mode <tier name>",
 });

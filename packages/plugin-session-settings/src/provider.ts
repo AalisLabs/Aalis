@@ -178,16 +178,21 @@ export class SessionSettingsProvider implements SessionSettingsService {
   // ---- 读 ----
 
   /**
-   * 一处收哪些项（一组行与指令认项共用）：本会话收适用于会话种类（不在表里或空记录的没有种类，不筛）、不是只能设到场所的项；
-   * 场所按场所种类收；平台类型档只收房间与子会话会取的；平台档与全局全收
+   * 一处收哪些项（一组行与指令认项共用）：本会话收适用于会话种类（不在表里或空记录的没有种类，不筛）、不是只能设到场所的项，
+   * 子会话另不收子会话里固定的项；场所按场所种类收；平台类型档只收房间与子会话会取的；平台档与全局全收
    */
   acceptsAt(
     name: SessionLayerName,
-    { kind, place }: Pick<SessionContext, 'kind' | 'place'>,
+    { session, kind, place }: Pick<SessionContext, 'session' | 'kind' | 'place'>,
   ): (field: Field) => boolean {
     switch (name) {
-      case 'session':
-        return field => (kind === undefined || appliesIn(field.session, kind)) && field.session.narrowest === undefined;
+      case 'session': {
+        const child = session?.parentId !== undefined;
+        return field =>
+          (kind === undefined || appliesIn(field.session, kind)) &&
+          field.session.narrowest === undefined &&
+          !(child && field.session.fixedInChild);
+      }
       case 'place': {
         const where = place && placeKind(place);
         return field => where !== undefined && appliesIn(field.session, where);
@@ -492,6 +497,9 @@ export class SessionSettingsProvider implements SessionSettingsService {
   ): Promise<{ saveError?: unknown }> {
     const { session, kind } = this.contextOf(sessionId);
     if (!session) throw sessionSettingsError(t('noSession', { id: sessionId }));
+    if (session.parentId !== undefined && field.session.fixedInChild) {
+      throw sessionSettingsError(t('fixedInChild', { item: itemName(field.label, key) }));
+    }
     if (stored !== null) {
       if (field.session.narrowest === 'place')
         throw sessionSettingsError(t('placeOnly', { item: itemName(field.label, key) }));

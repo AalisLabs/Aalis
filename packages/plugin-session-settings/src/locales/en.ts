@@ -9,6 +9,8 @@ export default defineLocale<Source>()({
   noSession: 'Session not found: {id}',
   noPlace: 'Place not found: {key}',
   placeOnly: '{item} can be set down to a place, not on a single session',
+  fixedInChild:
+    '{item} is fixed in a child session: copied from the parent when the child is created, not changeable afterwards',
   notApplicable:
     '{item} does not apply to {kind, select, owner {owner sessions} room {rooms} task {child sessions} other {this kind of session}}',
   notForRooms: '{item} does not apply to rooms, so platform-type profiles do not take it',

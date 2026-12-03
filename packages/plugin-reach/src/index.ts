@@ -7,11 +7,12 @@ import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
+import { ownHostConfig } from '@aalis/api-host-config';
 import { envPrefix, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { processService } from '@aalis/api-process';
 import {
+  ACCESS_TIERS,
   type AccessTier,
-  type BoundaryPolicy,
   protectedLists,
   type Reach,
   type ReachPrincipal,
@@ -21,8 +22,10 @@ import {
   withRealRoots,
 } from '@aalis/api-reach';
 import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
-import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { TextError } from '@aalis/schema-i18n';
+import { sessionSettings } from '@aalis/api-session-settings';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
+import { defineConfig } from '@aalis/schema-config';
+import { TextError, type TextRef, textLines } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { loginEnvs } from './process-env.js';
@@ -35,21 +38,70 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 //
 // 按一次工具调用签发凭据：主体取权限服务的 principalOf（类别为人亲手、这次调用的授权身份是 owner 的为 owner；续做与子任务的
 // 类别随发起它的那一轮），不挂在会话树上的子会话为 other，不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），
-// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位与越界策略固定（工作区档、越界要问），仓库的 git 目录按磁盘找，三张清单在激活时
-// 按数据目录布局与真实路径算好；交给 api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。
-// 场所的主目录另经 homeOf 给出。另管本会话临时区与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记
-// 在会话里看与改它所在场所的附加目录的 /dir status、/dir add、/dir rm。
+// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位、越界策略与命令联网是本插件的三项按会话设置（每次判的时候按
+// 这次调用的入口平台现读），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局与真实路径算好；交给 api-reach 的
+// resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
+// 与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记在会话里看与改它所在场所的附加目录的
+// /dir status、/dir add、/dir rm，与看、改档位的 /mode。
 // ════════════════════════════════════════════════════════════
 
-/** 档位与越界策略：还不能按会话设，固定为工作区档、越界要问（命令联网的设置同样固定，按档位） */
-const DEFAULT_TIER: AccessTier = 'workspace';
-const DEFAULT_BOUNDARY: BoundaryPolicy = 'ask';
+/** 五档的名字与一句说明：设置的可选项与 /mode 的列表都按 ACCESS_TIERS 的先后取 */
+const TIER_TEXTS: Record<AccessTier, { label: TextRef; summary: TextRef }> = {
+  off: { label: t('tierOff'), summary: t('tierOffSummary') },
+  readonly: { label: t('tierReadonly'), summary: t('tierReadonlySummary') },
+  isolated: { label: t('tierIsolated'), summary: t('tierIsolatedSummary') },
+  workspace: { label: t('tierWorkspace'), summary: t('tierWorkspaceSummary') },
+  full: { label: t('tierFull'), summary: t('tierFullSummary') },
+};
+
+// 三项都可按会话覆盖：适用全部会话种类，子会话建立时照抄父会话此刻的值、之后固定；只有 owner 能改
+const configSchema = defineConfig({
+  tier: {
+    type: 'select',
+    label: t('tierLabel'),
+    description: t('tierDescription'),
+    options: ACCESS_TIERS.map(tier => ({ label: TIER_TEXTS[tier].label, value: tier })),
+    default: 'workspace',
+    session: { prominence: 'composer', fixedInChild: true },
+  },
+  onBoundary: {
+    type: 'select',
+    label: t('onBoundaryLabel'),
+    description: t('onBoundaryDescription'),
+    options: [
+      { label: t('onBoundaryAsk'), value: 'ask' },
+      { label: t('onBoundaryDeny'), value: 'deny' },
+    ],
+    default: 'ask',
+    session: { prominence: 'advanced', fixedInChild: true },
+  },
+  commandNetwork: {
+    type: 'select',
+    label: t('commandNetworkLabel'),
+    description: t('commandNetworkDescription'),
+    options: [
+      { label: t('commandNetworkTier'), value: 'tier' },
+      { label: t('commandNetworkOn'), value: 'on' },
+      { label: t('commandNetworkOff'), value: 'off' },
+    ],
+    default: 'tier',
+    session: { prominence: 'advanced', fixedInChild: true },
+  },
+});
 
 const uses = {
   provide,
   events,
   lifecycle,
   logger,
+  config,
+  /**
+   * 按会话读三项设置，/mode 按发出者的身份改本会话那一层。必需：不在时各会话取插件配置里的值，比某个会话设的宽，降了档的
+   * 会话就回到了全局的档位
+   */
+  sessionSettings,
+  /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
+  document: optional(ownHostConfig),
   /** 数据目录布局：三张清单、窗口的文件夹、默认工作区与本会话临时区都按它 */
   paths: hostPaths,
   /** 会话记录、场所与工作区 */
@@ -58,7 +110,7 @@ const uses = {
   authority: optional(authority),
   /** 取 owner 的 login shell 环境；缺席时子进程用守护进程的环境 */
   process: optional(processService),
-  /** /dir 一组；缺席时登记留着，它上线后生效 */
+  /** /dir 一组与 /mode；缺席时登记留着，它上线后生效 */
   commands: optional(commands),
 };
 type Caps = BoundOf<typeof uses>;
@@ -67,6 +119,7 @@ export default definePlugin({
   name: '@aalis/plugin-reach',
   displayName: t('displayName'),
   subsystem: 'authority',
+  configSchema,
   uses,
   apply: run,
 });
@@ -75,6 +128,7 @@ async function run(caps: Caps): Promise<void> {
   const { events, lifecycle, logger } = caps;
   const sm = caps.sessionManager.use;
   const lookup = (id: string) => sm.getSession(id);
+  const fields = caps.sessionSettings.use.fields(configSchema, caps);
 
   // 清单与路径比较一律用真实路径：安装集可能经符号链接给出，用户主目录同理；清单里链接出去的根按真实路径补一份
   const given = caps.paths.use;
@@ -160,20 +214,18 @@ async function run(caps: Caps): Promise<void> {
 
   /**
    * 一个会话的触及，返回每次调用都重算的函数：主目录、场所的附加目录、根会话的 worktree、它们所在仓库的 git 目录（按磁盘找，异步）
-   * 在这里取好。git 目录对主目录、每个附加目录与 worktree 都找，往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，
-   * 数据目录在某个仓库里时（源码形态的部署）再往上会找到那个仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，
-   * 找到的是它自己的
+   * 在这里取好，三项设置每次重算时现读（platform 是这次调用的入口平台）。git 目录对主目录、每个附加目录与 worktree 都找，
+   * 往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署）再往上会找到那个
+   * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
    */
-  async function reachOf(sessionId: string, principal: ReachPrincipal): Promise<() => Reach> {
+  async function reachOf(sessionId: string, platform: string, principal: ReachPrincipal): Promise<() => Reach> {
     const { home, extraRoots, worktrees } = dirsOf(sessionId);
     const found = await Promise.all([home, ...extraRoots, ...worktrees].map(dir => gitDirOf(dir, dataDirs)));
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
     return () =>
       resolveReach({
         principal,
-        tier: DEFAULT_TIER,
-        onBoundary: DEFAULT_BOUNDARY,
-        commandNetwork: 'tier',
+        ...fields.get(sessionId, { platform }),
         place: { home },
         extraRoots,
         worktrees,
@@ -193,7 +245,7 @@ async function run(caps: Caps): Promise<void> {
       const orphaned = session !== undefined && detached(session);
       const principal = caps.authority.present && !orphaned ? caps.authority.use.principalOf(call) : 'other';
       const credential = issueCredential(
-        await reachOf(call.sessionId, principal),
+        await reachOf(call.sessionId, call.platform, principal),
         { userHome, instancePrefix, loginEnv },
         orphaned ? '这个子会话找不到根会话（父会话链断了）' : undefined,
       );
@@ -289,6 +341,25 @@ async function run(caps: Caps): Promise<void> {
       const place = rootedPlace(argv.session.sessionId);
       const removed = place === undefined ? undefined : await service.removeDir(place, String(given));
       return removed === undefined ? t('dirNotListed', { path: String(given) }) : t('dirRemoved', { path: removed });
+    });
+
+  // 看与改敲它的那个会话的档位。改的是它自己那一层，交给会话设置按发出者的身份写（与 /session.set 写这一项是同一份：值的
+  // 认法、项的门槛与回执都是它的），这里不判谁能改
+  cmds
+    .command('mode [tier:string]', t('modeDescription'), { risk: 'sensitive' })
+    .argument('tier', t('modeArgument'))
+    .action(async (argv, given) => {
+      const { sessionId, platform, userId = '' } = argv.session;
+      if (given === undefined) {
+        const now = fields.get(sessionId, { platform }).tier;
+        return textLines([
+          t('modeCurrent', { tier: TIER_TEXTS[now].label }),
+          ...ACCESS_TIERS.map(tier => t('modeTier', { name: tier, ...TIER_TEXTS[tier] })),
+          t('modeHint'),
+        ]);
+      }
+      const item = `${lifecycle.use.id}/tier`;
+      return (await caps.sessionSettings.use.setAs({ platform, userId }, sessionId, item, String(given))).text;
     });
 
   // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn

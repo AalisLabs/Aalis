@@ -24,6 +24,7 @@ const DECLARING = [
   '@aalis/plugin-memory-summary',
   '@aalis/plugin-memory-vector',
   '@aalis/plugin-persona',
+  '@aalis/plugin-reach',
   '@aalis/plugin-session-manager',
   '@aalis/plugin-skills',
   '@aalis/plugin-subtask',

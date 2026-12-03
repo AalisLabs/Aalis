@@ -11,6 +11,7 @@ const SOURCE = {
   noSession: '会话不存在：{id}',
   noPlace: '场所不存在：{key}',
   placeOnly: '{item}只能设到场所为止，不能设在单个会话上',
+  fixedInChild: '{item}在子会话里固定：建立时照抄父会话的值，之后不能改',
   notApplicable: '{item}不适用于{kind, select, owner { owner 的会话} room {房间} task {子会话} other {这类会话}}',
   notForRooms: '{item}不适用于房间，平台类型档不收它',
   itemNamed: '{label}（{item}）',

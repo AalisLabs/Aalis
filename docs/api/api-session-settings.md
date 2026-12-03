@@ -32,6 +32,7 @@ const configSchema = defineConfig({
 | `prominence` | 必填。`composer` 也出现在输入框旁的快捷切换（同一会话最多两项，多出的按先后退到 `common`）；`common` 在设置里排在前面；`advanced` 收进默认折叠的「高级」，按实例分组 |
 | `appliesTo` | 适用的会话种类（`owner`、`room`、`task` 里的一项或几项）。不写即适用全部会话种类（含子会话），只适用一部分时才写。不适用的会话只取全局层与作者默认，也不收这一项的写入 |
 | `narrowest` | 只能是 `'place'`：只能设到场所为止，本会话层不收它，会话记录上存着的值也不参与解析 |
+| `fixedInChild` | 只能是 `true`：子会话里固定。建立时与别的项一样照抄父会话此刻的值，之后子会话那一层不收写入与清除，子会话的一组行不列它（有父会话的会话都算子会话） |
 | `order` | 同一显眼程度里的先后，小的在前；不写排在写了的后面 |
 | `dependsOn` | 可选项依赖同一 schema 里另一个带标记字段的生效值（那一项没设时带它的 actual）；本字段要有 `dynamicOptions` |
 | `unset` | 哪一层都没有值时的含义（如「跟随服务偏好」）：字段没有 `default` 时必须写一句非空的，有 `default` 的不写 |
@@ -140,7 +141,7 @@ interface SessionFieldReader<S> {
 
 ## 管理面 `sessionSettings`
 
-同一个服务名的另一个描述符，只给会话服务与建子会话的插件（plugin-subtask）。显式列出交出的方法：
+同一个服务名的另一个描述符，只给会话服务、建子会话的插件（plugin-subtask）与给自己的项做短指令的插件（[plugin-reach](../plugins/plugin-reach.md) 的 `/mode`，经 `setAs`）。显式列出交出的方法：
 
 | 方法 | 用处 |
 |---|---|
@@ -178,6 +179,7 @@ interface SessionFieldReader<S> {
 | [plugin-session-manager](../plugins/plugin-session-manager.md) | 取别的会话的范围 `takeScope` | 全部 | owner | 同平台 |
 | [plugin-memory-vector](../plugins/plugin-memory-vector.md)、[plugin-user-relation](../plugins/user-relation.md) | 各自的范围：`crossSessionMode`、`recallScope` | 全部 | owner | 各插件的作者默认 |
 | [plugin-subtask](../plugins/plugin-subtask.md) | `model`（子任务模型） | owner 会话与房间 | 1 级 | 不另指定（与本会话相同） |
+| [plugin-reach](../plugins/plugin-reach.md) | `tier`（档位，输入框旁）、`onBoundary`、`commandNetwork`，子会话里固定 | 全部 | owner | 工作区档；越界要问；联网按档位 |
 | [plugin-i18n](../plugins/plugin-i18n.md) | `language` | 房间 | 1 级 | `['en']` |
 | [plugin-trigger-policy](../plugins/plugin-trigger-policy.md)、plugin-trigger-laya、[plugin-flow-control](../plugins/plugin-flow-control.md) | 生效范围（`audience`）与各自的参数 | 房间 | owner | 生效范围默认多方房间 |
 
