@@ -5,6 +5,7 @@ import { registerFinancialTools } from '../../packages/plugin-tool-math/src/tool
 import { registerNumberTheoryTools } from '../../packages/plugin-tool-math/src/tools/number-theory.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { callWithin } from '../fixtures/tool-call.js';
+import { mulberry32 } from '../helpers/interleave.js';
 
 type Tool = Omit<RegisteredTool, 'pluginName'>;
 
@@ -60,6 +61,21 @@ describe('math_number_theory 的取整与取绝对值', () => {
     expect(await callWithin(1000, tool, { operation: 'factorial', n: 5 })).toEqual({ n: 5, factorial: '120' });
     expect(await callWithin(1000, tool, { operation: 'factorial', n: 3.5 })).toEqual({ error: '阶乘仅支持非负整数' });
     expect(await callWithin(1000, tool, { operation: 'factorial', n: -1 })).toEqual({ error: '阶乘仅支持非负整数' });
+  });
+
+  // 查范围的值与拿去算的值是同一个：拿没取整的值查，m = 0.4 过了检查、取整成 0 再算，模逆元交回 null 当成功
+  it('范围检查用取整后的值：取整后在范围内的照算，不在的回错误', async () => {
+    const tool = numberTheory();
+    const call = (args: Record<string, unknown>) => callWithin(1000, tool, args);
+    const badModulus = { error: '模数 m 必须为正整数' };
+    expect(await call({ operation: 'mod_inverse', n: 1, m: 0.4 })).toEqual(badModulus);
+    expect(await call({ operation: 'mod_pow', n: 2, k: 3, m: 0.4 })).toEqual(badModulus);
+    expect(await call({ operation: 'mod_inverse', n: 3, m: 6.6 })).toEqual({ n: 3, modulus: 6.6, inverse: 5 });
+    expect(await call({ operation: 'nth_prime', n: 0.6 })).toEqual({ n: 0.6, prime: 2 });
+    expect(await call({ operation: 'nth_prime', n: 100000.4 })).toEqual({ n: 100000.4, prime: 1299709 });
+    expect(await call({ operation: 'nth_prime', n: 0.4 })).toEqual({ error: 'n 应在 1-100000 之间' });
+    expect(await call({ operation: 'fibonacci', n: -0.4 })).toEqual({ n: -0.4, fibonacci: '0' });
+    expect(await call({ operation: 'fibonacci', n: 1000.6 })).toEqual({ error: 'n 应在 0-1000 之间' });
   });
 });
 
@@ -189,7 +205,7 @@ describe('math_number_theory 在入口限规模', () => {
 
 // ════════════════════════════════════════════════════════════
 // 入口以内的数都算得完、结果精确：质数判定与因数分解用 Miller–Rabin 与 Pollard rho，第 n 个素数与区间素数用筛法；阶乘、
-// 组合数、排列数、最小公倍数用整数运算，交回十进制字符串，超过 Number.MAX_VALUE 的回错误。
+// 组合数、排列数、最小公倍数、模逆元用整数运算，前四种交回十进制字符串，超过 Number.MAX_VALUE 的回错误。
 // 时限与 vitest 的用例时限相同，只拦退回慢算法、一直算下去的情形，不按耗时断言（同步循环占住事件循环，用例的时限打断不了）。
 // ════════════════════════════════════════════════════════════
 
@@ -424,6 +440,72 @@ describe('math_number_theory 在入口以内算得完、结果精确', () => {
 
   it('有 0 时最小公倍数为 0，前面的项再大也是', async () => {
     expect(await call({ operation: 'lcm', numbers: [...range(1, 709), 0] })).toEqual({ lcm: '0' });
+  });
+
+  it('模逆元精确：模数接近 2^53、n 为负时也对；没有逆元的回错误', async () => {
+    expect(await call({ operation: 'mod_inverse', n: 592387, m: 8442638980141552 })).toEqual({
+      n: 592387,
+      modulus: 8442638980141552,
+      inverse: 3328188684891019,
+    });
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(await call({ operation: 'mod_inverse', n: -max, m: 3 })).toEqual({ n: -max, modulus: 3, inverse: 2 });
+    expect(await call({ operation: 'mod_inverse', n: 5, m: 1 })).toEqual({ n: 5, modulus: 1, inverse: 0 });
+    expect(await call({ operation: 'mod_inverse', n: 6, m: 9 })).toEqual({ error: '6 在模 9 下无逆元' });
+  });
+
+  // 一半的模数贴着 2^53，另一半与 n 的数量级随机，n 一半为负。逆元在 [0, m) 里只有一个，用 BigInt 核对 n·逆元 ≡ 1 (mod m)
+  // 就核对了结果本身；回无逆元的，核对 n 与 m 确实不互素
+  it('模逆元与 BigInt 逐个核对：固定种子的 3000 组随机输入', async () => {
+    const random = mulberry32(20261204);
+    /** [0, 2^53) 里均匀的整数：两个随机数拼成 53 位 */
+    const uniform = () => Math.floor(random() * 2 ** 21) * 2 ** 32 + Math.floor(random() * 2 ** 32);
+    /** 各数量级都取得到：均匀的整数再除以随机的 2 的幂 */
+    const anyMagnitude = () => Math.floor(uniform() / 2 ** Math.floor(random() * 53));
+    const gcdOf = (a: bigint, b: bigint): bigint => (b === 0n ? a : gcdOf(b, a % b));
+    for (let i = 0; i < 3000; i++) {
+      const m = i % 2 === 0 ? Number.MAX_SAFE_INTEGER - Math.floor(random() * 2 ** 32) : Math.max(1, anyMagnitude());
+      const n = random() < 0.5 ? -anyMagnitude() : anyMagnitude();
+      const [bigN, bigM] = [BigInt(n), BigInt(m)];
+      const out = await call({ operation: 'mod_inverse', n, m });
+      if (gcdOf(bigN < 0n ? -bigN : bigN, bigM) === 1n) {
+        expect(out, `n = ${n}, m = ${m}`).toMatchObject({ n, modulus: m, inverse: expect.any(Number) });
+        const inverse = BigInt(out.inverse as number);
+        expect(inverse >= 0n && inverse < bigM && (bigN * inverse - 1n) % bigM === 0n, `n = ${n}, m = ${m}`).toBe(true);
+      } else {
+        expect(out).toEqual({ error: `${n} 在模 ${m} 下无逆元` });
+      }
+    }
+  });
+
+  it('模幂的指数为负时先求逆元再求幂，没有逆元的回错误', async () => {
+    expect(await call({ operation: 'mod_pow', n: 2, k: 10, m: 1000 })).toEqual({
+      base: 2,
+      exponent: 10,
+      modulus: 1000,
+      result: '24',
+    });
+    expect(await call({ operation: 'mod_pow', n: 2, k: -1, m: 5 })).toEqual({
+      base: 2,
+      exponent: -1,
+      modulus: 5,
+      result: '3',
+    });
+    expect(await call({ operation: 'mod_pow', n: 3, k: -2, m: 7 })).toEqual({
+      base: 3,
+      exponent: -2,
+      modulus: 7,
+      result: '4',
+    });
+    expect(await call({ operation: 'mod_pow', n: 592387, k: -1, m: 8442638980141552 })).toEqual({
+      base: 592387,
+      exponent: -1,
+      modulus: 8442638980141552,
+      result: '3328188684891019',
+    });
+    expect(await call({ operation: 'mod_pow', n: 6, k: -1, m: 9 })).toEqual({
+      error: '6 在模 9 下无逆元，指数不能为负',
+    });
   });
 });
 

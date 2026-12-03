@@ -100,6 +100,7 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
             return JSON.stringify({ error: `${key} 必须是有限数，取整后绝对值不超过 ${Number.MAX_SAFE_INTEGER}` });
           }
         }
+        // n、k、m 回显调用方给的值。各运算先规整（取整；阶乘不取整，收到小数报错），再拿规整后的值查范围、计算，查的与算的是同一个数
         const n = Number(args.n ?? 0);
         const k = Number(args.k ?? 0);
         const m = Number(args.m ?? 0);
@@ -122,8 +123,9 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
           case 'prime_factors':
             return JSON.stringify({ n, factors: primeFactors(Math.round(n)) });
           case 'nth_prime': {
-            if (n < 1 || n > 100000) return JSON.stringify({ error: 'n 应在 1-100000 之间' });
-            return JSON.stringify({ n, prime: nthPrime(Math.round(n)) });
+            const index = Math.round(n);
+            if (index < 1 || index > 100000) return JSON.stringify({ error: 'n 应在 1-100000 之间' });
+            return JSON.stringify({ n, prime: nthPrime(index) });
           }
           case 'primes_in_range': {
             const start = Math.round(Number(args.start ?? 2));
@@ -132,8 +134,9 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
             return JSON.stringify({ start, end, primes: sieve(start, end) });
           }
           case 'fibonacci': {
-            if (n < 0 || n > 1000) return JSON.stringify({ error: 'n 应在 0-1000 之间' });
-            return JSON.stringify({ n, fibonacci: fibonacci(Math.round(n)) });
+            const index = Math.round(n);
+            if (index < 0 || index > 1000) return JSON.stringify({ error: 'n 应在 0-1000 之间' });
+            return JSON.stringify({ n, fibonacci: fibonacci(index) });
           }
           case 'factorial':
             return JSON.stringify({ n, factorial: factorial(n).toString() });
@@ -142,19 +145,30 @@ export function registerNumberTheoryTools(tools: BoundTools): void {
           case 'permutation':
             return JSON.stringify({ n, k, result: permutation(Math.round(n), Math.round(k)).toString() });
           case 'mod_pow': {
-            if (m <= 0) return JSON.stringify({ error: '模数 m 必须为正整数' });
+            const modulus = BigInt(Math.round(m));
+            if (modulus <= 0n) return JSON.stringify({ error: '模数 m 必须为正整数' });
+            let base = BigInt(Math.round(n));
+            let exponent = BigInt(Math.round(k));
+            if (exponent < 0n) {
+              // n^k = (n 的逆元)^(−k)；没有逆元时负指数的幂没有定义
+              const inv = modInverse(base, modulus);
+              if (inv === null) return JSON.stringify({ error: `${n} 在模 ${m} 下无逆元，指数不能为负` });
+              [base, exponent] = [inv, -exponent];
+            }
             return JSON.stringify({
               base: n,
               exponent: k,
               modulus: m,
-              result: modPow(BigInt(Math.round(n)), BigInt(Math.round(k)), BigInt(Math.round(m))).toString(),
+              result: modPow(base, exponent, modulus).toString(),
             });
           }
           case 'mod_inverse': {
-            if (m <= 0) return JSON.stringify({ error: '模数 m 必须为正整数' });
-            const inv = modInverse(Math.round(n), Math.round(m));
+            const modulus = BigInt(Math.round(m));
+            if (modulus <= 0n) return JSON.stringify({ error: '模数 m 必须为正整数' });
+            const inv = modInverse(BigInt(Math.round(n)), modulus);
             if (inv === null) return JSON.stringify({ error: `${n} 在模 ${m} 下无逆元` });
-            return JSON.stringify({ n, modulus: m, inverse: inv });
+            // 逆元小于模数，模数在安全整数以内，转回浮点精确
+            return JSON.stringify({ n, modulus: m, inverse: Number(inv) });
           }
           case 'euler_totient':
             return JSON.stringify({ n, totient: eulerTotient(Math.round(n)) });
@@ -331,16 +345,20 @@ function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
   return result;
 }
 
-function modInverse(a: number, m: number): number | null {
-  // 扩展欧几里得
-  let [old_r, r] = [a, m];
-  let [old_s, s] = [1, 0];
-  while (r !== 0) {
-    const q = Math.floor(old_r / r);
+/**
+ * a 在模 m（m ≥ 1）下的逆元，取在 [0, m) 里；a 与 m 不互素时为 null。扩展欧几里得用 BigInt 算：用浮点算时，安全整数以内的
+ * a、m 也会让商乘余数、系数加模数超过 2^53 而舍入。a 先规整到 [0, m)：这样余数都不为负，BigInt 除法的向零取整与向下取整
+ * 相同，最后剩下的公约数也不会是负数
+ */
+function modInverse(a: bigint, m: bigint): bigint | null {
+  let [old_r, r] = [((a % m) + m) % m, m];
+  let [old_s, s] = [1n, 0n];
+  while (r !== 0n) {
+    const q = old_r / r;
     [old_r, r] = [r, old_r - q * r];
     [old_s, s] = [s, old_s - q * s];
   }
-  if (old_r !== 1) return null; // gcd != 1
+  if (old_r !== 1n) return null; // gcd != 1
   return ((old_s % m) + m) % m;
 }
 
