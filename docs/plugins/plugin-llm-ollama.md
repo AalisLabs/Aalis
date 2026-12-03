@@ -28,6 +28,8 @@ export default definePlugin({
 
 `/api/show` 探测到能力但其中没有对话能力的模型（如只报 `embedding` 的嵌入模型）不注册条目，不会出现在 `/model` 与 WebUI 的模型列表里；确需注册可用 `modelCapabilities` 显式声明能力。
 
+`/api/show` 报告了能力、其中没有 `tools`，并且解析出的能力里也没有 `tool_calling` 的模型，发给它的请求不带工具定义（Ollama 对带工具定义的请求回 400），登记时记一条 info 写明模型名；要强制带上，在 `modelCapabilities` 里给它写上 `tool_calling`。`/api/show` 没有报告能力（老版本不报）的模型照旧带。
+
 `modelCapabilities` 每行按**最后一个**冒号切分模型 id 与能力段——Ollama 模型 id 自带 tag（`qwen3:8b`、`bge-m3:latest`），带 tag 的 id 照原样写即可（`bge-m3:latest: chat,streaming`）。
 
 ## 配置

@@ -1118,16 +1118,22 @@ class OllamaModelHandle implements LLMModel {
     readonly capabilities: readonly LLMCapability[],
     /** 能思考的模型才有：档位取实例配置 */
     readonly thinking: ThinkingLevels | undefined,
+    /** 为假时发给它的请求不带工具定义 */
+    private readonly sendsTools: boolean,
     /** Provider 级共享的 refresh 闭包；webui 按 providerId 找到该 provider 的任一 entry 调一次即可。关闭模型发现时没有 */
     readonly refresh?: () => Promise<{ added: string[]; removed: string[]; total: number }>,
   ) {}
 
   async chat(request: ChatModelRequest): Promise<ChatResponse> {
-    return this.client.chat(this.id, request, requestedThinking(this, request));
+    return this.client.chat(this.id, this.outgoing(request), requestedThinking(this, request));
   }
 
   async *chatStream(request: ChatModelRequest): AsyncIterable<ChatStreamChunk> {
-    yield* this.client.chatStream(this.id, request, requestedThinking(this, request));
+    yield* this.client.chatStream(this.id, this.outgoing(request), requestedThinking(this, request));
+  }
+
+  private outgoing(request: ChatModelRequest): ChatModelRequest {
+    return this.sendsTools ? request : { ...request, tools: undefined };
   }
 }
 
@@ -1178,6 +1184,17 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
       logger.use.debug(`跳过 model entry "${modelId}": /api/show 未报告对话能力(embedding 等非对话模型)`);
       return false;
     }
+    // 端点报告了能力、里面没有工具，解析出的能力里也没有 tool_calling：真的端点对带工具定义的请求回 400，发给它的请求不带。
+    // 端点没报告能力（老版本的端点不报）的照旧带
+    const toolless =
+      !!detected?.length &&
+      !mapOllamaCapabilities(detected).includes(ToolCalling) &&
+      !capabilities.includes(ToolCalling);
+    if (toolless) {
+      logger.use.info(
+        `模型 "${modelId}" 的端点报告它不会用工具，发给它的请求不带工具定义；要强制带上，在单模型能力覆盖里写 tool_calling`,
+      );
+    }
     const handle = new OllamaModelHandle(
       client,
       modelId,
@@ -1186,6 +1203,7 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
       cfg.maxTokens,
       capabilities,
       capabilities.includes(Thinking) ? thinking : undefined,
+      !toolless,
       refresh,
     );
     const dispose = provide.use(llm, metered(handle, events.use), {
