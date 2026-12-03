@@ -18,12 +18,12 @@ import { within } from '../helpers/settling.js';
 const PROBE = 'zz_probe';
 const TOKEN = 'zz-placeholder-token-0123456789abcdef';
 
-/** 工具服务替身：只有一个公开工具，seen 记下每次调用的上下文，ended 记下落定了几次 */
+/** 工具服务替身：只有一个 0 级的工具，seen 记下每次调用的上下文，ended 记下落定了几次 */
 function probeTools() {
   const seen: ToolCallContext[] = [];
   const ended = { count: 0 };
   const service = {
-    getAll: () => [{ name: PROBE }],
+    getAll: () => [{ name: PROBE, policy: { level: 0, confirm: false } }],
     execute: (_name: string, _args: Record<string, unknown>, ctx: ToolCallContext) => {
       seen.push(ctx);
       return new Promise(resolve =>
@@ -44,7 +44,7 @@ function probeTools() {
 describe('mcp-server 交给工具的中止信号', () => {
   it('客户端取消这次调用：信号断开', async () => {
     const { seen, service } = probeTools();
-    const server = buildMcpServer(service as never, { toolGroups: [], allowRestricted: false }, 'aalis');
+    const server = buildMcpServer(service as never, { toolGroups: [], maxLevel: 0 }, 'aalis');
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'zz-client', version: '0.0.1' }, { capabilities: {} });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

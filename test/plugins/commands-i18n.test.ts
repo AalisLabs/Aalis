@@ -68,6 +68,8 @@ const CHAT = 'zz-chat';
 /** 预置在会话表里的聊天平台房间（记齐了来源字段）：经网关的原生入站会执行整条相位链（兜底回复也是出站），房间不由入站建 */
 const ROOMS = [1, 2, 3].map(n => `${CHAT}:bot:group:${n}`);
 const OWNER = { platform: 'webui', userId: 'console' };
+/** 测试指令的权限声明：0 级、不确认（没有执行守卫，没写的按 2 级、要确认，被拒） */
+const OPEN = { level: 0, confirm: false } as const;
 
 /** render 与 chainOf 都抛它的 i18n 替身 */
 const BROKEN = new Error('<i18n 坏了>');
@@ -156,9 +158,11 @@ async function setup({
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  host.commands.use.command('zz-hello', t('helloDescription')).action(() => t('hello', { name: 'zz' }));
-  host.commands.use.command('zz-long', t('longDescription')).action(() => 'ok');
-  host.commands.use.command('zz-count <n:number>', '计数').action((_argv, n) => String(n));
+  host.commands.use
+    .command('zz-hello', t('helloDescription'), { policy: OPEN })
+    .action(() => t('hello', { name: 'zz' }));
+  host.commands.use.command('zz-long', t('longDescription'), { policy: OPEN }).action(() => 'ok');
+  host.commands.use.command('zz-count <n:number>', '计数', { policy: OPEN }).action((_argv, n) => String(n));
   expect(host.commands.use.get('clear'), '内置指令随 plugin-commands 激活登记，pluginsSettled 之后已在').toBeDefined();
 
   const sent: OutgoingMessage[] = [];
@@ -209,7 +213,13 @@ describe('指令回复按会话的语言', () => {
     const owner = await s.host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
     expect(owner.kind).toBe('owner');
     const run = (sessionId: string, platform: string) =>
-      s.host.commands.use.execute('zz-hello', { sessionId, platform, args: [], raw: '/zz-hello' });
+      s.host.commands.use.execute('zz-hello', {
+        sessionId,
+        platform,
+        actor: { platform, userId: '' },
+        args: [],
+        raw: '/zz-hello',
+      });
     expect(await run(owner.id, OWNER.platform)).toBe('你好，zz');
     expect(await run(await s.session(['en']), CHAT)).toBe('Hello, zz');
   });
@@ -264,7 +274,13 @@ describe('指令回复按会话的语言', () => {
   it('CommandService.execute 交出按 { sessionId, platform } 渲染好的字符串', async () => {
     const s = await setup();
     const run = async (sessionId: string) =>
-      s.host.commands.use.execute('zz-hello', { sessionId, platform: CHAT, args: [], raw: '/zz-hello' });
+      s.host.commands.use.execute('zz-hello', {
+        sessionId,
+        platform: CHAT,
+        actor: { platform: CHAT, userId: '' },
+        args: [],
+        raw: '/zz-hello',
+      });
     expect(await run(await s.session(['en']))).toBe('Hello, zz');
     expect(await run(await s.session(['zh-CN']))).toBe('你好，zz');
   });
@@ -332,7 +348,7 @@ describe('内置指令的说明与回复按会话的语言', () => {
     s.host.commands.use.setExecutionGuard(async ({ confirmIntent }) =>
       confirmIntent && !(await confirmIntent()) ? { ok: false, reason: 'cancelled' } : { ok: true },
     );
-    s.host.commands.use.command('zz-probe', '探针', { confirm: 'session' }).action(() => 'ran');
+    s.host.commands.use.command('zz-probe', '探针', { policy: { level: 0, confirm: true } }).action(() => 'ran');
     const sessionId = await s.session(['en']);
     expect((await s.ask(sessionId, '/zz-probe')).content).toBe(
       'Run /zz-probe? Reply y to confirm, anything else to cancel; no reply within 60 seconds also cancels.',
@@ -354,7 +370,13 @@ describe('i18n 渲染抛错：按原文发出，各出口告警一次', () => {
     const s = await setup({ i18nService: broken });
     const sessionId = await s.session();
     expect(
-      await s.host.commands.use.execute('zz-hello', { sessionId, platform: CHAT, args: [], raw: '/zz-hello' }),
+      await s.host.commands.use.execute('zz-hello', {
+        sessionId,
+        platform: CHAT,
+        actor: { platform: CHAT, userId: '' },
+        args: [],
+        raw: '/zz-hello',
+      }),
     ).toBe('你好，zz');
     const lines = (await s.ask(sessionId, '/help')).content.split('\n');
     expect(lines[0]).toMatch(/^可用指令（\d+ 条）：$/);

@@ -63,8 +63,8 @@ function silentApp(): App {
 function mountPluginRoutes(
   app: App,
   extras: {
-    tools?: { getAll(): Array<{ name: string; pluginName: string; visibility?: string }> };
-    commands?: { getAll(): Array<{ name: string; pluginName?: string; visibility?: string }> };
+    tools?: { getAll(): Array<{ name: string; pluginName: string }> };
+    commands?: { getAll(): Array<{ name: string; pluginName?: string }> };
     /** 宿主的插件来源；不给即宿主没有插件来源 */
     source?: PluginSourceService;
   } = {},
@@ -210,8 +210,8 @@ describe('WebUI 插件列表按 instanceId 归属工具与指令', () => {
     const { invoke } = mountPluginRoutes(app, {
       tools: {
         getAll: () => [
-          { name: 'tool-main', pluginName: 'probe-pkg', visibility: 'public' },
-          { name: 'tool-work', pluginName: 'probe-pkg:work', visibility: 'restricted' },
+          { name: 'tool-main', pluginName: 'probe-pkg' },
+          { name: 'tool-work', pluginName: 'probe-pkg:work' },
         ],
       },
       commands: {

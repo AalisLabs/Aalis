@@ -25,7 +25,7 @@ interface ToolService {
   register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
   getDefinitions(filter?: { groups?: string[] }): ToolDefinition[];
   getSummaries(filter?: { groups?: string[] }): ToolSummary[];
-  getAll(): Array<{ name; description; pluginName; visibility; confirm?; risk?; groups?; display? }>;
+  getAll(): Array<{ name; description; pluginName; policy; groups?; display? }>; // policy 已按 UNDECLARED_POLICY 补上，不含 owner 的覆盖
   execute(toolName: string, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
   setExecutionGuard(guard: ExecutionGuard | undefined): void;
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
@@ -44,16 +44,14 @@ interface RegisteredTool {
   definition: ToolDefinition;             // OpenAI 风格函数声明
   handler: (args, callCtx: ToolCallContext) => Promise<string | ToolExecutionResult>; // { content, images? }：images 交主模型亲眼看
   pluginName: string;
-  visibility?: CapabilityVisibility;      // 'public' | 'restricted'（默认 public）
-  confirm?: CapabilityConfirm;
-  risk?: CapabilityRisk;
+  policy?: OperationPolicy;               // 权限声明：门槛与要不要确认；没写的按 UNDECLARED_POLICY（2 级、要确认）
   groups?: string[];                      // 工具分组，未设置时始终可用
   display?: ToolDisplay;                  // 工具卡与审批卡上的展示种类
   background?: { yieldSeconds?: number }; // 可以转后台，见下文
 }
 ```
 
-`CapabilityVisibility` / `CapabilityConfirm` / `CapabilityRisk` 从 `@aalis/api-authority` 导入。
+`OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，三项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。
 
 ### 可转后台
 
@@ -281,6 +279,7 @@ export default definePlugin({
           },
         },
       },
+      policy: { level: 0, confirm: false },
       handler: async args => String(args.text ?? ''),
     });
   },
@@ -291,7 +290,7 @@ export default definePlugin({
 
 ## 实现者
 
-- [@aalis/plugin-tools](../plugins/plugin-tools.md) —— `tools` 服务本体（注册表、分组、可见性、执行器）与 `backgroundTasks`
+- [@aalis/plugin-tools](../plugins/plugin-tools.md) —— `tools` 服务本体（注册表、分组、执行守卫、执行器）与 `backgroundTasks`
 - [@aalis/plugin-tool-system](../plugins/plugin-tool-system.md) —— 往里注册 `system` 一个工具组（含 shell / 文件 / 系统信息 / HTTP 四类工具）
 
 ## 相关

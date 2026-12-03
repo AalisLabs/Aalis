@@ -3424,6 +3424,7 @@ async function startAgent(
     },
     handler: (_args, ctx) => probe(ctx),
     display,
+    policy: { level: 0, confirm: false },
   });
   await seedRooms(host.memory.use, { [ROOM]: '群' });
   await app.plugin(sessionManagerPlugin, {});

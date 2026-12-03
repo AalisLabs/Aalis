@@ -133,6 +133,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     },
     // 本地识图模型慢时一张图可达数分钟：等多久由执行器的让出时限管，中止信号一路交给识图的模型调用
     background: {},
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const imageInput = String(args.image);
@@ -249,6 +250,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const imageRef = normalizeImageRef(String(args.image_ref));
       const desc = String(args.description);

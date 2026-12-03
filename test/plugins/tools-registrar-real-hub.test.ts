@@ -180,6 +180,7 @@ describe('registrar 接真实 tools 枢纽', () => {
               function: { name: 'run', description: '', parameters: { type: 'object', properties: {} } },
             },
             groups: ['g'],
+            policy: { level: 0, confirm: false },
             handler: async () => {
               out = (await process.use.execFile('echo', [])).stdout;
               return out;

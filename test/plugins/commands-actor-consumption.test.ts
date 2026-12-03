@@ -1,6 +1,10 @@
 import { App, services } from '@aalis/core';
 import { describe, expect, it } from 'vitest';
-import { commands as commandsDescriptor, type ExecutionInput } from '../../packages/api-commands/src/index.js';
+import {
+  type CommandArgv,
+  commands as commandsDescriptor,
+  type ExecutionInput,
+} from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -16,12 +20,15 @@ import { registerHubs } from '../fixtures/hubs.js';
 // 直接用 `message.platform`，全量 1181 个用例零转红——上游把身份设对了，下游改成不看，
 // 整条权限链断掉而无人知晓。
 //
+// 授权身份另放在 actor 上：platform 与 userId 是会话的平台与物理发言者，处理函数据 platform 回话、据 actor 认人。
+//
 // 同一段里的 `skipConfirm` 也要钉：改成恒 true（即任何来源都免确认）曾经全绿。它只给声明了
 // ownerApproved 的注入（定时任务），改错等于把豁免发给所有人。
 // ════════════════════════════════════════════════════════════
 
 interface Captured {
   input?: ExecutionInput;
+  session?: CommandArgv['session'];
 }
 
 async function runInbound(message: Record<string, unknown>): Promise<Captured> {
@@ -34,7 +41,8 @@ async function runInbound(message: Record<string, unknown>): Promise<Captured> {
   const captured: Captured = {};
   const commands = host.services.use.get(commandsDescriptor) as CommandRegistry | undefined;
   if (!commands) throw new Error('commands 服务未注册');
-  commands.command('probe', '探针').action(async function (this: unknown) {
+  commands.command('probe', '探针', { policy: { level: 0, confirm: false } }).action(async argv => {
+    captured.session = argv.session;
     return 'ok';
   });
   // 包一层 run（聊天入站执行指令的入口）抓真实入参——断言的是「传下去的身份」，不是「谁注册了指令」。
@@ -53,21 +61,27 @@ const base = { content: '/probe', sessionId: 'internal', platform: 'internal', s
 const approved = { ...base, source: 'scheduler', ownerApproved: true };
 
 describe('commands 消费 message.actor 与 ownerApproved', () => {
-  it('带 actor 时按 actor 的身份裁决（不是消息原始身份）', async () => {
-    const { input } = await runInbound({
+  it('带 actor 时按 actor 的身份裁决，平台与发言者仍是会话的（处理函数拿到的同样）', async () => {
+    const { input, session } = await runInbound({
       ...approved,
       userId: 'anonymous-inbound',
       actor: { platform: 'onebot', userId: '10001' },
     });
     expect(input, '中间件没跑到 execute，本用例没测到东西').toBeDefined();
-    expect(
-      { platform: input?.platform, userId: input?.userId },
-      'actor 没被消费——scheduler 固化的创建者身份被丢弃，权限按消息原始身份裁决',
-    ).toEqual({ platform: 'onebot', userId: '10001' });
+    expect(input?.actor, 'actor 没被消费——scheduler 固化的创建者身份被丢弃，权限按消息原始身份裁决').toEqual({
+      platform: 'onebot',
+      userId: '10001',
+    });
+    expect({ platform: input?.platform, userId: input?.userId }, '会话的平台被执行身份的平台顶掉了').toEqual({
+      platform: 'internal',
+      userId: 'anonymous-inbound',
+    });
+    expect(session).toMatchObject({ platform: 'internal', actor: { platform: 'onebot', userId: '10001' } });
   });
 
-  it('无 actor 时回落消息原始身份', async () => {
+  it('无 actor 时授权身份就是发言者', async () => {
     const { input } = await runInbound({ ...base, platform: 'onebot', userId: 'alice' });
+    expect(input?.actor).toEqual({ platform: 'onebot', userId: 'alice' });
     expect({ platform: input?.platform, userId: input?.userId }).toEqual({ platform: 'onebot', userId: 'alice' });
   });
 

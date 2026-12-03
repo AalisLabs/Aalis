@@ -47,11 +47,11 @@ export default definePlugin({
 
 本插件刻意保留实时 / 算法交易能力，因此**不做逐单人工确认**，改用「等级门禁 + 一次性显式确认 + 启动告警」三道闸。前提是 `demo` 默认 `true`：交易工具默认可用，但走的是模拟环境。
 
-1. **等级门禁（restricted）**：涉及资金或仓位变更的工具被标记 `visibility: 'restricted'`（最低等级 2），防止任意访客经 LLM 以 owner 的资金下单或划转。其余查询类工具分两档：读取账户、订单、资金流水、充值地址等私有数据的查询工具（源码 `ACCOUNT_READ_OKX_TOOLS`）标记 `risk: 'sensitive'`（最低等级 1），挡住等级 0 用户经 LLM 读取 owner 的账户数据；行情与 Rubik 指标等公开数据工具维持默认 public。
+1. **等级门禁**：涉及资金或仓位变更的工具（源码 `MUTATING_OKX_TOOLS`）声明 2 级，防止任意访客经 LLM 以 owner 的资金下单或划转。其余查询类工具分两档：读取账户、订单、资金流水、充值地址等私有数据的查询工具（源码 `ACCOUNT_READ_OKX_TOOLS`）声明 1 级，挡住等级 0 用户经 LLM 读取 owner 的账户数据；行情与 Rubik 指标等公开数据工具是 0 级。三档都不确认。
 2. **实盘显式确认**：当 `demo:false`（真实资金）时，必须同时设 `confirmRealMoney:true`，否则插件不注册下单、策略委托、资金划转三组工具（含这三组里的查询工具），只保留行情、指标、账户、订单查询四组。即这三组工具是否注册取决于 `demo || confirmRealMoney`。
 3. **启动告警**：实盘启动时打告警日志：开启 `confirmRealMoney` 提示「模型可用真实资金下单……无逐单人工确认」；未开启则提示已禁用交易工具仅保留查询。
 
-被标 `restricted` 的变更类工具：
+声明 2 级的变更类工具：
 
 ```
 okx_place_order        okx_cancel_order        okx_amend_order
@@ -62,7 +62,7 @@ okx_place_algo_order   okx_cancel_algo_order   okx_transfer
 
 ## 注册工具
 
-工具通过 `tools` 服务注册到 `okx` 分组（label「OKX 交易」），变更类工具自动标 `restricted`：
+工具通过 `tools` 服务注册到 `okx` 分组（label「OKX 交易」），门槛在注册处按名单统一给出：
 
 - **行情** (`registerMarketTools`): 查询交易对行情、K线、深度
 - **指标** (`registerRubikTools`): Rubik 大数据指标

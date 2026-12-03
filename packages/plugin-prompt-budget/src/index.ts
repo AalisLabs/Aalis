@@ -71,6 +71,7 @@ function registerBudgetTool({ tools, events, lifecycle, logger }: Caps): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const sessionId = (args.sessionId as string) || callCtx.sessionId;
       const u = cache.get(sessionId);

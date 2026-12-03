@@ -151,6 +151,7 @@ function registerImageSender(caps: Caps): void {
           },
         },
       },
+      policy: { level: 0, confirm: false },
       handler: async (args, callCtx) => {
         const urls = Array.isArray(args.urls) ? (args.urls as unknown[]).map(String) : [];
         const hint = (args.hint as string) || undefined;
@@ -234,6 +235,7 @@ function registerImageSender(caps: Caps): void {
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       const kind = (args.kind as string)?.trim() as MediaKind;
       if (kind !== 'image' && kind !== 'audio' && kind !== 'video') {

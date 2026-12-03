@@ -200,6 +200,7 @@ async function boot(
           function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
         },
         handler: (_args, ctx) => handler(ctx),
+        policy: { level: 0, confirm: false },
       });
     },
     say: (where: Where, content: string, extra: Partial<IncomingMessage> = {}) =>

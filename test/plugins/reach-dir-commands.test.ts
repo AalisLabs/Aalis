@@ -23,7 +23,8 @@ import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// /dir 一组由触及插件登记：/dir status、/dir add、/dir rm（点的写法同样认），门槛都是 restricted（2 级，默认只有 owner）：
+// /dir 一组由触及插件登记：/dir status、/dir add、/dir rm（点的写法同样认），/dir status 的门槛是 2 级，/dir add 与 /dir rm
+// 只有 owner：
 // 在哪个会话里敲，看与改的是它所在场所的附加目录（那里的会话共用）。/dir add 经触及服务的 addDir 判了再写，不过就回原因、
 // 不写；/dir rm 经 removeDir 按同一个目录找记下的那条。加了之后签发的凭据在工作区档可写这个目录。
 // ════════════════════════════════════════════════════════════
@@ -70,6 +71,7 @@ async function start() {
         sessionId,
         platform: who.platform,
         userId: who.userId,
+        actor: who,
         args: parsed.args,
         raw: parsed.raw,
       }),
@@ -96,7 +98,7 @@ describe('/dir 这一组', () => {
     expect(extraOf(webui)).toBeUndefined();
   });
 
-  it('门槛：1 级的敲 /dir status、/dir add、/dir rm 都被拒，附加目录不变；2 级的能看能加能去', async () => {
+  it('门槛：1 级的敲 /dir status、/dir add、/dir rm 都被拒，附加目录不变；2 级的能看，加与去只有 owner', async () => {
     const extra = dir(join(dirs.base, 'code', 'proj'));
     const { run, extraOf, setLevel } = await start();
     setLevel(MEMBER, 1);
@@ -109,10 +111,11 @@ describe('/dir 这一组', () => {
 
     setLevel(MEMBER, 2);
     expect(await run(MEMBER, GROUP, 'dir status')).toContain(extra);
-    expect(await run(MEMBER, GROUP, `dir rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
-    expect(extraOf(GROUP)).toBeUndefined();
-    expect(await run(MEMBER, GROUP, `dir add ${extra}`)).toBe(`已添加附加目录 ${extra}`);
+    expect(await run(MEMBER, GROUP, `dir rm ${extra}`)).toContain('权限不足');
+    expect(await run(MEMBER, GROUP, `dir add ${extra}`)).toContain('权限不足');
     expect(extraOf(GROUP)).toEqual([extra]);
+    expect(await run(OWNER_IM, GROUP, `dir rm ${extra}`)).toBe(`已移除附加目录 ${extra}`);
+    expect(extraOf(GROUP)).toBeUndefined();
   });
 
   it('找不到根会话的会话（父会话链断了的子会话）：/dir add 报错，哪个场所都不记；/dir rm 回「附加目录里没有」，别处的不动', async () => {

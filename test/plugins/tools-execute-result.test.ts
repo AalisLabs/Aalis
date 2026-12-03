@@ -10,6 +10,9 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ToolExecutionResult；错误路径（未找到 / 参数校验 / 抛错）同样是 {content: JSON 错误}，
 // 调用方（agent / mcp-server / workflow）不必再区分。
 
+/** 测试工具的权限声明：人人可调、不要确认 */
+const OPEN = { level: 0, confirm: false } as const;
+
 async function withTools(fn: (svc: ToolService) => Promise<void>): Promise<void> {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
@@ -21,17 +24,23 @@ async function withTools(fn: (svc: ToolService) => Promise<void>): Promise<void>
     type: 'function' as const,
     function: { name, description: name, parameters: { type: 'object' as const, properties: {} } },
   });
-  tools.use.register({ definition: def('t_str'), handler: async () => 'plain' });
+  tools.use.register({ definition: def('t_str'), handler: async () => 'plain', policy: OPEN });
   tools.use.register({
     definition: def('t_img'),
     handler: async () => ({ content: 'c', images: ['data:image/png;base64,AA=='] }),
+    policy: OPEN,
   });
-  tools.use.register({ definition: def('t_empty_img'), handler: async () => ({ content: 'c', images: [] }) });
+  tools.use.register({
+    definition: def('t_empty_img'),
+    handler: async () => ({ content: 'c', images: [] }),
+    policy: OPEN,
+  });
   tools.use.register({
     definition: def('t_throw'),
     handler: async () => {
       throw new Error('boom');
     },
+    policy: OPEN,
   });
   if (!tools.present) throw new Error('tools 服务未注册');
   const svc = tools.use;
@@ -95,17 +104,19 @@ describe('执行层的结局日志按 toolFailed 记', () => {
         type: 'function' as const,
         function: { name, description: name, parameters: { type: 'object' as const, properties: {} } },
       });
-      tools.use.register({ definition: def('t_err'), handler: async () => '{"error":"x"}' });
+      tools.use.register({ definition: def('t_err'), handler: async () => '{"error":"x"}', policy: OPEN });
       tools.use.register({
         definition: def('t_throw'),
         handler: async () => {
           throw new Error('boom');
         },
+        policy: OPEN,
       });
       tools.use.register({
         definition: def('t_cmd'),
         display: { kind: 'command', fields: { command: 'command' }, result: { exitCode: 'exitCode' } },
         handler: async () => '{"exitCode":1,"stdout":""}',
+        policy: OPEN,
       });
       // 停掉的命令：调用的信号中止之后进程被杀，退出码不为 0
       const stop = new AbortController();
@@ -116,8 +127,9 @@ describe('执行层的结局日志按 toolFailed 记', () => {
           stop.abort();
           return '{"exitCode":-1,"stdout":""}';
         },
+        policy: OPEN,
       });
-      tools.use.register({ definition: def('t_ok'), handler: async () => '{"ok":true}' });
+      tools.use.register({ definition: def('t_ok'), handler: async () => '{"ok":true}', policy: OPEN });
       for (const name of ['t_err', 't_throw', 't_cmd']) await tools.use.execute(name, {}, callCtx);
       await tools.use.execute('t_stopped', {}, { ...callCtx, signal: stop.signal });
       await tools.use.execute('t_ok', {}, callCtx);

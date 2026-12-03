@@ -778,6 +778,7 @@ async function run(caps: Caps): Promise<void> {
       );
       return `文件: ${entry.name}\n类型: ${entry.format}\n大小: ${(entry.size / 1024).toFixed(1)} KB\n\n--- 内容 ---\n${text}`;
     },
+    policy: { level: 0, confirm: false },
   });
 
   tools.use.register({
@@ -805,6 +806,7 @@ async function run(caps: Caps): Promise<void> {
         );
       return `已上传的文件 (${files.length} 个):\n${lines.join('\n')}`;
     },
+    policy: { level: 0, confirm: false },
   });
 
   tools.use.register({
@@ -837,7 +839,7 @@ async function run(caps: Caps): Promise<void> {
       }
       return `已删除文件: ${entry.name} (ID: ${fileId})`;
     },
-    visibility: 'restricted',
+    policy: { level: 2, confirm: false },
     groups: ['file-reader'],
   });
 

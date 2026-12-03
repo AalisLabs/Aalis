@@ -84,7 +84,7 @@ export default definePlugin({
 
 上传的文件存在 `pluginData:/file-reader/<会话目录>/<文件 ID><扩展名>`，元信息在同目录同名的 `.meta.json` 里；会话目录名是把会话 id 里的 `:`、`/`、`\` 换成 `_`（Windows 文件名不收冒号）。存储不是沙箱，会话之间的隔离靠下面的校验。
 
-文件 ID 是 `sha256(会话 id + '\0' + 内容)` 的前 16 位十六进制：同一会话重传同一文件得到同一 ID，不同会话上传相同内容得到不同 ID。ID 仍可预测（知道会话 id 与内容就能算出），所以工具 `read_uploaded_file`、`list_uploaded_files`、`delete_uploaded_file` 只认本会话（`ToolCallContext.sessionId`）的文件，别的会话的文件一律当作不存在。`read_uploaded_file`、`list_uploaded_files` 不分组、总是给（只读这个会话自己收到的文件）；`delete_uploaded_file` 在 `file-reader` 分组里（显示名「删除上传的文件」），是 `restricted`。会话删除（`session:deleted`）时删掉这个会话的全部文件。
+文件 ID 是 `sha256(会话 id + '\0' + 内容)` 的前 16 位十六进制：同一会话重传同一文件得到同一 ID，不同会话上传相同内容得到不同 ID。ID 仍可预测（知道会话 id 与内容就能算出），所以工具 `read_uploaded_file`、`list_uploaded_files`、`delete_uploaded_file` 只认本会话（`ToolCallContext.sessionId`）的文件，别的会话的文件一律当作不存在。`read_uploaded_file`、`list_uploaded_files` 不分组、总是给（只读这个会话自己收到的文件）；`delete_uploaded_file` 在 `file-reader` 分组里（显示名「删除上传的文件」），是 2 级、不确认。会话删除（`session:deleted`）时删掉这个会话的全部文件。
 
 工具的失败一律抛错，执行层按失败记、WebUI 工具卡显示为失败：`read_uploaded_file` 找不到文件（不在索引里或不属于本会话，两种同一句）时写「找不到文件 (ID: …)：上传的文件按保留天数与总量清理，已清理的请用户重新上传」，读不出内容时写原因；`maxLength` 给了就要是正整数，截断不切开代理对。
 

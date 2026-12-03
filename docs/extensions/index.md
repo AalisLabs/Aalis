@@ -122,7 +122,7 @@
 
 | api 包 | 注入的字段 |
 |---|---|
-| `@aalis/api-authority` | `owners` / `deniedCapabilities` / `authorityOverrides` / `authorityGroups` / `confirmOverrides` / `restrictedPolicy` / `network` |
+| `@aalis/api-authority` | `owners` / `deniedCapabilities` / `authorityOverrides` / `authorityGroups` / `network` |
 
 ---
 

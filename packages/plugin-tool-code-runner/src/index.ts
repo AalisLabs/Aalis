@@ -214,7 +214,7 @@ export default definePlugin({
             },
           },
         },
-        visibility: 'restricted',
+        policy: { level: 'owner', confirm: false },
         background: {},
         handler: async (args, callCtx) => {
           const code = args.code as string;
@@ -270,7 +270,7 @@ export default definePlugin({
             },
           },
         },
-        visibility: 'restricted',
+        policy: { level: 'owner', confirm: false },
         background: {},
         handler: async (args, callCtx) => {
           const code = args.code as string;

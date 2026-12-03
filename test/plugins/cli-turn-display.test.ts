@@ -54,6 +54,8 @@ const PROBE = 'zz_probe';
 const RUN = 'zz_run';
 /** 执行前要 owner 批准的工具：没批准时结果带 error */
 const ASK = 'zz_ask';
+/** 三个测试工具的权限声明：人人可调、不要确认（ASK 的批准由它自己的处理函数要，不经执行守卫） */
+const OPEN = { level: 0, confirm: false } as const;
 
 type Call = NonNullable<ChatResponse['toolCalls']>[number];
 type Gate = ReturnType<typeof deferred<void>>;
@@ -124,6 +126,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
       if (args.wait) await probeGate.promise;
       return args.fail ? JSON.stringify({ error: '<坏了>' }) : 'ok';
     },
+    policy: OPEN,
   });
   host.tools.use.register({
     definition: {
@@ -132,6 +135,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     },
     handler: async () => 'ok',
     display: { kind: 'command', fields: { command: 'command' } },
+    policy: OPEN,
   });
   host.tools.use.register({
     definition: {
@@ -152,6 +156,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
       });
       return outcome.approved ? 'ok' : JSON.stringify({ error: outcome.message });
     },
+    policy: OPEN,
   });
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionSettingsPlugin, {});

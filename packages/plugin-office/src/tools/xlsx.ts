@@ -85,6 +85,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const filename = String(args.filename || 'workbook.xlsx');
       const wb = new ExcelJS.Workbook();
@@ -114,6 +115,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const opts: Partial<ExcelJS.AddWorksheetOptions> = {};
@@ -152,6 +154,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
@@ -204,6 +207,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
@@ -233,6 +237,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
@@ -294,6 +299,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
@@ -375,6 +381,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       // ExcelJS 不支持原生图表嵌入，记录信息并返回提示
       return JSON.stringify({
@@ -408,6 +415,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
@@ -478,6 +486,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const wb = sessions.require(String(args.docId), 'xlsx').doc as ExcelJS.Workbook;
       const ws = args.sheet ? wb.getWorksheet(String(args.sheet)) : wb.worksheets[0];
@@ -530,6 +539,7 @@ export function registerExcelTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args) {
       const session = sessions.require(String(args.docId), 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;

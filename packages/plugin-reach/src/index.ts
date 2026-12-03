@@ -308,11 +308,11 @@ async function run(caps: Caps): Promise<void> {
     },
   };
 
-  // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛按
-  // restricted 交给执行守卫，不另判 owner
+  // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛由
+  // 执行守卫按声明判（看 2 级起，增删只限 owner），这里不另判
   const cmds = caps.commands.use;
   cmds.command('dir', t('dirDescription'));
-  cmds.command('dir.status', t('dirStatusDescription'), { visibility: 'restricted' }).action(argv => {
+  cmds.command('dir.status', t('dirStatusDescription'), { policy: { level: 2, confirm: false } }).action(argv => {
     const { home, extraRoots } = dirsOf(argv.session.sessionId);
     const word = (dir: string) => dirWord(dir, lists.platform);
     return extraRoots.length > 0
@@ -320,7 +320,7 @@ async function run(caps: Caps): Promise<void> {
       : t('dirsListedNone', { home: word(home) });
   });
   cmds
-    .command('dir.add <path>', t('dirAddDescription'), { visibility: 'restricted' })
+    .command('dir.add <path>', t('dirAddDescription'), { policy: { level: 'owner', confirm: false } })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       const { sessionId } = argv.session;
@@ -332,7 +332,7 @@ async function run(caps: Caps): Promise<void> {
       return 'refusal' in check ? check.refusal : t('dirAdded', { path: check.path });
     });
   cmds
-    .command('dir.rm <path>', t('dirRmDescription'), { visibility: 'restricted' })
+    .command('dir.rm <path>', t('dirRmDescription'), { policy: { level: 'owner', confirm: false } })
     .argument('path', t('dirArgument'))
     .action(async (argv, given) => {
       // 找不到根会话的没有附加目录
@@ -341,13 +341,13 @@ async function run(caps: Caps): Promise<void> {
       return removed === undefined ? t('dirNotListed', { path: String(given) }) : t('dirRemoved', { path: removed });
     });
 
-  // 看与改敲它的那个会话的档位。改的是它自己那一层，交给会话设置按发出者的身份写（与 /session.set 写这一项是同一份：值的
+  // 看与改敲它的那个会话的档位。改的是它自己那一层，交给会话设置按指令的授权身份写（与 /session.set 写这一项是同一份：值的
   // 认法、项的门槛与回执都是它的），这里不判谁能改
   cmds
-    .command('mode [tier:string]', t('modeDescription'), { risk: 'sensitive' })
+    .command('mode [tier:string]', t('modeDescription'), { policy: { level: 1, confirm: false } })
     .argument('tier', t('modeArgument'))
     .action(async (argv, given) => {
-      const { sessionId, platform, userId = '' } = argv.session;
+      const { sessionId, platform, actor } = argv.session;
       if (given === undefined) {
         const now = fields.get(sessionId, { platform }).tier;
         return textLines([
@@ -357,7 +357,7 @@ async function run(caps: Caps): Promise<void> {
         ]);
       }
       const item = `${lifecycle.use.id}/tier`;
-      return (await caps.sessionSettings.use.setAs({ platform, userId }, sessionId, item, String(given))).text;
+      return (await caps.sessionSettings.use.setAs(actor, sessionId, item, String(given))).text;
     });
 
   // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn

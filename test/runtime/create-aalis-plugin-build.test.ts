@@ -121,12 +121,12 @@ for (const desc of await loader.discover(loaderLogger)) {
     getHistory: async () => [],
     clearSession: async () => {},
   });
-  const commandNames = [];
+  const commandList = [];
   const descriptions = [];
   host.provide.use(commands, {
     prefix: '/',
-    command(name, description) {
-      commandNames.push(name);
+    command(name, description, meta) {
+      commandList.push({ name, policy: meta?.policy });
       descriptions.push(description);
       const builder = { option: () => builder, argument: () => builder, action: () => builder, usage: () => builder, example: () => builder };
       return builder;
@@ -145,7 +145,7 @@ for (const desc of await loader.discover(loaderLogger)) {
   if (i18nPlugin) await app.plugin(i18nPlugin, { language: ['en'] });
   await settled(app);
   // 会话设置自己的指令不算：只记生成的插件登记的
-  commandNames.length = 0;
+  commandList.length = 0;
   descriptions.length = 0;
   await app.plugin(await loader.load(desc, loaderLogger));
   await settled(app);
@@ -176,8 +176,8 @@ for (const desc of await loader.discover(loaderLogger)) {
   };
   report[desc.name] = {
     state: app.plugins.getPlugin(desc.name)?.state,
-    tools: toolList.map(t => ({ name: t.name, risk: t.risk })),
-    commands: commandNames,
+    tools: toolList.map(t => ({ name: t.name, policy: t.policy })),
+    commands: commandList,
     pages: views.map(view => view.key),
     errors,
     settings,
@@ -261,8 +261,8 @@ describe('create-aalis-plugin 生成的插件真构建、真加载', () => {
         const label = `${JSON.stringify(f)} 原文 ${source}${withI18n ? '，全局层英文' : ''}`;
         expect(r.state, label).toBe('active');
         expect(r.errors, label).toEqual([]);
-        expect(r.tools, label).toEqual(f.tool ? [{ name: 'hello', risk: 'safe' }] : []);
-        expect(r.commands, label).toEqual(f.command ? ['hello'] : []);
+        expect(r.tools, label).toEqual(f.tool ? [{ name: 'hello', policy: { level: 0, confirm: false } }] : []);
+        expect(r.commands, label).toEqual(f.command ? [{ name: 'hello', policy: { level: 0, confirm: false } }] : []);
         expect(r.pages, label).toEqual(f.webui ? [names[i]] : []);
         expect(r.settings, label).toEqual(f.sessionSetting ? ['greeting'] : []);
         // 工具按会话读配置项的生效值：没设时是作者默认的问候语（原文语言），本会话层设了按设的；工具结果给模型，不随读者

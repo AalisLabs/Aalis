@@ -110,7 +110,7 @@ const result = await history.getHistory({ sessionId, limit }, callCtx);
 ## 6. 能力 / 风险
 
 - **能读哪些会话按会话管理的取别的会话的规则**（[会话管理服务](./session-manager.md) 的 `canTake`）：取别的会话的范围（本会话、同平台、全部，默认同平台）是会话管理的按会话字段，对所有人一样，不看是谁要读。
-- 这与 [鉴权系统](../plugins/plugin-authority.md) 的 level/risk 是两套机制：`session_get_history` 工具本身的 minLevel 由工具的 risk 决定（见 [工具](../plugins/plugin-tools.md)），而**跨会话边界**由会话管理的规则决定。二者叠加，缺一不可。
+- 这与 [鉴权系统](../plugins/plugin-authority.md) 的等级与门槛是两套机制：`session_get_history` 工具本身的门槛由它的权限声明决定（普通门槛只有 owner、范围内门槛 1 级，见 [工具](../plugins/plugin-tools.md)），而**跨会话边界**由会话管理的规则决定。二者叠加，缺一不可。
 - 本服务**不做** SSRF / 沙箱：它只读已落库的会话消息，无外部 egress。
 
 ## 7. 注意事项与边界情形

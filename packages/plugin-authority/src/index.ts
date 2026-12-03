@@ -1,6 +1,6 @@
 import { approvals } from '@aalis/api-approval';
-import type { CapabilityConfirm, ExecutionGuardContext, UserIdentity, Verdict } from '@aalis/api-authority';
-import { authority as authorityService, capabilityMinLevel } from '@aalis/api-authority';
+import type { ExecutionGuardContext, OperationPolicy, Threshold, UserIdentity, Verdict } from '@aalis/api-authority';
+import { authority as authorityService } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -19,7 +19,7 @@ import { t } from './texts.js';
 
 // ===== 插件入口 =====
 
-// 裁决要读整份宿主配置（owners / deniedCapabilities / confirmOverrides…），缺了它权限系统无从裁决，
+// 裁决要读整份宿主配置（owners / deniedCapabilities / authorityOverrides…），缺了它权限系统无从裁决，
 // 故 apply 里直接用它的业务句柄、缺席即抛；但它由宿主在根上提供、没有任何插件 provide 它，声明成 required
 // 只会让依赖图上挂一条永远解析不到提供者的告警。等级表（users.json）经 storage 读写，
 // storage 必需的缘由见下面读等级表与落盘两处。
@@ -125,25 +125,13 @@ async function run(caps: Caps): Promise<void> {
     // 取用判定不再判确认：确认在这次调用开始时已经判过
     if (g.check) return g.check(g.actor);
     const capability = `${g.type}:${g.name}`;
-    // ── 轴 A · 授权：等级与权限组裁决——系统源也评估，防绕过提权。不看物理发言者
-    const denied = manager.authorize(g.actor, {
-      capability,
-      visibility: g.visibility,
-      risk: g.risk,
-      toolGroups: g.toolGroups,
-    });
+    // ── 轴 A · 授权：等级与权限组裁决——系统源也评估，防绕过提权。不看物理发言者。判定还没接到守卫：一律按普通门槛
+    const denied = manager.authorize(g.actor, { capability, level: g.policy.level, toolGroups: g.toolGroups });
     if (denied) return { ok: false, reason: denied };
 
-    // ── 轴 B · 确认：操作声明了 confirm 仍要 owner 确认（owner 也受它约束，防注入借权）。免确认（确认覆盖 'off'、没人可问的受信来源
-    // skipConfirm、owner 配的 restrictedPolicy 白名单）只在授权身份是 owner 时生效；always 只有确认覆盖 'off' 能免
-    const ownerActs = isOwner(g.actor);
-    const confOv = (config.get('confirmOverrides') ?? {}) as Record<string, CapabilityConfirm | 'off'>;
-    const cOv = confOv[capability];
-    // 确认覆盖 'off' 在别人的一轮回落到声明的
-    const override = cOv === 'off' && !ownerActs ? undefined : cOv;
-    const confirm = override === 'off' ? undefined : (override ?? g.confirm);
-    const waived = confirm !== 'always' && ownerActs && (g.skipConfirm || manager.waivesConfirm(capability));
-    if (confirm === undefined || waived) return { ok: true };
+    // ── 轴 B · 确认：操作要确认（声明的，owner 改过的按改过的）时 owner 也受它约束（防注入借权）。没人可问的受信来源（skipConfirm）
+    // 只在授权身份是 owner 时免
+    if (!manager.policyOf(capability, g.policy).confirm || (g.skipConfirm && isOwner(g.actor))) return { ok: true };
 
     // 指令由人亲手输入：确认的是发出者本人的意图，由指令服务当面问；问不到（注入的指令）就拒
     if (g.type === 'command') {
@@ -162,8 +150,7 @@ async function run(caps: Caps): Promise<void> {
         origin: { kind: manager.originOf(g), actor: g.actor },
         tool: g.name,
         args: g.args ?? {},
-        rule:
-          cOv === confirm ? `confirmOverrides 把 ${capability} 设为 ${cOv}` : `${capability} 声明 confirm=${confirm}`,
+        rule: g.policy.confirm ? `${capability} 声明要确认` : `authorityOverrides 把 ${capability} 设为要确认`,
         canAnswer: isOwner,
         ownerOnly: true,
       },
@@ -202,10 +189,9 @@ async function run(caps: Caps): Promise<void> {
 
   // ===== 权限指令 =====
 
-  // /authority [target] — 查看自己或指定用户的权限等级
-  // 读类敏感操作：会披露他人的权限等级 → risk:'sensitive'（等级 1，不强制确认）。
+  // /authority [target] — 查看自己或指定用户的权限等级。会披露他人的权限等级：1 级，不确认
   commands.use
-    .command('authority [target:string]', t('authorityDescription'), { risk: 'sensitive' })
+    .command('authority [target:string]', t('authorityDescription'), { policy: { level: 1, confirm: false } })
     .action(async (argv, target) => {
       const describe = (platform: string, userId: string | undefined, self: boolean): TextRef => {
         const who = `${platform}:${userId}`;
@@ -223,15 +209,16 @@ async function run(caps: Caps): Promise<void> {
         if (!identity) return t('targetFormat');
         return describe(identity.platform, identity.userId, false);
       }
-      return describe(argv.session.platform, argv.session.userId, true);
+      return describe(argv.session.actor.platform, argv.session.actor.userId, true);
     });
 
-  // /level <target> <整数> — owner 给外部身份设等级（越大越高，0=默认，负数=封禁）。权限管理仅 owner 可达（防自授）。
+  // /level <target> <整数> — owner 给外部身份设等级（越大越高，0=默认，负数=封禁）。权限管理只有 owner（防自授）
   commands.use
-    .command('level <target:string> <level:number>', t('levelDescription'), { visibility: 'restricted' })
+    .command('level <target:string> <level:number>', t('levelDescription'), {
+      policy: { level: 'owner', confirm: false },
+    })
     .example('/level onebot:12345 5')
-    .action(async (argv, target, level) => {
-      if (!manager.isOwner(argv.session.platform, argv.session.userId)) return t('ownerOnly');
+    .action(async (_argv, target, level) => {
       const spec = String(target);
       const identity = targetOf(spec);
       if (!identity) return t('targetFormat');
@@ -248,10 +235,9 @@ async function run(caps: Caps): Promise<void> {
 
   // /perm <target> [组名…] — owner 覆盖式设外部身份所属的权限组，不给组名即清空。组的定义只在权限页与配置里改
   commands.use
-    .command('perm <target:string> [groups:text]', t('permDescription'), { visibility: 'restricted' })
+    .command('perm <target:string> [groups:text]', t('permDescription'), { policy: { level: 'owner', confirm: false } })
     .example('/perm onebot:12345 helpers')
-    .action(async (argv, target, groups) => {
-      if (!manager.isOwner(argv.session.platform, argv.session.userId)) return t('ownerOnly');
+    .action(async (_argv, target, groups) => {
       const spec = String(target);
       const identity = targetOf(spec);
       if (!identity) return t('targetFormat');
@@ -299,7 +285,7 @@ async function applyUserChange(manager: AuthorityManager, change: () => void, me
   return message;
 }
 
-// ===== 权限的设置页（用户等级、权限组、owner、操作门槛、禁用与免确认）=====
+// ===== 权限的设置页（用户等级、权限组、owner、操作门槛、禁用）=====
 
 /** 页面用到的能力：几个服务引用 + 这次激活自己的 manager 与宿主配置 */
 type PageDeps = Pick<Caps, 'webui' | 'commands' | 'tools' | 'sessionFields' | 'contributions'> & {
@@ -320,11 +306,21 @@ function identityOf(key: string): UserIdentity {
   return identity;
 }
 
-const CONFIRM_TEXT: Record<CapabilityConfirm, TextRef> = { session: t('confirmSession'), always: t('confirmAlways') };
+/** 门槛的显示：只有 owner 的不写 Infinity */
+const thresholdText = (level: Threshold) => (level === 'owner' ? t('ownerOnlyLevel') : level);
 
-/** 「禁用与免确认」表的两种规则：禁用写进 deniedCapabilities，免确认写进 restrictedPolicy.allow；显示名与回执按种类取 */
-const RULE_KINDS = ['deny', 'waive'] as const;
-type RuleKind = (typeof RULE_KINDS)[number];
+/** 一份权限声明的显示：门槛，有范围内门槛的带上它，要确认的写明 */
+const policyText = (policy: OperationPolicy) =>
+  t('policySummary', {
+    level: thresholdText(policy.level),
+    scoped: policy.inScope === undefined ? 'no' : 'yes',
+    inScope: policy.inScope === undefined ? '' : thresholdText(policy.inScope),
+    confirm: policy.confirm ? 'yes' : 'no',
+  });
+
+/** 表单里填的门槛：留空即这一项按插件的声明，否则是 owner 或整数（字段的 pattern 已校验） */
+const thresholdInput = (text: string | undefined): Threshold | undefined =>
+  !text ? undefined : text === 'owner' ? 'owner' : Number(text);
 
 /**
  * 权限页放在设置里。改宿主配置的动作先改运行态（即刻生效）再等落盘：save 拒绝时从处理函数抛出，写明改动已在本次运行
@@ -332,54 +328,39 @@ type RuleKind = (typeof RULE_KINDS)[number];
  */
 function defineAuthorityPage({ webui, commands, tools, sessionFields, contributions, config, manager }: PageDeps) {
   /**
-   * 指令、工具与设置项统一成「操作」：能力键、所属插件（设置项是实例）、默认门槛（指令与工具按风险派生，设置项按声明，没写的
-   * 只有 owner；不含 authorityOverrides）
+   * 指令、工具与设置项统一成「操作」：能力键、所属插件（设置项是实例）、声明（指令与工具按各自的权限声明，设置项按字段声明的
+   * 门槛，没写的只有 owner、不确认；不含 owner 的覆盖）
    */
   const operations = () => {
     const prefix = commands.present ? commands.use.prefix : '/';
-    const entries = [
+    return [
       ...(commands.present ? commands.use.getAll() : []).map(n => ({
         type: 'command' as const,
         name: n.name,
         display: `${prefix}${n.name.split('.').join(' ')}`,
         pluginName: n.pluginName,
-        visibility: n.visibility,
-        risk: n.risk,
-        confirm: n.confirm,
+        policy: n.policy as OperationPolicy,
       })),
       ...(tools.present ? tools.use.getAll() : []).map(tool => ({
         type: 'tool' as const,
         name: tool.name,
-        display: tool.name,
+        display: tool.name as string | TextRef,
         pluginName: tool.pluginName,
-        visibility: tool.visibility,
-        risk: tool.risk,
-        confirm: tool.confirm,
+        policy: tool.policy,
       })),
-    ];
-    const settings = (sessionFields.present ? sessionFields.use.getAll() : []).map(entry => ({
-      type: 'setting' as const,
-      name: `${entry.plugin}/${entry.key}`,
-      display: entry.label,
-      pluginName: entry.plugin,
-      confirm: undefined,
-      minLevel: entry.minLevel ?? Number.POSITIVE_INFINITY,
-    }));
-    return [
-      ...entries.map(op => ({
-        ...op,
-        capability: `${op.type}:${op.name}`,
-        minLevel: capabilityMinLevel({ risk: op.risk, visibility: op.visibility }),
+      ...(sessionFields.present ? sessionFields.use.getAll() : []).map(entry => ({
+        type: 'setting' as const,
+        name: `${entry.plugin}/${entry.key}`,
+        display: entry.label,
+        pluginName: entry.plugin,
+        policy: { level: entry.minLevel ?? 'owner', confirm: false } as OperationPolicy,
       })),
-      ...settings.map(op => ({ ...op, capability: `${op.type}:${op.name}` })),
-    ];
+    ].map(op => ({ ...op, capability: `${op.type}:${op.name}` }));
   };
-  /** 门槛的显示：只有 owner 的不写 Infinity */
-  const levelText = (level: number) => (level === Number.POSITIVE_INFINITY ? t('ownerOnlyLevel') : level);
+  type Operation = ReturnType<typeof operations>[number];
   const KIND_TEXT = { command: t('commandKind'), tool: t('toolKind'), setting: t('settingKind') };
-  const overrides = (): Record<string, number> => ({ ...(config.get('authorityOverrides') ?? {}) });
-  const rules = (kind: RuleKind): string[] =>
-    kind === 'deny' ? (config.get('deniedCapabilities') ?? []) : (config.get('restrictedPolicy')?.allow ?? []);
+  const overrides = () => ({ ...config.get('authorityOverrides') });
+  const denied = (): string[] => config.get('deniedCapabilities') ?? [];
   const owners = (): UserIdentity[] => config.get('owners') ?? [];
   const sameIdentity = (a: UserIdentity, b: UserIdentity) => a.platform === b.platform && a.userId === b.userId;
 
@@ -421,28 +402,24 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
     page.invalidate();
     return receipt;
   }
-  async function setRules(kind: RuleKind, next: string[], message: TextRef): Promise<TextRef> {
-    return saveConfig(() => {
-      if (kind === 'deny') config.set('deniedCapabilities', next);
-      else {
-        config.set('restrictedPolicy', { ...config.get('restrictedPolicy'), allow: next });
-        // 白名单的生效时长从这一刻起算
-        if (next.length > 0) manager.markPolicyEnabled();
-      }
-    }, message);
-  }
-  async function addRule(kind: RuleKind, pattern: string): Promise<TextRef> {
+  async function addDenied(pattern: string): Promise<TextRef> {
     const rule = pattern.trim();
     if (!rule) throw new TextError(t('emptyCapability'));
-    const current = rules(kind);
-    if (current.includes(rule)) throw new TextError(t('ruleExists', { rule, kind }));
-    return setRules(kind, [...current, rule], t('ruleAdded', { rule, kind }));
+    const current = denied();
+    if (current.includes(rule)) throw new TextError(t('ruleExists', { rule }));
+    return saveConfig(() => config.set('deniedCapabilities', [...current, rule]), t('ruleAdded', { rule }));
   }
-  async function setOverrides(capabilities: string[], level: number | undefined, message: TextRef) {
+  /** 改这几个能力的覆盖：values 里写了值的项代替声明，值为 undefined 的项删掉（按插件的声明）；一条覆盖删空了整条删掉 */
+  async function setOverrides(capabilities: string[], values: Partial<OperationPolicy>, message: TextRef) {
     const next = overrides();
     for (const capability of capabilities) {
-      if (level === undefined) delete next[capability];
-      else next[capability] = level;
+      const entry: Partial<OperationPolicy> = { ...next[capability] };
+      for (const [key, value] of Object.entries(values) as [keyof OperationPolicy, Threshold | boolean | undefined][]) {
+        if (value === undefined) delete entry[key];
+        else Object.assign(entry, { [key]: value });
+      }
+      if (Object.keys(entry).length === 0) delete next[capability];
+      else next[capability] = entry;
     }
     return saveConfig(() => config.set('authorityOverrides', next), message);
   }
@@ -458,9 +435,58 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
     pattern: { type: 'string', label: t('capability'), required: true, description: t('patternHint') },
   } as const;
   const LEVEL_DESCRIPTION = t('levelHint');
-  const THRESHOLD = {
-    level: { type: 'number', label: t('minLevel'), integer: true, description: t('thresholdHint') },
+  const THRESHOLD_FIELD = { type: 'string', pattern: '^(owner|-?[0-9]+)?$', description: t('thresholdHint') } as const;
+  const THRESHOLD = { level: { ...THRESHOLD_FIELD, label: t('normalLevel') } } as const;
+  const CONFIRM_FIELD = {
+    type: 'select',
+    label: t('confirm'),
+    options: [
+      { label: t('confirmYes'), value: 'yes' },
+      { label: t('confirmNo'), value: 'no' },
+    ],
+    description: t('confirmHint'),
   } as const;
+  /** 各种操作改得了的项：指令没有范围内门槛，设置项只有门槛（写入不经确认） */
+  const POLICY_INPUTS = {
+    tool: {
+      ...THRESHOLD,
+      inScope: { ...THRESHOLD_FIELD, label: t('inScopeLevel'), description: t('inScopeHint') },
+      confirm: CONFIRM_FIELD,
+    },
+    command: { ...THRESHOLD, confirm: CONFIRM_FIELD },
+    setting: THRESHOLD,
+  } as const;
+  /** 生效的声明：owner 的覆盖只取这一种操作改得了的项，手写在别处的不生效，也不按它显示 */
+  const effectiveOf = (op: Operation): OperationPolicy => {
+    const merged = manager.policyOf(op.capability, op.policy);
+    const keys = Object.keys(POLICY_INPUTS[op.type]) as Array<keyof OperationPolicy>;
+    return { ...op.policy, ...Object.fromEntries(keys.map(key => [key, merged[key]])) };
+  };
+  /** 改一项操作的声明：只认这一种操作的行；留空的项按插件的声明，全留空即删掉这一条 */
+  const setPolicy =
+    (type: Operation['type']) =>
+    ({ rowKey, input }: { rowKey: string; input: { level?: string; inScope?: string; confirm?: string } }) => {
+      const op = operations().find(entry => entry.capability === rowKey && entry.type === type);
+      if (!op) throw new TextError(t('noOperation', { capability: rowKey }));
+      const values = {
+        level: thresholdInput(input.level),
+        inScope: thresholdInput(input.inScope),
+        confirm: input.confirm ? input.confirm === 'yes' : undefined,
+      };
+      const reset = Object.values(values).every(value => value === undefined);
+      const after: OperationPolicy = {
+        level: values.level ?? op.policy.level,
+        inScope: values.inScope ?? op.policy.inScope,
+        confirm: values.confirm ?? op.policy.confirm,
+      };
+      return setOverrides(
+        [rowKey],
+        values,
+        reset
+          ? t('operationReset', { capability: rowKey })
+          : t('operationPolicySet', { capability: rowKey, policy: policyText(after) }),
+      );
+    };
   const IDENTITY_INPUT = {
     platform: { type: 'string', label: t('platform'), required: true, description: t('platformHint') },
     userId: { type: 'string', label: t('userId'), required: true },
@@ -614,59 +640,57 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
           const group = operations().filter(op => op.pluginName === rowKey);
           if (group.length === 0) throw new TextError(t('noOperations', { plugin: rowKey }));
           const counts = { plugin: rowKey, count: group.length };
+          const level = thresholdInput(input.level);
           return setOverrides(
             group.map(op => op.capability),
-            input.level,
-            input.level === undefined
+            { level },
+            level === undefined
               ? t('groupLevelReset', counts)
-              : t('groupLevelSet', { ...counts, level: input.level }),
+              : t('groupLevelSet', { ...counts, level: thresholdText(level) }),
           );
         },
       },
-      setOperationLevel: {
-        label: t('setOperationLevel'),
+      setToolPolicy: {
+        label: t('setOperationPolicy'),
         effect: 'write',
         row: true,
-        input: THRESHOLD,
-        handler({ rowKey, input }) {
-          if (!operations().some(op => op.capability === rowKey)) {
-            throw new TextError(t('noOperation', { capability: rowKey }));
-          }
-          return setOverrides(
-            [rowKey],
-            input.level,
-            input.level === undefined
-              ? t('operationLevelReset', { capability: rowKey })
-              : t('operationLevelSet', { capability: rowKey, level: input.level }),
-          );
-        },
+        input: POLICY_INPUTS.tool,
+        handler: setPolicy('tool'),
+      },
+      setCommandPolicy: {
+        label: t('setOperationPolicy'),
+        effect: 'write',
+        row: true,
+        input: POLICY_INPUTS.command,
+        handler: setPolicy('command'),
+      },
+      setSettingLevel: {
+        label: t('setSettingLevel'),
+        effect: 'write',
+        row: true,
+        input: POLICY_INPUTS.setting,
+        handler: setPolicy('setting'),
       },
       denyCapability: {
         label: t('deny'),
         effect: 'write',
         input: RULE_INPUT,
-        handler: ({ input }) => addRule('deny', input.pattern),
-      },
-      waiveConfirm: {
-        label: t('waive'),
-        effect: 'write',
-        input: { pattern: { ...RULE_INPUT.pattern, description: t('waivePattern') } },
-        handler: ({ input }) => addRule('waive', input.pattern),
+        handler: ({ input }) => addDenied(input.pattern),
       },
       removeRule: {
         label: t('remove'),
         effect: 'write',
         row: true,
         handler({ rowKey }) {
-          const sep = rowKey.indexOf(':');
-          const kind = rowKey.slice(0, sep) as RuleKind;
-          const rule = rowKey.slice(sep + 1);
-          const current = RULE_KINDS.includes(kind) ? rules(kind) : [];
-          if (!current.includes(rule)) throw new TextError(t('noRule', { key: rowKey }));
-          return setRules(
-            kind,
-            current.filter(r => r !== rule),
-            t('ruleRemoved', { rule, kind }),
+          const current = denied();
+          if (!current.includes(rowKey)) throw new TextError(t('noRule', { key: rowKey }));
+          return saveConfig(
+            () =>
+              config.set(
+                'deniedCapabilities',
+                current.filter(rule => rule !== rowKey),
+              ),
+            t('ruleRemoved', { rule: rowKey }),
           );
         },
       },
@@ -789,25 +813,35 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
                   columns: [
                     { key: 'display', label: t('operation'), primary: true },
                     { key: 'kind', label: t('kind') },
-                    { key: 'defaultLevel', label: t('defaultLevel') },
-                    { key: 'effectiveLevel', label: t('effectiveLevel'), primary: true },
-                    { key: 'confirm', label: t('confirm') },
+                    { key: 'declared', label: t('declared') },
+                    { key: 'effective', label: t('effective'), primary: true },
                   ],
-                  rowActions: [{ action: 'setOperationLevel' }],
+                  rowActions: [
+                    { action: 'setToolPolicy', visibleWhen: 'tool' },
+                    { action: 'setCommandPolicy', visibleWhen: 'command' },
+                    { action: 'setSettingLevel', visibleWhen: 'setting' },
+                  ],
                   data({ rowKey }) {
                     const set = overrides();
                     return operations()
                       .filter(op => op.pluginName === rowKey)
-                      .map(op => ({
-                        capability: op.capability,
-                        display: op.display,
-                        kind: KIND_TEXT[op.type],
-                        defaultLevel: levelText(op.minLevel),
-                        effectiveLevel: levelText(set[op.capability] ?? op.minLevel),
-                        // 设门槛的表单按它预填：只有改过的才有
-                        level: set[op.capability],
-                        confirm: op.confirm ? CONFIRM_TEXT[op.confirm] : '',
-                      }));
+                      .map(op => {
+                        const entry = set[op.capability];
+                        return {
+                          capability: op.capability,
+                          display: op.display,
+                          kind: KIND_TEXT[op.type],
+                          declared: policyText(op.policy),
+                          effective: policyText(effectiveOf(op)),
+                          tool: op.type === 'tool',
+                          command: op.type === 'command',
+                          setting: op.type === 'setting',
+                          // 表单按它们预填：只有改过的项才有
+                          level: entry?.level === undefined ? undefined : String(entry.level),
+                          inScope: entry?.inScope === undefined ? undefined : String(entry.inScope),
+                          confirm: entry?.confirm === undefined ? undefined : entry.confirm ? 'yes' : 'no',
+                        };
+                      });
                   },
                 },
               ],
@@ -821,20 +855,14 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
             {
               type: 'table',
               id: 'rules',
-              rowKey: 'key',
+              rowKey: 'rule',
               description: t('rulesDescription'),
               empty: t('rulesEmpty'),
-              columns: [
-                { key: 'rule', label: t('capability'), kind: 'code', primary: true },
-                { key: 'kind', label: t('rule'), primary: true },
-              ],
+              columns: [{ key: 'rule', label: t('capability'), kind: 'code', primary: true }],
               rowActions: [{ action: 'removeRule' }],
-              data: () =>
-                RULE_KINDS.flatMap(kind =>
-                  rules(kind).map(rule => ({ key: `${kind}:${rule}`, rule, kind: t('ruleKind', { kind }) })),
-                ),
+              data: () => denied().map(rule => ({ rule })),
             },
-            { type: 'actions', actions: ['denyCapability', 'waiveConfirm'] },
+            { type: 'actions', actions: ['denyCapability'] },
           ],
         },
       ],

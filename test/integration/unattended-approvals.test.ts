@@ -79,9 +79,9 @@ describe('无人值守的多步任务', () => {
     }
 
     const runs: string[] = [];
-    const probe = (name: string, confirm?: 'session') =>
+    const probe = (name: string, confirm: boolean) =>
       host.tools.use.register({
-        confirm,
+        policy: { level: 0, confirm },
         definition: {
           type: 'function',
           function: { name, description: '探针', parameters: { type: 'object', properties: {} } },
@@ -91,8 +91,8 @@ describe('无人值守的多步任务', () => {
           return `${name} 完成`;
         },
       });
-    probe(DEPLOY, 'session');
-    probe(NOTES);
+    probe(DEPLOY, true);
+    probe(NOTES, false);
 
     const outcomes: string[] = [];
     host.hooks.use.middleware('agent:turn:after', async (data, next) => {

@@ -38,6 +38,9 @@ const AGENT_CONFIG = {
   preferredModel: '',
 };
 
+/** 测试工具的权限声明：人人可调、不要确认 */
+const OPEN = { level: 0, confirm: false } as const;
+
 /**
  * 装一个插件并确认它真的激活了。激活闸会把缺 required 依赖的插件静静留在 pending 且不报错，
  * 不核一下的话「插件根本没跑」会伪装成用例通过。
@@ -111,6 +114,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         executed++;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
 
     const sessionId = 'test:bad-tool-args';
@@ -161,6 +165,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         function: { name: 'probe', description: '探针', parameters: { type: 'object', properties: {} } },
       },
       handler: async () => ({ content: '{"ok":true}' }),
+      policy: OPEN,
     });
 
     const sessionId = 'test:bad-tool-args-replay';
@@ -211,6 +216,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         executed++;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
     const announced: Array<[string, string | undefined]> = [];
     host.events.use.on('tool:execute', info => void announced.push([info.phase, info.result]));
@@ -257,6 +263,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         ctxIds[Number(args.n) - 1] = ctx.callId as string;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
     const progress: Array<[number, string, string]> = [];
     host.events.use.on('outbound:stream', (chunk: StreamChunkMessage) => {
@@ -306,6 +313,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         ctxIds[Number(args.n) - 1] = ctx.callId as string;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
     const progressIds: string[] = [];
     host.events.use.on('outbound:stream', (chunk: StreamChunkMessage) => {
@@ -356,6 +364,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
           executed.push([name, ctx.callId as string]);
           return { content: '{"ok":true}' };
         },
+        policy: OPEN,
       });
     }
     const cards = new Map<string, string>();
@@ -397,6 +406,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         executed++;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
 
     await host.agent.use.handleMessage({
@@ -433,6 +443,7 @@ describe('agent 错误路径：流结束标记与坏工具参数', () => {
         abortedInsideTool = callCtx.signal?.aborted === true;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
 
     const sessionId = 'test:tool-signal';
@@ -539,6 +550,7 @@ describe('agent 错误路径：并行工具批次里单点异常不连坐', () =
         sideEffects++;
         return { content: '{"sent":true}' };
       },
+      policy: OPEN,
     });
     host.tools.use.register({
       definition: {
@@ -546,6 +558,7 @@ describe('agent 错误路径：并行工具批次里单点异常不连坐', () =
         function: { name: 'guarded', description: '出事的工具', parameters: { type: 'object', properties: {} } },
       },
       handler: async () => ({ content: '{"raw":"RAW-OUTPUT"}' }),
+      policy: OPEN,
     });
     arrange(host);
 
@@ -668,6 +681,7 @@ describe('agent 错误路径：调试日志序列化不了工具参数', () => {
         seen = args.id;
         return { content: '{"ok":true}' };
       },
+      policy: OPEN,
     });
 
     await host.agent.use.handleMessage({

@@ -29,6 +29,8 @@ import { registerHubs } from '../fixtures/hubs.js';
 const SESSION = 'zz-cache-prefix';
 const LIMIT = 20;
 const PROBE = 'zz_cache_probe';
+/** 探针工具的权限声明：人人可调、不要确认 */
+const OPEN = { level: 0, confirm: false } as const;
 
 interface ApiMessage {
   role: string;
@@ -120,6 +122,7 @@ async function boot(summaryConfig: Record<string, unknown> = {}) {
       function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
     },
     handler: async () => 'ok',
+    policy: OPEN,
   });
   await host.sessionManager.use.ensureSession(SESSION);
   await host.sessionSettings.use.update(
@@ -376,6 +379,7 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
       }
       return 'ok';
     },
+    policy: OPEN,
   });
   const inTool = () => {
     let entered!: () => void;

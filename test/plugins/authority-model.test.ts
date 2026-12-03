@@ -1,30 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { RESTRICTED_LEVEL } from '../../packages/api-authority/src/index.js';
+import { thresholdRank } from '../../packages/api-authority/src/index.js';
 import {
   DEFAULT_AUTHORITY,
   isGrantEntry,
   isGroupName,
+  isThreshold,
   OWNER_RANK,
   resolveAccess,
-  resolveMinLevel,
 } from '../../packages/plugin-authority/src/authority-model.js';
 
 // ════════════════════════════════════════════════════════════
-// authority-model 裁决引擎（纯函数）：risk→门槛、override>risk>visibility、deny>owner>封禁>等级>权限组
-// 安全相关——deny>owner 不变量、封禁(负数)压过 public 与权限组必须钉死。
+// authority-model 裁决引擎（纯函数）：门槛的写法与高低、deny>owner>封禁>等级>权限组
+// 安全相关——deny>owner 不变量、封禁(负数)压过 0 级门槛与权限组必须钉死。
 // ════════════════════════════════════════════════════════════
 
-describe('resolveMinLevel', () => {
-  // risk → 等级的映射本身在 @aalis/api-authority 的 capabilityMinLevel，由那边的用例覆盖；
-  // 这里只测 authority 自己那一层（overrides 优先级）。曾经这里有个 riskToLevel 转发壳，
-  // 零生产调用点、只靠本用例续命，已删。
-  it('minLevel 优先级：override(任意整数) > risk > visibility 兜底', () => {
-    expect(resolveMinLevel('tool:x', { risk: 'sensitive' })).toBe(1);
-    // override 压过 risk，且可为任意整数（不限 0/1/2）
-    expect(resolveMinLevel('tool:x', { authorityOverrides: { 'tool:x': 7 }, risk: 'safe' })).toBe(7);
-    // 无 risk → visibility 兜底
-    expect(resolveMinLevel('tool:x', { visibility: 'restricted' })).toBe(RESTRICTED_LEVEL);
-    expect(resolveMinLevel('tool:x', { visibility: 'public' })).toBe(DEFAULT_AUTHORITY);
+describe('门槛', () => {
+  it('门槛是整数或只有 owner；别的写法（小数、数字字符串、无穷、别的字样）不算', () => {
+    expect([3, 0, -1, 'owner'].map(isThreshold)).toEqual([true, true, true, true]);
+    expect([1.5, '2', Number.POSITIVE_INFINITY, Number.NaN, 'nobody', null, undefined].map(isThreshold)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+  it('只有 owner 排在任何等级之上，等级按数比', () => {
+    expect(thresholdRank('owner')).toBe(Number.POSITIVE_INFINITY);
+    expect(thresholdRank(7)).toBe(7);
+    expect(thresholdRank(-2)).toBe(-2);
   });
 });
 
@@ -48,7 +54,7 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）', () => 
     expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:weather'] })).toBe(false);
     expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:*'] })).toBe(false);
   });
-  it('封禁(负数) 压过 public/safe：连 minLevel=0 的安全操作也拒', () => {
+  it('封禁(负数) 压过 0 级门槛：连门槛 0 的操作也拒', () => {
     expect(resolveAccess({ ...base, level: -1, minLevel: DEFAULT_AUTHORITY })).toBe(false);
   });
   it('封禁(负数) 先拒：负数的门槛也不放行', () => {

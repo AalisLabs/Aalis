@@ -57,7 +57,7 @@ describe('plugin-mcp-server: 畸形 Host 不得终止进程', () => {
       bind: '127.0.0.1',
       token: 'zz-placeholder-token-0123456789abcdef',
       toolGroups: [],
-      allowRestricted: false,
+      maxLevel: 0,
     });
 
     const rejections: unknown[] = [];

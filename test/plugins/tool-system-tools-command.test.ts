@@ -35,7 +35,14 @@ describe('/tools', () => {
     const cmd = host.commands.use.getAll().find(c => c.name === 'tools');
     if (!cmd?.handler) throw new Error('/tools 未注册');
     const out = await cmd.handler({
-      session: { sessionId: 's', platform: 'webui', userId: 'u1', sessionType: 'private', raw: '/tools' },
+      session: {
+        sessionId: 's',
+        platform: 'webui',
+        userId: 'u1',
+        actor: { platform: 'webui', userId: 'u1' },
+        sessionType: 'private',
+        raw: '/tools',
+      },
       options: {},
     });
     expect(String(toSource(out))).toBe(['机器交互工具：', '  shell', '  file', '  system', '  http'].join('\n'));

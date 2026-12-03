@@ -6,14 +6,11 @@ import okxTrading, { ACCOUNT_READ_OKX_TOOLS, MUTATING_OKX_TOOLS } from '../../pa
 // ════════════════════════════════════════════════════════════
 // OKX 工具权限三分结构——全量快照 + 补集断言。
 //
-// 动账户 → visibility restricted（等级门禁 2）；账户读（余额/持仓/账单/挂单/
-// 成交/充提记录/链上地址/算法单）→ risk sensitive（挡等级 0 读 owner 资金全貌）；
-// 行情/量化 → public（公开数据）。
+// 动账户 → 门槛 2；账户读（余额/持仓/账单/挂单/成交/充提记录/链上地址/算法单）→ 门槛 1（挡等级 0 读 owner
+// 资金全貌）；行情/量化 → 门槛 0（公开数据）。都不确认。
 // 教训：第一版按文件包装漏掉 trade/algo/transfer 里 9 个查询
 // 工具；第一版测试用手写白名单锚不住补集。本版断言**全部注册工具**都被三分
-// 名单覆盖——新增工具不归类即红，逼着写它的人做一次有意识的档位决定。
-// 另：MUTATING 与 ACCOUNT_READ 必须互斥——capabilityMinLevel 里 risk 遮蔽
-// visibility，同标会把门槛从 2 反降到 1。
+// 名单覆盖——新增工具不归类即红，逼着写它的人做一次有意识的门槛决定。
 // ════════════════════════════════════════════════════════════
 
 /** 公开数据类（market.ts + rubik.ts）：行情与量化指标，不含任何 owner 账户信息 */
@@ -41,18 +38,17 @@ const PUBLIC_MARKET_OKX_TOOLS = new Set([
 
 interface Captured {
   name: string;
-  risk?: string;
-  visibility?: string;
+  policy: RegisteredTool['policy'];
 }
 
-/** 装载插件（全开关打开），用桩 tools 提供者收下它注册的每个工具及其档位字段 */
+/** 装载插件（全开关打开），用桩 tools 提供者收下它注册的每个工具及其权限声明 */
 async function captureRegistrations(): Promise<Captured[]> {
   const captured: Captured[] = [];
   const app = new App({ logLevel: 'error' });
   const host = app.bind({ provide });
   host.provide.use(tools, {
     register(tool: Omit<RegisteredTool, 'pluginName'>) {
-      captured.push({ name: tool.definition.function.name, risk: tool.risk, visibility: tool.visibility });
+      captured.push({ name: tool.definition.function.name, policy: tool.policy });
       return () => {};
     },
     registerGroup: () => () => {},
@@ -85,29 +81,17 @@ describe('OKX 工具权限三分结构（全量快照）', () => {
     expect(registered.length, '注册工具数与三分名单不符——要么工具没注册全，要么名单有过期条目').toBe(expected);
   });
 
-  it('MUTATING 与 ACCOUNT_READ 互斥（risk 遮蔽 visibility，同标即降门槛）', () => {
-    const overlap = [...MUTATING_OKX_TOOLS].filter(n => ACCOUNT_READ_OKX_TOOLS.has(n));
-    expect(overlap).toEqual([]);
-  });
-
   it('补集断言：每个注册的工具都必须属于三分名单之一——新工具不归类即红', () => {
     const unclassified = registered
       .map(t => t.name)
       .filter(n => !MUTATING_OKX_TOOLS.has(n) && !ACCOUNT_READ_OKX_TOOLS.has(n) && !PUBLIC_MARKET_OKX_TOOLS.has(n));
-    expect(unclassified, '未归类工具——请在三分名单中做一次有意识的档位决定').toEqual([]);
+    expect(unclassified, '未归类工具——请在三分名单中做一次有意识的门槛决定').toEqual([]);
   });
 
-  it('动账户类全部 restricted 且不带 risk（防降档），账户读全部 sensitive，公开类双无', () => {
+  it('动账户类门槛 2，账户读门槛 1，公开类门槛 0，都不确认', () => {
     for (const t of registered) {
-      if (MUTATING_OKX_TOOLS.has(t.name)) {
-        expect(t.visibility, t.name).toBe('restricted');
-        expect(t.risk, `${t.name} 不得带 risk（会把门槛从 2 降到 1）`).toBeUndefined();
-      } else if (ACCOUNT_READ_OKX_TOOLS.has(t.name)) {
-        expect(t.risk, t.name).toBe('sensitive');
-      } else {
-        expect(t.risk, t.name).toBeUndefined();
-        expect(t.visibility, t.name).toBeUndefined();
-      }
+      const level = MUTATING_OKX_TOOLS.has(t.name) ? 2 : ACCOUNT_READ_OKX_TOOLS.has(t.name) ? 1 : 0;
+      expect(t.policy, t.name).toEqual({ level, confirm: false });
     }
   });
 

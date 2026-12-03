@@ -2,28 +2,25 @@
 // authority-model —— 等级与权限组的裁决引擎（纯函数，无副作用，便于单测）
 //
 // 单 owner 个人 bot 的「好管」权限：每个外部身份一个**整数等级**（越大越高，默认 0，
-// 封禁=负数），每个操作一个**最低等级**（由 risk 派生、owner 可逐条覆盖成任意整数）；
+// 封禁=负数），每个操作一个**门槛**（操作声明的，owner 可逐条覆盖成任意整数或只有 owner）；
 // 另可属于任意几个**权限组**（具名的放行集合，只加放行，组之间合起来算）。
 // owner = ∞（不在等级轴上，靠 owners 列表归属），永不被任何门槛锁出。
 // 裁决优先级（首个命中即定，硬禁先于 owner 与等级放行）：
 //   1. 全局硬禁 deniedCapabilities  → 拒（压过 owner，保 deny>owner 不变量；配置总闸，非 per-user）
 //   2. owner                        → 放行
 //   3. 封禁（等级小于 0）            → 拒（负数的门槛与权限组都不放行）
-//   4. 等级 level >= 操作 minLevel   → 放行
+//   4. 等级 level >= 操作门槛        → 放行
 //   5. 所属组里有条目覆盖这个操作    → 放行；否则拒
 // 确认轴（confirm/HITL）正交，不在此函数（owner 也受它约束，防注入借权）。
-// 内含 glob 工具 matchAnyCap（硬禁、白名单与组条目的匹配）、组名与条目的写法，以及工具调用发起回合的类别 originKind
+// 内含 glob 工具 matchAnyCap（硬禁与组条目的匹配）、门槛、组名与条目的写法，以及工具调用发起回合的类别 originKind
 // 与这一轮的主体 principalKind。
 // ════════════════════════════════════════════════════════════
 
 /** owner 等级（∞）：不入等级轴，靠 owners 列表归属；任何有限门槛都压不过它（防自锁）。 */
 export const OWNER_RANK = Number.POSITIVE_INFINITY;
 
-// 等级常量与 (risk,visibility)→门槛 的映射住在契约包 `@aalis/api-authority`：
-// 判断「两份能力声明谁更严」的地方不止这里（plugin-commands 合并同名指令的多份声明时也要），
-// 两份实现必然漂移 —— 曾因此漏掉「risk 遮蔽 visibility」这条性质，酿成一条提权面。
 import type { OriginKind } from '@aalis/api-approval';
-import { capabilityMinLevel, DEFAULT_AUTHORITY, type InboundTurn, type OriginTurn } from '@aalis/api-authority';
+import { DEFAULT_AUTHORITY, type InboundTurn, type OriginTurn, type Threshold } from '@aalis/api-authority';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
 
 export { DEFAULT_AUTHORITY };
@@ -43,20 +40,9 @@ export function matchAnyCap(patterns: readonly string[], value: string): boolean
   return false;
 }
 
-/**
- * 操作最低等级解析：authorityOverrides[cap] > 操作声明的门槛（minLevel，如设置项的）> risk 派生 > visibility 兜底。
- * visibility 兜底仅在拿不到 risk 时用（public→0 / restricted→RESTRICTED_LEVEL）。
- */
-export function resolveMinLevel(
-  capability: string,
-  opts: {
-    authorityOverrides?: Record<string, number>;
-    minLevel?: number;
-    risk?: 'safe' | 'sensitive' | 'dangerous';
-    visibility?: 'public' | 'restricted';
-  },
-): number {
-  return opts.authorityOverrides?.[capability] ?? opts.minLevel ?? capabilityMinLevel(opts);
+/** 门槛的写法：整数，或只有 owner（'owner'）。owner 手写的覆盖经它校验 */
+export function isThreshold(value: unknown): value is Threshold {
+  return value === 'owner' || Number.isInteger(value);
 }
 
 // ── 权限组的写法 ──────────────

@@ -14,6 +14,8 @@ export default defineLocale<Source>()({
   tokenInvalid: 'must be at least 32 visible ASCII characters (no whitespace)',
   toolGroupsLabel: 'Allowed tool groups',
   toolGroupsDescription:
-    "An empty list or ['*'] = expose tools of all groups (still subject to “Allow exposing restricted tools”).",
-  allowRestrictedLabel: 'Allow exposing restricted tools',
+    "An empty list or ['*'] = expose tools of all groups (still subject to “Highest exposed threshold”).",
+  maxLevelLabel: 'Highest exposed threshold',
+  maxLevelDescription:
+    "Only expose tools whose threshold is at most this level; defaults to 0. Owner-only tools (such as tools that touch this computer) are never exposed. Exposed tools are still judged by the caller's level, and tools that need confirmation are refused when called from here",
 });

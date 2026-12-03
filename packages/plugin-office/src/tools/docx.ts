@@ -169,6 +169,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const filename = String(args.filename || 'document.docx');
       const presetName = args.preset ? (String(args.preset) as DocPresetName) : undefined;
@@ -216,6 +217,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const level = headingMap[String(args.level || '1')] || HeadingLevel.HEADING_1;
@@ -290,6 +292,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const runs: TextRun[] = [];
@@ -381,6 +384,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const headers = (args.headers as string[] | undefined) || [];
@@ -448,6 +452,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args, callCtx) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const { buffer, format } = await loadImage(storage, String(args.source), outputUri, callCtx.signal);
@@ -484,6 +489,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const items = args.items as string[];
@@ -522,6 +528,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       state.sections.push(new Paragraph({ children: [new PageBreak()] }));
@@ -547,6 +554,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       const title = String(args.title || '目录');
@@ -587,6 +595,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const internal = sessions.require(String(args.docId), 'docx').doc as {
         state: DocState;
@@ -630,6 +639,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
       if (args.defaultFont) state.styles.defaultFontFamily = String(args.defaultFont);
@@ -662,6 +672,7 @@ export function registerDocxTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args) {
       const session = sessions.require(String(args.docId), 'docx');
       const { state, meta } = session.doc as { state: DocState; meta: Record<string, unknown> };

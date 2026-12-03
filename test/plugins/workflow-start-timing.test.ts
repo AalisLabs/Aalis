@@ -80,6 +80,7 @@ async function boot(files: MemoryFiles, slow = false) {
       calls++;
       return { content: 'ok' };
     },
+    policy: { level: 0, confirm: false },
   });
   if (slow) {
     void instance.plugins.register(

@@ -72,6 +72,7 @@ async function setup({ withI18n = true, language }: { withI18n?: boolean; langua
       new Promise<string>(resolve => {
         ctx.signal?.addEventListener('abort', () => resolve('{}'), { once: true });
       }),
+    policy: { level: 0, confirm: false },
   });
   const { id: sessionId } = await host.sessionManager.use.createSession({ name: '<会话>' });
   const c = client(host.sessionProtocol.use);

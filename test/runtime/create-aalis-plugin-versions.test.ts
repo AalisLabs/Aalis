@@ -113,13 +113,12 @@ describe('生成的依赖', () => {
 });
 
 describe('生成的源码', () => {
-  it('示例工具显式声明 risk，注释写明三档各管什么与可转后台的声明', () => {
+  it('示例工具显式写权限声明，注释写明门槛与确认各管什么与可转后台的声明', () => {
     const source = renderIndexTs(answers({ tool: true, command: false, webui: false, sessionSetting: false }));
-    expect(source).toContain("risk: 'safe',");
-    for (const part of ["'sensitive'", "'dangerous'", 'background: {}', 'ctx.signal', 'ctx.output', '长任务与取消']) {
+    expect(source).toContain('policy: { level: 0, confirm: false },');
+    for (const part of ["'owner'", '要确认', 'background: {}', 'ctx.signal', 'ctx.output', '长任务与取消']) {
       expect(source).toContain(part);
     }
-    expect(source).not.toContain("visibility: 'restricted'");
     expect(source).not.toMatch(/^\s+background:/m);
   });
 
@@ -198,7 +197,8 @@ describe('生成的源码', () => {
     for (const part of [
       "displayName: t('displayName'),",
       "title: t('displayName'),",
-      "commands.use.command('hello', t('commandDescription')).action(async () => t('commandReply'));",
+      ".command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } })",
+      ".action(async () => t('commandReply'));",
       "label: t('greetingLabel'),",
       "label: t('removeLabel'),",
       "confirm: t('removeConfirm'),",

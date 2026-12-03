@@ -1,0 +1,93 @@
+import { llm } from '../../packages/api-llm/src/index.js';
+import { platform } from '../../packages/api-platform/src/index.js';
+import { processService } from '../../packages/api-process/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
+import { webuiServer } from '../../packages/api-webui/src/index.js';
+import { App, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import type { ToolRegistry } from '../../packages/plugin-tools/src/tools.js';
+import { provideAgent } from './agent.js';
+import { provideGateway } from './gateway.js';
+import { registerHubs } from './hubs.js';
+import { memoryStorage } from './memory-files.js';
+import { type PageHost, pageHost } from './page-host.js';
+import { sessionValuesPlugin } from './session-settings.js';
+import { sessionTableManager } from './session-table.js';
+import { makeToolRegistry } from './tool-registry.js';
+
+// ════════════════════════════════════════════════════════════
+// 逐个启动工具插件，看它登记了什么：每个插件单独一个 App，存储是内存替身，进程服务、会话管理（空会话表）、会话设置（不带值）、
+// 网关与 agent 是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它）。
+// 要别的服务的插件由 Around 在激活之前或之后另做。
+// ════════════════════════════════════════════════════════════
+
+const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+
+/** 插件激活之前（before）或之后（after）要宿主另做的 */
+export interface Around {
+  before?: (app: App) => Promise<void>;
+  after?: (app: App) => Promise<void>;
+}
+
+/** 激活之后登记一个 OneBot 平台的替身，等 tool-onebot 跟上（它只在出现 OneBot 平台时登记） */
+export const onebotOnline: Around = {
+  async after(app) {
+    app.bind({ provide }).provide.use(platform, {
+      adapterName: 'onebot',
+      platform: 'onebot',
+      getConnections: () => [],
+      sendMessage: async () => {},
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  },
+};
+
+/** 记忆用内存实现，对话模型是替身 */
+export const memoryAndModel: Around = {
+  async before(app) {
+    app
+      .bind({ provide })
+      .provide.use(llm, { id: 'zz-model', capabilities: ['chat'], chat: async () => ({ content: '' }) } as never);
+    await app.plugin(memoryInMemory);
+  },
+};
+
+/** 一组逐个启动的工具插件；每例之后 dispose */
+export function toolPlugins() {
+  const apps: App[] = [];
+  const hosts: PageHost[] = [];
+  return {
+    /** 只启动这一个插件，交出它所在的工具表（其中也有工具表自带的后台任务工具） */
+    async boot(definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) {
+      const app = new App({ logger: silent });
+      apps.push(app);
+      await registerHubs(app);
+      const registry: ToolRegistry = makeToolRegistry(silent);
+      const host = app.bind({ provide });
+      host.provide.use(tools, registry);
+      host.provide.use(storage, memoryStorage(new Map()));
+      host.provide.use(processService, {} as never);
+      const pages = pageHost();
+      hosts.push(pages);
+      host.provide.use(webuiServer, pages.service);
+      host.provide.use(sessionManager, sessionTableManager([]));
+      provideGateway(app);
+      provideAgent(host.provide.use);
+      await app.plugin(sessionValuesPlugin({}));
+      await app.plugin(cronEnginePlugin, {});
+      await around.before?.(app);
+      await app.plugin(definition, config);
+      const state = app.plugins.getPlugin(definition.name)?.state;
+      if (state !== 'active') throw new Error(`${definition.name} 没激活（state=${state}）`);
+      await around.after?.(app);
+      return registry;
+    },
+    async dispose() {
+      for (const app of apps.splice(0)) await app.stop();
+      for (const host of hosts.splice(0)) host.dispose();
+    },
+  };
+}

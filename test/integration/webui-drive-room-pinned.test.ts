@@ -126,7 +126,7 @@ async function loadStack() {
   const outbound: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', message => void outbound.push(message));
   const commands = host.commands.use;
-  // /session 声明了 risk:'sensitive'，没有守卫时会被拒：放行守卫代替 plugin-authority（本文件测的不是鉴权）
+  // /session 的门槛是 1 级，没有守卫时会被拒：放行守卫代替 plugin-authority（本文件测的不是鉴权）
   commands.setExecutionGuard(async () => ({ ok: true }));
   return {
     recorder,
@@ -160,7 +160,14 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
 
   it('/session 从 WebUI 入口对群房间执行：来源为平台档「onebot」，不按入口的 webui 档；本会话这一层设了时来源写本会话', async () => {
     const { admin, commands } = await loadStack();
-    const input = { sessionId: GROUP, platform: 'webui', userId: 'console', args: [], raw: '' };
+    const input = {
+      sessionId: GROUP,
+      platform: 'webui',
+      userId: 'console',
+      actor: { platform: 'webui', userId: 'console' },
+      args: [],
+      raw: '',
+    };
     const show = async () => textOf(await commands.execute('session', input));
 
     expect(await show()).toContain('人设（persona）：<群人设> — 来自 平台档「onebot」');
@@ -172,7 +179,14 @@ describe('WebUI 驱动 IM 房间按出生平台选档', () => {
 
   it('/session 对私聊房间：来源写平台类型档的平台与类型名；场所写了的，来源写场所', async () => {
     const { sm, admin, commands } = await loadStack();
-    const input = { sessionId: PRIVATE, platform: 'webui', userId: 'console', args: [], raw: '' };
+    const input = {
+      sessionId: PRIVATE,
+      platform: 'webui',
+      userId: 'console',
+      actor: { platform: 'webui', userId: 'console' },
+      args: [],
+      raw: '',
+    };
     const show = async () => textOf(await commands.execute('session', input));
 
     expect(await show()).toContain('人设（persona）：<私聊人设> — 来自 平台类型档「onebot · private」');

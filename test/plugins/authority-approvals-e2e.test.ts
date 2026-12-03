@@ -66,11 +66,11 @@ interface Setup {
   /** 不登记会话服务（没有审批服务） */
   withoutApprovals?: boolean;
   appConfig?: Record<string, unknown>;
-  confirm?: 'session' | 'always';
-  risk?: 'sensitive';
+  /** 探针的门槛，缺省 0 */
+  level?: number;
 }
 
-async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'session', risk }: Setup = {}) {
+async function setup({ withoutApprovals = false, appConfig = {}, level = 0 }: Setup = {}) {
   const { app } = hostedApp({ owners: [OWNER_QQ], ...appConfig });
   apps.push(app);
   await registerHubs(app);
@@ -104,8 +104,7 @@ async function setup({ withoutApprovals = false, appConfig = {}, confirm = 'sess
   /** 探针每次执行收到的参数 */
   const received: Array<Record<string, unknown>> = [];
   host.tools.use.register({
-    confirm,
-    ...(risk ? { risk } : {}),
+    policy: { level, confirm: true },
     // 卡上的事实按声明的展示种类取：探针把 command 声明成命令
     display: { kind: 'command', fields: { command: 'command' } },
     definition: {
@@ -298,6 +297,21 @@ describe('不能产生审批的回合：不推给任何面，模型收到对应�
       },
       INELIGIBLE,
     ],
+    [
+      '对端不是 owner 的私聊里对方发起的',
+      { sessionId: MEMBER_DM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} },
+      INELIGIBLE,
+    ],
+    [
+      '匿名编排的工具节点',
+      { sessionId: 'workflow::daily', platform: 'workflow', actor: selfInitiatedActor('workflow') },
+      INELIGIBLE,
+    ],
+    [
+      '物理发言者是 owner、授权身份没有账号的一轮',
+      { sessionId: MINE, ...OWNER, actor: selfInitiatedActor('webui'), inbound: {} },
+      INELIGIBLE,
+    ],
   ];
 
   it.each(rows)('%s', async (_label, ctx, text) => {
@@ -322,6 +336,17 @@ describe('不能产生审批的回合：不推给任何面，模型收到对应�
     expect(request).toMatchObject({ type: 'request', origin: { kind: 'autonomous' }, tool: PROBE });
     expect(decision).toMatchObject({ type: 'decision', id: request.id, state: 'denied', source: 'ineligible' });
   });
+
+  it('群成员在群里发起被拒：审计记插件的声明', async () => {
+    const s = await setup();
+    await s.call({ sessionId: ROOM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} }).result;
+    await vi.waitFor(() => expect(readFileSync(s.auditFile, 'utf8').trim().split('\n')).toHaveLength(2));
+    const [request] = readFileSync(s.auditFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(request.rule).toBe(`tool:${PROBE} 声明要确认`);
+  });
 });
 
 describe('群里没点名、被频率触发挑中的话按说话的人算', () => {
@@ -342,7 +367,7 @@ describe('群里没点名、被频率触发挑中的话按说话的人算', () =
   });
 
   it('1 级群友的一句：按他的等级裁决，需要确认的被拒，拿到不能产生审批的那句', async () => {
-    const s = await setup({ risk: 'sensitive' });
+    const s = await setup({ level: 1 });
     const zero = (await s.call(interjection(MEMBER_QQ)).result).content;
     expect(zero, '0 级：等级不够').toContain('权限不足');
     s.host.authority.use.setUserLevel(MEMBER_QQ, 1);
@@ -361,75 +386,28 @@ describe('确认的豁免与缺席', () => {
     expect(out).toContain('审批服务不在');
   });
 
-  const OFF = { confirmOverrides: { [`tool:${PROBE}`]: 'off' } };
-  const WAIVE = { restrictedPolicy: { allow: [`tool:${PROBE}`] } };
+  const OFF = { authorityOverrides: { [`tool:${PROBE}`]: { confirm: false } } };
 
-  it('confirmOverrides 关掉确认只对 owner：群成员在群里照旧要审批，被拒、不执行，审计记插件的声明', async () => {
-    const s = await setup({ appConfig: OFF });
-    const out = (await s.call({ sessionId: ROOM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} }).result).content;
-    expect(s.runs()).toBe(0);
-    expect(s.pushed()).toEqual([]);
-    expect(out).toContain(INELIGIBLE);
-    await vi.waitFor(() => expect(readFileSync(s.auditFile, 'utf8').trim().split('\n')).toHaveLength(2));
-    const [request] = readFileSync(s.auditFile, 'utf8')
-      .trim()
-      .split('\n')
-      .map(line => JSON.parse(line));
-    expect(request.rule).toBe(`tool:${PROBE} 声明 confirm=session`);
-  });
-
-  it('confirmOverrides 关掉确认：owner 派的子任务照常执行，不出卡', async () => {
-    const s = await setup({ appConfig: OFF });
-    const subtask = {
-      sessionId: `${MINE}::abcd1234`,
-      platform: 'webui',
-      userId: `parent:${MINE}`,
-      actor: OWNER,
-      inbound: { source: 'subtask' },
-    };
-    expect((await s.call(subtask).result).content).toBe('ran');
-    expect(s.pushed()).toEqual([]);
-  });
-
-  const notOwner: Array<[string, Ctx, string]> = [
+  it.each<[string, Ctx]>([
+    ['owner 在 WebUI 亲手发起', { sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }],
     [
-      '对端不是 owner 的私聊里对方发起的',
-      { sessionId: MEMBER_DM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} },
-      INELIGIBLE,
+      'owner 派的、没带发起它的那一轮的子任务',
+      {
+        sessionId: `${MINE}::abcd1234`,
+        platform: 'webui',
+        userId: `parent:${MINE}`,
+        actor: OWNER,
+        inbound: { source: 'subtask' },
+      },
     ],
+    ['群成员在群里发起', { sessionId: ROOM, ...MEMBER_QQ, actor: MEMBER_QQ, inbound: {} }],
     [
-      '匿名编排的工具节点',
-      { sessionId: 'workflow::daily', platform: 'workflow', actor: selfInitiatedActor('workflow') },
-      INELIGIBLE,
+      '物理发言者是 owner、授权身份没有账号的一轮',
+      { sessionId: MINE, ...OWNER, actor: selfInitiatedActor('webui'), inbound: {} },
     ],
-  ];
-  it.each(notOwner)('restrictedPolicy 白名单只对 owner：别人的回合照旧拒（%s）', async (_label, ctx, text) => {
-    const s = await setup({ appConfig: WAIVE });
-    const out = (await s.call(ctx).result).content;
-    expect(s.runs()).toBe(0);
+  ])('覆盖关掉确认不分人（%s）：直接执行，不出卡', async (_label, ctx) => {
+    const s = await setup({ appConfig: OFF });
+    expect((await s.call(ctx).result).content).toBe('ran');
     expect(s.pushed()).toEqual([]);
-    expect(out).toContain(text);
-  });
-
-  it.each([
-    ['confirmOverrides 设为 off', OFF],
-    ['restrictedPolicy 白名单', WAIVE],
-  ])('物理发言者是 owner、授权身份没有账号的一轮（%s）：照旧不免，不执行', async (_label, appConfig) => {
-    const s = await setup({ appConfig });
-    const ctx = { sessionId: MINE, ...OWNER, actor: selfInitiatedActor('webui'), inbound: {} };
-    expect((await s.call(ctx).result).content).toContain(INELIGIBLE);
-    expect(s.runs()).toBe(0);
-    expect(s.pushed()).toEqual([]);
-  });
-
-  it('restrictedPolicy 白名单免 owner 的 session 档确认；always 档照常出卡', async () => {
-    const session = await setup({ appConfig: WAIVE });
-    expect((await session.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} }).result).content).toBe('ran');
-    expect(session.pushed()).toEqual([]);
-
-    const always = await setup({ appConfig: WAIVE, confirm: 'always' });
-    const { result } = always.call({ sessionId: MINE, ...OWNER, actor: OWNER, inbound: {} });
-    await always.answer(await always.card(), 'approve');
-    expect((await result).content).toBe('ran');
   });
 });

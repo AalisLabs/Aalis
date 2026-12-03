@@ -25,6 +25,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'zz-6b-plugin-session';
+/** 测试工具的权限声明：人人可调、不要确认 */
+const OPEN = { level: 0, confirm: false } as const;
 const FILE = 'pluginData:/tools/background-tasks.json';
 
 const apps: App[] = [];
@@ -79,6 +81,7 @@ async function start(config: Record<string, unknown> = {}, opts: { storage?: Sto
       function: { name: 'zz_slow', description: 'zz', parameters: { type: 'object', properties: {} } },
     },
     background: {},
+    policy: OPEN,
     handler: (_args, ctx) =>
       new Promise(resolve => {
         runs.push({ ctx, finish: (result = 'zz-done') => resolve(result) });
@@ -226,6 +229,7 @@ describe('plugin-tools 的转后台接线', () => {
           function: { name: 'zz_kept', description: 'zz', parameters: { type: 'object', properties: {} } },
         },
         background: {},
+        policy: OPEN,
         handler: () => new Promise(() => {}),
       },
       'zz-test',
@@ -264,6 +268,7 @@ describe('plugin-tools 的转后台接线', () => {
           function: { name: 'zz_kept', description: 'zz', parameters: { type: 'object', properties: {} } },
         },
         background: {},
+        policy: OPEN,
         handler: async () => {
           ran.push('zz_kept');
           return 'zz-done';

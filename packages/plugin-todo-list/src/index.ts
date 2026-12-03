@@ -126,6 +126,7 @@ function registerTodoTool({ tools, events, logger, memory, hooks }: Caps, api: T
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args: Record<string, unknown>, callCtx: ToolCallContext) => {
       const rawList = args.todoList;
       if (!Array.isArray(rawList)) {

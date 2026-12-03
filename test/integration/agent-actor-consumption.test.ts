@@ -59,6 +59,7 @@ async function runTurn(
 
   let captured: ToolCallContext | undefined;
   host.tools.use.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: { name: 'probe_ctx', description: '探针', parameters: { type: 'object', properties: {} } },

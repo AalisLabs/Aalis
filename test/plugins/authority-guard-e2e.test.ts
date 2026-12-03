@@ -1,6 +1,10 @@
 import { type Logger, provide } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { commands as commandsService, type ExecutionInput } from '../../packages/api-commands/src/index.js';
+import {
+  type CommandPolicy,
+  commands as commandsService,
+  type ExecutionInput,
+} from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -26,10 +30,11 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 // 零断言**。单测证明的是「裁决函数算得对」，不是「裁决函数真的被挂上去了」——
 // 而历史上出事的恰恰是后者（挂错轴、挂漏路径、被 skipConfirm 整块绕过）。
 //
-// 所以这里不测 authorize 的数学，只测三件接线事实：
-//   1. restricted 指令对匿名用户真的执行不到
+// 所以这里不测 authorize 的数学，只测接线事实：
+//   1. 门槛 2 的指令对匿名用户真的执行不到
 //   2. owner 真的能执行
-//   3. public 指令不受影响（守卫没有误伤）
+//   3. 门槛 0 的指令不受影响（守卫没有误伤）
+//   4. skipConfirm 只在授权身份是 owner 时免确认
 // ════════════════════════════════════════════════════════════
 
 async function makeApp() {
@@ -43,7 +48,7 @@ async function makeApp() {
   host.provide.use(storage, memoryStorage().service as never);
   await app.plugin(commandsPlugin, {});
   await app.plugin(authorityPlugin, {});
-  // 守卫是 authority 激活时挂上去的：它若停在 pending，下面三条会一起退化成「无守卫」下的恒真
+  // 守卫是 authority 激活时挂上去的：它若停在 pending，下面几条会一起退化成「无守卫」下的恒真
   for (const p of [commandsPlugin, authorityPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
@@ -51,59 +56,68 @@ async function makeApp() {
   return { app, commands: host.commands };
 }
 
+const ANON = { platform: 'onebot', userId: 'anon' };
+const OWNER = { platform: 'webui', userId: 'console' };
+
 const input = (over: Partial<ExecutionInput> = {}): ExecutionInput => ({
   args: [],
   raw: '/probe',
   sessionId: 's1',
   platform: 'onebot',
   userId: 'anon',
+  actor: ANON,
   sessionType: 'private',
   ...over,
 });
 
 describe('authority 执行守卫真的挂在 commands 上', () => {
-  it('restricted 指令：匿名用户执行不到（守卫 fail-open 时此断言会失败）', async () => {
-    const { app, commands } = await makeApp();
-    let ran = false;
-    commands.use.command('probe', '探针', { visibility: 'restricted' }).action(async () => {
-      ran = true;
+  /** 登记一条探针指令，回「跑没跑」 */
+  function probe(commands: Awaited<ReturnType<typeof makeApp>>['commands'], policy: CommandPolicy) {
+    const state = { ran: false };
+    commands.use.command('probe', '探针', { policy }).action(async () => {
+      state.ran = true;
       return 'ran';
     });
+    return state;
+  }
 
+  it('门槛 2 的指令：匿名用户执行不到（守卫 fail-open 时此断言会失败）', async () => {
+    const { app, commands } = await makeApp();
+    const state = probe(commands, { level: 2, confirm: false });
     const out = await commands.use.execute('probe', input());
     await app.stop();
 
-    expect(ran, 'restricted 指令被匿名用户执行了 —— 守卫没生效').toBe(false);
+    expect(state.ran, '门槛 2 的指令被匿名用户执行了 —— 守卫没生效').toBe(false);
     expect(out, '应返回拒绝文案而非 undefined').toBeTruthy();
   });
 
-  it('restricted 指令：owner（webui:console）可以执行', async () => {
+  it('门槛 2 的指令：owner（webui:console）可以执行', async () => {
     const { app, commands } = await makeApp();
-    let ran = false;
-    commands.use.command('probe', '探针', { visibility: 'restricted' }).action(async () => {
-      ran = true;
-      return 'ran';
-    });
-
-    await commands.use.execute('probe', input({ platform: 'webui', userId: 'console' }));
+    const state = probe(commands, { level: 2, confirm: false });
+    await commands.use.execute('probe', input({ platform: 'webui', userId: 'console', actor: OWNER }));
     await app.stop();
 
-    expect(ran, 'owner 被守卫误拦 —— 权限系统把自己锁死了').toBe(true);
+    expect(state.ran, 'owner 被守卫误拦 —— 权限系统把自己锁死了').toBe(true);
   });
 
-  it('public 指令：匿名用户照常执行（守卫不得误伤）', async () => {
+  it('门槛 0 的指令：匿名用户照常执行（守卫不得误伤）', async () => {
     const { app, commands } = await makeApp();
-    let ran = false;
-    commands.use.command('open', '公开指令').action(async () => {
-      ran = true;
-      return 'ok';
-    });
-
-    const out = await commands.use.execute('open', input({ raw: '/open' }));
+    const state = probe(commands, { level: 0, confirm: false });
+    const out = await commands.use.execute('probe', input());
     await app.stop();
 
-    expect(ran, 'public 指令被误拦').toBe(true);
-    expect(out).toBe('ok');
+    expect(state.ran, '门槛 0 的指令被误拦').toBe(true);
+    expect(out).toBe('ran');
+  });
+
+  it('要确认的指令：skipConfirm 只在授权身份是 owner 时免确认，别人照样要问（注入的指令问不到即拒）', async () => {
+    const { app, commands } = await makeApp();
+    const state = probe(commands, { level: 0, confirm: true });
+    await commands.use.execute('probe', input({ skipConfirm: true }));
+    expect(state.ran, '非 owner 借 skipConfirm 绕过了确认').toBe(false);
+    await commands.use.execute('probe', input({ skipConfirm: true, actor: OWNER }));
+    await app.stop();
+    expect(state.ran).toBe(true);
   });
 });
 

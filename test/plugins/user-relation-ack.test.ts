@@ -14,7 +14,7 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 // /relation 的长任务先往当前会话推一句「正在跑」：有平台适配器认领这个会话才推（定时任务以 internal 平台发进群里的
 // 也推），没有认领者的不推，也不留推送失败的日志。不按平台名判。这一句按这个会话（读者只带会话 id）的语言渲染再推；渲染出错
 // 时按原文推，只告警一次。长任务的结果与整理状态按会话的语言回复。i18n 是替身：一律按 language 渲染，记下各次的读者；关系图
-// 服务是替身，各项计数取互不相同的数。
+// 服务是替身，各项计数取互不相同的数。forget-me 清的是指令的授权身份在图里的人物节点。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -104,7 +104,9 @@ function world({
     command: (name: string, description?: string, meta?: object) =>
       registry.command(name, description, { ...meta, pluginName: 'relation' }),
   } as unknown as BoundCommands;
+  const deletePerson = vi.fn(async (_platform: string, _userId: string) => ({ deletedEdges: 0 }));
   const service = {
+    deletePerson,
     rewriteWeights: async () => ({ skipped: true }),
     consolidate: async () => CONSOLIDATED,
     loadAll: async () => snapshots.shift(),
@@ -131,11 +133,12 @@ function world({
     },
   );
   const run = async (sessionId: string, platform: string, ...args: string[]) => {
-    const reply = await registry.execute('relation', { sessionId, platform, userId: 'console', args, raw: '' });
+    const actor = { platform, userId: 'console' };
+    const reply = await registry.execute('relation', { sessionId, platform, userId: 'console', actor, args, raw: '' });
     await new Promise(resolve => setTimeout(resolve, 0));
     return reply;
   };
-  return { logs, sendMessage, run, audiences };
+  return { logs, sendMessage, run, audiences, registry, deletePerson };
 }
 
 describe('/relation 长任务的立即反馈', () => {
@@ -325,5 +328,22 @@ describe('/relation consolidation-status 按会话的语言', () => {
       `最近一次整理：2026/10/29 06:05:03（触发方式：淘汰前自动）\n${COUNTED}`,
       `最近一次整理：2026/10/29 06:05:03（触发方式：API 调用）\n${COUNTED}，模型通过 9 否决 10 摘要重写 11`,
     ]);
+  });
+});
+
+describe('/relation forget-me', () => {
+  it('定时任务注入的（没有物理发言者）按授权身份认：删的是建任务的人的人物节点', async () => {
+    const who = { platform: 'onebot', userId: '30001' };
+    const { registry, deletePerson } = world({
+      snapshots: [{ persons: [{ id: 'onebot:30001' }], events: [], entities: [], edges: [] }],
+    });
+    await registry.execute('relation', {
+      sessionId: GROUP,
+      platform: 'onebot',
+      actor: who,
+      args: ['forget-me'],
+      raw: '',
+    });
+    expect(deletePerson.mock.calls).toEqual([['onebot', '30001']]);
   });
 });

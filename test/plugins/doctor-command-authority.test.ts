@@ -13,11 +13,11 @@ import { memoryStorage } from '../fixtures/memory-storage.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// /doctor 是受限指令（等级 2，不需确认）：报告带存储根的宿主路径与插件报错原文
+// /doctor 的门槛是 2 级、不需确认：报告带存储根的宿主路径与插件报错原文
 // （其中可能有内网地址与端口），不能让群里任何人都跑得到。
 //
 // 走真实裁决路径：plugin-commands + plugin-authority 的执行守卫，按用户等级判。
-// 等级 1 也要被拒，钉住门槛是 2（restricted），而不是 1（sensitive）。
+// 等级 1 也要被拒，钉住门槛是 2，而不是 1。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -51,6 +51,7 @@ const input = (userId: string): ExecutionInput => ({
   sessionId: `onebot:group:${userId}`,
   platform: 'onebot',
   userId,
+  actor: { platform: 'onebot', userId },
   sessionType: 'group',
 });
 

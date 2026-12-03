@@ -119,7 +119,7 @@ describe('create_subtask：子会话的模型', () => {
   });
 
   it('owner 在操作门槛里调高了「模型」：工具参数 model 按调用者判，过不了删掉刚建的子会话、回原因、不派发；owner 照常；子任务模型不按调用者判', async () => {
-    const hub = await gated({ authorityOverrides: { 'setting:zz-agent/llm': 2 } });
+    const hub = await gated({ authorityOverrides: { 'setting:zz-agent/llm': { level: 2 } } });
     const denied = await hub.call('create_subtask', { task: '<任务>', model: 'p-dear/m' }, CTX);
     expect(denied.error).toContain('权限不足');
     expect(hub.sm.listSessions().filter(s => s.parentId !== undefined)).toEqual([]);

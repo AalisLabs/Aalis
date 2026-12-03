@@ -683,6 +683,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       const duration = typeof args.duration === 'number' ? args.duration : 60;
@@ -733,6 +734,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
 
@@ -766,6 +768,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
 
@@ -798,6 +801,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
       const selfId = resolveSelfId(caps, callCtx, args);
@@ -832,6 +836,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
 
@@ -865,6 +870,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
 
@@ -898,6 +904,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
 
@@ -933,6 +940,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
 
@@ -966,6 +974,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       // 不限制必须是群聊；只要能找到可用的 OneBot 账号即可
       const selfId = resolveSelfId(caps, callCtx, args);
@@ -999,6 +1008,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
@@ -1094,6 +1104,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
@@ -1173,6 +1184,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_group_info', {
@@ -1201,6 +1213,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       const userId = args.user_id ? String(args.user_id) : selfId;
@@ -1235,6 +1248,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_group_member_list', {
@@ -1303,6 +1317,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
       const selfId = resolveSelfId(caps, callCtx, args);
@@ -1358,6 +1373,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async args => {
       // getSelfMutes 不在平台契约内；每个实例只记自己账号的禁言，汇总所有实例
       type SelfMuteAdapter = PlatformAdapter & {
@@ -1411,6 +1427,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.message_id) throw new Error('参数错误：缺少 message_id');
@@ -1462,6 +1479,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       const honorType = typeof args.type === 'string' ? args.type : 'all';
@@ -1504,6 +1522,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_group_list', {});
@@ -1560,6 +1579,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_friend_list', {});
@@ -1615,6 +1635,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_stranger_info', {
@@ -1636,6 +1657,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         parameters: { type: 'object', properties: { self_id: SELF_ID_PARAM }, required: [] },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const data = await callAction(platform, selfId, 'get_login_info', {});
@@ -1661,6 +1683,7 @@ function registerAccountTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const argUserId = args.user_id != null && String(args.user_id).trim() ? String(args.user_id).trim() : '';
       const selfId = resolveSelfId(caps, callCtx, args);
@@ -1706,6 +1729,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const current = currentRoom(sessionManager, callCtx);
@@ -1766,6 +1790,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const times = Math.min(10, Math.max(1, typeof args.times === 'number' ? Math.floor(args.times) : 1));
@@ -1794,6 +1819,7 @@ function registerInteractionTools(caps: ToolCaps, bundle: OneBotToolBundle): voi
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, groupId } = resolveGroupTarget(caps, callCtx, args);
       await callAction(platform, selfId, 'send_group_sign', {
@@ -1844,6 +1870,7 @@ function registerSessionHistoryTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const targetType = String(args.target_type ?? '').toLowerCase();
       const targetId = String(args.target_id ?? '').trim();
@@ -1892,6 +1919,7 @@ function registerSessionHistoryTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 1, confirm: false },
     handler: async (args, callCtx) => {
       const targetType = String(args.target_type ?? '').toLowerCase();
       const targetId = String(args.target_id ?? '').trim();
@@ -2001,6 +2029,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const { selfId, adapter } = requestHandler(callCtx, args);
       return adapter.handleFriendRequest(
@@ -2036,6 +2065,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: handleGroupRequest('add'),
   });
 
@@ -2059,6 +2089,7 @@ function registerRequestTools(caps: ToolCaps, bundle: OneBotToolBundle): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: handleGroupRequest('invite'),
   });
 

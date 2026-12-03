@@ -24,7 +24,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 启动插件，工具服务只有一个公开工具 echo，calls 记下每次执行的参数，logs 记下应用的每条日志（级别与正文） */
+/** 启动插件，工具服务只有一个 0 级的工具 echo，calls 记下每次执行的参数，logs 记下应用的每条日志（级别与正文） */
 async function start(config: Record<string, unknown>) {
   const port = await freePort();
   const logs: [level: string, message: string][] = [];
@@ -43,7 +43,7 @@ async function start(config: Record<string, unknown>) {
   apps.push(app);
   const calls: unknown[] = [];
   app.bind({ provide }).provide.use(tools, {
-    getAll: () => [{ name: 'echo', description: 'echo', pluginName: 'test', visibility: 'public' }],
+    getAll: () => [{ name: 'echo', description: 'echo', pluginName: 'test', policy: { level: 0, confirm: false } }],
     getDefinitions: () => [
       {
         type: 'function',

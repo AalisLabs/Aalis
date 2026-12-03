@@ -65,6 +65,7 @@ export function registerPdfTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const pdfDoc = await PDFDocument.create();
       if (args.title) pdfDoc.setTitle(String(args.title));
@@ -117,6 +118,7 @@ export function registerPdfTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
@@ -171,6 +173,7 @@ export function registerPdfTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
@@ -196,6 +199,7 @@ export function registerPdfTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
@@ -232,6 +236,7 @@ export function registerPdfTools(
     },
     // 转换大文档可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号。失败一律抛出，执行器转成 error
     background: {},
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args, ctx) {
       // 与文件工具同一判定：存储地址原样，相对路径落在输出目录下，宿主机绝对路径拒绝
       const inputUri = resolveAgainstCwd(String(args.inputPath), outputUri);

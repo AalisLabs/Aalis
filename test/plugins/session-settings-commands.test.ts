@@ -110,6 +110,7 @@ async function setup({
         sessionId,
         platform: who.platform,
         userId: who.userId,
+        actor: who,
         args: parsed.args,
         raw: parsed.raw,
       }),
@@ -244,7 +245,9 @@ describe('各层的门槛', () => {
   });
 
   it('项的门槛按「操作门槛」里改过的判；层的门槛改不了；setting:* 硬禁连 owner 也拒；只有 owner 时拒绝文字不写 Infinity', async () => {
-    const { run, value, doc } = await setup({ doc: { authorityOverrides: { 'setting:zz-agent/groups': 0 } } });
+    const { run, value, doc } = await setup({
+      doc: { authorityOverrides: { 'setting:zz-agent/groups': { level: 0 } } },
+    });
     await run(L1, GROUP, 'session.set groups system');
     expect(value('groups')).toEqual(['system']);
     await run(L1, GROUP, 'session.set --at platformType groups system');

@@ -107,6 +107,7 @@ async function boot(config: Record<string, unknown> = {}): Promise<WorkflowServi
       calls++;
       return { content: 'ok' };
     },
+    policy: { level: 0, confirm: false },
   });
   await app.plugin(workflowPlugin, config);
   return app.bind({ services }).services.use.get(workflow) as WorkflowService;
@@ -337,7 +338,7 @@ describe('工作流页', () => {
         running: false,
       }),
     ]);
-    // 交给模型的运行历史同样不写用时（它要 1 级：没装权限插件，经放行一切的执行守卫调）
+    // 交给模型的运行历史同样不写用时（它要 2 级：没装权限插件，经放行一切的执行守卫调）
     const toolSvc = app.bind({ tools: toolsService }).tools.use;
     toolSvc.setExecutionGuard(async () => ({ ok: true }));
     const result = await toolSvc.execute(

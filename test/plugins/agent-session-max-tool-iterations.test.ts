@@ -73,6 +73,7 @@ async function boot(calls = 1): Promise<{
       n++;
       return { content: '{"ok":true}' };
     },
+    policy: { level: 0, confirm: false },
   });
   return {
     app,

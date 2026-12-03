@@ -207,9 +207,9 @@ process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实�
 
 `resolveLocalPath` 把绝对路径交给 ffmpeg / whisper-cli 等子进程后，storage URI 的访问控制就**不再约束**这些子进程（`packages/api-storage/src/index.ts`）。provider 应只把自己物化出来的临时文件路径交给子进程，别把用户可控路径直接拼进命令行。storage URI 文法见 `docs/concepts/storage-uri-grammar.md`、`docs/services/storage.md`。
 
-### 风险等级 / 鉴权
+### 门槛 / 鉴权
 
-`asr` 接口本身不接触 authority——它是被 media/agent 间接调用的纯转换服务，鉴权发生在更上游（谁能触发媒体处理 / 工具）。provider 无需自行做等级校验；若你的后端要暴露成可被 LLM 直接调用的工具，那条工具才按 `risk → minLevel` 标注（见 `docs/plugins/plugin-authority.md`、`docs/services/tools.md`）。
+`asr` 接口本身不接触 authority——它是被 media/agent 间接调用的纯转换服务，鉴权发生在更上游（谁能触发媒体处理 / 工具）。provider 无需自行做等级校验；若你的后端要暴露成可被 LLM 直接调用的工具，那条工具才写权限声明（门槛与确认，见 `docs/plugins/plugin-authority.md`、`docs/services/tools.md`）。
 
 ---
 

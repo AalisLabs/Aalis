@@ -24,6 +24,9 @@ const def = (name: string) => ({
   function: { name, description: name, parameters: { type: 'object' as const, properties: {} } },
 });
 
+/** 用例要执行的工具的权限声明：人人可调、不要确认（没装权限插件，没写声明的会被拒） */
+const OPEN = { level: 0, confirm: false } as const;
+
 describe('ToolRegistry 退订按条目身份', () => {
   it('工具分组同名重注册后，旧退订闭包只摘自己那一条', () => {
     const reg = makeToolRegistry(silentLogger());
@@ -88,7 +91,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
   it('同名重注册是替换：旧退订 no-op；退订当前登记后换提供者，被替换的旧登记不复活', async () => {
     const { app, host, reg, offProvide, tools: bound } = await world();
     const oldOff = bound.register({ definition: def('t'), handler: async () => 'old' });
-    const newOff = bound.register({ definition: def('t'), handler: async () => 'new' });
+    const newOff = bound.register({ definition: def('t'), handler: async () => 'new', policy: OPEN });
     expect(await handlerOf(reg, 't')).toBe('new');
     expect(
       reg.getAll().map(t => t.pluginName),
@@ -117,7 +120,7 @@ describe('tools 绑定：同名替换与整体重挂', () => {
     host.provide.use(tools, reg2);
     await pluginsSettled(app);
     expect(names(reg2), '已退订的登记不随换提供者复活').toEqual([]);
-    bound.register({ definition: def('t'), handler: async () => 'v2' });
+    bound.register({ definition: def('t'), handler: async () => 'v2', policy: OPEN });
     expect(await handlerOf(reg2, 't')).toBe('v2');
   });
 

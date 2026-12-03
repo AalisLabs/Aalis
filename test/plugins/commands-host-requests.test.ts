@@ -23,6 +23,8 @@ import { deferred } from '../helpers/deferred.js';
 // 动手。宿主不提供这个服务时（如嵌入式宿主），指令回报失败，不抛到入站链之外。
 
 const OWNER = { platform: 'webui', userId: 'console', sessionId: 'webui:s1', sessionType: 'private' };
+/** owner 在另一个平台登记的账号 */
+const OWNER_QQ = { platform: 'onebot', userId: '99999' };
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -30,8 +32,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function setup() {
-  const { app } = hostedApp({});
+async function setup(doc: Record<string, unknown> = {}) {
+  const { app } = hostedApp(doc);
   apps.push(app);
   await registerHubs(app);
   await app.plugin(memoryInMemoryPlugin);
@@ -128,6 +130,19 @@ describe.each(COMMANDS)('$command', ({ command, service, says, provide: provideH
     });
     await vi.waitFor(() => expect(requested).toHaveLength(1));
     expect(requested[0]).toEqual([says]);
+  });
+
+  it('注入的、授权身份是 owner 在别的平台的账号：先说的这一句发回指令所在的会话，按会话的平台出站', async () => {
+    const { host, send } = await setup({ owners: [OWNER_QQ] });
+    const outbound: Array<{ sessionId?: string; platform?: string; content: string }> = [];
+    host.events.use.on('outbound:message', ({ sessionId, platform, content }) => {
+      outbound.push({ sessionId, platform, content });
+    });
+    const requested: number[] = [];
+    provideHost(host, () => void requested.push(1));
+    await send(command, { source: 'scheduler', ownerApproved: true, actor: OWNER_QQ });
+    await vi.waitFor(() => expect(requested).toHaveLength(1));
+    expect(outbound).toEqual([{ sessionId: OWNER.sessionId, platform: OWNER.platform, content: says }]);
   });
 
   it('宿主不提供这个服务：回报失败，写明服务不可用，不先说这一句', async () => {

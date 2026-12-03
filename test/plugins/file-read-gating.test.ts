@@ -5,11 +5,9 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// file 读类能力闸回归：
-//   读文件/内容 = 信息暴露向量（可读跨会话日志 data:/latest.log、记忆库等）。
-//   默认 public 会让 level-0 群成员经聊天读到私密数据 → 收敛为 sensitive(级 1)：
-//   挡住 level-0，但保留「等级 1 只读、不写/不 exec」的粒度，且读不弹确认。
-//   写删类保持 restricted + confirm（等级 2 + 意图确认），不被本批下调。
+// file 工具的权限声明：
+//   读文件/内容 = 信息暴露向量（可读跨会话日志 data:/latest.log、记忆库等）。文件工具碰本机，普通门槛只限 owner，
+//   范围内门槛 0（判定接上之后，档位把读写限在围栏内、动作又在围栏内时用它）。读不弹确认，写删类要确认。
 // ════════════════════════════════════════════════════════════
 
 function captureFileTools(): Record<string, Omit<RegisteredTool, 'pluginName'>> {
@@ -31,23 +29,18 @@ function captureFileTools(): Record<string, Omit<RegisteredTool, 'pluginName'>> 
   return tools;
 }
 
-describe('file 读类能力闸（sensitive 级 1）', () => {
-  it('读/枚举类挂 sensitive：file_read/list/search/tree/info', () => {
+describe('file 工具的权限声明：只限 owner、范围内 0 级', () => {
+  it('读/枚举类不确认：file_read/list/search/tree/info', () => {
     const tools = captureFileTools();
     for (const name of ['file_read', 'file_list', 'file_search', 'file_tree', 'file_info']) {
-      expect(tools[name], `${name} 未注册`).toBeDefined();
-      expect(tools[name].risk, `${name} 应为 sensitive(挡 level-0)`).toBe('sensitive');
-      // 读不弹确认（sensitive 展开无 confirm）
-      expect(tools[name].confirm).toBeUndefined();
+      expect(tools[name]?.policy, name).toEqual({ level: 'owner', inScope: 0, confirm: false });
     }
   });
 
-  it('写删类保持 restricted + confirm，不被下调', () => {
+  it('写删类要确认（接上判定的那一步再删）：file_write/edit/append/delete', () => {
     const tools = captureFileTools();
     for (const name of ['file_write', 'file_edit', 'file_append', 'file_delete']) {
-      expect(tools[name], `${name} 未注册`).toBeDefined();
-      expect(tools[name].visibility, `${name} 应保持 restricted`).toBe('restricted');
-      expect(tools[name].confirm, `${name} 应保持 session 确认`).toBe('session');
+      expect(tools[name]?.policy, name).toEqual({ level: 'owner', inScope: 0, confirm: true });
     }
   });
 });

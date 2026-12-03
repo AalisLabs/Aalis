@@ -21,9 +21,9 @@ export default defineLocale<Source>()({
   enabledDescription: 'Turn off to skip this server for now without deleting the whole entry.',
   visibilityLabel: 'Tool level',
   visibilityDescription:
-    'Level of all tools of this server. auto follows the annotations the tools declare: read-only ones are sensitive (level 1), the rest restricted (level 2).',
+    "The threshold of all tools of this server. auto follows the annotations the tools report: read-only ones are level 1, the rest level 2. Whatever the level, calls need the owner's confirmation, which can be turned off per tool on the permissions page.",
   visibilityAuto: 'auto (by annotations)',
-  visibilityPublic: 'public (level 0, open to everyone)',
+  visibilityPublic: 'public (level 0)',
   visibilitySensitive: 'sensitive (level 1)',
   visibilityRestricted: 'restricted (level 2)',
   connectFailedTitle: 'Cannot connect to MCP server “{id}”',

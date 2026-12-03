@@ -8,7 +8,7 @@
 // - inline DSL 声明位置参数：'memory.set <key:string> [value:text]'
 // - 位置参数作为 handler 形参传入：(argv, key, value) => ...
 
-import type { CapabilityConfirm, CapabilityRisk, CapabilityVisibility, ExecutionGuard } from '@aalis/api-authority';
+import type { ExecutionGuard, OperationPolicy, UserIdentity } from '@aalis/api-authority';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 
@@ -18,8 +18,12 @@ import type { TextRef } from '@aalis/schema-i18n';
 export interface CommandArgv {
   session: {
     sessionId: string;
+    /** 会话的平台（指令所在的那条消息的平台），回话按它 */
     platform: string;
+    /** 物理发言者（注入的指令没有） */
     userId?: string;
+    /** 这条指令的授权身份：人亲手敲的是发言者，注入的是建立它的人；按身份判的（是不是 owner、查谁的等级）读它 */
+    actor: UserIdentity;
     /** 平台类型名（透传自 IncomingMessage.sessionType） */
     sessionType?: string;
     /** 原始输入文本（含前缀） */
@@ -81,14 +85,16 @@ export interface OptionSpec {
 
 // ===== 命令元数据 =====
 
+/** 指令的权限声明：门槛与要不要确认（指令没有范围内门槛） */
+export type CommandPolicy = Omit<OperationPolicy, 'inScope'>;
+
 /** 注册时的元数据 */
 export interface CommandMeta {
-  /** 主能力默认可见性（轴 A；缺省 public）；restricted 须被 owner/委托授予。子命令继承父分组声明 */
-  visibility?: CapabilityVisibility;
-  /** 确认要求（轴 B，与 visibility 正交、owner 也生效）：'session'/'always'；缺省=不确认。子命令继承父声明 */
-  confirm?: CapabilityConfirm;
-  /** 风险等级（声明糖）：展开为 (visibility, confirm) 默认；显式 visibility/confirm 覆盖 */
-  risk?: CapabilityRisk;
+  /**
+   * 权限声明。点路径上各节点（含同名的几层）写了的取最严：门槛取高、要确认的取要；没写的节点按路径上写了的，一路都没写的
+   * 按 api-authority 的 UNDECLARED_POLICY（2 级、要确认）
+   */
+  policy?: CommandPolicy;
   /** 自定义 usage 文本：用户照着敲的写法，不翻译 */
   usage?: string;
   /** 示例：同 usage，不翻译 */
@@ -103,12 +109,8 @@ export interface Command {
   pluginName: string;
   /** 说明；自动分组节点为派生的「… 命令组」 */
   description: string | TextRef;
-  /** 主能力默认可见性（缺省 public）；可被 authority 配置的 authorityOverrides 调整 */
-  visibility: CapabilityVisibility;
-  /** 生效确认要求（轴 B，含从父分组继承）；缺省=不确认 */
-  confirm?: CapabilityConfirm;
-  /** 原始风险声明（透传，含沿点路径继承）；供 authority 派生最低等级：safe 0、sensitive 1、dangerous 2 */
-  risk?: CapabilityRisk;
+  /** 生效的权限声明（点路径上取最严，见 {@link CommandMeta.policy}）；owner 在权限配置里改的不在这里 */
+  policy: CommandPolicy;
   positionalArgs: PositionalArgSpec[];
   options: OptionSpec[];
   usage?: string;
@@ -122,14 +124,18 @@ export interface Command {
 /** 命令服务消费方（CLI / 适配器）传入的执行输入 */
 export interface ExecutionInput {
   sessionId: string;
+  /** 会话的平台（指令所在的那条消息的平台） */
   platform: string;
+  /** 物理发言者（注入的没有） */
   userId?: string;
+  /** 授权身份（api-authority 的 actorOf）：守卫按它裁决，帮助按它过滤 */
+  actor: UserIdentity;
   /** 平台类型名（透传自 IncomingMessage.sessionType） */
   sessionType?: string;
   args: string[];
   raw: string;
   /**
-   * 跳过指令声明的确认（confirm 为 always 的照常确认）；authorize 仍然生效。
+   * 跳过指令要的确认；authorize 仍然生效。
    *
    * 供没人可问的受信任来源使用：定时任务触发的指令（owner 建任务时已经授权，身份是创建时固化的 actor）。
    * **不**绕过 authorize（防提权）。

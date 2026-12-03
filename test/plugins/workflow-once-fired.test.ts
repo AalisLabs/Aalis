@@ -79,6 +79,7 @@ describe('workflow once 触发器只触发一次（真 fs 持久化）', () => {
         calls++;
         return { content: 'ok' };
       },
+      policy: { level: 0, confirm: false },
     });
     await app.plugin(workflowPlugin, { enableTools: false });
     // 插件停在 pending（required 依赖缺席）时会让整条用例悄悄空转，装载后当场判死

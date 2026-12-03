@@ -473,6 +473,26 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 行为变化：同平台内不分群与私聊，范围是同平台时，群里的一轮能取同平台别的群与任何一对一窗口（别人的私聊、owner 与她的私聊）里的东西，谁能让她去取由各工具自己的门槛管；跨会话历史的被动注入不再略过私聊，范围允许的会话都带；同一平台的几个机器人账号之间不再隔开。`onebot_recall_self` 同样只按范围判目标会话：开了 `onebot-group` 分组的群里，群成员能让她撤回同平台任何私聊里她最近发的消息，结果带回那几条的预览。IM 房间在同平台档下照旧取不到 WebUI、终端的会话；范围是全部时，取 owner 的 WebUI、终端与项目会话不再另要开关。WebUI 会话之间、终端会话之间（含项目会话与它们的子任务）默认互相取得到，跨会话历史的被动注入从不带变成也带。向量记忆的召回与关系图照旧不经这条规则。
 - @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/plugin-memory-history、@aalis/plugin-image-sender、@aalis/plugin-media、@aalis/api-media：取别的会话的判定不再用到身份，工具照旧经工具调用上下文的 `approveFor` 交出（`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_recall_self`、`onebot_get_forward_msg`、`send_attachment`、`analyze_image`）；`recent_messages` 与被动注入同一种判法。`mediaScopeOf` 里本机文件那一半照旧按授权身份判。给模型的工具说明里「默认不读别人的私聊」改为「默认同平台」，`send_attachment`、`analyze_image` 的说明与过不了判据时的回话里「取用范围与开关」改为「取用范围」。
 
+### 权限声明：门槛与确认
+
+每个工具与指令声明门槛（等级数，或只有 owner）与要不要确认；工具另可声明范围内门槛（动作落在会话的围栏内时改用它，由判定得出；判定不在时按普通门槛，眼下还没有判定，一律按普通门槛）。没写声明的按 2 级、要确认，原先按 0 级、不确认。风险档、可见性、确认的两个取值与免确认清单都删掉。
+
+- @aalis/api-authority（破坏性）：删 `CapabilityVisibility`、`CapabilityConfirm`、`CapabilityRisk`、`CapabilityPolicyDecl`、`RISK_DEFAULTS`、`capabilityMinLevel`、`riskDefaults`、`resolveCapabilityPolicy`、`RESTRICTED_LEVEL`。加 `Threshold`（等级数或 `'owner'`）、`OperationPolicy`（`level`、可选的 `inScope`、`confirm`）、`UNDECLARED_POLICY`（2 级、要确认）与 `thresholdRank`（只有 owner 排在任何等级之上）。`ExecutionGuardContext` 的 `visibility`、`risk`、`confirm` 换成 `policy`（插件声明的值）；`AuthorizeRequest` 的 `visibility`、`risk`、`minLevel` 换成 `level: Threshold`；`meetsLevel` 收 `Threshold`。宿主配置 `authorityOverrides` 每项由一个数换成 `{ level?, inScope?, confirm? }`：写了的项代替插件的声明，没写的照声明，写坏的项不算；确认的覆盖不分人、对所有会话生效。删宿主配置 `confirmOverrides` 与 `restrictedPolicy`（免确认白名单、它的通配与时长）。
+- @aalis/api-tools（破坏性）：`RegisteredTool` 的 `visibility`、`risk`、`confirm` 换成 `policy?: OperationPolicy`；`getAll()` 交出的每个工具带生效前的声明 `policy`（没写的按 `UNDECLARED_POLICY`），不再带那三个字段。
+- @aalis/api-commands（破坏性）：`CommandMeta` 的 `visibility`、`risk`、`confirm` 换成 `policy?: CommandPolicy`（`level`、`confirm`，指令没有范围内门槛）；点路径上各层写了的取最严（门槛取高、确认取或），一路都没写的按 `UNDECLARED_POLICY`，`Command.policy` 是取完的结果。`ExecutionInput` 加必填的 `actor`（授权身份），`platform`、`userId` 改为会话的平台与物理发言者，原先是授权身份的；`CommandArgv.session` 同加 `actor`。
+- @aalis/plugin-authority（破坏性）：守卫按插件的声明叠上 `authorityOverrides` 判：门槛不够的拒；要确认的工具出只有 owner 能批的审批卡，指令当面问发出者，注入的指令问不到就拒；`skipConfirm` 只在授权身份是 owner 时免确认。权限页「操作门槛」按插件分组，详情列插件的声明与生效的声明（普通门槛、范围内门槛、确认），每个操作只改得了它生效的项（工具改普通门槛、范围内门槛与确认，指令改门槛与确认，设置项只改门槛）、留空按插件的声明，整组设门槛只改普通门槛；「禁用与免确认」标签改名「禁用」，只管 `deniedCapabilities`。`/level`、`/perm` 声明只有 owner，别人敲的拒绝语随守卫，原先是「只有 owner 可管理权限」。
+- @aalis/plugin-tools、@aalis/plugin-commands（破坏性）：没写声明的工具与指令按 2 级、要确认，没有权限插件时按失败关闭拒绝。`/shutdown`、`/restart` 先说的那一句发到会话自己的平台，原先发到执行身份的平台（注入的指令两者不同时发不进会话）。
+- 行为变化（破坏性）：第一方的工具与指令逐个写明声明，照原先的生效值，下面几组除外：
+  - 碰本机的工具普通门槛只有 owner：读写文件（`file_*`、`cd`）、`exec`、office 的读写（各 `*_save`、`doc_add_image`、`ppt_add_image`、`pdf_convert`）、`send_attachment`、`analyze_image` 另有范围内门槛 0；`http_download`、`env_get`、`run_python`、`run_javascript`、技能的写入与删除（`skill_create`、`skill_update`、`skill_add_file`、`skill_delete`、`skill_remove_file`）、`workflow_define`、`mcp_set_server_enabled` 没有。原先 `cd`、office、`send_attachment`、`analyze_image` 0 级，文件的读与枚举、技能的写入 1 级，文件的写、`exec`、下载、读环境变量、跑代码、技能的删除、工作流定义、开关 MCP 服务器 2 级。确认照原先的。
+  - 子任务的建、追问、删、改设置，工作流的定义、跑、删，定时任务的建、删、停、启，`background_stop`：只有 owner、要确认，原先 2 级、要确认。
+  - `http_request`、`system_info`：2 级、不确认，原先 0 级。
+  - 取别的会话的工具普通门槛只有 owner，范围内门槛：`session_get_history`、`onebot_get_session_history`、`recent_messages`、`memory_recall` 1，`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 0；原先只有一个门槛，前四个里 `onebot_get_session_history` 0 级、其余 1 级，后三个 0 级。
+  - `/dir add`、`/dir rm` 只有 owner，原先 2 级。
+- @aalis/plugin-mcp-client（破坏性）：桥接进来的工具按服务器配的档次换算成门槛（`public` 0、`sensitive` 1、`restricted` 2、`auto` 按注解：自称只读且没有破坏提示 1，否则 2），一律要确认，owner 可在权限页逐个关掉；原先只有门槛、不确认。配置的档次字段仍叫 `visibility`。
+- @aalis/plugin-mcp-server（破坏性）：配置 `allowRestricted` 换成 `maxLevel`（整数，不小于 0，缺省 0）：普通门槛是数且不高于它的工具才暴露，只有 owner 的一律不暴露。缺省时暴露的仍是 0 级的工具；原先 `allowRestricted` 为真时全部暴露，现在碰本机的工具不再暴露。
+- @aalis/plugin-agent、@aalis/plugin-reach、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-maimai：`/stop`、`/mode` 写设置的身份、`/profile` 与 `/profile clear` 的「自己」、`/relation forget-me`、`/maimai` 认绑定的「你」都按指令的授权身份。按平台取的设置层（`/session`、`/mode` 列出的值）与 `/profile forget` 里不带平台的目标按会话的平台，原先按授权身份的平台（注入的指令两者可能不同）。
+- create-aalis-plugin：生成的工具与指令示例都写 `policy: { level: 0, confirm: false }`（谁都能用、不确认；没写的会按 2 级、要确认）。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

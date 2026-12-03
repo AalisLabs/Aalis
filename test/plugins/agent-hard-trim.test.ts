@@ -126,6 +126,7 @@ async function boot(
           function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },
         },
         handler,
+        policy: { level: 0, confirm: false },
       }),
     /** 一块落在头部 system 区末尾的注入块（同摘要的锚位） */
     headBlock: (text: string) =>

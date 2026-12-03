@@ -1,9 +1,9 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExecutionGuardContext } from '../../packages/api-authority/src/index.js';
-import { commands } from '../../packages/api-commands/src/index.js';
+import type { ExecutionGuardContext, OperationPolicy } from '../../packages/api-authority/src/index.js';
+import { type CommandPolicy, commands } from '../../packages/api-commands/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
@@ -21,42 +21,39 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // 没有执行守卫（未装 plugin-authority）时 tools / commands 两处同一口径 fail-closed：
-// 等同人人都是默认等级、没人能确认。曾经整段跳过校验——restricted、声明 confirm、
-// 高 risk 的能力零鉴权直接执行。
-//   - 需要更高等级（restricted / risk 非 safe，risk 遮蔽 visibility）→ 拒绝并点名缺权限插件
-//   - 声明了 confirm → 拒绝（没人能确认）
-//   - 默认等级可用且无需确认 → 照常执行
+// 等同人人都是默认等级、没人能确认。曾经整段跳过校验——门槛高于默认等级、要确认的能力零鉴权直接执行。
+//   - 普通门槛高于默认等级（含只有 owner、没写声明按 2 级）→ 拒绝并点名缺权限插件；范围内门槛不看（判定不在）
+//   - 要确认（含没写声明的）→ 拒绝（没人能确认）
+//   - 门槛不高于默认等级且不确认 → 照常执行
 // 注入守卫后一切交给守卫裁决，放行即执行；摘掉守卫（权限插件停用）退回 fail-closed。
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
 
-type Policy = Pick<RegisteredTool, 'visibility' | 'confirm' | 'risk'>;
-
-/** 被拒（守卫缺席）的情形：name → 声明 */
-const DENIED: Record<string, Policy> = {
-  restricted: { visibility: 'restricted' },
-  sensitive: { risk: 'sensitive' },
-  dangerous: { risk: 'dangerous' },
-  // risk 遮蔽 visibility：显式 public 也挡不住 sensitive 的等级要求
-  'sensitive-public': { risk: 'sensitive', visibility: 'public' },
-  'confirm-only': { confirm: 'session' },
-  'safe-confirm': { risk: 'safe', confirm: 'always' },
+/** 被拒（守卫缺席）的情形：name → 声明（undefined 即没写） */
+const DENIED: Record<string, CommandPolicy | undefined> = {
+  'level-1': { level: 1, confirm: false },
+  owner: { level: 'owner', confirm: false },
+  'confirm-only': { level: 0, confirm: true },
+  undeclared: undefined,
+};
+/** 工具另有一种：范围内门槛 0、普通门槛只有 owner 的，判定不在时按普通门槛 */
+const DENIED_TOOLS: Record<string, OperationPolicy | undefined> = {
+  ...DENIED,
+  'owner-in-scope-0': { level: 'owner', inScope: 0, confirm: false },
 };
 /** 照常执行的情形 */
-const ALLOWED: Record<string, Policy> = {
-  plain: {},
-  public: { visibility: 'public' },
-  safe: { risk: 'safe' },
+const ALLOWED: Record<string, CommandPolicy> = {
+  'level-0': { level: 0, confirm: false },
 };
 
 function toolRegistry(): { registry: ToolRegistry; ran: string[] } {
   const registry = makeToolRegistry(silent);
   const ran: string[] = [];
-  for (const [name, policy] of Object.entries({ ...DENIED, ...ALLOWED })) {
+  for (const [name, policy] of Object.entries({ ...DENIED_TOOLS, ...ALLOWED })) {
     registry.register(
       {
-        ...policy,
+        ...(policy && { policy }),
         definition: {
           type: 'function',
           function: { name, description: name, parameters: { type: 'object', properties: {} } },
@@ -77,7 +74,7 @@ function commandRegistry(): { registry: CommandRegistry; ran: string[] } {
   const registry = new CommandRegistry(silent, ref(), ref());
   const ran: string[] = [];
   for (const [name, policy] of Object.entries({ ...DENIED, ...ALLOWED })) {
-    registry.command(name, name, policy).action(async () => {
+    registry.command(name, name, policy && { policy }).action(async () => {
       ran.push(name);
       return 'ok';
     });
@@ -85,12 +82,19 @@ function commandRegistry(): { registry: CommandRegistry; ran: string[] } {
   return { registry, ran };
 }
 
-const cmdInput = { sessionId: 's', platform: 'test', userId: 'u', args: [], raw: '' };
+const cmdInput = {
+  sessionId: 's',
+  platform: 'test',
+  userId: 'u',
+  actor: { platform: 'test', userId: 'u' },
+  args: [],
+  raw: '',
+};
 
 describe('tools：没有守卫时 fail-closed', () => {
   it('需要更高等级或需要确认的工具被拒，提示缺权限插件；handler 不执行', async () => {
     const { registry, ran } = toolRegistry();
-    for (const name of Object.keys(DENIED)) {
+    for (const name of Object.keys(DENIED_TOOLS)) {
       const out = await registry.execute(name, {}, toolRequest({ sessionId: 's' }));
       expect(JSON.parse(out.content).error, name).toContain('@aalis/plugin-authority');
     }
@@ -112,18 +116,18 @@ describe('tools：没有守卫时 fail-closed', () => {
       seen.push(ctx);
       return { ok: true };
     });
-    for (const name of Object.keys(DENIED)) {
+    for (const name of Object.keys(DENIED_TOOLS)) {
       expect((await registry.execute(name, {}, toolRequest({ sessionId: 's' }))).content, name).toBe('ok');
     }
-    expect(ran).toEqual(Object.keys(DENIED));
-    expect(seen.map(c => c.name)).toEqual(Object.keys(DENIED));
+    expect(ran).toEqual(Object.keys(DENIED_TOOLS));
+    expect(seen.map(c => c.name)).toEqual(Object.keys(DENIED_TOOLS));
   });
 
   it('摘掉守卫后退回 fail-closed', async () => {
     const { registry, ran } = toolRegistry();
     registry.setExecutionGuard(async () => ({ ok: true }));
     registry.setExecutionGuard(undefined);
-    const out = await registry.execute('restricted', {}, toolRequest({ sessionId: 's' }));
+    const out = await registry.execute('level-1', {}, toolRequest({ sessionId: 's' }));
     expect(JSON.parse(out.content).error).toContain('@aalis/plugin-authority');
     expect(ran).toEqual([]);
   });
@@ -132,6 +136,7 @@ describe('tools：没有守卫时 fail-closed', () => {
     const registry = makeToolRegistry(silent);
     registry.register(
       {
+        policy: { level: 0, confirm: false },
         definition: {
           type: 'function',
           function: { name: 'take', description: 'take', parameters: { type: 'object', properties: {} } },
@@ -171,11 +176,11 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
     expect(ran).toEqual(Object.keys(ALLOWED));
   });
 
-  it('restricted 父分组下的子指令按整条路径取严：同样被拒', async () => {
+  it('门槛 2 的父分组下写了 0 级的子指令按整条路径取严：同样被拒', async () => {
     const registry = new CommandRegistry(silent, ref(), ref());
     let ran = false;
-    registry.command('admin', '管理', { visibility: 'restricted' });
-    registry.command('admin.ping', 'ping').action(async () => {
+    registry.command('admin', '管理', { policy: { level: 2, confirm: false } });
+    registry.command('admin.ping', 'ping', { policy: { level: 0, confirm: false } }).action(async () => {
       ran = true;
       return 'pong';
     });
@@ -196,7 +201,7 @@ describe('commands：没有守卫时 fail-closed（与 tools 同口径）', () =
     const { registry, ran } = commandRegistry();
     registry.setExecutionGuard(async () => ({ ok: true }));
     registry.setExecutionGuard(undefined);
-    expect(await registry.execute('restricted', cmdInput)).toContain('@aalis/plugin-authority');
+    expect(await registry.execute('level-1', cmdInput)).toContain('@aalis/plugin-authority');
     expect(ran).toEqual([]);
   });
 });
@@ -207,7 +212,7 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     for (const app of apps.splice(0)) await app.stop();
   });
 
-  it('owner 停用前能用受限的工具与指令，停用后两处都按 fail-closed 拒绝', async () => {
+  it('owner 停用前能用门槛 2 的工具与指令，停用后两处都按 fail-closed 拒绝', async () => {
     const { app } = hostedApp();
     apps.push(app);
     await registerHubs(app);
@@ -218,17 +223,23 @@ describe('停用权限插件：它注入 tools 与 commands 的守卫随之摘�
     }
     const host = app.bind({ tools, commands });
     host.tools.use.register({
-      visibility: 'restricted',
+      policy: { level: 2, confirm: false },
       definition: {
         type: 'function',
         function: { name: 'restricted', description: '受限', parameters: { type: 'object', properties: {} } },
       },
       handler: async () => 'ok',
     });
-    host.commands.use.command('restricted', '受限', { visibility: 'restricted' }).action(async () => 'ok');
+    host.commands.use.command('restricted', '受限', { policy: { level: 2, confirm: false } }).action(async () => 'ok');
     const owner = { sessionId: 'webui:s1', platform: 'webui', userId: 'console' };
     const callTool = async () => (await host.tools.use.execute('restricted', {}, toolRequest(owner))).content;
-    const runCommand = () => host.commands.use.execute('restricted', { ...owner, args: [], raw: '' });
+    const runCommand = () =>
+      host.commands.use.execute('restricted', {
+        ...owner,
+        actor: { platform: 'webui', userId: 'console' },
+        args: [],
+        raw: '',
+      });
     expect(await callTool()).toBe('ok');
     expect(await runCommand()).toBe('ok');
 

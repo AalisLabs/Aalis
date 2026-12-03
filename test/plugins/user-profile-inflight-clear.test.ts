@@ -50,7 +50,16 @@ function captureCommands() {
       const handler = handlers.get(name);
       if (!handler) throw new Error(`指令未注册：${name}`);
       return handler(
-        { session: { sessionId: SESSION, platform: 'onebot', userId: 'admin-1', raw: '' }, options: {} },
+        {
+          session: {
+            sessionId: SESSION,
+            platform: 'onebot',
+            userId: 'admin-1',
+            actor: { platform: 'onebot', userId: 'admin-1' },
+            raw: '',
+          },
+          options: {},
+        },
         ...args,
       );
     },

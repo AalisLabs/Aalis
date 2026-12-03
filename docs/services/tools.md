@@ -40,9 +40,7 @@ export interface RegisteredTool {
   definition: ToolDefinition;
   handler: (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
   pluginName: string;
-  visibility?: CapabilityVisibility;
-  confirm?: CapabilityConfirm;
-  risk?: CapabilityRisk;
+  policy?: OperationPolicy; // 权限声明，见 api-authority
   groups?: string[];
   display?: ToolDisplay;
   background?: { yieldSeconds?: number };
@@ -70,7 +68,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 
 `background` 声明工具可以转后台（响应 `signal`、晚些拿到结果仍有意义）：执行器给它的参数表补 `runInBackground` 与 `waitSeconds`，在前台等满让出时限还没结束就登记成后台任务、先回给模型，结束时通知发起它的会话（见 [api-tools](../api/api-tools.md#可转后台)、[plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）。
 
-`handler` 返回字符串即纯文本结果；需要把图片交给主模型亲眼看时返回 `ToolExecutionResult`（`{ content, images? }`）。`risk` 是糖：`safe→{public}`、`sensitive→{restricted}`、`dangerous→{restricted, confirm:'session'}`；显式字段覆盖推导；全缺省 → `public`。
+`handler` 返回字符串即纯文本结果；需要把图片交给主模型亲眼看时返回 `ToolExecutionResult`（`{ content, images? }`）。`policy` 是权限声明（`{ level, inScope?, confirm }`，见 [api-authority](../api/api-authority.md#权限声明)），没写的按 `UNDECLARED_POLICY`（2 级、要确认）。
 
 ### 2.3 服务接口 `ToolService`
 
@@ -78,7 +76,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给�
 register(tool: Omit<RegisteredTool, 'pluginName'>, contextId: string, seat: string): () => void;
 getDefinitions(filter?: { groups?: string[] }): ToolDefinition[];
 getSummaries(filter?: { groups?: string[] }): ToolSummary[];
-getAll(): Array<{ name; description; pluginName; visibility; confirm?; risk?; groups? }>;
+getAll(): Array<{ name; description; pluginName; policy; groups? }>;
 execute(toolName, args, callCtx: ToolCallRequest): Promise<ToolExecutionResult>;
 setExecutionGuard(guard: ExecutionGuard | undefined): void; // 传 undefined 摘掉，退回 fail-closed
 registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void;
@@ -88,6 +86,9 @@ getGroups(): ToolGroupInfo[];
 插件侧不要自己传 `contextId` 与 `seat`（登记方的位次，门面填；同名工具位次靠前的那条生效）。`getDefinitions`/`getSummaries`：**不传 `groups` 时只返回「无分组」的通用工具**；`'*'` 表示全部分组。
 
 **执行面过同一道闸**：`execute` 在调用方给了 `enabledGroups` 时按同样判据校验。
+
+工具分组只管这个会话里有没有这类工具，不管谁能用：谁能用看工具的门槛与确认。聊天平台的会话默认一组不开（见
+[plugin-tools](../plugins/plugin-tools.md)），隔离档的群要用文件与命令工具，owner 给它开 `system` 组。
 
 可见的工具里有可转后台的时，列举与执行连同参考实现自带的四个后台任务工具（`background_list`、`background_output`、`background_wait`、`background_stop`）；`getAll()` 在登记了可转后台的工具时列出它们。
 
@@ -121,7 +122,7 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 - `plugin-agent` —— 先看 `tools.present`，再 `tools.use.getDefinitions(...)` / `tools.use.execute(...)`
 - `plugin-authority` —— `tools.follow(svc => { svc.setExecutionGuard(guard); return () => svc.setExecutionGuard(undefined); })` 注入权限守卫，停用时摘掉
 - `plugin-mcp-server` —— `uses: { tools }` required
-- WebUI 经 `getAll()` 列工具+可见性
+- WebUI 经 `getAll()` 列工具，权限页经它列工具的权限声明
 
 ## 4. 写一个工具提供者
 
@@ -149,6 +150,7 @@ export default definePlugin({
           },
         },
       },
+      policy: { level: 0, confirm: false }, // 只读、不涉隐私：谁都能用，不确认
       handler: async args => JSON.stringify({ echo: String(args.text ?? '') }),
     });
   },
@@ -174,16 +176,16 @@ const result = tools.present
 
 ## 6. 能力 / 风险 → 影响
 
-工具是受 authority 管的「能力」，`tool:<name>` 即其 capability id。两条正交轴：可见性与确认。`risk` 是糖。`getAll()` **原样透传 `risk`**。
+工具是受 authority 管的「能力」，`tool:<name>` 即其 capability id。两条正交轴：门槛与确认，都写在权限声明 `policy` 里。`getAll()` 交出的 `policy` 已按 `UNDECLARED_POLICY` 补上，不含 owner 在权限配置里的覆盖。
 
-**提供者必须遵守**：写/删/越权读/外发类工具都要声明 `risk` 或显式 `visibility/confirm`。外发网络走 `safeFetch`。访问文件系统只走 storage URI。
+**提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`，写/删/执行类要确认（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。外发网络走 `safeFetch`。访问文件系统只走 storage URI。
 
-**执行守卫链路**：`execute` 先展开 `(visibility, confirm)`，若已注入 guard 则把调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号）交给它。需要确认的工具调用由守卫请 owner 审批，这一轮的授权身份是 owner（人亲手发起，含它的续做与子任务，不论在哪个会话）才能产生审批；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
+**执行守卫链路**：`execute` 先取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号）交给守卫。需要确认的工具调用由守卫请 owner 审批，这一轮的授权身份是 owner（人亲手发起，含它的续做与子任务，不论在哪个会话）才能产生审批；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
 
 ## 7. 注意事项
 
-- **守卫缺失 = fail-closed（拒绝）**：若 `plugin-authority` 未加载，参考实现等同所有人都是默认等级、没人能确认——需要更高等级（restricted 或 risk 为 sensitive / dangerous）或声明了 `confirm` 的工具一律拒绝并提示缺少权限插件，默认等级可用且无需确认的工具照常执行。
-- **`http_download`** 现为 `restricted + confirm:'session'`。新写下载/上传类工具照此挂闸。
+- **守卫缺失 = fail-closed（拒绝）**：若 `plugin-authority` 未加载，参考实现等同所有人都是默认等级、没人能确认——普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，默认等级可用且无需确认的工具照常执行。
+- **`http_download`** 只有 owner、要确认（`{ level: 'owner', confirm: true }`）。新写下载/上传类工具照此挂闸。
 - **`file_read` 的 `allowedRoots`** 默认 `['workspace', 'tmp']`，配置可设 `["*"]`。
 - **重名的几条都留着，位次靠前的那条生效**（见 [plugin-tools](../plugins/plugin-tools.md)）。应选用带前缀的工具名。
 - **参数校验是「轻量」级**：只查 `required` 缺失 + （仅当 `additionalProperties:false` 时）未知键。

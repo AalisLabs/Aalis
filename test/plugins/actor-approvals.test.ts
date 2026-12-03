@@ -22,10 +22,12 @@ const L0 = { platform: 'onebot', userId: '30000' };
 const L1 = { platform: 'onebot', userId: '30001' };
 
 /** 门槛 1 的探针；声明了确认的探针与它可转后台的一份；处理函数里调 approveFor 的探针 */
-const SENSITIVE = 'zz_sensitive_probe';
+const LEVEL_1 = 'zz_level1_probe';
 const CONFIRM = 'zz_confirm_probe';
 const BG_CONFIRM = 'zz_bg_confirm_probe';
 const TAKE = 'zz_take_probe';
+/** 声明了确认的两个探针的权限声明：0 级、要确认 */
+const CONFIRMED = { level: 0, confirm: true } as const;
 
 type Identity = { platform: string; userId: string };
 
@@ -64,10 +66,10 @@ async function setup() {
     const verdict = await ctx.approveFor(who => check(who));
     return verdict.ok ? 'taken' : `refused: ${String(verdict.reason)}`;
   };
-  probe(SENSITIVE, { risk: 'sensitive' });
-  probe(CONFIRM, { confirm: 'session' });
-  probe(BG_CONFIRM, { confirm: 'session', background: {} });
-  probe(TAKE, {}, take);
+  probe(LEVEL_1, { policy: { level: 1, confirm: false } });
+  probe(CONFIRM, { policy: CONFIRMED });
+  probe(BG_CONFIRM, { policy: CONFIRMED, background: {} });
+  probe(TAKE, { policy: { level: 0, confirm: false } }, take);
 
   // 结束通知：转到后台的调用结束时注入的宿主通知
   const notices: IncomingMessage[] = [];
@@ -76,7 +78,7 @@ async function setup() {
   });
 
   /** 按 agent 工具循环的填法在 ROOM 里替这一轮的授权身份调一次 */
-  const call = (actor: Identity, name = SENSITIVE, args: Record<string, unknown> = {}) =>
+  const call = (actor: Identity, name = LEVEL_1, args: Record<string, unknown> = {}) =>
     s.execute(name, args, { sessionId: ROOM, platform: 'onebot', actor });
   const answerOnWebui = (...answer: Parameters<typeof answerOf>) =>
     s.conn.call('approval/respond', answerOf(...answer));
@@ -104,7 +106,7 @@ describe('执行守卫只判这一轮的授权身份', () => {
   it('这个人做不了：0 级群友调门槛 1 的工具，拒，原因是他自己等级不够的那一句；不出审批，群窗口里能做这件事的人也收不到', async () => {
     const s = await setup();
     const window = s.attend(L1, { window: ROOM });
-    expect(JSON.parse(await s.call(L0))).toEqual({ error: `权限不足："tool:${SENSITIVE}" 需等级 1（当前 0）` });
+    expect(JSON.parse(await s.call(L0))).toEqual({ error: `权限不足："tool:${LEVEL_1}" 需等级 1（当前 0）` });
     expect(window.requested).toEqual([]);
     expect(s.webuiCards()).toEqual([]);
     expect(s.seen).toEqual([]);

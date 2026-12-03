@@ -113,6 +113,7 @@ export function registerSymbolicTools(tools: BoundTools, lifecycle: Pick<Lifecyc
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: (args, ctx) => compute(args, ctx.signal),
   });
 }

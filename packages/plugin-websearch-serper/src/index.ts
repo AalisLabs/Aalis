@@ -350,6 +350,7 @@ function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const query = args.query as string;
       const numResults = Math.min(10, Math.max(1, (args.numResults as number) ?? cfg.defaultNumResults));
@@ -414,6 +415,7 @@ function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (args, callCtx) => {
       const query = args.query as string;
       const numResults = Math.min(10, Math.max(1, (args.numResults as number) ?? cfg.defaultNumResults));

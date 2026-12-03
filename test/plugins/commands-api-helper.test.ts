@@ -26,6 +26,9 @@ import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
+/** 测试指令的权限声明：0 级、不确认（没写的按 2 级、要确认，没有守卫时被拒） */
+const OPEN = { level: 0, confirm: false } as const;
+
 // ===== 桩 CommandService =====
 
 interface RegisteredCmd {
@@ -305,13 +308,13 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
     await loadProbe(
       app,
       commandProbe('probe-a', commands => {
-        commands.command('ping', 'A 的 ping').action(async () => 'a');
+        commands.command('ping', 'A 的 ping', { policy: OPEN }).action(async () => 'a');
       }),
     );
     await loadProbe(
       app,
       commandProbe('probe-b', commands => {
-        commands.command('ping', 'B 的 ping').action(async () => 'b');
+        commands.command('ping', 'B 的 ping', { policy: OPEN }).action(async () => 'b');
       }),
     );
 
@@ -335,10 +338,10 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
     await loadProbe(
       app,
       commandProbe('probe-a', commands => {
-        commands.command('ping', 'A 的 ping').action(async () => 'a');
+        commands.command('ping', 'A 的 ping', { policy: OPEN }).action(async () => 'a');
       }),
     );
-    host.commands.use.command('ping', '根的 ping').action(async () => 'root');
+    host.commands.use.command('ping', '根的 ping', { policy: OPEN }).action(async () => 'root');
     expect(await registry.execute('ping', execInput())).toBe('root');
     await app.stop();
   });
@@ -424,14 +427,14 @@ describe('commands 门面 — 卸载只摘自己那一层（走真 CommandRegist
     await loadProbe(
       app,
       commandProbe('probe-dup', commands => {
-        commands.command('ping', '第一次', { risk: 'dangerous' }).action(async () => 'first');
-        commands.command('ping', '第二次').action(async () => 'second');
+        commands.command('ping', '第一次', { policy: { level: 2, confirm: true } }).action(async () => 'first');
+        commands.command('ping', '第二次', { policy: OPEN }).action(async () => 'second');
       }),
     );
 
     const ping = registry.get('ping');
     expect(ping?.description).toBe('第二次');
-    expect(ping?.risk, '先前那层已撤下，不再参与取最严').toBeUndefined();
+    expect(ping?.policy, '先前那层已撤下，不再参与取最严').toEqual(OPEN);
     await app.stop();
   });
 });
@@ -445,6 +448,7 @@ function execInput(): ExecutionInput {
     sessionId: 's',
     platform: 'test',
     userId: 'u',
+    actor: { platform: 'test', userId: 'u' },
     sessionType: 'private' as const,
   };
 }

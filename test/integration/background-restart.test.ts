@@ -98,6 +98,7 @@ describe('重启之后的后台任务', () => {
           runs.push({ ctx, finish: resolve });
           ctx.signal?.addEventListener('abort', () => resolve(JSON.stringify({ error: '已中止' })), { once: true });
         }),
+      policy: { level: 0, confirm: false },
     });
     const sm = host.sessionManager.use;
     const s = await sm.createSession({ name: 'S' });

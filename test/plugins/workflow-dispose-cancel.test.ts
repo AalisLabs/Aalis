@@ -46,6 +46,7 @@ const tool = (name: string, handler: RegisteredTool['handler']): TestTool => ({
     function: { name, description: name, parameters: { type: 'object', properties: {} } },
   },
   handler,
+  policy: { level: 0, confirm: false },
 });
 
 describe('workflow 拆卸取消在飞 run（真 fs + 真卸载）', () => {

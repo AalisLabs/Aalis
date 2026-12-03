@@ -14,15 +14,7 @@
 // 注：`ToolCall`（assistant 消息携带的调用载荷）位于 @aalis/schema-message，
 // 与 Message 同源同生命周期。本包不依赖 message-api（双向解耦）。
 
-import type {
-  CapabilityConfirm,
-  CapabilityRisk,
-  CapabilityVisibility,
-  ExecutionGuard,
-  InboundTurn,
-  UserIdentity,
-  Verdict,
-} from '@aalis/api-authority';
+import type { ExecutionGuard, InboundTurn, OperationPolicy, UserIdentity, Verdict } from '@aalis/api-authority';
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -165,19 +157,15 @@ export type ToolDisplay =
   | { kind: 'file-change'; fields: { path: string; removed?: string; added?: string } };
 
 /**
- * 已注册的工具：函数声明 + 处理器 + 能力可见性/分组元信息。
+ * 已注册的工具：函数声明 + 处理器 + 权限声明/分组元信息。
  * handler 返回字符串即纯文本结果；需要交图给主模型时返回 {@link ToolExecutionResult}。
  */
 export interface RegisteredTool {
   definition: ToolDefinition;
   handler: (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
   pluginName: string;
-  /** 主能力默认可见性（轴 A；缺省 public）；restricted 要求调用者等级够 */
-  visibility?: CapabilityVisibility;
-  /** 确认要求（轴 B，与 visibility 正交、owner 也生效）：'session'/'always'；缺省=不确认 */
-  confirm?: CapabilityConfirm;
-  /** 风险等级（声明糖）：展开为 (visibility, confirm) 默认；显式 visibility/confirm 覆盖 */
-  risk?: CapabilityRisk;
+  /** 权限声明（门槛与要不要确认）；没写的按 api-authority 的 UNDECLARED_POLICY（2 级、要确认） */
+  policy?: OperationPolicy;
   /** 工具所属分组（用于按平台筛选，未设置时始终可用） */
   groups?: string[];
   /** 工具卡与审批卡上的展示种类 */
@@ -253,12 +241,8 @@ export interface ToolService {
     name: string;
     description: string;
     pluginName: string;
-    /** 主能力默认可见性（缺省 public）；可被 authority 配置的 authorityOverrides 调整 */
-    visibility: CapabilityVisibility;
-    /** 生效确认要求（轴 B）；缺省=不确认 */
-    confirm?: CapabilityConfirm;
-    /** 原始风险声明（透传，供 authority 派生最低等级：safe 0、sensitive 1、dangerous 2） */
-    risk?: CapabilityRisk;
+    /** 权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 在权限配置里改的不在这里 */
+    policy: OperationPolicy;
     groups?: string[];
     display?: ToolDisplay;
   }>;

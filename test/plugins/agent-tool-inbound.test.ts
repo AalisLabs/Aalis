@@ -38,6 +38,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const SESSION = 'test:tool-inbound';
 const PROBE = 'zz_inbound_probe';
+/** 探针工具的权限声明：人人可调、不要确认 */
+const OPEN = { level: 0, confirm: false } as const;
 const probeDefinition = {
   type: 'function' as const,
   function: { name: PROBE, description: '探针', parameters: { type: 'object' as const, properties: {} } },
@@ -81,6 +83,7 @@ async function observedAgentTurn(incoming: IncomingMessage) {
       seen = ctx;
       return 'ok';
     },
+    policy: OPEN,
   });
   const llmBeforeSources: Array<string | undefined> = [];
   const llmBeforeSignals: Array<AbortSignal | undefined> = [];
@@ -190,6 +193,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
         seen = ctx;
         return 'ok';
       },
+      policy: OPEN,
     });
     await app.plugin(workflowPlugin, { enableTools: false });
     await pluginsSettled(app);
@@ -211,7 +215,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
   it('mcp-server 的 CallTool：inbound 为 undefined', async () => {
     let seen: ToolCallContext | undefined;
     const stub = {
-      getAll: () => [{ name: PROBE, description: '探针', pluginName: 'test', visibility: 'public' }],
+      getAll: () => [{ name: PROBE, description: '探针', pluginName: 'test', policy: OPEN }],
       getDefinitions: () => [probeDefinition],
       execute: async (_name: string, _args: Record<string, unknown>, ctx: ToolCallContext) => {
         seen = ctx;
@@ -222,7 +226,7 @@ describe('ToolCallContext.inbound：其他调用方不填写', () => {
       stub as never,
       {
         toolGroups: [],
-        allowRestricted: false,
+        maxLevel: 0,
       },
       'aalis',
     );

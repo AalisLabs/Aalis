@@ -284,6 +284,22 @@ describe('/stop 的判据：注入开的一轮', () => {
     expect(s.outcomes()).toEqual([['<续>', outcome]]);
   });
 
+  it('他建的定时任务注入的 /stop（没有物理发言者）按授权身份认：他说过话的那一轮能停', async () => {
+    const s = await boot();
+    const held = s.model.hold(1);
+    const turn = s.say(DM, '<他的话>');
+    await held.entered;
+    await s.say({ sessionId: DM.sessionId, platform: A.platform }, '/stop', {
+      source: 'scheduler',
+      ownerApproved: true,
+      actor: A,
+    });
+    // 注入的指令回执只记日志、不回发，看这一轮的结局
+    held.release();
+    await turn;
+    expect(s.outcomes()).toEqual([['<他的话>', 'aborted']]);
+  });
+
   it.each([
     ['不带 actor', {}],
     ['带无主体的 actor', { actor: selfInitiatedActor('webui') }],

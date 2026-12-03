@@ -75,7 +75,7 @@ async function serverName(name?: string): Promise<string | undefined> {
     bind: '127.0.0.1',
     token: TOKEN,
     toolGroups: [],
-    allowRestricted: false,
+    maxLevel: 0,
   });
   await pluginsSettled(app);
   const client = new Client({ name: 'zz-test', version: '0.0.1' }, { capabilities: {} });

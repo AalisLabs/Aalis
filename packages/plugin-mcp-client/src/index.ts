@@ -9,13 +9,13 @@
  * - 工具名加前缀 `mcp_<server-id>_<tool-name>` 避免与本地工具冲突
  * - 每个 server 注册一个工具分组 `mcp:<server-id>`
  * - 激活关闭时断开所有 client 连接（lifecycle.onDispose）
- * - 档位按 server 的 visibility 配置（默认 auto，按工具注解分档）
+ * - 工具的门槛按 server 的 visibility 配置（默认 auto，按工具注解定），一律要确认
  * - 连不上的 server 发一条 error 提示（WebUI 的「需要处理」与插件详情），提示归属这次激活：改好配置重载后撤回
  */
 
 import { type HostConfig, hostConfig as hostConfigService } from '@aalis/api-host-config';
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
-import type { BoundTools, ToolDefinition } from '@aalis/api-tools';
+import type { BoundTools, RegisteredTool, ToolDefinition } from '@aalis/api-tools';
 import { takenBackgroundParams, tools as toolsService, wrapUntrustedContent } from '@aalis/api-tools';
 import { type BoundWebui, webuiServer } from '@aalis/api-webui';
 import {
@@ -118,7 +118,7 @@ const configSchema = defineConfig({
 /** 一条 server 配置（parseConfig 解析后的形状） */
 type ServerSpec = ConfigOf<typeof configSchema>['servers'][number];
 
-/** server 级档位：auto 按工具注解分档；其余三档显式覆盖全部工具。 */
+/** server 级档位：auto 按工具注解定门槛；其余三档定下全部工具的门槛。 */
 type McpServerTier = ServerSpec['visibility'];
 
 interface ToolMeta {
@@ -135,24 +135,18 @@ interface ToolMeta {
 }
 
 /**
- * 从 MCP 工具注解推导默认档位，按"是否可能破坏"分档：
- * - 自称只读且无破坏提示 → `risk:'sensitive'`（等级 1，挡 level-0）；
- * - 有破坏提示或未声明 → `visibility:'restricted'`（等级 2）——未知按可破坏算，失败关闭。
- *
- * 两轴必须互斥：capabilityMinLevel 里 risk 会遮蔽 visibility
- * （restricted 若同时带 risk，门槛从 2 反降到 1），故 sensitive 只设 risk、restricted 只设 visibility。
- * 注解是 server 自报的（不可信面），但这里只决定"降到 1 还是 2"，最低也是 1，
- * 严格于旧默认 public（0）。server 配置 visibility 显式指定时优先于注解。
+ * MCP 工具的权限声明：门槛按 server 配置的档位（public 0、sensitive 1、restricted 2）；auto（缺省）按工具注解定，自称只读且
+ * 没有破坏提示的 1 级，其余 2 级（未知按可破坏算，失败关闭）。注解是 server 自报的（不可信面），只决定 1 级还是 2 级。
+ * 远端做什么插件看不见，一律要确认，owner 可在权限页逐个关掉
  */
 export function deriveMcpToolPolicy(
   annotations: ToolMeta['annotations'],
   serverTier?: McpServerTier,
-): { visibility?: 'restricted'; risk?: 'sensitive' } {
-  if (serverTier === 'public') return {};
-  if (serverTier === 'sensitive') return { risk: 'sensitive' };
-  if (serverTier === 'restricted') return { visibility: 'restricted' };
-  if (annotations?.readOnlyHint === true && annotations?.destructiveHint !== true) return { risk: 'sensitive' };
-  return { visibility: 'restricted' };
+): NonNullable<RegisteredTool['policy']> {
+  const readOnly = annotations?.readOnlyHint === true && annotations?.destructiveHint !== true;
+  const level =
+    serverTier === 'public' ? 0 : serverTier === 'sensitive' ? 1 : serverTier === 'restricted' ? 2 : readOnly ? 1 : 2;
+  return { level, confirm: true };
 }
 
 async function run(caps: Caps): Promise<void> {
@@ -228,7 +222,7 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       },
     },
     groups: ['mcp:_meta'],
-    visibility: 'public',
+    policy: { level: 0, confirm: false },
     handler: async () => {
       const list = configured.map((s, i) => ({
         index: i,
@@ -261,8 +255,8 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       },
     },
     groups: ['mcp:_meta'],
-    // 写配置 + 触发重载：受限能力，须被 owner/委托授予。
-    visibility: 'restricted',
+    // 写配置并触发重载，改的是本应用自己：只有 owner
+    policy: { level: 'owner', confirm: false },
     handler: async args => {
       const id = typeof args.id === 'string' ? args.id : '';
       if (!id) return '失败：参数 id 必填';
@@ -396,7 +390,7 @@ export async function bridgeClientToTools(
     caps.tools.register({
       definition,
       groups: [`mcp:${spec.id}`],
-      ...deriveMcpToolPolicy(t.annotations, spec.visibility),
+      policy: deriveMcpToolPolicy(t.annotations, spec.visibility),
       ...(yieldable ? { background: {} } : {}),
       handler: async (args, ctx) => {
         try {

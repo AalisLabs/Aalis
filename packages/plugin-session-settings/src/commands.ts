@@ -8,7 +8,7 @@
 // 项与值的写入校验都在提供者的 update 里，这里不做 narrowest 之类的预检，update 拒收时把原因写进回执。
 // ════════════════════════════════════════════════════════════
 
-import type { UserIdentity } from '@aalis/api-authority';
+import type { Threshold, UserIdentity } from '@aalis/api-authority';
 import type { CommandArgv } from '@aalis/api-commands';
 import { saveFailureText } from '@aalis/api-host-config';
 import { sessionTypeLabel } from '@aalis/api-platform';
@@ -35,11 +35,11 @@ const AT_LAYERS = [...SESSION_LAYERS].reverse().map(layer => layer.name);
 /** 发出者的授权身份 */
 type Identity = { platform: string; userId?: string };
 
-/** 一次写入的目标：写到哪、称呼、层的门槛（0 不另设，Infinity 只有 owner）与这一层收哪些项 */
+/** 一次写入的目标：写到哪、称呼、层的门槛（0 不另设）与这一层收哪些项 */
 interface Target {
   to: { sessionId: string } | { layer: SessionSettingsLayer };
   label: string | TextRef;
-  minLevel: number;
+  minLevel: Threshold;
   accepts(field: Field): boolean;
 }
 
@@ -65,8 +65,8 @@ export class SettingsEditor {
   private target(sessionId: string, at: SessionAt, name: SessionLayerName): Target | TextRef {
     const ctx = this.provider.contextOf(sessionId, at);
     const { platform, type, place } = ctx;
-    const owners = Number.POSITIVE_INFINITY;
-    const make = (to: Target['to'], minLevel: number): Target => ({
+    const owners = 'owner';
+    const make = (to: Target['to'], minLevel: Threshold): Target => ({
       to,
       label: this.layerText(name, ctx),
       minLevel,
@@ -134,13 +134,12 @@ export class SettingsEditor {
     const authority = this.caps.authority.use;
     const itemDenied = authority.authorize(identity, {
       capability: `setting:${item.plugin}/${item.key}`,
-      visibility: 'restricted',
-      minLevel: item.field.session.minLevel ?? Number.POSITIVE_INFINITY,
+      level: item.field.session.minLevel ?? 'owner',
     });
     if (itemDenied) return itemDenied;
     // 项的门槛已挡掉封禁的身份，层的门槛为 0 时这里恒过
     if (authority.meetsLevel(identity, target.minLevel)) return null;
-    return target.minLevel === Number.POSITIVE_INFINITY
+    return target.minLevel === 'owner'
       ? t('layerOwnerOnly', { layer: target.label })
       : t('layerLevel', { layer: target.label, level: target.minLevel });
   }
@@ -309,8 +308,6 @@ export class SettingsEditor {
   }
 }
 
-/** 指令的发出者 */
-const identityOf = (argv: CommandArgv): Identity => ({ platform: argv.session.platform, userId: argv.session.userId });
 const layerOf = (argv: CommandArgv): SessionLayerName => (argv.options.at as SessionLayerName | undefined) ?? 'session';
 
 /** 登记 /session 系列（指令服务缺席时登记留着，它上线后生效） */
@@ -319,12 +316,12 @@ export function registerCommands(caps: Caps, editor: SettingsEditor): void {
   const at = (argv: CommandArgv): SessionAt => ({ platform: argv.session.platform });
 
   commands
-    .command('session', t('sessionDescription'), { risk: 'sensitive' })
-    .action(argv => editor.list(identityOf(argv), argv.session.sessionId, at(argv)));
+    .command('session', t('sessionDescription'), { policy: { level: 1, confirm: false } })
+    .action(argv => editor.list(argv.session.actor, argv.session.sessionId, at(argv)));
 
   commands
     .command('session.set [item:string] [value:text]', t('setDescription'), {
-      risk: 'sensitive',
+      policy: { level: 1, confirm: false },
       examples: [
         '/session.set persona <name>',
         '/session.set --at place llm <instance>/<model>',
@@ -344,7 +341,7 @@ export function registerCommands(caps: Caps, editor: SettingsEditor): void {
       }
       if (item !== undefined || !name) {
         const receipt = await editor.set(
-          identityOf(argv),
+          argv.session.actor,
           argv.session.sessionId,
           at(argv),
           layerOf(argv),
@@ -358,14 +355,14 @@ export function registerCommands(caps: Caps, editor: SettingsEditor): void {
 
   commands
     .command('session.reset [item:string]', t('resetDescription'), {
-      risk: 'sensitive',
+      policy: { level: 1, confirm: false },
       examples: ['/session.reset', '/session.reset persona', '/session.reset --at platformType persona'],
     })
     .option('at', '--at <layer:string>', { description: t('atDescription'), choices: AT_LAYERS })
     .argument('item', t('itemArgument'))
     .action(async (argv, item) => {
       const receipt = await editor.reset(
-        identityOf(argv),
+        argv.session.actor,
         argv.session.sessionId,
         at(argv),
         layerOf(argv),

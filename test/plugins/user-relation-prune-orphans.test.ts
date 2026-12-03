@@ -112,7 +112,12 @@ function captureCommands(): { commands: BoundCommands; run(name: string): Promis
     async run(name) {
       const handler = handlers.get(name);
       if (!handler) throw new Error(`指令未注册：${name}`);
-      return (await handler({ session: { sessionId: 's', platform: 'test', raw: '' }, options: {} })) ?? undefined;
+      return (
+        (await handler({
+          session: { sessionId: 's', platform: 'test', actor: { platform: 'test', userId: '' }, raw: '' },
+          options: {},
+        })) ?? undefined
+      );
     },
   };
 }

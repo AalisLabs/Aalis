@@ -52,7 +52,7 @@ async function start(toolGroups: unknown, port?: number) {
     bind: '127.0.0.1',
     token: TOKEN,
     toolGroups,
-    allowRestricted: false,
+    maxLevel: 0,
   });
   await pluginsSettled(app);
   const entry = app.plugins.getPlugin(mcpServer.name);
@@ -66,7 +66,7 @@ describe('plugin-mcp-server toolGroups', () => {
       bind: '127.0.0.1',
       token: TOKEN,
       toolGroups: ['search', '*'],
-      allowRestricted: false,
+      maxLevel: 0,
     });
     expect(issues).toEqual([]);
   });
@@ -112,7 +112,13 @@ describe('plugin-mcp-server toolGroups', () => {
     ];
     const server = buildMcpServer(
       {
-        getAll: () => entries.map(entry => ({ ...entry, description: entry.name, pluginName: 'test' })),
+        getAll: () =>
+          entries.map(entry => ({
+            ...entry,
+            description: entry.name,
+            pluginName: 'test',
+            policy: { level: 0, confirm: false },
+          })),
         getDefinitions: () =>
           entries.map(entry => ({
             type: 'function' as const,

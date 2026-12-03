@@ -961,6 +961,7 @@ describe('交给她的先后照到的先后', () => {
         await gate.promise;
         return '<结果>';
       },
+      policy: { level: 0, confirm: false },
     });
     swallowAtTrigger(s, '<闲话>');
     await s.say(ROOM, '<甲>');

@@ -113,6 +113,7 @@ describe('到达序号', () => {
         await release.promise;
         return 'ok';
       },
+      policy: { level: 0, confirm: false },
     });
     const ingress = (message: IncomingMessage) => s.host.gateway.use.ingressMessage(message);
     const opened = ingress(groupMsg(`${AT}<开轮>`));

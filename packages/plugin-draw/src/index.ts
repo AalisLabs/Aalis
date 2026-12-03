@@ -236,9 +236,10 @@ function registerDraw(caps: Caps): void {
   });
 
   tools.use.register({
-    // 刻意 public：绘图是人人可要求的能力（用户产品决定）——群里谁都能让 bot 画图。
+    // 刻意 0 级：绘图是人人可要求的能力（用户产品决定）——群里谁都能让 bot 画图。
     // 抗滥用不靠权限档而靠资源治理：单次成本被 maxPixels/maxFrames/体积封顶，
     // 跨会话并发由引擎信号量排队（不拒绝、只削峰），机器不会被刷图打垮。
+    policy: { level: 0, confirm: false },
     groups: ['draw'],
     // 排队与渲染可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号
     background: {},
@@ -299,7 +300,8 @@ function registerDraw(caps: Caps): void {
   });
 
   tools.use.register({
-    // public 同 draw_image：人人可画，抗滥用靠资源治理不靠权限档。
+    // 0 级同 draw_image：人人可画，抗滥用靠资源治理不靠权限档。
+    policy: { level: 0, confirm: false },
     groups: ['draw'],
     background: {},
     definition: {

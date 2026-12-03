@@ -47,15 +47,19 @@ async function setup(platform: NodeJS.Platform = process.platform) {
   const host = app.bind({ events, hooks, commands });
   const ran: string[] = [];
   // 要确认的指令：走到执行守卫就会先问一句
-  host.commands.use.command('probe [words:text]', '探针', { confirm: 'session' }).action(async (_argv, words) => {
-    ran.push(String(words));
-    return 'ok';
-  });
+  host.commands.use
+    .command('probe [words:text]', '探针', { policy: { level: 0, confirm: true } })
+    .action(async (_argv, words) => {
+      ran.push(String(words));
+      return 'ok';
+    });
   // 不要确认的指令：命中了就执行
-  host.commands.use.command('plain [words:text]', '直接执行的探针').action(async (_argv, words) => {
-    ran.push(String(words));
-    return 'ok';
-  });
+  host.commands.use
+    .command('plain [words:text]', '直接执行的探针', { policy: { level: 0, confirm: false } })
+    .action(async (_argv, words) => {
+      ran.push(String(words));
+      return 'ok';
+    });
   const sent: string[] = [];
   host.events.use.on('outbound:message', message => {
     sent.push(message.content);

@@ -74,6 +74,7 @@ async function boot() {
       ]);
       return 'held';
     },
+    policy: { level: 0, confirm: false },
   });
   const turns: Array<{ source?: string; outcome: string }> = [];
   host.hooks.use.middleware('agent:turn:after', async (data, next) => {

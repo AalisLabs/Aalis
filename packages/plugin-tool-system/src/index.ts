@@ -159,7 +159,7 @@ function registerSystemToolset(caps: Caps): void {
 
   // 注册 /tools 指令以查看可用工具
   caps.commands.use
-    .command('tools', t('toolsDescription'))
+    .command('tools', t('toolsDescription'), { policy: { level: 0, confirm: false } })
     .action(async () => textLines([t('toolsHeading'), ...registered.map(g => `  ${g}`)]));
 
   logger.use.info(`机器交互工具插件已启动 (工作目录: ${cwdUri})`);

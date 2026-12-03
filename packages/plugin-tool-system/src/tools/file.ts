@@ -631,8 +631,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -716,9 +716,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    visibility: 'restricted',
     // 写文件是 confused-deputy 向量（注入诱导覆盖/落恶意文件）→ owner 也要审批
-    confirm: 'session',
+    policy: { level: 'owner', inScope: 0, confirm: true },
     display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
     handler: async (args, callCtx) => {
       try {
@@ -761,9 +760,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    visibility: 'restricted',
     // 移动是 confused-deputy 向量（注入诱导挪走/覆盖文件）→ owner 也要审批，与 file_write 一致
-    confirm: 'session',
+    policy: { level: 'owner', inScope: 0, confirm: true },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -803,8 +801,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 建目录约束在存储根内、不覆盖不注入内容，风险低于写/移动，不弹确认；只声明 restricted，与写类工具同为等级 2 起可用。
-    visibility: 'restricted',
+    // 建目录约束在存储根内、不覆盖不注入内容，风险低于写/移动，不弹确认；门槛与写类工具相同。
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -839,8 +837,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    visibility: 'restricted',
-    confirm: 'session',
+    policy: { level: 'owner', inScope: 0, confirm: true },
     display: { kind: 'file-change', fields: { path: 'path', removed: 'oldText', added: 'newText' } },
     handler: async (args, callCtx) => {
       try {
@@ -908,8 +905,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    visibility: 'restricted',
-    confirm: 'session',
+    policy: { level: 'owner', inScope: 0, confirm: true },
     display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
     handler: async (args, callCtx) => {
       try {
@@ -960,9 +956,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    visibility: 'restricted',
     // 删文件不可逆 → owner 也要审批
-    confirm: 'session',
+    policy: { level: 'owner', inScope: 0, confirm: true },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -1006,8 +1001,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -1072,8 +1067,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -1147,8 +1142,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;
@@ -1332,8 +1327,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const { storage } = config;

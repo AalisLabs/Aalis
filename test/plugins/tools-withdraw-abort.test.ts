@@ -37,6 +37,7 @@ async function withTool(handler: RegisteredTool['handler']) {
           function: { name: 'zz_tool', description: 'zz', parameters: { type: 'object', properties: {} } },
         },
         handler,
+        policy: { level: 0, confirm: false },
       });
     },
   });

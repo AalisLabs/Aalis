@@ -15,9 +15,9 @@ HTTP + SSE。Aalis 是常驻进程，stdio 已被日志占用，因此不使用 
 
 - 默认 `bind: 127.0.0.1`（仅本机访问）—— **不要随便暴露到公网**
 - 每个请求要带 `Authorization: Bearer <token>`，否则回 401；这是静态令牌，不是 OAuth 授权，配不了请求头的客户端连不上
-- 默认 `allowRestricted: false`，可见性为 `restricted` 的工具一律拒绝
+- 只暴露门槛不高于 `maxLevel`（缺省 0）的工具，只有 owner 能用的工具（碰本机的工具等）一律不暴露
   - `ListTools` 与 `CallTool` 两端都过滤，防止 client 越界
-- `toolGroups` 白名单：仅暴露指定分组（空数组或 `['*']` = 全部允许，但仍受 `allowRestricted` 约束）
+- `toolGroups` 白名单：仅暴露指定分组（空数组或 `['*']` = 全部允许，但仍受 `maxLevel` 约束）
   - 必须是分组名的字符串数组；非数组或含对象、布尔成员时激活失败、不监听，数字成员转成字符串分组名
 - 工具执行仍走 Aalis 的 `ToolService.execute`，因此 authority 注入的 ExecutionGuard 同样生效
 
@@ -32,7 +32,7 @@ plugins:
     toolGroups:
       - search
       - system
-    allowRestricted: false
+    maxLevel: 0
 ```
 
 以支持 HTTP+SSE 传输、能配请求头的 MCP client 为例（令牌是静态 Bearer 令牌，不走 OAuth；各 host 配置格式不同，以其文档为准；只认 URL 的客户端可以经能加请求头的本地桥接转发）：

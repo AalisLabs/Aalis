@@ -14,7 +14,14 @@
 
 ```ts
 interface CommandArgv {
-  session: { sessionId: string; platform: string; userId?: string; sessionType?: string; raw: string };
+  session: {
+    sessionId: string;
+    platform: string;      // 会话的平台（指令所在的那条消息的平台），回话按它
+    userId?: string;       // 物理发言者（注入的指令没有）
+    actor: UserIdentity;   // 这条指令的授权身份：人亲手敲的是发言者，注入的是建立它的人；按身份判的（是不是 owner、查谁的等级）读它
+    sessionType?: string;
+    raw: string;
+  };
   options: Record<string, unknown>;
 }
 
@@ -43,10 +50,10 @@ interface OptionChoice {
   description?: string | TextRef;
 }
 
+type CommandPolicy = Omit<OperationPolicy, 'inScope'>; // { level, confirm }：指令没有范围内门槛
+
 interface CommandMeta {
-  visibility?: CapabilityVisibility;
-  confirm?: CapabilityConfirm;
-  risk?: CapabilityRisk;
+  policy?: CommandPolicy;  // 权限声明，见下文「权限声明」
   usage?: string;
   examples?: string[];
 }
@@ -72,7 +79,9 @@ interface CommandMeta {
 
 位置参数收完还多出来的词（写错的子指令名、写多了的选项值、带空白没加引号的一个参数）不会被忽略：回「未知子指令或多余参数」并指向 `/help <指令>`（调用者用不了的指令不指过去），不执行，也不进入权限确认；没有处理函数的分组后面写错的子指令名同样这样报；子指令都用不了的分组照旧当作不存在，回「没有指令 <分组>」。父指令要接收自由文本，就声明位置参数，如 `'note [tail:text]'`。子指令按最长前缀匹配，先于位置参数：自由文本的第一个词恰好与某个子指令同名时，整条输入路由到该子指令，不进父指令，只给这个词加引号也一样；把整段自由文本括进一对引号，就作为一个参数交给父指令（整段恰好是子指令名时除外）。
 
-可见性沿树继承（restricted 父分组 → restricted 子节点，除非子节点重新声明），可在 authority 配置的 `authorityOverrides` 里按能力键单独改写最低等级（key 形如 `command:clear.all`，值为整数等级）。
+### 权限声明
+
+`policy` 写门槛（`level`：整数，或 `'owner'` 即只有 owner）与要不要确认（`confirm`：向发出者本人核对意图），含义同 [api-authority 的「权限声明」](./api-authority.md#权限声明)。点路径上各层（含同名的几层）写了的声明取最严：门槛取高、要确认的取要，子节点写低了也放不宽父分组的；一路都没写的按 `UNDECLARED_POLICY`（2 级、要确认）。`Command.policy` 是取最严之后的结果。owner 可在 authority 配置的 `authorityOverrides` 里按能力键改（键形如 `command:clear.all`，值形如 `{ level: 1, confirm: false }`）。
 
 帮助怎么按调用者过滤、怎么排版，见 [plugin-commands 的「帮助」](../plugins/plugin-commands.md#帮助)。
 
@@ -111,7 +120,7 @@ interface CommandService {
 
 `execute` 的回复按 `ctx` 的 `{ sessionId, platform }`（plugin-i18n 的会话设置 `language`；owner 会话与它的子会话按全局层）的语言渲染成字符串交出。
 
-`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `actor` 是发出者（`ExecutionInput` 的 `platform` 与 `userId`，没有账号的是无主体），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
+`setExecutionGuard` 注入执行守卫；传 `undefined` 摘掉，需要更高等级或确认的指令退回 fail-closed。plugin-authority 激活时注入、停用时摘掉。守卫上下文的 `actor` 是 `ExecutionInput.actor`（这条指令的授权身份，同 `CommandArgv.session.actor`），守卫拦截时回 `{ ok: false, reason }`，原因作为回复交给发出者。
 
 `unregister` 的 `contextId`：**插件自己的清理必须传它**（绑定门面的退订已代传）；缺省会摘掉全部层（管理面用）。注销键是点路径（inline DSL 在注册时被切掉），传 `'memory.clear <key:string>'` 会键不匹配、静默 no-op。
 
@@ -126,7 +135,7 @@ export default definePlugin({
   uses: { commands: optional(commands) },
   apply({ commands }) {
     commands.use
-      .command('persona [persona:string]', '查看或切换人格', { visibility: 'restricted' })
+      .command('persona [persona:string]', '查看或切换人格', { policy: { level: 2, confirm: false } })
       .argument('persona', '要切换到的人格；不写时查看当前人格')
       .action(async (argv, persona) => {
         if (typeof persona !== 'string' || persona.length === 0) return '当前人格：…';
@@ -143,5 +152,5 @@ export default definePlugin({
 ## 相关
 
 - `ExecutionGuard` 见 [api-authority](./api-authority.md)
-- `ExecutionInput.skipConfirm` 用于没人可问的受信来源（scheduler 触发的指令）免 `session` 档的确认，只对授权身份是 owner 的执行生效；authorize 仍生效
+- `ExecutionInput.skipConfirm` 用于没人可问的受信来源（scheduler 触发的指令）免确认，只对授权身份是 owner 的执行生效；authorize 仍生效
 - `ExecutionInput.confirmIntent` 由能当面问到发出者的调用方（plugin-commands 的入站相位）提供，原样交给执行守卫做意图确认

@@ -73,6 +73,7 @@ async function runTurn(vision: boolean) {
       seenCtx = callCtx;
       return { content: '{"ok":true}', images: [IMG] };
     },
+    policy: { level: 0, confirm: false },
   });
   const saved: Message[] = [];
   // 改提供者交出的实例本身：业务句柄是转发句柄，在它上面改方法落不到提供者

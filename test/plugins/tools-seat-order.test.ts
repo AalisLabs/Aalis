@@ -28,6 +28,7 @@ const tool = (name: string, reply = name): Omit<RegisteredTool, 'pluginName'> =>
     function: { name, description: name, parameters: { type: 'object', properties: {} } },
   },
   handler: async () => reply,
+  policy: { level: 0, confirm: false },
 });
 const call = toolRequest({ sessionId: 's', platform: 'test' });
 

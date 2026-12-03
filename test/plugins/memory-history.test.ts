@@ -307,17 +307,21 @@ describe('plugin-memory-history', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// recent_messages 权限档：它查的是别的会话（默认排除当前会话，能取哪些按取别的会话的规则），与 session_get_history
-// 同属跨会话读取，同挂 risk: 'sensitive'——挡等级 0，等级 1 起照常可用、不弹确认。
+// recent_messages 的门槛：它查的是别的会话（默认排除当前会话，能取哪些按取别的会话的规则），与 session_get_history
+// 同属跨会话读取，同为只有 owner、范围内 1 级、不确认。范围判定还没接到守卫，一律按普通门槛判：只有 owner 调得了，不弹确认。
 // 走真链路：plugin-tools 执行 → plugin-authority 守卫 → 本插件 handler。
 // ════════════════════════════════════════════════════════════
 
 const GUARDED_GROUP = 'onebot:10000:group:20000';
 const OTHER_GROUP = 'onebot:10000:group:20009';
+const GROUP_OWNER = { platform: 'onebot', userId: '20003' };
 
 async function bootGuarded() {
   // authority 裁决要读配置文档（owners 等），宿主经 host-config 提供
-  const { app, store } = hostedApp({ plugins: { [memoryHistory.name]: { maxAgeMinutes: 0 } } });
+  const { app, store } = hostedApp({
+    owners: [GROUP_OWNER],
+    plugins: { [memoryHistory.name]: { maxAgeMinutes: 0 } },
+  });
   await registerHubs(app);
   const host = app.bind({ provide, services, authority, tools });
   host.provide.use(storage, memoryStorage().service as never);
@@ -348,12 +352,12 @@ async function bootGuarded() {
   return { app, toolSvc, authoritySvc };
 }
 
-/** 群会话里开了 session-history 组：被拒只能来自权限档，不是分组闸 */
+/** 群会话里开了 session-history 组：被拒只能来自门槛，不是分组闸 */
 function groupCall(userId: string): ToolCallRequest {
   return toolRequest({ sessionId: GUARDED_GROUP, platform: 'onebot', userId, enabledGroups: ['session-history'] });
 }
 
-describe('recent_messages 权限档（sensitive）', () => {
+describe('recent_messages 的门槛（只有 owner）', () => {
   it('等级 0 的群成员调用被拒，拿不到别的会话的内容', async () => {
     const { app, toolSvc } = await bootGuarded();
     const out = await toolSvc.execute('recent_messages', {}, groupCall('20001'));
@@ -362,10 +366,18 @@ describe('recent_messages 权限档（sensitive）', () => {
     expect(out.content).not.toContain('OTHER-GROUP-ONLY');
   });
 
-  it('等级 1 的群成员照常调用，且不需确认（本实例没有审批服务，需要确认就会被拒）', async () => {
+  it('等级 1 的群成员也被拒：范围判定接上之前按普通门槛判', async () => {
     const { app, toolSvc, authoritySvc } = await bootGuarded();
     authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
     const out = await toolSvc.execute('recent_messages', {}, groupCall('20002'));
+    await app.stop();
+    expect(out.content).toContain('权限不足');
+    expect(out.content).not.toContain('OTHER-GROUP-ONLY');
+  });
+
+  it('owner 照常调用，且不需确认（本实例没有审批服务，需要确认就会被拒）', async () => {
+    const { app, toolSvc } = await bootGuarded();
+    const out = await toolSvc.execute('recent_messages', {}, groupCall(GROUP_OWNER.userId));
     await app.stop();
     expect(out.content).toContain('OTHER-GROUP-ONLY');
   });

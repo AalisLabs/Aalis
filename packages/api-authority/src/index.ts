@@ -1,11 +1,10 @@
 import { defineService, type ServiceSelection } from '@aalis/core';
 // ----- 权限服务接口 + 执行守卫契约（数字等级模型）-----
 //
-// 模型：操作能力（capability）+ 用户数字等级（level，整数，越大越高）+ 操作最低等级（minLevel）+ 权限组（具名的放行集合）。
+// 模型：操作能力（capability）+ 用户数字等级（level，整数，越大越高）+ 操作的权限声明（门槛与要不要确认）+ 权限组（具名的放行集合）。
 //   - owner = ∞，可执行任意能力、可管理所有人的权限（不入等级表）。
-//   - 裁决：deniedCapabilities（全局硬禁）> owner(∞) > 封禁（level < 0）> 用户 level >= 操作 minLevel > 所属权限组覆盖；
-//     minLevel 取 config.authorityOverrides，没有时取操作声明的门槛，再由 risk / visibility 派生，组定义在 config.authorityGroups。
-//   - restricted：门槛较高的能力；等级不够、所属组也不覆盖即拒，没有别的放行口。
+//   - 裁决：deniedCapabilities（全局硬禁）> owner(∞) > 封禁（level < 0）> 用户 level >= 操作门槛 > 所属权限组覆盖；
+//     门槛取操作声明的，owner 在 config.authorityOverrides 里改过的按改过的，组定义在 config.authorityGroups。
 //   - 单 owner 终态：等级与组成员只由 owner 管理（无委托树 / 子委托）。
 //
 // 任何需要「执行前权限校验」的服务（工具、指令的提供者等）从本包导入
@@ -19,105 +18,35 @@ import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-m
 /** 细粒度能力标识，如 tool:file.write、command:shutdown */
 export type CapabilityId = string;
 
-/**
- * 能力默认可见性（轴 A · 授权：谁默认能用）：
- * - public：所有人默认拥有（除非被显式 deny），如查天气、查状态。
- * - restricted：门槛较高，无 risk 声明时最低等级为 RESTRICTED_LEVEL，如关机、写 users.json。
- */
-export type CapabilityVisibility = 'public' | 'restricted';
+/** 门槛：等级（整数），或只有 owner */
+export type Threshold = number | 'owner';
 
 /**
- * 能力确认要求（轴 B · 确认：是否需「人确认」这一步，与 visibility 正交、owner 也生效）：
- * - 缺省/undefined：无需确认（不提醒）。
- * - 'session'：执行前需人确认；系统源（ExecutionGuardContext.skipConfirm）与 restrictedPolicy 白名单可免。
- * - 'always'：每次都需确认（最危险操作），只有确认覆盖设为 'off' 能免。
- * 免确认只在这一轮的授权身份是 owner 时生效，别人的一轮照旧要确认。
+ * 一个操作（工具、指令）的权限声明，登记时给：
+ * - level：普通门槛；
+ * - inScope：范围内门槛，只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定
+ *   不在时按普通门槛；
+ * - confirm：要不要 owner 确认。确认是操作的属性，不分人：工具由模型调用，确认是一张只有 owner 能批的审批；指令由人亲手输入，
+ *   确认是向发出者本人核对意图（{@link ExecutionGuardContext.confirmIntent}）。
  *
- * 怎么确认看操作是谁发起的：工具由模型调用，确认是只有 owner 能批的审批（@aalis/api-approval）；指令由人亲手输入，
- * 确认是向发出者本人核对意图（ExecutionGuardContext.confirmIntent）。
- *
- * 与 visibility 正交：visibility 管「授权（能不能）」，confirm 管「意图确认（是不是你本人此刻要）/防注入减速带」。
- * 即便 owner=`*`，命中 confirm 的能力仍须确认 —— 抵御 owner 会话内提示注入借权静默调高危。
+ * 三项 owner 都能在 config.authorityOverrides 里逐个改。
  */
-export type CapabilityConfirm = 'session' | 'always';
-
-/**
- * 能力风险等级（可选声明糖）：插件自分类风险，框架展开为 (visibility, confirm) 默认：
- * - safe       → (public,     无确认)    查天气/算术等
- * - sensitive  → (restricted, 无确认)    owner 免确认的中危操作
- * - dangerous  → (restricted, 'session') owner 也确认 —— shell / 写删 / 改系统 等
- *
- * 显式 visibility / confirm 覆盖 risk 推导值；三者皆不声明 → visibility 默认 public（保持向后兼容）。
- */
-export type CapabilityRisk = 'safe' | 'sensitive' | 'dangerous';
-
-/** 操作在注册时可声明的能力策略（可见性 / 确认 / 风险糖） */
-export interface CapabilityPolicyDecl {
-  visibility?: CapabilityVisibility;
-  confirm?: CapabilityConfirm;
-  risk?: CapabilityRisk;
+export interface OperationPolicy {
+  level: Threshold;
+  inScope?: Threshold;
+  confirm: boolean;
 }
 
-const RISK_DEFAULTS: Record<CapabilityRisk, { visibility: CapabilityVisibility; confirm?: CapabilityConfirm }> = {
-  safe: { visibility: 'public' },
-  sensitive: { visibility: 'restricted' },
-  dangerous: { visibility: 'restricted', confirm: 'session' },
-};
+/** 没写权限声明的操作（今后新登记的、第三方的）按它：2 级、要确认 */
+export const UNDECLARED_POLICY: OperationPolicy = Object.freeze({ level: 2, confirm: true });
+
+/** 门槛比高低用的数：只有 owner 为正无穷 */
+export function thresholdRank(threshold: Threshold): number {
+  return threshold === 'owner' ? Number.POSITIVE_INFINITY : threshold;
+}
 
 /** 未登记外部身份的默认等级。 */
 export const DEFAULT_AUTHORITY = 0;
-/** 无 risk 声明、仅标 `visibility:'restricted'` 的操作的兜底最低等级。 */
-export const RESTRICTED_LEVEL = 2;
-
-/**
- * `(risk, visibility)` → 操作最低等级。**这是契约语义，不是某个实现的细节** —— 任何需要
- * 判断「两个能力声明谁更严」的地方都必须用它，否则会得到与实际裁决不一致的答案。
- *
- * 关键性质：**risk 一旦存在就完全遮蔽 visibility**。于是「未声明 risk」在合并两份声明时
- * 不能当成最弱 —— 对一个 `visibility:'restricted'` 的能力来说，不声明 risk 反而意味着更严
- * （兜底到 RESTRICTED_LEVEL），而补上一个 `risk:'safe'` 会把门槛降到 0。
- *
- * 曾按「visibility / confirm / risk 三轴各自独立取最严」来合并同名指令的多份声明，实测
- * 不单调：给 `{visibility:'restricted'}` 的 /shutdown 压一层 `{risk:'safe'}`，门槛从 2 掉到 0，
- * 而 visibility 那一栏仍显示 restricted —— 提权成功且症状被藏起来。正解是拿本函数给每份
- * 声明各自定级、取最严的**那一份**，不跨声明混轴。
- */
-export function capabilityMinLevel(opts: { risk?: CapabilityRisk; visibility?: CapabilityVisibility }): number {
-  if (opts.risk === 'dangerous') return 2;
-  if (opts.risk === 'sensitive') return 1;
-  if (opts.risk === 'safe') return DEFAULT_AUTHORITY;
-  return opts.visibility === 'restricted' ? RESTRICTED_LEVEL : DEFAULT_AUTHORITY;
-}
-
-/**
- * risk → 默认 (visibility, confirm)；无 risk 返回空对象。
- * 供需要保留「未声明=继承」语义的注册方（如 commands 沿 dot-path 继承）用 —— 不带兜底默认。
- */
-export function riskDefaults(risk?: CapabilityRisk): {
-  visibility?: CapabilityVisibility;
-  confirm?: CapabilityConfirm;
-} {
-  return risk ? RISK_DEFAULTS[risk] : {};
-}
-
-/**
- * 把 (risk, visibility, confirm) 声明展开为生效的 (visibility, confirm)。纯函数。
- * 优先级：显式 visibility/confirm > risk 推导 > defaultVisibility。
- * @param defaultVisibility 三者皆缺省时的兜底可见性（缺省 'public'）。
- */
-export function resolveCapabilityPolicy(
-  decl: CapabilityPolicyDecl,
-  defaultVisibility: CapabilityVisibility = 'public',
-): {
-  visibility: CapabilityVisibility;
-  confirm?: CapabilityConfirm;
-} {
-  const base = riskDefaults(decl.risk);
-  return {
-    visibility: decl.visibility ?? base.visibility ?? defaultVisibility,
-    confirm: decl.confirm ?? base.confirm,
-  };
-}
 
 // ============================================================
 // 执行守卫（跨切面：commands / tools 服务通过 setExecutionGuard 注入）
@@ -142,12 +71,8 @@ export interface ExecutionGuardContext {
   name: string;
   /** 操作类型 */
   type: 'command' | 'tool';
-  /** 操作主能力的生效可见性（轴 A；注册时已由 resolveCapabilityPolicy 展开 risk/默认）。无 risk 时据它兜底 minLevel */
-  visibility: CapabilityVisibility;
-  /** 操作原始风险声明（透传，供 authority 派生 minLevel：safe→0 / sensitive→1 / dangerous→2）；缺省回退 visibility */
-  risk?: CapabilityRisk;
-  /** 操作的生效确认要求（轴 B，与 visibility/档位 正交、owner 也生效）；缺省=不确认 */
-  confirm?: CapabilityConfirm;
+  /** 操作的权限声明（没写的已按 {@link UNDECLARED_POLICY} 补上）；owner 在 config.authorityOverrides 里改的由守卫叠上 */
+  policy: OperationPolicy;
   /** 会话 ID */
   sessionId: string;
   /** 来源平台（会话语义；等级判定见 actor） */
@@ -165,7 +90,7 @@ export interface ExecutionGuardContext {
   args?: Record<string, unknown>;
   /**
    * 系统/受信源（如定时任务，无人能点交互确认）：仍走 authorize 评估调用者能力，**不**绕过它（防提权）。
-   * 已授权时跳过非 always 的确认，always 照常确认；只在这一轮的授权身份是 owner 时生效。
+   * 已授权时跳过确认；只在这一轮的授权身份是 owner 时生效。
    */
   skipConfirm?: boolean;
   /** 调用所在回合的 id（工具调用由 agent 工具循环填写）；审批随回合结束撤销 */
@@ -241,7 +166,7 @@ export function originTurnOf(
 export type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 // ============================================================
-// 能力统一闸（裁决序：deniedCapabilities 硬禁 > owner(∞) > 封禁 > 用户 level >= 操作 minLevel > 所属权限组覆盖）
+// 能力统一闸（裁决序：deniedCapabilities 硬禁 > owner(∞) > 封禁 > 用户 level >= 操作门槛 > 所属权限组覆盖）
 // ============================================================
 
 /**
@@ -252,15 +177,8 @@ export type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 export interface AuthorizeRequest {
   /** 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>） */
   capability: CapabilityId;
-  /** 主能力的默认可见性（操作声明；无 risk 时据它兜底 minLevel） */
-  visibility: CapabilityVisibility;
-  /** 操作原始风险（透传，供 minLevel 派生；缺省回退 visibility） */
-  risk?: CapabilityRisk;
-  /**
-   * 操作自己声明的最低等级（如会话设置项按字段声明的门槛），压过 risk 与 visibility 的派生、让位于 config.authorityOverrides；
-   * Number.POSITIVE_INFINITY 即只有 owner
-   */
-  minLevel?: number;
+  /** 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 config.authorityOverrides 里改过的按改过的 */
+  level: Threshold;
   /** 被裁决的工具所属的工具分组（工具一路由执行器填，指令没有）：权限组的 `tool-group:` 条目按它覆盖，权限服务不反查工具表 */
   toolGroups?: readonly string[];
 }
@@ -320,9 +238,9 @@ export interface AuthorityService {
 
   /**
    * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。
-   * 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁（level < 0）> 用户 level >= 操作 minLevel > 所属权限组覆盖；
-   * minLevel 取 config.authorityOverrides，没有时取 request.minLevel，再没有时由 request.risk/visibility 派生，组的放行条目取自
-   * config.authorityGroups。门槛为只有 owner 时拒绝语写「只有 owner 能改」，不写 Infinity。
+   * 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁（level < 0）> 用户 level >= 操作门槛 > 所属权限组覆盖；
+   * 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level，组的放行条目取自 config.authorityGroups。
+   * 门槛为只有 owner 时拒绝语写只限 owner，不写 Infinity。
    * @returns null 放行；否则为拒绝原因，可以是文字对象（读法同 {@link ExecutionGuard} 的返回值）
    */
   authorize(
@@ -331,10 +249,10 @@ export interface AuthorityService {
   ): string | TextRef | null;
 
   /**
-   * 这个身份的等级够不够 minLevel：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于 minLevel 才过；minLevel 为
-   * Number.POSITIVE_INFINITY 即只有 owner。不看能力、权限组与硬禁（那些归 authorize），给按层固定的门槛用
+   * 这个身份的等级够不够这个门槛：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于门槛才过。不看能力、权限组与硬禁
+   *（那些归 authorize），给按层固定的门槛用
    */
-  meetsLevel(identity: UserIdentity | { platform: string; userId?: string }, minLevel: number): boolean;
+  meetsLevel(identity: UserIdentity | { platform: string; userId?: string }, threshold: Threshold): boolean;
 
   /**
    * 一轮的授权身份，由 {@link originTurnOf} 交来各条输入的授权身份：只有一个时就是它（带的等级原样留着）；几个都是同一个人（有账号
@@ -370,25 +288,10 @@ declare module '@aalis/api-host-config' {
     /** 全局能力封禁（glob）：命中即拒，连 owner 都压过（系统级硬禁用，慎用）。 */
     deniedCapabilities?: string[];
     /**
-     * 管理员对单条操作的最低等级覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>` → 任意整数）。
-     * 让 owner 调某操作的门槛等级，无需改插件声明；优先于 risk/visibility 派生。
+     * owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的那几项代替
+     * 插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；确认的覆盖不分人，对所有会话生效
      */
-    authorityOverrides?: Record<string, number>;
-    /**
-     * 管理员对单条操作的确认要求覆盖（能力键 `type:name` → session/always/off）。
-     * 'off' 关闭确认（即便插件声明了 confirm，便于自动化），只在这一轮的授权身份是 owner 时生效，别人的一轮回落到插件声明；
-     * 与等级正交。
-     */
-    confirmOverrides?: Record<string, CapabilityConfirm | 'off'>;
-    /**
-     * 免确认白名单：allow 列出不必确认的能力 glob（['*'] 全放）；duration 生效时长（秒，0=永久）。
-     * 只免 confirm 为 session 的确认，always 照常确认；只在这一轮的授权身份是 owner 时生效；不放宽授权，等级不够、所属组也不覆盖的照样拒。
-     * 运行时启用时点（enabledAt）不持久化，是权限服务提供者的运行时状态。
-     */
-    restrictedPolicy?: {
-      allow?: string[];
-      duration?: number;
-    };
+    authorityOverrides?: Record<string, Partial<OperationPolicy>>;
     /**
      * 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（通配同 deniedCapabilities）或
      * `tool-group:<工具分组名>`（工具的分组里有它即覆盖）；裸 `*` 与别的前缀不命中任何操作。组只加放行：等级不够的操作，

@@ -37,7 +37,7 @@ describe('指令执行途中被中止', () => {
       uses: { commands, lifecycle },
       apply({ commands, lifecycle }) {
         const { signal } = lifecycle.use;
-        commands.use.command('slow', 'zz').action(
+        commands.use.command('slow', 'zz', { policy: { level: 0, confirm: false } }).action(
           () =>
             new Promise<string>((_, reject) => {
               running = true;
@@ -54,6 +54,7 @@ describe('指令执行途中被中止', () => {
       sessionId: 'zz-session',
       platform: 'test',
       userId: 'zz-user',
+      actor: { platform: 'test', userId: 'zz-user' },
       sessionType: 'private',
     });
     await expect.poll(() => running).toBe(true);

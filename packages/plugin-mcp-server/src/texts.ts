@@ -13,8 +13,10 @@ const SOURCE = {
     '外部 MCP 客户端要在请求头带上 Authorization: Bearer <令牌>。至少 32 个可见 ASCII 字符、不含空白，可用 openssl rand -hex 32 生成',
   tokenInvalid: '至少 32 个可见 ASCII 字符（不含空白）',
   toolGroupsLabel: '允许的工具分组',
-  toolGroupsDescription: "空列表或 ['*'] = 暴露所有分组的工具（仍受「允许暴露 restricted（受限）工具」约束）。",
-  allowRestrictedLabel: '允许暴露 restricted（受限）工具',
+  toolGroupsDescription: "空列表或 ['*'] = 暴露所有分组的工具（仍受「最高暴露门槛」约束）。",
+  maxLevelLabel: '最高暴露门槛',
+  maxLevelDescription:
+    '只暴露门槛不高于这个等级的工具，缺省 0。只有 owner 能用的工具（碰本机的工具等）一律不暴露。暴露了也照常按调用方的等级裁决，要确认的工具从这里调用会被拒',
 } as const;
 export type Source = typeof SOURCE;
 

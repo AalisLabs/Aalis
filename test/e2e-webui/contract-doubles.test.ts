@@ -105,7 +105,7 @@ function doubles() {
   };
 }
 
-/** 发起审批的测试插件：工具本身不声明确认，执行时自己经 approvals.request 请 owner 批准 */
+/** 发起审批的测试插件：工具声明不要确认，执行时自己经 approvals.request 请 owner 批准 */
 const requester = definePlugin({
   name: 'zz-e2e-requester',
   uses: { tools, approvals },
@@ -119,6 +119,7 @@ const requester = definePlugin({
           parameters: { type: 'object', properties: { title: { type: 'string' } } },
         },
       },
+      policy: { level: 0, confirm: false },
       async handler(args, ctx) {
         const outcome = await approvals.use.request(
           {

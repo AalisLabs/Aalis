@@ -273,8 +273,9 @@ export default definePlugin({
             },
           },
         },
-        // 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：等级 1 起可用，挡住 0 级；不弹确认
-        risk: 'sensitive',
+        // 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：范围内 1 级起可用，范围外只限 owner；
+        // 不弹确认
+        policy: { level: 'owner', inScope: 1, confirm: false },
         handler: async (args, callCtx) => {
           // 按条过滤的没有可单独批的动作：不经取用判定，不出审批
           const records = await queryRecent(callCtx.sessionId, {

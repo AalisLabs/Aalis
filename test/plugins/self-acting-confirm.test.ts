@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
-import { authority, type UserIdentity } from '../../packages/api-authority/src/index.js';
+import { authority, type OperationPolicy, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -23,10 +23,10 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「2 级加确认」（risk 'dangerous'）：子任务的建、
-// 追问、改设置、删，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（查与等子任务、列编排、看运行记录、
-// 看定时任务）定 2 级、不确认。别人的一轮拒绝：等级不够，或够了也没人能批；owner 的一轮里，这一项在免确认白名单
-// （restrictedPolicy）里就免，不在白名单的出卡给 owner 批，没有审批服务时拒绝。
+// 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子任务的建、追问、改设置、
+// 删，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（查与等子任务、列编排、看运行记录、看定时任务）定
+// 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
+// 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
 // 真工具注册表、权限插件、子任务、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子任务插件经它们做的事。缺省不装
 // 审批服务，要审批的调用一律被拒、不生效；要出卡的用例另装审批替身：记下请求，一律由 OWNER 批准。
 // ════════════════════════════════════════════════════════════
@@ -45,8 +45,8 @@ nodes:
     type: tool
     tool: scheduler_list_jobs
 `;
-/** 要 2 级加确认的工具与一次合法调用的参数（background_stop 的任务 id 由用例补上） */
-const DANGEROUS: Array<[string, Record<string, unknown>]> = [
+/** 只有 owner、要确认的工具与一次合法调用的参数（background_stop 的任务 id 由用例补上） */
+const OWNER_CONFIRM: Array<[string, Record<string, unknown>]> = [
   ['create_subtask', { task: '<任务>' }],
   ['send_to_subtask', { subtask_id: CHILD, message: '<追问>' }],
   ['set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }],
@@ -68,9 +68,10 @@ const READ_ONLY: Array<[string, Record<string, unknown>]> = [
   ['workflow_get_runs', {}],
   ['scheduler_list_jobs', {}],
 ];
-/** owner 的长期授权（免确认白名单）里放上全部要确认的这些 */
-const ALL_DANGEROUS = DANGEROUS.map(([name]) => `tool:${name}`);
+/** owner 在覆盖里关掉全部这些工具的确认 */
+const CONFIRM_OFF = Object.fromEntries(OWNER_CONFIRM.map(([name]) => [`tool:${name}`, { confirm: false }]));
 const NEEDS_APPROVAL = '需要批准';
+const OWNER_ONLY = '只限 owner';
 
 let base: string;
 let apps: App[];
@@ -94,8 +95,11 @@ const approvalsDouble = (requests: ApprovalRequest[]) =>
     },
   });
 
-async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {}) {
-  const { app } = hostedApp({ owners: [OWNER], restrictedPolicy: { allow } });
+async function boot(
+  authorityOverrides: Record<string, Partial<OperationPolicy>> = {},
+  opts: { approvals?: ApprovalRequest[] } = {},
+) {
+  const { app } = hostedApp({ owners: [OWNER], authorityOverrides });
   apps.push(app);
   await registerHubs(app);
   provideHostPaths(app, base);
@@ -161,6 +165,7 @@ async function boot(allow: string[], opts: { approvals?: ApprovalRequest[] } = {
   }
   // 可转后台的探针：转到后台后一直跑，直到被停
   host.tools.use.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: { name: 'zz_slow', description: '探针', parameters: { type: 'object', properties: {} } },
@@ -234,8 +239,8 @@ afterEach(async () => {
 });
 
 describe('owner 的一轮', () => {
-  it('这些工具都在免确认白名单里：不要审批，照常生效', async () => {
-    const s = await boot(ALL_DANGEROUS);
+  it('owner 在覆盖里关掉了这些工具的确认：不要审批，照常生效', async () => {
+    const s = await boot(CONFIRM_OFF);
     expect((await s.call('create_subtask', { task: '<任务>' }, OWNER)).subtaskId).toBe(CHILD);
     await s.call('send_to_subtask', { subtask_id: CHILD, message: '<追问>' }, OWNER);
     await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
@@ -260,13 +265,13 @@ describe('owner 的一轮', () => {
     expect(await s.call('background_stop', { taskId }, OWNER)).toMatchObject({ taskId, status: 'stopped' });
   });
 
-  it.each(DANGEROUS)('不在白名单、没有审批服务：%s 照旧要确认，被拒、不生效', async (name, args) => {
-    await expectRefused(await boot([]), name, args, OWNER, NEEDS_APPROVAL);
+  it.each(OWNER_CONFIRM)('确认没关、没有审批服务：%s 照旧要确认，被拒、不生效', async (name, args) => {
+    await expectRefused(await boot(), name, args, OWNER, NEEDS_APPROVAL);
   });
 
-  it('不在白名单：出卡给 owner 批（只有 owner 能批），批过的照常生效', async () => {
+  it('确认没关：出卡给 owner 批（只有 owner 能批），批过的照常生效', async () => {
     const requests: ApprovalRequest[] = [];
-    const s = await boot([], { approvals: requests });
+    const s = await boot({}, { approvals: requests });
     await s.call('create_subtask', { task: '<任务>' }, OWNER);
     await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
     expect(requests.map(({ tool, ownerOnly }) => ({ tool, ownerOnly }))).toEqual([
@@ -278,34 +283,24 @@ describe('owner 的一轮', () => {
 });
 
 describe('别人的一轮', () => {
-  it.each(
-    DANGEROUS.filter(([name]) => name === 'create_subtask' || name === 'workflow_run'),
-  )('1 级群友调 %s：等级不够，被拒、不生效', async (name, args) => {
-    const s = await boot([]);
-    s.setLevel(MEMBER, 1);
-    await expectRefused(s, name, args, MEMBER, `"tool:${name}" 需等级 2`);
-  });
-
-  it.each(
-    DANGEROUS,
-  )('2 级群友调 %s：等级够了也没人能批，被拒、不生效；免确认白名单只对 owner 的回合生效', async (name, args) => {
-    const s = await boot(ALL_DANGEROUS);
+  it.each(OWNER_CONFIRM)('2 级群友调 %s：只有 owner，owner 关掉了确认也被拒、不生效', async (name, args) => {
+    const s = await boot(CONFIRM_OFF);
     s.setLevel(MEMBER, 2);
-    await expectRefused(s, name, args, MEMBER, NEEDS_APPROVAL);
+    await expectRefused(s, name, args, MEMBER, `"tool:${name}" ${OWNER_ONLY}`);
   });
 
-  it('自己发起的后台任务也无法停止：停后台任务不另判发起者，与别的 2 级加确认的工具同一规则', async () => {
-    const s = await boot([]);
+  it('自己发起的后台任务也停不了：停后台任务不另判发起者，与别的只有 owner 的工具同一规则', async () => {
+    const s = await boot();
     s.setLevel(MEMBER, 2);
     const taskId = await s.startTask(MEMBER);
-    expect(String((await s.call('background_stop', { taskId }, MEMBER)).error)).toContain(NEEDS_APPROVAL);
+    expect(String((await s.call('background_stop', { taskId }, MEMBER)).error)).toContain(OWNER_ONLY);
     expect(s.running(taskId)).toBe(true);
   });
 });
 
 describe('只看不改的：2 级、不确认', () => {
   it.each(READ_ONLY)('%s：1 级被拒，2 级群友调照常', async (name, args) => {
-    const s = await boot([]);
+    const s = await boot();
     s.setLevel(MEMBER, 1);
     expect(String((await s.call(name, args, MEMBER)).error)).toContain(`"tool:${name}" 需等级 2`);
     s.setLevel(MEMBER, 2);

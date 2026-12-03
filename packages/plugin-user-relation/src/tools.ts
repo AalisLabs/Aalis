@@ -21,7 +21,7 @@
  *   shared             —— 两节点共同邻居（共同兴趣/事件/朋友）
  * 社群：
  *   community_peers / community_bridge / community_overview —— 同社群成员 / 两人是否同社群 / 全局社群概览
- * 带保护门的写工具（risk: 'sensitive'，1 级起能用，不逐次确认；reason 必填）：
+ * 带保护门的写工具（1 级起能用，不逐次确认；reason 必填）：
  *   rename_node / correct_edge / delete_node / delete_edge / merge_nodes / change_entity_kind / split_alias
  *
  * 所有 depth/breadth/limit 参数会被 hardMax 截断，防止 Agent 一次拉满爆 token。session_scope 不超过调用所在会话的关系图范围：
@@ -143,6 +143,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── resolve_node ─────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -196,6 +197,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── expand_node ──────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -247,6 +249,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── find_path ────────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -302,6 +305,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── score ────────────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -409,6 +413,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── search_persons ───────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -446,6 +451,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── search_entities ──────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -486,6 +492,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── search_events ────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -531,6 +538,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── list_edges ───────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -619,6 +627,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── timeline ─────────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -681,6 +690,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── recommend_persons ────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -800,6 +810,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── gossip ────────────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -852,6 +863,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── shared_neighbors ──────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -917,6 +929,7 @@ export function registerRelationTools(
 
   // ───────────────────────── community_peers ─────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -957,6 +970,7 @@ export function registerRelationTools(
 
   // ───────────────────────── community_bridge ─────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -993,6 +1007,7 @@ export function registerRelationTools(
 
   // ───────────────────────── community_overview ─────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1068,7 +1083,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── rename_node ─────────────────────────────
   tools.register({
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1126,7 +1141,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── correct_edge ────────────────────────────
   tools.register({
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1200,9 +1215,9 @@ export function registerRelationTools(
 
   // ───────────────────────────── delete_node ──────────────────────────────
   tools.register({
-    // 图写工具（删、合、改）：与 commands.ts 的等价 restricted 指令对齐，挡住 0 级访客经模型改关系图。改的是她自己的记忆，
-    // 不碰本机文件也不对外，所以不逐次确认。只读检索工具保持 public
-    risk: 'sensitive',
+    // 图写工具（删、合、改）：与 commands.ts 里等价的指令一样挡住 0 级访客，不让访客经模型改关系图。改的是她自己的记忆，
+    // 不碰本机文件也不对外，所以不逐次确认。只读检索工具 0 级可用
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1255,7 +1270,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── delete_edge ──────────────────────────────
   tools.register({
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1296,7 +1311,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── merge_nodes ──────────────────────────────
   tools.register({
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1355,7 +1370,7 @@ export function registerRelationTools(
 
   // ─────────────────────────── change_entity_kind ─────────────────────────
   tools.register({
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1402,7 +1417,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── split_alias ──────────────────────────────
   tools.register({
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1450,6 +1465,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── node_score ───────────────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -1494,6 +1510,7 @@ export function registerRelationTools(
 
   // ───────────────────────────── directional_degree ───────────────────────
   tools.register({
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {

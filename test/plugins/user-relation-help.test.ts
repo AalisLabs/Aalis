@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type AuthorityService, capabilityMinLevel } from '../../packages/api-authority/src/index.js';
+import { type AuthorityService, thresholdRank } from '../../packages/api-authority/src/index.js';
 import type { BoundCommands } from '../../packages/api-commands/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
@@ -13,11 +13,12 @@ import { fixedRef, ref } from '../fixtures/service-ref.js';
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
-const caller = { sessionId: 'onebot:10000:group:1', platform: 'onebot', userId: '30001' };
+const ME = { platform: 'onebot', userId: '30001' };
+const caller = { sessionId: 'onebot:10000:group:1', platform: 'onebot', actor: ME };
 
-/** 按声明的等级裁决：level 0 的人只过默认等级的指令；owner 全过 */
+/** 按声明的门槛裁决：level 0 的人只过门槛 0 的指令；owner 全过 */
 const authorityAt = (level: number) =>
-  ({ authorize: (_who: unknown, req) => (capabilityMinLevel(req) > level ? '权限不足' : null) }) as AuthorityService;
+  ({ authorize: (_who: unknown, req) => (thresholdRank(req.level) > level ? '权限不足' : null) }) as AuthorityService;
 
 function relationRegistry(level: number): CommandRegistry {
   const registry = new CommandRegistry(silent, fixedRef(authorityAt(level)), ref());
@@ -66,6 +67,7 @@ describe('/relation show', () => {
       sessionId: 's',
       platform: 'onebot',
       userId: '30001',
+      actor: ME,
       args: ['show', 'person', ''],
       raw: '',
     });

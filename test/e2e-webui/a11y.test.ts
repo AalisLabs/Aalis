@@ -57,12 +57,13 @@ const probeTools = definePlugin({
   apply({ tools }) {
     const parameters = { type: 'object' as const, properties: { command: { type: 'string' } } };
     tools.use.register({
-      confirm: 'session',
+      policy: { level: 0, confirm: true },
       display: { kind: 'command', fields: { command: 'command' } },
       definition: { type: 'function', function: { name: DEPLOY, description: '部署', parameters } },
       handler: async () => '已部署',
     });
     tools.use.register({
+      policy: { level: 0, confirm: false },
       display: { kind: 'command', fields: { command: 'command' } },
       background: { yieldSeconds: 1 },
       definition: { type: 'function', function: { name: JOB, description: '跑一个命令', parameters } },

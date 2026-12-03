@@ -2362,7 +2362,7 @@ function run(caps: Caps): void {
   }
 
   caps.commands.use
-    .command('model [keyword:string]', t('modelDescription'))
+    .command('model [keyword:string]', t('modelDescription'), { policy: { level: 0, confirm: false } })
     .option('page', '-p <n:number>', { description: t('pageOptionDescription') })
     .action(async (argv, keyword) => {
       const seen = new Set<string>();
@@ -2377,7 +2377,7 @@ function run(caps: Caps): void {
     });
 
   caps.commands.use
-    .command('persona [keyword:string]', t('personaDescription'))
+    .command('persona [keyword:string]', t('personaDescription'), { policy: { level: 0, confirm: false } })
     .option('page', '-p <n:number>', { description: t('pageOptionDescription') })
     .action(async (argv, keyword) => {
       const persona = caps.persona.present ? caps.persona.use : undefined;
@@ -2386,23 +2386,26 @@ function run(caps: Caps): void {
       return renderPaged(names, String(keyword ?? ''), page, t('personasLabel'), '/persona');
     });
 
-  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不看等级：发出者是这一轮里说过话的人（进了这一轮的某条输入的
-  // 授权身份 actorOf，平台与账号字面相同：真人的话是发言者，续做与子任务是发起它的那一轮的授权身份，定时任务与编排是它的授权身份），
-  // 或是 owner；排队与待插入的不算，没有账号的发出者不算任何人
-  caps.commands.use.command('stop', t('stopDescription'), { risk: 'safe' }).action(({ session }) => {
-    const { sessionId, platform, userId } = session;
-    const inputs = agentImpl.queues.inputs(sessionId);
-    if (!inputs) return t('stopIdle');
-    const spoke = inputs.some(input => {
-      const who = actorOf(input);
-      return who.platform === platform && who.userId === userId;
+  // /stop 同停止键：只停本会话在跑的一轮，排着的照常开下一轮。不看等级：发出者（指令的授权身份）是这一轮里说过话的人（进了
+  // 这一轮的某条输入的授权身份 actorOf，平台与账号字面相同：真人的话是发言者，续做与子任务是发起它的那一轮的授权身份，定时任务
+  // 与编排是它的授权身份），或是 owner；排队与待插入的不算，没有账号的发出者不算任何人
+  caps.commands.use
+    .command('stop', t('stopDescription'), { policy: { level: 0, confirm: false } })
+    .action(({ session }) => {
+      const { sessionId } = session;
+      const { platform, userId } = session.actor;
+      const inputs = agentImpl.queues.inputs(sessionId);
+      if (!inputs) return t('stopIdle');
+      const spoke = inputs.some(input => {
+        const who = actorOf(input);
+        return who.platform === platform && who.userId === userId;
+      });
+      if (!userId || !(spoke || (caps.authority.present && caps.authority.use.isOwner(platform, userId)))) {
+        return t('stopDenied');
+      }
+      agentImpl.abort(sessionId, { reason: '/stop', by: { platform, userId } });
+      return t('stopped');
     });
-    if (!userId || !(spoke || (caps.authority.present && caps.authority.use.isOwner(platform, userId)))) {
-      return t('stopDenied');
-    }
-    agentImpl.abort(sessionId, { reason: '/stop', by: { platform, userId } });
-    return t('stopped');
-  });
 
   // 监听 token:request 事件 — 客户端刷新/重连时主动请求 token 用量
   caps.events.use.on('token:request', async data => {

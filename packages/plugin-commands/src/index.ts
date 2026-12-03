@@ -1,5 +1,5 @@
 import { agent } from '@aalis/api-agent';
-import { authority } from '@aalis/api-authority';
+import { actorOf, authority } from '@aalis/api-authority';
 import { type CommandArgv, commands as commandsService } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -117,8 +117,6 @@ function registerCommands({
   // 创建指令注册表并注册为服务
   const registry = new CommandRegistry(logger.use, authority, i18n);
 
-  // 可见性的运行时覆盖（authorityOverrides）现归 authority 配置，不在指令注册表加载。
-
   // 配置指令系统
   registry.prefix = cfg.commandPrefix;
 
@@ -136,12 +134,12 @@ function registerCommands({
   // 带声明的注入：
   // - 权限身份取创建时固化的 message.actor，守卫按它的真实等级评估，与普通用户走同一闸门。**actor 缺省即匿名**：
   //   创建者匿名时不得回填 owner（在触发路径把空 actor 补成 `webui:console` 之类，等于开了一条 owner 快速通道）；
-  // - 没人可问，免 session 档的确认（skipConfirm；authorize 仍生效，always 档照常要确认、无从确认即拒）；
+  // - 没人可问，免确认（skipConfirm；authorize 仍生效）；
   //   免确认只对创建者是 owner 的注入生效（执行守卫按授权身份判），别人建的任务里需要确认的指令照旧直接拒；
   // - 通常指向没有适配器接收的 internal 虚拟会话，结果写日志而不回发，避免发到虚空。/shutdown 与 /restart 例外：它们在处理函数里先说一句再请宿主。
 
   /**
-   * 发到消息所在的会话，平台取调用方给的（/shutdown 与 /restart 给的是执行身份的平台，注入时可能与会话的不同）。文字对象交给网关按这个会话的语言渲染，content 写原文。required 依赖丢失后、本插件被拿下之前可能短暂缺席，
+   * 发到消息所在的会话与它的平台。文字对象交给网关按这个会话的语言渲染，content 写原文。required 依赖丢失后、本插件被拿下之前可能短暂缺席，
    * 故保留事件兜底（发出原文）
    */
   async function reply(
@@ -216,15 +214,15 @@ function registerCommands({
     if (!registry.hasMatch(parsed.name, parsed.args)) return next();
 
     try {
-      // 优先用 actor（系统触发器注入的代理身份），fallback 到消息原始身份。
-      // 与 agent 工具调用路径解析调用者身份同语义。
-      // 引号没闭合的一行不执行：参数拆到哪里说不准
+      // 授权身份按 actorOf（系统触发器注入的是建立者的身份，真人的话是发言者），与 agent 工具调用路径同语义；平台与发言者
+      // 照消息原样给，回话按会话的平台。引号没闭合的一行不执行：参数拆到哪里说不准
       const result = parsed.unclosed
         ? t(parsed.unclosed === "'" ? 'unclosedSingle' : 'unclosedDouble')
         : await registry.run(parsed.name, {
             sessionId: message.sessionId,
-            platform: message.actor?.platform ?? message.platform,
-            userId: message.actor?.userId ?? message.userId,
+            platform: message.platform,
+            userId: message.userId,
+            actor: actorOf(message),
             sessionType: message.sessionType,
             args: parsed.args,
             raw: parsed.raw,
@@ -252,7 +250,7 @@ function registerCommands({
 
   // 只列调用者能用的指令：用不了的在帮助里当作不存在
   commands.use
-    .command('help [name:text]', t('helpDescription'))
+    .command('help [name:text]', t('helpDescription'), { policy: { level: 0, confirm: false } })
     .argument('name', t('helpName'))
     .action(async (argv, name) => {
       const path = String(name ?? '')
@@ -263,7 +261,7 @@ function registerCommands({
 
   // 只给计数：逐项的检查（哪个插件为什么无法启动、缺什么服务）交给 /doctor，末尾指过去。出错的按 error 数：失败的那一刻就有值，
   // 回滚还没做完（状态仍是 deactivating）的也算
-  commands.use.command('status', t('statusDescription')).action(async () => {
+  commands.use.command('status', t('statusDescription'), { policy: { level: 0, confirm: false } }).action(async () => {
     const status = plugins.present ? plugins.use.getStatus() : undefined;
     const active = status?.filter(p => p.state === 'active').length ?? 0;
     const failed = status?.filter(p => p.error !== undefined).length ?? 0;
@@ -295,11 +293,11 @@ function registerCommands({
   }
 
   commands.use
-    .command('shutdown', t('shutdownDescription'), { visibility: 'restricted' })
+    .command('shutdown', t('shutdownDescription'), { policy: { level: 2, confirm: false } })
     .action(({ session }) => sayThenRequest(session, t('shuttingDown'), shutdown.use.shutdown));
 
   commands.use
-    .command('restart', t('restartDescription'), { visibility: 'restricted' })
+    .command('restart', t('restartDescription'), { policy: { level: 2, confirm: false } })
     .action(({ session }) => sayThenRequest(session, t('restarting'), restart.use.restart));
 
   // ===== /clear —— 清空记忆 =====
@@ -411,10 +409,7 @@ function registerCommands({
 
   commands.use
     // 清空**当前会话**的记忆；确认挡住提示词注入触发的误清（需真人回一句）。
-    .command('clear', t('clearDescription'), {
-      risk: 'sensitive',
-      confirm: 'session',
-    })
+    .command('clear', t('clearDescription'), { policy: { level: 1, confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)
     .example('/clear')
     .example('/clear --type context,vector')
@@ -423,11 +418,8 @@ function registerCommands({
     .action(async argv => runClearFromOptions(argv, 'session'));
 
   commands.use
-    // 全局清空，比 /clear 更重：同样 dangerous（等级 2 + 二次确认）。
-    // 原先只写 visibility:'restricted' 拿到了等级 2 但漏了 confirm。
-    .command('clear.all', t('clearAllDescription'), {
-      risk: 'dangerous',
-    })
+    // 全局清空，比 /clear 更重：等级 2 加确认
+    .command('clear.all', t('clearAllDescription'), { policy: { level: 2, confirm: true } })
     .option('type', '-t <type:string[]>', clearTypeOption)
     .action(async argv => runClearFromOptions(argv, 'all'));
 }

@@ -40,14 +40,15 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 - **命令名 = 完整点路径**（`'memory.clear.all'`）。名字段必须匹配 `^[a-z][a-z0-9-]*$`。
 - **inline DSL**：`<name:type>` 或 `[name:type]`，`type ∈ string|number|boolean|text`。`text` 会吞掉剩余 token。位置参数收完还多出来的 token 不被忽略，回「未知子指令或多余参数」、不执行（见 [api-commands](../api/api-commands.md) 的「子指令」一节）。
 - **CommandHandler**：`(argv: CommandArgv, ...positionals: unknown[]) => ...`。返回字符串即回复，`undefined` 则静默。
-- **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免 `session` 档的确认，只对授权身份是 owner 的执行生效，不绕过授权。
+- **ExecutionInput.actor**：这条指令的授权身份（api-authority 的 `actorOf`：人亲手敲的是发言者，注入的是建立它的人），守卫按它裁决，帮助按它过滤；`platform` 与 `userId` 是会话的平台与物理发言者。处理函数里按身份认人的读 `argv.session.actor`。
+- **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免确认，只对授权身份是 owner 的执行生效，不绕过授权。
 - **ExecutionInput.confirmIntent**：人亲手输入的指令由入站相位带上，执行守卫需要确认时调它向发出者本人核对意图；没有就按无从确认拒绝。
 
 ---
 
 ## 2. 谁提供 / 谁消费
 
-**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。运行时依赖 `@aalis/api-authority` 的 `riskDefaults`。
+**唯一参考实现**：`@aalis/plugin-commands`。`uses` 含 `gateway` required，`provide.use(commands, registry)`。入站分发发生在 `INBOUND_PHASE.COMMAND`，只解析不带 `source` 的真人入站与声明了 `ownerApproved` 的注入（判据见 [security-model](../concepts/security-model.md#注入的文字不执行指令)），替换指令引擎的实现要照此判。运行时依赖 `@aalis/api-authority` 的 `UNDECLARED_POLICY`、`thresholdRank` 与 `actorOf`。
 
 **典型消费点**：`plugin-authority`、`plugin-agent`、`plugin-doctor`、`plugin-tool-system`、`plugin-user-profile`、`plugin-user-relation`、`plugin-maimai` 等。`commands` 几乎总是 optional。`plugin-authority` 用 `commands.follow(svc => { svc.setExecutionGuard(guard); ... })` 注入守卫，follow 返回的清理调 `setExecutionGuard(undefined)` 摘掉。
 
@@ -91,7 +92,9 @@ export default definePlugin({
   uses: { commands: optional(commands) },
   apply({ commands }) {
     commands.use
-      .command('weather <city:string> [day:number]', '查询天气。默认查今天，day 写几就查几天后')
+      .command('weather <city:string> [day:number]', '查询天气。默认查今天，day 写几就查几天后', {
+        policy: { level: 0, confirm: false },
+      })
       .argument('city', '城市名')
       .argument('day', '几天后，0 是今天')
       .option('unit', '-u <unit:string>', {
@@ -141,21 +144,19 @@ option syntax 速查：
 
 指令权限走两轴正交闸，与工具共用同一套 `ExecutionGuard`。
 
-- **轴 A**：`visibility: 'public' | 'restricted'`
-- **轴 B**：`confirm: 'session' | 'always'`
-- **risk 糖**：`safe` / `sensitive` / `dangerous`
-- **沿点路径继承**
+- **权限声明**：`policy: { level, confirm }`（`CommandPolicy`）。`level` 是门槛（整数，或 `'owner'` 即只有 owner），`confirm` 是要不要向发出者本人核对意图；指令没有范围内门槛
+- **点路径上取最严**：路径上各层写了的声明里门槛取高、要确认的取要；一路都没写的按 `UNDECLARED_POLICY`（2 级、要确认）
 - **`skipConfirm: true` 只免确认，授权仍评估**
 
 声明写在 `commands.use.command` 的第三参 `meta` 上：
 
 ```ts
-// risk 糖一次设定两轴默认：dangerous = restricted + confirm:'session'
-commands.use.command('weather.reset', '清空天气缓存', { risk: 'dangerous' }).action(async () => '已清空');
-// 显式声明覆盖 risk 推导：每次都确认
-commands.use.command('weather.purge', '删除全部天气数据', { risk: 'dangerous', confirm: 'always' }).action(async () => '已删除');
-// 只收紧可见性、不要求确认；子命令（weather.admin.*）沿点路径继承
-commands.use.command('weather.admin', '天气管理', { visibility: 'restricted' });
+// 2 级起能用，执行前向发出者本人核对
+commands.use.command('weather.reset', '清空天气缓存', { policy: { level: 2, confirm: true } }).action(async () => '已清空');
+// 只有 owner，执行前核对
+commands.use.command('weather.purge', '删除全部天气数据', { policy: { level: 'owner', confirm: true } }).action(async () => '已删除');
+// 抬门槛、不要确认；子命令（weather.admin.*）写得更低也按这一层的门槛
+commands.use.command('weather.admin', '天气管理', { policy: { level: 2, confirm: false } });
 ```
 
 handler 内对外抓取须走 `safeFetch`；文件读写走 storage URI。storage 不是沙盒。
@@ -164,7 +165,7 @@ handler 内对外抓取须走 `safeFetch`；文件读写走 storage URI。storag
 
 ## 6. 边界与注意事项
 
-1. **没有守卫时 fail-closed**：`plugin-authority` 未加载时，等同所有人都是默认等级、没人能确认——需要更高等级（restricted 或 risk 为 sensitive / dangerous）或声明了 `confirm` 的命令一律拒绝并提示缺少权限插件，其余照常执行。
+1. **没有守卫时 fail-closed**：`plugin-authority` 未加载时，等同所有人都是默认等级、没人能确认——门槛高于默认等级或要确认的命令一律拒绝并提示缺少权限插件，其余照常执行。
 2. **守卫随 follow 重挂期间存在窗口**：守卫由 plugin-authority 经 `commands.follow` 注入，与命令执行独立；provider 换人瞬间新实例尚未注入守卫，这段时间内需要鉴权或确认的命令按上一条被拒。
 3. **同名命令分层覆盖**：不同激活登记同名命令时，plugin-commands 记一条 warn、各占一层，执行位次靠前那层的实现（宿主的根最前，插件按实例 id 的码元序，不看登记的先后），安全轴取各层里最严的；生效的那层撤回后下一层顶上。同一激活再登记同名命令是替换：先撤回自己原来那层。第三方应加领域前缀。
 4. **位置参数都是 `unknown`**。

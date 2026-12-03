@@ -492,6 +492,7 @@ export default definePlugin({
             },
           },
         },
+        policy: { level: 0, confirm: false },
         handler: async (args, callCtx) => toSource(await handleGetPlayer(refs, cfg, client, args, callCtx)),
       });
 
@@ -516,6 +517,7 @@ export default definePlugin({
             },
           },
         },
+        policy: { level: 0, confirm: false },
         handler: async (args, callCtx) => toSource(await handleGetBests(refs, cfg, client, args, callCtx)),
       });
 
@@ -539,6 +541,7 @@ export default definePlugin({
             },
           },
         },
+        policy: { level: 0, confirm: false },
         handler: async (args, callCtx) => toSource(await handleGetRecents(refs, cfg, client, args, callCtx)),
       });
 
@@ -561,6 +564,7 @@ export default definePlugin({
             },
           },
         },
+        policy: { level: 0, confirm: false },
         handler: async (args, callCtx) => toSource(await handleSearchSong(client, songCache, args, callCtx.signal)),
       });
 
@@ -581,6 +585,7 @@ export default definePlugin({
             },
           },
         },
+        policy: { level: 0, confirm: false },
         handler: async (args, callCtx) => toSource(await handleBind(memory, args, callCtx)),
       });
 
@@ -594,6 +599,7 @@ export default definePlugin({
             parameters: { type: 'object', properties: {}, required: [] },
           },
         },
+        policy: { level: 0, confirm: false },
         handler: async (_args, callCtx) => toSource(await handleUnbind(memory, callCtx)),
       });
 
@@ -603,12 +609,13 @@ export default definePlugin({
     // ===== 用户指令（同样的功能，文本入口） =====
     //
     // 设计：Agent 端走结构化原生工具；用户端走指令。两者共用 handle* 函数，指令把回复的文字对象原样交出。
-    // 指令的契约不带中止信号：查询接本插件这次激活的，停用、停机时随之停下
+    // 指令的契约不带中止信号：查询接本插件这次激活的，停用、停机时随之停下。认绑定的「你」是指令的授权身份（注入的指令是
+    // 建它的人）
     if (cfg.enableCommands) {
       const callCtxOf = (argv: CommandArgv) => ({
         sessionId: argv.session.sessionId,
-        userId: argv.session.userId,
-        platform: argv.session.platform,
+        userId: argv.session.actor.userId,
+        platform: argv.session.actor.platform,
         signal: lifecycle.use.signal,
       });
 
@@ -618,7 +625,7 @@ export default definePlugin({
       const TARGET = cfg.defaultBindOnPrivateChat ? t('targetOrQq') : t('target');
 
       commands.use
-        .command('maimai.info [target:string]', t('infoDescription'))
+        .command('maimai.info [target:string]', t('infoDescription'), { policy: { level: 0, confirm: false } })
         .argument('target', TARGET)
         .action(async (argv, target) => {
           const args = parseTarget(target as string | undefined);
@@ -626,7 +633,7 @@ export default definePlugin({
         });
 
       commands.use
-        .command('maimai.b50 [target:string]', t('b50Description'))
+        .command('maimai.b50 [target:string]', t('b50Description'), { policy: { level: 0, confirm: false } })
         .argument('target', TARGET)
         .option('ap', '--ap', { description: t('apOnly') })
         .action(async (argv, target) => {
@@ -636,7 +643,9 @@ export default definePlugin({
         });
 
       commands.use
-        .command('maimai.recent [target:string] [count:number]', t('recentDescription'))
+        .command('maimai.recent [target:string] [count:number]', t('recentDescription'), {
+          policy: { level: 0, confirm: false },
+        })
         .argument('target', TARGET)
         .argument('count', t('recentCount'))
         .action(async (argv, target, count) => {
@@ -646,19 +655,19 @@ export default definePlugin({
         });
 
       commands.use
-        .command('maimai.song <keyword:text>', t('songDescription'))
+        .command('maimai.song <keyword:text>', t('songDescription'), { policy: { level: 0, confirm: false } })
         .argument('keyword', t('songKeyword'))
         .action(async (_argv, keyword) =>
           handleSearchSong(client, songCache, { keyword, limit: 5 }, lifecycle.use.signal),
         );
 
       commands.use
-        .command('maimai.bind <code:string>', t('bindDescription'))
+        .command('maimai.bind <code:string>', t('bindDescription'), { policy: { level: 0, confirm: false } })
         .argument('code', t('bindCode'))
         .action(async (argv, code) => handleBind(memory, { friend_code: code }, callCtxOf(argv)));
 
       commands.use
-        .command('maimai.unbind', t('unbindDescription'))
+        .command('maimai.unbind', t('unbindDescription'), { policy: { level: 0, confirm: false } })
         .action(async argv => handleUnbind(memory, callCtxOf(argv)));
 
       logger.use.info('[maimai] 斜杠指令已注册');

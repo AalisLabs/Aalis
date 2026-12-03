@@ -1,10 +1,13 @@
 import type { OriginKind } from '@aalis/api-approval';
-import type {
-  AuthorityService,
-  AuthorityUserEntry,
-  AuthorizeRequest,
-  OriginTurn,
-  UserIdentity,
+import {
+  type AuthorityService,
+  type AuthorityUserEntry,
+  type AuthorizeRequest,
+  type OperationPolicy,
+  type OriginTurn,
+  type Threshold,
+  thresholdRank,
+  type UserIdentity,
 } from '@aalis/api-authority';
 import type { HostConfig } from '@aalis/api-host-config';
 import type { StorageService } from '@aalis/api-storage';
@@ -12,12 +15,12 @@ import type { Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
 import {
   DEFAULT_AUTHORITY,
+  isThreshold,
   matchAnyCap,
   OWNER_RANK,
   originKind,
   principalKind,
   resolveAccess,
-  resolveMinLevel,
 } from './authority-model.js';
 import { t } from './texts.js';
 import { type UserRecord, UserStore } from './user-store.js';
@@ -28,17 +31,15 @@ type Identity = { platform: string; userId?: string; level?: number };
 // ════════════════════════════════════════════════════════════
 // AuthorityManager —— 等级加权限组的 AuthorityService 实现（策略层）
 //
-// owner=∞；每个外部身份一个登记等级（缺省 0，封禁=负数），可属于任意几个权限组；操作一个 minLevel
-// （risk/visibility/authorityOverrides 派生）；裁决 deniedCapabilities(全局硬禁) > owner > 封禁 > level>=minLevel >
+// owner=∞；每个外部身份一个登记等级（缺省 0，封禁=负数），可属于任意几个权限组；操作一个门槛（声明的，owner 在
+// authorityOverrides 里改过的按改过的）；裁决 deniedCapabilities(全局硬禁) > owner > 封禁 > 等级不低于门槛 >
 // 所属组覆盖（纯函数在 authority-model）。组定义在宿主配置 authorityGroups，成员关系记在用户记录里，读写只在本类上。
-// confirm 轴另在执行守卫里（plugin-authority 的 index.ts），这里只答 restrictedPolicy 白名单免不免确认。
+// confirm 轴另在执行守卫里（plugin-authority 的 index.ts），要不要确认由这里叠上覆盖之后给出（policyOf）。
 // 数据层（users.json v5 的等级与组成员存储）委托给 UserStore。
 // ════════════════════════════════════════════════════════════
 
 export class AuthorityManager implements AuthorityService {
   private store: UserStore;
-  /** 免确认白名单（restrictedPolicy）的开启时间戳（运行时态，不持久化；重启即失效） */
-  private policyEnabledAt: number | null = null;
 
   constructor(
     private readonly config: HostConfig,
@@ -109,15 +110,7 @@ export class AuthorityManager implements AuthorityService {
     const level = this.level(identity);
     const isOwner = this.isOwner(identity.platform, identity.userId);
     const denied = (this.config.get('deniedCapabilities') ?? []) as string[];
-    const authorityOverrides = (this.config.get('authorityOverrides') ?? {}) as Record<string, number>;
-
-    // 主能力：minLevel 由 authorityOverrides > 请求声明的门槛 > risk > visibility 派生
-    const minLevel = resolveMinLevel(request.capability, {
-      authorityOverrides,
-      minLevel: request.minLevel,
-      risk: request.risk,
-      visibility: request.visibility,
-    });
+    const minLevel = thresholdRank(this.overrideOf(request.capability).level ?? request.level);
     if (
       !resolveAccess({
         level,
@@ -141,9 +134,26 @@ export class AuthorityManager implements AuthorityService {
     return null;
   }
 
-  meetsLevel(identity: Identity, minLevel: number): boolean {
+  meetsLevel(identity: Identity, threshold: Threshold): boolean {
     const level = this.level(identity);
-    return level === OWNER_RANK || (level >= 0 && level >= minLevel);
+    return level === OWNER_RANK || (level >= 0 && level >= thresholdRank(threshold));
+  }
+
+  /** 操作的生效声明：owner 在 authorityOverrides 里写了的那几项代替声明的 */
+  policyOf(capability: string, declared: OperationPolicy): OperationPolicy {
+    return { ...declared, ...this.overrideOf(capability) };
+  }
+
+  /** owner 对这个能力写的覆盖：手写的配置是外来数据，写坏的项（门槛不是整数或 'owner'、确认不是真假）不算 */
+  private overrideOf(capability: string): Partial<OperationPolicy> {
+    const entry: unknown = this.config.get('authorityOverrides')?.[capability];
+    if (typeof entry !== 'object' || entry === null) return {};
+    const { level, inScope, confirm } = entry as Record<string, unknown>;
+    return {
+      ...(isThreshold(level) && { level }),
+      ...(isThreshold(inScope) && { inScope }),
+      ...(typeof confirm === 'boolean' && { confirm }),
+    };
   }
 
   turnActorOf(identities: readonly [UserIdentity, ...UserIdentity[]]): UserIdentity {
@@ -199,25 +209,6 @@ export class AuthorityManager implements AuthorityService {
   removeUser(platform: string, userId: string): void {
     const key = `${platform}:${userId}`;
     if (this.store.delete(key)) this.logger.debug(`删除用户记录: ${key}`);
-  }
-
-  /**
-   * restrictedPolicy 白名单是否免掉这个能力的确认（只对 confirm 为 session 的确认有意义，always 由守卫照常确认）。
-   * 只看能力与时长，授权身份是不是 owner 由守卫判。硬禁的能力不在这里放行：授权轴已先拒。
-   * `duration > 0` 时从 owner 在权限页保存策略起算，过了即失效。
-   */
-  waivesConfirm(capability: string): boolean {
-    const policy = this.config.get('restrictedPolicy');
-    if (!policy?.allow || policy.allow.length === 0) return false;
-    const live =
-      !policy.duration ||
-      policy.duration <= 0 ||
-      (this.policyEnabledAt !== null && (Date.now() - this.policyEnabledAt) / 1000 <= policy.duration);
-    return live && matchAnyCap(policy.allow, capability);
-  }
-
-  markPolicyEnabled(): void {
-    this.policyEnabledAt = Date.now();
   }
 
   // ── 列表 ──────────────────────────────────────────────────

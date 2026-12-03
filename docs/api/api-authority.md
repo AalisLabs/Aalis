@@ -11,40 +11,44 @@
 定义三件事：
 
 1. **`AuthorityService.authorize`** —— capability 统一闸。tools / commands 的执行守卫在操作边界过这道裁决：
-   裁决 `deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作 minLevel > 所属权限组覆盖`。
+   裁决 `deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作门槛 > 所属权限组覆盖`。
    模型详见 [docs/plugins/plugin-authority.md](../plugins/plugin-authority.md)。
 2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用；裁决委托 authorize，已授权但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
 3. **身份** —— `UserIdentity`（全 surface 统一身份类型）。
 
 ## 两条正交轴
 
-- **轴 A · 授权（谁能用）**：每个外部身份对应一个整数 **level**（缺省 0，封禁=负数）；owner = ∞（经 `owners` 列表命中，**不是**有限数字，无法被设成有限等级）。每个操作有一个 `minLevel`，调用者 `level >= minLevel` 才放行；等级不够时，所属权限组（`authorityGroups`）里有条目覆盖这个操作也放行。封禁（等级小于 0）一律拒。
+- **轴 A · 授权（谁能用）**：每个外部身份对应一个整数 **level**（缺省 0，封禁=负数）；owner = ∞（经 `owners` 列表命中，**不是**有限数字，无法被设成有限等级）。每个操作有一个门槛（权限声明的普通门槛：整数，或只有 owner），调用者 `level >= 门槛` 才放行；等级不够时，所属权限组（`authorityGroups`）里有条目覆盖这个操作也放行。封禁（等级小于 0）一律拒。
 - **轴 B · 确认（HITL 意图核验）**：与等级正交，**owner 也是被确认对象**（抵御会话内提示注入借权静默调高危）。工具由模型调用，确认是 owner 审批（[api-approval](./api-approval.md)）；指令由人亲手输入，确认是向发出者本人核对意图。
 
-`risk` 声明同时设定两轴默认（`dangerous` = restricted + `confirm:'session'`）。
+两轴写在操作的同一份权限声明里（`OperationPolicy`，见下文「权限声明」）。
 
 ## 关键类型
 
 ```ts
 type CapabilityId = string;                          // 例: "tool:file_write" / "command:shutdown"
-type CapabilityVisibility = 'public' | 'restricted'; // 操作默认可见性（轴 A）
-type CapabilityConfirm = 'session' | 'always';       // 确认要求（轴 B）
-type CapabilityRisk = 'safe' | 'sensitive' | 'dangerous'; // 风险糖：展开为 (visibility, confirm) 默认
+type Threshold = number | 'owner';                   // 门槛：等级（整数），或只有 owner
+
+interface OperationPolicy {
+  level: Threshold;                  // 普通门槛（轴 A）
+  inScope?: Threshold;               // 范围内门槛（轴 A）：只给动作可能落在某个范围里的工具，见下文「权限声明」
+  confirm: boolean;                  // 要不要确认（轴 B）
+}
+
+const UNDECLARED_POLICY: OperationPolicy;           // { level: 2, confirm: true }：没写权限声明的操作按它
+function thresholdRank(threshold: Threshold): number; // 门槛比高低用的数：只有 owner 为正无穷
 
 interface ExecutionGuardContext {
   name: string;
   type: 'command' | 'tool';
-  visibility: CapabilityVisibility;  // 主能力生效可见性（注册时已由 resolveCapabilityPolicy 展开）
-  risk?: CapabilityRisk;             // 原始风险声明（透传，供 authority 派生 minLevel；缺省回退 visibility）
-  minLevel?: number;                 // 操作自己声明的最低等级（如会话设置项按字段声明的门槛），压过 risk 与 visibility 的派生、让位于 authorityOverrides；Infinity 即只有 owner
-  confirm?: CapabilityConfirm;       // 生效确认要求（轴 B；缺省=不确认）
+  policy: OperationPolicy;           // 操作的权限声明（没写的已按 UNDECLARED_POLICY 补上）；owner 在 authorityOverrides 里改的由守卫叠上
   sessionId: string;
   platform: string;
   userId?: string;                   // 物理发言者（会话语义），不参与裁决
   actor: UserIdentity;               // 授权身份（入站回合里是这一轮的，见下文 originTurnOf）：按它裁决；指令一路是发出者
   toolGroups?: readonly string[];    // 工具所属的工具分组（工具一路由执行器填，指令没有）：原样转给 authorize
   args?: Record<string, unknown>;
-  skipConfirm?: boolean;             // 受信系统源（scheduler）：仍走 authorize；已授权且这一轮的授权身份是 owner 时跳过非 always 的确认
+  skipConfirm?: boolean;             // 受信系统源（scheduler）：仍走 authorize；已授权且这一轮的授权身份是 owner 时跳过确认
   turnId?: string;                   // 调用所在回合（工具调用由 agent 工具循环填写）；审批随回合结束撤销
   callId?: string;                   // 这次工具调用的 id；审批卡据它挂到工具卡上
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
@@ -70,17 +74,19 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 // 拦截的原因指令一路回复给发出者，工具一路交给模型
 ```
 
-### 风险糖展开
+### 权限声明
 
-`risk` 是可选声明糖，框架按下表展开为 `(visibility, confirm)` 默认；显式 `visibility` / `confirm` 覆盖 risk 推导值：
+工具与指令登记时给 `policy: OperationPolicy`（工具见 [api-tools](./api-tools.md) 的 `RegisteredTool.policy`，指令见
+[api-commands](./api-commands.md) 的 `CommandMeta.policy`）：
 
-| risk | visibility | confirm | 例 |
-| --- | --- | --- | --- |
-| `safe` | public | （无） | 查天气 / 算术 |
-| `sensitive` | restricted | （无） | owner 免确认的中危操作 |
-| `dangerous` | restricted | `session` | shell / 写删 / 改系统 |
+| 项 | 含义 | 例 |
+| --- | --- | --- |
+| `level` | 普通门槛：几级以上能用，`'owner'` 即只有 owner | 查天气 `0`；读写本机文件 `'owner'` |
+| `inScope` | 范围内门槛：只有动作可能落在某个范围（围栏、取用范围）里的工具有。这次动作在范围内（由判定得出）时改用它，判定不在时按普通门槛 | 读写文件的工具 `0` |
+| `confirm` | 要不要确认。确认是操作的属性，不分人：工具是一张只有 owner 能批的审批，指令是向发出者本人核对意图 | 跑命令、删文件 `true` |
 
-三者皆不声明 → 兜底 `public`。纯函数 `resolveCapabilityPolicy(decl, defaultVisibility)` / `riskDefaults(risk)` 导出供注册方使用。
+没写声明的按 `UNDECLARED_POLICY`（2 级、要确认）。指令没有范围内门槛（`CommandPolicy`）。三项 owner 都能在
+`config.authorityOverrides` 里逐个改。
 
 ## 服务接口
 
@@ -102,16 +108,17 @@ interface AuthorityService {
   principalOf(turn: OriginTurn): 'owner' | 'other';
 
   // capability 统一闸：null 放行；否则是拒绝原因（字符串或文字对象，读法同 ExecutionGuard 的拒绝原因）
-  // 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作 minLevel > 所属权限组覆盖；
-  // minLevel 取 config.authorityOverrides，没有时取 request.minLevel，再没有时由 request.risk/visibility 派生；组的放行条目取自 config.authorityGroups。
+  // 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作门槛 > 所属权限组覆盖；
+  // 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level；组的放行条目取自 config.authorityGroups。
+  // 门槛为只有 owner 时拒绝语写只限 owner
   authorize(
     identity: UserIdentity | { platform: string; userId?: string },
-    request: AuthorizeRequest, // { capability, visibility, risk?, minLevel?, toolGroups? }
+    request: AuthorizeRequest, // { capability, level, toolGroups? }
   ): string | TextRef | null;
 
-  // 这个身份的等级够不够 minLevel：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于 minLevel 才过；
-  // minLevel 为 Infinity 即只有 owner。不看能力、权限组与硬禁（那些归 authorize），给会话设置按层固定的门槛用。提供者要实现它
-  meetsLevel(identity: UserIdentity | { platform: string; userId?: string }, minLevel: number): boolean;
+  // 这个身份的等级够不够这个门槛：owner 恒过，封禁（等级为负数）恒不过，其余等级不低于门槛才过；门槛为 'owner' 即只有 owner。
+  // 不看能力、权限组与硬禁（那些归 authorize），给会话设置按层固定的门槛用。提供者要实现它
+  meetsLevel(identity: UserIdentity | { platform: string; userId?: string }, threshold: Threshold): boolean;
 
   // 一轮的授权身份，由 originTurnOf 交来各条输入的授权身份：只有一个时就是它（带的等级原样留着）；几个都是同一个人（有账号且平台
   // 与账号字面相同，或都是 owner 的身份）时取先出现的那个；其余是无主体（平台取第一个的），带各身份有效等级里最低的那个（owner 高于
@@ -155,11 +162,11 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 
 ## 守卫流程：授权与确认
 
-执行前 `ExecutionGuard` 对这一轮的授权身份（`actor`）委托 `authorize` 裁决一次（轴 A），不看物理发言者。它命中硬禁、封禁，或等级不够、所属组也不覆盖即拒，用 `authorize` 的拒绝语，不产生审批：发起者本人不能靠确认给自己提权，`restrictedPolicy` 白名单也不放宽授权。
+执行前 `ExecutionGuard` 对这一轮的授权身份（`actor`）委托 `authorize` 裁决一次（轴 A），不看物理发言者。交给 `authorize` 的是声明的普通门槛：范围内门槛由判定决定何时用，判定不在时按普通门槛，参考实现的守卫不经判定。它命中硬禁、封禁，或等级不够、所属组也不覆盖即拒，用 `authorize` 的拒绝语，不产生审批：发起者本人不能靠确认给自己提权。
 
-已授权且声明了 `confirm`（经 `confirmOverrides` 覆盖后）的操作再走轴 B：
+已授权且要确认（声明的 `confirm`，owner 在 `authorityOverrides` 里改过的按改过的）的操作再走轴 B：
 
-- **可免的确认**：只在这一轮的授权身份是 owner 时。`confirm` 为 `session` 时，`skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令）与 `restrictedPolicy` 白名单命中的能力免确认；`always` 只有 `confirmOverrides` 设为 `'off'` 能免。别人的一轮照旧确认，`'off'` 回落到插件的声明。
+- **可免的确认**：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的授权身份是 owner 时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
 - **指令**：确认的是发出者本人的意图。调用方给了 `confirmIntent` 就调它，发出者确认才执行；没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的授权身份是发出者。
 - **工具**：要一道只有 owner 能批的审批（`canAnswer` 是 isOwner，`ownerOnly` 为真）。守卫带上发起回合的类别（`originOf`）与这一轮的授权身份调 `approvals.request`；人亲手发起的一轮（含它的续做与子任务，不论在哪个会话）、授权身份能批才能产生审批，其余由审批服务立即拒绝、不推给任何面：要 owner 确认的，别人的一轮直接拒。批了回 `{ ok: true }`，这次调用照这一轮的授权身份执行，不换成批的人；拒绝、过期与产生不了时把审批服务给的话回给模型，只拒这一个调用；审批服务不在时立即拒并说明。
 
@@ -169,9 +176,8 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 
 ```ts
 interface AuthorizeRequest {
-  capability: CapabilityId;        // 操作主能力（tool:<name> / command:<name>）
-  visibility: CapabilityVisibility; // 主能力默认可见性（无 risk 时作 minLevel 兜底）
-  risk?: CapabilityRisk;            // 原始风险（透传，供 minLevel 派生；缺省回退 visibility）
+  capability: CapabilityId;        // 操作主能力（tool:<name> / command:<name> / setting:<实例 id>/<键>）
+  level: Threshold;                 // 操作声明的门槛（工具与指令是权限声明的普通门槛，会话设置项是字段声明的）；owner 在 authorityOverrides 里改过的按改过的
   toolGroups?: readonly string[];   // 被裁决的工具所属的工具分组（工具一路由执行器填）：权限组的 tool-group: 条目按它覆盖，权限服务不反查工具表
 }
 ```
@@ -189,10 +195,8 @@ interface AuthorizeRequest {
 
 - `owners?: UserIdentity[]` —— owner 列表（owner = ∞，拥有一切）
 - `deniedCapabilities?: string[]` —— 全局硬禁用（glob；命中即拒，连 owner 都压过）
-- `authorityOverrides?: Record<string, number>` —— 单条操作的最低等级覆盖（能力键 `type:name` → 任意整数），优先于 risk/visibility 派生
-- `confirmOverrides?: Record<string, CapabilityConfirm | 'off'>` —— 单条操作的确认要求覆盖；`'off'` 关闭确认（便于自动化），只在这一轮的授权身份是 owner 时生效，别人的一轮回落到插件的声明；与等级正交
+- `authorityOverrides?: Record<string, Partial<OperationPolicy>>` —— owner 对单条操作的权限声明的覆盖（能力键 `type:name`，如 `tool:weather`、`setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，门槛可以写成只有 owner，也可以把只有 owner 调低；没写的项照声明，写坏的项不算。不分人，对所有会话生效
 - `authorityGroups?: Record<string, string[]>` —— 权限组：组名 → 放行条目。条目写成 `tool:<名或通配>`、`command:<名或通配>`（通配同 `deniedCapabilities`）或 `tool-group:<工具分组名>`；裸 `*` 与别的前缀不命中任何操作。只加放行，硬禁与封禁照旧先拒，确认照旧。成员关系不在契约里，参考实现记在 users.json
-- `restrictedPolicy?: { allow?: string[]; duration?: number }` —— 免确认白名单（`allow` glob，`['*']` 全放；`duration` 生效时长秒，0=永久）。只免 `session` 档的确认，`always` 照常确认；只在这一轮的授权身份是 owner 时生效；不放宽授权
 - `network?: { blockPrivate?: boolean; denyCidrs?: string[]; allowedPorts?: number[] }` —— 网络出口闸（SSRF 防护）：限制由 LLM/用户 URL 触发的出口能连到哪，即 `safeFetch`，以及 tool-browser 开启 `blockPrivate` 时的浏览器网络闸（三项都遵循）
 
 ## 管理入口

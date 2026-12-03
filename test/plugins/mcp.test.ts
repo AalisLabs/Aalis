@@ -2,7 +2,7 @@
  * MCP client / server e2e 集成测试（in-memory transport，无子进程）
  *
  * - Test A：mcp-server 侧 buildMcpServer 通过 InMemoryTransport 给一个真实 MCP Client
- *   暴露 ToolService 中的工具。验证 listTools / callTool / dangerous 过滤。
+ *   暴露 ToolService 中的工具。验证 listTools / callTool / 按门槛过滤。
  * - Test B：mcp-client 侧 bridgeClientToTools 把外部 MCP server 暴露的工具桥接到
  *   一个 mock ToolService。验证工具名前缀、callTool 链路、错误回传。
  */
@@ -22,6 +22,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server as McpSdkServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'vitest';
+import { type OperationPolicy, UNDECLARED_POLICY } from '../../packages/api-authority/src/index.js';
 import { bridgeClientToTools } from '../../packages/plugin-mcp-client/src/index.js';
 import { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
@@ -83,10 +84,8 @@ class FakeToolService implements ToolService {
       name: t.definition.function.name,
       description: t.definition.function.description,
       pluginName: t.pluginName,
-      // 镜像真实 ToolService 的 resolveCapabilityPolicy：risk 声明会展开为 restricted
-      // 可见性（sensitive/dangerous → restricted）。此前替身忽略 risk、恒回落 public，
-      // 与生产相反——mcp 桥接工具改为按注解分档（risk-only 注册成为主线）后该分歧吃重。
-      visibility: t.visibility ?? (t.risk === 'sensitive' || t.risk === 'dangerous' ? 'restricted' : 'public'),
+      // 同真实的工具服务：没写声明的按 2 级、要确认
+      policy: t.policy ?? UNDECLARED_POLICY,
       groups: t.groups,
     }));
   }
@@ -124,8 +123,17 @@ function makeBridgeCaps(toolService: FakeToolService) {
 // ===== Test A：mcp-server 侧 =====
 
 describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 Aalis 工具', () => {
-  async function setup(opts: { allowRestricted?: boolean } = {}) {
+  async function setup(opts: { maxLevel?: number } = {}) {
     const tools = new FakeToolService();
+    const probe = (name: string, policy: OperationPolicy, result: string) =>
+      tools.register({
+        definition: {
+          type: 'function',
+          function: { name, description: name, parameters: { type: 'object', properties: {} } },
+        },
+        policy,
+        handler: async () => result,
+      });
     tools.register({
       definition: {
         type: 'function',
@@ -135,29 +143,13 @@ describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 A
           parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
         },
       },
+      policy: { level: 0, confirm: false },
       handler: async args => `${args.text}!`,
     });
-    tools.register({
-      definition: {
-        type: 'function',
-        function: {
-          name: 'rm_rf',
-          description: '受限工具',
-          parameters: { type: 'object', properties: {} },
-        },
-      },
-      visibility: 'restricted',
-      handler: async () => 'boom',
-    });
+    probe('rm_rf', { level: 2, confirm: false }, 'boom');
+    probe('local_write', { level: 'owner', inScope: 0, confirm: false }, 'written');
 
-    const server = buildMcpServer(
-      tools,
-      {
-        toolGroups: [],
-        allowRestricted: opts.allowRestricted ?? false,
-      },
-      'aalis',
-    );
+    const server = buildMcpServer(tools, { toolGroups: [], maxLevel: opts.maxLevel ?? 0 }, 'aalis');
 
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.1' }, { capabilities: {} });
@@ -166,12 +158,10 @@ describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 A
     return { client, server, tools };
   }
 
-  it('listTools 默认过滤 restricted，仅返回 public 工具', async () => {
+  it('listTools 缺省只暴露门槛 0 级的工具', async () => {
     const { client, server } = await setup();
     const res = await client.listTools();
-    const names = res.tools.map(t => t.name);
-    expect(names).toContain('echo');
-    expect(names).not.toContain('rm_rf');
+    expect(res.tools.map(t => t.name).sort()).toEqual(['echo']);
     await client.close();
     await server.close();
   });
@@ -188,22 +178,22 @@ describe('plugin-mcp-server — buildMcpServer 通过 InMemoryTransport 暴露 A
     await server.close();
   });
 
-  it('callTool 调用 restricted 工具时返回 isError', async () => {
-    const { client, server } = await setup({ allowRestricted: false });
+  it('callTool 调用门槛高于 maxLevel 的工具时返回 isError', async () => {
+    const { client, server } = await setup({ maxLevel: 0 });
     const res = await client.callTool({ name: 'rm_rf', arguments: {} });
     expect(res.isError).toBe(true);
     await client.close();
     await server.close();
   });
 
-  it('allowRestricted=true 时 restricted 工具可见可调用', async () => {
-    const { client, server } = await setup({ allowRestricted: true });
+  it('maxLevel=2 时 2 级的工具可见可调用，只有 owner 的照旧不暴露、调不到', async () => {
+    const { client, server } = await setup({ maxLevel: 2 });
     const list = await client.listTools();
-    expect(list.tools.map(t => t.name)).toContain('rm_rf');
+    expect(list.tools.map(t => t.name).sort()).toEqual(['echo', 'rm_rf']);
     const res = await client.callTool({ name: 'rm_rf', arguments: {} });
     expect(res.isError ?? false).toBe(false);
-    const content = res.content as Array<{ type: string; text?: string }>;
-    expect(content[0].text).toBe('boom');
+    expect((res.content as Array<{ text?: string }>)[0].text).toBe('boom');
+    expect((await client.callTool({ name: 'local_write', arguments: {} })).isError).toBe(true);
     await client.close();
     await server.close();
   });
@@ -246,7 +236,7 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
       tools,
       {
         toolGroups: ['a'], // 只暴露 a 组
-        allowRestricted: true,
+        maxLevel: 2, // 这几个探针工具没写声明，按 2 级
       },
       'aalis',
     );
@@ -287,7 +277,7 @@ describe('plugin-mcp-server — toolGroups 白名单 ListTools/CallTool 一致�
       tools,
       {
         toolGroups: ['*'],
-        allowRestricted: true,
+        maxLevel: 2, // 这几个探针工具没写声明，按 2 级
       },
       'aalis',
     );
@@ -368,16 +358,12 @@ describe('plugin-mcp-client — bridgeClientToTools 把远端 MCP 工具注册�
       required: ['who'],
     });
     expect(t?.groups).toEqual(['mcp:remote']);
-    // 3481c6bd 起桥接工具不再默认 public：未带 annotations 的远端工具按「未知即可破坏」
-    // 失败关闭到 restricted（分档规则见 plugin-mcp-client 的 tier 推导注释）。
-    expect(t?.visibility).toBe('restricted');
-    expect(t?.risk, '两轴互斥：restricted 不得带 risk（防遮蔽降档）').toBeUndefined();
-    // 自称只读的工具经真实 SDK 送达注解 → sensitive（等级 1）。此断言同时钉住
-    // 「annotations 会被 listTools 原样透传」——SDK/spec 变动剥掉注解时会在此转红。
+    // 没带注解的远端工具按「未知即可破坏」失败关闭到 2 级；桥接进来的工具一律要确认
+    expect(t?.policy).toEqual({ level: 2, confirm: true });
+    // 自称只读的工具经真实 SDK 送达注解 → 1 级。此断言同时钉住「annotations 会被 listTools 原样透传」——SDK/spec 变动剥掉
+    // 注解时会在此转红
     const ro = registered.find(r => r.definition.function.name === 'mcp_remote_lookup');
-    expect(ro).toBeDefined();
-    expect(ro?.risk).toBe('sensitive');
-    expect(ro?.visibility).toBeUndefined();
+    expect(ro?.policy).toEqual({ level: 1, confirm: true });
 
     await client.close();
     await server.close();

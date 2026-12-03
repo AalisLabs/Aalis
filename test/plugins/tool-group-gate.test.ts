@@ -7,8 +7,11 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // 分组闸此前只在列举面（getDefinitions/getSummaries）生效，execute 按名直调完全不校验。
 // 被提示注入的模型可以叫出一个本回合没下发给它的名字（安全模型把 LLM 输出列为不可信），
 // 于是 onebot 群会话里未暴露分组的工具照样执行——而「不在 enabledGroups 里故不可达」
-// 正是 http_request 等 public 破坏性工具在多人平台上的前提判据。
+// 正是按平台收住分组工具（如 system 分组的 http_request）的前提判据。
 // ════════════════════════════════════════════════════════════
+
+/** 两个探针工具的权限声明：人人可调、不要确认，这里只看分组闸 */
+const OPEN = { level: 0, confirm: false } as const;
 
 function makeLogger(): Logger {
   const noop = () => undefined;
@@ -35,6 +38,7 @@ function setup(): Probe {
         },
       },
       groups: ['system'],
+      policy: OPEN,
       handler: async () => {
         ran = true;
         return 'HANDLER-RAN';
@@ -54,6 +58,7 @@ function setup(): Probe {
         },
       },
       handler: async () => 'PLAIN-RAN',
+      policy: OPEN,
     },
     'probe-plugin',
     'probe-plugin',

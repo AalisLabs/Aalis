@@ -74,7 +74,11 @@ async function startAgent(
     expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   }
   const host = app.bind({ tools, agent: agentService, hooks, events });
-  host.tools.use.register({ definition: probeDefinition, handler: (_args, ctx) => handler(ctx) });
+  host.tools.use.register({
+    definition: probeDefinition,
+    handler: (_args, ctx) => handler(ctx),
+    policy: { level: 0, confirm: false },
+  });
 
   const seen = {
     inputs: [] as Array<{ sessionId: string; turnId: string }>,

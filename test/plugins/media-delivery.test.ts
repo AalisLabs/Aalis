@@ -1,7 +1,7 @@
 import type { Logger, ServiceView } from '@aalis/core';
 import { App, services } from '@aalis/core';
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthorityService, OriginTurn } from '../../packages/api-authority/src/index.js';
+import type { AuthorityService, ExecutionGuard, OriginTurn } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { DescribeInput, MediaProcessor } from '../../packages/api-media/src/index.js';
@@ -48,6 +48,11 @@ vi.mock(import('../../packages/plugin-media/src/safe-fetch.js'), async importOri
 // ════════════════════════════════════════════════════════════
 
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
+/**
+ * 一律放行的执行守卫：analyze_image 的门槛只有 owner，这里测的是它交付图片的行为，不是权限；没装权限插件时工具表对门槛高于 0
+ * 的一律拒绝，装上它让调用照常执行。能看哪些图由工具自己的判据管（取用范围、这一轮的主体），不受它影响
+ */
+const allowAll: ExecutionGuard = async () => ({ ok: true });
 const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
 /** PNG 的签名与 IHDR 块头：按文件头判是 PNG */
 const PNG_HEAD = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -176,6 +181,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     registerMediaTools({ ...host, sessionManager: ref(), authority: ref() }, svc);
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
+    registry.setExecutionGuard(allowAll);
     const result = await registry.execute(
       'analyze_image',
       { image: uri, ...extraArgs },
@@ -349,6 +355,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     );
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
+    registry.setExecutionGuard(allowAll);
     const result = await registry.execute(
       'analyze_image',
       { image },

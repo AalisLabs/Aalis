@@ -44,6 +44,7 @@ export function registerSystemTools(tools: BoundTools, config: SystemConfig): vo
         },
       },
     },
+    policy: { level: 2, confirm: false },
     handler: async (_args, callCtx) => {
       const cpus = os.cpus();
       const totalMem = os.totalmem();
@@ -107,7 +108,7 @@ export function registerSystemTools(tools: BoundTools, config: SystemConfig): vo
         },
       },
     },
-    visibility: 'restricted',
+    policy: { level: 'owner', confirm: false },
     handler: async args => {
       const names = args.names as string[] | undefined;
       const pattern = args.pattern as string | undefined;
@@ -167,6 +168,7 @@ export function registerSystemTools(tools: BoundTools, config: SystemConfig): vo
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async () => {
       const now = new Date();
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -206,6 +208,7 @@ export function registerSystemTools(tools: BoundTools, config: SystemConfig): vo
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async (_args, callCtx) => {
       const cwd = config.cwdState.get(callCtx.sessionId);
       const roots = config.storage.present
@@ -255,6 +258,7 @@ export function registerSystemTools(tools: BoundTools, config: SystemConfig): vo
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     handler: async (args, callCtx) => {
       try {
         const target = (args.target as string | undefined) ?? '';

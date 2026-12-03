@@ -306,8 +306,8 @@ function registerSessionHistoryTools(
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 1 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 1, confirm: false },
     handler: async (args, callCtx) => {
       const targetSessionId = String(args.session_id ?? '').trim();
       if (!targetSessionId) return JSON.stringify({ error: 'session_id 不能为空' });

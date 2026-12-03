@@ -490,6 +490,21 @@ const REMOVED: Array<[string, string]> = [
     'isReasoningModel',
     'OpenAI 兼容插件按模型名认推理模型：输出上限的字段由实例配置 maxTokensParam 定，温度只在实例填了时发',
   ],
+  ['resolveCapabilityPolicy', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['capabilityMinLevel', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['riskDefaults', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['RISK_DEFAULTS', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['RESTRICTED_LEVEL', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['CapabilityPolicyDecl', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['CapabilityRisk', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['CapabilityVisibility', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['CapabilityConfirm', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['resolveMinLevel', '风险档与可见性的权限声明：每个操作声明门槛与要不要确认（OperationPolicy）'],
+  ['confirmOverrides', '按能力键覆盖确认档的配置：确认的覆盖写在 authorityOverrides 里'],
+  ['restrictedPolicy', '免确认白名单（含通配与时长）：确认只由声明与 authorityOverrides 定'],
+  ['waivesConfirm', '免确认白名单：确认只由声明与 authorityOverrides 定'],
+  ['markPolicyEnabled', '免确认白名单的计时：确认只由声明与 authorityOverrides 定'],
+  ['allowRestricted', 'MCP 服务端按可见性暴露受限工具：暴露按最高暴露门槛 maxLevel'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

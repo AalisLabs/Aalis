@@ -32,18 +32,18 @@
 | [agent](agent.md) | agent 回合编排（LLM loop）；`agent:input:before`/`agent:turn:before`/`agent:turn:after` hook；abort 语义。 |
 | [llm](llm.md) | LLM 对话 provider：出口必调 `prepareLLMMessages`、流式 + 工具调用、model 句柄带能力元数据。参考实现 llm-openai/llm-deepseek/llm-ollama。 |
 | [persona](persona.md) | 人设角色卡 + `outputFormat` + 状态持久化 + skills 白名单。 |
-| [commands](commands.md) | `/command` 注册与分发；authority risk 门控。 |
+| [commands](commands.md) | `/command` 注册与分发；按权限声明经 authority 门控。 |
 | [session-manager](session-manager.md) | 会话生命周期、场所与会话树 + subtask `inputContext`；按会话覆盖插件配置见 [api-session-settings](../api/api-session-settings.md)。 |
 
 ## 安全与确认
 | 服务 | 定位 |
 |---|---|
-| [authority](authority.md) | 访问控制：开放数字等级 + 双轴（等级 + 确认）；risk/visibility/deniedCapabilities；owner=∞。参考实现 authority。 |
+| [authority](authority.md) | 访问控制：开放数字等级 + 双轴（等级 + 确认）；权限声明/authorityOverrides/deniedCapabilities；owner=∞。参考实现 authority。 |
 
 ## 工具与媒体
 | 服务 | 定位 |
 |---|---|
-| [tools](tools.md) | 工具注册表：`ToolDefinition`（`{type:'function',function:{...}}`）+ handler 返回 string 或 `ToolExecutionResult`（需要交图给主模型时）；执行守卫（restricted/confirm）。参考实现 tool-system。 |
+| [tools](tools.md) | 工具注册表：`ToolDefinition`（`{type:'function',function:{...}}`）+ handler 返回 string 或 `ToolExecutionResult`（需要交图给主模型时）；执行守卫（门槛/确认）。参考实现 tool-system。 |
 | [tool-session](tool-session.md) | 按会话 id 读历史（`session-history`），能读哪些会话按会话管理的规则。 |
 | [media](media.md) | 媒体转码/图片描述；detailLevel 档；描述缓存用 util-bounded-map。 |
 | [asr](asr.md) | 语音转写 provider（音频 → 文本）。参考实现 asr-openai/whisper-cpp。 |

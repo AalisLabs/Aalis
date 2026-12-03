@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, provide, services } from '../../packages/core/src/index.js';
 import type { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
@@ -24,7 +25,10 @@ afterEach(async () => {
   }
 });
 
-/** 一个落盘必拒的 App */
+/** 工具服务替身登记着的那个工具的声明：2 级、要确认 */
+const DECLARED = { level: 2, confirm: true } as const;
+
+/** 一个落盘必拒的 App；工具服务替身登记着 zz-a 的一个工具 */
 async function boot() {
   const { app } = hostedApp(
     {},
@@ -47,6 +51,11 @@ async function boot() {
     },
     writeFile: async () => undefined,
   } as never);
+  host.provide.use(tools, {
+    getAll: () => [{ name: 'zz_tool', pluginName: 'zz-a', policy: DECLARED }],
+    getGroups: () => [],
+    setExecutionGuard: () => {},
+  } as never);
 
   await app.plugins.register(authorityPlugin, {});
 
@@ -57,15 +66,16 @@ async function boot() {
 }
 
 describe('权限页的动作：内存态变更不依赖落盘成功', () => {
-  it('免确认：保存拒绝时回 500，写明已在本次运行生效、没写进配置文件及原因；白名单的启用标记也已打上，页面照样重取', async () => {
+  it('改操作的确认：保存拒绝时回 500，写明已在本次运行生效、没写进配置文件及原因；改动已生效，页面照样重取', async () => {
     const { manager, pages } = await boot();
-    const marked = vi.spyOn(manager, 'markPolicyEnabled');
     const before = pages.invalidations.length;
-    expect(toSource(await pages.act('authority', 'waiveConfirm', { input: { pattern: 'tool:shell.exec' } }))).toEqual({
+    expect(
+      toSource(await pages.act('authority', 'setToolPolicy', { rowKey: 'tool:zz_tool', input: { confirm: 'no' } })),
+    ).toEqual({
       status: 500,
       body: { error: '已在本次运行中生效，但没写进配置文件：disk full' },
     });
-    expect(marked).toHaveBeenCalledTimes(1);
+    expect(manager.policyOf('tool:zz_tool', DECLARED)).toEqual({ level: 2, confirm: false });
     expect(pages.invalidations.slice(before), '改动已生效，表格要跟着重取').toEqual([
       { instance: '@aalis/plugin-authority', pageKey: 'authority' },
     ]);

@@ -1,13 +1,13 @@
-import type {
-  CapabilityConfirm,
-  CapabilityRisk,
-  CapabilityVisibility,
-  ExecutionGuard,
-  ExecutionGuardContext,
-  UserIdentity,
-  Verdict,
+import {
+  DEFAULT_AUTHORITY,
+  type ExecutionGuard,
+  type ExecutionGuardContext,
+  type OperationPolicy,
+  thresholdRank,
+  UNDECLARED_POLICY,
+  type UserIdentity,
+  type Verdict,
 } from '@aalis/api-authority';
-import { capabilityMinLevel, DEFAULT_AUTHORITY, resolveCapabilityPolicy } from '@aalis/api-authority';
 import {
   type RegisteredTool,
   type ToolCallContext,
@@ -26,6 +26,11 @@ import { TextError, toSource } from '@aalis/schema-i18n';
 import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, errorIn, exitCodeOf, inTurn, type Plan } from './background.js';
 import { backgroundTaskTools } from './background-tools.js';
 import { t } from './texts.js';
+
+/** 工具的权限声明：没写的按 2 级、要确认 */
+function policyOf(tool: RegisteredTool): OperationPolicy {
+  return tool.policy ?? UNDECLARED_POLICY;
+}
 
 /** 登记项：工具、发给模型的声明（可转后台的补上两项参数）与让出时限（秒，可转后台的才有） */
 interface Entry {
@@ -234,25 +239,18 @@ export class ToolRegistry implements ToolService {
     name: string;
     description: string;
     pluginName: string;
-    visibility: CapabilityVisibility;
-    confirm?: CapabilityConfirm;
-    risk?: CapabilityRisk;
+    policy: OperationPolicy;
     groups?: string[];
     display?: ToolDisplay;
   }> {
-    return this.filtered({ groups: ['*'] }).map(({ tool: t }) => {
-      const { visibility, confirm } = resolveCapabilityPolicy(t);
-      return {
-        name: t.definition.function.name,
-        description: t.definition.function.description,
-        pluginName: t.pluginName,
-        visibility,
-        confirm,
-        risk: t.risk, // 原始风险透传：让 authority 区分 sensitive（等级 1）与 dangerous（等级 2），否则二者都折成 restricted（等级 2）
-        groups: t.groups,
-        display: t.display,
-      };
-    });
+    return this.filtered({ groups: ['*'] }).map(({ tool: t }) => ({
+      name: t.definition.function.name,
+      description: t.definition.function.description,
+      pluginName: t.pluginName,
+      policy: policyOf(t),
+      groups: t.groups,
+      display: t.display,
+    }));
   }
 
   registerGroup(group: Omit<ToolGroupInfo, 'pluginName'>, contextId: string, seat: string): () => void {
@@ -360,7 +358,7 @@ export class ToolRegistry implements ToolService {
       if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
       if (!verdict.ok) return failure(toSource(verdict.reason));
 
-      if (resolveCapabilityPolicy(tool).visibility === 'restricted') {
+      if (thresholdRank(policyOf(tool).level) > DEFAULT_AUTHORITY) {
         this.logger.info(
           `受限工具执行: ${toolName} session=${callCtx.sessionId} platform=${callCtx.platform ?? 'unknown'} args=${JSON.stringify(toolArgs)}`,
         );
@@ -394,13 +392,10 @@ export class ToolRegistry implements ToolService {
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
   ): ExecutionGuardContext {
-    const { visibility, confirm } = resolveCapabilityPolicy(tool);
     return {
       name: tool.definition.function.name,
       type: 'tool',
-      visibility,
-      confirm,
-      risk: tool.risk,
+      policy: policyOf(tool),
       sessionId: callCtx.sessionId,
       platform: callCtx.platform ?? 'unknown',
       userId: callCtx.userId,
@@ -422,8 +417,8 @@ export class ToolRegistry implements ToolService {
     const toolName = tool.definition.function.name;
     const aborted: Verdict = { ok: false, reason: '回合已中止，未执行' };
     if (!this._guard) {
-      const { visibility, confirm } = resolveCapabilityPolicy(tool);
-      if (confirm || capabilityMinLevel({ risk: tool.risk, visibility }) > DEFAULT_AUTHORITY) {
+      const policy = policyOf(tool);
+      if (policy.confirm || thresholdRank(policy.level) > DEFAULT_AUTHORITY) {
         // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。
         // 需要更高等级或需要确认的工具一律拒绝，默认等级可用且无需确认的照常执行。
         const reason = `工具 "${toolName}" 需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;

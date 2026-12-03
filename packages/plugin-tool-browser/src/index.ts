@@ -567,9 +567,9 @@ function runBrowserTools(caps: Caps): void {
   tools.use.register({
     groups: ['browser'],
     // 页面与登录态归打开它的根会话（见 ownerOf），会话里在场的人共用：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面，
-    // 带着别人在这个会话里登录的身份访问网站。写类浏览器操作一律 sensitive(L1)。
+    // 带着别人在这个会话里登录的身份访问网站。写类浏览器操作一律 1 级起可用。
     // 导航本身有 SSRF 闸（入口 isPrivateHost 快判 + 浏览器网络闸），但仍会占用进程级共享的页面槽位（maxPages）。
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -646,6 +646,7 @@ function runBrowserTools(caps: Caps): void {
   // 2. 获取页面文本
   tools.use.register({
     groups: ['browser'],
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -687,7 +688,7 @@ function runBrowserTools(caps: Caps): void {
   tools.use.register({
     groups: ['browser'],
     // 点击会话里共用的页面——见 browser_navigate 处的说明。
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -728,7 +729,7 @@ function runBrowserTools(caps: Caps): void {
   tools.use.register({
     groups: ['browser'],
     // 向会话里共用的页面输入文本（可能是在场的别人已登录的表单）。
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -779,6 +780,7 @@ function runBrowserTools(caps: Caps): void {
   // 5. 截图
   tools.use.register({
     groups: ['browser'],
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -871,6 +873,7 @@ function runBrowserTools(caps: Caps): void {
   // 6. 获取页面链接列表
   tools.use.register({
     groups: ['browser'],
+    policy: { level: 0, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -914,7 +917,7 @@ function runBrowserTools(caps: Caps): void {
   tools.use.register({
     groups: ['browser'],
     // 关闭会话里在场的别人正在用的页面。
-    risk: 'sensitive',
+    policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
       function: {

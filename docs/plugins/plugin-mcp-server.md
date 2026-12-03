@@ -41,7 +41,7 @@ plugins:
     toolGroups:               # 白名单分组（空数组或 ['*'] = 全部允许）
       - search
       - system
-    allowRestricted: false    # restricted（受限）工具一律拒绝
+    maxLevel: 0               # 只暴露门槛不高于它的工具；只有 owner 的一律不暴露
 ```
 
 | 字段 | 类型 | 默认值 | 说明 |
@@ -49,15 +49,15 @@ plugins:
 | `port` | number | `7861` | 监听端口：必须 1-65535；非法值会报错不启动。要暂停服务请在「插件列表」里禁用本插件。 |
 | `bind` | string | `'127.0.0.1'` | 监听地址 |
 | `token` | string（密钥，必填） | 无 | 访问令牌：外部 MCP 客户端要在请求头带上 `Authorization: Bearer <令牌>`。至少 32 个可见 ASCII 字符、不含空白，可用 `openssl rand -hex 32` 生成 |
-| `toolGroups` | multiselect | `[]` | 允许的工具分组：分组名的字符串数组；空列表或 `['*']` = 暴露所有分组的工具（仍受「允许暴露 restricted（受限）工具」约束）。非数组或含对象、布尔成员时拒绝激活；数字成员转换为字符串分组名，仍按白名单匹配。`null` 按缺省空数组处理。 |
-| `allowRestricted` | boolean | `false` | 允许暴露 restricted（受限）工具 |
+| `toolGroups` | multiselect | `[]` | 允许的工具分组：分组名的字符串数组；空列表或 `['*']` = 暴露所有分组的工具（仍受「最高暴露门槛」约束）。非数组或含对象、布尔成员时拒绝激活；数字成员转换为字符串分组名，仍按白名单匹配。`null` 按缺省空数组处理。 |
+| `maxLevel` | number | `0` | 最高暴露门槛：只暴露普通门槛是数、且不高于它的工具；只有 owner 能用的工具（碰本机的工具等）一律不暴露。整数，不小于 0，非法值拒绝激活 |
 
 `token` 是密钥，存进密钥存储，WebUI 不回显；连 `/sse` 与 `/messages` 都要带它（见下文「安全边界」）。没填时插件标待配置、不监听。
 
 ## 安全边界
 
-- **`ListTools` 与 `CallTool` 共用同一个暴露判定**（allowRestricted + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露: <工具名>`。toolGroups 非空时，未归入任何分组的工具不会暴露。
-- 工具执行仍经 `ToolService.execute`。若加载了 [plugin-authority](plugin-authority.md)，其注入的 ExecutionGuard（权限守卫）同样生效：MCP 调用以 platform `mcp`、userId `mcp-client` 身份参与等级裁决，因此即使开启 allowRestricted，restricted/sensitive 工具仍可能被拒；声明了 confirm 的工具调用不在由入站消息驱动的回合里，不能产生 owner 审批，直接被拒。
+- **`ListTools` 与 `CallTool` 共用同一个暴露判定**（门槛不高于 `maxLevel` + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露: <工具名>`。toolGroups 非空时，未归入任何分组的工具不会暴露。
+- 工具执行仍经 `ToolService.execute`。若加载了 [plugin-authority](plugin-authority.md)，其注入的 ExecutionGuard（权限守卫）同样生效：MCP 调用以 platform `mcp`、userId `mcp-client` 身份参与等级裁决，因此暴露了的工具门槛高于这个身份的等级时仍被拒；要确认的工具调用不在由入站消息驱动的回合里，不能产生 owner 审批，直接被拒。
 - 每个请求都要带 `Authorization: Bearer <token>`，否则回 401，带 `WWW-Authenticate: Bearer`（令牌不对时加 `error="invalid_token"`），不建会话，也不挤掉已经连上的客户端。这是静态 Bearer 令牌，不是 MCP 规范的 OAuth 授权：只会走 OAuth、配不了请求头的客户端连不上，会以 OAuth 发现或注册失败报错。不校验 Host 与 Origin：借 DNS 重绑连上来的网页拿不到令牌。
 
 ## 外部 client 配置示例

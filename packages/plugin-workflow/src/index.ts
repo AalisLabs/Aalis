@@ -527,7 +527,7 @@ async function run(caps: Caps): Promise<void> {
         runId,
         vars,
         // 运行身份是工具调用上下文的 actor，交给工作流内部工具与 agent/send_message 节点，按它的等级过 authority 闸；
-        // 匿名的是无主体，只能跑 public 工具。platform 保持 'workflow' 会话语义（不借调用者平台——那会污染定时任务归属/审批的
+        // 匿名的是无主体，只能跑 0 级的工具。platform 保持 'workflow' 会话语义（不借调用者平台——那会污染定时任务归属/审批的
         // 发起类别等分流）。
         toolCallContext: {
           sessionId: `workflow::${workflowId}`,
@@ -691,9 +691,8 @@ function registerTools(
 
   tools.register({
     // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能往任意会话发消息、开一轮。与子任务、定时任务、停后台任务
-    // 同一规则，2 级加确认，审批卡上是原文；别人的一轮直接拒，这一轮的授权身份是 owner 且在免确认白名单里（或确认覆盖设为 off）
-    // 时免。列与看运行记录只看不改：2 级、不确认
-    risk: 'dangerous',
+    // 同一规则，只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认
+    policy: { level: 'owner', confirm: true },
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -745,7 +744,7 @@ function registerTools(
   });
 
   tools.register({
-    visibility: 'restricted',
+    policy: { level: 2, confirm: false },
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -769,7 +768,7 @@ function registerTools(
   });
 
   tools.register({
-    risk: 'dangerous',
+    policy: { level: 'owner', confirm: true },
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -823,7 +822,7 @@ function registerTools(
 
   tools.register({
     // 只看不改：运行的出错原因带会话 id（agent 节点的几句都写目标会话，私聊会话的 id 带对方账号），与 scheduler_list_jobs 同档
-    visibility: 'restricted',
+    policy: { level: 2, confirm: false },
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -860,7 +859,7 @@ function registerTools(
   });
 
   tools.register({
-    risk: 'dangerous',
+    policy: { level: 'owner', confirm: true },
     groups: ['workflow'],
     definition: {
       type: 'function',

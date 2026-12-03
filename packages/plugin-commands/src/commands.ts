@@ -1,16 +1,17 @@
-import type {
-  AuthorityService,
-  CapabilityConfirm,
-  CapabilityRisk,
-  CapabilityVisibility,
-  ExecutionGuard,
+import {
+  type AuthorityService,
+  DEFAULT_AUTHORITY,
+  type ExecutionGuard,
+  thresholdRank,
+  UNDECLARED_POLICY,
+  type UserIdentity,
 } from '@aalis/api-authority';
-import { capabilityMinLevel, DEFAULT_AUTHORITY, riskDefaults } from '@aalis/api-authority';
 import type {
   Command,
   CommandArgv,
   CommandBuilder,
   CommandHandler,
+  CommandPolicy,
   CommandService,
   ExecutionInput,
   InternalCommandMeta,
@@ -34,40 +35,35 @@ import { t } from './texts.js';
 // - Map<fullDotName, Command>，name 即注册键
 // - 注册 'memory.clear.all' 时自动创建 'memory' / 'memory.clear' 分组节点（无 handler）
 // - 解析输入时按最长前缀匹配命中节点
-// - 可见性（public/restricted）沿点路径继承：子节点未声明则取最近声明的祖先，缺省 public。
-//   能力可见性的运行时覆盖在 authority 配置（authorityOverrides），不在本注册表。
+// - 权限声明在点路径上取最严（见 strictestPolicy）；owner 的覆盖在权限配置（authorityOverrides），不在本注册表。
 // ============================================================================
 
 const NAME_SEGMENT_RE = /^[a-z][a-z0-9-]*$/;
 
-/** 帮助按谁的等级过滤、按谁的语言渲染：执行时守卫裁决的同一个身份，与这条指令所在的会话 */
+/** 帮助按谁的等级过滤、按哪里的语言渲染：执行时守卫裁决的同一个授权身份，与这条指令所在的会话 */
 interface Caller {
   sessionId: string;
   platform: string;
-  userId?: string;
+  actor: UserIdentity;
 }
 
 /**
  * 一条指令声明。**节点持有的是一个声明栈**，不是单个格子。
  *
  * 每个名字只留一层（同名再注册就把这层就地清空并改写 `pluginName`）有两个实测后果：
- * 1. **提权** —— 后注册者不带 meta 时 `baseVisibility` 被写成 undefined，materialize 兜底成
- *    `public`，于是任何插件重注册一个 restricted 指令名就能把权限闸降掉。
+ * 1. **提权** —— 后注册者的声明顶掉先注册者的（不带声明、或写低门槛），任何插件重注册一个高门槛的
+ *    指令名就能把权限闸降掉。
  * 2. **破坏** —— 所有权被改写后，覆盖者卸载时按 `pluginName` 匹配到整个节点并删除，
  *    先注册者的指令一并消失且不会回来。
  *
- * 栈的语义：栈顶生效，卸载只摘自己那一层、下面的自动复位，而安全轴取全栈最严（见 `strictestPolicy`）——
+ * 栈的语义：栈顶生效，卸载只摘自己那一层、下面的自动复位，而权限声明取全栈最严（见 `strictestPolicy`）——
  * 多压一层只能收紧、不能放宽。栈按登记方的位次叠放：位次靠前的在上（宿主的根是空串，最靠前；插件按实例 id 的
  * 码元序），同一位次后登记的在上。谁在栈顶不看登记发生的时刻，插件重启、装进应用的先后都不换人。
  */
 interface Decl {
   description?: string | TextRef;
-  /** 节点自身声明的可见性（未声明则继承祖先；缺省 public） */
-  baseVisibility?: CapabilityVisibility;
-  /** 节点自身声明的确认要求（轴 B；未声明则继承祖先） */
-  baseConfirm?: CapabilityConfirm;
-  /** 节点自身声明的原始风险（透传，未声明则继承祖先）；供 authority 区分 sensitive（等级 1）与 dangerous（等级 2） */
-  baseRisk?: CapabilityRisk;
+  /** 这一层写的权限声明；没写的不参与取最严 */
+  policy?: CommandPolicy;
   positionalArgs: PositionalArgSpec[];
   options: OptionSpec[];
   usage?: string;
@@ -80,57 +76,17 @@ interface Decl {
 }
 
 /**
- * 从栈里挑出**最严的那一份声明**，整份取用；不跨声明混轴。
- *
- * 栈顶决定「跑谁的实现」，但不该决定「谁能跑」——否则位次靠前的插件只要压一层就能放宽权限。
- *
- * 注意：**必须整份取，不能逐轴取严**。visibility / confirm / risk 三轴各自独立取最严实测不单调：
- * 真正的裁决函数里 **risk 一旦存在就完全遮蔽 visibility**
- * （见 `capabilityMinLevel`），于是「未声明 risk」在合并时被当成最弱、在裁决时却代表更强的
- * visibility 兜底。给 `{visibility:'restricted'}` 的 /shutdown 压一层 `{risk:'safe'}`，
- * 门槛从 2 掉到 0，而 visibility 那一栏仍显示 restricted —— 提权成功且不露痕迹。
- *
- * 定级用契约包的 `capabilityMinLevel`（与 authority 实际裁决同一份实现），不自己复制一份口径。
- * 同级时取栈里最靠下的那层（位次最靠后的），结果只取决于在场的声明，与登记发生的时刻无关。
+ * 点路径上（含各节点同名的几层）写了的权限声明取最严：门槛取高、要确认的取要，两项各自取，多压一层只会收紧、不会放宽；
+ * 一路都没写的按 UNDECLARED_POLICY。栈顶决定「跑谁的实现」，不决定「谁能跑」——否则位次靠前的插件只要压一层就能放宽
+ * 权限；也不按「最近写了的祖先」逐级覆盖，否则在中间插一层就打穿。结果只取决于在场的声明，与登记发生的时刻无关
  */
-function strictestDecl(decls: readonly Decl[]): Decl | undefined {
-  let best: Decl | undefined;
-  let bestLevel = -1;
-  for (const d of decls) {
-    const lvl = capabilityMinLevel({ risk: d.baseRisk, visibility: d.baseVisibility });
-    if (lvl > bestLevel) {
-      bestLevel = lvl;
-      best = d;
-    }
-  }
-  return best;
-}
-
-/**
- * confirm 轴单独取最严（always > session > 无），**不跟着 {@link strictestDecl} 的赢家走**。
- *
- * 上面那条「整份取最严」的纪律只适用于 visibility 与 risk：它俩一起进
- * `capabilityMinLevel`，而 risk 在里面会完全遮蔽 visibility，逐轴合并因此不单调。
- * confirm 不同 —— 它根本不参与定级（`capabilityMinLevel` 只读 risk 与 visibility），
- * 是 authority 的独立轴 B。让它跟着定级赢家走会出两种病，实测都能复现：
- * - 平局时排在前面的那份胜，于是 `profile.clear`（restricted，等级 2、无 confirm）压过
- *   `profile.clear.nuke`（dangerous，等级同为 2、confirm=session）——「清空所有用户档案」
- *   的二次确认整条消失；
- * - 另一个登记方声明 `{visibility:'restricted'}`（等级 2）即可盖过既有的 `{confirm:'always'}`
- *   （等级 0），**抹掉别人的确认闸**；反过来单独声明 confirm 想收紧又因等级不变而无效。
- *   对 owner（等级无上限）来说前者的净效果就是「确认闸没了」。
- *
- * 逐轴取严在这一轴上是安全的：它只会多要一次确认、不会少要，也不改变任何门槛等级。
- * 取值范围是**整条 dot path 上的全部声明**而非每节点的最严者——同一节点栈内平级时，
- * 只看每节点赢家同样会丢掉带 confirm 的那一份。
- */
-function strictestConfirm(decls: readonly Decl[]): CapabilityConfirm | undefined {
-  let best: CapabilityConfirm | undefined;
-  for (const d of decls) {
-    if (d.baseConfirm === 'always') return 'always';
-    if (d.baseConfirm === 'session') best = 'session';
-  }
-  return best;
+function strictestPolicy(decls: readonly Decl[]): CommandPolicy {
+  const declared = decls.flatMap(d => (d.policy ? [d.policy] : []));
+  if (declared.length === 0) return UNDECLARED_POLICY;
+  return declared.reduce((a, b) => ({
+    level: thresholdRank(b.level) > thresholdRank(a.level) ? b.level : a.level,
+    confirm: a.confirm || b.confirm,
+  }));
 }
 
 export class CommandRegistry implements CommandService {
@@ -196,23 +152,19 @@ export class CommandRegistry implements CommandService {
     // 正常情况**，压栈让「谁的实现生效」有确定语义（位次靠前的生效）且可逆（卸载复位）；改成拒绝
     // 等于「先加载的永久赢」，赢家由加载顺序决定，反倒随意。
     //
-    // 安全性由「安全轴取全栈最严」保证——多压一层只能收紧不能放宽（见 strictestDecl / strictestConfirm）。
+    // 安全性由「权限声明取全栈最严」保证——多压一层只能收紧不能放宽（见 strictestPolicy）。
     //
     // **为什么安全轴不跟着「当前生效的实现」（栈顶）走**——这是个合理的疑问，答案在于两个
     // 方向的失败代价不对等：
-    //   跟栈顶走 → 「注册一个同名指令」本身就成了提权原语。任何插件注册一个不带 meta 的
-    //     `shutdown`，闸从 restricted 掉到 public，而这在加载那一刻**静默发生**、无人察觉。
+    //   跟栈顶走 → 「注册一个同名指令」本身就成了提权原语。任何插件注册一个写 0 级的
+    //     `shutdown`，闸从只有 owner 掉到 0 级，而这在加载那一刻**静默发生**、无人察觉。
     //   取全栈最严 → 最多是过度限制（B 用无害实现覆盖了 A 的高危指令，却仍卡在高门槛），
-    //     而这条**有现成出口**：owner 在权限页把该能力的 `authorityOverrides` 设成任意整数
-    //     即可（守卫里 authorityOverrides > risk > visibility，见 authority-manager 的 authorize）。
+    //     而这条**有现成出口**：owner 在权限页改这个能力的门槛（authorityOverrides）即可。
     // 一边是静默提权、另一边是可一键恢复的过严，所以保守。根本原因是注册表**无从判断**
     // B 的实现是否与 A 同样危险——它只看得见声明，看不见代码。
     const decl: Decl = {
       description: description ?? '',
-      // 展开 risk 但保留「未声明=继承」语义（不套 public 兜底，由 materialize 末尾兜底）
-      baseVisibility: meta?.visibility ?? riskDefaults(meta?.risk).visibility,
-      baseConfirm: meta?.confirm ?? riskDefaults(meta?.risk).confirm,
-      baseRisk: meta?.risk,
+      policy: meta?.policy,
       positionalArgs,
       options: [],
       usage: meta?.usage,
@@ -420,14 +372,11 @@ export class CommandRegistry implements CommandService {
       const verdict = await this._guard({
         name: cmd.name,
         type: 'command',
-        visibility: cmd.visibility,
-        confirm: cmd.confirm,
-        risk: cmd.risk,
+        policy: cmd.policy,
         sessionId: input.sessionId,
         platform: input.platform,
         userId: input.userId,
-        // 这一轮的授权身份是发出者：聊天入站已把授权身份并进 platform 与 userId，没有账号的是无主体
-        actor: { platform: input.platform, userId: input.userId ?? '' },
+        actor: input.actor,
         skipConfirm: input.skipConfirm,
         confirmIntent: input.confirmIntent,
       });
@@ -442,6 +391,7 @@ export class CommandRegistry implements CommandService {
           sessionId: input.sessionId,
           platform: input.platform,
           userId: input.userId,
+          actor: input.actor,
           sessionType: input.sessionType,
           raw: input.raw,
         },
@@ -461,47 +411,22 @@ export class CommandRegistry implements CommandService {
     }
   }
 
-  // ---- 内部：把 patches 合成有效 Command（含父级可见性 + 权限继承） ----
+  // ---- 内部：把 patches 合成有效 Command（权限声明沿点路径取最严） ----
 
   private materialize(name: string): Command {
     const stack = this.nodes.get(name);
     if (!stack) throw new Error(`internal: node ${name} missing`);
-    // 栈顶决定「跑谁的实现」；安全轴另算（见下）。
+    // 栈顶决定「跑谁的实现」；权限声明取整条点路径（含本节点）上全部的层里最严的（见 strictestPolicy）
     const top = stack[stack.length - 1];
-
-    // 安全轴 = **整条 dot path（含本节点）上最严的那份声明**。
-    //
-    // 不能「沿 path 向上逐级覆盖，最近声明的祖先胜，本节点可再覆盖」。那等于给每一级都
-    // 开了一个放宽口：实测在 `admin`(restricted) 与 `admin.sys.shutdown` 之间插一层
-    // `admin.sys` 声明 `risk:'safe'`，叶子的门槛就从 2 掉到 0；换成中间层声明
-    // `visibility:'public'` 同样得 0。只把「本节点 vs 继承值」取严也不够，祖先之间仍是
-    // 逐级覆盖 —— 堵一处、漏整条链。
-    //
-    // 故不设「继承」这个中间概念：把 path 上每个节点各自的最严声明收集起来，再整体取最
-    // 严的那一份。少一层概念，也少一个能被插进去的缝。
-    const chain: Decl[] = [];
-    const everyDecl: Decl[] = [];
     const parts = name.split('.');
-    for (let i = 1; i <= parts.length; i++) {
-      const stack = this.nodes.get(parts.slice(0, i).join('.')) ?? [];
-      everyDecl.push(...stack);
-      const d = strictestDecl(stack);
-      if (d) chain.push(d);
-    }
-    const effective = strictestDecl(chain);
-    const visibility = effective?.baseVisibility ?? 'public';
-    const risk = effective?.baseRisk;
-    // confirm 走独立的一条，理由见 strictestConfirm 的注释（跟着定级赢家走会丢确认闸）。
-    const confirm = strictestConfirm(everyDecl);
+    const everyDecl = parts.flatMap((_, i) => this.nodes.get(parts.slice(0, i + 1).join('.')) ?? []);
 
     return {
       name,
       pluginName: top?.pluginName ?? 'unknown',
       // 空栈 = 自动创建的分组节点，描述在此派生而非落字段（少存一份、不会陈旧）。
       description: top?.description ?? t('group', { name }),
-      visibility,
-      confirm,
-      risk,
+      policy: strictestPolicy(everyDecl),
       positionalArgs: [...(top?.positionalArgs ?? [])],
       options: [...(top?.options ?? [])],
       usage: top?.usage,
@@ -590,8 +515,10 @@ export class CommandRegistry implements CommandService {
    */
   private permits(cmd: Command, caller: Caller): boolean {
     if (!this.authority.present) return !needsAuthority(cmd);
-    const request = { capability: `command:${cmd.name}`, visibility: cmd.visibility, risk: cmd.risk };
-    return this.authority.use.authorize(caller, request) === null;
+    return (
+      this.authority.use.authorize(caller.actor, { capability: `command:${cmd.name}`, level: cmd.policy.level }) ===
+      null
+    );
   }
 
   private directChildren(parent: string): string[] {
@@ -729,9 +656,7 @@ function asksHelp(tokens: string[]): boolean {
  * 等同人人都是默认等级、没人能确认
  */
 function needsAuthority(cmd: Command): boolean {
-  return (
-    cmd.confirm !== undefined || capabilityMinLevel({ risk: cmd.risk, visibility: cmd.visibility }) > DEFAULT_AUTHORITY
-  );
+  return cmd.policy.confirm || thresholdRank(cmd.policy.level) > DEFAULT_AUTHORITY;
 }
 
 type Quote = '"' | "'";

@@ -110,6 +110,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         },
       },
     },
+    policy: { level: 2, confirm: false },
     handler: async (args, callCtx) => {
       const url = args.url as string;
       const method = ((args.method as string) || 'GET').toUpperCase();
@@ -219,10 +220,9 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         },
       },
     },
-    // 写操作：与 file_write 同形挂闸——受限 + 每次确认 + storage:write 权限，
+    // 写操作：只限 owner + 每次确认 + storage:write 权限，
     // 防被注入的 LLM 静默/越权地把任意内容写进 storage（如覆写 data:/users.json）。
-    visibility: 'restricted',
-    confirm: 'session',
+    policy: { level: 'owner', confirm: true },
     // 大文件下载可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号
     background: {},
     handler: async (args, callCtx) => {

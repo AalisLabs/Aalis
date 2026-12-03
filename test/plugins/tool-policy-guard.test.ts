@@ -1,77 +1,220 @@
-import { App, type PluginDefinition } from '@aalis/core';
-import { describe, expect, it } from 'vitest';
-import { tools as toolsService } from '../../packages/api-tools/src/index.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { type OperationPolicy, UNDECLARED_POLICY } from '../../packages/api-authority/src/index.js';
+import { embedding } from '../../packages/api-embedding/src/index.js';
+import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
+import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import imageSender from '../../packages/plugin-image-sender/src/index.js';
+import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
+import media from '../../packages/plugin-media/src/index.js';
+import memoryHistory from '../../packages/plugin-memory-history/src/index.js';
+import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
+import office from '../../packages/plugin-office/src/index.js';
+import scheduler from '../../packages/plugin-scheduler/src/index.js';
+import skills from '../../packages/plugin-skills/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
-import toolsPlugin from '../../packages/plugin-tools/src/index.js';
-import { registerHubs } from '../fixtures/hubs.js';
-import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import codeRunner from '../../packages/plugin-tool-code-runner/src/index.js';
+import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
+import sessionTools from '../../packages/plugin-tool-session/src/index.js';
+import toolSystem from '../../packages/plugin-tool-system/src/index.js';
+import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
+import workflow from '../../packages/plugin-workflow/src/index.js';
+import { type Around, memoryAndModel, onebotOnline, toolPlugins } from '../fixtures/tool-plugins.js';
 
 // ════════════════════════════════════════════════════════════
-// 工具能力策略守卫
-//
-// `resolveCapabilityPolicy` 的兜底是 public——**不声明 = 任何 level-0 用户可驱动**。
-// 这个默认已经咬过多次（okx 实盘下单、/clear 清空会话），根因都是"注册时忘了声明"。
-//
-// 这里不做全量普查（那会把每个新增只读工具都拖进来），只钉住**已知会改变外部状态
-// 或跨会话生效**的那批：它们一旦退回 public，就是可被不受信任调用方驱动的真实风险。
-//
-// 判定读的是**生效策略**（注册时已由 resolveCapabilityPolicy 展开 risk/visibility），
-// 不是源码文本——防护机制是异构的（内联声明 / 注册期包装集），只有生效值可信。
+// 第一方工具的权限声明：碰本机的、取别的会话的、放大开销或跨会话生效的，与 onebot 群管那一批。
+// 读的是插件登记进工具表的声明（经插件自己的辅助函数包装之后的），不是源码文本。
+// 没写声明的工具按 2 级、要确认，所以这里核的是显式写出的值。
 // ════════════════════════════════════════════════════════════
 
-interface RegisteredTool {
-  name: string;
-  visibility?: string;
-  confirm?: string;
+const plugins = toolPlugins();
+afterEach(() => plugins.dispose());
+
+/** 向量记忆要的嵌入与向量存储：只为让它激活的替身 */
+const vectorBackends: Around = {
+  async before(app) {
+    await memoryAndModel.before?.(app);
+    const host = app.bind({ provide }).provide;
+    host.use(embedding, { embed: async () => [1, 0] });
+    host.use(vectorstore, {
+      add: async () => {},
+      search: async () => [],
+      size: async () => 0,
+      clear: async () => {},
+      save: async () => {},
+    });
+  },
+};
+
+/** 只启动这一个插件，交出它登记的工具名到声明 */
+async function policiesOf(definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) {
+  const registry = await plugins.boot(definition, config, around);
+  return new Map(registry.getAll().map(tool => [tool.name, tool.policy]));
 }
 
-async function registeredTools(plugin: PluginDefinition): Promise<RegisteredTool[]> {
-  const app = new App({ logLevel: 'error' });
-  await registerHubs(app);
-  // 工具注册表必需会话设置：替身，各会话没有自己的值
-  await app.plugins.register(sessionValuesPlugin({}), {});
-  await app.plugins.register(toolsPlugin, {});
-  await app.plugins.register(plugin, {});
-  // 没激活时工具表为空，「只读工具保持 public」这类断言会空转变绿
-  if (app.plugins.getPlugin(plugin.name)?.state !== 'active') throw new Error(`${plugin.name} 未激活`);
-  const { tools } = app.bind({ tools: toolsService });
-  const all: RegisteredTool[] = tools.use.getAll() ?? [];
-  await app.stop();
-  return all;
+/** 这些工具的声明；有没登记的直接失败 */
+function pick(all: Map<string, OperationPolicy>, names: readonly string[]) {
+  return Object.fromEntries(
+    names.map(name => {
+      const policy = all.get(name);
+      if (!policy) throw new Error(`${name} 没登记`);
+      return [name, policy];
+    }),
+  );
 }
 
-describe('高危工具不得退回 public', () => {
-  it('subtask 的派发/销毁类工具须非 public（每个子任务是一条独立 LLM 链，可被用来放大 API 开销）', async () => {
-    const all = await registeredTools(subtask);
-    for (const name of ['create_subtask', 'send_to_subtask', 'delete_subtask']) {
-      const t = all.find(x => x.name === name);
-      expect(t, `${name} 未注册`).toBeDefined();
-      expect(t?.visibility, `${name} 退回 public：level-0 用户可连续创建子任务消耗 API 预算`).not.toBe('public');
+const MCP_CONFIG = { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] };
+
+describe('碰本机的第一方工具：普通门槛只有 owner', () => {
+  it('读写文件、跑命令、office 的读写、发文件与看图另有范围内门槛 0（确认照旧，第 5、6 步接上判定时再删）', async () => {
+    const found = {
+      ...pick(await policiesOf(toolSystem), [
+        'cd',
+        'exec',
+        'file_append',
+        'file_delete',
+        'file_edit',
+        'file_info',
+        'file_list',
+        'file_mkdir',
+        'file_move',
+        'file_read',
+        'file_search',
+        'file_tree',
+        'file_write',
+      ]),
+      ...pick(await policiesOf(office), [
+        'doc_add_image',
+        'doc_save',
+        'pdf_save',
+        'pdf_convert',
+        'ppt_add_image',
+        'ppt_save',
+        'excel_save',
+      ]),
+      ...pick(await policiesOf(imageSender), ['send_attachment']),
+      ...pick(await policiesOf(media), ['analyze_image']),
+    };
+    for (const [name, policy] of Object.entries(found)) {
+      expect({ level: policy.level, inScope: policy.inScope }, name).toEqual({ level: 'owner', inScope: 0 });
     }
   });
 
-  it('subtask 的只读查询工具 2 级、不确认：低于 2 级的看不到别人派出的子任务', async () => {
-    const all = await registeredTools(subtask);
-    for (const name of ['check_subtask', 'wait_subtasks']) {
-      const t = all.find(x => x.name === name);
-      expect({ visibility: t?.visibility, confirm: t?.confirm }, name).toEqual({ visibility: 'restricted' });
+  it('下载、读环境变量、跑代码、工作流定义的写入、开关 MCP 服务器没有范围内门槛', async () => {
+    const found = {
+      ...pick(await policiesOf(toolSystem), ['http_download', 'env_get']),
+      ...pick(await policiesOf(codeRunner), ['run_python', 'run_javascript']),
+      ...pick(await policiesOf(workflow), ['workflow_define']),
+      ...pick(await policiesOf(mcpClient, MCP_CONFIG), ['mcp_set_server_enabled']),
+    };
+    for (const [name, policy] of Object.entries(found)) {
+      expect({ level: policy.level, inScope: policy.inScope }, name).toEqual({ level: 'owner', inScope: undefined });
     }
   });
 
-  it('browser 的写类工具须非 public（页面池进程级共享，取页时不校验会话归属）', async () => {
-    const all = await registeredTools(browser);
+  it('技能：写入（往本机的技能目录写）只限 owner、不确认，删除只限 owner、要确认，读的 0 级', async () => {
+    const skill = (await policiesOf(skills)).entries();
+    expect(Object.fromEntries([...skill].filter(([name]) => !name.startsWith('background_')))).toEqual({
+      load_skill: { level: 0, confirm: false },
+      list_skills: { level: 0, confirm: false },
+      skill_list_files: { level: 0, confirm: false },
+      skill_read_file: { level: 0, confirm: false },
+      skill_rescan: { level: 0, confirm: false },
+      skill_create: { level: 'owner', confirm: false },
+      skill_update: { level: 'owner', confirm: false },
+      skill_add_file: { level: 'owner', confirm: false },
+      skill_delete: { level: 'owner', confirm: true },
+      skill_remove_file: { level: 'owner', confirm: true },
+    });
+  });
+
+  it('http_request、system_info：2 级、不确认', async () => {
+    expect(pick(await policiesOf(toolSystem), ['http_request', 'system_info'])).toEqual({
+      http_request: { level: 2, confirm: false },
+      system_info: { level: 2, confirm: false },
+    });
+  });
+});
+
+describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
+  it('子任务的建、追问、删、改设置；工作流的定义、跑、删；定时任务的建、删、停、启；停后台任务', async () => {
+    const found = {
+      ...pick(await policiesOf(subtask), [
+        'create_subtask',
+        'send_to_subtask',
+        'delete_subtask',
+        'set_subtask_setting',
+      ]),
+      ...pick(await policiesOf(workflow), ['workflow_define', 'workflow_run', 'workflow_remove']),
+      // 后台任务工具是工具表自带的，不经插件登记
+      ...pick(
+        new Map(
+          backgroundTaskTools({ limits: { maxWaitSeconds: 1 } } as never).map(t => [
+            t.definition.function.name,
+            t.policy ?? UNDECLARED_POLICY,
+          ]),
+        ),
+        ['background_stop'],
+      ),
+      ...pick(await policiesOf(scheduler), [
+        'scheduler_create_job',
+        'scheduler_remove_job',
+        'scheduler_pause_job',
+        'scheduler_resume_job',
+      ]),
+    };
+    for (const [name, policy] of Object.entries(found)) {
+      expect(policy, name).toEqual({ level: 'owner', confirm: true });
+    }
+  });
+
+  it('子任务的只读查询 2 级、不确认：低于 2 级的看不到别人派出的子任务', async () => {
+    expect(pick(await policiesOf(subtask), ['check_subtask', 'wait_subtasks'])).toEqual({
+      check_subtask: { level: 2, confirm: false },
+      wait_subtasks: { level: 2, confirm: false },
+    });
+  });
+
+  it('浏览器的写类 1 级（页面池进程级共享，取页时不校验会话归属），只读的 0 级', async () => {
+    const all = await policiesOf(browser);
     for (const name of ['browser_navigate', 'browser_click', 'browser_type', 'browser_close_page']) {
-      const t = all.find(x => x.name === name);
-      expect(t, `${name} 未注册`).toBeDefined();
-      expect(t?.visibility, `${name} 退回 public：可操作他人（含 owner）已登录的页面`).not.toBe('public');
+      expect(all.get(name), name).toEqual({ level: 1, confirm: false });
+    }
+    for (const name of ['browser_get_text', 'browser_get_links']) {
+      expect(all.get(name), name).toEqual({ level: 0, confirm: false });
     }
   });
+});
 
-  it('browser 的只读读取工具保持 public', async () => {
-    const all = await registeredTools(browser);
-    for (const name of ['browser_get_text', 'browser_get_links']) {
-      expect(all.find(x => x.name === name)?.visibility ?? 'public').toBe('public');
-    }
+describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
+  it('读历史的两个 1 级；取消息、取转发、撤回自己的 0 级；跨会话近期消息与向量召回 1 级', async () => {
+    const found = {
+      ...pick(await policiesOf(sessionTools), ['session_get_history']),
+      ...pick(await policiesOf(toolOnebot, {}, onebotOnline), [
+        'onebot_get_session_history',
+        'onebot_get_msg',
+        'onebot_get_forward_msg',
+        'onebot_recall_self',
+      ]),
+      ...pick(await policiesOf(memoryHistory, {}, memoryAndModel), ['recent_messages']),
+      ...pick(await policiesOf(memoryVector, {}, vectorBackends), ['memory_recall']),
+    };
+    expect(Object.fromEntries(Object.entries(found).map(([name, p]) => [name, [p.level, p.inScope]]))).toEqual({
+      session_get_history: ['owner', 1],
+      onebot_get_session_history: ['owner', 1],
+      onebot_get_msg: ['owner', 0],
+      onebot_get_forward_msg: ['owner', 0],
+      onebot_recall_self: ['owner', 0],
+      recent_messages: ['owner', 1],
+      memory_recall: ['owner', 1],
+    });
+  });
+
+  it('onebot 的其余 27 个（群管、资料、互动、请求处理）0 级、不确认', async () => {
+    const onebot = await policiesOf(toolOnebot, {}, onebotOnline);
+    const take = ['onebot_get_session_history', 'onebot_get_msg', 'onebot_get_forward_msg', 'onebot_recall_self'];
+    const rest = [...onebot].filter(([name]) => name.startsWith('onebot_') && !take.includes(name));
+    expect(rest).toHaveLength(27);
+    for (const [name, policy] of rest) expect(policy, name).toEqual({ level: 0, confirm: false });
   });
 });

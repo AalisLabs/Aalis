@@ -1367,6 +1367,7 @@ function registerUserProfile({
       },
     },
     groups: ['user-profile'],
+    policy: { level: 0, confirm: false },
     handler: async args => {
       const a = args as {
         user_key?: string;
@@ -1407,43 +1408,48 @@ function registerUserProfile({
   });
 
   // ─── /profile 指令族 ───
+  // 「自己」是指令的授权身份（注入的指令是建它的人）
   // /profile              查看自己的档案
   // /profile clear        清除自己的档案（authority=2，自己删自己的）
-  // /profile clear nuke   清空所有用户档案（authority=3，dangerous）
-  commands.use.command('profile', t('profileDescription')).action(async argv => {
-    const userId = argv.session.userId;
-    if (!userId) return t('noIdentityView');
-    const userKey = userKeyOf(argv.session.platform, userId);
-    const profile = await loadProfileLenient(memory.present ? memory.use : undefined, userKey);
-    if (!profile || profile.facts.length === 0) {
-      return t('noProfileYet', { key: userKey });
-    }
-    return profileText(profile, userKey);
-  });
+  // /profile clear nuke   清空所有用户档案（authority=2，要确认）
+  commands.use
+    .command('profile', t('profileDescription'), { policy: { level: 0, confirm: false } })
+    .action(async argv => {
+      const { platform, userId } = argv.session.actor;
+      if (!userId) return t('noIdentityView');
+      const userKey = userKeyOf(platform, userId);
+      const profile = await loadProfileLenient(memory.present ? memory.use : undefined, userKey);
+      if (!profile || profile.facts.length === 0) {
+        return t('noProfileYet', { key: userKey });
+      }
+      return profileText(profile, userKey);
+    });
 
-  commands.use.command('profile.clear', t('clearDescription'), { visibility: 'restricted' }).action(async argv => {
-    const userId = argv.session.userId;
-    if (!userId) return t('noIdentityClear');
-    const userKey = userKeyOf(argv.session.platform, userId);
-    const mem = pinnedMemory();
-    try {
-      const existed = await mem.getMetadata(PROFILE_NS, userKey);
-      if (!existed) return t('noOwnProfile', { key: userKey });
-      await mem.deleteMetadata(PROFILE_NS, userKey);
-      page.invalidate();
-      return t('ownCleared', { key: userKey });
-    } catch (err) {
-      return t('ownClearFailed', { error: textOf(err) });
-    }
-  });
+  commands.use
+    .command('profile.clear', t('clearDescription'), { policy: { level: 2, confirm: false } })
+    .action(async argv => {
+      const { platform, userId } = argv.session.actor;
+      if (!userId) return t('noIdentityClear');
+      const userKey = userKeyOf(platform, userId);
+      const mem = pinnedMemory();
+      try {
+        const existed = await mem.getMetadata(PROFILE_NS, userKey);
+        if (!existed) return t('noOwnProfile', { key: userKey });
+        await mem.deleteMetadata(PROFILE_NS, userKey);
+        page.invalidate();
+        return t('ownCleared', { key: userKey });
+      } catch (err) {
+        return t('ownClearFailed', { error: textOf(err) });
+      }
+    });
 
   // 定点除毒入口（2026-08 群主档案投毒事件的运维刚需）：此前删单条事实只能
-  // mongosh 手术或 nuke 全清。dangerous → 等级 2 + confirm，与同族 nuke 对齐
+  // mongosh 手术或 nuke 全清。2 级 + 确认，与同族 nuke 对齐
   //（它改的是**他人**档案，且 target 含冒号时直传 key、可触及任意一份档案）。
   // id 未命中时列出前若干条供定位。
   commands.use
     .command('profile.forget <target:string> <factId:string>', t('forgetDescription'), {
-      risk: 'dangerous',
+      policy: { level: 2, confirm: true },
     })
     .action(async (argv, targetArg, factIdArg) => {
       const target = String(targetArg ?? '');
@@ -1473,16 +1479,18 @@ function registerUserProfile({
       }
     });
 
-  commands.use.command('profile.clear.nuke', t('nukeDescription'), { risk: 'dangerous' }).action(async () => {
-    const mem = pinnedMemory();
-    try {
-      const [keys] = await clearMetadataNamespaces(mem, [PROFILE_NS], logger.use);
-      page.invalidate();
-      return t('nukeDone', { count: keys.length });
-    } catch (err) {
-      return t('nukeFailed', { error: textOf(err) });
-    }
-  });
+  commands.use
+    .command('profile.clear.nuke', t('nukeDescription'), { policy: { level: 2, confirm: true } })
+    .action(async () => {
+      const mem = pinnedMemory();
+      try {
+        const [keys] = await clearMetadataNamespaces(mem, [PROFILE_NS], logger.use);
+        page.invalidate();
+        return t('nukeDone', { count: keys.length });
+      } catch (err) {
+        return t('nukeFailed', { error: textOf(err) });
+      }
+    });
 
   logger.use.info(
     `用户事实档案已启用 (every=${cfg.extractEveryNMessages <= 0 ? '禁用提取' : `${cfg.extractEveryNMessages}msgs`}, history=${cfg.historyForExtraction}, ` +

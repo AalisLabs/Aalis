@@ -232,12 +232,14 @@ export default definePlugin({
     registerBuiltinChecks(registry, plugins, services.use, hostConfig, source);
     provide.use(doctor, registry);
 
-    // 注册 /doctor 命令 —— chat 与 CLI 通用入口。受限（等级 2）：报告带存储根的宿主路径、
+    // 注册 /doctor 命令 —— chat 与 CLI 通用入口。门槛 2 级：报告带存储根的宿主路径、
     // 插件报错原文（其中可能有内网地址与端口），不该让群里人人都能看到
-    commands.use.command('doctor', t('commandDescription'), { visibility: 'restricted' }).action(async () => {
-      const report = await registry.runChecks();
-      return formatReport(report);
-    });
+    commands.use
+      .command('doctor', t('commandDescription'), { policy: { level: 2, confirm: false } })
+      .action(async () => {
+        const report = await registry.runChecks();
+        return formatReport(report);
+      });
   },
 });
 

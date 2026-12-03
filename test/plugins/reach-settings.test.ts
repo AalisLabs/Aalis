@@ -76,15 +76,24 @@ async function start() {
         .filter(row => row.plugin === REACH)
         .map(row => [row.key, row]),
     );
-  /** 以 who 的身份在 sessionId 里执行一行指令，回复取渲染后的文字 */
-  const run = async (who: { platform: string; userId: string }, sessionId: string, line: string) => {
+  /**
+   * 以 who 为授权身份在 sessionId 里执行一行指令，回复取渲染后的文字。物理发言者缺省就是 who；注入的指令没有物理发言者，
+   * 给 null
+   */
+  const run = async (
+    who: { platform: string; userId: string },
+    sessionId: string,
+    line: string,
+    speaker: { platform: string; userId: string } | null = who,
+  ) => {
     const parsed = bound.commands.use.parseCommand(`/${line}`);
     if (!parsed) throw new Error(`不是指令：${line}`);
     return String(
       await bound.commands.use.execute(parsed.name, {
         sessionId,
-        platform: who.platform,
-        userId: who.userId,
+        platform: speaker?.platform ?? who.platform,
+        userId: speaker?.userId,
+        actor: who,
         args: parsed.args,
         raw: parsed.raw,
       }),
@@ -215,6 +224,12 @@ describe('/mode', () => {
     expect(rowsOf({ layer: { scope: 'place', key: 'onebot:group:20001' } }).tier?.value).toBeUndefined();
     expect(rowsOf({ layer: { scope: 'global' } }).tier?.value).toBeUndefined();
     expect(cred.allows('write', inHome)).toBe(false);
+  });
+
+  it('owner 建的定时任务注入的 /mode readonly（没有物理发言者）按授权身份改：群会话那一层改成只读', async () => {
+    const { run, rowsOf } = await start();
+    await run(OWNER_IM, GROUP, 'mode readonly', null);
+    expect(rowsOf({ sessionId: GROUP }).tier?.value).toBe('readonly');
   });
 
   it('不够门槛的人敲被拒，回会话设置给的原因，值不变；不认识的档位名被拒', async () => {

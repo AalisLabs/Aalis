@@ -296,6 +296,7 @@ export function registerPptTools(
         parameters: { type: 'object', properties: {}, required: [] },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler() {
       const list = Object.values(PRESET_TEMPLATES).map(t => ({
         name: t.name,
@@ -344,6 +345,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const filename = String(args.filename || 'presentation.pptx');
       const pptx = new PptxGenJS();
@@ -411,6 +413,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
       const count = Math.max(1, Math.min(Number(args.count) || 1, 50));
@@ -482,6 +485,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
@@ -551,6 +555,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args, callCtx) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
@@ -602,6 +607,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
@@ -692,6 +698,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
@@ -753,6 +760,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
@@ -821,6 +829,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       return JSON.stringify({
         success: false,
@@ -848,6 +857,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       return JSON.stringify({
         success: false,
@@ -894,6 +904,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 0, confirm: false },
     async handler(args) {
       const state = requireState(String(args.docId));
       const bg = args.background as Record<string, unknown> | undefined;
@@ -960,6 +971,7 @@ export function registerPptTools(
         },
       },
     },
+    policy: { level: 'owner', inScope: 0, confirm: false },
     async handler(args) {
       const session = sessions.require(String(args.docId), 'pptx');
       const state = session.doc as PptState;

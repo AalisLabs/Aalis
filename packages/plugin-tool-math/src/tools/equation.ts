@@ -30,6 +30,7 @@ export function registerEquationTools(tools: BoundTools): void {
         },
       },
     },
+    policy: { level: 0, confirm: false },
     handler: async args => {
       try {
         const op = String(args.operation);

@@ -136,6 +136,7 @@ describe('连对话回滚只删这一轮的消息', () => {
         await tick();
         return 'ok';
       },
+      policy: { level: 0, confirm: false },
     });
 
     const opening = message('<A>');

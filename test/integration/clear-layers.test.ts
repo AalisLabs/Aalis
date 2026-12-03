@@ -127,7 +127,14 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
     const cmd = host.commands.use.getAll().find(c => c.name === name);
     if (!cmd?.handler) throw new Error(`/${name} 未注册`);
     const out = await cmd.handler({
-      session: { sessionId: 's-cur', platform: 'webui', userId: 'u1', sessionType: 'private', raw: `/${name}` },
+      session: {
+        sessionId: 's-cur',
+        platform: 'webui',
+        userId: 'u1',
+        actor: { platform: 'webui', userId: 'u1' },
+        sessionType: 'private',
+        raw: `/${name}`,
+      },
       options: types ? { type: types } : {},
     });
     return String(language ? renderIn(out, language) : toSource(out));

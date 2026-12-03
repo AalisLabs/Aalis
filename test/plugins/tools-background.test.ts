@@ -22,8 +22,8 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // 工具执行器一层的转后台（plugin-tools）：声明了 background 的工具多两项参数（runInBackground、waitSeconds），
 // 过了守卫之后先等让出时限，到时没结束就登记成后台任务、先回给模型；登记表（backgroundTasks）可查、可取输出、可停，
 // 停用与撤回时落成 aborted，会话删除时停掉并删掉，状态变了写进插件数据。正常结束（含失败）时向发起它的会话注入结束通知，
-// 身份取发起它的那次调用。四个后台任务工具只在有可转后台的工具时下发；停任务声明 2 级加确认，由执行守卫按声明判（这里的守卫
-// 是替身，真权限插件下的裁决见 self-acting-confirm.test.ts）。全程假计时器与替身工具，不启动真实进程。
+// 身份取发起它的那次调用。四个后台任务工具只在有可转后台的工具时下发；停任务声明只限 owner、要确认，由执行守卫按声明判
+//（这里的守卫是替身，真权限插件下的裁决见 self-acting-confirm.test.ts）。全程假计时器与替身工具，不启动真实进程。
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 'zz-6b-session';
@@ -1195,14 +1195,12 @@ describe('四个后台任务工具', () => {
     expect(parse(await w.registry.execute('background_list', {}, turn({ enabledGroups: ['zz-g'] }).ctx)).tasks).toEqual(
       [],
     );
-    // 列出、取输出与等待不设等级与确认；停是 2 级加确认
+    // 列出、取输出与等待 0 级起可用、不确认；停只限 owner、要确认
     for (const name of NAMES) {
       const tool = w.registry.getAll().find(t => t.name === name);
       expect(tool?.pluginName).toBe('@aalis/plugin-tools');
-      expect({ visibility: tool?.visibility, confirm: tool?.confirm, risk: tool?.risk }, name).toEqual(
-        name === 'background_stop'
-          ? { visibility: 'restricted', confirm: 'session', risk: 'dangerous' }
-          : { visibility: 'public', confirm: undefined, risk: undefined },
+      expect(tool?.policy, name).toEqual(
+        name === 'background_stop' ? { level: 'owner', confirm: true } : { level: 0, confirm: false },
       );
     }
   });

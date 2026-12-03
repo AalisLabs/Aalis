@@ -52,17 +52,17 @@ async function setup(extract?: unknown) {
   const reply = JSON.stringify(extract ?? {});
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat: async () => ({ content: reply }) } as never);
   host.provide.use(webuiServer, pages.service);
-  // 指令只收下处理函数，按名字直接调用；调用的人是 onebot 上的 admin
+  // 指令只收下处理函数，按名字直接调用；调用的人缺省是 onebot 上的 alice（授权身份与物理发言者都是她）
   const handlers = new Map<string, CommandHandler>();
   host.provide.use(commands, {
     command: (name: string) => ({ action: (handler: CommandHandler) => handlers.set(name.split(' ')[0], handler) }),
     unregister() {},
   } as never);
-  const command = (name: string, ...args: unknown[]) =>
-    handlers.get(name)?.(
-      { session: { sessionId: 'onebot:g1', platform: 'onebot', userId: 'alice', raw: '' }, options: {} },
-      ...args,
-    );
+  const ALICE = { platform: 'onebot', userId: 'alice' };
+  /** 按 session 调；注入的指令没有物理发言者，只有授权身份 */
+  const commandIn = (session: Record<string, unknown>, name: string, ...args: unknown[]) =>
+    handlers.get(name)?.({ session: { sessionId: 'onebot:g1', raw: '', ...session } as never, options: {} }, ...args);
+  const command = (name: string, ...args: unknown[]) => commandIn({ ...ALICE, actor: ALICE }, name, ...args);
   await pluginsSettled(app);
   const mem = host.services.use.get(memory);
   if (!mem) throw new Error('memory 服务未就绪');
@@ -78,7 +78,7 @@ async function setup(extract?: unknown) {
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
   const facts = async (key: string) =>
     ((await mem.getMetadata(NS, key))?.facts as Array<{ id: string }> | undefined)?.map(f => f.id);
-  return { pages, mem, host, facts, command };
+  return { pages, mem, host, facts, command, commandIn };
 }
 
 describe('用户档案页', () => {
@@ -175,6 +175,14 @@ describe('用户档案页', () => {
     await clear('all');
     expect(pages.invalidations).toEqual([{ instance: userProfile.name, pageKey: PAGE }]);
     expect(await pages.data(PAGE, 'profiles')).toEqual([]);
+  });
+
+  it('定时任务注入的 /profile 与 /profile.clear（没有物理发言者）按授权身份认：看与清的是建任务的人的档案', async () => {
+    const { facts, commandIn } = await setup();
+    const injected = { platform: 'onebot', actor: { platform: 'onebot', userId: 'alice' } };
+    expect(toSource((await commandIn(injected, 'profile')) as TextRef)).toContain('(onebot:alice)');
+    await commandIn(injected, 'profile.clear');
+    expect(await facts('onebot:alice')).toBeUndefined();
   });
 
   it('指令改了事实也 invalidate：/profile.forget、/profile.clear、/profile.clear.nuke；回复按读者的语言', async () => {

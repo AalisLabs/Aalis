@@ -166,7 +166,7 @@ startAalis({ appDir: here }).catch(err => {
 - 设了 `OLLAMA_HOST` 时，两个 Ollama 插件写上 `baseUrl`。
 - 这批插件里有 `@aalis/plugin-i18n` 时写它的 `language`：Aalis 的语言列表，交互模式最后一问排，给了 `--lang` 时按它写，都没有时按默认顺序：识别到的系统语言（有插件提供时，写成提供它的那种，`zh-TW` 写 `zh-CN`）、安装界面的语言、其余（一起装了语言包时，它的语言排第一），如中文系统写 `language: ["zh-CN", "en"]`，别的系统写 `["en", "zh-CN"]`。列表只在这时写定一次，Aalis 运行时不看系统语言，之后要改在设置里改。`bare` 档不写。
 
-不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、编排与定时任务这类内部会话没有带分组的工具（`system`、`skills`、`scheduler`、`subtask` 等）。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些 public 工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
+不写平台档；runtime 的 `--init` 同样不写。工具分组（plugin-tools 的 `enabledToolGroups`）哪一层都没设时，在本机（WebUI、终端）建的会话开全部分组，别的会话不开：在 WebUI 与终端里建的会话开箱就有全部工具，聊天平台（如 OneBot）的群与私聊、编排与定时任务这类内部会话没有带分组的工具（`system`、`skills`、`scheduler`、`subtask` 等）。要给聊天平台开组，在会话设置的平台档（写在配置文档的顶层字段 `sessionConfig` 里，按插件实例 id 放这个实例的值，见 [plugin-session-settings](../plugins/plugin-session-settings.md)）或群、会话上列出该**组名**或写 `"*"`。组名要写准——`plugin-tool-system` 的 shell / 文件 / 系统 / HTTP 工具全部落在 `system` 这**一个**组里（见 [plugin-tool-system](../plugins/plugin-tool-system.md)）。之后接入 OneBot 等多人平台时不会自动开组，需要在平台档里按需列出——群成员能驱动哪些等级够得着的工具靠这道闸控制（见 [security-model](../concepts/security-model.md)）。
 
 首次启动时 runtime 会把每个已装插件 `configSchema` 的默认值同步写回该文件（`config-sync`），几行的初始配置会展开成全量键值——这是预期行为，之后可直接在文件里改任意项；WebUI 配置页与文件双向同步。
 
@@ -296,7 +296,7 @@ export default definePlugin({
     logger.use.info('插件已加载');
 
     tools.use.register({
-      risk: 'safe',
+      policy: { level: 0, confirm: false },
       definition: {
         type: 'function',
         function: {
@@ -350,17 +350,18 @@ export default defineLocale<Source>()({
 
 工具声明用 OpenAI 函数调用协议的嵌套形状 `{ type: 'function', function: { name, description, parameters } }`（`ToolDefinition`，`packages/api-tools/src/index.ts`），不是平铺的 `{ name, description }`。`handler` 返回 `Promise<string | ToolExecutionResult>`——字符串即纯文本；需要把图片交给主模型时返回 `{ content, images }`。
 
-`risk` 是工具的风险档位，决定谁能经自然语言驱动它、要不要确认，模板的示例工具只读、不涉隐私，写 `'safe'`。三档：
+`policy` 是工具的权限声明：门槛（几级以上能经自然语言驱动它，`'owner'` 即只有 owner）与要不要 owner 确认。模板的示例工具只读、不涉隐私，写 `{ level: 0, confirm: false }`。怎么定：
 
-| 档 | 用在 | 谁能用 |
+| 用在 | 写法 | 谁能用 |
 |---|---|---|
-| `safe` | 只读、不涉隐私 | 任何人 |
-| `sensitive` | 只读但涉隐私（读别人的消息、读文件） | 有权限的用户 |
-| `dangerous` | 写、删、执行 | 高权限的用户，owner 用也要确认 |
+| 只读、不涉隐私 | `{ level: 0, confirm: false }` | 任何人 |
+| 涉隐私（别人的消息、账户数据） | 提高门槛，如 `{ level: 1, confirm: false }` | 等级够的用户 |
+| 碰本机（读写文件、跑命令） | 普通门槛写 `'owner'` | 只有 owner |
+| 写、删、执行 | 高门槛加 `confirm: true` | 等级够的用户，每次要 owner 批，owner 自己用也要 |
 
-什么都不声明时任何人可用、不确认，与 `safe` 相同，所以写、删、执行一定要声明。详见 [安全模型的「插件作者怎么标操作风险」](../concepts/security-model.md#插件作者怎么标操作风险-provider-侧)。耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 `background: {}`，交给执行器转后台，要求见 [插件作者指南「长任务与取消」](../plugin-author-guide.md#长任务与取消)；模板的示例工具是即时的，不声明，只在注释里写了声明法。
+什么都不写时按 2 级、要确认，所以只读的工具要写明 0 级，别人才用得了。owner 能在权限页逐个改。详见 [安全模型的「插件作者怎么写权限声明」](../concepts/security-model.md#插件作者怎么写权限声明)。耗时长、晚些拿到结果仍有用的工具（构建、下载、渲染）可以声明 `background: {}`，交给执行器转后台，要求见 [插件作者指南「长任务与取消」](../plugin-author-guide.md#长任务与取消)；模板的示例工具是即时的，不声明，只在注释里写了声明法。
 
-选了 command 时追加 `import { commands } from '@aalis/api-commands'`、`uses` 里 `commands: optional(commands)`，以及 `commands.use.command('hello', t('commandDescription')).action(async () => t('commandReply'))`。选了 webui 时追加 `webuiServer` 与一段 `webui.use.definePage`：一个键值组件，数据源直接写在声明里（页面与动作一次给出，不是静态字段），页面出现在插件详情里。描述符来自各自的 `*-api` 包，**不**来自 core。各扩展点一览见 [第三方插件开发者指南](./third-party-plugin.md) 第 5 节。
+选了 command 时追加 `import { commands } from '@aalis/api-commands'`、`uses` 里 `commands: optional(commands)`，以及 `commands.use.command('hello', t('commandDescription'), { policy: { level: 0, confirm: false } }).action(async () => t('commandReply'))`（示例指令谁都能用、不确认；没写声明的按 2 级、要确认）。选了 webui 时追加 `webuiServer` 与一段 `webui.use.definePage`：一个键值组件，数据源直接写在声明里（页面与动作一次给出，不是静态字段），页面出现在插件详情里。描述符来自各自的 `*-api` 包，**不**来自 core。各扩展点一览见 [第三方插件开发者指南](./third-party-plugin.md) 第 5 节。
 
 脚手架同时生成 README，其中写明构建命令、装进 Aalis 项目的三种办法、「多语言」一节（字典与译文在哪、改了跑 `npm test`、文档站上[多语言指南](./i18n.md)的地址），以及入口与 `src/index.ts` 一致的 `uses`。
 

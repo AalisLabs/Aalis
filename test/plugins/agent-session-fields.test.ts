@@ -110,6 +110,7 @@ async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: P
   let probeHold: { entered: () => void; release: Promise<void> } | undefined;
   if (settings)
     host.tools.use.register({
+      policy: { level: 0, confirm: false },
       definition: {
         type: 'function',
         function: { name: PROBE, description: '探针', parameters: { type: 'object', properties: {} } },

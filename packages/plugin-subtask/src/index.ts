@@ -46,7 +46,7 @@ const SUBTASK_SOURCE = 'subtask';
  * - 不在入站回合里（编排的工具节点、mcp-server）：不带 fromTurn，授权身份走 actor（这次调用的授权身份；匿名时不填，子任务
  *   同样匿名）。
  * 追问那一轮按发追问那次调用的授权身份，同一子任务会话各轮的身份可以不同；send_to_subtask 与 create_subtask
- * 同为 2 级加确认。
+ * 同为只限 owner、要确认。
  */
 function taskMessage(callCtx: ToolCallContext, sessionId: string, content: string): IncomingMessage {
   const { platform, userId, actor, inbound } = callCtx;
@@ -342,8 +342,8 @@ function registerSubtask(
   tools.use.register({
     groups: ['subtask'],
     // 子任务替发起的人在后台接着做（每个是一条独立的 LLM 会话链）：建、追问、改设置与删都与编排、定时任务、停后台任务同一规则，
-    // 2 级加确认。别人的一轮产生不了审批即拒；owner 的一轮在免确认白名单里不问，常连续派几个并行子任务的把它加进白名单
-    risk: 'dangerous',
+    // 只限 owner、要确认
+    policy: { level: 'owner', confirm: true },
     definition: {
       type: 'function',
       function: {
@@ -477,7 +477,7 @@ function registerSubtask(
   tools.use.register({
     groups: ['subtask'],
     // 只看不改：2 级、不确认，低于 2 级的看不到别人派出的子任务的任务与结果
-    visibility: 'restricted',
+    policy: { level: 2, confirm: false },
     definition: {
       type: 'function',
       function: {
@@ -548,7 +548,7 @@ function registerSubtask(
   tools.use.register({
     groups: ['subtask'],
     // 追问让子任务再跑一轮：与 create_subtask 同一规则
-    risk: 'dangerous',
+    policy: { level: 'owner', confirm: true },
     definition: {
       type: 'function',
       function: {
@@ -622,9 +622,9 @@ function registerSubtask(
   // ---- set_subtask_setting ----
   tools.use.register({
     groups: ['subtask'],
-    // 模型给自己派的子会话放权等于自己给自己授权：与 create_subtask 同一规则，要 owner 确认（免确认只对以 owner 身份做的事
-    // 生效），项的门槛另按这一轮发起的人逐项判
-    risk: 'dangerous',
+    // 模型给自己派的子会话放权等于自己给自己授权：与 create_subtask 同一规则，只限 owner、要确认，项的门槛另按这一轮发起的人
+    // 逐项判
+    policy: { level: 'owner', confirm: true },
     definition: {
       type: 'function',
       function: {
@@ -669,7 +669,7 @@ function registerSubtask(
   tools.use.register({
     groups: ['subtask'],
     // 销毁子任务会话连同它没做完的事：与 create_subtask 同一规则
-    risk: 'dangerous',
+    policy: { level: 'owner', confirm: true },
     definition: {
       type: 'function',
       function: {
@@ -721,7 +721,7 @@ function registerSubtask(
   tools.use.register({
     groups: ['subtask'],
     // 只看不改：同 check_subtask
-    visibility: 'restricted',
+    policy: { level: 2, confirm: false },
     definition: {
       type: 'function',
       function: {

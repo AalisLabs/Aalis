@@ -832,6 +832,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 1. load_skill —— 核心：把指定 skill 的 SKILL.md body 注入下一轮上下文
   tools.use.register({
+    policy: { level: 0, confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -887,6 +888,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 2. list_skills —— 按关键词/triggers 状态筛选
   tools.use.register({
+    policy: { level: 0, confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -937,9 +939,9 @@ async function run(caps: Caps): Promise<void> {
 
   // 3. skill_create
   tools.use.register({
-    // 变更类：写入的技能构成持久注入面（triggers 命中自动激活 + load_skill 正文注入），标 sensitive
-    // 挡住不受信任访客经 LLM 驱动；无逐次 confirm（避免给 owner 加摩擦）。
-    risk: 'sensitive',
+    // 写入：往本机的技能目录写文件，写入的技能构成持久注入面（triggers 命中自动激活 + load_skill 正文注入）。碰本机、
+    // 没有范围内门槛，只限 owner；不逐次确认（避免给 owner 加摩擦）。
+    policy: { level: 'owner', confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1007,7 +1009,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 4. skill_update
   tools.use.register({
-    risk: 'sensitive',
+    policy: { level: 'owner', confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1062,10 +1064,8 @@ async function run(caps: Caps): Promise<void> {
 
   // 5. skill_delete
   tools.use.register({
-    // 破坏性（递归删除整个 skill 目录）：restricted+confirm 按「写删」约定；
-    // 不带 risk——capabilityMinLevel 里 risk 遮蔽 visibility，同标会把门槛从 2 降到 1。
-    visibility: 'restricted',
-    confirm: 'session',
+    // 破坏性（递归删除整个 skill 目录）：与写入同样只限 owner，另要确认。
+    policy: { level: 'owner', confirm: true },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1089,7 +1089,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 6. skill_add_file —— 单独添加/覆盖一个附属文件
   tools.use.register({
-    risk: 'sensitive',
+    policy: { level: 'owner', confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1124,9 +1124,8 @@ async function run(caps: Caps): Promise<void> {
 
   // 7. skill_remove_file
   tools.use.register({
-    // 破坏性（删 skill 内文件）：同 skill_delete，restricted+confirm，不带 risk（防降档）
-    visibility: 'restricted',
-    confirm: 'session',
+    // 破坏性（删 skill 内文件）：同 skill_delete，只限 owner、要确认
+    policy: { level: 'owner', confirm: true },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1155,6 +1154,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 8. skill_list_files
   tools.use.register({
+    policy: { level: 0, confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1178,6 +1178,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 9. skill_read_file
   tools.use.register({
+    policy: { level: 0, confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1207,6 +1208,7 @@ async function run(caps: Caps): Promise<void> {
 
   // 10. skill_rescan —— 手动重新扫描目录（便于外部添加 skill 后无需重启）
   tools.use.register({
+    policy: { level: 0, confirm: false },
     groups: ['skills'],
     definition: {
       type: 'function',

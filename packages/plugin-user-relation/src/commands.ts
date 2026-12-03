@@ -1,20 +1,20 @@
 /**
  * /relation —— 关系图查看、清理与维护指令。
  *
- * 命令清单（默认前缀由 plugin-commands 配置）。标 restricted 的为 restricted 可见性（需 owner 授予），其余为 public：
+ * 命令清单（默认前缀由 plugin-commands 配置）。标「2 级」的门槛为 2 级，其余为 0 级：
  * - `relation show person|event|entity <id>`：打印目标节点 + 直连边
  * - `relation orphans`：列出"孤立点"（不被任何边引用的 person/event/entity）
  *   show 与 orphans 与读工具同一判据：调用会话的关系图范围是仅本会话时只列本会话的事件，人与实体照常
  * - `relation forget-me`：删除调用者自己的 Person 节点及其级联边
  * - `relation consolidation-status`：查看最近一次 consolidate 的运行时间、触发源与结果
- * - `relation cleanup person|event|entity <id>`：删该节点 + 级联边（restricted）
- * - `relation cleanup orphans`：一键清理所有孤立点（restricted）
- * - `relation cleanup all --yes`：清空整个关系图，不带 --yes 只返回提示（restricted）
- * - `relation consolidate [--auto-link] [--no-llm]`：整理关系图（restricted）
- * - `relation rewrite-weights`：把 weight 物理回写为当前 effectiveWeight（restricted）
- * - `relation event-duplicates`：扫描事件重复合并候选，不修改图（restricted）
- * - `relation compress`：手动触发容量淘汰（restricted）
- * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（restricted）
+ * - `relation cleanup person|event|entity <id>`：删该节点 + 级联边（2 级）
+ * - `relation cleanup orphans`：一键清理所有孤立点（2 级）
+ * - `relation cleanup all --yes`：清空整个关系图，不带 --yes 只返回提示（2 级）
+ * - `relation consolidate [--auto-link] [--no-llm]`：整理关系图（2 级）
+ * - `relation rewrite-weights`：把 weight 物理回写为当前 effectiveWeight（2 级）
+ * - `relation event-duplicates`：扫描事件重复合并候选，不修改图（2 级）
+ * - `relation compress`：手动触发容量淘汰（2 级）
+ * - `relation maintain [--no-llm] [--no-auto-link]`：先整理后压缩（2 级）
  */
 
 import type { BoundCommands } from '@aalis/api-commands';
@@ -120,7 +120,7 @@ export function registerRelationCommands(
 
   // ---- show ----
   cmds
-    .command('relation.show <kind:string> <id:text>', t('showDescription'))
+    .command('relation.show <kind:string> <id:text>', t('showDescription'), { policy: { level: 0, confirm: false } })
     .argument('kind', t('showKindArgument'))
     .argument('id', t('showIdArgument'))
     .example('/relation show person onebot:1234567')
@@ -160,34 +160,38 @@ export function registerRelationCommands(
 
   // ---- orphans (list) ----
   // 孤立按全图判（人与实体照常），事件一节只列本会话的
-  cmds.command('relation.orphans', t('orphansDescription')).action(async argv => {
-    const scope = scopeOf(argv.session);
-    const { persons, events: allEvents, entities } = findOrphans(await service.loadAll());
-    const events = scope ? allEvents.filter(e => e.sessionScope === scope) : allEvents;
-    if (persons.length + events.length + entities.length === 0) {
-      return t('noOrphans');
-    }
-    const lines: Array<string | TextRef> = [t('orphansTitle')];
-    if (persons.length) {
-      lines.push(t('orphanSection', { kind: t('persons'), count: persons.length }));
-      for (const p of persons) lines.push(`- ${p.id}  ${p.displayName ?? ''}`);
-    }
-    if (events.length) {
-      lines.push(t('orphanSection', { kind: t('events'), count: events.length }));
-      for (const e of events) lines.push(`- ${e.id}  ${e.title}`);
-    }
-    if (entities.length) {
-      lines.push(t('orphanSection', { kind: t('entities'), count: entities.length }));
-      for (const e of entities) {
-        lines.push(t('orphanEntity', { id: e.id, kind: nameIn(ENTITY_KIND_NAMES, e.entityKind), name: e.name }));
+  cmds
+    .command('relation.orphans', t('orphansDescription'), { policy: { level: 0, confirm: false } })
+    .action(async argv => {
+      const scope = scopeOf(argv.session);
+      const { persons, events: allEvents, entities } = findOrphans(await service.loadAll());
+      const events = scope ? allEvents.filter(e => e.sessionScope === scope) : allEvents;
+      if (persons.length + events.length + entities.length === 0) {
+        return t('noOrphans');
       }
-    }
-    return textLines(lines);
-  });
+      const lines: Array<string | TextRef> = [t('orphansTitle')];
+      if (persons.length) {
+        lines.push(t('orphanSection', { kind: t('persons'), count: persons.length }));
+        for (const p of persons) lines.push(`- ${p.id}  ${p.displayName ?? ''}`);
+      }
+      if (events.length) {
+        lines.push(t('orphanSection', { kind: t('events'), count: events.length }));
+        for (const e of events) lines.push(`- ${e.id}  ${e.title}`);
+      }
+      if (entities.length) {
+        lines.push(t('orphanSection', { kind: t('entities'), count: entities.length }));
+        for (const e of entities) {
+          lines.push(t('orphanEntity', { id: e.id, kind: nameIn(ENTITY_KIND_NAMES, e.entityKind), name: e.name }));
+        }
+      }
+      return textLines(lines);
+    });
 
   // ---- cleanup person/event/entity ----
   cmds
-    .command('relation.cleanup.person <id:text>', t('cleanupPersonDescription'), { visibility: 'restricted' })
+    .command('relation.cleanup.person <id:text>', t('cleanupPersonDescription'), {
+      policy: { level: 2, confirm: false },
+    })
     .argument('id', 'platform:userId')
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
@@ -197,23 +201,25 @@ export function registerRelationCommands(
       return t('nodeDeleted', { kind: 'person', id, edges: r.deletedEdges });
     });
 
-  // ---- forget-me：用户自助清理自己的节点 ----
+  // ---- forget-me：用户自助清理自己的节点（「自己」是指令的授权身份，注入的指令是建它的人） ----
   // 注意：只能清掉「自己作为发言者」被记录的节点和直接挂在节点上的边；
   // 别人在事件 title / evidence 里**提及**你的名字（纯字符串）无法清理——
   // 因为这种情况下系统根本没把"你"识别为一个节点，没有 id 可定位。
-  cmds.command('relation.forget-me', t('forgetMeDescription')).action(async argv => {
-    const { platform, userId } = argv.session;
-    if (!platform || !userId) return t('noIdentity');
-    const id = `${platform}:${userId}`;
-    const snap = await service.loadAll();
-    const exists = snap.persons.some(p => p.id === id);
-    if (!exists) return t('notInGraph', { id });
-    const r = await service.deletePerson(platform, userId);
-    return t('selfDeleted', { id, edges: r.deletedEdges });
-  });
+  cmds
+    .command('relation.forget-me', t('forgetMeDescription'), { policy: { level: 0, confirm: false } })
+    .action(async argv => {
+      const { platform, userId } = argv.session.actor;
+      if (!platform || !userId) return t('noIdentity');
+      const id = `${platform}:${userId}`;
+      const snap = await service.loadAll();
+      const exists = snap.persons.some(p => p.id === id);
+      if (!exists) return t('notInGraph', { id });
+      const r = await service.deletePerson(platform, userId);
+      return t('selfDeleted', { id, edges: r.deletedEdges });
+    });
 
   cmds
-    .command('relation.cleanup.event <id:text>', t('cleanupEventDescription'), { visibility: 'restricted' })
+    .command('relation.cleanup.event <id:text>', t('cleanupEventDescription'), { policy: { level: 2, confirm: false } })
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'event' });
@@ -222,7 +228,9 @@ export function registerRelationCommands(
     });
 
   cmds
-    .command('relation.cleanup.entity <id:text>', t('cleanupEntityDescription'), { visibility: 'restricted' })
+    .command('relation.cleanup.entity <id:text>', t('cleanupEntityDescription'), {
+      policy: { level: 2, confirm: false },
+    })
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
       if (!id) return t('needId', { kind: 'entity' });
@@ -231,7 +239,7 @@ export function registerRelationCommands(
     });
 
   cmds
-    .command('relation.cleanup.orphans', t('cleanupOrphansDescription'), { visibility: 'restricted' })
+    .command('relation.cleanup.orphans', t('cleanupOrphansDescription'), { policy: { level: 2, confirm: false } })
     .action(async () => {
       const r = await service.pruneOrphans();
       return t('orphansPruned', {
@@ -245,7 +253,7 @@ export function registerRelationCommands(
 
   cmds
     .command('relation.cleanup.all', t('cleanupAllDescription'), {
-      visibility: 'restricted',
+      policy: { level: 2, confirm: false },
     })
     .option('yes', '--yes', { description: t('yesOption') })
     .action(async argv => {
@@ -344,7 +352,7 @@ export function registerRelationCommands(
   // ---- consolidate（整理：别名候选 / 遗留数据去重） ----
   cmds
     .command('relation.consolidate', t('consolidateDescription'), {
-      visibility: 'restricted',
+      policy: { level: 2, confirm: false },
     })
     .option('auto-link', '--auto-link', { description: t('autoLinkOption') })
     .option('no-llm', '--no-llm', { description: t('noLlmOption') })
@@ -397,7 +405,7 @@ export function registerRelationCommands(
 
   // ---- rewrite-weights（手动触发 eager 时间衰减回写） ----
   cmds
-    .command('relation.rewrite-weights', t('rewriteWeightsDescription'), { visibility: 'restricted' })
+    .command('relation.rewrite-weights', t('rewriteWeightsDescription'), { policy: { level: 2, confirm: false } })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.rewrite-weights');
       if (!gate.ok) return t('busy', { command: 'rewrite-weights', seconds: gate.elapsedSec });
@@ -425,7 +433,7 @@ export function registerRelationCommands(
 
   // ---- event-duplicates（dry-run：列出 event 重复合并候选，不实际合并） ----
   cmds
-    .command('relation.event-duplicates', t('eventDuplicatesDescription'), { visibility: 'restricted' })
+    .command('relation.event-duplicates', t('eventDuplicatesDescription'), { policy: { level: 2, confirm: false } })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.event-duplicates');
       if (!gate.ok) return t('busy', { command: 'event-duplicates', seconds: gate.elapsedSec });
@@ -486,7 +494,7 @@ export function registerRelationCommands(
   // ---- compress（仅跳出一次容量淘汰 + 伤亡报告） ----
   cmds
     .command('relation.compress', t('compressDescription'), {
-      visibility: 'restricted',
+      policy: { level: 2, confirm: false },
     })
     .action(async argv => {
       const gate = tryAcquireCommand('relation.compress');
@@ -546,7 +554,7 @@ export function registerRelationCommands(
 
   // ---- maintain（整理 + 压缩 一步完成） ----
   cmds
-    .command('relation.maintain', t('maintainDescription'), { visibility: 'restricted' })
+    .command('relation.maintain', t('maintainDescription'), { policy: { level: 2, confirm: false } })
     .option('no-llm', '--no-llm', { description: t('maintainNoLlmOption') })
     .option('no-auto-link', '--no-auto-link', { description: t('maintainNoAutoLinkOption') })
     .action(async argv => {
@@ -629,15 +637,19 @@ export function registerRelationCommands(
     });
 
   // ---- consolidation-status（查询最近一次 consolidate 运行情况） ----
-  cmds.command('relation.consolidation-status', t('consolidationStatusDescription')).action(async () => {
-    const last = service.getLastConsolidateInfo();
-    if (!last) return t('notConsolidatedYet');
-    return t('lastConsolidation', {
-      at: last.at,
-      trigger: TRIGGER_NAMES[last.trigger],
-      summary: consolidateSummary(last.counts),
+  cmds
+    .command('relation.consolidation-status', t('consolidationStatusDescription'), {
+      policy: { level: 0, confirm: false },
+    })
+    .action(async () => {
+      const last = service.getLastConsolidateInfo();
+      if (!last) return t('notConsolidatedYet');
+      return t('lastConsolidation', {
+        at: last.at,
+        trigger: TRIGGER_NAMES[last.trigger],
+        summary: consolidateSummary(last.counts),
+      });
     });
-  });
 }
 
 // ───── helpers ─────

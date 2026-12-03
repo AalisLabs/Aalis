@@ -46,22 +46,23 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 
 权限裁决拆成两条**互相正交**的轴：
 
-- **轴 A · 授权（谁有资格）**：把触发者的**等级**和操作的**最低等级**比大小，等级不够时再看触发者所属的**权限组**。
+- **轴 A · 授权（谁有资格）**：把触发者的**等级**和操作的**门槛**比大小，等级不够时再看触发者所属的**权限组**。
   `resolveAccess` 的优先级如下，首个命中者胜出：
 
   ```
-  deniedCapabilities（全局硬禁 glob，压过 owner）  >  owner(∞)  >  封禁（level < 0）  >  level >= minLevel  >  所属权限组覆盖
+  deniedCapabilities（全局硬禁 glob，压过 owner）  >  owner(∞)  >  封禁（level < 0）  >  level >= 门槛  >  所属权限组覆盖
   ```
 
   - 身份映射到整数等级：默认 `DEFAULT_AUTHORITY = 0`，封禁为负数，
     owner = `OWNER_RANK = +∞`（靠 `owners` 列表归属，不进入等级表）。
-  - 操作映射到最低等级 `minLevel`，由 `resolveMinLevel` 按
-    `authorityOverrides[cap] > risk 派生 > visibility 兜底` 的顺序解析：
-    `risk` 的 `safe→0 / sensitive→1 / dangerous→2`（`capabilityMinLevel`），
-    `visibility` 的 `public→0 / restricted→RESTRICTED_LEVEL(2)`。
+  - 操作的门槛取自它的权限声明（见下文[插件作者怎么写权限声明](#插件作者怎么写权限声明)）：普通门槛是整数或只有 owner，
+    没写声明的按 `UNDECLARED_POLICY`（2 级、要确认），owner 在 `authorityOverrides` 里改过的按改过的。范围内门槛在判定这次动作
+    落在范围（围栏、取用范围）内时改用，判定不在时按普通门槛；参考实现的守卫不经判定，一律按普通门槛裁决。
   - `deniedCapabilities` 是**配置总闸、glob 硬禁，连 owner 都压过**。
     它不是 per-user 黑名单，而是「这台机器上谁都不许做」的系统级断路器，应谨慎使用。
-  - 封禁先判：等级小于 0 的人一律拒，门槛设成负数、所属组覆盖都不放行。
+  - 封禁先判：等级小于 0 的人一律拒，门槛设成负数、所属组覆盖都不放行。封禁与等级记在 users.json，它读不出来时两样都没载入，
+    不是 owner 的人一律按 0 级判，被封禁的人照样能用 0 级的操作；权限插件没在运行时没有守卫，只有 0 级、不要确认的操作照常执行，
+    对谁都一样。
   - 权限组（`authorityGroups`）是具名的放行集合，**只加放行**：成员等级不够的操作，所属组里有条目覆盖它即放行
     （`tool:`、`command:` 可带通配，`tool-group:` 按工具的分组）。按授权身份判，与等级同一个身份；
     组不放宽确认，需要确认的工具对不是 owner 的成员照旧要 owner 审批；组不开工具分组闸，分组闸在守卫之前。
@@ -70,15 +71,10 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 
 - **轴 B · 确认（是不是你本人此刻要做）**：HITL（human-in-the-loop）意图确认，与等级无关。
   关键点是 **owner 也受确认约束**——这道关卡专门为「owner 会话被提示注入借权、静默调用高危操作」的场景设计。
-  - `confirm: 'always'` 每次都需要人工确认（最高危；cron 这类无人确认的来源直接拒绝），只有确认覆盖 `confirmOverrides` 设为
-    `off` 时免，且只在这一轮的授权身份是 owner 时。
-  - `confirm: 'session'` 可在两种情况下免掉：来自受信来源时（`skipConfirm`：scheduler 触发的指令），
-    或能力命中 owner 配的 `restrictedPolicy` 白名单时；同样只在这一轮的授权身份是 owner 时。
-  - 免确认看的是这一轮的授权身份，不看物理发言者：owner 本人、owner 派的子任务、owner 建的定时任务、
-    定义者与调用者都是 owner 的编排照旧免；群成员、别人的私聊、创建者不是 owner 的定时任务、MCP 客户端、没有授权主体的回合
-    （空闲触发、主动发言、不延续调用的宿主通知等）、定义者不是 owner 或没有定义者的编排，以及 owner 与别人的话同在的一轮（授权
-    身份是无主体，见下文「一轮按谁算」）照旧要确认。
-    编排按定义者与调用者里不是 owner 的一方执行，见 [plugin-workflow](../plugins/plugin-workflow.md#定义者与运行身份)。
+  - 要不要确认是操作的属性（权限声明的 `confirm`），不分人：owner 在 `authorityOverrides` 里关掉某个操作的确认，对所有会话、
+    所有人的一轮都生效，够门槛的人此后调用它都不再问。
+  - 只有一处免确认：没人可问的受信来源（`skipConfirm`，定时任务触发的指令），且只在这一轮的授权身份是 owner 时。看的是授权身份，
+    不看物理发言者：owner 建的定时任务里的指令免；创建者不是 owner 的定时任务里要确认的指令照旧无从确认，直接拒。
   - 工具的确认是只有 owner 能批的审批：这一轮的授权身份是 owner（她亲手发起，或它的后台续做、她那一轮派的子任务，不论在哪个
     会话）才能产生审批，发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）与别人的一轮需要确认时直接
     拒绝、不推给任何面；没人在场也按拒绝回给模型，回合不挂起。
@@ -91,17 +87,15 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
   - 指令的确认是向发出者本人核对意图：只认他在同一会话里的下一条消息，带 `source` 的注入不认。
     带 `source` 的注入本身也不当指令解析（定时任务除外），见下文[注入的文字不执行指令](#注入的文字不执行指令)。
 
-**`risk` 是一个便捷声明，一次为两轴设定默认值**：`dangerous` 会展开成
-`visibility:'restricted'`（抬高轴 A 门槛）加上 `confirm:'session'`（轴 B 需确认），
-这套默认值由 `RISK_DEFAULTS` 定义。
+**两轴都写在操作的权限声明里**：门槛（轴 A）与要不要确认（轴 B）一起声明，写法见下文[插件作者怎么写权限声明](#插件作者怎么写权限声明)。
 
-> 两轴的完整机制（权限组、发起回合的类别、免确认白名单、WebUI 权限页、users.json 持久化）见
+> 两轴的完整机制（权限组、发起回合的类别、WebUI 权限页、users.json 持久化）见
 > [权限系统文档](../plugins/plugin-authority.md) 与 forward-ref [`docs/services/authority.md`](../services/authority.md)；
 > 审批的在场、排队、时限与审计见 [api-approval](../api/api-approval.md)。这里只给出安全视角的要点。
 
 ### 权限按触发者
 
-每一轮按它的触发者判：这一轮是谁亲手交给她的，就用谁的身份，包括是不是 owner、等级、权限组、免确认与能不能产生审批。
+每一轮按它的触发者判：这一轮是谁亲手交给她的，就用谁的身份，包括是不是 owner、等级、权限组与能不能产生审批。
 不看会话类型（群、私聊、WebUI、终端），不看受众里还有谁，也不看上下文里出现过谁的话。会话之间不互信，信任只跟人走。
 
 | 这一轮 | 触发者 |
@@ -112,17 +106,17 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 | 定时任务、编排、空闲与主动发言、不延续调用的宿主通知、平台请求事件（好友申请、邀请、入群申请），以及不在入站回合里的调用（编排节点、mcp-server） | 没有人亲手触发：等级按注入方回填的授权身份（如定时任务的创建者），不能产生审批 |
 
 点名只决定她回不回：送进这一轮的话都按说它的人算，被频率触发挑中的插话也是；只有没有人的话引起的一轮（空闲时主动开话题、
-没有创建者的定时任务等）才是她自己开口。等级、权限组与免确认按这一轮的授权身份（见下文「一轮按谁算」）裁决。要 owner 确认的
+没有创建者的定时任务等）才是她自己开口。等级与权限组按这一轮的授权身份（见下文「一轮按谁算」）裁决。要 owner 确认的
 操作，这一轮的授权身份是 owner（她亲手发起，或它的续做、她那一轮派的子任务）才能产生审批，不论在哪个会话；别人的一轮里，要 owner 确认的操作不能执行。判定的入口只有权限服务的 `originOf`（这一轮从哪里来）、
 `principalOf`（这一轮的主体，定本地效果）与执行守卫上下文的 `actor`，消费方不自己读受众。停下一轮也跟人走，不看等级：`/stop`
 只有这一轮里说过话的人（进了这一轮的各条输入的授权身份，排着的不算）与 owner 能停，没有账号的发出者停不了；停后台任务不在
-此列，是 2 级加确认（见下文「替 owner 在后台继续做的工具」）。会话的「新消息进来的方式」设成打断时（只有 owner 能改这一项，默认是
+此列，只有 owner、要确认（见下文「替 owner 在后台继续做的工具」）。会话的「新消息进来的方式」设成打断时（只有 owner 能改这一项，默认是
 处理时追加），这个会话里谁的话都会停下由真人消息开的、在跑的一轮，不看等级，owner 开的一轮也一样：被停下的一轮不留回复，
 执行中的工具收到中止信号（还在前台的命令随之停下），已经执行的工具调用不撤回（[plugin-agent](../plugins/plugin-agent.md#新消息怎么处理)）。
 
 不受影响的几点：
 
-- 群管工具（onebot 的禁言、踢人等）没声明 risk，是 0 级。
+- 群管工具（onebot 的禁言、踢人等）声明 0 级、不确认。
 - 平台上的群角色不进 Aalis 的权限：群主只有登记在 `owners` 里才是 owner，别的群管理员按 owner 给的等级与权限组裁决。
 - owner 自己设的场所开关（工具分组，取别的会话的范围）对场所里每个人都生效，包括她自己，和硬禁压过 owner 同一个道理；
   在群这一层为自己打开，群成员同样拿得到（受等级与确认约束），只想自己用时只在她的私聊或 WebUI 打开。
@@ -156,9 +150,10 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
   相同：群的工具分组按需开。
 - **取别的会话的东西。** 规则对所有回合一样，只按范围判（见下文「跨会话读取」），默认同平台：同平台内不分群与私聊，群成员、
   空闲开话题与定时任务的回合都能把同平台别的群与任何一对一窗口（别人的私聊、owner 与她的私聊）里的内容（文字与图、语音、
-  视频）带进这个群，同一平台的几个机器人账号之间也不隔开。谁能让她去取由工具自己的门槛管，被诱导时没有确认，发出去收不回；
-  要隔开就把这个群的范围设成本会话。放开的不只是读：`onebot_recall_self` 同样只按范围判目标会话，开了 `onebot-group` 分组的
-  群里，群成员能让她撤回同平台任何私聊里她最近发的消息，结果带回那几条的预览。跨会话历史的被动注入同样带上范围允许的私聊。
+  视频）带进这个群，同一平台的几个机器人账号之间也不隔开。谁能让她去取由工具自己的门槛管（普通门槛只有 owner，范围内门槛 0 或
+  1 级，见下文「跨会话读取」），被诱导时没有确认，发出去收不回；要隔开就把这个群的范围设成本会话。放开的不只是读：
+  `onebot_recall_self` 同样只按范围判目标会话，群成员够得着它的门槛时（按范围内门槛放行，或 owner 调低了普通门槛），开了
+  `onebot-group` 分组的群里，群成员能让她撤回同平台任何私聊里她最近发的消息，结果带回那几条的预览。跨会话历史的被动注入同样带上范围允许的私聊。
   WebUI、终端各是一个平台：IM 房间在同平台档下
   取不到它们；范围是全部时，任何人的一轮与房间的被动注入都取得到 owner 的 WebUI、终端与项目会话，要护住它们就别把群设成全部。
   同一个面上的会话之间默认互相取得到，被动注入也带（含项目会话与它们的子任务）；不想让 WebUI（终端）的会话互相带，把那个面的
@@ -183,14 +178,14 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 - **只有一个人的话时按他。** owner 的各个身份（本机终端、浏览器、登记的 QQ 号）算一个人，取先出现的。
 - **几个人的话同在时不是其中任何一个具体的人。** 授权身份是一个无主体，只带他们当中最低的等级（owner 高于任何等级，有被封禁的
   人时为负）。等级排得出高低，按最低的判不会放宽；按人给的放行排不了高低，在这样的一轮里都不生效：谁所属的权限组都不放行。
-  无主体不是 owner：要 owner 确认的产生不了审批，免确认不生效，不属于任何会话的本机文件取不到。
+  无主体不是 owner：要 owner 确认的产生不了审批，不属于任何会话的本机文件取不到。
 - **权限服务不在场时只比字面。** 没有等级可比，也认不出 owner 的几个账号：几条输入的授权身份是有账号、平台与账号相同的同一个人
   时按他，否则是不带等级的无主体，按人给的放行同样不生效。
 
 - **每批工具调用现算。** 工具调用上下文在每批工具调用开始时按已进了这一轮的输入算：别人的话叠进来之后，后面的调用按带最低
   等级的无主体，前面已经做完的不受影响。
-- **够就做，不够就拒。** 执行守卫对授权身份裁决一次（等级与权限组），过不了就拒，原因是等级裁决的那一句，不出审批；确认、
-  免确认与不属于任何会话的本机文件见上面「几个人的话同在时」一条。取别的会话的东西（发媒体、看图、读历史、`onebot_get_msg`）
+- **够就做，不够就拒。** 执行守卫对授权身份裁决一次（等级与权限组），过不了就拒，原因是等级裁决的那一句，不出审批；确认与
+  不属于任何会话的本机文件见上面「几个人的话同在时」一条。取别的会话的东西（发媒体、看图、读历史、`onebot_get_msg`）
   不看身份，只按范围（下文「跨会话读取」）。
 - **批准只放行这一次，不换身份。** 批过的调用照这一轮的授权身份执行，它派生的子任务、转到后台的续做、建的定时任务与定义的
   编排都记它，不记批的人：owner 在 WebUI 批了她在群里开的那一轮里的调用，记的仍是她在群里的身份。没批（拒绝、过期、产生
@@ -212,8 +207,8 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 ### 附加目录
 
 围栏是场所的主目录、场所上记的附加目录与本会话树建的 worktree，写限在围栏内的档位（隔离、工作区）与全权档不问就能写它（见 [api-reach](../api/api-reach.md)）。
-附加目录经 `/dir status` 看、`/dir add` 加、`/dir rm` 去掉，门槛都是 restricted（2 级，默认只有 owner 够，见
-[plugin-reach](../plugins/plugin-reach.md#指令)）；权限组里有条目覆盖这几条指令的能力键（`command:dir.status`、`command:dir.add`、
+附加目录经 `/dir status` 看（2 级）、`/dir add` 加、`/dir rm` 去掉（这两条只有 owner），见
+[plugin-reach](../plugins/plugin-reach.md#指令)；权限组里有条目覆盖这几条指令的能力键（`command:dir.status`、`command:dir.add`、
 `command:dir.rm`，`command:*` 这类通配也算）时，组里的人同样能用。
 WebUI 里工作区的「目录」对话框也能增删那个工作区的附加目录（会话协议的 `workspace/dirs/add`、`workspace/dirs/remove`）：这条连接的
 读者都是 owner，不经指令的门槛，判法是同一份。
@@ -221,51 +216,61 @@ WebUI 里工作区的「目录」对话框也能增删那个工作区的附加�
 条目的、与这个场所已有的目录重叠的都加不进，逐条的规则见 [api-reach](../api/api-reach.md#目录的判法)。
 
 附加目录记在场所（工作区或聊天窗口）上，不按人分、也不按会话分：加了就对这个场所里每个会话、每个人的一轮生效，不只对加它的人与加它的那个会话。能写它的是有本地效果的一轮（主体是
-owner 的，见上文「权限按触发者」），档位不问就能写围栏；触及接线之前，工具还碰不到附加目录。给了别人 2 级、把这组指令的门槛调低或用
+owner 的，见上文「权限按触发者」），档位不问就能写围栏；触及接线之前，工具还碰不到附加目录。把增删的门槛调低或用
 权限组放行之后，别人在群里加的目录，owner 在这个群里的一轮也不问就能写。能用这组指令的人还能从回话看出本机的一个路径存不存在、
 是不是目录、链接指向哪里：他自己的一轮没有本地效果，这组指令不受这一点限制。
 
-### 插件作者怎么标操作风险（provider 侧）
+### 插件作者怎么写权限声明
 
-裁决发生在 commands / tools 的执行边界。你**不需要手动调用 `authorize`**——只要在注册操作时
-把风险**声明正确**，框架就会自动挂上权限闸。
+裁决发生在 commands / tools 的执行边界。你**不需要手动调用 `authorize`**——只要在登记操作时
+把权限**声明正确**，框架就会自动挂上权限闸。
 
-工具注册（与内置 `http_download` 工具的写法一致）：
+权限声明是 `OperationPolicy`（`packages/api-authority/src/index.ts`），三项：
+
+| 项 | 含义 |
+|---|---|
+| `level` | 普通门槛：整数（几级以上能用），或 `'owner'`（只有 owner） |
+| `inScope` | 范围内门槛，可选，只给动作可能落在某个范围（围栏、取用范围）里的工具：判定这次动作在范围内时改用它，判定不在时按普通门槛 |
+| `confirm` | 要不要确认：工具是一张只有 owner 能批的审批，指令是向发出者本人核对意图；不分人，owner 自己发起的也要 |
+
+没写声明的按 `UNDECLARED_POLICY`（2 级、要确认）。owner 能在权限页逐个改这三项（`authorityOverrides`），改了对所有会话生效。
+
+工具登记（与内置 `http_download` 工具的写法一致）：
 
 ```typescript
 tools.use.register({
   definition: { type: 'function', function: { name: 'my_write_tool', /* ... */ } },
-  // 写操作：受限 + 每次确认。防止被注入的 LLM 静默、越权地写进 storage。
-  visibility: 'restricted',
-  confirm: 'session',
+  // 写本机的存储：只有 owner，每次确认。防止被注入的 LLM 静默、越权地写进 storage。
+  policy: { level: 'owner', confirm: true },
   handler: async args => { /* ... */ },
 });
 ```
 
-命令注册（用 `risk` 糖一次为两轴设默认）：
+指令登记（指令没有范围内门槛）：
 
 ```typescript
-commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案', { risk: 'dangerous' })
-// 等价于 visibility:'restricted' + confirm:'session'
-// 也可显式覆盖：{ risk: 'dangerous', confirm: 'always' } —— 删库级操作每次都问
+commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案', { policy: { level: 2, confirm: true } });
 ```
+
+点路径上各层写了的声明取最严（门槛取高、要确认的取要），子指令写低了也放不宽父指令的。
 
 **判断原则**：
 
-- 只读、不可逆性低、对谁都安全 → 不声明（默认 `public` / 等级 0 / 无确认）。
-- 有副作用但可控（写文件、发消息）→ `visibility:'restricted'` 或 `risk:'sensitive'`。
-- 不可逆 / 能外泄 / 能改系统（shell、删库、转账、写 `data:/users.json`）→ `risk:'dangerous'`，
-  必要时 `confirm:'always'`。
+- 只读、不涉隐私、对谁都安全 → `{ level: 0, confirm: false }`。
+- 涉隐私（别人的消息、owner 的账户数据）→ 提高门槛。
+- 碰本机（读写文件、跑命令、读环境变量）→ 普通门槛 `'owner'`；动作可能落在围栏里的另给范围内门槛。
+- 写、删、执行、替 owner 在后台继续做（定时任务、编排、子任务）→ 高门槛加 `confirm: true`。
 
-漏标 risk 的代价是：一个被提示注入的 LLM 会**没有任何拦截**地调用你的危险工具。这是插件作者
-最常见、后果最重的安全 bug。
+漏写声明按 2 级、要确认处理，失败关闭；写低了才放开：把写、删、执行的工具写成 0 级、不确认，一个被提示注入的 LLM 就能
+**没有任何拦截**地调用它。这是插件作者最常见、后果最重的安全 bug。
 
-### 官方插件里刻意未声明的那些
+### 官方插件里刻意设成 0 级的那些
 
-`plugin-tool-onebot`（31 个工具，含 `onebot_group_ban` / `onebot_group_kick` /
+`plugin-tool-onebot` 的群管与查询工具（27 个，含 `onebot_group_ban` / `onebot_group_kick` /
 `onebot_set_group_admin` / `onebot_delete_msg` / `onebot_approve_join_request`）、
-`plugin-office`、`plugin-maimai` 三个包**全部工具未声明 risk 与 visibility**，
-因而解析为 `public` / 等级 0（任意群成员，含 authority=0，都能经自然语言驱动）。
+`plugin-office` 不碰本机文件的工具、`plugin-maimai` 的全部工具声明 `{ level: 0, confirm: false }`
+（任意群成员，含等级 0，都能经自然语言驱动）。onebot 取别的会话的四个工具（见下文「跨会话读取」）与 office 读写本机文件的
+工具（各格式的保存、插图、`pdf_convert`）普通门槛只有 owner，不在此列。
 
 这是**明确的取舍，不是遗漏**。对 onebot 而言尤其是设计核心而非疏忽：
 
@@ -282,51 +287,44 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 自主判断驱动破坏性群操作时——那时应给破坏性群管工具上 `confirm`，或引入「举报→Aalis 判断」
 与「直接命令执行」的分流。
 
-> 注：`http_request`（`plugin-tool-system` 的 `system` 组）也未声明 risk，解析为 public。
-> 它**不在** onebot 的 enabledGroups 里（onebot 只开 search / onebot-* / browser / math /
-> session-history / scheduler / user-relation），故当前 bot 部署下不可达。与同文件 `http_download`
->（`restricted + confirm`）的不对称是有意的：后者上闸因为**写 storage**，与出网无关。
+> 注：`http_request`（`plugin-tool-system` 的 `system` 组）是 2 级、不确认；同文件的 `http_download` 只有 owner、要确认：
+> 后者写本机的 storage，与出网无关。
 >
-> 这条判据的前提是分组闸：带分组的工具只在这个会话生效的工具分组（plugin-tools 的会话设置 `enabledToolGroups`）列出该组（或 `'*'`）时才暴露；
+> 分组闸：带分组的工具只在这个会话生效的工具分组（plugin-tools 的会话设置 `enabledToolGroups`）列出该组（或 `'*'`）时才暴露；
 > 哪一层都没设时只有在本机（WebUI、终端）建的会话开全部分组，聊天平台的会话（含对端是 owner 的私聊）与内部会话一律不开，多人平台不代开。
+> 工具分组只管这个会话里有没有这类工具，不管谁能用，谁能用由各工具的门槛与确认管：隔离档的群要用文件与命令工具，owner 给它开
+> `system` 组，开了之后群里谁能用照旧看这些工具的门槛。
 >
 > 房间会话按出生平台与聊天窗口的类型选档（见 [plugin-session-settings](../plugins/plugin-session-settings.md)），
 > 从 WebUI、CLI 驱动房间不改变工具组：owner 从 WebUI 往群里插话，这一轮仍是该群平台档的工具组。
 > 但 workflow 定义可以让非房间会话按任意平台档运行（agent 节点可配任意 `platform`），`tool` 节点又不过分组闸。
 > `workflow_define` 要 owner 审批，只有 owner 的一轮过得了，批过的编排以她为定义者运行，所以房间的平台档开了 `workflow` 组之后，
-> 房间里成员的话能引导 owner 那一轮写编排、交她审批，批了的编排就用得到分组之外的工具，包括以分组闸为前提维持 public 的 `http_request`。
+> 房间里成员的话能引导 owner 那一轮写编排、交她审批，批了的编排就用得到分组之外的工具。
 > 房间的平台档不要开 `workflow` 组；开了的话，审批时看清 YAML 里的 `tool` 节点。
 >
-> 这道闸此前**只在列举面生效**：`ToolRegistry.execute` 按名直调不校验分组，被提示注入的模型
-> 叫出一个本回合没下发给它的名字即可执行（已实测复现）。现已在执行面补齐同一判据——
-> 调用方传了 `enabledGroups` 时不命中即拒。上面「不在 enabledGroups 里故不可达」的判据
-> 因此才真正成立；引用它作为维持 public 的理由时，前提是执行面的闸在。
+> 分组闸在列举面与执行面是同一判据：`ToolRegistry.execute` 在调用方传了 `enabledGroups` 时不命中即拒，被提示注入的模型
+> 叫出一个本回合没下发给它的名字也执行不了。
 > 分组闸曾有一个旁路：多人平台开了 `session-delegate` 组时，群成员可以用 `delegate_to_session` 把任务派进
-> owner 平台（webui / cli）的会话，目标会话按**它自己的**工具集推理，owner 平台开放的 public 带组工具
-> （包括 `http_request`）因此对发起者可达。该工具组已删除，这条旁路随之消失。
+> owner 平台（webui / cli）的会话，目标会话按**它自己的**工具集推理，owner 平台开放的、门槛够得着的带组工具
+> 因此对发起者可达。该工具组已删除，这条旁路随之消失。
 
-补充：
+定门槛的纪律：引用其他工具的门槛作判据前先读其注释的真实理由（`browser_navigate` 的 1 级
+源于会话里在场的人共用这个会话的页面与登录态，`file_read` 只有 owner 源于本机隐私，均与「出网」无关）。
 
-- `http_request` / `recent_messages`：曾统一抬档，后全部回退——
-  读类档位牺牲的是爬网页与跨群感知这类核心体验，且 http_request 有分组闸兜底（见上）。
-  其中 `recent_messages` 已于 2026-09-27 改为 `sensitive`，见本节末。
-- 定档纪律：引用其他工具档位作判据前先读其注释的真实理由（`browser_navigate` 的 sensitive
-  源于会话里在场的人共用这个会话的页面与登录态，`file_read` 源于本机隐私，均与「出网」无关）。
-
-执行器的后台任务工具（`plugin-tools`）里，`background_list`、`background_output`、`background_wait` 同样未声明 risk 与
-visibility，解析为 public，按会话放行：本会话里的后台任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」，不确认
+执行器的后台任务工具（`plugin-tools`）里，`background_list`、`background_output`、`background_wait` 声明 0 级、不确认，
+按会话放行：本会话里的后台任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」，不确认
 存在与否。取输出也不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。
-`background_stop` 是 2 级加确认，见下文「替 owner 在后台继续做的工具」。结束通知开的那一轮仍按发起它的人的身份运行。
+`background_stop` 只有 owner、要确认，见下文「替 owner 在后台继续做的工具」。结束通知开的那一轮仍按发起它的人的身份运行。
 
 浏览器工具（`plugin-tool-browser`）的页面与登录态都归打开它的根会话，子会话归它的根会话。每个根会话用自己的浏览器上下文，
 cookie、localStorage 与缓存不跨会话，别的会话打开同一站点不带这个会话的登录态。同一根会话里的页面能取、能关，别的会话取不到，
 回的与不存在的页面一样，不确认存在与否；带别的会话的 `pageId` 导航开的是新页面。不在会话表里的会话（编排、mcp-server 等）
 按它自己算，没有会话的调用共用一个上下文。会话删除时关掉它的上下文，连同页面与登录态。写类操作（navigate、click、type、
-close_page）仍为 `sensitive`：会话里在场的人共用这个会话的页面与登录态，群聊等多人会话里，谁都能带着别人在这个会话里登录的
+close_page）是 1 级：会话里在场的人共用这个会话的页面与登录态，群聊等多人会话里，谁都能带着别人在这个会话里登录的
 身份访问网站。页面数上限 `maxPages` 是进程级的，超出时关闭的是全部页面里最久没访问的那个，可能属于别的会话。WebUI 的「浏览器」
 页是 owner 的管理面，列出并能关闭全部页面。
 
-跨会话委派工具组 `session-delegate`（`list_known_sessions` 与 `delegate_to_session`）已删除，问题不在档位：
+跨会话委派工具组 `session-delegate`（`list_known_sessions` 与 `delegate_to_session`）已删除，问题不在门槛：
 `list_known_sessions` 不按调用者过滤，把各会话最近一条消息的前 80 字交给任何触发者；`delegate_to_session`
 按 actor 回填授权身份，只挡住了需要等级的工具，目标会话里不需要等级的工具照常可用，目标会话的回复原样带回
 发起会话，任务正文还会永久写进目标会话的历史。会话之间的协作将以「会话间消息」重新设计：权限跟随消息链的源头，
@@ -346,48 +344,48 @@ close_page）仍为 `sensitive`：会话里在场的人共用这个会话的页�
 `recent_messages`、跨会话历史（`plugin-memory-history`）的被动注入，以及发媒体、看图取别的会话的媒体（`send_attachment`、
 `analyze_image` 与她回复里存储地址的媒体标记，按媒体所在的会话目录反查会话，见 §5「媒体工具的取用范围」）。被动注入与工具
 同一种判法。IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 WebUI 往群里插话的那一轮按群判，群的范围不是全部时，
-被动注入、`recent_messages`、`session_get_history` 都不带入 owner 自己 WebUI 会话的内容。`recent_messages` 与 `session_get_history`
-同属跨会话读取，2026-09-27 起声明 `risk: 'sensitive'`，与后者同档：等级 0 的调用者（多人平台上的普通群成员）被拒，等级 1
-起可用，不弹确认。这改变了上面维持 public 的结论。`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、
-`onebot_recall_self` 没有声明门槛，在开了它们所在工具分组的会话里等级 0 就能用。被动注入不经工具，不受档位约束，另受 `limit`、
-`maxAgeMinutes`、`perSessionLimit`、`excludeCurrentSession` 约束；不需要的关掉 `injectEnabled`。
+被动注入、`recent_messages`、`session_get_history` 都不带入 owner 自己 WebUI 会话的内容。这些工具都不确认，普通门槛只有 owner；
+范围内门槛 `session_get_history`、`onebot_get_session_history`、`recent_messages` 是 1 级，`onebot_get_msg`、`onebot_get_forward_msg`、
+`onebot_recall_self` 与发媒体、看图的 `send_attachment`、`analyze_image` 是 0 级，取的东西落在范围内时按它。参考实现的守卫不经
+判定、一律按普通门槛裁决：不是 owner 的人用不了这些工具，owner 在权限页调低普通门槛才放开。被动注入不经工具，不受门槛约束，
+另受 `limit`、`maxAgeMinutes`、`perSessionLimit`、`excludeCurrentSession` 约束；不需要的关掉 `injectEnabled`。
 
 不归这条规则的路径：
 
-- 向量记忆的被动召回与 `memory_recall` 照旧按 `plugin-memory-vector` 自己的 `crossSessionMode`，默认全部打通：群里的一轮
+- 向量记忆的被动召回与 `memory_recall`（门槛与 `recent_messages` 相同）照旧按 `plugin-memory-vector` 自己的 `crossSessionMode`，默认全部打通：群里的一轮
   仍可能召回别人私聊里的原文，取用范围设成本会话也一样；要收窄得按会话设它（§7「召回收窄的范围」）。
 - `plugin-office` 的插图工具与 `pdf_convert` 的输出目录、`system` 组的文件工具不按会话限定，能读写别的会话媒体目录里的
   文件，转出的文件再经 `send_attachment` 就按本会话发出；这些是存储工具，靠工具分组与等级挡。
 - 关系图的召回与抽取、画像的事实给的是整理出的人物、关系、事件摘要与事实，各有自己的范围（§7）。
 
-与之相对，定时任务、编排、子任务这些替 owner 在后台继续做的工具上了 `dangerous`（2 级加确认），见下文
+与之相对，定时任务、编排、子任务这些替 owner 在后台继续做的工具只有 owner、要确认，见下文
 「替 owner 在后台继续做的工具」。
 
 ### 替 owner 在后台继续做的工具
 
-凡是替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具，都声明 `risk: 'dangerous'`（2 级加确认），
-不另设档位，也不在插件里另判是谁发起的：
+凡是替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具，都声明 `{ level: 'owner', confirm: true }`
+（只有 owner、要确认），不在插件里另判是谁发起的：
 
-| 插件 | 2 级加确认 | 只看不改：2 级、不确认 |
+| 插件 | 只有 owner、要确认 | 只看不改：2 级、不确认 |
 |---|---|---|
 | `plugin-subtask` | `create_subtask`、`send_to_subtask`、`set_subtask_setting`、`delete_subtask` | `check_subtask`、`wait_subtasks` |
 | `plugin-workflow` | `workflow_define`、`workflow_run`、`workflow_remove` | `workflow_list`、`workflow_get_runs` |
 | `plugin-scheduler` | `scheduler_create_job`、`scheduler_remove_job`、`scheduler_pause_job`、`scheduler_resume_job` | `scheduler_list_jobs` |
-| `plugin-tools` | `background_stop` | （列出、取输出、等待不设等级，见上） |
+| `plugin-tools` | `background_stop` | （列出、取输出、等待是 0 级，见上） |
 
 按执行守卫现有的两轴判（§2）：
 
-- 别人的一轮：低于 2 级的被等级挡下；2 级及以上的要 owner 确认，这一轮不是 owner 的，产生不了审批，拒绝。
-- owner 的一轮：这一项在免确认白名单（`restrictedPolicy`，权限页的长期授权）里不问，不在就出审批卡给她批（只有她能批），
-  建出的子任务、定义的编排、建的定时任务都按她。确认是一次调用批一次，批过不让这个会话以后都不问；常用的加进白名单。
+- 别人的一轮：被门槛挡下。owner 调低了门槛的，确认照旧要 owner 批，这一轮不是 owner 的，产生不了审批，拒绝。
+- owner 的一轮：出审批卡给她批（只有她能批），建出的子任务、定义的编排、建的定时任务都按她。确认是一次调用批一次，批过不让
+  这个会话以后都不问；owner 在权限页关掉某一项的确认，此后不论谁的一轮调用它都不再问。
 
 建一条定时任务或定义一个编排等于让 LLM 获得持久执行面，子任务与编排的节点能往别的会话发消息、开一轮，这些都越过了「只影响
-自己账号」的边界，所以别人要动都得 owner 批：群友借编排读 owner 的私聊、删或追问 owner 派出的子任务、删 owner 的编排都随之
+自己账号」的边界，所以只给 owner，每次要她批：群友借编排读 owner 的私聊、删或追问 owner 派出的子任务、删 owner 的编排都随之
 关上。查看的定 2 级而不放开：任务清单、运行记录与子任务结果带会话 id、任务正文与结果，低于 2 级的看不到 owner 的这些东西。
 
 编排与子任务运行以后，里面的步骤照常按身份判：编排按运行身份（plugin-workflow「定义者与运行身份」），子任务按派它的
 那一轮。批了 `workflow_run` 或 `create_subtask` 只放行这一次调用，不放行里面的步骤：编排的节点与它开的一轮都不是人亲手
-发起的，产生不了审批，要确认的只有在免确认白名单里才过，不在的被拒；owner 亲手那一轮派出的子任务里要确认的照样推卡给她。
+发起的，产生不了审批，要确认的被拒（owner 关掉了确认的除外）；owner 亲手那一轮派出的子任务里要确认的照样推卡给她。
 停一轮的 `/stop` 不在此列，按「这一轮里说过话的人与 owner」判（plugin-agent）。
 
 ### 宿主通知的身份
@@ -419,10 +417,9 @@ close_page）仍为 `sensitive`：会话里在场的人共用这个会话的页�
 派的子任务里的 `/shutdown`），不产生审批，owner 看不到也拦不下。二是按 `source` 的名字认受信：任何注入方写上这个名字，
 都能拿到同样的免确认待遇。所以判据只看声明、不看名字：注入方把 `source` 写成 `scheduler` 却不声明，照样不执行。
 
-例外：owner 的一轮里 `scheduler_create_job` 免了确认时（在 `restrictedPolicy` 免确认白名单里，
-或配置的 `confirmOverrides` 把 `tool:scheduler_create_job` 设为 `off`），建定时任务不经审批，任务内容（模型写出的）没经 owner
-过目原文，触发时照样带 `ownerApproved`，其中的指令照样以 owner 的身份执行。这类任务与审批过的不作区分，免掉这道确认就是接受这一点；
-两种免法都只在这一轮的授权身份是 owner 时生效，别人的一轮照旧确认（见上文的轴 B）。
+例外：owner 在 `authorityOverrides` 里关掉 `tool:scheduler_create_job` 的确认时，建定时任务不经审批，任务内容（模型写出的）
+没经 owner 过目原文，触发时照样带 `ownerApproved`，其中的指令照样以创建者的身份执行。这类任务与审批过的不作区分，关掉这道确认
+就是接受这一点；确认的覆盖不分人（见上文的轴 B），owner 把门槛也调低时，够门槛的人建的任务同样如此。
 
 插件作者：插件注入的文字不算人写的，正文里的指令不执行；要让一段文字到点执行指令，经定时任务的入口建任务，由 owner 写下或
 审批原文，没有别的路径。入站注入一律设 `source`（见 [gateway](../services/gateway.md) 的约定）：不设 `source` 冒充真人入站，
@@ -657,8 +654,8 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 ## 8. 给插件作者的安全清单
 
 1. **任何用户 / LLM 影响的 URL → `safeFetch`**，绝不使用裸 `fetch`；带凭据的请求，URL 不能来自用户或模型（§3）。
-2. **危险操作正确声明 risk**：不可逆 / 外泄 / 改系统 → `risk:'dangerous'` 或 `visibility:'restricted'` 加 `confirm`；
-   删库级 → `confirm:'always'`（§2）。漏标会让被注入的 LLM 直接放行。
+2. **权限声明写对门槛与确认**：碰本机的普通门槛写 `'owner'`；不可逆 / 外泄 / 改系统的写高门槛加 `confirm: true`
+   （§2「插件作者怎么写权限声明」）。写低了会让被注入的 LLM 直接放行。
 3. **执行不可信代码 → 取 code-sandbox 服务，`available` 为假就 fail-closed**，不要裸跑（§4）。
 4. **`resolveLocalPath` 不是沙箱边界**，只当工作目录起点使用（§5）。
 5. **`readExternalFile` 只传入可信来源的路径**，永不传入用户 / LLM 提供的字符串（§6）。

@@ -365,6 +365,7 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
   // 注册 search_tools 工具（初始定义，钩子中会动态更新 description）
   tools.use.register({
     definition: buildSearchToolDef(),
+    policy: { level: 0, confirm: false },
     async handler(args: Record<string, unknown>, callCtx: ToolCallContext) {
       const query = String(args.query ?? '');
       const offset = Math.max(0, Math.floor(Number(args.offset) || 0));

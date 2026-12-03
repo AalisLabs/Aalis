@@ -29,7 +29,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 只有人亲手写的文字才执行指令：真人入站（不带 source）照常解析；带 source 的注入只有声明了 ownerApproved 的
 // （定时任务：建任务时 owner 过目过原文）照常解析，其余当普通消息往下走，判据不看 source 的名字。
 // 真实的网关、指令、权限、工具、子任务与定时任务插件，编排走真实的 DAG 引擎；指令是两条探针：halt 与 /shutdown 同为
-// restricted（续做等带 owner 授权身份的注入以 owner 身份到达），probe 不设门槛（不带 owner 身份的注入）。往下走的消息在 dispatch 相位记下。
+// 2 级（续做等带 owner 授权身份的注入以 owner 身份到达），probe 是 0 级、不确认（不带 owner 身份的注入）。往下走的消息在 dispatch 相位记下。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'webui', userId: 'console' };
@@ -42,8 +42,10 @@ afterEach(async () => {
 });
 
 async function setup(schedulerConfig: Record<string, unknown> = {}) {
-  // 建子任务与追问 2 级加确认：owner 的长期授权里有这两项，她的一轮不问
-  const { app } = hostedApp({ restrictedPolicy: { allow: ['tool:create_subtask', 'tool:send_to_subtask'] } });
+  // 建子任务与追问只有 owner、要确认：owner 在覆盖里关掉了这两项的确认，她的一轮不问
+  const { app } = hostedApp({
+    authorityOverrides: { 'tool:create_subtask': { confirm: false }, 'tool:send_to_subtask': { confirm: false } },
+  });
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ events, hooks, services, commands, provide, tools, gateway, agent });
@@ -75,11 +77,11 @@ async function setup(schedulerConfig: Record<string, unknown> = {}) {
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
   const ran: string[] = [];
-  host.commands.use.command('halt', '探针', { visibility: 'restricted' }).action(async () => {
+  host.commands.use.command('halt', '探针', { policy: { level: 2, confirm: false } }).action(async () => {
     ran.push('halt');
     return 'halted';
   });
-  host.commands.use.command('probe', '探针').action(async () => {
+  host.commands.use.command('probe', '探针', { policy: { level: 0, confirm: false } }).action(async () => {
     ran.push('probe');
     return 'probed';
   });

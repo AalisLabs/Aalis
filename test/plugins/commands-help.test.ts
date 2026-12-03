@@ -26,7 +26,8 @@ import { deferred } from '../helpers/deferred.js';
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent } as unknown as Logger;
 const allowAll = { authorize: () => null } as unknown as AuthorityService;
-const caller = { sessionId: 's', platform: 'test', userId: 'u' };
+const caller = { sessionId: 's', platform: 'test', actor: { platform: 'test', userId: 'u' } };
+const OPEN = { policy: { level: 0, confirm: false } };
 
 /** 没有加粗、反引号与代码围栏，不用空格对列（行首缩进除外） */
 function expectPlain(text: string): void {
@@ -172,11 +173,12 @@ describe('help: 各平台通用的纯文本', () => {
 });
 
 describe('help: 没有权限插件时按执行时的 fail-closed 列', () => {
-  it('只列默认等级能用、不用确认的指令', () => {
+  it('只列默认等级能用、不用确认的指令；没写声明的按 2 级、要确认，不列', () => {
     const r = new CommandRegistry(silent, ref(), ref());
-    r.command('open', '公开').action(() => 'ok');
-    r.command('ask', '要确认', { confirm: 'session' }).action(() => 'ok');
-    r.command('high', '要等级', { risk: 'sensitive' }).action(() => 'ok');
+    r.command('open', '公开', OPEN).action(() => 'ok');
+    r.command('ask', '要确认', { policy: { level: 0, confirm: true } }).action(() => 'ok');
+    r.command('high', '要等级', { policy: { level: 1, confirm: false } }).action(() => 'ok');
+    r.command('plain', '没写声明').action(() => 'ok');
     expect(r.overview(caller)).toBe(
       ['可用指令（1 条）：', '- /open — 公开', '', '详情：/help 指令名，或在指令后加 -h'].join('\n'),
     );
@@ -185,7 +187,12 @@ describe('help: 没有权限插件时按执行时的 fail-closed 列', () => {
 });
 
 describe('help: 登记', () => {
-  const r = () => new CommandRegistry(silent, fixedRef(allowAll), ref());
+  /** 守卫一律放行：这一组只看登记与参数解析 */
+  const r = () => {
+    const reg = new CommandRegistry(silent, fixedRef(allowAll), ref());
+    reg.setExecutionGuard(async () => ({ ok: true }));
+    return reg;
+  };
 
   it('-h 与 --help 是保留选项：声明它们的选项登记时抛错', () => {
     expect(() => r().command('a').option('help', '')).toThrow(/保留/);
@@ -207,7 +214,7 @@ describe('help: 登记', () => {
       .command('unit')
       .option('to', '-t <to:string>', { choices: ['c', { value: 'f', description: '华氏' }] })
       .action(argv => String(argv.options.to));
-    const run = (args: string[]) => reg.execute('unit', { sessionId: 's', platform: 'test', args, raw: '' });
+    const run = (args: string[]) => reg.execute('unit', { ...caller, args, raw: '' });
     expect(await run(['-t', 'f'])).toBe('f');
     expect(await run(['-t', 'k'])).toBe('选项 --to 只能是：c, f');
   });
@@ -219,7 +226,7 @@ describe('help: 登记', () => {
       .command('unit')
       .option('to', '-t <to:string>', { choices: () => units })
       .action(argv => String(argv.options.to));
-    const run = (args: string[]) => reg.execute('unit', { sessionId: 's', platform: 'test', args, raw: '' });
+    const run = (args: string[]) => reg.execute('unit', { ...caller, args, raw: '' });
     expect(await run(['-t', 'f'])).toBe('选项 --to 只能是：c');
     units.push('f');
     expect(reg.detail(['unit'], caller).split('\n').slice(-2)).toEqual(['  - c', '  - f']);
@@ -233,8 +240,7 @@ describe('help: 登记', () => {
       .command('pick [n:number]')
       .option('one', '-1')
       .action((argv, n) => `${String(n)} ${String(argv.options.one)}`);
-    const run = (name: string, args: string[]) =>
-      reg.execute(name, { sessionId: 's', platform: 'test', args, raw: '' });
+    const run = (name: string, args: string[]) => reg.execute(name, { ...caller, args, raw: '' });
     expect(await run('level', ['x:1', '-1'])).toBe('x:1 -1');
     expect(await run('level', ['x:1', '-2.5'])).toBe('x:1 -2.5');
     expect(await run('pick', ['-1'])).toBe('undefined true');
@@ -248,7 +254,7 @@ describe('help: 登记', () => {
       .option('no-llm', '--no-llm', { description: '不用模型' })
       .option('cache', '--cache')
       .action(argv => JSON.stringify(argv.options));
-    const run = (args: string[]) => reg.execute('sync', { sessionId: 's', platform: 'test', args, raw: '' });
+    const run = (args: string[]) => reg.execute('sync', { ...caller, args, raw: '' });
     expect(await run(['--no-llm'])).toBe('{"no-llm":true}');
     expect(await run(['--no-cache'])).toBe('{"cache":false}');
   });
@@ -283,7 +289,7 @@ async function setup(appConfig: object = {}) {
   const host = app.bind({ events, commands });
   const ran: string[] = [];
   host.commands.use
-    .command('probe <keyword:text>', '探针。按关键词查找', { examples: ['/probe 苹果'] })
+    .command('probe <keyword:text>', '探针。按关键词查找', { ...OPEN, examples: ['/probe 苹果'] })
     .argument('keyword', '要找的词')
     .option('mode', '-m <mode:string>', {
       description: '查找方式',
@@ -293,12 +299,12 @@ async function setup(appConfig: object = {}) {
       ran.push('probe');
       return 'found';
     });
-  host.commands.use.command('admin.reset', '重置', { visibility: 'restricted' }).action(() => {
+  host.commands.use.command('admin.reset', '重置', { policy: { level: 2, confirm: false } }).action(() => {
     ran.push('reset');
     return 'reset';
   });
-  host.commands.use.command('mixed.open', '公开的').action(() => 'open');
-  host.commands.use.command('mixed.secret', '受限的', { visibility: 'restricted' }).action(() => 'secret');
+  host.commands.use.command('mixed.open', '公开的', OPEN).action(() => 'open');
+  host.commands.use.command('mixed.secret', '受限的', { policy: { level: 2, confirm: false } }).action(() => 'secret');
   const replies: string[] = [];
   host.events.use.on('outbound:message', msg => {
     replies.push(msg.content);
@@ -402,7 +408,7 @@ describe('help: 按调用者的等级过滤', () => {
 
   it('判据与执行同一份：authorityOverrides 放开的列出，deniedCapabilities 禁掉的不列', async () => {
     const { ask } = await setup({
-      authorityOverrides: { 'command:restart': 0 },
+      authorityOverrides: { 'command:restart': { level: 0 } },
       deniedCapabilities: ['command:status'],
     });
     const overview = await ask(MEMBER, '/help');

@@ -1183,8 +1183,8 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆），等级 1 起可用，挡住 0 级；不弹确认
-    risk: 'sensitive',
+    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 1 级起可用，范围外只限 owner；不弹确认
+    policy: { level: 'owner', inScope: 1, confirm: false },
     handler: async (args, callCtx): Promise<string> => {
       const query = String(args.query ?? '').trim();
       if (!query) return JSON.stringify({ error: 'query 不能为空' });

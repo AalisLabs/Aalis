@@ -72,6 +72,7 @@ function registerBackgroundTool(host: { tools: { use: { register(tool: never): u
     },
     background: {},
     display: { kind: 'command', fields: { command: 'command' }, result: { exitCode: 'exitCode' } },
+    policy: { level: 0, confirm: false },
     handler: (_args: Record<string, unknown>, ctx: ToolCallContext) =>
       new Promise<string>(resolve => {
         runs.push({ ctx, finish: resolve });

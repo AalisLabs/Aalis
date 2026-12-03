@@ -5,7 +5,7 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
-// http_download 写工具必须挂闸（restricted + confirm），
+// http_download 写工具必须挂闸（只限 owner + 确认），
 //     防被注入的 LLM 静默/越权写 storage（如覆写 data:/users.json）。
 // ════════════════════════════════════════════════════════════
 
@@ -20,17 +20,8 @@ function captureRegistered(): Record<string, Omit<RegisteredTool, 'pluginName'>>
   return tools;
 }
 
-describe('http 工具能力闸', () => {
-  it('http_download：受限 + 每次确认', () => {
-    const t = captureRegistered().http_download;
-    expect(t).toBeDefined();
-    expect(t.visibility).toBe('restricted');
-    expect(t.confirm).toBe('session');
-  });
-
-  it('http_request：保持默认（暂未改其闸）', () => {
-    const t = captureRegistered().http_request;
-    expect(t).toBeDefined();
-    expect(t.visibility).toBeUndefined(); // 默认 public，本批未动
+describe('http 工具的权限声明', () => {
+  it('http_download：碰本机、没有范围内门槛，只限 owner、要确认', () => {
+    expect(captureRegistered().http_download?.policy).toEqual({ level: 'owner', confirm: true });
   });
 });

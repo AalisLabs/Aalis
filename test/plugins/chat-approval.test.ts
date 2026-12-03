@@ -266,7 +266,7 @@ async function setup({
 
   let runs = 0;
   host.tools.use.register({
-    confirm: 'session',
+    policy: { level: 0, confirm: true },
     display: { kind: 'command', fields: { command: 'command' } },
     definition: {
       type: 'function',

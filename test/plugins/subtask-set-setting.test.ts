@@ -12,9 +12,9 @@ import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // set_subtask_setting：父会话改直接子会话（不含孙会话）本会话层的一项，写法与门槛同在那个子会话里用 /session.set（会话设置
-// 管理面的 setAs，同一份实现），身份按这一轮发起的人（actor，没有时取物理身份）。声明 sensitive 加 'session' 确认：模型给
-// 自己派的子会话放权等于自授，要 owner 批准；owner 配了免确认时以 owner 身份做的不弹，群友发起的回合无法发起审批。回执取原文
-// 作工具结果，写完子会话下一轮起生效。
+// 管理面的 setAs，同一份实现），身份按这一轮发起的人（actor，没有时取物理身份）。声明只有 owner、要确认：模型给自己派的子会话
+// 放权等于自授，要 owner 批准；owner 在覆盖里关掉确认时她做的不弹，群友发起的回合门槛不够。回执取原文作工具结果，写完子会话
+// 下一轮起生效。
 // ════════════════════════════════════════════════════════════
 
 const OWNER = { platform: 'onebot', userId: '99999' };
@@ -75,9 +75,12 @@ describe('set_subtask_setting 的处理器', () => {
     return { hub, child, set };
   }
 
-  it('登记在子任务组，声明 dangerous（2 级加确认）', async () => {
+  it('登记在子任务组，声明只有 owner、要确认', async () => {
     const { hub } = await setup();
-    expect(hub.registered.get('set_subtask_setting')).toMatchObject({ groups: ['subtask'], risk: 'dangerous' });
+    expect(hub.registered.get('set_subtask_setting')).toMatchObject({
+      groups: ['subtask'],
+      policy: { level: 'owner', confirm: true },
+    });
   });
 
   it('按发起的人判项的门槛：owner 能写工具分组，1 级的人被拒、值不变；回执是原文，下一轮读到写下的值', async () => {
@@ -164,7 +167,7 @@ describe('set_subtask_setting 经工具注册表与权限守卫', () => {
     return { mineChild, roomChild, run, persona };
   }
 
-  const OFF = { confirmOverrides: { 'tool:set_subtask_setting': 'off' } };
+  const OFF = { authorityOverrides: { 'tool:set_subtask_setting': { confirm: false } } };
 
   it('owner 在自己会话里发起：要审批（这里没有审批服务，被拒、不写）', async () => {
     const { mineChild, run, persona } = await setup();
@@ -173,17 +176,17 @@ describe('set_subtask_setting 经工具注册表与权限守卫', () => {
     expect(persona(mineChild.id)).toBe('default');
   });
 
-  it('owner 配了免确认：owner 发起的照常写，不弹', async () => {
+  it('owner 关掉了确认：owner 发起的照常写，不弹', async () => {
     const { mineChild, run, persona } = await setup(OFF);
     const out = await run({ sessionId: MINE, platform: 'onebot', userId: OWNER.userId, inbound: {} }, mineChild.id);
     expect(out).toContain('已改');
     expect(persona(mineChild.id)).toBe('<人设>');
   });
 
-  it('群友发起的回合：配了免确认也被拒（免确认只对 owner）', async () => {
+  it('群友发起的回合：关掉了确认也被拒（只有 owner）', async () => {
     const { roomChild, run, persona } = await setup(OFF);
     const out = await run({ sessionId: ROOM, ...L1, inbound: {} }, roomChild.id);
-    expect(out).not.toContain('已改');
+    expect(out).toContain('只限 owner');
     expect(persona(roomChild.id)).toBe('default');
   });
 

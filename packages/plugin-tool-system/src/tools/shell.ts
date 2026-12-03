@@ -87,9 +87,8 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         },
       },
     },
-    visibility: 'restricted',
     // 任意 shell 命令是最强的 confused-deputy 向量 → owner 也要审批
-    confirm: 'session',
+    policy: { level: 'owner', inScope: 0, confirm: true },
     display: { kind: 'command', fields: { command: 'command', cwd: 'cwd' }, result: { exitCode: 'exitCode' } },
     background: {},
     handler: async (args, callCtx) => {

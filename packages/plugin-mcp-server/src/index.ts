@@ -8,7 +8,7 @@
  * 外部 client 通过 SSE URL 连接。
  *
  * 安全考虑：
- * - 默认拒绝 visibility='restricted' 的工具暴露；config.allowRestricted 可改
+ * - 只暴露门槛不高于 config.maxLevel 的工具（缺省 0）；只有 owner 的（碰本机的工具等）一律不暴露
  * - config.toolGroups 白名单：仅暴露指定分组（空数组=全部允许）
  * - config.bind 默认 127.0.0.1（仅本机访问）
  * - 每个请求要带 Authorization: Bearer <token>（必填的密钥字段），不对回 401
@@ -62,10 +62,13 @@ const configSchema = defineConfig({
     default: [],
     onInvalid: 'error',
   },
-  allowRestricted: {
-    type: 'boolean',
-    label: t('allowRestrictedLabel'),
-    default: false,
+  maxLevel: {
+    type: 'number',
+    label: t('maxLevelLabel'),
+    description: t('maxLevelDescription'),
+    integer: true,
+    min: 0,
+    default: 0,
     onInvalid: 'error',
   },
 });
@@ -188,7 +191,7 @@ async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps)
   });
 
   logger.use.info(
-    `MCP server 监听 http://${config.bind}:${config.port}/sse (allowRestricted=${config.allowRestricted}, groups=${config.toolGroups.length === 0 ? '*' : config.toolGroups.join(',')})`,
+    `MCP server 监听 http://${config.bind}:${config.port}/sse (maxLevel=${config.maxLevel}, groups=${config.toolGroups.length === 0 ? '*' : config.toolGroups.join(',')})`,
   );
 
   lifecycle.use.onDispose(async () => {
@@ -215,16 +218,16 @@ async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps)
  */
 export function buildMcpServer(
   tools: ToolService,
-  config: Pick<Config, 'allowRestricted' | 'toolGroups'>,
+  config: Pick<Config, 'maxLevel' | 'toolGroups'>,
   name: string,
 ): McpServer {
   const server = new McpServer({ name: `${name}-mcp-server`, version: '0.1.0' }, { capabilities: { tools: {} } });
 
-  // 暴露策略（allowRestricted + toolGroups 白名单）：ListTools 与 CallTool 必须共用同一谓词，
+  // 暴露策略（门槛不高于 maxLevel + toolGroups 白名单）：ListTools 与 CallTool 必须共用同一谓词，
   // 否则分组限制只在发现期生效、执行期可被知道工具名的 client 绕过。
   const groupFilter = new Set(config.toolGroups);
-  const isExposed = (t: { visibility?: string; groups?: readonly string[] }): boolean => {
-    if (!config.allowRestricted && t.visibility === 'restricted') return false;
+  const isExposed = (t: ReturnType<ToolService['getAll']>[number]): boolean => {
+    if (t.policy.level === 'owner' || t.policy.level > config.maxLevel) return false;
     if (groupFilter.size > 0 && !groupFilter.has('*') && !(t.groups ?? []).some(g => groupFilter.has(g))) return false;
     return true;
   };
@@ -258,7 +261,7 @@ export function buildMcpServer(
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
 
     // 二次安全检查：即便 listTools 已过滤，CallTool 仍用同一 isExposed 重新校验
-    // （含 allowRestricted + toolGroups 白名单），防 client 按名直调未暴露分组的工具。
+    // （含门槛与 toolGroups 白名单），防 client 按名直调未暴露的工具。
     const meta = tools.getAll().find(t => t.name === toolName);
     if (!meta || !isExposed(meta)) {
       return {

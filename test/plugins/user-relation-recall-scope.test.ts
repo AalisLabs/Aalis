@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AuthorityService, capabilityMinLevel } from '../../packages/api-authority/src/index.js';
+import { type AuthorityService, thresholdRank } from '../../packages/api-authority/src/index.js';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -279,7 +279,7 @@ async function relationCommands(sessions: Record<string, Record<string, unknown>
   await registerHubs(app);
   await app.plugin(memoryInMemory);
   const levelZero = {
-    authorize: (_who: unknown, req) => (capabilityMinLevel(req) > 0 ? '权限不足' : null),
+    authorize: (_who: unknown, req) => (thresholdRank(req.level) > 0 ? '权限不足' : null),
   } as AuthorityService;
   const registry = new CommandRegistry(silent, fixedRef(levelZero), ref());
   app.bind({ provide }).provide.use(commands, registry as never);
@@ -311,7 +311,16 @@ async function relationCommands(sessions: Record<string, Record<string, unknown>
   }
   await service.createEntity({ entityKind: 'work', name: '孤立游戏', evidence: [] });
   const run = async (...args: string[]) =>
-    String(await registry.execute('relation', { sessionId: CUR, platform: 'onebot', userId: 'u9', args, raw: '' }));
+    String(
+      await registry.execute('relation', {
+        sessionId: CUR,
+        platform: 'onebot',
+        userId: 'u9',
+        actor: { platform: 'onebot', userId: 'u9' },
+        args,
+        raw: '',
+      }),
+    );
   return { run, ids };
 }
 

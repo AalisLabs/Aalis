@@ -65,7 +65,7 @@ export default definePlugin({
 
 会话删除时（`session:deleted`）关掉它的上下文，连同页面与登录态；删子会话不动根会话的。
 
-会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）声明 `risk: 'sensitive'`。`maxPages` 是进程级的上限，超出时关闭全部页面里最久没访问的那个，可能属于别的会话。`browser_navigate` 为开新页面关掉了它时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
+会话里在场的人共用这个会话的页面与登录态：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面、带着别人在这个会话里登录的身份访问网站，所以写类操作（`browser_navigate`、`browser_click`、`browser_type`、`browser_close_page`）是 1 级、不确认。`maxPages` 是进程级的上限，超出时关闭全部页面里最久没访问的那个，可能属于别的会话。`browser_navigate` 为开新页面关掉了它时，结果里以 `closedPageId` 写明关掉的那一页（成功、停下与出错时都带），这个 `pageId` 随之失效。
 
 ## SSRF 防护
 

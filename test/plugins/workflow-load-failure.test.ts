@@ -216,6 +216,7 @@ describe('workflow：once 记录读不出时不安排 once', () => {
         calls++;
         return { content: 'ok' };
       },
+      policy: { level: 0, confirm: false },
     });
     await app.plugin(workflowPlugin, { enableTools });
     const state = app.plugins.getPlugin('@aalis/plugin-workflow')?.state;

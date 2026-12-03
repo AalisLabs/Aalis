@@ -356,7 +356,7 @@ export default definePlugin({
 
 ### authority / 隔离
 
-`media` 服务本身不挂 authority 的 risk/visibility 门——它是输入预处理链路上的内部增强，调用语境（agent / 工具）由各自的 authority 把关。
+`media` 服务本身不挂 authority 的权限声明——它是输入预处理链路上的内部增强，调用语境（agent / 工具）由各自的 authority 把关。
 
 不过落盘路径按会话分目录（`data:/images/<会话目录>/media/`），识别时拼的对话上下文也只读当前会话历史。`analyze_image` 读存储里的图之前过[媒体判据](#媒体判据)，读出后按文件头认格式，不是图片的拒绝。provider 实现新的存储路径时，应延续按 session 隔离，不要跨会话泄漏。
 

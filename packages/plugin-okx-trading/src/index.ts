@@ -90,11 +90,10 @@ const configSchema = defineConfig({
 // ===== 工具权限三分名单（模块级导出，测试做补集断言防漏网）=====
 
 /**
- * 动真金白银 / 改仓位：visibility restricted（最低等级 2，等级 2 起或 owner 可驱动）。
- * 堵"任意 visitor 驱动 LLM 用 owner 真钱下单/划转"。不加逐单 confirm —— okx 刻意保留
+ * 动真金白银 / 改仓位：2 级（等级 2 起或 owner 可驱动）。
+ * 堵"任意 visitor 驱动 LLM 用 owner 真钱下单/划转"。不加逐单确认 —— okx 刻意保留
  * 实时/算法交易能力（见实盘安全闸注释），改用「等级门禁 + 一次性显式 confirmRealMoney」。
- * 注意：与 ACCOUNT_READ_OKX_TOOLS 必须互斥——capabilityMinLevel 里 risk 会遮蔽
- * visibility，二者同标会把门槛从 2 反降到 1。
+ * 与 ACCOUNT_READ_OKX_TOOLS 互斥：一个工具只取一个门槛。
  */
 export const MUTATING_OKX_TOOLS = new Set([
   'okx_place_order',
@@ -112,11 +111,11 @@ export const MUTATING_OKX_TOOLS = new Set([
 ]);
 
 /**
- * 账户读：risk sensitive（挡等级 0 的陌生群成员经 LLM 读 owner 真实资金数据；
+ * 账户读：1 级（挡等级 0 的陌生群成员经 LLM 读 owner 真实资金数据；
  * owner 与已授权用户不受影响）。判据是**语义**（读账户/订单/资金流水/链上地址），
  * 不是文件归属——trade/algo/transfer 文件里的查询工具同样在列（按文件包装曾漏掉 9 个同类工具）。
  * 行情/量化数据（market/rubik）是公开数据，
- * 不在此列，维持 public。
+ * 不在此列，0 级。
  */
 export const ACCOUNT_READ_OKX_TOOLS = new Set([
   // account.ts —— 余额/持仓/账单/杠杆/费率等账户全貌
@@ -199,15 +198,17 @@ function registerOkxTools({ tools: baseTools, logger, config }: Caps): void {
     description: `OKX 虚拟币交易工具集 (${modeLabel})，提供行情查询、账户管理、下单交易等功能`,
   });
 
-  // 工具代理：自动注入 groups；权限档在这一个点按三分名单派发（见模块级名单注释）；处理函数拿到的客户端绑着这次调用的
+  // 工具代理：自动注入 groups；门槛在这一个点按名单派发（见模块级名单注释）；处理函数拿到的客户端绑着这次调用的
   // 中止信号，回合中止时请求随之停下。
   const reg: RegFn = tool => {
     const toolName = tool.definition.function.name;
     baseTools.use.register({
       ...tool,
       groups: ['okx'],
-      visibility: MUTATING_OKX_TOOLS.has(toolName) ? 'restricted' : tool.visibility,
-      risk: ACCOUNT_READ_OKX_TOOLS.has(toolName) ? 'sensitive' : tool.risk,
+      policy: {
+        level: MUTATING_OKX_TOOLS.has(toolName) ? 2 : ACCOUNT_READ_OKX_TOOLS.has(toolName) ? 1 : 0,
+        confirm: false,
+      },
       handler: (args, callCtx) => tool.handler(args, client.withSignal(callCtx.signal)),
     });
   };

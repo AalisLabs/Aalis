@@ -43,6 +43,8 @@ const OWNER = 'zz-owner';
 /** 预置在会话表里的房间（记齐了来源字段）：经网关的原生入站会执行整条相位链，房间不由入站建 */
 const ROOMS = [1, 2, 3, 4, 5, 6].map(n => `${CHAT}:bot:group:${n}`);
 const DENIED = '权限不足："command:zz-admin" 需等级 2（当前 0）';
+/** 门槛 2 的指令与工具：未登记的用户是默认等级 0 */
+const LEVEL_2 = { level: 2, confirm: false } as const;
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const apps: App[] = [];
@@ -79,10 +81,9 @@ async function setup() {
     const state = app.plugins.getPlugin(name)?.state;
     if (state !== 'active') throw new Error(`${name} 未激活（state=${state}）`);
   }
-  // 门槛 2 的指令与工具：未登记的用户是默认等级 0
-  host.commands.use.command('zz-admin', '管理', { visibility: 'restricted' }).action(() => 'ran');
+  host.commands.use.command('zz-admin', '管理', { policy: LEVEL_2 }).action(() => 'ran');
   host.tools.use.register({
-    visibility: 'restricted',
+    policy: LEVEL_2,
     definition: {
       type: 'function',
       function: { name: 'zz_admin', description: '管理', parameters: { type: 'object', properties: {} } },
@@ -188,7 +189,7 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
       writeFile: async () => undefined,
     } as never);
     host.provide.use(tools, {
-      getAll: () => [{ name: 'zz_tool', pluginName: 'zz-a', risk: 'safe' }],
+      getAll: () => [{ name: 'zz_tool', pluginName: 'zz-a', policy: { level: 0, confirm: false } }],
       getGroups: () => [],
       setExecutionGuard: () => {},
     } as never);
@@ -216,36 +217,33 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
     return { request, act, data };
   }
 
-  it('en：添加规则与门槛的回执和报错，规则表与操作的种类', async () => {
+  it('en：禁用规则、门槛与确认的回执和报错，操作的种类', async () => {
     const p = await page();
     expect([
       await p.act('denyCapability', { input: { pattern: 'tool:zz' } }),
       await p.act('denyCapability', { input: { pattern: 'tool:zz' } }),
       await p.act('denyCapability', { input: { pattern: ' ' } }),
-      await p.act('waiveConfirm', { input: { pattern: 'tool:zz' } }),
-      await p.act('removeRule', { rowKey: 'waive:tool:zz' }),
-      await p.act('removeRule', { rowKey: 'waive:tool:zz' }),
-      await p.act('setOperationLevel', { rowKey: 'tool:zz_tool', input: { level: 3 } }),
-      await p.act('setOperationLevel', { rowKey: 'tool:zz_tool', input: {} }),
-      await p.act('setOperationLevel', { rowKey: 'tool:zz_none', input: {} }),
-      await p.act('setGroupLevel', { rowKey: 'zz-a', input: { level: 2 } }),
+      await p.act('removeRule', { rowKey: 'tool:zz' }),
+      await p.act('removeRule', { rowKey: 'tool:zz' }),
+      await p.act('setToolPolicy', { rowKey: 'tool:zz_tool', input: { level: '3', confirm: 'yes' } }),
+      await p.act('setToolPolicy', { rowKey: 'tool:zz_tool', input: {} }),
+      await p.act('setToolPolicy', { rowKey: 'tool:zz_none', input: {} }),
+      await p.act('setGroupLevel', { rowKey: 'zz-a', input: { level: 'owner' } }),
       await p.act('setGroupLevel', { rowKey: 'zz-a', input: {} }),
       await p.act('setGroupLevel', { rowKey: 'zz-none', input: {} }),
     ]).toEqual([
       'Added tool:zz to the deny list',
       'tool:zz is already on the deny list',
       'The capability cannot be empty',
-      'Added tool:zz to the confirmation waiver list',
-      'Removed tool:zz from the confirmation waiver list',
-      'No such rule: waive:tool:zz',
-      'Set the threshold of tool:zz_tool to 3',
-      'tool:zz_tool is back to the default threshold',
+      'Removed tool:zz from the deny list',
+      'No such rule: tool:zz',
+      'tool:zz_tool is now: 3; confirmation required',
+      "tool:zz_tool follows the plugin's declaration again",
       'No operation tool:zz_none',
-      'Set the threshold of 1 operation of zz-a to 2',
-      '1 operation of zz-a is back to the default threshold',
+      'Set the threshold of 1 operation of zz-a to Owner only',
+      "The thresholds of 1 operation of zz-a follow the plugin's declaration again",
       'zz-none has no registered commands or tools',
     ]);
-    expect((await p.data('rules')).map((row: { kind: string }) => row.kind)).toEqual(['Deny (even the owner)']);
     expect((await p.data('operations', 'zz-a')).map((row: { kind: string }) => row.kind)).toEqual(['Tool']);
   });
 

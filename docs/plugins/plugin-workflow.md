@@ -135,7 +135,7 @@ nodes:
 
 要让这类编排按 owner 执行，在工作流页用「新建或覆盖」存一次。只在内存里注册的定义（不写入磁盘），定义者也只在内存，重启后随定义一起没有。
 
-工作流内部的 `tool` 节点与 `send-message`、`agent` 节点投递的消息按运行身份过权限闸。运行身份取定义者与调用者里不是 owner 的一方：调用者是 owner 时取定义者（没有即匿名），否则取调用者。两者都是 owner 才按 owner 执行，确认的豁免（见 [plugin-authority](./plugin-authority.md) 的「确认（轴 B）」）也只在这时生效；owner 调用别人定义或覆盖过的编排时，按那个人的等级执行。调用者按入口定：
+工作流内部的 `tool` 节点与 `send-message`、`agent` 节点投递的消息按运行身份过权限闸。运行身份取定义者与调用者里不是 owner 的一方：调用者是 owner 时取定义者（没有即匿名），否则取调用者。两者都是 owner 才按 owner 执行；owner 调用别人定义或覆盖过的编排时，按那个人的等级执行。调用者按入口定：
 
 | 入口 | 调用者 |
 |---|---|
@@ -158,9 +158,9 @@ nodes:
 | `workflow_get_runs` | 查询最近运行历史 |
 | `workflow_remove` | 删除定义（含磁盘文件） |
 
-以上工具均属 `workflow` 工具组。`workflow_define`、`workflow_run`、`workflow_remove` 声明 `risk: 'dangerous'`（2 级加确认）：编排存下来以后按定义者的身份自己运行，节点能往任意会话发消息、开一轮，与子任务、定时任务、停后台任务同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（`visibility: 'restricted'`；运行的出错原因带会话 id，私聊会话的 id 带对方账号，与 plugin-scheduler 的 `scheduler_list_jobs` 同一档）。
+以上工具均属 `workflow` 工具组。`workflow_define`、`workflow_run`、`workflow_remove` 只有 owner、要确认：编排存下来以后按定义者的身份自己运行，节点能往任意会话发消息、开一轮，与子任务、定时任务、停后台任务同一规则。`workflow_list` 与 `workflow_get_runs` 只看不改，2 级、不确认（运行的出错原因带会话 id，私聊会话的 id 带对方账号，与 plugin-scheduler 的 `scheduler_list_jobs` 同一档）。
 
-确认怎么判：别人的一轮产生不了审批，拒绝；owner 的一轮出审批卡给她批，批过的调用照她执行（定义者、调用者是她），`workflow_define` 的审批卡上是 YAML 原文；这一项在免确认白名单（`restrictedPolicy`）里或 `confirmOverrides` 把它设为 `off` 时，owner 的一轮不问，定义因此不经审批，原文没经 owner 过目。不能产生审批的回合（定时任务、编排节点、mcp-server、空闲触发与主动发言等）里，要确认的一律被拒。批了 `workflow_run` 只是让这次运行启动，运行里的步骤照上文按运行身份过权限闸，要确认的照样看免确认白名单，不因为批了启动就放行。工作流页的「新建或覆盖」「立即运行」「删除」是 owner 亲手操作，不走审批。
+确认怎么判：别人的一轮被门槛挡下，owner 调低了门槛也产生不了审批，拒绝；owner 的一轮出审批卡给她批，批过的调用照她执行（定义者、调用者是她），`workflow_define` 的审批卡上是 YAML 原文；owner 在 `authorityOverrides` 里关掉这一项的确认时不再问，定义因此不经审批，原文没经 owner 过目。不能产生审批的回合（定时任务、编排节点、mcp-server、空闲触发与主动发言等）里，要确认的一律被拒。批了 `workflow_run` 只是让这次运行启动，运行里的步骤照上文按运行身份过权限闸，要确认的照样被拒（owner 关掉了确认的除外），不因为批了启动就放行。工作流页的「新建或覆盖」「立即运行」「删除」是 owner 亲手操作，不走审批。
 
 ## 工作流页
 

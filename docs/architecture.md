@@ -15,7 +15,7 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 - 宿主入口：`app.plugin` / `app.bind` / `app.plugins`
 - 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，core 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `reload`）只改运行态，不写文档
 
-配置文档不在 core。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`AalisConfig` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / confirmOverrides 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
+配置文档不在 core。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`AalisConfig` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / authorityGroups 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
 
 业务数据契约与领域类型一律不在 core：`Message` / `ContentSegment` / `ToolCall`（OpenAI 协议形状，跨载体复用）与 `getSenderLabel` / `prefixSender` / `getMessageName` 在 `@aalis/schema-message`，`ToolDefinition` / `ToolFunction` 在 `@aalis/api-tools`，`UserIdentity` 在 `@aalis/api-authority`，`ModelRef` / `resolveLLMModel` 在 `@aalis/api-llm`。
 
@@ -390,19 +390,18 @@ hooks.use.middleware('my-plugin:before', async (data, next) => {
 ```
 每个外部身份 → 一个整数等级（缺省 0，封禁 = 负数），另可属于任意几个权限组
 owner        → ∞（靠 owners 列表归属，不在等级轴上，永不能被设成有限值）
-每个操作     → 一个最低等级 minLevel
+每个操作     → 一个门槛（权限声明的普通门槛：整数，或 'owner' 即只有 owner；没写声明的按 2 级）
 权限组       → 一组放行条目（authorityGroups：tool:… / command:… 可带通配，tool-group:<分组名>）
 
-minLevel 解析（首个命中赢）:
-  1. authorityOverrides[capability]  ← owner 逐条覆盖成任意整数
-  2. risk 派生                       ← safe→0 · sensitive→1 · dangerous→2
-  3. visibility 兜底（无 risk 时）   ← public→0 · restricted→2
+门槛（先命中的算）:
+  1. authorityOverrides[capability].level  ← owner 逐条改成整数或 'owner'
+  2. 插件声明的普通门槛                     ← 范围内门槛由判定决定何时用，守卫不经判定
 
 裁决 resolveAccess（首个命中赢）:
   1. deniedCapabilities glob 全局硬禁 → 拒（压过一切，含 owner；配置总闸，非 per-user）
   2. isOwner                          → 放行
   3. 封禁（level < 0）                → 拒（负数门槛、权限组都不放行）
-  4. level >= minLevel                → 放行
+  4. level >= 门槛                    → 放行
   5. 所属权限组的条目覆盖这个操作     → 放行；否则拒
 ```
 
@@ -413,25 +412,22 @@ WebUI authority 页（仅 owner）+ 指令 `/level`（设某用户等级）与 `
 
 ### 轴 B · 确认（HITL 意图核对）
 
-确认轴与等级轴正交，在 plugin-authority 的执行守卫里完成。`risk` 声明同时设两轴默认值
-（如 `dangerous` = `visibility:'restricted'` + `confirm:'session'`）。
+确认轴与等级轴正交，在 plugin-authority 的执行守卫里完成。门槛与要不要确认写在操作的同一份权限声明里
+（`{ level, inScope?, confirm }`），owner 在 `authorityOverrides` 里逐项改；确认不分人，改了对所有会话生效。
 
 ```
-授权已过、命中 confirm 的操作
+授权已过、要确认的操作（声明的 confirm，owner 改过的按改过的）
   │
   ▼
-可免确认? （只在这一轮的授权身份是 owner 时；always 只有确认覆盖设为 off 能免）
-  ├─ confirmOverrides 设为 off → 免
-  ├─ skipConfirm（受信来源：scheduler 触发的指令）→ 免
-  ├─ restrictedPolicy 白名单命中 → 免
-  └─ 否则（含别人的一轮）
+可免确认?
+  ├─ skipConfirm（受信来源：scheduler 触发的指令）且这一轮的授权身份是 owner → 免
+  └─ 否则
        ├─ 指令：在同一会话里问发出者本人，只认他的下一条消息（y 确认，其余取消，超时取消）
        └─ 工具：owner 审批（approvals）
             ├─ 这一轮的授权身份是 owner（她亲手发起，或它的续做、她那一轮派的子任务，不论在哪个会话）→ 推给在场的审批面，owner 批准才执行
             └─ 其余（发起它的那一轮不是人亲手的，如定时任务、编排与它们派的子任务；别人亲手发起的）→ 立即拒绝，不推给任何面
 ```
 
-`confirm:'always'` 是最高危档：**每次都必须有人确认**（cron 等无人可问的场景直接拒），只有确认覆盖设为 off、且这一轮的授权身份是 owner 时免。
 审批的在场、排队、时限与审计见 [api-approval](api/api-approval.md)。
 
 ## 上下文窗口管理算法

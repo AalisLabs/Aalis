@@ -53,7 +53,7 @@ export default definePlugin({
 - **注册 / 注销**：插件侧 `tools.use.register(tool)` → disposer；登记归属本次激活，激活撤回时按条目退订，避免遗留。不要自己传 `contextId`。登记撤回（所属插件停用、重启）时，它在跑的调用一并中止：普通调用的处理函数与取用判定收到的信号随之断开，中止原因是「工具 X 已撤回登记」，处理函数按它抛出时回执就是这句话。
 - **分组过滤**：`getDefinitions({ groups })` / `getSummaries({ groups })`
   按分组返回工具：无分组的通用工具恒可见；带分组的只在命中 `groups` 时返回，`'*'` 表示全部分组；
-  未指定 `groups`（或为空）时只返回通用工具。多人平台上 public 工具的可达性靠这道分组闸
+  未指定 `groups`（或为空）时只返回通用工具。多人平台上 0 级工具的可达性靠这道分组闸
   （见 [security-model](../concepts/security-model.md)）；一个会话启用哪些分组由本插件的配置字段 `enabledToolGroups` 决定，
   它可按会话覆盖（[api-session-settings](../api/api-session-settings.md)，只有 owner 能改，显眼程度 common），
   没设时按根会话的创建来源给（见上文「配置」）。`sessionGroups(sessionId, platform)` 交出这个会话的生效值。
@@ -61,15 +61,15 @@ export default definePlugin({
   不命中即返回与「工具未找到」同形的错误；近似名建议也不会把闸外的工具名回流给模型。
   只在列举面拦是不够的——被提示注入的模型可以叫出一个本回合没下发给它的名字，而安全模型把
   LLM 输出列为不可信。不传该字段的调用方（mcp-server / workflow）行为不变，它们各自另有暴露面控制。
-- **等级覆盖**：工具默认可见性（`visibility: 'public' | 'restricted'`）由作者声明并派生出最低等级；
-  owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → 整数等级）改写该等级，
-  `confirmOverrides` 同键改写确认要求，无需改插件。
+- **权限声明**：工具的门槛与要不要确认由作者写在 `policy` 里（`{ level, inScope?, confirm }`），没写的按 `UNDECLARED_POLICY`
+  （2 级、要确认）；owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → `{ level?, inScope?, confirm? }`）
+  逐项改写，无需改插件。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority
   的能力统一闸与 owner 审批）；所有 `execute()` 调用前过钩子，调用上下文的回合与调用 id、`inbound` 与工具的分组（`toolGroups`，
   权限组的 `tool-group:` 条目按它覆盖）一并交给守卫。
   守卫可能等一道审批：期间工具撤回登记（所属插件停用或重启）的，或可转后台的调用被中止（会话删除、本插件停用或重启）的，交给守卫的中止信号随之断开、未决的审批撤销，回「调用已中止，未执行」；守卫不理会信号、批了下来的也不执行，重启后同名的新登记也不接手。
-  传 `undefined` 摘掉守卫，plugin-authority 停用时就这样摘掉。未注入守卫（没装或停用了 plugin-authority）时 fail-closed：等同所有人都是默认等级、没人能确认，需要更高等级
-  （restricted 或 risk 为 sensitive / dangerous）或声明了 confirm 的工具一律拒绝并提示缺少权限插件，
+  传 `undefined` 摘掉守卫，plugin-authority 停用时就这样摘掉。未注入守卫（没装或停用了 plugin-authority）时 fail-closed：等同所有人都是默认等级、没人能确认，
+  普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，
   默认等级可用且无需确认的工具照常执行。
 
 ## 转后台与后台任务
@@ -94,9 +94,9 @@ export default definePlugin({
 | `background_list` | 列出本会话的任务：id、工具、状态、开始与结束时间、最后一行、最后输出时间、原因、命令的退出码 |
 | `background_output` | 取一个任务的输出，带 `after` 只取新增的；结束的带工具的结果（调用方能看图时带上结果里的图） |
 | `background_wait` | 等列出的任务都结束，最多等 `waitSeconds`（默认 30，上限同 `background.maxWaitSeconds`），回合中止即返回 |
-| `background_stop` | 停一个任务（2 级加确认，见下），等它落定（宽限 3 秒）再如实回报；被停的不通知 |
+| `background_stop` | 停一个任务（只有 owner、要确认，见下），等它落定（宽限 3 秒）再如实回报；被停的不通知 |
 
-按会话放行：本会话里的任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」。列出、取输出与等待不设 `restricted` 与 `risk`，也不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。`background_stop` 声明 `risk: 'dangerous'`（2 级加确认），与子任务、编排、定时任务那些替 owner 在后台继续做、存下来以后自己生效的工具同一规则，不另判是谁发起的：别人的一轮产生不了审批，拒绝；owner 的一轮在免确认白名单（`restrictedPolicy`）里不问，不在就出审批卡给她批。结束通知开的那一轮仍按发起它的人的身份运行。
+按会话放行：本会话里的任务谁都能查，不论是谁发起的；别的会话里的一律回「不存在」。列出、取输出与等待是 0 级、不确认，不另设等级闸：任务的输出与结果本来就在这个会话里，与前台调用的结果一样，谁在场谁看得到。`background_stop` 只有 owner、要确认，与子任务、编排、定时任务那些替 owner 在后台继续做、存下来以后自己生效的工具同一规则，不另判是谁发起的：别人的一轮被门槛挡下；owner 的一轮出审批卡给她批。结束通知开的那一轮仍按发起它的人的身份运行。
 
 ## 抓取外部内容的工具：套不可信数据边界
 
