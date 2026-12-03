@@ -1,9 +1,12 @@
 import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LogHub } from '../../packages/core/src/index.js';
 import { createFsSecretsProvider } from '../../packages/runtime/src/providers.js';
+
+const secretsLogger = new DefaultLogger('aalis:secrets');
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime — secrets.yaml
@@ -39,7 +42,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 450));
 describe('createFsSecretsProvider', () => {
   it('运行中改成空文件或只剩注释：按空的密钥文件投递，之后照常写回，不拒写', async () => {
     writeFileSync(file, 'k: v\n');
-    const { provider } = createFsSecretsProvider(file);
+    const { provider } = createFsSecretsProvider(file, secretsLogger);
     const seen: unknown[] = [];
     unwatch = provider.watch?.(next => seen.push(next)) ?? null;
     await settle();
@@ -57,7 +60,7 @@ describe('createFsSecretsProvider', () => {
     process.emitWarning = ((warning: unknown) => void emitted.push(warning)) as typeof process.emitWarning;
     try {
       writeFileSync(file, 'k: !sk-LEAK-PLACEHOLDER\n');
-      const { values } = createFsSecretsProvider(file);
+      const { values } = createFsSecretsProvider(file, secretsLogger);
       expect(values).toEqual({ k: '' });
     } finally {
       process.emitWarning = original;
@@ -73,7 +76,7 @@ describe('createFsSecretsProvider', () => {
     process.emitWarning = ((warning: unknown) => void emitted.push(warning)) as typeof process.emitWarning;
     try {
       writeFileSync(file, '[sk-LEAK-PLACEHOLDER]: x\n');
-      createFsSecretsProvider(file);
+      createFsSecretsProvider(file, secretsLogger);
     } finally {
       process.emitWarning = original;
     }
@@ -81,7 +84,7 @@ describe('createFsSecretsProvider', () => {
   });
 
   it('文件不存在：按空映射，不告警；第一次保存时建出，权限 0600', () => {
-    const { values, provider } = createFsSecretsProvider(file);
+    const { values, provider } = createFsSecretsProvider(file, secretsLogger);
     expect(values).toEqual({});
     expect(warns).toEqual([]);
     provider.save?.({ 'p.apiKey': 'sk-PLACEHOLDER' });
@@ -92,7 +95,7 @@ describe('createFsSecretsProvider', () => {
   it('原文件权限更宽（0644）时，写回后仍是 0600，不沿用原文件的权限位', () => {
     writeFileSync(file, 'k: v\n');
     chmodSync(file, 0o644);
-    const { values, provider } = createFsSecretsProvider(file);
+    const { values, provider } = createFsSecretsProvider(file, secretsLogger);
     expect(values).toEqual({ k: 'v' });
     provider.save?.({ k: 'v2' });
     expect(statSync(file).mode & 0o777).toBe(0o600);

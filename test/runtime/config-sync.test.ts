@@ -127,9 +127,9 @@ describe('加载前配置同步', () => {
     f.add('one');
     f.add('broken');
     const load = f.loader.load;
-    f.loader.load = async d => {
+    f.loader.load = async (d, logger) => {
       if (d.name === 'broken') throw new Error('broken module');
-      return load(d);
+      return load(d, logger);
     };
     await f.discovery.loadAll();
     expect(f.app.plugins.getPlugin('broken')).toBeUndefined();
@@ -157,7 +157,7 @@ describe('加载前配置同步', () => {
       apply() {},
     });
     const load = f.loader.load;
-    f.loader.load = async d => (d.name === 'bad' ? bad : load(d));
+    f.loader.load = async (d, logger) => (d.name === 'bad' ? bad : load(d, logger));
     await f.discovery.loadAll();
     expect(f.app.plugins.getPlugin('bad')).toBeUndefined();
     expect(f.app.plugins.getPlugin('one')?.state).toBe('active');

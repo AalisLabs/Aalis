@@ -92,7 +92,7 @@ describe('runtime file-logger', () => {
   });
 
   it('setupFileLogger 记录后续日志到文件', async () => {
-    const handle = await setupFileLogger(logFile);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog').warn('later-msg');
       new DefaultLogger('flog').info('another');
@@ -123,7 +123,7 @@ describe('runtime file-logger', () => {
       truncate.started = r;
     });
     try {
-      const setup = setupFileLogger(logFile);
+      const setup = setupFileLogger(logFile, 'aalis:runtime');
       await started;
       new DefaultLogger('flog').info('while-truncating');
       release();
@@ -147,7 +147,7 @@ describe('runtime file-logger', () => {
     truncate.hold = Promise.reject(new Error('写不进'));
     truncate.hold.catch(() => {});
     try {
-      await expect(setupFileLogger(logFile)).rejects.toThrow('写不进');
+      await expect(setupFileLogger(logFile, 'aalis:runtime')).rejects.toThrow('写不进');
       expect(offs).toHaveLength(1);
       expect(offs[0]).toHaveBeenCalledTimes(1);
     } finally {
@@ -157,7 +157,7 @@ describe('runtime file-logger', () => {
   });
 
   it('换行被转义为字面 \\n', async () => {
-    const handle = await setupFileLogger(logFile);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog').error('line1\nline2');
       await handle.flush();
@@ -176,7 +176,7 @@ describe('runtime file-logger', () => {
   it('appendCrashLog 写入 Error 堆栈', async () => {
     const file = join(dir, 'crash.log');
     const err = new Error('crashy');
-    await appendCrashLog('test-crash', err, file);
+    await appendCrashLog('test-crash', err, file, 'aalis:runtime');
     const entry = parseLogLine(readFileSync(file, 'utf-8').trimEnd());
     expect(entry?.level).toBe('error');
     expect(entry?.message).toBe(`test-crash: ${err.stack}`);
@@ -184,8 +184,8 @@ describe('runtime file-logger', () => {
 
   it('appendCrashLog 处理非 Error 值', async () => {
     const file = join(dir, 'crash.log');
-    await appendCrashLog('s-crash', 'plain-string', file);
-    await appendCrashLog('o-crash', { code: 42 }, file);
+    await appendCrashLog('s-crash', 'plain-string', file, 'aalis:runtime');
+    await appendCrashLog('o-crash', { code: 42 }, file, 'aalis:runtime');
     const content = readFileSync(file, 'utf-8');
     expect(content).toContain('plain-string');
     expect(
@@ -198,7 +198,7 @@ describe('runtime file-logger', () => {
   });
 
   it('文件记录包含递增 seq，可被 parseLogLine 反解', async () => {
-    const handle = await setupFileLogger(logFile);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog').info('alpha');
       new DefaultLogger('flog').warn('beta');
@@ -223,9 +223,9 @@ describe('runtime file-logger', () => {
   });
 
   it('dispose 后退订：二次 setupFileLogger 不会让同一条日志写两遍', async () => {
-    const first = await setupFileLogger(logFile);
+    const first = await setupFileLogger(logFile, 'aalis:runtime');
     await first.dispose();
-    const second = await setupFileLogger(logFile);
+    const second = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog').info('only-once');
       await second.flush();
@@ -250,7 +250,7 @@ describe('runtime file-logger', () => {
       .filter((e): e is NonNullable<ReturnType<typeof parseLogLine>> => e !== null);
 
   it('首次启动没有旧日志：照常新建 latest.log，不产生历史文件，也不告警', async () => {
-    const handle = await setupFileLogger(logFile);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog').info('fresh-start');
       await handle.flush();
@@ -268,7 +268,7 @@ describe('runtime file-logger', () => {
   it('上一轮改名为 latest.1.log，其余依次后移；只留 5 份，原 latest.5.log 被挤掉', async () => {
     writeFileSync(logFile, 'run-6\n');
     for (let n = 1; n <= 5; n++) writeFileSync(historyFile(n), `run-${6 - n}\n`);
-    const handle = await setupFileLogger(logFile);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
     await handle.dispose();
     expect(readdirSync(dir).sort()).toEqual([
       'latest.1.log',
@@ -289,7 +289,7 @@ describe('runtime file-logger', () => {
     // latest.5.log 是目录：第一步 latest.4.log → latest.5.log 即失败（EISDIR），轮转停在这里
     mkdirSync(historyFile(5));
     writeFileSync(join(historyFile(5), 'keep'), 'x');
-    const handle = await setupFileLogger(logFile);
+    const handle = await setupFileLogger(logFile, 'aalis:runtime');
     try {
       new DefaultLogger('flog').info('this-run');
       await handle.flush();

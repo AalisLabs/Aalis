@@ -78,7 +78,7 @@ describe('平台档：create-aalis 与 --init 都不写', () => {
   it('两边写出的主配置都没有 sessionConfig', () => {
     const dir = mkdtempSync(join(tmpdir(), 'aalis-init-parity-'));
     dirs.push(dir);
-    const paths = derivePaths(join(dir, 'home'), join(dir, 'app'));
+    const paths = derivePaths(join(dir, 'home'), join(dir, 'app'), { name: 'aalis' });
     initDataDir(paths);
     expect(parse(readFileSync(paths.config, 'utf-8'))).not.toHaveProperty('sessionConfig');
     expect(configOf(new Set())).not.toHaveProperty('sessionConfig');

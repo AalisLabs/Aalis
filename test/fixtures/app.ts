@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
 import { App, type AppOptions, type LogLevel } from '../../packages/core/src/index.js';
 import {
@@ -28,7 +29,7 @@ export function tempConfig(yaml: string): TempConfigHandle {
   const dir = mkdtempSync(join(tmpdir(), 'aalis-app-'));
   const path = join(dir, 'aalis.config.yaml');
   writeFileSync(path, yaml);
-  const { config, provider } = createFsYamlConfigProvider(path);
+  const { config, provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
   return {
     path,
     config,

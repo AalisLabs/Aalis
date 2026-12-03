@@ -96,6 +96,7 @@ afterEach(() => {
 
 function restart(rollback: RestartRollback): Promise<void> {
   const strategy = createProcessRespawnStrategy({
+    name: 'aalis',
     appDir: '/nonexistent-app',
     cwd: '/launch-dir',
     env: { AALIS_LOCK_HANDOFF: 'token' },
@@ -137,6 +138,7 @@ describe('createProcessRespawnStrategy', () => {
   it('停机没停完：先等宿主的收尾落定，启动新进程后当即 exit(0)，不等它报就绪，交给它的是没停完时的那份环境、不带交接令牌；带回滚凭据时说明不会自动回滚', async () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
       appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       env: { AALIS_LOCK_HANDOFF: 'token' },
@@ -164,6 +166,7 @@ describe('createProcessRespawnStrategy', () => {
 
   it('停机没停完、没给 unstoppedEnv：env 里的交接令牌照样不交给新进程', async () => {
     const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
       appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       env: { AALIS_LOCK_HANDOFF: 'token' },
@@ -217,6 +220,7 @@ describe('createProcessRespawnStrategy', () => {
   it('停机途中宿主因终止信号发起了停机：停完不再启动新进程，也不自行退出', async () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
       appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
@@ -243,6 +247,7 @@ describe('createProcessRespawnStrategy', () => {
       spawned.pid = 4242;
       const terminating = new AbortController();
       const strategy = createProcessRespawnStrategy({
+        name: 'aalis',
         appDir: '/nonexistent-app',
         cwd: '/launch-dir',
         readyTimeoutMs: 5000,
@@ -258,6 +263,7 @@ describe('createProcessRespawnStrategy', () => {
   it('新进程在就绪前退出之后才来终止信号（回滚重装途中）：不再向已退出的新进程发信号', async () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
       appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 5000,
@@ -286,6 +292,7 @@ describe('createProcessRespawnStrategy', () => {
   it('新进程已启动、还没报就绪时宿主因终止信号发起了停机：让新进程停下，不等它就绪、不回滚、不自行退出；带回滚凭据时说明一句', async () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
+      name: 'aalis',
       appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 5000,
@@ -303,8 +310,9 @@ describe('createProcessRespawnStrategy', () => {
     expect(errors.join('\n')).toContain('not rolled back automatically (marketplace-update:@aalis/x)');
   });
 
-  it('重启还在进行时再调一次：忽略并说明一句，只停一次、只启动一个新进程', async () => {
+  it('重启还在进行时再调一次：忽略并说明一句（以应用名打头），只停一次、只启动一个新进程', async () => {
     const strategy = createProcessRespawnStrategy({
+      name: 'myapp',
       appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
@@ -316,14 +324,16 @@ describe('createProcessRespawnStrategy', () => {
     await expect(first).rejects.toMatchObject({ code: 0 });
     expect(stops).toBe(1);
     expect(spawned.calls).toBe(1);
-    expect(errors.filter(line => line.includes('already in progress'))).toHaveLength(1);
+    expect(errors.filter(line => line.includes('already in progress'))).toEqual([
+      '[myapp] A restart is already in progress; ignoring this request.',
+    ]);
   });
 });
 
 describe('createServiceRestartStrategy', () => {
   it('停掉 App 后以服务重启的退出码结束，不自行启动新进程；带回滚凭据时说明不会自动回滚', async () => {
     let stopped = false;
-    const strategy = createServiceRestartStrategy();
+    const strategy = createServiceRestartStrategy({ name: 'aalis' });
     await expect(
       strategy.restart({
         stop: async () => {
@@ -339,20 +349,23 @@ describe('createServiceRestartStrategy', () => {
     expect(errors.join('\n')).toContain('not rolled back automatically (marketplace-update:@aalis/x)');
   });
 
-  it('重启还在进行时再调一次：忽略并说明一句，只停一次', async () => {
-    const strategy = createServiceRestartStrategy();
+  it('重启还在进行时再调一次：忽略并说明一句（以应用名打头），只停一次', async () => {
+    const strategy = createServiceRestartStrategy({ name: 'myapp' });
     let stops = 0;
     const opts = { stop: async () => ++stops > 0 };
     const first = Promise.resolve(strategy.restart(opts));
     await strategy.restart(opts);
     await expect(first).rejects.toMatchObject({ code: SERVICE_RESTART_EXIT_CODE });
     expect(stops).toBe(1);
-    expect(errors.filter(line => line.includes('already in progress'))).toHaveLength(1);
+    expect(errors.filter(line => line.includes('already in progress'))).toEqual([
+      '[myapp] A restart is already in progress; ignoring this request.',
+    ]);
   });
 
   it('退出前等宿主的收尾落定（文件日志写完），再以服务重启的退出码结束', async () => {
     const order: string[] = [];
     const strategy = createServiceRestartStrategy({
+      name: 'aalis',
       beforeExit: async () => {
         await new Promise<void>(r => setImmediate(r));
         order.push('收尾');
@@ -370,6 +383,7 @@ describe('createServiceRestartStrategy', () => {
   ] as const)('%s宿主因终止信号发起了停机：不以服务重启的退出码抢先退出', async (_label, at) => {
     const terminating = new AbortController();
     const strategy = createServiceRestartStrategy({
+      name: 'aalis',
       signal: terminating.signal,
       beforeExit: async () => {
         if (at === 'beforeExit') terminating.abort();
@@ -385,6 +399,7 @@ describe('createServiceRestartStrategy', () => {
 
   it('退出前的收尾被拒：记一条后照样以服务重启的退出码结束', async () => {
     const strategy = createServiceRestartStrategy({
+      name: 'aalis',
       beforeExit: async () => {
         throw new Error('flush failed');
       },

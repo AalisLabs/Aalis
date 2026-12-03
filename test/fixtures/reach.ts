@@ -13,7 +13,7 @@ import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 // 触及的纯函数只认字符串形式的真实路径，用例不碰磁盘：用户主目录 /u，实例数据目录 /u/.aalis，安装集是源码形态的 /opt/aalis。
 
 export const USER = '/u';
-export const PATHS = derivePaths('/u/.aalis', '/opt/aalis');
+export const PATHS = derivePaths('/u/.aalis', '/opt/aalis', { name: 'aalis' });
 /** 安装集以外、守护进程加载了代码的插件目录 */
 export const CODE_DIR = '/opt/plugins/zz-ext';
 export const LISTS = protectedLists({

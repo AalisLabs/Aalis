@@ -71,6 +71,9 @@ const SENTENCES = {
 const DRIVER = `
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { DefaultLogger } from '@aalis/core';
+
+const loaderLogger = new DefaultLogger('aalis:loader');
 const [appDir, root, withI18n] = process.argv.slice(2);
 const load = path => import(pathToFileURL(join(root, 'packages', path)).href);
 const { App, optional, provide } = await load('core/dist/index.js');
@@ -106,7 +109,7 @@ const settled = async app => {
 };
 const loader = createNodeModulesPluginLoader(appDir, { hostCoreDir: join(root, 'packages/core') });
 const report = {};
-for (const desc of await loader.discover()) {
+for (const desc of await loader.discover(loaderLogger)) {
   const errors = [];
   const logger = { debug: quiet, info: quiet, warn: quiet, error: (...args) => errors.push(args.map(String).join(' ')) };
   logger.child = () => logger;
@@ -144,7 +147,7 @@ for (const desc of await loader.discover()) {
   // 会话设置自己的指令不算：只记生成的插件登记的
   commandNames.length = 0;
   descriptions.length = 0;
-  await app.plugin(await loader.load(desc));
+  await app.plugin(await loader.load(desc, loaderLogger));
   await settled(app);
   const admin = host.sessionSettings.use;
   const toolService = host.tools.use;

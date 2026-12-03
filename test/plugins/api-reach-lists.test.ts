@@ -41,7 +41,7 @@ describe('宿主控制面', () => {
   it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：另有守护进程的入口与安装集的 package.json', () => {
     const npm = (entry?: string) =>
       protectedLists({
-        paths: derivePaths('/u/proj/data', '/u/proj'),
+        paths: derivePaths('/u/proj/data', '/u/proj', { name: 'aalis' }),
         userHome: USER,
         platform: 'linux',
         form: 'npm',
@@ -104,7 +104,7 @@ describe('按真实路径补上链接出去的根', () => {
 
   it('macOS 上真实路径只差大小写的不加', () => {
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis'),
+      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -156,7 +156,7 @@ describe('持久化与自动执行落点', () => {
       ['/u/.config/systemd', true],
     ]);
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis'),
+      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -197,7 +197,7 @@ describe('持久化与自动执行落点', () => {
       ['/u/.config/other/x', false],
     ]);
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis'),
+      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -259,7 +259,7 @@ describe('拒读清单', () => {
       ['/u/.aalis-x/aalis.config.yaml', false],
     ]);
     const dev = protectedLists({
-      paths: derivePaths('/opt/aalis/data-dev', '/opt/aalis'),
+      paths: derivePaths('/opt/aalis/data-dev', '/opt/aalis', { name: 'aalis' }),
       userHome: '/u',
       platform: 'linux',
       form: 'source',
@@ -305,7 +305,7 @@ describe('拒读清单', () => {
 
   it('macOS 的钥匙串与浏览器目录', () => {
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis'),
+      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -329,7 +329,7 @@ describe('拒读清单', () => {
 describe('用户主目录是根目录', () => {
   it('容器里没有 passwd 条目的用户 HOME 常是 /：凭据、shell 落点与其他实例的数据目录照样命中', () => {
     const rooted = protectedLists({
-      paths: derivePaths('/.aalis', '/opt/aalis'),
+      paths: derivePaths('/.aalis', '/opt/aalis', { name: 'aalis' }),
       userHome: '/',
       platform: 'linux',
       form: 'source',
@@ -352,7 +352,7 @@ describe('用户主目录是根目录', () => {
 describe('大小写与分隔符', () => {
   it('macOS 上不分大小写', () => {
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis'),
+      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -392,7 +392,7 @@ describe('大小写与分隔符', () => {
 
   it('Windows 上不分大小写，反斜杠与斜杠都认', () => {
     const win = protectedLists({
-      paths: derivePaths('C:\\Users\\u\\.aalis', 'C:\\aalis'),
+      paths: derivePaths('C:\\Users\\u\\.aalis', 'C:\\aalis', { name: 'aalis' }),
       userHome: 'C:\\Users\\u',
       platform: 'win32',
       form: 'source',

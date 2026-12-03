@@ -8,7 +8,7 @@ import { derivePaths } from '../../packages/runtime/src/data-dir.js';
  * 要在登记依赖它的插件（storage-local、package-manager 等）之前调用。
  */
 export function provideHostPaths(app: App, home: string, appDir = home): HostPaths {
-  const paths = derivePaths(home, appDir);
+  const paths = derivePaths(home, appDir, { name: 'aalis' });
   app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true });
   return paths;
 }

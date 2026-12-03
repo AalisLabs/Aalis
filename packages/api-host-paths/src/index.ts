@@ -16,15 +16,28 @@ import { defineService } from '@aalis/core';
  */
 export const DATA_DIR_NAME = 'data';
 
+/**
+ * 本实例的环境变量名的前缀：应用名的大写加下划线，应用名是 `aalis` 时为 `AALIS_`。宿主读的（数据目录、profile）与它在
+ * 两代进程之间用的都以它开头
+ */
+export function envPrefix(name: string): string {
+  return `${name.toUpperCase()}_`;
+}
+
 /** 宿主解析出的路径，全部是绝对路径。 */
 export interface HostPaths {
+  /**
+   * 应用名：宿主应用给自己起的名字，只有小写字母与数字，没另给时是 `aalis`。主配置文件名、环境变量名的前缀
+   * （{@link envPrefix}）与日志的根 scope 由它派生；插件里要按应用分开的名字也从它取
+   */
+  readonly name: string;
   /** 数据目录。Node 宿主给的是真实路径（符号链接已解开），同一个目录不论怎么写都是同一个字符串 */
   readonly data: string;
-  /** profile 名：经 `--profile` 或 `AALIS_PROFILE` 选中数据目录时才有（数据目录是部署目录下的 `data-<profile>`） */
+  /** profile 名：经 `--profile` 或环境变量 `<前缀>PROFILE` 选中数据目录时才有（数据目录是部署目录下的 `data-<profile>`） */
   readonly profile?: string;
   /** 安装集：package.json、node_modules 所在目录（源码形态另有 packages/） */
   readonly app: string;
-  /** 主配置文件 `aalis.config.yaml` */
+  /** 主配置文件 `<应用名>.config.yaml` */
   readonly config: string;
   /** 密钥文件 `secrets.yaml` */
   readonly secrets: string;

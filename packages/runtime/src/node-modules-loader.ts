@@ -4,7 +4,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
 import type { Logger, PluginDefinition } from '@aalis/core';
-import { DefaultLogger } from '@aalis/core';
 import { assertAbsolute } from './data-dir.js';
 import type { PluginDescriptor, PluginLoader } from './plugin-discovery.js';
 
@@ -198,10 +197,9 @@ export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCo
   assertAbsolute('Install directory', projectDir);
   const root = projectDir;
   const hostCoreDir = opts.hostCoreDir === undefined ? HOST_CORE_DIR : realpathSync(opts.hostCoreDir);
-  const logger = new DefaultLogger('aalis:loader');
 
   return {
-    async discover(): Promise<PluginDescriptor[]> {
+    async discover(logger): Promise<PluginDescriptor[]> {
       const rootPkg = readJson(resolve(root, 'package.json'));
       if (!rootPkg) {
         logger.warn(`安装集 ${root} 里没有可读的 package.json，没有可加载的插件`);
@@ -230,7 +228,7 @@ export function createNodeModulesPluginLoader(projectDir: string, opts: { hostCo
       return discovered;
     },
 
-    load: desc => importPluginDefinition(desc, hostCoreDir, logger, false),
-    reload: desc => importPluginDefinition(desc, hostCoreDir, logger, true),
+    load: (desc, logger) => importPluginDefinition(desc, hostCoreDir, logger, false),
+    reload: (desc, logger) => importPluginDefinition(desc, hostCoreDir, logger, true),
   };
 }

@@ -1,10 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LogHub } from '../../packages/core/src/index.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { atomicWrite, quiet, settle, waitFor } from '../helpers/fs-watch.js';
+
+const configLogger = new DefaultLogger('aalis:config');
 
 // ════════════════════════════════════════════════════════════
 // FsYamlConfigProvider 解析守卫 —— 坏配置必须有信号，好配置不受影响。
@@ -39,7 +42,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
 
   it('语法错误：告警点名且不投递，进程继续用旧配置；改对后恢复投递', async () => {
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(file);
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
     const received: unknown[] = [];
     unwatch = provider.watch?.(cfg => received.push(cfg)) ?? null;
     await settle();
@@ -56,7 +59,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
 
   it('同一份坏内容保存两次告警两次（rawYaml 只在解析成功后推进）', async () => {
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(file);
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
     unwatch = provider.watch?.(() => {}) ?? null;
     await settle();
 
@@ -69,7 +72,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
 
   it('空文件与裸标量：同一道闸拒收，不按默认值 reload、不写回垃圾', async () => {
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(file);
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
     const received: unknown[] = [];
     unwatch = provider.watch?.(cfg => received.push(cfg)) ?? null;
     await settle();
@@ -84,7 +87,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
 
   it('解析告警不携带相邻行源文（密钥不入日志），但保留行列号', async () => {
     writeFileSync(file, 'logLevel: info\napiKey: sk-LEAK-abc123\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(file);
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
     unwatch = provider.watch?.(() => {}) ?? null;
     await settle();
 
@@ -100,7 +103,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     writeFileSync(file, 'apiKey: sk-LEAK-abc123\n\tbad: 1\n', 'utf-8');
     let thrown: Error | undefined;
     try {
-      createFsYamlConfigProvider(file);
+      createFsYamlConfigProvider(file, configLogger);
     } catch (e) {
       thrown = e as Error;
     }
@@ -112,7 +115,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     writeFileSync(file, 'apiKey: >- sk-LEAK-abc123\n', 'utf-8');
     let thrown: Error | undefined;
     try {
-      createFsYamlConfigProvider(file);
+      createFsYamlConfigProvider(file, configLogger);
     } catch (e) {
       thrown = e as Error;
     }
@@ -120,7 +123,7 @@ describe('FsYamlConfigProvider 解析守卫', () => {
     expect(thrown?.message).not.toContain('sk-LEAK');
 
     writeFileSync(file, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(file);
+    const { provider } = createFsYamlConfigProvider(file, configLogger);
     unwatch = provider.watch?.(() => {}) ?? null;
     await settle();
     atomicWrite(file, 'logLevel: info\napiKey: >- sk-LEAK-abc123\n');
@@ -130,11 +133,11 @@ describe('FsYamlConfigProvider 解析守卫', () => {
 
   it('启动时裸标量：响亮拒启，不进 core 摊字符', () => {
     writeFileSync(file, 'foo\n', 'utf-8');
-    expect(() => createFsYamlConfigProvider(file)).toThrowError(/is not a mapping \(got string\)/);
+    expect(() => createFsYamlConfigProvider(file, configLogger)).toThrowError(/is not a mapping \(got string\)/);
   });
 
   it('启动时缺文件：warn 点名绝对路径并回落内存默认（不再无声）', () => {
-    const { config } = createFsYamlConfigProvider(join(dir, 'nope.yaml'));
+    const { config } = createFsYamlConfigProvider(join(dir, 'nope.yaml'), configLogger);
     expect(config.logLevel).toBe('info');
     expect(warns.some(w => w.includes('配置文件不存在') && w.includes('nope.yaml'))).toBe(true);
   });

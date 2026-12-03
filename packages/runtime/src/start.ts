@@ -4,7 +4,7 @@ import { join, normalize } from 'node:path';
 import { describeUnmet, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hostLogs } from '@aalis/api-host-logs';
-import { hostPaths } from '@aalis/api-host-paths';
+import { envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
 import { pluginSource } from '@aalis/api-plugin-source';
@@ -67,6 +67,12 @@ const APP_DIR_EXAMPLE = 'startAalis({ appDir: dirname(fileURLToPath(import.meta.
 
 export interface StartAalisOptions {
   /**
+   * 应用名，缺省 `aalis`：以本包为底座的另一个应用给自己的名字。只许小写字母与数字、字母开头、32 个字符以内，不合法时报错退出。
+   * 由它派生的有：主配置文件名 `<名>.config.yaml`；环境变量名的前缀 `<名的大写>_`（下面以 `aalis` 的 `AALIS_` 为例）；日志的根 scope；
+   * 日志装好之前打到终端的提示的前缀 `[<名>]`。插件经 host-paths 服务读到它。
+   */
+  name?: string;
+  /**
    * 安装集目录，也就是部署目录（package.json 与 node_modules 所在，源码形态另有 packages/），必须是绝对路径。
    * 源码形态的入口传仓库根，脚手架生成的入口传项目目录。`--data`、`AALIS_DATA` 都没给时数据目录在它下面：
    * `data/`，给了 `--profile` / `AALIS_PROFILE` 时是 `data-<名>/`。
@@ -98,13 +104,6 @@ export interface StartAalisOptions {
   configSync?: ConfigSyncOptions;
 }
 
-/** respawn 时把实例锁的交接令牌交给新进程的环境变量 */
-const HANDOFF_ENV = 'AALIS_LOCK_HANDOFF';
-/**
- * 上一个实例停机没停完、启动本进程后当即退出时设的环境变量：它里面还有没关完的插件，退出之前锁还是它的。本进程等它不在了
- * 再取锁，两个进程不同时用一个数据目录
- */
-const WAIT_ENV = 'AALIS_LOCK_WAIT';
 /** 等上一个实例退出的上限：它启动本进程之后当即退出，到时还在就照锁被占着处理 */
 const PREDECESSOR_EXIT_WAIT_MS = 10_000;
 
@@ -132,10 +131,12 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 两条输出流先在这里建好：macOS 上终端挂断之后首次取 process.stdout / process.stderr 会卡住（建流时重新打开已挂断的终端设备，
   // 一直等不到），停机路径（下面的 SIGHUP 与写出错）要用到它们。不靠哪个依赖在载入时碰巧把它们建好
   const outputs = [process.stdout, process.stderr];
+  const name = opts?.name ?? 'aalis';
+  const tag = `[${name}]`;
   // JS 入口可能一个参数都不传：在动数据目录之前停下，不落到缺省的数据目录
   if (typeof opts?.appDir !== 'string') {
     console.error(
-      `[aalis] startAalis is missing appDir: pass the directory of the entry file as appDir, for example ${APP_DIR_EXAMPLE}.`,
+      `${tag} startAalis is missing appDir: pass the directory of the entry file as appDir, for example ${APP_DIR_EXAMPLE}.`,
     );
     process.exit(2);
   }
@@ -154,49 +155,56 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   let resolved: ReturnType<typeof resolveDataDir>;
   try {
     hostArgs = parseHostArgs(opts.argv ?? process.argv.slice(2));
-    resolved = resolveDataDir({ args: hostArgs, env: process.env, appDir: opts.appDir, cwd: startCwd });
+    resolved = resolveDataDir({ name, args: hostArgs, env: process.env, appDir: opts.appDir, cwd: startCwd });
   } catch (err) {
     if (!(err instanceof HostArgsError)) throw err;
-    console.error(`[aalis] ${err.message}`);
+    console.error(`${tag} ${err.message}`);
     process.exit(2);
   }
   const appDir = normalize(opts.appDir);
-  const declared = derivePaths(resolved.dir, appDir, resolved.profile);
+  const declared = derivePaths(resolved.dir, appDir, { name, profile: resolved.profile });
   if (hostArgs.init) {
     try {
       initDataDir(declared);
     } catch (err) {
-      console.error(`[aalis] ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`${tag} ${err instanceof Error ? err.message : String(err)}`);
       process.exit(1);
     }
-    console.log(`[aalis] Initialized the data directory: ${declared.data}`);
+    console.log(`${tag} Initialized the data directory: ${declared.data}`);
     process.exit(0);
   }
   if (!isDataDirInitialized(declared)) {
     console.error(
-      `[aalis] The data directory is not initialized: ${declared.data}\n` +
-        '[aalis] Run the start command once with --init to initialize it.',
+      `${tag} The data directory is not initialized: ${declared.data}\n` +
+        `${tag} Run the start command once with --init to initialize it.`,
     );
     process.exit(1);
   }
   // 交给插件的数据目录是真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个路径
   // （记忆库按它记归属）
-  const paths = derivePaths(realpathSync.native(declared.data), appDir, resolved.profile);
+  const paths = derivePaths(realpathSync.native(declared.data), appDir, { name, profile: resolved.profile });
   // 默认加载器从安装集的 package.json 找插件：缺了它会一个插件都不加载、照样启动，只留一行「发现 0 个插件」
   if (!opts.pluginLoader && !existsSync(join(paths.app, 'package.json'))) {
     console.error(
-      `[aalis] The install directory ${paths.app} has no package.json, so there are no plugins to load.\n` +
-        `[aalis] appDir must point to the directory of the entry file, which holds package.json, for example ${APP_DIR_EXAMPLE}.`,
+      `${tag} The install directory ${paths.app} has no package.json, so there are no plugins to load.\n` +
+        `${tag} appDir must point to the directory of the entry file, which holds package.json, for example ${APP_DIR_EXAMPLE}.`,
     );
     process.exit(1);
   }
 
   // ── 实例锁：同一数据目录只许一个实例。要在写日志之前取到，否则第二个实例一启动就把正在写的 latest.log 轮转走 ──
   // 交接令牌读到就从环境里删掉，不让插件启动的子进程与侧车继承它。
-  const handoffToken = process.env[HANDOFF_ENV];
-  delete process.env[HANDOFF_ENV];
-  const awaitsPredecessor = process.env[WAIT_ENV] !== undefined;
-  delete process.env[WAIT_ENV];
+  /** respawn 时把实例锁的交接令牌交给新进程的环境变量 */
+  const handoffEnv = `${envPrefix(name)}LOCK_HANDOFF`;
+  /**
+   * 上一个实例停机没停完、启动本进程后当即退出时设的环境变量：它里面还有没关完的插件，退出之前锁还是它的。本进程等它不在了
+   * 再取锁，两个进程不同时用一个数据目录
+   */
+  const waitEnv = `${envPrefix(name)}LOCK_WAIT`;
+  const handoffToken = process.env[handoffEnv];
+  delete process.env[handoffEnv];
+  const awaitsPredecessor = process.env[waitEnv] !== undefined;
+  delete process.env[waitEnv];
   let acquired: ReturnType<typeof acquireInstanceLock>;
   try {
     acquired = acquireInstanceLock(paths.run, { handoffToken });
@@ -209,19 +217,19 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     }
   } catch (err) {
     console.error(
-      `[aalis] Cannot acquire the instance lock in ${paths.run}: ${err instanceof Error ? err.message : String(err)}`,
+      `${tag} Cannot acquire the instance lock in ${paths.run}: ${err instanceof Error ? err.message : String(err)}`,
     );
     process.exit(1);
   }
   if (!acquired.ok) {
     const { holder, file } = acquired;
     const occupied =
-      `[aalis] An instance is already running in the data directory ${paths.data}: pid ${holder.pid} (lock file ${file}).\n` +
-      '[aalis] If you are sure no instance is running (for example, the process was killed and this machine cannot look up ' +
+      `${tag} An instance is already running in the data directory ${paths.data}: pid ${holder.pid} (lock file ${file}).\n` +
+      `${tag} If you are sure no instance is running (for example, the process was killed and this machine cannot look up ` +
       'process start times, or a container was killed and restarted within the same boot), delete this lock file and start again.';
     if (hostArgs.service) {
       // 服务形态按正常退出：配合 KeepAlive={SuccessfulExit=false}，不会被服务管理器反复重新启动再抢锁
-      console.error(`${occupied}\n[aalis] Started as a service, so this counts as a normal exit.`);
+      console.error(`${occupied}\n${tag} Started as a service, so this counts as a normal exit.`);
       process.exit(0);
     }
     console.error(occupied);
@@ -239,6 +247,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     : installConsoleSink({ target: 'stderr', minLevel: 'warn' });
 
   const fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
+  const runtimeScope = `${name}:runtime`;
 
   // ── fatal handler（覆盖整个 async 启动过程）──
   let fileLogger: FileLoggerHandle | undefined;
@@ -249,7 +258,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     console.error(`${label}:`, err);
     try {
       await fileLogger?.flush();
-      if (fileLogTarget) await appendCrashLog(label, err, fileLogTarget);
+      if (fileLogTarget) await appendCrashLog(label, err, fileLogTarget, runtimeScope);
     } catch {
       /* ignore */
     }
@@ -259,7 +268,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   process.on('unhandledRejection', reason => void exitWithFatalLog('Unhandled promise rejection', reason));
 
   // ── file logger（async）──
-  if (fileLogTarget) fileLogger = await setupFileLogger(fileLogTarget);
+  if (fileLogTarget) fileLogger = await setupFileLogger(fileLogTarget, runtimeScope);
 
   // ── 组装 App：YAML 配置文档与密钥文件、按 loader 发现插件、用 spawn 重启 ──
   // 配置或密钥文件读不进来（格式有误、读不了、插件配置段不是映射）是环境问题：一行报错退出，不带调用栈（消息不含文件内容）。
@@ -273,12 +282,15 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
         : err instanceof Error
           ? err.message
           : String(err);
-      console.error(`[aalis] ${message}`);
+      console.error(`${tag} ${message}`);
       process.exit(1);
     }
   };
-  const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config));
-  const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets));
+  // 配置读进来之前就要记日志的几处（配置与密钥文件的读写、核心键的告警）用它：级别取缺省，App 的日志器要读到 logLevel 才建
+  const early = new DefaultLogger(name);
+  const configLogger = early.child('config');
+  const { config, provider } = loadOrExit(() => createFsYamlConfigProvider(paths.config, configLogger));
+  const secrets = loadOrExit(() => createFsSecretsProvider(paths.secrets, early.child('secrets')));
   const store = loadOrExit(() => createConfigStore(config, provider, secrets));
   /** 读一个核心键，按 CORE_CONFIG_SCHEMA 判定，与 WebUI 设置页同一套规则；文档里没写的与不合法的（告警）都是 undefined */
   const coreValue = (key: string): unknown => {
@@ -287,9 +299,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     if ('value' in read) return read.value;
     // 数字照原样显示：JSON.stringify 会把 Infinity / NaN 显示成 null
     const received = typeof value === 'number' ? String(value) : JSON.stringify(value);
-    new DefaultLogger('aalis:config').warn(
-      `配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`,
-    );
+    configLogger.warn(`配置项 ${key} 的值 ${received} 不可用：${read.invalid.source}，按默认值处理`);
   };
   // 只在启动时读、改了要重启的核心键（schema-config 的 CORE_RESTART_KEYS）在这里读一次交给 core：缺省的配置文档已补成
   // 默认值，不合法的交给 core 默认。改成热生效或新加启动时才读的键，同步改那一份
@@ -304,7 +314,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   };
   /** 终止信号、输出断开或插件请求的关机（host-shutdown）发起停机时 abort。交给重启策略：重启途中收到的就此停下，不启动新进程，也不改退出码 */
   const terminating = new AbortController();
-  const app = new App({ logLevel: startup.logLevel as LogLevel | undefined });
+  const app = new App({ logger: new DefaultLogger(name, startup.logLevel as LogLevel | undefined) });
   /** 停掉 App，至多等配置的 stopTimeoutSeconds：每次停机时现读，改了不用重启 */
   const stop = (): Promise<boolean> =>
     stopWithin(app, (coreValue('stopTimeoutSeconds') ?? defaultsFrom(CORE_CONFIG_SCHEMA).stopTimeoutSeconds) as number);
@@ -321,12 +331,13 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   host.provide.use(hostPaths, paths, { exclusive: true });
   host.provide.use(hostLogs, createHostLogs(LogHub.default, fileLogger, app.logger), { exclusive: true });
   const strategy = hostArgs.service
-    ? createServiceRestartStrategy({ signal: terminating.signal, beforeExit: flushLogs })
+    ? createServiceRestartStrategy({ name, signal: terminating.signal, beforeExit: flushLogs })
     : createProcessRespawnStrategy({
+        name,
         appDir: paths.app,
         cwd: startCwd ?? paths.data,
-        env: { [HANDOFF_ENV]: instanceLock.handoffToken },
-        unstoppedEnv: { [WAIT_ENV]: '1' },
+        env: { [handoffEnv]: instanceLock.handoffToken },
+        unstoppedEnv: { [waitEnv]: '1' },
         signal: terminating.signal,
         beforeExit: flushLogs,
       });
@@ -371,7 +382,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   process.on('SIGINT', () => {
     if (!exiting)
       console.error(
-        `[aalis] Shutting down; press ${process.platform === 'win32' ? 'Ctrl+Break' : 'Ctrl+\\'} to quit now without waiting.`,
+        `${tag} Shutting down; press ${process.platform === 'win32' ? 'Ctrl+Break' : 'Ctrl+\\'} to quit now without waiting.`,
       );
     shutdown(0);
   });

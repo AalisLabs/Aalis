@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
@@ -53,7 +54,7 @@ afterEach(async () => {
 async function boot(source: { path: string } | { doc: Partial<AalisConfig>; provider: ConfigProvider }) {
   const { config, provider } =
     'path' in source
-      ? createFsYamlConfigProvider(source.path)
+      ? createFsYamlConfigProvider(source.path, new DefaultLogger('aalis:config'))
       : { config: { logLevel: 'error', plugins: {}, ...source.doc }, provider: source.provider };
   const store = createConfigStore(config, provider);
   const app = new App({ logLevel: 'error' });

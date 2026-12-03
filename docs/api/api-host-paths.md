@@ -8,16 +8,17 @@
 
 数据目录装着一个实例的全部状态：配置、密钥、数据库、日志、人设卡、技能、默认工作区。安装集是放 `package.json` 与 `node_modules` 的目录（源码形态另有 `packages/`），也就是部署目录；没有另行指定时数据目录就在它下面：没有 profile 时是 `data/`，profile `<名>` 是 `data-<名>/`。两者都由宿主在启动时解析一次，之后不变；进程的 cwd 不带任何语义。
 
-本包定义 `hostPaths` 描述符（服务名 `host-paths`）、路径类型 `HostPaths` 与缺省数据目录的目录名 `DATA_DIR_NAME`（`'data'`，宿主按它解析数据目录，触及按它认出同一部署下的其他实例），不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它，解析规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)；其他宿主要让插件定位这些目录，需自行 provide 本描述符。插件要用时在 `uses` 里声明，不读 `process.cwd()`（architecture 守卫 `test/architecture/process-cwd.test.ts` 会拦下）。
+本包定义 `hostPaths` 描述符（服务名 `host-paths`）、路径类型 `HostPaths`、缺省数据目录的目录名 `DATA_DIR_NAME`（`'data'`，宿主按它解析数据目录，触及按它认出同一部署下的其他实例）与环境变量名前缀的算法 `envPrefix(name)`（应用名的大写加下划线，`aalis` 的是 `AALIS_`），不含实现。Node 宿主 `@aalis/runtime` 在根上独占提供它，解析规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)；其他宿主要让插件定位这些目录，需自行 provide 本描述符。插件要用时在 `uses` 里声明，不读 `process.cwd()`（architecture 守卫 `test/architecture/process-cwd.test.ts` 会拦下）。
 
 ## 服务接口
 
 ```ts
 interface HostPaths {
+  readonly name: string;      // 应用名：宿主应用给自己起的名字，没另给时是 aalis；主配置文件名、环境变量名的前缀与日志的根 scope 由它派生
   readonly data: string;      // 数据目录（Node 宿主给真实路径，符号链接已解开）
-  readonly profile?: string;  // 经 --profile 或 AALIS_PROFILE 选中数据目录时才有（数据目录是部署目录下的 data-<profile>）
+  readonly profile?: string;  // 经 --profile 或环境变量 <前缀>PROFILE 选中数据目录时才有（数据目录是部署目录下的 data-<profile>）
   readonly app: string;       // 安装集
-  readonly config: string;    // <数据目录>/aalis.config.yaml
+  readonly config: string;    // <数据目录>/<应用名>.config.yaml
   readonly secrets: string;   // <数据目录>/secrets.yaml（密钥的值，由宿主读写）
   readonly state: string;     // 插件状态：数据库、向量库、checkpoint、各插件的数据目录
   readonly logs: string;      // 文件日志 latest.log 所在目录
@@ -29,7 +30,7 @@ interface HostPaths {
 }
 ```
 
-全部是绝对路径。宿主在登记任何插件之前提供，运行中不会替换，所以插件可以在激活时取一次留用。
+除 `name` 与 `profile` 外全部是绝对路径。插件里要按应用分开的名字（如只按主机区分的 cookie）从 `name` 取。宿主在登记任何插件之前提供，运行中不会替换，所以插件可以在激活时取一次留用。
 
 第一方插件不直接拼这些路径，而是经 `@aalis/plugin-storage-local` 按它们派生的内部根访问：`state` 是 `data:/`（`state/plugins` 是 `pluginData:/`），`tmp`、`cache`、`logs`、`self` 是同名的根；`self` 放存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开；`workspace` 是默认工作区：storage-local 里没写 `path` 的用户根（缺省的 `workspace:/`）指向它，它也是触及（plugin-reach）的默认主目录。`secrets.yaml` 存配置里密钥字段的值（见 [运行态与配置文档](../core/config.md#密钥配置)），只由宿主读写；经 storage 读写 `secrets.yaml`、改写 `config` 都会被拒绝。
 

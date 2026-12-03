@@ -23,6 +23,8 @@ startAalis({ appDir: dirname(fileURLToPath(import.meta.url)) });
 
 第一次运行前在启动命令里加上 `--init` 初始化数据目录。
 
+以本包为底座的另一个应用给 `startAalis` 传 `name`（只许小写字母与数字，缺省 `aalis`）：主配置文件名（`<名>.config.yaml`）、环境变量名的前缀（`<名的大写>_`）、日志的根 scope 与终端提示的前缀都跟着它走。下文以缺省的名字为例。
+
 配置里标了 `secret: true` 的字段，值存在数据目录的 `secrets.yaml`（0600），`aalis.config.yaml` 只放引用 `{ $secret: '<键>' }`；写进主配置的明文在启动或热重载时自动移过去。备份数据目录时连同 `secrets.yaml` 一起备份。
 
 ## 文档

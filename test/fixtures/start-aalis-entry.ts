@@ -13,6 +13,9 @@
 //                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程与
 //                      父进程的 pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
 //   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 startAalis（空格隔开，可以为空），如 --service；不设则不传，startAalis 读进程的命令行
+//   AALIS_E2E_NAME     设了就作为应用名传给 startAalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
+//                      第二代一进来（startAalis 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
+//   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
 //   AALIS_E2E_STARTUP_SIGNAL  startAalis 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机），验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
@@ -34,7 +37,7 @@ import { config, definePlugin, defineService, lifecycle, logger, optional, provi
 import { commands } from '../../packages/api-commands/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
-import { hostPaths } from '../../packages/api-host-paths/src/index.js';
+import { envPrefix, hostPaths } from '../../packages/api-host-paths/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import { hostShutdown } from '../../packages/api-host-shutdown/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
@@ -55,6 +58,10 @@ if (mode === 'restart' && gen === 2) {
     alive = false;
   }
   writeFileSync(resolve(process.cwd(), 'gen1-alive.txt'), String(alive));
+}
+if (gen === 2) {
+  const lockEnv = Object.keys(process.env).filter(key => /_LOCK_(HANDOFF|WAIT)$/.test(key));
+  writeFileSync(resolve(process.cwd(), 'gen2-lock-env.json'), JSON.stringify(lockEnv.sort()));
 }
 const slowMs = Number(process.env.AALIS_E2E_SLOW_MS ?? '0');
 const lingerMs = Number(process.env.AALIS_E2E_LINGER_MS ?? '0');
@@ -155,6 +162,7 @@ const opts = {
   ...(mode === 'default-loader' ? {} : { pluginLoader }),
   ...(mode === 'no-app-dir' ? {} : { appDir: process.env.AALIS_E2E_APP_DIR ?? process.cwd() }),
   consoleSink: false,
+  ...(process.env.AALIS_E2E_NAME === undefined ? {} : { name: process.env.AALIS_E2E_NAME }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
 } as StartAalisOptions;
 const app = await startAalis(opts);
@@ -168,7 +176,11 @@ function interrupt(signal: string): void {
 }
 if (respawns && gen === 1) {
   writeFileSync(resolve(process.cwd(), 'gen1-pid.txt'), String(process.pid));
-  (app.bind({ services }).services.use.get('host-restart') as { restart(): void }).restart();
+  const rollback = process.env.AALIS_E2E_ROLLBACK;
+  app
+    .bind({ services })
+    .services.use.get(hostRestart)!
+    .restart(rollback === undefined ? undefined : { rollback: { reason: rollback, restore: [] } });
   if (restartSignal && restartAt === 'gen2') {
     const poll = setInterval(() => {
       if (!existsSync(GEN2_APPLYING)) return;
@@ -199,6 +211,10 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
     resolve(process.cwd(), 'paths.json'),
     JSON.stringify({ data: paths?.data ?? null, profile: paths?.profile ?? null }),
   );
+  writeFileSync(
+    resolve(process.cwd(), 'identity.json'),
+    JSON.stringify({ name: paths?.name ?? null, config: paths?.config ?? null }),
+  );
   // 实例锁：交接令牌已从环境里删掉；运行期间 run/ 里只有本进程这一代锁
   const run = paths?.run;
   const locks = run ? readdirSync(run).filter(n => n.endsWith('.lock')) : [];
@@ -211,7 +227,7 @@ if (mode === 'daemon' || mode === 'default-loader' || (mode === 'restart' && gen
   writeFileSync(
     resolve(process.cwd(), 'lock.json'),
     JSON.stringify({
-      handoffInEnv: process.env.AALIS_LOCK_HANDOFF !== undefined,
+      handoffInEnv: process.env[`${envPrefix(process.env.AALIS_E2E_NAME ?? 'aalis')}LOCK_HANDOFF`] !== undefined,
       locks,
       selfHolds: locks.length === 1 && holderOf(locks[0]!) === process.pid,
     }),

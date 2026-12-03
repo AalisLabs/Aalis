@@ -10,8 +10,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+
+const configLogger = new DefaultLogger('aalis:config');
 
 // ════════════════════════════════════════════════════════════
 // 配置落盘此前是 writeFileSync 原地覆盖（O_CREAT|O_TRUNC）：写中断时截断已经发生、写入没完成，
@@ -83,7 +86,7 @@ afterEach(() => {
 describe('配置文件原子写', () => {
   it('保存后不残留临时文件，内容可回读', () => {
     writeFileSync(cfgPath, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(cfgPath);
+    const { provider } = createFsYamlConfigProvider(cfgPath, configLogger);
     save(provider, { logLevel: 'debug', plugins: {} });
 
     expect(readFileSync(cfgPath, 'utf-8')).toContain('logLevel: debug');
@@ -94,7 +97,7 @@ describe('配置文件原子写', () => {
     writeFileSync(cfgPath, 'logLevel: info\nplugins: {}\n', 'utf-8');
     const before = statSync(cfgPath).ino;
 
-    const { provider } = createFsYamlConfigProvider(cfgPath);
+    const { provider } = createFsYamlConfigProvider(cfgPath, configLogger);
     save(provider, { logLevel: 'info', plugins: {} });
 
     // writeFileSync 原地覆盖走 O_CREAT|O_TRUNC，inode 不变——截断先发生、写入后失败时
@@ -116,7 +119,7 @@ describe('临时文件建出时即是收紧的权限', () => {
 
   it('原文件是 600：临时文件建出那一刻就是 600，不先以 644 存在', () => {
     writeFileSync(cfgPath, 'logLevel: info\nplugins: {}\n', { encoding: 'utf-8', mode: 0o600 });
-    const { provider } = createFsYamlConfigProvider(cfgPath);
+    const { provider } = createFsYamlConfigProvider(cfgPath, configLogger);
     withUmask(0o022, () => save(provider, { logLevel: 'info', plugins: {} }));
 
     expect(tmpCreated.mode, '按默认 umask 建出的临时文件是 644，含密钥').toBe(0o600);
@@ -124,7 +127,7 @@ describe('临时文件建出时即是收紧的权限', () => {
   });
 
   it('原文件不存在：按 600 建，保存出来的配置文件也是 600，不留临时文件', () => {
-    const { provider } = createFsYamlConfigProvider(cfgPath);
+    const { provider } = createFsYamlConfigProvider(cfgPath, configLogger);
     withUmask(0o022, () => save(provider, { logLevel: 'info', plugins: {} }));
 
     expect(tmpCreated.mode).toBe(0o600);
@@ -135,7 +138,7 @@ describe('临时文件建出时即是收紧的权限', () => {
   it('umask 比原文件权限更严：建出时更窄，改名前仍对齐回原文件的权限位', () => {
     writeFileSync(cfgPath, 'logLevel: info\nplugins: {}\n', 'utf-8');
     chmodSync(cfgPath, 0o640);
-    const { provider } = createFsYamlConfigProvider(cfgPath);
+    const { provider } = createFsYamlConfigProvider(cfgPath, configLogger);
     withUmask(0o077, () => save(provider, { logLevel: 'info', plugins: {} }));
 
     expect(tmpCreated.mode, '建出时受 umask 收窄').toBe(0o600);
@@ -150,7 +153,7 @@ describe('写入或改名失败时删掉临时文件', () => {
   ] as const)('%s：原错误照常抛出，目录里不留临时文件，原配置不动', (_label, fault, error) => {
     const original = 'logLevel: info\nplugins: {}\n';
     writeFileSync(cfgPath, original, 'utf-8');
-    const { provider } = createFsYamlConfigProvider(cfgPath);
+    const { provider } = createFsYamlConfigProvider(cfgPath, configLogger);
 
     fsFault[fault] = true;
     expect(() => save(provider, { logLevel: 'debug', plugins: {} })).toThrow(error);

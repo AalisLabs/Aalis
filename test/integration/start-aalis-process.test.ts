@@ -879,3 +879,144 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
     expect(await runInTerminal(dir, 'keys', { AALIS_E2E_SLOW_MS: '20000' })).toBe('hint\nsignal 3');
   }, 45_000);
 });
+
+// 以本包为底座的另一个应用给自己的名字：环境变量名、主配置文件名、日志的 scope 与早期提示的前缀都跟着它走
+describe('startAalis 应用名（真实子进程）', () => {
+  const dirs: string[] = [];
+  const tempDir = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-name-e2e-'));
+    dirs.push(dir);
+    return dir;
+  };
+  const scopesOf = (dir: string) =>
+    readLog(dir)
+      .split('\n')
+      .filter(Boolean)
+      .map(line => parseLogLine(line)?.scope);
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('数据目录从 <名的大写>_DATA 读、不读别的应用的，主配置是 <名>.config.yaml，日志的 scope 以它开头，插件读得到它', async () => {
+    const dir = tempDir();
+    // AALIS_DATA 指着一个没初始化的目录：读了它就起不来
+    const other = tempDir();
+    // logLevel 写成不可选的值：宿主自己记一条告警，scope 是 <名>:config
+    writeFileSync(join(dir, 'myapp.config.yaml'), 'logLevel: warning\nplugins: {}\n');
+    // 上一轮的日志改名保留不成（最旧的那一份的位置被一个非空目录占着）：文件日志自己记一条告警，scope 是 <名>:runtime
+    mkdirSync(join(dir, 'logs', 'latest.5.log', 'occupied'), { recursive: true });
+    writeFileSync(join(dir, 'logs', 'latest.4.log'), 'older\n');
+    const r = await run(dir, [], { AALIS_E2E_NAME: 'myapp', MYAPP_DATA: dir, AALIS_DATA: other });
+    expect(r.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))).toEqual({
+      name: 'myapp',
+      config: join(realpathSync.native(dir), 'myapp.config.yaml'),
+    });
+    const scopes = scopesOf(dir);
+    expect(scopes).toContain('myapp');
+    expect(scopes).toContain('myapp:config');
+    expect(scopes).toContain('myapp:runtime');
+    expect(scopes.filter(scope => scope !== 'myapp' && !scope?.startsWith('myapp:'))).toEqual([]);
+    expect(existsSync(join(dir, 'aalis.config.yaml'))).toBe(false);
+  }, 30_000);
+
+  it('没给应用名时照旧：scope 以 aalis 开头，插件读到的应用名是 aalis', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warning\nplugins: {}\n');
+    const r = await run(dir, []);
+    expect(r.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8')).name).toBe('aalis');
+    const scopes = scopesOf(dir);
+    expect(scopes).toContain('aalis:config');
+    expect(scopes.filter(scope => scope !== 'aalis' && !scope?.startsWith('aalis:'))).toEqual([]);
+  }, 30_000);
+
+  it('早期提示以应用名打头；--init 建出的主配置是 <名>.config.yaml，随后能正常启动', async () => {
+    const dir = tempDir();
+    const dataDir = join(dir, 'home');
+    const env = { AALIS_E2E_NAME: 'myapp', MYAPP_DATA: dataDir };
+    const cold = await run(dir, [], env);
+    expect(cold.code).toBe(1);
+    expect(cold.stderr).toContain(`[myapp] The data directory is not initialized: ${dataDir}`);
+    expect(cold.stderr).not.toContain('[aalis]');
+    rmSync(join(dir, 'gen.txt'));
+    const init = await run(dir, ['--init'], env);
+    expect(init.code).toBe(0);
+    expect(init.stdout).toContain(`[myapp] Initialized the data directory: ${dataDir}`);
+    expect(readdirSync(dataDir).filter(name => name.endsWith('.config.yaml'))).toEqual(['myapp.config.yaml']);
+    rmSync(join(dir, 'gen.txt'));
+    const started = await run(dir, [], env);
+    expect(started.code).toBe(0);
+    expect(readFileSync(join(dataDir, 'logs', 'latest.log'), 'utf-8')).toContain('已停止');
+  }, 45_000);
+
+  it('应用名不合法：一行报错后 exit 2，不启动', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(dir, [], { AALIS_E2E_NAME: 'My-App' });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('Invalid application name "My-App"');
+    expect(existsSync(join(dir, 'logs'))).toBe(false);
+  });
+
+  it('/restart 的两代之间，实例锁的交接令牌走 <名的大写>_LOCK_HANDOFF：第二代接手、令牌不留在环境里', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'myapp.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(
+      dir,
+      [],
+      { AALIS_E2E_MODE: 'restart', AALIS_E2E_NAME: 'myapp', MYAPP_DATA: dir, AALIS_DATA: tempDir() },
+      30_000,
+    );
+    expect(r.code).toBe(0);
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    expect(JSON.parse(readFileSync(join(dir, 'gen2-lock-env.json'), 'utf8'))).toEqual(['MYAPP_LOCK_HANDOFF']);
+    expect(JSON.parse(readFileSync(join(dir, 'lock.json'), 'utf8'))).toEqual({
+      handoffInEnv: false,
+      locks: ['instance.2.lock'],
+      selfHolds: true,
+    });
+    expect(r.stderr).not.toContain('[aalis]');
+  }, 45_000);
+
+  it('以 --service 运行时 /restart 带着回滚凭据：说明不会自动回滚的那一句以应用名打头', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'myapp.config.yaml'), 'logLevel: info\nplugins: {}\n');
+    const r = await run(dir, ['--service'], {
+      AALIS_E2E_MODE: 'restart',
+      AALIS_E2E_NAME: 'myapp',
+      MYAPP_DATA: dir,
+      AALIS_E2E_ROLLBACK: 'e2e',
+    });
+    expect(r.code).toBe(75);
+    expect(r.stderr).toContain('[myapp] Running as a service');
+    expect(r.stderr).not.toContain('[aalis]');
+  }, 30_000);
+
+  it('/restart 时第一代没停完：告诉第二代等它退出的记号走 <名的大写>_LOCK_WAIT，第二代照常持锁运行', async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'myapp.config.yaml'), 'logLevel: info\nstopTimeoutSeconds: 1\nplugins: {}\n');
+    const r = await run(
+      dir,
+      [],
+      {
+        AALIS_E2E_MODE: 'restart',
+        AALIS_E2E_NAME: 'myapp',
+        MYAPP_DATA: dir,
+        AALIS_E2E_SLOW_MS: '60000',
+        AALIS_E2E_ROLLBACK: 'e2e',
+      },
+      30_000,
+    );
+    expect(r.code).toBe(0);
+    // 带着回滚凭据：重启策略说明一句不会自动回滚，以应用名打头
+    expect(r.stderr).toContain('[myapp] The app did not finish stopping');
+    expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
+    expect(JSON.parse(readFileSync(join(dir, 'gen2-lock-env.json'), 'utf8'))).toEqual(['MYAPP_LOCK_WAIT']);
+    expect(JSON.parse(readFileSync(join(dir, 'lock.json'), 'utf8'))).toMatchObject({
+      handoffInEnv: false,
+      selfHolds: true,
+    });
+  }, 45_000);
+});

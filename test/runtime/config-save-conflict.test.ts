@@ -1,12 +1,15 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AalisConfig, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { LogHub } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { quiet, settle, sleep, waitFor } from '../helpers/fs-watch.js';
+
+const configLogger = new DefaultLogger('aalis:config');
 
 // ════════════════════════════════════════════════════════════
 // 配置落盘的读-改-写竞态：save 此前不看盘上实况，整份覆写进程内的旧文档，
@@ -61,7 +64,7 @@ afterEach(() => {
 describe('save 写前比对磁盘实况', () => {
   it('未武装监听时的外部修改：save 拒写，盘上原样，错误不带内容', () => {
     writeFileSync(path, A);
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
     writeFileSync(path, B);
     let err: unknown;
     try {
@@ -77,7 +80,7 @@ describe('save 写前比对磁盘实况', () => {
 
   it('去抖窗口内（经 ConfigStore）：persist 拒绝，去抖到期后手改进入文档', async () => {
     writeFileSync(path, A);
-    const { config, provider } = createFsYamlConfigProvider(path);
+    const { config, provider } = createFsYamlConfigProvider(path, configLogger);
     const store = createConfigStore(config, provider);
     let changes = 0;
     stop = store.watch(() => changes++);
@@ -93,7 +96,7 @@ describe('save 写前比对磁盘实况', () => {
 
   it('解析失败的草稿在去抖之后仍受保护', async () => {
     writeFileSync(path, A);
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
     stop = provider.watch?.(() => {});
     await settle();
 
@@ -111,7 +114,7 @@ describe('save 写前比对磁盘实况', () => {
     ['别的顶层键', `${A.replace('model: x\n', 'model: y\n')}extra: &r [1, *r]\n`],
   ])('成环的配置（环在%s）：本次变更不生效，之后的保存拒写、盘上原样', async (_where, edited) => {
     writeFileSync(path, A);
-    const { config, provider } = createFsYamlConfigProvider(path);
+    const { config, provider } = createFsYamlConfigProvider(path, configLogger);
     const store = createConfigStore(config, provider);
     let changes = 0;
     stop = store.watch(() => changes++);
@@ -129,7 +132,7 @@ describe('save 写前比对磁盘实况', () => {
 
   it('拒写之后把文件原样改回：这次变更照样投递，宿主据此按文件核对；核对后恢复去重', async () => {
     writeFileSync(path, A);
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
     const seen: AalisConfig[] = [];
     stop = provider.watch?.(c => seen.push(c));
     await settle();
@@ -149,7 +152,7 @@ describe('save 写前比对磁盘实况', () => {
 
   it('武装即核对：武装前的外部修改在武装后投递，之后 save 不再拒写', async () => {
     writeFileSync(path, A);
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
     writeFileSync(path, B);
     // macOS 的 FSEvents 会补报武装前一瞬的写入；隔开一段再武装，测到的才是核对本身。
     await sleep(200);
@@ -162,7 +165,7 @@ describe('save 写前比对磁盘实况', () => {
 
   it('守卫：连续自写回不误拒；外部修改生效后恢复保存；文件不存在照写', async () => {
     writeFileSync(path, A);
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
     const save = saveOf(provider);
     save({ logLevel: 'debug', plugins: {} });
     save({ logLevel: 'warn', plugins: {} });
@@ -176,7 +179,7 @@ describe('save 写前比对磁盘实况', () => {
     expect(readFileSync(path, 'utf-8')).toContain('apiKey');
 
     const fresh = join(dir, 'new.yaml');
-    const created = createFsYamlConfigProvider(fresh);
+    const created = createFsYamlConfigProvider(fresh, configLogger);
     saveOf(created.provider)(created.config);
     expect(existsSync(fresh)).toBe(true);
   });
@@ -190,7 +193,7 @@ describe('fs.watch 不可用', () => {
     });
     try {
       writeFileSync(path, A);
-      const { provider } = createFsYamlConfigProvider(path);
+      const { provider } = createFsYamlConfigProvider(path, configLogger);
       watchFault.fail = true;
       stop = provider.watch?.(() => {});
       expect(warns).toHaveLength(1);
@@ -209,7 +212,7 @@ describe('fs.watch 出错', () => {
     });
     try {
       writeFileSync(path, A);
-      const { provider } = createFsYamlConfigProvider(path);
+      const { provider } = createFsYamlConfigProvider(path, configLogger);
       stop = provider.watch?.(() => {});
       const watcher = watchFault.last;
       expect(watcher).toBeDefined();

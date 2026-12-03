@@ -126,7 +126,7 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 
 ```typescript
 import { hostPaths } from '@aalis/api-host-paths';
-import { App, type LogLevel, provide } from '@aalis/core';
+import { App, DefaultLogger, type LogLevel, provide } from '@aalis/core';
 import {
   createConfigStore,
   createFsSecretsProvider,
@@ -135,10 +135,13 @@ import {
   installHostConfig,
 } from '@aalis/runtime';
 
-// 数据目录与安装集，均为绝对路径
-const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app');
-const { config, provider } = createFsYamlConfigProvider(paths.config);
-const store = createConfigStore(config, provider, createFsSecretsProvider(paths.secrets)); // 不给第三个参数则没有密钥存储
+// 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名
+const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis' });
+// 两个文件读写与监听中的告警记在交给它们的日志器上
+const logger = new DefaultLogger('aalis');
+const { config, provider } = createFsYamlConfigProvider(paths.config, logger.child('config'));
+// 不给第三个参数则没有密钥存储
+const store = createConfigStore(config, provider, createFsSecretsProvider(paths.secrets, logger.child('secrets')));
 const app = new App({ logLevel: store.get('logLevel') as LogLevel });
 app.bind({ provide }).provide.use(hostPaths, paths, { exclusive: true }); // 先 host-paths
 installHostConfig(app, store); // 再 host-config

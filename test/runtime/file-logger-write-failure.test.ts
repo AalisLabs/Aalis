@@ -20,7 +20,7 @@ describe('文件日志写失败', () => {
     const off = LogHub.default.onEntry(entry => {
       if (entry.scope === 'aalis:runtime' && entry.level === 'error') reported.push(entry);
     });
-    const handle = await setupFileLogger(file);
+    const handle = await setupFileLogger(file, 'aalis:runtime');
     const log = new DefaultLogger('file-log-probe', 'info');
     // 提示本身也排进写入队列：冲洗两遍，把它引出的那一次写入也等完
     const settle = async (): Promise<void> => {
@@ -82,7 +82,7 @@ describe('文件日志写失败', () => {
     };
     setImmediate(pump);
     try {
-      await expect(setupFileLogger(file)).rejects.toMatchObject({ code: 'ENAMETOOLONG' });
+      await expect(setupFileLogger(file, 'aalis:runtime')).rejects.toMatchObject({ code: 'ENAMETOOLONG' });
       pumping = false;
       // 排着的那几条各自失败一次，等它们都过完
       for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));

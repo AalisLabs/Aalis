@@ -1,9 +1,12 @@
 import { existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import { atomicWrite, quiet, settle, sleep, waitFor } from '../helpers/fs-watch.js';
+
+const configLogger = new DefaultLogger('aalis:config');
 
 // ════════════════════════════════════════════════════════════
 // FsYamlConfigProvider.watch —— 配置文件外部变更监听
@@ -32,7 +35,7 @@ describe('FsYamlConfigProvider.watch', () => {
 
   it('原子替换（编辑器保存）之后，后续变更仍然能被监听到', async () => {
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     const seen: Array<Record<string, unknown>> = [];
     unwatch = provider.watch?.(cfg => seen.push(cfg as unknown as Record<string, unknown>)) ?? null;
@@ -66,7 +69,7 @@ describe('FsYamlConfigProvider.watch', () => {
 
   it('save() 自写回不触发 onChange（不自激）', async () => {
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     let hits = 0;
     unwatch = provider.watch?.(() => hits++) ?? null;
@@ -87,7 +90,7 @@ describe('FsYamlConfigProvider.watch', () => {
     const first = 'logLevel: info\nplugins: {}\n';
     const second = 'logLevel: debug\nplugins: {}\n';
     writeFileSync(path, first, 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     const seen: Array<Record<string, unknown>> = [];
     unwatch = provider.watch?.(cfg => seen.push(cfg as unknown as Record<string, unknown>)) ?? null;
@@ -123,7 +126,7 @@ describe('FsYamlConfigProvider.watch', () => {
 
   it('同目录下其它文件的变动不触发 onChange', async () => {
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     let hits = 0;
     unwatch = provider.watch?.(() => hits++) ?? null;
@@ -142,7 +145,7 @@ describe('FsYamlConfigProvider.watch', () => {
 
   it('配置文件初始不存在时也武装监听，文件建出来即接上', async () => {
     expect(existsSync(path)).toBe(false);
-    const { provider, config } = createFsYamlConfigProvider(path);
+    const { provider, config } = createFsYamlConfigProvider(path, configLogger);
     expect(config.plugins).toEqual({});
 
     const seen: Array<Record<string, unknown>> = [];
@@ -157,7 +160,7 @@ describe('FsYamlConfigProvider.watch', () => {
 
   it('unwatch 之后不再触发，且可重新武装', async () => {
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     let hits = 0;
     const stop = provider.watch?.(() => hits++);
@@ -185,7 +188,7 @@ describe('FsYamlConfigProvider.watch', () => {
     // 只要无关写入的间隔小于去抖窗口（pnpm 装包、编辑器落 swap 文件、日志轮转），
     // 真实的配置变更就永远等不到落地——而且照例是静默的。
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     let hits = 0;
     unwatch = provider.watch?.(() => hits++) ?? null;
@@ -203,7 +206,7 @@ describe('FsYamlConfigProvider.watch', () => {
 
   it('去抖：连续多次写入只回调一次，且拿到最后一次的内容', async () => {
     writeFileSync(path, 'logLevel: info\nplugins: {}\n', 'utf-8');
-    const { provider } = createFsYamlConfigProvider(path);
+    const { provider } = createFsYamlConfigProvider(path, configLogger);
 
     const seen: Array<Record<string, unknown>> = [];
     unwatch = provider.watch?.(cfg => seen.push(cfg as unknown as Record<string, unknown>)) ?? null;

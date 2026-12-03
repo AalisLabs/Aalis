@@ -5,12 +5,14 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pluginDefinitionOf } from '../../packages/api-plugin-source/src/index.js';
-import { App, type Logger, LogHub } from '../../packages/core/src/index.js';
+import { App, DefaultLogger, type Logger, LogHub } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { installConsoleSink } from '../../packages/runtime/src/console-sink.js';
 import { createNodeModulesPluginLoader, loadPluginDefinition } from '../../packages/runtime/src/node-modules-loader.js';
 import { createPluginDiscovery, type PluginDescriptor } from '../../packages/runtime/src/plugin-discovery.js';
 import { createFsPluginLoader } from '../../packages/runtime/src/providers.js';
+
+const loaderLogger = new DefaultLogger('aalis:loader');
 
 // ════════════════════════════════════════════════════════════
 // 加载链信号：「装了没反应」死门族的告警锚。
@@ -95,7 +97,7 @@ describe('加载链信号', () => {
 
   it('discover：入口解析失败与疑似缺关键词各自 warn 点名，正常插件照常收录', async () => {
     const loader = createNodeModulesPluginLoader(proj);
-    const found = await loader.discover();
+    const found = await loader.discover(loaderLogger);
     expect(found.map(d => d.name).sort()).toEqual(['plugin-default', 'plugin-mismatch', 'plugin-named']);
     expect(warns.some(w => w.includes('broken') && w.includes('入口无法解析'))).toBe(true);
     expect(warns.some(w => w.includes('libish') && w.includes('缺 "aalis-plugin"'))).toBe(true);
@@ -103,8 +105,8 @@ describe('加载链信号', () => {
 
   it('load：default definePlugin 可加载，无形状告警', async () => {
     const loader = createNodeModulesPluginLoader(proj);
-    const desc = (await loader.discover()).find(d => d.name === 'plugin-default');
-    const def = await loader.load?.(desc as never);
+    const desc = (await loader.discover(loaderLogger)).find(d => d.name === 'plugin-default');
+    const def = await loader.load?.(desc as never, loaderLogger);
     expect(def?.name).toBe('plugin-default');
     expect(typeof def?.apply).toBe('function');
     expect(warns.filter(w => w.includes('plugin-default'))).toEqual([]);
@@ -117,8 +119,8 @@ describe('加载链信号', () => {
     expect(local.some(w => w.includes('plugin-named') && w.includes('没有默认导出插件定义'))).toBe(true);
 
     const loader = createNodeModulesPluginLoader(proj);
-    const desc = (await loader.discover()).find(d => d.name === 'plugin-named');
-    const def = await loader.load?.(desc as never);
+    const desc = (await loader.discover(loaderLogger)).find(d => d.name === 'plugin-named');
+    const def = await loader.load?.(desc as never, loaderLogger);
     expect(def).toBeNull();
     expect(warns.some(w => w.includes('plugin-named') && w.includes('没有默认导出插件定义'))).toBe(true);
   });
@@ -146,8 +148,8 @@ describe('加载链信号', () => {
     );
     writeFileSync(join(proj, 'package.json'), JSON.stringify({ name: 'proj', dependencies: { 'plugin-fn': '1.0.0' } }));
     const loader = createNodeModulesPluginLoader(proj);
-    const desc = (await loader.discover()).find(d => d.name === 'plugin-fn');
-    const def = await loader.load?.(desc as never);
+    const desc = (await loader.discover(loaderLogger)).find(d => d.name === 'plugin-fn');
+    const def = await loader.load?.(desc as never, loaderLogger);
     expect(def).toBeNull();
     expect(warns.some(w => w.includes('plugin-fn') && w.includes('没有默认导出插件定义'))).toBe(true);
   });
@@ -219,7 +221,7 @@ describe('插件入口按 import 条件解析', () => {
 
   it('各种 exports / main 写法：入口与 Node 对包名 import 解析到的是同一个文件，且能加载', async () => {
     const loader = createNodeModulesPluginLoader(proj);
-    const found = await loader.discover();
+    const found = await loader.discover(loaderLogger);
     const names = shapes.map(([name]) => name);
     const script = `for (const n of ${JSON.stringify(names)}) console.log(import.meta.resolve(n))`;
     const resolvedByNode = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
@@ -231,12 +233,12 @@ describe('插件入口按 import 条件解析', () => {
       .split('\n');
     expect(found.map(d => d.name)).toEqual(names);
     expect(found.map(d => pathToFileURL(d.source).href)).toEqual(resolvedByNode);
-    for (const desc of found) expect((await loader.load(desc))?.name).toBe(desc.name);
+    for (const desc of found) expect((await loader.load(desc, loaderLogger))?.name).toBe(desc.name);
     expect(warns.filter(w => !unresolvable.some(([name]) => w.includes(`"${name}"`)))).toEqual([]);
   });
 
   it('exports 解不出可用目标（没有 "."、只有 require 条件、目标文件不存在、目标不以 ./ 开头）：逐个 warn 入口无法解析并跳过', async () => {
-    const found = await createNodeModulesPluginLoader(proj).discover();
+    const found = await createNodeModulesPluginLoader(proj).discover(loaderLogger);
     for (const [name] of unresolvable) {
       expect(found.some(d => d.name === name)).toBe(false);
       expect(warns.filter(w => w.includes(`"${name}"`) && w.includes('入口无法解析'))).toHaveLength(1);
@@ -245,9 +247,9 @@ describe('插件入口按 import 条件解析', () => {
 
   it('扫 packages 目录的加载器按同一份规则解析入口：与 node_modules 加载器得到同样的入口，解不出的同样 warn 并跳过', async () => {
     const entries = (found: PluginDescriptor[]) => Object.fromEntries(found.map(d => [d.name, d.source]));
-    const fromModules = entries(await createNodeModulesPluginLoader(proj).discover());
+    const fromModules = entries(await createNodeModulesPluginLoader(proj).discover(loaderLogger));
     warns.length = 0;
-    expect(entries(await createFsPluginLoader(join(proj, 'node_modules')).discover())).toEqual(fromModules);
+    expect(entries(await createFsPluginLoader(join(proj, 'node_modules')).discover(loaderLogger))).toEqual(fromModules);
     for (const [name] of unresolvable) {
       expect(warns.filter(w => w.includes(`"${name}"`) && w.includes('入口无法解析'))).toHaveLength(1);
     }
@@ -351,9 +353,9 @@ describe('两份 @aalis/core', () => {
 
   it('插件解析到另一份 core：load / reload 在 import 之前拒绝，错误写明两份的路径与版本', async () => {
     const loader = createNodeModulesPluginLoader(proj, { hostCoreDir: hostCore });
-    const desc = (await loader.discover()).find(d => d.name === 'plugin-dup');
+    const desc = (await loader.discover(loaderLogger)).find(d => d.name === 'plugin-dup');
     if (!desc) throw new Error('plugin-dup 未被发现');
-    for (const attempt of [loader.load(desc), loader.reload?.(desc)]) {
+    for (const attempt of [loader.load(desc, loaderLogger), loader.reload?.(desc, loaderLogger)]) {
       const message = await Promise.resolve(attempt).then(
         () => '未拒绝',
         (e: Error) => e.message,
@@ -365,11 +367,11 @@ describe('两份 @aalis/core', () => {
 
   it('插件解析到同一份 core（上溯到宿主那份 / 嵌套副本是指向它的符号链接）：照常加载', async () => {
     const loader = createNodeModulesPluginLoader(proj, { hostCoreDir: hostCore });
-    const found = await loader.discover();
+    const found = await loader.discover(loaderLogger);
     for (const name of ['plugin-same', 'plugin-linked-core']) {
       const desc = found.find(d => d.name === name);
       if (!desc) throw new Error(`${name} 未被发现`);
-      expect((await loader.load(desc))?.name).toBe(name);
+      expect((await loader.load(desc, loaderLogger))?.name).toBe(name);
     }
   });
 

@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import {
@@ -25,7 +26,7 @@ import { createFsPluginLoader, createFsYamlConfigProvider } from '../../packages
 // --data、AALIS_DATA 同时给出时报错，不静默挑一个（以为进了测试实例、实际写进主实例）。
 // ════════════════════════════════════════════════════════════
 
-const base = { env: {}, cwd: '/work', userHome: '/u', appDir: '/app' };
+const base = { name: 'aalis', env: {}, cwd: '/work', userHome: '/u', appDir: '/app' };
 
 describe('parseHostArgs', () => {
   it('认得四个宿主参数，两种赋值写法都行；不带参数时都是缺省', () => {
@@ -106,6 +107,41 @@ describe('resolveDataDir', () => {
     expect(resolveDataDir({ ...base, args: { profile } }).dir).toBe(`/app/data-${profile}`);
   });
 
+  it('环境变量名跟着应用名走：读 <名的大写>_DATA 与 <名的大写>_PROFILE，别的应用的不读，报错里写的也是它', () => {
+    const myapp = { ...base, name: 'myapp' };
+    const others = { AALIS_DATA: '/a', AALIS_PROFILE: 'p' };
+    expect(resolveDataDir({ ...myapp, env: { ...others, MYAPP_DATA: '/t' }, args: {} })).toEqual({
+      dir: '/t',
+    });
+    expect(resolveDataDir({ ...myapp, env: others, args: {} })).toEqual({ dir: '/app/data' });
+    expect(resolveDataDir({ ...myapp, env: { MYAPP_PROFILE: 'q' }, args: {} })).toEqual({
+      dir: '/app/data-q',
+      profile: 'q',
+    });
+    expect(() => resolveDataDir({ ...myapp, env: { MYAPP_DATA: '/t', MYAPP_PROFILE: 'q' }, args: {} })).toThrow(
+      'Both MYAPP_DATA and MYAPP_PROFILE are set',
+    );
+  });
+
+  it.each([
+    '',
+    'App',
+    'my-app',
+    'my_app',
+    '1app',
+    '../x',
+    'a/b',
+    'a.b',
+    'a'.repeat(33),
+  ])('拒绝不合法的应用名：%j', name => {
+    expect(() => resolveDataDir({ ...base, name, args: {} })).toThrow(HostArgsError);
+    expect(() => resolveDataDir({ ...base, name, args: { data: '/h' } })).toThrow('Invalid application name');
+  });
+
+  it.each(['a', 'myapp', 'app2', 'a'.repeat(32)])('接受合法的应用名：%j', name => {
+    expect(resolveDataDir({ ...base, name, args: {} })).toEqual({ dir: '/app/data' });
+  });
+
   it('部署目录必须是绝对路径：不按 cwd 猜，别的来源胜出时也照样报', () => {
     expect(() => resolveDataDir({ ...base, appDir: 'rel', args: {} })).toThrow(HostArgsError);
     expect(() => resolveDataDir({ ...base, appDir: 'rel', env: { AALIS_DATA: '/h' }, args: {} })).toThrow(
@@ -117,7 +153,9 @@ describe('resolveDataDir', () => {
     expect(resolveDataDir({ ...base, env: { AALIS_DATA: '', AALIS_PROFILE: '' }, args: {} })).toEqual({
       dir: '/app/data',
     });
-    expect(resolveDataDir({ ...base, env: { AALIS_DATA: '/h', AALIS_PROFILE: '' }, args: {} })).toEqual({ dir: '/h' });
+    expect(resolveDataDir({ ...base, env: { AALIS_DATA: '/h', AALIS_PROFILE: '' }, args: {} })).toEqual({
+      dir: '/h',
+    });
     expect(resolveDataDir({ ...base, env: { AALIS_DATA: '', AALIS_PROFILE: 'p' }, args: {} })).toEqual({
       dir: '/app/data-p',
       profile: 'p',
@@ -125,7 +163,9 @@ describe('resolveDataDir', () => {
   });
 
   it('经 --data 或 AALIS_DATA 选中的数据目录不带 profile：目录名像 data-<名> 或旧的 ~/.aalis-<名> 也一样', () => {
-    expect(resolveDataDir({ ...base, args: { data: '/app/data-test' } })).toEqual({ dir: '/app/data-test' });
+    expect(resolveDataDir({ ...base, args: { data: '/app/data-test' } })).toEqual({
+      dir: '/app/data-test',
+    });
     expect(resolveDataDir({ ...base, env: { AALIS_DATA: '~/.aalis-test' }, args: {} })).toEqual({
       dir: '/u/.aalis-test',
     });
@@ -139,9 +179,11 @@ describe('resolveDataDir', () => {
 
   it('启动目录已不存在（cwd 取不到）时，绝对路径照常可用，相对路径报错', () => {
     const noCwd = { env: {}, userHome: '/u', appDir: '/app' };
-    expect(resolveDataDir({ ...noCwd, args: { data: '/abs/h' } })).toEqual({ dir: '/abs/h' });
-    expect(resolveDataDir({ ...noCwd, args: {} })).toEqual({ dir: '/app/data' });
-    expect(() => resolveDataDir({ ...noCwd, args: { data: 'rel' } })).toThrow('The current directory no longer exists');
+    expect(resolveDataDir({ name: 'aalis', ...noCwd, args: { data: '/abs/h' } })).toEqual({ dir: '/abs/h' });
+    expect(resolveDataDir({ name: 'aalis', ...noCwd, args: {} })).toEqual({ dir: '/app/data' });
+    expect(() => resolveDataDir({ name: 'aalis', ...noCwd, args: { data: 'rel' } })).toThrow(
+      'The current directory no longer exists',
+    );
   });
 });
 
@@ -163,17 +205,22 @@ describe('isFullyAbsolute', () => {
   });
 
   it('宿主件的路径参数拒收相对路径，不按调用那一刻的 cwd 解析', async () => {
-    expect(() => createFsYamlConfigProvider('aalis.config.yaml')).toThrow('Config file path must be an absolute path');
+    expect(() => createFsYamlConfigProvider('aalis.config.yaml', new DefaultLogger('aalis:config'))).toThrow(
+      'Config file path must be an absolute path',
+    );
     expect(() => createFsPluginLoader('packages')).toThrow('Packages directory must be an absolute path');
     expect(() => createNodeModulesPluginLoader('.')).toThrow('Install directory must be an absolute path');
-    await expect(setupFileLogger('logs/latest.log')).rejects.toThrow('Log file path must be an absolute path');
+    await expect(setupFileLogger('logs/latest.log', 'aalis:runtime')).rejects.toThrow(
+      'Log file path must be an absolute path',
+    );
   });
 });
 
 describe('derivePaths', () => {
   it('布局全部挂在数据目录下，安装集单独给', () => {
-    const p = derivePaths('/h', '/app', 'p');
+    const p = derivePaths('/h', '/app', { name: 'aalis', profile: 'p' });
     expect(p).toEqual({
+      name: 'aalis',
       data: '/h',
       profile: 'p',
       app: '/app',
@@ -187,11 +234,18 @@ describe('derivePaths', () => {
       self: '/h/self',
       workspace: '/h/workspace',
     });
-    expect('profile' in derivePaths('/h', '/app')).toBe(false);
+    expect('profile' in derivePaths('/h', '/app', { name: 'aalis' })).toBe(false);
+  });
+
+  it('主配置文件名跟着应用名走，应用名一并交给插件', () => {
+    const p = derivePaths('/h', '/app', { name: 'myapp' });
+    expect(p.name).toBe('myapp');
+    expect(p.config).toBe('/h/myapp.config.yaml');
+    expect(p.secrets).toBe('/h/secrets.yaml');
   });
 
   it('交给插件的路径对象是冻结的：一处改了不会带偏别的插件', () => {
-    const p = derivePaths('/h', '/app');
+    const p = derivePaths('/h', '/app', { name: 'aalis' });
     expect(Object.isFrozen(p)).toBe(true);
   });
 });
@@ -208,7 +262,7 @@ describe('initDataDir', () => {
   });
 
   it('建目录与两个文件，权限收紧；之后算已初始化', () => {
-    const paths = derivePaths(join(tmp(), 'h'), '/app');
+    const paths = derivePaths(join(tmp(), 'h'), '/app', { name: 'aalis' });
     expect(isDataDirInitialized(paths)).toBe(false);
     initDataDir(paths);
     expect(isDataDirInitialized(paths)).toBe(true);
@@ -227,12 +281,12 @@ describe('initDataDir', () => {
     // 显式放宽：umask 为 077 时 mkdir 建出来就是 0700，不放宽这条用例什么也测不到
     chmodSync(dataDir, 0o755);
     expect(statSync(dataDir).mode & 0o777).toBe(0o755);
-    initDataDir(derivePaths(dataDir, '/app'));
+    initDataDir(derivePaths(dataDir, '/app', { name: 'aalis' }));
     expect(statSync(dataDir).mode & 0o777).toBe(0o700);
   });
 
   it('已初始化时拒绝，不碰现有文件', () => {
-    const paths = derivePaths(tmp(), '/app');
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
     writeFileSync(paths.config, 'logLevel: warn\n');
     writeFileSync(paths.secrets, 'k: v\n');
     expect(() => initDataDir(paths)).toThrow('already initialized');
@@ -241,7 +295,7 @@ describe('initDataDir', () => {
   });
 
   it('上次初始化中途失败（布局与 secrets.yaml 在、主配置没写）时可以重来：不清掉 secrets.yaml，并收紧它的权限', () => {
-    const paths = derivePaths(tmp(), '/app');
+    const paths = derivePaths(tmp(), '/app', { name: 'aalis' });
     mkdirSync(paths.state);
     mkdirSync(paths.self);
     mkdirSync(paths.workspace);
@@ -255,7 +309,7 @@ describe('initDataDir', () => {
   });
 
   it('主配置只写名字、日志级别与空的插件段，不写平台档', () => {
-    const paths = derivePaths(join(tmp(), 'h'), join(tmp(), 'app'));
+    const paths = derivePaths(join(tmp(), 'h'), join(tmp(), 'app'), { name: 'aalis' });
     initDataDir(paths);
     expect(parseYaml(readFileSync(paths.config, 'utf-8'))).toEqual({ logLevel: 'info', plugins: {} });
   });
@@ -263,7 +317,7 @@ describe('initDataDir', () => {
   it('不读安装集的 package.json：它坏了也照常初始化', () => {
     const app = tmp();
     writeFileSync(join(app, 'package.json'), '{ not json');
-    const paths = derivePaths(join(tmp(), 'h'), app);
+    const paths = derivePaths(join(tmp(), 'h'), app, { name: 'aalis' });
     initDataDir(paths);
     expect(isDataDirInitialized(paths)).toBe(true);
   });
@@ -273,7 +327,9 @@ describe('initDataDir', () => {
     chmodSync(dataDir, 0o755);
     writeFileSync(join(dataDir, 'notes.txt'), 'x');
     mkdirSync(join(dataDir, 'src'));
-    expect(() => initDataDir(derivePaths(dataDir, '/app'))).toThrow('not empty (it contains notes.txt, src)');
+    expect(() => initDataDir(derivePaths(dataDir, '/app', { name: 'aalis' }))).toThrow(
+      'not empty (it contains notes.txt, src)',
+    );
     expect(statSync(dataDir).mode & 0o777).toBe(0o755);
     expect(existsSync(join(dataDir, 'state'))).toBe(false);
     expect(existsSync(join(dataDir, 'secrets.yaml'))).toBe(false);

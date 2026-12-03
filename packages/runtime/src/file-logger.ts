@@ -4,8 +4,6 @@ import { DefaultLogger, LogHub } from '@aalis/core';
 import { formatLogLine } from '@aalis/schema-log';
 import { assertAbsolute } from './data-dir.js';
 
-const RUNTIME_SCOPE = 'aalis:runtime';
-
 /** 启动时保留的上几轮日志份数：latest.1.log（上一轮）到 latest.5.log，更早的被挤掉。 */
 const LOG_HISTORY_COUNT = 5;
 
@@ -25,7 +23,8 @@ function formatUnknownError(err: unknown): string {
   return typeof err === 'string' ? err : JSON.stringify(err);
 }
 
-export async function appendCrashLog(label: string, err: unknown, logFile: string): Promise<void> {
+/** 把一条崩溃记录直接追加进日志文件，不经日志中枢；`scope` 是这一条的作用域 */
+export async function appendCrashLog(label: string, err: unknown, logFile: string, scope: string): Promise<void> {
   await mkdir(dirname(logFile), { recursive: true });
   await appendFile(
     logFile,
@@ -33,7 +32,7 @@ export async function appendCrashLog(label: string, err: unknown, logFile: strin
       seq: LogHub.default.allocSeq(),
       timestamp: new Date().toISOString(),
       level: 'error',
-      scope: RUNTIME_SCOPE,
+      scope,
       message: `${label}: ${formatUnknownError(err)}`,
     }),
   );
@@ -64,8 +63,9 @@ async function rotateLogs(logFile: string): Promise<void> {
  * 轮转失败不拦启动：照旧覆盖写 logFile，并记一条告警写明原因。不接在原内容后面写：一个文件只装一轮，
  * seq 从 0 起随文件位置单调递增，webui 的历史分页与 CLI 的启动恢复都以此为前提。清空写不成时以拒绝传出、不留订阅。
  * 之后某一条写不进去时记一条 error 点出来（经日志中枢进控制台与日志页），同一种失败只记一条。
+ * `scope` 是它自己记的这两种日志的作用域。
  */
-export async function setupFileLogger(logFile: string): Promise<FileLoggerHandle> {
+export async function setupFileLogger(logFile: string, scope: string): Promise<FileLoggerHandle> {
   assertAbsolute('Log file path', logFile);
   await mkdir(dirname(logFile), { recursive: true });
   let rotateError: string | undefined;
@@ -76,7 +76,7 @@ export async function setupFileLogger(logFile: string): Promise<FileLoggerHandle
   }
   // 清空是队列里的第一次写入，紧接着订阅：此后到的条目都排在清空之后写，等清空的这段时间里也不丢
   let queue: Promise<void> = writeFile(logFile, '');
-  const logger = new DefaultLogger(RUNTIME_SCOPE);
+  const logger = new DefaultLogger(scope);
   /** 已经点出过的失败（按错误码）：点出它的那条 error 也经日志中枢回到这里再写一次，同样失败时不再记 */
   const reported = new Set<string>();
   /** 清空失败、没装上：排在清空后面的条目随之写不成，这次失败已经抛给调用方，不为它们另记 */

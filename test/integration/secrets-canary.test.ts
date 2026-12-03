@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
@@ -81,8 +82,8 @@ describe('金丝雀密钥不进主配置文件', () => {
       load: async () => probe,
     };
 
-    const { config: doc, provider } = createFsYamlConfigProvider(configPath);
-    const secrets = createFsSecretsProvider(secretsPath);
+    const { config: doc, provider } = createFsYamlConfigProvider(configPath, new DefaultLogger('aalis:config'));
+    const secrets = createFsSecretsProvider(secretsPath, new DefaultLogger('aalis:secrets'));
     const store = createConfigStore(doc, provider, secrets);
     const app = new App({ logLevel: store.get('logLevel') as LogLevel, logger: silent });
     apps.push(app);

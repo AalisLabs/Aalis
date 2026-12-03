@@ -1,5 +1,5 @@
 import { declaredProvidesOf, type PluginSourceService } from '@aalis/api-plugin-source';
-import { type App, lifecycle, type PluginDefinition, parseInstanceId } from '@aalis/core';
+import { type App, type Logger, lifecycle, type PluginDefinition, parseInstanceId } from '@aalis/core';
 import type { ConfigStore } from './config-store.js';
 import { describeDangling } from './secrets.js';
 
@@ -33,11 +33,13 @@ export interface PluginDescriptor {
  * - `discover()` 列出当前可用的插件条目
  * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null
  * - `reload(descriptor)` 可选——热扫描时用（fs loader 用 mtime 做 cache buster），不提供时退化为 `load()`
+ *
+ * 各方法的 `logger` 由发现驱动交来：加载器的告警与报错记在它上面，不自建日志器
  */
 export interface PluginLoader {
-  discover(): Promise<PluginDescriptor[]>;
-  load(descriptor: PluginDescriptor): Promise<PluginDefinition | null>;
-  reload?(descriptor: PluginDescriptor): Promise<PluginDefinition | null>;
+  discover(logger: Logger): Promise<PluginDescriptor[]>;
+  load(descriptor: PluginDescriptor, logger: Logger): Promise<PluginDefinition | null>;
+  reload?(descriptor: PluginDescriptor, logger: Logger): Promise<PluginDefinition | null>;
 }
 
 export interface PluginDiscoveryOptions {
@@ -95,6 +97,7 @@ export function createPluginDiscovery(
   options?: PluginDiscoveryOptions,
 ): PluginDiscovery {
   const log = app.logger;
+  const loaderLog = log.child('loader');
 
   const registration = (definition: PluginDefinition, instanceId = definition.name): Registration => {
     const { config, dangling } = doc.resolvePluginConfig(instanceId, definition.configSchema);
@@ -145,7 +148,8 @@ export function createPluginDiscovery(
       }
       try {
         // 加载器已按入口约定判定（pluginDefinitionOf），不是插件返回 null
-        const definition = fresh && loader.reload ? await loader.reload(desc) : await loader.load(desc);
+        const definition =
+          fresh && loader.reload ? await loader.reload(desc, loaderLog) : await loader.load(desc, loaderLog);
         if (!definition) continue;
         if (definition.name !== desc.name) {
           log.error(`插件包 "${desc.name}" 的定义 name 是 "${definition.name}"，必须与包名相同，已拒绝加载`);
@@ -204,7 +208,7 @@ export function createPluginDiscovery(
 
   return {
     async loadAll() {
-      const discovered = await loader.discover();
+      const discovered = await loader.discover(loaderLog);
       log.info(`发现 ${discovered.length} 个插件`);
       const loaded = await importAll(discovered, false);
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
@@ -230,7 +234,7 @@ export function createPluginDiscovery(
     },
 
     async rescan() {
-      const loaded = await importAll(await loader.discover(), true);
+      const loaded = await importAll(await loader.discover(loaderLog), true);
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
       const results = await register([...loaded, ...configuredInstances(known)]);
       // core 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单

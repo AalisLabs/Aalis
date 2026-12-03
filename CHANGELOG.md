@@ -120,6 +120,11 @@
 - @aalis/plugin-authority（破坏性）、@aalis/plugin-persona（破坏性）、@aalis/plugin-skills（破坏性）：`storage` 改为必需。plugin-authority 没在运行时（storage 没有提供者，或唯一的一家正在重载）指令与工具按没有守卫处理：需要更高等级或确认的一律拒绝；它从没激活过时宿主配置的 `network` 也没注入，只拦内网地址。原先没有 storage 照常激活，等级表为空，守卫与网络策略照常生效。
 - @aalis/plugin-trigger-laya（破坏性）：`message-archive` 改为必需。
 
+### 应用名由宿主应用指定
+
+- @aalis/runtime（破坏性）：`startAalis` 多一个选项 `name`（应用名，缺省 `aalis`；只许小写字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出）。主配置文件名（`<名>.config.yaml`）、环境变量名（`<名的大写>_DATA`、`<名的大写>_PROFILE`，以及重启的两代进程之间用的 `<名的大写>_LOCK_HANDOFF`、`<名的大写>_LOCK_WAIT`）、日志的根 scope 与日志装好之前打到终端的提示的前缀都由它派生；没给时这些名字与原先相同。导出的函数随之改了参数：`resolveDataDir` 的输入多一项 `name`；`derivePaths(data, app, { name, profile })` 的第三个参数由 profile 改成对象；`createFsYamlConfigProvider`、`createFsSecretsProvider` 的第二个参数是记告警的 `Logger`；`setupFileLogger` 的第二个、`appendCrashLog` 的第四个参数是日志的 scope；`createProcessRespawnStrategy` 与 `createServiceRestartStrategy` 的选项多一项必填的 `name`；`PluginLoader` 的 `discover` / `load` / `reload` 各多收一个 `Logger`，由发现驱动交来 App 日志器下的 `loader` 子日志器，两个加载器不再自建日志器。加载器的告警由此受配置的 `logLevel` 管：设成 `error` 时不出，原先不受这项配置影响。
+- @aalis/api-host-paths（破坏性）：`HostPaths` 多一项必有的 `name`（应用名）；新增 `envPrefix(name)`（本实例环境变量名的前缀）。自己提供 `host-paths` 的宿主要补上 `name`。
+
 ### 其余修复
 
 - @aalis/plugin-session-manager：自动生成的标题在模型返回时核对会话还在表里，不在就不写、不发 `session:updated`；原先写到已删的会话对象上并通知订阅方。

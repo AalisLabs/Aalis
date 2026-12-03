@@ -169,7 +169,7 @@ export async function webuiStack(options: {
     rmSync(home, { recursive: true, force: true });
   });
   const { logs } = provideHostPaths(app, home);
-  const fileLog = await setupFileLogger(join(logs, 'latest.log'));
+  const fileLog = await setupFileLogger(join(logs, 'latest.log'), 'aalis:runtime');
   cleanups.push(() => fileLog.dispose());
   // 与 runtime 一样在根上提供读日志的 host-logs：历史读这份文件日志，实时接默认中枢
   const host = app.bind({ provide }).provide;

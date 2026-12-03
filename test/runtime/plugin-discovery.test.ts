@@ -62,6 +62,47 @@ function gated(name: string) {
   return { definition, entered, release };
 }
 
+describe('加载器的日志', () => {
+  it('发现、导入与热扫描里的重新导入，交给加载器的都是 App 日志器下的 loader 子日志器', async () => {
+    const children: string[] = [];
+    const sink = { debug() {}, info() {}, warn() {}, error() {} };
+    const loaderLogger: Logger = { ...sink, child: () => loaderLogger };
+    const logger: Logger = {
+      ...sink,
+      child: scope => {
+        children.push(scope);
+        return scope === 'loader' ? loaderLogger : logger;
+      },
+    };
+    const received: Array<[step: string, given: Logger]> = [];
+    const first = definePlugin({ name: 'logged', apply() {} });
+    const later = definePlugin({ name: 'logged-later', apply() {} });
+    const found = [first];
+    const { discovery } = world({}, logger);
+    const driver = discovery({
+      async discover(given) {
+        received.push(['discover', given]);
+        return found.map(definition => ({ name: definition.name, source: 'mem' }));
+      },
+      async load(_desc, given) {
+        received.push(['load', given]);
+        return first;
+      },
+      async reload(_desc, given) {
+        received.push(['reload', given]);
+        return later;
+      },
+    });
+    await driver.loadAll();
+    found.push(later);
+    await driver.rescan();
+    expect(children).toContain('loader');
+    // 冷启动经 load 导入；热扫描里已登记的不再导入，新发现的经 reload 导入
+    expect(received.map(([step]) => step)).toEqual(['discover', 'load', 'discover', 'reload']);
+    expect(received.every(([, given]) => given === loaderLogger)).toBe(true);
+  });
+});
+
 describe('冷启动：全部登记，等到没有正在初始化的插件才返回', () => {
   it('别处登记、还在初始化的插件也等它落定', async () => {
     const { app, discovery } = world();
@@ -489,9 +530,9 @@ describe('插件名即包名', () => {
       ['zz-dup', '/good', good],
     ]);
     const load = loader.load;
-    loader.load = async desc => {
+    loader.load = async (desc, logger) => {
       if (desc.source === '/broken') throw new Error('入口坏了');
-      return load(desc);
+      return load(desc, logger);
     };
     await w.discovery(loader).loadAll();
     expect(w.app.plugins.getPlugin('zz-dup')?.definition).toBe(good);

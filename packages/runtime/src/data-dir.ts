@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
-import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
+import { DATA_DIR_NAME, envPrefix, type HostPaths } from '@aalis/api-host-paths';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 
@@ -21,7 +21,9 @@ export function assertAbsolute(what: string, p: string): void {
 /** profile 名既拼进 `data-<profile>`，也拼进数据库名：只许小写字母、数字与连字符，挡住 `../x` 这类跳出。 */
 const PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-const CONFIG_FILE = 'aalis.config.yaml';
+/** 应用名拼进主配置文件名、环境变量名与日志的 scope：只许小写字母与数字、字母开头，挡住 `../x` 这类跳出 */
+const APP_NAME_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
+
 const SECRETS_FILE = 'secrets.yaml';
 
 /** `--init` 只在空目录、或只有布局自己的条目（上次初始化中途失败留下的）的目录里做 */
@@ -87,32 +89,41 @@ export function parseHostArgs(argv: readonly string[]): HostArgs {
 }
 
 export interface ResolveDataDirInput {
+  /** 应用名：读哪两个环境变量由它定（前缀见 api-host-paths 的 envPrefix） */
+  name: string;
   args: Pick<HostArgs, 'data' | 'profile'>;
   env: Readonly<Record<string, string | undefined>>;
   /** 部署目录（安装集），必须是绝对路径：没另行指定时数据目录在它下面 */
   appDir: string;
   /** 解析命令行与环境变量里相对路径的基准：启动时的 cwd。取不到（目录已被删除）时不给，只有遇到相对路径才需要它 */
   cwd?: string;
-  /** 用户主目录：展开 `--data`、`AALIS_DATA` 开头的 `~` */
+  /** 用户主目录：展开 `--data` 与环境变量里开头的 `~` */
   userHome?: string;
 }
 
 /**
- * 数据目录的覆盖顺序：`--data` → `AALIS_DATA` → 部署目录下的 `data/`；给了 `--profile` / `AALIS_PROFILE` 时是部署目录下的
- * `data-<p>/`。数据目录不放在用户主目录下：一个部署的配置、数据与日志都在部署目录里。
- * 指定了 profile、同时又有 `--data` 或 `AALIS_DATA` 时报错，不静默忽略 profile：以为进了测试实例、实际写进主实例，
+ * 数据目录的覆盖顺序：`--data` → 环境变量 `<前缀>DATA` → 部署目录下的 `data/`；给了 `--profile` / `<前缀>PROFILE` 时是部署目录下的
+ * `data-<p>/`。前缀由应用名派生（`aalis` 的是 `AALIS_`）。数据目录不放在用户主目录下：一个部署的配置、数据与日志都在部署目录里。
+ * 指定了 profile、同时又有 `--data` 或 `<前缀>DATA` 时报错，不静默忽略 profile：以为进了测试实例、实际写进主实例，
  * 是这类配置错误最坏的后果。profile 只由这两处给，经 `--data` 选中的目录不论叫什么都没有 profile。
  */
 export function resolveDataDir(input: ResolveDataDirInput): { dir: string; profile?: string } {
-  const { args, env, appDir } = input;
-  // 部署目录是宿主代码给的值：写错了不论这次谁胜出都报，免得换一台没设环境变量的机器才暴露
+  const { name, args, env, appDir } = input;
+  // 应用名与部署目录是宿主代码给的值：写错了不论这次谁胜出都报，免得换一台没设环境变量的机器才暴露
+  if (!APP_NAME_PATTERN.test(name)) {
+    throw new HostArgsError(
+      `Invalid application name "${name}": use only lowercase letters and digits, start with a letter, and keep it within 32 characters`,
+    );
+  }
   if (!isFullyAbsolute(appDir)) throw new HostArgsError(`appDir must be an absolute path: ${appDir}`);
+  const dataEnv = `${envPrefix(name)}DATA`;
+  const profileEnv = `${envPrefix(name)}PROFILE`;
   // 环境变量设成空串（`AALIS_DATA=` 用来清掉它）视同没设
-  const explicit = args.data ?? nonEmpty(env.AALIS_DATA);
-  const profile = args.profile ?? nonEmpty(env.AALIS_PROFILE);
+  const explicit = args.data ?? nonEmpty(env[dataEnv]);
+  const profile = args.profile ?? nonEmpty(env[profileEnv]);
   if (explicit !== undefined && profile !== undefined) {
-    const dataSource = args.data !== undefined ? '--data' : 'AALIS_DATA';
-    const profileSource = args.profile !== undefined ? '--profile' : 'AALIS_PROFILE';
+    const dataSource = args.data !== undefined ? '--data' : dataEnv;
+    const profileSource = args.profile !== undefined ? '--profile' : profileEnv;
     throw new HostArgsError(`Both ${dataSource} and ${profileSource} are set; use only one of them`);
   }
   if (explicit !== undefined) return { dir: toAbsolute(explicit, input.userHome ?? homedir(), input.cwd) };
@@ -148,14 +159,19 @@ function toAbsolute(value: string, userHome: string, cwd: string | undefined): s
   return resolve(cwd, value);
 }
 
-/** 由数据目录与安装集派生全部路径（数据目录布局见计划书「数据目录布局」）。 */
-export function derivePaths(data: string, app: string, profile?: string): HostPaths {
+/** 由数据目录、安装集与应用名派生全部路径（数据目录布局见计划书「数据目录布局」）。 */
+export function derivePaths(
+  data: string,
+  app: string,
+  { name, profile }: { name: string; profile?: string },
+): HostPaths {
   // 冻结：同一个对象交给每个插件，任何一处改了它（例如改 app）都会把别的插件的装卸目录一起带偏
   return Object.freeze({
+    name,
     data,
     ...(profile !== undefined ? { profile } : {}),
     app,
-    config: join(data, CONFIG_FILE),
+    config: join(data, `${name}.config.yaml`),
     secrets: join(data, SECRETS_FILE),
     state: join(data, 'state'),
     logs: join(data, 'logs'),

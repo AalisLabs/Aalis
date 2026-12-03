@@ -74,7 +74,9 @@ describe('plugin-storage-local roots 配置', () => {
       apps.push(app);
       const real = realpathSync(home);
       const workspace = join(real, 'zz-workspace');
-      app.bind({ provide }).provide.use(hostPaths, { ...derivePaths(real, real), workspace }, { exclusive: true });
+      app
+        .bind({ provide })
+        .provide.use(hostPaths, { ...derivePaths(real, real, { name: 'aalis' }), workspace }, { exclusive: true });
       await app.plugin(storageLocal, config);
       return { local: app.bind({ storage }).storage.use, workspace, real };
     }

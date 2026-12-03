@@ -5,8 +5,7 @@ import { resolve } from 'node:path';
 import type { AalisConfig } from '@aalis/api-host-config';
 import type { HostRestart, RestartRollback } from '@aalis/api-host-restart';
 import { declaresPlugin } from '@aalis/api-plugin-source';
-import type { App } from '@aalis/core';
-import { DefaultLogger } from '@aalis/core';
+import type { App, Logger } from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
 import { CORE_TOP_LEVEL_KEYS, type ConfigProvider, type SecretProvider } from './config-store.js';
@@ -65,7 +64,8 @@ interface FsYamlConfigProviderResult {
 }
 
 /**
- * 创建一个基于 YAML 文件的 ConfigProvider。`absPath` 是配置文件的绝对路径（startAalis 传数据目录里的 aalis.config.yaml）。
+ * 创建一个基于 YAML 文件的 ConfigProvider。`absPath` 是配置文件的绝对路径（startAalis 传数据目录里的主配置文件）；读写与监听中的
+ * 告警记在 `logger` 上，走日志中枢而不是 console：文件日志只订阅日志中枢，脱终端部署下 stderr 进不了 logs/latest.log。
  *
  * - 同步读取 + 解析（值原样加载，不做任何替换）；文件不存在时告警并以内存默认配置启动
  * - `save()` 原子写回；写前比对盘上内容，有尚未生效的外部修改时拒写（抛 `ConfigSaveRefusedError`，只带路径）
@@ -73,10 +73,8 @@ interface FsYamlConfigProviderResult {
  *
  * 读写与监听的细节见 {@link openYamlFile}，与密钥文件共用。
  */
-export function createFsYamlConfigProvider(absPath: string): FsYamlConfigProviderResult {
+export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsYamlConfigProviderResult {
   assertAbsolute('Config file path', absPath);
-  // 走 LogHub 而非 console：file logger 只订阅 LogHub，脱终端部署下 stderr 进不了 logs/latest.log
-  const logger = new DefaultLogger('aalis:config');
   const file = openYamlFile<AalisConfig>(absPath, {
     label: t('configFile'),
     logger,
@@ -102,11 +100,11 @@ interface FsSecretsProviderResult {
  * 另有三处不同：文件不存在时按空映射处理、不告警（第一次保存时建出）；运行中改成空文件或只剩注释时按空映射处理；
  * 原子写的临时文件一律以 0600 创建，不沿用原文件的权限位。
  */
-export function createFsSecretsProvider(absPath: string): FsSecretsProviderResult {
+export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecretsProviderResult {
   assertAbsolute('Secrets file path', absPath);
   const file = openYamlFile<Record<string, unknown>>(absPath, {
     label: t('secretsFile'),
-    logger: new DefaultLogger('aalis:secrets'),
+    logger,
     serialize: values => stringifyYaml(values, { lineWidth: 0 }),
     missing: () => ({}),
     mode: 0o600,
@@ -128,12 +126,9 @@ export function createFsSecretsProvider(absPath: string): FsSecretsProviderResul
  */
 export function createFsPluginLoader(rootDir: string): PluginLoader {
   assertAbsolute('Packages directory', rootDir);
-  // 死门信号与 node_modules 加载器同一套（本仓自托管入口走的正是本加载器，
-  // 只在一边出声等于对自己的部署失聪）。
-  const loaderLogger = new DefaultLogger('aalis:loader');
 
   return {
-    async discover(): Promise<PluginDescriptor[]> {
+    async discover(logger): Promise<PluginDescriptor[]> {
       let entries: string[];
       try {
         const dirents = await readdir(rootDir, { withFileTypes: true });
@@ -151,20 +146,21 @@ export function createFsPluginLoader(rootDir: string): PluginLoader {
         } catch {
           continue;
         }
-        // 与 node_modules 加载器同一标准：纯 aalis-plugin 关键词正向门，入口按 import() 的规则解析
+        // 与 node_modules 加载器同一标准：纯 aalis-plugin 关键词正向门，入口按 import() 的规则解析；
+        // 死门信号也是同一套（本仓自托管入口走的正是本加载器，只在一边出声等于对自己的部署失聪）
         if (!declaresPlugin(pkgJson)) {
-          warnLikelyPluginMissingKeyword(loaderLogger, entry, pkgJson);
+          warnLikelyPluginMissingKeyword(logger, entry, pkgJson);
           continue;
         }
         const dir = resolve(rootDir, entry);
-        const source = pluginEntry(loaderLogger, entry, dir, pkgJson);
+        const source = pluginEntry(logger, entry, dir, pkgJson);
         if (source) discovered.push({ name: pkgJson.name as string, source, manifest: pkgJson, metadata: { dir } });
       }
       return discovered;
     },
 
-    load: desc => importPluginDefinition(desc, HOST_CORE_DIR, loaderLogger, false),
-    reload: desc => importPluginDefinition(desc, HOST_CORE_DIR, loaderLogger, true),
+    load: (desc, logger) => importPluginDefinition(desc, HOST_CORE_DIR, logger, false),
+    reload: (desc, logger) => importPluginDefinition(desc, HOST_CORE_DIR, logger, true),
   };
 }
 
@@ -221,6 +217,8 @@ export function isRestartRollback(v: unknown): v is RestartRollback {
 }
 
 export interface RespawnOptions {
+  /** 应用名：打到终端的提示以 `[<应用名>]` 打头 */
+  name: string;
   /** 安装集目录：开发模式（.ts 入口）在这里找本地 tsx */
   appDir: string;
   /** 新进程的 cwd：启动时的 cwd，命令行里相对的 --data 才能解析到同一处 */
@@ -298,30 +296,31 @@ export const SERVICE_RESTART_EXIT_CODE = 75;
  * 清理、「已停止」）才进得了 latest.log。`signal` 同 {@link RespawnOptions.signal}：退出之前 abort 了就不以这个退出码抢先退出。
  */
 export function createServiceRestartStrategy(
-  hooks: Pick<RespawnOptions, 'signal' | 'beforeExit'> = {},
+  hooks: Pick<RespawnOptions, 'name' | 'signal' | 'beforeExit'>,
 ): RestartStrategy {
+  const tag = `[${hooks.name}]`;
   let restarting = false;
   return {
     async restart({ stop, rollback }) {
       if (restarting) {
-        console.error('[aalis] A restart is already in progress; ignoring this request.');
+        console.error(`${tag} A restart is already in progress; ignoring this request.`);
         return;
       }
       restarting = true;
       if (isRestartRollback(rollback)) {
         console.error(
-          `[aalis] Running as a service, so the service manager handles the restart; if the new version fails to start, it is not rolled back automatically (${rollback.reason}).`,
+          `${tag} Running as a service, so the service manager handles the restart; if the new version fails to start, it is not rolled back automatically (${rollback.reason}).`,
         );
       }
       try {
         await stop();
       } catch (err) {
-        console.error('[aalis] Error while stopping the app; restarting anyway:', err);
+        console.error(`${tag} Error while stopping the app; restarting anyway:`, err);
       }
       try {
         await hooks.beforeExit?.();
       } catch (err) {
-        console.error('[aalis] Error in the pre-exit step; restarting anyway:', err);
+        console.error(`${tag} Error in the pre-exit step; restarting anyway:`, err);
       }
       // 最后一个 await 之后才看：停机途中与等收尾期间 abort 的都算数
       if (hooks.signal?.aborted) return;
@@ -359,6 +358,7 @@ export function createServiceRestartStrategy(
  */
 export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrategy {
   const readyTimeoutMs = opts.readyTimeoutMs ?? 30_000;
+  const tag = `[${opts.name}]`;
   let restarting = false;
 
   function spawnChild(withIpc: boolean, env = opts.env): ReturnType<typeof spawn> {
@@ -374,7 +374,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
   return {
     async restart({ stop, rollback }) {
       if (restarting) {
-        console.error('[aalis] A restart is already in progress; ignoring this request.');
+        console.error(`${tag} A restart is already in progress; ignoring this request.`);
         return;
       }
       restarting = true;
@@ -385,17 +385,17 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
         stopped = await stop();
       } catch (err) {
         // 无法完全停止也要往下走：僵尸态比一次不完全的重启更糟。
-        console.error('[aalis] Error while stopping the app; restarting anyway:', err);
+        console.error(`${tag} Error while stopping the app; restarting anyway:`, err);
       }
       if (!stopped) {
         await opts.beforeExit?.().catch(err => {
-          console.error('[aalis] Error in the pre-exit step; restarting anyway:', err);
+          console.error(`${tag} Error in the pre-exit step; restarting anyway:`, err);
         });
       }
       const interrupted = (): void => {
         if (isRestartRollback(rollback)) {
           console.error(
-            `[aalis] Restart interrupted by a shutdown; the update stays in place and is not rolled back automatically (${rollback.reason}).`,
+            `${tag} Restart interrupted by a shutdown; the update stays in place and is not rolled back automatically (${rollback.reason}).`,
           );
         }
       };
@@ -404,7 +404,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       if (!stopped) {
         if (isRestartRollback(rollback)) {
           console.error(
-            `[aalis] The app did not finish stopping, so this process exits without waiting for the new one; if the new version fails to start, it is not rolled back automatically (${rollback.reason}).`,
+            `${tag} The app did not finish stopping, so this process exits without waiting for the new one; if the new version fails to start, it is not rolled back automatically (${rollback.reason}).`,
           );
         }
         spawnChild(false, opts.unstoppedEnv ?? {}).unref();
@@ -448,11 +448,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       // ── 新进程在就绪前夭折 ──
       if (!isRestartRollback(rollback)) {
         console.error(
-          '[aalis] Restart failed: the new process did not start, and this restart carries no rollback information. See the log above.',
+          `${tag} Restart failed: the new process did not start, and this restart carries no rollback information. See the log above.`,
         );
         process.exit(1);
       }
-      console.error(`[aalis] The new process did not start; rolling back (${rollback.reason})…`);
+      console.error(`${tag} The new process did not start; rolling back (${rollback.reason})…`);
       // 任一还原失败就不再往下走：部分还原后跑 postRestore 会在「package.json 已回退、
       // lockfile 未回退」的混合树上安装，比不回滚更糟。此时把原始内容打进日志——
       // 它是盘外仅存的一份，用户据此可手工恢复。
@@ -464,17 +464,17 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
           else writeFileSync(f.path, f.content);
         } catch (err) {
           failed.push(f.path);
-          console.error(`[aalis] Rollback could not ${f.deleteIfEmpty ? 'delete' : 'write'} ${f.path}:`, err);
+          console.error(`${tag} Rollback could not ${f.deleteIfEmpty ? 'delete' : 'write'} ${f.path}:`, err);
           if (!f.deleteIfEmpty) {
             console.error(
-              `[aalis] The content of this file before the update follows; restore it by hand:\n${f.content}`,
+              `${tag} The content of this file before the update follows; restore it by hand:\n${f.content}`,
             );
           }
         }
       }
       if (failed.length > 0) {
         console.error(
-          `[aalis] Rollback incomplete (files not restored: ${failed.length}); skipped reinstalling so the project is not left in a mixed state.`,
+          `${tag} Rollback incomplete (files not restored: ${failed.length}); skipped reinstalling so the project is not left in a mixed state.`,
         );
         process.exit(1);
       }
@@ -490,23 +490,23 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
           const p = spawn(cmd, args, { cwd, stdio: 'inherit' });
           p.on('exit', c => r(c));
           p.on('error', err => {
-            console.error('[aalis] The rollback command could not run:', err);
+            console.error(`${tag} The rollback command could not run:`, err);
             r(-1);
           });
         });
         if (code !== 0) {
           console.error(
-            `[aalis] Rollback incomplete: reinstalling dependencies failed (${cmd} exited with code ${code}).\n` +
-              '[aalis] The files were restored, but node_modules still holds the updated versions: the project declares the old versions while the new ones are installed.\n' +
-              `[aalis] Once online, run by hand: ${[cmd, ...args].join(' ')} (cwd: ${cwd})\n` +
-              '[aalis] The old version was not started again: it would load the new code and likely keep crashing.',
+            `${tag} Rollback incomplete: reinstalling dependencies failed (${cmd} exited with code ${code}).\n` +
+              `${tag} The files were restored, but node_modules still holds the updated versions: the project declares the old versions while the new ones are installed.\n` +
+              `${tag} Once online, run by hand: ${[cmd, ...args].join(' ')} (cwd: ${cwd})\n` +
+              `${tag} The old version was not started again: it would load the new code and likely keep crashing.`,
           );
           process.exit(1);
         }
       }
       const revived = spawnChild(false);
       revived.unref();
-      console.error('[aalis] Rolled back and started the old version again.');
+      console.error(`${tag} Rolled back and started the old version again.`);
       process.exit(1);
     },
   };

@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DefaultLogger } from '@aalis/core';
 import { afterEach, expect, it } from 'vitest';
 import { App, definePlugin, type Logger } from '../../packages/core/src/index.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
@@ -34,7 +35,7 @@ it('热重载里配置同步补回的默认值随这次读入落盘，保存不�
     error() {},
     child: () => logger,
   };
-  const { config, provider } = createFsYamlConfigProvider(path);
+  const { config, provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
   const store = createConfigStore(config, provider);
   const app = new App({ logger });
   apps.push(app);
