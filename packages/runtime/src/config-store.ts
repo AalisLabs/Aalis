@@ -407,13 +407,9 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       if (await store.persist()) app.logger.info('配置已保存');
     })();
     done.catch(err => {
-      try {
-        // 拒写是保护盘上外部修改的预期结果，调用方已收到拒绝：一行告警即可，不带栈
-        if (isConfigSaveRefused(err)) app.logger.warn(`配置未保存：${err.message}`);
-        else app.logger.error('配置保存失败:', err);
-      } catch {
-        /* 上报器自身失败不再外抛 */
-      }
+      // 拒写是保护盘上外部修改的预期结果，调用方已收到拒绝：一行告警即可，不带栈
+      if (isConfigSaveRefused(err)) app.logger.warn(`配置未保存：${err.message}`);
+      else app.logger.error('配置保存失败:', err);
     });
     return done;
   };

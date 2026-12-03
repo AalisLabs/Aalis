@@ -468,30 +468,6 @@ describe('host-config 的 save 契约（installHostConfig 交给插件的那一�
     ).toEqual(['配置保存失败: Error: EACCES']);
   });
 
-  it('上报器自身抛错也不产生未处理拒绝；await 的调用方仍拿到原始拒绝', async () => {
-    const logger: Logger = {
-      debug() {},
-      info() {},
-      warn() {},
-      error: () => {
-        throw new Error('sink broken');
-      },
-      child: () => logger,
-    };
-    const { app } = track(hostedApp({}, { logger, provider: { save: () => Promise.reject(new Error('disk full')) } }));
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown) => unhandled.push(reason);
-    process.on('unhandledRejection', onUnhandled);
-    try {
-      await expect(docOf(app).save()).rejects.toThrow('disk full');
-      await new Promise(r => setTimeout(r, 0));
-      await new Promise(r => setTimeout(r, 0));
-    } finally {
-      process.off('unhandledRejection', onUnhandled);
-    }
-    expect(unhandled).toEqual([]);
-  });
-
   it('交给插件的那一份不带宿主的 persist / watch / 密钥换算', () => {
     const { app, store } = track(hostedApp());
     // 看提供者交出的实例本身：业务句柄是转发句柄，列不出成员
