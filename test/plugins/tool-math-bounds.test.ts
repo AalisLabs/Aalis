@@ -206,10 +206,12 @@ describe('math_number_theory 在入口限规模', () => {
 // ════════════════════════════════════════════════════════════
 // 入口以内的数都算得完、结果精确：质数判定与因数分解用 Miller–Rabin 与 Pollard rho，第 n 个素数与区间素数用筛法；阶乘、
 // 组合数、排列数、最小公倍数、模逆元用整数运算，前四种交回十进制字符串，超过 Number.MAX_VALUE 的回错误。
-// 时限与 vitest 的用例时限相同，只拦退回慢算法、一直算下去的情形，不按耗时断言（同步循环占住事件循环，用例的时限打断不了）。
+// 调用都经 callWithin 限时（同步循环占住事件循环，用例自己的时限打断不了）。一般的时限与 vitest 的用例时限相同，只拦一直算下去
+// 的情形；接近 2^53 的单个数运算与第 100000 个素数另给 QUICK_LIMIT：现在都只要几毫秒，退回逐个试除时要半秒到几秒。
 // ════════════════════════════════════════════════════════════
 
 const LIMIT = 30_000;
+const QUICK_LIMIT = 200;
 /** 安全整数以内最大的素数 */
 const MAX_SAFE_PRIME = 9007199254740881;
 
@@ -267,31 +269,32 @@ function referenceIsPrime(n: number): boolean {
 describe('math_number_theory 在入口以内算得完、结果精确', () => {
   const tool = numberTheory();
   const call = (args: Record<string, unknown>) => callWithin(LIMIT, tool, args);
+  const quick = (args: Record<string, unknown>) => callWithin(QUICK_LIMIT, tool, args);
 
-  it('入口上限附近的素数：判定、分解、欧拉函数、因数列表、完全数', async () => {
+  it('入口上限附近的素数：判定、分解、欧拉函数、因数列表、完全数，都很快算完', async () => {
     const p = MAX_SAFE_PRIME;
-    expect(await call({ operation: 'is_prime', n: p })).toEqual({ n: p, isPrime: true });
-    expect(await call({ operation: 'prime_factors', n: p })).toEqual({ n: p, factors: [{ factor: p, count: 1 }] });
-    expect(await call({ operation: 'euler_totient', n: p })).toEqual({ n: p, totient: p - 1 });
-    expect(await call({ operation: 'divisors', n: p })).toEqual({ n: p, divisors: [1, p] });
-    expect(await call({ operation: 'is_perfect', n: p })).toEqual({ n: p, isPerfect: false });
+    expect(await quick({ operation: 'is_prime', n: p })).toEqual({ n: p, isPrime: true });
+    expect(await quick({ operation: 'prime_factors', n: p })).toEqual({ n: p, factors: [{ factor: p, count: 1 }] });
+    expect(await quick({ operation: 'euler_totient', n: p })).toEqual({ n: p, totient: p - 1 });
+    expect(await quick({ operation: 'divisors', n: p })).toEqual({ n: p, divisors: [1, p] });
+    expect(await quick({ operation: 'is_perfect', n: p })).toEqual({ n: p, isPerfect: false });
     const max = Number.MAX_SAFE_INTEGER;
-    expect(await call({ operation: 'is_perfect', n: max })).toEqual({ n: max, isPerfect: false });
+    expect(await quick({ operation: 'is_perfect', n: max })).toEqual({ n: max, isPerfect: false });
   });
 
-  it('两个接近 √(2^53) 的素数之积', async () => {
+  it('两个接近 √(2^53) 的素数之积，都很快算完', async () => {
     const [p, q] = [94906247, 94906249];
     const n = p * q;
-    expect(await call({ operation: 'is_prime', n })).toEqual({ n, isPrime: false });
-    expect(await call({ operation: 'prime_factors', n })).toEqual({
+    expect(await quick({ operation: 'is_prime', n })).toEqual({ n, isPrime: false });
+    expect(await quick({ operation: 'prime_factors', n })).toEqual({
       n,
       factors: [
         { factor: p, count: 1 },
         { factor: q, count: 1 },
       ],
     });
-    expect(await call({ operation: 'euler_totient', n })).toEqual({ n, totient: (p - 1) * (q - 1) });
-    expect(await call({ operation: 'divisors', n })).toEqual({ n, divisors: [1, p, q, n] });
+    expect(await quick({ operation: 'euler_totient', n })).toEqual({ n, totient: (p - 1) * (q - 1) });
+    expect(await quick({ operation: 'divisors', n })).toEqual({ n, divisors: [1, p, q, n] });
   });
 
   it('有小因子的大数照常', async () => {
@@ -344,13 +347,13 @@ describe('math_number_theory 在入口以内算得完、结果精确', () => {
     }
   });
 
-  it('第 n 个素数：小的 n 与逐个试除相同，大的照常', async () => {
+  it('第 n 个素数：小的 n 与逐个试除相同，大的照常，第 100000 个很快算完', async () => {
     const primes = range(2, 2000).filter(trialIsPrime);
     for (let n = 1; n <= 300; n++) {
       expect(await call({ operation: 'nth_prime', n })).toEqual({ n, prime: primes[n - 1] });
     }
     expect(await call({ operation: 'nth_prime', n: 78498 })).toEqual({ n: 78498, prime: 999983 });
-    expect(await call({ operation: 'nth_prime', n: 100000 })).toEqual({ n: 100000, prime: 1299709 });
+    expect(await quick({ operation: 'nth_prime', n: 100000 })).toEqual({ n: 100000, prime: 1299709 });
   });
 
   it.each([
@@ -359,6 +362,9 @@ describe('math_number_theory 在入口以内算得完、结果精确', () => {
     [2, 2],
     [4, 4],
     [97, 97],
+    // 区间以奇素数的平方结尾：筛用的素数要取到 √end，少取一个就划不掉它
+    [9, 9],
+    [25, 25],
     // 区间里有 √end 以内素数的平方
     [10007 ** 2 - 300, 10007 ** 2 + 300],
     [1e9 - 2000, 1e9 + 2000],
