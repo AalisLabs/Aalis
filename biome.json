@@ -85,7 +85,8 @@
         "packages/util-chromium/src/install.ts",
         "packages/create-aalis-plugin/src/**",
         "packages/create-aalis/src/**",
-        "packages/runtime/src/**"
+        "packages/runtime/src/**",
+        "packages/cli/src/**"
       ],
       "linter": {
         "rules": {
