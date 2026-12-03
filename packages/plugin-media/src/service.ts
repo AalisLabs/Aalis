@@ -75,12 +75,6 @@ type ImageDescriber = MediaProcessor & Required<Pick<MediaProcessor, 'describe'>
 /** processVideo 的结果：识别出的文字，或写进描述位的失败说明（失败不进描述缓存，下次照样重试） */
 type VideoResult = { text: string } | { failure: string };
 
-/**
- * 一条消息的识别记在消息对象上，键是这个符号：展开拷贝（`{ ...msg }`）带着它，结构化克隆与 JSON 拷贝不带。同一条消息的原对象与
- * 它的展开拷贝据此共用一次识别（见 processMessage）
- */
-const RECOGNITION = Symbol('aalis.media.recognition');
-
 /** 一条消息的那一次识别 */
 interface Recognition {
   /** 识别落定：交出报告与把结果写回一个消息对象的那一步；处理出错时拒绝 */
@@ -95,7 +89,8 @@ interface Recognition {
   over: boolean;
 }
 
-type Recognizing = IncomingMessage & { [RECOGNITION]?: Recognition };
+/** 记着识别的消息对象：键是服务实例各自的符号（见 MediaServiceImpl 的 recognitionKey） */
+type Recognizing = IncomingMessage & Record<symbol, Recognition | undefined>;
 
 /**
  * 图片附件写进描述位的形态：带落盘的引用，没有引用的（落盘失败、正文里已有这个引用）加「[图片描述]」。抽帧识别的动图与
@@ -210,6 +205,12 @@ export class MediaServiceImpl implements MediaService {
   private llmCache: { processors: MediaProcessor[]; signature: string } | null = null;
 
   private readonly logger: Logger;
+  /**
+   * 一条消息的识别记在消息对象上，键是这个实例的符号：展开拷贝（`{ ...msg }`）带着它，结构化克隆与 JSON 拷贝不带。同一条消息的
+   * 原对象与它的展开拷贝据此在同一个实例里共用一次识别（见 processMessage）。每个实例一个键：改配置、重载换了实例时，旧实例
+   * 停用中止了的在途识别不算这条消息的结果，新实例照常识别
+   */
+  private readonly recognitionKey = Symbol('aalis.media.recognition');
 
   constructor(
     private readonly caps: MediaServiceCaps,
@@ -427,13 +428,15 @@ export class MediaServiceImpl implements MediaService {
   }
 
   /**
-   * 同一条消息只处理一次：记号挂在第一次交来的消息对象上，展开拷贝带着它，一到就记下时开始的识别，判定、输入阶段的中间件与归档拿
-   * 原对象或它的展开拷贝再调时拿到同一次处理（进行中则等它），不重复识别，结果写回各自交来的那个对象。成败都不重来。处理完发一次
+   * 同一条消息在一个实例里只处理一次：记号挂在第一次交来的消息对象上，展开拷贝带着它，一到就记下时开始的识别，判定、输入阶段的
+   * 中间件与归档拿原对象或它的展开拷贝再调时拿到同一次处理（进行中则等它），不重复识别，结果写回各自交来的那个对象。成败都不重来；
+   * 换了实例的照常识别（见 recognitionKey）。处理完发一次
    * media:processed；处理出错（被拒）时在这里记一条告警，各调用方拿到同一次拒绝、接住即可，不各记一条。带 options.turn 的是等它的
    * 一轮：这一轮要等的识别还在等模型时，在调用方的异步上下文里报一步（见 reportIn）
    */
   processMessage(msg: IncomingMessage, options?: ProcessMessageOptions): Promise<MediaProcessReport> {
-    const recognition = (msg as Recognizing)[RECOGNITION] ?? this.recognize(msg);
+    const marked = msg as Recognizing;
+    const recognition = marked[this.recognitionKey] ?? this.recognize(marked);
     if (options?.turn) this.reportIn(recognition, msg.sessionId, options.turn);
     let settled = recognition.copies.get(msg);
     if (!settled) {
@@ -458,7 +461,7 @@ export class MediaServiceImpl implements MediaService {
     const done = this.recognizeMessage(msg, state, waited);
     done.catch(err => this.logger.warn(`附件识别出错${arrivalTag(msg)}（session=${msg.sessionId}）:`, err));
     const recognition = Object.assign(state, { done });
-    msg[RECOGNITION] = recognition;
+    msg[this.recognitionKey] = recognition;
     return recognition;
   }
 
