@@ -102,6 +102,19 @@ describe('存档不往删过的会话里写', () => {
     expect(s.replied).toEqual([KEPT]);
   });
 
+  it('一到就记下之后会话删了、被判定吞掉：补成最终样子时按时间戳改不到，也不在原位置另记，不发入站已归档', async () => {
+    const s = await setup();
+    const arrived = incoming(KEPT, '<吞>');
+    await s.archive.recordArrival(arrived);
+    expect(arrived.recordedAt).toBeDefined();
+    // 删会话：从开始删除那一步起算删过，删除的清理清掉它的消息历史；之后判定吞掉这一句，交给存档补成最终的样子
+    s.retired.add(KEPT);
+    await s.host.memory.use.clearSession(KEPT);
+    expect(await s.archive.archiveIncoming(arrived)).toBeUndefined();
+    expect(await s.history(KEPT)).toEqual([]);
+    expect(s.archived).toEqual([]);
+  });
+
   it('她发的网址图片：删过的会话不记，也不在后台识图补描述', async () => {
     const s = await setup();
     s.retired.add(GONE);
