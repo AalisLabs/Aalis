@@ -53,6 +53,7 @@ export default defineLocale<Source>()({
   installedLoaded: 'Installed and loaded: {target}',
   installedNotLoaded:
     'Installed into {where}, but although it declares itself a plugin it was not loaded; check its keywords, its entry export, and that the name in its definition matches the package name',
+  installedLoadFailed: 'Installed into {where}, but it did not load: {reason}',
   installedNameTakenByHost:
     'Installed {target}, but the host has already registered a plugin of the same name directly, so this package was not loaded',
   installedNonPlugin: 'Installed {target} (not a plugin package, so it does not appear in the plugin list)',
@@ -74,6 +75,8 @@ export default defineLocale<Source>()({
   updatedReloaded: 'Updated {specs, list}; the new code is in use without a restart',
   updatedRestartUnavailable:
     'Updated {specs, list}, but the app cannot restart itself ({error}); restart it by hand for the update to take effect',
+  uninstallNotInstalled:
+    '{name} is not a package in the install set but a plugin the host loads from elsewhere (such as one she wrote in self/plugins in the data directory), so uninstalling does not apply: delete its folder to remove it',
   noPackageJson:
     'Cannot read the package.json of {name}, so the market cannot tell what it is and will not uninstall it; if you are sure, run npm uninstall {name} in the project directory and restart',
   lifeline:

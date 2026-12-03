@@ -110,6 +110,7 @@ describe('包管理自己的失败原因按全局层的语言', () => {
       readText: async path => (path in files ? JSON.stringify(files[path]) : undefined),
       rescanPlugins: async () => [],
       loaded: () => false,
+      loadFailure: () => undefined,
       isPluginRegistered: () => false,
       pluginStatus: () => [],
       services: { names: () => [], inspect: () => [] },

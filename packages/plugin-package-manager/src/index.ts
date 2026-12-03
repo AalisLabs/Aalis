@@ -254,6 +254,7 @@ function createService(caps: Caps): PackageManagerService {
     rescanPlugins: async () => (await (caps.source.present ? caps.source.use.rescan() : undefined)) ?? [],
     // 宿主不提供插件来源时没有经它登记的插件：已登记的同名插件一律不是这次装的包
     loaded: name => caps.source.present && caps.source.use.loaded(name),
+    loadFailure: name => (caps.source.present ? caps.source.use.loadFailure(name) : undefined),
     reloadPlugin: async name => (caps.source.present ? await caps.source.use.reload?.(name) : undefined) ?? false,
     // 与发现驱动跳过声明了已登记插件名的包同一判据：看主实例
     isPluginRegistered: name => caps.plugins.use.getPlugin(name) !== undefined,
@@ -335,6 +336,8 @@ export interface PackageManagerDeps {
    * 插件名即包名，传入的就是 npm 包名。
    */
   loaded(name: string): boolean;
+  /** 名为 name 的包上一次导入没成的原因（插件来源的 `loadFailure`）；宿主不提供插件来源、或没记下原因时为 undefined */
+  loadFailure(name: string): string | undefined;
   /**
    * 经插件来源的 reload 让名为 name 的包在册的各实例换上新代码，全部换上为 true；宿主不提供插件来源或不能重新导入代码时为
    * false
@@ -875,7 +878,11 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     if (!declaresPlugin(meta)) return { ok: true, message: t('installedNonPlugin', { target }) };
     if (deps.isPluginRegistered(target)) return { ok: false, message: t('installedNameTakenByHost', { target }) };
     if (!scanned) return { ok: true, message: t('installedNotWaited', { target }) };
-    return { ok: false, message: t('installedNotLoaded', { where }) };
+    const reason = deps.loadFailure(target);
+    return {
+      ok: false,
+      message: reason === undefined ? t('installedNotLoaded', { where }) : t('installedLoadFailed', { where, reason }),
+    };
   }
 
   /**
@@ -1182,6 +1189,8 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     const root = deps.projectRoot();
     const meta = await readJson(`${root}/node_modules/${pluginName}/package.json`);
     if (!meta) {
+      // 不在安装集里却已加载上的，是插件来源从别处加载的（如数据目录 self/plugins 里她写的）：没有包可卸
+      if (deps.loaded(pluginName)) return { ok: false, message: t('uninstallNotInstalled', { name: pluginName }) };
       return { ok: false, message: t('noPackageJson', { name: pluginName }) };
     }
 

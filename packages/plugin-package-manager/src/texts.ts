@@ -48,6 +48,7 @@ const SOURCE = {
   installedLoaded: '已安装并加载：{target}',
   installedNotLoaded:
     '已装到 {where}，但它声明为插件却未被加载——请检查其 keywords、入口导出，以及定义的 name 是否与包名相同',
+  installedLoadFailed: '已装到 {where}，但没加载上：{reason}',
   installedNameTakenByHost: '已安装 {target}，但宿主已直接登记了同名的插件，这个包未加载',
   installedNonPlugin: '已安装 {target}（非插件包，不进入插件列表）',
   workspaceInstall: '根依赖含 workspace: 协议，拒绝在此运行 npm install（会写出 package-lock.json 并搅坏 pnpm 工作区）',
@@ -64,6 +65,8 @@ const SOURCE = {
   updated: '已更新 {specs, list}，正在重启…',
   updatedReloaded: '已更新 {specs, list}，已换上新代码，不用重启',
   updatedRestartUnavailable: '已更新 {specs, list}，但应用无法自己重启（{error}），手动重启后生效',
+  uninstallNotInstalled:
+    '{name} 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
   noPackageJson:
     '读不到 {name} 的 package.json，无法确认它是什么，市场不卸；确认要卸就在项目目录执行 npm uninstall {name} 后重启',
   lifeline:

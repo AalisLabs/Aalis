@@ -183,6 +183,7 @@ function makeHarness(
     // 默认认为目标已就位（多数用例走成功路径）；需要测失败态的用例显式传 registered: []
     isPluginRegistered: name => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name),
     loaded: name => (opts.registered ?? ['@scope/foo', 'foo', '@scope/ui']).includes(name),
+    loadFailure: () => undefined,
     pluginStatus: () => [],
     services: { names: () => [], inspect: () => [] },
     declaredProvides: () => [],
@@ -1431,14 +1432,25 @@ describe('uninstall', () => {
     expect(toSource(r.message)).toContain('剪枝');
   });
 
-  it('读不到目标 package.json → 拒绝（无从确认它是什么就不动）', async () => {
-    const h = makeHarness({ text: { [rootPkgPath]: '{"dependencies":{"@scope/foo":"^1.0.0"}}' } });
+  it('读不到目标 package.json、也没有加载上 → 拒绝（无从确认它是什么就不动）', async () => {
+    const h = makeHarness({ text: { [rootPkgPath]: '{"dependencies":{"@scope/foo":"^1.0.0"}}' }, registered: [] });
     const r = await createPackageManager(h.deps).uninstall('@scope/foo');
     expect(r.ok).toBe(false);
     // 市场无法卸载时给出手动的路
     expect(toSource(r.message)).toBe(
       '读不到 @scope/foo 的 package.json，无法确认它是什么，市场不卸；确认要卸就在项目目录执行 npm uninstall @scope/foo 后重启',
     );
+    expect(h.execCalls.some(c => c.cmd === 'npm')).toBe(false);
+  });
+
+  it('宿主从安装集之外加载的插件（不在 node_modules 里却已加载上）→ 卸载不适用，回执写明怎么卸下', async () => {
+    const h = makeHarness({ text: { [rootPkgPath]: '{"dependencies":{}}' }, registered: ['zz-self'] });
+    const r = await createPackageManager(h.deps).uninstall('zz-self');
+    expect(toSource(r)).toEqual({
+      ok: false,
+      message:
+        'zz-self 不是装在安装集里的包，是宿主从别处加载的插件（如数据目录 self/plugins 里她写的），卸载不适用：要卸下就删掉它的文件夹',
+    });
     expect(h.execCalls.some(c => c.cmd === 'npm')).toBe(false);
   });
 
@@ -1856,7 +1868,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         rescan: () => discovery.rescan(),
         loaded: name => discovery.loaded(name),
         declaredProvides: name => discovery.declaredProvides(name),
-        loadFailure: () => undefined,
+        loadFailure: name => discovery.loadFailure(name),
       });
       host.provide.use(defineService<object>('process'), {
         readExternalFile: async (abs: string) => readFileSync(abs),
@@ -1877,8 +1889,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       place('zz-pm-claimant', 'zz-pm-holder');
       expect(toSource(await svc.install('zz-pm-claimant'))).toEqual({
         ok: false,
-        message:
-          '已装到 node_modules，但它声明为插件却未被加载——请检查其 keywords、入口导出，以及定义的 name 是否与包名相同',
+        message: '已装到 node_modules，但没加载上：定义的 name 是 "zz-pm-holder"，与包名不同',
       });
       place('zz-pm-hosted', 'zz-pm-hosted');
       expect(toSource(await svc.install('zz-pm-hosted'))).toEqual({
