@@ -4,6 +4,7 @@
 // platform 范围：跨平台一个 tick，挑"最久未联系"的 session 主动开聊。
 // 参数不在这里存：每次排定时器与每个 tick 都按会话现读（platform 范围的开关与间隔取全局层），改了下一次起生效。
 // 到点时本插件不是生效的触发插件（trigger 服务胜者）就不开口：不注入，也不记为 bot 开口。
+// 受众只有 owner 的会话两档都不开口，它的状态随之删掉。
 
 import type { FlowControlService } from '@aalis/api-flow-control';
 import type { GatewayService } from '@aalis/api-gateway';
@@ -12,7 +13,7 @@ import type { IncomingMessage } from '@aalis/schema-message';
 import type { TriggerPolicyConfig, TriggerPolicySettings } from './config.js';
 import { lastActivityOf, type TriggerSessionState } from './state.js';
 
-/** 调度器用到的能力：日志、网关与流控闸门（只读当前提供者）、本插件此刻是否生效，以及按会话现读参数 */
+/** 调度器用到的能力：日志、网关与流控闸门（只读当前提供者）、本插件此刻是否生效，按会话现读参数，以及按房间类别删状态 */
 export interface IdleCaps {
   logger: Logger;
   gateway: Pick<ServiceSelection<GatewayService>, 'present' | 'use'>;
@@ -20,6 +21,8 @@ export interface IdleCaps {
   isActive(): boolean;
   /** 一个会话此刻的参数；不给会话时取全局层 */
   settingsOf(sessionId?: string, platform?: string): TriggerPolicySettings;
+  /** 会话的受众只有 owner（房间类别 owner-only）时清掉它的定时器、删掉它的状态，交回 true：不往里注入 */
+  dropIfOwnerOnly(sessionId: string): boolean;
 }
 
 const DEFAULT_PROMPT =
@@ -74,6 +77,8 @@ export function scheduleSessionIdle(
 
   state.idleTimer = setTimeout(async () => {
     try {
+      // 受众只有 owner 的会话不注入：状态删掉，不再重排
+      if (caps.dropIfOwnerOnly(sessionId)) return;
       // 本插件不生效、或禁言期（flow 相位也会吞，这里省掉一次注入）不开口：跳过本次并按原退避重排
       const skip = !caps.isActive()
         ? '触发策略未生效'
@@ -164,6 +169,8 @@ export class PlatformIdleScheduler {
     const flow = this.caps.flowControl.present ? this.caps.flowControl.use : undefined;
     let best: { sessionId: string; state: TriggerSessionState; lastActivity: number; prompt: string } | null = null;
     for (const [sid, s] of this.states) {
+      // 受众只有 owner 的会话不挑，状态当场删掉（遍历中删掉当前这一项不影响往下走）
+      if (this.caps.dropIfOwnerOnly(sid)) continue;
       // 禁言会话选了也会被 flow 相位吞掉；冷却对闲置注入只在这里把关（flow 相位对内部注入不查冷却），限速在 flow 相位（生效范围内）还会再查一次
       if (flow?.isMuted(sid) || flow?.isCoolingDown(sid) || flow?.isRateLimited(sid)) continue;
       const e = this.caps.settingsOf(sid, s.platform);

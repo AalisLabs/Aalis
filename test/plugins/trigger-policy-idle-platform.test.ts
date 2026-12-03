@@ -54,6 +54,7 @@ function setup(global: Record<string, unknown>, sessions: Record<string, Record<
     flowControl: fixedRef(service),
     isActive: () => trigger.active,
     settingsOf: sessionId => resolveTriggerPolicySettings({ ...global, ...(sessionId ? sessions[sessionId] : {}) }),
+    dropIfOwnerOnly: () => false,
   };
   return { app, caps, seen, flow, gw, trigger };
 }

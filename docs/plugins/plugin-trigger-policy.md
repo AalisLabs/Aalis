@@ -23,6 +23,7 @@ export default definePlugin({
     flowControl: optional(flowControl),
     persona: optional(persona),
     sessionManager: optional(sessionManager),
+    authority: optional(authority),
     messageArchive: optional(messageArchive),
     sessionFields: optional(sessionFields),
     document: optional(ownHostConfig),
@@ -31,7 +32,7 @@ export default definePlugin({
 });
 ```
 
-本插件向 `trigger` 服务提供自己的实例（标签「规则（计数/评分）」，优先级 0），并以 optional 声明 `trigger` 本身：经它判断自己是不是生效的触发插件，写 required 的话自己发布的那一条不算数，要另有站得住的触发插件它才起，一家都没有时它回到等待。`flow-control` 缺席时不设禁言：禁言关键词照样吞掉当条消息，但不会写入禁言期。`session-manager` 用来判从别的平台往房间里插话（入口平台与房间的出生平台不同），缺席时判不出。`session-settings` 用来按会话读生效范围与参数，缺席时取插件配置里的值。
+本插件向 `trigger` 服务提供自己的实例（标签「规则（计数/评分）」，优先级 0），并以 optional 声明 `trigger` 本身：经它判断自己是不是生效的触发插件，写 required 的话自己发布的那一条不算数，要另有站得住的触发插件它才起，一家都没有时它回到等待。`flow-control` 缺席时不设禁言：禁言关键词照样吞掉当条消息，但不会写入禁言期。`session-manager` 用来判从别的平台往房间里插话（入口平台与房间的出生平台不同），缺席时判不出。`session-manager` 与 `authority` 还用来在闲置注入之前判房间类别（与 plugin-gateway 同一判法），任一缺席时按不是 `owner-only`。`session-settings` 用来按会话读生效范围与参数，缺席时取插件配置里的值。
 
 ## 接入相位
 
@@ -39,7 +40,7 @@ export default definePlugin({
 inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flow 之前触发）
 ```
 
-房间类别为 `owner-only` 的会话（owner 自己的会话）入站不经本相位：plugin-gateway 跳过它（[结构性放行](./plugin-gateway.md#结构性放行)），生效范围怎么配都不计数、不判定、不识别禁言关键词，也不进状态表、不排闲置话题。会话在本插件建过状态之后才变成 `owner-only` 的（如 owner 先在私聊里说过话、之后才登记为 owner），已建的状态与闲置定时器留到本插件停用或重启，其间闲置话题到点照常注入，注入直达 agent。
+房间类别为 `owner-only` 的会话（owner 自己的会话）入站不经本相位：plugin-gateway 跳过它（[结构性放行](./plugin-gateway.md#结构性放行)），生效范围怎么配都不计数、不判定、不识别禁言关键词，也不进状态表、不排闲置话题。会话在本插件建过状态之后才判成 `owner-only` 的（网关判不出时进来的消息建的状态：会话管理或 `authority` 还没到位时 owner 在私聊里说过话，或 owner 先说过话、之后才登记为 owner），闲置的两档在注入之前各判一次：判成 `owner-only` 就停掉它的定时器、删掉它的状态，不注入。
 
 判定流程（记下这条、判定、清零接连做完，中间不等别的事，也不看附件、不等识别，所以放行的先后就是到的先后）：
 

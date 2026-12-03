@@ -3594,6 +3594,9 @@ importers:
 
   packages/plugin-trigger-policy:
     dependencies:
+      '@aalis/api-authority':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../api-authority
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events

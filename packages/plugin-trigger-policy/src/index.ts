@@ -1,3 +1,4 @@
+import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { flowControl } from '@aalis/api-flow-control';
 import { audienceIncludes, gateway, INBOUND_PHASE } from '@aalis/api-gateway';
@@ -5,7 +6,7 @@ import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { messageArchive } from '@aalis/api-message-archive';
 import { persona } from '@aalis/api-persona';
-import { fromElsewhere, sessionManager } from '@aalis/api-session-manager';
+import { fromElsewhere, roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import {
   archiveSwallowed,
@@ -55,9 +56,11 @@ const uses = {
   persona: optional(persona),
   // 缺席时被吞掉的消息不进档，判定照常
   messageArchive: optional(messageArchive),
-  // 判从别的平台往房间里插话（入口平台与房间的出生平台不同），认出删过、不会再回来的会话（不再给它建状态）；缺席时判不出，按消息
-  // 自身判，没有删除
+  // 判从别的平台往房间里插话（入口平台与房间的出生平台不同），认出删过、不会再回来的会话（不再给它建状态），判房间类别；缺席时判
+  // 不出，按消息自身判，没有删除，房间类别按不是 owner-only
   sessionManager: optional(sessionManager),
+  /** 判房间类别时认 owner（与网关同一判法）；缺席时没有人是 owner */
+  authority: optional(authority),
   /** 按会话读生效范围与参数；缺席时取插件配置里的值 */
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
@@ -92,7 +95,36 @@ function run(caps: Caps): void {
   provide.use(trigger, self, { label: self.label });
   const isActive = (): boolean => caps.trigger.list().find(p => p.selected)?.id === selfId;
 
-  const idleCaps: IdleCaps = { logger: logger.use, gateway: caps.gateway, flowControl, isActive, settingsOf };
+  /** 删掉会话的状态：session 档的闲置定时器停掉，platform 档也不再挑中它；在途的闲置注入回来时取不到状态，不再重排 */
+  function dropState(sessionId: string): void {
+    const s = states.get(sessionId);
+    if (!s) return;
+    clearSessionIdle(s);
+    states.delete(sessionId);
+  }
+
+  /**
+   * 房间类别是 owner-only 的会话（判法与网关相同，子会话取根会话的）删掉状态、交回 true。网关对这类会话跳过触发相位，它的状态是
+   * 网关还判不出时（会话管理或 authority 未到位）进来的消息建的；闲置的两个入口注入之前问这里
+   */
+  function dropIfOwnerOnly(sessionId: string): boolean {
+    const lookup = (id: string) => (caps.sessionManager.present ? caps.sessionManager.use.getSession(id) : undefined);
+    const isOwner = (platform: string, userId: string) =>
+      caps.authority.present && caps.authority.use.isOwner(platform, userId);
+    if (roomClass(lookup(sessionId), lookup, isOwner) !== 'owner-only') return false;
+    logger.use.debug(`[trigger] 受众只有 owner，不做闲置注入，状态已删: session=${sessionId}`);
+    dropState(sessionId);
+    return true;
+  }
+
+  const idleCaps: IdleCaps = {
+    logger: logger.use,
+    gateway: caps.gateway,
+    flowControl,
+    isActive,
+    settingsOf,
+    dropIfOwnerOnly,
+  };
   const platformIdle = new PlatformIdleScheduler(idleCaps, cfg.idleTriggerStrategy, states);
 
   /** 计数与活跃指数清零（禁言与判定放行时） */
@@ -239,13 +271,8 @@ function run(caps: Caps): void {
     rescheduleIdle(msg.sessionId);
   });
 
-  // 会话删掉时清掉它的状态：session 档的闲置定时器停掉，platform 档也不再挑中它；在途的闲置注入回来时取不到状态，不再重排
-  events.use.on('session:deleted', sessionId => {
-    const s = states.get(sessionId);
-    if (!s) return;
-    clearSessionIdle(s);
-    states.delete(sessionId);
-  });
+  // 会话删掉时清掉它的状态
+  events.use.on('session:deleted', sessionId => dropState(sessionId));
 
   // 平台级 idle 启动；全局层改了（宿主文档变化）时原来关着的随即按新值排
   platformIdle.start();
