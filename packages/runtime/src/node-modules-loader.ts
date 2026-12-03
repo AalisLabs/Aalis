@@ -83,7 +83,7 @@ const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false
  * 包入口的绝对路径，与 import() 对包名解析到的是同一个文件：有 exports 时取 `"."` 的 import 条件目标；
  * 没有时按 legacy main 规则依次试 main、main.js、main/index.js，最后 index.js。文件不存在返回 undefined。
  */
-function packageEntry(dir: string, meta: Record<string, unknown>): string | undefined {
+export function packageEntry(dir: string, meta: Record<string, unknown>): string | undefined {
   const { exports, main } = meta;
   if (exports !== undefined && exports !== null) {
     // 键以 . 开头的是子路径表，取其中的 "."；否则 exports 本身就是 "." 的目标（字符串、数组或条件对象）

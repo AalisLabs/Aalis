@@ -148,8 +148,8 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 3. **App**：`new App({ logLevel })`，随后记两行版本（先本包，后 core；core 不记版本），`logLevel` 取自文档，按 `CORE_CONFIG_SCHEMA` 判定、不合法的告警后交给 core 默认。接着接上对初始化或关闭迟迟不结束的插件的点名（见上文停机等待上限之后的一段），先于任何插件登记。
 4. **host-paths、host-logs、host-restart 与 host-config**：在根上独占提供 `host-paths`、`host-logs`（`createHostLogs`：历史读本轮的 `logs/latest.log`，实时接默认日志中枢）与 `host-restart`（`createHostRestart`，带 `--service` 时用服务形态的策略，否则用进程重生的策略）；然后 `installHostConfig(app, store, opts.configSync)`。文档里的服务偏好在全部提供者上线之前生效。
 5. **加载政策**：`withPluginConfigSync(app, store, opts.configSync)` 建配置同步。
-6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，后面接上数据目录的 `self/plugins`；配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan`、`loaded` 与 `declaredProvides` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）。
-7. **热重载**：`installConfigHotReload(app, store, discovery, opts.configSync)`，文件里新出现的后缀实例经发现驱动登记；应用开始停机之后到来的变更不再重载，宿主根清理时摘掉监听。
+6. **发现**：`createPluginDiscovery(app, loader, store, <配置同步>)` 建发现驱动（加载器缺省 `createNodeModulesPluginLoader(<安装集>)`，后面接上数据目录的 `self/plugins`，见下面一节；配置同步经 `prepare` 挂上），`startAalis` 以它的 `rescan`、`loaded` 与 `declaredProvides` 在根上独占提供 `plugin-source`；在 `loadAll()` 之前挂上终止信号与输出断开的处理器，并在根上独占提供走同一条停机的 `host-shutdown`，此后收到的都走完停机；`loadAll()` 整批登记全部插件，首批规范化结果在登记前落盘一次，返回时该起的插件都起来过了；加载期间已开始停机的，不再往下走（不向父进程回报、不接热重载）。
+7. **热重载**：`installConfigHotReload(app, store, discovery, opts.configSync)`，文件里新出现的后缀实例经发现驱动登记；应用开始停机之后到来的变更不再重载，宿主根清理时摘掉监听。随后开始监听数据目录的 `self/plugins`（见下面一节），同样在宿主根清理时摘掉。
 
 ## 两种部署模型（同一套契约，两个加载器）
 
@@ -174,6 +174,21 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 - 只装真实路径落在这个目录里的模块：符号链接的子目录不收；入口、或这里的模块引的文件经符号链接落到目录之外的，导入失败并
   写明落到了哪。写这个目录是受管的，链接指向的地方不是。Node 内置模块与宿主的 `@aalis/` 包不在此限。
 - 只支持 ES 模块。
+
+冷启动装载完之后宿主监听这个目录，变动静下来 300 毫秒后把目录里的插件包与已登记的对一遍，各遍依次做：
+
+| 目录里 | 做什么 |
+|---|---|
+| 新出现的包解析得出入口，名字没有登记 | 热扫描一次（与 `plugin-source` 的 `rescan` 相同），装载并激活 |
+| 包变了，登记着的就是这一份 | 重新导入这一个（与 `plugin-source` 的 `reload` 相同），它的各实例重启，停用着的只换不起 |
+| 包不在了（文件夹删了、包清单读不出、改了名字或不再带 `aalis-plugin`），登记着的是这一份 | 卸下这个名字在册的各实例，配置段留着 |
+| 文件夹在但入口解析不出（没构建完） | 不动，入口出来后再比 |
+| 名字被别处来的同名插件占着 | 不动 |
+
+- 「包变了」看的是包清单，加上入口文件所在目录里（不进 `node_modules`）每个文件的路径、修改时间与大小：入口在 `dist/` 里的包，
+  构建产物变了才算，改 `src/` 不算；入口就在包根的，整个包目录都算。
+- 开始监听时先与启动之初记下的样子对一遍，冷启动期间放进来或改了的不漏。
+- 装载、重新导入或卸下失败只记一条错误日志，之后的变动照常处理。开始停机之后不再对。
 
 ## 怎么为别的环境写宿主
 

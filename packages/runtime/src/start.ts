@@ -42,7 +42,7 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
-import { withSelfPlugins } from './self-plugins.js';
+import { watchSelfPlugins, withSelfPlugins } from './self-plugins.js';
 import { reportSlowPlugins } from './slow-plugins.js';
 import { stopWithin } from './stop.js';
 
@@ -449,5 +449,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
 
   // 配置外部变更热重载（provider 不支持 watch 时为 no-op）；文件里新增的后缀实例经发现驱动登记。
   installConfigHotReload(app, store, discovery, opts.configSync);
+  // self/plugins 的变动：新出现的装载，构建产物变了的重新导入，不在了的卸下
+  watchSelfPlugins(app, discovery, loader);
   return app;
 }
