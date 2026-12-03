@@ -14,6 +14,7 @@ import { emptyMediaCaps } from '../fixtures/service-ref.js';
 // 还在识别的停下（交给模型的信号中止；不接信号的处理器也不再等它），还没轮到的不再开始，都按识别失败处理：描述位写失败、报告写
 // 识别超时、各记一条告警，不在后台接着识别。描述缓存命中、只留引用这类不要模型的照旧。
 // 识别模型与抽帧是替身：看图（单图与视频的帧）、听语音各按给定的时长答，或卡住（收到中止信号才拒绝），或不理会中止信号一直不答。
+// 报告里的成功数（successCount）只数拿到识别文字的附件：只留引用的图、转写为空的语音、帧识别为空的视频不算，描述位照写。
 // ════════════════════════════════════════════════════════════
 
 const LIMIT_MS = 300;
@@ -281,5 +282,31 @@ describe('识图的日志', () => {
     expect(warn).toContain('#7');
     expect(warn).toContain('session=webui-default');
     expect(warn).not.toMatch(/<正文>|<昵称>/);
+  });
+});
+
+describe('报告里的成功数', () => {
+  it('只数拿到识别文字的附件：只留引用的图、转写为空的语音、帧识别为空的视频不算，描述位照写', async () => {
+    landInMemory();
+    const { logger } = recorder();
+    const svc = new MediaServiceImpl(emptyMediaCaps(logger), {
+      ...cfg(),
+      vision: { ...cfg().vision, recognizeOnArrival: false },
+    });
+    svc.registerProcessor({
+      name: 'blank-vision',
+      capabilities: ['vision'],
+      describe: async () => ({ descriptions: [''] }),
+    });
+    svc.registerProcessor({ name: 'blank-ear', capabilities: ['audio'], transcribe: async () => ({ text: '' }) });
+    const msg = webui([ATTACHMENTS.image('count'), ATTACHMENTS.audio('count'), ATTACHMENTS.video()]);
+    const report = await svc.processMessage(msg);
+
+    expect(msg._attachmentDescriptions).toEqual([
+      expect.stringMatching(/^\[图片 \| ref:[^\]]+\]$/),
+      '[音频] 识别失败（模型未返回内容，详见日志）',
+      '[视频] 已收到视频文件但未能抽取关键帧或音轨（可能缺少 ffmpeg/ffprobe，或视频解码失败）',
+    ]);
+    expect(report.successCount).toBe(0);
   });
 });

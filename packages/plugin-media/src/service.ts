@@ -644,6 +644,7 @@ export class MediaServiceImpl implements MediaService {
               rememberDescription(att.data, raw, shareable);
             }
             descriptions[i] = item.description;
+            report.successCount++;
           }
         } else if (att.kind === 'audio') {
           // 统一音频识别：LLM-as-audio 返回转写或描述，Whisper 仅返回转写。
@@ -657,7 +658,8 @@ export class MediaServiceImpl implements MediaService {
               this.transcribe(att, { context: ctxText, sessionId: msg.sessionId, signal: limit }),
             );
             item.cap = 'audio';
-            if (!text && waits) unrecognized = true;
+            if (text) report.successCount++;
+            else if (waits) unrecognized = true;
             // 空响应不等于“非语音”：为什么空看 llm-adapter 的 warn 日志里的结束原因与输出用量。
             item.description = text ? `[音频] ${text}` : '[音频] 识别失败（模型未返回内容，详见日志）';
             descriptions[i] = item.description;
@@ -667,7 +669,8 @@ export class MediaServiceImpl implements MediaService {
             if (waits) working();
             const result = await bounded(this.processVideo(att, limit, ctxText, 'video', msg.sessionId));
             item.description = 'text' in result ? result.text : result.failure;
-            if (!('text' in result) && waits) unrecognized = true;
+            if ('text' in result) report.successCount++;
+            else if (waits) unrecognized = true;
             descriptions[i] = item.description;
             item.cap = 'vision';
           }
@@ -675,7 +678,6 @@ export class MediaServiceImpl implements MediaService {
           // 文件交给 file-reader / 其他插件，本插件不处理（除非声明 document.image，将来扩展）
           item.description = undefined;
         }
-        if (item.description) report.successCount++;
       } catch (err) {
         if (began !== undefined) recognitionEnded(began, '失败');
         if (waits) unrecognized = true;

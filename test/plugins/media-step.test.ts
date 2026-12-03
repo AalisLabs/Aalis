@@ -289,6 +289,14 @@ describe('识别的进度', () => {
     expect(steps.map(said)).toEqual(['正在识别附件', '附件识别完成']);
   });
 
+  it('视频要等（有看帧的模型）而没读出来：结束报成出错，写「有附件没识别出来」', async () => {
+    setMediaRuntime({ proc: {} as never, storage: { resolveLocalPath: async () => undefined } as never });
+    const { svc, steps } = makeSvc({ video: 'frames' });
+    await svc.processMessage(message([{ kind: 'video', data: 'data:/videos/step-video-unread.mp4' }]), IN_TURN);
+    expect(steps.map(step => step.status)).toEqual(['start', 'error']);
+    expect(said(steps.at(-1) as SessionStepMessage)).toBe('有附件没识别出来');
+  });
+
   it('识别途中被停用、要等的都识别完了，后面只剩不用等模型的附件：结束报完成', async () => {
     const gate = deferred<void>();
     const activation = new AbortController();

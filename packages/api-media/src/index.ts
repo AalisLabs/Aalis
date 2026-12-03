@@ -246,6 +246,7 @@ export interface TranscribeOptions {
 
 export interface MediaProcessReport {
   total: number;
+  /** 拿到识别文字的附件数：只留引用的、直通的、没识别出来的不算 */
   successCount: number;
   /** 与 msg.attachments 同长度，对应每条的处理结果摘要 */
   items: Array<{
