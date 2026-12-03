@@ -200,7 +200,11 @@ function formatSearchResults(data: SerperResponse): string {
   if (data.organic && data.organic.length > 0) {
     parts.push('【搜索结果】');
     for (const item of data.organic) {
-      parts.push(`${item.position ?? '-'}. ${item.title}\n   ${item.link}\n   ${item.snippet}`);
+      // 搜索服务没给出原网页网址时给的是搜索引擎的跳转链接，点开可能打不开：这一条只给序号、标题与摘要
+      const url = URL.canParse(item.link) ? new URL(item.link) : undefined;
+      const redirect =
+        (url?.hostname === 'google.com' || url?.hostname === 'www.google.com') && url.pathname === '/goto';
+      parts.push(`${item.position ?? '-'}. ${item.title}${redirect ? '' : `\n   ${item.link}`}\n   ${item.snippet}`);
     }
   }
 
@@ -327,7 +331,8 @@ function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps
           '(1) 遇到不熟悉的梗、网络用语、表情包、段子、缩写；' +
           '(2) 时事新闻、热点事件、最新数据；' +
           '(3) 任何拿不准或想核实的事实、人物、作品；' +
-          '(4) 用户明确要求查询的内容。',
+          '(4) 用户明确要求查询的内容。' +
+          '没有带链接的结果是搜索服务没给出原网页网址的，要读它的原网页就换个更准的词再搜。',
         parameters: {
           type: 'object',
           properties: {
