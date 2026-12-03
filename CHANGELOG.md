@@ -132,6 +132,8 @@
 - @aalis/plugin-webui-server：会话管理不在时不认领 `webui` 平台的出站消息，原先照样认领：消息存档在时把该发到房间的消息记成已送达，不在时回执失败。
 - @aalis/plugin-webui-server：启动日志里 token 的说明照实说：没有持久化时写「token 尚未持久化，仅本次启动有效」；「token 来自配置 fixedToken」只在真用了配置里的 token 时说；「首次访问 URL」那一条不再预告 access.txt，写成了另有一条给出位置；写不成时，没有 storage 的提示启用提供 storage 的插件后重启。
 - @aalis/runtime：文件日志写不进去时经日志中枢记一条 error「日志文件 X 写不进去（错误码）：这期间的日志不在文件里。同样的失败不再提示」，同一种失败只记一条；原先静默丢弃。
+- @aalis/plugin-agent：交给模型的历史照存的原文给：开着结构化输出时，她的回复在历史里是整串 JSON 信封。原先一律换成可见正文，历史里攒到几条之后模型照着写纯文本、解码失败，重试用尽后回复被静默丢弃。可见正文照旧另记在元数据里，供检索与摘要用；schema-message 的 `VisibleContent` 说明随之改。
+- @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：流式工具调用的缓冲按位次只建一次。上游在同一次调用的后续帧里重发 id 时，原先缓冲被重建、已拼的参数被清空，这次调用按 JSON 解析失败、被退回重新生成参数。
 
 ### 只去掉 `provides` 声明的包
 
