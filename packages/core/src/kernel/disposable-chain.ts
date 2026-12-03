@@ -54,7 +54,7 @@ export function adopt(value: PromiseLike<unknown>): Promise<unknown> {
  */
 export class DisposableChain {
   #items: Entry[] = [];
-  /** 链是否已被取走（见 disposeAsync）；对外读的是 `disposed`。 */
+  /** 链是否已被取走（见 disposeAsync） */
   #disposed = false;
   readonly #logger: CleanupReporter;
   readonly #hold: Hold;
@@ -99,10 +99,6 @@ export class DisposableChain {
   remove(fn: () => unknown): void {
     const idx = this.#items.findIndex(e => e.fn === fn);
     if (idx >= 0) this.#items.splice(idx, 1);
-  }
-
-  get disposed(): boolean {
-    return this.#disposed;
   }
 
   /**

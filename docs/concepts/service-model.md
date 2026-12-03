@@ -14,7 +14,7 @@
 
 服务身份是描述符的 `name`。契约包装了两份也指向同一服务；binder 随消费方 import 的那份契约包走，类型与绑定实现同版本。
 
-`caps.xxx` 分两层。选择层 `ServiceSelection` 由 core 定义、每个服务都一样（`list()` / `use` / `present` / `follow()` / `watch()`）；业务层由契约定义：普通调用型不给自定义 `bind`，业务层就是按提供者形状 `P` 转发的活句柄；注册型能力给 `bind`，用资源口的 `registrar` / `follow` / `track` 造自动归属的登记方法（如 `caps.tools.use.register`）。
+`caps.xxx` 分两层。选择层 `ServiceSelection` 由 core 定义、每个服务都一样（`list()` / `use` / `present` / `follow()` / `watch()`）；业务层由契约定义：普通调用型不给自定义 `bind`，业务层就是按提供者形状 `P` 转发的活句柄；注册型能力给 `bind`，用资源口的 `registrar` / `follow` 造自动归属的登记方法（如 `caps.tools.use.register`）。
 
 容器内部每个服务名对应一个 entry 列表。`llm`、`storage`、`memory` 可以同时被多个插件 `provide`——OpenAI 与 DeepSeek 并存在同一列表里。
 

@@ -287,7 +287,7 @@ describe('动态依赖：提供者更换、偏好、required 丢失与恢复', (
 });
 
 describe('失败回滚', () => {
-  it('部分装配失败：先装配的绑定已挂上的跟随与句柄全部回滚，插件进 error，apply 不执行', async () => {
+  it('部分装配失败：先装配的绑定已挂上的跟随全部回滚，插件进 error，apply 不执行', async () => {
     const { app, host } = world();
     const instance = makeHub();
     host.provide.use(hub, instance);
@@ -301,7 +301,6 @@ describe('失败回滚', () => {
           return off();
         };
       });
-      port.track(() => events.push('tracked-off'));
       return null;
     });
     const broken = defineService<unknown, never>('zz-broken', () => {
@@ -321,7 +320,7 @@ describe('失败回滚', () => {
     await pluginsSettled(app);
     expect(state(app, 'half')).toBe('error');
     expect(applied).toBe(false);
-    expect(events.sort()).toEqual(['attached', 'tracked-off', 'withdrawn']);
+    expect(events.sort()).toEqual(['attached', 'withdrawn']);
     expect(instance.list()).toEqual([]);
   });
 

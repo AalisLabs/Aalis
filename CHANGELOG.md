@@ -30,7 +30,7 @@
 ### 内核不计时，宿主给停机设上限
 
 - @aalis/core（破坏性）：删「激活超过阈值转入后台」：删 `AppOptions.slowThresholdMs` 与 `PluginStatusEntry.slow`。`apply` 不返回的激活没有时限，等它的 `register` 一直等，直到它被停用、卸载、重载、停机或依赖丢失拿下；它在初始化里发布的服务照常算有人提供，内核里只挡住 required 它还没发布的服务的插件；等到没有 `activating` 的插件才做的事（宿主冷启动之后的报就绪与接上配置文件的热重载，管理页开门、OneBot 连接、终端界面与定时执行，见各自的条目）在它被拿下之前一直不做。原先转入后台时记的 warn「插件 "X" 激活超过 Nms 仍未完成，转入后台继续；它提供的服务在激活完成前不对依赖方开放」不再有。
-- @aalis/core（破坏性）：删清理宽限：删 `AppOptions.disposeTimeoutMs` 与 `PluginStatusEntry.lingering`。关闭一直等到这次激活交给内核的工作（`apply`、`onDispose` 返回的 Promise，`follow`、`registrar`、`track` 的撤回）全部落定；关完之前同一个 id 不起新的激活，卸载中的 id 登记不上。原先单项默认至多等 5000 毫秒，超过的旧实例显示 `lingering`；超过时记的 warn（「插件 "X" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活」「DisposableChain: 异步清理… 超过 Nms，放弃等待，继续后续清理」「Resources "X": …超过 Nms，放弃等待」）不再有。
+- @aalis/core（破坏性）：删清理宽限：删 `AppOptions.disposeTimeoutMs` 与 `PluginStatusEntry.lingering`。关闭一直等到这次激活交给内核的工作（`apply`、`onDispose` 返回的 Promise，`follow`、`registrar` 的撤回）全部落定；关完之前同一个 id 不起新的激活，卸载中的 id 登记不上。原先单项默认至多等 5000 毫秒，超过的旧实例显示 `lingering`；超过时记的 warn（「插件 "X" 的旧实例超过宽限仍未停止，它停下之前同一 id 不再激活」「DisposableChain: 异步清理… 超过 Nms，放弃等待，继续后续清理」「Resources "X": …超过 Nms，放弃等待」）不再有。
 - @aalis/schema-config、@aalis/runtime（破坏性）：核心配置键 `slowThresholdMs` 删除，配置文件里留着的不再起作用；新增 `stopTimeoutSeconds`（停机等待上限，秒，默认 30，0 表示一直等，最大 2147483），每次停机时现读，改了不用重启；写错的值在那次停机时记一条 warn「配置项 stopTimeoutSeconds 的值 … 不可用：…，按默认值处理」，按默认值等。`CORE_RESTART_KEYS` 只剩 `logLevel`。
 - @aalis/runtime：终止信号、输出断开、`host-shutdown` 引起的停机与 `host-restart` 的重启都至多等 `stopTimeoutSeconds`：到时记一条 error，点出还在关的插件与各自在等谁（插件都已关完时写明没返回的是宿主自己的清理），然后照常写完日志、退出进程。
 - @aalis/runtime：重启到时还没停完的，服务形态照常以重启退出码退出；进程重生的先写完日志、启动新进程后当即退出，不等新进程报就绪，这一次新版起不来不自动回滚，带回滚凭据的重启在 stderr 写一句「The app did not finish stopping, so this process exits without waiting for the new one; …」。新进程等旧进程退出之后再取实例锁（环境变量 `AALIS_LOCK_WAIT`，至多等 10 秒，到时还被占着按锁被占处理）。
@@ -98,6 +98,7 @@
 ### core 公开面的其余改动
 
 - @aalis/core（破坏性）：删选择层的 `of(id)`。按 id 取某一家改在 `list()` 上找：`caps.x.list().find(p => p.id === id)?.use`，没有这一家时得到 `undefined`。取到的句柄钉在那一条登记上：那一家撤回之后访问抛 `ServiceUnavailableError`，经它登记的各项（契约的 `bind` 给的登记方法）一并撤掉；同一个 id 重新登记了要再找一次（原先 `of(id)` 的句柄打到新的那一条，登记的各项随之重挂）。
+- @aalis/core（破坏性）：删资源口（`BindingPort`）的 `track()`。契约的 `bind` 要随使用方这次激活清理的东西，跟提供者有关的用 `follow`，按键登记到提供者上的用 `registrar`；与提供者无关的，资源口不再代管，由使用方在 `onDispose` 里清，或放到提供者一侧。改用 `follow`、`registrar` 之后，使用方被定下要关起的新登记被拒收；原先 `track` 照收。
 - @aalis/core（破坏性）：删宿主服务 `appService` 与类型 `AppService`。插件请求关机改用 `host-shutdown`。
 - @aalis/core（破坏性）：删 `AppOptions.version` 与构造时记的 `Aalis Core <版本>` 一行。@aalis/runtime：构造 App 之后记两行版本，先 `Aalis Runtime <版本>`，后 `Aalis Core <版本>`。
 - @aalis/core（破坏性）：交来的 logger（注入的或缺省的）原样使用，不再包一层：日志方法或 `child` 抛错不再被吞，`app.logger` 就是注入的对象；插件的 logger 是登记时派生的那一个，各次激活是同一个对象；`app.logger` 与插件 logger 的方法拆下来单独调用（如 `const { info } = app.logger`），原先经包装层转发、照常记，现在调的就是交来的对象的方法，缺省的 `DefaultLogger` 这样调抛 `TypeError`。对注入的实现的要求写进 `Logger` 的接口说明：四个日志方法与 `child` 不抛错，日志方法不返回 thenable，`child` 交回的同样满足。

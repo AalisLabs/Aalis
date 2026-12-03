@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BindingPort } from '../../packages/core/src/index.js';
 import {
   type App,
   definePlugin,
@@ -152,42 +151,15 @@ describe('重入清理', () => {
     expect([...live]).toEqual([]);
   });
 
-  it('撤回途中调用另一个 track 句柄：关闭前登记的异步清理，关闭一定等到', async () => {
-    const w = world();
-    const activation = spawnActivation(activationHost(w.app), 'consumer');
-    const port = activationHost(w.app).bind(activation, {
-      port: defineService<unknown, BindingPort<unknown>>('zz-cp-track', port => port),
-    }).port;
-    const gate = deferred();
-    let finished = false;
-    let calls = 0;
-    const offA = port.use.track(() => {
-      calls++;
-      return gate.promise.then(() => {
-        finished = true;
-      });
-    });
-    port.use.track(() => offA());
-    let closed = false;
-    const closing = closeActivations(activationHost(w.app), activation).then(() => {
-      closed = true;
-    });
-    await tick();
-    expect({ closed, finished, calls }).toEqual({ closed: false, finished: false, calls: 1 });
-    gate.resolve();
-    await closing;
-    expect(finished).toBe(true);
-  });
-
   it('撤回的异步部分落定之后才进清理段', async () => {
     const w = world();
+    const d = defineService<{ tag: string }>('zz-cp-withdraw-order');
+    w.host.use(d, { tag: 'a' });
     const activation = spawnActivation(activationHost(w.app), 'consumer');
-    const port = activationHost(w.app).bind(activation, {
-      port: defineService<unknown, BindingPort<unknown>>('zz-cp-track-order', port => port),
-    }).port;
+    const ref = activationHost(w.app).bind(activation, { ref: d }).ref;
     const gate = deferred();
     const order: string[] = [];
-    port.use.track(() => gate.promise.then(() => void order.push('撤回落定')));
+    ref.follow(() => () => gate.promise.then(() => void order.push('撤回落定')));
     activation.resources.onDispose(() => void order.push('清理'));
     const closing = closeActivations(activationHost(w.app), activation);
     await tick();
@@ -195,31 +167,6 @@ describe('重入清理', () => {
     gate.resolve();
     await closing;
     expect(order).toEqual(['撤回落定', '清理']);
-  });
-
-  it('清理段里才发起的异步撤回同样被等到', async () => {
-    const w = world();
-    const activation = spawnActivation(activationHost(w.app), 'consumer');
-    const port = activationHost(w.app).bind(activation, {
-      port: defineService<unknown, BindingPort<unknown>>('zz-cp-track2', port => port),
-    }).port;
-    const gate = deferred();
-    let finished = false;
-    const off = port.use.track(() =>
-      gate.promise.then(() => {
-        finished = true;
-      }),
-    );
-    activation.resources.onDispose(() => off());
-    let closed = false;
-    const closing = closeActivations(activationHost(w.app), activation).then(() => {
-      closed = true;
-    });
-    await tick();
-    expect(closed).toBe(false);
-    gate.resolve();
-    await closing;
-    expect(finished).toBe(true);
   });
 });
 

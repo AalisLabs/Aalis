@@ -14,10 +14,10 @@ interface ResourceHooks {
 /**
  * 一次激活的资源记录与关闭过程；不了解服务或插件调度。
  * 关闭分两步，由编排者各调一次：先设关闭标记（{@link markClosing}，此后新的登记被拒收），轮到它时再关（{@link close}）。
- * disposed 表示已设关闭标记；disposables.disposed 表示清理链已被取走。两者之间仍允许登记清理，以接住初始化期间迟到的资源。
+ * disposed 表示已设关闭标记；清理链在 close 里轮到它时才被取走。两者之间仍允许登记清理，以接住初始化期间迟到的资源。
  */
 export class Resources {
-  /** 撤回段：交到别人手里的登记（follow 的清理、track），整体先于清理段 */
+  /** 撤回段：交到别人手里的登记（follow 的清理、watch 的退订），整体先于清理段 */
   readonly withdrawals: DisposableChain;
   /** 清理段：onDispose，释放自有资源 */
   readonly disposables: DisposableChain;
@@ -153,16 +153,6 @@ export class Resources {
   /** 每段结束前：等进行中的工作落定，期间新记的一并等 */
   async #settle(): Promise<void> {
     while (this.#inflight.size > 0) await Promise.all(this.#inflight);
-  }
-
-  /** 一次性撤回；异步部分与 follow / registrar 一样只记进进行中的工作，在这一段结束前等一次（手动开始的也纳入这次激活的关闭） */
-  track(off: () => unknown, label: string): () => void {
-    let started = false;
-    return this.trackWithdrawal(() => {
-      if (started) return;
-      started = true;
-      this.withdraw(off, label);
-    }, label);
   }
 
   /** 清理异常就地隔离；异步的部分交回它的落定（不拒绝，拒绝已记下），并在这一段结束前等待。 */

@@ -66,7 +66,6 @@ describe('Resources 的关闭过程', () => {
     });
     expect(trace).toEqual(['abort', 'cut', 'handover']);
     expect(life.disposed).toBe(true);
-    expect(life.disposables.disposed).toBe(false);
 
     const [earlier, later] = last === '初始化' ? [handover, initialization] : [initialization, handover];
     earlier.open();

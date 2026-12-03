@@ -31,11 +31,8 @@ describe('Resources', () => {
     resources.onDispose(() => void calls.push('middle'));
     resources.onDispose(same)();
     resources.trackWithdrawal(() => calls.push('withdraw'), 'withdraw');
-    const off = resources.track(() => void calls.push('manual'), 'manual');
-    off();
-    expect(resources.withdrawals.labels()).not.toContain('manual');
     await resources.close();
-    expect(calls).toEqual(['manual', 'before', 'withdraw', 'middle', 'same', 'after']);
+    expect(calls).toEqual(['before', 'withdraw', 'middle', 'same', 'after']);
   });
 
   it('登记回调里发起关闭：回调返回之后才拿到的撤回句柄，它的异步结果照样被等到', async () => {

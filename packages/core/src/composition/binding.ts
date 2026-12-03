@@ -141,7 +141,7 @@ export function createSelection<P, B>(
  * 一个目标：`use` 的是本插件选中的那一家（at 为 undefined），钉住的是那一条登记本身（at 为登记：follow 的 retire 之前
  * 一直是它，list() 的另要它还没撤回，即 listed）。交出此刻对应的那一条（current）、跟随它的入口（follow，overlap 见
  * Follower）、bind 给它的业务句柄（business），以及作废（retire：钉住的目标失效，名下的跟随者收尾并退订，bind 经资源口
- * 登记的切断项与 track 一并撤掉）
+ * 登记的切断项一并撤掉）
  */
 function createTarget<P, B>(
   scope: BindingScope,
@@ -181,7 +181,7 @@ function createTarget<P, B>(
   }
   const followers = new Set<Follower>();
   let unwatch: (() => unknown) | undefined;
-  /** 本目标经资源口登记的切断项与 track 的摘除：钉住的目标作废时撤掉，不留到激活关闭 */
+  /** 本目标经资源口登记的切断项的摘除：钉住的目标作废时撤掉，不留到激活关闭 */
   const owned = new Set<() => unknown>();
 
   const desired = (follower: Follower): ServiceEntry | undefined =>
@@ -273,16 +273,6 @@ function createTarget<P, B>(
     },
     provider: forward(instance),
     follow: attach => follow(entry => attach(entry.instance as P), false),
-    track: (off, label) => {
-      // 撤回链已取走时回调就地执行，此刻 dispose 还没赋值，也不必再记进 owned
-      let dispose: (() => void) | undefined;
-      dispose = scope.resources.track(() => {
-        if (dispose) owned.delete(dispose);
-        return off();
-      }, label ?? name);
-      if (!scope.resources.withdrawals.disposed) owned.add(dispose);
-      return dispose;
-    },
     registrar<Item>(options: {
       key(item: Item): string;
       register(provider: P, item: Item): () => unknown;
@@ -377,7 +367,7 @@ function createTarget<P, B>(
   const retire = (): void => {
     retired = true;
     unwatch?.();
-    for (const remove of [...owned]) remove();
+    for (const remove of owned) remove();
   };
   return { current, follow, business: descriptor.bind(port), retire };
 }

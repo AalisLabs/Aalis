@@ -15,6 +15,7 @@ import {
   type ServiceSelection,
   services,
 } from '../../packages/core/src/index.js';
+import { activationOf, createInspectableApp } from '../helpers/inspectable-app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -196,33 +197,39 @@ describe('选择层', () => {
     expect(kvs.list()[0].use.get()).toBe('new');
   });
 
-  it('已撤回的条目在下一次 list() 时作废：它的句柄经 bind 登记的撤回随即执行，不留到本激活关闭', async () => {
-    const { app, host } = world();
-    const released: number[] = [];
+  it('已撤回的条目在下一次 list() 时作废：它的 bind 经资源口挂的跟随随即退订，不留到本激活关闭', async () => {
+    const app = createInspectableApp({ logLevel: 'error' });
+    apps.push(app);
+    const host = app.bind({ provide });
     let bound = 0;
-    const tracked = defineService<Kv, Kv>('zz-shape-tracked', port => {
-      const nth = ++bound;
-      port.track(() => void released.push(nth));
+    const followed = defineService<Kv, Kv>('zz-shape-followed', port => {
+      bound++;
+      port.follow(() => {});
       return port.provider;
     });
-    const off = host.provide.use(tracked, impl('a'));
+    const off = host.provide.use(followed, impl('a'));
     let selection!: ServiceSelection<Kv>;
     await app.plugin(
       definePlugin({
         name: 'lister',
-        uses: { tracked: optional(tracked) },
-        apply({ tracked }) {
-          selection = tracked;
+        uses: { followed: optional(followed) },
+        apply({ followed }) {
+          selection = followed;
         },
       }),
     );
+    // 每个目标的跟随在撤回链上记一条订阅
+    const subscriptions = () =>
+      activationOf(app, 'lister')
+        ?.resources.withdrawals.labels()
+        .filter(label => label === 'watch:zz-shape-followed').length;
     // 第 1 次 bind 是 use 的，第 2 次是这一条 list() 条目的
     expect(selection.list()[0].use.get()).toBe('a');
-    expect(bound).toBe(2);
+    expect([bound, subscriptions()]).toEqual([2, 2]);
     off();
-    expect(released).toEqual([]);
+    expect(subscriptions()).toBe(2);
     expect(selection.list()).toEqual([]);
-    expect(released).toEqual([2]);
+    expect(subscriptions()).toBe(1);
   });
 
   it('本插件偏好优先于全局偏好，只作用于那一个插件', async () => {

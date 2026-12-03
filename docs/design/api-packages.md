@@ -27,7 +27,7 @@ flowchart TB
 
 ### 1. 服务描述符 — 类型与绑定随契约包走
 
-api 包导出运行时描述符（值导入）。`defineService<Provider>(name)` 不给 `bind`，业务层就是按提供者形状转发的活句柄；需要登记方法或包装调用时给 `bind`，用 `BindingPort.registrar` / `follow` / `track` 与 `port.provider`。
+api 包导出运行时描述符（值导入）。`defineService<Provider>(name)` 不给 `bind`，业务层就是按提供者形状转发的活句柄；需要登记方法或包装调用时给 `bind`，用 `BindingPort.registrar` / `follow` 与 `port.provider`。
 
 ```ts
 // api-memory/src/index.ts

@@ -1,6 +1,6 @@
 import { setImmediate } from 'node:timers';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BindingPort, ServiceSelection } from '../../packages/core/src/index.js';
+import type { ServiceSelection } from '../../packages/core/src/index.js';
 import { type App, definePlugin, defineService, type Logger, provide } from '../../packages/core/src/index.js';
 import type { Activation } from '../../packages/core/src/orchestration/activation.js';
 import { closeActivations, spawnActivation } from '../helpers/activation.js';
@@ -138,56 +138,6 @@ describe('同键替换', () => {
     host.provide.use(ordered, b, { priority: 2, entryId: 'root/b' });
     await turn();
     expect(b.names()).toEqual(['y', 'x']);
-  });
-});
-
-describe('port.track 与 registrar 同一清理契约', () => {
-  it('手动退订启动的异步清理被随后的关闭等到；重复退订只执行一次', async () => {
-    const { app, create } = world();
-    const activation = create('p');
-    const port = activationHost(app).bind(activation, {
-      port: defineService<unknown, BindingPort<unknown>>('zz-any', port => port),
-    }).port;
-    const gate = deferred();
-    let calls = 0;
-    let finished = false;
-    const off = port.use.track(() => {
-      calls++;
-      return gate.promise.then(() => {
-        finished = true;
-      });
-    });
-    off();
-    off();
-    expect(calls).toBe(1);
-    let closed = false;
-    const closing = closeActivations(activationHost(app), activation).then(() => {
-      closed = true;
-    });
-    await turn();
-    expect(closed).toBe(false);
-    gate.resolve();
-    await closing;
-    expect(finished).toBe(true);
-  });
-
-  it('手动退订的异步清理拒绝：被接住，不逃逸', async () => {
-    const { app, create } = world();
-    const activation = create('p');
-    const port = activationHost(app).bind(activation, {
-      port: defineService<unknown, BindingPort<unknown>>('zz-any', port => port),
-    }).port;
-    const escaped: unknown[] = [];
-    const onEscape = (err: unknown) => escaped.push(err);
-    process.on('unhandledRejection', onEscape);
-    try {
-      port.use.track(() => Promise.reject(new Error('boom')))();
-      await closeActivations(activationHost(app), activation);
-      await turn();
-    } finally {
-      process.off('unhandledRejection', onEscape);
-    }
-    expect(escaped).toEqual([]);
   });
 });
 

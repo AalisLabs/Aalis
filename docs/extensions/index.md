@@ -165,7 +165,7 @@ export default definePlugin({
 });
 ```
 
-第三方要造同类登记方法：在自己的契约包 `defineService(name, port => …)`，用 `port.registrar` / `follow` / `track`（`BindingPort`），在 `Object.create(port.provider)` 上加方法，不要给内部激活记录加方法。
+第三方要造同类登记方法：在自己的契约包 `defineService(name, port => …)`，用 `port.registrar` / `follow`（`BindingPort`），在 `Object.create(port.provider)` 上加方法，不要给内部激活记录加方法。
 
 ---
 

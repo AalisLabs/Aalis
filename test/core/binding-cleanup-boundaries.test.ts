@@ -14,12 +14,19 @@ describe('binding cleanup boundaries', () => {
       release = resolve;
     });
     let closing!: Promise<void>;
-    const descriptor = defineService<never, { off(): void }>('manual-close', port => ({
-      off: port.track(() => {
-        closing = closeActivations(host, activation);
-        return pending;
-      }),
+    // 提供者交回的撤回把这次激活定下要关，再交回一个还没落定的 Promise
+    const descriptor = defineService<object, { off(): void }>('manual-close', port => ({
+      off: port
+        .registrar<string>({
+          key: item => item,
+          register: () => () => {
+            closing = closeActivations(host, activation);
+            return pending;
+          },
+        })
+        .add('item'),
     }));
+    host.bind(host.root, { provide }).provide.use(descriptor, {});
     const { bound } = host.bind(activation, { bound: descriptor });
     bound.use.off();
     let closed = false;

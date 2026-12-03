@@ -70,7 +70,7 @@ export interface Registrar<Item> {
 
 /**
  * 绑定的资源口：契约作者接入生命周期的全部接口，不暴露激活记录，也没有整批清理的入口——经它登记的每一条都随这次激活
- * 关闭逐条撤回：`registrar` 的条目在切断那一步与原语一起同步撤回，`follow` 与 `track` 在撤回段。bind 对每个目标调一次：`use` 的目标是
+ * 关闭逐条撤回：`registrar` 的条目在切断那一步与原语一起同步撤回，`follow` 在撤回段。bind 对每个目标调一次：`use` 的目标是
  * 本插件选中的那一家（随偏好与上下线换人），`list()` 条目与每次 `follow` 挂载的目标钉在那一条登记上；返回值就是该目标的
  * 业务句柄。bind 可以包装业务方法（如给调用附上调用方 id）、加登记方法，改不了选谁。
  * 要在转发之上加或改几个成员，用 `Object.create(port.provider, …)` 或 `Object.assign(Object.create(port.provider), …)`：
@@ -100,11 +100,6 @@ export interface BindingPort<P> {
    * 关闭或退订之后不再挂载，哪怕旧清理后来才落定。旧清理永不落定则新的永不挂上。
    */
   follow(attach: (provider: P) => FollowCleanup): () => void;
-  /**
-   * 登记一条随本次激活撤回的句柄（binder 自己持有、不属于任何提供者的资源）；返回一次性的退订。与 registrar 同一清理契约：
-   * 手动退订启动的异步清理被随后的关闭等到、拒绝被接住；关闭时撤回段已开始执行之后登记的句柄就地执行。
-   */
-  track(off: () => unknown, label?: string): () => void;
   /**
    * 注册型能力的通用归属表，登记到目标那一家，见 {@link Registrar}。register 返回的撤回须同步摘掉这一条，余下的异步收尾
    * 照常由关闭等待：归属表不等旧撤回落定就挂新的（目标换人、同键替换），在异步段里按键删除的话，快速换人 A→B→A 或同键

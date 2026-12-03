@@ -20,7 +20,7 @@ interface Clock {
 // 普通调用型：不给 bind，业务层就是按 Clock 形状转发的活句柄
 export const clock = defineService<Clock>('clock');
 
-// 注册型：给 bind，用资源口的 registrar / follow / track 造自动归属的登记方法
+// 注册型：给 bind，用资源口的 registrar / follow 造自动归属的登记方法
 interface Inbox {
   add(handler: (msg: string) => void): () => void;
 }
@@ -49,15 +49,12 @@ export const inbox = defineService<Inbox, BoundInbox>('inbox', port => {
 
 ### 资源口：binder 的范围
 
-消费方每次激活装配 `uses` 时，core 为每项声明造一个选择层，并对每个目标各调一次描述符的 `bind`，返回值就是该目标的业务句柄：`use` 的目标是本插件选中的那一家（随偏好与上下线换人），`list()` 条目的 `use` 与 `follow` 交给 `attach` 的句柄的目标钉在那一条登记上（首次取用时各调一次 `bind`）。钉住的目标作废时（`follow` 这次挂载的清理落定；`list()` 的条目撤回之后的下一次 `list()`），它的 `bind` 经资源口登记的跟随、登记与 `track` 随之撤回，不留到激活关闭。bind 可以包装业务方法（如 `llm` 给请求附上调用方 id：`chat: req => port.provider.chat({ ...req, caller: port.id })`）、加登记方法，改不了选谁。传入的 `BindingPort` 是 binder 接入这次激活生命周期的全部入口。经它登记的东西随这次激活撤回，异步的撤回由关闭等到、拒绝被接住；不经它持有的东西（模块级缓存、交给别处的闭包）core 看不见，也不会替它清理。
+消费方每次激活装配 `uses` 时，core 为每项声明造一个选择层，并对每个目标各调一次描述符的 `bind`，返回值就是该目标的业务句柄：`use` 的目标是本插件选中的那一家（随偏好与上下线换人），`list()` 条目的 `use` 与 `follow` 交给 `attach` 的句柄的目标钉在那一条登记上（首次取用时各调一次 `bind`）。钉住的目标失效时（`follow` 交出的在这次挂载的清理落定时，`list()` 条目的在那一条登记撤回时），它的 `bind` 经资源口登记的跟随与登记随之撤回，不留到激活关闭。bind 可以包装业务方法（如 `llm` 给请求附上调用方 id：`chat: req => port.provider.chat({ ...req, caller: port.id })`）、加登记方法，改不了选谁。传入的 `BindingPort` 是 binder 接入这次激活生命周期的全部入口。经它登记的东西随这次激活撤回，异步的撤回由关闭等到、拒绝被接住；不经它持有的东西（模块级缓存、交给别处的闭包）core 看不见，也不会替它清理。
 
 - `follow(attach)`：随提供者换人的有状态资源。换人时先跑上次返回的清理（异步的等它落定）再挂新实例，下线与关闭时清理。提供者变更的那次调用返回之前驱动它（`registrar` 同），先于选择层 `watch` 的回调；跟随的挂载或清理回调是被一次服务变更驱动的时候，回调里又发布、撤回服务的，引出的跟随排到这一次变更驱动完之后（通知不嵌套）。
 - `registrar({ key, register })`：按键登记到提供者上的条目。同键以后调用的那次为准（替换先前那条），提供者换人时整体重挂，关闭时与原语在同一步里同步撤回。
-- `track(off, label?)`：binder 自己持有、不属于任何提供者的资源，例如它自建的定时器或对外部来源的订阅。`off` 在这次激活的撤回段执行；返回一次性的退订，手动退订启动的异步清理同样由关闭等到。
 - `id` / `identity` / `logger`：这次激活的逻辑名与资源身份（见下文），以及它的日志器（这个插件登记时派生的那一个，各次激活共用）。
 - `provider` / `present`：目标那一家的活句柄（规则同业务句柄：每次访问成员重新解析，缺席时访问成员抛错；提供者是函数时可直接调用），与它此刻在不在。在转发之上加或改成员用 `Object.assign(Object.create(port.provider), { ... })`。
-
-跟提供者有关的状态用 `follow`，按键登记的条目用 `registrar`，两者都不合适时才用 `track`。
 
 第三方登记契约（`BindingPort` / `Registrar`）见 [枢纽服务](../design/hub-services.md)。
 

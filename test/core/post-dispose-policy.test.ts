@@ -12,8 +12,8 @@ import { HubRegistry, hub } from '../helpers/hub.js';
 // 关闭标记设上之后的登记：实际能力与窄激活记录的行为契约。
 // - 订阅类（provide/选择层 follow 与 watch/资源口 registrar 归属表/plugins.watch）：拒收、不留副作用；同一次激活只记一条
 //   warn，点名头一条被拒的
-// - 清理类（onDispose、track）：照常执行，所在那一段已开始的告警后就地执行（握着资源，不执行即泄漏）
-// 本文件测其中 5 个入口，含「关闭后不留副作用」的断言与未关闭时正常路径的回归；两个 watch 的拒收在 watch.test.ts。
+// - 清理类（onDispose）：照常执行，所在那一段已开始的告警后就地执行（握着资源，不执行即泄漏）
+// 本文件测其中 4 个入口，含「关闭后不留副作用」的断言与未关闭时正常路径的回归；两个 watch 的拒收在 watch.test.ts。
 // 归属表以测试枢纽 hub 为样本（events / hooks / contributions / tools 等契约包枢纽同一做法）。
 // ════════════════════════════════════════════════════════════
 
@@ -166,32 +166,20 @@ describe('关闭途中（激活还没关完）：迟到的 onDispose', () => {
 });
 
 describe('清理类迟到登记一律告警并就地执行', () => {
-  it('onDispose 与 track：链已取走后登记的就地执行，并各记一条告警点名', async () => {
+  it('onDispose：链已取走后登记的就地执行，并记一条告警点名', async () => {
     const { make, lines } = makeWorld();
-    const holder = defineService<{ v: number }, { hold(off: () => void, label: string): () => void }>(
-      '__t:pd-holder',
-      port => ({ hold: (off, label) => port.track(off, label) }),
-    );
-    const owner = make('owner');
-    owner.caps.provide.use(holder, { v: 1 });
     const fixture = make('p');
-    const bound = fixture.host.bind(fixture.activation, { holder }).holder;
     await closeActivations(fixture.host, fixture.activation);
     const ran: string[] = [];
     fixture.caps.lifecycle.use.onDispose(() => void ran.push('dispose'), 'late-dispose');
-    bound.use.hold(() => void ran.push('track'), 'late-track');
     fixture.caps.lifecycle.use.onDispose(() => {
       throw new Error('late boom');
     }, 'late-boom');
-    expect(ran).toEqual(['dispose', 'track']);
-    for (const label of ['late-dispose', 'late-track']) {
-      expect(
-        lines.filter(l => l.includes(label)),
-        label,
-      ).toEqual([expect.stringMatching(new RegExp(`^warn\\|.*\\[${label}\\].*就地执行`))]);
-    }
+    expect(ran).toEqual(['dispose']);
+    expect(lines.filter(l => l.includes('late-dispose'))).toEqual([
+      expect.stringMatching(/^warn\|.*\[late-dispose\].*就地执行/),
+    ]);
     expect(lines.find(l => l.includes('迟到登记的清理 [late-boom] 执行失败'))).toMatch(/^warn\|/);
-    await closeActivations(owner.host, owner.activation);
   });
 
   it('被定下要关之后被拒的登记，同一次激活只记一条告警，点名头一条被拒的；别的激活各记各的', async () => {
