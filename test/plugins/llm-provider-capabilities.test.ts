@@ -6,14 +6,14 @@ import openai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
-// OpenAI 兼容 provider 的能力推断。
+// OpenAI 兼容与 DeepSeek provider 的模型能力。
 //
 // - modelCapabilities 每行按最后一个冒号切分：兼容端点的模型 id 可能自带冒号
 //   （Ollama /v1 的 qwen3:8b、OpenRouter 的 xxx:free）。按首个冒号切会把 id 截成
 //   qwen3，这行覆盖对真正的 qwen3:8b 静默失效。ollama 插件早已按末位冒号切，
 //   openai 与 deepseek 此前没跟上。
-// - openai 家族表：常见视觉族要带 vision，media 选识别模型与 agent 判主模型能不能看图才认得它们；
-//   gpt-4.1 不能被更短的 gpt-4 前缀抢先命中。
+// - 没写覆盖的模型不按名字猜：一律 chat、tool_calling、streaming、thinking，另加适配器默认能力。
+//   能看图的模型要在覆盖里写上 vision，不收思考字段的写成不含 thinking 的。
 // ════════════════════════════════════════════════════════════
 
 /** /models 返回给定 id 列表，其余请求不该发生 */
@@ -71,23 +71,28 @@ describe('modelCapabilities 按最后一个冒号切分', () => {
   });
 });
 
-describe('openai 家族表的视觉族', () => {
-  it('gpt-4.1 / gpt-5 / qwen-vl / glm-4v 各族带 vision；gpt-4 与 qwen 纯文本不带', async () => {
-    const vision = [
-      'gpt-4.1',
-      'gpt-4.1-mini',
-      'gpt-5',
-      'gpt-5-mini',
-      'qwen-vl-max',
-      'qwen2.5-vl-72b-instruct',
-      'qwen3-vl-plus',
-      'glm-4v-plus',
-      'glm-4.1v-thinking-flash',
-      'glm-4.5v',
-    ];
-    const plain = ['gpt-4', 'gpt-4-0613', 'qwen-max', 'glm-4-plus'];
-    const caps = await capabilitiesOf(openai, [...vision, ...plain], { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' });
-    for (const id of vision) expect(caps[id], id).toContain('vision');
-    for (const id of plain) expect(caps[id], id).not.toContain('vision');
-  });
+describe('没写覆盖的模型不按名字猜能力', () => {
+  const cases = [
+    ['openai', openai, 'https://gw.invalid/v1', ['gpt-4o', 'gpt-4.1', 'o3-mini', 'qwen-vl-max', 'zz-model']],
+    [
+      'deepseek',
+      deepseek,
+      'https://gw.invalid',
+      ['deepseek-chat', 'deepseek-reasoner', 'deepseek-v4-flash', 'zz-model'],
+    ],
+  ] as const;
+  for (const [name, plugin, baseUrl, ids] of cases) {
+    it(`${name}：一律 chat、tool_calling、streaming、thinking，名字像看图或不思考的也一样；另加适配器默认能力`, async () => {
+      const caps = await capabilitiesOf(plugin, [...ids], { apiKey: 'k', baseUrl });
+      for (const id of ids) expect(caps[id], id).toEqual(['chat', 'tool_calling', 'streaming', 'thinking']);
+      const withProvider = await capabilitiesOf(plugin, [...ids], {
+        apiKey: 'k',
+        baseUrl,
+        providerCapabilities: 'vision',
+      });
+      for (const id of ids) {
+        expect(withProvider[id], id).toEqual(['vision', 'chat', 'tool_calling', 'streaming', 'thinking']);
+      }
+    });
+  }
 });

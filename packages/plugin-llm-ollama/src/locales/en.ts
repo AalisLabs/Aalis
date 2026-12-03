@@ -27,10 +27,10 @@ export default defineLocale<Source>()({
     'Query Ollama for installed models at startup; the WebUI can refresh them later. Turn it off when the service has no model list; only custom models (then required) are used and refreshing is not available.',
   modelCapabilitiesLabel: 'Per-model capability overrides',
   modelCapabilitiesDescription:
-    'Capabilities per model, taking precedence over automatic detection and the family table; a listed model gets the capabilities written here plus the adapter default capabilities.\nFormat: `<modelId>: <cap1>,<cap2>,...`, one per line. For example: nemotron3:33b: chat,vision,tool_calling',
+    'Capabilities per model, taking precedence over automatic detection; a listed model gets the capabilities written here plus the adapter default capabilities.\nFormat: <modelId>: <cap1>,<cap2>,..., one per line. For example: nemotron3:33b: chat,vision,tool_calling',
   providerCapabilitiesLabel: 'Adapter default capabilities',
   providerCapabilitiesDescription:
-    'Capabilities for models whose capabilities can neither be detected nor found in the built-in family table, comma-separated. Usually left empty; filling it in may label models with capabilities they lack. For example: chat,tool_calling,streaming',
+    'Capabilities for models whose capabilities cannot be detected (chat is added), comma-separated. Usually left empty; filling it in may label models with capabilities they lack. For example: chat,tool_calling,streaming',
   timeoutLabel: 'Idle timeout (s)',
   timeoutDescription:
     'How long without new output counts as a timeout; steady output (thinking included) never times out, and a non-streaming request must receive the whole reply within this time. Raise it for large models, long contexts or long tool arguments. 0 = no limit.',

@@ -8,9 +8,9 @@ import { provideEvents } from '../fixtures/hubs.js';
 // /api/show 说了话就是权威：探测成功但映射不出对话能力（embedding 专用模型报
 // ['embedding']）的模型不该注册成 llm entry。
 //
-// 旧行为：空映射被当「探测失败」，回退家族表 → 兜底 DEFAULT_CAPABILITIES=[Chat]，
-// 于是 bge-m3 这类嵌入模型带着 chat 能力进了 /model 与 WebUI 模型列表，
-// 无 ref 解析时还可能被列表首个选中。
+// 空映射若被当「探测失败」，就会按兜底带上 chat，于是 bge-m3 这类嵌入模型进了 /model 与 WebUI
+// 模型列表，无 ref 解析时还可能被列表首个选中。真的探测失败（/api/show 没给能力）时不按名字猜，
+// 只给 chat 加适配器默认能力。
 // ════════════════════════════════════════════════════════════
 
 /** 按 /api/show 的 model 返回对应 capabilities */
@@ -55,7 +55,7 @@ describe('Ollama model entry 注册', () => {
     expect(ids).toEqual(['qwen3:8b']);
   });
 
-  it('探测失败（/api/show 无 capabilities）仍按家族表/兜底注册，不误杀', async () => {
+  it('探测失败（/api/show 无 capabilities）仍注册，不误杀', async () => {
     const ids = await registeredIds({ 'qwen3:8b': null, 'some-unknown-model': null });
     expect(ids).toEqual(['qwen3:8b', 'some-unknown-model']);
   });
@@ -71,19 +71,12 @@ describe('Ollama model entry 注册', () => {
     expect(ids).toEqual(['bge-m3:latest']);
   });
 
-  it('探测失败时名称明示视觉的模型不被家族前缀抢先匹配（llama3.2-vision / qwen2.5vl 保留 vision）', async () => {
-    const entries = await registeredEntries({
-      'llama3.2-vision:11b': null,
-      'qwen2.5vl:7b': null,
-      'qwen3-vl:8b': null,
-      'qwen2.5:7b': null,
-    });
-    const caps = Object.fromEntries(entries.map(e => [e.id, e.capabilities]));
-    expect(caps['llama3.2-vision:11b']).toContain('vision');
-    expect(caps['qwen2.5vl:7b']).toContain('vision');
-    expect(caps['qwen3-vl:8b']).toContain('vision');
-    // 普通家族照旧走前缀表，不因名称判定误标 vision
-    expect(caps['qwen2.5:7b']).not.toContain('vision');
-    expect(caps['qwen2.5:7b']).toContain('tool_calling');
+  it('探测失败：只有 chat 加适配器默认能力，不按名字带 vision、thinking、audio', async () => {
+    const probeFailed = { 'qwen3:8b': null, 'llava:7b': null, 'gemma4:e4b': null, 'llama3.2-vision:11b': null };
+    const ids = Object.keys(probeFailed);
+    expect(await registeredEntries(probeFailed)).toEqual(ids.map(id => ({ id, capabilities: ['chat'] })));
+    expect(await registeredEntries(probeFailed, { providerCapabilities: 'tool_calling,streaming' })).toEqual(
+      ids.map(id => ({ id, capabilities: ['tool_calling', 'streaming', 'chat'] })),
+    );
   });
 });

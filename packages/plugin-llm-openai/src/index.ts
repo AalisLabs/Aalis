@@ -168,7 +168,7 @@ const configSchema = defineConfig({
     default: 120,
     description: t('timeoutDescription'),
   },
-  temperature: { type: 'number', label: t('temperatureLabel'), default: 0.7, description: t('temperatureDescription') },
+  temperature: { type: 'number', label: t('temperatureLabel'), description: t('temperatureDescription') },
   maxTokens: {
     type: 'number',
     label: t('maxTokensLabel'),
@@ -177,6 +177,16 @@ const configSchema = defineConfig({
     integer: true,
     onInvalid: 'error',
     description: t('maxTokensDescription'),
+  },
+  maxTokensParam: {
+    type: 'select',
+    label: t('maxTokensParamLabel'),
+    default: 'max_tokens',
+    options: [
+      { label: 'max_tokens', value: 'max_tokens' },
+      { label: 'max_completion_tokens', value: 'max_completion_tokens' },
+    ],
+    description: t('maxTokensParamDescription'),
   },
   contextLength: {
     type: 'number',
@@ -275,22 +285,16 @@ interface APIChatResponse {
   };
 }
 
-/**
- * OpenAI 推理模型(o 系列 o1/o3/o4… 与 gpt-5 系列 gpt-5/-mini/-nano/-chat…)：
- * 拒 max_tokens(需 max_completion_tokens)、拒非默认 temperature。
- */
-function isReasoningModel(model: string): boolean {
-  return /^(o\d|gpt-5)/i.test(model);
-}
-
 // ===== OpenAI 客户端（不是 service、仅是底层 fetch 封装，多个 ModelHandle 共享） =====
 
 class OpenAIClient {
   private apiKey: string | undefined;
   readonly baseUrl: string;
   private timeout: number;
-  readonly temperature: number;
+  /** 不填时不发温度 */
+  readonly temperature: number | undefined;
   readonly maxTokens: number;
+  readonly maxTokensParam: OpenAIConfig['maxTokensParam'];
   private thinkingFields: (level: string) => Record<string, unknown>;
   private logger;
   /**
@@ -310,6 +314,7 @@ class OpenAIClient {
     this.timeout = Math.min(cfg.timeout * 1000, IDLE_TIMEOUT_MAX_MS);
     this.temperature = cfg.temperature;
     this.maxTokens = cfg.maxTokens;
+    this.maxTokensParam = cfg.maxTokensParam;
     this.thinkingFields = THINKING_PARAMS[cfg.thinkingParam];
     this.logger = logger;
   }
@@ -413,14 +418,14 @@ class OpenAIClient {
     const messages = prepareLLMMessages(request.messages).map(m => this.toAPIMessage(m));
     const tools = request.tools?.map(t => this.toAPITool(t));
 
-    const reasoning = isReasoningModel(model);
     const body: Record<string, unknown> = {
       model,
       messages,
-      // 推理模型(o 系列 / gpt-5 系列)拒 max_tokens(需 max_completion_tokens)且只接受默认 temperature → 分支处理；
-      // 缺省回退到配置的 this.maxTokens，而非字面量 4096（遵守 llm-api 契约）。
-      [reasoning ? 'max_completion_tokens' : 'max_tokens']: request.maxTokens ?? this.maxTokens,
-      ...(reasoning ? {} : { temperature: request.temperature ?? this.temperature }),
+      // 输出上限写进实例选的字段（OpenAI 官方的推理模型只认 max_completion_tokens），缺省回退到配置的 this.maxTokens，
+      // 而非字面量 4096（遵守 llm-api 契约）。温度只在实例填了时发，请求带的优先：不填时请求带了也不发，端点收不收
+      // 温度（官方的推理模型只收默认温度）由实例配置定
+      [this.maxTokensParam]: request.maxTokens ?? this.maxTokens,
+      ...(this.temperature === undefined ? {} : { temperature: request.temperature ?? this.temperature }),
     };
     if (level !== undefined) Object.assign(body, this.thinkingFields(level));
 
@@ -497,13 +502,12 @@ class OpenAIClient {
     const messages = prepareLLMMessages(request.messages).map(m => this.toAPIMessage(m));
     const tools = request.tools?.map(t => this.toAPITool(t));
 
-    const reasoning = isReasoningModel(model);
     const body: Record<string, unknown> = {
       model,
       messages,
-      // 同 chat()：推理模型分支 max_completion_tokens / 略去 temperature，缺省回退 this.maxTokens。
-      [reasoning ? 'max_completion_tokens' : 'max_tokens']: request.maxTokens ?? this.maxTokens,
-      ...(reasoning ? {} : { temperature: request.temperature ?? this.temperature }),
+      // 同 chat()：输出上限写进实例选的字段，温度只在实例填了时发
+      [this.maxTokensParam]: request.maxTokens ?? this.maxTokens,
+      ...(this.temperature === undefined ? {} : { temperature: request.temperature ?? this.temperature }),
       stream: true,
       // 流式必须显式声明才会在收尾帧返回 usage（真 OpenAI 端点无此开关则整条流不含 usage）。
       stream_options: { include_usage: true },
@@ -748,72 +752,14 @@ class OpenAIClient {
   }
 }
 
-// ===== 模型能力映射 =====
+// ===== 模型能力 =====
 
-const { Chat, ToolCalling, Streaming, Vision, Thinking } = LLMCapabilities;
+const { Chat, ToolCalling, Streaming, Thinking } = LLMCapabilities;
 
-// resolveCapabilities 的前缀匹配按表序取第一个命中，更具体的前缀必须排在更短的前缀之前
-// （gpt-4.1 在 gpt-4 之前，否则 gpt-4.1-mini 会命中 gpt-4、丢掉 Vision）。
-// 表里的 Vision 影响 media 的视觉路由与 vision.delivery=auto 的交付判定；漏标只是退回识别模型转文字，误标会把原图直通给
-// 不收图的模型，故只收确认全系支持看图的族。
-const MODEL_CAPABILITIES: Record<string, LLMCapability[]> = {
-  'gpt-4o': [Chat, ToolCalling, Streaming, Vision],
-  'gpt-4o-mini': [Chat, ToolCalling, Streaming, Vision],
-  'gpt-4.1': [Chat, ToolCalling, Streaming, Vision],
-  'gpt-4-turbo': [Chat, ToolCalling, Streaming],
-  'gpt-4': [Chat, ToolCalling, Streaming],
-  // gpt-5-chat 是非推理的对话模型，不收思考档位
-  'gpt-5-chat': [Chat, ToolCalling, Streaming, Vision],
-  'gpt-5': [Chat, ToolCalling, Streaming, Vision, Thinking],
-  'gpt-3.5-turbo': [Chat, ToolCalling, Streaming],
-  o1: [Chat, Thinking],
-  'o1-mini': [Chat, Thinking],
-  'o1-preview': [Chat, Thinking],
-  o3: [Chat, ToolCalling, Streaming, Thinking],
-  'o3-mini': [Chat, ToolCalling, Streaming, Thinking],
-  'o4-mini': [Chat, ToolCalling, Streaming, Thinking],
-  // Gemini chat 族（OpenAI 兼容端点/聚合网关）：全系多模态。用具体版本前缀而非裸
-  // 'gemini-'，避免把 gemini-embedding-* 等非对话模型也误挂 Vision（media 视觉路由
-  // vision.prefer 留空时会误选）。resolveCapabilities 做前缀匹配，故各写一条。
-  'gemini-1.5': [Chat, ToolCalling, Streaming, Vision],
-  'gemini-2': [Chat, ToolCalling, Streaming, Vision],
-  'gemini-pro': [Chat, ToolCalling, Streaming, Vision],
-  'gemini-flash': [Chat, ToolCalling, Streaming, Vision],
-  'gemini-exp': [Chat, ToolCalling, Streaming, Vision],
-  // 通义千问与智谱的视觉族（DashScope / 智谱开放平台的兼容端点）。只声明看图，工具调用各型号不一，不标
-  'qwen-vl': [Chat, Streaming, Vision],
-  'qwen2.5-vl': [Chat, Streaming, Vision],
-  'qwen3-vl': [Chat, Streaming, Vision],
-  'glm-4v': [Chat, Streaming, Vision],
-  'glm-4.1v': [Chat, Streaming, Vision],
-  'glm-4.5v': [Chat, Streaming, Vision],
-};
-
-const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat];
-
-function resolveCapabilities(model: string, userOverride?: unknown, providerCaps?: LLMCapability[]): LLMCapability[] {
-  const out = new Set<LLMCapability>(providerCaps ?? []);
-  // 用户显式声明优先（覆盖启发式）
-  if (Array.isArray(userOverride) && userOverride.length > 0) {
-    for (const c of userOverride as LLMCapability[]) out.add(c);
-    return [...out];
-  }
-  // 精确匹配
-  if (MODEL_CAPABILITIES[model]) {
-    for (const c of MODEL_CAPABILITIES[model]) out.add(c);
-    return [...out];
-  }
-  // 模糊匹配
-  const lower = model.toLowerCase();
-  for (const [known, caps] of Object.entries(MODEL_CAPABILITIES)) {
-    if (lower.startsWith(known)) {
-      for (const c of caps) out.add(c);
-      return [...out];
-    }
-  }
-  for (const c of DEFAULT_CAPABILITIES) out.add(c);
-  return [...out];
-}
+/**
+ * 单模型能力覆盖里没写的模型的能力：不按模型名猜。不收思考字段的模型在覆盖里写成不含 thinking 的，能看图的写上 vision
+ */
+const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat, ToolCalling, Streaming, Thinking];
 
 // ===== 插件入口 =====
 
@@ -827,7 +773,7 @@ function parseCustomModels(raw: string): string[] {
 
 /**
  * 解析用户能力覆盖配置（textarea）。格式：每行 `<modelId>: cap1,cap2,...`。
- * 返回 Map，供 resolveCapabilities() 作为 userOverride（覆盖而非叠加）。
+ * 返回 Map，写了的模型用这里的能力（覆盖而非叠加）。
  *
  * 按**最后一个**冒号切分：兼容端点的模型 id 可能自带冒号（Ollama /v1 的 `qwen3:8b`、
  * OpenRouter 的 `xxx:free`、OpenAI 微调模型 `ft:gpt-4o-mini:org::id`），按首个冒号切会把 id
@@ -936,7 +882,9 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
 
   function registerOne(modelId: string): void {
     if (registered.has(modelId)) return;
-    const capabilities = resolveCapabilities(modelId, modelCapabilities.get(modelId), providerCapabilities);
+    const capabilities = [
+      ...new Set([...providerCapabilities, ...(modelCapabilities.get(modelId) ?? DEFAULT_CAPABILITIES)]),
+    ];
     const handle = new OpenAIModelHandle(
       client,
       modelId,

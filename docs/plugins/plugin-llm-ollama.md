@@ -24,7 +24,7 @@ export default definePlugin({
 });
 ```
 
-每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered`，拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖、Ollama `/api/show` 探测结果、内置模型家族表，都没有时用 `providerCapabilities` 作后备。
+每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered`，拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
 
 `/api/show` 探测到能力但其中没有对话能力的模型（如只报 `embedding` 的嵌入模型）不注册条目，不会出现在 `/model` 与 WebUI 的模型列表里；确需注册可用 `modelCapabilities` 显式声明能力。
 
@@ -37,8 +37,8 @@ export default definePlugin({
 | `baseUrl` | string | `'http://localhost:11434'` | Ollama 地址：本地 Ollama 服务的 HTTP 地址 |
 | `customModels` | textarea | `''` | 自定义模型：手动添加的模型名称（每行一个或逗号分隔）。用于补充自动发现列表中未出现的模型。与自动发现重复时会提示去重。 |
 | `discoverModels` | boolean | `true` | 自动发现模型：启动时向 Ollama 查询已安装的模型，之后可在 WebUI 刷新。服务不提供模型列表时关闭，这时只用自定义模型（必填），也不能刷新。 |
-| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，优先于自动探测与家族表，能力为这里写的加上适配器默认能力。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：nemotron3:33b: chat,vision,tool_calling |
-| `providerCapabilities` | string | `''` | 适配器默认能力：模型既探测不到能力、又不在内置家族表里时用的能力，逗号分隔。通常留空，填了可能给模型标上它没有的能力。例：chat,tool_calling,streaming |
+| `modelCapabilities` | textarea | `''` | 单模型能力覆盖：逐个模型指定能力，优先于自动探测，能力为这里写的加上适配器默认能力。 格式：`&lt;modelId&gt;: &lt;cap1&gt;,&lt;cap2&gt;,...`，每行一条。如：nemotron3:33b: chat,vision,tool_calling |
+| `providerCapabilities` | string | `''` | 适配器默认能力：探测不到模型能力时用的能力（另加 chat），逗号分隔。通常留空，填了可能给模型标上它没有的能力。例：chat,tool_calling,streaming |
 | `timeout` | number | `120` | 停顿超时（秒）：多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。模型大、上下文长或工具参数很长时宜调大。0 为不限。 |
 | `temperature` | number | `0.7` | 温度：0-2，越高越随机 |
 | `maxTokens` | number | `4096` | 最大 Token：单次回复最大生成 token 数（num_predict），须为正整数，否则实例转为出错 |
@@ -52,7 +52,7 @@ export default definePlugin({
 
 1. 对话请求走 Ollama 原生 `/api/chat` 端点；消息含音频输入时改走 OpenAI 兼容的 `/v1/chat/completions`（原生 `/api/chat` 不支持音频）。音频的 `input_audio.format` 按 data URL 写明的类型给（`mpeg`、`mp3` 给 mp3，`wav`、`x-wav`、`wave` 给 wav；类型后面可以带参数，如 `;rate=16000`），只收这两种：Ollama 的兼容接口不看 format、按文件头认音频，只认 wav 与 mp3。别的类型（如 ogg、m4a、flac）在发请求前报错、写明是哪种，不猜成 wav；不是 data URL 的（本地路径、链接、不带前缀的 base64）同样在发请求前报错，插件不读路径与链接
 2. 支持流式输出：`/api/chat` 以换行分隔的 JSON（NDJSON）逐块返回；带音频的请求不走流式，整段结果作为单个块交付
-3. 思考档位：能力里有 `thinking` 的模型声明实例配置的档位（`thinkingLevels`、`thinkingDefault`、`thinkingBackground`，名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）；请求带了档位按请求，没带按默认档位，带了别的档位拒绝。`/api/chat` 上 `off` 写成 `think: false`，`on` 写成 `think: true`，其余值原样写进 `think`（如 gpt-oss 的 `low`、`medium`、`high`），能思考的模型总是明说（原生思考模型省略字段会默认思考，content 可能为空）；音频走的兼容路径只认 `reasoning_effort`，`off` 发 `reasoning_effort: "none"`，`on` 不发，其余值写成 `reasoning_effort`。没有思考能力的模型与 `thinkingLevels` 空着时不声明档位，也不发 `think`。思考内容取原生的 `thinking` 字段与正文开头的一段 `<think>…</think>`，正文已经开始之后字面写出的 `<think>` 照原样交出（拆法见 [api-llm 的思考内容的拆分](../api/api-llm.md#思考内容的拆分)），不看这次发没发 `think`；音频走的兼容路径同一条规则，思考字段读 `reasoning_content` 或 `reasoning`。`/api/show` 探测失败时按家族表，表里原生思考的族（qwen3、deepseek-r1、gemma4）同样带思考能力，qwen3-coder 不带
+3. 思考档位：能力里有 `thinking` 的模型声明实例配置的档位（`thinkingLevels`、`thinkingDefault`、`thinkingBackground`，名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）；请求带了档位按请求，没带按默认档位，带了别的档位拒绝。`/api/chat` 上 `off` 写成 `think: false`，`on` 写成 `think: true`，其余值原样写进 `think`（如 gpt-oss 的 `low`、`medium`、`high`），能思考的模型总是明说（原生思考模型省略字段会默认思考，content 可能为空）；音频走的兼容路径只认 `reasoning_effort`，`off` 发 `reasoning_effort: "none"`，`on` 不发，其余值写成 `reasoning_effort`。没有思考能力的模型与 `thinkingLevels` 空着时不声明档位，也不发 `think`。思考内容取原生的 `thinking` 字段与正文开头的一段 `<think>…</think>`，正文已经开始之后字面写出的 `<think>` 照原样交出（拆法见 [api-llm 的思考内容的拆分](../api/api-llm.md#思考内容的拆分)），不看这次发没发 `think`；音频走的兼容路径同一条规则，思考字段读 `reasoning_content` 或 `reasoning`。`/api/show` 探测失败的模型不按名字带思考能力，不声明档位、不发 `think`；要调档时在 `modelCapabilities` 里写上 `thinking`
 4. 启动时经 `/api/tags` 发现已安装模型，与 `customModels` 合并后注册（发现与能力探测在停用或停机时中止）；发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`。没有可注册的模型（发现失败且未配置 `customModels`，已连接但没有已安装的模型，或模型都是非对话模型）时实例转为出错，错误信息先写怎么修（确认 Ollama 在运行、`baseUrl` 写对，或 `ollama pull` 一个对话模型），再写原因。之后可经模型条目的 `refresh`（由 WebUI 触发）重新发现，按差异增删条目，无需重启插件；发现失败时刷新报错（消息带 URL 与原因），停用或停机时进行中的刷新随之中止并报错，这两种情况都不增删条目
 5. 服务不提供 `/api/tags`（如只转发对话接口的反向代理）时关闭 `discoverModels`：启动时不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段），能力照常经 `/api/show` 探测；模型条目不提供 `refresh`，WebUI 的「刷新」会提示该 provider 不支持运行时刷新
 6. `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是带 `content`（含开头 `<think>` 标签里的）、`thinking` 或 `tool_calls` 的帧；工具调用要等 Ollama 生成完整才一次给出，生成期间不算输出。带音频的请求不流式。大模型或长上下文出第一段内容慢，这段等待也算停顿。超时报「Ollama 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。对话请求经插件自己的连接池发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限，也不走全局 dispatcher，经 `NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它不起作用

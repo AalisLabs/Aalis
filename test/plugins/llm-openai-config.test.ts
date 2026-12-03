@@ -9,7 +9,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // plugin-llm-openai 读配置：parseConfig 管类型与默认值，插件自己的规则作用于它的结果。
 // - timeout 以秒计，0 或负数表示不限时（不设定时器）；加了引号的数字照常可用（'0' 同样不限时），
 //   不是数字的值回落默认的 120 秒并告警。
-// - temperature、maxTokens、contextLength 加了引号时按数字使用，不以字符串写进请求体。
+// - temperature、maxTokens、contextLength 加了引号时按数字使用，不以字符串写进请求体；temperature 可以不填，
+//   不填时不告警、请求体里没有温度。
 // - apiKey 只在 baseUrl 是 OpenAI 官方端点时必填（空串也算没填）；别家端点不填时不发 Authorization。
 // - 显式写错 baseUrl / apiKey 时不能改用默认地址或丢掉鉴权继续发请求。
 // fetch 用替身，不发真实请求。
@@ -136,6 +137,14 @@ describe('temperature、maxTokens、contextLength 加了引号时按数字使用
     expect(sent[0].body.temperature).toBe(0.3);
     expect(sent[0].body.max_tokens).toBe(256);
     expect(model().contextLength).toBe(64000);
+    expect(warns).toEqual([]);
+  });
+
+  it('temperature 不填：不告警，请求体里没有温度', async () => {
+    const { model, sent, warns } = await start(GATEWAY);
+    await model().chat({ messages });
+
+    expect('temperature' in sent[0].body).toBe(false);
     expect(warns).toEqual([]);
   });
 });

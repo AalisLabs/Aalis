@@ -28,16 +28,20 @@ const SOURCE = {
     '启动时向服务查询可用模型，之后可在 WebUI 刷新。服务不提供模型列表时关闭，这时只用自定义模型（必填），也不能刷新。',
   modelCapabilitiesLabel: '单模型能力覆盖',
   modelCapabilitiesDescription:
-    '逐个模型指定能力。写了的模型不再按名字推断，能力为这里写的加上适配器默认能力。\n格式：`<modelId>: <cap1>,<cap2>,...`，每行一条。如：gpt-4o: chat,tool_calling,vision,streaming\n可用能力：chat / tool_calling / vision / streaming / thinking 等。',
+    '逐个模型指定能力。没写的模型能力为 chat、tool_calling、streaming、thinking，写了的为这里写的；都另加上适配器默认能力。不收思考字段的模型写成不含 thinking 的，就不发思考字段；能看图的模型要写上 vision。\n格式：<modelId>: <cap1>,<cap2>,...，每行一条。如：gpt-4o: chat,tool_calling,streaming,vision\n可用能力：chat / tool_calling / vision / streaming / thinking 等。',
   providerCapabilitiesLabel: '适配器默认能力',
   providerCapabilitiesDescription: '给所有模型额外加上的能力，逗号分隔。例：chat,tool_calling,streaming',
   timeoutLabel: '停顿超时（秒）',
   timeoutDescription:
     '多久收不到新的生成内容算超时，持续输出不算；不流式的请求要在这段时间内收到完整回复。模型不输出思考内容或输入很长时宜调大。0 为不限。',
   temperatureLabel: '温度',
-  temperatureDescription: '0-2，越高越随机',
+  temperatureDescription:
+    '0-2，越高越随机。不填就不发温度，后台任务在请求里自带的温度也不发，一律按端点自己的默认；填了之后，自带温度的请求按它自带的发，其余按这里的。OpenAI 官方的推理模型只收默认温度，要空着。',
   maxTokensLabel: '最大 Token',
   maxTokensDescription: '单次回复最大生成 token 数，须为正整数，否则实例转为出错',
+  maxTokensParamLabel: '输出上限的字段',
+  maxTokensParamDescription:
+    '「最大 Token」写进哪个字段。多数兼容端点认 max_tokens；OpenAI 官方的推理模型只认 max_completion_tokens。',
   contextLengthLabel: '上下文长度',
   contextLengthDescription: '模型上下文窗口大小',
   thinkingParamLabel: '思考档位的写法',

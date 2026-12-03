@@ -26,10 +26,10 @@ const SOURCE = {
     '启动时向 Ollama 查询已安装的模型，之后可在 WebUI 刷新。服务不提供模型列表时关闭，这时只用自定义模型（必填），也不能刷新。',
   modelCapabilitiesLabel: '单模型能力覆盖',
   modelCapabilitiesDescription:
-    '逐个模型指定能力，优先于自动探测与家族表，能力为这里写的加上适配器默认能力。\n格式：`<modelId>: <cap1>,<cap2>,...`，每行一条。如：nemotron3:33b: chat,vision,tool_calling',
+    '逐个模型指定能力，优先于自动探测，能力为这里写的加上适配器默认能力。\n格式：<modelId>: <cap1>,<cap2>,...，每行一条。如：nemotron3:33b: chat,vision,tool_calling',
   providerCapabilitiesLabel: '适配器默认能力',
   providerCapabilitiesDescription:
-    '模型既探测不到能力、又不在内置家族表里时用的能力，逗号分隔。通常留空，填了可能给模型标上它没有的能力。例：chat,tool_calling,streaming',
+    '探测不到模型能力时用的能力（另加 chat），逗号分隔。通常留空，填了可能给模型标上它没有的能力。例：chat,tool_calling,streaming',
   timeoutLabel: '停顿超时（秒）',
   timeoutDescription:
     '多久收不到新的生成内容算超时，持续输出（含思考）不算；不流式的请求要在这段时间内收到完整回复。模型大、上下文长或工具参数很长时宜调大。0 为不限。',

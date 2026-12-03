@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { llm } from '../../packages/api-llm/src/index.js';
+import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
-// plugin-llm-openai 的请求体编码：用桩 fetch 捕获请求体，按模型与配置锚定发出的字段。
+// plugin-llm-openai 的请求体编码：用桩 fetch 捕获请求体，锚定输出上限字段与温度。插件不按模型名认推理模型：
+// 输出上限写进哪个字段由实例的 maxTokensParam 定，温度只在实例填了时发（端点收不收温度交给实例配置）。
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -31,54 +32,58 @@ function stubFetch(modelId: string, bodies: Record<string, unknown>[]): void {
   }) as typeof fetch;
 }
 
-async function setup(modelId: string) {
+/** 按实例配置装上插件，chat 与 chatStream 各发一次，交回两次的请求体 */
+async function bodiesOf(modelId: string, config: Record<string, unknown>, request: Partial<ChatModelRequest>) {
   const bodies: Record<string, unknown>[] = [];
   stubFetch(modelId, bodies);
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
-  await app.plugin(openaiPlugin, { apiKey: 'test-key' });
-  const host = app.bind({ services });
-  const model = host.services.use.get(llm);
+  await app.plugin(openaiPlugin, { apiKey: 'test-key', ...config });
+  const model = app.bind({ services }).services.use.get(llm);
   if (!model?.chatStream) throw new Error('llm entry 未注册');
-  return { app, model, bodies };
+  const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };
+  await model.chat(full);
+  for await (const _ of model.chatStream(full)) {
+    // 消费完整条流
+  }
+  await app.stop();
+  expect(bodies).toHaveLength(2);
+  return bodies;
 }
 
-const messages = [{ role: 'user' as const, content: '在吗' }];
-
-// 背景：isReasoningModel 原本只认 /^o\d/，gpt-5 系列被当普通模型发 max_tokens + temperature，
-// 被 OpenAI 直接 400。这里锚定「推理模型 → max_completion_tokens 且不带 temperature」
-// 「普通模型 → max_tokens 且带 temperature」两侧。
-describe('isReasoningModel：gpt-5 系列与 o 系列同为推理模型', () => {
-  for (const modelId of ['gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-5-chat', 'o3']) {
-    it(`${modelId} 走 max_completion_tokens 且不带 temperature（chat 与 stream 两条路径）`, async () => {
-      const { app, model, bodies } = await setup(modelId);
-      await model.chat({ messages, maxTokens: 128 });
-      for await (const _ of model.chatStream!({ messages, maxTokens: 128 })) {
-        // 消费完整条流
+describe('输出上限字段取实例配置，不看模型名', () => {
+  it('缺省写进 max_tokens，gpt-5 与 o3 也一样（chat 与 stream 两条路径）', async () => {
+    for (const modelId of ['gpt-5', 'o3', 'gpt-4o']) {
+      for (const body of await bodiesOf(modelId, {}, { maxTokens: 128 })) {
+        expect(body.max_tokens, modelId).toBe(128);
+        expect('max_completion_tokens' in body, modelId).toBe(false);
       }
-      await app.stop();
-      expect(bodies).toHaveLength(2);
-      for (const body of bodies) {
-        expect(body.model).toBe(modelId);
-        expect(body.max_completion_tokens).toBe(128);
-        expect('max_tokens' in body).toBe(false);
-        expect('temperature' in body).toBe(false);
-      }
-    });
-  }
-
-  it('gpt-4o 仍走 max_tokens 且带 temperature（chat 与 stream 两条路径）', async () => {
-    const { app, model, bodies } = await setup('gpt-4o');
-    await model.chat({ messages, maxTokens: 128, temperature: 0.3 });
-    for await (const _ of model.chatStream!({ messages, maxTokens: 128, temperature: 0.3 })) {
-      // 消费完整条流
     }
-    await app.stop();
-    expect(bodies).toHaveLength(2);
-    for (const body of bodies) {
-      expect(body.max_tokens).toBe(128);
-      expect('max_completion_tokens' in body).toBe(false);
+  });
+
+  it('选 max_completion_tokens 时写进它，gpt-4o 也一样（chat 与 stream 两条路径）', async () => {
+    for (const modelId of ['o3', 'gpt-4o']) {
+      for (const body of await bodiesOf(modelId, { maxTokensParam: 'max_completion_tokens' }, { maxTokens: 128 })) {
+        expect(body.max_completion_tokens, modelId).toBe(128);
+        expect('max_tokens' in body, modelId).toBe(false);
+      }
+    }
+  });
+});
+
+describe('温度：实例不填就不发，填了发请求带的、没带用实例的', () => {
+  it('实例不填：请求带了也不发（chat 与 stream 两条路径）', async () => {
+    for (const body of await bodiesOf('gpt-4o', {}, { temperature: 0.3 })) {
+      expect('temperature' in body).toBe(false);
+    }
+  });
+
+  it('实例填了：请求带的优先，没带用实例的（chat 与 stream 两条路径）', async () => {
+    for (const body of await bodiesOf('gpt-5', { temperature: 0.7 }, { temperature: 0.3 })) {
       expect(body.temperature).toBe(0.3);
+    }
+    for (const body of await bodiesOf('gpt-5', { temperature: 0.7 }, {})) {
+      expect(body.temperature).toBe(0.7);
     }
   });
 });

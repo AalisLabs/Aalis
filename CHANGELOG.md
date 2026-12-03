@@ -481,6 +481,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-deepseek：思考另读 `reasoning` 字段（没有 `reasoning_content` 时）与正文开头的一段 `<think>…</think>`，原先只读 `reasoning_content`、标签留在正文里。
 - @aalis/plugin-llm-ollama：正文里的 `<think>` 只认开头的一段，发没发 `think` 都拆；原先只在没发 `think` 时拆，任意位置、可以多段。带音频的兼容路径另读 `reasoning_content` 与 `reasoning` 字段，原先不读。流在没有 `done` 帧时结束也交出留着的半截标签，原先丢掉。
 - @aalis/plugin-llm-deepseek、@aalis/plugin-llm-openai：非流式回复的正文是空串时 `content` 为 `null`，原先是空串。@aalis/plugin-llm-ollama：没有思考时 `reasoningContent` 不带，原先为 `null`。
+- @aalis/plugin-llm-deepseek（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按名字给：`deepseek-v4-flash`、`deepseek-v4-pro`、`deepseek-reasoner` 与名字含 `reasoner`、`v4` 至 `v9`、`-pro`、`-flash` 的带 `thinking`，名字含 `chat` 的为 `chat`、`tool_calling`、`streaming`，其余只有 `chat`。
+- @aalis/plugin-llm-openai（破坏性）：不按模型名认能力，没写单模型能力覆盖的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`。原先按内置的模型名前缀表给：表里的视觉模型族带 `vision`，o 系列与 gpt-5（gpt-5-chat 除外）带 `thinking`，表外只有 `chat`。
+- @aalis/plugin-llm-openai（破坏性）：不按模型名认推理模型。新增 `maxTokensParam`，选输出上限写进 `max_tokens` 还是 `max_completion_tokens`，出厂 `max_tokens`；原先名字以 o 加数字或 gpt-5 开头的模型发 `max_completion_tokens`，其余发 `max_tokens`。`temperature` 去掉出厂值 0.7：不填时不发温度，请求带了也不发；填了时发请求带的，没带用实例的。原先名字以 o 加数字或 gpt-5 开头的模型不发温度，其余发请求带的，没带用实例的。
+- @aalis/plugin-llm-ollama（破坏性）：`/api/show` 探测不到能力的模型只有 `chat` 加适配器默认能力，不按模型名认能力。原先按内置的家族表给 `thinking` 与 `vision`，名字含 llava、vision、vl 的带 `vision`，个别型号另加 `audio`。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

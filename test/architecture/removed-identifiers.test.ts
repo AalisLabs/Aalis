@@ -486,6 +486,10 @@ const REMOVED: Array<[string, string]> = [
     'extractThinkTags',
     '正文里任意位置的 <think> 标签都拆成思考：三家改用 api-llm 的 reasoningSplitter，只认正文开头的一段',
   ],
+  [
+    'isReasoningModel',
+    'OpenAI 兼容插件按模型名认推理模型：输出上限的字段由实例配置 maxTokensParam 定，温度只在实例填了时发',
+  ],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */
@@ -539,6 +543,12 @@ const REMOVED_IN_PACKAGE: Array<[string, string, string]> = [
   ['plugin-todo-list', 'api-webui', '待办的页面动作，由会话协议的计划条目与清空取代'],
   // 别的包里有 turnModelInfo 这类局部变量，只在本包查
   ['api-llm', 'ModelInfo', '没有引用方的模型信息类型：模型列表的形状归 api-webui 的 REST 类型'],
+  // 常见的常量名，只在三个模型插件里查
+  ...['plugin-llm-deepseek', 'plugin-llm-openai', 'plugin-llm-ollama'].map((pkg): [string, string, string] => [
+    pkg,
+    'MODEL_CAPABILITIES',
+    '按模型名认能力的名字表：没写单模型能力覆盖的模型用缺省能力（Ollama 用探测到的能力，探测不到时只有 chat）',
+  ]),
   // 常见的变量名，只在存档的写方与读方查
   ['plugin-message-archive', 'fileNames', '存档只记文件名的附件清单，由登记的键 Attachments（种类、名字与地址）取代'],
   ['plugin-session-server', 'fileNames', '存档只记文件名的附件清单，由登记的键 Attachments（种类、名字与地址）取代'],

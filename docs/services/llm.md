@@ -213,7 +213,7 @@ provider 在**序列化前**（流式与非流式两条路径都要）必须先�
 
 ### capabilities 是领域元数据，驱动下游发现
 
-`capabilities` 决定 media 是否把该 model 当 vision/audio 处理器（`packages/plugin-media/src/llm-adapter.ts`）。乱标会让不支持的 model 被喂多模态输入而报错；漏标则该能力不可用。Ollama 的正确做法是优先用 `/api/show` 的真实 `capabilities`，再回退家族表（`packages/plugin-llm-ollama/src/index.ts`）。
+`capabilities` 决定 media 是否把该 model 当 vision/audio 处理器（`packages/plugin-media/src/llm-adapter.ts`）。乱标会让不支持的 model 被喂多模态输入而报错；漏标则该能力不可用。第一方的三家都不按模型名猜能力：没写单模型能力覆盖时，DeepSeek 与 OpenAI 兼容给 `chat`、`tool_calling`、`streaming`、`thinking`，Ollama 用 `/api/show` 的真实 `capabilities`、探测不到时只给 `chat`（`packages/plugin-llm-*/src/index.ts`）。
 
 ### 该服务**不涉及** authority/确认/沙盒
 
@@ -223,7 +223,7 @@ provider 在**序列化前**（流式与非流式两条路径都要）必须先�
 
 1. **尊重调用方 `maxTokens`**：provider 必须用 `request.maxTokens ?? 配置默认`，不能硬编码字面量。OpenAI 早期把上限硬编码为 `4096`，现已修正为 `request.maxTokens ?? this.maxTokens`（`packages/plugin-llm-openai/src/index.ts`），DeepSeek、Ollama（`num_predict`）同。新 provider 照此实现。
 
-2. **OpenAI 推理模型**：o 系列（o1/o3/o4 等）与 gpt-5 系列（`gpt-5`、`gpt-5-mini`、`gpt-5-nano`、`gpt-5-chat` 等）**不接受** `max_tokens`（需 `max_completion_tokens`）、**不接受**非默认 `temperature`。provider 必须按模型名分支：`isReasoningModel` 命中时用 `max_completion_tokens` 且**省略** `temperature`（`packages/plugin-llm-openai/src/index.ts`）。
+2. **OpenAI 推理模型**：OpenAI 官方的推理模型（o 系列、gpt-5 系列）**不接受** `max_tokens`（需 `max_completion_tokens`）、**不接受**非默认 `temperature`。OpenAI 兼容插件不按模型名认推理模型，由实例配置定：`maxTokensParam` 选输出上限写进哪个字段（缺省 `max_tokens`），`temperature` 不填时一律不发温度（请求带了也不发）（`packages/plugin-llm-openai/src/index.ts`）。
 
 3. **DeepSeek `forceJsonOutput` 会破坏 tool_calls**：`response_format: {type:'json_object'}` 与 `tool_calls` 互斥，同时下发会破坏工具调用循环。provider 必须**仅在无 tools 时**加 `response_format`（`packages/plugin-llm-deepseek/src/index.ts`）。DeepSeek 还会把原生工具调用标记（DSML）泄漏进 `content`：插件只剥离、不当调用执行，工具调用只取服务端给的；流式分支同理。
 

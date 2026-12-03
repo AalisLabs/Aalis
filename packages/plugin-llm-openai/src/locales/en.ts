@@ -28,7 +28,7 @@ export default defineLocale<Source>()({
     'Query the service for available models at startup; the WebUI can refresh them later. Turn it off when the service has no model list; only custom models (then required) are used and refreshing is not available.',
   modelCapabilitiesLabel: 'Per-model capability overrides',
   modelCapabilitiesDescription:
-    'Capabilities per model. A listed model is no longer inferred from its name; it gets the capabilities written here plus the adapter default capabilities.\nFormat: `<modelId>: <cap1>,<cap2>,...`, one per line. For example: gpt-4o: chat,tool_calling,vision,streaming\nAvailable capabilities: chat / tool_calling / vision / streaming / thinking and so on.',
+    'Capabilities per model. A model not listed gets chat, tool_calling, streaming and thinking; a listed model gets the capabilities written here; both also get the adapter default capabilities. A model that does not take thinking fields is written without thinking, and no thinking fields are sent to it; a model that can see images must be written with vision.\nFormat: <modelId>: <cap1>,<cap2>,..., one per line. For example: gpt-4o: chat,tool_calling,streaming,vision\nAvailable capabilities: chat / tool_calling / vision / streaming / thinking and so on.',
   providerCapabilitiesLabel: 'Adapter default capabilities',
   providerCapabilitiesDescription:
     'Capabilities added to every model, comma-separated. For example: chat,tool_calling,streaming',
@@ -36,10 +36,14 @@ export default defineLocale<Source>()({
   timeoutDescription:
     'How long without new output counts as a timeout; steady output never times out, and a non-streaming request must receive the whole reply within this time. Raise it when the model does not stream its thinking or the input is long. 0 = no limit.',
   temperatureLabel: 'Temperature',
-  temperatureDescription: '0-2; higher is more random',
+  temperatureDescription:
+    "0-2; higher is more random. Left empty, no temperature is sent, not even one a background task puts in its own request, and the endpoint's default applies; once set, a request that carries its own temperature is sent with it and the others use this value. OpenAI's official reasoning models only accept the default temperature, so leave it empty.",
   maxTokensLabel: 'Max tokens',
   maxTokensDescription:
     'Maximum tokens generated per reply; must be a positive integer, otherwise the instance goes into error',
+  maxTokensParamLabel: 'Output limit field',
+  maxTokensParamDescription:
+    "The field “Max tokens” is written to. Most compatible endpoints take max_tokens; OpenAI's official reasoning models only take max_completion_tokens.",
   contextLengthLabel: 'Context length',
   contextLengthDescription: "Size of the model's context window",
   thinkingParamLabel: 'Thinking level format',

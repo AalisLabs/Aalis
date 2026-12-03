@@ -412,7 +412,7 @@ class OllamaClient {
 
   /**
    * 查某模型的真实能力(Ollama /api/show 的 `capabilities`,如 completion/vision/audio/tools/thinking）。
-   * 失败（含经 signal 中止）返回 null → 调用方回退家族表。fetch 不读 proxy 环境变量,本机调用不受 SOCKS 影响。
+   * 失败（含经 signal 中止）返回 null → 调用方只给 chat 加适配器默认能力。fetch 不读 proxy 环境变量,本机调用不受 SOCKS 影响。
    */
   async fetchModelCapabilities(modelId: string, signal?: AbortSignal): Promise<string[] | null> {
     try {
@@ -992,29 +992,6 @@ function safeParseJSON(str: string): Record<string, unknown> {
 
 const { Chat, ToolCalling, Streaming, Vision, Audio, Thinking } = LLMCapabilities;
 
-// 能力探测（/api/show）失败时的回退。前缀匹配按表序取第一个命中，更具体的前缀排在更短的之前（qwen3-coder 在 qwen3 之前）。
-// 原生思考的族标 Thinking：探测失败时照样声明档位、明说 think，省略字段它们会默认思考
-const MODEL_CAPABILITIES: Record<string, LLMCapability[]> = {
-  'llama3.1': [Chat, ToolCalling, Streaming],
-  'llama3.2': [Chat, ToolCalling, Streaming],
-  'llama3.3': [Chat, ToolCalling, Streaming],
-  llava: [Chat, Streaming, Vision],
-  'llava-llama3': [Chat, Streaming, Vision],
-  gemma2: [Chat, Streaming],
-  gemma3: [Chat, ToolCalling, Streaming, Vision],
-  gemma4: [Chat, ToolCalling, Streaming, Vision, Thinking],
-  'qwen2.5': [Chat, ToolCalling, Streaming],
-  'qwen2.5-coder': [Chat, ToolCalling, Streaming],
-  'qwen3-coder': [Chat, ToolCalling, Streaming],
-  qwen3: [Chat, ToolCalling, Streaming, Thinking],
-  mistral: [Chat, ToolCalling, Streaming],
-  'deepseek-r1': [Chat, Streaming, Thinking],
-  phi4: [Chat, Streaming],
-  'command-r': [Chat, ToolCalling, Streaming],
-};
-
-const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat];
-
 /** Ollama /api/show 的 capabilities 字符串 → Aalis LLMCapability(无关项忽略)。 */
 function mapOllamaCapabilities(caps: string[]): LLMCapability[] {
   const out = new Set<LLMCapability>();
@@ -1047,11 +1024,9 @@ function mapOllamaCapabilities(caps: string[]): LLMCapability[] {
  * 解析某模型能力。优先级(高→低):
  *   1. 用户 per-model 覆盖(modelCapabilities,∪ provider 默认)——逃生舱,最高
  *   2. Ollama /api/show 真实能力(detected)——权威;不再叠加 provider 默认,避免误标
- *   3. 家族表启发式(MODEL_CAPABILITIES)——detected 不可用时的回退
- *   4. provider 默认(providerCapabilities) + DEFAULT_CAPABILITIES——最后兜底
+ *   3. 探测不到时 provider 默认(providerCapabilities) + Chat——不按模型名猜
  */
 function resolveCapabilities(
-  model: string,
   userOverride?: unknown,
   providerCaps?: LLMCapability[],
   detected?: string[] | null,
@@ -1065,38 +1040,13 @@ function resolveCapabilities(
   // 2. /api/show 真实能力(权威)
   if (detected && detected.length > 0) {
     const mapped = mapOllamaCapabilities(detected);
-    // 探测成功但映射不出对话能力(embedding/insert 专用模型):不回退家族表/兜底,
+    // 探测成功但映射不出对话能力(embedding/insert 专用模型):不回退兜底,
     // 返回空能力让调用方跳过注册——否则 ['embedding'] 会被兜底成 [Chat],
     // 污染 /model 与 WebUI 模型列表,甚至被无 ref 解析选中
     return mapped.includes(Chat) ? mapped : [];
   }
-  // 去掉 tag 部分（如 llama3.1:8b → llama3.1）
-  const baseName = model.split(':')[0].toLowerCase();
-  // Gemma 4 E 系列（e2b / e4b）原生支持音频输入。参考 https://ollama.com/library/gemma4
-  const isGemma4Audio = /^gemma4:e[24]b/.test(model.toLowerCase());
-  // 3. 家族表启发式回退
-  if (MODEL_CAPABILITIES[baseName]) {
-    const out = new Set<LLMCapability>(MODEL_CAPABILITIES[baseName]);
-    if (isGemma4Audio) out.add(Audio);
-    return [...out];
-  }
-  // 名称明示视觉（llava / vision / vl）的先于前缀匹配判定：否则 llama3.2-vision 会先命中
-  // llama3.2、qwen2.5vl 先命中 qwen2.5，丢掉 Vision
-  if (baseName.includes('llava') || baseName.includes('vision') || /(?:^|[\d._-])vl(?:$|[\d._-])/.test(baseName)) {
-    return [Chat, Streaming, Vision];
-  }
-  for (const [known, caps] of Object.entries(MODEL_CAPABILITIES)) {
-    if (baseName.startsWith(known)) {
-      const out = new Set<LLMCapability>(caps);
-      if (isGemma4Audio) out.add(Audio);
-      return [...out];
-    }
-  }
-  // 4. 最后兜底:provider 默认 + Chat
-  const out = new Set<LLMCapability>(providerCaps ?? []);
-  for (const c of DEFAULT_CAPABILITIES) out.add(c);
-  if (isGemma4Audio) out.add(Audio);
-  return [...out];
+  // 3. 探测不到:provider 默认 + Chat
+  return [...new Set([...(providerCaps ?? []), Chat])];
 }
 
 /** 解析适配器级别默认能力（逗号/空格/换行分隔） */
@@ -1210,7 +1160,7 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
   /** 登记一个 model entry；已登记（如并发的另一次刷新先登记了）或被跳过时返回 false */
   function registerOne(modelId: string, detected?: string[] | null): boolean {
     if (registered.has(modelId)) return false;
-    const capabilities = resolveCapabilities(modelId, modelCapabilities.get(modelId), providerCapabilities, detected);
+    const capabilities = resolveCapabilities(modelCapabilities.get(modelId), providerCapabilities, detected);
     if (capabilities.length === 0) {
       logger.use.debug(`跳过 model entry "${modelId}": /api/show 未报告对话能力(embedding 等非对话模型)`);
       return false;
@@ -1277,7 +1227,7 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
     );
   }
   if (discoveryError) logger.use.warn(`启动时只注册 customModels 里的模型；${toSource(discoveryError)}`);
-  // 并行查每个模型的真实能力(顺序保留→注册顺序稳定→优先级稳定);失败者回退家族表。
+  // 并行查每个模型的真实能力(顺序保留→注册顺序稳定→优先级稳定);失败者只给 chat 加适配器默认能力。
   const detectedCaps = await Promise.all(initialIds.map(id => client.fetchModelCapabilities(id, lifecycle.use.signal)));
   lifecycle.use.signal.throwIfAborted();
   for (let i = 0; i < initialIds.length; i++) registerOne(initialIds[i], detectedCaps[i]);

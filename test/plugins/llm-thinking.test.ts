@@ -305,20 +305,6 @@ describe('Ollama', () => {
     await expect(send('llama3.1:8b', { think: 'on' })).rejects.toThrow('没有思考档位「on」');
   });
 
-  it('能力探测失败时按家族表：原生思考的族（qwen3、deepseek-r1、gemma4）照样声明关、开，压低思考时发 think: false；qwen3-coder 不会思考', async () => {
-    const { model, send } = await start(
-      ollamaPlugin,
-      {},
-      { 'qwen3:32b': null, 'deepseek-r1:14b': null, 'gemma4:e4b': null, 'qwen3-coder:30b': null },
-    );
-    for (const id of ['qwen3:32b', 'deepseek-r1:14b', 'gemma4:e4b']) {
-      expect(toSource(model(id).thinking), id).toEqual({ levels: [OFF, ON], default: 'on', background: 'off' });
-    }
-    expect(model('qwen3-coder:30b').thinking).toBeUndefined();
-    const sent = await send('qwen3:32b', { think: model('qwen3:32b').thinking?.background });
-    expect(sent.map(({ body }) => body.think)).toEqual([false, false]);
-  });
-
   it('音频走兼容接口：off 写 reasoning_effort none，on 不写，其余值写成 reasoning_effort', async () => {
     const levels = { thinkingLevels: 'off, on, high', thinkingDefault: 'on', thinkingBackground: 'off' };
     const { send } = await start(ollamaPlugin, levels, OLLAMA_MODELS);

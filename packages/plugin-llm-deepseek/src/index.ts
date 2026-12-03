@@ -855,50 +855,12 @@ class DeepSeekClient {
   }
 }
 
-// ===== 模型能力映射 =====
+// ===== 模型能力 =====
 
 const { Chat, ToolCalling, Streaming, Thinking } = LLMCapabilities;
 
-const MODEL_CAPABILITIES: Record<string, LLMCapability[]> = {
-  // 当前 v4 系列（默认启用思考，可通过 thinking.type=disabled 关闭）
-  'deepseek-v4-flash': [Chat, ToolCalling, Streaming, Thinking],
-  'deepseek-v4-pro': [Chat, ToolCalling, Streaming, Thinking],
-  // 独立推理模型
-  'deepseek-reasoner': [Chat, ToolCalling, Streaming, Thinking],
-};
-
-const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat];
-
-function resolveCapabilities(model: string, userOverride?: unknown, providerCaps?: LLMCapability[]): LLMCapability[] {
-  const out = new Set<LLMCapability>(providerCaps ?? []);
-  // 用户显式声明优先（覆盖启发式）
-  if (Array.isArray(userOverride) && userOverride.length > 0) {
-    for (const c of userOverride as LLMCapability[]) out.add(c);
-    return [...out];
-  }
-  // 精确匹配
-  if (MODEL_CAPABILITIES[model]) {
-    for (const c of MODEL_CAPABILITIES[model]) out.add(c);
-    return [...out];
-  }
-  // 模糊匹配：模型名包含关键词
-  const lower = model.toLowerCase();
-  if (lower.includes('reasoner')) {
-    for (const c of [Chat, ToolCalling, Streaming, Thinking]) out.add(c);
-    return [...out];
-  }
-  // v4 及后续主线模型默认启用思考
-  if (/\bv[4-9]\b/.test(lower) || lower.includes('-pro') || lower.includes('-flash')) {
-    for (const c of [Chat, ToolCalling, Streaming, Thinking]) out.add(c);
-    return [...out];
-  }
-  if (lower.includes('chat')) {
-    for (const c of [Chat, ToolCalling, Streaming]) out.add(c);
-    return [...out];
-  }
-  for (const c of DEFAULT_CAPABILITIES) out.add(c);
-  return [...out];
-}
+/** 单模型能力覆盖里没写的模型的能力：不按模型名猜。不收思考字段的模型在覆盖里写成不含 thinking 的 */
+const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat, ToolCalling, Streaming, Thinking];
 
 // ===== 配置解析 =====
 
@@ -1035,7 +997,9 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
 
   // 为每个 model 注册独立的 LLMModel entry
   for (const modelId of allModelIds) {
-    const capabilities = resolveCapabilities(modelId, modelCapabilities.get(modelId), providerCapabilities);
+    const capabilities = [
+      ...new Set([...providerCapabilities, ...(modelCapabilities.get(modelId) ?? DEFAULT_CAPABILITIES)]),
+    ];
     const handle = new DeepSeekModelHandle(
       client,
       modelId,
