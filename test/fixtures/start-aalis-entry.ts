@@ -171,7 +171,6 @@ const opts = {
   ...(mode === 'no-app-dir' ? {} : { appDir: process.env.AALIS_E2E_APP_DIR ?? process.cwd() }),
   consoleSink: false,
   ...(process.env.AALIS_E2E_NAME === undefined ? {} : { name: process.env.AALIS_E2E_NAME }),
-  ...(process.env.AALIS_E2E_DISPLAY_NAME === undefined ? {} : { displayName: process.env.AALIS_E2E_DISPLAY_NAME }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
 } as StartAalisOptions;
 const app = await startAalis(opts);

@@ -1011,7 +1011,7 @@ describe('startAalis 应用名（真实子进程）', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('数据目录从 <名的大写>_DATA 读、不读别的应用的，主配置是 <名>.config.yaml，日志的 scope 以它开头，插件读得到它', async () => {
+  it('给的名字是 MyApp：数据目录从 MYAPP_DATA 读、不读别的应用的，主配置是 myapp.config.yaml，日志的 scope 以 myapp 开头，插件读到应用名 myapp 与显示名 MyApp', async () => {
     const dir = tempDir();
     // AALIS_DATA 指着一个没初始化的目录：读了它就起不来
     const other = tempDir();
@@ -1021,15 +1021,14 @@ describe('startAalis 应用名（真实子进程）', () => {
     mkdirSync(join(dir, 'logs', 'latest.5.log', 'occupied'), { recursive: true });
     writeFileSync(join(dir, 'logs', 'latest.4.log'), 'older\n');
     const r = await run(dir, [], {
-      AALIS_E2E_NAME: 'myapp',
-      AALIS_E2E_DISPLAY_NAME: 'My App',
+      AALIS_E2E_NAME: 'MyApp',
       MYAPP_DATA: dir,
       AALIS_DATA: other,
     });
     expect(r.code).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))).toEqual({
       name: 'myapp',
-      displayName: 'My App',
+      displayName: 'MyApp',
       config: join(realpathSync.native(dir), 'myapp.config.yaml'),
     });
     const scopes = scopesOf(dir);
@@ -1054,10 +1053,10 @@ describe('startAalis 应用名（真实子进程）', () => {
     expect(scopes.filter(scope => scope !== 'aalis' && !scope?.startsWith('aalis:'))).toEqual([]);
   }, 30_000);
 
-  it('早期提示以应用名打头；--init 建出的主配置是 <名>.config.yaml，随后能正常启动', async () => {
+  it('早期提示以应用名（给的名字的小写）打头；--init 建出的主配置是 <应用名>.config.yaml，随后能正常启动', async () => {
     const dir = tempDir();
     const dataDir = join(dir, 'home');
-    const env = { AALIS_E2E_NAME: 'myapp', MYAPP_DATA: dataDir };
+    const env = { AALIS_E2E_NAME: 'MyApp', MYAPP_DATA: dataDir };
     const cold = await run(dir, [], env);
     expect(cold.code).toBe(1);
     expect(cold.stderr).toContain(`[myapp] The data directory is not initialized: ${dataDir}`);

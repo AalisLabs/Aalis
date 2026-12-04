@@ -29,6 +29,7 @@ import {
   HostArgsError,
   initDataDir,
   isDataDirInitialized,
+  nameForms,
   parseHostArgs,
   resolveDataDir,
 } from './data-dir.js';
@@ -72,13 +73,12 @@ const APP_DIR_EXAMPLE = 'startAalis({ appDir: dirname(fileURLToPath(import.meta.
 
 export interface StartAalisOptions {
   /**
-   * 应用名，缺省 `aalis`：以本包为底座的另一个应用给自己的名字。只许小写字母与数字、字母开头、32 个字符以内，不合法时报错退出。
-   * 由它派生的有：主配置文件名 `<名>.config.yaml`；环境变量名的前缀 `<名的大写>_`（下面以 `aalis` 的 `AALIS_` 为例）；日志的根 scope；
-   * 日志装好之前打到终端的提示的前缀 `[<名>]`。插件经 host-paths 服务读到它。
+   * 以本包为底座的另一个应用给自己的名字，照给人看的样子写（如 `MyApp`），缺省 `Aalis`。只许字母与数字、字母开头、32 个字符以内，
+   * 不合法时报错退出。它原样是显示名，用在界面标题、横幅与对外自报的名字上；它的小写是应用名，由应用名派生的有：主配置文件名
+   * `<应用名>.config.yaml`；环境变量名的前缀 `<应用名的大写>_`（下面以 `AALIS_` 为例）；日志的根 scope；日志装好之前打到终端的提示的
+   * 前缀 `[<应用名>]`。插件经 host-paths 服务读到这两种写法。
    */
   name?: string;
-  /** 显示名，缺省 `Aalis`：给人看的应用名字。插件经 host-paths 服务读到它，用在界面标题、横幅与对外自报的名字上 */
-  displayName?: string;
   /**
    * 安装集目录，也就是部署目录（package.json 与 node_modules 所在，源码形态另有 packages/），必须是绝对路径。
    * 源码形态的入口传仓库根，脚手架生成的入口传项目目录。`--data`、`AALIS_DATA` 都没给时数据目录在它下面：
@@ -136,7 +136,16 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 两条输出流先在这里建好：macOS 上终端挂断之后首次取 process.stdout / process.stderr 会卡住（建流时重新打开已挂断的终端设备，
   // 一直等不到），停机路径（下面的 SIGHUP 与写出错）要用到它们。不靠哪个依赖在载入时碰巧把它们建好
   const outputs = [process.stdout, process.stderr];
-  const name = opts?.name ?? DEFAULT_APP_NAMES.name;
+  // 宿主应用只给一个名字，两种写法在这里定下：下面的提示、环境变量名与日志用小写的应用名，显示名随路径交给插件
+  const given = opts?.name ?? DEFAULT_APP_NAMES.displayName;
+  const names = nameForms(given);
+  if (!names) {
+    console.error(
+      `Invalid application name "${given}": use only letters and digits, start with a letter, and keep it within 32 characters.`,
+    );
+    process.exit(2);
+  }
+  const { name } = names;
   const tag = `[${name}]`;
   // JS 入口可能一个参数都不传：在动数据目录之前停下，不落到缺省的数据目录
   if (typeof opts?.appDir !== 'string') {
@@ -167,7 +176,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     process.exit(2);
   }
   const appDir = normalize(opts.appDir);
-  const declared = derivePaths(resolved.dir, appDir, { name, profile: resolved.profile });
+  const declared = derivePaths(resolved.dir, appDir, { ...names, profile: resolved.profile });
   if (hostArgs.init) {
     try {
       initDataDir(declared);
@@ -187,11 +196,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   }
   // 交给插件的数据目录是真实路径：符号链接、大小写与末尾分隔符不同的写法指向同一个目录时，插件拿到的是同一个路径
   // （记忆库按它记归属）
-  const paths = derivePaths(realpathSync.native(declared.data), appDir, {
-    name,
-    displayName: opts.displayName,
-    profile: resolved.profile,
-  });
+  const paths = derivePaths(realpathSync.native(declared.data), appDir, { ...names, profile: resolved.profile });
   // 默认加载器从安装集的 package.json 找插件：缺了它会一个插件都不加载、照样启动，只留一行「发现 0 个插件」
   if (!opts.pluginLoader && !existsSync(join(paths.app, 'package.json'))) {
     console.error(

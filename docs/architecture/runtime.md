@@ -45,7 +45,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 
 两种重启都沿用原来的环境变量：前台重启的新进程继承当前进程的环境，服务形态由服务管理器按服务配置里的环境重新启动进程，都不重读 shell 的配置。改了环境变量要从改过的环境重新启动 Aalis：前台运行的先停掉，再从新开的终端启动；服务形态改了服务配置要让服务管理器重新载入（launchd 先 `bootout` 再 `bootstrap`，systemd 先 `daemon-reload` 再 `restart`）。这样重启不会丢掉启动时在命令前临时给的变量，也不与服务管理器给的环境冲突。
 
-`startAalis` 的 `opts`：`name`（应用名，缺省 `aalis`，见「应用名」）、`displayName`（显示名，缺省 `Aalis`）、`appDir`（安装集，即部署目录，绝对路径，必填；不传时在解析数据目录之前报错并以 2 退出；数据目录缺省在它下面）、`pluginLoader`、`consoleSink` / `fileLog`（默认开）、`argv`（默认 `process.argv.slice(2)`）、`configSync`。
+`startAalis` 的 `opts`：`name`（应用给自己的名字，缺省 `Aalis`，见「应用名」）、`appDir`（安装集，即部署目录，绝对路径，必填；不传时在解析数据目录之前报错并以 2 退出；数据目录缺省在它下面）、`pluginLoader`、`consoleSink` / `fileLog`（默认开）、`argv`（默认 `process.argv.slice(2)`）、`configSync`。
 
 停机的等待上限是配置文档的顶层键 `stopTimeoutSeconds`（秒，默认 30，0 表示一直等），管理界面的系统设置里能改。终止信号、输出断开、插件请求的关机（`host-shutdown`）引起的停机与重启（`host-restart`）都至多等这么久，每次停机时现读，改了不用重启。core 不计时：一个插件的清理不返回，`App.stop()` 就一直不落定。到时记一条 error，点出还在关的插件与各自在等谁（`getStatus()` 的 `waitingFor`），然后照常写完日志、退出进程。重启的照常换新进程：服务形态的以 75 退出，进程重生的见上表 `createProcessRespawnStrategy` 一行。
 
@@ -65,16 +65,16 @@ WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目�
 
 ## 应用名
 
-以本包为底座的另一个应用经 `startAalis({ name })` 给自己的名字，没给时是 `aalis`。只许小写字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出。由它派生：
+以本包为底座的另一个应用经 `startAalis({ name })` 给自己的名字，照给人看的样子写（如 `MyApp`），没给时是 `Aalis`。只许字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出。这个名字有两种写法：
 
-- 主配置文件名 `<名>.config.yaml`；
-- 环境变量名的前缀 `<名的大写>_`：`<前缀>DATA`、`<前缀>PROFILE`，以及重启的两代进程之间用的 `<前缀>LOCK_HANDOFF`、`<前缀>LOCK_WAIT`；
-- 日志的根 scope：App 的日志器是 `<名>`，插件的日志器是它的子日志器，宿主自己的是 `<名>:config`、`<名>:secrets`、`<名>:loader`、`<名>:runtime`；
-- 日志装好之前打到终端的提示的前缀 `[<名>]`。
+- **显示名**是它原样的写法（`MyApp`），用在界面标题、横幅与对外自报的名字上；
+- **应用名**是它的小写（`myapp`），由应用名派生：
+  - 主配置文件名 `<应用名>.config.yaml`；
+  - 环境变量名的前缀 `<应用名的大写>_`：`<前缀>DATA`、`<前缀>PROFILE`，以及重启的两代进程之间用的 `<前缀>LOCK_HANDOFF`、`<前缀>LOCK_WAIT`；
+  - 日志的根 scope：App 的日志器是 `<应用名>`，插件的日志器是它的子日志器，宿主自己的是 `<应用名>:config`、`<应用名>:secrets`、`<应用名>:loader`、`<应用名>:runtime`；
+  - 日志装好之前打到终端的提示的前缀 `[<应用名>]`。
 
-插件经 `host-paths` 服务的 `name` 读到它。
-
-给人看的名字另有一个选项 `startAalis({ displayName })`，没给时是 `Aalis`：它不参与上面任何一项，原样经 `host-paths` 服务的 `displayName` 交给插件，用在界面标题、横幅与对外自报的名字上。
+插件经 `host-paths` 服务的 `displayName` 与 `name` 读到这两种写法。
 
 本文其余各处以缺省的 `aalis` 为例（`aalis.config.yaml`、`AALIS_DATA`）。启动日志里 `Aalis Runtime <版本>`、`Aalis Core <版本>` 两行报的是这两个包的版本，不随应用名变。
 

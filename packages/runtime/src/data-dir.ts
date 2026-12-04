@@ -21,8 +21,16 @@ export function assertAbsolute(what: string, p: string): void {
 /** profile 名既拼进 `data-<profile>`，也拼进数据库名：只许小写字母、数字与连字符，挡住 `../x` 这类跳出。 */
 const PROFILE_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-/** 应用名拼进主配置文件名、环境变量名与日志的 scope：只许小写字母与数字、字母开头，挡住 `../x` 这类跳出 */
-const APP_NAME_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
+/**
+ * 宿主应用只给一个名字，照给人看的样子写。它的小写拼进主配置文件名、日志的 scope 与终端提示的前缀，大写拼进环境变量名
+ * （api-host-paths 的 envPrefix）：只许字母与数字、字母开头、32 个字符以内，也挡住 `../x` 这类跳出
+ */
+const APP_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
+
+/** 宿主应用给的名字的两种写法：原样是显示名，小写是应用名（{@link HostPaths} 的 displayName 与 name）。名字不合法时交回 undefined */
+export function nameForms(given: string): Pick<HostPaths, 'name' | 'displayName'> | undefined {
+  return APP_NAME_PATTERN.test(given) ? { name: given.toLowerCase(), displayName: given } : undefined;
+}
 
 const SECRETS_FILE = 'secrets.yaml';
 
@@ -110,12 +118,7 @@ export interface ResolveDataDirInput {
  */
 export function resolveDataDir(input: ResolveDataDirInput): { dir: string; profile?: string } {
   const { name, args, env, appDir } = input;
-  // 应用名与部署目录是宿主代码给的值：写错了不论这次谁胜出都报，免得换一台没设环境变量的机器才暴露
-  if (!APP_NAME_PATTERN.test(name)) {
-    throw new HostArgsError(
-      `Invalid application name "${name}": use only lowercase letters and digits, start with a letter, and keep it within 32 characters`,
-    );
-  }
+  // 部署目录是宿主代码给的值：写错了不论这次谁胜出都报，免得换一台没设环境变量的机器才暴露
   if (!isFullyAbsolute(appDir)) throw new HostArgsError(`appDir must be an absolute path: ${appDir}`);
   const dataEnv = `${envPrefix(name)}DATA`;
   const profileEnv = `${envPrefix(name)}PROFILE`;

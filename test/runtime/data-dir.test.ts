@@ -11,6 +11,7 @@ import {
   initDataDir,
   isDataDirInitialized,
   isFullyAbsolute,
+  nameForms,
   parseHostArgs,
   resolveDataDir,
 } from '../../packages/runtime/src/data-dir.js';
@@ -123,25 +124,6 @@ describe('resolveDataDir', () => {
     );
   });
 
-  it.each([
-    '',
-    'App',
-    'my-app',
-    'my_app',
-    '1app',
-    '../x',
-    'a/b',
-    'a.b',
-    'a'.repeat(33),
-  ])('拒绝不合法的应用名：%j', name => {
-    expect(() => resolveDataDir({ ...base, name, args: {} })).toThrow(HostArgsError);
-    expect(() => resolveDataDir({ ...base, name, args: { data: '/h' } })).toThrow('Invalid application name');
-  });
-
-  it.each(['a', 'myapp', 'app2', 'a'.repeat(32)])('接受合法的应用名：%j', name => {
-    expect(resolveDataDir({ ...base, name, args: {} })).toEqual({ dir: '/app/data' });
-  });
-
   it('部署目录必须是绝对路径：不按 cwd 猜，别的来源胜出时也照样报', () => {
     expect(() => resolveDataDir({ ...base, appDir: 'rel', args: {} })).toThrow(HostArgsError);
     expect(() => resolveDataDir({ ...base, appDir: 'rel', env: { AALIS_DATA: '/h' }, args: {} })).toThrow(
@@ -213,6 +195,36 @@ describe('isFullyAbsolute', () => {
     await expect(setupFileLogger('logs/latest.log', 'aalis:runtime')).rejects.toThrow(
       'Log file path must be an absolute path',
     );
+  });
+});
+
+describe('nameForms', () => {
+  it.each([
+    ['Aalis', 'aalis'],
+    ['MyApp', 'myapp'],
+    ['myapp', 'myapp'],
+    ['App2', 'app2'],
+    ['A', 'a'],
+    ['a'.repeat(32), 'a'.repeat(32)],
+  ])('宿主应用给的名字原样是显示名，它的小写是应用名：%j', (given, name) => {
+    expect(nameForms(given)).toEqual({ name, displayName: given });
+  });
+
+  it.each([
+    '',
+    'My App',
+    'my-app',
+    'my_app',
+    '1app',
+    '../x',
+    'a/b',
+    'a.b',
+    'a'.repeat(33),
+    // 小写是英文字母、自己不是的字符（开尔文符号的小写是 k）
+    '\u212a',
+    'café',
+  ])('只许字母与数字、字母开头、32 个字符以内，别的不认：%j', given => {
+    expect(nameForms(given)).toBeUndefined();
   });
 });
 
