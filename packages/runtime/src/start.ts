@@ -45,6 +45,7 @@ import { appendCrashLog, type FileLoggerHandle, setupFileLogger } from './file-l
 import { createHostLogs } from './host-logs.js';
 import { acquireInstanceLock } from './instance-lock.js';
 import { createNodeModulesPluginLoader } from './node-modules-loader.js';
+import { attachPluginDirectory, withPluginDirectories } from './plugin-directories.js';
 import { createPluginDiscovery, type PluginLoader } from './plugin-discovery.js';
 import {
   createFsSecretsProvider,
@@ -55,7 +56,6 @@ import {
   READY_MESSAGE,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
-import { watchSelfPlugins, withSelfPlugins } from './self-plugins.js';
 import { reportSlowPlugins } from './slow-plugins.js';
 import { stopWithin } from './stop.js';
 
@@ -396,12 +396,8 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     { exclusive: true },
   );
   installHostConfig(app, store, opts.configSync);
-  // 数据目录 self/plugins 下的插件包接在宿主的加载器之后
-  const loader = withSelfPlugins(
-    opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app),
-    join(paths.self, 'plugins'),
-    paths.app,
-  );
+  // 安装集之外的插件目录经 plugin-source 的 addDirectory 接在宿主的加载器之后
+  const loader = withPluginDirectories(opts.pluginLoader ?? createNodeModulesPluginLoader(paths.app), paths.app);
   // 默认值从 configSchema 派生（唯一声明来源），发现驱动每批定下要登记的定义后、登记前深合并进文档；登记时原样交给 core
   const discovery = createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync));
   host.provide.use(
@@ -412,6 +408,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
       declaredProvides: name => discovery.declaredProvides(name),
       loadFailure: name => discovery.loadFailure(name),
       reload: name => discovery.reload(name),
+      addDirectory: dir => attachPluginDirectory(app, discovery, loader, dir),
     },
     { exclusive: true },
   );
@@ -493,7 +490,5 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
 
   // 配置外部变更热重载（provider 不支持 watch 时为 no-op）；文件里新增的后缀实例经发现驱动登记。
   installConfigHotReload(app, store, discovery, opts.configSync);
-  // self/plugins 的变动：新出现的装载，构建产物变了的重新导入，不在了的卸下
-  watchSelfPlugins(app, discovery, loader);
   return app;
 }

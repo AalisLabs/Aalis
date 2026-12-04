@@ -108,7 +108,7 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
 
 /**
  * `rootDir` 下的插件包：读每个子目录的 package.json，按 aalis-plugin 关键词收录，入口与 node_modules 加载器同一份解析。
- * `links` 为 false 时只收真实的子目录，符号链接的不收。扫 packages 目录的加载器与数据目录的 self/plugins 共用
+ * `links` 为 false 时只收真实的子目录，符号链接的不收。扫 packages 目录的加载器与接上的插件目录（plugin-directories.ts）共用
  */
 export async function discoverPluginPackages(
   rootDir: string,

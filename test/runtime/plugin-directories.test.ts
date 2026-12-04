@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   App,
   DefaultLogger,
@@ -11,22 +11,26 @@ import {
   lifecycle,
   type PluginDefinition,
 } from '../../packages/core/src/index.js';
+import {
+  attachPluginDirectory,
+  directorySync,
+  withPluginDirectories,
+} from '../../packages/runtime/src/plugin-directories.js';
 import type { PluginDescriptor, PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
-import { selfPluginSync, watchSelfPlugins, withSelfPlugins } from '../../packages/runtime/src/self-plugins.js';
 import { macrotask } from '../helpers/plugins-settled.js';
 
-// 她写的插件放在数据目录的 self/plugins 下，宿主把它接成第二个插件来源，并监听这个目录：变了就与登记对一遍。
+// 安装集之外的插件目录：宿主把它接成原加载器之后的插件来源，接它的一方叫宿主把目录与登记对一遍。
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
-// 装载要看 Node 自己的模块解析，探针（test/fixtures/self-plugins-probe.ts）在真实的进程里跑一遍，这里按它交回的记录断言
-describe('从 self/plugins 装载（真实子进程）', () => {
+// 装载要看 Node 自己的模块解析，探针（test/fixtures/plugin-directories-probe.ts）在真实的进程里跑一遍，这里按它交回的记录断言
+describe('从接着的目录装载（真实子进程）', () => {
   let base: string;
   let observed: Record<string, unknown>;
 
   beforeAll(() => {
-    base = mkdtempSync(join(tmpdir(), 'aalis-self-'));
-    const probe = join(repoRoot, 'test', 'fixtures', 'self-plugins-probe.ts');
+    base = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-'));
+    const probe = join(repoRoot, 'test', 'fixtures', 'plugin-directories-probe.ts');
     const run = spawnSync(process.execPath, ['--import', 'tsx', probe, base], {
       cwd: repoRoot,
       encoding: 'utf-8',
@@ -40,7 +44,7 @@ describe('从 self/plugins 装载（真实子进程）', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('先交安装集里的插件，再交 self/plugins 下的真实子目录；符号链接的子目录不算', () => {
+  it('先交安装集里的插件，再交目录下的真实子目录；符号链接的子目录不算', () => {
     expect(observed.discovered).toEqual([
       'zz-hosted',
       'zz-taken',
@@ -51,39 +55,49 @@ describe('从 self/plugins 装载（真实子进程）', () => {
     ]);
   });
 
-  it('她的插件引的 @aalis 包是宿主那一份：安装集根上的，或只有宿主的插件才解析得到的；自己文件夹里那份 core 不用', () => {
+  it('目录里的插件引的 @aalis 包是宿主那一份：安装集根上的，或只有宿主的插件才解析得到的；自己文件夹里那份 core 不用', () => {
     expect(observed.first).toEqual({ core: 'host', contract: 'host', priv: 'her folder', inner: 'v1' });
     expect(observed.coreIsHostCopy).toBe(true);
     expect(observed.builtin).toBe('string');
   });
 
-  // 写 self/plugins 是要 owner 批的；里面的链接指到外面时，改链接指向的文件不经这道批准，所以不能装
-  it('入口或包内引的模块经符号链接落到 self/plugins 之外的不装，原因写明落到了哪', () => {
+  // 接目录的一方管得住往目录里写；里面的链接指到外面时，改链接指向的文件不经这道管束，所以不能装
+  it('入口或包内引的模块经符号链接落到目录之外的不装，原因写明落到了哪', () => {
     const refused = observed.refused as { entry: string; module: string };
     expect(refused.entry).toMatch(
-      /^插件 "zz-entry-out" 的入口不在 self\/plugins 里（.*elsewhere\/out-dist\/index\.js）/,
+      /^插件 "zz-entry-out" 的入口不在 .*data\/plugins 里（.*elsewhere\/out-dist\/index\.js）/,
     );
-    expect(refused.module).toMatch(/引的 "\.\/outside\.js" 不在 self\/plugins 里（.*elsewhere\/outside\.js）/);
+    expect(refused.module).toMatch(/引的 "\.\/outside\.js" 不在这个目录里（.*elsewhere\/outside\.js）/);
   });
 
-  it('钩子只管 self/plugins 里的模块：安装集里的插件引同名的包，仍是它自己解析到的那份', () => {
+  it('钩子只管目录里的模块：安装集里的插件引同名的包，仍是它自己解析到的那份', () => {
     expect(observed.hostedSees).toBe('nested');
   });
 
-  it('宿主的加载器一个插件也没交来时，她的插件引的 @aalis 包从安装集根上解析', () => {
+  it('宿主的加载器一个插件也没交来时，目录里的插件引的 @aalis 包从安装集根上解析', () => {
     expect(observed.soloCoreIsHostCopy).toBe(true);
   });
 
-  it('重新导入她的插件：包内文件读盘上现在的，宿主的包仍是同一份', () => {
+  it('重新导入目录里的插件：包内文件读盘上现在的，宿主的包仍是同一份', () => {
     expect(observed.second).toEqual({ inner: 'v2', sameHostPackages: true });
   });
 
-  it('认得出一份定义是不是从 self/plugins 导入出来的', () => {
-    expect(observed.isSelf).toEqual([true, true, false]);
+  it('认得出一份定义是不是从这个目录导入出来的；同一个加载器上另接的目录不认', () => {
+    expect(observed.held).toEqual([true, true, false]);
+    expect(observed.heldByOther).toBe(false);
+  });
+
+  it('摘掉之后发现不再看它，先前从它发现的包不再导入，它的解析钩子不再管；再接上同一个目录，先前从它导入的定义仍认得出', () => {
+    const after = observed.afterDetach as { discovered: string[]; load: string; escapes: unknown };
+    // 另接的那个目录还在
+    expect(after.discovered).toEqual(['zz-hosted', 'zz-taken', 'zz-solo']);
+    expect(after.load).toMatch(/^插件 "zz-mine" 所在的目录 .*data\/plugins 已不是插件来源，不装载$/);
+    expect(after.escapes).toBe(true);
+    expect(observed.heldAgain).toBe(true);
   });
 });
 
-describe('不在 self/plugins 里的包照旧交给宿主的加载器', () => {
+describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
   const dirs: string[] = [];
   afterAll(() => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
@@ -91,9 +105,10 @@ describe('不在 self/plugins 里的包照旧交给宿主的加载器', () => {
   const logger = new DefaultLogger('myapp:loader');
   const desc: PluginDescriptor = { name: 'zz-hosted', source: 'mem' };
   function wrap(primary: Pick<PluginLoader, 'load' | 'reload'>) {
-    const dir = mkdtempSync(join(tmpdir(), 'aalis-self-'));
+    const dir = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-'));
     dirs.push(dir);
-    return withSelfPlugins({ discover: async () => [desc], ...primary }, join(dir, 'self', 'plugins'), dir);
+    const loader = withPluginDirectories({ discover: async () => [desc], ...primary }, dir);
+    return { loader, dir };
   }
 
   /** 记下被调的是哪个方法、交不出定义的假方法 */
@@ -102,9 +117,11 @@ describe('不在 self/plugins 里的包照旧交给宿主的加载器', () => {
     return null;
   };
 
-  it('load 交给它的 load，reload 交给它的 reload；self/plugins 不存在时建出', async () => {
+  it('load 交给它的 load，reload 交给它的 reload；接上一个空目录不改变发现到的', async () => {
     const calls: string[] = [];
-    const loader = wrap({ load: recording(calls, 'load'), reload: recording(calls, 'reload') });
+    const { loader, dir } = wrap({ load: recording(calls, 'load'), reload: recording(calls, 'reload') });
+    loader.attach(dir).detach();
+    loader.attach(dir);
     expect(await loader.discover(logger)).toEqual([desc]);
     await loader.load(desc, logger);
     await loader.reload?.(desc, logger);
@@ -113,18 +130,28 @@ describe('不在 self/plugins 里的包照旧交给宿主的加载器', () => {
 
   it('它没有 reload 时，reload 退化为它的 load', async () => {
     const calls: string[] = [];
-    const loader = wrap({ load: recording(calls, 'load') });
+    const { loader } = wrap({ load: recording(calls, 'load') });
     await loader.reload?.(desc, logger);
     expect(calls).toEqual(['load zz-hosted']);
   });
+
+  it('接目录：相对路径、不存在的目录、已经接着的目录（经符号链接指到它的也算）都抛错', () => {
+    const { loader, dir } = wrap({ load: recording([], 'load') });
+    expect(() => loader.attach('relative/plugins')).toThrow(/absolute/);
+    expect(() => loader.attach(join(dir, 'missing'))).toThrow(/ENOENT/);
+    loader.attach(dir);
+    symlinkSync(dir, join(dir, 'alias'));
+    expect(() => loader.attach(dir)).toThrow(/already attached/);
+    expect(() => loader.attach(join(dir, 'alias'))).toThrow(/already attached/);
+  });
 });
 
-// 对一遍：把 self/plugins 下现在的插件包与上一遍记下的比，按差别调三个动作。目录是真的，动作与登记情况是替身。
+// 对一遍：把目录下现在的插件包与上一遍记下的比，按差别调三个动作。目录是真的，动作与登记情况是替身。
 // 改文件时都让大小变，指纹里的修改时间在同一毫秒里写两次分不出先后
-describe('self/plugins 变了之后对一遍', () => {
+describe('目录变了之后对一遍', () => {
   let root: string;
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'aalis-self-sync-'));
+    root = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-sync-'));
   });
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
@@ -142,13 +169,13 @@ describe('self/plugins 变了之后对一遍', () => {
     manifest(dir, name);
     write(`${dir}/dist/index.js`, 'v1');
   };
-  /** 记基线，交回对一遍的函数与它调过的动作。`holders`：名字 → 登记着的是不是 self/plugins 里这一份，没写的是没人登记 */
+  /** 记基线，交回对一遍的函数与它调过的动作。`holders`：名字 → 登记着的是不是这个目录里这一份，没写的是没人登记 */
   function baseline(holders: Record<string, boolean> = {}) {
     const calls: string[] = [];
     const record = (call: string) => async () => {
       calls.push(call);
     };
-    const sync = selfPluginSync(root, {
+    const sync = directorySync(root, {
       holds: name => holders[name],
       rescan: record('rescan'),
       reload: name => record(`reload ${name}`)(),
@@ -266,7 +293,7 @@ describe('self/plugins 变了之后对一遍', () => {
 
   it('符号链接的子目录不看', async () => {
     const sync = baseline();
-    const elsewhere = mkdtempSync(join(tmpdir(), 'aalis-self-sync-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-sync-'));
     try {
       writeFileSync(join(elsewhere, 'package.json'), JSON.stringify({ name: 'zz-linked', keywords: ['aalis-plugin'] }));
       writeFileSync(join(elsewhere, 'index.js'), 'v1');
@@ -299,7 +326,7 @@ describe('self/plugins 变了之后对一遍', () => {
   });
 
   it('入口所在目录经符号链接落到包目录之外：只算包清单与入口文件，不进那个目录走', async () => {
-    const elsewhere = mkdtempSync(join(tmpdir(), 'aalis-self-sync-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-sync-'));
     try {
       writeFileSync(join(elsewhere, 'index.js'), 'v1');
       writeFileSync(join(elsewhere, 'other.js'), 'v1');
@@ -319,7 +346,7 @@ describe('self/plugins 变了之后对一遍', () => {
   it('给了上一遍的记录：第一遍与它比，不与调用时的样子比', async () => {
     built('a', 'zz-a');
     const calls: string[] = [];
-    const sync = selfPluginSync(
+    const sync = directorySync(
       root,
       {
         holds: () => undefined,
@@ -343,7 +370,7 @@ describe('self/plugins 变了之后对一遍', () => {
   it('等这一遍的动作都落定才返回', async () => {
     built('a', 'zz-a');
     let finish!: () => void;
-    const sync = selfPluginSync(root, {
+    const sync = directorySync(root, {
       holds: () => true,
       rescan: async () => {},
       reload: () => new Promise<void>(resolve => (finish = resolve)),
@@ -364,14 +391,14 @@ describe('self/plugins 变了之后对一遍', () => {
 
 // 监听：目录是真的，内核实例是真的，发现驱动是替身（真的装载与模块解析由起整个宿主的集成用例看）。
 // 文件变动的通知要等一会儿才到，这里按结局等，不数时间；「不动」的断言等过去抖的时长再看
-describe('监听 self/plugins', () => {
+// addDirectory 交回的句柄：目录是真的，加载器的 attach、热扫描与重新导入是替身，登记与卸下是真的 App
+describe('接上的目录的句柄', () => {
   let root: string;
   const apps: App[] = [];
   beforeEach(() => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-self-watch-')));
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-plugin-dirs-handle-')));
   });
   afterEach(async () => {
-    vi.unstubAllGlobals();
     for (const app of apps.splice(0)) await app.stop().catch(() => {});
     rmSync(root, { recursive: true, force: true });
   });
@@ -384,14 +411,10 @@ describe('监听 self/plugins', () => {
     write(`${dir}/package.json`, JSON.stringify({ name, main: 'dist/index.js', keywords: ['aalis-plugin'] }));
     write(`${dir}/dist/index.js`, 'v1');
   };
-  /** 过了去抖的时长：这之前到的变动都已经对过 */
-  const quiet = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 700));
+  const instances = (app: App): string[] => app.plugins.getStatus().map(status => status.instanceId);
 
-  /**
-   * 起监听，基线是空的（这时目录也是空的）。`held`：已登记、算作 self/plugins 里这一份的插件；
-   * `reload`：替身的重新导入
-   */
-  async function watching(
+  /** 接上 root。`held`：已登记、算作从这个目录导入的插件；`reload`：替身的重新导入 */
+  async function attached(
     held: PluginDefinition[] = [],
     reload: (name: string) => Promise<boolean> = async () => true,
   ) {
@@ -407,134 +430,102 @@ describe('监听 self/plugins', () => {
     apps.push(app);
     for (const definition of held) await app.plugin(definition);
     const calls: string[] = [];
-    const start = (): void =>
-      watchSelfPlugins(
-        app,
-        {
-          async rescan() {
-            calls.push('rescan');
-            return [];
-          },
-          reload(name) {
-            calls.push(`reload ${name}`);
-            return reload(name);
-          },
+    const directory = attachPluginDirectory(
+      app,
+      {
+        async rescan() {
+          calls.push('rescan');
+          return [];
         },
-        { dir: root, baseline: new Map(), isSelf: definition => held.includes(definition) },
-      );
-    return { app, calls, errors, start };
+        reload(name) {
+          calls.push(`reload ${name}`);
+          return reload(name);
+        },
+      },
+      {
+        attach: dir => ({
+          dir,
+          holds: definition => held.includes(definition),
+          detach: () => void calls.push('detach'),
+        }),
+      },
+      root,
+    );
+    return { app, calls, errors, directory };
   }
 
-  it('开始时先与加载器构造时记下的样子对一遍：冷启动期间出现的包不等下一次变动', async () => {
-    const { calls, start } = await watching();
+  it('第一遍把目录下现有的包都当新出现：没人登记的热扫描一次，登记着的这一份重新导入', async () => {
     built('a', 'zz-a');
-    start();
-    await macrotask();
-    expect(calls).toEqual(['rescan']);
-  });
-
-  it('新出现的包：连着写的几个文件等静下来只对一遍，热扫描一次', async () => {
-    const { calls, start } = await watching();
-    start();
-    built('a', 'zz-a');
-    write('a/dist/inner.js', 'v1');
-    await vi.waitFor(() => expect(calls).toEqual(['rescan']), 5000);
-    await quiet();
-    expect(calls).toEqual(['rescan']);
+    built('b', 'zz-b');
+    built('c', 'zz-c');
+    const { calls, directory } = await attached([definePlugin({ name: 'zz-c', apply() {} })]);
+    expect(calls).toEqual([]);
+    await directory.sync();
+    expect([...calls].sort()).toEqual(['reload zz-c', 'rescan']);
+    await directory.sync();
+    expect(calls).toHaveLength(2);
   });
 
   it('登记着的这一份：构建产物变了重新导入，文件夹删了卸下它的各实例；别处来的同名插件不动', async () => {
     const definition = definePlugin({ name: 'zz-a', reusable: true, apply() {} });
-    const { app, calls, start } = await watching([definition]);
+    const { app, calls, directory } = await attached([definition]);
     await app.plugin(definition, {}, 'zz-a:second');
     await app.plugin(definePlugin({ name: 'zz-taken', apply() {} }));
-    expect(app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-a', 'zz-a:second', 'zz-taken']);
-    start();
+    expect(instances(app)).toEqual(['zz-a', 'zz-a:second', 'zz-taken']);
     built('taken', 'zz-taken');
     built('a', 'zz-a');
-    await vi.waitFor(() => expect(calls).toEqual(['reload zz-a']), 5000);
+    await directory.sync();
+    expect(calls).toEqual(['reload zz-a']);
     write('a/dist/index.js', 'v2 longer');
-    await vi.waitFor(() => expect(calls).toEqual(['reload zz-a', 'reload zz-a']), 5000);
+    await directory.sync();
+    expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
     rmSync(join(root, 'a'), { recursive: true });
     rmSync(join(root, 'taken'), { recursive: true });
-    await vi.waitFor(
-      () => expect(app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-taken']),
-      5000,
-    );
-    await quiet();
-    expect(app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-taken']);
+    await directory.sync();
+    expect(instances(app)).toEqual(['zz-taken']);
     expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
   });
 
-  it('变动之后等静下来才对：等的时候又来了变动，先前排的那一次作废', async () => {
-    const { calls, start } = await watching([definePlugin({ name: 'zz-a', apply() {} })]);
-    start();
-    await macrotask();
-    // 接管去抖用的定时器：排过几次、还剩哪些没取消都记着，到点由这里触发。变动的通知照常到
-    let scheduled = 0;
-    const pending = new Map<number, () => void>();
-    vi.stubGlobal('setTimeout', (fire: () => void) => {
-      pending.set(++scheduled, fire);
-      return scheduled;
-    });
-    vi.stubGlobal('clearTimeout', (id: number) => void pending.delete(id));
-    /** 从调用这一刻起，等到又一次变动的通知到了（定时器又排了一次） */
-    const notified = (): Promise<void> => {
-      const seen = scheduled;
-      return vi.waitFor(() => expect(scheduled).toBeGreaterThan(seen), 5000);
-    };
-    const first = notified();
-    built('a', 'zz-a');
-    await first;
-    const second = notified();
-    write('a/dist/index.js', 'v2 longer');
-    await second;
-    expect(pending.size).toBe(1);
-    expect(calls).toEqual([]);
-    for (const fire of pending.values()) fire();
-    await macrotask();
-    expect(calls).toEqual(['reload zz-a']);
-  });
-
-  it('一个动作失败只记下，之后的变动照常对', async () => {
+  it('一个动作失败只记下、不拒绝，之后照常对', async () => {
     let fail = true;
-    const { calls, errors, start } = await watching([definePlugin({ name: 'zz-a', apply() {} })], async () => {
+    const { calls, errors, directory } = await attached([definePlugin({ name: 'zz-a', apply() {} })], async () => {
       if (fail) throw new Error('导入不了');
       return true;
     });
-    start();
     built('a', 'zz-a');
-    await vi.waitFor(() => expect(errors).toEqual(['重新导入插件 "zz-a" 失败: Error: 导入不了']), 5000);
+    await directory.sync();
+    expect(errors).toEqual(['重新导入插件 "zz-a" 失败: Error: 导入不了']);
     fail = false;
     write('a/dist/index.js', 'v2 longer');
-    await vi.waitFor(() => expect(calls).toEqual(['reload zz-a', 'reload zz-a']), 5000);
+    await directory.sync();
+    expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
     expect(errors).toHaveLength(1);
   });
 
-  it('各遍依次做：一遍没做完时来的变动排在它后面', async () => {
+  it('各遍依次做：一遍没做完时再调的排在它后面，看到的是那时的目录', async () => {
     let release!: () => void;
     const gate = new Promise<boolean>(resolve => {
       release = () => resolve(true);
     });
-    const { calls, start } = await watching([definePlugin({ name: 'zz-a', apply() {} })], () => gate);
-    start();
+    const { calls, directory } = await attached([definePlugin({ name: 'zz-a', apply() {} })], () => gate);
     built('a', 'zz-a');
-    await vi.waitFor(() => expect(calls).toEqual(['reload zz-a']), 5000);
+    const first = directory.sync();
+    await macrotask();
+    expect(calls).toEqual(['reload zz-a']);
+    const second = directory.sync();
     write('a/dist/index.js', 'v2 longer');
-    await quiet();
+    await macrotask();
     expect(calls).toEqual(['reload zz-a']);
     release();
-    await vi.waitFor(() => expect(calls).toEqual(['reload zz-a', 'reload zz-a']), 5000);
+    await Promise.all([first, second]);
+    expect(calls).toEqual(['reload zz-a', 'reload zz-a']);
   });
 
-  it('开始停机之后不再对，监听在宿主根清理时摘掉', async () => {
-    /** 进程里开着的目录监听个数 */
-    const watchers = (): number => process.getActiveResourcesInfo().filter(type => type === 'FSEventWrap').length;
+  it('开始停机之后不再对', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
       release = resolve;
     });
-    // 这个插件关不完的时候宿主的根还没清理，监听还在
     const slow = definePlugin({
       name: 'zz-slow',
       uses: { lifecycle },
@@ -542,21 +533,115 @@ describe('监听 self/plugins', () => {
         lifecycle.use.onDispose(() => gate);
       },
     });
-    const { app, calls, start } = await watching();
+    const { app, calls, directory } = await attached();
     await app.plugin(slow);
-    // 前面用例的监听关完了再数
-    await vi.waitFor(() => expect(watchers()).toBe(0), 5000);
-    start();
+    built('a', 'zz-a');
     const stopped = app.stop();
     try {
-      built('a', 'zz-a');
-      await quiet();
-      expect(watchers()).toBeGreaterThan(0);
+      await directory.sync();
+      expect(calls).toEqual([]);
     } finally {
       release();
     }
     await stopped;
-    await vi.waitFor(() => expect(watchers()).toBe(0), 5000);
-    expect(calls).toEqual([]);
+  });
+
+  it('remove 当即摘掉目录、卸下从它装载的各实例并等它们关完，别处来的不动；之后再调 sync 不对', async () => {
+    let closing!: () => void;
+    const closed = new Promise<void>(resolve => {
+      closing = resolve;
+    });
+    const mine = definePlugin({
+      name: 'zz-a',
+      reusable: true,
+      uses: { lifecycle },
+      apply({ lifecycle }) {
+        lifecycle.use.onDispose(() => closed);
+      },
+    });
+    const { app, calls, directory } = await attached([mine]);
+    await app.plugin(mine, {}, 'zz-a:second');
+    await app.plugin(definePlugin({ name: 'zz-other', apply() {} }));
+    let removed = false;
+    const removing = directory.remove().then(() => {
+      removed = true;
+    });
+    expect(calls).toEqual(['detach']);
+    await macrotask();
+    // 在卸，还没关完
+    expect(app.plugins.getPlugin('zz-a')?.state).toBe('deactivating');
+    expect(removed).toBe(false);
+    closing();
+    await removing;
+    expect(instances(app)).toEqual(['zz-other']);
+    built('a', 'zz-a');
+    await directory.sync();
+    expect(calls).toEqual(['detach']);
+  });
+
+  it('remove 时在途的那一遍正等着一个初始化还没返回的插件：把它卸下，那一遍随之落定', async () => {
+    // 初始化等到本激活被拿下才返回
+    const hung = definePlugin({
+      name: 'zz-hung',
+      uses: { lifecycle },
+      apply: ({ lifecycle }) =>
+        new Promise<void>(resolve => lifecycle.use.signal.addEventListener('abort', () => resolve())),
+    });
+    const { app } = await attached();
+    const held: PluginDefinition[] = [hung];
+    const stuck = attachPluginDirectory(
+      app,
+      {
+        async rescan() {
+          await app.plugin(hung);
+          return [];
+        },
+        reload: async () => true,
+      },
+      { attach: dir => ({ dir, holds: definition => held.includes(definition), detach() {} }) },
+      root,
+    );
+    built('a', 'zz-hung');
+    const syncing = stuck.sync();
+    await macrotask();
+    expect(app.plugins.getPlugin('zz-hung')?.state).toBe('activating');
+    await stuck.remove();
+    await syncing;
+    expect(instances(app)).toEqual([]);
+  });
+
+  it('remove 时在途的那一遍里晚登记上的插件：那一遍落定之后也卸下', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const late = definePlugin({ name: 'zz-late', apply() {} });
+    const { app } = await attached();
+    const directory = attachPluginDirectory(
+      app,
+      {
+        // 摘掉之前已经导入、之后才登记
+        async rescan() {
+          await gate;
+          await app.plugin(late);
+          return [];
+        },
+        reload: async () => true,
+      },
+      { attach: dir => ({ dir, holds: definition => definition === late, detach() {} }) },
+      root,
+    );
+    built('a', 'zz-late');
+    const syncing = directory.sync();
+    await macrotask();
+    let removed = false;
+    const removing = directory.remove().then(() => {
+      removed = true;
+    });
+    await macrotask();
+    expect(removed).toBe(false);
+    release();
+    await Promise.all([syncing, removing]);
+    expect(instances(app)).toEqual([]);
   });
 });

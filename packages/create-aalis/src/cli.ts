@@ -71,6 +71,7 @@ export const MINIMAL_BASE = [
 // 平台与语义记忆由提问选；联网搜索要 key，默认不装，需要时在插件市场装（full 档带它）。
 // 触及按一次工具调用签发凭据（这次调用能碰本机的什么），与系统工具同在这一档。
 // 聊天审批让 IM 的群与私聊里能批的人在那个窗口里批准那里发起的事，没选 IM 平台时它不接入。
+// 数据目录里的插件把 self/plugins 下的插件包交给宿主装载，与人设、技能同在这一档。
 export const STANDARD_EXTRA = [
   '@aalis/plugin-persona',
   '@aalis/plugin-memory-summary',
@@ -87,6 +88,7 @@ export const STANDARD_EXTRA = [
   '@aalis/plugin-todo-list',
   '@aalis/plugin-checkpoint',
   '@aalis/plugin-skills',
+  '@aalis/plugin-plugins',
   '@aalis/plugin-subtask',
   '@aalis/plugin-tool-session',
   '@aalis/plugin-doctor',

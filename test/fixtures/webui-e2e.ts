@@ -210,6 +210,8 @@ export async function webuiStack(options: {
       loaded: name => declaredOf(declared, name) !== undefined,
       declaredProvides: name => declaredOf(declared, name),
       loadFailure: () => undefined,
+      // 接上的目录不装载：这里没有加载器。给出这一项，把数据目录里的插件接上来的插件才起得来
+      addDirectory: () => ({ sync: async () => {}, remove: async () => {} }),
     },
     { exclusive: true },
   );

@@ -30,12 +30,23 @@
 //                      彻底不在之前第二代不取锁
 //   AALIS_E2E_APPLY_MS 设了才多登记几个内联插件：e2e-slow 的 apply 延迟这么多毫秒（启动等它）；e2e-orphan 依赖没人提供的
 //                      e2e-missing-svc，e2e-chained 依赖 e2e-middle 提供的服务、e2e-middle 又依赖激活失败的 e2e-broken 提供的
-//                      （验证加载完之后的告警：缺的沿链追到根）
+//                      （验证加载完之后的告警：点名没有提供者的服务）
+//   AALIS_E2E_PLUGINS_DIR  设了才多登记两个：真的 plugin-plugins，与只够它用的存储替身（self:/plugins 落在数据目录的
+//                      self/plugins）。验证数据目录里的插件包经插件来源的 addDirectory 装载、换新与卸下
 //
 // 代数护栏：cwd/gen.txt 记录本入口被启动的次数。不该有的又一代在这里立刻退出，不再往下走；测试据 gen.txt 断言启动了几代。
 // 'restart' 模式的第二代一进来先记下第一代那时还在不在（cwd/gen1-alive.txt）：第一代停完了的，等第二代报就绪才退出，这时还在。
-import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
 import { config, definePlugin, defineService, lifecycle, logger, optional, provide, services } from '@aalis/core';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { hostConfig } from '../../packages/api-host-config/src/index.js';
@@ -44,6 +55,8 @@ import { envPrefix, hostPaths } from '../../packages/api-host-paths/src/index.js
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import { hostShutdown } from '../../packages/api-host-shutdown/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
+import pluginsPlugin from '../../packages/plugin-plugins/src/index.js';
 import { type StartAalisOptions, startAalis } from '../../packages/runtime/src/start.js';
 
 const GEN_FILE = resolve(process.cwd(), 'gen.txt');
@@ -145,8 +158,30 @@ const middlePlugin = definePlugin({
   },
 });
 const chainedPlugin = definePlugin({ name: 'e2e-chained', uses: { middle: middleService }, apply() {} });
+/** 只够 plugin-plugins 用的存储：它的内容目录落在数据目录的 self/plugins */
+const storagePlugin = definePlugin({
+  name: 'e2e-storage',
+  uses: { provide, paths: hostPaths },
+  apply({ provide, paths }) {
+    const dir = join(paths.use.data, 'self', 'plugins');
+    provide.use(storage, {
+      mkdir: async uri => {
+        mkdirSync(dir, { recursive: true });
+        return uri;
+      },
+      resolveLocalPath: async () => dir,
+      watch: (_uri, listener) => {
+        const watcher = watch(dir, { recursive: true }, () =>
+          listener({ type: 'change', uri: 'self:/plugins', path: 'plugins' }),
+        );
+        return () => watcher.close();
+      },
+    } as Partial<StorageService> as StorageService);
+  },
+});
 const inline = [
   ...(applyMs === undefined ? [plugin] : [plugin, slowPlugin, orphanPlugin, brokenPlugin, middlePlugin, chainedPlugin]),
+  ...(process.env.AALIS_E2E_PLUGINS_DIR === undefined ? [] : [storagePlugin, pluginsPlugin]),
 ];
 
 /** 内联插件的包清单：没在跑的 e2e-broken 与 e2e-middle 会提供什么由此认出，启动告警沿链追到根 */

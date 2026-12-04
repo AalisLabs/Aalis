@@ -2757,6 +2757,28 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/plugin-plugins:
+    dependencies:
+      '@aalis/api-plugin-source':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-plugin-source
+      '@aalis/api-storage':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-storage
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+    devDependencies:
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
   packages/plugin-process-local:
     dependencies:
       '@aalis/api-process':

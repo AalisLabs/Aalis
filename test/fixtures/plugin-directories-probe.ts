@@ -1,18 +1,18 @@
-// 她写的插件（数据目录 self/plugins）的探针（test/runtime/self-plugins.test.ts 经 tsx 启动）：模块解析钩子在用例运行器里
-// 不生效（它接管了动态 import），所以放在真实的进程里跑。在参数给的空目录里建一个安装集与一个数据目录，把看到的以一行
+// 安装集之外的插件目录的探针（test/runtime/plugin-directories.test.ts 经 tsx 启动）：模块解析钩子在用例运行器里
+// 不生效（它接管了动态 import），所以放在真实的进程里跑。在参数给的空目录里建一个安装集与一个插件目录，把看到的以一行
 // JSON 写到 stdout。这里的 `@aalis/core`、`@aalis/zz-contract`、`@aalis/zz-dup` 都是现建的假包，只用来看解析到了哪一份。
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DefaultLogger, type PluginDefinition } from '../../packages/core/src/index.js';
 import { createNodeModulesPluginLoader } from '../../packages/runtime/src/node-modules-loader.js';
-import { withSelfPlugins } from '../../packages/runtime/src/self-plugins.js';
+import { withPluginDirectories } from '../../packages/runtime/src/plugin-directories.js';
 
 // 真实路径：加载器交回的包目录是解开符号链接之后的，下面按目录认包
 const base = realpathSync(process.argv[2] as string);
 const logger = new DefaultLogger('myapp:loader');
 const app = join(base, 'app');
-const selfDir = join(base, 'data', 'self', 'plugins');
+const pluginDir = join(base, 'data', 'plugins');
 
 function writePackage(dir: string, manifest: Record<string, unknown>, files: Record<string, string>): void {
   mkdirSync(dir, { recursive: true });
@@ -48,8 +48,8 @@ lib(
 );
 plugin(join(app, 'node_modules', 'zz-taken'), 'zz-taken', { 'dist/index.js': bare('zz-taken') });
 
-// ── 她的插件：自己文件夹里另有一份 core（不该用到）与一个私有依赖 ──
-const mine = join(selfDir, 'mine');
+// ── 目录里的插件：自己文件夹里另有一份 core（不该用到）与一个私有依赖 ──
+const mine = join(pluginDir, 'mine');
 plugin(mine, 'zz-mine', {
   'dist/index.js': [
     "import { core } from '@aalis/core';",
@@ -68,22 +68,22 @@ lib(
   "import { core } from '@aalis/core';\nexport const priv = { from: 'her folder', core };\n",
 );
 // 与安装集里的插件同名的一份
-plugin(join(selfDir, 'taken'), 'zz-taken', { 'dist/index.js': bare('zz-taken') });
+plugin(join(pluginDir, 'taken'), 'zz-taken', { 'dist/index.js': bare('zz-taken') });
 // 符号链接的子目录：真目录在别处
 plugin(join(base, 'elsewhere', 'linked'), 'zz-linked', { 'dist/index.js': bare('zz-linked') });
-symlinkSync(join(base, 'elsewhere', 'linked'), join(selfDir, 'linked'));
+symlinkSync(join(base, 'elsewhere', 'linked'), join(pluginDir, 'linked'));
 // 入口所在的 dist 是指到外面的符号链接
 writePackage(join(base, 'elsewhere', 'out-dist'), { name: 'out-dist' }, { 'index.js': bare('zz-entry-out') });
-plugin(join(selfDir, 'entry-out'), 'zz-entry-out', {});
-symlinkSync(join(base, 'elsewhere', 'out-dist'), join(selfDir, 'entry-out', 'dist'));
+plugin(join(pluginDir, 'entry-out'), 'zz-entry-out', {});
+symlinkSync(join(base, 'elsewhere', 'out-dist'), join(pluginDir, 'entry-out', 'dist'));
 // 入口在里面，它引的一个文件是指到外面的符号链接
 writeFileSync(join(base, 'elsewhere', 'outside.js'), 'export const outside = 1;\n');
-plugin(join(selfDir, 'module-out'), 'zz-module-out', {
+plugin(join(pluginDir, 'module-out'), 'zz-module-out', {
   'dist/index.js': `import './outside.js';\n${bare('zz-module-out')}`,
 });
-symlinkSync(join(base, 'elsewhere', 'outside.js'), join(selfDir, 'module-out', 'dist', 'outside.js'));
+symlinkSync(join(base, 'elsewhere', 'outside.js'), join(pluginDir, 'module-out', 'dist', 'outside.js'));
 // 另一个数据目录：宿主的加载器一个插件也没交来时
-const soloDir = join(base, 'data-solo', 'self', 'plugins');
+const soloDir = join(base, 'data-solo', 'plugins');
 plugin(join(soloDir, 'solo'), 'zz-solo', {
   'dist/index.js': "import { core } from '@aalis/core';\nexport default { name: 'zz-solo', apply() {}, core };\n",
 });
@@ -97,7 +97,8 @@ interface Mine {
 
 // 这个安装集里的 core 是假包：告诉按安装集解析的加载器宿主的 core 就是它，否则它按真的那份核对、拒载 zz-hosted
 const hostCoreDir = join(app, 'node_modules', '@aalis', 'core');
-const loader = withSelfPlugins(createNodeModulesPluginLoader(app, { hostCoreDir }), selfDir, app);
+const loader = withPluginDirectories(createNodeModulesPluginLoader(app, { hostCoreDir }), app);
+const attached = loader.attach(pluginDir);
 const discovered = await loader.discover(logger);
 const byDir = (dir: string) => discovered.find(d => d.metadata?.dir === dir);
 const mineDesc = byDir(mine);
@@ -122,26 +123,47 @@ async function refusal(name: string): Promise<string | null> {
 }
 const refused = { entry: await refusal('zz-entry-out'), module: await refusal('zz-module-out') };
 
-const solo = withSelfPlugins({ discover: async () => [], load: async () => null }, soloDir, app);
+const solo = withPluginDirectories({ discover: async () => [], load: async () => null }, app);
+solo.attach(soloDir);
 const [soloDesc] = await solo.discover(logger);
 if (!soloDesc) throw new Error('没有发现 zz-solo');
 const soloCore = ((await solo.load(soloDesc, logger)) as unknown as Pick<Mine, 'core'>).core;
 
+// 同一个加载器上另接一个目录：定义按导入它的那个目录认
+const heldByOther = loader.attach(soloDir).holds(first as PluginDefinition);
+// 摘掉之后：发现不再看它，先前发现的描述符不再导入，这个目录的解析钩子不再管（引到目录之外的模块照常导入）；
+// 再接上同一个目录，先前从它导入的定义仍认得出
+const held = [first, second, hosted].map(definition => attached.holds(definition as PluginDefinition));
+attached.detach();
+const afterDetach = {
+  discovered: (await loader.discover(logger)).map(d => d.name),
+  load: await refusal('zz-mine'),
+  escapes: await import(`${pathToFileURL(join(pluginDir, 'module-out', 'dist', 'index.js')).href}?after-detach`).then(
+    () => true,
+    (err: Error) => err.message,
+  ),
+};
+const again = loader.attach(pluginDir);
+const heldAgain = again.holds(first as PluginDefinition);
+
 process.stdout.write(
   `${JSON.stringify({
-    // 先安装集的、再她的；同名的两份都在，占名归前一份由发现驱动定
+    // 先安装集的、再目录里的；同名的两份都在，占名归前一份由发现驱动定
     discovered: discovered.map(d => d.name),
     first: { core: a.core.from, contract: a.contract.from, priv: a.priv.from, inner: a.inner },
-    // 她的插件与它私有依赖引到的 core，都是安装集里那一份
+    // 目录里的插件与它私有依赖引到的 core，都是安装集里那一份
     coreIsHostCopy: a.core === hostCore && a.priv.core === hostCore,
     // 重新导入之后包内文件是新的，宿主的包仍是同一份
     second: { inner: b.inner, sameHostPackages: b.core === hostCore && b.contract === a.contract },
-    isSelf: [first, second, hosted].map(definition => loader.isSelf(definition as PluginDefinition)),
+    held,
+    heldByOther,
+    afterDetach,
+    heldAgain,
     // Node 内置模块照常
     builtin: typeof (first as unknown as { sep: unknown }).sep,
-    // 经符号链接指到 self/plugins 之外的不装
+    // 经符号链接指到目录之外的不装
     refused,
-    // 钩子只管 self/plugins 里的模块：安装集里的插件照常解析到它自己那份
+    // 钩子只管目录里的模块：安装集里的插件照常解析到它自己那份
     hostedSees: (hosted as unknown as { dup: string }).dup,
     // 宿主的加载器没交来插件时，从安装集根上解析
     soloCoreIsHostCopy: soloCore === hostCore,

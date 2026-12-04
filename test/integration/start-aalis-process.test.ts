@@ -368,73 +368,81 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     ]);
   });
 
-  it('数据目录 self/plugins 下的插件包随冷启动装载，排在宿主的加载器交来的之后', async () => {
-    const dir = project();
-    const mine = join(dir, 'self', 'plugins', 'mine');
-    mkdirSync(mine, { recursive: true });
-    writeFileSync(
-      join(mine, 'package.json'),
-      JSON.stringify({
-        name: 'zz-self',
-        version: '1.0.0',
-        type: 'module',
-        main: 'index.js',
-        keywords: ['aalis-plugin'],
-      }),
-    );
-    writeFileSync(join(mine, 'index.js'), "export default { name: 'zz-self', apply() {} };\n");
-    const r = await run(dir, []);
-    expect(r.signal).toBeNull();
-    expect(r.code).toBe(0);
-    const log = readLog(dir);
-    expect(log).toContain('发现 2 个插件');
-    expect(log).toContain('插件已激活: zz-self');
-    // 冷启动装过的，监听开始时不当成变了的再导入一遍
-    expect(log).not.toContain('变了，重新导入');
-  });
-
-  it('启动之后放进 self/plugins 的插件包当场装载，构建产物变了换新，文件夹删了卸下', async () => {
-    const dir = project();
-    const mine = join(dir, 'self', 'plugins', 'late');
-    // 每次激活留一个文件（内容是进程号），按文件出现认出跑的是哪一版
-    const source = (version: string) =>
-      "import { writeFileSync } from 'node:fs';\n" +
-      `export default { name: 'zz-late', apply() { writeFileSync('late-${version}', String(process.pid)); } };\n`;
-    const appeared = (file: string) => expect.poll(() => existsSync(join(dir, file)), { timeout: 10_000 }).toBe(true);
-    // 不自发信号：进程一直跑到下面给它发终止信号；中途断言不过时由 run 的时限收掉
-    const exited = run(dir, [], { AALIS_E2E_SIGNAL: '' }, 25_000);
-    try {
-      // 夹具在 startAalis 返回之后写的最后一个文件
-      await appeared('exclusive.json');
-      mkdirSync(mine, { recursive: true });
+  // 数据目录里的插件包由 plugin-plugins 经插件来源的 addDirectory 装载：夹具带上真的 plugin-plugins 与只够它用的存储替身
+  describe('数据目录 self/plugins 下的插件包', () => {
+    /** 写一个插件包：每次激活留一个文件（内容是进程号），按文件出现认出跑的是哪一版 */
+    const pluginPackage = (dir: string, name: string, version: string): void => {
+      mkdirSync(dir, { recursive: true });
       writeFileSync(
-        join(mine, 'package.json'),
-        JSON.stringify({
-          name: 'zz-late',
-          version: '1.0.0',
-          type: 'module',
-          main: 'index.js',
-          keywords: ['aalis-plugin'],
-        }),
+        join(dir, 'package.json'),
+        JSON.stringify({ name, version: '1.0.0', type: 'module', main: 'index.js', keywords: ['aalis-plugin'] }),
       );
-      writeFileSync(join(mine, 'index.js'), source('v1'));
-      await appeared('late-v1');
-      writeFileSync(join(mine, 'index.js'), source('v2'));
-      await appeared('late-v2');
-      rmSync(mine, { recursive: true });
-      await expect.poll(() => readLog(dir), { timeout: 10_000 }).toContain('插件已卸载: zz-late');
-      process.kill(Number(readFileSync(join(dir, 'late-v2'), 'utf-8')), 'SIGTERM');
-    } finally {
-      await exited;
-    }
-    const r = await exited;
-    expect(r.signal).toBeNull();
-    expect(r.code).toBe(0);
-    const log = readLog(dir);
-    expect(log).toContain('热加载插件: zz-late');
-    expect(log).toContain('self/plugins 里的插件 \\"zz-late\\" 变了，重新导入');
-    expect(log).toContain('self/plugins 里已没有插件 \\"zz-late\\"，卸下');
-  }, 40_000);
+      writeFileSync(
+        join(dir, 'index.js'),
+        "import { writeFileSync } from 'node:fs';\n" +
+          `export default { name: '${name}', apply() { writeFileSync('${name}-${version}', String(process.pid)); } };\n`,
+      );
+    };
+    const appeared = (dir: string, file: string) =>
+      expect.poll(() => existsSync(join(dir, file)), { timeout: 10_000 }).toBe(true);
+    // 不自发信号：进程一直跑到用例给它发终止信号；中途断言不过时由 run 的时限收掉
+    const env = { AALIS_E2E_PLUGINS_DIR: '1', AALIS_E2E_SIGNAL: '' };
+
+    it('启动时已在的：装载，排在宿主的加载器交来的之后，不当成变了的再导入一遍', async () => {
+      const dir = project();
+      pluginPackage(join(dir, 'self', 'plugins', 'mine'), 'zz-self', 'v1');
+      const exited = run(dir, [], env, 25_000);
+      try {
+        await appeared(dir, 'zz-self-v1');
+        // 夹具在 startAalis 返回之后写的最后一个文件
+        await appeared(dir, 'exclusive.json');
+        process.kill(Number(readFileSync(join(dir, 'zz-self-v1'), 'utf-8')), 'SIGTERM');
+      } finally {
+        await exited;
+      }
+      const r = await exited;
+      expect(r.signal).toBeNull();
+      expect(r.code).toBe(0);
+      const log = readLog(dir);
+      expect(log).toContain('发现 3 个插件');
+      expect(log).toContain('热加载插件: zz-self');
+      expect(log).not.toContain('变了，重新导入');
+    }, 40_000);
+
+    it('启动之后放进去的：当场装载，构建产物变了换新，文件夹删了卸下', async () => {
+      const dir = project();
+      const late = join(dir, 'self', 'plugins', 'late');
+      const exited = run(dir, [], env, 25_000);
+      try {
+        await appeared(dir, 'exclusive.json');
+        pluginPackage(late, 'zz-late', 'v1');
+        await appeared(dir, 'zz-late-v1');
+        pluginPackage(late, 'zz-late', 'v2');
+        await appeared(dir, 'zz-late-v2');
+        rmSync(late, { recursive: true });
+        await expect.poll(() => readLog(dir), { timeout: 10_000 }).toContain('插件已卸载: zz-late');
+        process.kill(Number(readFileSync(join(dir, 'zz-late-v2'), 'utf-8')), 'SIGTERM');
+      } finally {
+        await exited;
+      }
+      const r = await exited;
+      expect(r.signal).toBeNull();
+      expect(r.code).toBe(0);
+      const log = readLog(dir);
+      expect(log).toContain('热加载插件: zz-late');
+      expect(log).toContain('里的插件 \\"zz-late\\" 变了，重新导入');
+      expect(log).toContain('里已没有插件 \\"zz-late\\"，卸下');
+    }, 40_000);
+
+    it('不带 plugin-plugins：宿主自己不装载这个目录', async () => {
+      const dir = project();
+      pluginPackage(join(dir, 'self', 'plugins', 'mine'), 'zz-self', 'v1');
+      const r = await run(dir, []);
+      expect(r.code).toBe(0);
+      expect(existsSync(join(dir, 'zz-self-v1'))).toBe(false);
+      expect(readLog(dir)).toContain('发现 1 个插件');
+    });
+  });
 });
 
 describe('startAalis 数据目录（真实子进程）', () => {
