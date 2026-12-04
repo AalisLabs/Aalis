@@ -65,6 +65,7 @@ import {
 } from './llm-adapter.js';
 import { normalizeAttachments } from './normalize.js';
 import { getMediaRuntime } from './runtime.js';
+import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import { t } from './texts.js';
 
 /** 附件取不到或识别失败（含识别返回空串）时写进描述位的实话 */
@@ -98,13 +99,16 @@ const MODEL_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG'
 
 /**
  * 直通给主模型的一张静图（data URL）不能交的原因，能交为 undefined。格式按 base64 开头解出的文件头判，不看 data URL
- * 写着的类型：物化那条路的类型是按扩展名猜的
+ * 写着的类型：物化那条路的类型是按扩展名猜的。体积按 base64 的长度算出解码后的字节数，不整段解码；上限与下载的同一个
  */
 function modelImageRejection(dataUrl: string): string | undefined {
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
   const format = detectMediaFormat(Buffer.from(base64.slice(0, Math.ceil(FILE_HEAD_BYTES / 3) * 4), 'base64'));
-  if (!format) return '认不出格式';
-  if (!MODEL_IMAGE_FORMATS.has(format.format)) return `格式是 ${format.format}`;
+  if (!format || !MODEL_IMAGE_FORMATS.has(format.format)) {
+    return `${format ? `格式是 ${format.format}` : '认不出格式'}，主模型只收 PNG、JPEG、WebP 与 GIF`;
+  }
+  const size = Buffer.byteLength(base64, 'base64');
+  if (size > DEFAULT_MAX_BYTES) return `有 ${size} 字节，超过每张 ${DEFAULT_MAX_BYTES} 字节的上限`;
   return undefined;
 }
 
@@ -801,7 +805,7 @@ export class MediaServiceImpl implements MediaService {
    * 会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮
    * 回复失败）。已经是 data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的那一张丢弃并
    * warn——网址不交给 provider 去取，交不出的留着等于让整轮请求被 provider 拒收。规范化出的静图同样只交 PNG、JPEG、WebP
-   * 与 GIF（见 modelImageRejection），抽帧产物是本插件按 PNG 产出的，不过这道关。
+   * 与 GIF、每张至多 20 MiB（见 modelImageRejection），抽帧产物是本插件按 PNG 产出的，不过这道关。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。
@@ -828,9 +832,7 @@ export class MediaServiceImpl implements MediaService {
       }
       const rejection = modelImageRejection(url);
       if (rejection) {
-        this.logger.warn(
-          `[passthrough] 图片${rejection}，主模型只收 PNG、JPEG、WebP 与 GIF，本轮丢弃该图: ${data.slice(0, 80)}`,
-        );
+        this.logger.warn(`[passthrough] 图片${rejection}，本轮丢弃该图: ${data.slice(0, 80)}`);
         return;
       }
       out.push(url);

@@ -10,8 +10,8 @@
 import { Buffer } from 'node:buffer';
 import { getMediaRuntime } from './runtime.js';
 
-/** 单次下载上限，避免 LLM 触发把巨型文件灌进显存。 */
-const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
+/** 单次下载上限，避免 LLM 触发把巨型文件灌进显存；也是直通给主模型的每张图的上限。 */
+export const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 /** 上游连接 + 完整下载总超时。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 

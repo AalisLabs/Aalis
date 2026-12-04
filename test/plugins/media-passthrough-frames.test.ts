@@ -183,6 +183,40 @@ describe('transformModelImages 交付形态真值表', () => {
     expect(warned[3]).toContain('认不出格式');
   });
 
+  it('passthrough：每张图解码后至多 20 MiB，超过的丢掉并记 warn；data URL 与存储地址读出的图一样限', async () => {
+    const svc = makeSvc();
+    const limit = 20 * 1024 * 1024;
+    const jpegOf = (size: number) => {
+      const image = new Uint8Array(size);
+      image.set(JPEG);
+      return image;
+    };
+    // 正好 20 MiB 的 base64 末尾带一个填充的「=」：字节数要扣掉填充
+    const atLimit = dataUrl('image/jpeg', jpegOf(limit));
+    const overLimit = dataUrl('image/jpeg', jpegOf(limit + 1));
+    const bigRef = 'data:/images/s/onebot/0000000000000000.jpg';
+    setMediaRuntime({
+      proc: {} as never,
+      storage: {
+        readFile: async (uri: string) => {
+          if (uri === bigRef) return jpegOf(limit + 1);
+          throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
+        },
+      } as never,
+      network: local.network,
+    });
+    const out = await svc.transformModelImages([atLimit, overLimit, bigRef], 'passthrough');
+    // 只比长度与是否同一串：直接比几十 MB 的串，断言失败时报不回结果
+    expect(out.map(url => url.length)).toEqual([atLimit.length]);
+    expect(out[0] === atLimit).toBe(true);
+    const warned = warn.mock.calls.map(([message]) => String(message));
+    expect(warned).toHaveLength(2);
+    expect(warned[0]).toContain(String(limit + 1));
+    expect(warned[0]).toContain(overLimit.slice(0, 40));
+    expect(warned[1]).toContain(String(limit + 1));
+    expect(warned[1]).toContain(bigRef);
+  });
+
   it('混合列表保持顺序：静图不动、动图原位展开', async () => {
     const svc = makeSvc();
     mocks.extractFrames.mockResolvedValue(['f1', 'f2']);
