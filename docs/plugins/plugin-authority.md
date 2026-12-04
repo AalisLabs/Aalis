@@ -104,7 +104,7 @@ export default definePlugin({
 
 ### 这一轮的主体
 
-权限服务的 `principalOf(turn)` 定这一轮的主体（`owner` 或 `other`），触及服务（[plugin-reach](./plugin-reach.md)）据它定本地效果。判据在类别之上按身份判（`principalKind`，与 `originKind` 同在 `authority-model.ts`）：
+权限服务的 `principalOf(turn)` 定这一轮的主体（`owner` 或 `other`），媒体的取用判据据它判本机文件（见 [media 服务](../services/media.md)）。判据在类别之上按身份判（`principalKind`，与 `originKind` 同在 `authority-model.ts`）：
 
 - 类别为 `hand` 且这一轮的授权身份是 owner 为 `owner`，否则 `other`（有别人的话同在的一轮也是）。续做与子任务的类别随发起它的那一轮，授权身份是那一轮交来的，不另判：派它的若是 owner 建的定时任务，授权身份是 owner，类别却是 `autonomous`，主体为 `other`；
 - 其余（`autonomous`）为 `other`。

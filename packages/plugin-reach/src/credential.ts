@@ -26,11 +26,11 @@ interface CredentialDeps {
   loginEnv(home: string): Promise<Record<string, string>>;
 }
 
-/** current 每次调用都算出这次调用当时的触及；notOwner 是主体不是 owner 时回给模型的缘由 */
+/** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
 export function issueCredential(
   current: () => Reach,
   deps: CredentialDeps,
-  notOwner = '这一轮不只有 owner 的话',
+  noLocal = '这个会话关掉了本机的读写与执行',
 ): ReachCredential {
   const issued = current();
   const local = issued.exec === 'none' ? undefined : issued;
@@ -41,10 +41,8 @@ export function issueCredential(
     },
     ...(local && { home: local.home }),
     async require(request) {
-      const reach = now();
-      const decision = judgeReach(reach, request);
+      const decision = judgeReach(now(), request);
       if (decision.verdict === 'allow') return { allowed: true };
-      const noLocal = reach.exec === 'none' && reach.cause === 'tier' ? '这个会话关掉了本机的读写与执行' : notOwner;
       return { allowed: false, message: explain(decision, request, noLocal) };
     },
     allows: (effect, realPath) => judgeReach(now(), { effect, path: realPath }).verdict === 'allow',
@@ -67,7 +65,7 @@ export function issueCredential(
   return Object.freeze(Object.defineProperty(credential, REACH_CREDENTIAL, { value: true })) as ReachCredential;
 }
 
-/** 回给模型的话：要做什么、为什么不行、能不能申请 */
+/** 回给模型的话：要做什么、为什么不行 */
 function explain(
   decision: Exclude<ReachDecision, { verdict: 'allow' }>,
   request: ReachRequest,
@@ -75,16 +73,9 @@ function explain(
 ): string {
   const subject = subjectOf(request);
   if (decision.verdict === 'ask') return `${subject}：${why(decision.reason)}，要 owner 批准，这里没有可用的审批`;
-  switch (decision.rule) {
-    case 'no-local-effect':
-      return `${subject}：${noLocal}，没有本地效果`;
-    case 'control-plane':
-      return `${subject}：在宿主控制面里，任何档位都不能写；不可申请，不要尝试绕过`;
-    case 'deny-read':
-      return `${subject}：在拒读清单里；不可申请，不要尝试绕过`;
-    case 'boundary-policy':
-      return `${subject}：${why(decision.reason)}，越界策略是直接拒绝`;
-  }
+  return decision.rule === 'no-local-effect'
+    ? `${subject}：${noLocal}，没有本地效果`
+    : `${subject}：${why(decision.reason)}，越界策略是直接拒绝`;
 }
 
 function subjectOf(request: ReachRequest): string {
@@ -96,7 +87,7 @@ function subjectOf(request: ReachRequest): string {
     case 'exec':
       return request.host ? '在沙箱外执行命令' : '执行命令';
     case 'network':
-      return { url: '访问模型给的网址', command: '执行要联网的命令', provider: '联网' }[request.via];
+      return '执行要联网的命令';
   }
 }
 
@@ -111,5 +102,9 @@ function why(reason: ReachAskReason): string {
       }[reason.target];
     case 'landing':
       return '这里会被自动执行或用于持久化';
+    case 'control-plane':
+      return '这是本应用自己的配置、数据或运行中的代码';
+    case 'deny-read':
+      return '在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据）';
   }
 }

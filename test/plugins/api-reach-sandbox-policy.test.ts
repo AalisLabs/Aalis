@@ -38,7 +38,7 @@ function canWrite(policy: SandboxPolicy, path: string): boolean {
 
 describe('只在沙箱里执行的触及才有沙箱策略', () => {
   it('没有本地效果与全权都不生成', () => {
-    const reaches = [reachOf({ principal: 'other' }), reachOf({ tier: 'full' })];
+    const reaches = [reachOf({ tier: 'off' }), reachOf({ tier: 'full' })];
     for (const reach of reaches) expect(() => sandboxPolicyOf(reach)).toThrow(/沙箱/);
   });
 });

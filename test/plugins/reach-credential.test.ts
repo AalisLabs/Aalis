@@ -126,33 +126,35 @@ describe('回给模型的话按原因写，不带档位名', () => {
     return verdict.allowed ? 'allowed' : verdict.message;
   };
 
-  it('范围外读、范围外写、沙箱外执行、默认不联网（命令与网址同一句）、落点、越界策略为拒', async () => {
+  it('范围外读、范围外写、沙箱外执行、默认不联网、落点、宿主控制面、拒读清单、越界策略为拒', async () => {
     expect([
       await message('isolated', { effect: 'read', path: '/u/elsewhere/x' }),
       await message('workspace', { effect: 'write', path: '/u/elsewhere/x' }),
       await message('workspace', { effect: 'exec', host: true }),
-      await message('readonly', { effect: 'network', via: 'command' }),
-      await message('readonly', { effect: 'network', via: 'url' }),
+      await message('readonly', { effect: 'network' }),
       await message('workspace', { effect: 'write', path: '/u/.gitconfig' }),
+      await message('workspace', { effect: 'write', path: '/u/.aalis/aalis.config.yaml' }),
+      await message('workspace', { effect: 'read', path: '/u/.ssh/id_ed25519' }),
       await message('isolated', { effect: 'read', path: '/u/elsewhere/x' }, { onBoundary: 'deny' }),
     ]).toEqual([
       '读 /u/elsewhere/x：不在这个会话可读的范围里，要 owner 批准，这里没有可用的审批',
       '写 /u/elsewhere/x：超出了可写范围，要 owner 批准，这里没有可用的审批',
       '在沙箱外执行命令：要在沙箱外执行，要 owner 批准，这里没有可用的审批',
       '执行要联网的命令：这个会话默认不联网，要 owner 批准，这里没有可用的审批',
-      '访问模型给的网址：这个会话默认不联网，要 owner 批准，这里没有可用的审批',
       '写 /u/.gitconfig：这里会被自动执行或用于持久化，要 owner 批准，这里没有可用的审批',
+      '写 /u/.aalis/aalis.config.yaml：这是本应用自己的配置、数据或运行中的代码，要 owner 批准，这里没有可用的审批',
+      '读 /u/.ssh/id_ed25519：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据），要 owner 批准，这里没有可用的审批',
       '读 /u/elsewhere/x：不在这个会话可读的范围里，越界策略是直接拒绝',
     ]);
   });
 
-  it('没有本地效果：主体不是 owner 的写签发方给的缘由，这一档没有本地效果的写会话关掉了；一次调用中途关掉的也是后一句', async () => {
-    expect(await message('workspace', READ, { principal: 'other' })).toBe(
-      '读 /u/code/proj/a.ts：这一轮不只有 owner 的话，没有本地效果',
-    );
-    expect(await message('off', READ, { principal: 'other' }), '主体先于档位').toBe(
-      '读 /u/code/proj/a.ts：这一轮不只有 owner 的话，没有本地效果',
-    );
+  it('没有本地效果：写会话关掉了；签发方给了缘由的写它；一次调用中途关掉的也写会话关掉了', async () => {
+    expect(await message('off', READ)).toBe('读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果');
+    const detached = issueCredential(() => reachOf({ tier: 'off' }), deps, '这个子会话找不到根会话（父会话链断了）');
+    expect(await detached.require(READ)).toEqual({
+      allowed: false,
+      message: '读 /u/code/proj/a.ts：这个子会话找不到根会话（父会话链断了），没有本地效果',
+    });
     const { credential, set } = issue('workspace');
     set('off');
     expect(await credential.require(READ)).toEqual({

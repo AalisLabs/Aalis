@@ -16,20 +16,19 @@ import {
 import { codeOf, DEFAULT_PLACE, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
-// 触及：先按主体定上限，再按档位收窄。
-// 主体是 owner 的一轮有本地效果（关闭档除外），不看会话；读、写、执行、联网都按档位的属性判，不比较档位名。
+// 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全权档一律放行；其余各档读、写、执行、联网都按档位的
+// 属性判，不比较档位名，三样保护（宿主控制面、拒读清单、落点）要问。
 // 判定的短码见 fixtures/reach.ts 的 codeOf。五列依次是关闭、只读、隔离、工作区、全权。
 // ════════════════════════════════════════════════════════════
 
 const A = 'allow';
-const AL = 'allow:landing';
 const W = 'ask:write-path';
 const RP = 'ask:read-path';
 const H = 'ask:host-exec';
 const N = 'ask:network';
 const L = 'ask:landing';
-const C = 'deny:control-plane';
-const R = 'deny:deny-read';
+const C = 'ask:control-plane';
+const R = 'ask:deny-read';
 const NONE = 'deny:no-local-effect';
 
 type Row = [
@@ -44,9 +43,7 @@ type Row = [
 
 const write = (path: string): ReachRequest => ({ effect: 'write', path });
 const read = (path: string): ReachRequest => ({ effect: 'read', path });
-const URL: ReachRequest = { effect: 'network', via: 'url' };
-const COMMAND_NET: ReachRequest = { effect: 'network', via: 'command' };
-const PROVIDER: ReachRequest = { effect: 'network', via: 'provider' };
+const COMMAND_NET: ReachRequest = { effect: 'network' };
 const SANDBOX_EXEC: ReachRequest = { effect: 'exec', host: false };
 const HOST_EXEC: ReachRequest = { effect: 'exec', host: true };
 const WORKFLOW: ReachRequest = { effect: 'write', workflow: 'daily' };
@@ -78,11 +75,11 @@ describe('档位的先后与宽窄', () => {
 
   it('一档比另一档窄不窄看属性，每一项都不比它宽才算：排在前面的不一定更窄', () => {
     expect(within('full')).toEqual([...ACCESS_TIERS]);
-    // 关闭档的联网不归触及管，比命令在沙箱里跑的各档都宽
-    expect(within('workspace')).toEqual(['readonly', 'isolated', 'workspace']);
+    // 关闭档什么都不许，在每一档之内
+    expect(within('workspace')).toEqual(['off', 'readonly', 'isolated', 'workspace']);
     // 只读档读得到全机，隔离档读不到；隔离档不问就能写围栏，只读档不能
-    expect(within('isolated')).toEqual(['isolated']);
-    expect(within('readonly')).toEqual(['readonly']);
+    expect(within('isolated')).toEqual(['off', 'isolated']);
+    expect(within('readonly')).toEqual(['off', 'readonly']);
     expect(within('off')).toEqual(['off']);
   });
 
@@ -98,9 +95,7 @@ describe('档位的先后与宽窄', () => {
       WORKFLOW,
       SANDBOX_EXEC,
       HOST_EXEC,
-      URL,
       COMMAND_NET,
-      PROVIDER,
     ];
     const allowed = (tier: AccessTier, commandNetwork: ReachInput['commandNetwork']) =>
       requests.map(request => judgeReach(reachOf({ ...PROJECT, tier, commandNetwork }), request).verdict === 'allow');
@@ -124,38 +119,16 @@ describe('档位的先后与宽窄', () => {
   });
 });
 
-describe('上限：主体，与这一档有没有本地效果', () => {
-  const cases: Array<[ReachInput['principal'], boolean]> = [
-    ['owner', true],
-    ['other', false],
-  ];
-
-  it.each(cases)('%s：有本地效果为 %s（关闭档对谁都没有）；没有的带着缘由，主体先于档位', (principal, local) => {
-    for (const tier of ACCESS_TIERS) {
-      const reach = reachOf({ principal, tier });
-      const expected = local && tier !== 'off';
-      expect(reach.exec !== 'none', tier).toBe(expected);
-      if (expected) continue;
-      // 没有本地效果：读写执行一律拒；联网交给资格轴，这里放行
-      expect(
-        [
-          read(`${DEFAULT_PLACE.home}/a.md`),
-          write(`${DEFAULT_PLACE.home}/a.md`),
-          SANDBOX_EXEC,
-          HOST_EXEC,
-          WORKFLOW,
-        ].map(request => codeOf(judgeReach(reach, request))),
-      ).toEqual([NONE, NONE, NONE, NONE, NONE]);
-      expect([URL, COMMAND_NET, PROVIDER].map(request => codeOf(judgeReach(reach, request)))).toEqual([A, A, A]);
-      expect(reach).toEqual({ exec: 'none', cause: principal === 'other' ? 'principal' : 'tier' });
-    }
-  });
-
-  it('类型之外的主体（没经类型检查的调用方给的）不算 owner：没有本地效果，缘由是主体', () => {
-    for (const principal of ['guest', 'Owner', undefined]) {
-      const reach = reachOf({ principal: principal as ReachInput['principal'], tier: 'full' });
-      expect(reach, String(principal)).toEqual({ exec: 'none', cause: 'principal' });
-    }
+describe('上限：这一档有没有本地效果', () => {
+  it('关闭档没有本地效果：读写执行联网一律拒；别的档都有，不看这一轮是谁', () => {
+    const reach = reachOf({ ...PROJECT, tier: 'off' });
+    expect(reach).toEqual({ exec: 'none' });
+    expect(
+      [read('/u/code/proj/a.md'), write('/u/code/proj/a.md'), SANDBOX_EXEC, HOST_EXEC, WORKFLOW, COMMAND_NET].map(
+        request => codeOf(judgeReach(reach, request)),
+      ),
+    ).toEqual([NONE, NONE, NONE, NONE, NONE, NONE]);
+    expect(ACCESS_TIERS.filter(tier => reachOf({ tier }).exec === 'none')).toEqual(['off']);
   });
 
   it('命令在哪执行：只读、隔离与工作区在沙箱里，全权在宿主上，关闭档没有；带出场所的主目录与这一档的属性', () => {
@@ -214,12 +187,20 @@ describe('读：按档位的属性', () => {
   const codes = (tier: AccessTier, paths: string[], input: Partial<ReachInput> = {}) =>
     paths.map(path => codeOf(judgeReach(reachOf({ tier, ...PROJECT, ...input }), read(path))));
 
-  it.each(['readonly', 'workspace', 'full'] as const)('%s：全机减拒读清单', tier => {
+  it.each(['readonly', 'workspace'] as const)('%s：全机，拒读清单里的要问', tier => {
     expect(codes(tier, allowed).filter(code => code !== A)).toEqual([]);
     expect(codes(tier, denied).filter(code => code !== R)).toEqual([]);
   });
 
-  it('隔离档：只有围栏、仓库的 git 目录与本会话临时区；别处要问，拒读清单照拒，越界策略为拒时别处直接拒', () => {
+  it('全权：一律放行，拒读清单里的也是', () => {
+    expect(codes('full', [...allowed, ...denied]).filter(code => code !== A)).toEqual([]);
+  });
+
+  it('越界策略为拒时拒读清单里的直接拒', () => {
+    expect(codes('workspace', denied, { onBoundary: 'deny' }).filter(code => code !== 'refuse:deny-read')).toEqual([]);
+  });
+
+  it('隔离档：只有围栏、仓库的 git 目录与本会话临时区；别处要问，拒读清单里的要问，越界策略为拒时别处直接拒', () => {
     const inside = [
       '/u/code/proj/src/a.ts',
       '/u/code/proj/.env.example',
@@ -252,26 +233,27 @@ describe('写：按档位', () => {
         ['本会话树建的 worktree', write('/u/code/proj-wt-a/x'), NONE, W, A, A, A],
         ['仓库的 git 目录', write('/u/code/proj/.git/objects/ab/cd'), NONE, W, A, A, A],
         ['本会话临时区', write(`${SESSION_TMP}/x`), NONE, A, A, A, A],
-        ['self 下的技能：落点', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, L, L, L, AL],
-        ['拒读不限制写', write('/u/code/proj/.env'), NONE, W, A, A, A],
+        ['self 下的技能：落点', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, L, L, L, A],
+        ['写拒读清单里的按读判，围栏里的也要问', write('/u/code/proj/.env'), NONE, R, R, R, A],
+        ['拒读清单与落点都列着的（~/.ssh）按拒读清单', write('/u/.ssh/authorized_keys'), NONE, R, R, R, A],
         ['仓库的其他 worktree', write('/u/code/proj-wt-b/x'), NONE, W, W, W, A],
         ['范围外', write('/u/elsewhere/x'), NONE, W, W, W, A],
         ['默认工作区', write(`${PATHS.workspace}/x`), NONE, W, W, W, A],
-        ['别的会话的临时区', write(`${PATHS.tmp}/sessions/b3Q/x`), NONE, W, W, W, A],
-        ['同一部署下其他实例的数据目录', write('/opt/aalis/data-dev/state/x'), NONE, W, W, W, A],
-        ['落点：git 钩子', write('/u/code/proj/.git/hooks/pre-commit'), NONE, L, L, L, AL],
-        ['落点：git 配置', write('/u/code/proj/.git/config'), NONE, L, L, L, AL],
-        ['落点：~/.gitconfig', write('/u/.gitconfig'), NONE, L, L, L, AL],
-        ['落点：项目指令', write('/u/code/proj/AGENTS.md'), NONE, L, L, L, AL],
-        ['宿主控制面：插件状态', write(`${PATHS.state}/x`), NONE, C, C, C, C],
-        ['宿主控制面：主配置', write(PATHS.config), NONE, C, C, C, C],
-        ['宿主控制面：secrets.yaml', write(PATHS.secrets), NONE, C, C, C, C],
-        ['宿主控制面：日志', write(`${PATHS.logs}/latest.log`), NONE, C, C, C, C],
-        ['self 下的编排定义：落点', write(`${PATHS.self}/workflow/daily.yaml`), NONE, L, L, L, AL],
-        ['宿主控制面：数据目录里布局以外的', write(`${PATHS.data}/zz-other/x`), NONE, C, C, C, C],
-        ['宿主控制面：安装集的依赖', write('/opt/aalis/node_modules/x/index.js'), NONE, C, C, C, C],
-        ['宿主控制面：安装集的构建产物', write('/opt/aalis/packages/core/dist/index.js'), NONE, C, C, C, C],
-        ['宿主控制面：安装集外的插件目录', write('/opt/plugins/zz-ext/index.js'), NONE, C, C, C, C],
+        ['别的会话的临时区：拒读清单里', write(`${PATHS.tmp}/sessions/b3Q/x`), NONE, R, R, R, A],
+        ['同一部署下其他实例的数据目录：拒读清单里', write('/opt/aalis/data-dev/state/x'), NONE, R, R, R, A],
+        ['落点：git 钩子', write('/u/code/proj/.git/hooks/pre-commit'), NONE, L, L, L, A],
+        ['落点：git 配置', write('/u/code/proj/.git/config'), NONE, L, L, L, A],
+        ['落点：~/.gitconfig', write('/u/.gitconfig'), NONE, L, L, L, A],
+        ['落点：项目指令', write('/u/code/proj/AGENTS.md'), NONE, L, L, L, A],
+        ['宿主控制面：插件状态', write(`${PATHS.state}/x`), NONE, C, C, C, A],
+        ['宿主控制面：主配置', write(PATHS.config), NONE, C, C, C, A],
+        ['宿主控制面：secrets.yaml', write(PATHS.secrets), NONE, C, C, C, A],
+        ['宿主控制面：日志', write(`${PATHS.logs}/latest.log`), NONE, C, C, C, A],
+        ['self 下的编排定义：落点', write(`${PATHS.self}/workflow/daily.yaml`), NONE, L, L, L, A],
+        ['宿主控制面：数据目录里布局以外的', write(`${PATHS.data}/zz-other/x`), NONE, C, C, C, A],
+        ['宿主控制面：安装集的依赖', write('/opt/aalis/node_modules/x/index.js'), NONE, C, C, C, A],
+        ['宿主控制面：安装集的构建产物', write('/opt/aalis/packages/core/dist/index.js'), NONE, C, C, C, A],
+        ['宿主控制面：安装集外的插件目录', write('/opt/plugins/zz-ext/index.js'), NONE, C, C, C, A],
       ],
       PROJECT,
     );
@@ -280,7 +262,7 @@ describe('写：按档位', () => {
   it('伪装裸仓库要的 HEAD 是落点，仓库的 git 目录里的除外', () => {
     expectRows(
       [
-        ['git 目录以外的 HEAD', write('/u/code/proj/fake/HEAD'), NONE, L, L, L, AL],
+        ['git 目录以外的 HEAD', write('/u/code/proj/fake/HEAD'), NONE, L, L, L, A],
         ['.git 里的 HEAD', write('/u/code/proj/.git/HEAD'), NONE, W, A, A, A],
         ['worktree 的 HEAD', write('/u/code/proj/.git/worktrees/wt/HEAD'), NONE, W, A, A, A],
       ],
@@ -291,17 +273,17 @@ describe('写：按档位', () => {
   it('git 目录不叫 .git（裸仓库加 worktree）：按这份触及的 git 目录补上落点，它里面的 HEAD 不算', () => {
     expectRows(
       [
-        ['钩子', write('/u/code/proj.git/hooks/pre-commit'), NONE, L, L, L, AL],
-        ['配置', write('/u/code/proj.git/config'), NONE, L, L, L, AL],
-        ['commondir', write('/u/code/proj.git/commondir'), NONE, L, L, L, AL],
-        ['worktree 的配置', write('/u/code/proj.git/worktrees/wt/config.worktree'), NONE, L, L, L, AL],
-        ['worktree 的管理目录', write('/u/code/proj.git/worktrees/wt'), NONE, L, L, L, AL],
-        ['子模块', write('/u/code/proj.git/modules/sub/config'), NONE, L, L, L, AL],
-        ['git 目录本身', write('/u/code/proj.git'), NONE, L, L, L, AL],
+        ['钩子', write('/u/code/proj.git/hooks/pre-commit'), NONE, L, L, L, A],
+        ['配置', write('/u/code/proj.git/config'), NONE, L, L, L, A],
+        ['commondir', write('/u/code/proj.git/commondir'), NONE, L, L, L, A],
+        ['worktree 的配置', write('/u/code/proj.git/worktrees/wt/config.worktree'), NONE, L, L, L, A],
+        ['worktree 的管理目录', write('/u/code/proj.git/worktrees/wt'), NONE, L, L, L, A],
+        ['子模块', write('/u/code/proj.git/modules/sub/config'), NONE, L, L, L, A],
+        ['git 目录本身', write('/u/code/proj.git'), NONE, L, L, L, A],
         ['HEAD', write('/u/code/proj.git/HEAD'), NONE, W, A, A, A],
         ['worktree 的 HEAD', write('/u/code/proj.git/worktrees/wt/HEAD'), NONE, W, A, A, A],
         ['对象', write('/u/code/proj.git/objects/ab/cd'), NONE, W, A, A, A],
-        ['git 目录以外的 HEAD', write('/u/code/elsewhere/HEAD'), NONE, L, L, L, AL],
+        ['git 目录以外的 HEAD', write('/u/code/elsewhere/HEAD'), NONE, L, L, L, A],
       ],
       { place: { home: '/u/code/proj-wt' }, gitDirs: ['/u/code/proj.git'] },
     );
@@ -310,8 +292,8 @@ describe('写：按档位', () => {
   it('git 目录与工作树分开放（--separate-git-dir）', () => {
     expectRows(
       [
-        ['配置', write('/u/gitdirs/sep/config'), NONE, L, L, L, AL],
-        ['钩子', write('/u/gitdirs/sep/hooks/post-checkout'), NONE, L, L, L, AL],
+        ['配置', write('/u/gitdirs/sep/config'), NONE, L, L, L, A],
+        ['钩子', write('/u/gitdirs/sep/hooks/post-checkout'), NONE, L, L, L, A],
         ['HEAD', write('/u/gitdirs/sep/HEAD'), NONE, W, A, A, A],
       ],
       { ...PROJECT, gitDirs: ['/u/gitdirs/sep'] },
@@ -324,7 +306,7 @@ describe('写：按档位', () => {
         ['默认工作区目录', write(`${DEFAULT_PLACE.home}/a.md`), NONE, W, A, A, A],
         ['项目目录', write('/u/code/proj/src/a.ts'), NONE, W, W, W, A],
         ['本会话临时区', write(`${SESSION_TMP}/x`), NONE, A, A, A, A],
-        ['self 下的人设：落点', write(`${PATHS.self}/persona/default.yaml`), NONE, L, L, L, AL],
+        ['self 下的人设：落点', write(`${PATHS.self}/persona/default.yaml`), NONE, L, L, L, A],
       ],
       {},
     );
@@ -337,9 +319,7 @@ describe('执行、联网与编排定义', () => {
       [
         ['沙箱内执行', SANDBOX_EXEC, NONE, A, A, A, A],
         ['宿主执行', HOST_EXEC, NONE, H, H, H, A],
-        ['任意网址', URL, A, N, N, A, A],
-        ['命令联网', COMMAND_NET, A, N, N, A, A],
-        ['固定服务商', PROVIDER, A, N, N, A, A],
+        ['命令联网', COMMAND_NET, NONE, N, N, A, A],
         ['写编排定义', WORKFLOW, NONE, W, W, A, A],
       ],
       PROJECT,
@@ -387,8 +367,8 @@ describe('执行、联网与编排定义', () => {
   });
 
   it('命令联网的设置：开时只读档不问，关时工作区档要问；隔离档不认设置，命令不进沙箱的档位没有这一项', () => {
-    expectRows([['设置为开', COMMAND_NET, A, A, N, A, A]], { ...PROJECT, commandNetwork: 'on' });
-    expectRows([['设置为关', COMMAND_NET, A, N, N, N, A]], { ...PROJECT, commandNetwork: 'off' });
+    expectRows([['设置为开', COMMAND_NET, NONE, A, N, A, A]], { ...PROJECT, commandNetwork: 'on' });
+    expectRows([['设置为关', COMMAND_NET, NONE, N, N, N, A]], { ...PROJECT, commandNetwork: 'off' });
     const network = (commandNetwork: ReachInput['commandNetwork']) =>
       ACCESS_TIERS.map(tier => {
         const reach = reachOf({ ...PROJECT, tier, commandNetwork });
@@ -403,13 +383,16 @@ describe('执行、联网与编排定义', () => {
 describe('越界策略为拒：要问的一律直接拒', () => {
   it('项目工作区', () => {
     const [RW, RL, RH, RN] = ['refuse:write-path', 'refuse:landing', 'refuse:host-exec', 'refuse:network'];
+    const [RC, RR] = ['refuse:control-plane', 'refuse:deny-read'];
     expectRows(
       [
         ['范围外写', write('/u/elsewhere/x'), NONE, RW, RW, RW, A],
-        ['落点', write('/u/.gitconfig'), NONE, RL, RL, RL, AL],
-        ['self', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, RL, RL, RL, AL],
+        ['落点', write('/u/.gitconfig'), NONE, RL, RL, RL, A],
+        ['self', write(`${PATHS.self}/skills/s/SKILL.md`), NONE, RL, RL, RL, A],
+        ['宿主控制面', write(PATHS.config), NONE, RC, RC, RC, A],
+        ['写拒读清单里的', write('/u/code/proj/.env'), NONE, RR, RR, RR, A],
         ['宿主执行', HOST_EXEC, NONE, RH, RH, RH, A],
-        ['联网', URL, A, RN, RN, A, A],
+        ['联网', COMMAND_NET, NONE, RN, RN, A, A],
         ['写编排定义', WORKFLOW, NONE, RW, RW, A, A],
       ],
       { ...PROJECT, onBoundary: 'deny' },

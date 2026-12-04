@@ -399,7 +399,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     const credential = await svc.forCall(ownerTurn(webui));
     expect(await credential.require({ effect: 'write', path: join(short, 'secrets.yaml') })).toMatchObject({
       allowed: false,
-      message: expect.stringContaining('宿主控制面'),
+      message: expect.stringContaining('本应用自己的配置'),
     });
   });
 

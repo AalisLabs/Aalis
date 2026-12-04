@@ -452,8 +452,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 触及契约原先是四档（只读、修改确认、工作区、全权）：去掉修改确认，加关闭与隔离两档。
 
-- @aalis/api-reach（破坏性）：`ACCESS_TIERS` 改成五档：关闭 `off`（没有本地效果）、只读、隔离 `isolated`（读与不问就能写都限在围栏、仓库的 git 目录与本会话临时区，命令在沙箱里跑、不认联网的设置，单条命令仍可申请）、工作区、全权。修改确认 `confirm`（命令在宿主上跑、每一次写与执行都问）去掉：只读档不问就能写的只有本会话临时区，别处的写与出沙箱的执行按越界策略问或拒。每一档的属性在 `TIER_TRAITS`（`TierTraits`：命令在哪跑、可读、不问就能写、命令联网）；五档的先后只是列出的次序，一档是不是每一项都不比另一档宽用 `tierWithin`（只读与隔离之间比不出，关闭档联网不受限、只在全权之内）；属性表与它的每一项都冻结，表没有原型。`ReachInput` 多一个必填的 `commandNetwork`（`CommandNetwork`：按档位、开、关）。`LocalReach` 的 `tier` 换成 `traits`，另加 `readRoots`（只有读限在围栏内的档位有）与 `commandNetwork`；它从接口改成按命令在哪跑分开的联合类型（`exec` 与 `traits` 对不上的写不出来），不能再用 `interface … extends LocalReach` 扩它。没有本地效果的触及多一个 `cause`：`principal`（主体不是 owner）或 `tier`（这一档没有本地效果）。`ReachAskReason` 的 `{ kind: 'tier' }` 随修改确认档去掉，越界的目标加 `read-path`；越界策略为 `deny` 时要问的一律直接拒，不再有不受它管的一种。`SandboxPolicy` 加可选的 `readWithin`（有它时读默认拒、只放它列的根），`network` 按触及的 `commandNetwork` 与这条命令批准过没有。凭据的 `exec` 与 `processEnv` 改成按会话当时的设置现算（原先在签发时定，一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，取沙箱策略会抛错而 `exec` 还写着沙箱）；签发时没有本地效果的凭据在这次调用里一直没有。只读、工作区、全权三档各情形的判定不变。
-- @aalis/plugin-reach：回给模型的拒绝原因按原因写，不带档位名；会话关掉了本机的读写与执行时另有一句，不再与主体不是 owner 的混在一起。
+- @aalis/api-reach（破坏性）：`ACCESS_TIERS` 改成五档：关闭 `off`（没有本地效果）、只读、隔离 `isolated`（读与不问就能写都限在围栏、仓库的 git 目录与本会话临时区，命令在沙箱里跑、不认联网的设置，单条命令仍可申请）、工作区、全权。修改确认 `confirm`（命令在宿主上跑、每一次写与执行都问）去掉：只读档不问就能写的只有本会话临时区，别处的写与出沙箱的执行按越界策略问或拒。每一档的属性在 `TIER_TRAITS`（`TierTraits`：命令在哪跑、可读、不问就能写、命令联网）；五档的先后只是列出的次序，一档是不是每一项都不比另一档宽用 `tierWithin`（只读与隔离之间比不出，关闭档在每一档之内）；属性表与它的每一项都冻结，表没有原型。`ReachInput` 多一个必填的 `commandNetwork`（`CommandNetwork`：按档位、开、关）。`LocalReach` 的 `tier` 换成 `traits`，另加 `readRoots`（只有读限在围栏内的档位有）与 `commandNetwork`；它从接口改成按命令在哪跑分开的联合类型（`exec` 与 `traits` 对不上的写不出来），不能再用 `interface … extends LocalReach` 扩它。`ReachAskReason` 的 `{ kind: 'tier' }` 随修改确认档去掉，越界的目标加 `read-path`；越界策略为 `deny` 时要问的一律直接拒，不再有不受它管的一种。`SandboxPolicy` 加可选的 `readWithin`（有它时读默认拒、只放它列的根），`network` 按触及的 `commandNetwork` 与这条命令批准过没有。凭据的 `exec` 与 `processEnv` 改成按会话当时的设置现算（原先在签发时定，一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，取沙箱策略会抛错而 `exec` 还写着沙箱）；签发时没有本地效果的凭据在这次调用里一直没有。只读、工作区、全权三档各情形的判定不变。
+- @aalis/plugin-reach：回给模型的拒绝原因按原因写，不带档位名。
 
 ### 档位、越界策略与命令联网按会话设
 
@@ -508,6 +508,13 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-mcp-server（破坏性）：配置 `allowRestricted` 换成 `maxLevel`（整数，不小于 0，缺省 0）：普通门槛是数且不高于它的工具才暴露，只有 owner 的一律不暴露。缺省时暴露的仍是 0 级的工具；原先 `allowRestricted` 为真时全部暴露，现在碰本机的工具不再暴露。
 - @aalis/plugin-agent、@aalis/plugin-reach、@aalis/plugin-user-profile、@aalis/plugin-user-relation、@aalis/plugin-maimai：`/stop`、`/mode` 写设置的身份、`/profile` 与 `/profile clear` 的「自己」、`/relation forget-me`、`/maimai` 认绑定的「你」都按指令的授权身份。按平台取的设置层（`/session`、`/mode` 列出的值）与 `/profile forget` 里不带平台的目标按会话的平台，原先按授权身份的平台（注入的指令两者可能不同）。
 - create-aalis-plugin：生成的工具与指令示例都写 `policy: { level: 0, confirm: false }`（谁都能用、不确认；没写的会按 2 级、要确认）。
+
+### 触及只看档位，三样保护改成要问
+
+触及不再看这一轮是谁，只看会话的档位；谁能做交给门槛。
+
+- @aalis/api-reach（破坏性）：删 `ReachPrincipal` 与 `ReachInput.principal`：关闭档没有本地效果，其余四档有，原先这一轮的主体不是 owner 的一律没有。没有本地效果的触及是冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），联网也拒，原先联网放行。全权档判定一律放行，写宿主控制面、读拒读清单也放行，写落点不再带 `landing`（放行的判定去掉这一项）。只读、隔离、工作区三档里，写宿主控制面、读拒读清单里的东西（本会话临时区除外）、写落点都要问，`ReachAskReason` 加 `control-plane` 与 `deny-read`，原先前两样直接拒、不可申请；越界策略为拒时照样直接拒。写拒读清单里的路径与读它同样要问，排在落点与可写的根之前，原先按写判（围栏里的 `.env` 不问就能写）。`ReachDecision` 的拒只剩 `no-local-effect` 与 `boundary-policy`。`ReachRequest` 的联网去掉 `via`，只表示命令要联网。沙箱策略的 `writeDeny` 加上拒读清单（本会话临时区除外），沙箱里的命令写不了拒读清单里的路径。
+- @aalis/plugin-reach：不再依赖权限服务（从可选依赖里去掉 `authority`）。别人发起的一轮与 owner 的一样按档位有本地效果。回给模型的话：三样保护写明要 owner 批准、这里没有可用的审批，不再写不可申请；不挂在会话树上的子会话写明找不到根会话。
 
 ### 会话删除途中与落盘的修复
 

@@ -36,10 +36,9 @@ export const PROJECT = {
   gitDirs: ['/u/code/proj/.git'],
 } satisfies Partial<ReachInput>;
 
-/** 主体 owner、默认工作区、工作区档、命令联网按档位；overrides 改其中几项 */
+/** 默认工作区、工作区档、越界要问、命令联网按档位；overrides 改其中几项 */
 export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
   return resolveReach({
-    principal: 'owner',
     tier: 'workspace',
     onBoundary: 'ask',
     commandNetwork: 'tier',
@@ -55,9 +54,9 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
   });
 }
 
-/** 判定写成一个短码，表驱动的用例按它比对：allow、allow:landing、ask:<原因>、refuse:<原因>（越界策略为拒）、deny:<规则> */
+/** 判定写成一个短码，表驱动的用例按它比对：allow、ask:<原因>、refuse:<原因>（越界策略为拒）、deny:<规则> */
 export function codeOf(decision: ReachDecision): string {
-  if (decision.verdict === 'allow') return decision.landing ? 'allow:landing' : 'allow';
+  if (decision.verdict === 'allow') return 'allow';
   if (decision.verdict === 'ask') return `ask:${reasonCode(decision.reason)}`;
   return decision.rule === 'boundary-policy' ? `refuse:${reasonCode(decision.reason)}` : `deny:${decision.rule}`;
 }

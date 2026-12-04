@@ -3,7 +3,6 @@ import { mkdir, rm } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 拒读清单与落点按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
@@ -13,9 +12,9 @@ import { processService } from '@aalis/api-process';
 import {
   ACCESS_TIERS,
   type AccessTier,
+  NO_LOCAL_EFFECT,
   protectedLists,
   type Reach,
-  type ReachPrincipal,
   type ReachService,
   reach,
   resolveReach,
@@ -36,11 +35,10 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 // ════════════════════════════════════════════════════════════
 // plugin-reach —— 触及服务（契约见 @aalis/api-reach）
 //
-// 按一次工具调用签发凭据：主体取权限服务的 principalOf（类别为人亲手、这次调用的授权身份是 owner 的为 owner；续做与子任务的
-// 类别随发起它的那一轮），不挂在会话树上的子会话为 other，不看会话的受众；主目录是会话管理给的场所的文件夹（现算，不建），
-// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位、越界策略与命令联网是本插件的三项按会话设置（每次判的时候按
-// 这次调用的入口平台现读），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局与真实路径算好；交给 api-reach 的
-// resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
+// 按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛），不挂在会话树上的子会话没有本地效果；主目录是会话管理给的场所的
+// 文件夹（现算，不建），附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位、越界策略与命令联网是本插件的三项按会话
+// 设置（每次判的时候按这次调用的入口平台现读），仓库的 git 目录按磁盘找，三张清单在激活时按数据目录布局与真实路径算好；交给
+// api-reach 的 resolveReach 定上限。主目录、附加目录、worktree 与 git 目录在签发时取好。场所的主目录另经 homeOf 给出。另管本会话临时区
 // 与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记在会话里看与改它所在场所的附加目录的
 // /dir status、/dir add、/dir rm，与看、改档位的 /mode。
 // ════════════════════════════════════════════════════════════
@@ -106,8 +104,6 @@ const uses = {
   paths: hostPaths,
   /** 会话记录、场所与工作区 */
   sessionManager,
-  /** 这一轮的主体；缺席时谁都不是 owner，一律没有本地效果 */
-  authority: optional(authority),
   /** 取 owner 的 login shell 环境；缺席时子进程用守护进程的环境 */
   process: optional(processService),
   /** /dir 一组与 /mode；缺席时登记留着，它上线后生效 */
@@ -216,13 +212,12 @@ async function run(caps: Caps): Promise<void> {
    * 往上走到数据目录就停：窗口的文件夹与默认工作区在数据目录里，数据目录在某个仓库里时（源码形态的部署）再往上会找到那个
    * 仓库，不能把它算成可写；默认工作区或它里面的项目自己是仓库时，找到的是它自己的
    */
-  async function reachOf(sessionId: string, platform: string, principal: ReachPrincipal): Promise<() => Reach> {
+  async function reachOf(sessionId: string, platform: string): Promise<() => Reach> {
     const { home, extraRoots, worktrees } = dirsOf(sessionId);
     const found = await Promise.all([home, ...extraRoots, ...worktrees].map(dir => gitDirOf(dir, dataDirs)));
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
     return () =>
       resolveReach({
-        principal,
         ...fields.get(sessionId, { platform }),
         place: { home },
         extraRoots,
@@ -237,16 +232,14 @@ async function run(caps: Caps): Promise<void> {
 
   const service: ReachService = {
     async forCall(call) {
-      // 这一轮的主体：权限服务不在时是 other。不挂在会话树上的子会话同样是 other：会话管理对它给默认工作区（或建回来的
-      // 那一条的场所），按它算的场所不一定是它这棵会话树的
+      // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
+      // 会话树的
       const session = sm.getSession(call.sessionId);
-      const orphaned = session !== undefined && detached(session);
-      const principal = caps.authority.present && !orphaned ? caps.authority.use.principalOf(call) : 'other';
-      const credential = issueCredential(
-        await reachOf(call.sessionId, call.platform, principal),
-        { userHome, instancePrefix, loginEnv },
-        orphaned ? '这个子会话找不到根会话（父会话链断了）' : undefined,
-      );
+      const deps = { userHome, instancePrefix, loginEnv };
+      const credential =
+        session !== undefined && detached(session)
+          ? issueCredential(() => NO_LOCAL_EFFECT, deps, '这个子会话找不到根会话（父会话链断了）')
+          : issueCredential(await reachOf(call.sessionId, call.platform), deps);
       if (credential.exec !== 'none') {
         // 同一个 id 的会话删了又建：前一份还在删，先等它删完，免得删掉新建的
         await deleting.get(call.sessionId);

@@ -29,9 +29,9 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 触及服务：按一次工具调用签发凭据。主体取权限服务的 principalOf，主目录是场所的文件夹（按会话管理里的场所现算，不建），
-// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位固定为工作区档、越界要问，清单按真实路径生成；子任务的类别随发起它的那一轮，
-// 主体按这次调用的授权身份；找不到根会话的子会话没有本地效果；本会话临时区按需建、随会话删、定期清扫。
+// 触及服务：按一次工具调用签发凭据，不看这一轮是谁（谁能做交给门槛）。主目录是场所的文件夹（按会话管理里的场所现算，不建），
+// 附加目录取会话所在场所的记录、worktree 取根会话上的记录，档位按会话设置（缺省工作区档、越界要问），清单按真实路径生成；
+// 找不到根会话的子会话没有本地效果；本会话临时区按需建、随会话删、定期清扫。
 // ════════════════════════════════════════════════════════════
 
 const MEMBER = '30001';
@@ -68,6 +68,8 @@ async function start(opts: Parameters<typeof startReach>[1] = {}) {
   return { ...started, sm, svc, webui };
 }
 
+/** 写宿主控制面要问时回话里的原因 */
+const CONTROL_PLANE = '本应用自己的配置、数据或运行中的代码';
 const write = (path: string): ReachRequest => ({ effect: 'write', path });
 const read = (path: string): ReachRequest => ({ effect: 'read', path });
 
@@ -77,7 +79,7 @@ async function verdict(cred: ReachCredential, request: ReachRequest): Promise<st
   return v.allowed ? 'allow' : v.message;
 }
 
-describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会话', () => {
+describe('上限：不看这一轮是谁', () => {
   /** onebot 上这个人在这个会话里亲手发来的一轮 */
   const handTurn = (sessionId: string, userId: string): OriginTurn => ({
     sessionId,
@@ -87,84 +89,26 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     inbound: {},
   });
 
-  it('owner 亲手发起的在 WebUI、她的 IM 私聊、群、往别人的私聊插话与内部会话里都有；群成员、别人私聊里的对方、自主回合与没有回合的调用没有', async () => {
-    const { svc, sm, webui } = await start();
-    await sm.ensureSession('workflow::daily');
+  it('owner、群成员、别人私聊里的对方、自主回合与没有回合的调用都按会话的档位有本地效果', async () => {
+    const { svc, webui } = await start();
     const exec = async (turn: OriginTurn) => (await svc.forCall(turn)).exec;
     expect(await exec(ownerTurn(webui))).toBe('sandbox');
-    expect(await exec(handTurn(OWNER_DM, OWNER_QQ))).toBe('sandbox');
-    expect(await exec(handTurn(GROUP, OWNER_QQ)), '群里').toBe('sandbox');
-    expect(await exec(ownerTurn(MEMBER_DM)), 'owner 从 WebUI 往别人的私聊插话').toBe('sandbox');
-    expect(await exec(ownerTurn('workflow::daily')), '内部会话').toBe('sandbox');
-    expect(await exec(handTurn(GROUP, MEMBER)), '群成员').toBe('none');
-    expect(await exec(handTurn(MEMBER_DM, MEMBER)), '别人私聊里的对方').toBe('none');
+    expect(await exec(handTurn(GROUP, MEMBER)), '群成员').toBe('sandbox');
+    expect(await exec(handTurn(MEMBER_DM, MEMBER)), '别人私聊里的对方').toBe('sandbox');
     expect(
       await exec({ sessionId: webui, platform: 'webui', actor: OWNER_TURN, inbound: { source: 'scheduler' } }),
       'owner 建的定时任务',
-    ).toBe('none');
-    expect(
-      await exec({
-        sessionId: GROUP,
-        platform: 'onebot',
-        actor: { platform: 'onebot', userId: '' },
-        inbound: { source: 'idle-trigger' },
-      }),
-      '空闲开话题',
-    ).toBe('none');
-    expect(await exec({ sessionId: webui, platform: 'mcp', actor: OWNER_TURN }), '没有回合的调用').toBe('none');
+    ).toBe('sandbox');
+    expect(await exec({ sessionId: webui, platform: 'mcp', actor: OWNER_TURN }), '没有回合的调用').toBe('sandbox');
   });
 
-  it('owner 在群里亲手发起：主目录是这个群的窗口文件夹，工作区档可写', async () => {
+  it('群里的一轮：主目录是这个群的窗口文件夹，工作区档可写', async () => {
     const { paths, svc } = await start();
-    const cred = await svc.forCall(handTurn(GROUP, OWNER_QQ));
+    const cred = await svc.forCall(handTurn(GROUP, MEMBER));
     const home = join(paths.places, 'onebot', 'group', '20001');
     expect(cred).toMatchObject({ exec: 'sandbox', home });
     expect(await verdict(cred, write(join(home, 'a.md')))).toBe('allow');
     expect(cred.allows('write', join(home, 'a.md'))).toBe(true);
-  });
-
-  it('群里没点名、被频率触发挑中的话按说话的人算：owner 的有，群成员的没有', async () => {
-    const { svc } = await start();
-    const picked = (userId: string) =>
-      originTurnOf([{ content: '<闲聊>', sessionId: GROUP, platform: 'onebot', userId, triggerType: 'interval' }]);
-    expect((await svc.forCall(picked(OWNER_QQ))).exec).toBe('sandbox');
-    expect((await svc.forCall(picked(MEMBER))).exec).toBe('none');
-  });
-
-  it('续做随发起它的那一轮：owner 那一轮的续做在群里也有，群成员那一轮的没有', async () => {
-    const { svc } = await start();
-    const resume = (userId: string) => {
-      const identity = { platform: 'onebot', userId };
-      return originTurnOf([
-        {
-          content: '<结束通知>',
-          sessionId: GROUP,
-          platform: 'onebot',
-          source: 'bg:bg_1',
-          fromTurn: { platform: 'onebot', userId, actor: identity },
-        },
-      ]);
-    };
-    expect((await svc.forCall(resume(OWNER_QQ))).exec).toBe('sandbox');
-    expect((await svc.forCall(resume(MEMBER))).exec).toBe('none');
-  });
-
-  it('没有本地效果的凭据：读写执行一律拒，不带主目录，没有子进程环境与沙箱策略', async () => {
-    const { svc } = await start();
-    const cred = await svc.forCall(handTurn(GROUP, MEMBER));
-    expect(isReachCredential(cred)).toBe(true);
-    expect(Object.isFrozen(cred)).toBe(true);
-    // 品牌不可枚举：展开或 Object.assign 复制出来、改了方法再转交的对象不是凭据
-    expect(isReachCredential({ ...cred, allows: () => true })).toBe(false);
-    expect(isReachCredential(Object.assign({}, cred))).toBe(false);
-    expect(cred).not.toHaveProperty('home');
-    expect(await verdict(cred, read(join(dirs.user, 'notes.md')))).toBe(
-      `读 ${join(dirs.user, 'notes.md')}：这一轮不只有 owner 的话，没有本地效果`,
-    );
-    expect(cred.allows('read', join(dirs.user, 'notes.md'))).toBe(false);
-    expect((await cred.require({ effect: 'network', via: 'url' })).allowed, '联网交给资格轴').toBe(true);
-    await expect(cred.processEnv('sandbox')).rejects.toThrow('没有本地效果');
-    expect(() => cred.sandboxPolicy()).toThrow();
   });
 
   it('找不到根会话的子会话没有本地效果：父会话不在会话表里（坏数据）', async () => {
@@ -183,9 +127,18 @@ describe('上限：主体是 owner 的一轮有本地效果，不论在哪个会
     });
     const cred = await svc.forCall(ownerTurn(orphan));
     expect(cred.exec).toBe('none');
+    expect(isReachCredential(cred)).toBe(true);
+    expect(Object.isFrozen(cred)).toBe(true);
+    // 品牌不可枚举：展开或 Object.assign 复制出来、改了方法再转交的对象不是凭据
+    expect(isReachCredential({ ...cred, allows: () => true })).toBe(false);
+    expect(isReachCredential(Object.assign({}, cred))).toBe(false);
+    expect(cred).not.toHaveProperty('home');
     expect(await verdict(cred, read(join(dirs.user, 'notes.md')))).toBe(
       `读 ${join(dirs.user, 'notes.md')}：这个子会话找不到根会话（父会话链断了），没有本地效果`,
     );
+    expect(cred.allows('read', join(dirs.user, 'notes.md'))).toBe(false);
+    await expect(cred.processEnv('sandbox')).rejects.toThrow('没有本地效果');
+    expect(() => cred.sandboxPolicy()).toThrow();
   });
 
   it('找不到根会话的子会话没有本地效果：根会话删除卡住期间，它下面还没删到的子会话', async () => {
@@ -342,7 +295,7 @@ describe('主目录、附加目录与档位', () => {
       write(join(dirs.user, '.gitconfig')),
       { effect: 'exec', host: false },
       { effect: 'exec', host: true },
-      { effect: 'network', via: 'url' },
+      { effect: 'network' },
     ];
     const verdicts = (cred: ReachCredential) => Promise.all(requests.map(r => verdict(cred, r)));
     expect(await verdicts(fromDm)).toEqual(await verdicts(fromWeb));
@@ -514,7 +467,7 @@ describe('主目录、附加目录与档位', () => {
     });
   });
 
-  it('档位固定为工作区档、越界要问', async () => {
+  it('档位缺省是工作区档、越界要问', async () => {
     const { svc, webui } = await start();
     const outside = write(join(dirs.user, 'elsewhere', 'x'));
     const cred = await svc.forCall(ownerTurn(webui));
@@ -523,7 +476,7 @@ describe('主目录、附加目录与档位', () => {
   });
 });
 
-describe('子任务随派它的那一轮', () => {
+describe('子任务', () => {
   /**
    * 父会话的一轮派出子任务：与子任务插件相同，发出 source 为 subtask、发言者记作父会话、带着派它的那一轮的任务消息；
    * 返回 agent 由这条消息拼出的子任务回合
@@ -547,10 +500,8 @@ describe('子任务随派它的那一轮', () => {
   };
   /** owner 在 WebUI 亲手那一轮 */
   const OWNER_HAND: FromTurn = { platform: 'webui', userId: 'console', actor: OWNER_TURN };
-  /** owner 建的定时任务那一轮 */
-  const SCHEDULED: FromTurn = { platform: 'webui', actor: OWNER_TURN, source: 'scheduler' };
 
-  it('owner 亲手那一轮派的（那一轮没签发过凭据）：子任务与父会话一样，写自己的临时区；子任务里转后台的调用的续做随之', async () => {
+  it('子任务与父会话同一个主目录，写自己的临时区；子任务里转后台的调用的续做一样', async () => {
     const { host, paths, sm, svc, webui } = await start();
     const child = (await sm.createChildSession(webui, {})).id;
     const turn = await dispatch(host, child, webui, { fromTurn: OWNER_HAND });
@@ -578,36 +529,6 @@ describe('子任务随派它的那一轮', () => {
       },
     };
     expect((await svc.forCall(resumed)).exec).toBe('sandbox');
-  });
-
-  it('owner 的会话里 owner 那一轮签发过凭据，之后定时任务那一轮派的子任务没有本地效果；owner 那一轮再追问，那一轮的子任务回合随 owner', async () => {
-    const { host, sm, svc, webui } = await start();
-    await svc.forCall(ownerTurn(webui));
-    const child = (await sm.createChildSession(webui, {})).id;
-    const scheduled = await dispatch(host, child, webui, { fromTurn: SCHEDULED });
-    expect((await svc.forCall(scheduled)).exec).toBe('none');
-
-    const asked = await dispatch(host, child, webui, { fromTurn: OWNER_HAND });
-    expect((await svc.forCall(asked)).exec).toBe('sandbox');
-    expect((await svc.forCall(scheduled)).exec, '定时任务派的那一轮照旧').toBe('none');
-  });
-
-  it('群里 owner 那一轮签发过凭据，之后群成员那一轮派的子任务没有本地效果', async () => {
-    const { host, sm, svc } = await start();
-    const owner = await svc.forCall({
-      sessionId: GROUP,
-      platform: 'onebot',
-      userId: OWNER_QQ,
-      actor: { platform: 'onebot', userId: OWNER_QQ },
-      inbound: {},
-    });
-    expect(owner.exec, 'owner 那一轮自己有').toBe('sandbox');
-    const child = (await sm.createChildSession(GROUP, {})).id;
-    const member = { platform: 'onebot', userId: MEMBER };
-    const turn = await dispatch(host, child, GROUP, {
-      fromTurn: { platform: 'onebot', userId: MEMBER, actor: member },
-    });
-    expect((await svc.forCall(turn)).exec).toBe('none');
   });
 });
 
@@ -637,10 +558,10 @@ describe('清单按真实路径', () => {
       join(linkedPkg, 'dist', 'index.js'),
       join(linkedPkg, 'node_modules', 'x', 'index.js'),
     ]) {
-      expect(await verdict(cred, write(path)), path).toContain('宿主控制面');
+      expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
     }
     for (const path of [join(dirs.app, 'packages', 'inside', 'src', 'index.ts'), join(linkedPkg, 'src', 'index.ts')]) {
-      expect(await verdict(cred, write(path)), `源码不在内：${path}`).not.toContain('宿主控制面');
+      expect(await verdict(cred, write(path)), `源码不在内：${path}`).not.toContain(CONTROL_PLANE);
     }
   });
 
@@ -690,12 +611,12 @@ describe('清单按真实路径', () => {
       expect(await verdict(await svc.forCall(ownerTurn(webui)), read(hosts))).toContain('拒读清单');
     });
 
-    it('宿主控制面：写 secrets.yaml 与主配置的真实路径照样拒', async () => {
+    it('宿主控制面：写 secrets.yaml 与主配置的真实路径照样要问', async () => {
       const secrets = linkFromDotfiles('secrets.yaml', join(dirs.data, 'secrets.yaml'));
       const config = linkFromDotfiles('aalis.config.yaml', join(dirs.data, 'aalis.config.yaml'));
       const cred = await ownerCredential(await start());
       for (const path of [secrets, config]) {
-        expect(await verdict(cred, write(path)), path).toContain('宿主控制面');
+        expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
       }
     });
 
@@ -771,7 +692,7 @@ describe('清单按真实路径', () => {
       mkdirSync(dirs.data);
       const cred = await ownerCredential(await startWithEntry(entry));
       for (const path of [entry, join(dirs.app, 'package.json')]) {
-        expect(await verdict(cred, write(path)), path).toContain('宿主控制面');
+        expect(await verdict(cred, write(path)), path).toContain(CONTROL_PLANE);
       }
     });
 
@@ -783,7 +704,7 @@ describe('清单按真实路径', () => {
       writeFileSync(join(dirs.app, 'package.json'), '{}');
       const cred = await ownerCredential(await startWithEntry(entry));
       for (const path of [entry, join(dirs.app, 'package.json')]) {
-        expect(await verdict(cred, write(path)), path).not.toContain('宿主控制面');
+        expect(await verdict(cred, write(path)), path).not.toContain(CONTROL_PLANE);
       }
     });
   });
@@ -801,15 +722,20 @@ describe('本会话临时区', () => {
   });
 
   it('有本地效果时建好（0700），没有本地效果不建；删会话时删', async () => {
-    const { sm, svc, webui } = await start();
-    await svc.forCall({
-      sessionId: GROUP,
-      platform: 'onebot',
-      userId: MEMBER,
-      actor: { platform: 'onebot', userId: MEMBER },
-      inbound: {},
+    const { sm, svc, webui } = await start({
+      stored: {
+        'zz-orphan': {
+          id: 'zz-orphan',
+          parentId: 'zz-gone',
+          children: [],
+          status: 'waiting',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
     });
-    expect(existsSync(tmpOf(GROUP))).toBe(false);
+    await svc.forCall(ownerTurn('zz-orphan'));
+    expect(existsSync(tmpOf('zz-orphan'))).toBe(false);
 
     await svc.forCall(ownerTurn(webui));
     expect(statSync(tmpOf(webui)).mode & 0o777).toBe(0o700);

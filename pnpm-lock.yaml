@@ -2812,9 +2812,6 @@ importers:
 
   packages/plugin-reach:
     dependencies:
-      '@aalis/api-authority':
-        specifier: workspace:>=0.12.0 <1.0.0
-        version: link:../api-authority
       '@aalis/api-commands':
         specifier: workspace:>=0.10.1 <1.0.0
         version: link:../api-commands

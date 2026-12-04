@@ -144,7 +144,7 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 ### 4.1 必须实现 vs 可选
 
-`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`principalOf`（触及服务据它定主体）、`turnActorOf`（agent 与回复里媒体标记的转换经 originTurnOf 据它取一轮的授权身份）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入）、`meetsLevel`（会话设置按层固定的门槛）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
+`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`principalOf`（媒体的取用判据据它判本机文件）、`turnActorOf`（agent 与回复里媒体标记的转换经 originTurnOf 据它取一轮的授权身份）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入）、`meetsLevel`（会话设置按层固定的门槛）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
 
 - **必须**：`isOwner`、`ownerOn`、`originOf`、`principalOf`、`turnActorOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
