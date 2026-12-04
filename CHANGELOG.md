@@ -901,6 +901,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-onebot：新增 9 个工具。列精华与列公告读的是那个群里的内容，同取消息等取别的会话的工具：声明 `scoped`，目标群（没写 `group_id` 时是当前群）的会话的取用判定经 `approveFor` 交给权限守卫，过了才向实现端取，范围内 0 级、普通门槛只有 owner，那个群还没有会话时报错；其余 7 个 0 级、不确认，同本插件已有的群管与查询工具。`onebot-daily` 组：`onebot_set_msg_emoji_like`（给群消息贴表情或取消，`set` 没写时为 `true`，照样写明）、`onebot_send_forward_msg`（发合并转发，`group_id` 发到群、`user_id` 发到私聊，都不写时发到当前会话；每条写纯文字的 `content` 或嵌套的 `messages`，文字作文字段发出、不当 CQ 码解析，每一条的发送人都是机器人账号与实例记下的它的昵称，不能指定成别人）、`onebot_get_essence_msg_list`、`onebot_get_group_notice`、`onebot_get_group_shut_list`（QQ 的成员对象与 `{ user_id, nickname, shut_up_time }` 两种回包都认，只列禁言没到期的）、`onebot_get_group_join_requests`（`{ join_requests, invited_requests }` 与平铺的数组两种回包都认，只列这个群里没处理的）。`onebot-group` 组：`onebot_set_essence_msg`（设、取消精华）、`onebot_send_group_notice`（纯文字公告；`pinned`、`confirm_required` 没写时为 0，另写明普通公告、不弹窗、不引导改群名片）、`onebot_delete_group_notice`，发、删公告之前与禁言等工具一样预检机器人在群里的角色。两个组的概述加上这些。
 - @aalis/plugin-adapter-onebot：表情回应通知（`group_msg_emoji_like`）在别人给她发过的消息贴上表情时转为入站消息，进那个群的会话，带 `noticeType: 'group_msg_emoji_like'` 与给人看的那句，不带 `source`；那条是不是她发的按 `get_msg` 给的发送者认，取不到的不算；她自己贴的与取消贴的（`is_add: false`，或 `sub_type: 'remove'`）不进会话。这样的入站进了这一轮时，平台提示另说明它是表情回应通知。原先这个通知不处理。
 
+### `/doctor` 的报告是纯文本
+
+- @aalis/plugin-doctor：`/doctor` 报告去掉格式记号：标题不再加粗（`**…**`），错误、警告、通过三节的标题不再用 `__…__`，检查项名不再包反引号。指令回复是各端通用的纯文本，QQ 等聊天平台与网页的指令卡都不渲染这些记号，原先照原样显示出星号、下划线与反引号。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

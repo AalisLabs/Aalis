@@ -61,12 +61,12 @@ export default defineLocale<Source>()({
     '{instance} references secrets missing from the secret store: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to the secret store',
   secretsResolved: 'All secrets referenced by the config are in the secret store',
   pluginLine: '{instance}: {reason}',
-  reportTitle: '**System diagnostics — {at, datetime, medium}**',
+  reportTitle: 'System diagnostics — {at, datetime, medium}',
   reportSummary:
     'Summary: {ok, number} passed, {warn, plural, one {# warning} other {# warnings}}, {error, plural, one {# error} other {# errors}}',
-  reportErrors: '__Errors__',
-  reportWarnings: '__Warnings__',
-  reportPassed: '__Passed__',
-  reportCheck: '- {check, code} — {message}',
+  reportErrors: 'Errors',
+  reportWarnings: 'Warnings',
+  reportPassed: 'Passed',
+  reportCheck: '- {check} — {message}',
   reportDetail: '    {detail}',
 });

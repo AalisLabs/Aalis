@@ -59,12 +59,12 @@ const SOURCE = {
     '{instance} 引用的密钥不在密钥存储里：{items, list}；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在密钥存储里补上这些键',
   secretsResolved: '配置引用的密钥都在密钥存储里',
   pluginLine: '{instance}: {reason}',
-  reportTitle: '**系统诊断 — {at, datetime, medium}**',
+  reportTitle: '系统诊断 — {at, datetime, medium}',
   reportSummary: '汇总：通过 {ok, number}　警告 {warn, number}　错误 {error, number}',
-  reportErrors: '__错误__',
-  reportWarnings: '__警告__',
-  reportPassed: '__通过__',
-  reportCheck: '- {check, code} — {message}',
+  reportErrors: '错误',
+  reportWarnings: '警告',
+  reportPassed: '通过',
+  reportCheck: '- {check} — {message}',
   reportDetail: '    {detail}',
 } as const;
 export type Source = typeof SOURCE;

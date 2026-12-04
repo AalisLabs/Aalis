@@ -144,20 +144,22 @@ async function setup({
 }
 
 describe('/doctor 的报告按会话的语言', () => {
-  it('en 会话是英文版式，zh-CN 会话与 i18n 缺席是原文', async () => {
+  it('en 会话是英文版式，zh-CN 会话与 i18n 缺席是原文；各端通用的纯文本，不带加粗、下划线与反引号', async () => {
+    const markup = /\*\*|__|`/;
     const s = await setup();
     const english = await s.ask((await s.session(['en'])).id, '/doctor');
-    expect(english[0]).toMatch(/^\*\*System diagnostics — .+\*\*$/);
+    expect(english[0]).toMatch(/^System diagnostics — .+$/);
     expect(english[1]).toMatch(/^Summary: \d+ passed, \d+ warnings?, \d+ errors?$/);
-    expect(english).toContain('__Passed__');
+    expect(english).toContain('Passed');
     const chinese = /^汇总：通过 \d+　警告 \d+　错误 \d+$/;
     const zh = await s.ask((await s.session(['zh-CN'])).id, '/doctor');
-    expect([zh[0].startsWith('**系统诊断 — '), zh[1]]).toEqual([true, expect.stringMatching(chinese)]);
-    expect(zh).toContain('__通过__');
+    expect([zh[0].startsWith('系统诊断 — '), zh[1]]).toEqual([true, expect.stringMatching(chinese)]);
+    expect(zh).toContain('通过');
+    expect([...english, ...zh].filter(line => markup.test(line))).toEqual([]);
 
     const absent = await setup({ withI18n: false });
     const source = await absent.ask((await absent.session()).id, '/doctor');
-    expect([source[0].startsWith('**系统诊断 — '), source[1]]).toEqual([true, expect.stringMatching(chinese)]);
+    expect([source[0].startsWith('系统诊断 — '), source[1]]).toEqual([true, expect.stringMatching(chinese)]);
   });
 });
 
