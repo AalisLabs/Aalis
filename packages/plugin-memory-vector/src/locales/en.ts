@@ -47,6 +47,6 @@ export default defineLocale<Source>()({
   clearedAll: 'Cleared all vector memory',
   clearedSession: 'Cleared the vector memory of this session ({count, plural, one {# entry} other {# entries}})',
   clearUnsupported:
-    'The current vector store cannot clear a single session, so vector memory was not cleared (use /clear.all instead, or switch to a backend that can delete by condition)',
+    'The current vector store cannot clear a single session, so vector memory was not cleared (use /clear all -t vector instead, or switch to a backend that can delete by condition)',
   clearFailed: 'Clearing vector memory failed: {error}',
 });

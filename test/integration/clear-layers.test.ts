@@ -280,6 +280,8 @@ describe('/clear 按层清理', () => {
     delete store.deleteByFilter;
     const session = await run('clear', ['vector']);
     expect(session.startsWith('当前向量存储不支持会话级清空')).toBe(true);
+    // 提示里的指令是能照着发的写法
+    expect(session).toContain('可改用 /clear all -t vector');
     expect(session).not.toContain('没有已启用的插件处理');
   });
 
