@@ -379,7 +379,13 @@ export const CORE_CONFIG_SCHEMA: ConfigSchema = {
 export const CORE_RESTART_KEYS: readonly string[] = ['logLevel'];
 
 /**
- * 从 ConfigSchema 派生默认配置（密钥字段除外）。
+ * 取值是任意文字的内置类型：只有它们能用 `''` 表示「没填」。select 的取值限在选项里，`''` 不是它的取值，
+ * 呈现方会把它当成选项外的值列出来
+ */
+const TEXT_FIELD_TYPES: ReadonlySet<string> = new Set(['string', 'textarea']);
+
+/**
+ * 从 ConfigSchema 派生写进配置文档的默认配置。
  *
  * ConfigSchema 是插件配置的**唯一声明来源**：每个字段的 `default` 就是运行时默认值，
  * 不存在第二份手抄的默认值对象。宿主在注册插件前用本函数派生出默认配置并深合并进配置文档，
@@ -389,8 +395,11 @@ export const CORE_RESTART_KEYS: readonly string[] = ['logLevel'];
  * - SchemaField / SchemaArray：取 `default`（没写 default 的字段不产出键，
  *   等同于「该字段无默认值」——读取方自行处理 undefined）
  * - SchemaGroup：递归 `fields`，总是产出嵌套对象（即使子字段全无默认值）
- * - `secret: true` 的字段不产出：派生结果会被写进配置文档，密钥的默认值不进文档（map 的默认值还会被深合并进
- *   引用对象），插件经 parseConfig 照常补上
+ * - `secret: true` 的字段不产出默认值：派生结果会被写进配置文档，密钥的默认值不进文档（写成明文会被宿主当成填了的
+ *   密钥移进密钥存储；map 的默认值还会被深合并进引用对象），插件经 parseConfig 照常补上
+ * - 必填的 string、textarea，是密钥或没有 default 时产出 `''` 占位，让文档里写出这个待填的键。required 字段的 `''`
+ *   在 validateConfig 与 parseConfig 里与没写这个键同义（有 default 的照常用 default）。别的类型没有表示「没填」的
+ *   取值，不产出；数组元素里的字段不展开
  */
 export function defaultsFrom(schema: ConfigSchema | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -401,8 +410,12 @@ export function defaultsFrom(schema: ConfigSchema | undefined): Record<string, u
       out[key] = defaultsFrom(entry.fields);
       continue;
     }
-    if ((entry as SchemaField).secret === true) continue;
-    if ('default' in entry) out[key] = cloneConfigValue(entry.default);
+    const field = entry as SchemaField;
+    if (field.required && TEXT_FIELD_TYPES.has(field.type) && (field.secret === true || !('default' in field))) {
+      out[key] = '';
+    } else if (field.secret !== true && 'default' in field) {
+      out[key] = cloneConfigValue(field.default);
+    }
   }
   return out;
 }

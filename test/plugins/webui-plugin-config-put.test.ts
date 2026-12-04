@@ -392,10 +392,10 @@ describe('PUT /api/plugins/:name/config 保存前校验：拦新不追旧', () =
 
   it('本次编辑造成必填字段缺失（没配全）：放行落盘', async () => {
     const { store, api } = await boot({ token: 't' });
-    // 顶层 null 表示清空：没有默认值的键从配置里删掉
+    // 顶层 null 表示清空：必填、没有默认值的字符串回到空串占位
     const reply = await api.putPlugin('target', { token: null });
     expect(reply.status).toBe(200);
-    expect(Object.hasOwn(store.getPluginConfig('target'), 'token')).toBe(false);
+    expect(store.getPluginConfig('target').token).toBe('');
   });
 
   it('number 字段提交加引号的数字：放行，按提交的原样落盘（插件读取时由 parseConfig 换算）', async () => {

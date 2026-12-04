@@ -91,7 +91,7 @@ export default definePlugin({
 - **`mapSecretFields(schema, config, fn)`**：逐个处理配置里密钥字段上的值（顶层、分组内、数组元素内；值为 `undefined` 的跳过），`fn` 收到值与位置 `SecretPosition`（`path` 是点号路径，数组元素里的不带下标；`inArray` 表示在数组元素里），`fn` 返回 `undefined` 时删掉这个键。不改入参：有改动时返回浅拷贝（没动到的部分与入参共享），没有改动时返回入参本身，调用方要改写结果请先复制。宿主拆出、解析密钥与给呈现方去掉密钥都用它。
 - **`validateConfig`** 校验的是文档：密钥字段上的引用算合法，不查键在不在。
 - **`parseConfig`** 给插件用：密钥字段上仍是引用，说明宿主没能解析它（键不在密钥存储里），一律不可恢复，消息点名键名；不看 `default` 与 `onInvalid`，在数组元素里也让整次解析失败，不只丢这一条元素。回落默认值会悄悄连上别的东西（例如默认的本机数据库），所以不回落。
-- **`defaultsFrom`** 不产出密钥字段：派生结果会被宿主写进配置文档，密钥的默认值不进文档；`parseConfig` 照常补上默认值。
+- **`defaultsFrom`** 不产出密钥字段的默认值：派生结果会被宿主写进配置文档，密钥的默认值不进文档；`parseConfig` 照常补上默认值。必填的 `string`、`textarea` 是密钥或没有默认值时产出空串占位，让文档里写出待填的键；`required` 字段的空串在 `validateConfig` 与 `parseConfig` 里与没写同义。
 
 ## parseConfig 的处置
 

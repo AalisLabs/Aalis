@@ -11,7 +11,7 @@ import {
 // ════════════════════════════════════════════════════════════
 // schema-config 的密钥词汇：`secret: true` 的字段在配置文档里写引用 `{ $secret: '<键>' }`，值在宿主的密钥存储里。
 // validateConfig 校验文档，引用合法；parseConfig 给插件用，引用还在说明键不在密钥存储里，一律拒绝激活、点名键名
-// （不回落 default：默认值可能悄悄连上别的东西）。defaultsFrom 的结果会写进文档，不收密钥字段。
+// （不回落 default：默认值可能悄悄连上别的东西）。defaultsFrom 的结果会写进文档，不收密钥字段的默认值。
 // ════════════════════════════════════════════════════════════
 
 const SCHEMA = {
@@ -126,7 +126,7 @@ describe('validateConfig 与 parseConfig 对引用的处理', () => {
 });
 
 describe('defaultsFrom', () => {
-  it('不收密钥字段：默认值不写进文档，map 的默认值也不会被深合并进引用对象', () => {
-    expect(defaultsFrom(SCHEMA)).toEqual({ group: {} });
+  it('密钥字段的默认值不写进文档（map 的默认值也不会被深合并进引用对象），必填的只写空串占位', () => {
+    expect(defaultsFrom(SCHEMA)).toEqual({ apiKey: '', group: {} });
   });
 });

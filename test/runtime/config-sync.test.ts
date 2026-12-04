@@ -912,16 +912,16 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
   it('加载前同步也校验：同步没改文档的实例照样记', async () => {
     const mod = definePlugin({
       name: 'pl',
-      configSchema: { apiKey: { type: 'string', label: 'K', required: true } },
+      configSchema: { port: { type: 'number', label: 'P', required: true } },
       apply() {},
     });
     const { app, store } = makeApp({});
     const warned = captureWarnsOf(app);
     expect(withPluginConfigSync(app, store).prepare?.([mod])).toEqual([mod]);
-    // schema 没有默认值：同步没给它写配置段
+    // 必填的数字没有默认值、也不写占位：同步没给它写配置段
     expect(store.getAll().plugins).toEqual({});
     const [issue] = validateConfig(mod.configSchema, {});
-    expect(warned.find(w => w.includes('配置校验'))).toContain(`apiKey: ${issue?.message}`);
+    expect(warned.find(w => w.includes('配置校验'))).toContain(`port: ${issue?.message}`);
     await app.stop();
   });
 
@@ -930,7 +930,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
       definePlugin({
         name,
         configSchema: {
-          apiKey: { type: 'string', label: 'K', required: true },
+          port: { type: 'number', label: 'P', required: true },
           ...(withNote ? { note: { type: 'string', label: 'N', default: '' } } : {}),
         },
         apply() {},
@@ -940,7 +940,7 @@ describe('配置结构校验（validateConfig 接线：只告警不拒载）', (
     it('只记配置变了的那一个；文档没变（只换了密钥文件）时一条不记', async () => {
       const { app, store } = makeApp({});
       const warned = captureWarnsOf(app);
-      // bare 的 schema 没有默认值，同步不给它写配置段：前后两份文档里都没有它
+      // bare 的 schema 只有没有默认值的必填数字，同步不给它写配置段：前后两份文档里都没有它
       await app.plugin(needsKey('bare', false));
       for (const name of ['kept', 'edited', 'rewritten']) await app.plugin(needsKey(name));
       syncPluginDefaults(app, store);

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { type ConfigSchema, defaultsFrom } from '../../packages/schema-config/src/index.js';
+import {
+  type ConfigSchema,
+  defaultsFrom,
+  parseConfig,
+  validateConfig,
+} from '../../packages/schema-config/src/index.js';
 
 // ════════════════════════════════════════════════════════════
 // defaultsFrom：configSchema 是插件配置的唯一声明来源，默认值全部由此派生。
@@ -30,6 +35,69 @@ describe('defaultsFrom 派生规则', () => {
       list: { type: 'array', label: 'L', items: { k: { type: 'string', label: 'K' } }, default: [{ k: 'v' }] },
     };
     expect(defaultsFrom(schema)).toEqual({ list: [{ k: 'v' }] });
+  });
+
+  it('必填的字符串密钥字段产出空串占位，有没有默认值都一样（分组里的也是）', () => {
+    const schema: ConfigSchema = {
+      apiKey: { type: 'string', label: 'K', required: true, secret: true },
+      uri: { type: 'string', label: 'U', required: true, secret: true, default: 'mongodb://localhost:27017' },
+      g: { label: 'G', fields: { token: { type: 'textarea', label: 'T', required: true, secret: true } } },
+    };
+    expect(defaultsFrom(schema)).toEqual({ apiKey: '', uri: '', g: { token: '' } });
+  });
+
+  it('必填、没有默认值的 string、textarea 产出空串；select（空串不是它的取值）、非字符串与外来类型的不产出', () => {
+    const schema = {
+      s: { type: 'string', label: 'S', required: true },
+      t: { type: 'textarea', label: 'T', required: true },
+      c: { type: 'select', label: 'C', required: true, options: [{ label: 'A', value: 'a' }] },
+      n: { type: 'number', label: 'N', required: true },
+      b: { type: 'boolean', label: 'B', required: true },
+      l: { type: 'list', label: 'L', required: true },
+      m: { type: 'multiselect', label: 'M', required: true },
+      env: { type: 'map', label: 'E', required: true, secret: true, default: { A: '1' } },
+      ref: { type: 'llm-ref', label: 'R', required: true },
+      kept: { type: 'string', label: 'D', required: true, default: 'x' },
+    } as unknown as ConfigSchema;
+    expect(defaultsFrom(schema)).toEqual({ s: '', t: '', kept: 'x' });
+  });
+
+  it('可选的密钥字段不产出，数组元素里的必填字段不产出', () => {
+    const schema: ConfigSchema = {
+      key: { type: 'string', label: 'K', secret: true },
+      uri: { type: 'string', label: 'U', secret: true, default: 'mongodb://localhost:27017' },
+      list: { type: 'array', label: 'L', items: { url: { type: 'string', label: 'U', required: true } } },
+    };
+    expect(defaultsFrom(schema)).toEqual({});
+  });
+
+  it('空串占位与没写这个键同义：校验报的问题与解析出的取值都相同', () => {
+    const schema: ConfigSchema = {
+      apiKey: { type: 'string', label: 'K', required: true, secret: true },
+      uri: { type: 'string', label: 'U', required: true, secret: true, default: 'mongodb://localhost:27017' },
+      prompt: { type: 'textarea', label: 'M', required: true },
+      path: { type: 'string', label: 'P', required: true, format: 'absolute-path' },
+    };
+    const placeholders = defaultsFrom(schema);
+    expect(Object.keys(placeholders)).toEqual(['apiKey', 'uri', 'prompt', 'path']);
+    expect(validateConfig(schema, placeholders)).toEqual(validateConfig(schema, {}));
+    const failure = (config: Record<string, unknown>) => {
+      try {
+        parseConfig(schema, config);
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    expect(failure(placeholders)).toBe(failure({}));
+    const withDefaults: ConfigSchema = {
+      apiKey: { type: 'string', label: 'K', required: true, secret: true, default: 'sk-PLACEHOLDER' },
+      uri: { type: 'string', label: 'U', required: true, secret: true, default: 'mongodb://localhost:27017' },
+    };
+    expect(defaultsFrom(withDefaults)).toEqual({ apiKey: '', uri: '' });
+    expect(parseConfig(withDefaults, defaultsFrom(withDefaults))).toEqual({
+      apiKey: 'sk-PLACEHOLDER',
+      uri: 'mongodb://localhost:27017',
+    });
   });
 
   it('undefined / 空 schema 产出空对象', () => {
