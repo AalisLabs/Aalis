@@ -165,6 +165,7 @@
 - @aalis/runtime：配置文件里的说明经 `host-config-notes` 渲染，不再直接用 i18n 服务；不再依赖 `@aalis/api-i18n`。
 - @aalis/plugin-i18n：提供 `host-config-notes`，按宿主读者的语言渲染。
 - @aalis/plugin-doctor：内置检查项 `config.secrets`（原先由宿主登记）：读 `danglingSecrets()`，id 与级别不变，说明里的「secrets.yaml」改写「密钥存储」；宿主配置服务不在时报通过。
+- @aalis/schema-config：配置不合法与缺配置项的四句报错去掉「在 WebUI 或配置文件中」，只说「改正后生效」「填入后生效」（英文同样去掉）：在哪里改由宿主应用决定，装没装 WebUI 这个包不知道。
 
 ### 其余修复
 

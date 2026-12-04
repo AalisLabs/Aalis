@@ -88,7 +88,7 @@ describe('plugin-mcp-server 的令牌认证', () => {
   it('没填 token：激活失败、点名缺项、不监听', async () => {
     const r = await start({});
     expect(r.state).toBe('error');
-    expect(r.error).toBe('缺少配置项 token，在 WebUI 或配置文件中填入后生效');
+    expect(r.error).toBe('缺少配置项 token，填入后生效');
     expect(
       validateConfig(mcpServer.configSchema, {})
         .filter(issue => issue.kind === 'missing')

@@ -175,7 +175,7 @@ describe('字段的 validate', () => {
     expect(seen).toEqual([['a']]);
     const strict = field('list', { onInvalid: 'error', validate: atLeastTwo });
     expect(thrown(() => parse({ l: strict }, { l: ['a', {}] })).message).toBe(
-      '配置项 l[1] 期望 string 元素，得到 object，在 WebUI 或配置文件中改正后生效',
+      '配置项 l[1] 期望 string 元素，得到 object，改正后生效',
     );
   });
 
@@ -195,7 +195,7 @@ describe('字段的 validate', () => {
       parse({ a: field('string', { default: 'd', onInvalid: 'error', validate: reject }) }, { a: 'x' }),
     );
     expect(strict.name).toBe('ConfigError');
-    expect(strict.message).toBe('配置项 a 只收 ok，在 WebUI 或配置文件中改正后生效');
+    expect(strict.message).toBe('配置项 a 只收 ok，改正后生效');
     expect(() => parse({ a: field('llm-ref', { required: true, validate: reject }) }, { a: {} })).toThrow(
       '配置项 a 只收 ok',
     );

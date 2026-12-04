@@ -35,8 +35,8 @@ export default defineLocale<Source>()({
   secretUnresolved: 'the referenced secret {key} is not in the host secret store',
   validateFailed: '{reason}',
   validateError: 'an error occurred during validation',
-  notObject: 'The configuration must be an object; fix it in the WebUI or the config file to apply',
-  invalid: 'Config item {path}: {reason}; fix it in the WebUI or the config file to apply',
-  missingField: 'Missing config item {field}; set it in the WebUI or the config file to apply',
-  missingFieldNote: 'Missing config item {field} ({note}); set it in the WebUI or the config file to apply',
+  notObject: 'The configuration must be an object; fix it to apply',
+  invalid: 'Config item {path}: {reason}; fix it to apply',
+  missingField: 'Missing config item {field}; set it to apply',
+  missingFieldNote: 'Missing config item {field} ({note}); set it to apply',
 });

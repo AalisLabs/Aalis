@@ -132,7 +132,7 @@ const unconfigured = definePlugin({
   configSchema: { apiKey: { type: 'string', label: 'API Key', required: true } },
   uses: { config },
   apply({ config: value }) {
-    if (!value.use.apiKey) throw new Error('缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效');
+    if (!value.use.apiKey) throw new Error('缺少配置项 apiKey，填入后生效');
   },
 });
 
@@ -411,7 +411,7 @@ describe('「需要处理」的读口与 attention.changed', () => {
         kind: 'plugin',
         instance: unconfigured.name,
         state: 'error',
-        error: '缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效',
+        error: '缺少配置项 apiKey，填入后生效',
         ...clear,
         unconfigured: ['apiKey'],
       },

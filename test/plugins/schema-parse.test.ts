@@ -96,7 +96,7 @@ describe('parseConfig 缺失', () => {
   it('required 且无 default 缺失：抛 missingConfigError，点名路径', () => {
     const err = thrown(() => parse({ apiKey: field('string', { required: true }) }, { apiKey: null }));
     expect(err.name).toBe('ConfigError');
-    expect(err.message).toBe('缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效');
+    expect(err.message).toBe('缺少配置项 apiKey，填入后生效');
   });
 
   it('非对象的整体配置按空对象解析并告警', () => {
@@ -119,7 +119,7 @@ describe("parseConfig 空串 ''", () => {
     };
     expect(parse(schema, { uri: '', token: '' }).config).toEqual({ uri: 'mongodb://localhost', token: '' });
     const err = thrown(() => parse({ apiKey: field('string', { required: true }) }, { apiKey: '' }));
-    expect(err.message).toBe('缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效');
+    expect(err.message).toBe('缺少配置项 apiKey，填入后生效');
   });
 
   it('声明了 format 的 required 字段只有空白同样视为缺失；没声明 format 的空白是值', () => {
@@ -130,7 +130,7 @@ describe("parseConfig 空串 ''", () => {
     expect(parse(schema, { bin: ' \n', sep: ' ' }).config).toEqual({ bin: 'whisper-cli', sep: ' ' });
     const model = field('textarea', { required: true, format: 'absolute-path' });
     const err = thrown(() => parse({ model }, { model: '  ' }));
-    expect(err.message).toBe('缺少配置项 model，在 WebUI 或配置文件中填入后生效');
+    expect(err.message).toBe('缺少配置项 model，填入后生效');
   });
 
   it("非 required 的中立类型：'' 是已配置的值，照常判定", () => {
@@ -173,7 +173,7 @@ describe('parseConfig 无效值', () => {
     const err = thrown(() => parse({ port: field('number', { required: true }) }, { port: 'abc' }));
     expect(err.name).toBe('ConfigError');
     expect(err.stack).toBeUndefined();
-    expect(err.message).toBe('配置项 port 期望有限数值，得到 string，在 WebUI 或配置文件中改正后生效');
+    expect(err.message).toBe('配置项 port 期望有限数值，得到 string，改正后生效');
   });
 
   it('约束键：越界、非整数、不匹配模式都按无效处理', () => {
@@ -269,7 +269,7 @@ describe('parseConfig 外来类型（如 llm-ref）', () => {
     expect(config).toEqual({ withDefault: { provider: 'p', model: 'm' }, required: { provider: 'x' } });
     expect('ref' in config).toBe(false);
     const err = thrown(() => parse(schema, { required: '' }));
-    expect(err.message).toBe('缺少配置项 required，在 WebUI 或配置文件中填入后生效');
+    expect(err.message).toBe('缺少配置项 required，填入后生效');
   });
 });
 
@@ -455,9 +455,7 @@ describe('parseConfig 分组', () => {
 
   it('分组内不可恢复：抛错时路径带分组前缀', () => {
     const required: ConfigSchema = { auth: { label: 'A', fields: { token: field('string', { required: true }) } } };
-    expect(thrown(() => parse(required, { auth: {} })).message).toBe(
-      '缺少配置项 auth.token，在 WebUI 或配置文件中填入后生效',
-    );
+    expect(thrown(() => parse(required, { auth: {} })).message).toBe('缺少配置项 auth.token，填入后生效');
     expect(thrown(() => parse(required, { auth: 'x' })).message).toContain('auth.token');
   });
 });
@@ -753,12 +751,12 @@ describe("parseConfig onInvalid: 'error'", () => {
       thrown(() => parse({ token: field('string', { onInvalid: 'error', pattern: SECRET }) }, { token: 'other' })),
     ];
     expect(errors.map(err => err.message)).toEqual([
-      '配置项 mode 不是可选值，在 WebUI 或配置文件中改正后生效',
-      '配置项 token 不匹配模式，在 WebUI 或配置文件中改正后生效',
+      '配置项 mode 不是可选值，改正后生效',
+      '配置项 token 不匹配模式，改正后生效',
     ]);
     expect(errors.map(err => (isTextError(err) ? resolveText(err.text, ['en']) : err.message))).toEqual([
-      'Config item mode: not one of the options; fix it in the WebUI or the config file to apply',
-      'Config item token: does not match the pattern; fix it in the WebUI or the config file to apply',
+      'Config item mode: not one of the options; fix it to apply',
+      'Config item token: does not match the pattern; fix it to apply',
     ]);
   });
 });

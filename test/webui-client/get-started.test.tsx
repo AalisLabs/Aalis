@@ -49,7 +49,7 @@ const PLUGINS = [
     displayName: 'OpenAI 对话',
     declaredProvides: ['llm'],
     state: 'error',
-    error: '缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效',
+    error: '缺少配置项 apiKey，填入后生效',
     unconfigured: ['apiKey'],
   }),
   plugin('zz-local', { displayName: '本地模型', declaredProvides: ['llm'], state: 'disabled' }),

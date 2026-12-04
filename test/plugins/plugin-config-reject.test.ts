@@ -196,7 +196,7 @@ describe('缺必填配置：激活失败并点名缺的键，WebUI 标「待配�
     const { app, requests, processes, registerTool } = await activate(plugin, {}, withProcess);
     const entry = app.plugins.getPlugin(plugin.name);
     expect(entry?.state).toBe('error');
-    expect(entry?.error).toBe(`缺少配置项 ${missing[0]}，在 WebUI 或配置文件中填入后生效`);
+    expect(entry?.error).toBe(`缺少配置项 ${missing[0]}，填入后生效`);
     expect(
       validateConfig(plugin.configSchema, {})
         .filter(issue => issue.kind === 'missing')
@@ -226,7 +226,7 @@ describe('memory-vector 的扩展窗口', () => {
     }
     expect(thrown).toMatchObject({
       name: 'ConfigError',
-      message: `配置项 contextExpand.window ${reason}，在 WebUI 或配置文件中改正后生效`,
+      message: `配置项 contextExpand.window ${reason}，改正后生效`,
     });
   });
 });

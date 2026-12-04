@@ -363,9 +363,7 @@ describe('plugin-doctor — 开放检查项注册中心', () => {
     const { checks } = await doctor.runChecks();
     const english = (id: string) => resolveText(textLines([checks.find(c => c.id === id)?.detail ?? '']), ['en']);
     expect(english('zz.thrown')).toBe('Probe down');
-    expect(english('plugins.errored')).toBe(
-      'zz-doctor-unconfigured: Missing config item apiKey; set it in the WebUI or the config file to apply',
-    );
+    expect(english('plugins.errored')).toBe('zz-doctor-unconfigured: Missing config item apiKey; set it to apply');
     await app.stop();
   });
 

@@ -259,7 +259,7 @@ describe('插件故障的写法', () => {
     plugin('zz-embed', {
       displayName: 'OpenAI Embedding',
       state: 'error',
-      error: '缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效',
+      error: '缺少配置项 apiKey，填入后生效',
       unconfigured: ['apiKey'],
     }),
     plugin('zz-vector', { displayName: '向量记忆', state: 'pending' }),
@@ -375,7 +375,7 @@ describe('插件故障的写法', () => {
         kind: 'plugin',
         instance: 'zz-embed',
         state: 'error',
-        error: '缺少配置项 apiKey，在 WebUI 或配置文件中填入后生效',
+        error: '缺少配置项 apiKey，填入后生效',
         ...clear,
         unconfigured: ['apiKey'],
       } as AttentionItem,

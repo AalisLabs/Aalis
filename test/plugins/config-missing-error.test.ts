@@ -113,9 +113,9 @@ describe('configError / missingConfigError', () => {
 
   it('missingConfigError 的消息点名字段与补充说明，并说明填入后生效', () => {
     expect(missingConfigError('apiKey', '使用官方 API 时必填').message).toBe(
-      '缺少配置项 apiKey（使用官方 API 时必填），在 WebUI 或配置文件中填入后生效',
+      '缺少配置项 apiKey（使用官方 API 时必填），填入后生效',
     );
-    expect(missingConfigError('modelPath').message).toBe('缺少配置项 modelPath，在 WebUI 或配置文件中填入后生效');
+    expect(missingConfigError('modelPath').message).toBe('缺少配置项 modelPath，填入后生效');
   });
 
   it('收文字对象时挂上它（isTextError 为真），name 仍是 ConfigError；缺配置项的说明按读者语言渲染', () => {
@@ -128,11 +128,11 @@ describe('configError / missingConfigError', () => {
     const errors = [configError(t('port')), missingConfigError('apiKey', t('port'))];
     expect(errors.map(err => [err.name, isTextError(err), err.message])).toEqual([
       ['ConfigError', true, '端口非法'],
-      ['ConfigError', true, '缺少配置项 apiKey（端口非法），在 WebUI 或配置文件中填入后生效'],
+      ['ConfigError', true, '缺少配置项 apiKey（端口非法），填入后生效'],
     ]);
     expect(errors.map(err => (isTextError(err) ? resolveText(err.text, ['en']) : err.message))).toEqual([
       'Invalid port',
-      'Missing config item apiKey (Invalid port); set it in the WebUI or the config file to apply',
+      'Missing config item apiKey (Invalid port); set it to apply',
     ]);
   });
 });

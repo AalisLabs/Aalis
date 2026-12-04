@@ -582,7 +582,7 @@ describe('配置表单、校验问题与插件状态的原因按全局层的语�
   it('插件失败的说明（插件列表与需要处理）与回执里缺服务的链按全局层的语言', async () => {
     const { request } = await setup({ language: ['en'] });
     const { plugins } = await json(request('/api/plugins'));
-    const failed = 'Missing config item apiKey; set it in the WebUI or the config file to apply';
+    const failed = 'Missing config item apiKey; set it to apply';
     expect(plugins.find((plugin: { instanceId: string }) => plugin.instanceId === FAILING).error).toBe(failed);
     const { items } = await json(request('/api/attention'));
     expect(items.find((item: { instance?: string }) => item.instance === FAILING).error).toBe(failed);
