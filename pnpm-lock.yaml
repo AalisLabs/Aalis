@@ -2083,6 +2083,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
@@ -2621,6 +2624,9 @@ importers:
 
   packages/plugin-okx-trading:
     dependencies:
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-tools':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-tools
@@ -3567,6 +3573,9 @@ importers:
       '@aalis/api-message-archive':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-message-archive
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-persona':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-persona
@@ -3889,6 +3898,9 @@ importers:
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-tools':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-tools

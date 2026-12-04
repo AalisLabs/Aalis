@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import okxTrading from '../../packages/plugin-okx-trading/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -46,6 +47,7 @@ async function boot(config: Record<string, unknown> = {}, respond?: () => Promis
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(okxTrading, { apiKey: 'k', secretKey: 's', passphrase: 'p', demo: true, ...config });
   const call = (name: string, args: Record<string, unknown>, signal: AbortSignal) => {
     const tool = registered.get(name);

@@ -11,6 +11,7 @@ import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { configError, missingConfigError } from '../../packages/schema-config/src/index.js';
 import { defineTexts, isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -66,6 +67,7 @@ const cases: Array<{ name: string; plugin: PluginDefinition; config: Record<stri
 describe('缺必填配置：激活失败日志只有一行，不带堆栈', () => {
   it.each(cases)('$name', async ({ plugin, config, field }) => {
     const { app, errors } = world();
+    await registerNetwork(app);
     await app.plugin(plugin, config);
     await pluginsSettled(app);
 

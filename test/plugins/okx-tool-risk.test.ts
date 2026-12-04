@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import okxTrading, { ACCOUNT_READ_OKX_TOOLS, MUTATING_OKX_TOOLS } from '../../packages/plugin-okx-trading/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // OKX 工具权限三分结构——全量快照 + 补集断言。
@@ -53,6 +54,7 @@ async function captureRegistrations(): Promise<Captured[]> {
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(okxTrading, {
     apiKey: 'k',
     secretKey: 's',

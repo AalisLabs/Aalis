@@ -19,6 +19,7 @@ import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
@@ -196,6 +197,7 @@ async function setup(opts: SetupOptions) {
           },
         ],
   );
+  await registerNetwork(app);
   for (const [def, config] of plugins) await app.plugins.register(def, config);
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const [def] of plugins) {

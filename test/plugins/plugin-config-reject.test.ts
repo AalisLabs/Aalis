@@ -16,6 +16,7 @@ import browser from '../../packages/plugin-tool-browser/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -58,6 +59,7 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
     } as never);
     host.provide.use(storage, { readFile: async () => new Uint8Array(), writeFile: async () => {} } as never);
   }
+  await registerNetwork(app);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return { app, requests, processes, registry, registerTool, registerGroup };

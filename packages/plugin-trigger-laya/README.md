@@ -13,8 +13,8 @@ Laya 触发判定：一个自成一体的[触发插件](../../docs/services/trig
 
 ## 依赖
 
-- 服务：`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`message-archive`（吞掉时归档）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。`message-archive` 的提供者要离开时本插件先关完：这时在判的消息按后备判定吞掉后照样归档。
-- 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。配置了 `sidecarDir` 时由本插件托管（见「托管侧车」），否则由外部运行，本插件只按 `endpoint` 连接。构建、换版本与回滚见本机 `models/listener-sidecar/README.md`（`models/` 在 `.gitignore` 里，不随仓库分发）。
+- 服务：`config`、`events`（监听 `inbound:message:archived` 做运行期自检）、`hooks`、`logger`、`provide`、`message-archive`（吞掉时归档）、`network`（连侧车按本实例的出口走）；optional：`trigger`（判断自己是否生效）、`memory`（历史窗口，缺席时判定不可用）、`flow-control`（禁言）、`persona`（名字检测与发给侧车的 `selfNames`，缺席时只用 `triggerNames`）、`session-manager`（消息不带机器人账号时取房间记下的，判从别的平台往房间里插话，判当前消息的发送者前缀）、`authority`（当前消息的发送者前缀判谁是 owner，缺席时没有人是 owner）、`session-settings` 与 `host-config`（按会话读生效范围与阈值，缺席时取插件配置）、`media`（附件识别，缺席时带附件的消息判定时没有描述）、`doctor`（诊断项）、`process`（托管侧车时由它启动侧车进程，缺席时无法启动，判定不可用）。`message-archive` 的提供者要离开时本插件先关完：这时在判的消息按后备判定吞掉后照样归档。
+- 侧车 laya-listener：本机 HTTP 服务，只监听 127.0.0.1。配置了 `sidecarDir` 时由本插件托管（见「托管侧车」），否则由外部运行，本插件只按 `endpoint` 连接。连接经 [network 服务](../../docs/services/network.md)按本实例的出口走，`endpoint` 在本机回环上时直连。构建、换版本与回滚见本机 `models/listener-sidecar/README.md`（`models/` 在 `.gitignore` 里，不随仓库分发）。
 
 ## 判定流程
 

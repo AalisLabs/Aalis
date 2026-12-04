@@ -6,6 +6,7 @@ import { configSchema, normalizeConfig } from '../../packages/plugin-trigger-lay
 import layaPlugin from '../../packages/plugin-trigger-laya/src/index.js';
 import { parseConfig } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const readConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw));
@@ -70,6 +71,7 @@ describe('trigger-laya 配置解析', () => {
       await registerHubs(app);
       // 本插件的必需依赖：缺了停在 pending，走不到读配置
       app.bind({ provide }).provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
+      await registerNetwork(app);
       await app.plugins.register(layaPlugin, { endpoint: { host: 'bad' }, sidecarDir: '/tmp/fake-sidecar' });
       await pluginsSettled(app);
       expect(app.plugins.getPlugin(layaPlugin.name)?.state).toBe('error');

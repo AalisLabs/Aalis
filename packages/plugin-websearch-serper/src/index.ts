@@ -1,4 +1,5 @@
 import { chatModelPicker, llm } from '@aalis/api-llm';
+import { type Network, network } from '@aalis/api-network';
 import { tools, wrapUntrustedContent } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, defineService, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -155,13 +156,14 @@ interface SerperResponse {
 
 /** signal 是调用方的中止信号，与 15 秒超时谁先到按谁停；中止时以中止原因拒绝 */
 async function serperSearch(
+  network: Pick<Network, 'fetchFixed'>,
   query: string,
   apiKey: string,
   numResults: number,
   signal: AbortSignal | undefined,
 ): Promise<SerperResponse> {
   const timeout = AbortSignal.timeout(15_000);
-  const response = await fetch('https://google.serper.dev/search', {
+  const response = await network.fetchFixed('https://google.serper.dev/search', {
     method: 'POST',
     headers: {
       'X-API-KEY': apiKey,
@@ -223,7 +225,7 @@ function toStandardResults(data: SerperResponse): WebSearchResult[] {
 
 // ===== 插件入口 =====
 
-const uses = { tools: optional(tools), logger, config, lifecycle, provide, llm: optional(llm) };
+const uses = { tools: optional(tools), network, logger, config, lifecycle, provide, llm: optional(llm) };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -237,7 +239,7 @@ export default definePlugin({
   },
 });
 
-function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps): void {
+function registerSerper({ tools, network, logger, config, lifecycle, provide, llm }: Caps): void {
   const cfg = parseConfig(configSchema, config.use, logger.use);
 
   const limiter = new RateLimiter(cfg);
@@ -297,7 +299,7 @@ function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps
     providerName: 'serper',
     async search(request: WebSearchRequest): Promise<WebSearchResponse> {
       const num = Math.min(10, Math.max(1, request.numResults ?? cfg.defaultNumResults));
-      const data = await serperSearch(request.query, cfg.apiKey, num, lifecycle.use.signal);
+      const data = await serperSearch(network.use, request.query, cfg.apiKey, num, lifecycle.use.signal);
       return {
         query: request.query,
         results: toStandardResults(data),
@@ -368,7 +370,7 @@ function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps
       limiter.acquire();
       try {
         logger.use.debug(`执行搜索: "${query}" (${numResults} 条结果)`);
-        const data = await serperSearch(query, cfg.apiKey, numResults, callCtx.signal);
+        const data = await serperSearch(network.use, query, cfg.apiKey, numResults, callCtx.signal);
         let result = formatSearchResults(data);
 
         // 压缩整合
@@ -425,7 +427,7 @@ function registerSerper({ tools, logger, config, lifecycle, provide, llm }: Caps
       try {
         // 与 serperSearch 对齐：挂起期间限流槽不释放，几次就把图片+网页搜索一起锁死；回合中止时同样停下
         const timeout = AbortSignal.timeout(15_000);
-        const res = await fetch('https://google.serper.dev/images', {
+        const res = await network.use.fetchFixed('https://google.serper.dev/images', {
           method: 'POST',
           headers: { 'X-API-KEY': cfg.apiKey, 'Content-Type': 'application/json' },
           body: JSON.stringify({ q: query, num: numResults }),

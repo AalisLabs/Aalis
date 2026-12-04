@@ -16,6 +16,7 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -115,6 +116,7 @@ async function setup(opts: SetupOptions = {}) {
   host.provide.use(memory, { getFullHistory: async () => [] } as never);
   // Laya 的 required 依赖：吞掉的消息归档（这里不记）
   host.provide.use(messageArchive, { archiveIncoming: async () => undefined } as never);
+  await registerNetwork(app);
   for (const [def, config] of plugins) await app.plugins.register(def, config);
   const defs = plugins.map(([def]) => def);
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿

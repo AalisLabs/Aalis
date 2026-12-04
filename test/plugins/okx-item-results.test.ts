@@ -1,26 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { OkxClient } from '../../packages/plugin-okx-trading/src/client.js';
 
 // ════════════════════════════════════════════════════════════
 // 下单、撤单、改单的回执在 data 里逐项带结果（sCode 为 0 即这一项成功，否则 sMsg 是原因）。批量操作部分成功时 OKX 回业务码 2：
 // 照常交回逐项的结果，不报整体失败，否则模型照着整批重下，已经下成的那几单又下一遍。别的业务码报失败时带上逐项的结果（单笔下单
-// 失败回 1，原因只在 data 里）。fetch 被截下，按给定的响应体回 HTTP 200。
+// 失败回 1，原因只在 data 里）。网络服务是替身，按给定的响应体回 HTTP 200。
 // ════════════════════════════════════════════════════════════
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 function clientAnswering(body: unknown): OkxClient {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response(JSON.stringify(body))),
-  );
   return new OkxClient({
     credentials: { apiKey: 'k', secretKey: 's', passphrase: 'p' },
     baseUrl: 'https://zz.invalid',
     demo: true,
     timeoutMs: 1000,
+    network: { fetchFixed: async () => new Response(JSON.stringify(body)) },
   });
 }
 

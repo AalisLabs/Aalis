@@ -6,6 +6,7 @@ import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -107,6 +108,7 @@ describe('serper search_images 带超时（挂起时不占死限流槽）', () =
       },
       registerGroup: () => () => {},
     } as never);
+    await registerNetwork(app);
     await load(app, serper, { apiKey: 'k' });
     const out = JSON.parse((await handlers.search_images({ query: '猫' }, toolContext({ sessionId: 's' }))) as string);
     expect(out.error).toBeUndefined();

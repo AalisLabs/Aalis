@@ -11,6 +11,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import { hostedApp } from '../fixtures/app.js';
 import { i18nSection } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -35,6 +36,7 @@ async function room(language: string, defaultBindOnPrivateChat: boolean) {
   await app.plugin(memoryInMemory);
   await seedRooms(app.bind({ memory }).memory.use, { [ROOM]: ROOM });
   const plugins = [sessionManagerPlugin, sessionSettingsPlugin, gatewayPlugin, commandsPlugin, i18nPlugin];
+  await registerNetwork(app);
   await Promise.all([
     ...plugins.map(definition => app.plugin(definition, {})),
     app.plugin(maimaiPlugin, { developerToken: 'zz-token', enableTools: false, defaultBindOnPrivateChat }),

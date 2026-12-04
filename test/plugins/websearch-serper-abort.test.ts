@@ -4,6 +4,7 @@ import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import serper, { webSearch } from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -63,6 +64,7 @@ async function boot(compress = false) {
     };
     host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never);
   }
+  await registerNetwork(app);
   await app.plugin(serper, { apiKey: '<密钥>', enableCompression: compress });
   if (!host.webSearch.present) throw new Error('搜索插件没有激活');
   return {

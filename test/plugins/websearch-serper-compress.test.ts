@@ -4,6 +4,7 @@ import { type ToolCallContext, tools, wrapUntrustedContent } from '../../package
 import { App, provide } from '../../packages/core/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -65,6 +66,7 @@ async function setup({
   };
   if (broken !== 'no-model')
     host.provide.use(llm, { id: 'chat', contextLength: 8192, capabilities: ['chat'], chat } as never);
+  await registerNetwork(app);
   await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
   return { search: () => handlers.get('web_search')!({ query }, toolContext({ sessionId: 's' })), requests };
 }

@@ -5,7 +5,7 @@
 
 ## 概述
 
-注册 `web_search` 与 `search_images` 两个工具（归入 `search` 工具分组），通过 Serper.dev API 执行 Google 网页搜索和图片搜索；同时提供 `web-search` 服务（`providerName` 为 `serper`），供其他插件调用。两个工具内置三重限流保护。
+注册 `web_search` 与 `search_images` 两个工具（归入 `search` 工具分组），通过 Serper.dev API 执行 Google 网页搜索和图片搜索（经 [network 服务](../services/network.md)按本实例的出口连）；同时提供 `web-search` 服务（`providerName` 为 `serper`），供其他插件调用。两个工具内置三重限流保护。
 
 ## 插件声明
 
@@ -14,6 +14,7 @@ export default definePlugin({
   name: '@aalis/plugin-websearch-serper',
   uses: {
     tools: optional(tools),
+    network,                        // 连搜索接口按本实例的出口走：不在时本插件停在等待
     logger,
     config,
     provide,

@@ -31,6 +31,7 @@ import { defineTexts, localize, resolveText, toSource } from '../../packages/sch
 import { buildIncomingContent, type IncomingMessage, type Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { phaseData } from '../fixtures/inbound-phase.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { deferred } from '../helpers/deferred.js';
@@ -304,6 +305,7 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.authority) host.provide.use(authority, opts.authority as never);
   if (opts.sessions) await app.plugins.register(sessionValuesPlugin(opts.sessions), {});
   if (opts.process) host.provide.use(processService, opts.process);
+  await registerNetwork(app);
   await app.plugins.register(layaPlugin, { endpoint: sidecar.url, ...opts.laya });
   // 激活闸：依赖缺席时插件停在 pending 而不报错，不核状态会让整组用例伪装成绿
   for (const def of [layaPlugin, ...(opts.realArchive ? [memoryInMemory, messageArchivePlugin] : [])]) {

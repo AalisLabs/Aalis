@@ -1,5 +1,6 @@
 // ===== OKX API v5 客户端 =====
 
+import type { Network } from '@aalis/api-network';
 import { TextError } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
@@ -15,6 +16,8 @@ interface OkxClientOptions {
   /** 是否模拟盘 */
   demo: boolean;
   timeoutMs: number;
+  /** 连 baseUrl 按插件实例的出口走 */
+  network: Pick<Network, 'fetchFixed'>;
   /** 调用方的中止信号（见 {@link OkxClient.withSignal}） */
   signal?: AbortSignal;
 }
@@ -97,7 +100,7 @@ export class OkxClient {
     path: string,
     params?: Record<string, unknown>,
   ): Promise<OkxApiResponse<T>> {
-    const { credentials, baseUrl, demo, timeoutMs, signal } = this.opts;
+    const { credentials, baseUrl, demo, timeoutMs, network, signal } = this.opts;
     let requestPath = path;
     let body = '';
 
@@ -132,7 +135,7 @@ export class OkxClient {
     let response: Response;
     let text: string;
     try {
-      response = await fetch(url, {
+      response = await network.fetchFixed(url, {
         method,
         headers,
         body: method === 'POST' ? body : undefined,

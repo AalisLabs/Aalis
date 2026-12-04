@@ -17,6 +17,7 @@ export default definePlugin({
     commands: optional(commands),
     memory: optional(memory),
     sessionManager: optional(sessionManager),
+    network,                        // 连查分器按本实例的出口走：不在时本插件停在等待
     logger,
     config,
   },
@@ -30,7 +31,7 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `developerToken` | string | 必填 | 开发者 API Token：在 https://maimai.lxns.net 申请的开发者 token（secret） |
-| `baseUrl` | string | `'https://maimai.lxns.net'` | API Base URL：查分器域名，一般无需修改。带查询串或片段（`?` 或 `#` 之后的部分：请求路径按它解析，会被丢掉）时激活报配置错误 |
+| `baseUrl` | string | `'https://maimai.lxns.net'` | API Base URL：查分器域名，一般无需修改；经 [network 服务](../services/network.md)按本实例的出口连。带查询串或片段（`?` 或 `#` 之后的部分：请求路径按它解析，会被丢掉）时激活报配置错误 |
 | `enableTools` | boolean | `true` | 注册 Agent 工具：为模型注册结构化工具（推荐保持开启） |
 | `enableCommands` | boolean | `true` | 注册斜杠指令：为用户注册 /maimai 等斜杠指令 |
 | `defaultBindOnPrivateChat` | boolean | `true` | 私聊缺省绑定：在 OneBot 私聊中，若调用者未绑定但其 QQ 已注册查分器账号，自动以其 QQ 查分 |

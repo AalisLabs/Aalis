@@ -21,6 +21,7 @@ import policyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -177,6 +178,7 @@ async function setup(opts: {
   await app.plugins.register(messageArchivePlugin, { debugLogs: false });
   await app.plugins.register(gatewayPlugin, {});
   await app.plugins.register(flowControlPlugin, opts.flow ?? {});
+  await registerNetwork(app);
   if (opts.trigger === 'policy')
     await app.plugins.register(policyPlugin, { intervalMode: 'fixed', fixedInterval: opts.interval ?? 100 });
   else await app.plugins.register(layaPlugin, { endpoint: sidecar.url });

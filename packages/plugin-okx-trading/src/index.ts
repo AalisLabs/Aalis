@@ -1,3 +1,4 @@
+import { network } from '@aalis/api-network';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -153,7 +154,7 @@ export const ACCOUNT_READ_OKX_TOOLS = new Set([
 
 // ===== 插件入口 =====
 
-const uses = { tools: optional(tools), logger, config };
+const uses = { tools: optional(tools), network, logger, config };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -165,7 +166,7 @@ export default definePlugin({
   apply: registerOkxTools,
 });
 
-function registerOkxTools({ tools: baseTools, logger, config }: Caps): void {
+function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): void {
   const parsed = parseConfig(configSchema, config.use, logger.use);
   if (!URL.canParse(parsed.baseUrl) || new URL(parsed.baseUrl).username || new URL(parsed.baseUrl).password) {
     throw configError(t('baseUrlNotPlain'));
@@ -186,6 +187,7 @@ function registerOkxTools({ tools: baseTools, logger, config }: Caps): void {
     baseUrl: cfg.baseUrl,
     demo: cfg.demo,
     timeoutMs: cfg.timeoutMs,
+    network: network.use,
   });
 
   const modeLabel = cfg.demo ? '模拟盘' : '实盘';

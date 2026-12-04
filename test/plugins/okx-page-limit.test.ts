@@ -1,8 +1,9 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import okxTrading from '../../packages/plugin-okx-trading/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -29,6 +30,11 @@ const REQUIRED_ARGS: Record<string, Record<string, unknown>> = {
 type ToolSpec = Omit<RegisteredTool, 'pluginName'>;
 
 let registered: Map<string, ToolSpec>;
+/** 工具在各用例里调用，经网络服务发请求：应用开到文件末尾才停 */
+const apps: App[] = [];
+afterAll(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+});
 
 /** 按给定分页配置激活插件，收下它登记的全部工具 */
 async function boot(defaultPageLimit: number, maxPageLimit: number): Promise<Map<string, ToolSpec>> {
@@ -42,6 +48,7 @@ async function boot(defaultPageLimit: number, maxPageLimit: number): Promise<Map
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(okxTrading, {
     apiKey: 'k',
     secretKey: 's',
@@ -53,7 +60,7 @@ async function boot(defaultPageLimit: number, maxPageLimit: number): Promise<Map
     defaultPageLimit,
     maxPageLimit,
   });
-  await app.stop();
+  apps.push(app);
   return out;
 }
 

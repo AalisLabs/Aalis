@@ -10,6 +10,7 @@ import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { isTextRef, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
@@ -40,6 +41,7 @@ async function setup(sessionId = 'onebot:10000:group:20001', sessions?: SessionI
     host.provide.use(sessionManager, { getSession: (id: string) => table.get(id) } as never);
   }
   await app.plugin(commandsPlugin, {});
+  await registerNetwork(app);
   await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
   const registry = host.commands.use as unknown as CommandRegistry;
   /**
@@ -226,6 +228,7 @@ describe('/maimai 与工具共用处理函数：指令交出文字对象，工�
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin, {});
     await app.plugin(commandsPlugin, {});
+    await registerNetwork(app);
     await app.plugin(maimaiPlugin, { developerToken: 'tok' });
     const registry = host.commands.use as unknown as CommandRegistry;
     return {

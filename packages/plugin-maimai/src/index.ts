@@ -1,5 +1,6 @@
 import { type CommandArgv, commands } from '@aalis/api-commands';
 import { type MemoryService, memory } from '@aalis/api-memory';
+import { type Network, network } from '@aalis/api-network';
 import { originChatOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional } from '@aalis/core';
@@ -116,6 +117,8 @@ const uses = {
   commands: optional(commands),
   memory: optional(memory),
   sessionManager: optional(sessionManager),
+  /** 连查分器（baseUrl）按本实例的出口走。必需：它不在时查不了分 */
+  network,
   logger,
   lifecycle,
   config,
@@ -167,6 +170,7 @@ class MaimaiClient {
   constructor(
     private cfg: MaimaiConfig,
     private logger: Logger,
+    private network: Pick<Network, 'fetchFixed'>,
   ) {}
 
   /** signal 是调用方的中止信号，与 timeoutMs 谁先到按谁停；中止时抛中止原因，不按连不上报 */
@@ -192,7 +196,7 @@ class MaimaiClient {
       // 工具执行面与调用方都没有外层超时：对端不应答即那轮对话一直阻塞（与已修的 embedding-openai 同形）。
       // 时限连读响应体一起算：响应头到了、响应体卡住时同样超时
       const timeout = AbortSignal.timeout(Math.max(1000, this.cfg.timeoutMs));
-      resp = await fetch(url.toString(), {
+      resp = await this.network.fetchFixed(url.toString(), {
         method: 'GET',
         headers,
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
@@ -450,7 +454,7 @@ export default definePlugin({
   subsystem: 'skills',
   configSchema,
   uses,
-  apply({ tools, commands, memory, sessionManager, logger, lifecycle, config }) {
+  apply({ tools, commands, memory, sessionManager, network, logger, lifecycle, config }) {
     const cfg = parseConfig(configSchema, config.use, logger.use);
     if (!URL.canParse(cfg.baseUrl) || new URL(cfg.baseUrl).username || new URL(cfg.baseUrl).password) {
       throw configError(t('baseUrlNotPlain'));
@@ -460,7 +464,7 @@ export default definePlugin({
       throw configError(t('baseUrlHasQuery'));
     }
 
-    const client = new MaimaiClient(cfg, logger.use);
+    const client = new MaimaiClient(cfg, logger.use, network.use);
     const songCache: { ref: SongIndex | null } = { ref: null };
     const refs: TargetRefs = { memory, sessionManager };
 

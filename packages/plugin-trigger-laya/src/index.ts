@@ -21,6 +21,7 @@ import { ownHostConfig } from '@aalis/api-host-config';
 import { media } from '@aalis/api-media';
 import { memory, recentBefore } from '@aalis/api-memory';
 import { messageArchive, speakerOf } from '@aalis/api-message-archive';
+import { network } from '@aalis/api-network';
 import { persona } from '@aalis/api-persona';
 import { processService } from '@aalis/api-process';
 import { fromElsewhere, rootSessionOf, sessionManager } from '@aalis/api-session-manager';
@@ -148,6 +149,8 @@ const uses = {
   document: optional(ownHostConfig),
   // 被吞掉的消息由本插件归档。必需：提供者被停用、卸载、重启或随停机关闭、又没有别的提供者时，本插件先被拿下，这时在判的那条按后备判定吞掉后照样归档
   messageArchive,
+  // 连判定侧车（endpoint）按本实例的出口走，侧车在本机回环上时直连。必需：它不在时发不了判定请求
+  network,
   // 缺席时不等附件识别，cur 里缺附件描述
   media: optional(media),
   // 缺席时判定不可用：没有历史窗口无从判定，按兜底只回点名
@@ -396,7 +399,7 @@ function run(caps: Caps): void {
     let status: number;
     let text: string;
     try {
-      const res = await fetch(url, {
+      const res = await caps.network.use.fetchFixed(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
@@ -507,7 +510,7 @@ function run(caps: Caps): void {
   /** 探一次侧车的 /health，超时同单次请求；signal 中止时随之停下（这时的 error 是中止原因） */
   async function probe(signal: AbortSignal): Promise<{ version: string } | { error: string }> {
     try {
-      const res = await fetch(`${cfg.endpoint}/health`, {
+      const res = await caps.network.use.fetchFixed(`${cfg.endpoint}/health`, {
         signal: AbortSignal.any([AbortSignal.timeout(cfg.timeoutMs), signal]),
       });
       const text = await res.text();

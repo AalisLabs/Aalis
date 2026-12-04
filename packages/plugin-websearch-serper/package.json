@@ -31,7 +31,8 @@
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-llm": "workspace:>=0.15.0 <1.0.0",
-    "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0"
+    "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -55,6 +56,7 @@
         "config",
         "lifecycle",
         "logger",
+        "network",
         "provide"
       ]
     }

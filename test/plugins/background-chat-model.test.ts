@@ -26,6 +26,7 @@ import { withForwards } from '../../packages/schema-message/src/index.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeSummaryLLM } from '../fixtures/memory-summary.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
@@ -268,6 +269,7 @@ describe('网页搜索的结果压缩', () => {
       },
       registerGroup: () => () => {},
     } as never);
+    await registerNetwork(app);
     await app.plugin(serper, { apiKey: '<密钥>', enableCompression: true });
     const search = () => handlers.get('web_search')!({ query: '<关键词>' }, toolContext({ sessionId: 's' }));
 

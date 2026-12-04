@@ -15,6 +15,7 @@ export default definePlugin({
   subsystem: 'external',
   uses: {
     tools: optional(tools),
+    network,                        // 连交易所接口按本实例的出口走：不在时本插件停在等待
     logger,
     config,
   },
@@ -29,7 +30,7 @@ export default definePlugin({
 | `apiKey` | string | 必填 | API Key：在 OKX 设置中创建的 API Key（secret） |
 | `secretKey` | string | 必填 | Secret Key（secret） |
 | `passphrase` | string | 必填 | Passphrase：创建 API 时设定的口令（secret） |
-| `baseUrl` | string | `'https://www.okx.com'` | API 地址：默认实盘地址，可改为自定义域名。带查询串或片段（`?` 或 `#` 之后的部分：插件在它后面拼路径）时激活报配置错误 |
+| `baseUrl` | string | `'https://www.okx.com'` | API 地址：默认实盘地址，可改为自定义域名；经 [network 服务](../services/network.md)按本实例的出口连。带查询串或片段（`?` 或 `#` 之后的部分：插件在它后面拼路径）时激活报配置错误 |
 | `demo` | boolean | `true` | 模拟盘：启用后将使用模拟交易环境，强烈建议先在模拟盘测试 |
 | `confirmRealMoney` | boolean | `false` | 确认实盘风险：关闭模拟盘、用真实资金交易时须打开以确认风险；不打开时只保留查询，不提供下单、策略与划转等交易工具。 |
 | `timeoutMs` | number | `15000` | 请求超时 (ms) |

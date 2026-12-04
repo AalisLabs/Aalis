@@ -8,6 +8,7 @@ import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import maimaiPlugin from '../../packages/plugin-maimai/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 
@@ -48,6 +49,7 @@ async function bootTools() {
   // 会话设置是工具插件的必需依赖：替身不给任何会话层，各会话读到的就是插件配置里的值
   await app.plugins.register(sessionValuesPlugin({}), {});
   await app.plugins.register(toolsPlugin, {});
+  await registerNetwork(app);
   await app.plugins.register(maimaiPlugin, { developerToken: 'tok', enableCommands: false });
   const registry = app.bind({ services }).services.use.get(tools);
   if (!registry) throw new Error('没有工具注册表');
@@ -79,6 +81,7 @@ describe('maimai 查询随中止停下', () => {
     const host = app.bind({ provide, commands: commandsService });
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
     await app.plugin(commandsPlugin, {});
+    await registerNetwork(app);
     await app.plugin(maimaiPlugin, { developerToken: 'tok', enableTools: false });
     const registry = host.commands.use as unknown as CommandRegistry;
     const parsed = registry.parseCommand('/maimai info 123');

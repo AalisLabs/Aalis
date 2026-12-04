@@ -3,6 +3,7 @@ import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.
 import { App, provide } from '../../packages/core/src/index.js';
 import serper from '../../packages/plugin-websearch-serper/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -42,6 +43,7 @@ async function search(links: string[]): Promise<string> {
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   await app.plugin(serper, { apiKey: '<密钥>' });
   return handlers.get('web_search')!({ query: '<关键词>', numResults: links.length }, toolContext({ sessionId: 's' }));
 }
