@@ -10,6 +10,7 @@ import {
 } from '@aalis/api-authority';
 import {
   type RegisteredTool,
+  type SandboxEscape,
   type ToolCallContext,
   type ToolCallRequest,
   type ToolDefinition,
@@ -38,10 +39,12 @@ function mayAsk(policy: OperationPolicy): boolean {
   return policy.confirm || thresholdRank(policy.level) > DEFAULT_AUTHORITY;
 }
 
-/** 申请写在调用里的保留参数：要人批的调用在这里写原因。工具自己的参数表里不能有它 */
+/** 申请写在调用里的保留参数：要人批的调用在这里写原因，起命令的工具另写出沙箱的申请。工具自己的参数表里不能有它 */
 const APPROVAL_PARAM = '_approval';
 /** 申请参数的写法：格式不对时原样报给模型 */
 const APPROVAL_USAGE = `${APPROVAL_PARAM} 的写法："${APPROVAL_PARAM}": {"reason": "<为什么要这样做>"}`;
+/** 起命令的工具的申请参数的写法 */
+const SANDBOXED_USAGE = `${APPROVAL_USAGE}；命令要出沙箱时另写 "request": {"host": true} 或 {"read": ["<路径>"], "write": ["<路径>"], "network": true}（写要的几项）`;
 /** 给按声明可能要人批的工具（{@link mayAsk}）补上的申请参数 */
 const APPROVAL_SCHEMA = {
   type: 'object',
@@ -50,6 +53,31 @@ const APPROVAL_SCHEMA = {
   required: ['reason'],
   additionalProperties: false,
 };
+/** 起命令的工具（声明了 sandboxed）的申请参数：另有出沙箱的申请 request */
+const SANDBOXED_APPROVAL_SCHEMA = {
+  ...APPROVAL_SCHEMA,
+  properties: {
+    ...APPROVAL_SCHEMA.properties,
+    request: {
+      type: 'object',
+      description:
+        '命令确实要读写沙箱外的路径、联网或在本机执行时写（沙箱里被拒会报 Operation not permitted 等），只管这一条命令、要 owner 批：host 为在本机执行；read、write 为要读、要写的路径（绝对路径，或相对当前目录的路径）；network 为联网。只写要的几项，不用出沙箱的不写',
+      properties: {
+        host: { type: 'boolean' },
+        read: { type: 'array', items: { type: 'string' } },
+        write: { type: 'array', items: { type: 'string' } },
+        network: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+};
+
+/** 调用里写的申请：原因与出沙箱的申请 */
+interface Approval {
+  readonly reason?: string;
+  readonly request?: SandboxEscape;
+}
 
 /** 登记项：工具、发给模型的声明（可转后台的补上两项参数）与让出时限（秒，可转后台的才有） */
 interface Entry {
@@ -197,10 +225,14 @@ export class ToolRegistry implements ToolService {
    * 同名项的补上两项参数，有同名项的当作没声明
    */
   private declare(
-    tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background'>,
+    tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background' | 'sandboxed'>,
   ): Omit<Entry, 'tool' | 'withdrawn'> {
     const fn = tool.definition.function;
-    const added: Record<string, unknown> = mayAsk(policyOf(tool)) ? { [APPROVAL_PARAM]: APPROVAL_SCHEMA } : {};
+    const added: Record<string, unknown> = tool.sandboxed
+      ? { [APPROVAL_PARAM]: SANDBOXED_APPROVAL_SCHEMA }
+      : mayAsk(policyOf(tool))
+        ? { [APPROVAL_PARAM]: APPROVAL_SCHEMA }
+        : {};
     let yieldSeconds: number | undefined;
     const taken = tool.background ? takenBackgroundParams(fn.parameters) : [];
     if (taken.length > 0) this.logger.warn(`工具 "${fn.name}" 的参数表里已有 ${taken.join('、')}，当作不可转后台`);
@@ -356,9 +388,11 @@ export class ToolRegistry implements ToolService {
 
     // 申请参数先取出：任何工具都取（owner 调高了门槛的工具，模型照拒绝里的写法写了也收得到）；原因交给守卫，不交给处理函数，
     // 不进审批卡的事实
-    const approval = takeApproval(args);
-    if (typeof approval === 'string') return failure(approval);
-    const { args: callArgs, reason } = approval;
+    const taken = takeApproval(args, tool.sandboxed === true);
+    if (typeof taken === 'string') return failure(taken);
+    const { args: callArgs, approval } = taken;
+    // 出沙箱的申请交给处理函数
+    const escaping = approval.request && { escape: approval.request };
 
     // 可转后台的工具：执行器的两项参数先取出，再做参数校验、过守卫、交给工具（审批事实里没有它们）
     let toolArgs = callArgs;
@@ -396,7 +430,7 @@ export class ToolRegistry implements ToolService {
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
       // 声明了 scoped 的在处理函数交判定时过守卫（approveFor）
       if (!tool.scoped) {
-        const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded }, reason);
+        const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded }, approval);
         // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
         // 它；同名的新登记也不接手，审批按的是这个登记的声明
         if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
@@ -414,7 +448,8 @@ export class ToolRegistry implements ToolService {
         return this.invoke(tool, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: judgments => this.guard(tool, toolArgs, running, reason, judgments),
+          approveFor: judgments => this.guard(tool, toolArgs, running, approval, judgments),
+          ...escaping,
         });
       }
       handedOver = true;
@@ -424,20 +459,20 @@ export class ToolRegistry implements ToolService {
         ctx: callCtx,
         display: tool.display,
         scoped: tool.scoped === true,
-        approve: (ctx, judgments) => this.guard(tool, toolArgs, ctx, reason, judgments),
-        invoke: ctx => this.invoke(tool, toolArgs, ctx),
+        approve: (ctx, judgments) => this.guard(tool, toolArgs, ctx, approval, judgments),
+        invoke: ctx => this.invoke(tool, toolArgs, { ...ctx, ...escaping }),
       });
     } finally {
       if (call && !handedOver) this.tasks.release(call);
     }
   }
 
-  /** 这次调用交给执行守卫的上下文；reason 是调用里写的原因，judgments 是处理函数交的判定 */
+  /** 这次调用交给执行守卫的上下文；approval 是调用里写的申请，judgments 是处理函数交的判定 */
   private guardContext(
     tool: RegisteredTool,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
-    reason: string | undefined,
+    approval: Approval,
     judgments: readonly Judgment[] | undefined,
   ): ExecutionGuardContext {
     return {
@@ -454,7 +489,8 @@ export class ToolRegistry implements ToolService {
       callId: callCtx.callId,
       inbound: callCtx.inbound,
       signal: callCtx.signal,
-      ...(reason !== undefined && { reason }),
+      ...(approval.reason !== undefined && { reason: approval.reason }),
+      ...(approval.request && { request: approval.request }),
       ...(judgments && { judgments }),
     };
   }
@@ -467,7 +503,7 @@ export class ToolRegistry implements ToolService {
     tool: RegisteredTool,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
-    reason: string | undefined,
+    approval: Approval,
     judgments?: readonly Judgment[],
   ): Promise<Verdict> {
     const toolName = tool.definition.function.name;
@@ -485,7 +521,7 @@ export class ToolRegistry implements ToolService {
       }
       return callCtx.signal?.aborted ? aborted : { ok: true };
     }
-    const verdict = await this._guard(this.guardContext(tool, args, callCtx, reason, judgments));
+    const verdict = await this._guard(this.guardContext(tool, args, callCtx, approval, judgments));
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
@@ -527,15 +563,43 @@ export class ToolRegistry implements ToolService {
 
 const failure = (message: string): ToolExecutionResult => ({ content: JSON.stringify({ error: message }) });
 
-/** 取出申请参数并核对写法：回剩下的参数与写了的原因（去掉首尾空白，空的算没写），写法不对时回正确写法 */
-function takeApproval(args: Record<string, unknown>): { args: Record<string, unknown>; reason?: string } | string {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * 取出申请参数并核对写法：回剩下的参数与写了的申请（原因去掉首尾空白，空的算没写；出沙箱的申请只有起命令的工具收），写法不对
+ * 时回正确写法
+ */
+function takeApproval(
+  args: Record<string, unknown>,
+  sandboxed: boolean,
+): { args: Record<string, unknown>; approval: Approval } | string {
   const { [APPROVAL_PARAM]: approval, ...rest } = args;
-  if (approval === undefined) return { args: rest };
-  if (typeof approval !== 'object' || approval === null || Array.isArray(approval)) return APPROVAL_USAGE;
-  const { reason, ...extra } = approval as Record<string, unknown>;
-  if (Object.keys(extra).length > 0 || (reason !== undefined && typeof reason !== 'string')) return APPROVAL_USAGE;
+  const usage = sandboxed ? SANDBOXED_USAGE : APPROVAL_USAGE;
+  if (approval === undefined) return { args: rest, approval: {} };
+  if (!isRecord(approval)) return usage;
+  const { reason, request, ...extra } = approval;
+  if (Object.keys(extra).length > 0 || (reason !== undefined && typeof reason !== 'string')) return usage;
+  if (request !== undefined && !(sandboxed && isEscape(request))) return usage;
   const written = reason?.trim();
-  return written ? { args: rest, reason: written } : { args: rest };
+  return { args: rest, approval: { ...(written && { reason: written }), ...(request !== undefined && { request }) } };
+}
+
+/** 出沙箱的申请写得对：至少一项；host、network 只能是 true；read、write 是不空的路径列表 */
+function isEscape(value: unknown): value is SandboxEscape {
+  if (!isRecord(value)) return false;
+  const { host, read, write, network, ...extra } = value;
+  const paths = (list: unknown) =>
+    list === undefined ||
+    (Array.isArray(list) && list.length > 0 && list.every(path => typeof path === 'string' && path.trim() !== ''));
+  return (
+    Object.keys(extra).length === 0 &&
+    Object.keys(value).length > 0 &&
+    (host === undefined || host === true) &&
+    (network === undefined || network === true) &&
+    paths(read) &&
+    paths(write)
+  );
 }
 
 /** 取出执行器的两项参数并核对类型：回剩下交给工具的参数，类型不对时回错误 */

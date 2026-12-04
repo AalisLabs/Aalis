@@ -179,7 +179,10 @@ async function run(caps: Caps): Promise<void> {
     if (boundary?.onBoundary === 'deny') return refuse('noCardBoundary');
     if (!caps.approvals.present) return refuse('approvalsAbsent');
     if (!g.reason) {
-      const example = JSON.stringify({ ...g.args, _approval: { reason: '…' } });
+      const example = JSON.stringify({
+        ...g.args,
+        _approval: { reason: '…', ...(g.request && { request: g.request }) },
+      });
       return { ok: false, reason: t('noCardReason', { need, example }) };
     }
     const stale = staleWatch(g, boundary);

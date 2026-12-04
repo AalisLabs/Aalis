@@ -107,6 +107,8 @@ export interface ExecutionGuardContext {
   signal?: AbortSignal;
   /** 调用里写的原因（工具参数 `_approval` 的 `reason`，执行器取出、不交给处理函数）：出审批卡要它，写在卡上 */
   reason?: string;
+  /** 调用里写的出沙箱申请（`_approval` 的 `request`，原样）：没写原因、出不了卡时，回的写法照它填 */
+  request?: Readonly<Record<string, unknown>>;
   /**
    * 声明了 scoped 的工具这次调用要碰的全部目标各自的判定（经工具调用上下文的 approveFor 交来）：取别的会话的东西，或碰本机。
    * 没给的不是这种调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link withinScope}）且声明了范围内门槛时按范围内门槛判，

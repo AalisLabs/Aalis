@@ -1,9 +1,9 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, type SandboxEscape, tools } from '../../packages/api-tools/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
 import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import sandboxOsPlugin from '../../packages/plugin-sandbox-os/src/index.js';
@@ -23,8 +23,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // exec 按档位在哪跑：沙箱档且沙箱能用时在沙箱里（写只进可写的范围，临时目录是本会话临时区），交的判定不问，隔离档里在围栏内；
-// 全权档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。起真的触及、系统工具插件与（要沙箱时）
-// 系统沙箱插件；工具的处理函数直接调，取用判定由用例给（记下每次交来的判定）。在沙箱里跑的只在 macOS 上测
+// 全权档在本机，不问；沙箱不在时沙箱档的每条命令要问「在沙箱外执行」，批了在本机执行。调用里申请出沙箱的（读、写、在本机
+// 执行）随命令一起问，批了只管这一条命令。起真的触及、系统工具插件与（要沙箱时）系统沙箱插件；工具的处理函数直接调，出沙箱的
+// 申请与取用判定由用例给（记下每次交来的判定）。在沙箱里跑的只在 macOS 上测
 // ════════════════════════════════════════════════════════════
 
 const darwin = process.platform === 'darwin';
@@ -70,13 +71,14 @@ async function start(withSandbox: boolean) {
       .sessionSettings.use.update({ sessionId: session }, { plugin: reachPlugin.name, key: 'tier', value });
   const cards: Judgment[][] = [];
   let grant = false;
-  const exec = async (command: string): Promise<Record<string, unknown>> => {
+  const exec = async (command: string, request?: SandboxEscape): Promise<Record<string, unknown>> => {
     const tool = registered.get('exec');
     if (!tool) throw new Error('没有登记 exec');
     const out = await tool.handler(
       { command },
       {
         ...ownerTurn(session),
+        ...(request && { escape: request }),
         approveFor: async judgments => {
           cards.push([...judgments]);
           const asked = judgments.some(each => each.ok && each.ask !== undefined);
@@ -141,5 +143,39 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     await tier('isolated');
     expect(await exec('printf %s "$HOME"')).toMatchObject({ exitCode: 0, stdout: sessionTmpIn(dirs.data, session) });
     expect(cards).toEqual([[{ ok: true, inRange: true }]]);
+  });
+
+  it('工作区档申请写项目外的目录：随命令一起问，批了这条命令写得进，下一条照样写不进', async () => {
+    const { outside, cards, exec, grantAll } = await start(true);
+    grantAll();
+    const marker = join(outside, 'granted.txt');
+    expect(await exec(`touch '${marker}'`, { write: [outside] })).toMatchObject({ exitCode: 0 });
+    expect(existsSync(marker)).toBe(true);
+    expect(cards[0]).toEqual([
+      { ok: true, inRange: false },
+      { ok: true, inRange: false, ask: `写 ${realpathSync(outside)}：超出了可写范围` },
+    ]);
+    const again = join(outside, 'again.txt');
+    expect((await exec(`touch '${again}'`)).exitCode).not.toBe(0);
+    expect(existsSync(again)).toBe(false);
+  });
+
+  it('隔离档申请读项目外的文件：没批不执行，批了读得到', async () => {
+    const { outside, tier, exec, grantAll } = await start(true);
+    await tier('isolated');
+    const file = join(outside, 'note.txt');
+    writeFileSync(file, 'hello');
+    expect(await exec(`cat '${file}'`, { read: [file] })).toMatchObject({ error: '没批' });
+    grantAll();
+    expect(await exec(`cat '${file}'`, { read: [file] })).toMatchObject({ exitCode: 0, stdout: 'hello' });
+  });
+
+  it('申请在本机执行：问在沙箱外执行，批了在本机执行（写项目外照写）', async () => {
+    const { outside, cards, exec, grantAll } = await start(true);
+    grantAll();
+    const marker = join(outside, 'host.txt');
+    expect(await exec(`touch '${marker}'`, { host: true })).toMatchObject({ exitCode: 0 });
+    expect(existsSync(marker)).toBe(true);
+    expect(cards).toEqual([[{ ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' }]]);
   });
 });

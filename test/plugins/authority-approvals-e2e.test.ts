@@ -80,9 +80,18 @@ interface Setup {
   confirm?: boolean;
   /** 触及的替身给的档位与越界策略；不给时没有触及服务 */
   boundary?: { tier: AccessTier; onBoundary: BoundaryPolicy };
+  /** 探针声明为起命令的工具（收出沙箱的申请） */
+  sandboxed?: true;
 }
 
-async function setup({ withoutApprovals = false, appConfig = {}, level = 0, confirm = true, boundary }: Setup = {}) {
+async function setup({
+  withoutApprovals = false,
+  appConfig = {},
+  level = 0,
+  confirm = true,
+  boundary,
+  sandboxed,
+}: Setup = {}) {
   const { app } = hostedApp({ owners: [OWNER_QQ], ...appConfig });
   apps.push(app);
   await registerHubs(app);
@@ -119,6 +128,7 @@ async function setup({ withoutApprovals = false, appConfig = {}, level = 0, conf
   const received: Array<Record<string, unknown>> = [];
   host.tools.use.register({
     policy: { level, confirm },
+    ...(sandboxed && { sandboxed }),
     // 卡上的事实按声明的展示种类取：探针把 command 声明成命令
     display: { kind: 'command', fields: { command: 'command' } },
     definition: {
@@ -411,6 +421,17 @@ describe('出不了卡：直接拒，不推给任何面，不进审批服务', (
     const { result } = s.call(hand(MINE, OWNER));
     await s.answer(await s.card(), 'approve');
     expect((await result).content).toBe('ran');
+  });
+
+  it('起命令的工具写了出沙箱的申请、没写原因：回的写法照这次的申请填', async () => {
+    const s = await setup({ sandboxed: true });
+    const request = { write: ['/zz/out'] };
+    const out = (await s.call(hand(MINE, OWNER), undefined, { command: 'make', _approval: { request } }).result)
+      .content;
+    expect(out).toContain(NO_REASON);
+    expect(out).toContain(
+      JSON.stringify(JSON.stringify({ command: 'make', _approval: { reason: '…', request } })).slice(1, -1),
+    );
   });
 
   it.each([

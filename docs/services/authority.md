@@ -96,6 +96,7 @@ interface ExecutionGuardContext {
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
   signal?: AbortSignal;              // 回合中止信号：等审批期间中止即撤销
   reason?: string;                   // 调用里写的原因（工具参数 _approval 的 reason，执行器取出）：出审批卡要它
+  request?: Readonly<Record<string, unknown>>; // 调用里写的出沙箱申请（_approval 的 request）：没写原因时回的写法照它填
   judgments?: readonly Judgment[];    // 取别的会话的东西：声明了 scoped 的工具这次要取的全部目标各自的判定（工具调用上下文的 approveFor 交来）
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }

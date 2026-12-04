@@ -4,6 +4,7 @@ import {
   matchesRule,
   type PathRule,
   type Reach,
+  type ReachRequest,
   type SandboxPolicy,
   sandboxPolicyOf,
 } from '../../packages/api-reach/src/index.js';
@@ -11,9 +12,10 @@ import { DEFAULT_PLACE, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures
 
 // ════════════════════════════════════════════════════════════
 // 沙箱策略只由触及生成，与工具边界同一份清单。各段的先后（后面的压过前面的）：
-// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（规则自带例外）拒 → readAllowWithin 放回；
-// - 写：默认拒 → write 放 → writeDeny（落点）拒 → writeExceptions（锚定在可写根下的 node_modules、批准过的路径）放回
-//   → controlDeny（宿主控制面）拒。
+// - 读：默认可读（有 readWithin 时默认拒、只放它列的根）→ readDeny（规则自带例外）拒 → readAllow（本会话临时区、这条命令
+//   批过的确切路径）放回；
+// - 写：默认拒 → write 放 → writeDeny（落点、拒读清单）拒 → writeExceptions（锚定在可写根下的 node_modules）放回
+//   → controlDeny（宿主控制面）拒 → writeAllow（这条命令批过的确切路径）放回。
 // 下面的 canRead、canWrite 照这个先后对一个路径求值，生成器（Seatbelt、bwrap）必须给出同样的结果。
 // ════════════════════════════════════════════════════════════
 
@@ -26,14 +28,15 @@ const under = (roots: readonly string[], path: string) =>
 
 function canRead(policy: SandboxPolicy, path: string): boolean {
   const within = policy.readWithin === undefined || under(policy.readWithin, path);
-  return (within && !hit(policy.readDeny, path)) || under(policy.readAllowWithin, path);
+  return (within && !hit(policy.readDeny, path)) || hit(policy.readAllow, path);
 }
 
 function canWrite(policy: SandboxPolicy, path: string): boolean {
   let ok = under(policy.write, path);
   if (hit(policy.writeDeny, path)) ok = false;
   if (hit(policy.writeExceptions, path)) ok = true;
-  return ok && !hit(policy.controlDeny, path);
+  if (hit(policy.controlDeny, path)) ok = false;
+  return ok || hit(policy.writeAllow, path);
 }
 
 describe('只在沙箱里执行的触及才有沙箱策略', () => {
@@ -44,15 +47,15 @@ describe('只在沙箱里执行的触及才有沙箱策略', () => {
 });
 
 describe('命令联网与读的范围按触及的属性', () => {
-  const policyOf = (input: Parameters<typeof reachOf>[0], grants?: Parameters<typeof sandboxPolicyOf>[1]) =>
-    sandboxPolicyOf(reachOf({ ...PROJECT, ...input }), grants);
+  const policyOf = (input: Parameters<typeof reachOf>[0], approved?: readonly ReachRequest[]) =>
+    sandboxPolicyOf(reachOf({ ...PROJECT, ...input }), approved);
 
-  it('联网：这条命令批准过就开，不然照触及的命令联网；隔离档设置为开仍是关', () => {
-    const network = (input: Parameters<typeof reachOf>[0], grants?: Parameters<typeof sandboxPolicyOf>[1]) =>
-      policyOf(input, grants).network;
+  it('联网：这条命令批过就开，不然照触及的命令联网；隔离档设置为开仍是关', () => {
+    const network = (input: Parameters<typeof reachOf>[0], approved?: readonly ReachRequest[]) =>
+      policyOf(input, approved).network;
     expect(network({ tier: 'isolated', commandNetwork: 'on' })).toBe('off');
-    expect(network({ tier: 'isolated' }, { network: true })).toBe('on');
-    expect(network({ tier: 'workspace', commandNetwork: 'off' }, { network: true })).toBe('on');
+    expect(network({ tier: 'isolated' }, [{ effect: 'network' }])).toBe('on');
+    expect(network({ tier: 'workspace', commandNetwork: 'off' }, [{ effect: 'network' }])).toBe('on');
     expect(network({ tier: 'readonly', commandNetwork: 'on' })).toBe('on');
     expect(network({ tier: 'workspace', commandNetwork: 'off' })).toBe('off');
   });
@@ -153,32 +156,94 @@ describe('只读档', () => {
   });
 });
 
-describe('批准过的提权', () => {
-  it('批准过的范围外写并进可写的根，其下的落点照样拒写', () => {
-    const policy = sandboxPolicyOf(reachOf(PROJECT), { writePaths: ['/u/elsewhere/repo'] });
+describe('这条命令批过的目标', () => {
+  const write = (path: string): ReachRequest => ({ effect: 'write', path });
+  const read = (path: string): ReachRequest => ({ effect: 'read', path });
+
+  it('范围外写的路径并进可写的根：其下照写，其下的落点、拒读清单与宿主控制面照样拒写', () => {
+    const policy = sandboxPolicyOf(reachOf(PROJECT), [write('/u/elsewhere/repo'), write('/opt')]);
+    expect(canWrite(policy, '/u/elsewhere/repo')).toBe(true);
     expect(canWrite(policy, '/u/elsewhere/repo/a.txt')).toBe(true);
-    expect(canWrite(policy, '/u/elsewhere/repo/.git/hooks/pre-commit')).toBe(false);
-    expect(canWrite(policy, '/u/elsewhere/repo/.git/config')).toBe(false);
+    expect(canWrite(policy, '/opt/x')).toBe(true);
+    for (const path of [
+      '/u/elsewhere/repo/.git/hooks/pre-commit',
+      '/u/elsewhere/repo/.env',
+      '/opt/aalis/packages/core/dist/index.js',
+      '/u/elsewhere/other',
+    ])
+      expect(canWrite(policy, path)).toBe(false);
   });
 
-  it('按落点批准的只放回那一个确切路径', () => {
-    const policy = sandboxPolicyOf(reachOf(PROJECT), {
-      landingPaths: ['/u/code/proj/.git/config', '/u/code/proj/.vscode'],
-    });
-    expect(canWrite(policy, '/u/code/proj/.git/config')).toBe(true);
-    expect(canWrite(policy, '/u/code/proj/.vscode')).toBe(true);
-    expect(canWrite(policy, '/u/code/proj/.vscode/tasks.json')).toBe(false);
-    expect(canWrite(policy, '/u/code/proj/.git/hooks/pre-commit')).toBe(false);
+  it('落点、拒读清单与宿主控制面里的写：只放回批过的那一个确切路径，排在宿主控制面拒写之后', () => {
+    const approved = [
+      '/u/code/proj/.git/config',
+      '/u/code/proj/.vscode',
+      '/u/code/proj/.env',
+      PATHS.config,
+      `${PATHS.state}/db`,
+    ];
+    const policy = sandboxPolicyOf(reachOf(PROJECT), approved.map(write));
+    expect(approved.filter(path => !canWrite(policy, path))).toEqual([]);
+    expect(canRead(policy, '/u/code/proj/.env'), '批过写的不连带读').toBe(false);
+    for (const path of [
+      '/u/code/proj/.vscode/tasks.json',
+      '/u/code/proj/.git/hooks/pre-commit',
+      `${PATHS.state}/db/x`,
+      `${PATHS.state}/db2`,
+      PATHS.secrets,
+    ])
+      expect(canWrite(policy, path)).toBe(false);
   });
 
-  it('宿主控制面批准了也不行', () => {
-    const policy = sandboxPolicyOf(reachOf(PROJECT), {
-      writePaths: [`${PATHS.state}/db`],
-      landingPaths: [PATHS.config],
-    });
-    expect(canWrite(policy, `${PATHS.state}/db`)).toBe(false);
+  it('范围外读的路径并进可读的根（读限在围栏内的档位），其下拒读清单里的照样读不到；拒读清单里的读只放回那一个确切路径', () => {
+    const isolated = sandboxPolicyOf(reachOf({ ...PROJECT, tier: 'isolated' }), [
+      read('/u/elsewhere/lib'),
+      read('/u/.ssh/config'),
+    ]);
+    const cases: Array<[string, boolean]> = [
+      ['/u/elsewhere/lib/a.js', true],
+      ['/u/elsewhere/lib/.env', false],
+      ['/u/elsewhere/other', false],
+      ['/u/.ssh/config', true],
+      ['/u/.ssh/id_ed25519', false],
+    ];
+    expect(cases.map(([path]) => [path, canRead(isolated, path)])).toEqual(cases);
+    expect(canWrite(isolated, '/u/elsewhere/lib/a.js'), '批过读的不连带写').toBe(false);
+    expect(canWrite(isolated, '/u/.ssh/config'), '批过读的不连带写').toBe(false);
+    const workspace = sandboxPolicyOf(reachOf(PROJECT), [read('/u/.ssh/config')]);
+    expect(canRead(workspace, '/u/.ssh/config')).toBe(true);
+    expect(canRead(workspace, '/u/.ssh/id_ed25519')).toBe(false);
+  });
+
+  it('此刻已放行的不改策略（批的时候在别的档位）', () => {
+    const reach = reachOf(PROJECT);
+    expect(sandboxPolicyOf(reach, [write('/u/code/proj/a.ts'), read('/u/code/proj/b.ts')])).toEqual(
+      sandboxPolicyOf(reach),
+    );
+  });
+
+  it('此刻不再要问的不放：越界策略改成拒之后批过的都不算', () => {
+    const policy = sandboxPolicyOf(reachOf({ ...PROJECT, onBoundary: 'deny', commandNetwork: 'off' }), [
+      write('/u/elsewhere/repo'),
+      write(PATHS.config),
+      read('/u/.ssh/config'),
+      { effect: 'network' },
+    ]);
+    expect(canWrite(policy, '/u/elsewhere/repo/a.txt')).toBe(false);
     expect(canWrite(policy, PATHS.config)).toBe(false);
-    expect(policy.network).toBe('on');
+    expect(canRead(policy, '/u/.ssh/config')).toBe(false);
+    expect(policy.network).toBe('off');
+  });
+
+  it('命令本身、环境变量与编排定义的判定不改策略', () => {
+    const reach = reachOf({ ...PROJECT, commandNetwork: 'off' });
+    expect(
+      sandboxPolicyOf(reach, [
+        { effect: 'exec', host: true },
+        { effect: 'read', env: true },
+        { effect: 'write', workflow: 'zz' },
+      ]),
+    ).toEqual(sandboxPolicyOf(reach));
   });
 });
 

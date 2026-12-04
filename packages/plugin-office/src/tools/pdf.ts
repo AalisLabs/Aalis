@@ -1,6 +1,7 @@
 import { basename, dirname, join, parse } from 'node:path';
-import type { ProcessService } from '@aalis/api-process';
-import { localCall } from '@aalis/api-storage';
+import { pathToFileURL } from 'node:url';
+import type { ExecResult, ProcessService } from '@aalis/api-process';
+import { prepareCommand, type SandboxService } from '@aalis/api-sandbox';
 import type { BoundTools } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
@@ -25,6 +26,8 @@ export function registerPdfTools(
   local: OfficeLocal,
   /** process 服务的选择层，调用时现查 */
   proc: Pick<ServiceSelection<ProcessService>, 'present' | 'use'>,
+  /** 沙箱；不在时转换要在沙箱外执行，按档位要问 */
+  sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>,
 ) {
   // 辅助：获取或新建页面
   function ensurePage(state: PdfState): ReturnType<PDFDocument['addPage']> {
@@ -236,29 +239,54 @@ export function registerPdfTools(
     background: {},
     policy: { level: 'owner', inScope: 0, confirm: false },
     scoped: true,
+    sandboxed: true,
     async handler(args, ctx) {
       if (!proc.present) throw new Error('PDF 转换需要 process 服务，请启用 @aalis/plugin-process-local。');
-      // 读输入、写输出目录一起交判定；交给进程的是真实路径，输出目录不在时建出来
-      const call = await localCall(local, ctx);
-      const input = call.credential.at(String(args.inputPath));
-      const outDir = args.outputDir ? call.credential.at(String(args.outputDir)) : dirname(input);
-      const files = await call.open([
-        { effect: 'read', path: input },
-        { effect: 'write', path: outDir },
-      ]);
+      // 转换与 exec 同一类，按档位在沙箱里或本机跑：命令本身、出沙箱的申请、读输入、写输出目录一起交判定；准了经本机文件
+      // 视图（认这次批过的目标）取真实路径、建出输出目录，再起转换
+      const credential = await local.reach.forCall(ctx);
+      const { sessionTmp } = credential;
+      if (sessionTmp === undefined) throw new Error('这个会话没有本地效果，不能转换');
+      const input = credential.at(String(args.inputPath));
+      const outDir = args.outputDir ? credential.at(String(args.outputDir)) : dirname(input);
+      const start = await prepareCommand(
+        { sandbox, proc: proc.use },
+        {
+          credential,
+          approve: ctx.approveFor,
+          escape: ctx.escape,
+          requests: [
+            { effect: 'read', path: input },
+            { effect: 'write', path: outDir },
+          ],
+        },
+      );
+      const files = local.storage.local(credential);
       const inputLocal = (await files.stat(input)).path;
       const outDirLocal = await files.mkdir(outDir);
+      // LibreOffice 的配置目录放在本会话临时区：沙箱里写得进，也不撞用户自己开着的 LibreOffice
+      const profile = `-env:UserInstallation=${pathToFileURL(join(sessionTmp, 'libreoffice')).href}`;
 
+      // 没转成：被中止的回已中止，其余回失败与原因
+      const failed = (detail: string) =>
+        new Error(
+          ctx.signal?.aborted
+            ? 'PDF 转换已中止'
+            : `PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误: ${detail}`,
+        );
+      let result: ExecResult;
       try {
-        await proc.use.execFile('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', outDirLocal, inputLocal], {
+        const child = await start({
+          cmd: 'soffice',
+          args: [profile, '--headless', '--convert-to', 'pdf', '--outdir', outDirLocal, inputLocal],
+          cwd: outDirLocal,
           signal: ctx.signal,
         });
+        result = await child.wait();
       } catch (e) {
-        if (ctx.signal?.aborted) throw new Error('PDF 转换已中止');
-        throw new Error(
-          `PDF 转换失败。请确保已安装 LibreOffice 且 soffice 命令可用。错误: ${e instanceof Error ? e.message : String(e)}`,
-        );
+        throw failed(e instanceof Error ? e.message : String(e));
       }
+      if (result.code !== 0) throw failed(`退出码 ${result.code ?? result.signal}：${result.stderr.trim()}`);
 
       const pdf = join(outDirLocal, `${parse(basename(inputLocal)).name}.pdf`);
       return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF: ${pdf}` });

@@ -1,6 +1,6 @@
 /**
  * Shell 工具 —— exec：按会话的档位在沙箱里或本机的 shell 里执行命令并返回结果（在哪跑、要不要问由 api-sandbox 的
- * spawnCommand 按凭据判）
+ * prepareCommand 按凭据与这次调用的出沙箱申请判）
  *
  * exec 声明可转后台（RegisteredTool.background）：在前台等满让出时限还没结束，执行器把它登记成后台任务、先回给模型，
  * 结束时通知发起它的会话；查看输出、等待与停止都经执行器的后台任务工具。命令的输出边跑边写进执行器给的输出口
@@ -8,7 +8,7 @@
  */
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
-import { type SandboxService, spawnCommand } from '@aalis/api-sandbox';
+import { prepareCommand, type SandboxService } from '@aalis/api-sandbox';
 import { localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -85,6 +85,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
     // 命令在哪跑、要不要问由判定定：沙箱档里在围栏内不问，出沙箱要问；没有沙箱时每条都按在沙箱外执行问
     policy: { level: 'owner', inScope: 0, confirm: false },
     scoped: true,
+    sandboxed: true,
     display: { kind: 'command', fields: { command: 'command', cwd: 'cwd' }, result: { exitCode: 'exitCode' } },
     background: {},
     handler: async (args, callCtx) => {
@@ -98,17 +99,11 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         const cwd = local.credential.at(typeof args.cwd === 'string' ? args.cwd : undefined);
         logger.debug(`exec: ${command} (cwd: ${cwd})`);
         // 中止（前台时随回合，转后台之后随停止、撤回与停用）经 signal 按进程组停掉命令；已中止时起进程抛出
-        const child = await spawnCommand(
+        const start = await prepareCommand(
           { sandbox: config.sandbox, proc },
-          {
-            cmd: shellCmd,
-            args: [shellFlag, command],
-            cwd,
-            credential: local.credential,
-            signal: callCtx.signal,
-            approve: callCtx.approveFor,
-          },
+          { credential: local.credential, approve: callCtx.approveFor, escape: callCtx.escape },
         );
+        const child = await start({ cmd: shellCmd, args: [shellFlag, command], cwd, signal: callCtx.signal });
         // wait() 与输出转写在同一拍挂上监听，开头的输出两边都收得到
         const exited = child.wait();
         if (callCtx.output) writeOutput(child, callCtx.output);

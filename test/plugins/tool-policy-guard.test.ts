@@ -262,6 +262,19 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
   });
 });
 
+describe('起命令的工具', () => {
+  it('声明了 sandboxed 的正好是 exec 与 pdf_convert，也都声明了 scoped', async () => {
+    const sandboxed = [
+      ...(await plugins.boot(toolSystem, {}, {})).registered,
+      ...(await plugins.boot(office, {}, {})).registered,
+    ].filter(tool => tool.sandboxed);
+    expect(sandboxed.map(tool => [tool.definition.function.name, tool.scoped])).toEqual([
+      ['exec', true],
+      ['pdf_convert', true],
+    ]);
+  });
+});
+
 describe('声明了 scoped 的工具', () => {
   it('交判定的插件里声明了 scoped 的正好是交判定的工具，门槛都写明', async () => {
     /** 这个插件声明了 scoped 的工具名；它们都写了门槛 */

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import type { AccessTier, Reach, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { LISTS, PROJECT, reachOf } from '../fixtures/reach.js';
+import { LISTS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及凭据：签发时定下场所的主目录；命令在哪执行、判定、沙箱策略与子进程环境每次按会话当时的触及（改档立即生效）。签发时
@@ -40,9 +40,10 @@ function issue(
 const READ: ReachRequest = { effect: 'read', path: '/u/code/proj/a.ts' };
 
 describe('凭据按会话当时的触及', () => {
-  it('一次调用中途换档：exec、沙箱策略与子进程环境随之变，报错写现在在哪跑；主目录照签发时', async () => {
+  it('一次调用中途换档：exec、沙箱策略与子进程环境随之变，报错写现在在哪跑；主目录与本会话临时区照签发时', async () => {
     const { credential, set } = issue('workspace');
     expect(credential.exec).toBe('sandbox');
+    expect(credential.sessionTmp).toBe(SESSION_TMP);
     expect(credential.sandboxPolicy().network).toBe('on');
 
     set('full');
@@ -55,6 +56,7 @@ describe('凭据按会话当时的触及', () => {
     expect(credential.exec).toBe('none');
     await expect(credential.processEnv('host')).rejects.toThrow('没有本地效果');
     expect(credential.home).toBe('/u/code/proj');
+    expect(credential.sessionTmp).toBe(SESSION_TMP);
 
     set('isolated');
     expect(credential.exec).toBe('sandbox');
@@ -116,6 +118,7 @@ describe('凭据按会话当时的触及', () => {
     set('workspace');
     expect(credential.exec).toBe('none');
     expect(credential.home).toBeUndefined();
+    expect(credential.sessionTmp).toBeUndefined();
     expect(await credential.require([READ])).toEqual({
       allowed: false,
       message: '读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果',
@@ -274,6 +277,18 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     const refused = issue('isolated').credential;
     await refused.require([{ effect: 'read', path: OUT }], guard({ ok: false, reason: '不准' }).approve);
     expect(await refused.allows('read', OUT)).toBe(false);
+  });
+
+  it('沙箱策略带上这次调用批过的目标（范围外写的根、联网）；守卫不准的不带', async () => {
+    const asked: ReachRequest[] = [{ effect: 'write', path: OUT }, { effect: 'network' }];
+    const { credential } = issue('isolated');
+    await credential.require(asked, guard().approve);
+    expect(credential.sandboxPolicy().write).toContain(OUT);
+    expect(credential.sandboxPolicy().network).toBe('on');
+    const refused = issue('isolated').credential;
+    await refused.require(asked, guard({ ok: false, reason: '不准' }).approve);
+    expect(refused.sandboxPolicy().write).not.toContain(OUT);
+    expect(refused.sandboxPolicy().network).toBe('off');
   });
 
   it('存储兜底按整个换掉判（改名、删除、移走）：装着宿主控制面某条规则的根的目录要问、不认，批过这一个之后认', async () => {

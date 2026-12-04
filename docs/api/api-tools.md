@@ -49,6 +49,7 @@ interface RegisteredTool {
   display?: ToolDisplay;                  // 工具卡与审批卡上的展示种类
   background?: { yieldSeconds?: number }; // 可以转后台，见下文
   scoped?: true;                          // 取别的会话的东西：守卫在处理函数调 approveFor 时判，见下文
+  sandboxed?: true;                       // 起命令的工具：调用可以申请出沙箱，见下文「申请参数」
 }
 ```
 
@@ -70,6 +71,19 @@ interface RegisteredTool {
 ### 申请参数
 
 按声明可能要人批的工具（门槛高于默认等级，或声明了确认；没写声明的按 `UNDECLARED_POLICY` 也算），执行器在发给模型的参数表里补一项 `_approval`：`{ "reason": "<为什么要这样做>" }`，`reason` 必填、不许别的项。执行时任何工具调用里的这一项都先取出（owner 调高了门槛的工具，模型照拒绝回的写法写也收得到），写法不对时回正确写法、不执行；原因去掉首尾空白交给执行守卫（api-authority 的 `ExecutionGuardContext.reason`），空的算没写，不交给处理函数，也不进审批卡的参数。工具自己的参数表里有 `_approval` 的登记不生效：执行器记一条告警，并在「需要处理」里列出，撤回这个登记时撤掉。
+
+声明了 `sandboxed` 的工具（起命令的，命令按会话的档位进沙箱）不论门槛都补这一项，另多一个可选的 `request`：命令出沙箱的申请，只管这一条命令、要 owner 批。
+
+```ts
+type SandboxEscape = {
+  host?: true;                // 在本机执行
+  read?: readonly string[];   // 要读的路径：绝对路径，或相对当前目录的路径
+  write?: readonly string[];  // 要写的路径，写法同上
+  network?: true;             // 联网
+};
+```
+
+至少写一项；`host`、`network` 只能是 `true`，`read`、`write` 是不空的路径列表。写法对的经 `ToolCallContext.escape` 交给处理函数，处理函数连同命令一起交判定（见 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand`）；也原样交给执行守卫（`ExecutionGuardContext.request`），没写原因、出不了卡时回的写法照它填。没声明的工具写了 `request` 回正确写法、不执行。
 
 ### 展示种类
 
@@ -101,10 +115,11 @@ interface ToolCallContext {
   callId?: string;                                  // 这次调用的 id，只由 agent 工具循环填写
   output?: (text: string) => void;                  // 执行中的输出口，执行器给每次调用一份
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
+  escape?: SandboxEscape;                           // 这次调用写的出沙箱申请，执行器核对写法后给，只给声明了 sandboxed 的工具
 }
 
-/** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给 */
-type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
+/** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给，escape 由执行器从调用的参数里取 */
+type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 ```
 
 `actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。

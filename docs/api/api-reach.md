@@ -180,39 +180,35 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 interface SandboxPolicy {
   readWithin?: readonly string[];       // 有这一项时读默认拒、只放它列的根（系统目录与工具链目录由生成器另放）；没有时默认可读
   readDeny: readonly PathRule[];        // 拒读清单
-  readAllowWithin: readonly string[];   // 拒读之后放回：本会话临时区
-  write: readonly string[];             // 可写的根，含这条命令批准过的范围外写
+  readAllow: readonly PathRule[];       // 拒读之后放回：本会话临时区，与这条命令批过的拒读清单里的确切路径
+  write: readonly string[];             // 可写的根，含这条命令批过的范围外写
   writeDeny: readonly PathRule[];       // 落点与拒读清单拒写（本会话临时区不算在拒读清单里）
-  writeExceptions: readonly PathRule[]; // 拒写之后放回：锚定在可写范围各根下的 node_modules，与按落点批准过的确切路径
-  controlDeny: readonly PathRule[];     // 宿主控制面拒写，排在所有放行与例外之后
+  writeExceptions: readonly PathRule[]; // 拒写之后放回：锚定在可写范围各根下的 node_modules
+  controlDeny: readonly PathRule[];     // 宿主控制面拒写，排在上面各段之后
+  writeAllow: readonly PathRule[];      // 最后放回：这条命令批过的落点、拒读清单与宿主控制面里的写，只放那一个确切路径
   network: 'off' | 'on';                // on：IP 出网，减去 localPorts
   localPorts: readonly number[];
   unixSockets: readonly string[];       // 可连的 unix socket 所在目录：可写范围与本会话临时区
 }
 
-interface SandboxGrants {
-  writePaths?: readonly string[];   // 按范围外写批准的路径
-  landingPaths?: readonly string[]; // 按落点批准的路径
-  network?: boolean;
-}
-
-function sandboxPolicyOf(reach: Reach, grants?: SandboxGrants): SandboxPolicy;
+function sandboxPolicyOf(reach: Reach, approved?: readonly ReachRequest[]): SandboxPolicy;
 ```
 
 各段的先后（后面的压过前面的），沙箱的生成器照这个顺序翻译：
 
-- 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒 → `readAllowWithin` 放回；
-- 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `controlDeny` 拒。
+- 读：默认可读（有 `readWithin` 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录，后者由生成器另放、不在策略里列）→ `readDeny` 拒 → `readAllow` 放回；
+- 写：默认拒 → `write` 放 → `writeDeny` 拒 → `writeExceptions` 放回 → `controlDeny` 拒 → `writeAllow` 放回。
 
-只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`network` 是「这条命令批准过联网，或触及的 `commandNetwork`」；`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
+只有命令在沙箱里执行的触及有沙箱策略，其余调用 `sandboxPolicyOf` 抛错。`network` 是「这条命令批过联网，或触及的 `commandNetwork`」；`readWithin` 取触及的 `readRoots`，只有读限在围栏内的档位有。
 
-`grants` 是这条命令批准过的提权，按批准时的原因分开放，批准一个目录不连带放回它下面的落点：
+`approved` 是这条命令批过的目标（凭据记下的，见下一节的 `require`）。逐项按此刻的触及再判，此刻仍要问的才放（与凭据认批过的一次性目标同一条：不越过此刻的拒，越界策略改成拒之后批过的都不算），按要问的原因放：
 
-- `writePaths`：并进可写的根，其下的落点照样拒写；
-- `landingPaths`：在拒写之后只放回那一个确切路径，不含它下面的；
-- `network`：这条命令批准过的联网。
+- 范围外读、范围外写的路径：并进可读的根（`readWithin`，只有读限在围栏内的档位有）、可写的根，其下要按别的原因问的（落点、拒读清单、宿主控制面）照样拒；
+- 拒读清单里的读：在 `readAllow` 里只放那一个确切路径；
+- 落点、拒读清单、宿主控制面里的写：在 `writeAllow` 里只放那一个确切路径，排在宿主控制面拒写之后（判定先认宿主控制面，按落点或拒读清单批过的路径不在宿主控制面里，放在最后与放在 `writeExceptions` 结果相同）；
+- 联网：开网。
 
-写宿主控制面与读拒读清单没有对应的提权，沙箱里的命令批准了也做不到。
+命令本身（`exec`）、环境变量与编排定义的判定不改策略。
 
 ## 凭据
 
@@ -223,6 +219,7 @@ interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;          // 不可枚举
   readonly exec: 'none' | 'sandbox' | 'host';
   readonly home?: string;    // 场所的主目录
+  readonly sessionTmp?: string; // 本会话临时区
   readonly cwd?: string;     // 当前目录：会话记着的，没有时是主目录；相对路径接在它后面，不写输出位置的工具写进它
   at(input: string | undefined): string; // 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的就是 cwd
   require(                                                    // 一起判这次调用要碰的全部目标
@@ -230,7 +227,7 @@ interface ReachCredential {
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
   ): Promise<ReachVerdict>;
   allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>; // 存储兜底，含这次调用批过的一次性目标
-  sandboxPolicy(): SandboxPolicy;                             // 带上这次调用批准过的提权
+  sandboxPolicy(): SandboxPolicy;                             // 带上这次调用批过的目标（sandboxPolicyOf 的 approved）
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
 
@@ -240,9 +237,9 @@ function isReachCredential(value: unknown): value is ReachCredential;
 
 凭据按一次工具调用签发，只由触及插件构造；工具经触及服务签发（`forCall`）后转交给存储与沙箱，不自己拼。存储服务与沙箱用 `isReachCredential` 认凭据，不带品牌符号的对象一律当作没有凭据处理。品牌符号登记在全局符号表里，进程里装了两份本包时也认得；它只在本包与触及插件里出现（守卫 `test/architecture/reach-credential.test.ts`），凭据上的品牌不可枚举，展开或 `Object.assign` 复制出来的对象不带它。品牌防的是漏传、误传：第一方包由守卫禁止拼凭据，插件是可信代码，进程内蓄意伪造挡不住。
 
-- `home` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
+- `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
-- `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为在围栏内（档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网、编排定义与环境变量不算），要问的带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的路径记作这次调用批过的一次性目标，不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
+- `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为在围栏内（档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网、编排定义与环境变量不算），要问的带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
 - `allows` 同样先规整路径，按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境，别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（临时目录指向本会话临时区等）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。

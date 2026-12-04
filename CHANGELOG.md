@@ -691,10 +691,22 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 命令按档位进沙箱，环境按这一轮是谁给
 
-- @aalis/api-sandbox：新增 `spawnCommand`，起命令的工具共用：凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定、经沙箱起；全权档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），批了经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
-- @aalis/plugin-tool-system（破坏性）：`exec` 经 `spawnCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `scoped`、经判定，隔离档里在沙箱里跑的按范围内门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
+- @aalis/api-sandbox：新增 `prepareCommand`，起命令的工具共用：先交判定，准了回 `start` 再起。凭据此刻在沙箱里执行、沙箱在且能用时交「在沙箱里执行」的判定，`start` 经沙箱起；全权档，或沙箱不在、不能用时交「在沙箱外执行」的判定（沙箱档里要问），`start` 经进程服务在本机起，环境取凭据的宿主环境。判定不准时抛出它回的话。
+- @aalis/plugin-tool-system（破坏性）：`exec` 经 `prepareCommand` 起命令，只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时每条命令都要问在沙箱外执行，批了在本机跑。删掉确认声明（原先每条命令都要 owner 确认），改为声明 `scoped`、经判定，隔离档里在沙箱里跑的按范围内门槛。环境取触及凭据给的，原先继承守护进程的环境。可选依赖加 `sandbox`。
 - @aalis/plugin-reach（破坏性）：凭据的 `processEnv` 按这一轮是谁与档位给：owner 自己的一轮带登录环境；别人的一轮，以及隔离档在沙箱里，只留 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG` 与 `LC_` 开头的几项，原先一律是 owner 的登录环境。沙箱里 `TMPDIR` 指向本会话临时区，隔离档的 `HOME` 同样指向它。判是不是 owner 经权限服务（新增可选依赖 `authority`），不在时按不是。
 - @aalis/api-reach：`ReachService` 新增 `reportEnv`，收客户端报的环境快照。@aalis/plugin-reach：快照按根会话存在内存，新的替换旧的，根会话删除时清掉；报过快照的会话树里子进程以它为基础环境，代替 owner 的 login shell 环境，其余规则不变。
+
+### 命令出沙箱的申请
+
+- @aalis/api-tools：工具登记新增 `sandboxed`（起命令的工具），调用上下文新增 `escape`（这次调用写的出沙箱申请，类型 `SandboxEscape`：`host`、`read`、`write`、`network`），`ToolCallRequest` 不含它。
+- @aalis/plugin-tools：声明了 `sandboxed` 的工具不论门槛都在参数表里补 `_approval`，另多一个可选的 `request`（出沙箱的申请，只管这一条命令、要 owner 批）；写法不对回正确写法、不执行，没声明的工具写了 `request` 同样。写法对的经 `escape` 交给处理函数，也原样交给执行守卫。
+- @aalis/api-authority：`ExecutionGuardContext` 新增 `request`。@aalis/plugin-authority：没写原因、出不了卡时回的写法带上这次的申请。
+- @aalis/api-sandbox：`prepareCommand` 收 `escape` 与工具自己要碰的目标 `requests`，与命令本身一起交一次判定：在沙箱里执行的连同申请的读写（路径经凭据的 `at` 取）与联网；申请了 `host` 的按在沙箱外执行判、在本机起，申请的读写与联网不交。
+- @aalis/api-reach（破坏性）：`SandboxPolicy` 的 `readAllowWithin`（目录）换成 `readAllow`（路径规则），新增排在宿主控制面拒写之后的 `writeAllow`，`writeExceptions` 只剩 node_modules；`sandboxPolicyOf` 的第二个参数由 `SandboxGrants` 换成这条命令批过的目标（`ReachRequest` 列表），去掉 `SandboxGrants`。批过的目标按此刻的触及再判，仍要问的才放：范围外读、范围外写的路径并进可读、可写的根，拒读清单里的读与落点、拒读清单、宿主控制面里的写只放那一个确切路径，联网开网。原先写宿主控制面与读拒读清单批了也做不到。凭据新增 `sessionTmp`（本会话临时区）。自己写沙箱后端的照新的各段翻。
+- @aalis/plugin-reach：凭据记下这次调用批过的全部目标（含联网），`sandboxPolicy()` 带上它们。
+- @aalis/plugin-sandbox-os：`readAllow` 与 `writeAllow` 翻成规则，`writeAllow` 写在最后。
+- @aalis/plugin-tool-system：`exec` 声明 `sandboxed`，把调用的出沙箱申请交给 `prepareCommand`。
+- @aalis/plugin-office（破坏性）：`pdf_convert` 与 `exec` 同一类，经 `prepareCommand` 按档位在沙箱里或本机起 LibreOffice（原先一律在本机、继承守护进程的环境），声明 `sandboxed`；命令本身、出沙箱的申请、读输入与写输出目录一起交判定；LibreOffice 的配置目录放在本会话临时区，工作目录是输出目录；非零退出的报错带上它的错误输出。可选依赖加 `sandbox`。
 
 ### 会话删除途中与落盘的修复
 

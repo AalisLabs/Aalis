@@ -381,6 +381,7 @@ describe('主目录、附加目录与档位', () => {
       'processEnv',
       'require',
       'sandboxPolicy',
+      'sessionTmp',
     ]);
     expect(await verdict(fromWeb, write(join(paths.workspace, 'a.md')))).toBe('allow');
     expect(await verdict(fromDm, write(join(dmHome, 'a.md')))).toBe('allow');

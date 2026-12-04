@@ -577,8 +577,8 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
 /**
  * 沙箱策略：只由触及生成，工具不自己拼。各段的先后（后面的压过前面的），生成器照这个顺序翻译：
  * - 读：默认可读（有 readWithin 时默认拒，只放它列的根与命令运行少不了的系统目录、工具链目录）→ readDeny 拒 →
- *   readAllowWithin 放回；
- * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒。
+ *   readAllow 放回；
+ * - 写：默认拒 → write 放 → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回。
  */
 export interface SandboxPolicy {
   /**
@@ -588,16 +588,18 @@ export interface SandboxPolicy {
   readonly readWithin?: readonly string[];
   /** 拒读清单（规则自带例外） */
   readonly readDeny: readonly PathRule[];
-  /** 拒读之后放回：本会话临时区 */
-  readonly readAllowWithin: readonly string[];
-  /** 可写的根，含这条命令批准过的范围外写 */
+  /** 拒读之后放回：本会话临时区，与这条命令批过的拒读清单里的确切路径 */
+  readonly readAllow: readonly PathRule[];
+  /** 可写的根，含这条命令批过的范围外写 */
   readonly write: readonly string[];
   /** 落点与拒读清单拒写（本会话临时区不算在拒读清单里） */
   readonly writeDeny: readonly PathRule[];
-  /** 拒写之后放回：锚定在可写范围各根下的项目内 node_modules，与这条命令按落点批准过的确切路径 */
+  /** 拒写之后放回：锚定在可写范围各根下的项目内 node_modules */
   readonly writeExceptions: readonly PathRule[];
-  /** 宿主控制面拒写，排在所有放行与例外之后 */
+  /** 宿主控制面拒写，排在上面各段之后 */
   readonly controlDeny: readonly PathRule[];
+  /** 最后放回：这条命令批过的落点、拒读清单与宿主控制面里的写，只放那一个确切路径 */
+  readonly writeAllow: readonly PathRule[];
   /** on：IP 出网，减去 localPorts */
   readonly network: 'off' | 'on';
   /** 拒连的本机端口 */
@@ -606,33 +608,37 @@ export interface SandboxPolicy {
   readonly unixSockets: readonly string[];
 }
 
-/** 这条命令批准过的提权：按批准时的原因分开放，批准一个目录不连带放回它下面的落点 */
-export interface SandboxGrants {
-  /** 按范围外写批准的路径：并进可写的根，其下的落点照样拒写 */
-  readonly writePaths?: readonly string[];
-  /** 按落点批准的路径：在拒写之后只放回这一个确切路径 */
-  readonly landingPaths?: readonly string[];
-  readonly network?: boolean;
-}
-
-/** 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略 */
-export function sandboxPolicyOf(reach: Reach, grants: SandboxGrants = {}): SandboxPolicy {
+/**
+ * 按触及生成这条命令的沙箱策略；命令不在沙箱里执行的触及（没有本地效果，或命令在宿主上跑的档位）没有沙箱策略。approved 是这条
+ * 命令批过的目标，此刻仍要问的才放（与凭据认批过的一次性目标同一条：不越过此刻的拒），按要问的原因放：范围外读、范围外写的路径
+ * 并进可读、可写的根（其下要按别的原因问的照样拒）；拒读清单里的读，与落点、拒读清单、宿主控制面里的写只放那一个确切路径；
+ * 联网开网。确切路径的写放在宿主控制面拒写之后：判定先认宿主控制面，按落点或拒读清单批过的路径不在宿主控制面里，放在哪一段
+ * 结果相同
+ */
+export function sandboxPolicyOf(reach: Reach, approved: readonly ReachRequest[] = []): SandboxPolicy {
   if (reach.exec !== 'sandbox') throw new Error(`这次调用的命令不在沙箱里执行（${reach.exec}），没有沙箱策略`);
+  const granted = approved.flatMap(request => {
+    const decision = judgeReach(reach, request);
+    return decision.verdict === 'ask' ? [{ request, reason: decision.reason }] : [];
+  });
+  const paths = (effect: 'read' | 'write', root: boolean) =>
+    granted.flatMap(({ request, reason }) =>
+      'path' in request && request.effect === effect && (reason.kind === 'boundary') === root ? [request.path] : [],
+    );
+  const exact = (effect: 'read' | 'write') => paths(effect, false).map(path => ({ under: path, rest: '^$' }));
   return {
-    ...(reach.traits.read === 'fence' && { readWithin: reach.readRoots ?? [] }),
+    ...(reach.traits.read === 'fence' && { readWithin: [...(reach.readRoots ?? []), ...paths('read', true)] }),
     readDeny: reach.lists.denyRead,
-    readAllowWithin: [reach.sessionTmp],
-    write: [...reach.writable, ...(grants.writePaths ?? [])],
+    readAllow: [{ path: reach.sessionTmp }, ...exact('read')],
+    write: [...reach.writable, ...paths('write', true)],
     writeDeny: [
       ...reach.lists.landing,
       ...reach.lists.denyRead.map(rule => ({ ...rule, except: [...(rule.except ?? []), { path: reach.sessionTmp }] })),
     ],
-    writeExceptions: [
-      ...reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
-      ...(grants.landingPaths ?? []).map(path => ({ under: path, rest: '^$' })),
-    ],
+    writeExceptions: reach.workRoots.map(root => ({ under: root, rest: '^/(.*/)?node_modules/' })),
     controlDeny: reach.lists.control,
-    network: grants.network || reach.commandNetwork ? 'on' : 'off',
+    writeAllow: exact('write'),
+    network: reach.commandNetwork || granted.some(({ request }) => request.effect === 'network') ? 'on' : 'off',
     localPorts: reach.localPorts,
     unixSockets: [...reach.workRoots, reach.sessionTmp],
   };
@@ -663,6 +669,8 @@ export interface ReachCredential {
   readonly exec: 'none' | 'sandbox' | 'host';
   /** 场所的主目录；签发时没有本地效果的不带 */
   readonly home?: string;
+  /** 本会话临时区；签发时没有本地效果的不带 */
+  readonly sessionTmp?: string;
   /**
    * 当前目录：签发时会话记着的当前目录（会话字段 currentDir），没有时是 home。模型给的相对路径接在它后面，不写输出位置的工具
    * 写进它；签发时没有本地效果的不带
@@ -686,10 +694,7 @@ export interface ReachCredential {
    * 问的不认）
    */
   allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>;
-  /**
-   * 这条命令的沙箱策略，带上这次调用批准过的提权：范围外写并进可写的根（其下的落点照样拒写），按落点批准的只放回那一个
-   * 确切路径；只在 exec 为 sandbox 时可取
-   */
+  /** 这条命令的沙箱策略，带上这次调用批过的目标（见 {@link sandboxPolicyOf}）；只在 exec 为 sandbox 时可取 */
   sandboxPolicy(): SandboxPolicy;
   /**
    * 子进程环境：取自 owner 的 login shell（在场所的主目录下取一次），宿主执行用完整的；沙箱内是同一份，只去掉本实例的变量

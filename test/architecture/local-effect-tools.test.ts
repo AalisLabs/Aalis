@@ -12,7 +12,8 @@ import { describe, expect, it } from 'vitest';
 // 守卫一次都不过。所以声明了 scoped 的插件正好是交判定的这些；各插件里哪些工具声明了 scoped、门槛写没写由
 // test/plugins/tool-policy-guard 启动插件核。已登记的文件里新加一个碰本机却不交判定的工具，这里抓不到，靠各工具自己的用例。
 //
-// 另：`_approval`（调用里写的原因，执行器给要问的工具补进参数表）只在执行器与权限契约、权限插件里出现，第一方工具的参数不撞它。
+// 另：`_approval`（调用里写的原因与出沙箱的申请，执行器给要问的工具与起命令的工具补进参数表）只在执行器、工具契约与权限契约、
+// 权限插件里出现，第一方工具的参数不撞它。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -22,7 +23,7 @@ type Kind = 'reach' | 'fs' | 'process' | 'config';
 const PATTERNS: Record<Kind, RegExp> = {
   reach: /\bapproveFor\b|\blocalCall\(/,
   fs: /\.local\(|\bresolveLocalPath\(|from 'node:fs(?:\/promises)?'/,
-  process: /from 'node:child_process'|\.spawn\(|\.execFile\(|\bspawnCommand\(/,
+  process: /from 'node:child_process'|\.spawn\(|\.execFile\(|\bprepareCommand\(/,
   config: /\b(?:applyPluginConfig|setPluginConfig|setPluginEnabled)\(/,
 };
 
@@ -61,8 +62,8 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     why: '各格式的保存与插入本机图片经这里的 localCall 交判定，过了经本机文件视图读写',
   },
   'plugin-office/src/tools/pdf.ts': {
-    kinds: ['reach', 'process'],
-    why: 'pdf_convert 的输入按读、输出目录按写交判定；转换进程（soffice）是插件自己定的命令',
+    kinds: ['reach', 'fs', 'process'],
+    why: 'pdf_convert 的转换（soffice，插件自己定的命令）经 prepareCommand 按档位进沙箱或在本机起，命令本身、出沙箱的申请、输入按读、输出目录按写一起交判定；准了经本机文件视图取输入的真实路径、建输出目录',
   },
   'plugin-skills/src/index.ts': {
     kinds: ['reach', 'fs'],
@@ -90,7 +91,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-tool-system/src/tools/shell.ts': {
     kinds: ['reach', 'process'],
-    why: 'exec 经 spawnCommand 交执行的判定（在沙箱里或沙箱外），按档位在沙箱里或本机起命令',
+    why: 'exec 经 prepareCommand 交判定（命令本身与出沙箱的申请），按档位与申请在沙箱里或本机起命令',
   },
   'plugin-tool-system/src/tools/system.ts': {
     kinds: ['reach'],
@@ -103,7 +104,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
 };
 
 /** 准许出现 `_approval` 的包 */
-const APPROVAL_PACKAGES = new Set(['api-authority', 'plugin-authority', 'plugin-tools']);
+const APPROVAL_PACKAGES = new Set(['api-authority', 'api-tools', 'plugin-authority', 'plugin-tools']);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -162,7 +163,7 @@ describe('碰本机的第一方工具', () => {
     expect(scoped).toEqual(judging);
   });
 
-  it('`_approval` 只在执行器与权限契约、权限插件里出现', () => {
+  it('`_approval` 只在执行器、工具契约与权限契约、权限插件里出现', () => {
     const found = new Set(PACKAGES.filter(pkg => packageSources(pkg).some(({ text }) => text.includes('_approval'))));
     expect(found).toEqual(APPROVAL_PACKAGES);
   });
@@ -176,6 +177,7 @@ describe('碰本机的第一方工具', () => {
     expect(kindsOf("import { spawn } from 'node:child_process';")).toEqual(['process']);
     expect(kindsOf("await proc.execFile('ffmpeg', args);")).toEqual(['process']);
     expect(kindsOf('const child = proc.spawn(cmd, args);')).toEqual(['process']);
+    expect(kindsOf('const start = await prepareCommand(services, command);')).toEqual(['process']);
     expect(kindsOf('await host.setPluginConfig(name, next);')).toEqual(['config']);
     expect(kindsOf('const approveForAll = 1;')).toEqual([]);
     expect(kindsOf('// 起进程不 import node:child_process')).toEqual([]);

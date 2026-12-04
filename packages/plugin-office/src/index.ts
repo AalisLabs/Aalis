@@ -2,6 +2,7 @@ import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { reach } from '@aalis/api-reach';
+import { sandbox } from '@aalis/api-sandbox';
 import { storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
@@ -43,13 +44,14 @@ const configSchema = defineConfig({
 // ===== 插件入口 =====
 
 // 保存、读本机图片与 pdf_convert 碰本机：经触及判定，经存储的本机文件视图读写。process 只被 pdf_convert 用到（调
-// LibreOffice），缺它其余工具照常工作，故 optional。host-paths 给 Word 文档的默认作者（应用的显示名），缺它按缺省。
+// LibreOffice），缺它其余工具照常工作，故 optional；沙箱同样只被它用到，缺它时转换按在沙箱外执行判。host-paths 给 Word 文档的默认作者（应用的显示名），缺它按缺省。
 const uses = {
   tools,
   reach,
   storage,
   network,
   processService: optional(processService),
+  sandbox: optional(sandbox),
   paths: optional(hostPaths),
   logger,
   lifecycle,
@@ -100,7 +102,7 @@ function registerOffice(caps: Caps): void {
   if (cfg.pdf.enabled) {
     // process 是 optional，可能晚于本插件上线，每次调用现查。缺它时不取句柄：pdf_convert 要回「请启用 process 提供方」
     // 的明确提示，而不是让句柄在调用点抛出被当成转换失败
-    registerPdfTools(tools, sessions, local, caps.processService);
+    registerPdfTools(tools, sessions, local, caps.processService, caps.sandbox);
     logger.use.info('PDF 工具已启用');
   }
 

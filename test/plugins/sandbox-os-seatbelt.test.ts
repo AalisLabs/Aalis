@@ -11,9 +11,11 @@ import { seatbeltProfile } from '../../packages/plugin-sandbox-os/src/seatbelt.j
 // ════════════════════════════════════════════════════════════
 // macOS 沙箱（Seatbelt）：触及给的沙箱策略经 seatbeltProfile 翻成规则，用真实的 sandbox-exec 跑，与沙箱服务的 spawn 同一份规则；
 // 只在 macOS 上测。各段按策略的先后：
-// - 写：只有可写的根；拒写（目录、整条路径的正则、目录加余下一截的正则，规则自带的例外）→ 放回 → 宿主控制面拒写压过放回；
-//   拒写规则的根在可写的根里时，根的各级上级不能改名、删除；硬链接与符号链接写不到根外。正则不分大小写。
-// - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到。
+// - 写：只有可写的根；拒写（目录、整条路径的正则、目录加余下一截的正则，规则自带的例外）→ 放回 → 宿主控制面拒写压过放回
+//   → 最后放回的确切路径压过一切；拒写规则的根在可写的根里时，根的各级上级不能改名、删除；硬链接与符号链接写不到根外。正则
+//   不分大小写。
+// - 读：默认可读，拒读清单读不到、放回的读得到；读限在根里时根外读不到、列不出，系统命令照常，给的工具链目录里读得到，放回的
+//   确切路径读得到。
 // - 联网：关时连不上本机端口，开时连得上、拒连的端口连不上；unix socket 只连得上、建得出给的目录里的；联网时连得上解析主机名的
 //   socket。
 // - 系统服务（mach）只给证书校验、用户名、系统日志与网络配置几样：名单外的按名字查不到，用户名照常取得到。
@@ -45,11 +47,12 @@ afterEach(() => {
 /** 只放可写的根、别的都空的策略 */
 const policy = (over: Partial<SandboxPolicy> = {}): SandboxPolicy => ({
   readDeny: [],
-  readAllowWithin: [],
+  readAllow: [],
   write: [W],
   writeDeny: [],
   writeExceptions: [],
   controlDeny: [],
+  writeAllow: [],
   network: 'off',
   localPorts: [],
   unixSockets: [],
@@ -143,6 +146,25 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的写', () => {
     expect(writes(p, join(W, 'locked', 'node_modules', 'ctl', 'x'))).toBe(false);
   });
 
+  it('最后放回的确切路径：宿主控制面与拒写里的、可写的根外的都写得进，只限那一个路径', () => {
+    mkdirSync(join(W, 'ctl'));
+    const p = policy({
+      writeDeny: [{ path: join(W, 'landing') }],
+      controlDeny: [{ path: join(W, 'ctl') }],
+      writeAllow: [
+        { under: join(W, 'ctl', 'x'), rest: '^$' },
+        { under: join(W, 'landing'), rest: '^$' },
+        { under: join(O, 'f'), rest: '^$' },
+      ],
+    });
+    expect(writes(p, join(W, 'ctl', 'x'))).toBe(true);
+    expect(writes(p, join(W, 'ctl', 'y'))).toBe(false);
+    expect(run(p, `mkdir '${join(W, 'landing')}'`).status).toBe(0);
+    expect(writes(p, join(W, 'landing', 'a'))).toBe(false);
+    expect(writes(p, join(O, 'f'))).toBe(true);
+    expect(writes(p, join(O, 'g'))).toBe(false);
+  });
+
   it('拒写规则的根在可写的根里：根的各级上级与余下一截开头的固定目录不能改名、删除，里面照常新建', () => {
     mkdirSync(join(W, 'app', 'node_modules'), { recursive: true });
     mkdirSync(join(W, 'app', 'packages', 'a', 'dist'), { recursive: true });
@@ -167,10 +189,15 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     writeFileSync(join(O, 's'), 'secret');
     writeFileSync(join(O, 'back', 't'), 'ok');
     writeFileSync(join(W, 'a'), 'ok');
-    const p = policy({ readDeny: [{ path: O }], readAllowWithin: [join(O, 'back')] });
+    writeFileSync(join(O, 'one'), 'ok');
+    const p = policy({
+      readDeny: [{ path: O }],
+      readAllow: [{ path: join(O, 'back') }, { under: join(O, 'one'), rest: '^$' }],
+    });
     expect(reads(p, join(W, 'a'))).toBe(true);
     expect(reads(p, join(O, 's'))).toBe(false);
     expect(reads(p, join(O, 'back', 't'))).toBe(true);
+    expect(reads(p, join(O, 'one'))).toBe(true);
   });
 
   it('读限在根里：根外读不到、列不出；系统命令照常，工具链目录给了才跑得起来', () => {
@@ -187,6 +214,10 @@ describe.skipIf(!darwin)('Seatbelt 沙箱的读', () => {
     const tool = `'${NODE}' '${join(O, 'tool', 'hello.js')}'`;
     expect(run(p, tool).status).not.toBe(0);
     expect(run(p, tool, [join(O, 'tool')]).stdout.trim()).toBe('tool');
+    // 放回的确切路径在根外也读得到，旁边的照样读不到
+    const back = policy({ readWithin: [W], readAllow: [{ under: join(O, 's'), rest: '^$' }] });
+    expect(reads(back, join(O, 's'))).toBe(true);
+    expect(reads(back, join(O, 'tool', 'hello.js'))).toBe(false);
   });
 });
 

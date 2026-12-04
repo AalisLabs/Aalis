@@ -11,9 +11,13 @@ import { toolRequest } from '../fixtures/tool-call.js';
 // ════════════════════════════════════════════════════════════
 // 执行器的申请参数 `_approval`：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）发给模型的参数表里补上它；调用里的这一项
 // 一律先取走，原因交给守卫、不交给处理函数；格式不对回正确写法；工具自己的参数表里有它的登记不生效，告警并在「需要处理」里列出。
+// 起命令的工具（声明了 sandboxed）的 `_approval` 另有 request（出沙箱的申请）：核对写法后经调用上下文的 escape 交给处理函数，
+// 原样交给守卫（没写原因时示例照它填）。
 // ════════════════════════════════════════════════════════════
 
 const USAGE = '_approval 的写法："_approval": {"reason": "<为什么要这样做>"}';
+const SANDBOXED_USAGE =
+  '_approval 的写法："_approval": {"reason": "<为什么要这样做>"}；命令要出沙箱时另写 "request": {"host": true} 或 {"read": ["<路径>"], "write": ["<路径>"], "network": true}（写要的几项）';
 const OPEN = { level: 0, confirm: false } as const;
 const CONFIRM = { level: 0, confirm: true } as const;
 
@@ -49,12 +53,14 @@ function setup() {
       };
     },
   );
-  const guarded: Array<Pick<ExecutionGuardContext, 'args' | 'reason'>> = [];
-  tools.setExecutionGuard(async ({ args, reason }) => {
-    guarded.push({ args, reason });
+  const guarded: Array<Pick<ExecutionGuardContext, 'args' | 'reason' | 'request'>> = [];
+  tools.setExecutionGuard(async ({ args, reason, request }) => {
+    guarded.push({ args, reason, request });
     return { ok: true };
   });
   const handled: Array<Record<string, unknown>> = [];
+  /** 处理函数每次收到的出沙箱申请 */
+  const escapes: unknown[] = [];
   const register = (name: string, extra: Partial<RegisteredTool> = {}, properties: Record<string, unknown> = {}) =>
     tools.register(
       {
@@ -63,8 +69,9 @@ function setup() {
           type: 'function',
           function: { name, description: name, parameters: { type: 'object', properties } },
         },
-        handler: async args => {
+        handler: async (args, callCtx) => {
           handled.push(args);
+          escapes.push(callCtx.escape);
           return 'ran';
         },
         ...extra,
@@ -76,7 +83,7 @@ function setup() {
     tools.getDefinitions().find(definition => definition.function.name === name)?.function.parameters.properties;
   const ctx = toolRequest({ sessionId: 's', platform: 'test', userId: 'u' });
   const run = (name: string, args: Record<string, unknown>) => tools.execute(name, args, ctx);
-  return { tools, warnings, notices, guarded, handled, register, params, run };
+  return { tools, warnings, notices, guarded, handled, escapes, register, params, run };
 }
 
 describe('发给模型的参数表', () => {
@@ -153,5 +160,66 @@ describe('参数表里自己有 `_approval` 的工具', () => {
     expect(toSource(notice.detail ?? '')).toContain('@test/probe');
     off();
     expect(s.notices[0].cleared).toBe(true);
+  });
+});
+
+describe('起命令的工具的出沙箱申请 `_approval.request`', () => {
+  it('声明了 sandboxed 的补上带 request 的 `_approval`（reason 仍必填）；没声明的没有 request', () => {
+    const s = setup();
+    s.register('t_cmd', { policy: { level: 'owner', inScope: 0, confirm: false }, sandboxed: true });
+    s.register('t_level', { policy: { level: 1, confirm: false } });
+    const approval = s.params('t_cmd')?._approval as { properties: Record<string, unknown>; required: string[] };
+    expect(Object.keys(approval.properties)).toEqual(['reason', 'request']);
+    expect(approval.required).toEqual(['reason']);
+    expect(Object.keys((s.params('t_level')?._approval as typeof approval).properties)).toEqual(['reason']);
+  });
+
+  it('request 经调用上下文的 escape 交给处理函数、原样交给守卫；没写 request 的没有 escape', async () => {
+    const s = setup();
+    s.register('t_cmd', { sandboxed: true }, { x: { type: 'string' } });
+    const request = { host: true, read: ['/zz/a'], write: ['b'], network: true };
+    await s.run('t_cmd', { x: '1', _approval: { reason: '要装依赖', request } });
+    await s.run('t_cmd', { x: '2', _approval: { request: { network: true } } });
+    await s.run('t_cmd', { x: '3' });
+    expect(s.handled).toEqual([{ x: '1' }, { x: '2' }, { x: '3' }]);
+    expect(s.escapes).toEqual([request, { network: true }, undefined]);
+    expect(s.guarded).toEqual([
+      { args: { x: '1' }, reason: '要装依赖', request },
+      { args: { x: '2' }, request: { network: true } },
+      { args: { x: '3' } },
+    ]);
+  });
+
+  it('可转后台的起命令的工具（经后台任务跑）同样收到 escape', async () => {
+    const s = setup();
+    s.register('t_cmd_bg', { sandboxed: true, background: {} });
+    await s.run('t_cmd_bg', { _approval: { request: { write: ['/zz/out'] } } });
+    expect(s.escapes).toEqual([{ write: ['/zz/out'] }]);
+  });
+
+  it.each<[string, unknown]>([
+    ['不是对象', 'host'],
+    ['空的', {}],
+    ['host 不是 true', { host: false }],
+    ['network 不是 true', { network: 'yes' }],
+    ['路径不是数组', { read: '/zz/a' }],
+    ['路径是空数组', { write: [] }],
+    ['路径里有空串', { read: [''] }],
+    ['多了别的项', { host: true, all: true }],
+  ])('request 写错（%s）：回正确写法，不过守卫、不执行', async (_name, request) => {
+    const s = setup();
+    s.register('t_cmd', { sandboxed: true });
+    const { content } = await s.run('t_cmd', { _approval: { reason: '要装依赖', request } });
+    expect(JSON.parse(content)).toEqual({ error: SANDBOXED_USAGE });
+    expect(s.guarded).toEqual([]);
+    expect(s.handled).toEqual([]);
+  });
+
+  it('没声明 sandboxed 的工具写了 request：回只有 reason 的写法', async () => {
+    const s = setup();
+    s.register('t_confirm', { policy: CONFIRM });
+    const { content } = await s.run('t_confirm', { _approval: { reason: '要清缓存', request: { host: true } } });
+    expect(JSON.parse(content)).toEqual({ error: USAGE });
+    expect(s.handled).toEqual([]);
   });
 });

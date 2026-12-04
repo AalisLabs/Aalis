@@ -46,14 +46,14 @@ export function issueCredential(
   const now = local ? current : () => issued;
   const cwd = local && (deps.currentDir ?? local.home);
   /** 这次调用批过的一次性目标 */
-  const approved: Array<{ readonly effect: 'read' | 'write'; readonly path: string }> = [];
+  const approved: ReachRequest[] = [];
   const canonicalOf = async (request: ReachRequest): Promise<ReachRequest> =>
     'path' in request ? { ...request, path: await deps.canonical(request.path) } : request;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
     get exec() {
       return now().exec;
     },
-    ...(local && { home: local.home, cwd }),
+    ...(local && { home: local.home, cwd, sessionTmp: local.sessionTmp }),
     // 没有本地效果时接在根上：判定一律拒，路径只写进回话
     at: input => resolve(cwd ?? sep, input || '.'),
     async require(requests, approve) {
@@ -74,9 +74,8 @@ export function issueCredential(
         })),
       );
       if (!verdict.ok) return { allowed: false, message: toSource(verdict.reason) };
-      for (const { request, decision } of unmet)
-        if (decision.verdict === 'ask' && 'path' in request)
-          approved.push({ effect: request.effect, path: request.path });
+      // 有拒的已经回了，剩下的都是要问的
+      approved.push(...unmet.map(({ request }) => request));
       return { allowed: true };
     },
     async allows(effect, path, whole) {
@@ -87,6 +86,7 @@ export function issueCredential(
       const { platform } = reach.lists;
       return approved.some(
         target =>
+          'path' in target &&
           target.effect === effect &&
           (matchesRule({ under: target.path, rest: '^$' }, real, platform) ||
             (effect === 'read' &&
@@ -94,7 +94,7 @@ export function issueCredential(
               matchesRule({ path: target.path }, real, platform))),
       );
     },
-    sandboxPolicy: () => sandboxPolicyOf(now()),
+    sandboxPolicy: () => sandboxPolicyOf(now(), approved),
     async processEnv(mode) {
       // 取环境要等（login shell 可能要好几秒，沙箱里的那一份还要读写文件）：开头与每次等完各看一次此刻有没有本地效果，
       // 等的期间关掉的不交出环境

@@ -535,6 +535,9 @@ const REMOVED: Array<[string, string]> = [
   ['run_python', '跑代码的插件的工具：计算类的活走 exec'],
   ['run_javascript', '跑代码的插件的工具：计算类的活走 exec'],
   ['resolveAgainstCwd', '按存储地址把工具路径相对当前目录求值：工具路径改为本机真实路径'],
+  ['SandboxGrants', '沙箱策略按原因分开放的提权：改为交这条命令批过的目标（sandboxPolicyOf 的 approved）'],
+  ['readAllowWithin', '沙箱策略拒读之后按目录放回：改为路径规则 readAllow'],
+  ['landingPaths', '沙箱策略按落点批准的路径：改为批过的目标里的确切路径（writeAllow）'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

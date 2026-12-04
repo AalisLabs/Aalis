@@ -101,10 +101,29 @@ export interface ToolCallContext {
    * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
    */
   approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
+  /**
+   * 这次调用写的出沙箱申请（`_approval` 的 `request`），执行器核对写法后给，只给声明了 {@link RegisteredTool.sandboxed} 的工具；
+   * 没写的没有
+   */
+  escape?: SandboxEscape;
 }
 
-/** 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份 */
-export type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
+/**
+ * 命令出沙箱的申请，只管这一条命令，都要 owner 批：host 为在本机执行；read、write 为要读、要写的路径（绝对路径，或相对当前
+ * 目录的路径）；network 为联网
+ */
+export type SandboxEscape = {
+  readonly host?: true;
+  readonly read?: readonly string[];
+  readonly write?: readonly string[];
+  readonly network?: true;
+};
+
+/**
+ * 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份，
+ * 出沙箱申请 escape 由执行器从调用的参数里取
+ */
+export type ToolCallRequest = Omit<ToolCallContext, 'approveFor' | 'escape'>;
 
 /** 工具调用状态通知（WebUI 等前端订阅展示用）。只由 agent 工具循环发出，开始与结束按 callId 配对 */
 export interface ToolExecuteMessage {
@@ -189,6 +208,12 @@ export interface RegisteredTool {
    * {@link ToolCallContext.approveFor} 时判；可转后台的，判定交完、守卫回来之前不转后台（要求立即转的也一样）
    */
   scoped?: true;
+  /**
+   * 起命令的工具：命令按会话的档位进沙箱，调用可以在 `_approval` 的 `request` 里申请出沙箱（{@link SandboxEscape}）。执行器给它的
+   * `_approval` 补上 `request`，核对写法后经 {@link ToolCallContext.escape} 交给处理函数；处理函数连同命令交判定，一般也声明
+   * {@link scoped}
+   */
+  sandboxed?: true;
 }
 
 /** 执行器给可转后台的工具补的两项参数 */

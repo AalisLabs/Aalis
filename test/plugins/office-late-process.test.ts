@@ -44,9 +44,9 @@ describe('office：process 晚于本插件上线', () => {
 
     const commands: string[] = [];
     host.provide.use(processService, {
-      execFile: async (cmd: string) => {
+      spawn: (cmd: string) => {
         commands.push(cmd);
-        return { code: 0, signal: null, stdout: '', stderr: '' } satisfies ExecResult;
+        return { wait: async () => ({ code: 0, signal: null, stdout: '', stderr: '' }) satisfies ExecResult };
       },
     } as never);
     await convert.handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }));

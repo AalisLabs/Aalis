@@ -66,8 +66,9 @@ export default definePlugin({
 - **权限声明**：工具的门槛与要不要确认由作者写在 `policy` 里（`{ level, inScope?, confirm }`），没写的按 `UNDECLARED_POLICY`
   （2 级、要确认）；owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → `{ level?, inScope?, confirm? }`）
   逐项改写，无需改插件。
-- **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）的参数表补 `_approval`（`{ reason }`），执行时任何调用里的
-  这一项都先取出，写法不对回正确写法，原因交给守卫、不交给工具，规则见 [api-tools](../api/api-tools.md#申请参数)。
+- **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）的参数表补 `_approval`（`{ reason }`），声明了 `sandboxed`
+  的起命令的工具不论门槛都补、另多一个出沙箱的申请 `request`。执行时任何调用里的这一项都先取出，写法不对回正确写法，原因交给守卫、
+  不交给工具，出沙箱的申请经调用上下文的 `escape` 交给工具、也交给守卫，规则见 [api-tools](../api/api-tools.md#申请参数)。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority
   的能力统一闸与审批）；`execute()` 调处理函数之前过钩子，声明了 `scoped` 的工具改在处理函数调 `approveFor` 时过（连同判定 `judgments`，见 [api-tools](../api/api-tools.md#toolcallcontext)），调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
   权限组的 `tool-group:` 条目按它覆盖）一并交给守卫。

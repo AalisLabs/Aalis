@@ -6,7 +6,7 @@
 
 ## 概述
 
-按一次工具调用签发触及凭据。凭据回答「这一次调用能读写哪些文件、命令在哪执行、能不能联网」：工具经 `forCall` 签发凭据后转交给存储与沙箱，路径类目标要先经 `require` 判过（要问的经调用上下文的 `approveFor` 交给权限守卫）。已接入的有：plugin-tool-system 的文件工具（含取文件 `file_take`）、`cd`、`exec`、下载与 `env_get`（见 [plugin-tool-system](./plugin-tool-system.md)），plugin-office 的本机读写，发媒体与看图的 `path` 和回复里本机路径的媒体标记，取文件，技能的写入与删除，编排定义的写与删，开关 MCP 服务器，经 [sandbox 服务](../services/sandbox.md) 的 `spawnCommand` 起命令的 `exec`。凭据判定只按会话的档位，不看这一轮是谁：谁能做由权限守卫按门槛判（见 [plugin-authority](./plugin-authority.md)）；只有子进程环境看这一轮是不是 owner 自己的（见「子进程环境」）。群里的一轮，主目录是这个群的窗口文件夹。
+按一次工具调用签发触及凭据。凭据回答「这一次调用能读写哪些文件、命令在哪执行、能不能联网」：工具经 `forCall` 签发凭据后转交给存储与沙箱，路径类目标要先经 `require` 判过（要问的经调用上下文的 `approveFor` 交给权限守卫）。已接入的有：plugin-tool-system 的文件工具（含取文件 `file_take`）、`cd`、`exec`、下载与 `env_get`（见 [plugin-tool-system](./plugin-tool-system.md)），plugin-office 的本机读写，发媒体与看图的 `path` 和回复里本机路径的媒体标记，取文件，技能的写入与删除，编排定义的写与删，开关 MCP 服务器，经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 起命令的 `exec` 与 `pdf_convert`。凭据判定只按会话的档位，不看这一轮是谁：谁能做由权限守卫按门槛判（见 [plugin-authority](./plugin-authority.md)）；只有子进程环境看这一轮是不是 owner 自己的（见「子进程环境」）。群里的一轮，主目录是这个群的窗口文件夹。
 
 另管两样东西：本会话临时区、子进程环境。还给出场所的主目录（`homeOf`，取法见下表「主目录」一行）、判人给的目录能不能当项目工作区（`checkDir`）、给场所增删附加目录（`addDir`、`removeDir`）、会话此刻的档位与越界策略（`boundaryOf`，执行守卫用），并登记在会话里看与改它所在场所的附加目录的 `/dir` 一组。档位、越界策略与命令联网是本插件的三项按会话设置（见下文「设置」），`/mode` 看与改敲它的那个会话的档位。
 

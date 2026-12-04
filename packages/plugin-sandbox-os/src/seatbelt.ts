@@ -2,8 +2,8 @@
 // seatbelt.ts — 把触及给的沙箱策略翻成 macOS 沙箱（Seatbelt）的规则（纯逻辑）
 //
 // 规则默认拒，后写的压过先写的；各段照 SandboxPolicy 写明的先后翻：
-//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllowWithin 放回；
-//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒；
+//   读：默认可读（有 readWithin 时默认拒，只放它列的根、系统目录与工具链目录）→ readDeny 拒 → readAllow 放回；
+//   写：只放 write → writeDeny 拒 → writeExceptions 放回 → controlDeny 拒 → writeAllow 放回；
 //   联网：关时只放给的目录里的 unix socket；开时放 IP，拒连 localPorts，unix socket 同样只放给的目录里的与解析主机名的那一个。
 // 正则照原样交给 Seatbelt：不区分大小写的卷上它按不分大小写比（与触及在 macOS 上的判法一致）。
 // ============================================================
@@ -120,7 +120,7 @@ function readClauses(policy: SandboxPolicy, toolchain: readonly string[]): strin
     lines.push('(allow file-read*)');
   }
   lines.push(...clause('deny', 'file-read*', policy.readDeny.map(ruleFilter)));
-  lines.push(...clause('allow', 'file-read*', subpaths(policy.readAllowWithin)));
+  lines.push(...clause('allow', 'file-read*', policy.readAllow.map(ruleFilter)));
   return lines;
 }
 
@@ -137,6 +137,7 @@ function writeClauses(policy: SandboxPolicy): string[] {
       ...policy.controlDeny.map(ruleFilter),
       ...literals(pinned(policy.controlDeny, policy.write)),
     ]),
+    ...clause('allow', 'file-write*', policy.writeAllow.map(ruleFilter)),
   ];
 }
 
