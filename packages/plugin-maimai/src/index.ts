@@ -455,7 +455,7 @@ function formatSongMatch(song: MaiSong, idx: SongIndex): TextRef {
 export default definePlugin({
   name: '@aalis/plugin-maimai',
   displayName: t('displayName'),
-  subsystem: 'skills',
+  subsystem: 'tools',
   configSchema,
   uses,
   apply({ tools, commands, memory, sessionManager, network, reach, logger, lifecycle, config }) {
