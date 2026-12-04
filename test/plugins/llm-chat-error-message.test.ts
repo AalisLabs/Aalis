@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
@@ -14,17 +16,20 @@ import { registerNetwork } from '../fixtures/network.js';
 // - 非 2xx：状态码，常见状态码（401/403、402、404、429、5xx）加一句提示，再加上游 JSON 里的说明（OpenAI 风格的
 //   error.message、Ollama 风格的 error 字符串，或顶层 message），折成一行并截断；不是 JSON 或没有说明时写
 //   「详情见日志」。响应体截断后只进 warn。
-// - 超时与连不上各一句，原始错误连同原因（可能带内网地址）只进 warn。调用方中止时原样抛出、不记 warn，agent
-//   按中止收尾；其它错误（如读流时连接被断开的 terminated）同样原样抛出，不冒充连不上。
+// - 超时、连不上与读应答途中连接断开各一句，原始错误连同原因（可能带内网地址）只进 warn。调用方中止时原样抛出、
+//   不记 warn，agent 按中止收尾；其它错误同样原样抛出，不冒充连不上。
 // - 应答是 200 但不是 JSON 时写明，响应体同样只进 warn。
 // - 这次请求写了思考字段、端点回 400 或 422 时，末尾再写明模型、档位与怎么改；没写思考字段的请求与别的状态码不加。
 //   上面几组的模型都不写思考字段（DeepSeek 与 OpenAI 的实例把思考档位配空，Ollama 的模型没报思考能力）。
-// 三家同一口径，覆盖 chat、chatStream 与 Ollama 的音频路径。fetch 用替身，不发真实请求。
+// 三家同一口径，覆盖 chat、chatStream 与 Ollama 的音频路径。fetch 用替身，不发真实请求；连接中途断开的那组连本机回环上
+// 的替身服务。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
+const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
+  for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
 });
 
@@ -57,6 +62,27 @@ function failingBody(err: unknown, status = 200): Response {
     }),
     { status },
   );
+}
+
+/**
+ * 本机回环上的替身服务：模型发现与 Ollama 的能力探测照常答；对话端点（含音频路径）发出响应头与一段正文，正文写出去之后
+ * 直接掐断套接字。交回 http://127.0.0.1:端口
+ */
+async function cuttingServer(): Promise<string> {
+  const server = createServer((req, res) => {
+    const url = req.url ?? '';
+    if (url.endsWith('/api/show')) return void res.end(JSON.stringify({ capabilities: ['completion'] }));
+    if (url.endsWith('/api/tags')) return void res.end(JSON.stringify({ models: [{ name: 'm' }] }));
+    if (url.endsWith('/models')) return void res.end(JSON.stringify({ data: [{ id: 'm' }] }));
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"content":"半"}}]}\n', () => res.socket?.destroy());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  cleanups.push(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
 async function start(plugin: PluginDefinition, config: Record<string, unknown>) {
@@ -240,7 +266,7 @@ describe('非 2xx：上游说明只取 message 一类字段，响应体只进 wa
   });
 });
 
-describe('超时与连不上：各一句，原因只进 warn', () => {
+describe('超时、连不上与读应答途中连接断开：各一句，原因只进 warn', () => {
   const TIMEOUT = () => new DOMException('The operation was aborted due to timeout', 'TimeoutError');
 
   it.each(everyCall)('$name / $via / 等响应头时超时', async ({ plugin, config, provider, call }) => {
@@ -308,13 +334,27 @@ describe('超时与连不上：各一句，原因只进 warn', () => {
     ).toHaveLength(1);
   });
 
+  it.each(everyCall)('$name / $via / 读应答途中连接断开', async ({ name, plugin, config, provider, call }) => {
+    const origin = await cuttingServer();
+    const { handle, warns } = await start(plugin, {
+      ...config,
+      baseUrl: name === 'llm-openai' ? `${origin}/v1` : origin,
+    });
+
+    expect(await messageOf(() => call.run(handle))).toBe(`${provider} 与模型服务的连接中途断开，详情见日志`);
+    expect(
+      warns.filter(w => w.includes('terminated')),
+      `原因没有进 warn: ${JSON.stringify(warns)}`,
+    ).toHaveLength(1);
+  });
+
   it.each(everyCall)('$name / $via / 其它错误原样抛出，不冒充连不上', async ({ plugin, config, call }) => {
     const state = stubFetch();
-    state.reply = () => failingBody(new TypeError('terminated', { cause: new Error('other side closed') }));
+    state.reply = () => failingBody(new RangeError('其它错误'));
     const { handle, warns } = await start(plugin, config);
 
-    expect(await messageOf(() => call.run(handle))).toBe('terminated');
-    expect(warns.filter(w => w.includes('terminated ← other side closed'))).toHaveLength(1);
+    expect(await messageOf(() => call.run(handle))).toBe('其它错误');
+    expect(warns.filter(w => w.includes('其它错误'))).toHaveLength(1);
   });
 
   // 中止原因特意用 TimeoutError：调用方中止时不看错误类型，一律原样抛出

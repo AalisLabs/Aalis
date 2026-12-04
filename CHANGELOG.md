@@ -178,6 +178,7 @@
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
 - @aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`getMetadata` 读到读不出的条目（sqlite 里不是 JSON 对象的行，mongodb 里 `data` 不是对象的文档）时报错并点名 namespace 与 key。原先 sqlite 遇到坏 JSON 抛解析错误、不说是哪一条，遇到不是对象的 JSON 值原样交回；mongodb 把不是对象的 `data` 原样交回。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：非流式请求的应答是 2xx，应答体是 `null`，或 `choices` 缺失、不是数组或为空时，一律报「LLM 返回了空的 choices」（DeepSeek 写「DeepSeek 返回了空的 choices」）。原先只有空数组报这一句，其余几种报读不到属性的内部错误，如「Cannot read properties of undefined (reading '0')」。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama：读应答途中与模型服务的连接断开（底层报 `terminated`）时，报「<服务商> 与模型服务的连接中途断开，详情见日志」（服务商写 LLM、DeepSeek 或 Ollama），原始错误连同原因记 warn。原先原样报「terminated」，聊天里显示成「[错误] terminated」。
 
 ### 只去掉 `provides` 声明的包
 

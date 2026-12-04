@@ -56,6 +56,7 @@ const SOURCE = {
   pluginClosed: 'Ollama 插件已停用或重载，这次请求没有发出',
   pluginStopped: 'Ollama 插件已停用或重载，这次请求中途停下',
   unreachable: 'Ollama 连不上服务：检查 baseUrl 与网络，详情见日志',
+  connectionLost: 'Ollama 与模型服务的连接中途断开，详情见日志',
   notJson: 'Ollama 应答不是 JSON ({status})；详情见日志',
   discoveryNotJson: '响应不是 JSON: {excerpt}',
   discoveryNotList: '响应不是模型列表（需要 models 数组，每项带字符串 name）：{excerpt}',

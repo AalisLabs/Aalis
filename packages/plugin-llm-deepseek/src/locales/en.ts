@@ -63,6 +63,7 @@ export default defineLocale<Source>()({
   pluginClosed: 'The DeepSeek plugin was disabled or reloaded; this request was not sent',
   pluginStopped: 'The DeepSeek plugin was disabled or reloaded; this request was stopped midway',
   unreachable: 'DeepSeek cannot reach the service: check baseUrl and the network; see the logs for details',
+  connectionLost: 'DeepSeek lost the connection to the model service midway; see the logs for details',
   notJson: 'The DeepSeek response is not JSON ({status}); see the logs for details',
   discoveryNotJson: 'the response is not JSON: {excerpt}',
   discoveryNotList:

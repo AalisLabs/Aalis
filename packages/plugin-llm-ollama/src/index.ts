@@ -321,8 +321,9 @@ class OllamaClient {
   }
 
   /**
-   * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时与连不上各换成一句说明，其它错误原样
-   * 返回。调用方经 request.signal 中止时原样返回、不记日志，agent 按中止收尾；本插件停用或重载时中止的报中途停下，不记日志
+   * 对话请求没拿到完整应答（fetch 或读响应体时抛出）：原始错误连同原因记 warn，超时、连不上与读应答途中连接断开（底层报
+   * terminated）各换成一句说明，其它错误原样返回。调用方经 request.signal 中止时原样返回、不记日志，agent 按中止收尾；
+   * 本插件停用或重载时中止的报中途停下，不记日志
    */
   private requestError(err: unknown, request: ChatModelRequest, startedAt: number): unknown {
     if (request.signal?.aborted) return err;
@@ -332,6 +333,7 @@ class OllamaClient {
       return new TextError(t('requestTimeout', { seconds: this.timeout / 1000 }));
     }
     if (err instanceof TypeError && err.message === 'fetch failed') return new TextError(t('unreachable'));
+    if (err instanceof TypeError && err.message === 'terminated') return new TextError(t('connectionLost'));
     return err;
   }
 

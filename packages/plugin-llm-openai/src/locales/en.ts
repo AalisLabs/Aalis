@@ -67,6 +67,7 @@ export default defineLocale<Source>()({
   pluginClosed: 'The LLM plugin was disabled or reloaded; this request was not sent',
   pluginStopped: 'The LLM plugin was disabled or reloaded; this request was stopped midway',
   unreachable: 'LLM cannot reach the service: check baseUrl and the network; see the logs for details',
+  connectionLost: 'LLM lost the connection to the model service midway; see the logs for details',
   notJson: 'The LLM response is not JSON ({status}); see the logs for details',
   discoveryNotJson: 'the response is not JSON: {excerpt}',
   discoveryNotList:

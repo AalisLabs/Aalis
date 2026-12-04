@@ -58,6 +58,7 @@ export default defineLocale<Source>()({
   pluginClosed: 'The Ollama plugin was disabled or reloaded; this request was not sent',
   pluginStopped: 'The Ollama plugin was disabled or reloaded; this request was stopped midway',
   unreachable: 'Ollama cannot reach the service: check baseUrl and the network; see the logs for details',
+  connectionLost: 'Ollama lost the connection to the model service midway; see the logs for details',
   notJson: 'The Ollama response is not JSON ({status}); see the logs for details',
   discoveryNotJson: 'the response is not JSON: {excerpt}',
   discoveryNotList:
