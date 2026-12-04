@@ -1,14 +1,11 @@
 // ════════════════════════════════════════════════════════════
-// 聊天审批：IM 里的审批面（登记名 chat），两种接入：
-// - owner 的 IM 私聊：每个（owner 的 IM 身份，机器人账号）一份，限定这个账号。她经这个账号亲手说话（私聊与群里，点没点名都算）
-//   即在场；她经这个账号发起的、只有她能批的审批推到她与这个账号的私聊，卡上写来源；
-// - 群窗口：每个（群窗口此刻的根会话，发言者）一份，限定这个根会话。他在这个群里亲手说话即在场；这个群发起的、不是只有 owner
-//   能批的审批（连同它的子会话里的）、他能批的发在这个群里，同一张只发一条。
-// 子会话里的审批另写一行是哪个子任务（审批对象的来源链）。
-// 引用那条审批消息回复「同意」或「拒绝 原因」即结，回复不交给 agent。发消息与认引用都按聊天窗口（平台、机器人账号、窗口），
-// 不按会话 id：那里的会话删掉之后，经会话管理按地址找或建的会话接着用。审批服务说接入已不在场时撤掉，再说话时重建。只经契约
-// 组合，不认平台：owner 取权限服务的判定，一对一取出生平台的适配器的声明，群窗口取会话表记下的多方标记，引用取投递结果里的平台
-// 消息 id。
+// 聊天审批：IM 里的审批面（登记名 chat），只有聊天窗口一种接入，群与私聊同一条规则：每个（窗口此刻的根会话，发言者）一份，
+// 限定这个根会话。他在这个窗口里亲手说话即在场（点没点名都算），最近 10 分钟说过话的才算；这个窗口发起的审批（连同它的子会话
+// 里的）、他能批的发在这个窗口里，同一张只发一条。卡不转发到别的窗口。
+// 卡上写工具、谁要的、要什么人批、原因，子会话里的另写一行是哪个子任务（审批对象的来源链），再列事实。
+// 引用那条审批消息回复「同意」或「拒绝 原因」即结，这一轮的那个人回复「拒绝」撤掉自己这张；回复不交给 agent。发消息与认引用
+// 都按聊天窗口（平台、机器人账号、窗口），不按会话 id：那里的会话删掉之后，经会话管理按地址找或建的会话接着用。审批服务说接入
+// 已不在场时撤掉，再说话时重建。只经契约组合，不认平台：窗口取会话表记下的聊天窗口，引用取投递结果里的平台消息 id。
 // ════════════════════════════════════════════════════════════
 
 import {
@@ -20,27 +17,17 @@ import {
   clipForCard,
   sanitizeForCard,
 } from '@aalis/api-approval';
-import { authority } from '@aalis/api-authority';
 import { events } from '@aalis/api-events';
 import { gateway, INBOUND_PHASE } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
-import { getPlatformAdapters, platform } from '@aalis/api-platform';
-import {
-  oneToOneWith,
-  type RoomAddress,
-  roomAddressOf,
-  roomKey,
-  rootSessionOf,
-  type SessionInfo,
-  sessionManager,
-} from '@aalis/api-session-manager';
+import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { type BoundOf, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { AT_SELF_PATTERN, awaitDelivery, type IncomingMessage, type OutgoingMessage } from '@aalis/schema-message';
 import { createBoundedMap } from '@aalis/util-bounded-map';
 import { t } from './texts.js';
 
-// 权限服务、会话管理或平台缺席时认不出 owner 的私聊：不接入、不推；会话管理缺席时认不出群窗口
+// 会话管理缺席时认不出聊天窗口：不接入、不推
 const uses = {
   approvals,
   events,
@@ -48,9 +35,7 @@ const uses = {
   hooks,
   lifecycle,
   logger,
-  authority: optional(authority),
   sessionManager: optional(sessionManager),
-  platform: optional(platform),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -106,30 +91,29 @@ function fact(value: string): string | TextRef {
 const oneLine = (name: string) => fact(name.replace(/[\n\t]/g, ' '));
 
 /**
- * 审批消息。推到私聊的（给了 source，来源一行）：工具，来源，子任务，命令、目录、文件、改动、参数各一行，末行是怎么回复；
- * 发在群里的（不给 source：就发在发起它的这个群里）：工具，子任务，各项事实，一行写这一轮里有人自己做不了，末行是能做的人怎么
- * 回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。末行写还剩几分钟（按审批的到期时刻
- * 算，不足一分钟按一分钟，墙钟已过到期时刻、等待的计时器还没到时也写一分钟）
+ * 审批消息：工具，谁要的（这一轮的授权身份的账号；几个人的话同在的一轮没有账号），要什么人批，原因，子任务，命令、目录、文件、
+ * 改动、参数各一行，末行是怎么回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。原因由
+ * 模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的
+ * 计时器还没到时也写一分钟）
  */
-function requestText({ tool, facts, expiresAt, chain }: Approval, source: TextRef | undefined, now: number): TextRef {
+function requestText({ tool, origin, approver, reason, facts, expiresAt, chain }: Approval, now: number): TextRef {
   const { command, cwd, diff, params } = facts;
   const titles = (chain ?? []).map(({ title }) => (typeof title === 'string' ? oneLine(title) : title));
-  const subtask =
-    titles.length === 0 ? [] : [t('subtask', { chain: titles.reduce((head, tail) => t('chainStep', { head, tail })) })];
-  const lines = [
-    ...subtask,
+  const { userId } = origin.actor;
+  return textLines([
+    t('request', { tool: sanitizeForCard(tool) }),
+    userId === '' ? t('askerSeveral') : t('asker', { who: oneLine(userId) }),
+    approver === 'owner' ? t('approverOwner') : t('approverLevel', { level: approver }),
+    t('reason', { value: oneLine(reason) }),
+    ...(titles.length === 0
+      ? []
+      : [t('subtask', { chain: titles.reduce((head, tail) => t('chainStep', { head, tail })) })]),
     ...(command === undefined ? [] : [t('factCommand', { value: fact(command) })]),
     ...(cwd === undefined ? [] : [t('factCwd', { value: fact(cwd) })]),
     ...(diff ? [t('factFile', { value: fact(diff.path) }), t('factPatch', { value: fact(diff.patch) })] : []),
     ...(Object.keys(params).length > 0 ? [t('factParams', { value: fact(JSON.stringify(params)) })] : []),
-  ];
-  const named = { tool: sanitizeForCard(tool) };
-  const left = { minutes: Math.max(1, Math.ceil((expiresAt - now) / 60_000)) };
-  return textLines(
-    source === undefined
-      ? [t('windowRequest', named), ...lines, t('windowWhy'), t('windowHowToAnswer', left)]
-      : [t('request', named), source, ...lines, t('howToAnswer', left)],
-  );
+    t('howToAnswer', { minutes: Math.max(1, Math.ceil((expiresAt - now) / 60_000)) }),
+  ]);
 }
 
 export default definePlugin({
@@ -160,37 +144,22 @@ interface Attendee {
   held: Set<string>;
 }
 
-/** 发审批消息的一处：owner 与一个机器人账号的私聊，或一个群窗口 */
+/** 发审批消息的一处：一个聊天窗口 */
 interface Place {
   /** 聊天窗口的地址：往这里发消息时按它找或建会话，引用按它认 */
   address: RoomAddress;
-  /**
-   * 此刻在这里接入的限定：私聊限定机器人账号，群窗口限定这个窗口此刻的根会话 id（那里的会话删掉、另建之后换成新的，之前的接入
-   * 不再在场时撤掉）
-   */
+  /** 此刻在这里接入的限定：这个窗口此刻的根会话 id（那里的会话删掉、另建之后换成新的，之前的接入不再在场时撤掉） */
   scope: AttendScope;
   /** 推到这里、还没结的审批：同一张在这里只发一条 */
   shown: Map<string, Shown>;
-  /** 这里的接入，按身份与接入时的限定：私聊只有 owner 的一份，群窗口每个（根会话，发言者）一份 */
+  /** 这里的接入，每个（根会话，发言者）一份 */
   attendees: Map<string, Attendee>;
 }
 
-function runChatApproval({
-  approvals,
-  events,
-  gateway,
-  hooks,
-  lifecycle,
-  logger,
-  authority,
-  sessionManager,
-  platform,
-}: Caps): void {
+function runChatApproval({ approvals, events, gateway, hooks, lifecycle, logger, sessionManager }: Caps): void {
   const { signal } = lifecycle.use;
   const surface = approvals.use.registerSurface('chat');
-  /** owner 的私聊，每个（身份，机器人账号）一处 */
-  const chats = new Map<string, Place>();
-  /** 群窗口，按聊天窗口的地址：那里的会话删掉、另建之后还是这一处 */
+  /** 聊天窗口，按地址：那里的会话删掉、另建之后还是这一处 */
   const windows = new Map<string, Place>();
   /** 审批消息的平台消息 id（按聊天窗口）→ 那张审批的 id */
   const quoted = createBoundedMap<string, string>({ max: MEMORY });
@@ -213,50 +182,14 @@ function runChatApproval({
     return source === undefined && userId ? { platform: from, userId } : undefined;
   }
 
-  const isOwner = (who: ApprovalIdentity) => authority.present && authority.use.isOwner(who.platform, who.userId);
-
   /**
-   * 她与这个机器人账号的私聊：会话表里机器人账号相同、按 oneToOneWith 是她自己与她的私聊的根会话。出生平台就是身份的平台，
-   * 出生平台的适配器（与会话管理建档时判一对一用的同一个）明确声明了这个窗口的类型为一对一（推断出的不算），对端就是她
-   * （实现端上报了机器人自己发的消息、机器人账号又登记成 owner 时，那个身份没有这样的私聊）。WebUI 与终端的会话没有出生平台，
-   * 找不到
-   */
-  function privateChatOf(owner: ApprovalIdentity, selfId: string | undefined): SessionInfo | undefined {
-    if (!sessionManager.present || !platform.present) return undefined;
-    const adapters = getPlatformAdapters(platform);
-    const declared = (root: SessionInfo) =>
-      adapters
-        .find(adapter => adapter.platform === root.originPlatform)
-        ?.sessionTypes?.find(type => type.name === root.originChat?.type)?.multiParty === false;
-    return sessionManager.use
-      .listSessions({ parentId: null })
-      .find(root => root.originChat?.selfId === selfId && oneToOneWith(root, owner, declared(root)));
-  }
-
-  /**
-   * 她与这个机器人账号的私聊这一处；她与这个账号还没有私聊时没有，等她来私聊。认得之后按这个聊天窗口记着：那里的会话删掉之后
-   * 照样往这里推、认引用，接入与推过的审批照留
-   */
-  function chatOf(owner: ApprovalIdentity, selfId: string | undefined): Place | undefined {
-    const key = `${whoKey(owner)}\n${selfId ?? ''}`;
-    const known = chats.get(key);
-    if (known) return known;
-    const address = roomAddressOf(privateChatOf(owner, selfId));
-    if (address === undefined) return undefined;
-    const chat = placeOf(address, { selfId });
-    chats.set(key, chat);
-    return chat;
-  }
-
-  /**
-   * 这条消息所在的群窗口这一处：会话是会话表里聊天窗口记成多方的根会话（只有 IM 房间的根会话记聊天窗口），消息从它的出生平台
-   * 来（从 WebUI 往群里插话的不是在群里说的）。不是在群窗口里说的没有。那里的会话删掉、另建之后还是这一处，接入的限定换成此刻的
-   * 根会话
+   * 这条消息所在的聊天窗口这一处：会话是 IM 房间的根会话（只有它们记聊天窗口，群与私聊一样），消息从它的出生平台来（从 WebUI
+   * 往群里插话的不是在窗口里说的）。不是在聊天窗口里说的没有。那里的会话删掉、另建之后还是这一处，接入的限定换成此刻的根会话
    */
   function windowOf({ sessionId, platform: from }: IncomingMessage): Place | undefined {
     const room = sessionManager.present ? sessionManager.use.getSession(sessionId) : undefined;
     const address = roomAddressOf(room);
-    if (!address || !room?.originChat?.multiParty || address.platform !== from) return undefined;
+    if (!address || address.platform !== from) return undefined;
     const key = roomKey(address);
     const known = windows.get(key);
     if (!known) {
@@ -266,28 +199,6 @@ function runChatApproval({
     }
     if (known.scope.window !== sessionId) known.scope = { window: sessionId };
     return known;
-  }
-
-  /** 他说这条消息时接入的各处：owner 与这个机器人账号的私聊（她在私聊与群里说的都算），与这条消息所在的群窗口 */
-  function placesOf(message: IncomingMessage, who: ApprovalIdentity): Place[] {
-    const chat = isOwner(who) ? chatOf(who, message.selfId) : undefined;
-    const room = windowOf(message);
-    return [...(chat ? [chat] : []), ...(room ? [room] : [])];
-  }
-
-  /**
-   * 卡上的来源：审批所在会话的根会话是群还是私聊（宿主写的固定字）与窗口 id，会话名只作附注（换行与制表符换成空格，群名
-   * 由群管理员控制，不能另起一行冒充来源或事实）；判不出窗口的写会话 id
-   */
-  function sourceOf(sessionId: string): TextRef {
-    const sm = sessionManager.present ? sessionManager.use : undefined;
-    const root = sm && rootSessionOf(sm.getSession(sessionId), id => sm.getSession(id));
-    const chatWindow = root?.originChat;
-    return t('source', {
-      kind: chatWindow ? (chatWindow.multiParty ? 'group' : 'private') : 'session',
-      id: sanitizeForCard(chatWindow?.targetId ?? sessionId),
-      name: root?.name === undefined ? '' : t('sourceName', { name: oneLine(root.name) }),
-    });
   }
 
   /** 发一句到这一处，本插件开始关之后不发、不再等回执（关闭时那一句直接用 post） */
@@ -322,15 +233,14 @@ function runChatApproval({
   }
 
   /**
-   * 推一张审批：发到这一处的聊天窗口（群窗口就是发起它的根会话所在的窗口，不按审批所在的会话找）。确定没送达时这里的人看不到它：
+   * 推一张审批：发到这一处的聊天窗口（发起它的根会话所在的窗口，不按审批所在的会话找）。确定没送达时这里的人看不到它：
    * 这张还在等就对拿着它的接入报这一张没送到，审批服务只把这一张对它们算没收到（推给它们的别的照旧），他们再说话时补推。结果未知的
    * 可能已经送达：不报、不补推，只是认不出引用它的回复。送达且平台给了消息 id 才认得出引用它的回复；不给时补一句这里无法应答。
    * 送达之前已经结了的只记下消息 id（引用它的回复回「已经处理过」）
    */
   async function push(place: Place, shown: Shown): Promise<void> {
     const { approval } = shown;
-    const source = place.scope.window === undefined ? sourceOf(approval.sessionId) : undefined;
-    const delivery = await send(place, requestText(approval, source, Date.now()));
+    const delivery = await send(place, requestText(approval, Date.now()));
     shown.sent = delivery.state;
     const waiting = place.shown.get(approval.id) === shown;
     if (delivery.state === 'failed' && waiting) {
@@ -346,7 +256,7 @@ function runChatApproval({
   /** 他在这一处此刻的限定下的接入，没有就建 */
   function attendeeOf(place: Place, who: ApprovalIdentity): Attendee {
     const { scope } = place;
-    const key = `${whoKey(who)}\n${scope.window ?? ''}`;
+    const key = `${whoKey(who)}\n${scope.window}`;
     const known = place.attendees.get(key);
     if (known) return known;
     const held = new Set<string>();
@@ -386,7 +296,7 @@ function runChatApproval({
    * 都没送到、最近又没说话时它已不在场），是撤了就收不到这些卡的结算，过期那一行发不出，这一处记着的卡也删不掉
    */
   function sweep(): void {
-    for (const place of [...chats.values(), ...windows.values()]) {
+    for (const place of windows.values()) {
       for (const [key, attendee] of place.attendees) {
         if (attendee.held.size > 0 || attendee.attendance.present()) continue;
         attendee.attendance.leave();
@@ -396,20 +306,21 @@ function runChatApproval({
   }
 
   /**
-   * 有人亲手说了话：先撤掉不在场的接入，再对他接入的各处上报在场（还没有接入就建）。聊天平台的会话在交出这条入站之前已由适配器
-   * 找或建，按会话记录就认得出它的窗口
+   * 有人亲手说了话：先撤掉不在场的接入，再对他在这个窗口的接入上报在场（还没有接入就建）。聊天平台的会话在交出这条入站之前已由
+   * 适配器找或建，按会话记录就认得出它的窗口
    */
   async function spoke(message: IncomingMessage): Promise<void> {
     const who = handOf(message);
     if (!who || signal.aborted) return;
     sweep();
-    for (const place of placesOf(message, who)) attendeeOf(place, who).attendance.presence(true);
+    const place = windowOf(message);
+    if (place) attendeeOf(place, who).attendance.presence(true);
   }
 
   // 关闭：截应答的中间件已经撤了，之后引用审批消息回的「同意」交给 agent 当成普通的话。送达过、还没结的卡在那一处各说一句
   // 这里不再受理（网关是必需的，它等本插件关完才关）
   lifecycle.use.onDispose(async () => {
-    const notices = [...chats.values(), ...windows.values()].flatMap(place =>
+    const notices = [...windows.values()].flatMap(place =>
       [...place.shown.values()]
         .filter(({ sent }) => sent === 'delivered')
         .map(({ approval }) => post(place, t('closed', { tool: sanitizeForCard(approval.tool) }))),
@@ -422,15 +333,13 @@ function runChatApproval({
     spoke(message).catch(err => logger.use.warn('聊天审批记在场出错:', err));
   });
 
-  // 应答：在私聊或群窗口里亲手发的、引用了那里的审批消息、正文是应答词的，在指令相位截下，不进指令解析、不交给 agent；别的
+  // 应答：在聊天窗口里亲手发的、引用了那里的审批消息、正文是应答词的，在指令相位截下，不进指令解析、不交给 agent；别的
   // （没引用审批消息的、引用了但不是应答词的）照常往下，是交给这一轮的普通消息。按发言者找他在这一处的接入应答，还没有就先建
   hooks.use.middleware(INBOUND_PHASE.COMMAND, async (data, next) => {
     const { message } = data;
     const { replyTo } = message;
     const who = replyTo && handOf(message);
-    // 这条消息所在的聊天窗口：会话是 IM 房间的根会话才有
-    const here = sessionManager.present ? roomAddressOf(sessionManager.use.getSession(message.sessionId)) : undefined;
-    const place = who && here && placesOf(message, who).find(p => roomKey(p.address) === roomKey(here));
+    const place = who && windowOf(message);
     const approvalId = replyTo && place && quoted.get(keyOf(place.address, replyTo.messageId));
     const answer = approvalId && answerOf(message.content);
     if (!who || !place || !approvalId || !answer) return next();
@@ -450,7 +359,7 @@ function runChatApproval({
       ...answer,
     });
     if (response.ok) return;
-    // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张等）照审批服务给的原因回
+    // 审批服务不认得的 id（服务重启过）同样是已经不在等的；其余（应答人不能批这一张、又不是撤自己这张等）照审批服务给的原因回
     const settled = response.refusal === 'approval-settled' || response.refusal === 'not-found';
     await send(place, settled ? t('alreadySettled') : t('answerRefused', { reason: response.message }));
   });

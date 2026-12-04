@@ -1,16 +1,14 @@
 // ════════════════════════════════════════════════════════════
-// 审批（契约见 @aalis/api-approval）：发起、在场、排队、频率上限、应答核验、结算、回给模型的话与审计。
+// 审批（契约见 @aalis/api-approval）：发起、在场、排队、应答核验、结算、回给模型的话与审计。
 //
-// 审批只有一种，发起方给出这一张谁能批（canAnswer）并标出只有 owner 能批的。人亲手发起的一轮（含它的续做与它派出的子任务，
-// 类别沿发起它的那一轮读，不论在哪个会话）、这一轮的授权身份能批才能产生审批，其余直接拒绝，不推给任何审批面。
+// 审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的要什么人批；能不能出卡由发起方判，这里只管在场与之后的事。
 // 推给谁、算谁在场、认谁的应答是一条规则：客户端的身份能批这一张，且它的接入覆盖这张审批：没限定的（WebUI、终端）全部覆盖；
-// 限定了群窗口的覆盖根会话是这个窗口的（连同它的子会话）、不是只有 owner 能批的；IM 私聊只覆盖只有 owner 能批的、这一轮的
-// 授权身份就是它、审批所在会话的根会话经这个机器人账号的。最近一次活动在 10 分钟内、或推给它的卡还没结的算在场；上报离开时推给
-// 它、还没结的卡对它算没收到，报某一张没送到时只这一张对它算没收到，变为在场时补推。发起时没人在场直接拒绝。同一会话的审批
-// 排队，一次只推出一张卡，等待从推出那一刻算起；频率上限按根会话连同它的子会话合计，只有 owner 能批的与别的审批各算各的。
-// 子会话里的审批对象带来源链（根会话以下的各级子会话）。等满 300 秒、覆盖它的在场客户端都离开且 30 秒内没有回来、回合结束或
-// 中止、服务停止时结算。
-// 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人能批这一张，内容哈希一致。
+// 限定了聊天窗口的覆盖根会话是这个窗口的（连同它的子会话）。最近一次活动在 10 分钟内、或推给它的卡还没结的算在场；上报离开时
+// 推给它、还没结的卡对它算没收到，报某一张没送到时只这一张对它算没收到，变为在场时补推。发起时没人在场直接拒绝。同一会话的
+// 审批排队，一次只推出一张卡，等待从推出那一刻算起；不设频率上限。子会话里的审批对象带来源链（根会话以下的各级子会话）。
+// 等满 60 秒、覆盖它的在场客户端都离开且 30 秒内没有回来、发起方撤卡、回合结束或中止、服务停止时结算。
+// 应答先答先得：已结算的一律回已结算；还在等的，id 由本服务签发、归这个接入覆盖（否则不认识），应答人能批这一张（这一轮的
+// 那个人拒绝自己这张除外，算撤卡），内容哈希一致。
 // 请求与决定成对追加到数据目录的 state/audit/approvals.jsonl，不进模型上下文；每个结算另记一行 info 日志（会话、工具、结局、原因）。
 // ════════════════════════════════════════════════════════════
 
@@ -45,7 +43,7 @@ import { resolveDisplay } from './display.js';
 import { t } from './texts.js';
 
 /** 推出之后等应答的时限 */
-const APPROVAL_WAIT_MS = 300_000;
+const APPROVAL_WAIT_MS = 60_000;
 /** 客户端最近一次活动在这段时间内算在场 */
 const PRESENCE_WINDOW_MS = 10 * 60_000;
 /**
@@ -53,9 +51,6 @@ const PRESENCE_WINDOW_MS = 10 * 60_000;
  * 桌面上切一下标签页，都会让连接挂起或页面转为不可见，回来时重连、重报在场，卡片照常等着。不延长总的等待时限
  */
 const ABSENCE_GRACE_MS = 30_000;
-/** 频率上限：同一会话树（根会话连同各级子会话）的同一种审批在 RATE_WINDOW_MS 内最多 RATE_LIMIT 张卡 */
-const RATE_WINDOW_MS = 10 * 60_000;
-const RATE_LIMIT = 10;
 /** 记住最近结算的这么多个 id：后到的应答回 approval-settled，更早的按不认识的 id 处理 */
 const SETTLED_MEMORY = 1000;
 
@@ -83,7 +78,7 @@ interface Attendee {
 interface Pending {
   id: string;
   req: ApprovalRequest;
-  /** 所在会话的根会话：限定了群窗口的接入按它的 id 认，限定了机器人账号的按它的机器人账号认，频率上限按它的 id 算 */
+  /** 所在会话的根会话：限定了聊天窗口的接入按它的 id 认 */
   root?: SessionRoot;
   signal?: AbortSignal;
   /** 发起的时刻，等待时长从这里算 */
@@ -102,10 +97,9 @@ interface Pending {
 /** 工具卡认审批用的几项：推出的审批对象，或发起时就结算、没有对象的请求 */
 type ApprovalRef = Pick<Approval, 'id' | 'sessionId' | 'turnId' | 'callId'>;
 
-/** 会话的根会话：id 与机器人账号（`originChat.selfId`）；会话在它以下时另带来源链（审批对象的 chain） */
+/** 会话的根会话的 id；会话在它以下时另带来源链（审批对象的 chain） */
 interface SessionRoot {
   id: string;
-  bot?: string;
   chain?: Approval['chain'];
 }
 
@@ -150,15 +144,11 @@ function hashOf(req: ApprovalRequest): string {
 
 // ───────── 回给模型的话 ─────────
 
-/** 各结算来源：被什么拦下、能不能再申请（拒绝另附说明）。不指名应答人，点到 owner 的只有不能产生审批的那句 */
+/** 各结算来源：被什么拦下、能不能再申请（拒绝另附说明）。不指名应答人 */
 const REASONS: Record<Exclude<ApprovalSource, 'answer'>, [reason: string, again: string]> = {
   absent: ['没人在场，没有人能批准', '有能批的人在场时可以再申请；不要换别的办法绕过，先说明需要批准什么'],
   timeout: [`等了 ${APPROVAL_WAIT_MS / 1000} 秒没有人应答`, '可以再申请；不要换别的办法绕过'],
-  ineligible: ['这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行', '不能；不要换别的办法绕过'],
-  'rate-limit': [
-    `这个会话树（根会话连同各级子会话）${RATE_WINDOW_MS / 60_000} 分钟内的同一种审批已达 ${RATE_LIMIT} 张的上限`,
-    '稍后可以；先停下来说明在做什么',
-  ],
+  'settings-changed': ['这个会话的档位或越界策略变了，这张卡已撤掉', '可以按新的设置再申请'],
   'turn-ended': ['发起它的回合已结束', '可以在新的一轮里再申请'],
   shutdown: ['审批服务已停止', '服务恢复后可以再申请'],
 };
@@ -180,8 +170,6 @@ export function createApprovals(deps: ApprovalDeps) {
   const surfaces = new Set<SurfaceRecord>();
   /** 每个会话的审批队列：队首推出了就有 approval，其余排着 */
   const queues = new Map<string, Pending[]>();
-  /** 每份频率额度（见 rateKey）最近排进队的时刻：发起时就结算的不算，排着没推出就结算的退还 */
-  const cards = new Map<string, number[]>();
   /** 最近结算的审批 id */
   const settledIds = createBoundedMap<string, true>({ max: SETTLED_MEMORY });
   /** 每个会话从什么时候起推出的审批没有覆盖它的在场客户端：这个会话的重连宽限从这一刻算 */
@@ -211,20 +199,11 @@ export function createApprovals(deps: ApprovalDeps) {
     }
   }
 
-  /**
-   * 接入覆盖这张：没限定的全部覆盖；限定了群窗口的覆盖这个窗口发起的、不是只有 owner 能批的（群窗口是公开的面）；IM 私聊只覆盖
-   * 只有 owner 能批的、这一轮的授权身份就是它、所在会话的根会话经这个机器人账号的
-   */
-  const covers = ({ who, scope }: Attendee, { req, root }: Pending) => {
-    if (scope === undefined) return true;
-    if (scope.window !== undefined) return !req.ownerOnly && root?.id === scope.window;
-    return (
-      req.ownerOnly &&
-      req.origin.actor.platform === who.platform &&
-      req.origin.actor.userId === who.userId &&
-      root?.bot === scope.selfId
-    );
-  };
+  /** 接入覆盖这张：没限定的全部覆盖；限定了聊天窗口的覆盖根会话是这个窗口的 */
+  const covers = ({ scope }: Attendee, { root }: Pending) => scope === undefined || root?.id === scope.window;
+  /** 这一轮的那个人（授权身份；几个人的一轮账号为空串，没有这样的接入）：可以拒绝自己这张，算撤卡 */
+  const initiates = ({ who }: Attendee, { req }: Pending) =>
+    req.origin.actor.platform === who.platform && req.origin.actor.userId === who.userId;
   /**
    * 推给谁、算谁在场、认谁的应答都看这一条：接入覆盖这张，且客户端的身份能批（不能批的，推给它、算它在场都只会让审批空等）。
    * canAnswer 是发起方交来的回调，取消信号的 abort 监听与定时器回调里也会经这里调到它，那里抛出去就是未捕获异常：
@@ -322,16 +301,11 @@ export function createApprovals(deps: ApprovalDeps) {
           tell('结算', () => attendee.sink.settled(approval.id, settlement));
       }
       void deps.events.emit('approval:settled', approval);
-    } else if (index >= 0) {
-      // 排进过队、没推出就结算了：退还它占的频率额度
-      const times = cards.get(rateKey(pending)) ?? [];
-      const at = times.indexOf(pending.at);
-      if (at >= 0) times.splice(at, 1);
     }
-    // 没推出就结算的（发起时没人在场、发起者不能产生审批等）工具卡同样带上结算：历史里显示真实的结局，不是「失败」
+    // 没推出就结算的（发起时没人在场等）工具卡同样带上结算：历史里显示真实的结局，不是「失败」
     const { turnId, callId, tool } = pending.req;
     tell('结算', () => deps.changed({ id: pending.id, sessionId, turnId, callId }, settlement));
-    // 每个结算一行 info，被拒的自主回合、超出频率上限的请求都在里面，运行状况的日志按提供审批服务的实例筛出它们
+    // 每个结算一行 info，发起时没人在场的请求也在里面，运行状况的日志按提供审批服务的实例筛出它们
     const reason = source === 'answer' ? '有人应答' : REASONS[source][0];
     deps.logger.info(`审批结算：会话 ${sessionId}，工具 ${tool}，${OUTCOMES[state]}（${reason}）`);
     audit({
@@ -361,10 +335,11 @@ export function createApprovals(deps: ApprovalDeps) {
     recheck();
   }
 
-  /** 队首推给覆盖它的在场客户端；排队期间回合中止了的、已经没有这样的客户端又不在这个会话的宽限内的，直接结算 */
+  /** 队首推给覆盖它的在场客户端；排队期间发起方不要了的、已经没有这样的客户端又不在这个会话的宽限内的，直接结算 */
   function show(pending: Pending): void {
-    if (pending.signal?.aborted) {
-      settle(pending, 'cancelled', 'turn-ended');
+    const withdrawn = withdrawnBy(pending);
+    if (withdrawn) {
+      settle(pending, 'cancelled', withdrawn);
       return;
     }
     const now = Date.now();
@@ -383,6 +358,8 @@ export function createApprovals(deps: ApprovalDeps) {
       target: 'tool',
       tool: req.tool,
       facts: pending.facts,
+      approver: req.approver,
+      reason: req.reason,
       options: ['approve', 'deny'],
       contentHash: pending.contentHash,
       expiresAt: now + APPROVAL_WAIT_MS,
@@ -397,22 +374,19 @@ export function createApprovals(deps: ApprovalDeps) {
     recheck();
   }
 
-  /**
-   * 频率额度记在哪：所在会话的根会话（根会话不在会话表里时退回会话自己），只有 owner 能批的与别的审批各一份：群里别的审批用满
-   * 了，owner 在这里要她确认的照常推出
-   */
-  const rateKey = ({ root, req }: Pending) => `${req.ownerOnly ? 'owner' : 'other'}:${root?.id ?? req.sessionId}`;
-  const recentCards = (key: string, at: number) => (cards.get(key) ?? []).filter(t => at - t < RATE_WINDOW_MS);
+  /** 发起方不要这张了：回合已中止，或已撤卡 */
+  function withdrawnBy({ signal, req }: Pending): 'turn-ended' | 'settings-changed' | undefined {
+    if (signal?.aborted) return 'turn-ended';
+    if (req.stale?.aborted) return 'settings-changed';
+    return undefined;
+  }
 
-  /** 发起时就结算的：服务已停、回合已中止、发起者不能产生审批、没人在场、超过频率上限 */
+  /** 发起时就结算的：服务已停、发起方不要了、没人在场 */
   function refusalOf(pending: Pending): [SettledState, ApprovalSource] | undefined {
-    const { req, signal, at } = pending;
-    const { origin } = req;
     if (closed) return ['cancelled', 'shutdown'];
-    if (signal?.aborted) return ['cancelled', 'turn-ended'];
-    if (origin.kind !== 'hand' || !req.canAnswer(origin.actor)) return ['denied', 'ineligible'];
-    if (present(at, pending).length === 0) return ['expired', 'absent'];
-    if (recentCards(rateKey(pending), at).length >= RATE_LIMIT) return ['denied', 'rate-limit'];
+    const withdrawn = withdrawnBy(pending);
+    if (withdrawn) return ['cancelled', withdrawn];
+    if (present(pending.at, pending).length === 0) return ['expired', 'absent'];
     return undefined;
   }
 
@@ -430,7 +404,7 @@ export function createApprovals(deps: ApprovalDeps) {
         resolve,
         delivered: new Set(),
       };
-      const { sessionId, turnId, callId, origin, tool, rule } = req;
+      const { sessionId, turnId, callId, origin, tool, rule, approver, reason, stale } = req;
       audit({
         type: 'request',
         id: pending.id,
@@ -444,20 +418,22 @@ export function createApprovals(deps: ApprovalDeps) {
         facts: pending.facts,
         contentHash: pending.contentHash,
         rule,
+        approver,
+        reason,
       });
       const refusal = refusalOf(pending);
       if (refusal) {
         settle(pending, ...refusal);
         return;
       }
-      const key = rateKey(pending);
-      cards.set(key, [...recentCards(key, at), at]);
-
-      if (signal) {
-        const onAbort = () => settle(pending, 'cancelled', 'turn-ended');
-        signal.addEventListener('abort', onAbort, { once: true });
-        pending.offAbort = () => signal.removeEventListener('abort', onAbort);
-      }
+      const onAbort = () => settle(pending, 'cancelled', 'turn-ended');
+      const onStale = () => settle(pending, 'cancelled', 'settings-changed');
+      signal?.addEventListener('abort', onAbort, { once: true });
+      stale?.addEventListener('abort', onStale, { once: true });
+      pending.offAbort = () => {
+        signal?.removeEventListener('abort', onAbort);
+        stale?.removeEventListener('abort', onStale);
+      };
       const queue = queues.get(sessionId) ?? [];
       queues.set(sessionId, queue);
       queue.push(pending);
@@ -493,7 +469,8 @@ export function createApprovals(deps: ApprovalDeps) {
             ? refuse('approval-settled', t('approvalSettled'))
             : refuse('not-found', t('noSuchApproval', { id: answer.approvalId }));
         }
-        if (!pending.req.canAnswer(attendee.who)) return refuse('forbidden', t('responderCannotAnswer'));
+        const withdraws = answer.decision === 'deny' && initiates(attendee, pending);
+        if (!withdraws && !pending.req.canAnswer(attendee.who)) return refuse('forbidden', t('responderCannotAnswer'));
         if (answer.contentHash !== pending.approval.contentHash)
           return refuse('hash-mismatch', t('contentHashMismatch'));
         settle(pending, answer.decision === 'approve' ? 'approved' : 'denied', 'answer', {

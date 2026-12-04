@@ -99,7 +99,13 @@ export default defineLocale<Source>()({
     'Operation cancelled: {capability} needs confirmation from the sender in person, but this command was not typed by a person, so it cannot be confirmed',
   intentDeclined: 'Operation cancelled: {capability} was not confirmed by the sender',
   approvalsAbsent:
-    'Operation cancelled: {capability} needs approval, but the approval service is absent (provided by @aalis/plugin-session-server)',
+    '{need}; the approval service is absent (provided by @aalis/plugin-session-server), so no approval card can be raised',
+  needsConfirm: '{capability} needs the owner to confirm',
+  noCardAutonomous: '{need}; this turn was not started by a person, so no approval card can be raised',
+  noCardSeveral: '{need}; this turn has messages from several people, so no owner confirmation card can be raised',
+  noCardBoundary: '{need}; this session refuses everything that would need approval',
+  noCardReason:
+    '{need}; the call must state a reason before an approval card can be raised. Call again like this (reason says why): {example}',
   operationsDescription:
     "The threshold of each command, tool and setting, and whether it needs confirmation. Defaults follow the plugin's declaration (undeclared ones are level 2 and need confirmation), and settings follow the threshold their field declares. Only a few kinds of tools that touch this computer or take from other sessions have an in-scope threshold, used when the action is within scope; otherwise the normal threshold applies. Lowering the normal threshold of a tool that touches this computer lets anyone at that level have her read and write files and run commands outside the scope; a session in the full access tier no longer asks for confirmation, so when others are in it only the thresholds stop them. Confirmation applies to everyone in every session. Which layer a setting is written to has its own fixed threshold, not adjusted here.",
   operationsEmpty: 'No commands, tools or settings are registered',
@@ -123,7 +129,7 @@ export default defineLocale<Source>()({
   groupsCleared: 'Cleared the permission groups of {target}',
   groupsTab: 'Permission groups',
   groupsTable:
-    "Groups only grant: an operation above a member's level is allowed when an entry in one of their groups covers it; hard denials and bans still refuse first. Groups do not open tool group gates, and tools that need confirmation stay unavailable to members who are not owners. Members can use local reads and execution that need no confirmation (such as file_read and run_python) in tool groups the session has enabled. Wildcards and tool-group: also cover tools registered later.",
+    "Groups only grant: an operation above a member's level is allowed when an entry in one of their groups covers it; hard denials and bans still refuse first. Groups do not open tool group gates, and tools that need confirmation still need the owner's approval. Members can use local reads and execution that need no confirmation (such as file_read and run_python) in tool groups the session has enabled. Wildcards and tool-group: also cover tools registered later.",
   groupsEmpty: 'No permission groups yet',
   groupName: 'Group name',
   groupGrants: 'Grant entries',

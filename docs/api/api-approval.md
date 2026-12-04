@@ -6,48 +6,38 @@
 
 ## 概述
 
-模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给在场的审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`），另标出只有 owner 能批的那种（`ownerOnly`，要 owner 确认的）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`，不含实现。
+模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给在场的审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`，不含实现。
 
 三类使用方：
 
 - **发起方**（执行守卫）：`request(req, signal)` 发起一个审批并等它结算。拒绝时结局里带着回给模型的话。
-- **审批面**（WebUI、终端、owner 与她的 IM 私聊、群窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端（WebUI 的一条连接、终端、owner 的一个 IM 身份经一个机器人账号、群窗口里的一个人）`attend` 一次，在场上报与应答都经它。审计里的审批面取登记身份（审批面名与登记它的插件实例），不取调用方自报。IM 私聊与群窗口这两种接入由 [plugin-chat-approval](../plugins/plugin-chat-approval.md) 登记（审批面 `chat`）。
+- **审批面**（WebUI、终端、聊天窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端（WebUI 的一条连接、终端、聊天窗口里的一个人）`attend` 一次，在场上报与应答都经它。审计里的审批面取登记身份（审批面名与登记它的插件实例），不取调用方自报。聊天窗口的接入由 [plugin-chat-approval](../plugins/plugin-chat-approval.md) 登记（审批面 `chat`）。
 - **展示方**：`list()` 列出推出、还没结的审批；`approval:created`、`approval:settled` 事件。
 
 目前审批的目标只有工具调用。
 
-## 谁能产生审批
+## 出不出卡由发起方判
 
-请求带发起回合的类别（`origin.kind`）、这一轮的授权身份（`origin.actor`，见 [api-authority](./api-authority.md) 的 `originTurnOf`）与这一张谁能批（`canAnswer`）。类别由发起方按这一轮从哪里来算出，不看会话类型与受众，也不按授权身份算：owner 建的定时任务会把创建者回填成授权身份，按授权身份算它就成了 owner 亲手。第一方的发起方是 plugin-authority 的执行守卫，判据见 [plugin-authority](../plugins/plugin-authority.md) 的「发起回合的类别」。
-
-| `kind` | 回合 | 处理 |
-|---|---|---|
-| `hand` | 人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话），不论在哪个会话、是谁，以及它的续做与派出的子任务 | 这一轮的授权身份能批时能产生审批，否则直接拒绝 |
-| `autonomous` | 定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，以及不在入站回合里的调用（含编排的工具节点、mcp-server 派出的子任务） | 直接拒绝 |
-
-能不能产生审批由审批服务按类别与这一轮的授权身份判：`hand` 且授权身份能批（`canAnswer(origin.actor)`），不论在哪个会话。只有 owner 能批的，这一条就是「人亲手且授权身份是 owner」。直接拒绝的请求不推给任何审批面，照样记审计。
+审批服务不判这一轮能不能出卡：发起了就排队、推出。第一方的发起方是 plugin-authority 的执行守卫，它按这一轮从哪里来、会话的档位与越界策略、调用里写没写原因判过才发起，判据见 [plugin-authority](../plugins/plugin-authority.md)。卡上的「谁要的」是请求的 `origin.actor`：这一轮的授权身份（见 [api-authority](./api-authority.md) 的 `originTurnOf`），几个人的话同在的一轮是无主体（账号为空串）。
 
 ## 流程
 
-1. **发起**：`request(req, signal)`。`signal` 是发起方的中止信号（回合中止、工具撤回登记等）。
+1. **发起**：`request(req, signal)`。`signal` 是发起方的中止信号（回合中止、工具撤回登记等）；请求上的 `stale` 是发起方撤卡的信号（如这个会话的档位或越界策略变了）。
 2. **在场**：推给谁、算谁在场、认谁的应答是一条规则：客户端的身份能批这一张（`canAnswer`；不能批的，推给它只会让审批空等），且它的接入覆盖这张审批（见「审批面」的限定）。客户端上报活动，最近一次活动在时限内的算在场，推给它、还没结的审批也让它一直算在场。发起时没有覆盖它的在场客户端，直接按拒绝结算，发起方立即拿到原因。
-3. **排队**：同一会话的审批串行，一次只推出一张卡，不同会话之间并行（子会话与它的父会话各排各的）；等待从卡推出那一刻算起，到期时刻是这张审批自己的事实，记在审批对象的 `expiresAt` 上。同一根会话连同它的子会话一段时间内推出的卡有上限，超出的直接拒绝并说明原因。
+3. **排队**：同一会话的审批串行，一次只推出一张卡，不同会话之间并行（子会话与它的父会话各排各的）；等待从卡推出那一刻算起，到期时刻是这张审批自己的事实，记在审批对象的 `expiresAt` 上。
 4. **推送**：推出时推给覆盖它的在场客户端；不在场的客户端变为在场时补推它覆盖的、还没结的。客户端上报离开时，推给它、还没结的对它算没收到；报某一张没送到时只这一张对它算没收到；之后变为在场时同一张再推一次（按 id 收即不重复）。不能批的客户端收不到推送，限定了的客户端收不到它不覆盖的审批。
-5. **应答**：先答先得。已经结算的一律回 `approval-settled`，不论客户端覆盖不覆盖它；还在等的，`approvalId` 要是本服务签发的、归这个客户端覆盖（否则回 `not-found`），应答人要能批这一张（否则回 `forbidden`），`contentHash` 要一致。
-6. **结算**：能批的人批准或拒绝，结算记下应答人（`by`）；等满时限按拒绝结算；等待中覆盖它的在场客户端都断开、上报离开或报这一张没送到时先等一段重连宽限，宽限内有客户端恢复在场就照常等，没有就按拒绝结算（宽限不延长总的等待时限）；发起回合结束或中止、审批服务停止时按 cancelled 结算。结算推给拿到过这条请求的客户端，带上怎样结算的（`ApprovalSettlement`）。
+5. **应答**：先答先得。已经结算的一律回 `approval-settled`，不论客户端覆盖不覆盖它；还在等的，`approvalId` 要是本服务签发的、归这个客户端覆盖（否则回 `not-found`），应答人要能批这一张（否则回 `forbidden`），`contentHash` 要一致。这一轮的那个人（`origin.actor`）应答拒绝是撤掉自己这张，不要求他能批。
+6. **结算**：能批的人批准或拒绝、这一轮的那个人撤掉自己这张，结算记下应答人（`by`）；等满时限按拒绝结算；等待中覆盖它的在场客户端都断开、上报离开或报这一张没送到时先等一段重连宽限，宽限内有客户端恢复在场就照常等，没有就按拒绝结算（宽限不延长总的等待时限）；发起方撤卡、发起回合结束或中止、审批服务停止时按 cancelled 结算。结算推给拿到过这条请求的客户端，带上怎样结算的（`ApprovalSettlement`）。
 7. **回给模型**：批准只放行这一次，第一方的执行守卫照这一轮的授权身份执行，不换成批的人。拒绝时结局里的 `message` 写明被什么拦下、能不能再申请，不论在哪个会话发起都是这个格式，不指名应答人。
 8. **审计**：请求与决定成对记下，不进模型上下文。
 
-时限、在场的判据、重连宽限、频率上限与审计的落点由实现定，默认实现的取值见 [plugin-session-server](../plugins/plugin-session-server.md#审批)。
+时限、在场的判据、重连宽限与审计的落点由实现定，默认实现的取值见 [plugin-session-server](../plugins/plugin-session-server.md#审批)。
 
 ## 类型
 
 ```ts
-type OriginKind = 'hand' | 'autonomous';
-
 interface ApprovalOrigin {
-  kind: OriginKind;
-  actor: { platform: string; userId: string }; // 这一轮的授权身份
+  actor: { platform: string; userId: string }; // 这一轮的授权身份：卡上的「谁要的」，也是可以撤掉这张卡的人
 }
 
 interface ApprovalRequest {
@@ -58,8 +48,10 @@ interface ApprovalRequest {
   tool: string;
   args: Record<string, unknown>;
   rule: string;               // 命中的规则，记进审计
-  canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方给（要 owner 确认的是 owner）
-  ownerOnly: boolean;         // 只有 owner 能批的那种：只给接入的覆盖用
+  approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner
+  reason: string;             // 调用里写的原因
+  canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方按 approver 给
+  stale?: AbortSignal;        // 发起方撤卡：断开时没结的这张按 cancelled 结算
 }
 
 interface Approval {
@@ -71,6 +63,8 @@ interface Approval {
   target: 'tool';
   tool: string;
   facts: ApprovalFacts;
+  approver: number | 'owner';
+  reason: string;
   options: Array<'approve' | 'deny'>;
   contentHash: string;        // 会话、回合、调用、工具与参数的哈希，应答时原样带回
   expiresAt: number;          // 到期的时刻（毫秒时间戳），审批服务推出时按它的等待时限填
@@ -93,13 +87,13 @@ type ApprovalOutcome =
   | { approvalId: string; approved: false; source: ApprovalSource; message: string };
 ```
 
-`canAnswer` 与 `ownerOnly` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，也不判能不能发在有别人的窗口里。
+`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批。
 
-`chain` 是来源链：审批所在会话不是根会话时（子任务的子会话、WebUI 里建的子会话），从根会话往下到它的各级子会话，按层级先后，不含根会话，每级是会话 id 与标题（没有标题时是会话名，子任务没取名的是默认名「子任务 <建档时间>」，是文字对象）。所在会话就是根会话时没有。审批服务推出时按会话树填，审批面据它写是哪个子任务；根会话不在里面，各面另有写它的地方（私聊卡的来源一行、WebUI 的页头、终端卡头的会话 id）。
+`chain` 是来源链：审批所在会话不是根会话时（子任务的子会话、WebUI 里建的子会话），从根会话往下到它的各级子会话，按层级先后，不含根会话，每级是会话 id 与标题（没有标题时是会话名，子任务没取名的是默认名「子任务 <建档时间>」，是文字对象）。所在会话就是根会话时没有。审批服务推出时按会话树填，审批面据它写是哪个子任务；根会话不在里面，各面另有写它的地方（聊天窗口的卡就发在根会话所在的窗口里，WebUI 的页头，终端卡头的会话 id）。
 
-`state` 的结局：批准为 `approved`；拒绝，或发起不被允许（类别、这一轮的授权身份不能批、频率上限）为 `denied`；没人应答（不在场、等满时限）为 `expired`；回合结束或中止、服务停止为 `cancelled`。
+`state` 的结局：批准为 `approved`；拒绝（含这一轮的那个人撤掉自己这张）为 `denied`；没人应答（不在场、等满时限）为 `expired`；发起方撤卡、回合结束或中止、服务停止为 `cancelled`。
 
-`ApprovalSource` 是结算从哪里来：`answer`（有人应答）、`absent`（发起时没人在场，或等待中在场的都离开、宽限内没有回来）、`timeout`、`ineligible`、`rate-limit`、`turn-ended`、`shutdown`。
+`ApprovalSource` 是结算从哪里来：`answer`（有人应答）、`absent`（发起时没人在场，或等待中在场的都离开、宽限内没有回来）、`timeout`、`settings-changed`（发起方撤卡，如这个会话的档位或越界策略变了）、`turn-ended`、`shutdown`。
 
 ### 事实
 
@@ -125,8 +119,7 @@ interface ApprovalSurface {
 }
 
 interface AttendScope {
-  selfId?: string;            // IM 私聊：机器人账号
-  window?: string;            // 群窗口：根会话 id（连同它下面的子会话；根会话已经定了机器人账号，不再给 selfId）
+  window: string;             // 聊天窗口：根会话 id（连同它下面的子会话）
 }
 
 interface ApprovalSink {
@@ -145,11 +138,11 @@ interface ApprovalAttendance {
 
 - `registerSurface(name)` 经绑定门面登记：同一激活同名再登记替换旧的，提供者换人自动重挂，随激活撤回。审计记的审批面是登记名加登记它的插件实例。
 - `attend(who, sink, scope?)`：接入一个客户端，`who` 是它经认证得出的身份，应答人就是它。审批推送与结算推送经 `sink` 到达。一张审批只推给能批它、且接入覆盖它的客户端，只因这样的审批算在场；覆盖了却不能批的应答回 `forbidden`。
-- 接入的覆盖按限定：不给 `scope` 的覆盖全部，只给 owner 的面（WebUI 的连接、终端）：别的身份不限定地接入，会收到各会话里它能批的审批、看到别的会话的工具与参数，所以别人的接入一律给 `window`。给了 `window` 的（群窗口每个窗口与发言者接入一份）覆盖这个窗口发起的（所在会话的根会话就是这个窗口，连同它下面的子会话）、不是只有 owner 能批的审批：群窗口是公开的面，不发只有 owner 能批的，owner 自己在这个窗口的接入也一样。只给 `selfId` 的（IM 私聊每个身份与机器人账号接入一份）只覆盖只有 owner 能批的、这一轮的授权身份就是 `who`、且所在会话的根会话的机器人账号（`originChat.selfId`）等于 `selfId` 的审批，两边都没有账号算相同：不是只有 owner 能批的不推到私聊，发在这一轮所在的聊天里。限定了的接入只因它覆盖的审批算在场、只收和只能应答它们。
+- 接入的覆盖按限定：不给 `scope` 的覆盖全部，只给 owner 的面（WebUI 的连接、终端）：别的身份不限定地接入，会收到各会话里它能批的审批、看到别的会话的工具与参数，所以别人的接入一律给 `window`。给了 `window` 的（聊天窗口每个窗口与发言者接入一份，群与私聊一样）覆盖这个窗口发起的审批（所在会话的根会话就是这个窗口，连同它下面的子会话），不论要什么人批；别的窗口发起的不转过来。限定了的接入只因它覆盖的审批算在场、只收和只能应答它们。
 - `presence(true)` 表示刚有活动（WebUI 另要页面可见），`presence(false)` 表示离开、即刻不在场，推给它、还没结的审批对它算没收到，变为在场时补推。推给它、还没结的审批让它一直算在场，不随最近一次活动满时限失效。从没上报过的客户端不算在场。
 - `undelivered(approvalId)` 表示推给它的这一张没送到它那里（如 IM 里这条消息发不出去）：只这一张对它算没收到，它不因这一张算在场，变为在场时补推；推给它的别的审批照旧。不是推给它、还没结的不起作用。
 - `present()` 回它此刻还算不算在场（同上一条规则，由审批服务判，审批服务不在时为假）：审批面据它撤掉不在场的接入，不自己另记时限（聊天审批就是这样）。撤掉（`leave()`）的接入收不到推给过它、还没结的审批的结算，还要等结算的先别撤。
-- `respond(answer)` 回 `{ ok: true }` 或 `{ ok: false, refusal, message }`，`refusal` 取 `forbidden`（应答人不能批这一张）、`not-found`（不是本服务签发的 id，或还在等的审批不归这个接入覆盖）、`approval-settled`（已经结算，不论接入覆盖不覆盖它）、`hash-mismatch`、`unavailable`（审批服务不在）。被拒时的 `message` 是给应答人看的原因，可以是文字对象（`string | TextRef`）。
+- `respond(answer)` 回 `{ ok: true }` 或 `{ ok: false, refusal, message }`，`refusal` 取 `forbidden`（应答人不能批这一张，也不是撤自己这张的那个人）、`not-found`（不是本服务签发的 id，或还在等的审批不归这个接入覆盖）、`approval-settled`（已经结算，不论接入覆盖不覆盖它）、`hash-mismatch`、`unavailable`（审批服务不在）。被拒时的 `message` 是给应答人看的原因，可以是文字对象（`string | TextRef`）。
 - 审批服务不在场时，接入的客户端照样拿到句柄：在场上报不生效，`present()` 为假，应答回 `unavailable`。服务上线或换了提供者之后，下一次上报或应答时在新的登记上重新接入。
 - 登记撤回（登记它的插件停用）时，它的客户端都不再算在场。
 
@@ -207,12 +200,13 @@ const outcome = await service.request(
     sessionId,
     turnId,
     callId,
-    origin: { kind: 'hand', actor }, // actor：这一轮的授权身份
+    origin: { actor }, // actor：这一轮的授权身份
     tool: name,
     args,
     rule: `${capability} 声明需确认`,
-    canAnswer: who => authority.isOwner(who.platform, who.userId), // 要 owner 确认的：只有 owner 能批
-    ownerOnly: true,
+    approver: 'owner', // 要 owner 确认的：只有 owner 能批
+    reason, // 调用里写的原因
+    canAnswer: who => authority.isOwner(who.platform, who.userId),
   },
   signal,
 );

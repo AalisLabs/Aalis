@@ -50,6 +50,7 @@ function slowTool(runs: Run[], name: string, spec: Spec = {}): Omit<RegisteredTo
         parameters: { type: 'object', properties: { text: { type: 'string' } }, additionalProperties: false },
       },
     },
+    policy: { level: 0, confirm: false },
     background: {},
     ...rest,
     handler: (args, ctx) =>
@@ -94,7 +95,12 @@ function world(opts: WorldOptions = {}) {
     signal: lifecycle.signal,
     gateway: { present: !opts.withoutGateway },
   });
-  const registry = new ToolRegistry(logger, tasks, () => []);
+  const registry = new ToolRegistry(
+    logger,
+    tasks,
+    () => [],
+    () => ({ clear() {} }),
+  );
   const guarded: ExecutionGuardContext[] = [];
   registry.setExecutionGuard(async ctx => {
     guarded.push(ctx);

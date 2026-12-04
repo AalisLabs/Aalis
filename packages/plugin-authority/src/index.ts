@@ -5,6 +5,7 @@ import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { type HostConfig, hostConfig } from '@aalis/api-host-config';
+import { confirmsIn, reach } from '@aalis/api-reach';
 import { sessionFields } from '@aalis/api-session-settings';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools as toolsService } from '@aalis/api-tools';
@@ -24,7 +25,7 @@ import { t } from './texts.js';
 // 只会让依赖图上挂一条永远解析不到提供者的告警。等级表（users.json）经 storage 读写，
 // storage 必需的缘由见下面读等级表与落盘两处。
 // 被守卫、被管理的那几项（commands / tools / webui）缺席时只是少一条接线，不该拦住权限服务本身上线。
-// approvals 缺席时需要确认的工具调用一律拒绝。权限页的两个可选项来源经贡献点交付，缺席时页上的多选没有选项。
+// approvals 缺席时要人批的工具调用一律拒绝；触及缺席时档位按不是全权（确认照问）、越界策略按问。权限页的两个可选项来源经贡献点交付，缺席时页上的多选没有选项。
 // 「操作门槛」里的设置项来自会话设置的只读列举，会话设置缺席时这一类为空。
 const uses = {
   provide,
@@ -37,6 +38,7 @@ const uses = {
   tools: optional(toolsService),
   storage: storageService,
   approvals: optional(approvals),
+  reach: optional(reach),
   sessionFields: optional(sessionFields),
   contributions: optional(contributionsService),
 };
@@ -118,45 +120,94 @@ async function run(caps: Caps): Promise<void> {
   } while (loaded !== loading);
   caps.provide.use(authorityService, manager);
 
-  // ===== 执行守卫：两轴正交闸 —— 轴 A 授权（authorize）+ 轴 B 确认（confirm，owner 也受它约束）=====
-  // 只判这一轮的授权身份（守卫上下文的 actor）：过不了即拒，回它自己的原因。工具执行中经 approveFor 交来的取用判定代替等级裁决
+  // ===== 执行守卫：硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
+  // 只判这一轮的授权身份（守卫上下文的 actor）。工具执行中经 approveFor 交来的取用判定代替等级裁决
   const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
+  /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
+  const boundaryOf = ({ sessionId, platform }: ExecutionGuardContext) =>
+    caps.reach.present ? caps.reach.use.boundaryOf(sessionId, platform) : undefined;
   const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
     // 取用判定不再判确认：确认在这次调用开始时已经判过
     if (g.check) return g.check(g.actor);
     const capability = `${g.type}:${g.name}`;
-    // ── 轴 A · 授权：等级与权限组裁决——系统源也评估，防绕过提权。不看物理发言者。判定还没接到守卫：一律按普通门槛
-    const denied = manager.authorize(g.actor, { capability, level: g.policy.level, toolGroups: g.toolGroups });
-    if (denied) return { ok: false, reason: denied };
+    // 生效声明：插件的声明叠上 owner 的覆盖。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者
+    const policy = manager.policyOf(capability, g.policy);
+    const access = manager.access(g.actor, capability, policy.level, g.toolGroups);
+    if (access && 'refused' in access) return { ok: false, reason: access.refused };
+    // 要 owner 确认：声明了确认、档位不是全权（owner 也受它约束，防注入借权）；没人可问的受信来源（skipConfirm）只在授权身份是
+    // owner 时免
+    const boundary = boundaryOf(g);
+    const confirm =
+      policy.confirm && (boundary === undefined || confirmsIn(boundary.tier)) && !(g.skipConfirm && isOwner(g.actor));
+    if (!access && !confirm) return { ok: true };
 
-    // ── 轴 B · 确认：操作要确认（声明的，owner 改过的按改过的）时 owner 也受它约束（防注入借权）。没人可问的受信来源（skipConfirm）
-    // 只在授权身份是 owner 时免
-    if (!manager.policyOf(capability, g.policy).confirm || (g.skipConfirm && isOwner(g.actor))) return { ok: true };
-
-    // 指令由人亲手输入：确认的是发出者本人的意图，由指令服务当面问；问不到（注入的指令）就拒
+    // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒
     if (g.type === 'command') {
+      if (access) return { ok: false, reason: access.below };
       if (!g.confirmIntent) return { ok: false, reason: t('intentUnreachable', { capability }) };
       return (await g.confirmIntent()) ? { ok: true } : { ok: false, reason: t('intentDeclined', { capability }) };
     }
 
-    // 工具由模型调用：确认是一张只有 owner 能批的审批。哪些回合能产生审批由审批服务按发起类别与这一轮的授权身份裁决，不能的立即
-    // 拒绝、不推给任何面
-    if (!caps.approvals.present) return { ok: false, reason: t('approvalsAbsent', { capability }) };
-    const outcome = await caps.approvals.use.request(
-      {
-        sessionId: g.sessionId,
-        turnId: g.turnId,
-        callId: g.callId,
-        origin: { kind: manager.originOf(g), actor: g.actor },
-        tool: g.name,
-        args: g.args ?? {},
-        rule: g.policy.confirm ? `${capability} 声明要确认` : `authorityOverrides 把 ${capability} 设为要确认`,
-        canAnswer: isOwner,
-        ownerOnly: true,
+    // 工具由模型调用：要人批。要 owner 确认的只有 owner 能批，否则够门槛的人能批（批的那一刻按等级算）
+    const approver: Threshold = confirm ? 'owner' : policy.level;
+    const need = access && !confirm ? access.below : t('needsConfirm', { capability });
+    const refuse = (key: 'noCardAutonomous' | 'noCardSeveral' | 'noCardBoundary' | 'approvalsAbsent'): Verdict => ({
+      ok: false,
+      reason: t(key, { need }),
+    });
+    if (manager.originOf(g) !== 'hand') return refuse('noCardAutonomous');
+    if (confirm && g.actor.userId === '') return refuse('noCardSeveral');
+    if (boundary?.onBoundary === 'deny') return refuse('noCardBoundary');
+    if (!caps.approvals.present) return refuse('approvalsAbsent');
+    if (!g.reason) {
+      const example = JSON.stringify({ ...g.args, _approval: { reason: '…' } });
+      return { ok: false, reason: t('noCardReason', { need, example }) };
+    }
+    const stale = staleWatch(g, boundary);
+    try {
+      const outcome = await caps.approvals.use.request(
+        {
+          sessionId: g.sessionId,
+          turnId: g.turnId,
+          callId: g.callId,
+          origin: { actor: g.actor },
+          tool: g.name,
+          args: g.args ?? {},
+          rule: !confirm
+            ? `${capability} 的门槛是 ${policy.level}`
+            : g.policy.confirm
+              ? `${capability} 声明要确认`
+              : `authorityOverrides 把 ${capability} 设为要确认`,
+          approver,
+          reason: g.reason,
+          canAnswer: who => manager.meetsLevel(who, approver),
+          stale: stale.signal,
+        },
+        g.signal,
+      );
+      return outcome.approved ? { ok: true } : { ok: false, reason: outcome.message };
+    } finally {
+      stale.off();
+    }
+  };
+
+  /**
+   * 卡没结时盯着这个会话的档位与越界策略：会话与场所层的设置（session-settings:changed）或宿主文档（host-config:changed）变了
+   * 之后重读，与出卡时的不同就断开 signal，审批服务按撤销结算这张卡
+   */
+  const staleWatch = (g: ExecutionGuardContext, at: ReturnType<typeof boundaryOf>) => {
+    const controller = new AbortController();
+    const recheck = () => {
+      const now = boundaryOf(g);
+      if (now?.tier !== at?.tier || now?.onBoundary !== at?.onBoundary) controller.abort();
+    };
+    const offs = [events.use.on('session-settings:changed', recheck), events.use.on('host-config:changed', recheck)];
+    return {
+      signal: controller.signal,
+      off: () => {
+        for (const off of offs) off();
       },
-      g.signal,
-    );
-    return outcome.approved ? { ok: true } : { ok: false, reason: outcome.message };
+    };
   };
 
   // 注入到 commands / tools（follow 在 provider 上线/重启时各调一次）。本插件停用时摘掉：守卫闭包里是这次激活的等级表与

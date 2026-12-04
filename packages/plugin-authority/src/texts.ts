@@ -93,7 +93,12 @@ const SOURCE = {
   ownerOnlyCapability: '权限不足："{capability}" 只限 owner',
   intentUnreachable: '操作已取消：{capability} 需要发出者本人确认，这条指令不是人亲手输入的，无从确认',
   intentDeclined: '操作已取消：{capability} 没有得到发出者确认',
-  approvalsAbsent: '操作已取消：{capability} 需要批准，但审批服务不在（由 @aalis/plugin-session-server 提供）',
+  approvalsAbsent: '{need}；审批服务不在（由 @aalis/plugin-session-server 提供），出不了审批卡',
+  needsConfirm: '{capability} 要 owner 确认',
+  noCardAutonomous: '{need}；这一轮不是人亲手发起的，出不了审批卡',
+  noCardSeveral: '{need}；这一轮有几个人的话，要 owner 确认的出不了审批卡',
+  noCardBoundary: '{need}；这个会话的越界策略是直接拒绝',
+  noCardReason: '{need}；调用里要写原因才能出审批卡，照这个写法再调一次（reason 写为什么要这样做）：{example}',
   operationsDescription:
     '每个指令、工具与设置项的门槛与要不要确认。默认按插件的声明（没写声明的按 2 级、要确认），设置项按字段声明的门槛。范围内门槛只有几类碰本机或取别的会话的工具有，动作在范围内时用它，其余时候按普通门槛。把碰本机的工具的普通门槛调低，够这个等级的人就能让她在范围外读写文件、跑命令；会话设成全权档时不再问确认，会话里有别人的话，挡他们的只剩门槛。确认不分人，对所有会话生效。设置写到哪一层另有固定门槛，不在这里调。',
   operationsEmpty: '没有登记的指令、工具或设置项',
@@ -115,7 +120,7 @@ const SOURCE = {
   groupsCleared: '已清空 {target} 的权限组',
   groupsTab: '权限组',
   groupsTable:
-    '组只加放行：等级不够的操作，所属组有条目覆盖即可用，硬禁与封禁照旧先拒。组不开工具分组闸；需要确认的工具，不是 owner 的成员照旧用不了。成员能用已开分组里不需确认的本机读与执行（如 file_read、run_python）。通配与 tool-group: 也覆盖以后新登记的工具。',
+    '组只加放行：等级不够的操作，所属组有条目覆盖即可用，硬禁与封禁照旧先拒。组不开工具分组闸；要确认的工具照旧要 owner 批。成员能用已开分组里不需确认的本机读与执行（如 file_read、run_python）。通配与 tool-group: 也覆盖以后新登记的工具。',
   groupsEmpty: '还没有权限组',
   groupName: '组名',
   groupGrants: '放行条目',

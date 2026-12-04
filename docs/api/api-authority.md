@@ -55,6 +55,7 @@ interface ExecutionGuardContext {
   confirmIntent?: () => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认
   signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具撤回登记等）：等审批期间断开，审批即撤销
   check?: (who: UserIdentity) => Verdict; // 取用判定（工具执行中经 approveFor 交来）：代替等级裁决，不再判确认
+  reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
 }
 
 interface InboundTurn {
@@ -99,8 +100,8 @@ interface AuthorityService {
   // 恒为 owner，但不是登记的账号，不算。入站正文的发送者前缀据它写 owner 从别的平台往房间里插话的那条（api-message-archive 的 speakerOf）
   ownerOn(platform: string): UserIdentity | undefined;
 
-  // 这一轮从哪里来（api-approval 的 OriginKind）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号与等级），
-  // 不看会话类型与受众，不判是不是 owner，不按授权身份判。能不能产生审批由审批服务按类别与这一轮的授权身份判
+  // 这一轮从哪里来（OriginKind）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号与等级），不看会话类型与受众，
+  // 不判是不是 owner，不按授权身份判。只有 hand 的一轮能出审批卡，由执行守卫判
   originOf(turn: OriginTurn): OriginKind;
 
   // 这一轮的主体，定本地效果：类别为 hand 且这一轮的授权身份是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的那一轮，
@@ -141,6 +142,7 @@ interface AuthorityService {
 `OriginTurn` 是判发起类别与主体要的回合信息，取执行守卫上下文的五项。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
 
 ```ts
+type OriginKind = 'hand' | 'autonomous'; // 人亲手发来的一轮（含它的续做与派出的子任务），或其余
 type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'actor' | 'inbound'>;
 
 // 一条输入的授权身份：带发起它的那一轮的（续做与子任务）取那一轮的 actor，没有时取它自己的 actor（定时任务等注入方回填的），
@@ -160,15 +162,19 @@ function originTurnOf(
 
 agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输入, 自己的权限服务选择)` 拼一轮，权限服务不在时怎么取只写在这个函数里。历史里别人的话、工具读进来的内容都不进这一轮的输入，引用与转发进某条输入的内容算发这条输入的人的。判据见 [plugin-authority](../plugins/plugin-authority.md#发起回合的类别)与[这一轮的主体](../plugins/plugin-authority.md#这一轮的主体)。
 
-## 守卫流程：授权与确认
+## 守卫流程：门槛、确认与出卡
 
-执行前 `ExecutionGuard` 对这一轮的授权身份（`actor`）委托 `authorize` 裁决一次（轴 A），不看物理发言者。交给 `authorize` 的是声明的普通门槛：范围内门槛由判定决定何时用，判定不在时按普通门槛，参考实现的守卫不经判定。它命中硬禁、封禁，或等级不够、所属组也不覆盖即拒，用 `authorize` 的拒绝语，不产生审批：发起者本人不能靠确认给自己提权。
+执行前 `ExecutionGuard` 对这一轮的授权身份（`actor`）判一次，不看物理发言者。按的是生效声明：操作的声明叠上 owner 在 `authorityOverrides` 里改的。
 
-已授权且要确认（声明的 `confirm`，owner 在 `authorityOverrides` 里改过的按改过的）的操作再走轴 B：
+1. **硬禁与封禁**：拒，不出卡，用 `authorize` 的拒绝语。
+2. **门槛**：等级够或所属组覆盖即过（`authorize` 的轴 A）。交给它的是声明的普通门槛：范围内门槛由判定决定何时用，判定不在时按普通门槛，参考实现的守卫不经判定。
+3. **要不要 owner 确认**：生效声明要确认、这个会话此刻的档位不是全权（触及服务的 `boundaryOf` 与 api-reach 的 `confirmsIn`；触及不在时按不是全权），且不是可免的确认。可免的确认：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的授权身份是 owner 时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
+4. 门槛过了、不用确认：放行。
 
-- **可免的确认**：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的授权身份是 owner 时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
-- **指令**：确认的是发出者本人的意图。调用方给了 `confirmIntent` 就调它，发出者确认才执行；没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的授权身份是发出者。
-- **工具**：要一道只有 owner 能批的审批（`canAnswer` 是 isOwner，`ownerOnly` 为真）。守卫带上发起回合的类别（`originOf`）与这一轮的授权身份调 `approvals.request`；人亲手发起的一轮（含它的续做与子任务，不论在哪个会话）、授权身份能批才能产生审批，其余由审批服务立即拒绝、不推给任何面：要 owner 确认的，别人的一轮直接拒。批了回 `{ ok: true }`，这次调用照这一轮的授权身份执行，不换成批的人；拒绝、过期与产生不了时把审批服务给的话回给模型，只拒这一个调用；审批服务不在时立即拒并说明。
+没放行的，指令与工具分开：
+
+- **指令**：由人亲手输入，不出卡。门槛不够拒，用 `authorize` 的拒绝语；要确认的是发出者本人的意图：调用方给了 `confirmIntent` 就调它，发出者确认才执行，没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的授权身份是发出者。
+- **工具**：由模型调用，要人批。要 owner 确认的只有 owner 能批（卡上的 `approver` 为 `'owner'`），否则够门槛的人能批（`approver` 是门槛，批的那一刻按等级算）。依次要：这一轮是人亲手发起的（`originOf` 为 `hand`，含它的续做与子任务，不论在哪个会话）；要 owner 确认的，这一轮不是几个人的话同在（授权身份有账号）；这个会话的越界策略不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要 owner 确认」），再写出不了卡的原因，没写原因的附上照这次调用填好的写法。都满足就调 `approvals.request`，谁要的是这一轮的授权身份。批了回 `{ ok: true }`，这次调用照这一轮的授权身份执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用。卡在等时这个会话的档位或越界策略变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：它在 `session-settings:changed` 与 `host-config:changed` 之后重读，与卡发出时的值比。
 
 工具执行中的取用判定（工具调用上下文的 `approveFor`，见 [api-tools](./api-tools.md#toolcallcontext)）同样经守卫：上下文带 `check` 时把这一轮的授权身份交给它判、代替等级裁决，过了放行，过不了回它的原因，不产生审批；确认在这次调用开始时已经判过，不再判。
 

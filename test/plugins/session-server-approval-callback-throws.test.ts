@@ -82,12 +82,13 @@ async function setup() {
     void host.approvals.use
       .request({
         sessionId,
-        origin: { kind: 'hand', actor: OWNER },
+        origin: { actor: OWNER },
         tool: 'exec',
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',
         canAnswer,
-        ownerOnly: true,
+        approver: 'owner',
+        reason: '<原因>',
       })
       .then(outcome => {
         box.outcome = outcome;

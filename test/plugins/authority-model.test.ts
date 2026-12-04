@@ -34,7 +34,7 @@ describe('门槛', () => {
   });
 });
 
-describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）', () => {
+describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）：放行、拒（硬禁与封禁）或门槛不够', () => {
   const base = {
     level: DEFAULT_AUTHORITY,
     minLevel: DEFAULT_AUTHORITY,
@@ -43,49 +43,49 @@ describe('resolveAccess（deny > owner > 封禁 > 等级 > 权限组）', () => 
     granted: [],
   };
 
-  it('等级达标放行；不足拒（支持任意整数）', () => {
-    expect(resolveAccess({ ...base, level: 5, minLevel: 5 })).toBe(true);
-    expect(resolveAccess({ ...base, level: 4, minLevel: 5 })).toBe(false);
+  it('等级达标放行；不足是门槛不够（支持任意整数）', () => {
+    expect(resolveAccess({ ...base, level: 5, minLevel: 5 })).toBe('allow');
+    expect(resolveAccess({ ...base, level: 4, minLevel: 5 })).toBe('below');
   });
   it('owner(∞) 放行（等级无关，永不被有限门槛锁出）', () => {
-    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, minLevel: 999 })).toBe(true);
+    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, minLevel: 999 })).toBe('allow');
   });
   it('全局硬禁 deniedCapabilities 压过 owner（deny>owner 不变量）', () => {
-    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:weather'] })).toBe(false);
-    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:*'] })).toBe(false);
+    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:weather'] })).toBe('refuse');
+    expect(resolveAccess({ ...base, isOwner: true, level: OWNER_RANK, denied: ['tool:*'] })).toBe('refuse');
   });
   it('封禁(负数) 压过 0 级门槛：连门槛 0 的操作也拒', () => {
-    expect(resolveAccess({ ...base, level: -1, minLevel: DEFAULT_AUTHORITY })).toBe(false);
+    expect(resolveAccess({ ...base, level: -1, minLevel: DEFAULT_AUTHORITY })).toBe('refuse');
   });
   it('封禁(负数) 先拒：负数的门槛也不放行', () => {
-    expect(resolveAccess({ ...base, level: -1, minLevel: -5 })).toBe(false);
+    expect(resolveAccess({ ...base, level: -1, minLevel: -5 })).toBe('refuse');
   });
 
   it('权限组放行门槛之上的操作，条目可写通配', () => {
     const shell = { ...base, capability: 'tool:shell_exec', minLevel: 2 };
-    expect(resolveAccess(shell)).toBe(false);
-    expect(resolveAccess({ ...shell, granted: ['tool:shell_*'] })).toBe(true);
-    expect(resolveAccess({ ...shell, granted: ['command:shell_exec', 'tool:file_*'] })).toBe(false);
+    expect(resolveAccess(shell)).toBe('below');
+    expect(resolveAccess({ ...shell, granted: ['tool:shell_*'] })).toBe('allow');
+    expect(resolveAccess({ ...shell, granted: ['command:shell_exec', 'tool:file_*'] })).toBe('below');
   });
 
   it('封禁压过权限组', () => {
-    expect(resolveAccess({ ...base, level: -1, minLevel: 2, granted: ['tool:*'] })).toBe(false);
+    expect(resolveAccess({ ...base, level: -1, minLevel: 2, granted: ['tool:*'] })).toBe('refuse');
   });
 
   it('硬禁压过权限组', () => {
-    expect(resolveAccess({ ...base, minLevel: 2, granted: ['tool:*'], denied: ['tool:weather'] })).toBe(false);
+    expect(resolveAccess({ ...base, minLevel: 2, granted: ['tool:*'], denied: ['tool:weather'] })).toBe('refuse');
   });
 
   it('tool-group: 按工具的分组覆盖，对没有分组的指令不覆盖', () => {
     const granted = ['tool-group:search'];
-    expect(resolveAccess({ ...base, minLevel: 1, granted, toolGroups: ['web', 'search'] })).toBe(true);
-    expect(resolveAccess({ ...base, minLevel: 1, granted, toolGroups: ['web'] })).toBe(false);
-    expect(resolveAccess({ ...base, capability: 'command:search', minLevel: 1, granted })).toBe(false);
+    expect(resolveAccess({ ...base, minLevel: 1, granted, toolGroups: ['web', 'search'] })).toBe('allow');
+    expect(resolveAccess({ ...base, minLevel: 1, granted, toolGroups: ['web'] })).toBe('below');
+    expect(resolveAccess({ ...base, capability: 'command:search', minLevel: 1, granted })).toBe('below');
   });
 
   it('写法不对的条目不放行（否则会放行一切）', () => {
     for (const entry of ['*', 'tool-group:*']) {
-      expect(resolveAccess({ ...base, minLevel: 2, granted: [entry], toolGroups: ['*'] }), entry).toBe(false);
+      expect(resolveAccess({ ...base, minLevel: 2, granted: [entry], toolGroups: ['*'] }), entry).toBe('below');
     }
   });
 });

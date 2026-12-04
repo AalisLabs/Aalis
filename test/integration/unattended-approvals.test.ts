@@ -61,7 +61,7 @@ describe('无人值守的多步任务', () => {
 
     const recorder: ChatModelRequest[] = [];
     const responses = [
-      call('call-1', DEPLOY, { command: 'deploy --prod' }),
+      call('call-1', DEPLOY, { command: 'deploy --prod', _approval: { reason: '<原因>' } }),
       call('call-2', NOTES, { text: '部署需要 owner 在场批准' }),
       { content: '部署需要你批准，已把步骤记进笔记。' },
     ];
@@ -129,7 +129,7 @@ describe('无人值守的多步任务', () => {
       {
         type: 'request',
         tool: DEPLOY,
-        origin: { kind: 'hand', actor: { platform: 'cli', userId: 'console' } },
+        origin: { actor: { platform: 'cli', userId: 'console' } },
       },
       { type: 'decision', state: 'expired', source: 'absent' },
     ]);

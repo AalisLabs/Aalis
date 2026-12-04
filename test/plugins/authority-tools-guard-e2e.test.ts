@@ -77,7 +77,8 @@ async function runTool(
 
   if (!host.tools.present) throw new Error('tools 服务未注册');
   const svc = host.tools.use;
-  const out = await svc.execute('probe_tool', {}, toolRequest({ sessionId: 's1', ...caller }));
+  // 人亲手发起的一轮：出得了卡的话卡卡在审批服务不在上
+  const out = await svc.execute('probe_tool', {}, toolRequest({ sessionId: 's1', inbound: {}, ...caller }));
   await app.stop();
   return { ran, out: out.content };
 }
@@ -116,10 +117,11 @@ describe('authority 执行守卫真的挂在 tools 上', () => {
     expect(out).toContain('审批服务不在');
   });
 
-  it('没写声明的工具按 2 级、要确认：1 级被等级挡，2 级与 owner 被确认挡', async () => {
-    const low = await runTool(undefined, ALICE, { level: 1 });
+  it('没写声明的工具按 2 级、要确认：关掉确认后 1 级被等级挡、2 级执行到；不关时 2 级与 owner 被确认挡', async () => {
+    const low = await runTool(undefined, ALICE, { level: 1, appConfig: overrides({ confirm: false }) });
     expect(low.ran).toBe(false);
     expect(low.out).toContain('需等级 2');
+    expect((await runTool(undefined, ALICE, { level: 2, appConfig: overrides({ confirm: false }) })).ran).toBe(true);
     const enough = await runTool(undefined, ALICE, { level: 2 });
     expect([enough.ran, enough.out.includes('审批服务不在')]).toEqual([false, true]);
     expect((await runTool(undefined, OWNER)).out).toContain('审批服务不在');

@@ -21,6 +21,7 @@ import {
   takenBackgroundParams,
   toolFailed,
 } from '@aalis/api-tools';
+import type { Notice, NoticeHandle } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, toSource } from '@aalis/schema-i18n';
 import { type BackgroundTasks, DEFAULT_YIELD_SECONDS, errorIn, exitCodeOf, inTurn, type Plan } from './background.js';
@@ -28,9 +29,27 @@ import { backgroundTaskTools } from './background-tools.js';
 import { t } from './texts.js';
 
 /** 工具的权限声明：没写的按 2 级、要确认 */
-function policyOf(tool: RegisteredTool): OperationPolicy {
+function policyOf(tool: Pick<RegisteredTool, 'policy'>): OperationPolicy {
   return tool.policy ?? UNDECLARED_POLICY;
 }
+
+/** 按声明可能要人批：门槛高于默认等级，或声明了确认 */
+function mayAsk(policy: OperationPolicy): boolean {
+  return policy.confirm || thresholdRank(policy.level) > DEFAULT_AUTHORITY;
+}
+
+/** 申请写在调用里的保留参数：要人批的调用在这里写原因。工具自己的参数表里不能有它 */
+const APPROVAL_PARAM = '_approval';
+/** 申请参数的写法：格式不对时原样报给模型 */
+const APPROVAL_USAGE = `${APPROVAL_PARAM} 的写法："${APPROVAL_PARAM}": {"reason": "<为什么要这样做>"}`;
+/** 给按声明可能要人批的工具（{@link mayAsk}）补上的申请参数 */
+const APPROVAL_SCHEMA = {
+  type: 'object',
+  description: '这次调用要人批准时写：reason 写为什么要这样做，会写在审批卡上。不用批准的调用不写',
+  properties: { reason: { type: 'string' } },
+  required: ['reason'],
+  additionalProperties: false,
+};
 
 /** 登记项：工具、发给模型的声明（可转后台的补上两项参数）与让出时限（秒，可转后台的才有） */
 interface Entry {
@@ -114,6 +133,8 @@ export class ToolRegistry implements ToolService {
     tasks: BackgroundTasks,
     /** 这个会话启用的工具分组：插件按会话读「工具分组」 */
     readonly sessionGroups: (sessionId: string, platform?: string) => string[],
+    /** 发一条「需要处理」的提示：参数表里有保留参数、登记没生效的工具 */
+    private readonly notify: (notice: Notice) => NoticeHandle,
   ) {
     this.logger = logger.child('tools');
     this.tasks = tasks;
@@ -122,7 +143,7 @@ export class ToolRegistry implements ToolService {
         tool.definition.function.name,
         {
           tool: { ...tool, pluginName: '@aalis/plugin-tools' },
-          definition: tool.definition,
+          ...this.declare(tool),
           withdrawn: new AbortController(),
         },
       ]),
@@ -136,6 +157,17 @@ export class ToolRegistry implements ToolService {
     if (this.taskTools.has(name)) {
       this.logger.warn(`工具名 "${name}" 留给后台任务工具，${contextId} 的这个登记已忽略`);
       return () => {};
+    }
+    // 申请参数是执行器的：调用里的这一项一律取走，工具自己的同名参数永远收不到，登记不生效。提示随这个登记撤回而撤
+    if (APPROVAL_PARAM in tool.definition.function.parameters.properties) {
+      this.logger.warn(`工具 "${name}" 的参数表里有保留参数 ${APPROVAL_PARAM}，${contextId} 的这个登记没有生效`);
+      const notice = this.notify({
+        id: `reserved-param:${contextId}:${name}`,
+        level: 'error',
+        title: t('reservedParamTitle', { name }),
+        detail: t('reservedParamDetail', { name, plugin: contextId, param: APPROVAL_PARAM }),
+      });
+      return () => notice.clear();
     }
     const entry: Entry = {
       tool: { ...tool, pluginName: contextId },
@@ -160,31 +192,35 @@ export class ToolRegistry implements ToolService {
     };
   }
 
-  /** 发给模型的声明与让出时限：声明了 background、参数表里没有同名项的补上两项参数；有同名项的当作没声明 */
-  private declare(tool: Omit<RegisteredTool, 'pluginName'>): Omit<Entry, 'tool' | 'withdrawn'> {
+  /**
+   * 发给模型的声明与让出时限：按声明可能要人批的补上申请参数；声明了 background、参数表里没有
+   * 同名项的补上两项参数，有同名项的当作没声明
+   */
+  private declare(
+    tool: Pick<RegisteredTool, 'definition' | 'policy' | 'background'>,
+  ): Omit<Entry, 'tool' | 'withdrawn'> {
     const fn = tool.definition.function;
-    if (!tool.background) return { definition: tool.definition };
-    const taken = takenBackgroundParams(fn.parameters);
-    if (taken.length > 0) {
-      this.logger.warn(`工具 "${fn.name}" 的参数表里已有 ${taken.join('、')}，当作不可转后台`);
-      return { definition: tool.definition };
-    }
-    const yieldSeconds = tool.background.yieldSeconds ?? DEFAULT_YIELD_SECONDS;
-    const max = this.tasks.limits.maxWaitSeconds;
-    const properties = {
-      ...fn.parameters.properties,
-      runInBackground: {
+    const added: Record<string, unknown> = mayAsk(policyOf(tool)) ? { [APPROVAL_PARAM]: APPROVAL_SCHEMA } : {};
+    let yieldSeconds: number | undefined;
+    const taken = tool.background ? takenBackgroundParams(fn.parameters) : [];
+    if (taken.length > 0) this.logger.warn(`工具 "${fn.name}" 的参数表里已有 ${taken.join('、')}，当作不可转后台`);
+    else if (tool.background) {
+      yieldSeconds = tool.background.yieldSeconds ?? DEFAULT_YIELD_SECONDS;
+      const max = this.tasks.limits.maxWaitSeconds;
+      added.runInBackground = {
         type: 'boolean',
         description:
           '立即转到后台：先回给你任务 id，不等结果，结束时会通知你。明知要很久的（构建、下载、长驻进程）用它',
-      },
-      waitSeconds: {
+      };
+      added.waitSeconds = {
         type: 'number',
         description: `前台最多等多少秒，到时还没结束就转到后台（默认 ${Math.min(yieldSeconds, max)}，最多 ${max}）`,
-      },
-    };
+      };
+    }
+    if (Object.keys(added).length === 0) return { definition: tool.definition };
+    const properties = { ...fn.parameters.properties, ...added };
     return {
-      yieldSeconds,
+      ...(yieldSeconds !== undefined && { yieldSeconds }),
       definition: { ...tool.definition, function: { ...fn, parameters: { ...fn.parameters, properties } } },
     };
   }
@@ -318,11 +354,17 @@ export class ToolRegistry implements ToolService {
       return failure(`工具 "${toolName}" 未找到`);
     }
 
+    // 申请参数先取出：任何工具都取（owner 调高了门槛的工具，模型照拒绝里的写法写了也收得到）；原因交给守卫，不交给处理函数，
+    // 不进审批卡的事实
+    const approval = takeApproval(args);
+    if (typeof approval === 'string') return failure(approval);
+    const { args: callArgs, reason } = approval;
+
     // 可转后台的工具：执行器的两项参数先取出，再做参数校验、过守卫、交给工具（审批事实里没有它们）
-    let toolArgs = args;
+    let toolArgs = callArgs;
     let plan: Plan | undefined;
     if (entry.yieldSeconds !== undefined) {
-      const taken = takeFlags(args);
+      const taken = takeFlags(callArgs);
       if (typeof taken === 'string') return failure(taken);
       if (taken.runInBackground && !inTurn(callCtx)) {
         return failure('不在对话回合里的调用不能转后台：没有可以通知的对话');
@@ -352,7 +394,7 @@ export class ToolRegistry implements ToolService {
       const withdrawn = entry.withdrawn.signal;
       const signal = callCtx.signal ? AbortSignal.any([callCtx.signal, withdrawn]) : withdrawn;
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
-      const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded });
+      const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded }, reason);
       // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给它；
       // 同名的新登记也不接手，审批按的是这个登记的声明
       if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
@@ -375,7 +417,7 @@ export class ToolRegistry implements ToolService {
       handedOver = true;
       return this.tasks.run(call, {
         tool: toolName,
-        args,
+        args: callArgs,
         ctx: callCtx,
         display: tool.display,
         approve: (ctx, check, asks) => this.approveFor(tool, toolArgs, ctx, check, asks),
@@ -386,11 +428,12 @@ export class ToolRegistry implements ToolService {
     }
   }
 
-  /** 这次调用交给执行守卫的上下文 */
+  /** 这次调用交给执行守卫的上下文；reason 是调用里写的原因 */
   private guardContext(
     tool: RegisteredTool,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
+    reason?: string,
   ): ExecutionGuardContext {
     return {
       name: tool.definition.function.name,
@@ -406,6 +449,7 @@ export class ToolRegistry implements ToolService {
       callId: callCtx.callId,
       inbound: callCtx.inbound,
       signal: callCtx.signal,
+      ...(reason !== undefined && { reason }),
     };
   }
 
@@ -413,21 +457,25 @@ export class ToolRegistry implements ToolService {
    * 过执行守卫；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的
    * 回合执行
    */
-  private async guard(tool: RegisteredTool, args: Record<string, unknown>, callCtx: ToolCallRequest): Promise<Verdict> {
+  private async guard(
+    tool: RegisteredTool,
+    args: Record<string, unknown>,
+    callCtx: ToolCallRequest,
+    reason: string | undefined,
+  ): Promise<Verdict> {
     const toolName = tool.definition.function.name;
     const aborted: Verdict = { ok: false, reason: '回合已中止，未执行' };
     if (!this._guard) {
-      const policy = policyOf(tool);
-      if (policy.confirm || thresholdRank(policy.level) > DEFAULT_AUTHORITY) {
+      if (mayAsk(policyOf(tool))) {
         // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。
         // 需要更高等级或需要确认的工具一律拒绝，默认等级可用且无需确认的照常执行。
-        const reason = `工具 "${toolName}" 需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;
-        this.logger.warn(reason);
-        return { ok: false, reason };
+        const refusal = `工具 "${toolName}" 需要权限校验或确认，但未安装权限插件 @aalis/plugin-authority，已拒绝执行`;
+        this.logger.warn(refusal);
+        return { ok: false, reason: refusal };
       }
       return callCtx.signal?.aborted ? aborted : { ok: true };
     }
-    const verdict = await this._guard(this.guardContext(tool, args, callCtx));
+    const verdict = await this._guard(this.guardContext(tool, args, callCtx, reason));
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
@@ -484,6 +532,17 @@ export class ToolRegistry implements ToolService {
 }
 
 const failure = (message: string): ToolExecutionResult => ({ content: JSON.stringify({ error: message }) });
+
+/** 取出申请参数并核对写法：回剩下的参数与写了的原因（去掉首尾空白，空的算没写），写法不对时回正确写法 */
+function takeApproval(args: Record<string, unknown>): { args: Record<string, unknown>; reason?: string } | string {
+  const { [APPROVAL_PARAM]: approval, ...rest } = args;
+  if (approval === undefined) return { args: rest };
+  if (typeof approval !== 'object' || approval === null || Array.isArray(approval)) return APPROVAL_USAGE;
+  const { reason, ...extra } = approval as Record<string, unknown>;
+  if (Object.keys(extra).length > 0 || (reason !== undefined && typeof reason !== 'string')) return APPROVAL_USAGE;
+  const written = reason?.trim();
+  return written ? { args: rest, reason: written } : { args: rest };
+}
 
 /** 取出执行器的两项参数并核对类型：回剩下交给工具的参数，类型不对时回错误 */
 function takeFlags(

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ACCESS_TIERS,
   type AccessTier,
+  confirmsIn,
   isReachCredential,
   judgeReach,
   REACH_CREDENTIAL,
@@ -116,6 +117,13 @@ describe('档位的先后与宽窄', () => {
     for (const [index, wide] of ACCESS_TIERS.entries()) {
       expect(within(wide).every(tier => ACCESS_TIERS.indexOf(tier) <= index)).toBe(true);
     }
+  });
+
+  it('声明了确认的操作在哪几档照问：命令在宿主上跑的那一档（全权）不问，其余照问', () => {
+    expect(ACCESS_TIERS.filter(tier => !confirmsIn(tier))).toEqual(['full']);
+    expect(ACCESS_TIERS.filter(tier => !confirmsIn(tier))).toEqual(
+      ACCESS_TIERS.filter(tier => TIER_TRAITS[tier].exec === 'host'),
+    );
   });
 });
 

@@ -92,7 +92,9 @@ const TRANSPORT_HEADERS = new Set([
 const APPROVAL: Approval = {
   id: 'zz-approval',
   sessionId: 's-1',
-  origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
+  origin: { actor: { platform: 'webui', userId: 'console' } },
+  approver: 'owner',
+  reason: '<原因>',
   target: 'tool',
   tool: 'exec',
   facts: { command: 'ls', params: {} },

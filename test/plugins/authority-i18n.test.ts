@@ -126,7 +126,11 @@ describe('执行守卫的拒绝语', () => {
       {},
       toolRequest({ sessionId: 'zz-s', platform: CHAT, userId: USER }),
     );
-    expect(result.content).toBe(JSON.stringify({ error: DENIED.replace('command:zz-admin', 'tool:zz_admin') }));
+    expect(result.content).toBe(
+      JSON.stringify({
+        error: `${DENIED.replace('command:zz-admin', 'tool:zz_admin')}；这一轮不是人亲手发起的，出不了审批卡`,
+      }),
+    );
   });
 });
 

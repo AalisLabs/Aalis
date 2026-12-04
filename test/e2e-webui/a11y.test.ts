@@ -46,7 +46,7 @@ function script(request: ChatModelRequest): ChatResponse {
     toolCalls: [{ id: `call-${name}`, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }],
   });
   if (said.includes('后台跑')) return call(JOB, { command: 'build', runInBackground: true });
-  if (said.includes('部署')) return call(DEPLOY, { command: 'deploy --prod' });
+  if (said.includes('部署')) return call(DEPLOY, { command: 'deploy --prod', _approval: { reason: '<原因>' } });
   return { content: '你好。' };
 }
 

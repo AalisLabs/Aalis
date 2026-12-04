@@ -307,10 +307,12 @@ describe('审批', () => {
     const approval = {
       id: 'a1',
       sessionId: 's1',
-      origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
+      origin: { actor: { platform: 'webui', userId: 'console' } },
       target: 'tool',
       tool: 'exec',
       facts: { command: 'ls', params: {} },
+      approver: 'owner',
+      reason: '<原因>',
       options: ['approve', 'deny'],
       contentHash: 'h1',
       expiresAt: 0,

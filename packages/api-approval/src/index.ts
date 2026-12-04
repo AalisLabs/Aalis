@@ -2,12 +2,13 @@
  * @aalis/api-approval — 审批契约
  *
  * 模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批对象推给在场的审批面，能批的人应答，结果回给
- * 发起方。审批只有一种，发起方给出这一张谁能批（canAnswer），另标出只有 owner 能批的那种（要 owner 确认的）。本包只有
- * 类型、服务描述符 `approvals` 与卡片清洗函数 `sanitizeForCard`、`clipForCard`。
+ * 发起方。审批只有一种，发起方给出这一张谁能批（canAnswer）与卡上写的「要什么人批」（approver）。本包只有类型、服务描述符
+ * `approvals` 与卡片清洗函数 `sanitizeForCard`、`clipForCard`。
  *
  * 三类使用方：
- * - 发起方（执行守卫）：`request(req, signal)` 发起一个审批并等它结算，拒绝时结果里带着回给模型的话；
- * - 审批面（WebUI、终端、IM 私聊与群窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端 `attend`
+ * - 发起方（执行守卫）：`request(req, signal)` 发起一个审批并等它结算，拒绝时结果里带着回给模型的话。能不能出卡（这一轮是不是
+ *   人亲手发起的、写没写原因等）由发起方判，审批服务只管在场、排队、等待、应答与结算；
+ * - 审批面（WebUI、终端、聊天窗口）：经绑定门面 `registerSurface(name)` 登记，随激活撤回。每个客户端 `attend`
  *   一次，在场上报与应答都经它，审计里的审批面取登记身份，不取调用方自报。推给谁、算谁在场、认谁的应答是一条规则：
  *   客户端的身份能批这一张（canAnswer），且它的接入覆盖这张审批（{@link AttendScope}）；
  * - 展示方：`list()` 与 `approval:created`、`approval:settled` 事件。
@@ -22,28 +23,15 @@ import { t } from './texts.js';
 // 发起
 // ════════════════════════════════════════════════════════════
 
-/**
- * 发起回合的类别，由发起方（如权限服务的执行守卫）按这一轮从哪里来算出，不看会话类型与受众，也不判是不是
- * owner（不按授权身份算：owner 建的定时任务会把创建者回填成授权身份）：
- * - `hand`：人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话），不论在哪个会话、是不是 owner；还有沿发起它的那一轮
- *   回到这样一轮的续做，以及它派出的子任务；
- * - `autonomous`：定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，以及不在入站回合里的
- *   调用（含编排的工具节点、MCP 服务端派出的子任务）。
- *
- * 能不能产生审批由审批服务按类别与这一轮的授权身份（见 api-authority 的 originTurnOf）判；不能的一律直接拒绝，不推给任何审批面。
- */
-export type OriginKind = 'hand' | 'autonomous';
-
-/** 发起回合的类别与这一轮的授权身份 */
+/** 这一轮的授权身份：卡上的「谁要的」，也是可以撤掉这张卡的人 */
 export interface ApprovalOrigin {
-  kind: OriginKind;
-  /** 这一轮的授权身份 */
+  /** 这一轮的授权身份；几个人的话同在的一轮是无主体（账号为空串） */
   actor: { platform: string; userId: string };
 }
 
 /**
- * 发起一个审批：要执行的工具与它的参数（目前只有工具这一种目标）。canAnswer 与 ownerOnly 只在进程内交给提供者，不进推给
- * 审批面的审批对象
+ * 发起一个审批：要执行的工具与它的参数（目前只有工具这一种目标）。canAnswer 与 stale 只在进程内交给提供者，不进推给审批面的
+ * 审批对象
  */
 export interface ApprovalRequest {
   sessionId: string;
@@ -54,19 +42,23 @@ export interface ApprovalRequest {
   origin: ApprovalOrigin;
   tool: string;
   args: Record<string, unknown>;
-  /** 命中的规则（如能力声明的确认要求、owner 的确认覆盖），记进审计 */
+  /** 命中的规则（如能力声明的确认要求、门槛），记进审计 */
   rule: string;
-  /** 这个人能不能批这一张，由发起方给（要 owner 确认的是 owner） */
+  /** 要什么人批，写在卡上：几级以上，或只有 owner */
+  approver: number | 'owner';
+  /** 调用里写的原因，写在卡上 */
+  reason: string;
+  /** 这个人能不能批这一张，由发起方给，按应答的那一刻判 */
   canAnswer: (who: ApprovalIdentity) => boolean;
-  /** 只有 owner 能批的那种（要 owner 确认的）：只给接入的覆盖用 */
-  ownerOnly: boolean;
+  /** 发起方撤卡：断开时没结的这一张按撤销结算（来源 settings-changed），如这个会话的档位或越界策略变了 */
+  stale?: AbortSignal;
 }
 
 // ════════════════════════════════════════════════════════════
 // 审批对象
 // ════════════════════════════════════════════════════════════
 
-/** pending 之后结算为其余四种之一：批准、拒绝或发起不被允许、没人应答（不在场、等满时限）、撤销 */
+/** pending 之后结算为其余四种之一：批准、拒绝、没人应答（不在场、等满时限）、撤销 */
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired' | 'cancelled';
 
 /** 结算之后的四种结局 */
@@ -97,6 +89,10 @@ export interface Approval {
   target: 'tool';
   tool: string;
   facts: ApprovalFacts;
+  /** 要什么人批：几级以上，或只有 owner */
+  approver: number | 'owner';
+  /** 调用里写的原因 */
+  reason: string;
   /** 可选的应答；拒绝可以附说明 */
   options: Array<'approve' | 'deny'>;
   /** 请求内容（会话、回合、调用、工具与参数）的哈希，应答时原样带回 */
@@ -113,15 +109,14 @@ export interface Approval {
 
 /**
  * 结算从哪里来：
- * - `answer`：能批的人应答（批准或拒绝）；
+ * - `answer`：能批的人应答（批准或拒绝），或这一轮的那个人拒绝（撤掉自己这张卡）；
  * - `absent`：没人在场（发起时，或等待中在场的审批面都断开、变为不在场，且宽限内没有恢复）；
  * - `timeout`：等满时限；
- * - `ineligible`：发起回合的类别或这一轮的授权身份不能产生审批（发起它的那一轮不是人亲手的，或授权身份不能批）；
- * - `rate-limit`：同一会话树（根会话连同各级子会话）的审批超过频率上限；
+ * - `settings-changed`：发起方撤卡（请求的 stale 断开），如这个会话的档位或越界策略变了；
  * - `turn-ended`：发起它的回合结束或中止，或发起方的中止信号断开（如工具撤回登记）；
  * - `shutdown`：审批服务停止。
  */
-export type ApprovalSource = 'answer' | 'absent' | 'timeout' | 'ineligible' | 'rate-limit' | 'turn-ended' | 'shutdown';
+export type ApprovalSource = 'answer' | 'absent' | 'timeout' | 'settings-changed' | 'turn-ended' | 'shutdown';
 
 /** 一个审批怎样结算的：结局、从哪里来、结算的时刻（毫秒时间戳），有人应答的带上应答人 */
 export interface ApprovalSettlement {
@@ -157,7 +152,7 @@ export interface ApprovalAnswer {
 }
 
 /**
- * 应答被拒的原因：`forbidden` 应答人不能批这一张；`not-found` 不是本服务签发的 id，或还在等的审批不归这个接入覆盖；
+ * 应答被拒的原因：`forbidden` 应答人不能批这一张（这一轮的那个人拒绝自己这张不算）；`not-found` 不是本服务签发的 id，或还在等的审批不归这个接入覆盖；
  * `approval-settled` 已经结算（先答先得，后到的都是它，不论接入覆盖不覆盖它）；`hash-mismatch` 内容哈希对不上；
  * `unavailable` 审批服务不在
  */
@@ -167,8 +162,7 @@ export type ApprovalRefusal = 'forbidden' | 'not-found' | 'approval-settled' | '
 export type ApprovalResponse = { ok: true } | { ok: false; refusal: ApprovalRefusal; message: string | TextRef };
 
 /**
- * 审批面的一个客户端（WebUI 的一条连接、终端、owner 的一个 IM 身份经一个机器人账号、群窗口里的一个人）：在场上报与应答都记在
- * 它接入的审批面的登记身份名下
+ * 审批面的一个客户端（WebUI 的一条连接、终端、聊天窗口里的一个人）：在场上报与应答都记在它接入的审批面的登记身份名下
  */
 export interface ApprovalAttendance {
   /**
@@ -186,6 +180,7 @@ export interface ApprovalAttendance {
    * 收不到推给过它、还没结的卡的结算，还要等结算的先别撤。审批服务不在时不在场
    */
   present(): boolean;
+  /** 应答：能批的人批准或拒绝；这一轮的那个人（请求的 origin.actor）拒绝即撤掉自己这张卡，按拒绝结算 */
   respond(answer: ApprovalAnswer): ApprovalResponse;
   /** 客户端断开 */
   leave(): void;
@@ -198,15 +193,11 @@ export interface ApprovalIdentity {
 }
 
 /**
- * 接入的限定，两种：
- * - 群窗口（给 `window`，群窗口的根会话 id；根会话已经定了机器人账号，不再给 selfId）：只覆盖所在会话的根会话就是这个窗口的
- *   （连同它下面的子会话）、不是只有 owner 能批的审批。群窗口是公开的面，不发只有 owner 能批的；
- * - IM 私聊（不给 `window`）：只覆盖只有 owner 能批的、这一轮的授权身份就是接入的身份、且所在会话的根会话的机器人账号
- *   （`originChat.selfId`）等于 `selfId` 的审批，两边都没有账号算相同
+ * 接入的限定：一个聊天窗口（`window`，窗口的根会话 id，群与私聊一样）。只覆盖所在会话的根会话就是这个窗口的审批（连同它下面的
+ * 子会话）：卡发到触发它的那个会话自己的窗口，不转发到别的窗口
  */
 export interface AttendScope {
-  selfId?: string;
-  window?: string;
+  window: string;
 }
 
 /** 登记过的审批面 */
@@ -214,9 +205,9 @@ export interface ApprovalSurface {
   /** 登记名（webui、cli、chat） */
   readonly name: string;
   /**
-   * 接入一个客户端。给了限定的只覆盖限定的那些审批（{@link AttendScope}：IM 私聊每个身份与机器人账号一份，群窗口每个窗口与
-   * 发言者一份）：只因它们算在场、只收和只能应答它们；不给的覆盖全部，只给 owner 的面（WebUI 的连接、终端）：别的身份不限定地
-   * 接入会收到各会话里它能批的审批，别人的接入一律限定群窗口。推给它、算它在场、认它的应答另要接入的身份能批这一张
+   * 接入一个客户端。给了限定的只覆盖限定的那些审批（{@link AttendScope}：聊天窗口每个窗口与发言者一份）：只因它们算在场、只收
+   * 和只能应答它们；不给的覆盖全部，只给 owner 的面（WebUI 的连接、终端）：别的身份不限定地接入会收到各会话里它能批的审批，
+   * 别人的接入一律限定聊天窗口。推给它、算它在场另要接入的身份能批这一张；应答另要能批，这一轮的那个人拒绝自己这张除外
    */
   attend(who: ApprovalIdentity, sink: ApprovalSink, scope?: AttendScope): ApprovalAttendance;
 }

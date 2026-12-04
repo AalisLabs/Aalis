@@ -20,9 +20,8 @@ import { deferred } from '../helpers/deferred.js';
 // 通道层接上多条输入之后一轮按谁算（真的 agent、工具注册表、权限插件、会话管理与会话服务；模型是能阻塞某一次调用的替身；会话
 // 都是默认的进来方式）：真人的话不论谁说的都叠进在跑的一轮；每批工具调用按此刻已进了这一轮的各条输入算授权身份：只有一个人的话时是他（owner 的几个身份算
 // 一个人、取先出现的），几个人的话同在时是带其中最低等级的无主体，按人给的放行不生效；叠进来之前已执行的不受影响。够就做，不够
-// 直接拒，不出审批；要 owner 确认的只在授权身份是 owner 时产生审批；批过的调用不换身份，只有 owner 能批的审批推不推她的
-// IM 私聊按这一轮的授权身份判。在等的审批不因新消息撤销，新消息等它结了这批工具之后才插进去。派生的一轮（后台任务的结束通知开的
-// 续做）沿用发起它的那次调用的授权身份。
+// 的回差多少（门槛探针的调用不写原因，出不了审批卡）；几个人的话同在的一轮出不了要 owner 确认的审批卡；批过的调用不换身份。在等的审批不因新消息撤销，新消息
+// 等它结了这批工具之后才插进去。派生的一轮（后台任务的结束通知开的续做）沿用发起它的那次调用的授权身份。
 // ════════════════════════════════════════════════════════════
 
 const BOT = '10000';
@@ -35,6 +34,8 @@ const L0 = { platform: 'onebot', userId: '30000' };
 /** 门槛 1 的探针；声明了确认的探针 */
 const LEVEL_1 = 'zz_steer_level1';
 const CONFIRM = 'zz_steer_confirm';
+/** 模型在调用里写的原因：要 owner 确认的调用写了它才出得了审批卡 */
+const APPROVAL = { _approval: { reason: '<原因>' } };
 
 type Identity = { platform: string; userId: string };
 
@@ -157,14 +158,14 @@ describe('几个人的话同在的一轮按最低的等级算', () => {
   });
 });
 
-describe('要 owner 确认的工具只在授权身份是 owner 时产生审批', () => {
+describe('几个人的话同在的一轮调要 owner 确认的工具：出不了审批卡', () => {
   /** 门槛 1 的探针停住时第二个人的话叠进来，下一批调要确认的探针 */
   const decide = (n: number): ChatResponse =>
-    n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM) : { content: '好了' };
+    n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' };
 
-  it('owner 开的一轮叠进 0 级群友的话之后调它：产生不了审批，回那一句，WebUI 与 IM 私聊都不收卡', async () => {
+  it('owner 开的一轮叠进 0 级群友的话之后调它：出不了审批卡，回那一句，WebUI 与群里都不收卡', async () => {
     const s = await setup(decide);
-    const im = s.attend(OWNER_QQ, { selfId: BOT });
+    const im = s.attend(OWNER_QQ, { window: ROOM });
     const a = s.say(ROOM, OWNER_QQ, '<甲>', { triggerType: 'direct' });
     await s.toolEntered;
     const b = s.say(ROOM, L0, '<乙>', { triggerType: 'interval' });
@@ -175,7 +176,7 @@ describe('要 owner 确认的工具只在授权身份是 owner 时产生审批',
     expect(s.contexts.map(ctx => ctx.actor)).toEqual([OWNER_QQ]);
     const refused = s.model.requests[2].messages.filter(m => m.role === 'tool').at(-1);
     expect(String(refused?.content)).toContain(
-      '这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行',
+      `tool:${CONFIRM} 要 owner 确认；这一轮有几个人的话，要 owner 确认的出不了审批卡`,
     );
     expect(s.webuiCards()).toEqual([]);
     expect(im.requested).toEqual([]);
@@ -184,7 +185,7 @@ describe('要 owner 确认的工具只在授权身份是 owner 时产生审批',
   it('owner 从 WebUI 与登记的 QQ 账号各说的一句叠成的一轮仍按 owner：调用都按开轮的 WebUI 身份执行', async () => {
     // 关掉要确认的探针的确认：这里只看调用按谁执行，不出卡
     const s = await setup(decide, { authorityOverrides: { [`tool:${CONFIRM}`]: { confirm: false } } });
-    const im = s.attend(OWNER_QQ, { selfId: BOT });
+    const im = s.attend(OWNER_QQ, { window: ROOM });
     const a = s.say(ROOM, OWNER_WEBUI, '<甲>');
     await s.toolEntered;
     const b = s.say(ROOM, OWNER_QQ, '<乙>', { triggerType: 'direct' });
@@ -199,8 +200,10 @@ describe('要 owner 确认的工具只在授权身份是 owner 时产生审批',
 });
 
 describe('审批等待中来新消息', () => {
-  it('owner 在等审批时，群友的话与 owner 的新话都不撤销审批，排到这批工具之后叠进这一轮；批过的调用照开轮的身份执行，下一批按最低的等级判、直接拒', async () => {
-    const s = await setup(n => (n === 1 ? callTool(CONFIRM) : n === 2 ? callTool(LEVEL_1) : { content: '好了' }));
+  it('owner 在等审批时，群友的话与 owner 的新话都不撤销审批，排到这批工具之后叠进这一轮；批过的调用照开轮的身份执行，下一批按最低的等级判、拒', async () => {
+    const s = await setup(n =>
+      n === 1 ? callTool(CONFIRM, APPROVAL) : n === 2 ? callTool(LEVEL_1) : { content: '好了' },
+    );
     const a = s.say(ROOM, OWNER_QQ, '<甲>', { triggerType: 'direct' });
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
     const [card] = s.webuiCards();
@@ -226,21 +229,23 @@ describe('审批等待中来新消息', () => {
   });
 });
 
-describe('owner 身份合一与 IM 私聊推送', () => {
+describe('owner 身份合一与私聊窗口推送', () => {
   it.each([
-    ['WebUI 开轮、她从 QQ 私聊说的一句叠进来：只有 owner 能批的审批推到 WebUI，不推 IM 私聊', OWNER_WEBUI, OWNER_QQ, 0],
-    ['QQ 私聊开轮、WebUI 的一句叠进来：推 IM 私聊', OWNER_QQ, OWNER_WEBUI, 1],
-  ] as const)('%s', async (_name, first, second, pushed) => {
-    const s = await setup(n => (n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM) : { content: '好了' }));
-    const im = s.attend(OWNER_QQ, { selfId: BOT });
+    ['WebUI 开轮、她从 QQ 私聊说的一句叠进来', OWNER_WEBUI, OWNER_QQ],
+    ['QQ 私聊开轮、WebUI 的一句叠进来', OWNER_QQ, OWNER_WEBUI],
+  ] as const)('%s：仍是 owner 一个人，要 owner 确认的审批推到 WebUI 与这个私聊窗口', async (_name, first, second) => {
+    const s = await setup(n =>
+      n === 1 ? callTool(LEVEL_1) : n === 2 ? callTool(CONFIRM, APPROVAL) : { content: '好了' },
+    );
+    const im = s.attend(OWNER_QQ, { window: PRIVATE });
     const a = s.say(PRIVATE, first, '<甲>');
     await s.toolEntered;
     const b = s.say(PRIVATE, second, '<乙>');
     await settle();
     s.releaseTool();
     await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
-    if (pushed) await cardOf(im);
-    expect(im.requested).toHaveLength(pushed);
+    await cardOf(im);
+    expect(im.requested).toHaveLength(1);
     await s.conn.call('approval/respond', answerOf(s.webuiCards()[0], 'approve'));
     await Promise.all([a, b]);
     expect(s.contexts).toHaveLength(2);
@@ -317,8 +322,8 @@ describe('派生的一轮', () => {
       .slice(-2)
       .map(m => String(m.content));
     expect(level1).toBe('ran');
-    expect(JSON.parse(granted), '组 ops 的放行不跟着无主体走').toEqual({
-      error: `权限不足："tool:${GRANTED}" 需等级 2（当前 1）`,
-    });
+    expect(JSON.parse(granted).error, '组 ops 的放行不跟着无主体走').toContain(
+      `权限不足："tool:${GRANTED}" 需等级 2（当前 1）`,
+    );
   });
 });

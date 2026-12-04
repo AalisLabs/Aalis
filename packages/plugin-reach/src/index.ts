@@ -247,6 +247,10 @@ async function run(caps: Caps): Promise<void> {
       }
       return credential;
     },
+    boundaryOf(sessionId, platform) {
+      const { tier, onBoundary } = fields.get(sessionId, { platform });
+      return { tier, onBoundary };
+    },
     // 窗口是 `<places>/<平台段>/<类型段>/<目标段>`，默认工作区是默认工作区目录，项目工作区是登记的目录，按会话管理此刻登记的
     // 工作区现算；对不上任何工作区的不落回默认工作区目录
     homeOf(place) {

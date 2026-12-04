@@ -49,17 +49,19 @@ const VECTOR = '@aalis/plugin-memory-vector';
 const REPORT = 'workspace:/周报.md';
 const STEP = '整理周报';
 const COMMAND = 'sleep 30';
+/** 要批准的调用里写的原因 */
+const APPROVAL = { _approval: { reason: '<原因>' } };
 const GREETING = '你好，我在。这是一段慢慢流出来的回复，用来看流式显示。';
 
 /** 用户的话里有这几个词时，这一轮先用工具搜索找工具、再调用它，工具返回后说收尾的那句 */
 const FLOWS: Record<string, { tool: string; args: Record<string, unknown>; reply: string }> = {
-  写周报: { tool: 'file_write', args: { path: REPORT, content: '# 周报\n' }, reply: '周报写好了。' },
+  写周报: { tool: 'file_write', args: { path: REPORT, content: '# 周报\n', ...APPROVAL }, reply: '周报写好了。' },
   排计划: {
     tool: 'manage_todo_list',
     args: { todoList: [{ id: 1, title: STEP, status: 'in-progress' }] },
     reply: '计划排好了。',
   },
-  后台跑: { tool: 'exec', args: { command: COMMAND, runInBackground: true }, reply: '转到后台了。' },
+  后台跑: { tool: 'exec', args: { command: COMMAND, runInBackground: true, ...APPROVAL }, reply: '转到后台了。' },
 };
 
 /** 假模型：不带工具定义的辅助调用（标题、摘要、档案与关系的抽取）回一句标题；照 FLOWS 走工具，别的话回 GREETING */

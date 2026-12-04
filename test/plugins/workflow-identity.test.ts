@@ -155,9 +155,11 @@ async function boot({
     if (state !== 'active') throw new Error(`${p.name} 未激活（state=${state}）`);
   }
   const svc = host.services.use.get(workflow) as WorkflowService;
-  /** 以某人的身份调一个工具（授权身份缺省即物理发言者），结果按 JSON 读 */
+  /** 以某人的身份在他亲手发起的一轮里调一个工具（授权身份缺省即物理发言者），结果按 JSON 读 */
   const tool = async (name: string, args: Record<string, unknown>, who: UserIdentity, actor: UserIdentity = who) =>
-    JSON.parse((await host.tools.use.execute(name, args, { sessionId: 'internal', ...who, actor })).content);
+    JSON.parse(
+      (await host.tools.use.execute(name, args, { sessionId: 'internal', ...who, actor, inbound: {} })).content,
+    );
   /** 调工作流页的一个动作：不是 200 就失败 */
   const act = async (action: string, body: Record<string, unknown>) => {
     const reply = await pages.act('workflows', action, body);
@@ -330,7 +332,7 @@ describe('定义编排要 owner 审批', () => {
   it('确认没关、没有审批服务时拒绝、不保存', async () => {
     const s = await boot({ authorityOverrides: {} });
     const result = await s.tool('workflow_define', { yaml: MANUAL }, OWNER);
-    expect(result.error).toContain('需要批准');
+    expect(result.error).toContain('要 owner 确认；审批服务不在');
     expect(s.svc.getWorkflow(ID)).toBeUndefined();
     expect(existsSync(defFile())).toBe(false);
   });
@@ -338,9 +340,9 @@ describe('定义编排要 owner 审批', () => {
   it('owner 批了才保存：审批里是编排原文，只有 owner 能批', async () => {
     const requests: ApprovalRequest[] = [];
     const s = await boot({ approvals: requests, authorityOverrides: {} });
-    expect((await s.tool('workflow_define', { yaml: MANUAL }, OWNER)).ok).toBe(true);
-    expect(requests.map(({ tool, args, ownerOnly }) => ({ tool, yaml: args.yaml, ownerOnly }))).toEqual([
-      { tool: 'workflow_define', yaml: MANUAL, ownerOnly: true },
+    expect((await s.tool('workflow_define', { yaml: MANUAL, _approval: { reason: '<原因>' } }, OWNER)).ok).toBe(true);
+    expect(requests.map(({ tool, args, approver }) => ({ tool, yaml: args.yaml, approver }))).toEqual([
+      { tool: 'workflow_define', yaml: MANUAL, approver: 'owner' },
     ]);
     expect(s.svc.getWorkflow(ID)).toBeDefined();
   });

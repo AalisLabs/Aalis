@@ -9,7 +9,6 @@ import {
   type ApprovalRequest,
   type ApprovalSurface,
   approvals,
-  type OriginKind,
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -36,9 +35,9 @@ import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 会话服务提供的审批（approvals）：谁能产生审批、在场才问、同会话排队与频率上限、先答先得与两项核验、
-// 各种结算（没人在场、等满时限、在场的面消失、回合结束或中止、拆卸）、回给模型的话、成对的审计，
-// 以及审批在会话协议上的样子（推送、快照、工具卡、会话列表）。
+// 会话服务提供的审批（approvals）：卡上写的、在场才问、限定聊天窗口的接入、同会话排队、先答先得与两项核验、这一轮的那个人
+// 撤自己的卡、各种结算（没人在场、等满时限、在场的面消失、发起方撤卡、回合结束或中止、拆卸）、回给模型的话、成对的审计，
+// 以及审批在会话协议上的样子（推送、快照、工具卡、会话列表）。能不能出卡由发起方（执行守卫）判，不在这里测。
 // 审批面由一个测试插件登记；WebUI 的连接经会话协议上报在场与应答。时钟用假的，不真等。
 // ════════════════════════════════════════════════════════════
 
@@ -53,18 +52,16 @@ const MEMBER = { platform: 'onebot', userId: '30001' };
 /** 机器人账号 */
 const SELF = '10000';
 const ROOM = `onebot:${SELF}:group:20001`;
-/** 同一个群，经另一个机器人账号 */
-const ROOM_OTHER_BOT = 'onebot:10001:group:20001';
 /** owner 与机器人的 QQ 私聊：会话列表里归在房间 */
 const OWNER_DM = `onebot:${SELF}:private:99999`;
 
-const WAIT_MS = 300_000;
+const WAIT_MS = 60_000;
 const PRESENCE_MS = 10 * 60_000;
 /** 在场的面全部消失之后的重连宽限 */
 const GRACE_MS = 30_000;
 
-/** 发起回合的类别与这一轮的授权身份 who */
-const originOf = (kind: OriginKind, who: { platform: string; userId: string }) => ({ kind, actor: who });
+/** 这一轮的授权身份 who */
+const originOf = (who: { platform: string; userId: string }) => ({ actor: who });
 
 const isOwner = (p: string, u?: string) =>
   ((p === 'webui' || p === 'cli') && u === 'console') || (p === OWNER_QQ.platform && u === OWNER_QQ.userId);
@@ -102,8 +99,7 @@ interface AuditLine {
   [key: string]: unknown;
 }
 
-/** otherBot：会话表里另有经另一个机器人账号的同一个群 */
-async function setup({ otherBot = false }: { otherBot?: boolean } = {}) {
+async function setup() {
   /** 记下的 info 日志 */
   const infos: string[] = [];
   const logger: Logger = { ...silent, info: message => void infos.push(message), child: () => logger };
@@ -116,8 +112,8 @@ async function setup({ otherBot = false }: { otherBot?: boolean } = {}) {
   const { state } = provideHostPaths(app, home);
   const host = app.bind({ provide, events, hooks, memory, sessionManager, sessionProtocol, approvals, tools });
   host.provide.use(storage, memoryStorage(new Map()));
-  // 会话表里预置的房间（旧写法 id）：群与 owner 与机器人的私聊，otherBot 时另有经另一个机器人账号的同一个群
-  const rooms = [ROOM, OWNER_DM, ...(otherBot ? [ROOM_OTHER_BOT] : [])];
+  // 会话表里预置的房间（旧写法 id）：群与 owner 与机器人的私聊
+  const rooms = [ROOM, OWNER_DM];
   await seedRooms(
     host.memory.use,
     Object.fromEntries(rooms.map(room => [room, room === OWNER_DM ? 'owner 私聊' : '读书会'])),
@@ -129,7 +125,7 @@ async function setup({ otherBot = false }: { otherBot?: boolean } = {}) {
   await app.plugin(
     adapterPlugin('onebot-a', {
       platform: 'onebot',
-      canHandle: id => id.startsWith(`onebot:${SELF}:`) || id.startsWith('onebot:10001:'),
+      canHandle: id => id.startsWith(`onebot:${SELF}:`),
     }),
   );
   await app.plugin(sessionManagerPlugin, {});
@@ -160,12 +156,13 @@ async function setup({ otherBot = false }: { otherBot?: boolean } = {}) {
     const promise = service().request(
       {
         sessionId,
-        origin: originOf('hand', OWNER),
+        origin: originOf(OWNER),
         tool: 'exec',
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',
+        approver: 'owner',
+        reason: '<原因>',
         canAnswer: who => isOwner(who.platform, who.userId),
-        ownerOnly: true,
         ...over,
       },
       signal,
@@ -229,30 +226,13 @@ const pushed = (c: ReturnType<typeof client>) => c.notifications('approval/reque
 const approve = (c: ReturnType<typeof client>, approval: Approval, note?: string) =>
   c.call('approval/respond', { approvalId: approval.id, decision: 'approve', contentHash: approval.contentHash, note });
 
-describe('谁能产生审批：这一轮的授权身份是 owner（人亲手发起，含它的续做与派出的子任务）', () => {
-  const cases: Array<[string, OriginKind, typeof OWNER, 'card' | 'ineligible']> = [
-    ['owner 亲手发起', 'hand', OWNER, 'card'],
-    ['owner 在 QQ 上亲手发起', 'hand', OWNER_QQ, 'card'],
-    ['群成员亲手发起', 'hand', MEMBER, 'ineligible'],
-    // 哪些回合归 autonomous（定时任务回填了 owner 的授权身份、它触发的编排、它们派的子任务等）在 authority-origin.test.ts 里测
-    ['自主回合', 'autonomous', OWNER, 'ineligible'],
-  ];
-
-  it.each(cases)('%s', async (_case, kind, who, expected) => {
-    const { mine, connect, request, flush, service } = await setup();
+describe('卡上写的', () => {
+  it('审批对象带谁要的、要什么人批与原因，照请求原样', async () => {
+    const { connect, request, flush } = await setup();
     const c = await connect();
-    const r = request(mine, { origin: originOf(kind, who) });
+    request(ROOM, { origin: originOf(MEMBER), approver: 2, reason: '整理群文件' });
     await flush();
-    if (expected === 'card') {
-      expect(pushed(c)).toHaveLength(1);
-      expect(pushed(c)[0].origin).toEqual(originOf(kind, who));
-      expect(r.outcome).toBeUndefined();
-      return;
-    }
-    // 立即结算，不推给任何面，也不出现在列表里
-    expect(r.outcome).toMatchObject({ approved: false, source: expected });
-    expect(pushed(c)).toEqual([]);
-    expect(service().list()).toEqual([]);
+    expect(pushed(c)[0]).toMatchObject({ origin: { actor: MEMBER }, approver: 2, reason: '整理群文件' });
   });
 });
 
@@ -329,7 +309,7 @@ describe('在场才问', () => {
     expect(stranger.notifications('approval/settled')).toEqual([]);
   });
 
-  it('等满 300 秒没人应答：按超时结算，状态 expired，推给拿到过它的连接', async () => {
+  it('等满 60 秒没人应答：按超时结算，状态 expired，推给拿到过它的连接', async () => {
     const { mine, connect, request } = await setup();
     const c = await connect();
     const r = request(mine);
@@ -337,25 +317,25 @@ describe('在场才问', () => {
     expect(r.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
-    expect(r.outcome?.approved === false && r.outcome.message).toContain('300 秒');
+    expect(r.outcome?.approved === false && r.outcome.message).toContain('60 秒');
     expect(r.outcome?.approved === false && r.outcome.message, '不指名应答人').not.toContain('owner');
     expect(c.notifications('approval/settled')).toEqual([
       { approvalId: pushed(c)[0].id, state: 'expired', source: 'timeout', at: Date.now() },
     ]);
   });
 
-  it('推给它、还没结的卡让它一直算在场：推出之后不再上报活动（如终端不按键），最近一次活动满 10 分钟之后在场重算也不进宽限，卡等满 300 秒', async () => {
+  it('推给它、还没结的卡让它一直算在场：推出之后不再上报活动（如终端不按键），最近一次活动满 10 分钟之后在场重算也不进宽限，卡等满 60 秒', async () => {
     const { mine, connect, request } = await setup();
     await connect();
-    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 60_000);
+    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 10_000);
     const r = request(mine);
-    await vi.advanceTimersByTimeAsync(61_000);
+    await vi.advanceTimersByTimeAsync(11_000);
     // 别的连接接入又断开：在场按此刻重算一次，此刻已过了最近一次活动起的 10 分钟（不压在边界上）
     const other = await connect();
     other.conn.close();
     await vi.advanceTimersByTimeAsync(GRACE_MS);
     expect(r.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(WAIT_MS - 61_000 - GRACE_MS - 1);
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 11_000 - GRACE_MS - 1);
     expect(r.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(r.outcome).toMatchObject({ approved: false, source: 'timeout' });
@@ -364,11 +344,11 @@ describe('在场才问', () => {
   it('推着的卡让它在场时，别的会话发起的同样推给它；都结了回到最近一次活动起 10 分钟', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
-    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    await vi.advanceTimersByTimeAsync(PRESENCE_MS - 30_000);
     request(mine);
     await flush();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
-    const later = request(ROOM, { origin: originOf('hand', OWNER_QQ) });
+    await vi.advanceTimersByTimeAsync(45_000);
+    const later = request(ROOM, { origin: originOf(OWNER_QQ) });
     await flush();
     expect(later.outcome).toBeUndefined();
     expect(pushed(c).map(a => a.sessionId)).toEqual([mine, ROOM]);
@@ -405,7 +385,7 @@ describe('在场才问', () => {
     const attendance = surfaces.webui.attend(OWNER, { requested: a => void got.push(a), settled() {} });
     attendance.presence(true);
     const a = request(mine);
-    const b = request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
+    const b = request(OWNER_DM, { origin: originOf(OWNER_QQ) });
     await flush();
     const [first, second] = got;
     attendance.undelivered(second.id);
@@ -446,12 +426,11 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     expect(r.outcome).toBeUndefined();
     const back = await connect();
     expect(pushed(back)).toEqual(pushed(a));
-    await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.outcome, '恢复在场之后宽限作废，不会到点结算').toBeUndefined();
     const other = await connect();
     other.conn.close();
+    // 合起来不到 60 秒的等待时限
     await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(r.outcome, '还有在场的连接时断开一条不开始宽限').toBeUndefined();
+    expect(r.outcome, '恢复在场之后宽限作废，不会到点结算；还有在场的连接时断开一条不开始宽限').toBeUndefined();
     await approve(back, pushed(back)[0]);
     await flush();
     expect(r.outcome).toMatchObject({ approved: true });
@@ -475,7 +454,7 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     ]);
   });
 
-  it('宽限不延长 300 秒总等待：快到时限时全部离开，到 300 秒照常按超时结算', async () => {
+  it('宽限不延长 60 秒总等待：快到时限时全部离开，到 60 秒照常按超时结算', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     const r = request(mine);
@@ -494,7 +473,7 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
     const waiting = request(mine, { callId: 'call-1' });
     await flush();
     await c.call('presence/update', { active: false });
-    const fresh = request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
+    const fresh = request(OWNER_DM, { origin: originOf(OWNER_QQ) });
     await flush();
     expect(fresh.outcome).toMatchObject({ approved: false, source: 'absent' });
     expect(waiting.outcome).toBeUndefined();
@@ -519,32 +498,32 @@ describe('重连宽限：在场的面全部消失之后再等 30 秒', () => {
   });
 });
 
-describe('限定机器人账号的接入', () => {
-  it('只算、只收、只能应答这一轮的授权身份是它、且经这个机器人账号的审批：WebUI 发起的、往群里插话的、经别的账号的都不归它', async () => {
-    const { mine, surfaces, connect, request, flush } = await setup({ otherBot: true });
+describe('限定聊天窗口的接入', () => {
+  it('只算、只收、只能应答根会话是这个窗口的审批，群与私聊一样、要 owner 确认的也一样；别的窗口与 WebUI 里的会话不归它', async () => {
+    const { mine, surfaces, connect, request, flush } = await setup();
     const got: Approval[] = [];
-    const dm = surfaces.webui.attend(OWNER_QQ, { requested: a => void got.push(a), settled() {} }, { selfId: SELF });
+    const dm = surfaces.webui.attend(
+      OWNER_QQ,
+      { requested: a => void got.push(a), settled() {} },
+      { window: OWNER_DM },
+    );
     dm.presence(true);
     const fromWebui = request(mine);
-    const intoRoom = request(ROOM, { callId: 'from-webui' });
-    const otherBot = request(ROOM_OTHER_BOT, { origin: originOf('hand', OWNER_QQ) });
+    const room = request(ROOM, { origin: originOf(OWNER_QQ) });
     await flush();
-    for (const r of [fromWebui, intoRoom, otherBot])
-      expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
+    for (const r of [fromWebui, room]) expect(r.outcome).toMatchObject({ approved: false, source: 'absent' });
 
-    // 她经这个账号发起的，群里与私聊里一样
-    request(ROOM, { origin: originOf('hand', OWNER_QQ) });
-    request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
+    request(OWNER_DM, { origin: originOf(OWNER_QQ) });
+    request(OWNER_DM, { origin: originOf(OWNER_QQ), callId: 'level', approver: 1 });
     await flush();
-    expect(got.map(a => a.sessionId)).toEqual([ROOM, OWNER_DM]);
+    expect(got.map(a => [a.sessionId, a.approver])).toEqual([[OWNER_DM, 'owner']]);
 
     // 有别的面在场时，不归它的照常推给那边；它再报在场，补推也只补归它的
     const c = await connect();
     request(mine);
     await flush();
     dm.presence(true);
-    expect(pushed(c).map(a => a.sessionId)).toEqual([ROOM, OWNER_DM, mine]);
-    expect(got.map(a => a.sessionId)).toEqual([ROOM, OWNER_DM]);
+    expect(got.map(a => a.sessionId)).toEqual([OWNER_DM]);
     const [web] = pushed(c).filter(a => a.sessionId === mine);
     const answer = { approvalId: web.id, decision: 'approve' as const, contentHash: web.contentHash };
     expect(dm.respond(answer)).toMatchObject({ ok: false, refusal: 'not-found' });
@@ -556,15 +535,15 @@ describe('限定机器人账号的接入', () => {
     const waiting = request(mine);
     await flush();
     await c.call('presence/update', { active: false });
-    // 私聊的接入在结算回调里上报离开
+    // 私聊窗口的接入在结算回调里上报离开
     const dm: { attendance?: ApprovalAttendance } = {};
     dm.attendance = surfaces.webui.attend(
       OWNER_QQ,
       { requested() {}, settled: () => dm.attendance?.presence(false) },
-      { selfId: SELF },
+      { window: OWNER_DM },
     );
     dm.attendance.presence(true);
-    const origin = originOf('hand', OWNER_QQ);
+    const origin = originOf(OWNER_QQ);
     const first = request(OWNER_DM, { origin, callId: 'call-1' });
     const second = request(OWNER_DM, { origin, callId: 'call-2' });
     await flush();
@@ -582,10 +561,10 @@ describe('限定机器人账号的接入', () => {
     const sink = { requested() {}, settled() {} };
     const web = surfaces.webui.attend(OWNER, sink);
     web.presence(true);
-    const dm = surfaces.webui.attend(OWNER_QQ, sink, { selfId: SELF });
+    const dm = surfaces.webui.attend(OWNER_QQ, sink, { window: OWNER_DM });
     dm.presence(true);
     const early = request(mine);
-    const late = request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
+    const late = request(OWNER_DM, { origin: originOf(OWNER_QQ) });
     await flush();
     web.presence(false);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -600,7 +579,7 @@ describe('限定机器人账号的接入', () => {
   it('应答已经结了的审批回 approval-settled，不论接入覆盖不覆盖它', async () => {
     const { mine, surfaces, connect, request, flush } = await setup();
     const c = await connect();
-    const dm = surfaces.webui.attend(OWNER_QQ, { requested() {}, settled() {} }, { selfId: SELF });
+    const dm = surfaces.webui.attend(OWNER_QQ, { requested() {}, settled() {} }, { window: OWNER_DM });
     dm.presence(true);
     const r = request(mine);
     await flush();
@@ -686,7 +665,33 @@ describe('应答', () => {
   });
 });
 
-describe('排队与频率上限', () => {
+describe('这一轮的那个人撤自己的卡', () => {
+  it('他拒绝即按拒绝结算（来源有人应答），他批准不认；别的不能批的人拒绝也不认，账号相同、平台不同的也是别人', async () => {
+    const { service, surfaces, request, flush } = await setup();
+    const sink = { requested() {}, settled() {} };
+    const owner = surfaces.webui.attend(OWNER_QQ, sink, { window: ROOM });
+    owner.presence(true);
+    const member = surfaces.webui.attend(MEMBER, sink, { window: ROOM });
+    const stranger = surfaces.webui.attend({ platform: 'onebot', userId: '30002' }, sink, { window: ROOM });
+    const lookalike = surfaces.webui.attend({ platform: 'zz-other', userId: MEMBER.userId }, sink, { window: ROOM });
+    const r = request(ROOM, { origin: originOf(MEMBER) });
+    await flush();
+    const [approval] = service().list({ sessionId: ROOM });
+    const answer = (decision: 'approve' | 'deny') => ({
+      approvalId: approval.id,
+      decision,
+      contentHash: approval.contentHash,
+    });
+    expect(member.respond(answer('approve'))).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(stranger.respond(answer('deny'))).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(lookalike.respond(answer('deny'))).toMatchObject({ ok: false, refusal: 'forbidden' });
+    expect(member.respond(answer('deny'))).toEqual({ ok: true });
+    await flush();
+    expect(r.outcome).toMatchObject({ approved: false, source: 'answer' });
+  });
+});
+
+describe('排队', () => {
   it('同一会话的并行两次调用同一时刻只出一张卡；后一张在前一张结算后推出，等待与审批对象的到期时刻都从推出时算起', async () => {
     const { mine, connect, request, flush, service } = await setup();
     const c = await connect();
@@ -702,93 +707,32 @@ describe('排队与频率上限', () => {
     await flush();
     expect(first.outcome).toMatchObject({ approved: true });
     expect(pushed(c)[1]).toMatchObject({ callId: 'call-2', expiresAt: Date.now() + WAIT_MS });
-    // 从第一次请求算已过了 300 秒，第二张仍在等；从它推出算满 300 秒才结算
+    // 从第一次请求算已过了 60 秒，第二张仍在等；从它推出算满 60 秒才结算
     await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
     expect(second.outcome).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(second.outcome).toMatchObject({ approved: false, source: 'timeout' });
   });
 
-  it('没人在场被拒的不计入频率上限', async () => {
-    const { mine, connect, request, flush } = await setup();
-    const c = await connect({ active: false });
-    for (let i = 0; i < 12; i++) request(mine);
-    await flush();
-    await c.call('presence/update', { active: true });
-    request(mine);
-    await flush();
-    expect(pushed(c)).toHaveLength(1);
-  });
-
-  it('排着、没推出就结算的（回合中止）不占额度：子会话里排着的退还给它的会话树', async () => {
-    const { sm, mine, connect, request, flush } = await setup();
-    const c = await connect();
-    const child = (await sm.createChildSession(mine)).id;
-    const turn = new AbortController();
-    for (let i = 0; i < 10; i++) request(child, {}, turn.signal);
-    await flush();
-    expect(pushed(c)).toHaveLength(1);
-    turn.abort();
-    await flush();
-    const next = request(mine);
-    await flush();
-    expect(next.outcome).toBeUndefined();
-    expect(pushed(c)).toHaveLength(2);
-  });
-
   it('不同会话之间并行：各出一张卡', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
     request(mine);
-    request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
+    request(OWNER_DM, { origin: originOf(OWNER_QQ) });
     await flush();
     expect(pushed(c).map(a => a.sessionId)).toEqual([mine, OWNER_DM]);
   });
 
-  it('同一会话 10 分钟内最多 10 张卡：第 11 张直接拒绝并说明；窗口过去之后照常', async () => {
+  it('不设频率上限：同一会话接连 12 张，批一张推一张', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 12; i++) {
       const r = request(mine);
       await flush();
       await approve(c, pushed(c)[i]);
       await flush();
       expect(r.outcome).toMatchObject({ approved: true });
     }
-    const over = request(mine);
-    await flush();
-    expect(over.outcome).toMatchObject({ approved: false, source: 'rate-limit' });
-    expect(over.outcome?.approved === false && over.outcome.message).toContain('上限');
-    expect(pushed(c)).toHaveLength(10);
-    // 别的会话不受影响
-    request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
-    await flush();
-    expect(pushed(c)).toHaveLength(11);
-
-    await vi.advanceTimersByTimeAsync(PRESENCE_MS);
-    await c.call('presence/update', { active: true });
-    request(mine);
-    await flush();
-    expect(pushed(c)).toHaveLength(12);
-  });
-
-  it('只有 owner 能批的与别的审批各占一份额度：别的审批用满 10 张，第 11 张别的审批拒，只有 owner 能批的照常推出', async () => {
-    const { mine, connect, request, flush } = await setup();
-    const c = await connect();
-    const other = { ownerOnly: false };
-    for (let i = 0; i < 10; i++) {
-      request(mine, other);
-      await flush();
-      await approve(c, pushed(c)[i]);
-      await flush();
-    }
-    const over = request(mine, other);
-    await flush();
-    expect(over.outcome).toMatchObject({ approved: false, source: 'rate-limit' });
-    const owner = request(mine);
-    await flush();
-    expect(owner.outcome).toBeUndefined();
-    expect(pushed(c)).toHaveLength(11);
   });
 });
 
@@ -799,7 +743,7 @@ describe('子会话里的审批：按会话树', () => {
     const named = await sm.createChildSession(ROOM, { name: '整理资料' });
     const grand = await sm.createChildSession(named.id, { name: '细分' });
     const unnamed = await sm.createChildSession(ROOM);
-    const origin = originOf('hand', OWNER_QQ);
+    const origin = originOf(OWNER_QQ);
     for (const sessionId of [ROOM, named.id, grand.id, unnamed.id]) request(sessionId, { origin });
     await flush();
     const bySession = new Map(pushed(c).map(approval => [approval.sessionId, approval]));
@@ -820,59 +764,29 @@ describe('子会话里的审批：按会话树', () => {
     expect(requested(ROOM)).not.toHaveProperty('chain');
   });
 
-  it('限定机器人账号的接入按根会话的账号认：子会话里只有 owner 能批的推到根会话经这个账号的私聊接入，另一个账号的根会话下的不推', async () => {
-    const { sm, surfaces, request, flush } = await setup({ otherBot: true });
-    const dm: Approval[] = [];
-    surfaces.webui.attend(OWNER_QQ, { requested: a => void dm.push(a), settled() {} }, { selfId: SELF }).presence(true);
+  it('限定聊天窗口的接入覆盖根会话是这个窗口的子会话里的审批，别的窗口下的不推', async () => {
+    const { sm, surfaces, request, flush } = await setup();
+    const room: Approval[] = [];
+    surfaces.webui
+      .attend(OWNER_QQ, { requested: a => void room.push(a), settled() {} }, { window: ROOM })
+      .presence(true);
     const child = (await sm.createChildSession(ROOM)).id;
-    const otherBotChild = (await sm.createChildSession(ROOM_OTHER_BOT)).id;
-    request(child, { origin: originOf('hand', OWNER_QQ), callId: 'same-bot' });
-    request(otherBotChild, { origin: originOf('hand', OWNER_QQ), callId: 'other-bot' });
+    const dmChild = (await sm.createChildSession(OWNER_DM)).id;
+    request(child, { origin: originOf(OWNER_QQ), callId: 'room-child' });
+    request(dmChild, { origin: originOf(OWNER_QQ), callId: 'dm-child' });
     await flush();
-    expect(dm.map(a => a.callId)).toEqual(['same-bot']);
+    expect(room.map(a => a.callId)).toEqual(['room-child']);
   });
 
   it('队列按会话：根会话与它的子会话同时各请求一张，两张都推出，不互相排队', async () => {
     const { sm, connect, request, flush } = await setup();
     const c = await connect();
     const child = (await sm.createChildSession(ROOM)).id;
-    const origin = originOf('hand', OWNER_QQ);
+    const origin = originOf(OWNER_QQ);
     request(ROOM, { origin });
     request(child, { origin });
     await flush();
     expect(pushed(c).map(a => a.sessionId)).toEqual([ROOM, child]);
-  });
-
-  it('频率上限按根会话：根会话连同各级子会话 10 分钟内合计 10 张，第 11 张不论发在哪一级都拒并写明会话树；别的会话照常，窗口过去之后照常', async () => {
-    const { sm, connect, request, flush } = await setup();
-    const c = await connect();
-    const first = (await sm.createChildSession(ROOM)).id;
-    const second = (await sm.createChildSession(ROOM)).id;
-    const origin = originOf('hand', OWNER_QQ);
-    const spread = [ROOM, ROOM, ROOM, ROOM, first, first, first, second, second, second];
-    for (const [i, sessionId] of spread.entries()) {
-      const r = request(sessionId, { origin });
-      await flush();
-      await approve(c, pushed(c)[i]);
-      await flush();
-      expect(r.outcome).toMatchObject({ approved: true });
-    }
-    for (const sessionId of [ROOM, first]) {
-      const over = request(sessionId, { origin });
-      await flush();
-      expect(over.outcome).toMatchObject({ approved: false, source: 'rate-limit' });
-      expect(over.outcome?.approved === false && over.outcome.message).toContain('会话树');
-    }
-    request(OWNER_DM, { origin });
-    await flush();
-    expect(pushed(c).at(-1)?.sessionId).toBe(OWNER_DM);
-
-    await vi.advanceTimersByTimeAsync(PRESENCE_MS);
-    await c.call('presence/update', { active: true });
-    const later = request(second, { origin });
-    await flush();
-    expect(later.outcome).toBeUndefined();
-    expect(pushed(c).at(-1)?.sessionId).toBe(second);
   });
 });
 
@@ -906,12 +820,30 @@ describe('结算', () => {
     expect(pushed(c)).toHaveLength(1);
   });
 
+  it('发起方撤卡（stale 断开）：已推出的与还在排队的都按 cancelled 结算，来源 settings-changed；同会话别的请求照旧', async () => {
+    const { mine, connect, request, flush } = await setup();
+    const c = await connect();
+    const stale = new AbortController();
+    const shown = request(mine, { stale: stale.signal });
+    const queued = request(mine, { stale: stale.signal });
+    const other = request(mine);
+    await flush();
+    stale.abort();
+    await flush();
+    for (const r of [shown, queued]) expect(r.outcome).toMatchObject({ approved: false, source: 'settings-changed' });
+    expect(c.notifications('approval/settled')).toEqual([
+      { approvalId: pushed(c)[0].id, state: 'cancelled', source: 'settings-changed', at: Date.now() },
+    ]);
+    expect(other.outcome).toBeUndefined();
+    expect(pushed(c)).toHaveLength(2);
+  });
+
   it('回合结束时还没结的审批按 cancelled 结算', async () => {
     const { mine, connect, request, flush, openTurn } = await setup();
     await connect();
     const turn = openTurn(mine);
     const r = request(mine, { turnId: turn.turnId });
-    const other = request(OWNER_DM, { origin: originOf('hand', OWNER_QQ), turnId: 'another-turn' });
+    const other = request(OWNER_DM, { origin: originOf(OWNER_QQ), turnId: 'another-turn' });
     await flush();
     await turn.end();
     await flush();
@@ -974,29 +906,29 @@ describe('结算', () => {
 });
 
 describe('回给模型的话', () => {
-  it('写明被什么拦下、能不能再申请，不论在哪个会话发起；只有不能产生审批的那句点到 owner，其余不指名应答人', async () => {
+  it('写明被什么拦下、能不能再申请，不论在哪个会话发起；不指名应答人', async () => {
     const { mine, connect, request, flush } = await setup();
     const c = await connect({ active: false });
     const message = (r: { outcome?: ApprovalOutcome }) => (r.outcome?.approved === false ? r.outcome.message : '');
     const absent = request(mine);
-    const roomAbsent = request(ROOM, { origin: originOf('hand', OWNER_QQ) });
-    const ineligible = request(ROOM, { origin: originOf('hand', MEMBER) });
+    const roomAbsent = request(ROOM, { origin: originOf(OWNER_QQ) });
+    const changed = request(ROOM, { origin: originOf(OWNER_QQ), stale: AbortSignal.abort() });
     const ended = new AbortController();
     ended.abort();
-    const roomEnded = request(ROOM, { origin: originOf('hand', OWNER_QQ) }, ended.signal);
+    const roomEnded = request(ROOM, { origin: originOf(OWNER_QQ) }, ended.signal);
     await flush();
     expect(message(absent)).toBe(
       '需要批准的操作没有执行。原因：没人在场，没有人能批准。能否再申请：有能批的人在场时可以再申请；不要换别的办法绕过，先说明需要批准什么。',
     );
     expect(message(roomAbsent)).toBe(message(absent));
-    expect(message(ineligible)).toBe(
-      '需要批准的操作没有执行。原因：这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行。能否再申请：不能；不要换别的办法绕过。',
+    expect(message(changed)).toBe(
+      '需要批准的操作没有执行。原因：这个会话的档位或越界策略变了，这张卡已撤掉。能否再申请：可以按新的设置再申请。',
     );
     expect(message(roomEnded)).toMatch(/原因：发起它的回合已结束.*能否再申请：/);
-    for (const r of [absent, roomAbsent, roomEnded]) expect(message(r)).not.toContain('owner');
+    for (const r of [absent, roomAbsent, changed, roomEnded]) expect(message(r)).not.toContain('owner');
 
     await c.call('presence/update', { active: true });
-    const denied = request(ROOM, { origin: originOf('hand', OWNER_QQ) });
+    const denied = request(ROOM, { origin: originOf(OWNER_QQ) });
     await flush();
     const [approval] = pushed(c);
     await c.call('approval/respond', {
@@ -1090,7 +1022,7 @@ describe('审计', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(1_234);
     await approve(c, pushed(c)[0]);
-    const ineligible = request(mine, { origin: originOf('autonomous', OWNER) });
+    const changed = request(mine, { stale: AbortSignal.abort() });
     await flush();
     await c.call('presence/update', { active: false });
     const absent = request(mine);
@@ -1104,10 +1036,12 @@ describe('审计', () => {
       sessionId: mine,
       turnId: 't1',
       callId: 'c1',
-      origin: originOf('hand', OWNER),
+      origin: originOf(OWNER),
       tool: 'exec',
       facts: { command: 'ls', params: {} },
       rule: 'tool:exec 声明需确认',
+      approver: 'owner',
+      reason: '<原因>',
     });
     expect(request1.contentHash).toBe(pushed(c)[0].contentHash);
     expect(decision1).toMatchObject({
@@ -1118,9 +1052,9 @@ describe('审计', () => {
       surface: { name: 'webui', plugin: '@test/webui-surface' },
       waitedMs: 1_234,
     });
-    expect(pair(ineligible.outcome?.approvalId ?? '').map(line => [line.type, line.source])).toEqual([
+    expect(pair(changed.outcome?.approvalId ?? '').map(line => [line.type, line.source])).toEqual([
       ['request', undefined],
-      ['decision', 'ineligible'],
+      ['decision', 'settings-changed'],
     ]);
     const [, decision3] = pair(absent.outcome?.approvalId ?? '');
     expect(decision3).toMatchObject({ source: 'absent', state: 'expired', waitedMs: 0 });
@@ -1144,10 +1078,10 @@ describe('审计', () => {
 });
 
 describe('日志', () => {
-  it('每个审批结算记一行 info：会话、工具、结局与原因；发起时就拒绝的（自主回合）也记', async () => {
+  it('每个审批结算记一行 info：会话、工具、结局与原因；发起时就结算的（发起方已撤卡）也记', async () => {
     const { mine, connect, request, flush, infos } = await setup();
     const c = await connect();
-    request(mine, { origin: originOf('autonomous', OWNER), tool: 'file_write' });
+    request(mine, { tool: 'file_write', stale: AbortSignal.abort() });
     request(mine);
     await flush();
     await approve(c, pushed(c)[0]);
@@ -1155,9 +1089,9 @@ describe('日志', () => {
     await flush();
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(infos.filter(message => message.startsWith('审批'))).toEqual([
-      `审批结算：会话 ${mine}，工具 file_write，拒绝（这一轮不是 owner 亲手发起、只有她的话的一轮，要 owner 确认的操作不能执行）`,
+      `审批结算：会话 ${mine}，工具 file_write，撤销（这个会话的档位或越界策略变了，这张卡已撤掉）`,
       `审批结算：会话 ${mine}，工具 exec，批准（有人应答）`,
-      `审批结算：会话 ${mine}，工具 exec，过期（等了 300 秒没有人应答）`,
+      `审批结算：会话 ${mine}，工具 exec，过期（等了 60 秒没有人应答）`,
     ]);
   });
 });
@@ -1207,7 +1141,7 @@ describe('会话协议上的审批', () => {
     const newer = (await sm.createSession({ name: '更新的' }, { createdFrom: 'webui' })).id;
     await c.call('sessions/watch', {});
     request(mine);
-    request(OWNER_DM, { origin: originOf('hand', OWNER_QQ) });
+    request(OWNER_DM, { origin: originOf(OWNER_QQ) });
     await flush();
     const page = await c.list();
     // 需要我处理的排在「我的」区最前，哪怕别的会话更新
@@ -1245,7 +1179,7 @@ describe('会话协议上的审批', () => {
     const newer = (await sm.createSession({ name: '更新的' }, { createdFrom: 'webui' })).id;
     await c.call('sessions/watch', {});
     request(mineChild);
-    request(roomChild, { origin: originOf('hand', OWNER_QQ) });
+    request(roomChild, { origin: originOf(OWNER_QQ) });
     await flush();
     const page = await c.list();
     expect(page.sessions.map(s => s.id).slice(0, 2)).toEqual([mine, newer]);
@@ -1316,29 +1250,21 @@ describe('会话协议上的审批', () => {
   });
 
   it.each([
-    ['没人在场', 'hand', 'expired', 'absent'],
-    ['发起者不能产生审批', 'autonomous', 'denied', 'ineligible'],
-    ['超过频率上限', 'hand', 'denied', 'rate-limit'],
-  ] as const)('发起时就结算（%s）：工具卡同样是 denied 并带结算，结算写进工具结果的元数据；不推卡、不算需要我处理', async (_case, kind, state, source) => {
+    ['没人在场', 'expired', 'absent'],
+    ['发起方已撤卡', 'cancelled', 'settings-changed'],
+  ] as const)('发起时就结算（%s）：工具卡同样是 denied 并带结算，结算写进工具结果的元数据；不推卡、不算需要我处理', async (_case, state, source) => {
     const { host, mine, connect, request, flush, openTurn } = await setup();
     const c = await connect({ active: source !== 'absent' });
-    if (source === 'rate-limit') {
-      for (let i = 0; i < 10; i++) {
-        request(mine);
-        await flush();
-        await approve(c, pushed(c)[i]);
-        await flush();
-      }
-    }
-    const shownBefore = pushed(c).length;
     const sub = await c.subscribe(mine);
     const turn = openTurn(mine);
     await turn.tool('start', 'call-1', { command: 'ls' });
-    const r = request(mine, { turnId: turn.turnId, callId: 'call-1', origin: originOf(kind, OWNER) });
+    const r = request(mine, {
+      turnId: turn.turnId,
+      callId: 'call-1',
+      ...(source === 'settings-changed' && { stale: AbortSignal.abort() }),
+    });
     await flush();
     expect(r.outcome).toMatchObject({ approved: false, source });
-    const said = r.outcome?.approved === false ? r.outcome.message : '';
-    expect(said.includes('owner'), '只有不能产生审批的那句点到 owner').toBe(source === 'ineligible');
     const approvalId = r.outcome?.approvalId;
     const settlement = { state, source, at: Date.now() };
     const card = () => c.timeline(mine, sub).find(item => item.itemId === 'call-1');
@@ -1355,7 +1281,7 @@ describe('会话协议上的审批', () => {
     expect(after.metadata).toEqual({ approval: { id: approvalId, ...settlement } });
     await turn.tool('end', 'call-1', { command: 'ls' }, denial);
     expect(card()).toMatchObject({ status: 'denied', approvalId, settlement });
-    expect(pushed(c)).toHaveLength(shownBefore);
+    expect(pushed(c)).toEqual([]);
     expect((await c.summary(mine)).attention).toBe(false);
     await turn.end();
   });
@@ -1384,7 +1310,7 @@ describe('会话协议上的审批', () => {
     const seen: Array<[string, string]> = [];
     host.events.use.on('approval:created', approval => void seen.push(['created', approval.state]));
     host.events.use.on('approval:settled', approval => void seen.push(['settled', approval.state]));
-    request(mine, { origin: originOf('autonomous', OWNER) });
+    request(mine, { stale: AbortSignal.abort() });
     request(mine);
     await flush();
     await approve(c, pushed(c)[0]);

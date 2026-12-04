@@ -37,6 +37,7 @@ type TierTraits =
       network: 'on' | 'off' | 'never' };    // 命令联网，只有这一种有
 const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>>;
 function tierWithin(narrow: AccessTier, wide: AccessTier): boolean; // narrow 的每一项都不比 wide 宽
+function confirmsIn(tier: AccessTier): boolean; // 这一档里声明了要确认的操作还问不问 owner：命令在宿主上跑的不问
 
 type BoundaryPolicy = 'ask' | 'deny';
 type CommandNetwork = 'tier' | 'on' | 'off'; // 命令联网的设置：按档位、开、关
@@ -55,6 +56,7 @@ type CommandNetwork = 'tier' | 'on' | 'off'; // 命令联网的设置：按档�
 - 围栏是场所的主目录、附加可写目录与本会话树建的 worktree。
 - 三样保护（写宿主控制面、读拒读清单里的东西、写落点）在命令进沙箱的三档里不论在不在围栏内都要问，全权档不拦；沙箱里的命令写不了宿主控制面与落点、读不到拒读清单（见「沙箱策略」）；在宿主上执行的命令（全权档的，以及批准过的宿主执行）约束不到。
 - 越界策略为 `deny` 时，要问的直接拒。
+- 执行守卫同样按这两项判：越界策略为 `deny` 时，门槛不够或要确认的工具调用直接拒、不出审批卡；声明了要确认的操作在命令在宿主上跑的档位（全权）不问 owner（`confirmsIn`，按属性判），门槛照旧。
 
 ## 解析与判定
 
@@ -247,6 +249,7 @@ interface ReachService {
   checkDir(given: string): Promise<DirCheck>;
   addDir(place: Place, given: string): Promise<DirCheck>;
   removeDir(place: Place, given: string): Promise<string | undefined>;
+  boundaryOf(sessionId: string, platform: string): { tier: AccessTier; onBoundary: BoundaryPolicy };
 }
 
 const reach = defineService<ReachService>('reach');
@@ -259,6 +262,7 @@ const reach = defineService<ReachService>('reach');
 - `addDir`：给场所加一个附加目录：判完第 1 到 5 条再判第 6 条，都过了就把真实路径接在场所已有的附加目录后面（场所里的会话共用）。同时来的几次各自判完再写，不会记下相同或互相重叠的目录。给不出主目录或记不上（工作区没有登记）时，判过之后抛错。
 - `removeDir`：去掉场所的一个附加目录。人给的写法（`~` 换成用户主目录，去掉尾斜杠与多余的分隔符）与记下的哪几条是同一个目录（`matchesRule` 两个方向都中）就去掉哪几条；没有写法对得上的，再拿它现在的真实路径找（经符号链接给出的；真实路径的取法同「目录的判法」第 2 条）。写法里有 `..` 时只按真实路径找，取不到真实路径的什么都不去掉（经链接再回上级，字面上消掉 `..` 得到的是另一个目录）。交回去掉的第一条记下的写法；没有对得上的交回 `undefined`，什么都不改，写法不收的、场所没有记录的、这个键上记录的种类与给的对不上的也一样。写法对得上的优先：照列出的写法点的是那一条，它的真实路径碰巧是另一条记下的目录时不连带去掉。记下的条目不取真实路径，照记下的写法给一定对得上：目录已从磁盘上删掉、改了大小写、挪走后原处换成链接都一样。
 - 原因是文字对象，写明是哪一条、带上路径（写法不收时是收到的写法），各入口照原样显示。
+- `boundaryOf`：这个会话此刻生效的档位与越界策略，按会话与入口平台现读，与签发凭据同一口径。执行守卫据它判确认问不问、要人批的出不出卡，并在卡没结时比较它有没有变。
 
 ### 目录的判法
 

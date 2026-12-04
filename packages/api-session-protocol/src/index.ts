@@ -491,12 +491,12 @@ const ApprovalStateSchema = z.enum(['pending', 'approved', 'denied', 'expired', 
 const SettledStateSchema = ApprovalStateSchema.exclude(['pending']);
 
 /**
- * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、超时、发起者不能产生审批、
- * 频率上限、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）
+ * 审批的结算，与 @aalis/api-approval 的 ApprovalSettlement 对应：结局、从哪里来（有人应答、没人在场、超时、会话的档位或越界策略
+ * 变了而撤卡、回合结束、服务停止）、结算的时刻，有人应答的带上应答人（说话人的写法，客户端据 owner 判是不是 owner 批的）
  */
 export const ApprovalSettlementSchema = z.object({
   state: SettledStateSchema,
-  source: z.enum(['answer', 'absent', 'timeout', 'ineligible', 'rate-limit', 'turn-ended', 'shutdown']),
+  source: z.enum(['answer', 'absent', 'timeout', 'settings-changed', 'turn-ended', 'shutdown']),
   at: z.number(),
   by: SpeakerSchema.optional(),
 });
@@ -555,8 +555,8 @@ const itemBase = {
  *   回合被停止时还没结束的调用（包括生成了还没执行的）是 aborted，停止之后工具照样返回了结果也不改；生成了却没有执行、
  *   回合不是被停止的（达到工具调用上限、回合出错）在回合结束时以 failed 收尾。生成了却没有执行的调用带 notExecuted、没有
  *   result（界面据此写出没有执行）；它们不落库，历史里没有。历史里没有结果的调用（重启或中断）是 aborted。
- *   这次调用要 owner 批准、审批推给了审批面时带 approvalId，再推一次 item/started；结算后带 approvalId 与 settlement，
- *   再推一次，发起时就结算、没推给审批面的（没人在场、发起者不能产生审批、频率上限）同样带；没批准的（拒绝、
+ *   这次调用要人批准、审批推给了审批面时带 approvalId，再推一次 item/started；结算后带 approvalId 与 settlement，
+ *   再推一次，发起时就结算、没推给审批面的（没人在场等）同样带；没批准的（拒绝、
  *   没人应答、撤销）状态是 denied。转到后台的调用带 taskId（后台任务的 id），结果是转后台时回给模型的那段，任务的状态、
  *   最后一行与输出看后台任务。sentToRoom、approvalId、settlement、taskId 与停止时还没结束随工具结果落库，历史里同样还原；
  * - notice：宿主事件（会话里的一步、插件发的宿主通知、工具调用达到上限等），topic 区分种类，canContinue 表示可以 turn/continue。
@@ -716,11 +716,8 @@ export const ApprovalSchema = z.object({
   sessionId: z.string(),
   turnId: z.string().optional(),
   callId: z.string().optional(),
-  /** 发起回合的类别与这一轮的授权身份 */
-  origin: z.object({
-    kind: z.enum(['hand', 'autonomous']),
-    actor: z.object({ platform: z.string(), userId: z.string() }),
-  }),
+  /** 这一轮的授权身份：谁要的；几个人的话同在的一轮账号为空串 */
+  origin: z.object({ actor: z.object({ platform: z.string(), userId: z.string() }) }),
   target: z.literal('tool'),
   tool: z.string(),
   facts: z.object({
@@ -729,6 +726,10 @@ export const ApprovalSchema = z.object({
     diff: z.object({ path: z.string(), patch: z.string() }).optional(),
     params: z.record(z.unknown()),
   }),
+  /** 要什么人批：几级以上，或只有 owner */
+  approver: z.union([z.number().int(), z.literal('owner')]),
+  /** 调用里写的原因 */
+  reason: z.string(),
   options: z.array(z.enum(['approve', 'deny'])),
   /** 应答时原样带回 */
   contentHash: z.string(),
@@ -1010,7 +1011,10 @@ export const sessionMethods = {
    * 最近一次为真的上报在 10 分钟内即算在场；客户端在有活动时按需重报
    */
   'presence/update': { params: PresenceUpdateParamsSchema, result: EmptySchema },
-  /** 应答一个审批：先答先得，后到的回 approval-settled；应答人须能批这一张（canAnswer），内容哈希须一致 */
+  /**
+   * 应答一个审批：先答先得，后到的回 approval-settled；应答人须能批这一张（canAnswer，这一轮的那个人拒绝自己这张除外），
+   * 内容哈希须一致
+   */
   'approval/respond': { params: ApprovalRespondParamsSchema, result: EmptySchema },
   /** 全部会话在跑的与保留的结束的后台任务；没有后台任务登记时回 unsupported */
   'background/list': { params: EmptySchema, result: z.object({ tasks: z.array(BackgroundTaskSchema) }) },

@@ -73,12 +73,13 @@ async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: 
     const promise = host.approvals.use.request(
       {
         sessionId: 'session-a',
-        origin: { kind: 'hand', actor: CONSOLE },
+        origin: { actor: CONSOLE },
         tool: 'exec',
         args: { command: 'ls' },
         rule: 'tool:exec 声明需确认',
         canAnswer: who => owner(who.platform, who.userId),
-        ownerOnly: true,
+        approver: 'owner',
+        reason: '<原因>',
         ...over,
       },
       signal,
@@ -165,7 +166,7 @@ describe('在场：终端最近有输入才算在场', () => {
 
   it('权限服务不认终端身份是 owner：按键也不算在场，收不到卡；审批只推给在场的 owner 客户端', async () => {
     const s = await setup({ owner: (p, u) => p === 'webui' && u === 'browser' });
-    const origin = { kind: 'hand' as const, actor: BROWSER };
+    const origin = { actor: BROWSER };
     await s.type('a');
     expect(await s.request({ origin }).promise).toMatchObject({ approved: false, source: 'absent' });
 
@@ -219,6 +220,36 @@ describe('卡片显示', () => {
     expect(raw).not.toContain('\u202E');
     // 卡片在时输入框让位，不显示光标
     expect(s.rawFrame()).not.toContain('\x1b[?25h');
+  });
+
+  it('事实之前依次写谁要的、要什么人批与原因；原因经清洗', async () => {
+    const s = await setup();
+    await s.type('a');
+    s.request({ origin: { actor: { platform: 'onebot', userId: '30001' } }, approver: 1, reason: '清掉\u202E缓存' });
+    await settle();
+    // 卡内的行（两侧是卡的竖边）
+    const card = s
+      .frame()
+      .split('\n')
+      .filter(line => line.startsWith('│'));
+    const at = (label: string) => card.findIndex(line => line.includes(label));
+    const first = at('谁要的');
+    expect(card[first]).toContain('onebot:30001');
+    expect(card[first + 1]).toContain('要什么人批');
+    expect(card[first + 1]).toContain('1 级以上');
+    expect(card[first + 2]).toContain('原因');
+    expect(card[first + 2]).toContain('清掉⟨U+202E⟩缓存');
+    expect(card[first + 3]).toContain('命令');
+  });
+
+  it('几个人的话同在的一轮发起的：谁要的写这一轮有几个人说话；只有 owner 能批的写只有 owner', async () => {
+    const s = await setup();
+    await s.type('a');
+    s.request({ origin: { actor: { platform: 'onebot', userId: '' } } });
+    await settle();
+    const lines = s.frame().split('\n');
+    expect(lines.find(line => line.includes('谁要的'))).toContain('这一轮有几个人说话');
+    expect(lines.find(line => line.includes('要什么人批'))).toContain('只有 owner');
   });
 
   it('diff 逐行显示', async () => {
@@ -381,7 +412,7 @@ describe('模态应答', () => {
     });
     s.browserPresent();
     await s.type('a');
-    const r = s.request({ origin: { kind: 'hand', actor: BROWSER } });
+    const r = s.request({ origin: { actor: BROWSER } });
     await settle();
     expect(s.frame()).toContain('需要批准');
     terminalIsOwner = false;

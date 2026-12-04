@@ -151,6 +151,15 @@ describe('三项设置', () => {
     expect(cred.exec).toBe('host');
   });
 
+  it('boundaryOf 回这个会话此刻生效的档位与越界策略：改了下一次读就是新的；会话没有出生平台时平台档按给的平台取', async () => {
+    const { svc, session, set } = await start();
+    expect(svc.boundaryOf(session, OWNER_TURN.platform)).toEqual({ tier: 'workspace', onBoundary: 'ask' });
+    await set('onBoundary', 'deny');
+    await set('tier', 'readonly', { layer: { scope: 'platform', platform: 'zz-other' } });
+    expect(svc.boundaryOf(session, OWNER_TURN.platform)).toEqual({ tier: 'workspace', onBoundary: 'deny' });
+    expect(svc.boundaryOf(session, 'zz-other')).toEqual({ tier: 'readonly', onBoundary: 'deny' });
+  });
+
   it('会话没有出生平台时按这次调用的入口平台取平台档：凭据与 /mode 列出的都按它', async () => {
     const { svc, run, project, session, set } = await start();
     await set('tier', 'readonly', { layer: { scope: 'platform', platform: OWNER_TURN.platform } });

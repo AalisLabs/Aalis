@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import type { OriginKind } from '../../packages/api-approval/src/index.js';
 import {
   type AuthorityService,
   actorOf,
+  type OriginKind,
   type OriginTurn,
   originTurnOf,
   type UserIdentity,

@@ -70,7 +70,9 @@ const READ_ONLY: Array<[string, Record<string, unknown>]> = [
 ];
 /** owner 在覆盖里关掉全部这些工具的确认 */
 const CONFIRM_OFF = Object.fromEntries(OWNER_CONFIRM.map(([name]) => [`tool:${name}`, { confirm: false }]));
-const NEEDS_APPROVAL = '需要批准';
+/** 守卫的话（见 plugin-authority 的字典）：要 owner 确认的、没有审批服务时出不了卡；门槛只有 owner */
+const NEEDS_CONFIRM = '要 owner 确认';
+const NEEDS_APPROVAL = `${NEEDS_CONFIRM}；审批服务不在`;
 const OWNER_ONLY = '只限 owner';
 
 let base: string;
@@ -272,11 +274,12 @@ describe('owner 的一轮', () => {
   it('确认没关：出卡给 owner 批（只有 owner 能批），批过的照常生效', async () => {
     const requests: ApprovalRequest[] = [];
     const s = await boot({}, { approvals: requests });
-    await s.call('create_subtask', { task: '<任务>' }, OWNER);
-    await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>' }, OWNER);
-    expect(requests.map(({ tool, ownerOnly }) => ({ tool, ownerOnly }))).toEqual([
-      { tool: 'create_subtask', ownerOnly: true },
-      { tool: 'set_subtask_setting', ownerOnly: true },
+    const _approval = { reason: '<原因>' };
+    await s.call('create_subtask', { task: '<任务>', _approval }, OWNER);
+    await s.call('set_subtask_setting', { subtask_id: CHILD, key: 'persona', value: '<人设>', _approval }, OWNER);
+    expect(requests.map(({ tool, approver }) => ({ tool, approver }))).toEqual([
+      { tool: 'create_subtask', approver: 'owner' },
+      { tool: 'set_subtask_setting', approver: 'owner' },
     ]);
     expect(s.did).toEqual(['create', `set ${CHILD} persona as ${OWNER.userId}`]);
   });
@@ -293,7 +296,7 @@ describe('别人的一轮', () => {
     const s = await boot();
     s.setLevel(MEMBER, 2);
     const taskId = await s.startTask(MEMBER);
-    expect(String((await s.call('background_stop', { taskId }, MEMBER)).error)).toContain(OWNER_ONLY);
+    expect(String((await s.call('background_stop', { taskId }, MEMBER)).error)).toContain(NEEDS_CONFIRM);
     expect(s.running(taskId)).toBe(true);
   });
 });

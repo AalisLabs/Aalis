@@ -102,12 +102,13 @@ async function setup({
   const request = async (over: Partial<ApprovalRequest> = {}) => {
     void host.approvals.use.request({
       sessionId: 'session-a',
-      origin: { kind: 'hand', actor: CONSOLE },
+      origin: { actor: CONSOLE },
       tool: 'exec',
       args: { command: 'ls' },
       rule: 'tool:exec 声明需确认',
       canAnswer: who => consoleIsOwner && who.platform === 'webui' && who.userId === 'console',
-      ownerOnly: true,
+      approver: 'owner',
+      reason: '<原因>',
       ...over,
     });
     await settle();

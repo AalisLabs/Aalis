@@ -87,6 +87,13 @@ export function tierWithin(narrow: AccessTier, wide: AccessTier): boolean {
   return widths(TIER_TRAITS[narrow]).every((width, index) => width <= limits[index]);
 }
 
+/**
+ * 这一档里声明了要确认的操作还问不问 owner：命令在宿主上跑的档位（全权）不问，其余问。门槛照旧，判定要问的照旧问
+ */
+export function confirmsIn(tier: AccessTier): boolean {
+  return TIER_TRAITS[tier].exec !== 'host';
+}
+
 /** 越界策略：要人批的时候出卡问（ask），或一律直接拒绝（deny）。管这个会话的所有卡，不只判定要问的 */
 export type BoundaryPolicy = 'ask' | 'deny';
 
@@ -673,6 +680,11 @@ export interface ReachService {
    * 或不认它是自己的子会话）判不出它的场所，签发的凭据没有本地效果
    */
   forCall(call: OriginTurn): Promise<ReachCredential>;
+  /**
+   * 这个会话此刻生效的档位与越界策略，按会话与入口平台读：执行守卫据它判确认问不问（{@link confirmsIn}）、要人批的出不出卡，
+   * 并在卡没结时比较它有没有变
+   */
+  boundaryOf(sessionId: string, platform: string): { tier: AccessTier; onBoundary: BoundaryPolicy };
   /**
    * 场所的主目录：窗口是按窗口键的三段算出的文件夹，默认工作区是默认工作区目录，项目工作区是登记的目录。按此刻登记的工作区
    * 现算；窗口键拆不成三段、工作区对不上任何登记着的工作区时抛错。文件夹不保证已经建出

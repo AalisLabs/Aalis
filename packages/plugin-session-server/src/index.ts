@@ -212,7 +212,6 @@ async function run(caps: Caps): Promise<void> {
       if (!info || !root) return undefined;
       return {
         id: root.id,
-        bot: root.originChat?.selfId,
         ...(root !== info && { chain: [...sessions.ancestorsOf(info).slice(1), info].map(sessions.labelOf) }),
       };
     },

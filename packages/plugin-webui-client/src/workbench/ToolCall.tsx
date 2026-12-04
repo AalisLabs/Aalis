@@ -17,7 +17,8 @@ import './ToolCall.css';
 // 工具卡：一行写动作与对象、右侧写状态，点开看细节；模型还在生成参数时只有工具名与「正在生成」，没有细节可看。
 // 失败用危险色，命令有退出码的写退出码；回合停止时还没结束的写「已停止」，与回合的结局同一个说法，不用危险色。
 // 按会话服务解析好的展示种类（display）渲染，没声明的与认不出的种类走通用卡、逐字列出参数；前端不认识任何工具名。
-// 要 owner 批准的调用，审批卡挂在这一行下面，事实完整列出、不限高（服务端已截断并写明省略多少）；结算后收成行上的一句。
+// 要人批准的调用，审批卡挂在这一行下面：谁要的、要什么人批、原因，事实完整列出、不限高（服务端已截断并写明省略多少）；结算后
+// 收成行上的一句。
 // 转到后台的调用（带 taskId）保持活的：状态与耗时取后台任务，行下面是最后一行与「输出」「停止」；登记表里找不到的
 // （超出保留被清掉的）只画这次调用本身。
 // 卡上来自参数的文字一律经审批契约的清洗（控制符、双向控制符、零宽字符都显示出来），免得看到的和要执行的不一样
@@ -31,8 +32,7 @@ const SUMMARY_LIMIT = 60;
 const SETTLED_BY: Record<Exclude<Settlement['source'], 'answer'>, TextRef> = {
   absent: t('settledByAbsent'),
   timeout: t('settledByTimeout'),
-  ineligible: t('settledByIneligible'),
-  'rate-limit': t('settledByRateLimit'),
+  'settings-changed': t('settledBySettingsChanged'),
   'turn-ended': t('settledByTurnEnded'),
   shutdown: t('settledByShutdown'),
 };
@@ -207,7 +207,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const { facts } = approval;
+  const { facts, origin, approver } = approval;
   const tool = sanitizeForCard(approval.tool);
   const title =
     facts.command !== undefined
@@ -244,6 +244,17 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   return (
     <section className="approval" aria-label={tr('approval')}>
       <p className="approval-title">{title}</p>
+      <p className="approval-meta">
+        {tr('approvalAsker')}{' '}
+        <span>
+          {origin.actor.userId === ''
+            ? tr('approvalSeveral')
+            : sanitizeForCard(`${origin.actor.platform}:${origin.actor.userId}`)}
+        </span>
+        {' · '}
+        {approver === 'owner' ? tr('approverOwner') : tr('approverLevel', { level: approver })}
+      </p>
+      <p>{tr('approvalReason', { reason: sanitizeForCard(approval.reason) })}</p>
       {command !== undefined && <pre className="approval-command">{command}</pre>}
       {facts.cwd !== undefined && (
         <p className="approval-meta">

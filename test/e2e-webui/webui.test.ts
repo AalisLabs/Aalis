@@ -74,6 +74,8 @@ const EXTERNAL_IMAGE = 'https://img.example.invalid/cat.png';
 const DEPLOY = 'zz_deploy';
 const COMMAND = 'deploy --prod';
 const DEPLOYED = '部署完成';
+/** 假模型调要批准的工具时写的原因 */
+const REASON = '<原因>';
 /** 经工作流页「新建或覆盖」填进去的定义 */
 const WORKFLOW = `id: zz-daily
 name: 每日整理
@@ -141,7 +143,8 @@ function script(replies: Record<string, string>) {
       return { content: text.includes(DEPLOYED) ? '部署好了。' : '好的，不部署了。' };
     }
     if (text.startsWith('[宿主通知]')) return { content: NOTICED };
-    if (text.includes('部署')) return { content: null, toolCalls: [call(DEPLOY, { command: COMMAND })] };
+    if (text.includes('部署'))
+      return { content: null, toolCalls: [call(DEPLOY, { command: COMMAND, _approval: { reason: REASON } })] };
     const job = /(后台)?跑 ([\w-]+)/.exec(text);
     if (job) {
       return {
@@ -803,6 +806,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await send(page, '部署一下');
     const card = await page.waitForSelector(aria('审批', 'region'));
     expect(await card?.evaluate(element => element.textContent)).toContain(COMMAND);
+    expect(await card?.evaluate(element => element.textContent)).toContain(REASON);
     expect(await card?.evaluate(element => element.contains(document.activeElement))).toBe(false);
     if (!phone) {
       expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('消息');
@@ -1469,20 +1473,22 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForFunction(() => location.pathname === '/health/logs');
     await page.locator(`main ${aria('审批', 'link')}`).click();
     await page.waitForFunction(id => location.search === `?plugin=${encodeURIComponent(id)}`, {}, SERVER);
-    // 自主回合发起的审批发起时就按拒绝结算，会话服务记一行
+    // 发起方已撤卡的审批发起时就按撤销结算，会话服务记一行
     const { id: sessionId } = await stack.app
       .bind({ sessionManager })
       .sessionManager.use.createSession({ name: '审批探针' });
     await stack.app.bind({ approvals }).approvals.use.request({
       sessionId,
-      origin: { kind: 'autonomous', actor: { platform: 'webui', userId: 'console' } },
+      origin: { actor: { platform: 'webui', userId: 'console' } },
       tool: DEPLOY,
       args: { command: COMMAND },
       rule: 'e2e',
       canAnswer: () => true,
-      ownerOnly: true,
+      approver: 'owner',
+      reason: '<原因>',
+      stale: AbortSignal.abort(),
     });
-    const settled = `main ${aria('日志', 'list')} ${text(`审批结算：会话 ${sessionId}，工具 ${DEPLOY}，拒绝`)}`;
+    const settled = `main ${aria('日志', 'list')} ${text(`审批结算：会话 ${sessionId}，工具 ${DEPLOY}，撤销`)}`;
     await page.waitForSelector(settled);
     const scopes = () =>
       page.$$eval(`main ${aria('日志', 'list')} .log-scope`, cells => cells.map(cell => cell.textContent));

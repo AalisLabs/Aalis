@@ -22,6 +22,9 @@ const SOURCE = {
   groupsUnset: '在本机（WebUI、终端）建的会话：全部分组；别的会话：不开',
   groupsAll: '全部分组',
   groupsNone: '不开',
+  reservedParamTitle: '工具 {name} 没有登记上',
+  reservedParamDetail:
+    '{plugin} 登记的工具 {name} 的参数表里有保留参数 {param}，它是执行器写审批原因用的。改掉这个参数名再重新启用 {plugin}',
 } as const;
 export type Source = typeof SOURCE;
 

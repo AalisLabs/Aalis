@@ -162,7 +162,9 @@ const bystander = definePlugin({ name: 'zz-attention-bystander', apply() {} });
 const approval = (id: string, sessionId: string): Approval => ({
   id,
   sessionId,
-  origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
+  origin: { actor: { platform: 'webui', userId: 'console' } },
+  approver: 'owner',
+  reason: '<原因>',
   target: 'tool',
   tool: 'exec',
   facts: { command: 'ls', params: {} },

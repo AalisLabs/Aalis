@@ -10,7 +10,8 @@
 //   2. owner                        → 放行
 //   3. 封禁（等级小于 0）            → 拒（负数的门槛与权限组都不放行）
 //   4. 等级 level >= 操作门槛        → 放行
-//   5. 所属组里有条目覆盖这个操作    → 放行；否则拒
+//   5. 所属组里有条目覆盖这个操作    → 放行；否则门槛不够
+// 拒的不出审批卡；门槛不够的工具调用可以出卡，由够门槛的人批。
 // 确认轴（confirm/HITL）正交，不在此函数（owner 也受它约束，防注入借权）。
 // 内含 glob 工具 matchAnyCap（硬禁与组条目的匹配）、门槛、组名与条目的写法，以及工具调用发起回合的类别 originKind
 // 与这一轮的主体 principalKind。
@@ -19,8 +20,13 @@
 /** owner 等级（∞）：不入等级轴，靠 owners 列表归属；任何有限门槛都压不过它（防自锁）。 */
 export const OWNER_RANK = Number.POSITIVE_INFINITY;
 
-import type { OriginKind } from '@aalis/api-approval';
-import { DEFAULT_AUTHORITY, type InboundTurn, type OriginTurn, type Threshold } from '@aalis/api-authority';
+import {
+  DEFAULT_AUTHORITY,
+  type InboundTurn,
+  type OriginKind,
+  type OriginTurn,
+  type Threshold,
+} from '@aalis/api-authority';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
 
 export { DEFAULT_AUTHORITY };
@@ -91,13 +97,13 @@ interface AccessInput {
   toolGroups?: readonly string[];
 }
 
-/** 等级与权限组裁决（见文件头优先级）。true=放行。 */
-export function resolveAccess(input: AccessInput): boolean {
-  if (matchAnyCap(input.denied ?? [], input.capability)) return false; // 1. 全局硬禁，压过 owner
-  if (input.isOwner) return true; // 2. owner（∞）
-  if (input.level < 0) return false; // 3. 封禁，负数的门槛也不放行
-  if (input.level >= input.minLevel) return true; // 4. 等级门槛
-  return grantsCover(input.granted, input.capability, input.toolGroups); // 5. 所属组覆盖
+/** 等级与权限组裁决（见文件头优先级）：放行（allow）、拒（refuse：硬禁与封禁）或门槛不够（below） */
+export function resolveAccess(input: AccessInput): 'allow' | 'refuse' | 'below' {
+  if (matchAnyCap(input.denied ?? [], input.capability)) return 'refuse'; // 1. 全局硬禁，压过 owner
+  if (input.isOwner) return 'allow'; // 2. owner（∞）
+  if (input.level < 0) return 'refuse'; // 3. 封禁，负数的门槛也不放行
+  if (input.level >= input.minLevel) return 'allow'; // 4. 等级门槛
+  return grantsCover(input.granted, input.capability, input.toolGroups) ? 'allow' : 'below'; // 5. 所属组覆盖
 }
 
 /** 判类别与主体要的那几项：发起它的那一轮还原成的一轮没有会话 */
@@ -109,7 +115,7 @@ function turnOf({ platform, userId, actor, source, fromTurn }: NonNullable<Inbou
 }
 
 /**
- * 工具调用发起回合的类别（契约见 api-approval 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，
+ * 工具调用发起回合的类别（契约见 api-authority 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，
  * 不读会话记录。按这一轮从哪里来判，不按授权身份判：owner 建的定时任务会把创建者回填成 actor，按 actor 判它就成了 owner 亲手。
  * - 不在由入站消息驱动的回合里（编排的节点、mcp-server 等）：没有人在这一轮亲手发起它，是 autonomous；
  * - 带发起它的那一轮的续做与入站回合里派出的子任务，与发起它的那一轮同一类别，不按通知或任务消息上的身份推；

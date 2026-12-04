@@ -180,7 +180,7 @@ const result = tools.present
 
 **提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`，写/删/执行类要确认（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。外发网络走 `safeFetch`。访问文件系统只走 storage URI。
 
-**执行守卫链路**：`execute` 先取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号）交给守卫。需要确认的工具调用由守卫请 owner 审批，这一轮的授权身份是 owner（人亲手发起，含它的续做与子任务，不论在哪个会话）才能产生审批；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
+**执行守卫链路**：`execute` 先取出调用里的申请参数 `_approval`（见 [api-tools](../api/api-tools.md#申请参数)），再取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号、调用写的原因）交给守卫。门槛不够或要确认的调用由守卫出审批卡：只在人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）、调用写了原因时出，要确认的请 owner 批，只是门槛不够的请够门槛的人批（规则见 [plugin-authority](../plugins/plugin-authority.md)）；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
 
 ## 7. 注意事项
 

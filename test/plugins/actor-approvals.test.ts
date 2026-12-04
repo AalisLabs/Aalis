@@ -2,15 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Verdict } from '../../packages/api-authority/src/index.js';
 import type { ToolCallContext } from '../../packages/api-tools/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { answerOf, approvalApp, closeApprovalApps } from '../fixtures/approval-app.js';
+import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 
 // ════════════════════════════════════════════════════════════
 // 一轮的授权身份与审批（真的工具注册表、权限插件与会话服务）：
-// - 执行守卫只判这一轮的授权身份：做得了照常执行；声明了确认的工具在 owner 的一轮里出一张只有 owner 能批的审批，批过的调用不换
-//   身份，它派生的（转后台的结束通知）也是；
+// - 执行守卫只判这一轮的授权身份：做得了照常执行；门槛不够的出一张够门槛的人能批的审批，声明了确认的出一张只有 owner 能批的
+//   审批，批过的调用不换身份，它派生的（转后台的结束通知）也是；
 // - 取用判定（approveFor）按这一轮的授权身份判，不出审批。
-// owner 的 IM 私聊与群窗口经测试的审批面接入（`attend(who, sink, scope)`）；owner 的 WebUI 是一条在场的会话协议连接。
+// 聊天窗口经测试的审批面接入（`attend(who, scope)`）；owner 的 WebUI 是一条在场的会话协议连接。
 // ════════════════════════════════════════════════════════════
 
 const BOT = '10000';
@@ -77,9 +77,9 @@ async function setup() {
     if (message.source?.startsWith('bg:')) notices.push(message);
   });
 
-  /** 按 agent 工具循环的填法在 ROOM 里替这一轮的授权身份调一次 */
+  /** 按 agent 工具循环的填法在 ROOM 里替这一轮的授权身份调一次，调用里写了原因 */
   const call = (actor: Identity, name = LEVEL_1, args: Record<string, unknown> = {}) =>
-    s.execute(name, args, { sessionId: ROOM, platform: 'onebot', actor });
+    s.execute(name, { _approval: { reason: '<原因>' }, ...args }, { sessionId: ROOM, platform: 'onebot', actor });
   const answerOnWebui = (...answer: Parameters<typeof answerOf>) =>
     s.conn.call('approval/respond', answerOf(...answer));
   return {
@@ -103,13 +103,16 @@ describe('执行守卫只判这一轮的授权身份', () => {
     expect(window.requested).toEqual([]);
   });
 
-  it('这个人做不了：0 级群友调门槛 1 的工具，拒，原因是他自己等级不够的那一句；不出审批，群窗口里能做这件事的人也收不到', async () => {
+  it('这个人做不了：0 级群友调门槛 1 的工具，出一张 1 级以上能批的审批，群窗口里在场的 1 级群友收到；他批了照这一轮的授权身份执行', async () => {
     const s = await setup();
     const window = s.attend(L1, { window: ROOM });
-    expect(JSON.parse(await s.call(L0))).toEqual({ error: `权限不足："tool:${LEVEL_1}" 需等级 1（当前 0）` });
-    expect(window.requested).toEqual([]);
-    expect(s.webuiCards()).toEqual([]);
+    const result = s.call(L0);
+    const card = await cardOf(window);
+    expect(card).toMatchObject({ approver: 1, origin: { actor: L0 }, reason: '<原因>' });
     expect(s.seen).toEqual([]);
+    expect(window.answer(card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('ran');
+    expect(s.seen[0].actor).toEqual(L0);
   });
 
   it('owner 在 WebUI 批：照这一轮的授权身份执行，结算写明是她批的', async () => {
@@ -150,10 +153,8 @@ describe('取用判定（approveFor）按这一轮的授权身份判，不出审
     const s = await setup();
     s.setCheck(onlyOwner);
     const ownerInRoom = s.attend(OWNER_QQ, { window: ROOM });
-    const ownerChat = s.attend(OWNER_QQ, { selfId: BOT });
     expect(await s.call(L0, TAKE)).toBe(`refused: ${L0.userId} 取不到`);
     expect(ownerInRoom.requested).toEqual([]);
-    expect(ownerChat.requested).toEqual([]);
     expect(s.webuiCards()).toEqual([]);
   });
 });

@@ -10,7 +10,6 @@ import { defineService, type ServiceSelection } from '@aalis/core';
 // 任何需要「执行前权限校验」的服务（工具、指令的提供者等）从本包导入
 // ExecutionGuard / ExecutionGuardContext；消费权限服务的插件导入 AuthorityService。
 
-import type { OriginKind } from '@aalis/api-approval';
 import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 AalisConfig 增强）
 import type { TextRef } from '@aalis/schema-i18n';
 import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-message';
@@ -54,7 +53,7 @@ export const DEFAULT_AUTHORITY = 0;
 
 /**
  * 调用所在的入站回合（只由 agent 工具循环填写，指令与其他调用方没有）。守卫据它判发起回合的类别，
- * 类别决定这次工具调用能不能产生审批。
+ * 类别决定这次工具调用能不能出审批卡。
  */
 export interface InboundTurn {
   /** 同 IncomingMessage.source：真人消息为 undefined，内部注入为注入方标识 */
@@ -106,6 +105,8 @@ export interface ExecutionGuardContext {
   confirmIntent?: () => Promise<boolean>;
   /** 调用方的中止信号（回合中止、工具撤回登记等）：守卫等审批期间断开，审批即撤销 */
   signal?: AbortSignal;
+  /** 调用里写的原因（工具参数 `_approval` 的 `reason`，执行器取出、不交给处理函数）：出审批卡要它，写在卡上 */
+  reason?: string;
   /**
    * 取用判定（工具执行中经工具调用上下文的 approveFor 交来）：给了即把这一轮的授权身份交给它判、代替等级裁决；确认在这次调用
    * 开始时已经判过，不再判
@@ -118,6 +119,18 @@ export interface ExecutionGuardContext {
  * 取 toSource）
  */
 export type Verdict = { ok: true } | { ok: false; reason: string | TextRef };
+
+/**
+ * 发起回合的类别，按这一轮从哪里来算，不看会话类型与受众，也不判是不是 owner（不按授权身份算：owner 建的定时任务会把创建者回填成
+ * 授权身份）：
+ * - `hand`：人亲手发来的消息（不带来源，含群里没点名、被频率触发挑中的插话），不论在哪个会话、是不是 owner；还有沿发起它的那一轮
+ *   回到这样一轮的续做，以及它派出的子任务；
+ * - `autonomous`：定时任务、编排、空闲与主动发言、开话题、平台请求事件等其余注入与它们的续做、派出的子任务，以及不在入站回合里的
+ *   调用（含编排的工具节点、MCP 服务端派出的子任务）。
+ *
+ * 只有 `hand` 的一轮能出审批卡，由执行守卫判
+ */
+export type OriginKind = 'hand' | 'autonomous';
 
 /** 判发起回合的类别与主体要的信息：执行守卫上下文的这几项，调用方按同样的口径填（由入站消息拼时用 {@link originTurnOf}） */
 export type OriginTurn = Pick<ExecutionGuardContext, 'sessionId' | 'platform' | 'userId' | 'actor' | 'inbound'>;
@@ -225,13 +238,13 @@ export interface AuthorityService {
   ownerOn(platform: string): UserIdentity | undefined;
 
   /**
-   * 这一轮从哪里来（契约见 api-approval 的 OriginKind）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号与等级），
-   * 不看会话类型与受众，不判是不是 owner，不按授权身份判。能不能产生审批由审批服务按类别与这一轮的授权身份判
+   * 这一轮从哪里来（{@link OriginKind}）：只看消息事实（来源、发起它的那一轮、授权身份有没有账号与等级），不看会话类型与受众，
+   * 不判是不是 owner，不按授权身份判
    */
   originOf(turn: OriginTurn): OriginKind;
 
   /**
-   * 这一轮的主体，定本地效果：类别为 hand 且这一轮的授权身份是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的那一轮，
+   * 这一轮的主体，媒体的取用判据据它判本机文件：类别为 hand 且这一轮的授权身份是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的那一轮，
    * 授权身份是那一轮交来的；其余为 other（有别人的话同在的一轮也是）。消费方不自己读受众
    */
   principalOf(turn: OriginTurn): 'owner' | 'other';

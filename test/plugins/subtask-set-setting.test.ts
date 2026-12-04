@@ -172,7 +172,7 @@ describe('set_subtask_setting 经工具注册表与权限守卫', () => {
   it('owner 在自己会话里发起：要审批（这里没有审批服务，被拒、不写）', async () => {
     const { mineChild, run, persona } = await setup();
     const out = await run({ sessionId: MINE, platform: 'onebot', userId: OWNER.userId, inbound: {} }, mineChild.id);
-    expect(out).toContain('需要批准');
+    expect(out).toContain('要 owner 确认；审批服务不在');
     expect(persona(mineChild.id)).toBe('default');
   });
 

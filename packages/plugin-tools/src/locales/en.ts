@@ -22,4 +22,7 @@ export default defineLocale<Source>()({
   groupsUnset: 'Sessions created on this machine (WebUI, terminal): all groups; other sessions: none',
   groupsAll: 'all groups',
   groupsNone: 'none',
+  reservedParamTitle: 'Tool {name} was not registered',
+  reservedParamDetail:
+    'Tool {name} registered by {plugin} has the reserved parameter {param}, which the executor uses for approval reasons. Rename that parameter and re-enable {plugin}',
 });

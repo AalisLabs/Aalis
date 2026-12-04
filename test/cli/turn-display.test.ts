@@ -137,12 +137,13 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
         sessionId: ctx.sessionId,
         turnId: ctx.turnId,
         callId: ctx.callId,
-        origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
+        origin: { actor: { platform: 'webui', userId: 'console' } },
         tool: ASK,
         args: {},
         rule: '<要批准>',
         canAnswer: () => true,
-        ownerOnly: true,
+        approver: 'owner',
+        reason: '<原因>',
       });
       return outcome.approved ? 'ok' : JSON.stringify({ error: outcome.message });
     },

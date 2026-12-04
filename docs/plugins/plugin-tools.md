@@ -26,6 +26,7 @@ export default definePlugin({
     storage: optional(storage),
     sessionManager: optional(sessionManager),
     gateway: optional(gateway),
+    webui: optional(webuiServer),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -37,6 +38,7 @@ export default definePlugin({
 - 可选 `sessionManager`：工具分组哪一层都没设时看根会话从哪里建的（见下文「配置」）；缺席时这种会话一律不开。
 - 可选 `storage`：后台任务登记写进插件数据 `pluginData:/tools/background-tasks.json`；没有时只记在内存里。存储可能晚于本插件上线，有了插件数据根时读回一次。
 - 可选 `gateway`：后台任务的结束通知只有它收；缺席时结束通知不发，日志写明没送到。
+- 可选 `webui`：参数表里有保留参数 `_approval`、登记没生效的工具列在「需要处理」；缺席时只记日志，它上线后补上。
 
 权限钩子由消费方通过 `setExecutionGuard()` 注入。
 
@@ -64,8 +66,10 @@ export default definePlugin({
 - **权限声明**：工具的门槛与要不要确认由作者写在 `policy` 里（`{ level, inScope?, confirm }`），没写的按 `UNDECLARED_POLICY`
   （2 级、要确认）；owner 可经 authority 配置 `authorityOverrides`（能力键 `tool:<name>` → `{ level?, inScope?, confirm? }`）
   逐项改写，无需改插件。
+- **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）的参数表补 `_approval`（`{ reason }`），执行时任何调用里的
+  这一项都先取出，写法不对回正确写法，原因交给守卫、不交给工具，规则见 [api-tools](../api/api-tools.md#申请参数)。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority
-  的能力统一闸与 owner 审批）；所有 `execute()` 调用前过钩子，调用上下文的回合与调用 id、`inbound` 与工具的分组（`toolGroups`，
+  的能力统一闸与审批）；所有 `execute()` 调用前过钩子，调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
   权限组的 `tool-group:` 条目按它覆盖）一并交给守卫。
   守卫可能等一道审批：期间工具撤回登记（所属插件停用或重启）的，或可转后台的调用被中止（会话删除、本插件停用或重启）的，交给守卫的中止信号随之断开、未决的审批撤销，回「调用已中止，未执行」；守卫不理会信号、批了下来的也不执行，重启后同名的新登记也不接手。
   传 `undefined` 摘掉守卫，plugin-authority 停用时就这样摘掉。未注入守卫（没装或停用了 plugin-authority）时 fail-closed：等同所有人都是默认等级、没人能确认，

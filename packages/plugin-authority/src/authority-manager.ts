@@ -1,9 +1,9 @@
-import type { OriginKind } from '@aalis/api-approval';
 import {
   type AuthorityService,
   type AuthorityUserEntry,
   type AuthorizeRequest,
   type OperationPolicy,
+  type OriginKind,
   type OriginTurn,
   type Threshold,
   thresholdRank,
@@ -107,31 +107,45 @@ export class AuthorityManager implements AuthorityService {
 
   // ── 统一权限闸（等级与权限组静态判定；确认在执行守卫）──────────
   authorize(identity: Identity, request: AuthorizeRequest): TextRef | null {
+    const threshold = this.overrideOf(request.capability).level ?? request.level;
+    const verdict = this.access(identity, request.capability, threshold, request.toolGroups);
+    return verdict ? ('refused' in verdict ? verdict.refused : verdict.below) : null;
+  }
+
+  /**
+   * 执行守卫与 authorize 共用的裁决，门槛由调用方给（执行守卫给生效声明里的，已叠上覆盖）：硬禁与封禁拒（refused，不出审批卡），
+   * 门槛不够（below，工具调用可以出卡），都不是时为 undefined
+   */
+  access(
+    identity: Identity,
+    capability: string,
+    threshold: Threshold,
+    toolGroups?: readonly string[],
+  ): { refused: TextRef } | { below: TextRef } | undefined {
     const level = this.level(identity);
-    const isOwner = this.isOwner(identity.platform, identity.userId);
     const denied = (this.config.get('deniedCapabilities') ?? []) as string[];
-    const minLevel = thresholdRank(this.overrideOf(request.capability).level ?? request.level);
-    if (
-      !resolveAccess({
-        level,
-        minLevel,
-        isOwner,
-        denied,
-        capability: request.capability,
-        granted: this.grantsOf(identity),
-        toolGroups: request.toolGroups,
-      })
-    ) {
-      if (matchAnyCap(denied, request.capability)) return t('capabilityDenied', { capability: request.capability });
-      // 文案点名能力，因此会向无权用户暴露该能力的**存在性**。这是评估后刻意保留的：
-      // 改成「未知指令」式的模糊回应会牵动所有能力的拒绝语义（本函数同时服务 tools 与
-      // commands 两个注入点），而开源项目里能力存在性本就公开——防泄漏不是这里的目标，
-      // 说清「差多少等级」对用户更有用。指令的帮助（/help、-h、裸敲分组）另按本函数过滤，
-      // 用不了的在那里当作不存在；直接执行时仍是这条点名的拒绝。
-      if (minLevel === OWNER_RANK) return t('ownerOnlyCapability', { capability: request.capability });
-      return t('levelTooLow', { capability: request.capability, required: minLevel, level });
-    }
-    return null;
+    const minLevel = thresholdRank(threshold);
+    const verdict = resolveAccess({
+      level,
+      minLevel,
+      isOwner: this.isOwner(identity.platform, identity.userId),
+      denied,
+      capability,
+      granted: this.grantsOf(identity),
+      toolGroups,
+    });
+    if (verdict === 'allow') return undefined;
+    // 文案点名能力，因此会向无权用户暴露该能力的**存在性**。这是评估后刻意保留的：
+    // 改成「未知指令」式的模糊回应会牵动所有能力的拒绝语义（本函数同时服务 tools 与
+    // commands 两个注入点），而开源项目里能力存在性本就公开——防泄漏不是这里的目标，
+    // 说清「差多少等级」对用户更有用。指令的帮助（/help、-h、裸敲分组）另按本函数过滤，
+    // 用不了的在那里当作不存在；直接执行时仍是这条点名的拒绝。
+    const reason = matchAnyCap(denied, capability)
+      ? t('capabilityDenied', { capability })
+      : minLevel === OWNER_RANK
+        ? t('ownerOnlyCapability', { capability })
+        : t('levelTooLow', { capability, required: minLevel, level });
+    return verdict === 'refuse' ? { refused: reason } : { below: reason };
   }
 
   meetsLevel(identity: Identity, threshold: Threshold): boolean {

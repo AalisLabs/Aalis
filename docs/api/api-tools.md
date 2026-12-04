@@ -51,7 +51,7 @@ interface RegisteredTool {
 }
 ```
 
-`OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，三项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。
+`OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，三项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。
 
 ### 可转后台
 
@@ -63,6 +63,10 @@ interface RegisteredTool {
 - 同一会话里对话回合中在跑的可转后台调用有上限（前台与后台一起数），满了时新的调用在过守卫之前就被拒绝。不在对话回合里的调用不会转后台，不占名额。
 
 没声明的工具照旧等到底，照它们自己的超时。`background` 不进 `ToolDefinition`（那是发给模型的线上格式）。
+
+### 申请参数
+
+按声明可能要人批的工具（门槛高于默认等级，或声明了确认；没写声明的按 `UNDECLARED_POLICY` 也算），执行器在发给模型的参数表里补一项 `_approval`：`{ "reason": "<为什么要这样做>" }`，`reason` 必填、不许别的项。执行时任何工具调用里的这一项都先取出（owner 调高了门槛的工具，模型照拒绝回的写法写也收得到），写法不对时回正确写法、不执行；原因去掉首尾空白交给执行守卫（api-authority 的 `ExecutionGuardContext.reason`），空的算没写，不交给处理函数，也不进审批卡的参数。工具自己的参数表里有 `_approval` 的登记不生效：执行器记一条告警，并在「需要处理」里列出，撤回这个登记时撤掉。
 
 ### 展示种类
 
@@ -100,7 +104,7 @@ interface ToolCallContext {
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
 ```
 
-`actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-授权与确认)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
+`actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
 `approveFor(check)` 给取用类工具判「这一次取别的会话的东西或不属于任何会话的本机文件」：`check(who)` 判这一次能不能取，收这次调用的授权身份（本机文件的判法按它，取别的会话的东西不看身份、不收），回 `{ ok: true }` 或 `{ ok: false, reason }`，要同步、不抛错。执行器连同这个身份交给执行守卫判，过了放行，过不了回它的原因；守卫不在、调用不在回合里或已转到后台（带 `runInBackground` 的从一开始）时不经守卫，直接把这个身份交给 `check` 判。第一方的取用类工具（`send_attachment`、`analyze_image`、读历史的两个工具经会话历史服务的 `getHistory`、`onebot_get_msg`、`onebot_recall_self`、`onebot_get_forward_msg`）都经它；直接调处理函数的调用方要给一份。
 

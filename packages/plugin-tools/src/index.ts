@@ -5,6 +5,7 @@ import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { backgroundTasks, tools } from '@aalis/api-tools';
+import { webuiServer } from '@aalis/api-webui';
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { BackgroundTasks, DEFAULT_LIMITS } from './background.js';
@@ -68,6 +69,8 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     /** 后台任务的结束通知只有它收；缺席时不发，日志写明没送到 */
     gateway: optional(gateway),
+    /** 参数表里有保留参数、登记没生效的工具列在「需要处理」；缺席时只记日志，它上线后补上 */
+    webui: optional(webuiServer),
   },
   apply(caps) {
     const { logger, events, lifecycle } = caps;
@@ -113,7 +116,10 @@ export default definePlugin({
 
     const sessionGroups = (sessionId: string, platform?: string) =>
       fields.get(sessionId, { platform }).enabledToolGroups ?? unsetGroups(sessionId);
-    caps.provide.use(tools, new ToolRegistry(logger.use, tasks, sessionGroups));
+    caps.provide.use(
+      tools,
+      new ToolRegistry(logger.use, tasks, sessionGroups, notice => caps.webui.use.notify(notice)),
+    );
     caps.provide.use(backgroundTasks, tasks);
   },
 });

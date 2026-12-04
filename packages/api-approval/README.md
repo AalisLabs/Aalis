@@ -1,6 +1,6 @@
 # @aalis/api-approval
 
-审批契约：模型发起、需要 owner 批准的操作以审批对象的形式发起、推给在场的审批面、由 owner 应答、结算后回给发起方。不含服务实现，默认实现是 `@aalis/plugin-session-server`。
+审批契约：模型发起、需要人批准的操作以审批对象的形式发起、推给在场的审批面、由能批的人应答、结算后回给发起方。不含服务实现，默认实现是 `@aalis/plugin-session-server`。
 
 ## 角色
 

@@ -233,7 +233,7 @@ describe('权限组', () => {
       { name: 'ops', entries: ['command:restart', 'tool-group:system'], members: 2 },
     ]);
     const description = toSource(tab(pages)?.content[0].description) ?? '';
-    for (const part of ['组只加放行', '不开工具分组闸', '需要确认的工具', 'file_read', 'tool-group:']) {
+    for (const part of ['组只加放行', '不开工具分组闸', '要确认的工具照旧要 owner 批', 'file_read', 'tool-group:']) {
       expect(description).toContain(part);
     }
   });

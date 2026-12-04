@@ -503,12 +503,13 @@ describe('会话协议按全局默认层的语言渲染', () => {
     await watcher.subscribe(ROOM);
     void host.approvals.use.request({
       sessionId: ROOM,
-      origin: { kind: 'hand', actor: OWNER },
+      origin: { actor: OWNER },
       tool: 'exec',
       args: { x: FORGED },
       rule: 'test',
       canAnswer: () => true,
-      ownerOnly: true,
+      approver: 'owner',
+      reason: '<原因>',
     });
     const late = await connect();
     let snapshot: Awaited<ReturnType<Client['subscribe']>>['snapshot'] | undefined;

@@ -516,6 +516,20 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：删 `ReachPrincipal` 与 `ReachInput.principal`：关闭档没有本地效果，其余四档有，原先这一轮的主体不是 owner 的一律没有。没有本地效果的触及是冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），联网也拒，原先联网放行。全权档判定一律放行，写宿主控制面、读拒读清单也放行，写落点不再带 `landing`（放行的判定去掉这一项）。只读、隔离、工作区三档里，写宿主控制面、读拒读清单里的东西（本会话临时区除外）、写落点都要问，`ReachAskReason` 加 `control-plane` 与 `deny-read`，原先前两样直接拒、不可申请；越界策略为拒时照样直接拒。写拒读清单里的路径与读它同样要问，排在落点与可写的根之前，原先按写判（围栏里的 `.env` 不问就能写）。`ReachDecision` 的拒只剩 `no-local-effect` 与 `boundary-policy`。`ReachRequest` 的联网去掉 `via`，只表示命令要联网。沙箱策略的 `writeDeny` 加上拒读清单（本会话临时区除外），沙箱里的命令写不了拒读清单里的路径。
 - @aalis/plugin-reach：不再依赖权限服务（从可选依赖里去掉 `authority`）。别人发起的一轮与 owner 的一样按档位有本地效果。回给模型的话：三样保护写明要 owner 批准、这里没有可用的审批，不再写不可申请；不挂在会话树上的子会话写明找不到根会话。
 
+### 门槛不够也能请人批，审批卡写明谁要、要谁批、为什么
+
+人亲手发起的一轮里，工具门槛不够或要确认时出一张审批卡：要确认的请 owner 批，只是门槛不够的请够门槛的人批。调用里要写原因，卡上写明谁要的、要什么人批与原因。
+
+- @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；要 owner 确认的，这一轮不是几个人的话同在；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全权档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed`、`host-config:changed` 之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
+- @aalis/plugin-tools（破坏性）：按声明可能要人批的工具（门槛高于默认等级，或声明了确认，没写声明的也算）发给模型的参数表补 `_approval`（`{ reason }`，`reason` 必填）。任何调用里的这一项都先取出，写法不对回正确写法、不执行；原因交给守卫，不交给处理函数，也不进审批卡的参数。参数表里自己有 `_approval` 的工具登记不生效，记 warn 并在「需要处理」里列出，为此新增可选依赖 `webui`（`@aalis/plugin-webui-server`）。
+- @aalis/api-authority（破坏性）：`ExecutionGuardContext` 加 `reason`。`OriginKind` 从 @aalis/api-approval 挪到本包，本包不再依赖 @aalis/api-approval。
+- @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批请求与审批对象加 `approver`（几级以上或 `'owner'`）与 `reason`；`origin` 只剩 `actor`，去掉 `kind`；请求去掉 `ownerOnly`，加可选的 `stale`（断开时按撤销结算）。结算来源去掉 `ineligible` 与 `rate-limit`，加 `settings-changed`；历史里存过前两种的工具卡不再显示那次结算。`AttendScope` 只剩 `{ window }`（必填），去掉 `selfId`。这一轮的那个人（`origin.actor`）应答拒绝算撤掉自己这张，不要求他能批。审计的请求行加 `approver` 与 `reason`。
+- @aalis/plugin-session-server（破坏性）：审批服务不再判这一轮能不能产生审批，由发起方判；去掉频率上限。等待由 300 秒改为 60 秒。限定了窗口的接入覆盖根会话是这个窗口的审批，不论要什么人批。
+- @aalis/plugin-chat-approval（破坏性）：只剩聊天窗口一种接入，群与私聊同一条规则：这个窗口发起的审批发在这个窗口，能批的人引用回复即结；owner 私聊按机器人账号收卡、卡上的来源一行去掉，别的窗口发起的不再转到 owner 的私聊。卡上写工具、谁要的、要什么人批、原因。不再依赖 @aalis/api-authority 与 @aalis/api-platform。
+- @aalis/api-reach：加 `confirmsIn(tier)`（命令在宿主上跑的档位不问确认）与 `ReachService.boundaryOf(sessionId, platform)`（会话此刻的档位与越界策略）；@aalis/plugin-reach 实现后者。
+- @aalis/plugin-webui-client：审批卡在标题下加两行：谁要的与要什么人批、调用写的原因；结算的那一句加「已撤销 · 会话的档位或越界策略变了」。
+- @aalis/cli：终端的审批卡在事实之前加三行：谁要的、要什么人批、调用写的原因。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

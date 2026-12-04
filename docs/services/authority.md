@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-访问控制服务：在任何敏感操作的边界回答「这个身份此刻能不能执行这个能力」。它把**等级与权限组授权**（轴 A）与**人确认 / HITL**（轴 B）两套正交机制收敛到一个 `authorize()` 闸与执行守卫里：工具的确认交给 owner 审批（`approvals`），指令的确认向发出者本人核对意图。
+访问控制服务：在任何敏感操作的边界回答「这个身份此刻能不能执行这个能力」。它把**等级与权限组授权**（轴 A）与**人确认 / HITL**（轴 B）两套正交机制收敛到一个 `authorize()` 闸与执行守卫里：工具门槛不够或要确认时出审批卡（`approvals`），请够门槛的人或 owner 批；指令的确认向发出者本人核对意图。
 
 - 服务注册名：`'authority'`（消费方经 `authority.use` 调用）。
 - 契约包：`@aalis/api-authority`（接口 + 类型 + 权限声明的缺省值 `UNDECLARED_POLICY` 与门槛比较 `thresholdRank` + 对 `@aalis/api-host-config` 的 `AalisConfig` 的 declaration merging）。
@@ -98,6 +98,7 @@ interface ExecutionGuardContext {
   inbound?: InboundTurn;             // { source?, fromTurn?, messageId? }：调用所在的入站回合，判发起类别用
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
   signal?: AbortSignal;              // 回合中止信号：等审批期间中止即撤销
+  reason?: string;                   // 调用里写的原因（工具参数 _approval 的 reason，执行器取出）：出审批卡要它
   check?: (who: UserIdentity) => Verdict; // 取用判定（工具调用上下文的 approveFor 交来）：代替等级裁决，不再判确认
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }
@@ -120,7 +121,7 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 ## 3. 谁提供 / 谁消费
 
-**提供方（参考实现）**：`@aalis/plugin-authority`。工具的确认经 `approvals`（`@aalis/api-approval`，由 plugin-session-server 提供）请 owner 审批，它缺席时要审批的工具调用一律拒绝。
+**提供方（参考实现）**：`@aalis/plugin-authority`。工具的审批卡经 `approvals`（`@aalis/api-approval`，由 plugin-session-server 提供）发出，它缺席时要出卡的工具调用一律拒绝。
 - 注册：`caps.provide.use(authority, manager)`，`packages/plugin-authority/src/index.ts`（`new AuthorityManager(...)`）。
 - 裁决纯函数：`packages/plugin-authority/src/authority-model.ts`（`resolveAccess` / `matchAnyCap` / 门槛的写法 `isThreshold` / 发起回合类别 `originKind`）。
 - 策略层 / 状态：`packages/plugin-authority/src/authority-manager.ts`（`AuthorityManager implements AuthorityService`）。
@@ -148,7 +149,7 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 - **必须**：`isOwner`、`ownerOn`、`originOf`、`principalOf`、`turnActorOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
-- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即拒，**绝不询问发起者本人**（杜绝自我提权）；要确认的操作只在 `skipConfirm` 且这一轮的授权身份是 owner 时免；只对这一轮的授权身份裁决，它做不了即拒、不产生审批；几个人的话同在的一轮的授权身份是带最低等级的无主体，谁的权限组都不放行；工具的确认只经 owner 审批，发起类别按这一轮从哪里来判、不按授权身份判，人亲手发起的一轮（含它的续做与子任务，不论在哪个会话）、授权身份能批才能产生审批；批过的调用照这一轮的授权身份执行，不换成批的人。
+- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批；要确认的操作只在 `skipConfirm` 且这一轮的授权身份是 owner 时免；只对这一轮的授权身份裁决；几个人的话同在的一轮的授权身份是带最低等级的无主体，谁的权限组都不放行；工具的确认只经 owner 批；出不出卡按这一轮从哪里来判、不按授权身份判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡；批过的调用照这一轮的授权身份执行，不换成批的人。
 
 ### 4.2 注册（provide）
 
@@ -236,7 +237,7 @@ export default definePlugin({
       const denied = impl.authorize(g.actor, { capability, level: g.policy.level, toolGroups: g.toolGroups });
       if (denied) return { ok: false, reason: denied };
       if (!g.policy.confirm) return { ok: true };
-      // 要确认：指令调 g.confirmIntent，工具请 owner 审批（approvals.request）；做不到就拒，不能当作放行
+      // 要确认：指令调 g.confirmIntent，工具出审批卡请 owner 批（approvals.request）；做不到就拒，不能当作放行
       return { ok: false, reason: `操作已取消：${capability} 需要确认` };
     };
     // 停用时摘掉：守卫闭包里是这次激活的状态，摘掉后 commands / tools 退回 fail-closed
@@ -306,13 +307,13 @@ auth.save();
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 
-confirm 与等级**正交**，**只对已授权操作做意图确认**（不是提权入口）。守卫顺序：先 `authorize`（轴 A），过了再看 `confirm`（轴 B），见 `packages/plugin-authority/src/index.ts`。
+confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：硬禁与封禁拒；门槛（`authorize`，轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
 
 确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
 - 要不要确认取生效的声明：插件声明的 `confirm`，owner 在 `authorityOverrides` 里写了的按写的（`policyOf`，`authority-manager.ts`）。覆盖不分人，对所有会话、所有人的一轮生效。
 - 免确认只有 `skipConfirm`（scheduler 触发的指令），且只在**这一轮的授权身份是 owner** 时（守卫上下文的 `actor`，不看物理发言者）；它**不绕 `authorize`**（仍评估等级，防提权）。
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
-- 工具：要一道只有 owner 能批的审批。带上发起回合的类别（`authority-model.ts` 的 `originKind`）与这一轮的授权身份调 `approvals.request`；人亲手发起的一轮（含它的续做与派出的子任务，不论在哪个会话）、授权身份是 owner 才能产生，发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）与别人的一轮由审批服务立即拒绝、不推给任何面。批过的调用照这一轮的授权身份执行，不换成批的人。审批服务不在时立即拒。
+- 工具：出一张审批卡，要确认的只有 owner 能批，只是门槛不够的够门槛的人能批。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的授权身份执行，不换成批的人。审批服务不在时立即拒。
 
 ### 6.3 网络出口（SSRF）
 
@@ -320,14 +321,14 @@ authority 在 `apply` 时把 `config.network` 注入进程级网络策略：`set
 
 ## 7. 边界与注意事项
 
-- **守卫是反向注入，时序敏感**：authority 经 `commands.follow` / `tools.follow` 注入守卫（`packages/plugin-authority/src/index.ts`）。任何一方未上线时另一方退化：没 authority → tools/commands 无守卫，需要鉴权或确认的操作全拒；没 `approvals` → 需要确认的工具调用全拒。重写时保持 `follow`（provider 重启会重新触发），不要用一次性 `services.use.get`（无依赖边）。
+- **守卫是反向注入，时序敏感**：authority 经 `commands.follow` / `tools.follow` 注入守卫（`packages/plugin-authority/src/index.ts`）。任何一方未上线时另一方退化：没 authority → tools/commands 无守卫，需要鉴权或确认的操作全拒；没 `approvals` → 要出卡的工具调用全拒。重写时保持 `follow`（provider 重启会重新触发），不要用一次性 `services.use.get`（无依赖边）。
 - **owner 判定含内置本地控制台身份**：`platform ∈ {webui, cli}` 且 `userId === 'console'` 恒为 owner（`authority-manager.ts`）。这是设计而非后门——`platform` 由适配器填写，远端用户无法伪造成 `cli`/`webui`，能填这两个平台名的只有本进程内代码（已具完全能力）。因此新增平台适配器**不得**把自身 platform 命名为 `cli` 或 `webui`；暴露新的本地 surface 时也注意别误用 `console` 这个 userId。
 
 ## 8. 交叉链接
 
 - docs/plugins/plugin-authority.md — 权限系统总览（等级与权限组的设计与配置面）。
 - docs/concepts/security-model.md — 威胁模型、SSRF / `safeFetch`、插件作者责任边界。
-- docs/api/api-approval.md — owner 审批：在场、排队、时限、应答核验与审计。
+- docs/api/api-approval.md — 审批：在场、排队、时限、应答核验与审计。
 - docs/concepts/service-model.md — DI 按名解析、priority、覆盖同名服务。
 - docs/concepts/lazy-service-access.md — 消费 authority 的业务句柄为什么是活的。
 - docs/concepts/manifest-metadata.md — `aalis.service` 与 definePlugin 双源元数据同步。
