@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import type {} from '@aalis/api-agent'; // declaration merging 激活点（agent:prompt 贡献点）——删掉会丢键类型，不可删
+import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
@@ -12,7 +13,7 @@ import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, defineService, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textOf } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textLines, textOf } from '@aalis/schema-i18n';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { t } from './texts.js';
 
@@ -27,13 +28,13 @@ import { t } from './texts.js';
 //   - assets/（可选）：模板/资源
 //
 // 渐进披露三阶段：
-//   1. Discovery: system prompt 只注入一行静态路标，具体技能靠 list_skills 检索
+//   1. Discovery: 提示词里列出这个会话能用的技能，每个一行「名称：描述」；只在会话看得见 load_skill 时列
 //   2. Activation: 调用 load_skill(name)
 //   3. Execution: SKILL.md body 注入下一轮，agent 按指令使用 scripts/references
 //
 // 每个会话已加载的技能有总量上限：注入的块合计（按 token 估）不超过那次调用的模型窗口的 loadedMaxRatio，超了卸掉最久没用的。
 //
-// 启用哪些技能是按会话字段 enabledSkills（'*' 即全部技能），以上三阶段都按调用所在的会话取。
+// 启用哪些技能是按会话字段 enabledSkills（'*' 即全部技能），以上三阶段都按调用所在的会话取。/skills 指令列出的与清单同一份。
 // ════════════════════════════════════════════════════════════
 
 // ──────────── 数据结构 ────────────
@@ -275,7 +276,10 @@ function validateSkillRelPath(relPath: string): string {
 // ──────────── 插件入口 ────────────
 
 const uses = {
+  /** 技能经 load_skill 加载：它不在时不列技能清单，/skills 也没有能用的技能 */
   tools: optional(tools),
+  /** /skills 指令 */
+  commands: optional(commands),
   webui: optional(webuiServer),
   storage: storage,
   /** 写入类工具写技能目录之前交判定（整个内容目录是落点），缺席时它们不可用；技能目录登记成给命令只读的根 */
@@ -303,7 +307,7 @@ export default definePlugin({
 });
 
 async function run(caps: Caps): Promise<void> {
-  const { tools, webui, contributions, hooks, provide } = caps;
+  const { tools, commands, webui, contributions, hooks, provide } = caps;
   const logger = caps.logger.use.child('skills');
   const config: SkillsConfig = parseConfig(configSchema, caps.config.use, logger);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
@@ -527,12 +531,17 @@ async function run(caps: Caps): Promise<void> {
   /** 已加载技能的总量上限（token）：模型窗口的 loadedMaxRatio */
   const capOf = (contextWindow: number) => Math.floor(contextWindow * config.loadedMaxRatio);
 
+  /** 这个会话已加载、此刻能用（见 usableSkills）的技能，最久没用的在前：停用了的不注入、不占上限，再启用时照常 */
+  function loadedUsable(sessionId: string, platform: string | undefined): string[] {
+    const usable = new Set(usableSkills(sessionId, platform).map(s => s.name));
+    return [...(sessionLoaded.get(sessionId) ?? [])].filter(name => usable.has(name));
+  }
+
   /**
-   * 这个会话按 contextWindow 放得下的已加载技能：从最近用过的往前数，激活块合计不超过上限的那几个，最久没用的在前；没有窗口时
-   * 全部。等于从最久没用的起逐个卸、卸到不超为止留下的
+   * loaded（最久没用的在前）里按 contextWindow 放得下的：从最近用过的往前数，激活块合计不超过上限的那几个，最久没用的在前；
+   * 没有窗口时全部。等于从最久没用的起逐个卸、卸到不超为止留下的
    */
-  function fitting(sessionId: string, contextWindow: number | undefined): string[] {
-    const loaded = [...(sessionLoaded.get(sessionId) ?? [])];
+  function fitting(loaded: string[], contextWindow: number | undefined): string[] {
     if (contextWindow === undefined) return loaded;
     const cap = capOf(contextWindow);
     let total = 0;
@@ -553,6 +562,13 @@ async function run(caps: Caps): Promise<void> {
     if (enabled.includes('*')) return all;
     const set = new Set(enabled);
     return all.filter(s => set.has(s.name));
+  }
+
+  /** 这个会话能用的技能（清单与 /skills 列的）：会话看得见 load_skill（工具服务在、会话启用的工具分组里有它）时是它启用的技能 */
+  function usableSkills(sessionId: string, platform: string | undefined): SkillDefinition[] {
+    if (!tools.present) return [];
+    const visible = tools.use.getDefinitions({ groups: tools.use.sessionGroups(sessionId, platform) });
+    return visible.some(d => d.function.name === 'load_skill') ? getAllowedSkills(sessionId, platform) : [];
   }
 
   // ── 注入源标记 ──
@@ -587,8 +603,9 @@ async function run(caps: Caps): Promise<void> {
       id: localId,
       anchor: 'knowledge',
       build(view) {
-        // 按这次调用的窗口只放最近用过、放得下的几个
-        if (!view.sessionId || !fitting(view.sessionId, view.contextWindow).includes(skillName)) return null;
+        // 只放这个会话能用的，按这次调用的窗口只放最近用过、放得下的几个
+        if (!view.sessionId) return null;
+        if (!fitting(loadedUsable(view.sessionId, view.platform), view.contextWindow).includes(skillName)) return null;
         const skill = skillsCache.get(skillName);
         return skill ? activationText(skill) : null;
       },
@@ -830,23 +847,33 @@ async function run(caps: Caps): Promise<void> {
     ],
   });
 
-  // ── Discovery: agent:prompt 贡献（knowledge 槽）注入一行静态路标 ──
-  // 不注入技能清单本身：清单随技能增删变化会打前缀缓存，且体积随技能数线性膨胀。
-  // 路标是常量文本，具体技能靠 list_skills 检索（keyword 匹配 / offset 翻页）。
+  // ── Discovery: agent:prompt 贡献（knowledge 槽）列出这个会话能用的技能，每个一行「名称：描述」，描述照技能写的原样 ──
   if (config.discoveryEnabled) {
     contributions.use.contribute('agent:prompt', {
       id: DISCOVERY_SOURCE,
       anchor: 'knowledge',
       build(view) {
-        if (getAllowedSkills(view.sessionId, view.platform).length === 0) return null;
-        return (
-          '存在可复用技能库。当任务可能有现成技能（专项工作流、操作指引等）时，' +
-          '先调用 list_skills 检索（可传 keyword，翻页用 offset），' +
-          '再调用 load_skill(name) 加载所需技能的完整指令。'
-        );
+        const usable = view.sessionId ? usableSkills(view.sessionId, view.platform) : [];
+        if (usable.length === 0) return null;
+        return [
+          '可用的技能（名称：描述）。任务用得上某个技能时，先调用 load_skill(name) 加载它的完整指令：',
+          ...usable.map(s => `${s.name}：${s.description}`),
+        ].join('\n');
       },
     });
   }
+
+  // /skills：列出这个会话能用的技能（与清单同一份），不带参数、不加载
+  commands.use
+    .command('skills', t('skillsCommandDescription'), { policy: { level: 0, confirm: false } })
+    .action(({ session }) => {
+      const usable = usableSkills(session.sessionId, session.platform);
+      if (usable.length === 0) return t('noUsableSkills');
+      return textLines([
+        t('usableSkillsHeader', { count: usable.length }),
+        ...usable.map(s => t('usableSkillLine', { name: s.name, description: s.description })),
+      ]);
+    });
 
   provide.use(skills, service);
 
@@ -867,10 +894,11 @@ async function run(caps: Caps): Promise<void> {
     description: '查询、加载、创建、更新和删除可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准）',
   });
 
-  // 1. load_skill —— 核心：把指定 skill 的 SKILL.md body 注入下一轮上下文
+  // 1. load_skill —— 核心：把指定 skill 的 SKILL.md body 注入下一轮上下文；技能清单叫模型直接调它，不折进工具搜索
   tools.use.register({
     policy: { level: 0, confirm: false },
     groups: ['skills'],
+    direct: true,
     definition: {
       type: 'function',
       function: {
@@ -923,8 +951,9 @@ async function run(caps: Caps): Promise<void> {
         });
       }
       service.loadSkillForSession(sessionId, skill.name);
-      const kept = new Set(fitting(sessionId, contextWindow));
-      const unloaded = service.getLoadedSkills(sessionId).filter(name => !kept.has(name));
+      const loaded = loadedUsable(sessionId, callCtx.platform);
+      const kept = new Set(fitting(loaded, contextWindow));
+      const unloaded = loaded.filter(name => !kept.has(name));
       for (const name of unloaded) sessionLoaded.get(sessionId)?.delete(name);
       return JSON.stringify({
         ok: true,

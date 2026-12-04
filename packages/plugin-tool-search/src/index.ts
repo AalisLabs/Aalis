@@ -460,10 +460,11 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
     // 本轮工具已由 agent 按 enabledToolGroups 过滤；仅取这些名字的摘要。
     const otherToolNames = allDefs.map(d => d.function.name).filter(n => n !== SEARCH_TOOL_NAME);
     const service = tools.present ? tools.use : undefined;
-    const catalog = showToolNames
-      ? capabilityCatalog(allDefs, service?.getSummaries({ groups: ['*'] }) ?? [], service?.getGroups() ?? [])
-      : undefined;
+    const summaries = service?.getSummaries({ groups: ['*'] }) ?? [];
+    const catalog = showToolNames ? capabilityCatalog(allDefs, summaries, service?.getGroups() ?? []) : undefined;
     const searchDef = buildSearchToolDef(catalog);
+    // 直出的：配置里的名单，加上登记时声明了 direct 的
+    const direct = new Set([...alwaysDirectTools, ...summaries.filter(s => s.direct).map(s => s.name)]);
 
     // 构建筛选后的工具列表：search_tools + 直出工具 + 已发现工具完整定义
     const filtered: ToolDefinition[] = [searchDef];
@@ -473,7 +474,7 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
     for (const def of allDefs) {
       const toolName = def.function.name;
       if (toolName === SEARCH_TOOL_NAME) continue;
-      const isDirect = alwaysDirectTools.has(toolName);
+      const isDirect = direct.has(toolName);
       const isDiscovered = discovered.has(toolName);
       if (!isDirect && !isDiscovered) continue;
       if (visibleToolNames.has(toolName)) continue;
@@ -495,7 +496,7 @@ function registerToolSearch({ tools, hooks, logger, config }: Caps): void {
     data.tools = filtered;
     logger.use.debug(
       `工具搜索层: ${allDefs.length} 个工具 → 暴露 ${filtered.length} 个` +
-        ` (直出 ${directVisibleCount}/${alwaysDirectTools.size}, 已发现 ${discoveredVisibleCount}/${discovered.size}, 能力目录: ${showToolNames ? '是' : '否'})`,
+        ` (直出 ${directVisibleCount}/${direct.size}, 已发现 ${discoveredVisibleCount}/${discovered.size}, 能力目录: ${showToolNames ? '是' : '否'})`,
     );
 
     await next();

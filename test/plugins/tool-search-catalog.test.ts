@@ -178,6 +178,25 @@ describe('search_tools 可用能力目录', () => {
     expect(beyond.hint).toContain('offset 超出匹配数 23');
   });
 
+  it('登记时声明 direct 的工具不折进搜索：在本轮工具里就带完整定义直接给，分组没开的照旧不给', async () => {
+    const h = await world();
+    for (const [name, groups] of [
+      ['canvas_direct', ['canvas']],
+      ['billing_direct', ['billing']],
+    ] as const) {
+      h.service.register({
+        direct: true,
+        groups: [...groups],
+        definition: {
+          type: 'function',
+          function: { name, description: '直接给', parameters: { type: 'object', properties: {} } },
+        },
+        handler: async () => '{}',
+      });
+    }
+    expect((await h.visible(['canvas'])).map(def => def.function.name)).toEqual(['search_tools', 'canvas_direct']);
+  });
+
   it('showToolNames 关闭时不注入能力目录，搜索仍按分组可用', async () => {
     const h = await world(false);
     const catalog = (await h.visible(['canvas']))[0].function.description;

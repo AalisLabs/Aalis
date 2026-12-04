@@ -50,12 +50,15 @@ interface RegisteredTool {
   background?: { yieldSeconds?: number }; // 可以转后台，见下文
   scoped?: true;                          // 取别的会话的东西：守卫在处理函数调 approveFor 时判，见下文
   sandboxed?: true;                       // 起命令的工具：调用可以申请出沙箱，见下文「申请参数」
+  direct?: true;                          // 总是直接给模型，见下文
 }
 ```
 
 `OperationPolicy` 与 `UNDECLARED_POLICY` 从 `@aalis/api-authority` 导入，三项的含义见 [api-authority 的「权限声明」](./api-authority.md#权限声明)。参数表里不能有 `_approval`：执行器把它留作申请参数（见下文）。
 
 `scoped` 声明这个工具取别的会话的东西：要不要人批看取的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，守卫这时判（见下文 [ToolCallContext](#toolcallcontext)）。
+
+`direct` 声明这个工具总是直接给模型：工具多、只把一部分直接给模型的一层（参考实现是 [plugin-tool-search](../plugins/plugin-tool-search.md)）也带着完整定义直接给它；分组没开的照旧不给。提示词里叫模型直接调的工具声明它。`getSummaries` 的结果 `ToolSummary` 带着这一项。
 
 ### 可转后台
 

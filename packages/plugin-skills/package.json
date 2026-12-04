@@ -39,7 +39,8 @@
     "@aalis/api-session-settings": "workspace:>=0.1.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
-    "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0"
+    "@aalis/api-llm": "workspace:>=0.16.1 <1.0.0",
+    "@aalis/api-commands": "workspace:>=0.10.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -54,6 +55,7 @@
   "aalis": {
     "service": {
       "optional": [
+        "commands",
         "host-config",
         "reach",
         "tools",

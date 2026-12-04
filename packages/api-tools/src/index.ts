@@ -219,6 +219,11 @@ export interface RegisteredTool {
    * {@link scoped}
    */
   sandboxed?: true;
+  /**
+   * 总是直接给模型：工具多、只把一部分直接给模型的一层也带着完整定义直接给它（分组没开的照旧不给）。提示词里叫模型直接调的
+   * 工具声明它
+   */
+  direct?: true;
 }
 
 /** 执行器给可转后台的工具补的两项参数 */
@@ -237,6 +242,8 @@ export interface ToolSummary {
   name: string;
   description: string;
   groups?: string[];
+  /** 登记时声明了 {@link RegisteredTool.direct} */
+  direct?: true;
 }
 
 /**

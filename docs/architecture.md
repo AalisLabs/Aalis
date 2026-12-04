@@ -111,7 +111,7 @@ plugin-gateway 入站相位链（任一相位吞掉即终止，消息不交给 A
   ├─ 3. 组装 agent:prompt 贡献 → 物化为带归属标识的 system 块
   │     ├─ plugin-memory-vector / memory-summary: 语义记忆、摘要（context 槽）
   │     ├─ plugin-user-profile / user-relation: 档案、关系（identity 槽）
-  │     └─ plugin-skills: 技能库路标与已激活正文（knowledge 槽）
+  │     └─ plugin-skills: 技能清单与已激活正文（knowledge 槽）
   │
   ├─ 4. hooks.use.run('agent:llm:before') ← 拦截者审已成型的 messages
   │     └─ plugin-tool-search: 替换工具列表为搜索层

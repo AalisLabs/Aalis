@@ -268,6 +268,7 @@ export class ToolRegistry implements ToolService {
       name: t.definition.function.name,
       description: t.definition.function.description,
       groups: t.groups,
+      direct: t.direct,
     }));
   }
 

@@ -11,9 +11,9 @@ export default defineLocale<Source>()({
   loadedMaxRatioLabel: 'Total limit of loaded skills (share of the model window)',
   loadedMaxRatioDescription:
     'The largest share of the model window used this time that the bodies of the skills loaded in a session may take together, estimated in tokens; 0.01 to 0.5. Loading a skill beyond it unloads the least recently used ones; a skill that is over it on its own is not loaded.',
-  discoveryEnabledLabel: 'Enable discovery injection',
+  discoveryEnabledLabel: 'List skills in the prompt',
   discoveryEnabledDescription:
-    'Add a line pointing to the skill library to the system prompt, telling the model to search for and load skills; turning it off also stops injecting the bodies of activated skills.',
+    'List the skills this session can use in the system prompt, one line each with name and description, only when the model can see load_skill; turning it off also stops injecting the bodies of loaded skills.',
   skills: 'Skills',
   delete: 'Delete',
   deleteConfirm: "Delete this skill's whole directory (including scripts, references and assets)?",
@@ -37,6 +37,11 @@ export default defineLocale<Source>()({
     'Query, load, create, update and delete reusable Agent Skills (compatible with the Anthropic SKILL.md standard)',
   enabledLabel: 'Enabled skills',
   enabledDescription:
-    'Which skills this session can use: * means all skills, an empty list enables none. Listing, loading and the skill library hint only see the enabled ones',
+    'Which skills this session can use: * means all skills, an empty list enables none. The skill list in the prompt, /skills, listing and loading only see the enabled ones',
   allSkills: 'All skills',
+  skillsCommandDescription: 'List the skills this session can use',
+  noUsableSkills:
+    'This session has no usable skills: a skill must be enabled in this session, and the model must see the load_skill tool (in the "Skill management" tool group)',
+  usableSkillsHeader: 'Skills this session can use ({count, number}); she loads one when you name it:',
+  usableSkillLine: '{name}: {description}',
 });

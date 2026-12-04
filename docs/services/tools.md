@@ -45,6 +45,7 @@ export interface RegisteredTool {
   display?: ToolDisplay;
   background?: { yieldSeconds?: number };
   scoped?: true; // 取别的会话的东西：守卫在处理函数调 approveFor 时判
+  direct?: true; // 总是直接给模型：把工具折进搜索的一层也不折它（分组没开的照旧不给）
 }
 
 export interface ToolCallContext {

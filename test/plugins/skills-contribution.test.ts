@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PromptAnchor } from '../../packages/api-agent/src/index.js';
+import { commands } from '../../packages/api-commands/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import {
   type StorageEntry,
@@ -8,24 +10,29 @@ import {
   type StorageStat,
   storage,
 } from '../../packages/api-storage/src/index.js';
-import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
 import {
   assemblePromptContributions,
   type PromptAssemblyCaps,
 } from '../../packages/plugin-agent/src/prompt-assembly.js';
+import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
+import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
-import { toolContext } from '../fixtures/tool-call.js';
+import { type RequestDraft, toolRequest } from '../fixtures/tool-call.js';
+import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-skills 的 agent:prompt 贡献（discovery / activation 两类块）：
-//   - discovery（knowledge 槽）：一行静态路标（不列技能名，具体技能靠 list_skills 检索）
+//   - discovery（knowledge 槽）：技能清单，这个会话能用的技能每个一行「名称：描述」；只在会话看得见 load_skill（工具服务在、
+//     会话启用的工具分组里有它）时注入
 //   - activation（knowledge 槽）：每个被激活过的技能一份，按 view.sessionId
 //     判断本会话是否已 load_skill —— 未 load 的会话不应看到正文
-// 驱动面全部走公开面：宿主提供假 storage + skills 服务 + 组装器直驱。
+// 驱动面全部走公开面：宿主提供假 storage、真的工具注册表 + skills 服务 + 组装器直驱。
+// /skills 指令列出的与清单同一份：这个会话能用的技能的名称与描述，不加载。
 // 已加载技能的总量上限：按会话、按这次调用的模型窗口的比例（loadedMaxRatio）限激活块合计的 token，load_skill 超了卸掉最久没用的
 // 并在返回里写明，单个超了拒绝；注入时按那次调用的窗口只放最近用过、放得下的几个；/clear 与删除会话清空这个会话的记录。
 // ════════════════════════════════════════════════════════════
@@ -131,20 +138,35 @@ function createMemoryStorage(): MemoryStorage {
   };
 }
 
-async function setup(config: Record<string, unknown> = {}) {
+interface SetupOptions {
+  /** 各会话启用的工具分组（按会话与平台），缺省都只开技能的分组 */
+  groups?: (sessionId: string, platform?: string) => string[];
+  /** 不装工具服务 */
+  noTools?: true;
+  /** 各会话自己那一层的设置值（如 enabledSkills），缺省都没有 */
+  values?: Record<string, Record<string, unknown>>;
+}
+
+async function setup(config: Record<string, unknown> = {}, opts: SetupOptions = {}) {
   const app = new App({ logLevel: 'error' });
   await registerHubs(app);
   const host = app.bind({ provide, services, contributions, logger, hooks });
   const store = createMemoryStorage();
   host.provide.use(storage, store);
-  // skills 的必需依赖：会话设置的替身，各会话没有自己的值
-  await app.plugins.register(sessionValuesPlugin({}), {});
+  // 工具服务是真的注册表：会话看不看得见 load_skill 按它与各会话启用的分组判
+  const registry = makeToolRegistry(host.logger.use, opts.groups ?? (() => ['skills']));
+  if (!opts.noTools) host.provide.use(tools, registry);
+  // skills 的必需依赖：会话设置的替身
+  await app.plugins.register(sessionValuesPlugin(opts.values ?? {}), {});
   await app.plugins.register(skillsPlugin, config);
   const service = host.services.use.get(skills);
   if (!service) throw new Error('skills 服务未注册');
   /** 组装器只要两样能力：枚举 agent:prompt 的交付、记日志 */
   const assembly: PromptAssemblyCaps = { contributions: host.contributions, logger: host.logger };
-  return { app, store, skills: service, assembly, hooks: host.hooks };
+  /** 经工具注册表调一个工具（技能这几个读的 0 级、不确认，没有守卫也放行），回解析后的结果 */
+  const call = async (tool: string, args: Record<string, unknown>, request: RequestDraft) =>
+    JSON.parse((await registry.execute(tool, args, toolRequest(request))).content);
+  return { app, store, skills: service, assembly, hooks: host.hooks, call };
 }
 
 /**
@@ -176,7 +198,7 @@ const activationOf = (skillName: string) => (m: Message) =>
   String(m.metadata?.injector ?? '').endsWith(`/skills-activation:${skillName}`);
 
 describe('plugin-skills: agent:prompt 贡献', () => {
-  it('discoveryEnabled=true 且有技能：discovery 块是静态路标，不列技能名', async () => {
+  it('discoveryEnabled=true 且有技能：discovery 块列出技能，每个一行「名称：描述」，描述照原样', async () => {
     const { app, skills, assembly } = await setup();
     await skills.createSkill({ name: 'alpha', description: '处理甲类任务', body: 'ALPHA-BODY' });
     await skills.createSkill({ name: 'beta', description: '处理乙类任务', body: 'BETA-BODY' });
@@ -203,14 +225,10 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(block).toBeDefined();
     expect(block?.role).toBe('system');
     const content = String(block?.content ?? '');
-    expect(content).toContain('技能库');
-    expect(content).toContain('list_skills');
-    expect(content).toContain('load_skill');
-    // 路标是常量文本：不随技能增删变化（前缀缓存友好），具体技能靠 list_skills 检索
-    expect(content).not.toContain('alpha');
-    expect(content).not.toContain('beta');
-    expect(content).not.toContain('共 2');
-    // 渐进披露：更不含 SKILL.md 正文
+    const lines = content.split('\n');
+    expect(lines[0]).toContain('load_skill');
+    expect(lines.slice(1)).toEqual(['alpha：处理甲类任务', 'beta：处理乙类任务']);
+    // 渐进披露：不含 SKILL.md 正文
     expect(content).not.toContain('ALPHA-BODY');
     expect(content).not.toContain('BETA-BODY');
     // discovery 是 knowledge 槽：persona → IDN(identity) → 第二条 system →
@@ -238,7 +256,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages).toHaveLength(2);
   });
 
-  it('rescan 发现外部放入的技能后，discovery 路标才出现', async () => {
+  it('rescan 发现外部放入的技能后，清单才出现、列出它', async () => {
     const { store, skills, assembly } = await setup();
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
@@ -250,8 +268,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
 
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
     const content = String(messages.find(isDiscovery)?.content ?? '');
-    expect(content).toContain('list_skills');
-    expect(content).not.toContain('gamma');
+    expect(content.split('\n').slice(1)).toEqual(['gamma：外部放入的技能']);
   });
 
   it('loadSkillForSession 后组装：激活块含 SKILL 正文，且只在该 sessionId 出现', async () => {
@@ -406,15 +423,53 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages).toHaveLength(2);
   });
 
-  it('无 sessionId 组装：只出 discovery，激活块不出（无从判定归属会话）', async () => {
+  it('无 sessionId 组装：清单与激活块都不出（无从判定归属会话）', async () => {
     const { skills, assembly } = await setup();
     await skills.createSkill({ name: 'alpha', description: '甲', body: 'ALPHA-BODY' });
     skills.loadSkillForSession('s-1', 'alpha');
 
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages }, []);
-    expect(messages.some(isDiscovery)).toBe(true);
+    expect(messages.some(isDiscovery)).toBe(false);
     expect(messages.some(activationOf('alpha'))).toBe(false);
+  });
+
+  it('清单只在会话看得见 load_skill 时注入：会话没开技能的分组、或没有工具服务时不注入；分组按组装时的平台取', async () => {
+    const groups: Record<string, string[]> = { 's-on': ['skills'], 's-all': ['*'], 's-off': [] };
+    const { skills, assembly } = await setup(
+      {},
+      { groups: (id, platform) => (platform === 'qq' ? [] : (groups[id] ?? [])) },
+    );
+    await skills.createSkill({ name: 'alpha', description: '甲', body: 'ALPHA-BODY' });
+    const catalog = async (sessionId: string, platform?: string) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(assembly, { messages, sessionId, platform }, []);
+      return messages.some(isDiscovery);
+    };
+    expect([await catalog('s-on'), await catalog('s-all'), await catalog('s-off')]).toEqual([true, true, false]);
+    expect(await catalog('s-on', 'qq')).toBe(false);
+
+    const absent = await setup({}, { noTools: true });
+    await absent.skills.createSkill({ name: 'alpha', description: '甲', body: 'ALPHA-BODY' });
+    const messages = baseMessages();
+    await assemblePromptContributions(absent.assembly, { messages, sessionId: 's-1' }, []);
+    expect(messages.some(isDiscovery)).toBe(false);
+  });
+
+  it('清单按会话启用的技能过滤', async () => {
+    const { skills, assembly } = await setup({}, { values: { 's-2': { enabledSkills: ['beta'] } } });
+    await skills.createSkill({ name: 'alpha', description: '甲', body: 'ALPHA-BODY' });
+    await skills.createSkill({ name: 'beta', description: '乙', body: 'BETA-BODY' });
+    const messages = baseMessages();
+    await assemblePromptContributions(assembly, { messages, sessionId: 's-2' }, []);
+    expect(String(messages.find(isDiscovery)?.content).split('\n').slice(1)).toEqual(['beta：乙']);
+  });
+
+  it('load_skill 登记成直接给模型的工具（工具多时不被折进搜索）', async () => {
+    const { app } = await setup();
+    const summaries = app.bind({ tools }).tools.use.getSummaries({ groups: ['*'] });
+    expect(summaries.find(s => s.name === 'load_skill')?.direct).toBe(true);
+    expect(summaries.filter(s => s.direct).map(s => s.name)).toEqual(['load_skill']);
   });
 
   it('deleteSkill 后：discovery 不再列出，已激活会话的正文也消失', async () => {
@@ -442,23 +497,12 @@ describe('plugin-skills: 已加载技能的总量上限', () => {
   /** 窗口 10000：默认比例 0.1 时上限 1000 token，a、b、c 放得下两个，big 一个都放不下 */
   async function capSetup(config: Record<string, unknown> = {}) {
     const s = await setup(config);
-    const handlers = new Map<string, RegisteredTool['handler']>();
-    s.app.bind({ provide }).provide.use(tools, {
-      register(tool: RegisteredTool) {
-        handlers.set(tool.definition.function.name, tool.handler);
-        return () => {};
-      },
-      registerGroup: () => () => {},
-    } as never);
     for (const name of ['a', 'b', 'c']) seedSkill(s.store, name, 1400);
     seedSkill(s.store, 'big', 4000);
     s.store.seed('self:/skills/a/references/r.md', '参考');
     await s.skills.rescan();
-    const call = async (tool: string, args: Record<string, unknown>, sessionId = 's-1', contextWindow = 10_000) => {
-      const handler = handlers.get(tool);
-      if (!handler) throw new Error(`${tool} 没有登记`);
-      return JSON.parse(String(await handler(args, toolContext({ sessionId, contextWindow }))));
-    };
+    const call = (tool: string, args: Record<string, unknown>, sessionId = 's-1', contextWindow = 10_000) =>
+      s.call(tool, args, { sessionId, contextWindow });
     const load = (name: string, sessionId = 's-1') => call('load_skill', { name }, sessionId);
     /** 这个会话按 contextWindow 组装出的激活块是哪几个技能的 */
     const injected = async (sessionId: string, contextWindow?: number) => {
@@ -605,5 +649,61 @@ describe('plugin-skills: 选中的存储解析不了本机路径', () => {
     delete store.resolveLocalPath;
     await skills.rescan();
     expect(skills.listSkills()).toEqual([]);
+  });
+});
+
+describe('plugin-skills: /skills 指令', () => {
+  /** setup 之上再装指令服务；run 在给定会话里执行一行指令，回渲染好的回复 */
+  async function withCommands(opts: SetupOptions = {}) {
+    const s = await setup({}, opts);
+    const host = s.app.bind({ provide, commands });
+    host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
+    await s.app.plugins.register(commandsPlugin, {});
+    const registry = host.commands.use as unknown as CommandRegistry;
+    const run = async (line: string, sessionId = 's-1') => {
+      const parsed = registry.parseCommand(line);
+      if (!parsed) throw new Error(`不是指令: ${line}`);
+      const out = await registry.execute(parsed.name, {
+        sessionId,
+        platform: 'webui',
+        userId: 'u-1',
+        actor: { platform: 'webui', userId: 'u-1' },
+        args: parsed.args,
+        raw: parsed.raw,
+      });
+      return String(out);
+    };
+    await s.skills.createSkill({ name: 'alpha', description: '处理甲类任务', body: 'ALPHA-BODY' });
+    await s.skills.createSkill({ name: 'beta', description: '处理乙类任务', body: 'BETA-BODY' });
+    return { ...s, run, registry };
+  }
+
+  it('列出这个会话能用的技能的名称与描述，不加载；0 级、不确认，进 /help', async () => {
+    const s = await withCommands({ values: { 's-2': { enabledSkills: ['beta'] } } });
+    const lines = (await s.run('/skills')).split('\n');
+    expect(lines.slice(1)).toEqual(['alpha：处理甲类任务', 'beta：处理乙类任务']);
+    expect((await s.run('/skills', 's-2')).split('\n').slice(1)).toEqual(['beta：处理乙类任务']);
+    expect([s.skills.getLoadedSkills('s-1'), s.skills.getLoadedSkills('s-2')]).toEqual([[], []]);
+    const command = s.registry.get('skills');
+    expect([command?.policy, command?.positionalArgs, command?.options]).toEqual([
+      { level: 0, confirm: false },
+      [],
+      [],
+    ]);
+    expect(await s.run('/help')).toContain('/skills');
+  });
+
+  it('会话看不见 load_skill 或没有启用的技能：回没有能用的技能', async () => {
+    const s = await withCommands({
+      groups: id => (id === 's-off' ? [] : ['skills']),
+      values: { 's-none': { enabledSkills: [] } },
+    });
+    const none = await s.run('/skills', 's-none');
+    expect(none).toContain('load_skill');
+    expect(none).not.toContain('alpha');
+    expect(await s.run('/skills', 's-off')).toBe(none);
+
+    const absent = await withCommands({ noTools: true });
+    expect(await absent.run('/skills')).toBe(none);
   });
 });

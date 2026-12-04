@@ -1,5 +1,5 @@
 // 本插件自己的原文字典：显示名、配置项，技能页的文字、列表、动作回执与报错，删不掉技能目录的报错，工具分组名与概述，
-// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」
+// 按会话字段「启用的技能」的称呼、说明，与它的可选项来源里的「全部技能」，/skills 指令的说明与回复
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -12,9 +12,9 @@ const SOURCE = {
   loadedMaxRatioLabel: '已加载技能的总量上限（占模型窗口的比例）',
   loadedMaxRatioDescription:
     '每个会话已加载的技能正文合计（按 token 估）最多占这次所用模型窗口的多少，0.01 到 0.5。加载新技能超了就卸下最久没用的；单个技能本身就超了的不加载。',
-  discoveryEnabledLabel: '启用 Discovery 注入',
+  discoveryEnabledLabel: '在提示词里列出技能',
   discoveryEnabledDescription:
-    '在系统提示里加一行技能库指引，提示模型检索与加载技能；关闭时已激活技能的正文也不再注入。',
+    '在系统提示里列出这个会话能用的技能，每个一行名称与描述，只在模型看得见 load_skill 时列；关闭时已加载技能的正文也不再注入。',
   skills: '技能',
   delete: '删除',
   deleteConfirm: '删除这个技能的整个目录（含脚本、引用与资源）？',
@@ -37,8 +37,13 @@ const SOURCE = {
   groupSummary: '查询、加载、创建、更新和删除可复用的 Agent Skills（兼容 Anthropic SKILL.md 标准）',
   enabledLabel: '启用的技能',
   enabledDescription:
-    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用。技能列表、加载与技能库路标都只认这里启用的',
+    '这个会话能用哪些技能：* 即全部技能，空列表一个都不启用。技能清单、/skills、技能列表与加载都只认这里启用的',
   allSkills: '全部技能',
+  skillsCommandDescription: '列出这个会话能用的技能（名称与描述）',
+  noUsableSkills:
+    '这个会话没有能用的技能：技能要在这个会话启用，模型还要看得见 load_skill 工具（在「技能管理」工具分组里）',
+  usableSkillsHeader: '这个会话能用的技能（{count, number} 个），点名要用哪个时她会加载：',
+  usableSkillLine: '{name}：{description}',
 } as const;
 export type Source = typeof SOURCE;
 

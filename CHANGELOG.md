@@ -218,6 +218,14 @@
 - @aalis/runtime（破坏性）：重启时新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时不再改用安装集里或 PATH 上的 tsx：Node 直接跑 `.ts` 的部署没装它，插件一请求重启，新进程起不来，本进程以 1 退出。新进程启动出错（可执行文件找不到等）时，失败与回滚的那一句带上出错的原因。`buildRespawnCommand` 去掉参数 `appDir`，`RespawnOptions` 去掉 `appDir`。
 - @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
 
+### 技能清单列进提示词，`/skills` 列出能用的技能
+
+- @aalis/api-tools：`RegisteredTool` 加 `direct`（总是直接给模型：工具多、只把一部分直接给模型的一层也带着完整定义直接给它，分组没开的照旧不给），`ToolSummary` 带着它。
+- @aalis/plugin-tools：`getSummaries` 的结果带 `direct`。
+- @aalis/plugin-tool-search：登记时声明了 `direct` 的工具与 `alwaysDirectTools` 里的一样直出。
+- @aalis/plugin-skills：提示词里的技能贡献（`discoveryEnabled`）从一行叫模型先 `list_skills` 再 `load_skill` 的路标改成技能清单：这个会话能用的技能每个一行「名称：描述」，描述照原样，不设预算。能用的技能是会话看得见 `load_skill`（工具服务在、会话启用的工具分组里有它）时它启用的技能，看不见时不列；原先只看启用的技能，没开技能分组的会话也叫模型去调它看不见的工具。组装时没有会话不再注入。已加载技能的正文也只注入能用的：加载之后在这个会话停用了它、或关了技能分组的不再注入，也不占已加载技能的总量上限，再启用时照常；原先一直注入到 `/clear`。`discoveryEnabled` 的标签改为「在提示词里列出技能」。`load_skill` 声明 `direct`，工具多时不被折进工具搜索。
+- @aalis/plugin-skills：新增 `/skills` 指令（0 级、不确认，不带参数）：列出这个会话能用的技能（与清单同一份）的名称与描述，不加载。可选依赖 `commands`，依赖加 `@aalis/api-commands`。
+
 ### 已加载技能的总量上限，按模型窗口的比例限量
 
 - @aalis/api-agent：提示词视图 `PromptContributionView` 加 `contextWindow`（这一次调用的模型的上下文窗口，token）。
