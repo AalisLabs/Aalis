@@ -471,8 +471,8 @@ describe('加了就生效', () => {
     const extra = dir(join(dirs.base, 'code', 'proj'));
     const { sm, run, svc } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    expect((await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(false);
+    expect(await (await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(false);
     await run(OWNER_TURN, webui, `dir add ${extra}`);
-    expect((await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(true);
+    expect(await (await svc.forCall(ownerTurn(webui))).allows('write', join(extra, 'a.md'))).toBe(true);
   });
 });

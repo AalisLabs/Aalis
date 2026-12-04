@@ -218,7 +218,7 @@ owner 自己的会话与房间的子会话不标：会话服务本身就是 owne
   "surface": { "name": "webui", "plugin": "@aalis/plugin-webui-server" }, "waitedMs": 1234 }
 ```
 
-- `rule` 是发起方给的命中的规则，`approver`、`reason` 是卡上的要什么人批与原因；请求带了要取的东西的主人（`holder`）的照记；`source` 是决定来源（见契约页的 `ApprovalSource`）。
+- `rule` 是发起方给的命中的规则（判定要问的，规则里写各项），`approver`、`reason` 是卡上的要什么人批与原因；请求带了要取的东西的主人（`holder`）的照记；`source` 是决定来源（见契约页的 `ApprovalSource`）。
 - 只有有人应答的决定带 `responder`、`surface`（登记名与登记它的插件实例）与 `note`。
 - `waitedMs` 从发起算起，含排队的时间。
 - 追加失败只告警，审批照常进行。

@@ -491,6 +491,7 @@ const SOURCE = {
   approverOwnerOrHolder: 'owner 或来源私聊的对方 {holder} 能批',
   approverLevelOrHolder: '{level, number} 级以上或来源私聊的对方 {holder} 能批',
   approvalReason: '原因：{reason}',
+  approvalAsks: '申请的项：{asks}',
   otherParams: '其他参数',
   denyReason: '拒绝的理由',
   denyWithReason: '拒绝并附理由',

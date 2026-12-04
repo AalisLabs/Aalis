@@ -165,6 +165,14 @@ async function run(caps: Caps): Promise<void> {
     const real = await Promise.all(layout.map(dir => realOf(dir, lists.platform).catch(() => undefined)));
     return { userHome, dataRoots: [dataDir, ...real.filter(dir => dir !== undefined)], lists };
   };
+  /**
+   * 围栏的根里由布局拼出的三处（窗口的文件夹、默认工作区、本会话临时区）按的目录，激活时取一次真实路径：凭据把要判的路径规整
+   * 成真实路径，根也得是同一种写法（owner 把这些目录链接到别处时也对得上）。之后链接改指向不跟踪：根是宿主定的，运行中被换成
+   * 指到别处的链接时不跟过去，经它够到的按范围外判。附加目录、worktree 与登记的工作区记下的就是真实路径
+   */
+  const [placesDir, workspaceDir, tmpDir] = await Promise.all(
+    [paths.places, paths.workspace, paths.tmp].map(dir => realOf(dir, lists.platform)),
+  );
   const instancePrefix = envPrefix(given.name);
   const loginEnv = loginEnvs({ process: caps.process, userHome, logger: logger.use, signal: lifecycle.use.signal });
 
@@ -223,7 +231,7 @@ async function run(caps: Caps): Promise<void> {
         extraRoots,
         worktrees,
         gitDirs,
-        sessionTmp: sessionTmpOf(paths.tmp, sessionId),
+        sessionTmp: sessionTmpOf(tmpDir, sessionId),
         localPorts: [],
         lists,
         paths,
@@ -235,7 +243,7 @@ async function run(caps: Caps): Promise<void> {
       // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
       // 会话树的
       const session = sm.getSession(call.sessionId);
-      const deps = { userHome, instancePrefix, loginEnv };
+      const deps = { userHome, instancePrefix, loginEnv, canonical: (path: string) => realOf(path, lists.platform) };
       const credential =
         session !== undefined && detached(session)
           ? issueCredential(() => NO_LOCAL_EFFECT, deps, '这个子会话找不到根会话（父会话链断了）')
@@ -258,11 +266,11 @@ async function run(caps: Caps): Promise<void> {
         // 工作区的键不是窗口键：以它的前缀开头的，会话管理不记成窗口，这里同样不给文件夹
         const parts = place.key.startsWith('workspace:') ? undefined : parseWindowKey(place.key);
         if (!parts) throw new Error(`场所键不是窗口键（平台:类型:目标）：${place.key}`);
-        return join(paths.places, ...windowDirSegments(parts));
+        return join(placesDir, ...windowDirSegments(parts));
       }
       const workspace = sm.listWorkspaces().find(each => place.key === `workspace:${each.id}`);
       if (!workspace) throw new Error(`没有登记这个工作区：${place.key}`);
-      return workspace.root ?? paths.workspace;
+      return workspace.root ?? workspaceDir;
     },
     checkDir: async given => checkWorkDir(given, await workDirs()),
     async addDir(place, given) {

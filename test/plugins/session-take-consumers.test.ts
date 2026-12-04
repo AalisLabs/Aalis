@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { authority, type TakeJudgment } from '../../packages/api-authority/src/index.js';
+import { authority, type Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
@@ -57,9 +57,9 @@ const A = { platform: 'onebot', userId: '30001' };
 const ACCOUNT = [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }];
 const OWNER = { platform: 'onebot', userId: '39999' };
 /** 交来的判定：在范围内或范围外，私聊带着对端（主人） */
-const IN: TakeJudgment = { ok: true, inRange: true };
-const OUT: TakeJudgment = { ok: true, inRange: false };
-const heldBy = (userId: string, inRange: boolean): TakeJudgment => ({
+const IN: Judgment = { ok: true, inRange: true };
+const OUT: Judgment = { ok: true, inRange: false };
+const heldBy = (userId: string, inRange: boolean): Judgment => ({
   ok: true,
   inRange,
   holder: { platform: 'onebot', userId },
@@ -68,7 +68,7 @@ const heldBy = (userId: string, inRange: boolean): TakeJudgment => ({
 /** 工具调用上下文：approveFor 记下交来的判定，给了 approveFor 的照它判，否则照 toolContext 的 */
 function judgedContext(actor: string, approveFor?: ToolCallContext['approveFor']) {
   const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: actor });
-  const judged: Array<readonly TakeJudgment[]> = [];
+  const judged: Array<readonly Judgment[]> = [];
   const judge = approveFor ?? ctx.approveFor;
   const callCtx: ToolCallContext = {
     ...ctx,

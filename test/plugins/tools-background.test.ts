@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExecutionGuardContext, TakeJudgment } from '../../packages/api-authority/src/index.js';
+import type { ExecutionGuardContext, Judgment } from '../../packages/api-authority/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -165,10 +165,10 @@ const parse = (result: ToolExecutionResult) => JSON.parse(result.content) as Rec
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
 /** 处理函数里交的取用判定：一个在范围内的目标 */
-const IN_RANGE: readonly TakeJudgment[] = [{ ok: true, inRange: true }];
-/** 守卫在取用判定上（带 take 的）按 pending 等，处理函数之前的（不带的）放行 */
+const IN_RANGE: readonly Judgment[] = [{ ok: true, inRange: true }];
+/** 守卫在取用判定上（带判定的）按 pending 等，处理函数之前的（不带的）放行 */
 const onTake = (pending: Promise<string | null>) => (ctx: ExecutionGuardContext) =>
-  ctx.take ? pending : Promise.resolve(null);
+  ctx.judgments ? pending : Promise.resolve(null);
 
 /** 记下一个 promise 是否已落定 */
 function track<T>(promise: Promise<T>) {
@@ -479,7 +479,7 @@ describe('不在对话回合里的调用（不在入站回合里，或没有 tur
       ok: false,
       reason: 'zz-stranger 取不到',
     });
-    expect(w.guarded.map(ctx => [ctx.actor.userId, ctx.take])).toEqual([
+    expect(w.guarded.map(ctx => [ctx.actor.userId, ctx.judgments])).toEqual([
       ['zz-client', IN_RANGE],
       ['zz-stranger', IN_RANGE],
     ]);
@@ -668,7 +668,7 @@ describe('停止、撤回、停用与会话删除', () => {
     });
     const result = w.registry.execute('zz_plain', {}, turn().ctx);
     await flush();
-    expect(w.guarded.map(ctx => ctx.take)).toEqual([IN_RANGE]);
+    expect(w.guarded.map(ctx => ctx.judgments)).toEqual([IN_RANGE]);
     off();
     expect(w.guarded[0].signal?.aborted).toBe(true);
     approve();
@@ -879,7 +879,7 @@ describe('可转后台的、声明了 scoped 的调用：取用判定交完、�
     approval.open();
     expect(parse(await result.value)).toHaveProperty('taskId');
     expect(verdicts).toEqual([{ ok: true }]);
-    expect(w.guarded.map(ctx => ctx.take)).toEqual([IN_RANGE]);
+    expect(w.guarded.map(ctx => ctx.judgments)).toEqual([IN_RANGE]);
   });
 
   it('没交判定就结束的（取之前出错）、判定没过的与守卫出错的：在前台回处理函数的结果，要求立即转后台的也不登记', async () => {

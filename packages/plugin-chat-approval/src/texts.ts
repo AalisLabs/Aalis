@@ -12,6 +12,7 @@ const SOURCE = {
   approverOwnerOrHolder: '要什么人批：owner，或来源私聊的对方 {holder}',
   approverLevelOrHolder: '要什么人批：{level, number} 级以上，或来源私聊的对方 {holder}',
   reason: '原因：{value}',
+  asks: '申请的项：{value}',
   subtask: '子任务：{chain}',
   chainStep: '{head} › {tail}',
   factCommand: '命令：{value}',

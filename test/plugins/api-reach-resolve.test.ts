@@ -14,7 +14,7 @@ import {
   type TierTraits,
   tierWithin,
 } from '../../packages/api-reach/src/index.js';
-import { codeOf, DEFAULT_PLACE, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { codeOf, DEFAULT_PLACE, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全权档一律放行；其余各档读、写、执行、联网都按档位的
@@ -265,6 +265,34 @@ describe('写：按档位', () => {
       ],
       PROJECT,
     );
+  });
+
+  it('整个换掉一个路径（改名、删除、移走）：是宿主控制面某条规则的根本身或它的上级的，按宿主控制面问；别的照写判', () => {
+    const whole = (path: string): ReachRequest => ({ effect: 'write', path, whole: true });
+    expectRows(
+      [
+        ['数据目录的上级（用户主目录）', whole('/u'), NONE, C, C, C, A],
+        ['安装集的上级', whole('/opt'), NONE, C, C, C, A],
+        ['安装集外的插件目录本身', whole('/opt/plugins/zz-ext'), NONE, C, C, C, A],
+        ['登记的目录的上级（不装着宿主控制面）', whole('/u/code'), NONE, W, W, W, A],
+        ['登记的目录里的文件', whole('/u/code/proj/src/a.ts'), NONE, W, A, A, A],
+        ['数据目录里放行的默认工作区本身', whole(PATHS.workspace), NONE, W, W, W, A],
+      ],
+      PROJECT,
+    );
+  });
+
+  it('macOS 上按编号够到文件的两种写法（/.vol、/.resolve）判不出是哪个路径：读写直接拒，不可申请；全权照常放行，别的系统上照常判', () => {
+    const darwin = (tier: AccessTier) => reachOf({ tier, lists: { ...LISTS, platform: 'darwin' } });
+    for (const path of ['/.vol/16777220/2', '/.VOL/16777220/2/a', '/.resolve/1/u/a.ts'])
+      for (const effect of ['read', 'write'] as const)
+        for (const tier of ['readonly', 'isolated', 'workspace'] as const)
+          expect(codeOf(judgeReach(darwin(tier), { effect, path })), `${tier} ${effect} ${path}`).toBe(
+            'deny:by-id-path',
+          );
+    expect(codeOf(judgeReach(darwin('full'), { effect: 'read', path: '/.vol/16777220/2' }))).toBe('allow');
+    expect(codeOf(judgeReach(reachOf(), { effect: 'read', path: '/.vol/16777220/2' }))).toBe('allow');
+    expect(codeOf(judgeReach(darwin('workspace'), { effect: 'read', path: '/u/.volume/a' }))).toBe('allow');
   });
 
   it('伪装裸仓库要的 HEAD 是落点，仓库的 git 目录里的除外', () => {

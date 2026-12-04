@@ -1236,6 +1236,14 @@ describe('1 级以上的人能批的审批（群里）', () => {
     }
   });
 
+  it('判定里有要问的：原因之后一行写申请的项', async () => {
+    const s = await setup();
+    await s.say('帮我看看', inGroup(OWNER_QQ));
+    s.ask(GROUP, undefined, OWNER_QQ, { asks: ['读 /u/x：不在这个会话可读的范围里', '写 /u/y：超出了可写范围'] });
+    const lines = (await s.posted()).message.content.split('\n');
+    expect(lines[4]).toBe('申请的项：读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围');
+  });
+
   it('几个人的话同在的一轮发起的（授权身份没有账号）：「谁要的」一行写这一轮有几个人说话', async () => {
     const s = await setup();
     await s.say('我在', inGroup(L1));

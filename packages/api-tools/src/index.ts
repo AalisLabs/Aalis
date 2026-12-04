@@ -17,8 +17,8 @@
 import type {
   ExecutionGuard,
   InboundTurn,
+  Judgment,
   OperationPolicy,
-  TakeJudgment,
   UserIdentity,
   Verdict,
 } from '@aalis/api-authority';
@@ -100,7 +100,7 @@ export interface ToolCallContext {
    * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
    * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
    */
-  approveFor(take: readonly TakeJudgment[]): Promise<Verdict>;
+  approveFor(judgments: readonly Judgment[]): Promise<Verdict>;
 }
 
 /** 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份 */

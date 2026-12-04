@@ -108,28 +108,30 @@ export interface ExecutionGuardContext {
   /** 调用里写的原因（工具参数 `_approval` 的 `reason`，执行器取出、不交给处理函数）：出审批卡要它，写在卡上 */
   reason?: string;
   /**
-   * 取别的会话的东西：声明了 scoped 的工具这次调用要取的全部目标各自的判定（经工具调用上下文的 approveFor 交来），没给的不是这种
-   * 调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link takeInScope}）且声明了范围内门槛时按范围内门槛判，否则按普通
-   * 门槛；出卡时范围外的目标都属于同一个主人（不是 owner）的，他本人也能批
+   * 声明了 scoped 的工具这次调用要碰的全部目标各自的判定（经工具调用上下文的 approveFor 交来）：取别的会话的东西，或碰本机。
+   * 没给的不是这种调用。有拒的按第一个拒的原因拒、不出卡；全部在范围内（{@link withinScope}）且声明了范围内门槛时按范围内门槛判，
+   * 否则按普通门槛；有带 ask 的要 owner 确认（全权档与受信来源也不免），卡上写各项的 ask；出卡时范围外的目标都属于同一个主人
+   * （不是 owner）、又不要 owner 确认的，他本人也能批
    */
-  take?: readonly TakeJudgment[];
+  judgments?: readonly Judgment[];
 }
 
 /**
- * 取别的会话的一样东西的判定（会话管理的取用规则给）：判得出来历的，在不在取用范围内与东西的主人（一对一窗口是对端，owner 的面是
- * owner，群与同一棵会话树里的没有）；判不出的拒绝，带一句原因
+ * 一个目标的判定：取别的会话的一样东西（会话管理的取用规则给），或碰本机的一个目标（触及凭据给）。放行的带在不在范围内（取用
+ * 范围；碰本机的是围栏）与东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；要 owner 确认的带
+ * ask，写这一项与原因；判不出或不可申请的拒绝，带一句原因
  */
-export type TakeJudgment =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner' }
+export type Judgment =
+  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner'; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 
 /**
  * 取别的会话的一样东西对这一轮的授权身份在不在范围内：有主人的，授权身份就是主人（平台与账号相同，账号不空），不看取用范围；没主人
  * 的，在取用范围内。主人是 owner、或授权身份是 owner 的另一个账号时按范围外算：owner 够任何门槛，范围内外对他结局一样
  */
-export function takeInScope(actor: UserIdentity, take: Extract<TakeJudgment, { ok: true }>): boolean {
-  const { holder } = take;
-  if (holder === undefined) return take.inRange;
+export function withinScope(actor: UserIdentity, judgment: Extract<Judgment, { ok: true }>): boolean {
+  const { holder } = judgment;
+  if (holder === undefined) return judgment.inRange;
   return (
     holder !== 'owner' && actor.userId !== '' && actor.platform === holder.platform && actor.userId === holder.userId
   );

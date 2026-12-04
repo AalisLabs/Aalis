@@ -53,7 +53,7 @@ const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as
  * 门槛一律放行的执行守卫：analyze_image 的门槛只有 owner，这里测的是它交付图片的行为，不是权限；没装权限插件时工具表对门槛高于 0
  * 的一律拒绝，装上它让调用照常执行。取用判定里有拒的照拒（同权限插件）；能看哪些图由工具自己的判据管（这一轮的主体）
  */
-const passing: ExecutionGuard = async ({ take }) => take?.find(judgment => !judgment.ok) ?? { ok: true };
+const passing: ExecutionGuard = async ({ judgments }) => judgments?.find(judgment => !judgment.ok) ?? { ok: true };
 const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
 /** PNG 的签名与 IHDR 块头：按文件头判是 PNG */
 const PNG_HEAD = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');

@@ -106,7 +106,7 @@ const write = (path: string): ReachRequest => ({ effect: 'write', path });
 
 /** require 的结果写成短码：allow，或不许时回给模型的话 */
 async function verdict(cred: ReachCredential, request: ReachRequest): Promise<string> {
-  const v = await cred.require(request);
+  const v = await cred.require([request]);
   return v.allowed ? 'allow' : v.message;
 }
 
@@ -139,10 +139,10 @@ describe('三项设置', () => {
     const { svc, project, session, set } = await start();
     const cred = await svc.forCall(ownerTurn(session));
     const inProject = join(project, 'a.txt');
-    expect([cred.exec, cred.allows('write', inProject)]).toEqual(['sandbox', true]);
+    expect([cred.exec, await cred.allows('write', inProject)]).toEqual(['sandbox', true]);
 
     await set('tier', 'readonly');
-    expect([cred.exec, cred.allows('write', inProject)]).toEqual(['sandbox', false]);
+    expect([cred.exec, await cred.allows('write', inProject)]).toEqual(['sandbox', false]);
     await set('tier', 'off');
     expect(cred.exec).toBe('none');
 
@@ -164,7 +164,7 @@ describe('三项设置', () => {
     const { svc, run, project, session, set } = await start();
     await set('tier', 'readonly', { layer: { scope: 'platform', platform: OWNER_TURN.platform } });
     const cred = await svc.forCall(ownerTurn(session));
-    expect(cred.allows('write', join(project, 'a.txt'))).toBe(false);
+    expect(await cred.allows('write', join(project, 'a.txt'))).toBe(false);
     expect(await run(OWNER_TURN, session, 'mode')).toContain('这个会话的档位：只读');
   });
 
@@ -209,7 +209,7 @@ describe('三项设置', () => {
       expect(receipt.ok, key).toBe(false);
     }
     const cred = await svc.forCall(ownerTurn(child));
-    expect(cred.allows('write', join(project, 'a.txt'))).toBe(false);
+    expect(await cred.allows('write', join(project, 'a.txt'))).toBe(false);
     expect(await verdict(cred, write(join(dirs.base, 'elsewhere', 'a.txt')))).toContain('越界策略是直接拒绝');
     expect(cred.sandboxPolicy().network).toBe('on');
   });
@@ -227,12 +227,12 @@ describe('/mode', () => {
     const { svc, run, rowsOf } = await start();
     const cred = await svc.forCall({ sessionId: GROUP, ...OWNER_IM, actor: OWNER_IM, inbound: {} });
     const inHome = join(cred.home ?? '', 'x.txt');
-    expect(cred.allows('write', inHome)).toBe(true);
+    expect(await cred.allows('write', inHome)).toBe(true);
     await run(OWNER_IM, GROUP, 'mode readonly');
     expect(rowsOf({ sessionId: GROUP }).tier?.value).toBe('readonly');
     expect(rowsOf({ layer: { scope: 'place', key: 'onebot:group:20001' } }).tier?.value).toBeUndefined();
     expect(rowsOf({ layer: { scope: 'global' } }).tier?.value).toBeUndefined();
-    expect(cred.allows('write', inHome)).toBe(false);
+    expect(await cred.allows('write', inHome)).toBe(false);
   });
 
   it('owner 建的定时任务注入的 /mode readonly（没有物理发言者）按授权身份改：群会话那一层改成只读', async () => {

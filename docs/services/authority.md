@@ -99,17 +99,18 @@ interface ExecutionGuardContext {
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
   signal?: AbortSignal;              // 回合中止信号：等审批期间中止即撤销
   reason?: string;                   // 调用里写的原因（工具参数 _approval 的 reason，执行器取出）：出审批卡要它
-  take?: readonly TakeJudgment[];    // 取别的会话的东西：声明了 scoped 的工具这次要取的全部目标各自的判定（工具调用上下文的 approveFor 交来）
+  judgments?: readonly Judgment[];    // 取别的会话的东西：声明了 scoped 的工具这次要取的全部目标各自的判定（工具调用上下文的 approveFor 交来）
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }
 type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
-// 一样东西的判定：判得出来历的，在不在取用范围内与东西的主人；判不出的拒绝。takeInScope(actor, 判定) 答对授权身份在不在范围内
-type TakeJudgment =
-  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner' }
+// 一个目标的判定（取别的会话的一样东西，或碰本机的一个目标）：放行的带在不在范围内与东西的主人，要 owner 确认的带 ask；
+// 判不出或不可申请的拒绝。withinScope(actor, 判定) 答对授权身份在不在范围内
+type Judgment =
+  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner'; ask?: string | TextRef }
   | { ok: false; reason: string | TextRef };
 ```
 
-`take` 只在声明了 `scoped` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数取之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要取的全部对授权身份在范围内（`takeInScope`）且声明了范围内门槛时按范围内门槛，否则按普通门槛；出卡时范围外的都属于同一个主人（不是 owner）的，他本人也能批。
+`judgments` 只在声明了 `scoped` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数取之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要取的全部对授权身份在范围内（`withinScope`）且声明了范围内门槛时按范围内门槛，否则按普通门槛；有带 `ask` 的要 owner 确认，只有 owner 能批，卡上写申请的项；出卡时范围外的都属于同一个主人（不是 owner）的，他本人也能批。
 
 没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，其余照常执行。
 
@@ -184,7 +185,7 @@ uses: { commands: optional(commands), tools: optional(tools) }; // 反向注入�
 
 ```ts
 import type { OriginKind } from '@aalis/api-approval';
-import { authority, takeInScope } from '@aalis/api-authority';
+import { authority, withinScope } from '@aalis/api-authority';
 import type {
   AuthorityService,
   AuthorityUserEntry,
@@ -237,15 +238,17 @@ export default definePlugin({
     provide.use(authority, impl);
     const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
       const capability = `${g.type}:${g.name}`;
-      // 取别的会话的东西（声明了 scoped 的工具经 approveFor 交来判定）：判不出来历的拒；要取的全部在范围内、声明了范围内门槛的按它
-      const take = g.take ?? [];
-      for (const judgment of take) if (!judgment.ok) return judgment;
-      const inScope = g.take !== undefined && take.every(judgment => judgment.ok && takeInScope(g.actor, judgment));
+      // 声明了 scoped 的工具经 approveFor 交来判定（取别的会话的东西、碰本机）：有拒的拒；要碰的全部在范围内、声明了范围内门槛的按它
+      const judgments = g.judgments ?? [];
+      for (const judgment of judgments) if (!judgment.ok) return judgment;
+      const inScope = g.judgments !== undefined && judgments.every(judgment => judgment.ok && withinScope(g.actor, judgment));
       const level = inScope && g.policy.inScope !== undefined ? g.policy.inScope : g.policy.level;
       // 按等级裁决这一轮的授权身份
       const denied = impl.authorize(g.actor, { capability, level, toolGroups: g.toolGroups });
       if (denied) return { ok: false, reason: denied };
-      if (!g.policy.confirm) return { ok: true };
+      // 判定里有要问的（带 ask）同样要 owner 确认
+      const asked = judgments.some(judgment => judgment.ok && judgment.ask !== undefined);
+      if (!g.policy.confirm && !asked) return { ok: true };
       // 要确认：指令调 g.confirmIntent，工具出审批卡请 owner 批（approvals.request）；做不到就拒，不能当作放行
       return { ok: false, reason: `操作已取消：${capability} 需要确认` };
     };
@@ -312,7 +315,7 @@ auth.save();
 4. `level >= 门槛` → 放行。
 5. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
 
-门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带取用判定（`take`）、要取的全部对授权身份在范围内（api-authority 的 `takeInScope`）且声明了范围内门槛时取范围内门槛。另有 `meetsLevel(identity, threshold)`：只看等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
+门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带判定（`judgments`）、要取的全部对授权身份在范围内（api-authority 的 `withinScope`）且声明了范围内门槛时取范围内门槛。另有 `meetsLevel(identity, threshold)`：只看等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 

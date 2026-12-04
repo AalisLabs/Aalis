@@ -108,6 +108,35 @@ describe('按真实路径补上链接出去的根', () => {
     expect(lists.denyRead.length - LISTS.denyRead.length, '数据目录与 secrets.yaml 各一条').toBe(2);
   });
 
+  it('数据目录布局里的目录自己链接到别处：按真实路径同样在宿主控制面与拒读清单里（各按它原本在不在）', () => {
+    const real: Record<string, string> = Object.fromEntries(
+      (['state', 'cache', 'run', 'logs', 'tmp'] as const).map(name => [PATHS[name], `/elsewhere/${name}`]),
+    );
+    const lists = withRealRoots(LISTS, path => real[path]);
+    expectHits(
+      'control',
+      [
+        ['/elsewhere/state/db', true],
+        ['/elsewhere/cache/x', true],
+        ['/elsewhere/run/aalis.sock', true],
+        ['/elsewhere/logs/latest.log', true],
+        ['/elsewhere/tmp/sessions/7331/x', false],
+      ],
+      lists,
+    );
+    expectHits(
+      'denyRead',
+      [
+        ['/elsewhere/state/db', true],
+        ['/elsewhere/cache/x', true],
+        ['/elsewhere/run/aalis.sock', true],
+        ['/elsewhere/logs/latest.log', false],
+        ['/elsewhere/tmp/sessions/7331/x', true],
+      ],
+      lists,
+    );
+  });
+
   it('只看某个目录下面的正则规则：这个目录的真实路径与写法不同时另加一份', () => {
     // 数据目录沿另一个写法给出，真实的那个自己叫 .aalis：它本身不算落点，它里面（默认工作区里的项目）再出现的 .aalis 照样算
     const declared = protectedLists({

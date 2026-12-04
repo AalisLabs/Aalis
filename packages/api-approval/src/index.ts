@@ -50,6 +50,8 @@ export interface ApprovalRequest {
   holder?: { platform: string; userId: string };
   /** 调用里写的原因，写在卡上 */
   reason: string;
+  /** 申请的项：判定要问的各项与原因（如读围栏外的某个路径），写在卡上 */
+  asks?: string[];
   /** 这个人能不能批这一张，由发起方给，按应答的那一刻判 */
   canAnswer: (who: ApprovalIdentity) => boolean;
   /** 发起方撤卡：断开时没结的这一张按撤销结算（来源 settings-changed），如这个会话的档位或越界策略变了 */
@@ -97,6 +99,8 @@ export interface Approval {
   holder?: { platform: string; userId: string };
   /** 调用里写的原因 */
   reason: string;
+  /** 申请的项：判定要问的各项与原因 */
+  asks?: string[];
   /** 可选的应答；拒绝可以附说明 */
   options: Array<'approve' | 'deny'>;
   /** 请求内容（会话、回合、调用、工具与参数）的哈希，应答时原样带回 */

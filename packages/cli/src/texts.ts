@@ -58,6 +58,7 @@ const SOURCE = {
   factAsker: '谁要的',
   factApprover: '要什么人批',
   factReason: '原因',
+  factAsks: '申请的项',
   askerSeveral: '这一轮有几个人说话',
   approverOwner: '只有 owner',
   approverLevel: '{level, number} 级以上',

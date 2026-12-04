@@ -17,9 +17,9 @@
 - 触及凭据 `ReachCredential` 的类型与品牌符号；
 - 触及服务 `reach`：按一次工具调用签发凭据；给出场所的主目录；判人给的一个目录能不能当项目工作区，给场所增删附加目录。
 
-工具、存储、沙箱与审批还没有接入凭据：现有工具不取凭据，存储与沙箱不认它，`require` 遇到要问的目标一律判不行（回「这里没有可用的审批」）；装上触及插件不改变现有工具的行为。下文写到这些接线的地方，是接入时遵守的约定。
+工具、存储与沙箱还没有接入凭据：现有工具不取凭据，存储与沙箱不认它；装上触及插件不改变现有工具的行为。下文写到这些接线的地方，是接入时遵守的约定。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
 
-路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的落点文件按名字匹配不上）。由调用方取好再交进来；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写，Windows 上反斜杠按斜杠比较。
+路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的落点文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写，Windows 上反斜杠按斜杠比较。
 
 ## 档位与越界策略
 
@@ -89,7 +89,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 ```ts
 type ReachRequest =
-  | { effect: 'read' | 'write'; path: string }
+  | { effect: 'read' | 'write'; path: string; whole?: true } // whole：整个换掉这个路径（改名、删除、移走的两端），只对写有意义
   | { effect: 'write'; workflow: string }            // 一份编排定义，按 id
   | { effect: 'exec'; host: boolean }                // host：要在沙箱外执行
   | { effect: 'network' };                            // 命令要联网
@@ -105,13 +105,14 @@ type ReachAskReason =
 type ReachDecision =
   | { verdict: 'allow' }
   | { verdict: 'ask'; reason: ReachAskReason }
-  | { verdict: 'deny'; rule: 'no-local-effect' }                      // 没有本地效果，不可申请
+  | { verdict: 'deny'; rule: 'no-local-effect' | 'by-id-path' }      // 没有本地效果，或按编号够到文件的写法；不可申请
   | { verdict: 'deny'; rule: 'boundary-policy'; reason: ReachAskReason }; // 越界策略为拒
 ```
 
 各条怎么判：没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，三样保护也不拦。命令在沙箱里跑的档位：
 
-- 写一个路径依次看：宿主控制面（问，`control-plane`）→ 拒读清单，本会话临时区除外（问，`deny-read`，与读同样）→ 落点（问，`landing`）→ 在不问就能写的根里放行 → 其余为范围外写（`write-path`）。
+- macOS 上按卷与文件编号够到文件的两种写法（`/.vol`、`/.resolve` 下的路径）取不到真实路径、判不出是哪个路径，读写一律拒（`by-id-path`）。
+- 写一个路径依次看：宿主控制面（问，`control-plane`；整个换掉一个路径时，它是宿主控制面某条以具体路径为根的规则的根本身或上级的同样算：换掉上级就换掉了里面受保护的那一条，不用写它本身）→ 拒读清单，本会话临时区除外（问，`deny-read`，与读同样）→ 落点（问，`landing`）→ 在不问就能写的根里放行 → 其余为范围外写（`write-path`）。
 - 读：本会话临时区总读得到；拒读清单要问（`deny-read`）；属性写着读限在围栏内（`read: 'fence'`）的，路径不在 `readRoots` 里要问（`read-path`；没有 `readRoots` 按一个根都没有算）；其余放行。
 - 执行：申请在宿主上执行的要问（`host-exec`）；其余放行。
 - 联网：`commandNetwork` 为假时要问（`network`），其余放行。
@@ -140,7 +141,7 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 `form` 是安装集的形态：源码形态下有 `packages/`，npm 形态是 create-aalis 生成的项目（数据目录在安装集里）。`codeDirs` 是安装集以外、守护进程加载了代码的目录（如经链接装进来的插件）。`entry` 是守护进程的入口文件（启动脚本的真实路径），取不到时不给。正则只用锚点、字符类、分组与选择、量词，沙箱的生成器要能翻译。要锚在某个目录上的正则用 `under` 加 `rest` 给（余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
 
-`withRealRoots` 按真实路径补上链接出去的根，路径上有符号链接、`realOf` 给出的真实路径与写法不同的才补：以具体路径为根的规则（`{ path }`）按真实路径再加一份同样的规则，根下的例外随根挪过去；按正则写的规则，例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上），只看某个目录下面的（`under`）另按那个目录的真实路径再加一份。真实路径要碰文件系统，由调用方在激活时取好（触及插件；还不存在的，取最近存在的上级的真实路径、接上余下各段，上级或它自己是断掉的链接时顺着指向处取；取不到的不给），之后链接改指向不跟踪。主配置与 `secrets.yaml` 在宿主控制面（`secrets.yaml` 另在拒读清单）里各单列一条，为的是它们链接到别处时能以它们为根补上。
+`withRealRoots` 按真实路径补上链接出去的根，路径上有符号链接、`realOf` 给出的真实路径与写法不同的才补：以具体路径为根的规则（`{ path }`）按真实路径再加一份同样的规则，根下的例外随根挪过去；按正则写的规则，例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上），只看某个目录下面的（`under`）另按那个目录的真实路径再加一份。真实路径要碰文件系统，由调用方在激活时取好（触及插件；还不存在的，取最近存在的上级的真实路径、接上余下各段，上级或它自己是断掉的链接时顺着指向处取；取不到的不给），之后链接改指向不跟踪。主配置、`secrets.yaml` 与布局里的 `state`、`logs`、`cache`、`run` 在宿主控制面里各单列一条，`secrets.yaml` 与 `state`、`cache`、`run`、`tmp` 在拒读清单里各单列一条，为的是它们链接到别处时能以它们为根补上。
 
 **宿主控制面**（`control`，写它要问）：
 
@@ -218,8 +219,11 @@ interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;          // 不可枚举
   readonly exec: 'none' | 'sandbox' | 'host';
   readonly home?: string;    // 主目录：当前目录没有值时取它，不写输出位置的工具产物写进这里
-  require(request: ReachRequest): Promise<ReachVerdict>;      // 要问时经审批服务问
-  allows(effect: 'read' | 'write', realPath: string): boolean; // 存储兜底，含这次调用批准过的一次性目标
+  require(                                                    // 一起判这次调用要碰的全部目标
+    requests: readonly ReachRequest[],
+    approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
+  ): Promise<ReachVerdict>;
+  allows(effect: 'read' | 'write', path: string): Promise<boolean>; // 存储兜底，含这次调用批过的一次性目标
   sandboxPolicy(): SandboxPolicy;                             // 带上这次调用批准过的提权
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
@@ -228,10 +232,12 @@ type ReachVerdict = { allowed: true } | { allowed: false; message: string };
 function isReachCredential(value: unknown): value is ReachCredential;
 ```
 
-凭据按一次工具调用签发，只由触及插件构造；工具从调用上下文取得后转交给存储与沙箱，不自己拼。存储服务与沙箱用 `isReachCredential` 认凭据，不带品牌符号的对象一律当作没有凭据处理。品牌符号登记在全局符号表里，进程里装了两份本包时也认得；它只在本包与触及插件里出现（守卫 `test/architecture/reach-credential.test.ts`），凭据上的品牌不可枚举，展开或 `Object.assign` 复制出来的对象不带它。品牌防的是漏传、误传：第一方包由守卫禁止拼凭据，插件是可信代码，进程内蓄意伪造挡不住。
+凭据按一次工具调用签发，只由触及插件构造；工具经触及服务签发（`forCall`）后转交给存储与沙箱，不自己拼。存储服务与沙箱用 `isReachCredential` 认凭据，不带品牌符号的对象一律当作没有凭据处理。品牌符号登记在全局符号表里，进程里装了两份本包时也认得；它只在本包与触及插件里出现（守卫 `test/architecture/reach-credential.test.ts`），凭据上的品牌不可枚举，展开或 `Object.assign` 复制出来的对象不带它。品牌防的是漏传、误传：第一方包由守卫禁止拼凭据，插件是可信代码，进程内蓄意伪造挡不住。
 
 - `home` 按签发时的触及；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
-- `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）。
+- `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为在围栏内（档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网与编排定义不算），要问的带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的路径记作这次调用批过的一次性目标，不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
+- `allows` 同样先规整路径，按此刻的触及判：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
+- `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
 - `processEnv`：子进程环境只从凭据来。`host` 是 owner 的 login shell 环境；`sandbox` 是同一份环境，只去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。
 

@@ -275,6 +275,23 @@ describe('卡片显示', () => {
     ).toContain('1 级以上，或来源私聊的对方 onebot:30002');
   });
 
+  it('判定里有要问的：卡上写申请的项；没有的不写这一行', async () => {
+    const s = await setup();
+    await s.type('a');
+    s.request({ asks: ['读 /u/x：不在这个会话可读的范围里', '写 /u/y：超出了可写范围'] });
+    s.request({});
+    await settle();
+    expect(
+      s
+        .frame()
+        .split('\n')
+        .find(line => line.includes('申请的项')),
+    ).toContain('读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围');
+    await s.press('y', { ctrl: true });
+    await settle();
+    expect(s.frame()).not.toContain('申请的项');
+  });
+
   it('diff 逐行显示', async () => {
     const s = await setup();
     await s.type('a');

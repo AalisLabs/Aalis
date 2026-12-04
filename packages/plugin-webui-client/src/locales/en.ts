@@ -503,6 +503,7 @@ export default defineLocale<Source>()({
   approverLevelOrHolder:
     'level {level, number} or above or {holder} (the other party of the private chat it comes from) can approve',
   approvalReason: 'Reason: {reason}',
+  approvalAsks: 'Requested access: {asks}',
   otherParams: 'Other parameters',
   denyReason: 'Reason for denying',
   denyWithReason: 'Deny with a reason',

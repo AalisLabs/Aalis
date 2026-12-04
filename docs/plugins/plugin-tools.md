@@ -69,7 +69,7 @@ export default definePlugin({
 - **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）的参数表补 `_approval`（`{ reason }`），执行时任何调用里的
   这一项都先取出，写法不对回正确写法，原因交给守卫、不交给工具，规则见 [api-tools](../api/api-tools.md#申请参数)。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority
-  的能力统一闸与审批）；`execute()` 调处理函数之前过钩子，声明了 `scoped` 的工具改在处理函数调 `approveFor` 时过（连同取用判定 `take`，见 [api-tools](../api/api-tools.md#toolcallcontext)），调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
+  的能力统一闸与审批）；`execute()` 调处理函数之前过钩子，声明了 `scoped` 的工具改在处理函数调 `approveFor` 时过（连同判定 `judgments`，见 [api-tools](../api/api-tools.md#toolcallcontext)），调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
   权限组的 `tool-group:` 条目按它覆盖）一并交给守卫。
   守卫可能等一道审批：期间工具撤回登记（所属插件停用或重启）的，或可转后台的调用被中止（会话删除、本插件停用或重启）的，交给守卫的中止信号随之断开、未决的审批撤销，回「调用已中止，未执行」（声明了 `scoped` 的由处理函数回守卫的拒绝原因）；守卫不理会信号、批了下来的也不执行，重启后同名的新登记也不接手。
   传 `undefined` 摘掉守卫，plugin-authority 停用时就这样摘掉。未注入守卫（没装或停用了 plugin-authority）时 fail-closed：等同所有人都是默认等级、没人能确认，

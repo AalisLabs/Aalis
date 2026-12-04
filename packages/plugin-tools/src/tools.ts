@@ -2,8 +2,8 @@ import {
   DEFAULT_AUTHORITY,
   type ExecutionGuard,
   type ExecutionGuardContext,
+  type Judgment,
   type OperationPolicy,
-  type TakeJudgment,
   thresholdRank,
   UNDECLARED_POLICY,
   type Verdict,
@@ -414,7 +414,7 @@ export class ToolRegistry implements ToolService {
         return this.invoke(tool, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: take => this.guard(tool, toolArgs, running, reason, take),
+          approveFor: judgments => this.guard(tool, toolArgs, running, reason, judgments),
         });
       }
       handedOver = true;
@@ -424,7 +424,7 @@ export class ToolRegistry implements ToolService {
         ctx: callCtx,
         display: tool.display,
         scoped: tool.scoped === true,
-        approve: (ctx, take) => this.guard(tool, toolArgs, ctx, reason, take),
+        approve: (ctx, judgments) => this.guard(tool, toolArgs, ctx, reason, judgments),
         invoke: ctx => this.invoke(tool, toolArgs, ctx),
       });
     } finally {
@@ -432,13 +432,13 @@ export class ToolRegistry implements ToolService {
     }
   }
 
-  /** 这次调用交给执行守卫的上下文；reason 是调用里写的原因，take 是处理函数交的取用判定 */
+  /** 这次调用交给执行守卫的上下文；reason 是调用里写的原因，judgments 是处理函数交的判定 */
   private guardContext(
     tool: RegisteredTool,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
     reason: string | undefined,
-    take: readonly TakeJudgment[] | undefined,
+    judgments: readonly Judgment[] | undefined,
   ): ExecutionGuardContext {
     return {
       name: tool.definition.function.name,
@@ -455,12 +455,12 @@ export class ToolRegistry implements ToolService {
       inbound: callCtx.inbound,
       signal: callCtx.signal,
       ...(reason !== undefined && { reason }),
-      ...(take && { take }),
+      ...(judgments && { judgments }),
     };
   }
 
   /**
-   * 过执行守卫：处理函数之前，或声明了 scoped 的处理函数交判定时（带 take）；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮
+   * 过执行守卫：处理函数之前，或声明了 scoped 的处理函数交判定时（带 judgments）；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮
    * 审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
    */
   private async guard(
@@ -468,13 +468,13 @@ export class ToolRegistry implements ToolService {
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
     reason: string | undefined,
-    take?: readonly TakeJudgment[],
+    judgments?: readonly Judgment[],
   ): Promise<Verdict> {
     const toolName = tool.definition.function.name;
     const aborted: Verdict = { ok: false, reason: '回合已中止，未执行' };
     if (!this._guard) {
       // 判不出来历的拒与权限无关，没有守卫照样拒
-      const refused = take?.find(judgment => !judgment.ok);
+      const refused = judgments?.find(judgment => !judgment.ok);
       if (refused) return refused;
       if (mayAsk(policyOf(tool))) {
         // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。
@@ -485,7 +485,7 @@ export class ToolRegistry implements ToolService {
       }
       return callCtx.signal?.aborted ? aborted : { ok: true };
     }
-    const verdict = await this._guard(this.guardContext(tool, args, callCtx, reason, take));
+    const verdict = await this._guard(this.guardContext(tool, args, callCtx, reason, judgments));
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;

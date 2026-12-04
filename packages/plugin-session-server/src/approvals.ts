@@ -361,6 +361,7 @@ export function createApprovals(deps: ApprovalDeps) {
       approver: req.approver,
       ...(req.holder && { holder: req.holder }),
       reason: req.reason,
+      ...(req.asks && { asks: req.asks }),
       options: ['approve', 'deny'],
       contentHash: pending.contentHash,
       expiresAt: now + APPROVAL_WAIT_MS,

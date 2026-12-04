@@ -12,6 +12,7 @@ export default defineLocale<Source>()({
   approverLevelOrHolder:
     'Who can approve: level {level, number} or above, or {holder} (the other party of the private chat it comes from)',
   reason: 'Reason: {value}',
+  asks: 'Requested access: {value}',
   subtask: 'Subtask: {chain}',
   chainStep: '{head} › {tail}',
   factCommand: 'Command: {value}',

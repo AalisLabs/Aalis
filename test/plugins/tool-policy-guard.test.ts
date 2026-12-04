@@ -227,7 +227,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       for (const [name, args] of Object.entries(calls)) {
         await registry.execute(name, args as Record<string, unknown>, toolRequest({ sessionId: 's', inbound: {} }));
       }
-      return guarded.map(ctx => [ctx.name, ctx.take !== undefined]);
+      return guarded.map(ctx => [ctx.name, ctx.judgments !== undefined]);
     };
     const image = 'data:image/png;base64,AAAA';
     const guarded = [

@@ -100,7 +100,7 @@ interface ToolCallContext {
   turnId?: string;                                  // 调用所在回合的 id，只由 agent 工具循环填写
   callId?: string;                                  // 这次调用的 id，只由 agent 工具循环填写
   output?: (text: string) => void;                  // 执行中的输出口，执行器给每次调用一份
-  approveFor(take: readonly TakeJudgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
+  approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
 }
 
 /** 调用方交给执行器的上下文（ToolService.execute、agent 的工具钩子）：approveFor 由执行器给 */
@@ -109,7 +109,7 @@ type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>;
 
 `actor` 是这一轮的授权身份，与 `platform`、`userId` 解耦。agent 按 api-authority 的 `originTurnOf` 在每批工具调用开始时算；叠进来的人从下一批起算，已执行的不追溯。执行守卫按它裁决（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)）。不在入站回合里的调用方填它自己的身份：编排填运行身份，mcp-server 填 `mcp:mcp-client`，没有身份的填一个无主体（`{ platform, userId: '' }`）。`userId` 只在这一轮各条输入的发言者相同时有；续做的一轮没有发言者时取发起它的那一轮的，工具眼里是发起它的人在调。
 
-`approveFor(take)` 给声明了 `scoped` 的工具用：处理函数在取之前调一次，交这次要取的全部目标各自的判定（api-authority 的 `TakeJudgment`，第一方由会话管理的 `takeFrom` 给；不取别的会话的东西的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时判定里有拒的照样回第一个拒的原因，其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在取之前调它。第一方声明了的有：`session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`send_attachment`、`analyze_image`，以及按条过滤的 `recent_messages` 与 `memory_recall`（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）。直接调处理函数的调用方要给一份。
+`approveFor(judgments)` 给声明了 `scoped` 的工具用：处理函数在取之前调一次，交这次要取的全部目标各自的判定（api-authority 的 `Judgment`，第一方由会话管理的 `takeFrom` 给；不取别的会话的东西的交空列表）。执行器连同这次调用交给执行守卫判门槛、确认与出卡（见 [api-authority](./api-authority.md#守卫流程-门槛、确认与出卡)），过了回 `{ ok: true }`，过不了回它的原因。调用不在回合里的（编排、mcp-server）同样经守卫。守卫不在时判定里有拒的照样回第一个拒的原因，其余按声明判，同其余工具在处理函数之前的那一道：门槛高于默认等级或要确认的拒绝，范围内门槛不看。执行器在处理函数之前不过守卫，声明了的处理函数要在取之前调它。第一方声明了的有：`session_get_history` 与 `onebot_get_session_history`（都经会话历史服务的 `getHistory`，它交目标会话的判定）、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、`send_attachment`、`analyze_image`，以及按条过滤的 `recent_messages` 与 `memory_recall`（交空列表，按范围内门槛过守卫，范围外的记录另按普通门槛经权限服务的 `authorize` 判）。直接调处理函数的调用方要给一份。
 
 `signal` 由调用方传回合的中止信号。处理函数拿到的不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；可转后台的工具拿到的是执行器给这次调用的信号：在前台时随回合一并中止，转到后台之后只随停止、工具撤回登记与执行器停用中止。
 

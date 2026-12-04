@@ -51,6 +51,7 @@ interface ApprovalRequest {
   approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner
   holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批（canAnswer 里已算上）；写在卡上要什么人批后面，记进审计
   reason: string;             // 调用里写的原因
+  asks?: string[];            // 申请的项：判定要问的各项与原因（如读围栏外的某个路径），写在卡上
   canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方按 approver 与 holder 给
   stale?: AbortSignal;        // 发起方撤卡：断开时没结的这张按 cancelled 结算
 }
@@ -67,6 +68,7 @@ interface Approval {
   approver: number | 'owner';
   holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批
   reason: string;
+  asks?: string[];            // 申请的项
   options: Array<'approve' | 'deny'>;
   contentHash: string;        // 会话、回合、调用、工具与参数的哈希，应答时原样带回
   expiresAt: number;          // 到期的时刻（毫秒时间戳），审批服务推出时按它的等待时限填
@@ -89,7 +91,7 @@ type ApprovalOutcome =
   | { approvalId: string; approved: false; source: ApprovalSource; message: string };
 ```
 
-`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批，带 `holder` 的后面写他也能批。
+`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批，带 `holder` 的后面写他也能批；带 `asks` 的在原因之后写申请的项。
 
 `chain` 是来源链：审批所在会话不是根会话时（子任务的子会话、WebUI 里建的子会话），从根会话往下到它的各级子会话，按层级先后，不含根会话，每级是会话 id 与标题（没有标题时是会话名，子任务没取名的是默认名「子任务 <建档时间>」，是文字对象）。所在会话就是根会话时没有。审批服务推出时按会话树填，审批面据它写是哪个子任务；根会话不在里面，各面另有写它的地方（聊天窗口的卡就发在根会话所在的窗口里，WebUI 的页头，终端卡头的会话 id）。
 

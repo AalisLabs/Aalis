@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type TakeJudgment, takeInScope } from '../../packages/api-authority/src/index.js';
+import { type Judgment, withinScope } from '../../packages/api-authority/src/index.js';
 import type { ToolCallContext } from '../../packages/api-tools/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
@@ -54,7 +54,7 @@ async function setup() {
   /** 处理函数每次拿到的上下文 */
   const seen: ToolCallContext[] = [];
   /** 取用探针交的判定，用例改它 */
-  let judgments: readonly TakeJudgment[] = [];
+  let judgments: readonly Judgment[] = [];
   const probe = (name: string, extra: Record<string, unknown>, handler?: (ctx: ToolCallContext) => Promise<string>) =>
     host.tools.use.register({
       ...extra,
@@ -101,7 +101,7 @@ async function setup() {
     seen,
     notices,
     answerOnWebui,
-    setJudgments(next: readonly TakeJudgment[]) {
+    setJudgments(next: readonly Judgment[]) {
       judgments = next;
     },
   };
@@ -152,9 +152,9 @@ describe('执行守卫只判这一轮的授权身份', () => {
 });
 
 describe('取别的会话的东西：声明了 scoped 的工具经 approveFor 交判定，守卫在那里判门槛与出卡', () => {
-  const IN_RANGE: TakeJudgment = { ok: true, inRange: true };
-  const OUT_OF_RANGE: TakeJudgment = { ok: true, inRange: false };
-  const heldBy = (holder: Identity | 'owner', inRange = true): TakeJudgment => ({ ok: true, inRange, holder });
+  const IN_RANGE: Judgment = { ok: true, inRange: true };
+  const OUT_OF_RANGE: Judgment = { ok: true, inRange: false };
+  const heldBy = (holder: Identity | 'owner', inRange = true): Judgment => ({ ok: true, inRange, holder });
   const PEER = { platform: 'onebot', userId: '30002' };
 
   it('全部在范围内按范围内门槛：没主人且在取用范围内的、主人就是这一轮的人的（不看取用范围），0 级群友直接取到，不出卡', async () => {
@@ -181,8 +181,8 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
   });
 
   it('没有主体的一轮（账号为空）不是任何人的主人：对端账号也记成空的私聊照样在范围外', () => {
-    const held: TakeJudgment = { ok: true, inRange: true, holder: { platform: 'onebot', userId: '' } };
-    expect(takeInScope({ platform: 'onebot', userId: '' }, held)).toBe(false);
+    const held: Judgment = { ok: true, inRange: true, holder: { platform: 'onebot', userId: '' } };
+    expect(withinScope({ platform: 'onebot', userId: '' }, held)).toBe(false);
   });
 
   it('主人按平台与账号认：账号相同、平台不同的不是主人', async () => {
@@ -227,6 +227,30 @@ describe('取别的会话的东西：声明了 scoped 的工具经 approveFor �
     expect(peer.requested).toEqual([]);
     await s.answerOnWebui(s.webuiCards()[0], 'approve');
     expect(await result).toBe('taken');
+  });
+
+  it('判定里有要问的（碰本机）：要 owner 确认，只有 owner 能批，卡上列出申请的项，审计写判定要问', async () => {
+    const s = await setup();
+    s.setJudgments([IN_RANGE, { ok: true, inRange: true, ask: '<读围栏外的一项>' }]);
+    const result = s.call(L0, TAKE);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', asks: ['<读围栏外的一项>'] });
+    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: '判定要问：<读围栏外的一项>' }));
+    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    expect(await result).toBe('taken');
+  });
+
+  it('owner 自己的一轮里判定要问的也出卡；没有要问的、门槛够的不出卡', async () => {
+    const s = await setup();
+    s.setJudgments([{ ok: true, inRange: false, ask: '<写落点>' }]);
+    const asked = s.call(OWNER_QQ, TAKE);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', asks: ['<写落点>'] });
+    await s.answerOnWebui(s.webuiCards()[0], 'deny');
+    expect(await asked).toMatch(/^refused: /);
+    s.setJudgments([{ ok: true, inRange: false }]);
+    expect(await s.call(OWNER_QQ, TAKE)).toBe('taken');
   });
 
   it('没声明范围内门槛的，全部在范围内也按普通门槛', async () => {

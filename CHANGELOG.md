@@ -537,7 +537,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 - @aalis/api-session-manager（破坏性）：`canTake` 与 `takeFrom` 对判得出来历的回 `{ ok: true, inRange, holder? }`：`inRange` 是在不在取用范围内，`holder` 是东西的主人（声明为一对一的 IM 窗口为对端，没有聊天窗口的 owner 的面为 `'owner'`，群、内部会话与同一棵会话树里的没有）；判不出来历的照旧回 `{ ok: false, reason }`，范围外的不再是拒。自己实现会话管理的照此实现。
 - @aalis/plugin-session-manager：照上一条实现，字典去掉范围外的两句拒绝；会话设置里取用范围那一项的说明改成按新的意思写。
-- @aalis/api-authority（破坏性）：加 `TakeJudgment` 与 `takeInScope(actor, judgment)`；`ExecutionGuardContext` 的 `check` 换成 `take`（这次调用要取的全部目标的判定）。
+- @aalis/api-authority（破坏性）：加 `Judgment` 与 `withinScope(actor, judgment)`；`ExecutionGuardContext` 的 `check` 换成 `judgments`（这次调用要取的全部目标的判定）。
 - @aalis/api-tools（破坏性）：`approveFor` 改收判定的列表，原先收按身份判的函数。新增 `RegisteredTool.scoped`：声明了的工具执行器不在处理函数之前过守卫，处理函数在取之前调一次 `approveFor`，交这次要取的全部目标的判定，不取别的会话的东西的交空列表。
 - @aalis/plugin-tools（破坏性）：`approveFor` 一律经守卫，原先调用不在回合里或已转后台时直接按函数判；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道。声明了 `scoped` 的可转后台工具，判定交完、守卫回来之前不转后台（要求立即转后台的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的在前台回。
 - @aalis/plugin-authority（破坏性）：守卫收到取用判定时，有判不出来历的按它的原因拒、不出卡；全部在范围内且声明了范围内门槛的按范围内门槛，否则按普通门槛；出卡时范围外的都属于同一个主人、又不是 owner 的，卡上带着他，他本人也能批。原先取用判定代替等级裁决、不出卡。
@@ -547,6 +547,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-media（破坏性）：`mediaInScope` 改回能取时还要过取用判定的会话（没有的是空列表）、不能取时没有；`MediaScopeDeps` 去掉 `take`，`local` 改成同步。`mediaScopeOf` 不再收 `approveFor`，回这次要过的取用判定，本机文件按这次调用的授权身份当场判。
 - @aalis/plugin-image-sender、@aalis/plugin-media：`send_attachment`、`analyze_image` 声明 `scoped`，把取用判定交给 `approveFor`（网址与 data URI 交空列表），过了才读；`approveFor` 拒绝时回它给的原因。过不了媒体判据时回的那句去掉「别的会话的媒体按这个会话的取用范围」，写明会话媒体目录里认不出是哪个会话的也不能。她回复里的媒体标记只转在取用范围内的，行为不变。
 - @aalis/plugin-memory-history、@aalis/plugin-memory-vector：`recent_messages` 与 `memory_recall` 声明 `scoped`：交空列表，按范围内门槛过守卫（1 级起调得了，原先只有 owner）；查到的记录逐条按所在的会话取判定，判不出来历的不给，对这一轮的人在范围内的照给，范围外的只在这个人够工具的普通门槛时给（经权限服务的 `authorize`，它不在时不给）。`memory_recall` 原先不经取用规则，现在先按 `crossSessionMode` 收窄、再逐条过它，会话管理不在时只给本会话的命中。跨会话历史的被动注入只取在取用范围内的，行为不变。两个插件新增依赖 @aalis/api-authority。
+
+### 碰本机的判定交给权限守卫
+
+碰本机的目标与取别的会话的东西用同一种判定交给权限守卫：要问的一项（读围栏外的路径、写受保护的路径、在沙箱外执行等）要 owner 批，卡上写申请的项。文件工具还没有接上，行为在接上之后才变。
+
+- @aalis/api-authority：`Judgment` 的放行一支加可选的 `ask`（要 owner 确认的这一项与原因）。
+- @aalis/plugin-authority：守卫收到带 `ask` 的判定一律要 owner 确认、只有 owner 能批（全权档与受信来源也不免），审批请求带上各项（`asks`），审计的规则写「判定要问：」接各项。
+- @aalis/api-approval、@aalis/api-session-protocol：审批请求与审批对象加可选的 `asks`（申请的项）。@aalis/plugin-session-server 照带。
+- @aalis/plugin-webui-client、@aalis/cli、@aalis/plugin-chat-approval：审批卡在原因之后写申请的项，各项以「；」相接。
+- @aalis/api-reach（破坏性）：`ReachCredential.require` 改收这次调用要碰的全部目标与可选的 `approve`（工具传调用上下文的 `approveFor`）：有拒的回第一个拒的话；其余换成判定一起交给它，`inRange` 为在不在围栏内，要问的带 `ask`；准了的要问的路径记作这次调用批过的一次性目标。`allows` 改为异步，认批过的目标（批的那一个路径；批过读的，它下面只是范围外读的也认）。两个都先把路径取规整后的真实路径。`ReachRequest` 的读写加 `whole`（整个换掉这个路径：改名、删除、移走的两端），它是宿主控制面某条以具体路径为根的规则的根或上级时按宿主控制面问。`ReachDecision` 的拒加 `by-id-path`：macOS 上 `/.vol`、`/.resolve` 下的路径判不出是哪个路径，读写一律拒。`protectedLists` 把布局里的 `state`、`logs`、`cache`、`run`（宿主控制面）与 `state`、`cache`、`run`、`tmp`（拒读清单）各单列一条，链接到别处时按真实路径补上。
+- @aalis/plugin-reach：照上一条实现凭据，路径经 `realOf` 规整。窗口的文件夹、默认工作区与本会话临时区按 `places`、`workspace`、`tmp` 在激活时取的真实路径算；运行中被换成指到别处的链接时围栏不跟过去。
 
 ### 会话删除途中与落盘的修复
 

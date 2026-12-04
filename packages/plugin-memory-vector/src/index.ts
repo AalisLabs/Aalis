@@ -1,5 +1,5 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
-import { authority, type OperationPolicy, takeInScope } from '@aalis/api-authority';
+import { authority, type OperationPolicy, withinScope } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
@@ -1267,7 +1267,7 @@ async function run(caps: Caps): Promise<void> {
         const top = ranked
           .filter(r => {
             const take = takeFrom(sessionManager, curSessionId, r.metadata.sessionId as string);
-            return take.ok && (wide || takeInScope(actor, take));
+            return take.ok && (wide || withinScope(actor, take));
           })
           .slice(0, requestedTopK);
         if (top.length === 0) {

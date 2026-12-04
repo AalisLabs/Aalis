@@ -8,15 +8,15 @@
  * - `protectedLists` 生成宿主控制面、持久化与自动执行落点、拒读清单三张清单，`withRealRoots` 按真实路径补上链接出去的根，
  *   工具边界与沙箱用同一份；
  * - `sandboxPolicyOf` 按触及生成沙箱策略；
- * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具从调用上下文取得后转交；
+ * - 触及凭据 `ReachCredential` 的类型与品牌符号：凭据只由触及插件构造，工具经触及服务按这次调用签发后转交；
  * - 触及服务 `reach`：按一次工具调用签发凭据，给出场所的主目录（`homeOf`）；
  * - 判人给的一个目录能不能当项目工作区（`checkDir`，结果 `DirCheck`），给场所增删附加目录（`addDir`、`removeDir`）。
  *
- * 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段。由调用方取好再交进来。
- * `checkDir`、`addDir`、`removeDir` 例外：收的是人给的写法。
+ * 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段。纯函数收的由调用方
+ * 取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取。`checkDir`、`addDir`、`removeDir` 例外：收的是人给的写法。
  */
 
-import type { OriginTurn } from '@aalis/api-authority';
+import type { Judgment, OriginTurn, Verdict } from '@aalis/api-authority';
 import { DATA_DIR_NAME, type HostPaths } from '@aalis/api-host-paths';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -238,10 +238,9 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
     platform,
     control: [
       // 数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self（归落点）以外的全部。主配置与 secrets.yaml 常链接到别处
-      // （dotfiles 仓库），另以它们为根各列一条，才能按真实路径补上（withRealRoots）
+      // （dotfiles 仓库），布局里的目录也可能链接到别的磁盘：另以它们为根各列一条，才能按真实路径补上（withRealRoots）
       { path: paths.data, except: [paths.workspace, paths.places, paths.tmp, paths.self].map(path => ({ path })) },
-      { path: paths.config },
-      { path: paths.secrets },
+      ...[paths.config, paths.secrets, paths.state, paths.logs, paths.cache, paths.run].map(path => ({ path })),
       // 守护进程加载的代码：安装集的依赖与构建产物（源码形态下另有各包的），以及安装集以外加载的插件
       { path: `${paths.app}/node_modules` },
       { path: `${paths.app}/dist` },
@@ -305,12 +304,12 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
     ],
     denyRead: [
       // 数据目录下只放行默认工作区、聊天窗口的文件夹、self 三个目录整个、本实例的日志与主配置；本会话临时区由触及按会话
-      // 放回。secrets.yaml 另列一条，理由同宿主控制面
+      // 放回。secrets.yaml 与布局里拒读的目录另各列一条，理由同宿主控制面
       {
         path: paths.data,
         except: [paths.workspace, paths.places, paths.self, paths.logs, paths.config].map(path => ({ path })),
       },
-      { path: paths.secrets },
+      ...[paths.secrets, paths.state, paths.cache, paths.run, paths.tmp].map(path => ({ path })),
       // 同一部署下其他实例的数据目录：部署目录下缺省的 data/ 与别的 profile 的 data-<名>/
       { under: paths.app, rest: `^/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },
       // 凭据
@@ -474,10 +473,11 @@ export function resolveReach(input: ReachInput): Reach {
 }
 
 /**
- * 要判的一个目标：读写的真实路径；写一份编排定义（按 id，不是路径）；执行一条命令（host 为要在沙箱外执行）；要联网的命令
+ * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义）；写一份编排定义（按 id，
+ * 不是路径）；执行一条命令（host 为要在沙箱外执行）；要联网的命令
  */
 export type ReachRequest =
-  | { readonly effect: 'read' | 'write'; readonly path: string }
+  | { readonly effect: 'read' | 'write'; readonly path: string; readonly whole?: true }
   | { readonly effect: 'write'; readonly workflow: string }
   | { readonly effect: 'exec'; readonly host: boolean }
   | { readonly effect: 'network' };
@@ -490,20 +490,28 @@ export type ReachAskReason =
   | { readonly kind: 'boundary'; readonly target: 'read-path' | 'write-path' | 'host-exec' | 'network' }
   | { readonly kind: 'control-plane' | 'deny-read' | 'landing' };
 
-/** 判定：放行；问；拒——没有本地效果，或越界策略为拒（带着本来要问的原因） */
+/**
+ * 判定：放行；问；拒——没有本地效果，按编号够到文件的写法（判不出是哪个路径，不可申请），或越界策略为拒（带着本来要问的原因）
+ */
 export type ReachDecision =
   | { readonly verdict: 'allow' }
   | { readonly verdict: 'ask'; readonly reason: ReachAskReason }
-  | { readonly verdict: 'deny'; readonly rule: 'no-local-effect' }
+  | { readonly verdict: 'deny'; readonly rule: 'no-local-effect' | 'by-id-path' }
   | { readonly verdict: 'deny'; readonly rule: 'boundary-policy'; readonly reason: ReachAskReason };
 
 const ALLOW: ReachDecision = { verdict: 'allow' };
 const WRITE_PATH: ReachAskReason = { kind: 'boundary', target: 'write-path' };
 
+/** macOS 上按卷与文件编号够到文件的两种写法：取不到真实路径，判不出是哪个路径 */
+const BY_ID_ROOTS = ['/.vol', '/.resolve'];
+
 /**
- * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，三样保护也不拦；其余按属性，三样保护
- * 不论在不在围栏内都要问：写宿主控制面，读拒读清单（本会话临时区除外），写拒读清单里的路径与读同样（排在落点与可写的根之前），
- * 写落点
+ * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，三样保护也不拦；其余按属性：
+ * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）读写一律拒；
+ * - 三样保护不论在不在围栏内都要问：写宿主控制面，读拒读清单（本会话临时区除外），写拒读清单里的路径与读同样（排在落点与
+ *   可写的根之前），写落点；
+ * - 整个换掉一个路径（whole）时，它是宿主控制面某条以具体目录或文件为根的规则的根本身或上级的，按宿主控制面问：换掉上级就
+ *   换掉了里面受保护的那一条，不用写它本身。
  */
 export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   if (reach.exec === 'none') return { verdict: 'deny', rule: 'no-local-effect' };
@@ -516,6 +524,8 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
   const listed = (rules: readonly PathRule[], path: string) =>
     rules.some(rule => matchesRule(rule, path, lists.platform));
   const denyRead = (path: string) => !within(reach.sessionTmp, path) && listed(lists.denyRead, path);
+  if ('path' in request && lists.platform === 'darwin' && BY_ID_ROOTS.some(root => within(root, request.path)))
+    return { verdict: 'deny', rule: 'by-id-path' };
   switch (request.effect) {
     case 'read': {
       const { path } = request;
@@ -532,7 +542,11 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
     case 'write':
       if ('path' in request) {
         const { path } = request;
-        if (listed(lists.control, path)) return ask({ kind: 'control-plane' });
+        if (
+          listed(lists.control, path) ||
+          (request.whole && lists.control.some(rule => 'path' in rule && within(path, rule.path)))
+        )
+          return ask({ kind: 'control-plane' });
         if (denyRead(path)) return ask({ kind: 'deny-read' });
         if (listed(lists.landing, path)) return ask({ kind: 'landing' });
         return reach.writable.some(root => within(root, path)) ? ALLOW : ask(WRITE_PATH);
@@ -625,7 +639,7 @@ export const REACH_CREDENTIAL: unique symbol = Symbol.for('@aalis/api-reach/cred
 export type ReachVerdict = { readonly allowed: true } | { readonly allowed: false; readonly message: string };
 
 /**
- * 触及凭据：按一次工具调用签发，只由触及插件构造；工具从调用上下文取得后转交给存储与沙箱。home 按签发时的触及；
+ * 触及凭据：按一次工具调用签发，只由触及插件构造；工具经触及服务签发后转交给存储与沙箱。home 按签发时的触及；
  * exec、require、allows、sandboxPolicy 与 processEnv 每次按会话当时的设置重算，改档立即生效。签发时没有本地效果的凭据
  * 在这次调用里一直没有：主目录与本会话临时区是签发时备的
  */
@@ -635,10 +649,21 @@ export interface ReachCredential {
   readonly exec: 'none' | 'sandbox' | 'host';
   /** 场所的主目录：当前目录没有值时取它，不写输出位置的工具写进它；签发时没有本地效果的不带 */
   readonly home?: string;
-  /** 判一个模型给的目标，要问时经审批服务问；批准过的记作这次调用的一次性目标 */
-  require(request: ReachRequest): Promise<ReachVerdict>;
-  /** 存储兜底：同步判一个真实路径能不能读写，含这次调用批准过的一次性目标 */
-  allows(effect: 'read' | 'write', realPath: string): boolean;
+  /**
+   * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取）。有拒的回第一个拒的话。给了
+   * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为在围栏内（档位读写都限在围栏内，
+   * 读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网与编排定义不算），要问的带 ask（这一项与原因）；
+   * 它准了就放行，要问的路径记作这次调用批过的一次性目标，它不准回它的原因。没给的，有要问的回要 owner 批准、这里没有可用的审批
+   */
+  require(
+    requests: readonly ReachRequest[],
+    approve?: (judgments: readonly Judgment[]) => Promise<Verdict>,
+  ): Promise<ReachVerdict>;
+  /**
+   * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面
+   * 只是范围外读的也认（落进拒读清单等要按别的原因问的不认）
+   */
+  allows(effect: 'read' | 'write', path: string): Promise<boolean>;
   /**
    * 这条命令的沙箱策略，带上这次调用批准过的提权：范围外写并进可写的根（其下的落点照样拒写），按落点批准的只放回那一个
    * 确切路径；只在 exec 为 sandbox 时可取

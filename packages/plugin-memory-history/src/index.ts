@@ -10,7 +10,7 @@
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
  *   - 能取哪些会话的消息按会话管理给的判定逐条判（takeFrom）：被动注入只取在取用范围内的；recent_messages 取对这一轮的人
- *     在范围内的（api-authority 的 takeInScope），够工具普通门槛的人范围外的也取。
+ *     在范围内的（api-authority 的 withinScope），够工具普通门槛的人范围外的也取。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询。
  *
@@ -21,7 +21,7 @@
  */
 
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
-import { authority, type OperationPolicy, takeInScope } from '@aalis/api-authority';
+import { authority, type OperationPolicy, withinScope } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
 import { sessionManager, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
@@ -302,7 +302,7 @@ export default definePlugin({
               level: TOOL_POLICY.level,
               toolGroups: TOOL_GROUPS,
             }) === null;
-          const keep = (take: TakeVerdict) => take.ok && (wide || takeInScope(actor, take));
+          const keep = (take: TakeVerdict) => take.ok && (wide || withinScope(actor, take));
           const records = await queryRecent(callCtx.sessionId, keep, {
             limit: typeof args.limit === 'number' ? args.limit : undefined,
             maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,

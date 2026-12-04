@@ -2,9 +2,10 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AccessTier, ReachRequest } from '../../packages/api-reach/src/index.js';
+import type { Judgment } from '../../packages/api-authority/src/index.js';
+import type { AccessTier, Reach, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { PROJECT, reachOf } from '../fixtures/reach.js';
+import { LISTS, PROJECT, reachOf } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及凭据：签发时定下场所的主目录；命令在哪执行、判定、沙箱策略与子进程环境每次按会话当时的触及（改档立即生效）。签发时
@@ -12,7 +13,12 @@ import { PROJECT, reachOf } from '../fixtures/reach.js';
 // 不起插件。
 // ════════════════════════════════════════════════════════════
 
-const deps = { userHome: '/u', instancePrefix: 'AALIS_', loginEnv: async () => ({ PATH: '/usr/bin' }) };
+const deps = {
+  userHome: '/u',
+  instancePrefix: 'AALIS_',
+  loginEnv: async () => ({ PATH: '/usr/bin' }),
+  canonical: async (path: string) => path,
+};
 
 /** 一张凭据与换档的把手；loginEnv 不给时取环境当场交回 */
 function issue(
@@ -54,14 +60,14 @@ describe('凭据按会话当时的触及', () => {
     expect(credential.sandboxPolicy().network).toBe('off');
   });
 
-  it('存储兜底的判定（allows）同样随中途换档：改到关闭档判不行，改到隔离档只有围栏里的行', () => {
+  it('存储兜底的判定（allows）同样随中途换档：改到关闭档判不行，改到隔离档只有围栏里的行', async () => {
     const { credential, set } = issue('workspace');
-    expect(credential.allows('read', '/u/elsewhere/x')).toBe(true);
+    expect(await credential.allows('read', '/u/elsewhere/x')).toBe(true);
     set('off');
-    expect(credential.allows('read', '/u/code/proj/a.ts')).toBe(false);
+    expect(await credential.allows('read', '/u/code/proj/a.ts')).toBe(false);
     set('isolated');
-    expect(credential.allows('read', '/u/code/proj/a.ts')).toBe(true);
-    expect(credential.allows('read', '/u/elsewhere/x')).toBe(false);
+    expect(await credential.allows('read', '/u/code/proj/a.ts')).toBe(true);
+    expect(await credential.allows('read', '/u/elsewhere/x')).toBe(false);
   });
 
   it('取子进程环境要等的期间会话关掉了本机的读写与执行：等完不交出环境', async () => {
@@ -109,11 +115,11 @@ describe('凭据按会话当时的触及', () => {
     set('workspace');
     expect(credential.exec).toBe('none');
     expect(credential.home).toBeUndefined();
-    expect(await credential.require(READ)).toEqual({
+    expect(await credential.require([READ])).toEqual({
       allowed: false,
       message: '读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果',
     });
-    expect(credential.allows('read', '/u/code/proj/a.ts')).toBe(false);
+    expect(await credential.allows('read', '/u/code/proj/a.ts')).toBe(false);
     expect(() => credential.sandboxPolicy()).toThrow('没有沙箱策略');
     await expect(credential.processEnv('host')).rejects.toThrow('没有本地效果');
     expect(shells, '没有本地效果时不去取 login shell 的环境').toBe(0);
@@ -122,7 +128,7 @@ describe('凭据按会话当时的触及', () => {
 
 describe('回给模型的话按原因写，不带档位名', () => {
   const message = async (tier: AccessTier, request: ReachRequest, input: Parameters<typeof reachOf>[0] = {}) => {
-    const verdict = await issue(tier, input).credential.require(request);
+    const verdict = await issue(tier, input).credential.require([request]);
     return verdict.allowed ? 'allowed' : verdict.message;
   };
 
@@ -151,15 +157,148 @@ describe('回给模型的话按原因写，不带档位名', () => {
   it('没有本地效果：写会话关掉了；签发方给了缘由的写它；一次调用中途关掉的也写会话关掉了', async () => {
     expect(await message('off', READ)).toBe('读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果');
     const detached = issueCredential(() => reachOf({ tier: 'off' }), deps, '这个子会话找不到根会话（父会话链断了）');
-    expect(await detached.require(READ)).toEqual({
+    expect(await detached.require([READ])).toEqual({
       allowed: false,
       message: '读 /u/code/proj/a.ts：这个子会话找不到根会话（父会话链断了），没有本地效果',
     });
     const { credential, set } = issue('workspace');
     set('off');
-    expect(await credential.require(READ)).toEqual({
+    expect(await credential.require([READ])).toEqual({
       allowed: false,
       message: '读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果',
     });
+  });
+});
+
+describe('一次调用要碰的全部目标一起判，交给守卫', () => {
+  /** 记下交给守卫的判定，回 verdict */
+  function guard(verdict: { ok: true } | { ok: false; reason: string } = { ok: true }) {
+    const judged: Judgment[][] = [];
+    return {
+      judged,
+      approve: async (judgments: readonly Judgment[]) => {
+        judged.push([...judgments]);
+        return verdict;
+      },
+    };
+  }
+  const OUT = '/u/elsewhere/x';
+
+  it('放行的与要问的都交：在不在围栏内（只有读写都限在围栏内的档位里、目标又在围栏里才算），要问的带原因；守卫过了就放行', async () => {
+    const g = guard();
+    const isolated = issue('isolated').credential;
+    expect(await isolated.require([READ, { effect: 'read', path: OUT }], g.approve)).toEqual({ allowed: true });
+    expect(
+      await issue('workspace').credential.require([{ effect: 'write', path: '/u/code/proj/a.ts' }], g.approve),
+    ).toEqual({
+      allowed: true,
+    });
+    expect(await isolated.require([{ effect: 'exec', host: false }, { effect: 'network' }], g.approve)).toEqual({
+      allowed: true,
+    });
+    expect(
+      await isolated.require(
+        [
+          { effect: 'write', path: '/u/code/proj/a.ts' },
+          { effect: 'write', path: OUT },
+          { effect: 'exec', host: true },
+        ],
+        g.approve,
+      ),
+    ).toEqual({ allowed: true });
+    // 读限在围栏内、写不限在围栏内的档位（现行档位表里没有，按属性判）：围栏里的读也不算在围栏内
+    const readFenced: Reach = {
+      ...(reachOf({ ...PROJECT, tier: 'isolated' }) as Extract<Reach, { exec: 'sandbox' }>),
+      traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'never' },
+    };
+    expect(await issueCredential(() => readFenced, deps).require([READ], g.approve)).toEqual({ allowed: true });
+    expect(g.judged).toEqual([
+      [
+        { ok: true, inRange: true },
+        { ok: true, inRange: false, ask: `读 ${OUT}：不在这个会话可读的范围里` },
+      ],
+      [{ ok: true, inRange: false }],
+      [
+        { ok: true, inRange: true },
+        { ok: true, inRange: false, ask: '执行要联网的命令：这个会话默认不联网' },
+      ],
+      [
+        { ok: true, inRange: true },
+        { ok: true, inRange: false, ask: `写 ${OUT}：超出了可写范围` },
+        { ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' },
+      ],
+      [{ ok: true, inRange: false }],
+    ]);
+  });
+
+  it('有拒的不交守卫，回第一个拒的话；守卫不准时回它的原因', async () => {
+    const g = guard();
+    const denied = issue('isolated', { onBoundary: 'deny' }).credential;
+    expect(await denied.require([READ, { effect: 'read', path: OUT }], g.approve)).toEqual({
+      allowed: false,
+      message: `读 ${OUT}：不在这个会话可读的范围里，越界策略是直接拒绝`,
+    });
+    expect(g.judged).toEqual([]);
+    const refusing = guard({ ok: false, reason: '<守卫的原因>' });
+    expect(await issue('isolated').credential.require([{ effect: 'read', path: OUT }], refusing.approve)).toEqual({
+      allowed: false,
+      message: '<守卫的原因>',
+    });
+  });
+
+  it('批过的目标存储兜底认：范围外读的批准连它下面也认（下面拒读清单里的照旧不认）；写只认批的那一个；没批的不认', async () => {
+    const { credential } = issue('isolated');
+    expect(await credential.allows('read', OUT)).toBe(false);
+    await credential.require(
+      [
+        { effect: 'read', path: OUT },
+        { effect: 'write', path: `${OUT}/w` },
+      ],
+      guard().approve,
+    );
+    expect(await credential.allows('read', OUT)).toBe(true);
+    expect(await credential.allows('read', `${OUT}/sub/y`)).toBe(true);
+    expect(await credential.allows('read', `${OUT}/.env`)).toBe(false);
+    expect(await credential.allows('write', `${OUT}/w`)).toBe(true);
+    expect(await credential.allows('write', `${OUT}/w/y`)).toBe(false);
+    const writeOnly = issue('isolated').credential;
+    await writeOnly.require([{ effect: 'write', path: '/u/other/w' }], guard().approve);
+    expect(await writeOnly.allows('write', '/u/other/w')).toBe(true);
+    expect(await writeOnly.allows('read', '/u/other/w'), '批过写的不连带读').toBe(false);
+    expect(await credential.allows('read', '/u/other')).toBe(false);
+    const refused = issue('isolated').credential;
+    await refused.require([{ effect: 'read', path: OUT }], guard({ ok: false, reason: '不准' }).approve);
+    expect(await refused.allows('read', OUT)).toBe(false);
+  });
+
+  it('没给守卫的（不经工具的调用方）：要问的照旧回这里没有可用的审批', async () => {
+    expect(await issue('isolated').credential.require([{ effect: 'read', path: OUT }])).toEqual({
+      allowed: false,
+      message: `读 ${OUT}：不在这个会话可读的范围里，要 owner 批准，这里没有可用的审批`,
+    });
+  });
+
+  it('路径先取规整的写法再判，交给守卫的话与批过的目标都按规整的写法；存储兜底给的路径也先规整', async () => {
+    const canonical = async (path: string) => path.replace(/^\/alias/, '/u/code/proj');
+    const credential = issueCredential(() => reachOf({ ...PROJECT, tier: 'isolated' }), { ...deps, canonical });
+    const g = guard();
+    expect(await credential.require([{ effect: 'read', path: '/alias/a.ts' }], g.approve)).toEqual({ allowed: true });
+    expect(g.judged).toEqual([[{ ok: true, inRange: true }]]);
+    expect(await credential.allows('write', '/alias/b.ts')).toBe(true);
+  });
+
+  it('macOS 上按编号够到文件的两种写法（/.vol、/.resolve）判不出是哪个路径：直接拒，不交守卫', async () => {
+    const darwin = issueCredential(
+      () => reachOf({ ...PROJECT, tier: 'workspace', lists: { ...LISTS, platform: 'darwin' } }),
+      deps,
+    );
+    const g = guard();
+    for (const path of ['/.vol/16777220/2', '/.resolve/1/u/code/proj/a.ts'])
+      expect(await darwin.require([{ effect: 'read', path }], g.approve)).toEqual({
+        allowed: false,
+        message: `读 ${path}：这种写法按编号够到文件，判不出是哪个路径，换成真实路径`,
+      });
+    expect(g.judged).toEqual([]);
+    expect(await darwin.allows('read', '/.vol/16777220/2')).toBe(false);
   });
 });

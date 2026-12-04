@@ -115,6 +115,22 @@ describe('审批卡', () => {
     expect(level.getByText(/1 级以上或来源私聊的对方 onebot:30002 能批/)).toBeTruthy();
   });
 
+  it('判定里有要问的：卡上写申请的项；没有的不写这一行', async () => {
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), exec, toolCall('c3', 'web_fetch', { status: 'running', approvalId: 'ap3' })], {
+          approvals: [
+            approval('ap1', { asks: ['读 /u/x：不在这个会话可读的范围里', '写 /u/y：超出了可写范围'] }),
+            approval('ap3', { tool: 'web_fetch', callId: 'c3' }),
+          ],
+        }),
+    });
+    await timeline();
+    const [asked, plain] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
+    expect(asked.getByText('申请的项：读 /u/x：不在这个会话可读的范围里；写 /u/y：超出了可写范围')).toBeTruthy();
+    expect(plain.queryByText(/申请的项/)).toBeNull();
+  });
+
   it('改文件的审批给出路径与 diff；没声明展示的逐字列出全部参数，显示前经过清洗', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>

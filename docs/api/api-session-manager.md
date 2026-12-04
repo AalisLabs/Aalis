@@ -125,7 +125,7 @@ function roomKey(address: RoomAddress): string;
 
 ## 取别的会话的东西
 
-一个会话取另一个会话的东西（历史、媒体）只有一条规则，就是服务上的必填方法 `canTake`；消费方一律调包装函数 `takeFrom`。它给的是判定：判得出来历的，答在不在取用范围内与东西的主人；判不出的拒绝。范围外的不是拒，谁能取由门槛管（取用工具把判定交给权限守卫，见 [api-authority](./api-authority.md) 的 `takeInScope` 与[守卫流程](./api-authority.md#守卫流程-门槛、确认与出卡)）。
+一个会话取另一个会话的东西（历史、媒体）只有一条规则，就是服务上的必填方法 `canTake`；消费方一律调包装函数 `takeFrom`。它给的是判定：判得出来历的，答在不在取用范围内与东西的主人；判不出的拒绝。范围外的不是拒，谁能取由门槛管（取用工具把判定交给权限守卫，见 [api-authority](./api-authority.md) 的 `withinScope` 与[守卫流程](./api-authority.md#守卫流程-门槛、确认与出卡)）。
 
 ```ts
 type TakeVerdict =

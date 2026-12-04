@@ -1,6 +1,6 @@
 import { approvals } from '@aalis/api-approval';
 import type { ExecutionGuardContext, OperationPolicy, Threshold, UserIdentity, Verdict } from '@aalis/api-authority';
-import { authority as authorityService, takeInScope } from '@aalis/api-authority';
+import { authority as authorityService, withinScope } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -12,7 +12,7 @@ import { tools as toolsService } from '@aalis/api-tools';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
-import { isTextError, TextError, type TextRef, textClauses, textLines, textOf } from '@aalis/schema-i18n';
+import { isTextError, TextError, type TextRef, textClauses, textLines, textOf, toSource } from '@aalis/schema-i18n';
 import { AuthorityManager } from './authority-manager.js';
 import { DEFAULT_AUTHORITY, isGrantEntry, isGroupName } from './authority-model.js';
 import { t } from './texts.js';
@@ -107,29 +107,34 @@ async function run(caps: Caps): Promise<void> {
   } while (loaded !== loading);
   caps.provide.use(authorityService, manager);
 
-  // ===== 执行守卫：取用判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
-  // 只判这一轮的授权身份（守卫上下文的 actor）。取别的会话的东西（声明了 scoped 的工具经 approveFor 交来判定）按在不在范围内取门槛
+  // ===== 执行守卫：判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
+  // 只判这一轮的授权身份（守卫上下文的 actor）。声明了 scoped 的工具经 approveFor 交来判定（取别的会话的东西、碰本机），按在不在
+  // 范围内取门槛，判定要问的要 owner 确认
   const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
   /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
   const boundaryOf = ({ sessionId, platform }: ExecutionGuardContext) =>
     caps.reach.present ? caps.reach.use.boundaryOf(sessionId, platform) : undefined;
   const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
     // 判不出来历的拒，不出卡
-    const take = g.take ?? [];
-    for (const judgment of take) if (!judgment.ok) return judgment;
-    const outside = take.flatMap(judgment => (judgment.ok && !takeInScope(g.actor, judgment) ? [judgment] : []));
+    const judgments = g.judgments ?? [];
+    for (const judgment of judgments) if (!judgment.ok) return judgment;
+    const asks = judgments.flatMap(judgment =>
+      judgment.ok && judgment.ask !== undefined ? [toSource(judgment.ask)] : [],
+    );
+    const outside = judgments.flatMap(judgment => (judgment.ok && !withinScope(g.actor, judgment) ? [judgment] : []));
     const capability = `${g.type}:${g.name}`;
     // 生效声明：插件的声明叠上 owner 的覆盖。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。要取的全部在范围内、
     // 声明了范围内门槛的按它
     const policy = manager.policyOf(capability, g.policy);
-    const level = g.take && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
+    const level = g.judgments && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
     const access = manager.access(g.actor, capability, level, g.toolGroups);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
-    // 要 owner 确认：声明了确认、档位不是全权（owner 也受它约束，防注入借权）；没人可问的受信来源（skipConfirm）只在授权身份是
-    // owner 时免
+    // 要 owner 确认：判定要问的一律要（越界或碰受保护的路径是这个会话的档位定的，受信来源也不免）；声明了确认、档位不是全权的
+    // 也要（owner 也受它约束，防注入借权），没人可问的受信来源（skipConfirm）只在授权身份是 owner 时免
     const boundary = boundaryOf(g);
     const confirm =
-      policy.confirm && (boundary === undefined || confirmsIn(boundary.tier)) && !(g.skipConfirm && isOwner(g.actor));
+      asks.length > 0 ||
+      (policy.confirm && (boundary === undefined || confirmsIn(boundary.tier)) && !(g.skipConfirm && isOwner(g.actor)));
     if (!access && !confirm) return { ok: true };
 
     // 指令由人亲手输入，不出卡：门槛不够拒；确认的是发出者本人的意图，由指令服务当面问，问不到（注入的指令）就拒
@@ -174,13 +179,17 @@ async function run(caps: Caps): Promise<void> {
           origin: { actor: g.actor },
           tool: g.name,
           args: g.args ?? {},
-          rule: !confirm
-            ? `${capability} 的门槛是 ${level}`
-            : g.policy.confirm
-              ? `${capability} 声明要确认`
-              : `authorityOverrides 把 ${capability} 设为要确认`,
+          rule:
+            asks.length > 0
+              ? `判定要问：${asks.join('；')}`
+              : !confirm
+                ? `${capability} 的门槛是 ${level}`
+                : g.policy.confirm
+                  ? `${capability} 声明要确认`
+                  : `authorityOverrides 把 ${capability} 设为要确认`,
           approver,
           ...(holderToo && { holder: holderToo }),
+          ...(asks.length > 0 && { asks }),
           reason: g.reason,
           canAnswer: who =>
             manager.meetsLevel(who, approver) || (holderToo !== undefined && sameIdentity(who, holderToo)),

@@ -262,6 +262,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
         {whoCanApprove(approval)}
       </p>
       <p>{tr('approvalReason', { reason: sanitizeForCard(approval.reason) })}</p>
+      {approval.asks && <p>{tr('approvalAsks', { asks: sanitizeForCard(approval.asks.join('；')) })}</p>}
       {command !== undefined && <pre className="approval-command">{command}</pre>}
       {facts.cwd !== undefined && (
         <p className="approval-meta">

@@ -2,11 +2,12 @@
 // 触及凭据：按一次工具调用签发，带品牌符号，冻结
 //
 // 签发时的触及定下场所的主目录；命令在哪执行、判定、存储兜底、沙箱策略与取不取得到子进程环境每次按当时的触及。签发时
-// 没有本地效果的，这次调用里一直没有：主目录与本会话临时区是签发时备的。
+// 没有本地效果的，这次调用里一直没有：主目录与本会话临时区是签发时备的。批过的一次性目标只在此刻要问时补上，不越过此刻的拒。
 // ============================================================
 
 import {
   judgeReach,
+  matchesRule,
   REACH_CREDENTIAL,
   type Reach,
   type ReachAskReason,
@@ -15,6 +16,7 @@ import {
   type ReachRequest,
   sandboxPolicyOf,
 } from '@aalis/api-reach';
+import { toSource } from '@aalis/schema-i18n';
 import { sandboxEnv } from './process-env.js';
 
 interface CredentialDeps {
@@ -24,6 +26,8 @@ interface CredentialDeps {
   instancePrefix: string;
   /** 在场所的主目录下取的 login shell 环境 */
   loginEnv(home: string): Promise<Record<string, string>>;
+  /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它 */
+  canonical(path: string): Promise<string>;
 }
 
 /** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
@@ -35,17 +39,53 @@ export function issueCredential(
   const issued = current();
   const local = issued.exec === 'none' ? undefined : issued;
   const now = local ? current : () => issued;
+  /** 这次调用批过的一次性目标 */
+  const approved: Array<{ readonly effect: 'read' | 'write'; readonly path: string }> = [];
+  const canonicalOf = async (request: ReachRequest): Promise<ReachRequest> =>
+    'path' in request ? { ...request, path: await deps.canonical(request.path) } : request;
   const credential: Omit<ReachCredential, typeof REACH_CREDENTIAL> = {
     get exec() {
       return now().exec;
     },
     ...(local && { home: local.home }),
-    async require(request) {
-      const decision = judgeReach(now(), request);
-      if (decision.verdict === 'allow') return { allowed: true };
-      return { allowed: false, message: explain(decision, request, noLocal) };
+    async require(requests, approve) {
+      const targets = await Promise.all(requests.map(canonicalOf));
+      const reach = now();
+      const judged = targets.map(request => ({ request, decision: judgeReach(reach, request) }));
+      const unmet = judged.flatMap(({ request, decision }) =>
+        decision.verdict === 'allow' ? [] : [{ request, decision }],
+      );
+      const refused = unmet.find(({ decision }) => decision.verdict === 'deny') ?? (approve ? undefined : unmet[0]);
+      if (refused) return { allowed: false, message: explain(refused.decision, refused.request, noLocal) };
+      if (!approve) return { allowed: true };
+      const verdict = await approve(
+        judged.map(({ request, decision }) => ({
+          ok: true,
+          inRange: inFence(reach, request),
+          ...(decision.verdict === 'ask' && { ask: `${subjectOf(request)}：${why(decision.reason)}` }),
+        })),
+      );
+      if (!verdict.ok) return { allowed: false, message: toSource(verdict.reason) };
+      for (const { request, decision } of unmet)
+        if (decision.verdict === 'ask' && 'path' in request)
+          approved.push({ effect: request.effect, path: request.path });
+      return { allowed: true };
     },
-    allows: (effect, realPath) => judgeReach(now(), { effect, path: realPath }).verdict === 'allow',
+    async allows(effect, path) {
+      const real = await deps.canonical(path);
+      const reach = now();
+      const decision = judgeReach(reach, { effect, path: real });
+      if (decision.verdict !== 'ask' || reach.exec === 'none') return decision.verdict === 'allow';
+      const { platform } = reach.lists;
+      return approved.some(
+        target =>
+          target.effect === effect &&
+          (matchesRule({ under: target.path, rest: '^$' }, real, platform) ||
+            (effect === 'read' &&
+              decision.reason.kind === 'boundary' &&
+              matchesRule({ path: target.path }, real, platform))),
+      );
+    },
     sandboxPolicy: () => sandboxPolicyOf(now()),
     async processEnv(mode) {
       // 取环境要等（login shell 可能要好几秒，沙箱里的那一份还要读写文件）：开头与每次等完各看一次此刻有没有本地效果，
@@ -65,6 +105,25 @@ export function issueCredential(
   return Object.freeze(Object.defineProperty(credential, REACH_CREDENTIAL, { value: true })) as ReachCredential;
 }
 
+/**
+ * 在围栏内：档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱。联网与编排定义不算
+ */
+function inFence(reach: Reach, request: ReachRequest): boolean {
+  if (reach.exec !== 'sandbox' || reach.traits.read !== 'fence' || reach.traits.write !== 'fence') return false;
+  const within = (roots: readonly string[], path: string) =>
+    roots.some(root => matchesRule({ path: root }, path, reach.lists.platform));
+  switch (request.effect) {
+    case 'read':
+      return within(reach.readRoots ?? [], request.path);
+    case 'write':
+      return 'path' in request && within(reach.writable, request.path);
+    case 'exec':
+      return !request.host;
+    case 'network':
+      return false;
+  }
+}
+
 /** 回给模型的话：要做什么、为什么不行 */
 function explain(
   decision: Exclude<ReachDecision, { verdict: 'allow' }>,
@@ -73,9 +132,14 @@ function explain(
 ): string {
   const subject = subjectOf(request);
   if (decision.verdict === 'ask') return `${subject}：${why(decision.reason)}，要 owner 批准，这里没有可用的审批`;
-  return decision.rule === 'no-local-effect'
-    ? `${subject}：${noLocal}，没有本地效果`
-    : `${subject}：${why(decision.reason)}，越界策略是直接拒绝`;
+  switch (decision.rule) {
+    case 'no-local-effect':
+      return `${subject}：${noLocal}，没有本地效果`;
+    case 'by-id-path':
+      return `${subject}：这种写法按编号够到文件，判不出是哪个路径，换成真实路径`;
+    case 'boundary-policy':
+      return `${subject}：${why(decision.reason)}，越界策略是直接拒绝`;
+  }
 }
 
 function subjectOf(request: ReachRequest): string {

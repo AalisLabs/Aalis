@@ -684,6 +684,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
       [text.labels.asker, userId === '' ? text.several : `${platform}:${userId}`],
       [text.labels.approver, text.approver],
       [text.labels.reason, card.reason],
+      ...(card.asks ? [[text.labels.asks, card.asks.join('；')] satisfies [string, string]] : []),
       ...cardFacts(
         card.facts,
         card.chain?.map(level => level.title),
@@ -833,6 +834,7 @@ const FACT_LABELS = {
   asker: t('factAsker'),
   approver: t('factApprover'),
   reason: t('factReason'),
+  asks: t('factAsks'),
   subtask: t('factSubtask'),
   command: t('factCommand'),
   cwd: t('factCwd'),

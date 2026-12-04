@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { TurnInput } from '../../packages/api-agent/src/index.js';
 import {
   authority,
+  type Judgment,
   type OriginTurn,
-  type TakeJudgment,
   type UserIdentity,
 } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
@@ -177,7 +177,7 @@ async function setup(sessionScoped: string[] = []) {
 
 /** 在 G1 里亲手发来的一轮的工具调用：approveFor 记下交来的判定，给了 refuse 时按它拒，否则照 toolContext 的 */
 function inG1(who: { platform: string; userId: string }, refuse?: string) {
-  const judged: Array<readonly TakeJudgment[]> = [];
+  const judged: Array<readonly Judgment[]> = [];
   const base = toolContext({
     sessionId: G1,
     platform: who.platform,
@@ -195,13 +195,13 @@ function inG1(who: { platform: string; userId: string }, refuse?: string) {
   return { ctx, judged };
 }
 
-const IN: TakeJudgment = { ok: true, inRange: true };
-const OUT: TakeJudgment = { ok: true, inRange: false };
+const IN: Judgment = { ok: true, inRange: true };
+const OUT: Judgment = { ok: true, inRange: false };
 const PNG_URI = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
 
 /** judgment：交给 approveFor 的判定，没有的是取不了、不交；sessionScoped：本会话层的取用范围设成本会话的会话 */
 const ROWS: Array<
-  [label: string, who: typeof A, target: string, judgment: TakeJudgment[] | undefined, sessionScoped?: string[]]
+  [label: string, who: typeof A, target: string, judgment: Judgment[] | undefined, sessionScoped?: string[]]
 > = [
   ['群成员取同平台别的群的', A, imageOf(G2), [IN]],
   ['群的本会话层设成本会话时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],

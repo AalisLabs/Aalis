@@ -372,6 +372,7 @@ interface Approval {
   approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner
   holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批
   reason: string;             // 调用里写的原因
+  asks?: string[];            // 申请的项：判定要问的各项与原因
   options: Array<'approve' | 'deny'>;
   contentHash: string;        // 应答时原样带回
   expiresAt: number;          // 到期的时刻（毫秒时间戳）

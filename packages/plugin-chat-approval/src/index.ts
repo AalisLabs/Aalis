@@ -97,13 +97,13 @@ function whoCanApprove(approver: Approval['approver'], holder: string | TextRef 
 }
 
 /**
- * 审批消息：工具，谁要的（这一轮的授权身份的账号；几个人的话同在的一轮没有账号），要什么人批，原因，子任务，命令、目录、文件、
+ * 审批消息：工具，谁要的（这一轮的授权身份的账号；几个人的话同在的一轮没有账号），要什么人批，原因，申请的项，子任务，命令、目录、文件、
  * 改动、参数各一行，末行是怎么回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。原因由
  * 模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的
  * 计时器还没到时也写一分钟）
  */
 function requestText(
-  { tool, origin, approver, holder, reason, facts, expiresAt, chain }: Approval,
+  { tool, origin, approver, holder, reason, asks, facts, expiresAt, chain }: Approval,
   now: number,
 ): TextRef {
   const { command, cwd, diff, params } = facts;
@@ -114,6 +114,7 @@ function requestText(
     userId === '' ? t('askerSeveral') : t('asker', { who: oneLine(userId) }),
     whoCanApprove(approver, holder && oneLine(`${holder.platform}:${holder.userId}`)),
     t('reason', { value: oneLine(reason) }),
+    ...(asks ? [t('asks', { value: oneLine(asks.join('；')) })] : []),
     ...(titles.length === 0
       ? []
       : [t('subtask', { chain: titles.reduce((head, tail) => t('chainStep', { head, tail })) })]),

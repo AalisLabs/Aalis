@@ -1,6 +1,6 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExecutionGuardContext, OperationPolicy, TakeJudgment } from '../../packages/api-authority/src/index.js';
+import type { ExecutionGuardContext, Judgment, OperationPolicy } from '../../packages/api-authority/src/index.js';
 import { type CommandPolicy, commands } from '../../packages/api-commands/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -134,7 +134,7 @@ describe('tools：没有守卫时 fail-closed', () => {
 
   it('声明了 scoped 的工具：处理函数之前不判，取用判定按同一口径判（门槛高于默认等级的拒绝，范围内门槛不看），判定里有拒的照它拒，回合里的调用也一样', async () => {
     const registry = makeToolRegistry(silent);
-    const inRange: TakeJudgment[] = [{ ok: true, inRange: true }];
+    const inRange: Judgment[] = [{ ok: true, inRange: true }];
     for (const [name, policy, take] of [
       ['take-open', { level: 0, confirm: false }, inRange],
       ['take-owner', { level: 'owner', inScope: 0, confirm: false }, inRange],

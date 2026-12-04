@@ -732,6 +732,8 @@ export const ApprovalSchema = z.object({
   holder: z.object({ platform: z.string(), userId: z.string() }).optional(),
   /** 调用里写的原因 */
   reason: z.string(),
+  /** 申请的项：判定要问的各项与原因 */
+  asks: z.array(z.string()).optional(),
   options: z.array(z.enum(['approve', 'deny'])),
   /** 应答时原样带回 */
   contentHash: z.string(),

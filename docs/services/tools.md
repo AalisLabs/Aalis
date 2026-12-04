@@ -59,7 +59,7 @@ export interface ToolCallContext {
   turnId?: string;
   callId?: string;
   output?: (text: string) => void;
-  approveFor(take: readonly TakeJudgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
+  approveFor(judgments: readonly Judgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
 }
 
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给执行器的

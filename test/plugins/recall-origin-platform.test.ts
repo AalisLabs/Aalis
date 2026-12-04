@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { TakeJudgment } from '../../packages/api-authority/src/index.js';
+import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
@@ -277,8 +277,8 @@ describe('session-history：按出生平台判', () => {
     /** 读一次目标会话的历史：回结果与交给取用判定的判定 */
     return async (ctx: { sessionId: string; platform: string }, target: string) => {
       const base = toolContext(ctx);
-      const judged: Array<readonly TakeJudgment[]> = [];
-      const approveFor = (take: readonly TakeJudgment[]) => {
+      const judged: Array<readonly Judgment[]> = [];
+      const approveFor = (take: readonly Judgment[]) => {
         judged.push(take);
         return base.approveFor(take);
       };
@@ -288,7 +288,7 @@ describe('session-history：按出生平台判', () => {
     };
   }
 
-  const IN_RANGE: TakeJudgment = { ok: true, inRange: true };
+  const IN_RANGE: Judgment = { ok: true, inRange: true };
 
   it('安全：WebUI 入口往群房间发消息，同平台别的群在取用范围内，WebUI 的会话在范围外、主人是 owner', async () => {
     const read = await setup();

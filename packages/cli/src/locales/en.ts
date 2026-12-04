@@ -57,6 +57,7 @@ export default defineLocale<Source>()({
   factAsker: 'Asked by',
   factApprover: 'Who can approve',
   factReason: 'Reason',
+  factAsks: 'Requested access',
   askerSeveral: 'several people in this turn',
   approverOwner: 'only the owner',
   approverLevel: 'level {level, number} or above',

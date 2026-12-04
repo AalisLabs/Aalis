@@ -1,4 +1,4 @@
-import { takeInScope } from '@aalis/api-authority';
+import { withinScope } from '@aalis/api-authority';
 import { media } from '@aalis/api-media';
 import {
   getPlatformAdapters,
@@ -1132,7 +1132,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
       const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
       const verdicts = sessionIds.map(id => takeFrom(sessionManager, callCtx.sessionId, id));
-      const picked = verdicts.find(v => v.ok && takeInScope(callCtx.actor, v)) ?? verdicts.find(v => v.ok);
+      const picked = verdicts.find(v => v.ok && withinScope(callCtx.actor, v)) ?? verdicts.find(v => v.ok);
       const verdict = picked ? await callCtx.approveFor([picked]) : { ok: false as const, reason: TAKE_UNKNOWN };
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 

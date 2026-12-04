@@ -267,7 +267,7 @@ describe('checkDir', () => {
     apps.push(started.app);
     const webui = (await started.host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     const credential = await started.host.reach.use.forCall(ownerTurn(webui));
-    expect(credential.allows('read', join(dirs.app, 'data', 'workspace', 'a.md'))).toBe(true);
+    expect(await credential.allows('read', join(dirs.app, 'data', 'workspace', 'a.md'))).toBe(true);
   });
 
   it('激活之后才把布局里的目录挪到外面、原处换成链接：新位置与装着它的上级同样拒', async () => {
@@ -397,7 +397,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     expect(codeOf(await svc.addDir(sm.placeOf(webui), short))).toBe('dirProtected');
     const credential = await svc.forCall(ownerTurn(webui));
-    expect(await credential.require({ effect: 'write', path: join(short, 'secrets.yaml') })).toMatchObject({
+    expect(await credential.require([{ effect: 'write', path: join(short, 'secrets.yaml') }])).toMatchObject({
       allowed: false,
       message: expect.stringContaining('本应用自己的配置'),
     });
@@ -442,7 +442,7 @@ describe.runIf(process.platform === 'darwin')('macOS 上的写法：不分大小
     apps.push(started.app);
     const webui = (await started.host.sessionManager.use.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
     const credential = await started.host.reach.use.forCall(ownerTurn(webui));
-    expect(credential.allows('read', join(dirs.data, 'workspace', 'a.md'))).toBe(true);
+    expect(await credential.allows('read', join(dirs.data, 'workspace', 'a.md'))).toBe(true);
   });
 
   it('用户主目录是数据卷的写法（HOME 这样给）：~ 与短写法的主目录照样太宽，~/.ssh 下照样受保护', async () => {
