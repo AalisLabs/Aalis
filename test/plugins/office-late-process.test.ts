@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { type ExecResult, processService } from '../../packages/api-process/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { type LocalStat, storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
@@ -30,9 +32,12 @@ describe('office：process 晚于本插件上线', () => {
       },
       registerGroup: () => () => {},
     } as never);
-    host.provide.use(storage, {
-      resolveLocalPath: async (uri: string) => `/zz-host/${uri.replace(':/', '/')}`,
-    } as never);
+    const deps = localDeps('/w', {
+      stat: async (path: string) => ({ path, isDirectory: false }) as LocalStat,
+      mkdir: async (path: string) => path,
+    });
+    host.provide.use(reach, deps.reach);
+    host.provide.use(storage, deps.storage as never);
     await registerNetwork(app);
     await app.plugins.register(office, {});
     if (!convert) throw new Error('pdf_convert 没有登记');
@@ -44,7 +49,7 @@ describe('office：process 晚于本插件上线', () => {
         return { code: 0, signal: null, stdout: '', stderr: '' } satisfies ExecResult;
       },
     } as never);
-    await convert.handler({ inputPath: 'workspace:/a.docx' }, toolContext({ sessionId: 's' }));
+    await convert.handler({ inputPath: 'a.docx' }, toolContext({ sessionId: 's' }));
     expect(commands).toEqual(['soffice']);
   });
 });

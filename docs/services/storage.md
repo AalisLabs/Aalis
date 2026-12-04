@@ -223,7 +223,7 @@ export default definePlugin({
 
 ### 5.3 错误边界
 
-root 名不认识时抛「未知存储根」并附已注册根列表；根的权限位不允许这次操作（如只读根上的写）时抛「存储根 X 不允许该操作 (writable)」一类的错误（参考实现）。业务层上的 `resolveLocalPath` / `readFileRange` / `watch` 恒存在，提供者不支持时由调用本身抛错，需用 try/catch 处理；只有经 `services.use.get(storage)` 直接持有提供者原始实例时，才需要判断方法是否存在。`own` 收到越出私有目录的路径、宿主机绝对路径或存储地址时同样抛错。消费者应捕获这些错误并转成对 LLM/用户友好的提示。
+root 名不认识时抛「未知存储根」并附已注册根列表；根的权限位不允许这次操作（如只读根上的写）时抛「存储根 X 不允许该操作 (writable)」一类的错误（参考实现）。业务层上的 `resolveLocalPath` / `readFileRange` / `watch` / `local` 恒存在，提供者不支持时由调用本身抛错，需用 try/catch 处理；只有经 `services.use.get(storage)` 直接持有提供者原始实例时，才需要判断方法是否存在。`own` 收到越出私有目录的路径、宿主机绝对路径或存储地址时同样抛错。消费者应捕获这些错误并转成对 LLM/用户友好的提示。
 
 ---
 

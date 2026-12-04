@@ -16,7 +16,8 @@ export default definePlugin({
   subsystem: 'tools',
   uses: {
     tools,
-    storage,
+    reach,                                       // 保存、读本机图片与 pdf_convert 交判定
+    storage,                                     // 本机文件视图
     network,                                     // 取图片网址
     processService: optional(processService),
     paths: optional(hostPaths),                  // Word 文档的默认作者
@@ -34,7 +35,6 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `outputDir` | string | `'workspace:/'` | 输出目录：文档保存目录（storage URI，如 workspace:/ 或 data:/docs）。不是 storage URI 时插件拒绝激活。 |
 | `docx` | object | — | Word 文档 |
 | `docx.enabled` | boolean | `true` | 启用 Word 工具 |
 | `xlsx` | object | — | Excel 工作簿 |
@@ -48,28 +48,28 @@ export default definePlugin({
 
 四类全部启用时共注册 38 个工具（Word 11、Excel 10、PowerPoint 12、PDF 5），均归入 `office` 工具组。
 
-Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片经 [network 服务](../services/network.md)当不可信网址取（按网络出口的出口策略判目标，走本插件实例的出口），限时 15 秒下载、最大 20 MiB，超出与目标被拒时工具返回失败；回合中止时下载随之停下。图片按文件内容认格式（[util-file-signature](../utils/README.md)），不看扩展名与 Content-Type：Word 收 PNG、JPEG、GIF、BMP，PowerPoint 收 PNG、JPEG、GIF，别的格式（如 WebP、SVG、AVIF）与不是图片的内容报错，不产出打不开的文档。插图来源与 `pdf_convert` 的路径按文件工具的同一判定求值：存储地址原样，相对路径落在输出目录下，宿主机绝对路径（含 `C:/`）报错。
+Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片经 [network 服务](../services/network.md)当不可信网址取（按网络出口的出口策略判目标，走本插件实例的出口），限时 15 秒下载、最大 20 MiB，超出与目标被拒时工具返回失败；回合中止时下载随之停下。图片按文件内容认格式（[util-file-signature](../utils/README.md)），不看扩展名与 Content-Type：Word 收 PNG、JPEG、GIF、BMP，PowerPoint 收 PNG、JPEG、GIF，别的格式（如 WebP、SVG、AVIF）与不是图片的内容报错，不产出打不开的文档。插图的本机来源、保存的文件名与 `pdf_convert` 的路径与文件工具同一做法：绝对路径，或相对会话当前目录的路径（新建文档时给的文件名在保存时才接当前目录）；读图按读、保存按写、`pdf_convert` 读输入与写输出目录一起交 [触及](plugin-reach.md) 的判定，过了经存储的本机文件视图读写（保存进检查点），结果里的路径是真实路径。这几个工具声明 `scoped`，门槛是 owner、在围栏内时 0 级。判定没过的保存抛出原因，文档会话留着。
 
 ### Word (docx)
 
-创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到输出目录。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
+创建文档，添加标题、段落、列表、表格、图片、分页符、目录，设置页眉页脚与全局默认样式，保存到本机。没给作者时，文档属性的作者写应用的显示名（host-paths 的 `displayName`，宿主不提供时是 `Aalis`）。转 PDF 使用 PDF 类的 `pdf_convert`。
 
 ### Excel (xlsx)
 
-创建工作簿，添加工作表，批量写入单元格，合并单元格，设置公式、样式、数据验证、条件格式，保存到输出目录。`excel_add_chart` 不会实际嵌入图表（ExcelJS 不支持），只返回失败提示，并建议改用 `ppt_add_chart`。
+创建工作簿，添加工作表，批量写入单元格，合并单元格，设置公式、样式、数据验证、条件格式，保存到本机。`excel_add_chart` 不会实际嵌入图表（ExcelJS 不支持），只返回失败提示，并建议改用 `ppt_add_chart`。
 
 逐格处理区域的 `excel_merge_cells`、`excel_set_style`、`excel_set_validation`，区域写成 `A1:D4`（单个格写 `B2`，列字母不分大小写，可带绝对引用的 `$`；两角写反的 `D4:A1` 是同一块区域，多于一个冒号的报错），行列须在 Excel 的上限内（1048576 行、16384 列即 `XFD`），一次最多 100000 格，超出时报错、不改工作簿：设样式、设数据验证的大区域分批处理，合并要一整块合成，超出就合不了。
 
 ### PowerPoint (pptx)
 
-创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内），定义自定义母版，保存到输出目录。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
+创建演示文稿（比例可选 16:9、4:3、宽屏；可选 clean、dark、corporate、minimal、nature、warm 六套预设模板，使用模板时自动注册 title、content、section、end 四个母版，`ppt_list_templates` 列出可用模板），添加幻灯片、文本框、图片、形状、图表、表格（坐标以英寸为单位，自动钳制到幻灯片范围内），定义自定义母版，保存到本机。`ppt_set_transition` 与 `ppt_set_animation` 不会实际设置切换效果或动画，只返回失败提示。
 
 ### PDF
 
 两条路径：
 
 - `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 用 pdf-lib 直接生成简单文本 PDF，标准字体只支持 ASCII/Latin 字符。
-- `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务、存储支持本地路径解析（`resolveLocalPath`），并且系统装有 LibreOffice；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，不另设超时，中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
+- `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice；交给 LibreOffice 的是本机文件视图给的真实路径，输出目录不在时先建出来，转出的 PDF 不进检查点（命令的改动不能回滚）；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，不另设超时，中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
 
 ## 共享 docId
 
@@ -77,4 +77,4 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片经 [netw
 
 ## 配置校验
 
-`outputDir` 的显式无效类型和非法 storage URI 会在注册工具前报错；空字符串仍使用默认 `workspace:/`。各文档类型的 `enabled` 显式无效时同样报错。
+各文档类型的 `enabled` 显式无效时在注册工具前报错。

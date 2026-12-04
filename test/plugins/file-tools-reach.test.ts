@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { PromptContribution } from '../../packages/api-agent/src/index.js';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
@@ -26,7 +28,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 文件工具、cd、cwd 与 exec 用本机的真实路径：相对路径接在会话的当前目录后（没有时是场所的主目录），一次调用要碰的全部目标
 // 一起交判定（移动的两端一张卡），过了经存储的本机文件视图读写，回的是真实路径。cd 按读那个目录判、写会话的当前目录，exec 在
-// 当前目录里跑。聊天窗口的文件夹第一次要用时才建。触及插件经提示词给模型档位、主目录、附加目录与当前目录。
+// 当前目录里跑。下载同样按写判、存到真实路径。聊天窗口的文件夹第一次要用时才建。触及插件经提示词给模型档位、主目录、附加目录与当前目录。
 // 起真的触及插件、本地存储、本地进程与会话管理，数据目录、安装集与操作系统用户的主目录都在一个临时目录里；工具的处理函数直接调，
 // 取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
@@ -66,7 +68,8 @@ async function start() {
     },
     registerGroup: () => () => {},
   } as never);
-  await registerNetwork(app);
+  // 下载的用例连本机的测试服务器
+  await registerNetwork(app, { policy: { blockPrivate: false } });
   await app.plugin(toolSystemPlugin, {});
   await pluginsSettled(app);
   const bound = app.bind({ provide, sessionSettings, contributions });
@@ -315,6 +318,43 @@ describe('cd、cwd 与 exec', () => {
     await tier('isolated');
     expect(await call('cd', { target: outside })).toHaveProperty('error');
     expect(asks().at(-1)).toEqual([`读 ${outside}：不在这个会话可读的范围里`]);
+  });
+});
+
+describe('下载', () => {
+  let server: Server;
+  let base: string;
+  let requested = 0;
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      requested++;
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end('zz-body');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+
+  it('存到相对当前目录的路径，按写判、回真实路径；工作区档存到围栏外要问，没批不写、也不下；关闭档拒', async () => {
+    const { project, outside, call, asks, tier } = await start();
+    requested = 0;
+    expect(await call('http_download', { url: `${base}/f`, savePath: 'dl/a.bin' })).toMatchObject({
+      path: join(project, 'dl', 'a.bin'),
+      size: 7,
+    });
+    expect(readFileSync(join(project, 'dl', 'a.bin'), 'utf-8')).toBe('zz-body');
+    expect(await call('http_download', { url: `${base}/f`, savePath: join(outside, 'b.bin') })).toMatchObject({
+      error: expect.stringContaining('没批'),
+    });
+    expect(asks().at(-1)).toHaveLength(1);
+    expect(existsSync(join(outside, 'b.bin'))).toBe(false);
+    expect(requested, '判定没过就不下').toBe(1);
+    await tier('off');
+    expect(await call('http_download', { url: `${base}/f`, savePath: 'dl/c.bin' })).toHaveProperty('error');
+    expect(existsSync(join(project, 'dl', 'c.bin'))).toBe(false);
   });
 });
 

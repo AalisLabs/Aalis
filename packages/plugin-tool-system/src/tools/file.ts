@@ -7,9 +7,9 @@
 
 import { basename, relative, sep } from 'node:path';
 import type { LocalFiles } from '@aalis/api-storage';
-import { isStorageNotFound } from '@aalis/api-storage';
+import { isStorageNotFound, localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
-import { type LocalDeps, localCall } from './local.js';
+import type { LocalDeps } from './local.js';
 
 interface FileConfig extends LocalDeps {
   maxReadSize: number;
@@ -569,7 +569,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'read', path }]);
         const info = await files.stat(path);
         if (info.isDirectory) return JSON.stringify({ error: '路径是一个目录，请使用 file_list' });
@@ -660,7 +660,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           return JSON.stringify({ error: `内容过大，超过限制 ${config.maxWriteSize} 字节` });
         }
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'write', path }]);
         return await withFileLock([path], async () => {
           const written = await files.writeFile(path, content);
@@ -697,8 +697,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const from = local.at(args.from as string);
-        const to = local.at(args.to as string);
+        const from = local.credential.at(args.from as string);
+        const to = local.credential.at(args.to as string);
         // 两端一起判，一张卡：移走源与落下目标都是整个换掉那个路径
         const files = await local.open([
           { effect: 'write', path: from, whole: true },
@@ -735,7 +735,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'write', path }]);
         return JSON.stringify({ path: await files.mkdir(path), message: '目录已创建' });
       } catch (err) {
@@ -774,7 +774,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const newText = args.newText as string;
         if (!oldText) return JSON.stringify({ error: 'oldText 不能为空' });
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([
           { effect: 'read', path },
           { effect: 'write', path },
@@ -843,7 +843,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([
           { effect: 'read', path },
           { effect: 'write', path },
@@ -897,7 +897,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'write', path, whole: true }]);
         return await withFileLock([path], async () => {
           return JSON.stringify({ path: await files.delete(path), message: '删除成功' });
@@ -937,7 +937,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string | undefined);
+        const path = local.credential.at(args.path as string | undefined);
         const files = await local.open([{ effect: 'read', path }]);
         // 结果里的目录与各项一样是真实路径
         const dir = (await files.stat(path)).path;
@@ -1002,7 +1002,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'read', path }]);
         const info = await files.stat(path);
         return JSON.stringify({
@@ -1076,7 +1076,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string);
+        const path = local.credential.at(args.path as string);
         const files = await local.open([{ effect: 'read', path }]);
         const info = await files.stat(path);
         const pattern = args.pattern as string;
@@ -1257,7 +1257,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const path = local.at(args.path as string | undefined);
+        const path = local.credential.at(args.path as string | undefined);
         const files = await local.open([{ effect: 'read', path }]);
         // 以真实目录为根：列出来的各项是真实路径，相对路径要按同一种写法算
         const root = (await files.stat(path)).path;

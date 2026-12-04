@@ -1,7 +1,7 @@
 // ----- 存储服务接口 -----
 
 import type { Readable } from 'node:stream';
-import type { ReachCredential } from '@aalis/api-reach';
+import type { ReachCredential, ReachRequest, ReachService } from '@aalis/api-reach';
 import type { TextRef } from '@aalis/schema-i18n';
 
 export type StorageRootKind = 'workspace' | 'data' | 'tmp' | 'pluginData' | 'logs' | string;
@@ -441,7 +441,8 @@ export async function readTailLines(
 // ----- 服务描述符 -----
 
 /** 业务层恒定义的几个可选方法：选中的那一家不支持时由调用本身抛错，调用方无需判存在 */
-type StorageMethods = StorageService & Required<Pick<StorageService, 'resolveLocalPath' | 'readFileRange' | 'watch'>>;
+type StorageMethods = StorageService &
+  Required<Pick<StorageService, 'resolveLocalPath' | 'readFileRange' | 'watch' | 'local'>>;
 
 /**
  * 本插件在某个根下的目录上的存储视图：私有目录 {@link BoundStorage.own} 与内容目录 {@link BoundStorage.content}。目录名是
@@ -512,15 +513,18 @@ function pluginDir(methods: StorageMethods, root: string, dir: string): PluginDi
 
 export const storage = defineService<StorageService, BoundStorage>('storage', port => {
   const provider = port.provider;
-  const supported = <K extends 'resolveLocalPath' | 'readFileRange' | 'watch'>(name: K): StorageMethods[K] => {
+  const supported = <K extends 'resolveLocalPath' | 'readFileRange' | 'watch' | 'local'>(
+    name: K,
+  ): StorageMethods[K] => {
     const method = provider[name];
     if (typeof method !== 'function') throw new Error(`存储提供者不支持 ${name}`);
     return method as StorageMethods[K];
   };
-  const extra: Pick<StorageMethods, 'resolveLocalPath' | 'readFileRange' | 'watch'> = {
+  const extra: Pick<StorageMethods, 'resolveLocalPath' | 'readFileRange' | 'watch' | 'local'> = {
     resolveLocalPath: (uri, access) => supported('resolveLocalPath')(uri, access),
     readFileRange: (uri, start, end) => supported('readFileRange')(uri, start, end),
     watch: (uri, listener) => supported('watch')(uri, listener),
+    local: credential => supported('local')(credential),
   };
   const methods: StorageMethods = Object.assign(Object.create(provider) as StorageMethods, extra);
   const dir = pluginDirName(parseInstanceId(port.id).moduleName);
@@ -529,3 +533,29 @@ export const storage = defineService<StorageService, BoundStorage>('storage', po
     content: pluginDir(methods, 'self', dir),
   });
 });
+
+/** 碰本机的一次工具调用（{@link localCall}）：模型给的路径经凭据的 at 取绝对路径 */
+export interface LocalCall {
+  readonly credential: ReachCredential;
+  /** 这次调用要碰的全部目标一起交判定，过了开本机文件视图；不许时抛错，消息是回给模型的话 */
+  open(requests: readonly ReachRequest[]): Promise<LocalFiles>;
+}
+
+/**
+ * 碰本机的工具的一次调用：触及按这次调用签发凭据，要碰的全部目标一起交判定（给了 approveFor 的经它出卡），过了经存储开
+ * 本机文件视图。call 是工具的调用上下文；不在工具调用里的（回复里的媒体标记）不给 approveFor，要问的一律不许
+ */
+export async function localCall(
+  deps: { readonly reach: Pick<ReachService, 'forCall'>; readonly storage: Pick<BoundStorage, 'local'> },
+  call: Parameters<ReachService['forCall']>[0] & { readonly approveFor?: Parameters<ReachCredential['require']>[1] },
+): Promise<LocalCall> {
+  const credential = await deps.reach.forCall(call);
+  return {
+    credential,
+    async open(requests) {
+      const verdict = await credential.require(requests, call.approveFor);
+      if (!verdict.allowed) throw new Error(verdict.message);
+      return deps.storage.local(credential);
+    },
+  };
+}

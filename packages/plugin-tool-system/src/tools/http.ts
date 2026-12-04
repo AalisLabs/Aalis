@@ -3,21 +3,18 @@
  *
  * 提供：
  * - http_request: 发送 HTTP 请求（GET/POST/PUT/DELETE 等）
- * - http_download: 下载文件到 storage 受控路径
+ * - http_download: 下载文件存到本机（经触及判定）
  */
 
 import type { Network } from '@aalis/api-network';
-import type { StorageService } from '@aalis/api-storage';
-import { parseUriRoot, resolveAgainstCwd } from '@aalis/api-storage';
+import { localCall } from '@aalis/api-storage';
 import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
-import type { ServiceSelection } from '@aalis/core';
 import { decodeUtf8Text } from '@aalis/util-file-signature';
+import type { LocalDeps } from './local.js';
 
-interface HttpConfig {
+interface HttpConfig extends LocalDeps {
   defaultTimeout: number;
   maxResponseSize: number;
-  /** storage 的选择层，调用时现查：http_download 写到当时选中的那一家，不在时回错 */
-  storage: Pick<ServiceSelection<StorageService>, 'present' | 'use'>;
   /** 两个工具取的网址来自模型或用户：经网络服务当不可信网址取 */
   network: Pick<Network, 'fetchUntrusted'>;
 }
@@ -203,7 +200,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
       type: 'function',
       function: {
         name: 'http_download',
-        description: '从 URL 下载文件到受 storage 服务保护的路径。',
+        description: '从 URL 下载文件存到本机。保存路径用绝对路径，或相对当前目录的路径。',
         parameters: {
           type: 'object',
           properties: {
@@ -213,8 +210,7 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
             },
             savePath: {
               type: 'string',
-              description:
-                '保存路径。支持 storage URI（如 workspace:/downloads/a.txt、tmp:/a.txt）；相对路径会保存到 workspace:/ 下；禁止宿主机绝对路径。',
+              description: '保存路径：绝对路径，或相对当前目录的路径',
             },
           },
           required: ['url', 'savePath'],
@@ -222,21 +218,18 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         },
       },
     },
-    // 写操作：只限 owner + 每次确认 + storage:write 权限，
-    // 防被注入的 LLM 静默/越权地把任意内容写进 storage（如覆写 data:/users.json）。
+    // 存的是网上来的内容：只限 owner、每次确认；存到哪按写交判定
     policy: { level: 'owner', confirm: true },
+    scoped: true,
     // 大文件下载可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号
     background: {},
     handler: async (args, callCtx) => {
       const url = args.url as string;
-      const savePath = args.savePath as string;
-
-      if (!config.storage.present) {
-        return JSON.stringify({ error: 'HTTP 下载需要 storage 服务' });
-      }
-      const storage = config.storage.use;
-
       try {
+        // 先判存到哪，过了才下
+        const local = await localCall(config, callCtx);
+        const path = local.credential.at(args.savePath as string);
+        const files = await local.open([{ effect: 'write', path }]);
         const response = await config.network.fetchUntrusted(url, { signal: callCtx.signal });
 
         // 不下的响应体一律取消，不占着连接
@@ -258,18 +251,8 @@ export function registerHttpTools(tools: BoundTools, config: HttpConfig): void {
         // 流式读取并设上限：无 Content-Length 时也不会全量缓冲耗尽内存（超限即中止抛错）
         const buffer = await readBodyCapped(response, config.maxResponseSize);
 
-        if (typeof savePath !== 'string' || !savePath.trim()) throw new Error('保存路径不能为空');
-        const storageUri = resolveAgainstCwd(savePath, 'workspace:/');
-        // 下载只准落 agent 工作区（workspace、tmp），禁止写入 data:/pluginData:/logs 等其他根
-        // （防被提示注入诱导 http_download 覆盖凭据/配置文件）。
-        const root = parseUriRoot(storageUri);
-        if (root !== 'workspace' && root !== 'tmp') {
-          throw new Error(`http_download 仅允许写入 workspace:/ 或 tmp:/，不允许 ${root}:/`);
-        }
-        await storage.writeFile(storageUri, buffer);
-
         return JSON.stringify({
-          path: storageUri,
+          path: await files.writeFile(path, buffer),
           size: buffer.length,
           contentType: response.headers.get('content-type') || 'unknown',
           message: '下载完成',

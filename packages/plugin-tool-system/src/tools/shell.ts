@@ -7,9 +7,10 @@
  */
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
+import { localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
-import { type LocalDeps, localCall } from './local.js';
+import type { LocalDeps } from './local.js';
 
 interface ShellConfig extends LocalDeps {
   logger: Logger;
@@ -87,8 +88,8 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
       // 自行累加 `stdout += chunk` 没有上限——「超限只停累积不杀进程」语义下会无界增长 → OOM。
       try {
         const local = await localCall(config, callCtx);
-        if (local.cwd === undefined) throw new Error('这个会话没有本地效果，不能执行命令');
-        const cwd = local.at(typeof args.cwd === 'string' ? args.cwd : undefined);
+        if (local.credential.cwd === undefined) throw new Error('这个会话没有本地效果，不能执行命令');
+        const cwd = local.credential.at(typeof args.cwd === 'string' ? args.cwd : undefined);
         logger.debug(`exec: ${command} (cwd: ${cwd})`);
         // exec 不传 env，继承守护进程的完整环境（含代理与密钥类变量）——owner 工具的既定取舍。
         // 需要环境隔离的执行走 code-sandbox-os（env -i 真清）。

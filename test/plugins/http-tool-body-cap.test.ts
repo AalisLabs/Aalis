@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerHttpTools } from '../../packages/plugin-tool-system/src/tools/http.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { fixedRef } from '../fixtures/service-ref.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -34,7 +34,7 @@ const network = {
 };
 
 describe('http 工具：响应体流式限额', () => {
-  const writeFile = vi.fn(async () => undefined);
+  const writeFile = vi.fn(async (path: string) => path);
   const handlers: Record<string, Omit<RegisteredTool, 'pluginName'>['handler']> = {};
   registerHttpTools(
     stubBoundTools({
@@ -42,7 +42,7 @@ describe('http 工具：响应体流式限额', () => {
         handlers[t.definition.function.name] = t.handler;
       },
     }),
-    { defaultTimeout: 30000, maxResponseSize: MAX, storage: fixedRef({ writeFile } as never), network },
+    { defaultTimeout: 30000, maxResponseSize: MAX, ...localDeps('/w', { writeFile }), network },
   );
 
   beforeEach(() => {

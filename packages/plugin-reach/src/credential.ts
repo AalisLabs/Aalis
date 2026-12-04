@@ -5,6 +5,7 @@
 // 没有本地效果的，这次调用里一直没有：主目录与本会话临时区是签发时备的。批过的一次性目标只在此刻要问时补上，不越过此刻的拒。
 // ============================================================
 
+import { resolve, sep } from 'node:path';
 import {
   judgeReach,
   matchesRule,
@@ -28,6 +29,8 @@ interface CredentialDeps {
   loginEnv(home: string): Promise<Record<string, string>>;
   /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它 */
   canonical(path: string): Promise<string>;
+  /** 会话记着的当前目录：凭据的 cwd 取它，没有时取主目录 */
+  currentDir?: string;
 }
 
 /** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
@@ -39,6 +42,7 @@ export function issueCredential(
   const issued = current();
   const local = issued.exec === 'none' ? undefined : issued;
   const now = local ? current : () => issued;
+  const cwd = local && (deps.currentDir ?? local.home);
   /** 这次调用批过的一次性目标 */
   const approved: Array<{ readonly effect: 'read' | 'write'; readonly path: string }> = [];
   const canonicalOf = async (request: ReachRequest): Promise<ReachRequest> =>
@@ -47,7 +51,9 @@ export function issueCredential(
     get exec() {
       return now().exec;
     },
-    ...(local && { home: local.home }),
+    ...(local && { home: local.home, cwd }),
+    // 没有本地效果时接在根上：判定一律拒，路径只写进回话
+    at: input => resolve(cwd ?? sep, input || '.'),
     async require(requests, approve) {
       const targets = await Promise.all(requests.map(canonicalOf));
       const reach = now();

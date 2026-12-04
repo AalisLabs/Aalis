@@ -1,10 +1,11 @@
+import { basename, dirname, join, parse } from 'node:path';
 import type { ProcessService } from '@aalis/api-process';
-import { resolveAgainstCwd, type StorageService } from '@aalis/api-storage';
+import { localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { PageSizes, PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import type { DocSessionManager } from '../session.js';
-import { joinUri } from '../utils.js';
+import { type OfficeLocal, saveLocal } from '../utils.js';
 
 // pdf-lib 仅支持 ASCII 标准字体，中文等需要嵌入字体。
 // 这里提供基础 PDF 生成，复杂排版建议先生成 docx/pptx/xlsx 后通过 pdf_convert 转换。
@@ -21,19 +22,10 @@ interface PdfState {
 export function registerPdfTools(
   tools: BoundTools,
   sessions: DocSessionManager,
-  storage: StorageService,
-  outputUri: string,
+  local: OfficeLocal,
   /** process 服务的选择层，调用时现查 */
   proc: Pick<ServiceSelection<ProcessService>, 'present' | 'use'>,
 ) {
-  function parentUri(uri: string): string {
-    const i = uri.lastIndexOf('/');
-    return i > 0 ? uri.slice(0, i) : uri;
-  }
-  function baseName(uri: string): string {
-    const i = uri.lastIndexOf('/');
-    return i >= 0 ? uri.slice(i + 1) : uri;
-  }
   // 辅助：获取或新建页面
   function ensurePage(state: PdfState): ReturnType<PDFDocument['addPage']> {
     const pages = state.pdfDoc.getPages();
@@ -55,7 +47,10 @@ export function registerPdfTools(
         parameters: {
           type: 'object',
           properties: {
-            filename: { type: 'string', description: '文件名（如 report.pdf）' },
+            filename: {
+              type: 'string',
+              description: '保存到哪：文件名或相对当前目录的路径（如 report.pdf），或绝对路径',
+            },
             title: { type: 'string', description: '文档标题（元数据）' },
             author: { type: 'string', description: '作者' },
             pageSize: { type: 'string', enum: ['A4', 'Letter', 'Legal'], description: '页面大小，默认 A4' },
@@ -200,19 +195,19 @@ export function registerPdfTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    async handler(args) {
+    scoped: true,
+    async handler(args, callCtx) {
       const session = sessions.require(String(args.docId));
       const state = session.doc as PdfState;
-      const fileUri = joinUri(outputUri, session.filename);
       const pdfBytes = await state.pdfDoc.save();
-      await storage.writeFile(fileUri, Buffer.from(pdfBytes));
+      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(pdfBytes));
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,
-        path: fileUri,
+        path,
         pages: state.pdfDoc.getPageCount(),
         size: pdfBytes.length,
-        message: `PDF 已保存: ${fileUri}`,
+        message: `PDF 已保存: ${path}`,
       });
     },
   });
@@ -227,8 +222,11 @@ export function registerPdfTools(
         parameters: {
           type: 'object',
           properties: {
-            inputPath: { type: 'string', description: '输入文件：存储地址，或相对输出目录的路径' },
-            outputDir: { type: 'string', description: '输出目录（存储地址或相对路径），默认与输入文件同目录' },
+            inputPath: { type: 'string', description: '输入文件：绝对路径，或相对当前目录的路径' },
+            outputDir: {
+              type: 'string',
+              description: '输出目录：绝对路径，或相对当前目录的路径；默认与输入文件同目录',
+            },
           },
           required: ['inputPath'],
         },
@@ -237,21 +235,19 @@ export function registerPdfTools(
     // 转换大文档可能很久：等多久由执行器的让出时限管，停只认执行器给这次调用的中止信号。失败一律抛出，执行器转成 error
     background: {},
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     async handler(args, ctx) {
-      // 与文件工具同一判定：存储地址原样，相对路径落在输出目录下，宿主机绝对路径拒绝
-      const inputUri = resolveAgainstCwd(String(args.inputPath), outputUri);
-      const outUri = args.outputDir ? resolveAgainstCwd(String(args.outputDir), outputUri) : parentUri(inputUri);
-      const resolveLocal = storage.resolveLocalPath?.bind(storage);
-      if (!resolveLocal) throw new Error('PDF 转换需要存储提供本地路径能力（resolveLocalPath）。');
       if (!proc.present) throw new Error('PDF 转换需要 process 服务，请启用 @aalis/plugin-process-local。');
-      let inputLocal: string;
-      let outDirLocal: string;
-      try {
-        inputLocal = await resolveLocal(inputUri, 'read');
-        outDirLocal = await resolveLocal(outUri, 'write');
-      } catch (e) {
-        throw new Error(`无法解析本地路径: ${(e as Error).message}`);
-      }
+      // 读输入、写输出目录一起交判定；交给进程的是真实路径，输出目录不在时建出来
+      const call = await localCall(local, ctx);
+      const input = call.credential.at(String(args.inputPath));
+      const outDir = args.outputDir ? call.credential.at(String(args.outputDir)) : dirname(input);
+      const files = await call.open([
+        { effect: 'read', path: input },
+        { effect: 'write', path: outDir },
+      ]);
+      const inputLocal = (await files.stat(input)).path;
+      const outDirLocal = await files.mkdir(outDir);
 
       try {
         await proc.use.execFile('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', outDirLocal, inputLocal], {
@@ -264,9 +260,8 @@ export function registerPdfTools(
         );
       }
 
-      const pdfName = baseName(inputUri).replace(/\.[^.]+$/, '.pdf') || 'output.pdf';
-      const pdfUri = joinUri(outUri, pdfName);
-      return JSON.stringify({ success: true, path: pdfUri, message: `已转换为 PDF: ${pdfUri}` });
+      const pdf = join(outDirLocal, `${parse(basename(inputLocal)).name}.pdf`);
+      return JSON.stringify({ success: true, path: pdf, message: `已转换为 PDF: ${pdf}` });
     },
   });
 }

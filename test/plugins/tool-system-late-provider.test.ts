@@ -101,10 +101,12 @@ describe('tool-system：storage、process 晚于本插件上线', () => {
     expect(withdrawn).toEqual([]);
   });
 
-  it('http_download 与 cd 用之后上线的 storage：不在时下载报需要 storage、cd 报服务不可用，上线后下载写进它、cd 经它的本机文件视图切过去（不看存储根）', async () => {
+  it('http_download 与 cd 用之后上线的 storage：不在时都报服务不可用，上线后两者都经它的本机文件视图（下载写进去、cd 切过去）', async () => {
     const { host, call } = await boot();
     const download = { url: 'https://example.invalid/a.txt', savePath: 'a.txt' };
-    expect(await call('http_download', download)).toEqual({ error: 'HTTP 下载需要 storage 服务' });
+    expect(await call('http_download', download)).toEqual({
+      error: expect.stringContaining('服务 "storage" 不可用'),
+    });
     expect(await call('cd', { target: '/zz-elsewhere' })).toEqual({
       error: expect.stringContaining('服务 "storage" 不可用'),
     });
@@ -112,11 +114,16 @@ describe('tool-system：storage、process 晚于本插件上线', () => {
 
     const written = new Map<string, string>();
     host.provide.use(storage, {
-      ...fakeStorage(1),
-      writeFile: async (uri: string, data: Buffer) => void written.set(uri, data.toString('utf-8')),
+      local: () => ({
+        ...fakeStorage(1).local(),
+        writeFile: async (path: string, data: Buffer) => {
+          written.set(path, data.toString('utf-8'));
+          return path;
+        },
+      }),
     } as never);
-    expect(await call('http_download', download)).toMatchObject({ path: 'workspace:/a.txt', size: 7 });
-    expect(written).toEqual(new Map([['workspace:/a.txt', 'zz-body']]));
+    expect(await call('http_download', download)).toMatchObject({ path: `${HOME}/a.txt`, size: 7 });
+    expect(written).toEqual(new Map([[`${HOME}/a.txt`, 'zz-body']]));
     expect(await call('cd', { target: '/zz-elsewhere' })).toEqual({
       previousCwd: HOME,
       cwd: '/zz-elsewhere',

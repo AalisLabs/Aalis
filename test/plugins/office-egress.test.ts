@@ -1,8 +1,10 @@
 import { afterEach, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
@@ -31,6 +33,7 @@ it('office 的连接经它的出口', async () => {
     },
     registerGroup: () => () => {},
   } as never);
+  host.provide.use(reach, localDeps('/w').reach);
   host.provide.use(storage, {} as never);
   await registerNetwork(app, {
     egresses: [{ name: 'fake', url: proxy.url }],

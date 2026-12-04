@@ -617,6 +617,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-system（破坏性）：必需触及服务与会话管理。文件工具（`file_read`、`file_write`、`file_move`、`file_mkdir`、`file_edit`、`file_append`、`file_delete`、`file_list`、`file_info`、`file_search`、`file_tree`）收绝对路径或相对当前目录的路径，不再收存储地址；当前目录是会话字段 `currentDir`，没有时是场所的主目录。各工具声明 `scoped`，要碰的全部目标一起交判定（移动的两端一张卡），写删类不再声明确认（问不问只看档位与判定）；结果里的 `uri` 改成 `path`（真实路径），`file_list` 不再有 `root`。列目录、目录树与搜索不带出读不得的（拒读清单里的 `.env` 等）。`cd` 按读那个目录判、写会话的当前目录；`cwd` 回当前目录与主目录，不再列存储根；`exec` 在当前目录里执行，参数 `cwd` 收本机路径；`system_info` 不再带 `cwd`。删配置项 `workingDirectory` 与 `file.allowedRoots`。
 - @aalis/plugin-reach：聊天窗口的文件夹在有本地效果的调用第一次签发凭据时建（一段转义后超过文件名上限时签发抛错）；经 `agent:prompt` 给模型档位、主目录、附加目录与当前目录几行。
 
+### 其余碰本机的工具改用真实路径并经判定
+
+下载与 office 的读写同文件工具一样用本机的真实路径：相对路径接在会话的当前目录后，要碰的目标交触及的判定，过了经存储的本机文件视图读写。
+
+- @aalis/api-reach（破坏性）：`ReachCredential` 加 `cwd`（当前目录：会话的 `currentDir`，没有时是 `home`；没有本地效果的不带）与 `at`（模型给的路径取规整后的绝对路径，相对的接在 `cwd` 后）；`forCall` 收的入口平台可以缺省，按 `'unknown'` 读，与执行器交给守卫的写法相同。自己实现触及服务的照此实现。@aalis/plugin-reach 照实现。
+- @aalis/api-storage：业务层上的 `local` 恒定义，选中的那一家不支持时调用本身抛错；加 `localCall`：碰本机的工具按一次调用签发凭据，要碰的全部目标一起交判定，过了开本机文件视图。
+- @aalis/plugin-tool-system（破坏性）：`http_download` 的 `savePath` 收绝对路径或相对当前目录的路径，不再收存储地址；下载之前按写交判定（声明 `scoped`），经本机文件视图写（进检查点），回写入的真实路径；去掉「只许写 workspace、tmp」。存储不在时报服务不可用。
+- @aalis/plugin-office（破坏性）：必需触及服务；删配置项 `outputDir`。保存时文件名接在当前目录后（也可以是绝对路径），按写交判定、经本机文件视图写，结果里的 `path` 是真实路径；`doc_add_image`、`ppt_add_image` 的本机来源按读交判定，不再收存储地址；`pdf_convert` 的 `inputPath`、`outputDir` 收本机路径，读输入与写输出目录一起交判定。这几个工具声明 `scoped`，原有的在围栏内 0 级门槛随之生效。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

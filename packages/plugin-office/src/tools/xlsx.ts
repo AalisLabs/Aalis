@@ -1,8 +1,7 @@
-import type { StorageService } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import ExcelJS from 'exceljs';
 import type { DocSessionManager } from '../session.js';
-import { joinUri } from '../utils.js';
+import { type OfficeLocal, saveLocal } from '../utils.js';
 
 /** 列字母转数字 A→1, B→2, ..., Z→26, AA→27 */
 function colToNum(col: string): number {
@@ -60,12 +59,7 @@ function parseRange(
   return { start, end };
 }
 
-export function registerExcelTools(
-  tools: BoundTools,
-  sessions: DocSessionManager,
-  storage: StorageService,
-  outputUri: string,
-) {
+export function registerExcelTools(tools: BoundTools, sessions: DocSessionManager, local: OfficeLocal) {
   // ---- excel_create ----
   tools.register({
     definition: {
@@ -77,7 +71,10 @@ export function registerExcelTools(
         parameters: {
           type: 'object',
           properties: {
-            filename: { type: 'string', description: '文件名（如 data.xlsx）' },
+            filename: {
+              type: 'string',
+              description: '保存到哪：文件名或相对当前目录的路径（如 data.xlsx），或绝对路径',
+            },
             sheetName: { type: 'string', description: '初始工作表名，默认 "Sheet1"' },
             author: { type: 'string', description: '作者' },
           },
@@ -540,18 +537,18 @@ export function registerExcelTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    async handler(args) {
+    scoped: true,
+    async handler(args, callCtx) {
       const session = sessions.require(String(args.docId), 'xlsx');
       const wb = session.doc as ExcelJS.Workbook;
-      const fileUri = joinUri(outputUri, session.filename);
       const buffer = await wb.xlsx.writeBuffer();
-      await storage.writeFile(fileUri, Buffer.from(buffer));
+      const path = await saveLocal(local, callCtx, session.filename, Buffer.from(buffer));
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,
-        path: fileUri,
+        path,
         size: buffer.byteLength,
-        message: `Excel 已保存: ${fileUri}`,
+        message: `Excel 已保存: ${path}`,
       });
     },
   });

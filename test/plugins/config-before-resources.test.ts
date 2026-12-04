@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
@@ -63,8 +64,9 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
   host.provide.use(contributions, new ContributionRegistry());
   // todo-list 的必需依赖
   await app.plugin(memoryInMemoryPlugin);
-  // office 的必需依赖
+  // office 的必需依赖（触及只要在场：用例不调工具）
   await registerNetwork(app);
+  host.provide.use(reach, {} as never);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return { entry: app.plugins.getPlugin(plugin.name), calls };
@@ -77,7 +79,6 @@ describe('配置解析先于资源访问与工具注册', () => {
     { plugin: todo, config: { enabled: 'false' }, field: 'enabled' },
     { plugin: flat, config: { path: [] }, field: 'path' },
     { plugin: lancedb, config: { path: [] }, field: 'path' },
-    { plugin: office, config: { outputDir: [] }, field: 'outputDir' },
   ])('$plugin.name：显式无效 $field 拒绝激活', async ({ plugin, config, field }) => {
     const { entry, calls } = await activate(plugin, config);
     expect(entry?.state).toBe('error');
@@ -86,9 +87,8 @@ describe('配置解析先于资源访问与工具注册', () => {
     expect(dbConnect).not.toHaveBeenCalled();
   });
 
-  it('Office 空输出目录沿用默认 URI，分组开关仍生效', async () => {
+  it('Office 各格式都关掉：只登记分组', async () => {
     const { entry, calls } = await activate(office, {
-      outputDir: '',
       docx: { enabled: false },
       xlsx: { enabled: false },
       pptx: { enabled: false },

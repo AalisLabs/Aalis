@@ -53,7 +53,6 @@ async function mastersOf(template: string): Promise<MasterProps[]> {
     sessions,
     {} as never,
     {} as never,
-    'workspace:/',
   );
   const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });
   // 先建一份不带模板的文稿拿到 pptxgenjs 原型，再在原型上记录母版定义

@@ -1,28 +1,45 @@
 import type { Network } from '@aalis/api-network';
-import { isWebUrl, resolveAgainstCwd, type StorageService } from '@aalis/api-storage';
+import type { ReachService } from '@aalis/api-reach';
+import { type BoundStorage, isWebUrl, localCall } from '@aalis/api-storage';
+import type { ToolCallContext } from '@aalis/api-tools';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormat } from '@aalis/util-file-signature';
+
+/** 碰本机的读写：按这次调用经触及判定，经存储的本机文件视图 */
+export interface OfficeLocal {
+  readonly reach: ReachService;
+  readonly storage: Pick<BoundStorage, 'local'>;
+}
+
+/** 把文档存到本机：文件名接在当前目录后（绝对路径原样），按写交判定；交回写入的真实路径 */
+export async function saveLocal(
+  local: OfficeLocal,
+  ctx: ToolCallContext,
+  filename: string,
+  data: Buffer,
+): Promise<string> {
+  const call = await localCall(local, ctx);
+  const path = call.credential.at(filename);
+  return (await call.open([{ effect: 'write', path }])).writeFile(path, data);
+}
 
 /** 远程图片下载与 plugin-media、ASR 同口径：20 MiB 上限，连接加读完响应体共 15 秒。 */
 const DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 15_000;
 
 /**
- * 从 URL 或存储地址加载图片，格式按文件头认（不看扩展名与 Content-Type），内容不是图片的抛错。
- * - http/https URL：经网络服务当不可信网址下载，带超时，按流式累计限额读取响应体；signal（这次工具调用的）中止时随之停下，
- *   抛中止原因
- * - 其它：与文件工具同一判定求值（resolveAgainstCwd：存储地址原样，相对路径落在 baseUri 下，宿主机绝对路径拒绝），
- *   经 storage.readFile 读
+ * 从网址或本机路径加载图片，格式按文件头认（不看扩展名与 Content-Type），内容不是图片的抛错。
+ * - http/https 网址：经网络服务当不可信网址下载，带超时，按流式累计限额读取响应体；这次工具调用中止时随之停下，抛中止原因
+ * - 其它是本机路径：接在当前目录后，按读交判定，经本机文件视图读
  */
 export async function loadImage(
-  storage: StorageService,
+  local: OfficeLocal,
   network: Pick<Network, 'fetchUntrusted'>,
   source: string,
-  baseUri: string,
-  signal?: AbortSignal,
+  ctx: ToolCallContext,
 ): Promise<{ buffer: Buffer; format: MediaFormat }> {
   const buffer = isWebUrl(source)
-    ? await downloadImage(network, source, signal)
-    : Buffer.from((await storage.readFile(resolveAgainstCwd(source, baseUri))) as Uint8Array);
+    ? await downloadImage(network, source, ctx.signal)
+    : await readLocal(local, ctx, source);
   const format = detectMediaFormat(buffer.subarray(0, FILE_HEAD_BYTES));
   if (format?.kind !== 'image') throw new Error(`不是图片: ${source}`);
   return { buffer, format };
@@ -66,7 +83,8 @@ async function downloadImage(
   return Buffer.concat(chunks);
 }
 
-export function joinUri(base: string, rel: string): string {
-  const b = base.endsWith('/') ? base : `${base}/`;
-  return `${b}${rel.replace(/^\/+/, '')}`;
+async function readLocal(local: OfficeLocal, ctx: ToolCallContext, source: string): Promise<Buffer> {
+  const call = await localCall(local, ctx);
+  const path = call.credential.at(source);
+  return (await (await call.open([{ effect: 'read', path }])).readFile(path)) as Buffer;
 }

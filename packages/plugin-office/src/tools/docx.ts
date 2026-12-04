@@ -1,5 +1,4 @@
 import type { Network } from '@aalis/api-network';
-import type { StorageService } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import {
@@ -24,7 +23,7 @@ import {
   WidthType,
 } from 'docx';
 import type { DocSessionManager } from '../session.js';
-import { joinUri, loadImage } from '../utils.js';
+import { loadImage, type OfficeLocal, saveLocal } from '../utils.js';
 
 /** Word 文档能嵌入的图片格式（文件头判定的格式名）→ docx 的图片类型；别的（WebP、AVIF、HEIC）嵌进去打不开，报错 */
 const DOCX_IMAGE_TYPES: Partial<Record<MediaFormatName, 'png' | 'jpg' | 'gif' | 'bmp'>> = {
@@ -137,9 +136,8 @@ const alignMap: Record<string, (typeof AlignmentType)[keyof typeof AlignmentType
 export function registerDocxTools(
   tools: BoundTools,
   sessions: DocSessionManager,
-  storage: StorageService,
+  local: OfficeLocal,
   network: Pick<Network, 'fetchUntrusted'>,
-  outputUri: string,
   author: string,
 ) {
   // ---- doc_create ----
@@ -155,7 +153,10 @@ export function registerDocxTools(
         parameters: {
           type: 'object',
           properties: {
-            filename: { type: 'string', description: '文件名（如 report.docx）' },
+            filename: {
+              type: 'string',
+              description: '保存到哪：文件名或相对当前目录的路径（如 report.docx），或绝对路径',
+            },
             title: { type: 'string', description: '文档标题（元数据）' },
             author: { type: 'string', description: '作者' },
             preset: {
@@ -440,12 +441,12 @@ export function registerDocxTools(
       type: 'function',
       function: {
         name: 'doc_add_image',
-        description: '向 Word 文档添加图片（PNG、JPEG、GIF、BMP）。支持网址、存储地址或相对输出目录的路径。',
+        description: '向 Word 文档添加图片（PNG、JPEG、GIF、BMP）。来源是网址，或本机的绝对路径、相对当前目录的路径。',
         parameters: {
           type: 'object',
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
-            source: { type: 'string', description: '图片网址、存储地址或相对输出目录的路径' },
+            source: { type: 'string', description: '图片网址，或本机的绝对路径、相对当前目录的路径' },
             width: { type: 'number', description: '宽度（像素），默认 400' },
             height: { type: 'number', description: '高度（像素），默认按比例' },
             alignment: { type: 'string', enum: ['left', 'center', 'right'] },
@@ -455,9 +456,10 @@ export function registerDocxTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     async handler(args, callCtx) {
       const { state } = sessions.require(String(args.docId), 'docx').doc as { state: DocState };
-      const { buffer, format } = await loadImage(storage, network, String(args.source), outputUri, callCtx.signal);
+      const { buffer, format } = await loadImage(local, network, String(args.source), callCtx);
       const imgType = DOCX_IMAGE_TYPES[format.format];
       if (!imgType) throw new Error(`Word 文档不支持 ${format.format} 图片`);
       const width = Number(args.width || 400);
@@ -675,7 +677,8 @@ export function registerDocxTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    async handler(args) {
+    scoped: true,
+    async handler(args, callCtx) {
       const session = sessions.require(String(args.docId), 'docx');
       const { state, meta } = session.doc as { state: DocState; meta: Record<string, unknown> };
 
@@ -746,10 +749,9 @@ export function registerDocxTools(
       });
 
       const buffer = await Packer.toBuffer(doc);
-      const fileUri = joinUri(outputUri, session.filename);
-      await storage.writeFile(fileUri, buffer);
+      const path = await saveLocal(local, callCtx, session.filename, buffer);
       sessions.remove(session.id);
-      return JSON.stringify({ success: true, path: fileUri, size: buffer.length, message: `文档已保存: ${fileUri}` });
+      return JSON.stringify({ success: true, path, size: buffer.length, message: `文档已保存: ${path}` });
     },
   });
 }

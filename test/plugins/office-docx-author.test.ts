@@ -1,11 +1,13 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import office from '../../packages/plugin-office/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
@@ -35,11 +37,14 @@ async function savedCreator(displayName?: string): Promise<string | undefined> {
     registerGroup: () => () => {},
   } as never);
   let written: Buffer | undefined;
-  host.provide.use(storage, {
-    writeFile: async (_uri: string, data: Buffer) => {
-      written = data;
+  const deps = localDeps('/w', {
+    writeFile: async (path: string, data: string | Buffer) => {
+      written = data as Buffer;
+      return path;
     },
-  } as never);
+  });
+  host.provide.use(reach, deps.reach);
+  host.provide.use(storage, deps.storage as never);
   await registerNetwork(app);
   await app.plugins.register(office, {});
   const call = async (name: string, args: Record<string, unknown>) => {

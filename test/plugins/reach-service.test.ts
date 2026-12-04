@@ -270,6 +270,33 @@ describe('主目录、附加目录与档位', () => {
     expect(homes).toEqual(expected);
   });
 
+  it('凭据带当前目录：会话字段 currentDir，没有时是主目录；关闭档的凭据不带', async () => {
+    const { app, paths, sm, svc, webui } = await start();
+    const sub = join(paths.workspace, 'sub');
+    mkdirSync(sub, { recursive: true });
+    await sm.setCurrentDir(webui, sub);
+    expect((await svc.forCall(ownerTurn(webui))).cwd).toBe(sub);
+    expect((await svc.forCall(ownerTurn(GROUP))).cwd).toBe(join(paths.places, 'onebot', 'group', '20001'));
+    const settings = app.bind({ sessionSettings }).sessionSettings.use;
+    await settings.update({ sessionId: webui }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'off' });
+    expect((await svc.forCall(ownerTurn(webui))).cwd).toBeUndefined();
+  });
+
+  it('凭据的 at：相对路径接在当前目录后并规整，绝对路径原样规整，没给与空串是当前目录；没有本地效果的接在根上', async () => {
+    const { app, paths, sm, svc, webui } = await start();
+    const sub = join(paths.workspace, 'sub');
+    mkdirSync(sub, { recursive: true });
+    await sm.setCurrentDir(webui, sub);
+    const credential = await svc.forCall(ownerTurn(webui));
+    expect(credential.at('a/../b/c.md')).toBe(join(sub, 'b', 'c.md'));
+    expect(credential.at('/x//y/./z')).toBe('/x/y/z');
+    expect(credential.at(undefined)).toBe(sub);
+    expect(credential.at('')).toBe(sub);
+    const settings = app.bind({ sessionSettings }).sessionSettings.use;
+    await settings.update({ sessionId: webui }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'off' });
+    expect((await svc.forCall(ownerTurn(webui))).at('a.md')).toBe('/a.md');
+  });
+
   it('默认工作区是存储的 workspace 根：owner 把它配到别处时，默认工作区里的会话的主目录跟着去那里', async () => {
     const elsewhere = dir(join(dirs.base, 'zz-docs'));
     const { sm, svc, webui } = await start({
@@ -364,7 +391,16 @@ describe('主目录、附加目录与档位', () => {
     ];
     const verdicts = (cred: ReachCredential) => Promise.all(requests.map(r => verdict(cred, r)));
     expect(await verdicts(fromDm)).toEqual(await verdicts(fromWeb));
-    expect(Object.keys(fromWeb).sort()).toEqual(['allows', 'exec', 'home', 'processEnv', 'require', 'sandboxPolicy']);
+    expect(Object.keys(fromWeb).sort()).toEqual([
+      'allows',
+      'at',
+      'cwd',
+      'exec',
+      'home',
+      'processEnv',
+      'require',
+      'sandboxPolicy',
+    ]);
     expect(await verdict(fromWeb, write(join(paths.workspace, 'a.md')))).toBe('allow');
     expect(await verdict(fromDm, write(join(dmHome, 'a.md')))).toBe('allow');
     expect(await verdict(fromDm, write(join(paths.workspace, 'a.md'))), '私聊里写默认工作区').toContain('可写范围');

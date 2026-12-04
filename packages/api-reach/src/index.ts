@@ -658,8 +658,15 @@ export interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;
   /** 命令此刻在哪执行；none 即没有本地效果 */
   readonly exec: 'none' | 'sandbox' | 'host';
-  /** 场所的主目录：当前目录没有值时取它，不写输出位置的工具写进它；签发时没有本地效果的不带 */
+  /** 场所的主目录；签发时没有本地效果的不带 */
   readonly home?: string;
+  /**
+   * 当前目录：签发时会话记着的当前目录（会话字段 currentDir），没有时是 home。模型给的相对路径接在它后面，不写输出位置的工具
+   * 写进它；签发时没有本地效果的不带
+   */
+  readonly cwd?: string;
+  /** 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的（含空串）就是 cwd；签发时没有本地效果的接在根上 */
+  at(input: string | undefined): string;
   /**
    * 一起判这次调用要碰的全部目标，路径先取规整后的真实路径（不存在的按它之后会落在的地方取）。有拒的回第一个拒的话。给了
    * approve（工具传调用上下文的 approveFor）的，各项换成判定一起交给它，都是放行：inRange 为在围栏内（档位读写都限在围栏内，
@@ -714,9 +721,10 @@ export interface ReachService {
   /**
    * 按一次工具调用签发凭据：档位等三项设置按这次调用的会话与入口平台读，场所、附加目录与 worktree 取会话管理里的记录，不看
    * 这一轮是谁。没有本地效果的调用拿到 exec 为 none 的凭据。子会话不挂在会话树上时（沿父会话链往上，有一级父会话不在会话表里、
-   * 或不认它是自己的子会话）判不出它的场所，签发的凭据没有本地效果
+   * 或不认它是自己的子会话）判不出它的场所，签发的凭据没有本地效果。入口平台缺省时按 'unknown' 读，与执行器交给守卫的写法
+   * 相同：工具把调用上下文原样交来，读到的档位与守卫读的一致
    */
-  forCall(call: OriginTurn): Promise<ReachCredential>;
+  forCall(call: Omit<OriginTurn, 'platform'> & { readonly platform?: string }): Promise<ReachCredential>;
   /**
    * 这个会话此刻生效的档位与越界策略，按会话与入口平台读：执行守卫据它判确认问不问（{@link confirmsIn}）、要人批的出不出卡，
    * 并在卡没结时比较它有没有变

@@ -79,7 +79,7 @@ interface LocalFiles {
 }
 ```
 
-`local(credential)` 按一张触及凭据（[api-reach](./api-reach.md) 的 `ReachCredential`，工具经 `reach.use.forCall(callCtx)` 签发）开一份本机文件视图，文件工具按真实路径读写本机用它；不带品牌符号的（不是触及插件签发的）抛错。
+`local(credential)` 按一张触及凭据（[api-reach](./api-reach.md) 的 `ReachCredential`，工具经 `reach.use.forCall(callCtx)` 签发）开一份本机文件视图，碰本机的工具按真实路径读写本机用它（一般经下文的 `localCall`）；不带品牌符号的（不是触及插件签发的）抛错。
 
 - 路径一律是绝对路径，相对路径抛错。读取跟随符号链接取真实路径；写、移动、删除与建目录取上级目录的真实路径接上最后一段，最后一段是链接时不跟随：移动、删除的是链接本身，写的目标是链接时抛错。
 - 每次操作按凭据此刻的判定（`credential.allows`）再核一次，不行的抛错。工具在调用之前已经经 `require` 交过判定，这里兜住判定之后路径换成链接、指到别处的情形；移动的两端与删除按整个换掉判（`whole`）。凭据认这次调用批过的一次性目标。
@@ -93,7 +93,8 @@ interface LocalFiles {
 描述符 `storage` 有自定义绑定，业务层是 `BoundStorage`：调用转发给本插件选中的存储提供者，由提供者按 URI 的根名分给对应的根。
 
 ```ts
-type StorageMethods = StorageService & Required<Pick<StorageService, 'resolveLocalPath' | 'readFileRange' | 'watch'>>;
+type StorageMethods = StorageService &
+  Required<Pick<StorageService, 'resolveLocalPath' | 'readFileRange' | 'watch' | 'local'>>;
 
 type PluginDirStorage = Omit<StorageMethods, 'listRoots' | 'local'> & {
   uri(path?: string): string;
@@ -105,7 +106,7 @@ interface BoundStorage extends StorageMethods {
 }
 ```
 
-- `resolveLocalPath` / `readFileRange` / `watch` 在业务层上恒定义：选中的那一家不支持时，调用本身抛「存储提供者不支持 X」，调用方不必先判方法是否存在。
+- `resolveLocalPath` / `readFileRange` / `watch` / `local` 在业务层上恒定义：选中的那一家不支持时，调用本身抛「存储提供者不支持 X」，调用方不必先判方法是否存在。
 - `own` 是本插件私有目录 `pluginData:/<目录名>/` 上的存储视图，放插件自己的运行数据，依赖名叫 `pluginData` 的根。目录名是包名去掉 `plugin-` 前缀：`@aalis` 与不带作用域的包只取包名（`@aalis/plugin-file-reader` → `file-reader`），别的作用域另带作用域、以 `+` 相连（`@acme/plugin-file-reader` → `acme+file-reader`；npm 包名里没有 `+`，两个作用域的同名插件不共用目录）。取不出单段目录名的插件名（空、`.` 或 `..`、含斜杠或反斜杠）在绑定时抛错，插件激活失败。同一插件的多个实例共用这个目录，需要区分时由插件自己分子目录。方法与 `StorageService` 相同（没有 `listRoots` 与 `local`），路径参数相对这个目录：规范化之后越出目录的（`..` 越过目录）、宿主机绝对路径与存储地址都抛错，空路径即目录本身（`own.delete('')` 删掉整个私有目录）；返回值里的地址是完整的存储地址。`own.uri(path)` 给出相对路径对应的完整存储地址，不给参数即目录本身。
 - `content` 是本插件内容目录 `self:/<目录名>/` 上的存储视图，依赖名叫 `self` 的根，就像 `own` 依赖 `pluginData`。目录名、路径规则与方法都与 `own` 相同（`@aalis/plugin-persona` → `self:/persona/`）。它放存下来就会自己生效、owner 与她都会读改的内容：人设、技能，以后的用户工具与编排定义；插件自己的运行数据放 `own`。
 
@@ -125,6 +126,22 @@ export default definePlugin({
 ```
 
 业务句柄是活的，可以长期持有：每次调用都转发给此刻选中的那一家。不要把 `services.use.get(storage)` 拿到的原始实例存进字段当「当前后端」。
+
+## 碰本机的一次调用
+
+```ts
+interface LocalCall {
+  readonly credential: ReachCredential;                        // 模型给的路径经它的 at 取绝对路径
+  open(requests: readonly ReachRequest[]): Promise<LocalFiles>; // 一起交判定，过了开视图
+}
+
+function localCall(
+  deps: { reach: Pick<ReachService, 'forCall'>; storage: Pick<BoundStorage, 'local'> },
+  call: Parameters<ReachService['forCall']>[0] & { approveFor?: ... }, // 工具的调用上下文
+): Promise<LocalCall>;
+```
+
+碰本机的第一方工具按一次调用用它：触及按这次调用签发凭据，模型给的路径经凭据的 `at` 取绝对路径（见 [api-reach](./api-reach.md)）；`open` 把这次要碰的全部目标一起交凭据的 `require`（调用上下文的 `approveFor` 出卡），过了交回本机文件视图，不许时抛错，消息是回给模型的话。不在工具调用里的（回复里的媒体标记）不给 `approveFor`，要问的一律不许。
 
 ## URI 规范
 

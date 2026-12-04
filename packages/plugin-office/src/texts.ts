@@ -5,9 +5,6 @@ import en from './locales/en.js';
 const SOURCE = {
   displayName: 'Office 文档工具',
   groupSummary: '创建和编辑 Word、Excel、PPT、PDF 文档',
-  outputDirLabel: '输出目录',
-  outputDirDescription: '文档保存目录（storage URI，如 workspace:/ 或 data:/docs）。',
-  badOutputDir: 'outputDir 必须是 storage URI（如 workspace:/ 或 data:/docs），当前为 "{value}"',
   docxLabel: 'Word 文档',
   docxEnabledLabel: '启用 Word 工具',
   xlsxLabel: 'Excel 工作簿',

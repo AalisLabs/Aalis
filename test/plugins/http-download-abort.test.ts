@@ -6,8 +6,8 @@ import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import { registerHttpTools } from '../../packages/plugin-tool-system/src/tools/http.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
-import { fixedRef } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -49,14 +49,14 @@ afterAll(async () => {
 
 function register() {
   const registered: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
-  const writeFile = vi.fn(async () => undefined);
+  const writeFile = vi.fn(async (path: string) => path);
   registerHttpTools(
     stubBoundTools({
       onRegister: t => {
         registered[t.definition.function.name] = t;
       },
     }),
-    { defaultTimeout: 30_000, maxResponseSize: 1_048_576, storage: fixedRef({ writeFile } as never), network },
+    { defaultTimeout: 30_000, maxResponseSize: 1_048_576, ...localDeps('/w', { writeFile }), network },
   );
   return { download: registered.http_download, request: registered.http_request, writeFile };
 }

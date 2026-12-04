@@ -232,3 +232,13 @@ describe('本机文件视图', () => {
     ]);
   });
 });
+
+describe('业务层的 local', () => {
+  it('选中的存储没有本机文件视图时，调用本身抛错，调用方不用判存在', async () => {
+    const app = new App({ logLevel: 'error' });
+    app.bind({ provide }).provide.use(storageService, {} as StorageService);
+    const bound = app.bind({ storage: storageService }).storage.use;
+    expect(() => bound.local({} as ReachCredential)).toThrow('存储提供者不支持 local');
+    await app.stop();
+  });
+});

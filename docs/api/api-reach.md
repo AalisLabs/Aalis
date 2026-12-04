@@ -17,7 +17,7 @@
 - 触及凭据 `ReachCredential` 的类型与品牌符号；
 - 触及服务 `reach`：按一次工具调用签发凭据；给出场所的主目录；判人给的一个目录能不能当项目工作区，给场所增删附加目录。
 
-文件工具、`cd` 与 `exec` 经 `forCall` 取凭据，存储经本机文件视图认它（见 [api-storage](./api-storage.md#本机文件视图)）；沙箱还没有接入，下文写到沙箱接线的地方，是接入时遵守的约定。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
+文件工具、`cd`、`exec`、下载与 office 的读写经 `forCall` 取凭据（多经 [api-storage](./api-storage.md#碰本机的一次调用) 的 `localCall`），存储经本机文件视图认它（见 [api-storage](./api-storage.md#本机文件视图)）；沙箱还没有接入，下文写到沙箱接线的地方，是接入时遵守的约定。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
 
 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的落点文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写，Windows 上反斜杠按斜杠比较。
 
@@ -220,7 +220,9 @@ const REACH_CREDENTIAL: unique symbol; // Symbol.for('@aalis/api-reach/credentia
 interface ReachCredential {
   readonly [REACH_CREDENTIAL]: true;          // 不可枚举
   readonly exec: 'none' | 'sandbox' | 'host';
-  readonly home?: string;    // 主目录：当前目录没有值时取它，不写输出位置的工具产物写进这里
+  readonly home?: string;    // 场所的主目录
+  readonly cwd?: string;     // 当前目录：会话记着的，没有时是主目录；相对路径接在它后面，不写输出位置的工具写进它
+  at(input: string | undefined): string; // 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的就是 cwd
   require(                                                    // 一起判这次调用要碰的全部目标
     requests: readonly ReachRequest[],
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
@@ -236,7 +238,8 @@ function isReachCredential(value: unknown): value is ReachCredential;
 
 凭据按一次工具调用签发，只由触及插件构造；工具经触及服务签发（`forCall`）后转交给存储与沙箱，不自己拼。存储服务与沙箱用 `isReachCredential` 认凭据，不带品牌符号的对象一律当作没有凭据处理。品牌符号登记在全局符号表里，进程里装了两份本包时也认得；它只在本包与触及插件里出现（守卫 `test/architecture/reach-credential.test.ts`），凭据上的品牌不可枚举，展开或 `Object.assign` 复制出来的对象不带它。品牌防的是漏传、误传：第一方包由守卫禁止拼凭据，插件是可信代码，进程内蓄意伪造挡不住。
 
-- `home` 按签发时的触及；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
+- `home` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
+- `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为在围栏内（档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网与编排定义不算），要问的带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的路径记作这次调用批过的一次性目标，不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
 - `allows` 同样先规整路径，按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
@@ -252,7 +255,7 @@ type DirCheck = { path: string } | { refusal: TextRef }; // 能用时是真实�
 type Place = { kind: 'window' | 'workspace'; key: string };
 
 interface ReachService {
-  forCall(call: OriginTurn): Promise<ReachCredential>;
+  forCall(call: Omit<OriginTurn, 'platform'> & { platform?: string }): Promise<ReachCredential>;
   homeOf(place: Place): string;
   checkDir(given: string): Promise<DirCheck>;
   addDir(place: Place, given: string): Promise<DirCheck>;
@@ -263,7 +266,7 @@ interface ReachService {
 const reach = defineService<ReachService>('reach');
 ```
 
-- `forCall`：按一次工具调用签发凭据。`OriginTurn` 是 api-authority 的回合信息（会话、平台、发言者、授权身份、入站回合），与执行守卫上下文同一口径；触及只用其中的会话与平台。档位没有本地效果的调用拿到 `exec` 为 `none` 的凭据，子会话不挂在会话树上时同样（见开头）。
+- `forCall`：按一次工具调用签发凭据。`OriginTurn` 是 api-authority 的回合信息（会话、平台、发言者、授权身份、入站回合），与执行守卫上下文同一口径；触及只用其中的会话与平台。入口平台缺省时按 `'unknown'` 读，与执行器交给守卫的写法相同：工具把调用上下文原样交来，读到的档位与守卫读的一致。档位没有本地效果的调用拿到 `exec` 为 `none` 的凭据，子会话不挂在会话树上时同样（见开头）。
 - `homeOf`、`addDir`、`removeDir` 收场所（种类与场所键），不收会话 id：房间的会话 id 本身拆得成窗口键，把它当场所键传进来会悄悄算出别的文件夹；收的是对象，把会话 id 这样的字符串传进来过不了类型检查；种类与键由调用方给对，对不上的照没有这个场所处理。会话所在的场所由调用方经会话管理的 `placeOf` 取（子会话随根会话）。
 - `homeOf`：场所的主目录，即场所的文件夹：窗口按窗口键的三段算，默认工作区是默认工作区目录，项目工作区是登记的目录。按此刻登记的工作区现算，文件夹不保证已经建出；窗口键拆不成三段、工作区对不上任何登记着的工作区（键不对、已取消登记）时抛错，不落回默认工作区目录。签发的凭据带的 `home` 是按会话此刻的场所取的它，`addDir` 判重叠时用的主目录也是它。
 - `checkDir`：判人给的一个目录能不能当项目工作区（下文第 1 到 5 条），只判不写：能用时由调用方把 `path` 记到场所上（会话管理的 `addWorkspace` 不碰文件系统、不校验）。

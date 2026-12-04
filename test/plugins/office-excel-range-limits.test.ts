@@ -28,7 +28,6 @@ async function workbook() {
     stubBoundTools({ onRegister: tool => tools.set(tool.definition.function.name, tool) }),
     sessions,
     {} as never,
-    'data:/out',
   );
   const tool = (name: string) => {
     const found = tools.get(name);

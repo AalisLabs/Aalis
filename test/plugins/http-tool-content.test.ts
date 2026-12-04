@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { registerHttpTools } from '../../packages/plugin-tool-system/src/tools/http.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { fixedRef } from '../fixtures/service-ref.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -35,7 +35,7 @@ describe('http_request：正文按内容判、请求正文的两个参数', () =
     {
       defaultTimeout: 30000,
       maxResponseSize: MAX,
-      storage: fixedRef({ writeFile: async () => undefined } as never),
+      ...localDeps('/w', { writeFile: async path => path }),
       network: net,
     },
   );

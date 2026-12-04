@@ -269,11 +269,17 @@ async function run(caps: Caps): Promise<void> {
       // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
       // 会话树的
       const session = sm.getSession(call.sessionId);
-      const deps = { userHome, instancePrefix, loginEnv, canonical: (path: string) => realOf(path, lists.platform) };
+      const deps = {
+        userHome,
+        instancePrefix,
+        loginEnv,
+        canonical: (path: string) => realOf(path, lists.platform),
+        currentDir: session?.currentDir,
+      };
       const credential =
         session !== undefined && detached(session)
           ? issueCredential(() => NO_LOCAL_EFFECT, deps, '这个子会话找不到根会话（父会话链断了）')
-          : issueCredential(await reachOf(call.sessionId, call.platform), deps);
+          : issueCredential(await reachOf(call.sessionId, call.platform ?? 'unknown'), deps);
       // 有本地效果的凭据带主目录
       if (credential.home !== undefined) {
         // 同一个 id 的会话删了又建：前一份还在删，先等它删完，免得删掉新建的

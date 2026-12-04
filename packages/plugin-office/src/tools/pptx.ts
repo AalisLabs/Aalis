@@ -1,10 +1,9 @@
 import type { Network } from '@aalis/api-network';
-import type { StorageService } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { MediaFormatName } from '@aalis/util-file-signature';
 import PptxGenJS from 'pptxgenjs';
 import type { DocSessionManager } from '../session.js';
-import { joinUri, loadImage } from '../utils.js';
+import { loadImage, type OfficeLocal, saveLocal } from '../utils.js';
 
 /** PPT 能嵌入的图片格式（文件头判定的格式名）；别的嵌进去打不开，报错 */
 const PPTX_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'GIF']);
@@ -273,9 +272,8 @@ function applyTemplate(pptx: PptxGenJS, templateName: string): PresetTemplate | 
 export function registerPptTools(
   tools: BoundTools,
   sessions: DocSessionManager,
-  storage: StorageService,
+  local: OfficeLocal,
   network: Pick<Network, 'fetchUntrusted'>,
-  outputUri: string,
 ) {
   function requireState(docId: string): PptState {
     return sessions.require(docId, 'pptx').doc as PptState;
@@ -329,7 +327,10 @@ export function registerPptTools(
         parameters: {
           type: 'object',
           properties: {
-            filename: { type: 'string', description: '文件名（如 report.pptx）' },
+            filename: {
+              type: 'string',
+              description: '保存到哪：文件名或相对当前目录的路径（如 report.pptx），或绝对路径',
+            },
             title: { type: 'string', description: '演示文稿标题' },
             author: { type: 'string', description: '作者' },
             layout: {
@@ -547,7 +548,10 @@ export function registerPptTools(
           properties: {
             docId: { type: 'string', description: '文档会话 ID' },
             slideNumber: { type: 'number', description: '幻灯片编号' },
-            source: { type: 'string', description: '图片来源（PNG、JPEG、GIF）：网址、存储地址或相对输出目录的路径' },
+            source: {
+              type: 'string',
+              description: '图片来源（PNG、JPEG、GIF）：网址，或本机的绝对路径、相对当前目录的路径',
+            },
             x: { type: 'number', description: 'X 位置（英寸），默认 0.5' },
             y: { type: 'number', description: 'Y 位置（英寸），默认 0.5' },
             w: { type: 'number', description: '宽度（英寸），默认 5' },
@@ -558,10 +562,11 @@ export function registerPptTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     async handler(args, callCtx) {
       const state = requireState(String(args.docId));
       const slide = getSlide(state, args.slideNumber as number | undefined);
-      const { buffer, format } = await loadImage(storage, network, String(args.source), outputUri, callCtx.signal);
+      const { buffer, format } = await loadImage(local, network, String(args.source), callCtx);
       if (!PPTX_IMAGE_FORMATS.has(format.format)) throw new Error(`PPT 不支持 ${format.format} 图片`);
 
       const bounds = clampBounds(state, args.x as number, args.y as number, args.w as number, args.h as number, {
@@ -974,20 +979,20 @@ export function registerPptTools(
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
-    async handler(args) {
+    scoped: true,
+    async handler(args, callCtx) {
       const session = sessions.require(String(args.docId), 'pptx');
       const state = session.doc as PptState;
-      const fileUri = joinUri(outputUri, session.filename);
       const buffer = (await state.pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-      await storage.writeFile(fileUri, buffer);
+      const path = await saveLocal(local, callCtx, session.filename, buffer);
       const slideCount = state.slides.length;
       sessions.remove(session.id);
       return JSON.stringify({
         success: true,
-        path: fileUri,
+        path,
         slides: slideCount,
         size: buffer.length,
-        message: `PPT 已保存: ${fileUri}`,
+        message: `PPT 已保存: ${path}`,
       });
     },
   });

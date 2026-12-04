@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -65,6 +66,8 @@ describe('office 的工具说明写子任务怎么用文档', () => {
       registerGroup: () => () => {},
     } as never);
     host.provide.use(storage, { listRoots: () => [] } as never);
+    // office 的必需依赖，只要在场：用例只读工具说明
+    host.provide.use(reach, {} as never);
     await registerNetwork(app);
     await app.plugins.register(office, {});
     return out;

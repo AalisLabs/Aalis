@@ -81,7 +81,7 @@ export default definePlugin({
 function registerSystemToolset(caps: Caps): void {
   const { tools, logger } = caps;
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
-  // 文件工具、cd、cwd 与 exec 共用：凭据、会话的当前目录与本机文件视图
+  // 碰本机的工具（文件工具、cd、cwd、exec 与下载）共用：触及、写当前目录的会话管理与本机文件视图
   const local = { reach: caps.reach.use, sessions: caps.sessionManager.use, storage: caps.storage.use };
 
   const systemTools = withToolGroups(tools.use, ['system']);
@@ -124,7 +124,7 @@ function registerSystemToolset(caps: Caps): void {
   }
 
   if (cfg.http.enabled) {
-    registerHttpTools(systemTools, { ...cfg.http, storage: caps.storage, network: caps.network.use });
+    registerHttpTools(systemTools, { ...cfg.http, ...local, network: caps.network.use });
     registered.push('http');
     logger.use.info('HTTP 工具已启用');
   }

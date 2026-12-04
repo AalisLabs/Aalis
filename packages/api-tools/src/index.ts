@@ -412,7 +412,7 @@ declare module '@aalis/api-events' {
 }
 
 // runtime 工具函数不在本契约包：取不可信网址时的目标判定（私网地址等）在网络服务（@aalis/api-network 的
-// fetchUntrusted）；工具输入路径解析在 @aalis/api-storage（resolveAgainstCwd/parseStorageUri）。
+// fetchUntrusted）；碰本机的工具的路径接当前目录、交判定与读写在 @aalis/api-storage（localCall）。
 // 本包只保留契约：类型、描述符与契约里约定的判据（如工具结果的结局）。
 
 // ===== 服务描述符（按激活绑定）=====

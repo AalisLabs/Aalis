@@ -3,6 +3,7 @@ import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import { DocSessionManager } from '../../packages/plugin-office/src/session.js';
 import { registerDocxTools } from '../../packages/plugin-office/src/tools/docx.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { readZipEntries } from '../fixtures/zip-entries.js';
 
@@ -14,9 +15,10 @@ import { readZipEntries } from '../fixtures/zip-entries.js';
 async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
   const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
   let written: Buffer | undefined;
-  const storage = {
-    writeFile: async (_uri: string, data: Buffer) => {
-      written = data;
+  const files = {
+    writeFile: async (path: string, data: string | Buffer) => {
+      written = data as Buffer;
+      return path;
     },
   };
   registerDocxTools(
@@ -26,9 +28,8 @@ async function saveWithFooter(meta: Record<string, unknown>): Promise<string> {
       },
     }),
     new DocSessionManager(),
-    storage as never,
+    localDeps('/w', files),
     {} as never,
-    'workspace:/',
     'Aalis',
   );
   const ctx = toolContext({ sessionId: 's', enabledGroups: undefined });

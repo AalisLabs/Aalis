@@ -11,8 +11,9 @@
 
 import * as os from 'node:os';
 import * as process from 'node:process';
+import { localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
-import { type LocalDeps, localCall } from './local.js';
+import type { LocalDeps } from './local.js';
 
 export function registerSystemTools(tools: BoundTools, config: LocalDeps): void {
   // ==================== system_info ====================
@@ -193,9 +194,9 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
     policy: { level: 0, confirm: false },
     handler: async (_args, callCtx) => {
       try {
-        const { credential, cwd } = await localCall(config, callCtx);
+        const { cwd, home } = (await localCall(config, callCtx)).credential;
         if (cwd === undefined) return JSON.stringify({ error: '这个会话没有本地效果，没有当前目录' });
-        return JSON.stringify({ cwd, home: credential.home });
+        return JSON.stringify({ cwd, home });
       } catch (err) {
         return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
       }
@@ -228,12 +229,12 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
     handler: async (args, callCtx) => {
       try {
         const local = await localCall(config, callCtx);
-        const target = local.at(args.target as string);
+        const target = local.credential.at(args.target as string);
         const files = await local.open([{ effect: 'read', path: target }]);
         const info = await files.stat(target);
         if (!info.isDirectory) return JSON.stringify({ error: `不是目录：${info.path}` });
         await config.sessions.setCurrentDir(callCtx.sessionId, info.path);
-        return JSON.stringify({ previousCwd: local.cwd, cwd: info.path, message: '已切换当前目录' });
+        return JSON.stringify({ previousCwd: local.credential.cwd, cwd: info.path, message: '已切换当前目录' });
       } catch (err) {
         return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
       }
