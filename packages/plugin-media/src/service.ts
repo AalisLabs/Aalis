@@ -30,6 +30,7 @@ import {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
+import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
 
 /** 本插件在会话媒体目录里的子目录名（写入方）：上传的图片落在这里 */
 export const MEDIA_WRITER = 'media';
@@ -91,6 +92,21 @@ interface Recognition {
 
 /** 记着识别的消息对象：键是服务实例各自的符号（见 MediaServiceImpl 的 recognitionKey） */
 type Recognizing = IncomingMessage & Record<symbol, Recognition | undefined>;
+
+/** 直通给主模型的静图只交这几种格式：别的图片格式（BMP、AVIF、HEIC、SVG 等）服务商多半不收，一张就让整轮请求被拒 */
+const MODEL_IMAGE_FORMATS: ReadonlySet<MediaFormatName> = new Set(['PNG', 'JPEG', 'WebP', 'GIF']);
+
+/**
+ * 直通给主模型的一张静图（data URL）不能交的原因，能交为 undefined。格式按 base64 开头解出的文件头判，不看 data URL
+ * 写着的类型：物化那条路的类型是按扩展名猜的
+ */
+function modelImageRejection(dataUrl: string): string | undefined {
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  const format = detectMediaFormat(Buffer.from(base64.slice(0, Math.ceil(FILE_HEAD_BYTES / 3) * 4), 'base64'));
+  if (!format) return '认不出格式';
+  if (!MODEL_IMAGE_FORMATS.has(format.format)) return `格式是 ${format.format}`;
+  return undefined;
+}
 
 /**
  * 图片附件写进描述位的形态：带落盘的引用，没有引用的（落盘失败、正文里已有这个引用）加「[图片描述]」。抽帧识别的动图与
@@ -784,7 +800,8 @@ export class MediaServiceImpl implements MediaService {
    * （`data:/images/…`），而 provider 只认 data URI / http / file:// / 绝对路径，原样交出
    * 会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮
    * 回复失败）。已经是 data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的那一张丢弃并
-   * warn——网址不交给 provider 去取，交不出的留着等于让整轮请求被 provider 拒收。
+   * warn——网址不交给 provider 去取，交不出的留着等于让整轮请求被 provider 拒收。规范化出的静图同样只交 PNG、JPEG、WebP
+   * 与 GIF（见 modelImageRejection），抽帧产物是本插件按 PNG 产出的，不过这道关。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。
@@ -797,13 +814,26 @@ export class MediaServiceImpl implements MediaService {
     if (delivery === 'describe') return [];
     const signal = this.callSignal(callerSignal);
     const out: string[] = [];
-    /** 交给 provider 前的最后一道：非 data URI 的一律物化成 data URL，网址没取到图片的与物化失败的丢这一张。 */
+    /**
+     * 交给 provider 前的最后一道：非 data URI 的一律物化成 data URL，网址没取到图片的与物化失败的丢这一张；物化出的 data URL
+     * 再过 modelImageRejection，不能交的同样丢掉并写明原因与来源
+     */
     const normalized = async (data: string, bytes: Uint8Array | null): Promise<void> => {
+      let url: string;
       try {
-        out.push(await imageToBase64DataUrl(staticImageSource(data, bytes)));
+        url = await imageToBase64DataUrl(staticImageSource(data, bytes));
       } catch (err) {
         this.logger.warn(`[passthrough] 图片无法规范化，本轮丢弃该图: ${(err as Error).message}`);
+        return;
       }
+      const rejection = modelImageRejection(url);
+      if (rejection) {
+        this.logger.warn(
+          `[passthrough] 图片${rejection}，主模型只收 PNG、JPEG、WebP 与 GIF，本轮丢弃该图: ${data.slice(0, 80)}`,
+        );
+        return;
+      }
+      out.push(url);
     };
 
     for (const data of images) {

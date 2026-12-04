@@ -182,6 +182,7 @@
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：`customModels` 里重复的 id 只留第一次出现的那个，登记与日志里「注册 N 个 model entry」的个数都按去重后的算。原先 DeepSeek 对同一个 id 登记两次；OpenAI 登记时跳过重复的，日志里的个数却把重复的也算上。
 - @aalis/plugin-asr-openai：转写请求的应答不是 2xx 时，报错「Whisper API 失败 <状态码>: …」里的响应体只带前 200 个字。原先整段响应体都拼进报错，上游回整页 HTML 错误页时整页进了识别失败的原因。
 - @aalis/plugin-tool-browser：页面自己开出的窗口（`window.open`、`target=_blank`）随即关掉，不进页面表、不占页数，记一条 debug 写明是哪个页面开的。原先这些窗口同样不进页面表，工具取不到也关不掉，一直开到这一代浏览器关闭（插件停用、截图超时换代、浏览器崩溃），其间照常加载、跑脚本与联网。
+- @aalis/plugin-media：直通给主模型的静图按文件头只交 PNG、JPEG、WebP 与 GIF，别的图片格式（BMP、AVIF、HEIC 等）与认不出格式的丢掉这一张，记一条 warn 写明格式与来源；动图抽出的帧不受这条限。原先认得出是图片的不分格式都交出，认不出格式的 data URL 原样交出，服务商不收这种格式时整轮请求被拒。
 
 ### 只去掉 `provides` 声明的包
 

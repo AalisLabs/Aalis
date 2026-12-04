@@ -11,7 +11,7 @@ import type { MediaProcessor } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { be32, chunk, gif, png } from '../fixtures/file-heads.js';
+import { be32, bytes, chunk, gif, le32, png } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
@@ -59,6 +59,9 @@ const JPEG_REF = 'data:/images/s/onebot/fedcba9876543210.png';
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const FRAMES = ['frame-0', 'frame-1', 'frame-2', 'frame-3', 'frame-4'];
 
+/** makeSvc 建的服务记的 warn：每例之前由 vi.clearAllMocks 清空 */
+const warn = vi.fn();
+
 function makeSvc(recognizeOnArrival = false): MediaServiceImpl {
   const cfg = {
     recognitionTimeoutMs: 60_000,
@@ -70,7 +73,7 @@ function makeSvc(recognizeOnArrival = false): MediaServiceImpl {
     senderContext: false,
   } as unknown as MediaConfigResolved;
   // 无提供者的能力桩：动图判定与抽帧都不碰服务
-  const caps = emptyMediaCaps({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as Logger);
+  const caps = emptyMediaCaps({ info: vi.fn(), warn, debug: vi.fn() } as unknown as Logger);
   return new MediaServiceImpl(caps, cfg);
 }
 
@@ -156,6 +159,28 @@ describe('transformModelImages 交付形态真值表', () => {
     expect(await svc.transformModelImages([ANIMATED_GIF], 'passthrough')).toEqual([ANIMATED_GIF]);
     mocks.getFrameCount.mockResolvedValueOnce(0);
     expect(await svc.transformModelImages([ANIMATED_GIF], 'passthrough')).toEqual([ANIMATED_GIF]);
+  });
+
+  it('passthrough：静图只交 PNG、JPEG、WebP 与 GIF，别的图片格式与认不出格式的丢掉并记 warn，写明格式与来源', async () => {
+    const svc = makeSvc();
+    const webp = dataUrl('image/webp', bytes('RIFF', le32(4), 'WEBP'));
+    const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
+    const avif = dataUrl('image/avif', bytes(be32(16), 'ftyp', 'avif', be32(0)));
+    const svg = dataUrl('image/svg+xml', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    // 写着的类型不看：类型写成 png、文件头认不出的同样丢掉
+    const svgAsPng = dataUrl('image/png', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    const out = await svc.transformModelImages(
+      [STATIC_PNG, bmp, dataUrl('image/jpeg', JPEG), avif, webp, svg, SINGLE_GIF, svgAsPng],
+      'passthrough',
+    );
+    expect(out).toEqual([STATIC_PNG, dataUrl('image/jpeg', JPEG), webp, SINGLE_GIF]);
+    const warned = warn.mock.calls.map(([message]) => String(message));
+    expect(warned).toHaveLength(4);
+    expect(warned[0]).toContain('BMP');
+    expect(warned[0]).toContain(bmp.slice(0, 40));
+    expect(warned[1]).toContain('AVIF');
+    expect(warned[2]).toContain('认不出格式');
+    expect(warned[3]).toContain('认不出格式');
   });
 
   it('混合列表保持顺序：静图不动、动图原位展开', async () => {
