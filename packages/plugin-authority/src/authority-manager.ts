@@ -13,6 +13,7 @@ import type { HostConfig } from '@aalis/api-host-config';
 import type { StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
+import { identityKey } from '@aalis/schema-message';
 import {
   DEFAULT_AUTHORITY,
   isThreshold,
@@ -85,7 +86,7 @@ export class AuthorityManager implements AuthorityService {
   private level({ platform, userId, level }: Identity): number {
     if (!userId) return level ?? DEFAULT_AUTHORITY;
     if (this.isOwner(platform, userId)) return OWNER_RANK;
-    return this.store.get(`${platform}:${userId}`)?.level ?? DEFAULT_AUTHORITY;
+    return this.store.get(identityKey(platform, userId))?.level ?? DEFAULT_AUTHORITY;
   }
 
   /** 已定义的权限组（宿主配置 authorityGroups）：组名 → 放行条目；手改坏了的组（条目不是数组）不算定义 */
@@ -99,7 +100,9 @@ export class AuthorityManager implements AuthorityService {
    * 用户记录里的组名按配置里定义了的取，没定义的组不放行任何东西
    */
   private grantsOf(identity: { platform: string; userId?: string }): string[] {
-    const groups = identity.userId ? this.store.get(`${identity.platform}:${identity.userId}`)?.groups : undefined;
+    const groups = identity.userId
+      ? this.store.get(identityKey(identity.platform, identity.userId))?.groups
+      : undefined;
     if (!groups?.length) return [];
     const defs = this.definedGroups();
     return groups.flatMap(name => defs.get(name) ?? []);
@@ -183,7 +186,7 @@ export class AuthorityManager implements AuthorityService {
 
   // ── 等级与组成员设置（owner 管理）──────────
   setUserLevel(target: UserIdentity, level: number): void {
-    const key = `${target.platform}:${target.userId}`;
+    const key = identityKey(target.platform, target.userId);
     this.put(key, { ...this.store.get(key), level });
     this.logger.debug(`设置等级: ${key} → ${level}`);
   }
@@ -194,7 +197,7 @@ export class AuthorityManager implements AuthorityService {
    * 清空而记录留着时（还有等级或备注，或读取失败拒写期间）记成 `groups: []`：读取按字段合并时由它盖掉文件里的组
    */
   setUserGroups(target: UserIdentity, groups: readonly string[]): void {
-    const key = `${target.platform}:${target.userId}`;
+    const key = identityKey(target.platform, target.userId);
     const record = this.store.get(key);
     const names = [...new Set(groups)];
     const defs = this.definedGroups();
@@ -221,7 +224,7 @@ export class AuthorityManager implements AuthorityService {
   }
 
   removeUser(platform: string, userId: string): void {
-    const key = `${platform}:${userId}`;
+    const key = identityKey(platform, userId);
     if (this.store.delete(key)) this.logger.debug(`删除用户记录: ${key}`);
   }
 

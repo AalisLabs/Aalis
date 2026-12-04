@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
+import { identityKey, parseIdentityKey } from '../../packages/schema-message/src/index.js';
 import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js';
 
 // ════════════════════════════════════════════════════════════
@@ -280,6 +281,43 @@ describe('持久化（v5 save/load 往返）', () => {
     const m2 = new AuthorityManager(mkConfig(), silentLogger(), s.svc);
     await m2.init();
     expect(m2.listUsers().find(u => u.userId === 'a')?.level).toBe(3);
+  });
+
+  it('用户记录的键是身份键「平台:账号」，与原来的拼法逐字相同；账号带冒号的按第一个冒号拆回，读回之后等级与组照查', async () => {
+    const s = memStorage();
+    const config = mkConfig({ authorityGroups: { search: ['tool:web_search'] } });
+    const m = new AuthorityManager(config, silentLogger(), s.svc);
+    await m.init();
+    const people = [
+      { platform: 'onebot', userId: '12345' },
+      { platform: 'forum', userId: 'room:alice' },
+      { platform: 'zz-platform', userId: 'a:b:c' },
+      { platform: 'zz-gone', userId: 'x:y' },
+    ];
+    for (const [i, who] of people.entries()) m.setUserLevel(who, i + 1);
+    m.setUserGroups(people[1], ['search']);
+    m.removeUser('zz-gone', 'x:y');
+    m.save();
+    await new Promise(r => setTimeout(r, 0));
+
+    const keys = ['onebot:12345', 'forum:room:alice', 'zz-platform:a:b:c'];
+    expect(Object.keys(JSON.parse(s.written()).users)).toEqual(keys);
+    expect(people.slice(0, 3).map(who => identityKey(who.platform, who.userId))).toEqual(keys);
+    for (const key of keys) {
+      const sep = key.indexOf(':');
+      expect(parseIdentityKey(key), key).toEqual({ platform: key.slice(0, sep), userId: key.slice(sep + 1) });
+    }
+
+    const m2 = new AuthorityManager(config, silentLogger(), s.svc);
+    await m2.init();
+    expect(m2.listUsers().map(({ platform, userId, level }) => ({ platform, userId, level }))).toEqual([
+      { ...people[0], level: 1 },
+      { ...people[1], level: 2 },
+      { ...people[2], level: 3 },
+    ]);
+    expect(m2.meetsLevel(people[2], 3)).toBe(true);
+    expect(m2.meetsLevel(people[2], 4)).toBe(false);
+    expect(m2.authorize(people[1], { capability: 'tool:web_search', level: 9 })).toBeNull();
   });
 });
 
