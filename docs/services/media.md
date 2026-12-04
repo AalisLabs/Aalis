@@ -346,12 +346,12 @@ export default definePlugin({
 
 临时帧与下载产物经 `proc.makeTempDir` 加 `tmp.uri` 写盘，用完 `cleanup`。
 
-### SSRF：所有远程下载必须走 safeFetch
+### SSRF：所有远程下载经网络服务的 fetchUntrusted
 
-由 LLM 或用户输入触发的 URL 下载是 SSRF 高危面（`169.254.169.254`、`127.0.0.1`、`10.0.0.0/8`）。`plugin-media` 一律走 `safeFetch`（`@aalis/util-network-guard`），它包含协议/host/逐跳重定向校验，加 20 MiB 体积上限，加 15s 超时，与 webui 的 image proxy 共用同一套规则。见 [docs/concepts/security-model.md](../concepts/security-model.md)。
+由 LLM 或用户输入触发的 URL 下载是 SSRF 高危面（`169.254.169.254`、`127.0.0.1`、`10.0.0.0/8`）。`plugin-media` 一律经 [network 服务](network.md) 的 `fetchUntrusted` 下载：目标与每一跳按出口策略判，按本插件实例的出口连出去；插件自己另加 20 MiB 体积上限与 15s 超时。读到图片的字节才交给识别模型或主模型，网址不交给它们的提供方去取。见 [docs/concepts/security-model.md](../concepts/security-model.md)。
 
-::: warning backend 自行下载也必须用 safeFetch
-你写 backend 时若要自己下载远程媒体，必须用 `safeFetch`，不要裸调 `fetch`。
+::: warning backend 自行下载也必须经 fetchUntrusted
+你写 backend 时若要自己下载远程媒体，声明 `network` 并经它的 `fetchUntrusted` 下载，不要裸调 `fetch`。
 :::
 
 ### authority / 隔离

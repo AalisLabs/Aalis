@@ -151,6 +151,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     setMediaRuntime({
       proc: {} as never,
       storage: { writeFile: async (uri: string) => void written.push(uri) } as never,
+      network: {} as never,
     });
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ recognizeOnArrival: false }));
     withFakeVision(svc);
@@ -223,7 +224,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     const png = Buffer.concat([PNG_HEAD, Buffer.alloc(8)]);
     download.next = png;
     // 不落临时文件：物化链与存储一样都碰不到
-    setMediaRuntime({ proc: {} as never, storage: {} as never });
+    setMediaRuntime({ proc: {} as never, storage: {} as never, network: {} as never });
     const { result, calls } = await withTool({ delivery: 'passthrough' }, true, url);
     expect(download.seen.at(-1)).toBe(url);
     expect(calls).toHaveLength(0);
@@ -334,7 +335,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
       },
     } as unknown as StorageService;
     // 读存储取自媒体运行时
-    setMediaRuntime({ proc: {} as never, storage: storageStub });
+    setMediaRuntime({ proc: {} as never, storage: storageStub, network: {} as never });
     // 会话管理的取用规则是一律不放行的替身：取用规则本身由 session-take-rule 钉住
     const sessions = new Map((opts.sessions ?? []).map(info => [info.id, info]));
     const isOwner = () => opts.owner === true;

@@ -192,16 +192,16 @@ export default definePlugin({
 
 1. **base64 data URL**：`/^data:([^;]+);base64,(.+)$/`，解码即得字节。**注意必须带 `;base64,`**——否则会和 storage URI `data:/...`（根名恰好叫 `data`）混淆。
 2. **`file://` 或裸绝对路径 `/...`**：openai 走 `proc.readExternalFile(data)`（治外文件能力，避免直接 `import node:fs`，`plugin-asr-openai/src/index.ts`）；whisper-cpp 直接取 `file://` 后的本地路径喂 ffmpeg。
-3. **`http(s)://`**：**必须用 `safeFetch`（`@aalis/util-network-guard`）下载**，不要用裸 `fetch`（见 §6）。`safeFetch` 只管 SSRF 与重定向，不带超时也不限体积，下载方要自己补上：两个参考实现与 plugin-media 同口径，超时 15 秒（覆盖连接与读完响应体）、体积上限 20 MiB（按流式累计判定，超限即断并抛错），不要整读 `arrayBuffer()`。
+3. **`http(s)://`**：**必须经网络服务的 `fetchUntrusted` 下载**，不要用裸 `fetch`（见 §6）。`fetchUntrusted` 只按出口策略判目标与每一跳，不带这次下载的超时也不限体积，下载方要自己补上：两个参考实现与 plugin-media 同口径，超时 15 秒（覆盖连接与读完响应体）、体积上限 20 MiB（按流式累计判定，超限即断并抛错），不要整读 `arrayBuffer()`。
 4. **storage URI**：`isStorageUri(data)` 判定（`packages/api-storage/src/index.ts`）；相对路径（如 `data/...`）不是存储地址，不认。openai 用 `storage.readFile(uri)` 读字节；whisper-cpp 用 `storage.resolveLocalPath?.(uri, 'read')` 拿本地路径喂 ffmpeg。
 
 process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实现（`plugin-asr-openai/src/index.ts`、`plugin-asr-whisper-cpp/src/index.ts`），临时文件用 `proc.makeTempDir(prefix)`（返回 `{ path, uri, cleanup }`，`api-process/src/index.ts`），用完务必 `cleanup()`（whisper-cpp 在 `finally` 里清理，`plugin-asr-whisper-cpp/src/index.ts`）。
 
 ### SSRF / 网络出口
 
-任何下载远端音频的路径**必须经 `safeFetch`**——它是 SSRF 受控出口（拦内网地址、限重定向，`packages/util-network-guard/src/index.ts`），见 `docs/concepts/security-model.md`。`attachment.data` 来自外部消息（用户、群、平台），可能携带攻击者控制的 URL。
+出站经 [network 服务](network.md)，按本插件实例的出口走。任何下载远端音频的路径**必须经 `fetchUntrusted`**——它按出口策略拦内网地址、逐跳复核重定向，见 `docs/concepts/security-model.md`。`attachment.data` 来自外部消息（用户、群、平台），可能携带攻击者控制的 URL。
 
-> 注意：asr-openai 用 `safeFetch` 仅下载 http(s) **附件**（`plugin-asr-openai/src/index.ts`），但向 `cfg.baseUrl/audio/transcriptions` 发起的转写 POST 用的是**裸 `fetch`**。这是配置型出口（`baseUrl` 由 owner 配，非外部输入），风险面与「外部 URL 下载」不同；但若你的后端 baseUrl 可能来自不可信源，应同样收口到 safeFetch。
+> 注意：asr-openai 向 `cfg.baseUrl/audio/transcriptions` 发起的转写 POST 用 `fetchFixed`（`plugin-asr-openai/src/index.ts`）：这是配置型出口（`baseUrl` 由 owner 配，非外部输入），不按出口策略判目标；若你的后端 baseUrl 可能来自不可信源，应改用 `fetchUntrusted`。
 
 ### storage 不是沙箱
 
@@ -215,7 +215,7 @@ process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实�
 
 ## 6. 注意事项与边界情形
 
-- **asr-openai 转写 POST 用裸 fetch**：仅附件下载走 safeFetch（详见 §5）。
+- **asr-openai 转写 POST 用 fetchFixed**：只有附件下载用 fetchUntrusted（详见 §5）。
 - **whisper-cpp 是重外部依赖**：需 `brew install whisper-cpp` + ffmpeg + 下载 GGML 模型（`plugin-asr-whisper-cpp/src/index.ts`），缺 `modelPath` 直接抛错。
 - **whisper-cpp 时间戳被丢**：它命令行带 `-nt`（no timestamps）只取纯文本（`plugin-asr-whisper-cpp/src/index.ts`），`TranscribeInput.withTimestamps` 在该后端**无效**，`TranscribeResult.segments` 永远为空。需要分段的消费方应优先选 openai 后端（`verbose_json`，`plugin-asr-openai/src/index.ts`）。
 - **空文本 ≠ 非语音**：whisper-cpp 静音返回空串；media 把空 `text` 当「识别失败」补占位（`plugin-media/src/service.ts`），消费方不应把空串解释成「确定无内容」。

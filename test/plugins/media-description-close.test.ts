@@ -6,6 +6,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import { rememberDescription } from '../../packages/plugin-media/src/cache.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -36,6 +37,7 @@ async function boot(readFile: (uri: string) => Promise<unknown>) {
       writes.push(uri);
     },
   } as never);
+  await registerNetwork(app);
   await app.plugin(media, {});
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   return { app, writes };

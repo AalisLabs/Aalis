@@ -124,6 +124,7 @@ describe('视频失败不进缓存', () => {
         },
       } as never,
       storage: { resolveLocalPath: async () => '/zz-host/v.mp4' } as never,
+      network: {} as never,
     });
     const { svc } = makeSvc();
     const video = 'data:/videos/onebot_t_group_1/onebot/0123456789abcdef.mp4';
@@ -169,6 +170,7 @@ describe('来源 → 落盘 ref 别名', () => {
       storage: {
         writeFile: async (uri: string) => void files.set(uri, ''),
       } as never,
+      network: {} as never,
     });
   });
 

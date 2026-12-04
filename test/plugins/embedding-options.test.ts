@@ -8,6 +8,7 @@ import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
 import type { ConfigSchema, SchemaField } from '../../packages/schema-config/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -51,6 +52,7 @@ describe('向量化提供者的模型下拉', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
+    await registerNetwork(app);
     await app.plugins.register(embeddingOllama, { baseUrl: ollama.url, model: 'zz-ollama-a', retries: 0 });
     await app.plugins.register(embeddingOpenai, {
       apiKey: 'zz-placeholder-key',
@@ -101,6 +103,7 @@ describe('向量化提供者的 baseUrl 带查询串或片段：读配置时报�
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
+    await registerNetwork(app);
     await app.plugins.register(plugin, { ...extra, baseUrl });
     await pluginsSettled(app);
 
@@ -140,6 +143,7 @@ describe('向量化提供者取模型列表随停用中止', () => {
     apps.push(app);
     await registerHubs(app);
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}${suffix}`;
+    await registerNetwork(app);
     await app.plugins.register(plugin, { ...extra, baseUrl, model: 'zz-model' });
     const source = app
       .bind({ contributions })

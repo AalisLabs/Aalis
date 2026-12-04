@@ -25,6 +25,7 @@ import {
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
@@ -65,6 +66,7 @@ function landInMemory(): string[] {
   setMediaRuntime({
     proc: {} as never,
     storage: { writeFile: async (uri: string) => void written.push(uri) } as never,
+    network: {} as never,
   });
   return written;
 }
@@ -220,6 +222,7 @@ describe('图片落盘失败', () => {
           throw new Error('ENOSPC: no space left on device');
         },
       } as never,
+      network: {} as never,
     });
   }
 
@@ -310,6 +313,7 @@ async function bootWithDoctor() {
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store);
   await app.plugins.register(doctorPlugin, {});
+  await registerNetwork(app);
   await app.plugins.register(mediaPlugin, {});
   if (app.plugins.getPlugin(mediaPlugin.name)?.state !== 'active') throw new Error('plugin-media 没有激活');
   const service = host.services.use.get(doctor) as DoctorService;

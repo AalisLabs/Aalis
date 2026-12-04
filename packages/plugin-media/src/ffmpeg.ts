@@ -17,6 +17,18 @@ export function needsFrames(bytes: Uint8Array): boolean {
 }
 
 /**
+ * 静图交出的形态：读到了字节、按文件头判定是图片的，一律按这些字节转成 data URL，类型取判定结果：存储地址与 data URL 也不按
+ * 扩展名或写着的类型猜。网址没读到图片的字节时抛出：不把网址交给识别模型或主模型的提供方去取（取的地方不受出口策略管），
+ * 调用方丢掉这张；别的读不到与不是图片的照原样，由识别与直通的规范化去读
+ */
+export function staticImageSource(data: string, bytes: Uint8Array | null): string {
+  const format = bytes && detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
+  if (bytes && format?.kind === 'image') return `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}`;
+  if (isWebUrl(data)) throw new Error(`网址没取到图片的字节，这张不交给模型: ${data}`);
+  return data;
+}
+
+/**
  * 来源的字节：base64 data URL 解码，file:// 经 process 读，网址经 safeFetchBuffer 下载（20 MiB 上限，随 signal 停下），
  * 存储地址经 storage 读。别的形态与读不出的为 null：调用方按静图交给识别或规范化，取不到由它们报出；中止时抛中止原因
  */

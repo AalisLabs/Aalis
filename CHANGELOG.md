@@ -547,6 +547,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先生成请求经插件自己的连接池直连，模型发现与 Ollama 的能力探测经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理只对后者起作用。去掉对 `undici` 的依赖，@aalis/plugin-llm-ollama 另去掉对 @aalis/util-network-guard 的依赖。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek（破坏性）：消息里网址形式的图片先经网络服务的 `fetchUntrusted` 取回、内联成 data URL 再发；取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张、记一条 warn，请求照发；请求带 `requireImages` 而一张都没留下时报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。原先网址原样写进 `image_url`，由服务商去取。
 - @aalis/plugin-llm-ollama：网址形式的图片经网络服务的 `fetchUntrusted` 取，按网络服务的出口策略判目标；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判。取不到时的 warn 改成「取不到图片，这张不交给模型: <网址>」并带原因，原先按情形分「下载图片失败 (<状态码>)」「下载图片超过体积上限」「下载图片异常」三句。
+- @aalis/plugin-embedding-openai、@aalis/plugin-embedding-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求（向量化、启动时的连通性检查、列模型）经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它起作用。
+- @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的音频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判，去掉对它的依赖。目标被拒时转写报网络服务的文字（如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」），原先是「拒绝访问私网/回环地址: <地址>」。@aalis/plugin-asr-openai 的转写请求经 `fetchFixed`，原先经 Node 自带的 fetch。
+- @aalis/plugin-media（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的图片、音频与视频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`，去掉对它的依赖。
+- @aalis/plugin-media：网址形式的图片不交给识别模型或主模型的提供方去取。没读到图片的字节（下载失败、被出口策略拒绝或内容不是图片）时，到达时识别记成识别失败，原因写「网址没取到图片的字节，这张不交给模型: <网址>」；`describeImage`（看图工具与转发、读文件等按网址识图的调用方）以同一句报错；直通主模型时丢掉这张并记一条 warn。识别处理器（`describe`）收到网址形式的图片时先经网络服务取回、内联成 data URL，取不到的同样报这一句。原先没读到字节的网址原样交给识别模型或主模型，由提供方去取。
 
 ### 终端客户端
 

@@ -1193,6 +1193,9 @@ importers:
       '@aalis/api-asr':
         specifier: workspace:>=0.12.1 <1.0.0
         version: link:../api-asr
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -1208,9 +1211,6 @@ importers:
       '@aalis/util-file-signature':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
-      '@aalis/util-network-guard':
-        specifier: workspace:>=0.7.0 <1.0.0
-        version: link:../util-network-guard
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -1227,6 +1227,9 @@ importers:
       '@aalis/api-asr':
         specifier: workspace:>=0.12.1 <1.0.0
         version: link:../api-asr
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -1239,9 +1242,6 @@ importers:
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
-      '@aalis/util-network-guard':
-        specifier: workspace:>=0.7.0 <1.0.0
-        version: link:../util-network-guard
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -1615,6 +1615,9 @@ importers:
       '@aalis/api-embedding':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-embedding
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-webui':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-webui
@@ -1643,6 +1646,9 @@ importers:
       '@aalis/api-embedding':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-embedding
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-webui':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-webui
@@ -2200,6 +2206,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -2227,9 +2236,6 @@ importers:
       '@aalis/util-file-signature':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../util-file-signature
-      '@aalis/util-network-guard':
-        specifier: workspace:>=0.7.0 <1.0.0
-        version: link:../util-network-guard
     devDependencies:
       '@aalis/core':
         specifier: workspace:*

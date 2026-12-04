@@ -5,6 +5,7 @@ import { embedding } from '../../packages/api-embedding/src/index.js';
 import { App, type PluginDefinition, services } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // EmbeddingService.modelId 是向量空间标识：消费方（user-relation）把它并入向量
@@ -35,6 +36,7 @@ describe('embedding 提供者声明 modelId', () => {
     servers.push(fake.server);
     const app = new App({ logLevel: 'error' });
     apps.push(app);
+    await registerNetwork(app);
     await app.plugins.register(plugin, { ...config, baseUrl: fake.baseUrl });
     const svc = app.bind({ services }).services.use.get(embedding);
     if (!svc) throw new Error('embedding 服务未就绪');

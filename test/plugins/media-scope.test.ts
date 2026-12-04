@@ -515,7 +515,7 @@ describe('真实写入方产出的路径判据都接受', () => {
 
   it('媒体识别把入站的图落盘，地址写在附件的 ref 上（存档的附件清单按它记）', async () => {
     const { files, storage } = memStorage();
-    setMediaRuntime({ proc: {} as never, storage });
+    setMediaRuntime({ proc: {} as never, storage, network: {} as never });
     const cfg = {
       recognitionTimeoutMs: 60_000,
       vision: { recognizeOnArrival: false, delivery: 'auto', maxTokens: 300, think: false },

@@ -10,13 +10,13 @@
 
 import { Buffer } from 'node:buffer';
 import { type ASRService, asr, type TranscribeInput, type TranscribeResult } from '@aalis/api-asr';
+import { type Network, network } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import { processService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import { isStorageUri, isWebUrl, storage as storageService } from '@aalis/api-storage';
 import { config, definePlugin, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { safeFetch } from '@aalis/util-network-guard';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -61,12 +61,14 @@ const DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 15_000;
 
 /**
- * 下载远程音频。safeFetch 只管 SSRF 与重定向，不带超时也不限体积；入站语音 URL 由外部平台给出，
+ * 下载远程音频。fetchUntrusted 只按出口策略判目标与每一跳，不带这次下载的超时也不限体积；入站语音 URL 由外部平台给出，
  * 对端不应答会让整轮语音回合一直阻塞，超大响应会整个读进内存。超时信号覆盖连接与读取响应体，调用方中止时同样停下；
  * 体积按流式累计判定——不用 arrayBuffer()，无 Content-Length 的响应要全部读完才看得到大小。
  */
-async function downloadAudio(url: string, signal: AbortSignal): Promise<Buffer> {
-  const resp = await safeFetch(url, { signal: AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), signal]) });
+async function downloadAudio(network: Network, url: string, signal: AbortSignal): Promise<Buffer> {
+  const resp = await network.fetchUntrusted(url, {
+    signal: AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), signal]),
+  });
   if (!resp.ok) throw new Error(`下载失败 ${resp.status}`);
   const declared = Number(resp.headers.get('content-length'));
   if (declared > DOWNLOAD_MAX_BYTES) {
@@ -109,6 +111,7 @@ async function writeTempAudio(
 async function materializeAudio(
   proc: ProcessService,
   storage: StorageService,
+  network: Network,
   data: string,
   signal: AbortSignal,
 ): Promise<{ path: string; cleanup: () => Promise<void> }> {
@@ -119,7 +122,7 @@ async function materializeAudio(
     return { path: data.slice('file://'.length), cleanup: async () => {} };
   }
   if (isWebUrl(data)) {
-    return writeTempAudio(proc, storage, await downloadAudio(data, signal));
+    return writeTempAudio(proc, storage, await downloadAudio(network, data, signal));
   }
   // storage URI（scheme:/...）解析到本地路径
   if (isStorageUri(data)) {
@@ -150,7 +153,7 @@ async function toWav16k(
     });
 }
 
-const uses = { logger, config, lifecycle, provide, proc: processService, storage: storageService };
+const uses = { logger, config, lifecycle, provide, network, proc: processService, storage: storageService };
 
 export default definePlugin({
   name: '@aalis/plugin-asr-whisper-cpp',
@@ -164,17 +167,28 @@ export default definePlugin({
     const proc = caps.proc.use;
     const storage = caps.storage.use;
 
-    caps.provide.use(asr, buildAsrService(cfg, proc, storage, caps.lifecycle.use.signal), { priority: PRIORITY });
+    caps.provide.use(asr, buildAsrService(cfg, proc, storage, caps.network.use, caps.lifecycle.use.signal), {
+      priority: PRIORITY,
+    });
     caps.logger.use.info(`Whisper.cpp ASR 已注册 (model=${cfg.modelPath})`);
   },
 });
 
-/** activation 是本插件这次激活的中止信号：调用方没中止、本插件停用或重启时，下载、转码与识别同样停下 */
-function buildAsrService(cfg: Cfg, proc: ProcessService, storage: StorageService, activation: AbortSignal): ASRService {
+/**
+ * network 按本插件实例的出口取网址形式的音频（fetchUntrusted）。activation 是本插件这次激活的中止信号：调用方没中止、
+ * 本插件停用或重启时，下载、转码与识别同样停下
+ */
+function buildAsrService(
+  cfg: Cfg,
+  proc: ProcessService,
+  storage: StorageService,
+  network: Network,
+  activation: AbortSignal,
+): ASRService {
   return {
     async transcribe(input: TranscribeInput): Promise<TranscribeResult> {
       const signal = input.signal ? AbortSignal.any([input.signal, activation]) : activation;
-      const src = await materializeAudio(proc, storage, input.attachment.data, signal);
+      const src = await materializeAudio(proc, storage, network, input.attachment.data, signal);
       // ffmpeg 与 whisper-cli 的产物统一落在专用临时目录，避免污染输入所在的数据目录
       const work = await proc.makeTempDir('whisper');
       try {

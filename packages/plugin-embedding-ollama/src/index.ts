@@ -1,6 +1,7 @@
 import { contributions } from '@aalis/api-contributions';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type EmbeddingRequestOptions, type EmbeddingService, embedding } from '@aalis/api-embedding';
+import { type Network, network } from '@aalis/api-network';
 import type {} from '@aalis/api-webui'; // 贡献点 webui:options 的键类型经 declaration merging 并入，删掉会丢类型
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { configError, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -81,14 +82,15 @@ class OllamaEmbeddingService implements EmbeddingService {
   private useNewApi: boolean | null = null;
 
   /**
-   * activation 是本插件这次激活的中止信号：embed 把它与调用方的合起来；取模型列表的调用方（可选项来源、webui-server 合并各
-   * 提供者的取值）都不带信号，只用它。停用、重启、停机时请求随之停下
+   * network 按本插件实例的出口连 baseUrl（fetchFixed）。activation 是本插件这次激活的中止信号：embed 把它与调用方的合起来；
+   * 取模型列表的调用方（可选项来源、webui-server 合并各提供者的取值）都不带信号，只用它。停用、重启、停机时请求随之停下
    */
   constructor(
     baseUrl: string,
     model: string,
     timeoutMs: number,
     retries: number,
+    private readonly network: Network,
     private readonly activation: AbortSignal,
   ) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -103,7 +105,7 @@ class OllamaEmbeddingService implements EmbeddingService {
    *
    * 不能把 Response 原样交还调用方：`return res` 时 finally 已 clearTimeout，之后的
    * res.json()/res.text() 不再受 AbortController 保护，遇上「发完响应头却迟迟不发体」的
-   * 对端（模型正加载进显存、反代半死）会一直等到 undici 默认 bodyTimeout（300s），
+   * 对端（模型正加载进显存、反代半死）会一直等下去（fetchFixed 的连接器不设读响应体的时限），
    * 配置的「请求超时」形同虚设，索引路径上的一个并发槽也跟着被占住。
    */
   private async postJson(
@@ -116,7 +118,7 @@ class OllamaEmbeddingService implements EmbeddingService {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
-        const res = await fetch(`${this.baseUrl}${path}`, {
+        const res = await this.network.fetchFixed(`${this.baseUrl}${path}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
@@ -185,7 +187,7 @@ class OllamaEmbeddingService implements EmbeddingService {
   /** 本机 Ollama 的全部模型：本插件的可选项来源 embedding-ollama 用它。取不到（含停用时中止）为空列表 */
   async listModels(): Promise<string[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`, {
+      const res = await this.network.fetchFixed(`${this.baseUrl}/api/tags`, {
         signal: AbortSignal.any([AbortSignal.timeout(this.timeoutMs), this.activation]),
       });
       if (!res.ok) return [];
@@ -208,7 +210,15 @@ class OllamaEmbeddingService implements EmbeddingService {
  * doctor 是可选依赖：服务注册成功 != 模型可用，健康状况经 registerCheck 上报。contributions 交「Embedding 模型」下拉的
  * 可选项来源，缺席时下拉没有可选项
  */
-const uses = { config, logger, lifecycle, provide, doctor: optional(doctor), contributions: optional(contributions) };
+const uses = {
+  config,
+  logger,
+  lifecycle,
+  provide,
+  network,
+  doctor: optional(doctor),
+  contributions: optional(contributions),
+};
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -226,6 +236,7 @@ async function startOllamaEmbedding({
   logger,
   lifecycle,
   provide,
+  network,
   doctor,
   contributions,
 }: Caps): Promise<void> {
@@ -238,7 +249,7 @@ async function startOllamaEmbedding({
     throw configError(t('baseUrlQuery'));
   }
   const { baseUrl, model, timeoutMs } = cfg;
-  const service = new OllamaEmbeddingService(baseUrl, model, timeoutMs, cfg.retries, lifecycle.use.signal);
+  const service = new OllamaEmbeddingService(baseUrl, model, timeoutMs, cfg.retries, network.use, lifecycle.use.signal);
 
   // 启动时检查连通性（失败不阻塞，只警告）；停用或停机时中止
   try {

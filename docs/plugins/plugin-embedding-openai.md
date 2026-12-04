@@ -17,11 +17,14 @@ export default definePlugin({
     logger,
     lifecycle,
     provide,
+    network,
     contributions: optional(contributions),
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
+
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 的请求（向量化、启动时的连通性检查、列模型）用 `fetchFixed`。
 
 ## 配置
 

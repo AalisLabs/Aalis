@@ -145,7 +145,7 @@ describe('跨会话去重（真实 processMessage 全流）', () => {
 
 describe('落盘续命', () => {
   beforeAll(() => {
-    setMediaRuntime({ proc: {} as never, storage: fakeStorage as never });
+    setMediaRuntime({ proc: {} as never, storage: fakeStorage as never, network: {} as never });
   });
 
   it('快照可灌回：本进程从未识别过的内容也能命中', async () => {

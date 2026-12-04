@@ -259,6 +259,7 @@ function stubMediaRuntime(): void {
       writeFile: async (uri: string, data: Uint8Array) => void files.set(uri, data),
       readFile: async (uri: string) => files.get(uri),
     } as never,
+    network: {} as never,
   });
 }
 
@@ -269,6 +270,9 @@ const WAV_DATA_URL = `data:audio/wav;base64,${Buffer.concat([
   Buffer.from('WAVE'),
   Buffer.alloc(8),
 ]).toString('base64')}`;
+
+/** 识图的输入：data URL 原样交给模型，不用取 */
+const IMAGE_DATA_URL = 'data:image/png;base64,AAAA';
 
 describe('LLM 识别在长度上限处停下', () => {
   const CUT_OFF = '半截描述（已在长度上限处截断）';
@@ -304,7 +308,7 @@ describe('LLM 识别在长度上限处停下', () => {
     [undefined, '半截描述'],
   ] as const)('识图：结束原因 %s → %s', async (finishReason, expected) => {
     const r = await processor('vision', finishReason).describe?.({
-      attachments: [{ kind: 'image', data: 'https://zz.invalid/a.png' }],
+      attachments: [{ kind: 'image', data: IMAGE_DATA_URL }],
       mode: 'single',
     });
     expect(r?.descriptions[0]).toBe(expected);
@@ -322,7 +326,7 @@ describe('LLM 识别在长度上限处停下', () => {
 
   it('在上限处停下、正文为空：不加标记，仍是空的识别结果', async () => {
     const described = await processor('vision', 'length', '  ').describe?.({
-      attachments: [{ kind: 'image', data: 'https://zz.invalid/a.png' }],
+      attachments: [{ kind: 'image', data: IMAGE_DATA_URL }],
       mode: 'single',
     });
     const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(8)]);
@@ -374,7 +378,7 @@ describe('LLM 识别的思考档位', () => {
       { vision: { maxTokens: 2048, think }, audio: { maxTokens: 2048, think } },
     );
     if (cap === 'vision') {
-      await found?.describe?.({ attachments: [{ kind: 'image', data: 'https://zz.invalid/a.png' }], mode: 'single' });
+      await found?.describe?.({ attachments: [{ kind: 'image', data: IMAGE_DATA_URL }], mode: 'single' });
     } else {
       await found?.transcribe?.({ attachment: { kind: 'audio', data: WAV_DATA_URL } });
     }

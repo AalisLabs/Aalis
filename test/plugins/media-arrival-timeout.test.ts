@@ -67,6 +67,7 @@ function landInMemory(): string[] {
         return data;
       },
     } as never,
+    network: {} as never,
   });
   return written;
 }

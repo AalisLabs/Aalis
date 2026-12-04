@@ -16,6 +16,7 @@ import {
 import media from '../../packages/plugin-media/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -80,6 +81,7 @@ async function boot(seed: Record<string, string>, opts: StorageOpts = {}) {
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, sessionTableManager([]));
   host.provide.use(storage, store.service as never);
+  await registerNetwork(app);
   await app.plugin(media, {});
   if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
   /** 描述缓存的结果行（文字按原文） */

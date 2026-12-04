@@ -125,7 +125,7 @@ async function setup(sessionScoped: string[] = []) {
   started.host.events.use.on('outbound:message', message => {
     message.delivery = Promise.resolve({ ok: true });
   });
-  setMediaRuntime({ proc: {} as never, storage: fileStorage });
+  setMediaRuntime({ proc: {} as never, storage: fileStorage, network: {} as never });
   const config = {
     vision: { recognizeOnArrival: false, delivery: 'passthrough', maxTokens: 300, think: false },
     audio: { mode: 'disabled' },

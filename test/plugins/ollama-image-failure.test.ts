@@ -193,6 +193,7 @@ describe('识别失败的如实上报', () => {
     host.provide.use(processService, {} as never);
     host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
+    await registerNetwork(app);
     await app.plugin(mediaPlugin, {});
 
     const svc = host.services.use.get(media);

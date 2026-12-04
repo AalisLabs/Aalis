@@ -12,6 +12,7 @@ import { type EmbeddingService, embedding } from '../../packages/api-embedding/s
 import { App, provide, services } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 「服务注册成功 != 模型可用」：连通性检查失败只 warn、服务照常注册（刻意，Ollama 可能
@@ -127,6 +128,7 @@ describe('plugin-embedding-ollama: 健康状况对用户可见', () => {
     const doctor = makeDoctor();
     const host = app.bind({ provide, services });
     host.provide.use(doctorService, doctor);
+    await registerNetwork(app);
     await app.plugins.register(embeddingOllama, {
       baseUrl: fake.baseUrl,
       model,

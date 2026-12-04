@@ -12,8 +12,8 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
 import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -129,6 +129,7 @@ async function boot(hang: Hang, frames = 2) {
   await registerHubs(app);
   const bound = app.bind({ media, hooks });
   await app.plugin(host, {});
+  await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
   await app.plugin(mediaPlugin, { video: { mode: 'frames+asr' }, audio: { mode: 'enabled' } });
   if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
   const service: MediaService = bound.media.use;
@@ -213,9 +214,7 @@ describe('来消息即识别随停用中止', () => {
       });
     });
     await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；用完复原
     cleanups.push(async () => {
-      setNetworkPolicy({ blockPrivate: true });
       upstream.closeAllConnections();
       await new Promise(resolve => upstream.close(resolve));
     });

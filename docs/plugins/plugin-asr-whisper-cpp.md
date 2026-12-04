@@ -18,12 +18,15 @@ definePlugin({
     logger,
     config,
     provide,
+    network,
     proc: processService,
     storage,
   },
   apply(caps) { /* 见源码 */ },
 })
 ```
+
+只有取网址形式的音频时出站：经 [network 服务](../services/network.md) 的 `fetchUntrusted`、按本实例的出口走，目标按出口策略判。转码与识别在本机跑子进程，不联网。
 
 ## 配置
 

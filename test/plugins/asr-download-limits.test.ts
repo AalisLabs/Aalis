@@ -8,7 +8,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 两个 ASR 插件的远程音频下载与 plugin-media 同口径：带超时信号、20 MiB 流式限额。
@@ -24,7 +24,6 @@ let server: Server;
 let port: number;
 
 beforeAll(async () => {
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机测试服务；afterAll 复原
   server = createServer((req, res) => {
     if (req.url === '/ok') {
       res.writeHead(200, { 'content-type': 'audio/mpeg' });
@@ -44,7 +43,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  setNetworkPolicy({ blockPrivate: true });
   server.closeAllConnections();
   await new Promise<void>(resolve => server.close(() => resolve()));
 });
@@ -99,6 +97,7 @@ async function bootAsr(plugin: PluginDefinition, config: Record<string, unknown>
     },
     readFile: async () => '转写文本',
   } as never);
+  await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的测试服务
   await app.plugin(plugin, config);
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${plugin.name} 未激活（state=${state}）`);

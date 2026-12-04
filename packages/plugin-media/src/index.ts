@@ -22,6 +22,7 @@ import { hooks } from '@aalis/api-hooks';
 import { llm } from '@aalis/api-llm';
 import { clearSessionMedia, media } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
+import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { sessionManager } from '@aalis/api-session-manager';
 import { storage as storageService } from '@aalis/api-storage';
@@ -295,6 +296,8 @@ const uses = {
   provide,
   proc: processService,
   storage: storageService,
+  /** 取网址形式的图片、音频与视频：按本插件实例的出口，目标按出口策略判 */
+  network,
   llm: optional(llm),
   asr: optional(asr),
   tools: optional(tools),
@@ -324,7 +327,7 @@ function run(caps: Caps): void {
   const parsed = parseConfig(configSchema, caps.config.use, caps.logger.use);
   const cfg = resolveCfg(parsed);
   const logger = caps.logger.use;
-  setMediaRuntime({ proc: caps.proc.use, storage: caps.storage.use });
+  setMediaRuntime({ proc: caps.proc.use, storage: caps.storage.use, network: caps.network.use });
   const svc = new MediaServiceImpl(caps, cfg);
 
   caps.provide.use(media, svc);

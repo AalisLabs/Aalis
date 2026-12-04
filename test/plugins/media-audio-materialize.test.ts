@@ -6,12 +6,13 @@ import { dirname, join } from 'node:path';
 import type { Logger } from '@aalis/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
+import type { Network } from '../../packages/api-network/src/index.js';
 import { materializeBytes } from '../../packages/plugin-media/src/ffmpeg.js';
 import type { AdapterCaps } from '../../packages/plugin-media/src/llm-adapter.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { ref } from '../fixtures/service-ref.js';
+import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 音频附件物化：http 下载件与 file:// 件都必须能交给 LLM 转写。
@@ -32,9 +33,10 @@ const MP3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]
 let base: string;
 let server: Server;
 let port: number;
+let local: Awaited<ReturnType<typeof boundNetwork>>;
 
 /** tmp:/<子目录>/<文件> ←→ 真实临时目录，proc/storage 两个服务都落在真 fs 上 */
-function realRuntime(baseDir: string): void {
+function realRuntime(baseDir: string, network: Network): void {
   const toPath = (uri: string): string => join(baseDir, uri.replace(/^tmp:\//, ''));
   let seq = 0;
   setMediaRuntime({
@@ -57,6 +59,7 @@ function realRuntime(baseDir: string): void {
       },
       readFile: (uri: string) => readFile(toPath(uri)),
     } as never,
+    network,
   });
 }
 
@@ -78,9 +81,9 @@ function audioLLMCaps(): { caps: AdapterCaps; audios: () => string[]; request: (
 }
 
 beforeAll(async () => {
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机测试服务；afterAll 复原
   base = await mkdtemp(join(tmpdir(), 'aalis-audio-mat-'));
-  realRuntime(base);
+  local = await boundNetwork({ policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机测试服务
+  realRuntime(base, local.network);
   server = createServer((req, res) => {
     // 刻意无扩展名（实测的 audio.com/download 形态）
     if (req.url === '/download') {
@@ -95,7 +98,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  setNetworkPolicy({ blockPrivate: true });
+  await local.stop();
   await new Promise<void>(resolve => server.close(() => resolve()));
   await rm(base, { recursive: true, force: true });
 });

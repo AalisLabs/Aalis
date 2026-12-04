@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type EmbeddingService, embedding } from '../../packages/api-embedding/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 新旧 API 探测（真 HTTP 服务）：
@@ -60,6 +61,7 @@ describe('plugin-embedding-ollama: 新旧 API 探测', () => {
   async function load(baseUrl: string): Promise<EmbeddingService> {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
+    await registerNetwork(app);
     await app.plugins.register(embeddingOllama, { baseUrl, model: 'm', timeoutMs: 2000, retries: 0 });
     const svc = app.bind({ services }).services.use.get(embedding);
     if (!svc) throw new Error('embedding 服务未就绪');

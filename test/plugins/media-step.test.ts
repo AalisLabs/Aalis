@@ -259,6 +259,7 @@ describe('识别的进度', () => {
           throw new Error('磁盘满了');
         },
       } as never,
+      network: {} as never,
     });
     const { svc, steps, log } = makeSvc({ recognizeOnArrival: false });
     await svc.processMessage(
@@ -282,7 +283,11 @@ describe('识别的进度', () => {
   });
 
   it('语音开了这一步，视频不用等（看帧与听音轨的模型都没有）而没读出来：不算没识别出来', async () => {
-    setMediaRuntime({ proc: {} as never, storage: { resolveLocalPath: async () => undefined } as never });
+    setMediaRuntime({
+      proc: {} as never,
+      storage: { resolveLocalPath: async () => undefined } as never,
+      network: {} as never,
+    });
     const { svc, steps, log } = makeSvc({ blind: true, video: 'frames' });
     await svc.processMessage(message([voice('step-16'), { kind: 'video', data: 'data:/videos/step-16.mp4' }]), IN_TURN);
     expect(log).toContain('transcribe');
@@ -290,7 +295,11 @@ describe('识别的进度', () => {
   });
 
   it('视频要等（有看帧的模型）而没读出来：结束报成出错，写「有附件没识别出来」', async () => {
-    setMediaRuntime({ proc: {} as never, storage: { resolveLocalPath: async () => undefined } as never });
+    setMediaRuntime({
+      proc: {} as never,
+      storage: { resolveLocalPath: async () => undefined } as never,
+      network: {} as never,
+    });
     const { svc, steps } = makeSvc({ video: 'frames' });
     await svc.processMessage(message([{ kind: 'video', data: 'data:/videos/step-video-unread.mp4' }]), IN_TURN);
     expect(steps.map(step => step.status)).toEqual(['start', 'error']);

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage as HttpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ChatModelRequest, LLMModel } from '../../packages/api-llm/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
@@ -8,11 +8,11 @@ import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.j
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { gif } from '../fixtures/file-heads.js';
 import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
+import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // analyze_image（识图）声明可转后台：执行器给这次调用的中止信号经 media 服务一路传到识图的模型调用，中止时识图停住；调用方
@@ -103,6 +103,7 @@ function frameTools(hang: 'ffprobe' | 'ffmpeg') {
       },
     } as never,
     storage: { writeFile: async () => {} } as never,
+    network: {} as never,
   });
   return calls;
 }
@@ -202,7 +203,9 @@ describe('analyze_image 可转后台', () => {
       req.socket.on('close', () => closed.push(req.url ?? ''));
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；结束时复原
+    const local = await boundNetwork({ policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
+    onTestFinished(() => local.stop());
+    setMediaRuntime({ proc: {} as never, storage: {} as never, network: local.network });
     try {
       const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/slow.png`;
       const ac = new AbortController();
@@ -213,7 +216,6 @@ describe('analyze_image 可转后台', () => {
       await rejected;
       expect(requests, '识图模型一次也没被调用').toHaveLength(0);
     } finally {
-      setNetworkPolicy({ blockPrivate: true });
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }

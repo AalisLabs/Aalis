@@ -20,6 +20,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, renderIn } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { roomCommands, seedRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -80,6 +81,7 @@ async function setup(language: string) {
   await app.plugin(memoryInMemory);
   await seedRooms(host.memory.use, { [ROOM]: ROOM });
   const plugins = [mediaPlugin, sessionManagerPlugin, sessionSettingsPlugin, gatewayPlugin, commandsPlugin, i18nPlugin];
+  await registerNetwork(app);
   await Promise.all(plugins.map(definition => app.plugin(definition, {})));
   await pluginsSettled(app);
   for (const { name } of plugins) {

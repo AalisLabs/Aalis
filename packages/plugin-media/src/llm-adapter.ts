@@ -17,7 +17,7 @@ import type { Logger, ProviderEntry, ServiceSelection } from '@aalis/core';
 import { asText, toSource } from '@aalis/schema-i18n';
 import type { Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
-import { materializeAttachment, transcodeAudioToWav } from './ffmpeg.js';
+import { materializeAttachment, readSourceBytes, staticImageSource, transcodeAudioToWav } from './ffmpeg.js';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
@@ -168,7 +168,8 @@ const DIRECT_AUDIO: ReadonlySet<MediaFormatName> = new Set(['MP3', 'WAV', 'OGG',
  * 把 image attachment.data 规范化为 `data:image/...;base64,...` 形式，
  * 供 LLM provider 直接消费。处理策略：
  * - 已经是 `data:image/...;base64,...` → 原样返回
- * - http(s) URL → 原样返回（由 provider 自行下载）
+ * - http(s) URL → 经网络服务取回（随 signal 停下），读到图片的字节转成 data URL；没读到的抛出（见 staticImageSource），
+ *   不把网址交给 provider 去取
  * - 其他形式（storage URI `data:/...`、file://、绝对路径）
  *   → 走 materializeAttachment 物化到 storage，读出字节后转为 data URL
  *
@@ -176,9 +177,9 @@ const DIRECT_AUDIO: ReadonlySet<MediaFormatName> = new Set(['MP3', 'WAV', 'OGG',
  * 只认 data URI / http / file:// / 绝对路径，存储地址会被原样当作 base64 送给 Ollama，触发
  * `illegal base64 data at input byte N`。在 media 层统一规范化为 data URL 后，所有 vision provider 都能正确解码。
  */
-export async function imageToBase64DataUrl(data: string, mimeType?: string): Promise<string> {
+export async function imageToBase64DataUrl(data: string, mimeType?: string, signal?: AbortSignal): Promise<string> {
   if (/^data:image\/[^;]+;base64,/.test(data)) return data;
-  if (isWebUrl(data)) return data;
+  if (isWebUrl(data)) return staticImageSource(data, await readSourceBytes(data, signal));
   const mat = await materializeAttachment(data);
   if (!mat) throw new Error(`无法物化图片附件: ${data.slice(0, 80)}`);
   try {
@@ -281,10 +282,10 @@ function wrapLLMAsProcessor(
       const think = opts.think ?? false;
 
       // 图片走 images[] 字段；视频帧已被预处理拆为图片再调用本方法。
-      const images = await Promise.all(input.attachments.map(a => imageToBase64DataUrl(a.data, a.mimeType)));
-      // data URL 才按 base64 估字节；http(s) 是透传给 provider 自行下载的，
-      // 拿它的字符串长度套 base64 公式会算出 0KB，与「图片确实是空的」无从区分。
-      const sizes = images.map(s => (s.startsWith('data:') ? `${Math.round((s.length * 3) / 4 / 1024)}KB` : 'URL'));
+      const images = await Promise.all(
+        input.attachments.map(a => imageToBase64DataUrl(a.data, a.mimeType, input.signal ?? signal)),
+      );
+      const sizes = images.map(s => `${Math.round((s.length * 3) / 4 / 1024)}KB`);
       const messages: Message[] = [{ role: 'user', content: prompt, images }];
       const t0 = Date.now();
       logger.info(

@@ -9,6 +9,7 @@ import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
@@ -71,6 +72,7 @@ describe('transformModelImages：附件引用不得流向 provider', () => {
         writeFile: async () => {},
         resolveLocalPath: async () => '/tmp/zz-model-images/b4476ff0fcb7e633.gif',
       } as never,
+      network: {} as never,
     });
     const out = await svcWith().transformModelImages([REF], 'passthrough');
     expect(out).toHaveLength(1);
@@ -95,6 +97,7 @@ describe('agent:llm:before 中间件：describe 模式也必须过形态闸', ()
     host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
+    await registerNetwork(app);
     await app.plugin(media, { vision: { delivery: 'describe' } });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 
@@ -123,6 +126,7 @@ describe('agent:llm:before 中间件：describe 模式也必须过形态闸', ()
     host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, {} as never);
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
+    await registerNetwork(app);
     await app.plugin(media, { vision: { delivery: 'describe' } });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
 

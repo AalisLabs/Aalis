@@ -8,7 +8,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
 import { type MediaConfigResolved, MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -36,9 +36,7 @@ async function hangingUpstream() {
     });
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；用完复原
   cleanups.push(async () => {
-    setNetworkPolicy({ blockPrivate: true });
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
@@ -72,6 +70,7 @@ async function boot(plugin: PluginDefinition, config: Record<string, unknown>, h
     writeFile: async () => {},
     readFile: async () => '转写文本',
   } as never);
+  await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
   await app.plugin(plugin, config);
   if (!host.asr.present) throw new Error(`${plugin.name} 没有注册 asr`);
   return { service: host.asr.use as ASRService, execs, disable: () => app.plugins.disable(plugin.name) };

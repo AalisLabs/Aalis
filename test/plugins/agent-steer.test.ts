@@ -37,6 +37,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { command, hanging, withCommands } from '../fixtures/clearing.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
@@ -379,6 +380,7 @@ describe.each([
         const root = app.bind({ provide });
         root.provide.use(processService, {} as never);
         root.provide.use(storage, {} as never);
+        await registerNetwork(app);
         await app.plugin(mediaPlugin, { vision: { delivery: 'describe', recognizeOnArrival: false } });
         await app.plugin(
           definePlugin({

@@ -13,6 +13,7 @@ import type { SchemaField } from '../../packages/schema-config/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -66,6 +67,7 @@ describe('音频识别后端的可选项', () => {
     host.provide.use(processService, {} as never);
     host.provide.use(sessionManager, sessionTableManager([]));
     host.provide.use(storage, STORAGE as never);
+    await registerNetwork(app);
     await app.plugin(mediaPlugin, {});
     expect(app.plugins.getPlugin(mediaPlugin.name)?.state).toBe('active');
     expect(preferOptions(), '激活时池是空的，只有「自动」').toEqual(['']);

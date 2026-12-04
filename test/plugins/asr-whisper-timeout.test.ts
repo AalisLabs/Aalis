@@ -4,6 +4,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import whisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 两处 execFile 必须带 timeout：LocalProcessService.spawn 只在 opts.timeout>0 时才武装
@@ -57,6 +58,7 @@ describe('plugin-asr-whisper-cpp: 子进程必须带超时', () => {
     const calls: Call[] = [];
     const { app, host } = makeApp(calls);
     apps.push(app);
+    await registerNetwork(app);
     await app.plugin(whisper, { modelPath: '/models/ggml.bin', timeoutMs: 30_000 });
     // 插件停在 pending（required 的 process / storage 没提供者）时 asr 也不会注册，
     // 下面的断言会退化成「没人调 execFile」而恒真，故先核激活状态

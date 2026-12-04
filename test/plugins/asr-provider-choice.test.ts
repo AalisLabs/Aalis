@@ -5,6 +5,7 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide, services } from '../../packages/core/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -28,6 +29,7 @@ async function boot(plugins: Array<[typeof asrOpenai | typeof asrWhisper, Record
   const host = app.bind({ provide, services });
   host.provide.use(processService, {} as never);
   host.provide.use(storage, {} as never);
+  await registerNetwork(app);
   for (const [definition, config] of plugins) await app.plugins.register(definition, config);
   for (const [{ name }] of plugins) expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
   return host.services.use.inspect(asr).map(entry => entry.contextId);
@@ -55,6 +57,7 @@ describe('asr-openai 的 baseUrl', () => {
     const host = app.bind({ provide, services });
     host.provide.use(processService, {} as never);
     host.provide.use(storage, {} as never);
+    await registerNetwork(app);
     await app.plugins.register(asrOpenai, { apiKey: '<密钥>', baseUrl });
     await pluginsSettled(app);
 

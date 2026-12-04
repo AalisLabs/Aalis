@@ -10,7 +10,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import asrOpenai from '../../packages/plugin-asr-openai/src/index.js';
 import asrWhisper from '../../packages/plugin-asr-whisper-cpp/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 音频的文件名与临时文件：
@@ -46,6 +46,7 @@ async function bootAsr(
   // 桩先就位：whisper-cpp 把 process / storage 声明成 required，缺席会被激活闸挡在 pending
   host.provide.use(processService, services.process as never);
   host.provide.use(storage, services.storage as never);
+  await registerNetwork(app, { policy: { blockPrivate: false } }); // 网络服务的出口策略不只放行公网地址：只为连本机的测试服务
   await app.plugin(plugin, config);
   const state = app.plugins.getPlugin(plugin.name)?.state;
   if (state !== 'active') throw new Error(`插件 ${plugin.name} 未激活（state=${state}）`);
@@ -79,7 +80,6 @@ function storageService(written: string[]): Record<string, unknown> {
 }
 
 beforeAll(async () => {
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机测试服务；afterAll 复原
   base = await mkdtemp(join(tmpdir(), 'aalis-asr-ext-'));
   server = createServer((req, res) => {
     if (req.url?.startsWith('/download')) {
@@ -95,7 +95,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  setNetworkPolicy({ blockPrivate: true });
   await new Promise<void>(resolve => server.close(() => resolve()));
   await rm(base, { recursive: true, force: true });
 });

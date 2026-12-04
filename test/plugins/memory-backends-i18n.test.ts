@@ -16,6 +16,7 @@ import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.j
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { isTextError } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -154,6 +155,7 @@ describe('Ollama 嵌入的诊断项：包装句按读者的语言，上游原话
         return () => {};
       },
     } as unknown as DoctorService);
+    await registerNetwork(app);
     await app.plugins.register(embeddingOllama, { baseUrl: 'http://gw.invalid:11434', model: 'zz', retries: 0 });
     const spec = specs[0];
     if (!spec) throw new Error('没有登记诊断项');

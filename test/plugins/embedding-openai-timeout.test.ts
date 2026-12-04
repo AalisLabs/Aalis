@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { App, services } from '../../packages/core/src/index.js';
 import embeddingOpenai from '../../packages/plugin-embedding-openai/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // embed()/listModels() 原先两处 fetch 都不带 signal、构造函数也不接超时参数：请求永不
@@ -92,6 +93,7 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
       const host = app.bind({ services });
 
       const t0 = Date.now();
+      await registerNetwork(app);
       await app.plugins.register(embeddingOpenai, {
         apiKey: 'sk-test-placeholder',
         baseUrl: fake.baseUrl,
@@ -117,6 +119,7 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     const host = app.bind({ services });
+    await registerNetwork(app);
     await app.plugins.register(embeddingOpenai, {
       apiKey: 'sk-test-placeholder',
       baseUrl: fake.baseUrl,
@@ -146,6 +149,7 @@ describe('plugin-embedding-openai: 请求自带超时', () => {
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     const host = app.bind({ services });
+    await registerNetwork(app);
     await app.plugins.register(embeddingOpenai, {
       apiKey: 'sk-test-placeholder',
       baseUrl: fake.baseUrl,

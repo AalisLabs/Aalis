@@ -12,6 +12,7 @@ import type { TextRef } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { gif } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -120,6 +121,7 @@ async function boot(
   const steps: string[][] = [];
   bound.events.use.on('session:step', step => void steps.push([step.kind, step.status, (step.text as TextRef).source]));
   await app.plugin(host, {});
+  await registerNetwork(app);
   await app.plugin(mediaPlugin, {
     video: { mode: video },
     audio: { mode: 'enabled' },

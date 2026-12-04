@@ -4,17 +4,18 @@ import type { AddressInfo } from 'node:net';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
 import { App, type Logger, provide } from '@aalis/core';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import type { MediaProcessor } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { be32, chunk, gif, png } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps } from '../fixtures/service-ref.js';
+import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 两种交付形态的出口变换（transformModelImages + agent:llm:before 中间件）：
@@ -73,6 +74,13 @@ function makeSvc(recognizeOnArrival = false): MediaServiceImpl {
   return new MediaServiceImpl(caps, cfg);
 }
 
+/** 网络服务的出口策略不只放行公网地址：只为连本机的上游桩（网址来源一组的上游在 127.0.0.1） */
+let local: Awaited<ReturnType<typeof boundNetwork>>;
+beforeAll(async () => {
+  local = await boundNetwork({ policy: { blockPrivate: false } });
+});
+afterAll(() => local.stop());
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.materializeBytes.mockResolvedValue({
@@ -94,6 +102,7 @@ beforeEach(() => {
       writeFile: async () => {},
       resolveLocalPath: async (uri: string) => `/zz-local/${uri.slice(uri.lastIndexOf('/') + 1)}`,
     } as never,
+    network: local.network,
   });
 });
 
@@ -163,7 +172,6 @@ describe('网址来源：先下载下来判，只下一次', () => {
   const requests: string[] = [];
 
   beforeAll(async () => {
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；afterAll 复原
     server = createServer((req, res) => {
       requests.push(req.url ?? '');
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
@@ -174,7 +182,6 @@ describe('网址来源：先下载下来判，只下一次', () => {
   });
 
   afterAll(async () => {
-    setNetworkPolicy({ blockPrivate: true });
     await new Promise(resolve => server.close(resolve));
   });
 
@@ -305,6 +312,8 @@ describe('describeImage 按字节判动图', () => {
   });
 
   it('给了本地缓存路径：从它读字节判动图，不下载网址', async () => {
+    const guarded = await boundNetwork();
+    onTestFinished(() => guarded.stop());
     setMediaRuntime({
       proc: {
         readExternalFile: async (uri: string) => {
@@ -313,11 +322,12 @@ describe('describeImage 按字节判动图', () => {
         },
       } as never,
       storage: {} as never,
+      network: guarded.network,
     });
     const svc = makeSvc();
     const vision = visionAnswering(() => '一段动图');
     svc.registerProcessor(vision.processor);
-    // 网址指向本机：受保护的下载拒内网地址，读它的话拿不到字节
+    // 网址指向本机：网络服务的出口策略拒内网地址，读它的话拿不到字节
     await svc.describeImage('http://127.0.0.1:9/remote.gif', { localPath: '/zz-cache/local.gif', noCache: true });
     expect(vision.modes).toEqual(['combined']);
   });
@@ -335,6 +345,7 @@ describe('agent:llm:before 中间件接线', () => {
     // media 自己取得到的对话模型：交付不看它，只看钩子交来的 acceptsImages
     host.provide.use(llm, { id: 'm', capabilities } as never, { entryId: 'zz-p/m' });
     const media = (await import('../../packages/plugin-media/src/index.js')).default;
+    await registerNetwork(app);
     await app.plugin(media, { vision: { delivery } });
     if (app.plugins.getPlugin(media.name)?.state !== 'active') throw new Error('plugin-media 未激活');
     return { app, host };

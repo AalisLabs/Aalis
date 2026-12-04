@@ -30,7 +30,6 @@ import {
   formatAttachmentRef,
   parseAttachmentRefs,
 } from '@aalis/schema-message';
-import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 
 /** 本插件在会话媒体目录里的子目录名（写入方）：上传的图片落在这里 */
 export const MEDIA_WRITER = 'media';
@@ -52,6 +51,7 @@ import {
   needsFrames,
   readSourceBytes,
   selectFrameIndices,
+  staticImageSource,
 } from './ffmpeg.js';
 import {
   DEFAULT_VISION_AUTO_PROMPT,
@@ -98,16 +98,6 @@ type Recognizing = IncomingMessage & Record<symbol, Recognition | undefined>;
  */
 function imageDescription(desc: string, ref: string | null): string {
   return ref ? formatAttachmentRef({ kind: AttachmentRefKind.Image, desc, ref }) : `[图片描述] ${desc}`;
-}
-
-/**
- * 静图交出的形态：读到了字节、按文件头判定是图片的，一律按这些字节转成 data URL，类型取判定结果：网址不让识别模型的提供方
- * 再下一次，存储地址与 data URL 也不按扩展名或写着的类型猜；读不到与不是图片的照原样，由识别与直通的规范化去读
- */
-function staticImageSource(data: string, bytes: Uint8Array | null): string {
-  if (!bytes) return data;
-  const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
-  return format?.kind === 'image' ? `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}` : data;
 }
 
 /**
@@ -793,8 +783,8 @@ export class MediaServiceImpl implements MediaService {
    * 直通必须过**形态规范化**：适配器给 attachment.data 的是落盘的存储地址
    * （`data:/images/…`），而 provider 只认 data URI / http / file:// / 绝对路径，原样交出
    * 会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮
-   * 回复失败）。已经是 data URI / http 的逐字节原样返回；交不出合法形态的那一张丢弃并
-   * warn——留着它等于让整轮请求被 provider 拒收。
+   * 回复失败）。已经是 data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的那一张丢弃并
+   * warn——网址不交给 provider 去取，交不出的留着等于让整轮请求被 provider 拒收。
    *
    * signal（analyze_image 直通分支交这次调用的）与本插件这次激活的合起来（见 callSignal），交给读来源字节与抽帧：中止时
    * 抛中止原因，不等满 ffprobe、ffmpeg 的超时。
@@ -807,10 +797,10 @@ export class MediaServiceImpl implements MediaService {
     if (delivery === 'describe') return [];
     const signal = this.callSignal(callerSignal);
     const out: string[] = [];
-    /** 交给 provider 前的最后一道：非 data URI / http 的一律物化成 data URL，失败就丢这一张。 */
-    const normalized = async (src: string): Promise<void> => {
+    /** 交给 provider 前的最后一道：非 data URI 的一律物化成 data URL，网址没取到图片的与物化失败的丢这一张。 */
+    const normalized = async (data: string, bytes: Uint8Array | null): Promise<void> => {
       try {
-        out.push(await imageToBase64DataUrl(src));
+        out.push(await imageToBase64DataUrl(staticImageSource(data, bytes)));
       } catch (err) {
         this.logger.warn(`[passthrough] 图片无法规范化，本轮丢弃该图: ${(err as Error).message}`);
       }
@@ -825,7 +815,7 @@ export class MediaServiceImpl implements MediaService {
         this.logger.info(`[passthrough] 动图抽帧 ${frames.length} 帧直通主模型`);
         out.push(...frames); // 抽帧产物已是 data URI
       } else {
-        await normalized(staticImageSource(data, bytes));
+        await normalized(data, bytes);
       }
     }
     return out;
