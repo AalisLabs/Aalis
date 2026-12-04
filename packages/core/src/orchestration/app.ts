@@ -34,8 +34,8 @@ export interface AppOptions {
   /**
    * 注入自定义 Logger 实现。
    * 注入后 core 不再写 LogHub 管线——runtime 的 console/file/webui sink
-   * 监听的是 LogHub，是否对接由注入方自理。缺省 = DefaultLogger（写入 logHub）。要按 App 固定日志时间戳，
-   * 注入 `new DefaultLogger('aalis', level, hub, now)`。
+   * 监听的是 LogHub，是否对接由注入方自理。缺省 = DefaultLogger（根 scope 是 `app`，写入 logHub）。要按 App 固定日志时间戳，
+   * 注入 `new DefaultLogger('app', level, hub, now)`。
    * 注入的实现须满足 {@link Logger} 写明的要求；`app.logger` 就是注入的（或缺省的）这个对象。
    * 插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。
    */
@@ -68,7 +68,7 @@ export class App {
 
   constructor(options: AppOptions) {
     this.logger =
-      options.logger ?? new DefaultLogger('aalis', options.logLevel ?? 'info', options.logHub ?? LogHub.default);
+      options.logger ?? new DefaultLogger('app', options.logLevel ?? 'info', options.logHub ?? LogHub.default);
     // 1. 根激活。原语注册表不外露，插件与宿主都经描述符取用
     this.#host = new ActivationHost(new ServiceContainer(), this.logger);
     this.#stopped = this.#host.root.closed.then(() => this.logger.info('已停止'));

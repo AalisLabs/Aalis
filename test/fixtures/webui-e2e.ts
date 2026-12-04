@@ -19,7 +19,7 @@ import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { declaredProvidesOf, pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { webuiClient } from '../../packages/api-webui/src/index.js';
-import { type App, LogHub, type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import { type App, DefaultLogger, LogHub, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import { MINIMAL_BASE } from '../../packages/create-aalis/src/cli.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
@@ -190,7 +190,11 @@ export async function webuiStack(options: {
   // 不是全局层
   const sections = Object.fromEntries(definitions.map(definition => [definition.name, {}]));
   const i18n = { language: ['zh-CN'], ...doc?.plugins?.[I18N] };
-  const { app } = hostedApp({ ...doc, plugins: { ...sections, ...doc?.plugins, [I18N]: i18n }, logLevel: 'info' });
+  // 与 runtime 一样注入以应用名为根的日志器：这份替身里的应用叫 aalis（下面的文件日志与 host-paths 同此）
+  const { app } = hostedApp(
+    { ...doc, plugins: { ...sections, ...doc?.plugins, [I18N]: i18n } },
+    { logger: new DefaultLogger('aalis', 'info') },
+  );
   cleanups.push(async () => {
     await app.stop();
     rmSync(home, { recursive: true, force: true });

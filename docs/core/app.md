@@ -22,7 +22,7 @@ Node 宿主 `@aalis/runtime` 的做法见文末与 [运行态与配置文档](co
 |---|---|---|
 | `logLevel` | `LogLevel` | 默认 Logger 的级别；缺省 `'info'`。注入了 `logger` 时不用 |
 | `logHub` | `LogHub` | 自定义日志通道；缺省=`LogHub.default`（进程级共享）。注入了 `logger` 时不用 |
-| `logger` | `Logger` | 自定义 Logger 实现；缺省=`DefaultLogger`（写入 logHub）。注入的实现须保证日志方法与 `child` 不抛错、日志方法不返回 thenable、`child` 交回的也是这样的 Logger；`app.logger` 就是注入的（或缺省的）这个对象。插件的子日志器在登记时经 `child` 派生（每条通过定义与配置校验的登记一次），它的各次激活共用同一个。插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。要按 App 固定日志时间戳，注入 `new DefaultLogger('aalis', level, hub, now)` |
+| `logger` | `Logger` | 自定义 Logger 实现；缺省=`DefaultLogger`（根 scope 是 `app`，写入 logHub）。注入的实现须保证日志方法与 `child` 不抛错、日志方法不返回 thenable、`child` 交回的也是这样的 Logger；`app.logger` 就是注入的（或缺省的）这个对象。插件的子日志器在登记时经 `child` 派生（每条通过定义与配置校验的登记一次），它的各次激活共用同一个。插件管理器（作用域 `plugins`）的日志推迟一个微任务交给它，彼此先后不变：日志回调里发起的管理动作或 `stop()` 看到的是改完之后的状态；插件自己的日志不推迟。要按 App 固定日志时间戳，注入 `new DefaultLogger('aalis', level, hub, now)` |
 
 构造时：
 

@@ -194,6 +194,19 @@ describe('AppOptions.logger 注入（Logger 接口化）', () => {
     expect(hubEntries).toEqual([]);
   });
 
+  it('没注入 logger 时，缺省日志器的根 scope 是 app：内核不带哪个应用的名字', async () => {
+    const { App } = await import('../../packages/core/src/index.js');
+    const hub = new LogHub();
+    const scopes: string[] = [];
+    hub.onEntry(entry => scopes.push(entry.scope));
+    const app = new App({ logHub: hub });
+    await app.plugin({ name: 'p1', apply() {} });
+    await app.stop();
+    expect(scopes).toContain('app');
+    expect(scopes).toContain('app:plugins');
+    expect(scopes.filter(scope => scope !== 'app' && !scope.startsWith('app:'))).toEqual([]);
+  });
+
   it('app.logger 就是注入的对象；插件各次激活拿到同一个日志器，是宿主日志器派生的', async () => {
     const { App, definePlugin, logger: loggerService } = await import('../../packages/core/src/index.js');
     type Logger = import('../../packages/core/src/index.js').Logger;

@@ -173,6 +173,7 @@
 - @aalis/api-host-config（破坏性）：配置文档的类型 `AalisConfig` 改名 `ConfigDocument`；经 declaration merging 往里加字段的，接口名跟着改。
 - @aalis/api-events（破坏性）：事件表 `AalisEvents` 改名 `EventMap`；经 declaration merging 声明事件的，接口名跟着改。
 - create-aalis：生成的 `index.mjs` 调 `start`，并写明 `name: 'Aalis'`。
+- @aalis/core（破坏性）：没注入 `logger` 时，缺省日志器的根 scope 由 `aalis` 改成 `app`。经 `@aalis/runtime` 启动的不受影响（它注入的日志器以应用名为根）。
 
 ### 其余修复
 
