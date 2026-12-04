@@ -48,7 +48,6 @@ describe('runtime console-sink', () => {
       new DefaultLogger('runtime-test').info('hello-from-runtime');
       expect(captured.some(line => line.includes('hello-from-runtime'))).toBe(true);
       expect(captured.some(line => line.includes('runtime-test'))).toBe(true);
-      expect(typeof handle.colorized).toBe('boolean');
     } finally {
       handle.dispose();
     }
@@ -68,6 +67,19 @@ describe('runtime console-sink', () => {
     } finally {
       handle.dispose();
       console.error = originalError;
+    }
+  });
+
+  it("minLevel: 'warn' 时 warn 照写，info 不写", () => {
+    const handle = installConsoleSink({ minLevel: 'warn' });
+    try {
+      const logger = new DefaultLogger('runtime-test');
+      logger.info('below-min');
+      logger.warn('at-min');
+      expect(captured.some(line => line.includes('at-min'))).toBe(true);
+      expect(captured.some(line => line.includes('below-min'))).toBe(false);
+    } finally {
+      handle.dispose();
     }
   });
 

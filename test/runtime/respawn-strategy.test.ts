@@ -120,7 +120,7 @@ describe('createProcessRespawnStrategy', () => {
     expect(readFileSync(file, 'utf-8')).toBe('NEW');
   });
 
-  // 新进程的终端界面在报就绪之前已进备用屏：父进程放手退出时再往终端写复原序列，会把它踢出备用屏
+  // 新进程报就绪之后终端上是它的输出：父进程放手退出时不再往终端写
   it('新进程报就绪：放手 exit(0)，退出前不往终端写东西，也不留退出时才跑的钩子', async () => {
     spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
     const exitHooks = process.listeners('exit').length;

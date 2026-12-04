@@ -2,7 +2,6 @@ import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
 import { describeUnmet, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
-import { events } from '@aalis/api-events';
 import { hostLogs } from '@aalis/api-host-logs';
 import { DEFAULT_APP_NAMES, envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
@@ -19,7 +18,7 @@ import {
 import { isTextError, resolveText } from '@aalis/schema-i18n';
 import { createConfigStore, installHostConfig } from './config-store.js';
 import { type ConfigSyncOptions, installConfigHotReload, withPluginConfigSync } from './config-sync.js';
-import { type ConsoleSinkHandle, installConsoleSink } from './console-sink.js';
+import { installConsoleSink } from './console-sink.js';
 import {
   derivePaths,
   HostArgsError,
@@ -62,7 +61,7 @@ import { stopWithin } from './stop.js';
 //
 // 数据目录没初始化就拒绝启动，只提示怎样初始化：绝不在找不到数据目录时静默创建一个空的家。
 //
-// 宿主的「I/O 那一层」（日志 sink）全在本包，core 只产生 LogEntry。终端模式由改它的插件自己复原。
+// 宿主的「I/O 那一层」（日志 sink）全在本包，core 只产生 LogEntry。
 
 const APP_DIR_EXAMPLE = 'startAalis({ appDir: dirname(fileURLToPath(import.meta.url)) })';
 
@@ -90,7 +89,7 @@ export interface StartAalisOptions {
    */
   consoleSink?: boolean;
   /**
-   * 文件日志写到数据目录的 `logs/latest.log`，默认开（WebUI 与 CLI 的日志页尾读这个文件）。
+   * 文件日志写到数据目录的 `logs/latest.log`，默认开（WebUI 的日志页尾读这个文件）。
    * 启动时先把上一轮的日志改名保留（编号插在扩展名前：latest.1.log），更早的依次后移，保留 5 份。
    */
   fileLog?: boolean;
@@ -127,8 +126,6 @@ export function versionLine(label: string, pkg: string, manifest: string): strin
 /**
  * 启动一个 Aalis 实例：YAML 配置 + 插件加载 + 进程级重启 + 日志/终端宿主件。
  * 返回已启动的 App（便于测试或进一步操作）。
- *
- * 生命周期不变量：`consoleHandle.bindEvents` 必须在 `new App` 之后（登记经宿主的根绑定）。
  */
 export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 两条输出流先在这里建好：macOS 上终端挂断之后首次取 process.stdout / process.stderr 会卡住（建流时重新打开已挂断的终端设备，
@@ -246,12 +243,9 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   process.on('exit', () => instanceLock.release());
 
   // ── 最早期：任何日志之前先装 console sink ──
-  // console sink 在 App 之前装：此时尚无根绑定，sink 处于「无条件写」状态以打印早期启动日志，
-  // App 建好后再 bindEvents 接管 terminal:claimed/released。
+  // console sink 在 App 之前装：早期的启动日志也要打印。
   // consoleSink: false 仍装 stderr + minLevel warn：加载器拒载「另一份 @aalis/core」的插件记 error，这类错误要出声。
-  const consoleHandle: ConsoleSinkHandle = consoleSink
-    ? installConsoleSink()
-    : installConsoleSink({ target: 'stderr', minLevel: 'warn' });
+  installConsoleSink(consoleSink ? {} : { target: 'stderr', minLevel: 'warn' });
 
   const fileLogTarget = fileLog ? join(paths.logs, 'latest.log') : undefined;
   const runtimeScope = `${name}:runtime`;
@@ -330,7 +324,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   app.logger.info(versionLine('Aalis Core', '@aalis/core', '@aalis/core/package.json'));
 
   // 宿主的根绑定：事件订阅、服务查询与宿主服务登记都经它，随 App 停止撤回
-  const host = app.bind({ events, provide, services });
+  const host = app.bind({ provide, services });
   // 初始化或关闭迟迟不结束的插件由宿主点出来（内核不计时），先于任何插件登记接上
   reportSlowPlugins(app);
   // 宿主路径、日志与配置文档先于任何插件接上：插件激活时就要用到，文档里的服务偏好要在全部提供者上线前生效。
@@ -380,8 +374,6 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     },
     { exclusive: true },
   );
-  // 不变量：App 构造完成后再让 sink 监听终端归属事件——登记经根绑定；事件总线由插件提供，它上线前登记留在归属表里。
-  consoleHandle.bindEvents(host.events.use);
 
   // ── 优雅退出（防止重复调用）──
   // 在加载插件之前就接上：加载与启动期间发起的停机同样走完，已激活的插件照常收尾
@@ -415,10 +407,9 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // respawn 出来的后代自成会话，终端关掉时收不到 SIGHUP，只在之后往已挂断的终端写时得到 EIO；输出接在管道上而读端走了是 EPIPE。
   // 这两种写出错同样走完停机。以 --service 运行时输出断了（日志转发进程异常退出）不是要它停：停完以服务重启的退出码结束，由服务
   // 管理器重新启动进程、重新接上输出，以 0 退出的话服务管理器当它正常退出、不再重新启动。两条流上一直挂着监听，写出错都由它接住、不再抛：
-  // 直接写流的（终端界面停用时写的复原序列）出错原本是未捕获的 'error'；console 只在流上没有别的 'error' 监听时才自己接住，有工作
-  // 线程（经 tsx 跑源码时就有）时它的输出接在这两条流上，管道留下的监听把错误再抛出来，console 也接不住。未捕获的 'error' 经顶部
-  // 的 fatal handler 以 1 退出，停机断在中途。别的写错误（如输出重定向到写满的磁盘）只丢掉这次输出，与流上没有监听时 console 的
-  // 做法一致，文件日志照常
+  // console 只在流上没有别的 'error' 监听时才自己接住，有工作线程（经 tsx 跑源码时就有）时它的输出接在这两条流上，管道留下的监听
+  // 把错误再抛出来，console 也接不住。未捕获的 'error' 经顶部的 fatal handler 以 1 退出，停机断在中途。别的写错误（如输出重定向到
+  // 写满的磁盘）只丢掉这次输出，与流上没有监听时 console 的做法一致，文件日志照常
   process.on('SIGHUP', () => shutdown(0));
   const outputLost = hostArgs.service ? SERVICE_RESTART_EXIT_CODE : 0;
   for (const stream of outputs) {
@@ -438,7 +429,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 用户只看到 A 的报错，会以为「只是 A 不可用」，不知道 B 也一并废了
   // （实例：embedding-openai 缺 key → memory-vector 永远不激活，向量记忆整个不工作）。
   // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn；没在跑的插件会提供什么按它的包清单认。
-  // 判据与写法同 plugin-doctor、WebUI 与终端界面（api-doctor 的 unmetDependencies）；日志取说法的原文
+  // 判据与写法同 plugin-doctor 与 WebUI（api-doctor 的 unmetDependencies）；日志取说法的原文
   const unmetByInstance = unmetDependencies(app.plugins.getStatus(), servicesBySeat(host.services.use), name =>
     discovery.declaredProvides(name),
   );

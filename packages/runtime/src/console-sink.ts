@@ -1,21 +1,6 @@
-import type { Events } from '@aalis/api-events';
 import { LogHub } from '@aalis/core';
 import type { LogEntry, LogLevel } from '@aalis/schema-log';
 import chalk from 'chalk';
-
-/**
- * 运行时层注入的事件——`@aalis/core` 不感知"终端归属"这件事，
- * 仅靠 EventBus 的字符串事件名传递。
- *
- * - `terminal:claimed`：某 UI（CLI/TUI）开始独占 stdout（alt-screen/raw-mode）
- * - `terminal:released`：归还 stdout
- */
-declare module '@aalis/api-events' {
-  interface AalisEvents {
-    'terminal:claimed': [owner: string];
-    'terminal:released': [owner: string];
-  }
-}
 
 /**
  * Console sink —— 运行时层的 stdout 输出（按需染色）。
@@ -80,23 +65,10 @@ function formatEntry(entry: LogEntry): string {
 
 export interface ConsoleSinkHandle {
   dispose(): void;
-  /**
-   * 在 App 构造完成后登记对 `terminal:claimed/released` 的监听：任何 UI 接管终端时自动停止写 stdout。
-   *
-   * 必须显式调用——`installConsoleSink()` 在 App 之前运行（需要捕获最早期日志），
-   * 此时还没有根绑定可登记。传宿主根绑定的 events（`app.bind({ events }).events.use`）：事件总线由插件提供，
-   * 它上线前登记留在归属表里。
-   */
-  bindEvents(events: Events): void;
-  /** 当前是否染色输出（供调试 / 状态视图使用） */
-  readonly colorized: boolean;
 }
 
 /**
  * 安装 console sink：订阅 LogEntry，按需染色写到 stdout（或 stderr）。
- *
- * 与 CLI/TUI 等"独占终端 UI"的协调通过事件 `terminal:claimed/released` 完成，
- * sink 自己根据事件决定是否写 stdout——UI 不直接干预 sink。
  *
  * `minLevel` 缺省 debug（全量）。`consoleSink: false` 的宿主传 `warn`，让加载器拒载
  * 「另一份 @aalis/core」的插件与「装了没反应」仍打到 stderr，info/debug 保持安静。
@@ -104,45 +76,11 @@ export interface ConsoleSinkHandle {
 export function installConsoleSink(
   opts: { target?: 'stdout' | 'stderr'; minLevel?: LogLevel } = {},
 ): ConsoleSinkHandle {
-  const hub = LogHub.default;
   const log = opts.target === 'stderr' ? console.error : console.log;
   const minPriority = LEVEL_PRIORITY[opts.minLevel ?? 'debug'];
-  const write = (entry: LogEntry): void => {
-    if (LEVEL_PRIORITY[entry.level] < minPriority) return;
-    log(formatEntry(entry));
-  };
-
-  let paused = false;
-  const off = hub.onEntry(entry => {
-    if (paused) return;
-    write(entry);
-  });
-
-  let unbind: (() => void) | undefined;
-
   return {
-    dispose() {
-      off();
-      unbind?.();
-    },
-    bindEvents(events: Events) {
-      // 多终端 owner（理论上不会同时）用计数器避免一个 release 提前解锁
-      let owners = 0;
-      const onClaim = (): void => {
-        owners += 1;
-        paused = true;
-      };
-      const onRelease = (): void => {
-        if (owners > 0) owners -= 1;
-        if (owners === 0) paused = false;
-      };
-      const offClaim = events.on('terminal:claimed', onClaim);
-      const offRelease = events.on('terminal:released', onRelease);
-      unbind = () => {
-        offClaim();
-        offRelease();
-      };
-    },
-    colorized: COLORIZE,
+    dispose: LogHub.default.onEntry(entry => {
+      if (LEVEL_PRIORITY[entry.level] >= minPriority) log(formatEntry(entry));
+    }),
   };
 }

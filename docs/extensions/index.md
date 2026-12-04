@@ -71,7 +71,6 @@
 | `@aalis/api-tools` | `tool:execute` / `tool:output` / `background:changed` |
 | `@aalis/api-workflow` | `trigger:fired` / `workflow:run:start` / `workflow:run:done` / `workflow:run:error` / `workflow:node:done` |
 | `@aalis/plugin-scheduler` | `scheduler:job:start` / `scheduler:job:done` |
-| `@aalis/runtime` | `terminal:claimed` / `terminal:released`（`packages/runtime/src/console-sink.ts`） |
 
 ---
 
