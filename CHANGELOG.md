@@ -218,9 +218,18 @@
 - @aalis/runtime（破坏性）：重启时新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时不再改用安装集里或 PATH 上的 tsx：Node 直接跑 `.ts` 的部署没装它，插件一请求重启，新进程起不来，本进程以 1 退出。新进程启动出错（可执行文件找不到等）时，失败与回滚的那一句带上出错的原因。`buildRespawnCommand` 去掉参数 `appDir`，`RespawnOptions` 去掉 `appDir`。
 - @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
 
+### 已加载技能的总量上限，按模型窗口的比例限量
+
+- @aalis/api-agent：提示词视图 `PromptContributionView` 加 `contextWindow`（这一次调用的模型的上下文窗口，token）。
+- @aalis/api-tools：工具调用上下文 `ToolCallContext` 加 `contextWindow`（这次调用的主模型的上下文窗口，token），agent 工具循环填，不在模型回合里的调用方没有。
+- @aalis/plugin-agent：组装提示词贡献（真实回合与 `token:request` 的快照）与构造工具调用上下文时填 `contextWindow`，取这一轮的模型的 `contextLength`。
+- @aalis/plugin-agent（破坏性）：配置项 `memoryTokenBudget` 改成比例：注入的系统消息合计的额度是这次所用模型窗口乘它，默认 `0.03`（128K 窗口下约 3900 token），可设 0 到 1；原先是固定的 token 数，默认 4096。写着原先那种 token 数（大于 1）的配置校验不过，按默认值处理并记一条告警。标签改为「长期记忆预留（占模型窗口的比例）」。
+- @aalis/plugin-agent：单条工具结果的上限按估算的 token 算：结果的 `estimateTextTokens` 超过窗口乘 `toolResultMaxRatio` 时截到不超过它的最长前缀。原先按每 token 3.5 个字符换成字数截，中文每字约 1.5 token，一条中文结果最多能占到窗口的约 5 倍于设定的比例。截断那一行 info 日志写估算的 token 数与留下的字数。
+- @aalis/plugin-skills：新增配置项 `loadedMaxRatio`（已加载技能的总量上限，占模型窗口的比例，默认 0.1，可设 0.01 到 0.5）：每个会话已加载的技能激活块合计（按 token 估）不超过这次调用的模型窗口乘它。`load_skill` 加上之后超了就从最久没用的起卸（加载与读它的附属文件都算用过），结果的 `unloaded` 与说明里写明卸了哪几个；单个技能就超了的不加载、回错误；注入时按那次调用的窗口只放最近用过、放得下的几个，经 `loadSkillForSession` 加载的也受这一道限。`/clear` 与删除会话（`memory:clear` 不带类型或类型含 `context`）清空这个会话已加载的技能，原先一直留到插件重启。依赖加 `@aalis/api-llm`。
+
 ### 技能不再按触发词自动加载
 
-- @aalis/plugin-skills（破坏性）：删掉技能的触发词。用户消息里出现 SKILL.md frontmatter 的 `triggers` 里的词不再自动加载技能，技能只由模型调 `load_skill` 或插件调 `loadSkillForSession` 加载；frontmatter 里留着的 `triggers` 当作普通的额外键，改技能时照原样保留。删配置项 `triggersEnabled`；`skill_create`、`skill_update` 去掉参数 `triggers`，`SkillsService` 的 `createSkill`、`updateSkill` 去掉 `triggers`，`SkillDefinition` 去掉 `triggers`；`list_skills` 的结果去掉 `hasTriggers`；技能页的表格与详情去掉「自动触发」。不再声明 `hooks`。
+- @aalis/plugin-skills（破坏性）：删掉技能的触发词。用户消息里出现 SKILL.md frontmatter 的 `triggers` 里的词不再自动加载技能，技能只由模型调 `load_skill` 或插件调 `loadSkillForSession` 加载；frontmatter 里留着的 `triggers` 当作普通的额外键，改技能时照原样保留。删配置项 `triggersEnabled`；`skill_create`、`skill_update` 去掉参数 `triggers`，`SkillsService` 的 `createSkill`、`updateSkill` 去掉 `triggers`，`SkillDefinition` 去掉 `triggers`；`list_skills` 的结果去掉 `hasTriggers`；技能页的表格与详情去掉「自动触发」。
 
 ### 只去掉 `provides` 声明的包
 

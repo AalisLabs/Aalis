@@ -7,13 +7,14 @@ const SOURCE = {
   displayName: '默认 Agent',
   systemPromptLabel: '行为准则提示词',
   systemPromptDescription: '定义 Agent 的行为准则。当人设插件存在时，身份描述由人设提供，此处仅作为行为指令追加。',
-  memoryTokenBudgetLabel: '长期记忆预留 Token',
+  memoryTokenBudgetLabel: '长期记忆预留（占模型窗口的比例）',
   memoryTokenBudgetDescription:
-    '注入的系统消息（技能、摘要、记忆等）合计的 token 额度。只在裁掉历史后仍超预算时起作用：超出时按比例缩减，仍超就删除',
+    '注入的系统消息（技能、摘要、记忆等）合计（按 token 估）最多占这次所用模型窗口的多少 (0~1)。只在裁掉历史后仍超预算时起作用：超出时按比例缩减，仍超就删除',
   promptBuildTimeoutMsLabel: '提示词贡献构建超时 (ms)',
   promptBuildTimeoutMsDescription: '组装提示词时等每一块内容的上限，超时的那块本轮不加入，其余照常。0 表示不设限。',
   toolResultMaxRatioLabel: '工具结果最大比例',
-  toolResultMaxRatioDescription: '单条工具结果占上下文窗口的最大比例 (0~1)，超出则截断。例如 0.15 表示 15%',
+  toolResultMaxRatioDescription:
+    '单条工具结果（按 token 估）占上下文窗口的最大比例 (0~1)，超出则截断。例如 0.15 表示 15%',
   trimThresholdRatioLabel: '裁剪触发比例',
   trimThresholdRatioDescription:
     '裁剪预算占上下文窗口的比例，再扣去最大输出与安全余量。默认 1.0 用满窗口，调低可提前裁剪。压缩时机在会话设置的「自动压缩线」与「历史条数上限」里调。',

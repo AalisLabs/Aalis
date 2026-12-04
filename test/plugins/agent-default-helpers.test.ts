@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateMsgTokens } from '../../packages/api-llm/src/index.js';
+import { estimateMsgTokens, estimateTextTokens } from '../../packages/api-llm/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import {
   describeLLMFailure,
@@ -8,6 +8,7 @@ import {
   historyStart,
   INPUT_CONVENTIONS,
   readHistory,
+  tokenPrefixLength,
 } from '../../packages/plugin-agent/src/helpers.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { CONTROL_KINDS, type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
@@ -39,6 +40,28 @@ describe('estimateTokens', () => {
       { role: 'assistant', content: 'hello' },
     ];
     expect(estimateTokens(msgs)).toBe(estimateMsgTokens(msgs[0]) + estimateMsgTokens(msgs[1]));
+  });
+});
+
+describe('tokenPrefixLength', () => {
+  it('估算不超过上限的最长前缀：再多一个字就超', () => {
+    for (const text of ['x'.repeat(3000), '汉'.repeat(1000), `${'ab汉'.repeat(400)}末尾`]) {
+      for (const max of [0, 1, 7, 100, 614]) {
+        const length = tokenPrefixLength(text, max);
+        expect(estimateTextTokens(text.slice(0, length))).toBeLessThanOrEqual(max);
+        expect(estimateTextTokens(text.slice(0, length + 1))).toBeGreaterThan(max);
+      }
+    }
+  });
+
+  it('整段都不超时是全长', () => {
+    expect(tokenPrefixLength('汉'.repeat(10), 15)).toBe(10);
+    expect(tokenPrefixLength('', 0)).toBe(0);
+  });
+
+  it('中文按每字 1.5 token、英文按每 3.5 字 1 token 截，不按同一个字数', () => {
+    expect(tokenPrefixLength('汉'.repeat(1000), 614)).toBe(409);
+    expect(tokenPrefixLength('x'.repeat(3000), 614)).toBe(2149);
   });
 });
 

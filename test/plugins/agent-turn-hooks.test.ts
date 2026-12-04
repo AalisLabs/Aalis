@@ -9,11 +9,14 @@ import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
+import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
+import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import type { IncomingMessage, Message, StreamChunkMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
@@ -22,6 +25,7 @@ import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 // agent 的两层入站钩子：agent:input:before 每条输入一次（data 只有这条消息）；agent:turn:before 每轮
 // 一次，带回合 id、会话与这一轮的输入。开轮的输入的逐条处理在 turn:before 的默认动作里，处理完归档，带这一轮的回合 id 与进入方式；
 // 不调 next 即这一轮不跑、输入不处理也不归档、不发回合结束，流结束标记照发。回合结束与提示词贡献的视图带同一份输入。
+// 提示词贡献的视图与工具调用的上下文带这次调用的模型的上下文窗口，token:request 的快照也带。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -257,5 +261,59 @@ describe('回合结束与提示词贡献带这一轮的输入', () => {
     expect(views[0]?.inputs).toEqual(expected);
     expect(views[0]).not.toHaveProperty('userId');
     expect(views[0]).not.toHaveProperty('triggerType');
+  });
+});
+
+describe('这次调用的模型窗口', () => {
+  it('提示词贡献的视图（真实回合与 token:request 的快照）与工具调用的上下文都带模型登记的 contextLength', async () => {
+    const app = new App({ logLevel: 'error' });
+    apps.push(app);
+    await registerHubs(app);
+    const call: ChatModelRequest['messages'][number]['toolCalls'] = [
+      { id: 'call-1', type: 'function', function: { name: 'zz_probe', arguments: '{}' } },
+    ];
+    await app.plugin(
+      createMockLLMPlugin({
+        responses: [{ content: null, toolCalls: call }, { content: '好的' }],
+        contextLength: 12_345,
+      }),
+    );
+    await app.plugin(toolsPlugin, {});
+    await app.plugin(memoryInMemoryPlugin);
+    await app.plugin(sessionManagerPlugin);
+    await app.plugin(sessionSettingsPlugin);
+    await app.plugin(messageArchivePlugin, { debugLogs: false });
+    await app.plugin(agentPlugin, { systemPrompt: 'test' });
+    const host = app.bind({ agent: agentService, events, contributions, tools });
+    const views: PromptContributionView[] = [];
+    host.contributions.use.contribute('agent:prompt', {
+      id: 'zz-probe',
+      anchor: 'turn-hint',
+      build(view) {
+        views.push(view);
+        return null;
+      },
+    });
+    let seen: ToolCallContext | undefined;
+    host.tools.use.register({
+      definition: {
+        type: 'function',
+        function: { name: 'zz_probe', description: '探针', parameters: { type: 'object', properties: {} } },
+      },
+      handler: async (_args, ctx) => {
+        seen = ctx;
+        return '{}';
+      },
+      policy: { level: 0, confirm: false },
+    });
+
+    await host.agent.use.handleMessage(message('test:window'));
+    expect(seen?.contextWindow).toBe(12_345);
+    expect(views.length).toBeGreaterThan(0);
+    expect(views.map(view => view.contextWindow)).toEqual(views.map(() => 12_345));
+
+    views.length = 0;
+    await host.events.use.emit('token:request', { sessionId: 'test:window' });
+    expect(views.map(view => [view.dryRun, view.contextWindow])).toEqual([[true, 12_345]]);
   });
 });

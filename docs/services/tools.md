@@ -54,6 +54,7 @@ export interface ToolCallContext {
   actor: UserIdentity; // 这一轮的授权身份，必填
   enabledGroups?: string[];
   acceptsImages?: boolean;
+  contextWindow?: number; // 这次调用的主模型的上下文窗口（token），agent 工具循环填
   signal?: AbortSignal;
   inbound?: { source?: string; fromTurn?: FromTurn; messageId?: string }; // FromTurn 见 schema-message
   turnId?: string;

@@ -3218,9 +3218,15 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions
+      '@aalis/api-hooks':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-hooks
       '@aalis/api-host-config':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-config
+      '@aalis/api-llm':
+        specifier: workspace:>=0.16.1 <1.0.0
+        version: link:../api-llm
       '@aalis/api-reach':
         specifier: workspace:>=0.4.1 <1.0.0
         version: link:../api-reach
@@ -3249,6 +3255,9 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
+      '@aalis/api-memory':
+        specifier: workspace:*
+        version: link:../api-memory
       '@aalis/core':
         specifier: workspace:*
         version: link:../core

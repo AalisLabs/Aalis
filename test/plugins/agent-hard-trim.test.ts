@@ -28,7 +28,8 @@ import { deferred } from '../helpers/deferred.js';
 // 整组丢；仍超预算时只动本轮追加的（截短较早的过长工具结果、缩推理、压成摘要，最后一组不动）；仍超时历史接着按单位丢；历史
 // 丢完仍超才缩、删注入的 system 块（会改开头）；最后手段截短最后一组里过长的结果、缩它的推理，请求不超窗。本轮的输入一条不删。
 // 跨轮的缓存前缀（真的服务商插件）的用例在 agent-history-cache-prefix。
-// 模型是窗口 4096、输出上限 1024 的替身：裁剪预算 4096 − 1024 − 512 = 2560，单位 640；系统提示（'test' 加输入约定）约 300。
+// 模型是窗口 4096、输出上限 1024 的替身：裁剪预算 4096 − 1024 − 512 = 2560，单位 640；系统提示（'test' 加输入约定）约 300；
+// 注入块的额度按 memoryTokenBudget 0.25 算得 1024，单条工具结果的上限按 toolResultMaxRatio 缺省的 0.15 算得 614。
 // 各条消息的正文以尖括号记号开头，后面按要的大小补 x。
 // ════════════════════════════════════════════════════════════
 
@@ -95,7 +96,7 @@ async function boot(
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(messageArchivePlugin, { debugLogs: false });
-  await app.plugin(agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 1024 });
+  await app.plugin(agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 0.25 });
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, tools, memory, contributions, events, hooks });
   return {
@@ -226,11 +227,12 @@ describe('先丢历史，头部的注入块不缩', () => {
     await s.seed(TEN);
     await s.say(body('<问末>', 1200));
 
-    // 头部约 2250，历史可用为负，十条全丢；本轮约 350，仍超预算，注入块按额度 1024 缩
+    // 头部约 2250，历史可用为负，十条全丢；本轮约 350，仍超预算，注入块按额度 1024 缩：头部块缩到一半左右，不是每条最少的 200 字
     const [request] = s.model.requests;
     expect(turnShape(request)).toEqual(['<问末>']);
     const block = request.messages.find(m => typeof m.content === 'string' && m.content.startsWith('摘'));
     expect(block?.content).toContain('[记忆内容已缩减]');
+    expect(String(block?.content).indexOf('\n')).toBeGreaterThan(400);
   });
 });
 
@@ -363,6 +365,21 @@ describe('缩推理、压成摘要与继续提示只看本轮', () => {
     expect(request.messages[at + 1]?.content).toMatch(/^\[系统提示\] 由于上下文长度限制/);
     expect(request.messages[at + 2]?.content).toBe('<待交付>');
   });
+});
+
+it('memoryTokenBudget 是占模型窗口的比例：默认 0.03，可设 0 到 1（写成 token 数的校验不过）', () => {
+  const field = (agentPlugin.configSchema as unknown as Record<string, Record<string, unknown>>).memoryTokenBudget;
+  expect(field).toMatchObject({ type: 'number', default: 0.03, min: 0, max: 1 });
+});
+
+it('单条工具结果按估算的 token 截到窗口的 toolResultMaxRatio：中文每字按 1.5 token 算', async () => {
+  const s = await boot((_r, n) => (n === 1 ? callTool(PROBE) : { content: '<答>' }));
+  s.tool(async () => '汉'.repeat(1000));
+  await s.say('<问>');
+
+  // 1000 个汉字约 1500 token，上限 614：留 409 字
+  const result = s.model.requests[1].messages.find(m => m.role === 'tool')?.content;
+  expect(result).toBe(`${'汉'.repeat(409)}\n... [工具输出已截断，原始长度 1000 字符]`);
 });
 
 describe('最后一组本身超预算：最后手段才截短它', () => {

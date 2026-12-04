@@ -68,7 +68,6 @@ async function loadStack(
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, {
     systemPrompt: 'test bot',
-    memoryTokenBudget: 1024,
     preferredModel: '',
   });
   await pluginsSettled(app);

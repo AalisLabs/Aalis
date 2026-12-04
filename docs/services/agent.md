@@ -151,7 +151,7 @@ export default definePlugin({
 
 ## 6. 能力 / 风险 → 影响
 
-**ToolCallContext 的授权身份**：agent 构造工具上下文时用 api-authority 的 `originTurnOf(这一轮的输入, 权限服务选择)` 拼会话、`platform`、`userId`、`actor` 与 `inbound`：`actor` 是这一轮的授权身份，`platform`/`userId` 保持会话语义。默认实现还传入 `enabledGroups`、`acceptsImages`（这一轮的模型在模型服务登记了视觉能力时为 `true`；为 `false` 时工具结果里的图不挂到 tool 消息上，模型只读文字结果；media 不在时当轮附件里的图也不交，正文里的图片占位照旧）、回合 `signal`（守卫等审批期间被 abort 的工具不再执行），以及 `turnId` 与每次调用各自的 `callId`；`inbound` 是本回合的 `source`、发起它的那一轮 `fromTurn` 与入站消息的平台消息 id `messageId`。自定义 provider 必须保留授权身份语义（同样用 `originTurnOf` 拼），否则系统触发的工具会以错误身份执权。续做（如后台任务结束通知开的一轮）的消息不带发言者与 `actor`，`userId` 取发起它的那一轮的发言者、授权身份取那一轮的，执行守卫按那一轮判这一轮的类别；归档与提示词钩子仍按消息本身的 `userId`（没有）。子任务插件在入站回合里派出的任务消息同样不带 `actor`，授权身份取派它的那次调用的，执行守卫同样按派它的那一轮判类别，`userId` 是消息本身的 `parent:<父会话 id>`。
+**ToolCallContext 的授权身份**：agent 构造工具上下文时用 api-authority 的 `originTurnOf(这一轮的输入, 权限服务选择)` 拼会话、`platform`、`userId`、`actor` 与 `inbound`：`actor` 是这一轮的授权身份，`platform`/`userId` 保持会话语义。默认实现还传入 `enabledGroups`、`acceptsImages`（这一轮的模型在模型服务登记了视觉能力时为 `true`；为 `false` 时工具结果里的图不挂到 tool 消息上，模型只读文字结果；media 不在时当轮附件里的图也不交，正文里的图片占位照旧）、`contextWindow`（这一轮的模型的 `contextLength`）、回合 `signal`（守卫等审批期间被 abort 的工具不再执行），以及 `turnId` 与每次调用各自的 `callId`；`inbound` 是本回合的 `source`、发起它的那一轮 `fromTurn` 与入站消息的平台消息 id `messageId`。自定义 provider 必须保留授权身份语义（同样用 `originTurnOf` 拼），否则系统触发的工具会以错误身份执权。续做（如后台任务结束通知开的一轮）的消息不带发言者与 `actor`，`userId` 取发起它的那一轮的发言者、授权身份取那一轮的，执行守卫按那一轮判这一轮的类别；归档与提示词钩子仍按消息本身的 `userId`（没有）。子任务插件在入站回合里派出的任务消息同样不带 `actor`，授权身份取派它的那次调用的，执行守卫同样按派它的那一轮判类别，`userId` 是消息本身的 `parent:<父会话 id>`。
 
 **新消息怎么处理（通道层）**：默认不打断在跑的一轮：真人消息叠进由真人消息开的那一轮或排在它之后，带来源的注入各自成一轮；会话的「新消息进来的方式」可以改成结束后追加或打断。规则见 [plugin-agent](../plugins/plugin-agent.md) 的「新消息怎么处理」。
 

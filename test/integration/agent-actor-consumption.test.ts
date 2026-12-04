@@ -50,7 +50,6 @@ async function runTurn(
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(agentPlugin, {
     systemPrompt: 'test',
-    memoryTokenBudget: 1024,
     toolResultMaxRatio: 0.15,
     trimThresholdRatio: 1.0,
     preferredModel: '',

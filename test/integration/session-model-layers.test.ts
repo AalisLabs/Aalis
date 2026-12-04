@@ -58,7 +58,7 @@ async function boot(answered: string[]) {
   await app.plugin(messageArchivePlugin, { debugLogs: false });
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot', memoryTokenBudget: 1024 });
+  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);
   expect(app.plugins.getPlugin(agentPlugin.name)?.state).toBe('active');
   const host = app.bind({ agent: agentService, sessionSettings, services });

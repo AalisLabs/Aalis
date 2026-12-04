@@ -103,7 +103,7 @@ async function setup({
     { definition: sessionSettingsPlugin },
     { definition: gatewayPlugin },
     { definition: commandsPlugin },
-    { definition: agentPlugin, config: { systemPrompt: 'test', memoryTokenBudget: 1024 } },
+    { definition: agentPlugin, config: { systemPrompt: 'test' } },
     { definition: doctorPlugin },
     ...(withI18n ? [{ definition: i18nPlugin }] : []),
   ];

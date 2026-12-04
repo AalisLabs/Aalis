@@ -61,7 +61,7 @@ async function boot(calls = 1): Promise<{
   await use(app, sessionManagerPlugin, {});
   await use(app, sessionSettingsPlugin, {});
   await use(app, toolsPlugin, {});
-  await use(app, agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 1024 });
+  await use(app, agentPlugin, { systemPrompt: 'test' });
   const host = app.bind(uses);
   let n = 0;
   host.tools.use.register({

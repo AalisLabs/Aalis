@@ -70,6 +70,11 @@ export interface ToolCallContext {
    */
   acceptsImages?: boolean;
   /**
+   * 这次调用的主模型的上下文窗口（token，模型服务登记的 contextLength），按窗口比例定量的工具据它算。agent 工具循环填；
+   * 不在模型回合里的调用方（MCP 服务端、workflow 等）没有
+   */
+  contextWindow?: number;
+  /**
    * 中止信号。调用方传回合的（agent 工具循环传入）：守卫等审批期间回合被停下（停止键、禁言、停机等）时，
    * 审批撤销、工具服务据此放弃执行。调用方缺省 = 不随回合中止。
    * 处理函数拿到的信号不只随回合中止：普通工具拿到的另随这条登记撤回（所属插件停用、重启）中止，中止原因是「工具 X 已撤回登记」；

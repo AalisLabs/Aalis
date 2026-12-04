@@ -157,6 +157,8 @@ export async function assemblePromptContributions(
     sessionId?: string;
     platform?: string;
     dryRun?: boolean;
+    /** 这一次调用的模型的上下文窗口（视图的 contextWindow） */
+    contextWindow?: number;
   },
   /** 这一轮的输入（视图的 inputs）：不在回合里的估算（token:request 的快照）给空数组 */
   inputs: PromptContributionView['inputs'],
@@ -185,6 +187,7 @@ export async function assemblePromptContributions(
     platform: data.platform,
     inputs,
     dryRun: data.dryRun === true,
+    contextWindow: data.contextWindow,
     // 浅拷贝快照：build 是并行执行的，把活数组递进去，某个 build 若强转
     // readonly 去 splice 会与其他 build 的读跨 await 竞态（旧串行中间件无此
     // 窗口）。快照杀掉数组层竞态；消息对象本身不深拷贝——与旧时代同信任级。

@@ -96,7 +96,7 @@ async function loadStack(sent: Sent[]) {
   await app.plugin(commandsPlugin, {});
   await app.plugin(sessionManagerPlugin);
   await app.plugin(sessionSettingsPlugin);
-  await app.plugin(agentPlugin, { systemPrompt: 'test bot', memoryTokenBudget: 1024 });
+  await app.plugin(agentPlugin, { systemPrompt: 'test bot' });
   await pluginsSettled(app);
   // 装载过激活闸：依赖没凑齐的插件停在 pending 而不报错，会让「整条链根本没跑」伪装成绿
   for (const id of [commandsPlugin.name, sessionManagerPlugin.name, sessionSettingsPlugin.name, agentPlugin.name]) {

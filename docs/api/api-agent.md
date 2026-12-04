@@ -105,7 +105,7 @@ interface TurnInput {
 
 这些键经 declaration merging 注入 `@aalis/api-hooks` 的 `HookContextMap`。钩子用 `hooks.use.middleware` 注册，`hooks` 描述符来自 `@aalis/api-hooks`（见 [api-hooks](./api-hooks.md)）。要让 TS 看到这些键，需把 `@aalis/api-agent` 加进依赖（值导入或 side-effect import）。
 
-提示词注入不在这条链上：摘要、语义记忆、档案、技能等走 `agent:prompt` 贡献点（`contributions.use.contribute('agent:prompt', spec)`，契约见 [api-contributions](./api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。贡献的 `build(view)` 拿到的视图（`PromptContributionView`）有会话 id、平台、这一轮的输入 `inputs`（与 `agent:turn:before` 的同一份，已归档的带 `archived`；回应 `token:request` 的估算为空）、中止信号、干跑标记与消息列表的快照；按发言者取材的贡献（档案、关系图）看各条输入的发言者与 `triggerType`，按这一轮内容检索的（语义记忆）用各条的 `archived` 正文。
+提示词注入不在这条链上：摘要、语义记忆、档案、技能等走 `agent:prompt` 贡献点（`contributions.use.contribute('agent:prompt', spec)`，契约见 [api-contributions](./api-contributions.md)），由 plugin-agent 的组装器在 `agent:llm:before` **之前**统一物化。贡献的 `build(view)` 拿到的视图（`PromptContributionView`）有会话 id、平台、这一轮的输入 `inputs`（与 `agent:turn:before` 的同一份，已归档的带 `archived`；回应 `token:request` 的估算为空）、中止信号、干跑标记、这一次调用的模型的上下文窗口 `contextWindow`（token，模型服务登记的 `contextLength`，按窗口比例定量的贡献据它算；参考实现在真实回合与 `token:request` 的快照里都填）与消息列表的快照；按发言者取材的贡献（档案、关系图）看各条输入的发言者与 `triggerType`，按这一轮内容检索的（语义记忆）用各条的 `archived` 正文。
 
 ## 典型用法
 

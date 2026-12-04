@@ -22,7 +22,6 @@ import { adapterPlugin, ONEBOT_TYPES } from '../fixtures/session-settings.js';
 
 const AGENT_CONFIG = {
   systemPrompt: 'test',
-  memoryTokenBudget: 1024,
   toolResultMaxRatio: 0.15,
   trimThresholdRatio: 1.0,
   preferredModel: '',

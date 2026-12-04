@@ -9,6 +9,9 @@ const SOURCE = {
   maxSkillBytesDescription: 'SKILL.md 单文件最大字节数，避免一次加载过大内容污染上下文。',
   maxSkillsLabel: '技能数量上限',
   maxSkillsDescription: '扫描时最多加载的 skill 数量。',
+  loadedMaxRatioLabel: '已加载技能的总量上限（占模型窗口的比例）',
+  loadedMaxRatioDescription:
+    '每个会话已加载的技能正文合计（按 token 估）最多占这次所用模型窗口的多少，0.01 到 0.5。加载新技能超了就卸下最久没用的；单个技能本身就超了的不加载。',
   discoveryEnabledLabel: '启用 Discovery 注入',
   discoveryEnabledDescription:
     '在系统提示里加一行技能库指引，提示模型检索与加载技能；关闭时已激活技能的正文也不再注入。',

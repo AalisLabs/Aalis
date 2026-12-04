@@ -270,6 +270,11 @@ export interface PromptContributionView {
    * 快照略微低估这些块的体积，真实回合的统计不受影响。
    */
   readonly dryRun: boolean;
+  /**
+   * 这一次调用的模型的上下文窗口（token，模型服务登记的 contextLength），按窗口比例定量的贡献据它算。参考实现在真实回合与
+   * token:request 的快照里都填
+   */
+  readonly contextWindow?: number;
   readonly messages: readonly Message[];
 }
 

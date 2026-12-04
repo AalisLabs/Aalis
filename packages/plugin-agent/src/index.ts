@@ -87,6 +87,7 @@ import {
   queuedNote,
   readHistory,
   stoppedNote,
+  tokenPrefixLength,
 } from './helpers.js';
 import { assemblePromptContributions, VOLATILE_INJECTOR } from './prompt-assembly.js';
 import { SessionQueues, type StoppedBy, type Turn } from './session-queue.js';
@@ -225,10 +226,11 @@ class DefaultAgent implements AgentService {
   private caps: AgentCaps;
   private logger: Logger;
   private systemPrompt: string;
+  /** 注入的 system 块合计的额度占上下文窗口的比例（配置键 memoryTokenBudget），见 trimMessages 第 4 步 */
   private memoryTokenBudget: number;
   /** 单个 agent:prompt 贡献 build 的等待上限（毫秒；0=不设限）——见 prompt-assembly 的护栏说明 */
   readonly promptBuildTimeoutMs: number;
-  /** 单条工具结果占上下文窗口的最大比例 (0~1)，超出则截断 */
+  /** 单条工具结果（按 token 估）占上下文窗口的最大比例 (0~1)，超出则截断 */
   private toolResultMaxRatio: number;
   /** 裁剪触发比例 (0~1)：裁剪预算按上下文长度乘它再扣输出预留，见 computeTokenBudget */
   private trimThresholdRatio: number;
@@ -879,6 +881,7 @@ class DefaultAgent implements AgentService {
         // 回合中止信号：等审批期间这一轮被停下时，还没执行的工具不再执行
         signal,
         turnId,
+        contextWindow: contextLength,
       });
 
       // 保存原始完整工具列表，后续迭代均以此为基础（避免被 hooks 修改后丢失）
@@ -886,11 +889,17 @@ class DefaultAgent implements AgentService {
 
       // Hook: agent:llm:before — 插件可以修改消息或工具列表
       const llmBeforeData = { messages, tools, acceptsImages, sessionId, platform, source: first.source, signal };
+      /**
+       * 组装这一次调用的提示词贡献：视图另带这一轮的模型窗口，不进 agent:llm:before 的数据。消息数组是同一个，物化的块落在
+       * data.messages 里
+       */
+      const assemble = (data: typeof llmBeforeData) =>
+        assemblePromptContributions(this.caps, { ...data, contextWindow: contextLength }, inputs, {
+          buildTimeoutMs: this.promptBuildTimeoutMs,
+          signal,
+        });
       // 组装先于链：贡献块（档案/技能/记忆/即时提示）先物化，拦截者审完整成品
-      await assemblePromptContributions(this.caps, llmBeforeData, inputs, {
-        buildTimeoutMs: this.promptBuildTimeoutMs,
-        signal,
-      });
+      await assemble(llmBeforeData);
       await this.caps.hooks.use.run('agent:llm:before', llmBeforeData, undefined, { warnOnStall: true });
       if (reportOnly) {
         llmBeforeData.tools = [];
@@ -940,10 +949,7 @@ class DefaultAgent implements AgentService {
           if (focus) data.messages.push(focus);
           for (const input of joined) data.messages.push(await this.inputMessage(input, acceptsImages));
           historyMessages += joined.length - counted;
-          await assemblePromptContributions(this.caps, data, inputs, {
-            buildTimeoutMs: this.promptBuildTimeoutMs,
-            signal,
-          });
+          await assemble(data);
           await this.caps.hooks.use.run('agent:llm:before', data, undefined, { warnOnStall: true });
         }
       };
@@ -958,7 +964,7 @@ class DefaultAgent implements AgentService {
        * 硬裁剪的列表估算
        */
       const trimForCall = (list: Message[]) => {
-        const sent = this.trimMessages(list, tokenBudget, built.history);
+        const sent = this.trimMessages(list, tokenBudget, contextLength, built.history);
         if (sent.messages.length < list.length) {
           this.logger.info(`上下文硬裁剪: session=${sessionId}, ${list.length} → ${sent.messages.length} 条消息`);
         }
@@ -1076,7 +1082,7 @@ class DefaultAgent implements AgentService {
         const toolMessages: Message[] = [];
 
         // 并行执行所有工具调用（互不依赖的工具无需串行等待）
-        const toolResultMaxChars = Math.floor(contextLength * this.toolResultMaxRatio * 3.5);
+        const toolResultMaxTokens = Math.floor(contextLength * this.toolResultMaxRatio);
         // 这一批的授权身份按此刻已送进模型的输入算
         const toolCtx = toolContext();
 
@@ -1164,16 +1170,14 @@ class DefaultAgent implements AgentService {
               await this.caps.hooks.use.run('agent:tool:after', toolAfterData);
               result = toolAfterData.result;
 
-              // 工具结果截断：按上下文窗口比例限制单条工具结果长度
-              if (result.length > toolResultMaxChars) {
+              // 工具结果截断：按估算的 token，单条不超过上下文窗口的 toolResultMaxRatio
+              const resultTokens = estimateTextTokens(result);
+              if (resultTokens > toolResultMaxTokens) {
+                const kept = tokenPrefixLength(result, toolResultMaxTokens);
                 this.logger.info(
-                  `工具结果过长 (${result.length} 字符)，截断至 ${toolResultMaxChars} 字符: ${toolBeforeData.name}`,
+                  `工具结果过长 (约 ${resultTokens} token，${result.length} 字符)，截断至 ${kept} 字符: ${toolBeforeData.name}`,
                 );
-                result = truncateChars(
-                  result,
-                  toolResultMaxChars,
-                  `\n... [工具输出已截断，原始长度 ${result.length} 字符]`,
-                );
+                result = truncateChars(result, kept, `\n... [工具输出已截断，原始长度 ${result.length} 字符]`);
               }
               const toolEndTime = Date.now();
 
@@ -1284,10 +1288,7 @@ class DefaultAgent implements AgentService {
           signal,
         };
         // 已物化的贡献按全局键跳过；本轮工具调用新注册的贡献（如新激活技能）增量落位
-        await assemblePromptContributions(this.caps, nextLlmData, inputs, {
-          buildTimeoutMs: this.promptBuildTimeoutMs,
-          signal,
-        });
+        await assemble(nextLlmData);
         await this.caps.hooks.use.run('agent:llm:before', nextLlmData, undefined, { warnOnStall: true });
         await insertJoined(nextLlmData);
 
@@ -1942,12 +1943,17 @@ class DefaultAgent implements AgentService {
    *     整段丢
    *  3. 本轮超过一个单位时仍超：历史接着按同一套单位往后丢，丢到累计第一次达到下一个单位整数倍的那一条（本轮在同一个单位内
    *     变大时切点不动）或丢完；会改开头
-   *  4. 会改开头：注入的 system 块合计超过 memoryTokenBudget 时按比例缩，仍超时从最靠前的删起
+   *  4. 会改开头：注入的 system 块合计超过上下文窗口的 memoryTokenBudget（比例）时按比例缩，仍超时从最靠前的删起
    *  5. 最后手段：最后一组工具调用也截短过长的结果、缩推理内容，请求不超窗发出
    * 始终不动：首条 system、本轮的输入（user 消息，与宿主通知、委派、空闲开话题那一轮的指令块）。不删不压、只在第 5 步截短：
    * 最后一组工具调用、末条消息（格式重试的反馈）
    */
-  private trimMessages(messages: Message[], budget: number, history: ReadonlySet<Message>): TrimmedMessages {
+  private trimMessages(
+    messages: Message[],
+    budget: number,
+    contextWindow: number,
+    history: ReadonlySet<Message>,
+  ): TrimmedMessages {
     let result = [...messages];
     let estimated = this.estimateTokens(result);
     const over = estimated > budget;
@@ -2051,8 +2057,9 @@ class DefaultAgent implements AgentService {
     const injected = () =>
       result.flatMap((m, i) => (i > 0 && i < result.length - 1 && m.role === 'system' && !directive(m) ? [i] : []));
     const total = injected().reduce((sum, i) => sum + estimateMsgTokens(result[i]), 0);
-    if (total > this.memoryTokenBudget) {
-      const ratio = this.memoryTokenBudget / total;
+    const allowance = Math.floor(contextWindow * this.memoryTokenBudget);
+    if (total > allowance) {
+      const ratio = allowance / total;
       for (const i of injected()) {
         const m = result[i];
         if (!m.content || m.content.length <= 200) continue;
@@ -2262,7 +2269,10 @@ const configSchema = defineConfig({
   memoryTokenBudget: {
     type: 'number',
     label: t('memoryTokenBudgetLabel'),
-    default: 4096,
+    // 常用的 128K 窗口下约 3900 token
+    default: 0.03,
+    min: 0,
+    max: 1,
     secret: false,
     description: t('memoryTokenBudgetDescription'),
   },
@@ -2341,7 +2351,12 @@ type InternalAgent = {
   computeTokenBudget(contextLength: number, maxTokens: number): number;
   buildSystemPrompt(personaOpts?: PersonaSessionOptions): string;
   modelHistory(sessionId: string, historyLimit: number | undefined): Promise<{ messages: Message[]; count: number }>;
-  trimMessages(messages: Message[], budget: number, history: ReadonlySet<Message>): TrimmedMessages;
+  trimMessages(
+    messages: Message[],
+    budget: number,
+    contextWindow: number,
+    history: ReadonlySet<Message>,
+  ): TrimmedMessages;
   emitTokenUsage(usage: UsageReport): Promise<void>;
 };
 
@@ -2473,11 +2488,13 @@ function run(caps: Caps): void {
         dryRun: true, // 纯统计路径:昂贵注入者(向量检索/档案加载)据此跳过副作用
       };
       // 不在回合里：没有输入，各贡献按没有输入处理
-      await assemblePromptContributions(caps, llmBeforeData, [], { buildTimeoutMs: agent.promptBuildTimeoutMs });
+      await assemblePromptContributions(caps, { ...llmBeforeData, contextWindow: contextLength }, [], {
+        buildTimeoutMs: agent.promptBuildTimeoutMs,
+      });
       await caps.hooks.use.run('agent:llm:before', llmBeforeData, undefined, { warnOnStall: true });
 
       // 与真实回合同样过硬裁剪，拆分按裁剪之后的消息算
-      const sent = agent.trimMessages(llmBeforeData.messages, tokenBudget, new Set(history.messages));
+      const sent = agent.trimMessages(llmBeforeData.messages, tokenBudget, contextLength, new Set(history.messages));
       await agent.emitTokenUsage({
         sessionId: data.sessionId,
         platform,

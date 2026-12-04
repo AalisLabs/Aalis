@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { PromptAnchor } from '../../packages/api-agent/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
-import { hooks } from '../../packages/api-hooks/src/index.js';
+import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import {
   type StorageEntry,
   type StorageService,
   type StorageStat,
   storage,
 } from '../../packages/api-storage/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
 import {
   assemblePromptContributions,
@@ -17,6 +18,7 @@ import skillsPlugin, { skills } from '../../packages/plugin-skills/src/index.js'
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // plugin-skills 的 agent:prompt 贡献（discovery / activation 两类块）：
@@ -24,6 +26,8 @@ import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 //   - activation（knowledge 槽）：每个被激活过的技能一份，按 view.sessionId
 //     判断本会话是否已 load_skill —— 未 load 的会话不应看到正文
 // 驱动面全部走公开面：宿主提供假 storage + skills 服务 + 组装器直驱。
+// 已加载技能的总量上限：按会话、按这次调用的模型窗口的比例（loadedMaxRatio）限激活块合计的 token，load_skill 超了卸掉最久没用的
+// 并在返回里写明，单个超了拒绝；注入时按那次调用的窗口只放最近用过、放得下的几个；/clear 与删除会话清空这个会话的记录。
 // ════════════════════════════════════════════════════════════
 
 /** 固定时间戳：storage stat/entry 的 mtime 不参与断言，但保持确定性 */
@@ -424,6 +428,148 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(messages.some(isDiscovery)).toBe(false);
     expect(messages.some(activationOf('alpha'))).toBe(false);
     expect(skills.getLoadedSkills('s-1')).toEqual([]);
+  });
+});
+
+describe('plugin-skills: 已加载技能的总量上限', () => {
+  /** 正文是 size 个 x 的技能：激活块约 size / 3.5 再加十来个 token（1400 的约 420，4000 的约 1160） */
+  const seedSkill = (store: MemoryStorage, name: string, size: number) =>
+    store.seed(
+      `self:/skills/${name}/SKILL.md`,
+      `---\nname: ${name}\ndescription: ${name}\n---\n\n${'x'.repeat(size)}\n`,
+    );
+
+  /** 窗口 10000：默认比例 0.1 时上限 1000 token，a、b、c 放得下两个，big 一个都放不下 */
+  async function capSetup(config: Record<string, unknown> = {}) {
+    const s = await setup(config);
+    const handlers = new Map<string, RegisteredTool['handler']>();
+    s.app.bind({ provide }).provide.use(tools, {
+      register(tool: RegisteredTool) {
+        handlers.set(tool.definition.function.name, tool.handler);
+        return () => {};
+      },
+      registerGroup: () => () => {},
+    } as never);
+    for (const name of ['a', 'b', 'c']) seedSkill(s.store, name, 1400);
+    seedSkill(s.store, 'big', 4000);
+    s.store.seed('self:/skills/a/references/r.md', '参考');
+    await s.skills.rescan();
+    const call = async (tool: string, args: Record<string, unknown>, sessionId = 's-1', contextWindow = 10_000) => {
+      const handler = handlers.get(tool);
+      if (!handler) throw new Error(`${tool} 没有登记`);
+      return JSON.parse(String(await handler(args, toolContext({ sessionId, contextWindow }))));
+    };
+    const load = (name: string, sessionId = 's-1') => call('load_skill', { name }, sessionId);
+    /** 这个会话按 contextWindow 组装出的激活块是哪几个技能的 */
+    const injected = async (sessionId: string, contextWindow?: number) => {
+      const messages = baseMessages();
+      await assemblePromptContributions(s.assembly, { messages, sessionId, contextWindow }, []);
+      return messages.flatMap(m => {
+        const at = String(m.metadata?.injector ?? '').indexOf('/skills-activation:');
+        return at < 0 ? [] : [String(m.metadata?.injector).slice(at + '/skills-activation:'.length)];
+      });
+    };
+    return { ...s, call, load, injected };
+  }
+
+  it('配置项：默认 0.1，可设 0.01 到 0.5', () => {
+    const field = (skillsPlugin.configSchema as unknown as Record<string, Record<string, unknown>>).loadedMaxRatio;
+    expect(field).toMatchObject({ type: 'number', default: 0.1, min: 0.01, max: 0.5 });
+  });
+
+  it('超了卸掉最久没用的，load_skill 的返回写明卸了哪个；注入的只剩留下的', async () => {
+    const s = await capSetup();
+    expect((await s.load('a')).unloaded).toBeUndefined();
+    expect((await s.load('b')).unloaded).toBeUndefined();
+    const out = await s.load('c');
+    expect(out.ok).toBe(true);
+    expect(out.unloaded).toEqual(['a']);
+    expect(out.message).toContain('a');
+    expect(s.skills.getLoadedSkills('s-1')).toEqual(['b', 'c']);
+    expect(await s.injected('s-1', 10_000)).toEqual(['b', 'c']);
+  });
+
+  it('再加载已加载的、或读它的附属文件，都算用过：卸的是另一个', async () => {
+    const s = await capSetup();
+    await s.load('a');
+    await s.load('b');
+    await s.load('a');
+    expect((await s.load('c')).unloaded).toEqual(['b']);
+
+    await s.load('a', 's-2');
+    await s.load('b', 's-2');
+    expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/r.md' }, 's-2')).content).toBe('参考');
+    expect((await s.load('c', 's-2')).unloaded).toEqual(['b']);
+
+    // 读不成的不算用过
+    await s.load('a', 's-3');
+    await s.load('b', 's-3');
+    expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/none.md' }, 's-3')).error).toBeDefined();
+    expect((await s.load('c', 's-3')).unloaded).toEqual(['a']);
+
+    // 读这个会话没加载的技能的文件不算加载
+    expect((await s.call('skill_read_file', { skill: 'a', relPath: 'references/r.md' }, 's-4')).content).toBe('参考');
+    expect(s.skills.getLoadedSkills('s-4')).toEqual([]);
+  });
+
+  it('合计或单个正好等于上限的放得下，差一个 token 就不行', async () => {
+    const s = await capSetup({ loadedMaxRatio: 0.5 });
+    // 单个超了的拒绝说明里有它的 token 数；b、c 一样大
+    const refused = await s.call('load_skill', { name: 'b' }, 's-1', 100);
+    const tokens = Number(/正文约 (\d+) token/.exec(refused.error)?.[1]);
+    expect(tokens).toBeGreaterThan(0);
+    const window = 4 * tokens; // 上限 = 2 * tokens
+    await s.call('load_skill', { name: 'b' }, 's-1', window);
+    expect((await s.call('load_skill', { name: 'c' }, 's-1', window)).unloaded).toBeUndefined();
+    expect(await s.injected('s-1', window)).toEqual(['b', 'c']);
+    expect(await s.injected('s-1', window - 2)).toEqual(['c']);
+    // 单个正好等于上限的也加载得了
+    expect((await s.call('load_skill', { name: 'b' }, 's-2', 2 * tokens)).ok).toBe(true);
+    expect((await s.call('load_skill', { name: 'c' }, 's-3', 2 * tokens - 2)).ok).toBeUndefined();
+  });
+
+  it('单个技能就超了：拒绝加载并说明，已加载的不动', async () => {
+    const s = await capSetup();
+    await s.load('a');
+    const out = await s.load('big');
+    expect(out.ok).toBeUndefined();
+    expect(out.error).toContain('references/');
+    expect(s.skills.getLoadedSkills('s-1')).toEqual(['a']);
+  });
+
+  it('比例调大放得下更多', async () => {
+    const s = await capSetup({ loadedMaxRatio: 0.2 });
+    await s.load('a');
+    await s.load('b');
+    expect((await s.load('c')).unloaded).toBeUndefined();
+    expect(s.skills.getLoadedSkills('s-1')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('注入按那次调用的窗口：经服务加载的不看窗口，注入时只放最近用过、放得下的几个；没给窗口时都注入', async () => {
+    const s = await capSetup();
+    for (const name of ['a', 'b', 'c']) s.skills.loadSkillForSession('s-1', name);
+    expect(s.skills.getLoadedSkills('s-1')).toEqual(['a', 'b', 'c']);
+    expect(await s.injected('s-1', 10_000)).toEqual(['b', 'c']);
+    expect(await s.injected('s-1', 5_000)).toEqual(['c']);
+    expect(await s.injected('s-1', 20_000)).toEqual(['a', 'b', 'c']);
+    expect(await s.injected('s-1')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('/clear 与删除会话（memory:clear，不带类型或类型含 context）清空这个会话的记录，只清摘要时不动', async () => {
+    const s = await capSetup();
+    const clear = (data: Omit<HookContextMap['memory:clear'], 'results'>) =>
+      s.hooks.use.run('memory:clear', { ...data, results: [] }, async () => {});
+    for (const id of ['s-1', 's-2', 's-3']) await s.load('a', id);
+    await clear({ scope: 'session', sessionId: 's-1', types: ['summary'] });
+    expect(s.skills.getLoadedSkills('s-1')).toEqual(['a']);
+    await clear({ scope: 'session', sessionId: 's-1', types: ['context'] });
+    expect(s.skills.getLoadedSkills('s-1')).toEqual([]);
+    await clear({ scope: 'session', sessionId: 's-2' });
+    expect(s.skills.getLoadedSkills('s-2')).toEqual([]);
+    expect(s.skills.getLoadedSkills('s-3')).toEqual(['a']);
+    await clear({ scope: 'all' });
+    expect(s.skills.getLoadedSkills('s-3')).toEqual([]);
+    expect(await s.injected('s-3', 10_000)).toEqual([]);
   });
 });
 

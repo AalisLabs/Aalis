@@ -6,15 +6,15 @@ export default defineLocale<Source>()({
   systemPromptLabel: 'Behavior guidelines prompt',
   systemPromptDescription:
     "Defines the agent's behavior guidelines. When a persona plugin is present, the persona provides the identity description and this is only appended as behavioral instructions.",
-  memoryTokenBudgetLabel: 'Tokens reserved for long-term memory',
+  memoryTokenBudgetLabel: 'Reserved for long-term memory (share of the model window)',
   memoryTokenBudgetDescription:
-    'Token allowance for injected system messages (skills, summaries, memory, etc.) together. It only takes effect when trimming the history still leaves the prompt over budget: beyond the allowance they are shortened proportionally, and deleted if still over',
+    'The largest share (0~1) of the model window used this time that injected system messages (skills, summaries, memory, etc.) may take together, estimated in tokens. It only takes effect when trimming the history still leaves the prompt over budget: beyond the allowance they are shortened proportionally, and deleted if still over',
   promptBuildTimeoutMsLabel: 'Prompt contribution build timeout (ms)',
   promptBuildTimeoutMsDescription:
     'How long to wait for each block while assembling the prompt; a block that times out is left out of this turn while the rest proceed. 0 means no limit.',
   toolResultMaxRatioLabel: 'Maximum tool result ratio',
   toolResultMaxRatioDescription:
-    'The largest share of the context window a single tool result may take (0~1); anything beyond is truncated. For example, 0.15 means 15%',
+    'The largest share of the context window a single tool result may take (0~1), estimated in tokens; anything beyond is truncated. For example, 0.15 means 15%',
   trimThresholdRatioLabel: 'Trim threshold ratio',
   trimThresholdRatioDescription:
     'Share of the context window used as the trim budget, minus the max output and a safety margin. The default 1.0 uses the whole window; lower it to trim earlier. When to compact is set in the session settings “Auto-compaction threshold” and “History limit”.',

@@ -49,7 +49,7 @@ async function boot(responses: string[]) {
   await use(app, memoryInMemoryPlugin);
   await use(app, sessionManagerPlugin);
   await use(app, messageArchivePlugin, { debugLogs: false });
-  await use(app, agentPlugin, { systemPrompt: 'test', memoryTokenBudget: 1024 });
+  await use(app, agentPlugin, { systemPrompt: 'test' });
   const host = app.bind({ events, agent, services, provide });
   const sent: string[] = [];
   host.events.use.on('outbound:message', (msg: OutgoingMessage) => void sent.push(msg.content));

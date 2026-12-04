@@ -1,7 +1,10 @@
 import { Buffer } from 'node:buffer';
-import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import type {} from '@aalis/api-agent'; // declaration merging 激活点（agent:prompt 贡献点）——删掉会丢键类型，不可删
 import { contributions } from '@aalis/api-contributions';
+import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
+import { estimateTextTokens } from '@aalis/api-llm';
+import type {} from '@aalis/api-memory'; // declaration merging 激活点（memory:clear 钩子）——删掉会丢键类型，不可删
 import { reach } from '@aalis/api-reach';
 import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, type StorageService, storage } from '@aalis/api-storage';
@@ -27,6 +30,8 @@ import { t } from './texts.js';
 //   1. Discovery: system prompt 只注入一行静态路标，具体技能靠 list_skills 检索
 //   2. Activation: 调用 load_skill(name)
 //   3. Execution: SKILL.md body 注入下一轮，agent 按指令使用 scripts/references
+//
+// 每个会话已加载的技能有总量上限：注入的块合计（按 token 估）不超过那次调用的模型窗口的 loadedMaxRatio，超了卸掉最久没用的。
 //
 // 启用哪些技能是按会话字段 enabledSkills（'*' 即全部技能），以上三阶段都按调用所在的会话取。
 // ════════════════════════════════════════════════════════════
@@ -104,9 +109,12 @@ export interface SkillsService {
   readSkillFile(name: string, relPath: string): Promise<string | null>;
   /** 手动重扫描 */
   rescan(): Promise<void>;
-  /** 标记某 session 已加载某 skill（下次 LLM 调用注入 body） */
+  /**
+   * 标记某 session 已加载某 skill（下次 LLM 调用注入 body），记为这个会话最近用过的。不看窗口、不卸别的：注入时按那次调用的
+   * 模型窗口只放最近用过、放得下的几个（配置 loadedMaxRatio）
+   */
   loadSkillForSession(sessionId: string, name: string): boolean;
-  /** 获取 session 已加载的 skills */
+  /** 获取 session 已加载的 skills，最久没用的在前 */
   getLoadedSkills(sessionId: string): string[];
 }
 
@@ -127,6 +135,14 @@ const configSchema = defineConfig({
     label: t('maxSkillsLabel'),
     default: 200,
     description: t('maxSkillsDescription'),
+  },
+  loadedMaxRatio: {
+    type: 'number',
+    label: t('loadedMaxRatioLabel'),
+    default: 0.1,
+    min: 0.01,
+    max: 0.5,
+    description: t('loadedMaxRatioDescription'),
   },
   discoveryEnabled: {
     type: 'boolean',
@@ -269,6 +285,8 @@ const uses = {
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
   contributions,
+  /** /clear 与删除会话时清空这个会话已加载的技能（memory:clear） */
+  hooks,
   logger,
   config,
   provide,
@@ -285,7 +303,7 @@ export default definePlugin({
 });
 
 async function run(caps: Caps): Promise<void> {
-  const { tools, webui, contributions, provide } = caps;
+  const { tools, webui, contributions, hooks, provide } = caps;
   const logger = caps.logger.use.child('skills');
   const config: SkillsConfig = parseConfig(configSchema, caps.config.use, logger);
   const fields = caps.sessionFields.use.fields(configSchema, caps);
@@ -474,15 +492,58 @@ async function run(caps: Caps): Promise<void> {
   }
 
   // ── session 加载状态 ──
-  /** sessionId → Set<skillName>，已加载 = 下次 LLM 调用注入 body */
+  /** sessionId → 已加载的 skill 名，按最近一次用过（加载或读它的附属文件）的先后，最久没用的在前；已加载 = 下次 LLM 调用注入 body */
   const sessionLoaded = new Map<string, Set<string>>();
-  function ensureSessionSet(sessionId: string): Set<string> {
-    let s = sessionLoaded.get(sessionId);
-    if (!s) {
-      s = new Set();
-      sessionLoaded.set(sessionId, s);
+  /** 记一次用过：挪到这个会话已加载技能的最近一端 */
+  function touch(sessionId: string, skillName: string): void {
+    const loaded = sessionLoaded.get(sessionId) ?? new Set<string>();
+    loaded.delete(skillName);
+    loaded.add(skillName);
+    sessionLoaded.set(sessionId, loaded);
+  }
+
+  /** 激活块：技能正文加附属资源清单 */
+  function activationText(skill: SkillDefinition): string {
+    const resourceLines: string[] = [];
+    if (skill.scripts.length > 0) resourceLines.push(`- scripts/: ${skill.scripts.join(', ')}（可用 exec 执行）`);
+    if (skill.references.length > 0)
+      resourceLines.push(`- references/: ${skill.references.join(', ')}（按需读取该文件获取详细参考）`);
+    if (skill.assets.length > 0) resourceLines.push(`- assets/: ${skill.assets.join(', ')}（模板/资源）`);
+    const resources =
+      resourceLines.length > 0 ? `\n\n附属资源（位于 ${skill.path}）：\n${resourceLines.join('\n')}` : '';
+    return `═══ Skill 已激活: ${skill.name} ═══\n${skill.body}${resources}\n═════════════════════════════`;
+  }
+  /** 激活块估算的 token：每个注入块的构建都要数一遍这个会话已加载的各个，按技能对象记下（重扫换了对象就重数） */
+  const activationTokens = new WeakMap<SkillDefinition, number>();
+  function tokensOf(skill: SkillDefinition): number {
+    let tokens = activationTokens.get(skill);
+    if (tokens === undefined) {
+      tokens = estimateTextTokens(activationText(skill));
+      activationTokens.set(skill, tokens);
     }
-    return s;
+    return tokens;
+  }
+
+  /** 已加载技能的总量上限（token）：模型窗口的 loadedMaxRatio */
+  const capOf = (contextWindow: number) => Math.floor(contextWindow * config.loadedMaxRatio);
+
+  /**
+   * 这个会话按 contextWindow 放得下的已加载技能：从最近用过的往前数，激活块合计不超过上限的那几个，最久没用的在前；没有窗口时
+   * 全部。等于从最久没用的起逐个卸、卸到不超为止留下的
+   */
+  function fitting(sessionId: string, contextWindow: number | undefined): string[] {
+    const loaded = [...(sessionLoaded.get(sessionId) ?? [])];
+    if (contextWindow === undefined) return loaded;
+    const cap = capOf(contextWindow);
+    let total = 0;
+    let from = loaded.length;
+    while (from > 0) {
+      const skill = skillsCache.get(loaded[from - 1]);
+      total += skill ? tokensOf(skill) : 0;
+      if (total > cap) break;
+      from--;
+    }
+    return loaded.slice(from);
   }
 
   // ── 这个会话启用的技能：按调用所在的会话取 enabledSkills 的生效值（没有会话时取全局层），'*' 即全部 ──
@@ -526,17 +587,10 @@ async function run(caps: Caps): Promise<void> {
       id: localId,
       anchor: 'knowledge',
       build(view) {
-        if (!view.sessionId || !sessionLoaded.get(view.sessionId)?.has(skillName)) return null;
+        // 按这次调用的窗口只放最近用过、放得下的几个
+        if (!view.sessionId || !fitting(view.sessionId, view.contextWindow).includes(skillName)) return null;
         const skill = skillsCache.get(skillName);
-        if (!skill) return null;
-        const resourceLines: string[] = [];
-        if (skill.scripts.length > 0) resourceLines.push(`- scripts/: ${skill.scripts.join(', ')}（可用 exec 执行）`);
-        if (skill.references.length > 0)
-          resourceLines.push(`- references/: ${skill.references.join(', ')}（按需读取该文件获取详细参考）`);
-        if (skill.assets.length > 0) resourceLines.push(`- assets/: ${skill.assets.join(', ')}（模板/资源）`);
-        const resources =
-          resourceLines.length > 0 ? `\n\n附属资源（位于 ${skill.path}）：\n${resourceLines.join('\n')}` : '';
-        return `═══ Skill 已激活: ${skill.name} ═══\n${skill.body}${resources}\n═════════════════════════════`;
+        return skill ? activationText(skill) : null;
       },
     });
   }
@@ -698,7 +752,7 @@ async function run(caps: Caps): Promise<void> {
     },
     loadSkillForSession(sessionId, skillName) {
       if (!skillsCache.has(skillName)) return false;
-      ensureSessionSet(sessionId).add(skillName);
+      touch(sessionId, skillName);
       contributeActivation(skillName);
       return true;
     },
@@ -796,6 +850,15 @@ async function run(caps: Caps): Promise<void> {
 
   provide.use(skills, service);
 
+  // /clear 与删除会话（都经 memory:clear，删除会话不带类型）：已加载的技能是会话上下文的一部分，随消息历史一起清
+  hooks.use.middleware('memory:clear', async (data, next) => {
+    if (!data.types || data.types.includes('context')) {
+      if (data.scope === 'all') sessionLoaded.clear();
+      else if (data.sessionId) sessionLoaded.delete(data.sessionId);
+    }
+    await next();
+  });
+
   // ── 注册工具分组与工具 ──
   tools.use.registerGroup({
     name: 'skills',
@@ -813,7 +876,7 @@ async function run(caps: Caps): Promise<void> {
       function: {
         name: 'load_skill',
         description:
-          '加载指定 skill 的完整 SKILL.md 内容到当前会话上下文。加载后下一次模型调用会自动看到该 skill 的详细指令与附属资源清单（scripts/references/assets）。技能可先用 list_skills 检索；当某个技能的 description 匹配当前任务时调用本工具。',
+          '加载指定 skill 的完整 SKILL.md 内容到当前会话上下文。加载后下一次模型调用会自动看到该 skill 的详细指令与附属资源清单（scripts/references/assets）。技能可先用 list_skills 检索；当某个技能的 description 匹配当前任务时调用本工具。已加载的技能合计有上限，超了卸下最久没用的，返回里写明卸了哪个。',
         parameters: {
           type: 'object',
           properties: {
@@ -849,10 +912,28 @@ async function run(caps: Caps): Promise<void> {
           assets: skill.assets,
         });
       }
+      // 有这次调用的模型窗口时按它的上限：单个就超了的不加载，加上之后超了的从最久没用的起卸
+      const contextWindow = callCtx.contextWindow;
+      if (contextWindow !== undefined && tokensOf(skill) > capOf(contextWindow)) {
+        return JSON.stringify({
+          error:
+            `skill "${skill.name}" 的正文约 ${tokensOf(skill)} token，超过这个会话已加载技能的总量上限 ` +
+            `${capOf(contextWindow)} token（这次所用模型窗口的 ${config.loadedMaxRatio}），加载不了。` +
+            '可以把细节拆进 references/ 按需读取，让正文变短。',
+        });
+      }
       service.loadSkillForSession(sessionId, skill.name);
+      const kept = new Set(fitting(sessionId, contextWindow));
+      const unloaded = service.getLoadedSkills(sessionId).filter(name => !kept.has(name));
+      for (const name of unloaded) sessionLoaded.get(sessionId)?.delete(name);
       return JSON.stringify({
         ok: true,
-        message: `skill "${skill.name}" 已激活；详细指令将在下一次模型调用时注入上下文。`,
+        message:
+          `skill "${skill.name}" 已激活；详细指令将在下一次模型调用时注入上下文。` +
+          (unloaded.length > 0
+            ? `已加载的技能合计超过上限，卸下了最久没用的：${unloaded.join('、')}；要用时再调用 load_skill。`
+            : ''),
+        ...(unloaded.length > 0 && { unloaded }),
         scripts: skill.scripts,
         references: skill.references,
         assets: skill.assets,
@@ -1198,10 +1279,13 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       try {
         const content = await service.readSkillFile(args.skill as string, args.relPath as string);
         if (content == null) return JSON.stringify({ error: 'skill 不存在或文件不存在' });
+        // 读这个会话已加载的技能的附属文件算用过它
+        if (sessionLoaded.get(callCtx.sessionId)?.has(args.skill as string))
+          touch(callCtx.sessionId, args.skill as string);
         return JSON.stringify({ skill: args.skill, relPath: args.relPath, content });
       } catch (err) {
         return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });

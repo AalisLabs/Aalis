@@ -8,6 +8,9 @@ export default defineLocale<Source>()({
     'Maximum size of a single SKILL.md in bytes, so loading too much at once does not pollute the context.',
   maxSkillsLabel: 'Max number of skills',
   maxSkillsDescription: 'Maximum number of skills loaded per scan.',
+  loadedMaxRatioLabel: 'Total limit of loaded skills (share of the model window)',
+  loadedMaxRatioDescription:
+    'The largest share of the model window used this time that the bodies of the skills loaded in a session may take together, estimated in tokens; 0.01 to 0.5. Loading a skill beyond it unloads the least recently used ones; a skill that is over it on its own is not loaded.',
   discoveryEnabledLabel: 'Enable discovery injection',
   discoveryEnabledDescription:
     'Add a line pointing to the skill library to the system prompt, telling the model to search for and load skills; turning it off also stops injecting the bodies of activated skills.',

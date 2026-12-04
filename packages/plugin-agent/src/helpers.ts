@@ -6,7 +6,7 @@
  * - 让 index.ts 主类聚焦在编排/状态管理，而不是 token 估算细节
  * - 让这些函数可被 vitest 单独覆盖（无需搭出一次激活）
  */
-import { estimateMsgTokens } from '@aalis/api-llm';
+import { estimateMsgTokens, estimateTextTokens } from '@aalis/api-llm';
 import type { MemoryService } from '@aalis/api-memory';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message, ToolCall } from '@aalis/schema-message';
@@ -144,6 +144,18 @@ export function estimateTokens(messages: Message[]): number {
 /** 估算一组消息里历史与工具结果（system 以外的消息）的 token 数，与用量拆分的 history、toolResults 两项同一口径 */
 export function estimateHistoryTokens(messages: Message[]): number {
   return estimateTokens(messages.filter(m => m.role !== 'system'));
+}
+
+/** text 的前缀里估算（estimateTextTokens）不超过 maxTokens 的最长那一段的长度：估算随前缀变长不减，按它二分 */
+export function tokenPrefixLength(text: string, maxTokens: number): number {
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (estimateTextTokens(text.slice(0, mid)) <= maxTokens) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 // ----- 发给模型的会话历史 -----

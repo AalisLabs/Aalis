@@ -235,7 +235,6 @@ async function loadStack(replies: ProbeReply[]): Promise<Stack> {
   await app.plugin(createProbeContributionPlugin(views, hookLayouts));
   await app.plugin(agentPlugin, {
     systemPrompt: 'PERSONA-BASE-PROMPT',
-    memoryTokenBudget: 4096,
     toolResultMaxRatio: 0.15,
     trimThresholdRatio: 1.0,
   });
