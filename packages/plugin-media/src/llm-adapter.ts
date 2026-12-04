@@ -173,7 +173,7 @@ const DIRECT_AUDIO: ReadonlySet<MediaFormatName> = new Set(['MP3', 'WAV', 'OGG',
  * - 其他形式（storage URI `data:/...`、file://、绝对路径）
  *   → 走 materializeAttachment 物化到 storage，读出字节后转为 data URL
  *
- * 适配器把落盘的存储地址（`data:/images/...`）写进 att.data。ollama provider 的 resolveImage
+ * 适配器把落盘的存储地址（`attachments:/...`）写进 att.data。ollama provider 的 resolveImage
  * 只认 data URI / http / file:// / 绝对路径，存储地址会被原样当作 base64 送给 Ollama，触发
  * `illegal base64 data at input byte N`。在 media 层统一规范化为 data URL 后，所有 vision provider 都能正确解码。
  */

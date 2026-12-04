@@ -140,7 +140,15 @@ type PathMatcher =
 type PathRule = PathMatcher & { except?: readonly PathMatcher[] };
 
 // 数据目录布局：宿主给的，加上存储定的几处位置
-type ReachPaths = HostPaths & { state: string; cache: string; tmp: string; workspace: string; places: string; self: string };
+type ReachPaths = HostPaths & {
+  state: string;
+  cache: string;
+  tmp: string;
+  workspace: string;
+  places: string;
+  self: string;
+  attachments: string; // 会话收发与产生的附件
+};
 
 function protectedLists(input: {
   paths: ReachPaths;
@@ -156,11 +164,11 @@ function matchesRule(rule: PathRule, path: string, platform: NodeJS.Platform): b
 
 `form` 是安装集的形态：源码形态下有 `packages/`，npm 形态是 create-aalis 生成的项目（数据目录在安装集里）。`codeDirs` 是安装集以外、守护进程加载了代码的目录（如经链接装进来的插件）。`entry` 是守护进程的入口文件（启动脚本的真实路径），取不到时不给。正则只用锚点、字符类、分组与选择、量词，沙箱的生成器要能翻译。要锚在某个目录上的正则用 `under` 加 `rest` 给（`rest` 以 `^` 开头；余下那一截在目录本身是空串，否则以斜杠开头），不把路径拼进 `pattern`：目录才能按真实路径补。
 
-`withRealRoots` 按真实路径补上链接出去的根，路径上有符号链接、`realOf` 给出的真实路径与写法不同的才补：以具体路径为根的规则（`{ path }`）按真实路径再加一份同样的规则，根下的例外随根挪过去；按正则写的规则，例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上），只看某个目录下面的（`under`）另按那个目录的真实路径再加一份。真实路径要碰文件系统，由调用方在激活时取好（触及插件；还不存在的，取最近存在的上级的真实路径、接上余下各段，上级或它自己是断掉的链接时顺着指向处取；取不到的不给），之后链接改指向不跟踪。主配置、`secrets.yaml` 与布局里的 `state`、`logs`、`cache`、`run` 在宿主控制面里各单列一条，`secrets.yaml` 与 `state`、`cache`、`run`、`tmp` 在拒读清单里各单列一条，为的是它们链接到别处时能以它们为根补上。
+`withRealRoots` 按真实路径补上链接出去的根，路径上有符号链接、`realOf` 给出的真实路径与写法不同的才补：以具体路径为根的规则（`{ path }`）按真实路径再加一份同样的规则，根下的例外随根挪过去；按正则写的规则，例外里以具体路径给的再加一项真实路径（正则按真实路径也中的时候，例外才对得上），只看某个目录下面的（`under`）另按那个目录的真实路径再加一份。真实路径要碰文件系统，由调用方在激活时取好（触及插件；还不存在的，取最近存在的上级的真实路径、接上余下各段，上级或它自己是断掉的链接时顺着指向处取；取不到的不给），之后链接改指向不跟踪。主配置、`secrets.yaml` 与布局里的 `state`、`logs`、`cache`、`run`、`attachments` 在宿主控制面里各单列一条，`secrets.yaml` 与 `state`、`cache`、`run`、`tmp`、`attachments` 在拒读清单里各单列一条，为的是它们链接到别处时能以它们为根补上。
 
 **宿主控制面**（`control`，写它要问）：
 
-- 数据目录下除默认工作区（`workspace`）、聊天窗口的文件夹（`places`）、临时区（`tmp`）与 `self/`（归落点）以外的全部：插件状态、主配置、`secrets.yaml`、日志、`run`、`cache`；
+- 数据目录下除默认工作区（`workspace`）、聊天窗口的文件夹（`places`）、临时区（`tmp`）与 `self/`（归落点）以外的全部：插件状态、主配置、`secrets.yaml`、日志、`run`、`cache`、会话附件（`attachments`）；
 - 守护进程加载的代码：安装集的 `node_modules`、`dist`，源码形态下各包的 `dist` 与 `node_modules`，以及 `codeDirs`。源码本身不在内；
 - npm 形态下另有守护进程的入口文件（`entry`）与安装集的 `package.json`（插件发现读它的依赖）。源码形态下它们是在改的源码，不在内。
 

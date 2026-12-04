@@ -15,7 +15,7 @@ Aalis 里所有「文件」都不用宿主机绝对路径表示，而是用一�
 `<root>` 是一个**命名根**（named root）：存储后端给宿主机某个目录起一个稳定的名字，
 上层只认这个名字，不知道也无需知道它落在磁盘哪里。配置、工具调用、消息附件因此不必
 硬编码 `/Users/xxx/...`，跨机器、跨部署也不会失效。根名是契约里的固定集合 `STORAGE_ROOTS`
-（data、pluginData、tmp、cache、places、logs、self、workspace），每个存储后端都要提供，各根的语义见
+（data、pluginData、tmp、cache、places、logs、self、workspace、attachments），每个存储后端都要提供，各根的语义见
 [storage 服务](../services/storage.md)。
 
 作为插件作者，你会在三处场景遇到它：
@@ -25,7 +25,7 @@ Aalis 里所有「文件」都不用宿主机绝对路径表示，而是用一�
 3. **归一配置**：用户在你的 configSchema 里填了个路径/裸名，你要把它变成合法 URI → 用 `toStorageUri`。
 
 `toStorageUri` 只用于配置路径。消息附件的引用（存档的附件清单、正文里的 `[图片 | ref:…]`、发出的附件）一律是完整的存储地址，
-消费方只认存储地址，不把相对路径（如 `data/images/…`）补成存储地址；会话媒体的目录布局见 [media 服务的「会话媒体的目录约定」](../services/media.md#会话媒体的目录约定)。
+消费方只认存储地址，不把相对路径（如 `attachments/…`）补成存储地址；会话附件的目录布局见 [media 服务的「会话附件」](../services/media.md#会话附件)。
 
 **核心原则：文法与判别一律复用 `@aalis/api-storage` 导出的 helper，不要各自重写正则。**
 这几个函数是「权威文法」（authoritative grammar），全体内置消费者（onebot / media / asr / persona /

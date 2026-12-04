@@ -78,6 +78,7 @@
         "llm",
         "memory",
         "reach",
+        "session-attachments",
         "tools"
       ],
       "provides": [

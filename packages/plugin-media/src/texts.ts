@@ -75,8 +75,6 @@ const SOURCE = {
   visionReady: '识图可用，识别模型：{model}',
   clearTypeImage: '图片缓存',
   clearTypeVideo: '视频缓存',
-  uploadsCleared: '上传的图片已清空（{count, number} 个）',
-  uploadsFailed: '上传的图片清空失败：{error}',
   kindImage: '图片',
   kindVideo: '视频',
   descriptionsClearedAll: '所有{kind}描述缓存已清空（{count, number} 条）',

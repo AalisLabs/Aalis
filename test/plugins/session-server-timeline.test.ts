@@ -7,12 +7,11 @@ import { agent as agentService } from '../../packages/api-agent/src/index.js';
 import { type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { checkpoint, type RollbackWithChatResult } from '../../packages/api-checkpoint/src/index.js';
-import { contributions } from '../../packages/api-contributions/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
-import { media, sessionMediaUri } from '../../packages/api-media/src/index.js';
+import { media, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
@@ -35,11 +34,9 @@ import sessionServerPlugin from '../../packages/plugin-session-server/src/index.
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import triggerPolicyPlugin from '../../packages/plugin-trigger-policy/src/index.js';
-import { toSource } from '../../packages/schema-i18n/src/index.js';
 import {
   type IncomingMessage,
   type Message,
-  type MessageAttachment,
   type OutboundDeliveryResult,
   type OutgoingMessage,
   type StreamChunkMessage,
@@ -2872,9 +2869,9 @@ const PNG_DATA_URL = `data:image/png;base64,${PNG_HEAD.toString('base64')}`;
 /** WAV 的文件头（RIFF 块头加 WAVE 形式类型） */
 const WAV_HEAD = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt ')]);
 
-/** 会话服务把客户端发来的附件存在会话媒体目录里自己的子目录，文件名是内容 SHA-256 的前 16 位加扩展名 */
-const uploaded = (kind: MessageAttachment['kind'], sessionId: string, bytes: Buffer, ext: string) =>
-  `${sessionMediaUri(kind, sessionId, 'session-server')}/${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.${ext}`;
+/** 会话服务把客户端发来的附件存成会话附件：文件名是「原文件名.内容 SHA-256 的前 16 位.扩展名」，没给名字的按种类起名 */
+const uploaded = (sessionId: string, stem: string, bytes: Buffer, ext: string) =>
+  `${sessionAttachmentsUri(sessionId)}/${stem}.${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.${ext}`;
 
 describe('回合控制', () => {
   it('turn/send 以连接的身份发入站消息；只有附件、没写文字的照常发出；会话不存在回 not-found', async () => {
@@ -2896,7 +2893,7 @@ describe('回合控制', () => {
       platform: 'webui',
       userId: 'console',
       attachments: [
-        { kind: 'image', data: uploaded('image', s.id, PNG_HEAD, 'png'), mimeType: 'image/png', name: 'a.png' },
+        { kind: 'image', data: uploaded(s.id, 'a', PNG_HEAD, 'png'), mimeType: 'image/png', name: 'a.png' },
       ],
     });
     expect(inbound[2]).toMatchObject({ sessionId: s.id, platform: 'webui', userId: 'console' });
@@ -2905,7 +2902,7 @@ describe('回合控制', () => {
     expect((await c.fail('turn/send', { sessionId: s.id, content: '' })).code).toBe(-32602);
   });
 
-  it('turn/send 的附件不分种类先存进会话媒体目录里本服务的子目录，交出的附件 data 是存储地址，种类与类型按内容定、不信浏览器报的类型；存档的附件清单记下这些地址，历史里图片与音频按地址显示；data 不是 base64 的 data URL 回不合参数', async () => {
+  it('turn/send 的附件不分种类先存成会话附件（带上客户端给的文件名），交出的附件 data 是存储地址，种类与类型按内容定、不信浏览器报的类型；存档的附件清单记下这些地址，历史里图片与音频按地址显示；data 不是 base64 的 data URL 回不合参数', async () => {
     const { server, sm, host, archive, stored } = await setup();
     const s = await sm.createSession({ name: 'S' });
     const inbound: IncomingMessage[] = [];
@@ -2922,9 +2919,9 @@ describe('回合控制', () => {
         { data: `data:application/octet-stream;base64,${WAV_HEAD.toString('base64')}`, name: 'voice' },
       ],
     });
-    const file = uploaded('file', s.id, source, 'bin');
-    const image = uploaded('image', s.id, PNG_HEAD, 'png');
-    const audio = uploaded('audio', s.id, WAV_HEAD, 'wav');
+    const file = uploaded(s.id, 'a', source, 'ts');
+    const image = uploaded(s.id, 'shot', PNG_HEAD, 'png');
+    const audio = uploaded(s.id, 'voice', WAV_HEAD, 'wav');
     expect(inbound).toHaveLength(1);
     expect(inbound[0]?.attachments).toEqual([
       { kind: 'file', data: file, mimeType: 'application/octet-stream', name: 'a.ts' },
@@ -2932,6 +2929,14 @@ describe('回合控制', () => {
       { kind: 'audio', data: audio, mimeType: 'audio/wav', name: 'voice' },
     ]);
     expect([file, image, audio].map(uri => Buffer.from(stored.get(uri) ?? ''))).toEqual([source, PNG_HEAD, WAV_HEAD]);
+    // 元信息记入口与发来的人：连接的平台与账号
+    expect(JSON.parse(String(stored.get(`${file}.json`)))).toMatchObject({
+      name: 'a.ts',
+      kind: 'file',
+      format: 'TEXT',
+      from: 'webui',
+      sender: 'console',
+    });
 
     // 存档的附件清单记下各附件的存储地址；刷新之后的历史按它还原，图片与音频按地址显示
     const archived = await archive.archiveIncoming(inbound[0] as IncomingMessage);
@@ -2957,7 +2962,7 @@ describe('回合控制', () => {
     expect(inbound).toHaveLength(1);
   });
 
-  it('同一会话连发的几条按发来的先后交出：前一条的附件还没存完，后发的（不论带不带附件）等它交出，自己的附件照样先存；别的会话不等', async () => {
+  it('同一会话连发的几条按发来的先后交出：前一条的附件还没存完，后发的（不论带不带附件）等它交出；别的会话不等', async () => {
     const slow = deferred();
     const { server, sm, host, stored } = await setup({
       beforeWrite: uri => (uri.endsWith('.png') ? slow.promise : Promise.resolve()),
@@ -2978,14 +2983,14 @@ describe('回合控制', () => {
         attachments: [{ data: `data:text/plain;base64,${source.toString('base64')}`, name: 'b.txt' }],
       }),
     ];
-    await vi.waitFor(() => expect(stored.has(uploaded('file', s.id, source, 'bin'))).toBe(true));
     await c.call('turn/send', { sessionId: other.id, content: '<别的会话>' });
     expect(inbound.map(message => message.content)).toEqual(['<别的会话>']);
 
     slow.resolve();
     await Promise.all(sends);
     expect(inbound.map(message => message.content)).toEqual(['<别的会话>', '<看图>', '<后一句>', '<再发个文件>']);
-    expect(inbound[1]?.attachments?.[0]?.data).toBe(uploaded('image', s.id, PNG_HEAD, 'png'));
+    expect(inbound[1]?.attachments?.[0]?.data).toBe(uploaded(s.id, 'a', PNG_HEAD, 'png'));
+    expect(stored.has(uploaded(s.id, 'b', source, 'txt'))).toBe(true);
   });
 
   it('附件存不下来时照原样交出：data 仍是内联数据（类型头换成按内容定的类型），同一条里存得下的照存，消息照常交出', async () => {
@@ -3013,74 +3018,12 @@ describe('回合控制', () => {
         { kind: 'image', data: PNG_DATA_URL, mimeType: 'image/png', name: 'shot' },
         {
           kind: 'file',
-          data: uploaded('file', s.id, source, 'bin'),
+          data: uploaded(s.id, 'b', source, 'txt'),
           mimeType: 'application/octet-stream',
           name: 'b.txt',
         },
       ],
     ]);
-  });
-
-  it('memory:clear 清本服务存下的附件：四种都登记成清理类型，所选类型含哪种清哪种、每种一行标 type；会话级只清这个会话的，全局清各会话的；别的写入方的不动', async () => {
-    const { app, server, sm, host, stored } = await setup();
-    const s = await sm.createSession({ name: 'S' });
-    const other = await sm.createSession({ name: 'O' });
-    // 网关是替身：替它把收到的标成交接完，附件不再在路上
-    host.events.use.on('inbound:message', message => {
-      message.handedOver = Date.now();
-    });
-    const c = client(server());
-    await c.init();
-    const source = Buffer.from('<文件>');
-    await c.call('turn/send', {
-      sessionId: s.id,
-      content: '',
-      attachments: [
-        { data: PNG_DATA_URL, name: 'a.png' },
-        { data: `data:text/plain;base64,${source.toString('base64')}`, name: 'b.txt' },
-      ],
-    });
-    await c.call('turn/send', {
-      sessionId: other.id,
-      content: '',
-      attachments: [{ data: PNG_DATA_URL, name: 'a.png' }],
-    });
-    // 别的写入方在同样几个会话目录里的文件
-    const theirs = [
-      `${sessionMediaUri('image', s.id, 'media')}/0000000000000000.png`,
-      `${sessionMediaUri('image', other.id, 'media')}/0000000000000000.png`,
-      `${sessionMediaUri('file', s.id, 'onebot')}/0000000000000000.bin`,
-    ];
-    for (const uri of theirs) stored.set(uri, new Uint8Array([1]));
-    const ours = () => [...stored.keys()].filter(uri => uri.includes('/session-server/')).sort();
-
-    const registered = app
-      .bind({ contributions })
-      .contributions.use.collect('memory:clear-type')
-      .filter(({ key }) => key.startsWith(`${sessionServerPlugin.name}/`))
-      .map(({ spec }) => spec.id)
-      .sort();
-    expect(registered).toEqual(['audio', 'file', 'image', 'video']);
-
-    const clear = async (req: Omit<HookContextMap['memory:clear'], 'results'>) => {
-      const data: HookContextMap['memory:clear'] = { ...req, results: [] };
-      await host.hooks.use.run('memory:clear', data, async () => {});
-      return data.results
-        .filter(r => r.source.startsWith('session-server'))
-        .map(r => [r.source, r.type, r.success, toSource(r.message)]);
-    };
-    expect(await clear({ scope: 'session', sessionId: s.id, types: ['image'] })).toEqual([
-      ['session-server-image', 'image', true, '客户端发来的图片已清空（1 个）'],
-    ]);
-    expect(ours()).toEqual([uploaded('file', s.id, source, 'bin'), uploaded('image', other.id, PNG_HEAD, 'png')]);
-    expect(await clear({ scope: 'all' })).toEqual([
-      ['session-server-image', 'image', true, '客户端发来的图片已清空（1 个）'],
-      ['session-server-audio', 'audio', true, '客户端发来的音频已清空（0 个）'],
-      ['session-server-video', 'video', true, '客户端发来的视频已清空（0 个）'],
-      ['session-server-file', 'file', true, '客户端发来的文件已清空（1 个）'],
-    ]);
-    expect(ours()).toEqual([]);
-    expect(theirs.every(uri => stored.has(uri))).toBe(true);
   });
 
   it('会话服务开始关时还没交出的不再交出：附件存完时已经停用，这一条不进网关（连接已断，客户端的这次发送按失败算）', async () => {
@@ -3103,7 +3046,7 @@ describe('回合控制', () => {
 
     slow.resolve();
     await expect(sent, '连接已断，收不到回应').rejects.toThrow('turn/send 没有回应');
-    expect(stored.has(uploaded('image', s.id, PNG_HEAD, 'png'))).toBe(true);
+    expect(stored.has(uploaded(s.id, 'a', PNG_HEAD, 'png'))).toBe(true);
     expect(inbound).toEqual([]);
   });
 
@@ -3123,11 +3066,13 @@ describe('回合控制', () => {
       attachments: [{ data: PNG_DATA_URL, name: 'a.png' }],
     });
     await new Promise(resolve => setTimeout(resolve, 5));
-    await sm.deleteSession(s.id);
+    // 删除一开始就换代；清这个会话的附件要等正在写的这一份写完
+    const deleting = sm.deleteSession(s.id);
     slow.resolve();
+    await deleting;
     expect((await sent).data?.code).toBe('not-found');
     expect(inbound).toEqual([]);
-    await vi.waitFor(() => expect(stored.has(uploaded('image', s.id, PNG_HEAD, 'png'))).toBe(false));
+    await vi.waitFor(() => expect(stored.has(uploaded(s.id, 'a', PNG_HEAD, 'png'))).toBe(false));
   });
 
   it('存附件期间网关停了：不交出，回 unsupported；这次存下的附件不再算在路上，这个会话的清理照常删掉', async () => {
@@ -3150,7 +3095,7 @@ describe('回合控制', () => {
     slow.resolve();
     expect((await sent).data?.code).toBe('unsupported');
     expect(inbound).toEqual([]);
-    const image = uploaded('image', s.id, PNG_HEAD, 'png');
+    const image = uploaded(s.id, 'a', PNG_HEAD, 'png');
     expect(stored.has(image)).toBe(true);
     await host.hooks.use.run('memory:clear', { scope: 'session', sessionId: s.id, types: ['image'], results: [] });
     expect(stored.has(image)).toBe(false);
@@ -3168,7 +3113,7 @@ describe('回合控制', () => {
       content: '<看图>',
       attachments: [{ data: PNG_DATA_URL, name: 'a.png' }],
     });
-    const image = uploaded('image', s.id, PNG_HEAD, 'png');
+    const image = uploaded(s.id, 'a', PNG_HEAD, 'png');
     expect(inbound[0]?.attachments?.[0]?.data).toBe(image);
     expect(await app.plugins.reload(sessionServerPlugin.name)).toBe(true);
     const clear = () =>
@@ -3491,11 +3436,11 @@ describe('接 agent 与网关', () => {
     await c.call('turn/send', { sessionId: s.id, content: '<清理中发的图>', attachments: [{ data: dataUrl(during) }] });
     tool.resolve('ok');
     await clearing;
-    expect(stored.has(uploaded('image', s.id, queued, 'png')), '被放掉的那条的图').toBe(false);
-    expect(stored.has(uploaded('image', s.id, during, 'png')), '清完照常处理的那条的图').toBe(true);
+    expect(stored.has(uploaded(s.id, 'image', queued, 'png')), '被放掉的那条的图').toBe(false);
+    expect(stored.has(uploaded(s.id, 'image', during, 'png')), '清完照常处理的那条的图').toBe(true);
     await vi.waitFor(() =>
       expect(inputs.find(m => m.content === '<清理中发的图>')?.attachments?.[0]?.data).toBe(
-        uploaded('image', s.id, during, 'png'),
+        uploaded(s.id, 'image', during, 'png'),
       ),
     );
   });

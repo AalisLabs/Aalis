@@ -38,19 +38,30 @@ export interface StorageService {
 **`STORAGE_ROOTS`**——根名的固定集合，每个提供者都要提供：
 
 ```ts
-export const STORAGE_ROOTS = ['data', 'pluginData', 'tmp', 'cache', 'places', 'logs', 'self', 'workspace'] as const;
+export const STORAGE_ROOTS = [
+  'data',
+  'pluginData',
+  'tmp',
+  'cache',
+  'places',
+  'logs',
+  'self',
+  'workspace',
+  'attachments',
+] as const;
 export type StorageRoot = (typeof STORAGE_ROOTS)[number];
 ```
 
 | 根 | 放什么 |
 | --- | --- |
-| `data` | 插件状态：数据库、向量库、checkpoint、会话与附件等 |
+| `data` | 插件状态：数据库、向量库、checkpoint、会话等 |
 | `pluginData` | 各插件的私有目录（`own` 的落点） |
 | `tmp`、`cache` | 临时区与缓存 |
 | `places` | 聊天窗口的文件夹，各窗口在它下面各占一个目录 |
 | `logs` | 宿主写的日志，只读 |
 | `self` | 存下来就会自己生效的内容：人设、技能等（`content` 的落点） |
 | `workspace` | 默认工作区 |
+| `attachments` | 会话收发与产生的附件，各会话在它下面各占一个目录 |
 
 **`StorageEntry`** 与 **`StorageStat`** 字段相近，都带 `uri`/`path`/`isDirectory`/`size`/`mtime`/`ext`；`StorageStat` 额外有 `birthtime`。
 

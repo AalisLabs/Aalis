@@ -5,9 +5,20 @@ import type { ReachCredential, ReachRequest, ReachService } from '@aalis/api-rea
 
 /**
  * 存储根：一张固定的表，提供者都要有。data 是插件状态，pluginData 是各插件的私有目录，tmp、cache 是临时区与缓存，places 是
- * 聊天窗口的文件夹，logs 是宿主写的日志（只读），self 是存下来就生效的内容（人设、技能等），workspace 是默认工作区
+ * 聊天窗口的文件夹，logs 是宿主写的日志（只读），self 是存下来就生效的内容（人设、技能等），workspace 是默认工作区，
+ * attachments 是会话收发与产生的附件
  */
-export const STORAGE_ROOTS = ['data', 'pluginData', 'tmp', 'cache', 'places', 'logs', 'self', 'workspace'] as const;
+export const STORAGE_ROOTS = [
+  'data',
+  'pluginData',
+  'tmp',
+  'cache',
+  'places',
+  'logs',
+  'self',
+  'workspace',
+  'attachments',
+] as const;
 export type StorageRoot = (typeof STORAGE_ROOTS)[number];
 
 export interface StorageEntry {

@@ -1,47 +1,48 @@
 // ============================================================
-// scope.ts — 媒体判据：一次调用能取哪些存储里的媒体
+// scope.ts — 附件判据：一次调用能取哪些会话附件
 //
-// 只认会话媒体目录里的：按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话（含与本会话树撞名的）交还
-// 给调用方判；不在任何会话媒体目录下的存储地址一律不能取（本机文件用真实路径，经触及判）。第一方的判据是 mediaScopeOf：别的
-// 会话的换成会话管理的取用判定（api-session-manager 的 takeFrom）；发媒体、看图的工具把交还的判定交给工具调用上下文的
-// approveFor，回复里的媒体标记只认在取用范围内的；取文件也只认在取用范围内的，取时按普通门槛。
+// 只认会话附件目录（`attachments:/<会话目录>/`）里的：按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话
+// （含与本会话树撞名的）交还给调用方判；不在会话附件目录下的存储地址一律不能取（本机文件用真实路径，经触及判）。第一方的判据是
+// attachmentScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 takeFrom）；发附件、看图的工具把交还的判定交给
+// 工具调用上下文的 approveFor，回复里的媒体标记只认在取用范围内的；取文件也只认在取用范围内的，取时按普通门槛。界面下载句柄
+// 不读历史，按 attachmentInRange 判。
 //
-// 判据按写入方的目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的媒体伪装成
-// 本会话的。会话目录名取自 session-media 的 sessionDirName，换法有损（见它的说明）：种类目录与反查会话的目录名按大小写折叠比
-// （大小写不敏感的卷上读到的是同一个目录），几个会话落进同一个目录时，本会话树以外的每个都要过取用判定，与本会话树撞名也一样。
+// 判据按目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的附件伪装成本会话的。会话
+// 目录名取自 session-attachments 的 sessionDirName，换法有损（见它的说明）：反查会话的目录名按大小写折叠比（大小写不敏感的卷上
+// 读到的是同一个目录），几个会话落进同一个目录时，本会话树以外的每个都要过取用判定，与本会话树撞名也一样。
 // ============================================================
 
 import { rootSessionOf, type SessionManagerService, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageUri, isWebUrl, parseStorageUri } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
 import { type ArchivedAttachment, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
-import { MEDIA_KIND_DIRS, sessionDirName } from './session-media.js';
+import { ATTACHMENTS_ROOT, sessionDirName } from './session-attachments.js';
 
 /** 一次调用：所在的会话 */
-export interface MediaScopeCall {
+export interface AttachmentScopeCall {
   readonly sessionId: string;
 }
 
 /** 判据要的几样，由调用方按这一次调用给 */
-export interface MediaScopeDeps {
-  /** 会话表：会话管理在场才给，判会话树与按目录名反查会话；不给时只认调用所在会话，别的会话的媒体一律不能取 */
+export interface AttachmentScopeDeps {
+  /** 会话表：会话管理在场才给，判会话树与按目录名反查会话；不给时只认调用所在会话，别的会话的附件一律不能取 */
   sessions?: Pick<SessionManagerService, 'getSession' | 'listSessions'>;
   /** 某会话最近的历史（第一方取 200 条）：记忆不在时为空 */
   history: (sessionId: string) => Promise<readonly Message[]>;
 }
 
-/** 会话媒体的目录，会话目录在它们下面：各种类的目录（{@link MEDIA_KIND_DIRS}）与浏览器截图的 `tmp:/browser` */
-const SESSION_MEDIA_DIRS: ReadonlySet<string> = new Set([...Object.values(MEDIA_KIND_DIRS), 'tmp:/browser']);
+/** 会话管理的选择：在场与取用 */
+type Sessions = Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>;
 
 /** 目录名的大小写折叠：只差大小写、或折叠后相同（如 `ſ` 与 `s`）的写法在大小写不敏感的卷上是同一个目录 */
 const fold = (name: string) => name.toUpperCase().toLowerCase();
 
 /**
- * 媒体地址规整成可比的形态：网址（api-storage 的 isWebUrl：http、https，协议名不分大小写）原样；存储地址规整（消 `.`、
+ * 附件地址规整成可比的形态：网址（api-storage 的 isWebUrl：http、https，协议名不分大小写）原样；存储地址规整（消 `.`、
  * `..`）；其余不是网址也不是存储地址的（相对路径、本机路径含盘符路径、`file://`、data URI，以及带反斜杠的：有的系统按
- * 目录分隔解析它）没有。`base64://…` 按根名 base64 的存储地址交出，不在会话媒体目录下，取不了
+ * 目录分隔解析它）没有。`base64://…` 按根名 base64 的存储地址交出，不在会话附件目录下，取不了
  */
-export function mediaRef(input: string): string | undefined {
+export function attachmentRef(input: string): string | undefined {
   const s = input.trim();
   if (isWebUrl(s)) return s;
   if (s.includes('\\') || isHostAbsolutePath(s) || !isStorageUri(s)) return undefined;
@@ -50,10 +51,10 @@ export function mediaRef(input: string): string | undefined {
 }
 
 /**
- * 历史里系统记下的媒体引用（经 {@link mediaRef} 规整）：入站附件清单（metadata 的 Attachments 各项的 ref）与发出的附件
+ * 历史里系统记下的附件引用（经 {@link attachmentRef} 规整）：入站附件清单（metadata 的 Attachments 各项的 ref）与发出的附件
  * （SentRef）。不读正文里的占位符：群友能打出伪造的
  */
-export function historyMediaRefs(messages: readonly Message[]): string[] {
+export function historyAttachmentRefs(messages: readonly Message[]): string[] {
   const refs: string[] = [];
   for (const { metadata } of messages) {
     const attachments = metadata?.[WellKnownMetadataKeys.Attachments];
@@ -62,7 +63,7 @@ export function historyMediaRefs(messages: readonly Message[]): string[] {
       metadata?.[WellKnownMetadataKeys.SentRef],
     ];
     for (const raw of raws) {
-      const ref = typeof raw === 'string' ? mediaRef(raw) : undefined;
+      const ref = typeof raw === 'string' ? attachmentRef(raw) : undefined;
       if (ref) refs.push(ref);
     }
   }
@@ -70,57 +71,82 @@ export function historyMediaRefs(messages: readonly Message[]): string[] {
 }
 
 /**
- * 这次调用能不能取 target（存储地址，判据先按 {@link mediaRef} 规整，调用方读规整后的那个）：能取时交还还要过取用判定的会话
- *（没有的是空列表），不能取时没有。只认会话媒体目录（`data:/{images,audios,videos,files}/<目录>/`、`tmp:/browser/<目录>/`）
- * 里的，按目录名在本会话树（根会话加它的全部子会话）与会话表里反查会话（按大小写折叠比，几个会话撞同一个目录时取并集）：
- * 1. 反查出的会话都在本会话树里，或等于调用所在会话历史里系统记下的引用（{@link historyMediaRefs}）：能取，没有要判的。先比目录，
- *    不中再读历史；
- * 2. 反查出本会话树以外的会话（与本会话树撞名的也算）：交还这些会话，都要过取用判定，本会话树的不交；一个会话都反查不到时不能。
- *
- * 不在任何会话媒体目录下的不能，调用所在会话历史里记过的也一样。媒体目录按整棵会话树（子任务里能用发起它的群里的图），历史只取
- * 调用所在会话
+ * 规整后的地址 uri 在哪个会话的附件目录里：按目录名在本会话树（根会话加它的全部子会话）与会话表里反查（按大小写折叠比，几个
+ * 会话撞同一个目录时取并集）。mine 是本会话树里有没有，others 是本会话树以外的；不是会话附件目录（`attachments:/<目录>/…`）
+ * 下的地址没有
  */
-export async function mediaInScope(
-  target: string,
-  call: MediaScopeCall,
-  deps: MediaScopeDeps,
-): Promise<readonly string[] | undefined> {
-  const uri = mediaRef(target);
-  if (!uri || !isStorageUri(uri)) return undefined;
-  const { sessions } = deps;
+function ownersOf(
+  uri: string,
+  sessionId: string,
+  sessions: AttachmentScopeDeps['sessions'],
+): { mine: boolean; others: string[] } | undefined {
+  if (!isStorageUri(uri)) return undefined;
   const { root, segments } = parseStorageUri(uri);
-  const dir =
-    segments.length >= 3 && SESSION_MEDIA_DIRS.has(`${root}:/${fold(segments[0])}`) ? fold(segments[1]) : undefined;
-  if (dir === undefined) return undefined;
-  const tree = sessionTree(call.sessionId, sessions);
+  if (root !== ATTACHMENTS_ROOT || segments.length < 2) return undefined;
+  const dir = fold(segments[0]);
+  const tree = sessionTree(sessionId, sessions);
   const named = (id: string) => fold(sessionDirName(id)) === dir;
-  const mine = [...tree].some(named);
-  const others = (sessions?.listSessions() ?? []).map(({ id }) => id).filter(id => !tree.has(id) && named(id));
-  if (mine && others.length === 0) return [];
-  if (historyMediaRefs(await deps.history(call.sessionId)).includes(uri)) return [];
-  return others.length > 0 ? others : undefined;
+  return {
+    mine: [...tree].some(named),
+    others: (sessions?.listSessions() ?? []).map(({ id }) => id).filter(id => !tree.has(id) && named(id)),
+  };
 }
 
 /**
- * 第一方的判据：交出这次调用判 target 的函数（{@link mediaInScope}）。能取时交还要过的取用判定：别的会话的媒体每个候选换成会话
- * 管理的取用判定（takeFrom，当前会话是调用所在会话），不看身份；不能取时没有。工具把交还的判定交给工具调用上下文的 approveFor；
- * 回复里的标记只认全部在取用范围内的
+ * 这次调用能不能取 target（存储地址，判据先按 {@link attachmentRef} 规整，调用方读规整后的那个）：能取时交还还要过取用判定的会话
+ *（没有的是空列表），不能取时没有。只认会话附件目录（`attachments:/<目录>/`）里的，按目录名反查会话（见 ownersOf）：
+ * 1. 反查出的会话都在本会话树里，或等于调用所在会话历史里系统记下的引用（{@link historyAttachmentRefs}）：能取，没有要判的。先比
+ *    目录，不中再读历史；
+ * 2. 反查出本会话树以外的会话（与本会话树撞名的也算）：交还这些会话，都要过取用判定，本会话树的不交；一个会话都反查不到时不能。
+ *
+ * 不在会话附件目录下的不能，调用所在会话历史里记过的也一样。附件目录按整棵会话树（子任务里能用发起它的群里的图），历史只取
+ * 调用所在会话
  */
-export function mediaScopeOf(
-  call: MediaScopeCall,
-  services: {
-    sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>;
-    history: MediaScopeDeps['history'];
-  },
+export async function attachmentInScope(
+  target: string,
+  call: AttachmentScopeCall,
+  deps: AttachmentScopeDeps,
+): Promise<readonly string[] | undefined> {
+  const uri = attachmentRef(target);
+  const owners = uri && ownersOf(uri, call.sessionId, deps.sessions);
+  if (!uri || !owners) return undefined;
+  if (owners.mine && owners.others.length === 0) return [];
+  if (historyAttachmentRefs(await deps.history(call.sessionId)).includes(uri)) return [];
+  return owners.others.length > 0 ? owners.others : undefined;
+}
+
+/**
+ * 第一方的判据：交出这次调用判 target 的函数（{@link attachmentInScope}）。能取时交还要过的取用判定：别的会话的附件每个候选换成
+ * 会话管理的取用判定（takeFrom，当前会话是调用所在会话），不看身份；不能取时没有。工具把交还的判定交给工具调用上下文的
+ * approveFor；回复里的标记只认全部在取用范围内的
+ */
+export function attachmentScopeOf(
+  call: AttachmentScopeCall,
+  services: { sessionManager: Sessions; history: AttachmentScopeDeps['history'] },
 ): (target: string) => Promise<readonly TakeVerdict[] | undefined> {
   const { sessionManager, history } = services;
-  const deps: MediaScopeDeps = { sessions: sessionManager.present ? sessionManager.use : undefined, history };
+  const deps: AttachmentScopeDeps = { sessions: sessionManager.present ? sessionManager.use : undefined, history };
   return async target =>
-    (await mediaInScope(target, call, deps))?.map(id => takeFrom(sessionManager, call.sessionId, id));
+    (await attachmentInScope(target, call, deps))?.map(id => takeFrom(sessionManager, call.sessionId, id));
+}
+
+/**
+ * 这个会话能不能取会话附件 target，给界面签发下载句柄时判：按目录名反查出的会话（见 ownersOf）要么在本会话树里，要么经会话
+ * 管理的取用判定（takeFrom）在取用范围内；本会话树以外的每个都要在范围内，一个都反查不到时不能。不读历史（签发是同步的），
+ * 不是会话附件目录下的地址回 false
+ */
+export function attachmentInRange(target: string, sessionId: string, sessionManager: Sessions): boolean {
+  const uri = attachmentRef(target);
+  const owners = uri && ownersOf(uri, sessionId, sessionManager.present ? sessionManager.use : undefined);
+  if (!owners || (!owners.mine && owners.others.length === 0)) return false;
+  return owners.others.every(id => {
+    const verdict = takeFrom(sessionManager, sessionId, id);
+    return verdict.ok && verdict.inRange;
+  });
 }
 
 /** 会话树的全部会话 id：根会话与它的全部子会话，连同调用所在的会话；会话管理不在时只有它自己 */
-function sessionTree(sessionId: string, sessions: MediaScopeDeps['sessions']): Set<string> {
+function sessionTree(sessionId: string, sessions: AttachmentScopeDeps['sessions']): Set<string> {
   const tree = new Set<string>();
   const lookup = (id: string) => sessions?.getSession(id);
   const root = rootSessionOf(lookup(sessionId), lookup);

@@ -2,13 +2,12 @@ import { agent } from '@aalis/api-agent';
 import { approvals } from '@aalis/api-approval';
 import { authority } from '@aalis/api-authority';
 import { checkpoint } from '@aalis/api-checkpoint';
-import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n } from '@aalis/api-i18n';
-import { type InboundMedia, inboundMedia } from '@aalis/api-media';
+import { sessionAttachments } from '@aalis/api-media';
 import { compression, memory } from '@aalis/api-memory';
 import { platform } from '@aalis/api-platform';
 import { reach } from '@aalis/api-reach';
@@ -18,17 +17,7 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { todoList } from '@aalis/api-todo-list';
 import { backgroundTasks, tools } from '@aalis/api-tools';
-import {
-  type BoundOf,
-  definePlugin,
-  lifecycle,
-  logger,
-  optional,
-  pluginsService,
-  provide,
-  services,
-} from '@aalis/core';
-import { textOf } from '@aalis/schema-i18n';
+import { type BoundOf, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';
 import { createSessionServer } from './connection.js';
@@ -50,8 +39,8 @@ import { createTurnControl } from './turns.js';
 // 登记与取消登记（目录经触及服务判）、工作区附加目录的增删（经触及服务）与设置（会话设置的管理面：各插件声明的按会话字段与
 // 会话之上的各层），设置、工作区或宿主配置文档变了推 session/config/changed，列本机文件夹给界面选目录，另记「我的」区的已读时间；
 // 订阅一个会话时给出快照，之后把 agent、工具与存档的事件拼成条目推送；条目里她发出的文件给本服务签发的下载句柄，
-// 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办，发来的附件先存进会话媒体目录里本插件的子目录
-// （随 /clear 与删会话清掉）。后台任务登记投影成列表与增量，
+// 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办，发来的附件先存成会话附件。后台任务登记投影成
+// 列表与增量，
 // 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置、登记工作区各看对话、检查点、压缩、
 // 会话设置、触及服务在不在），服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
 // 另提供审批服务（approvals，契约见 @aalis/api-approval）：审批推给在场的审批面，连接上的在场上报与应答经它所在的审批面。
@@ -61,15 +50,14 @@ const uses = {
   /** 会话表与增删改都经它；审批按根会话的机器人账号认限定了账号的接入 */
   sessionManager,
   /**
-   * 已读时间落在本插件的插件数据里；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的名字挡掉插件状态；
-   * 审批的审计写在 data:/audit 下
+   * 已读时间落在本插件的插件数据里；签发文件句柄时按存储根的名字挡掉插件状态；审批的审计写在 data:/audit 下
    */
   storage,
   /** 历史从存档归并 */
   memory,
   /**
    * 回合进出（agent:turn:before、agent:turn:after）与定稿校验（agent:reply:before）拼出在途条目，工具结果落库前
-   * （agent:tool:after）写上历史要还原的结局；memory:clear 清存下的附件，之后重新取快照
+   * （agent:tool:after）写上历史要还原的结局；memory:clear 之后重新取快照
    */
   hooks,
   /** session:* 事件推列表增量，agent、工具、存档的写入与记忆改写的事件推条目（含 agent:queue 报的排着的输入） */
@@ -108,29 +96,10 @@ const uses = {
    * 各组不带目录
    */
   reach: optional(reach),
-  /** 登记存下的附件所属的清理类型，/clear -t 才选得中；缺席时登记排队 */
-  contributions: optional(contributions),
-  /** 取宿主身份：发来的附件的登记按宿主共用 */
-  services,
+  /** 发来的附件存成会话附件：与会话管理同一个插件提供 */
+  attachments: sessionAttachments,
 };
 type Caps = BoundOf<typeof uses>;
-
-/** 本服务在会话媒体目录里的子目录名（写入方）：客户端发来的附件存在这里 */
-const MEDIA_WRITER = 'session-server';
-
-/**
- * 各宿主发来的附件，还在路上的清理不删（api-media 的 inboundMedia）。按宿主身份记、本插件重载不换：交给网关之后、交接完之前重载的，
- * 新的一次激活清理时照样认得它们；新 App 各起一份。弱引用不延长宿主寿命
- */
-const uploadsOf = new WeakMap<object, InboundMedia>();
-
-/** 存下的附件的种类：清理类型 id，结果行里的名词与清理类型的显示名 */
-const UPLOAD_KINDS = [
-  ['image', 'uploadImage', 'clearTypeImage'],
-  ['audio', 'uploadAudio', 'clearTypeAudio'],
-  ['video', 'uploadVideo', 'clearTypeVideo'],
-  ['file', 'uploadFile', 'clearTypeFile'],
-] as const;
 
 export default definePlugin({
   name: '@aalis/plugin-session-server',
@@ -145,13 +114,8 @@ async function run(caps: Caps): Promise<void> {
   // session-manager 是 required 依赖：它换提供者时本插件随之重新激活，这里存下的引用不会过期
   const sm = caps.sessionManager.use;
   const store = caps.storage.use;
-  // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
-  const host = caps.services.use.get(pluginsService);
-  /** 发来的附件：还在路上的清理不删 */
-  const uploads = (host && uploadsOf.get(host)) ?? inboundMedia(MEDIA_WRITER);
-  if (host) uploadsOf.set(host, uploads);
   const seen = await openSeenStore(store.own, logger.use);
-  const files = createFileHandles();
+  const files = createFileHandles(caps.sessionManager);
   const isOwner: IsOwner = (platformName, userId) =>
     userId !== undefined && (caps.authority.present ? caps.authority.use.isOwner(platformName, userId) : false);
   const displaySpec = (tool: string) =>
@@ -226,8 +190,7 @@ async function run(caps: Caps): Promise<void> {
   const control = createTurnControl({
     events: events.use,
     gateway: caps.gateway,
-    storage: store,
-    uploads,
+    attachments: caps.attachments.use,
     logger: logger.use,
     signal: lifecycle.use.signal,
     agent: caps.agent,
@@ -236,7 +199,6 @@ async function run(caps: Caps): Promise<void> {
     compression: caps.compression,
     todoList: caps.todoList,
     requireSession: sessions.requireSession,
-    generationOf: id => sm.generationOf(id),
     requestUsage,
     ownerPrompt: timeline.ownerPrompt,
   });
@@ -323,7 +285,6 @@ async function run(caps: Caps): Promise<void> {
   events.use.on('session:deleted', id => {
     push([], [id]);
     timeline.forget(id);
-    uploads.forget(id);
     seen.forget(id).catch(err => logger.use.warn(`删除会话后清理已读记录失败 (${id}):`, err));
   });
   // 设置变了（字段登记增减、场所或会话这一层被改写、会话增删）或宿主配置文档变了（插件配置、平台档、平台类型档等）：每条连接各推
@@ -368,30 +329,6 @@ async function run(caps: Caps): Promise<void> {
   });
   hooks.use.middleware('agent:reply:before', async (_data, next) => {
     timeline.replyCheck();
-    await next();
-  });
-  // 参与 memory:clear（/clear 与删除会话）：所选类型含哪种附件就清本插件在会话媒体目录里那种的子目录，会话级清这个会话的、全局清
-  // 各会话的，每种一行结果、标 type。四种都登记，/clear -t 才选得中（别的写入方也登记同名类型，帮助里只列一次）
-  for (const [kind, , label] of UPLOAD_KINDS)
-    caps.contributions.use.contribute('memory:clear-type', { id: kind, label: t(label) });
-  hooks.use.middleware('memory:clear', async (data, next) => {
-    const sessionId = data.scope === 'all' ? undefined : data.sessionId;
-    if (data.scope === 'all' || sessionId) {
-      for (const [kind, noun] of UPLOAD_KINDS) {
-        if (data.types && !data.types.includes(kind)) continue;
-        const line = { source: `session-server-${kind}`, type: kind };
-        try {
-          const count = await uploads.clear(store, kind, sessionId);
-          data.results.push({ ...line, success: true, message: t('uploadsCleared', { kind: t(noun), count }) });
-        } catch (err) {
-          data.results.push({
-            ...line,
-            success: false,
-            message: t('uploadsFailed', { kind: t(noun), error: textOf(err) }),
-          });
-        }
-      }
-    }
     await next();
   });
   // 消息历史清掉之后（/clear），订阅的客户端重新取快照。删除会话也经这条钩子，那时会话已不在，删除由列表增量告知

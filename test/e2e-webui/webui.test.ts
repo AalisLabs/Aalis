@@ -3713,7 +3713,7 @@ describe('文档与主题', () => {
 });
 
 describe('附件', () => {
-  it('发一张图片：媒体识别把它落盘到状态根，时间线里是这张图（经媒体地址取到），刷新后照样', async () => {
+  it('发一张图片：存成这个会话的附件（原文件名带内容哈希），时间线里是这张图（经媒体地址取到），刷新后照样', async () => {
     const stack = await startStack({ 看看这只猫: '看到了。' }, [mediaPlugin]);
     const { page, problems } = await openPage(stack, VIEWPORTS.desktop);
     const dir = mkdtempSync(join(tmpdir(), 'aalis-e2e-image-'));
@@ -3741,7 +3741,10 @@ describe('附件', () => {
       await page.waitForFunction(element => element.complete && element.naturalWidth > 0, {}, image);
       return image.evaluate(element => [element.getAttribute('src'), element.alt]);
     };
-    const media = [expect.stringMatching(/^\/api\/media\?uri=data%3A%2Fimages%2F/), 'orange-cat.png'];
+    const media = [
+      expect.stringMatching(/^\/api\/media\?uri=attachments%3A%2F[^%]+%2Forange-cat\.[0-9a-f]{16}\.png$/),
+      'orange-cat.png',
+    ];
     expect(await shown()).toEqual(media);
     await page.reload();
     expect(await shown()).toEqual(media);

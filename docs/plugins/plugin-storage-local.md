@@ -35,7 +35,7 @@ export default definePlugin({
 
 | 根 | 路径 | 权限 | 用途 |
 |---|---|---|---|
-| `data` | `<数据目录>/state` | 可读、可写、可删 | 插件状态：数据库、向量库、会话、附件、checkpoint、WebUI 凭据等。根名保留为 `data`，历史消息里的附件句柄（如 `data:/images/…`）照常可用 |
+| `data` | `<数据目录>/state` | 可读、可写、可删 | 插件状态：数据库、向量库、会话、checkpoint、WebUI 凭据等 |
 | `pluginData` | `<数据目录>/state/plugins` | 可读、可写、可删 | 各插件的私有数据目录 |
 | `tmp` | `<数据目录>/tmp` | 可读、可写、可删 | 临时文件 |
 | `cache` | `<数据目录>/cache` | 可读、可写、可删 | 缓存 |
@@ -43,6 +43,7 @@ export default definePlugin({
 | `logs` | `<数据目录>/logs` | 只读 | runtime 的文件日志 `latest.log` 所在（WebUI 的日志页经宿主的 `host-logs` 读日志，不经这个根） |
 | `self` | `<数据目录>/self` | 可读、可写、可删 | 存下来就会自己生效、owner 与她都会读改的内容。各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开，如 [plugin-persona](./plugin-persona.md) 的 `self:/persona/`、[plugin-skills](./plugin-skills.md) 的 `self:/skills/` |
 | `workspace` | `<数据目录>/workspace` | 可读、可写、可删 | 默认工作区：文件工具的 `workspace:/`，也是触及（[plugin-reach](./plugin-reach.md)）的默认工作区 |
+| `attachments` | `<数据目录>/attachments` | 可读、可写、可删 | 会话收发与产生的附件，各会话在它下面各占一个目录（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）；不放令牌与审计，界面给它签发下载句柄 |
 
 - 激活时建好各根的目录并取真实路径，有一个建不出来就激活失败，不登记 storage。
 - `logs` 上的写入、删除、改名、移动、建目录与按写或删解析本机路径都抛「存储根 logs 只读」。

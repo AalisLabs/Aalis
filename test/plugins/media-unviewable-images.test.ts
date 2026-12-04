@@ -44,9 +44,12 @@ afterEach(async () => {
 });
 
 const UNVIEWABLE = (n: number) => `[附了 ${n} 张图，当前无法查看]`;
-/** 每个用例各自的图：描述缓存是模块级的，同一张图会命中前一个用例的描述 */
-const png = (seed: string) => `data:image/png;base64,${Buffer.from(`png-${seed}`).toString('base64')}`;
-const LANDED = /^\[图片 \| ref:data:\/images\/webui-default\/media\/[0-9a-f]{16}\.png\]$/;
+/** PNG 的文件头 */
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+/** 每个用例各自的图（PNG 文件头加各自的内容）：描述缓存是模块级的，同一张图会命中前一个用例的描述 */
+const png = (seed: string) =>
+  `data:image/png;base64,${Buffer.concat([PNG_SIGNATURE, Buffer.from(`png-${seed}`)]).toString('base64')}`;
+const LANDED = /^\[图片 \| ref:attachments:\/webui-default\/image\.[0-9a-f]{16}\.png\]$/;
 
 function cfg(recognizeOnArrival: boolean): MediaConfigResolved {
   return {
@@ -134,13 +137,13 @@ describe('没有能看图的模型', () => {
     landInMemory();
     const svc = new MediaServiceImpl(emptyMediaCaps(logger), cfg(true));
     const msg: IncomingMessage = {
-      content: '[图片 | ref:data:/images/g/onebot/a.jpg][图片 | ref:data:/images/g/onebot/b.jpg]',
+      content: '[图片 | ref:attachments:/g/a.jpg][图片 | ref:attachments:/g/b.jpg]',
       sessionId: 'onebot:10000:group:20001',
       platform: 'onebot',
       userId: '30001',
       attachments: [
-        { kind: 'image', data: 'data:/images/g/onebot/a.jpg' },
-        { kind: 'image', data: 'data:/images/g/onebot/b.jpg' },
+        { kind: 'image', data: 'attachments:/g/a.jpg' },
+        { kind: 'image', data: 'attachments:/g/b.jpg' },
       ],
     };
     await svc.processMessage(msg);
@@ -177,7 +180,7 @@ describe('有能看图的模型', () => {
     const msg = webui([{ kind: 'image', data: png('d1') }]);
     await svc.processMessage(msg);
     const [only] = msg._attachmentDescriptions ?? [];
-    expect(only).toMatch(/^\[图片: 一只猫 \| ref:data:\/images\/webui-default\/media\/[0-9a-f]{16}\.png\]$/);
+    expect(only).toMatch(/^\[图片: 一只猫 \| ref:attachments:\/webui-default\/image\.[0-9a-f]{16}\.png\]$/);
   });
 
   it.each([

@@ -3,28 +3,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
+import { type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import { cacheOneAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import processLocal from '../../packages/plugin-process-local/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { provideEvents } from '../fixtures/hubs.js';
+import { registerHubs } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 画→出站请求→编码 链路测试（真 App/storage/process/Chromium/ffmpeg）：
+// 画→出站请求→编码 链路测试（真 App/storage/process/Chromium/ffmpeg，会话附件由真的会话管理提供）：
 //   draw_animation 出 GIF 的 ref
 //   → send_attachment(ref) 解析并 emit outbound:message（平台确认由 fixture 模拟）
-//   → adapter 出站两步（cacheOneAttachment 落盘改写 + 物化成 base64:// 内联的消息段）
+//   → adapter 出站两步（cacheOneAttachment 经会话附件落盘改写 + 物化成 base64:// 内联的消息段）
 //   → 消息段里的 base64 解出来是合法 GIF89a。
 // 这是进入 OneBot WebSocket 之前的本地编码链路，不验证实际平台送达。
 // ════════════════════════════════════════════════════════════
@@ -42,17 +44,23 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
   let base: string;
   let app: App;
   let files: StorageService;
+  let attachments: SessionAttachmentsService;
   let handlers: Record<string, ToolHandler>;
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-draw-chain-'));
     for (const d of ['state', 'tmp']) mkdirSync(join(base, d), { recursive: true });
     app = new App({ logLevel: 'error' });
-    provideEvents(app);
+    await registerHubs(app);
     provideHostPaths(app, base);
     await app.plugin(storageLocal, {});
     await app.plugin(processLocal);
-    files = app.bind({ storage }).storage.use;
+    await app.plugin(memoryInMemory);
+    await app.plugin(sessionManagerPlugin);
+    ({
+      storage: { use: files },
+      sessionAttachments: { use: attachments },
+    } = app.bind({ storage, sessionAttachments }));
 
     // 宿主侧最小 tools 提供者：把两个插件登记的 handler 交到测试手上
     handlers = {};
@@ -64,8 +72,6 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       },
       registerGroup: () => () => {},
     } as never);
-    // image-sender 必需会话管理：空会话表，媒体判据按目录名认出本会话的图
-    app.bind({ provide }).provide.use(sessionManager, { getSession: () => undefined, listSessions: () => [] } as never);
     await app.plugin(drawPlugin, { idleShutdownSec: 0 });
     await app.plugin(imageSender);
     await pluginsSettled(app);
@@ -87,10 +93,11 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       ),
     );
     expect(drawn.error).toBeUndefined();
-    expect(drawn.ref).toMatch(/^data:\/images\/onebot_t_group_7\/draw\//);
+    expect(drawn.ref).toMatch(/^attachments:\/onebot_t_group_7\/draw\.[0-9a-f]{16}\.gif$/);
 
     // 2. 捕获出站请求；模拟适配器确认，让本测试继续验证后续本地编码。
-    const outbound: Array<{ sessionId: string; attachments?: Array<{ kind: string; data: string }> }> = [];
+    const outbound: Array<{ sessionId: string; attachments?: Array<{ kind: string; data: string; name?: string }> }> =
+      [];
     app.bind({ events }).events.use.on('outbound:message', msg => {
       outbound.push(msg as (typeof outbound)[number]);
       msg.delivery = Promise.resolve({ ok: true });
@@ -111,12 +118,13 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       noNetwork,
       'image',
       att?.data ?? '',
-      storeInSession(files, session),
+      att?.name,
+      file => attachments.write(session, file, { from: 'onebot' }),
       10 * 1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
     );
-    expect(local).toMatch(/^data:\/images\/onebot_t_group_7\/onebot\//);
+    expect(local).toMatch(/^attachments:\/onebot_t_group_7\/image\.[0-9a-f]{16}\.gif$/);
     const { segments } = await materializeAttachments(
       [{ kind: 'image', data: local ?? '' }],
       files,

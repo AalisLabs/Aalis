@@ -6,7 +6,13 @@ import { chatScopeOf, gateway, inOrder, type Tails } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
 import { i18n } from '@aalis/api-i18n';
 import { llm } from '@aalis/api-llm';
-import { type InboundMedia, inboundMedia, media } from '@aalis/api-media';
+import {
+  type AttachmentReceipt,
+  isAttachmentName,
+  media,
+  sessionAttachments,
+  sessionAttachmentsUri,
+} from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
@@ -16,17 +22,7 @@ import { loopbackPort, reach } from '@aalis/api-reach';
 import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
-import {
-  type BoundOf,
-  config,
-  definePlugin,
-  lifecycle,
-  logger,
-  optional,
-  pluginsService,
-  provide,
-  services,
-} from '@aalis/core';
+import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textOf, toSource, truncateParams } from '@aalis/schema-i18n';
 import {
@@ -46,7 +42,7 @@ import {
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
 import WebSocket from 'ws';
-import { cacheOneAttachment, MEDIA_WRITER, type StoreAttachment, storeInSession } from './attachment-cache.js';
+import { cacheOneAttachment, type StoreAttachment } from './attachment-cache.js';
 import { capReplyMedia, inlineMarkupMedia, MEDIA_FETCH_CONCURRENCY, materializeAttachments } from './attachments.js';
 import {
   createConcurrencyLimited,
@@ -416,22 +412,11 @@ function nextEcho(): string {
 
 // ===== 附件统一缓存 =====
 //
-// image/audio/video/file 一律落盘到 data:/{kind}s/{会话目录}/onebot/{hash}.{ext}，便于人工归档、
+// image/audio/video/file 一律存成会话附件（attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}），便于人工归档、
 // 跨轮工具复用、多模态历史回放。详见 ./attachment-cache.ts。
 
-/**
- * 各宿主收到的消息的附件，还在路上的清理不删（api-media 的 inboundMedia）。同一个宿主里几个实例共用目录、各自清理，共用一份：
- * 哪个实例清都不删别的实例还在路上的；按宿主身份记，新 App 各起一份。弱引用不延长宿主寿命
- */
-const receivedMediaOf = new WeakMap<object, InboundMedia>();
-
-/** 附件的种类：/clear 的类型，回执里的称呼与类型显示名（字典键） */
-const MEDIA_KINDS = [
-  ['image', 'mediaImage', 'clearTypeImage'],
-  ['video', 'mediaVideo', 'clearTypeVideo'],
-  ['audio', 'mediaAudio', 'clearTypeAudio'],
-  ['file', 'mediaFile', 'clearTypeFile'],
-] as const;
+/** 本适配器收到的附件在会话附件元信息里记的入口 */
+const PLATFORM = 'onebot';
 
 // ===== 协议版本实例 =====
 const protocolV11 = new OneBotV11();
@@ -600,6 +585,8 @@ const uses = {
    * 它不在时收到的消息没有会话可落，回复也认不出该发到哪个群
    */
   sessionManager,
+  /** 收发的附件存成会话附件：与会话管理同一个插件提供 */
+  attachments: sessionAttachments,
   logger,
   lifecycle,
   config,
@@ -618,8 +605,6 @@ const uses = {
   hooks: optional(hooks),
   /** 默认合并转发摘要的输出语言（全局层的语言列表），缺席时按中文 */
   i18n: optional(i18n),
-  /** 取宿主身份：同一个宿主里的实例共用收到的附件的登记 */
-  services,
   /** 协议设成自动、探测没得出结果时在「需要处理」里提示；缺席时不提示，别的照常 */
   webui: optional(webuiServer),
   /** 实现端在本机时登记它的端口，会话里的命令在沙箱里拒连 */
@@ -634,10 +619,7 @@ function runAdapter(caps: Caps): void {
   const proc = caps.processService.use;
   const net = caps.network.use;
   const rooms = caps.sessionManager.use;
-  // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
-  const host = caps.services.use.get(pluginsService);
-  const receivedMedia = (host && receivedMediaOf.get(host)) ?? inboundMedia(MEDIA_WRITER);
-  if (host) receivedMediaOf.set(host, receivedMedia);
+  const sessionFiles = caps.attachments.use;
   const connections: OneBotConnectionConfig[] = cfg.connections;
   for (const conn of connections) {
     if (!URL.canParse(conn.url) || !['ws:', 'wss:'].includes(new URL(conn.url).protocol)) {
@@ -1086,14 +1068,8 @@ function runAdapter(caps: Caps): void {
   const { getOrLoadForward, expandForwards } = forwardExpander;
 
   // 参与 memory:clear。转发原文是聊天内容，归入 context：条目记下的会话只用于取用判定，只在全局清理时清，会话级清理不动它
-  // （靠持久化层的 7 天回收）。收发的附件按所选种类清本适配器在会话媒体目录里的子目录：会话级清这个会话的，全局清各会话的。
-  // 多实例共用同一命名空间与目录、各有一份内存缓存：每个实例都清一遍（重复删是空操作），回显按来源合成一行——已有成功项时不再
-  // 追加，前一实例失败而本实例成功时改写那一行。四种附件各登记一个类型，/clear -t 才选得中（别的写入方也登记同名类型，帮助里只列
-  // 一次）。
-  for (const [type, , label] of MEDIA_KINDS)
-    contributions.use.contribute('memory:clear-type', { id: type, label: t(label) });
-  // 删了会话：它还在路上的附件随接着的清理删，还没交出的消息交出时按代号放掉
-  events.use.on('session:deleted', id => receivedMedia.forget(id));
+  // （靠持久化层的 7 天回收）。收发的附件是会话附件，由会话附件服务清。多实例共用同一命名空间、各有一份内存缓存：每个实例都清
+  // 一遍（重复删是空操作），回显按来源合成一行——已有成功项时不再追加，前一实例失败而本实例成功时改写那一行。
   caps.hooks.use.middleware('memory:clear', async (data, next) => {
     const report = (line: (typeof data.results)[number]) => {
       const prev = data.results.find(r => r.source === line.source);
@@ -1107,20 +1083,6 @@ function runAdapter(caps: Caps): void {
         report({ source: 'onebot-forward', success: true, message: t('forwardCleared', { count: removed }) });
       } catch (err) {
         report({ source: 'onebot-forward', success: false, message: t('forwardFailed', { error: textOf(err) }) });
-      }
-    }
-    const sessionId = data.scope === 'all' ? undefined : data.sessionId;
-    if (data.scope === 'all' || sessionId) {
-      for (const [type, noun] of MEDIA_KINDS) {
-        if (!wants(type)) continue;
-        const kind = t(noun);
-        const line = { source: `onebot-${type}`, type };
-        try {
-          const count = await receivedMedia.clear(storage, type, sessionId);
-          report({ ...line, success: true, message: t('mediaCleared', { kind, count }) });
-        } catch (err) {
-          report({ ...line, success: false, message: t('mediaFailed', { kind, error: textOf(err) }) });
-        }
       }
     }
     await next();
@@ -1804,7 +1766,7 @@ function runAdapter(caps: Caps): void {
     sessionId: string,
     failure: string,
     prepare: () => Promise<() => Promise<unknown>>,
-    upload?: ReturnType<InboundMedia['receive']>,
+    upload?: AttachmentReceipt,
   ): void {
     const generation = rooms.generationOf(sessionId);
     inOrder(inboundTails, sessionId, async () => {
@@ -1881,7 +1843,7 @@ function runAdapter(caps: Caps): void {
     // 适配器只负责将原始消息送入 inbound:message 总线，由 gateway 链路统一拦截。
 
     // 异步获取群信息、引用消息，然后送入 inbound:message
-    const upload = receivedMedia.receive(storage, sessionId, id => rooms.generationOf(id));
+    const upload = sessionFiles.receive(sessionId, { from: PLATFORM, sender: event.userId });
     deliverInOrder(
       sessionId,
       'OneBot 消息处理异常',
@@ -1890,7 +1852,7 @@ function runAdapter(caps: Caps): void {
         let replyTo: { messageId: string; content?: string; userId?: string; nickname?: string } | undefined;
 
         // ----- 统一附件落盘 -----
-        // 所有 image / audio / video / file 统一缓存到 data:/{kind}s/{会话目录}/onebot/，
+        // 所有 image / audio / video / file 统一存成会话附件（attachments:/{会话目录}/），
         // 让历史回放、跨轮工具调用、人工归档使用同一份目录布局。
         //
         // 特别地：
@@ -1911,6 +1873,7 @@ function runAdapter(caps: Caps): void {
                 net,
                 att.kind,
                 source,
+                att.name,
                 upload.store,
                 attachmentMaxBytes,
                 logger.use,
@@ -1927,7 +1890,7 @@ function runAdapter(caps: Caps): void {
           }),
         );
 
-        // 落盘了的按段写成 [xxx | ref:data:/...]，重新渲染正文
+        // 落盘了的按段写成 [xxx | ref:attachments:/...]，重新渲染正文
         const refs = new Map<OneBotMessageSegment, string>();
         atts.forEach((att, i) => {
           const local = localPaths[i];
@@ -2630,21 +2593,32 @@ function runAdapter(caps: Caps): void {
       let inlineAttachments: MessageAttachment[] = [];
       const uploads: Array<{ file: string; name: string; attachment: MessageAttachment }> = [];
       if (attachments.length) {
-        // 缓存与发送仍经 storage 和受保护下载；落盘的副本只用来发，原来的地址留在 ref 上，送达之后记进历史的是它。读取与下载
-        // 同时最多 MEDIA_FETCH_CONCURRENCY 个，按附件的先后排队
+        // 缓存与发送仍经 storage 和受保护下载；落盘的副本只用来发，原来的地址留在 ref 上，送达之后记进历史的是它。已是本会话的
+        // 会话附件（这个会话的附件目录里、附件的写法）不读出来重存，直接用它的地址，元信息不动；语音要转码，只有元信息里按内容
+        // 判出的格式是 WAV 的直接用，别的格式与没有元信息的照样转码。读取与下载同时最多 MEDIA_FETCH_CONCURRENCY 个，按附件的
+        // 先后排队
+        const own = sessionAttachmentsUri(msg.sessionId);
+        const reusable = async ({ kind, data }: MessageAttachment) => {
+          const cut = data.lastIndexOf('/');
+          if (data.slice(0, cut) !== own || !isAttachmentName(data.slice(cut + 1))) return false;
+          return kind !== 'audio' || (await sessionFiles.get(data))?.format === 'WAV';
+        };
         const cache = createConcurrencyLimited(
-          (att: MessageAttachment) =>
-            cacheOneAttachment(
-              storage,
-              proc,
-              net,
-              att.kind,
-              att.data,
-              storeInSession(storage, msg.sessionId),
-              attachmentMaxBytes,
-              logger.use,
-              lifecycle.use.signal,
-            ),
+          async (att: MessageAttachment) =>
+            (await reusable(att))
+              ? att.data
+              : cacheOneAttachment(
+                  storage,
+                  proc,
+                  net,
+                  att.kind,
+                  att.data,
+                  att.name,
+                  file => sessionFiles.write(msg.sessionId, file, { from: PLATFORM }),
+                  attachmentMaxBytes,
+                  logger.use,
+                  lifecycle.use.signal,
+                ),
           MEDIA_FETCH_CONCURRENCY,
         );
         await Promise.all(

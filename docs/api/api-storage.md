@@ -6,7 +6,7 @@
 
 ## 概述
 
-`StorageService` 把数据目录里的几个目录映射成具名 storage URI（`name:/path`），上层用 URI 而非绝对路径访问文件。根名是固定集合 `STORAGE_ROOTS`（data、pluginData、tmp、cache、places、logs、self、workspace），每个提供者都要提供，各根放什么见 [storage 服务](../services/storage.md)。
+`StorageService` 把数据目录里的几个目录映射成具名 storage URI（`name:/path`），上层用 URI 而非绝对路径访问文件。根名是固定集合 `STORAGE_ROOTS`（data、pluginData、tmp、cache、places、logs、self、workspace、attachments），每个提供者都要提供，各根放什么见 [storage 服务](../services/storage.md)。
 
 定位：
 
@@ -19,7 +19,17 @@
 ## 关键类型
 
 ```ts
-const STORAGE_ROOTS = ['data', 'pluginData', 'tmp', 'cache', 'places', 'logs', 'self', 'workspace'] as const;
+const STORAGE_ROOTS = [
+  'data',
+  'pluginData',
+  'tmp',
+  'cache',
+  'places',
+  'logs',
+  'self',
+  'workspace',
+  'attachments',
+] as const;
 type StorageRoot = (typeof STORAGE_ROOTS)[number];
 
 interface StorageEntry { name; path; uri; isDirectory; size; mtime; ext; }

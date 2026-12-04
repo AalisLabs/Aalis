@@ -11,4 +11,23 @@ export default defineLocale<Source>()({
   takeScopeAll: 'All',
   childrenDeleted: '{count, plural, one {Deleted # child session} other {Deleted # child sessions}}',
   deleteFailed: '{count, plural, one {# error} other {# errors}} while deleting sessions',
+  attachmentsLabel: 'Session attachments',
+  retentionDaysLabel: 'Attachment retention (days)',
+  retentionDaysDescription:
+    'Attachments sent, received and produced in sessions are deleted once they are older than this many days, checked hourly; 0 turns this off',
+  maxTotalMBLabel: 'Attachment total limit (MB)',
+  maxTotalMBDescription:
+    'When attachments across all sessions add up to more than this many MB, the earliest received are deleted first, checked hourly; 0 turns this off',
+  clearTypeImage: 'Image cache',
+  clearTypeAudio: 'Voice cache',
+  clearTypeVideo: 'Video cache',
+  clearTypeFile: 'File cache',
+  kindImage: 'images',
+  kindAudio: 'voice messages',
+  kindVideo: 'videos',
+  kindFile: 'files',
+  attachmentsCleared: 'Cleared {kind} from session attachments ({count, plural, one {# file} other {# files}})',
+  attachmentsFailed: 'Failed to clear {kind} from session attachments: {error}',
+  readme:
+    'This directory holds attachments sent, received and produced in session "{title}".\nSession id: {id}\n{hasPlatform, select, yes {Platform: {platform}\n} other {}}Place: {place} ({placeKind, select, window {chat window} other {workspace}})\n\nEach attachment is named "original name.content hash.extension"; the file next to it with the same name plus .json holds its metadata: original name, size, kind, format, where it came from, who sent it and when it was received. This note is rewritten when the session or its place is renamed.\n',
 });

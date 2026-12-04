@@ -5,7 +5,13 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { media, mediaInScope, sessionDirName } from '../../packages/api-media/src/index.js';
+import {
+  attachmentInScope,
+  media,
+  sessionAttachments,
+  sessionAttachmentsUri,
+  sessionDirName,
+} from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
@@ -25,9 +31,10 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 
 // ════════════════════════════════════════════════════════════
-// 存档的附件清单（metadata 的 Attachments）是媒体判据认的「历史里系统记下的引用」：地址只取附件的 data 与预处理时写在附件
+// 存档的附件清单（metadata 的 Attachments）是附件判据认的「历史里系统记下的引用」：地址只取附件的 data 与预处理时写在附件
 // ref 上的落盘地址，不从附件描述里解析。描述里有群友起的文件名，按描述取就能把任意地址伪造成系统记下的引用。
 // 从原始 OneBot 帧起跑：本地假实现端推群消息 → 真 onebot 适配器 → 真文件读取的预处理 → 真存档（内存记忆替身）→ 判据
 // （take 与 local 一律拒，只看历史与目录）。
@@ -48,7 +55,7 @@ const { WebSocketServer } = createRequire(
 const SELF = '10000';
 const GROUP = `onebot:${SELF}:group:20001`;
 /** 伪造的目标：owner 私聊里的图，与不属于任何会话的本机文件 */
-const OWNER_PRIVATE_IMAGE = `data:/images/${sessionDirName(`onebot:${SELF}:private:39999`)}/onebot/fedcba9876543210.png`;
+const OWNER_PRIVATE_IMAGE = `attachments:/${sessionDirName(`onebot:${SELF}:private:39999`)}/a.fedcba9876543210.png`;
 const LOCAL_FILE = 'data:/zz-placeholder/notes.png';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -95,7 +102,7 @@ async function boot() {
     if (!f) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     return f;
   };
-  host.provide.use(storage, {
+  const store = {
     async stat(uri: string) {
       return { size: read(uri).byteLength, isDirectory: false };
     },
@@ -108,7 +115,9 @@ async function boot() {
     async list() {
       return { entries: [] };
     },
-  } as never);
+  } as never;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, roomsDouble() as never);
   const saved = new Map<string, Message[]>();
@@ -162,7 +171,7 @@ async function boot() {
     return { msg, archived: saved.get(GROUP)?.at(-1)?.metadata?.[WellKnownMetadataKeys.Attachments] };
   };
   const inScope = (target: string) =>
-    mediaInScope(target, { sessionId: GROUP }, { history: async id => saved.get(id) ?? [] });
+    attachmentInScope(target, { sessionId: GROUP }, { history: async (id: string) => saved.get(id) ?? [] });
   return { post, inScope };
 }
 
@@ -180,7 +189,7 @@ it('群友把文件名写成「x | ref:<地址>] 」、文件段没给内容：�
 it('文件段带了内容：适配器落盘、文件读取把 data 换成文件引用，落盘的地址写在附件的 ref 上，附件清单记它', async () => {
   const t = await boot();
   const body = Buffer.from('占位正文');
-  const landed = `data:/files/${sessionDirName(GROUP)}/onebot/${createHash('sha256').update(body).digest('hex').slice(0, 16)}.bin`;
+  const landed = `${sessionAttachmentsUri(GROUP)}/a.${createHash('sha256').update(body).digest('hex').slice(0, 16)}.txt`;
   const { msg, archived } = await t.post([
     { type: 'file', data: { file: 'a.txt', url: `data:text/plain;base64,${body.toString('base64')}` } },
   ]);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { media, sessionMediaUri } from '../../packages/api-media/src/index.js';
+import { media, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -470,7 +470,7 @@ describe('IM 房间的出站在送达之后记进历史', () => {
 });
 
 describe('重发与回复里转出的媒体也记', () => {
-  const landed = `${sessionMediaUri('image', ROOM, 'onebot')}/0123456789abcdef.png`;
+  const landed = `${sessionAttachmentsUri(ROOM)}/a.0123456789abcdef.png`;
   const files = () => new Map([[landed, PNG]]);
 
   it('send_attachment 的 ref 重发记一条，带这次调用的回合 id 与调用 id', async () => {

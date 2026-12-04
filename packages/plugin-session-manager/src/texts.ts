@@ -1,4 +1,5 @@
-// 本插件自己的原文字典：显示名，取别的会话的配置项，清空连带删除子会话的结果行，取别的会话被拒的原因，删除会话的报错
+// 本插件自己的原文字典：显示名，取别的会话的配置项与会话附件的保留期配置项，清空连带删除子会话的结果行，取别的会话被拒的原因，
+// 删除会话的报错，会话附件的服务名、清理类型、清理的结果行与每个会话目录里的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -12,6 +13,23 @@ const SOURCE = {
   takeScopeAll: '全部',
   childrenDeleted: '已删除 {count, number} 个子会话',
   deleteFailed: '删除会话时 {count, number} 处出错',
+  attachmentsLabel: '会话附件',
+  retentionDaysLabel: '附件保留天数',
+  retentionDaysDescription: '会话收发与产生的附件收到超过这么多天就删掉，每小时清一次；0 为不按天数清',
+  maxTotalMBLabel: '附件总量上限（MB）',
+  maxTotalMBDescription: '全部会话的附件加起来超过这么多 MB 时，从最早收到的删起，每小时清一次；0 为不按总量清',
+  clearTypeImage: '图片缓存',
+  clearTypeAudio: '语音缓存',
+  clearTypeVideo: '视频缓存',
+  clearTypeFile: '文件缓存',
+  kindImage: '图片',
+  kindAudio: '语音',
+  kindVideo: '视频',
+  kindFile: '文件',
+  attachmentsCleared: '会话附件里的{kind}已清空（{count, number} 个）',
+  attachmentsFailed: '会话附件里的{kind}清空失败：{error}',
+  readme:
+    '这个目录是会话「{title}」收发与产生的附件。\n会话 id：{id}\n{hasPlatform, select, yes {平台：{platform}\n} other {}}场所：{place}（{placeKind, select, window {聊天窗口} other {工作区}}）\n\n附件的文件名是「原文件名.内容哈希.扩展名」，旁边同名加 .json 的是它的元信息：原文件名、大小、种类、格式、从哪来、谁发的、收到的时间。会话改名、场所改名时这份说明随之改写。\n',
 } as const;
 export type Source = typeof SOURCE;
 

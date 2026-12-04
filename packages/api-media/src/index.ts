@@ -6,11 +6,11 @@
 // （任意声明了 vision / audio 能力的 LLM 都自动暴露为对应 processor）。
 // 音频后端（如 whisper.cpp / 云 ASR）走 asr 服务（@aalis/api-asr），由提供者包成音频 processor；
 // registerProcessor 只用于非音频、非 LLM 的 backend。
-// 另导出会话媒体的目录约定（session-media.ts：写入方写在哪、怎么清）与媒体判据（scope.ts：一次调用能取哪些存储里的
-// 媒体，发媒体、看图的工具与回复里的媒体标记共用）。
+// 另导出会话附件的约定与服务契约（session-attachments.ts：会话收发与产生的附件存在哪、什么格式，经手它们的服务）与附件判据
+// （scope.ts：一次调用能取哪些会话附件，发附件、看图、取文件的工具、回复里的媒体标记与界面下载句柄共用）。
 //
 // 依赖：@aalis/core、@aalis/schema-message、@aalis/api-llm（仅 ModelRef 类型）、
-// @aalis/api-session-manager 与 @aalis/api-storage（目录约定与判据用的纯函数）。
+// @aalis/api-session-manager 与 @aalis/api-storage（判据用的纯函数）。
 // ============================================================
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
@@ -156,8 +156,8 @@ export interface MediaService {
    * 主动描述单张图片（含动图自动多帧，抽不出帧的按整图识别）。没有可用的 vision processor 或识别结果为空时返回空串；
    * 识别过程出错（识别模型调用失败、图取不到等）时抛出，调用方需自行 try/catch。
    * 与 describe([att]) 不同：本方法专为 `analyze_image` 等单图工具优化，
-   * 内部走描述缓存（30 天滑动 TTL；文件名按内容寻址的存储地址取文件名里的内容哈希做键，见 session-media 的命名
-   * 约定，网址与 data URI 经落盘时登记的别名收敛到落盘地址的键上）；可传 hint 注入用户意图（带 hint 不读写缓存）。
+   * 内部走描述缓存（30 天滑动 TTL；会话附件取文件名里的内容哈希做键，见 session-attachments 的 contentHashOf，网址与
+   * data URI 经落盘时登记的别名收敛到落盘地址的键上）；可传 hint 注入用户意图（带 hint 不读写缓存）。
    */
   describeImage(imageUrl: string, opts?: DescribeImageOptions): Promise<string>;
 
@@ -175,7 +175,7 @@ export interface MediaService {
 
   /**
    * 登记「原始来源（网址、data URI）→ 落盘的存储地址」别名：由**落盘方**在落盘成功后调一次
-   * （如适配器把远端网址落成 `data:/images/…` 时）。
+   * （如适配器把远端网址存成会话附件 `attachments:/…` 时）。
    * 此后按**原始来源**查描述（lookupDescription）、识别后写描述都落到落盘地址的那条描述上——
    * OneBot 引用消息只拿得到原始网址时也不必重认。别名按来源串相等命中；
    * QQ 直链的 rkey 会轮换，由适配器在登记与查询两侧剥掉后再登记/再查一次。
@@ -274,4 +274,4 @@ declare module '@aalis/api-events' {
 export const media = defineService<MediaService>('media');
 
 export * from './scope.js';
-export * from './session-media.js';
+export * from './session-attachments.js';

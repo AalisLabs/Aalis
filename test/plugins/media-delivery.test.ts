@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import type { DescribeInput, MediaProcessor } from '../../packages/api-media/src/index.js';
+import type { DescribeInput, MediaProcessor, SessionAttachmentsService } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import {
   type SessionInfo,
@@ -133,7 +133,7 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
   it('关：不调识别模型；OneBot 的图（data 是落盘后的存储地址、正文已有这个引用）描述位留空', async () => {
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({ recognizeOnArrival: false }));
     const calls = withFakeVision(svc);
-    const landed = 'data:/images/s/onebot/0123456789abcdef.png';
+    const landed = 'attachments:/s/image.0123456789abcdef.png';
     const m: IncomingMessage = {
       ...msg(),
       content: `[图片 | ref:${landed}]`,
@@ -157,7 +157,32 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
     const m = { ...msg(), content: '' } as IncomingMessage;
     await svc.processMessage(m);
     expect(written).toHaveLength(1);
-    expect(m._attachmentDescriptions?.[0]).toMatch(/^\[图片 \| ref:data:\/images\/s\/media\/[0-9a-f]{16}\.png\]$/);
+    expect(m._attachmentDescriptions?.[0]).toMatch(/^\[图片 \| ref:attachments:\/s\/image\.[0-9a-f]{16}\.png\]$/);
+  });
+
+  it('内联交来的图存成这个会话的附件：带原文件名，来历记这条消息的平台与发来的人', async () => {
+    const writes: unknown[][] = [];
+    const attachments = {
+      write: async (...args: unknown[]) => {
+        writes.push(args);
+        return 'attachments:/s/cat.0123456789abcdef.png';
+      },
+    } as Partial<SessionAttachmentsService> as SessionAttachmentsService;
+    const svc = new MediaServiceImpl(
+      { ...makeCaps([]), attachments: fixedRef(attachments) },
+      cfgWith({ recognizeOnArrival: false }),
+    );
+    withFakeVision(svc);
+    const m = {
+      ...msg(),
+      content: '',
+      userId: 'u1',
+      attachments: [{ kind: 'image', data: DATA_URI, mimeType: 'image/png', name: 'cat.png' }],
+    } as IncomingMessage;
+    await svc.processMessage(m);
+    const bytes = Buffer.from(DATA_URI.slice(DATA_URI.indexOf(',') + 1), 'base64');
+    expect(writes).toEqual([['s', { kind: 'image', bytes, name: 'cat.png' }, { from: 'test', sender: 'u1' }]]);
+    expect(m._attachmentDescriptions?.[0]).toBe('[图片 | ref:attachments:/s/cat.0123456789abcdef.png]');
   });
 });
 
@@ -309,7 +334,7 @@ const MP3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 0, 0]);
 const GROUP = 'onebot:10000:group:20001';
 const GROUP_DIR = 'onebot_10000_group_20001';
 
-describe('analyze_image：存储里的图先过媒体判据、读一次、核文件头', () => {
+describe('analyze_image：存储里的图先过附件判据、读一次、核文件头', () => {
   async function analyze(
     files: Record<string, Uint8Array>,
     image: string,
@@ -363,31 +388,31 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     return { result, calls, reads };
   }
 
-  it('直通 + data:/images/… 存储地址：按存储读取交出图片，只读一次', async () => {
-    const { result, calls, reads } = await analyze({ 'data:/images/s/cat.png': PNG }, 'data:/images/s/cat.png', {
+  it('直通 + attachments:/… 存储地址：按存储读取交出图片，只读一次', async () => {
+    const { result, calls, reads } = await analyze({ 'attachments:/s/cat.png': PNG }, 'attachments:/s/cat.png', {
       delivery: 'passthrough',
     });
     expect(JSON.parse(result.content).error).toBeUndefined();
     expect(result.images).toEqual([`data:image/png;base64,${Buffer.from(PNG).toString('base64')}`]);
     expect(calls).toHaveLength(0);
-    expect(reads).toEqual(['data:/images/s/cat.png']);
+    expect(reads).toEqual(['attachments:/s/cat.png']);
   });
 
   it('历史里的占位符：取出其中的引用读', async () => {
     const { result, reads } = await analyze(
-      { 'data:/images/s/cat.png': PNG },
-      '[图片: 一只猫 | ref:data:/images/s/cat.png]',
+      { 'attachments:/s/cat.png': PNG },
+      '[图片: 一只猫 | ref:attachments:/s/cat.png]',
       { delivery: 'passthrough' },
     );
     expect(result.images).toEqual([`data:image/png;base64,${Buffer.from(PNG).toString('base64')}`]);
-    expect(reads).toEqual(['data:/images/s/cat.png']);
+    expect(reads).toEqual(['attachments:/s/cat.png']);
   });
 
   it.each([
     ['文本', YAML],
     ['音频', MP3],
   ])('扩展名是 .png、内容是%s：用本工具的话拒，不交给识别模型', async (_label, content) => {
-    const { result, calls } = await analyze({ 'data:/images/s/fake.png': content }, 'data:/images/s/fake.png', {
+    const { result, calls } = await analyze({ 'attachments:/s/fake.png': content }, 'attachments:/s/fake.png', {
       delivery: 'describe',
     });
     expect(JSON.parse(result.content).error).toBe('目标不是图片（文件内容不是受支持的图片格式）');
@@ -396,23 +421,23 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
 
   it.each([
     'out.png',
-    'data/images/s/cat.png',
+    'attachments/s/cat.png',
     '/srv/pics/cat.png',
     'C:\\pics\\cat.png',
   ])('image 写成相对路径或本机路径（%s）：回「本机文件用 path」，不读文件', async image => {
-    const { result, calls, reads } = await analyze({ 'data:/images/s/cat.png': PNG }, image, {
+    const { result, calls, reads } = await analyze({ 'attachments:/s/cat.png': PNG }, image, {
       delivery: 'describe',
       call: toolRequest({ sessionId: 's', platform: 'test', userId: 'u1' }),
     });
-    expect(JSON.parse(result.content).error).toBe('image 要写会话里的媒体引用或网址；本机文件用 path');
+    expect(JSON.parse(result.content).error).toBe('image 要写会话里的附件引用或网址；本机文件用 path');
     expect(calls).toHaveLength(0);
     expect(reads).toEqual([]);
   });
 
   it('房间里看别的会话的图，取用规则判不出：照它拒，不读文件', async () => {
     const { result, calls, reads } = await analyze(
-      { 'data:/images/onebot_10000_group_20002/x.png': PNG, [`data:/images/${GROUP_DIR}/y.png`]: PNG },
-      'data:/images/onebot_10000_group_20002/x.png',
+      { 'attachments:/onebot_10000_group_20002/x.png': PNG, [`attachments:/${GROUP_DIR}/y.png`]: PNG },
+      'attachments:/onebot_10000_group_20002/x.png',
       {
         delivery: 'describe',
         call: toolRequest({ sessionId: GROUP, platform: 'onebot', userId: '90002' }),
@@ -430,7 +455,7 @@ describe('update_image_description：只改调用所在会话', () => {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
     const updates: Array<[string, string, string]> = [];
-    const history: Message[] = [{ role: 'user', content: '[图片 | ref:data:/images/s/a.png]', timestamp: 1 }];
+    const history: Message[] = [{ role: 'user', content: '[图片 | ref:attachments:/s/a.png]', timestamp: 1 }];
     const memoryStub = {
       getHistory: async () => history,
       updateMessageContent: async (sessionId: string, oldText: string, newText: string) => {
@@ -452,17 +477,17 @@ describe('update_image_description：只改调用所在会话', () => {
     const call = toolRequest({ sessionId: 's', platform: 'test' });
     const refused = await registry.execute(
       'update_image_description',
-      { image_ref: 'data:/images/s/a.png', description: '一只猫', session_id: 'other' },
+      { image_ref: 'attachments:/s/a.png', description: '一只猫', session_id: 'other' },
       call,
     );
     expect(JSON.parse(refused.content).error).toContain('包含未知参数 "session_id"');
     expect(updates).toEqual([]);
     await registry.execute(
       'update_image_description',
-      { image_ref: 'data:/images/s/a.png', description: '一只猫' },
+      { image_ref: 'attachments:/s/a.png', description: '一只猫' },
       call,
     );
     await app.stop();
-    expect(updates).toEqual([['s', '[图片 | ref:data:/images/s/a.png]', '[图片: 一只猫 | ref:data:/images/s/a.png]']]);
+    expect(updates).toEqual([['s', '[图片 | ref:attachments:/s/a.png]', '[图片: 一只猫 | ref:attachments:/s/a.png]']]);
   });
 });

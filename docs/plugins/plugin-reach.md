@@ -40,7 +40,7 @@ definePlugin({
 ```
 
 - `sessionSettings`（会话设置的管理面）是必需的：按会话读三项设置，`/mode` 经它按发出者的身份写。不在时各会话只能取插件配置里的值，降过档的会话会回到全局的档位，所以不在时本插件不激活。
-- `storage` 是必需的：状态、缓存、临时区、默认工作区、聊天窗口的文件夹与存下来就会自己生效的内容这几处位置向它要，各是它的 `data`、`cache`、`tmp`、`workspace`、`places`、`self` 根，激活时经 `resolveLocalPath` 取一次；给不出其中哪一处时本插件不激活，不另找一处。
+- `storage` 是必需的：状态、缓存、临时区、默认工作区、聊天窗口的文件夹、存下来就会自己生效的内容与会话附件这几处位置向它要，各是它的 `data`、`cache`、`tmp`、`workspace`、`places`、`self`、`attachments` 根，激活时经 `resolveLocalPath` 取一次；给不出其中哪一处时本插件不激活，不另找一处。
 - `document` 是按会话字段的全局层（宿主配置文档里本实例的那一段），缺席时全局层取插件配置。
 - `process` 缺席时取不到 login shell 的环境，子进程用守护进程的环境。
 - `commands` 缺席时 `/dir` 一组与 `/mode` 的登记留着，它上线后生效。

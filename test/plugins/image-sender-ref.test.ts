@@ -17,19 +17,19 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// send_attachment 的 ref 只收会话里的媒体引用（与网址）。
+// send_attachment 的 ref 只收会话里的附件引用（与网址）。
 //
-// 工具结果与历史里的附件引用一律是存储地址（`data:/images/<会话目录>/<写入方>/…`），agent 照引用填 ref 即可，带不带
-// `ref:` 前缀都行；写成相对路径（`data/images/…`，没有冒号）的回「要写会话里的媒体引用，本机文件用 path」，不替它补成存储
-// 地址。发出的附件引用记规整后的存储地址。
+// 工具结果与历史里的附件引用一律是存储地址（`attachments:/<会话目录>/…`），agent 照引用填 ref 即可，带不带 `ref:` 前缀都行；
+// 写成相对路径（`attachments/…`，没有冒号）的回「要写会话里的附件引用，本机文件用 path」，不替它补成存储地址。发出的附件引用
+// 记规整后的存储地址。
 //
-// 会话是群（会话表里预置收录过的房间）：别的会话的媒体按会话管理的取用规则（这里是一律不放行的替身），不在会话媒体目录下
+// 会话是群（会话表里预置收录过的房间）：别的会话的附件按会话管理的取用规则（这里是一律不放行的替身），不在会话附件目录下
 // 的存储地址取不了，都先判后读。
 // ════════════════════════════════════════════════════════════
 
 const OWNER_QQ = '90001';
 const OUT_OF_SCOPE =
-  '这个引用不在这一轮能取的范围里：只认会话里的媒体引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
+  '这个引用不在这一轮能取的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
 
 describe('send_attachment 的 ref', () => {
   let base: string;
@@ -41,16 +41,13 @@ describe('send_attachment 的 ref', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-imgsend-'));
-    // data 是 storage-local 的内部根，映射到数据目录的 state/
-    mkdirSync(join(base, 'state', 'images', 'onebot_x_group_1', 'onebot'), { recursive: true });
+    // 会话附件的根映射到数据目录的 attachments/，data 是 storage-local 的内部根，映射到 state/
+    mkdirSync(join(base, 'attachments', 'onebot_x_group_1'), { recursive: true });
     // 落一张真图（内容随意，只验证路径解析）
-    writeFileSync(
-      join(base, 'state', 'images', 'onebot_x_group_1', 'onebot', 'abcd1234.jpg'),
-      Buffer.from([0xff, 0xd8, 0xff, 0]),
-    );
+    writeFileSync(join(base, 'attachments', 'onebot_x_group_1', 'abcd1234.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0]));
     // 别的群的图与不是媒体的文件
-    mkdirSync(join(base, 'state', 'images', 'onebot_x_group_2'), { recursive: true });
-    writeFileSync(join(base, 'state', 'images', 'onebot_x_group_2', 'other.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0]));
+    mkdirSync(join(base, 'attachments', 'onebot_x_group_2'), { recursive: true });
+    writeFileSync(join(base, 'attachments', 'onebot_x_group_2', 'other.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0]));
     mkdirSync(join(base, 'state', 'secret'), { recursive: true });
     writeFileSync(join(base, 'state', 'secret', 'config.yaml'), 'token: PLACEHOLDER\n');
     app = new App({ logLevel: 'error' });
@@ -92,18 +89,18 @@ describe('send_attachment 的 ref', () => {
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('相对路径（data/images/…，没有冒号）→ 回「要写会话里的媒体引用，本机文件用 path」，不出站', async () => {
+  it('相对路径（attachments/…，没有冒号）→ 回「要写会话里的附件引用，本机文件用 path」，不出站', async () => {
     const outbound: unknown[] = [];
     hostEvents.on('outbound:message', m => {
       outbound.push(m); // 花括号吞掉 push 的返回值：监听器签名要求 void | Promise<void>
     });
     const out = JSON.parse(
       await handlers.send_attachment(
-        { kind: 'image', ref: 'data/images/onebot_x_group_1/onebot/abcd1234.jpg' },
+        { kind: 'image', ref: 'attachments/onebot_x_group_1/abcd1234.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
     );
-    expect(out.error).toBe('ref 要写会话里的媒体引用（工具结果或历史里的 ref）；本机文件用 path');
+    expect(out.error).toBe('ref 要写会话里的附件引用（工具结果或历史里的 ref）；本机文件用 path');
     expect(outbound).toHaveLength(0);
   });
 
@@ -113,7 +110,7 @@ describe('send_attachment 的 ref', () => {
       outbound.push(m);
     });
     await handlers.send_attachment(
-      { kind: 'image', ref: 'data:/images/onebot_x_group_1/onebot/abcd1234.jpg' },
+      { kind: 'image', ref: 'attachments:/onebot_x_group_1/abcd1234.jpg' },
       { sessionId: 'onebot:x:group:1', callId: 'call-7' },
     );
     expect(outbound.map(m => m.callId)).toEqual(['call-7']);
@@ -126,32 +123,32 @@ describe('send_attachment 的 ref', () => {
     });
     const out = JSON.parse(
       await handlers.send_attachment(
-        { kind: 'image', ref: 'ref:data:/images/onebot_x_group_1/onebot/./abcd1234.jpg' },
+        { kind: 'image', ref: 'ref:attachments:/onebot_x_group_1/./abcd1234.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
     );
     expect(out.ok).toBe(true);
-    expect(outbound.map(m => m.attachments?.[0]?.ref)).toEqual(['data:/images/onebot_x_group_1/onebot/abcd1234.jpg']);
+    expect(outbound.map(m => m.attachments?.[0]?.ref)).toEqual(['attachments:/onebot_x_group_1/abcd1234.jpg']);
   });
 
   it('真不存在的图 → 如实报错', async () => {
     const out = JSON.parse(
       await handlers.send_attachment(
-        { kind: 'image', ref: 'data:/images/onebot_x_group_1/onebot/nonexistent.jpg' },
+        { kind: 'image', ref: 'attachments:/onebot_x_group_1/nonexistent.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
     );
     expect(out.error).toMatch(/存储资源不存在/);
   });
 
-  it('发别的群的 data:/images/…，会话管理的取用规则判不出 → 照它拒，不出站', async () => {
+  it('发别的群的附件，会话管理的取用规则判不出 → 照它拒，不出站', async () => {
     const outbound: unknown[] = [];
     hostEvents.on('outbound:message', m => {
       outbound.push(m);
     });
     const out = JSON.parse(
       await handlers.send_attachment(
-        { kind: 'image', ref: 'data:/images/onebot_x_group_2/other.jpg' },
+        { kind: 'image', ref: 'attachments:/onebot_x_group_2/other.jpg' },
         {
           sessionId: 'onebot:x:group:1',
           platform: 'onebot',
@@ -177,7 +174,7 @@ describe('send_attachment 的 ref', () => {
     confirmDelivery = false;
     const out = JSON.parse(
       await handlers.send_attachment(
-        { kind: 'image', ref: 'data:/images/onebot_x_group_1/onebot/abcd1234.jpg' },
+        { kind: 'image', ref: 'attachments:/onebot_x_group_1/abcd1234.jpg' },
         { sessionId: 'onebot:x:group:1' },
       ),
     );

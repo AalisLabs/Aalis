@@ -1,20 +1,19 @@
 // ════════════════════════════════════════════════════════════
 // 回合控制：发消息、工具调用达到上限后继续、停止、手动压缩、回滚、清空待办。
 // 消息以连接的身份（传输层认证出的平台与用户）发进入站事件，经网关进 agent，与平台适配器收到的消息走同一条路；网关不在时
-// 没人收，回 unsupported、不发。附件先存进本服务在会话媒体目录里的子目录（api-media 的 inboundMedia），消息里带存储地址，与适配器
-// 落盘后交出的同一个形状。停止、压缩、回滚、清空待办转给对应的服务，服务不在回 unsupported。
+// 没人收，回 unsupported、不发。附件先存成会话附件（api-media 的 sessionAttachments），消息里带存储地址，与适配器落盘后交出的
+// 同一个形状。停止、压缩、回滚、清空待办转给对应的服务，服务不在回 unsupported。
 // ════════════════════════════════════════════════════════════
 
 import type { AgentService } from '@aalis/api-agent';
 import type { CheckpointService } from '@aalis/api-checkpoint';
 import type { Events } from '@aalis/api-events';
 import { type GatewayService, inOrder, type Tails } from '@aalis/api-gateway';
-import type { InboundMedia } from '@aalis/api-media';
+import type { AttachmentReceipt, SessionAttachmentsService } from '@aalis/api-media';
 import type { CompressionService } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
-import type { StorageService } from '@aalis/api-storage';
 import type { TodoListService } from '@aalis/api-todo-list';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import type { IncomingMessage, Message, MessageAttachment } from '@aalis/schema-message';
@@ -31,9 +30,8 @@ interface TurnControlDeps {
   events: Events;
   /** 发出的入站消息只有它收 */
   gateway: ServiceSelection<GatewayService>;
-  storage: StorageService;
-  /** 发来的附件存在这里：还在路上的清理不删 */
-  uploads: InboundMedia;
+  /** 发来的附件存成会话附件：还在路上的清理不删 */
+  attachments: SessionAttachmentsService;
   logger: Logger;
   /** 本插件这次激活的取消信号：开始关之后不再交出 */
   signal: AbortSignal;
@@ -44,8 +42,6 @@ interface TurnControlDeps {
   compression: ServiceSelection<CompressionService>;
   todoList: ServiceSelection<TodoListService>;
   requireSession(id: string): SessionInfo;
-  /** 会话的代号（api-session-manager 的 generationOf）：收到时与交出时不同的是删除开始之前的一代 */
-  generationOf(id: string): number;
   /** 请 agent 重发某会话的用量 */
   requestUsage(sessionId: string, platform: string): void;
   /** 这几条存档消息里 owner 发的提问的文字（同时间线上提问条目的文字），空行连起来；没有时没有 */
@@ -57,12 +53,11 @@ export function createTurnControl(deps: TurnControlDeps) {
 
   /**
    * 客户端发来的附件进入站消息：种类按文件头判定，mimeType 是判定格式的 MIME，不是媒体的写 application/octet-stream，下游看不到
-   * 浏览器报的类型。先存进本服务在这个会话的媒体目录里（文件名按内容寻址，扩展名是判定格式的，认不出的是 .bin），data 是这个存储
-   * 地址；存不下来时记一条告警，data 照旧是内联数据（类型头换成同一个 MIME），由下游各自处理。不抛错。协议已核过 data 是 base64
-   * 的 data URL
+   * 浏览器报的类型。先存成这个会话的附件（带上客户端给的文件名），data 是这个存储地址；存不下来时记一条告警，data 照旧是内联
+   * 数据（类型头换成同一个 MIME），由下游各自处理。不抛错。协议已核过 data 是 base64 的 data URL
    */
   async function inboundAttachment(
-    store: ReturnType<InboundMedia['receive']>['store'],
+    store: AttachmentReceipt['store'],
     sessionId: string,
     { data, name }: OutgoingAttachment,
   ): Promise<MessageAttachment> {
@@ -73,7 +68,7 @@ export function createTurnControl(deps: TurnControlDeps) {
     const mimeType = format?.mime ?? 'application/octet-stream';
     const attachment = { kind, mimeType, ...(name !== undefined ? { name } : {}) };
     try {
-      return { ...attachment, data: await store(kind, bytes, format?.ext ?? 'bin') };
+      return { ...attachment, data: await store({ kind, bytes, name }) };
     } catch (err) {
       deps.logger.warn(`客户端发来的附件没能存下，照内联数据交出（session=${sessionId}）:`, err);
       return { ...attachment, data: `data:${mimeType};base64,${base64}` };
@@ -84,17 +79,18 @@ export function createTurnControl(deps: TurnControlDeps) {
   const sending: Tails = new Map();
 
   /**
-   * 发一条入站消息：附件先存下来，同一会话的各条按发来的先后交出（api-gateway 的 inOrder）。存附件从收到时就开始、各条同时存；
-   * 交出这一步排队，前面几条都交出了、自己的附件也存完了才交，不同会话互不等待；交不出的错误由这一条的请求回给客户端，不拦后面的。
+   * 发一条入站消息：附件先存下来，同一会话的各条按发来的先后交出（api-gateway 的 inOrder）。存附件从收到时就开始（同一会话的
+   * 各份由会话附件服务依次写）；交出这一步排队，前面几条都交出了、自己的附件也存完了才交，不同会话互不等待；交不出的错误由这一条
+   * 的请求回给客户端，不拦后面的。
    * 本插件开始关之后不再交出、请求回错误：关的时候连接随即断开，客户端按发送失败算、留着没发出的内容，这时再交出，重发时就进了两遍。
-   * 交出的那一拍再核会话与网关：存附件期间会话删了（收到时取的代号变了）的回 not-found、存下的附件删掉（api-media 的 inboundMedia
-   * 的 handOver，与平台适配器同一个做法）；网关停了的回 unsupported，附件留给这个会话之后的清理（内容寻址，这个会话里别的消息可能
-   * 也指着同一个文件）。网关收下就回，回合的进展经条目推送
+   * 交出的那一拍再核会话与网关：存附件期间会话删了的回 not-found、存下的附件删掉（会话附件的 handOver，与平台适配器同一个
+   * 做法）；网关停了的回 unsupported，附件留给这个会话之后的清理（同名同内容是同一份，这个会话里别的消息可能也指着同一个文件）。
+   * 网关收下就回，回合的进展经条目推送
    */
   function send(peer: SessionPeer, sessionId: string, content: string, attachments: OutgoingAttachment[] = []) {
     if (!deps.gateway.present) throw failure('unsupported', t('noGateway'));
     const { platform, userId } = peer.identity;
-    const upload = deps.uploads.receive(deps.storage, sessionId, deps.generationOf);
+    const upload = deps.attachments.receive(sessionId, { from: platform, sender: userId });
     const delivered = inOrder(sending, sessionId, async () => {
       const landed = await Promise.all(
         attachments.map(attachment => inboundAttachment(upload.store, sessionId, attachment)),

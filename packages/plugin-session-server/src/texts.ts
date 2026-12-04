@@ -46,16 +46,6 @@ const SOURCE = {
   approvalSettled: '这个审批已经结算',
   noSuchApproval: '没有这个审批：{id}',
   contentHashMismatch: '内容哈希对不上',
-  clearTypeImage: '图片缓存',
-  clearTypeAudio: '语音缓存',
-  clearTypeVideo: '视频缓存',
-  clearTypeFile: '文件缓存',
-  uploadImage: '图片',
-  uploadAudio: '音频',
-  uploadVideo: '视频',
-  uploadFile: '文件',
-  uploadsCleared: '客户端发来的{kind}已清空（{count, number} 个）',
-  uploadsFailed: '客户端发来的{kind}清空失败：{error}',
 } as const;
 export type Source = typeof SOURCE;
 

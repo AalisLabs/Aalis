@@ -41,6 +41,7 @@ definePlugin({
   subsystem: 'session',
   uses: {
     sessionManager,
+    attachments: sessionAttachments,
     storage,
     memory,
     hooks,
@@ -62,19 +63,18 @@ definePlugin({
     backgroundTasks: optional(backgroundTasks),
     i18n: optional(i18n),
     reach: optional(reach),
-    contributions: optional(contributions),
-    services,
   },
   apply: run,
 })
 ```
 
-- `sessionManager`：会话表与增删改都经它；审批按会话的根会话的机器人账号认限定了账号的接入。
+- `sessionManager`：会话表与增删改都经它；审批按会话的根会话的机器人账号认限定了账号的接入；签发文件句柄时判会话附件在不在这个会话的取用范围里。
+- `attachments`：发来的附件存成会话附件（见下文「发来的附件」）；与会话管理同一个插件提供，不在时本插件不起。
 - `sessionSettings`：会话设置的管理面：设置的各行、各层、写入与写过的各处，建子会话时写下的那一层；缺席时这些方法与建子会话回 `unsupported`。
 - `document`（宿主配置的只读窄面）：宿主配置文档变了（它的 `watch`）也推 `session/config/changed`。
-- `storage`：已读记录的落点；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的名字挡掉插件状态与日志；审批的审计写在 `data:/audit/approvals.jsonl`（见下文「审计」）。
+- `storage`：已读记录的落点；审批的审计写在 `data:/audit/approvals.jsonl`（见下文「审计」）。
 - `memory`：历史从存档归并。
-- `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清存下的附件（见下文「发来的附件」），清掉消息历史之后通知订阅的客户端重新取快照。
+- `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清掉消息历史之后通知订阅的客户端重新取快照。
 - `plugins`：房间分组的组名取适配器实例的显示名。
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
 - `gateway`：`turn/send`、`turn/continue` 发的入站消息只有它收；缺席时这两个方法回 `unsupported`、不发消息，界面按发送失败显示。
@@ -84,24 +84,22 @@ definePlugin({
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
 - `i18n`：出帧里的文字对象按全局层的语言渲染（见上文「出帧的文字」）；缺席时按原文。
 - `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假。`session/subscribe` 带来的客户端环境（`env`）经 `reportEnv` 交给它，按订阅的会话 id，只交 owner 的连接带的（权限服务不在时都不交）；触及服务缺席时不交，订阅照常。`env` 不写进日志，也不出现在发出的帧里。
-- `contributions`：登记存下的附件所属的四种清理类型（`memory:clear-type`），`/clear -t` 才选得中；缺席时登记排队。
-- `services`：取宿主身份，发来的附件的登记按宿主共用（见下文「发来的附件」的「清理」）。
 
 没有配置项。
 
 ## 发来的附件
 
-`turn/send` 的附件不分种类，先存进本插件在会话媒体目录里的子目录 `data:/<种类目录>/<会话目录>/session-server/`（[会话媒体的目录约定](../services/media.md#会话媒体的目录约定)），再随入站消息交出，与 onebot 适配器落盘后交出的同一个形状：
+`turn/send` 的附件不分种类，先经会话附件服务的 `receive` 存进这个会话的附件目录 `attachments:/<会话目录>/`（[会话附件](../services/media.md#会话附件)），再随入站消息交出，与 onebot 适配器落盘后交出的同一个形状：
 
 - **种类与类型**：按文件头判定（[util-file-signature](../utils/README.md)），认不出是媒体的算文件，浏览器报的类型不看。附件的 `mimeType` 是判定格式的 MIME，文件是 `application/octet-stream`。
-- **存下**：经 api-media 的 `inboundMedia` 存，文件名按内容寻址，扩展名是判定格式的，认不出的为 `.bin`；附件的 `data` 是这个存储地址。下游按地址显示与识别，存档的附件清单记这个地址。
-- **存不下来时**（如磁盘满、没有 `data` 根）：记一条告警，`data` 照旧是内联的 data URL（类型头换成判定的类型），消息照常交出，由下游各自处理（媒体识别把图片落进自己的子目录，文件读取存一份到它的插件数据里）。与 onebot 落盘失败时退回原网址同一条规则。
-- **先后**：同一个会话里的各条按发来的先后交出（api-gateway 的 `inOrder`）。附件从收到时就开始存、各条同时存；交出这一步排队，后发的一条（不论带不带附件，`turn/continue` 也一样）等前面的都交出了、自己的附件也存完了才交，不同会话互不等待。请求在这一条交给网关之后才回。
+- **存下**：文件名是「原文件名.内容哈希.扩展名」（原文件名取客户端给的名字，没有时按种类起名），元信息里的来历记连接的入口平台与说话人；附件的 `data` 是这个存储地址。下游按地址显示与识别，存档的附件清单记这个地址。
+- **存不下来时**（如磁盘满、存储不在）：记一条告警，`data` 照旧是内联的 data URL（类型头换成判定的类型），消息照常交出，由下游各自处理（媒体识别再经会话附件服务存一次图片，文件读取存一份到它的插件数据里）。与 onebot 落盘失败时退回原网址同一条规则。
+- **先后**：同一个会话里的各条按发来的先后交出（api-gateway 的 `inOrder`）。附件从收到时就开始存，同一个会话的各份由会话附件服务一个接一个写；交出这一步排队，后发的一条（不论带不带附件，`turn/continue` 也一样）等前面的都交出了、自己的附件也存完了才交，不同会话互不等待。请求在这一条交给网关之后才回。
 - **停用时**：本插件开始关之后还没交出的不再交出，请求回错误。关的时候连接随即断开，客户端按发送失败算、留着没发出的内容，这时再交出，重发时就进了两遍。
-- **交出之前再核一次**：交给网关的那一拍再核会话与网关。存附件期间会话删了（收到时取的代号变了；与平台适配器同一个做法，见 api-media 的 `inboundMedia`）的不交，请求回 `not-found`，这次存下的附件删掉：删会话时的清理可能在存完之前就跑过了，之后不会再有清这个会话的；删附件出错时请求回这个错误。网关停了的不交，请求回 `unsupported`，附件不再算在路上、留给这个会话之后的清理：文件名按内容寻址，这个会话里别的消息可能指着同一个文件。
-- **清理**：谁写的谁清。本插件登记 `image`、`audio`、`video`、`file` 四种清理类型，在 `memory:clear`（`/clear` 与删会话）里所选类型含哪种就清哪种的子目录：会话级清这个会话的，全局清各会话的，每种一行结果、标 `type`，句子是「客户端发来的<种类>已清空（N 个）」。还在路上的消息的附件不删（规则见[会话媒体的目录约定](../services/media.md#会话媒体的目录约定)的「谁清」）。哪些还在路上记在一份登记里，按宿主身份记、本插件重载不换（与 onebot 适配器同一个做法）：交给网关之后、交接完之前本插件重载的，新的一次激活清理时照样认得它们。
+- **交出之前再核一次**：交给网关的那一拍再核会话与网关。存附件期间会话删了（会话附件服务的 `handOver` 回 `false`；与平台适配器同一个做法）的不交，请求回 `not-found`，这次存下的附件删掉：删会话时的清理可能在存完之前就跑过了，之后不会再有清这个会话的；删附件出错时请求回这个错误。网关停了的不交，请求回 `unsupported`，附件不再算在路上（`dropped`）、留给这个会话之后的清理：同名同内容的附件是同一份，这个会话里别的消息可能指着同一个文件。
+- **清理**：`/clear`、删会话与保留期由会话附件的提供者清（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)），还在路上的消息的附件不删；本插件不另登记清理类型。
 
-文件存在 `data` 根里，条目里不签发句柄（见下文「文件句柄」），刷新之后与 onebot 收到的文件一样只有名字；图片、音频、视频按存储地址显示。
+图片、音频、视频按存储地址显示；文件给句柄，在网页上能下载（见下文「文件句柄」）。
 
 ## 条目从哪里来
 
@@ -171,6 +169,7 @@ owner 自己的会话与房间的子会话不标：会话服务本身就是 owne
 - **用签名，不用服务端的表**：同一会话同一文件每次算出同一个句柄，快照与历史翻多少遍都不必记下什么，内存不随之增长。
 - **重启即失效**：密钥每次启动随机生成，只在内存里，不落盘。会话服务重启（停用后重新启用、重载）之后旧句柄一律核验不过；这时 `epoch` 也变了，客户端本来就要重新订阅，快照里是新句柄。
 - **不签发的**（api-storage 的 `canIssueFileHandle`，页面单元格的文件句柄同用这一条）：不是存储地址的来源（网址、data URL）、根名不是存储根的，以及 `data`、`pluginData`、`logs` 三个根。`data` 根放插件状态，里面有 WebUI 的访问 token 与审计；`pluginData` 在它下面；`logs` 里写着聊天内容与调用记录。这些附件只有名字。
+- **会话附件按会话判**：`attachments` 根里的文件只签这个会话能取的（api-media 的 `attachmentInRange`）：本会话树的附件目录里的签；别的会话的只在会话管理的取用判定里在取用范围内的签，不在的只有名字；不读历史。页面单元格不经会话，照上一条按根判。
 - **核验**：`resolveFile(sessionId, handle)` 回存储地址与文件名，传输层自己读出、当附件下发（WebUI 见 [plugin-webui-server](./plugin-webui-server.md#rest-api) 的 `/api/session-file`）。会话 id 不是签发时那个的、载荷或签名改动过的、重启之前签发的，都回 `undefined`。核验不看文件还在不在，删掉的文件由传输层读取时报出。
 
 ## 已读记录

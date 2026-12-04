@@ -6,7 +6,7 @@
  */
 
 import { basename, relative, sep } from 'node:path';
-import { mediaRef, mediaScopeOf } from '@aalis/api-media';
+import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
 import { isStorageNotFound, localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
@@ -19,10 +19,10 @@ interface FileConfig extends LocalDeps {
   maxWriteSize: number;
 }
 
-/** 取文件的依赖：碰本机的那几样，另从存储读会话里收到的文件（看大小、读出），媒体判据要的服务（api-media 的 mediaScopeOf） */
+/** 取文件的依赖：碰本机的那几样，另从存储读会话里收到的文件（看大小、读出），附件判据要的服务（api-media 的 attachmentScopeOf） */
 interface TakeDeps extends LocalDeps {
   storage: Pick<BoundStorage, 'local' | 'stat' | 'readFile'>;
-  received: Parameters<typeof mediaScopeOf>[1];
+  received: Parameters<typeof attachmentScopeOf>[1];
   maxWriteSize: number;
 }
 
@@ -550,7 +550,7 @@ const LOCAL_POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
 
 const PATH_HINT = '绝对路径，或相对当前目录的路径';
 
-/** 取文件过不了媒体判据时回给模型的话：先判后读，不存在也回这一句 */
+/** 取文件过不了附件判据时回给模型的话：先判后读，不存在也回这一句 */
 const TAKE_OUT_OF_SCOPE =
   '这个引用不在这一轮能取的范围里：只认会话里收到的文件（工具结果或历史里的 ref），认不出是哪个会话的也不能取';
 /** 别的会话收到的文件不在取用范围内：取文件不为它出卡 */
@@ -1377,7 +1377,7 @@ export function matchGlob(name: string, pattern: string): boolean {
 
 /**
  * 取文件（file_take）：把会话里收到的文件取进本机，目标已存在时不覆盖。按一次写判（判写进去的位置，读的那一头不算）；文件先过
- * 媒体判据，本会话树的与调用所在会话历史里记下的照取，别的会话的在取用范围内才取、按普通门槛，不在的直接拒、不出卡
+ * 附件判据，本会话树的与调用所在会话历史里记下的照取，别的会话的在取用范围内才取、按普通门槛，不在的直接拒、不出卡
  */
 export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
   tools.register({
@@ -1403,14 +1403,14 @@ export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
     scoped: true,
     handler: async (args, callCtx) => {
       try {
-        // 先过媒体判据：只认会话媒体目录里的。别的会话的在取用范围内才取，取时按普通门槛（不算在范围内），不在的直接拒、不出卡
-        const uri = mediaRef(
+        // 先过附件判据：只认会话附件目录里的。别的会话的在取用范围内才取，取时按普通门槛（不算在范围内），不在的直接拒、不出卡
+        const uri = attachmentRef(
           String(args.ref ?? '')
             .trim()
             .replace(/^ref:/, ''),
         );
         if (!uri) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
-        const sources = await mediaScopeOf(callCtx, deps.received)(uri);
+        const sources = await attachmentScopeOf(callCtx, deps.received)(uri);
         if (!sources) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
         for (const verdict of sources) {
           if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });

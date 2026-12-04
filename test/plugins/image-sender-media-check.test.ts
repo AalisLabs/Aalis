@@ -24,11 +24,11 @@ import { storedRoom } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// send_attachment 的 ref 发会话媒体前按文件头核对格式。
+// send_attachment 的 ref 发会话附件前按文件头核对格式。
 //
-// 会话媒体目录里不全是媒体：收到的文件（群友发进来的配置、令牌、记忆库）也在里面。只看地址就发的话，onebot 把文件按 base64
+// 会话附件目录里不全是媒体：收到的文件（群友发进来的配置、令牌、记忆库）也在里面。只看地址就发的话，onebot 把文件按 base64
 // 内联当图片发送、不看内容。现在读文件头，按 kind 的白名单认格式，不符拒发。文件头的用例以 owner 在自己的会话里调用、发自己会话
-// 媒体目录里的文件；历史里的引用按真实落库的形状、只在调用所在会话的历史里按全等找。不在会话媒体目录下的存储地址谁都取不了。
+// 附件目录里的文件；历史里的引用按真实落库的形状、只在调用所在会话的历史里按全等找。不在会话附件目录下的存储地址谁都取不了。
 // 全部用本地假文件（内容为占位符），不碰真实配置、不连 NapCat、不发网络请求。
 // ════════════════════════════════════════════════════════════
 
@@ -42,10 +42,10 @@ const OWNER_SESSION = 'webui-owner-1';
 const ROOM = 'onebot:x:group:1';
 const OWNER_CALL = toolContext({ sessionId: OWNER_SESSION, platform: 'webui', userId: 'console' });
 const ROOM_CALL = toolContext({ sessionId: ROOM, platform: 'onebot', userId: '90002' });
-/** 收进 owner 会话的文件的目录 */
-const RECEIVED = `data:/files/${OWNER_SESSION}/onebot`;
-/** owner 会话媒体目录里的一张大图 */
-const BIG = `data:/images/${OWNER_SESSION}/onebot/big.png`;
+/** owner 会话的附件目录：收进来的文件也在这里 */
+const RECEIVED = `attachments:/${OWNER_SESSION}`;
+/** owner 会话附件目录里的一张大图 */
+const BIG = `attachments:/${OWNER_SESSION}/big.png`;
 
 /**
  * 启动一个 App：宿主侧 tools 替身收集 handler，memory 替身按会话交出给定历史，会话表里有 OWNER_SESSION 与 ROOM，
@@ -100,21 +100,22 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-imgsend-sig-'));
-    // data 根映射到数据目录的 state/
+    // data 根映射到数据目录的 state/，会话附件的根映射到 attachments/
     const dataDir = join(base, 'state');
-    mkdirSync(join(dataDir, 'images', 's'), { recursive: true });
-    writeFileSync(join(dataDir, 'images', 's', 'cat.png'), PNG);
-    writeFileSync(join(dataDir, 'images', 's', 'other.png'), PNG);
-    writeFileSync(join(dataDir, 'images', 's', 'song.mp3'), bytes('ID3', [4, 0, 0, 0, 0, 0, 0]));
+    const attachmentsDir = join(base, 'attachments');
+    mkdirSync(join(attachmentsDir, 's'), { recursive: true });
+    writeFileSync(join(attachmentsDir, 's', 'cat.png'), PNG);
+    writeFileSync(join(attachmentsDir, 's', 'other.png'), PNG);
+    writeFileSync(join(attachmentsDir, 's', 'song.mp3'), bytes('ID3', [4, 0, 0, 0, 0, 0, 0]));
     // 收进 owner 会话的文件：不是媒体
-    const received = join(dataDir, 'files', OWNER_SESSION, 'onebot');
+    const received = join(attachmentsDir, OWNER_SESSION);
     mkdirSync(received, { recursive: true });
     writeFileSync(join(received, 'config.yaml'), FAKE_YAML);
     writeFileSync(join(received, 'token.txt'), FAKE_TOKEN);
     writeFileSync(join(received, 'memory.db'), FAKE_SQLITE);
-    // owner 会话媒体目录里的一个目录：读不出文件头
-    mkdirSync(join(dataDir, 'images', OWNER_SESSION, 'onebot', 'dir.png'), { recursive: true });
-    // 不在会话媒体目录里的图片，历史里记作发出的附件
+    // owner 会话附件目录里的一个目录：读不出文件头
+    mkdirSync(join(attachmentsDir, OWNER_SESSION, 'dir.png'), { recursive: true });
+    // 不在会话附件目录里的图片，历史里记作发出的附件
     mkdirSync(join(dataDir, 'shots'), { recursive: true });
     writeFileSync(join(dataDir, 'shots', 'latest.png'), PNG);
 
@@ -122,15 +123,15 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     const history: Message[] = [
       {
         role: 'user',
-        content: '[图片 | ref:data:/images/s/cat.png]',
+        content: '[图片 | ref:attachments:/s/cat.png]',
         timestamp: 1,
-        metadata: { [WellKnownMetadataKeys.Attachments]: [{ kind: 'image', ref: 'data:/images/s/cat.png' }] },
+        metadata: { [WellKnownMetadataKeys.Attachments]: [{ kind: 'image', ref: 'attachments:/s/cat.png' }] },
       },
       {
         role: 'assistant',
-        content: '[音频 | ref:data:/images/s/song.mp3]',
+        content: '[音频 | ref:attachments:/s/song.mp3]',
         timestamp: 3,
-        metadata: { [WellKnownMetadataKeys.SentRef]: 'data:/images/s/song.mp3' },
+        metadata: { [WellKnownMetadataKeys.SentRef]: 'attachments:/s/song.mp3' },
       },
       {
         role: 'assistant',
@@ -166,7 +167,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     [`${RECEIVED}/config.yaml`, 'image', '图片'],
     [`${RECEIVED}/token.txt`, 'audio', '音频'],
     [`${RECEIVED}/memory.db`, 'video', '视频'],
-  ])('ref 指向会话媒体目录里的非媒体文件（%s，按 %s）→ 拒发，不出站', async (uri, kind, label) => {
+  ])('ref 指向会话附件目录里的非媒体文件（%s，按 %s）→ 拒发，不出站', async (uri, kind, label) => {
     const out = await send({ kind, ref: uri });
     expect(out.ok).toBeUndefined();
     expect(out.error).toMatch(new RegExp(`^文件不是受支持的${label}格式（.+），不能按 ${kind} 发送$`));
@@ -174,19 +175,19 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
   });
 
   it('ref 是媒体但 kind 不符 → 拒发，说出检测到的格式与该用的 kind', async () => {
-    const out = await send({ kind: 'image', ref: 'data:/images/s/song.mp3' });
+    const out = await send({ kind: 'image', ref: 'attachments:/s/song.mp3' });
     expect(out.error).toBe('文件是 MP3 音频，不能按 image 发送；请改用 kind=audio 重新发送');
     expect(outbound).toHaveLength(0);
   });
 
   it('ref 读不出时照实报原因：不是「不存在」的错不报成不存在', async () => {
-    const out = await send({ kind: 'image', ref: `data:/images/${OWNER_SESSION}/onebot/dir.png` });
+    const out = await send({ kind: 'image', ref: `attachments:/${OWNER_SESSION}/dir.png` });
     expect(out.error).toBeTruthy();
     expect(out.error).not.toMatch(/存储资源不存在/);
     expect(outbound).toHaveLength(0);
   });
 
-  // 本机路径、file:// 与只写文件名的不是媒体引用：回给模型的是改用 path 的说明
+  // 本机路径、file:// 与只写文件名的不是附件引用：回给模型的是改用 path 的说明
   it.each([
     '/data/images/s/cat.png',
     'C:\\pics\\cat.png',
@@ -196,16 +197,16 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     'cat.png',
   ])('ref 写成 %s → 拒发，说明本机文件用 path', async uri => {
     const out = await send({ kind: 'image', ref: uri });
-    expect(out.error).toBe('ref 要写会话里的媒体引用（工具结果或历史里的 ref）；本机文件用 path');
+    expect(out.error).toBe('ref 要写会话里的附件引用（工具结果或历史里的 ref）；本机文件用 path');
     expect(outbound).toHaveLength(0);
   });
 
   it('ref 指向合法 PNG → 照常发出', async () => {
-    const out = await send({ kind: 'image', ref: 'data:/images/s/cat.png' });
-    expect(out).toEqual({ ok: true, sent: { kind: 'image', via: 'ref', ref: 'data:/images/s/cat.png' } });
+    const out = await send({ kind: 'image', ref: 'attachments:/s/cat.png' });
+    expect(out).toEqual({ ok: true, sent: { kind: 'image', via: 'ref', ref: 'attachments:/s/cat.png' } });
     expect(outbound).toHaveLength(1);
     expect(outbound[0].attachments?.[0].data, '交出 storage URI，送达形态由平台适配器定').toBe(
-      'data:/images/s/cat.png',
+      'attachments:/s/cat.png',
     );
   });
 
@@ -213,25 +214,25 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     ['owner 在自己的会话里', OWNER_CALL],
     ['群友在群里', ROOM_CALL],
   ])('ref 按历史里真实落库的形状找到并发出（%s）：入站附件清单与发出的附件都算', async (_label, call) => {
-    const image = await send({ kind: 'image', ref: 'ref:data:/images/s/cat.png' }, call);
-    expect(image).toEqual({ ok: true, sent: { kind: 'image', via: 'ref', ref: 'data:/images/s/cat.png' } });
-    const audio = await send({ kind: 'audio', ref: 'data:/images/s/song.mp3' }, call);
+    const image = await send({ kind: 'image', ref: 'ref:attachments:/s/cat.png' }, call);
+    expect(image).toEqual({ ok: true, sent: { kind: 'image', via: 'ref', ref: 'attachments:/s/cat.png' } });
+    const audio = await send({ kind: 'audio', ref: 'attachments:/s/song.mp3' }, call);
     expect(audio.ok).toBe(true);
-    expect(outbound.map(m => m.attachments?.[0].data)).toEqual(['data:/images/s/cat.png', 'data:/images/s/song.mp3']);
+    expect(outbound.map(m => m.attachments?.[0].data)).toEqual(['attachments:/s/cat.png', 'attachments:/s/song.mp3']);
   });
 
   it.each([
     ['owner 在自己的会话里', OWNER_CALL],
     ['群友在群里', ROOM_CALL],
   ])('ref 指向存在、但认不出是哪个会话、也不在本会话历史里的文件 → 拒（%s）', async (_label, call) => {
-    const out = await send({ kind: 'image', ref: 'data:/images/s/other.png' }, call);
+    const out = await send({ kind: 'image', ref: 'attachments:/s/other.png' }, call);
     expect(out.error).toMatch(/^这个引用不在这一轮能取的范围里/);
-    const elsewhere = await send({ kind: 'image', ref: 'data:/images/s/cat.png' }, { ...call, sessionId: 'zz' });
+    const elsewhere = await send({ kind: 'image', ref: 'attachments:/s/cat.png' }, { ...call, sessionId: 'zz' });
     expect(elsewhere.error).toMatch(/^这个引用不在这一轮能取的范围里/);
     expect(outbound).toHaveLength(0);
   });
 
-  it('历史里记过的、不在会话媒体目录下的存储地址：谁都取不了', async () => {
+  it('历史里记过的、不在会话附件目录下的存储地址：谁都取不了', async () => {
     for (const call of [OWNER_CALL, ROOM_CALL]) {
       const out = await send({ kind: 'image', ref: 'data:/shots/latest.png' }, call);
       expect(out.error).toMatch(/^这个引用不在这一轮能取的范围里/);
@@ -260,7 +261,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
       source: { refused: '模拟平台拒绝' },
     });
     deliveryResult = { ok: false, error: t('refused') };
-    const out = await send({ kind: 'image', ref: 'data:/images/s/cat.png' });
+    const out = await send({ kind: 'image', ref: 'attachments:/s/cat.png' });
     expect(out.ok).toBeUndefined();
     expect(out.error).toBe('模拟平台拒绝');
     expect(outbound).toHaveLength(1);
@@ -271,7 +272,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {
       let settled = false;
-      const pending = send({ kind: 'image', ref: 'data:/images/s/cat.png' }).then(out => {
+      const pending = send({ kind: 'image', ref: 'attachments:/s/cat.png' }).then(out => {
         settled = true;
         return out;
       });
@@ -289,7 +290,7 @@ describe('send_attachment 发送存储库内的文件前核对文件头', () => 
 
   it('平台报结果未知（可能已经送达）：不报告成功，也不劝重发——不靠适配器的措辞', async () => {
     deliveryResult = { ok: false, error: 'upload timeout', unconfirmed: true };
-    const out = await send({ kind: 'image', ref: 'data:/images/s/cat.png' });
+    const out = await send({ kind: 'image', ref: 'attachments:/s/cat.png' });
     expect(out.ok).toBeUndefined();
     expect(out.error).toContain('可能已经送达');
     expect(out.error).toContain('请勿重发');

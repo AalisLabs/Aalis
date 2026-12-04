@@ -192,10 +192,10 @@ async function run(caps: Caps): Promise<void> {
   const given = caps.paths.use;
   const app = await canonicalPath(given.app, process.platform);
   const userHome = await canonicalPath(homedir(), process.platform);
-  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根）、聊天窗口的文件夹
-  // 与存下来就生效的内容（self 根）
-  const [state, cache, tmp, workspace, places, self] = await Promise.all(
-    ['data:/', 'cache:/', 'tmp:/', 'workspace:/', 'places:/', 'self:/'].map(uri =>
+  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根）、聊天窗口的文件夹、存下来就生效的内容
+  // （self 根）与会话附件
+  const [state, cache, tmp, workspace, places, self, attachments] = await Promise.all(
+    ['data:/', 'cache:/', 'tmp:/', 'workspace:/', 'places:/', 'self:/', 'attachments:/'].map(uri =>
       caps.storage.use.resolveLocalPath(uri),
     ),
   );
@@ -208,6 +208,7 @@ async function run(caps: Caps): Promise<void> {
     workspace,
     places,
     self,
+    attachments,
   });
   const declared = protectedLists({
     paths,
@@ -238,6 +239,7 @@ async function run(caps: Caps): Promise<void> {
       paths.self,
       paths.workspace,
       paths.places,
+      paths.attachments,
     ];
     const real = await Promise.all(layout.map(dir => realOf(dir, lists.platform).catch(() => undefined)));
     return { userHome, dataRoots: [dataDir, ...real.filter(dir => dir !== undefined)], lists };

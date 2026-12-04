@@ -24,6 +24,7 @@ const LAYOUT: Record<string, string> = {
   logs: 'logs',
   self: 'self',
   workspace: 'workspace',
+  attachments: 'attachments',
 };
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };

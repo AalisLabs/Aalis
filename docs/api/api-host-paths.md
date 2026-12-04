@@ -28,7 +28,7 @@ interface HostPaths {
 
 除 `name`、`displayName` 与 `profile` 外全部是绝对路径。插件里要按应用分开的名字（如只按主机区分的 cookie）从 `name` 取。宿主在登记任何插件之前提供，运行中不会替换，所以插件可以在激活时取一次留用。
 
-数据目录下放插件数据的各处（状态、缓存、临时文件、默认工作区、聊天窗口的文件夹、存下来就会自己生效的内容）不在这份路径里：位置由提供存储的插件定（`@aalis/plugin-storage-local` 定在数据目录下的 `state`、`cache`、`tmp`、`workspace`、`places`、`self`），插件经存储服务按存储地址取用，要本机路径时用它的 `resolveLocalPath`。`logs` 是宿主自己用的目录（文件日志），存储插件另以只读的根 `logs:/` 把它给插件用。`secrets.yaml` 存配置里密钥字段的值（见 [运行态与配置文档](../core/config.md#密钥配置)），只由宿主读写；经 storage 读写 `secrets.yaml`、改写 `config` 都会被拒绝。
+数据目录下放插件数据的各处（状态、缓存、临时文件、默认工作区、聊天窗口的文件夹、存下来就会自己生效的内容、会话附件）不在这份路径里：位置由提供存储的插件定（`@aalis/plugin-storage-local` 定在数据目录下的 `state`、`cache`、`tmp`、`workspace`、`places`、`self`、`attachments`），插件经存储服务按存储地址取用，要本机路径时用它的 `resolveLocalPath`。`logs` 是宿主自己用的目录（文件日志），存储插件另以只读的根 `logs:/` 把它给插件用。`secrets.yaml` 存配置里密钥字段的值（见 [运行态与配置文档](../core/config.md#密钥配置)），只由宿主读写；经 storage 读写 `secrets.yaml`、改写 `config` 都会被拒绝。
 
 ## 使用
 
@@ -51,6 +51,6 @@ export default definePlugin({
 
 | 插件 | 用途 | 宿主不提供时 |
 |---|---|---|
-| `plugin-storage-local` | 各根（`state`、`tmp`、`cache`、`places`、`self`、`workspace`）定在数据目录下；`logs` 根取宿主的同名目录；拦住经存储访问 `secrets` 与改写 `config` | 停在 pending（required） |
+| `plugin-storage-local` | 各根（`state`、`tmp`、`cache`、`places`、`self`、`workspace`、`attachments`）定在数据目录下；`logs` 根取宿主的同名目录；拦住经存储访问 `secrets` 与改写 `config` | 停在 pending（required） |
 | `plugin-package-manager` | 往安装集里装卸插件（与插件加载器读同一份 `package.json`） | 停在 pending（required） |
 | `plugin-webui-server` | 市场、系统组件与前端发现读安装集（可选依赖） | 市场与系统组件接口回 503，发现不到前端，只剩 HTTP 接口 |

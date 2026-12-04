@@ -65,7 +65,7 @@ const uses = {
   reach,
   /** 会话的当前目录；取文件经它判会话里收到的文件归哪个会话、能不能取 */
   sessionManager,
-  /** 取文件的媒体判据认调用所在会话历史里系统记下的引用；缺席时历史为空 */
+  /** 取文件的附件判据认调用所在会话历史里系统记下的引用；缺席时历史为空 */
   memory: optional(memory),
   commands: optional(commands),
   storage: optional(storage),

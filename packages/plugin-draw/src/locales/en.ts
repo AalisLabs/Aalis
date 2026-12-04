@@ -38,7 +38,4 @@ export default defineLocale<Source>()({
     'When duration × frame rate exceeds it, the effective duration is derived from the frame count',
   animMaxOutputMBLabel: 'Max GIF size (MB)',
   animMaxOutputMBDescription: 'A generated GIF larger than this is an error; at most 9',
-  clearType: 'Image cache',
-  cleared: 'Cleared drawings ({count, plural, one {# file} other {# files}})',
-  clearFailed: 'Failed to clear drawings: {error}',
 });

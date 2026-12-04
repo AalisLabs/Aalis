@@ -5,18 +5,18 @@
 import type { ASRService } from '@aalis/api-asr';
 import type { Events } from '@aalis/api-events';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
-import {
-  type DescribeImageOptions,
-  type DescribeOptions,
-  type DescribeVideoOptions,
-  type MediaCapability,
-  type MediaProcessor,
-  type MediaProcessReport,
-  type MediaService,
-  type ProcessMessageOptions,
-  type TranscribeInput,
-  type TranscribeOptions,
-  writeSessionMedia,
+import type {
+  DescribeImageOptions,
+  DescribeOptions,
+  DescribeVideoOptions,
+  MediaCapability,
+  MediaProcessor,
+  MediaProcessReport,
+  MediaService,
+  ProcessMessageOptions,
+  SessionAttachmentsService,
+  TranscribeInput,
+  TranscribeOptions,
 } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
@@ -31,9 +31,6 @@ import {
   parseAttachmentRefs,
 } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaFormatName } from '@aalis/util-file-signature';
-
-/** 本插件在会话媒体目录里的子目录名（写入方）：上传的图片落在这里 */
-export const MEDIA_WRITER = 'media';
 
 import {
   lookupCachedDescription,
@@ -64,7 +61,6 @@ import {
   scanLLMProcessors,
 } from './llm-adapter.js';
 import { normalizeAttachments } from './normalize.js';
-import { getMediaRuntime } from './runtime.js';
 import { DEFAULT_MAX_BYTES } from './safe-fetch.js';
 import { t } from './texts.js';
 
@@ -134,7 +130,8 @@ function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /**
- * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史。三者都可缺席（各自路径降级）。
+ * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史；attachments 存内联交来的图（缺席时这些图
+ * 存不下，按落盘失败记）。四者都可缺席（各自路径降级）。
  * lifecycle 给本插件这次激活的中止信号：来消息即识别是本插件自己发起的处理，下载、ffprobe、ffmpeg 与模型调用接它；替调用方做的
  * （describe、transcribe、describeImage、describeVideo 等）把调用方的信号与它合起来（见 callSignal）。停用时这些都随之停下
  */
@@ -145,6 +142,7 @@ export interface MediaServiceCaps {
   memory: ServiceSelection<MemoryService>;
   lifecycle: ServiceSelection<LifecycleCap>;
   events: ServiceSelection<Events>;
+  attachments: ServiceSelection<SessionAttachmentsService>;
 }
 
 export interface MediaConfigResolved {
@@ -403,29 +401,25 @@ export class MediaServiceImpl implements MediaService {
   /**
    * 对入站附件图片进行落盘，返回写进附件引用的存储地址。
    *
-   * - `data:` URI（内联交来的 base64，入口没先存下的）→ 解码后写进本插件的子目录 `data:/images/{会话目录}/media/{hash}.{ext}`，
+   * - `data:` URI（内联交来的 base64，入口没先存下的）→ 解码后存成这个会话的附件（来历记这条消息的平台与发来的人），
    *   并登记「来源 → 落盘地址」描述缓存别名（见 cache.rememberDescriptionAlias）。
    * - `http(s)://` URL → 直接返回原 URL（analyze_image 可直接处理）。
    * - 已是存储地址（如适配器已落盘）→ 原样返回。
    * - 其它无法处理的格式 → 返回 null（描述仍写入，不含 ref）。
-   * - 落盘失败（磁盘满、没有写权限）→ 抛出，消息以「图片落盘失败」开头：无法识别时调用方整条按失败写，
+   * - 落盘失败（磁盘满、没有写权限、会话附件服务不在）→ 抛出，消息以「图片落盘失败」开头：无法识别时调用方整条按失败写，
    *   还能识别时照常识别、描述不带引用。
    */
-  private async cacheImageRef(att: MessageAttachment, sessionId: string): Promise<string | null> {
+  private async cacheImageRef(att: MessageAttachment, msg: IncomingMessage): Promise<string | null> {
     const data = att.data;
     if (typeof data !== 'string' || !data) return null;
     if (isWebUrl(data) || isStorageUri(data)) return data;
     // base64 data URI（入口没先存下、内联交来的图片）
-    const m = data.match(/^data:([^;]+);base64,(.*)$/);
+    const m = data.match(/^data:[^;]+;base64,(.*)$/);
     if (!m) return null;
-    const mimeType = m[1];
-    const rawExt = mimeType.split('/')[1] ?? 'bin';
-    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt === 'svg+xml' ? 'svg' : rawExt;
-    const buf = Buffer.from(m[2], 'base64');
-    const { storage } = getMediaRuntime();
+    const file = { kind: 'image' as const, bytes: Buffer.from(m[1], 'base64'), name: att.name };
     let ref: string;
     try {
-      ref = await writeSessionMedia(storage, { kind: 'image', sessionId, writer: MEDIA_WRITER }, buf, ext);
+      ref = await this.caps.attachments.use.write(msg.sessionId, file, { from: msg.platform, sender: msg.userId });
     } catch (err) {
       throw new Error(`图片落盘失败：${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
@@ -538,7 +532,7 @@ export class MediaServiceImpl implements MediaService {
     const landed: Array<string | undefined> = new Array(attachments.length).fill(undefined);
     const landImage = async (i: number): Promise<string | null> => {
       const att = attachments[i];
-      const ref = await this.cacheImageRef(att, msg.sessionId);
+      const ref = await this.cacheImageRef(att, msg);
       if (ref && ref !== att.data) landed[i] = ref;
       return ref && !contentRefs.has(ref) ? ref : null;
     };
@@ -799,7 +793,7 @@ export class MediaServiceImpl implements MediaService {
    *   网址先下载下来判，静图按读到的字节转成 data URL 交出。
    *
    * 直通必须过**形态规范化**：适配器给 attachment.data 的是落盘的存储地址
-   * （`data:/images/…`），而 provider 只认 data URI / http / file:// / 绝对路径，原样交出
+   * （`attachments:/…`），而 provider 只认 data URI / http / file:// / 绝对路径，原样交出
    * 会被当成 base64 送出去，触发 `illegal base64 data at input byte N`（实测 400、整轮
    * 回复失败）。已经是 data URI 的逐字节原样返回；网址没取到图片的字节、交不出合法形态的那一张丢弃并
    * warn——网址不交给 provider 去取，交不出的留着等于让整轮请求被 provider 拒收。规范化出的静图同样只交 PNG、JPEG、WebP

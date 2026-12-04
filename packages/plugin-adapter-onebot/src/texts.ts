@@ -1,5 +1,5 @@
 // 本插件自己的原文字典：显示名与配置项，平台通知、请求事件合成的入站与戳一戳、群文件上传转成的入站给人看的那句（写给模型的
-// 正文另带 [notice/…]、处理办法与工具用法），三个平台类型的显示名，/clear 的附件类型显示名、清理收发附件与转发原文的回执，
+// 正文另带 [notice/…]、处理办法与工具用法），三个平台类型的显示名，/clear 清理转发原文的回执，
 // 摘要模型在长度上限处停下时合并转发摘要末尾的标记，投递失败的原因（两用：时间线与历史按读者的语言，发附件的工具取原文
 // 给模型），与协议设成自动、探测没得出结果时「需要处理」里的提示
 import { defineTexts } from '@aalis/schema-i18n';
@@ -80,7 +80,7 @@ const SOURCE = {
     '递归获取被引用消息的最大层数。1 = 只读取直接引用；2 = 继续读取直接引用所引用的消息，依此类推。',
   cacheLabel: '附件本地缓存',
   cacheDescription:
-    "收发的图片、语音、视频与文件缓存到 data:/'{kind}'s/'{会话目录}'/onebot/，便于归档与工具复用；/clear 与删除会话时清理",
+    "收发的图片、语音、视频与文件存进这个会话的附件目录 attachments:/'{会话目录}'/，便于归档与工具复用；清理与保留期归会话附件管",
   cacheMaxBytesLabel: '单文件大小上限 (Byte)',
   cacheMaxBytesDescription: '超过此尺寸的附件不落盘，保留原 URL（典型场景：长视频）。默认 10 MiB。',
   badUrl: 'connections.url 必须是 ws 或 wss URL',
@@ -120,16 +120,6 @@ const SOURCE = {
   typeGroup: '群聊',
   typePrivate: '私聊',
   typeChannel: '频道',
-  mediaImage: '图片',
-  mediaVideo: '视频',
-  mediaAudio: '语音',
-  mediaFile: '文件',
-  clearTypeImage: '图片缓存',
-  clearTypeVideo: '视频缓存',
-  clearTypeAudio: '语音缓存',
-  clearTypeFile: '文件缓存',
-  mediaCleared: 'OneBot 收发的{kind}已清空（{count, number} 个）',
-  mediaFailed: 'OneBot 收发的{kind}清空失败：{error}',
   summaryCutOff: '{summary}（已在长度上限处截断）',
   forwardCleared: '合并转发原文已清空（{count, number} 条）',
   forwardFailed: '合并转发原文清空失败：{error}',

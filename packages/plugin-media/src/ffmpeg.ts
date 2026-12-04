@@ -231,7 +231,7 @@ export async function materializeAttachment(
     if (isWebUrl(data)) {
       return await materializeBytes(await safeFetchBuffer(data, { signal }));
     }
-    // storage URI（如 data:/images/...）→ 解析到本地路径。
+    // storage URI（如 attachments:/...）→ 解析到本地路径。
     if (isStorageUri(data)) {
       try {
         const local = await storage.resolveLocalPath?.(data, 'read');

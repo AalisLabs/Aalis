@@ -40,9 +40,13 @@ describe('readBodyCapped 流式限额', () => {
 
 // ── SILK 短路：QQ 语音原生格式 ffmpeg 无解码器，转码前就地跳过，不 spawn 子进程 ──
 
-import { cacheOneAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import type { AttachmentInput } from '../../packages/api-media/src/index.js';
+import { cacheOneAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 
-/** 落盘一个附件：经 storage 存进会话 onebot:t:group:1 里本适配器的目录（适配器给转发与发出的附件的存法） */
+/** 交给存法的各份：存法是替身，交回 `zz-stored:<种类>` */
+const stored: AttachmentInput[] = [];
+
+/** 落盘一个附件：name 是附件的原文件名 */
 const cache = (
   storage: unknown,
   proc: unknown,
@@ -51,6 +55,7 @@ const cache = (
   maxBytes: number,
   logger: { warn: (msg: string) => void },
   signal: AbortSignal,
+  name?: string,
 ) =>
   cacheOneAttachment(
     storage as never,
@@ -58,7 +63,11 @@ const cache = (
     noNetwork,
     kind,
     source,
-    storeInSession(storage as never, 'onebot:t:group:1'),
+    name,
+    async file => {
+      stored.push(file);
+      return `zz-stored:${file.kind}`;
+    },
     maxBytes,
     logger,
     signal,
@@ -92,10 +101,11 @@ describe('cacheOneAttachment SILK 短路', () => {
 // ── 转码的输入：ffmpeg 按内容探测格式，临时文件一律叫 in.bin ──
 
 describe('cacheOneAttachment 语音转码', () => {
-  it('交给 ffmpeg 的临时文件叫 in.bin，不按判定的格式起扩展名', async () => {
+  it('交给 ffmpeg 的临时文件叫 in.bin，不按判定的格式起扩展名；存下的是转出的 WAV，带着原文件名', async () => {
     const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), Buffer.alloc(16)]);
     const written: string[] = [];
     const inputs: string[] = [];
+    stored.length = 0;
     const out = await cache(
       {
         writeFile: async (uri: string) => void written.push(uri),
@@ -113,8 +123,10 @@ describe('cacheOneAttachment 语音转码', () => {
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
+      'voice.mp3',
     );
-    expect(out?.endsWith('.wav')).toBe(true);
+    expect(out).toBe('zz-stored:audio');
+    expect(stored).toEqual([{ kind: 'audio', bytes: Buffer.alloc(300), name: 'voice.mp3' }]);
     expect(written[0]).toBe('tmp:/t/in.bin');
     expect(inputs).toEqual(['/zz-tmp/t/in.bin']);
   });
@@ -186,34 +198,28 @@ describe('cacheOneAttachment 大小闸覆盖全部来源', () => {
   });
 });
 
-// ── 落盘扩展名取文件头判定的格式，认不出的落 .bin，不按附件种类猜 ──
+// ── 交给存法的是原样的字节、附件种类与原文件名：扩展名由会话附件按内容判出 ──
 
-describe('cacheOneAttachment 落盘扩展名', () => {
-  const be32 = (n: number) => [n >>> 24, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
-  const MOV = Buffer.from([...be32(20), ...Buffer.from('ftypqt  '), 0, 0, 0, 0, ...Buffer.from('qt  ')]);
-  const MKV = Buffer.from([
-    ...[0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01],
-    ...[0x42, 0x82, 0x88],
-    ...Buffer.from('matroska'),
-  ]);
+describe('cacheOneAttachment 交给存法的', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);
 
   it.each([
-    ['video', 'MOV', '.mov', MOV],
-    ['video', 'MKV', '.mkv', MKV],
-    ['image', '认不出的字节', '.bin', Buffer.from('placeholder bytes, not media')],
-  ] as const)('%s 附件装 %s：落盘地址以 %s 结尾', async (kind, _label, ext, data) => {
-    const written: string[] = [];
+    ['带原文件名', 'a.png'],
+    ['没有原文件名', undefined],
+  ])('%s：原样的字节、种类与名字，交回存法给的地址', async (_label, name) => {
+    stored.length = 0;
     const out = await cache(
-      { writeFile: async (uri: string) => void written.push(uri) } as never,
       {} as never,
-      kind,
-      `data:application/octet-stream;base64,${data.toString('base64')}`,
+      {} as never,
+      'image',
+      `data:application/octet-stream;base64,${PNG.toString('base64')}`,
       1024 * 1024,
       { warn: () => {} },
       new AbortController().signal,
+      name,
     );
-    expect(out?.endsWith(ext)).toBe(true);
-    expect(written).toEqual([out]);
+    expect(out).toBe('zz-stored:image');
+    expect(stored).toEqual([{ kind: 'image', bytes: PNG, name }]);
   });
 });
 

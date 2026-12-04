@@ -25,9 +25,9 @@ import {
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 取文件（file_take）：把会话里收到的文件（会话媒体）取进本机，写到给的路径（绝对，或相对当前目录），目标已存在时不覆盖。
-// 按一次本地写入判（判写进去的位置，读出来的那一头不算）。文件先过媒体判据：本会话树的照取；别的会话的在这一轮的取用范围内
-// 才取、按普通门槛（不算在范围内），不在的直接拒、不出卡；不在会话媒体目录下的谁都取不了。
+// 取文件（file_take）：把会话里收到的文件（会话附件）取进本机，写到给的路径（绝对，或相对当前目录），目标已存在时不覆盖。
+// 按一次本地写入判（判写进去的位置，读出来的那一头不算）。文件先过附件判据：本会话树的照取；别的会话的在这一轮的取用范围内
+// 才取、按普通门槛（不算在范围内），不在的直接拒、不出卡；不在会话附件目录下的谁都取不了。
 // 起真的触及、本地存储、会话管理与权限；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
 
@@ -55,8 +55,8 @@ afterEach(async () => {
 
 type Spec = Omit<RegisteredTool, 'pluginName'>;
 
-/** 会话收到的文件：写进它的会话媒体（写入方 zz-in），交回存储地址 */
-const received = (sessionId: string, name = 'r.pdf') => `data:/files/${sessionDirName(sessionId)}/zz-in/${name}`;
+/** 会话收到的文件：它的会话附件目录里的一份的存储地址 */
+const received = (sessionId: string, name = 'r.pdf') => `attachments:/${sessionDirName(sessionId)}/${name}`;
 
 /** 起系统工具（写入上限 64 字节）；建一个项目会话（主目录 proj）与另一个 WebUI 会话，群预置在会话表里 */
 async function start() {
@@ -188,7 +188,7 @@ describe('取文件', () => {
     expect(existsSync(join(project, 'o.pdf'))).toBe(false);
   });
 
-  it('不在会话媒体目录下的、不是存储地址的谁都取不了，不出卡；超过写入上限的不取', async () => {
+  it('不在会话附件目录下的、不是存储地址的谁都取不了，不出卡；超过写入上限的不取', async () => {
     const { project, session, store, cards, take } = await start();
     await store.writeFile('workspace:/zz.pdf', PDF);
     for (const ref of [

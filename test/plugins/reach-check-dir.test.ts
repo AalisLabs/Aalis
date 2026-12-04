@@ -233,6 +233,7 @@ describe('checkDir', () => {
     'self',
     'workspace',
     'places',
+    'attachments',
   ])('数据目录布局里的 %s 是指到数据目录外的链接时，那里的文件夹同样算数据目录里，装着那里的上级算包住受保护的：checkDir 与 addDir 都拒', async name => {
     const outside = dir(at('vol', `ext-${name}`));
     symlinkSync(outside, join(dirs.data, name));
@@ -271,13 +272,16 @@ describe('checkDir', () => {
     expect(await credential.allows('read', join(dirs.app, 'data', 'workspace', 'a.md'))).toBe(true);
   });
 
-  it('激活之后才把布局里的目录挪到外面、原处换成链接：新位置与装着它的上级同样拒', async () => {
-    dir(join(dirs.data, 'logs'));
+  it.each([
+    'logs',
+    'attachments',
+  ])('激活之后才把布局里的 %s 挪到外面、原处换成链接：新位置与装着它的上级同样拒', async name => {
+    dir(join(dirs.data, name));
     const { svc } = await start();
-    const moved = at('vol', 'moved-logs');
+    const moved = at('vol', `moved-${name}`);
     dir(at('vol'));
-    renameSync(join(dirs.data, 'logs'), moved);
-    symlinkSync(moved, join(dirs.data, 'logs'));
+    renameSync(join(dirs.data, name), moved);
+    symlinkSync(moved, join(dirs.data, name));
     expect(codeOf(await svc.checkDir(moved))).toBe('dirProtected');
     expect(codeOf(await svc.checkDir(at('vol')))).toBe('dirHoldsProtected');
   });

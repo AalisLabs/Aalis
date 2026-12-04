@@ -201,7 +201,7 @@ interface SessionInfo {
 
 范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样。同平台之内不分群与一对一窗口，也不分机器人账号。范围外的不是拒：谁能让她去取由各工具的门槛管。取用工具声明 `scoped`，把判定经工具调用上下文的 `approveFor` 交给权限守卫：要取的全部对这一轮的授权身份在范围内（api-authority 的 `withinScope`：有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛，否则按普通门槛，门槛不够的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。`recent_messages` 与 `memory_recall` 是按条过滤的搜索，同样声明 `scoped`：交空列表，按范围内门槛过守卫；查到的记录逐条判，对这一轮的授权身份在范围内的照给，范围外的只给够工具普通门槛的人。跨会话历史的被动注入与她回复里的媒体标记只取在取用范围内的，不看主人。
 
-消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只有同一会话 id 在范围内，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice`（目标群的会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`、plugin-memory-vector 的 `memory_recall`（命中按所在的会话判），以及 plugin-image-sender 与 plugin-media 取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `mediaScopeOf` 按媒体所在的会话目录反查会话，见 [media 服务](./media.md#媒体判据)）。向量记忆的被动召回与关系图不经这条规则，各有自己的范围（[安全模型](../concepts/security-model.md)）。
+消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只有同一会话 id 在范围内，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice`（目标群的会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`、plugin-memory-vector 的 `memory_recall`（命中按所在的会话判），以及 plugin-image-sender 与 plugin-media 取别的会话的附件（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `attachmentScopeOf` 按附件所在的会话目录反查会话，见 [media 服务](./media.md#附件判据)）。向量记忆的被动召回与关系图不经这条规则，各有自己的范围（[安全模型](../concepts/security-model.md)）。
 
 ## 3. 谁提供 / 谁消费
 
@@ -218,19 +218,19 @@ interface SessionInfo {
 | `plugin-chat-approval` | owner 的私聊与群窗口按会话记下的聊天窗口认（`roomAddressOf`、`oneToOneWith`）；推审批与提示时按窗口的地址 `openRoom` 找或建、等 `roomSettled` 落定再发，那里的会话删掉之后照样推到另建的会话，抛错的按没送达算；各处按地址的 `roomKey` 记（可选依赖，缺席时不接入） | `plugin-chat-approval/src/index.ts` |
 | `plugin-agent` | 按 `getSession` 判会话与它的根会话；`session:deleted` 时中止这个会话的回合并等它收尾；被按住的输入在等放开之前记下 `generationOf`、放开之后再比（§2.5） | `plugin-agent/src/index.ts` |
 | `plugin-subtask` | `createChildSession(parentId, { inputContext: task, metadata })` 派发子任务（metadata 里是会话设置的 `childMetadata`）；`agent:turn:after` 里 `completeSession()` 回报父会话；按 `status` 与 `lastTurn` 报子任务的状态，交回结果后闲置到期 `deleteSession()` | `plugin-subtask/src/index.ts` |
-| `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7） | `plugin-session-server/src/sessions.ts` |
+| `plugin-session-server` | 会话协议的会话列表与增删改：`listSessions`、`createSession`、`updateSession`、`deleteSession`，摘要的场所取 `placeOf`、`getPlace`（空记录不给，§2.5），分区按 `kind`（§2.2）；工作区的列出、登记与取消登记：`listWorkspaces`、`addWorkspace`、`removeWorkspace`（§2.7）；签发文件句柄时经 api-media 的 `attachmentInRange` 判会话附件（`getSession`、`listSessions` 与 `takeFrom`） | `plugin-session-server/src/sessions.ts` |
 | `plugin-memory-summary` | 选摘要模板读会话记录与 `roomClass`（可选依赖，缺席时用工作模板） | `plugin-memory-summary/src/index.ts` |
 | `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；必需依赖 | `plugin-file-reader/src/index.ts` |
 | `plugin-trigger-policy`、`plugin-trigger-laya`、`plugin-flow-control` | 按 `fromElsewhere` 认出从别的平台往房间里插话，直接放行 | 各自的 `src/index.ts` |
 | `plugin-tool-session`、`plugin-tool-onebot`、`plugin-memory-history` | 取别的会话的历史与消息前调 `takeFrom`（§2.8） | 各自的 `src/index.ts` |
-| `plugin-image-sender`、`plugin-media`、`plugin-tool-system` | 经 api-media 的 `mediaScopeOf` 取别的会话的媒体（`plugin-tool-system` 是取文件）：先调 `takeFrom`（§2.8），按目录名反查媒体所属的会话用 `getSession` 与 `listSessions` | `api-media/src/scope.ts` |
+| `plugin-image-sender`、`plugin-media`、`plugin-tool-system` | 经 api-media 的 `attachmentScopeOf` 取别的会话的附件（`plugin-tool-system` 是取文件）：先调 `takeFrom`（§2.8），按目录名反查附件所属的会话用 `getSession` 与 `listSessions` | `api-media/src/scope.ts` |
 | `plugin-i18n` | 读者按根会话取语言；诊断写场所的显示名（`getPlace`） | `plugin-i18n/src/index.ts` |
 
 ## 4. 写一个 provider（替换实现）
 
 绝大多数作者**不需要**重写本服务——它是单一参考实现，替换它意味着接管整套生命周期、场所与会话树。若确有需要（如换持久化后端或自定义会话模型），按下表实现。
 
-**最小必须**：接口里被实际消费的这几个方法务必正确——`createSession` / `getSession` / `listSessions` / `updateSession` / `ensureSession` / `deleteSession` / `recordInbound` / `findRoom` / `openRoom` / `roomSettled` / `generationOf` / `isRetired` / `canTake` / `createChildSession` / `completeSession` / `placeOf`。`canTake` 是必填成员：读历史的工具、跨会话历史、按 id 取消息与取别的会话的媒体都只调它（经 `takeFrom`），实现得比 §2.8 宽，这些取用就跟着放宽。其余（场所与工作区、`updateSessionTitle` / ...）主要服务于会话服务与会话设置，可保守实现。`SessionInfo.kind` 是必填字段，建档时按 `sessionKind` 填上。
+**最小必须**：接口里被实际消费的这几个方法务必正确——`createSession` / `getSession` / `listSessions` / `updateSession` / `ensureSession` / `deleteSession` / `recordInbound` / `findRoom` / `openRoom` / `roomSettled` / `generationOf` / `isRetired` / `canTake` / `createChildSession` / `completeSession` / `placeOf`。`canTake` 是必填成员：读历史的工具、跨会话历史、按 id 取消息与取别的会话的附件都只调它（经 `takeFrom`），实现得比 §2.8 宽，这些取用就跟着放宽。其余（场所与工作区、`updateSessionTitle` / ...）主要服务于会话服务与会话设置，可保守实现。`SessionInfo.kind` 是必填字段，建档时按 `sessionKind` 填上。替换实现还要另行提供会话附件服务（api-media 的 `session-attachments`，见 [media 服务的「会话附件」](./media.md#会话附件)）：平台适配器与会话服务把它声明成必需，参考实现由同一个插件提供。
 
 **必须复刻的语义**：
 

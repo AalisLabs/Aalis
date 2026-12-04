@@ -29,6 +29,7 @@ export const storageDirsIn = (data: string) => ({
   workspace: join(data, 'workspace'),
   places: join(data, 'places'),
   self: join(data, 'self'),
+  attachments: join(data, 'attachments'),
 });
 
 /** 触及用到的布局：runtime 按数据目录与安装集给的，加上存储定的几处 */

@@ -30,8 +30,6 @@
   "dependencies": {
     "@aalis/schema-config": "workspace:>=0.16.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
-    "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-media": "workspace:>=0.13.0 <1.0.0",
     "@aalis/api-process": "workspace:>=0.10.0 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.9.0 <1.0.0",
@@ -40,7 +38,6 @@
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
-    "@aalis/api-memory": "workspace:*",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   },
@@ -53,8 +50,7 @@
         "tools",
         "storage",
         "process",
-        "hooks",
-        "contributions"
+        "session-attachments"
       ],
       "required": [
         "config",

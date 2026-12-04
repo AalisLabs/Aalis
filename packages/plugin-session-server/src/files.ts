@@ -5,14 +5,18 @@
 // 用签名而不用服务端的表：同一会话同一文件每次算出同一个句柄，历史翻多少遍都不必记下什么，内存不随之增长。
 // 密钥每次启动随机生成、只在内存里，重启之后旧句柄一律失效：重启也换了 epoch，客户端本来就要重新订阅，拿到新句柄；
 // 换来的是不必把密钥落盘。
-// 插件状态、插件私有数据与日志的根里的文件不签发（api-storage 的 canIssueFileHandle，页面单元格的句柄同用这一条）。
+// 插件状态、插件私有数据与日志的根里的文件不签发（api-storage 的 canIssueFileHandle，页面单元格的句柄同用这一条）。会话附件
+// 另按会话判：本会话树的签发，别的会话的在取用范围内才签发（api-media 的 attachmentInRange；签发是同步的，不读历史）。
 // ════════════════════════════════════════════════════════════
 
 // biome-ignore lint/style/noRestrictedImports: 条目在拼出的同一拍里带上句柄，推送按 seq 排序、历史按页同步归并，签名与核验都要同步；Web Crypto 的 HMAC 只有异步接口
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { ATTACHMENTS_ROOT, attachmentInRange } from '@aalis/api-media';
+import type { SessionManagerService } from '@aalis/api-session-manager';
 import { canIssueFileHandle } from '@aalis/api-storage';
+import type { ServiceSelection } from '@aalis/core';
 
-export function createFileHandles() {
+export function createFileHandles(sessionManager: ServiceSelection<SessionManagerService>) {
   const key = crypto.getRandomValues(new Uint8Array(32));
   const signature = (sessionId: string, payload: string) =>
     createHmac('sha256', key)
@@ -20,9 +24,11 @@ export function createFileHandles() {
       .digest();
 
   return {
-    /** 给这个会话里的一个文件签发句柄；不是存储地址、根不认识或在不签发的根里时回 undefined */
+    /** 给这个会话里的一个文件签发句柄；不是存储地址、根不认识、在不签发的根里或是这个会话取不到的会话附件时回 undefined */
     sign(sessionId: string, uri: string, name: string): string | undefined {
       if (!canIssueFileHandle(uri)) return undefined;
+      if (uri.startsWith(`${ATTACHMENTS_ROOT}:/`) && !attachmentInRange(uri, sessionId, sessionManager))
+        return undefined;
       const payload = Buffer.from(JSON.stringify([uri, name])).toString('base64url');
       return `${payload}.${signature(sessionId, payload).toString('base64url')}`;
     },

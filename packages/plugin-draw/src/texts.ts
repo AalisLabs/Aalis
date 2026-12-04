@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项，/clear 的类型显示名与清理绘图产物的回执
+// 本插件自己的原文字典：显示名（同为工具分组名）与分组概述、配置项
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -36,9 +36,6 @@ const SOURCE = {
   animMaxFramesDescription: '时长×帧率超出时按帧数反推有效时长',
   animMaxOutputMBLabel: 'GIF 体积上限 (MB)',
   animMaxOutputMBDescription: '生成的 GIF 超过这个大小即报错，最大 9',
-  clearType: '图片缓存',
-  cleared: '绘图产物已清空（{count, number} 个）',
-  clearFailed: '绘图产物清空失败：{error}',
 } as const;
 export type Source = typeof SOURCE;
 

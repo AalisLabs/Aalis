@@ -3,8 +3,8 @@
 //
 // LLM 写标记（SVG 或 HTML+内联 CSS），本插件经离线渲染（@aalis/util-chromium 的 OfflineRenderer：
 // 禁脚本、零网络、每次渲染全新上下文，见该包头注释；带不带 Chromium 沙箱看配置 sandbox）渲染成 PNG，或把声明式动画
-// （CSS/SMIL）逐帧截图合成 GIF（draw_animation），落盘到本插件在会话媒体目录里的子目录
-// data:/images/<会话目录>/draw/（@aalis/api-media 的目录约定，/clear 与删会话时由本插件清理）后由 send_attachment 投递进聊天。
+// （CSS/SMIL）逐帧截图合成 GIF（draw_animation），存成调用所在会话的附件（@aalis/api-media 的 sessionAttachments，清理归
+// 会话附件）后由 send_attachment 投递进聊天。
 // 标记是不可信输入；渲染请求里只有外壳文档一个资源（见 plan.renderRequest）。
 //
 // 格式分工（工具描述同步教给模型）：
@@ -13,16 +13,12 @@
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import { contributions } from '@aalis/api-contributions';
-import { hooks } from '@aalis/api-hooks';
-import { clearSessionMedia, writeSessionMedia } from '@aalis/api-media';
-import type {} from '@aalis/api-memory'; // declaration merging：memory:clear 钩子与 memory:clear-type 贡献点类型
+import { sessionAttachments } from '@aalis/api-media';
 import { processService } from '@aalis/api-process';
 import { storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
-import { textOf } from '@aalis/schema-i18n';
 import { ChromiumLaunchError, OfflineRenderer, RenderUnavailableError } from '@aalis/util-chromium';
 import { framesToGif } from './gif.js';
 import { type DrawCaps, renderRequest, resolveCanvas } from './plan.js';
@@ -158,18 +154,17 @@ function cssSize(png: Uint8Array, scale: number): { width: number; height: numbe
   return { width: Math.round(view.getUint32(16) / scale), height: Math.round(view.getUint32(20) / scale) };
 }
 
-/** 本插件在会话媒体目录里的子目录名（写入方） */
-const MEDIA_WRITER = 'draw';
+/** 插件名：也是产物在会话附件元信息里记的来历 */
+const NAME = '@aalis/plugin-draw';
 
-// 五项服务都是 optional：缺 tools、hooks、contributions 时登记排队，缺 storage/process 时落盘与编码在调用点报错、
-// 清理不出回执，插件本身照常激活（离线渲染不依赖它们启动）。
+// 四项服务都是 optional：缺 tools 时登记排队，缺 storage、process 或会话附件时编码与落盘在调用点报错，插件本身照常激活
+// （离线渲染不依赖它们启动）。
 const uses = {
   tools: optional(tools),
   storage: optional(storage),
   processService: optional(processService),
-  hooks: optional(hooks),
-  /** 登记 /clear 的 image 类型 */
-  contributions: optional(contributions),
+  /** 产物存成调用所在会话的附件 */
+  attachments: optional(sessionAttachments),
   logger,
   lifecycle,
   config,
@@ -177,7 +172,7 @@ const uses = {
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
-  name: '@aalis/plugin-draw',
+  name: NAME,
   displayName: t('displayName'),
   subsystem: 'tools',
   configSchema,
@@ -191,6 +186,9 @@ function registerDraw(caps: Caps): void {
   const storage = caps.storage.use;
   const proc = caps.processService.use;
   const { tools } = caps;
+  /** 把一份产物存成这个会话的附件，交回存储地址 */
+  const land = (sessionId: string, bytes: Uint8Array, name: string) =>
+    caps.attachments.use.write(sessionId, { kind: 'image', bytes, name }, { from: NAME });
 
   const renderer = new OfflineRenderer({
     sandbox: cfg.sandbox,
@@ -210,23 +208,6 @@ function registerDraw(caps: Caps): void {
       ? `${message}。若是沙箱不可用（如 Linux 上以 root 运行、容器里），可在绘图的配置里关掉「Chromium 沙箱」（sandbox）`
       : message;
   };
-
-  // 参与 memory:clear（/clear 与删除会话）：所选类型含 image 时清本插件在会话媒体目录里的子目录，会话级清这个会话的、
-  // 全局清各会话的；存储不在时不清、不出回执。登记 image 类型，/clear -t 才选得中（别的写入方也登记它，帮助里只列一次）
-  caps.contributions.use.contribute('memory:clear-type', { id: 'image', label: t('clearType') });
-  caps.hooks.use.middleware('memory:clear', async (data, next) => {
-    const sessionId = data.scope === 'all' ? undefined : data.sessionId;
-    if (caps.storage.present && (data.scope === 'all' || sessionId) && (!data.types || data.types.includes('image'))) {
-      const line = { source: 'draw', type: 'image' };
-      try {
-        const count = await clearSessionMedia(caps.storage.use, 'image', MEDIA_WRITER, sessionId);
-        data.results.push({ ...line, success: true, message: t('cleared', { count }) });
-      } catch (err) {
-        data.results.push({ ...line, success: false, message: t('clearFailed', { error: textOf(err) }) });
-      }
-    }
-    await next();
-  });
 
   tools.use.registerGroup({
     name: 'draw',
@@ -267,7 +248,6 @@ function registerDraw(caps: Caps): void {
     },
     handler: async (args, callCtx) => {
       try {
-        const place = { kind: 'image' as const, sessionId: callCtx.sessionId, writer: MEDIA_WRITER };
         const source = String(args.source ?? '');
         if (!source.trim()) return JSON.stringify({ error: 'source 为空' });
         if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
@@ -282,7 +262,7 @@ function registerDraw(caps: Caps): void {
         );
         const { width, height } = cssSize(png, cfg.scale);
 
-        const uri = await writeSessionMedia(storage, place, png, 'png', 'draw-');
+        const uri = await land(callCtx.sessionId, png, 'draw');
         logger.info(`draw_image 渲染完成 mode=${plan.mode} ${width}x${height}@${cfg.scale}x → ${uri}`);
         return JSON.stringify({
           ref: uri,
@@ -331,7 +311,6 @@ function registerDraw(caps: Caps): void {
     },
     handler: async (args, callCtx) => {
       try {
-        const place = { kind: 'image' as const, sessionId: callCtx.sessionId, writer: MEDIA_WRITER };
         const source = String(args.source ?? '');
         if (!source.trim()) return JSON.stringify({ error: 'source 为空' });
         if (Buffer.byteLength(source) > cfg.maxSourceBytes) {
@@ -362,14 +341,13 @@ function registerDraw(caps: Caps): void {
           });
         }
 
-        const uri = await writeSessionMedia(storage, place, gif, 'gif', 'draw-');
+        const uri = await land(callCtx.sessionId, gif, 'draw');
         // 检查帧：首帧+中帧落盘，供 agent 在没把握时**可选**用 analyze_image 核对——
         // 不是默认路径。本地视觉推理慢（33b 单张可达数分钟），默认自检会把 2 秒的动图
         // 拖成几分钟、还挤占入站识别的产能（实测已踩），故降级为提示、由模型按需取用。
-        // 与动图一样经 writeSessionMedia 写：与收这个会话目录的空目录互斥
         const checkFrames: string[] = [];
         for (const idx of [0, Math.floor(frames.length / 2)])
-          checkFrames.push(await writeSessionMedia(storage, place, frames[idx], 'png', 'draw-'));
+          checkFrames.push(await land(callCtx.sessionId, frames[idx], 'draw-frame'));
         logger.info(
           `draw_animation 渲染完成 mode=${plan.mode} ${width}x${height} ${frames.length}帧@${fps}fps ` +
             `${(gif.byteLength / 1024).toFixed(0)}KB anims=${r.animationCount} → ${uri}`,

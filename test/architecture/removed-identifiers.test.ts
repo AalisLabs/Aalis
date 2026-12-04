@@ -543,6 +543,17 @@ const REMOVED: Array<[string, string]> = [
   ['SandboxGrants', '沙箱策略按原因分开放的提权：改为交这条命令批过的目标（sandboxPolicyOf 的 approved）'],
   ['readAllowWithin', '沙箱策略拒读之后按目录放回：改为路径规则 readAllow'],
   ['landingPaths', '沙箱策略按落点批准的路径：改为批过的目标里的确切路径（writeAllow）'],
+  ['会话媒体', '按种类、会话与写入方分层的会话媒体目录：改为一个会话一个目录的会话附件（attachments 根）'],
+  ['MEDIA_KIND_DIRS', '会话媒体按种类分的目录：会话附件只有一层会话目录'],
+  ['sessionMediaUri', '写入方在会话媒体里的目录：会话附件的目录是 sessionAttachmentsUri'],
+  ['writeSessionMedia', '写进会话媒体的函数：写入方经会话附件服务的 write 写'],
+  ['clearSessionMedia', '写入方各清自己的会话媒体：清理归会话附件服务'],
+  ['inboundMedia', '收到的消息的附件的记账：改为会话附件服务的 receive'],
+  ['MEDIA_WRITER', '各写入方在会话媒体里的子目录名：会话附件不按写入方分'],
+  ['mediaScopeOf', '媒体判据的第一方入口，改名 attachmentScopeOf'],
+  ['mediaInScope', '媒体判据，改名 attachmentInScope'],
+  ['historyMediaRefs', '历史里系统记下的引用，改名 historyAttachmentRefs'],
+  ['tmp:/browser', '浏览器截图的临时目录：截图写进会话附件'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

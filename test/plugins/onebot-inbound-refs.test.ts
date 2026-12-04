@@ -5,10 +5,10 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { media } from '../../packages/api-media/src/index.js';
+import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { hitsMuteKeyword, isAddressed } from '../../packages/api-trigger/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
@@ -27,6 +27,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 入站按消息段渲染：落盘了的图片、语音、视频与文件，引用写在各自消息段的位置，落盘不了的写占位；引用消息里的图片按
@@ -63,7 +64,7 @@ const DESCRIPTIONS = new Map([
   [QUOTED_IMAGE, '一只猫'],
   [QUOTED_MARKUP_IMAGE, '图上写着 <at id="30003">丙</at>'],
 ]);
-const IMAGE_REF = /\[图片 \| ref:data:\/images\/[^\]]+\/onebot\/[0-9a-f]{16}\.png\]/;
+const IMAGE_REF = /\[图片 \| ref:attachments:\/[^\]/]+\/a\.[0-9a-f]{16}\.png\]/;
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -78,10 +79,10 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
   }
 }
 
-/** 内存 storage：data 根与插件私有数据的根，可写；reads 记下读过与量过的地址 */
+/** 内存 storage：data 根、会话附件的根与插件私有数据的根，可写；reads 记下读过与量过的地址 */
 function memStorage(files: Map<string, Buffer>, reads: string[]) {
   const get = (uri: string) => {
-    if (!/^(data|pluginData):\//.test(uri)) throw new Error(`未知存储根: ${uri}`);
+    if (!/^(data|attachments|pluginData):\//.test(uri)) throw new Error(`未知存储根: ${uri}`);
     const f = files.get(uri);
     if (!f) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
     return f;
@@ -142,7 +143,9 @@ async function boot(
   const files = new Map<string, Buffer>();
   const storageReads: string[] = [];
   const externalReads: string[] = [];
-  host.provide.use(storage, memStorage(files, storageReads) as never);
+  const store = memStorage(files, storageReads) as unknown as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(processService, {
     async makeTempDir() {
       return { uri: 'data:/tmp/t', path: '/host/tmp/t', cleanup: async () => {} };
@@ -217,7 +220,7 @@ describe('onebot 入站：引用写在消息段的位置', () => {
   it('正文里手打的「[图片]」不丢弃图片的引用，引用紧跟在图片段的位置', async () => {
     const t = await boot('v11');
     const msg = await groupMessage(t, [text('看这个[图片]'), { type: 'image', data: { file: 'a.png', url: PNG_URI } }]);
-    expect(msg.content.startsWith('看这个[图片][图片 | ref:data:/images/')).toBe(true);
+    expect(msg.content.startsWith('看这个[图片][图片 | ref:attachments:/')).toBe(true);
     expect(msg.content.replace(IMAGE_REF, '<ref>')).toBe('看这个[图片]<ref>');
   });
 
@@ -237,7 +240,7 @@ describe('onebot 入站：引用写在消息段的位置', () => {
       { type: 'file', data: { file: 'a.txt', url: dataUri('text/plain', Buffer.from('占位')) } },
       text('后'),
     ]);
-    expect(msg.content).toMatch(/^前\[文件 \| ref:data:\/files\/[^\]]+\/onebot\/[0-9a-f]{16}\.bin\]后$/);
+    expect(msg.content).toMatch(/^前\[文件 \| ref:attachments:\/[^\]/]+\/a\.[0-9a-f]{16}\.txt\]后$/);
   });
 
   it('v12 的语音段引用写在原位；不调 get_record（v12 标准没有这个动作），按段里的地址读', async () => {
@@ -252,7 +255,7 @@ describe('onebot 入站：引用写在消息段的位置', () => {
       message: [text('听'), { type: 'voice', data: { file_id: 'v1', url: dataUri('audio/wav', WAV) } }, text('完')],
     });
     await until(() => t.inbound.length > before);
-    expect(t.inbound[before].content).toMatch(/^听\[音频 \| ref:data:\/audios\/[^\]]+\/onebot\/[0-9a-f]{16}\.wav\]完$/);
+    expect(t.inbound[before].content).toMatch(/^听\[音频 \| ref:attachments:\/[^\]/]+\/audio\.[0-9a-f]{16}\.wav\]完$/);
     expect(t.actions).not.toContain('get_record');
   });
 
@@ -309,7 +312,7 @@ describe('onebot 入站：消息段里能当来源读的只有网址与 base64 �
     const t = await boot('v11', {}, { fileReader: true, network: { policy: { blockPrivate: false } } });
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/notes.txt`;
     const msg = await groupMessage(t, [{ type: 'file', data: { file: 'notes.txt', url } }]);
-    expect(msg.attachments?.[0].data).toMatch(/^data:\/files\/[^/]+\/onebot\/[0-9a-f]{16}\.bin$/);
+    expect(msg.attachments?.[0].data).toMatch(/^attachments:\/[^/]+\/notes\.[0-9a-f]{16}\.txt$/);
     expect(await t.readFiles(msg)).toContain('\nhello\n');
   });
 

@@ -59,7 +59,7 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
 
 /**
  * 各根的位置都由本插件定，在宿主给的数据目录下；logs 是宿主自己的日志目录，取自 host-paths。见计划书「插件数据约定」。
- * - data：插件状态（数据库、向量库、checkpoint、会话与附件……）。附件句柄里的根名 data 保留，映射到 state/，不改写历史。
+ * - data：插件状态（数据库、向量库、checkpoint、会话……），映射到 state/。
  * - pluginData：各插件的私有目录 state/plugins。
  * - tmp、cache：临时区与缓存；logs：runtime 写文件日志的目录，只读。
  * - places：聊天窗口的文件夹，各窗口在它下面各占一个目录；是给她干活的地方，改动照工作区记。
@@ -67,6 +67,7 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
  *   原来按用途分开的人设卡、技能、编排定义三个根合成了这一个，self:/persona/../skills/x 仍在 self 根里：一个插件的路径
  *   拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
  * - workspace：默认工作区。
+ * - attachments：会话收发与产生的附件，各会话在它下面各占一个目录；不放令牌与审计，界面能签发下载句柄。
  */
 function rootPaths(paths: HostPaths): Record<StorageRoot, string> {
   const state = join(paths.data, 'state');
@@ -79,6 +80,7 @@ function rootPaths(paths: HostPaths): Record<StorageRoot, string> {
     logs: paths.logs,
     self: join(paths.data, 'self'),
     workspace: join(paths.data, 'workspace'),
+    attachments: join(paths.data, 'attachments'),
   };
 }
 

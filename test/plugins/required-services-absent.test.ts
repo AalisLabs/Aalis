@@ -2,8 +2,10 @@
 // 服务回来再起
 import { afterEach, describe, expect, it } from 'vitest';
 import { embedding } from '../../packages/api-embedding/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
+import { storage } from '../../packages/api-storage/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, definePlugin, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
@@ -23,6 +25,7 @@ import { provideAgent } from '../fixtures/agent.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -32,12 +35,13 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 只提供会话管理（空的会话表）的插件 */
+/** 只提供会话管理（空的会话表）与会话附件的插件：两者由同一个插件提供 */
 const sessionTable = definePlugin({
   name: '@test/session-table',
-  uses: { provide },
-  apply: ({ provide }) => {
+  uses: { provide, storage },
+  apply: ({ provide, storage }) => {
     provide.use(sessionManager, sessionTableManager([]));
+    provide.use(sessionAttachments, sessionAttachmentsOver(storage.use));
   },
 });
 

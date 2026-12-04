@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CheckResult, type CheckSpec, doctor } from '../../packages/api-doctor/src/index.js';
-import { MEDIA_KIND_DIRS, sessionDirName } from '../../packages/api-media/src/index.js';
+import { sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -89,8 +89,7 @@ async function setup(language: string) {
 }
 
 /** 这个房间里带会话语境的一条图片描述（以存储地址为键） */
-const describeInRoom = (file: string) =>
-  rememberDescription(`${MEDIA_KIND_DIRS.image}/${sessionDirName(ROOM)}/zz/${file}`, '<描述>', false);
+const describeInRoom = (file: string) => rememberDescription(`${sessionAttachmentsUri(ROOM)}/${file}`, '<描述>', false);
 
 const CASES = {
   en: {
@@ -99,10 +98,10 @@ const CASES = {
       'Add a model that can see images in the model services, then choose it under “Image recognition → Recognition model” in “Multimodal media recognition” (left empty, one is chosen automatically)',
     ],
     clear: (count: number) =>
-      'Cleared uploaded images (0 files)\nFailed to clear the image description cache: ' +
+      'Failed to clear the image description cache: ' +
       `${count === 1 ? '1 entry was' : `${count} entries were`} deleted from memory, but this run could not read the ` +
       `description snapshot, so the snapshot on disk was not rewritten and ${count === 1 ? 'it' : 'they'} will come ` +
-      'back after a restart',
+      'back after a restart\nCleared images from session attachments (0 files)',
   },
   'zh-CN': {
     vision: [
@@ -110,7 +109,7 @@ const CASES = {
       '在模型服务里加一个能看图的模型，再到「多模态媒体识别」的「图像识别 → 识别模型」里选它（留空则自动选用）',
     ],
     clear: (count: number) =>
-      `上传的图片已清空（0 个）\n图片描述缓存清空失败：内存中已删除 ${count} 条，但本次运行未能读取描述快照，磁盘上的快照未改写，重启后会恢复`,
+      `图片描述缓存清空失败：内存中已删除 ${count} 条，但本次运行未能读取描述快照，磁盘上的快照未改写，重启后会恢复\n会话附件里的图片已清空（0 个）`,
   },
 };
 

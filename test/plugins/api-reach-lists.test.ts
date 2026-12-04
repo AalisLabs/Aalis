@@ -109,7 +109,10 @@ describe('按真实路径补上链接出去的根', () => {
 
   it('数据目录布局里的目录自己链接到别处：按真实路径同样在宿主控制面与拒读清单里（各按它原本在不在）', () => {
     const real: Record<string, string> = Object.fromEntries(
-      (['state', 'cache', 'run', 'logs', 'tmp'] as const).map(name => [PATHS[name], `/elsewhere/${name}`]),
+      (['state', 'cache', 'run', 'logs', 'tmp', 'attachments'] as const).map(name => [
+        PATHS[name],
+        `/elsewhere/${name}`,
+      ]),
     );
     const lists = withRealRoots(LISTS, path => real[path]);
     expectHits(
@@ -120,6 +123,7 @@ describe('按真实路径补上链接出去的根', () => {
         ['/elsewhere/run/aalis.sock', true],
         ['/elsewhere/logs/latest.log', true],
         ['/elsewhere/tmp/sessions/7331/x', false],
+        ['/elsewhere/attachments/x/a.0123456789abcdef.png', true],
       ],
       lists,
     );
@@ -131,6 +135,7 @@ describe('按真实路径补上链接出去的根', () => {
         ['/elsewhere/run/aalis.sock', true],
         ['/elsewhere/logs/latest.log', false],
         ['/elsewhere/tmp/sessions/7331/x', true],
+        ['/elsewhere/attachments/x/a.0123456789abcdef.png', true],
       ],
       lists,
     );

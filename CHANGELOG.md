@@ -259,6 +259,23 @@
 - @aalis/api-gateway：加 `inOrder`（同一个键的各件按调用的先后交付，准备同时做；原先在 plugin-adapter-onebot 里），收到入站的一方据此让同一个会话里收到的按先后交给网关。
 - @aalis/plugin-adapter-onebot：收到的消息的附件经 `inboundMedia` 存（连同这条消息的合并转发与引用里识别时落盘的媒体），清消息历史时还在路上的（还在触发判定里、等在 agent 入口的）不删，原先一并删掉、清完照常处理时读不到；几个实例共用一份登记，按宿主身份记，新声明必需服务 `services`。删会话时删除之前那一代还在路上的照常删，删除开始之后收到的不删；收到之后、交出之前会话删过的（取被引用的消息、群信息等期间）不交出，原先照常交出，网关当成删除之后的新一代派发，附件却已删掉。新声明可选依赖 `session-manager`（取会话的代号）。
 
+### 会话附件：一个会话一个目录，界面上能下载
+
+会话里收发与产生的附件原先按种类与写入方分在 `data:/<种类目录>/<会话目录>/<写入方>/` 下，文件名只有内容哈希，各写入方各自清理；`data` 根不签发下载句柄，界面上只看得到名字。现在存储加一个根 `attachments`，每个会话一个目录 `attachments:/<会话目录>/`，写入方都经会话附件服务（api-media 的 `sessionAttachments`，由 @aalis/plugin-session-manager 提供）写：文件名是「原文件名.内容哈希.扩展名」（内容哈希是 SHA-256 的前 16 位），旁边一份同名加 `.json` 的元信息（原文件名、大小、种类、格式、从哪来、谁发的、收到的时间），目录里另有一份说明 `README.txt`（哪个会话、平台、场所）。清理、保留期与说明都归这个服务。本节取代上一节与此前各节里的会话媒体目录、`writeSessionMedia`、`inboundMedia`、`clearSessionMedia` 与媒体判据的名字。旧地址（`data:/<种类目录>/…`）不再算会话附件：取文件、发附件、看图都不认，界面不签发。
+
+- @aalis/api-storage：存储根表加 `attachments`（会话附件），这个根里的文件能签发界面下载句柄（`canIssueFileHandle`）。
+- @aalis/plugin-storage-local：`attachments` 根定在数据目录下的 `attachments/`。
+- @aalis/api-media（破坏性）：删 `MEDIA_KIND_DIRS`、`sessionMediaUri`、`MediaPlace`、`writeSessionMedia`、`inboundMedia`（连同 `InboundMedia`）与 `clearSessionMedia`。加会话附件的契约：服务描述符 `sessionAttachments`（`write` 写一份交回地址，同一会话里名字与内容都相同的是同一份；`receive` 收一条消息的附件，交回的 `AttachmentReceipt` 有 `store`、`handOver`、`dropped`，与原先 `inboundMedia` 的在路上与按会话代号放掉同一套规则；`list`、`get`、`remove`）、`SessionAttachmentMeta` 等类型，与 `ATTACHMENTS_ROOT`、`sessionAttachmentsUri`、`isAttachmentName`、`contentHashOf`。媒体判据改名附件判据，只认 `attachments` 根里会话目录下的：`mediaRef`、`historyMediaRefs`、`mediaInScope`、`mediaScopeOf`、`MediaScopeCall`、`MediaScopeDeps` 改名 `attachmentRef`、`historyAttachmentRefs`、`attachmentInScope`、`attachmentScopeOf`、`AttachmentScopeCall`、`AttachmentScopeDeps`。加 `attachmentInRange`：同步判一个会话能不能取一份附件（本会话树的，与取用范围内别的会话的），不读历史，给签发下载句柄用。
+- @aalis/plugin-session-manager：提供 `session-attachments`。新可选依赖 `storage`（不在时写附件抛错，清理、保留期与说明什么都不做）与 `contributions`。登记 `image`、`audio`、`video`、`file` 四种清理类型，`/clear` 与删会话按元信息里记的种类清，还在路上的不删。同一个会话目录上的写、删、清与写说明一个接一个做。说明在目录建出、会话建档、会话或场所改名时改写。新配置 `attachments.retentionDays`（缺省 30）与 `attachments.maxTotalMB`（缺省 2048）：激活时与之后每小时清一次，收到超过天数的删掉，总量超过上限时从最早收到的删起，还在路上的不删。
+- @aalis/plugin-adapter-onebot（破坏性）：收发的附件存成会话附件（元信息记 `onebot` 与发来的账号，收到的带原文件名）；发的已是本会话的会话附件时直接用它发、不再存一份，语音只有元信息记着 WAV 的才这样，新声明必需服务 `session-attachments`，去掉 `services`；不再登记清理类型、不再自己清附件。
+- @aalis/plugin-session-server（破坏性）：客户端发来的附件存成会话附件（带客户端给的文件名），新声明必需服务 `session-attachments`，去掉 `services` 与可选依赖 `contributions`；不再登记清理类型、不再自己清附件。签发文件句柄时会话附件另按会话判：本会话树的签发，别的会话的在取用范围内才签发，不读历史。
+- @aalis/plugin-media：内联交来的图存成会话附件（元信息记这条消息的平台与发来的人），新可选依赖 `session-attachments`，不在时这些图存不下。`/clear` 不再清它上传的图（归会话附件），只清描述缓存。无上下文的描述取会话附件文件名里的内容哈希做键（`contentHashOf`），别名按落盘地址的扩展名归 image 或 video。
+- @aalis/plugin-draw：图片与动图（连同检查帧）存成调用所在会话的附件，文件名是 `draw.<内容哈希>.png` 等（检查帧 `draw-frame.…`），新可选依赖 `session-attachments`，去掉可选依赖 `hooks` 与 `contributions`；不再登记清理类型。
+- @aalis/plugin-image-sender：`send_attachment` 的 `path` 拷成调用所在会话的附件、回复里本机路径的标记拷成目标会话的附件（都带原文件名），新可选依赖 `session-attachments`，不在时本机文件发不出；去掉可选依赖 `contributions`，不再登记清理类型、不再自己清拷贝。
+- @aalis/plugin-tool-browser（破坏性）：截图存成调用所在会话的附件，原先在 `tmp:/browser/<会话目录>/` 下。可选依赖 `storage` 换成 `session-attachments`，不在时截图只随结果交给接得住图的调用方。
+- @aalis/plugin-webui-server：页面单元格的下载句柄照旧只按根判，`attachments` 根里的签发。
+- @aalis/api-reach、@aalis/plugin-reach（破坏性）：`ReachPaths` 加 `attachments`，宿主控制面与拒读清单里各单列一条：会话附件的目录链接到数据目录外时，那里同样写要问、读要问，不能当附加目录。触及向存储要它的位置。
+
 ### 群里的话一到就记进聊天记录
 
 入站消息原先要等进了一轮、被触发判定或流控吞掉、被放掉时才记进聊天记录：判定要等识别的一张图记在后到的话后面，排着的话不在历史里，聊天记录与群里看到的先后不同。现在群里（有聊天窗口的会话）不带来源的话过了指令相位就记，聊天记录按到的先后排；之后它在哪一步落定都只把那一条补成最终的样子。本机会话（WebUI、终端）的话与带来源的注入照旧在进了一轮或被放掉时记。

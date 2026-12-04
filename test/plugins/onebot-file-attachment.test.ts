@@ -7,13 +7,13 @@ import { authority, type UserIdentity } from '../../packages/api-authority/src/i
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { media } from '../../packages/api-media/src/index.js';
+import { media, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { callPlatformAction, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { type SessionInfo, sessionManager, TAKE_UNKNOWN } from '../../packages/api-session-manager/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
@@ -37,6 +37,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -161,8 +162,8 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 function memStorage(files: Map<string, Buffer>, reads: { delayMs: number; inFlight: number; peak: number }) {
   const get = (uri: string) => {
     const name = uri.slice(0, uri.indexOf(':/'));
-    if (name !== 'data' && name !== 'aalis') {
-      throw new TextError(storageTexts('unknownRoot', { root: name, roots: 'data, aalis' }));
+    if (name !== 'data' && name !== 'aalis' && name !== 'attachments') {
+      throw new TextError(storageTexts('unknownRoot', { root: name, roots: 'data, aalis, attachments' }));
     }
     const f = files.get(uri);
     if (!f) throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
@@ -280,7 +281,9 @@ async function boot(
   const host = app.bind({ provide, events, platform });
   const files = new Map<string, Buffer>(Object.entries(opts.files ?? {}));
   const reads = { delayMs: opts.readDelayMs ?? 0, inFlight: 0, peak: 0 };
-  host.provide.use(storage, memStorage(files, reads) as never);
+  const store = memStorage(files, reads) as unknown as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   if (opts.media) host.provide.use(media, opts.media as never);
   // 转码一律失败：语音附件保留原数据，直接走内联前的文件头核对
   host.provide.use(processService, {
@@ -471,7 +474,7 @@ describe('onebot 出站：文件附件', () => {
     await until(() => t.notes.length >= 2);
     // 送达快照里消息段发出的附件在前、上传的文件在后
     expect(t.notes.map(n => [n.message.kind, n.message.metadata?.ref])).toEqual([
-      ['outbound-image', expect.stringMatching(/^data:\/images\/onebot_10000_group_20001\/onebot\/[0-9a-f]{16}\.png$/)],
+      ['outbound-image', expect.stringMatching(/^attachments:\/onebot_10000_group_20001\/image\.[0-9a-f]{16}\.png$/)],
       ['outbound-file', 'data:/out/a.html'],
     ]);
   });
@@ -1088,9 +1091,9 @@ describe('onebot 出站：媒体按文件头分流', () => {
 describe('onebot 出站：send_attachment 交来的存储库文件', () => {
   it('超过 10 MiB 的 PNG：send_attachment 交出 storage URI，适配器按区间读出文件头核对后交宿主路径', async () => {
     const bigPng = Buffer.concat([PNG, Buffer.alloc(10 * MIB)]);
-    const t = await boot({ imageSender: true, files: { 'data:/images/onebot_10000_group_20001/big.png': bigPng } });
+    const t = await boot({ imageSender: true, files: { 'attachments:/onebot_10000_group_20001/big.png': bigPng } });
     expect(
-      await t.sendAttachment({ kind: 'image', ref: 'data:/images/onebot_10000_group_20001/big.png' }),
+      await t.sendAttachment({ kind: 'image', ref: 'attachments:/onebot_10000_group_20001/big.png' }),
     ).toMatchObject({
       ok: true,
     });
@@ -1100,16 +1103,16 @@ describe('onebot 出站：send_attachment 交来的存储库文件', () => {
       .filter(a => a.action === 'send_group_msg')
       .flatMap(m => m.params.message as Array<{ type: string; data: { file?: string } }>);
     expect(segments.find(s => s.type === 'image')?.data.file).toBe(
-      'file:///host/data/images/onebot_10000_group_20001/big.png',
+      'file:///host/attachments/onebot_10000_group_20001/big.png',
     );
     expect(t.failureNotes()).toEqual([]);
   });
 
   it('超过 10 MiB 的 BMP（send_attachment 放行、实现端不能内联）：不以宿主路径发出，留投递失败记录', async () => {
     const bigBmp = Buffer.concat([BMP, Buffer.alloc(10 * MIB)]);
-    const t = await boot({ imageSender: true, files: { 'data:/images/onebot_10000_group_20001/big.bmp': bigBmp } });
+    const t = await boot({ imageSender: true, files: { 'attachments:/onebot_10000_group_20001/big.bmp': bigBmp } });
     expect(
-      await t.sendAttachment({ kind: 'image', ref: 'data:/images/onebot_10000_group_20001/big.bmp' }),
+      await t.sendAttachment({ kind: 'image', ref: 'attachments:/onebot_10000_group_20001/big.bmp' }),
     ).toHaveProperty('error');
     await until(() => t.failureNotes().length > 0);
     await t.flush();
@@ -1121,7 +1124,7 @@ describe('onebot 出站：send_attachment 交来的存储库文件', () => {
 
 describe('onebot 出站：她回复里的媒体标记', () => {
   const GROUP_DIR = 'onebot_10000_group_20001';
-  const OTHER = 'data:/images/onebot_10000_group_20002/b.png';
+  const OTHER = 'attachments:/onebot_10000_group_20002/b.png';
   const segmentsOf = (actions: Action[], action: string) =>
     actions
       .filter(a => a.action === action)
@@ -1161,7 +1164,7 @@ describe('onebot 出站：她回复里的媒体标记', () => {
 
   it.each([
     ['owner 私聊里 owner 那一轮的本机文件', PRIVATE, 'aalis:/aalis.config.yaml'],
-    ['群里本会话的目录', GROUP, `data:/images/${GROUP_DIR}/note.png`],
+    ['群里本会话的目录', GROUP, `attachments:/${GROUP_DIR}/note.png`],
   ])('%s：不是媒体的存储文件的标记留在正文里由适配器去掉，投递报失败，也不复制进会话的媒体目录', async (_where, sessionId, uri) => {
     const t = await boot({ imageSender: true, gateway: true, files: { [uri]: CONFIG } });
     const content = `一<image url="${uri}"/>二`;
@@ -1216,8 +1219,8 @@ describe('onebot 出站：她回复里的媒体标记', () => {
   });
 
   it('群里：不设 markup 的 agent 文字按纯文字显示，里面的标记不转附件、不去掉', async () => {
-    const t = await boot({ imageSender: true, gateway: true, files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG } });
-    const content = `一<image url="data:/images/${GROUP_DIR}/a.png"/>二<image url="file:///zz/placeholder.png"/>三`;
+    const t = await boot({ imageSender: true, gateway: true, files: { [`attachments:/${GROUP_DIR}/a.png`]: PNG } });
+    const content = `一<image url="attachments:/${GROUP_DIR}/a.png"/>二<image url="file:///zz/placeholder.png"/>三`;
     await t.dispatch({ sessionId: GROUP, source: 'agent', content });
     await t.flush();
     expect(segmentsOf(t.sent(), 'send_group_msg').filter(s => s.type !== 'text')).toEqual([]);
@@ -1225,7 +1228,7 @@ describe('onebot 出站：她回复里的媒体标记', () => {
   });
 
   it('群里：设了 markup 的宿主正文同样按受众处理，本会话的转成附件，别的会话的留在正文里由适配器去掉', async () => {
-    const own = `data:/images/${GROUP_DIR}/a.png`;
+    const own = `attachments:/${GROUP_DIR}/a.png`;
     const t = await boot({ imageSender: true, gateway: true, files: { [own]: PNG, [OTHER]: JPEG } });
     const message: OutgoingMessage = {
       sessionId: GROUP,
@@ -1247,9 +1250,9 @@ describe('onebot 出站：她回复里的媒体标记', () => {
       imageSender: true,
       gateway: true,
       files: {
-        [`data:/images/${GROUP_DIR}/a.png`]: PNG,
-        [`data:/audios/${GROUP_DIR}/a.wav`]: WAV,
-        [`data:/videos/${GROUP_DIR}/a.mp4`]: MP4,
+        [`attachments:/${GROUP_DIR}/a.png`]: PNG,
+        [`attachments:/${GROUP_DIR}/a.wav`]: WAV,
+        [`attachments:/${GROUP_DIR}/a.mp4`]: MP4,
       },
     });
     await t.dispatch({
@@ -1257,8 +1260,8 @@ describe('onebot 出站：她回复里的媒体标记', () => {
       source: 'agent',
       markup: true,
       content:
-        `一<image url="data:/images/${GROUP_DIR}/a.png"/>二<record url="data:/audios/${GROUP_DIR}/a.wav"/>` +
-        `三<video url="data:/videos/${GROUP_DIR}/a.mp4"/>`,
+        `一<image url="attachments:/${GROUP_DIR}/a.png"/>二<record url="attachments:/${GROUP_DIR}/a.wav"/>` +
+        `三<video url="attachments:/${GROUP_DIR}/a.mp4"/>`,
     });
     await t.flush();
     const segments = segmentsOf(t.sent(), 'send_group_msg');
@@ -1268,7 +1271,7 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(byType('video')).toEqual([MP4]);
     expect(textOf(t.sent())).toContain('一二三');
     await until(() => t.imageNotes().length > 0);
-    expect(t.imageNotes().map(n => n.message.metadata?.ref)).toEqual([`data:/images/${GROUP_DIR}/a.png`]);
+    expect(t.imageNotes().map(n => n.message.metadata?.ref)).toEqual([`attachments:/${GROUP_DIR}/a.png`]);
   });
 
   it('群里：网址的标记留在正文原处，由适配器经网络服务的 fetchUntrusted 下载内联，超过内联上限的去掉，网址不交给实现端', async () => {
@@ -1287,12 +1290,12 @@ describe('onebot 出站：她回复里的媒体标记', () => {
   });
 
   it('群里：网址的标记与存储地址的标记混排，只摘掉转成附件的那个，网址的留在原处内联', async () => {
-    const t = await boot({ imageSender: true, gateway: true, files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG } });
+    const t = await boot({ imageSender: true, gateway: true, files: { [`attachments:/${GROUP_DIR}/a.png`]: PNG } });
     const message: OutgoingMessage = {
       sessionId: GROUP,
       source: 'agent',
       markup: true,
-      content: `一<image url="${httpBase}/ok.png"/>二<image url="data:/images/${GROUP_DIR}/a.png"/>三`,
+      content: `一<image url="${httpBase}/ok.png"/>二<image url="attachments:/${GROUP_DIR}/a.png"/>三`,
     };
     await t.dispatch(message);
     expect(message.content).toBe(`一<image url="${httpBase}/ok.png"/>二三`);
@@ -1308,13 +1311,13 @@ describe('onebot 出站：她回复里的媒体标记', () => {
       imageSender: true,
       gateway: true,
       readDelayMs: 20,
-      files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG },
+      files: { [`attachments:/${GROUP_DIR}/a.png`]: PNG },
     });
     const message: OutgoingMessage = {
       sessionId: GROUP,
       source: 'agent',
       markup: true,
-      content: `看${`<image url="data:/images/${GROUP_DIR}/a.png"/>`.repeat(24)}`,
+      content: `看${`<image url="attachments:/${GROUP_DIR}/a.png"/>`.repeat(24)}`,
     };
     await t.dispatch(message);
     const delivery = await message.delivery;
@@ -1325,8 +1328,8 @@ describe('onebot 出站：她回复里的媒体标记', () => {
   });
 
   it('群里：网址的标记与存储地址的标记合计最多 10 个，按发出的先后数（正文在前，转成的附件接在后面）', async () => {
-    const t = await boot({ imageSender: true, gateway: true, files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG } });
-    const pair = `<image url="${httpBase}/ok.png"/><image url="data:/images/${GROUP_DIR}/a.png"/>`;
+    const t = await boot({ imageSender: true, gateway: true, files: { [`attachments:/${GROUP_DIR}/a.png`]: PNG } });
+    const pair = `<image url="${httpBase}/ok.png"/><image url="attachments:/${GROUP_DIR}/a.png"/>`;
     const message: OutgoingMessage = {
       sessionId: GROUP,
       source: 'agent',
@@ -1342,18 +1345,18 @@ describe('onebot 出站：她回复里的媒体标记', () => {
 
   it.each([
     ['file://', 'file:///zz/outer.png'],
-    ['本会话的存储地址', `data:/images/${GROUP_DIR}/b.png`],
+    ['本会话的存储地址', `attachments:/${GROUP_DIR}/b.png`],
   ])('群里：摘掉转成附件的标记后两边的文字拼成 %s 的标记，不再转换，由适配器去掉，投递报失败', async (_label, url) => {
     const t = await boot({
       imageSender: true,
       gateway: true,
-      files: { [`data:/images/${GROUP_DIR}/a.png`]: PNG, [`data:/images/${GROUP_DIR}/b.png`]: JPEG },
+      files: { [`attachments:/${GROUP_DIR}/a.png`]: PNG, [`attachments:/${GROUP_DIR}/b.png`]: JPEG },
     });
     const message: OutgoingMessage = {
       sessionId: GROUP,
       source: 'agent',
       markup: true,
-      content: `一<ima<image url="data:/images/${GROUP_DIR}/a.png"/>ge url="${url}"/>二`,
+      content: `一<ima<image url="attachments:/${GROUP_DIR}/a.png"/>ge url="${url}"/>二`,
     };
     await t.dispatch(message);
     expect(message.content).toBe(`一<image url="${url}"/>二`);
@@ -1365,9 +1368,9 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(textOf(t.sent())).toEqual(['一', '二', '哨兵']);
   });
 
-  it('owner 私聊里 owner 那一轮：本会话媒体的标记转成同类附件发出、送达之后记进历史；别的会话的按取用规则判，替身不放行，留在正文里由适配器去掉', async () => {
-    const own = 'data:/images/onebot_10000_private_30001/b.jpg';
-    const other = `data:/images/${GROUP_DIR}/a.png`;
+  it('owner 私聊里 owner 那一轮：本会话附件的标记转成同类附件发出、送达之后记进历史；别的会话的按取用规则判，替身不放行，留在正文里由适配器去掉', async () => {
+    const own = 'attachments:/onebot_10000_private_30001/b.jpg';
+    const other = `attachments:/${GROUP_DIR}/a.png`;
     const t = await boot({ imageSender: true, gateway: true, files: { [other]: PNG, [own]: JPEG } });
     const message: OutgoingMessage = {
       sessionId: PRIVATE,
@@ -1478,20 +1481,20 @@ describe('onebot 出站：send_attachment 投递结果', () => {
     const t = await boot({
       imageSender: true,
       replyToSend: 'fail',
-      files: { 'data:/images/onebot_10000_group_20001/a.png': PNG },
+      files: { 'attachments:/onebot_10000_group_20001/a.png': PNG },
     });
     const result = await t.sendAttachment({
       kind: 'image',
-      ref: 'data:/images/onebot_10000_group_20001/a.png',
+      ref: 'attachments:/onebot_10000_group_20001/a.png',
     });
     expect(result).toHaveProperty('error');
     expect(t.imageNotes()).toEqual([]);
   });
 
   it('连接不可用：工具不报告成功，也不成功归档', async () => {
-    const t = await boot({ imageSender: true, files: { 'data:/images/onebot_99999_group_20001/a.png': PNG } });
+    const t = await boot({ imageSender: true, files: { 'attachments:/onebot_99999_group_20001/a.png': PNG } });
     const result = await t.sendAttachment(
-      { kind: 'image', ref: 'data:/images/onebot_99999_group_20001/a.png' },
+      { kind: 'image', ref: 'attachments:/onebot_99999_group_20001/a.png' },
       'onebot:99999:group:20001',
     );
     expect(result).toHaveProperty('error');
@@ -1499,7 +1502,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
     expect(imageOnWire(t.sent())).toEqual([]);
   });
 
-  it('网址图片落盘后登记描述别名：原网址指到会话媒体目录里的落盘路径', async () => {
+  it('网址图片落盘后登记描述别名：原网址指到会话附件里的落盘路径', async () => {
     const aliases: Array<[string, string]> = [];
     const t = await boot({
       imageSender: true,
@@ -1508,7 +1511,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
     const url = `${httpBase}/ok.png`;
     expect(await t.sendAttachment({ kind: 'image', url })).toMatchObject({ ok: true });
     expect(aliases).toEqual([
-      [url, expect.stringMatching(/^data:\/images\/onebot_10000_group_20001\/onebot\/[0-9a-f]{16}\.png$/)],
+      [url, expect.stringMatching(/^attachments:\/onebot_10000_group_20001\/image\.[0-9a-f]{16}\.png$/)],
     ]);
     expect(t.files.get(aliases[0][1])).toEqual(PNG);
   });
@@ -1611,9 +1614,9 @@ describe('onebot 出站：安全', () => {
     if (result?.ok !== false) throw new Error('应当投递失败');
     const shown = notAccepted(result.error, result);
     expect([renderIn(shown, 'en'), renderIn(shown, 'zh-CN'), toSource(result.error)]).toEqual([
-      'Not sent: the platform did not accept it (The content is not a sendable image format (the file header does not match), so it was not sent; Unknown storage root: zz (registered roots: data, aalis))',
-      '没有发出：平台没收下（内容不是可发送的 image 格式（文件头不符），已拒发；未知存储根：zz（已注册根：data, aalis））',
-      '内容不是可发送的 image 格式（文件头不符），已拒发；未知存储根：zz（已注册根：data, aalis）',
+      'Not sent: the platform did not accept it (The content is not a sendable image format (the file header does not match), so it was not sent; Unknown storage root: zz (registered roots: data, aalis, attachments))',
+      '没有发出：平台没收下（内容不是可发送的 image 格式（文件头不符），已拒发；未知存储根：zz（已注册根：data, aalis, attachments））',
+      '内容不是可发送的 image 格式（文件头不符），已拒发；未知存储根：zz（已注册根：data, aalis, attachments）',
     ]);
   });
 
@@ -1633,8 +1636,8 @@ describe('onebot 出站：安全', () => {
     const result = await message.delivery;
     if (result?.ok !== false) throw new Error('应当投递失败');
     expect([renderIn(result.error, 'en'), toSource(result.error)]).toEqual([
-      Array(40).fill('Unknown storage root: zz (registered roots: data, aalis)').join('; '),
-      Array(40).fill('未知存储根：zz（已注册根：data, aalis）').join('；'),
+      Array(40).fill('Unknown storage root: zz (registered roots: data, aalis, attachments)').join('; '),
+      Array(40).fill('未知存储根：zz（已注册根：data, aalis, attachments）').join('；'),
     ]);
   });
 

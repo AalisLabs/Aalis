@@ -119,16 +119,17 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
 
 ```
 <数据目录>/
-  state/                       实例状态：数据库、向量库、会话、附件、checkpoint、WebUI 凭据等
+  state/                       实例状态：数据库、向量库、会话、checkpoint、WebUI 凭据等
   state/plugins/               各插件的私有数据
   cache/                       缓存
   tmp/                         临时文件
   workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根指向它，触及的默认工作区取这个根
   places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），是 storage-local 的 places:/ 根，触及向它要
   self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/skills）；self/plugins 下是数据目录里的插件包，由 `@aalis/plugin-plugins` 交给宿主装载
+  attachments/                 会话收发与产生的附件，各会话一个目录
 ```
 
-插件经 `@aalis/plugin-storage-local` 的根访问这两组目录：`state/` 是 `data:/`，`state/plugins/` 是 `pluginData:/`，`tmp/`、`cache/`、`places/`、`logs/`、`self/` 分别是 `tmp:/`、`cache:/`、`places:/`、`logs:/`（`logs:/` 只读）、`self:/`；插件经 api-storage 的 `content` 取 `self:/<目录名>/`。各根的位置不能配置；`run/` 不经存储访问：实例锁归 runtime，运行文件 `webui.json` 归 WebUI 服务（见 [plugin-webui-server 的「运行文件」](../plugins/plugin-webui-server.md#运行文件)）；`workspace/` 是 `workspace:/`，默认工作区。见 [plugin-storage-local](../plugins/plugin-storage-local.md)。
+插件经 `@aalis/plugin-storage-local` 的根访问这两组目录：`state/` 是 `data:/`，`state/plugins/` 是 `pluginData:/`，`tmp/`、`cache/`、`places/`、`logs/`、`self/`、`attachments/` 分别是 `tmp:/`、`cache:/`、`places:/`、`logs:/`（`logs:/` 只读）、`self:/`、`attachments:/`；插件经 api-storage 的 `content` 取 `self:/<目录名>/`。各根的位置不能配置；`run/` 不经存储访问：实例锁归 runtime，运行文件 `webui.json` 归 WebUI 服务（见 [plugin-webui-server 的「运行文件」](../plugins/plugin-webui-server.md#运行文件)）；`workspace/` 是 `workspace:/`，默认工作区。见 [plugin-storage-local](../plugins/plugin-storage-local.md)。
 
 `secrets.yaml` 是「键 → 值」的映射，存 schema 里 `secret: true` 的字段的值，`aalis.config.yaml` 里只写引用 `{ $secret: '<键>' }`。runtime 启动时读它并监听改动，把配置交给插件之前解析引用；直接写进 `aalis.config.yaml` 的明文在同步插件配置时被移进来；保存时先写它、再写主配置。引用的键不在里面时记一条错误，用 `parseConfig` 读配置的插件激活失败；悬空的引用经 host-config 的 `danglingSecrets()` 给出，诊断插件的检查 `config.secrets` 据它报出。键名、写入与清理规则见 [运行态与配置文档](../core/config.md#密钥配置)。这两个文件由 runtime 负责读写：经 storage 读写 `secrets.yaml`、改写 `aalis.config.yaml` 都会被拒绝（见 [plugin-storage-local 的「宿主控制文件」](../plugins/plugin-storage-local.md#宿主控制文件)）。
 

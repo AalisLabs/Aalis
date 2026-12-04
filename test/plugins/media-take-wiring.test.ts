@@ -22,8 +22,8 @@ import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，默认的范围：同平台）：
-// - send_attachment 的 ref 与 analyze_image 的 image 按这次调用过 api-media 的 mediaScopeOf：别的会话的经契约的包装函数换成取用
-//   判定，不看是谁要取，范围按取的一方，交给工具调用上下文的 approveFor、照它的结论（门槛与出卡由守卫判）；不在会话媒体目录下的
+// - send_attachment 的 ref 与 analyze_image 的 image 按这次调用过 api-media 的 attachmentScopeOf：别的会话的经契约的包装函数换成取用
+//   判定，不看是谁要取，范围按取的一方，交给工具调用上下文的 approveFor、照它的结论（门槛与出卡由守卫判）；不在会话附件目录下的
 //   存储地址谁都取不了、不交；网址与 data URI 不取别的会话的东西，交空的判定。逐行的表跑 send_attachment，analyze_image 只核接线；
 // - 她回复里存储地址的标记过同一份判据，范围外的不转，取用范围按出站的目标会话。
 // 本机文件（真实路径）的那一半见 media-local-files。存储、权限与工具服务是替身。
@@ -43,16 +43,16 @@ const OWNER = { platform: 'onebot', userId: '39999' };
 const OWNER_WEBUI = { platform: 'webui', userId: 'console' };
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
-/** 一个会话媒体目录里的图 */
-const imageOf = (sessionId: string) => `data:/images/${sessionDirName(sessionId)}/onebot/0123456789abcdef.png`;
-/** 不在任何会话媒体目录下的存储地址 */
+/** 一个会话附件目录里的图 */
+const imageOf = (sessionId: string) => `attachments:/${sessionDirName(sessionId)}/image.0123456789abcdef.png`;
+/** 不在任何会话附件目录下的存储地址 */
 const LOCAL = 'data:/downloads/zz-placeholder.png';
 const FILES = new Map<string, Uint8Array>([...[G2, PB, X1].map(imageOf), LOCAL].map(uri => [uri, PNG]));
 
 const SEND_OUT_OF_SCOPE =
-  '这个引用不在这一轮能取的范围里：只认会话里的媒体引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
+  '这个引用不在这一轮能取的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
 const VIEW_OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：只认会话里的媒体引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path';
+  '这张图不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -195,8 +195,8 @@ const ROWS: Array<
     [{ ok: true, inRange: true, holder: { platform: 'onebot', userId: '30002' } }],
   ],
   ['群成员取别的平台的会话里的', A, imageOf(X1), [OUT]],
-  ['群成员取不在会话媒体目录下的存储地址', A, LOCAL, undefined],
-  ['owner 在群里亲手取不在会话媒体目录下的存储地址', OWNER, LOCAL, undefined],
+  ['群成员取不在会话附件目录下的存储地址', A, LOCAL, undefined],
+  ['owner 在群里亲手取不在会话附件目录下的存储地址', OWNER, LOCAL, undefined],
 ];
 
 describe('send_attachment 与 analyze_image 按会话管理的取用规则', () => {
@@ -210,7 +210,7 @@ describe('send_attachment 与 analyze_image 按会话管理的取用规则', () 
     expect(judged).toEqual(judgment ? [judgment] : []);
   });
 
-  it('analyze_image 带这次调用判：同平台别的群的交取用判定、能看；不在会话媒体目录下的谁都看不了、不交', async () => {
+  it('analyze_image 带这次调用判：同平台别的群的交取用判定、能看；不在会话附件目录下的谁都看不了、不交', async () => {
     const { call } = await setup();
     const member = inG1(A);
     expect(await call('analyze_image', { image: imageOf(G2) }, member.ctx)).toMatchObject({
@@ -259,7 +259,7 @@ describe('send_attachment 与 analyze_image 按会话管理的取用规则', () 
 describe('她回复里存储地址的标记', () => {
   const markup = `一<image url="${imageOf(G2)}"/>二<image url="${imageOf(PB)}"/>三<image url="${imageOf(X1)}"/>四<image url="${LOCAL}"/>`;
 
-  it('群里：同平台别的群与私聊（在会话表里）的转成附件；别的平台的与不在会话媒体目录下的不转，留在正文里', async () => {
+  it('群里：同平台别的群与私聊（在会话表里）的转成附件；别的平台的与不在会话附件目录下的不转，留在正文里', async () => {
     const { dispatch } = await setup();
     const message: OutgoingMessage = { sessionId: G1, source: 'agent', markup: true, content: markup };
     await dispatch(message);

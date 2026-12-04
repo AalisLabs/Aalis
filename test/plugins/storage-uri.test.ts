@@ -88,7 +88,14 @@ describe('storageRootOf', () => {
 
 describe('canIssueFileHandle', () => {
   it('data、pluginData、logs 里的不签发，其余根里的签发；不是存储地址的不签发', () => {
-    for (const uri of ['workspace:/a.pdf', 'tmp:/b.png', 'cache:/c', 'places:/d', 'self:/skills/e.md']) {
+    for (const uri of [
+      'workspace:/a.pdf',
+      'tmp:/b.png',
+      'cache:/c',
+      'places:/d',
+      'self:/skills/e.md',
+      'attachments:/s/a.0123456789abcdef.pdf',
+    ]) {
       expect(canIssueFileHandle(uri), uri).toBe(true);
     }
     for (const uri of [

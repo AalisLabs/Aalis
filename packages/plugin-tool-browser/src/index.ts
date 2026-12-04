@@ -1,10 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { events as eventsService } from '@aalis/api-events';
-import { sessionDirName } from '@aalis/api-media';
+import { sessionAttachments } from '@aalis/api-media';
 import { network as networkService } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
-import { storage as storageService } from '@aalis/api-storage';
 import { tools as toolsService, wrapUntrustedContent } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import {
@@ -114,8 +113,11 @@ type BrowserConfig = ConfigOf<typeof configSchema>;
 
 // ──────────── 插件入口 ────────────
 
+/** 插件名：也是截图在会话附件元信息里记的来历 */
+const NAME = '@aalis/plugin-tool-browser';
+
 // tools / webui-server 全部声明为 optional：登记面在提供者缺席时排队，上线后自动补挂，
-// 不必把激活闸架在它们身上。storage 仅截图落盘用（不接图的调用方那一路），
+// 不必把激活闸架在它们身上。会话附件仅截图落盘用（缺席时截图只随结果交给接得住图的调用方），
 // process 仅首次自动下载 Chrome 时用（缺席则自动下载这步不可用），session-manager 仅取根会话用（缺席时按调用所在的会话）。
 // network 必需：浏览器经它给本实例的本机代理联网，下载 Chrome 的子进程的代理变量也由它按本实例的出口给。
 const uses = {
@@ -128,12 +130,12 @@ const uses = {
   sessionManager: optional(sessionManagerService),
   webui: optional(webuiServer),
   proc: optional(processService),
-  storage: optional(storageService),
+  attachments: optional(sessionAttachments),
 };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
-  name: '@aalis/plugin-tool-browser',
+  name: NAME,
   displayName: t('displayName'),
   subsystem: 'tools',
   configSchema,
@@ -146,7 +148,6 @@ function runBrowserTools(caps: Caps): void {
   const config = parseConfig(configSchema, caps.config.use, caps.logger.use);
   const logger = caps.logger.use.child('browser');
   const proc = caps.proc.use;
-  const storage = caps.storage.use;
 
   let browser: Browser | null = null;
   let launching: Promise<Browser> | null = null;
@@ -790,17 +791,17 @@ function runBrowserTools(caps: Caps): void {
         slot.lastAccess = Date.now();
         const png = Buffer.from(buffer);
         // 交付形态（定死）：base64 绝不进 content——整张 PNG 的 base64 有几十万字符，
-        // 模型看不到图，还会灌满上下文并落进历史。所以一律先落盘 tmp 根拿 URI，
+        // 模型看不到图，还会灌满上下文并落进历史。所以一律先存成调用所在会话的附件拿 URI，
         // content 恒带 ref；调用方接得住图（agent 工具循环）时再把图随结果附上，
         // note 按两条路分别写实：接得住写「图已随结果附上」，接不住写「图未随结果附上」。
-        // 文件名取内容 sha256 前 16 位：同一张图重截复用同一文件，零增量。
-        // 只有落盘失败才退回只给 images。base64 只在真要交图的分支上现算。
-        const digest = createHash('sha256').update(png).digest('hex').slice(0, 16);
-        const uri = `tmp:/browser/${sessionDirName(callCtx.sessionId)}/shot-${digest}.png`;
+        // 同一张图重截是同一份附件，零增量。只有落盘失败才退回只给 images。base64 只在真要交图的分支上现算。
         let storedUri: string | undefined;
         try {
-          await storage.writeFile(uri, png);
-          storedUri = uri;
+          storedUri = await caps.attachments.use.write(
+            callCtx.sessionId,
+            { kind: 'image', bytes: png, name: 'screenshot' },
+            { from: NAME },
+          );
         } catch (err) {
           logger.warn(`截图落盘失败: ${err instanceof Error ? err.message : String(err)}`);
         }

@@ -1,15 +1,15 @@
 // ============================================================
 // tools.ts — analyze_image / update_image_description 工具
 //
-// 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（会话里的媒体引用 / URL / data URI，或本机文件），
-// 以及把识别结果写回调用所在会话的历史消息。会话里的图先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的
+// 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（会话里的附件引用 / URL / data URI，或本机文件），
+// 以及把识别结果写回调用所在会话的历史消息。会话里的图先过附件判据（@aalis/api-media 的 attachmentScopeOf：别的会话的
 // 换成会话管理的取用判定），本机文件按读交触及的判定，都交给工具调用上下文的 approveFor（声明了 scoped，网址与 data URI 交
 // 空列表），过了再读一次、按文件头认格式。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
 import type { Events } from '@aalis/api-events';
-import { mediaRef, mediaScopeOf } from '@aalis/api-media';
+import { attachmentRef, attachmentScopeOf } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachService } from '@aalis/api-reach';
 import type { SessionManagerService, TakeVerdict } from '@aalis/api-session-manager';
@@ -22,9 +22,9 @@ import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { readSourceBytes } from './ffmpeg.js';
 import type { MediaServiceImpl } from './service.js';
 
-/** 过不了媒体判据时回给模型的话：先判后读，存储里有没有、是不是图片都回这一句 */
+/** 过不了附件判据时回给模型的话：先判后读，存储里有没有、是不是图片都回这一句 */
 const OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：只认会话里的媒体引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path';
+  '这张图不在这一轮能看的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path';
 /** 判媒体归属与回写图片描述回看的历史条数 */
 const HISTORY_LIMIT = 200;
 
@@ -72,7 +72,7 @@ interface ToolsCaps {
 export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void {
   const { tools, sessionManager } = caps;
 
-  /** 媒体判据要的服务：每次判时按一次调用交给 mediaScopeOf */
+  /** 附件判据要的服务：每次判时按一次调用交给 attachmentScopeOf */
   const scopeServices = {
     sessionManager,
     history: async (sessionId: string) => (caps.memory.present ? recentHistory(caps.memory.use, sessionId) : []),
@@ -97,9 +97,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     } else if (image) {
       const ref = imageRefOf(image);
       const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
-      const uri = direct ? undefined : mediaRef(ref);
-      if (!direct && !uri) return { error: 'image 要写会话里的媒体引用或网址；本机文件用 path' };
-      const take: readonly TakeVerdict[] | undefined = uri ? await mediaScopeOf(callCtx, scopeServices)(uri) : [];
+      const uri = direct ? undefined : attachmentRef(ref);
+      if (!direct && !uri) return { error: 'image 要写会话里的附件引用或网址；本机文件用 path' };
+      const take: readonly TakeVerdict[] | undefined = uri ? await attachmentScopeOf(callCtx, scopeServices)(uri) : [];
       if (!take) return { error: OUT_OF_SCOPE };
       const verdict = await callCtx.approveFor(take);
       if (!verdict.ok) return { error: toSource(verdict.reason) };
@@ -124,7 +124,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       function: {
         name: 'analyze_image',
         description:
-          '查看一张图片或动图的内容：image 写会话里的媒体引用（工具结果里的 ref、历史消息里的 `[图片 | ref:…]`）或网络 URL，' +
+          '查看一张图片或动图的内容：image 写会话里的附件引用（工具结果里的 ref、历史消息里的 `[图片 | ref:…]`）或网络 URL，' +
           '本机文件用 path。会话里的图能看本会话收到或产生的；别的会话的按 owner 给这个会话设的取用范围。\n' +
           '按当前配置交付：或把图片直接随结果交给你查看（此时 prompt/detail_level 不生效；若你看不到图片，请如实说明），' +
           '或返回图像识别模型的文字描述。\n' +
@@ -144,7 +144,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           properties: {
             image: {
               type: 'string',
-              description: '图片来源：会话里的媒体引用（工具结果里的 ref、历史里的 `[图片 | ref:…]`）或网络 URL。',
+              description: '图片来源：会话里的附件引用（工具结果里的 ref、历史里的 `[图片 | ref:…]`）或网络 URL。',
             },
             path: { type: 'string', description: '本机的图片文件：绝对路径，或相对当前目录的路径。' },
             prompt: { type: 'string', description: '分析提示词（可选）。数学/代码/表格类务必写明具体要求。' },
@@ -253,7 +253,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           properties: {
             image_ref: {
               type: 'string',
-              description: '图片引用（ref: 后面的部分），如 data:/images/<会话目录>/<写入方>/<文件>',
+              description: '图片引用（ref: 后面的部分），如 attachments:/<会话目录>/<文件>',
             },
             description: { type: 'string', description: '图片描述文字' },
           },

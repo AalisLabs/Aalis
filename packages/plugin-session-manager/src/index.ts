@@ -1,11 +1,13 @@
 import { basename, isAbsolute } from 'node:path';
 import { agent } from '@aalis/api-agent';
+import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowKey } from '@aalis/api-gateway';
 import { type HookContextMap, hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
 import { type LLMUsageEvent, llm, resolveLLMModel } from '@aalis/api-llm';
+import { sessionAttachments } from '@aalis/api-media';
 import { historyCleared, type MemoryService, type MetadataOp, memory } from '@aalis/api-memory';
 import {
   getPlatformAdapters,
@@ -35,11 +37,13 @@ import {
   type WorkspaceInfo,
 } from '@aalis/api-session-manager';
 import { type SessionFieldReader, sessionFields } from '@aalis/api-session-settings';
+import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { defineConfig } from '@aalis/schema-config';
-import { asText, type TextRef, toSource, truncateParams, withText } from '@aalis/schema-i18n';
+import { defineConfig, parseConfig } from '@aalis/schema-config';
+import { asText, type TextRef, textOf, toSource, truncateParams, withText } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
+import { ATTACHMENT_KINDS, createSessionAttachments } from './attachments.js';
 import { t } from './texts.js';
 
 // ===== 配置 =====
@@ -59,7 +63,38 @@ const configSchema = defineConfig({
     ],
     session: { prominence: 'advanced' },
   },
+  attachments: {
+    label: t('attachmentsLabel'),
+    fields: {
+      retentionDays: {
+        type: 'number',
+        label: t('retentionDaysLabel'),
+        description: t('retentionDaysDescription'),
+        default: 30,
+        min: 0,
+        onInvalid: 'error',
+      },
+      maxTotalMB: {
+        type: 'number',
+        label: t('maxTotalMBLabel'),
+        description: t('maxTotalMBDescription'),
+        default: 2048,
+        min: 0,
+        onInvalid: 'error',
+      },
+    },
+  },
 });
+
+/** 会话附件的种类在 /clear 里的显示名与结果行里的称呼（字典键） */
+const ATTACHMENT_TEXTS = {
+  image: ['clearTypeImage', 'kindImage'],
+  audio: ['clearTypeAudio', 'kindAudio'],
+  video: ['clearTypeVideo', 'kindVideo'],
+  file: ['clearTypeFile', 'kindFile'],
+} as const;
+/** 会话附件按保留期清的间隔 */
+const RETENTION_INTERVAL_MS = 3_600_000;
 
 // ===== 常量 =====
 
@@ -1578,6 +1613,10 @@ const uses = {
   sessionFields: optional(sessionFields),
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
+  /** 会话附件存在它的 attachments 根里；缺席时写附件抛错，清理、保留期与说明什么都不做 */
+  storage: optional(storage),
+  /** 登记会话附件的四种清理类型，/clear -t 才选得中；缺席时登记排队 */
+  contributions: optional(contributions),
   config,
   events,
   hooks,
@@ -1609,6 +1648,69 @@ async function run(caps: Caps): Promise<void> {
 
   // 注册服务
   provide.use(sessionManager, manager, { label: t('displayName') });
+
+  // ===== 会话附件 =====
+  // 会话收发与产生的附件存在 attachments:/<会话目录>/ 下，写入方经这个服务写；清理、保留期与说明都在这里（见 attachments.ts）
+  const { attachments: retention } = parseConfig(configSchema, caps.config.use, logger.use);
+  const attachments = createSessionAttachments({
+    storage: caps.storage,
+    sessions: manager,
+    i18n: caps.i18n,
+    logger: logger.use,
+    retention: { days: retention.retentionDays, maxBytes: retention.maxTotalMB * 1024 * 1024 },
+  });
+  provide.use(sessionAttachments, attachments.service, { label: t('attachmentsLabel') });
+  // 删了会话：删除之前那一代还在路上的附件随接着的清理删（删会话的事件在清它的数据之前发）
+  events.use.on('session:deleted', id => attachments.forget(id));
+  // 建档、改名（标题、名字、场所）都发这两个事件：它与它的各级子会话的说明按此刻的样子改写（场所随根会话），不等
+  const refresh = (session: SessionInfo) => {
+    const ids: string[] = [];
+    for (const pending = [session.id]; pending.length > 0; ) {
+      const id = pending.pop() as string;
+      ids.push(id);
+      pending.push(...(manager.getSession(id)?.children ?? []));
+    }
+    attachments.refresh(ids).catch(err => logger.use.warn('会话附件的说明没能改写:', err));
+  };
+  events.use.on('session:created', refresh);
+  events.use.on('session:updated', refresh);
+  // 参与 memory:clear（/clear 与删会话）：所选类型含哪几种附件就按元信息清哪几种，会话级清这个会话的、全局清各会话的，每种一行
+  // 结果、标 type；存储不在时不清、不出结果行
+  for (const kind of ATTACHMENT_KINDS)
+    caps.contributions.use.contribute('memory:clear-type', { id: kind, label: t(ATTACHMENT_TEXTS[kind][0]) });
+  hooks.use.middleware('memory:clear', async (data, next) => {
+    const sessionId = data.scope === 'all' ? undefined : data.sessionId;
+    const kinds = ATTACHMENT_KINDS.filter(kind => !data.types || data.types.includes(kind));
+    if (caps.storage.present && kinds.length > 0 && (data.scope === 'all' || sessionId)) {
+      const source = 'session-attachments';
+      try {
+        const removed = await attachments.clear(sessionId, kinds);
+        for (const type of kinds) {
+          const message = t('attachmentsCleared', { kind: t(ATTACHMENT_TEXTS[type][1]), count: removed[type] });
+          data.results.push({ source, type, success: true, message });
+        }
+      } catch (err) {
+        for (const type of kinds) {
+          const message = t('attachmentsFailed', { kind: t(ATTACHMENT_TEXTS[type][1]), error: textOf(err) });
+          data.results.push({ source, type, success: false, message });
+        }
+      }
+    }
+    await next();
+  });
+  // 保留期：激活时清一次，之后每小时一次；清的时候停用的，停在当前这一步，关闭等它
+  let expiring = Promise.resolve();
+  const expire = () => {
+    expiring = expiring
+      .then(() => attachments.expire(lifecycle.use.signal))
+      .catch(err => logger.use.warn('会话附件按保留期清理失败:', err));
+  };
+  expire();
+  const expiryTimer = setInterval(expire, RETENTION_INTERVAL_MS);
+  lifecycle.use.onDispose(() => {
+    clearInterval(expiryTimer);
+    return expiring;
+  }, '停掉会话附件的保留期清理');
 
   // ===== 清空连带删除子会话 =====
   // 会话的消息历史清成功（结果里 type 为 context 的行都成功了）之后，它的子会话一并删除：范围为 session 删这个会话的，为 all

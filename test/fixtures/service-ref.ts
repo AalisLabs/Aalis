@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto';
 import type { BoundDoctor, DoctorService } from '../../packages/api-doctor/src/index.js';
 import type { Events } from '../../packages/api-events/src/index.js';
+import { type SessionAttachmentsService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import type { LifecycleCap, Logger, ServiceSelection, ServiceView } from '../../packages/core/src/index.js';
+import { getMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
+import { detectMediaFormat } from '../../packages/util-file-signature/src/index.js';
 
 /** 缺席的业务句柄：访问成员即抛错，与真实句柄选不到提供者时一样（then 不转发，可以 await） */
 function absent<P>(): P {
@@ -37,7 +41,25 @@ export function ref<P>(
   };
 }
 
-/** MediaServiceImpl 的能力桩：模型、语音识别与记忆没有提供者；事件只收下发出的、不转给谁；激活一直不中止 */
+/**
+ * 会话附件服务的替身：只有 write，地址是 `attachments:/<会话目录>/<种类>.<内容哈希>.<扩展名>`（扩展名按文件头认，认不出是
+ * bin），内容写进媒体运行时的存储（用例经 setMediaRuntime 换的那一份），写失败原样抛出
+ */
+export function mediaRuntimeAttachments(): SessionAttachmentsService {
+  return {
+    async write(sessionId, file) {
+      const hash = createHash('sha256').update(file.bytes).digest('hex').slice(0, 16);
+      const uri = `${sessionAttachmentsUri(sessionId)}/${file.kind}.${hash}.${detectMediaFormat(file.bytes)?.ext ?? 'bin'}`;
+      await getMediaRuntime().storage.writeFile(uri, Buffer.from(file.bytes));
+      return uri;
+    },
+  } as Partial<SessionAttachmentsService> as SessionAttachmentsService;
+}
+
+/**
+ * MediaServiceImpl 的能力桩：模型、语音识别与记忆没有提供者；事件只收下发出的、不转给谁；激活一直不中止；会话附件是
+ * {@link mediaRuntimeAttachments}
+ */
 export function emptyMediaCaps(logger: Logger): MediaServiceCaps {
   return {
     logger: fixedRef(logger),
@@ -46,6 +68,7 @@ export function emptyMediaCaps(logger: Logger): MediaServiceCaps {
     memory: ref(),
     lifecycle: fixedRef({ signal: new AbortController().signal } as LifecycleCap),
     events: fixedRef({ emit: async () => {} } as unknown as Events),
+    attachments: fixedRef(mediaRuntimeAttachments()),
   };
 }
 

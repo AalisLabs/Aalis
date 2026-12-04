@@ -305,7 +305,7 @@ describe('onebot：markup 正文里地址不是网址的媒体标记去掉', () 
   it.each([
     ['file://', '<image url="file:///zz/placeholder.png"/>'],
     ['本机绝对路径', '<image url="/zz/placeholder.png"/>'],
-    ['存储地址', '<image url="data:/images/onebot_10000_group_20001/a.png"/>'],
+    ['存储地址', '<image url="attachments:/onebot_10000_group_20001/a.png"/>'],
     ['data URI', `<image url="data:image/png;base64,${PNG.toString('base64')}"/>`],
     ['外来的 base64://', `<image url="base64://${PNG.toString('base64')}"/>`],
     ['语音的 file://', '<record url="file:///zz/placeholder.wav"/>'],

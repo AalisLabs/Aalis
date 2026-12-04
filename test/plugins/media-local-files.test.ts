@@ -1,10 +1,10 @@
-import { existsSync, readdirSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment, OriginTurn } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { sessionDirName } from '../../packages/api-media/src/index.js';
+import { isAttachmentName, sessionDirName } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -25,9 +25,9 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 发文件、看图与回复里的媒体标记遇到本机文件：用真实路径（绝对，或相对会话的当前目录），按读交触及的判定，过了经存储的本机文件
-// 视图读。发出去的（send_attachment 的 path、回复里本机路径的标记）先拷进调用所在会话的会话媒体（写入方 send），发出的附件与
-// 记进历史的是拷贝的存储地址；清理（/clear 与删会话）删掉这些拷贝。回复里的标记出不了卡：判定放行（没有要问的）、门槛够才转
-// （不在围栏内只有 owner，在围栏内 0 级），其余留在正文里。不在会话媒体目录下的存储地址不再算本机文件，谁都取不了。
+// 视图读。发出去的（send_attachment 的 path、回复里本机路径的标记）先拷进调用所在会话的会话附件，发出的附件与记进历史的是
+// 拷贝的存储地址；清理（/clear 与删会话）删掉这些拷贝。回复里的标记出不了卡：判定放行（没有要问的）、门槛够才转（不在围栏内
+// 只有 owner，在围栏内 0 级），其余留在正文里。不在会话附件目录下的存储地址不再算本机文件，谁都取不了。
 // 起真的触及、本地存储、会话管理与权限（owner 是本机控制台与 onebot 的 <owner>），数据目录、安装集与操作系统用户的主目录都在
 // 一个临时目录里；工具表是记下登记的替身，处理函数直接调，取用判定由用例给（记下每次交来的判定）。
 // ════════════════════════════════════════════════════════════
@@ -40,7 +40,7 @@ const PNG = Buffer.from(
 const GROUP = 'onebot:10000:group:20001';
 const MEMBER = { platform: 'onebot', userId: '30001' };
 const SEND_OUT_OF_SCOPE =
-  '这个引用不在这一轮能取的范围里：只认会话里的媒体引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
+  '这个引用不在这一轮能取的范围里：只认会话里的附件引用（工具结果或历史里的 ref），认不出是哪个会话的也不能取；本机文件用 path';
 const CONFIG = {
   vision: { recognizeOnArrival: false, delivery: 'passthrough', maxTokens: 300, think: false },
   audio: { mode: 'disabled' },
@@ -156,11 +156,13 @@ const ownerSaid = (sessionId: string): IncomingMessage => ({
 });
 const memberSaid: IncomingMessage = { content: '<占位>', sessionId: GROUP, platform: 'onebot', userId: MEMBER.userId };
 const tag = (url: string) => `<image url="${url}"/>`;
-/** 会话里拷贝的存储地址：写入方 send，文件名是内容哈希 */
-const copied = (sessionId: string) => new RegExp(`^data:/images/${sessionDirName(sessionId)}/send/[0-9a-f]{16}\\.png$`);
+/** 会话里拷贝的存储地址：会话附件，文件名是「原文件名.内容哈希.扩展名」 */
+const copied = (sessionId: string) => new RegExp(`^attachments:/${sessionDirName(sessionId)}/a\\.[0-9a-f]{16}\\.png$`);
+/** 会话的附件目录在磁盘上的位置 */
+const attachmentsDir = (sessionId: string) => join(dirs.data, 'attachments', sessionDirName(sessionId));
 
 describe('发文件的 path', () => {
-  it('接在当前目录后，按读判，拷进会话媒体再发；发出的附件与结果里的 ref 是拷贝的存储地址，拿它的 ref 能再发', async () => {
+  it('接在当前目录后，按读判，拷进会话附件再发；发出的附件与结果里的 ref 是拷贝的存储地址，拿它的 ref 能再发', async () => {
     const { webui, sent, cards, call, tier } = await start();
     await tier(webui, 'workspace');
     const out = await call('send_attachment', { kind: 'image', path: 'img/a.png' }, ownerTurn(webui));
@@ -172,7 +174,17 @@ describe('发文件的 path', () => {
     expect(sent.map(message => message.attachments)).toEqual([
       [{ kind: 'image', data: out.sent.ref, ref: out.sent.ref }],
     ]);
-    expect(readdirSync(join(dirs.data, 'state', 'images', sessionDirName(webui), 'send'))).toHaveLength(1);
+    expect(readdirSync(attachmentsDir(webui)).filter(isAttachmentName)).toHaveLength(1);
+    // 元信息带原文件名，来历记发它的插件，没有发来的人
+    const meta = JSON.parse(readFileSync(join(attachmentsDir(webui), `${out.sent.ref.split('/').pop()}.json`), 'utf8'));
+    expect(meta).toEqual({
+      name: 'a.png',
+      size: PNG.length,
+      kind: 'image',
+      format: 'PNG',
+      from: '@aalis/plugin-image-sender',
+      receivedAt: expect.any(Number),
+    });
     expect(await call('send_attachment', { kind: 'image', ref: `ref:${out.sent.ref}` }, ownerTurn(webui))).toEqual({
       ok: true,
       sent: { kind: 'image', via: 'ref', ref: out.sent.ref },
@@ -197,10 +209,10 @@ describe('发文件的 path', () => {
     await tier(webui, 'off');
     expect((await call('send_attachment', { kind: 'image', path: 'img/a.png' }, ownerTurn(webui))).error).toBeTruthy();
     expect(sent).toEqual([]);
-    expect(existsSync(join(dirs.data, 'state', 'images', sessionDirName(webui)))).toBe(false);
+    expect(existsSync(attachmentsDir(webui))).toBe(false);
   });
 
-  it('ref 写不在会话媒体目录下的存储地址：取不了，owner 也一样', async () => {
+  it('ref 写不在会话附件目录下的存储地址：取不了，owner 也一样', async () => {
     const { webui, sent, call } = await start();
     expect(await call('send_attachment', { kind: 'image', ref: 'workspace:/img/a.png' }, ownerTurn(webui))).toEqual({
       error: SEND_OUT_OF_SCOPE,
@@ -208,16 +220,16 @@ describe('发文件的 path', () => {
     expect(sent).toEqual([]);
   });
 
-  it('清理（/clear 与删会话）删掉拷进会话媒体的文件：只清所选的类型，会话级清这个会话的，全局清各会话的', async () => {
+  it('清理（/clear 与删会话）删掉拷进会话附件的文件：只清所选的类型，会话级清这个会话的，全局清各会话的', async () => {
     const { bound, webui, call, tier } = await start();
     await tier(webui, 'workspace');
     const send = () => call('send_attachment', { kind: 'image', path: 'img/a.png' }, ownerTurn(webui));
     const clear = async (data: Record<string, unknown>) => {
       const full = { results: [] as Array<{ source: string }>, ...data };
       await bound.hooks.use.run('memory:clear', full as never, async () => {});
-      return full.results.filter(line => line.source === 'image-sender');
+      return full.results.filter(line => line.source === 'session-attachments');
     };
-    const copies = join(dirs.data, 'state', 'images', sessionDirName(webui), 'send');
+    const copies = attachmentsDir(webui);
     await send();
     expect(await clear({ scope: 'session', sessionId: webui, types: ['audio'] })).toEqual([
       expect.objectContaining({ type: 'audio', success: true }),
@@ -247,7 +259,7 @@ describe('看图的 path', () => {
 });
 
 describe('回复里本机路径的标记', () => {
-  it('owner 那一轮：判定放行的转成附件（拷进会话媒体），要问的与关闭档的不转、留在正文里', async () => {
+  it('owner 那一轮：判定放行的转成附件（拷进会话附件），要问的与关闭档的不转、留在正文里', async () => {
     const { webui, ssh, replyIn, tier } = await start();
     await tier(webui, 'workspace');
     const converted = await replyIn([ownerSaid(webui)], `一${tag('img/a.png')}二${tag(ssh)}`);

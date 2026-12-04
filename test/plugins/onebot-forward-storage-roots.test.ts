@@ -5,25 +5,31 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { I18nService } from '../../packages/api-i18n/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import { inboundMedia, type MediaService } from '../../packages/api-media/src/index.js';
+import {
+  type MediaService,
+  type SessionAttachmentsService,
+  sessionAttachments,
+} from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type Logger, type ServiceSelection } from '../../packages/core/src/index.js';
-import { MEDIA_WRITER } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { registerHubs } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
-// 合并转发媒体落盘按 URI 路由到 data 根。
+// 合并转发媒体落盘按 URI 路由到 attachments 根。
 //
-// 展开器曾只拿到 workspace 根去写 `data:/images/...`：写入抛错被下载阶段的 try 吞掉，回退原始 src——
-// 转发里的图片仍按会过期的 rkey URL 排队识别。单根假 storage 接受任意 URI，测不出这条；这里用真实
-// storage-local（有 data、workspace 等多个根）。
+// 展开器曾只拿到 workspace 根去写附件：写入抛错被下载阶段的 try 吞掉，回退原始 src——转发里的图片仍按会过期的 rkey URL
+// 排队识别。单根假 storage 接受任意 URI，测不出这条；这里用真实 storage-local（有 attachments、workspace 等多个根）与真的
+// 会话附件服务（会话管理提供）。
 // ════════════════════════════════════════════════════════════
 
 const CFG: ForwardConfig = {
@@ -53,15 +59,19 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
   let base: string;
   let app: App;
   let storageRef: ServiceSelection<StorageService>;
+  let attachmentsRef: ServiceSelection<SessionAttachmentsService>;
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'aalis-onebot-fwd-roots-'));
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
-    // data 根映射到数据目录的 state/
+    await registerHubs(app);
+    // attachments 根映射到数据目录的 attachments/
     await app.plugins.register(storageLocalPlugin);
     expect(app.plugins.getPlugin(storageLocalPlugin.name)?.state, 'storage-local 未激活').toBe('active');
-    storageRef = app.bind({ storage }).storage;
+    await app.plugin(memoryInMemory);
+    await app.plugin(sessionManagerPlugin);
+    ({ storage: storageRef, sessionAttachments: attachmentsRef } = app.bind({ storage, sessionAttachments }));
   });
 
   afterEach(async () => {
@@ -69,7 +79,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
     rmSync(base, { recursive: true, force: true });
   });
 
-  it('转发内图片落盘到 data 根，识别拿到落盘 ref 而非原始 src', async () => {
+  it('转发内图片落盘到 attachments 根，识别拿到落盘 ref 而非原始 src', async () => {
     const described: string[] = [];
     const media: Partial<MediaService> = {
       describeImage: async (src: string) => {
@@ -107,14 +117,14 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
         [{ type: 'forward', data: { id: 'F1' } }],
         'onebot:t:group:1',
         // 与收消息时一样，经这一条消息的附件的存法存
-        inboundMedia(MEDIA_WRITER).receive(storageRef.use, 'onebot:t:group:1').store,
+        attachmentsRef.use.receive('onebot:t:group:1', { from: 'onebot' }).store,
       ),
     );
 
     expect(described, '识别应拿到落盘后的 ref，而非原始 src').toHaveLength(1);
-    expect(described[0]).toMatch(/^data:\/images\/onebot_t_group_1\/onebot\/[0-9a-f]{16}\.png$/);
-    expect(readdirSync(join(base, 'state', 'images', 'onebot_t_group_1', 'onebot'))).toHaveLength(1);
-    expect(existsSync(join(base, 'workspace', 'images'))).toBe(false);
+    expect(described[0]).toMatch(/^attachments:\/onebot_t_group_1\/image\.[0-9a-f]{16}\.png$/);
+    expect(readdirSync(join(base, 'attachments', 'onebot_t_group_1'))).toContain(described[0].split('/').pop());
+    expect(existsSync(join(base, 'workspace', 'onebot_t_group_1'))).toBe(false);
     expect(out).toContain('[图片: 述]');
   });
 });

@@ -68,7 +68,7 @@ function attachmentAddress({ data, ref }: MessageAttachment): string | undefined
 }
 
 /**
- * 入站附件的清单，地址见 {@link attachmentAddress}。不从附件描述里取：描述里有群友起的文件名，媒体判据把这份清单当作系统记下的
+ * 入站附件的清单，地址见 {@link attachmentAddress}。不从附件描述里取：描述里有群友起的文件名，附件判据把这份清单当作系统记下的
  * 引用
  */
 function attachmentList(incoming: IncomingMessage): ArchivedAttachment[] {

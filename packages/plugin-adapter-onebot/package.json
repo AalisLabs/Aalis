@@ -75,7 +75,7 @@
         "network",
         "process",
         "provide",
-        "services",
+        "session-attachments",
         "session-manager",
         "storage"
       ],

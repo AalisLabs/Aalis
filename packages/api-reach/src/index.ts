@@ -161,6 +161,8 @@ export type ReachPaths = HostPaths & {
   readonly places: string;
   /** 存下来就会自己生效的内容（人设、技能、她写的插件等） */
   readonly self: string;
+  /** 会话收发与产生的附件 */
+  readonly attachments: string;
 };
 
 export interface ProtectedListsInput {
@@ -255,7 +257,11 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
       // 数据目录下除默认工作区、聊天窗口的文件夹、临时区与 self（归落点）以外的全部。主配置与 secrets.yaml 常链接到别处
       // （dotfiles 仓库），布局里的目录也可能链接到别的磁盘：另以它们为根各列一条，才能按真实路径补上（withRealRoots）
       { path: paths.data, except: [paths.workspace, paths.places, paths.tmp, paths.self].map(path => ({ path })) },
-      ...[paths.config, paths.secrets, paths.state, paths.logs, paths.cache, paths.run].map(path => ({ path })),
+      ...[paths.config, paths.secrets, paths.state, paths.logs, paths.cache, paths.run, paths.attachments].map(
+        path => ({
+          path,
+        }),
+      ),
       // 守护进程加载的代码：安装集的依赖与构建产物（源码形态下另有各包的），以及安装集以外加载的插件
       { path: `${paths.app}/node_modules` },
       { path: `${paths.app}/dist` },
@@ -324,7 +330,7 @@ export function protectedLists(input: ProtectedListsInput): ProtectedLists {
         path: paths.data,
         except: [paths.workspace, paths.places, paths.self, paths.logs, paths.config].map(path => ({ path })),
       },
-      ...[paths.secrets, paths.state, paths.cache, paths.run, paths.tmp].map(path => ({ path })),
+      ...[paths.secrets, paths.state, paths.cache, paths.run, paths.tmp, paths.attachments].map(path => ({ path })),
       // 同一部署下其他实例的数据目录：部署目录下缺省的 data/ 与别的 profile 的 data-<名>/
       { under: paths.app, rest: `^/${DATA_DIR_NAME}(-[^/]*)?(/|$)`, except: [{ path: paths.data }] },
       // 凭据

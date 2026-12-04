@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
@@ -73,9 +74,13 @@ async function setup() {
   await pluginsSettled(app);
   await waitListening(port);
 
-  /** 存储根在数据目录里的位置：workspace 是默认工作区，data 是 state/，pluginData 是 state/plugins，logs 是日志目录 */
+  /**
+   * 存储根在数据目录里的位置：workspace 是默认工作区，attachments 是会话附件，data 是 state/，pluginData 是 state/plugins，logs 是
+   * 日志目录
+   */
   const rootDirs: Record<string, string> = {
     workspace: join(paths.data, 'workspace'),
+    attachments: join(paths.data, 'attachments'),
     data: join(paths.data, 'state'),
     pluginData: join(paths.data, 'state', 'plugins'),
     logs: paths.logs,
@@ -225,6 +230,32 @@ describe('会话条目里的文件句柄', () => {
     ]);
     const fresh = await watch(s.id);
     expect(fresh.snapshot.items, '历史里一样').toEqual(live.items());
+  });
+
+  it('会话附件按会话判：本会话树（含子会话）的签发，别的会话的不在取用范围内不签发', async () => {
+    const { sm, put, send, download, watch } = await setup();
+    const a = await sm.createSession({ name: 'A' });
+    const child = await sm.createSession({ name: 'A-1', parentId: a.id });
+    const b = await sm.createSession({ name: 'B' });
+    const own = `${sessionAttachmentsUri(a.id)}/own.0123456789abcdef.txt`;
+    const childs = `${sessionAttachmentsUri(child.id)}/child.0123456789abcdef.txt`;
+    const others = `${sessionAttachmentsUri(b.id)}/other.0123456789abcdef.txt`;
+    put(own, 'zz-own');
+    put(childs, 'zz-child');
+    put(others, 'zz-other');
+    const live = await watch(a.id);
+
+    await send(a.id, [
+      { kind: 'file', data: own, name: 'own.txt' },
+      { kind: 'file', data: childs, name: 'child.txt' },
+      { kind: 'file', data: others, name: 'other.txt' },
+    ]);
+    await vi.waitFor(() => expect(live.items()).toHaveLength(3));
+    const [mine, fromChild, foreign] = live.items();
+    expect(await (await download(a.id, handleOf(mine))).text()).toBe('zz-own');
+    expect(await (await download(a.id, handleOf(fromChild))).text()).toBe('zz-child');
+    expect(foreign).toMatchObject({ attachments: [{ kind: 'file', name: 'other.txt' }] });
+    expect(foreign?.kind === 'agent-message' && foreign.attachments[0]).not.toHaveProperty('src');
   });
 
   it('data URL 的文件：存档只记名字，历史里是「[文件] 名称」的通知，没有它的内容；网址的文件不签句柄，直接给网址', async () => {

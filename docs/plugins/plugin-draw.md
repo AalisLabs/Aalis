@@ -5,7 +5,7 @@
 
 ## 概述
 
-让纯文本模型画图：模型编写 SVG 或 HTML+内联 CSS 标记，插件用硬化的无头浏览器渲染为 PNG；调用 `draw_animation` 时，带声明式动画（SMIL / CSS `@keyframes`）的标记会被逐帧截图，再由 ffmpeg 合成 GIF。产物落盘到本插件在会话媒体目录里的子目录 `data:/images/<会话目录>/draw/`（[会话媒体的目录约定](../services/media.md#会话媒体的目录约定)），由 `send_attachment` 投递进聊天；会话 id 为空的调用回工具错误。`/clear` 与删除会话经 `memory:clear` 清这个子目录（登记清理类型 `image`，所选类型含它时，会话级清这个会话的，`/clear all` 清各会话的），存储不在时不清、不出结果行。格式分工：图形、图标、梗图、动画用 SVG；图文卡片、表格、海报用 HTML+内联 CSS。渲染引擎由 [util-chromium](../utils/util-chromium.md) 的离线渲染提供，使用独立 Chromium 实例（懒启动、空闲关停），每次渲染开独立浏览器上下文，禁用页面 JavaScript。资源只从调用者提供的内存映射读取，`data:` / `blob:` 可用；其余请求被拦截，解析规则与代理再把漏过的连接送往本机死端口。是否带 Chromium 沙箱由 `sandbox` 决定：默认不带（以 `--no-sandbox --disable-setuid-sandbox` 启动）；打开后带沙箱启动失败时，工具返回错误并写明可以在配置里关掉 `sandbox`，不回落到不带沙箱，下次渲染照样带沙箱启动。
+让纯文本模型画图：模型编写 SVG 或 HTML+内联 CSS 标记，插件用硬化的无头浏览器渲染为 PNG；调用 `draw_animation` 时，带声明式动画（SMIL / CSS `@keyframes`）的标记会被逐帧截图，再由 ffmpeg 合成 GIF。产物经会话附件服务存成调用所在会话的附件（[会话附件](../services/media.md#会话附件)，`attachments:/<会话目录>/draw.<内容哈希>.png` 或 `.gif`，动图抽出来给模型核对的帧叫 `draw-frame`，来历记本插件的名字），由 `send_attachment` 投递进聊天；会话 id 为空的调用回工具错误，会话附件服务不在时落盘报错。清理与保留期归会话附件的提供者（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）。格式分工：图形、图标、梗图、动画用 SVG；图文卡片、表格、海报用 HTML+内联 CSS。渲染引擎由 [util-chromium](../utils/util-chromium.md) 的离线渲染提供，使用独立 Chromium 实例（懒启动、空闲关停），每次渲染开独立浏览器上下文，禁用页面 JavaScript。资源只从调用者提供的内存映射读取，`data:` / `blob:` 可用；其余请求被拦截，解析规则与代理再把漏过的连接送往本机死端口。是否带 Chromium 沙箱由 `sandbox` 决定：默认不带（以 `--no-sandbox --disable-setuid-sandbox` 启动）；打开后带沙箱启动失败时，工具返回错误并写明可以在配置里关掉 `sandbox`，不回落到不带沙箱，下次渲染照样带沙箱启动。
 
 加载、等字体、量内容高与截图各限时 15 秒，超时会关闭这一代 Chromium，同一代其他在飞任务也会失败，下次渲染重新启动；其余单条浏览器协议调用上限 30 秒。这是卡住检测，与等多久无关。浏览器随插件生命周期关闭，不接管宿主的 SIGINT 退出；关浏览器（停用、超时换代、空闲关停）2 秒内没关完就强杀浏览器进程，停用等这几处发起的关闭都落定；停用时浏览器还在启动的（握手还没完成，或握手之后还在等第一个页面），正在启动的浏览器随即被强杀，不等握手的时限（单条浏览器协议调用的上限 30 秒）或等第一个页面的时限（30 秒）；浏览器启动后随即退出的随即报启动失败，不等满 30 秒。注册工具组 `draw`，含 `draw_image`（PNG）与 `draw_animation`（GIF）两个工具。
 
@@ -22,6 +22,7 @@ export default definePlugin({
     tools: optional(tools),
     storage: optional(storage),
     processService: optional(processService),
+    attachments: optional(sessionAttachments),
     logger,
     lifecycle,
     config,

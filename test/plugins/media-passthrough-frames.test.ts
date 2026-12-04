@@ -53,9 +53,9 @@ const SINGLE_GIF = dataUrl('image/gif', gif(1));
 const APNG = dataUrl('image/png', png(chunk('acTL', [...be32(2), ...be32(0)]), chunk('IDAT', [0])));
 const STATIC_PNG = dataUrl('image/png', png(chunk('IDAT', [0])));
 /** 存储里没有扩展名的两帧 GIF */
-const NOEXT_REF = 'data:/images/s/onebot/0123456789abcdef';
+const NOEXT_REF = 'attachments:/s/image.0123456789abcdef';
 /** 存储里扩展名写着 .png 的 JPEG 静图 */
-const JPEG_REF = 'data:/images/s/onebot/fedcba9876543210.png';
+const JPEG_REF = 'attachments:/s/image.fedcba9876543210.png';
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const FRAMES = ['frame-0', 'frame-1', 'frame-2', 'frame-3', 'frame-4'];
 
@@ -193,7 +193,7 @@ describe('transformModelImages 交付形态真值表', () => {
     // 正好 20 MiB 的 base64 末尾带一个填充的「=」：字节数要扣掉填充
     const atLimit = dataUrl('image/jpeg', jpegOf(limit));
     const overLimit = dataUrl('image/jpeg', jpegOf(limit + 1));
-    const bigRef = 'data:/images/s/onebot/0000000000000000.jpg';
+    const bigRef = 'attachments:/s/image.0000000000000000.jpg';
     setMediaRuntime({
       proc: {} as never,
       storage: {
@@ -333,7 +333,7 @@ describe('到达识别（recognizeOnArrival）按字节判动图', () => {
     const report = await svc.processMessage(imageMessage(dataUrl('image/gif', gif(3))));
     expect(vision.modes).toEqual(['combined']);
     expect(report.items[0].description).toMatch(
-      /^\[图片: \[画面］ 一段动图 \| ref:data:\/images\/.+\/media\/[0-9a-f]{16}\.gif\]$/,
+      /^\[图片: \[画面］ 一段动图 \| ref:attachments:\/[^/]+\/image\.[0-9a-f]{16}\.gif\]$/,
     );
   });
 
@@ -344,7 +344,7 @@ describe('到达识别（recognizeOnArrival）按字节判动图', () => {
     svc.registerProcessor(vision.processor);
     const report = await svc.processMessage(imageMessage(dataUrl('image/gif', gif(4))));
     expect(vision.modes).toEqual(['single']);
-    expect(report.items[0].description).toMatch(/^\[图片: 一张图 \| ref:data:\/images\//);
+    expect(report.items[0].description).toMatch(/^\[图片: 一张图 \| ref:attachments:\//);
   });
 
   it('动图抽不出帧、整图也没识别出：不进缓存，下一条照样重试', async () => {

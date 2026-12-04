@@ -9,10 +9,13 @@ import { App, provide } from '../../packages/core/src/index.js';
 import { ffmpegEncodeArgs, ffmpegPaletteArgs, framesToGif } from '../../packages/plugin-draw/src/gif.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import { type DrawCaps, renderRequest, resolveCanvas } from '../../packages/plugin-draw/src/plan.js';
+import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import processLocal from '../../packages/plugin-process-local/src/index.js';
+import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { OfflineRenderer } from '../../packages/util-chromium/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { registerHubs } from '../fixtures/hubs.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -135,6 +138,9 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       provideHostPaths(app2, base2);
       await app2.plugin(storageLocal, {});
       await app2.plugin(processLocal);
+      await registerHubs(app2);
+      await app2.plugin(memoryInMemory);
+      await app2.plugin(sessionManagerPlugin);
       const storage2 = app2.bind({ storage }).storage.use;
       const captured = provideCapturingTools(app2);
       await app2.plugin(drawPlugin, { idleShutdownSec: 0 });
@@ -154,7 +160,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
           await captured.draw_animation({ source, fps: 8, duration_seconds: 1 }, { sessionId: 'onebot:t:group:9' }),
         );
         expect(out.error).toBeUndefined();
-        expect(out.ref).toMatch(/^data:\/images\/onebot_t_group_9\/draw\/draw-[0-9a-f]{16}\.gif$/);
+        expect(out.ref).toMatch(/^attachments:\/onebot_t_group_9\/draw\.[0-9a-f]{16}\.gif$/);
         expect(out.check_frames).toHaveLength(2);
         expect(out.warnings).toBeUndefined();
         // 产物真的在（storage.stat 走真文件系统）
@@ -177,6 +183,9 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       provideHostPaths(app4, base4);
       await app4.plugin(storageLocal, {});
       await app4.plugin(processLocal);
+      await registerHubs(app4);
+      await app4.plugin(memoryInMemory);
+      await app4.plugin(sessionManagerPlugin);
       const captured = provideCapturingTools(app4);
       await app4.plugin(drawPlugin, { idleShutdownSec: 0 });
       await pluginsSettled(app4);
@@ -211,6 +220,9 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       provideHostPaths(app5, base5);
       await app5.plugin(storageLocal, {});
       await app5.plugin(processLocal);
+      await registerHubs(app5);
+      await app5.plugin(memoryInMemory);
+      await app5.plugin(sessionManagerPlugin);
       const storage5 = app5.bind({ storage }).storage.use;
       const captured = provideCapturingTools(app5);
       await app5.plugin(drawPlugin, { idleShutdownSec: 0, scale: 2 });

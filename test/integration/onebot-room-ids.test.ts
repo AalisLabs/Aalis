@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { flowControl } from '../../packages/api-flow-control/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { media } from '../../packages/api-media/src/index.js';
+import { media, type SessionAttachmentsService, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import {
@@ -29,6 +29,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -38,15 +39,18 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // QQ 的会话按会话记录收发：收到的消息与通知按平台、账号与聊天窗口找或建会话（会话管理的 openRoom），会话 id 是随机的；
 // 新会话的记录落了盘才往里存附件、入档、交出，写不进后端的这一件放掉；会话管理不建会话时这一件放掉、记一条告警。
 // 出站、认领、取账号身份按会话记下的账号与窗口，只认根会话。两个账号在同一个群各一个会话；旧写法 id 的记录记齐了的，
-// 入站找到的还是它、回复发到那个群。删了会话以后再来的消息另建一个会话；删除之前收到、还在准备的那条不交出、存下的附件删掉，
-// 通知不入档；删除之前她发的消息在另建的会话里照样撤得回。消息里与引用的消息里的合并转发存下的图算这条消息的附件：随它删掉，
-// 还在路上时清理不删。交出之前出错的这一件不交出，存下的附件随之后的清理删掉。缺群号或
+// 入站找到的还是它、回复发到那个群。删了会话以后再来的消息另建一个会话；删除之前收到、还在准备的那条不交出、存下的附件删掉
+// （附件写到一半时删除等它写完再清），通知不入档；删除之前她发的消息在另建的会话里照样撤得回。消息里与引用的消息里的合并转发
+// 存下的图算这条消息的附件：随它删掉，还在路上时清理不删。交接附件时出错的这一件不交出，存下的附件随之后的清理删掉。缺群号或
 // 对端账号的撤回通知不建会话。账号在群里的禁言按群记：那里的会话删掉、另建之后照样解得掉、不记两条，另建的会话交出第一条
 // 消息时流控已知禁言，前面还有没交出的也不等；会话管理建不了会话时禁言、解禁照样记下，流控里禁着的会话照样解；流控里留着
 // 重启之前的禁言、这里没记着的，解禁时照样解；群里来消息时按实现端报的禁言时间恢复禁言，每个群查一次，账号重连之后再查。工具按会话记录
 // 取当前会话的账号与群（只认 OneBot 的群会话），按群号或 QQ 号找会话找不到时报错；上传文件按记下的窗口类型。
 // 每个在线账号对应一个进程内在 127.0.0.1 启动的假 OneBot 实现端，不连任何外部服务。
 // ════════════════════════════════════════════════════════════
+
+/** 存下的附件里第一份 PNG（元信息是同名加 .json，说明是 README.txt） */
+const storedPng = (written: readonly string[]) => written.find(uri => uri.endsWith('.png'));
 
 /** 一张 PNG 的文件头 */
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);
@@ -208,8 +212,9 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
 }
 
 /**
- * 一个 OneBot 实例（账号 111）配会话管理的替身 rooms（用例可以换掉它的找或建）与流控的替身（muted；交出时流控里它的会话在不在
- * 禁言记在 mutedAt）；inbound 收交给网关的入站，warns 收告警，selfMutes 列出适配器记着的自禁言（账号/群号）
+ * 一个 OneBot 实例（账号 111）配会话管理的替身 rooms（用例可以换掉它的找或建）、接在存储上的会话附件服务与流控的替身
+ * （muted；交出时流控里它的会话在不在禁言记在 mutedAt）；inbound 收交给网关的入站，warns 收告警，selfMutes 列出适配器记着的
+ * 自禁言（账号/群号）
  */
 async function withRoomsDouble() {
   const server = await fakeImplementation('111');
@@ -219,7 +224,9 @@ async function withRoomsDouble() {
   await registerHubs(app);
   provideGateway(app);
   const host = app.bind({ provide, events, platform });
-  host.provide.use(storage, gatedStorage().storage as never);
+  const store = gatedStorage().storage as never;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(processService, {} as never);
   host.provide.use(memory, fakeMemory() as never);
   const rooms = roomsDouble();
@@ -442,21 +449,22 @@ describe('删了会话以后', () => {
     expect(inbound.map(m => m.content).join()).not.toContain('<准备中>');
   });
 
-  it('准备期间会话被删、附件在删除的清理之后才存下：这一件不交出，存下的附件删掉', async () => {
+  it('准备期间会话被删、附件写到一半：删除等它写完再清，这一件不交出，存下的附件删掉', async () => {
     const { server, sm, nth, inbound, store } = await world();
     server('111').push(groupMessage(50001, '<先到>', 1));
     const before = (await nth(1)).sessionId;
-    // 附件的写入先不落：删除的清理跑在它存下之前
+    // 附件的写入先不落：删除开始时它还在写
     store.holdWrites();
     server('111').push({
       ...groupMessage(50001, '', 2),
       message: [{ type: 'image', data: { file: 'a.png', url: `data:image/png;base64,${PNG.toString('base64')}` } }],
     });
     await until(() => store.writes.length === 1, '附件开始写');
-    const [uri] = store.writes;
-    await sm().deleteSession(before);
+    const deleting = sm().deleteSession(before);
     store.releaseWrites();
-    await until(() => store.written.includes(uri), '附件写下');
+    await deleting;
+    await until(() => storedPng(store.written) !== undefined, '附件写下');
+    const uri = storedPng(store.written) ?? '';
     await until(() => !store.files.has(uri), '附件删掉');
     server('111').push(groupMessage(50001, '<删之后>', 3));
     expect((await nth(2)).content).toContain('<删之后>');
@@ -537,14 +545,14 @@ describe('合并转发里存下的图算这条消息的附件', () => {
     const { server, sm, nth, inbound, store } = await forwardWorld();
     server('111').push(groupMessage(50001, '<先到>', 1));
     const before = (await nth(1)).sessionId;
-    // 转发里的图的写入先不落：删除的清理跑在它存下之前
-    store.holdWrites();
+    // 取转发先不回：删除的清理跑在转发里的图存下之前
+    server('111').hold('get_forward_msg');
     server('111').push({ ...groupMessage(50001, '', 2), message: segments });
-    await until(() => store.writes.length === 1, '转发里的图开始写');
-    const [uri] = store.writes;
+    await until(() => server('111').actions.some(a => a.action === 'get_forward_msg'), '在取转发');
     await sm().deleteSession(before);
-    store.releaseWrites();
-    await until(() => store.written.includes(uri), '转发里的图写下');
+    server('111').release();
+    await until(() => storedPng(store.written) !== undefined, '转发里的图写下');
+    const uri = storedPng(store.written) ?? '';
     await until(() => !store.files.has(uri), '转发里的图删掉');
     server('111').push(groupMessage(50001, '<删之后>', 3));
     expect((await nth(2)).content).toContain('<删之后>');
@@ -558,8 +566,8 @@ describe('合并转发里存下的图算这条消息的附件', () => {
     // 识别先不回：这条消息存下转发里的图之后停在交出之前的准备里
     holdRecognition();
     server('111').push({ ...groupMessage(50001, '', 2), message: carrying.合并转发 });
-    await until(() => store.written.length === 1, '转发里的图写下');
-    const [uri] = store.written;
+    await until(() => storedPng(store.written) !== undefined, '转发里的图写下');
+    const uri = storedPng(store.written) ?? '';
     const clear = () =>
       app
         .bind({ hooks })
@@ -580,33 +588,36 @@ describe('合并转发里存下的图算这条消息的附件', () => {
 });
 
 describe('交出之前出错', () => {
-  it('会话管理取代号时抛错：这一件不交出，已存下的附件不再算在路上，清这个会话的图片时删掉', async () => {
-    const { app, host, server, nth, store, warns } = await world();
+  it('交接附件时抛错：这一件不交出，已存下的附件不再算在路上，清这个会话的图片时删掉', async () => {
+    const { app, host, server, nth, store, warns, inbound } = await world();
     server('111').push(groupMessage(50001, '<先到>', 1));
     const room = (await nth(1)).sessionId;
-    // 另提供一个优先的会话管理：取代号在 failing 时抛错，别的照转给会话管理插件
-    let failing = false;
-    const inner = host.sessionManager.list().find(p => p.id === sessionManagerPlugin.name)!.use as unknown as Record<
-      string | symbol,
-      unknown
-    >;
-    const generationOf = (id: string) => {
-      if (failing) throw new Error('<取代号出错>');
-      return (inner.generationOf as (id: string) => number)(id);
+    // 另提供一个优先的会话附件服务：交接抛错，别的照转给会话管理插件提供的那一份
+    const inner = app
+      .bind({ sessionAttachments })
+      .sessionAttachments.list()
+      .find(p => p.id === sessionManagerPlugin.name)!.use;
+    const failing: SessionAttachmentsService = {
+      ...inner,
+      receive(sessionId, origin) {
+        const receipt = inner.receive(sessionId, origin);
+        return {
+          store: file => receipt.store(file),
+          dropped: () => receipt.dropped(),
+          handOver: async () => {
+            throw new Error('<交接出错>');
+          },
+        };
+      },
     };
-    const wrapped = new Proxy({}, { get: (_, key) => (key === 'generationOf' ? generationOf : inner[key]) });
-    host.provide.use(sessionManager, wrapped as never, { priority: 10 });
-    store.holdWrites();
+    host.provide.use(sessionAttachments, failing, { priority: 10 });
     server('111').push({
       ...groupMessage(50001, '', 2),
       message: [{ type: 'image', data: { file: 'a.png', url: `data:image/png;base64,${PNG.toString('base64')}` } }],
     });
-    await until(() => store.writes.length === 1, '附件开始写');
-    const [uri] = store.writes;
-    failing = true;
-    store.releaseWrites();
-    await until(() => warns.some(w => w.includes('<取代号出错>')), '这一件出错');
-    failing = false;
+    await until(() => warns.some(w => w.includes('<交接出错>')), '这一件出错');
+    expect(inbound).toHaveLength(1);
+    const uri = storedPng(store.written) ?? '';
     expect(store.files.has(uri)).toBe(true);
     await app
       .bind({ hooks })

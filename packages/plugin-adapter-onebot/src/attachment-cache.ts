@@ -1,38 +1,28 @@
 // ============================================================
 // attachment-cache.ts — 统一附件落盘（storage URI 版）
 //
-// 入站/出站的 image / audio / video / file 统一缓存到本适配器自己的子目录
-//   data:/{kind}s/{会话目录}/onebot/{sha256-16}.{ext}（@aalis/api-media 的会话媒体目录约定）
+// 入站/出站的 image / audio / video / file 统一存成会话附件（@aalis/api-media 的 sessionAttachments：
+//   attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}）
 //
 // 设计要点：
 // - cacheOneAttachment 负责下载与音频的 ffmpeg 转码，存这一步交给调用方给的 store（收到的消息的附件，连同它与它引用的
-//   消息里合并转发的媒体，经 api-media 的 inboundMedia 存；发出的附件经 writeSessionMedia 存）；get_record 由调用方负责
+//   消息里合并转发的媒体，经会话附件服务的 receive 存；发出的附件经它的 write 存）；get_record 由调用方负责
 // - 下载与转码接调用方给的中止信号（本插件这次激活的）：停用、停机时随之停下，不等各自的时限
 // - 单文件 size cap 由调用方传入，超限直接返回 null
-// - 文件名按内容寻址，自然去重（api-media 的命名约定）
+// - 文件名带内容哈希，同名同内容的自然去重（会话附件的命名约定）
 // - 返回落盘的存储地址，写进附件引用
 // - loadAttachmentBuffer 各分支的来源写在分支上；入站消息段的来源解析时已滤过（见 types.ts 的 segmentSource）
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import { writeSessionMedia } from '@aalis/api-media';
+import type { AttachmentInput } from '@aalis/api-media';
 import type { Network } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 
-type AttachmentKind = 'image' | 'audio' | 'video' | 'file';
-
-/** 本适配器在会话媒体目录里的子目录名（写入方） */
-export const MEDIA_WRITER = 'onebot';
-
-/** 存一份附件、交回它的存储地址（落在 `data:/{kind}s/{会话目录}/onebot/` 下） */
-export type StoreAttachment = (kind: AttachmentKind, bytes: Buffer<ArrayBuffer>, ext: string) => Promise<string>;
-
-/** 发出时缓存的附件的存法：不经 inboundMedia，直接存进这个会话里本适配器的子目录 */
-export function storeInSession(storage: Pick<StorageService, 'writeFile'>, sessionId: string): StoreAttachment {
-  return (kind, bytes, ext) => writeSessionMedia(storage, { kind, sessionId, writer: MEDIA_WRITER }, bytes, ext);
-}
+/** 存一份附件进会话附件、交回它的存储地址 */
+export type StoreAttachment = (file: AttachmentInput) => Promise<string>;
 
 /**
  * 流式读取响应体并限额：Content-Length 头超限即拒；流式累计超 maxBytes 即 abort 返回 null。
@@ -112,17 +102,18 @@ async function loadAttachmentBuffer(
 }
 
 /**
- * 把单个附件下载（必要时转码）后经 store 落盘，返回落盘的存储地址。超过 maxBytes、失败返回 null；signal 中止时抛中止原因。
- * - audio：先 ffmpeg → 16kHz mono WAV，再以 .wav 入库（用户期望转码后存储，
- *   方便后续 LLM 反复分析；同时避免下游每次重转码）。
- * - 其他 kind：原样落盘，扩展名取文件头判定的格式（@aalis/util-file-signature），认不出的落 .bin，不按 kind 猜。
+ * 把单个附件下载（必要时转码）后经 store 落盘，返回落盘的存储地址。name 是附件的原文件名（没有时不给）。超过 maxBytes、
+ * 失败返回 null；signal 中止时抛中止原因。
+ * - audio：先 ffmpeg → 16kHz mono WAV，再入库（用户期望转码后存储，方便后续 LLM 反复分析；同时避免下游每次重转码）。
+ * - 其他 kind：原样落盘，扩展名由会话附件按内容判出。
  */
 export async function cacheOneAttachment(
   storage: StorageService,
   proc: ProcessService,
   network: Pick<Network, 'fetchUntrusted'>,
-  kind: 'image' | 'audio' | 'video' | 'file',
+  kind: AttachmentInput['kind'],
   source: string,
+  name: string | undefined,
   store: StoreAttachment,
   maxBytes: number,
   logger: { warn: (msg: string) => void },
@@ -131,7 +122,6 @@ export async function cacheOneAttachment(
   const buf = await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal);
   if (!buf) return null;
   const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
-  const ext = format?.ext ?? 'bin';
   if (kind === 'audio') {
     // SILK（QQ 语音原生格式）ffmpeg 无解码器，转码必败——就地短路，省一次注定失败的
     // 子进程+临时目录。入站路径正常经 get_record 先转 mp3 不会走到这；走到这的是
@@ -142,12 +132,12 @@ export async function cacheOneAttachment(
     }
     const wav = await transcodeAudioBufferToWav(proc, storage, buf, signal);
     if (!wav) {
-      logger.warn(`OneBot 音频转 WAV 失败 (in=${ext}, size=${buf.byteLength}B)，保留原 URL`);
+      logger.warn(`OneBot 音频转 WAV 失败 (in=${format?.ext ?? 'bin'}, size=${buf.byteLength}B)，保留原 URL`);
       return null;
     }
-    return wav.byteLength > maxBytes ? null : await store('audio', wav, 'wav');
+    return wav.byteLength > maxBytes ? null : await store({ kind: 'audio', bytes: wav, name });
   }
-  return buf.byteLength > maxBytes ? null : await store(kind, buf, ext);
+  return buf.byteLength > maxBytes ? null : await store({ kind, bytes: buf, name });
 }
 
 /**

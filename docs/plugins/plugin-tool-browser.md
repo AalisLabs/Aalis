@@ -24,7 +24,7 @@ export default definePlugin({
     sessionManager: optional(sessionManager),
     webui: optional(webuiServer),
     proc: optional(processService),
-    storage: optional(storage),
+    attachments: optional(sessionAttachments),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -82,11 +82,11 @@ Chrome 自带的本地网络访问限制只对浏览器直连的请求起作用�
 
 ## 截图的交付形态
 
-`browser_screenshot` 的 PNG **一律先落盘**到 `tmp:/browser/{会话目录}/shot-{内容 sha256 前 16 位}.png`（会话目录名按 [会话媒体的目录约定](../services/media.md#会话媒体的目录约定) 的 `sessionDirName` 换，会话 id 为空时回工具错误），文本结果里恒带 `ref`，附带的说明按两条路分写：这次调用的主模型能看图时（`acceptsImages`，agent 按模型服务登记的能力填），PNG 随结果的 `images` 一并交出，说明是「图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment」；主模型不能看图、或调用方只读 `content`（mcp-server、workflow）时拿不到 `images`，说明是「图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送」。
+`browser_screenshot` 的 PNG **一律先落盘**：经会话附件服务存成调用所在会话的附件 `attachments:/{会话目录}/screenshot.{内容哈希}.png`（[会话附件](../services/media.md#会话附件)，来历记本插件的名字），文本结果里恒带 `ref`，附带的说明按两条路分写：这次调用的主模型能看图时（`acceptsImages`，agent 按模型服务登记的能力填），PNG 随结果的 `images` 一并交出，说明是「图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment」；主模型不能看图、或调用方只读 `content`（mcp-server、workflow）时拿不到 `images`，说明是「图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送」。
 
-base64 任何情况下都不进文本结果：整张 PNG 的 base64 有几十万字符，主模型看不到图，还会灌满上下文并落进历史。落盘失败时才退回「只给 `images`」；若此时调用方也接不住图，工具直接返回错误。
+base64 任何情况下都不进文本结果：整张 PNG 的 base64 有几十万字符，主模型看不到图，还会灌满上下文并落进历史。落盘失败时（会话附件服务不在也算）才退回「只给 `images`」；若此时调用方也接不住图，工具直接返回错误。
 
-文件名取内容哈希，同一张图反复截图落在同一个文件上（零增量）。**这些文件不会自动清理**：`tmp` 根下的 `browser/` 目录由使用者自行清理（或交给宿主对 `tmp` 根的清理策略），插件既不设 TTL 也不在拆卸时删。
+文件名带内容哈希，同一个会话里同一张图反复截图落在同一个文件上（零增量）。截图与别的会话附件一样随 `/clear`、删会话与保留期清理（见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）。
 
 ## 浏览器实例
 

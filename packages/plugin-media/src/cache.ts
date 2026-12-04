@@ -5,11 +5,10 @@
 // 复用 vision 识别结果。值**只存裸描述**：ref 标记等包装由各消费点按自己的
 // 形态重建，存格式化文本会让另一侧拿到嵌套包装（[图片: [图片 | ref:...]]）。
 //
-// 键：附件落盘的存储地址带着会话目录（`data:/{kind}s/{会话目录}/{写入方}/{文件}`，见 @aalis/api-media 的
-// 会话媒体目录约定），同一张图在不同群会落成两个地址。按内容寻址的写入方把文件名写成内容哈希（api-media 的命名
-// 约定），**无上下文**的描述取文件名里的内容哈希做键，让表情包这类高频重复内容跨会话只识别一次；**带会话上下文**
-// 的描述（contextHistory 开启、识别时带上了会话语境）与文件名不是内容哈希的（如绘图产物）用存储地址做键，只在
-// 本会话内复用——否则等于把 A 群的语境搬进 B 群。
+// 键：会话附件的存储地址带着会话目录（`attachments:/{会话目录}/{原文件名}.{内容哈希}.{扩展名}`，见 @aalis/api-media 的
+// 会话附件约定），同一张图在不同群会落成两个地址。**无上下文**的描述取文件名里的内容哈希（api-media 的 contentHashOf）
+// 做键，让表情包这类高频重复内容跨会话只识别一次；**带会话上下文**的描述（contextHistory 开启、识别时带上了会话语境）
+// 与不是会话附件的存储地址用存储地址做键，只在本会话内复用——否则等于把 A 群的语境搬进 B 群。
 // 网址与 data URI 一律原样做键；但这类来源**落盘后**就有存储地址了，落盘点登记一次「来源 → 落盘地址」别名
 // （见 rememberDescriptionAlias），此后按原始来源串查也落到落盘地址的键上。
 //
@@ -19,10 +18,11 @@
 // /clear 与删除会话经 clearDescriptionCache 清理内存条目与快照（memory:clear 中间件在 index.ts）。
 // ============================================================
 
-import { MEDIA_KIND_DIRS, sessionDirName } from '@aalis/api-media';
+import { contentHashOf, sessionAttachmentsUri } from '@aalis/api-media';
 import { isStorageNotFound, isStorageUri } from '@aalis/api-storage';
 import { TextError } from '@aalis/schema-i18n';
 import { createBoundedMap } from '@aalis/util-bounded-map';
+import { MEDIA_FORMATS } from '@aalis/util-file-signature';
 import { getMediaRuntime } from './runtime.js';
 import { t } from './texts.js';
 
@@ -61,9 +61,6 @@ let snapshotDeleted = false;
  */
 let snapshotIO: Promise<void> = Promise.resolve();
 
-/** 按内容寻址的文件名（api-media 的命名约定）：分组 1 为内容哈希 */
-const CONTENT_NAME = /\/([0-9a-f]{16})\.[a-z0-9]+$/;
-
 /**
  * 描述在 `/clear` 里归属的类型：describeVideo 的视频描述归 video，其余（静态图、动图）归 image。
  * 视频描述的键带 {@link VIDEO_VARIANT} 后缀，与图片描述不共键，才分得开。
@@ -75,13 +72,11 @@ type DescriptionKind = (typeof DESCRIPTION_KINDS)[number];
 export const VIDEO_VARIANT = 'video';
 
 /**
- * 文件名按内容寻址的存储地址 → 内容哈希键；其余来源（网址、data URI、文件名不是内容哈希的存储地址）原样返回。
- *
- * 只认存储地址、且只认小写十六进制（落盘侧 toString('hex') 只产小写），不认网址：图床用
- * `/images/{段}/{16位hex}.jpg` 布局的远端直链同样有这种文件名，按它认会把两张不同的图判成同一张。
+ * 会话附件的地址 → 内容哈希键；其余来源（网址、data URI、不是会话附件的存储地址）原样返回。不认网址：远端直链的文件名
+ * 也可能带着十六位十六进制，按它认会把两张不同的图判成同一张。
  */
 export function descriptionKey(source: string): string {
-  return (isStorageUri(source) && CONTENT_NAME.exec(source)?.[1]) || source;
+  return contentHashOf(source) ?? source;
 }
 
 /**
@@ -206,15 +201,14 @@ export async function closeDescriptionCache(): Promise<void> {
 
 /**
  * 清理描述缓存里属于 kinds 的条目，按类型回删掉的条目数。/clear 与删除会话（memory:clear）用。
- * 条目按键归类（视频描述带 {@link VIDEO_VARIANT} 后缀），别名按落盘地址所在的种类目录归类（视频目录下的归 video）。
+ * 条目按键归类（视频描述带 {@link VIDEO_VARIANT} 后缀），别名按落盘地址的扩展名归类（视频格式的归 video）。
  *
  * 不传会话即全局清理：删掉所选类型的全部条目与别名。两类都清时删掉快照文件；只清一类时重写快照，
  * 另一类留在快照里。本次运行因读快照失败而禁写时，全局清理一律删掉快照文件：读不出就无从只删一类，
  * 那份旧快照里也有要清的描述；另一类随之从磁盘上消失，代价只是重启后重新识别。
  *
- * 传会话只删键与别名落在这个会话的媒体目录下（`data:/<种类目录>/<会话目录>/`，不论哪家写的）的：带该会话语境的
- * 描述与文件名不是内容哈希的描述以存储地址为键；内容哈希键跨会话共享，无从按会话归属，保留。别名不进快照，删掉了
- * 条目时重写快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
+ * 传会话只删键与别名落在这个会话的附件目录下（`attachments:/<会话目录>/`）的：带该会话语境的描述以存储地址为键；
+ * 内容哈希键跨会话共享，无从按会话归属，保留。别名不进快照，删掉了条目时重写快照。禁写时磁盘上的旧快照无从改写，内存侧清完后抛错说明；本次运行里全局清理已删掉快照文件时不抛，
  * 那时磁盘上已没有会在重启时恢复的描述。
  *
  * signal 是本插件这次激活的中止信号：排到时已断（这次激活已开始关闭）的不清，抛它的中止原因。信号在关闭一开始就断，
@@ -227,11 +221,8 @@ export function clearDescriptionCache(
 ): Promise<Record<DescriptionKind, number>> {
   return queueSnapshotIO(async () => {
     signal.throwIfAborted();
-    const prefixes =
-      sessionId === undefined
-        ? undefined
-        : Object.values(MEDIA_KIND_DIRS).map(dir => `${dir}/${sessionDirName(sessionId)}/`);
-    const inScope = (landed: string) => !prefixes || prefixes.some(prefix => landed.startsWith(prefix));
+    const prefix = sessionId === undefined ? undefined : `${sessionAttachmentsUri(sessionId)}/`;
+    const inScope = (landed: string) => prefix === undefined || landed.startsWith(prefix);
     const removed: Record<DescriptionKind, number> = { image: 0, video: 0 };
     for (const [key] of cache.entries()) {
       const kind = kindOfKey(key);
@@ -266,8 +257,10 @@ function kindOfKey(key: string): DescriptionKind {
   return key.endsWith(`#${VIDEO_VARIANT}`) ? 'video' : 'image';
 }
 
+/** 别名的落盘地址的种类：扩展名是视频格式的归 video，其余归 image */
 function kindOfRef(ref: string): DescriptionKind {
-  return ref.startsWith(`${MEDIA_KIND_DIRS.video}/`) ? 'video' : 'image';
+  const ext = /\.([a-z0-9]+)$/.exec(ref)?.[1];
+  return Object.values(MEDIA_FORMATS).some(f => f.kind === 'video' && f.ext === ext) ? 'video' : 'image';
 }
 
 /** 可进快照的键：落盘的两种键，内容哈希键与存储地址键（都可带详略档或视频后缀）。 */

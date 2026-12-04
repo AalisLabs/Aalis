@@ -19,7 +19,7 @@ import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { llm } from '@aalis/api-llm';
-import { clearSessionMedia, media } from '@aalis/api-media';
+import { media, sessionAttachments } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
@@ -34,7 +34,7 @@ import { clearDescriptionCache, closeDescriptionCache, DESCRIPTION_KINDS, loadDe
 import { buildInputMiddleware } from './input-middleware.js';
 import { DEFAULT_AUDIO_PROMPT, DEFAULT_VISION_BATCH_PROMPT, DEFAULT_VISION_PROMPT } from './llm-adapter.js';
 import { setMediaRuntime } from './runtime.js';
-import { MEDIA_WRITER, type MediaConfigResolved, MediaServiceImpl } from './service.js';
+import { type MediaConfigResolved, MediaServiceImpl } from './service.js';
 import { t } from './texts.js';
 import { registerMediaTools } from './tools.js';
 
@@ -282,7 +282,7 @@ const uses = {
   tools: optional(tools),
   memory: optional(memory),
   /**
-   * 看图工具的媒体判据按它认别的会话。必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的媒体会被当成本会话的
+   * 看图工具的附件判据按它认别的会话。必需：它不在时判据认不出别的会话，目录名与本会话相同的别的会话的附件会被当成本会话的
    * 放行
    */
   sessionManager,
@@ -291,6 +291,8 @@ const uses = {
   doctor: optional(doctor),
   /** 登记 /clear 的 image、video 类型 */
   contributions: optional(contributions),
+  /** 内联交来的图存成会话附件；缺席时这些图存不下，描述不带引用 */
+  attachments: optional(sessionAttachments),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -342,26 +344,15 @@ function run(caps: Caps): void {
   });
   caps.lifecycle.use.onDispose(() => closeDescriptionCache());
 
-  // 参与 memory:clear（/clear 与删除会话），按所选类型清理，各行标 type：
-  // - 上传的图片（本插件在会话媒体目录里的子目录）归 image：会话级清这个会话的，全局清各会话的；
-  // - 描述缓存：视频描述（describeVideo 写入）归 video，其余描述归 image，各回一行。全局清理删掉所选类型的内存条目与
-  //   别名，两类都清时删掉快照、只清一类时重写快照；会话级只删键落在本会话媒体目录下的描述（带本会话语境的、文件名
-  //   不是内容哈希的），内容哈希键跨会话共享、无从按会话归属，保留。
-  // 两个类型都登记，/clear -t 才选得中（别的写入方也登记同名类型，帮助里只列一次）。
+  // 参与 memory:clear（/clear 与删除会话），按所选类型清描述缓存，各行标 type：视频描述（describeVideo 写入）归 video，其余
+  // 描述归 image，各回一行。全局清理删掉所选类型的内存条目与别名，两类都清时删掉快照、只清一类时重写快照；会话级只删键落在
+  // 本会话附件目录下的描述（带本会话语境的），内容哈希键跨会话共享、无从按会话归属，保留。
+  // 两个类型都登记，/clear -t 才选得中（会话附件也登记同名类型，帮助里只列一次）。
   caps.contributions.use.contribute('memory:clear-type', { id: 'image', label: t('clearTypeImage') });
   caps.contributions.use.contribute('memory:clear-type', { id: 'video', label: t('clearTypeVideo') });
   caps.hooks.use.middleware('memory:clear', async (data, next) => {
     const sessionId = data.scope === 'all' ? undefined : data.sessionId;
     if (data.scope === 'all' || sessionId) {
-      if (!data.types || data.types.includes('image')) {
-        const line = { source: 'media-image', type: 'image' };
-        try {
-          const count = await clearSessionMedia(caps.storage.use, 'image', MEDIA_WRITER, sessionId);
-          data.results.push({ ...line, success: true, message: t('uploadsCleared', { count }) });
-        } catch (err) {
-          data.results.push({ ...line, success: false, message: t('uploadsFailed', { error: textOf(err) }) });
-        }
-      }
       const kinds = DESCRIPTION_KINDS.filter(k => !data.types || data.types.includes(k));
       if (kinds.length > 0) {
         const source = 'media-description';

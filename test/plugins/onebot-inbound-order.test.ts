@@ -9,7 +9,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { getPlatformAdapters, platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type AppOptions, type Logger, optional, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
@@ -46,8 +46,6 @@ const { WebSocketServer } = createRequire(
 const SELF = '10000';
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(24)]);
 const PNG_URI = `data:image/png;base64,${PNG.toString('base64')}`;
-/** 另一张图：内容不同，落盘的地址也不同 */
-const PNG2_URI = `data:image/png;base64,${Buffer.concat([PNG, Buffer.from([1])]).toString('base64')}`;
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -123,7 +121,6 @@ async function boot({
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
-  provideRooms(app);
   const host = app.bind({ provide, events, hooks, platform: optional(platform) });
   const files = new Map<string, Buffer>();
   let writes = 0;
@@ -132,7 +129,7 @@ async function boot({
     release = r;
   });
   cleanups.push(async () => release());
-  host.provide.use(storage, {
+  const store = {
     async stat(uri: string) {
       return { size: files.get(uri)?.byteLength ?? 0, isDirectory: false };
     },
@@ -146,7 +143,9 @@ async function boot({
       await landing;
       files.set(uri, Buffer.from(data));
     },
-  } as never);
+  } as unknown as StorageService;
+  provideRooms(app, store);
+  host.provide.use(storage, store);
   host.provide.use(processService, {
     async makeTempDir() {
       return { uri: 'data:/tmp/t', path: '/host/tmp/t', cleanup: async () => {} };
@@ -264,8 +263,7 @@ async function boot({
 
 const text = (s: string) => ({ type: 'text', data: { text: s } });
 const image = { type: 'image', data: { file: 'a.png', url: PNG_URI } };
-const image2 = { type: 'image', data: { file: 'b.png', url: PNG2_URI } };
-const IMAGE_REF = /^\[图片 \| ref:data:\/images\//;
+const IMAGE_REF = /^\[图片 \| ref:attachments:\//;
 /** 假实现端对取转发内容的回应：转发里只有一句话 */
 const FORWARDED = { type: 'node', data: { nickname: '乙', user_id: '30002', content: [text('转发里的话')] } };
 /** 一段内嵌内容的合并转发：里面只有一句话 */
@@ -532,11 +530,12 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
     expect(t.lookups()).toBe(1);
   });
 
-  it('各件交之前的准备同时做：同一个会话连着两张图，第一张还在落盘时第二张已经开始落盘；放行之后仍按收到的先后交', async () => {
+  it('各件交之前的准备同时做：同一个会话里图还在落盘时，后收到的合并转发已经在等模型写摘要；放行之后仍按收到的先后交', async () => {
     const t = await boot();
     t.say(30001, [image], GROUP);
-    t.say(30001, [image2], GROUP);
-    await until(() => t.writes() === 2);
+    await until(() => t.writes() === 1);
+    t.say(30001, [{ type: 'forward', data: { id: 'F1' } }], GROUP);
+    await until(() => t.asks() === 1);
     expect(t.inbound).toEqual([]);
     t.release();
     await until(() => t.inbound.length === 2);

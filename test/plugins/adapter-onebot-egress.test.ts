@@ -3,9 +3,10 @@ import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -14,6 +15,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { fakeEgress } from '../helpers/fake-egress.js';
 import { loopbackOnly } from '../helpers/loopback-only.js';
 
@@ -67,11 +69,13 @@ async function boot(url: string) {
   provideGateway(app);
   const host = app.bind({ provide, events });
   const files = new Map<string, Buffer>();
-  host.provide.use(storage, {
+  const store = {
     async writeFile(uri: string, data: Uint8Array | string) {
       files.set(uri, Buffer.from(data));
     },
-  } as never);
+  } as unknown as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, { ...roomsDouble(), getSession: () => undefined } as never);
   const inbound: IncomingMessage[] = [];

@@ -413,6 +413,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
           network,
           task.kind,
           task.src,
+          undefined,
           store,
           attachmentMaxBytes,
           logger,

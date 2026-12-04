@@ -2,12 +2,12 @@ import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
 import type { I18nService } from '../../packages/api-i18n/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
-import type { MediaService } from '../../packages/api-media/src/index.js';
+import { type MediaService, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import type { ProcessService } from '../../packages/api-process/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
-import { type StoreAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import type { StoreAttachment } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import type { ForwardMediaTask } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.js';
 import type { ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
@@ -323,7 +323,13 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
   };
 
   const files = opts.brokenDownload ? fixedRef<StorageService>(undefined).use : (storage as unknown as StorageService);
-  h.store = storeInSession(files, SESSION);
+  // 存法的替身：经本夹具的 storage 写进这个会话的附件目录，按先后编号
+  let stored = 0;
+  h.store = async file => {
+    const uri = `${sessionAttachmentsUri(SESSION)}/${file.kind}-${++stored}.bin`;
+    await files.writeFile(uri, Buffer.from(file.bytes));
+    return uri;
+  };
   h.expander = createForwardExpander<object>({
     logger,
     // 本文件测的是两阶段解析结构：原文持久化与摘要模型缺席，展开只走内存缓存
@@ -362,7 +368,7 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
 
     // 识别被闸门卡住（0 完成、至多 concurrency=2 在飞）时，5 张图应全部完成落盘。
     // 旧结构（节点串行+内联识别）下这里最多落 2 张——本断言是结构差异的判别锚。
-    expect(await waitFor(() => h.writes.filter(w => w.includes('/images/')).length === 5)).toBe(true);
+    expect(await waitFor(() => h.writes.filter(w => w.startsWith('attachments:/')).length === 5)).toBe(true);
     expect(h.describeDone).toBe(0);
     expect(h.describeCalls.length).toBeLessThanOrEqual(2);
 
@@ -380,7 +386,7 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
     h.releaseDescribe();
     await pending;
     for (const src of h.describeCalls) {
-      expect(src).toMatch(/^data:\/images\/onebot_test_group_1\/onebot\//);
+      expect(src).toMatch(/^attachments:\/onebot_test_group_1\/image-/);
     }
     // 本夹具的图是 data URI：适配器只给 http(s) 来源登记「原始 URL → 落盘 ref」别名
     // （data URI 由 plugin-media 落盘处自登记，适配器再登记只会把整段 base64 钉进别名表）
@@ -407,7 +413,7 @@ describe('forward-expand 两阶段解析器（下载先行、识别受限并发�
 
     // 识别闸门卡死（0 完成、至多 2 在飞）时，两条转发共 10 次落盘应全部完成。
     // 串行 for 变异下 F2 的 5 张一个都不会落——探针实测形状。
-    expect(await waitFor(() => h.writes.filter(w => w.includes('/images/')).length === 10)).toBe(true);
+    expect(await waitFor(() => h.writes.filter(w => w.startsWith('attachments:/')).length === 10)).toBe(true);
     expect(h.describeDone).toBe(0);
     expect(h.describeCalls.length).toBeLessThanOrEqual(2);
 

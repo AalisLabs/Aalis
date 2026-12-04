@@ -43,7 +43,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-media/src/ffmpeg.ts': {
     kinds: ['process'],
-    why: '抽帧、转码的 ffmpeg 是插件自己定的命令与参数，输入是会话媒体或它自己的临时文件',
+    why: '抽帧、转码的 ffmpeg 是插件自己定的命令与参数，输入是会话附件或它自己的临时文件',
   },
   'plugin-media/src/tools.ts': {
     kinds: ['reach'],
@@ -71,7 +71,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-tool-browser/src/index.ts': {
     kinds: ['process'],
-    why: '下载浏览器的子进程是插件自己定的命令；截图写进会话媒体，不收本机路径',
+    why: '下载浏览器的子进程是插件自己定的命令；截图写进会话附件，不收本机路径',
   },
   'plugin-tool-onebot/src/index.ts': {
     kinds: ['reach'],

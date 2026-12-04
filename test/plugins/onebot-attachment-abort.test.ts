@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { media } from '../../packages/api-media/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
+import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -96,9 +96,10 @@ async function boot(replies: Record<string, unknown> = {}) {
   cleanups.push(() => app.stop());
   await registerHubs(app);
   provideGateway(app);
-  provideRooms(app);
+  const store = { writeFile: async () => {}, readFile: async () => WAV } as unknown as StorageService;
+  provideRooms(app, store);
   const host = app.bind({ provide, events });
-  host.provide.use(storage, { writeFile: async () => {}, readFile: async () => WAV } as never);
+  host.provide.use(storage, store);
   const transcodes: Array<AbortSignal | undefined> = [];
   host.provide.use(processService, {
     async makeTempDir() {

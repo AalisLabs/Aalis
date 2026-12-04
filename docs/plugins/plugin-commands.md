@@ -119,10 +119,10 @@ export default definePlugin({
 | `context` | 本插件 | 消息历史（含归档）与会话上下文：会话摘要、角色状态、已发现工具、待办随它清（这些插件不另登记）；`/clear all` 时另清 OneBot 合并转发原文 |
 | `summary` | plugin-memory-summary | 会话摘要 |
 | `vector` | plugin-memory-vector | 向量记忆 |
-| `image` | plugin-adapter-onebot、plugin-media、plugin-draw | 图片：OneBot 收发的、上传的与绘图产物，各清自己的子目录、各出一行（见 [会话媒体的目录约定](../services/media.md#会话媒体的目录约定)）；plugin-media 另清图片描述缓存（会话级只清键落在本会话媒体目录下的描述） |
-| `video` | plugin-adapter-onebot、plugin-media | 视频：OneBot 收发的；plugin-media 另清视频描述缓存（视频描述跨会话共享，会话级清理不删） |
-| `audio` | plugin-adapter-onebot | 语音：OneBot 收发的 |
-| `file` | plugin-adapter-onebot | 文件：OneBot 收发的 |
+| `image` | plugin-session-manager、plugin-media | 图片：会话附件里元信息种类是图片的（收发的、上传的、绘图产物与截图，见 [plugin-session-manager 的「会话附件」](./plugin-session-manager.md#会话附件)）；plugin-media 另清图片描述缓存（会话级只清键落在本会话附件目录下的描述） |
+| `video` | plugin-session-manager、plugin-media | 视频：会话附件里的视频；plugin-media 另清视频描述缓存（视频描述跨会话共享，会话级清理不删） |
+| `audio` | plugin-session-manager | 语音：会话附件里的语音 |
+| `file` | plugin-session-manager | 文件：会话附件里的文件 |
 | `persona` | plugin-persona | 会话角色状态 |
 | `checkpoint` | plugin-checkpoint | 检查点（对话回滚存档） |
 | `user-profile` | plugin-user-profile | 用户档案（跨会话） |

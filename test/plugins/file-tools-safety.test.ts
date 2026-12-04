@@ -96,7 +96,7 @@ beforeEach(() => {
   });
   const deps = localDeps(base, fsFiles(unreadable, ioFailing, deniedNotFound));
   registerFileTools(svc, { maxReadSize: 1048576, maxSearchBytes: 1048576, maxWriteSize: 10485760, ...deps });
-  // 取文件读的会话媒体是替身：调用所在会话（s1）收到的一份
+  // 取文件读的会话附件是替身：调用所在会话（s1）收到的一份
   registerFileTake(svc, {
     ...deps,
     storage: { ...deps.storage, stat: async () => ({ size: 3 }), readFile: async () => Buffer.from('PDF') } as never,
@@ -155,7 +155,7 @@ describe('改动类工具按路径串行：并发改同一文件不丢改动', (
     let release!: () => void;
     gates.set(join(base, 'new.txt'), new Promise<void>(resolve => (release = resolve)));
     const appended = call('file_append', { path: 'new.txt', content: 'x\n' });
-    const taken = call('file_take', { ref: 'data:/files/s1/zz-in/r.pdf', path: 'new.txt' });
+    const taken = call('file_take', { ref: 'attachments:/s1/r.pdf', path: 'new.txt' });
     // 追加停在写之前：给取文件时间（不排队的话它这时已经写下，随后被追加盖掉）
     await Promise.race([taken, new Promise(resolve => setTimeout(resolve, 100))]);
     release();

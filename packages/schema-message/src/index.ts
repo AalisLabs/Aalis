@@ -133,7 +133,7 @@ export interface MessageAttachment {
   /** 媒介类型 */
   kind: 'image' | 'audio' | 'video' | 'file';
   /**
-   * 内容：base64 data URL / http(s) URL / file:// URI / storage URI（`<根>:/路径`，如 `data:/images/…`，经 storage 服务读取；
+   * 内容：base64 data URL / http(s) URL / file:// URI / storage URI（`<根>:/路径`，如 `attachments:/…`，经 storage 服务读取；
    * 与 data URL 以有无 `;base64,` 区分）；下游决定如何解析
    */
   data: string;
@@ -228,7 +228,7 @@ export interface IncomingMessage {
   /**
    * 这条入站交接完的时刻（Date.now()）：进了 agent 的通道（agent 写），或网关对它的处理到此为止、没进通道（被相位挡下、被放掉，网关
    * 写）。在这之前它还在路上：清消息历史时 agent 放掉的是已在通道里的，还在路上的清完照常处理，存了它附件的写入方据此清理时不删这些
-   * 附件（api-media 的 inboundMedia）。没一到就记的输入以交进通道的时刻为位置（见 {@link placeOf}）。不落库、不进模型
+   * 附件（api-media 的会话附件）。没一到就记的输入以交进通道的时刻为位置（见 {@link placeOf}）。不落库、不进模型
    */
   handedOver?: number;
   /**
@@ -550,7 +550,7 @@ export interface OutgoingMessage {
    * 正文含平台标记、要解析：有标记语法的适配器（如 OneBot 的 `<at>`、`<image|record|video url>`、`<reply>`）把它们解析成
    * @、媒体与引用，并可分条延迟发送；不设的正文按纯文字原样整条发出，不解析、不分条。要发平台标记的出站自己设它；
    * attachments 不受它影响。媒体标记的地址不是网址的（本机路径、存储地址、data URI 等），适配器不得自己读取，也不交给实现端，
-   * 一律去掉并报投递失败：存储里的媒体由发图的插件在派发前过媒体判据转成附件，留在正文里的存储地址是没转成的（过
+   * 一律去掉并报投递失败：存储里的媒体由发图的插件在派发前过附件判据转成附件，留在正文里的存储地址是没转成的（过
    * 不了判据、读不出、不是对应媒体，或没装它）。正文里的媒体标记怎么发，见 docs/services/media.md
    */
   markup?: boolean;

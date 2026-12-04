@@ -2,6 +2,7 @@ import { expect, vi } from 'vitest';
 import { commands } from '../../packages/api-commands/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway, windowKey } from '../../packages/api-gateway/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import type { MemoryService } from '../../packages/api-memory/src/index.js';
 import {
   type RoomAddress,
@@ -11,8 +12,10 @@ import {
   sessionManager,
   TAKE_UNKNOWN,
 } from '../../packages/api-session-manager/src/index.js';
+import type { StorageService } from '../../packages/api-storage/src/index.js';
 import { type App, provide } from '../../packages/core/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
+import { sessionAttachmentsOver } from './session-attachments.js';
 
 // ════════════════════════════════════════════════════════════
 // IM 房间的测试件。房间只由会话管理按地址找或建（openRoom）建档，会话 id 是随机的；按 id 建档（ensureSession）建不出房间。
@@ -194,9 +197,14 @@ export function roomsDouble(): Pick<
   };
 }
 
-/** 在根上登记 {@link roomsDouble}：QQ 适配器把会话管理声明成必需。交回登记的替身 */
-export function provideRooms(app: App): ReturnType<typeof roomsDouble> {
+/**
+ * 在根上登记 {@link roomsDouble} 与接在 store 上的会话附件服务（{@link sessionAttachmentsOver}）：QQ 适配器把这两个（会话管理
+ * 插件提供）声明成必需。不给 store 时附件服务接在空的存储上，写附件会抛错，给不存附件的用例用。交回登记的替身
+ */
+export function provideRooms(app: App, store = {} as StorageService): ReturnType<typeof roomsDouble> {
   const rooms = roomsDouble();
-  app.bind({ provide }).provide.use(sessionManager, rooms as never);
+  const { provide: root } = app.bind({ provide });
+  root.use(sessionManager, rooms as never);
+  root.use(sessionAttachments, sessionAttachmentsOver(store));
   return rooms;
 }
