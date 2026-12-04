@@ -163,8 +163,8 @@ export function createConfigStore(
   // 写成的那次保存只在它写盘期间没有新的拒写时清标志，并发的另一次保存被拒时标志留着
   let secretsRefused = false;
   let refusedGen = 0;
-  // 宿主经自己的写入换掉、删掉或新建的键：文档落盘之后，不再被任何配置引用的就从密钥存储里删掉。
-  // 手改配置文件不经这里，不触发删除；手加进 secrets.yaml 还没被引用的键也不在其中
+  // 宿主经自己的写入换掉、删掉或新建的键，与经 removeSecret 点名要删的键：文档落盘之后，不再被任何配置引用的就从密钥存储里
+  // 删掉。手改配置文件不经这里，不触发删除；手加进 secrets.yaml 还没被引用的键不点名就不在其中
   const orphanCandidates = new Set<string>();
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
@@ -193,6 +193,15 @@ export function createConfigStore(
       assertSafePluginId(instanceId);
       markReplaced(instanceId);
       delete config.plugins[instanceId];
+    },
+    unreferencedSecrets() {
+      const inUse = referencedKeys(config.plugins);
+      return [...values.keys()].filter(key => !inUse.has(key));
+    },
+    // 与换掉、删掉的键走同一条路：只记成候选，文档落盘之后仍没人引用的才从存储里删
+    removeSecret(key) {
+      if (!store.unreferencedSecrets().includes(key)) throw new TextError(t('secretNotRemovable', { key }));
+      orphanCandidates.add(key);
     },
     isPluginDisabled(instanceId) {
       assertSafePluginId(instanceId);
@@ -516,6 +525,8 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
           () => sectionOf(instanceId),
           () => store.removePluginConfig(instanceId),
         ),
+      unreferencedSecrets: store.unreferencedSecrets,
+      removeSecret: store.removeSecret,
       isPluginDisabled: store.isPluginDisabled,
       // 启停不通知：由插件管理面的 watch 通知
       setPluginEnabled: store.setPluginEnabled,

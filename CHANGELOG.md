@@ -632,6 +632,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/runtime：写配置文件时，每个键上方按它的说明写一行整行注释（「标签：说明」，括注必填、密钥与文件里看不到的默认值），文件开头一行讲这条规则。说明取自宿主设置的 schema、各插件的 `configSchema` 与定义上的 `hostConfigKeys`，语言取 i18n 服务的宿主读者，没有 i18n 时按原文。写在行尾的注释留着，各键保持文件里的次序，新出现的键按说明的次序插进去；schema 里有、文件里没有的字段写成注释掉的键（全局层由服务偏好承担的会话设置项除外）；顶层键之间、插件段之间各空一行，显式的空值写成空。别的整行注释不保留，没有说明来源的段（已卸载插件留下的）只留值与行尾注释。原先每次保存整份重写：注释全丢，顶层键按 `logLevel`、`plugins`、`disabledPlugins`、`servicePreferences`、`pluginServicePreferences`、其余在后的固定次序输出。
 - @aalis/runtime：`startAalis` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载与热扫描在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
 - @aalis/runtime（破坏性）：`ConfigProvider.save` 多收第二个参数 `notes`（各键的说明，类型 `ConfigNotes`），`ConfigStore.persist` 改为收它，另加 `ConfigStore.notesChanged(notes)`。新导出 `describeConfig(app, store, batch?)`（生成现在该写的说明）、`alignConfigFile(app, store)` 与类型 `ConfigNotes`、`KeyNote`。依赖加 @aalis/api-i18n。
+- @aalis/api-host-config（破坏性）：`HostConfig` 加 `unreferencedSecrets()` 与 `removeSecret(key)`。前者列出密钥存储里没有被任何配置段引用的键，只有键名；后者删其中一个，`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，键不在前者列出的里面时抛错。自己提供 `host-config` 的宿主要实现这两个方法。
+- @aalis/runtime：实现上一条的两个方法。手加进 `secrets.yaml`、卸载后留下而没有被引用的键，原先只能手改文件删。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

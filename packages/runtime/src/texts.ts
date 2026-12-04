@@ -25,6 +25,7 @@ const SOURCE = {
   dangling:
     '{instance} 引用的密钥不在 secrets.yaml 里：{items, list}；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在 secrets.yaml 里补上这些键',
   secretsResolved: '配置引用的密钥都在 secrets.yaml 里',
+  secretNotRemovable: '密钥 {key} 不在密钥存储里，或还被配置引用着，不能删',
   // 写进配置文件的说明（见 config-notes.ts）
   configHeader: '两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',
   noteLabeled: '{label}：{description}',

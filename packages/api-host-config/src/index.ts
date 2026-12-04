@@ -111,6 +111,13 @@ export interface HostConfig {
   applyPluginConfig(instanceId: string, submitted: Record<string, unknown>): Promise<ApplyPluginConfigResult>;
   /** 删掉实例的配置段，只改文档；落盘之后，不再被任何配置引用的密钥由宿主从密钥存储里一并删掉 */
   removePluginConfig(instanceId: string): void;
+  /** 密钥存储里没有被任何配置段引用的键，只有键名；宿主没有密钥存储时为空 */
+  unreferencedSecrets(): string[];
+  /**
+   * 删掉密钥存储里一个没有被引用的键：落盘（{@link HostConfig.save}）之后由宿主从密钥存储里删掉，那时又被配置引用了的留着。
+   * 键不在 {@link HostConfig.unreferencedSecrets} 里（不在密钥存储里，或还被引用）时抛错
+   */
+  removeSecret(key: string): void;
   isPluginDisabled(instanceId: string): boolean;
   setPluginEnabled(instanceId: string, enabled: boolean): void;
   /** 服务偏好（服务名 → 偏好的 contextId，复制品）。给 `scope.for`（插件实例 id）是那个插件的本插件偏好，不给是全局偏好 */

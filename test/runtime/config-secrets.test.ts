@@ -463,6 +463,44 @@ describe('孤儿键', () => {
   });
 });
 
+describe('没人引用的密钥', () => {
+  it('unreferencedSecrets 只列没被任何配置段引用的键，只有键名；没登记的实例留下的段里的引用照算；没有密钥存储时为空', async () => {
+    const w = world(
+      { plugins: { gone: { apiKey: { $secret: 'used' }, conns: [{ url: 'a', token: { $secret: 'inArray' } }] } } },
+      { used: 'u-PLACEHOLDER', inArray: 'a-PLACEHOLDER', handAdded: 'h-PLACEHOLDER', left: 'l-PLACEHOLDER' },
+    );
+    expect(w.host().unreferencedSecrets()).toEqual(['handAdded', 'left']);
+
+    const bare = hostedApp({ plugins: {} });
+    apps.push(bare.app);
+    expect(bare.app.bind({ hostConfig }).hostConfig.use.unreferencedSecrets()).toEqual([]);
+  });
+
+  it('removeSecret：落盘之后才从密钥存储里删掉，别的键不动；还被引用的、不在存储里的抛错', async () => {
+    const w = world({ plugins: { p: { apiKey: { $secret: 'used' } } } }, { used: 'u', left: 'l', other: 'o' });
+    const host = w.host();
+    expect(() => host.removeSecret('used')).toThrow('密钥 used 不在密钥存储里，或还被配置引用着，不能删');
+    expect(() => host.removeSecret('nope')).toThrow('密钥 nope 不在密钥存储里，或还被配置引用着，不能删');
+
+    host.removeSecret('left');
+    expect(w.savedSecrets).toEqual([]);
+    await host.save();
+    expect(w.order).toEqual(['config', 'secrets']);
+    expect(w.savedSecrets).toEqual([{ used: 'u', other: 'o' }]);
+    expect(host.unreferencedSecrets()).toEqual(['other']);
+  });
+
+  it('removeSecret 之后、落盘之前这个键又被配置引用：留着', async () => {
+    const w = world({ plugins: { p: {} } }, { left: 'l' });
+    const host = w.host();
+    host.removeSecret('left');
+    host.setPluginConfig('p', { apiKey: { $secret: 'left' } });
+    await host.save();
+    expect(w.savedSecrets).toEqual([]);
+    expect(w.store.resolvePluginConfig('p', SCHEMA).dangling).toEqual([]);
+  });
+});
+
 describe('写密钥文件途中的提交', () => {
   it('写成后只清掉这次写出去的：途中提交的密钥下一次保存照样写出，主配置的引用不会落空', async () => {
     const w = world({ plugins: {} });
@@ -577,6 +615,28 @@ describe('登记、同步与热重载', () => {
       'info 配置同步：已把 p 的 conns.token 移进 secrets.yaml（键 p.conns.token）',
     ]);
     expect(w.lines.join('\n')).not.toContain('PLACEHOLDER');
+  });
+
+  it('配置同步给必填的密钥写空串占位：带默认值的也只写空串，密钥存储不新增键，插件照常拿到默认值', async () => {
+    const schema = {
+      uri: { type: 'string', label: 'U', secret: true, required: true, default: 'db://default-PLACEHOLDER' },
+    } satisfies ConfigSchema;
+    const seen: unknown[] = [];
+    const definition = definePlugin({
+      name: 'p',
+      configSchema: schema,
+      uses: { config },
+      apply({ config: raw }) {
+        seen.push(parseConfig(schema, raw.use));
+      },
+    });
+    const w = world({ plugins: {} });
+    await createPluginDiscovery(w.app, loaderOf([definition]), w.store, withPluginConfigSync(w.app, w.store)).loadAll();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(w.savedConfigs.at(-1)?.plugins.p).toEqual({ uri: '' });
+    expect(w.savedSecrets).toEqual([]);
+    expect(w.host().unreferencedSecrets()).toEqual([]);
+    expect(seen).toEqual([{ uri: 'db://default-PLACEHOLDER' }]);
   });
 
   it('同步时抛错的实例不记「已移进 secrets.yaml」、明文照旧留在文档里；同一定义里已写进文档的实例照记', async () => {

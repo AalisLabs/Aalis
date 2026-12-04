@@ -23,6 +23,8 @@ export default defineLocale<Source>()({
   dangling:
     '{instance} references secrets missing from secrets.yaml: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to secrets.yaml',
   secretsResolved: 'All secrets referenced by the config are in secrets.yaml',
+  secretNotRemovable:
+    'Secret {key} is not in the secret store, or is still referenced by the config, so it cannot be removed',
   configHeader:
     'Whole-line comments between config lines are generated from the description of each item and are rewritten on save; put your own notes at the end of a line (key: value  # note)',
   noteLabeled: '{label}: {description}',
