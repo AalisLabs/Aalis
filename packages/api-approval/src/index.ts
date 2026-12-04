@@ -14,7 +14,7 @@
  * - 展示方：`list()` 与 `approval:created`、`approval:settled` 事件。
  */
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import { t } from './texts.js';
@@ -301,7 +301,7 @@ export const approvals = defineService<ApprovalService, BoundApprovals>('approva
 
 declare module '@aalis/api-events' {
   /** 审批事件（由审批服务的提供者发出） */
-  interface AalisEvents {
+  interface EventMap {
     /** 一个审批推给了审批面 */
     'approval:created': [approval: Approval];
     /** 一个推给过审批面的审批结算了，state 是结局 */

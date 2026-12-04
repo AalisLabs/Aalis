@@ -37,7 +37,7 @@ import type { TokenUsageEvent } from '@aalis/api-agent';
 import type { Approval, ApprovalSettlement } from '@aalis/api-approval';
 import type { HookContextMap } from '@aalis/api-hooks';
 import { compressionLine, type MemoryService } from '@aalis/api-memory';
-import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的类型（AalisEvents 增强），本插件按它推条目
+import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的类型（EventMap 增强），本插件按它推条目
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type {
   SessionItem,

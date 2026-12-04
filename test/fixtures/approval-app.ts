@@ -11,7 +11,7 @@ import {
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
@@ -79,7 +79,7 @@ export async function approvalApp({
   after = [],
 }: {
   /** 宿主配置文档（owners、确认覆盖、插件配置的全局层等） */
-  config: Partial<AalisConfig>;
+  config: Partial<ConfigDocument>;
   /** 会话表里预置的房间（旧写法 id） */
   rooms: readonly string[];
   /** 装在四个插件之前（适配器）与之后（用这些服务的工具插件）的插件 */

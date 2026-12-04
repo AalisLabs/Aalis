@@ -8,7 +8,7 @@
 // 解析只在本包的 resolveFields 一处做：读取器在插件进程内调它，提供者只交出原样的层值。
 // 提供者缺席时读取器只取全局层，插件配置里的值照常生效。
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { OwnHostConfig } from '@aalis/api-host-config';
 import type { SessionKind } from '@aalis/api-session-manager';
 import { type BindingPort, defineService, type ServiceSelection } from '@aalis/core';
@@ -67,7 +67,7 @@ export interface SessionConfigDoc {
 }
 
 declare module '@aalis/api-host-config' {
-  interface AalisConfig {
+  interface ConfigDocument {
     sessionConfig?: SessionConfigDoc;
   }
 }
@@ -396,7 +396,7 @@ export function sessionSettingsError(text: TextRef): SessionSettingsError & { re
 }
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /** 宿主文档以外的设置变了：场所与会话记录上的值、字段登记增减、会话增删。宿主文档的变化另由 host-config 的 watch 通知 */
     'session-settings:changed': [];
   }

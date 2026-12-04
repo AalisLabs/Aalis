@@ -99,8 +99,8 @@ App 本身不注册指令。基础指令由插件提供，例如 `@aalis/plugin-
 
 插件发现、配置文档与配置同步都属**宿主政策**。Node 宿主 `@aalis/runtime` 提供：
 
-- `createPluginDiscovery(app, loader, store)`：`loadAll()` 在冷启动时发现并导入全部插件，按配置存储取各实例的配置（解析密钥引用后）与禁用标记（含配置键里的 `name:suffix` 实例），逐个交给 `app.plugin`，返回时没有正在初始化的插件，靠别的插件在初始化里发布的服务才起的也都起来过了；`rescan()` 热扫描新出现的插件，返回本次新登记的主实例名；`registerConfiguredInstances()` 只登记配置里尚未注册的 `name:suffix` 实例，供配置热重载调用。`loaded(name)` 回以 `name` 登记的主实例是不是经本驱动登记的；`declaredProvides(name)` 回这个包的包清单声明要提供的服务（主实例不在时看同一个包在册的后缀实例），没有在册的实例、或它不是经本驱动登记的回 `undefined`。`startAalis` 把 `rescan`、`loaded` 与 `declaredProvides` 作为 `plugin-source` 服务独占提供在根上（契约 `@aalis/api-plugin-source`），市场与 WebUI 经 `optional(pluginSource)` 调用。
+- `createPluginDiscovery(app, loader, store)`：`loadAll()` 在冷启动时发现并导入全部插件，按配置存储取各实例的配置（解析密钥引用后）与禁用标记（含配置键里的 `name:suffix` 实例），逐个交给 `app.plugin`，返回时没有正在初始化的插件，靠别的插件在初始化里发布的服务才起的也都起来过了；`rescan()` 热扫描新出现的插件，返回本次新登记的主实例名；`registerConfiguredInstances()` 只登记配置里尚未注册的 `name:suffix` 实例，供配置热重载调用。`loaded(name)` 回以 `name` 登记的主实例是不是经本驱动登记的；`declaredProvides(name)` 回这个包的包清单声明要提供的服务（主实例不在时看同一个包在册的后缀实例），没有在册的实例、或它不是经本驱动登记的回 `undefined`。`start` 把 `rescan`、`loaded` 与 `declaredProvides` 作为 `plugin-source` 服务独占提供在根上（契约 `@aalis/api-plugin-source`），市场与 WebUI 经 `optional(pluginSource)` 调用。
 - `createConfigStore` / `installHostConfig`：配置文档与 `host-config` 服务，见 [运行态与配置文档](config.md)。
-- config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`startAalis` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
+- config-sync：默认值回填、按 configSchema 裁剪未知字段、配置外部变更的热重载编排（`withPluginConfigSync` / `syncPluginDefaults` / `installConfigHotReload`，`start` 默认接线；`configSync.trimUnknownFields=false` 可保留未知字段）。
 
 core 只持有机制：各实例的运行配置与禁用态、`app.plugin`、`plugins.reload`。不经 runtime 的嵌入式宿主需要时用这些公开 API 自行编排。

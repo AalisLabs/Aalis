@@ -12,8 +12,8 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import {
-  type AalisConfig,
   type ApplyPluginConfigResult,
+  type ConfigDocument,
   type HostConfig,
   hostConfig,
   isConfigSaveRefused,
@@ -55,9 +55,9 @@ export interface ConfigProvider {
    * 不排队也不去重：上一次未结束时可能再次被调用，实现须可重入；传入的是活对象，
    * 跨 await 使用须自行复制；写的原子性与外部编辑的合并由实现自负。
    */
-  save?(config: AalisConfig, notes: ConfigNotes): void | Promise<void>;
+  save?(config: ConfigDocument, notes: ConfigNotes): void | Promise<void>;
   /** 订阅外部对配置源的变更；返回 dispose */
-  watch?(onChange: (next: AalisConfig) => void): () => void;
+  watch?(onChange: (next: ConfigDocument) => void): () => void;
 }
 
 /** 密钥存储的持久化层（Node 宿主是数据目录的 secrets.yaml）。约定同 {@link ConfigProvider} */
@@ -92,7 +92,7 @@ export interface ConfigStore
    * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调，参数是替换前的文档）；单订阅者，返回退订。
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份
    */
-  watch(onChange: (previous: Readonly<AalisConfig>) => void): () => void;
+  watch(onChange: (previous: Readonly<ConfigDocument>) => void): () => void;
   unwatch(): void;
   /** 宿主有没有密钥存储：没有时密钥照旧以明文留在文档里，不拆 */
   readonly hasSecretStore: boolean;
@@ -146,7 +146,7 @@ function intoDocument<T>(value: T): T {
  * @param secrets 宿主的密钥存储；不给时没有密钥存储（嵌入式宿主、只在内存里的配置），密钥照旧以明文留在文档里
  */
 export function createConfigStore(
-  initial: Partial<AalisConfig>,
+  initial: Partial<ConfigDocument>,
   provider?: ConfigProvider,
   secrets?: SecretStoreInit,
 ): ConfigStore {
@@ -172,7 +172,7 @@ export function createConfigStore(
   // 上一次写成时用的说明（JSON 文本），见 notesChanged
   let writtenNotes: string | undefined;
   const unwatchFns: Array<() => void> = [];
-  let onChangeCallback: ((previous: Readonly<AalisConfig>) => void) | null = null;
+  let onChangeCallback: ((previous: Readonly<ConfigDocument>) => void) | null = null;
   // 文档改动的订阅方：每次登记一条，同一个函数登记两次各算各的
   const subscribers = new Set<{ fn: () => void }>();
   let notifying = false;
@@ -582,12 +582,12 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
  */
 export function applyServicePreferences(
   live: Pick<Services, 'prefer' | 'unprefer'>,
-  next: Readonly<AalisConfig>,
-  previous?: Readonly<AalisConfig>,
+  next: Readonly<ConfigDocument>,
+  previous?: Readonly<ConfigDocument>,
 ): void {
-  const scopes = (doc: Readonly<AalisConfig> | undefined): Array<PreferenceScope | undefined> =>
+  const scopes = (doc: Readonly<ConfigDocument> | undefined): Array<PreferenceScope | undefined> =>
     doc ? [undefined, ...Object.keys(doc.pluginServicePreferences ?? {}).map(id => ({ for: id }))] : [];
-  const prefsOf = (doc: Readonly<AalisConfig> | undefined, scope?: PreferenceScope) =>
+  const prefsOf = (doc: Readonly<ConfigDocument> | undefined, scope?: PreferenceScope) =>
     (doc && preferencesIn(doc, scope)) ?? {};
   for (const scope of scopes(previous)) {
     const kept = prefsOf(next, scope);
@@ -615,18 +615,18 @@ function withoutSessionFields(
 }
 
 /** 文档的拷贝：之后对文档的就地修改（禁用名单、服务偏好、插件配置里的子对象）不会改到它 */
-function snapshot(doc: AalisConfig): AalisConfig {
-  return cloneConfigObject(doc) as AalisConfig;
+function snapshot(doc: ConfigDocument): ConfigDocument {
+  return cloneConfigObject(doc) as ConfigDocument;
 }
 
 /**
  * 文档里的插件配置：plugins 与其中每一段都须是映射。留空（null）读入即 {}，与整份文件为空同一规则；
  * 数组、标量报错点名那一段——启动时拒启，热重载时搁置这次变更，不按 Object.entries 摊开写回文件
  */
-function pluginSections(input: unknown): AalisConfig['plugins'] {
+function pluginSections(input: unknown): ConfigDocument['plugins'] {
   const plugins = cloneConfigObject(mappingAt(input, 'plugins'));
   for (const [id, section] of Object.entries(plugins)) plugins[id] = mappingAt(section, `plugins.${id}`);
-  return plugins as AalisConfig['plugins'];
+  return plugins as ConfigDocument['plugins'];
 }
 
 function mappingAt(value: unknown, at: string): Record<string, unknown> {
@@ -661,7 +661,7 @@ function assertPluginSection(instanceId: string, value: unknown): void {
 }
 
 /** 一个范围里的偏好：不给 `for` 是全局偏好，给了是那个插件实例的本插件偏好；还没有时为 undefined */
-function preferencesIn(doc: Readonly<AalisConfig>, scope?: PreferenceScope): Record<string, string> | undefined {
+function preferencesIn(doc: Readonly<ConfigDocument>, scope?: PreferenceScope): Record<string, string> | undefined {
   if (scope?.for === undefined) return doc.servicePreferences;
   assertSafePluginId(scope.for);
   const byPlugin = doc.pluginServicePreferences;
@@ -705,10 +705,10 @@ const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'pluginServicePreferences',
 ]);
 
-function normalize(input: Partial<AalisConfig>): AalisConfig {
+function normalize(input: Partial<ConfigDocument>): ConfigDocument {
   // 核心字段的缺省值取自 CORE_CONFIG_SCHEMA，与 WebUI 设置页显示、比较用的默认值同一来源
   const coreDefaults = defaultsFrom(CORE_CONFIG_SCHEMA);
-  const merged: AalisConfig = {
+  const merged: ConfigDocument = {
     logLevel: (input.logLevel as string) ?? (coreDefaults.logLevel as string),
     // 键与值都过闸：JSON 解出的 plugins.__proto__ / 插件配置里的 __proto__ 都不能当自有键留下
     plugins: pluginSections(input.plugins),

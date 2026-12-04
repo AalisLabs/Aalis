@@ -11,11 +11,11 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 `@aalis/core` 对外暴露：
 
 - 运行时基础设施：`App` / `definePlugin` / `defineService` / `Logger`，以及内置能力描述符（`lifecycle` / `logger` / `config` / `provide` / `services`）
-- 扩展点 `PluginMeta`（插件定义的元数据，契约包经 declaration merging 挂字段）。事件、钩子与贡献点的扩展点 `AalisEvents` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`。服务类型随描述符走，没有服务名类型表
+- 扩展点 `PluginMeta`（插件定义的元数据，契约包经 declaration merging 挂字段）。事件、钩子与贡献点的扩展点 `EventMap` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`。服务类型随描述符走，没有服务名类型表
 - 宿主入口：`app.plugin` / `app.bind` / `app.plugins`
 - 运行态：各实例的配置、禁用态与服务偏好。登记时交来的配置原样生效，core 不合并默认值、不读配置文档；管理动作（`plugins.enable` / `disable` / `reload`）只改运行态，不写文档
 
-配置文档不在 core。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`AalisConfig` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / authorityGroups 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
+配置文档不在 core。契约在 `@aalis/api-host-config`：`HostConfig`（`host-config` 服务，文档读写加 `save()`）由宿主提供；`ConfigDocument` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`）加 `[key: string]: unknown` 兜底，业务字段（owners / deniedCapabilities / authorityOverrides / authorityGroups 等）由对应 api-* 经 declaration merging 注入。要跨重启保留管理动作的结果，调用方在动作成功后经 host-config 写文档并 `save()`。
 
 业务数据契约与领域类型一律不在 core：`Message` / `ContentSegment` / `ToolCall`（OpenAI 协议形状，跨载体复用）与 `getSenderLabel` / `prefixSender` / `getMessageName` 在 `@aalis/schema-message`，`ToolDefinition` / `ToolFunction` 在 `@aalis/api-tools`，`UserIdentity` 在 `@aalis/api-authority`，`ModelRef` / `resolveLLMModel` 在 `@aalis/api-llm`。
 
@@ -25,20 +25,20 @@ Aalis 核心遵循**忒修斯之船**原则：Core 只提供最小化基础设�
 
 > 业务插件同样受约束：直接 import `node:fs` / `node:child_process` / `node:os` / `node:http(s)` 被 biome 拦截，必须改走 `@aalis/api-storage` / `@aalis/api-process`。完整白名单与豁免理由见 [node-usage-policy](architecture/node-usage-policy.md)。
 
-环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `startAalis` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、禁用标记经 `app.plugin` 交给 core，宿主路径、日志、配置文档、热扫描、重启与关机以服务的形式登记在根激活上：
+环境耦合全部收敛在宿主层 `@aalis/runtime`（monorepo 由仓库根 `src/index.ts` 一行 `start` 启动）。插件发现与配置文档由宿主持有，插件定义连同各实例的配置、禁用标记经 `app.plugin` 交给 core，宿主路径、日志、配置文档、热扫描、重启与关机以服务的形式登记在根激活上：
 
 | 宿主件 | 接到 core 的方式 | 默认实现（在 `@aalis/runtime`） | 职责 |
 |---|---|---|---|
-| 宿主路径 | `host-paths` 服务（`@aalis/api-host-paths`） | `startAalis` 解析数据目录与安装集（`parseHostArgs` / `resolveDataDir` / `derivePaths`） | 数据目录、安装集与宿主自己用的各处的绝对路径 |
+| 宿主路径 | `host-paths` 服务（`@aalis/api-host-paths`） | `start` 解析数据目录与安装集（`parseHostArgs` / `resolveDataDir` / `derivePaths`） | 数据目录、安装集与宿主自己用的各处的绝对路径 |
 | 读日志 | `host-logs` 服务（`@aalis/api-host-logs`） | `createHostLogs()`：历史读 `logs/latest.log`，实时接日志中枢 | 读日志流：最近的历史与此后的实时日志（core 只给写日志的 logger） |
 | 配置文档 | `host-config` 服务（`@aalis/api-host-config`） | `createFsYamlConfigProvider()` + `createFsSecretsProvider()` + `createConfigStore()` / `installHostConfig()` | 配置与密钥文件读 / 写 / `fs.watch` 热重载 |
 | 插件发现 | `app.plugin`；热扫描为 `plugin-source` 服务（`@aalis/api-plugin-source`） | `createFsPluginLoader()` / `createNodeModulesPluginLoader()` + `createPluginDiscovery()` | 扫描 `packages/` 或项目依赖 + dynamic import，整批登记 |
-| 关机 | `host-shutdown` 服务（`@aalis/api-host-shutdown`） | `startAalis` 里的停机（与终止信号同一条） | 受理关机请求；停完 `process.exit(0)` |
+| 关机 | `host-shutdown` 服务（`@aalis/api-host-shutdown`） | `start` 里的停机（与终止信号同一条） | 受理关机请求；停完 `process.exit(0)` |
 | 重启 | `host-restart` 服务（`@aalis/api-host-restart`） | `createHostRestart()` + `createProcessRespawnStrategy()` / `createServiceRestartStrategy()` | 受理重启请求；`child_process.spawn` 重启进程，或交给服务管理器 |
 
-`startAalis` 的装配顺序见 [@aalis/runtime](architecture/runtime.md)。
+`start` 的装配顺序见 [@aalis/runtime](architecture/runtime.md)。
 
-另外 `@aalis/runtime` 的 `startAalis` 还负责 stdout/stderr console-sink、文件日志、SIGINT 优雅退出 —— 这些都是**纯宿主关切**，core 完全不知情。
+另外 `@aalis/runtime` 的 `start` 还负责 stdout/stderr console-sink、文件日志、SIGINT 优雅退出 —— 这些都是**纯宿主关切**，core 完全不知情。
 
 ## 系统分层
 
@@ -197,7 +197,7 @@ for (const { key, spec } of contributions.use.collect('my-plugin:panel')) { /* .
 
 ```typescript
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     'scheduler:tick': [jobId: string];
   }
 }

@@ -8,12 +8,12 @@
 
 配置文档记录「下次启动用什么」：插件配置、禁用名单、服务偏好与各域业务字段（如 authority 的 `owners`）。core 只持运行态（各实例的配置、禁用态、服务偏好），不读写配置文档；文档的读写与落盘由宿主负责。
 
-本包定义 `hostConfig` 描述符（服务名 `host-config`）、读写面 `HostConfig` 与配置文档类型 `AalisConfig`，不含实现。Node 宿主 `@aalis/runtime` 把 `aalis.config.yaml` 以本服务独占登记在根上；其他宿主要让插件读写文档，需自行 provide 本描述符。该服务由宿主而非插件提供，需要读写文档的插件（WebUI、市场、authority 等）在 `uses` 里显式声明，通常写成 `optional(hostConfig)`，宿主未提供时自行降级。
+本包定义 `hostConfig` 描述符（服务名 `host-config`）、读写面 `HostConfig` 与配置文档类型 `ConfigDocument`，不含实现。Node 宿主 `@aalis/runtime` 把 `aalis.config.yaml` 以本服务独占登记在根上；其他宿主要让插件读写文档，需自行 provide 本描述符。该服务由宿主而非插件提供，需要读写文档的插件（WebUI、市场、authority 等）在 `uses` 里显式声明，通常写成 `optional(hostConfig)`，宿主未提供时自行降级。
 
 ## 配置文档类型
 
 ```ts
-interface AalisConfig {
+interface ConfigDocument {
   logLevel: string;
   plugins: Record<string, Record<string, unknown>>;
   /** 被禁用的插件实例 id；宿主登记插件时据此以禁用态登记 */
@@ -32,7 +32,7 @@ interface AalisConfig {
 import type {} from '@aalis/api-host-config'; // declaration merging 锚点
 
 declare module '@aalis/api-host-config' {
-  interface AalisConfig {
+  interface ConfigDocument {
     myFeature?: { enabled: boolean };
   }
 }
@@ -69,9 +69,9 @@ definePlugin({
 interface HostConfig {
   readonly trimUnknownFields?: boolean;
   watch(fn: () => void | Promise<void>): () => void; // 文档在内存里被改了之后调 fn，见下文「变化通知」
-  get<K extends keyof AalisConfig>(key: K): AalisConfig[K];
-  getAll(): Readonly<AalisConfig>;
-  set<K extends keyof AalisConfig>(key: K, value: AalisConfig[K]): void;
+  get<K extends keyof ConfigDocument>(key: K): ConfigDocument[K];
+  getAll(): Readonly<ConfigDocument>;
+  set<K extends keyof ConfigDocument>(key: K, value: ConfigDocument[K]): void;
   getPluginConfig<T extends Record<string, unknown> = Record<string, unknown>>(instanceId: string): T;
   setPluginConfig(instanceId: string, config: Record<string, unknown>): void;
   applyPluginConfig(instanceId: string, submitted: Record<string, unknown>): Promise<ApplyPluginConfigResult>;
@@ -94,7 +94,7 @@ type ApplyPluginConfigResult =
 
 本接口读写的都是**文档形态**：schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的密钥存储里（Node 宿主是数据目录的 `secrets.yaml`），宿主交给插件（运行态、`config` 服务）之前解析成原值。
 
-- `trimUnknownFields`：宿主的裁剪政策。为 `true` 时宿主同步插件配置会按 `configSchema` 删掉 schema 外字段，不声明时按 `true` 处理；替宿主写插件配置的管理面（如 WebUI 保存插件配置）按它决定裁不裁，与宿主同一政策。Node 宿主取 `startAalis({ configSync })` 的 `trimUnknownFields`，缺省为 `true`；别的宿主保留未知字段时 provide 本服务须填 `false`。
+- `trimUnknownFields`：宿主的裁剪政策。为 `true` 时宿主同步插件配置会按 `configSchema` 删掉 schema 外字段，不声明时按 `true` 处理；替宿主写插件配置的管理面（如 WebUI 保存插件配置）按它决定裁不裁，与宿主同一政策。Node 宿主取 `start({ configSync })` 的 `trimUnknownFields`，缺省为 `true`；别的宿主保留未知字段时 provide 本服务须填 `false`。
 - `set` 写一个顶层字段，只改文档。`plugins` 不能经它整块替换，宿主会抛错；改插件配置用 `applyPluginConfig` 或 `setPluginConfig`。
 - `getPluginConfig` 返回实例在文档里的配置，密钥字段上是引用、不是原值；插件要原值读自己的 `config`。
 - 读法（`get`、`getAll`、`getPluginConfig`、`getServicePreferences`）返回复制品，写方法存的也是入参的复制品：之后改这些对象都不影响文档，要改经写方法写回。

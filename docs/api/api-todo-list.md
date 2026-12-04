@@ -26,7 +26,7 @@ interface TodoItem {
 - `get`：某会话当前的待办，没有时是空数组。
 - `clear`：清空某会话的待办，并发一次空清单的 `todo:updated`。
 
-## 事件（AalisEvents）
+## 事件（EventMap）
 
 ```ts
 'todo:updated': [sessionId: string, items: TodoItem[]]

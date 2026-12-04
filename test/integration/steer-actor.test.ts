@@ -3,7 +3,7 @@ import { agent as agentService, type TurnInput } from '../../packages/api-agent/
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
@@ -42,7 +42,7 @@ afterEach(closeApprovalApps);
 
 const label = (inputs: readonly TurnInput[]) => inputs.map(i => i.message.content).join('+');
 
-async function setup(decide: (n: number) => ChatResponse, config: Partial<AalisConfig> = {}) {
+async function setup(decide: (n: number) => ChatResponse, config: Partial<ConfigDocument> = {}) {
   const model = new StepModel((_request, n) => decide(n));
   const s = await approvalApp({
     config: { owners: [OWNER_QQ], ...config },

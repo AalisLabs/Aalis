@@ -207,7 +207,7 @@ interface AuthorizeRequest {
 - 工具：`tool:<工具名>`，例 `tool:file_write`
 - 指令：`command:<path>`，例 `command:shutdown`
 
-## 配置字段（declaration merging 注入 `@aalis/api-host-config` 的 `AalisConfig`）
+## 配置字段（declaration merging 注入 `@aalis/api-host-config` 的 `ConfigDocument`）
 
 以下字段位于配置文档顶层，由宿主经 `host-config` 服务提供读写。
 

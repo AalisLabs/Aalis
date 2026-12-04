@@ -18,7 +18,7 @@ Aalis 提供两个互不相干的脚手架，先确认你需要哪个：
 | `npm create aalis-plugin` | 一个**插件骨架包**（npm 包） | 你要给 Aalis 写并发布一个扩展插件 | `create-aalis-plugin/src/cli.ts` |
 
 心智模型：
-- **项目** = 一个数据目录 `data/`（主配置 `aalis.config.yaml`，密钥字段只放引用；密钥文件 `secrets.yaml`；另有数据与日志）+ 一行 `startAalis()` + 若干装进 `node_modules` 的 `@aalis/plugin-*`。运行时从项目 `package.json` 的依赖里发现并加载这些插件。
+- **项目** = 一个数据目录 `data/`（主配置 `aalis.config.yaml`，密钥字段只放引用；密钥文件 `secrets.yaml`；另有数据与日志）+ 一行 `start()` + 若干装进 `node_modules` 的 `@aalis/plugin-*`。运行时从项目 `package.json` 的依赖里发现并加载这些插件。
 - **插件** = 一个默认导出 `definePlugin({ name, uses, apply })` 产物的 npm 包（`create-aalis-plugin` 生成 `src/index.ts`），被某个项目装进去后由 runtime 发现、交给 core 注册。
 
 两个脚手架都不写 `workspace:`（产物不在 Aalis 仓库里，外部无法安装），依赖版本按生成时源上的最新版写，但写法不同：项目的根依赖写 `^<最新版>`，它是终端用户项目的锁定点，跨次版本升级走插件市场的「更新」（带预检与回滚）；插件的依赖写 `>=<最新版> <1.0.0`，它会发布出去被别人装，规则见 [第三方插件开发者指南](./third-party-plugin.md#_5-1-类型从哪里-import-依赖怎么归类)。
@@ -121,7 +121,7 @@ npm start
 ```
 my-bot/
 ├── package.json        # @aalis/core + @aalis/runtime + 所选插件（版本见下），engines 写 Node 24.15.0 起
-├── index.mjs           # 一行 startAalis 启动
+├── index.mjs           # 一行 start 启动
 ├── data/               # 数据目录（**不入库**）：配置、密钥、数据与日志都在这里
 │   ├── aalis.config.yaml   # 主配置：logLevel / plugins（含 plugin-i18n 的语言列表）/ disabledPlugins；密钥字段只放引用
 │   └── secrets.yaml        # 密钥的值（生成时为空，0600）
@@ -136,16 +136,16 @@ my-bot/
 ```js
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startAalis } from '@aalis/runtime';
+import { start } from '@aalis/runtime';
 
 const here = dirname(fileURLToPath(import.meta.url));
-startAalis({ appDir: here }).catch(err => {
+start({ appDir: here }).catch(err => {
   console.error('Aalis failed to start:', err);
   process.exit(1);
 });
 ```
 
-`startAalis()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
+`start()` 是 `@aalis/runtime` 的总入口（`packages/runtime/src/start.ts`）：`appDir` 是安装集（这个项目目录），数据目录缺省是它下面的 `data/`；在同一个项目里另开一个实例用 `npm start -- --profile <名>`，数据目录是 `data-<名>/`；设 `AALIS_DATA` 或用 `npm start -- --data <目录>` 启动可以把数据目录放到别处（规则见 [runtime 的「数据目录」](../architecture/runtime.md#数据目录)）。新位置第一次要加 `--init` 初始化，如 `npm start -- --profile <名> --init`，它写的配置与脚手架一样不写平台档（见下文「配置约定」）；它不写语言列表，装了 plugin-i18n 时按它的默认英文显示，要改在设置里改。经 npm 启动时这些参数要放在 `--` 之后，如 `npm start -- --data <目录>`。它读数据目录里的 `aalis.config.yaml`，用 node_modules 加载器扫项目依赖、按 `keywords` 含 `aalis-plugin` 发现插件并加载。
 
 `package.json` 的依赖版本由脚手架逐包向源查：能查到最新版就写 `^<最新版>`，查不到的写 `"latest"`（`npm install` 时再取最新）。
 

@@ -1,6 +1,6 @@
 import { authority } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { type AalisConfig, hostConfig, ownHostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig, ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform, type SessionTypeDecl } from '../../packages/api-platform/src/index.js';
@@ -282,7 +282,7 @@ export async function startSettings({
   save,
   settings = true,
 }: {
-  doc?: Partial<AalisConfig>;
+  doc?: Partial<ConfigDocument>;
   fields?: PluginDefinition[];
   first?: PluginDefinition[];
   plugins?: PluginDefinition[];
@@ -292,7 +292,7 @@ export async function startSettings({
   adapters?: Partial<PlatformAdapter>[];
   owners?: Array<{ platform: string; userId: string }>;
   models?: Array<[provider: string, model: string]>;
-  save?: (config: AalisConfig) => Promise<void>;
+  save?: (config: ConfigDocument) => Promise<void>;
   settings?: boolean;
 }) {
   const warns: string[] = [];

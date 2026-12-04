@@ -14,7 +14,7 @@ import puppeteer, {
   type WaitForNetworkIdleOptions,
 } from 'puppeteer';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { hostLogs } from '../../packages/api-host-logs/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { declaredProvidesOf, pluginSource } from '../../packages/api-plugin-source/src/index.js';
@@ -170,7 +170,7 @@ export async function webuiStack(options: {
   extra: PluginDefinition[];
   cleanups: Cleanups;
   webui?: Record<string, unknown>;
-  doc?: Partial<AalisConfig>;
+  doc?: Partial<ConfigDocument>;
   rooms?: Record<string, string>;
   declared?: ReadonlyMap<string, string[]>;
 }): Promise<{ app: App; port: number }> {

@@ -385,7 +385,7 @@ const REMOVED: Array<[string, string]> = [
     '--init 与 create-aalis 给 cli、webui 写的平台档（OWNER_PLATFORM_PROFILES、OWNER_PLATFORMS）：工具分组没设时由 plugin-tools 按根会话的创建来源给',
   ],
   // 数据目录放在部署目录下：没有 profile 时是 data/，有 profile 时是 data-<名>/，不再放在用户主目录
-  ['defaultHome', 'startAalis 的入口代码兜底数据目录：数据目录缺省是部署目录下的 data/'],
+  ['defaultHome', 'start 的入口代码兜底数据目录：数据目录缺省是部署目录下的 data/'],
   ['profileOfRealHome', '按真实路径认 ~/.aalis-<名> 的 profile：profile 只认 --profile 与 AALIS_PROFILE'],
   ['.aalis-dev', '源码开发用的数据目录：pnpm dev 落在仓库的 data/'],
   // 「家目录」整套改叫「数据目录」：参数、环境变量、路径契约的字段与 runtime 的导出
@@ -401,7 +401,7 @@ const REMOVED: Array<[string, string]> = [
   ['getBootstrapBuffer', 'runtime 的启动期日志缓冲：日志输出装好之前它从没收到过条目'],
   ['installTerminalStateRestorer', 'runtime 退出时的终端复原：改终端模式的插件自己复原'],
   ['disarmTerminalStateRestorer', 'runtime 退出时的终端复原：改终端模式的插件自己复原'],
-  ['terminalRestore', 'startAalis 的终端复原开关：改终端模式的插件自己复原'],
+  ['terminalRestore', 'start 的终端复原开关：改终端模式的插件自己复原'],
   ['createApp(', 'App 的工厂函数：与 new App 等价，只留构造函数一种写法'],
   ['`createApp`', 'App 的工厂函数：与 new App 等价，只留构造函数一种写法'],
   ['devMode', '只管重复 provide 告警报不报的开关：这条告警没有了'],
@@ -520,6 +520,10 @@ const REMOVED: Array<[string, string]> = [
   ['assertPortAllowed', '进程级出网闸的端口判定：目标判定在网络服务里'],
   ['host-config:changed', '宿主配置文档变了的事件：由 host-config 服务的 watch 通知，不带改了哪里'],
   ['HostConfigChange', '宿主配置文档变了的事件的参数（改了哪个实例的配置段或整份文档）：watch 不带改了哪里'],
+  ['startAalis', 'runtime 的启动入口的旧名字，现在叫 start'],
+  ['StartAalisOptions', 'runtime 的启动入口的选项的旧名字，现在叫 StartOptions'],
+  ['AalisConfig', '配置文档类型的旧名字，现在叫 ConfigDocument'],
+  ['AalisEvents', '事件表的旧名字，现在叫 EventMap'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

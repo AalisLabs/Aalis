@@ -546,7 +546,7 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
 
 两个文件的分工：schema 里标了 `secret: true` 的字段（API key、token、带账号密码的连接串），值存在 `secrets.yaml`（0600），
 `aalis.config.yaml` 里只有引用 `{ $secret: '<键>' }`，所以经 storage 读主配置读不到这些值；WebUI 的配置接口同样只回引用。
-以上以宿主提供密钥存储为前提（Node 宿主 `startAalis` 总是提供）；没有密钥存储的自组装宿主，文档里本就是明文，WebUI 的配置接口原样返回，表单只遮蔽显示。
+以上以宿主提供密钥存储为前提（Node 宿主 `start` 总是提供）；没有密钥存储的自组装宿主，文档里本就是明文，WebUI 的配置接口原样返回，表单只遮蔽显示。
 没有 `configSchema` 的插件、没有标 `secret` 的字段，值仍是明文留在 `aalis.config.yaml` 里，可以经 storage 读到。
 这套语义只决定密钥存在哪、怎么显示，不在工具输出与日志里过滤密钥：插件拿到的是原值，自己写进输出的照样可见。
 

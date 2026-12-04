@@ -63,7 +63,7 @@ export interface DoctorService {
 
 ### 事件增强
 
-`-api` 用 declaration merging 给 `@aalis/api-events` 的 `AalisEvents` 增加了一条事件类型：
+`-api` 用 declaration merging 给 `@aalis/api-events` 的 `EventMap` 增加了一条事件类型：
 
 ```ts
 'doctor:updated': [info: { generatedAt: string; summary: { ok: number; warn: number; error: number } }];

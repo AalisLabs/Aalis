@@ -19,7 +19,7 @@ pnpm add @aalis/plugin-package-manager
 
 本插件停用、重启或停机时打断在途的 npm：已经动过文件的，等 npm 退出后把 `package.json` 与锁文件还原到操作前，回执写明没有生效、怎样对齐 node_modules；清理等还原做完，新实例在此之前不启动。
 
-宿主不提供 `host-paths` 时本插件停在 pending。要装到别的目录，给 `startAalis` 传 `appDir`。
+宿主不提供 `host-paths` 时本插件停在 pending。要装到别的目录，给 `start` 传 `appDir`。
 
 装卸只接受插件（`aalis-plugin`）与前端界面（`aalis-interface`）包；卸载会让其它插件失去所需服务的唯一提供者时拒绝。插件写入存储根的数据不随卸载删除。
 

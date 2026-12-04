@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type {} from '../../packages/api-webui/src/index.js';
 import type { App } from '../../packages/core/src/index.js';
@@ -47,7 +47,7 @@ async function setup(enabledSkills?: string[]) {
       `---\nname: ${name}\ndescription: ${name} 技能\ntriggers:\n  - 天气\n---\n正文\n`,
     );
   }
-  const doc: Partial<AalisConfig> = {
+  const doc: Partial<ConfigDocument> = {
     plugins: { [SKILLS]: enabledSkills ? { enabledSkills } : {} },
   };
   const started = await startSettings({

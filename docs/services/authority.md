@@ -5,7 +5,7 @@
 访问控制服务：在任何敏感操作的边界回答「这个身份此刻能不能执行这个能力」。它把**等级与权限组授权**（轴 A）与**人确认 / HITL**（轴 B）两套正交机制收敛到一个 `authorize()` 闸与执行守卫里：工具门槛不够或要确认时出审批卡（`approvals`），请够门槛的人或 owner 批；指令的确认向发出者本人核对意图。
 
 - 服务注册名：`'authority'`（消费方经 `authority.use` 调用）。
-- 契约包：`@aalis/api-authority`（接口 + 类型 + 权限声明的缺省值 `UNDECLARED_POLICY` 与门槛比较 `thresholdRank` + 对 `@aalis/api-host-config` 的 `AalisConfig` 的 declaration merging）。
+- 契约包：`@aalis/api-authority`（接口 + 类型 + 权限声明的缺省值 `UNDECLARED_POLICY` 与门槛比较 `thresholdRank` + 对 `@aalis/api-host-config` 的 `ConfigDocument` 的 declaration merging）。
 - 参考实现包：`@aalis/plugin-authority`（见 `packages/plugin-authority/src/index.ts`）。
 
 ## 2. 契约（@aalis/api-authority）
@@ -114,9 +114,9 @@ type Judgment =
 
 没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，其余照常执行。
 
-### 2.4 配置字段（declaration merging 注入 `AalisConfig`）
+### 2.4 配置字段（declaration merging 注入 `ConfigDocument`）
 
-`packages/api-authority/src/index.ts` 把 authority 域业务字段注入 `@aalis/api-host-config` 的 `AalisConfig`（配置文档契约本身不知道任何权限语义）。这些字段位于配置文档顶层，参考实现经 `host-config` 服务读取，改动后以 `save()` 落盘：
+`packages/api-authority/src/index.ts` 把 authority 域业务字段注入 `@aalis/api-host-config` 的 `ConfigDocument`（配置文档契约本身不知道任何权限语义）。这些字段位于配置文档顶层，参考实现经 `host-config` 服务读取，改动后以 `save()` 落盘：
 
 | 字段 | 含义 |
 |---|---|

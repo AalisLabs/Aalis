@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { type CheckResult, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { i18n } from '../../packages/api-i18n/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type App, definePlugin, provide, services } from '../../packages/core/src/index.js';
@@ -36,7 +36,7 @@ async function boot({
   places,
 }: {
   language?: string[];
-  sessionConfig?: AalisConfig['sessionConfig'];
+  sessionConfig?: ConfigDocument['sessionConfig'];
   places?: Record<string, Record<string, unknown>>;
 }) {
   const pages = pageHost();

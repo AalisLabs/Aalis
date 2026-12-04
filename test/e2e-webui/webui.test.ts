@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { approvals } from '../../packages/api-approval/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
@@ -566,7 +566,7 @@ async function startStack(
   replies: Record<string, string> = {},
   extra: PluginDefinition[] = [],
   rooms?: Record<string, string>,
-  doc?: Partial<AalisConfig>,
+  doc?: Partial<ConfigDocument>,
   hold?: MockLLMOptions['hold'],
 ) {
   const requests: ChatModelRequest[] = [];

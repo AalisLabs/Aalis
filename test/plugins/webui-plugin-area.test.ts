@@ -3,7 +3,7 @@ import { Agent, request } from 'node:http';
 import type { Socket } from 'node:net';
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import {
   type App,
@@ -41,8 +41,8 @@ afterEach(async () => {
 
 const SELF = 'console';
 
-function world(doc: Partial<AalisConfig> = {}, versions: Record<string, string> = {}) {
-  const saved: AalisConfig[] = [];
+function world(doc: Partial<ConfigDocument> = {}, versions: Record<string, string> = {}) {
+  const saved: ConfigDocument[] = [];
   const provider: ConfigProvider = { save: snapshot => void saved.push(structuredClone(snapshot)) };
   const { app, store } = hostedApp(doc, { logger: silent, provider });
   apps.push(app);
@@ -202,7 +202,7 @@ describe('webui-server 自己的配置', () => {
   it('会让它无法启动的端口与监听地址在保存前就被拒（400）：它照常运行，配置文件不动', async () => {
     const TOKEN = 'zz-self-config-token-placeholder-0';
     const port = await freePort();
-    const saved: AalisConfig[] = [];
+    const saved: ConfigDocument[] = [];
     const provider: ConfigProvider = { save: snapshot => void saved.push(structuredClone(snapshot)) };
     const { app, store } = hostedApp(
       {

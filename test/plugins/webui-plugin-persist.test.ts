@@ -1,6 +1,6 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AalisConfig, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import {
   App,
@@ -52,8 +52,8 @@ const target = definePlugin({
  * `faults.afterUnload` 设了时，路由拿到的 unload 在内核卸载返回之后先等它落定再返回：实例已离开注册表、路由还没收尾。
  * 返回的 `external(next)` 模拟配置文件被外部改成 `next`（provider 的 watch 回调），装了热重载才有反应。
  */
-function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = false, failSave = false } = {}) {
-  const saved: AalisConfig[] = [];
+function world(config: Partial<ConfigDocument>, { provideDoc = true, rejectSave = false, failSave = false } = {}) {
+  const saved: ConfigDocument[] = [];
   const faults: {
     rejectSave: boolean;
     failSave: boolean;
@@ -64,7 +64,7 @@ function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = f
     rejectSave,
     failSave,
   };
-  let onExternal: ((next: AalisConfig) => void) | undefined;
+  let onExternal: ((next: ConfigDocument) => void) | undefined;
   const provider: ConfigProvider = {
     save: snapshot => {
       if (faults.rejectSave) throw new ConfigSaveRefusedError(SAVE_REJECTED);
@@ -147,7 +147,7 @@ function world(config: Partial<AalisConfig>, { provideDoc = true, rejectSave = f
     store,
     saved,
     faults,
-    external: (next: AalisConfig) => onExternal?.(next),
+    external: (next: ConfigDocument) => onExternal?.(next),
     async boot(...definitions: PluginDefinition[]) {
       await Promise.all(
         [panel, ...definitions].map(definition =>
@@ -175,7 +175,7 @@ const multi = definePlugin({
 });
 
 /** 按最后一次落盘的文档重建 App，登记同一份定义，返回它重启后的条目 */
-async function restartFrom(saved: AalisConfig[], definition: PluginDefinition) {
+async function restartFrom(saved: ConfigDocument[], definition: PluginDefinition) {
   const snapshot = saved.at(-1);
   if (!snapshot) throw new Error('从未落盘');
   const { app, store } = hostedApp(structuredClone(snapshot), { logger: silent });
@@ -637,7 +637,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
   });
 
   it('删实例时实例已离开注册表、路由还没收尾，外部改了配置文件：热重载不会把它按旧文件重新登记成文件里没有的在跑实例', async () => {
-    const initial: Partial<AalisConfig> = { logLevel: 'error', plugins: { 'multi:x': { v: 3 } } };
+    const initial: Partial<ConfigDocument> = { logLevel: 'error', plugins: { 'multi:x': { v: 3 } } };
     const w = world(initial);
     await w.boot(multi);
     await registerFromDoc(w.app, w.store, multi, 'multi:x');
@@ -661,7 +661,7 @@ describe('WebUI 管理路由自己写文档并落盘，重启后状态一致', (
     await unloaded.promise;
     expect(w.app.plugins.getPlugin('multi:x'), '前提：已离开注册表、路由还没收尾').toBeUndefined();
     // 外部改了配置文件的别处：盘上是最后一次落盘的内容（从没落过盘就是初始内容）
-    w.external({ ...structuredClone((w.saved.at(-1) ?? initial) as AalisConfig), logLevel: 'warn' });
+    w.external({ ...structuredClone((w.saved.at(-1) ?? initial) as ConfigDocument), logLevel: 'warn' });
     await reloaded.promise;
     release.resolve();
     expect((await deleting).status).toBe(200);

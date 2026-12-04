@@ -25,11 +25,11 @@ core 只持运行态，不持配置文档。运行态有三样：各实例的配
 
 ## 配置文档（宿主）
 
-### AalisConfig 结构
+### ConfigDocument 结构
 
 ```typescript
 // @aalis/api-host-config
-interface AalisConfig {
+interface ConfigDocument {
   logLevel: string;                // 默认日志级别
   plugins: Record<string, Record<string, unknown>>;   // 各实例配置，键为实例 id；指令前缀、agent 参数等都在这里
   disabledPlugins?: string[];      // 宿主登记插件时据此以禁用态登记
@@ -47,7 +47,7 @@ interface AalisConfig {
 ```
 
 > 模型说明见 [权限系统](../plugins/plugin-authority)。`owners` 等 authority 字段在 `@aalis/api-host-config` 的
-> `AalisConfig` 里不显式声明（文档契约不知晓权限语义），由 `api-authority` 经
+> `ConfigDocument` 里不显式声明（文档契约不知晓权限语义），由 `api-authority` 经
 > `declare module '@aalis/api-host-config'` 注入；不装 authority 插件时这些字段无意义。
 
 ### host-config 服务
@@ -116,11 +116,11 @@ WebUI 的启停路由按这种方式持久化；WebUI 的改配置与新建实�
 - 插件发现驱动 `createPluginDiscovery(app, loader, store)` 登记插件时，按实例 id 从文档取配置（解析密钥引用后）与禁用标记，交给 `app.plugin`（见 [App](app.md)）。冷启动时，`plugins` 下找不到对应插件的配置段（多为直接 `npm uninstall` 后的残留）逐段告警一次，提示已卸载的可删除该段（其中可能含密钥）；文档本身不改。
 - `withPluginConfigSync(app, store, opts)`：经 `createPluginDiscovery` 的 `prepare`，在发现驱动每批定下要登记的定义后、登记前，把 `configSchema` 派生的默认值深合并进文档（密钥字段的默认值不写进文档），按 schema 裁剪未知字段（`configSync.trimUnknownFields=false` 可保留），并把密钥字段上的明文移进密钥存储；这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次。首次 apply 拿到的就是规范化后的配置。
 - `installConfigHotReload(app, store, discovery, opts)`：文档或 `secrets.yaml` 被外部修改后，先按改动前后的文档核对服务偏好（改了的与新加的经 `services.use.prefer` 应用，删掉的 `unprefer`，没变的不动），再按同一政策同步（同步改了值、或各键的说明与上一次写盘用的不同时落盘，手改只动了注释的不回写），然后把各实例的动作一起发出、一起等：文件里已没有配置段的 `name:suffix` 实例卸载（冷启动同样不会登记它们），解析后的配置与运行态有差异的实例调用 `reload(id, { config })`，文件里新出现的后缀实例经发现驱动的 `registerConfiguredInstances()` 登记，判据与冷启动、`rescan()` 相同。一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」与对 host-config 的 `watch` 的通知，不挡住别的实例。应用开始停机之后（`app.stopping`）到来的变更不再重载；监听在宿主根清理时摘掉。
-- `alignConfigFile(app, store)`：按这时各键的说明落盘一次，生成的文本与盘上相同时不重写。`startAalis` 在加载完插件之后调它：升级后说明变了、手改时删掉了说明，都在这时对齐。
+- `alignConfigFile(app, store)`：按这时各键的说明落盘一次，生成的文本与盘上相同时不重写。`start` 在加载完插件之后调它：升级后说明变了、手改时删掉了说明，都在这时对齐。
 
 **配置文件里的注释**：两行配置之间的整行注释归宿主，写在行尾的注释归你。宿主写文件时在每个键上方按它的说明写一行「标签：说明」，括注必填、密钥（填写后移进 `secrets.yaml`）与文件里看不到的默认值；说明取自宿主设置、各插件的 `configSchema` 与插件定义上的 `hostConfigKeys`，语言跟随全局语言。schema 里有、文件里没有的字段写成注释掉的键，去掉 `#` 填上值即生效（全局层由服务偏好承担的会话设置项不这样写）。各键保持文件里的次序，顶层键之间、插件段之间各空一行。别的整行注释在下一次写盘时不保留，要留话请写在行尾（`键: 值  # 留言`）。已卸载插件留下的段没有说明来源，只留值与行尾注释，装回后按新版本写上说明。
 
-`startAalis` 的装配序为：数据目录 → 实例锁 → 文档与密钥存储 → App → host-paths、host-logs 与 host-restart → host-config → 加载政策 → 发现与 host-shutdown → 对齐配置文件 → 热重载。实例锁只有 `startAalis` 取，自组装宿主不经过这一步。
+`start` 的装配序为：数据目录 → 实例锁 → 文档与密钥存储 → App → host-paths、host-logs 与 host-restart → host-config → 加载政策 → 发现与 host-shutdown → 对齐配置文件 → 热重载。实例锁只有 `start` 取，自组装宿主不经过这一步。
 
 自组装宿主按同一顺序接线。`host-paths` 要先于登记插件提供：`@aalis/plugin-storage-local` 与 `@aalis/plugin-package-manager` 以 required 声明它，缺了会停在 pending。
 
@@ -211,7 +211,7 @@ plugins:
 | `logLevel` | select | 'info' | 日志等级 |
 | `stopTimeoutSeconds` | number（0 到 2147483） | 30 | 停机等待上限（秒）：停机或重启时等插件关完的最长时间，0 表示一直等 |
 
-`logLevel` 只在启动时读取，改了要重启；`stopTimeoutSeconds` 每次停机时现读，改了不用重启。`startAalis` 按 `CORE_CONFIG_SCHEMA` 判定，与 WebUI 设置页同一套规则：留空（YAML 空键）当作未配置，不合法的写法（`logLevel` 不是可选值，`stopTimeoutSeconds` 不是有限数、小于 0 或大于 2147483，后者是定时器能计的最长时间）记一条告警，同样按默认值处理。
+`logLevel` 只在启动时读取，改了要重启；`stopTimeoutSeconds` 每次停机时现读，改了不用重启。`start` 按 `CORE_CONFIG_SCHEMA` 判定，与 WebUI 设置页同一套规则：留空（YAML 空键）当作未配置，不合法的写法（`logLevel` 不是可选值，`stopTimeoutSeconds` 不是有限数、小于 0 或大于 2147483，后者是定时器能计的最长时间）记一条告警，同样按默认值处理。
 
 `stopTimeoutSeconds` 是 Node 宿主给停机设的等待上限，哪些停机走它、到时做什么见 [Node 宿主](../architecture/runtime.md)。
 

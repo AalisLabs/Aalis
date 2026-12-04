@@ -5,7 +5,7 @@
  * 待办项类型与 `todo:updated` 事件。
  */
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService } from '@aalis/core';
 
 export interface TodoItem {
@@ -22,7 +22,7 @@ export interface TodoListService {
 }
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /** 某会话的待办整份变了（写入、清空），items 是变化后的全部待办 */
     'todo:updated': [sessionId: string, items: TodoItem[]];
   }

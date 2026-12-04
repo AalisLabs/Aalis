@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { type AalisConfig, hostConfig, hostConfigNotes } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig, hostConfigNotes } from '../../packages/api-host-config/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import { describeConfig } from '../../packages/runtime/src/config-notes.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
@@ -47,7 +47,7 @@ function tempFile(name: string, content: string): string {
   return path;
 }
 
-/** 与 startAalis 同一装配：文件 → 文档 → App → host-config */
+/** 与 start 同一装配：文件 → 文档 → App → host-config */
 function world(yaml: string) {
   const path = tempFile('aalis.config.yaml', yaml);
   const warnings: string[] = [];
@@ -115,7 +115,7 @@ describe('写出的文本', () => {
   });
 
   // 改动前的写法：固定次序、省略规则都照抄，用来比对读回来的值
-  function before(config: AalisConfig): string {
+  function before(config: ConfigDocument): string {
     const core = new Set(['logLevel', 'plugins', 'disabledPlugins', 'servicePreferences', 'pluginServicePreferences']);
     const obj: Record<string, unknown> = { logLevel: config.logLevel };
     obj.plugins = config.plugins;
@@ -162,7 +162,7 @@ describe('写出的文本', () => {
     const path = tempFile('aalis.config.yaml', 'logLevel: info\n');
     const { provider } = createFsYamlConfigProvider(path, new DefaultLogger('aalis:config'));
     for (let round = 0; round < 300; round++) {
-      const config: AalisConfig = { logLevel: pick(['info', 'debug']), plugins: {} };
+      const config: ConfigDocument = { logLevel: pick(['info', 'debug']), plugins: {} };
       for (const id of ['p1', 'p2', 'p3']) if (next() < 0.6) config.plugins[id] = value(1) as Record<string, unknown>;
       if (next() < 0.7) config.disabledPlugins = next() < 0.5 ? [] : ['p1'];
       if (next() < 0.5) config.servicePreferences = next() < 0.5 ? {} : { llm: 'p1' };

@@ -37,7 +37,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       return this;
     },
   };
-  // 与 startAalis 同一装配：文档 → App → installHostConfig（host-config 由宿主登记在根上）
+  // 与 start 同一装配：文档 → App → installHostConfig（host-config 由宿主登记在根上）
   const store = createConfigStore({ logLevel: 'error', plugins: {} });
   const app = createInspectableApp({ logLevel: 'error', logger: quiet });
   installHostConfig(app, store);

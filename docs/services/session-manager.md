@@ -115,7 +115,7 @@ interface SessionInfo {
 
 ### 2.3 事件 augmentation（`index.ts`）
 
-本 `-api` 包通过 `declare module '@aalis/api-events'` 增量声明了会话生命周期的事件到 `AalisEvents`：
+本 `-api` 包通过 `declare module '@aalis/api-events'` 增量声明了会话生命周期的事件到 `EventMap`：
 
 ```ts
 'session:created':   [session: SessionInfo];

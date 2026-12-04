@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { AalisConfig } from '@aalis/api-host-config';
+import type { ConfigDocument } from '@aalis/api-host-config';
 import type { HostRestart, RestartRollback } from '@aalis/api-host-restart';
 import { declaresPlugin } from '@aalis/api-plugin-source';
 import type { App, Logger } from '@aalis/core';
@@ -26,7 +26,7 @@ import { openYamlFile } from './yaml-file.js';
 // ============================================================
 
 /** 写进文件的顶层键：值是空数组、空映射的不写；plugins 与 disabledPlugins 总写，文档里没有 disabledPlugins 时写成空列表 */
-function fileDocument(config: AalisConfig): Record<string, unknown> {
+function fileDocument(config: ConfigDocument): Record<string, unknown> {
   const doc: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config)) {
     const empty =
@@ -39,13 +39,13 @@ function fileDocument(config: AalisConfig): Record<string, unknown> {
 
 interface FsYamlConfigProviderResult {
   /** 当前快照（交给 `createConfigStore(config, provider)` 作初始文档） */
-  config: AalisConfig;
+  config: ConfigDocument;
   /** Provider 实例（交给 `createConfigStore(config, provider)`） */
   provider: ConfigProvider;
 }
 
 /**
- * 创建一个基于 YAML 文件的 ConfigProvider。`absPath` 是配置文件的绝对路径（startAalis 传数据目录里的主配置文件）；读写与监听中的
+ * 创建一个基于 YAML 文件的 ConfigProvider。`absPath` 是配置文件的绝对路径（start 传数据目录里的主配置文件）；读写与监听中的
  * 告警记在 `logger` 上，走日志中枢而不是 console：文件日志只订阅日志中枢，脱终端部署下 stderr 进不了 logs/latest.log。
  *
  * - 同步读取 + 解析（值原样加载，不做任何替换）；文件不存在时告警并以内存默认配置启动
@@ -57,7 +57,7 @@ interface FsYamlConfigProviderResult {
  */
 export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsYamlConfigProviderResult {
   assertAbsolute('Config file path', absPath);
-  const file = openYamlFile<AalisConfig>(absPath, {
+  const file = openYamlFile<ConfigDocument>(absPath, {
     label: t('configFile'),
     logger,
     missing: () => {

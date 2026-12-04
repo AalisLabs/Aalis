@@ -25,7 +25,7 @@
 
 第二，把它们编排成反应式插件生命周期（`App` / `PluginManager`）：依赖的服务就绪即激活，required 服务下线即降级，配置变更经 `reload` 热重载。登记随本次激活撤回。
 
-消息、会话、LLM、工具、存储、权限……全部是插件。各 `@aalis/api-*` 契约包导出运行时描述符（值导入），并用 declaration merging 把事件键、钩子键、贡献点分别注入 `@aalis/api-events` 的 `AalisEvents`、`@aalis/api-hooks` 的 `HookContextMap` 与 `@aalis/api-contributions` 的 `ContributionPointMap`。服务类型随描述符走，core 不认识任何业务类型。宿主 `@aalis/runtime` 负责 core 刻意不做的事：读配置文件、发现并加载插件、重启进程。
+消息、会话、LLM、工具、存储、权限……全部是插件。各 `@aalis/api-*` 契约包导出运行时描述符（值导入），并用 declaration merging 把事件键、钩子键、贡献点分别注入 `@aalis/api-events` 的 `EventMap`、`@aalis/api-hooks` 的 `HookContextMap` 与 `@aalis/api-contributions` 的 `ContributionPointMap`。服务类型随描述符走，core 不认识任何业务类型。宿主 `@aalis/runtime` 负责 core 刻意不做的事：读配置文件、发现并加载插件、重启进程。
 
 内核 API 见 [docs/core/](docs/core/README.md)，语义契约与稳定性条款见 [core 语义契约](docs/design/core-contract.md)。
 

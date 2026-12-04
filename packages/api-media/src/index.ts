@@ -13,7 +13,7 @@
 // @aalis/api-authority（仅入站回合与权限服务的类型）、@aalis/api-session-manager 与 @aalis/api-storage（目录约定与判据用的纯函数）。
 // ============================================================
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { ModelRef } from '@aalis/api-llm';
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -261,7 +261,7 @@ export interface MediaProcessReport {
 // ----- 事件 -----
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /**
      * 一条入站消息的所有附件已处理完（成功或失败均会发）：processMessage 对每条消息（同一个对象与它的展开拷贝算一条）的那一次
      * 处理完时发一次，不论这条交没交给 agent。用于 webui / archive / 调试日志。

@@ -13,7 +13,7 @@
 //   - OutgoingMessage：发往平台的回复消息
 //   - StreamChunkMessage：流式回复片段（用于 WebUI 等支持流式的前端）
 //
-// 同时通过 declaration merging 将下列事件注入 `AalisEvents`：
+// 同时通过 declaration merging 将下列事件注入 `EventMap`：
 //   - 'inbound:message'
 //   - 'inbound:message:archived'
 //   - 'assistant:message:archived'
@@ -24,7 +24,7 @@
 // （给人看的文字对象，只用类型）。
 // ============================================================
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { TextRef } from '@aalis/schema-i18n';
 import { toWellFormedText } from '@aalis/util-text-normalize';
 import { ATTACHMENT_REF_KINDS, formatAttachmentRef } from './attachment-ref.js';
@@ -621,10 +621,10 @@ export interface SessionStepMessage {
   text: string | TextRef;
 }
 
-// ----- 事件签名（declaration merging 注入到 AalisEvents） -----
+// ----- 事件签名（declaration merging 注入到 EventMap） -----
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     'inbound:message': [message: IncomingMessage];
     /**
      * assistant 回复已落库（来自 message-archive.saveMessage，仅 role='assistant' 且内容非空时发出）。

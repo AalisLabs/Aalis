@@ -49,7 +49,7 @@ export interface WorkflowService {
 }
 ```
 
-服务经描述符 `workflow = defineService<WorkflowService>('workflow')` 登记（`packages/api-workflow/src/index.ts`），类型随描述符走，消费方写进 `uses` 即得类型；事件类型另经 declaration merging 增广 `AalisEvents`（见下文「事件契约」）。
+服务经描述符 `workflow = defineService<WorkflowService>('workflow')` 登记（`packages/api-workflow/src/index.ts`），类型随描述符走，消费方写进 `uses` 即得类型；事件类型另经 declaration merging 增广 `EventMap`（见下文「事件契约」）。
 
 ### 工作流定义（DSL）
 
@@ -108,7 +108,7 @@ export interface WorkflowRun {
 
 ### 事件契约
 
-`-api` 通过 declaration merging 往 `AalisEvents` 注入以下事件（`packages/api-workflow/src/index.ts`）：
+`-api` 通过 declaration merging 往 `EventMap` 注入以下事件（`packages/api-workflow/src/index.ts`）：
 
 - `'trigger:fired'`：**入站**——由 scheduler / 其它触发源 emit，workflow 订阅。payload 形如 `{ source, type, workflowId?, payload? }`，其中 `payload` 会被透传进运行实例 `vars`。
 - `'workflow:run:start'` / `'workflow:run:done'` / `'workflow:run:error'`：以 `WorkflowRun` 为参数，**出站**——workflow 在运行各阶段 emit。

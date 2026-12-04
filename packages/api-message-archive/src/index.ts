@@ -1,4 +1,4 @@
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { roomClass, rootSessionOf, type SessionInfo } from '@aalis/api-session-manager';
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { defineService } from '@aalis/core';
@@ -169,7 +169,7 @@ export function speakerOf(
 }
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /**
      * 经存档写进会话历史的一条写完了，message 是写下的那一条（带记下的时间戳）；四个写入口（saveMessage、recordArrival 与
      * archiveIncoming 记的新一条、recordOutbound、archiveNotice）写的每一条都发。同一会话里按时间戳的先后发，下一条等这一次派发完

@@ -13,7 +13,7 @@
   },
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "type": "module",
-  "description": "Aalis 独立部署运行时：node_modules 插件加载 + YAML 配置 + 一行启动 startAalis",
+  "description": "Aalis 独立部署运行时：node_modules 插件加载 + YAML 配置 + 一行启动 start",
   "keywords": [
     "aalis",
     "aalis-runtime"

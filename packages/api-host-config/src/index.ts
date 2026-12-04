@@ -16,7 +16,7 @@ import { t } from './texts.js';
  *
  * ```ts
  * declare module '@aalis/api-host-config' {
- *   interface AalisConfig {
+ *   interface ConfigDocument {
  *     owners?: Array<{ platform: string; userId: string }>;
  *   }
  * }
@@ -24,7 +24,7 @@ import { t } from './texts.js';
  *
  * `[key: string]: unknown` 兜底：没做 declaration merging 的插件也能读到自己的顶层字段（类型为 unknown）。
  */
-export interface AalisConfig {
+export interface ConfigDocument {
   logLevel: string;
   plugins: Record<string, Record<string, unknown>>;
   /** 被禁用的插件实例 id；宿主登记插件时据此以禁用态登记 */
@@ -82,14 +82,14 @@ export interface HostConfig {
    */
   watch(fn: () => void | Promise<void>): () => void;
   /** 一个顶层字段（复制品：改它不影响文档，要改经 set 写回） */
-  get<K extends keyof AalisConfig>(key: K): AalisConfig[K];
+  get<K extends keyof ConfigDocument>(key: K): ConfigDocument[K];
   /** 整份文档（复制品：改它不影响文档，要改经各写方法写回） */
-  getAll(): Readonly<AalisConfig>;
+  getAll(): Readonly<ConfigDocument>;
   /**
    * 写一个顶层字段，只改文档。`plugins` 不经这里整块替换（会绕过 setPluginConfig 的形态检查），宿主抛错；
    * 改插件配置用 {@link HostConfig.applyPluginConfig} 或 setPluginConfig。存的是 value 的复制品，写完再改它不影响文档
    */
-  set<K extends keyof AalisConfig>(key: K, value: AalisConfig[K]): void;
+  set<K extends keyof ConfigDocument>(key: K, value: ConfigDocument[K]): void;
   /**
    * 实例在文档里的配置：密钥字段上是引用，不是原值（要原值读 `caps.config`）。返回复制品：改它不影响文档，
    * 要改经 {@link HostConfig.applyPluginConfig} 或 setPluginConfig 写回

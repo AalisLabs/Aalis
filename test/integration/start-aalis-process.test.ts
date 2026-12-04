@@ -23,9 +23,9 @@ import { nodeProcessProbe } from '../../packages/runtime/src/instance-lock.js';
 import { parseLogLine } from '../../packages/schema-log/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// startAalis — 真实子进程 e2e
+// start — 真实子进程 e2e
 //
-// startAalis 的编排（文件日志装载时机、宿主服务的提供、信号与退出）在进程内
+// start 的编排（文件日志装载时机、宿主服务的提供、信号与退出）在进程内
 // 无法单测：它挂全局 fatal handler、最终 process.exit。这里用 tsx 跑 test/fixtures/start-aalis-entry.ts
 // （只走 runtime 源码），每个用例一个临时目录，既是 cwd 也经 AALIS_DATA 当数据目录，断言全部基于「进程退出后」的退出码 / 输出 / 文件内容，
 // 计时相关的用例都留足余量。
@@ -100,7 +100,7 @@ function makeProject(): string {
 const readLog = (dir: string) => readFileSync(join(dir, 'logs', 'latest.log'), 'utf-8');
 const hasRotated = (dir: string) => existsSync(join(dir, 'logs', 'latest.1.log'));
 
-describe('startAalis 启动与停机（真实子进程）', () => {
+describe('start 启动与停机（真实子进程）', () => {
   const dirs: string[] = [];
   const project = () => {
     const dir = makeProject();
@@ -304,7 +304,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(existsSync(join(dir, 'disposed'))).toBe(true);
     expect(readLog(dir)).toContain('已停止');
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
-    // 停机已开始：startAalis 不返回
+    // 停机已开始：start 不返回
     expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
   });
 
@@ -394,7 +394,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
       const exited = run(dir, [], env, 25_000);
       try {
         await appeared(dir, 'zz-self-v1');
-        // 夹具在 startAalis 返回之后写的最后一个文件
+        // 夹具在 start 返回之后写的最后一个文件
         await appeared(dir, 'exclusive.json');
         process.kill(Number(readFileSync(join(dir, 'zz-self-v1'), 'utf-8')), 'SIGTERM');
       } finally {
@@ -445,7 +445,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
   });
 });
 
-describe('startAalis 数据目录（真实子进程）', () => {
+describe('start 数据目录（真实子进程）', () => {
   const dirs: string[] = [];
   const tempDir = () => {
     const dir = mkdtempSync(join(tmpdir(), 'aalis-data-e2e-'));
@@ -535,7 +535,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
     dirs.push(dir);
     const r = await run(dir, [], { AALIS_E2E_MODE: 'no-app-dir' });
     expect(r.code).toBe(2);
-    expect(r.stderr).toContain('startAalis is missing appDir');
+    expect(r.stderr).toContain('start() is missing appDir');
     expect(readLog(dir)).toBe(SENTINEL);
     expect(existsSync(join(dir, 'run'))).toBe(false);
     expect(existsSync(join(dir, 'first-config.json'))).toBe(false);
@@ -686,7 +686,7 @@ describe('startAalis 数据目录（真实子进程）', () => {
     );
     expect(r.code).toBe(0);
     expect(readFileSync(join(dir, 'gen.txt'), 'utf-8').trim()).toBe('2');
-    // 第二代没有走到 startAalis 返回之后（夹具在那里写 rescan.json）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
+    // 第二代没有走到 start 返回之后（夹具在那里写 rescan.json）。它的停机走没走完不在这里断言：这里的第二代经 tsx 包装层
     // 收信号，内层没有及时回应时会被包装层强制结束
     expect(existsSync(join(dir, 'rescan.json'))).toBe(false);
   }, 45_000);
@@ -913,7 +913,7 @@ print('hung')
 
 const python3 = process.platform !== 'win32' && spawnSync('python3', ['-c', 'pass'], { timeout: 10_000 }).status === 0;
 
-describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪终端）', () => {
+describe.skipIf(!python3)('start 在终端里运行（真实子进程，伪终端）', () => {
   const dirs: string[] = [];
   /** respawn 出来、不归伪终端管的后代：用例结束时还在就杀掉 */
   const respawned: number[] = [];
@@ -1001,7 +1001,7 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
 });
 
 // 以本包为底座的另一个应用给自己的名字：环境变量名、主配置文件名、日志的 scope 与早期提示的前缀都跟着它走
-describe('startAalis 应用名（真实子进程）', () => {
+describe('start 应用名（真实子进程）', () => {
   const dirs: string[] = [];
   const tempDir = () => {
     const dir = mkdtempSync(join(tmpdir(), 'aalis-name-e2e-'));

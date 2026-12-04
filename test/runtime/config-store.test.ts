@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AalisConfig, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, ConfigSaveRefusedError, hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
   App,
   config,
@@ -36,8 +36,8 @@ function emptyStore() {
 }
 
 /** JSON / YAML 把 `__proto__` 解成自有键，对象字面量做不到。 */
-function poisonedSnapshot(): AalisConfig {
-  return JSON.parse('{"name":"T","logLevel":"error","plugins":{},"__proto__":{"pollutedA6v":"yes"}}') as AalisConfig;
+function poisonedSnapshot(): ConfigDocument {
+  return JSON.parse('{"name":"T","logLevel":"error","plugins":{},"__proto__":{"pollutedA6v":"yes"}}') as ConfigDocument;
 }
 
 function expectUnpoisoned(snap: object): void {
@@ -52,8 +52,8 @@ function expectIllegalPluginId(run: () => unknown, id: string): void {
 }
 
 /** provider 经 watch 推送新快照的接线 */
-function watched(initial: AalisConfig) {
-  let push!: (next: AalisConfig) => void;
+function watched(initial: ConfigDocument) {
+  let push!: (next: ConfigDocument) => void;
   const store = createConfigStore(initial, {
     watch(onChange) {
       push = onChange;
@@ -61,7 +61,7 @@ function watched(initial: AalisConfig) {
     },
   });
   store.watch(() => {});
-  return { store, push: (next: AalisConfig) => push(next) };
+  return { store, push: (next: ConfigDocument) => push(next) };
 }
 
 describe('配置文档（内存态）', () => {
@@ -120,7 +120,7 @@ describe('配置文档（内存态）', () => {
   it('constructor / prototype 与 __proto__ 同一闸，不写入快照', () => {
     const input = JSON.parse(
       '{"name":"T","logLevel":"error","plugins":{},"constructor":{"prototype":{"polluted":"yes"}},"prototype":{"x":1}}',
-    ) as AalisConfig;
+    ) as ConfigDocument;
     const snap = createConfigStore(input).getAll();
     expect(Object.getPrototypeOf(snap)).toBe(Object.prototype);
     expect(Object.hasOwn(snap, 'constructor')).toBe(false);
@@ -296,7 +296,7 @@ describe('watch', () => {
   it('返回退订闭包；退订后 provider 侧也停表，可再次订阅', () => {
     const base = { logLevel: 'error', plugins: {} };
     let stopped = 0;
-    let push!: (next: AalisConfig) => void;
+    let push!: (next: ConfigDocument) => void;
     const store = createConfigStore(base, {
       watch: onChange => {
         push = onChange;
@@ -506,7 +506,7 @@ describe('host-config 的读法交出复制品（installHostConfig 交给插件�
 
   it('getAll：改它（含嵌套）不影响文档', () => {
     const { store, doc, before } = world();
-    const all = doc.getAll() as AalisConfig;
+    const all = doc.getAll() as ConfigDocument;
     all.name = 'X';
     all.plugins.p.known = 2;
     (all.plugins.p.nested as { k: number }).k = 2;

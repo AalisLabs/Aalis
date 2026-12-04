@@ -75,7 +75,7 @@ type SessionSettingsLayer =
 - 不在会话表里的会话、根会话是空记录（api-session-manager 的 `isUnfiled`）的会话只取全局层与平台档（平台按调用方给的入口平台），没有平台类型档、场所与会话种类，不按 `appliesTo` 筛。
 - 要对所有群生效的设置按平台分别设在平台类型档；没有跨平台按类型名生效的一层。
 - 层的标识：平台名与类型名非空、不含 `:`、不是 `*`；场所键要是已有的场所记录。
-- `sessionConfig`（`SessionConfigDoc`，本包经 declaration merging 加进 `AalisConfig`）只认 `platforms`、`platformTypes` 两段，每处按插件实例 id 放这个实例的值。
+- `sessionConfig`（`SessionConfigDoc`，本包经 declaration merging 加进 `ConfigDocument`）只认 `platforms`、`platformTypes` 两段，每处按插件实例 id 放这个实例的值。
 
 ```yaml
 sessionConfig:

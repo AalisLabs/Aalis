@@ -10,7 +10,7 @@
 // ============================================================
 
 import { isDeepStrictEqual } from 'node:util';
-import { type AalisConfig, isConfigSaveRefused } from '@aalis/api-host-config';
+import { type ConfigDocument, isConfigSaveRefused } from '@aalis/api-host-config';
 import { type App, lifecycle, type PluginDefinition, parseInstanceId, services } from '@aalis/core';
 import { deepMergeDefaults, defaultsFrom, removeExtraFields, validateConfig } from '@aalis/schema-config';
 import { describeConfig } from './config-notes.js';
@@ -71,11 +71,11 @@ export function syncPluginDefaults(
   app: App,
   store: ConfigStore,
   opts?: ConfigSyncOptions,
-  previous?: Readonly<AalisConfig>,
+  previous?: Readonly<ConfigDocument>,
 ): string[] {
   const changed: string[] = [];
   const moved: string[] = [];
-  const sectionIn = (doc: Readonly<AalisConfig>, id: string) =>
+  const sectionIn = (doc: Readonly<ConfigDocument>, id: string) =>
     Object.hasOwn(doc.plugins, id) ? doc.plugins[id] : undefined;
   const sync = (definition: PluginDefinition, id: string): void => {
     const base = previous && sectionIn(previous, id);
@@ -159,7 +159,7 @@ export async function handleConfigChanged(
   store: ConfigStore,
   discovery: Pick<PluginDiscovery, 'registerConfiguredInstances'>,
   opts?: ConfigSyncOptions,
-  previous?: Readonly<AalisConfig>,
+  previous?: Readonly<ConfigDocument>,
 ): Promise<void> {
   app.logger.info('检测到配置变更，正在热重载...');
   const host = rootOf(app);
@@ -214,7 +214,7 @@ export function alignConfigFile(app: App, store: ConfigStore): void {
 
 /**
  * 接管配置外部变更监听（provider 不支持 watch 时为 no-op）。应用开始停机之后到来的变更不再重载；监听在宿主根清理时
- * 摘掉（那时插件都已关完）。startAalis 默认调用；嵌入式宿主可自行选择是否接。
+ * 摘掉（那时插件都已关完）。start 默认调用；嵌入式宿主可自行选择是否接。
  */
 export function installConfigHotReload(
   app: App,

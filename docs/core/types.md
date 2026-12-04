@@ -167,7 +167,7 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 | 扩展点 | 所在包 | 含义 | 谁注入 |
 |---|---|---|---|
-| `AalisEvents` | `@aalis/api-events` | 事件名 → 参数元组 | 契约包内字面为空；`schema-message` / `api-session-manager` / `api-tools` 等注入 |
+| `EventMap` | `@aalis/api-events` | 事件名 → 参数元组 | 契约包内字面为空；`schema-message` / `api-session-manager` / `api-tools` 等注入 |
 | `HookContextMap` | `@aalis/api-hooks` | 钩子名 → 中间件上下文 | 契约包内字面为空；`api-agent` / `api-gateway` / `api-memory` 等注入 |
 | `ContributionPointMap` | `@aalis/api-contributions` | 贡献点名 → spec（须含 `id: string`） | 如 `api-agent` 的 `agent:prompt` |
 
@@ -177,7 +177,7 @@ core 的扩展点只有 `PluginMeta`（见上文）。服务没有类型表—�
 
 ## 配置与日志
 
-core 不持配置文档，也不导出配置类型；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `AalisConfig` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，runtime 的 `ConfigStore` / `ConfigProvider` 见 [运行态与配置文档](config.md)。
+core 不持配置文档，也不导出配置类型；插件自己的配置视图是内置服务 `config`（`Readonly<Record<string, unknown>>`）。配置文档类型 `ConfigDocument` 与读写面 `HostConfig` 在 `@aalis/api-host-config`，runtime 的 `ConfigStore` / `ConfigProvider` 见 [运行态与配置文档](config.md)。
 
 表单词汇（`ConfigSchema` / `SchemaField` / …）在 `@aalis/schema-config`。权限词汇（`OperationPolicy`、`Threshold` 等）在 `@aalis/api-authority`。
 

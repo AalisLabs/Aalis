@@ -10,7 +10,7 @@ import { defineService, type ServiceSelection } from '@aalis/core';
 // 任何需要「执行前权限校验」的服务（工具、指令的提供者等）从本包导入
 // ExecutionGuard / ExecutionGuardContext；消费权限服务的插件导入 AuthorityService。
 
-import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 AalisConfig 增强）
+import type {} from '@aalis/api-host-config'; // declaration merging 锚点（下方 ConfigDocument 增强）
 import type { TextRef } from '@aalis/schema-i18n';
 import { type FromTurn, type IncomingMessage, oneSpeaker } from '@aalis/schema-message';
 
@@ -312,13 +312,13 @@ export interface AuthorityService {
 }
 
 // ============================================================
-// AalisConfig declaration merging —— authority 域业务字段
+// ConfigDocument declaration merging —— authority 域业务字段
 // ============================================================
 //
 // 配置文档契约只声明宿主层字段；authority 域业务字段经 declaration merging 注入，
 // 让文档契约不知晓任何权限语义。
 declare module '@aalis/api-host-config' {
-  interface AalisConfig {
+  interface ConfigDocument {
     /** owner 列表（owner = `*`，拥有一切） */
     owners?: UserIdentity[];
     /** 全局能力封禁（glob）：命中即拒，连 owner 都压过（系统级硬禁用，慎用）。 */

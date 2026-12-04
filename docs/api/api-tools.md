@@ -14,7 +14,7 @@
 - 工具结果的结局：`toolFailed`、`integerIn`
 - 服务接口 `ToolService`、描述符 `tools`、绑定接口 `BoundTools`、`withToolGroups`
 - 后台任务登记：`BackgroundTask`、`BackgroundTaskService`、描述符 `backgroundTasks`；结束通知的种类 `BACKGROUND_TASK_NOTICE` 与事实 `BackgroundTaskNoticeFacts`
-- 向 `AalisEvents` 注入 `'tool:execute'`、`'tool:output'` 与 `'background:changed'`
+- 向 `EventMap` 注入 `'tool:execute'`、`'tool:output'` 与 `'background:changed'`
 
 **注**：runtime 工具函数不在本契约包（见 `packages/api-tools/src/index.ts` 里的注释）：取不可信网址时的目标判定在网络服务（`@aalis/api-network` 的 `fetchUntrusted`）；工具输入路径解析在 `@aalis/api-storage`。本包只保留契约：类型、描述符与登记门面，以及契约里约定的判据（工具结果的结局、执行器参数名）。
 
@@ -167,7 +167,7 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 
 同一激活内同名（工具名 / 分组名）是替换语义：新登记顶掉旧登记，旧登记的退订闭包随即失效，不会误删新登记。
 
-## 事件（AalisEvents）
+## 事件（EventMap）
 
 ```ts
 'tool:execute': [{

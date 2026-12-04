@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
   App,
   type BoundOf,
@@ -48,10 +48,10 @@ afterEach(async () => {
 });
 
 /**
- * 与 startAalis 同序：文档 → App → host-config（应用文档里的偏好）→ 提供者与两个消费者。文档读自 YAML 文件，
+ * 与 start 同序：文档 → App → host-config（应用文档里的偏好）→ 提供者与两个消费者。文档读自 YAML 文件，
  * 或直接给出（带上接热重载的 provider）
  */
-async function boot(source: { path: string } | { doc: Partial<AalisConfig>; provider: ConfigProvider }) {
+async function boot(source: { path: string } | { doc: Partial<ConfigDocument>; provider: ConfigProvider }) {
   const { config, provider } =
     'path' in source
       ? createFsYamlConfigProvider(source.path, new DefaultLogger('aalis:config'))
@@ -109,7 +109,7 @@ describe('本插件偏好的持久化', () => {
   });
 
   it('热重载：文件里改了的全局与本插件偏好即时生效，删掉的撤回', async () => {
-    let changed: ((next: AalisConfig) => void) | undefined;
+    let changed: ((next: ConfigDocument) => void) | undefined;
     const provider: ConfigProvider = {
       save() {},
       watch(onChange) {

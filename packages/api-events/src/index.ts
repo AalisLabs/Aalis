@@ -8,9 +8,9 @@
 // 没有提供者时 emit 什么都不做（没有总线就没有可通知的监听器），
 // on 的登记留在归属表里，提供者上线后挂上。
 //
-// 事件名由各契约包与插件经 declaration merging 注入 AalisEvents（未声明的事件名编译报错）：
+// 事件名由各契约包与插件经 declaration merging 注入 EventMap（未声明的事件名编译报错）：
 //   declare module '@aalis/api-events' {
-//     interface AalisEvents { 'scheduler:tick': [jobId: string] }
+//     interface EventMap { 'scheduler:tick': [jobId: string] }
 //   }
 // 运行时动态生成的事件名在自己的命名空间内合并模板字面量签名。
 // ============================================================
@@ -18,10 +18,10 @@
 import { defineService } from '@aalis/core';
 
 /** 事件扩展点（空接口；由各契约包与插件经 declaration merging 注入「事件名 → 参数元组」） */
-export interface AalisEvents {}
+export interface EventMap {}
 
-/** 事件 E 的参数表。表里没有条目时 `AalisEvents[E]` 推不出数组形状，经它收成参数表 */
-export type EventArgs<E extends keyof AalisEvents> = AalisEvents[E] extends infer Args extends unknown[] ? Args : never;
+/** 事件 E 的参数表。表里没有条目时 `EventMap[E]` 推不出数组形状，经它收成参数表 */
+export type EventArgs<E extends keyof EventMap> = EventMap[E] extends infer Args extends unknown[] ? Args : never;
 
 /** 监听器：返回 Promise 时 emit 等它落定再调下一个 */
 export type EventHandler<Args extends unknown[]> = (...args: Args) => void | Promise<void>;
@@ -47,9 +47,9 @@ export interface EventBus {
 /** `events` 的绑定接口 */
 export interface Events {
   /** 监听事件；返回退订，随这次激活撤回 */
-  on<E extends string & keyof AalisEvents>(event: E, handler: EventHandler<EventArgs<E>>): () => void;
+  on<E extends string & keyof EventMap>(event: E, handler: EventHandler<EventArgs<E>>): () => void;
   /** 触发事件：监听器逐个执行完才兑现，始终兑现 */
-  emit<E extends string & keyof AalisEvents>(event: E, ...args: EventArgs<E>): Promise<void>;
+  emit<E extends string & keyof EventMap>(event: E, ...args: EventArgs<E>): Promise<void>;
 }
 
 /**

@@ -319,7 +319,7 @@ tools.use.register({
 
 ## 10. 领域能力——写在实例 / 句柄上，不进 core
 
-declaration-merging 扩展点：`@aalis/api-events` 的 `AalisEvents`、`@aalis/api-hooks` 的 `HookContextMap` 与 `@aalis/api-contributions` 的 `ContributionPointMap`（空接口，由各 `-api` 填）。服务类型随描述符走，没有「服务名 → 实例」的核心类型表可 augment。
+declaration-merging 扩展点：`@aalis/api-events` 的 `EventMap`、`@aalis/api-hooks` 的 `HookContextMap` 与 `@aalis/api-contributions` 的 `ContributionPointMap`（空接口，由各 `-api` 填）。服务类型随描述符走，没有「服务名 → 实例」的核心类型表可 augment。
 
 领域能力（LLM 的 tool-calling / vision）落在**服务实例 / model-handle 的元数据**上，由各 `-api` 包导出能力枚举 + 过滤 helper：
 
@@ -336,13 +336,13 @@ export interface LLMCapabilityRegistry {
 
 不要在每个实现包里也声明自己的能力枚举——只 `-api` 包声明，实现包按需引用。
 
-### `AalisEvents` 是封闭的：动态事件名怎么办？
+### `EventMap` 是封闭的：动态事件名怎么办？
 
-`AalisEvents` / `HookContextMap` **没有** `[key: string]` 兜底：没声明过的事件名会在 `events.use.on` / `events.use.emit` 处直接编译报错。固定事件逐条 declare；事件名需要运行时动态生成时，在自己命名空间内合并一条模板字面量签名：
+`EventMap` / `HookContextMap` **没有** `[key: string]` 兜底：没声明过的事件名会在 `events.use.on` / `events.use.emit` 处直接编译报错。固定事件逐条 declare；事件名需要运行时动态生成时，在自己命名空间内合并一条模板字面量签名：
 
 ```typescript
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     'myplugin:ready': [];
     [k: `myplugin:channel:${string}`]: [msg: ChannelMessage];
   }

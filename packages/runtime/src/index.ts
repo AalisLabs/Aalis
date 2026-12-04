@@ -1,6 +1,6 @@
 // @aalis/runtime —— Aalis 默认 Node 宿主层（独立部署与 monorepo 自托管共用）
 //
-// 两种部署模型的加载器 + YAML 配置/重启策略 + 一行启动 startAalis，以及可移植宿主件
+// 两种部署模型的加载器 + YAML 配置/重启策略 + 一行启动 start，以及可移植宿主件
 // （日志 sink）。core 只产生 LogEntry，染色/TTY/文件落盘全在本层。
 //   - createNodeModulesPluginLoader：纯 npm 独立部署（从 node_modules 解析插件）
 //   - createFsPluginLoader：monorepo 自托管（扫描 packages/ 目录）
@@ -10,7 +10,7 @@
 //   - createHostRestart：host-restart 服务（受理重启请求，交给重启策略）
 //   - withPluginConfigSync：发现驱动每批定下要登记的定义后、登记前把 schema 派生默认值深合并进文档（经 createPluginDiscovery 的 prepare）
 //   - createFsYamlConfigProvider / createFsSecretsProvider / createProcessRespawnStrategy：YAML 配置与密钥文件 + 进程级重启
-//   - startAalis：组装以上 + 宿主件为实例并启动（带 options 开关，默认独立部署）
+//   - start：组装以上 + 宿主件为实例并启动（带 options 开关，默认独立部署）
 //   - install*/setup*：宿主件，供高级 opt-in 组装
 
 export { describeConfig } from './config-notes.js';
@@ -66,4 +66,4 @@ export {
   type RestartStrategy,
   SERVICE_RESTART_EXIT_CODE,
 } from './providers.js';
-export { type StartAalisOptions, startAalis } from './start.js';
+export { type StartOptions, start } from './start.js';

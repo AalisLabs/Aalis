@@ -9,7 +9,7 @@
 // - 服务接口（ToolService）
 // - 服务描述符 `tools`（按激活绑定的登记门面）与 `withToolGroups`
 // - 后台任务登记（BackgroundTask、BackgroundTaskService、描述符 `backgroundTasks`）与结束通知（BACKGROUND_TASK_NOTICE）
-// - 通过 declaration merging 向 AalisEvents 注入 'tool:execute'、'tool:output' 与 'background:changed'
+// - 通过 declaration merging 向 EventMap 注入 'tool:execute'、'tool:output' 与 'background:changed'
 //
 // 注：`ToolCall`（assistant 消息携带的调用载荷）位于 @aalis/schema-message，
 // 与 Message 同源同生命周期。本包不依赖 message-api（双向解耦）。
@@ -22,7 +22,7 @@ import type {
   UserIdentity,
   Verdict,
 } from '@aalis/api-authority';
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 
@@ -400,10 +400,10 @@ export type BackgroundTaskNoticeFacts = {
 
 export const backgroundTasks = defineService<BackgroundTaskService>('background-tasks');
 
-// ===== AalisEvents 扩展（declaration merging） =====
+// ===== EventMap 扩展（declaration merging） =====
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     'tool:execute': [info: ToolExecuteMessage];
     'tool:output': [chunk: ToolOutputMessage];
     /** 后台任务登记变了：开始、结束、最后一行与最后输出时间变化、删除 */

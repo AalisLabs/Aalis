@@ -95,7 +95,7 @@ declare module '@aalis/api-hooks' {
 }
 ```
 
-注入后 `hooks.use.middleware()` 与 `hooks.use.run()` 按键获得精确类型。同一文件里若还要增广 `AalisEvents`，另写一个 `declare module '@aalis/api-events'` 块。要让 TS 看到某个包注入的键，需把该包加进依赖（值导入或 side-effect import）。
+注入后 `hooks.use.middleware()` 与 `hooks.use.run()` 按键获得精确类型。同一文件里若还要增广 `EventMap`，另写一个 `declare module '@aalis/api-events'` 块。要让 TS 看到某个包注入的键，需把该包加进依赖（值导入或 side-effect import）。
 
 ## 第一方钩子键
 

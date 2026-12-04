@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import {
   App,
   config,
@@ -27,7 +27,7 @@ const apps: App[] = [];
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
-function world(doc: Partial<AalisConfig> = {}, logger?: Logger) {
+function world(doc: Partial<ConfigDocument> = {}, logger?: Logger) {
   const store = createConfigStore(doc);
   const app = new App({ logLevel: 'error', logger });
   apps.push(app);

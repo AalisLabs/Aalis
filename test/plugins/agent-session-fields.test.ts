@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { agent as agentService, type TokenUsageEvent } from '../../packages/api-agent/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import {
   type ChatModelRequest,
   type LLMModel,
@@ -85,7 +85,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: Partial<AalisConfig> } = {}) {
+async function boot({ settings = true, doc = {} }: { settings?: boolean; doc?: Partial<ConfigDocument> } = {}) {
   const sent: Sent[] = [];
   let toolTurns = false;
   const { app, store } = hostedApp(doc);

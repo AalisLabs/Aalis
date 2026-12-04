@@ -129,7 +129,7 @@ const sections = contributions.use.collect('my-plugin:panel').map(({ key, spec }
 });
 ```
 
-同一文件里若还要增广 `AalisEvents`，另写一个 `declare module '@aalis/api-events'` 块。
+同一文件里若还要增广 `EventMap`，另写一个 `declare module '@aalis/api-events'` 块。
 
 同槽多贡献的顺序是全局键码元序——**确定但无语义**；两块内容有顺序依赖时，
 应合并为同一个贡献（如 `agent:prompt` 的 build 返回数组，块间保序）。

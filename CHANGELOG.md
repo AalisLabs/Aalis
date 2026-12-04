@@ -122,9 +122,9 @@
 
 ### 应用名由宿主应用指定
 
-- @aalis/runtime（破坏性）：`startAalis` 多一个选项 `name`：宿主应用给自己的名字，照给人看的样子写（如 `MyApp`），缺省 `Aalis`；只许字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出。它原样是显示名，它的小写是应用名（`myapp`）。主配置文件名（`<应用名>.config.yaml`）、环境变量名（`<应用名的大写>_DATA`、`<应用名的大写>_PROFILE`，以及重启的两代进程之间用的 `<应用名的大写>_LOCK_HANDOFF`、`<应用名的大写>_LOCK_WAIT`）、日志的根 scope 与日志装好之前打到终端的提示的前缀都由应用名派生；没给时这些名字与原先相同。导出的函数随之改了参数：`resolveDataDir` 的输入多一项 `name`；`derivePaths(data, app, { name, profile })` 的第三个参数由 profile 改成对象；`createFsYamlConfigProvider`、`createFsSecretsProvider` 的第二个参数是记告警的 `Logger`；`setupFileLogger` 的第二个、`appendCrashLog` 的第四个参数是日志的 scope；`createProcessRespawnStrategy` 与 `createServiceRestartStrategy` 的选项多一项必填的 `name`；`PluginLoader` 的 `discover` / `load` / `reload` 各多收一个 `Logger`，由发现驱动交来 App 日志器下的 `loader` 子日志器，两个加载器不再自建日志器。加载器的告警由此受配置的 `logLevel` 管：设成 `error` 时不出，原先不受这项配置影响。
+- @aalis/runtime（破坏性）：`start` 多一个选项 `name`：宿主应用给自己的名字，照给人看的样子写（如 `MyApp`），缺省 `Aalis`；只许字母与数字、字母开头、32 个字符以内，不合法时报错并以 2 退出。它原样是显示名，它的小写是应用名（`myapp`）。主配置文件名（`<应用名>.config.yaml`）、环境变量名（`<应用名的大写>_DATA`、`<应用名的大写>_PROFILE`，以及重启的两代进程之间用的 `<应用名的大写>_LOCK_HANDOFF`、`<应用名的大写>_LOCK_WAIT`）、日志的根 scope 与日志装好之前打到终端的提示的前缀都由应用名派生；没给时这些名字与原先相同。导出的函数随之改了参数：`resolveDataDir` 的输入多一项 `name`；`derivePaths(data, app, { name, profile })` 的第三个参数由 profile 改成对象；`createFsYamlConfigProvider`、`createFsSecretsProvider` 的第二个参数是记告警的 `Logger`；`setupFileLogger` 的第二个、`appendCrashLog` 的第四个参数是日志的 scope；`createProcessRespawnStrategy` 与 `createServiceRestartStrategy` 的选项多一项必填的 `name`；`PluginLoader` 的 `discover` / `load` / `reload` 各多收一个 `Logger`，由发现驱动交来 App 日志器下的 `loader` 子日志器，两个加载器不再自建日志器。加载器的告警由此受配置的 `logLevel` 管：设成 `error` 时不出，原先不受这项配置影响。
 - @aalis/api-host-paths（破坏性）：`HostPaths` 多两项必有的：`name`（应用名）与 `displayName`（显示名，给人看的应用名字）；新增 `envPrefix(name)`（本实例环境变量名的前缀）。自己提供 `host-paths` 的宿主要补上这两项。
-- @aalis/runtime：显示名（`startAalis` 的 `name` 原样的写法，缺省 `Aalis`）经 `host-paths` 的 `displayName` 交给插件；`derivePaths` 第三个参数的对象多一项可选的 `displayName`，没给时就是应用名。
+- @aalis/runtime：显示名（`start` 的 `name` 原样的写法，缺省 `Aalis`）经 `host-paths` 的 `displayName` 交给插件；`derivePaths` 第三个参数的对象多一项可选的 `displayName`，没给时就是应用名。
 - @aalis/plugin-reach：沙箱里的命令去掉的本实例环境变量按应用名的前缀认（`envPrefix(name)`）：应用名不是 `aalis` 时去掉的是它自己的前缀，`AALIS_*` 照样带上；没给应用名时与原先相同。
 - @aalis/api-host-paths：新增 `DEFAULT_APP_NAMES`（`{ name: 'aalis', displayName: 'Aalis' }`），宿主不提供 `host-paths` 时，用这两个名字的插件按它。
 - @aalis/plugin-webui-server、@aalis/plugin-webui-client：登录页与换前端的恢复页的标题、访问凭据文件的第一行、前端入口页的 `<meta name="application-name">` 写应用的显示名（入口页的 `<title>` 不改），前端的标签页标题与房间里她的回复的说话人从这个 meta 读；恢复页的说明去掉了应用名。登录 cookie 名按应用名派生（`<应用名>_webui_token`），没给应用名时与原先相同。
@@ -139,17 +139,17 @@
 ### 给已登记的插件包换代码
 
 - @aalis/api-plugin-source：`PluginSourceService` 多一个可选方法 `reload(name)`：重新导入这个包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载，全部实例都换上了回 `true`；没换成或没全换成回 `false`（原因记日志），调用方要一个确定的结果就重启。宿主不能重新导入代码时不提供。
-- @aalis/runtime：发现驱动 `createPluginDiscovery` 的返回值多一个 `reload(name)`，`startAalis` 提供的 `plugin-source` 服务带上它。配置先按新定义的 schema 同步，再对各实例发 `plugins.reload(id, { definition, config })`。
+- @aalis/runtime：发现驱动 `createPluginDiscovery` 的返回值多一个 `reload(name)`，`start` 提供的 `plugin-source` 服务带上它。配置先按新定义的 schema 同步，再对各实例发 `plugins.reload(id, { definition, config })`。
 - @aalis/plugin-package-manager：更新只改了点名的包、点名的又都是经插件来源加载的插件时，逐个经插件来源的 `reload` 原地换上新代码，全部换上就不重启，回执「已更新 …，已换上新代码，不用重启」（`restarting` 为 false）；安装顺带改了别的包的版本、点名的有不是插件的或承载撤销通道的（市场页、它的服务端与包管理自己）、读不到装前或装后已装的树（`node_modules/.package-lock.json`），或有一个没换上时，照旧重启接管。原先更新一律重启。
 - @aalis/plugin-webui-client：市场页更新完不用重启时重取列表，更新过的不再列成可更新，回执留在原处；原先列表不变，再点更新会按「目标版本不高于本地已装版本」拒掉。
 
 ### 数据目录 `self/plugins` 下的插件包
 
 - @aalis/api-plugin-source：`PluginSourceService` 加可选的 `addDirectory(dir)`，把安装集之外的一个目录接成插件来源，交回 `PluginDirectory`：`sync()` 把目录里的插件包与已登记的对一遍，`remove()` 撤掉这个来源并把从它装载的插件卸下。宿主不能从安装集之外装载代码时不提供。
-- @aalis/runtime：`startAalis` 提供的 `plugin-source` 带上 `addDirectory`。接上的目录下每个真实的子目录是一个插件包，认法与安装集里的相同，发现时排在宿主的加载器交来的之后，同名的只加载前一份。目录里的包引 `@aalis/` 打头的包时解析到宿主那一份（先安装集目录，再宿主的加载器发现的各插件包目录），别的依赖取包自己文件夹里的。只装真实路径落在这个目录里的模块：符号链接的子目录不收，入口或包内引的文件经符号链接落到目录之外的导入失败。对一遍时：新出现、解析得出入口的包热扫描装载；登记着的包变了（包清单，或入口所在目录里不进 `node_modules` 的文件的路径、修改时间、大小）重新导入这一个；包不在了卸下它在册的各实例；被别处来的同名插件占着的不动，开始停机之后不再对。`startAalis` 自己不接任何目录。
+- @aalis/runtime：`start` 提供的 `plugin-source` 带上 `addDirectory`。接上的目录下每个真实的子目录是一个插件包，认法与安装集里的相同，发现时排在宿主的加载器交来的之后，同名的只加载前一份。目录里的包引 `@aalis/` 打头的包时解析到宿主那一份（先安装集目录，再宿主的加载器发现的各插件包目录），别的依赖取包自己文件夹里的。只装真实路径落在这个目录里的模块：符号链接的子目录不收，入口或包内引的文件经符号链接落到目录之外的导入失败。对一遍时：新出现、解析得出入口的包热扫描装载；登记着的包变了（包清单，或入口所在目录里不进 `node_modules` 的文件的路径、修改时间、大小）重新导入这一个；包不在了卸下它在册的各实例；被别处来的同名插件占着的不动，开始停机之后不再对。`start` 自己不接任何目录。
 - @aalis/plugin-plugins（新包）：把内容目录 `self:/plugins`（本地存储下是 `<数据目录>/self/plugins/`）经 `addDirectory` 接成插件来源，激活时对一遍，之后目录的变动静下来 300 毫秒再对一遍；关掉时撤掉这个来源，从它装载的插件随之卸下。
 - create-aalis：standard 及以上各档带上 @aalis/plugin-plugins。
-- @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/runtime：发现驱动记下这些原因，`startAalis` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
+- @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/runtime：发现驱动记下这些原因，`start` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
 - @aalis/plugin-package-manager：装完声明为插件却没加载上时，回执写出插件来源记下的原因（如「定义的 name 是 "x"，与包名不同」、导入时的报错），原先一律是「请检查其 keywords、入口导出，以及定义的 name 是否与包名相同」，没记下原因时照旧。安装集里没有、由插件来源从别处加载的插件（如数据目录 `self/plugins` 里她写的）点卸载时回「不是装在安装集里的包……要卸下就删掉它的文件夹」，原先回读不到它的 package.json。
 
 ### 底座不用别的插件的服务
@@ -166,6 +166,13 @@
 - @aalis/plugin-i18n：提供 `host-config-notes`，按宿主读者的语言渲染。
 - @aalis/plugin-doctor：内置检查项 `config.secrets`（原先由宿主登记）：读 `danglingSecrets()`，id 与级别不变，说明里的「secrets.yaml」改写「密钥存储」；宿主配置服务不在时报通过。
 - @aalis/schema-config：配置不合法与缺配置项的四句报错去掉「在 WebUI 或配置文件中」，只说「改正后生效」「填入后生效」（英文同样去掉）：在哪里改由宿主应用决定，装没装 WebUI 这个包不知道。
+
+### 底座的导出名不带应用的名字
+
+- @aalis/runtime（破坏性）：`startAalis` 改名 `start`，`StartAalisOptions` 改名 `StartOptions`。
+- @aalis/api-host-config（破坏性）：配置文档的类型 `AalisConfig` 改名 `ConfigDocument`；经 declaration merging 往里加字段的，接口名跟着改。
+- @aalis/api-events（破坏性）：事件表 `AalisEvents` 改名 `EventMap`；经 declaration merging 声明事件的，接口名跟着改。
+- create-aalis：生成的 `index.mjs` 调 `start`。
 
 ### 其余修复
 
@@ -668,7 +675,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-mcp-server（破坏性）：新增必需依赖 `network`，没有网络服务时停在等待。监听经网络服务的 `serve` 开，请求先核对主机名与来源，再看令牌：主机名不是 IP 地址、`localhost`、监听地址或网络服务「入站」主机白名单里的回 421，带别站 `Origin` 的 `POST /messages` 回 403，正文是纯文本；原先只认令牌。`bind` 不是本机回环时要网络服务打开「允许监听本机以外的地址」，没打开时激活失败，原因是网络服务的原话「监听地址 <地址> 不是本机回环地址：…」；原先任意地址照常监听。
 - @aalis/plugin-webui-client：管理面请求失败、回应正文不是 JSON 时（如入站核对回的 421、403），报错文字取正文（去掉首尾空白，只取前 200 个字符）；原先写成「<路径> 回了 <状态码>」。没有正文的照旧。
 - @aalis/util-network-guard（破坏性）：删掉。取模型、用户或外来消息给的网址改经网络服务的 `fetchUntrusted`，第一方插件已不再依赖它；它导出的 `safeFetch`、`assertSafeUrl`、`assertSafeHost`、`assertAddressesSafe`、`assertPortAllowed`、`isPrivateAddress`、`isPrivateHost`、`canonicalAddress`、`pinnedLookup`、`setNetworkPolicy` 与类型 `NetworkPolicyConfig` 随之没了。
-- @aalis/plugin-authority、@aalis/api-authority（破坏性）：权限插件不再读配置文档顶层的 `network`，`AalisConfig` 去掉 `network` 字段，@aalis/plugin-authority 不再依赖 @aalis/util-network-guard。出口策略在网络服务的配置里配：@aalis/plugin-network 的 `policy`（`blockPrivate`、`denyCidrs`、`allowedPorts`、`trustedHosts`）。原先权限插件激活时与配置文档变了时把顶层 `network` 灌进 @aalis/util-network-guard 的进程级策略，写错一处时记一条 warn。
+- @aalis/plugin-authority、@aalis/api-authority（破坏性）：权限插件不再读配置文档顶层的 `network`，`ConfigDocument` 去掉 `network` 字段，@aalis/plugin-authority 不再依赖 @aalis/util-network-guard。出口策略在网络服务的配置里配：@aalis/plugin-network 的 `policy`（`blockPrivate`、`denyCidrs`、`allowedPorts`、`trustedHosts`）。原先权限插件激活时与配置文档变了时把顶层 `network` 灌进 @aalis/util-network-guard 的进程级策略，写错一处时记一条 warn。
 
 ### 终端客户端
 
@@ -697,7 +704,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-webui-server：插件列表与「需要处理」按上一条带出不合法的值；配置文档改了（host-config 的 `watch`）也重算「需要处理」，故障变了就推 `attention.changed`，只改文档、插件不重载时同样推。原先只在插件状态可能变了时（`plugins.watch`）重算。
 - @aalis/plugin-webui-client：配置里有不合法的值的插件进「需要处理」，在状态与原因之后写哪几项的值不合法，按钮「去配置」；插件树上带需要处理的标记，「只看有问题的」留下它；详情头部的原因同样写上；配置表打开时就把这些值的问题写在对应的行下，那一项改过后不再写。原先这类插件在运行时界面上看不出来，配置表只在保存被拒时写服务端报的问题。
 - @aalis/runtime：写配置文件时，每个键上方按它的说明写一行整行注释（「标签：说明」，括注必填、密钥与文件里看不到的默认值），文件开头一行讲这条规则。说明取自宿主设置的 schema、各插件的 `configSchema` 与定义上的 `hostConfigKeys`，语言由 `host-config-notes` 的提供者定（见「底座不用别的插件的服务」一节），没有提供者时按原文。写在行尾的注释留着，各键保持文件里的次序，新出现的键按说明的次序插进去；schema 里有、文件里没有的字段写成注释掉的键（全局层由服务偏好承担的会话设置项除外）；顶层键之间、插件段之间各空一行，显式的空值写成空。别的整行注释不保留，没有说明来源的段（已卸载插件留下的）只留值与行尾注释。原先每次保存整份重写：注释全丢，顶层键按 `logLevel`、`plugins`、`disabledPlugins`、`servicePreferences`、`pluginServicePreferences`、其余在后的固定次序输出。
-- @aalis/runtime：`startAalis` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载与热扫描在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
+- @aalis/runtime：`start` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载与热扫描在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
 - @aalis/runtime（破坏性）：`ConfigProvider.save` 多收第二个参数 `notes`（各键的说明，类型 `ConfigNotes`），`ConfigStore.persist` 改为收它，另加 `ConfigStore.notesChanged(notes)`。新导出 `describeConfig(app, store, batch?)`（生成现在该写的说明）、`alignConfigFile(app, store)` 与类型 `ConfigNotes`、`KeyNote`。依赖加 @aalis/api-i18n。
 - @aalis/api-host-config（破坏性）：`HostConfig` 加 `unreferencedSecrets()` 与 `removeSecret(key)`。前者列出密钥存储里没有被任何配置段引用的键，只有键名；后者删其中一个，`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，键不在前者列出的里面时抛错。自己提供 `host-config` 的宿主要实现这两个方法。
 - @aalis/runtime：实现上一条的两个方法。手加进 `secrets.yaml`、卸载后留下而没有被引用的键，原先只能手改文件删。

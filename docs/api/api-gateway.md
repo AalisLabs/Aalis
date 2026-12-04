@@ -100,7 +100,7 @@ interface GatewayService {
 }
 ```
 
-## 事件（AalisEvents）
+## 事件（EventMap）
 
 ```ts
 'gateway:phase:done': [{

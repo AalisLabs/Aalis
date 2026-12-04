@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { HTTPRequest, Page } from 'puppeteer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -104,7 +104,7 @@ async function start() {
   };
   const set = pluginSet({ tier: 'standard', picks }, true);
   // 界面语言显式给中文：中文的期望不随脚手架按识别写的默认列表变
-  const doc = parse(renderConfig(pluginSettings(set, {}), 'zh-CN', ['zh-CN'])) as Partial<AalisConfig>;
+  const doc = parse(renderConfig(pluginSettings(set, {}), 'zh-CN', ['zh-CN'])) as Partial<ConfigDocument>;
   const replaced = new Set([
     ...MINIMAL_BASE,
     picks.chat,

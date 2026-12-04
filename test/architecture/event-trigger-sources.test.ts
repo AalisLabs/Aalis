@@ -9,7 +9,7 @@ import { compilerOptions, ROOT, sourceFiles } from '../helpers/package-program.j
 // 编排的 event 触发器按定义者的身份运行，事件参数作为运行变量插值进 tool 节点的参数、agent 节点的指令与 send-message 的正文：
 // 负载带会话内容（会话 id、平台、正文等）的事件不能当触发源，内容里不可信的部分会以定义者的身份下达，转发到别的会话又是跨会话
 // 外泄，单是会话 id 也让订阅者看出别人的私聊在活动。第一方声明的每个事件（packages/*/src 里经 declaration merging 并入
-// AalisEvents 的条目）都要表态：不可作触发源的在 plugin-workflow 的 BLOCKED_EVENT_TRIGGERS 里，可作触发源的在下面的
+// EventMap 的条目）都要表态：不可作触发源的在 plugin-workflow 的 BLOCKED_EVENT_TRIGGERS 里，可作触发源的在下面的
 // TRIGGERABLE 里、写明负载里有什么。新事件不表态、两张表都列、表里的事件不再声明，都红；按名字表态不了的条目（动态事件族的
 // 索引签名、计算属性名、继承来的成员）也红。可作触发源的事件，参数名或参数类型的顶层属性（含可选的）里有会话 id 或平台的
 // 也红；放在 content、message 一类字段里的正文按类型查不出，要靠表态时照实写负载。
@@ -43,20 +43,20 @@ function carriesSession(checker: ts.TypeChecker, member: ts.TypeElement): boolea
 }
 
 /**
- * 第一方源码里 AalisEvents 接口的全部条目名，与参数里有会话 id 或平台的条目名；认不出名字的条目与 extends 子句原样记进
+ * 第一方源码里 EventMap 接口的全部条目名，与参数里有会话 id 或平台的条目名；认不出名字的条目与 extends 子句原样记进
  * unrecognized
  */
 function declaredEvents(): { names: Set<string>; withSession: Set<string>; unrecognized: string[] } {
   const names = new Set<string>();
   const withSession = new Set<string>();
   const unrecognized: string[] = [];
-  const files = sourceFiles().filter(file => readFileSync(file, 'utf-8').includes('AalisEvents'));
+  const files = sourceFiles().filter(file => readFileSync(file, 'utf-8').includes('EventMap'));
   const program = ts.createProgram(files, compilerOptions());
   const checker = program.getTypeChecker();
   for (const file of files) {
     const where = relative(ROOT, file);
     const visit = (node: ts.Node): void => {
-      if (ts.isInterfaceDeclaration(node) && node.name.text === 'AalisEvents') {
+      if (ts.isInterfaceDeclaration(node) && node.name.text === 'EventMap') {
         for (const clause of node.heritageClauses ?? []) unrecognized.push(`${where}: ${clause.getText()}`);
         for (const member of node.members) {
           if (member.name && (ts.isStringLiteral(member.name) || ts.isIdentifier(member.name))) {
@@ -84,7 +84,7 @@ describe('事件能不能当编排的触发源', () => {
   });
 
   it('第一方声明的每个事件恰在一张表里', () => {
-    expect(declared.size, '扫描面里应找得到 AalisEvents 的条目').toBeGreaterThan(0);
+    expect(declared.size, '扫描面里应找得到 EventMap 的条目').toBeGreaterThan(0);
     expect(
       [...declared].filter(name => !BLOCKED_EVENT_TRIGGERS.has(name) && !TRIGGERABLE.has(name)).sort(),
       '新事件要表态：负载带会话内容（会话 id、平台、正文等）的加进 BLOCKED_EVENT_TRIGGERS，其余加进本文件的 TRIGGERABLE 并写明负载里有什么',

@@ -37,5 +37,5 @@
     "aalis",
     "aalis-api"
   ],
-  "description": "宿主配置文档契约：host-config 服务描述符与配置文档类型（AalisConfig，供各域 declaration merging）"
+  "description": "宿主配置文档契约：host-config 服务描述符与配置文档类型（ConfigDocument，供各域 declaration merging）"
 }

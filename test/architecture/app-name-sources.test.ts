@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 // ════════════════════════════════════════════════════════════
 // 应用的名字只有宿主知道
 //
-// 以 runtime 为底座的应用可以不叫 aalis（startAalis 的 name）：日志的根 scope、终端提示的前缀与环境变量名的前缀都由宿主
+// 以 runtime 为底座的应用可以不叫 aalis（start 的 name）：日志的根 scope、终端提示的前缀与环境变量名的前缀都由宿主
 // 按应用名派生。插件用 core 发的 logger 写日志，要名字就经 host-paths 取（name、displayName 与 envPrefix）。
 // 所以 core（定义日志器）与 runtime（宿主）之外，packages 下的源码不自建日志器（不引用 DefaultLogger），不写以
 // `[aalis]` 打头的文字，也不出现 `AALIS_` 打头的环境变量名（属性名、方括号里的键、整串就是它的字符串）。

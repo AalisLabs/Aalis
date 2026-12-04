@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  type AalisConfig,
+  type ConfigDocument,
   ConfigSaveRefusedError,
   type HostConfig,
   hostConfig,
@@ -73,16 +73,16 @@ function probe(name: string, opts: { reusable?: boolean } = {}) {
   return { definition, seen };
 }
 
-function world(doc: Partial<AalisConfig>, secrets: Record<string, unknown> = {}) {
+function world(doc: Partial<ConfigDocument>, secrets: Record<string, unknown> = {}) {
   const order: string[] = [];
-  const savedConfigs: AalisConfig[] = [];
+  const savedConfigs: ConfigDocument[] = [];
   const savedSecrets: Record<string, unknown>[] = [];
   const failConfigSave = { on: false };
   // 密钥文件下一次（或接下来几次）保存失败：缺省模拟盘上有尚未生效的外部修改而拒写，refused 为 false 时是写入失败
   const failSecretsSave = { times: 0, refused: true };
   // 设上之后的下一次保存挂起到它兑现：快照在调用时拍下，兑现后才记为写成（模拟异步 provider）
   const hold: { config?: Promise<void>; secrets?: Promise<void> } = {};
-  const emit: { config?: (next: AalisConfig) => void; secrets?: (next: Record<string, unknown>) => void } = {};
+  const emit: { config?: (next: ConfigDocument) => void; secrets?: (next: Record<string, unknown>) => void } = {};
   const { logger, lines } = recorder();
   const { app, store } = hostedApp(doc, {
     logger,

@@ -9,7 +9,7 @@
 //   npm create aalis@latest my-bot -- --yes --lang zh-CN,en → 指定 Aalis 的语言列表（安装界面也按它显示）
 //
 // 产出一个独立项目目录：package.json（依赖 @aalis/core + @aalis/runtime + 所选插件）、
-// index.mjs（一行 startAalis 启动）、数据目录 data/（aalis.config.yaml 与 secrets.yaml）、README、.gitignore，
+// index.mjs（一行 start 启动）、数据目录 data/（aalis.config.yaml 与 secrets.yaml）、README、.gitignore，
 // 随后自动 npm install，失败时按 npm 的报错写明是哪一类、怎么修。启动：cd my-bot && npm start。
 //
 // 默认装 standard 档的常用一套；本机有 Ollama（认 OLLAMA_HOST）时对话模型默认用它，零 key 可用。
@@ -855,11 +855,11 @@ export function renderPackageJson(
 export function renderEntry(ui: UiLanguage): string {
   return `import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startAalis } from '@aalis/runtime';
+import { start } from '@aalis/runtime';
 
 ${COPY[ui].entry}
 const here = dirname(fileURLToPath(import.meta.url));
-startAalis({ appDir: here }).catch(err => {
+start({ appDir: here }).catch(err => {
   console.error('Aalis failed to start:', err);
   process.exit(1);
 });

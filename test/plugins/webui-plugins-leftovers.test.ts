@@ -1,7 +1,7 @@
 import type { Logger, PluginManagerService } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  type AalisConfig,
+  type ConfigDocument,
   ConfigSaveRefusedError,
   type HostConfig,
   hostConfig,
@@ -26,7 +26,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-const DOC: Partial<AalisConfig> = {
+const DOC: Partial<ConfigDocument> = {
   plugins: {
     here: { apiKey: { $secret: 'shared' } },
     off: {},

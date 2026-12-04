@@ -1,25 +1,25 @@
-// startAalis 的 e2e 入口——由 test/integration/start-aalis-process.test.ts 经 tsx
+// start 的 e2e 入口——由 test/integration/start-aalis-process.test.ts 经 tsx
 // 在临时目录（cwd）里以子进程方式运行。只走 runtime **源码**（start.ts），不依赖 runtime dist。
 //
 // 环境变量：
-//   AALIS_E2E_MODE     'daemon'（默认；startAalis 返回后把宿主装配的结果记进 cwd 下的几个文件，再自发 AALIS_E2E_SIGNAL（缺省 SIGTERM；
+//   AALIS_E2E_MODE     'daemon'（默认；start 返回后把宿主装配的结果记进 cwd 下的几个文件，再自发 AALIS_E2E_SIGNAL（缺省 SIGTERM；
 //                      逗号隔开的几个依次发；写成 host-shutdown 的那一项改为经宿主的 host-shutdown 服务请求关机），验证文件日志与优雅退出；给了 AALIS_E2E_OUTPUT_ERROR 时 stdout 的底层写从此以这个错误码
 //                      失败，再经 console.log 写一行，这时只在给了 AALIS_E2E_SIGNAL 时才发信号）|
 //                      'default-loader'（同 'daemon'，但不传插件加载器）| 'no-app-dir'（不传 appDir）|
 //                      'tty'（守护进程，e2e-probe 收尾时记一条 warn、经控制台日志写到 stderr；未捕获的异常
-//                      当场记进 cwd/uncaught.txt，fatal handler 的崩溃日志是异步追加的，赶不上先落定的停机；startAalis
+//                      当场记进 cwd/uncaught.txt，fatal handler 的崩溃日志是异步追加的，赶不上先落定的停机；start
 //                      返回后写 cwd/ready，不自发信号，由测试关掉它所在的伪终端）|
 //                      'tty-respawn'（守护进程，启动后经 host-restart 服务启动第二代进程：respawn 出来的后代自成会话，关掉终端时收不到
 //                      SIGHUP。第二代启动后当即并且之后每 100ms 记一条 warn（经控制台日志写到 stderr），随后写 cwd/ready（内容为本进程与
 //                      父进程的 pid），退出时把退出码记进 cwd/gen2-exit.txt，未捕获的异常同 'tty' 记进 cwd/uncaught.txt）
-//   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 startAalis（空格隔开，可以为空），如 --service；不设则不传，startAalis 读进程的命令行
-//   AALIS_E2E_NAME     设了就作为应用名传给 startAalis；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
-//                      第二代一进来（startAalis 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
+//   AALIS_E2E_ARGV     设了就作为显式的 argv 传给 start（空格隔开，可以为空），如 --service；不设则不传，start 读进程的命令行
+//   AALIS_E2E_NAME     设了就作为应用名传给 start；宿主交给插件的应用名与主配置路径记进 cwd/identity.json。
+//                      第二代一进来（start 读走之前）把环境里实例锁的那两种变量的名字记进 cwd/gen2-lock-env.json
 //   AALIS_E2E_ROLLBACK 设了就让 'restart' 模式的第一代请求重启时带上回滚凭据（reason 取这个值，restore 为空）
 //   AALIS_E2E_REINSTALL_MS  设了就让第二代一进来就以 3 退出（新版起不来），回滚凭据另带重装命令：一开始写下 cwd/reinstalling，
 //                      过这么多毫秒把做完的时刻记进 cwd/reinstalled-at.txt
 //   AALIS_E2E_SLOW_MS  内联插件 onDispose 的延迟毫秒数（>=500 即让 app.stop 慢过重启策略的等待窗口）
-//   AALIS_E2E_STARTUP_SIGNAL  startAalis 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机），验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
+//   AALIS_E2E_STARTUP_SIGNAL  start 还没返回时给自己发这个信号（写成 host-shutdown 的经宿主请求关机），验证启动途中收到终止信号同样走完停机：e2e-probe 的 apply 里发，
 //                      并让这次 apply 再等 1 秒。收尾时写 cwd/disposed
 //   AALIS_E2E_RESTART_SIGNAL  'restart' 模式的第一代请求重启之后 800ms（重启的停机已开始，配 AALIS_E2E_SLOW_MS 让它还没停完）
 //                      给自己发这个信号（写成 host-shutdown 的同上，经宿主请求关机）：验证重启途中收到终止信号或关机请求时停下、不再启动第二代。写成 `<信号>@gen2` 则等第二代的 e2e-probe
@@ -57,7 +57,7 @@ import { hostShutdown } from '../../packages/api-host-shutdown/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import pluginsPlugin from '../../packages/plugin-plugins/src/index.js';
-import { type StartAalisOptions, startAalis } from '../../packages/runtime/src/start.js';
+import { type StartOptions, start } from '../../packages/runtime/src/start.js';
 
 const GEN_FILE = resolve(process.cwd(), 'gen.txt');
 const gen = (existsSync(GEN_FILE) ? Number(readFileSync(GEN_FILE, 'utf-8').trim() || '0') : 0) + 1;
@@ -83,7 +83,7 @@ if (gen === 2) {
 }
 const slowMs = Number(process.env.AALIS_E2E_SLOW_MS ?? '0');
 const lingerMs = Number(process.env.AALIS_E2E_LINGER_MS ?? '0');
-// 先于 startAalis 挂上：排在它放锁的那个退出钩子之前，空等期间锁还没放
+// 先于 start 挂上：排在它放锁的那个退出钩子之前，空等期间锁还没放
 if (mode === 'restart' && gen === 1 && lingerMs > 0) {
   process.on('exit', () => {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, lingerMs);
@@ -207,8 +207,8 @@ const opts = {
   consoleSink: false,
   ...(process.env.AALIS_E2E_NAME === undefined ? {} : { name: process.env.AALIS_E2E_NAME }),
   ...(process.env.AALIS_E2E_ARGV === undefined ? {} : { argv: process.env.AALIS_E2E_ARGV.split(' ').filter(Boolean) }),
-} as StartAalisOptions;
-const app = await startAalis(opts);
+} as StartOptions;
+const app = await start(opts);
 if (mode === 'tty') writeFileSync(resolve(process.cwd(), 'ready'), String(process.pid));
 // 'restart' 模式的第一代：守护进程启动后请求重启。前台由重启策略启动第二代进程并交出实例锁，第二代就绪后
 // 第一代退出；以 --service 启动时第一代停掉后以服务重启的退出码结束，由服务管理器重新启动进程（这里没有服务管理器）。
@@ -260,7 +260,7 @@ if (mode === 'tty-respawn' && gen === 2) {
   setInterval(beat, 100);
   writeFileSync(resolve(process.cwd(), 'ready'), `${process.pid} ${process.ppid}`);
 }
-// startAalis 已挂好信号处理器，自发一次走优雅退出（app.stop → flush → exit 0）。
+// start 已挂好信号处理器，自发一次走优雅退出（app.stop → flush → exit 0）。
 // 退出前经宿主提供的插件来源重扫一次，记下返回的新登记名单（插件都已注册，应为空）、e2e-probe 是不是经它加载的、
 // 给一个没装的包换代码交回什么；
 // 再记下宿主交给插件的数据目录与 profile、宿主装配的配置文档：host-config 是否在根上、文档里的服务偏好是否已应用；以及宿主提供的服务里

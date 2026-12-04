@@ -5,7 +5,7 @@
 // 下游应 `import { sessionManager } from '@aalis/api-session-manager'`
 // 写入 uses；不要依赖 impl 包，以免工作区依赖与编译循环。
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService, type ServiceSelection } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { IncomingMessage } from '@aalis/schema-message';
@@ -531,7 +531,7 @@ export interface SessionManagerService {
 
 declare module '@aalis/api-events' {
   /** 会话生命周期事件 */
-  interface AalisEvents {
+  interface EventMap {
     /** 新会话建档之后发。openRoom 建的房间在落定之内发、落定等监听器跑完：监听器里等这个房间的落定或它的入站收录会互相等着 */
     'session:created': [session: SessionInfo];
     /** 会话档案变了；建、删子会话时父会话的子会话列表也变了，父会话随后发一次 */

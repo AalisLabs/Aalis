@@ -1458,7 +1458,7 @@ function resolvePersistPath(input: string): string {
 
 // ----- 事件类型（declaration merging）-----
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /** 任务开始执行 */
     'scheduler:job:start': [jobName: string];
     /** 任务的消息已交出（投递是发出即走，之后回复成没成看不到） */

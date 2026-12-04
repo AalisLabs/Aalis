@@ -320,7 +320,7 @@ describe('core 扩展点：增广只能用裸包名说明符', () => {
 
   it('core 不承载「名字 → 类型」的扩展表', () => {
     // 服务类型随描述符走；事件、钩子与贡献点的扩展表随各自的契约包走（它们在契约包里保持为空，由架构用例守）。
-    const MOVED_OUT = /\binterface\s+(ServiceTypeMap|AalisEvents|HookContextMap|ContributionPointMap)\b/;
+    const MOVED_OUT = /\binterface\s+(ServiceTypeMap|EventMap|HookContextMap|ContributionPointMap)\b/;
     const offenders: string[] = [];
     for (const file of walk(SRC_DIR)) {
       const hit = readFileSync(file, 'utf-8').match(MOVED_OUT);

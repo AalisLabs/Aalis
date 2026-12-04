@@ -2,7 +2,7 @@ import { expect, vi } from 'vitest';
 import { agent } from '../../packages/api-agent/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
-import { type AalisConfig, ownHostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, ownHostConfig } from '../../packages/api-host-config/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type SessionFieldReader, sessionFields } from '../../packages/api-session-settings/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
@@ -27,7 +27,7 @@ type Handler = RegisteredTool['handler'];
 type Outcome = HookContextMap['agent:turn:after']['outcome'];
 
 export interface SubtaskHubOptions {
-  doc?: Partial<AalisConfig>;
+  doc?: Partial<ConfigDocument>;
   /** 子任务插件的配置（写进文档） */
   config?: Record<string, unknown>;
   /** 不装会话设置 */

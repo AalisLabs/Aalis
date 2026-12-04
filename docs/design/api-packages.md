@@ -10,7 +10,7 @@
    - **api 包**（`@aalis/api-*`）：类型、服务描述符（值导出）与扩展点声明
    - **实现包**（`@aalis/plugin-*` 或多个具体实现）：依赖对应 api 包，提供运行时
 3. **单向依赖**：`实现包 → api 包 → core`，永不反向。多实现可共存。
-4. **扩展点显式化**：事件、钩子与贡献点的扩展点 `AalisEvents` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`，core 只保留插件元数据的扩展点 `PluginMeta`。业务键由 api 包通过 declaration merging 注入。服务类型随描述符走，没有服务名类型表。领域能力（LLM 工具调用/视觉、storage 本地路径权限等）不是 core 扩展点——它们是服务实例 / model handle 上的元数据，由各领域 `*-api` 的 helper 函数（如 `resolveLLMModel`）过滤，不进内核 DI。
+4. **扩展点显式化**：事件、钩子与贡献点的扩展点 `EventMap` / `HookContextMap` / `ContributionPointMap` 在各自的契约包 `@aalis/api-events` / `@aalis/api-hooks` / `@aalis/api-contributions`，core 只保留插件元数据的扩展点 `PluginMeta`。业务键由 api 包通过 declaration merging 注入。服务类型随描述符走，没有服务名类型表。领域能力（LLM 工具调用/视觉、storage 本地路径权限等）不是 core 扩展点——它们是服务实例 / model handle 上的元数据，由各领域 `*-api` 的 helper 函数（如 `resolveLLMModel`）过滤，不进内核 DI。
 
 ## 包分层
 
@@ -38,11 +38,11 @@ export const memory = defineService<MemoryService>('memory');
 
 > **能力不在这里。** `use` / `list()` / `services.get` 只按服务名解析，**没有** capabilities 参数；同名多实现按「本插件偏好 > 全局偏好 > 优先级 > 位次」选中一家（偏好由用户经 WebUI 的 Services 页或 `servicePreferences` 设）。领域能力（LLM 的 `tool_calling` / `vision` 等）是服务实例 / model handle 上的**元数据**（如 `LLMModel.capabilities`），由各领域 `*-api` 的 helper 函数过滤——见下方「领域能力」。
 
-### 2. `AalisEvents` — 事件名 → 参数元组（`@aalis/api-events`）
+### 2. `EventMap` — 事件名 → 参数元组（`@aalis/api-events`）
 
 ```ts
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     'scheduler:tick': [jobId: string];
   }
 }
@@ -107,12 +107,12 @@ await entry?.use.chat({ messages });
 | `api-commands` | — | `commands` | — | `CommandService` |
 | `api-gateway` | `inbound:command` / `inbound:trigger` / `inbound:flow` / `inbound:dispatch` / `outbound:dispatch` | `gateway` | — | `GatewayService`, `InboundPhaseData`；注入事件 `gateway:phase:done` |
 | `api-webui` | — | `webui-server` / `webui-client` | — | `WebUIService`、`PageDefinition`、`Notice`、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式等；业务层带 `definePage` / `notify`；向 `PluginMeta` 注入 `extends` |
-| `api-authority` | — | `authority` | — | `AuthorityService`（含按回合定发起类别的 `originOf` 与主体的 `principalOf`）, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的授权身份 `actor`）, `InboundTurn`, `OriginTurn`, 一条输入的授权身份 `actorOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `Judgment` 与对授权身份判在不在范围内的 `withinScope` 等；向 `AalisConfig`（`@aalis/api-host-config`）注入 `owners` 等字段 |
+| `api-authority` | — | `authority` | — | `AuthorityService`（含按回合定发起类别的 `originOf` 与主体的 `principalOf`）, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的授权身份 `actor`）, `InboundTurn`, `OriginTurn`, 一条输入的授权身份 `actorOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `Judgment` 与对授权身份判在不在范围内的 `withinScope` 等；向 `ConfigDocument`（`@aalis/api-host-config`）注入 `owners` 等字段 |
 | `api-agent` | `agent:input:before` / `agent:turn:before` / `agent:turn:after` / `agent:tool:before` / `agent:tool:after` / `agent:reply:before` / `agent:llm:before` / `agent:llm:after` | `agent` | `agent:prompt` | `AgentService`, `TurnInput` |
-| `api-events` | — | `events` | — | `Events`, `EventBus`, `EventHandler`；定义扩展点 `AalisEvents`；默认提供者 plugin-events |
+| `api-events` | — | `events` | — | `Events`, `EventBus`, `EventHandler`；定义扩展点 `EventMap`；默认提供者 plugin-events |
 | `api-hooks` | （定义该扩展点） | `hooks` | — | `Hooks`, `HookRegistry`, `MiddlewareFn`, `MiddlewareNext`；默认提供者 plugin-hooks |
 | `api-contributions` | — | `contributions` | （定义该扩展点） | `Contributions`, `ContributionRegistry`, `ContributionSpec`, `ContributionHandle`；默认提供者 plugin-contributions |
-| `api-host-config` | — | `host-config` | — | `HostConfig`，配置文档类型 `AalisConfig`（declaration merging 目标）；由宿主提供 |
+| `api-host-config` | — | `host-config` | — | `HostConfig`，配置文档类型 `ConfigDocument`（declaration merging 目标）；由宿主提供 |
 | `api-host-logs` | — | `host-logs` | — | `HostLogs`：最近的日志（`recent`）与订阅（`subscribe`，先补发历史再接实时，seq 连续）；业务层的订阅随激活撤回；由宿主提供 |
 | `api-host-restart` | — | `host-restart` | — | `HostRestart`：请求宿主重启（`restart`，只受理一次），可带回滚凭据 `RestartRollback`；由宿主提供，不能重启的宿主不提供 |
 | `api-host-shutdown` | — | `host-shutdown` | — | `HostShutdown`：请求宿主走完停机后退出（`shutdown`，已在停机时不另起一次）；由宿主提供，不能由插件关掉的宿主不提供 |
@@ -144,7 +144,7 @@ await entry?.use.chat({ messages });
 满足任一条件即应建立 api 包：
 
 - 该领域有 **>1 个潜在实现**（多 LLM provider、多 memory backend）
-- 该领域要 **导出服务描述符**或 **augment** `AalisEvents`（`@aalis/api-events`）、`HookContextMap`（`@aalis/api-hooks`）、`ContributionPointMap`（`@aalis/api-contributions`）（或定义自己的能力枚举 + helper）
+- 该领域要 **导出服务描述符**或 **augment** `EventMap`（`@aalis/api-events`）、`HookContextMap`（`@aalis/api-hooks`）、`ContributionPointMap`（`@aalis/api-contributions`）（或定义自己的能力枚举 + helper）
 - 该领域类型被 **>3 个其他插件**直接 import
 
 只有一个实现且无类型外溢的“叶子插件”（如 plugin-image-sender 内部）不需要 api 包。

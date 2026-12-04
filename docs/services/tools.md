@@ -106,7 +106,7 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 
 `register` / `registerGroup` 走 `registrar`。查询与执行同样走业务句柄 `tools.use`（如 `tools.use.getDefinitions(...)`），转发给本插件选中的那一家。`withToolGroups(tools.use, groups)` 只覆盖 `register`，其余沿原型链落到原句柄上；不要对象展开 `BoundTools`（句柄只转发属性读取与调用，展开后看不到提供者的成员）。
 
-事件：`AalisEvents['tool:execute']`，只由 agent 工具循环发出，带 `turnId` 与 `callId`，开始与结束按 `callId` 配对；`'tool:output'` 是执行中的输出；`'background:changed'` 是后台任务登记的变化。本包纯契约：取不可信网址时的目标判定在网络服务（`@aalis/api-network` 的 `fetchUntrusted`）；路径解析在 `@aalis/api-storage`。另导出 `wrapUntrustedContent` 与工具结果的结局判据 `toolFailed`、`integerIn`。
+事件：`EventMap['tool:execute']`，只由 agent 工具循环发出，带 `turnId` 与 `callId`，开始与结束按 `callId` 配对；`'tool:output'` 是执行中的输出；`'background:changed'` 是后台任务登记的变化。本包纯契约：取不可信网址时的目标判定在网络服务（`@aalis/api-network` 的 `fetchUntrusted`）；路径解析在 `@aalis/api-storage`。另导出 `wrapUntrustedContent` 与工具结果的结局判据 `toolFailed`、`integerIn`。
 
 ### 2.5 后台任务登记
 

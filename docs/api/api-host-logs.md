@@ -26,7 +26,7 @@ interface HostLogs {
 
 ## Node 宿主的做法
 
-`startAalis` 在登记任何插件之前，以 `createHostLogs(LogHub.default, fileLogger, app.logger)` 独占提供本服务：实时接默认日志中枢（runtime 不给 App 注入别的中枢），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。
+`start` 在登记任何插件之前，以 `createHostLogs(LogHub.default, fileLogger, app.logger)` 独占提供本服务：实时接默认日志中枢（runtime 不给 App 注入别的中枢），历史读本轮的 `logs/latest.log`（启动期的日志也写在里面）。读历史之前先等文件日志把已记下的写完；从文件末尾往前最多扫 16 MiB。
 
 ## 使用
 

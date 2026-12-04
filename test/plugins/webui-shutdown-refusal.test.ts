@@ -1,6 +1,6 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { hostRestart } from '../../packages/api-host-restart/src/index.js';
 import {
   type App,
@@ -26,8 +26,8 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop().catch(() => {});
 });
 
-function world(config: Partial<AalisConfig>) {
-  const saved: AalisConfig[] = [];
+function world(config: Partial<ConfigDocument>) {
+  const saved: ConfigDocument[] = [];
   const provider: ConfigProvider = { save: snapshot => void saved.push(structuredClone(snapshot)) };
   const { app, store } = hostedApp(config, { logger: silent, provider });
   apps.push(app);

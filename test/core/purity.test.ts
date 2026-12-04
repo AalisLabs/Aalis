@@ -86,7 +86,7 @@ const FORBIDDEN_ROOT_EXPORTS = [
   'ConfigManager',
   'ConfigManagerOptions',
   'ConfigProvider',
-  'AalisConfig',
+  'ConfigDocument',
   'HostConfig',
   'hostConfig',
   // 0.18：钩子与贡献点拆为契约包 + 插件（@aalis/api-hooks、@aalis/api-contributions）
@@ -156,7 +156,7 @@ describe('core 公开面快照（增删必须是有意识的决定）', () => {
   PluginDescriptor,
   ConfigManagerOptions,
   ConfigProvider,
-  AalisConfig,
+  ConfigDocument,
   HostConfig,
   Hooks,
   Contributions,

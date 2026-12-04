@@ -9,7 +9,7 @@ const PACKAGES = join(import.meta.dirname, '../../packages');
 // 契约包自己只声明空接口：写了条目或继承了别的接口，就是契约包替某个领域定了类型。
 describe('扩展表在契约包里保持为空', () => {
   it.each([
-    ['api-events', 'AalisEvents'],
+    ['api-events', 'EventMap'],
     ['api-hooks', 'HookContextMap'],
     ['api-contributions', 'ContributionPointMap'],
   ])('%s 的 %s', (pkg, name) => {

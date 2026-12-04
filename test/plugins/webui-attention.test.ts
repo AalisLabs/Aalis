@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalService, approvals } from '../../packages/api-approval/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
@@ -179,7 +179,7 @@ const approval = (id: string, sessionId: string): Approval => ({
 });
 
 /** 给了 doc 时 App 带配置文档（host-config），extra 按文档登记；没给时没有配置文档，extra 以空配置登记 */
-async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<AalisConfig>) {
+async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<ConfigDocument>) {
   const hosted = doc && hostedApp(doc, { logger: silent });
   const app = hosted ? hosted.app : new App({ logLevel: 'error', logger: silent });
   provideEvents(app);

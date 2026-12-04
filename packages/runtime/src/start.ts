@@ -60,15 +60,15 @@ import { reportSlowPlugins } from './slow-plugins.js';
 import { stopWithin } from './stop.js';
 
 // ============================================================
-// startAalis —— Node 宿主一行启动（独立部署与 monorepo 自托管共用）
+// start —— Node 宿主一行启动（独立部署与 monorepo 自托管共用）
 // ============================================================
 //
 // 独立部署（scaffold 生成的 index.mjs）：
-//   import { startAalis } from '@aalis/runtime';
-//   startAalis({ appDir: here });   // 从 node_modules 加载插件 + 默认开控制台/文件日志，数据目录缺省是 here/data
+//   import { start } from '@aalis/runtime';
+//   start({ appDir: here });   // 从 node_modules 加载插件 + 默认开控制台/文件日志，数据目录缺省是 here/data
 //
 // monorepo 自托管（src/index.ts）传仓库根与 monorepo 风味的加载器：
-//   startAalis({ appDir, pluginLoader: createFsPluginLoader(join(appDir, 'packages')) });
+//   start({ appDir, pluginLoader: createFsPluginLoader(join(appDir, 'packages')) });
 //
 // 命令行只认宿主参数（`--data`、`--profile`、`--init`、`--service`），用来定数据目录与运行形态；出现别的参数报错退出（exit 2），
 // 不启动。宿主自己解析命令行时传 `argv: []` 或显式数组。
@@ -77,9 +77,9 @@ import { stopWithin } from './stop.js';
 //
 // 宿主的「I/O 那一层」（日志 sink）全在本包，core 只产生 LogEntry。
 
-const APP_DIR_EXAMPLE = 'startAalis({ appDir: dirname(fileURLToPath(import.meta.url)) })';
+const APP_DIR_EXAMPLE = 'start({ appDir: dirname(fileURLToPath(import.meta.url)) })';
 
-export interface StartAalisOptions {
+export interface StartOptions {
   /**
    * 以本包为底座的另一个应用给自己的名字，照给人看的样子写（如 `MyApp`），缺省 `Aalis`。只许字母与数字、字母开头、32 个字符以内，
    * 不合法时报错退出。它原样是显示名，用在界面标题、横幅与对外自报的名字上；它的小写是应用名，由应用名派生的有：主配置文件名
@@ -164,7 +164,7 @@ export function unprovidedServices(
  * 启动一个 Aalis 实例：YAML 配置 + 插件加载 + 进程级重启 + 日志/终端宿主件。
  * 返回已启动的 App（便于测试或进一步操作）。
  */
-export async function startAalis(opts: StartAalisOptions): Promise<App> {
+export async function start(opts: StartOptions): Promise<App> {
   // 两条输出流先在这里建好：macOS 上终端挂断之后首次取 process.stdout / process.stderr 会卡住（建流时重新打开已挂断的终端设备，
   // 一直等不到），停机路径（下面的 SIGHUP 与写出错）要用到它们。不靠哪个依赖在载入时碰巧把它们建好
   const outputs = [process.stdout, process.stderr];
@@ -182,7 +182,7 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // JS 入口可能一个参数都不传：在动数据目录之前停下，不落到缺省的数据目录
   if (typeof opts?.appDir !== 'string') {
     console.error(
-      `${tag} startAalis is missing appDir: pass the directory of the entry file as appDir, for example ${APP_DIR_EXAMPLE}.`,
+      `${tag} start() is missing appDir: pass the directory of the entry file as appDir, for example ${APP_DIR_EXAMPLE}.`,
     );
     process.exit(2);
   }

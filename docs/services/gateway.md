@@ -75,7 +75,7 @@ export interface InboundPhaseData {
 ### 2.3 遥测事件
 
 ```ts
-// packages/api-gateway/src/index.ts —— 注入 AalisEvents
+// packages/api-gateway/src/index.ts —— 注入 EventMap
 'gateway:phase:done': [data: {
   phase: string;
   reachedEnd: boolean;   // true=链走到底（未被 swallow）；false=某 handler 未调用 next() 终止了链

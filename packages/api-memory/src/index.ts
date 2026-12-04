@@ -1,6 +1,6 @@
 // ----- 记忆服务接口 -----
 import type {} from '@aalis/api-contributions'; // declaration merging 锚点（下方 ContributionPointMap 增强）
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import type { HookContextMap } from '@aalis/api-hooks'; // 也是 declaration merging 的锚点（下方 HookContextMap 增强）
 import { defineService, type Logger } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -396,7 +396,7 @@ export async function readSince(
 // 识图描述、改写图片描述的工具写回描述）。消费方：向量记忆（按会话与时间戳删掉或重收录派生
 // 的向量）、会话服务（history:changed 时通知订阅的客户端重新取快照）。
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /** 某会话的若干消息被按时间戳删除（回滚等场景），下游存储应同步清理 */
     'memory:messages-deleted': [payload: { sessionId: string; timestamps: number[] }];
     /**

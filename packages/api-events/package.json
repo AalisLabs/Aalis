@@ -34,5 +34,5 @@
     "aalis",
     "aalis-api"
   ],
-  "description": "事件契约：events 服务描述符、监听器签名与 AalisEvents 扩展点（默认提供者 @aalis/plugin-events）"
+  "description": "事件契约：events 服务描述符、监听器签名与 EventMap 扩展点（默认提供者 @aalis/plugin-events）"
 }

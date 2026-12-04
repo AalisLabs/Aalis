@@ -1,6 +1,6 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AalisConfig, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
@@ -34,7 +34,7 @@ type Servers = { servers: Array<{ id: string; enabled?: boolean }> };
 
 describe('mcp-client 自服务开关落盘', () => {
   it('切换 enabled：reload 自己后运行态与配置文档一致，且落盘一次', async () => {
-    const saved: AalisConfig[] = [];
+    const saved: ConfigDocument[] = [];
     // enabled=true 的条目 reload 后会尝试连接；Transport 测试桩直接拒绝
     const server = { id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false };
     const { app, store } = hostedApp(

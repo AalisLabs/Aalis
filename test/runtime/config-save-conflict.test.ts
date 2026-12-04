@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type AalisConfig, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { LogHub } from '../../packages/core/src/index.js';
 import { type ConfigProvider, createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
@@ -39,7 +39,7 @@ const A = 'logLevel: info\nplugins:\n  llm-openai:\n    model: x\n  cli: {}\n';
 const B = A.replace('model: x\n', 'model: x\n    apiKey: sk-PLACEHOLDER\n');
 
 /** `ConfigProvider.save` 在契约上可选；缺失时立刻抛，免得用例退化成恒真。 */
-function saveOf(provider: ConfigProvider): (config: AalisConfig) => void {
+function saveOf(provider: ConfigProvider): (config: ConfigDocument) => void {
   const save = provider.save;
   if (!save) throw new Error('createFsYamlConfigProvider 必须提供 save');
   return config => void save(config, NO_NOTES);
@@ -134,7 +134,7 @@ describe('save 写前比对磁盘实况', () => {
   it('拒写之后把文件原样改回：这次变更照样投递，宿主据此按文件核对；核对后恢复去重', async () => {
     writeFileSync(path, A);
     const { provider } = createFsYamlConfigProvider(path, configLogger);
-    const seen: AalisConfig[] = [];
+    const seen: ConfigDocument[] = [];
     stop = provider.watch?.(c => seen.push(c));
     await settle();
 
@@ -157,7 +157,7 @@ describe('save 写前比对磁盘实况', () => {
     writeFileSync(path, B);
     // macOS 的 FSEvents 会补报武装前一瞬的写入；隔开一段再武装，测到的才是核对本身。
     await sleep(200);
-    const seen: AalisConfig[] = [];
+    const seen: ConfigDocument[] = [];
     stop = provider.watch?.(c => seen.push(c));
     expect(await waitFor(() => seen.length >= 1, 2000)).toBe(true);
     expect(seen[0].plugins['llm-openai']?.apiKey).toBe('sk-PLACEHOLDER');
@@ -171,7 +171,7 @@ describe('save 写前比对磁盘实况', () => {
     save({ logLevel: 'debug', plugins: {} });
     save({ logLevel: 'warn', plugins: {} });
 
-    const seen: AalisConfig[] = [];
+    const seen: ConfigDocument[] = [];
     stop = provider.watch?.(c => seen.push(c));
     await settle();
     writeFileSync(path, B);

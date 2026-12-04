@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { AalisConfig } from '../../packages/api-host-config/src/index.js';
+import type { ConfigDocument } from '../../packages/api-host-config/src/index.js';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 /** settings 为 false 时不装会话设置 */
-async function setup(doc: Partial<AalisConfig> = {}, { settings = true } = {}) {
+async function setup(doc: Partial<ConfigDocument> = {}, { settings = true } = {}) {
   const { app, store } = hostedApp(doc);
   apps.push(app);
   await registerHubs(app);

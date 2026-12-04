@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, hostConfig } from '../../packages/api-host-config/src/index.js';
 import {
   type App,
   config,
@@ -48,7 +48,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-function world(doc: Partial<AalisConfig>, provider?: ConfigProvider) {
+function world(doc: Partial<ConfigDocument>, provider?: ConfigProvider) {
   const w = hostedApp(doc, { provider });
   apps.push(w.app);
   const host = w.app.bind({ hostConfig }).hostConfig.use;
@@ -411,8 +411,8 @@ describe('host-config 的 watch', () => {
 });
 
 describe('热重载', () => {
-  function watchedWorld(initial: Partial<AalisConfig>) {
-    let push!: (next: AalisConfig) => void;
+  function watchedWorld(initial: Partial<ConfigDocument>) {
+    let push!: (next: ConfigDocument) => void;
     const w = world(initial, {
       watch(onChange) {
         push = onChange;
@@ -424,8 +424,8 @@ describe('热重载', () => {
     w.store.watch(previous => {
       reloading = handleConfigChanged(w.app, w.store, discovery, undefined, previous);
     });
-    const reload = async (next: Partial<AalisConfig>) => {
-      push({ logLevel: 'error', plugins: {}, ...next } as AalisConfig);
+    const reload = async (next: Partial<ConfigDocument>) => {
+      push({ logLevel: 'error', plugins: {}, ...next } as ConfigDocument);
       await reloading;
     };
     return { ...w, reload };

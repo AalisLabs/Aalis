@@ -11,7 +11,7 @@
  *   api-commands 的模式抽出本 api 包，仅含类型 + 服务描述符 `doctor`
  *   （检查项的登记随激活撤回、doctor 未上线时排队到它上线）。
  *
- *   AalisEvents 的模块增强统一在本文件做，避免多包
+ *   EventMap 的模块增强统一在本文件做，避免多包
  *   重复声明导致 TS 合并冲突。
  *
  *   另有「缺」与「在等」的共享判据（unmet.ts）：插件未启动时沿依赖链追到根；
@@ -20,7 +20,7 @@
  *   给人看的文字可以是字符串或 @aalis/schema-i18n 的文字对象，出口按读者语言渲染。
  */
 
-import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
+import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 
@@ -74,7 +74,7 @@ export interface DoctorService {
 // ===== 模块增强 =====
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /** 一次诊断完成后发射，供订阅者即时刷新 */
     'doctor:updated': [info: { generatedAt: string; summary: { ok: number; warn: number; error: number } }];
   }

@@ -205,7 +205,7 @@ export interface LLMUsageEvent {
 }
 
 declare module '@aalis/api-events' {
-  interface AalisEvents {
+  interface EventMap {
     /** 一次模型调用结束、服务商报了用量：发射方是服务商登记的 {@link metered} 模型，消费方如记账插件 */
     'llm:usage': [usage: LLMUsageEvent];
   }

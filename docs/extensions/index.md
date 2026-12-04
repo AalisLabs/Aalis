@@ -44,7 +44,7 @@
 
 ---
 
-## 2. `AalisEvents`
+## 2. `EventMap`
 
 事件签名表。`events.use.on(name, handler)` 在编译期靠它做事件名 + payload 约束。
 
@@ -107,12 +107,12 @@
 
 ---
 
-## 5. `AalisConfig`（配置 schema 业务字段）
+## 5. `ConfigDocument`（配置 schema 业务字段）
 
 宿主配置文档的字段表。`@aalis/api-host-config` 只声明宿主层字段（`logLevel` / `plugins` / `disabledPlugins` / `servicePreferences`），
 业务字段由 `-api` 包通过 declaration merging 注入。core 不持配置文档。
 
-**位置**：`packages/api-host-config/src/index.ts`（`interface AalisConfig`；增广写 `declare module '@aalis/api-host-config'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
+**位置**：`packages/api-host-config/src/index.ts`（`interface ConfigDocument`；增广写 `declare module '@aalis/api-host-config'`）。表单描述 `CORE_CONFIG_SCHEMA` 在
 `packages/schema-config/src/index.ts`，那是宿主侧的渲染词汇，与本接口是两件事。
 
 **扩展者**：
@@ -205,9 +205,9 @@ declare module '@aalis/api-llm' {
 
 ## 速查：我想……
 
-- 加一个**新事件** → 在自己的 `*-api` 包内 `declare module '@aalis/api-events' { interface AalisEvents { ... } }`
+- 加一个**新事件** → 在自己的 `*-api` 包内 `declare module '@aalis/api-events' { interface EventMap { ... } }`
 - 加一个**新钩子** → 在自己的 `*-api` 包内 `declare module '@aalis/api-hooks' { interface HookContextMap { ... } }`
 - 加一个**新贡献点** → 在自己的 `*-api` 包内 `declare module '@aalis/api-contributions' { interface ContributionPointMap { ... } }`（spec 须含 `id: string`）
 - 加一个**新服务** → 在 `-api` 包 `export const mySvc = defineService<MyIface>('my-svc')`（登记型再给 `bind`）。领域能力放到实例 / model-handle 元数据上，用 helper 筛选（可选 `XxxCapabilityRegistry` 见第 8 节）
 - 加一个**登记方法** → `defineService` 的 `bind` 里用 `BindingPort.registrar`，返回 `Object.assign(Object.create(port.provider), { 登记方法 })`
-- 加一个**配置字段** → 在 `*-api` 包 `declare module '@aalis/api-host-config' { interface AalisConfig { myField: ... } }`
+- 加一个**配置字段** → 在 `*-api` 包 `declare module '@aalis/api-host-config' { interface ConfigDocument { myField: ... } }`

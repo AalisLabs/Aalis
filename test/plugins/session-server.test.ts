@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import {
-  type AalisConfig,
+  type ConfigDocument,
   ConfigSaveRefusedError,
   hostConfig,
   saveFailureText,
@@ -135,10 +135,10 @@ async function setup({
   stored?: Record<string, Record<string, unknown>>;
   mem?: ReturnType<typeof fakeMemory>;
   files?: Map<string, string | Uint8Array>;
-  doc?: Partial<AalisConfig>;
+  doc?: Partial<ConfigDocument>;
   unreadable?: string[];
   unwritable?: boolean;
-  save?: (config: AalisConfig) => Promise<void>;
+  save?: (config: ConfigDocument) => Promise<void>;
   settings?: boolean;
   checkDir?: ReachService['checkDir'];
 } = {}) {

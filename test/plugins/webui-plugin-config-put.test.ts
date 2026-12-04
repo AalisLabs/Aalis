@@ -1,7 +1,7 @@
 import type { Logger, PluginManagerService, ServiceSelection } from '@aalis/core';
 import type { ConfigSchema } from '@aalis/schema-config';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AalisConfig, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
+import { type ConfigDocument, type HostConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { assertValidInstanceId } from '../../packages/core/src/composition/plugin-definition.js';
 import { App, config, definePlugin, pluginsService } from '../../packages/core/src/index.js';
 import { registerPluginRoutes } from '../../packages/plugin-webui-server/src/routes/plugins.js';
@@ -33,7 +33,7 @@ function silentLogger(): Logger {
   return l;
 }
 
-function silentApp(opts?: { config?: Partial<AalisConfig>; logger?: Logger }): { app: App; store: ConfigStore } {
+function silentApp(opts?: { config?: Partial<ConfigDocument>; logger?: Logger }): { app: App; store: ConfigStore } {
   const hosted = hostedApp(opts?.config, { logger: opts?.logger ?? silentLogger() });
   apps.push(hosted.app);
   return hosted;
