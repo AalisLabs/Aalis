@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalSurface, approvals } from '../../packages/api-approval/src/index.js';
 import { authority, originTurnOf } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type AccessTier, type BoundaryPolicy, reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
@@ -504,7 +505,7 @@ describe('卡没结时会话的档位或越界策略变了：撤卡', () => {
     const { result } = s.call(hand(MINE, OWNER));
     await s.card();
     boundary.onBoundary = 'deny';
-    await s.host.events.use.emit('host-config:changed', { document: {} } as never);
+    s.app.bind({ hostConfig }).hostConfig.use.set('zz-probe', { v: 1 });
     expect((await result).content).toContain('这个会话的档位或越界策略变了');
   });
 
@@ -527,7 +528,9 @@ describe('卡没结时会话的档位或越界策略变了：撤卡', () => {
     expect((await result).content).toBe('ran');
     const settled = reads;
     await s.host.events.use.emit('session-settings:changed');
-    await s.host.events.use.emit('host-config:changed', { document: {} } as never);
+    s.app.bind({ hostConfig }).hostConfig.use.set('zz-probe', { v: 1 });
+    // watch 在改动之后的下一个微任务里调：等过这一拍再数
+    await Promise.resolve();
     expect(reads).toBe(settled);
   });
 });

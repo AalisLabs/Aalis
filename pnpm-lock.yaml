@@ -391,9 +391,6 @@ importers:
 
   packages/api-host-config:
     dependencies:
-      '@aalis/api-events':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-events
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
@@ -4227,9 +4224,6 @@ importers:
       '@aalis/api-doctor':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-doctor
-      '@aalis/api-events':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-events
       '@aalis/api-host-config':
         specifier: workspace:>=0.5.0 <1.0.0
         version: link:../api-host-config

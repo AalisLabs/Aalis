@@ -20,13 +20,13 @@ export default definePlugin({
   configSchema,
   uses: {
     provide,
-    events: optional(events),                 // 语言诊断随会话设置、宿主配置的变化重算；缺席时只随插件的变化重算
+    events: optional(events),                 // 语言诊断随会话设置的变化重算
     plugins: optional(pluginsService),        // 语言诊断随插件的变化重算（语言包与字典随插件交付与撤回）
     config,                                   // 没有宿主配置文档时 language 的全局层取这里
     contributions: optional(contributions),   // 语言包的来源，交可选项来源；缺席时没有语言包
     sessionManager: optional(sessionManager), // 子会话的读者按根会话；诊断写场所的显示名
     sessionFields: optional(sessionFields),   // 读者的语言按会话解析；缺席时只取本插件配置里的值
-    document: optional(ownHostConfig),        // 按会话字段的全局层：宿主配置文档里本实例的那一段
+    document: optional(ownHostConfig),        // 按会话字段的全局层：宿主配置文档里本实例的那一段；语言诊断随文档的变化重算（它的 watch）
     webui: optional(webuiServer),             // 「翻译」页，「需要处理」里的语言诊断
     doctor: optional(doctor),                 // 诊断 i18n.languages
   },
@@ -87,7 +87,7 @@ export default definePlugin({
 ## 诊断与需要处理
 
 - 诊断 `i18n.languages`（装了 doctor 时登记）：全局层与写了语言列表的平台档、平台类型档、场所（只看收这一项的窗口场所；会话自己的设置不查），列表里有某一项没有任何字典或语言包提供时，每项一条 warn。判法与渲染相同：语言与文字相同的算提供，再看语言相同的（`en-US` 有 `en` 就算，`ja-JP` 没有任何日语就不算）。结论写明是哪一层（全局层不写）与实际用的语言（按这一层的列表、照渲染的选法在全部可用语言里选），如「语言列表里的 日本語 (日本) 没有插件提供，实际用 English」。详情写怎么办：装提供这种语言的语言包（搜索关键词 `aalis-lang-<完整标签>` 或 `aalis-lang-<基础语言>`），或调整这一层的语言列表。都有提供时一条 ok。只提示，渲染照常按列表往后找。
-- 「需要处理」（装了 webui-server 时）：上面每条 warn 各一项，id 为 `i18n.languages.<序号>`，结论与详情同诊断，不必先跑诊断。会话设置变了（`session-settings:changed`）、宿主配置文档变了（`host-config:changed`）、插件变了（`plugins.watch`，字典与语言包随插件交付与撤回）时重算，都有提供时撤回；运行中不随插件变动的语言包交付与撤回，到下一次重算时才反映。
+- 「需要处理」（装了 webui-server 时）：上面每条 warn 各一项，id 为 `i18n.languages.<序号>`，结论与详情同诊断，不必先跑诊断。会话设置变了（`session-settings:changed`）、宿主配置文档变了（host-config 的 `watch`）、插件变了（`plugins.watch`，字典与语言包随插件交付与撤回）时重算，都有提供时撤回；运行中不随插件变动的语言包交付与撤回，到下一次重算时才反映。
 
 ## 路由
 

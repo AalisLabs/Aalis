@@ -273,7 +273,7 @@ socket.onmessage = event => {
 | `plugins.changed` | 插件状态可能变了时（`plugins.watch`）；页面登记表的每次登记与撤回 | 全部 `/admin` 连接 |
 | `page.invalidate` | 插件调页面的 `invalidate`，以及页面登记时（插件重载后打开着的页面换成新一次激活的数据）；按实例、页面、组件与会话合并：同一组第一次立即推，一秒内再来的并成窗口结束时的一次 | 全部 `/admin` 连接 |
 | `layout.changed` | `POST /api/layout` 改动了记录（没有变化的操作不推） | 全部 `/admin` 连接 |
-| `attention.changed` | 审批推出或结算（`approval:created`、`approval:settled`）；提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`）与配置文档改了时（`host-config:changed`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |
+| `attention.changed` | 审批推出或结算（`approval:created`、`approval:settled`）；提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`）与配置文档改了时（host-config 的 `watch`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |
 | `server.closing` | 本插件关闭时、关掉连接之前（应用停机、重启，或本插件单独停用、重启） | 全部 `/admin` 连接 |
 | `client.reload` | 改或清除 `webui-client` 的服务偏好之后；装卸包后重新发现前端、摘掉了已不在的前端包之后；主动提供前端的插件上线或下线、活跃前端换了目录之后 | 全部 `/admin` 连接 |
 
@@ -322,7 +322,7 @@ socket.onmessage = event => {
 - **插件故障**：状态为失败（`error`，带原因与必填却没填的配置项 `unconfigured`）、缺服务（`pending` 且 `lacking` 不空）或配置里有不合法的值（`invalid` 不空，插件可以照常在运行）的插件实例，每个实例计 1，几样都有时写在同一项里。缺与在等按 api-doctor 的共享判据 `unmetDependencies` 算（与 runtime 的启动告警、plugin-doctor 同一份，见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)）。只在等的插件不进这个列表、不计数，插件列表里照样带着 `waiting`。没停用的插件按 `validateConfig` 校验配置文档（宿主不提供时校验运行态配置）：`unconfigured` 是报的 `missing` 路径，只对失败的插件算；`invalid` 是报的 `invalid`（路径、种类、代码与说明，同保存被拒时的 `issues`），密钥引用算合法。插件列表与这里共用同一份计算（`blockedStatus`）。
 - **提示**：登记着的提示，带发出它的插件实例。
 
-变了就经 `/admin` 推 `attention.changed`，前端重取；`plugins.watch` 每次通知时、配置文档改了（`host-config:changed`）时各比一次故障，连同链与根比较（链上的提供者换了状态、被卸掉都算变化）；只改配置文档、插件没有重载时（如会话设置写全局层），不合法的值也跟着重算。推送的来源见上文 `/admin` 一节。
+变了就经 `/admin` 推 `attention.changed`，前端重取；`plugins.watch` 每次通知时、配置文档改了（host-config 的 `watch`）时各比一次故障，连同链与根比较（链上的提供者换了状态、被卸掉都算变化）；只改配置文档、插件没有重载时（如会话设置写全局层），不合法的值也跟着重算。推送的来源见上文 `/admin` 一节。
 
 ## WebUI 会话的收件箱
 

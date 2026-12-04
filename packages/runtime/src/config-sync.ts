@@ -10,7 +10,6 @@
 // ============================================================
 
 import { isDeepStrictEqual } from 'node:util';
-import { events } from '@aalis/api-events';
 import { type AalisConfig, isConfigSaveRefused } from '@aalis/api-host-config';
 import { type App, lifecycle, type PluginDefinition, parseInstanceId, services } from '@aalis/core';
 import { deepMergeDefaults, defaultsFrom, removeExtraFields, validateConfig } from '@aalis/schema-config';
@@ -20,9 +19,9 @@ import type { ConfigNotes } from './config-text.js';
 import { moduleDefinitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
-const bindRoot = (app: App) => app.bind({ events, services });
+const bindRoot = (app: App) => app.bind({ services });
 const roots = new WeakMap<App, ReturnType<typeof bindRoot>>();
-/** 宿主根上的绑定，每个 App 只做一次：events 的绑定带归属表，每绑一次都在根激活上留一份跟随与订阅，到停机才撤 */
+/** 宿主根上的绑定，每个 App 只做一次：每绑一次都在根激活上留一份，到停机才撤 */
 function rootOf(app: App): ReturnType<typeof bindRoot> {
   const held = roots.get(app);
   if (held) return held;
@@ -109,10 +108,9 @@ export function syncPluginDefaults(
  *（冷启动整批至多一次，之后每次热扫描至多一次；写出的说明含这一批的定义）。
  * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
  * 发现驱动随后按文档取每个实例的配置交给 core，首次 apply 拿到的就是规范化后的这一份。
- * 配置段被改了的实例各发一次 host-config:changed（带 instanceId）。某个定义同步时抛错只记该条、不登记它，其余照常
+ * 有实例的配置段被改了就通知 host-config 的 watch。某个定义同步时抛错只记该条、不登记它，其余照常
  */
 export function withPluginConfigSync(app: App, store: ConfigStore, opts?: ConfigSyncOptions): PluginDiscoveryOptions {
-  const host = rootOf(app);
   return {
     prepare(definitions) {
       const ready: PluginDefinition[] = [];
@@ -134,7 +132,7 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
             if (!synced) continue;
             app.logger.debug(`同步插件配置: ${id}`);
             changed = true;
-            void host.events.use.emit('host-config:changed', { instanceId: id });
+            store.changed();
           }
           ready.push(definition);
         } catch (err) {
@@ -153,8 +151,8 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
  * 卸载文件里已没有配置段的 `name:suffix` 实例，热重载配置有差异的（reload 换配置），经发现驱动登记文件里新出现的后缀实例
  * （判据同冷启动与热扫描）。`previous` 是变更前的文档：核对偏好的基线（不给时只应用新文档里的），也交给同步作拆密钥的基线
  * （见 {@link syncPluginDefaults}）。
- * 结束时（成功与失败都一样）文档与 `previous` 不同就发 host-config:changed（带 document）：热重载换下整份文档，不经 host-config
- * 的写方法。只换了密钥文件、文档没换时不发；不给 `previous` 时按变了处理。配置文件解析失败的变更到不了这里
+ * 结束时（成功与失败都一样）文档与 `previous` 不同就通知 host-config 的 watch：热重载换下整份文档，不经 host-config
+ * 的写方法。只换了密钥文件、文档没换时不通知；不给 `previous` 时按变了处理。配置文件解析失败的变更到不了这里
  */
 export async function handleConfigChanged(
   app: App,
@@ -188,7 +186,7 @@ export async function handleConfigChanged(
     }
 
     // 各实例的动作到这里才一起发出、一起等：一个清理不返回的实例只拖住它自己的动作，以及这一轮最后的「配置热重载完成」
-    // 与 host-config:changed，别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
+    // 与对 watch 的通知，别的实例照常换上新配置。卸完之后按那时的文档再登记一遍：卸载途中文件又把它加了回来的，
     // 这时才登记得上（还在册的不重复登记）。新出现的后缀实例按上面已规范化的文档登记，首次 apply 即带默认值
     await Promise.all([
       ...gone.map(id => {
@@ -202,8 +200,7 @@ export async function handleConfigChanged(
   } catch (e) {
     app.logger.error('配置热重载失败:', e);
   } finally {
-    if (!isDeepStrictEqual(previous, store.getAll()))
-      await host.events.use.emit('host-config:changed', { document: true });
+    if (!isDeepStrictEqual(previous, store.getAll())) store.changed();
   }
 }
 

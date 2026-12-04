@@ -217,7 +217,7 @@ async function run(caps: Caps): Promise<void> {
   };
 
   /**
-   * 卡没结时盯着这个会话的档位与越界策略：会话与场所层的设置（session-settings:changed）或宿主文档（host-config:changed）变了
+   * 卡没结时盯着这个会话的档位与越界策略：会话与场所层的设置（session-settings:changed）或宿主文档（host-config 的 watch）变了
    * 之后重读，与出卡时的不同就断开 signal，审批服务按撤销结算这张卡
    */
   const staleWatch = (g: ExecutionGuardContext, at: ReturnType<typeof boundaryOf>) => {
@@ -226,7 +226,10 @@ async function run(caps: Caps): Promise<void> {
       const now = boundaryOf(g);
       if (now?.tier !== at?.tier || now?.onBoundary !== at?.onBoundary) controller.abort();
     };
-    const offs = [events.use.on('session-settings:changed', recheck), events.use.on('host-config:changed', recheck)];
+    const offs = [
+      events.use.on('session-settings:changed', recheck),
+      caps.hostConfig.follow(config => config.watch(recheck)),
+    ];
     return {
       signal: controller.signal,
       off: () => {

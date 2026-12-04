@@ -468,13 +468,12 @@ describe('host-config 的 save 契约（installHostConfig 交给插件的那一�
     ).toEqual(['配置保存失败: Error: EACCES']);
   });
 
-  it('交给插件的那一份不带宿主的 persist / watch / 密钥换算', () => {
+  it('交给插件的那一份不带宿主的 persist / 文件监听 / 密钥换算；它的 watch 是订阅，不是宿主开文件监听的那一个', () => {
     const { app, store } = track(hostedApp());
     // 看提供者交出的实例本身：业务句柄是转发句柄，列不出成员
     const doc = app.bind({ services }).services.use.get(hostConfig) as unknown as Record<string, unknown>;
     const hostOnly = [
       'persist',
-      'watch',
       'unwatch',
       'hasSecretStore',
       'resolvePluginConfig',
@@ -484,6 +483,7 @@ describe('host-config 的 save 契约（installHostConfig 交给插件的那一�
     // 名单里的确实都是宿主文档上的成员：改名之后这条断言不至于空过
     expect(hostOnly.filter(key => !(key in store))).toEqual([]);
     expect(hostOnly.filter(key => key in doc)).toEqual([]);
+    expect(doc.watch).not.toBe(store.watch);
     expect(app.bind({ services }).services.use.inspect('host-config')).toMatchObject([
       { contextId: 'root', exclusive: true },
     ]);

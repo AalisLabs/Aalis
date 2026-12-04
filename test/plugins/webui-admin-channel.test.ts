@@ -3,7 +3,7 @@ import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { events } from '../../packages/api-events/src/index.js';
+import { hostConfig } from '../../packages/api-host-config/src/index.js';
 import { sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import {
   type WebuiAdminClientMessage,
@@ -166,14 +166,15 @@ describe('/admin 管理面推送', () => {
     expect(new Set(a.events.map(e => JSON.stringify(e)))).toEqual(new Set(['{"type":"plugins.changed"}']));
   });
 
-  it('宿主配置文档变了（host-config:changed）：推 plugins.changed，插件详情与界面语言据它重取', async () => {
-    const app = quietApp();
+  it('宿主配置文档变了（host-config 的 watch）：推 plugins.changed，插件详情与界面语言据它重取', async () => {
+    const { app } = hostedApp({}, { logger: silent });
     const port = await start(app);
     const a = await openAdmin(port);
+    const doc = app.bind({ hostConfig }).hostConfig.use;
     const before = a.count('plugins.changed');
-    await app.bind({ events }).events.use.emit('host-config:changed', { instanceId: 'zz-probe' });
+    doc.set('zz-probe', { v: 1 });
     await vi.waitFor(() => expect(a.count('plugins.changed')).toBe(before + 1));
-    await app.bind({ events }).events.use.emit('host-config:changed', { document: true });
+    doc.set('zz-probe', { v: 2 });
     await vi.waitFor(() => expect(a.count('plugins.changed')).toBe(before + 2));
   });
 

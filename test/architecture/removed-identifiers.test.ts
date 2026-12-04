@@ -172,7 +172,7 @@ const REMOVED: Array<[string, string]> = [
   ['preferenceBacked', '全局默认层由服务偏好承担的设置项，改为字段声明的 session.preference'],
   ['liveOnly', '只经继承链实时解析的设置项：子会话建立时写下父会话此刻的生效值，之后独立'],
   ['useDelegatedService', 'WebUI 服务偏好里「默认模型在会话默认里设」的特判'],
-  ['session:config:changed', '会话设置变了的事件，由 session-settings:changed 与宿主的 host-config:changed 取代'],
+  ['session:config:changed', '会话设置变了的事件，由 session-settings:changed 与 host-config 服务的 watch 取代'],
   ['resolveEffectiveConfig', '回复策略按作用域取覆盖，参数改为可按会话覆盖的字段'],
   ['extractTargetId', '回复策略作用域的目标段，作用域由「生效范围」字段取代'],
   ['MEMORY_RECALL_SCOPE_SETTING', '共享的记忆召回范围设置项，各记忆插件改用自己的范围字段'],
@@ -518,6 +518,8 @@ const REMOVED: Array<[string, string]> = [
   ['assertSafeHost', '进程级出网闸对主机名的预检：目标判定在网络服务里'],
   ['isPrivateAddress', '进程级出网闸的私网判定：目标判定在网络服务里'],
   ['assertPortAllowed', '进程级出网闸的端口判定：目标判定在网络服务里'],
+  ['host-config:changed', '宿主配置文档变了的事件：由 host-config 服务的 watch 通知，不带改了哪里'],
+  ['HostConfigChange', '宿主配置文档变了的事件的参数（改了哪个实例的配置段或整份文档）：watch 不带改了哪里'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

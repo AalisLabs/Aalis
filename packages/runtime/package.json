@@ -43,8 +43,7 @@
     "@aalis/api-host-paths": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-host-restart": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-host-shutdown": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
   },
   "peerDependencies": {
     "@aalis/core": ">=0.22.0 <1.0.0"

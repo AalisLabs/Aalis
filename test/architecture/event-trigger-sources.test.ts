@@ -16,7 +16,6 @@ import { compilerOptions, ROOT, sourceFiles } from '../helpers/package-program.j
 // ════════════════════════════════════════════════════════════
 
 const TRIGGERABLE = new Map<string, string>([
-  ['host-config:changed', '改了哪个实例的配置段（实例 id），或整份文档变了'],
   ['doctor:updated', '诊断时刻与各级计数'],
   ['session-settings:changed', '没有负载'],
   ['scheduler:job:start', '任务名（owner 写下或审批过）'],

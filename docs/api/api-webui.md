@@ -486,7 +486,7 @@ type ConfigIssueView = Pick<SchemaIssue, 'path' | 'kind' | 'code'> & { message: 
 - `UnmetService` 与它的根 `UnmetRoot` 来自 api-doctor，形状与判据见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)；根插件待配置与否，看它自己那一项的 `unconfigured`。
 - `unconfigured` 是 schema-config 的 `validateConfig` 对这个实例的配置文档报的 `missing`（`''` 算没填，密钥引用 `{ $secret }` 算填了），只对失败的插件算。
 - `invalid` 是同一次校验报的 `invalid`（密钥引用算合法），对没停用的插件都算；宿主不提供配置文档时校验运行态配置。
-- `attention.changed` 在故障连同链与根变了时推：链上的提供者换了状态、被卸掉，依赖它的插件那一项也跟着变；配置文档改了（`host-config:changed`）也重算一次，只改文档、插件没有重载时，不合法的值同样跟着变。
+- `attention.changed` 在故障连同链与根变了时推：链上的提供者换了状态、被卸掉，依赖它的插件那一项也跟着变；配置文档改了（host-config 的 `watch`）也重算一次，只改文档、插件没有重载时，不合法的值同样跟着变。
 - 跳转由前端按项推出：审批进它的会话；插件故障去根插件（根待配置时去它的配置区），没有根插件可去（没有提供者、成环）时进这个插件的详情，自己待配置或配置里有不合法的值的去它的配置区；提示按 `open` 去配置或打开那个页面（按 `instance` 与页面 key 在 `GET /api/pages` 里找标题与位置），没有 `open` 的没有跳转。
 
 ## 页面的调用与布局

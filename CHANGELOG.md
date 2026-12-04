@@ -72,7 +72,7 @@
 ### 重启、换配置、换定义并成 `reload`
 
 - @aalis/core（破坏性）：删 `plugins.bounce` 与 `plugins.updateConfig`，新增 `plugins.reload(instanceId, { config?, definition? })`：都不给是原样重启，给 `config` 换运行配置，给 `definition` 换定义（换代码）；三种都把记着的失败清掉再试。新定义过与 `register` 相同的校验，名字须与这条登记的相同，多实例的还须声明 `reusable`；新配置须为纯对象。有一样不过就记 warn（「reload: 插件 "X" 的新定义或新配置无效，不重载」，或「reload: 定义 "X" 换不到插件 "Y" 上（名字须与登记的相同，多实例须声明 reusable），不重载」）、返回 false、什么都不动。过了当场换到登记上，在跑的这一次带着它起来时的定义与配置关完，新的一次按新的起；`reload` 等它关完，再等新的一次落定。停用着的只换不起、返回 true（原先不带配置的 `bounce` 对停用着的记 warn、返回 false）。
-- @aalis/runtime：配置热重载与保存插件配置改用 `reload`。运行配置没变的保存照旧不重载（激活失败的照旧重载一次），插件正在关时也不等它关完；这样的保存对卸载途中、配置段还在的实例（主实例，以及配置段还没删掉的后缀实例）也照写配置文档（原先拒收），运行配置变了的照旧拒收。等着卸载的后缀实例（配置段已不在）拒收保存。配置热重载与运行配置变了的保存都等 `reload`（在跑的这一次关完、新的这一次落定），给还没登记的实例保存配置（新建实例）与热重载都等新登记的实例这一次初始化落定，都没有时限：有实例的 `apply` 或清理不返回时，这次保存一直不返回，热重载不记「配置热重载完成」、也不发 `host-config:changed`；原先关闭至多等清理宽限、激活超过阈值的转入后台，都接着往下走。一轮热重载里各实例的卸载、重载与新实例的登记一起发出、一起等，保存时改了共用的密钥之后共用它的实例同样一起重载，落盘不等它们：一个清理不返回的实例不挡住别的实例换配置，共用者里有清理不返回的也不挡住这次改动落盘；原先逐个做完一个再做下一个，落盘在共用者重载之后。同一轮里各实例谁先激活不定；文件里删掉的后缀实例还没卸完又被加了回来的，卸完之后重新登记。
+- @aalis/runtime：配置热重载与保存插件配置改用 `reload`。运行配置没变的保存照旧不重载（激活失败的照旧重载一次），插件正在关时也不等它关完；这样的保存对卸载途中、配置段还在的实例（主实例，以及配置段还没删掉的后缀实例）也照写配置文档（原先拒收），运行配置变了的照旧拒收。等着卸载的后缀实例（配置段已不在）拒收保存。配置热重载与运行配置变了的保存都等 `reload`（在跑的这一次关完、新的这一次落定），给还没登记的实例保存配置（新建实例）与热重载都等新登记的实例这一次初始化落定，都没有时限：有实例的 `apply` 或清理不返回时，这次保存一直不返回，热重载不记「配置热重载完成」、也不通知 host-config 的 `watch`；原先关闭至多等清理宽限、激活超过阈值的转入后台，都接着往下走。一轮热重载里各实例的卸载、重载与新实例的登记一起发出、一起等，保存时改了共用的密钥之后共用它的实例同样一起重载，落盘不等它们：一个清理不返回的实例不挡住别的实例换配置，共用者里有清理不返回的也不挡住这次改动落盘；原先逐个做完一个再做下一个，落盘在共用者重载之后。同一轮里各实例谁先激活不定；文件里删掉的后缀实例还没卸完又被加了回来的，卸完之后重新登记。
 - @aalis/plugin-webui-server：插件重载接口（`POST /api/plugins/:name/reload`）改用 `reload`；管理动作的回执在动作返回时读插件状态（不再等全部插件静下来），失败按失败说明认。
 - @aalis/plugin-mcp-client：工具 `mcp_set_server_enabled` 的说明与回执里「bounce」改为「重载」。
 
@@ -149,6 +149,14 @@
 - @aalis/runtime：`startAalis` 在冷启动装载完之后监听 `<数据目录>/self/plugins/`，变动静下来 300 毫秒后与已登记的对一遍：新出现、解析得出入口的包热扫描装载；登记着的包变了（包清单，或入口所在目录里不进 `node_modules` 的文件的路径、修改时间、大小）重新导入这一个；包不在了卸下它在册的各实例。被别处来的同名插件占着的不动，开始停机之后不再对。
 - @aalis/api-plugin-source（破坏性）：`PluginSourceService` 加必有的 `loadFailure(name)`，回名为 `name` 的包上一次导入没成的原因（导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错），上一次导入成了或没有导入过时回 `undefined`。提供这个服务的宿主要补上它。@aalis/runtime：发现驱动记下这些原因，`startAalis` 提供的 `plugin-source` 带上它；原先这些原因只写进日志。
 - @aalis/plugin-package-manager：装完声明为插件却没加载上时，回执写出插件来源记下的原因（如「定义的 name 是 "x"，与包名不同」、导入时的报错），原先一律是「请检查其 keywords、入口导出，以及定义的 name 是否与包名相同」，没记下原因时照旧。安装集里没有、由插件来源从别处加载的插件（如数据目录 `self/plugins` 里她写的）点卸载时回「不是装在安装集里的包……要卸下就删掉它的文件夹」，原先回读不到它的 package.json。
+
+### 底座不用别的插件的服务
+
+- @aalis/api-host-config（破坏性）：去掉事件 `host-config:changed` 与类型 `HostConfigChange`，配置文档在内存里改了之后改由 `HostConfig.watch(fn)` 通知，通知的情形与原先发事件的相同。`fn` 不带改了哪里，在改动之后的下一个微任务里调，期间的多次改动合并成一次；`fn` 抛错或返回被拒的 Promise 由宿主记一条 error，不影响别的订阅方；返回退订，要随激活撤回的经选择层的 `follow` 登记。原先宿主经事件总线每改一次发一次，带改了哪个实例的配置段（`{ instanceId }`）或整份文档（`{ document: true }`），一次写入可能连带几次，监听器出错由事件总线记；事件总线没有提供者时谁都收不到。不再依赖 @aalis/api-events。自己提供 `host-config` 的宿主要实现 `watch`。
+- @aalis/runtime（破坏性）：不再发 `host-config:changed`，提供的 `host-config` 实现上一条的 `watch`；`ConfigStore` 加 `subscribe(fn)` 与 `changed()`（`watch` 接在前者上，宿主自己改了文档要通知时调后者）。不再依赖 @aalis/api-events。
+- @aalis/api-host-config：只读窄面 `ownHostConfig` 加 `watch(fn)`，同 `HostConfig.watch`（整份文档里哪里变了都通知）：只要通知、不写文档的插件不必声明整份 `hostConfig`。
+- @aalis/plugin-session-server：新增可选依赖 `host-config`（只读窄面），配置文档变了经它的 `watch` 得知；@aalis/plugin-i18n、@aalis/plugin-trigger-policy 经已声明的只读窄面得知。
+- @aalis/plugin-i18n、@aalis/plugin-webui-server：事件总线没有提供者时，配置文档变了也照常重算「需要处理」（webui-server 同时推 `plugins.changed`）；原先这时收不到通知。
 
 ### 其余修复
 
@@ -539,7 +547,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 人亲手发起的一轮里，工具门槛不够或要确认时出一张审批卡：要确认的请 owner 批，只是门槛不够的请够门槛的人批。调用里要写原因，卡上写明谁要的、要什么人批与原因。
 
-- @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；要 owner 确认的，这一轮不是几个人的话同在；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全权档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed`、`host-config:changed` 之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
+- @aalis/plugin-authority（破坏性）：守卫依次判硬禁与封禁（拒、不出卡）、门槛、要不要确认，门槛过了、不用确认的放行，其余指令拒或当面问发出者，工具出卡或拒。门槛不够的工具调用不再直接拒，出卡请够门槛的人批（批的那一刻按等级算）；要确认的只有 owner 能批，这一轮是谁都出，原先只有 owner 自己的一轮能产生审批。出卡前依次要：这一轮是人亲手发起的；要 owner 确认的，这一轮不是几个人的话同在；会话的越界策略不是直接拒绝；审批服务在；调用写了原因。缺一条拒，回的话先写要什么、再写出不了卡的原因，没写原因的附上照这次调用填好的写法。会话在全权档时声明要确认的操作不问，门槛照旧。卡在等时会话的档位或越界策略变了（`session-settings:changed` 之后与 host-config 的 `watch` 通知之后重读），撤掉这张。新增可选依赖 `reach`，触及不在时确认照问、越界策略按问。
 - @aalis/plugin-tools（破坏性）：按声明可能要人批的工具（门槛高于默认等级，或声明了确认，没写声明的也算）发给模型的参数表补 `_approval`（`{ reason }`，`reason` 必填）。任何调用里的这一项都先取出，写法不对回正确写法、不执行；原因交给守卫，不交给处理函数，也不进审批卡的参数。参数表里自己有 `_approval` 的工具登记不生效，记 warn 并在「需要处理」里列出，为此新增可选依赖 `webui`（`@aalis/plugin-webui-server`）。
 - @aalis/api-authority（破坏性）：`ExecutionGuardContext` 加 `reason`。`OriginKind` 从 @aalis/api-approval 挪到本包，本包不再依赖 @aalis/api-approval。
 - @aalis/api-approval、@aalis/api-session-protocol（破坏性）：审批请求与审批对象加 `approver`（几级以上或 `'owner'`）与 `reason`；`origin` 只剩 `actor`，去掉 `kind`；请求去掉 `ownerOnly`，加可选的 `stale`（断开时按撤销结算）。结算来源去掉 `ineligible` 与 `rate-limit`，加 `settings-changed`；历史里存过前两种的工具卡不再显示那次结算。`AttendScope` 只剩 `{ window }`（必填），去掉 `selfId`。这一轮的那个人（`origin.actor`）应答拒绝算撤掉自己这张，不要求他能批。审计的请求行加 `approver` 与 `reason`。
@@ -677,7 +685,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-session-settings：定义里声明它写进配置文档顶层的 `sessionConfig` 与 `platforms`、`platformTypes` 两段的说明，中英两份。
 - @aalis/plugin-authority：定义里声明它写进配置文档顶层的 `owners`、`deniedCapabilities`、`authorityOverrides`、`authorityGroups` 四个键的说明，中英两份。
 - @aalis/api-webui（破坏性）：`PluginBlockers` 加必有的 `invalid`（类型 `ConfigIssueView`，与 `ErrorResponse.issues` 的每项同一形状），列出插件实例没停用时配置里不合法的值（`validateConfig` 报的 invalid，密钥引用算合法），插件列表的每一行与「需要处理」的插件项都带它。「需要处理」的插件项也收配置里有不合法的值的插件，这样的插件可以照常在运行，插件项的 `state` 因此放宽成 `PluginState`。原先插件项只有失败与缺服务两种，`state` 只取 `error`、`pending`。
-- @aalis/plugin-webui-server：插件列表与「需要处理」按上一条带出不合法的值；配置文档改了（`host-config:changed`）也重算「需要处理」，故障变了就推 `attention.changed`，只改文档、插件不重载时同样推。原先只在插件状态可能变了时（`plugins.watch`）重算。
+- @aalis/plugin-webui-server：插件列表与「需要处理」按上一条带出不合法的值；配置文档改了（host-config 的 `watch`）也重算「需要处理」，故障变了就推 `attention.changed`，只改文档、插件不重载时同样推。原先只在插件状态可能变了时（`plugins.watch`）重算。
 - @aalis/plugin-webui-client：配置里有不合法的值的插件进「需要处理」，在状态与原因之后写哪几项的值不合法，按钮「去配置」；插件树上带需要处理的标记，「只看有问题的」留下它；详情头部的原因同样写上；配置表打开时就把这些值的问题写在对应的行下，那一项改过后不再写。原先这类插件在运行时界面上看不出来，配置表只在保存被拒时写服务端报的问题。
 - @aalis/runtime：写配置文件时，每个键上方按它的说明写一行整行注释（「标签：说明」，括注必填、密钥与文件里看不到的默认值），文件开头一行讲这条规则。说明取自宿主设置的 schema、各插件的 `configSchema` 与定义上的 `hostConfigKeys`，语言取 i18n 服务的宿主读者，没有 i18n 时按原文。写在行尾的注释留着，各键保持文件里的次序，新出现的键按说明的次序插进去；schema 里有、文件里没有的字段写成注释掉的键（全局层由服务偏好承担的会话设置项除外）；顶层键之间、插件段之间各空一行，显式的空值写成空。别的整行注释不保留，没有说明来源的段（已卸载插件留下的）只留值与行尾注释。原先每次保存整份重写：注释全丢，顶层键按 `logLevel`、`plugins`、`disabledPlugins`、`servicePreferences`、`pluginServicePreferences`、其余在后的固定次序输出。
 - @aalis/runtime：`startAalis` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载与热扫描在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。

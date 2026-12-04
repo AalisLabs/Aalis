@@ -12,12 +12,10 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
-import { events } from '@aalis/api-events';
 import {
   type AalisConfig,
   type ApplyPluginConfigResult,
   type HostConfig,
-  type HostConfigChange,
   hostConfig,
   isConfigSaveRefused,
 } from '@aalis/api-host-config';
@@ -71,15 +69,19 @@ export interface SecretProvider {
 
 /**
  * 宿主持有的配置文档。读写方法与插件经 host-config 看到的同名，但读法交出文档里的活对象（插件拿到的是复制品），写方法
- * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不发 host-config:changed；落盘、外部变更监听与密钥的换算只给宿主：
+ * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不通知订阅方（要通知另调 `changed`）；落盘、外部变更监听与密钥的换算只给宿主：
  * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同这时各键的说明，见 config-notes.ts 的 describeConfig），兑现值
  * 表示文档是否交给了 provider 落盘（provider 不提供 save 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由
  * {@link installHostConfig} 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
  * 裁剪政策 `trimUnknownFields` 是宿主的同步政策、不属文档，同样由 {@link installHostConfig} 填入。
  */
-export interface ConfigStore extends Omit<HostConfig, 'save' | 'trimUnknownFields' | 'applyPluginConfig'> {
+export interface ConfigStore extends Omit<HostConfig, 'save' | 'trimUnknownFields' | 'applyPluginConfig' | 'watch'> {
   persist(notes: ConfigNotes): Promise<boolean>;
+  /** 订阅「文档在内存里被改了」（host-config 的 watch 接在这里，见 {@link ConfigStore.changed}）；返回退订 */
+  subscribe(fn: () => void): () => void;
+  /** 通知订阅方文档被改了：下一个微任务里各调一次，期间再调的合并进这一次；只调那时还登记着的 */
+  changed(): void;
   /**
    * `notes` 与上一次写成时用的说明不同（装了插件、换了语言、插件改了说明）。本进程还没写成过时为 false：那时不知道盘上
    * 用的是哪一份，由加载完之后的那一次对齐去比文本
@@ -170,11 +172,27 @@ export function createConfigStore(
   let writtenNotes: string | undefined;
   const unwatchFns: Array<() => void> = [];
   let onChangeCallback: ((previous: Readonly<AalisConfig>) => void) | null = null;
+  // 文档改动的订阅方：每次登记一条，同一个函数登记两次各算各的
+  const subscribers = new Set<{ fn: () => void }>();
+  let notifying = false;
   const markReplaced = (instanceId: string) => {
     if (Object.hasOwn(config.plugins, instanceId)) referencedKeys(config.plugins[instanceId], orphanCandidates);
   };
   const store: ConfigStore = {
     hasSecretStore: secrets !== undefined,
+    subscribe(fn) {
+      const entry = { fn };
+      subscribers.add(entry);
+      return () => void subscribers.delete(entry);
+    },
+    changed() {
+      if (notifying) return;
+      notifying = true;
+      queueMicrotask(() => {
+        notifying = false;
+        for (const entry of [...subscribers]) if (subscribers.has(entry)) entry.fn();
+      });
+    },
     get: key => config[key],
     getAll: () => config,
     set: (key, value) => {
@@ -395,13 +413,12 @@ function reloadSecretSharers(
  * `trimUnknownFields` 据此声明宿主的裁剪政策（缺省与配置同步一样按裁剪）。
  */
 export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyncOptions): void {
-  const host = app.bind({ events, provide, services });
-  // 文档在内存里确实变了才通知：read 取写入所及的那一段，写前写后各取一次比较（写入相同的值不发）
-  const notify = (change: HostConfigChange) => void host.events.use.emit('host-config:changed', change);
-  const notifyIfChanged = (change: HostConfigChange, read: () => unknown, write: () => void): void => {
+  const host = app.bind({ provide, services });
+  // 文档在内存里确实变了才通知：read 取写入所及的那一段，写前写后各取一次比较（写入相同的值不通知）
+  const notifyIfChanged = (read: () => unknown, write: () => void): void => {
     const before = read();
     write();
-    if (!isDeepStrictEqual(before, read())) notify(change);
+    if (!isDeepStrictEqual(before, read())) store.changed();
   };
   const sectionOf = (instanceId: string): Record<string, unknown> | undefined =>
     Object.hasOwn(store.getAll().plugins, instanceId) ? store.getPluginConfig(instanceId) : undefined;
@@ -453,7 +470,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       else if (!(await app.plugins.reload(instanceId, { config: resolved }))) return { status: 'refused' };
       store.commitSecrets(writes);
       notifyIfChanged(
-        { instanceId },
         () => sectionOf(instanceId),
         () => store.setPluginConfig(instanceId, doc),
       );
@@ -471,7 +487,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
         else store.removePluginConfig(instanceId);
         return { status: 'refused' };
       }
-      if (!isDeepStrictEqual(previous, sectionOf(instanceId))) notify({ instanceId });
+      if (!isDeepStrictEqual(previous, sectionOf(instanceId))) store.changed();
     }
     // 写进的若是被别处共用的已有键，共用它的实例跟着换上新值（新建的键没有别人引用）。落盘不等它们：重载发出之后就写，
     // 一个清理不返回的共用者拖住的只是这次调用的返回，改动已经在盘上
@@ -491,6 +507,13 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
   host.provide.use(
     hostConfig,
     {
+      // 订阅方是插件的代码：抛错与被拒的 Promise 在这里接住记一条，不打断别的订阅方，也不变成未处理的拒绝
+      watch: fn =>
+        store.subscribe(() => {
+          new Promise<void>(resolve => resolve(fn())).catch(err =>
+            app.logger.error('host-config 的 watch 回调出错:', err),
+          );
+        }),
       get: key => structuredClone(store.get(key)),
       getAll: () => structuredClone(store.getAll()),
       // plugins 整块替换会绕过下面 setPluginConfig 的形态检查与孤儿键记录
@@ -498,7 +521,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
         if (key === 'plugins')
           throw new Error('plugins 不能整块替换：改插件配置用 applyPluginConfig 或 setPluginConfig');
         notifyIfChanged(
-          { document: true },
           () => store.get(key),
           () => store.set(key, value),
         );
@@ -513,7 +535,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
         const plain = plainSecretPaths(schema, next);
         if (plain.length > 0) throw new TextError(t('plainSecret', { instance: instanceId, paths: plain }));
         notifyIfChanged(
-          { instanceId },
           () => sectionOf(instanceId),
           () => store.setPluginConfig(instanceId, next),
         );
@@ -521,7 +542,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       applyPluginConfig,
       removePluginConfig: instanceId =>
         notifyIfChanged(
-          { instanceId },
           () => sectionOf(instanceId),
           () => store.removePluginConfig(instanceId),
         ),
@@ -533,13 +553,11 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
       getServicePreferences: scope => structuredClone(store.getServicePreferences(scope)),
       setServicePreference: (name, contextId, scope) =>
         notifyIfChanged(
-          { document: true },
           () => store.getServicePreferences(scope)[name],
           () => store.setServicePreference(name, contextId, scope),
         ),
       removeServicePreference: (name, scope) =>
         notifyIfChanged(
-          { document: true },
           () => store.getServicePreferences(scope)[name],
           () => store.removeServicePreference(name, scope),
         ),

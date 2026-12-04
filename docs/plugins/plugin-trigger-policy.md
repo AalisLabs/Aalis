@@ -99,7 +99,7 @@ inbound:trigger   （由 plugin-gateway 在 inbound:command 之后、inbound:flo
 - `session`：每会话一个定时器，真人消息到来时退避复位为 1 并重排。到点时会话处于禁言期则跳过并按原退避重排；否则 `gateway.ingressMessage` 注入一条 `source='idle-trigger'` 消息，`exponential` 风格下退避翻倍（上限 `idleTriggerMaxMinutes`）。只有真人消息复位退避，agent 回复（包括回复闲置提示）不复位。
 - `platform`：跨会话共用一个定时器。`idleTriggerStrategy` 决定触发时机：`all-quiet` 在所有会话都静默满 `idleTriggerMinutes` 后触发，`fixed` 每隔 `idleTriggerMinutes` 触发一次。到点后，在不处于禁言、冷却或限速已满状态的会话中，选最近活动最早的一个注入闲置触发消息。候选还要按它自己的设置：这个会话生效的 `idleTriggerScope` 不是 `platform`（被单独关成 `off` 或改成 `session`）就跳过，提示词也按候选会话生效的 `idleTriggerPrompt` 取。跨会话的开关与节奏只看全局层（插件配置）：`idleTriggerScope` 的全局层是 `platform` 才排这个定时器，`idleTriggerMinutes` 取全局层，`idleTriggerStrategy` 只在插件配置里；某个会话层设成 `platform` 不会开起跨会话选举。每轮之间至少隔一个阈值量级（`idleTriggerMinutes`，下限 60 秒）。进程内还没有任何活动记录时，以启动时刻为静默起点。
 
-闲置参数改了不重载插件：session 档下一次排定时器时现读；platform 档每次排定时器时现读全局层，宿主配置文档变了（`host-config:changed`）时随即重排，所以从关闭改成 `platform` 时不用重启就开始排。
+闲置参数改了不重载插件：session 档下一次排定时器时现读；platform 档每次排定时器时现读全局层，宿主配置文档变了（host-config 的 `watch`）时随即重排，所以从关闭改成 `platform` 时不用重启就开始排。
 
 会话的"最近活动"取真人消息与 bot 开口中较晚者；bot 开口指 agent 的真实回复或闲置注入本身。因此 agent 对闲置提示沉默时，刚被注入的会话在下一轮也不会再次当选。禁言期内的真人消息与命中禁言关键词的那条同样算真人活动，只是不计数（判定流程第 3、4 步）：session 档从这条消息起重排、退避复位为 1，platform 档的静默计时与挑选候选看的最近活动也随之更新。
 

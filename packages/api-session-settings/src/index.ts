@@ -397,7 +397,7 @@ export function sessionSettingsError(text: TextRef): SessionSettingsError & { re
 
 declare module '@aalis/api-events' {
   interface AalisEvents {
-    /** 宿主文档以外的设置变了：场所与会话记录上的值、字段登记增减、会话增删。宿主文档的变化另有 host-config:changed */
+    /** 宿主文档以外的设置变了：场所与会话记录上的值、字段登记增减、会话增删。宿主文档的变化另由 host-config 的 watch 通知 */
     'session-settings:changed': [];
   }
 }

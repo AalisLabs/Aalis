@@ -18,7 +18,7 @@ import { fieldsPlugin, ONEBOT_TYPES, SCHEMA, startSettings } from '../fixtures/s
 // 写入：全部校验在提供者的 update 里，不判门槛。全局层的普通字段在最新文档上只改这一个键再落盘，不经 reload 与
 // applyPluginConfig，插件不重载；写了 preference 的字段改声明它的插件的本插件偏好（运行态与文档），没有提供者的 contextId
 // 拒收。平台档、平台类型档改宿主文档的 sessionConfig。写宿主文档的几层落盘失败不撤回，带回 saveError。
-// 场所与本会话写进会话管理的记录，写完发 session-settings:changed；宿主文档的变化只由宿主发 host-config:changed。
+// 场所与本会话写进会话管理的记录，写完发 session-settings:changed；宿主文档的变化由宿主经 host-config 的 watch 通知。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -315,25 +315,27 @@ describe('校验', () => {
 });
 
 describe('事件', () => {
-  it('写场所与本会话、字段登记与撤回、会话增删发 session-settings:changed；写宿主文档的几层与偏好不发，host-config:changed 只一次', async () => {
+  it('写场所与本会话、字段登记与撤回、会话增删发 session-settings:changed；写宿主文档的几层与偏好不发，各通知 host-config 的 watch 一次', async () => {
     const a = fieldsPlugin('zz-a', SCHEMA);
-    const { app, admin, sm, host } = await setup({
+    const { app, admin, sm, host, doc } = await setup({
       fields: [a.definition],
       models: [['zz-llm', 'm1']],
       rooms: { [GROUP]: undefined },
     });
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
     let settings = 0;
-    const hostChanges: unknown[] = [];
+    let hostChanges = 0;
     host.events.use.on('session-settings:changed', () => void settings++);
-    host.events.use.on('host-config:changed', change => void hostChanges.push(change));
+    doc.watch(() => void hostChanges++);
     const item = (key: string, value: unknown) => ({ plugin: 'zz-a', key, value });
 
     await admin.update({ layer: { scope: 'global' } }, item('iterations', 3));
+    expect(hostChanges).toBe(1);
     await admin.update({ layer: { scope: 'platform', platform: 'onebot' } }, item('iterations', 4));
+    expect(hostChanges).toBe(2);
     await admin.update({ layer: { scope: 'global' } }, item('llm', { provider: 'zz-llm', model: 'm1' }));
+    expect(hostChanges).toBe(3);
     expect(settings).toBe(0);
-    expect(hostChanges).toEqual([{ instanceId: 'zz-a' }, { document: true }, { document: true }]);
 
     await admin.update({ layer: { scope: 'place', key: WINDOW } }, item('persona', '<场所>'));
     expect(settings).toBe(1);

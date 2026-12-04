@@ -114,7 +114,7 @@ sessionConfig:
 ## 事件
 
 - 会话增删、场所与会话记录上的值变了、字段登记增减时发 `session-settings:changed`，会话服务据此推 `session/config/changed`。
-- 宿主文档（全局层、平台档、平台类型档、本插件偏好）的变化由宿主发 `host-config:changed`，本插件不转发。
+- 宿主文档（全局层、平台档、平台类型档、本插件偏好）的变化由宿主经 host-config 的 `watch` 通知，本插件不转发。
 
 ## 相关
 

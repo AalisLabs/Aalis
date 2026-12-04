@@ -13,7 +13,12 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
-import { type AalisConfig, ConfigSaveRefusedError, saveFailureText } from '../../packages/api-host-config/src/index.js';
+import {
+  type AalisConfig,
+  ConfigSaveRefusedError,
+  hostConfig,
+  saveFailureText,
+} from '../../packages/api-host-config/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { type ReachService, reach } from '../../packages/api-reach/src/index.js';
@@ -1095,15 +1100,17 @@ describe('会话设置', () => {
     );
   });
 
-  it('session-settings:changed 与 host-config:changed 各推一次 session/config/changed，每条连接都收到', async () => {
-    const { host, server } = await setup();
+  it('session-settings:changed 与宿主配置文档变了（host-config 的 watch）各推一次 session/config/changed，每条连接都收到', async () => {
+    const { app, host, server } = await setup();
     const a = client(server());
     const b = client(server());
     await a.init();
     await b.init();
     await host.events.use.emit('session-settings:changed');
     expect([a, b].map(conn => conn.notifications('session/config/changed'))).toEqual([[{}], [{}]]);
-    await host.events.use.emit('host-config:changed', { document: true });
+    // watch 在改动之后的下一个微任务里调
+    app.bind({ hostConfig }).hostConfig.use.set('zz-probe', { v: 1 });
+    await Promise.resolve();
     expect([a, b].map(conn => conn.notifications('session/config/changed'))).toEqual([
       [{}, {}],
       [{}, {}],

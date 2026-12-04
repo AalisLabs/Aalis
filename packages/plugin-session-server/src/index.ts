@@ -6,6 +6,7 @@ import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
+import { ownHostConfig } from '@aalis/api-host-config';
 import { i18n } from '@aalis/api-i18n';
 import { type InboundMedia, inboundMedia } from '@aalis/api-media';
 import { compression, memory } from '@aalis/api-memory';
@@ -82,6 +83,8 @@ const uses = {
   platform: optional(platform),
   /** 会话设置的管理面：设置的各行、各层、写入与写过的各处，建子会话时写下的那一层；缺席时这些方法与建子会话回 unsupported */
   sessionSettings: optional(sessionSettings),
+  /** 宿主配置文档变了（watch）也推 session/config/changed；只收通知，用只读窄面 */
+  document: optional(ownHostConfig),
   /** turn/send、turn/continue 发的入站消息只有它收；缺席时这两个方法回 unsupported */
   gateway: optional(gateway),
   /** 停止回合 */
@@ -331,7 +334,7 @@ async function run(caps: Caps): Promise<void> {
       () => true,
     );
   events.use.on('session-settings:changed', configChanged);
-  events.use.on('host-config:changed', configChanged);
+  caps.document.follow(document => document.watch(configChanged));
 
   // 回合真正开始（agent:turn:before）到它的 next 返回之间算运行中；被下游拦下、出错的一轮同样在 finally 里结束
   hooks.use.middleware('agent:turn:before', async (data, next) => {

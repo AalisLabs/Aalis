@@ -60,7 +60,6 @@
 | `@aalis/api-approval` | `approval:created` / `approval:settled` |
 | `@aalis/api-doctor` | `doctor:updated` |
 | `@aalis/api-gateway` | `gateway:phase:done` |
-| `@aalis/api-host-config` | `host-config:changed` |
 | `@aalis/api-llm` | `llm:usage` |
 | `@aalis/api-media` | `media:processed` |
 | `@aalis/api-memory` | `memory:messages-deleted` / `memory:messages-rewritten` / `history:changed` |

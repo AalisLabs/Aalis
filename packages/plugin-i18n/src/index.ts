@@ -70,7 +70,7 @@ type Fields = SessionFieldReader<typeof configSchema>;
 
 const uses = {
   provide,
-  /** 语言诊断随会话设置、宿主配置的变化重算。可选：总线由插件提供、可以停用，本插件随它下线的话界面文字全部退回原文 */
+  /** 语言诊断随会话设置的变化重算。可选：总线由插件提供、可以停用，本插件随它下线的话界面文字全部退回原文 */
   events: optional(events),
   /** 语言诊断随插件的变化重算（语言包与字典随插件交付与撤回） */
   plugins: optional(pluginsService),
@@ -133,7 +133,7 @@ export default definePlugin({
       );
     };
     caps.events.use.on('session-settings:changed', notify);
-    caps.events.use.on('host-config:changed', notify);
+    caps.document.follow(document => document.watch(notify));
     caps.plugins.follow(plugins => plugins.watch(notify));
   },
 });

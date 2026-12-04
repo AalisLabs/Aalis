@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   ConfigSaveRefusedError,
   hostConfig,
+  type OwnHostConfig,
   ownHostConfig,
   saveFailureText,
 } from '../../packages/api-host-config/src/index.js';
@@ -13,7 +14,7 @@ import { hostedApp } from '../fixtures/app.js';
 // api-host-config 的只读窄面与落盘失败的说法
 //
 // ownHostConfig 与 hostConfig 同一个服务名、业务层不同：插件在 uses 里声明它，只读得到本实例在配置文档里那一段的复制品，
-// 没有写方法，也够不到完整的提供者。saveFailureText 是落盘失败的那一句，拒写与其余失败各一句。
+// 文档变了收得到通知，没有写方法，也够不到完整的提供者。saveFailureText 是落盘失败的那一句，拒写与其余失败各一句。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -63,8 +64,24 @@ describe('ownHostConfig', () => {
     const { app } = hostedApp({ plugins: { p: { known: 1 } } });
     apps.push(app);
     const { handle } = await reader(app, 'p');
-    expect(Object.keys(handle!)).toEqual(['get']);
+    expect(Object.keys(handle!)).toEqual(['get', 'watch']);
     expect(Object.getPrototypeOf(handle)).toBe(Object.prototype);
+  });
+
+  it('watch：整份文档里哪里变了都通知（不只是本实例那一段），退订之后不再通知', async () => {
+    const { app } = hostedApp({ plugins: { p: { known: 1 }, q: {} } });
+    apps.push(app);
+    const { handle } = await reader(app, 'p');
+    let calls = 0;
+    const off = (handle as unknown as OwnHostConfig).watch(() => void calls++);
+    const host = app.bind({ hostConfig }).hostConfig.use;
+    host.setPluginConfig('q', { other: true });
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    off();
+    host.setPluginConfig('p', { known: 2 });
+    await Promise.resolve();
+    expect(calls).toBe(1);
   });
 });
 
