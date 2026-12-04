@@ -177,7 +177,8 @@ function buildAsrService(
       });
       if (!resp.ok) {
         const text = await resp.text().catch(() => '');
-        throw new Error(`Whisper API 失败 ${resp.status}: ${text}`);
+        // 上游可能回整页 HTML 错误页：报错只带前 200 个字
+        throw new Error(`Whisper API 失败 ${resp.status}: ${text.slice(0, 200)}`);
       }
       const data = (await resp.json()) as {
         text: string;
