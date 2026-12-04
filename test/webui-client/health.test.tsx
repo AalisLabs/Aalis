@@ -81,6 +81,7 @@ const ITEMS: AttentionItem[] = [
     lacking: [],
     waiting: [],
     unconfigured: [],
+    invalid: [],
   },
 ];
 

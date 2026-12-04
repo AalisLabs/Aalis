@@ -280,6 +280,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         lacking: p.lacking,
         waiting: p.waiting,
         unconfigured: p.unconfigured,
+        invalid: p.invalid,
         tools: toolsByPlugin.get(p.instanceId) ?? [],
         commands: commandsByPlugin.get(p.instanceId) ?? [],
         reusable: p.reusable ?? false,

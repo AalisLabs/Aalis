@@ -579,6 +579,7 @@ export default defineLocale<Source>()({
   stateDisposed: 'Unloaded',
   statusReason: '{status}: {reason}',
   reasonInLogs: 'See the logs for the reason',
+  invalidValues: 'Invalid value for {paths, list}',
   rootUnconfigured: 'Needs configuration: {keys, list}',
   rootFailed: 'Failed: {error}',
   rootStarting: 'Waiting for {name} to start',

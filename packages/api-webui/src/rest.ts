@@ -18,11 +18,11 @@ import type {} from '@aalis/api-contributions'; // declaration merging 锚点（
 import type { InstallResult, UninstallOptions, UpdateResult, UpdateTarget } from '@aalis/api-package-manager';
 import type { PlatformConnection } from '@aalis/api-platform';
 import type { LogEntry, PluginState, SelectionBasis } from '@aalis/core';
-import type { ConfigSchema, SchemaIssue, WireConfigSchema } from '@aalis/schema-config';
+import type { ConfigSchema, WireConfigSchema } from '@aalis/schema-config';
 import type { Localized, TextRef } from '@aalis/schema-i18n';
 import type { DepOrigin } from '@aalis/util-dep-spec';
 import type { FrameTexts } from './frame.js';
-import type { AttentionItem, ExtendDeclaration, LogFilter, PluginBlockers } from './index.js';
+import type { AttentionItem, ConfigIssueView, ExtendDeclaration, LogFilter, PluginBlockers } from './index.js';
 import type { LayoutOperation, LayoutRecords, PageDataByType, PageRef, PageView } from './page.js';
 import type { PluginTheme } from './theme.js';
 
@@ -31,8 +31,8 @@ import type { PluginTheme } from './theme.js';
 /** 失败的回应（4xx、5xx） */
 export interface ErrorResponse {
   error: string | TextRef;
-  /** 输入没过校验时逐项列出：path、kind、code 同 schema-config 的 SchemaIssue，message 是这一项的说明 */
-  issues?: Array<Pick<SchemaIssue, 'path' | 'kind' | 'code'> & { message: string | TextRef }>;
+  /** 输入没过校验时逐项列出 */
+  issues?: ConfigIssueView[];
   /** 改动已在运行态生效，只是没写进配置文件 */
   applied?: true;
 }
@@ -64,7 +64,7 @@ export interface AuthStatusResponse {
 
 // ----- 插件 -----
 
-/** GET /api/plugins 的一项：一个插件实例；未启动的原因见 PluginBlockers */
+/** GET /api/plugins 的一项：一个插件实例；未启动的原因与配置里不合法的值见 PluginBlockers */
 export interface PluginListItem extends PluginBlockers {
   /** 插件包名：同一插件的几个实例按它合在一起 */
   name: string;

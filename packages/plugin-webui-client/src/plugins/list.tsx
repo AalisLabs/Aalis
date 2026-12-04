@@ -5,7 +5,7 @@ import type { Localized } from '@aalis/schema-i18n';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnection } from '../connection';
 import { tr } from '../language';
-import { getJson, isRecord } from '../rest';
+import { getJson, isRecord, issuesOf } from '../rest';
 
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或管理连接重连后重取。插件区、各处的插件显示名、
 // 「会话服务未启用」与页面占位的去处都读它
@@ -22,7 +22,7 @@ const STATES: ReadonlySet<string> = new Set<PluginState>([
   'error',
 ]);
 
-/** GET /api/plugins 的一项（一个插件实例）；未启动的原因（缺、在等、待配置）照契约 */
+/** GET /api/plugins 的一项（一个插件实例）；未启动的原因（缺、在等、待配置）与配置里不合法的值照契约 */
 export interface PluginRow extends Localized<PluginBlockers> {
   /** 插件包名：同一插件的几个实例按它合在一起 */
   name: string;
@@ -152,6 +152,7 @@ function parseRow(row: unknown): PluginRow {
     lacking,
     waiting,
     unconfigured: strings(row.unconfigured),
+    invalid: issuesOf(row.invalid),
     tools: strings(row.tools),
     commands: strings(row.commands),
     extends: extended && { events: strings(extended.events), hooks: strings(extended.hooks) },

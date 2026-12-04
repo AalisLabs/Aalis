@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Approval, type ApprovalService, approvals } from '../../packages/api-approval/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
 import { pluginSource } from '../../packages/api-plugin-source/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import {
@@ -20,6 +21,8 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
+import type { ConfigSchema } from '../../packages/schema-config/src/index.js';
+import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -29,9 +32,10 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 「需要处理」：webui-server 把推出未结的审批、插件故障与插件的提示汇总成一个列表，经 GET /api/attention 给出，
-// 变化时经 /admin 推 attention.changed。插件故障是失败与缺服务：缺的服务沿依赖链追到根（api-doctor 的共享判据），
-// 只在等别的插件启动的不算；失败的另列必填却没填的配置项。启动真的 webui-server，审批服务、会话管理与插件来源用契约层面的
-// 替身：审批推出与结算由用例发 approval:created、approval:settled，列表照 list() 给出；插件来源按插件名给包清单声明的服务
+// 变化时经 /admin 推 attention.changed。插件故障是失败、缺服务与配置里有不合法的值：缺的服务沿依赖链追到根（api-doctor 的
+// 共享判据），只在等别的插件启动的不算；失败的另列必填却没填的配置项。启动真的 webui-server，审批服务、会话管理与插件来源用
+// 契约层面的替身：审批推出与结算由用例发 approval:created、approval:settled，列表照 list() 给出；插件来源按插件名给包清单
+// 声明的服务。要配置文档的用例用带 host-config 的 App，插件按文档登记
 // ════════════════════════════════════════════════════════════
 
 /** Node 自带的 WebSocket（undici）接受 headers，DOM 类型里没有这个重载 */
@@ -155,7 +159,7 @@ const DECLARED: Record<string, string[]> = {
 };
 
 /** 没有原因的插件项：失败、缺服务的各项照下面补 */
-const clear = { lacking: [], waiting: [], unconfigured: [] };
+const clear = { lacking: [], waiting: [], unconfigured: [], invalid: [] };
 
 const bystander = definePlugin({ name: 'zz-attention-bystander', apply() {} });
 
@@ -174,8 +178,10 @@ const approval = (id: string, sessionId: string): Approval => ({
   state: 'pending',
 });
 
-async function start(extra: Parameters<App['plugin']>[0][] = []) {
-  const app = new App({ logLevel: 'error', logger: silent });
+/** 给了 doc 时 App 带配置文档（host-config），extra 按文档登记；没给时没有配置文档，extra 以空配置登记 */
+async function start(extra: Parameters<App['plugin']>[0][] = [], doc?: Partial<AalisConfig>) {
+  const hosted = doc && hostedApp(doc, { logger: silent });
+  const app = hosted ? hosted.app : new App({ logLevel: 'error', logger: silent });
   provideEvents(app);
   provideMemoryStorage(app);
   app.bind({ provide }).provide.use(pluginSource, {
@@ -186,7 +192,9 @@ async function start(extra: Parameters<App['plugin']>[0][] = []) {
   });
   apps.push(app);
   const port = await freePort();
-  for (const definition of extra) await app.plugin(definition, {});
+  for (const definition of extra) {
+    await (hosted ? registerFromDoc(app, hosted.store, definition) : app.plugin(definition, {}));
+  }
   await registerNetwork(app);
   await app.plugin(webuiServerPlugin, {
     host: '127.0.0.1',
@@ -435,6 +443,70 @@ describe('「需要处理」的读口与 attention.changed', () => {
     replace();
     expect((await next(3)).map(item => item.kind)).toEqual(['approval', 'plugin']);
     expect(pushes()).toBe(4);
+  });
+});
+
+describe('配置里已有的不合法值', () => {
+  /** 选项外的 mode 回落到默认值、照常启动；apiKey 是密钥字段 */
+  const SCHEMA: ConfigSchema = {
+    mode: {
+      type: 'select',
+      label: '模式',
+      default: 'a',
+      options: [
+        { label: 'A', value: 'a' },
+        { label: 'B', value: 'b' },
+      ],
+    },
+    apiKey: { type: 'string', label: 'API Key', secret: true },
+  };
+  const lenient = definePlugin({ name: 'zz-attention-lenient', configSchema: SCHEMA, apply() {} });
+  /** 同一份 schema，配置里 ok 不为 true 就无法启动 */
+  const broken = definePlugin({
+    name: 'zz-attention-broken',
+    configSchema: { ...SCHEMA, ok: { type: 'boolean', label: 'OK' } },
+    uses: { config },
+    apply({ config: value }) {
+      if (value.use.ok !== true) throw new Error('缺少服务地址');
+    },
+  });
+  const notOption = { path: 'mode', kind: 'invalid', code: 'not-option', message: '不是可选值（"a"、"b"）之一' };
+  const lenientItem = { kind: 'plugin', instance: lenient.name, state: 'active', ...clear, invalid: [notOption] };
+
+  it('启用的插件配置里有不合法的值：照常运行也有它一项，写明路径与原因，插件列表给同一份；密钥引用不算不合法', async () => {
+    const { attention, row } = await start([lenient], {
+      plugins: { [lenient.name]: { mode: 'zzz', apiKey: { $secret: 'zz-attention.apiKey' } } },
+    });
+    expect(await attention()).toEqual([lenientItem]);
+    expect(await row(lenient.name)).toMatchObject({ state: 'active', ...clear, invalid: [notOption] });
+  });
+
+  it('停用之后这一项消失、启用回来，把值改对之后消失：每次都推 attention.changed', async () => {
+    const { app, pushes, attention } = await start([lenient], { plugins: { [lenient.name]: { mode: 'zzz' } } });
+    /** 推送数在动作之前记下：推送可能在动作返回之前就到了 */
+    const settlesTo = async (action: () => Promise<unknown>, expected: unknown[]) => {
+      const before = pushes();
+      await action();
+      await vi.waitFor(async () => expect(await attention()).toEqual(expected));
+      await vi.waitFor(() => expect(pushes()).toBeGreaterThan(before));
+    };
+    await settlesTo(() => app.plugins.disable(lenient.name), []);
+    await settlesTo(() => app.plugins.enable(lenient.name), [lenientItem]);
+    await settlesTo(() => app.bind({ hostConfig }).hostConfig.use.applyPluginConfig(lenient.name, { mode: 'b' }), []);
+  });
+
+  it('插件既失败又有不合法的值：只算一项，带失败说明与不合法的值', async () => {
+    const { attention } = await start([broken], { plugins: { [broken.name]: { mode: 'zzz' } } });
+    expect(await attention()).toEqual([
+      { kind: 'plugin', instance: broken.name, state: 'error', error: '缺少服务地址', ...clear, invalid: [notOption] },
+    ]);
+  });
+
+  it('只改了配置文档、插件没有重载（如会话设置写全局层）：按改后的文档重算，变了就推 attention.changed', async () => {
+    const { app, attention, next } = await start([lenient], { plugins: { [lenient.name]: {} } });
+    expect(await attention()).toEqual([]);
+    app.bind({ hostConfig }).hostConfig.use.setPluginConfig(lenient.name, { mode: 'zzz' });
+    expect(await next(0)).toEqual([lenientItem]);
   });
 });
 

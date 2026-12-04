@@ -8,7 +8,7 @@ import { labelOf, type PluginRow } from './list';
 
 // 插件实例的状态写成一句：插件树上只写短的一句，详情的头部与「需要处理」另写原因，依赖块逐条写缺的服务。缺的服务写链与根
 // （服务端按共享判据算好，这里照字段写），链上的显示名与根插件的待配置项从插件列表取；根失败的报错只写第一行，全文在根插件
-// 自己的那一行与它的详情里。正常运行不上色
+// 自己的那一行与它的详情里。正常运行不上色；配置里有不合法的值的标成需要处理，原因之后另写不合法的项，去它的配置区
 
 interface PluginStatus {
   state?: 'attention' | 'error' | 'running' | 'inactive';
@@ -29,7 +29,15 @@ export const pluginName = (instance: string, find: FindPlugin): string => {
   return row ? withInstance(labelOf(row), instance) : instance;
 };
 
-export function statusOf(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured'>): PluginStatus {
+/** 状态短句与标记；配置里有不合法的值时，运行中、启动中、正在关与等待启动的标成需要处理，短句照旧 */
+export function statusOf(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured' | 'invalid'>): PluginStatus {
+  const status = stateStatus(row);
+  return row.invalid.length > 0 && (status.state === undefined || status.state === 'running')
+    ? { ...status, state: 'attention' }
+    : status;
+}
+
+function stateStatus(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured'>): PluginStatus {
   switch (row.state) {
     case 'active':
       return { short: tr('running') };
@@ -52,11 +60,11 @@ export function statusOf(row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigure
   }
 }
 
-/** 列表行首的标记：失败是出错，缺服务与待配置是需要处理，其余没有 */
+/** 列表行首的标记：失败是出错，缺服务、待配置与配置里有不合法的值是需要处理，其余没有 */
 export const markerOf = ({ state }: PluginStatus) => (state === 'error' || state === 'attention' ? state : undefined);
 
-/** 「只看有问题的」留下的：有标记的，即失败、缺服务与待配置 */
-export const hasProblem = (row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured'>) =>
+/** 「只看有问题的」留下的：有标记的，即失败、缺服务、待配置与配置里有不合法的值 */
+export const hasProblem = (row: Pick<PluginRow, 'state' | 'lacking' | 'unconfigured' | 'invalid'>) =>
   markerOf(statusOf(row)) !== undefined;
 
 /**
@@ -74,7 +82,7 @@ export function byRoot(lacking: readonly UnmetService[]): UnmetService[] {
 }
 
 /** 写原因要读的 */
-type Reasoned = Pick<PluginRow, 'state' | 'waitingFor' | 'error' | 'lacking' | 'waiting' | 'unconfigured'>;
+type Reasoned = Pick<PluginRow, 'state' | 'waitingFor' | 'error' | 'lacking' | 'waiting' | 'unconfigured' | 'invalid'>;
 
 /** 状态与原因写成一句：「缺服务：…」「等待启动：…」「正在关：在等 …」「待配置：…」「失败：…」，没有原因时只写状态 */
 export function statusLine(row: Reasoned, find: FindPlugin): string {
@@ -85,9 +93,16 @@ export function statusLine(row: Reasoned, find: FindPlugin): string {
 
 /**
  * 状态短句之后的原因：缺服务按根写各条链，等待启动写在等的根插件（链的最后一个），正在关写它在等的别的插件（没在等别的
- * 插件时不写），待配置写没填的键，失败写失败说明
+ * 插件时不写），待配置写没填的键，失败写失败说明；配置里有不合法的值时，之后另写它们的位置
  */
 export function reasonOf(row: Reasoned, find: FindPlugin): string | undefined {
+  const reason = stateReason(row, find);
+  if (row.invalid.length === 0) return reason;
+  const invalid = tr('invalidValues', { paths: row.invalid.map(issue => issue.path) });
+  return reason ? text(textClauses([reason, invalid])) : invalid;
+}
+
+function stateReason(row: Reasoned, find: FindPlugin): string | undefined {
   if (row.state === 'pending') {
     if (row.lacking.length > 0) return text(textClauses(byRoot(row.lacking).map(unmet => unmetText(unmet, find))));
     const waited = new Set(row.waiting.map(({ chain }) => pluginName(chain[chain.length - 1], find)));
@@ -151,15 +166,18 @@ export function rootAction(root: UnmetRoot, find: FindPlugin): Link | undefined 
     : { to: paths.plugin(root.instance), label: tr('goResolveNamed', { name }) };
 }
 
-/** 插件未启动时去哪处理：缺服务的去第一条链的根插件；没有根插件可去时，待配置的去它的配置区，其余去它的详情 */
+/**
+ * 插件有问题时去哪处理：缺服务的去第一条链的根插件；没有根插件可去时，待配置与配置里有不合法的值的去它的配置区，其余去它的
+ * 详情
+ */
 export function fixLink(
   instance: string,
-  { lacking, unconfigured }: Pick<PluginRow, 'lacking' | 'unconfigured'>,
+  { lacking, unconfigured, invalid }: Pick<PluginRow, 'lacking' | 'unconfigured' | 'invalid'>,
   find: FindPlugin,
 ): Link {
   const root = lacking[0] && rootAction(lacking[0].root, find);
   if (root) return root;
-  return unconfigured.length > 0
+  return unconfigured.length > 0 || invalid.length > 0
     ? { to: paths.plugin(instance, 'config'), label: tr('goConfigure') }
     : { to: paths.plugin(instance), label: tr('goResolve') };
 }

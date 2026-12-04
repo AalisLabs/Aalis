@@ -4,8 +4,9 @@
 // 事件类型、管理面 REST（rest.ts）、主题的令牌表与文件格式（theme.ts），以及服务描述符。
 
 import type { UnmetService } from '@aalis/api-doctor';
-import type { LogEntry, LogLevel } from '@aalis/core';
+import type { LogEntry, LogLevel, PluginState } from '@aalis/core';
 import { defineService } from '@aalis/core';
+import type { SchemaIssue } from '@aalis/schema-config';
 import type { TextRef } from '@aalis/schema-i18n';
 import type { Notice, NoticeHandle, PageDefinition, PageHandle, PagePlacement } from './page.js';
 import { t } from './texts.js';
@@ -189,33 +190,41 @@ export const webuiServer = defineService<WebUIService, BoundWebui>('webui-server
 
 // ----- 需要处理 -----
 
+/** 配置里的一处问题：path、kind、code 同 schema-config 的 SchemaIssue，message 是这一处的说明 */
+export type ConfigIssueView = Pick<SchemaIssue, 'path' | 'kind' | 'code'> & { message: string | TextRef };
+
 /**
- * 插件实例未启动的原因，插件列表与「需要处理」共用这一份，由服务端算好，界面照字段画：
+ * 插件实例未启动的原因与配置里的问题，插件列表与「需要处理」共用这一份，由服务端算好，界面照字段画：
  * - `lacking`：pending 时缺的 required 服务。每条从直接提供者沿依赖链追到根（api-doctor 的共享判据）：根失败（带它的
  *   失败说明）、停用、在运行却没在提供、没有已装的插件提供、互相等待成环。一个服务有几个已装的提供者、没有一个只是在等时，
  *   各提供者追到的根都列出来；
  * - `waiting`：pending 时在等的服务，根插件在启动，它发布了就有。只在等的插件不算故障；
  * - `unconfigured`：error 时必填却没填的配置项路径（schema-config 的 validateConfig 报的 missing：`''` 算没填，
- *   密钥引用 `{ $secret }` 算填了）。
+ *   密钥引用 `{ $secret }` 算填了）；
+ * - `invalid`：没停用时配置里不合法的值（validateConfig 报的 invalid，密钥引用算合法）。判的是配置文档里这个实例的那一段，
+ *   宿主不提供配置文档时是运行态配置。
  *
- * 不是这两种状态时三项都为空。链的根插件待配置与否，看它自己那一行的 `unconfigured`。
+ * `lacking`、`waiting` 只在 pending 时有，`unconfigured` 只在 error 时有，`invalid` 停用时为空。链的根插件待配置与否，看它
+ * 自己那一行的 `unconfigured`。
  */
 export interface PluginBlockers {
   lacking: UnmetService[];
   waiting: UnmetService[];
   unconfigured: string[];
+  invalid: ConfigIssueView[];
 }
 
 /**
  * 「需要处理」的一项，每项计 1：
  * - `approval`：推给了审批面、还没结算的审批（同一会话同一时刻最多一张）；`session` 是会话的标题，会话管理不在时没有；
- * - `plugin`：插件实例的故障：失败（`error`，带原因，即 api-doctor 的 failureText），或缺服务（`pending` 且 `lacking` 不空）。
- *   只在等别的插件启动的不在这里；
+ * - `plugin`：插件实例的故障：失败（`error`，带原因，即 api-doctor 的 failureText），缺服务（`pending` 且 `lacking` 不空），
+ *   或配置里有不合法的值（`invalid` 不空，插件可以照常在运行）。一个插件只算一项，几样都有时都写在这一项里。只在等别的插件
+ *   启动的不在这里；
  * - `notice`：插件的提示，`instance` 是发出它的插件实例。
  */
 export type AttentionItem =
   | { kind: 'approval'; id: string; sessionId: string; session?: string | TextRef; tool: string }
-  | ({ kind: 'plugin'; instance: string; state: 'error' | 'pending'; error?: string | TextRef } & PluginBlockers)
+  | ({ kind: 'plugin'; instance: string; state: PluginState; error?: string | TextRef } & PluginBlockers)
   | ({ kind: 'notice'; instance: string } & Notice);
 
 // ----- 管理面推送 -----

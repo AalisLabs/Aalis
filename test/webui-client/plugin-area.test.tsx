@@ -172,6 +172,18 @@ describe('实例树', () => {
     ).toEqual(['市场', '需要处理对话代理缺服务', '模型服务已停用', '出错backup失败']);
   });
 
+  it('配置里有不合法的值的：运行中写「运行中」、带需要处理的标记，「只看有问题的」留着它', async () => {
+    const lenient = plugin('zz-lenient', {
+      displayName: '宽松',
+      subsystem: 'agent',
+      invalid: [{ path: 'mode', kind: 'invalid', code: 'not-option', message: '不是可选的值' }],
+    });
+    app = await renderApp('/plugins', {}, pluginRest([...PLUGINS, lenient]));
+    expect((await tree().findByRole('link', { name: /宽松/ })).textContent).toBe('需要处理宽松运行中');
+    fireEvent.click(tree().getByRole('switch', { name: '只看有问题的' }));
+    expect(tree().getByRole('link', { name: /宽松/ })).toBeTruthy();
+  });
+
   it('只在等别的插件启动的：写「等待启动」，不带标记；「只看有问题的」不留它', async () => {
     const patient = plugin('zz-patient', {
       displayName: '耐心',

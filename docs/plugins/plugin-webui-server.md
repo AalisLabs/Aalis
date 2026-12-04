@@ -178,7 +178,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | 端点 | 方法 | 说明 |
 |---|---|---|
 | `/api/auth/login` · `/api/auth/logout` · `/api/auth/status` · `/api/auth/login.js` | POST · POST · GET · GET | 登录换 cookie / 登出 / 登录状态 / 登录页的脚本 |
-| `/api/plugins` | GET | 插件列表（含状态、配置、Schema、错误信息）。每项另给插件声明的 `subsystem`（没声明的不给，分组与组名由界面按 api-webui 的 `DEFAULT_SUBSYSTEM_METADATA` 定）、已装的包的 `version`（本地查不到的不给）、包清单声明要提供的服务 `declaredProvides`（读不到包清单时不给：宿主没有插件来源，或它不是经插件来源加载的）与此刻在提供的服务 `providing`（服务名 → 它在服务登记里的条数；只数在运行、在激活的实例，与判缺同一条，被拿下之后、条目撤回之前为空）、未启动的原因 `lacking`、`waiting`、`unconfigured`（见下文「需要处理」），正在关的（`deactivating`）另给它在等的别的插件的实例 id `waitingFor`（core 插件状态的同名字段，不在等别的插件时为空数组），提供这个界面的实例（本插件）带 `self: true`；配置取配置文档里的形态：宿主提供密钥存储时，`secret` 字段上是引用 `{ $secret: '<键>' }`，不回原值；没有密钥存储的自组装宿主，文档里本就是明文，接口原样返回（表单只遮蔽显示）。顶层另给 `secretRefCounts`（键 → 配置文档里引用它的处数），表单据此提示替换会影响几处。宿主不提供 `host-config` 时给运行态配置并去掉 `secret` 字段 |
+| `/api/plugins` | GET | 插件列表（含状态、配置、Schema、错误信息）。每项另给插件声明的 `subsystem`（没声明的不给，分组与组名由界面按 api-webui 的 `DEFAULT_SUBSYSTEM_METADATA` 定）、已装的包的 `version`（本地查不到的不给）、包清单声明要提供的服务 `declaredProvides`（读不到包清单时不给：宿主没有插件来源，或它不是经插件来源加载的）与此刻在提供的服务 `providing`（服务名 → 它在服务登记里的条数；只数在运行、在激活的实例，与判缺同一条，被拿下之后、条目撤回之前为空）、未启动的原因 `lacking`、`waiting`、`unconfigured` 与配置里不合法的值 `invalid`（见下文「需要处理」），正在关的（`deactivating`）另给它在等的别的插件的实例 id `waitingFor`（core 插件状态的同名字段，不在等别的插件时为空数组），提供这个界面的实例（本插件）带 `self: true`；配置取配置文档里的形态：宿主提供密钥存储时，`secret` 字段上是引用 `{ $secret: '<键>' }`，不回原值；没有密钥存储的自组装宿主，文档里本就是明文，接口原样返回（表单只遮蔽显示）。顶层另给 `secretRefCounts`（键 → 配置文档里引用它的处数），表单据此提示替换会影响几处。宿主不提供 `host-config` 时给运行态配置并去掉 `secret` 字段 |
 | `/api/plugins/:name/config` | PUT | 改单个插件的配置（要读配置，取 `GET /api/plugins` 里那一项的 `config`）。体为 `{ config }`，经 `host-config` 的 `applyPluginConfig` 热重载该插件、写回配置文档并落盘。`secret` 字段上原样回传引用表示保持原值，写新值表示替换：新值存进宿主的密钥存储（Node 宿主是 `secrets.yaml`），配置文档里只留引用（写入规则见 [api-host-config](../api/api-host-config.md#改插件配置)）。提交里新引入的悬空引用（键不在密钥存储里、也不是这次写入的）返回 400，运行态与文档都不动。PUT 是部分更新：提交的顶层键整键替换原值（分组、数组整块替换），没提交的保持原值，值为 `null` 的顶层键视为删除；之后按 schema 默认值深合并补齐缺的键，删除的键有默认值时回到默认值（`secret` 字段的默认值不写进文档，删除后由插件解析时补上），必填的 `string`、`textarea` 是密钥或没有默认值时回到空串占位。插件有 `configSchema`、且宿主按裁剪政策运行（`host-config` 的 `trimUnknownFields`，Node 宿主缺省开启，`startAalis({ configSync: { trimUnknownFields: false } })` 关闭）时裁掉未声明的字段；宿主保留未知字段时这里同样保留，不附下述点名：本次提交里的在响应 `ignored` 里点名；配置文档里原有、本次没有提交的随写回从配置文件删除，在响应 `removed` 里点名；两者都附在 `message` 末尾。插件运行中、且解析出的配置与运行态相同时，不重载插件，仍把配置文档写回文件（此前保存写文件失败时，原样重试即可补写）；配置文档也没有变化时回复「配置无改动，已写回配置文件」。按新配置重新激活失败、插件转为 `error` 态时，配置照样写回，仍返回 200 与 `{ ok: true }`，`message` 说明激活失败及原因：这个接口回 2xx 即表示配置已写进配置文件，WebUI 据此收起表单、刷新状态，非 2xx 时表单留着供改正。插件处于禁用态时照样换上新配置并写回，插件保持禁用，启用时按新配置激活，回执说明这一点。插件不存在时返回 404（没登记的实例不在这里新建，新建走 `POST /api/plugins/:name/instances`）；插件还在但停机中或正在卸载、拒绝了这次更新时返回 409，配置文件不变 |
 | `/api/plugins/:name/enable` · `/api/plugins/:name/disable` | POST | 热启用 / 热禁用，写回 `disabledPlugins`。本插件拒绝停用自己，返回 409，见下文「界面自我保护」。启用后激活失败、转为 `error` 态时，照样写回启用，仍返回 200 与 `{ ok: true }`，`message` 说明激活失败及原因。插件不存在时返回 404；停机中或插件正在卸载时拒绝，返回 409，配置文件不变 |
 | `/api/plugins/:name/reload` | POST | 重载：关掉当前激活、关完按原配置重新激活（core 的 `reload`），不写配置文件；失败的插件重载即重试。`reload` 返回时这一次激活的结局已定，按实例状态写回执：重新激活失败、转为 `error` 态时仍返回 200，`message` 说明原因。已停用的插件返回 409（启用后才能重载）；插件不存在返回 404；停机中或正在卸载返回 409 |
@@ -189,7 +189,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/pages/:instance/:pageKey/data/:componentId` · `/api/pages/:instance/:pageKey/actions/:action` | GET · POST | 页面组件或插件前端数据源的数据 / 页面动作，经服务端闸门调用，见下文「声明式页面」「插件前端」 |
 | `/api/page-file` | GET | 页面单元格里的文件按句柄下载（`?handle=<文件单元格的 handle>`），句柄由本插件签发；下发方式与错误同 `/api/session-file` |
 | `/api/layout` | GET · POST | owner 的布局记录（图标栏上固定的页面、会话面板的标签）/ 按一个操作改它，见下文「布局记录」 |
-| `/api/attention` | GET | 「需要处理」：`{ items: AttentionItem[] }`，推出未结的审批在前（审批服务不在时没有这一类），其后是插件故障（失败与缺服务的实例，只在等别的插件启动的不算）与插件的提示，每项计 1。见下文「需要处理」 |
+| `/api/attention` | GET | 「需要处理」：`{ items: AttentionItem[] }`，推出未结的审批在前（审批服务不在时没有这一类），其后是插件故障（失败、缺服务与配置里有不合法的值的实例，只在等别的插件启动的不算）与插件的提示，每项计 1。见下文「需要处理」 |
 | `/api/config` | GET / PUT | 宿主配置：GET 回 `{ config, schema, restartKeys, dataDir? }`：`config` 是配置文档里写了的核心键（`CORE_CONFIG_SCHEMA` 的键，不带插件配置等其余部分），`schema` 是 `CORE_CONFIG_SCHEMA`，`restartKeys` 是要重启才生效的键（取自 `@aalis/schema-config` 的 `CORE_RESTART_KEYS`，现在是 `logLevel`），`dataDir` 是宿主路径的数据目录（宿主不提供路径时没有）。PUT 只收核心键，请求体里有别的顶层键（插件配置、禁用名单等各有自己的路由）时回 400 并点名，什么都不写；文档里没写的核心键按 schema 默认值比较（回传的默认值不算改动、不写进文件）；提交 `null` 回到默认值并从文档删掉这个键。PUT 只保存、不重启，回执 `restartNeeded` 写明改了的键里有没有要重启的（界面据此出「重启以生效」）；落盘被拒回 409、写入失败回 500，两种都撤回文档里的改动 |
 | `/api/restart` | POST | 重启应用（经 `host-restart` 服务）：发起之后回复，停机是异步的；宿主不提供重启或应用已开始停机时回 500，写明改动在下次启动时生效，并记一条错误日志 |
 | `/api/services` · `/api/services/:name/prefer` | GET · POST / DELETE | 服务列表 / 设置或清除全局偏好的提供者（持久化到 `servicePreferences`） |
@@ -272,7 +272,7 @@ socket.onmessage = event => {
 | `plugins.changed` | 插件状态可能变了时（`plugins.watch`）；页面登记表的每次登记与撤回 | 全部 `/admin` 连接 |
 | `page.invalidate` | 插件调页面的 `invalidate`，以及页面登记时（插件重载后打开着的页面换成新一次激活的数据）；按实例、页面、组件与会话合并：同一组第一次立即推，一秒内再来的并成窗口结束时的一次 | 全部 `/admin` 连接 |
 | `layout.changed` | `POST /api/layout` 改动了记录（没有变化的操作不推） | 全部 `/admin` 连接 |
-| `attention.changed` | 审批推出或结算（`approval:created`、`approval:settled`）；提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |
+| `attention.changed` | 审批推出或结算（`approval:created`、`approval:settled`）；提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`）与配置文档改了时（`host-config:changed`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |
 | `server.closing` | 本插件关闭时、关掉连接之前（应用停机、重启，或本插件单独停用、重启） | 全部 `/admin` 连接 |
 | `client.reload` | 改或清除 `webui-client` 的服务偏好之后；装卸包后重新发现前端、摘掉了已不在的前端包之后；主动提供前端的插件上线或下线、活跃前端换了目录之后 | 全部 `/admin` 连接 |
 
@@ -318,10 +318,10 @@ socket.onmessage = event => {
 `GET /api/attention` 把三样汇总成一个列表，每项计 1，界面的首页摘要、插件详情、运行状况与标签页标题都读它（`src/attention.ts`）：
 
 - **审批**：审批服务（`approvals`，本插件可选使用）的 `list()`，即推给了审批面、还没结算的审批；带会话管理给出的会话标题（会话管理不在或不认识这个会话时没有）。审批服务不在时没有这一类。
-- **插件故障**：状态为失败（`error`，带原因与必填却没填的配置项 `unconfigured`）或缺服务（`pending` 且 `lacking` 不空）的插件实例，每个实例计 1。缺与在等按 api-doctor 的共享判据 `unmetDependencies` 算（与 runtime 的启动告警、plugin-doctor 同一份，见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)）。只在等的插件不进这个列表、不计数，插件列表里照样带着 `waiting`。`unconfigured` 是 `validateConfig` 对配置文档（宿主不提供时对运行态配置）报的 `missing` 路径，只对失败的插件算。插件列表与这里共用同一份计算（`blockedStatus`）。
+- **插件故障**：状态为失败（`error`，带原因与必填却没填的配置项 `unconfigured`）、缺服务（`pending` 且 `lacking` 不空）或配置里有不合法的值（`invalid` 不空，插件可以照常在运行）的插件实例，每个实例计 1，几样都有时写在同一项里。缺与在等按 api-doctor 的共享判据 `unmetDependencies` 算（与 runtime 的启动告警、plugin-doctor 同一份，见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)）。只在等的插件不进这个列表、不计数，插件列表里照样带着 `waiting`。没停用的插件按 `validateConfig` 校验配置文档（宿主不提供时校验运行态配置）：`unconfigured` 是报的 `missing` 路径，只对失败的插件算；`invalid` 是报的 `invalid`（路径、种类、代码与说明，同保存被拒时的 `issues`），密钥引用算合法。插件列表与这里共用同一份计算（`blockedStatus`）。
 - **提示**：登记着的提示，带发出它的插件实例。
 
-变了就经 `/admin` 推 `attention.changed`，前端重取；`plugins.watch` 每次通知时比一次故障，连同链与根比较（链上的提供者换了状态、被卸掉都算变化）；推送的来源见上文 `/admin` 一节。
+变了就经 `/admin` 推 `attention.changed`，前端重取；`plugins.watch` 每次通知时、配置文档改了（`host-config:changed`）时各比一次故障，连同链与根比较（链上的提供者换了状态、被卸掉都算变化）；只改配置文档、插件没有重载时（如会话设置写全局层），不合法的值也跟着重算。推送的来源见上文 `/admin` 一节。
 
 ## WebUI 会话的收件箱
 

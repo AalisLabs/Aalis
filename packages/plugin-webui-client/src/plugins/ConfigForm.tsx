@@ -144,6 +144,8 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [issues, setIssues] = useState<readonly Issue[]>([]);
+  /** 一项的问题：保存被拒时服务端报的在前；配置里已有的不合法值只写在没改过的项上，改过的值由保存时的校验另报 */
+  const issuesFor = (changed: boolean): readonly Issue[] => (changed ? issues : [...issues, ...row.invalid]);
   /** 别处改了这个实例的配置，而草稿有改动 */
   const [conflict, setConflict] = useState(false);
   /** 上一次看到的配置：只在这个实例的配置变了时处理，别的插件的状态变化推来的同一份不算 */
@@ -224,14 +226,15 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
       </div>
       {Object.entries(schema).map(([key, entry]) => {
         if (isArrayEntry(entry)) {
+          const changed = !sameValue(draft[key], base[key]);
           return (
             <ArrayBlock
               key={keyOf(key)}
               name={key}
               entry={entry}
               items={draft[key] as unknown[]}
-              changed={!sameValue(draft[key], base[key])}
-              issues={issues}
+              changed={changed}
+              issues={issuesFor(changed)}
               onChange={items => setDraft(current => ({ ...current, [key]: items }))}
               onRevert={() => revert(key, current => ({ ...current, [key]: base[key] }))}
             />
@@ -244,14 +247,15 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
             <Section key={key} title={entry.label ?? key} description={entry.description}>
               {Object.entries(entry.fields).map(([name, field]) => {
                 const path = `${key}.${name}`;
+                const changed = !sameValue(group[name], saved[name]);
                 return (
                   <ConfigRow
                     key={keyOf(path)}
                     name={name}
                     field={field}
-                    problem={problemAt(issues, path)}
+                    problem={problemAt(issuesFor(changed), path)}
                     value={group[name]}
-                    changed={!sameValue(group[name], saved[name])}
+                    changed={changed}
                     refCount={secretCount(secretRefCounts, group[name], saved[name])}
                     onChange={value => setDraft(current => ({ ...current, [key]: { ...group, [name]: value } }))}
                     onRevert={() =>
@@ -274,14 +278,15 @@ export function ConfigForm({ row, schema, places, onSaved, result }: ConfigFormP
         }
         // 全局层由服务偏好承担的项不在表里，在服务偏好块里改
         if (entry.session?.preference !== undefined) return null;
+        const changed = !sameValue(draft[key], base[key]);
         return (
           <ConfigRow
             key={keyOf(key)}
             name={key}
             field={entry}
-            problem={problemAt(issues, key)}
+            problem={problemAt(issuesFor(changed), key)}
             value={draft[key]}
-            changed={!sameValue(draft[key], base[key])}
+            changed={changed}
             refCount={secretCount(secretRefCounts, draft[key], base[key])}
             dependency={dependencyOf(entry)}
             places={places}

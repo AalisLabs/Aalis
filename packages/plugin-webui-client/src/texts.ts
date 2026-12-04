@@ -565,6 +565,7 @@ const SOURCE = {
   stateDisposed: '已卸载',
   statusReason: '{status}：{reason}',
   reasonInLogs: '原因见日志',
+  invalidValues: '{paths, list} 的值不合法',
   rootUnconfigured: '待配置：{keys, list}',
   rootFailed: '失败：{error}',
   rootStarting: '等待 {name} 启动',

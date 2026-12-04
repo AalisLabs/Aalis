@@ -460,29 +460,34 @@ interface Notice {
 
 ## 需要处理
 
-「需要处理」是宿主汇总的一个列表，每项计 1：推给了审批面、还没结算的审批，插件故障（失败与缺服务的实例），插件的提示。经 `GET /api/attention`（要登录）给出，变了经 `/admin` 推 `attention.changed`，前端重取；首页摘要、插件详情、运行状况与标签页标题都读这一个列表，数目一致。
+「需要处理」是宿主汇总的一个列表，每项计 1：推给了审批面、还没结算的审批，插件故障（失败、缺服务与配置里有不合法的值的实例），插件的提示。经 `GET /api/attention`（要登录）给出，变了经 `/admin` 推 `attention.changed`，前端重取；首页摘要、插件详情、运行状况与标签页标题都读这一个列表，数目一致。
 
 ```ts
 type AttentionItem =
   | { kind: 'approval'; id: string; sessionId: string; session?: string | TextRef; tool: string } // session 是会话的标题
-  | ({ kind: 'plugin'; instance: string; state: 'error' | 'pending'; error?: string | TextRef } & PluginBlockers)
+  | ({ kind: 'plugin'; instance: string; state: PluginState; error?: string | TextRef } & PluginBlockers)
   | ({ kind: 'notice'; instance: string } & Notice);
 interface AttentionResponse { items: AttentionItem[] }
 
-/** 插件未启动的原因：插件列表（PluginListItem）与这里共用一份，由服务端算好 */
+/** 插件未启动的原因与配置里的问题：插件列表（PluginListItem）与这里共用一份，由服务端算好 */
 interface PluginBlockers {
   lacking: UnmetService[]; // pending 时缺的 required 服务，每条从直接提供者沿依赖链追到根
   waiting: UnmetService[]; // pending 时在等的服务：根插件在启动，它发布了就有
   unconfigured: string[]; // error 时必填却没填的配置项路径
+  invalid: ConfigIssueView[]; // 没停用时配置里不合法的值
 }
+
+/** 配置里的一处问题，与 ErrorResponse 的 issues 同形 */
+type ConfigIssueView = Pick<SchemaIssue, 'path' | 'kind' | 'code'> & { message: string | TextRef };
 ```
 
 - 顺序：审批在前，其后是插件故障与提示，各按先后。审批服务不在时没有审批这一类；会话管理不在或不认识这个会话时审批没有 `session`。
-- 插件故障：`error` 是失败（带原因 `error`），`pending` 是缺服务（`lacking` 不空）。只在等别的插件启动的（`lacking` 空、`waiting` 不空）不是故障，不在列表里、不计数；它们仍在插件列表里，带着 `waiting`。
+- 插件故障：`error` 是失败（带原因 `error`），`pending` 是缺服务（`lacking` 不空），`invalid` 不空是配置里有不合法的值，插件可以照常在运行（`state` 是它此刻的状态）。几样都有时只算一项，都写在这一项里。只在等别的插件启动的（`lacking` 空、`waiting` 不空、`invalid` 空）不是故障，不在列表里、不计数；它们仍在插件列表里，带着 `waiting`。
 - `UnmetService` 与它的根 `UnmetRoot` 来自 api-doctor，形状与判据见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)；根插件待配置与否，看它自己那一项的 `unconfigured`。
-- `unconfigured` 是 schema-config 的 `validateConfig` 对这个实例的配置文档报的 `missing`（`''` 算没填，密钥引用 `{ $secret }` 算填了），只对失败的插件算；不合法的值不在这里。
-- `attention.changed` 在故障连同链与根变了时推：链上的提供者换了状态、被卸掉，依赖它的插件那一项也跟着变。
-- 跳转由前端按项推出：审批进它的会话；插件故障去根插件（根待配置时去它的配置区），没有根插件可去（没有提供者、成环）时进这个插件的详情，自己待配置的去它的配置区；提示按 `open` 去配置或打开那个页面（按 `instance` 与页面 key 在 `GET /api/pages` 里找标题与位置），没有 `open` 的没有跳转。
+- `unconfigured` 是 schema-config 的 `validateConfig` 对这个实例的配置文档报的 `missing`（`''` 算没填，密钥引用 `{ $secret }` 算填了），只对失败的插件算。
+- `invalid` 是同一次校验报的 `invalid`（密钥引用算合法），对没停用的插件都算；宿主不提供配置文档时校验运行态配置。
+- `attention.changed` 在故障连同链与根变了时推：链上的提供者换了状态、被卸掉，依赖它的插件那一项也跟着变；配置文档改了（`host-config:changed`）也重算一次，只改文档、插件没有重载时，不合法的值同样跟着变。
+- 跳转由前端按项推出：审批进它的会话；插件故障去根插件（根待配置时去它的配置区），没有根插件可去（没有提供者、成环）时进这个插件的详情，自己待配置或配置里有不合法的值的去它的配置区；提示按 `open` 去配置或打开那个页面（按 `instance` 与页面 key 在 `GET /api/pages` 里找标题与位置），没有 `open` 的没有跳转。
 
 ## 页面的调用与布局
 
@@ -606,7 +611,7 @@ webui-server 的全部 HTTP 路由，第三方前端照它实现；路由表与�
 ```ts
 interface ErrorResponse {
   error: string;
-  issues?: SchemaIssue[]; // 输入没过校验时逐项列出
+  issues?: ConfigIssueView[]; // 输入没过校验时逐项列出，形状见上文「需要处理」
   applied?: true; // 改动已在运行态生效，只是没写进配置文件
 }
 interface OkResponse { ok: true }
@@ -661,9 +666,10 @@ interface PluginListItem {
   optionalServices: string[];
   servicePreferences: Record<string, string>; // 本插件偏好：它声明的服务里设了的，服务名 → 偏好的提供者
   serviceSelections: Record<string, { contextId: string; basis?: SelectionBasis }>; // 它声明的服务此刻各落到哪一家、依据是什么，只列选得到的
-  lacking: UnmetService[]; // 缺与在等、待配置三项见上文「需要处理」的 PluginBlockers
+  lacking: UnmetService[]; // 缺与在等、待配置与不合法的值四项见上文「需要处理」的 PluginBlockers
   waiting: UnmetService[];
   unconfigured: string[];
+  invalid: ConfigIssueView[];
   tools: string[];
   commands: string[];
   reusable: boolean;

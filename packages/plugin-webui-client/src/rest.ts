@@ -23,6 +23,15 @@ export class RestError extends Error {
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** 逐项的问题（校验没过的、配置里已有的不合法值）：不是数组时没有，缺路径或说明的项丢掉 */
+export const issuesOf = (value: unknown): Issue[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (issue): issue is Issue =>
+          isRecord(issue) && typeof issue.path === 'string' && typeof issue.message === 'string',
+      )
+    : [];
+
 async function request(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, headers: { Accept: 'application/json', ...init.headers } });
   const text = await response.text().catch(() => '');
@@ -34,18 +43,12 @@ async function request(path: string, init: RequestInit): Promise<unknown> {
   }
   if (!response.ok) {
     const error = isRecord(body) ? body : {};
-    const issues = Array.isArray(error.issues)
-      ? error.issues.filter(
-          (issue): issue is Issue =>
-            isRecord(issue) && typeof issue.path === 'string' && typeof issue.message === 'string',
-        )
-      : [];
     // 不是 JSON 的正文（如整页的错误页）只取前 200 个字符
     const plain = body === undefined ? text.trim().slice(0, 200) : '';
     throw new RestError(
       typeof error.error === 'string' ? error.error : plain || tr('restStatus', { path, status: response.status }),
       response.status,
-      issues,
+      issuesOf(error.issues),
     );
   }
   return body;

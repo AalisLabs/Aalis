@@ -17,8 +17,8 @@ import { choose, type Harness, installDialog, renderApp } from './harness.js';
 // 插件详情的配置：按 schema 画的整张表，接到真实的插件路由与宿主（host-config 加密钥存储）上，列表、草稿、保存、拆出密钥、
 // 解析整条走一遍。secret: true 的字段在配置文档里是引用 { $secret: 键 }：表单只写「已设置」与键名，「更换」后输入的新值替换
 // （顶层与分组写进原来的键，数组元素里另建新键），留空保持，「清除」送空值；只送改了的顶层键，清空的顶层键送 null。
-// 插件失败时也能改配置，保存即重载；服务端逐项的问题写在对应的行下。表单自己取动态可选项，来源另给的不属于任何可选项的成员
-// 在多选末尾一行列出
+// 插件失败时也能改配置，保存即重载；服务端逐项的问题写在对应的行下，配置里已有的不合法值打开时就写出。表单自己取动态
+// 可选项，来源另给的不属于任何可选项的成员在多选末尾一行列出
 // ════════════════════════════════════════════════════════════
 
 let ui: Harness | undefined;
@@ -491,6 +491,30 @@ describe('清空与校验', () => {
     expect(control('端口').getAttribute('aria-invalid')).toBe('true');
     expect(control('端口').value).toBe('0');
     expect(bar()?.textContent).toContain('配置校验未通过');
+  });
+});
+
+describe('配置里已有的不合法值', () => {
+  const SCHEMA = {
+    port: { type: 'number', label: '端口', min: 1, default: 8080 },
+    retry: { label: '重试', fields: { maxTries: { type: 'number', label: '次数', integer: true } } },
+  } satisfies ConfigSchema;
+
+  it('打开时原因写在对应的行下，头部写运行中与不合法的项；改了这一项就不再写旧的原因，撤销后又写', async () => {
+    await boot('legacy', SCHEMA, { port: 0, retry: { maxTries: 1.5 } });
+    const summary = within(document.querySelector('.plugin-summary') as HTMLElement);
+    expect(summary.getByText('运行中')).toBeTruthy();
+    expect(summary.getByText('port、retry.maxTries 的值不合法')).toBeTruthy();
+    expect(rowOf('端口').textContent).toContain('小于下限 1');
+    expect(control('端口').getAttribute('aria-invalid')).toBe('true');
+    expect(rowOf('次数').textContent).toContain('期望整数');
+
+    fireEvent.change(control('端口'), { target: { value: '9090' } });
+    expect(rowOf('端口').textContent).not.toContain('小于下限 1');
+    expect(control('端口').getAttribute('aria-invalid')).not.toBe('true');
+    expect(rowOf('次数').textContent).toContain('期望整数');
+    fireEvent.click(within(rowOf('端口')).getByRole('button', { name: '撤销端口' }));
+    expect(rowOf('端口').textContent).toContain('小于下限 1');
   });
 });
 

@@ -49,8 +49,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** 未启动的原因都为空 */
-const clear = { lacking: [], waiting: [], unconfigured: [] };
+/** 未启动的原因与不合法的值都为空 */
+const clear = { lacking: [], waiting: [], unconfigured: [], invalid: [] };
 const MODEL_FAILED = {
   service: 'zz-model',
   chain: ['zz-model'],
@@ -272,6 +272,13 @@ describe('插件故障的写法', () => {
   ];
   const pending = (instance: string, lacking: unknown[]): AttentionItem =>
     ({ kind: 'plugin', instance, state: 'pending', ...clear, lacking }) as AttentionItem;
+  /** 配置里一处不合法的值 */
+  const NOT_OPTION = {
+    path: 'mode',
+    kind: 'invalid',
+    code: 'not-option',
+    message: '不是可选值（"a"、"b"）之一',
+  } as const;
 
   it.each([
     {
@@ -374,6 +381,37 @@ describe('插件故障的写法', () => {
       } as AttentionItem,
       row: { text: 'OpenAI Embedding待配置：apiKey', tone: '需要处理', action: ['去配置', '/plugins/zz-embed#config'] },
     },
+    {
+      name: '照常运行、配置里有不合法的值：提醒色，状态之后写不合法的项，按钮去配置区',
+      item: {
+        kind: 'plugin',
+        instance: 'zz-ollama',
+        state: 'active',
+        ...clear,
+        invalid: [NOT_OPTION],
+      } as AttentionItem,
+      row: {
+        text: 'Ollama 对话运行中：mode 的值不合法',
+        tone: '需要处理',
+        action: ['去配置', '/plugins/zz-ollama#config'],
+      },
+    },
+    {
+      name: '失败又有不合法的值：一项，失败说明之后写不合法的项，按钮去配置区',
+      item: {
+        kind: 'plugin',
+        instance: 'zz-sqlite',
+        state: 'error',
+        error: '打不开数据库',
+        ...clear,
+        invalid: [NOT_OPTION],
+      } as AttentionItem,
+      row: {
+        text: 'SQLite 记忆失败：打不开数据库；mode 的值不合法',
+        tone: '出错',
+        action: ['去配置', '/plugins/zz-sqlite#config'],
+      },
+    },
   ])('$name', async ({ item, row }) => {
     app = await renderApp('/health', noSessions, {
       '/api/plugins': { plugins: CHAIN_PLUGINS, secretRefCounts: {} },
@@ -393,6 +431,7 @@ describe('插件故障的写法', () => {
             { service: 'zz-sb', chain: ['zz-b'], root: { kind: 'cycle', instances: ['zz-a', 'zz-b'] } },
           ]),
           { kind: 'plugin', instance: 'zz-embed', state: 'error', ...clear, unconfigured: ['apiKey', 'baseUrl'] },
+          { kind: 'plugin', instance: 'zz-ollama', state: 'active', ...clear, invalid: [NOT_OPTION] },
         ],
       },
     });
@@ -401,6 +440,7 @@ describe('插件故障的写法', () => {
       expect(rows(region).map(row => [row.text, row.action?.[0]])).toEqual([
         ['甲Missing services: 乙 (Waiting on each other in a cycle: 甲, 乙)', 'Resolve'],
         ['OpenAI EmbeddingNeeds configuration: apiKey, baseUrl', 'Configure'],
+        ['Ollama 对话Running: Invalid value for mode', 'Configure'],
       ]),
     );
   });

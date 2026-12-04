@@ -925,8 +925,12 @@ async function startWebuiServer(caps: Caps): Promise<void> {
       if (dir && dir !== clientDist) remountActiveClient();
     }),
   );
-  // 宿主配置文档变了（插件详情保存、手改配置文件、会话设置写全局层与偏好）：插件详情与界面语言据它重取
-  events.use.on('host-config:changed', () => admin.send({ type: 'plugins.changed' }));
+  // 宿主配置文档变了（插件详情保存、手改配置文件、会话设置写全局层与偏好）：插件详情与界面语言据它重取；配置里不合法的值按
+  // 文档算，只改文档、插件不重载时也要重算「需要处理」
+  events.use.on('host-config:changed', () => {
+    admin.send({ type: 'plugins.changed' });
+    attention.pluginsChanged();
+  });
   events.use.on('approval:created', () => attention.changed());
   events.use.on('approval:settled', () => attention.changed());
 
