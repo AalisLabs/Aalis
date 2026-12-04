@@ -261,3 +261,60 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     for (const [name, policy] of rest) expect(policy, name).toEqual({ level: 0, confirm: false });
   });
 });
+
+describe('声明了 scoped 的工具', () => {
+  it('交判定的插件里声明了 scoped 的正好是交判定的工具，门槛都写明', async () => {
+    /** 这个插件声明了 scoped 的工具名；它们都写了门槛 */
+    const scopedOf = async (
+      definition: PluginDefinition,
+      config: Record<string, unknown> = {},
+      around: Around = {},
+    ) => {
+      const { registered } = await plugins.boot(definition, config, around);
+      const scoped = registered.filter(tool => tool.scoped);
+      for (const tool of scoped) expect(tool.policy, tool.definition.function.name).toBeDefined();
+      return scoped.map(tool => tool.definition.function.name).sort();
+    };
+    expect({
+      system: await scopedOf(toolSystem),
+      office: await scopedOf(office),
+      imageSender: await scopedOf(imageSender),
+      media: await scopedOf(media),
+      skills: await scopedOf(skills),
+      workflow: await scopedOf(workflow),
+      mcpClient: await scopedOf(mcpClient, MCP_CONFIG),
+      sessionTools: await scopedOf(sessionTools),
+      toolOnebot: await scopedOf(toolOnebot, {}, onebotOnline),
+      memoryHistory: await scopedOf(memoryHistory, {}, memoryAndModel),
+      memoryVector: await scopedOf(memoryVector, {}, vectorBackends),
+    }).toEqual({
+      system: [
+        'cd',
+        'env_get',
+        'file_append',
+        'file_delete',
+        'file_edit',
+        'file_info',
+        'file_list',
+        'file_mkdir',
+        'file_move',
+        'file_read',
+        'file_search',
+        'file_take',
+        'file_tree',
+        'file_write',
+        'http_download',
+      ],
+      office: ['doc_add_image', 'doc_save', 'excel_save', 'pdf_convert', 'pdf_save', 'ppt_add_image', 'ppt_save'],
+      imageSender: ['send_attachment'],
+      media: ['analyze_image'],
+      skills: ['skill_add_file', 'skill_create', 'skill_delete', 'skill_remove_file', 'skill_update'],
+      workflow: ['workflow_define', 'workflow_remove'],
+      mcpClient: ['mcp_set_server_enabled'],
+      sessionTools: ['session_get_history'],
+      toolOnebot: ['onebot_get_forward_msg', 'onebot_get_msg', 'onebot_get_session_history', 'onebot_recall_self'],
+      memoryHistory: ['recent_messages'],
+      memoryVector: ['memory_recall'],
+    });
+  });
+});

@@ -1,0 +1,183 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+// ════════════════════════════════════════════════════════════
+// 碰本机的第一方工具都经触及的判定。扫定义了工具的第一方插件（packages/plugin-*/src 里出现 `type: 'function'` 的，执行器
+// plugin-tools 除外）的源码，认四类写法：经触及签发凭据或交判定（reach）、按本机路径读写文件（fs）、起进程（process）、
+// 改插件配置（config）。命中的文件逐个登记理由，多了少了都红：新加的碰本机的写法要先写明它经不经判定、为什么。
+//
+// 交判定的工具声明 scoped：执行器不在处理函数之前过守卫，判定交来时才过（没声明的会过两次）；声明了 scoped 而不交判定的，
+// 守卫一次都不过。所以声明了 scoped 的插件正好是交判定的这些；各插件里哪些工具声明了 scoped、门槛写没写由
+// test/plugins/tool-policy-guard 启动插件核。已登记的文件里新加一个碰本机却不交判定的工具，这里抓不到，靠各工具自己的用例。
+//
+// 另：`_approval`（调用里写的原因，执行器给要问的工具补进参数表）只在执行器与权限契约、权限插件里出现，第一方工具的参数不撞它。
+// ════════════════════════════════════════════════════════════
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
+
+type Kind = 'reach' | 'fs' | 'process' | 'config';
+
+const PATTERNS: Record<Kind, RegExp> = {
+  reach: /\bapproveFor\b|\blocalCall\(/,
+  fs: /\.local\(|\bresolveLocalPath\(|from 'node:fs(?:\/promises)?'/,
+  process: /from 'node:child_process'|\.spawn\(|\.execFile\(/,
+  config: /\b(?:applyPluginConfig|setPluginConfig|setPluginEnabled)\(/,
+};
+
+/** 命中的文件（相对 packages/）：命中的几类与理由 */
+const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
+  'plugin-draw/src/gif.ts': {
+    kinds: ['process'],
+    why: '合成动图的 ffmpeg 是插件自己定的命令与参数，输入输出在它自己建的临时目录里，不收模型给的命令或本机路径',
+  },
+  'plugin-image-sender/src/index.ts': {
+    kinds: ['reach'],
+    why: 'send_attachment 的 path 与回复里写本机路径的媒体标记按读交判定；会话里的媒体按取用范围交判定',
+  },
+  'plugin-mcp-client/src/index.ts': {
+    kinds: ['reach', 'config'],
+    why: 'mcp_set_server_enabled 改插件配置之前按写主配置文件交判定',
+  },
+  'plugin-media/src/ffmpeg.ts': {
+    kinds: ['process'],
+    why: '抽帧、转码的 ffmpeg 是插件自己定的命令与参数，输入是会话媒体或它自己的临时文件',
+  },
+  'plugin-media/src/tools.ts': {
+    kinds: ['reach'],
+    why: 'analyze_image 的 path 按读交判定；会话里的媒体按取用范围交判定',
+  },
+  'plugin-memory-history/src/index.ts': {
+    kinds: ['reach'],
+    why: 'recent_messages 取别的会话的消息按取用范围交判定，不碰本机',
+  },
+  'plugin-memory-vector/src/index.ts': {
+    kinds: ['reach'],
+    why: 'memory_recall 取别的会话的记忆按取用范围交判定，不碰本机',
+  },
+  'plugin-office/src/utils.ts': {
+    kinds: ['reach'],
+    why: '各格式的保存与插入本机图片经这里的 localCall 交判定，过了经本机文件视图读写',
+  },
+  'plugin-office/src/tools/pdf.ts': {
+    kinds: ['reach', 'process'],
+    why: 'pdf_convert 的输入按读、输出目录按写交判定；转换进程（soffice）是插件自己定的命令',
+  },
+  'plugin-skills/src/index.ts': {
+    kinds: ['reach', 'fs'],
+    why: '技能的写入与删除按技能目录的真实路径交判定；resolveLocalPath 取技能目录的真实路径，给模型看与交判定',
+  },
+  'plugin-tool-browser/src/index.ts': {
+    kinds: ['process'],
+    why: '下载浏览器的子进程是插件自己定的命令；截图写进会话媒体，不收本机路径',
+  },
+  'plugin-tool-onebot/src/index.ts': {
+    kinds: ['reach'],
+    why: '取别的会话的消息、转发、历史与撤回自己发的消息按取用范围交判定，不碰本机',
+  },
+  'plugin-tool-session/src/index.ts': {
+    kinds: ['reach'],
+    why: 'session_get_history 取别的会话的历史按取用范围交判定，不碰本机',
+  },
+  'plugin-tool-system/src/tools/file.ts': {
+    kinds: ['reach'],
+    why: '文件工具与 file_take 要碰的目标经 localCall 交判定，过了经本机文件视图读写',
+  },
+  'plugin-tool-system/src/tools/http.ts': {
+    kinds: ['reach'],
+    why: 'http_download 的保存位置按写交判定',
+  },
+  'plugin-tool-system/src/tools/shell.ts': {
+    kinds: ['reach', 'process'],
+    why: 'exec 只取凭据的当前目录与路径，命令本身不交判定：只有 owner、要确认，在处理函数之前过守卫',
+  },
+  'plugin-tool-system/src/tools/system.ts': {
+    kinds: ['reach'],
+    why: 'env_get 按读环境变量交判定，cd 按读目标目录交判定；cwd 只读凭据',
+  },
+  'plugin-workflow/src/index.ts': {
+    kinds: ['reach'],
+    why: 'workflow_define、workflow_remove 写、删编排定义之前按它的 id 交判定',
+  },
+};
+
+/** 准许出现 `_approval` 的包 */
+const APPROVAL_PACKAGES = new Set(['api-authority', 'plugin-authority', 'plugin-tools']);
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts') ? [path] : [];
+  });
+}
+
+/** packages/<包>/src 下的源码：相对 packages/ 的路径与内容 */
+function packageSources(pkg: string): Array<{ file: string; text: string }> {
+  const src = join(ROOT, 'packages', pkg, 'src');
+  if (!existsSync(src)) return [];
+  return sourceFiles(src).map(path => ({
+    file: relative(join(ROOT, 'packages'), path).split('\\').join('/'),
+    text: readFileSync(path, 'utf8'),
+  }));
+}
+
+const PACKAGES = readdirSync(join(ROOT, 'packages'));
+
+/** 定义了工具的第一方插件（执行器除外） */
+const TOOL_PLUGINS = PACKAGES.filter(
+  pkg =>
+    pkg.startsWith('plugin-') &&
+    pkg !== 'plugin-tools' &&
+    packageSources(pkg).some(({ text }) => text.includes("type: 'function'")),
+);
+
+const kindsOf = (text: string) => (Object.keys(PATTERNS) as Kind[]).filter(kind => PATTERNS[kind].test(text));
+
+describe('碰本机的第一方工具', () => {
+  it('定义了工具的插件里命中四类写法的文件都登记了理由，登记表里没有不再命中的', () => {
+    const found: Record<string, Kind[]> = {};
+    for (const pkg of TOOL_PLUGINS) {
+      for (const { file, text } of packageSources(pkg)) {
+        const kinds = kindsOf(text);
+        if (kinds.length > 0) found[file] = kinds;
+      }
+    }
+    const registered = Object.fromEntries(Object.entries(REGISTERED).map(([file, { kinds }]) => [file, kinds]));
+    expect(found).toEqual(registered);
+    for (const [file, { why }] of Object.entries(REGISTERED)) expect(why.length, file).toBeGreaterThan(0);
+  });
+
+  it('声明了 scoped 的插件正好是交判定的那些', () => {
+    const packageOf = (file: string) => file.split('/')[0];
+    const judging = new Set(
+      Object.entries(REGISTERED)
+        .filter(([, { kinds }]) => kinds.includes('reach'))
+        .map(([file]) => packageOf(file)),
+    );
+    const scoped = new Set(
+      TOOL_PLUGINS.filter(pkg => packageSources(pkg).some(({ text }) => /\bscoped: true\b/.test(text))),
+    );
+    expect(scoped).toEqual(judging);
+  });
+
+  it('`_approval` 只在执行器与权限契约、权限插件里出现', () => {
+    const found = new Set(PACKAGES.filter(pkg => packageSources(pkg).some(({ text }) => text.includes('_approval'))));
+    expect(found).toEqual(APPROVAL_PACKAGES);
+  });
+
+  it('四类写法的认法', () => {
+    expect(kindsOf('const verdict = await callCtx.approveFor([judgment]);')).toEqual(['reach']);
+    expect(kindsOf('const local = await localCall(config, callCtx);')).toEqual(['reach']);
+    expect(kindsOf("import { readFile } from 'node:fs/promises';")).toEqual(['fs']);
+    expect(kindsOf('const files = storage.use.local(credential);')).toEqual(['fs']);
+    expect(kindsOf("await storage.resolveLocalPath(uri, 'write');")).toEqual(['fs']);
+    expect(kindsOf("import { spawn } from 'node:child_process';")).toEqual(['process']);
+    expect(kindsOf("await proc.execFile('ffmpeg', args);")).toEqual(['process']);
+    expect(kindsOf('const child = proc.spawn(cmd, args);')).toEqual(['process']);
+    expect(kindsOf('await host.setPluginConfig(name, next);')).toEqual(['config']);
+    expect(kindsOf('const approveForAll = 1;')).toEqual([]);
+    expect(kindsOf('// 起进程不 import node:child_process')).toEqual([]);
+  });
+});

@@ -4,7 +4,7 @@ import { processService } from '../../packages/api-process/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type Logger, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
@@ -62,12 +62,21 @@ export function toolPlugins() {
   const apps: App[] = [];
   const hosts: PageHost[] = [];
   return {
-    /** 只启动这一个插件，交出它所在的工具表（其中也有工具表自带的后台任务工具） */
+    /**
+     * 只启动这一个插件，交出它所在的工具表（其中也有工具表自带的后台任务工具）；`registered` 是插件登记进来的声明原样
+     * （查询结果里没有的 scoped、没写时为空的 policy 从这里看）
+     */
     async boot(definition: PluginDefinition, config: Record<string, unknown> = {}, around: Around = {}) {
       const app = new App({ logger: silent });
       apps.push(app);
       await registerHubs(app);
       const registry: ToolRegistry = makeToolRegistry(silent);
+      const registered: Array<Omit<RegisteredTool, 'pluginName'>> = [];
+      const register = registry.register.bind(registry);
+      registry.register = (tool, contextId, seat) => {
+        registered.push(tool);
+        return register(tool, contextId, seat);
+      };
       const host = app.bind({ provide });
       host.provide.use(tools, registry);
       host.provide.use(storage, memoryStorage(new Map()));
@@ -87,7 +96,7 @@ export function toolPlugins() {
       const state = app.plugins.getPlugin(definition.name)?.state;
       if (state !== 'active') throw new Error(`${definition.name} 没激活（state=${state}）`);
       await around.after?.(app);
-      return registry;
+      return Object.assign(registry, { registered });
     },
     async dispose() {
       for (const app of apps.splice(0)) await app.stop();
