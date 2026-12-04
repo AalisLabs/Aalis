@@ -951,6 +951,12 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-webui：`HOST_PANEL_TABS` 末尾加 `changes`，已有的布局记录读出时补上它、开着。
 - @aalis/plugin-webui-client：会话面板新增「改动」标签（功能位 `changes` 为真时有），列出改过的文件，点开看与改动前的差异，一轮结束时重取；`DiffView` 在块与块之间画一条虚线。
 
+### `/diff` 看 git 工作树
+
+- @aalis/plugin-tool-system：新增 `/diff` 指令（只有 owner、不确认）：看会话当前目录的 git 工作树。同 `exec` 先经判定，再在当前目录依次跑 `git status --short`、`git diff --cached`、`git diff`（不着色、不分页，按档位在沙箱里或本机），回一份纯文本：头一行写目录，各段写成 `$ 命令` 加它的输出，git 的输出超过 400 行只列前 400 行、写明其余几行没有列出。某一条失败（如不是 git 仓库）照它的输出回、后面的不再跑；起不了 git 时写明。关闭档里判定拒，回它的原因。判定要问的（如没有可用的沙箱、要在本机执行）当面问发指令的 owner，回 `y` 才执行；问不到人或发指令的不是 owner 时直接拒。新增可选依赖 `authority`，依赖加 `@aalis/api-authority`。
+- @aalis/api-commands：`CommandArgv.session` 加可选的 `confirm(question)`：向发出者本人当面问一句，回 `y` 为确认，回别的、时限内不回为取消；只有人亲手敲的指令有。
+- @aalis/plugin-commands：人亲手输入的指令的处理函数拿得到 `session.confirm`，与声明了确认的指令执行前的意图确认同一个入口：问句之后接上同一句怎么回与时限（60 秒），只认发出者本人在这个会话里的下一条消息，这条回复不往下走。指令的确认问句照旧。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

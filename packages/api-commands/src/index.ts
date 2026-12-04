@@ -28,6 +28,11 @@ export interface CommandArgv {
     sessionType?: string;
     /** 原始输入文本（含前缀） */
     raw: string;
+    /**
+     * 向发出者本人当面问一句：question 之后由指令服务接上怎么回与时限，回 y 为确认（true），回别的、时限内不回为取消。
+     * 人亲手敲的指令才有，注入的与直接调 execute 的没有；处理函数执行到一半才知道要问的事（如判定要问的项）用它问
+     */
+    confirm?(question: string | TextRef): Promise<boolean>;
   };
   options: Record<string, unknown>;
 }

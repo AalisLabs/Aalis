@@ -85,6 +85,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['reach'],
     why: 'session_get_history 取别的会话的历史按取用范围交判定，不碰本机',
   },
+  'plugin-tool-system/src/diff.ts': {
+    kinds: ['process'],
+    why: '/diff 用发指令的人的身份经触及签发凭据，经 prepareCommand 交判定（执行命令），按档位在沙箱里或本机起 git；判定要问的当面问发指令的 owner',
+  },
   'plugin-tool-system/src/tools/file.ts': {
     kinds: ['reach'],
     why: '文件工具与 file_take 要碰的目标经 localCall 交判定，过了经本机文件视图读写',

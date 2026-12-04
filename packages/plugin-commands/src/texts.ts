@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：解析与执行的报错、派生的分组说明、意图确认的问句与 /help 的版式，内置指令的说明与回复（含 /clear 的结果行），配置项
+// 本插件自己的原文字典：解析与执行的报错、派生的分组说明、当面问的版式与指令的确认问句、/help 的版式，内置指令的说明与回复（含 /clear 的结果行），配置项
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -20,7 +20,8 @@ const SOURCE = {
   optionNumber: '选项 {option} 需要数字，收到「{value}」',
   optionChoices: '选项 {option} 只能是：{choices}',
   argumentNumber: '参数 {name} 需要数字，收到「{value}」',
-  confirmIntent: '确认执行 {command} 吗？回复 y 确认，回复其他内容取消；{seconds, number} 秒内不回复也取消。',
+  confirmIntent: '{question}回复 y 确认，回复其他内容取消；{seconds, number} 秒内不回复也取消。',
+  confirmCommand: '确认执行 {command} 吗？',
   overview: '可用指令（{count, number} 条）：',
   overviewHint: '详情：{prefix}help 指令名，或在指令后加 -h',
   children: '{count, number} 个子指令',

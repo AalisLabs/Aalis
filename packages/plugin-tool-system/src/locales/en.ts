@@ -21,4 +21,11 @@ export default defineLocale<Source>()({
   maxResponseSizeLabel: 'Max response bytes',
   toolsDescription: 'List all registered machine interaction tools',
   toolsHeading: 'Machine interaction tools:',
+  diffDescription: 'Show git status and diff of the working tree',
+  diffHeading: 'git working tree: {dir}',
+  diffMore: '{count, plural, one {# more line} other {# more lines}} not listed.',
+  diffAsk: '{asks}. Run {command}?',
+  diffDeclined: 'Not confirmed; nothing was run.',
+  diffNoGit:
+    'Could not start git: git is not installed on this machine or not on the command PATH, or the current directory {dir} no longer exists.',
 });

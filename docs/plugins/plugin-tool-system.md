@@ -24,6 +24,7 @@ export default definePlugin({
     storage: optional(storage),
     process: optional(processService),
     sandbox: optional(sandbox),
+    authority: optional(authority),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -193,3 +194,4 @@ V8 的正则回溯是同步执行的，超时与 abort 都打不断，`(a+)+$` �
 ## 指令
 
 - `/tools` — 列出本插件开着的工具组（shell / file / system / http 里开关开着的）。storage、process、sandbox 是可选依赖，开着的组不论它们在不在都登记，调用时打到那一刻选中的提供者：晚于本插件上线、中途换一家都接得上，换代不打断在跑的命令；调用那一刻它们不在，用到它们的工具（文件工具与 `cd` 要 storage，`exec` 在本机执行时要 process）报服务不可用，sandbox 不在时 `exec` 按沙箱不能用处理（要问在沙箱外执行）
+- `/diff` — 看会话当前目录的 git 工作树，门槛只有 owner、不确认（`{ level: 'owner', confirm: false }`）。碰本机，同 `exec` 先经判定：用这条指令的身份经触及签发凭据，交 api-sandbox 的 `prepareCommand`，再在凭据的当前目录依次跑 `git status --short`、`git diff --cached`、`git diff`（不着色、不分页，按档位在沙箱里或本机），合成一份纯文本：头一行写目录，各段写成 `$ 命令` 加它的输出，git 的输出超过 400 行只列前 400 行、写明其余几行没有列出。某一条失败（如不是 git 仓库）照它的输出回，后面的不再跑；起不了 git（没装、不在命令的 PATH 里或当前目录不在了）时写明。判定拒的（关闭档、越界策略是直接拒）回它的原因。判定要问的（如没有可用的沙箱、要在本机执行）经 `argv.session.confirm` 当面问发指令的人，只问 owner 本人：问句写要问的各项，回 `y` 才执行；问不到（注入的指令、直接调 `execute`）或发指令的不是 owner（owner 在权限覆盖里调低了门槛）时不问，由判定直接拒。authority 是可选依赖，缺席时没有人是 owner。它看的是项目自己的 git：命令（如 `exec`）做的改动检查点不记、不能回滚，只能这样看

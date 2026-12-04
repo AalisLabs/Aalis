@@ -43,6 +43,7 @@ Builder 链式追加 `option / argument / action / usage / example`。`commands.
 - **ExecutionInput.actor**：这条指令的授权身份（api-authority 的 `actorOf`：人亲手敲的是发言者，注入的是建立它的人），守卫按它裁决，帮助按它过滤；`platform` 与 `userId` 是会话的平台与物理发言者。处理函数里按身份认人的读 `argv.session.actor`。
 - **ExecutionInput.skipConfirm**：供 scheduler 触发的指令免确认，只对授权身份是 owner 的执行生效，不绕过授权。
 - **ExecutionInput.confirmIntent**：人亲手输入的指令由入站相位带上，执行守卫需要确认时调它向发出者本人核对意图；没有就按无从确认拒绝。
+- **CommandArgv.session.confirm**：同一个当面问的入口交给处理函数，问它自己执行到一半才知道要问的事（问句由处理函数给，怎么回与时限由指令服务接上）；只有人亲手输入的指令有。
 
 ---
 

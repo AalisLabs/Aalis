@@ -55,6 +55,13 @@ async function setup({ appConfig = {} }: { appConfig?: object } = {}) {
     runs++;
     return 'ran';
   });
+  /** 处理函数自己当面问发出者，记下并回问的结果；问不到的写明 */
+  const answers: string[] = [];
+  host.commands.use.command('ask', '探针', { policy: { level: 0, confirm: false } }).action(async ({ session }) => {
+    const answer = session.confirm ? `答 ${await session.confirm('<问题>？')}` : '问不到';
+    answers.push(answer);
+    return answer;
+  });
   const sent: OutgoingMessage[] = [];
   host.events.use.on('outbound:message', msg => {
     sent.push(msg);
@@ -72,7 +79,7 @@ async function setup({ appConfig = {} }: { appConfig?: object } = {}) {
       ...msg,
     } as IncomingMessage);
   const to = (sessionId: string) => sent.filter(m => m.sessionId === sessionId).map(m => m.content);
-  return { app, host, say, sent, to, passed, runs: () => runs };
+  return { app, host, say, sent, to, passed, runs: () => runs, answers };
 }
 
 describe('人亲手输入的指令：向发出者本人确认意图', () => {
@@ -191,6 +198,33 @@ describe('人亲手输入的指令：向发出者本人确认意图', () => {
     const s = await setup({ appConfig: OFF });
     await s.say({ content: '/probe' });
     await vi.waitFor(() => expect(s.to(DM)).toEqual(['ran']));
+  });
+});
+
+describe('处理函数当面问发出者（session.confirm）', () => {
+  it('问的那句之后接上怎么回；本人回 y 为确认、回别的为取消，回复都被吞掉', async () => {
+    const s = await setup();
+    await s.say({ content: '/ask' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(1));
+    expect(s.to(DM)[0]).toBe('<问题>？回复 y 确认，回复其他内容取消；60 秒内不回复也取消。');
+    await s.say({ content: 'y' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(2));
+    await s.say({ content: '/ask' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(3));
+    await s.say({ content: '算了' });
+    await vi.waitFor(() => expect(s.to(DM)).toHaveLength(4));
+    expect(s.answers).toEqual(['答 true', '答 false']);
+    expect(s.passed).toEqual([]);
+  });
+
+  it('问不到发出者的没有它：适配器没给发出者、带声明的注入、直接调 execute', async () => {
+    const s = await setup();
+    await s.say({ content: '/ask', userId: undefined });
+    await s.say({ content: '/ask', source: 'scheduler', ownerApproved: true, actor: MEMBER });
+    expect(
+      await s.host.commands.use.execute('ask', { sessionId: DM, ...MEMBER, actor: MEMBER, args: [], raw: '/ask' }),
+    ).toBe('问不到');
+    await vi.waitFor(() => expect(s.answers).toEqual(['问不到', '问不到', '问不到']));
   });
 });
 

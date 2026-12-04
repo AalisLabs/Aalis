@@ -1,3 +1,4 @@
+import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
@@ -10,6 +11,7 @@ import { tools, withToolGroups } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textLines } from '@aalis/schema-i18n';
+import { registerDiffCommand } from './diff.js';
 import { t } from './texts.js';
 import { registerFileTake, registerFileTools } from './tools/file.js';
 import { registerHttpTools } from './tools/http.js';
@@ -72,6 +74,8 @@ const uses = {
   process: optional(processService),
   /** exec 在沙箱档里经它起命令；缺席时命令要在沙箱外执行，按档位要问 */
   sandbox: optional(sandbox),
+  /** /diff 判定要问的只问发指令的 owner；缺席时没有人是 owner */
+  authority: optional(authority),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -151,6 +155,13 @@ function registerSystemToolset(caps: Caps): void {
   caps.commands.use
     .command('tools', t('toolsDescription'), { policy: { level: 0, confirm: false } })
     .action(async () => textLines([t('toolsHeading'), ...registered.map(g => `  ${g}`)]));
+
+  registerDiffCommand(caps.commands.use, {
+    reach: caps.reach.use,
+    proc: caps.process.use,
+    sandbox: caps.sandbox,
+    isOwner: who => caps.authority.present && caps.authority.use.isOwner(who.platform, who.userId),
+  });
 
   logger.use.info('机器交互工具插件已启动');
 }

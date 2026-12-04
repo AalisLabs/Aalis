@@ -21,6 +21,7 @@ interface CommandArgv {
     actor: UserIdentity;   // 这条指令的授权身份：人亲手敲的是发言者，注入的是建立它的人；按身份判的（是不是 owner、查谁的等级）读它
     sessionType?: string;
     raw: string;
+    confirm?(question: string | TextRef): Promise<boolean>; // 向发出者本人当面问一句，见下文
   };
   options: Record<string, unknown>;
 }
@@ -59,6 +60,8 @@ interface CommandMeta {
   immediate?: boolean;     // 不排队，见下文「先后」
 }
 ```
+
+`session.confirm` 向发出者本人当面问一句：`question` 之后由指令服务接上怎么回与时限，回 `y` 为确认（`true`），回别的、时限内不回为取消。只有人亲手敲的指令有它（plugin-commands 的入站相位给），注入的与直接调 `execute` 的没有。声明了 `confirm` 的指令执行前的意图确认由执行守卫问（`ExecutionInput.confirmIntent`），它管的是处理函数执行到一半才知道要问的事，如碰本机的指令经判定要问的项。
 
 `session.sessionType` 是平台给的类型名，从入站消息原样透传（`ExecutionInput.sessionType` 同此）。类型名由平台自定，不能据它判会话是不是多人：要判，按会话 id 找到认领它的适配器（`resolvePlatformBySession`），用 api-platform 的 `sessionTypesOf` 与 `resolveSessionType` 按它声明的 `multiParty` 判，不看类型名是不是 `'private'`，见 [platform 服务](../services/platform.md)。
 

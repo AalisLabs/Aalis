@@ -158,8 +158,9 @@ function registerCommands({
     return out;
   }
 
-  // ===== 意图确认：人亲手输入、声明了 confirm 的指令，在同一会话里问发出者本人 =====
+  // ===== 意图确认：人亲手输入的指令，在同一会话里当面问发出者本人 =====
   //
+  // 声明了 confirm 的指令执行前问（守卫的 confirmIntent），处理函数执行到一半也能问（argv.session.confirm），同一个入口。
   // 只认这个人在这个会话里的下一条消息（带 source 的注入不认）：y 为确认，其余取消，这条回复吞掉、不往下走；
   // 时限内不回也取消。问的是「确定要这么做吗」，不是 owner 审批：非 owner 的发出者本人确认即可。
   const INTENT_TIMEOUT_MS = 60_000;
@@ -168,8 +169,9 @@ function registerCommands({
   const intents = new Map<string, (confirmed: boolean) => void>();
   const intentKey = (m: IncomingMessage) => `${m.sessionId}\n${m.platform}\n${m.userId}`;
 
-  function askIntent(message: IncomingMessage, raw: string): () => Promise<boolean> {
-    return () =>
+  /** 向这条消息的发出者问 question，之后接上怎么回与时限 */
+  function askIntent(message: IncomingMessage): (question: string | TextRef) => Promise<boolean> {
+    return question =>
       new Promise<boolean>(resolve => {
         const key = intentKey(message);
         const settle = (confirmed: boolean) => {
@@ -180,7 +182,7 @@ function registerCommands({
         const timer = setTimeout(() => settle(false), INTENT_TIMEOUT_MS);
         timer.unref?.();
         intents.set(key, settle);
-        void reply(message, t('confirmIntent', { command: raw, seconds: INTENT_TIMEOUT_MS / 1000 }));
+        void reply(message, t('confirmIntent', { question, seconds: INTENT_TIMEOUT_MS / 1000 }));
       });
   }
 
@@ -214,25 +216,30 @@ function registerCommands({
     if (!registry.hasMatch(parsed.name, parsed.args)) return next();
     // 排队的指令等这个会话里排在前面的都处理完再执行（执行完之前后到的不交给 agent）；等的期间会话删了的不执行、不回话
     if (!registry.immediate(parsed.name, parsed.args) && !(await data.preceding())) return;
+    // 人亲手输入的消息才问得到发出者
+    const confirm = !injected && message.userId !== undefined ? askIntent(message) : undefined;
 
     try {
       // 授权身份按 actorOf（系统触发器注入的是建立者的身份，真人的话是发言者），与 agent 工具调用路径同语义；平台与发言者
       // 照消息原样给，回话按会话的平台。引号没闭合的一行不执行：参数拆到哪里说不准
       const result = parsed.unclosed
         ? t(parsed.unclosed === "'" ? 'unclosedSingle' : 'unclosedDouble')
-        : await registry.run(parsed.name, {
-            sessionId: message.sessionId,
-            platform: message.platform,
-            userId: message.userId,
-            actor: actorOf(message),
-            sessionType: message.sessionType,
-            args: parsed.args,
-            raw: parsed.raw,
-            // 走到这里的注入都声明了 ownerApproved
-            skipConfirm: injected,
-            // 人亲手输入的消息才问得到发出者
-            confirmIntent: !injected && message.userId !== undefined ? askIntent(message, parsed.raw) : undefined,
-          });
+        : await registry.run(
+            parsed.name,
+            {
+              sessionId: message.sessionId,
+              platform: message.platform,
+              userId: message.userId,
+              actor: actorOf(message),
+              sessionType: message.sessionType,
+              args: parsed.args,
+              raw: parsed.raw,
+              // 走到这里的注入都声明了 ownerApproved
+              skipConfirm: injected,
+              confirmIntent: confirm && (() => confirm(t('confirmCommand', { command: parsed.raw }))),
+            },
+            confirm,
+          );
       if (result) {
         if (injected) {
           const output = toSource(result);

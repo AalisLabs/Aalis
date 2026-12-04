@@ -23,7 +23,8 @@ export default defineLocale<Source>()({
   optionChoices: 'Option {option} must be one of: {choices}',
   argumentNumber: 'Argument {name} needs a number, got “{value}”',
   confirmIntent:
-    'Run {command}? Reply y to confirm, anything else to cancel; no reply within {seconds, plural, one {# second} other {# seconds}} also cancels.',
+    '{question} Reply y to confirm, anything else to cancel; no reply within {seconds, plural, one {# second} other {# seconds}} also cancels.',
+  confirmCommand: 'Run {command}?',
   overview: 'Available commands ({count, number}):',
   overviewHint: 'Details: {prefix}help followed by a command name, or add -h after a command',
   children: '{count, plural, one {# subcommand} other {# subcommands}}',

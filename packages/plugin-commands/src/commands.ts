@@ -357,9 +357,14 @@ export class CommandRegistry implements CommandService {
 
   /**
    * 同 {@link execute}，回复不渲染：文字对象原样交出。聊天回复用它，把文字对象交给网关按会话的语言渲染；
-   * 帮助（裸敲分组、-h）照旧是按调用者所在会话的语言渲染好的字符串
+   * 帮助（裸敲分组、-h）照旧是按调用者所在会话的语言渲染好的字符串。confirm 交给处理函数（argv.session.confirm），
+   * 能当面问到发出者的调用方才给
    */
-  async run(name: string, input: ExecutionInput): Promise<string | TextRef | undefined> {
+  async run(
+    name: string,
+    input: ExecutionInput,
+    confirm?: CommandArgv['session']['confirm'],
+  ): Promise<string | TextRef | undefined> {
     const resolved = this.resolve(name, input.args);
     if (!resolved) return t('unknownCommand', { command: `${this.prefix}${name}`, prefix: this.prefix });
 
@@ -403,6 +408,7 @@ export class CommandRegistry implements CommandService {
           actor: input.actor,
           sessionType: input.sessionType,
           raw: input.raw,
+          ...(confirm && { confirm }),
         },
         options: parsed.options,
       };
