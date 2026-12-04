@@ -13,7 +13,7 @@ import { mediaRef, mediaScopeOf } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
 import type { SessionManagerService } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageNotFound, isStorageUri, isWebUrl } from '@aalis/api-storage';
-import type { BoundTools } from '@aalis/api-tools';
+import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
@@ -221,7 +221,12 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           sessionId: callCtx.sessionId,
           signal: callCtx.signal,
         });
-        return JSON.stringify(desc ? { description: desc } : { error: '没有可用的视觉模型或识别失败' });
+        // 描述是识别模型从外来的图里读出的：图里的字可能是冲着模型写的指令，与抓取的网页一样标成外部数据
+        return JSON.stringify(
+          desc
+            ? { description: wrapUntrustedContent(desc, '图片识别结果') }
+            : { error: '没有可用的视觉模型或识别失败' },
+        );
       } catch (err) {
         return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
       }

@@ -12,7 +12,7 @@ import {
   TAKE_UNKNOWN,
 } from '../../packages/api-session-manager/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
-import { type ToolCallRequest, tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallRequest, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
 import { principalKind } from '../../packages/plugin-authority/src/authority-model.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
@@ -163,6 +163,9 @@ describe('recognizeOnArrival：到达即识别 vs 只留指针', () => {
 });
 
 describe('analyze_image：按交付形态返回图片或文字', () => {
+  /** 识别模型写下的描述是从外来的图里读出的，与抓取的网页一样标成外部数据 */
+  const DESCRIBED = wrapUntrustedContent('一只猫', '图片识别结果');
+
   async function withTool(
     vision: Partial<MediaConfigResolved['vision']>,
     acceptsImages: boolean,
@@ -264,7 +267,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     const { result, calls } = await withTool({ delivery: 'passthrough' }, false, toolUri(2));
     expect(calls).toHaveLength(1);
     expect(result.images).toBeUndefined();
-    expect(JSON.parse(result.content).description).toBe('一只猫');
+    expect(JSON.parse(result.content).description).toBe(DESCRIBED);
   });
 
   it('task 与 prompt 同传：两者都进 hint（工具描述用一整段教模型写 prompt，不能被静默丢弃）', async () => {
@@ -273,7 +276,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
       prompt: '请用 LaTeX 抄录所有公式',
       context: '这是第 3 页',
     });
-    expect(JSON.parse(result.content).description).toBe('一只猫');
+    expect(JSON.parse(result.content).description).toBe(DESCRIBED);
     expect(calls).toHaveLength(1);
     expect(calls[0].hint).toContain('用户需求: 看看这题');
     expect(calls[0].hint).toContain('分析提示词: 请用 LaTeX 抄录所有公式');
@@ -284,18 +287,18 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     const blind = await withTool({ delivery: 'auto' }, false, toolUri(5));
     expect(blind.calls).toHaveLength(1);
     expect(blind.result.images).toBeUndefined();
-    expect(JSON.parse(blind.result.content).description).toBe('一只猫');
+    expect(JSON.parse(blind.result.content).description).toBe(DESCRIBED);
     const sees = await withTool({ delivery: 'auto' }, true, toolUri(6));
     expect(sees.calls).toHaveLength(0);
     expect(sees.result.images).toEqual([toolUri(6)]);
   });
 
-  it('describe：识别模型出文字，不带 images；识别按调用工具的会话记账', async () => {
+  it('describe：识别模型出的文字套上外部数据的边界交回，不带 images；识别按调用工具的会话记账', async () => {
     const { result, calls } = await withTool({ delivery: 'describe' }, true, toolUri(3));
     expect(calls).toHaveLength(1);
     expect(calls[0].sessionId).toBe('s');
     expect(result.images).toBeUndefined();
-    expect(JSON.parse(result.content).description).toBe('一只猫');
+    expect(JSON.parse(result.content).description).toBe(DESCRIBED);
   });
 });
 
