@@ -17,7 +17,8 @@ import {
 // ════════════════════════════════════════════════════════════
 // 层的解析：全局（插件配置）› 平台档 › 平台类型档 › 场所 › 本会话。子会话一律按根会话取平台、聊天窗口的类型与场所。会话种类不适用时只取全局层；场所层只在适用于场所种类时生效。不在会话表里的会话与按 id 兜底建档的
 // 空记录只取全局层与平台档（平台按调用方给的入口平台），不落到默认工作区。严格字段的坏值原样交出，其余坏值按没设、只告警一次；
-// 记录与 sessionConfig 形状不对的部分按缺失处理、告警一次。
+// 记录与 sessionConfig 形状不对的部分按缺失处理、告警一次。一组行按显眼程度、再按 order 排，输入框旁的快捷切换（composer）
+// 各插件一起数，一组最多三项，多出的按先后退到 common。
 // ════════════════════════════════════════════════════════════
 
 const GROUP = 'onebot:10000:group:20001';
@@ -427,6 +428,27 @@ describe('可设的层', () => {
       'workspace:zz-c',
       'workspace:zz-a',
       'workspace:zz-b',
+    ]);
+  });
+});
+
+describe('行的排列', () => {
+  it('按显眼程度、再按 order 排（没给的在后）；composer 各插件一起数，一组最多三项，多出的按先后退到 common', async () => {
+    const composer = (label: string, order?: number) => ({
+      type: 'string' as const,
+      label,
+      default: '',
+      session: { prominence: 'composer' as const, ...(order === undefined ? {} : { order }) },
+    });
+    const first = fieldsPlugin('zz-a', defineConfig({ a1: composer('<甲一>'), a2: composer('<甲二>', 20) }));
+    const second = fieldsPlugin('zz-b', defineConfig({ b1: composer('<乙一>', 10), b2: composer('<乙二>') }));
+    const { admin } = await setup({ fields: [first.definition, second.definition] });
+    const rows = admin.rows({ layer: { scope: 'global' } }).filter(row => row.plugin.startsWith('zz-'));
+    expect(rows.map(row => `${row.key}:${row.prominence}`)).toEqual([
+      'b1:composer',
+      'a2:composer',
+      'a1:composer',
+      'b2:common',
     ]);
   });
 });

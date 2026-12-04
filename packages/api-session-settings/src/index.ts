@@ -37,7 +37,7 @@ declare module '@aalis/schema-config' {
      */
     fixedInChild?: true;
     /**
-     * 显眼程度：composer 也出现在输入框旁的快捷切换（同一组最多两项，多出的按先后退到 common），common 在设置里排在前面，
+     * 显眼程度：composer 也出现在输入框旁的快捷切换（同一组最多三项，多出的按先后退到 common），common 在设置里排在前面，
      * advanced 收进默认折叠的「高级」，按实例分组
      */
     prominence: 'composer' | 'common' | 'advanced';
@@ -318,7 +318,7 @@ export type SessionFieldRow = {
   key: string;
   /** 字段声明原样（含 session），去掉函数成员；default 在这里 */
   field: WireSchemaField & { session: SessionFieldSpec };
-  /** 生效的显眼程度：同一组 composer 超过两项时多出的退到 common */
+  /** 生效的显眼程度：同一组 composer 超过三项时多出的退到 common */
   prominence: 'composer' | 'common' | 'advanced';
   /** 这一处自己写的原样值；全局层是插件配置里的原样值，不合法也照样给出 */
   value?: unknown;

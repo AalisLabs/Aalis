@@ -365,7 +365,7 @@ export const SettingSourceSchema = z.enum([
 /**
  * 设置的一行，(plugin, key) 是身份。设置项来自插件 configSchema 上声明了 session 的字段，协议与客户端都不认识具体的键，按
  * field 渲染。一组行已排好：composer、common 在前，advanced 在后，同一显眼程度按 order 与登记的先后；composer 也出现在输入框
- * 旁的快捷切换，同一组最多两项，多出的已退到 common（prominence 是生效的那一档）
+ * 旁的快捷切换，同一组最多三项，多出的已退到 common（prominence 是生效的那一档）
  */
 export const SettingRowSchema = z.object({
   /** 声明它的插件实例 id：「高级」里按它分组 */

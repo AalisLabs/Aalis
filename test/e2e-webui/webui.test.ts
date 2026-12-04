@@ -3341,7 +3341,8 @@ describe('控件与文字的比例', () => {
     const heights = (selector: string) =>
       page.$$eval(selector, elements => elements.map(element => element.getBoundingClientRect().height));
     expect(await heights('.session-list-header > :is(.button, .icon-button)')).toEqual([28, 28]);
-    expect(await heights('.composer-bar > :is(.icon-button, .select, .button)')).toEqual([28, 28, 28]);
+    // 附件、模型、深度思考与发送
+    expect(await heights('.composer-bar > :is(.icon-button, .select, .button)')).toEqual([28, 28, 28, 28]);
     const approve = await looks(page, aria('批准', 'button'));
     const reject = await looks(page, aria('拒绝', 'button'));
     expect([approve.height, approve.weight, reject.height, reject.weight]).toEqual([28, '400', 28, '500']);
@@ -3559,6 +3560,33 @@ describe('控件与文字的比例', () => {
     expect(filled.filter(height => height >= 44)).toEqual([]);
     expect([...problems, ...other.problems]).toEqual([]);
   }, 90_000);
+
+  it('触屏手机宽度：装了触及时输入框旁依次是模型、深度思考与档位，三项都在输入框这一行里、不伸出去，页面不横向溢出，点按范围都不小于 44×44', async () => {
+    const stack = await startStack({}, [reachPlugin]);
+    const session = await stack.app
+      .bind({ sessionManager })
+      .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
+    const { page, problems } = await openPage(stack, VIEWPORTS.phone, `/s/${encodeURIComponent(session.id)}`);
+    const bar = 'main .composer-bar';
+    await page.waitForSelector(`${bar} ${aria('深度思考', 'combobox')}`);
+    await page.waitForSelector(`${bar} ${aria('档位', 'combobox')}`);
+    /** 输入框这一行里的快捷切换：读屏名，与整个落在这一行里、宽度不为零 */
+    const switches = await page.$eval(bar, element => {
+      const row = element.getBoundingClientRect();
+      return [...element.querySelectorAll(':scope > .select')].map(select => {
+        const { left, right } = select.getBoundingClientRect();
+        return [select.getAttribute('aria-label'), left >= row.left - 0.5 && right <= row.right + 0.5 && right > left];
+      });
+    });
+    expect(switches).toEqual([
+      ['模型', true],
+      ['深度思考', true],
+      ['档位', true],
+    ]);
+    expect(await sideways(page)).toEqual([]);
+    expect((await touchTargets(page, '.button')).faults).toEqual([]);
+    expect(problems).toEqual([]);
+  }, 60_000);
 });
 
 describe('文档与主题', () => {

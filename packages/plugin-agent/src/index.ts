@@ -2301,7 +2301,7 @@ const configSchema = defineConfig({
     description: t('llmDescription'),
     ...MODEL_REF_TEXT,
     // 全局层不在插件配置里：是本插件的 llm 偏好
-    session: { prominence: 'composer', preference: 'llm', unset: t('llmUnset'), minLevel: 1 },
+    session: { prominence: 'composer', order: 10, preference: 'llm', unset: t('llmUnset'), minLevel: 1 },
   },
   think: {
     type: 'select',
@@ -2309,7 +2309,7 @@ const configSchema = defineConfig({
     description: t('thinkDescription'),
     // 可选项是「模型」这一项生效的那个模型声明的档位
     dynamicOptions: 'llm-thinking',
-    session: { prominence: 'common', order: 20, dependsOn: 'llm', unset: t('thinkUnset'), minLevel: 1 },
+    session: { prominence: 'composer', order: 20, dependsOn: 'llm', unset: t('thinkUnset'), minLevel: 1 },
   },
   whileBusy: {
     type: 'select',

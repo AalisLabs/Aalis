@@ -84,7 +84,7 @@ export interface SessionContext {
 }
 
 const RANK = { composer: 0, common: 1, advanced: 2 } as const;
-const COMPOSER_LIMIT = 2;
+const COMPOSER_LIMIT = 3;
 
 /** 会话设置的一条记录：会话与场所 metadata 里 values 数组的一项 */
 interface Placed {

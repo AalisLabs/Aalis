@@ -173,13 +173,13 @@ describe('字段声明', () => {
     } = agentPlugin.configSchema as unknown as Record<string, Record<string, unknown>>;
     expect(model).toMatchObject({
       type: 'llm-ref',
-      session: { preference: 'llm', prominence: 'composer', minLevel: 1 },
+      session: { preference: 'llm', prominence: 'composer', order: 10, minLevel: 1 },
     });
     expect(model.default).toBeUndefined();
     expect(think).toMatchObject({
       type: 'select',
       dynamicOptions: 'llm-thinking',
-      session: { dependsOn: 'llm', prominence: 'common', order: 20, minLevel: 1 },
+      session: { dependsOn: 'llm', prominence: 'composer', order: 20, minLevel: 1 },
     });
     expect(whileBusy).toMatchObject({
       type: 'select',

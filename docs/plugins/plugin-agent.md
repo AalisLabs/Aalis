@@ -63,7 +63,7 @@ definePlugin({
 | 键 | 字段 | 显眼程度 | 门槛 | 没设置时 |
 |---|---|---|---|---|
 | `llm` | `llm-ref`「模型」，只收服务与模型都是非空字符串的 `{ provider, model }`；指令里写条目 id `<提供者实例 id>/<模型 id>` | composer（也出现在输入框旁） | 1 级 | 跟随服务偏好：用 llm 服务此刻给本插件挑的模型（本插件偏好 > 全局偏好 > 提供者优先级 > 位次），界面写「跟随服务偏好（此刻：<模型名>）」 |
-| `think` | select「深度思考」，存档位 id | common | 1 级 | 按模型的默认档 |
+| `think` | select「深度思考」，存档位 id | composer（也出现在输入框旁，排在模型后面） | 1 级 | 按模型的默认档 |
 | `whileBusy` | select「新消息进来的方式」：`join` 处理时追加、`queue` 结束后追加、`interrupt` 打断，默认 `join`（见「新消息怎么处理」） | common | owner | 处理时追加 |
 | `maxToolIterations` | number「最大工具迭代」，不小于 1 的整数，没有默认 | advanced | owner | 不限 |
 | `historyLimit` | number「历史条数上限」，不小于 0 的整数，默认 0 | advanced | owner | 发全部活跃历史，不按条数压缩 |
