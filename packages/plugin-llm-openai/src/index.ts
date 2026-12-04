@@ -802,12 +802,16 @@ const DEFAULT_CAPABILITIES: LLMCapability[] = [Chat, ToolCalling, Streaming, Thi
 
 // ===== 插件入口 =====
 
-/** 解析自定义模型列表：支持逗号分隔和换行分隔 */
+/** 解析自定义模型列表：支持逗号分隔和换行分隔；重复的 id 只留第一次出现的那个，登记与计数都按它 */
 function parseCustomModels(raw: string): string[] {
-  return raw
-    .split(/[,\n]/)
-    .map(s => s.trim())
-    .filter(Boolean);
+  return [
+    ...new Set(
+      raw
+        .split(/[,\n]/)
+        .map(s => s.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /**

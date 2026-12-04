@@ -288,6 +288,20 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
   });
 });
 
+describe('customModels 写了重复的 id：只留第一次出现的那个，登记与日志里的个数都按去重后的', () => {
+  it.each([
+    { name: 'llm-openai', plugin: llmOpenai },
+    { name: 'llm-deepseek', plugin: deepseek },
+  ])('$name', async ({ plugin }) => {
+    stubFetch('ok');
+    const { app, logs, modelIds } = await world();
+    await app.plugin(plugin, { ...GATEWAY, discoverModels: false, customModels: 'mine, other\nmine' });
+
+    expect(modelIds()).toEqual(['mine', 'other']);
+    expect(logs.filter(l => l.includes('注册 customModels 里的 2 个 model entry'))).toHaveLength(1);
+  });
+});
+
 describe('响应是 200 但不是模型列表：写明原因并带上响应摘录', () => {
   it.each(
     withoutCustom.flatMap(c => [
