@@ -79,7 +79,7 @@ npm start
 
 没给 `--lang`、而识别到的系统语言没有任何插件提供时（第一方插件提供中文与英文），交互模式在问完上面几件事之后去源上找语言包：按关键词 `aalis-lang-<小写的完整标签>` 检索，没有再按基础语言（如 `ja-JP` 先找 `aalis-lang-ja-jp`，再找 `aalis-lang-ja`），只收确实带这个关键词的包，找到时问要不要一起装（默认不装），装的包写进依赖、它的语言排在默认顺序的第一位。检索用同一个 `--registry`；连不上源时写明没能检索；没找到时，源是官方源就只说没有，别的源另提示它可能不支持检索、可以加 `--registry https://registry.npmjs.org` 重试。最终还是没有插件提供时提示一句「没有插件提供这种语言」，列表里不写它。非交互时不检索，只提示。
 
-**`--advanced`** 在项目名之后先问**模板档**，选了 `minimal` 或 `standard` 再接着问上面的对话模型与平台，另问**记忆后端**（SQLite、内存、MongoDB，默认 SQLite）；`standard` 档答「要」语义记忆时，再问 **Embedding 提供者**（单选，默认同上）与**向量库**（Flat 或 LanceDB，默认 Flat）。没有 LanceDB 预编译件的平台（如 Intel Mac）不列 LanceDB。
+**`--advanced`** 在项目名之后先问**模板档**，选了 `minimal` 或 `standard` 再接着问上面的对话模型与平台，另问**记忆后端**（SQLite、内存、MongoDB、明文文件，默认 SQLite）；`standard` 档答「要」语义记忆时，再问 **Embedding 提供者**（单选，默认同上）与**向量库**（Flat 或 LanceDB，默认 Flat）。没有 LanceDB 预编译件的平台（如 Intel Mac）不列 LanceDB。
 
 | 档 | 装什么 |
 |---|---|

@@ -31,7 +31,7 @@ export default definePlugin({
 });
 ```
 
-注册优先级: **10**（高于 `plugin-memory-mongodb` 的 5 和 `plugin-memory-inmemory` 的 -100；通过 `servicePreferences` 显式指定偏好时不按优先级选择）
+注册优先级: **10**（高于 `plugin-memory-mongodb` 的 5、`plugin-memory-files` 的 1 和 `plugin-memory-inmemory` 的 -100；通过 `servicePreferences` 显式指定偏好时不按优先级选择）
 
 ## 配置
 

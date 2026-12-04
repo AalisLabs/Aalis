@@ -12,6 +12,7 @@ import {
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, type LifecycleCap, type Logger, type Provide, provide } from '../../packages/core/src/index.js';
 import embeddingOllama from '../../packages/plugin-embedding-ollama/src/index.js';
+import memoryFiles from '../../packages/plugin-memory-files/src/index.js';
 import { openAndProvide } from '../../packages/plugin-memory-mongodb/src/index.js';
 import memorySqlite from '../../packages/plugin-memory-sqlite/src/index.js';
 import { isTextError } from '../../packages/schema-i18n/src/index.js';
@@ -23,7 +24,7 @@ import { fixedRef } from '../fixtures/service-ref.js';
 // 记忆后端与嵌入服务给人看的报错按读者的语言：MongoDB 连接失败、库名超长与 SQLite 两个实例共用一个库是插件失败原因，
 // 挂着文字对象、按配置错误的照旧是 ConfigError；Ollama 嵌入的诊断项端点回 404 时，诊断项的包装句按读者的
 // 语言，上游原话原样在里面。MongoDB 用替身客户端直接调 openAndProvide（经 apply 会连真实的
-// mongod），SQLite 开在临时目录里，fetch 用替身。
+// mongod），SQLite 开在临时目录里，文件记忆的存储替身解析不了地址，fetch 用替身。
 // ════════════════════════════════════════════════════════════
 
 const SQLITE_DIR = mkdtempSync(join(tmpdir(), 'zz-memory-backends-i18n-'));
@@ -77,6 +78,19 @@ async function sqliteClash() {
   return app.plugins.getStatus().find(e => e.instanceId === `${SQLITE}:c`)?.failure;
 }
 
+/** 文件记忆向存储要存放位置时存储解析不了，交出激活的失败 */
+async function filesUnresolvable() {
+  const app = new App({ logger: silent });
+  apps.push(app);
+  app.bind({ provide }).provide.use(storage, {
+    resolveLocalPath: async () => {
+      throw new Error('unknown root zz');
+    },
+  } as unknown as StorageService);
+  await app.plugins.register(memoryFiles, {});
+  return app.plugins.getStatus().find(e => e.instanceId === memoryFiles.name)?.failure;
+}
+
 /** openAndProvide 的失败 */
 const mongoFailure = (run: Promise<void>) =>
   run.then(
@@ -120,6 +134,13 @@ describe('记忆后端的插件失败原因：带文字对象，en 是英文，z
       errorName: 'ConfigError',
       en: `Database file ${SQLITE_DB} is already used by instance ${SQLITE}; two instances cannot share a database: give ${SQLITE}:c another path`,
       zh: `数据库文件 ${SQLITE_DB} 已被实例 ${SQLITE} 使用，两个实例不能共用一个库：请给 ${SQLITE}:c 另配 path`,
+    },
+    {
+      name: '文件记忆解析不了存放位置',
+      fail: filesUnresolvable,
+      errorName: 'TextError',
+      en: 'Cannot resolve the location data:/memory (check the path config item): unknown root zz',
+      zh: '无法解析存放位置 data:/memory（检查配置项 path）：unknown root zz',
     },
   ])('$name', async ({ fail, errorName, en, zh }) => {
     const failure = await fail();

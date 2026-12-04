@@ -2258,6 +2258,34 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
+  packages/plugin-memory-files:
+    dependencies:
+      '@aalis/api-memory':
+        specifier: workspace:>=0.10.1 <1.0.0
+        version: link:../api-memory
+      '@aalis/api-storage':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-storage
+      '@aalis/schema-config':
+        specifier: workspace:>=0.17.1 <1.0.0
+        version: link:../schema-config
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+      '@aalis/schema-message':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../schema-message
+    devDependencies:
+      '@aalis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+
   packages/plugin-memory-history:
     dependencies:
       '@aalis/api-authority':

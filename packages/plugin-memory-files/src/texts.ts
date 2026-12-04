@@ -1,0 +1,18 @@
+// 本插件自己的原文字典：显示名、配置项、存放位置解析失败（插件失败原因）与读不出的文件
+import { defineTexts } from '@aalis/schema-i18n';
+import en from './locales/en.js';
+
+const SOURCE = {
+  displayName: '文件记忆',
+  pathLabel: '存放位置',
+  pathDescription: '消息与元数据文件所在目录的存储地址（storage URI），如 data:/memory。留空时用 data:/memory。',
+  rangeQueryLimitLabel: '范围查询返回上限',
+  rangeQueryLimitDescription: '区间消息查询（向量召回的上下文窗口扩展等）单次返回的最大条数。命中上限会静默截断',
+  pathUnresolvable: '无法解析存放位置 {uri}（检查配置项 path）：{error}',
+  lineUnreadable: '消息文件 {file} 第 {line} 行不是带数字 timestamp 的 JSON 对象',
+  metadataFileUnreadable: '元数据文件 {file} 不是 JSON 对象',
+  metadataUnreadable: '元数据 {namespace}/{key} 的 data 不是对象',
+} as const;
+export type Source = typeof SOURCE;
+
+export const t = defineTexts({ ns: '@aalis/plugin-memory-files', language: 'zh-CN', source: SOURCE, locales: { en } });

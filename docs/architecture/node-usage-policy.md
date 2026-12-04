@@ -64,6 +64,7 @@
 |  |  | `create-aalis-plugin` | 脚手架 CLI，物理生成新插件目录 |
 |  |  | `plugin-tool-browser` | 判断自带的 Chrome 是否已下载（包资产管理） |
 |  |  | `plugin-memory-sqlite/src/index.ts` | `statSync` 取数据库文件的设备号与 inode，判断两个实例是否打开了同一个库 |
+|  |  | `plugin-memory-files/src/index.ts` | `open` / `readFile` / `writeFile` / `rename` / `readdir` / `rm` / `mkdir` 读写记忆的消息与元数据文件：新消息追加一行，改动先写临时文件再换上，存储服务没有追加写 |
 |  |  | `plugin-session-server/src/approvals.ts` | `appendFile` / `mkdir` 追加审批审计：只追加的记录，存储服务没有追加写 |
 |  |  | `plugin-session-server/src/dirs.ts` | `realpath` / `readdir` 列本机文件夹给界面逐层选工作区的目录：要列的是本机任意文件夹，不在存储根里 |
 |  |  | `plugin-usage-stats/src/index.ts` | `appendFile` / `mkdir` / `createReadStream` 追加与按行读回用量账本：只追加的记录，存储服务没有追加写与按行读 |
@@ -142,6 +143,9 @@
   `installBundledChrome` 让 puppeteer 的命令行装进缓存根下新建的临时目录，装完整目录改名到最终位置，并清掉宿主中途崩溃留下的临时目录、把版本别名并进缓存的 `.metadata`。puppeteer 的缓存目录不在任何存储根里，命令行由调用方经自己的 `ProcessService` 跑，本模块不碰子进程。
 
 ### 记忆后端
+
+- **`plugin-memory-files/src/index.ts`** — `node:fs/promises`（`open` / `readFile` / `writeFile` / `rename` / `readdir` / `rm` / `mkdir`）
+  消息每个会话一个 JSON 行文件，新消息在末尾追加一行，`StorageService` 没有追加写，每条都整份重写会让代价随会话变长；归档、改正文这类改动与元数据的写入先写同目录的临时文件再改名换上，与追加排在同一个按文件的队里，所以这些文件都在这一层直接读写。位置经存储的 `resolveLocalPath` 取得。只在这个文件里，用行内的 `biome-ignore` 写明理由，不整包放开。
 
 - **`plugin-memory-sqlite/src/index.ts`** — `node:fs`（`statSync`）+ `node:sqlite`（`DatabaseSync`）
   数据库用 Node 自带的 `node:sqlite`，经 `process.getBuiltinModule` 取得：插件源码也在 vitest 里加载，而 vitest 解析不了静态的 `import 'node:sqlite'`。`node:sqlite` 不在受限清单里，不需要 lint 例外。它直接打开 `resolveLocalPath` 给出的本地文件，取这个文件的身份与开库属于同一层。开库后用 `statSync` 取设备号与 inode，按文件身份判断两个实例是否打开了同一个库：大小写不敏感的卷上只差大小写的两个路径、指向同一文件的硬链接，按路径字符串比较都认不出来。没有为此给 `StorageService` 增加文件身份字段，因为目前只有这一个消费者。这个文件不在 `overrides[1]` 里整条关掉 `noRestrictedImports`：`biome.json` 为它单独写了一段 override，`node:fs` 用 `allowImportNames` 只放行 `statSync`，其余受限的 `node:*` 照常报错。biome 的 override 会整体替换规则选项，这段 override 因此重抄了 `overrides[0]` 的全部路径，改 `overrides[0]` 时要一并改它。

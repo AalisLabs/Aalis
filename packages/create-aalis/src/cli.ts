@@ -141,6 +141,7 @@ export const MEMORY_BACKENDS: Option[] = [
   { name: SQLITE, label: t('memorySqlite') },
   { name: '@aalis/plugin-memory-inmemory', label: t('memoryInMemory') },
   { name: '@aalis/plugin-memory-mongodb', label: t('memoryMongodb') },
+  { name: '@aalis/plugin-memory-files', label: t('memoryFiles') },
 ];
 
 export const EMBEDDINGS: Option[] = [

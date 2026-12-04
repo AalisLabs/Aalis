@@ -4,6 +4,7 @@ import { App, services } from '../../packages/core/src/index.js';
 import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
+import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // clearAll 只清消息（含归档），不碰元数据。
@@ -54,6 +55,17 @@ describe('clearAll 只清消息与归档', () => {
     expect(await mem.getFullHistory!('s1')).toHaveLength(3);
     await expectMessagesGoneMetadataKept(mem);
     await app.stop();
+  });
+
+  it('files：删掉各会话的消息文件，元数据文件不动', async () => {
+    const { mem, stop } = await openFilesMemory();
+    try {
+      await seed(mem);
+      expect(await mem.getFullHistory?.('s1')).toHaveLength(3);
+      await expectMessagesGoneMetadataKept(mem);
+    } finally {
+      await stop();
+    }
   });
 
   it('mongodb：只对消息集合 deleteMany，元数据集合不动', async () => {

@@ -27,6 +27,7 @@ export default defineLocale<Source>()({
   memorySqlite: 'SQLite (local file, recommended)',
   memoryInMemory: 'In memory (lost on restart)',
   memoryMongodb: 'MongoDB (needs an external service)',
+  memoryFiles: 'Plain files (open, search and edit by hand)',
   semanticQuestion:
     'Add long-term semantic memory? It finds things talked about long ago by meaning and needs an embedding model',
   embeddingTitle: 'Embedding provider',

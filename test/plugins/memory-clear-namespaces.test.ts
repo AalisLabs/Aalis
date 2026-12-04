@@ -1,11 +1,14 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { clearMetadataNamespaces, type MemoryService } from '../../packages/api-memory/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
+import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // clearMetadataNamespaces：按命名空间整体清理。listMetadata 跳过读不出的条目，此前各插件按它枚举键清理，
 // 坏条目删不掉、回执条数也不含它们。后端实现了 listMetadataKeys 时按它列键，坏条目一并删除并记一条 info 点名；
-// 没实现时退回 listMetadata。sqlite 用内存库。
+// 没实现时退回 listMetadata。sqlite 用内存库；文件后端经插件开在临时目录里。
 // ════════════════════════════════════════════════════════════
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
@@ -102,5 +105,27 @@ describe('clearMetadataNamespaces', () => {
     expect(await clearMetadataNamespaces(withoutKeys, ['ns'], logger)).toEqual([['good']]);
     expect(rows()).toEqual(['ns/broken']);
     expect(infos).toEqual([]);
+  });
+});
+
+describe('clearMetadataNamespaces：文件后端', () => {
+  it('手改出的读不出的条目与其余条目一并删除、计入返回的键；info 点名；别的命名空间不动', async () => {
+    const { mem, dir, stop } = await openFilesMemory();
+    try {
+      await mem.saveMetadata('ns', 'good', { v: 1 });
+      await mem.saveMetadata('keep', 'k', { v: 2 });
+      const file = join(dir, 'metadata', 'ns.json');
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), broken: { data: 'x' } }));
+      const infos: string[] = [];
+
+      const [cleared] = await clearMetadataNamespaces(mem, ['ns'], { info: message => void infos.push(message) });
+
+      expect(cleared.toSorted()).toEqual(['broken', 'good']);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({});
+      expect(await mem.getMetadata('keep', 'k')).toEqual({ v: 2 });
+      expect(infos).toEqual(['清理时一并删除了 1 条读不出的数据：ns/broken']);
+    } finally {
+      await stop();
+    }
   });
 });

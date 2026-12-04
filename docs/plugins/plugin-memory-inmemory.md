@@ -5,7 +5,7 @@
 
 ## 概述
 
-无持久化的内存消息存储，作为 `memory` 服务的 fallback 实现。本插件不会自动启用，需要显式启用；与 SQLite、MongoDB 后端同时加载且未通过 `servicePreferences` 指定偏好时，服务解析选中对方。
+无持久化的内存消息存储，作为 `memory` 服务的 fallback 实现。本插件不会自动启用，需要显式启用；与 SQLite、MongoDB、文件后端同时加载且未通过 `servicePreferences` 指定偏好时，服务解析选中对方。
 
 ## 插件声明
 
@@ -23,7 +23,7 @@ definePlugin({
 })
 ```
 
-注册优先级 **-100**（低于 `plugin-memory-sqlite` 的 10 与 `plugin-memory-mongodb` 的 5）。
+注册优先级 **-100**（低于 `plugin-memory-sqlite` 的 10、`plugin-memory-mongodb` 的 5 与 `plugin-memory-files` 的 1）。
 
 ## 配置
 

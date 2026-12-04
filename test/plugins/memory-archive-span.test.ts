@@ -5,9 +5,10 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
 import { type Message, WellKnownKinds } from '../../packages/schema-message/src/index.js';
+import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
-// 三家后端同一组用例：
+// 四家后端同一组用例（文件后端不提供跨会话最近消息，那两条只跑另三家）：
 // - archiveSpan(s, { count, keep }) 把最早的 count 条活跃消息（顺序与 getHistory 相同：时间，同毫秒按写入序）标为归档，
 //   keep 列出的位置（这一段里从 0 数）不归档，返回归档条数。count 为 0 时什么都不归档，大于活跃条数时这一段就是全部活跃
 //   消息；段外的下标不起作用，重复的与一个相同。留下的照原顺序在活跃历史最前面，完整历史里留下的与归档的照原顺序交错；
@@ -96,7 +97,7 @@ function fakeCollection() {
   };
 }
 
-/** crossSessionMaxLimit：跨会话查询的条数上限，三家各按自己的方式配（inmemory 经插件配置，另两家经构造参数） */
+/** crossSessionMaxLimit：跨会话查询的条数上限，提供跨会话查询的三家各按自己的方式配（inmemory 经插件配置，另两家经构造参数） */
 type Open = (opts?: { crossSessionMaxLimit?: number }) => Promise<{ mem: MemoryService; stop: () => Promise<void> }>;
 
 const BACKENDS: Array<[string, Open]> = [
@@ -126,6 +127,13 @@ const BACKENDS: Array<[string, Open]> = [
         logger: { warn() {} },
       });
       return { mem, stop: async () => {} };
+    },
+  ],
+  [
+    'files',
+    async () => {
+      const { mem, stop } = await openFilesMemory();
+      return { mem, stop };
     },
   ],
 ];
@@ -283,7 +291,8 @@ describe.each(BACKENDS)('%s：条数只数对话消息，事件标记不占条�
   });
 });
 
-describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、为 Infinity 时返回全部', (_name, open) => {
+describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、为 Infinity 时返回全部', (name, open) => {
+  const crossSession = name !== 'files';
   let stop: () => Promise<void> = async () => {};
   afterEach(() => stop());
 
@@ -319,7 +328,7 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     expect(contents(await mem.getFullHistory!('s', Infinity))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4']);
   });
 
-  it('getRecentMessagesAcrossSessions（只看活跃的）', async () => {
+  it.runIf(crossSession)('getRecentMessagesAcrossSessions（只看活跃的）', async () => {
     const mem = await seeded();
 
     expect(await mem.getRecentMessagesAcrossSessions!({ limit: 0 })).toEqual([]);
@@ -332,7 +341,7 @@ describe.each(BACKENDS)('%s：带条数的读法，条数为 0 时返回空、�
     ]);
   });
 
-  it('getRecentMessagesAcrossSessions：Infinity 收窄到后端配置的上限，取最近的几条', async () => {
+  it.runIf(crossSession)('getRecentMessagesAcrossSessions：Infinity 收窄到后端配置的上限，取最近的几条', async () => {
     const mem = await fresh({ crossSessionMaxLimit: 2 });
     for (const m of numbered(3)) await mem.saveMessage('s', m);
 

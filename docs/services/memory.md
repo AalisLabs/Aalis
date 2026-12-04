@@ -8,7 +8,7 @@ agent 构建 LLM 上下文、checkpoint 回滚、summary 压缩等所有依赖�
 
 - 服务注册名：`memory`（描述符 `memory`，消费方经 `memory.use` 调用）
 - 契约包：`@aalis/api-memory`
-- 参考实现：`@aalis/plugin-memory-sqlite`（默认推荐）、`@aalis/plugin-memory-inmemory`（fallback）、`@aalis/plugin-memory-mongodb`
+- 参考实现：`@aalis/plugin-memory-sqlite`（默认推荐）、`@aalis/plugin-memory-inmemory`（fallback）、`@aalis/plugin-memory-mongodb`、`@aalis/plugin-memory-files`（明文文件）
 
 > 该服务只负责「存与取」，不负责「写进去」的内容编排。真正决定一条消息内容构成的是 `message-archive`（见下文「谁消费」）。
 
@@ -94,6 +94,7 @@ deleteMessagesByTimestamps?(sessionId, timestamps): Promise<number>; // 按时�
 | `plugin-memory-sqlite` | `10` | 默认持久化，`uses: { storage }`，全量实现所有可选方法 |
 | `plugin-memory-inmemory` | `-100` | 进程内 fallback，不持久化，同样全量实现可选方法 |
 | `plugin-memory-mongodb` | `5` | MongoDB 后端 |
+| `plugin-memory-files` | `1` | 明文文件后端，`uses: { storage }`，可选方法除 `getRecentMessagesAcrossSessions` 外都实现 |
 
 DI 按名挑选：本插件偏好 > 全局偏好 > priority > 位次（见 `docs/concepts/service-model.md`）。sqlite（10）默认高于 inmemory（-100），两者同时装载且没有偏好时选中 sqlite。
 

@@ -24,6 +24,7 @@ const SOURCE = {
   memorySqlite: 'SQLite（本地文件，推荐）',
   memoryInMemory: '内存（重启丢失）',
   memoryMongodb: 'MongoDB（需外部服务）',
+  memoryFiles: '明文文件（能直接打开、搜索与手改）',
   semanticQuestion: '要长期语义记忆吗？按意思找回很久以前聊过的内容，需要一个 embedding 模型',
   embeddingTitle: 'Embedding 提供者',
   vectorstoreTitle: '向量库',

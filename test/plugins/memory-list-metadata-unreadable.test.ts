@@ -1,12 +1,17 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { MemoryService } from '../../packages/api-memory/src/index.js';
+import type { Logger } from '../../packages/core/src/index.js';
 import { MongoMemoryService } from '../../packages/plugin-memory-mongodb/src/index.js';
 import { SQLiteMemoryService } from '../../packages/plugin-memory-sqlite/src/index.js';
+import { openFilesMemory } from '../fixtures/files-memory.js';
 
 // ════════════════════════════════════════════════════════════
 // listMetadata 遇到读不出的条目（手改、损坏或外部写入）时逐条跳过并 warn 点名键，同一命名空间的其余条目照常返回；
 // 此前一行坏数据就让整个命名空间读失败，会话表、关系图、画像等全量读取的消费方一起失效。
-// 写入时间读不出的条目（sqlite 里手改成别的文本或 BLOB，mongodb 里缺失或不是日期）照常返回，updatedAt 记 0。
-// sqlite 用内存库；mongodb 用替身集合直接构造服务，不经 apply、不连任何 mongod。
+// 写入时间读不出的条目（sqlite 里手改成别的文本或 BLOB，mongodb 里缺失或不是日期，文件里缺失或不是数字）照常返回，updatedAt 记 0。
+// sqlite 用内存库；mongodb 用替身集合直接构造服务，不经 apply、不连任何 mongod；文件后端经插件开在临时目录里，手改它的元数据文件。
 // ════════════════════════════════════════════════════════════
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
@@ -14,6 +19,44 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 function recordingWarn() {
   const warns: string[] = [];
   return { warns, logger: { warn: (message: string) => void warns.push(message) } };
+}
+
+/**
+ * 用一份文件后端跑 body，跑完（成败都）关掉、删掉临时目录。命名空间 sessions 里一条正常写入的 good，另把元数据文件手改出缺写入
+ * 时间、写入时间不是数字与读不出的条目。应用的日志记进 warns（插件的日志经 child 也记在这里）
+ */
+async function withFiles(
+  body: (opened: { mem: MemoryService; warns: string[]; goodAt: number }) => Promise<void>,
+): Promise<void> {
+  const warns: string[] = [];
+  const logger: Logger = {
+    debug() {},
+    info() {},
+    warn: (message: string) => void warns.push(message),
+    error() {},
+    child: () => logger,
+  };
+  const { mem, dir, stop } = await openFilesMemory({}, logger);
+  try {
+    await mem.saveMetadata('sessions', 'good', { id: 'good' });
+    const file = join(dir, 'metadata', 'sessions.json');
+    const { good } = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(
+      file,
+      JSON.stringify({
+        good,
+        'no-time': { data: { id: 'no-time' } },
+        'text-time': { data: { id: 'text-time' }, updatedAt: 'bogus' },
+        null: { data: null, updatedAt: 3 },
+        array: { data: [1, 2] },
+        bare: { id: 'bare' },
+        plain: 'x',
+      }),
+    );
+    await body({ mem, warns, goodAt: good.updatedAt });
+  } finally {
+    await stop();
+  }
 }
 
 describe('listMetadata 跳过读不出的条目', () => {
@@ -76,6 +119,21 @@ describe('listMetadata 跳过读不出的条目', () => {
       '元数据 sessions/array 的 data 不是对象，已跳过',
     ]);
   });
+
+  it('files：data 不是对象的条目跳过并点名；缺写入时间或不是数字的照常返回，updatedAt 为 0', () =>
+    withFiles(async ({ mem, warns, goodAt }) => {
+      expect(await mem.listMetadata('sessions')).toEqual([
+        { key: 'good', data: { id: 'good' }, updatedAt: goodAt },
+        { key: 'no-time', data: { id: 'no-time' }, updatedAt: 0 },
+        { key: 'text-time', data: { id: 'text-time' }, updatedAt: 0 },
+      ]);
+      expect(warns.toSorted()).toEqual([
+        '元数据 sessions/array 的 data 不是对象，已跳过',
+        '元数据 sessions/bare 的 data 不是对象，已跳过',
+        '元数据 sessions/null 的 data 不是对象，已跳过',
+        '元数据 sessions/plain 的 data 不是对象，已跳过',
+      ]);
+    }));
 });
 
 // listMetadataKeys 只列键、不读 data：读不出的条目也在其中，按命名空间整体清理（clearMetadataNamespaces）靠它把坏条目一并删掉
@@ -120,6 +178,16 @@ describe('listMetadataKeys 连读不出的条目一并列出', () => {
     ]);
     expect(warns).toEqual([]);
   });
+
+  it('files：只列本命名空间的键，读不出的条目也列出，不记 warn', () =>
+    withFiles(async ({ mem, warns }) => {
+      await mem.saveMetadata('other', 'elsewhere', { id: 'elsewhere' });
+      expect(await mem.listMetadataKeys?.('sessions')).toEqual(
+        ['good', 'no-time', 'text-time', 'null', 'array', 'bare', 'plain'].toSorted(),
+      );
+      expect(await mem.listMetadataKeys?.('none')).toEqual([]);
+      expect(warns).toEqual([]);
+    }));
 });
 
 // 单读一条读不出的条目：报错点名 namespace 与 key，不交回不是对象的值；当作没有的话，调用方随后的保存会把这条盖掉
@@ -157,4 +225,13 @@ describe('getMetadata 读到读不出的条目时报错点名', () => {
     expect(await svc.getMetadata('sessions', 'good')).toEqual({ id: 'good' });
     expect(await svc.getMetadata('sessions', 'absent')).toBeUndefined();
   });
+
+  it('files：data 不是对象的条目报错点名；读得出的照常返回，没有的为 undefined', () =>
+    withFiles(async ({ mem }) => {
+      for (const key of ['null', 'array', 'bare', 'plain']) {
+        await expect(mem.getMetadata('sessions', key)).rejects.toThrow(`元数据 sessions/${key} 的 data 不是对象`);
+      }
+      expect(await mem.getMetadata('sessions', 'good')).toEqual({ id: 'good' });
+      expect(await mem.getMetadata('sessions', 'absent')).toBeUndefined();
+    }));
 });

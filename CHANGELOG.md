@@ -855,6 +855,11 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：账号里带冒号的人，人物 id 按第一个冒号拆出平台与账号：`/relation cleanup person <平台>:<账号>` 删的是这个人，提取提示的「窗口内已知参与者」与注入速览里不在图中的关系另一端写全账号；原先账号只取到它自己的第一个冒号之前，`cleanup person` 删的是账号为这一段的另一个人，回执照样写给的 id。
 - @aalis/plugin-user-relation（破坏性）：删静态方法 `RelationService.personId`。人物 id 用 @aalis/schema-message 新增的 `identityKey` 拼（`<平台>:<账号>`，与原先逐字相同），`parseIdentityKey` 按第一个冒号拆；画像档案与第三方账号绑定的键同样由它拼，存量数据照旧读得到。
 
+### 记忆的明文文件后端
+
+- 新包 @aalis/plugin-memory-files：`memory` 服务的又一个后端，消息与元数据存成能直接打开、搜索、手改的文件，位置向存储要（配置项 `path`，缺省 `data:/memory`）。每个会话一个 `messages/<文件名>.jsonl`，一行一条消息（全部字段原样，归档的带 `"archived": true`），新消息追加一行，归档、改正文、按时间戳换与删先写同目录的临时文件再换上；每个命名空间一个 `metadata/<文件名>.json`，键到 `{ data, updatedAt }`，两格缩进，同样先写临时文件再换上。文件名由 id 转义：小写字母、数字、`-` 与 `_` 原样，其余按 UTF-8 每个字节写成 `%XX`。不缓存，运行中手改下一次读就生效；同一个文件上的读与改在本进程里排队，手改与程序同时写同一个文件时可能丢掉一边的改动。读不出的消息行、不是 JSON 对象的元数据文件报错点名，不跳过。不提供跨会话最近消息，换成它时跨会话历史不注入；一次 `commitMetadata` 写到几个命名空间时逐个文件换上，不是全成或全不成。注册优先级 1，记忆后端同一时间只启用一个，与 sqlite 同时启用时选中 sqlite。
+- create-aalis：`--advanced` 的记忆后端多一项「明文文件」，full 档也装上它。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：
