@@ -69,7 +69,7 @@ export const MINIMAL_BASE = [
 
 // standard 在 minimal 之上增加的常用能力（人设 / 记忆增强 / 常用工具 / 调度套件 / 技能 / 会话增强 / 诊断）。
 // 平台与语义记忆由提问选；联网搜索要 key，默认不装，需要时在插件市场装（full 档带它）。
-// 触及按一次工具调用签发凭据（这次调用能碰本机的什么），与系统工具同在这一档。
+// 触及按一次工具调用签发凭据（这次调用能碰本机的什么），与系统工具同在这一档；隔离执行的 OS 沙箱也在这一档。
 // 聊天审批让 IM 的群与私聊里能批的人在那个窗口里批准那里发起的事，没选 IM 平台时它不接入。
 // 数据目录里的插件把 self/plugins 下的插件包交给宿主装载，与人设、技能同在这一档。
 export const STANDARD_EXTRA = [
@@ -80,6 +80,7 @@ export const STANDARD_EXTRA = [
   '@aalis/plugin-file-reader',
   '@aalis/plugin-tool-system',
   '@aalis/plugin-reach',
+  '@aalis/plugin-code-sandbox-os',
   '@aalis/plugin-tool-search',
   '@aalis/plugin-media',
   '@aalis/plugin-scheduler',
@@ -302,9 +303,6 @@ export function pluginSet(plan: Plan, lancedb: boolean): Set<string> {
     set.add('@aalis/plugin-webui-client');
     set.add('@aalis/plugin-package-manager');
   }
-  // 选了 code_runner 就自动带上 OS 沙箱实现：默认 sandbox.mode=auto，缺沙箱后端会 fail-closed
-  // 拒绝执行代码，故把隔离实现一并装上（macOS sandbox-exec 自带；Linux 还需系统装 bubblewrap）。
-  if (set.has('@aalis/plugin-tool-code-runner')) set.add('@aalis/plugin-code-sandbox-os');
   return set;
 }
 
@@ -421,7 +419,6 @@ const STATIC_OTHERS = [
   'office',
   'okx-trading',
   'tool-browser',
-  'tool-code-runner',
   'tool-math',
   'tool-onebot',
   'usage-stats',
@@ -448,7 +445,7 @@ interface Found {
  * 且按名判定会被改名打穿：`plugin-*-api` → `api-*` 之后 `/-api$/` 全部失配。
  *
  * 剩下的 `code-sandbox` 是**真功能插件**（带 aalis-plugin），排除理由与类型无关：它是
- * 选了 code_runner 时由脚手架自动带上的沙箱基建，不是用户「选功能」时该看到的条目。
+ * 隔离执行的基建，随 standard 档装上，不是用户「选功能」时该看到的条目。
  * 纯函数，便于单测。
  */
 export function toPluginCatalog(data: { objects?: Array<{ package: { name: string } }> }): CatalogEntry[] {

@@ -56,6 +56,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         description:
           `在本机 ${platformName} 系统的 ${shellName} 中执行命令并返回结果。${syntaxHint} ` +
           '适用于运行脚本、安装依赖、编译项目、git 操作、系统管理等。' +
+          '多行的脚本（Python、JavaScript 等）先用文件工具写成文件，再用它执行。' +
           '命令在服务器本地执行，拥有当前进程的完整权限。' +
           '要跑很久的命令（构建、测试、开发服务器、文件监视）同样用它：到时没结束会转到后台。' +
           '命令按前台写法给出，不要再加 & 或 nohup：命令自己放到后台的子进程在 shell 退出后不受管理，无法停止，也没有结束通知。' +

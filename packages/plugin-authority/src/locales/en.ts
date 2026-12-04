@@ -141,7 +141,7 @@ export default defineLocale<Source>()({
   groupsCleared: 'Cleared the permission groups of {target}',
   groupsTab: 'Permission groups',
   groupsTable:
-    "Groups only grant: an operation above a member's level is allowed when an entry in one of their groups covers it; hard denials and bans still refuse first. Groups do not open tool group gates, and tools that need confirmation still need the owner's approval. Members can use local reads and execution that need no confirmation (such as file_read and run_python) in tool groups the session has enabled. Wildcards and tool-group: also cover tools registered later.",
+    "Groups only grant: an operation above a member's level is allowed when an entry in one of their groups covers it; hard denials and bans still refuse first. Groups do not open tool group gates, and tools that need confirmation still need the owner's approval. Members can use local tools that need no confirmation (such as file_read and file_write) in tool groups the session has enabled. Wildcards and tool-group: also cover tools registered later.",
   groupsEmpty: 'No permission groups yet',
   groupName: 'Group name',
   groupGrants: 'Grant entries',

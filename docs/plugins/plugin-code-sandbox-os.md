@@ -6,8 +6,7 @@
 
 ## 概述
 
-`code-sandbox` 服务的 OS 原生实现：用系统自带的隔离机制把不可信代码（[code_runner](./plugin-tool-code-runner.md)
-的 Python/JS）关进牢笼运行。**不是容器**（不依赖 Docker/守护进程），用 `npm` 装上即用。
+`code-sandbox` 服务的 OS 原生实现：用系统自带的隔离机制把不可信代码关进牢笼运行。**不是容器**（不依赖 Docker/守护进程），用 `npm` 装上即用。
 
 | 平台 | 机制 | 是否需额外安装 |
 |---|---|---|
@@ -33,7 +32,7 @@ export default definePlugin({
 
 ## 设计要点
 
-- **独立服务，不污染通用 `process` 契约**：「隔离执行不可信代码」是 code_runner 独有诉求，故自成
+- **独立服务，不污染通用 `process` 契约**：「隔离执行不可信代码」只有替模型跑命令或代码的一方需要，故自成
   `code-sandbox` 服务，而非给所有子进程共享的 `ProcessService` 加字段。
 - **经 `caps.processService.use` spawn**：把命令包成 `bwrap …` / `sandbox-exec …` 后交给现有 `process` 服务执行——
   沙箱相关的逻辑不进 api-process / process-local；也不直接 import `node:child_process`/`node:fs`（后端探测用经 process 服务的功能性试跑）。
@@ -46,7 +45,7 @@ export default definePlugin({
 
 ## 没有后端时
 
-探测不通或平台没有后端时，本插件照样提供 `code-sandbox`（`available=false`），记一条 warn：「没有可用的 OS 沙箱，「代码执行器」的「隔离模式」选「自动」时会拒绝执行代码」，后接修法与原因。修法按平台写：Linux 装上 bubblewrap、开启非特权用户命名空间，在容器里运行时还要能挂 `/proc`；macOS 确认 `/usr/bin/sandbox-exec` 能执行；其它平台在 macOS、Linux 或 WSL 上运行。原因是探测命令的退出码、终止信号或启动失败的报错。
+探测不通或平台没有后端时，本插件照样提供 `code-sandbox`（`available=false`），记一条 warn：「没有可用的 OS 沙箱，要求隔离的执行会被拒绝」，后接修法与原因。修法按平台写：Linux 装上 bubblewrap、开启非特权用户命名空间，在容器里运行时还要能挂 `/proc`；macOS 确认 `/usr/bin/sandbox-exec` 能执行；其它平台在 macOS、Linux 或 WSL 上运行。原因是探测命令的退出码、终止信号或启动失败的报错。
 
 装了诊断插件时登记检查项 `env/code-sandbox.backend`（「代码沙箱」）：没有后端时报 warn，`detail` 是上面的修法与原因；有后端时报 ok，写出后端（`seatbelt` 或 `bwrap`）。没装 doctor 时不登记。
 
@@ -54,14 +53,14 @@ export default definePlugin({
 
 | 维度 | 行为 |
 |---|---|
-| 文件**写** | 仅 workspace + 本次临时目录可写，其余只读/拒写 |
+| 文件**写** | 仅 `policy.fsWrite` 里的目录可写，其余只读/拒写 |
 | 文件**读** | 放开（解释器需系统库；故**不防读取本机其它文件**——要防读需 WASM/microVM 实现） |
-| 网络 | 默认断网（`code_runner` 的 `sandbox.network=deny`）；可整体放开，但**无法按域名过滤** |
+| 网络 | 按 `policy.network`：`deny` 断网；`allow` 整体放开，**无法按域名过滤** |
 | 环境变量 | 仅放行白名单（`--clearenv`/`env -i`），宿主 secrets 不进沙箱 |
 | 信号 | 只能发给沙箱里的进程（脚本自己与它启动的子孙），沙箱外同一用户的进程（包括 Aalis 自己）发不到：macOS 由 Seatbelt 限定信号目标（`(allow signal (target same-sandbox))`），Linux 由 pid 命名空间隔开 |
 | POSIX 信号量 | macOS 按建它的进程放行（`(allow ipc-posix-sem (semaphore-owner same-sandbox))`）：沙箱里建的照常用（Python 的 multiprocessing 的锁与 `Queue` 靠它），沙箱外仍在运行的进程建的按名字也打不开；建它的进程已退出、名字没被删的不在此限。Linux 挂的是沙箱自己的 `/dev`（`--dev /dev`），`/dev/shm` 下的具名信号量只在沙箱内可见 |
 | POSIX 共享内存 | macOS 不放行：Seatbelt 对共享内存只能按名字过滤、不能按建它的进程，放行就能按名字读写、删掉沙箱外同一用户进程建的。沙箱内外都不能经具名共享内存交换数据，Python 的 `multiprocessing.shared_memory` 在 macOS 沙箱里报 `PermissionError`（`Queue`、`Pool`、`Value` 不靠它，照常）。Linux 挂的是沙箱自己的 `/dev`（`--dev /dev`），`/dev/shm` 下的共享内存只在沙箱内可见，沙箱里建的照常用 |
-| 资源/超时 | 不限 CPU、内存与运行时长。code_runner 不带超时：等多久由执行器的让出时限管，到点转后台、脚本照常运行，只由中止信号停下；别的调用方给了 `SandboxRunRequest.timeout` 时，到点由 process 服务对外层启动器所在的进程组发 SIGKILL |
+| 资源/超时 | 不限 CPU、内存与运行时长。调用方给了 `SandboxRunRequest.timeout` 时，到点由 process 服务对外层启动器所在的进程组发 SIGKILL；没给的只由中止信号停下 |
 | 停止键 | 回合中止时按 process 服务的中止语义停掉：POSIX 先 SIGTERM、宽限 2000ms 后 SIGKILL，打的是外层启动器所在的进程组 |
 
 **一句话**：防「写出工作区 / 联网外泄 / 篡改系统」，是对原「裸子进程」的实打实安全升级；不防本机文件读取。
@@ -83,5 +82,5 @@ interface CodeSandboxService {
 }
 ```
 
-`code_runner` 用法：取服务 → `available` 为假则拒绝执行（不裸跑）→ 为真则 `run()`。见
-[plugin-tool-code-runner](./plugin-tool-code-runner.md) 的「沙箱」节。
+调用方用法：取服务 → `available` 为假则拒绝执行（不裸跑）→ 为真则 `run()`。见
+[code-sandbox 服务](../services/code-sandbox.md) 的「标准消费方式」。

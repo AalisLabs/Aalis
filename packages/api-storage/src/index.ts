@@ -130,7 +130,7 @@ export interface LocalFiles {
  *    这是为防止上层代码意外越界（防 bug），不是用来对抗恶意子进程。
  * 3) **审计点**：所有读/写/删都经过 logger，便于事后排查。
  *
- * 它**不是**沙箱：`resolveLocalPath` 一旦把绝对路径交给 `run_python`、shell 等子进程，
+ * 它**不是**沙箱：`resolveLocalPath` 一旦把绝对路径交给子进程，
  * 子进程可以访问当前 OS 用户能访问的任何文件。真正的隔离应该靠 OS 用户权限或容器，
  * 不应该指望这一层。
  */
@@ -168,7 +168,7 @@ export interface StorageService {
   mkdir(uri: string): Promise<string>;
   delete(uri: string): Promise<void>;
   /**
-   * 把 storage URI 解析为本机绝对路径，给必须按本机路径读写的一方用：子进程（shell、code-runner），以及自己打开文件的插件
+   * 把 storage URI 解析为本机绝对路径，给必须按本机路径读写的一方用：子进程，以及自己打开文件的插件
    * （数据库文件、只追加的记录）。
    *
    * 注意：解析过程会校验目标位于声明的根内，但**不会限制后续子进程的访问范围**。
@@ -253,7 +253,7 @@ export function canIssueFileHandle(roots: readonly StorageRootInfo[], uri: strin
 }
 
 /**
- * 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）：不是存储地址，配置路径与工具路径都不接受。
+ * 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）：不是存储地址。
  * Windows 盘符文法与单字母根名冲突，一律按盘符认（根名文法见 docs/concepts/storage-uri-grammar.md）
  */
 export function isHostAbsolutePath(input: string): boolean {
@@ -264,7 +264,6 @@ export function isHostAbsolutePath(input: string): boolean {
  * 把配置里的路径/裸名归一为 storage URI —— 契约级文法，全体消费者复用，勿各自重抄。
  * - 本机路径（宿主机绝对路径与数据目录简写 `~/…`）→ 抛配置错误（不带堆栈），写明要填 storage URI 并举例：
  *   首段当根名只会撞上「未知存储根」，而首段恰好与某个根同名时（如 `/data/x`）会悄悄落到那个根里。
- *   数据目录简写不进 {@link isHostAbsolutePath}：那是工具路径也用的判据，工具侧的 `~` 按普通目录名相对 cwd 求值
  * - 已是 storage URI（含 `:/`）→ 原样返回。
  * - `foo/bar`（含 `/`，可带前导 `./`）→ `foo:/bar`（首段当根名）。
  * - `name`（单段裸名）→ `<fallbackRoot>:/name`（默认归 data 根相对路径，而非把裸名当根名——
@@ -323,35 +322,6 @@ function joinStorageUri(root: string, segments: readonly string[]): string {
 /** 反斜杠/正斜杠混排统一成正斜杠。 */
 function unifySlashes(input: string): string {
   return input.replace(/\\/g, '/');
-}
-
-/**
- * 把**工具用户输入的路径**求值为完整 storage URI —— 工具侧路径解析的唯一入口，
- * 与 `toStorageUri`（配置路径归一）语义不同。规则（按顺序）：
- * 1. 空 / `.` → 当前 `cwd` 自身
- * 2. 宿主机绝对路径（{@link isHostAbsolutePath}）→ 抛错（安全：禁止越出存储体系访问宿主文件系统）。
- *    单字母根名在这里不可达
- * 3. 含 `:/` → 视为完整 storage URI，归一化（消 `.`/`..`）后返回（任意根；根级访问控制在别处做）
- * 4. 其它 → 相对 `cwd` 求值（与 unix shell 一致：`foo` 落在 cwd 之下）
- *
- * `cwd` 必须是合法 storage URI（如 `workspace:/`、`data:/work`）；调用方传各自的工作目录。
- */
-export function resolveAgainstCwd(input: string | undefined, cwd: string): string {
-  const raw = (input ?? '').trim();
-  const cwdParsed = parseStorageUri(cwd);
-  if (!raw || raw === '.') return joinStorageUri(cwdParsed.root, cwdParsed.segments);
-  if (isHostAbsolutePath(raw)) {
-    throw new Error(
-      `不接受宿主机绝对路径 "${raw}"。请改用 storage URI（如 aalis:/packages/core）` +
-        `或相对当前 cwd 的路径。调用 cwd 工具可查看当前目录与所有可用 storage 根。`,
-    );
-  }
-  if (/^[a-zA-Z][a-zA-Z0-9_-]*:\//.test(raw)) {
-    const parsed = parseStorageUri(unifySlashes(raw));
-    return joinStorageUri(parsed.root, parsed.segments);
-  }
-  const relSegments = unifySlashes(raw).split('/').filter(Boolean);
-  return joinStorageUri(cwdParsed.root, normalizeSegments([...cwdParsed.segments, ...relSegments]));
 }
 
 // ----- 大文件尾读工具 -----

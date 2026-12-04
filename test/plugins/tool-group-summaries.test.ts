@@ -11,7 +11,6 @@ import skillsPlugin from '../../packages/plugin-skills/src/index.js';
 import subtaskPlugin from '../../packages/plugin-subtask/src/index.js';
 import todoListPlugin from '../../packages/plugin-todo-list/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
-import codeRunnerPlugin from '../../packages/plugin-tool-code-runner/src/index.js';
 import mathPlugin from '../../packages/plugin-tool-math/src/index.js';
 import toolOnebotPlugin from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionToolPlugin from '../../packages/plugin-tool-session/src/index.js';
@@ -38,7 +37,6 @@ const OKX = { apiKey: 'zz-key', secretKey: 'zz-secret', passphrase: 'zz-pass' };
 
 const CASES: [string, PluginDefinition, string[], Record<string, unknown>?, Around?][] = [
   ['tool-system', toolSystemPlugin, ['system']],
-  ['tool-code-runner', codeRunnerPlugin, ['code-runner']],
   ['tool-browser', browserPlugin, ['browser']],
   ['tool-math', mathPlugin, ['math']],
   ['tool-session', sessionToolPlugin, ['session-history']],

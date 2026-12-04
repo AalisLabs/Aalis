@@ -68,7 +68,7 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
     （`tool:`、`command:` 可带通配，`tool-group:` 按工具的分组）。按授权身份判，与等级同一个身份；
     组不放宽确认，需要确认的工具对不是 owner 的成员照旧要 owner 审批；组不开工具分组闸，分组闸在守卫之前。
     写法不对的条目与没定义的组不放行任何东西（失败关闭）。触及接线之前，组与等级一样：成员在开了 `system`、
-    `code-runner`、`skills` 等分组的会话里，能用不需确认的本机读与执行，给组放行条目时要按给等级同样看待。
+    `skills` 等分组的会话里，能用不需确认的本机工具，给组放行条目时要按给等级同样看待。
 
 - **轴 B · 确认（是不是你本人此刻要做）**：HITL（human-in-the-loop）意图确认，与等级无关。
   关键点是 **owner 也受确认约束**——这道关卡专门为「owner 会话被提示注入借权、静默调用高危操作」的场景设计。
@@ -128,8 +128,8 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
 
 - **群里别人的话会引导 owner 这一轮。** 群的历史在上下文里，别人的话可能让她在 owner 触发的一轮里做 owner 没想做的事。
   要审批的动作由 owner 在卡上看过具体命令、路径与参数再批，卡写明这一轮在哪个会话（WebUI 的卡出现在这个群的时间线上，聊天里的卡就发在这个群里）；
-  不要审批的读类动作（如档位不问就放行的读本机文件、在范围之内取别的会话的东西）没有这道关。缓解只有：群的工具分组按需开（`system`、
-  `code-runner` 等默认不开），外来内容照旧包成不可信数据。按上下文里出现过谁来收紧，会把群主合法的管理压到群里权限最低
+  不要审批的读类动作（如档位不问就放行的读本机文件、在范围之内取别的会话的东西）没有这道关。缓解只有：群的工具分组按需开（`system`
+  等默认不开），外来内容照旧包成不可信数据。按上下文里出现过谁来收紧，会把群主合法的管理压到群里权限最低
   的人，所以不这样做，历史里的引导没有规则级的缓解。她点名之后、这一轮读历史之前群友发的没点名的话是历史；她引用或转发
   群友的消息再点名她，群友写的内容就在她自己这条输入里，由她担保。
 - **续做读到任务期间群里后来的话。** 续做那一轮开在后台任务结束时，读的是那时的群历史，任务跑着的几分钟到几小时里群友发的
@@ -503,12 +503,12 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 
 ## 4. code-sandbox-os：OS 级边界，不是强隔离
 
-`code_runner` 执行不可信代码（LLM 生成的脚本）时，会经 `@aalis/plugin-code-sandbox-os`
+要执行不可信代码（LLM 生成的脚本）的插件，可以经 `@aalis/plugin-code-sandbox-os`
 把子进程包进 OS 原生沙箱：Linux 上是 `bubblewrap`（bwrap），macOS 上是 `sandbox-exec`（Seatbelt）。
 
 它**强制**以下约束：
 
-- **写限定**：只放行 `policy.fsWrite` 白名单目录（工作区加上本次临时目录），其余目录只读。
+- **写限定**：只放行 `policy.fsWrite` 白名单目录，其余目录只读。
   实现上，Seatbelt 用 `deny default` 加 `allow file-write*` 仅对白名单放行；
   bwrap 用 `--ro-bind / /` 加 `--bind` 白名单。
 - **网络粗粒度开关**：`policy.network` 为 `'deny'` 时默认断网（Seatbelt 用 `(deny network*)`，
@@ -522,11 +522,11 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 - 内核漏洞 / 提权 / sandbox 逃逸——这是 OS 级边界，不是 gVisor / 虚拟机级别的强隔离。
 
 **fail-closed 是不变量**：当操作要求隔离（`policy` 非空）但本机没有可用后端时，
-`code_runner` 会**拒绝执行**，而不是静默地裸跑。后端可用性靠**功能性试跑**探测——
+消费方必须**拒绝执行**，而不是静默地裸跑。后端可用性靠**功能性试跑**探测——
 真正执行一次最小沙箱命令，同时覆盖「命令存在」和「Linux unprivileged userns 真能用」两点。
 
 > 如果你的插件要执行不可信代码，请在 `uses` 里声明 `codeSandbox: optional(codeSandbox)`，先看 `codeSandbox.present` 再读 `codeSandbox.use.available`，不在场或为假时就 fail-closed，
-> 不要自己 `child_process.spawn` 裸跑（参见 [`code-runner` 文档](../plugins/plugin-tool-code-runner.md)、
+> 不要自己 `child_process.spawn` 裸跑（参见 [`code-sandbox` 服务](../services/code-sandbox.md)、
 > [`code-sandbox-os` 文档](../plugins/plugin-code-sandbox-os.md)）。
 
 ---
@@ -538,7 +538,7 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
 契约中对此有明确说明。
 
 需要注意的关键陷阱：`resolveLocalPath(uri)` 会把 storage URI 解析成一个 **OS 绝对路径**，
-再交给 shell、`run_python` 等子进程。一旦子进程拿到这条路径，
+再交给 shell 等子进程。一旦子进程拿到这条路径，
 **它就能访问当前 OS 用户能访问的任何文件**——storage 那层校验对子进程毫无约束力。
 真正的隔离要靠 §4 的 OS 沙箱或 OS 用户权限。
 
@@ -697,8 +697,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
   forward-ref [DI 服务模型](./service-model.md)
 - forward-ref 服务文档：[`services/authority`](../services/authority.md)（裁决服务全量 API）·
   [`services/storage`](../services/storage.md) · [`services/process`](../services/process.md)
-- 相关插件文档：[`plugin-tool-code-runner`](../plugins/plugin-tool-code-runner.md) ·
-  [`plugin-code-sandbox-os`](../plugins/plugin-code-sandbox-os.md) · [`plugin-authority`](../plugins/plugin-authority.md)
+- 相关插件文档：[`plugin-code-sandbox-os`](../plugins/plugin-code-sandbox-os.md) · [`plugin-authority`](../plugins/plugin-authority.md)
 - 多用户 / 云端：搁置（未实现）
 
 ## WebUI 的插件前端

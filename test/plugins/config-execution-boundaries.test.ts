@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { processService } from '../../packages/api-process/src/index.js';
 import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import draw from '../../packages/plugin-draw/src/index.js';
-import codeRunner from '../../packages/plugin-tool-code-runner/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
@@ -18,7 +15,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw, config: Record<string, unknown>) {
+async function start(plugin: typeof toolSystem | typeof draw, config: Record<string, unknown>) {
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   const host = app.bind({ provide });
@@ -26,10 +23,6 @@ async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw
   const registerTool = vi.spyOn(registry, 'register');
   const registerGroup = vi.spyOn(registry, 'registerGroup');
   host.provide.use(tools, registry);
-  if (plugin === codeRunner) {
-    host.provide.use(storage, {} as never);
-    host.provide.use(processService, {} as never);
-  }
   if (plugin === toolSystem) {
     host.provide.use(reach, {} as never);
     host.provide.use(sessionManager, {} as never);
@@ -46,20 +39,6 @@ async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw
 }
 
 describe('执行工具配置边界', () => {
-  it.each([
-    { python: { interpreter: false } },
-    { python: { enabled: 'false' } },
-    { sandbox: { mode: 'unknown' } },
-    { sandbox: { network: ['allow'] } },
-    { workingDirectory: {} },
-  ])('code-runner 的坏执行配置在注册工具前拒绝：%j', async config => {
-    const { state, registerTool, registerGroup } = await start(codeRunner, config);
-    expect(state?.state).toBe('error');
-    expect(state?.error).toContain('配置项');
-    expect(registerTool).not.toHaveBeenCalled();
-    expect(registerGroup).not.toHaveBeenCalled();
-  });
-
   it.each([
     { file: { enabled: 'false' } },
     { shell: { enabled: 1 } },

@@ -29,7 +29,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 const probes = process.platform === 'darwin' || process.platform === 'linux';
 
 /** 没有后端时的结论、各平台的修法与没有探测分支时的那一句 */
-const NONE = '没有可用的 OS 沙箱，「代码执行器」的「隔离模式」选「自动」时会拒绝执行代码';
+const NONE = '没有可用的 OS 沙箱，要求隔离的执行会被拒绝';
 const FIX: Partial<Record<NodeJS.Platform, string>> = {
   darwin: 'sandbox-exec 是 macOS 自带的，确认 /usr/bin/sandbox-exec 能执行后重载本插件',
   linux:
@@ -308,9 +308,7 @@ describe('doctor 的「代码沙箱」项', () => {
       detail: expect.stringMatching(new RegExp(`^${FIX[process.platform]}。探测 \\S+ 失败：退出码 1$`)),
     });
     const english = (text: unknown) => resolveText(text as never, ['en']);
-    expect(english(result?.message)).toBe(
-      'No OS sandbox is available; “Code runner” refuses to run code when “Isolation mode” is “Automatic”',
-    );
+    expect(english(result?.message)).toBe('No OS sandbox is available; execution that requires isolation is refused');
     expect(english(result?.detail)).toMatch(/ reload this plugin.*\. Probing \S+ failed: exit code 1$/i);
   });
 

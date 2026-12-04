@@ -1,6 +1,6 @@
 # @aalis/api-code-sandbox
 
-代码沙箱契约：在 OS 隔离下执行不可信代码的服务接口（code_runner 等消费）
+代码沙箱契约：在 OS 隔离下执行不可信代码的服务接口
 
 ## 安装
 

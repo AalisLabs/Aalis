@@ -478,7 +478,7 @@ Aalis 市场走**纯 npm 路线**，无自建服务器、无静态索引——�
 5. **发布**：在插件包目录执行 `npm publish`。不发布的插件用 `npm install --install-links <插件目录>` 或 `npm pack` 出的 tarball 装进 Aalis 项目，见 [第三方插件开发者指南](guide/third-party-plugin.md#two-cores) 里拷贝安装的写法。
 
 > 安全模型：市场是**透明披露 + 用户知情同意**，不是技术隔离。安装第三方插件
-> 等于授予它声明的能力；真正的执行隔离（如 code_runner 沙箱）由容器化层负责。
+> 等于授予它声明的能力；真正的执行隔离由容器化层负责。
 
 ## 相关文档
 

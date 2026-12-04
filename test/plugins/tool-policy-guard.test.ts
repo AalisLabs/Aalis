@@ -17,7 +17,6 @@ import scheduler from '../../packages/plugin-scheduler/src/index.js';
 import skills from '../../packages/plugin-skills/src/index.js';
 import subtask from '../../packages/plugin-subtask/src/index.js';
 import browser from '../../packages/plugin-tool-browser/src/index.js';
-import codeRunner from '../../packages/plugin-tool-code-runner/src/index.js';
 import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
@@ -106,10 +105,9 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
     }
   });
 
-  it('下载、读环境变量、跑代码、工作流定义的写入、开关 MCP 服务器没有范围内门槛', async () => {
+  it('下载、读环境变量、工作流定义的写入、开关 MCP 服务器没有范围内门槛', async () => {
     const found = {
       ...pick(await policiesOf(toolSystem), ['http_download', 'env_get']),
-      ...pick(await policiesOf(codeRunner), ['run_python', 'run_javascript']),
       ...pick(await policiesOf(workflow), ['workflow_define']),
       ...pick(await policiesOf(mcpClient, MCP_CONFIG), ['mcp_set_server_enabled']),
     };

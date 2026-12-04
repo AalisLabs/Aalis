@@ -36,7 +36,6 @@
 | `llm-*` | 各 LLM provider 插件 | HTTP client | n/a | n/a | 同上 |
 | `storage` | `@aalis/plugin-storage-local` | fs handles | 磁盘 | 是 | 文件系统抽象，重载安全 |
 | `tools.search` | `@aalis/plugin-tool-search` | 配置 | n/a | n/a | 重建即可用 |
-| `tools.code-runner` | `@aalis/plugin-tool-code-runner` | runner 进程池 | n/a | 否 | 重建会创建新进程池，正在执行的任务会丢失 |
 | `tools.browser` | `@aalis/plugin-tool-browser` | Playwright 会话 | n/a | 否 | 重建会断开当前浏览器会话 |
 | `todo-list` | `@aalis/plugin-todo-list` | 无 | memory 服务 | 是 | 清单按会话存进 memory 服务，memory 是必需依赖 |
 | `user-profile` | `@aalis/plugin-user-profile` | profile 缓存 | memory 服务 | 是 | 走 memory 服务持久化 |

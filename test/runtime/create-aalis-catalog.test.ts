@@ -24,7 +24,7 @@ describe('toPluginCatalog（npm search → 插件目录）', () => {
     expect(toPluginCatalog({ objects: [] })).toEqual([]);
   });
 
-  it('剔除 code-sandbox 沙箱基建（选 code-runner 时自动带入，不该单独可选）', () => {
+  it('剔除 code-sandbox 沙箱基建（不该单独可选）', () => {
     const data = {
       objects: [
         { package: { name: '@aalis/plugin-llm-openai', description: 'LLM' } },

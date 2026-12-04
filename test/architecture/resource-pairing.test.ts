@@ -26,7 +26,6 @@ const WHITELIST = new Map<string, string>([
   // fetch：浏览器端代码，与不是调用的字样
   ['fetch plugin-webui-server/auth.ts', '登录页模板串内的浏览器端 JS'],
   ['fetch plugin-webui-server/client-switch-page.ts', '页面模板串内的浏览器端 JS'],
-  ['fetch plugin-tool-code-runner/index.ts', '`fetch(` 出现在工具描述字符串里，不是调用'],
   ['fetch plugin-network/egress.ts', '网络服务替调用方连固定服务：时限由调用方经 init.signal 给（契约写明），不另设'],
   // spawn：契约、实现方、以及寿命由外部决定的进程
   ['spawn api-process/index.ts', '契约声明，无实现'],
@@ -44,10 +43,6 @@ const WHITELIST = new Map<string, string>([
   // 声明可转后台的工具（RegisteredTool.background）：等多久由工具执行器的让出时限管（对话回合里到时转后台、回合照常往下走，
   // 不在对话回合里的调用到时被中止），停只认执行器给这次调用的中止信号，不另设「到时就杀」的超时
   ['spawn plugin-tool-system/tools/shell.ts', 'exec 声明可转后台，子进程随执行器给这次调用的中止信号停'],
-  [
-    'spawn plugin-tool-code-runner/runner.ts',
-    'run_python、run_javascript 声明可转后台，脚本随执行器给这次调用的中止信号停',
-  ],
   ['spawn plugin-office/tools/pdf.ts', 'pdf_convert 声明可转后台，LibreOffice 随执行器给这次调用的中止信号停'],
   ['spawn plugin-draw/gif.ts', 'draw_animation 声明可转后台，两遍 ffmpeg 编码随执行器给这次调用的中止信号停'],
 ]);

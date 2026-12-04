@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildSeatbeltArgs } from '../../packages/plugin-code-sandbox-os/src/sandbox.js';
 
 // ════════════════════════════════════════════════════════════
-// macOS 沙箱（Seatbelt）的规则用真实的 sandbox-exec 跑，命令经 buildSeatbeltArgs 包装，与 code_runner 同一条路径；只在 macOS 上测。
+// macOS 沙箱（Seatbelt）的规则用真实的 sandbox-exec 跑，命令经 buildSeatbeltArgs 包装，与沙箱服务的 run 同一条路径；只在 macOS 上测。
 // - 信号只能发给同一沙箱里的进程：给沙箱外同一用户的进程（包括 Aalis 自己）发信号被拒，杀自己启动的子进程照常。
 // - POSIX 信号量按建它的进程放行：同一沙箱里建的照常用（Python 的 multiprocessing 父子进程共用 Queue），
 //   沙箱外仍在运行的进程建的按名字打不开。

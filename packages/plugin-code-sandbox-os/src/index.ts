@@ -34,7 +34,7 @@ const PROBES: Partial<Record<NodeJS.Platform, { backend: SandboxBackend; cmd: st
     },
   };
 
-/** 没有后端时的结论：code_runner 的 auto 模式在没有沙箱时拒绝执行（fail-closed） */
+/** 没有后端时的结论：调用方在没有沙箱时拒绝执行（fail-closed） */
 const NONE = t('none');
 
 /**

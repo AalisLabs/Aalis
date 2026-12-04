@@ -78,7 +78,7 @@ export default definePlugin({
 
 ## 转后台与后台任务
 
-声明了 `background` 的工具（契约见 [api-tools](../api/api-tools.md#可转后台)）由执行器统一转后台，各工具不用自己管。第一方声明了的有：`exec`、`http_download`（[plugin-tool-system](plugin-tool-system.md)），`run_python`、`run_javascript`（[plugin-tool-code-runner](plugin-tool-code-runner.md)），`pdf_convert`（[plugin-office](plugin-office.md)），`draw_image`、`draw_animation`（[plugin-draw](plugin-draw.md)），`analyze_image`（[plugin-media](plugin-media.md)），以及 [plugin-mcp-client](plugin-mcp-client.md) 桥进来的工具（参数表里已有 `runInBackground` 或 `waitSeconds` 的除外）。
+声明了 `background` 的工具（契约见 [api-tools](../api/api-tools.md#可转后台)）由执行器统一转后台，各工具不用自己管。第一方声明了的有：`exec`、`http_download`（[plugin-tool-system](plugin-tool-system.md)），`pdf_convert`（[plugin-office](plugin-office.md)），`draw_image`、`draw_animation`（[plugin-draw](plugin-draw.md)），`analyze_image`（[plugin-media](plugin-media.md)），以及 [plugin-mcp-client](plugin-mcp-client.md) 桥进来的工具（参数表里已有 `runInBackground` 或 `waitSeconds` 的除外）。
 
 - **让出**：参数表补 `runInBackground` 与 `waitSeconds`，执行时先取出。过了守卫之后在前台等让出时限（`waitSeconds`，缺省取工具的 `yieldSeconds`，再缺省 30 秒，上限 `background.maxWaitSeconds`）。执行器给这次调用自己的中止信号：在前台时回合中止一并中止它；转后台的那一刻摘掉与回合的联动，之后停下这一轮（停止键、禁言等）都不动它。声明了 `scoped` 的在处理函数交取用判定（`approveFor`）时过守卫，守卫可能等一道审批，审批随这个信号撤销；交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
 - **登记**：到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（`backgroundTasks`），回给模型任务 id、已有输出的末尾（最多 2000 字）与「已转到后台，结束时会通知你；不必等它，可以先回复」。所有会话同一句。没转后台的调用不进登记表。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`）不转后台：带 `runInBackground` 直接回错，到时中止并回报已有输出。
@@ -126,7 +126,6 @@ return JSON.stringify({ status, body: wrapUntrustedContent(responseBody, `HTTP �
 
 - 工具集生产方：[plugin-tool-system](plugin-tool-system.md)、
   [plugin-tool-browser](plugin-tool-browser.md)、
-  [plugin-tool-code-runner](plugin-tool-code-runner.md)、
   [plugin-tool-math](plugin-tool-math.md)、
   [plugin-tool-search](plugin-tool-search.md)、
   [plugin-tool-onebot](plugin-tool-onebot.md)、

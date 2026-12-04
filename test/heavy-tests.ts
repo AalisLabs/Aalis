@@ -23,8 +23,8 @@ const PROCESS_TIMING_TESTS = [
   '**/test/plugins/process-local-lifetime.test.ts',
   '**/test/plugins/process-local-maxbuffer.test.ts',
   '**/test/plugins/tool-system-exec-abort.test.ts',
-  '**/test/plugins/code-runner-abort.test.ts',
   '**/test/plugins/code-sandbox-os-probe-abort.test.ts',
+  '**/test/plugins/code-sandbox-os-run-abort.test.ts',
 ];
 
 /** 推送前不跑的全部重测试：浏览器测试、中止真实子进程的测试，加上启动真实子进程与联网的集成测试 */

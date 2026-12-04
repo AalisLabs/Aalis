@@ -63,7 +63,7 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
  * 4. 宿主控制文件的执行点兜底：不管经哪个根进来，密钥文件读写都拒，主配置拒写（见 {@link HostFileGuard}）。
  * 5. 按触及凭据开本机文件视图（{@link LocalView}）：文件工具按真实路径读写，每次操作按凭据再核一次，改动交检查点。
  *
- * 它无法阻止 run_python / shell 等子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件——
+ * 它无法阻止子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件——
  * 这种隔离只能靠 OS 用户权限或容器层。请按这个边界来理解和配置。
  *
  * 关于 browsable：仅是给"文件浏览器类 UI"的 hint。WebUI 没有文件浏览页，不读它；

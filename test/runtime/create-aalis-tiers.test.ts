@@ -269,6 +269,12 @@ describe('create-aalis 生成的项目', () => {
     expect(servicesOf(pluginSet({ tier: 'full', catalog: null }, true)).has('reach')).toBe(true);
   });
 
+  it('standard 与 full 档带上代码沙箱的提供者（隔离执行的后端）', () => {
+    const standard = pluginSet({ tier: 'standard', picks: defaultPicks('standard', false) }, true);
+    expect(servicesOf(standard).has('code-sandbox')).toBe(true);
+    expect(servicesOf(pluginSet({ tier: 'full', catalog: null }, true)).has('code-sandbox')).toBe(true);
+  });
+
   it('standard 与 full 档带上聊天审批（owner 的 IM 私聊与群窗口作审批面）', () => {
     const name = '@aalis/plugin-chat-approval';
     expect(pluginSet({ tier: 'standard', picks: defaultPicks('standard', false) }, true).has(name)).toBe(true);

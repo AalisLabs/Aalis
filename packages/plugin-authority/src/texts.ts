@@ -132,7 +132,7 @@ const SOURCE = {
   groupsCleared: '已清空 {target} 的权限组',
   groupsTab: '权限组',
   groupsTable:
-    '组只加放行：等级不够的操作，所属组有条目覆盖即可用，硬禁与封禁照旧先拒。组不开工具分组闸；要确认的工具照旧要 owner 批。成员能用已开分组里不需确认的本机读与执行（如 file_read、run_python）。通配与 tool-group: 也覆盖以后新登记的工具。',
+    '组只加放行：等级不够的操作，所属组有条目覆盖即可用，硬禁与封禁照旧先拒。组不开工具分组闸；要确认的工具照旧要 owner 批。成员能用已开分组里不需确认的本机工具（如 file_read、file_write）。通配与 tool-group: 也覆盖以后新登记的工具。',
   groupsEmpty: '还没有权限组',
   groupName: '组名',
   groupGrants: '放行条目',

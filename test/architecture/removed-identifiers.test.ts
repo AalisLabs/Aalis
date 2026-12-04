@@ -305,7 +305,7 @@ const REMOVED: Array<[string, string]> = [
   // 下面几个名字别处另有同名的在用（plugin-media 的 guessMime、几个插件的 toUri、api-storage 的 STORAGE_URI_RE），
   // 按名字登记会误撞，登记删掉的那一份的写法
   ['guessMime(path', 'office 按路径扩展名猜插图的 MIME：按文件头判定的格式取'],
-  ['toUri(String(args.', 'office 的 pdf_convert 按「:/」认存储地址：走 api-storage 的 resolveAgainstCwd'],
+  ['toUri(String(args.', 'office 的 pdf_convert 按「:/」认存储地址：路径改为本机真实路径'],
   ['STORAGE_URI.test(uri)', 'WebUI 服务端 /api/media 自带的存储地址正则：按 api-storage 的 isStorageUri 认'],
   [
     'STORAGE_URI.test(src)',
@@ -530,6 +530,11 @@ const REMOVED: Array<[string, string]> = [
   ['LocalFileDeps', '媒体判据的本机文件判法：本机文件改写真实路径、走触及的判定'],
   ['storage_uri', '发附件、截图结果里的存储地址字段，合进 ref'],
   ['history_ref', '发附件按历史引用重发的参数，合进 ref'],
+  ['code-runner', '跑代码的插件 plugin-tool-code-runner 与它的工具分组：计算类的活走 exec'],
+  ['code_runner', '跑代码的插件 plugin-tool-code-runner：计算类的活走 exec'],
+  ['run_python', '跑代码的插件的工具：计算类的活走 exec'],
+  ['run_javascript', '跑代码的插件的工具：计算类的活走 exec'],
+  ['resolveAgainstCwd', '按存储地址把工具路径相对当前目录求值：工具路径改为本机真实路径'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

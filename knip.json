@@ -14,7 +14,6 @@
     "packages/plugin-adapter-onebot/src/types.ts": ["exports", "types"],
     "packages/plugin-adapter-onebot/src/forward.ts": ["types"],
     "packages/plugin-adapter-onebot/src/forward-expand.ts": ["types"],
-    "packages/plugin-tool-code-runner/src/runner.ts": ["types"],
     "packages/plugin-webui-server/src/auth.ts": ["types"],
     "packages/plugin-authority/src/user-store.ts": ["types"],
     "packages/plugin-user-relation/src/extractor.ts": ["exports", "types"],

@@ -655,6 +655,18 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-system：加 `file_take`（文件工具，`system` 组），把会话里收到的文件（`ref` 写会话里的文件引用）写到 `path`（必填，绝对或相对当前目录），目标已存在时拒绝、不覆盖，不超过 `file.maxWriteSize`。声明 `scoped`，普通门槛只有 owner、范围内 0 级、不确认，按一次写交判定（判写进去的位置）。文件先过媒体判据：本会话树的与调用所在会话历史里记下的照取；别的会话的只在取用范围内才取，取时按普通门槛，不在的直接拒、不出卡。可选依赖加记忆服务（判据认历史里记下的引用）。
 - @aalis/api-storage：本机文件视图的 `writeFile` 加 `options.exclusive`：目标已存在就抛错、不覆盖。@aalis/plugin-storage-local 照此实现。
 
+### 去掉跑代码的插件
+
+计算类的活改用系统工具的 `exec`：多行的脚本先用文件工具写成文件再执行。
+
+- @aalis/plugin-tool-code-runner（破坏性）：删除，连同 `run_python`、`run_javascript` 与 `code-runner` 工具分组。配置文档里它的配置节与工具分组设置里的 `code-runner` 不再有对应的插件。
+- @aalis/api-storage（破坏性）：删除 `resolveAgainstCwd`（按存储地址把工具路径相对当前目录求值，最后的使用方是上一条的插件）。
+- @aalis/plugin-tool-system：`exec` 的说明加一句：多行的脚本先用文件工具写成文件，再用它执行。
+- @aalis/plugin-code-sandbox-os：没有可用后端时的告警改为「没有可用的 OS 沙箱，要求隔离的执行会被拒绝」。
+- create-aalis：standard 档装上 @aalis/plugin-code-sandbox-os（原先只在选了跑代码的插件时带上）。
+- @aalis/plugin-authority：权限组页的说明里，组能放行的本机工具举例改为 `file_read`、`file_write`。
+- 只改注释与包说明：@aalis/api-code-sandbox、@aalis/plugin-storage-local。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

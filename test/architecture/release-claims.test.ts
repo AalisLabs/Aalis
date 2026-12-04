@@ -20,7 +20,7 @@ const CORE_PEER_021 = '>=0.21.0 <1.0.0';
  * 2026-10-31 一节发布的包里带 core peer 的 107 个一律抬到 0.21（新版插件的显示名与页面标题是文字对象，core 0.21 起才收）；
  * 其中六个之后移出主仓、改做仓外的扩展插件，56 个在 2026-11-13 一节抬到 0.22，仓里剩 45 个
  */
-const CORE_PEER_021_COUNT = 45;
+const CORE_PEER_021_COUNT = 44;
 /** 留在更早下限的：用不到之后各版 core 的新东西 */
 const EARLIER = [
   'api-asr = >=0.20.0 <1.0.0',
@@ -69,7 +69,7 @@ function gte(a: [number, number, number], b: [number, number, number]): boolean 
 }
 
 describe('发布声明（2026-11-14 一节）', () => {
-  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，62 个为 >=0.22.0 <1.0.0，45 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
+  it('带 @aalis/core peer 的包：api-doctor 为 >=0.23.0 <1.0.0，62 个为 >=0.22.0 <1.0.0，44 个为 >=0.21.0 <1.0.0，其余 10 个留在更早的下限', () => {
     const hits: Array<{ dir: string; spec: string }> = [];
     for (const dir of dirs()) {
       const manifest = readManifest(dir);

@@ -41,7 +41,7 @@ checkpoint …）都复用它们。自行重写一份正则，迟早与它们漂
 const STORAGE_URI_RE = /^[a-zA-Z][a-zA-Z0-9_-]*:\//;
 ```
 
-- 根名（scheme）**以字母开头**，后接字母/数字/下划线/连字符。工具路径（`resolveAgainstCwd`）与配置路径（`toStorageUri`）都把 `X:/…` 这种单字母形态判为 Windows 盘符绝对路径并拒绝，所以单字母根名在两侧都不可达——给根起名至少用两个字符。
+- 根名（scheme）**以字母开头**，后接字母/数字/下划线/连字符。配置路径（`toStorageUri`）把 `X:/…` 这种单字母形态判为 Windows 盘符绝对路径并拒绝，所以单字母根名不可达——给根起名至少用两个字符。
 - 紧跟 `:/`（冒号 + 斜杠）——这一点是整套歧义消解的关键（见下文 data 根）。
 - `:/` 之后是根内相对路径。前导斜杠会被各后端归一掉（`plugin-storage-local` 的 `normalizeRelPath`，`index.ts`）。
 
@@ -200,12 +200,12 @@ URI → 根的路由在提供者内部完成。后端只要：
   `plugin-storage-local/src/index.ts`），**不是用来对抗恶意子进程**。
 
 `resolveLocalPath(uri, access)`（`index.ts`）把 URI 解析成宿主机绝对路径，交给必须用本地路径的
-子进程（shell / code-runner）。**解析过程校验目标在声明的根内，但不会限制后续子进程的访问范围**：
+子进程（如 shell）。**解析过程校验目标在声明的根内，但不会限制后续子进程的访问范围**：
 
 ```ts
 // 这个绝对路径只是「工作目录/起点」，不是沙箱边界
 const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
-// 一旦 run_python / shell 拿到 cwd，子进程能访问当前 OS 用户可访问的任何文件
+// 一旦 shell 等子进程拿到 cwd，就能访问当前 OS 用户可访问的任何文件
 ```
 
 真正的隔离必须依赖 **OS 用户权限或容器**（参考 `code-sandbox-os`，也只是 OS 级 bwrap/seatbelt，非强隔离），
@@ -251,5 +251,5 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
 - 鉴权（数字等级 + HITL 确认；deniedCapabilities 硬禁；与存储根权限位正交）：
   `docs/plugins/plugin-authority.md`、`docs/services/authority.md`。
 - SSRF 守卫出网通道 `fetchUntrusted`（`http(s)://` 分支去向）：network 服务（`docs/services/network.md`）。
-- OS 级沙箱（与「存储不是沙箱」对照）：`docs/plugins/plugin-code-sandbox-os.md`、`docs/plugins/plugin-tool-code-runner.md`。
+- OS 级沙箱（与「存储不是沙箱」对照）：`docs/plugins/plugin-code-sandbox-os.md`。
 - 消费侧示例：`docs/plugins/plugin-adapter-onebot.md`、`docs/plugins/plugin-file-reader.md`、`docs/plugins/plugin-persona.md`。

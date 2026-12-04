@@ -116,7 +116,7 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 
 **提供者（唯一）**：`@aalis/plugin-tools` —— `provide.use(tools, new ToolRegistry(logger.use, tasks))`，同时 `provide.use(backgroundTasks, tasks)`。本服务是**单实例中心 Registry**。
 
-**工具提供者**：`plugin-tool-system`、`plugin-tool-math`、`plugin-tool-browser`、`plugin-tool-search`、`plugin-tool-onebot`、`plugin-tool-code-runner`、`plugin-skills`、`plugin-todo-list`、`plugin-memory-*` 等经 `tools.use.register` 登记。
+**工具提供者**：`plugin-tool-system`、`plugin-tool-math`、`plugin-tool-browser`、`plugin-tool-search`、`plugin-tool-onebot`、`plugin-skills`、`plugin-todo-list`、`plugin-memory-*` 等经 `tools.use.register` 登记。
 
 **核心消费者**：
 

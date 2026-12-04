@@ -14,7 +14,7 @@
 2. **路径解析** —— 规范化、`..` 穿越保护、symlink realpath 校验（防 bug，不防恶意）
 3. **审计点** —— 所有读/写/删过 logger
 
-**注意**：本服务**不是**沙箱。`resolveLocalPath()` 一旦把绝对路径交给 shell/code-runner 等子进程，进程能访问当前 OS 用户所有可达文件。真正的隔离依赖 OS 用户/容器。
+**注意**：本服务**不是**沙箱。`resolveLocalPath()` 一旦把绝对路径交给 shell 等子进程，进程能访问当前 OS 用户所有可达文件。真正的隔离依赖 OS 用户/容器。
 
 ## 关键类型
 
@@ -147,7 +147,7 @@ function localCall(
 
 - `workspace:/path/to/file` —— 项目工作区（用户文件）
 - `data:/scheduler-jobs.json` —— Aalis 数据
-- `tmp:/code-runner/...` —— 临时区
+- `tmp:/...` —— 临时区
 - `pluginData:/my-plugin/state.json` —— 插件私有
 - `host:/` —— 宿主机绝对路径（仅在 storage 配置显式开启时存在，**默认关闭**）
 
@@ -165,11 +165,11 @@ function localCall(
 
 纯函数，不依赖服务：
 
-- `isStorageUri` / `isWebUrl` / `parseUriRoot` / `toStorageUri` / `parseStorageUri` / `resolveAgainstCwd` — 契约级路径文法
-- `isHostAbsolutePath(input)` — 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）判据：不是存储地址，`toStorageUri` 抛配置错误、`resolveAgainstCwd` 拒绝
+- `isStorageUri` / `isWebUrl` / `parseUriRoot` / `toStorageUri` / `parseStorageUri` — 契约级路径文法
+- `isHostAbsolutePath(input)` — 宿主机绝对路径（`/abs`、`C:\path`、`C:/path`）判据：不是存储地址，`toStorageUri` 抛配置错误
 - `isStorageNotFound(err)` — 「目标不存在」判据：有 `code` 时只认 `ENOENT`，没有 `code` 才看错误文案
 - `canIssueFileHandle(roots, uri)` — 能不能给这个存储地址签发界面下载用的句柄：是存储地址、根在 `roots` 里，且根的种类不是 `data`（映射到数据目录的 `state/`，里面有 WebUI 的 token 与审计）、`pluginData` 或 `logs`（里面写着聊天内容与调用记录）。按根的种类判、不按路径。会话条目的文件句柄（plugin-session-server）与页面单元格的文件句柄（plugin-webui-server）共用这一条
 
 ## 相关
 
-- 路径安全：本包 `toStorageUri()` / `parseStorageUri()` / `resolveAgainstCwd()`
+- 路径安全：本包 `toStorageUri()` / `parseStorageUri()`

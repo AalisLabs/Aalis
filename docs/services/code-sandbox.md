@@ -4,11 +4,11 @@
 
 `code-sandbox` 把「在 OS 隔离下执行不可信代码」收口成一个独立服务。注册名是字符串 `'code-sandbox'`，消费方经 `codeSandbox.use` 调用；契约包是 `@aalis/api-code-sandbox`。
 
-它为什么单独成服务，而不放入通用的 `process`？「在 OS 隔离里跑不可信代码」是 `code_runner` 独有的诉求。package-manager、scheduler 等同样会跑子进程的插件都不需要它，把它放入共享的 `process` 契约会污染公共面。
+它为什么单独成服务，而不放入通用的 `process`？「在 OS 隔离里跑不可信代码」只有替模型跑命令或代码的一方需要。package-manager、scheduler 等同样会跑子进程的插件都不需要它，把它放入共享的 `process` 契约会污染公共面。
 
 未来可以有 `-docker`、`-wasm`、`-e2b` 等不同机制的实现，它们经同一个 `code-sandbox` 服务名，按优先级或偏好相互替换。
 
-参考实现是 `@aalis/plugin-code-sandbox-os`（Linux 用 `bubblewrap`，macOS 用 `sandbox-exec`）。目前唯一的消费方是 `@aalis/plugin-tool-code-runner`。
+参考实现是 `@aalis/plugin-code-sandbox-os`（Linux 用 `bubblewrap`，macOS 用 `sandbox-exec`）。
 
 ---
 
@@ -71,7 +71,6 @@ export interface SandboxPolicy {
 |---|---|---|
 | 契约 | `@aalis/api-code-sandbox` | 导出 interface / type / `codeSandbox` 描述符 |
 | 参考实现 | `@aalis/plugin-code-sandbox-os` | `provide.use(codeSandbox, …)` |
-| 唯一消费方 | `@aalis/plugin-tool-code-runner` | `codeSandbox.present` → `codeSandbox.use.run(...)` |
 
 参考实现有几个关键设计，写 provider 时值得参照：
 
@@ -185,73 +184,46 @@ export default definePlugin({
 
 ## 4. 标准消费方式
 
-`code-sandbox` 通常是可选依赖：consumer 把它声明在 `uses optional`，运行时取不到就 fail-closed。`code_runner` 就是这么做的：
+`code-sandbox` 通常是可选依赖：consumer 在 `uses` 里声明 `codeSandbox: optional(codeSandbox)`，运行时取不到就 fail-closed。
+
+### 先看 `present` 与 `available`
+业务句柄 `codeSandbox.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。每次执行前先看 `codeSandbox.present`，再看 `available`：
 
 ```ts
-uses: { storage, proc: processService, codeSandbox: optional(codeSandbox) };
-```
-
-### 先看 `present` + fail-closed
-业务句柄 `codeSandbox.use` 是活的，选择、缺席与固定同一家的规则见 [选择层与业务层](../core/context.md#选择层与业务层)。它是可选依赖，`code_runner` 在每次工具调用前经 `createRunnerConfig` 取 `codeSandbox.present ? codeSandbox.use : undefined`，再在 `runCode` 里检查 `available`：
-
-```ts
-// 节选
-const policy = config.sandbox
-  ? { fsRead: [config.cwd], fsWrite: [config.cwd, tmp.path], network: config.sandbox.network }
-  : undefined;
-
+// 示意
+const sandbox = caps.codeSandbox.present ? caps.codeSandbox.use : undefined;
 // fail-closed：要求隔离但本机无可用后端 → 拒绝执行（不静默裸跑）
-if (policy && !config.codeSandbox?.available) {
-  return { exitCode: -1, stdout: '', stderr: '',
-    error: `代码执行已禁用（沙箱不可用，backend=${config.codeSandbox?.backend ?? 'none'}）：…` };
-}
-
-// signal 是执行器给这次调用的中止信号（工具调用上下文的 callCtx.signal），两条路径都交下去；
-// 两个工具声明可转后台，等多久由执行器的让出时限管，不另设超时
-const result = policy
-  ? await config.codeSandbox!.run({ cmd: interpreter, args: [...extraArgs, scriptPath],
-      cwd: config.cwd, env, signal, policy })
-  : await proc.execFile(interpreter, [...extraArgs, scriptPath], { cwd: config.cwd, env, signal });
+if (!sandbox?.available) return { error: `沙箱不可用（backend=${sandbox?.backend ?? 'none'}），不执行` };
+const result = await sandbox.run({
+  cmd: interpreter,
+  args: [scriptPath],
+  cwd,
+  env: { PATH: process.env.PATH },
+  signal, // 执行器给这次调用的中止信号
+  policy: { fsRead: [cwd], fsWrite: [cwd, tmpDir], network: 'deny' },
+});
 ```
 
-要点是，`policy` 应当用本次运行实际解析出的本地路径来构造：`config.cwd` 来自 `storage.resolveLocalPath`，`tmp.path` 来自 `proc.makeTempDir`。这样路径随运行时变化，将来 storage 按 session 命名空间化后，会自动变成 per-session 隔离。
+`policy` 用本次运行实际解析出的本地路径构造（工作目录、这次运行的临时目录），路径随运行时变化。
 
 ::: warning
-要求隔离时不提供回退。consumer 必须自己实现 fail-closed：`available` 为假就直接拒绝执行，不要回退到 `proc.execFile` 裸跑。`code_runner` 只有在 owner 显式把配置设成 `sandbox.mode='none'` 时，才走无 `policy` 的裸进程分支，并在每次启动时告警。
+要求隔离时不提供回退。consumer 必须自己实现 fail-closed：`available` 为假就直接拒绝执行，不要回退到 `proc.execFile` 裸跑。
 :::
 
 ### 错误边界
-`run()` 与 `ProcessService.execFile` 同约定——非零退出 reject、错误对象挂 `.result`；被中止的也按非零退出 reject。`code_runner` 的处理如下（节选）：
-
-```ts
-} catch (err) {
-  const e = err as Error & { result?: { code; signal; stdout; stderr } };
-  if (e.result) {
-    const output = { exitCode: e.result.code ?? -1, stdout: …, stderr: … };
-    if (signal?.aborted) {
-      // 被信号结束的才说被中止（中止宽限到点的 SIGKILL 也算）；不是被信号结束的按实际退出回报
-      if (e.result.signal !== null) return { ...output, aborted: true, message: '代码已中止' };
-      return { ...output, note: '调用已中止' };
-    }
-    return output;
-  }
-  // 没有退出结果：进程启动失败，或已中止时 spawn 同步抛出
-  if (signal?.aborted) return { exitCode: -1, stdout: '', stderr: '', aborted: true, message: '代码已中止' };
-  return { exitCode: -1, stdout: '', stderr: '', error: e.message };
-}
-```
+`run()` 与 `ProcessService.execFile` 同约定——非零退出 reject、错误对象挂 `.result`；被中止的也按非零退出 reject。有 `.result` 的按实际退出回报，其中调用方已中止、且 `.result.signal` 不为空的是被信号结束的；没有 `.result` 的是进程没启动起来，或调用时已中止。
 
 ---
 
 ## 5. 能力 / 风险 → 影响
 
-`code-sandbox` 是 Aalis 安全模型里对抗不可信代码的一道 OS 级隔离，写 provider 和 consumer 都要了解它的边界。威胁模型是：LLM 生成的脚本属于不可信代码，应把 LLM 视为可能被提示注入策反的内部角色（[安全模型 §1](../concepts/security-model.md)）。`code_runner` 的两个工具 `run_python` / `run_javascript` 的门槛都是只有 owner，受 [权限两轴](../plugins/plugin-authority.md) 闸门约束。
+`code-sandbox` 是 Aalis 安全模型里对抗不可信代码的一道 OS 级隔离，写 provider 和 consumer 都要了解它的边界。威胁模型是：LLM 生成的脚本属于不可信代码，应把 LLM 视为可能被提示注入策反的内部角色（[安全模型 §1](../concepts/security-model.md)）。
 
 参考实现 `code-sandbox-os` 强制以下三条：
 
 - 写限定：只放行 `policy.fsWrite`，其余只读（Seatbelt 用 `(deny default)` + `(allow file-write* (subpath …))` 仅白名单；bwrap 用 `--ro-bind / /` + `--bind` 写白名单）。
 - 网络粗粒度开关：`policy.network === 'deny'` 时默认断网（Seatbelt `(deny network*)`、bwrap `--unshare-all` 含 net 命名空间隔离）；只有 `'allow'` 才放开，且无法按域名过滤。注意：这与网络服务取不可信网址的 [fetchUntrusted](../concepts/security-model.md)（SSRF 防护）是两套机制；沙箱内 `'allow'` 的子进程网络不经网络服务的内网防护，能联网就能打内网。
-- env 清零、仅留白名单：`sandbox-exec … env -i <白名单>` / bwrap `--clearenv --setenv`，防止宿主 secrets 泄漏给不可信代码。consumer 传 `env` 时要明确只放安全键（`code_runner` 的 `safeEnv()` 只保留 `PATH`、`LANG` 等）。`sandbox.mode=none` 时执行走 process 服务，它的 `env` 是替换语义，白名单同样生效，只是没有文件与网络隔离。
+- env 清零、仅留白名单：`sandbox-exec … env -i <白名单>` / bwrap `--clearenv --setenv`，防止宿主 secrets 泄漏给不可信代码。consumer 传 `env` 时要明确只放安全键（如只留 `PATH`、`LANG`）。
 
 provider 实现必须落实这三条强制语义；consumer 也必须传一个收紧的 `policy`（`fsWrite` 最小化、默认 `network: 'deny'`、`env` 白名单），这些语义才有意义。
 
@@ -264,7 +236,7 @@ provider 实现必须落实这三条强制语义；consumer 也必须传一个�
 - 不防「读取本机其它文件」：v1 后端读放开（解释器需要系统库），`policy.fsRead` 目前是信息性的，预留给将来更严格的读限定实现。要防读需要更强的 WASM / microVM 后端。因此**不要把不该被读到的 secrets 放进沙箱进程能访问的路径**，不要依赖沙箱阻止读取。
 - 不是强隔离：这是 OS 级减速带，不防内核漏洞 / 提权 / sandbox 逃逸，不等于 gVisor / 虚拟机级隔离。
 - storage 不是沙箱：`resolveLocalPath(uri)` 把 storage URI 解析成 OS 绝对路径交给子进程后，storage 那层的 root 校验对子进程毫无约束力——真正的隔离全靠这里的 OS 沙箱（见 [安全模型 §5](../concepts/security-model.md)、[存储 URI 文法](../concepts/storage-uri-grammar.md)）。
-- 平台覆盖：参考实现只覆盖 macOS（seatbelt）/ Linux（bwrap）。Windows 等其它平台 `backend='none'`，`code_runner` auto 模式会 fail-closed。
+- 平台覆盖：参考实现只覆盖 macOS（seatbelt）/ Linux（bwrap）。Windows 等其它平台 `backend='none'`，消费方按 fail-closed 拒绝执行。
 - `env` 不在 `run()` 外层重复传：参考实现把 env 白名单注入交给 wrapper（`env -i` / `--clearenv --setenv`），外层经 `process` 服务 spawn 时不再传 `env`——外层启动器进程继承宿主 env 无妨，因为 wrapper 已为内层不可信子进程清空。写 provider 时不要把宿主 env 透传到内层。
 - 中止与超时打的是外层启动器所在的进程组。Seatbelt 下 `sandbox-exec → env → 解释器` 逐级 exec，是同一个进程，组信号直接打到脚本；主动脱离进程组的后代（Python 的 `os.setsid`、Node 以 `detached: true` 启动的子进程等守护化写法）不在组里，无法停止。bwrap 带 `--new-session`，内层进程不在我们的进程组里，组信号打到外层 bwrap；它同时带 `--die-with-parent` 与 `--unshare-all`（含 pid 命名空间），外层退出后内层随之结束，脱离进程组的后代也在同一个命名空间里。
 
@@ -274,4 +246,4 @@ provider 实现必须落实这三条强制语义；consumer 也必须传一个�
 
 - 概念：[服务模型](../concepts/service-model.md)（按名 DI / 同名多实现 / 优先级选择）· [惰性服务访问](../concepts/lazy-service-access.md)（业务句柄是活的）· [清单元数据](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）· [安全模型](../concepts/security-model.md)（§4 OS 沙箱边界、§5 存储不是沙箱）· [存储 URI 文法](../concepts/storage-uri-grammar.md)。
 - 核心：[权限两轴（authority）](../plugins/plugin-authority.md)（工具按权限声明受闸）。
-- 相关服务/插件：`process` 契约（`ExecResult` / spawn）· 消费方插件 [`plugin-tool-code-runner`](../plugins/plugin-tool-code-runner.md) · 参考实现 [`plugin-code-sandbox-os`](../plugins/plugin-code-sandbox-os.md)。
+- 相关服务/插件：`process` 契约（`ExecResult` / spawn）· 参考实现 [`plugin-code-sandbox-os`](../plugins/plugin-code-sandbox-os.md)。
