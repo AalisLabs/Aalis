@@ -11,25 +11,6 @@ export default defineLocale<Source>()({
   triggerLabel: 'Automatic trigger threshold',
   triggerDescription:
     'Run model extraction automatically after N incoming messages in a session. 0 = no automatic extraction.',
-  readWindowLabel: 'Extraction read window',
-  readWindowDescription:
-    'How many recent messages each extraction reads. Best set a little above the automatic trigger threshold (for example threshold 20, window 30) so that the messages read by consecutive extractions overlap',
-  modeLabel: 'Extraction mode',
-  modeDescription:
-    '“Incremental window” reads a fixed window; “Everything accumulated” reads everything accumulated at once (mind the context limit)',
-  modeIncremental: 'Incremental window (recommended)',
-  modeAllNew: 'Everything accumulated (use with care)',
-  allNewMaxLabel: 'Maximum messages in “Everything accumulated” mode',
-  allNewMaxDescription:
-    'Only when “Extraction mode” is “Everything accumulated”; a hard limit against context overflow',
-  readScopeLabel: 'Extraction read scope',
-  readScopeDescription:
-    'Which sessions each extraction reads messages from. Reading across sessions needs support from the memory backend; without it, only the current session is read.',
-  readScopeSession: 'Current session only (default)',
-  readScopePlatform: 'Across sessions on the same platform',
-  readScopeAll: 'Across sessions on all platforms',
-  crossMaxAgeLabel: 'Cross-session time window (minutes)',
-  crossMaxAgeDescription: 'When reading across sessions, only messages from the last N minutes are taken. 0 = no limit',
   candidateDaysLabel: 'Days of candidate events',
   candidateDaysDescription:
     'Events active in the last N days are given to the model as candidates during extraction, so it does not create duplicate events',

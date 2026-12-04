@@ -384,16 +384,13 @@ const RELATION_CFG = {
   consolidateSkipLowScorePairs: false,
   consolidateLowScoreThreshold: 0,
   triggerEveryNMessages: 3,
-  readWindowSize: 10,
-  mode: 'incremental',
   senderNeighborhoodEdgeLimit: 0,
   disableThinking: true,
   strictSelfAssertion: false,
   debug: false,
-  crossSessionMaxAgeMinutes: 0,
 } satisfies ExtractorConfig;
 
-async function setupRelation(cfg: Partial<ExtractorConfig> = {}) {
+async function setupRelation() {
   const app = newApp();
   provideEvents(app);
   const host = app.bind({ provide, events, logger, memory, llm, persona, lifecycle });
@@ -414,7 +411,7 @@ async function setupRelation(cfg: Partial<ExtractorConfig> = {}) {
     { entryId: 'fake/extractor' },
   );
   const service = new RelationService(new RelationStore(mem));
-  const extractor = new RelationExtractor(host, service, { ...RELATION_CFG, ...cfg });
+  const extractor = new RelationExtractor(host, service, RELATION_CFG);
   extractor.start();
   // 窗口里有一条可提取的真人消息与一条宿主通知
   await mem.saveMessage(ROOM, {
@@ -424,10 +421,14 @@ async function setupRelation(cfg: Partial<ExtractorConfig> = {}) {
     metadata: { messageId: 'm1', userId: '30001', nickname: '群友', platform: 'onebot' },
   });
   await mem.saveMessage(ROOM, archivedNotice(BASE_TS + 1000));
+  type Window = { since: number; end: number };
   const extractNow = () =>
-    (extractor as unknown as { extractSession(sid: string): Promise<void> }).extractSession(ROOM);
+    (extractor as unknown as { extractWindow(sid: string, window: Window): Promise<boolean> }).extractWindow(ROOM, {
+      since: 0,
+      end: Number.POSITIVE_INFINITY,
+    });
   const prompt = () => calls.map(c => JSON.stringify(c.messages)).join('\n');
-  return { app, mem, calls, extractor, extractNow, prompt };
+  return { app, calls, extractor, extractNow, prompt };
 }
 
 describe('user-relation extractor：宿主通知不计数、不进抽取窗口', () => {
@@ -449,7 +450,7 @@ describe('user-relation extractor：宿主通知不计数、不进抽取窗口',
         'inbound:message:archived',
         archivedEvent(
           { content: '真人', sessionId: ROOM, platform: 'onebot', userId: '30001' },
-          { role: 'user', content: '真人', name: '30001' },
+          { role: 'user', content: '真人', name: '30001', timestamp: BASE_TS + i },
         ),
       );
     }
@@ -457,25 +458,8 @@ describe('user-relation extractor：宿主通知不计数、不进抽取窗口',
     extractor.stop();
   });
 
-  it('安全：同会话读取的窗口不含通知正文', async () => {
+  it('安全：提取的窗口不含通知正文', async () => {
     const { calls, extractNow, prompt } = await setupRelation();
-    await extractNow();
-    expect(calls).toHaveLength(1);
-    expect(prompt()).toContain('帮我画只猫');
-    expect(prompt()).not.toContain('HOST-NOTICE-BODY');
-  });
-
-  it('安全：跨会话读取的窗口不含通知正文', async () => {
-    const { calls, extractNow, prompt } = await setupRelation({ readScope: 'same-platform' });
-    await extractNow();
-    expect(calls).toHaveLength(1);
-    expect(prompt()).toContain('帮我画只猫');
-    expect(prompt()).not.toContain('HOST-NOTICE-BODY');
-  });
-
-  it('安全：跨会话降级到同会话读取时，窗口不含通知正文', async () => {
-    const { mem, calls, extractNow, prompt } = await setupRelation({ readScope: 'same-platform' });
-    (mem as { getRecentMessagesAcrossSessions?: unknown }).getRecentMessagesAcrossSessions = undefined;
     await extractNow();
     expect(calls).toHaveLength(1);
     expect(prompt()).toContain('帮我画只猫');

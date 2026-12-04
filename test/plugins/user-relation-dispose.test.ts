@@ -157,15 +157,18 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     const order: string[] = [];
     const { gate, reached } = gateWrites(order);
     const { app, host, calls } = await boot({ triggerEveryNMessages: 1, commandsEnabled: false });
-    await host.memory.use.saveMessage('zz-session', {
-      role: 'user',
+    const said = {
+      role: 'user' as const,
       content: '我是甲',
+      timestamp: 1,
       metadata: { messageId: 'm1', userId: 'u1', nickname: '甲', platform: 'onebot' },
-    });
+    };
+    await host.memory.use.saveMessage('zz-session', said);
     await host.events.use.emit('inbound:message:archived', {
       sessionId: 'zz-session',
       incoming: { userId: 'u1', platform: 'onebot' } as IncomingMessage,
-    } as never);
+      archivedMessage: said,
+    });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     const disabled = disable(app, order);
     await vi.waitFor(() => expect(reached()).toBe(true));
@@ -343,6 +346,30 @@ describe('关系图插件停用时等在途的提取与指令', () => {
     expect(order).toEqual(['停用落定']);
   });
 
+  it('提取的模型调用途中停用、停用前又满了一批：提取写完之后不再补跑', async () => {
+    const { app, host, calls } = await boot({ triggerEveryNMessages: 1, commandsEnabled: false });
+    const say = async (i: number) => {
+      const said = {
+        role: 'user' as const,
+        content: `<第${i}句>`,
+        timestamp: i,
+        metadata: { messageId: `m${i}`, userId: 'u1', nickname: '甲', platform: 'onebot' },
+      };
+      await host.memory.use.saveMessage('zz-session', said);
+      await host.events.use.emit('inbound:message:archived', {
+        sessionId: 'zz-session',
+        incoming: { userId: 'u1', platform: 'onebot' } as IncomingMessage,
+        archivedMessage: said,
+      });
+    };
+    await say(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await say(2);
+    await app.plugins.disable(userRelationPlugin.name);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls).toHaveLength(1);
+  });
+
   it('提取的模型调用途中停用、超了配额：提取写完之后不再接着淘汰，不告警', async () => {
     const { app, host, calls, store, warns } = await boot({
       triggerEveryNMessages: 1,
@@ -351,15 +378,18 @@ describe('关系图插件停用时等在途的提取与指令', () => {
       maxEntities: 1,
     });
     for (let i = 0; i < 3; i++) await store.upsertEntity(entityNode(`zz-entity-${i}`, `实体${i}`));
-    await host.memory.use.saveMessage('zz-session', {
-      role: 'user',
+    const said = {
+      role: 'user' as const,
       content: '我是甲',
+      timestamp: 1,
       metadata: { messageId: 'm1', userId: 'u1', nickname: '甲', platform: 'onebot' },
-    });
+    };
+    await host.memory.use.saveMessage('zz-session', said);
     await host.events.use.emit('inbound:message:archived', {
       sessionId: 'zz-session',
       incoming: { userId: 'u1', platform: 'onebot' } as IncomingMessage,
-    } as never);
+      archivedMessage: said,
+    });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await app.plugins.disable(userRelationPlugin.name);
     const graph = await store.loadAll();

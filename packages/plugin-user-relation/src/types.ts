@@ -99,11 +99,11 @@ export interface EventNode {
   /** 事件简称（LLM 提取生成，限长，便于图上显示） */
   title: string;
   /**
-   * 会话作用域（取值 = evidence[0].sessionId，或 LLM 显式 'global'）。
+   * 会话作用域（取值 = 提取它的会话，即 evidence[0].sessionId；建事件时两者都没给则为 'global'）。
    * 作用：同名事件去重 / 强化匹配时的「硬隔离」键——
    * - 同 title + 同 scope → 强化（同一件事）
    * - 同 title + 不同 scope → 独立节点（避免「约定下周活动」跨群串线）
-   * - 'global' 哨兵 = LLM 主动声明的跨会话事件（如双十一、全网热点），与其它 scope 严格隔离；跨会话合并请走 mergeNodes 工具
+   * - 'global' 哨兵 = 不属于哪个会话的事件（提取新建的都属于提取它的会话），与其它 scope 严格隔离；跨会话合并请走 mergeNodes 工具
    */
   sessionScope: string;
   /** 别名 / 历史 title，rename 时原 title 自动落到此处供检索 */

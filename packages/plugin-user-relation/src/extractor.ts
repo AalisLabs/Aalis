@@ -1,17 +1,11 @@
 /**
- * RelationExtractor —— 监听对话归档事件，按"消息条数"触发 LLM 提取并写图。
+ * RelationExtractor —— 监听入站已归档事件，每个会话每满 `triggerEveryNMessages` 条真人入站提取一次，写关系图。
  *
- * 触发模型（与 plugin-user-profile 思路一致，但 scope 为 sessionId 而非 user）：
- * - 监听 `inbound:message:archived`
- * - 内存维护 per-sessionId 的累计计数
- * - 累计到 `triggerEveryNMessages`（默认 20）触发一次
- * - 提取时读取最近 `readWindowSize`（默认 30）条 → 窗口与触发步长有意 overlap，
- *   让上一轮窗口尾部 ~10 条与本轮重合，形成"层叠上下文"，缓解 LLM
- *   对话题/关系单次识别不稳定的问题
- * - per-sessionId 在飞中标记：同一 session 同时只执行一次提取，避免风暴
- *
- * "all-new" 模式：把读窗口放大到 `allNewMaxMessages`，一次性消化所有累积；
- * 默认不启用（容易超 context window）。
+ * - 一批：会话里每满 N 条入站记一批，批尾取这 N 条里最大的时间戳（识别完才补发事件的那一句，时间戳早于它之后到的话）
+ * - 提取窗口：上一批之后到这一批批尾为止的全部对话（真人的发言、她的可见回复与平台通知，压缩归档过的也算），开头带上一批末尾
+ *   两条只作上文。按时间往后读（api-memory 的 readSince），工具记录、指令回复与带来源的消息不算
+ * - 同一会话同时只跑一次提取：在跑时满的批等它跑完立刻补，补的那次一直读到最新的批尾
+ * - 失败（模型调用出错、重试后仍不是合法的 JSON）的一批留到下一批一起提取；攒过两批时丢掉最早的一批并告警
  *
  * LLM 集成：用 `resolveLLMModel(llm, cfg.extractionModel)` 拿模型 entry；
  * cfg.extractionModel 为空时退化到 llm 服务的当前胜者。
@@ -19,11 +13,11 @@
 
 import type { Events } from '@aalis/api-events';
 import { type ChatResponse, LLMCapabilities, type LLMModel, type ModelRef, resolveLLMModel } from '@aalis/api-llm';
-import type { MemoryService, RecentMessageRecord } from '@aalis/api-memory';
+import { type MemoryService, readSince } from '@aalis/api-memory';
 import type { PersonaService } from '@aalis/api-persona';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import type { Message } from '@aalis/schema-message';
-import { DIRECTIVE_KINDS, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { isDialogue, isPersonSpeech, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import type { RelationService } from './service.js';
 import type {
@@ -48,23 +42,8 @@ import {
 } from './types.js';
 import { normalizeName, normalizeRelationType } from './utils.js';
 
-export type ExtractorReadScope = 'same-session' | 'same-platform' | 'cross-platform';
-
 export interface ExtractorConfig {
   triggerEveryNMessages: number;
-  readWindowSize: number;
-  mode: 'incremental' | 'all-new';
-  allNewMaxMessages: number;
-  /**
-   * 提取窗口的会话范围：
-   * - same-session（默认）：仅当前 sessionId（同群聊 / 同私聊）。
-   * - same-platform：同 platform 下所有会话合并送 LLM（每条标注 [sid]），用于识别跨群共享事件。
-   * - cross-platform：跨所有平台聚合（同上）。
-   * 跨会话模式下，evidence.sessionId 按每条消息真实来源记录，event.sessionScope 仍由 LLM 输出（current=来源 session / global=显式跨会话）决定。
-   */
-  readScope?: ExtractorReadScope;
-  /** 跨会话拉取时仅取最近 N 分钟内的消息；0=不限。仅在 readScope!=same-session 时生效。默认 60。 */
-  crossSessionMaxAgeMinutes?: number;
   /** 提取时把"最近 N 天的活跃事件"作为候选清单交给 LLM 复用 */
   candidateEventDays: number;
   candidateEventLimit: number;
@@ -143,9 +122,6 @@ export interface ExtractorConfig {
  */
 export const EXTRACTOR_CONFIG_DEFAULTS = {
   triggerEveryNMessages: 20,
-  readWindowSize: 30,
-  mode: 'incremental',
-  allNewMaxMessages: 200,
   candidateEventDays: 7,
   candidateEventLimit: 20,
   senderNeighborhoodEdgeLimit: 8,
@@ -172,16 +148,6 @@ export const EXTRACTOR_CONFIG_DEFAULTS = {
   debug: false,
 } as const satisfies ExtractorConfig;
 
-/**
- * 提取窗口里算数的消息：去掉委派与宿主通知这类指令块，与带来源的输入（子任务的任务消息、定时任务、好友与入群申请通知等，
- * 注入方不是谁在会话里说话；同计数的判据）。存档把入站的 source 记在元数据的 Source 上，出站记录（她发的附件、指令的回复）
- * 也记，所以只认 user 那一条
- */
-function inWindow(m: Message): boolean {
-  if (DIRECTIVE_KINDS.includes(m.kind ?? '')) return false;
-  return !(m.role === 'user' && metaString(m, WellKnownMetadataKeys.Source) !== undefined);
-}
-
 /** 单个候选人 1 跳邻居子图视图（已按 weight 降序截断）。 */
 interface SenderNeighborhood {
   personId: string;
@@ -202,8 +168,6 @@ interface LLMExtraction {
     title: string;
     summary?: string;
     category?: string;
-    /** 'current' = 当前会话内事件（默认）；'global' = 显式跨会话事件 */
-    scope?: string;
     evidence?: { messageIds?: string[]; quote?: string };
   }>;
   entities?: Array<{
@@ -280,8 +244,25 @@ const PERSON_ALIAS_RELATIONS = new Set(['is-alias-of', 'alt-account-of']);
 /** 人设服务不在、或卡没取名时，提取提示里对机器人的称呼 */
 const BOT_FALLBACK_NAME = '机器人';
 
-/** 连续失败退避的步长乘数封顶：故障期最大重试间隔 = triggerEveryNMessages × 8 条消息 */
-const MAX_BACKOFF_PENALTY = 8;
+/** 攒着没提取成的批最多留两批，再多就丢掉最早的一批：模型长时间不可用时，窗口与提示不会无限变长 */
+const MAX_PENDING_BATCHES = 2;
+
+/** 提取窗口开头带的上一批末尾的对话条数，只作上文 */
+const LEAD_MESSAGES = 2;
+
+/** 一个会话的提取进度 */
+interface SessionBatches {
+  /** 下一次提取的窗口从这个时间戳起 */
+  since: number;
+  /** 满了还没提取成的各批的批尾（批里最大的时间戳），按到的先后 */
+  ends: number[];
+  /** 正在攒的这一批已有几条、其中最大的时间戳 */
+  count: number;
+  batchMax: number;
+  /** 提取在跑时又满了一批：跑完立刻补 */
+  fresh: boolean;
+  running: boolean;
+}
 
 /** RelationExtractor 用到的能力 */
 export interface ExtractorCaps {
@@ -296,14 +277,7 @@ export interface ExtractorCaps {
 }
 
 export class RelationExtractor {
-  private readonly counts = new Map<string, number>();
-  private readonly inFlight = new Set<string>();
-  /**
-   * per-session 连续失败退避，时钟是消息流本身（组件全程无定时器，不引入挂钟）：
-   * 提取抛出后跳过接下来 (penalty-1) 个触发点（即 N×penalty 条消息才重试一次），
-   * penalty 逐次翻倍、封顶 MAX_BACKOFF_PENALTY；一次 LLM 往返成功即整体清除。
-   */
-  private readonly backoff = new Map<string, { penalty: number; skip: number }>();
+  private readonly sessions = new Map<string, SessionBatches>();
   /** 归档事件监听的退订；stop() 之后不再计数 */
   private off?: () => void;
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
@@ -316,31 +290,25 @@ export class RelationExtractor {
   ) {}
 
   start(): void {
-    this.off = this.caps.events.use.on('inbound:message:archived', ({ sessionId, incoming }) => {
+    this.off = this.caps.events.use.on('inbound:message:archived', ({ sessionId, incoming, archivedMessage }) => {
       // 只算真人的话，与用户档案同一判据（有账号且不带来源）：宿主通知与别的带来源的注入不是谁在会话里说话，不计数，
       // 子任务会话就不会凭任务消息提取、建出 parent:<父会话> 这个「人」
       if (!incoming.userId || incoming.source) return;
-      const n = (this.counts.get(sessionId) ?? 0) + 1;
-      this.counts.set(sessionId, n);
-      if (this.cfg.triggerEveryNMessages <= 0) return;
-      if (n % this.cfg.triggerEveryNMessages !== 0) return;
-      const backoff = this.backoff.get(sessionId);
-      if (backoff && backoff.skip > 0) {
-        backoff.skip -= 1;
-        return;
+      const ts = archivedMessage.timestamp;
+      let batches = this.sessions.get(sessionId);
+      if (!batches) {
+        batches = { since: ts, ends: [], count: 0, batchMax: 0, fresh: false, running: false };
+        this.sessions.set(sessionId, batches);
       }
-      const work = this.extractSession(sessionId).catch(err => {
-        // 停用、停机时中止不是提取失败：不退避、不告警
-        if (this.caps.lifecycle.use.signal.aborted) return;
-        const penalty = Math.min((this.backoff.get(sessionId)?.penalty ?? 1) * 2, MAX_BACKOFF_PENALTY);
-        this.backoff.set(sessionId, { penalty, skip: penalty - 1 });
-        // warn 频率随重试几何变疏，自带节流不会刷屏
-        this.caps.logger.use.warn(
-          `[user-relation] 提取失败 session=${sessionId}，退避约 ${penalty * this.cfg.triggerEveryNMessages} 条消息后重试: ${stringifyErr(err)}`,
-        );
-      });
-      this.running.add(work);
-      void work.then(() => this.running.delete(work));
+      batches.count += 1;
+      // 批尾取这一批里最大的时间戳，不取第 N 条自己的：识别完才补发事件的那一句，时间戳早于它之后到的话
+      batches.batchMax = Math.max(batches.batchMax, ts);
+      if (batches.count < this.cfg.triggerEveryNMessages) return;
+      batches.ends.push(batches.batchMax);
+      batches.count = 0;
+      batches.batchMax = 0;
+      batches.fresh = true;
+      if (!batches.running) this.run(sessionId, batches);
     });
   }
 
@@ -352,157 +320,129 @@ export class RelationExtractor {
   stop(): void {
     this.off?.();
     this.off = undefined;
-    this.counts.clear();
-    this.inFlight.clear();
-    this.backoff.clear();
+    this.sessions.clear();
   }
 
-  private async extractSession(sessionId: string): Promise<void> {
-    if (this.inFlight.has(sessionId)) return;
-    this.inFlight.add(sessionId);
-    try {
-      if (!this.caps.memory.present) {
-        if (this.cfg.debug) this.caps.logger.use.debug('[user-relation] memory 不可用，跳过');
-        return;
-      }
-      const memory = this.caps.memory.use;
-      const limit = this.cfg.mode === 'all-new' ? this.cfg.allNewMaxMessages : this.cfg.readWindowSize;
-      const readScope = this.cfg.readScope ?? 'same-session';
-      // history: Message[] 数组（用于 LLM prompt 渲染 + validMessageIds 校验）；
-      // messageIdToSessionId: messageId -> 来源 sessionId（跨会话模式下，evidence.sessionId 据此回写真实来源）
-      // crossSession=true 时渲染层会自动给每条消息加 [sid] 前缀帮助 LLM 区分来源
-      let history: Message[];
-      let messageIdToSessionId: Map<string, string>;
-      const crossSession = readScope !== 'same-session';
-      if (!crossSession) {
-        const raw = (await memory.getHistory(sessionId, limit)).filter(inWindow);
-        history = raw;
-        messageIdToSessionId = new Map();
-        for (const m of raw) {
-          const messageId = metaString(m, WellKnownMetadataKeys.MessageId);
-          if (messageId) messageIdToSessionId.set(messageId, sessionId);
-        }
-      } else {
-        if (!memory.getRecentMessagesAcrossSessions) {
-          if (this.cfg.debug)
-            this.caps.logger.use.debug(
-              `[user-relation] readScope=${readScope} 但 memory 后端不支持 getRecentMessagesAcrossSessions，降级到 same-session`,
-            );
-          history = (await memory.getHistory(sessionId, limit)).filter(inWindow);
-          messageIdToSessionId = new Map();
-          for (const m of history) {
-            const messageId = metaString(m, WellKnownMetadataKeys.MessageId);
-            if (messageId) messageIdToSessionId.set(messageId, sessionId);
-          }
-        } else {
-          // 推断当前 sessionId 的 platform：从首条带 platform 的 message 推；否则不限平台
-          const peek = await memory.getHistory(sessionId, 3).catch(() => [] as Message[]);
-          const currentPlatform = inferPlatform(peek);
-          const maxAge = Math.max(0, this.cfg.crossSessionMaxAgeMinutes ?? 60);
-          const sinceTs = maxAge > 0 ? Date.now() - maxAge * 60_000 : undefined;
-          const records: RecentMessageRecord[] = await memory.getRecentMessagesAcrossSessions({
-            limit,
-            sinceTs,
-            platform: readScope === 'same-platform' ? currentPlatform : undefined,
-            roles: ['user', 'assistant', 'notice'],
-            excludeKinds: [...DIRECTIVE_KINDS],
-          });
-          messageIdToSessionId = new Map();
-          // 把 sessionId 注入到 message.metadata.__extractorSessionId（运行时临时字段，仅用于渲染/反查）
-          history = records
-            .filter(r => inWindow(r.message))
-            .map(r => {
-              const messageId = metaString(r.message, WellKnownMetadataKeys.MessageId);
-              if (messageId) messageIdToSessionId.set(messageId, r.sessionId);
-              return {
-                ...r.message,
-                metadata: { ...r.message.metadata, __extractorSessionId: r.sessionId },
-              };
-            });
-        }
-      }
-      const userMsgs = history.filter(m => m.role === 'user' && hasMessageId(m));
-      if (userMsgs.length === 0) {
-        if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] ${sessionId} 窗口内无可提取消息`);
-        return;
-      }
-
-      const modelEntry = resolveLLMModel(this.caps.llm, this.cfg.extractionModel, [LLMCapabilities.Chat]);
-      if (!modelEntry) {
-        if (this.cfg.debug) this.caps.logger.use.debug('[user-relation] 未找到可用 LLM，跳过提取');
-        return;
-      }
-
-      const platform = inferPlatform(userMsgs);
-      // 一次全图读喂候选、邻居与写入守卫的「图里已有的人」。它们之间只有纯函数调用、零写操作，共享同一份快照行为等价；
-      // 而单次 listMetadata 在生产图上中位 177ms（3352 文档 / 38.7MB），省一次就是省这么多。
-      const snapshot = await this.service.loadAll();
-      const { candidateEvents, candidateEntities } = this.pickCandidates(snapshot, userMsgs);
-      const senderNeighbors = this.pickSenderNeighbors(snapshot, userMsgs);
-      // 一次提取的系统提示只写一个名字：跨会话窗口也按触发提取的这个会话取
-      const botName =
-        (this.caps.persona.present ? this.caps.persona.use.getPersonaName({ sessionId, platform }) : '') ||
-        BOT_FALLBACK_NAME;
-      const promptMessages = buildExtractionPrompt(
-        history,
-        userMsgs,
-        candidateEvents,
-        candidateEntities,
-        senderNeighbors,
-        { crossSession, currentSessionId: sessionId, botName },
-      );
-
-      const { signal } = this.caps.lifecycle.use;
-      const first = await callLLM(modelEntry.use, promptMessages, this.cfg.disableThinking, signal);
-      // LLM 往返成功即视为下游恢复，清除退避——解析失败走下面的带内重试，不计入惩罚
-      this.backoff.delete(sessionId);
-      let result = readExtraction(first);
-      if (result.kind === 'parse-error') {
-        // 截断，或 util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算）：给模型一次明确反馈再来一次，
-        // 避免一窗对话因为一次输出失败而完全丢失关系信号。
-        this.caps.logger.use.warn(
-          `[user-relation] LLM 输出${result.why}（model=${modelEntry.id}），尝试重试一次。原文前 200 字：${first.text.slice(0, 200)}`,
-        );
-        const retryMessages: Message[] = [
-          ...promptMessages,
-          { role: 'assistant', content: first.text } as Message,
-          {
-            role: 'user',
-            content:
-              `你上一条输出${result.why}。` +
-              '请只输出**一个**合法的 JSON 对象，第一个字符必须是 `{`、最后一个字符必须是 `}`，' +
-              '禁止 ```json 围栏、禁止任何解释、禁止 markdown。如果实在没有可提取的内容，' +
-              '就输出 `{"persons":[],"events":[],"entities":[],"personEventEdges":[],"personEntityEdges":[],"personPersonEdges":[],"eventEventEdges":[],"eventEntityEdges":[],"entityEntityEdges":[]}`。',
-          } as Message,
-        ];
-        const retry = await callLLM(modelEntry.use, retryMessages, this.cfg.disableThinking, signal);
-        result = readExtraction(retry);
-        if (result.kind === 'parse-error') {
-          this.caps.logger.use.warn(
-            `[user-relation] LLM 重试后输出仍${result.why}（model=${modelEntry.id}），放弃本批次。重试原文前 200 字：${retry.text.slice(0, 200)}`,
-          );
-          return;
-        }
-        this.caps.logger.use.debug(`[user-relation] LLM 重试后解析成功（model=${modelEntry.id}）`);
-      }
-      if (result.kind === 'empty') {
-        if (this.cfg.debug) {
-          this.caps.logger.use.debug(`[user-relation] ${sessionId} LLM 明确表示本批次无可提取`);
-        }
-        return;
-      }
-
-      await this.applyExtraction(result.value, {
-        sessionId,
-        platform,
-        history,
-        messageIdToSessionId,
-        crossSession,
-        graphPersonIds: new Set(snapshot.persons.map(p => p.id)),
-      });
-    } finally {
-      this.inFlight.delete(sessionId);
+  /**
+   * 提取到最新的批尾。攒着的批多于两批时先丢掉最早的。成功的下一次从批尾之后起（同一会话的时间戳是唯一的整数毫秒），
+   * 失败的留着、下一批到时一起重跑；跑的时候又满了一批的，跑完立刻补。停用、停机时中止的不算失败、不告警，之后也不再补
+   */
+  private run(sessionId: string, batches: SessionBatches): void {
+    while (batches.ends.length > MAX_PENDING_BATCHES) {
+      batches.since = (batches.ends.shift() as number) + 1;
+      this.caps.logger.use.warn(`[user-relation] 关系图提取攒了两批以上，丢掉最早的一批 (${sessionId})`);
     }
+    const end = batches.ends[batches.ends.length - 1];
+    batches.fresh = false;
+    batches.running = true;
+    const { signal } = this.caps.lifecycle.use;
+    const work = this.extractWindow(sessionId, { since: batches.since, end })
+      .catch(err => {
+        if (!signal.aborted) {
+          this.caps.logger.use.warn(`[user-relation] 提取失败 session=${sessionId}，留到下一批: ${stringifyErr(err)}`);
+        }
+        return false;
+      })
+      .then(done => {
+        if (done) {
+          batches.since = end + 1;
+          batches.ends = batches.ends.filter(e => e > end);
+        }
+        batches.running = false;
+        if (batches.fresh && batches.ends.length > 0 && !signal.aborted) this.run(sessionId, batches);
+      });
+    this.running.add(work);
+    void work.then(() => this.running.delete(work));
+  }
+
+  /**
+   * 提取一个窗口：时间戳从 since 到 end 的对话，开头带 since 之前的 {@link LEAD_MESSAGES} 条只作上文。交回 true 是这一批提取成了
+   * （窗口里没有可提取的、没有可用模型、模型回空的也算），false 是重试后仍不是合法的 JSON；模型调用出错照常抛出
+   */
+  private async extractWindow(sessionId: string, { since, end }: { since: number; end: number }): Promise<boolean> {
+    if (!this.caps.memory.present) {
+      if (this.cfg.debug) this.caps.logger.use.debug('[user-relation] memory 不可用，跳过');
+      return true;
+    }
+    const read = await readSince(this.caps.memory.use, sessionId, { since, lead: LEAD_MESSAGES, keep: isDialogue });
+    const history = read.window.filter(m => (m.timestamp ?? 0) <= end);
+    const userMsgs = history.filter(m => isPersonSpeech(m) && hasMessageId(m));
+    if (userMsgs.length === 0) {
+      if (this.cfg.debug) this.caps.logger.use.debug(`[user-relation] ${sessionId} 窗口内无可提取消息`);
+      return true;
+    }
+
+    const modelEntry = resolveLLMModel(this.caps.llm, this.cfg.extractionModel, [LLMCapabilities.Chat]);
+    if (!modelEntry) {
+      if (this.cfg.debug) this.caps.logger.use.debug('[user-relation] 未找到可用 LLM，跳过提取');
+      return true;
+    }
+
+    const platform = inferPlatform(userMsgs);
+    // 一次全图读喂候选、邻居与写入守卫的「图里已有的人」。它们之间只有纯函数调用、零写操作，共享同一份快照行为等价；
+    // 而单次 listMetadata 在生产图上中位 177ms（3352 文档 / 38.7MB），省一次就是省这么多。
+    const snapshot = await this.service.loadAll();
+    const { candidateEvents, candidateEntities } = this.pickCandidates(snapshot, userMsgs);
+    const senderNeighbors = this.pickSenderNeighbors(snapshot, userMsgs);
+    // 一次提取的系统提示只写一个名字，按这个会话取
+    const botName =
+      (this.caps.persona.present ? this.caps.persona.use.getPersonaName({ sessionId, platform }) : '') ||
+      BOT_FALLBACK_NAME;
+    const promptMessages = buildExtractionPrompt(
+      read.lead,
+      history,
+      userMsgs,
+      candidateEvents,
+      candidateEntities,
+      senderNeighbors,
+      { currentSessionId: sessionId, botName },
+    );
+
+    const { signal } = this.caps.lifecycle.use;
+    const first = await callLLM(modelEntry.use, promptMessages, this.cfg.disableThinking, signal);
+    let result = readExtraction(first);
+    if (result.kind === 'parse-error') {
+      // 截断，或 util-json-repair 剥过围栏、修过裸引号仍不是合法 JSON（空回复也算）：给模型一次明确反馈再来一次，
+      // 避免一窗对话因为一次输出失败而完全丢失关系信号。
+      this.caps.logger.use.warn(
+        `[user-relation] LLM 输出${result.why}（model=${modelEntry.id}），尝试重试一次。原文前 200 字：${first.text.slice(0, 200)}`,
+      );
+      const retryMessages: Message[] = [
+        ...promptMessages,
+        { role: 'assistant', content: first.text } as Message,
+        {
+          role: 'user',
+          content:
+            `你上一条输出${result.why}。` +
+            '请只输出**一个**合法的 JSON 对象，第一个字符必须是 `{`、最后一个字符必须是 `}`，' +
+            '禁止 ```json 围栏、禁止任何解释、禁止 markdown。如果实在没有可提取的内容，' +
+            '就输出 `{"persons":[],"events":[],"entities":[],"personEventEdges":[],"personEntityEdges":[],"personPersonEdges":[],"eventEventEdges":[],"eventEntityEdges":[],"entityEntityEdges":[]}`。',
+        } as Message,
+      ];
+      const retry = await callLLM(modelEntry.use, retryMessages, this.cfg.disableThinking, signal);
+      result = readExtraction(retry);
+      if (result.kind === 'parse-error') {
+        this.caps.logger.use.warn(
+          `[user-relation] LLM 重试后输出仍${result.why}（model=${modelEntry.id}），这一批留到下一批。重试原文前 200 字：${retry.text.slice(0, 200)}`,
+        );
+        return false;
+      }
+      this.caps.logger.use.debug(`[user-relation] LLM 重试后解析成功（model=${modelEntry.id}）`);
+    }
+    if (result.kind === 'empty') {
+      if (this.cfg.debug) {
+        this.caps.logger.use.debug(`[user-relation] ${sessionId} LLM 明确表示本批次无可提取`);
+      }
+      return true;
+    }
+
+    await this.applyExtraction(result.value, {
+      sessionId,
+      platform,
+      history,
+      graphPersonIds: new Set(snapshot.persons.map(p => p.id)),
+    });
+    return true;
   }
 
   /**
@@ -610,12 +550,8 @@ export class RelationExtractor {
     ctxInfo: {
       sessionId: string;
       platform: string;
+      /** 这次的窗口（不含只作上文的上一批末尾）：证据认的消息 id、发言的人都只从这里取 */
       history: Message[];
-      /** messageId -> 真实来源 sessionId（跨会话模式下每条 evidence 据此回写来源） */
-      messageIdToSessionId?: Map<string, string>;
-      /** 本轮提取是否跨会话窗口（readScope !== 'same-session'）。
-       *  scope=global 防御要用：单会话提取不允许出现 global 标记。 */
-      crossSession?: boolean;
       /** 本轮快照里图中已有的人物 id（写入守卫认的第三种人） */
       graphPersonIds: ReadonlySet<string>;
     },
@@ -743,7 +679,7 @@ export class RelationExtractor {
         if (!ok) return null;
       }
       return {
-        sessionId: ctxInfo.messageIdToSessionId?.get(ids[0]) ?? ctxInfo.sessionId,
+        sessionId: ctxInfo.sessionId,
         messageIds: ids,
         quote,
         extractedAt: now,
@@ -818,29 +754,6 @@ export class RelationExtractor {
       const category = VALID_CATEGORIES.includes(e.category as EventCategory)
         ? (e.category as EventCategory)
         : undefined;
-      // scope 防御：'global' = LLM 主动声明跨会话事件。但 LLM 经常在单会话场景下
-      // **误标** scope=global，导致同一话题既建了 sessionScope=sid 的版本、又建了 global 版本。
-      // 两道闸：
-      //   (1) 若本轮提取窗口本身就不是跨会话（crossSession=false）→ 任何 global 都视为误标，剥离
-      //   (2) 即便跨会话窗口，若 evidence 的 sessionId 实际只指向当前 ctxInfo.sessionId
-      //       （没有任何跨 sid 信号），也强制剥离
-      // 真正合法的 global 应该有 evidence 来源跨 ≥2 个 sid 才说得通。
-      let sessionScope: string;
-      if (e.scope === 'global') {
-        const evSid = ev?.sessionId;
-        const reallyCross = ctxInfo.crossSession === true && evSid !== undefined && evSid !== ctxInfo.sessionId;
-        if (reallyCross) {
-          sessionScope = 'global';
-        } else {
-          sessionScope = ctxInfo.sessionId;
-          this.caps.logger.use.debug(
-            `[user-relation] 剥离 event "${e.title}" 的 scope=global 标签 ` +
-              `(crossSession=${ctxInfo.crossSession === true}, evSid=${evSid ?? '?'}, current=${ctxInfo.sessionId})`,
-          );
-        }
-      } else {
-        sessionScope = ctxInfo.sessionId;
-      }
       let eventId: string | undefined;
       if (e.existingEventId) {
         const reinforced = await this.service.reinforceEvent(e.existingEventId, {
@@ -856,7 +769,8 @@ export class RelationExtractor {
           title: e.title,
           summary: e.summary,
           category,
-          sessionScope,
+          // 提取的窗口只有这一个会话：新建的事件属于它
+          sessionScope: ctxInfo.sessionId,
           evidence: ev ? [ev] : [],
         });
         eventId = created.id;
@@ -1207,15 +1121,17 @@ function stringifyErr(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 渲染窗口内每条消息为 LLM 可读行：`[mid] (sender) content`；她的消息没有昵称时写 botName，没有账号时只写名字 */
-function renderHistoryForLLM(history: Message[], opts: { crossSession?: boolean; botName: string }): string {
+/**
+ * 渲染对话（经 isDialogue 筛过：真人的发言、她的可见回复与平台通知）为 LLM 可读行：`[mid] (sender) content`；她的消息没有昵称时
+ * 写 botName，没有账号时只写名字
+ */
+function renderHistoryForLLM(history: Message[], botName: string): string {
   const lines: string[] = [];
   for (const m of history) {
-    if (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'notice') continue;
     const { userId, nickname } = senderOf(m);
     let sender: string;
     if (m.role === 'assistant') {
-      sender = userId ? `${nickname ?? opts.botName}(${userId})` : opts.botName;
+      sender = userId ? `${nickname ?? botName}(${userId})` : botName;
     } else if (m.role === 'notice') {
       sender = '系统通知';
     } else {
@@ -1223,10 +1139,7 @@ function renderHistoryForLLM(history: Message[], opts: { crossSession?: boolean;
     }
     const mid = metaString(m, WellKnownMetadataKeys.MessageId) ?? '-';
     const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
-    // 跨会话模式下，[sid] 前缀帮 LLM 区分同名事件来自哪个群/会话
-    const extractorSessionId = metaString(m, '__extractorSessionId');
-    const sidPrefix = opts.crossSession && extractorSessionId ? `[sid:${extractorSessionId}] ` : '';
-    lines.push(`${sidPrefix}[${mid}] (${sender}) ${content.replace(/\n+/g, ' ').slice(0, 400)}`);
+    lines.push(`[${mid}] (${sender}) ${content.replace(/\n+/g, ' ').slice(0, 400)}`);
   }
   return lines.join('\n');
 }
@@ -1279,20 +1192,20 @@ function renderEntityCandidates(candidateEntities: EntityNode[]): string {
 }
 
 function buildExtractionPrompt(
+  lead: Message[],
   history: Message[],
   userMsgs: Message[],
   candidateEvents: EventNode[],
   candidateEntities: EntityNode[],
   senderNeighbors: SenderNeighborhood[],
-  opts: { crossSession?: boolean; currentSessionId?: string; botName: string },
+  opts: { currentSessionId: string; botName: string },
 ): Message[] {
   const { botName } = opts;
-  const rendered = renderHistoryForLLM(history, opts);
+  const rendered = renderHistoryForLLM(history, botName);
   const ownSid = opts.currentSessionId;
-  // candidate event 暴露 sessionScope 标签，便于 LLM 决策"reinforce 本会话 / 复用 global hub / 新建 hub"：
-  // - scope=global → 显式跨会话 hub event，可被任何 session 复用强化
-  // - scope=other:<sid 简写> → 其他 session 的 current 事件，**禁止**直接 reinforce（不同 sessionScope 不能合并），
-  //   但可在跨会话提取模式下输出 eventEventEdge part-of 把它挂到一个新建/已有的 global hub 下
+  // candidate event 暴露 sessionScope 标签，便于 LLM 决策"reinforce 本会话 / 复用已有的 global 事件 / 新建"：
+  // - scope=global → 图里留着的跨会话事件，可按 id 复用强化
+  // - scope=other:<sid 简写> → 其他 session 的事件，**禁止**直接 reinforce（不同 sessionScope 不能合并）
   // - scope 与当前 session 相同 → 省略标签（默认即"自家事件"）
   const scopeTag = (e: EventNode): string => {
     const s = e.sessionScope;
@@ -1370,7 +1283,7 @@ function buildExtractionPrompt(
       '严格输出**单个 JSON 对象**（不要任何解释文字、不要 ```json 包裹），结构如下：',
       '{',
       '  "persons": [{ "platform": str, "userId": str, "displayName"?: str }],',
-      '  "events": [{ "refKey": str, "existingEventId"?: str|null, "title": str(<=30字), "summary"?: str(<=80字), "category"?: "discussion"|"conflict"|"collaboration"|"incident"|"milestone"|"other", "scope"?: "global", "evidence": { "messageIds": str[], "quote": str } }],',
+      '  "events": [{ "refKey": str, "existingEventId"?: str|null, "title": str(<=30字), "summary"?: str(<=80字), "category"?: "discussion"|"conflict"|"collaboration"|"incident"|"milestone"|"other", "evidence": { "messageIds": str[], "quote": str } }],',
       '  "entities": [{ "refKey": str, "existingEntityId"?: str|null, "name": str(<=20字), "aliases"?: str[], "summary"?: str(<=80字), "entityKind": "topic"|"place"|"thing"|"work", "evidence": { "messageIds": str[], "quote": str } }],',
       '  "personEventEdges": [{ "personPlatform": str, "personUserId": str, "eventRefKey": str, "role": "initiator"|"participant"|"witness"|"target"|"reporter", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],',
       '  "personEntityEdges": [{ "personPlatform": str, "personUserId": str, "entityRefKey": str, "role": "enthusiast"|"participant"|"owner"|"creator"|"critic"|"visitor"|"mentioned", "sentiment"?: "positive"|"negative"|"neutral"|"mixed", "description"?: str(<=40字), "evidence": { "messageIds": str[], "quote": str } }],',
@@ -1396,15 +1309,10 @@ function buildExtractionPrompt(
       '  · `milestone` —— 标志性进展：发布、上线、签约、获奖、毕业、退役、达成成就、生日纪念日。',
       '  · `discussion` —— **后备类别**：单纯围绕某话题"聊一聊、讨论、安利、吐槽、复盘"，没有协作行为/冲突/事故/里程碑。**能选上面四个就不要用 discussion**。把所有事件都标 discussion 会让类别失去区分度。',
       '  · `other` —— 极少用，仅在以上五类都套不上时（如纯仪式性问候活动）才考虑。',
-      '- **事件 scope 字段（决策极简版）**：',
-      '  · **同时满足两条**才能填 `"global"`：(a) 当前是【跨会话模式】窗口（消息行首带 `[sid:xxx]` 前缀），**且** (b) 该事件 evidence 引用了**至少 2 个不同 sid** 的消息。',
-      '  · **任意一条不满足都不要写 scope 字段**：单会话窗口（无 [sid] 前缀）一律不写；跨会话窗口里若 evidence 只来自一个 sid，也不写。',
-      '  · 后端会自动给"省略 scope"的事件绑定当前 sessionId；填错 global 会被自动剥离并 audit log。',
-      '  · 简单记法：**有 [sid:] 前缀的窗口 + evidence 跨 ≥2 个 sid → global；其余 → 留空**。',
       '- **严禁重复创建同名事件**：在你下笔写 `events` 前，**先逐条扫描"已有候选事件"清单**，若某个新事件的 title 与候选清单中任一项 normalize 后相同（去标点、空白、连接符后字符等价），**必须**用 `existingEventId` 复用旧节点，**绝不能**新建。复用规则：',
-      '  · 候选项**无 scope 标签**（即当前 session 自家事件）→ 直接 `existingEventId=<旧 id>`，不写 scope。',
-      '  · 候选项标 `scope=global`（hub）→ 直接 `existingEventId=<旧 id>`，**也不要写 scope=global**（hub 已是 global，复用即可）。',
-      '  · 候选项标 `scope=other:xxx`（其他 session 的同名事件）→ **不要 reinforce**；按本轮真实场景决定：单会话窗口下建你自己的新事件即可（后端按 scope 隔离）。',
+      '  · 候选项**无 scope 标签**（即当前 session 自家事件）→ 直接 `existingEventId=<旧 id>`。',
+      '  · 候选项标 `scope=global` → 直接 `existingEventId=<旧 id>`。',
+      '  · 候选项标 `scope=other:xxx`（其他 session 的同名事件）→ **不要 reinforce**，建本会话自己的新事件即可（后端按会话隔离）。',
       '- **事件锚定原则（与 hub-first 配合）**：建一个 event 时先问自己——',
       '  · 「它围绕什么具名对象？」→ 有 → 必须按第 1/2 步抽 entity 并输出 part-of 边（首选路径）。',
       '  · 「它是纯人际事件？」（如 A 与 B 吵架/告白/和好/绝交/退群/相遇，无任何具名对象）→ 允许独立 event，但**必须配合至少一条 personEventEdge 把所有相关方挂上 + 一条 personPersonEdge 表达关系性质**（如 conflict/friend/hostile/reconciled）。否则该事件会沦为孤立浮岛。',
@@ -1505,7 +1413,7 @@ function buildExtractionPrompt(
       '- **description 字段是可选注释**（≤ 40 字中文/英文），只在 role / relationType 代号不足以表达语义时与以补充（例：「绝巴 part-of 三角洲」可加 description="三角洲的高难度关卡"）。能靠 role/relationType 表达清楚的别冗余加。',
       '- **实体别名（is-alias-of）**：当窗口内同一句或紧邻句出现「A 又叫 / 也叫 / 别名 / 就是 B」等等同表述时：',
       '  · 若 A、B 都是实体 → entityEntityEdges 输出 relationType="is-alias-of"，directed=true。',
-      '  · **eventEventEdges 严禁使用 `is-alias-of`**：事件天然带 sessionScope，不同会话/群里同名事件（"群A 聊三角洲" vs "群B 聊三角洲"）是**不同事件**而非别名。若想表达"同一主题在多个群发生"，请按上文"跨会话共享主题"规则建 `scope=global` hub event 并用 `part-of` 挂接。后端会拒绝跨 scope 的 event is-alias-of。',
+      '  · **eventEventEdges 不用 `is-alias-of`**：不同会话里同名的事件（"群A 聊三角洲" vs "群B 聊三角洲"）是**不同事件**，不是别名。',
       '  · 不要直接合并两个 entity 节点，让用户决定是否合并。',
       `- **part-of 强制挂载（hub-first 落地）**：若事件标题中含有任何具名对象（作品 / 游戏 / 地点 / 物品 / 话题 / 关卡 / mod / 比赛名…），**必须**：(1) 把它单独抽成 entity；(2) 同时输出一条 eventEntityEdges relationType="part-of" 把事件挂在该 entity 下。即便该 entity 在本窗口里只出现一次也要抽，因为它可能被未来的其他窗口复用，从而把"打X / 讨论X / 安利X / 吐槽X" 等围绕同一对象的事件串成一张可遍历的网。**漏挂 part-of = 制造孤岛 = ${botName} 失忆的最大单一原因**。`,
       '  · 挂载对象必须是**具名专有对象**。裸类目词（「书籍」「图片」「音乐」「游戏」这类无所指的通用名）不建实体也不挂边——「收到书籍」挂在「书籍」下不产生任何可遍历价值，只造 hub 噪音。',
@@ -1537,15 +1445,9 @@ function buildExtractionPrompt(
       '== 候选人已有 1 跳邻居子图（按权重降序；用于判断"加强已有 vs 新建"）==',
       neighborBlock,
       '',
+      // 上一批末尾几条只给模型接上话头：证据与发言人都只认下面的消息窗口
+      ...(lead.length > 0 ? ['== 上一批末尾（只作上文，不据此提取）==', renderHistoryForLLM(lead, botName), ''] : []),
       '== 消息窗口（按时间升序，[mid] = 平台消息 ID）==',
-      opts.crossSession
-        ? '【跨会话模式】下方消息聚合了多个会话（群聊/私聊/平台），每行行首 `[sid:xxx]` 标注来源会话 id。请把不同 sid 之间**默认视为彼此独立的语境**，除非证据明确表明同一对象/事件被跨会话讨论才把 event.scope 标为 `global`；person / entity 节点天然全局共享，可正常跨 sid 累计证据。\n' +
-          '【跨会话 hub 建模规则】当本窗口出现 ≥2 个不同 sid 都在围绕同一抽象主题（如"工会战""周末聚餐计划""某游戏开黑"）展开各自的讨论/约局/吐槽时：\n' +
-          '- 为该共同主题建一个 `scope=global` 的 **hub event**（title 取主题本身，如"工会战"），并为每个 sid 各自建一个**缺省 scope**（即不写 scope 字段）的**子事件**（title 带 sid 语境，如"A群工会战集结(2025-05-20)"）。\n' +
-          '- 通过 `eventEventEdges` `relationType="part-of"` 把每个子事件挂到 hub event 下，directed=true（from=子, to=hub）。\n' +
-          '- candidates 中标有 `scope=global` 的事件**可直接复用为 hub**（existingEventId 填它的 id）；标有 `scope=other:xxx` 的事件**不要直接 reinforce**（不同 session 隔离），但可以输出 part-of 边把它和你新建的 hub 挂在一起。\n' +
-          '- 当各 sid 只是恰好提到同一个具名对象但无共同事件主线时，**不要建 hub event**，按现有规则用 entity + personEntityEdge 关联即可。'
-        : '',
       rendered,
       '',
       '请直接输出 JSON 对象。',

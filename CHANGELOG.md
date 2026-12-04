@@ -647,6 +647,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-media（破坏性）：删配置组 `senderContext`（`enabled`、`profileMaxChars`），配置文件里留着的由 runtime 按 schema 裁掉并写回，记一条 warn。识图的上下文只有这条消息、引用的消息与最近前文，不再带发送者的用户画像；原先默认开着，直接从画像插件的存储读这个人的事实（已过期、不再注入的近况也在内），截到 200 字，作为识别上下文的最后一行。
 - @aalis/plugin-user-relation（破坏性）：人物之间不再有别名、小号关系。提取提示不再让模型对人物输出 `is-alias-of`、`alt-account-of`；模型给了的，规整后是这两个词的人际关系不落库，人物不再因此合并；推荐词表 `RecommendedPersonRelationTypes` 去掉这两个词，`RelationService.mergeAlias` 的 `kind` 不再收 `person`。实体与事件的别名合并照旧。原先这两种边一落库，就把前者并进后者，并删掉前者的人物节点。
 - @aalis/plugin-user-relation：工具 `user_relation_correct_edge` 与 `user_relation_delete_edge` 的保护门只拒绝实体之间、事件之间的 `is-alias-of` 边，图里留着的人物之间的这两种边当普通关系，能修也能删；`user_relation_delete_edge` 拒绝时说「会破坏别名合并」。原先人物之间的这两种边也拒绝，`user_relation_correct_edge` 不拒绝事件之间的 `is-alias-of`，`user_relation_delete_edge` 拒绝任何关系词是这两个词的边、说「会破坏身份合并」。
+- @aalis/plugin-user-relation（破坏性）：去掉配置项 `readWindowSize`、`mode`、`allNewMaxMessages`、`readScope`、`crossSessionMaxAgeMinutes`，runtime 在启动与热重载时按 schema 裁掉配置里留着的这几项并写回配置文件，记一条 warn。提取只读触发它的这个会话，新建的事件都属于这个会话，证据都记在这个会话上；图里已有的全局事件（`sessionScope` 为 `global`）留着，照常能按 id 强化。原先 `readScope` 可选同平台或全平台跨会话读最近 `crossSessionMaxAgeMinutes` 分钟（默认 60）的消息，每行带 `[sid:<会话>]`，证据按消息的来源会话记，模型标成全局、证据又来自别的会话的事件建成全局事件，提示另让模型为几个会话共同的主题建全局的上级事件。
+- @aalis/plugin-user-relation：提取的窗口改成这个会话上一批之后到这一批最后一条为止的全部对话：每满 `triggerEveryNMessages` 条真人入站记一批，压缩归档过的也读；开头另带上一批末尾两条对话，标明只作上文，证据与发言人不认它们。窗口里只有真人的发言、她的可见回复与平台通知，她调工具时说的话、插件与指令发的附件不再进窗口。原先每次读最近 `readWindowSize`（默认 30）条未归档的消息（`mode` 为 `all-new` 时读 `allNewMaxMessages` 条，默认 200），相邻两次靠重叠衔接，两次之间多出窗口的部分不提取。
+- @aalis/plugin-user-relation：同一会话的提取在跑时又满了一批，跑完立刻补一次；原先这一次不提取。提取失败（模型调用出错、重试后仍不是合法 JSON）的一批记一条告警，留到下一批一起提取；攒着没提取成的多于两批时丢掉最早的一批，告警「关系图提取攒了两批以上，丢掉最早的一批 (<会话>)」。原先模型调用出错后跳过之后的 1、3、7 次触发（逐次加倍，封顶每 8 次试一次），成功一次复原，出错的那一批不补；重试后仍不合法的一批放弃。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

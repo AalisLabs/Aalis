@@ -55,6 +55,7 @@ async function extractWith(extractionModel: Record<string, unknown>): Promise<st
   await host.memory.use.saveMessage(SESSION, {
     role: 'user',
     content: '<原文>',
+    timestamp: 1,
     metadata: { messageId: 'm1', userId: 'u1', platform: 'onebot' },
   });
   await host.events.use.emit('inbound:message:archived', {

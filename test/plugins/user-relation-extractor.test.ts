@@ -9,9 +9,15 @@ import memoryInMemory from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
 import type { ExtractorConfig } from '../../packages/plugin-user-relation/src/extractor.js';
 import { EXTRACTOR_CONFIG_DEFAULTS, RelationExtractor } from '../../packages/plugin-user-relation/src/extractor.js';
+import userRelationPlugin from '../../packages/plugin-user-relation/src/index.js';
 import { RelationService } from '../../packages/plugin-user-relation/src/service.js';
 import { RelationStore } from '../../packages/plugin-user-relation/src/store.js';
-import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
+import {
+  type IncomingMessage,
+  type Message,
+  WellKnownKinds,
+  WellKnownMetadataKeys,
+} from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 
 /**
@@ -34,15 +40,17 @@ const EXTRACTOR_DEFAULTS = {
 } satisfies ExtractorConfig;
 
 /** 构造可注入的 fake LLM model。chat() 返回 cannedResponse（给的是回复列表时按次序回，用完了回最后一条）；记录每次请求供断言。
- *  fail.remaining > 0 时调用 reject（模拟超时/网络故障，供退避用例；Infinity=持续故障）。思考档位的后台调用档位故意不是
- *  最浅的一档。 */
+ *  fail.remaining > 0 时调用 reject（模拟超时/网络故障；Infinity=持续故障）。hold.promise 落定之前调用不回（用例换上自己放行的
+ *  Promise，模拟提取还在跑）。思考档位的后台调用档位故意不是最浅的一档。 */
 function makeFakeLLM(cannedResponse: string | ChatResponse[]): {
   model: LLMModel;
   calls: ChatModelRequest[];
   fail: { remaining: number };
+  hold: { promise: Promise<void> };
 } {
   const calls: ChatModelRequest[] = [];
   const fail = { remaining: 0 };
+  const hold = { promise: Promise.resolve() };
   const model: LLMModel = {
     id: 'fake-extractor',
     contextLength: 8000,
@@ -56,17 +64,19 @@ function makeFakeLLM(cannedResponse: string | ChatResponse[]): {
       default: 'high',
       background: 'low',
     },
-    chat(req: ChatModelRequest): Promise<ChatResponse> {
+    async chat(req: ChatModelRequest): Promise<ChatResponse> {
       calls.push(req);
+      const nth = calls.length;
+      await hold.promise;
       if (fail.remaining > 0) {
         fail.remaining -= 1;
-        return Promise.reject(new Error('fake LLM timeout'));
+        throw new Error('fake LLM timeout');
       }
-      if (typeof cannedResponse === 'string') return Promise.resolve({ content: cannedResponse });
-      return Promise.resolve(cannedResponse[Math.min(calls.length, cannedResponse.length) - 1]);
+      if (typeof cannedResponse === 'string') return { content: cannedResponse };
+      return cannedResponse[Math.min(nth, cannedResponse.length) - 1];
     },
   } as unknown as LLMModel;
-  return { model, calls, fail };
+  return { model, calls, fail, hold };
 }
 
 /** 宿主侧能力：provide 种桩服务，其余六样正是 RelationExtractor 声明要用的（lifecycle 是根激活的，停机时中止） */
@@ -74,13 +84,22 @@ function bindHost(app: App) {
   return app.bind({ provide, events, logger, memory, llm, persona, lifecycle });
 }
 
-/** 直驱一轮提取（私有方法；插件不提供手动触发入口，生产上只由消息计数触发） */
-function extractNow(extractor: RelationExtractor, sessionId: string): Promise<void> {
-  return (extractor as unknown as { extractSession(sid: string): Promise<void> }).extractSession(sessionId);
+/** 直驱一轮提取，窗口是会话的全部历史（私有方法；插件不提供手动触发入口，生产上只由消息计数触发） */
+function extractNow(extractor: RelationExtractor, sessionId: string): Promise<boolean> {
+  type Window = { since: number; end: number };
+  return (extractor as unknown as { extractWindow(sid: string, window: Window): Promise<boolean> }).extractWindow(
+    sessionId,
+    { since: 0, end: Number.POSITIVE_INFINITY },
+  );
 }
 
 async function setup(llmContent: string | ChatResponse[], cfg: Partial<ExtractorConfig> = {}) {
-  const app = new App({ logLevel: 'error' });
+  const hub = new LogHub();
+  const warns: string[] = [];
+  hub.onEntry(entry => {
+    if (entry.level === 'warn') warns.push(entry.message);
+  });
+  const app = new App({ logLevel: 'warn', logHub: hub });
   provideEvents(app);
   const host = bindHost(app);
   await app.plugins.register(memoryInMemory, {});
@@ -88,7 +107,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   const mem = app.bind({ services }).services.use.get(memory)!;
   const store = new RelationStore(mem);
   const service = new RelationService(store);
-  const { model, calls, fail } = makeFakeLLM(llmContent);
+  const { model, calls, fail, hold } = makeFakeLLM(llmContent);
   host.provide.use(llm, model, {
     label: 'fake-llm',
     entryId: 'fake/extractor',
@@ -96,9 +115,6 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
   const extractor = new RelationExtractor(host, service, {
     ...EXTRACTOR_DEFAULTS,
     triggerEveryNMessages: 3,
-    readWindowSize: 10,
-    mode: 'incremental',
-    allNewMaxMessages: 200,
     candidateEventDays: 7,
     candidateEventLimit: 20,
     senderNeighborhoodEdgeLimit: 0,
@@ -108,7 +124,7 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
     ...cfg,
   });
   extractor.start();
-  return { app, host, mem, service, extractor, calls, fail };
+  return { app, host, mem, service, extractor, calls, fail, hold, warns };
 }
 
 const mkUserMsg = (messageId: string, userId: string, content: string, nickname?: string): Message => ({
@@ -117,11 +133,48 @@ const mkUserMsg = (messageId: string, userId: string, content: string, nickname?
   metadata: { messageId, userId, nickname, platform: 'onebot' },
 });
 
-/** 一条真人入站落库之后的事件（计数只看入站本身） */
-const archivedEvent = (sessionId: string, userId = 'a') => ({
-  sessionId,
-  incoming: { content: '在吗', sessionId, platform: 'onebot', userId },
-  archivedMessage: { role: 'user' as const, content: '在吗', timestamp: Date.now() },
+/** 第 i 句真人发言：时间戳 i×10、消息 id m<i>，a、b 两人轮流说 */
+const line = (i: number): Message & { timestamp: number } => ({
+  ...mkUserMsg(`m${i}`, i % 2 ? 'a' : 'b', `<第${i}句>`),
+  timestamp: i * 10,
+});
+
+/** 一句真人发言落库，再发它的入站已归档事件（与存档同一形态：事件带写下的这一条与它的时间戳） */
+async function say(
+  { host, mem }: Pick<Awaited<ReturnType<typeof setup>>, 'host' | 'mem'>,
+  sessionId: string,
+  message: Message & { timestamp: number },
+): Promise<void> {
+  await mem.saveMessage(sessionId, message);
+  const userId = String(message.metadata?.userId);
+  await host.events.use.emit('inbound:message:archived', {
+    sessionId,
+    incoming: { content: String(message.content), sessionId, platform: 'onebot', userId },
+    archivedMessage: message,
+  });
+}
+
+/** 一次提取的提示里「上一批末尾」一段（没有时为空）与消息窗口标题之后的部分 */
+function sections(call: ChatModelRequest): { lead: string; window: string } {
+  const text = String(call.messages.find(m => m.role === 'user')?.content);
+  const at = text.indexOf('== 消息窗口');
+  const lead = text.indexOf('== 上一批末尾（只作上文，不据此提取）==');
+  return { lead: lead < 0 ? '' : text.slice(lead, at), window: text.slice(at) };
+}
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 20));
+
+/** 模型表示「无可提取」的合法空输出：每次提取恰好一次模型调用，便于数调用次数 */
+const EMPTY_EXTRACTION = JSON.stringify({
+  persons: [],
+  events: [],
+  entities: [],
+  personEventEdges: [],
+  personEntityEdges: [],
+  personPersonEdges: [],
+  eventEventEdges: [],
+  eventEntityEdges: [],
+  entityEntityEdges: [],
 });
 
 describe('plugin-user-relation: extractor', () => {
@@ -212,8 +265,6 @@ describe('plugin-user-relation: extractor', () => {
       const extractor = new RelationExtractor(host, service, {
         ...EXTRACTOR_DEFAULTS,
         triggerEveryNMessages: 1,
-        readWindowSize: 10,
-        mode: 'incremental',
         senderNeighborhoodEdgeLimit: 100, // 打开邻居采集，否则它自己就跳过了
         disableThinking: true,
         debug: false,
@@ -268,45 +319,6 @@ describe('plugin-user-relation: extractor', () => {
     expect(snap.events[0].evidence).toHaveLength(0);
   });
 
-  it('inFlight 防并发：同 session 第二次调用立即返回，不重复调 LLM', async () => {
-    // 用慢 LLM 让首次调用还在飞
-    let chatCalls = 0;
-    const slowLLM: LLMModel = {
-      id: 'slow',
-      capabilities: ['chat'],
-      chat: () => {
-        chatCalls++;
-        return new Promise<ChatResponse>(r => setTimeout(() => r({ content: '{}' }), 30));
-      },
-    } as unknown as LLMModel;
-    const app = new App({ logLevel: 'error' });
-    const host = bindHost(app);
-    await app.plugins.register(memoryInMemory, {});
-    if (!host.memory.present) throw new Error('no memory');
-    const mem = app.bind({ services }).services.use.get(memory)!;
-    const service = new RelationService(new RelationStore(mem));
-    host.provide.use(llm, slowLLM, { entryId: 'slow/x' });
-    const extractor = new RelationExtractor(host, service, {
-      ...EXTRACTOR_DEFAULTS,
-      triggerEveryNMessages: 1,
-      readWindowSize: 5,
-      mode: 'incremental',
-      allNewMaxMessages: 100,
-      candidateEventDays: 7,
-      candidateEventLimit: 10,
-      senderNeighborhoodEdgeLimit: 0,
-      disableThinking: true,
-      strictSelfAssertion: false,
-      debug: false,
-    });
-    extractor.start();
-    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', 'hi'));
-    const p1 = extractNow(extractor, 'sess1');
-    await extractNow(extractor, 'sess1');
-    await p1;
-    expect(chatCalls).toBe(1);
-  });
-
   it('messageId 缺失的消息不触发提取（窗口内无可提取消息）', async () => {
     const { mem, service, extractor, calls } = await setup('{}');
     await mem.saveMessage('sess1', { role: 'user', content: 'no metadata' });
@@ -316,7 +328,7 @@ describe('plugin-user-relation: extractor', () => {
     expect(snap.persons).toHaveLength(0);
   });
 
-  it('LLM 报了 length（被输出上限截断）：JSON 完整也不收，重试一次、提示写明被截断；重试仍截断就跳过这一批', async () => {
+  it('LLM 报了 length（被输出上限截断）：JSON 完整也不收，重试一次、提示写明被截断；重试仍截断就算这一批失败', async () => {
     const llmJson = JSON.stringify({
       persons: [{ platform: 'onebot', userId: 'a', displayName: 'Alice' }],
       events: [{ refKey: 'e1', title: '讨论直播计划', summary: 'A 在群里说要直播', category: 'discussion' }],
@@ -325,7 +337,7 @@ describe('plugin-user-relation: extractor', () => {
     const truncated: ChatResponse = { content: llmJson, finishReason: 'length' };
     const { mem, service, extractor, calls } = await setup([truncated, truncated]);
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '我们安排一下本周直播', 'Alice'));
-    await extractNow(extractor, 'sess1');
+    expect(await extractNow(extractor, 'sess1')).toBe(false);
     expect(calls).toHaveLength(2);
     expect(String(calls[1].messages.at(-1)?.content)).toContain('在长度上限处被截断');
     const snap = await service.loadAll();
@@ -333,7 +345,7 @@ describe('plugin-user-relation: extractor', () => {
     expect(snap.edges).toHaveLength(0);
   });
 
-  it('LLM 返回非 JSON → 重试提示写明不是合法的 JSON 对象、不猜原因，重试仍不是就静默跳过', async () => {
+  it('LLM 返回非 JSON → 重试提示写明不是合法的 JSON 对象、不猜原因，重试仍不是就不落库', async () => {
     const { mem, service, extractor, calls } = await setup('我不会输出 JSON');
     await mem.saveMessage('sess1', mkUserMsg('m1', 'a', 'hi'));
     await extractNow(extractor, 'sess1');
@@ -351,78 +363,20 @@ describe('plugin-user-relation: extractor', () => {
       entities: [{ refKey: 'g1', name: '游戏', entityKind: 'work' }],
       personEntityEdges: [{ personPlatform: 'onebot', personUserId: 'c', entityRefKey: 'g1', role: 'mentioned' }],
     });
-    const { host, mem, service, calls } = await setup(llmJson);
-    await mem.saveMessage('sess2', mkUserMsg('m1', 'c', '消息1'));
-    // 阈值 3：emit 两次不触发
-    host.events.use.emit('inbound:message:archived', archivedEvent('sess2'));
-    host.events.use.emit('inbound:message:archived', archivedEvent('sess2'));
+    const ctx = await setup(llmJson);
+    const { service, calls } = ctx;
+    const said = (i: number) => say(ctx, 'sess2', { ...mkUserMsg(`m${i}`, 'c', `消息${i}`), timestamp: i * 10 });
+    // 阈值 3：两条不触发
+    await said(1);
+    await said(2);
+    await flush();
     expect(calls).toHaveLength(0);
-    // 第三次触发
-    host.events.use.emit('inbound:message:archived', archivedEvent('sess2'));
-    // 提取是异步的，等一拍
-    await new Promise(r => setTimeout(r, 20));
-    expect(calls.length).toBeGreaterThanOrEqual(1);
+    // 第三条触发
+    await said(3);
+    await flush();
+    expect(calls).toHaveLength(1);
     const snap = await service.loadAll();
     expect(snap.persons.some(p => p.userId === 'c')).toBe(true);
-  });
-
-  // LLM 表示"无可提取"的合法空输出：每次尝试恰好一次 chat 调用，便于退避用例数调用次数
-  const EMPTY_EXTRACTION = JSON.stringify({
-    persons: [],
-    events: [],
-    entities: [],
-    personEventEdges: [],
-    personEntityEdges: [],
-    personPersonEdges: [],
-    eventEventEdges: [],
-    eventEntityEdges: [],
-    entityEntityEdges: [],
-  });
-
-  it('连续失败退避：跳过触发点几何加深、封顶，LLM 恢复后一次成功即归位', async () => {
-    const { host, mem, calls, fail } = await setup(EMPTY_EXTRACTION);
-    await mem.saveMessage('sb', mkUserMsg('m1', 'a', 'hi'));
-    // 逐个触发点推进（阈值 3 → 每点 3 条消息），点间等提取落定，保证时序确定
-    const advance = async (points: number) => {
-      for (let p = 0; p < points; p++) {
-        for (let i = 0; i < 3; i++) host.events.use.emit('inbound:message:archived', archivedEvent('sb'));
-        await new Promise(r => setTimeout(r, 15));
-      }
-    };
-
-    fail.remaining = Number.POSITIVE_INFINITY;
-    await advance(1); // 尝试 1 失败 → penalty=2，跳过 1 个触发点
-    expect(calls).toHaveLength(1);
-    await advance(1); // 被跳过
-    expect(calls).toHaveLength(1);
-    await advance(1); // 尝试 2 失败 → penalty=4，跳过 3 个触发点
-    expect(calls).toHaveLength(2);
-    await advance(3); // 全部被跳过
-    expect(calls).toHaveLength(2);
-    await advance(1); // 尝试 3 失败 → penalty=8（封顶），跳过 7 个触发点
-    expect(calls).toHaveLength(3);
-    await advance(7);
-    expect(calls).toHaveLength(3);
-    await advance(1); // 尝试 4 失败 → penalty 仍为 8（封顶不再翻倍）
-    expect(calls).toHaveLength(4);
-
-    fail.remaining = 0; // LLM 恢复
-    await advance(7); // 上次失败留下的 7 个跳过点仍生效
-    expect(calls).toHaveLength(4);
-    await advance(1); // 尝试 5 成功 → 退避整体清除
-    expect(calls).toHaveLength(5);
-    await advance(1); // 恢复正常节奏：下一个触发点即尝试
-    expect(calls).toHaveLength(6);
-
-    // 钉住"整体清除"的 penalty 半边：归位后再次失败须从 penalty=2 重新起步
-    //（若成功只清了 skip、残留 penalty=8，这里会跳 7 个触发点而非 1 个）
-    fail.remaining = 1;
-    await advance(1); // 尝试 7 失败 → penalty=2，跳过 1 个触发点
-    expect(calls).toHaveLength(7);
-    await advance(1); // 被跳过
-    expect(calls).toHaveLength(7);
-    await advance(1); // 即恢复尝试
-    expect(calls).toHaveLength(8);
   });
 
   it('senderNeighborhoodEdgeLimit>0：把已知发言人的 1 跳邻居子图注入到 LLM prompt', async () => {
@@ -654,7 +608,7 @@ describe('plugin-user-relation: extractor', () => {
     expect(recommended).not.toContain('is-alias-of');
   });
 
-  it('跨会话的窗口里被 @ 的账号按各自那条消息的平台收下', async () => {
+  it('窗口里不同平台的消息：被 @ 的账号按各自那条消息的平台收下', async () => {
     const llmJson = JSON.stringify({
       persons: [
         { platform: 'onebot', userId: 'a' },
@@ -674,21 +628,18 @@ describe('plugin-user-relation: extractor', () => {
         evidence: { messageIds: [mid], quote: '是我兄弟' },
       })),
     });
-    const { mem, service, extractor } = await setup(llmJson, {
-      readScope: 'cross-platform',
-      crossSessionMaxAgeMinutes: 0,
-    });
-    await mem.saveMessage('sessA', {
+    const { mem, service, extractor } = await setup(llmJson);
+    await mem.saveMessage('sess1', {
       role: 'user',
       content: '<at id="<占位账号B>">B</at> 是我兄弟',
       metadata: { messageId: 'm1', userId: 'a', platform: 'onebot', mentions: ['<占位账号B>'] },
     });
-    await mem.saveMessage('sessB', {
+    await mem.saveMessage('sess1', {
       role: 'user',
       content: '<at id="<占位账号D>">D</at> 是我兄弟',
       metadata: { messageId: 'm2', userId: 'c', platform: 'zz-chat', mentions: ['<占位账号D>'] },
     });
-    await extractNow(extractor, 'sessA');
+    await extractNow(extractor, 'sess1');
 
     const snap = await service.loadAll();
     expect(snap.persons.map(p => p.id).sort()).toEqual([
@@ -746,52 +697,203 @@ describe('plugin-user-relation: extractor', () => {
     expect(prompt).not.toContain('Aalis');
   });
 
-  it('跨会话 hub 建模：readScope=same-platform 时，prompt 含 hub 规则段 + candidate 含 scope 标签 + 消息行带 [sid:] 前缀', async () => {
-    // 用空 LLM 输出（不落任何节点），只断言 prompt 内容
-    const { host, mem, service, calls } = await setup('{}');
-    // 先在 sessA 写一条消息触发自动建一个 current 事件
-    await mem.saveMessage('sessA', mkUserMsg('mA1', 'a', 'A 群约工会战', 'Alice'));
-    // 手动建一个 sessA 的 current event 作为已有候选
-    await service.createEvent({
-      title: 'A群工会战集结',
-      sessionScope: 'sessA',
-      evidence: [{ sessionId: 'sessA', messageIds: ['mA1'], quote: 'A 群约工会战', extractedAt: Date.now() }],
+  it('候选事件标出归属：本会话的不标，别的会话的标 scope=other，图里留着的 global 事件标 scope=global', async () => {
+    const { mem, service, extractor, calls } = await setup('{}');
+    for (const [title, sessionScope] of [
+      ['<本会话的事>', 'sess1'],
+      ['<别处的事>', 'sessX'],
+      ['<存量的事>', 'global'],
+    ]) {
+      await service.createEvent({ title, sessionScope, evidence: [] });
+    }
+    await mem.saveMessage('sess1', mkUserMsg('m1', 'a', '在吗'));
+    await extractNow(extractor, 'sess1');
+
+    const candidates = String(calls[0].messages.find(m => m.role === 'user')?.content)
+      .split('\n')
+      .filter(l => l.includes('title=<'))
+      .map(l => l.replace(/^- id=\S+ /, ''))
+      .sort();
+    expect(candidates).toEqual([
+      'title=<别处的事> scope=other:sessX',
+      'title=<存量的事> scope=global',
+      'title=<本会话的事>',
+    ]);
+  });
+});
+
+describe('plugin-user-relation: extractor 的提取窗口：上一批之后到这一批最后一条为止的全部对话', () => {
+  it('两批之间群友说了 20 条、她回了 5 次且每次用了工具：20 条入站与 5 条回复都在窗口里，工具记录不在', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION, { triggerEveryNMessages: 20 });
+    for (let i = 1; i <= 20; i++) {
+      await say(ctx, 'sw', line(i));
+      if (i % 4 !== 2) continue;
+      const at = i * 10;
+      await ctx.mem.saveMessage('sw', {
+        role: 'assistant',
+        content: '<调工具时说的话>',
+        timestamp: at + 1,
+        toolCalls: [{ id: `c${i}`, type: 'function', function: { name: 'zz_probe', arguments: '{}' } }],
+      });
+      await ctx.mem.saveMessage('sw', { role: 'tool', content: '<工具结果>', toolCallId: `c${i}`, timestamp: at + 2 });
+      await ctx.mem.saveMessage('sw', { role: 'assistant', content: `<她回第${i}句>`, timestamp: at + 3 });
+    }
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+
+    const { window } = sections(ctx.calls[0]);
+    for (let i = 1; i <= 20; i++) expect(window).toContain(`<第${i}句>`);
+    for (const i of [2, 6, 10, 14, 18]) expect(window).toContain(`<她回第${i}句>`);
+    expect(window).not.toContain('<调工具时说的话>');
+    expect(window).not.toContain('<工具结果>');
+  });
+
+  it('开头带上一批末尾 2 条，放在只作上文的标题下；evidence 引用这 2 条的不认', async () => {
+    const second = JSON.stringify({
+      events: [{ refKey: 'e1', title: '<事件>', evidence: { messageIds: ['m3'], quote: '<第3句>' } }],
+      personEventEdges: [{ personPlatform: 'onebot', personUserId: 'a', eventRefKey: 'e1', role: 'participant' }],
     });
-    // sessB 写消息，准备从 sessB 触发跨会话提取
-    await mem.saveMessage('sessB', mkUserMsg('mB1', 'b', 'B 群也聊工会战', 'Bob'));
+    const ctx = await setup([{ content: EMPTY_EXTRACTION }, { content: second }]);
+    for (const i of [1, 2]) await say(ctx, 'sl', line(i));
+    await ctx.mem.saveMessage('sl', { role: 'assistant', content: '<她回第2句>', timestamp: 25 });
+    await say(ctx, 'sl', line(3));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+    for (const i of [4, 5, 6]) await say(ctx, 'sl', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(2));
+    await ctx.extractor.settled();
 
-    // 跨平台拉取的 extractor
-    const xExtractor = new RelationExtractor(host, service, {
-      ...EXTRACTOR_DEFAULTS,
-      triggerEveryNMessages: 999,
-      readWindowSize: 10,
-      mode: 'incremental',
-      allNewMaxMessages: 200,
-      candidateEventDays: 7,
-      candidateEventLimit: 20,
-      senderNeighborhoodEdgeLimit: 0,
-      disableThinking: true,
-      strictSelfAssertion: false,
-      debug: false,
-      readScope: 'same-platform',
-      crossSessionMaxAgeMinutes: 0,
+    const { lead, window } = sections(ctx.calls[1]);
+    expect(lead).toContain('<她回第2句>');
+    expect(lead).toContain('<第3句>');
+    expect(lead).not.toContain('<第2句>');
+    for (const i of [4, 5, 6]) expect(window).toContain(`<第${i}句>`);
+    expect(window).not.toContain('<第3句>');
+    const snap = await ctx.service.loadAll();
+    expect(snap.events.map(e => [e.title, e.evidence])).toEqual([['<事件>', []]]);
+  });
+
+  it('压缩归档过的也读得到', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION);
+    for (const i of [1, 2]) await say(ctx, 'sa', line(i));
+    await ctx.mem.archiveSpan('sa', { count: 2, keep: [] });
+    await say(ctx, 'sa', line(3));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+
+    const { window } = sections(ctx.calls[0]);
+    for (const i of [1, 2, 3]) expect(window).toContain(`<第${i}句>`);
+  });
+
+  it('指令的回复与插件、指令发的附件不在窗口里', async () => {
+    const { mem, extractor, calls } = await setup(EMPTY_EXTRACTION);
+    await mem.saveMessage('sd', line(1));
+    await mem.saveMessage('sd', {
+      role: 'system',
+      kind: WellKnownKinds.EventMarker,
+      content: '<指令的回复>',
+      timestamp: 11,
     });
+    await mem.saveMessage('sd', {
+      role: 'notice',
+      kind: WellKnownKinds.OutboundFile,
+      content: '[文件 | ref:data:/files/<占位文件>]',
+      timestamp: 12,
+      metadata: { [WellKnownMetadataKeys.Source]: 'command' },
+    });
+    await extractNow(extractor, 'sd');
 
-    await extractNow(xExtractor, 'sessB');
-    expect(calls).toHaveLength(1);
+    const prompt = calls.map(c => JSON.stringify(c.messages)).join('\n');
+    expect(prompt).toContain('<第1句>');
+    expect(prompt).not.toContain('<指令的回复>');
+    expect(prompt).not.toContain('<占位文件>');
+  });
 
-    const userMsg = calls[0].messages.find(m => m.role === 'user');
-    expect(userMsg, 'user prompt 存在').toBeTruthy();
-    const userContent = typeof userMsg!.content === 'string' ? userMsg!.content : JSON.stringify(userMsg!.content);
+  it('提取在跑时又满 N 条：不另起一次，跑完立刻补一次，补的那次的窗口只有新满的一批，之后还没满的几句不在', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION);
+    let release!: () => void;
+    ctx.hold.promise = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    for (const i of [1, 2, 3]) await say(ctx, 'sr', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+    for (const i of [4, 5, 6, 7, 8]) await say(ctx, 'sr', line(i));
+    await flush();
+    expect(ctx.calls).toHaveLength(1);
 
-    // 1. hub 规则段被注入
-    expect(userContent).toContain('跨会话 hub 建模规则');
-    expect(userContent).toContain('part-of');
-    // 2. candidate 行带 scope 标签（sessA 事件相对 sessB 是 other）
-    expect(userContent).toMatch(/A群工会战集结.*scope=other:sessA/);
-    // 3. 消息行带 [sid:] 前缀（两个 session 都获取到了）
-    expect(userContent).toContain('[sid:sessA]');
-    expect(userContent).toContain('[sid:sessB]');
+    release();
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(2));
+    const { window } = sections(ctx.calls[1]);
+    for (const i of [4, 5, 6]) expect(window).toContain(`<第${i}句>`);
+    for (const i of [1, 2, 3, 7, 8]) expect(window).not.toContain(`<第${i}句>`);
+  });
+
+  it('第 N 条是识别完才补发的、时间戳早于这一批前面的话：批尾取这一批里最大的时间戳，这一批的话都在窗口里', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION);
+    for (const i of [1, 3, 2]) await say(ctx, 'so', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+
+    const { window } = sections(ctx.calls[0]);
+    for (const i of [1, 2, 3]) expect(window).toContain(`<第${i}句>`);
+  });
+
+  it('一批接一批都提取成了：每次的窗口只有自己这一批，不告警', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION);
+    for (const batch of [0, 1, 2]) {
+      for (const i of [1, 2, 3]) await say(ctx, 'ss', line(batch * 3 + i));
+      await vi.waitFor(() => expect(ctx.calls).toHaveLength(batch + 1));
+      await ctx.extractor.settled();
+    }
+
+    const { window } = sections(ctx.calls[2]);
+    for (const i of [7, 8, 9]) expect(window).toContain(`<第${i}句>`);
+    for (let i = 1; i <= 6; i++) expect(window).not.toContain(`<第${i}句>`);
+    expect(ctx.warns).toEqual([]);
+  });
+
+  it('模型调用失败：这一批留到下一批一起提取，记一条告警', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION);
+    ctx.fail.remaining = 1;
+    for (const i of [1, 2, 3]) await say(ctx, 'sf', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(1));
+    for (const i of [4, 5, 6]) await say(ctx, 'sf', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(2));
+
+    const { window } = sections(ctx.calls[1]);
+    for (let i = 1; i <= 6; i++) expect(window).toContain(`<第${i}句>`);
+    expect(ctx.warns.filter(w => w.includes('提取失败'))).toHaveLength(1);
+  });
+
+  it('重试后仍不是合法的 JSON 也算失败：这一批留到下一批', async () => {
+    const ctx = await setup([{ content: '<不是 JSON>' }, { content: '<还不是>' }, { content: EMPTY_EXTRACTION }], {
+      triggerEveryNMessages: 6,
+    });
+    for (let i = 1; i <= 6; i++) await say(ctx, 'sp', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(2));
+    for (let i = 7; i <= 12; i++) await say(ctx, 'sp', line(i));
+    await vi.waitFor(() => expect(ctx.calls).toHaveLength(3));
+
+    const { window } = sections(ctx.calls[2]);
+    for (let i = 1; i <= 12; i++) expect(window).toContain(`<第${i}句>`);
+  });
+
+  it('失败攒过两批：丢掉最早的一批并告警，后两批一起提取', async () => {
+    const ctx = await setup(EMPTY_EXTRACTION);
+    ctx.fail.remaining = Number.POSITIVE_INFINITY;
+    for (const batch of [0, 1, 2]) {
+      for (const i of [1, 2, 3]) await say(ctx, 'sx', line(batch * 3 + i));
+      await vi.waitFor(() => expect(ctx.calls).toHaveLength(batch + 1));
+    }
+    await ctx.extractor.settled();
+
+    const { window } = sections(ctx.calls[2]);
+    for (let i = 4; i <= 9; i++) expect(window).toContain(`<第${i}句>`);
+    for (const i of [1, 2, 3]) expect(window).not.toContain(`<第${i}句>`);
+    expect(ctx.warns).toContain('[user-relation] 关系图提取攒了两批以上，丢掉最早的一批 (sx)');
+  });
+
+  it('配置里没有按条数读窗口与跨会话读的五项', () => {
+    const keys = Object.keys(userRelationPlugin.configSchema as Record<string, unknown>);
+    for (const key of ['readWindowSize', 'mode', 'allNewMaxMessages', 'readScope', 'crossSessionMaxAgeMinutes']) {
+      expect(keys).not.toContain(key);
+    }
   });
 });
 
@@ -840,17 +942,11 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
     new RelationExtractor(host, service, {
       ...EXTRACTOR_DEFAULTS,
       triggerEveryNMessages: 1,
-      readWindowSize: 10,
-      mode: 'incremental',
       senderNeighborhoodEdgeLimit: 0,
       disableThinking: true,
       debug: false,
     }).start();
-    await mem.saveMessage('sess-stop', mkUserMsg('m1', 'u1', '我喜欢猫', '甲'));
-    await host.events.use.emit('inbound:message:archived', {
-      sessionId: 'sess-stop',
-      incoming: { userId: 'u1', platform: 'onebot' } as IncomingMessage,
-    } as never);
+    await say({ host, mem }, 'sess-stop', { ...mkUserMsg('m1', 'u1', '我喜欢猫', '甲'), timestamp: 10 });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await app.stop();
     expect(calls[0].signal?.aborted).toBe(true);
@@ -906,8 +1002,6 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     new RelationExtractor(host, service, {
       ...EXTRACTOR_DEFAULTS,
       triggerEveryNMessages: 1,
-      readWindowSize: 10,
-      mode: 'incremental',
       senderNeighborhoodEdgeLimit: 0,
       disableThinking: true,
       debug: false,
@@ -918,11 +1012,7 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
       consolidateAutoLink: true,
       consolidateLLMModelRef: {},
     }).start();
-    await mem.saveMessage('sess-stop', mkUserMsg('m1', 'u1', '今晚打三角洲行动', '甲'));
-    await host.events.use.emit('inbound:message:archived', {
-      sessionId: 'sess-stop',
-      incoming: { userId: 'u1', platform: 'onebot' } as IncomingMessage,
-    } as never);
+    await say({ host, mem }, 'sess-stop', { ...mkUserMsg('m1', 'u1', '今晚打三角洲行动', '甲'), timestamp: 10 });
     await vi.waitFor(() => expect(consolidateCalls).toHaveLength(1));
     await app.stop();
     expect(consolidateCalls[0].signal?.aborted).toBe(true);
@@ -942,22 +1032,20 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
   }
 
   it('子任务会话里累计到阈值条任务消息：不计数、不提取，不建出 parent:<父会话> 这个「人」', async () => {
-    // 跨会话读的窗口里有群里带消息 id 的真人发言，任务消息随之进了窗口；模型的输出里有发任务的这个「人」
+    // 任务消息之间夹着一句带消息 id 的真人发言：任务消息若计了数，这一批的窗口里就有可提取的话、会调模型；
+    // 模型的输出里有发任务的这个「人」
     const parent = `parent:${PARENT}`;
     const llmJson = JSON.stringify({
       persons: [{ platform: 'onebot', userId: parent }],
       entities: [{ refKey: 'w', name: '天气', entityKind: 'topic' }],
       personEntityEdges: [{ personPlatform: 'onebot', personUserId: parent, entityRefKey: 'w', role: 'mentioned' }],
     });
-    const { app, mem, service, calls } = await setup(llmJson, {
-      readScope: 'same-platform',
-      crossSessionMaxAgeMinutes: 0,
-    });
+    const { app, mem, service, calls } = await setup(llmJson);
     const archive = await withArchive(app);
-    await mem.saveMessage(PARENT, mkUserMsg('m1', '30001', '明天去爬山'));
-    for (const content of ['查一下明天的天气', '再查一下后天的', '列个出行清单']) {
+    for (const [i, content] of ['查一下明天的天气', '再查一下后天的', '列个出行清单'].entries()) {
       const task: IncomingMessage = { content, sessionId: SUB, platform: 'onebot', userId: parent, source: 'subtask' };
       await archive.archiveIncoming(task);
+      if (i === 0) await mem.saveMessage(SUB, mkUserMsg('m1', '30001', '明天去爬山'));
     }
     await new Promise(r => setTimeout(r, 20));
 
@@ -987,14 +1075,8 @@ describe('plugin-user-relation: extractor 只算真人的话（有账号且不�
     await vi.waitFor(() => expect(calls).toHaveLength(1));
   });
 
-  it.each([
-    ['同会话读', 'same-session', true],
-    ['跨会话读', 'same-platform', true],
-    ['跨会话读降级到同会话', 'same-platform', false],
-  ] as const)('%s：提取窗口不含带来源的输入（入群申请通知），真人的话照常在', async (_name, readScope, acrossSessions) => {
-    const { app, mem, extractor, calls } = await setup('{}', { readScope, crossSessionMaxAgeMinutes: 0 });
-    if (!acrossSessions)
-      (mem as { getRecentMessagesAcrossSessions?: unknown }).getRecentMessagesAcrossSessions = undefined;
+  it('提取窗口不含带来源的输入（入群申请通知），真人的话照常在', async () => {
+    const { app, mem, extractor, calls } = await setup('{}');
     const archive = await withArchive(app);
     await mem.saveMessage(PARENT, mkUserMsg('m1', '30001', '<真人的话>'));
     const notice: IncomingMessage = {

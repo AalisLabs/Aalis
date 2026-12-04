@@ -7,8 +7,8 @@
  * - **agentInjection = false**：仍抽取/仍可查询/Agent 工具仍可手动调用，只是不自动注入 system。
  * - **toolsEnabled = false**：不向 Agent 暴露 dig 工具。
  *
- * 触发：自有 Map<sessionId, count> 计数器，达到 triggerEveryNMessages 触发；
- * 读窗口 readWindowSize 设计上大于触发步长，制造层叠重叠让 LLM 跨批次稳定识别同一事件。
+ * 触发：每个会话每满 triggerEveryNMessages 条真人入站提取一次，窗口是上一批之后到这一批为止的全部对话，
+ * 开头带上一批末尾两条作上文（见 extractor.ts）。
  *
  * 多层遍历参数分两场景：
  * - injection.*：middleware 注入用，token 敏感，默认深度浅、宽度窄。
@@ -58,45 +58,6 @@ const configSchema = defineConfig({
     label: t('triggerLabel'),
     description: t('triggerDescription'),
     default: 20,
-  },
-  readWindowSize: {
-    type: 'number',
-    label: t('readWindowLabel'),
-    description: t('readWindowDescription'),
-    default: 30,
-  },
-  mode: {
-    type: 'select',
-    label: t('modeLabel'),
-    description: t('modeDescription'),
-    options: [
-      { value: 'incremental', label: t('modeIncremental') },
-      { value: 'all-new', label: t('modeAllNew') },
-    ],
-    default: 'incremental',
-  },
-  allNewMaxMessages: {
-    type: 'number',
-    label: t('allNewMaxLabel'),
-    description: t('allNewMaxDescription'),
-    default: 200,
-  },
-  readScope: {
-    type: 'select',
-    label: t('readScopeLabel'),
-    description: t('readScopeDescription'),
-    options: [
-      { value: 'same-session', label: t('readScopeSession') },
-      { value: 'same-platform', label: t('readScopePlatform') },
-      { value: 'cross-platform', label: t('readScopeAll') },
-    ],
-    default: 'same-session',
-  },
-  crossSessionMaxAgeMinutes: {
-    type: 'number',
-    label: t('crossMaxAgeLabel'),
-    description: t('crossMaxAgeDescription'),
-    default: 60,
   },
   candidateEventDays: {
     type: 'number',
@@ -457,11 +418,6 @@ function start(caps: Caps): void {
       service,
       {
         triggerEveryNMessages: triggerEveryN,
-        readWindowSize: cfg.readWindowSize,
-        mode: cfg.mode,
-        allNewMaxMessages: cfg.allNewMaxMessages,
-        readScope: cfg.readScope,
-        crossSessionMaxAgeMinutes: cfg.crossSessionMaxAgeMinutes,
         candidateEventDays: cfg.candidateEventDays,
         candidateEventLimit: cfg.candidateEventLimit,
         senderNeighborhoodEdgeLimit: cfg.senderNeighborhoodEdgeLimit,
