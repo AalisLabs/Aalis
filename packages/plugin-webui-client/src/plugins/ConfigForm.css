@@ -1,4 +1,4 @@
-/* 插件配置：宽时标签一列、控件一列、撤销在行尾，窄时标签在控件上面 */
+/* 插件配置：宽时标签一列、控件一列、撤销与恢复默认并排在行尾，窄时标签在控件上面 */
 .config-form {
   display: flex;
   flex-direction: column;
@@ -69,13 +69,15 @@
   margin-left: calc(-1 * var(--space-3));
 }
 
-/* 窄时标签这一行与行尾的撤销同高：撤销出现时下面正在填的控件不挪位置 */
+/* 窄时标签这一行与行尾的按钮同高：按钮出现时下面正在填的控件不挪位置 */
 .config-form .field-row-label {
   align-items: center;
   min-height: var(--control-h);
 }
 
-.config-form .field-row > .button {
+.config-row-actions {
+  display: flex;
+  gap: var(--space-1);
   grid-row: 1;
   grid-column: 2;
 }
@@ -123,7 +125,7 @@
     grid-column: auto;
   }
 
-  .config-form .field-row > .button {
+  .config-row-actions {
     grid-column: 3;
   }
 }

@@ -517,7 +517,7 @@ function ConfigRow({
         </>
       }
       trailing={
-        <>
+        <span className="config-row-actions">
           {changed && onRevert && (
             <Button variant="text" aria-label={tr('undoField', { label: field.label })} onClick={onRevert}>
               {tr('undo')}
@@ -528,7 +528,7 @@ function ConfigRow({
               {tr('resetDefault')}
             </Button>
           )}
-        </>
+        </span>
       }
     >
       {common =>

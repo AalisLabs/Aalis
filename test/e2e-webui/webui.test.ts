@@ -319,6 +319,15 @@ const needsConfig = definePlugin({
   },
 });
 
+/** 配置项带作者默认的探针：改成别的值后，那一行行尾既有「撤销」又有「恢复默认」 */
+const DEFAULTS_PROBE = 'zz-e2e-defaults';
+const defaultsProbe = definePlugin({
+  name: DEFAULTS_PROBE,
+  displayName: '带默认值的探针',
+  configSchema: { endpoint: { type: 'string', label: '服务地址', default: 'http://default.invalid' } },
+  apply() {},
+});
+
 /** 发一条提示的插件：跳到它的「工单队列」页 */
 const NOTICE_PROBE = 'zz-e2e-notice';
 const noticeProbe = definePlugin({
@@ -1614,6 +1623,29 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
         pluginLink(NEEDS_CONFIG),
       );
     }
+    expect(problems).toEqual([]);
+  }, 60_000);
+
+  it('插件配置改了值的一行：行尾的「撤销」与「恢复默认」在同一行并排、中间隔开，不叠在一起，也不伸出这一行；宽时在控件后面，窄时在控件上面', async () => {
+    const stack = await startStack({}, [defaultsProbe]);
+    const { page, problems } = await openPage(stack, viewport, `/plugins/${DEFAULTS_PROBE}`);
+    await (await page.waitForSelector(`main ${aria('服务地址', 'textbox')}`))?.type('http://upstream.invalid');
+    await page.waitForSelector(`main ${aria('撤销服务地址', 'button')}`);
+    await page.waitForSelector(`main ${aria('服务地址恢复默认', 'button')}`);
+    const boxes = await page.$eval('main .field-row:has([aria-label="撤销服务地址"])', row => {
+      const box = (element: Element) => {
+        const { top, bottom, left, right } = element.getBoundingClientRect();
+        return { top, bottom, left, right };
+      };
+      const [undo, reset] = [...row.querySelectorAll('.button')].map(box);
+      return { row: box(row), input: box(row.querySelector('input') as Element), undo, reset };
+    });
+    const { row, input, undo, reset } = boxes;
+    expect(undo.top, '同一行').toBe(reset.top);
+    expect(undo.right, '「撤销」在前、与「恢复默认」隔开').toBeLessThan(reset.left);
+    expect(reset.right, '不伸出这一行').toBeLessThanOrEqual(row.right);
+    if (phone) expect(undo.bottom, '窄时与标签同一行，在控件上面').toBeLessThanOrEqual(input.top);
+    else expect(input.right, '宽时在控件后面').toBeLessThanOrEqual(undo.left);
     expect(problems).toEqual([]);
   }, 60_000);
 
