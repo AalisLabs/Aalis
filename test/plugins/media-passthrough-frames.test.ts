@@ -217,6 +217,20 @@ describe('transformModelImages 交付形态真值表', () => {
     expect(warned[1]).toContain(bigRef);
   });
 
+  it('passthrough：合规的 data URL 再过一遍原样交出（看图工具直通交出的图，在交给主模型之前的中间件里还会过一遍）', async () => {
+    const svc = makeSvc();
+    const compliant = [
+      STATIC_PNG,
+      dataUrl('image/jpeg', JPEG),
+      dataUrl('image/webp', bytes('RIFF', le32(4), 'WEBP')),
+      SINGLE_GIF,
+    ];
+    const once = await svc.transformModelImages(compliant, 'passthrough');
+    expect(once).toEqual(compliant);
+    expect(await svc.transformModelImages(once, 'passthrough')).toEqual(compliant);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('混合列表保持顺序：静图不动、动图原位展开', async () => {
     const svc = makeSvc();
     mocks.extractFrames.mockResolvedValue(['f1', 'f2']);
@@ -469,6 +483,29 @@ describe('agent:llm:before 中间件接线', () => {
     await host.hooks.use.run('agent:llm:before', data as never);
     await host.hooks.use.run('agent:llm:before', data as never);
     expect(mocks.materializeBytes).toHaveBeenCalledTimes(1);
+    await app.stop();
+  });
+
+  it('tool 消息里的图（工具交回的）固定按直通变换一次：交付方式是转文字时照样交出，user 的图照旧按交付方式', async () => {
+    const { app, host } = await bootMedia('describe');
+    const bmp = dataUrl('image/bmp', bytes('BM', le32(0), le32(0), le32(54), le32(40)));
+    const data = {
+      messages: [
+        { role: 'user' as const, content: '看看', images: [STATIC_PNG] },
+        { role: 'tool' as const, content: '{"ok":true}', toolCallId: 'c1', images: [ANIMATED_GIF, STATIC_PNG, bmp] },
+      ],
+      tools: [],
+      sessionId: 's',
+      acceptsImages: true,
+      dryRun: false,
+    };
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(data.messages[0].images).toEqual([]);
+    expect(data.messages[1].images).toEqual([...FRAMES, STATIC_PNG]);
+    // 插进来的输入与工具循环会让钩子在同一批消息上重跑：已变换的不再变换
+    await host.hooks.use.run('agent:llm:before', data as never);
+    expect(mocks.extractFrames).toHaveBeenCalledTimes(1);
+    expect(data.messages[1].images).toEqual([...FRAMES, STATIC_PNG]);
     await app.stop();
   });
 });

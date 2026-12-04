@@ -407,14 +407,15 @@ function run(caps: Caps): void {
   // 交给主模型什么——describe 清空（识别归识别模型，结果已在正文文字里），passthrough
   // 规范化形态并把动图抽帧（真值表见 service.transformModelImages）。auto 按 agent 交来的
   // data.acceptsImages（这一轮的主模型能不能看图）。放中间件而非改 api-media 契约或 plugin-agent——
-  // 形态知识整体留在本插件内（契约修改的复杂度与谨慎门槛高于插件内实现）。带图的只有这一轮的
+  // 形态知识整体留在本插件内（契约修改的复杂度与谨慎门槛高于插件内实现）。带图的 user 消息只有这一轮的
   // 输入（agent 只给这一轮的输入挂图，历史消息不带图），每条都变换（插进来的输入各带各的图），
   // 不触碰前缀缓存；dryRun 估算轮跳过（抽帧昂贵且该轮不真正发请求）。
+  // 工具交回的图挂在 tool 消息上（agent 只在主模型能看图时挂，下一次请求之前经过这里，之后由 agent 剥掉），
+  // 固定按直通变换：挂不挂 agent 已按主模型能不能看图定了，不看交付方式。
   //
-  // WeakSet 标记「已处理过的消息」：本钩子在工具循环的每轮迭代都会重跑（轮数默认不限），
-  // 而抽帧/物化都要下载远端资源——没有标记的话，一张获取失败的远端动图会在每轮重试
-  // （每轮 15s 超时）。每条消息只处理一次，成败皆不重来；消息对象随回合结束被回收，
-  // 无生命周期管理。
+  // WeakSet 标记「已处理过的消息」：本钩子在工具循环的每轮迭代与插进输入之后都会重跑（轮数默认不限）。取不到的网址图第一次
+  // 变换就被丢掉，标记防的是已经变换好的图每轮再解码、再编码一遍，以及抽帧失败退回的整张动图每轮再写临时文件、再试一遍
+  // 抽帧。每条消息只处理一次，成败皆不重来；消息对象随回合结束被回收，无生命周期管理。
   const transformed = new WeakSet<object>();
   caps.hooks.use.middleware('agent:llm:before', async (data, next) => {
     // 所有交付形态都要进来——这道闸此前被模式挡住，于是 describe 模式下
@@ -422,10 +423,11 @@ function run(caps: Caps): void {
     // 被当成 base64 送出去，整轮请求被拒（400 illegal base64 data）。
     if (!data.dryRun) {
       for (const m of data.messages) {
-        if (m.role !== 'user' || !m.images?.length || transformed.has(m)) continue;
+        if ((m.role !== 'user' && m.role !== 'tool') || !m.images?.length || transformed.has(m)) continue;
         transformed.add(m);
+        const delivery = m.role === 'tool' ? 'passthrough' : svc.resolveDelivery(data.acceptsImages);
         try {
-          m.images = await svc.transformModelImages(m.images, svc.resolveDelivery(data.acceptsImages), data.signal);
+          m.images = await svc.transformModelImages(m.images, delivery, data.signal);
         } catch (err) {
           // 抽帧与下载只在中止时抛出：本插件停用或重启时这条的图不再交出，这一轮照常往下，不因停用让整轮失败；
           // 这一轮被停下时照抛中止原因，这一轮按中止收尾
