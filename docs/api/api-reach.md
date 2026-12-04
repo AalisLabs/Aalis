@@ -72,7 +72,6 @@ interface ReachInput {
   sessionTmp: string;                   // 本会话临时区
   localPorts: readonly number[];        // 沙箱里拒连的本机端口
   lists: ProtectedLists;
-  paths: HostPaths;
 }
 
 function resolveReach(input: ReachInput): Reach;   // NO_LOCAL_EFFECT（{ exec: 'none' }）或 LocalReach
@@ -127,8 +126,11 @@ type PathMatcher =
   | { under: string; rest: string }; // 只看 under 这个目录与它下面的；rest 是对去掉 under 之后余下那一截的正则
 type PathRule = PathMatcher & { except?: readonly PathMatcher[] };
 
+// 数据目录布局：宿主给的，加上存储定的几处位置
+type ReachPaths = HostPaths & { state: string; cache: string; tmp: string; workspace: string; places: string };
+
 function protectedLists(input: {
-  paths: HostPaths;
+  paths: ReachPaths;
   userHome: string;
   platform: NodeJS.Platform;
   form: 'source' | 'npm';

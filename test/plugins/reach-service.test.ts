@@ -253,6 +253,25 @@ describe('主目录、附加目录与档位', () => {
     expect(homes).toEqual(expected);
   });
 
+  it('默认工作区是存储的 workspace 根：owner 把它配到别处时，默认工作区里的会话的主目录跟着去那里', async () => {
+    const elsewhere = dir(join(dirs.base, 'zz-docs'));
+    const { sm, svc, webui } = await start({
+      storage: { roots: [{ name: 'workspace', path: elsewhere, readable: true, writable: true }] },
+    });
+    expect(svc.homeOf(sm.placeOf(webui))).toBe(elsewhere);
+    expect((await svc.forCall(ownerTurn(webui))).home).toBe(elsewhere);
+  });
+
+  it('存储没有 workspace 根时触及不激活：给不出默认工作区，不另找一处', async () => {
+    const elsewhere = dir(join(dirs.base, 'zz-docs'));
+    const { app } = await startReach(dirs, {
+      storage: { roots: [{ name: 'docs', path: elsewhere, readable: true, writable: true }] },
+    });
+    apps.push(app);
+    await pluginsSettled(app);
+    expect(app.plugins.getPlugin('@aalis/plugin-reach')?.state).toBe('error');
+  });
+
   it('窗口键的各段转义之后才拼进主目录：目标里有 ..、分隔符与大写时，主目录仍在 places 里', async () => {
     const { paths, sm, svc } = await start();
     const { id } = sm.openRoom({ platform: 'onebot', type: 'group', targetId: '../../X' });
@@ -691,8 +710,9 @@ describe('清单按真实路径', () => {
       const denied = (path: string) => writeDeny.some(rule => matchesRule(rule, path, process.platform));
       for (const data of [dirs.data, real]) {
         expect(denied(join(data, 'workspace', 'repo', '.aalis', 'settings.json')), data).toBe(true);
-        expect(denied(join(data, 'workspace', 'repo', 'a.md')), data).toBe(false);
       }
+      // 默认工作区是存储给的真实路径，判定与沙箱都按真实路径比
+      expect(denied(join(real, 'workspace', 'repo', 'a.md'))).toBe(false);
     });
 
     it('取不到真实路径（链接成环）的根记 warn，照常激活；根不存在、上级是个文件的不记', async () => {
@@ -919,7 +939,6 @@ describe('窗口文件夹', () => {
       expect((await svc.forCall(ownerTurn(id))).exec, id).toBe('sandbox');
     }
     expect(existsSync(join(paths.places, 'onebot', 'group', '20001'))).toBe(false);
-    expect(existsSync(paths.places)).toBe(false);
   });
 });
 

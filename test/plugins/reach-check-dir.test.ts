@@ -250,12 +250,13 @@ describe('checkDir', () => {
   });
 
   it('数据目录布局里的目录是断掉的链接（指向处还没建）：装着指向处的上级同样拒', async () => {
-    symlinkSync(at('ext', 'state'), join(dirs.data, 'state'));
+    // 用宿主给的 run：存储给的几处是断链时存储建不出那个根，触及不激活
+    symlinkSync(at('ext', 'run'), join(dirs.data, 'run'));
     dir(at('ext'));
     const { svc } = await start();
     expect(refusalOf(await svc.checkDir(at('ext')))).toMatchObject({
       key: 'dirHoldsProtected',
-      params: { inner: at('ext', 'state') },
+      params: { inner: at('ext', 'run') },
     });
   });
 

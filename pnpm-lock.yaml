@@ -2830,6 +2830,9 @@ importers:
       '@aalis/api-session-settings':
         specifier: workspace:>=0.2.1 <1.0.0
         version: link:../api-session-settings
+      '@aalis/api-storage':
+        specifier: workspace:>=0.10.2 <1.0.0
+        version: link:../api-storage
       '@aalis/schema-config':
         specifier: workspace:>=0.17.1 <1.0.0
         version: link:../schema-config

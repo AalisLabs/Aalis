@@ -23,7 +23,7 @@ pnpm add @aalis/api-reach
 import { judgeReach, protectedLists, resolveReach } from '@aalis/api-reach';
 
 const lists = protectedLists({ paths, userHome, platform: process.platform, form: 'npm', codeDirs: [] });
-const reach = resolveReach({ principal: 'owner', tier: 'workspace', onBoundary: 'ask', /* … */ lists, paths });
+const reach = resolveReach({ tier: 'workspace', onBoundary: 'ask', /* … */ lists });
 judgeReach(reach, { effect: 'write', path: '/<项目>/src/a.ts' }); // { verdict: 'allow' }
 ```
 

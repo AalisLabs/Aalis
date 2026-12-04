@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OriginTurn } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { reach } from '../../packages/api-reach/src/index.js';
+import { type ReachPaths, reach } from '../../packages/api-reach/src/index.js';
 import { type SessionManagerService, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type Logger, provide } from '../../packages/core/src/index.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
@@ -16,6 +16,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import { hostedApp, registerFromDoc } from './app.js';
 import { provideHostPaths } from './host-paths.js';
 import { registerHubs } from './hubs.js';
+import { storageDirsIn } from './reach.js';
 import { seedRooms } from './rooms.js';
 import { fakeMemory } from './session-memory.js';
 import { adapterPlugin, ONEBOT_TYPES } from './session-settings.js';
@@ -75,7 +76,7 @@ export function removeDirs(dirs: ReachDirs): void {
 
 /**
  * 启动一个实例。`appPath` 是交给 host-paths 的安装集路径（缺省为 dirs.app）；`stored` 预置会话表；`logger` 接住各插件的日志。
- * 操作系统用户的主目录取 HOME：调用方先把 HOME 指到 dirs.user。交回的 paths 是交给插件的数据目录布局
+ * 操作系统用户的主目录取 HOME：调用方先把 HOME 指到 dirs.user。交回的 paths 是交给插件的数据目录布局加上本地存储定的几处
  */
 export async function startReach(
   dirs: ReachDirs,
@@ -87,6 +88,8 @@ export async function startReach(
     logger?: Logger;
     /** 宿主应用的名字（HostPaths 的 name），缺省 aalis */
     name?: string;
+    /** 本地存储的配置，缺省不给 */
+    storage?: Record<string, unknown>;
   } = {},
 ) {
   const { app, store } = hostedApp(
@@ -94,12 +97,15 @@ export async function startReach(
     opts.logger ? { logger: opts.logger } : {},
   );
   await registerHubs(app);
-  const paths = provideHostPaths(app, dirs.data, opts.appPath ?? dirs.app, opts.name);
+  const paths: ReachPaths = {
+    ...provideHostPaths(app, dirs.data, opts.appPath ?? dirs.app, opts.name),
+    ...storageDirsIn(dirs.data),
+  };
   const host = app.bind({ provide, events, sessionManager, reach });
   const mem = fakeMemory(opts.stored);
   if (opts.rooms) await seedRooms(mem, opts.rooms);
   host.provide.use(memory, mem as never);
-  await app.plugin(storageLocalPlugin);
+  await app.plugin(storageLocalPlugin, opts.storage);
   await app.plugin(processLocalPlugin);
   // 找或建按平台的类型声明记下聊天窗口
   await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));

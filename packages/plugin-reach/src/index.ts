@@ -15,6 +15,7 @@ import {
   NO_LOCAL_EFFECT,
   protectedLists,
   type Reach,
+  type ReachPaths,
   type ReachService,
   reach,
   resolveReach,
@@ -22,6 +23,7 @@ import {
 } from '@aalis/api-reach';
 import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
+import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines } from '@aalis/schema-i18n';
@@ -100,8 +102,13 @@ const uses = {
   sessionSettings,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
   document: optional(ownHostConfig),
-  /** 数据目录布局：三张清单、窗口的文件夹、默认工作区与本会话临时区都按它 */
+  /** 宿主的数据目录布局：三张清单按它与存储给的几处 */
   paths: hostPaths,
+  /**
+   * 状态、缓存、临时区、默认工作区与聊天窗口的文件夹这几处位置向它要，激活时取一次。必需：没有它给不出默认工作区、窗口的
+   * 文件夹与本会话临时区
+   */
+  storage,
   /** 会话记录、场所与工作区 */
   sessionManager,
   /** 取 owner 的 login shell 环境；缺席时子进程用守护进程的环境 */
@@ -130,8 +137,19 @@ async function run(caps: Caps): Promise<void> {
   const given = caps.paths.use;
   const app = await canonicalPath(given.app, process.platform);
   const userHome = await canonicalPath(homedir(), process.platform);
-  // 业务句柄是转发句柄，展开得不到成员：在它之上只换掉 app，其余沿原型链读
-  const paths: HostPaths = Object.assign(Object.create(given) as HostPaths, { app });
+  // 存储定的几处按它的根取：状态（data 根）、缓存、临时区、默认工作区（workspace 根，owner 配到别处时跟着去）与聊天窗口的文件夹
+  const [state, cache, tmp, workspace, places] = await Promise.all(
+    ['data:/', 'cache:/', 'tmp:/', 'workspace:/', 'places:/'].map(uri => caps.storage.use.resolveLocalPath(uri)),
+  );
+  // 业务句柄是转发句柄，展开得不到成员：在它之上换掉 app、加上存储给的几处，其余沿原型链读
+  const paths: ReachPaths = Object.assign(Object.create(given) as HostPaths, {
+    app,
+    state,
+    cache,
+    tmp,
+    workspace,
+    places,
+  });
   const declared = protectedLists({
     paths,
     userHome,
@@ -166,7 +184,7 @@ async function run(caps: Caps): Promise<void> {
     return { userHome, dataRoots: [dataDir, ...real.filter(dir => dir !== undefined)], lists };
   };
   /**
-   * 围栏的根里由布局拼出的三处（窗口的文件夹、默认工作区、本会话临时区）按的目录，激活时取一次真实路径：凭据把要判的路径规整
+   * 围栏的根里由存储给的三处（窗口的文件夹、默认工作区、本会话临时区）按的目录，激活时取一次真实路径：凭据把要判的路径规整
    * 成真实路径，根也得是同一种写法（owner 把这些目录链接到别处时也对得上）。之后链接改指向不跟踪：根是宿主定的，运行中被换成
    * 指到别处的链接时不跟过去，经它够到的按范围外判。附加目录、worktree 与登记的工作区记下的就是真实路径
    */
@@ -234,7 +252,6 @@ async function run(caps: Caps): Promise<void> {
         sessionTmp: sessionTmpOf(tmpDir, sessionId),
         localPorts: [],
         lists,
-        paths,
       });
   }
 

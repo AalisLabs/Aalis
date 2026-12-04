@@ -38,7 +38,7 @@ export default definePlugin({
 
 ## 内部根
 
-插件另注册一组内部根，存放各插件自己的数据。它们按 `host-paths` 给出的数据目录布局派生，不能配置（都是 `browsable: false`）：
+插件另注册一组内部根，存放各插件自己的数据与聊天窗口的文件夹。它们按 `host-paths` 给出的数据目录布局派生，不能配置（都是 `browsable: false`）：
 
 | 根 | 路径 | kind | 权限 | 用途 |
 |---|---|---|---|---|
@@ -46,6 +46,7 @@ export default definePlugin({
 | `pluginData` | `<数据目录>/state/plugins` | `pluginData` | 可读、可写、可删 | 各插件的私有数据目录 |
 | `tmp` | `<数据目录>/tmp` | `tmp` | 可读、可写、可删 | 临时文件 |
 | `cache` | `<数据目录>/cache` | `cache` | 可读、可写、可删 | 缓存 |
+| `places` | `<数据目录>/places` | `places` | 可读、可写、可删 | 聊天窗口的文件夹，各窗口在它下面各占一个目录（见 [plugin-reach](./plugin-reach.md)）；是给她干活的地方，改动照工作区由 checkpoint 记录 |
 | `logs` | `<数据目录>/logs` | `logs` | 只读 | runtime 的文件日志 `latest.log` 所在（WebUI 的日志页经宿主的 `host-logs` 读日志，不经这个根） |
 | `self` | `<数据目录>/self` | `self` | 可读、可写、可删 | 存下来就会自己生效、owner 与她都会读改的内容。各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开，如 [plugin-persona](./plugin-persona.md) 的 `self:/persona/`、[plugin-skills](./plugin-skills.md) 的 `self:/skills/` |
 
@@ -56,7 +57,7 @@ export default definePlugin({
 - `self` 是一个根，不按插件分开：`self:/persona/../skills/x` 仍在 `self` 根里，一个插件的路径拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
 - kind 为 `data`、`pluginData`、`tmp`、`cache`、`logs`、`self` 的根不被 checkpoint 记录（见 [plugin-checkpoint](./plugin-checkpoint.md)）。
 
-默认的 `workspace` 根不写 `path`，指向默认工作区目录（`host-paths` 的 `workspace`，`<数据目录>/workspace`），不另写一份位置；`roots` 显式为 `[]` 时同样注册它。写了 `path` 的以用户的为准：把 `workspace` 根的 `path` 改到别处，文件工具的 `workspace:/` 就跟着走；触及（[plugin-reach](./plugin-reach.md)）的默认主目录照旧是 `host-paths` 的 `workspace`，不跟这里的配置走。显式数组中的根必须有 `name`；`path`、权限位或数组元素形态无效时整组配置拒绝激活，不会把坏条目删光后误用默认根。
+默认的 `workspace` 根不写 `path`，指向默认工作区目录（`host-paths` 的 `workspace`，`<数据目录>/workspace`），不另写一份位置；`roots` 显式为 `[]` 时同样注册它。写了 `path` 的以用户的为准：把 `workspace` 根的 `path` 改到别处，文件工具的 `workspace:/` 就跟着走；触及（[plugin-reach](./plugin-reach.md)）的默认工作区就是这个根，同样跟着走。显式数组中的根必须有 `name`；`path`、权限位或数组元素形态无效时整组配置拒绝激活，不会把坏条目删光后误用默认根。
 
 ## 宿主控制文件
 

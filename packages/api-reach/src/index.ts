@@ -147,9 +147,19 @@ const slash = (path: string, platform: NodeJS.Platform) => (platform === 'win32'
 const keyOf = (path: string, platform: NodeJS.Platform) =>
   foldsCase(platform) ? slash(path, platform).toLowerCase() : slash(path, platform);
 
+/** 触及用到的数据目录布局：宿主给的，加上存储定的几处位置 */
+export type ReachPaths = HostPaths & {
+  readonly state: string;
+  readonly cache: string;
+  readonly tmp: string;
+  /** 默认工作区 */
+  readonly workspace: string;
+  /** 聊天窗口的文件夹各在它下面 */
+  readonly places: string;
+};
+
 export interface ProtectedListsInput {
-  /** 数据目录布局 */
-  readonly paths: HostPaths;
+  readonly paths: ReachPaths;
   /** 操作系统用户的主目录 */
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
@@ -393,7 +403,6 @@ export interface ReachInput {
   /** 沙箱里拒连的本机端口 */
   readonly localPorts: readonly number[];
   readonly lists: ProtectedLists;
-  readonly paths: HostPaths;
 }
 
 /** 有本地效果的档位的属性 */

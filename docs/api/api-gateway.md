@@ -83,7 +83,7 @@ function parseWindowKey(key: string): { platform: string; type: string; targetId
 
 会话的出生平台与聊天窗口是会话记录上的字段（`originPlatform`、`originChat`），IM 房间建档时按 `openRoom` 收到的地址记下，读方一律读字段，不从会话 ID 推。
 
-`windowDirSegments` 把窗口键的三段各自转成一个文件夹名，聊天窗口的文件夹就是场所目录（`HostPaths.places`）下的这三段：
+`windowDirSegments` 把窗口键的三段各自转成一个文件夹名，聊天窗口的文件夹就是放窗口文件夹的目录（参考实现里是存储的 `places` 根）下的这三段：
 
 ```ts
 function windowDirSegments(window: { platform: string; type: string; targetId: string }): [string, string, string];

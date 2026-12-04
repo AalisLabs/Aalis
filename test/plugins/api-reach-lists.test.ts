@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { matchesRule, type PathRule, protectedLists, withRealRoots } from '../../packages/api-reach/src/index.js';
-import { derivePaths } from '../../packages/runtime/src/data-dir.js';
-import { CODE_DIR, inList, LISTS, PATHS, USER } from '../fixtures/reach.js';
+import { CODE_DIR, inList, LISTS, PATHS, reachPaths, USER } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 三张清单：宿主控制面（一律拒写）、持久化与自动执行落点、拒读清单。由数据目录布局、用户主目录与平台生成，
@@ -45,7 +44,7 @@ describe('宿主控制面', () => {
   it('npm 形态（create-aalis 生成的项目，数据目录在安装集里）：另有守护进程的入口与安装集的 package.json', () => {
     const npm = (entry?: string) =>
       protectedLists({
-        paths: derivePaths('/u/proj/data', '/u/proj', { name: 'aalis' }),
+        paths: reachPaths('/u/proj/data', '/u/proj'),
         userHome: USER,
         platform: 'linux',
         form: 'npm',
@@ -140,7 +139,7 @@ describe('按真实路径补上链接出去的根', () => {
   it('只看某个目录下面的正则规则：这个目录的真实路径与写法不同时另加一份', () => {
     // 数据目录沿另一个写法给出，真实的那个自己叫 .aalis：它本身不算落点，它里面（默认工作区里的项目）再出现的 .aalis 照样算
     const declared = protectedLists({
-      paths: derivePaths('/link/inst/data', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/link/inst/data', '/opt/aalis'),
       userHome: USER,
       platform: 'linux',
       form: 'source',
@@ -170,7 +169,7 @@ describe('按真实路径补上链接出去的根', () => {
   it('只看某个目录下面的正则规则带着例外：另加的那一份里，例外的真实路径同样在', () => {
     // 安装集与它里面的数据目录都沿另一个写法给出：按真实路径，别的实例的数据目录照样拒读，本实例的照样是例外
     const declared = protectedLists({
-      paths: derivePaths('/link/proj/data', '/link/proj', { name: 'aalis' }),
+      paths: reachPaths('/link/proj/data', '/link/proj'),
       userHome: USER,
       platform: 'linux',
       form: 'npm',
@@ -201,7 +200,7 @@ describe('按真实路径补上链接出去的根', () => {
   it('按整条路径写的正则规则本身不补；它的例外里以具体路径给的，真实路径与写法不同时再加一项', () => {
     // 数据目录在安装集里、沿另一个写法给出：同一部署下别的实例的数据目录按安装集拼的正则拒读，本实例的数据目录是它的例外
     const declared = protectedLists({
-      paths: derivePaths('/link/proj/data', '/u/proj', { name: 'aalis' }),
+      paths: reachPaths('/link/proj/data', '/u/proj'),
       userHome: USER,
       platform: 'linux',
       form: 'npm',
@@ -221,7 +220,7 @@ describe('按真实路径补上链接出去的根', () => {
 
   it('macOS 上真实路径只差大小写的不加', () => {
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -273,7 +272,7 @@ describe('持久化与自动执行落点', () => {
       ['/u/.config/systemd', true],
     ]);
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -316,7 +315,7 @@ describe('持久化与自动执行落点', () => {
       ['/u/.config/other/x', false],
     ]);
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -383,7 +382,7 @@ describe('拒读清单', () => {
       ['/u/.aalis-x/aalis.config.yaml', false],
     ]);
     const dev = protectedLists({
-      paths: derivePaths('/opt/aalis/data-dev', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/opt/aalis/data-dev', '/opt/aalis'),
       userHome: '/u',
       platform: 'linux',
       form: 'source',
@@ -429,7 +428,7 @@ describe('拒读清单', () => {
 
   it('macOS 的钥匙串与浏览器目录', () => {
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -453,7 +452,7 @@ describe('拒读清单', () => {
 describe('用户主目录是根目录', () => {
   it('容器里没有 passwd 条目的用户 HOME 常是 /：凭据、shell 落点与其他实例的数据目录照样命中', () => {
     const rooted = protectedLists({
-      paths: derivePaths('/.aalis', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/.aalis', '/opt/aalis'),
       userHome: '/',
       platform: 'linux',
       form: 'source',
@@ -504,7 +503,7 @@ describe('只看某个目录下面的正则', () => {
 describe('大小写与分隔符', () => {
   it('macOS 上不分大小写', () => {
     const mac = protectedLists({
-      paths: derivePaths('/Users/u/.aalis', '/opt/aalis', { name: 'aalis' }),
+      paths: reachPaths('/Users/u/.aalis', '/opt/aalis'),
       userHome: '/Users/u',
       platform: 'darwin',
       form: 'source',
@@ -544,7 +543,7 @@ describe('大小写与分隔符', () => {
 
   it('Windows 上不分大小写，反斜杠与斜杠都认', () => {
     const win = protectedLists({
-      paths: derivePaths('C:\\Users\\u\\.aalis', 'C:\\aalis', { name: 'aalis' }),
+      paths: reachPaths('C:\\Users\\u\\.aalis', 'C:\\aalis'),
       userHome: 'C:\\Users\\u',
       platform: 'win32',
       form: 'source',

@@ -14,7 +14,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-const INTERNAL = ['data', 'pluginData', 'tmp', 'cache', 'logs', 'self'];
+const INTERNAL = ['data', 'pluginData', 'tmp', 'cache', 'places', 'logs', 'self'];
 
 describe('storage-local 整体登记一个提供者', () => {
   let home: string;

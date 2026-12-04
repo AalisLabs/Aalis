@@ -118,12 +118,12 @@ profile 只由 `--profile` 与 `AALIS_PROFILE` 给出：经 `--data` 或 `AALIS_
   run/                         实例锁；WebUI 服务的运行文件 webui.json（本机客户端连接用的地址与凭据）
   tmp/                         临时文件
   self/                        存下来就会自己生效的内容：人设、技能等，各插件按目录名分开（如 self/persona、self/skills）；self/plugins 归宿主，下面是数据目录里的插件包
-  workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根与触及的默认主目录都指向它
-  places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），窗口自己的文件夹第一次要用时才建
+  workspace/                   默认工作区：owner 本机默认工作区的真实文件夹；storage-local 缺省的 workspace 根指向它，触及的默认工作区取这个根
+  places/                      聊天窗口各自的文件夹（places/<平台段>/<类型段>/<目标段>/，各段由窗口键转义而来），是 storage-local 的内部根 places:/，触及向它要
   attachments/                 会话里收到的文件：图片、音频、视频与别的文件
 ```
 
-插件经 `@aalis/plugin-storage-local` 的内部根访问这些目录：`state/` 是 `data:/`，`state/plugins/` 是 `pluginData:/`，`tmp/`、`cache/`、`logs/`、`self/` 分别是 `tmp:/`、`cache:/`、`logs:/`（`logs:/` 只读）、`self:/`；插件经 api-storage 的 `content` 取 `self:/<目录名>/`。内部根的位置不能配置；`run/` 不经存储访问：实例锁归 runtime，运行文件 `webui.json` 归 WebUI 服务（见 [plugin-webui-server 的「运行文件」](../plugins/plugin-webui-server.md#运行文件)）；`workspace/` 是没写 `path` 的用户根（`roots` 缺省时的 `workspace` 根）的位置。见 [plugin-storage-local](../plugins/plugin-storage-local.md)。
+插件经 `@aalis/plugin-storage-local` 的内部根访问这些目录：`state/` 是 `data:/`，`state/plugins/` 是 `pluginData:/`，`tmp/`、`cache/`、`places/`、`logs/`、`self/` 分别是 `tmp:/`、`cache:/`、`places:/`、`logs:/`（`logs:/` 只读）、`self:/`；插件经 api-storage 的 `content` 取 `self:/<目录名>/`。内部根的位置不能配置；`run/` 不经存储访问：实例锁归 runtime，运行文件 `webui.json` 归 WebUI 服务（见 [plugin-webui-server 的「运行文件」](../plugins/plugin-webui-server.md#运行文件)）；`workspace/` 是没写 `path` 的用户根（`roots` 缺省时的 `workspace` 根）的位置。见 [plugin-storage-local](../plugins/plugin-storage-local.md)。
 
 `secrets.yaml` 是「键 → 值」的映射，存 schema 里 `secret: true` 的字段的值，`aalis.config.yaml` 里只写引用 `{ $secret: '<键>' }`。runtime 启动时读它并监听改动，把配置交给插件之前解析引用；直接写进 `aalis.config.yaml` 的明文在同步插件配置时被移进来；保存时先写它、再写主配置。引用的键不在里面时记一条错误，用 `parseConfig` 读配置的插件激活失败，诊断检查 `config.secrets` 也会报出。键名、写入与清理规则见 [运行态与配置文档](../core/config.md#密钥配置)。这两个文件由 runtime 负责读写：经 storage 读写 `secrets.yaml`、改写 `aalis.config.yaml` 都会被拒绝（见 [plugin-storage-local 的「宿主控制文件」](../plugins/plugin-storage-local.md#宿主控制文件)）。
 

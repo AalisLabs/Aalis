@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import {
   matchesRule,
   type PathRule,
@@ -6,6 +7,7 @@ import {
   type Reach,
   type ReachDecision,
   type ReachInput,
+  type ReachPaths,
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
@@ -13,7 +15,23 @@ import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 // 触及的纯函数只认字符串形式的真实路径，用例不碰磁盘：用户主目录 /u，实例数据目录 /u/.aalis，安装集是源码形态的 /opt/aalis。
 
 export const USER = '/u';
-export const PATHS = derivePaths('/u/.aalis', '/opt/aalis', { name: 'aalis' });
+
+/** 本地存储在数据目录里定的几处位置（照它的布局拼） */
+export const storageDirsIn = (data: string) => ({
+  state: join(data, 'state'),
+  cache: join(data, 'cache'),
+  tmp: join(data, 'tmp'),
+  workspace: join(data, 'workspace'),
+  places: join(data, 'places'),
+});
+
+/** 触及用到的布局：runtime 按数据目录与安装集给的，加上存储定的几处 */
+export const reachPaths = (data: string, app: string): ReachPaths => ({
+  ...derivePaths(data, app, { name: 'aalis' }),
+  ...storageDirsIn(data),
+});
+
+export const PATHS = reachPaths('/u/.aalis', '/opt/aalis');
 /** 安装集以外、守护进程加载了代码的插件目录 */
 export const CODE_DIR = '/opt/plugins/zz-ext';
 export const LISTS = protectedLists({
@@ -49,7 +67,6 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     sessionTmp: SESSION_TMP,
     localPorts: [],
     lists: LISTS,
-    paths: PATHS,
     ...overrides,
   });
 }

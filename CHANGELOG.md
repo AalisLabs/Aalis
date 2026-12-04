@@ -363,6 +363,14 @@ WebUI 时间线里提问与通知下面的那一行（「开了这一轮 · 被�
 
 - @aalis/plugin-chat-approval：关闭时（停用、卸载、重载它，或审批服务的提供者要关、它随之先关），送达过某一处、还没结的卡，在那一处各发一句「exec 的审批在这里不再受理。」，等这些消息的投递回执再关完。关闭之后引用审批消息回的「同意」交给 agent 当成普通的话。停机时平台适配器可能先停下，这一句不保证发得出去。
 
+### 触及向存储要状态、缓存、临时区、默认工作区与窗口文件夹的位置
+
+触及不再按宿主的数据目录布局拼这几处，改向存储要：状态（`data` 根）、缓存、临时区、默认工作区（`workspace` 根）与聊天窗口的文件夹（新的内部根 `places`）。缺省配置下位置都没变。
+
+- @aalis/plugin-storage-local：加内部根 `places`（`<数据目录>/places`，kind `places`，不在文件页出现，改动照工作区由检查点记录）。`roots` 里叫 `places` 的用户根按与内部根同名跳过并告警。
+- @aalis/plugin-reach（破坏性）：必需存储服务，激活时经 `resolveLocalPath` 取 `data:/`、`cache:/`、`tmp:/`、`workspace:/` 与 `places:/` 的本机路径，取不到其中哪一处（如 `roots` 里没有 `workspace` 根）时不激活。默认工作区跟着存储的 `workspace` 根走：在 `roots` 里给它改了路径时，默认工作区里会话的主目录跟着去。
+- @aalis/api-reach（破坏性）：加 `ReachPaths`（`HostPaths` 加上 `state`、`cache`、`tmp`、`workspace`、`places`），`protectedLists` 的 `paths` 改收它；`ReachInput` 去掉没被读过的 `paths`。
+
 ### 数据目录布局加 `places`
 
 聊天窗口各自的文件夹放在 `<数据目录>/places/<平台段>/<类型段>/<目标段>/`（各段由窗口键的三段转义而来，见「场所与主目录」一节）。布局里先有这个目录：初始化时建出 `places/`，它下面的内容不归宿主控制面、不在拒读清单里；项目自己的 `.aalis/` 在里面照样算落点。

@@ -181,7 +181,7 @@ function placeLabel(place: Pick<PlaceInfo, 'name'>): string | TextRef;
 
 场所记录 `{ key, kind, name?, root?, metadata?, extraRoots?, createdAt, updatedAt }` 存在记忆后端元数据的 `places` 命名空间，与会话表一同跟随选中的记忆后端加载与写回。`listPlaces()` 列出全部场所记录（默认工作区在前，其余按键排）；`updatePlace(key, { metadata })` 合并式改 `metadata`（顶层键整键替换），没有这个键的记录时抛错。默认工作区的记录在激活时补上；窗口的记录在 IM 房间建档（`openRoom`）时建，显示名取群名或对方昵称，随出生平台的入站更新，这之前写附加目录的先建上（显示名先用场所键）；删除会话不删场所，同一窗口换了会话照样取到它的数据（如场所层的设置）。窗口场所不提供删除。
 
-场所有文件夹，会话的主目录就是它（现算、不存，子会话随根会话）：窗口是 `<places>/<平台段>/<类型段>/<目标段>`（三段由 api-gateway 的 `windowDirSegments` 按窗口键转义），默认工作区是 `HostPaths.workspace`，项目工作区是登记时记下的目录。会话管理只给场所，主目录由用到它的一方按场所算（触及，见 [plugin-reach](../plugins/plugin-reach.md)）；窗口的文件夹不随建会话、收入站建出。
+场所有文件夹，会话的主目录就是它（现算、不存，子会话随根会话）：窗口是 `<places>/<平台段>/<类型段>/<目标段>`（三段由 api-gateway 的 `windowDirSegments` 按窗口键转义），默认工作区是默认工作区目录，项目工作区是登记时记下的目录。会话管理只给场所，主目录由用到它的一方按场所算（触及，见 [plugin-reach](../plugins/plugin-reach.md)）；窗口的文件夹不随建会话、收入站建出。
 
 工作区：
 

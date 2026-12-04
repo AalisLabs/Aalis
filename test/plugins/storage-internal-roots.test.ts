@@ -50,6 +50,7 @@ describe('storage-local 内部路由根', () => {
       pluginData: 'state/plugins',
       tmp: 'tmp',
       cache: 'cache',
+      places: 'places',
       logs: 'logs',
       self: 'self',
       workspace: 'workspace',
@@ -73,8 +74,32 @@ describe('storage-local 内部路由根', () => {
       pluginData: 'pluginData',
       tmp: 'tmp',
       cache: 'cache',
+      places: 'places',
       logs: 'logs',
       self: 'self',
+    });
+  });
+
+  it('内部根的权限：都不在文件页出现；logs 只读，其余可读、可写、可删', async () => {
+    await start([]);
+    const all = { browsable: false, readable: true, writable: true, deletable: true };
+    const flags = Object.fromEntries(
+      storage
+        .listRoots()
+        .filter(r => r.name !== 'workspace')
+        .map(r => [
+          r.name,
+          { browsable: r.browsable, readable: r.readable, writable: r.writable, deletable: r.deletable },
+        ]),
+    );
+    expect(flags).toEqual({
+      data: all,
+      pluginData: all,
+      tmp: all,
+      cache: all,
+      places: all,
+      logs: { ...all, writable: false, deletable: false },
+      self: all,
     });
   });
 

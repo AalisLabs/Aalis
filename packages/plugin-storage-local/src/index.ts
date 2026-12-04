@@ -98,6 +98,7 @@ const PRIVATE = { browsable: false, readable: true, writable: true, deletable: t
  *   不改写历史。可删：/clear 的附件清理依赖它；删除面由各工具自身档位把关。
  * - pluginData：各插件的私有数据目录 state/plugins。
  * - tmp、cache：临时区与缓存；logs：runtime 写文件日志的目录，只读。
+ * - places：聊天窗口的文件夹，各窗口在它下面各占一个目录；是给她干活的地方，改动照工作区记。
  * - self：存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件经 api-storage 的 content 在里面按目录名分开。
  *   原来按用途分开的人设卡、技能、编排定义三个根合成了这一个，self:/persona/../skills/x 仍在 self 根里：一个插件的路径
  *   拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
@@ -110,6 +111,7 @@ function internalRoots(paths: HostPaths): Array<RootEntryConfig & { path: string
     { name: 'pluginData', path: join(paths.state, 'plugins'), label: '插件数据', kind: 'pluginData', ...PRIVATE },
     { name: 'tmp', path: paths.tmp, label: '临时文件', kind: 'tmp', ...PRIVATE },
     { name: 'cache', path: paths.cache, label: '缓存', kind: 'cache', ...PRIVATE },
+    { name: 'places', path: paths.places, label: '聊天窗口', kind: 'places', ...PRIVATE },
     {
       name: 'logs',
       path: paths.logs,
