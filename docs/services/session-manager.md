@@ -223,7 +223,7 @@ interface SessionInfo {
 | `plugin-file-reader` | 按 `getSession` 与 `roomClass` 判会话的房间类别，`room` 的不内联上传的文件；必需依赖 | `plugin-file-reader/src/index.ts` |
 | `plugin-trigger-policy`、`plugin-trigger-laya`、`plugin-flow-control` | 按 `fromElsewhere` 认出从别的平台往房间里插话，直接放行 | 各自的 `src/index.ts` |
 | `plugin-tool-session`、`plugin-tool-onebot`、`plugin-memory-history` | 取别的会话的历史与消息前调 `takeFrom`（§2.8） | 各自的 `src/index.ts` |
-| `plugin-image-sender`、`plugin-media` | 经 api-media 的 `mediaScopeOf` 取别的会话的媒体：先调 `takeFrom`（§2.8），按目录名反查媒体所属的会话用 `getSession` 与 `listSessions` | `api-media/src/scope.ts` |
+| `plugin-image-sender`、`plugin-media`、`plugin-tool-system` | 经 api-media 的 `mediaScopeOf` 取别的会话的媒体（`plugin-tool-system` 是取文件）：先调 `takeFrom`（§2.8），按目录名反查媒体所属的会话用 `getSession` 与 `listSessions` | `api-media/src/scope.ts` |
 | `plugin-i18n` | 读者按根会话取语言；诊断写场所的显示名（`getPlace`） | `plugin-i18n/src/index.ts` |
 
 ## 4. 写一个 provider（替换实现）

@@ -110,8 +110,8 @@ export interface LocalFiles {
   /** 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认） */
   readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
   createReadStream(path: string): Promise<Readable>;
-  /** 自动建上级目录，原子写；交回写入的真实路径 */
-  writeFile(path: string, data: string | Buffer): Promise<string>;
+  /** 自动建上级目录，原子写；交回写入的真实路径。exclusive 为真时目标已存在就抛错、不覆盖（同 move） */
+  writeFile(path: string, data: string | Buffer, options?: { readonly exclusive?: true }): Promise<string>;
   /** 目标已存在时抛错，自动建目标的上级目录；交回两端的真实路径 */
   move(from: string, to: string): Promise<{ from: string; to: string }>;
   /** 递归建，已存在时不做什么；交回真实路径 */

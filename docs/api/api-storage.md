@@ -72,7 +72,7 @@ interface LocalFiles {
   stat(path: string): Promise<LocalStat>;
   readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
   createReadStream(path: string): Promise<Readable>;
-  writeFile(path: string, data: string | Buffer): Promise<string>;
+  writeFile(path: string, data: string | Buffer, options?: { exclusive?: true }): Promise<string>; // exclusive：目标已存在就抛错、不覆盖（同 move）
   move(from: string, to: string): Promise<{ from: string; to: string }>;
   mkdir(path: string): Promise<string>;
   delete(path: string): Promise<string>;

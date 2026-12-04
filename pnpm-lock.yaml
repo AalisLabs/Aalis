@@ -3512,6 +3512,12 @@ importers:
       '@aalis/api-commands':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-commands
+      '@aalis/api-media':
+        specifier: workspace:>=0.14.2 <1.0.0
+        version: link:../api-media
+      '@aalis/api-memory':
+        specifier: workspace:>=0.10.1 <1.0.0
+        version: link:../api-memory
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network

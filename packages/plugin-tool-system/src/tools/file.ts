@@ -6,14 +6,23 @@
  */
 
 import { basename, relative, sep } from 'node:path';
-import type { LocalFiles } from '@aalis/api-storage';
+import { mediaRef, mediaScopeOf } from '@aalis/api-media';
+import type { BoundStorage, LocalFiles } from '@aalis/api-storage';
 import { isStorageNotFound, localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
+import { toSource } from '@aalis/schema-i18n';
 import type { LocalDeps } from './local.js';
 
 interface FileConfig extends LocalDeps {
   maxReadSize: number;
   maxSearchBytes: number;
+  maxWriteSize: number;
+}
+
+/** 取文件的依赖：碰本机的那几样，另从存储读会话里收到的文件（看大小、读出），媒体判据要的服务（api-media 的 mediaScopeOf） */
+interface TakeDeps extends LocalDeps {
+  storage: Pick<BoundStorage, 'local' | 'stat' | 'readFile'>;
+  received: Parameters<typeof mediaScopeOf>[1];
   maxWriteSize: number;
 }
 
@@ -540,6 +549,12 @@ async function collectFiles(
 const LOCAL_POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
 
 const PATH_HINT = '绝对路径，或相对当前目录的路径';
+
+/** 取文件过不了媒体判据时回给模型的话：先判后读，不存在也回这一句 */
+const TAKE_OUT_OF_SCOPE =
+  '这个引用不在这一轮能取的范围里：只认会话里收到的文件（工具结果或历史里的 ref），认不出是哪个会话的也不能取';
+/** 别的会话收到的文件不在取用范围内：取文件不为它出卡 */
+const TAKE_NOT_IN_RANGE = '这个文件是别的会话收到的，不在这个会话的取用范围里，不能取进本机';
 
 export function registerFileTools(tools: BoundTools, config: FileConfig): void {
   // ==================== file_read ====================
@@ -1358,4 +1373,69 @@ export function matchGlob(name: string, pattern: string): boolean {
   }
   while (pi < p.length && p[pi] === '*') pi++;
   return pi === p.length;
+}
+
+/**
+ * 取文件（file_take）：把会话里收到的文件取进本机，目标已存在时不覆盖。按一次写判（判写进去的位置，读的那一头不算）；文件先过
+ * 媒体判据，本会话树的与调用所在会话历史里记下的照取，别的会话的在取用范围内才取、按普通门槛，不在的直接拒、不出卡
+ */
+export function registerFileTake(tools: BoundTools, deps: TakeDeps): void {
+  tools.register({
+    definition: {
+      type: 'function',
+      function: {
+        name: 'file_take',
+        description:
+          '把会话里收到的文件取进本机，自动建上级目录；目标已存在则拒绝（不覆盖）。ref 写会话里的文件引用（工具结果或历史里的 ref），' +
+          `path 写放到哪（含文件名，一般用原文件名）：${PATH_HINT}。别的会话收到的文件只在这个会话的取用范围内才能取。`,
+        parameters: {
+          type: 'object',
+          properties: {
+            ref: { type: 'string', description: '会话里收到的文件的引用' },
+            path: { type: 'string', description: `放到哪（含文件名）：${PATH_HINT}` },
+          },
+          required: ['ref', 'path'],
+          additionalProperties: false,
+        },
+      },
+    },
+    policy: LOCAL_POLICY,
+    scoped: true,
+    handler: async (args, callCtx) => {
+      try {
+        // 先过媒体判据：只认会话媒体目录里的。别的会话的在取用范围内才取，取时按普通门槛（不算在范围内），不在的直接拒、不出卡
+        const uri = mediaRef(
+          String(args.ref ?? '')
+            .trim()
+            .replace(/^ref:/, ''),
+        );
+        if (!uri) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
+        const sources = await mediaScopeOf(callCtx, deps.received)(uri);
+        if (!sources) return JSON.stringify({ error: TAKE_OUT_OF_SCOPE });
+        for (const verdict of sources) {
+          if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
+          if (!verdict.inRange) return JSON.stringify({ error: TAKE_NOT_IN_RANGE });
+        }
+        const { size } = await deps.storage.stat(uri);
+        if (size > deps.maxWriteSize) {
+          return JSON.stringify({ error: `文件过大（${size} 字节），超过限制 ${deps.maxWriteSize} 字节` });
+        }
+        // 按一次写判（判写进去的位置，读的那一头不算）；别的会话的文件与它交在同一张卡上
+        const local = await localCall(deps, {
+          ...callCtx,
+          approveFor: judgments =>
+            callCtx.approveFor([...sources.map(() => ({ ok: true as const, inRange: false })), ...judgments]),
+        });
+        const path = local.credential.at(args.path as string);
+        const files = await local.open([{ effect: 'write', path }]);
+        const data = await deps.storage.readFile(uri);
+        return await withFileLock([path], async () => {
+          const written = await files.writeFile(path, data, { exclusive: true });
+          return JSON.stringify({ ok: true, path: written, size: data.length });
+        });
+      } catch (err) {
+        return jsonError(err);
+      }
+    },
+  });
 }

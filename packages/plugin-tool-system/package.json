@@ -37,7 +37,9 @@
     "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
     "@aalis/util-file-signature": "workspace:>=0.1.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-media": "workspace:>=0.14.2 <1.0.0",
+    "@aalis/api-memory": "workspace:>=0.10.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -51,6 +53,7 @@
     "service": {
       "optional": [
         "tools",
+        "memory",
         "commands",
         "storage",
         "process"

@@ -1,4 +1,5 @@
 import { commands } from '@aalis/api-commands';
+import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { reach } from '@aalis/api-reach';
@@ -9,7 +10,7 @@ import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/cor
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textLines } from '@aalis/schema-i18n';
 import { t } from './texts.js';
-import { registerFileTools } from './tools/file.js';
+import { registerFileTake, registerFileTools } from './tools/file.js';
 import { registerHttpTools } from './tools/http.js';
 import { registerShellTools } from './tools/shell.js';
 import { registerSystemTools } from './tools/system.js';
@@ -61,8 +62,10 @@ const uses = {
   network,
   /** 碰本机的工具按它签发的凭据判定；没有判定就不碰本机，所以必需 */
   reach,
-  /** 会话的当前目录 */
+  /** 会话的当前目录；取文件经它判会话里收到的文件归哪个会话、能不能取 */
   sessionManager,
+  /** 取文件的媒体判据认调用所在会话历史里系统记下的引用；缺席时历史为空 */
+  memory: optional(memory),
   commands: optional(commands),
   storage: optional(storage),
   process: optional(processService),
@@ -80,6 +83,12 @@ export default definePlugin({
 
 function registerSystemToolset(caps: Caps): void {
   const { tools, logger } = caps;
+  /** 某会话最近的历史（第一方取 200 条）：记忆不在时为空 */
+  const recentHistory = async (sessionId: string) => {
+    if (!caps.memory.present) return [];
+    const service = caps.memory.use;
+    return service.getFullHistory ? service.getFullHistory(sessionId, 200) : service.getHistory(sessionId, 200);
+  };
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   // 碰本机的工具（文件工具、cd、cwd、exec 与下载）共用：触及、写当前目录的会话管理与本机文件视图
   const local = { reach: caps.reach.use, sessions: caps.sessionManager.use, storage: caps.storage.use };
@@ -113,6 +122,11 @@ function registerSystemToolset(caps: Caps): void {
 
   if (cfg.file.enabled) {
     registerFileTools(systemTools, { ...cfg.file, ...local });
+    registerFileTake(systemTools, {
+      ...local,
+      received: { sessionManager: caps.sessionManager, history: recentHistory },
+      maxWriteSize: cfg.file.maxWriteSize,
+    });
     registered.push('file');
     logger.use.info('文件工具已启用');
   }

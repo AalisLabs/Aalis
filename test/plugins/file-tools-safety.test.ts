@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LocalEntry, LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
-import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
+import { registerFileTake, registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
 import { localDeps } from '../fixtures/local-deps.js';
 
@@ -25,6 +25,7 @@ import { localDeps } from '../fixtures/local-deps.js';
  * 在真实文件系统上按绝对路径读写的本机文件视图：只实现 file_* 用到的方法。
  * unreadable / ioFailing 里的路径模拟读失败的两类非 ENOENT 错误（权限不够 / 瞬时 IO 错）；
  * deniedNotFound 里的路径抛带 EACCES code、文案却含 not found 的错误（提供者措辞撞上判据文案）。
+ * 不带 exclusive 地写一个在 gates 里的路径时，第一次写等它落定再写；exclusive 的写目标已存在时抛错。
  */
 function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound: Set<string>): Partial<LocalFiles> {
   const readable = (path: string) => {
@@ -44,7 +45,14 @@ function fsFiles(unreadable: Set<string>, ioFailing: Set<string>, deniedNotFound
       const buf = await readFile(path);
       return encoding ? buf.toString('utf-8') : buf;
     },
-    writeFile: async (path, data) => {
+    writeFile: async (path, data, options) => {
+      if (options?.exclusive) {
+        if (existsSync(path)) throw new Error('目标已存在');
+      } else {
+        const gate = gates.get(path);
+        gates.delete(path);
+        await gate;
+      }
       await writeFile(path, data);
       return path;
     },
@@ -71,6 +79,7 @@ let base: string;
 let unreadable: Set<string>;
 let ioFailing: Set<string>;
 let deniedNotFound: Set<string>;
+let gates: Map<string, Promise<void>>;
 let call: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 beforeEach(() => {
@@ -78,17 +87,21 @@ beforeEach(() => {
   unreadable = new Set<string>();
   ioFailing = new Set<string>();
   deniedNotFound = new Set<string>();
+  gates = new Map();
   const tools: Record<string, Omit<RegisteredTool, 'pluginName'>> = {};
   const svc = stubBoundTools({
     onRegister: t => {
       tools[t.definition.function.name] = t;
     },
   });
-  registerFileTools(svc, {
-    maxReadSize: 1048576,
-    maxSearchBytes: 1048576,
+  const deps = localDeps(base, fsFiles(unreadable, ioFailing, deniedNotFound));
+  registerFileTools(svc, { maxReadSize: 1048576, maxSearchBytes: 1048576, maxWriteSize: 10485760, ...deps });
+  // 取文件读的会话媒体是替身：调用所在会话（s1）收到的一份
+  registerFileTake(svc, {
+    ...deps,
+    storage: { ...deps.storage, stat: async () => ({ size: 3 }), readFile: async () => Buffer.from('PDF') } as never,
+    received: { sessionManager: { present: false } as never, history: async () => [] },
     maxWriteSize: 10485760,
-    ...localDeps(base, fsFiles(unreadable, ioFailing, deniedNotFound)),
   });
   call = async (name, args) => JSON.parse((await tools[name].handler(args, { sessionId: 's1' } as never)) as string);
 });
@@ -136,6 +149,19 @@ describe('改动类工具按路径串行：并发改同一文件不丢改动', (
     expect(r2.error).toBeUndefined();
     expect(existsSync(join(base, 'm.txt'))).toBe(false);
     expect(diskText('n.txt')).toBe('orig\nx\n');
+  });
+
+  it('file_append 与 file_take 并发写同一个新文件：取文件不落在追加的读与写之间，已存在就不取', async () => {
+    let release!: () => void;
+    gates.set(join(base, 'new.txt'), new Promise<void>(resolve => (release = resolve)));
+    const appended = call('file_append', { path: 'new.txt', content: 'x\n' });
+    const taken = call('file_take', { ref: 'data:/files/s1/zz-in/r.pdf', path: 'new.txt' });
+    // 追加停在写之前：给取文件时间（不排队的话它这时已经写下，随后被追加盖掉）
+    await Promise.race([taken, new Promise(resolve => setTimeout(resolve, 100))]);
+    release();
+    expect((await appended).error).toBeUndefined();
+    expect((await taken).error).toContain('目标已存在');
+    expect(diskText('new.txt')).toBe('x\n');
   });
 
   it('file_edit 与 file_write 并发：write 不落在 edit 的读与写之间', async () => {

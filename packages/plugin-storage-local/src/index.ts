@@ -800,13 +800,14 @@ class LocalView implements LocalFiles {
     return createReadStream(real);
   }
 
-  async writeFile(path: string, data: string | Buffer): Promise<string> {
+  async writeFile(path: string, data: string | Buffer, options?: { readonly exclusive?: true }): Promise<string> {
     const target = await landing(path);
     const existing = await lstatOf(target);
     if (existing?.isSymbolicLink()) throw new TextError(t('symlink'));
     if (existing?.isDirectory()) throw new TextError(t('overwriteDirectory'));
     await this.permit(target);
     await this.guard.check(target, 'write');
+    if (existing && options?.exclusive) throw new TextError(t('targetExists'));
     await this.snapshot(target, 'write');
     await mkdir(dirname(target), { recursive: true });
     // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644
