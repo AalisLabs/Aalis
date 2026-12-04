@@ -8,6 +8,21 @@
  */
 
 /**
+ * 一个人的身份键 `<平台>:<账号>`：按人存的数据（画像、关系图的人物、绑定）以它为键。平台名按约定不含冒号，账号可以
+ * 含冒号，拆键按第一个冒号拆（{@link parseIdentityKey}）。
+ */
+export function identityKey(platform: string, userId: string): string {
+  return `${platform}:${userId}`;
+}
+
+/** 拆开 {@link identityKey} 拼的键：按第一个冒号分成平台与账号；不带冒号的不是身份键，返回 undefined */
+export function parseIdentityKey(key: string): { platform: string; userId: string } | undefined {
+  const sep = key.indexOf(':');
+  if (sep < 0) return undefined;
+  return { platform: key.slice(0, sep), userId: key.slice(sep + 1) };
+}
+
+/**
  * 获取消息发送者的显示标签。
  * 同时展示 nickname 和 userId 帮助 LLM 关联身份。
  * - 两者都有时返回 `昵称(ID)`

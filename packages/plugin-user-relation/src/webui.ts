@@ -10,6 +10,7 @@
 import type { BoundWebui, GraphData, InfoItem, TableRow } from '@aalis/api-webui';
 import type { Logger } from '@aalis/core';
 import { TextError, type TextRef } from '@aalis/schema-i18n';
+import { parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { EntityKind, EntityNode, EventCategory, EventNode, PersonNode, RelationEdge } from './types.js';
@@ -259,8 +260,11 @@ export function registerRelationPages(webui: BoundWebui, service: RelationServic
         confirm: t('deletePersonConfirm'),
         row: true,
         handler({ rowKey }) {
-          const sep = rowKey.indexOf(':');
-          return removeNode(rowKey, 'person', () => service.deletePerson(rowKey.slice(0, sep), rowKey.slice(sep + 1)));
+          // removeNode 先认出这是图里的人物才删：人物 id 带冒号，拆得开
+          return removeNode(rowKey, 'person', () => {
+            const { platform, userId } = parseIdentityKey(rowKey)!;
+            return service.deletePerson(platform, userId);
+          });
         },
       },
       deleteEvent: {

@@ -13,7 +13,7 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from 
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textLines, textOf } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
-import { isDialogue, WellKnownMetadataKeys, wasAddressed } from '@aalis/schema-message';
+import { identityKey, isDialogue, parseIdentityKey, WellKnownMetadataKeys, wasAddressed } from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import { t } from './texts.js';
 
@@ -389,7 +389,7 @@ function registerUserProfile({
   );
 
   function userKeyOf(platform: string | undefined, userId: string): string {
-    return `${platform ?? ''}:${userId}`;
+    return identityKey(platform ?? '', userId);
   }
 
   function extractionCountKeyOf(sessionId: string, platform: string | undefined, userId: string): string {
@@ -1308,12 +1308,11 @@ function registerUserProfile({
               });
               for (const item of globalRecent) {
                 if (others.size >= candidateLimit) break;
-                const sep = item.key.indexOf(':');
-                if (sep < 0) continue;
-                const platform = item.key.slice(0, sep);
+                const id = parseIdentityKey(item.key);
+                if (!id) continue;
                 // 平台段以 __ 开头的是保留键（如旧版本留下的人格档案），不是真实用户
-                if (platform.startsWith('__')) continue;
-                addOther(item.key.slice(sep + 1), platform);
+                if (id.platform.startsWith('__')) continue;
+                addOther(id.userId, id.platform);
               }
             } catch (err) {
               logger.use.debug(`加载最近互动用户失败: ${err instanceof Error ? err.message : String(err)}`);

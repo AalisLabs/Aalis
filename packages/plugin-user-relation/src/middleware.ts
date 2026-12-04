@@ -17,7 +17,7 @@
 import type { PromptContributionView } from '@aalis/api-agent';
 import type { Contributions } from '@aalis/api-contributions';
 import type { ServiceSelection } from '@aalis/core';
-import { wasAddressed } from '@aalis/schema-message';
+import { identityKey, parseIdentityKey, wasAddressed } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import type {
   EntityNode,
@@ -89,7 +89,9 @@ async function buildBlock(
   const personIds = [
     ...new Set(
       data.inputs.flatMap(({ message }) =>
-        wasAddressed(message) && message.userId && message.platform ? [`${message.platform}:${message.userId}`] : [],
+        wasAddressed(message) && message.userId && message.platform
+          ? [identityKey(message.platform, message.userId)]
+          : [],
       ),
     ),
   ];
@@ -348,7 +350,7 @@ function formatDirection(edge: PersonPersonEdge, self: string): string {
 function displayLabel(person: PersonNode | undefined, fallbackId: string): string {
   const base = person?.displayName
     ? `${person.displayName}(${person.userId})`
-    : (fallbackId.split(':')[1] ?? fallbackId);
+    : (parseIdentityKey(fallbackId)?.userId ?? fallbackId);
   return base;
 }
 

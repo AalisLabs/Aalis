@@ -18,6 +18,7 @@
  */
 import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
 import type { Logger } from '@aalis/core';
+import { identityKey } from '@aalis/schema-message';
 import type { EntityNode, EventNode, PersonNode, RelationEdge, RelationGraphSnapshot } from './types.js';
 
 export const RELATION_NAMESPACE = 'user-relation';
@@ -41,7 +42,7 @@ const MERGE_REJECT_PREFIX = 'merge-reject:';
 
 /** key 编码 / 解码 */
 export function personKey(platform: string, userId: string): string {
-  return `${PERSON_PREFIX}${platform}:${userId}`;
+  return `${PERSON_PREFIX}${identityKey(platform, userId)}`;
 }
 export function eventKey(eventId: string): string {
   return `${EVENT_PREFIX}${eventId}`;
@@ -265,7 +266,7 @@ export class RelationStore {
 
   /** 级联删除人物：移除该人物所有相关边，然后删除人物本身 */
   async deletePersonCascade(platform: string, userId: string): Promise<{ deletedEdges: number }> {
-    const id = `${platform}:${userId}`;
+    const id = identityKey(platform, userId);
     const snapshot = await this.loadAll();
     let deletedEdges = 0;
     for (const edge of snapshot.edges) {

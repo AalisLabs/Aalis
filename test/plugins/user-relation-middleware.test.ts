@@ -169,6 +169,25 @@ describe('plugin-user-relation: middleware', () => {
     expect(content).toContain('u2');
   });
 
+  it('关系的另一端不在图里：按第一个冒号拆出账号来称呼，账号里带冒号的不截断', async () => {
+    const { host, service } = await setup();
+    await service.observePerson('onebot', 'u1', 'Alice');
+    await new RelationStore(host.memory.use).upsertEdge({
+      id: 'zz-edge',
+      kind: 'person-person',
+      fromPersonId: 'onebot:u1',
+      toPersonId: 'zz-chat:@<账号>:<服务器>',
+      relationType: 'friend',
+      directed: true,
+      weight: 1,
+      firstSeenAt: 1,
+      lastReinforcedAt: 1,
+      evidence: [],
+    });
+    const messages = await runMiddleware(host, service, { inputs: [said('u1', 'direct')] });
+    expect(messages.map(m => String(m.content)).join('\n')).toContain('- → friend → @<账号>:<服务器>');
+  });
+
   it('实体别名 → 注入显示「（别名: …）」', async () => {
     const { host, service } = await setup();
     await service.observePerson('onebot', 'u1', 'Alice');

@@ -621,6 +621,19 @@ describe('plugin-user-relation: extractor', () => {
     expect(recommended).not.toContain('is-alias-of');
   });
 
+  it('提取提示的已知参与者写全账号：账号里带冒号的不截断', async () => {
+    const { mem, extractor, calls } = await setup(EMPTY_EXTRACTION);
+    await mem.saveMessage('sess1', {
+      role: 'user',
+      content: '在吗',
+      metadata: { messageId: 'm1', userId: '@<账号>:<服务器>', nickname: '<昵称>', platform: 'zz-chat' },
+    });
+    await extractNow(extractor, 'sess1');
+
+    const prompt = String(calls[0]?.messages.find(m => m.role === 'user')?.content);
+    expect(prompt).toContain('- platform=zz-chat userId=@<账号>:<服务器> nickname=<昵称>');
+  });
+
   it('窗口里不同平台的消息：被 @ 的账号按各自那条消息的平台收下', async () => {
     const llmJson = JSON.stringify({
       persons: [

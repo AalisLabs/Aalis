@@ -18,7 +18,7 @@ import { type MemoryService, readSince } from '@aalis/api-memory';
 import type { PersonaService } from '@aalis/api-persona';
 import type { LifecycleCap, Logger, ServiceSelection } from '@aalis/core';
 import type { Message } from '@aalis/schema-message';
-import { isDialogue, isPersonSpeech, WellKnownMetadataKeys } from '@aalis/schema-message';
+import { identityKey, isDialogue, isPersonSpeech, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import type { RelationService } from './service.js';
 import type {
@@ -514,7 +514,7 @@ export class RelationExtractor {
     for (const m of userMsgs) {
       const { platform, userId, nickname } = senderOf(m);
       if (!userId || !platform) continue;
-      const key = `${platform}:${userId}`;
+      const key = identityKey(platform, userId);
       if (!senders.has(key)) senders.set(key, { platform, userId, nickname });
     }
     if (senders.size === 0) return [];
@@ -569,7 +569,7 @@ export class RelationExtractor {
         validMessageIds.add(sid);
         contentBySid.set(sid, typeof m.content === 'string' ? m.content : JSON.stringify(m.content));
         const { platform, userId } = senderOf(m);
-        if (m.role === 'user' && userId) senderBySid.set(sid, `${platform ?? ctxInfo.platform}:${userId}`);
+        if (m.role === 'user' && userId) senderBySid.set(sid, identityKey(platform ?? ctxInfo.platform, userId));
       }
     }
     const strict = this.cfg.strictSelfAssertion;
@@ -593,13 +593,13 @@ export class RelationExtractor {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const { platform, userId } = senderOf(m);
       const msgPlatform = platform ?? ctxInfo.platform;
-      if (userId) allowedPersons.add(`${msgPlatform}:${userId}`);
+      if (userId) allowedPersons.add(identityKey(msgPlatform, userId));
       for (const mentioned of metaStrings(m, WellKnownMetadataKeys.Mentions)) {
-        allowedPersons.add(`${msgPlatform}:${mentioned}`);
+        allowedPersons.add(identityKey(msgPlatform, mentioned));
       }
     }
     const isOutsider = (platform?: string, userId?: string): boolean =>
-      !platform || !userId || !allowedPersons.has(`${platform}:${userId}`);
+      !platform || !userId || !allowedPersons.has(identityKey(platform, userId));
     // 聚合计数：模型一次输出常含好几个这样的人物与边，逐条记会刷屏，按类型计数、最多 2 个样本记一行 debug
     const dropCounts: Record<string, { count: number; samples: string[] }> = {};
     const dropOutsider = (label: string, pid: string): void => {
@@ -700,7 +700,7 @@ export class RelationExtractor {
     for (const pe of parsed.personEventEdges ?? []) {
       if (pe.eventRefKey) referencedEventRefKeys.add(pe.eventRefKey);
       if (pe.personPlatform && pe.personUserId) {
-        referencedPersonIds.add(`${pe.personPlatform}:${pe.personUserId}`);
+        referencedPersonIds.add(identityKey(pe.personPlatform, pe.personUserId));
       }
     }
     for (const ee of parsed.eventEventEdges ?? []) {
@@ -714,7 +714,7 @@ export class RelationExtractor {
     for (const pe of parsed.personEntityEdges ?? []) {
       if (pe.entityRefKey) referencedEntityRefKeys.add(pe.entityRefKey);
       if (pe.personPlatform && pe.personUserId) {
-        referencedPersonIds.add(`${pe.personPlatform}:${pe.personUserId}`);
+        referencedPersonIds.add(identityKey(pe.personPlatform, pe.personUserId));
       }
     }
     for (const ee of parsed.entityEntityEdges ?? []) {
@@ -723,17 +723,17 @@ export class RelationExtractor {
     }
     for (const pp of parsed.personPersonEdges ?? []) {
       if (pp.fromPlatform && pp.fromUserId) {
-        referencedPersonIds.add(`${pp.fromPlatform}:${pp.fromUserId}`);
+        referencedPersonIds.add(identityKey(pp.fromPlatform, pp.fromUserId));
       }
       if (pp.toPlatform && pp.toUserId) {
-        referencedPersonIds.add(`${pp.toPlatform}:${pp.toUserId}`);
+        referencedPersonIds.add(identityKey(pp.toPlatform, pp.toUserId));
       }
     }
 
     // 1) persons：只 observe 被边引用的；未被引用的旁观者跳过，避免孤儿人永久积累
     for (const p of parsed.persons ?? []) {
       if (!p.platform || !p.userId) continue;
-      const pid = `${p.platform}:${p.userId}`;
+      const pid = identityKey(p.platform, p.userId);
       if (!referencedPersonIds.has(pid)) {
         if (this.cfg.debug) {
           this.caps.logger.use.debug(`[user-relation] 跳过孤立人物 "${p.displayName ?? pid}"（${pid} 无任何边引用）`);
@@ -831,7 +831,7 @@ export class RelationExtractor {
       const role = VALID_ROLES.includes(pe.role as PersonEventRole) ? (pe.role as PersonEventRole) : 'participant';
       const sentiment = VALID_SENTIMENTS.includes(pe.sentiment as Sentiment) ? (pe.sentiment as Sentiment) : undefined;
       const ev = mkEvidence(pe.evidence);
-      const fromPersonId = `${pe.personPlatform}:${pe.personUserId}`;
+      const fromPersonId = identityKey(pe.personPlatform, pe.personUserId);
       // person-event 不再强制自证：evidence 能从原文佐证该人参与即可，避免跟贴型参与者被误删。
       await this.service.addPersonEventEdge({
         fromPersonId,
@@ -853,7 +853,7 @@ export class RelationExtractor {
         : 'mentioned';
       const sentiment = VALID_SENTIMENTS.includes(pe.sentiment as Sentiment) ? (pe.sentiment as Sentiment) : undefined;
       const ev = mkEvidence(pe.evidence);
-      const fromPersonId = `${pe.personPlatform}:${pe.personUserId}`;
+      const fromPersonId = identityKey(pe.personPlatform, pe.personUserId);
       // person-entity 不再强制自证；偏好类关系已在提示词中引导交给 user-profile。
       await this.service.addPersonEntityEdge({
         fromPersonId,
@@ -869,14 +869,14 @@ export class RelationExtractor {
     // 构建 personId → displayName 索引，便于严格自证丢弃日志输出可读姓名
     const personIdToName = new Map<string, string>();
     for (const p of parsed.persons ?? []) {
-      if (p.platform && p.userId) personIdToName.set(`${p.platform}:${p.userId}`, p.displayName ?? '');
+      if (p.platform && p.userId) personIdToName.set(identityKey(p.platform, p.userId), p.displayName ?? '');
     }
     for (const pp of parsed.personPersonEdges ?? []) {
       if (!pp.fromPlatform || !pp.fromUserId || !pp.toPlatform || !pp.toUserId || !pp.relationType) continue;
       if (pp.fromPlatform === pp.toPlatform && pp.fromUserId === pp.toUserId) continue; // 自环
       const ev = mkEvidence(pp.evidence);
-      const fromPersonId = `${pp.fromPlatform}:${pp.fromUserId}`;
-      const toPersonId = `${pp.toPlatform}:${pp.toUserId}`;
+      const fromPersonId = identityKey(pp.fromPlatform, pp.fromUserId);
+      const toPersonId = identityKey(pp.toPlatform, pp.toUserId);
       if (strict && !isSelfAsserted(fromPersonId, ev)) {
         // 升级到 info 级 + 结构化上下文：from/to 姓名、关系类型、evidence 来源
         const fromName = personIdToName.get(fromPersonId) || '?';
@@ -1461,16 +1461,16 @@ function buildExtractionPrompt(
 }
 
 function collectSenderList(userMsgs: Message[]): string {
-  const seen = new Map<string, { nickname?: string; platform?: string }>();
+  const seen = new Map<string, { nickname?: string; platform?: string; userId: string }>();
   for (const m of userMsgs) {
     const { platform, userId, nickname } = senderOf(m);
     if (!userId) continue;
-    const key = `${platform ?? ''}:${userId}`;
-    if (!seen.has(key)) seen.set(key, { nickname, platform });
+    const key = identityKey(platform ?? '', userId);
+    if (!seen.has(key)) seen.set(key, { nickname, platform, userId });
   }
   if (seen.size === 0) return '（窗口内未出现可识别的入站用户）';
-  return [...seen.entries()]
-    .map(([k, v]) => `- platform=${v.platform ?? '?'} userId=${k.split(':')[1]} nickname=${v.nickname ?? ''}`)
+  return [...seen.values()]
+    .map(v => `- platform=${v.platform ?? '?'} userId=${v.userId} nickname=${v.nickname ?? ''}`)
     .join('\n');
 }
 

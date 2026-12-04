@@ -311,6 +311,16 @@ function isDialogue(message: Message): boolean;
 
 提取窗口按 `isDialogue` 取上下文、数前后几条，按 `isPersonSpeech` 认发言人；向量记忆按 `isPersonSpeech` 与 `isVisibleReply` 收录。
 
+## 身份键
+
+```ts
+function identityKey(platform: string, userId: string): string;
+function parseIdentityKey(key: string): { platform: string; userId: string } | undefined;
+```
+
+- `identityKey`：一个人的身份键 `<平台>:<账号>`。按人存的数据以它为键：用户画像、关系图的人物（节点 id、边的端点与存储键）、第三方账号的绑定。平台名按约定不含冒号，账号可以含冒号。
+- `parseIdentityKey`：按第一个冒号拆回平台与账号，账号里的冒号留在账号里；不带冒号的不是身份键，返回 `undefined`。
+
 ## 实现者
 
 - 本包**只定义类型与事件名**，由所有 `plugin-adapter-*` 直接 emit；没有专门的实现包。

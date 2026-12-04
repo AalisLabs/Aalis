@@ -23,6 +23,7 @@ import type { LLMModel } from '@aalis/api-llm';
 import { type PlatformAdapter, resolvePlatformBySession } from '@aalis/api-platform';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { type TextRef, textLines } from '@aalis/schema-i18n';
+import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 import type { RelationService } from './service.js';
 import { t } from './texts.js';
 import type { ConsolidateCounts, EntityNode, EventNode, LastConsolidate, PersonNode, RelationEdge } from './types.js';
@@ -195,9 +196,9 @@ export function registerRelationCommands(
     .argument('id', 'platform:userId')
     .action(async (_argv, idArg) => {
       const id = String(idArg ?? '').trim();
-      if (!id.includes(':')) return t('badPersonId');
-      const [platform, userId] = id.split(':', 2);
-      const r = await service.deletePerson(platform!, userId!);
+      const person = parseIdentityKey(id);
+      if (!person) return t('badPersonId');
+      const r = await service.deletePerson(person.platform, person.userId);
       return t('nodeDeleted', { kind: 'person', id, edges: r.deletedEdges });
     });
 
@@ -210,7 +211,7 @@ export function registerRelationCommands(
     .action(async argv => {
       const { platform, userId } = argv.session.actor;
       if (!platform || !userId) return t('noIdentity');
-      const id = `${platform}:${userId}`;
+      const id = identityKey(platform, userId);
       const snap = await service.loadAll();
       const exists = snap.persons.some(p => p.id === id);
       if (!exists) return t('notInGraph', { id });

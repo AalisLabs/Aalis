@@ -6,6 +6,7 @@ import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
 import { isTextRef, TextError, type TextRef, textLines, textOf, toSource } from '@aalis/schema-i18n';
+import { identityKey } from '@aalis/schema-message';
 import { t } from './texts.js';
 
 const configSchema = defineConfig({
@@ -134,7 +135,7 @@ const BIND_NAMESPACE = 'maimai-binding';
 
 function bindKey(platform: string | undefined, userId: string | undefined): string | null {
   if (!platform || !userId) return null;
-  return `${platform}:${userId}`;
+  return identityKey(platform, userId);
 }
 
 async function getBoundFriendCode(

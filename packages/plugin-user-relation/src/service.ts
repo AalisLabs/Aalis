@@ -14,6 +14,7 @@
 import type { EmbeddingService } from '@aalis/api-embedding';
 import type { LLMModel, ModelRef } from '@aalis/api-llm';
 import type { Logger, ServiceSelection } from '@aalis/core';
+import { identityKey, parseIdentityKey } from '@aalis/schema-message';
 
 import {
   inferEntityHierarchy,
@@ -184,10 +185,6 @@ export class RelationService {
     return this._lastConsolidate;
   }
 
-  static personId(platform: string, userId: string): string {
-    return `${platform}:${userId}`;
-  }
-
   // ----- Person -----
 
   async observePerson(platform: string, userId: string, displayName?: string): Promise<PersonNode> {
@@ -202,7 +199,7 @@ export class RelationService {
           mentionCount: existing.mentionCount + 1,
         }
       : {
-          id: RelationService.personId(platform, userId),
+          id: identityKey(platform, userId),
           platform,
           userId,
           displayName,
@@ -248,11 +245,9 @@ export class RelationService {
    */
   async findNodeById(id: string): Promise<{ kind: 'person' | 'event' | 'entity'; name: string } | null> {
     if (!id) return null;
-    if (id.includes(':')) {
-      const idx = id.indexOf(':');
-      const platform = id.slice(0, idx);
-      const userId = id.slice(idx + 1);
-      const p = await this.store.getPerson(platform, userId);
+    const person = parseIdentityKey(id);
+    if (person) {
+      const p = await this.store.getPerson(person.platform, person.userId);
       if (p) return { kind: 'person', name: p.displayName ?? p.id };
       return null;
     }

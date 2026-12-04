@@ -654,6 +654,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation：注入的关系图速览里，每位主发言者的末尾多一节「同社群活跃成员」：他所在社群的人数（含他自己）与社群里 PageRank 最高的 5 位（不含他自己）；社群标签与 PageRank 是按配额清理时写进节点的，没有社群标签或社群里只有他一人时不出这一节，「仅本会话」的会话里照出；他在图里没有自己的事件与关系、只有同社群的人时，速览里只有这一节，原先这样的人不注入速览。
 - @aalis/plugin-user-profile：注入的档案里不再有「同社群活跃成员」一行，不再声明可选依赖 `user-relation`；原先关系图插件在时，有生效事实的主发言者的档案块里另写一行「同社群活跃成员（共 N 人）：…。」。
 - @aalis/plugin-user-relation、@aalis/api-user-relation（破坏性）：关系图插件不再提供服务 `user-relation`，契约包 `@aalis/api-user-relation`（描述符 `userRelation` 与只有 `getCommunityPeers` 一个方法的接口 `UserRelationService`）删掉。
+- @aalis/plugin-user-relation：账号里带冒号的人，人物 id 按第一个冒号拆出平台与账号：`/relation cleanup person <平台>:<账号>` 删的是这个人，提取提示的「窗口内已知参与者」与注入速览里不在图中的关系另一端写全账号；原先账号只取到它自己的第一个冒号之前，`cleanup person` 删的是账号为这一段的另一个人，回执照样写给的 id。
+- @aalis/plugin-user-relation（破坏性）：删静态方法 `RelationService.personId`。人物 id 用 @aalis/schema-message 新增的 `identityKey` 拼（`<平台>:<账号>`，与原先逐字相同），`parseIdentityKey` 按第一个冒号拆；画像档案与第三方账号绑定的键同样由它拼，存量数据照旧读得到。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
