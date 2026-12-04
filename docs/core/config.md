@@ -135,8 +135,8 @@ import {
   installHostConfig,
 } from '@aalis/runtime';
 
-// 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名
-const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis' });
+// 数据目录与安装集，均为绝对路径；第三个参数里的 name 是应用名，displayName 是给人看的写法（不给时就是应用名）
+const paths = derivePaths('/srv/aalis/home', '/srv/aalis/app', { name: 'aalis', displayName: 'Aalis' });
 // 两个文件读写与监听中的告警记在交给它们的日志器上
 const logger = new DefaultLogger('aalis');
 const { config, provider } = createFsYamlConfigProvider(paths.config, logger.child('config'));

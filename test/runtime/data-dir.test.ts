@@ -243,7 +243,7 @@ describe('derivePaths', () => {
     const p = derivePaths('/h', '/app', { name: 'aalis', profile: 'p' });
     expect(p).toEqual({
       name: 'aalis',
-      displayName: 'Aalis',
+      displayName: 'aalis',
       data: '/h',
       profile: 'p',
       app: '/app',
@@ -255,10 +255,11 @@ describe('derivePaths', () => {
     expect('profile' in derivePaths('/h', '/app', { name: 'aalis' })).toBe(false);
   });
 
-  it('主配置文件名跟着应用名走，应用名与显示名一并交给插件', () => {
+  it('主配置文件名跟着应用名走，应用名与显示名一并交给插件；显示名没给时就是应用名', () => {
     const p = derivePaths('/h', '/app', { name: 'myapp', displayName: 'My App' });
     expect(p.name).toBe('myapp');
     expect(p.displayName).toBe('My App');
+    expect(derivePaths('/h', '/app', { name: 'myapp' }).displayName).toBe('myapp');
     expect(p.config).toBe('/h/myapp.config.yaml');
     expect(p.secrets).toBe('/h/secrets.yaml');
   });
