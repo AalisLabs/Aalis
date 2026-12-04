@@ -106,7 +106,7 @@ async function run() {
       reg.active.postMessage(target, [channel.port2]);
     });
   }
-  // popup：新窗口自己探测并回报，本页不回报
+  // popup：新窗口自己探测并回报（插件随即关掉它，不一定来得及），本页不回报
   window.open('/run.html?' + new URLSearchParams({ kind: 'page', target, tag }));
   return null;
 }
@@ -232,7 +232,7 @@ async function navigate(handlers: Record<string, Handler>, url: string): Promise
   return JSON.parse((await handlers.browser_navigate({ url }, toolContext({ sessionId: 's' }))) as string);
 }
 
-/** 等页面（或它开的窗口、它启动的 worker）把探测结果回报到 /zz-done/<tag> */
+/** 等页面（或它启动的 worker）把探测结果回报到 /zz-done/<tag> */
 async function waitForDone(tag: string, timeoutMs = 30_000): Promise<string> {
   const prefix = `/zz-done/${tag}?r=`;
   const deadline = Date.now() + timeoutMs;
@@ -244,10 +244,10 @@ async function waitForDone(tag: string, timeoutMs = 30_000): Promise<string> {
   throw new Error(`${timeoutMs}ms 内没等到 ${tag} 的回报`);
 }
 
-/** 打开 run.html，让页面 / WebSocket / WebRTC / SharedWorker / Service Worker / 弹出窗口去访问 target */
+/** 打开 run.html，让页面 / WebSocket / WebRTC / SharedWorker / Service Worker 去访问 target，等它回报 */
 async function runScenario(
   handlers: Record<string, Handler>,
-  kind: 'page' | 'ws' | 'rtc' | 'shared' | 'sw' | 'popup',
+  kind: 'page' | 'ws' | 'rtc' | 'shared' | 'sw',
   target: string,
   tag: string,
 ): Promise<string> {
@@ -321,8 +321,14 @@ describe('出口策略只放行公网地址（默认）：浏览器的连接经�
     expect(secretHits('sw')).toEqual([]);
   }, 60_000);
 
-  it('运行中途由页面 window.open 打开的新窗口，请求同样被拦', async () => {
-    expect(await runScenario(handlers, 'popup', secret('popup'), 'popup')).toBe('blocked');
+  it('运行中途由页面 window.open 打开的新窗口随即被关掉，关掉之前发出的请求同样经代理被拦', async () => {
+    // 新窗口不一定来得及回报：不等回报，给它足够的时间之后看服务端
+    const out = await navigate(
+      handlers,
+      `${origin}/run.html?${new URLSearchParams({ kind: 'popup', target: secret('popup'), tag: 'popup' })}`,
+    );
+    expect(out.error).toBeUndefined();
+    await new Promise(r => setTimeout(r, 3000));
     expect(secretHits('popup')).toEqual([]);
   }, 60_000);
 

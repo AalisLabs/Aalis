@@ -500,6 +500,11 @@ function runBrowserTools(caps: Caps): void {
       page.setDefaultTimeout(config.defaultTimeout);
       // 随机串而不是递增序号：序号的空档会透露别的会话开过几页
       const newId = `page_${randomUUID().slice(0, 8)}`;
+      // 页面自己开出的窗口（window.open、target=_blank）随即关掉：它们不进页面表，工具取不到也关不掉，开着会一直留到浏览器关闭
+      page.on('popup', popup => {
+        logger.debug(`关掉页面 ${newId} 开出的新窗口`);
+        void popup?.close().catch(() => {});
+      });
       const slot: PageSlot = {
         page,
         owner: pending.owner,

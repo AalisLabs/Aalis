@@ -87,6 +87,7 @@ const fake = vi.hoisted(() => {
     const keyboard = { press: step('press', undefined), type: step('type', undefined) };
     return {
       setDefaultTimeout: () => ctl.handedOver?.(),
+      on: () => {},
       goto: step('goto', null),
       waitForSelector: step('waitForSelector', null),
       url: () => 'http://example.zz-test/',

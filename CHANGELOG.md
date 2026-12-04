@@ -181,6 +181,7 @@
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama：读应答途中与模型服务的连接断开（底层报 `terminated`）时，报「<服务商> 与模型服务的连接中途断开，详情见日志」（服务商写 LLM、DeepSeek 或 Ollama），原始错误连同原因记 warn。原先原样报「terminated」，聊天里显示成「[错误] terminated」。
 - @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：`customModels` 里重复的 id 只留第一次出现的那个，登记与日志里「注册 N 个 model entry」的个数都按去重后的算。原先 DeepSeek 对同一个 id 登记两次；OpenAI 登记时跳过重复的，日志里的个数却把重复的也算上。
 - @aalis/plugin-asr-openai：转写请求的应答不是 2xx 时，报错「Whisper API 失败 <状态码>: …」里的响应体只带前 200 个字。原先整段响应体都拼进报错，上游回整页 HTML 错误页时整页进了识别失败的原因。
+- @aalis/plugin-tool-browser：页面自己开出的窗口（`window.open`、`target=_blank`）随即关掉，不进页面表、不占页数，记一条 debug 写明是哪个页面开的。原先这些窗口同样不进页面表，工具取不到也关不掉，一直开到这一代浏览器关闭（插件停用、截图超时换代、浏览器崩溃），其间照常加载、跑脚本与联网。
 
 ### 只去掉 `provides` 声明的包
 

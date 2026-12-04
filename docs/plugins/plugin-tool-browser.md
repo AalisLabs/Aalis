@@ -94,7 +94,7 @@ Chromium 按需启动，进程级共享一个实例与一张页面表；并发�
 
 `executablePath` 留空时读的 puppeteer 配置来自环境变量 `PUPPETEER_EXECUTABLE_PATH` 或 `.puppeteerrc`。没配 `executablePath`、puppeteer 的配置也没指定别的可执行文件、自带的 Chrome 又没装时，首次启动前经 process 服务跑 puppeteer 包里的命令行下载它，时限 5 分钟。启动的一律是 Chrome，不随 puppeteer 配置里的默认浏览器（代理参数 Firefox 不认）；默认浏览器配成别的时不自动下载，没装时由启动报错，puppeteer 配置里又指定了那个浏览器的可执行文件、而本插件没配 `executablePath` 时不启动它，报错写明原因。下载的输出不写进宿主的终端，全文记在调试日志里；失败时报错带上命令行 stderr 的结尾（命令行失败时先打一整屏用法，报错在最后）与手动安装的命令。浏览器本身启动失败时报它的原话，不附安装命令（自带的 Chrome 没装时原话里已写明安装命令）。插件停用时在途的下载随之中止，在途的调用随之停下：经工具执行器调用时报撤回登记的原因（「工具 browser_navigate 已撤回登记」）。下载先装进 puppeteer 缓存目录下本次新建的临时目录，装完整体改名到位（见 [util-chromium](../utils/util-chromium.md#启动器)）：下载或解压途中被打断（停用、停机或超时）不在缓存里留下不完整的安装，下次调用照常重新下载。
 
-每个页面（`pageId`）独占一个浏览器窗口，`headless=false` 时即各自一个系统窗口。`browser_click`、`browser_type` 与 `browser_screenshot` 操作前先把目标页切到前台：页面自己用 `window.open` 或 `target=_blank` 开出的窗口会把原页压到后台，而无头 Chrome 的后台页不做渲染，点击、默认先清空的输入与按选择器截图会一直等不到结果。
+每个页面（`pageId`）独占一个浏览器窗口，`headless=false` 时即各自一个系统窗口。页面自己用 `window.open` 或 `target=_blank` 开出的窗口随即关掉，不进页面表、不占页数，记一条 debug 日志写明是哪个页面开的。`browser_click`、`browser_type` 与 `browser_screenshot` 操作前先把目标页切到前台：页面自己用 `window.open` 或 `target=_blank` 开出的窗口会把原页压到后台，而无头 Chrome 的后台页不做渲染，点击、默认先清空的输入与按选择器截图会一直等不到结果。
 
 `browser_screenshot`（含切到前台与按选择器找元素）限时 `defaultTimeout`。截图卡住（如页面的渲染进程卡死）时，底层的截图命令一直未返回，并持有这一页所在浏览器上下文（每个根会话一个）的截图锁，同一上下文里开新页、关页面与其它页面的截图都排在它后面；渲染进程卡死时，同一个浏览器里别的上下文（别的根会话）发出的截图命令也不返回（在离线渲染上实测）。所以到时限后工具返回超时错误，并关掉这一代浏览器（不等关闭落定），页面表随之清空，此前的 `pageId` 全部失效，下次调用重新启动浏览器。其余操作里的单条 CDP 命令以 `defaultTimeout` 的两倍为上限（启动时设为 `protocolTimeout`，puppeteer 默认 180 秒），阻塞时返回 puppeteer 的超时错误。`defaultTimeout` 为 0 时两者都不设时限。
 
