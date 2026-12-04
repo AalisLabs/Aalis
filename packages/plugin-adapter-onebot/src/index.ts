@@ -950,6 +950,22 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
+   * 消息是不是账号 selfId 发的：按实现端 get_msg 给的发送者（v11 的 sender.user_id）认。表情回应的通知只带消息 id、不带发送者，
+   * 各实现端对群里每条消息的回应都推；取不到这条消息（实现端没存、停用途中）时判不出，不算
+   */
+  async function sentBySelf(state: ConnectionState, selfId: string, messageId: string): Promise<boolean> {
+    try {
+      const data = (await ask(state, 'get_msg', { message_id: Number(messageId) || messageId })) as {
+        sender?: { user_id?: unknown };
+      } | null;
+      return String(data?.sender?.user_id) === selfId;
+    } catch (err) {
+      logger.use.debug(`表情回应：取消息 ${messageId} 失败，不当成她发的: ${err}`);
+      return false;
+    }
+  }
+
+  /**
    * 获取引用消息的内容并渲染为可读文本。
    *
    * 与主消息流程对称：
@@ -1146,7 +1162,7 @@ function runAdapter(caps: Caps): void {
   }
 
   /**
-   * 查资料的请求（入站交之前取群名、昵称、自己在群里的身份、被引用的消息、语音、转发内容）：停用时
+   * 查资料的请求（入站交之前取群名、昵称、自己在群里的身份、被引用的消息、表情回应所贴的消息、语音、转发内容）：停用时
    * 不等回执。工具发起的动作（含当场取转发内容）不走它，照常等回执
    */
   function ask(state: ConnectionState, action: string, params: Record<string, unknown>): Promise<unknown> {
@@ -2416,6 +2432,36 @@ function runAdapter(caps: Caps): void {
       });
       return;
     }
+
+    // 表情回应：别人给她发过的消息贴上表情时转成 inbound:message，给人看的那句与不带 source 同戳一戳；正文里的人只写账号，
+    // 昵称放 nickname（正文要过点名与禁言关键词的判定）。她自己贴的是工具回显，取消贴的不说，这两种不去取那条消息
+    if (notice.noticeType === 'group_msg_emoji_like') {
+      const { selfId, userId, groupId } = notice;
+      const messageId = notice.data?.messageId as string | undefined;
+      const emojiIds = (notice.data?.emojiIds ?? []) as string[];
+      if (!groupId || !userId || userId === selfId || !messageId || emojiIds.length === 0 || notice.data?.removed)
+        return;
+      const sessionId = roomOf(selfId, { sessionType: 'group', groupId });
+      deliverInOrder(sessionId, '表情回应处理异常', async () => {
+        if (!(await sentBySelf(state, selfId, messageId))) return async () => {};
+        const nick = await resolveNickname(state, userId, groupId);
+        const emojis = emojiIds.map(id => `[表情:${id}]`).join('');
+        return () =>
+          events.use.emit('inbound:message', {
+            content: `[表情回应: ${userId} 给你的消息贴了 ${emojis}（msg=${messageId}）]`,
+            text: t('reacted', { user: who(nick, userId, t('someoneSubject')), emoji: emojiIds.join(' ') }),
+            sessionId,
+            platform: 'onebot',
+            selfId,
+            userId,
+            nickname: nick,
+            sessionType: 'group',
+            groupId,
+            noticeType: 'group_msg_emoji_like',
+          });
+      });
+      return;
+    }
   }
 
   function handleMetaEvent(state: ConnectionState, raw: OneBotRawEvent): void {
@@ -2445,13 +2491,17 @@ function runAdapter(caps: Caps): void {
 
   // ----- 群聊时间感知提示 + 特殊事件触发上下文 -----
   // 群聊中多人消息平铺在历史中，注入提示帮助模型关注时间线
-  // 特殊事件（戳一戳、群文件上传）转成的入站进了这一轮时注入说明，让模型知道触发原因：按入站自带的事件种类认，不看正文
+  // 特殊事件（戳一戳、群文件上传、表情回应）转成的入站进了这一轮时注入说明，让模型知道触发原因：按入站自带的事件种类认，不看正文
   const noticeHints: Array<{ noticeType: string; hint: string }> = [
     {
       noticeType: WellKnownNoticeTypes.Poke,
       hint: '这条消息是平台的「戳一戳」互动通知，不是用户输入的文字。请根据正文中的发起者和被戳对象理解事件，不要把群友互戳当成有人戳你。',
     },
     { noticeType: 'group_upload', hint: '这条消息不是用户手动输入的文字，而是一个文件上传通知事件。' },
+    {
+      noticeType: 'group_msg_emoji_like',
+      hint: '这条消息是平台的「表情回应」通知，不是用户输入的文字：有人给你发过的一条消息贴了表情。',
+    },
   ];
 
   /**

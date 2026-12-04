@@ -116,6 +116,7 @@ export default defineLocale<Source>()({
   poked: '{user} poked the assistant',
   pokedOther: '{user} poked {target}',
   uploaded: '{user} uploaded {file}',
+  reacted: "{user} reacted to the assistant's message with emoji {emoji}",
   unknownFile: 'an unknown file',
   typeGroup: 'Group chat',
   typePrivate: 'Private chat',

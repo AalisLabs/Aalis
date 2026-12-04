@@ -115,6 +115,7 @@ const SOURCE = {
   poked: '{user} 戳了我',
   pokedOther: '{user} 戳了 {target}',
   uploaded: '{user} 上传了 {file}',
+  reacted: '{user} 给我的消息贴了表情 {emoji}',
   unknownFile: '未知文件',
   typeGroup: '群聊',
   typePrivate: '私聊',

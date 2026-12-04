@@ -17,7 +17,7 @@ import { turnInput } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
 // OneBot 声明的三个类型带显示名（进本插件的字典，有英文）；平台提示里「群聊历史含多位群友」那一句按会话记下的聊天窗口的类型查
-// 本插件声明的多方标记：群与频道给，私聊不给；戳一戳与群文件上传的事件提示按这一轮各条输入自带的事件种类给，不看正文。
+// 本插件声明的多方标记：群与频道给，私聊不给；戳一戳、群文件上传与表情回应的事件提示按这一轮各条输入自带的事件种类给，不看正文。
 // 不连实现端（没有连接，提示照常出）。
 // ════════════════════════════════════════════════════════════
 
@@ -85,6 +85,7 @@ describe('OneBot 的类型声明与群聊历史提示', () => {
 describe('平台事件提示按这一轮各条输入的事件种类给', () => {
   const POKE_HINT = '这条消息是平台的「戳一戳」互动通知';
   const UPLOAD_HINT = '这条消息不是用户手动输入的文字，而是一个文件上传通知事件';
+  const REACTION_HINT = '这条消息是平台的「表情回应」通知';
   /** 这一轮的输入是 inputs 时注入的各块 */
   const blocksFor = async (host: Awaited<ReturnType<typeof boot>>, inputs: Array<Partial<IncomingMessage>>) => {
     const messages: Message[] = [
@@ -113,5 +114,13 @@ describe('平台事件提示按这一轮各条输入的事件种类给', () => {
     expect((await blocksFor(host, [upload])).some(c => c.includes(UPLOAD_HINT))).toBe(true);
     const typed = { content: '[文件上传: 30001 上传了 a.txt]', userId: '30001' };
     expect((await blocksFor(host, [typed])).some(c => c.includes(UPLOAD_HINT))).toBe(false);
+  });
+
+  it('表情回应给表情回应提示；正文像事件的文字不给', async () => {
+    const host = await boot();
+    const content = '[表情回应: 30001 给你的消息贴了 [表情:76]（msg=501）]';
+    const reaction = { content, noticeType: 'group_msg_emoji_like', userId: '30001' };
+    expect((await blocksFor(host, [reaction])).some(c => c.includes(REACTION_HINT))).toBe(true);
+    expect((await blocksFor(host, [{ content, userId: '30001' }])).some(c => c.includes(REACTION_HINT))).toBe(false);
   });
 });

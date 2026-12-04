@@ -255,6 +255,23 @@ export class OneBotV11 implements OneBotProtocol {
       };
     }
 
+    // 群消息的表情回应: notice_type='group_msg_emoji_like'，likes 是 [{ emoji_id, count }]，user_id 是贴表情的人。取消贴的两种
+    // 写法都认：is_add=false，或 sub_type='remove'。表情 id 只收数字（QQ 表情的 id 或 Unicode 表情的码点）
+    if (noticeType === 'group_msg_emoji_like') {
+      const likes = Array.isArray(raw.likes) ? (raw.likes as Array<{ emoji_id?: unknown } | null>) : [];
+      return {
+        selfId,
+        noticeType,
+        userId: raw.user_id != null ? String(raw.user_id) : undefined,
+        groupId: raw.group_id != null ? String(raw.group_id) : undefined,
+        data: {
+          messageId: raw.message_id != null ? String(raw.message_id) : undefined,
+          emojiIds: likes.map(like => String(like?.emoji_id ?? '')).filter(id => /^\d+$/.test(id)),
+          removed: raw.is_add === false || subType === 'remove',
+        },
+      };
+    }
+
     // 其他未处理的通知类型
     return {
       selfId,
