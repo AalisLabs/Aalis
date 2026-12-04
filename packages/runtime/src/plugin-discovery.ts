@@ -34,6 +34,8 @@ export interface PluginDescriptor {
  * - `load(descriptor)` 把条目导入成插件定义（模块默认导出的 definePlugin 产物）；不是插件返回 null
  * - `reload(descriptor)` 可选：这个包可能在本进程导入过，要按盘上现在的文件重新导入（两个内置加载器把包目录里的 ES 模块
  *   整份换新）；热扫描时用，不提供时退化为 `load()`
+ * - `stale(definition)` 可选：本加载器导入出来的这份定义，它的来源是不是已经撤掉。导入到登记之间隔着同一批里别的包的
+ *   导入，发现驱动在登记（或给已登记的包换上）之前问一次，撤掉了的不登记；不提供时都登记
  *
  * 各方法的 `logger` 由发现驱动交来：加载器的告警与报错记在它上面，不自建日志器
  */
@@ -41,6 +43,7 @@ export interface PluginLoader {
   discover(logger: Logger): Promise<PluginDescriptor[]>;
   load(descriptor: PluginDescriptor, logger: Logger): Promise<PluginDefinition | null>;
   reload?(descriptor: PluginDescriptor, logger: Logger): Promise<PluginDefinition | null>;
+  stale?(definition: PluginDefinition): boolean;
 }
 
 export interface PluginDiscoveryOptions {
@@ -176,13 +179,15 @@ export function createPluginDiscovery(
   }
 
   /**
-   * 导入一批描述符并备好各自的登记项；单个失败（含 id 撞上危险键、文档拒取）只记该条，不拖累其余。
+   * 导入一批描述符，交回导入成了的定义与各自的描述符；单个失败只记该条，不拖累其余。
    * 插件名即包名，是登记的身份：名字已登记的、同一批里已导入过同名一份的，在导入之前跳过；导入后定义名与包名不同的拒载。
-   * 只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的。
-   * 跳过与拒载都在 prepare 之前：留给 core 去拒收为时已晚，它们的 schema 已同步进同名的配置段。prepare 整批调用一次
+   * 只有导入成了的那份占名：前面的没导入成（导入失败、拒载）时照常导入后面同名的
    */
-  async function importAll(descriptors: PluginDescriptor[], fresh: boolean): Promise<Registration[]> {
-    const imported: PluginDefinition[] = [];
+  async function importAll(
+    descriptors: PluginDescriptor[],
+    fresh: boolean,
+  ): Promise<Map<PluginDefinition, PluginDescriptor>> {
+    const imported = new Map<PluginDefinition, PluginDescriptor>();
     const seen = new Map<string, PluginDescriptor>();
     for (const desc of descriptors) {
       if (app.plugins.getPlugin(desc.name)) {
@@ -199,13 +204,22 @@ export function createPluginDiscovery(
       // 导入途中并发的另一次热扫描已登记了它
       if (!definition || app.plugins.getPlugin(desc.name)) continue;
       seen.set(desc.name, desc);
-      imported.push(definition);
+      imported.set(definition, desc);
     }
+    return imported;
+  }
+
+  /**
+   * 备好一批导入出来的定义的登记项，与登记在同一个同步段里调：导入之后来源撤掉了的在这里丢掉，之后到登记没有间隙。
+   * 单个失败（含 id 撞上危险键、文档拒取）只记该条。跳过、拒载与丢掉都在 prepare 之前：留给 core 去拒收为时已晚，
+   * 它们的 schema 已同步进同名的配置段。prepare 整批调用一次
+   */
+  function registrations(imported: Map<PluginDefinition, PluginDescriptor>): Registration[] {
     const loaded: Registration[] = [];
-    for (const definition of prepare(imported)) {
+    for (const definition of prepare([...imported.keys()].filter(definition => !loader.stale?.(definition)))) {
       try {
         loaded.push(registration(definition));
-        ours.set(definition, declaredProvidesOf(seen.get(definition.name)?.manifest));
+        ours.set(definition, declaredProvidesOf(imported.get(definition)?.manifest));
       } catch (err) {
         failures.set(definition.name, reasonOf(err));
         log.error(`加载插件 "${definition.name}" 失败:`, err);
@@ -249,7 +263,7 @@ export function createPluginDiscovery(
     async loadAll() {
       const discovered = await loader.discover(loaderLog);
       log.info(`发现 ${discovered.length} 个插件`);
-      const loaded = await importAll(discovered, false);
+      const loaded = registrations(await importAll(discovered, false));
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
       warnOrphanedConfig(discovered);
       await register([...loaded, ...configuredInstances(known)]);
@@ -273,7 +287,7 @@ export function createPluginDiscovery(
     },
 
     async rescan() {
-      const loaded = await importAll(await loader.discover(loaderLog), true);
+      const loaded = registrations(await importAll(await loader.discover(loaderLog), true));
       const known = new Map(loaded.map(item => [item.definition.name, item.definition]));
       const results = await register([...loaded, ...configuredInstances(known)]);
       // core 拒收的（定义校验不过、已在停机等）不算热加载，不报进名单
@@ -300,6 +314,10 @@ export function createPluginDiscovery(
         return false;
       }
       const imported = await importDefinition(desc, true);
+      if (imported && loader.stale?.(imported)) {
+        log.warn(`插件 "${name}" 的来源已撤掉，不换上新导入的定义`);
+        return false;
+      }
       const [definition] = imported ? prepare([imported]) : [];
       if (!definition) return false;
       ours.set(definition, declaredProvidesOf(desc.manifest));

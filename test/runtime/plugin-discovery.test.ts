@@ -17,7 +17,7 @@ import {
   type PluginDescriptor,
   type PluginLoader,
 } from '../../packages/runtime/src/plugin-discovery.js';
-import { pluginsSettled } from '../helpers/plugins-settled.js';
+import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
 // 宿主层的插件发现：冷启动登记完等到没有正在初始化的插件才返回，热扫描只等新登记的各自落定、只报真正登记的、
 // 与冷启动同样收齐配置里的 name:suffix 实例；登记时各实例的配置与禁用标记取自配置文档。经它登记的包声明要提供的服务按
@@ -619,6 +619,98 @@ describe('插件名即包名', () => {
     expect(discovery.loaded('zz-unloaded')).toBe(false);
     expect(await discovery.rescan()).toEqual(['zz-unloaded']);
     expect(discovery.loaded('zz-unloaded')).toBe(true);
+  });
+});
+
+// 导入到登记之间隔着同一批里别的包的导入：这期间来源撤掉了的定义（加载器的 stale 说了算）不再登记
+describe('导入之后来源撤掉了的定义', () => {
+  const gone = definePlugin({
+    name: 'zz-gone',
+    configSchema: { n: { type: 'number', label: 'N', default: 1 } },
+    apply() {},
+  });
+  const kept = definePlugin({ name: 'zz-kept', apply() {} });
+
+  it.each(['loadAll', 'rescan'] as const)('%s：登记前问加载器，撤掉了的不登记、不同步配置', async method => {
+    const w = world();
+    const stale = new Set<PluginDefinition>();
+    let release!: () => void;
+    const gate = new Promise<void>(r => {
+      release = r;
+    });
+    const prepared: string[] = [];
+    const discovery = createPluginDiscovery(
+      w.app,
+      {
+        async discover() {
+          return [gone, kept].map(d => ({ name: d.name, source: 'mem' }));
+        },
+        // 导入 zz-kept 时卡住：这时 zz-gone 已导入、还没登记
+        async load(desc) {
+          if (desc.name === 'zz-gone') return gone;
+          await gate;
+          return kept;
+        },
+        stale: definition => stale.has(definition),
+      },
+      w.store,
+      {
+        prepare(definitions) {
+          prepared.push(...definitions.map(d => d.name));
+          return definitions;
+        },
+      },
+    );
+    const running = discovery[method]();
+    await macrotask();
+    stale.add(gone);
+    release();
+    await running;
+    expect(w.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-kept']);
+    expect(prepared).toEqual(['zz-kept']);
+    expect(discovery.loaded('zz-gone')).toBe(false);
+  });
+
+  it('加载器没有 stale 时都登记', async () => {
+    const w = world();
+    await w.discovery(memoryLoader([gone, kept])).loadAll();
+    expect(w.app.plugins.getStatus().map(status => status.instanceId)).toEqual(['zz-gone', 'zz-kept']);
+  });
+
+  it('给已登记的包换代码：新定义导入出来时来源已撤掉，交回 false 并告警，在册的定义不动、配置不按新定义同步', async () => {
+    const { logger, warnings } = recording();
+    const w = world({}, logger);
+    const v1 = definePlugin({ name: 'zz-gone', apply() {} });
+    const stale = new Set<PluginDefinition>();
+    const prepared: PluginDefinition[] = [];
+    const discovery = createPluginDiscovery(
+      w.app,
+      {
+        async discover() {
+          return [{ name: 'zz-gone', source: 'mem' }];
+        },
+        async load() {
+          return v1;
+        },
+        async reload() {
+          stale.add(gone);
+          return gone;
+        },
+        stale: definition => stale.has(definition),
+      },
+      w.store,
+      {
+        prepare(definitions) {
+          prepared.push(...definitions);
+          return definitions;
+        },
+      },
+    );
+    await discovery.loadAll();
+    expect(await discovery.reload('zz-gone')).toBe(false);
+    expect(w.app.plugins.getPlugin('zz-gone')?.definition).toBe(v1);
+    expect(prepared).toEqual([v1]);
+    expect(warnings).toEqual(['插件 "zz-gone" 的来源已撤掉，不换上新导入的定义']);
   });
 });
 

@@ -18,7 +18,7 @@ export interface PluginDirectory {
    * 调的什么都不做
    */
   sync(): Promise<void>;
-  /** 撤掉这个来源：之后的发现不再看这个目录，从它装载的插件各实例卸下（在途的那一遍里晚登记上的也卸）；resolve 时它们已关完 */
+  /** 撤掉这个来源：之后的发现不再看这个目录，已经导入、还没登记的不再登记，从它装载的插件各实例卸下；resolve 时它们已关完 */
   remove(): Promise<void>;
 }
 

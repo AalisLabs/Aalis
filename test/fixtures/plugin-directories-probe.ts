@@ -168,7 +168,11 @@ const heldByOther = loader.attach(soloDir, () => false).holds(first as PluginDef
 // 摘掉之后：发现不再看它，先前发现的描述符不再导入，这个目录的解析钩子不再管（引到目录之外的模块照常导入）；
 // 再接上同一个目录，先前从它导入的定义仍认得出
 const held = [first, second, hosted].map(definition => attached.holds(definition as PluginDefinition));
+// 来源撤掉了没有：目录里导入的看它的目录还接着没有，宿主的加载器导入的问宿主的加载器（这里它没有 stale）
+const staleNow = () => [first, hosted].map(definition => loader.stale?.(definition as PluginDefinition));
+const stale = { attached: staleNow(), detached: [] as unknown[], again: [] as unknown[] };
 attached.detach();
+stale.detached = staleNow();
 const afterDetach = {
   discovered: (await loader.discover(logger)).map(d => d.name),
   load: await refusal('zz-mine'),
@@ -179,6 +183,7 @@ const afterDetach = {
 };
 const again = loader.attach(pluginDir, aalisOnly);
 const heldAgain = again.holds(first as PluginDefinition);
+stale.again = staleNow();
 
 process.stdout.write(
   `${JSON.stringify({
@@ -195,6 +200,7 @@ process.stdout.write(
     heldByOther,
     afterDetach,
     heldAgain,
+    stale,
     // Node 内置模块照常
     builtin: typeof (first as unknown as { sep: unknown }).sep,
     // 经符号链接指到目录之外的不装

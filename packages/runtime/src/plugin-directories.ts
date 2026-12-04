@@ -102,6 +102,10 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
     },
     load: (desc, logger) => load(desc, logger, false),
     reload: (desc, logger) => load(desc, logger, true),
+    stale(definition) {
+      const dir = origin.get(definition);
+      return dir === undefined ? (primary.stale?.(definition) ?? false) : !attached.has(dir);
+    },
     attach(given, shared) {
       assertAbsolute('Plugin directory', given);
       const dir = realpathSync(given);
@@ -245,9 +249,8 @@ export function directorySync(root: string, actions: DirectorySyncActions, known
  * - `sync()` 对一遍（{@link directorySync}）：新出现的经 `discovery.rescan` 装载，构建产物变了的经 `discovery.reload` 重新
  *   导入，不在了的把这个名字在册的各实例卸下。第一遍当作上一遍什么都没有，目录下现有的包都算新出现。各遍依次做，一遍没
  *   做完时再调的排在它后面；开始停机之后、`remove()` 之后调的不对。
- * - `remove()` 当即摘掉目录（在途的那一遍从此导入不了它的包），把从它装载的插件各实例卸下；在途的那一遍落定之后再卸
- *   一次：摘掉之前已导入、之后才登记上的在这时卸下。等它们都关完。不排在在途的那一遍之后才动手：那一遍可能正等着一个
- *   初始化不返回的插件，要先把它卸下那一遍才落定。
+ * - `remove()` 当即摘掉目录，把从它装载的插件各实例卸下，等它们都关完。摘掉之后发现驱动导入不了它的包，已经导入、还没
+ *   登记的也不再登记（加载器的 `stale`），所以不等在途的那一遍：那一遍可能正等着一个初始化不返回的插件。
  *
  * 一个动作失败只记下：同一遍里别的动作照常等，交回的 Promise 不拒绝
  */
@@ -293,21 +296,17 @@ export function attachPluginDirectory(
     new Map(),
   );
 
-  const unloadHeld = (): Promise<unknown> => settled(`卸下 ${directory.dir} 里的插件`, unload(held()));
-
   let last: Promise<unknown> = Promise.resolve();
   let removed = false;
-  const queue = (step: () => unknown): Promise<void> => {
-    last = last.then(step);
-    return last.then(() => {});
-  };
   return {
-    sync: () => queue(() => (removed || app.stopping ? undefined : sync())),
-    remove() {
+    sync() {
+      last = last.then(() => (removed || app.stopping ? undefined : sync()));
+      return last.then(() => {});
+    },
+    async remove() {
       removed = true;
       directory.detach();
-      const first = unloadHeld();
-      return queue(() => Promise.all([first, unloadHeld()]));
+      await settled(`卸下 ${directory.dir} 里的插件`, unload(held()));
     },
   };
 }
