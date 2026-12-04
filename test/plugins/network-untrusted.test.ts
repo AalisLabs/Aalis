@@ -1,5 +1,6 @@
+import { getEventListeners } from 'node:events';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, getDefaultAutoSelectFamily, setDefaultAutoSelectFamily } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
@@ -8,7 +9,8 @@ import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
 // ════════════════════════════════════════════════════════════
 // 取不可信的网址（fetchUntrusted）：只收 http 与 https，按出口策略判端口、主机名与地址，不是公网单播的拒绝，IPv4 映射与
 // NAT64 写法按内嵌的 IPv4 判，一个域名解析出的地址有一个被拒就整个拒；直连时连接只用判过的那次解析；经代理出口时先在本机
-// 解析并判，解析不出就拒；跳转手动跟随、每一跳重判；策略写错时一律拒绝；不判地址的主机名单里的主机不判地址、端口照判。
+// 解析并判，解析不出就拒；跳转手动跟随、每一跳重判，下一跳按 fetch 规范改写，跳转的正文当场取消；解析随 signal 落定；
+// 策略写错时一律拒绝；不判地址的主机名单里的主机不判地址、端口照判。
 // 解析换成替身（不做真的 DNS 查询）。实现写错时可能真连出去的用例都把默认出口设成假出口，或只连 127.0.0.1 上的本地服务。
 // ════════════════════════════════════════════════════════════
 
@@ -57,10 +59,14 @@ const viaFake = (proxy: FakeEgress, policy: Record<string, unknown> = {}) => ({
   policy,
 });
 
-/** 127.0.0.1 上随机端口的本地服务：route 按路径答，记下每个请求 */
-async function localServer(
-  route: (req: IncomingMessage) => { status?: number; headers?: Record<string, string> } = () => ({}),
-) {
+interface Answer {
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+}
+
+/** 127.0.0.1 上随机端口的本地服务：route 按路径答（正文默认 local），记下每个请求与它的正文 */
+async function localServer(route: (req: IncomingMessage) => Answer = () => ({})) {
   const seen: IncomingMessage[] = [];
   const bodies: string[] = [];
   const server: Server = createServer((req, res) => {
@@ -71,13 +77,22 @@ async function localServer(
     });
     req.on('end', () => {
       bodies.push(body);
-      const { status = 200, headers = {} } = route(req);
-      res.writeHead(status, headers).end('local');
+      const { status = 200, headers = {}, body: answer = 'local' } = route(req);
+      res.writeHead(status, headers).end(answer);
     });
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   closers.push(() => new Promise<void>(resolve => server.close(() => resolve())));
   return { port: (server.address() as AddressInfo).port, seen, bodies };
+}
+
+/** 本地服务的路由：`/<3xx>?to=<Location>` 回那个跳转（带 big 时附 2 MiB 正文），别的照常答 */
+function redirector(req: IncomingMessage): Answer {
+  const url = new URL(req.url ?? '/', 'http://placeholder');
+  const status = Number(url.pathname.slice(1));
+  if (!(status >= 300 && status < 400)) return {};
+  const body = url.searchParams.has('big') ? Buffer.alloc(2 * 1024 * 1024) : '';
+  return { status, headers: { location: url.searchParams.get('to') ?? '' }, body };
 }
 
 describe('地址判定', () => {
@@ -94,9 +109,11 @@ describe('地址判定', () => {
     );
     await expect(net.fetchUntrusted('http://printer.local/')).rejects.toThrow('拒绝访问本机的主机名 printer.local。');
     await expect(net.fetchUntrusted('http://app.localhost/')).rejects.toThrow('拒绝访问本机的主机名 app.localhost。');
+    await expect(net.fetchUntrusted('http://localhost/')).rejects.toThrow('拒绝访问本机的主机名 localhost。');
     await expect(net.fetchUntrusted('file:///etc/hosts')).rejects.toThrow(
       '只能取 http 与 https 的网址，收到的是 file:。',
     );
+    await expect(net.fetchUntrusted('not a url')).rejects.toThrow('not a url 不是网址。');
     expect(proxy.hits).toEqual([]);
   });
 
@@ -128,6 +145,17 @@ describe('地址判定', () => {
       '拒绝访问：mixed.test 解析得到 10.0.0.1，不是公网单播地址。',
     );
     expect(proxy.hits).toEqual([]);
+  });
+});
+
+describe('端口', () => {
+  it('没写端口的按协议定：http 是 80，https 是 443', async () => {
+    const proxy = await egress();
+    const net = await untrusted(viaFake(proxy, { allowedPorts: ['80'] }));
+    const res = await net.fetchUntrusted('http://8.8.8.8/', { signal: quick() });
+    expect(await res.text()).toBe('fake-egress');
+    await expect(net.fetchUntrusted('https://8.8.8.8/')).rejects.toThrow('拒绝访问端口 443：不在只允许的端口里。');
+    expect(proxy.hits.map(hit => hit.target)).toEqual(['8.8.8.8:80']);
   });
 });
 
@@ -168,6 +196,20 @@ describe('直连', () => {
     const res = await net.fetchUntrusted(`http://localhost:${local.port}/ok`, { signal: quick() });
     expect(await res.text()).toBe('local');
     expect(lookup.mock.calls.filter(([host]) => host === 'localhost')).toHaveLength(4);
+  });
+
+  it('关掉自动选族时同样连得上：这时连接时的解析交回三参的旧形式', async () => {
+    const local = await localServer();
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    answers.localhost = [['127.0.0.1']];
+    const prev = getDefaultAutoSelectFamily();
+    setDefaultAutoSelectFamily(false);
+    try {
+      const res = await net.fetchUntrusted(`http://localhost:${local.port}/`, { signal: quick() });
+      expect(await res.text()).toBe('local');
+    } finally {
+      setDefaultAutoSelectFamily(prev);
+    }
   });
 });
 
@@ -215,6 +257,162 @@ describe('跳转', () => {
     const res = await net.fetchUntrusted(`${base}/5`, { signal: quick() });
     expect(await res.text()).toBe('local');
     await expect(net.fetchUntrusted(`${base}/6`, { signal: quick() })).rejects.toThrow('跳转超过 5 次。');
+  });
+
+  it('跨源（端口不同，或端口相同、主机不同）去掉 Authorization、Cookie、Proxy-Authorization，别的头照带', async () => {
+    const a = await localServer(redirector);
+    const b = await localServer(redirector);
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    answers.localhost = [['127.0.0.1']];
+    const headers = {
+      authorization: 'Bearer zz-placeholder',
+      cookie: 'k=v',
+      'proxy-authorization': 'Basic zz-placeholder',
+      'x-keep': '1',
+    };
+    for (const [url, landing] of [
+      [`http://127.0.0.1:${a.port}/307?to=http://127.0.0.1:${b.port}/land`, b],
+      [`http://localhost:${a.port}/301?to=http://127.0.0.1:${a.port}/land`, a],
+    ] as const) {
+      await net.fetchUntrusted(url, { headers, signal: quick() });
+      const got = landing.seen.at(-1);
+      expect([got?.url, got?.headers.authorization, got?.headers.cookie, got?.headers['proxy-authorization']]).toEqual([
+        '/land',
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(got?.headers['x-keep']).toBe('1');
+    }
+  });
+
+  it('301、302 的 POST 与 303 的非 GET、HEAD 改成不带正文的 GET，去掉描述正文的头；别的照原样；同源照带 Authorization', async () => {
+    const a = await localServer(redirector);
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    const bodyHeaders = ['content-encoding', 'content-language', 'content-location', 'content-type'];
+    const headers = {
+      authorization: 'Bearer zz-placeholder',
+      'content-encoding': 'identity',
+      'content-language': 'en',
+      'content-location': '/zz',
+      'content-type': 'application/json',
+    };
+    for (const [status, method, landed] of [
+      [301, 'POST', 'GET'],
+      [302, 'POST', 'GET'],
+      [303, 'PUT', 'GET'],
+      [303, 'HEAD', 'HEAD'],
+      [302, 'PUT', 'PUT'],
+      [307, 'POST', 'POST'],
+      [308, 'PATCH', 'PATCH'],
+    ] as const) {
+      const body = method === 'HEAD' ? undefined : '{"k":1}';
+      await net.fetchUntrusted(`http://127.0.0.1:${a.port}/${status}?to=/land`, {
+        method,
+        headers,
+        body,
+        signal: quick(),
+      });
+      const got = a.seen.at(-1);
+      const rewritten = landed !== method;
+      expect([got?.url, got?.method, a.bodies.at(-1), got?.headers.authorization], `${status} ${method}`).toEqual([
+        '/land',
+        landed,
+        rewritten ? '' : (body ?? ''),
+        'Bearer zz-placeholder',
+      ]);
+      expect(
+        bodyHeaders.filter(name => got?.headers[name] !== undefined),
+        `${status} ${method}`,
+      ).toEqual(rewritten ? [] : bodyHeaders);
+    }
+  });
+
+  it('多跳时每一跳在上一跳改写过的请求上再改：跨源 302 之后的同源 307 照旧不带 Authorization、不带正文', async () => {
+    const a = await localServer(redirector);
+    const b = await localServer(redirector);
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    const next = encodeURIComponent(`http://127.0.0.1:${b.port}/307?to=/land`);
+    await net.fetchUntrusted(`http://127.0.0.1:${a.port}/302?to=${next}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer zz-placeholder' },
+      body: '{"k":1}',
+      signal: quick(),
+    });
+    const got = b.seen.at(-1);
+    expect([got?.url, got?.method, b.bodies.at(-1), got?.headers.authorization]).toEqual([
+      '/land',
+      'GET',
+      '',
+      undefined,
+    ]);
+  });
+
+  it('跳转的正文不读，当场取消，不占着连接', async () => {
+    const a = await localServer(redirector);
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    // 正文要大：小的正文收完连接就回到池里，套接字不会断。不带 signal：它到时中止请求，也会断开这条连接
+    const res = await net.fetchUntrusted(`http://127.0.0.1:${a.port}/302?to=/land&big`);
+    expect(await res.text()).toBe('local');
+    const [redirect] = a.seen;
+    await vi.waitFor(() => expect(redirect.socket.destroyed).toBe(true), { timeout: 5_000 });
+  });
+});
+
+// 解析换成挂住的替身，那一次永不落定（getaddrinfo 取消不了）
+describe('解析随 signal 落定', () => {
+  const HANGING = 'http://zz-hang.example/';
+  const hang = () => new Promise<never>(() => {});
+
+  /** 100 毫秒内落定的拒绝原因；没落定为「还在等」 */
+  function settledWithin100ms(fetching: Promise<Response>): Promise<unknown> {
+    return Promise.race([
+      fetching.then(
+        () => '交回了响应',
+        (err: unknown) => err,
+      ),
+      new Promise(resolve => setTimeout(resolve, 100, '还在等')),
+    ]);
+  }
+
+  it.each<[where: string, url: (port: number) => string, before: () => void, lookups: number]>([
+    ['第一跳的地址检查', () => HANGING, () => {}, 1],
+    ['跳转之后那一跳的地址检查', port => `http://127.0.0.1:${port}/302?to=${HANGING}`, () => {}, 1],
+    // 判定的那次解析得到本地服务的地址，连接时那次挂住：由 fetch 自己的中止管
+    [
+      '连接时的解析',
+      () => HANGING,
+      () => lookup.mockImplementationOnce(async () => [{ address: '127.0.0.1', family: 4 }]),
+      2,
+    ],
+  ])('挂在%s上时断开信号：不再等解析，以中止原因拒绝', async (_where, url, before, lookups) => {
+    const local = await localServer(redirector);
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    lookup.mockImplementation(hang);
+    before();
+    const controller = new AbortController();
+    const fetching = net.fetchUntrusted(url(local.port), { signal: controller.signal });
+    await expect.poll(() => lookup.mock.calls.length).toBe(lookups);
+    const reason = new Error('停下');
+    controller.abort(reason);
+    expect(await settledWithin100ms(fetching)).toBe(reason);
+  });
+
+  it('拿到已经断开的信号时不解析，当场以中止原因拒绝', async () => {
+    const net = await untrusted({ policy: { blockPrivate: false } });
+    lookup.mockImplementation(hang);
+    const reason = new Error('停下');
+    expect(await settledWithin100ms(net.fetchUntrusted(HANGING, { signal: AbortSignal.abort(reason) }))).toBe(reason);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('解析落定之后摘掉加在 signal 上的监听，成败都摘：一个信号用于多次取时不越积越多', async () => {
+    const net = await untrusted({});
+    answers['private.test'] = [['10.0.0.1']];
+    const { signal } = new AbortController();
+    await expect(net.fetchUntrusted('http://private.test/', { signal })).rejects.toThrow(/不是公网单播地址/);
+    await expect(net.fetchUntrusted('http://nowhere.test/', { signal })).rejects.toThrow(/ENOTFOUND nowhere\.test/);
+    expect(getEventListeners(signal, 'abort')).toEqual([]);
   });
 });
 

@@ -5,7 +5,7 @@
 - **服务注册名**：`'media'`（描述符 `media`，消费方经 `media.use` 调用）。
 - **契约包**：`@aalis/api-media`。契约除了服务本身，还导出底层的 `MediaProcessor` 抽象。你写「非 LLM、非音频的媒体 backend」时实现 `MediaProcessor` 再 `registerProcessor`（音频 backend 写成 `asr` provider，见 [§4](#_4-写一个-provider)）；写「服务消费」时只用 `MediaService`。
 - **参考实现**：`@aalis/plugin-media`，通过 `provide.use(media, svc)` 提供，实现类是 `MediaServiceImpl`。
-- **它不是沙箱**：媒体的下载与落盘走 `safeFetch`（SSRF 守卫）加 `storage`，但 storage 本身不是隔离边界，详见 [§6](#_6-能力-风险-→-影响)。
+- **它不是沙箱**：媒体的下载走网络服务的 `fetchUntrusted`（SSRF 守卫），落盘走 `storage`，但 storage 本身不是隔离边界，详见 [§6](#_6-能力-风险-→-影响)。
 
 这里有两层概念需要分清。`MediaService` 是一个真实可调用的服务实例，是有运行时的服务契约。`MediaProcessor` 则是给 backend 作者实现的「插件内子契约」——它不是独立的 DI 服务，而是注册进 `media` 服务内部池子的一个处理器对象。
 
@@ -338,7 +338,7 @@ export default definePlugin({
 
 内部的 `cacheImageRef` 在三种字符串形态间分流，顺序很重要：
 
-1. `http(s)://` → 原样保留（下载走 `safeFetch`，见下）。
+1. `http(s)://` → 原样保留（下载经网络服务的 `fetchUntrusted`，见下）。
 2. `isStorageUri(data)` 命中（即 storage 路径，含 `data:/...`，适配器已落盘）→ 原样保留。
 3. 否则若是 base64 data-URI，解码后经 `storage.writeFile` 落盘到本插件的子目录 `data:/images/<会话目录>/media/<hash>.<ext>`，并登记上节的「来源 → 落盘 ref」描述缓存别名。
 
@@ -390,6 +390,6 @@ media 经 `storage` 写临时/缓存文件，但 storage 只是命名根加权�
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名仲裁、无 capability 选择）｜[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）｜[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）｜[storage-uri-grammar](../concepts/storage-uri-grammar.md)（`data:/` 与 data-URI 区分，直接引本服务为例）｜[security-model](../concepts/security-model.md)（SSRF / safeFetch）｜[message-llm-pipeline](../concepts/message-llm-pipeline.md)（附件占位符 `[图片 | ref:…]` 的文法）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名仲裁、无 capability 选择）｜[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的）｜[manifest-metadata](../concepts/manifest-metadata.md)（aalis.service 与 definePlugin 双源）｜[storage-uri-grammar](../concepts/storage-uri-grammar.md)（`data:/` 与 data-URI 区分，直接引本服务为例）｜[security-model](../concepts/security-model.md)（SSRF / fetchUntrusted）｜[message-llm-pipeline](../concepts/message-llm-pipeline.md)（附件占位符 `[图片 | ref:…]` 的文法）。
 - 服务：[storage](./storage.md)（落盘后端，非沙箱）｜[process](./process.md)（ffmpeg 子进程）｜[llm](./llm.md)（vision/audio LLM 自动成 processor）｜[message](./message.md)（`MessageAttachment` / `IncomingMessage` 类型源）｜[agent](./agent.md)（输入阶段的钩子 `agent:input:before` 由它驱动）。
 - 相关契约包：`@aalis/api-asr`（音频 backend 首选契约）。

@@ -321,7 +321,7 @@ events.use.on('doctor:updated', () => refresh());
 - `/doctor` 声明 `{ level: 2, confirm: false }`：需要等级 2，不需要确认；owner 不受等级限制（本机 CLI 与 WebUI 的 `console` 身份即 owner）。未装或未启用 `@aalis/plugin-authority` 时指令没有执行守卫，门槛高于默认等级的指令一律被拒，`/doctor` 对 owner 也不可用，WebUI 的诊断页不受影响。报告里有存储根的宿主路径和插件的报错原文，报错原文里可能有内网地址与端口，因此默认等级（0）的用户不能运行。门槛可在 WebUI 设置里的权限页按能力键 `command:doctor` 调整（配置项 `authorityOverrides`，见 [plugin-authority](../plugins/plugin-authority.md)）：只让 owner 使用时，把普通门槛设成 `owner`；要让某些用户使用，给他们等级 2，或调低门槛。
 - 异常会被聚合器吞成 error 级结果，不向上抛出。`run` 抛错只会让该项显示为 error，不会中断其他检查；但不要依赖抛错来传递信息，正常路径应返回带 `level` 的 `CheckResult`。
 - `detail` 会出现在报告、WebUI 表格和聊天输出里。不要把密钥、完整路径这类敏感信息写进 `detail`。`/doctor` 只对等级 2 及以上的用户与 owner 开放（见本节第一条），但仍应遵循脱敏惯例，参考 [security-model](../concepts/security-model.md)。
-- 涉及网络探测的检查项，出口请走 `safeFetch`（`@aalis/util-network-guard`）而非裸 `fetch`，避免把诊断端点变成 SSRF 跳板，见 [security-model](../concepts/security-model.md)。
+- 涉及网络探测的检查项，出口请走网络服务的 `fetchUntrusted` 而非裸 `fetch`，避免把诊断端点变成 SSRF 跳板，见 [security-model](../concepts/security-model.md)。
 
 ---
 
@@ -338,6 +338,6 @@ events.use.on('doctor:updated', () => refresh());
 
 ## 8. 交叉链接
 
-- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 优先级）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的、`follow`）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（safeFetch / 脱敏）。
+- 概念：[service-model](../concepts/service-model.md)（DI 按名解析 / 优先级）、[lazy-service-access](../concepts/lazy-service-access.md)（业务句柄是活的、`follow`）、[manifest-metadata](../concepts/manifest-metadata.md)（`aalis.service` 与 definePlugin 双源）、[security-model](../concepts/security-model.md)（fetchUntrusted / 脱敏）。
 - 核心：[docs/core/service.md](../core/service.md)、[docs/core/context.md](../core/context.md)（`provide` / `follow` / `on` / `emit`）、[docs/plugins/plugin-commands.md](../plugins/plugin-commands.md)（`/doctor` 入口）。
 - 同类服务文档（注册中心模式）：[services/tools.md](./tools.md)、[services/commands.md](./commands.md)、[services/storage.md](./storage.md)（`storage.roots` 检查的提供方）。

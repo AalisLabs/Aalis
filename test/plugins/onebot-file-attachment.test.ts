@@ -1187,7 +1187,7 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect([...t.files.keys()]).toEqual([uri]);
   });
 
-  it('群里：协议名大写的网址 image-sender 不碰，由适配器当网址经 safeFetch 下载内联', async () => {
+  it('群里：协议名大写的网址 image-sender 不碰，由适配器当网址经网络服务的 fetchUntrusted 下载内联', async () => {
     const t = await boot({ imageSender: true, gateway: true });
     const url = `${httpBase.replace('http://', 'HTTP://')}/ok.png`;
     await t.dispatch({ sessionId: GROUP, source: 'agent', markup: true, content: `一<image url="${url}"/>二` });
@@ -1283,7 +1283,7 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(t.imageNotes().map(n => n.message.metadata?.ref)).toEqual([`data:/images/${GROUP_DIR}/a.png`]);
   });
 
-  it('群里：网址的标记留在正文原处，由适配器经 safeFetch 下载内联，超过内联上限的去掉，网址不交给实现端', async () => {
+  it('群里：网址的标记留在正文原处，由适配器经网络服务的 fetchUntrusted 下载内联，超过内联上限的去掉，网址不交给实现端', async () => {
     const t = await boot({ imageSender: true, gateway: true });
     await t.dispatch({
       sessionId: GROUP,

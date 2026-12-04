@@ -79,6 +79,13 @@ describe('配置校验', () => {
     ]);
   });
 
+  it.each(['70000', '80.5', 'Infinity'])('只允许的端口只认 1 到 65535 的整数：%s 标出', entry => {
+    const issues = validateConfig(networkPlugin.configSchema as never, { policy: { allowedPorts: [entry] } });
+    expect(issues.map(issue => [issue.path, issue.message])).toEqual([
+      ['policy.allowedPorts', expect.stringContaining(`${entry} 不是端口`)],
+    ]);
+  });
+
   it('重名的出口与重复指定的实例记 error，只用第一条', async () => {
     const { app, logs } = recordingApp();
     await registerNetwork(app, {

@@ -512,6 +512,12 @@ const REMOVED: Array<[string, string]> = [
   ['terminal:claimed', '实例进程里的界面占住终端时让控制台日志停写的事件：实例进程里不再有占住终端的界面'],
   ['terminal:released', '实例进程里的界面占住终端时让控制台日志停写的事件：实例进程里不再有占住终端的界面'],
   ['openNetworkGate', '浏览器工具在本进程开的 SOCKS5 网络闸：浏览器改经网络服务的本机代理联网'],
+  ['util-network-guard', '进程级出网闸的包：取不可信网址改经网络服务的 fetchUntrusted，出口策略在网络服务的配置里'],
+  ['setNetworkPolicy', '权限插件把配置文档顶层的 network 灌进进程级出网闸：出口策略在网络服务的配置里'],
+  ['assertSafeUrl', '进程级出网闸对网址的预检：目标判定在网络服务里'],
+  ['assertSafeHost', '进程级出网闸对主机名的预检：目标判定在网络服务里'],
+  ['isPrivateAddress', '进程级出网闸的私网判定：目标判定在网络服务里'],
+  ['assertPortAllowed', '进程级出网闸的端口判定：目标判定在网络服务里'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

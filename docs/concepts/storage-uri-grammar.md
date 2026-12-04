@@ -58,7 +58,7 @@ const RESERVED_URI_SCHEMES = new Set(['http', 'https', 'file']);
 
 这三个 scheme 形态上同样类似 `xxx:/...`，但它们**另有专门的读取路径**，不归 storage 管：
 
-- `http(s)://` → 经 `safeFetch`（`@aalis/util-network-guard`，SSRF 守卫的出网通道）下载。
+- `http(s)://` → 经网络服务的 `fetchUntrusted`（`@aalis/api-network`，SSRF 守卫的出网通道）下载。
 - `file://` / 裸本地路径 → 经 `readExternalFile`（任意 OS 路径读取，受 daemon 信任边界约束）。
 
 `isStorageUri` 在正则匹配后**还会**取出 scheme 小写比对这个保留集（`index.ts`），命中即判 false。
@@ -88,7 +88,7 @@ const RESERVED_URI_SCHEMES = new Set(['http', 'https', 'file']);
 ### `isStorageUri(s: string): boolean` — 判别
 
 `index.ts`。判定一个字符串是否 storage URI。用于把混合来源的字符串分流到
-storage / safeFetch / readExternalFile / data-URI 解码不同分支。
+storage / fetchUntrusted / readExternalFile / data-URI 解码不同分支。
 
 ```ts
 import { isStorageUri, isWebUrl } from '@aalis/api-storage';
@@ -96,7 +96,7 @@ import { isStorageUri, isWebUrl } from '@aalis/api-storage';
 if (isStorageUri(data)) {
   const buf = await caps.storage.use.readFile(data); // storage 路径
 } else if (isWebUrl(data)) {
-  const res = await safeFetch(data);                 // SSRF 守卫出网
+  const res = await caps.network.use.fetchUntrusted(data); // SSRF 守卫出网
 } else if (data.startsWith('data:')) {
   // base64 data-URI，自行解码
 }
@@ -250,6 +250,6 @@ const cwd = await caps.storage.use.resolveLocalPath('workspace:/proj', 'read');
   `docs/core/service.md`。
 - 鉴权（数字等级 + HITL 确认；deniedCapabilities 硬禁；与存储根权限位正交）：
   `docs/plugins/plugin-authority.md`、`docs/services/authority.md`。
-- SSRF 守卫出网通道 `safeFetch`（`http(s)://` 分支去向）：`@aalis/util-network-guard`（`docs/utils/network-guard.md`）。
+- SSRF 守卫出网通道 `fetchUntrusted`（`http(s)://` 分支去向）：network 服务（`docs/services/network.md`）。
 - OS 级沙箱（与「存储不是沙箱」对照）：`docs/plugins/plugin-code-sandbox-os.md`、`docs/plugins/plugin-tool-code-runner.md`。
 - 消费侧示例：`docs/plugins/plugin-adapter-onebot.md`、`docs/plugins/plugin-file-reader.md`、`docs/plugins/plugin-persona.md`。

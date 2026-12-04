@@ -151,7 +151,7 @@ import { t } from './texts.js';
 
 /** 存储 URI 的 scheme 文法：`<root>:/<path>`，root 以字母开头 + 字母/数字/下划线/连字符。 */
 const STORAGE_URI_RE = /^[a-zA-Z][a-zA-Z0-9_-]*:\//;
-/** 非 storage 的保留 scheme：这些 `:/` 形态另有专门读取路径（safeFetch / readExternalFile），不算 storage URI。 */
+/** 非 storage 的保留 scheme：这些 `:/` 形态另有专门读取路径（网络服务的 fetchUntrusted / readExternalFile），不算 storage URI。 */
 const RESERVED_URI_SCHEMES = new Set(['http', 'https', 'file']);
 
 /**

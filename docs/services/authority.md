@@ -123,7 +123,6 @@ type TakeJudgment =
 | `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过** |
 | `authorityOverrides?: Record<string, Partial<OperationPolicy>>` | owner 逐条改操作的权限声明（键 `type:name`，含 `setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，没写的项照声明，写坏的项不算；不分人，对所有会话生效 |
 | `authorityGroups?: Record<string, string[]>` | 权限组：组名 → 放行条目（`tool:…`、`command:…` 可带通配，`tool-group:<分组名>`）；只加放行，硬禁与封禁照旧先拒。成员记在参考实现的 users.json 里 |
-| `network?: { blockPrivate?; denyCidrs?; allowedPorts? }` | SSRF 出口闸，注入进程级网络策略，`safeFetch` 按它判定（见第 6 节） |
 
 ## 3. 谁提供 / 谁消费
 
@@ -325,10 +324,6 @@ confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-auth
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
 - 工具：出一张审批卡，要确认的只有 owner 能批，只是门槛不够的够门槛的人能批；取别的会话的东西时，范围外的目标都属于同一个主人、又不是 owner 的，他本人也能批（请求带 `holder`）。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的授权身份执行，不换成批的人。审批服务不在时立即拒。
 
-### 6.3 网络出口（SSRF）
-
-authority 在 `apply` 时把 `config.network` 注入进程级网络策略：`setNetworkPolicy(config.get('network') ?? {})`（`packages/plugin-authority/src/index.ts`）。宿主配置文档变了（`host-config:changed` 带 `document`）再注入一次，改了即时生效。注入在初始化一开始做，不等等级表读完。权限插件没在运行时不注入：从没激活过的（如 storage 一直没有提供者），策略是默认的，只拦内网地址，`denyCidrs` 与 `allowedPorts` 不生效；激活过又停下的，策略停在最后一次注入的样子，之后改 `network` 要等它重新激活才生效。写错时策略处于「配置有误」，经出网闸的请求一律失败，权限插件照常激活、裁决不受影响（见 docs/utils/network-guard.md）。SSRF 防护归属在权限域，但实际守卫在 `@aalis/util-network-guard` 的 `safeFetch`——**由 LLM/用户 URL 触发的出口必须走 `safeFetch`**，本地固定服务（ollama/onebot daemon）走裸 fetch 不受影响。详见 docs/concepts/security-model.md。
-
 ## 7. 边界与注意事项
 
 - **守卫是反向注入，时序敏感**：authority 经 `commands.follow` / `tools.follow` 注入守卫（`packages/plugin-authority/src/index.ts`）。任何一方未上线时另一方退化：没 authority → tools/commands 无守卫，需要鉴权或确认的操作全拒；没 `approvals` → 要出卡的工具调用全拒。重写时保持 `follow`（provider 重启会重新触发），不要用一次性 `services.use.get`（无依赖边）。
@@ -337,7 +332,7 @@ authority 在 `apply` 时把 `config.network` 注入进程级网络策略：`set
 ## 8. 交叉链接
 
 - docs/plugins/plugin-authority.md — 权限系统总览（等级与权限组的设计与配置面）。
-- docs/concepts/security-model.md — 威胁模型、SSRF / `safeFetch`、插件作者责任边界。
+- docs/concepts/security-model.md — 威胁模型、SSRF（网络服务的 `fetchUntrusted`）、插件作者责任边界。
 - docs/api/api-approval.md — 审批：在场、排队、时限、应答核验与审计。
 - docs/concepts/service-model.md — DI 按名解析、priority、覆盖同名服务。
 - docs/concepts/lazy-service-access.md — 消费 authority 的业务句柄为什么是活的。

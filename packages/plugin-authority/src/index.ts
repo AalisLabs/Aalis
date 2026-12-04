@@ -13,7 +13,6 @@ import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { isUnsafeConfigKey } from '@aalis/schema-config';
 import { isTextError, TextError, type TextRef, textClauses, textLines, textOf } from '@aalis/schema-i18n';
-import { setNetworkPolicy } from '@aalis/util-network-guard';
 import { AuthorityManager } from './authority-manager.js';
 import { DEFAULT_AUTHORITY, isGrantEntry, isGroupName } from './authority-model.js';
 import { t } from './texts.js';
@@ -65,18 +64,6 @@ async function run(caps: Caps): Promise<void> {
     contributions,
     config,
     manager,
-  });
-
-  // 网络出口闸（SSRF）：把宿主配置 network 注入进程级 safeFetch 策略。network 是宿主文档的顶层字段，文档变了（change 带 document）
-  // 就重新注入，改了即时生效；写错时经出网闸的请求一律失败、权限照常裁决，并记一条 warn，不等出网时才发现。
-  // 安全归属在权限域；本地固定服务走裸 fetch、不过 safeFetch，故不受影响。它只取宿主配置，放在读等级表之前、不等 users.json。
-  const injectNetwork = (): void => {
-    const problem = setNetworkPolicy(config.get('network') ?? {});
-    if (problem) logger.use.warn(problem);
-  };
-  injectNetwork();
-  events.use.on('host-config:changed', change => {
-    if ('document' in change) injectNetwork();
   });
 
   // users.json 读不出来时拒写，文件里的封禁与等级也没载入：发提示让 owner 在「需要处理」看到，重读成功后撤回

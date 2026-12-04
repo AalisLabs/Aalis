@@ -244,7 +244,7 @@ root 的 `readable/writable/deletable` 就是该根的访问策略。这与 auth
 
 ### SSRF 与 storage 无关
 
-`isStorageUri` 刻意把 `http/https/file` 排除。消费者拿到一条 URI 时应先分流：storage URI 走 `caps.storage.use`，外网 URL 走 `safeFetch`。
+`isStorageUri` 刻意把 `http/https/file` 排除。消费者拿到一条 URI 时应先分流：storage URI 走 `caps.storage.use`，外网 URL 走网络服务的 `fetchUntrusted`。
 
 ### data 根：可删 + 持久化原子写
 

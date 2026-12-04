@@ -106,7 +106,7 @@ function withToolGroups(bound: BoundTools, groups: string[]): BoundTools;
 
 `register` / `registerGroup` 走 `registrar`。查询与执行同样走业务句柄 `tools.use`（如 `tools.use.getDefinitions(...)`），转发给本插件选中的那一家。`withToolGroups(tools.use, groups)` 只覆盖 `register`，其余沿原型链落到原句柄上；不要对象展开 `BoundTools`（句柄只转发属性读取与调用，展开后看不到提供者的成员）。
 
-事件：`AalisEvents['tool:execute']`，只由 agent 工具循环发出，带 `turnId` 与 `callId`，开始与结束按 `callId` 配对；`'tool:output'` 是执行中的输出；`'background:changed'` 是后台任务登记的变化。本包纯契约：SSRF 判定在 `@aalis/util-network-guard`；路径解析在 `@aalis/api-storage`。另导出 `wrapUntrustedContent` 与工具结果的结局判据 `toolFailed`、`integerIn`。
+事件：`AalisEvents['tool:execute']`，只由 agent 工具循环发出，带 `turnId` 与 `callId`，开始与结束按 `callId` 配对；`'tool:output'` 是执行中的输出；`'background:changed'` 是后台任务登记的变化。本包纯契约：取不可信网址时的目标判定在网络服务（`@aalis/api-network` 的 `fetchUntrusted`）；路径解析在 `@aalis/api-storage`。另导出 `wrapUntrustedContent` 与工具结果的结局判据 `toolFailed`、`integerIn`。
 
 ### 2.5 后台任务登记
 
@@ -179,7 +179,7 @@ const result = tools.present
 
 工具是受 authority 管的「能力」，`tool:<name>` 即其 capability id。两条正交轴：门槛与确认，都写在权限声明 `policy` 里。`getAll()` 交出的 `policy` 已按 `UNDECLARED_POLICY` 补上，不含 owner 在权限配置里的覆盖。
 
-**提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`，写/删/执行类要确认（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。外发网络走 `safeFetch`。访问文件系统只走 storage URI。
+**提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`，写/删/执行类要确认（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。取模型、用户或外来消息给的网址走网络服务的 `fetchUntrusted`。访问文件系统只走 storage URI。
 
 **执行守卫链路**：`execute` 先取出调用里的申请参数 `_approval`（见 [api-tools](../api/api-tools.md#申请参数)），再取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号、调用写的原因）交给守卫：调处理函数之前交，声明了 `scoped` 的在处理函数调 `approveFor` 时连同取用判定交。门槛不够或要确认的调用由守卫出审批卡：只在人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）、调用写了原因时出，要确认的请 owner 批，只是门槛不够的请够门槛的人批，取别的会话的东西时范围外的都属于同一个主人（不是 owner）的，他本人也能批（规则见 [plugin-authority](../plugins/plugin-authority.md)）；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
 

@@ -448,51 +448,52 @@ IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 W
 
 ---
 
-## 3. safeFetch：默认的 SSRF 安全出口
+## 3. fetchUntrusted：不可信网址的 SSRF 安全出口
 
 任何**由用户 / LLM / 入站消息影响到的 URL** 的远程请求，都必须走
-[`@aalis/util-network-guard`](../utils/network-guard.md) 的 `safeFetch`，
-**不要直接使用裸 `fetch`**。
+[network 服务](../services/network.md)（`@aalis/api-network`）的 `fetchUntrusted`，
+**不要直接使用裸 `fetch`**。连本插件配置里写的固定服务地址用同一服务的 `fetchFixed`。
 
-`safeFetch` 的机制是逐跳 `redirect:'manual'` 加上每一跳都重新执行 `assertSafeUrl`，
-用于防御 SSRF：
+`fetchUntrusted` 按网络服务配置里的出口策略判目标，跳转手动跟随、每一跳都重判，用于防御 SSRF
+（判定次序见 network 服务第 2.3 节）：
 
 1. **协议白名单**：只允许 `http:` / `https:`，其余（`file:`、`gopher:` 等）直接拒绝。
-2. **不是公网单播的地址**（`isPrivateAddress`）：
+2. **端口**：「只允许的端口」不为空时，不在里面的拒。
+3. **不是公网单播的地址**：
    IPv4 的私网、回环、链路本地（含 AWS / 云元数据 `169.254.169.254`）、CGNAT、基准测试段、协议段与文档段、组播与保留段；
    IPv6 在 `2000::/3` 之外的全部，以及其中的协议段、文档段与 6to4；IPv4 映射与 NAT64 写法按那个 IPv4 判。
-   域名同样会被检查：连接时由 `pinnedLookup` 用 `dns.lookup(all)` 解析，每条 A/AAAA 记录只要命中私网即拒，
-   判过的这次解析结果直接交给连接、不再解析第二次，以此堵住 DNS rebinding。`localhost`、`*.localhost`、`*.local` 主机名会被直接拦截。
-3. **逐跳重定向重校验**：30x 响应的 `Location` 解析成绝对 URL 后**再过一遍 `assertSafeUrl`**，
-   杜绝「初始 host 受信，但 302 跳到 `http://169.254.169.254/` 内网」这类经典绕过。跳数上限为 5（`MAX_REDIRECTS`）。
+   域名在本机解析出全部 A/AAAA 记录再判，有一条被拒就整个拒；直连时连接只用判过的这次解析结果、不再解析第二次，
+   以此堵住 DNS rebinding。`localhost`、`*.localhost`、`*.local` 主机名会被直接拦截。
+4. **逐跳重定向重判**：30x 响应的 `Location` 解析成绝对 URL 后**再按上面几步判一遍**，
+   杜绝「初始 host 受信，但 302 跳到 `http://169.254.169.254/` 内网」这类经典绕过。至多跟 5 跳。
    跟随时按 fetch 规范改写下一跳：跨源不带凭据头，301、302 的 POST 与 303 的非 GET、HEAD 改成不带正文的 GET。
-4. **进程级网络策略**（`setNetworkPolicy`）：owner 经 core 的 `network` 配置可以
-   关闭私网拦截（`blockPrivate:false`，用于本地自动化）、追加 `denyCidrs`（IPv4 或 IPv6 网段）、限定 `allowedPorts`。
-   这项策略由 `plugin-authority` 注入，改了 `network` 段即时生效；写错时经出网闸的请求一律拒绝，直到改对。
-   权限插件没在运行时不注入，从没激活过的话策略是默认的（只拦内网地址），见 [authority 服务](../services/authority.md) 的「网络出口」。
+5. **出口策略**：owner 在网络服务的配置（[plugin-network](../plugins/plugin-network.md) 的 `policy`）里可以
+   关掉「只放行公网地址」（`blockPrivate:false`，只在完全受信的本地环境里关）、追加「另外拒绝的网段」（`denyCidrs`，IPv4 或 IPv6）、
+   限定「只允许的端口」（`allowedPorts`）、列出「不判地址的主机」（`trustedHosts`）。策略写错一项时 `fetchUntrusted` 一律拒绝，
+   直到改对。
 
-消费者侧用法很简单（一行替换 `fetch`），全仓已有十几处复用——onebot 附件下载、media、ASR、ollama、
-office、webui 图片代理、http 工具：
+消费者在 `uses` 里把 `network` 声明成必需，取网址时按本插件实例的出口连。全仓已有十几处复用——onebot 附件下载、media、ASR、
+模型适配器的网址图片、office、文件读取、webui 图片代理、http 工具：
 
 ```typescript
-import { safeFetch } from '@aalis/util-network-guard';
+import { network } from '@aalis/api-network';
 
-// 用户/LLM 给的 url：直接当 fetch 用，SSRF 校验已内置
-const res = await safeFetch(url, { signal: AbortSignal.timeout(15_000) });
+// uses: { network }
+// 用户/LLM 给的 url：按出口策略判目标，SSRF 校验已内置
+const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(15_000) });
 ```
 
-> 自己管理连接时（非 fetch 场景，例如流式代理），把 `pinnedLookup` 作为 `lookup` 传给 `net.connect` / `tls.connect`，
-> 判定与连接用同一次解析；目标是 IP 字面量时 Node 不调 `lookup`，先用 `assertAddressesSafe` 判，再按 `canonicalAddress`
-> 连接。`assertSafeHost(hostname)` 与 `assertSafeUrl(rawUrl)` 只是预检：之后按名字连接会再解析一次，挡不住 DNS rebinding。
+> 自己不判目标的程序（浏览器、沙箱里联网的命令）不经 fetch，把网络服务的本机代理 `publicProxy()` 当 HTTP 代理用，
+> 目标由网络服务按同一套出口策略判（见 network 服务第 2.5 节）。
 
 ### 重定向与凭据
 
-跨源跳转不带凭据头（规则见 [network-guard §1 的 `safeFetch`](../utils/network-guard.md)）；
+跨源跳转不带凭据头（规则见 [network 服务](../services/network.md) 第 2.3 节）；
 但同源跳转照样带，而且 URL 本身如果是用户或模型给的，凭据也会照样发到那个源。
 
 插件作者的对策（可参考图片代理的做法）：
 
-- 对**用户 / LLM 影响的 URL** 调用 `safeFetch` 时**不要带任何凭证 / cookie / 用户 referer**——
+- 对**用户 / LLM 影响的 URL** 调用 `fetchUntrusted` 时**不要带任何凭证 / cookie / 用户 referer**——
   图片代理就显式只给一个伪 UA、不带 cookie。
 
 ---
@@ -572,7 +573,7 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
   `analyze_image` 的存储地址（另按文件头核对是不是图片）、带 `markup` 的正文里存储地址的媒体标记（见下一条）。工具先判后读：
   判据与取用判定只看地址与会话、不看文件，地址存在与否、是不是媒体不影响判的结果，拿它探测不出存储根里有什么文件。网址不在判据里，照旧经受保护的下载（§3）。
 - **带 markup 的正文里的媒体标记**：适配器只解析带 `markup` 的正文（第一方只有她的回复）。onebot 只发其中网址的
-  `<image|video|record url="…"/>`，经 `safeFetch` 下载、核对文件头后内联（§7「出站文字的标记」）；地址不是网址的（`file://`、
+  `<image|video|record url="…"/>`，经 `fetchUntrusted` 下载、核对文件头后内联（§7「出站文字的标记」）；地址不是网址的（`file://`、
   本机路径、存储地址、data URI、正文里写的 `base64://`）一律去掉、投递报失败，所有会话一样，这道过滤只在适配器里做。存储里的
   媒体要由 plugin-image-sender 在 `outbound:dispatch` 上先摘出来、与 `send_attachment` 一样按文件头核对后转成同类附件，再由
   适配器按附件发出：与 `send_attachment` 同一份判据，没有可挂审批的工具调用，别的会话的媒体只认在取用范围内的，本机文件按回复所在那一轮
@@ -629,7 +630,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 - **出站文字的标记**：onebot 把出站正文里的标记解析成 @、媒体与引用。只有带 `OutgoingMessage.markup` 的正文（她的回复）
   按标记解析；指令回复、宿主提示与其它插件的文字按纯文字原样发出，群友让指令回显的 `<image url="内网地址"/>`
   不会被实现端请求。markup 正文里媒体标记的网址（以 `http:`、`https:` 开头，不计首尾空白、不分大小写）由适配器经
-  `safeFetch` 下载、核对文件头后内联，私网地址与跳到私网的重定向都取不到，解析不了与超过 10 MiB 的不发，网址不交给实现端；
+  `fetchUntrusted` 下载、核对文件头后内联，私网地址与跳到私网的重定向都取不到，解析不了与超过 10 MiB 的不发，网址不交给实现端；
   一条回复最多发 10 个媒体（网址的标记与存储地址的标记转成的附件合计），同时最多下载或读取 4 个，多出的不发。
   地址不是网址的（`file://`、本机路径、存储地址、data URI、正文里写的 `base64://`）同样去掉、不交给实现端，所有会话一样；
   存储里的媒体要装了 plugin-image-sender、在派发前转成附件才发得出（§5「媒体工具的取用范围」）。发不了的标记在解析出的消息段上
@@ -672,7 +673,7 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 
 ## 8. 给插件作者的安全清单
 
-1. **任何用户 / LLM 影响的 URL → `safeFetch`**，绝不使用裸 `fetch`；带凭据的请求，URL 不能来自用户或模型（§3）。
+1. **任何用户 / LLM 影响的 URL → 网络服务的 `fetchUntrusted`**，绝不使用裸 `fetch`；带凭据的请求，URL 不能来自用户或模型（§3）。
 2. **权限声明写对门槛与确认**：碰本机的普通门槛写 `'owner'`；不可逆 / 外泄 / 改系统的写高门槛加 `confirm: true`
    （§2「插件作者怎么写权限声明」）。写低了会让被注入的 LLM 直接放行。
 3. **执行不可信代码 → 取 code-sandbox 服务，`available` 为假就 fail-closed**，不要裸跑（§4）。

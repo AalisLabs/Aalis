@@ -116,7 +116,7 @@ export default definePlugin({
         // process / storage 是可选依赖：用前先看 present，再经 process.use / storage.use 调用
         void process.present;
         void storage.present;
-        // input.attachment.data 形态见 §4「物化附件」；远程下载必须走 safeFetch
+        // input.attachment.data 形态见 §4「物化附件」；远程下载必须走网络服务的 fetchUntrusted
         return { text: String(input.language ?? '') };
       },
     };
@@ -228,7 +228,7 @@ process/storage 取业务句柄 `caps.proc.use` / `caps.storage.use` 传给实�
 - `docs/concepts/lazy-service-access.md` —— 业务句柄为什么是活的、提供者重载
 - `docs/concepts/manifest-metadata.md` —— `aalis.service` 与 definePlugin 双源、市场披露
 - `docs/concepts/storage-uri-grammar.md` —— `<root>:/path` 文法、`isStorageUri`
-- `docs/concepts/security-model.md` —— `safeFetch` SSRF 防护、storage 非沙箱
+- `docs/concepts/security-model.md` —— 网络服务的 `fetchUntrusted` SSRF 防护、storage 非沙箱
 - `docs/concepts/message-llm-pipeline.md` —— asr 在多模态/消息管线中的位置
 - `docs/services/process.md` / `docs/services/storage.md` —— provider 物化附件依赖的两个服务
 - `docs/services/llm.md` —— LLM-as-audio 后端（与 asr 同走 media 的 audio cap 池）

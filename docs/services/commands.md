@@ -159,7 +159,7 @@ commands.use.command('weather.purge', '删除全部天气数据', { policy: { le
 commands.use.command('weather.admin', '天气管理', { policy: { level: 2, confirm: false } });
 ```
 
-handler 内对外抓取须走 `safeFetch`；文件读写走 storage URI。storage 不是沙盒。
+handler 内对外抓取须走网络服务的 `fetchUntrusted`；文件读写走 storage URI。storage 不是沙盒。
 
 ---
 

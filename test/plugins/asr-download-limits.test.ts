@@ -13,7 +13,7 @@ import { registerNetwork } from '../fixtures/network.js';
 // ════════════════════════════════════════════════════════════
 // 两个 ASR 插件的远程音频下载与 plugin-media 同口径：带超时信号、20 MiB 流式限额。
 //
-// 此前两者都是裸 safeFetch(url) 后整读 arrayBuffer()：safeFetch 只管 SSRF 与重定向，
+// 此前两者都是取到网址后整读 arrayBuffer()：取网址时的判定只管 SSRF 与重定向，
 // 对端不应答就让整轮语音回合一直阻塞，超大响应（无 Content-Length 时尤甚）整个读进内存。
 // 入站语音 URL 由外部平台给出（OneBot 附件缓存失败时回退原 URL），这条路径可达。
 // ════════════════════════════════════════════════════════════

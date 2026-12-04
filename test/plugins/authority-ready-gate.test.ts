@@ -11,7 +11,6 @@ import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { AuthorityManager } from '../../packages/plugin-authority/src/authority-manager.js';
 import authorityPlugin from '../../packages/plugin-authority/src/index.js';
 import { type TextRef, toSource } from '../../packages/schema-i18n/src/index.js';
-import { assertPortAllowed, setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-storage.js';
@@ -231,31 +230,6 @@ describe('authority：初始化途中选中的 storage 换成另一家', () => {
       await app.stop();
     }
     expect(early, '在这几步上换成另一家之后，没等它读完就发布了').toEqual([]);
-  });
-});
-
-// 网络出口限制取自宿主配置，与等级表无关：初始化一开始就注入，不等 users.json 读完
-describe('authority：宿主配置的网络出口限制', () => {
-  afterEach(() => void setNetworkPolicy({}));
-
-  it('等级表还在读时已经生效', async () => {
-    const { app } = hostedApp({ network: { allowedPorts: [443] } });
-    provideEvents(app);
-    const store = heldStore(undefined);
-    app.bind({ provide }).provide.use(storage, store.service);
-    const registering = app.plugin(authorityPlugin, {});
-    await store.reading;
-    let blocked = false;
-    try {
-      assertPortAllowed(8080);
-    } catch {
-      blocked = true;
-    }
-    store.release();
-    await registering;
-    await app.stop();
-
-    expect(blocked, '等级表读完之前，配置的端口限制没有生效').toBe(true);
   });
 });
 
