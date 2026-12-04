@@ -512,7 +512,8 @@ class DeepSeekClient {
     if (!response.ok) throw this.apiError(response.status, text, model, level);
 
     const data = this.parseJsonBody(response.status, text) as APIChatResponse;
-    const choice = data.choices[0];
+    // 应答体是 null，choices 缺失、不是数组或为空，都报同一句，不去读不存在的属性
+    const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined;
 
     if (!choice) {
       throw new TextError(t('emptyChoices'));

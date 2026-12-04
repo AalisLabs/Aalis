@@ -177,6 +177,7 @@
 - @aalis/plugin-memory-vector：可见范围是本会话时，检索带上 `{ sessionId: 当前会话 }` 的 `filter`，由向量存储只在本会话的向量里找。原先先取全库最近的 topK×4 条（`recallRoles: others-only` 时 ×8）再按可见范围筛：别的会话的高分向量占满这一批时，本会话分数够的向量排不进来就召回不到，别的会话越多越活跃漏得越多。按平台可见时仍是先取全库最近的再筛，别的平台的向量占多数时召回会少于 topK，甚至为零。
 - @aalis/plugin-memory-vector：向量存储不支持会话级清空时的提示里，指令写法改成 `/clear all -t vector`；原先写的是指令的登记名 `/clear.all`，照着发不认。
 - @aalis/plugin-memory-sqlite、@aalis/plugin-memory-mongodb：`getMetadata` 读到读不出的条目（sqlite 里不是 JSON 对象的行，mongodb 里 `data` 不是对象的文档）时报错并点名 namespace 与 key。原先 sqlite 遇到坏 JSON 抛解析错误、不说是哪一条，遇到不是对象的 JSON 值原样交回；mongodb 把不是对象的 `data` 原样交回。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek：非流式请求的应答是 2xx，应答体是 `null`，或 `choices` 缺失、不是数组或为空时，一律报「LLM 返回了空的 choices」（DeepSeek 写「DeepSeek 返回了空的 choices」）。原先只有空数组报这一句，其余几种报读不到属性的内部错误，如「Cannot read properties of undefined (reading '0')」。
 
 ### 只去掉 `provides` 声明的包
 

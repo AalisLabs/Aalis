@@ -346,6 +346,27 @@ describe('应答是 200 但不是 JSON：写明，响应体只进 warn', () => {
   });
 });
 
+// OpenAI 风格的非流式应答从 choices 里取第一条；Ollama 的原生应答没有 choices
+const choiceCalls = bodyCalls.filter(c => c.name !== 'llm-ollama');
+
+describe('应答是 200 但不是对象，或 choices 缺失、不是数组或为空：同一句', () => {
+  it.each(
+    choiceCalls.flatMap(c =>
+      [null, {}, { choices: null }, { choices: { 0: {} } }, { choices: [] }].map(body => ({
+        ...c,
+        body,
+        shape: JSON.stringify(body),
+      })),
+    ),
+  )('$name / $shape', async ({ plugin, config, provider, call, body }) => {
+    const state = stubFetch();
+    state.reply = () => Response.json(body);
+    const { handle } = await start(plugin, config);
+
+    expect(await messageOf(() => call.run(handle))).toBe(`${provider} 返回了空的 choices`);
+  });
+});
+
 describe('带思考字段的请求被拒（400、422）：末尾写明模型、档位与怎么改', () => {
   const TAIL = '：模型 m 不收思考字段时，在单模型能力覆盖里给它写不含 thinking 的能力；只是不认这个值时，改思考档位';
   /** 模型 m 能思考、用各家出厂的默认档位 */
