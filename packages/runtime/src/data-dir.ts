@@ -44,6 +44,7 @@ const LAYOUT_ENTRIES: ReadonlySet<string> = new Set([
   'self',
   'workspace',
   'places',
+  'attachments',
   SECRETS_FILE,
   '.DS_Store',
 ]);
@@ -190,6 +191,7 @@ export function derivePaths(
     self: join(data, 'self'),
     workspace: join(data, 'workspace'),
     places: join(data, 'places'),
+    attachments: join(data, 'attachments'),
   });
 }
 
@@ -216,7 +218,16 @@ export function initDataDir(paths: HostPaths): void {
   }
   mkdirSync(paths.data, { recursive: true, mode: 0o700 });
   chmodSync(paths.data, 0o700);
-  for (const dir of [paths.state, paths.logs, paths.cache, paths.run, paths.self, paths.workspace, paths.places]) {
+  for (const dir of [
+    paths.state,
+    paths.logs,
+    paths.cache,
+    paths.run,
+    paths.self,
+    paths.workspace,
+    paths.places,
+    paths.attachments,
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
   mkdirSync(paths.tmp, { recursive: true, mode: 0o700 });

@@ -63,6 +63,8 @@ export interface HostPaths {
   readonly workspace: string;
   /** 聊天窗口各自的文件夹所在的目录，`<数据目录>/places`；窗口自己的文件夹在第一次要用时才建 */
   readonly places: string;
+  /** 会话里收到的文件（图片、音频、视频与别的文件）存放的目录，`<数据目录>/attachments` */
+  readonly attachments: string;
 }
 
 export const hostPaths = defineService<HostPaths>('host-paths');
