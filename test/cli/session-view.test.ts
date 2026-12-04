@@ -13,12 +13,14 @@ import { deferred } from '../helpers/deferred.js';
 // 快照的位置、快照里的条目换掉聊天区里的（会话服务回应之后紧接着补发取快照期间暂存的推送）；推送的 epoch 变了、收到
 // session/resync 都重新订阅，seq 不大于快照的丢掉，别的会话的丢掉；取后台任务列表期间到的增量取完补上。审批的推出与结算、
 // 设置变了照连接交出。连接断开时等着的请求以 ConnectionLost 失败、后台任务清空；接上新连接时重新握手、重新订阅当前会话。
-// 握手被拒以 RequestFailed 失败；重新订阅被拒交给 lost。
+// 握手被拒以 RequestFailed 失败；重新订阅被拒交给 lost。每次订阅（第一次订上、换会话、重连后重新订阅）都带上给它的环境。
 // 会话服务是假的：按方法回应，推送由用例发
 // ════════════════════════════════════════════════════════════
 
 const SESSION = 's1';
 const EPOCH = 'e1';
+/** 交给会话视图的环境 */
+const ENV = { PATH: '/zz/bin', ZZ_KEY: '<占位>' };
 
 type Reply = (params: Record<string, unknown>) => unknown;
 
@@ -83,7 +85,7 @@ function makeView() {
   const settled: Array<[string, string]> = [];
   const lost: Array<[string, string]> = [];
   let configChanges = 0;
-  const view = new SessionView({
+  const view = new SessionView(ENV, {
     load: snapshot => void loads.push(snapshot),
     item: (item, insertBefore, replace) => {
       items.push(item);
@@ -217,7 +219,7 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     const fake = fakeServer(v.view);
     await v.view.attach(fake.link);
     expect(fake.requests.map(r => r.method)).toEqual(['initialize', 'background/watch', 'background/list']);
-    expect(fake.requests[0].params).toMatchObject({ protocolVersion: '0.4.0', client: { name: '@aalis/cli' } });
+    expect(fake.requests[0].params).toMatchObject({ protocolVersion: '0.4.1', client: { name: '@aalis/cli' } });
   });
 
   it('取后台任务列表期间到的增量，取完之后补上；没有后台任务登记时按没有任务', async () => {
@@ -278,7 +280,10 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     const again = fakeServer(v.view);
     await v.view.attach(again.link);
     await expect.poll(() => again.called('session/subscribe')).toBe(1);
-    expect(again.requests.find(r => r.method === 'session/subscribe')?.params).toEqual({ sessionId: SESSION });
+    expect(again.requests.find(r => r.method === 'session/subscribe')?.params).toEqual({
+      sessionId: SESSION,
+      env: ENV,
+    });
     await expect.poll(() => v.loads.length).toBe(2);
   });
 
@@ -299,7 +304,7 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await v.view.open('s2');
     expect(v.fake.requests.slice(-2)).toEqual([
       { method: 'session/unsubscribe', params: { sessionId: SESSION } },
-      { method: 'session/subscribe', params: { sessionId: 's2' } },
+      { method: 'session/subscribe', params: { sessionId: 's2', env: ENV } },
     ]);
     expect(v.view.current()).toBe('s2');
     expect(v.loads).toHaveLength(2);
@@ -364,6 +369,6 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await v.view.attach(again.link);
     await expect
       .poll(() => again.requests.find(r => r.method === 'session/subscribe')?.params)
-      .toEqual({ sessionId: 's3' });
+      .toEqual({ sessionId: 's3', env: ENV });
   });
 });

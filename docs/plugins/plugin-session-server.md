@@ -83,7 +83,7 @@ definePlugin({
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
 - `i18n`：出帧里的文字对象按全局层的语言渲染（见上文「出帧的文字」）；缺席时按原文。
-- `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假。
+- `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假。`session/subscribe` 带来的客户端环境（`env`）经 `reportEnv` 交给它，按订阅的会话 id，只交 owner 的连接带的（权限服务不在时都不交）；触及服务缺席时不交，订阅照常。`env` 不写进日志，也不出现在发出的帧里。
 - `contributions`：登记存下的附件所属的四种清理类型（`memory:clear-type`），`/clear -t` 才选得中；缺席时登记排队。
 - `services`：取宿主身份，发来的附件的登记按宿主共用（见下文「发来的附件」的「清理」）。
 

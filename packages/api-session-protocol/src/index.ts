@@ -26,7 +26,7 @@ import { asText, isTextRef, type TextRef } from '@aalis/schema-i18n';
 import { z } from 'zod';
 
 /** 协议版本（0.x 三段，见文件头）：握手时比的部分不同即断开。0.20 那一代报两段的 1.0 */
-export const SESSION_PROTOCOL_VERSION = '0.4.0';
+export const SESSION_PROTOCOL_VERSION = '0.4.1';
 
 /** 给人看的文字：服务端交出字符串或文字对象，发出前按全局层的语言渲染成字符串 */
 const TextSchema = z.union([z.string(), z.custom<TextRef>(isTextRef)]);
@@ -760,6 +760,15 @@ export const SessionSnapshotSchema = z.object({
 });
 
 /**
+ * 订阅一个会话。env 是客户端进程的环境变量，完整给出，只收 owner 的连接给的：换掉这个会话树此前收到的那一份，本机执行命令时
+ * 以它代替 owner 的登录环境；不给不动
+ */
+export const SessionSubscribeParamsSchema = z.object({
+  sessionId: z.string(),
+  env: z.record(z.string(), z.string()).optional(),
+});
+
+/**
  * 历史一页：before 取上一页（或快照）的 before，缺省是最新一页。limit 是这一页最多归并多少条存档消息（缺省 100）；
  * 一轮的工具调用组不拆在两页，所以一页可能略多。在途回合的条目不在历史里，由订阅的快照与推送给出
  */
@@ -995,7 +1004,7 @@ export const sessionMethods = {
   'session/config/overrides': { params: z.object({ plugin: z.string() }), result: SettingOverridesSchema },
   /** 记下 owner 看过这个会话，用于「我的」区的完成未读 */
   'session/markSeen': { params: SessionTargetSchema, result: EmptySchema },
-  'session/subscribe': { params: SessionTargetSchema, result: SessionSnapshotSchema },
+  'session/subscribe': { params: SessionSubscribeParamsSchema, result: SessionSnapshotSchema },
   'session/unsubscribe': { params: SessionTargetSchema, result: EmptySchema },
   'session/history': { params: SessionHistoryParamsSchema, result: SessionHistoryResultSchema },
   'turn/send': { params: TurnSendParamsSchema, result: EmptySchema },

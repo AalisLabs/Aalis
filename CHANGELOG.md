@@ -770,6 +770,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - 终端界面：日志页没了，状态页没了，帮助页另写实例的地址、数据目录与协议版本；欢迎行下面不再写「有 N 个插件无法启动」，`/doctor` 照旧。她的回复署名写应用的显示名，原先写会话生效人设的名字。指令的回复与通知标「System」，原先与她的回复一样标人设名。说的话按条目画、标「You」或说话人的昵称，原先只回显本终端打的字。附件每件一行，只写类别与名字，原先另写大小与本机路径（或存储地址）。订上会话、重连之后画快照里的条目，原先已收尾的历史不画。界面的语言从实例的 WebUI 服务取全局层的语言，原先在实例进程里按全局层的语言渲染。
 - create-aalis：接入平台的选项去掉终端，默认只选 WebUI，原先默认选终端与 WebUI。
 - @aalis/cli：终端里 `/new` 另起会话；`/resume` 列出「我的」区的前 20 个会话（排法同 WebUI 的会话列表），`/resume <编号或会话 id>` 接回一个并画出快照里最近的条目。原先的终端固定在 `cli-default` 一个会话里，现在用 `/resume cli-default` 接回它。这两个词由终端自己处理，不发给实例。
+- @aalis/api-session-protocol：`session/subscribe` 的参数加可选的 `env`（客户端进程的环境变量，键与值都是字符串），新导出 `SessionSubscribeParamsSchema`；协议号 `0.4.0` 改为 `0.4.1`（只做加法），@aalis/plugin-webui-client 声明的协议号随之改为 `0.4.1`（它不带 `env`）。
+- @aalis/plugin-session-server：订阅带了 `env` 时，owner 的连接带的经触及服务的 `reportEnv` 按会话 id 交出；别人的连接带的、权限服务不在时、触及服务不在时都不交，订阅照常。`env` 不写进日志。
+- @aalis/cli：每次订阅会话都带上自己这个进程的环境变量；她在这个会话里执行命令时用它代替 owner 的登录环境，终端里激活的虚拟环境、切过的工具链版本在命令里同样生效。
 - @aalis/plugin-authority（破坏性）：本机控制台只认 `webui` 平台的 `console`，`cli` 平台的 `console` 不再恒为 owner；原先两个都恒为 owner。
 - @aalis/api-session-manager、@aalis/plugin-session-manager（破坏性）：`ensureSession` 去掉第三个参数（建档时写的创建来源），按 id 建出的记录没有创建来源，碰上按 id 兜底建档留下的空记录也不再补写；原先传了就在建档时写、碰上空记录时补写。创建来源只有会话服务的 `session/create` 经 `createSession` 写。
 - @aalis/plugin-session-manager：设置「取别的会话的范围」的说明里，同平台一项改写成终端客户端经 WebUI 连进来、与 WebUI 同属一个平台；原先写 WebUI、终端各算一个平台。

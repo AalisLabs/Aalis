@@ -38,6 +38,7 @@ import type { Approval, ApprovalSettlement } from '@aalis/api-approval';
 import type { HookContextMap } from '@aalis/api-hooks';
 import { compressionLine, type MemoryService } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的类型（EventMap 增强），本插件按它推条目
+import type { ReachService } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type {
   SessionItem,
@@ -152,6 +153,8 @@ interface Turn {
 interface TimelineDeps {
   memory: ServiceSelection<MemoryService>;
   todoList: ServiceSelection<TodoListService>;
+  /** 订阅带来的客户端环境交给它；不在时没有本机执行，不交 */
+  reach: ServiceSelection<ReachService>;
   isOwner: IsOwner;
   /** 给某个会话里她发出的文件签发下载句柄 */
   signFile(sessionId: string, uri: string, name: string): string | undefined;
@@ -784,10 +787,14 @@ export function createTimeline(deps: TimelineDeps) {
 
   async function subscribe(
     sessionId: string,
+    env: Readonly<Record<string, string>> | undefined,
     conn: ServerConnection,
     afterReply: (action: () => void) => void,
   ): Promise<SessionMethodResult<'session/subscribe'>> {
     const info = deps.requireSession(sessionId);
+    // 环境只收 owner 的连接报的：它代替的是 owner 的登录环境，别人能报就能改 owner 那一轮命令的 PATH
+    const { platform, userId } = conn.peer.identity;
+    if (env && deps.reach.present && deps.isOwner(platform, userId)) deps.reach.use.reportEnv(sessionId, env);
     // 同一拍取定 seq、抄下还没收尾的回合的条目、登记订阅：之后的推送都排在快照后面
     const at = seq;
     const usage = usages.get(sessionId);
@@ -849,7 +856,7 @@ export function createTimeline(deps: TimelineDeps) {
   }
 
   const handlers: Pick<MethodHandlers, 'session/subscribe' | 'session/unsubscribe' | 'session/history'> = {
-    'session/subscribe': ({ sessionId }, conn, request) => subscribe(sessionId, conn, request.afterReply),
+    'session/subscribe': ({ sessionId, env }, conn, request) => subscribe(sessionId, env, conn, request.afterReply),
     'session/unsubscribe': ({ sessionId }, conn) => {
       conn.unsubscribe(sessionId);
       return {};

@@ -8,7 +8,7 @@ import { runClient } from '../../packages/cli/src/index.js';
 import { type Language, SOURCE_LANGUAGE } from '../../packages/cli/src/language.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
 import { fingerprint } from '../../packages/schema-i18n/src/index.js';
-import { scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
+import { scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 import { fakeTerminal } from '../helpers/tty.js';
 
@@ -49,6 +49,7 @@ describe('连上与退出', () => {
       error: line => errors.push(line),
       displayName: 'Aalis',
       data: '/<数据目录>',
+      env: {},
       find: async () => {
         throw new Error('<没在运行>');
       },
@@ -72,6 +73,7 @@ describe('连上与退出', () => {
       error: line => errors.push(line),
       displayName: 'Aalis',
       data: '/<数据目录>',
+      env: {},
       find: async () => instance.endpoint,
     });
     expect(code).toBe(1);
@@ -109,7 +111,7 @@ describe('会话', () => {
     await term.say('<你好>');
     await vi.waitFor(() => expect(instance.called('turn/send')).toHaveLength(1));
     expect(methods(instance).slice(3)).toEqual(['session/create', 'session/subscribe', 'turn/send']);
-    expect(instance.called('session/subscribe')[0].params).toEqual({ sessionId: 's1' });
+    expect(instance.called('session/subscribe')[0].params).toEqual({ sessionId: 's1', env: TERMINAL_ENV });
     expect(instance.called('turn/send')[0].params).toEqual({ sessionId: 's1', content: '<你好>' });
 
     await term.say('/help');
@@ -173,7 +175,7 @@ describe('断线重连', () => {
       'background/list',
       'session/subscribe',
     ]);
-    expect(instance.called('session/subscribe')[1].params).toEqual({ sessionId: 's1' });
+    expect(instance.called('session/subscribe')[1].params).toEqual({ sessionId: 's1', env: TERMINAL_ENV });
 
     // 接上之后退避从头算：再断一次，1 秒后就重连
     instance.drop();
@@ -197,6 +199,7 @@ describe('断线重连', () => {
       error: line => tty.writes.push(`<错误>${line}`),
       displayName: 'Aalis',
       data: '/<数据目录>',
+      env: {},
       find: async () => instance.endpoint,
     });
     await vi.waitFor(() => expect(tty.writes.join('')).toContain('已连接'));

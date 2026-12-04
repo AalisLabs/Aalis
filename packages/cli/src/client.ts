@@ -32,6 +32,8 @@ interface TerminalDeps {
   displayName: string;
   /** 数据目录：帮助页上写它 */
   data: string;
+  /** 这个进程的环境变量：每次订阅会话时交给会话服务，本机执行命令时用它 */
+  env: Readonly<Record<string, string>>;
   /** 找实例：每次连接（含重连）都调；没在运行、运行文件不对时抛错，说明写明原因 */
   find(): Promise<Endpoint>;
 }
@@ -62,7 +64,7 @@ export async function runTerminal(deps: TerminalDeps): Promise<number> {
     finish = resolve;
   });
 
-  const view = new SessionView({
+  const view = new SessionView(deps.env, {
     load: items => tui.load(items),
     item: (item, insertBefore, replace) => tui.item(item, insertBefore, replace),
     delta: (itemId, text) => tui.delta(itemId, text),
@@ -208,6 +210,9 @@ export async function startTerminal(options: {
     error,
     displayName,
     data,
+    env: Object.fromEntries(
+      Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ),
     async find() {
       const info = await readRunFile(runFile);
       if (!info) {

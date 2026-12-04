@@ -165,6 +165,9 @@ export function scriptedInstance(
   };
 }
 
+/** terminalOn 起的终端客户端拿到的环境 */
+export const TERMINAL_ENV = { PATH: '/zz/bin', ZZ_KEY: '<占位>' };
+
 /**
  * 起终端客户端（假 TTY），等第一帧画出：find 交出要连的实例。用完 exit（Ctrl+C）
  */
@@ -177,6 +180,7 @@ export async function terminalOn(find: () => Promise<Endpoint>, { rows = 40, col
     error: line => errors.push(line),
     displayName: 'Aalis',
     data: '/<数据目录>',
+    env: TERMINAL_ENV,
     find,
   });
   await vi.waitFor(() => expect(tty.writes.join('')).toContain(FRAME_SPLIT));

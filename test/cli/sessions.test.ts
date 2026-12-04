@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TimelineItem } from '../../packages/cli/src/session-view.js';
 import { RequestFailed } from '../../packages/cli/src/session-view.js';
-import { scriptedInstance, settle, terminalOn } from '../fixtures/terminal.js';
+import { scriptedInstance, settle, TERMINAL_ENV, terminalOn } from '../fixtures/terminal.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端里换会话：/new 退订当前会话、清空聊天区，下一句话再新建；/resume 列出「我的」区的前 20 个会话（编号、标题、最后活动与
@@ -113,7 +113,7 @@ describe('/resume', () => {
     await s.shown('<s3 里的回复>');
     expect(s.instance.requests.slice(-2)).toEqual([
       { method: 'session/unsubscribe', params: { sessionId: 'new1' } },
-      { method: 'session/subscribe', params: { sessionId: 's3' } },
+      { method: 'session/subscribe', params: { sessionId: 's3', env: TERMINAL_ENV } },
     ]);
     expect(s.frame()).not.toContain('<出过错的>');
     await s.say('<接着说>');

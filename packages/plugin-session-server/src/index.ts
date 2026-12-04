@@ -188,6 +188,7 @@ async function run(caps: Caps): Promise<void> {
   const timeline = createTimeline({
     memory: caps.memory,
     todoList: caps.todoList,
+    reach: caps.reach,
     isOwner,
     signFile: files.sign,
     displayOf,

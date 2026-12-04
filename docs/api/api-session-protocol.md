@@ -14,7 +14,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 
 与 [api-platform](../services/platform.md) 的分工：平台契约管 Aalis 接入外部聊天平台（连接、账号、按会话发消息），每个 IM 适配器一个实例；会话协议管 owner 自己的客户端怎么看到和操作会话，IM 房间经平台契约产生会话，owner 经会话协议看到同一批会话。
 
-**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.4.0`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
+**版本**：`SESSION_PROTOCOL_VERSION` 现为 `0.4.1`，标 experimental。协议号只跟协议自己的变化走，不跟包版本：没到 1.0 写成 0.x 三段，不兼容的修改升第二位，只做加法升第三位，握手比前两段；1.0 以后不兼容的修改升第一位，握手比第一段。对象 schema 不拒多余的键，旧客户端读到新加的字段照常解析。0.20 发布的那一代报两段的 `1.0`。
 
 ## 帧
 
@@ -226,7 +226,7 @@ interface SettingLayerInfo {
 
 | 方法或通知 | 参数 | 结果 |
 |---|---|---|
-| `session/subscribe` | `{ sessionId }` | 快照 `{ epoch, seq, session, items, approvals, before? }` |
+| `session/subscribe` | `{ sessionId, env? }` | 快照 `{ epoch, seq, session, items, approvals, before? }` |
 | `session/unsubscribe` | `{ sessionId }` | `{}` |
 | `session/history` | `{ sessionId, before?, limit? }` | `{ items, before? }` |
 | `item/started`、`item/completed`（通知） | `{ sessionId, epoch, seq, item, insertBefore?, replace? }` | — |
@@ -234,6 +234,7 @@ interface SettingLayerInfo {
 | `session/resync`（通知） | `{ sessionId, epoch, seq }` | — |
 
 - **快照**：订阅一律先回快照，内容是最近一页历史、在途回合已产出的条目、会话当前的计划（`plan`）与最近一次用量（`usage`），以及这个会话推出、还没结的审批（`approvals`，见下文「审批」）。还没有用量时，服务端在快照之后请 agent 算一次，结果按推送到达。一条连接可以订阅多个会话；重复订阅同一个会话等于重新取快照。
+- **客户端的环境**：`session/subscribe` 的 `env` 是客户端进程的环境变量（键与值都是字符串），完整给出。只收 owner 的连接给的：换掉这个会话树此前收到的那一份，本机执行命令时以它代替 owner 的登录环境；不带 `env` 的订阅不动已有的那一份。别人的连接带了也照常订上，环境不收。
 - **推送与去重**：之后的推送带 `epoch`（会话服务每次启动换一个）与 `seq`。`seq` 在一个 `epoch` 内递增，同一会话的推送 `seq` 递增但不一定连续。客户端丢掉 `seq` 不大于快照的推送；`epoch` 变了就重新订阅。快照回应发出之前，这条连接收不到这个会话的推送。不按 `seq` 补发，快照本身就能从断线中恢复。
 - **条目的增量与正本**：`item/started` 放入一个条目；`item/delta` 的 `text` 接在条目的流式文字后面（消息与思考的正文，`tool-call` 的输出）；`item/completed` 里的全文是唯一正本，按 `itemId` 覆盖。一次成形的条目不经 `started` 直接 `completed`；同一个条目可以再次 `completed`，例如平台的送达结果晚到。新的条目接在最后；带 `insertBefore` 的排在那个 `itemId` 的条目之前，客户端没有那一条时接在最后。`insertBefore` 只在第一次放入这个条目时起作用，已有的同一 `itemId` 原地覆盖、不挪位置。带 `replace: true` 的只换掉客户端已有的同一 `itemId`，没有就不放：落了库的消息被改写（一到就记下的那一条补完识别结果、写回图片描述）时按同一个 `itemId` 重推，客户端没有的在还没翻出或已裁掉的更早部分里。存档消息的 `itemId` 是它的时间戳（成组归并的加序号），改写之后不变。
 - **历史与在途回合**：快照里的历史是已收尾回合的存档归并；取快照时还没收尾、或之后才结束或开始的回合，它落了库的消息不进这份历史，由在途条目与之后的推送给出。回合结束之后还在等平台送达结果的（房间里的回复、经工具发进房间的消息）也算没收尾，迟到的送达结果按快照里同一个 `itemId` 推出。提问、通知、发出的附件与不是她回复的外发按存档写下的推送，与历史里同一条消息的 `itemId` 相同，两边重叠时按 `itemId` 合并；进了一轮的提问与通知带这一轮的 `turnId`，这一轮还没收尾时由在途条目给出；群里一到就记下的提问不带 `turnId`，记下时就单独推出，不并进回合。快照里在途条目按位置（见「先后」）并进历史，这一轮进行期间别人说的话照样排在它的条目中间。

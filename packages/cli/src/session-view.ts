@@ -104,7 +104,11 @@ export class SessionView {
   /** 取后台任务列表期间到的增量，取完以后补上 */
   private listing?: BackgroundChange[];
 
-  constructor(private readonly sink: SessionViewSink) {}
+  /** env：这个进程的环境变量，每次订阅都交给会话服务，本机执行命令时用它 */
+  constructor(
+    private readonly env: Readonly<Record<string, string>>,
+    private readonly sink: SessionViewSink,
+  ) {}
 
   /** 转到后台的调用的任务还在跑 */
   readonly taskRunning = (taskId: string): boolean => this.tasks.get(taskId) === 'running';
@@ -212,7 +216,7 @@ export class SessionView {
     return new Promise<void>((settled, failed) =>
       this.send(
         'session/subscribe',
-        { sessionId },
+        { sessionId, env: this.env },
         {
           resolve: result => {
             if (generation === this.generation) {
