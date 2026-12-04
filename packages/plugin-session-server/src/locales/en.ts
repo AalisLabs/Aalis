@@ -28,6 +28,14 @@ export default defineLocale<Source>()({
   turnNotRunning: 'This turn is not running: {turnId}',
   noCompression: 'No compaction service',
   noCheckpoint: 'No checkpoint service, so the turn cannot be rewound',
+  noCheckpointForChanges: 'No checkpoint service, so changes cannot be listed',
+  noChange: 'This session has no change to {path}',
+  changeNoBackup:
+    'No backup of the content before the change (over the size limit, unreadable, or a directory), so no diff is shown',
+  changeNoLocalFiles:
+    'No reach service or local file view in storage, so the current content of this file cannot be read',
+  changeTooLarge: 'Too many lines were added or removed to list the diff',
+  changeFileTooLarge: 'This file is now larger than {max} MB, so its content is not read and no diff is listed',
   noTodoList: 'No to-do service',
   instanceLabel: '{name} ({instance})',
   toolLimit: 'Tool calls reached the limit for this turn; you can let the assistant continue',

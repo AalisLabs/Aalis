@@ -8,7 +8,7 @@
 
 owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [plugin-webui-server](./plugin-webui-server.md#session-会话协议)）接到 `sessionProtocol.connect`，本插件处理这条连接上的帧：握手、按方法表校验参数并分派、写错误帧、推送增量。会话本身都在 [session-manager](./plugin-session-manager.md) 里，本插件只做投影与转发，只认宿主契约、不认具体插件（守卫见 [plugin-webui-server](./plugin-webui-server.md#概述)）：
 
-- **功能位**：握手回发送、回滚、压缩、设置、登记工作区五项，分别看对话（`agent`）、检查点（`checkpoint`）、压缩（`compression`）、会话设置（`session-settings`）、触及（`reach`）服务在不在。这几个服务可能变了（各自选择层的 `watch`）、功能位变了时给每条连接推 `features/changed`；握手时现取，不用推过的那份。
+- **功能位**：握手回发送、回滚、压缩、设置、登记工作区、改动六项，分别看对话（`agent`）、检查点（`checkpoint`）、压缩（`compression`）、会话设置（`session-settings`）、触及（`reach`）、检查点服务在不在。这几个服务可能变了（各自选择层的 `watch`）、功能位变了时给每条连接推 `features/changed`；握手时现取，不用推过的那份。
 - **握手时协议版本不兼容**：回 `unsupported` 的说明按读者的语言写，随后断开，断开的原因取它的原文。
 - **出帧的文字**：读者与原样数据见 [api-session-protocol 的「文字与语言」](../api/api-session-protocol.md#握手)。全部出帧（回应、错误、推送与等快照时暂存的）经同一个渲染函数：一次推送只渲染一次，各连接共用这一份；每次推送现按全局层的语言渲染，全局语言改了之后的推送就是新的语言。i18n 渲染抛错时这一帧按原文发出，每个实例只告警一次。
 - **会话列表**：把会话表投影成摘要，按根会话的种类（`SessionInfo.kind`）分「我的」与房间两区，房间按接管它的适配器实例（`SessionInfo.originInstance`）分组，标出需要我处理（本会话或各级子会话有推出、还没结的审批）、出错、完成未读、运行中。缺省不列已归档的，`archived` 只列已归档的；`instance`、`platform` 只列一组房间。组名是实例的显示名：插件定义的 `displayName`（没有时用包名），非默认实例（`<包名>:<实例名>`）另带实例名，如「OneBot 适配器（work）」；插件已不在的用实例 id，没有实例的组用平台名。排序、搜索、分页与分组的规则见契约页。
@@ -28,6 +28,7 @@ owner 的客户端经传输层（WebUI 的 WebSocket 端点 `/session`，见 [pl
 - **文件句柄**：条目里存储里的文件不给存储地址，给本插件签发的句柄（网址的文件直接给网址）；传输层下发文件之前经 `resolveFile` 核验，见下文「文件句柄」。
 - **历史**：`session/history` 从存档归并条目、分页，见下文「历史归并」。
 - **回合控制**：`turn/send`、`turn/continue` 以连接的身份发入站消息，`turn/send` 的附件按文件头定种类与类型（见 [api-session-protocol](../api/api-session-protocol.md)），不分种类先存下来再交出，同一会话的各条按发来的先后交出，见下文「发来的附件」；`turn/abort` 转给 agent（`abort(sessionId, { turnId, reason: '停止键', by: 连接身份 })`，只停在跑的一轮，排着的随即开下一轮）；`session/compress` 调压缩服务（api-memory 的 `compression`），压完才回，没压成回错误；`turn/rewind` 转给检查点，触及在场时按这条连接（入口平台与身份）经触及服务签发凭据一并交过去，检查点经它写回本机文件，不在时不给（检查点每一条都报没写回）；连对话一起回滚时结果另带删掉的输入里 owner 发的提问的文字（`prompt`，同提问条目的文字，空行连起来；检查点交出的删掉的各条不上线）；`plan/clear` 转给待办服务。
+- **改动**：`changes/list` 把检查点的 `changes` 投影成每个路径一行（状态按最早的一次改动，改名的路径是目标、`from` 是原路径）；`changes/file` 先在同一份里找这个路径（没有回 `not-found`），改动前的内容取它的备份，现在的内容按这条连接（入口平台与身份）经触及服务签发凭据、开存储的本机文件视图读（同 `turn/rewind` 的写回；不存在的按没有这一侧；先看大小，超过 10 MB 的不读、回 `unavailable`：文件可能在检查点记下之后被命令写大，改动前的一侧另有检查点备份的大小上限），两侧按 UTF-8 严格解码（认 BOM、不吞掉它），任一侧含 NUL 或解不出的是 `binary`。差异同工具卡用 `diff` 按行求，从第 1 行编号、上下文 3 行，增删的行数超过 1000 时不求、写明差异太大；没留备份、触及或本机文件视图不在、读现在的内容出错（如档位不让读）时回 `unavailable`、原因写明。不推送，客户端打开时取、一轮结束时重取。
 - **后台任务**：可选使用后台任务登记（api-tools 的 `backgroundTasks`），投影成协议的形状（去掉模型给的参数与工具的结果，`display` 按工具声明从参数解析，同工具卡；退出码照登记的 `exitCode` 下发）。`background/list` 列全部会话的；`background/watch` 之后按 `background:changed` 推 `background/changed`：状态与上次推出的不同（开始、结束、停止）立即推，删掉的立即推 `removes`，只有最后一行与最后输出时间变了的先暂存、每秒推一次（常量 1 秒），状态变了时暂存的那次并进去。`background/output`、`background/stop` 转给登记表。`background/stopAll` 先经 agent 的 `abort(id, { queued: true, by: 连接身份 })` 停各级子会话在跑的回合、放掉它们排着的输入（只有排着的追问、没有在跑一轮的子会话同样放掉），再经登记表的 `stop` 停本会话与各级子会话在跑的任务、等它们落定；本会话自己的回合不停。没有登记表时 list、output、stop 回 `unsupported`，watch 照常，stopAll 照样停子会话的回合。
 - **工具卡的展示**：工具卡与审批卡上的事实按工具定义上声明的展示种类（api-tools 的 `display`，经 tools 服务的 `getAll()` 取）从参数里逐字取出，工具返回时按声明从结果里取命令的退出码与改动的起始行，实时的工具卡换成带这两项的展示；退出码取在 agent 截断过长的结果之前、随结果落库，起始行不落库，历史从落库的结果里重取（带起始行的结果是很短的 JSON，到不了截断的长度）。实时条目、历史与审批共用一份解析。改文件的两侧用 `diff`（jsdiff）按行求差异，增删的行数超过 1000 时不求差异（求差异在事件循环上同步地算，耗时随增删的行数急剧增长），整段删、整段加。
 - **审批**：提供 `approvals` 服务。审批推给在场的审批面，同一会话排队、限频，应答先答先得并核应答人与内容哈希，请求与决定成对记进审计，见下文「审批」。每条连接接入对端带来的审批面，`presence/update` 与 `approval/respond` 经它。
@@ -72,18 +73,18 @@ definePlugin({
 - `attachments`：发来的附件存成会话附件（见下文「发来的附件」）；与会话管理同一个插件提供，不在时本插件不起。
 - `sessionSettings`：会话设置的管理面：设置的各行、各层、写入与写过的各处，建子会话时写下的那一层；缺席时这些方法与建子会话回 `unsupported`。
 - `document`（宿主配置的只读窄面）：宿主配置文档变了（它的 `watch`）也推 `session/config/changed`。
-- `storage`：已读记录的落点；审批的审计写在 `data:/audit/approvals.jsonl`（见下文「审计」）。
+- `storage`：已读记录的落点；改动里读文件现在的内容经它的本机文件视图（没有时 `changes/file` 回 `unavailable`）；审批的审计写在 `data:/audit/approvals.jsonl`（见下文「审计」）。
 - `memory`：历史从存档归并。
 - `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清掉消息历史之后通知订阅的客户端重新取快照。
 - `plugins`：房间分组的组名取适配器实例的显示名。
 - `platform`：没有出生平台的会话按哪个入口平台取平台档。
 - `gateway`：`turn/send`、`turn/continue` 发的入站消息只有它收；缺席时这两个方法回 `unsupported`、不发消息，界面按发送失败显示。
-- `agent`、`checkpoint`、`compression`、`todoList`：停止回合（含全部停止里子会话的回合）、回滚（与回滚之前查检查点）、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带计划与压缩线。
+- `agent`、`checkpoint`、`compression`、`todoList`：停止回合（含全部停止里子会话的回合）、回滚（与回滚之前查检查点）与改动、压缩（用量条目的压缩线按会话取它的 `compressAt`）、计划的快照与清空；缺席时对应的方法回 `unsupported`，功能位对应的一项为 false，快照不带计划与压缩线。
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
 - `i18n`：出帧里的文字对象按全局层的语言渲染（见上文「出帧的文字」）；缺席时按原文。
-- `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假。`session/subscribe` 带来的客户端环境（`env`）经 `reportEnv` 交给它，按订阅的会话 id，只交 owner 的连接带的（权限服务不在时都不交）；触及服务缺席时不交，订阅照常。`env` 不写进日志，也不出现在发出的帧里。
+- `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假，`changes/file` 读不了现在的内容、回 `unavailable`。`session/subscribe` 带来的客户端环境（`env`）经 `reportEnv` 交给它，按订阅的会话 id，只交 owner 的连接带的（权限服务不在时都不交）；触及服务缺席时不交，订阅照常。`env` 不写进日志，也不出现在发出的帧里。
 
 没有配置项。
 

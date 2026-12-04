@@ -32,6 +32,8 @@ interface HostData {
   background: boolean;
   /** 会话设置服务在（功能位 settings） */
   settings: boolean;
+  /** 检查点服务在（功能位 changes） */
+  changes: boolean;
   phone: boolean;
 }
 
@@ -42,6 +44,7 @@ const HOST_TABS: Record<HostPanelTab, { title: TextRef; available(data: HostData
   // 手机上用量从会话头的百分比打开底部抽屉
   usage: { title: t('usage'), available: ({ usage, phone }) => usage !== undefined && !phone },
   background: { title: t('background'), available: ({ background }) => background },
+  changes: { title: t('changes'), available: ({ changes }) => changes },
 };
 
 /** 宿主标签的名字；前端还不认识的宿主标签（webui-server 比前端新）没有 */

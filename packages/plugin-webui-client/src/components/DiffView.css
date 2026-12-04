@@ -30,3 +30,10 @@
 .diff-line[data-op="added"] {
   color: var(--color-success-text);
 }
+
+/* 块与块之间：跨满一行的虚线 */
+.diff-gap {
+  grid-column: 1 / -1;
+  margin-block: var(--space-1);
+  border-top: 1px dashed var(--color-border);
+}

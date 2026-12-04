@@ -6,7 +6,7 @@
  *
  * 两类使用方：
  * - 本机文件视图在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；
- * - 会话服务按回合回滚（会话协议的 turn/rewind）。
+ * - 会话服务按回合回滚（会话协议的 turn/rewind），列出会话改过的文件与改动前的内容（会话协议的 changes/list、changes/file）。
  */
 
 import type { ReachCredential } from '@aalis/api-reach';
@@ -37,6 +37,23 @@ export interface CheckpointService {
   rollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   /** 回滚某回合（文件同 {@link rollback}），并删除这一轮的对话消息与对应的向量条目 */
   rollbackWithChat(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackWithChatResult>;
+  /**
+   * 这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径：回合按开始的时刻、回合里按改动的先后，每个
+   * 路径取最早的一次（改名按目标路径算，没有目标路径的按源路径）。回滚不删记录，回滚过的照列
+   */
+  changes(sessionId: string): Promise<CheckpointChange[]>;
+}
+
+/** 一个路径最早的一次改动（{@link CheckpointService.changes}） */
+export interface CheckpointChange {
+  /** 改动前的真实路径 */
+  path: string;
+  /** write 是覆盖已有的，write-new 是新建，delete 是删除，rename 是改名或移动 */
+  action: 'write' | 'write-new' | 'delete' | 'rename';
+  /** rename 的目标路径；存储实现没给时没有 */
+  toPath?: string;
+  /** 改动前的内容：null 是改动前不存在，undefined 是没留备份（超过大小上限、读不出或是目录）；备份读不出时抛出 */
+  original(): Promise<Buffer | null | undefined>;
 }
 
 export interface RollbackResult {

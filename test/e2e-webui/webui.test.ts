@@ -1563,7 +1563,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
       await page.$$eval(`main ${aria('会话面板标签', 'list')} li`, items =>
         items.map(item => item.firstElementChild?.textContent),
       ),
-    ).toEqual(['计划', '设置', '用量', '后台']);
+    ).toEqual(['计划', '设置', '用量', '后台', '改动']);
 
     await open('权限');
     const address = await page.evaluate(() => location.pathname);

@@ -1,0 +1,26 @@
+.changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 一行：状态与路径，长路径折行 */
+.changes .disclosure {
+  min-height: var(--row-1line);
+  overflow-wrap: anywhere;
+}
+
+.changes-status {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+/* 打开的文件看不了差异时的一行说明，贴着它那一行 */
+.changes .session-panel-note {
+  padding: 0;
+}

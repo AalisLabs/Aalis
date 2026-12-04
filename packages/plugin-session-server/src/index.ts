@@ -20,6 +20,7 @@ import { backgroundTasks, tools } from '@aalis/api-tools';
 import { type BoundOf, definePlugin, lifecycle, logger, optional, pluginsService, provide } from '@aalis/core';
 import { approvalHandlers, createApprovals } from './approvals.js';
 import { createBackground } from './background.js';
+import { createChanges } from './changes.js';
 import { createSessionServer } from './connection.js';
 import { listDirs } from './dirs.js';
 import { type DisplayOf, resolveDisplay } from './display.js';
@@ -39,10 +40,10 @@ import { createTurnControl } from './turns.js';
 // 登记与取消登记（目录经触及服务判）、工作区附加目录的增删（经触及服务）与设置（会话设置的管理面：各插件声明的按会话字段与
 // 会话之上的各层），设置、工作区或宿主配置文档变了推 session/config/changed，列本机文件夹给界面选目录，另记「我的」区的已读时间；
 // 订阅一个会话时给出快照，之后把 agent、工具与存档的事件拼成条目推送；条目里她发出的文件给本服务签发的下载句柄，
-// 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办，发来的附件先存成会话附件。后台任务登记投影成
-// 列表与增量，
-// 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置、登记工作区各看对话、检查点、压缩、
-// 会话设置、触及服务在不在），服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
+// 传输层经 resolveFile 核验之后下发；回合控制转给 agent、网关、检查点、压缩与待办，发来的附件先存成会话附件。检查点记下的改动
+// 列成会话改过的文件，一个文件改动前后的差异按行求。后台任务登记投影成列表与增量，
+// 取输出、停止与按会话树全部停止转给它与 agent。握手给出功能位（发送、回滚、压缩、会话设置、登记工作区、改动各看对话、检查点、
+// 压缩、会话设置、触及服务、检查点在不在），服务上下线时推 features/changed。帧里的文字对象按全局层的语言渲染（见 connection.ts）。
 // 另提供审批服务（approvals，契约见 @aalis/api-approval）：审批推给在场的审批面，连接上的在场上报与应答经它所在的审批面。
 // ════════════════════════════════════════════════════════════
 
@@ -212,18 +213,26 @@ async function run(caps: Caps): Promise<void> {
     notify: build => server.notify('background/changed', build, conn => conn.watchingBackground),
     sessionChanged: id => push([id], []),
   });
+  const changes = createChanges({
+    checkpoint: caps.checkpoint,
+    reach: caps.reach,
+    storage: store,
+    requireSession: sessions.requireSession,
+  });
   const currentFeatures = (): Features => ({
     send: caps.agent.present,
     rewind: caps.checkpoint.present,
     compress: caps.compression.present,
     settings: caps.sessionSettings.present,
     workspaces: caps.reach.present,
+    changes: caps.checkpoint.present,
   });
   const server = createSessionServer(
     {
       ...sessions.handlers,
       ...timeline.handlers,
       ...control.handlers,
+      ...changes.handlers,
       ...background.handlers,
       ...approvalHandlers,
       'dirs/list': listDirs,

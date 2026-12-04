@@ -115,8 +115,8 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
 const ref = (pageKey: string) => ({ instance: OWNER, pageKey });
 const host = (name: string, open = true) => ({ tab: { host: name }, open });
 const page = (pageKey: string, open = true) => ({ tab: ref(pageKey), open });
-/** 新记录的会话面板标签：宿主的四个，按计划、设置、用量、后台，都开着 */
-const HOSTS = [host('plan'), host('settings'), host('usage'), host('background')];
+/** 新记录的会话面板标签：宿主的五个，按计划、设置、用量、后台、改动，都开着 */
+const HOSTS = [host('plan'), host('settings'), host('usage'), host('background'), host('changes')];
 
 /** 先写好布局文件，再启动一个读它的 webui-server */
 async function withFile(content: unknown) {
@@ -223,6 +223,9 @@ describe('会话面板的标签', () => {
     expect((await tab('open-tab', { host: 'plan' })).body.panelTabs).toEqual(HOSTS);
     expect((await tab('open-tab', { host: 'settings' })).body.panelTabs).toEqual(HOSTS);
     expect((await read()).body.panelTabs).toEqual(HOSTS);
+    const changesClosed = [...HOSTS.slice(0, -1), host('changes', false)];
+    expect((await tab('close-tab', { host: 'changes' })).body.panelTabs).toEqual(changesClosed);
+    expect((await tab('open-tab', { host: 'changes' })).body.panelTabs).toEqual(HOSTS);
   });
 
   it('插件标签默认不在表里：第一次打开追加在末尾、开着；关了留在原位标为关，再打开回到原位；没打开过的关了也不进表', async () => {
@@ -250,18 +253,20 @@ describe('会话面板的标签', () => {
       host('plan'),
       host('settings'),
       host('usage'),
-      page('n0'),
       host('background'),
+      page('n0'),
+      host('changes'),
     ]);
     expect((await tab('tab-up', { host: 'plan' })).body.panelTabs[0], '已在最前').toEqual(host('plan'));
     expect((await tab('tab-down', { host: 'plan' })).body.panelTabs).toEqual([
       host('settings'),
       host('plan'),
       host('usage'),
-      page('n0'),
       host('background'),
+      page('n0'),
+      host('changes'),
     ]);
-    const last = [host('settings'), host('plan'), host('usage'), host('background'), page('n0')];
+    const last = [host('settings'), host('plan'), host('usage'), host('background'), host('changes'), page('n0')];
     expect((await tab('tab-down', 'n0')).body.panelTabs).toEqual(last);
     expect((await tab('tab-down', 'n0')).body.panelTabs, '已在最后').toEqual(last);
     expect((await tab('tab-up', 'n1')).body.panelTabs, '不在表里').toEqual(last);
@@ -349,7 +354,14 @@ describe('读出记录', () => {
         'plan',
       ],
     });
-    const panelTabs = [page('n1', false), host('usage', false), host('plan'), host('settings'), host('background')];
+    const panelTabs = [
+      page('n1', false),
+      host('usage', false),
+      host('plan'),
+      host('settings'),
+      host('background'),
+      host('changes'),
+    ];
     expect((await read()).body).toEqual({ pinned: [ref('p1')], panelTabs });
     await pin('p0');
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ pinned: [ref('p1'), ref('p0')], panelTabs });

@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { sep } from 'node:path';
-import type { CheckpointService, RollbackResult, RollbackWithChatResult } from '@aalis/api-checkpoint';
+import type {
+  CheckpointChange,
+  CheckpointService,
+  RollbackResult,
+  RollbackWithChatResult,
+} from '@aalis/api-checkpoint';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential } from '@aalis/api-reach';
 import { isStorageNotFound, isStorageUri, type StorageService } from '@aalis/api-storage';
@@ -38,7 +43,7 @@ export interface TurnManifest {
   endedAt?: number;
   files: CheckpointFileRecord[];
   /**
-   * 这一轮对话消息的时间戳（只记属于这一轮的，见 commitTurn），rollbackWithChat 据此删除消息与向量条目；提交时没取到（抓取被拒、
+   * 这一轮对话消息的时间戳（只记属于这一轮的，见 persistTurn），rollbackWithChat 据此删除消息与向量条目；提交时没取到（抓取被拒、
    * 记忆后端没有按时间段取消息的方法、提供者撤回了登记）的没有这一项，与这一轮没有消息（空数组）分开
    */
   messageTimestamps?: number[];
@@ -95,6 +100,11 @@ export class CheckpointServiceImpl implements CheckpointService {
   private readonly turns = new Map<string, ActiveTurn>();
   /** 回合的异步上下文：runTurn 里跑的一切（钩子、工具、它们触发的存储写入）都带着这一轮 */
   private readonly scope = new AsyncLocalStorage<ActiveTurn>();
+  /**
+   * 已结束、提交还没返回的回合（提交途中），列改动与回滚时的提示照样算它们（见 sessionTurns）：会话管理记下这一轮结束、客户端
+   * 据此重取改动，可能先于清单落盘（两边在 agent:turn:before 上的中间件谁在外层不定）；回滚别的回合也可能正赶上它在提交
+   */
+  private readonly committing = new Set<TurnManifest>();
   /** 读失败的告警记录：位置（会话目录或 manifest URI）→ 已告警过的原因 */
   private readonly readFailures = new Map<string, string>();
 
@@ -147,13 +157,23 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
   }
 
+  /** 提交一个回合（{@link persistTurn}），途中记在 {@link committing} 里 */
+  private async commitTurn(turn: ActiveTurn): Promise<void> {
+    this.committing.add(turn.manifest);
+    try {
+      await this.persistTurn(turn);
+    } finally {
+      this.committing.delete(turn.manifest);
+    }
+  }
+
   /**
-   * 提交一个回合：补 endedAt + 抓消息时间戳 + 落盘 manifest + 触发 GC。无改动则跳过。
+   * 落盘一个回合：补 endedAt + 抓消息时间戳 + 落盘 manifest + 触发 GC。无改动则跳过。
    * 消息只记属于这一轮的：这一轮收下的各条输入（received 交出的，不看时间），与这一轮开始之后（不设上界）元数据的回合 id 是这一轮
    * 的（工具调用组、回复、带回合 id 的出站记录与投递失败记录，经工具发出的也带它；IM 房间以外的会话里的输入与带来源的注入进了这一轮才记，也带）。同一段时间里别的来源的输入
    * 与别的回合的产出不记，回滚时不连带删掉
    */
-  private async commitTurn(turn: ActiveTurn): Promise<void> {
+  private async persistTurn(turn: ActiveTurn): Promise<void> {
     const m = turn.manifest;
     m.endedAt = Date.now();
     // 在持久化前抓取本轮对话的消息时间戳（供 rollbackWithChat 使用）；即使无文件改动，只要有消息就持久化。
@@ -283,6 +303,16 @@ export class CheckpointServiceImpl implements CheckpointService {
     return summaries;
   }
 
+  /**
+   * 某会话的各回合：清单已落盘的、还在跑的与提交途中的（清单还在落盘，或已写下而提交还没返回，同一轮只算一次）。后两种的改动
+   * 在清单落盘之前就已记下、备份已写好
+   */
+  private async sessionTurns(sessionId: string): Promise<TurnManifest[]> {
+    const live = [...[...this.turns.values()].map(turn => turn.manifest), ...this.committing];
+    const all = [...(await this.manifests(sessionId)), ...live.filter(m => m.sessionId === sessionId)];
+    return [...new Map(all.map(m => [m.turnId, m])).values()];
+  }
+
   /** 某会话已提交回合的清单，读不出来的回合跳过（并留痕） */
   private async manifests(sessionId: string): Promise<TurnManifest[]> {
     const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
@@ -331,6 +361,26 @@ export class CheckpointServiceImpl implements CheckpointService {
     if (this.readFailures.get(location) === reason) return;
     this.readFailures.set(location, reason);
     this.logger.warn(`checkpoint ${what} ${location}: ${reason}`);
+  }
+
+  /** 这个会话改过的路径，每个路径取最早的一次（见 CheckpointService.changes）；还在跑的与提交途中的回合也算 */
+  async changes(sessionId: string): Promise<CheckpointChange[]> {
+    const manifests = (await this.sessionTurns(sessionId)).sort((a, b) => a.startedAt - b.startedAt);
+    const changes = new Map<string, CheckpointChange>();
+    for (const manifest of manifests) {
+      const turnDir = this.turnDir(sessionId, manifest.turnId);
+      for (const { path, action, toPath, blob } of manifest.files) {
+        const key = toPath ?? path;
+        if (changes.has(key)) continue;
+        const original = async () => {
+          if (action === 'write-new') return null;
+          if (blob === undefined) return undefined;
+          return Buffer.from((await this.storage.readFile(joinUri(turnDir, `blobs/${blob}`))) as Uint8Array);
+        };
+        changes.set(key, { path, action, ...(toPath === undefined ? {} : { toPath }), original });
+      }
+    }
+    return [...changes.values()];
   }
 
   // ──────────── 回滚 ────────────
@@ -418,13 +468,12 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   /**
    * 这一轮改过、同一会话里另有回合也改过的文件（含移动的目标端），见 RollbackResult.alsoChangedBy。
-   * 在这一轮开始前就已结束的回合不算；已提交的与还在跑的回合都算。时间戳只到毫秒，结束与开始落在同一毫秒的
+   * 在这一轮开始前就已结束的回合不算；已提交的、提交途中的与还在跑的回合都算。时间戳只到毫秒，结束与开始落在同一毫秒的
    * 分不出先后，按算处理：多列一轮只是多一句如实的提示，漏列会让回滚悄悄撤掉别人的改动。
    */
   private async alsoChangedBy(target: TurnManifest): Promise<RollbackResult['alsoChangedBy']> {
     const touched = (m: TurnManifest) => new Set(m.files.flatMap(f => (f.toPath ? [f.path, f.toPath] : [f.path])));
-    const running = [...this.turns.values()].map(t => t.manifest).filter(m => m.sessionId === target.sessionId);
-    const others = [...(await this.manifests(target.sessionId)), ...running]
+    const others = (await this.sessionTurns(target.sessionId))
       .filter(m => m.turnId !== target.turnId && !(m.endedAt !== undefined && m.endedAt < target.startedAt))
       .sort((a, b) => a.startedAt - b.startedAt)
       .map(m => ({ turnId: m.turnId, paths: touched(m) }));

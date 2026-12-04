@@ -183,4 +183,38 @@ describe('回滚时如实提示别的回合也改过的文件', () => {
     });
     expect((await svc.rollback('s', 't1', CREDENTIAL)).alsoChangedBy).toEqual([]);
   });
+
+  it('提交途中的回合也算：清单还在落盘的、清单已写下而提交还没返回的，各列一次', async () => {
+    const { svc, disk, files, storage } = makeService();
+    disk.set('/w/a.txt', 'orig');
+    await svc.runTurn('t1', 's', async () => {
+      await files.writeFile('/w/a.txt', 'by-t1');
+    });
+    const write = storage.writeFile;
+    const held = deferred();
+    const reached = { t2: deferred(), t3: deferred() };
+    // t2 停在写清单之前，t3 停在清单写下之后
+    storage.writeFile = async (uri: string, data: string | Uint8Array) => {
+      const turn = /\/(t2|t3)\/manifest\.json$/.exec(uri)?.[1] as 't2' | 't3' | undefined;
+      if (turn === undefined) return write(uri, data);
+      if (turn === 't3') await write(uri, data);
+      reached[turn].resolve();
+      await held.promise;
+      if (turn === 't2') await write(uri, data);
+    };
+    const t2 = svc.runTurn('t2', 's', async () => {
+      await files.writeFile('/w/a.txt', 'by-t2');
+    });
+    await reached.t2.promise;
+    await new Promise(r => setTimeout(r, 5)); // t3 晚于 t2 开始，提示按开始的先后列
+    const t3 = svc.runTurn('t3', 's', async () => {
+      await files.writeFile('/w/a.txt', 'by-t3');
+    });
+    await reached.t3.promise;
+    expect((await svc.rollback('s', 't1', CREDENTIAL)).alsoChangedBy).toEqual([
+      { path: '/w/a.txt', turnIds: ['t2', 't3'] },
+    ]);
+    held.resolve();
+    await Promise.all([t2, t3]);
+  });
 });

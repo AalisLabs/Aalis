@@ -1637,7 +1637,7 @@ describe('右侧面板与会话头', () => {
         snapshot([userMessage('u1', '在吗'), turn('t1', { outcome: 'replied' }), toolCall('c1', 'exec')]),
       initialize: () => ({
         ...INIT,
-        features: { send: true, rewind: false, compress: false, settings: true, workspaces: false },
+        features: { send: true, rewind: false, compress: false, settings: true, workspaces: false, changes: false },
       }),
       'session/config/get': () => ({ items: [] }),
     });

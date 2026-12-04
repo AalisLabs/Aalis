@@ -81,6 +81,7 @@ function doubles() {
           removedMessages: [],
           chatDeleted: true,
         }),
+        changes: async () => [],
       });
       provide.use(todoList, {
         get: async sessionId => plans.get(sessionId) ?? [],

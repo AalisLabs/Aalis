@@ -942,6 +942,15 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-approval：`facts.diff.patch` 的说明改成统一差异的行，形状不变。
 - @aalis/plugin-webui-client：工具卡与审批卡的差异由新组件 `DiffView` 画：一行一个增删标记，块带起始行号时左边是两侧的行号栏。
 
+### 会话面板的「改动」
+
+- @aalis/api-checkpoint（破坏性）：`CheckpointService` 加必需的方法 `changes(sessionId)`，交出这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径，回合按开始的时刻排，每个路径取最早的一次（改名按目标路径算），回滚过的照列；新增类型 `CheckpointChange`（`path`、`action`、`toPath?` 与交出改动前内容的 `original()`）。别的检查点实现要补上这个方法。
+- @aalis/plugin-checkpoint：实现 `changes`，提交途中（清单还没落盘）的回合也列得出。回滚时的提示 `alsoChangedBy` 同样算上提交途中的回合，原先漏掉它们。
+- @aalis/api-session-protocol（破坏性）：功能位加必需的 `changes`（看检查点服务在不在）；新增方法 `changes/list`（这个会话经文件工具改过的文件，每个一行：路径与 `status`，即 `added`、`modified`、`deleted` 或 `renamed`，改名的另有 `from`）与 `changes/file`（一个文件改动前与现在的差异：`text` 带 `hunks`，或 `binary`，或 `unavailable` 带原因），及 `ChangesListResultSchema`、`ChangesFileParamsSchema`、`ChangesFileResultSchema`。与上一节同一批，协议号同为 `0.5.0`。
+- @aalis/plugin-session-server：实现这两个方法。改动前的内容取检查点的备份，现在的内容按这条连接经触及服务签发凭据、开本机文件视图读；差异从第 1 行编号、每块带 3 行上下文，增删的行数超过 1000 时写明差异太大，现在的文件超过 10 MB 的不读、写明原因；任一侧含 NUL 或不是合法 UTF-8 的按二进制。
+- @aalis/api-webui：`HOST_PANEL_TABS` 末尾加 `changes`，已有的布局记录读出时补上它、开着。
+- @aalis/plugin-webui-client：会话面板新增「改动」标签（功能位 `changes` 为真时有），列出改过的文件，点开看与改动前的差异，一轮结束时重取；`DiffView` 在块与块之间画一条虚线。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

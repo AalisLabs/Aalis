@@ -173,6 +173,7 @@ function SessionView({ sessionId, tab, panel }: { sessionId: string; tab?: HostP
     usage,
     background: (summary?.childCount ?? 0) > 0 || own.length > 0 || background > 0 || backgroundError !== undefined,
     settings: features.settings,
+    changes: features.changes,
   });
   /** 打开着日志的后台任务 */
   const [log, setLog] = useState<string>();

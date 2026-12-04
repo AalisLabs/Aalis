@@ -3388,7 +3388,7 @@ describe('回合控制', () => {
     expect(inbound).toEqual([]);
   });
 
-  it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区五项，前四项各看对话、检查点、压缩、会话设置服务在不在；服务上下线时推 features/changed', async () => {
+  it('功能位：握手回发送、回滚、压缩、会话设置、登记工作区与改动六项，发送看对话、回滚与改动看检查点、压缩与会话设置看各自的服务在不在；服务上下线时推 features/changed', async () => {
     const app = new App({ logLevel: 'error', logger: silent });
     apps.push(app);
     const home = provideHome(app);
@@ -3400,12 +3400,21 @@ describe('回合控制', () => {
     await app.plugin(sessionServerPlugin, {});
     const c = client(host.sessionProtocol.use);
     const hello = await c.init();
-    expect(hello.features).toEqual({ send: false, rewind: false, compress: false, settings: false, workspaces: false });
+    expect(hello.features).toEqual({
+      send: false,
+      rewind: false,
+      compress: false,
+      settings: false,
+      workspaces: false,
+      changes: false,
+    });
 
     const pushed = () => c.notifications('features/changed').map(p => p.features);
     const offCheckpoint = host.provide.use(checkpoint, {} as never);
     await vi.waitFor(() =>
-      expect(pushed()).toEqual([{ send: false, rewind: true, compress: false, settings: false, workspaces: false }]),
+      expect(pushed()).toEqual([
+        { send: false, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
+      ]),
     );
     const offCompression = host.provide.use(compression, { compressAt: () => undefined, compress: async () => {} });
     await vi.waitFor(() =>
@@ -3415,6 +3424,7 @@ describe('回合控制', () => {
         compress: true,
         settings: false,
         workspaces: false,
+        changes: true,
       }),
     );
     offCheckpoint();
@@ -3425,6 +3435,7 @@ describe('回合控制', () => {
         compress: true,
         settings: false,
         workspaces: false,
+        changes: false,
       }),
     );
     offCompression();
@@ -3435,6 +3446,7 @@ describe('回合控制', () => {
         compress: false,
         settings: false,
         workspaces: false,
+        changes: false,
       }),
     );
     // 已有检查点时再来一个提供者、又撤掉：功能位没变，不推
@@ -3450,15 +3462,16 @@ describe('回合控制', () => {
         compress: false,
         settings: false,
         workspaces: false,
+        changes: false,
       }),
     );
     expect(pushed()).toEqual([
-      { send: false, rewind: true, compress: false, settings: false, workspaces: false },
-      { send: false, rewind: true, compress: true, settings: false, workspaces: false },
-      { send: false, rewind: false, compress: true, settings: false, workspaces: false },
-      { send: false, rewind: false, compress: false, settings: false, workspaces: false },
-      { send: false, rewind: true, compress: false, settings: false, workspaces: false },
-      { send: false, rewind: false, compress: false, settings: false, workspaces: false },
+      { send: false, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
+      { send: false, rewind: true, compress: true, settings: false, workspaces: false, changes: true },
+      { send: false, rewind: false, compress: true, settings: false, workspaces: false, changes: false },
+      { send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false },
+      { send: false, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
+      { send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false },
     ]);
 
     const later = client(host.sessionProtocol.use);
@@ -3469,6 +3482,7 @@ describe('回合控制', () => {
       compress: true,
       settings: false,
       workspaces: false,
+      changes: false,
     });
   });
 });

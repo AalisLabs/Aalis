@@ -22,12 +22,13 @@ import { SessionSettings } from '../settings/SessionSettings';
 import type { useSettingRows } from '../settings/setting-rows';
 import { Aside, usePhone } from '../shell/Shell';
 import { t } from '../texts';
+import { ChangesTab } from './Changes';
 import type { PlanItem, UsageItem } from './live-session';
 import type { SessionTabs } from './panel-tabs';
 import { UsageTable } from './Usage';
 import './SessionPanel.css';
 
-// 会话的右侧面板：宿主的标签（计划、设置、用量、后台）与插件的会话面板在一个标签栏里，按 owner 排的顺序（合成见 panel-tabs.ts）。
+// 会话的右侧面板：宿主的标签（计划、设置、用量、后台、改动）与插件的会话面板在一个标签栏里，按 owner 排的顺序（合成见 panel-tabs.ts）。
 // 标签栏里有关闭当前标签的按钮，关掉的与还没打开过的在标签栏末尾的「+」里；插件面板的标签就是它的标题，手动刷新放在标签栏里
 // （插件前端的手动刷新是重新挂载）。
 // 标签由地址决定，地址没写或写的标签不在标签栏里时停在第一个
@@ -113,6 +114,7 @@ export function SessionPanel({
       {host === 'settings' && <SessionSettings summary={summary} settings={settings} />}
       {host === 'usage' && usage && <UsageTable usage={usage} session={summary} />}
       {host === 'background' && summary && <BackgroundTab session={summary} tasks={tasks} log={log} onLog={onLog} />}
+      {host === 'changes' && <ChangesTab sessionId={sessionId} ended={summary?.lastTurn?.endedAt} />}
       {current?.page &&
         (current.page.frame ? (
           <FramePage key={current.key} page={current.page} sessionId={sessionId} reloads={reloads} reload={reload} />

@@ -367,7 +367,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     } as unknown as MethodHandlers;
     const server = createSessionServer(
       handlers,
-      () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false }),
+      () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false }),
       { ...silent, warn },
       { present: true, use: flaky },
       () => false,
@@ -482,7 +482,7 @@ describe('会话协议按全局默认层的语言渲染', () => {
     } as unknown as MethodHandlers;
     const server = createSessionServer(
       handlers,
-      () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false }),
+      () => ({ send: false, rewind: false, compress: false, settings: false, workspaces: false, changes: false }),
       silent,
       app.bind({ i18n }).i18n,
       () => false,

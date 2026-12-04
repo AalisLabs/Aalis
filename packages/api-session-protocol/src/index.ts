@@ -5,7 +5,7 @@
  * @aalis/api-session-protocol — 会话协议（实验性）
  *
  * owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、工作区、
- * 工作区的目录与本机文件夹、订阅与条目、回合控制、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
+ * 工作区的目录与本机文件夹、订阅与条目、回合控制、改动、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
  * 客户端照它实现。
  * 本包只有 schema、协议版本与服务描述符 `sessionProtocol`；实现由提供 `sessionProtocol` 的插件给出，
  * 传输（WebSocket 等）由宿主插件接到 `sessionProtocol.connect`。
@@ -122,8 +122,8 @@ export const InitializeParamsSchema = z.object({
 });
 
 /**
- * 功能位：发送、回滚、压缩、会话设置、登记工作区，各看对话、检查点、压缩、会话设置、触及服务（登记工作区要它判目录）在不在。
- * 界面按它决定入口出现与否；服务上下线时推 features/changed。计划、审批、用量按数据出现，不在这里
+ * 功能位：发送、回滚、压缩、会话设置、登记工作区、改动，各看对话、检查点、压缩、会话设置、触及服务（登记工作区要它判目录）、
+ * 检查点在不在。界面按它决定入口出现与否；服务上下线时推 features/changed。计划、审批、用量按数据出现，不在这里
  */
 export const FeaturesSchema = z.object({
   send: z.boolean(),
@@ -131,6 +131,7 @@ export const FeaturesSchema = z.object({
   compress: z.boolean(),
   settings: z.boolean(),
   workspaces: z.boolean(),
+  changes: z.boolean(),
 });
 export type Features = z.infer<typeof FeaturesSchema>;
 
@@ -858,6 +859,37 @@ export const TurnRewindResultSchema = z.object({
 });
 
 // ════════════════════════════════════════════════════════════
+// 改动
+// ════════════════════════════════════════════════════════════
+
+/**
+ * 这个会话经文件工具改过的文件（检查点记下的，命令的改动不在其中），每个文件一行：status 按它最早的一次改动，覆盖已有的是
+ * modified、新建是 added、删除是 deleted、改名或移动是 renamed（path 是目标路径，from 是原路径）
+ */
+export const ChangesListResultSchema = z.object({
+  files: z.array(
+    z.object({
+      path: z.string(),
+      status: z.enum(['added', 'modified', 'deleted', 'renamed']),
+      from: z.string().optional(),
+    }),
+  ),
+});
+
+/** 一个改过的文件，path 是 changes/list 给的那个 */
+export const ChangesFileParamsSchema = z.object({ sessionId: z.string(), path: z.string() });
+
+/**
+ * 一个文件改动前与现在的差异：text 是按行求出的差异，两侧从第 1 行编号，各块带上下文，与改动前相同时没有块；binary 是任一侧
+ * 含 NUL 或不是合法 UTF-8；unavailable 是看不了，reason 写明原因（没留改动前的备份、读不了现在的内容、差异太大等）
+ */
+export const ChangesFileResultSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), hunks: z.array(DiffHunkSchema) }),
+  z.object({ kind: z.literal('binary') }),
+  z.object({ kind: z.literal('unavailable'), reason: TextSchema }),
+]);
+
+// ════════════════════════════════════════════════════════════
 // 后台任务
 // ════════════════════════════════════════════════════════════
 
@@ -1031,6 +1063,13 @@ export const sessionMethods = {
   'turn/rewind': { params: TurnRewindParamsSchema, result: TurnRewindResultSchema },
   /** 清空待办 */
   'plan/clear': { params: SessionTargetSchema, result: EmptySchema },
+  /** 这个会话改过的文件；没有检查点服务回 unsupported */
+  'changes/list': { params: SessionTargetSchema, result: ChangesListResultSchema },
+  /**
+   * 一个改过的文件的差异：改动前的内容取检查点的备份，现在的内容经这条连接的身份签的触及凭据开本机文件视图读；不在 changes/list
+   * 里的路径回 not-found，没有检查点服务回 unsupported
+   */
+  'changes/file': { params: ChangesFileParamsSchema, result: ChangesFileResultSchema },
   /**
    * 在场上报：active 为真表示页面可见且刚有键盘或指针活动，为假表示页面转到后台、即刻不在场。
    * 最近一次为真的上报在 10 分钟内即算在场；客户端在有活动时按需重报

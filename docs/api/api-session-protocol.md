@@ -6,7 +6,7 @@
 
 ## 概述
 
-owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上格式。本包定义 JSON-RPC 2.0 帧、握手与错误码，会话列表与增量、订阅与条目、回合控制、后台任务、在场与审批的参数与结果，全部写成 zod schema，类型由 schema 推导；另有服务描述符 `sessionProtocol`（服务名 `session-protocol`）。不含实现。
+owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上格式。本包定义 JSON-RPC 2.0 帧、握手与错误码，会话列表与增量、订阅与条目、回合控制、改动、后台任务、在场与审批的参数与结果，全部写成 zod schema，类型由 schema 推导；另有服务描述符 `sessionProtocol`（服务名 `session-protocol`）。不含实现。
 
 - **服务端**按 `sessionMethods` 校验收到的每一帧，自己发出的帧由推导出的类型约束。
 - **客户端**（含第三方前端）照着这些 schema 实现，可以直接用它们解析服务端的帧。
@@ -49,7 +49,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
   server: { name: string };
   identity: { platform: string; userId: string };  // 传输层认证出的身份
   surface: string;                    // 这条连接所在审批面的登记名（如 webui）
-  features: { send: boolean; rewind: boolean; compress: boolean; settings: boolean; workspaces: boolean };  // 功能位
+  features: { send: boolean; rewind: boolean; compress: boolean; settings: boolean; workspaces: boolean; changes: boolean };  // 功能位
 }
 ```
 
@@ -57,7 +57,7 @@ owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上�
 
 **文字与语言**：读者是 owner 自己。帧里给人看的字段在服务端是字符串或文字对象，发出前按全局层的语言（[api-i18n](./api-i18n.md) 的读者 `{ host: true }`）渲染成字符串，时间按服务进程的时区；每条连接的读者相同，全局层的语言改了之后发出的帧按新的语言。原样数据不渲染：`tool-call` 的 `args`、`output` 与 `result`，任何位置的 `facts`（审批、宿主通知与 `user-message` 随附转发的），`user-message` 的文字，设置行的 `value`、`effective` 与 `actual.value`（`actual.label` 照常渲染），`session/config/overrides` 各处的 `value`，与字段的 `default`。读线上形状按 schema-i18n 的 `Localized<…>`。
 
-**功能位**：发送、回滚、压缩、设置、登记工作区五项，分别看对话服务（agent）、检查点服务、压缩服务（api-memory 的 `compression`）、会话设置服务（api-session-settings）、触及服务（[api-reach](./api-reach.md)，登记工作区要它判目录）在不在，界面据此决定输入框能不能用、回滚与压缩的入口、会话设置的各处与「新建工作区」出不出现。这几个服务上线或下线、功能位变了时，服务端给每条连接推 `features/changed { features }`。计划、审批、用量不在功能位里，按数据出现：有计划条目才有计划，有用量条目才有用量。
+**功能位**：发送、回滚、压缩、设置、登记工作区、改动六项，分别看对话服务（agent）、检查点服务、压缩服务（api-memory 的 `compression`）、会话设置服务（api-session-settings）、触及服务（[api-reach](./api-reach.md)，登记工作区要它判目录）、检查点服务在不在，界面据此决定输入框能不能用、回滚与压缩的入口、会话设置的各处、「新建工作区」与「改动」出不出现。这几个服务上线或下线、功能位变了时，服务端给每条连接推 `features/changed { features }`。计划、审批、用量不在功能位里，按数据出现：有计划条目才有计划，有用量条目才有用量。
 
 ## 会话与列表
 
@@ -314,6 +314,18 @@ interface ApprovalSettlement {
 | `plan/clear` | `{ sessionId }` | `{}` |
 
 发给 agent 的附件（`OutgoingAttachmentSchema`）只有 `data` 与 `name`，`data` 要是 base64 的 data URL，不是的（如存储地址）不合参数。种类由会话服务按文件头判定，交给下游的类型是判定格式的 MIME，不是媒体的写 `application/octet-stream`：浏览器报的类型靠扩展名猜（`.ts` 报成 `video/mp2t`），不随附件发，下游也看不到。附件先存下来，入站消息里带存储地址（见 [plugin-session-server 的「发来的附件」](../plugins/plugin-session-server.md#发来的附件)）。所需的服务（网关、agent、检查点、压缩、待办）不在时，`turn/send` 与 `turn/continue`、`turn/abort`、`turn/rewind`、`session/compress`、`plan/clear` 回 `unsupported`。
+
+## 改动
+
+这个会话经文件工具改过的文件，取自检查点（[api-checkpoint](./api-checkpoint.md) 的 `changes`）：命令（如 `exec`）的改动不经检查点，不在其中。检查点服务不在时两个方法回 `unsupported`，功能位 `changes` 为假。服务端不推送改动，客户端打开时取、一轮结束时（会话摘要的 `lastTurn.endedAt` 变了）重取。
+
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `changes/list` | `{ sessionId }` | `{ files: Array<{ path, status: 'added' \| 'modified' \| 'deleted' \| 'renamed', from? }> }` |
+| `changes/file` | `{ sessionId, path }` | `{ kind: 'text', hunks: DiffHunk[] } \| { kind: 'binary' } \| { kind: 'unavailable', reason }` |
+
+- **列表**：每个改过的路径一行，按它最早的一次改动排、定状态：覆盖已有的是 `modified`，新建是 `added`，删除是 `deleted`，改名或移动是 `renamed`（`path` 是目标路径，`from` 是原路径）。回滚不删记录，回滚过的照列。
+- **一个文件**：`path` 是列表给的那个，不在列表里的回 `not-found`。改动前的内容取检查点的备份，现在的内容经这条连接的身份签的触及凭据开本机文件视图读（同 `turn/rewind` 的写回），读的是此刻的样子，之后别处的改动也在里面。`text` 是按行求出的差异（`DiffHunk` 见「订阅与条目」的工具卡的展示），两侧从第 1 行编号，每块带 `oldStart`、`newStart` 与前后各 3 行上下文，相隔不超过 6 行的改动并成一块；与改动前相同（如回滚过）时没有块，改动前不存在的全是加的行，已删掉的全是删的行。任一侧含 NUL 或不是合法 UTF-8 的是 `binary`。`unavailable` 是看不了，`reason` 写明原因：没留改动前的备份（超过检查点的大小上限、读不出或是目录级改动）、读不了现在的内容（触及服务或本机文件视图不在、这个会话的档位不让读等）、文件现在太大（超过 10 MB 的不读）、增删的行太多。
 
 ## 后台任务
 

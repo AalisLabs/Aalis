@@ -28,7 +28,7 @@ const init: SessionMethodResult<'initialize'> = {
   server: { name: 'server' },
   identity: { platform: 'webui', userId: 'console' },
   surface: 'webui',
-  features: { send: true, rewind: false, compress: true, settings: true, workspaces: false },
+  features: { send: true, rewind: false, compress: true, settings: true, workspaces: false, changes: false },
 };
 
 function snapshot(sessionId: string, epoch: string, seq: number): Snapshot {
@@ -269,11 +269,11 @@ describe('连接级推送', () => {
     await vi.waitFor(() => socket.request('sessions/watch'));
     socket.notify('sessions/changed', { upserts: [], removes: ['a'], groups: [], workspaces: [] });
     socket.notify('features/changed', {
-      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false },
+      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false, changes: false },
     });
     expect(changed).toHaveBeenCalledWith({ upserts: [], removes: ['a'], groups: [], workspaces: [] });
     expect(features).toHaveBeenCalledWith({
-      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false },
+      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false, changes: false },
     });
   });
 

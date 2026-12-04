@@ -182,7 +182,7 @@ const methodSamples: MethodSamples = {
         server: { name: '@aalis/plugin-session-server' },
         identity: { platform: 'webui', userId: 'console' },
         surface: 'webui',
-        features: { send: true, rewind: false, compress: true, settings: true, workspaces: true },
+        features: { send: true, rewind: false, compress: true, settings: true, workspaces: true, changes: false },
       },
       invalid: {
         protocolVersion: SESSION_PROTOCOL_VERSION,
@@ -460,6 +460,25 @@ const methodSamples: MethodSamples = {
   'plan/clear': {
     params: { valid: { sessionId: 'session-1' }, invalid: {} },
     result: { valid: {}, invalid: null },
+  },
+  'changes/list': {
+    params: { valid: { sessionId: 'session-1' }, invalid: {} },
+    result: {
+      valid: {
+        files: [
+          { path: '/w/a.txt', status: 'modified' },
+          { path: '/w/b.txt', status: 'renamed', from: '/w/c.txt' },
+        ],
+      },
+      invalid: { files: [{ path: '/w/a.txt', status: 'changed' }] },
+    },
+  },
+  'changes/file': {
+    params: { valid: { sessionId: 'session-1', path: '/w/a.txt' }, invalid: { sessionId: 'session-1' } },
+    result: {
+      valid: { kind: 'text', hunks: [{ oldStart: 1, newStart: 1, lines: [{ op: 'added', text: 'x' }] }] },
+      invalid: { kind: 'unavailable' },
+    },
   },
   'presence/update': {
     params: { valid: { active: true }, invalid: { active: 'yes' } },
@@ -773,8 +792,10 @@ const notificationSamples: NotificationSamples = {
     invalid: { approvalId: 'ap-1', state: 'pending', source: 'absent', at: 9 },
   },
   'features/changed': {
-    valid: { features: { send: true, rewind: true, compress: false, settings: false, workspaces: false } },
-    invalid: { features: { send: true, rewind: true, compress: false, settings: false } },
+    valid: {
+      features: { send: true, rewind: true, compress: false, settings: false, workspaces: false, changes: true },
+    },
+    invalid: { features: { send: true, rewind: true, compress: false, settings: false, workspaces: false } },
   },
 };
 
@@ -998,6 +1019,18 @@ describe('会话协议 schema 往返', () => {
     expect(schema.params.safeParse(params.invalid).success).toBe(false);
     expect(roundTrip(schema.result, result.valid)).toEqual(result.valid);
     expect(schema.result.safeParse(result.invalid).success).toBe(false);
+  });
+
+  it('changes/file 的结果是文本差异、二进制或看不了（带原因）三种之一', () => {
+    const schema = sessionMethods['changes/file'].result;
+    for (const valid of [
+      { kind: 'text', hunks: [] },
+      { kind: 'binary' },
+      { kind: 'unavailable', reason: '差异太大' },
+    ]) {
+      expect(roundTrip(schema, valid)).toEqual(valid);
+    }
+    expect(schema.safeParse({ kind: 'image' }).success).toBe(false);
   });
 
   it.each(Object.keys(notificationSamples) as SessionNotification[])('%s：参数往返一致，非法样例被拒', name => {

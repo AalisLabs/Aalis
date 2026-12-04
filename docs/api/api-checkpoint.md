@@ -11,7 +11,7 @@
 两类使用方：
 
 - **存储的本机文件视图**在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；存储地址的各方法不交检查点。`@aalis/plugin-storage-local` 经 `services.use.get(checkpoint)` 动态查它，不写进 `uses`：checkpoint 自己要用存储，写进 `uses` 会让两者互为依赖。
-- **会话服务**按回合回滚（会话协议的 `turn/rewind`，见 [api-session-protocol](./api-session-protocol.md)）。
+- **会话服务**按回合回滚（会话协议的 `turn/rewind`，见 [api-session-protocol](./api-session-protocol.md)），列出会话改过的文件与改动前的内容（会话协议的 `changes/list`、`changes/file`）。
 
 回合 id 与 agent 的回合 id 相同（见 [api-agent](./api-agent.md#回合-id)），调用方可以直接拿 `agent:turn:after`、`outbound:stream` 等带的 `turnId` 去回滚那一轮。
 
@@ -27,12 +27,14 @@ interface CheckpointService {
   ): Promise<void>;
   rollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
   rollbackWithChat(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackWithChatResult>;
+  changes(sessionId: string): Promise<CheckpointChange[]>;
 }
 ```
 
 - `beforeMutate`：本机文件视图每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一路径在一轮里只备份最早的原内容；`loadOriginal` 只有「不存在」与「是目录」返回 `null`，读不出来要抛出，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。`toPath` 只对 `rename` 有意义，回滚时据它原路移回。
 - `rollback`：经 `credential`（[api-reach](./api-reach.md) 的触及凭据）开的本机文件视图写回，按凭据此刻的判定：写不了的如实报进 `errors`，会话改成关闭本机读写的档位之后就回滚不了。没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。会话服务按发起回滚的那条连接（入口平台与身份）经触及服务签发凭据。
 - `rollbackWithChat`：先回滚文件，再按这一轮记下的消息时间戳删除这一轮的对话消息，并发出 `memory:messages-deleted` 与 `history:changed`。记下的只是属于这一轮的消息：这一轮收下的各条输入与元数据的回合 id 是这一轮的（参考实现的判法见 [plugin-checkpoint](../plugins/plugin-checkpoint.md)），同一时间段里别的回合与别人的消息不删。
+- `changes`：这个会话保留着的回合（含结束了、清单还在落盘的）与还在跑的回合里改过的路径，每个路径一条（`CheckpointChange`，见下）。回合按开始的时刻排、回合里按改动的先后，每个路径取最早的一次，改名按目标路径算（没有目标路径的按源路径）。回滚不删记录，回滚过的照列。会话服务据此列出改过的文件、取改动前的内容。
 
 列出回合、读取清单与清理检查点是实现自己的事（plugin-checkpoint 的 `memory:clear` 中间件），不在契约里。
 
@@ -54,11 +56,22 @@ interface RollbackWithChatResult extends RollbackResult {
   removedMessages: Message[];
   chatDeleted: boolean;
 }
+
+interface CheckpointChange {
+  /** 改动前的真实路径 */
+  path: string;
+  /** write 是覆盖已有的，write-new 是新建，delete 是删除，rename 是改名或移动 */
+  action: 'write' | 'write-new' | 'delete' | 'rename';
+  /** rename 的目标路径；存储实现没给时没有 */
+  toPath?: string;
+  /** 改动前的内容：null 是改动前不存在，undefined 是没留备份（超过大小上限、读不出或是目录）；备份读不出时抛出 */
+  original(): Promise<Buffer | null | undefined>;
+}
 ```
 
 `removedMessages` 交出删掉的各条：会话服务据此把那一轮 owner 发的话放回输入框（群里一到就记的输入不带回合 id，客户端按回合认不出）。参考实现删之前按记下的时间戳逐条读出它们（记忆的 `getMessagesBySessionRange`，每次只取一个时间戳，不受按整段时间读的条数上限截断；没有这个方法时为空）。提交这一轮时没取到它的消息（抓取被拒、记忆后端没有按时间段取消息的方法、提供者撤回了登记）的，`chatDeleted` 为 false，`errors` 里写明原因；这一轮本来就没有消息的，`chatDeleted` 为 true，删了 0 条。
 
-`alsoChangedBy` 列出这一轮改过、同一会话里另有回合也改过的文件（含移动的目标端，按这一轮清单里的顺序）与那些回合的 id（按开始时间）。回滚把文件恢复成这一轮第一次改动前的内容，那些回合在这之后做的改动会一并被撤掉。在这一轮开始前就已结束的回合不算，已提交的与还在跑的回合都算；时间戳只到毫秒，结束与开始落在同一毫秒的按算处理。回滚照常执行，`alsoChangedBy` 只是如实告知，由调用方决定怎么提示。
+`alsoChangedBy` 列出这一轮改过、同一会话里另有回合也改过的文件（含移动的目标端，按这一轮清单里的顺序）与那些回合的 id（按开始时间）。回滚把文件恢复成这一轮第一次改动前的内容，那些回合在这之后做的改动会一并被撤掉。在这一轮开始前就已结束的回合不算，已提交的、提交途中的（已结束、清单还在落盘）与还在跑的回合都算；时间戳只到毫秒，结束与开始落在同一毫秒的按算处理。回滚照常执行，`alsoChangedBy` 只是如实告知，由调用方决定怎么提示。
 
 ## 使用
 

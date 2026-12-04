@@ -33,7 +33,14 @@ interface Connection {
   approvals: ReadonlyMap<string, Approval>;
 }
 
-const NO_FEATURES: Features = { send: false, rewind: false, compress: false, settings: false, workspaces: false };
+const NO_FEATURES: Features = {
+  send: false,
+  rewind: false,
+  compress: false,
+  settings: false,
+  workspaces: false,
+  changes: false,
+};
 
 const Context = createContext<Connection | undefined>(undefined);
 
