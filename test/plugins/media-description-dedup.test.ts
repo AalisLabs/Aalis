@@ -58,7 +58,6 @@ function makeSvc(over: Record<string, unknown> = {}): { svc: MediaServiceImpl; d
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
-    senderContext: { enabled: false, profileMaxChars: 0 },
     ...over,
   } as unknown as MediaConfigResolved;
   const svc = new MediaServiceImpl(caps, cfg);
@@ -114,7 +113,7 @@ describe('descriptionKey：只认存储地址的文件名，不做宽泛猜测',
 
 describe('带会话上下文的描述不跨会话共享（防语境串台）', () => {
   it('contextHistory 开启时：同一张图在另一个群重新识别，不复用前一个群的描述', async () => {
-    // 描述里可能掺进 A 群的近期对话与发送者画像（vision prompt 带 context），
+    // 描述里可能掺进 A 群的近期对话（vision prompt 带 context），
     // 复用到 B 群等于把 A 群语境搬过去。这类描述退回会话内私有键。
     const { svc, describeCount } = makeSvc({ contextHistory: { enabled: true, maxMessages: 4 } });
     const p = (session: string) => `data:/images/${session}/onebot/aaaa1111bbbb2222.jpg`;

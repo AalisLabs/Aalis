@@ -66,7 +66,6 @@ function makeSvc(over: Options = {}) {
     video: { mode: over.video ?? 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
-    senderContext: { enabled: false, profileMaxChars: 0 },
   } as unknown as MediaConfigResolved;
   const svc = new MediaServiceImpl(
     {

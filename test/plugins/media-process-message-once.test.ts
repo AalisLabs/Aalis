@@ -51,7 +51,6 @@ function makeSvc(visionGate?: Promise<void>) {
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
-    senderContext: { enabled: false, profileMaxChars: 0 },
   } as unknown as MediaConfigResolved;
   const events = {
     emit: async (name: string, data: { sessionId: string; report: unknown }) => {

@@ -74,12 +74,6 @@ export default defineLocale<Source>()({
   contextHistoryEnabledDescription:
     'When on, recent chat history goes to the model along with images, audio and video, so it can recognize them in context. No effect on Whisper-style speech recognition backends.',
   contextHistoryMaxMessagesLabel: 'Max context messages',
-  senderContextLabel: 'Sender profile injection',
-  senderContextEnabledLabel: "Allow injecting the sender's profile summary when recognizing images",
-  senderContextEnabledDescription:
-    "When on, image recognition includes the sender's user profile summary, helping the model understand what the image is for. Skipped when the profile cannot be read, without affecting recognition.",
-  profileMaxCharsLabel: 'Max profile summary characters',
-  profileMaxCharsDescription: 'Truncated beyond this. 0 disables profile injection.',
   visionUnavailable:
     'The image recognition plugin is installed, but no recognition model can see images: images are still saved, but the main model cannot see their content',
   visionUnavailableFix:

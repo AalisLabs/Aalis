@@ -69,7 +69,6 @@ const MEDIA_CONFIG = {
   video: { mode: 'disabled' },
   animatedImage: { maxFrames: 4 },
   contextHistory: { enabled: false, maxMessages: 0 },
-  senderContext: { enabled: false, profileMaxChars: 0 },
 } as unknown as MediaConfigResolved;
 
 describe('模型调用的用途与会话', () => {

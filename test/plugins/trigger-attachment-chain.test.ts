@@ -138,7 +138,6 @@ async function setup(opts: {
     video: { mode: 'disabled' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
-    senderContext: { enabled: false, profileMaxChars: 0 },
   } as unknown as MediaConfigResolved;
   const svc = new MediaServiceImpl(emptyMediaCaps(silent), cfg);
   svc.registerProcessor({

@@ -120,7 +120,7 @@ function resolveAlias(source: string): string {
  * 写入缓存（空串不缓存）。只交识别出的描述：识别失败的说明由调用方挡在外面（见 {@link VIDEO_FAILURE_TEXTS}）。
  *
  * `shareable=false` 时不跨会话共享——描述若掺进了**当前会话的对话上下文**
- * （contextHistory 开启时 vision prompt 里带着近期聊天，senderContext 也开时还有发送者画像），
+ * （contextHistory 开启时 vision prompt 里带着近期聊天），
  * 那它就是「这张图在这个群此刻的解读」，复用到别的群等于把 A 群的语境搬进 B 群。
  * 这类描述退回按存储地址（含会话目录）做键，只在本会话内复用。
  */

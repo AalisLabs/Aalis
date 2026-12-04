@@ -520,7 +520,6 @@ describe('真实写入方产出的路径判据都接受', () => {
       video: { mode: 'disabled' },
       animatedImage: { maxFrames: 4 },
       contextHistory: { enabled: false, maxMessages: 0 },
-      senderContext: { enabled: false, profileMaxChars: 0 },
     } as unknown as MediaConfigResolved;
     const svc = new MediaServiceImpl(emptyMediaCaps(silentLogger() as Logger), cfg);
     const msg = {

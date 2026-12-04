@@ -70,7 +70,6 @@ function makeSvc(recognizeOnArrival = false): MediaServiceImpl {
     video: { mode: 'disabled', maxFrames: 5, framePrefix: '[画面] ' },
     audio: { mode: 'disabled' },
     contextHistory: { enabled: false },
-    senderContext: false,
   } as unknown as MediaConfigResolved;
   // 无提供者的能力桩：动图判定与抽帧都不碰服务
   const caps = emptyMediaCaps({ info: vi.fn(), warn, debug: vi.fn() } as unknown as Logger);

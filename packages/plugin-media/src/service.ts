@@ -134,7 +134,7 @@ function settleBy<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /**
- * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史与发送者画像。三者都可缺席（各自路径降级）。
+ * 调度器用到的能力。llm / asr 是 processor 池的两个来源；memory 供识别上下文取历史。三者都可缺席（各自路径降级）。
  * lifecycle 给本插件这次激活的中止信号：来消息即识别是本插件自己发起的处理，下载、ffprobe、ffmpeg 与模型调用接它；替调用方做的
  * （describe、transcribe、describeImage、describeVideo 等）把调用方的信号与它合起来（见 callSignal）。停用时这些都随之停下
  */
@@ -204,8 +204,6 @@ export interface MediaConfigResolved {
   animatedImage: { maxFrames: number };
   /** 是否在调用多模态 processor 时注入聊天上下文 */
   contextHistory: { enabled: boolean; maxMessages: number };
-  /** vision 上下文中是否注入发送者画像（user-profile 摘要等先验信息） */
-  senderContext: { enabled: boolean; profileMaxChars: number };
 }
 
 export class MediaServiceImpl implements MediaService {
@@ -527,7 +525,7 @@ export class MediaServiceImpl implements MediaService {
 
     // 多模态上下文：在进入任何 processor 调用前构造一次，后续复用。
     const ctxText = this.cfg.contextHistory.enabled
-      ? await safeBuildContext(this.contextCaps, msg, this.cfg.contextHistory.maxMessages, this.cfg.senderContext)
+      ? await safeBuildContext(this.contextCaps, msg, this.cfg.contextHistory.maxMessages)
       : undefined;
 
     // 描述是否可跨会话复用：带了本会话对话上下文的描述属于「此群此刻的解读」，
@@ -1087,10 +1085,9 @@ async function safeBuildContext(
   caps: ContextCaps,
   msg: IncomingMessage,
   beforeLimit: number,
-  senderCfg: { enabled: boolean; profileMaxChars: number } | undefined,
 ): Promise<string | undefined> {
   try {
-    const text = await buildIncomingImageContext(caps, msg, beforeLimit, senderCfg);
+    const text = await buildIncomingImageContext(caps, msg, beforeLimit);
     return text && text.trim().length > 0 ? text : undefined;
   } catch (err) {
     caps.logger.debug(`识别上下文构造失败，跳过: ${err instanceof Error ? err.message : err}`);

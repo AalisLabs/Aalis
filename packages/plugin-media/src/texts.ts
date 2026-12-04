@@ -68,12 +68,6 @@ const SOURCE = {
   contextHistoryEnabledDescription:
     '开启后，识别图片、音频与视频时把近期聊天记录一并交给模型，让它联系上下文识别。对 Whisper 类语音识别后端无效。',
   contextHistoryMaxMessagesLabel: '上下文最大消息条数',
-  senderContextLabel: '发送者画像注入',
-  senderContextEnabledLabel: '允许在识图时注入发送者的用户画像摘要',
-  senderContextEnabledDescription:
-    '开启后，识别图片时带上发送者的用户画像摘要，帮助模型理解图片的用意。读不到画像时跳过，不影响识别。',
-  profileMaxCharsLabel: '画像摘要最大字符数',
-  profileMaxCharsDescription: '超过截断。填 0 等于禁用画像注入。',
   visionUnavailable: '装了识图插件，但没有能看图的识别模型：图片照样存下，主模型看不到内容',
   visionUnavailableFix:
     '在模型服务里加一个能看图的模型，再到「多模态媒体识别」的「图像识别 → 识别模型」里选它（留空则自动选用）',

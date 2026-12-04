@@ -27,7 +27,6 @@ function cfg(): MediaConfigResolved {
     video: { mode: 'frames-only', maxFrames: 1, framePrefix: '[画面] ' },
     animatedImage: { maxFrames: 4 },
     contextHistory: { enabled: false, maxMessages: 0 },
-    senderContext: { enabled: false, profileMaxChars: 0 },
   } as unknown as MediaConfigResolved;
 }
 

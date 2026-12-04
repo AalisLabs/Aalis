@@ -126,7 +126,6 @@ async function boot(
     video: { mode: video },
     audio: { mode: 'enabled' },
     contextHistory: { enabled: false },
-    senderContext: { enabled: false },
   });
   if (!bound.media.present) throw new Error(`plugin-media 没有激活：${app.plugins.getPlugin(mediaPlugin.name)?.error}`);
   const service: MediaService | undefined = bound.media.use;

@@ -226,23 +226,6 @@ const configSchema = defineConfig({
       },
     },
   },
-  senderContext: {
-    label: t('senderContextLabel'),
-    fields: {
-      enabled: {
-        type: 'boolean',
-        label: t('senderContextEnabledLabel'),
-        default: true,
-        description: t('senderContextEnabledDescription'),
-      },
-      profileMaxChars: {
-        type: 'number',
-        label: t('profileMaxCharsLabel'),
-        default: 200,
-        description: t('profileMaxCharsDescription'),
-      },
-    },
-  },
 });
 
 function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
@@ -279,10 +262,6 @@ function resolveCfg(cfg: ConfigOf<typeof configSchema>): MediaConfigResolved {
     contextHistory: {
       enabled: cfg.contextHistory.enabled,
       maxMessages: Math.max(0, cfg.contextHistory.maxMessages),
-    },
-    senderContext: {
-      enabled: cfg.senderContext.enabled,
-      profileMaxChars: Math.max(0, cfg.senderContext.profileMaxChars),
     },
   };
 }
