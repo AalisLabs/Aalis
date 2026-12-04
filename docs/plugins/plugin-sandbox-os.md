@@ -29,6 +29,8 @@ definePlugin({
 - macOS 上探测失败：「sandbox-exec 跑不起来（退出码、终止信号或启动报错）：它是 macOS 自带的，确认 /usr/bin/sandbox-exec 能执行后重载本插件」；
 - 别的系统：「这个系统（平台名）上还没有沙箱，这一版只支持 macOS」。
 
+这时命令在沙箱里跑的几档每条命令都要批准、批了在本机执行；触及在审批卡、`/mode`、给模型的环境说明与「系统沙箱」诊断里写明这条原因（[plugin-reach](./plugin-reach.md)）。
+
 ## 规则怎么翻
 
 规则默认拒，后写的压过先写的，照策略写明的先后（[api-reach](../api/api-reach.md) 的「沙箱策略」）：

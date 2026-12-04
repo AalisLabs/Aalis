@@ -113,6 +113,7 @@ export function fullCredential(): ReachCredential {
     owner: true,
     baseEnv: async () => ({}),
     canonical: async path => path,
+    noSandbox: () => undefined,
   });
 }
 

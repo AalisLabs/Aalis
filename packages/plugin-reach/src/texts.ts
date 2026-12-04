@@ -1,4 +1,4 @@
-// 本插件自己的原文字典：显示名、三项按会话设置、目录不能用的原因、/dir 一组与 /mode 的说明与回话
+// 本插件自己的原文字典：显示名、按会话设置与配置项、目录不能用的原因、/dir 一组与 /mode 的说明与回话、没有可用的沙箱时的说明
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
@@ -62,6 +62,12 @@ const SOURCE = {
   modeCurrent: '这个会话的档位：{tier}',
   modeTier: '{name}（{label}）：{summary}',
   modeHint: '改这个会话的档位：/mode <档位的名字>',
+  modeNoSandbox: '这台机器上没有可用的沙箱（{reason}）：{tiers, list}这几档的命令每条都要批准，批了在本机直接执行',
+  // 没有可用的沙箱
+  sandboxMissing: '没有插件提供沙箱：装上并启用提供沙箱的插件',
+  checkSandbox: '沙箱能用',
+  checkNoSandbox: '没有可用的沙箱：{reason}',
+  checkNoSandboxDetail: '{tiers, list}这几档的命令每条都要批准，批了在本机直接执行',
 } as const;
 export type Source = typeof SOURCE;
 

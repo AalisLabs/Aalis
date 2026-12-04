@@ -116,6 +116,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
       owner: true,
       baseEnv: async () => ({}),
       canonical: path => realOf(path, process.platform),
+      noSandbox: () => undefined,
     },
   );
 }

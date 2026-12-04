@@ -511,7 +511,7 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 
 > 插件开了本机端口、或连着替这个实例存数据或持有凭据的本机服务时，经触及的 `guardLocalPort` 登记端口（连的地址用 `loopbackPort` 判是不是本机）；要给命令读的只读文件经 `shareReadRoot` 登记它的根。
 
-沙箱不能用时不退回在本机直接跑：命令出不出沙箱由触及判，在本机执行是要人批准的申请。
+沙箱不能用时不退回在本机直接跑：命令出不出沙箱由触及判，在本机执行是要人批准的申请。审批卡、`/mode`、给模型的环境说明与「系统沙箱」诊断写明没有可用的沙箱与原因（[plugin-reach](../plugins/plugin-reach.md)）。
 
 隔离档里的命令另有上限（触及插件的配置，见 [plugin-reach](../plugins/plugin-reach.md)）：单条命令的时长（转到后台的接着算）、每个进程的 CPU 秒数、聊天窗口的文件夹与本会话临时区合计的大小（每条命令起之前量，单个文件经系统的文件大小上限）。内存与进程数在 macOS 上限不住；单条命令在两次量之间写进多个文件，合计可以超过一次。
 

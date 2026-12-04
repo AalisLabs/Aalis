@@ -424,7 +424,7 @@ describe('给模型的环境说明', () => {
     expect(await spec?.build({ platform: 'webui', inputs: [], dryRun: false, messages: [] })).toBeNull();
   });
 
-  it('档位、主目录、附加目录与当前目录各一行；关闭档只有档位', async () => {
+  it('档位、没有可用的沙箱（没起沙箱插件）、主目录、附加目录与当前目录各一行；关闭档只有档位', async () => {
     const started = await start();
     const { project, sm, session, call, tier } = started;
     const notes = dir(join(dirs.base, 'notes'));
@@ -434,6 +434,7 @@ describe('给模型的环境说明', () => {
     expect(await environment(started, session)).toBe(
       [
         '档位：工作区——命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+        '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
         `附加目录：${notes}`,
         `当前目录：${sub}`,
@@ -449,6 +450,7 @@ describe('给模型的环境说明', () => {
     expect(await environment(started, session)).toBe(
       [
         '档位：工作区——命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+        '没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件）：每条命令都要批准，批了在本机直接执行',
         `主目录：${project}`,
         `当前目录：${project}`,
       ].join('\n'),

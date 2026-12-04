@@ -732,6 +732,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-reach：插件配置加 `limitSeconds`（缺省 1800）、`limitCpuSeconds`（600）、`limitFolderMegabytes`（1024）。隔离档的凭据带上限，量聊天窗口的文件夹与本会话临时区（工作区的会话只量本会话临时区）；判定里有执行命令时先量，合计超了或量不出时判不行，不问 owner。
 - @aalis/api-sandbox：`prepareCommand` 的 `start` 照凭据的上限起命令：到了时长停下并在错误输出末尾写明；Windows 之外经 sh 的 `ulimit` 限每个进程的 CPU 秒数与单个文件的大小。`exec` 与 `pdf_convert` 在隔离档里随之受限。
 
+### 没有可用的沙箱时写明
+
+- @aalis/plugin-reach：可选依赖 `sandbox` 与 `doctor`。没有插件提供沙箱、或提供的那一家报不能用时，要在沙箱外执行的命令在审批卡与回给模型的话里写「没有可用的沙箱（原因），要在本机直接执行」，原先写「要在沙箱外执行」；`/mode` 的列表多一行原因与「只读、隔离、工作区这几档的命令每条都要批准，批了在本机直接执行」；给模型的环境说明在这几档多一行；登记诊断检查 `reach.sandbox`（没有可用的沙箱时 warn）。
+
 ### OKX 动资金与仓位的工具默认只给 owner、要确认
 
 - @aalis/plugin-okx-trading：下单、撤单、改单、批量下单与撤单、平仓、杠杆与仓位模式、保证金、策略委托与撤销、划转这 12 个工具，默认门槛从 2 级改成只有 owner，每次调用要确认（出审批卡），定时任务等自主的一轮里调不成。要改回的在权限插件的 `authorityOverrides` 里逐个写，如 `"tool:okx_place_order": { level: 2, confirm: false }`。查询类工具不变。

@@ -7,6 +7,7 @@ import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型（
 import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
+import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
@@ -25,6 +26,7 @@ import {
   TIER_TRAITS,
   withRealRoots,
 } from '@aalis/api-reach';
+import { sandbox } from '@aalis/api-sandbox';
 import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
@@ -48,6 +50,9 @@ import { checkWorkDir, dirWord, expandDir, overlapRefusal, sameDir } from './wor
 // 与子进程环境，判人给的目录能不能当项目工作区、给场所增删附加目录，并登记在会话里看与改它所在场所的附加目录的
 // /dir status、/dir add、/dir rm，与看、改档位的 /mode。
 // ════════════════════════════════════════════════════════════
+
+/** 「系统沙箱」诊断的检查项 id */
+const SANDBOX_CHECK = 'reach.sandbox';
 
 /** 五档的名字与一句说明：设置的可选项与 /mode 的列表都按 ACCESS_TIERS 的先后取 */
 const TIER_TEXTS: Record<AccessTier, { label: TextRef; summary: TextRef }> = {
@@ -147,6 +152,13 @@ const uses = {
   commands: optional(commands),
   /** 给模型的环境说明；缺席时同样登记留着 */
   contributions: optional(contributions),
+  /**
+   * 命令进不进得了沙箱：不在或报不能用时，命令在沙箱里跑的档位每条命令都按在本机执行来批（prepareCommand 判）；审批卡、/mode、
+   * 给模型的环境说明与「系统沙箱」诊断写明原因，每次现看
+   */
+  sandbox: optional(sandbox),
+  /** 「系统沙箱」诊断；缺席时登记留着，它上线后生效 */
+  doctor: optional(doctor),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -165,6 +177,16 @@ async function run(caps: Caps): Promise<void> {
   const lookup = (id: string) => sm.getSession(id);
   const fields = caps.sessionSettings.use.fields(configSchema, caps);
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
+  /** 此刻没有可用的沙箱的原因：没有插件提供，或提供的那一家报不能用；能用时没有 */
+  const noSandbox = (): TextRef | undefined => {
+    if (!caps.sandbox.present) return t('sandboxMissing');
+    const { status } = caps.sandbox.use;
+    return status.available ? undefined : status.reason;
+  };
+  /** 命令在沙箱里跑的几档的名字：没有可用的沙箱时，这几档的命令每条都要批准 */
+  const sandboxTiers = ACCESS_TIERS.filter(tier => TIER_TRAITS[tier].exec === 'sandbox').map(
+    tier => TIER_TEXTS[tier].label,
+  );
 
   // 清单与路径比较一律用真实路径：安装集可能经符号链接给出，用户主目录同理；清单里链接出去的根按真实路径补一份
   const given = caps.paths.use;
@@ -336,6 +358,7 @@ async function run(caps: Caps): Promise<void> {
         owner: caps.authority.present && caps.authority.use.isOwner(actor.platform, actor.userId),
         canonical: (path: string) => realOf(path, lists.platform),
         currentDir: session?.currentDir,
+        noSandbox,
       };
       const credential =
         session !== undefined && detached(session)
@@ -415,7 +438,8 @@ async function run(caps: Caps): Promise<void> {
     shareReadRoot: path => counted(sharedRoots, path),
   };
 
-  // 给模型的环境说明：档位一行；有本地效果的档位另有主目录、附加目录（有才写）与当前目录（会话字段，没有时是主目录）。
+  // 给模型的环境说明：档位一行；命令在沙箱里跑的档位此刻没有可用的沙箱时另一行写明；有本地效果的档位另有主目录、附加目录
+  // （有才写）与当前目录（会话字段，没有时是主目录）。
   // 会话级、偶尔才变，放在历史之前
   caps.contributions.use.contribute('agent:prompt', {
     id: 'environment',
@@ -427,8 +451,10 @@ async function run(caps: Caps): Promise<void> {
       const head = `档位：${toSource(label)}——${toSource(summary)}`;
       if (TIER_TRAITS[tier].exec === 'none') return head;
       const { home, extraRoots } = dirsOf(view.sessionId);
+      const missing = TIER_TRAITS[tier].exec === 'sandbox' ? noSandbox() : undefined;
       return [
         head,
+        ...(missing ? [`没有可用的沙箱（${toSource(missing)}）：每条命令都要批准，批了在本机直接执行`] : []),
         `主目录：${home}`,
         ...(extraRoots.length > 0 ? [`附加目录：${extraRoots.join('、')}`] : []),
         `当前目录：${sm.getSession(view.sessionId)?.currentDir ?? home}`,
@@ -478,15 +504,35 @@ async function run(caps: Caps): Promise<void> {
       const { sessionId, platform, actor } = argv.session;
       if (given === undefined) {
         const now = fields.get(sessionId, { platform }).tier;
+        const missing = noSandbox();
         return textLines([
           t('modeCurrent', { tier: TIER_TEXTS[now].label }),
           ...ACCESS_TIERS.map(tier => t('modeTier', { name: tier, ...TIER_TEXTS[tier] })),
+          ...(missing ? [t('modeNoSandbox', { reason: missing, tiers: sandboxTiers })] : []),
           t('modeHint'),
         ]);
       }
       const item = `${lifecycle.use.id}/tier`;
       return (await caps.sessionSettings.use.setAs(actor, sessionId, item, String(given))).text;
     });
+
+  // 「系统沙箱」诊断由触及登记：没有插件提供沙箱时也报
+  caps.doctor.use.registerCheck({
+    id: SANDBOX_CHECK,
+    category: 'env',
+    run() {
+      const missing = noSandbox();
+      return missing
+        ? {
+            id: SANDBOX_CHECK,
+            category: 'env',
+            level: 'warn',
+            message: t('checkNoSandbox', { reason: missing }),
+            detail: t('checkNoSandboxDetail', { tiers: sandboxTiers }),
+          }
+        : { id: SANDBOX_CHECK, category: 'env', level: 'ok', message: t('checkSandbox') };
+    },
+  });
 
   // 删会话时在后台删它的临时区，不阻塞删会话；删不掉记 warn。它是根会话时连同环境快照
   events.use.on('session:deleted', sessionId => {

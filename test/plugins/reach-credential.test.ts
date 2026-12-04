@@ -19,6 +19,7 @@ const deps = {
   owner: true,
   baseEnv: async () => ({ PATH: '/usr/bin' }),
   canonical: async (path: string) => path,
+  noSandbox: () => undefined,
 };
 
 /** 一张凭据与换档的把手；baseEnv 不给时取环境当场交回 */
@@ -172,6 +173,41 @@ describe('回给模型的话按原因写，不带档位名', () => {
     expect(await credential.require([READ])).toEqual({
       allowed: false,
       message: '读 /u/code/proj/a.ts：这个会话关掉了本机的读写与执行，没有本地效果',
+    });
+  });
+});
+
+describe('没有可用的沙箱', () => {
+  const REASON = { i18n: 'zz', key: 'zz', source: 'zz-没有沙箱' };
+  /** 签发时交给凭据的「此刻没有可用的沙箱的原因」是 REASON */
+  const unsandboxed = (onBoundary: 'ask' | 'deny' = 'ask') =>
+    issueCredential(() => reachOf({ ...PROJECT, onBoundary }), { ...deps, noSandbox: () => REASON });
+  const HOST: ReachRequest = { effect: 'exec', host: true };
+
+  it('在沙箱外执行：卡上、没有审批时与越界策略为拒时的回话写明没有可用的沙箱与原因，要在本机直接执行', async () => {
+    const judged: Judgment[][] = [];
+    const approve = async (judgments: readonly Judgment[]) => {
+      judged.push([...judgments]);
+      return { ok: true } as const;
+    };
+    expect(await unsandboxed().require([HOST], approve)).toEqual({ allowed: true });
+    expect(judged).toEqual([
+      [{ ok: true, inRange: false, ask: '在沙箱外执行命令：没有可用的沙箱（zz-没有沙箱），要在本机直接执行' }],
+    ]);
+    expect(await unsandboxed().require([HOST])).toEqual({
+      allowed: false,
+      message: '在沙箱外执行命令：没有可用的沙箱（zz-没有沙箱），要在本机直接执行，要 owner 批准，这里没有可用的审批',
+    });
+    expect(await unsandboxed('deny').require([HOST])).toEqual({
+      allowed: false,
+      message: '在沙箱外执行命令：没有可用的沙箱（zz-没有沙箱），要在本机直接执行，越界策略是直接拒绝',
+    });
+  });
+
+  it('别的原因照旧写：没有可用的沙箱只改在沙箱外执行那一句', async () => {
+    expect(await unsandboxed().require([{ effect: 'write', path: '/u/elsewhere/x' }])).toEqual({
+      allowed: false,
+      message: '写 /u/elsewhere/x：超出了可写范围，要 owner 批准，这里没有可用的审批',
     });
   });
 });

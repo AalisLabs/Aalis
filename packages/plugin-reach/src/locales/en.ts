@@ -69,4 +69,11 @@ export default defineLocale<Source>()({
   modeCurrent: "This session's access tier: {tier}",
   modeTier: '{name} ({label}): {summary}',
   modeHint: "Change this session's tier: /mode <tier name>",
+  modeNoSandbox:
+    'No sandbox is available on this machine ({reason}): in {tiers, list}, every command needs approval and, once approved, runs directly on this machine',
+  sandboxMissing: 'No plugin provides a sandbox: install and enable one that does',
+  checkSandbox: 'Sandbox available',
+  checkNoSandbox: 'No sandbox available: {reason}',
+  checkNoSandboxDetail:
+    'In {tiers, list}, every command needs approval and, once approved, runs directly on this machine',
 });

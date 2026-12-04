@@ -136,7 +136,15 @@ describe('沙箱不在、全权档：命令在本机执行', () => {
     const marker = join(outside, 'host.txt');
     expect(await exec(`touch '${marker}'`)).toMatchObject({ error: '没批' });
     expect(existsSync(marker)).toBe(false);
-    expect(cards).toEqual([[{ ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' }]]);
+    expect(cards).toEqual([
+      [
+        {
+          ok: true,
+          inRange: false,
+          ask: '在沙箱外执行命令：没有可用的沙箱（没有插件提供沙箱：装上并启用提供沙箱的插件），要在本机直接执行',
+        },
+      ],
+    ]);
     grantAll();
     expect(await exec(`touch '${marker}'`)).toMatchObject({ exitCode: 0 });
     expect(existsSync(marker)).toBe(true);

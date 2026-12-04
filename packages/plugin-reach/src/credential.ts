@@ -21,7 +21,7 @@ import {
   type ReachRequest,
   sandboxPolicyOf,
 } from '@aalis/api-reach';
-import { toSource } from '@aalis/schema-i18n';
+import { type TextRef, toSource } from '@aalis/schema-i18n';
 import { basicEnv, sandboxEnv } from './process-env.js';
 
 interface CredentialDeps {
@@ -37,6 +37,8 @@ interface CredentialDeps {
   canonical(path: string): Promise<string>;
   /** 会话记着的当前目录：凭据的 cwd 取它，没有时取主目录 */
   currentDir?: string;
+  /** 此刻没有可用的沙箱的原因，能用时没有：要在沙箱外执行的命令按它写明为什么 */
+  noSandbox(): TextRef | undefined;
 }
 
 /** current 每次调用都算出这次调用当时的触及；noLocal 是没有本地效果时回给模型的缘由 */
@@ -67,12 +69,13 @@ export function issueCredential(
     async require(requests, approve) {
       const targets = await Promise.all(requests.map(canonicalOf));
       const reach = now();
+      const unsandboxed = deps.noSandbox();
       const judged = targets.map(request => ({ request, decision: judgeReach(reach, request) }));
       const unmet = judged.flatMap(({ request, decision }) =>
         decision.verdict === 'allow' ? [] : [{ request, decision }],
       );
       const refused = unmet.find(({ decision }) => decision.verdict === 'deny') ?? (approve ? undefined : unmet[0]);
-      if (refused) return { allowed: false, message: explain(refused.decision, refused.request, noLocal) };
+      if (refused) return { allowed: false, message: explain(refused.decision, refused.request, noLocal, unsandboxed) };
       // 有拒的已经回了，此刻有本地效果；超了上限的不问 owner
       const limits = reach.exec === 'none' ? undefined : reach.limits;
       if (limits && targets.some(request => request.effect === 'exec')) {
@@ -84,7 +87,7 @@ export function issueCredential(
         judged.map(({ request, decision }) => ({
           ok: true,
           inRange: inFence(reach, request),
-          ...(decision.verdict === 'ask' && { ask: `${subjectOf(request)}：${why(decision.reason)}` }),
+          ...(decision.verdict === 'ask' && { ask: `${subjectOf(request)}：${why(decision.reason, unsandboxed)}` }),
         })),
       );
       if (!verdict.ok) return { allowed: false, message: toSource(verdict.reason) };
@@ -195,16 +198,18 @@ function explain(
   decision: Exclude<ReachDecision, { verdict: 'allow' }>,
   request: ReachRequest,
   noLocal: string,
+  unsandboxed: TextRef | undefined,
 ): string {
   const subject = subjectOf(request);
-  if (decision.verdict === 'ask') return `${subject}：${why(decision.reason)}，要 owner 批准，这里没有可用的审批`;
+  if (decision.verdict === 'ask')
+    return `${subject}：${why(decision.reason, unsandboxed)}，要 owner 批准，这里没有可用的审批`;
   switch (decision.rule) {
     case 'no-local-effect':
       return `${subject}：${noLocal}，没有本地效果`;
     case 'by-id-path':
       return `${subject}：这种写法按编号够到文件，判不出是哪个路径，换成真实路径`;
     case 'boundary-policy':
-      return `${subject}：${why(decision.reason)}，越界策略是直接拒绝`;
+      return `${subject}：${why(decision.reason, unsandboxed)}，越界策略是直接拒绝`;
   }
 }
 
@@ -221,9 +226,12 @@ function subjectOf(request: ReachRequest): string {
   }
 }
 
-function why(reason: ReachAskReason): string {
+/** unsandboxed 是此刻没有可用的沙箱的原因：有它时，要在沙箱外执行写成没有可用的沙箱、要在本机直接执行 */
+function why(reason: ReachAskReason, unsandboxed: TextRef | undefined): string {
   switch (reason.kind) {
     case 'boundary':
+      if (reason.target === 'host-exec' && unsandboxed)
+        return `没有可用的沙箱（${toSource(unsandboxed)}），要在本机直接执行`;
       return {
         'read-path': '不在这个会话可读的范围里',
         'write-path': '超出了可写范围',
