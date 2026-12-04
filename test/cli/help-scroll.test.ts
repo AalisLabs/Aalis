@@ -37,7 +37,7 @@ describe('帮助页滚动', () => {
     const { total, scroll } = scrollOf(after);
     // 正文 14 行：20 行的终端减去头部、分隔线、底栏与视图说明的框（3 行）
     expect(scroll).toBe(total - 14);
-    expect(after).toContain('输入 /help 列出 Aalis 的指令');
+    expect(after).toContain('退出时自动恢复原终端内容');
     expect(after).not.toContain('视图切换');
   });
 

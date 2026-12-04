@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════
 // 终端界面：接管终端（备用屏、原始模式），画头部、正文、输入框或审批卡、底栏。两个视图：聊天与帮助。
-// 聊天区画当前会话的时间线条目与本地行；说的话经会话协议发出：还没有会话时先建一个、订上，再发。审批按连接推来，卡片是模态的，
-// 用方向键加回车或专用快捷键应答，打字与回车不算应答；有按键才算在场。
+// 聊天区画当前会话的时间线条目与本地行；说的话经会话协议发出：还没有会话时先建一个、订上，再发；/new、/resume 换会话（见
+// commands.ts）。审批按连接推来，卡片是模态的，用方向键加回车或专用快捷键应答，打字与回车不算应答；有按键才算在场。
 // 界面文字按实例全局层的语言渲染（由客户端取来），帧里的文字已由会话服务渲染
 // ════════════════════════════════════════════════════════════
 
@@ -13,6 +13,7 @@ import chalk from 'chalk';
 import cliTruncate from 'cli-truncate';
 import stringWidth from 'string-width';
 import { ChatLog } from './chat-log.js';
+import { type LocalCommand, parseLocal, sessionRow } from './commands.js';
 import { type Entry, groupSummary, languageOf, type Row, type ToolCallItem, toolLine } from './fold.js';
 import {
   type Approval,
@@ -85,6 +86,8 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
   /** 提交的行依次发出：还没有会话时要先建、订上，后一行不能越过前一行先发出 */
   private delivering: Promise<void> = Promise.resolve();
   private readonly log = new ChatLog();
+  /** /resume 最近一次列出的会话，按编号 */
+  private listed: string[] = [];
   /** 连续的工具调用全部展开（Ctrl+O）；重启回到收起 */
   private expanded = false;
   private helpScroll = 0;
@@ -333,9 +336,14 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     this.systemLine(line(sanitizeForCard(card.tool)));
   }
 
-  /** 聊天区留一行系统消息（审批结算、一行没有发出） */
-  private systemLine(text: TextRef): void {
-    this.log.append([`${this.formatHead(chalk.yellow('◆ System'))}${this.deps.localize(text)}`]);
+  /** 聊天区留一段系统消息（审批结算、一行没有发出、列出的会话）：一项一行，第一行带标签 */
+  private systemLine(...texts: Array<TextRef | string>): void {
+    this.log.append(
+      this.block(
+        chalk.yellow('◆ System'),
+        texts.map(text => this.deps.localize(text)),
+      ),
+    );
     if (this.view !== 'chat') this.unreadChat++;
     this.queueRender();
   }
@@ -360,8 +368,51 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
     if (!text) return;
     this.history.push(text);
     if (this.history.length > 100) this.history.shift();
-    // 斜杠指令同样原样发出，由实例的指令服务处理。一行没发出去不挡后面的行
-    this.delivering = this.delivering.then(() => this.deliver(text)).catch(err => this.notSent(err));
+    // /new、/resume 由客户端处理，别的斜杠指令同样原样发出，由实例的指令服务处理；与发出的行排在同一队里，换了会话之后的话发到
+    // 新会话。一行没发出去不挡后面的行
+    const command = parseLocal(text);
+    this.delivering = this.delivering
+      .then(() => (command ? this.local(command) : this.deliver(text)))
+      .catch(err => this.notSent(err));
+  }
+
+  /** 客户端自己处理的指令：换会话先清空聊天区，订上之后画它快照里的条目；没成时聊天区写一行原因 */
+  private async local(command: LocalCommand): Promise<void> {
+    const { view } = this.deps;
+    if (command.name === 'usage') return this.systemLine(t('localUsage'));
+    if (command.name === 'new') {
+      this.log.clear();
+      return view.open(undefined);
+    }
+    if (command.target === undefined) return this.listSessions();
+    // 纯数字是最近一次列出的编号，别的是会话 id
+    let sessionId = command.target;
+    if (/^\d+$/.test(sessionId)) {
+      const index = Number(sessionId);
+      const listed = this.listed[index - 1];
+      if (listed === undefined) return this.systemLine(t('resumeMissing', { index }));
+      sessionId = listed;
+    }
+    this.log.clear();
+    await view
+      .open(sessionId)
+      .catch(err => this.systemLine(t('subscribeFailed', { session: sessionId, reason: this.reasonOf(err) })));
+  }
+
+  /** 列出「我的」区的前 20 个会话（排法同会话列表），记下编号 */
+  private async listSessions(): Promise<void> {
+    const { view } = this.deps;
+    try {
+      const { sessions } = await view.request('sessions/list', { section: 'owner', limit: 20 });
+      this.listed = sessions.map(session => session.id);
+      const current = view.current();
+      this.systemLine(
+        sessions.length > 0 ? t('resumeHeading') : t('resumeEmpty'),
+        ...sessions.map((session, i) => sessionRow(session, i + 1, session.id === current, this.deps.localize)),
+      );
+    } catch (err) {
+      this.systemLine(t('listFailed', { reason: this.reasonOf(err) }));
+    }
   }
 
   /** 发出一行：还没有会话时先建一个（默认工作区）、订上，这一轮的条目从头画进聊天区 */
@@ -734,6 +785,13 @@ const helpPage = (app: string) => ({
         ['Ctrl+J', t('helpNewline')],
         ['Shift+Ent', t('helpShiftNewline')],
         ['↑ / ↓', t('helpHistory')],
+      ],
+    },
+    {
+      title: t('helpSessions'),
+      rows: [
+        ['/new', t('helpNew')],
+        ['/resume', t('helpResume')],
       ],
     },
     {

@@ -55,6 +55,13 @@ export class ChatLog {
     this.trim();
   }
 
+  /** 换了会话：全部清掉 */
+  clear(): void {
+    this.entries.length = 0;
+    this.byId.clear();
+    this.open.clear();
+  }
+
   /** 快照：表里的条目整份换成这些，本地行留在原处 */
   load(items: readonly TimelineItem[]): void {
     this.entries.splice(0, this.entries.length, ...this.entries.filter(entry => 'lines' in entry));

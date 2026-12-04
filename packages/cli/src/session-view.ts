@@ -151,10 +151,28 @@ export class SessionView {
     this.pending.clear();
   }
 
-  /** 跟上这个会话：订上它；订不上时以 RequestFailed 或 ConnectionLost 失败 */
-  async open(sessionId: string): Promise<void> {
+  /**
+   * 换到这个会话：退订原来的、订上它；不给会话时只退订，没有当前会话（下一句话再建）。订不上时以 RequestFailed 失败、不再跟着
+   * 它；没有连接时以 ConnectionLost 失败，照样跟着它，接上新连接时再订
+   */
+  async open(sessionId: string | undefined): Promise<void> {
+    const previous = this.sessionId;
     this.sessionId = sessionId;
-    await this.subscribe();
+    // 退订不成（连接断了、本来就没订上）不用管：别的会话的推送照样丢掉
+    if (previous !== undefined && previous !== sessionId) {
+      this.request('session/unsubscribe', { sessionId: previous }).catch(() => {});
+    }
+    if (sessionId === undefined) {
+      // 重连时发出、还没回的订阅：回来的快照不再交给聊天区
+      this.generation++;
+      return;
+    }
+    try {
+      await this.subscribe();
+    } catch (err) {
+      if (err instanceof RequestFailed && this.sessionId === sessionId) this.sessionId = undefined;
+      throw err;
+    }
   }
 
   /** 发一个请求，回应之后的下一拍落定；没有连接时以 ConnectionLost 失败 */

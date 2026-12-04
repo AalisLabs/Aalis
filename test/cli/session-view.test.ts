@@ -293,4 +293,77 @@ describe('终端客户端的会话视图：握手、后台任务与连接', () =
     await v.view.attach(again.link);
     await expect.poll(() => v.lost).toEqual([[SESSION, '<会话不在>']]);
   });
+
+  it('换到另一个会话：退订原来的、订上新的，快照整份交出；原来那个会话的推送丢掉', async () => {
+    const v = await following();
+    await v.view.open('s2');
+    expect(v.fake.requests.slice(-2)).toEqual([
+      { method: 'session/unsubscribe', params: { sessionId: SESSION } },
+      { method: 'session/subscribe', params: { sessionId: 's2' } },
+    ]);
+    expect(v.view.current()).toBe('s2');
+    expect(v.loads).toHaveLength(2);
+    v.fake.push('item/started', pushed(1, said('a1', '<原来的>')));
+    v.fake.push('item/started', pushed(1, said('b1', '<新的>'), EPOCH, 's2'));
+    expect(v.items.map(item => item.itemId)).toEqual(['b1']);
+  });
+
+  it('换到当前的会话：不退订，重新订上，快照再整份交出', async () => {
+    const v = await following();
+    await v.view.open(SESSION);
+    expect(v.fake.called('session/unsubscribe')).toBe(0);
+    expect(v.fake.called('session/subscribe')).toBe(2);
+    expect(v.loads).toHaveLength(2);
+  });
+
+  it('重连时重新订阅还没回就另起会话：回来的快照不交', async () => {
+    const v = await following();
+    v.view.drop();
+    const gate = deferred<void>();
+    const again = fakeServer(v.view, {
+      'session/subscribe': async () => {
+        await gate.promise;
+        return { epoch: EPOCH, seq: 0, items: [said('a1', '<原来的>')], approvals: [] };
+      },
+    });
+    await v.view.attach(again.link);
+    expect(again.called('session/subscribe')).toBe(1);
+    await v.view.open(undefined);
+    gate.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(v.loads).toHaveLength(1);
+  });
+
+  it('另起会话（不给会话）：退订原来的，没有当前会话，推送丢掉，接上新连接时也不再订', async () => {
+    const v = await following();
+    await v.view.open(undefined);
+    expect(v.fake.requests.at(-1)).toEqual({ method: 'session/unsubscribe', params: { sessionId: SESSION } });
+    expect(v.view.current()).toBeUndefined();
+    v.fake.push('item/started', pushed(1, said('a1', '<原来的>')));
+    expect(v.items).toEqual([]);
+    v.view.drop();
+    const again = fakeServer(v.view);
+    await v.view.attach(again.link);
+    expect(again.called('session/subscribe')).toBe(0);
+  });
+
+  it('换到的会话订不上（不存在）：以 RequestFailed 失败，不再跟着它；连接断了时照样跟着，接上新连接时再订', async () => {
+    const v = await following({
+      'session/subscribe': ({ sessionId }) => {
+        if (sessionId === 'gone') throw new RequestFailed('<会话不在>', 'not-found');
+        return { epoch: EPOCH, seq: 0, items: [], approvals: [] };
+      },
+    });
+    await expect(v.view.open('gone')).rejects.toBeInstanceOf(RequestFailed);
+    expect(v.view.current()).toBeUndefined();
+
+    v.view.drop();
+    await expect(v.view.open('s3')).rejects.toBeInstanceOf(ConnectionLost);
+    expect(v.view.current()).toBe('s3');
+    const again = fakeServer(v.view);
+    await v.view.attach(again.link);
+    await expect
+      .poll(() => again.requests.find(r => r.method === 'session/subscribe')?.params)
+      .toEqual({ sessionId: 's3' });
+  });
 });
