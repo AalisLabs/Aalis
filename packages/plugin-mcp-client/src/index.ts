@@ -16,7 +16,7 @@
 import { type HostConfig, hostConfig as hostConfigService } from '@aalis/api-host-config';
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { type Network, network as networkService } from '@aalis/api-network';
-import type { BoundTools, RegisteredTool, ToolDefinition } from '@aalis/api-tools';
+import type { BoundTools, RegisteredTool, ToolDefinition, ToolExecutionResult } from '@aalis/api-tools';
 import { takenBackgroundParams, tools as toolsService, wrapUntrustedContent } from '@aalis/api-tools';
 import { type BoundWebui, webuiServer } from '@aalis/api-webui';
 import {
@@ -405,7 +405,7 @@ export async function bridgeClientToTools(
             signal: ctx.signal,
             ...(yieldable ? { timeout: MAX_TIMEOUT_MS } : {}),
           });
-          return formatToolResult(result, `${spec.id}/${t.name}`);
+          return formatToolResult(result, `${spec.id}/${t.name}`, ctx.acceptsImages === true);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           return JSON.stringify({ error: `MCP 调用 ${spec.id}/${t.name} 失败: ${msg}` });
@@ -453,22 +453,28 @@ function normalizeParameters(schema: Record<string, unknown> | undefined): ToolD
 }
 
 interface McpCallToolResult {
-  content?: Array<{ type: string; text?: string }>;
+  content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
   isError?: boolean;
 }
 
-function formatToolResult(result: unknown, source: string): string {
+/**
+ * MCP 工具的结果：文本块照原文，别的块写成 `[<类型>]`。这次调用的主模型能看图（acceptsImages）且结果不是错误时，带 data 与
+ * mimeType 的 image 块另转成 data URL 交给主模型，文字里原位置照旧写 `[image]`；格式与体积不在这里判，由交给主模型之前的出口判
+ */
+function formatToolResult(result: unknown, source: string, acceptsImages: boolean): string | ToolExecutionResult {
   const r = result as McpCallToolResult;
+  const images: string[] = [];
   const parts = (r.content ?? []).map(c => {
     if (c.type === 'text') return c.text ?? '';
+    if (c.type === 'image' && c.data && c.mimeType) images.push(`data:${c.mimeType};base64,${c.data}`);
     return `[${c.type}]`;
   });
   const body = parts.join('\n');
   // MCP server 可信不等于它回传的内容可信——抓取型 server（fetch/search）的返回体
   // 就是外部内容，同 http_request 一样套不可信边界。错误信息不是抓取内容，不套，按工具报失败的约定放进 error。
-  return r.isError
-    ? JSON.stringify({ error: `MCP 工具返回错误:\n${body}` })
-    : wrapUntrustedContent(body, `MCP ${source}`);
+  if (r.isError) return JSON.stringify({ error: `MCP 工具返回错误:\n${body}` });
+  const content = wrapUntrustedContent(body, `MCP ${source}`);
+  return acceptsImages && images.length > 0 ? { content, images } : content;
 }
 
 export default definePlugin({
