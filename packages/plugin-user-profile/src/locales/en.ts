@@ -10,7 +10,7 @@ export default defineLocale<Source>()({
   historyDescription: 'How many recent messages the model gets when extraction runs',
   maxFactsLabel: 'Maximum facts per user',
   maxFactsDescription:
-    'At most this many facts per person; beyond it, the facts updated longest ago are dropped. The minimum is 5; to stop extraction, set “Extract every N messages” to 0',
+    'At most this many facts per person; beyond it, expired temporary facts that are no longer injected are dropped first, then the facts updated longest ago. The minimum is 5; to stop extraction, set “Extract every N messages” to 0',
   maxFactCharsLabel: 'Maximum characters per fact',
   maxFactCharsDescription: 'Longer facts are cut off, so the model cannot write long paragraphs instead of facts',
   maxOthersLabel: 'Maximum other participants in group chats',

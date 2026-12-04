@@ -584,7 +584,8 @@ function registerUserProfile({
   interface ExtractAddItem {
     text: string;
     category?: FactCategory;
-    temporality?: FactTemporality;
+    /** 没写的在解析时按分类补上 */
+    temporality: FactTemporality;
     timeHint?: string;
     sourceQuote: string;
   }
@@ -592,6 +593,7 @@ function registerUserProfile({
     id: string;
     text: string;
     category?: FactCategory;
+    /** 没写的不补：改写已有的事实时照旧用它原来的时效 */
     temporality?: FactTemporality;
     timeHint?: string;
     sourceQuote: string;
@@ -647,7 +649,7 @@ function registerUserProfile({
               id,
               text,
               category,
-              temporality: normalizeTemporality(o.temporality, category),
+              temporality: o.temporality === 'permanent' || o.temporality === 'temporary' ? o.temporality : undefined,
               timeHint: normalizeTextField(o.timeHint),
               sourceQuote,
             },
@@ -858,13 +860,13 @@ function registerUserProfile({
     };
   }
 
-  /** 把 add/update/remove 应用到 existing，应用单用户上限与单条裁剪 */
+  /** 把 add/update/remove 应用到 existing，应用单用户上限与单条裁剪；evicted 是超上限淘汰的条数 */
   function mergeFactList(
     existing: Fact[],
     add: ExtractAddItem[],
     update: ExtractUpdateItem[],
     remove: string[],
-  ): Fact[] {
+  ): { facts: Fact[]; evicted: number } {
     const now = Date.now();
     const byId = new Map<string, Fact>();
     for (const f of existing) byId.set(f.id, f);
@@ -913,7 +915,7 @@ function registerUserProfile({
         id,
         text,
         category: a.category,
-        temporality: a.temporality ?? normalizeTemporality(undefined, a.category),
+        temporality: a.temporality,
         observedAt: now,
         timeHint: a.timeHint,
         updatedAt: now,
@@ -921,14 +923,15 @@ function registerUserProfile({
       textSet.add(text);
     }
 
-    // 4. 总量上限：按 updatedAt 升序淘汰最久未更新的
+    // 4. 总量上限：已不注入的（过期的近况）先走，其余按 updatedAt 升序淘汰最久未更新的
     let merged = Array.from(byId.values());
-    if (merged.length > cfg.maxFactsPerUser) {
-      merged.sort((a, b) => a.updatedAt - b.updatedAt);
-      merged = merged.slice(merged.length - cfg.maxFactsPerUser);
+    const evicted = Math.max(0, merged.length - cfg.maxFactsPerUser);
+    if (evicted > 0) {
+      merged.sort((a, b) => Number(isFactActive(a)) - Number(isFactActive(b)) || a.updatedAt - b.updatedAt);
+      merged = merged.slice(evicted);
     }
     merged.sort((a, b) => a.updatedAt - b.updatedAt);
-    return merged;
+    return { facts: merged, evicted };
   }
 
   /**
@@ -976,7 +979,7 @@ function registerUserProfile({
       // 以 LLM 返回后重读的档案为合并基底：调用期间档案可能被清空或删了事实，以调用前的快照
       // 为基底会把删掉的内容整份写回；重读也保住期间写入的 relationScore 等字段
       const fresh = (await loadProfile(mem, userKey)) ?? { facts: [], updatedAt: 0 };
-      const newFacts = mergeFactList(
+      const { facts: newFacts, evicted } = mergeFactList(
         fresh.facts,
         ops.add,
         dropUpdatesOfDeletedFacts(ops.update, snapshotFacts, fresh.facts),
@@ -988,6 +991,8 @@ function registerUserProfile({
         updatedAt: Date.now(),
       });
       page.invalidate();
+      // 只记条数：事实是用户的个人信息，不进日志
+      if (evicted > 0) logger.use.info(`用户档案超过上限 ${cfg.maxFactsPerUser} 条，淘汰 ${evicted} 条 (${userKey})`);
       logger.use.debug(
         `用户档案已更新 (${userKey}): facts +${ops.add.length} ~${ops.update.length} -${ops.remove.length} → ${newFacts.length} 条`,
       );

@@ -43,7 +43,7 @@ export default definePlugin({
 |---|---|---|---|
 | `extractEveryNMessages` | number | `5` | 每 N 条消息提取一次：同一用户每发 N 条消息提取一次事实，不论是否回复都计数，群里每人分开计。0 或负数表示不提取，已有档案照常注入 |
 | `historyForExtraction` | number | `8` | 提取参考历史条数：触发提取时交给模型的最近消息条数 |
-| `maxFactsPerUser` | number | `30` | 单用户事实上限：每人最多记多少条事实，超出时淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0 |
+| `maxFactsPerUser` | number | `30` | 单用户事实上限：每人最多记多少条事实，超出时先淘汰已过期、不再注入的临时事实，再淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0 |
 | `maxFactCharsPerItem` | number | `80` | 单条事实字符数上限：超出会被裁断，避免模型输出长段落代替事实 |
 | `maxOtherParticipants` | number | `3` | 群聊其他参与者档案上限：群聊中除当前发言者外，最多加载多少人的档案摘要注入提示词。0 表示禁用群聊多用户注入 |
 | `maxFactsForOthers` | number | `5` | 其他参与者摘要条数上限：群聊背景参与者每人只显示最近更新的 N 条事实，避免 prompt 过长 |
@@ -58,8 +58,8 @@ export default definePlugin({
 表中略去的细节：
 
 - `extractEveryNMessages` 设为 1 表示每条消息都尝试提取，不推荐。
-- `maxFactsPerUser` 按 `updatedAt` 升序淘汰；小于 5 时写入按 5 算，设为 0 也不能停止提取。
-- `temporaryFactMaxAgeDays` 管的是 `temporality=temporary` 的事实：过期的不再主动注入，仍留在档案里，等之后的提取更新或删除。
+- `maxFactsPerUser`：超出时先淘汰过期的临时事实（见下一条），其余按 `updatedAt` 升序淘汰，淘汰时记一条 info，只写条数；小于 5 时写入按 5 算，设为 0 也不能停止提取。
+- `temporaryFactMaxAgeDays` 管的是 `temporality=temporary` 的事实：过期的不再主动注入，仍留在档案里，等之后的提取更新、删除，或在超上限时先被淘汰。模型改写一条事实时没写时效的，时效照旧。
 - 关系强度即档案里的 `relationScore`。互动次数与最近互动时间是衰减的基准与最近互动排序的唯一来源。
 
 ## 「用户档案」页

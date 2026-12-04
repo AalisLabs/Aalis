@@ -12,7 +12,7 @@ const SOURCE = {
   historyDescription: '触发提取时交给模型的最近消息条数',
   maxFactsLabel: '单用户事实上限',
   maxFactsDescription:
-    '每人最多记多少条事实，超出时淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0',
+    '每人最多记多少条事实，超出时先淘汰已过期、不再注入的临时事实，再淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0',
   maxFactCharsLabel: '单条事实字符数上限',
   maxFactCharsDescription: '超出会被裁断，避免模型输出长段落代替事实',
   maxOthersLabel: '群聊其他参与者档案上限',
