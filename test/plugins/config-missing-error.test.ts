@@ -26,7 +26,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function world() {
+async function world() {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => {
@@ -40,6 +40,7 @@ function world() {
   });
   const app = new App({ logLevel: 'info', logHub: hub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   // whisper.cpp 的 process / storage 是 required：给桩，让它走到 apply 里的配置检查
   const host = app.bind({ provide });
@@ -66,8 +67,7 @@ const cases: Array<{ name: string; plugin: PluginDefinition; config: Record<stri
 
 describe('缺必填配置：激活失败日志只有一行，不带堆栈', () => {
   it.each(cases)('$name', async ({ plugin, config, field }) => {
-    const { app, errors } = world();
-    await registerNetwork(app);
+    const { app, errors } = await world();
     await app.plugin(plugin, config);
     await pluginsSettled(app);
 
@@ -84,7 +84,7 @@ describe('缺必填配置：激活失败日志只有一行，不带堆栈', () =
 
 describe('真正的程序错误仍带堆栈', () => {
   it('apply 抛普通 Error 时激活失败日志带堆栈帧', async () => {
-    const { app, errors } = world();
+    const { app, errors } = await world();
     const buggy = definePlugin({
       name: 'buggy',
       apply() {

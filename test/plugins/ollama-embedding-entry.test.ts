@@ -3,6 +3,7 @@ import { llm } from '../../packages/api-llm/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // /api/show 说了话就是权威：探测成功但映射不出对话能力（embedding 专用模型报
@@ -31,6 +32,7 @@ async function registeredEntries(caps: Record<string, string[] | null>, config: 
   stubOllama(caps);
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   const host = app.bind({ llm });
   await app.plugin(ollama, { baseUrl: 'http://127.0.0.1:11434', ...config });
   // 插件没激活时 entry 表恒空，`toEqual([...])` 只会红在"少了谁"上；先点名真实原因。

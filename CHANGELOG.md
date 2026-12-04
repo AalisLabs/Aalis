@@ -543,6 +543,10 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-memory-mongodb：新增必需依赖 `network`，没有网络服务时停在等待。连接前按网络服务的 `routeFor` 看连接串里每个数据库主机的走法（`mongodb+srv` 看 SRV 域名）：本实例的出口是 HTTP 代理、又有数据库主机不在本机回环上时不连，激活失败，报一行配置错误「MongoDB 驱动经不了 HTTP 代理：实例 <实例> 的网络出口是 HTTP 代理，而数据库主机 <主机> 不在本机（不是 localhost 或回环地址），不连。…」（驱动只支持 SOCKS5 代理）；直连的与数据库在本机回环上的照常连。原先一律直连。
 - @aalis/plugin-adapter-onebot：新增必需依赖 `network`，没有网络服务时停在等待。连实现端的 WebSocket 握手经网络服务的 `agentFor` 走本插件实例的出口（经 HTTP 代理时先建 CONNECT 隧道），每次连接新取，实现端在本机回环上时直连；原先一律直连。收到的附件、合并转发里的媒体、发送时的网址附件与正文里媒体标记的网址改经 `fetchUntrusted`，目标按网络服务配置里的出口策略判；原先经 @aalis/util-network-guard 的 `safeFetch` 直连，策略取宿主配置顶层的 `network`。网址附件与媒体标记被拒时，投递结果与投递失败记录里的原因改成网络服务的文字（变化同上面 file-reader 那一条）。不再依赖 @aalis/util-network-guard。
 - @aalis/plugin-maimai、@aalis/plugin-okx-trading、@aalis/plugin-websearch-serper、@aalis/plugin-trigger-laya：新增必需依赖 `network`，没有网络服务时停在等待。连配置里写的固定服务（maimai 与 okx-trading 的 `baseUrl`、trigger-laya 的 `endpoint`、websearch-serper 写在代码里的网页与图片搜索接口）改经网络服务的 `fetchFixed`，走本插件实例的出口，目标在本机回环上时直连；原先用 Node 自带的 fetch，走进程的全局连接器（以 `NODE_USE_ENV_PROXY` 或 `--use-env-proxy` 启动时按环境变量里的代理）。
+- @aalis/api-llm：新增 `fetchImageAsDataUrl(fetchUntrusted, url, signal)`，取一张网址形式的图片、交回 data URL：30 秒内没取完、应答不是 2xx 或正文超过 20 MiB 时抛错；类型取应答的 Content-Type，不是 `image/` 开头的按 `image/png`。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek、@aalis/plugin-llm-ollama（破坏性）：新声明 network 为必需，没有网络服务时停在等待。连 `baseUrl` 的请求经网络服务的 `fetchFixed`、按本实例的出口走（连本机回环的一律直连）；原先生成请求经插件自己的连接池直连，模型发现与 Ollama 的能力探测经 Node 自带的 fetch，`NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理只对后者起作用。去掉对 `undici` 的依赖，@aalis/plugin-llm-ollama 另去掉对 @aalis/util-network-guard 的依赖。
+- @aalis/plugin-llm-openai、@aalis/plugin-llm-deepseek（破坏性）：消息里网址形式的图片先经网络服务的 `fetchUntrusted` 取回、内联成 data URL 再发；取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张、记一条 warn，请求照发；请求带 `requireImages` 而一张都没留下时报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求。原先网址原样写进 `image_url`，由服务商去取。
+- @aalis/plugin-llm-ollama：网址形式的图片经网络服务的 `fetchUntrusted` 取，按网络服务的出口策略判目标；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判。取不到时的 warn 改成「取不到图片，这张不交给模型: <网址>」并带原因，原先按情形分「下载图片失败 (<状态码>)」「下载图片超过体积上限」「下载图片异常」三句。
 
 ### 终端客户端
 

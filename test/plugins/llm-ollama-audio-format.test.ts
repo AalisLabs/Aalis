@@ -3,6 +3,7 @@ import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-ll
 import { App } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 带音频的请求走 Ollama 的 OpenAI 兼容接口，input_audio 的 format 按 data URL 里写明的音频类型给：只收兼容接口认得的 wav 与
@@ -30,6 +31,7 @@ async function start(): Promise<{ model: LLMModel; sent: Array<{ messages: Array
   }) as typeof fetch;
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(ollamaPlugin, { baseUrl: 'http://127.0.0.1:11434' });
   const model = app.bind({ llm }).llm.list()[0]?.use;

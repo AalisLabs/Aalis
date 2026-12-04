@@ -8,6 +8,7 @@ import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -46,6 +47,7 @@ function stubFetch(discovery: 'ok' | 'html', chat: () => Response) {
 async function start(plugin: PluginDefinition, config: Record<string, unknown>): Promise<App> {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
   return app;

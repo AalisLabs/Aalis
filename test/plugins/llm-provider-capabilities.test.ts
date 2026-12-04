@@ -4,6 +4,7 @@ import { App, type PluginDefinition } from '../../packages/core/src/index.js';
 import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // OpenAI 兼容与 DeepSeek provider 的模型能力。
@@ -36,6 +37,7 @@ async function capabilitiesOf(
   stubModels(ids);
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   const host = app.bind({ llm });
   await app.plugin(plugin, config);
   const state = app.plugins.getPlugin(plugin.name)?.state;

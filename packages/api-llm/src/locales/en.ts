@@ -15,4 +15,6 @@ export default defineLocale<Source>()({
   backgroundNotListed: 'The background level “{level}” is not among the thinking levels ({levels})',
   noSuchLevel: 'Model {model} has no thinking level “{level}”',
   badModelRef: 'must be an object with provider and model, both non-empty strings',
+  imageStatus: 'The image request was answered with {status}',
+  imageTooLarge: 'The image is larger than the limit of {max} bytes',
 });

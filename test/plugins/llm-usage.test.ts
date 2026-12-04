@@ -20,6 +20,7 @@ import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型调用的记账：服务商登记模型时套上 metered，调用拿到用量就发 llm:usage；调用方插件实例由 llm 的绑定接口按
@@ -77,6 +78,7 @@ async function setup(reported: ChatResponse['usage'] | null = USAGE) {
   });
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   const usages: LLMUsageEvent[] = [];
   app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));
@@ -175,8 +177,8 @@ describe('第一方服务商登记的模型都记账', () => {
   }
 
   it.each([
-    ['DeepSeek', deepseekPlugin, { apiKey: 'test-key' }],
-    ['OpenAI', openaiPlugin, { apiKey: 'test-key' }],
+    ['DeepSeek', deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' }],
+    ['OpenAI', openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' }],
     ['Ollama', ollamaPlugin, { baseUrl: 'http://127.0.0.1:1', discoverModels: false, customModels: 'm1' }],
   ] as Array<[string, PluginDefinition, Record<string, unknown>]>)('%s', async (_name, plugin, config) => {
     stubFetch('m1');
@@ -190,6 +192,7 @@ describe('第一方服务商登记的模型都记账', () => {
     });
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    await registerNetwork(app);
     apps.push(app);
     const usages: LLMUsageEvent[] = [];
     app.bind({ events }).events.use.on('llm:usage', usage => void usages.push(usage));

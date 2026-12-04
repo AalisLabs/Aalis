@@ -3,6 +3,7 @@ import { type LLMModel, llm } from '../../packages/api-llm/src/index.js';
 import { App, LogHub, services } from '../../packages/core/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -57,6 +58,7 @@ async function start(config: Record<string, unknown>) {
   });
   const app = new App({ logLevel: 'info', logHub: hub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(llmOpenai, config);
   await pluginsSettled(app);

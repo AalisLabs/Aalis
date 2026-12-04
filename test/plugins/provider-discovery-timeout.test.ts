@@ -72,6 +72,7 @@ describe('模型发现请求带超时', () => {
     const cap = captureFetch();
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    await registerNetwork(app);
     await load(app, ollama, { baseUrl: 'http://127.0.0.1:11434' });
     expectLiveSignal(cap.signalFor('/api/tags'), 'Ollama /api/tags');
     await app.stop();
@@ -81,6 +82,7 @@ describe('模型发现请求带超时', () => {
     const cap = captureFetch();
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    await registerNetwork(app);
     await load(app, openai, { apiKey: 'k', baseUrl: 'https://gw.invalid/v1' });
     expectLiveSignal(cap.signalFor('/models'), 'OpenAI /models');
     await app.stop();
@@ -90,6 +92,7 @@ describe('模型发现请求带超时', () => {
     const cap = captureFetch();
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
+    await registerNetwork(app);
     await load(app, deepseek, { apiKey: 'k', baseUrl: 'https://gw.invalid' });
     expectLiveSignal(cap.signalFor('/models'), 'DeepSeek /models');
     await app.stop();

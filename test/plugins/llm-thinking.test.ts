@@ -6,6 +6,7 @@ import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
 
@@ -61,6 +62,7 @@ async function start(
   stubFetch(models, sent);
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
@@ -129,7 +131,12 @@ export { levels, request };
 });
 
 describe('DeepSeek', () => {
-  const config = (extra: Record<string, unknown> = {}) => ({ apiKey: 'test-key', modelCapabilities: CAPS, ...extra });
+  const config = (extra: Record<string, unknown> = {}) => ({
+    apiKey: 'test-key',
+    baseUrl: 'https://gw.invalid',
+    modelCapabilities: CAPS,
+    ...extra,
+  });
 
   it('出厂档位：关、低、高、最高，默认高，后台关；不能思考的模型不声明', async () => {
     const { model } = await start(deepseekPlugin, config(), MODELS);
@@ -209,7 +216,12 @@ describe('DeepSeek', () => {
 });
 
 describe('OpenAI', () => {
-  const config = (extra: Record<string, unknown> = {}) => ({ apiKey: 'test-key', modelCapabilities: CAPS, ...extra });
+  const config = (extra: Record<string, unknown> = {}) => ({
+    apiKey: 'test-key',
+    baseUrl: 'https://gw.invalid',
+    modelCapabilities: CAPS,
+    ...extra,
+  });
   const effortFields = (body: Body) => [body.reasoning_effort, body.thinking];
 
   it('出厂写法 reasoning_effort：档位低、中、高，默认中，后台低；没带档位按默认档位写进请求', async () => {

@@ -15,6 +15,7 @@ import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/in
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 发给模型的开头在两次变动之间逐字不变：压缩没压成期间，条数线超出时一次丢掉最早的半条线，历史按 token 超出裁剪预算时一次
@@ -72,6 +73,7 @@ async function boot(summaryConfig: Record<string, unknown> = {}) {
   const { app } = hostedApp({ logLevel: 'warn' }, { logHub });
   apps.push(app);
   await registerHubs(app);
+  await registerNetwork(app);
 
   const conversation: Sent[] = [];
   const summaryTurns: number[] = [];
@@ -262,6 +264,7 @@ it('历史按 token 超出裁剪预算、压缩一直没压成：按单位（预
   const { app } = hostedApp({ logLevel: 'warn' });
   apps.push(app);
   await registerHubs(app);
+  await registerNetwork(app);
   // 摘要请求一律回 500：没压成的压缩不改历史，不用等它落定
   const conversation: Sent[] = [];
   let summaries = 0;
@@ -327,6 +330,7 @@ it('插入与排队：同一轮插入之后，下一次请求以上一次请求�
   const { app } = hostedApp({ logLevel: 'warn' });
   apps.push(app);
   await registerHubs(app);
+  await registerNetwork(app);
   // 第 n 次对话请求：第 1、3 次调一次探针工具，其余回答；holds 里有的那一次停住，直到放行
   const sent: ChatBody[] = [];
   const holds = new Map<number, { entered: () => void; release: Promise<void> }>();

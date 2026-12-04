@@ -7,6 +7,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
@@ -45,7 +46,7 @@ function stubFetch(hangOn: string): string[] {
   return hung;
 }
 
-function world() {
+async function world() {
   const lines: Array<{ level: string; text: string }> = [];
   const record =
     (level: string) =>
@@ -60,6 +61,7 @@ function world() {
   };
   const app = new App({ logger });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   return { app, lines };
 }
@@ -110,7 +112,7 @@ describe('启动探测随 lifecycle.signal 中止', () => {
     hangOn,
   }) => {
     const hung = stubFetch(hangOn);
-    const { app, lines } = world();
+    const { app, lines } = await world();
     const registering = app.plugin(plugin, config);
     await until(() => hung.length > 0, `请求 ${hangOn}`);
 
@@ -167,7 +169,7 @@ const refreshCases: Array<{ name: string; plugin: PluginDefinition; config: Reco
 describe('运行期刷新随 lifecycle.signal 中止', () => {
   it.each(refreshCases)('$name：停用时在飞的刷新随之中止，不登记条目、不记告警', async ({ plugin, config, hangOn }) => {
     const state = stubFetchForRefresh(hangOn);
-    const { app, lines } = world();
+    const { app, lines } = await world();
     await app.plugin(plugin, config);
     const [entry] = app.bind({ services }).services.use.all(llm);
     if (!entry?.instance.refresh) throw new Error(`${plugin.name} 未登记可刷新的条目`);

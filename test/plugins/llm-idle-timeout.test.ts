@@ -10,6 +10,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 模型请求的超时按停顿计（本机 HTTP 桩）：三家的 timeout 是「多久收不到新的生成内容算超时」。
@@ -20,9 +21,9 @@ import { provideEvents } from '../fixtures/hubs.js';
 // - 调用方处理一段的时间不算停顿：交出一段之后、调用方回来取下一段之前不计时，回来后接着计，不从头计。
 // - 计时从发出请求开始：等响应头也受同一个时限约束。
 // - 不流式的请求只有整份回复一段：timeout 内没读完就中止，回复体一点点到也一样（含 Ollama 带音频的请求）。
-// - 时限只有 timeout 一个：Node 自带的 fetch 等响应头与读响应体默认各有 300 秒时限，生成请求带自己的连接池、不设这两个时限，
-//   timeout 为 0 或大于 300 秒时照样只按停顿计。用例把全局的这两个时限换成 BASE_LIMIT 毫秒来代表它。连接池在插件停用时关闭，
-//   之后旧句柄发的请求报插件已停用或重载；停用时在飞的请求（调用方没中止）随之中止，报插件已停用或重载、请求中途停下。
+// - 时限只有 timeout 一个：Node 自带的 fetch 等响应头与读响应体默认各有 300 秒时限，生成请求经网络服务的 fetchFixed 发，它的
+//   连接器不设这两个时限，timeout 为 0 或大于 300 秒时照样只按停顿计。用例把全局的这两个时限换成 BASE_LIMIT 毫秒来代表它。
+//   插件停用之后旧句柄发的请求报插件已停用或重载；停用时在飞的请求（调用方没中止）随之中止，报插件已停用或重载、请求中途停下。
 // - timeout 为 0 不限，不设停顿计时。流读到一半时调用方中止，按调用方的原因抛出（调用前就已中止的见 llm-chat-error-message）。
 // 时限取 1 秒、每段间隔 50 毫秒：用例不必真等两分钟，事件循环卡顿不到 0.95 秒也不会误判超时。
 // ════════════════════════════════════════════════════════════
@@ -37,8 +38,8 @@ const STALL = 2000;
 /** 比底层时限与 STALL 都长的 timeout（秒） */
 const LONG = 10;
 
-/** 插件依赖的 undici：把全局 dispatcher 换成时限很短的 */
-const undici = createRequire(new URL('../../packages/plugin-llm-openai/package.json', import.meta.url))('undici') as {
+/** 网络服务依赖的 undici：把全局 dispatcher 换成时限很短的 */
+const undici = createRequire(new URL('../../packages/plugin-network/package.json', import.meta.url))('undici') as {
   Agent: new (options: { headersTimeout: number; bodyTimeout: number }) => { close(): Promise<void> };
   getGlobalDispatcher(): unknown;
   setGlobalDispatcher(dispatcher: unknown): void;
@@ -185,6 +186,7 @@ async function start(wire: Wire, timeout: number) {
   });
   const app = new App({ logLevel: 'warn', logHub: hub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(wire.plugin, { ...wire.config(baseUrl), timeout });
   const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;
@@ -471,21 +473,18 @@ describe('流读到一半时调用方中止', () => {
 });
 
 describe('生成请求的连接池', () => {
-  it.each(wires)('$name / 等响应头与读响应体都不设时限，插件停用时关闭', async wire => {
-    const { app, handle, state } = await start(wire, LIMIT);
+  it.each(wires)('$name / 经网络服务的固定服务连接器发：等响应头与读响应体都不设时限', async wire => {
+    const { handle, state } = await start(wire, LIMIT);
     state.reply = stream([wire.text('好'), wire.end]);
     const sent = vi.spyOn(globalThis, 'fetch');
 
     await read(streamOf(handle, ASK));
-    const dispatcher = (sent.mock.calls[0]?.[1] as { dispatcher?: { closed: boolean } } | undefined)?.dispatcher;
-    if (!dispatcher) throw new Error('生成请求没有带自己的 dispatcher');
+    const dispatcher = (sent.mock.calls[0]?.[1] as { dispatcher?: object } | undefined)?.dispatcher;
+    if (!dispatcher) throw new Error('生成请求没有带连接器');
     // undici 的 Agent 把构造参数记在描述为 options 的 symbol 属性上，没有公开的读法
     const options = Object.getOwnPropertySymbols(dispatcher).find(key => key.description === 'options');
 
     expect(options && Reflect.get(dispatcher, options)).toMatchObject({ headersTimeout: 0, bodyTimeout: 0 });
-    expect(dispatcher.closed).toBe(false);
-    await app.stop();
-    expect(dispatcher.closed).toBe(true);
   });
 
   it.each(wires)('$name / 停用之后旧句柄再发请求：报插件已停用或重载，不报连不上服务', async wire => {

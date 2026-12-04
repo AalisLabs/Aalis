@@ -3,6 +3,7 @@ import { type ChatModelRequest, llm } from '../../packages/api-llm/src/index.js'
 import { App, services } from '../../packages/core/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // plugin-llm-openai 的请求体编码：用桩 fetch 捕获请求体，锚定输出上限字段与温度。插件不按模型名认推理模型：
 // 输出上限写进哪个字段由实例的 maxTokensParam 定，温度只在实例填了时发（端点收不收温度交给实例配置）。
@@ -38,7 +39,8 @@ async function bodiesOf(modelId: string, config: Record<string, unknown>, reques
   stubFetch(modelId, bodies);
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
-  await app.plugin(openaiPlugin, { apiKey: 'test-key', ...config });
+  await registerNetwork(app);
+  await app.plugin(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1', ...config });
   const model = app.bind({ services }).services.use.get(llm);
   if (!model?.chatStream) throw new Error('llm entry 未注册');
   const full: ChatModelRequest = { messages: [{ role: 'user', content: '在吗' }], ...request };

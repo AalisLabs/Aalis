@@ -8,6 +8,7 @@ import type {
   ThinkingLevels,
 } from '@aalis/api-llm';
 import {
+  fetchImageAsDataUrl,
   finishReasonOf,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
@@ -19,6 +20,7 @@ import {
   splitReasoning,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
+import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
@@ -26,15 +28,10 @@ import { type ConfigOf, configError, defineConfig, missingConfigError, parseConf
 import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/schema-i18n';
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { prepareLLMMessages, toLLMRole } from '@aalis/schema-message';
-import { safeFetch } from '@aalis/util-network-guard';
 import { truncateChars } from '@aalis/util-text-normalize';
-import { Agent } from 'undici';
 import { t } from './texts.js';
 
 // ===== 插件元数据 =====
-
-/** 远程图片/音频下载硬上限（附件缓存默认 10MiB 且可配；此处是缓存失败回退直下时的兜底硬顶）。 */
-const MAX_REMOTE_BINARY_BYTES = 20 * 1024 * 1024;
 
 /** 错误信息与日志里附带的摘录上限（字符）。反向代理的 HTML 错误页可达数十 KB；截断按代理对安全，不留孤代理 */
 const ERROR_BODY_MAX_CHARS = 500;
@@ -119,34 +116,6 @@ function httpErrorMessage(
     message ? t('upstreamMessage', { message }) : t('seeLogs'),
     ...(sent && (status === 400 || status === 422) ? [t('thinkingRejected', sent)] : []),
   ]);
-}
-
-/**
- * 流式读取响应体并限额：Content-Length 头超限即拒；流式累计超限即断，返回 null。
- * 不能用 res.arrayBuffer()——无 Content-Length 的响应会全量缓冲后才可见大小。
- */
-export async function readBodyCapped(res: Response, maxBytes: number): Promise<Buffer | null> {
-  const len = Number(res.headers.get('content-length'));
-  if (Number.isFinite(len) && len > maxBytes) return null;
-  if (!res.body) {
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.byteLength > maxBytes ? null : buf;
-  }
-  const reader = res.body.getReader();
-  const chunks: Buffer[] = [];
-  let received = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    received += value.byteLength;
-    if (received > maxBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
 }
 
 const configSchema = defineConfig({
@@ -303,16 +272,16 @@ class OllamaClient {
   readonly keepAlive: string;
   private logger: Logger;
   private proc: ProcessService | null;
-  /**
-   * 生成请求的连接池：不设等响应头与读响应体的时限（默认各 300 秒），timeout 是唯一的时限。dispatcher 是 Node 自带 fetch
-   * 认的扩展字段，DOM 的 RequestInit 里没有（测试的类型检查带 DOM），带它的选项按 RequestInit 断言
-   */
-  private readonly dispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 
+  /**
+   * network 按本插件实例的出口连：连 baseUrl 的请求用 fetchFixed（连接器不设等响应头与读响应体的时限，timeout 是唯一的
+   * 时限），取消息里网址形式的图片用 fetchUntrusted
+   */
   constructor(
     config: OllamaConfig,
     logger: Logger,
     proc: ProcessService | null,
+    private readonly network: Network,
     private readonly activation: AbortSignal,
   ) {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
@@ -324,14 +293,6 @@ class OllamaClient {
     this.keepAlive = config.keepAlive;
     this.logger = logger;
     this.proc = proc;
-  }
-
-  /**
-   * 停用时关掉生成请求的连接池。在飞的请求不用等：它们的信号合着本插件这次激活的（见 signalOf），停用开始时已经中止；
-   * 停用之后发来的请求由入口的 refuseIfClosed 拒绝（报插件已停用或重载）
-   */
-  close(): void {
-    void this.dispatcher.close();
   }
 
   /**
@@ -391,10 +352,10 @@ class OllamaClient {
   async fetchRemoteModelIds(signal?: AbortSignal): Promise<string[]> {
     const url = `${this.baseUrl}/api/tags`;
     try {
-      // 无超时会让 apply() 里的 await 在「接连接不回包」的端点上停摆到 undici 兜底,
+      // fetchFixed 的连接器不设等响应头的时限：不设这个超时，apply() 里的 await 会在「接连接不回包」的端点上一直停着，
       // 插件一直停在激活中
       const timeout = AbortSignal.timeout(10_000);
-      const res = await fetch(url, {
+      const res = await this.network.fetchFixed(url, {
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       });
       if (!res.ok) {
@@ -422,12 +383,12 @@ class OllamaClient {
 
   /**
    * 查某模型的真实能力(Ollama /api/show 的 `capabilities`,如 completion/vision/audio/tools/thinking）。
-   * 失败（含经 signal 中止）返回 null → 调用方只给 chat 加适配器默认能力。fetch 不读 proxy 环境变量,本机调用不受 SOCKS 影响。
+   * 失败（含经 signal 中止）返回 null → 调用方只给 chat 加适配器默认能力。
    */
   async fetchModelCapabilities(modelId: string, signal?: AbortSignal): Promise<string[] | null> {
     try {
       const timeout = AbortSignal.timeout(10000);
-      const res = await fetch(`${this.baseUrl}/api/show`, {
+      const res = await this.network.fetchFixed(`${this.baseUrl}/api/show`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: modelId }),
@@ -493,13 +454,12 @@ class OllamaClient {
     let response: Response;
     let text: string;
     try {
-      response = await fetch(`${this.baseUrl}/api/chat`, {
+      response = await this.network.fetchFixed(`${this.baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: idleTimeout(this.timeout, this.signalOf(request)).signal,
-        dispatcher: this.dispatcher,
-      } as RequestInit);
+      });
       text = await response.text();
     } catch (err) {
       throw this.requestError(err, request, startedAt);
@@ -578,13 +538,12 @@ class OllamaClient {
 
     let response: Response;
     try {
-      response = await fetch(`${this.baseUrl}/api/chat`, {
+      response = await this.network.fetchFixed(`${this.baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: timer.signal,
-        dispatcher: this.dispatcher,
-      } as RequestInit);
+      });
     } catch (err) {
       clearTimeout(slowConnectTimer);
       throw this.requestError(err, request, reqStart);
@@ -721,7 +680,7 @@ class OllamaClient {
    * 支持 data URI、HTTP(S) URL、纯 base64、文件路径。返回 null 表示图片无法获取。
    * 所有返回都会去除空白字符（Ollama 校验时不容忍 base64 内的换行/空格，
    * 否则会返回 `illegal base64 data at input byte N` 错误）。
-   * 网址的下载随这次请求的中止信号（见 signalOf）停下，中止时按 throwIfAborted 抛出。
+   * 网址经网络服务取回（见 fetchImageAsDataUrl），随这次请求的中止信号（见 signalOf）停下，中止时按 throwIfAborted 抛出。
    */
   private async resolveImage(img: string, request: ChatModelRequest): Promise<string | null> {
     const sanitize = (b64: string) => b64.replace(/[\s\r\n]+/g, '');
@@ -731,27 +690,15 @@ class OllamaClient {
     const dataMatch = trimmed.match(/^data:[^,]*;base64,(.+)$/);
     if (dataMatch) return sanitize(dataMatch[1]);
 
-    // HTTP(S) URL → 下载并转 base64（流式限额：超限即断，防超大/恶意资源耗尽内存——
-    // 附件缓存侧有 maxBytes 上限，但缓存失败回退原 URL 时会走到这里，此前这一侧不限量）
+    // HTTP(S) URL → 取回并转 base64
     if (/^https?:\/\//i.test(trimmed)) {
       try {
-        const res = await safeFetch(trimmed, {
-          signal: AbortSignal.any([AbortSignal.timeout(30000), this.signalOf(request)]),
-        });
-        if (!res.ok) {
-          this.logger.warn(`下载图片失败 (${res.status}): ${trimmed}`);
-          return null;
-        }
-        const buf = await readBodyCapped(res, MAX_REMOTE_BINARY_BYTES);
-        if (!buf) {
-          this.logger.warn(`下载图片超过体积上限 (${MAX_REMOTE_BINARY_BYTES}B)，已放弃: ${trimmed}`);
-          return null;
-        }
-        return buf.toString('base64');
+        const dataUrl = await fetchImageAsDataUrl(this.network.fetchUntrusted, trimmed, this.signalOf(request));
+        return dataUrl.slice(dataUrl.indexOf(',') + 1);
       } catch (err) {
         // 中止不是图片取不到：这次调用随之停下
         this.throwIfAborted(request);
-        this.logger.warn(`下载图片异常: ${trimmed}`, err);
+        this.logger.warn(`取不到图片，这张不交给模型: ${trimmed}`, err);
         return null;
       }
     }
@@ -913,13 +860,12 @@ class OllamaClient {
     let resp: Response;
     let respText: string;
     try {
-      resp = await fetch(`${this.baseUrl}/v1/chat/completions`, {
+      resp = await this.network.fetchFixed(`${this.baseUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: idleTimeout(this.timeout, this.signalOf(request)).signal,
-        dispatcher: this.dispatcher,
-      } as RequestInit);
+      });
       respText = await resp.text();
     } catch (err) {
       throw this.requestError(err, request, httpT0);
@@ -1137,7 +1083,7 @@ class OllamaModelHandle implements LLMModel {
   }
 }
 
-const uses = { config, logger, lifecycle, provide, events, proc: optional(processService) };
+const uses = { config, logger, lifecycle, provide, events, network, proc: optional(processService) };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -1150,7 +1096,7 @@ export default definePlugin({
   apply: start,
 });
 
-async function start({ config, logger, lifecycle, provide, events, proc }: Caps): Promise<void> {
+async function start({ config, logger, lifecycle, provide, events, network, proc }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseCustomModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
@@ -1166,8 +1112,7 @@ async function start({ config, logger, lifecycle, provide, events, proc }: Caps)
     throw missingConfigError('customModels', t('customModelsRequired'));
   }
 
-  const client = new OllamaClient(cfg, logger.use, proc.use, lifecycle.use.signal);
-  lifecycle.use.onDispose(() => client.close(), '关闭生成请求的连接池');
+  const client = new OllamaClient(cfg, logger.use, proc.use, network.use, lifecycle.use.signal);
   const baseLabel = `Ollama (${cfg.baseUrl.replace(/^https?:\/\//, '')})`;
 
   // 已注册 model entry 的句柄表：modelId → 该 entry 的退订

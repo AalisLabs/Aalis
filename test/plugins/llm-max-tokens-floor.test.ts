@@ -8,6 +8,7 @@ import ollama from '../../packages/plugin-llm-ollama/src/index.js';
 import openai from '../../packages/plugin-llm-openai/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -58,6 +59,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   const app = new App({ logLevel: 'error' });
   apps.push(app);
   await registerHubs(app);
+  await registerNetwork(app);
   const host = app.bind({ provide });
   host.provide.use(processService, {} as never);
   host.provide.use(sessionManager, sessionTableManager([]));

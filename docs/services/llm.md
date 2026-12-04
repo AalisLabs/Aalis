@@ -207,9 +207,9 @@ agent 按 `resolveLLMModel(this.caps.llm, ref, ['chat'])` 只要求 `chat` 能�
 
 provider 在**序列化前**（流式与非流式两条路径都要）必须先调 `prepareLLMMessages(request.messages)`（`@aalis/schema-message`，`packages/schema-message/src/index.ts`）。它把自定义 role 转成 `WellKnownRole`（`system/user/assistant/tool`）并给 content 加前缀（如 `notice`→system 加 `[系统通知]`、kind `cross-session-delegation` 加 `[跨会话委派]`）。逐条再用 `toLLMRole` 做幂等防御。**跳过它会导致**：① provider 收到非法 role 报错；② `[系统通知]`/`[跨会话委派]` 等语义前缀丢失。详见 [消息→LLM 管线](../concepts/message-llm-pipeline.md)。
 
-### 任何 message-URL 抓取必须走 `safeFetch`
+### 出站经网络服务，消息里的网址用 `fetchUntrusted`
 
-若 provider 需要从消息里的 URL 拉取图片/音频字节（如 Ollama 把 image URL 下载转 base64），必须用 `safeFetch`（`@aalis/util-network-guard`）而非裸 `fetch`，以防 SSRF（实证：`packages/plugin-llm-ollama/src/index.ts`）。调 provider 自家 API 端点的 `fetch` 不受此限（那是配置可信的 baseUrl）。详见 [安全模型](../concepts/security-model.md)。
+provider 的出站都经网络服务（[network](network.md)），按本插件实例的出口走：调自家 API 端点（配置里写的 baseUrl）用 `fetchFixed`；从消息里的网址取图片、音频的字节用 `fetchUntrusted`，按出口策略判目标，以防 SSRF，不用裸 `fetch`。图片用 api-llm 的 `fetchImageAsDataUrl`（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)）取回、内联成 data URL 再交给模型服务，不把网址交给服务商去取（实证：`packages/plugin-llm-*/src/index.ts`）。详见 [安全模型](../concepts/security-model.md)。
 
 ### capabilities 是领域元数据，驱动下游发现
 
@@ -241,5 +241,5 @@ provider 在**序列化前**（流式与非流式两条路径都要）必须先�
 - [惰性服务访问](../concepts/lazy-service-access.md)——业务句柄为什么是活的、提供者重载。
 - [manifest 元数据](../concepts/manifest-metadata.md)——`aalis.service` 与 definePlugin 双源同步。
 - [消息→LLM 管线](../concepts/message-llm-pipeline.md)——`prepareLLMMessages` / role 转译 / kind 前缀。
-- [安全模型](../concepts/security-model.md)——`safeFetch` SSRF 防护。
+- [安全模型](../concepts/security-model.md)——取不可信网址的 SSRF 防护。
 - [core/service](../core/service.md)、[plugins/plugin-tools](../plugins/plugin-tools.md)、[core/context](../core/context.md)、[plugins/plugin-authority](../plugins/plugin-authority.md)。

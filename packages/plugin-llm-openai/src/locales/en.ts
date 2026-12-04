@@ -74,6 +74,7 @@ export default defineLocale<Source>()({
   discoveryFailed: 'Model discovery failed for {url}: {error}',
   emptyChoices: 'LLM returned empty choices',
   emptyBody: 'The LLM API returned an empty response body, so the stream cannot be read',
+  imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   apiKeyRequired: 'required when using the official OpenAI API',
   customModelsRequired: 'required when discoverModels is off',
   noModelsDiscoveryFailed:

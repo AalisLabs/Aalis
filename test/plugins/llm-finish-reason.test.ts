@@ -11,6 +11,7 @@ import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 回复的结束原因：服务商报了才有，stop、length、tool_calls、content_filter 照原样，别的原样值记 other，没报就不带
@@ -82,6 +83,7 @@ function stubOllama(reason: string | undefined): void {
 async function modelOf(plugin: PluginDefinition, config: Record<string, unknown>): Promise<LLMModel> {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
   const model = app.bind({ llm }).llm.list()[0]?.use;
@@ -105,13 +107,13 @@ const AUDIO: ChatModelRequest = {
 describe('回复的结束原因', () => {
   it.each(CASES)('OpenAI：finish_reason %s → %s', async (raw, expected) => {
     stubOpenAICompatible('gpt-4o', raw);
-    const model = await modelOf(openaiPlugin, { apiKey: 'test-key' });
+    const model = await modelOf(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
     expect(await reasons(model, TEXT)).toEqual({ chat: expected, stream: [expected] });
   });
 
   it.each(CASES)('DeepSeek：finish_reason %s → %s', async (raw, expected) => {
     stubOpenAICompatible('deepseek-chat', raw);
-    const model = await modelOf(deepseekPlugin, { apiKey: 'test-key' });
+    const model = await modelOf(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     expect(await reasons(model, TEXT)).toEqual({ chat: expected, stream: [expected] });
   });
 
@@ -136,7 +138,7 @@ describe('回复的结束原因', () => {
   async function streamedReasons(plugin: PluginDefinition, modelId: string, response: () => Response) {
     globalThis.fetch = (async (input: RequestInfo | URL) =>
       String(input).endsWith('/models') ? Response.json({ data: [{ id: modelId }] }) : response()) as typeof fetch;
-    const model = await modelOf(plugin, { apiKey: 'test-key' });
+    const model = await modelOf(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     const done: Array<ChatResponse['finishReason']> = [];
     for await (const chunk of model.chatStream?.(TEXT) ?? []) if (chunk.done) done.push(chunk.finishReason);
     return done;

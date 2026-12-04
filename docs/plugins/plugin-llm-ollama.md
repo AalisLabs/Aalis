@@ -18,13 +18,14 @@ export default definePlugin({
     lifecycle,
     provide,
     events,
+    network,
     proc: optional(processService),
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
 
-每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered`，拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered`，拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
 
 `/api/show` 探测到能力但其中没有对话能力的模型（如只报 `embedding` 的嵌入模型）不注册条目，不会出现在 `/model` 与 WebUI 的模型列表里；确需注册可用 `modelCapabilities` 显式声明能力。
 
@@ -57,9 +58,10 @@ export default definePlugin({
 3. 思考档位：能力里有 `thinking` 的模型声明实例配置的档位（`thinkingLevels`、`thinkingDefault`、`thinkingBackground`，名字与校验见 [api-llm 的深度思考的档位](../api/api-llm.md#深度思考的档位)）；请求带了档位按请求，没带按默认档位，带了别的档位拒绝。`/api/chat` 上 `off` 写成 `think: false`，`on` 写成 `think: true`，其余值原样写进 `think`（如 gpt-oss 的 `low`、`medium`、`high`），能思考的模型总是明说（原生思考模型省略字段会默认思考，content 可能为空）；音频走的兼容路径只认 `reasoning_effort`，`off` 发 `reasoning_effort: "none"`，`on` 不发，其余值写成 `reasoning_effort`。没有思考能力的模型与 `thinkingLevels` 空着时不声明档位，也不发 `think`。思考内容取原生的 `thinking` 字段与正文开头的一段 `<think>…</think>`，正文已经开始之后字面写出的 `<think>` 照原样交出（拆法见 [api-llm 的思考内容的拆分](../api/api-llm.md#思考内容的拆分)），不看这次发没发 `think`；音频走的兼容路径同一条规则，思考字段读 `reasoning_content` 或 `reasoning`。`/api/show` 探测失败的模型不按名字带思考能力，不声明档位、不发 `think`；要调档时在 `modelCapabilities` 里写上 `thinking`
 4. 启动时经 `/api/tags` 发现已安装模型，与 `customModels` 合并后注册（发现与能力探测在停用或停机时中止）；发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`。没有可注册的模型（发现失败且未配置 `customModels`，已连接但没有已安装的模型，或模型都是非对话模型）时实例转为出错，错误信息先写怎么修（确认 Ollama 在运行、`baseUrl` 写对，或 `ollama pull` 一个对话模型），再写原因。之后可经模型条目的 `refresh`（由 WebUI 触发）重新发现，按差异增删条目，无需重启插件；发现失败时刷新报错（消息带 URL 与原因），停用或停机时进行中的刷新随之中止并报错，这两种情况都不增删条目
 5. 服务不提供 `/api/tags`（如只转发对话接口的反向代理）时关闭 `discoverModels`：启动时不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段），能力照常经 `/api/show` 探测；模型条目不提供 `refresh`，WebUI 的「刷新」会提示该 provider 不支持运行时刷新
-6. `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是带 `content`（含开头 `<think>` 标签里的）、`thinking` 或 `tool_calls` 的帧；工具调用要等 Ollama 生成完整才一次给出，生成期间不算输出。带音频的请求不流式。大模型或长上下文出第一段内容慢，这段等待也算停顿。超时报「Ollama 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。对话请求经插件自己的连接池发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限，也不走全局 dispatcher，经 `NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它不起作用
+6. `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是带 `content`（含开头 `<think>` 标签里的）、`thinking` 或 `tool_calls` 的帧；工具调用要等 Ollama 生成完整才一次给出，生成期间不算输出。带音频的请求不流式。大模型或长上下文出第一段内容慢，这段等待也算停顿。超时报「Ollama 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。对话请求经网络服务的 `fetchFixed` 发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限
 7. 对话请求失败时的错误信息会经 agent 发回会话，只写状态码与原因：非 2xx 时写状态码，401/403、402、404、429、5xx 各加一句提示（密钥无效或没有权限、余额不足或需要付费、模型或地址不对、请求过多或额度不足、上游服务故障），并附上游 JSON 里的说明（`error.message`、`error` 字符串或顶层 `message`，折成一行后截断）；取不到说明（如 HTML 错误页）时写「详情见日志」。这次请求写了思考字段（带音频的请求档位为 `on` 时不写）、端点回 400 或 422 时，末尾再加一句，写明模型、档位与怎么改：模型不收思考字段时在 `modelCapabilities` 里给它写不含 `thinking` 的能力，只是不认这个值时改思考档位。超时、连不上、插件已停用或重载（停用或重载之后还拿着旧句柄发的请求，不发出）各一句；对话请求另接本插件这次激活的中止信号，停用或重载时在飞的请求（调用方没中止）随之停下，报插件已停用或重载、这次请求中途停下，不记 warn；非流式请求（带音频的请求一律走非流式）的应答是 200 但不是 JSON 时写明。响应体与底层原因（如 `connect ECONNREFUSED <地址>`）只记 warn 日志，响应体先把换行与连续空白折叠成一个空格，再截断到 500 个字符（按代理对安全截断）。模型发现失败的原因带响应体摘录（同样折叠与截断）
 8. 带用户名或密码（`user:pass@`）、带查询串或片段（`?` 或 `#` 之后的部分）或解析不了的 `baseUrl` 在读配置时报配置错误，实例转为出错、不发请求，错误信息不带 URL。插件不支持带凭据访问 Ollama：带凭据的 URL 本就发不出请求（fetch 拒绝），凭据还会出现在报错与 WebUI 的模型下拉里；插件在 `baseUrl` 后面拼路径，带查询串或片段时拼出来的地址是坏的
+9. 消息里的图片转成 Ollama 要的 base64：data URL 取出数据；网址形式的先经网络服务的 `fetchUntrusted` 取回（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)），取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张并记一条 warn，请求照发；请求带 `requireImages` 时一张都没留下就报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求
 
 ## 配置校验
 

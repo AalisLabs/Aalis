@@ -1966,6 +1966,9 @@ importers:
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -1978,9 +1981,6 @@ importers:
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
-      undici:
-        specifier: ^6.0.0
-        version: 6.28.0
     devDependencies:
       '@aalis/api-tools':
         specifier: workspace:*
@@ -2003,6 +2003,9 @@ importers:
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
@@ -2015,15 +2018,9 @@ importers:
       '@aalis/schema-message':
         specifier: workspace:>=0.11.0 <1.0.0
         version: link:../schema-message
-      '@aalis/util-network-guard':
-        specifier: workspace:>=0.7.0 <1.0.0
-        version: link:../util-network-guard
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
-      undici:
-        specifier: ^6.0.0
-        version: 6.28.0
     devDependencies:
       '@aalis/api-tools':
         specifier: workspace:*
@@ -2046,6 +2043,9 @@ importers:
       '@aalis/api-llm':
         specifier: workspace:>=0.15.0 <1.0.0
         version: link:../api-llm
+      '@aalis/api-network':
+        specifier: workspace:>=0.1.0 <1.0.0
+        version: link:../api-network
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -2058,9 +2058,6 @@ importers:
       '@aalis/util-text-normalize':
         specifier: workspace:>=0.6.0 <1.0.0
         version: link:../util-text-normalize
-      undici:
-        specifier: ^6.0.0
-        version: 6.28.0
     devDependencies:
       '@aalis/api-tools':
         specifier: workspace:*

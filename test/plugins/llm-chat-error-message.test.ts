@@ -7,6 +7,7 @@ import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { isTextError, resolveText } from '../../packages/schema-i18n/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 对话请求失败时的错误信息会经 agent 以「[错误] …」发回会话（群聊也是），要让人看得懂，又不带出响应体与部署细节：
@@ -66,6 +67,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   });
   const app = new App({ logLevel: 'info', logHub: hub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
   const handle = app.bind({ services }).services.use.all(llm)[0]?.instance;

@@ -9,6 +9,7 @@ import type {
   ToolCallProgress,
 } from '@aalis/api-llm';
 import {
+  fetchImageAsDataUrl,
   finishReasonOf,
   IDLE_TIMEOUT_MAX_MS,
   idleTimeout,
@@ -20,6 +21,7 @@ import {
   splitReasoning,
   thinkingLevelsOf,
 } from '@aalis/api-llm';
+import { type Network, network } from '@aalis/api-network';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
@@ -27,7 +29,6 @@ import { TextError, type TextRef, textClauses, textOf, toSource } from '@aalis/s
 import type { Message, ToolCall } from '@aalis/schema-message';
 import { DIRECTIVE_KINDS, prepareLLMMessages, toLLMRole } from '@aalis/schema-message';
 import { stripLeakedSpecialTokens, truncateChars } from '@aalis/util-text-normalize';
-import { Agent } from 'undici';
 import { t } from './texts.js';
 
 // ===== 错误解析 =====
@@ -332,15 +333,15 @@ class DeepSeekClient {
   private strictToolCalls: boolean;
   private forceJsonOutput: boolean;
   private logger;
-  /**
-   * 生成请求的连接池：不设等响应头与读响应体的时限（默认各 300 秒），timeout 是唯一的时限。dispatcher 是 Node 自带 fetch
-   * 认的扩展字段，DOM 的 RequestInit 里没有（测试的类型检查带 DOM），带它的选项按 RequestInit 断言
-   */
-  private readonly dispatcher = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 
+  /**
+   * network 按本插件实例的出口连：连 baseUrl 的请求用 fetchFixed（连接器不设等响应头与读响应体的时限，timeout 是唯一的
+   * 时限），取消息里网址形式的图片用 fetchUntrusted
+   */
   constructor(
     config: DeepSeekConfig,
     logger: Logger,
+    private readonly network: Network,
     private readonly activation: AbortSignal,
   ) {
     this.apiKey = config.apiKey;
@@ -352,14 +353,6 @@ class DeepSeekClient {
     this.strictToolCalls = config.strictToolCalls;
     this.forceJsonOutput = config.forceJsonOutput;
     this.logger = logger;
-  }
-
-  /**
-   * 停用时关掉生成请求的连接池。在飞的请求不用等：它们的信号合着本插件这次激活的（见 signalOf），停用开始时已经中止；
-   * 停用之后发来的请求由入口的 refuseIfClosed 拒绝（报插件已停用或重载）
-   */
-  close(): void {
-    void this.dispatcher.close();
   }
 
   /**
@@ -381,6 +374,12 @@ class DeepSeekClient {
   /** 这次请求的中止信号：调用方的与本插件这次激活的合起来，调用方没中止、本插件停用或重载时请求同样停下 */
   private signalOf(request: ChatModelRequest): AbortSignal {
     return request.signal ? AbortSignal.any([request.signal, this.activation]) : this.activation;
+  }
+
+  /** 这次请求已中止时抛出：调用方中止的抛它的中止原因，本插件停用或重载的报中途停下 */
+  private throwIfAborted(request: ChatModelRequest): void {
+    request.signal?.throwIfAborted();
+    if (this.activation.aborted) throw new TextError(t('pluginStopped'));
   }
 
   /**
@@ -415,10 +414,10 @@ class DeepSeekClient {
   async fetchRemoteModelIds(signal?: AbortSignal): Promise<string[]> {
     const url = `${this.baseUrl}/models`;
     try {
-      // 无超时会让 apply() 里的 await 在「接连接不回包」的端点上停摆到 undici 兜底,
+      // fetchFixed 的连接器不设等响应头的时限：不设这个超时，apply() 里的 await 会在「接连接不回包」的端点上一直停着，
       // 插件一直停在激活中
       const timeout = AbortSignal.timeout(10_000);
-      const res = await fetch(url, {
+      const res = await this.network.fetchFixed(url, {
         headers: { Authorization: `Bearer ${this.apiKey}` },
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       });
@@ -449,13 +448,15 @@ class DeepSeekClient {
    * chat / chatStream 共用的请求体（两侧只差 stream 标志；分开写曾让两侧漂移）。level 是这次的思考档位，不能调的模型
    * 没有，不写思考字段
    */
-  private buildRequestBody(
+  private async buildRequestBody(
     model: string,
     request: ChatModelRequest,
     level: string | undefined,
     stream: boolean,
-  ): { body: Record<string, unknown>; messages: APIMessage[]; tools?: APITool[] } {
-    const messages = normalizeSystemPlacement(prepareLLMMessages(request.messages)).map(m => this.toAPIMessage(m));
+  ): Promise<{ body: Record<string, unknown>; messages: APIMessage[]; tools?: APITool[] }> {
+    const messages = await Promise.all(
+      normalizeSystemPlacement(prepareLLMMessages(request.messages)).map(m => this.toAPIMessage(m, request)),
+    );
     const tools = request.tools?.map(t => this.toAPITool(t));
 
     const body: Record<string, unknown> = {
@@ -484,7 +485,7 @@ class DeepSeekClient {
 
   async chat(model: string, request: ChatModelRequest, level: string | undefined): Promise<ChatResponse> {
     this.refuseIfClosed();
-    const { body, messages, tools } = this.buildRequestBody(model, request, level, false);
+    const { body, messages, tools } = await this.buildRequestBody(model, request, level, false);
 
     this.logger.debug(
       `请求 DeepSeek${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息, ${tools?.length ?? 0} 个工具`,
@@ -494,7 +495,7 @@ class DeepSeekClient {
     let response: Response;
     let text: string;
     try {
-      response = await fetch(`${this.baseUrl}/chat/completions`, {
+      response = await this.network.fetchFixed(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -502,8 +503,7 @@ class DeepSeekClient {
         },
         body: JSON.stringify(body),
         signal: idleTimeout(this.timeout, this.signalOf(request)).signal,
-        dispatcher: this.dispatcher,
-      } as RequestInit);
+      });
       text = await response.text();
     } catch (err) {
       throw this.requestError(err, request, startedAt);
@@ -571,7 +571,7 @@ class DeepSeekClient {
     level: string | undefined,
   ): AsyncIterable<ChatStreamChunk> {
     this.refuseIfClosed();
-    const { body, messages } = this.buildRequestBody(model, request, level, true);
+    const { body, messages } = await this.buildRequestBody(model, request, level, true);
 
     this.logger.debug(`流式请求 DeepSeek${level ? ` (思考 ${level})` : ''}: ${body.model}, ${messages.length} 条消息`);
 
@@ -600,7 +600,7 @@ class DeepSeekClient {
 
     let response: Response;
     try {
-      response = await fetch(`${this.baseUrl}/chat/completions`, {
+      response = await this.network.fetchFixed(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -608,8 +608,7 @@ class DeepSeekClient {
         },
         body: JSON.stringify(body),
         signal: timer.signal,
-        dispatcher: this.dispatcher,
-      } as RequestInit);
+      });
     } catch (err) {
       clearTimeout(slowConnectTimer);
       throw this.requestError(err, request, reqStart);
@@ -804,11 +803,36 @@ class DeepSeekClient {
   }
 
   /**
+   * 交给模型服务的图：网址形式的经网络服务取回、内联成 data URL（见 fetchImageAsDataUrl），取不到的丢掉并告警，其余照原样。
+   * requireImages 时一张都没留下就抛：图片就是全部内容，省掉它模型只能照着文字编。取图随这次请求的中止信号停下，中止时按
+   * throwIfAborted 抛出
+   */
+  private async inlineImages(images: string[], request: ChatModelRequest): Promise<string[]> {
+    const inlined = await Promise.all(
+      images.map(async image => {
+        if (!/^https?:\/\//i.test(image)) return image;
+        try {
+          return await fetchImageAsDataUrl(this.network.fetchUntrusted, image, this.signalOf(request));
+        } catch (err) {
+          this.throwIfAborted(request);
+          this.logger.warn(`取不到图片，这张不交给模型: ${image}`, err);
+          return undefined;
+        }
+      }),
+    );
+    const kept = inlined.filter(image => image !== undefined);
+    if (kept.length === 0 && request.requireImages === true) {
+      throw new TextError(t('imagesUnavailable', { count: images.length }));
+    }
+    return kept;
+  }
+
+  /**
    * 转换为 DeepSeek API 消息格式
    * 关键：在工具调用循环中保留 reasoning_content，
    * 但历史消息（从 memory 加载）不含 reasoning_content
    */
-  private toAPIMessage(msg: Message): APIMessage {
+  private async toAPIMessage(msg: Message, request: ChatModelRequest): Promise<APIMessage> {
     // 调用方已经 prepareLLMMessages 处理过：role 已是 WellKnownRole，自定义 role / kind
     // 对应的前缀已拼接进 content。这里只需透传。
     const apiMsg: APIMessage = {
@@ -817,12 +841,14 @@ class DeepSeekClient {
     };
 
     // 多模态：图片只能放在 user 消息里，编成文字之后的 image_url 段（工具结果里的图 prepareLLMMessages 已挪到 user 消息上）
-    if (msg.images && msg.images.length > 0 && msg.role === 'user') {
+    const images =
+      msg.images && msg.images.length > 0 && msg.role === 'user' ? await this.inlineImages(msg.images, request) : [];
+    if (images.length > 0) {
       const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = [];
       if (msg.content) {
         parts.push({ type: 'text', text: msg.content });
       }
-      for (const img of msg.images) {
+      for (const img of images) {
         parts.push({ type: 'image_url', image_url: { url: img } });
       }
       apiMsg.content = parts;
@@ -944,7 +970,7 @@ class DeepSeekModelHandle implements LLMModel {
 
 // ===== 插件定义 =====
 
-const uses = { config, logger, lifecycle, provide, events };
+const uses = { config, logger, lifecycle, provide, events, network };
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -957,7 +983,7 @@ export default definePlugin({
   apply: registerModels,
 });
 
-async function registerModels({ config, logger, lifecycle, provide, events }: Caps): Promise<void> {
+async function registerModels({ config, logger, lifecycle, provide, events, network }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseCustomModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
@@ -973,8 +999,7 @@ async function registerModels({ config, logger, lifecycle, provide, events }: Ca
     throw missingConfigError('customModels', t('customModelsRequired'));
   }
 
-  const client = new DeepSeekClient(cfg, logger.use, lifecycle.use.signal);
-  lifecycle.use.onDispose(() => client.close(), '关闭生成请求的连接池');
+  const client = new DeepSeekClient(cfg, logger.use, network.use, lifecycle.use.signal);
 
   // 探测远端 + 合并自定义模型。停用或停机时中止探测（中止即抛出）；发现失败按未发现远端模型继续，customModels
   // 照常注册；关闭模型发现时只注册 customModels。发现失败只留消息：消息里已带 URL 与原因（cause 也内联在内），

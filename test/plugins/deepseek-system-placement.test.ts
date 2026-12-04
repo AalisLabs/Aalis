@@ -5,6 +5,7 @@ import deepseek, { normalizeSystemPlacement } from '../../packages/plugin-llm-de
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { WellKnownKinds } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // DeepSeek 角色归一化：DeepSeek 把 messages 里所有 system 消息提升合并到
@@ -171,7 +172,8 @@ describe('chat 出口接线', () => {
 
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
-    await app.plugin(deepseek, { apiKey: 'test-key' });
+    await registerNetwork(app);
+    await app.plugin(deepseek, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     const model = app.bind({ services }).services.use.get(llm);
     if (!model) throw new Error('llm entry 未注册');
     await model.chat({

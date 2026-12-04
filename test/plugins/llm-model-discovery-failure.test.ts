@@ -5,6 +5,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -81,7 +82,7 @@ function stubFetch(
   return state;
 }
 
-function world() {
+async function world() {
   const hub = new LogHub();
   const warns: string[] = [];
   const errors: string[] = [];
@@ -93,6 +94,7 @@ function world() {
   });
   const app = new App({ logLevel: 'info', logHub: hub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   const modelIds = (): string[] =>
     app
@@ -128,7 +130,7 @@ describe('启动时模型发现失败：记 warn 并带上原因，customModels 
     reason,
   }) => {
     stubFetch(mode);
-    const { app, warns, modelIds } = world();
+    const { app, warns, modelIds } = await world();
     await app.plugin(plugin, config);
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
@@ -157,7 +159,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     ]),
   )('$name / $mode', async ({ plugin, config, mode, reason }) => {
     stubFetch(mode);
-    const { app, warns, errors } = world();
+    const { app, warns, errors } = await world();
     await app.plugin(plugin, config);
     await pluginsSettled(app);
 
@@ -186,7 +188,7 @@ describe('没有可注册的模型：实例转 error，错误信息写明原因'
     },
   ])('llm-ollama / $name', async ({ config, model }) => {
     stubFetch('ok', ['embedding']);
-    const { app, warns, errors } = world();
+    const { app, warns, errors } = await world();
     await app.plugin(llmOllama, config);
     await pluginsSettled(app);
 
@@ -213,7 +215,7 @@ describe('刷新时模型发现失败：报错并带上原因，已注册条目�
     reason,
   }) => {
     const state = stubFetch('ok');
-    const { app, modelIds } = world();
+    const { app, modelIds } = await world();
     await app.plugin(plugin, config);
     const before = modelIds();
     expect(before, '前置：启动时发现了模型').toHaveLength(1);
@@ -234,7 +236,7 @@ describe('启动时模型发现失败：日志不说「已连接」', () => {
     ]),
   )('$name / $mode / customModels=$custom', async ({ plugin, config, mode, custom }) => {
     stubFetch(mode);
-    const { app, logs } = world();
+    const { app, logs } = await world();
     await app.plugin(plugin, config);
 
     const connected = logs.filter(m => m.includes('已连接'));
@@ -258,7 +260,7 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
   it.each(startupCases)('$name', async ({ plugin, config }) => {
     // 替身按不可达应答：真发了发现请求就会记 warn
     const state = stubFetch('refused');
-    const { app, warns, logs, modelIds } = world();
+    const { app, warns, logs, modelIds } = await world();
     await app.plugin(plugin, { ...config, discoverModels: false });
 
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('active');
@@ -276,7 +278,7 @@ describe('关闭 discoverModels：不发发现请求、不记 warn，只注册 c
 
   it.each(withoutCustom)('$name / 未配置 customModels：实例转 error，点名缺的配置', async ({ plugin, config }) => {
     const state = stubFetch('ok');
-    const { app } = world();
+    const { app } = await world();
     await app.plugin(plugin, { ...config, discoverModels: false });
     await pluginsSettled(app);
 
@@ -294,7 +296,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
     ]),
   )('$name / $mode', async ({ plugin, config, mode, excerpt }) => {
     stubFetch(mode);
-    const { app } = world();
+    const { app } = await world();
     await app.plugin(plugin, config);
     await pluginsSettled(app);
 
@@ -306,7 +308,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
 
   it.each(withoutCustom)('$name / 不是 JSON：写明并带上一行摘录', async ({ plugin, config }) => {
     stubFetch('html200');
-    const { app, errors } = world();
+    const { app, errors } = await world();
     await app.plugin(plugin, config);
 
     const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
@@ -318,7 +320,7 @@ describe('响应是 200 但不是模型列表：写明原因并带上响应摘�
 
   it.each(withoutCustom)('$name / 响应很长时摘录截断', async ({ plugin, config }) => {
     stubFetch('longNotList');
-    const { app } = world();
+    const { app } = await world();
     await app.plugin(plugin, config);
 
     const error = app.plugins.getPlugin(plugin.name)?.error ?? '';
@@ -383,7 +385,7 @@ describe('baseUrl 带用户名或密码、查询串或片段，或解析不了�
     ]),
   )('$name / $form', async ({ plugin, extra, url, error }) => {
     const state = stubFetch('ok');
-    const { app, logs, errors, modelIds } = world();
+    const { app, logs, errors, modelIds } = await world();
     // 配了 customModels：不校验 baseUrl 的话实例照常转 active，凭据随条目名称进 WebUI 的模型下拉
     await app.plugin(plugin, { ...extra, baseUrl: url, customModels: 'mine' });
     await pluginsSettled(app);

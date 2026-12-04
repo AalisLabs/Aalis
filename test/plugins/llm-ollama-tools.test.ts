@@ -4,6 +4,7 @@ import type { ToolDefinition } from '../../packages/api-tools/src/index.js';
 import { App, LogHub } from '../../packages/core/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -54,6 +55,7 @@ async function start() {
   logHub.onEntry(entry => void (entry.level === 'info' && infos.push(entry.message)));
   const app = new App({ logLevel: 'info', logHub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(ollamaPlugin, { modelCapabilities: 'zz-forced:1: chat,tool_calling' });
   await pluginsSettled(app);

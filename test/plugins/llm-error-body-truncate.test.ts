@@ -6,6 +6,7 @@ import deepseek from '../../packages/plugin-llm-deepseek/src/index.js';
 import llmOllama from '../../packages/plugin-llm-ollama/src/index.js';
 import llmOpenai from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 非 2xx 响应体进错误信息或日志前要截断：网关或反向代理的 HTML 错误页可达数十 KB。模型发现失败的原因带响应体摘录，
@@ -59,6 +60,7 @@ async function start(plugin: PluginDefinition, config: Record<string, unknown>) 
   });
   const app = new App({ logLevel: 'info', logHub: hub });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
   const entries = app.bind({ services }).services.use.all(llm);

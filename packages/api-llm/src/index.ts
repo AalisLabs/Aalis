@@ -288,8 +288,8 @@ export const IDLE_TIMEOUT_MAX_MS = 2 ** 31 - 1;
  * IDLE_TIMEOUT_MAX_MS 时按它计，不是数（含 NaN）时抛 RangeError。流式请求每解析出一段带生成内容的增量（正文、思考、工具调用的
  * 名字与参数）调一次 touch，保活注释、空行与没有生成内容的帧不调；交出一段之前调 pause、调用方回来取下一段时调 resume，其间不
  * 计时、之后接着计，调用方处理一段的时间不算停顿；已暂停时再调 pause、没暂停时调 resume 都不起作用。不流式的请求都不调，即
- * ms 内没读完整份回复就中止。计时器不阻塞进程退出，请求结束后不用收尾。Node 自带的 fetch 等响应头与读响应体默认各有 300 秒
- * 时限，生成请求要换一个不设这两个时限的 dispatcher，ms 才是唯一的时限
+ * ms 内没读完整份回复就中止。计时器不阻塞进程退出，请求结束后不用收尾。生成请求经网络服务（@aalis/api-network）的 fetchFixed
+ * 发，它的连接器不设等响应头与读响应体的时限，ms 才是唯一的时限
  */
 export function idleTimeout(
   ms: number,
@@ -325,6 +325,58 @@ export function idleTimeout(
       timer = setTimeout(abort, Math.max(left, 0)).unref();
     },
   };
+}
+
+// ----- 网址形式的图片 -----
+
+/** 取一张网址形式的图片的时限（毫秒）与正文上限（字节） */
+const IMAGE_FETCH_TIMEOUT_MS = 30_000;
+const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+
+/**
+ * 取回消息里一张网址形式的图片，交回内联的 data URL，给服务商用：交给模型服务的是图片本身，不把网址交给服务商去取。
+ * fetchUntrusted 传网络服务（@aalis/api-network）的同名方法，按调用方插件实例的出口与出口策略取；signal 是这次请求的，与 30 秒
+ * 时限谁先到按谁停。类型取应答的 Content-Type，不是 image/ 开头的按 image/png 写。应答不是 2xx、正文超过 20 MiB（Content-Length
+ * 先报超限的不读正文，没报的边读边计、超限即断）时抛给人看的错（TextError）；取的途中抛出的原样抛出，signal 中止时是它的中止原因
+ */
+export async function fetchImageAsDataUrl(
+  fetchUntrusted: (url: string, init: RequestInit) => Promise<Response>,
+  url: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const res = await fetchUntrusted(url, {
+    signal: AbortSignal.any([AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS), signal]),
+  });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new TextError(t('imageStatus', { status: res.status }));
+  }
+  const chunks = await readCapped(res);
+  if (!chunks) throw new TextError(t('imageTooLarge', { max: IMAGE_MAX_BYTES }));
+  const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+  return `data:${type.startsWith('image/') ? type : 'image/png'};base64,${Buffer.concat(chunks).toString('base64')}`;
+}
+
+/** 边读边计地读完应答正文，超过 IMAGE_MAX_BYTES 时断开、交回 undefined；Content-Length 先报超限的不读 */
+async function readCapped(res: Response): Promise<Uint8Array[] | undefined> {
+  if (Number(res.headers.get('content-length')) > IMAGE_MAX_BYTES) {
+    await res.body?.cancel();
+    return undefined;
+  }
+  if (!res.body) return [];
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return chunks;
+    received += value.byteLength;
+    if (received > IMAGE_MAX_BYTES) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
 }
 
 // ----- 深度思考的档位 -----

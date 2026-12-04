@@ -64,6 +64,7 @@ const SOURCE = {
   discoveryFailed: '模型发现失败 {url}: {error}',
   emptyChoices: 'DeepSeek 返回了空的 choices',
   emptyBody: 'DeepSeek API 返回了空的响应体，无法进行流式读取',
+  imagesUnavailable: '图片全部获取失败（共 {count} 张），拒绝降级为纯文本请求',
   customModelsRequired: '关闭 discoverModels 时必填',
   noModelsDiscoveryFailed:
     '取不到模型列表，没有可注册的模型：检查 apiKey、baseUrl 与网络后重载本插件，或在 customModels 里写明要用的模型。原因：{error}',

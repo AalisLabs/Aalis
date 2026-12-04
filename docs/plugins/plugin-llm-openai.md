@@ -18,12 +18,13 @@ export default definePlugin({
     lifecycle,
     provide,
     events,
+    network,
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
 
-每个模型登记时套上 `metered`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）。
+出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个模型登记时套上 `metered`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）。
 
 ## 配置
 
@@ -52,9 +53,10 @@ export default definePlugin({
 - **思考内容**: 兼容端点给的思考（`reasoning_content` 或 `reasoning` 字段）与正文开头的一段 `<think>…</think>` 算思考（拆法见 [api-llm 的思考内容的拆分](../api/api-llm.md#思考内容的拆分)），非流式通过 `reasoningContent` 返回，流式通过 `reasoningDelta` 逐段返回
 - **动态模型列表**: 启动时请求 `/models` 发现模型（停用或停机时中止），与 `customModels` 合并（重复项会告警）后逐个注册；发现失败（不可达、超时、非 2xx、响应不是 JSON 或不是模型列表）时记一条 warn（带 URL 与原因），只注册 `customModels`。一个模型都没有（发现失败且未配置 `customModels`，或已连接但列表为空）时实例转为出错，错误信息先写怎么修（检查 `apiKey`、`baseUrl` 与网络，或在 `customModels` 里写明要用的模型），再写原因。模型句柄上的 `refresh()` 会重新发现，并增删已注册的条目；发现失败时报错（消息带 URL 与原因），停用或停机时中止并报错，这两种情况都不增删条目
 - **不提供 `/models` 的网关**: 关闭 `discoverModels`。启动时不发发现请求、不记 warn，只注册 `customModels`（此时必填，留空时实例转为出错并点名该字段），模型句柄不提供 `refresh()`，WebUI 模型选择框旁的「刷新」会提示该 provider 不支持运行时刷新
-- **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是 `content`、思考（`reasoning_content` 或 `reasoning`）与工具调用的名字和参数；超时报「LLM 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。模型思考时不发出思考内容的（如 OpenAI 官方的推理模型），思考期间不算有新内容。对话请求经插件自己的连接池发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限，也不走全局 dispatcher，经 `NODE_USE_ENV_PROXY` 或 `setGlobalDispatcher` 配的代理对它不起作用
+- **超时**: `timeout` 按停顿计，规则见 [api-llm 的生成请求的超时](../api/api-llm.md#生成请求的超时)。算作新内容的是 `content`、思考（`reasoning_content` 或 `reasoning`）与工具调用的名字和参数；超时报「LLM 请求超时：\<timeout> 秒内没有收到新的生成内容，可在配置里调大 timeout」。模型思考时不发出思考内容的（如 OpenAI 官方的推理模型），思考期间不算有新内容。对话请求经网络服务的 `fetchFixed` 发出：没有 Node 自带 fetch 等响应头与读响应体各 300 秒的默认时限
 - **错误信息**: 对话请求失败时的错误信息会经 agent 发回会话，只写状态码与原因：非 2xx 时写状态码，401/403、402、404、429、5xx 各加一句提示（密钥无效或没有权限、余额不足或需要付费、模型或地址不对、请求过多或额度不足、上游服务故障），并附上游 JSON 里的说明（`error.message`、`error` 字符串或顶层 `message`，折成一行后截断）；取不到说明（如 HTML 错误页）时写「详情见日志」。这次请求写了思考字段、端点回 400 或 422 时，末尾再加一句，写明模型、档位与怎么改：模型不收思考字段时在 `modelCapabilities` 里给它写不含 `thinking` 的能力，只是不认这个值时改思考档位或换 `thinkingParam`。超时、连不上、插件已停用或重载（停用或重载之后还拿着旧句柄发的请求，不发出）各一句；对话请求另接本插件这次激活的中止信号，停用或重载时在飞的请求（调用方没中止）随之停下，报插件已停用或重载、这次请求中途停下，不记 warn；非流式请求的应答是 200 但不是 JSON 时写明。响应体与底层原因（如 `connect ECONNREFUSED <地址>`）只记 warn 日志，响应体先把换行与连续空白折叠成一个空格，再截断到 500 个字符（按代理对安全截断）。模型发现失败的原因带响应体摘录（同样折叠与截断）
 - **地址与密钥校验**: 不填 `baseUrl` 时使用官方默认地址；显式填写的 `baseUrl` 若类型错误、解析不了、带查询串或片段（`?` 或 `#` 之后的部分：插件在它后面拼路径，拼出来的地址是坏的），或带用户名或密码（`user:pass@`），读配置时实例转为出错、不发请求，也不会带着 `apiKey` 改发到默认地址。错误信息不带 URL；密钥填在 `apiKey`。显式填写的 `apiKey` 类型错误时同样拒绝激活，避免丢失鉴权后继续请求；本地服务仍可不填密钥
 - **兼容性**: 修改 `baseUrl` 可对接 Ollama、vLLM、LocalAI 等兼容服务——须写到完整前缀（如 `http://localhost:11434/v1`），Gemini 的兼容接口为 `https://generativelanguage.googleapis.com/v1beta/openai`。注意 plugin-llm-ollama 自身的 `baseUrl` 语义不同：填服务器根地址（默认 `http://localhost:11434`），由插件自行拼接 `/api/chat` 等路径
 - **输出上限与温度**: 不按模型名认推理模型。输出上限写进 `maxTokensParam` 选的字段（缺省 `max_tokens`，OpenAI 官方的推理模型要选 `max_completion_tokens`）；`temperature` 不填时不发温度，请求自带的也不发，填了时发请求带的、没带用实例的
 - **能力**: 没写 `modelCapabilities` 的模型能力为 `chat`、`tool_calling`、`streaming`、`thinking`，不按模型名推断；能看图的模型要在 `modelCapabilities` 里写上 `vision`。`vision` 决定 media 能否选它做识别模型，以及它做主模型时能不能亲眼看图（agent 据此填 `acceptsImages`：当轮附件在 media 的 `vision.delivery=auto` 下直通原图，工具结果里的图交给它）。`modelCapabilities` 每行按**最后一个**冒号切分模型 id 与能力段，带冒号的 id（如经 Ollama `/v1` 接入的 `qwen3:8b`）照原样写即可。模型的最终能力是 `providerCapabilities` 与它自己的能力（覆盖，没写覆盖时为上面四项）的并集
+- **图片输入**: 带图的 user 消息编成文字之后的 `image_url` 段。网址形式的图先经网络服务的 `fetchUntrusted` 在本机取回、内联成 data URL 再发（见 [api-llm 的网址形式的图片](../api/api-llm.md#网址形式的图片)），不把网址交给服务商去取；取不到的（应答不是 2xx、超过 20 MiB、30 秒内没取完、被出口策略拒绝或连不上）丢掉这张并记一条 warn，请求照发；请求带 `requireImages` 时一张都没留下就报「图片全部获取失败（共 N 张），拒绝降级为纯文本请求」，不发请求

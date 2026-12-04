@@ -70,6 +70,7 @@ export default defineLocale<Source>()({
   discoveryFailed: 'Model discovery failed for {url}: {error}',
   emptyChoices: 'DeepSeek returned empty choices',
   emptyBody: 'The DeepSeek API returned an empty response body, so the stream cannot be read',
+  imagesUnavailable: 'Could not get any of the images ({count} in total); refusing to fall back to a text-only request',
   customModelsRequired: 'required when discoverModels is off',
   noModelsDiscoveryFailed:
     'Could not get the model list, so there are no models to register: check apiKey, baseUrl and the network, then reload this plugin, or list the models to use in customModels. Reason: {error}',

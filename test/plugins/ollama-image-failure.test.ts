@@ -10,6 +10,7 @@ import mediaPlugin from '../../packages/plugin-media/src/index.js';
 import { scanLLMProcessors } from '../../packages/plugin-media/src/llm-adapter.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
@@ -27,13 +28,14 @@ import { sessionTableManager } from '../fixtures/session-table.js';
 
 const PNG_1PX =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-// 回环 + 保留端口：被 network-guard 的出口闸直接拒，不产生真实网络流量
+// 回环 + 保留端口：被网络服务的出口策略（只放行公网地址）直接拒，不产生真实网络流量
 const UNREACHABLE = 'http://127.0.0.1:1/nope.png';
 const WAV_1B = 'data:audio/wav;base64,UklGRg==';
 
 async function makeModel(): Promise<LLMModel> {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   // 启动时的模型发现与能力探测答空，不连本机的 Ollama
   vi.stubGlobal(
     'fetch',
@@ -129,6 +131,14 @@ describe('Ollama 图片获取失败的两种语义', () => {
         requireImages: true,
       }),
     ).rejects.toThrow(/图片全部获取失败/);
+  });
+
+  it('网址图经网络服务按出口策略取：本机回环地址不去取，这张丢掉', async () => {
+    const model = await makeModel();
+    const cap = captureBody();
+    await model.chat({ messages: [{ role: 'user', content: '这图啥意思', images: [UNREACHABLE] }] });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).not.toContain(UNREACHABLE);
+    expect((cap.get()?.messages as Array<{ images?: unknown }>)[0].images).toBeUndefined();
   });
 });
 

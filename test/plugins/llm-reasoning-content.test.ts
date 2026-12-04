@@ -5,6 +5,7 @@ import deepseekPlugin from '../../packages/plugin-llm-deepseek/src/index.js';
 import ollamaPlugin from '../../packages/plugin-llm-ollama/src/index.js';
 import openaiPlugin from '../../packages/plugin-llm-openai/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -44,6 +45,7 @@ const twice = (content: string, reasoning: string) => [
 async function start(plugin: PluginDefinition, config: Record<string, unknown>): Promise<(id: string) => LLMModel> {
   const app = new App({ logLevel: 'error' });
   provideEvents(app);
+  await registerNetwork(app);
   apps.push(app);
   await app.plugin(plugin, config);
   await pluginsSettled(app);
@@ -86,7 +88,7 @@ describe('OpenAI 兼容', () => {
   it('非流式与流式都交出中转站给的思考：reasoning_content 与 reasoning 两种字段', async () => {
     for (const field of ['reasoning_content', 'reasoning']) {
       stubCompat({ message: { content: '答', [field]: '想' }, deltas: [{ [field]: '想' }, { content: '答' }] });
-      const model = await start(openaiPlugin, { apiKey: 'test-key' });
+      const model = await start(openaiPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid/v1' });
       expect(await both(model('zz-model')), field).toEqual(twice('答', '想'));
     }
   });
@@ -99,7 +101,7 @@ describe('DeepSeek', () => {
       message: { content: `<think>标签</think>答${dsml}`, reasoning: '字段' },
       deltas: [{ reasoning: '字段' }, { content: '<think>标签</thi' }, { content: `nk>答${dsml}` }],
     });
-    const model = await start(deepseekPlugin, { apiKey: 'test-key' });
+    const model = await start(deepseekPlugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
     expect(await both(model('zz-model'))).toEqual(twice('答', '字段标签'));
   });
 });
@@ -111,7 +113,7 @@ describe('DeepSeek 与 OpenAI 兼容：正文里的 <think>', () => {
         message: { content: '<think>想</think>写法：<think>放推理</think>' },
         deltas: [{ content: '<think>想</think>写法：<thi' }, { content: 'nk>放推理</think>' }],
       });
-      const model = await start(plugin, { apiKey: 'test-key' });
+      const model = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
       expect(await both(model('zz-model'))).toEqual(twice('写法：<think>放推理</think>', '想'));
     });
 
@@ -121,7 +123,7 @@ describe('DeepSeek 与 OpenAI 兼容：正文里的 <think>', () => {
         ['<think>想到一半</th', twice('', '想到一半</th')],
       ] as const) {
         stubCompat({ message: { content }, deltas: [{ content }], done: false });
-        const model = await start(plugin, { apiKey: 'test-key' });
+        const model = await start(plugin, { apiKey: 'test-key', baseUrl: 'https://gw.invalid' });
         expect(await both(model('zz-model')), content).toEqual(expected);
       }
     });

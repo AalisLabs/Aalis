@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { llm } from '../../packages/api-llm/src/index.js';
 import { App, LogHub } from '../../packages/core/src/index.js';
 import ollama from '../../packages/plugin-llm-ollama/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 消息里的网址图片在发请求前下载成 base64：下载接这次模型调用的中止信号（ChatModelRequest.signal）与本插件这次激活的，与
@@ -29,9 +29,7 @@ async function boot() {
     });
   });
   await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；用完复原
   cleanups.push(async () => {
-    setNetworkPolicy({ blockPrivate: true });
     upstream.closeAllConnections();
     await new Promise(resolve => upstream.close(resolve));
   });
@@ -44,6 +42,8 @@ async function boot() {
   const app = new App({ logLevel: 'warn', logHub: hub });
   provideEvents(app);
   cleanups.push(() => app.stop());
+  // 网络服务的出口策略不只放行公网地址：只为连本机的上游桩
+  await registerNetwork(app, { policy: { blockPrivate: false } });
   // 启动时的模型发现与能力探测答空，不连本机的 Ollama；装好之后换回真的 fetch，图片下载打到上游桩
   vi.stubGlobal(
     'fetch',
