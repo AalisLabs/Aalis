@@ -15,12 +15,14 @@ definePlugin({
   displayName: 'DeepSeek',
   subsystem: 'llm',
   reusable: true,
-  uses: { config, logger, lifecycle, provide, events, network },
+  uses: { config, logger, lifecycle, provide, events, network, reach: optional(reach) },
   apply: registerModels,
 })
 ```
 
 出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个模型 `provide.use(llm, metered(handle, events.use), { entryId: \`${lifecycle.use.id}/${modelId}\`, label })`：拿到用量的调用发 `llm:usage`（见 [api-llm 的记账](../api/api-llm.md#记账)）。
+
+`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 ## 配置
 

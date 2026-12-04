@@ -12,6 +12,7 @@ import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
 import { network } from '@aalis/api-network';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
+import { loopbackPort, reach } from '@aalis/api-reach';
 import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { type NoticeHandle, webuiServer } from '@aalis/api-webui';
@@ -621,6 +622,8 @@ const uses = {
   services,
   /** 协议设成自动、探测没得出结果时在「需要处理」里提示；缺席时不提示，别的照常 */
   webui: optional(webuiServer),
+  /** 实现端在本机时登记它的端口，会话里的命令在沙箱里拒连 */
+  reach: optional(reach),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -640,6 +643,8 @@ function runAdapter(caps: Caps): void {
     if (!URL.canParse(conn.url) || !['ws:', 'wss:'].includes(new URL(conn.url).protocol)) {
       throw configError(t('badUrl'));
     }
+    const port = loopbackPort(conn.url);
+    if (port !== undefined) caps.reach.use.guardLocalPort(port);
   }
 
   // 消息分条配置

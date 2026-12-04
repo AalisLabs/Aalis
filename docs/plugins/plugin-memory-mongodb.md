@@ -21,6 +21,7 @@ export default definePlugin({
     provide,
     network,                    // 连数据库前问走法
     paths: optional(hostPaths), // 数据目录：派生库名、核对库的归属
+    reach: optional(reach),     // 数据库在本机时登记端口
   },
 });
 ```
@@ -50,6 +51,7 @@ export default definePlugin({
   - 新库（没有记录、任何集合里也没有数据）直接记下本数据目录。库里已有数据却没有记录时不默认认走，要写 `claimFrom: unowned`；记录坏了（缺数据目录或实例）时同样报错，确认后写 `claimFrom: unowned` 改写。认领完成后从配置里删掉 `claimFrom`：留着的 `unowned` 会让以后指向的任何库都跳过「已有数据」的检查。
   - 宿主不提供 `host-paths`（嵌入式宿主、测试夹具）时不做这项检查
 - 连接前按 [network 服务](../services/network.md)的 `routeFor` 看连接串里每个数据库主机（`mongodb+srv` 的是 SRV 域名；域套接字不经网络，不看）怎么走：直连的照常连。MongoDB 驱动只支持 SOCKS5 代理，网络出口只有 HTTP 代理，所以本实例的出口是 HTTP 代理、又有数据库主机不在本机回环上（不是 `localhost` 或回环地址）时不连，激活失败，报一行 `ConfigError`：`MongoDB 驱动经不了 HTTP 代理：实例 <实例> 的网络出口是 HTTP 代理，而数据库主机 <主机> 不在本机（不是 localhost 或回环地址），不连。要连它，在网络出口的「按实例指定出口」里给 <实例> 指定 direct。` 数据库在本机回环上时不论出口一律直连
+- 连接串里在本机回环上的数据库主机，逐台把端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回；`mongodb+srv` 的主机连上时才解析出来，域套接字没有端口，都不登记
 - dispose 时关闭 MongoDB 连接
 - 连接或建索引失败时关闭客户端，并抛出 `MongoDB 连接失败（确认 MongoDB 在运行、配置项 uri 写对）：<原因>`。激活失败（连接失败或归属不对）时本插件不提供 `memory` 服务；同时启用了 `@aalis/plugin-memory-sqlite` 或 `@aalis/plugin-memory-inmemory` 的，记忆改由它们提供，看起来像历史丢了、新消息也写到了那里。只用 MongoDB 的，把这两个插件写进 `disabledPlugins`
 - 日志中打印的 URI 会隐去密码段（`mongodb://user:***@host`）

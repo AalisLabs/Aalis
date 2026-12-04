@@ -22,6 +22,7 @@ import {
 } from '@aalis/api-llm';
 import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
+import { loopbackPort, reach } from '@aalis/api-reach';
 import type { ToolDefinition } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, missingConfigError, parseConfig } from '@aalis/schema-config';
@@ -1085,7 +1086,16 @@ class OllamaModelHandle implements LLMModel {
   }
 }
 
-const uses = { config, logger, lifecycle, provide, events, network, proc: optional(processService) };
+const uses = {
+  config,
+  logger,
+  lifecycle,
+  provide,
+  events,
+  network,
+  proc: optional(processService),
+  reach: optional(reach),
+};
 type Caps = BoundOf<typeof uses>;
 
 export default definePlugin({
@@ -1098,13 +1108,16 @@ export default definePlugin({
   apply: start,
 });
 
-async function start({ config, logger, lifecycle, provide, events, network, proc }: Caps): Promise<void> {
+async function start({ config, logger, lifecycle, provide, events, network, proc, reach }: Caps): Promise<void> {
   const cfg = parseConfig(configSchema, config.use, logger.use);
   const customModels = parseCustomModels(cfg.customModels);
   const modelCapabilities = parseModelCapabilities(cfg.modelCapabilities);
   const providerCapabilities = parseProviderCapabilities(cfg.providerCapabilities);
 
   checkBaseUrl(cfg.baseUrl);
+  // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
+  const port = loopbackPort(cfg.baseUrl);
+  if (port !== undefined) reach.use.guardLocalPort(port);
   const thinking = thinkingLevelsOf({
     levels: cfg.thinkingLevels,
     default: cfg.thinkingDefault,

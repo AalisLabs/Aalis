@@ -9,6 +9,7 @@ import { Buffer } from 'node:buffer';
 import { type ASRService, asr, type TranscribeInput, type TranscribeResult } from '@aalis/api-asr';
 import { type Network, network } from '@aalis/api-network';
 import { type ProcessService, processService } from '@aalis/api-process';
+import { loopbackPort, reach } from '@aalis/api-reach';
 import { isStorageUri, isWebUrl, type StorageService, storage as storageService } from '@aalis/api-storage';
 import { config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, configError, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -118,6 +119,7 @@ const uses = {
   network,
   proc: optional(processService),
   storage: optional(storageService),
+  reach: optional(reach),
 };
 
 export default definePlugin({
@@ -136,6 +138,9 @@ export default definePlugin({
     if (/[?#]/.test(cfg.baseUrl)) {
       throw configError(t('baseUrlQuery'));
     }
+    // 服务在本机时登记端口给触及，会话里的命令在沙箱里拒连
+    const port = loopbackPort(cfg.baseUrl);
+    if (port !== undefined) caps.reach.use.guardLocalPort(port);
 
     const proc = caps.proc.use;
     const storage = caps.storage.use;

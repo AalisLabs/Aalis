@@ -1,6 +1,7 @@
 import { type CommandArgv, commands } from '@aalis/api-commands';
 import { type MemoryService, memory } from '@aalis/api-memory';
 import { type Network, network } from '@aalis/api-network';
+import { loopbackPort, reach } from '@aalis/api-reach';
 import { originChatOf, sessionManager } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, type Logger, lifecycle, logger, optional } from '@aalis/core';
@@ -120,6 +121,8 @@ const uses = {
   sessionManager: optional(sessionManager),
   /** 连查分器（baseUrl）按本实例的出口走。必需：它不在时查不了分 */
   network,
+  /** 查分器在本机时登记它的端口，会话里的命令在沙箱里拒连 */
+  reach: optional(reach),
   logger,
   lifecycle,
   config,
@@ -455,7 +458,7 @@ export default definePlugin({
   subsystem: 'skills',
   configSchema,
   uses,
-  apply({ tools, commands, memory, sessionManager, network, logger, lifecycle, config }) {
+  apply({ tools, commands, memory, sessionManager, network, reach, logger, lifecycle, config }) {
     const cfg = parseConfig(configSchema, config.use, logger.use);
     if (!URL.canParse(cfg.baseUrl) || new URL(cfg.baseUrl).username || new URL(cfg.baseUrl).password) {
       throw configError(t('baseUrlNotPlain'));
@@ -464,6 +467,8 @@ export default definePlugin({
     if (/[?#]/.test(cfg.baseUrl)) {
       throw configError(t('baseUrlHasQuery'));
     }
+    const port = loopbackPort(cfg.baseUrl);
+    if (port !== undefined) reach.use.guardLocalPort(port);
 
     const client = new MaimaiClient(cfg, logger.use, network.use);
     const songCache: { ref: SongIndex | null } = { ref: null };

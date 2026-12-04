@@ -19,12 +19,15 @@ export default definePlugin({
     provide,
     network,
     contributions: optional(contributions),
+    reach: optional(reach),
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
 
 出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 的请求（向量化、启动时的连通性检查、列模型）用 `fetchFixed`。
+
+`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 ## 配置
 

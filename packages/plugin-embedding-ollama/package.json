@@ -39,7 +39,8 @@
     "service": {
       "optional": [
         "contributions",
-        "doctor"
+        "doctor",
+        "reach"
       ],
       "provides": [
         "embedding"
@@ -60,6 +61,7 @@
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0"
   }
 }

@@ -714,6 +714,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-reach：记下登记的端口与只读根，签发凭据时取快照（只读根取真实路径）；沙箱里拒连的本机端口原先恒为空。
 - @aalis/plugin-network：`serve` 开出的监听端口登记给触及，服务关闭时撤回；可选依赖 reach。
 - @aalis/plugin-skills：技能目录登记成给命令只读的根，隔离档里命令读得到技能自带的脚本；存储给不出本机路径时记一条警告、不登记。
+- @aalis/plugin-memory-mongodb：连接串里在本机回环上的数据库主机，逐台把端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-llm-ollama：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-embedding-ollama：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-llm-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-llm-deepseek：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-embedding-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-asr-openai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-adapter-onebot：连接的 `url` 在本机回环上时，逐条把端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-trigger-laya：`endpoint` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-maimai：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
+- @aalis/plugin-okx-trading：`baseUrl` 在本机回环上时，它的端口登记给触及（命令在沙箱里拒连），插件关闭时撤回；可选依赖 reach。
 
 ### OKX 动资金与仓位的工具默认只给 owner、要确认
 

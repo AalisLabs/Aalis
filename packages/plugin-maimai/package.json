@@ -35,7 +35,8 @@
     "@aalis/api-memory": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-session-manager": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-tools": "workspace:>=0.12.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -50,6 +51,7 @@
       "optional": [
         "commands",
         "memory",
+        "reach",
         "session-manager",
         "tools"
       ],

@@ -20,12 +20,15 @@ export default definePlugin({
     events,
     network,
     proc: optional(processService),
+    reach: optional(reach),
   },
   apply(caps) { /* 见源码 */ },
 });
 ```
 
 出站都经 [network 服务](../services/network.md)、按本实例的出口走：连 `baseUrl` 用 `fetchFixed`，取消息里网址形式的图片用 `fetchUntrusted`。每个发现的模型单独注册为一条 `llm` 服务条目（登记时套上 `metered`，拿到用量的调用发 `llm:usage`，见 [api-llm 的记账](../api/api-llm.md#记账)），能力按模型解析，优先级从高到低：`modelCapabilities` 覆盖（另加 `providerCapabilities`）、Ollama `/api/show` 探测结果；探测不到时只有 `chat` 加 `providerCapabilities`，不按模型名推断。
+
+`baseUrl` 在本机回环上时，它的端口登记给[触及](plugin-reach.md)（`guardLocalPort`），会话里的命令在沙箱里拒连，插件关闭时撤回。
 
 `/api/show` 探测到能力但其中没有对话能力的模型（如只报 `embedding` 的嵌入模型）不注册条目，不会出现在 `/model` 与 WebUI 的模型列表里；确需注册可用 `modelCapabilities` 显式声明能力。
 

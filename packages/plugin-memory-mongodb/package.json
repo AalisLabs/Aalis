@@ -34,7 +34,8 @@
     "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
     "@aalis/schema-message": "workspace:>=0.11.0 <1.0.0",
     "mongodb": "^6.12.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -57,7 +58,8 @@
         "provide"
       ],
       "optional": [
-        "host-paths"
+        "host-paths",
+        "reach"
       ]
     }
   }
