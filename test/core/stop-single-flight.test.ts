@@ -234,7 +234,6 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     apps.push(app);
     const configurable = definePlugin({
       name: 'c',
-      configSchema: { n: { type: 'number', label: 'n', default: 0 } },
       uses: { config },
       apply: () => void applied.push('c'),
     });
@@ -291,7 +290,6 @@ describe('App.stop() 只停一次，与刚开始停机的那段时间', () => {
     await app.plugin(
       definePlugin({
         name: 'store',
-        configSchema: { n: { type: 'number', label: 'n', default: 0 } },
         uses: { config, lifecycle },
         apply({ lifecycle: lc }) {
           lc.use.onDispose(() => {});

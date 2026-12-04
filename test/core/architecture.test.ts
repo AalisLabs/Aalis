@@ -47,8 +47,6 @@ interface Parsed {
   computedImports: number;
   /** `declare module 'x'` 的 x */
   ambientModules: string[];
-  /** 有内容的接口名：自带成员，或经 extends 继承成员 */
-  nonEmptyInterfaces: Set<string>;
   /** 能自行补出宿主全局、绕过白名单的写法：`declare` 修饰的声明、对 globalThis 的引用、脚本文件（`行号: 写法`） */
   hostEscapes: string[];
 }
@@ -68,7 +66,6 @@ function parseSource(file: string, source: string): Parsed {
     specifiers: [],
     computedImports: 0,
     ambientModules: [],
-    nonEmptyInterfaces: new Set(),
     hostEscapes: [],
   };
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -102,8 +99,6 @@ function parseSource(file: string, source: string): Parsed {
       else out.computedImports++;
     } else if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
       out.ambientModules.push(node.name.text);
-    } else if (ts.isInterfaceDeclaration(node)) {
-      if (node.members.length > 0 || node.heritageClauses?.length) out.nonEmptyInterfaces.add(node.name.text);
     }
     ts.forEachChild(node, visit);
   };
@@ -243,7 +238,7 @@ describe('core 内部分层（目录即层，依赖只许向下）', () => {
  * core 内不得出现相对路径的 `declare module`。core 自己用相对路径增广一个接口、契约包用裸包名
  * `declare module '@aalis/core'` 增广同一个接口时，TS 把两边绑成两个不同的接口，契约包的增广在 core 的签名里
  * 全部失效，而构建、用例、格式检查与未使用检查照常通过。递归扫整个 core/src：这种声明写在哪一层都一样。
- * 这一条只管说明符的写法；扩展表是否为空由下面单独一条守。
+ * 这一条只管说明符的写法；core 里没有扩展表由下面单独一条守。
  */
 describe('core 扩展点：增广只能用裸包名说明符', () => {
   it('core/src 下（递归）没有任何相对路径的 declare module', () => {
@@ -323,26 +318,15 @@ describe('core 扩展点：增广只能用裸包名说明符', () => {
     }
   });
 
-  it('core 不承载「名字 → 类型」的扩展表；事件、钩子与贡献点的扩展表在各自契约包里保持为空', () => {
-    // 服务类型随描述符走；事件、钩子与贡献点的扩展表随契约包（@aalis/api-events / @aalis/api-hooks /
-    // @aalis/api-contributions）走，契约包只声明空接口，条目由领域 -api 包与插件增广注入。
+  it('core 不承载「名字 → 类型」的扩展表', () => {
+    // 服务类型随描述符走；事件、钩子与贡献点的扩展表随各自的契约包走（它们在契约包里保持为空，由架构用例守）。
     const MOVED_OUT = /\binterface\s+(ServiceTypeMap|AalisEvents|HookContextMap|ContributionPointMap)\b/;
     const offenders: string[] = [];
     for (const file of walk(SRC_DIR)) {
       const hit = readFileSync(file, 'utf-8').match(MOVED_OUT);
       if (hit) offenders.push(`${relToSrc(file)} → core 不再承载 ${hit[1]}`);
     }
-    for (const [pkg, name] of [
-      ['api-events', 'AalisEvents'],
-      ['api-hooks', 'HookContextMap'],
-      ['api-contributions', 'ContributionPointMap'],
-    ]) {
-      const file = join(SRC_DIR, `../../${pkg}/src/index.ts`);
-      if (!readFileSync(file, 'utf-8').includes(`export interface ${name} {}`))
-        offenders.push(`${pkg} 未声明空的 ${name}`);
-      if (parse(file).nonEmptyInterfaces.has(name)) offenders.push(`${pkg} → ${name} 有条目或继承了别的接口`);
-    }
-    expect(offenders, '扩展表只在契约包里声明为空接口，条目由 -api 包与插件增广注入').toEqual([]);
+    expect(offenders).toEqual([]);
   });
 });
 
