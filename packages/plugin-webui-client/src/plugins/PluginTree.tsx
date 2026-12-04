@@ -2,6 +2,8 @@ import { DEFAULT_SUBSYSTEM_METADATA } from '@aalis/api-webui';
 import { FolderSearch, Store } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
+import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
 import { FetchError } from '../components/FetchError';
 import { IconButton } from '../components/IconButton';
 import { List, ListItem } from '../components/List';
@@ -9,19 +11,21 @@ import { Panel } from '../components/Panel';
 import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
 import { compareText } from '../format';
+import { type Row, Rows } from '../health/AttentionList';
 import { text, tr } from '../language';
 import { instanceName } from '../pages/registry';
-import { postJson } from '../rest';
+import { deleteJson, postJson } from '../rest';
 import { paths } from '../routes';
 import { Left } from '../shell/Shell';
 import { messageOf, usePluginAction } from './action';
+import { ownedSecrets } from './disclosure';
 import { labelOf, type PluginRow, useHost, usePlugins } from './list';
 import { hasProblem, markerOf, statusOf } from './status';
 import './PluginTree.css';
 
 // 插件区的左栏：头部可以重新扫描插件目录（手动放进来的插件包靠它加载），顶上是市场与「只看有问题的」，下面是已安装的
 // 实例树，按子系统分组到插件、再到实例。组名与顺序取 api-webui 的子系统目录，不认识的按原样排在后面，没声明的归「其他」。
-// 正常运行的行不写状态
+// 正常运行的行不写状态。最下面是没装的插件留下的配置段与没人引用的密钥
 
 const SUBSYSTEMS = new Map(DEFAULT_SUBSYSTEM_METADATA.map(entry => [entry.id, entry]));
 
@@ -146,6 +150,7 @@ export function PluginTree() {
           {groups.map(group => (
             <Group key={group.key} group={group} />
           ))}
+          <Leftovers />
         </div>
       </Panel>
     </Left>
@@ -189,5 +194,103 @@ function InstanceRow({ row, title, children }: { row: PluginRow; title: string; 
     >
       {children}
     </ListItem>
+  );
+}
+
+/** 要删的一项：没装的插件留下的配置段，或没人引用的密钥 */
+type Removal = { kind: 'leftover'; instanceId: string } | { kind: 'secret'; key: string };
+
+/**
+ * 没装的插件留下的配置段（写只有它引用、随它删掉的密钥数）与没人引用的密钥，各一组，都可以删，删之前确认。不进「需要处理」；
+ * 两样都没有时不出现。删完与别的管理动作一样重取插件列表
+ */
+function Leftovers() {
+  const { leftovers, unreferencedSecrets, secretRefCounts } = usePlugins();
+  const action = usePluginAction();
+  const [target, setTarget] = useState<Removal>();
+  const actionName = (removal: Removal) =>
+    removal.kind === 'leftover'
+      ? tr('deleteLeftover', { instance: removal.instanceId })
+      : tr('deleteSecret', { key: removal.key });
+  const ask = (removal: Removal) => (
+    <Button aria-label={actionName(removal)} disabled={action.busy !== undefined} onClick={() => setTarget(removal)}>
+      {tr('delete')}
+    </Button>
+  );
+  const remove = (removal: Removal) =>
+    action.run(
+      'remove-leftover',
+      actionName(removal),
+      () =>
+        deleteJson(
+          removal.kind === 'leftover'
+            ? `/api/plugins/${encodeURIComponent(removal.instanceId)}/leftover`
+            : `/api/secrets/${encodeURIComponent(removal.key)}`,
+        ),
+      () => setTarget(undefined),
+    );
+  return (
+    <>
+      <Removable
+        label={tr('leftoverConfigs')}
+        rows={leftovers.map(({ instanceId, config }): Row => {
+          const secrets = ownedSecrets([config], secretRefCounts);
+          return {
+            key: instanceId,
+            title: instanceId,
+            detail: secrets > 0 ? tr('leftoverSecrets', { count: secrets }) : undefined,
+            action: ask({ kind: 'leftover', instanceId }),
+          };
+        })}
+      />
+      <Removable
+        label={tr('unreferencedSecrets')}
+        rows={unreferencedSecrets.map((key): Row => ({ key, title: key, action: ask({ kind: 'secret', key }) }))}
+      />
+      <Dialog
+        open={target !== undefined}
+        title={
+          target === undefined
+            ? ''
+            : target.kind === 'leftover'
+              ? tr('deleteLeftoverConfirm', { instance: target.instanceId })
+              : tr('deleteSecretConfirm', { key: target.key })
+        }
+        onClose={() => setTarget(undefined)}
+        footer={
+          <>
+            <Button data-autofocus onClick={() => setTarget(undefined)}>
+              {tr('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              danger
+              busy={action.busy === 'remove-leftover'}
+              onClick={() => target && void remove(target)}
+            >
+              {tr('delete')}
+            </Button>
+          </>
+        }
+      >
+        <p>{target?.kind === 'secret' ? tr('deleteSecretNote') : tr('deleteLeftoverNote')}</p>
+      </Dialog>
+    </>
+  );
+}
+
+/** 一组可删的行：组名与各行，空的不出现 */
+function Removable({ label, rows }: { label: string; rows: Row[] }) {
+  const id = useId();
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby={id}>
+      <h3 id={id} className="section-heading plugin-tree-heading">
+        {label}
+      </h3>
+      <div className="plugin-tree-removable">
+        <Rows rows={rows} />
+      </div>
+    </section>
   );
 }

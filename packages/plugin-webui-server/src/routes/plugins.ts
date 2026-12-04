@@ -105,6 +105,21 @@ function countSecretRefs(value: unknown, into: Record<string, number> = {}): Rec
 }
 
 /**
+ * 配置文档里的段是不是没装的插件留下的：它的模块没登记（它自己也就没登记），插件来源也没说这个包装着却加载失败（那样的段等包
+ * 修好还用得上）
+ */
+function leftoverOf(
+  pm: Pick<PluginManagerService, 'getStatus'>,
+  source: PluginRoutesCaps['source'],
+): (instanceId: string) => boolean {
+  const modules = new Set(pm.getStatus().map(entry => entry.name));
+  return instanceId => {
+    const { moduleName } = parseInstanceId(instanceId);
+    return !modules.has(moduleName) && !(source.present && source.use.loadFailure(moduleName) !== undefined);
+  };
+}
+
+/**
  * 落定后既没激活也没失败的说明：required 依赖没满足（缺什么、在等谁，与插件列表同一份原因：按 api-doctor 的共享判据
  * 沿链追到根）；依赖都在、只是提供者正在关停换代时没有可说的；其余状态由各路由自己说明
  */
@@ -221,7 +236,7 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
   route(expressApp, 'GET /api/plugins', gate(), (_req, res) => {
     const pm = caps.plugins.present ? caps.plugins.use : undefined;
     if (!pm) {
-      res.json({ plugins: [], secretRefCounts: {} });
+      res.json({ plugins: [], leftovers: [], unreferencedSecrets: [], secretRefCounts: {} });
       return;
     }
     // 反向索引：instanceId -> tools / commands。生产登记的 pluginName 就是 contextId（= instanceId）；
@@ -296,14 +311,23 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
         error: failureText(p),
       };
     });
+    const leftover = leftoverOf(pm, caps.source);
+    const leftovers = Object.keys(sections)
+      .filter(leftover)
+      .map(instanceId => ({ instanceId, config: sections[instanceId] }));
     // 配置值与 schema 的默认值是原样数据：形如文字对象的值换成译文，表单读回再保存时就把它改写成了字符串
-    const items = new Set<object>(plugins);
+    const items = new Set<object>([...plugins, ...leftovers]);
     const defaults = skipSchemaDefaults(plugins.map(plugin => plugin.configSchema));
     renderWith(res, {
       skip: (key, parent) =>
         (items.has(parent) && (key === 'config' || key === 'defaultConfig')) || defaults(key, parent),
     });
-    res.json({ plugins, secretRefCounts: doc ? countSecretRefs(doc.getAll().plugins) : {} });
+    res.json({
+      plugins,
+      leftovers,
+      unreferencedSecrets: doc?.unreferencedSecrets() ?? [],
+      secretRefCounts: doc ? countSecretRefs(doc.getAll().plugins) : {},
+    });
   });
 
   // 宿主配置：文档里写了的核心键、它们的 schema、要重启才生效的键与数据目录
@@ -767,5 +791,64 @@ export function registerPluginRoutes(expressApp: express.Express, caps: PluginRo
       return;
     }
     res.json({ ok: true, message: t('deleted', { instance: instanceId }) });
+  });
+
+  // 删掉没装的插件留下的段，连同停用标记（同名插件装回来时不再以停用态登记），再落盘；落盘之后只有它引用、别处没再引用的密钥
+  // 由宿主随之删掉。没写进文件时撤回文档里的改动，口径同删实例
+  route(expressApp, 'DELETE /api/plugins/:instanceId/leftover', gate(), async (req, res) => {
+    const instanceId = req.params.instanceId;
+    const pm = caps.plugins.present ? caps.plugins.use : undefined;
+    if (!pm) {
+      res.status(500).json({ error: t('noPluginManager') });
+      return;
+    }
+    const doc = docOr503(res);
+    if (!doc) return;
+    if (!Object.hasOwn(doc.getAll().plugins, instanceId) || !leftoverOf(pm, caps.source)(instanceId)) {
+      res.status(400).json({ error: t('notLeftover', { instance: instanceId }) });
+      return;
+    }
+    const previous = doc.getPluginConfig(instanceId);
+    const wasDisabled = doc.isPluginDisabled(instanceId);
+    doc.removePluginConfig(instanceId);
+    doc.setPluginEnabled(instanceId, true);
+    try {
+      await doc.save();
+    } catch (err) {
+      doc.setPluginConfig(instanceId, previous);
+      doc.setPluginEnabled(instanceId, !wasDisabled);
+      res
+        .status(isConfigSaveRefused(err) ? 409 : 500)
+        .json({ error: t('leftoverNotDeleted', { instance: instanceId, error: textOf(err) }) });
+      return;
+    }
+    res.json({ ok: true, message: t('leftoverDeleted', { instance: instanceId }) });
+  });
+
+  // 删掉密钥存储里一个没人引用的键，宿主在落盘之后删。没写进文件时这次删除仍记在宿主那里，下次保存成功时它仍没人引用就删掉
+  route(expressApp, 'DELETE /api/secrets/:key', gate(), async (req, res) => {
+    const doc = docOr503(res);
+    if (!doc) return;
+    const key = req.params.key;
+    try {
+      doc.removeSecret(key);
+    } catch (err) {
+      res.status(400).json({ error: textOf(err) });
+      return;
+    }
+    try {
+      await doc.save();
+    } catch (err) {
+      res
+        .status(isConfigSaveRefused(err) ? 409 : 500)
+        .json({ error: t('secretNotRemoved', { key, error: textOf(err) }) });
+      return;
+    }
+    // 宿主在主配置写成之后才删键，那一步没写成不让保存报错：键还列着就是没删成，照实说
+    if (doc.unreferencedSecrets().includes(key)) {
+      res.status(500).json({ error: t('secretStillStored', { key }) });
+      return;
+    }
+    res.json({ ok: true, message: t('secretRemoved', { key }) });
   });
 }

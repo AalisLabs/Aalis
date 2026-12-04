@@ -135,6 +135,14 @@ export default defineLocale<Source>()({
   deletedShuttingDown:
     'Deleted instance {instance} from the config file; shutting down, so the running instance was not unloaded',
   deleted: 'Deleted instance {instance}',
+  notLeftover: '{instance} is not a config section left by a plugin that is not installed',
+  leftoverNotDeleted: 'The config of {instance} was not deleted: not written to the config file ({error})',
+  leftoverDeleted: 'Deleted the config of {instance}',
+  secretNotRemoved:
+    'Secret {key} is not deleted yet: saving failed ({error}); it is deleted at the next successful save if still unreferenced',
+  secretStillStored:
+    'Secret {key} is not deleted yet: the config was saved but the secret store was not written; it is deleted at the next successful save if still unreferenced',
+  secretRemoved: 'Deleted secret {key}',
   noAppDir: 'The host provides no install directory (host-paths), so installed packages cannot be determined',
   noInstallSource: 'Cannot determine the install registry ({error}); latest versions and updates are not shown for now',
   registryStatus: 'npm registry returned {status}',

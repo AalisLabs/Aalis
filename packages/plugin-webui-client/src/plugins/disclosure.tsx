@@ -83,7 +83,10 @@ export function InstallDisclosure({ name }: { name: string }) {
 }
 
 /** 这些配置段引用、别处再没有引用的密钥键数：删配置时随之删掉的 */
-function ownedSecrets(configs: readonly Record<string, unknown>[], counts: Readonly<Record<string, number>>): number {
+export function ownedSecrets(
+  configs: readonly Record<string, unknown>[],
+  counts: Readonly<Record<string, number>>,
+): number {
   const refs: Record<string, number> = {};
   const walk = (value: unknown): void => {
     if (isSecretRef(value)) refs[value.$secret] = (refs[value.$secret] ?? 0) + 1;

@@ -634,6 +634,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/runtime（破坏性）：`ConfigProvider.save` 多收第二个参数 `notes`（各键的说明，类型 `ConfigNotes`），`ConfigStore.persist` 改为收它，另加 `ConfigStore.notesChanged(notes)`。新导出 `describeConfig(app, store, batch?)`（生成现在该写的说明）、`alignConfigFile(app, store)` 与类型 `ConfigNotes`、`KeyNote`。依赖加 @aalis/api-i18n。
 - @aalis/api-host-config（破坏性）：`HostConfig` 加 `unreferencedSecrets()` 与 `removeSecret(key)`。前者列出密钥存储里没有被任何配置段引用的键，只有键名；后者删其中一个，`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着，键不在前者列出的里面时抛错。自己提供 `host-config` 的宿主要实现这两个方法。
 - @aalis/runtime：实现上一条的两个方法。手加进 `secrets.yaml`、卸载后留下而没有被引用的键，原先只能手改文件删。
+- @aalis/api-webui（破坏性）：`PluginListResponse` 加必有的 `leftovers`（配置文档里没装的插件留下的段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败；每项 `{ instanceId, config }`）与 `unreferencedSecrets`（密钥存储里没人引用的键）；路由表加 `DELETE /api/plugins/:instanceId/leftover` 与 `DELETE /api/secrets/:key`。
+- @aalis/plugin-webui-server：`GET /api/plugins` 交出上一条的两样；两个删除路由：删段连同停用标记去掉再落盘，落盘之后只有它引用的密钥随之删掉，落盘失败时段与停用标记放回文档；删密钥只收没人引用的键。不收的回 400，落盘被拒回 409、写盘失败回 500。
+- @aalis/plugin-webui-client：插件区左栏的最下面列出没装的插件留下的配置段（写实例 id 与只有它引用的密钥数）与没人引用的密钥，都可以删，删之前确认；两样都没有时不出现，不计入「需要处理」。原先界面上看不到这两样，只能手改配置文件与 `secrets.yaml`。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

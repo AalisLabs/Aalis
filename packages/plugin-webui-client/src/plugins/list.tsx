@@ -1,5 +1,5 @@
 import type { UnmetService } from '@aalis/api-doctor';
-import type { PluginBlockers } from '@aalis/api-webui';
+import type { PluginBlockers, PluginListResponse } from '@aalis/api-webui';
 import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,7 +8,7 @@ import { tr } from '../language';
 import { getJson, isRecord, issuesOf } from '../rest';
 
 // 插件列表：整页取一份，插件登记表变了（plugins.changed）或管理连接重连后重取。插件区、各处的插件显示名、
-// 「会话服务未启用」与页面占位的去处都读它
+// 「会话服务未启用」与页面占位的去处都读它；没装的插件留下的配置段与没人引用的密钥随它一起取
 
 export type PluginState = 'pending' | 'activating' | 'active' | 'deactivating' | 'disabled' | 'disposed' | 'error';
 
@@ -163,11 +163,27 @@ function parseRow(row: unknown): PluginRow {
   };
 }
 
-function parse(body: unknown): { plugins: PluginRow[]; secretRefCounts: Record<string, number> } {
+/** 没装的插件留下的配置段：实例 id 与文档形态的配置 */
+type Leftover = PluginListResponse['leftovers'][number];
+
+const isLeftover = (item: unknown): item is Leftover =>
+  isRecord(item) && typeof item.instanceId === 'string' && isRecord(item.config);
+
+interface PluginList {
+  plugins: PluginRow[];
+  leftovers: Leftover[];
+  unreferencedSecrets: string[];
+  secretRefCounts: Record<string, number>;
+}
+
+/** 留下的段与没人引用的密钥形状不对的项丢掉 */
+function parse(body: unknown): PluginList {
   if (!isRecord(body) || !Array.isArray(body.plugins)) throw new Error(tr('pluginsMalformed'));
   const counts = isRecord(body.secretRefCounts) ? body.secretRefCounts : {};
   return {
     plugins: body.plugins.map(parseRow),
+    leftovers: Array.isArray(body.leftovers) ? body.leftovers.filter(isLeftover) : [],
+    unreferencedSecrets: strings(body.unreferencedSecrets),
     secretRefCounts: Object.fromEntries(
       Object.entries(counts).filter((entry): entry is [string, number] => typeof entry[1] === 'number'),
     ),
@@ -177,6 +193,10 @@ function parse(body: unknown): { plugins: PluginRow[]; secretRefCounts: Record<s
 interface Plugins {
   /** 没取到之前为 undefined；重取失败时留着上一次的 */
   plugins?: readonly PluginRow[];
+  /** 没装的插件留下的配置段；没取到之前为空，下两项同 */
+  leftovers: readonly Leftover[];
+  /** 密钥存储里没人引用的键 */
+  unreferencedSecrets: readonly string[];
   /** 配置文档里每个密钥键被引用的处数 */
   secretRefCounts: Readonly<Record<string, number>>;
   error?: Error;
@@ -194,11 +214,11 @@ export function usePlugins(): Plugins {
 
 export function PluginsProvider({ children }: { children: ReactNode }) {
   const { admin } = useConnection();
-  const [state, setState] = useState<{
-    plugins?: PluginRow[];
-    secretRefCounts: Record<string, number>;
-    error?: Error;
-  }>({ secretRefCounts: {} });
+  const [state, setState] = useState<Omit<PluginList, 'plugins'> & { plugins?: PluginRow[]; error?: Error }>({
+    leftovers: [],
+    unreferencedSecrets: [],
+    secretRefCounts: {},
+  });
 
   // 新的一次取数作废还在路上的上一次；等着的调用方接着等新的那次，落定时拿到的就是最新的列表
   const inflight = useRef<{ controller: AbortController; settled: Promise<void> }>(undefined);
@@ -208,8 +228,7 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
     const settled = (async () => {
       try {
         const fetched = parse(await getJson('/api/plugins', controller.signal));
-        if (!controller.signal.aborted)
-          setState({ plugins: fetched.plugins, secretRefCounts: fetched.secretRefCounts });
+        if (!controller.signal.aborted) setState(fetched);
       } catch (error) {
         if (!controller.signal.aborted) setState(current => ({ ...current, error: error as Error }));
       }

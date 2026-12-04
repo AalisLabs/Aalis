@@ -270,6 +270,83 @@ describe('实例树', () => {
   });
 });
 
+describe('没装的插件留下的配置与没人引用的密钥', () => {
+  const LEFTOVERS = {
+    plugins: PLUGINS,
+    leftovers: [
+      { instanceId: 'zz-gone', config: { apiKey: { $secret: 'zz-gone.apiKey' }, backup: { $secret: 'zz-shared' } } },
+      { instanceId: 'zz-gone:2', config: { url: 'ws://127.0.0.1:0' } },
+    ],
+    unreferencedSecrets: ['zz-orphan'],
+    secretRefCounts: { 'zz-gone.apiKey': 1, 'zz-shared': 2 },
+  };
+  /** 插件树下方一块的各行：标题与说明 */
+  const rowsUnder = (heading: string) =>
+    [...(tree().getByRole('heading', { name: heading }).closest('section') as HTMLElement).querySelectorAll('li')].map(
+      li => li.querySelector('.attention-text')?.textContent,
+    );
+
+  it('列在插件树下方：段写实例 id 与只有它引用的密钥数，密钥写键名；不进「需要处理」', async () => {
+    app = await renderApp('/plugins', {}, pluginRest(PLUGINS, { '/api/plugins': LEFTOVERS }));
+    await tree().findByRole('heading', { name: '没装的插件留下的配置' });
+    expect(rowsUnder('没装的插件留下的配置')).toEqual(['zz-gone含 1 个密钥', 'zz-gone:2']);
+    expect(rowsUnder('没人引用的密钥')).toEqual(['zz-orphan']);
+    const rail = within(screen.getByRole('navigation', { name: '图标栏' }));
+    expect(rail.getByRole('link', { name: '运行状况' })).toBeTruthy();
+  });
+
+  it('删段与删密钥都先确认，取消不发请求；确认后发 DELETE，之后重取插件列表', async () => {
+    let listed = 0;
+    app = await renderApp(
+      '/plugins',
+      {},
+      pluginRest(PLUGINS, {
+        '/api/plugins': () => {
+          listed++;
+          return LEFTOVERS;
+        },
+        '/api/plugins/zz-gone/leftover': { ok: true, message: '已删除 zz-gone 的配置' },
+        '/api/secrets/zz-orphan': { ok: true, message: '已删除密钥 zz-orphan' },
+      }),
+    );
+    const deletes = () =>
+      restCalls()
+        .filter(call => call.method === 'DELETE')
+        .map(call => call.path);
+    fireEvent.click(await tree().findByRole('button', { name: '删除 zz-gone 的配置' }));
+    const dialog = within(screen.getByRole('dialog', { name: '删除 zz-gone 的配置？' }));
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(deletes()).toEqual([]);
+
+    fireEvent.click(tree().getByRole('button', { name: '删除 zz-gone 的配置' }));
+    const before = listed;
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: '删除 zz-gone 的配置？' })).getByRole('button', { name: '删除' }),
+    );
+    await vi.waitFor(() => expect(deletes()).toEqual(['/api/plugins/zz-gone/leftover']));
+    await vi.waitFor(() => expect(listed).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(tree().getByRole('button', { name: '删除密钥 zz-orphan' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: '删除密钥 zz-orphan？' })).getByRole('button', { name: '删除' }),
+    );
+    await vi.waitFor(() => expect(deletes()).toEqual(['/api/plugins/zz-gone/leftover', '/api/secrets/zz-orphan']));
+  });
+
+  it('没有留下的段也没有没人引用的密钥时，这一块不出现', async () => {
+    app = await renderApp(
+      '/plugins',
+      {},
+      pluginRest(PLUGINS, { '/api/plugins': { ...LEFTOVERS, leftovers: [], unreferencedSecrets: [] } }),
+    );
+    await tree().findByRole('link', { name: '文档库' });
+    expect(tree().queryByRole('heading', { name: '没装的插件留下的配置' })).toBeNull();
+    expect(tree().queryByRole('heading', { name: '没人引用的密钥' })).toBeNull();
+  });
+});
+
 describe('详情', () => {
   it('服务端比客户端新时认不出的根：照收，写「原因见日志」，状态与标记照旧；认得的根缺字段时整张列表不认', async () => {
     const withRoot = (root: Record<string, unknown>) =>

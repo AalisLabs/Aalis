@@ -358,7 +358,8 @@ async function setup({
       });
     },
   });
-  const setLanguage = provideHostLanguage(app, language, { [OWNER]: { blob: FORGED } });
+  // zz-gone 是没装的插件留下的段
+  const setLanguage = provideHostLanguage(app, language, { [OWNER]: { blob: FORGED }, 'zz-gone': { blob: FORGED } });
   if (host) {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-webui-i18n-host-')));
     dirs.push(home);
@@ -504,15 +505,16 @@ describe('REST 回应按全局层的语言渲染', () => {
     expect([refused.status, await refused.json()]).toEqual([400, { error: '平台掉线' }]);
   });
 
-  it('插件的配置值、schema 与动作输入字段的默认值、插件前端的数据原样返回，里面伪造的文字对象不被换掉', async () => {
+  it('插件与留下的段的配置值、schema 与动作输入字段的默认值、插件前端的数据原样返回，里面伪造的文字对象不被换掉', async () => {
     const { request } = await setup({ language: ['en'] });
-    const { plugins } = await json(request('/api/plugins'));
+    const { plugins, leftovers } = await json(request('/api/plugins'));
     const item = plugins.find((plugin: { instanceId: string }) => plugin.instanceId === OWNER);
     const rows = [{ cell: FORGED }];
     expect([item.config, item.defaultConfig]).toEqual([
       { blob: FORGED },
       { seed: FORGED, group: { inner: FORGED }, rows },
     ]);
+    expect(leftovers).toContainEqual({ instanceId: 'zz-gone', config: { blob: FORGED } });
     const { seed, group, rows: array } = item.configSchema;
     expect([seed.default, group.fields.inner.default, array.default, array.items.cell.default]).toEqual([
       FORGED,

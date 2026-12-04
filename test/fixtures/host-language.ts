@@ -19,6 +19,7 @@ export function provideHostLanguage(
   app.bind({ provide }).provide.use(hostConfig, {
     getAll: () => ({ logLevel: 'info', plugins: sections() }),
     getPluginConfig: (id: string) => sections()[id] ?? {},
+    unreferencedSecrets: () => [],
   } as unknown as HostConfig);
   return next => {
     current = next;

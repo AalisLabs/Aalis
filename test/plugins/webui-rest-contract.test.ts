@@ -417,7 +417,11 @@ describe('管理面 REST 的回应与契约', () => {
     });
 
     const port = await freePort();
-    ({ app } = hostedApp({ plugins: { [PROBE]: { level: 1 } } }, { logger, provider: { save() {} } }));
+    // zz-gone 是没装的插件留下的段，zz-orphan 是没人引用的密钥：两条删除路由各删一个
+    ({ app } = hostedApp(
+      { plugins: { [PROBE]: { level: 1 }, 'zz-gone': {} } },
+      { logger, provider: { save() {} }, secrets: { values: { 'zz-orphan': 'o' }, provider: { save() {} } } },
+    ));
     provideEvents(app);
     provideHostPaths(app, home);
     provideHostLogs(app, { file: join(home, 'logs', 'latest.log') });
@@ -547,6 +551,8 @@ describe('管理面 REST 的回应与契约', () => {
     await ok('POST /api/plugins/scan', '/api/plugins/scan');
     await ok('POST /api/plugins/:name/instances', `/api/plugins/${PROBE}/instances`, { suffix: 'b' });
     await ok('DELETE /api/plugins/:instanceId/instance', `/api/plugins/${enc(`${PROBE}:b`)}/instance`);
+    await ok('DELETE /api/plugins/:instanceId/leftover', '/api/plugins/zz-gone/leftover');
+    await ok('DELETE /api/secrets/:key', '/api/secrets/zz-orphan');
     await ok('PUT /api/config', '/api/config', { logLevel: 'warn' });
     await ok('POST /api/services/:name/prefer', '/api/services/platform/prefer', { contextId: 'zz-rest-doubles' });
     await ok('DELETE /api/services/:name/prefer', '/api/services/platform/prefer');

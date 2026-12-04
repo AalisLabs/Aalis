@@ -112,6 +112,13 @@ export interface PluginListItem extends PluginBlockers {
 
 export interface PluginListResponse {
   plugins: PluginListItem[];
+  /**
+   * 配置文档里没装的插件留下的段：实例与它的模块都没登记，插件来源也没说这个包装着却加载失败。config 是文档形态，密钥字段上
+   * 是引用
+   */
+  leftovers: Array<{ instanceId: string; config: Record<string, unknown> }>;
+  /** 密钥存储里没有被任何配置段引用的键，只有键名 */
+  unreferencedSecrets: string[];
   /** 密钥键 → 配置文档里引用它的处数 */
   secretRefCounts: Record<string, number>;
 }
@@ -484,6 +491,10 @@ export interface WebuiRestRoutes {
   'POST /api/plugins/scan': { response: PluginScanResponse };
   'POST /api/plugins/:name/instances': { body: InstanceCreateRequest; response: InstanceCreateResponse };
   'DELETE /api/plugins/:instanceId/instance': { response: MessageResponse };
+  /** 删掉留下的段与它的停用标记并落盘；落盘之后只有它引用、别处没再引用的密钥随之删掉 */
+  'DELETE /api/plugins/:instanceId/leftover': { response: MessageResponse };
+  /** 删掉密钥存储里一个没人引用的键，落盘之后删掉 */
+  'DELETE /api/secrets/:key': { response: MessageResponse };
   /** 本插件偏好：只对这个实例生效，校验、持久化与回应同全局偏好的两条 */
   'POST /api/plugins/:instanceId/services/:name/prefer': { body: PreferRequest; response: OkResponse };
   'DELETE /api/plugins/:instanceId/services/:name/prefer': { response: OkResponse };
