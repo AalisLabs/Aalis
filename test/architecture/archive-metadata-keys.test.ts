@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -143,7 +143,8 @@ function metadataPaths(source: ts.SourceFile): KeyAccess[] {
 
 describe('存档元数据只经登记的键读', () => {
   const sources = readdirSync(PACKAGES)
-    .filter(name => name.startsWith('plugin-'))
+    // 只认有 src 的目录：包删掉之后，工作树里可能还留着它被忽略的构建产物
+    .filter(name => name.startsWith('plugin-') && existsSync(join(PACKAGES, name, 'src')))
     .flatMap(name => {
       const src = join('packages', name, 'src');
       return readdirSync(join(ROOT, src), { recursive: true, encoding: 'utf-8' })
