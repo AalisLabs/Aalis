@@ -5,9 +5,10 @@ export default defineLocale<Source>()({
   displayName: 'User fact profiles',
   extractEveryLabel: 'Extract every N messages',
   extractEveryDescription:
-    'Facts are extracted once every N messages from the same user, counting messages whether or not they get a reply, with each person in a group counted separately. 0 or negative turns extraction off; existing profiles are still injected',
-  historyLabel: 'History messages for extraction',
-  historyDescription: 'How many recent messages the model gets when extraction runs',
+    'Facts are extracted once every N messages from the same user, looking at everything they said in this session since the last extraction; messages count whether or not they get a reply, with each person in a group counted separately. 0 or negative turns extraction off; existing profiles are still injected',
+  contextLabel: 'Messages around each line for extraction',
+  contextDescription:
+    'How many messages before and after each of their lines the model gets for reference during extraction; 0 gives only their own lines',
   maxFactsLabel: 'Maximum facts per user',
   maxFactsDescription:
     'At most this many facts per person; beyond it, expired temporary facts that are no longer injected are dropped first, then the facts updated longest ago. The minimum is 5; to stop extraction, set “Extract every N messages” to 0',

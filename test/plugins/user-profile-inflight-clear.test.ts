@@ -25,6 +25,14 @@ import { registerHubs } from '../fixtures/hubs.js';
 const SESSION = 'onebot:g1';
 const PROFILE_NS = 'user:profile';
 
+/** u1 说的一句：存进会话历史，再作归档事件里记下的那一条 */
+const said = (content: string) => ({
+  role: 'user' as const,
+  content,
+  timestamp: 1,
+  metadata: { userId: 'u1', platform: 'onebot' },
+});
+
 /** 桩 commands 服务：只收集 action，按指令名直接调用 */
 function captureCommands() {
   const handlers = new Map<string, CommandHandler>();
@@ -104,10 +112,11 @@ async function setup(config: Record<string, unknown>, reply: unknown) {
     ...config,
   });
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
-  const inbound = (userId: string) =>
+  const inbound = (archivedMessage: ReturnType<typeof said>) =>
     host.events.use.emit('inbound:message:archived', {
       sessionId: SESSION,
-      incoming: { userId, platform: 'onebot' },
+      incoming: { userId: 'u1', platform: 'onebot' },
+      archivedMessage,
     } as never);
   const clearAll = async () => {
     const data: HookContextMap['memory:clear'] = {
@@ -131,11 +140,8 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
       { extractEveryNMessages: 1 },
       { add: [{ text: '喜欢猫', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我喜欢猫' }] },
     );
-    await mem.saveMessage(SESSION, {
-      role: 'user',
-      content: '我喜欢猫',
-      metadata: { userId: 'u1', platform: 'onebot' },
-    });
+    const line = said('我喜欢猫');
+    await mem.saveMessage(SESSION, line);
     await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
       facts: [{ id: 'fold', text: '旧事实', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],
       relationScore: 88,
@@ -143,7 +149,7 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
       updatedAt: 1,
     });
 
-    await inbound('u1');
+    await inbound(line);
     await llm.entered;
     // 同一事件里的旁观计数先落定，再清
     await vi.waitFor(async () => expect((await mem.getMetadata(PROFILE_NS, 'onebot:u1'))?.interactionCount).toBe(51));
@@ -167,11 +173,8 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
         add: [{ text: '喜欢狗', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我喜欢狗' }],
       },
     );
-    await mem.saveMessage(SESSION, {
-      role: 'user',
-      content: '我喜欢猫，我喜欢狗',
-      metadata: { userId: 'u1', platform: 'onebot' },
-    });
+    const line = said('我喜欢猫，我喜欢狗');
+    await mem.saveMessage(SESSION, line);
     await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
       facts: [
         { id: 'f1', text: '投毒事实', temporality: 'permanent', observedAt: 1, updatedAt: 1 },
@@ -180,7 +183,7 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
       updatedAt: 1,
     });
 
-    await inbound('u1');
+    await inbound(line);
     await llm.entered;
     await vi.waitFor(async () => expect((await mem.getMetadata(PROFILE_NS, 'onebot:u1'))?.interactionCount).toBe(1));
     expect(toSource(await cmd.run('profile.forget', 'onebot:u1', 'f1'))).toContain('已删除');
@@ -200,17 +203,14 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
         add: [{ text: '喜欢鱼', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我喜欢鱼' }],
       },
     );
-    await mem.saveMessage(SESSION, {
-      role: 'user',
-      content: '我喜欢鸟，我喜欢鱼',
-      metadata: { userId: 'u1', platform: 'onebot' },
-    });
+    const line = said('我喜欢鸟，我喜欢鱼');
+    await mem.saveMessage(SESSION, line);
     await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
       facts: [{ id: 'f1', text: '事实一', temporality: 'permanent', observedAt: 1, updatedAt: 1 }],
       updatedAt: 1,
     });
 
-    await inbound('u1');
+    await inbound(line);
     await llm.entered;
     llm.release();
     await vi.waitFor(async () => expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toContain('喜欢鱼'));
@@ -222,18 +222,15 @@ describe('plugin-user-profile: LLM 调用期间的清除不被合并写回撤销
       { extractEveryNMessages: 1, maxFactsPerUser: 5 },
       { add: [{ text: '喜欢鱼', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我喜欢鱼' }] },
     );
-    await mem.saveMessage(SESSION, {
-      role: 'user',
-      content: '我喜欢鱼',
-      metadata: { userId: 'u1', platform: 'onebot' },
-    });
+    const line = said('我喜欢鱼');
+    await mem.saveMessage(SESSION, line);
     const seeded = ['事实一', '事实二', '事实三', '事实四', '事实五'];
     await mem.saveMetadata(PROFILE_NS, 'onebot:u1', {
       facts: seeded.map((text, i) => ({ id: `f${i}`, text, temporality: 'permanent', observedAt: i, updatedAt: i })),
       updatedAt: 1,
     });
 
-    await inbound('u1');
+    await inbound(line);
     await llm.entered;
     llm.release();
     await vi.waitFor(async () => expect(factTexts(await mem.getMetadata(PROFILE_NS, 'onebot:u1'))).toContain('喜欢鱼'));

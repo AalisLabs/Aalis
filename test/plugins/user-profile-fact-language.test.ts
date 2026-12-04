@@ -40,15 +40,18 @@ describe('plugin-user-profile: 事实的语言', () => {
     await app.plugin(memoryInMemory);
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0, maxFactCharsPerItem: 80 });
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
-    await host.memory.use.saveMessage(SESSION, {
+    const said = {
       role: 'user',
       content: 'I like cats',
+      timestamp: 1,
       metadata: { userId: 'u1', platform: 'onebot' },
-    });
+    } as const;
+    await host.memory.use.saveMessage(SESSION, said);
 
     await host.events.use.emit('inbound:message:archived', {
       sessionId: SESSION,
       incoming: { userId: 'u1', platform: 'onebot' },
+      archivedMessage: said,
     } as never);
     await vi.waitFor(() => expect(chat).toHaveBeenCalled());
 
@@ -78,15 +81,18 @@ describe('plugin-user-profile: 事实的语言', () => {
     await app.plugin(memoryInMemory);
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
-    await host.memory.use.saveMessage(SESSION, {
+    const said = {
       role: 'user',
       content: '在吗',
+      timestamp: 1,
       metadata: { userId: 'u1', platform: 'onebot' },
-    });
-    await host.memory.use.saveMessage(SESSION, { role: 'assistant', content: '在的' });
+    } as const;
+    await host.memory.use.saveMessage(SESSION, said);
+    await host.memory.use.saveMessage(SESSION, { role: 'assistant', content: '在的', timestamp: 2 });
     await host.events.use.emit('inbound:message:archived', {
       sessionId: SESSION,
       incoming: { userId: 'u1', platform: 'onebot' },
+      archivedMessage: said,
     } as never);
     await vi.waitFor(() => expect(chat).toHaveBeenCalled());
     return prompts[0];
@@ -133,15 +139,18 @@ describe('plugin-user-profile: 提取的思考档位', () => {
     await app.plugin(memoryInMemory);
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
     expect(app.plugins.getPlugin(userProfile.name)?.state, 'user-profile 未激活').toBe('active');
-    await host.memory.use.saveMessage(SESSION, {
+    const said = {
       role: 'user',
       content: 'I like cats',
+      timestamp: 1,
       metadata: { userId: 'u1', platform: 'onebot' },
-    });
+    } as const;
+    await host.memory.use.saveMessage(SESSION, said);
 
     await host.events.use.emit('inbound:message:archived', {
       sessionId: SESSION,
       incoming: { userId: 'u1', platform: 'onebot' },
+      archivedMessage: said,
     } as never);
     await vi.waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
 

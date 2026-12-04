@@ -303,14 +303,17 @@ describe('用户档案页', () => {
     const { pages, mem, host, facts } = await setup({
       add: [{ text: '养了一只柴犬', category: '兴趣爱好', temporality: 'permanent', sourceQuote: '我家柴犬' }],
     });
-    await mem.saveMessage('onebot:g1', {
+    const said = {
       role: 'user',
       content: '我家柴犬今天又拆家了',
+      timestamp: 1,
       metadata: { userId: 'bob', platform: 'onebot' },
-    });
+    } as const;
+    await mem.saveMessage('onebot:g1', said);
     await host.events.use.emit('inbound:message:archived', {
       sessionId: 'onebot:g1',
       incoming: { userId: 'bob', platform: 'onebot' },
+      archivedMessage: said,
     } as never);
     await vi.waitFor(async () => expect(await facts('onebot:bob')).toHaveLength(2));
     expect(pages.invalidations).toEqual([{ instance: userProfile.name, pageKey: PAGE }]);

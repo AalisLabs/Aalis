@@ -7,9 +7,9 @@ const SOURCE = {
   displayName: '用户事实档案',
   extractEveryLabel: '每 N 条消息提取一次',
   extractEveryDescription:
-    '同一用户每发 N 条消息提取一次事实，不论是否回复都计数，群里每人分开计。0 或负数表示不提取，已有档案照常注入',
-  historyLabel: '提取参考历史条数',
-  historyDescription: '触发提取时交给模型的最近消息条数',
+    '同一用户每发 N 条消息提取一次事实，看他在这个会话里上次提取之后说的全部话；不论是否回复都计数，群里每人分开计。0 或负数表示不提取，已有档案照常注入',
+  contextLabel: '提取时每句带的前后条数',
+  contextDescription: '提取时他的每句话前后各带几条对话给模型参考；0 表示只给他自己的话',
   maxFactsLabel: '单用户事实上限',
   maxFactsDescription:
     '每人最多记多少条事实，超出时先淘汰已过期、不再注入的临时事实，再淘汰最久没更新的。最小为 5；要停止提取，把「每 N 条消息提取一次」设为 0',

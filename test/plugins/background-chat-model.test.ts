@@ -220,14 +220,17 @@ describe('用户画像的事实提取', () => {
     await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
     expect(app.plugins.getPlugin(userProfile.name)?.state).toBe('active');
     const say = async (userId: string) => {
-      await host.memory.use.saveMessage('onebot:g1', {
+      const said = {
         role: 'user',
         content: '我喜欢猫',
+        timestamp: Date.now(),
         metadata: { userId, platform: 'onebot' },
-      });
+      } as const;
+      await host.memory.use.saveMessage('onebot:g1', said);
       await host.events.use.emit('inbound:message:archived', {
         sessionId: 'onebot:g1',
         incoming: { userId, platform: 'onebot' },
+        archivedMessage: said,
       } as never);
     };
 

@@ -64,7 +64,7 @@ afterEach(async () => {
 });
 
 /**
- * 装好 user-profile（胜者 A 在场），发一条入站事件触发提取；LLM 被调用时挂起，
+ * 装好 user-profile（胜者 A 在场），发一条入站事件（记下的是 history 的第一条）触发提取；LLM 被调用时挂起，
  * 此刻让更高优先级的 B 上线成为胜者，再放行 LLM。
  */
 async function runWithWinnerSwitch(opts: {
@@ -106,6 +106,7 @@ async function runWithWinnerSwitch(opts: {
   await host.events.use.emit('inbound:message:archived', {
     sessionId: SESSION,
     incoming: { userId: opts.speaker, platform: 'onebot' },
+    archivedMessage: opts.history[0],
   } as never);
   await calledOnce;
   host.provide.use(memory, second as unknown as MemoryService, { priority: 10, entryId: 'memory-b' });
@@ -118,7 +119,7 @@ describe('plugin-user-profile: 一次提取只认开头取到的 memory 实例',
   it('事实提取：LLM 挂起期间换胜者，新事实落在 A，B 的事实不变', async () => {
     const { first, second } = await runWithWinnerSwitch({
       config: { extractEveryNMessages: 1 },
-      history: [{ role: 'user', content: '我喜欢猫', metadata: { userId: 'u1', platform: 'onebot' } }],
+      history: [{ role: 'user', content: '我喜欢猫', timestamp: 1, metadata: { userId: 'u1', platform: 'onebot' } }],
       seed: label => [
         `${PROFILE_NS}/onebot:u1`,
         {

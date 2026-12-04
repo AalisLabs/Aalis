@@ -32,10 +32,13 @@ async function boot(config: Record<string, unknown>, gateWhen: (doc: Record<stri
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, events, memory });
-  const chat = (request: ChatModelRequest) =>
-    new Promise<ChatResponse>(resolve =>
+  const modelCalled = deferred<void>();
+  const chat = (request: ChatModelRequest) => {
+    modelCalled.resolve();
+    return new Promise<ChatResponse>(resolve =>
       request.signal?.addEventListener('abort', () => resolve({ content: LIKES_CATS }), { once: true }),
     );
+  };
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
   await app.plugin(memoryInMemory);
   // 记忆后端的写入：第一条合条件的卡在闸上
@@ -54,14 +57,17 @@ async function boot(config: Record<string, unknown>, gateWhen: (doc: Record<stri
     order.push('写完');
   });
   await app.plugin(userProfile, config);
-  await host.memory.use.saveMessage(SESSION, {
+  const said = {
     role: 'user',
     content: '我喜欢猫',
+    timestamp: 1,
     metadata: { userId: 'u1', platform: 'onebot' },
-  });
+  } as const;
+  await host.memory.use.saveMessage(SESSION, said);
   await host.events.use.emit('inbound:message:archived', {
     sessionId: SESSION,
     incoming: { userId: 'u1', platform: 'onebot' },
+    archivedMessage: said,
   } as never);
   /** 停用：写入到了闸上再放行，停用落定时记下 */
   const disableWhileGated = async () => {
@@ -74,7 +80,7 @@ async function boot(config: Record<string, unknown>, gateWhen: (doc: Record<stri
     await disabled;
     await new Promise(resolve => setTimeout(resolve, 20));
   };
-  return { order, disableWhileGated };
+  return { order, modelCalled: modelCalled.promise, disableWhileGated };
 }
 
 describe('用户档案停用时等在途的后台写', () => {
@@ -90,6 +96,7 @@ describe('用户档案停用时等在途的后台写', () => {
       { extractEveryNMessages: 1, relationIncrementWitness: 0 },
       doc => Array.isArray(doc.facts) && doc.facts.length > 0,
     );
+    await t.modelCalled;
     await t.disableWhileGated();
     expect(t.order).toContain('写完');
     expect(t.order.at(-1)).toBe('停用落定');

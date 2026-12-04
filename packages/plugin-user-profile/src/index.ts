@@ -5,7 +5,7 @@ import { events } from '@aalis/api-events';
 import { hooks } from '@aalis/api-hooks';
 import { i18n, outputLanguageFor } from '@aalis/api-i18n';
 import { type ChatResponse, chatModelPicker, llm } from '@aalis/api-llm';
-import { clearMetadataNamespaces, type MemoryService, memory } from '@aalis/api-memory';
+import { clearMetadataNamespaces, type MemoryService, memory, readSince } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { tools } from '@aalis/api-tools';
 import { userRelation } from '@aalis/api-user-relation';
@@ -14,7 +14,7 @@ import { type BoundOf, config, definePlugin, lifecycle, logger, optional } from 
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textClauses, textLines, textOf } from '@aalis/schema-i18n';
 import type { IncomingMessage, Message } from '@aalis/schema-message';
-import { DIRECTIVE_KINDS, WellKnownMetadataKeys, wasAddressed } from '@aalis/schema-message';
+import { isDialogue, WellKnownMetadataKeys, wasAddressed } from '@aalis/schema-message';
 import { parseLLMJsonObject } from '@aalis/util-json-repair';
 import { t } from './texts.js';
 
@@ -27,7 +27,8 @@ import { t } from './texts.js';
 //
 // 设计原则：
 // - 单点落库：所有事实存在一个 metadata 文档，避免散落多处
-// - 冷却节流：同一用户在 N 秒内不重复提取，避免 LLM 调用风暴
+// - 按人提取：一个人在一个会话里每说满 N 条提取一次，看他上次提取之后说的全部话，每句带前后几条对话；
+//   同一个人的提取一前一后跑
 // - 渐进合并：每次提取由 LLM 输出 add/remove 两个数组，自然演化
 // - 零侵入：通过 events + middleware 接入，不修改 agent / persona / memory
 //
@@ -47,6 +48,9 @@ const PROFILE_NS = 'user:profile';
 /** 人设服务不在、或卡没取名时，提取提示里对机器人的称呼 */
 const BOT_FALLBACK_NAME = '机器人';
 
+/** 一个人在一个会话里待提取的发言最多留几批（每批 extractEveryNMessages 条）：开跑时多出来的丢掉最早的，记 warn */
+const MAX_PENDING_BATCHES = 2;
+
 const configSchema = defineConfig({
   extractEveryNMessages: {
     type: 'number',
@@ -54,11 +58,11 @@ const configSchema = defineConfig({
     description: t('extractEveryDescription'),
     default: 5,
   },
-  historyForExtraction: {
+  extractionContextMessages: {
     type: 'number',
-    label: t('historyLabel'),
-    description: t('historyDescription'),
-    default: 8,
+    label: t('contextLabel'),
+    description: t('contextDescription'),
+    default: 2,
   },
   maxFactsPerUser: {
     type: 'number',
@@ -244,35 +248,57 @@ function buildTargetUserCorpus(history: Message[], userId: string, platform: str
     });
 }
 
+/** 交给提取模型的一段：连续的几条对话；gap 是它与上一段之间隔了几条对话，第一段为 0 */
+interface Passage {
+  gap: number;
+  messages: Message[];
+}
+
 /**
- * 渲染完整会话历史供提取 LLM 作为消歧上下文：
- * 每行带身份标签区分「目标用户」「其他用户」与她自己（botName），
- * 不做 strip：给模型看的是归档正文（引用、附件描述与转发都在，消歧要用）；
- * 核对原话另取发言人自己写的话（buildTargetUserCorpus）。
+ * 各目标句（dialogue 里的下标，升序）前后各 k 条对话：重叠或首尾相接的并成一段，段与段之间记下隔了几条。最后一句之后还没有
+ * 人接话时只有前文
  */
-function renderHistoryForExtract(history: Message[], userId: string, platform: string, botName: string): string {
-  return history
-    .filter(m => (m.role === 'user' || m.role === 'assistant' || m.role === 'notice') && m.content)
-    .map(m => {
-      const time = m.timestamp ? new Date(m.timestamp).toLocaleString('zh-CN', { hour12: false }) : '';
-      const content = (m.content ?? '').trim();
-      if (!content) return '';
-      if (m.role === 'assistant') {
-        // 她的回复：加标签让 LLM 知道用户是在跟谁互动，用于判断用户对她的行为
-        return `[${time}] [${botName}]: ${content}`;
-      }
-      if (m.role === 'notice') {
-        // 平台事件（群禁言 / 撤回 / 成员进出 / poke 等），供提取判断「用户被谁怎么了」之类上下文
-        return `[${time}] [系统通知]: ${content}`;
-      }
-      const nickname = metadataString(m, WellKnownMetadataKeys.Nickname);
-      const msgUserId = getMessageUserId(m) ?? '';
-      const msgPlatform = metadataString(m, WellKnownMetadataKeys.Platform);
-      const isTarget = msgUserId === userId && (!msgPlatform || !platform || msgPlatform === platform);
-      const label = nickname ? `${nickname}(${msgUserId || '?'})` : msgUserId || '?';
-      const tag = isTarget ? '目标用户' : '其他用户';
-      return `[${time}] [${tag} ${label}]: ${content}`;
-    })
+function passagesAround(dialogue: Message[], targets: number[], k: number): Passage[] {
+  const spans: Array<{ from: number; to: number }> = [];
+  for (const i of targets) {
+    const from = Math.max(0, i - k);
+    const to = i + k;
+    const last = spans.at(-1);
+    if (last && from <= last.to + 1) last.to = to;
+    else spans.push({ from, to });
+  }
+  return spans.map((span, n) => ({
+    gap: n === 0 ? 0 : span.from - spans[n - 1].to - 1,
+    messages: dialogue.slice(span.from, span.to + 1),
+  }));
+}
+
+/**
+ * 渲染交给提取模型的会话片段作为消歧上下文：每行带时间与身份标签，区分「目标用户」「其他用户」、她自己（botName）与平台通知；
+ * 段与段之间一行写明中间隔了几条。不做 strip：给模型看的是归档正文（引用、附件描述与转发都在，消歧要用）；核对原话另取发言人
+ * 自己写的话（buildTargetUserCorpus）
+ */
+function renderHistoryForExtract(passages: Passage[], userId: string, platform: string, botName: string): string {
+  const render = (m: Message): string => {
+    const time = m.timestamp ? new Date(m.timestamp).toLocaleString('zh-CN', { hour12: false }) : '';
+    const content = (m.content ?? '').trim();
+    if (!content) return '';
+    if (m.role === 'assistant') {
+      // 她的回复：加标签让 LLM 知道用户是在跟谁互动，用于判断用户对她的行为
+      return `[${time}] [${botName}]: ${content}`;
+    }
+    if (m.role === 'notice') {
+      // 平台事件（群禁言 / 撤回 / 成员进出 / poke 等），供提取判断「用户被谁怎么了」之类上下文
+      return `[${time}] [系统通知]: ${content}`;
+    }
+    const nickname = metadataString(m, WellKnownMetadataKeys.Nickname);
+    const msgUserId = getMessageUserId(m) ?? '';
+    const tag = isTargetUserMessage(m, userId, platform) ? '目标用户' : '其他用户';
+    const label = nickname ? `${nickname}(${msgUserId || '?'})` : msgUserId || '?';
+    return `[${time}] [${tag} ${label}]: ${content}`;
+  };
+  return passages
+    .flatMap(({ gap, messages }) => [...(gap > 0 ? [`……（中间隔了 ${gap} 条）……`] : []), ...messages.map(render)])
     .filter(Boolean)
     .join('\n');
 }
@@ -333,7 +359,7 @@ function registerUserProfile({
   const parsed = parseConfig(configSchema, config.use, logger.use);
   const cfg: UserProfileConfig = {
     ...parsed,
-    historyForExtraction: Math.max(2, parsed.historyForExtraction),
+    extractionContextMessages: Math.max(0, Math.floor(parsed.extractionContextMessages)),
     maxFactsPerUser: Math.max(5, parsed.maxFactsPerUser),
     maxFactCharsPerItem: Math.max(20, parsed.maxFactCharsPerItem),
     maxOtherParticipants: Math.max(0, parsed.maxOtherParticipants),
@@ -346,10 +372,13 @@ function registerUserProfile({
     relationIncrementWitness: Math.max(0, parsed.relationIncrementWitness),
   };
 
-  /** 每会话每用户累计入站消息数（用于 extractEveryNMessages 计数），不随提取重置 */
-  const userMessageCount = new Map<string, number>();
-  /** 防止同一用户的提取并发触发 */
-  const inflightExtractions = new Set<string>();
+  /**
+   * 每个会话里每个人的提取进度（键见 extractionCountKeyOf）：targets 是还没提取成的发言的时间戳（按到的先后），fresh 是上次开跑
+   * 之后又到的条数，running 是这个人在这个会话里的提取正在跑
+   */
+  const pending = new Map<string, { targets: number[]; fresh: number; running: boolean }>();
+  /** 同一个人（userKey）的提取一前一后跑：读档案、等模型、合并写回不交错。值是排在最后的那一次 */
+  const chains = new Map<string, Promise<boolean>>();
   /** 提取模型：llm 服务给本插件挑的能对话的那一个（见 chatModelPicker） */
   const pickChatModel = chatModelPicker(llm, () => logger.use.warn('没有可用的对话模型，事实提取跳过'));
   const relationScorePrecision = Math.min(
@@ -671,25 +700,22 @@ function registerUserProfile({
     return { add, update, remove };
   }
 
-  /** 调用 LLM 从历史中提取/修订事实，返回 add / update / remove 三类操作。 */
+  /**
+   * 调用 LLM 从会话片段中提取/修订事实，返回 add / update / remove 三类操作。没有可用的模型时交回空操作；调用失败、
+   * 重试后仍不合格时交回 undefined，这一批留到下一次
+   */
   async function llmExtractFacts(
-    history: Message[],
+    passages: Passage[],
     existingFacts: Fact[],
     nickname: string | undefined,
     userId: string,
     platform: string,
     sessionId: string,
-  ): Promise<ExtractResult> {
-    const empty: ExtractResult = {
-      add: [],
-      update: [],
-      remove: [],
-    };
-
+  ): Promise<ExtractResult | undefined> {
     // 她在提示里的称呼取这个会话的人设名，标签、规则与例句同一个名字
     const botName = (persona.present ? persona.use.getPersonaName({ sessionId, platform }) : '') || BOT_FALLBACK_NAME;
     const sys =
-      '你是用户档案管理员。输入是一段多用户会话历史，每行开头有身份标签：' +
+      '你是用户档案管理员。输入是从一段多用户会话里摘出的几段，段与段之间有一行写明中间隔了几条；每行开头有身份标签：' +
       `\`[目标用户 X(uid)]\`、\`[其他用户 Y(uid)]\` 或 \`[${botName}]\`。上下文仅供消歧，` +
       `**只允许根据「目标用户」自己的发言写入事实**，不能根据其他用户、${botName} 的猜测或提问写入事实。` +
       '\n\n你可以执行三种操作（在一次输出里组合）：' +
@@ -729,13 +755,13 @@ function registerUserProfile({
         ? existingFacts.map(f => `[${f.id}] (${f.category ?? '未分类'}) ${f.text}`).join('\n')
         : '（暂无）';
     const who = nickname ? `${nickname}（${userId}）` : userId;
-    const renderedHistory = renderHistoryForExtract(history, userId, platform, botName);
+    const renderedHistory = renderHistoryForExtract(passages, userId, platform, botName);
     const user =
       `# 提取目标\n${who}\n\n# 已知事实（带 id，请在 update/remove 中精确引用 id）\n${factListText}` +
       `\n\n# 会话历史（含多用户，仅供消歧；只能从「目标用户」发言中提取事实）\n${renderedHistory || '（暂无会话历史）'}`;
 
     const entry = pickChatModel();
-    if (!entry) return empty;
+    if (!entry) return { add: [], update: [], remove: [] };
     const extractLlm = entry.use;
 
     try {
@@ -778,9 +804,9 @@ function registerUserProfile({
         reply = readExtractReply(retryResp);
         if ('why' in reply) {
           logger.use.warn(
-            `[user-profile] LLM 重试后输出仍${reply.why}，放弃本批次。重试原文前 200 字：${(retryResp.content ?? '').trim().slice(0, 200)}`,
+            `[user-profile] LLM 重试后输出仍${reply.why}，这一批留到下一次。重试原文前 200 字：${(retryResp.content ?? '').trim().slice(0, 200)}`,
           );
-          return empty;
+          return undefined;
         }
         logger.use.debug('[user-profile] LLM 重试后解析成功');
       }
@@ -790,7 +816,11 @@ function registerUserProfile({
       // 自己写的某一条话里（见 buildTargetUserCorpus），任一片段找不到整条丢弃并 warn；规整后不含字母或数字的行不算片段，一个
       // 片段都没有的按没给原话。模型会凭空编事实，也会把别人的话、图上的字记到他头上，核对原话挡的是这两种。不设字数下限：接在
       // 问句后面的「是的」是合法的原话；也不核对事实能不能从原话推出来：每次提取要多一次调用
-      const targetCorpus = buildTargetUserCorpus(history, userId, platform);
+      const targetCorpus = buildTargetUserCorpus(
+        passages.flatMap(p => p.messages),
+        userId,
+        platform,
+      );
       const validateSourceQuote = (quote: string, kind: 'add' | 'update' | 'remove', what: string): boolean => {
         const fragments = quote
           .split(/\r?\n/)
@@ -816,7 +846,7 @@ function registerUserProfile({
       return { add: validatedAdd, update: validatedUpdate, remove: validatedRemove };
     } catch (err) {
       logger.use.debug(`事实提取 LLM 调用失败：${err instanceof Error ? err.message : String(err)}`);
-      return empty;
+      return undefined;
     }
   }
 
@@ -949,33 +979,47 @@ function registerUserProfile({
   }
 
   /**
-   * 后台触发一次事实提取（并发互斥）。
-   * userId/platform/nickname 直接由调用方传入，不再从 history 里猜。
+   * 提取一批：从这一批最早的一句读到现在（往前多读 k 条作上文），只看对话（isDialogue），取出这一批的句子，每句带前后 k 条
+   * 交给模型，合并写回档案。交回这一批提取成了没有：模型调用失败、重试后仍不合格、读写出错算没成；这一批的句子都已不在
+   * （被清掉）、没有可用的模型算成了，不再留着
    */
-  async function triggerExtractionForUser(
+  async function extractBatch(
     sessionId: string,
     userId: string,
     platform: string,
     nickname: string | undefined,
-  ): Promise<void> {
+    batch: number[],
+  ): Promise<boolean> {
     const userKey = userKeyOf(platform, userId);
-    // 若同一用户已有提取在飞，跳过（消息计数继续累加，下次 N 条后再尝试）
-    if (inflightExtractions.has(userKey)) return;
-    inflightExtractions.add(userKey);
-    // 读档案、等模型、重读再写回固定同一家记忆后端：途中换了人也不会读一家、写另一家
-    const mem = memory.list().find(p => p.selected)?.use;
     try {
-      if (!mem) return;
-      const rawHistory = await mem.getHistory(sessionId, cfg.historyForExtraction);
-      // 指令类消息（proactive 代发任务、宿主通知）是宿主或系统撰写的，不是任何人的发言，
-      // 不能作为用户存档的提取语料
-      const history = rawHistory.filter(m => !DIRECTIVE_KINDS.includes(m.kind ?? ''));
-      // 序列中至少需要一条目标用户发言，否则没有可提取语料
-      if (!history.some(m => isTargetUserMessage(m, userId, platform))) return;
+      // 读档案、等模型、重读再写回固定同一家记忆后端：途中换了人也不会读一家、写另一家
+      const mem = memory.list().find(p => p.selected)?.use;
+      if (!mem) return true;
+      const k = cfg.extractionContextMessages;
+      const { lead, window } = await readSince(mem, sessionId, {
+        since: Math.min(...batch),
+        lead: k,
+        keep: isDialogue,
+      });
+      const dialogue = [...lead, ...window];
+      const inBatch = new Set(batch);
+      // 按时间戳认句，还要对上是他说的（对话里 user 一方的各条都是真人发言）：会话历史里只有经存档写的各条保证时间戳互不相同
+      const targets = dialogue.flatMap((m, i) =>
+        inBatch.has(m.timestamp ?? -1) && isTargetUserMessage(m, userId, platform) ? [i] : [],
+      );
+      if (targets.length === 0) return true;
       const snapshotFacts = (await loadProfile(mem, userKey))?.facts ?? [];
-      const ops = await llmExtractFacts(history, snapshotFacts, nickname, userId, platform, sessionId);
+      const ops = await llmExtractFacts(
+        passagesAround(dialogue, targets, k),
+        snapshotFacts,
+        nickname,
+        userId,
+        platform,
+        sessionId,
+      );
+      if (!ops) return false;
       const hasFactOps = ops.add.length > 0 || ops.update.length > 0 || ops.remove.length > 0;
-      if (!hasFactOps) return;
+      if (!hasFactOps) return true;
       // 以 LLM 返回后重读的档案为合并基底：调用期间档案可能被清空或删了事实，以调用前的快照
       // 为基底会把删掉的内容整份写回；重读也保住期间写入的 relationScore 等字段
       const fresh = (await loadProfile(mem, userKey)) ?? { facts: [], updatedAt: 0 };
@@ -996,11 +1040,48 @@ function registerUserProfile({
       logger.use.debug(
         `用户档案已更新 (${userKey}): facts +${ops.add.length} ~${ops.update.length} -${ops.remove.length} → ${newFacts.length} 条`,
       );
+      return true;
     } catch (err) {
       logger.use.debug(`事实提取失败 (${userKey}): ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      inflightExtractions.delete(userKey);
+      return false;
     }
+  }
+
+  /**
+   * 开跑这个人在这个会话里攒着的待提取发言：超过上限的先丢掉最早的，再排进这个人的链里提取这一批；成了从待提取里去掉这一批，
+   * 没成留到下一次一起提取。跑的途中又满 N 条的，跑完立刻再跑；停用、停机时不再跑
+   */
+  function startExtraction(
+    countKey: string,
+    state: { targets: number[]; fresh: number; running: boolean },
+    sessionId: string,
+    userId: string,
+    platform: string,
+    nickname: string | undefined,
+  ): void {
+    const over = state.targets.length - MAX_PENDING_BATCHES * cfg.extractEveryNMessages;
+    if (over > 0) {
+      state.targets.splice(0, over);
+      logger.use.warn(`事实提取攒下的发言超过 ${MAX_PENDING_BATCHES} 批，丢掉最早的 ${over} 条 (${countKey})`);
+    }
+    state.running = true;
+    state.fresh = 0;
+    const batch = state.targets.slice();
+    const userKey = userKeyOf(platform, userId);
+    const turn = (chains.get(userKey) ?? Promise.resolve(true)).then(() =>
+      extractBatch(sessionId, userId, platform, nickname, batch),
+    );
+    chains.set(userKey, turn);
+    track(
+      turn.then(done => {
+        if (chains.get(userKey) === turn) chains.delete(userKey);
+        // 跑的途中新到的只会接在后面，开头的 batch.length 条就是这一批
+        if (done) state.targets.splice(0, batch.length);
+        state.running = false;
+        if (state.fresh >= cfg.extractEveryNMessages && !lifecycle.use.signal.aborted)
+          startExtraction(countKey, state, sessionId, userId, platform, nickname);
+      }),
+    );
   }
 
   async function updateRelationForUser(
@@ -1070,16 +1151,14 @@ function registerUserProfile({
       ),
     );
 
+    if (cfg.extractEveryNMessages <= 0) return;
     const countKey = extractionCountKeyOf(sessionId, platform, userId);
-    const count = (userMessageCount.get(countKey) ?? 0) + 1;
-    userMessageCount.set(countKey, count);
-    if (cfg.extractEveryNMessages > 0 && count % cfg.extractEveryNMessages === 0) {
-      track(
-        triggerExtractionForUser(sessionId, userId, platform ?? '', nickname).catch((err: unknown) =>
-          logger.use.debug(`事实提取异常 (${countKey}): ${err instanceof Error ? err.message : String(err)}`),
-        ),
-      );
-    }
+    const state = pending.get(countKey) ?? { targets: [], fresh: 0, running: false };
+    pending.set(countKey, state);
+    state.targets.push(data.archivedMessage.timestamp);
+    state.fresh += 1;
+    if (!state.running && state.fresh >= cfg.extractEveryNMessages)
+      startExtraction(countKey, state, sessionId, userId, platform ?? '', nickname);
   });
 
   function isFactActive(fact: Fact): boolean {
@@ -1498,7 +1577,7 @@ function registerUserProfile({
     });
 
   logger.use.info(
-    `用户事实档案已启用 (every=${cfg.extractEveryNMessages <= 0 ? '禁用提取' : `${cfg.extractEveryNMessages}msgs`}, history=${cfg.historyForExtraction}, ` +
+    `用户事实档案已启用 (every=${cfg.extractEveryNMessages <= 0 ? '禁用提取' : `${cfg.extractEveryNMessages}msgs`}, context=${cfg.extractionContextMessages}, ` +
       `maxFacts=${cfg.maxFactsPerUser}, ` +
       `namespace=${PROFILE_NS})`,
   );

@@ -39,7 +39,10 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 预置 history 与 u1 的档案（facts 给了才写），跑一轮 u1 的提取；返回替身收到的请求、warn 与读事实的方法 */
+/**
+ * 预置 history 与 u1 的档案（facts 给了才写），按 history 的第一条（u1 说的）发归档事件，跑一轮 u1 的提取；返回替身收到的请求、
+ * warn 与读事实的方法
+ */
 async function extract(history: Message[], reply: unknown, facts?: Array<{ id: string; text: string }>) {
   const warns: string[] = [];
   const logger: Logger = {
@@ -61,7 +64,8 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
   await app.plugin(memoryInMemory);
   await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
-  for (const message of history) await host.memory.use.saveMessage(SESSION, message);
+  const stamped = history.map((message, i) => ({ ...message, timestamp: i + 1 }));
+  for (const message of stamped) await host.memory.use.saveMessage(SESSION, message);
   if (facts) {
     await host.memory.use.saveMetadata(PROFILE_NS, 'onebot:u1', {
       facts: facts.map(f => ({ ...f, temporality: 'permanent', observedAt: 1, updatedAt: 1 })),
@@ -71,6 +75,7 @@ async function extract(history: Message[], reply: unknown, facts?: Array<{ id: s
   await host.events.use.emit('inbound:message:archived', {
     sessionId: SESSION,
     incoming: { userId: 'u1', platform: 'onebot' },
+    archivedMessage: stamped[0],
   } as never);
   return {
     requests,

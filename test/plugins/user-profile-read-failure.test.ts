@@ -15,6 +15,13 @@ import { registerHubs } from '../fixtures/hubs.js';
 
 const SESSION = 'onebot:g1';
 const PROFILE_KEY = 'user:profile/onebot:u1';
+/** u1 说的一句：归档事件里记下的那一条，提取那条用例的会话历史 */
+const SAID = {
+  role: 'user',
+  content: '我喜欢猫',
+  timestamp: 1,
+  metadata: { userId: 'u1', platform: 'onebot' },
+} as const;
 
 const SEED_PROFILE = {
   facts: [
@@ -98,10 +105,11 @@ async function setup(config: Record<string, unknown>, history: Message[] = []) {
     ...config,
   });
   if (app.plugins.getPlugin(userProfile.name)?.state !== 'active') throw new Error('user-profile 未激活');
-  const inbound = async () => {
+  const inbound = async (archivedMessage: Message = SAID) => {
     await host.events.use.emit('inbound:message:archived', {
       sessionId: SESSION,
       incoming: { userId: 'u1', platform: 'onebot' },
+      archivedMessage,
     } as never);
     await new Promise<void>(r => setTimeout(r, 20));
   };
@@ -124,9 +132,7 @@ describe('plugin-user-profile: 读改写路径遇读错中止，不以默认值�
   });
 
   it('事实提取：LLM 之前那次读失败即中止，不调 LLM、不覆盖已有事实', async () => {
-    const { mem, chat, inbound } = await setup({ extractEveryNMessages: 1, relationIncrementWitness: 0 }, [
-      { role: 'user', content: '我喜欢猫', metadata: { userId: 'u1', platform: 'onebot' } },
-    ]);
+    const { mem, chat, inbound } = await setup({ extractEveryNMessages: 1, relationIncrementWitness: 0 }, [SAID]);
 
     mem.failReadAfterHistory = true;
     await inbound();
@@ -135,5 +141,22 @@ describe('plugin-user-profile: 读改写路径遇读错中止，不以默认值�
     expect(chat, '读不出现有事实时不该拿空表去问 LLM').not.toHaveBeenCalled();
     const facts = mem.metadata.get(PROFILE_KEY)?.facts as Array<{ text: string }>;
     expect(facts.map(f => f.text)).toEqual(['事实一', '事实二']);
+  });
+
+  it('事实提取：读失败的这一批留到下一次，和下一批一起提取', async () => {
+    const later = { ...SAID, content: '我还喜欢狗', timestamp: 2 };
+    const { mem, inbound } = await setup(
+      { extractEveryNMessages: 1, extractionContextMessages: 0, relationIncrementWitness: 0 },
+      [SAID, later],
+    );
+
+    mem.failReadAfterHistory = true;
+    await inbound();
+    await inbound(later);
+
+    // 只给他自己的话（前后不带）：原话「我喜欢猫」只在上一批那句里，那句一起提取了才核对得上
+    await vi.waitFor(() =>
+      expect((mem.metadata.get(PROFILE_KEY)?.facts as Array<{ text: string }>).map(f => f.text)).toContain('喜欢猫'),
+    );
   });
 });

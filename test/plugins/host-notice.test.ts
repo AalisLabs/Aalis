@@ -518,7 +518,7 @@ async function setupProfile(config: Record<string, unknown>, opts: { withArchive
     await looseEmit(app)('inbound:message:archived', {
       sessionId: ROOM,
       incoming: { sessionId: ROOM, userId: '30001', nickname: '群友', platform: 'onebot', content: '我喜欢猫' },
-      archivedMessage: { role: 'user', content: '[群友(30001)]: 我喜欢猫' },
+      archivedMessage: { role: 'user', content: '[群友(30001)]: 我喜欢猫', timestamp: BASE_TS },
     });
     await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0));
     return requests.map(r => JSON.stringify(r.messages)).join('\n');

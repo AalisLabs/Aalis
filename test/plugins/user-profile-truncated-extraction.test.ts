@@ -41,14 +41,17 @@ async function extract(replies: ChatResponse[]) {
   host.provide.use(llm, { id: 'stub-model', capabilities: ['chat'], chat } as never);
   await app.plugin(memoryInMemory);
   await app.plugin(userProfile, { extractEveryNMessages: 1, relationIncrementWitness: 0 });
-  await host.memory.use.saveMessage(SESSION, {
+  const said = {
     role: 'user',
     content: '我喜欢猫',
+    timestamp: 1,
     metadata: { userId: 'u1', platform: 'onebot' },
-  });
+  } as const;
+  await host.memory.use.saveMessage(SESSION, said);
   await host.events.use.emit('inbound:message:archived', {
     sessionId: SESSION,
     incoming: { userId: 'u1', platform: 'onebot' },
+    archivedMessage: said,
   } as never);
   return {
     requests,
