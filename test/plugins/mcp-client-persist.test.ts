@@ -5,6 +5,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -52,6 +53,7 @@ describe('mcp-client 自服务开关落盘', () => {
     // 测的是工具自身行为而非鉴权：放行守卫代替 plugin-authority（没有守卫时需要鉴权的工具一律被拒）
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
@@ -74,6 +76,7 @@ describe('mcp-client 自服务开关落盘', () => {
     const rebuilt = hostedApp(structuredClone(saved[0]), { logger: silent });
     apps.push(rebuilt.app);
     rebuilt.app.bind({ provide }).provide.use(tools, makeToolRegistry(silent));
+    await registerNetwork(rebuilt.app);
     await registerFromDoc(rebuilt.app, rebuilt.store, mcpClient);
     await pluginsSettled(rebuilt.app);
     expect((rebuilt.app.plugins.getPlugin(NAME)?.config as Servers).servers[0].enabled).toBe(true);
@@ -86,6 +89,7 @@ describe('mcp-client 自服务开关落盘', () => {
     const registry = makeToolRegistry(silent);
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
 
@@ -109,6 +113,7 @@ describe('mcp-client 自服务开关落盘', () => {
     const registry = makeToolRegistry(silent);
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
 
@@ -141,6 +146,7 @@ describe('mcp-client 自服务开关落盘', () => {
     const registry = makeToolRegistry(silent);
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
+    await registerNetwork(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
 
@@ -166,6 +172,7 @@ describe('mcp-client 自服务开关落盘', () => {
     const registry = makeToolRegistry(silent);
     registry.setExecutionGuard(async () => ({ ok: true }));
     host.provide.use(tools, registry);
+    await registerNetwork(app);
     await app.plugin(mcpClient, { servers: [{ id: 'a', command: 'aalis-test-missing-mcp-command', enabled: false }] });
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');

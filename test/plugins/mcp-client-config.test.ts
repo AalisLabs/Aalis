@@ -3,6 +3,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
@@ -51,6 +52,7 @@ async function start(servers: unknown[]) {
   apps.push(app);
   const registry = makeToolRegistry(logger);
   app.bind({ provide }).provide.use(tools, registry);
+  await registerNetwork(app);
   await app.plugin(mcpClient, { servers });
   return { warns, registry };
 }

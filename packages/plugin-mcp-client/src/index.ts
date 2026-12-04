@@ -15,6 +15,7 @@
 
 import { type HostConfig, hostConfig as hostConfigService } from '@aalis/api-host-config';
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
+import { type Network, network as networkService } from '@aalis/api-network';
 import type { BoundTools, RegisteredTool, ToolDefinition } from '@aalis/api-tools';
 import { takenBackgroundParams, tools as toolsService, wrapUntrustedContent } from '@aalis/api-tools';
 import { type BoundWebui, webuiServer } from '@aalis/api-webui';
@@ -51,6 +52,8 @@ interface Caps {
   config: ServiceSelection<Readonly<Record<string, unknown>>>;
   hostConfig: ServiceSelection<HostConfig>;
   webui: ServiceSelection<BoundWebui>;
+  /** MCP 服务器子进程的代理变量按本实例的出口给 */
+  network: ServiceSelection<Network>;
   /** 握手时自报的名字按应用名派生；缺席时按缺省 */
   paths: ServiceSelection<HostPaths>;
 }
@@ -320,10 +323,12 @@ function normalizeServerSpec(spec: ServerSpec, logger: Logger): ServerSpec | und
 
 async function connectServer(caps: Caps, spec: ServerSpec): Promise<void> {
   const { signal } = caps.lifecycle.use;
+  // SDK 把 env 叠在它自己挑的几项宿主变量（HOME、PATH 等，不含代理变量）上起进程；代理变量按本实例的出口，配置里写的优先。
+  // childEnv 的入参是空的，交回的只有出口写上的代理变量，值都是字符串
   const transport = new StdioClientTransport({
     command: spec.command,
     args: spec.args,
-    env: spec.env,
+    env: { ...(caps.network.use.childEnv({}) as Record<string, string>), ...spec.env },
   });
 
   const { name } = caps.paths.present ? caps.paths.use : DEFAULT_APP_NAMES;
@@ -477,6 +482,7 @@ export default definePlugin({
     config: configService,
     hostConfig: optional(hostConfigService),
     webui: optional(webuiServer),
+    network: networkService,
     paths: optional(hostPaths),
   },
   configSchema,

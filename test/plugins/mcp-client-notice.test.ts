@@ -5,6 +5,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
@@ -56,6 +57,7 @@ describe('plugin-mcp-client 连不上时发提示', () => {
     const registry = makeToolRegistry(logger);
     app.bind({ provide }).provide.use(tools, registry);
     app.bind({ provide }).provide.use(webuiServer, host.service);
+    await registerNetwork(app);
 
     await app.plugin(mcpClient, { servers: [server('flaky', BROKEN), server('steady', DOUBLE)] });
     expect(app.plugins.getPlugin(mcpClient.name)?.state).toBe('active');

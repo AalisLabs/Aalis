@@ -34,6 +34,7 @@ import { createPluginDiscovery } from '../../packages/runtime/src/plugin-discove
 import { isTextRef, resolveText, toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -173,6 +174,7 @@ function makeHarness(
       },
     },
     signal: new AbortController().signal,
+    npmEnv: () => ({ ZZ_NPM_ENV: 'from-network' }),
     projectRoot: () => ROOT,
     readText: async abs => {
       if (opts.text && abs in opts.text) return opts.text[abs];
@@ -425,6 +427,24 @@ describe('install（只有一条路径：写根依赖）', () => {
     expect((await createPackageManager(h.deps).install('@scope/foo')).ok).toBe(true);
     const install = h.execCalls.find(c => c.cmd === 'npm' && c.args[0] === 'install');
     expect(install?.env?.npm_config_legacy_peer_deps).toBe('false');
+  });
+
+  it('起 npm 的每一处（查安装源、看包类型、装、更新的预检与真装）都用 npmEnv 给的环境', async () => {
+    const h = makeHarness({
+      text: {
+        [rootPkg]: '{"dependencies":{"foo":"^1.0.0"}}',
+        [`${ROOT}/node_modules/foo/package.json`]: '{"name":"foo","version":"1.0.0"}',
+      },
+    });
+    const pm = createPackageManager(h.deps);
+    // 替身对 npm config 回空输出，查源本身失败：这里只看交给 npm 的环境
+    await pm.registry().catch(() => {});
+    await pm.install('@scope/foo');
+    await pm.update([{ name: 'foo', version: '1.0.1' }]);
+    const npm = h.execCalls.filter(c => c.cmd === 'npm');
+    const kind = (args: string[]) => (args.includes('--dry-run') ? 'install --dry-run' : args[0]);
+    expect(new Set(npm.map(c => kind(c.args)))).toEqual(new Set(['config', 'view', 'install', 'install --dry-run']));
+    expect(npm.filter(c => c.env?.ZZ_NPM_ENV !== 'from-network').map(c => kind(c.args))).toEqual([]);
   });
 
   it('非法包名在**服务层**被拒，一次 npm 都不发', async () => {
@@ -1524,6 +1544,7 @@ describe('自锁闸：生产接线算出的撤销通道名单', () => {
     });
     // 安装集只用来拼路径，读写都走上面的假 process 服务
     provideHostPaths(app, '/fake-app');
+    await registerNetwork(app);
     await app.plugins.register(packageManagerPlugin, {});
     await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
@@ -1668,6 +1689,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
     );
 
     provideHostPaths(app, PAGE);
+    await registerNetwork(app);
     await app.plugins.register(packageManagerPlugin, {});
     await pluginsSettled(app);
     expect(app.plugins.getPlugin('@aalis/plugin-package-manager')?.state).toBe('active');
@@ -1760,6 +1782,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }),
     );
     provideHostPaths(app, PAGE);
+    await registerNetwork(app);
     await app.plugins.register(packageManagerPlugin, {});
     await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
@@ -1807,6 +1830,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }),
     );
     provideHostPaths(app, PAGE);
+    await registerNetwork(app);
     await app.plugins.register(packageManagerPlugin, {});
     await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
@@ -1881,6 +1905,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       await discovery.rescan();
       await app.plugin(definePlugin({ name: 'zz-pm-hosted', apply() {} }), {});
       provideHostPaths(app, proj);
+      await registerNetwork(app);
       await app.plugins.register(packageManagerPlugin, {});
       await pluginsSettled(app);
       const svc = host.services.use.get(packageManager);
@@ -1945,6 +1970,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       });
       await discovery.rescan();
       provideHostPaths(app, proj);
+      await registerNetwork(app);
       await app.plugins.register(packageManagerPlugin, {});
       await pluginsSettled(app);
       const svc = host.services.use.get(packageManager);
@@ -2003,6 +2029,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
         makeTempDir: async () => ({ path: '/tmp/fake-pm', cleanup: async () => undefined }),
       });
       provideHostPaths(app, proj);
+      await registerNetwork(app);
       await app.plugins.register(packageManagerPlugin, {});
       await pluginsSettled(app);
       const svc = host.services.use.get(packageManager);
@@ -2054,6 +2081,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }),
     );
     provideHostPaths(app, ROOT_DIR);
+    await registerNetwork(app);
     await app.plugins.register(packageManagerPlugin, {});
     await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
@@ -2083,6 +2111,7 @@ describe('生产接线：装卸按插件名（即包名），卸载清理全部�
       }),
     );
     provideHostPaths(app, ROOT_DIR);
+    await registerNetwork(app);
     await app.plugins.register(packageManagerPlugin, {});
     await pluginsSettled(app);
     const svc = host.services.use.get(packageManager);
@@ -2577,6 +2606,7 @@ describe('停用、重启与停机时打断在途的 npm（中止信号接本插
       host.provide.use(defineService<object>('process'), fake.proc);
       provideHostPaths(app, ROOT_DIR);
       setup?.(app);
+      await registerNetwork(app);
       await app.plugins.register(packageManagerPlugin, {});
       await pluginsSettled(app);
       const svc = () => {

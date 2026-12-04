@@ -2,6 +2,7 @@ import { failureText, liveSeats, servicesBySeat, unmetDependencies } from '@aali
 import { hostConfig } from '@aalis/api-host-config';
 import { hostPaths } from '@aalis/api-host-paths';
 import { hostRestart, type RestartRollback } from '@aalis/api-host-restart';
+import { network } from '@aalis/api-network';
 import {
   type InstallResult,
   type PackageManagerService,
@@ -54,14 +55,14 @@ async function execProc(
   return (await execProcBoth(proc, cmd, args, cwd, QUICK_TIMEOUT_MS, undefined, signal)).stdout;
 }
 
-/** 同 {@link execProc}，但同时给出 stderr——npm 的诊断（含 peer 告警）都写在 stderr。 */
+/** 同 {@link execProc}，但同时给出 stderr——npm 的诊断（含 peer 告警）都写在 stderr。env 是子进程的整份环境，不给时继承宿主的 */
 async function execProcBoth(
   proc: ProcessService,
   cmd: string,
   args: string[],
   cwd: string,
   timeout: number = QUICK_TIMEOUT_MS,
-  extraEnv: Record<string, string> | undefined,
+  env: Record<string, string | undefined> | undefined,
   signal: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
   try {
@@ -69,7 +70,7 @@ async function execProcBoth(
       cwd,
       timeout,
       signal,
-      ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
+      ...(env ? { env } : {}),
     });
     return { stdout: result.stdout, stderr: result.stderr ?? '' };
   } catch (err) {
@@ -217,6 +218,8 @@ export function validatePackageSpec(spec: unknown): TextRef | undefined {
 
 const uses = {
   proc: processService,
+  /** npm 子进程的代理变量按本实例的出口给 */
+  network,
   paths: hostPaths,
   lifecycle,
   logger,
@@ -238,6 +241,7 @@ function createService(caps: Caps): PackageManagerService {
     proc,
     log: log,
     signal: caps.lifecycle.use.signal,
+    npmEnv: () => caps.network.use.childEnv(process.env),
     // 装到宿主的安装集：与插件加载器读的是同一份 package.json，否则装了永远不加载
     projectRoot: () => caps.paths.use.app,
     // 经 process 服务的 readExternalFile 读，而非 node:fs：目标（项目根 package.json、
@@ -317,6 +321,10 @@ export interface PackageManagerDeps {
    * 本插件这次激活的中止信号：停用、重启与停机时断开，交给 npm，打断在途的操作。断开之后不再受理新操作
    */
   signal: AbortSignal;
+  /**
+   * 起 npm 用的整份环境：宿主环境去掉继承来的代理变量，经代理出口时写上出口的代理地址（网络服务的 childEnv，按本实例的出口）
+   */
+  npmEnv(): Record<string, string | undefined>;
   /** 安装集目录的绝对路径（宿主 host-paths 的 `app`）：根 package.json 读取、npm 的 cwd。 */
   projectRoot(): string;
   /** 读文本文件；不存在或读失败返回 undefined。注入以便单测。 */
@@ -659,6 +667,16 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     }
   }
 
+  /** 起一条 npm：环境是 npmEnv 给的，extraEnv 叠在上面。起 npm 的每一处都经这里 */
+  function runNpm(
+    args: string[],
+    cwd: string,
+    timeout?: number,
+    extraEnv?: Record<string, string>,
+  ): Promise<{ stdout: string; stderr: string }> {
+    return execProcBoth(proc, 'npm', args, cwd, timeout, { ...deps.npmEnv(), ...extraEnv }, signal);
+  }
+
   /** 跑一条 npm 命令：失败时整段输出记进日志，抛出的错误只带 {@link describeNpmFailure} 认出的原因与修法 */
   async function npm(
     args: string[],
@@ -667,7 +685,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
     extraEnv?: Record<string, string>,
   ): Promise<string> {
     try {
-      return (await execProcBoth(proc, 'npm', args, cwd, timeout, extraEnv, signal)).stdout;
+      return (await runNpm(args, cwd, timeout, extraEnv)).stdout;
     } catch (err) {
       // 随本激活关闭被中止的不算失败：调用方按中止回执
       if (signal.aborted) throw err;
@@ -682,7 +700,7 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
   function registry(): Promise<string> {
     if (!registryUrl) {
       // 与 install / update 同一 cwd：项目根的 .npmrc 一并生效
-      registryUrl = execProc(proc, 'npm', ['config', 'get', 'registry'], deps.projectRoot(), signal).then(out => {
+      registryUrl = runNpm(['config', 'get', 'registry'], deps.projectRoot()).then(({ stdout: out }) => {
         const url = out.trim().replace(/\/+$/, '');
         if (!/^https?:\/\/\S+$/i.test(url)) {
           throw new Error(`npm config get registry 的输出不是 http(s) 地址: ${JSON.stringify(out.trim())}`);
@@ -964,14 +982,11 @@ export function createPackageManager(deps: PackageManagerDeps): PackageManagerSe
       }
       let output: { stdout: string; stderr: string };
       try {
-        output = await execProcBoth(
-          proc,
-          'npm',
+        output = await runNpm(
           ['install', ...specs, '--dry-run', '--no-audit', '--no-fund'],
           tmp.path,
           INSTALL_TIMEOUT_MS,
           STRICT_PEERS_ENV,
-          signal,
         );
       } catch (err) {
         if (signal.aborted) throw err;

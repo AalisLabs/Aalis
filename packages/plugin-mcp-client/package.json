@@ -34,7 +34,8 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@aalis/api-host-config": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-host-paths": "workspace:>=0.3.0 <1.0.0",
-    "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0"
+    "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -50,6 +51,7 @@
         "config",
         "lifecycle",
         "logger",
+        "network",
         "tools"
       ],
       "optional": [

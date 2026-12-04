@@ -21,6 +21,7 @@ export default definePlugin({
     config,
     hostConfig: optional(hostConfig),
     webui: optional(webuiServer),
+    network,
     paths: optional(hostPaths),
   },
   apply(caps) { /* 见源码 */ },
@@ -55,6 +56,8 @@ plugins:
 条目里的 `args` 是字符串数组（schema 类型 `list`，每项一个参数，可含空格或为空串），`env` 是 `KEY: VALUE` 映射（schema 类型 `map`），两者中不加引号的有限数字按字符串处理。
 
 `env` 声明了 `secret: true`，每个 server 的整份 `env` 算一个密钥：Node 宿主把它移进数据目录的 `secrets.yaml`，配置文件里只留引用（第一个键是 `@aalis/plugin-mcp-client.servers.env`，其后的依次加 `-2`、`-3`；空的 `env` 不算密钥，原样留着），WebUI 不回显变量名与值，要改就整份重填。token 等凭据放进 `env`，不要写进 `args`：连接成功时的日志会写出 `command` 与全部 `args`。存放规则见 [运行态与配置文档](../core/config.md#密钥配置)。
+
+MCP 服务器子进程的环境：SDK 只取宿主的 `HOME`、`LOGNAME`、`PATH`、`SHELL`、`TERM`、`USER`，叠上插件给的变量。插件给的是网络服务按本实例的出口写的代理变量（见 [network 服务](../services/network.md) 的 `childEnv`：经代理出口时有 `HTTP_PROXY`、`HTTPS_PROXY` 等与 `NO_PROXY`，直连时没有），再叠上条目的 `env`，`env` 里写了同名变量的以写的为准。宿主环境里的代理变量不传给 MCP 服务器。
 
 条目按 schema 逐项解析，问题都记录警告：
 

@@ -106,6 +106,8 @@ function makePm(projectRoot: string, restarts: unknown[] = [], proc: PackageMana
     proc,
     log: { info: () => {}, warn: () => {}, error: () => {} },
     signal: new AbortController().signal,
+    // 网络服务直连时给的就是去掉代理变量的宿主环境；process.env 已隔离过，没有代理变量
+    npmEnv: () => process.env,
     projectRoot: () => projectRoot,
     readText: async p => {
       try {

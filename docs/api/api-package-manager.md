@@ -78,4 +78,4 @@ export default definePlugin({
 
 ## 实现者
 
-- `@aalis/plugin-package-manager`（源码 `packages/plugin-package-manager/src/index.ts`）
+- `@aalis/plugin-package-manager`（源码 `packages/plugin-package-manager/src/index.ts`）。起 npm 的每一处（查安装源、看包类型、安装、卸载、更新的预检与安装）用的环境由网络服务按本实例的出口给（[network 服务](../services/network.md) 的 `childEnv`）：宿主环境去掉代理变量一族，经代理出口时写上出口的代理地址与 `NO_PROXY`，直连时不写。

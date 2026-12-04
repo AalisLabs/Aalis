@@ -36,7 +36,8 @@
     "@aalis/api-host-paths": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-host-restart": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-package-manager": "workspace:>=0.3.0 <1.0.0",
-    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/schema-i18n": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -52,6 +53,7 @@
         "host-paths",
         "lifecycle",
         "logger",
+        "network",
         "plugins",
         "process",
         "provide",

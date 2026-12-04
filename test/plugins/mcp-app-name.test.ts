@@ -9,6 +9,7 @@ import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -56,6 +57,7 @@ async function clientName(name?: string): Promise<string | undefined> {
   const app = appWith(name);
   const registry = makeToolRegistry(silentLogger());
   app.bind({ provide }).provide.use(tools, registry);
+  await registerNetwork(app);
   await app.plugin(mcpClient, { servers: [{ id: 'double', command: process.execPath, args: ['-e', DOUBLE] }] });
   return registry.getAll().find(tool => tool.name === 'mcp_double_echo')?.description;
 }

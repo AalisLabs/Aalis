@@ -555,6 +555,8 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-asr-openai、@aalis/plugin-asr-whisper-cpp（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的音频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`、按它自己的策略判，去掉对它的依赖。目标被拒时转写报网络服务的文字（如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」），原先是「拒绝访问私网/回环地址: <地址>」。@aalis/plugin-asr-openai 的转写请求经 `fetchFixed`，原先经 Node 自带的 fetch。
 - @aalis/plugin-media（破坏性）：新声明 network 为必需，没有网络服务时停在等待。网址形式的图片、音频与视频经网络服务的 `fetchUntrusted` 下载，按网络服务的出口策略判目标、按本实例的出口走；原先经 @aalis/util-network-guard 的 `safeFetch`，去掉对它的依赖。
 - @aalis/plugin-media：网址形式的图片不交给识别模型或主模型的提供方去取。没读到图片的字节（下载失败、被出口策略拒绝或内容不是图片）时，到达时识别记成识别失败，原因写「网址没取到图片的字节，这张不交给模型: <网址>」；`describeImage`（看图工具与转发、读文件等按网址识图的调用方）以同一句报错；直通主模型时丢掉这张并记一条 warn。识别处理器（`describe`）收到网址形式的图片时先经网络服务取回、内联成 data URL，取不到的同样报这一句。原先没读到字节的网址原样交给识别模型或主模型，由提供方去取。
+- @aalis/plugin-package-manager：新增必需的 `network`，没有网络服务时停在等待。起 npm（查安装源、看包类型、安装、卸载、更新的预检与安装）的环境由网络服务按本实例的出口给：宿主环境去掉代理变量一族，经代理出口时写上出口的代理地址与 `NO_PROXY`，直连时不写。原先安装与更新预检的 npm 拿到宿主环境叠上 `npm_config_legacy_peer_deps=false`，其余的继承宿主进程的整份环境，宿主环境里的代理变量都照样传给 npm。
+- @aalis/plugin-mcp-client：新增必需的 `network`，没有网络服务时停在等待。MCP 服务器子进程的环境多了网络服务按本实例的出口写的代理变量（经代理出口时有，直连时没有），条目 `env` 里写了同名变量的以写的为准。原先只有 SDK 取的几项宿主变量（`HOME`、`PATH` 等，不含代理变量）与条目的 `env`。
 
 ### 终端客户端
 

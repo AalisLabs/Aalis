@@ -4,6 +4,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type LifecycleCap, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 
@@ -86,6 +87,7 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
     const app = new App({ logger });
     apps.push(app);
     app.bind({ provide }).provide.use(tools, makeToolRegistry(logger));
+    await registerNetwork(app);
     const registering = app.plugin(mcpClient, SERVERS);
     await until(() => fake.requests.includes(method), `${method} 请求`);
 
@@ -120,6 +122,7 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
       config: fixedRef(SERVERS),
       hostConfig: ref(),
       webui: { notify: () => ({ clear() {} }) } as never,
+      network: fixedRef({ childEnv: () => ({}) } as never),
       paths: ref(),
     });
 
