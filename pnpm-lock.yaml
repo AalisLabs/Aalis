@@ -3361,6 +3361,9 @@ importers:
 
   packages/plugin-tool-onebot:
     dependencies:
+      '@aalis/api-authority':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../api-authority
       '@aalis/api-media':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-media

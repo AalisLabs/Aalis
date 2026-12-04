@@ -46,6 +46,8 @@ export interface ApprovalRequest {
   rule: string;
   /** 要什么人批，写在卡上：几级以上，或只有 owner */
   approver: number | 'owner';
+  /** 要取的东西的主人，他本人也能批（canAnswer 里已算上），写在卡上「要什么人批」后面，记进审计 */
+  holder?: { platform: string; userId: string };
   /** 调用里写的原因，写在卡上 */
   reason: string;
   /** 这个人能不能批这一张，由发起方给，按应答的那一刻判 */
@@ -91,6 +93,8 @@ export interface Approval {
   facts: ApprovalFacts;
   /** 要什么人批：几级以上，或只有 owner */
   approver: number | 'owner';
+  /** 要取的东西的主人，他本人也能批 */
+  holder?: { platform: string; userId: string };
   /** 调用里写的原因 */
   reason: string;
   /** 可选的应答；拒绝可以附说明 */

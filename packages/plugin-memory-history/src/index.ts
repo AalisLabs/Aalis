@@ -9,7 +9,7 @@
  *
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
- *   - 能取哪些会话的消息按会话管理的跨会话规则逐条判（takeFrom），被动注入与 recent_messages 同一种判法。
+ *   - 能取哪些会话的消息按会话管理的跨会话规则逐条判（takeFrom），只取在取用范围内的，被动注入与 recent_messages 同一种判法。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询。
  *
@@ -201,7 +201,8 @@ export default definePlugin({
         const rec = raw[i];
         let ok = allowed.get(rec.sessionId);
         if (ok === undefined) {
-          ok = takeFrom(sessionManager, currentSessionId, rec.sessionId).ok;
+          const verdict = takeFrom(sessionManager, currentSessionId, rec.sessionId);
+          ok = verdict.ok && verdict.inRange;
           allowed.set(rec.sessionId, ok);
         }
         const cnt = perSessionCount.get(rec.sessionId) ?? 0;

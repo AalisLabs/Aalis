@@ -98,6 +98,23 @@ describe('审批卡', () => {
     expect(several.getByText('原因：<原因>')).toBeTruthy();
   });
 
+  it('带着来源私聊的对方的：写够门槛的人或这个人能批', async () => {
+    const holder = { platform: 'onebot', userId: '30002' };
+    app = await renderApp('/s/s1', {
+      'session/subscribe': () =>
+        snapshot([turn('t1'), exec, toolCall('c3', 'web_fetch', { status: 'running', approvalId: 'ap3' })], {
+          approvals: [
+            approval('ap1', { holder }),
+            approval('ap3', { tool: 'web_fetch', callId: 'c3', approver: 1, holder }),
+          ],
+        }),
+    });
+    await timeline();
+    const [owner, level] = screen.getAllByRole('region', { name: '审批' }).map(node => within(node));
+    expect(owner.getByText(/owner 或来源私聊的对方 onebot:30002 能批/)).toBeTruthy();
+    expect(level.getByText(/1 级以上或来源私聊的对方 onebot:30002 能批/)).toBeTruthy();
+  });
+
   it('改文件的审批给出路径与 diff；没声明展示的逐字列出全部参数，显示前经过清洗', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>

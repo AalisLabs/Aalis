@@ -6,7 +6,7 @@
 
 ## 概述
 
-模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给在场的审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`，不含实现。
+模型发起、需要批准的操作以审批对象的形式出现：发起方发起并等结算，审批推给在场的审批面，能批的人应答，结局回给发起方。审批只有一种，发起方给出这一张谁能批（`canAnswer`）、卡上写的要什么人批（`approver`，取别的会话的东西时另有也能批的东西的主人 `holder`）与调用里写的原因（`reason`）。本包定义服务描述符 `approvals`（服务名 `approvals`）、审批对象与请求的类型、审批面的登记接口，以及各审批面共用的卡片清洗与截断函数 `sanitizeForCard`、`clipForCard`，不含实现。
 
 三类使用方：
 
@@ -49,8 +49,9 @@ interface ApprovalRequest {
   args: Record<string, unknown>;
   rule: string;               // 命中的规则，记进审计
   approver: number | 'owner'; // 要什么人批：几级以上，或只有 owner
+  holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批（canAnswer 里已算上）；写在卡上要什么人批后面，记进审计
   reason: string;             // 调用里写的原因
-  canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方按 approver 给
+  canAnswer: (who: ApprovalIdentity) => boolean; // 这个人能不能批，由发起方按 approver 与 holder 给
   stale?: AbortSignal;        // 发起方撤卡：断开时没结的这张按 cancelled 结算
 }
 
@@ -64,6 +65,7 @@ interface Approval {
   tool: string;
   facts: ApprovalFacts;
   approver: number | 'owner';
+  holder?: { platform: string; userId: string }; // 要取的东西的主人，他本人也能批
   reason: string;
   options: Array<'approve' | 'deny'>;
   contentHash: string;        // 会话、回合、调用、工具与参数的哈希，应答时原样带回
@@ -87,7 +89,7 @@ type ApprovalOutcome =
   | { approvalId: string; approved: false; source: ApprovalSource; message: string };
 ```
 
-`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批。
+`canAnswer` 与 `stale` 只在进程内交给提供者，不进推给审批面的审批对象：审批面不判谁能批，卡上照 `approver` 写要什么人批，带 `holder` 的后面写他也能批。
 
 `chain` 是来源链：审批所在会话不是根会话时（子任务的子会话、WebUI 里建的子会话），从根会话往下到它的各级子会话，按层级先后，不含根会话，每级是会话 id 与标题（没有标题时是会话名，子任务没取名的是默认名「子任务 <建档时间>」，是文字对象）。所在会话就是根会话时没有。审批服务推出时按会话树填，审批面据它写是哪个子任务；根会话不在里面，各面另有写它的地方（聊天窗口的卡就发在根会话所在的窗口里，WebUI 的页头，终端卡头的会话 id）。
 

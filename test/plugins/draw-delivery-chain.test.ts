@@ -6,7 +6,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import { cacheOneAttachment, storeInSession } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
 import { materializeAttachments } from '../../packages/plugin-adapter-onebot/src/attachments.js';
@@ -17,6 +17,7 @@ import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { noNetwork } from '../fixtures/no-network.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -30,7 +31,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const logger = { info: () => {}, warn: () => {}, debug: () => {}, error: () => {}, child: () => logger } as never;
 
-type ToolHandler = (args: Record<string, unknown>, callCtx: { sessionId: string }) => Promise<string>;
+type ToolHandler = (args: Record<string, unknown>, callCtx: ToolCallContext) => Promise<string>;
 
 const SPIN_SVG =
   '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="120" rx="10" fill="#0f172a"/>' +
@@ -80,7 +81,10 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
 
     // 1. 画
     const drawn = JSON.parse(
-      await handlers.draw_animation({ source: SPIN_SVG, fps: 8, duration_seconds: 1 }, { sessionId: session }),
+      await handlers.draw_animation(
+        { source: SPIN_SVG, fps: 8, duration_seconds: 1 },
+        toolContext({ sessionId: session }),
+      ),
     );
     expect(drawn.error).toBeUndefined();
     expect(drawn.uri).toMatch(/^data:\/images\/onebot_t_group_7\/draw\//);
@@ -92,7 +96,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       msg.delivery = Promise.resolve({ ok: true });
     });
     const sent = JSON.parse(
-      await handlers.send_attachment({ kind: 'image', storage_uri: drawn.uri }, { sessionId: session }),
+      await handlers.send_attachment({ kind: 'image', storage_uri: drawn.uri }, toolContext({ sessionId: session })),
     );
     expect(sent.ok).toBe(true);
     expect(outbound).toHaveLength(1);

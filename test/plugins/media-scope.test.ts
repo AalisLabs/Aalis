@@ -33,9 +33,10 @@ import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 媒体判据（api-media 的 mediaInScope）按目标分三类：会话媒体目录里的按目录名反查会话（按大小写折叠比，候选取并集），
-// 都在本会话树里的与调用所在会话历史里系统记下的放行、不问别的，本会话树以外的候选（含与本会话树撞名的）都过调用方给的
-// 取用判定 take 才放行；不在任何会话媒体目录下的本机文件交给调用方给的本机文件判定 local，历史里记过的也一样。取用规则
-// 本身由会话管理的参数化表钉住（session-take-rule），这里的 take 与 local 是替身，只看分流。本机文件判法（localFileInScope）
+// 都在本会话树里的与调用所在会话历史里系统记下的能取、没有要判的会话，本会话树以外的候选（含与本会话树撞名的）交还给调用方
+// 判（第一方的 mediaScopeOf 换成会话管理的取用判定，交给工具调用上下文的 approveFor）；不在任何会话媒体目录下的本机文件交给
+// 调用方给的本机文件判定 local，历史里记过的也一样。取用规则本身由会话管理的参数化表钉住（session-take-rule），这里的 local
+// 是替身，只看分流。本机文件判法（localFileInScope）
 // 直接测，主体用权限插件的 principalKind。会话表、owner 判定与历史都是内存替身；真实写入方一节跑 onebot 附件缓存、绘图
 // （离线渲染是替身）与媒体识别的落盘，断言它们按 api-media 的目录约定落进各自的子目录、判据接受它们产出的地址，是会话
 // 目录名的唯一守卫。浏览器截图的那条在 tool-browser-screenshot 里（要启动真浏览器）。
@@ -87,27 +88,16 @@ const isOwner = (platform: string, userId?: string) =>
   (platform === 'onebot' && userId === OWNER_QQ) || (platform === 'webui' && userId === 'console');
 
 /**
- * 判据的依赖：会话表（sessions 为 false 时不给，即会话管理不在）、按会话给的历史；take 与 local 是替身，记下被问到的，
- * 回给定的结果（缺省都不放行）
+ * 判据的依赖：会话表（sessions 为 false 时不给，即会话管理不在）、按会话给的历史；local 是替身，记下被问到几次，回给定的结果
+ *（缺省不放行）
  */
-function deps(
-  opts: {
-    histories?: Record<string, Message[]>;
-    sessions?: boolean;
-    take?: (ids: readonly string[]) => boolean;
-    local?: boolean;
-  } = {},
-) {
-  const asked = { take: [] as string[][], local: 0 };
+function deps(opts: { histories?: Record<string, Message[]>; sessions?: boolean; local?: boolean } = {}) {
+  const asked = { local: 0 };
   const scope: MediaScopeDeps = {
     ...(opts.sessions === false
       ? {}
       : { sessions: { getSession: (id: string) => SESSIONS.get(id), listSessions: () => [...SESSIONS.values()] } }),
-    take: async ids => {
-      asked.take.push([...ids]);
-      return opts.take?.(ids) ?? false;
-    },
-    local: async () => {
+    local: () => {
       asked.local += 1;
       return opts.local ?? false;
     },
@@ -132,7 +122,7 @@ describe('三类目标的分流', () => {
     },
   ];
 
-  it('本会话树的媒体目录与本会话历史里记下的会话媒体：放行，不问 take 与 local', async () => {
+  it('本会话树的媒体目录与本会话历史里记下的会话媒体：能取，没有要判的会话，不问 local', async () => {
     const d = deps({ histories: { [GROUP]: history } });
     for (const target of [
       ...['images', 'audios', 'videos', 'files'].map(dir => `data:/${dir}/${GROUP_DIR}/x.bin`),
@@ -140,9 +130,9 @@ describe('三类目标的分流', () => {
       `data:/images/${sessionDirName(CHILD)}/x.png`,
       `data:/images/${OTHER_DIR}/onebot/sent.png`,
     ]) {
-      expect(await mediaInScope(target, { sessionId: GROUP }, d), target).toBe(true);
+      expect(await mediaInScope(target, { sessionId: GROUP }, d), target).toEqual([]);
     }
-    expect(d.asked).toEqual({ take: [], local: 0 });
+    expect(d.asked).toEqual({ local: 0 });
   });
 
   it.each([
@@ -154,12 +144,10 @@ describe('三类目标的分流', () => {
     ['种类目录写成大写', `data:/Images/${OTHER_DIR}/x.png`],
     ['种类目录里的 s 写成 ſ', `data:/imageſ/${OTHER_DIR}/x.png`],
     ['截图目录写成大写', `tmp:/Browser/${OTHER_DIR}/shot-1.png`],
-  ])('别的会话的媒体（%s）：交给 take，按它的结果，不问 local', async (_label, target) => {
-    for (const verdict of [true, false]) {
-      const d = deps({ take: () => verdict });
-      expect(await mediaInScope(target, { sessionId: GROUP }, d)).toBe(verdict);
-      expect(d.asked).toEqual({ take: [[OTHER_GROUP]], local: 0 });
-    }
+  ])('别的会话的媒体（%s）：交还反查出的会话，不问 local', async (_label, target) => {
+    const d = deps({ local: true });
+    expect(await mediaInScope(target, { sessionId: GROUP }, d)).toEqual([OTHER_GROUP]);
+    expect(d.asked).toEqual({ local: 0 });
   });
 
   it.each([
@@ -167,11 +155,11 @@ describe('三类目标的分流', () => {
     ['媒体目录本身（没有会话目录）', 'data:/images/x.png'],
     ['带 .. 绕出媒体目录', `data:/images/${GROUP_DIR}/../../users.json`],
     ['别的根里同名的目录', `workspace:/images/${GROUP_DIR}/x.png`],
-  ])('不在任何会话媒体目录下的（%s）：交给 local，按它的结果，不问 take', async (_label, target) => {
+  ])('不在任何会话媒体目录下的（%s）：交给 local，过了能取、没有要判的会话，没过不能', async (_label, target) => {
     for (const verdict of [true, false]) {
       const d = deps({ local: verdict });
-      expect(await mediaInScope(target, { sessionId: GROUP }, d)).toBe(verdict);
-      expect(d.asked).toEqual({ take: [], local: 1 });
+      expect(await mediaInScope(target, { sessionId: GROUP }, d)).toEqual(verdict ? [] : undefined);
+      expect(d.asked).toEqual({ local: 1 });
     }
   });
 
@@ -179,10 +167,10 @@ describe('三类目标的分流', () => {
     ['反斜杠分隔（Windows 上按目录分隔解析）', `data:/images/${GROUP_DIR}/..\\..\\users.json`],
     ['不是存储地址', `file:///images/${GROUP_DIR}/x.png`],
     ['网址', 'https://example.invalid/a.png'],
-  ])('%s：不能，不问 take 与 local', async (_label, target) => {
-    const d = deps({ take: () => true, local: true });
-    expect(await mediaInScope(target, { sessionId: GROUP }, d)).toBe(false);
-    expect(d.asked).toEqual({ take: [], local: 0 });
+  ])('%s：不能，不问 local', async (_label, target) => {
+    const d = deps({ local: true });
+    expect(await mediaInScope(target, { sessionId: GROUP }, d)).toBeUndefined();
+    expect(d.asked).toEqual({ local: 0 });
   });
 });
 
@@ -191,71 +179,80 @@ describe('目录名有损', () => {
     ['会话 id 只在 `:` 与 `_` 上有区别', SAME_DIR, sessionDirName(SAME_DIR[0])],
     ['只差大小写（大小写不敏感的卷上同一个目录）', CASE_ONLY, sessionDirName(CASE_ONLY[1])],
     ['目录名里的 s 写成 ſ（大小写不敏感的卷上同一个目录）', CASE_ONLY, 'zz_ſ'],
-  ])('%s：两个会话都算候选，都过 take 才能取', async (_label, ids, dir) => {
-    const target = `data:/images/${dir}/x.png`;
-    const both = deps({ take: () => true });
-    expect(await mediaInScope(target, { sessionId: GROUP }, both)).toBe(true);
-    expect(both.asked.take.map(asked => [...asked].sort())).toEqual([[...ids].sort()]);
-    for (const passing of ids) {
-      const one = deps({ take: asked => asked.every(id => id === passing) });
-      expect(await mediaInScope(target, { sessionId: GROUP }, one), passing).toBe(false);
-    }
+  ])('%s：两个会话都算候选，都交还', async (_label, ids, dir) => {
+    const found = await mediaInScope(`data:/images/${dir}/x.png`, { sessionId: GROUP }, deps());
+    expect([...(found ?? [])].sort()).toEqual([...ids].sort());
   });
 
   it.each([
     ['只在 `:` 与 `_` 上有区别', SAME_DIR[0], sessionDirName(SAME_DIR[0]), [SAME_DIR[1]]],
     ['只差大小写', CASE_ONLY[0], sessionDirName(CASE_ONLY[0]), [CASE_ONLY[1]]],
     ['只差大小写，写成撞上的那个会话的目录名', CASE_ONLY[0], sessionDirName(CASE_ONLY[1]), [CASE_ONLY[1]]],
-  ])('本会话的目录名与别的会话撞车（%s）：撞上的别的会话也要过 take，本会话树的不问', async (_label, sessionId, dir, others) => {
-    for (const verdict of [true, false]) {
-      const d = deps({ take: () => verdict });
-      expect(await mediaInScope(`data:/images/${dir}/x.png`, { sessionId }, d)).toBe(verdict);
-      expect(d.asked).toEqual({ take: [others], local: 0 });
-    }
+  ])('本会话的目录名与别的会话撞车（%s）：撞上的别的会话也交还，本会话树的不交', async (_label, sessionId, dir, others) => {
+    expect(await mediaInScope(`data:/images/${dir}/x.png`, { sessionId }, deps())).toEqual(others);
   });
 
-  it('本会话的目录名换了大小写、没有撞名：按折叠比认出是本会话，放行、不问 take', async () => {
-    const d = deps({ take: () => false });
-    expect(await mediaInScope(`data:/images/${GROUP_DIR.toUpperCase()}/x.png`, { sessionId: GROUP }, d)).toBe(true);
-    expect(d.asked).toEqual({ take: [], local: 0 });
+  it('本会话的目录名换了大小写、没有撞名：按折叠比认出是本会话，能取、没有要判的会话', async () => {
+    expect(await mediaInScope(`data:/images/${GROUP_DIR.toUpperCase()}/x.png`, { sessionId: GROUP }, deps())).toEqual(
+      [],
+    );
   });
 
-  it('目录名反查不到会话（会话已删）：不能，不问 take', async () => {
-    const d = deps({ take: () => true, local: true });
-    expect(await mediaInScope('data:/images/onebot_10000_group_29999/x.png', { sessionId: GROUP }, d)).toBe(false);
-    expect(d.asked).toEqual({ take: [], local: 0 });
+  it('目录名反查不到会话（会话已删）：不能，不问 local', async () => {
+    const d = deps({ local: true });
+    expect(await mediaInScope('data:/images/onebot_10000_group_29999/x.png', { sessionId: GROUP }, d)).toBeUndefined();
+    expect(d.asked).toEqual({ local: 0 });
   });
 
   it('会话管理不在：只认调用所在会话自己的目录，别的会话的媒体一律不能，本机文件照样交给 local', async () => {
-    const d = deps({ sessions: false, take: () => true, local: true });
-    expect(await mediaInScope(`data:/images/${GROUP_DIR}/x.png`, { sessionId: GROUP }, d)).toBe(true);
-    expect(await mediaInScope(`data:/images/${OTHER_DIR}/x.png`, { sessionId: GROUP }, d)).toBe(false);
+    const d = deps({ sessions: false, local: true });
+    expect(await mediaInScope(`data:/images/${GROUP_DIR}/x.png`, { sessionId: GROUP }, d)).toEqual([]);
+    expect(await mediaInScope(`data:/images/${OTHER_DIR}/x.png`, { sessionId: GROUP }, d)).toBeUndefined();
     // 子会话的父会话也取不到：只认它自己
-    expect(await mediaInScope(`data:/images/${GROUP_DIR}/x.png`, { sessionId: CHILD }, d)).toBe(false);
-    expect(d.asked.take).toEqual([]);
-    expect(await mediaInScope('workspace:/pics/a.png', { sessionId: GROUP }, d)).toBe(true);
+    expect(await mediaInScope(`data:/images/${GROUP_DIR}/x.png`, { sessionId: CHILD }, d)).toBeUndefined();
+    expect(await mediaInScope('workspace:/pics/a.png', { sessionId: GROUP }, d)).toEqual([]);
     expect(d.asked.local).toBe(1);
   });
 
-  it('接上会话管理的判据（mediaScopeOf）：撞名的两个会话里只有一个过得了取用规则，不能取', async () => {
+  it('接上会话管理的判据（mediaScopeOf）：交还的每个会话换成会话管理的取用判定（取的一方是调用所在会话）；本机文件按这次调用的授权身份判', async () => {
     const [passing, refused] = SAME_DIR;
     const table = new Map([passing, refused, GROUP].map(id => [id, storedRoom(id)]));
+    const asked: string[][] = [];
     const sessions = {
       getSession: (id: string) => table.get(id),
       listSessions: () => [...table.values()],
-      canTake: (_current: string, target: string) =>
-        target === passing ? { ok: true as const } : { ok: false as const, reason: TAKE_UNKNOWN },
-    };
-    const nobody = { platform: '', userId: '' };
-    const judge = mediaScopeOf(
-      { sessionId: GROUP, actor: nobody, approveFor: async check => check(nobody) },
-      {
-        sessionManager: { present: true, use: sessions as never },
-        authority: { present: false, use: undefined as never },
-        history: async () => [],
+      canTake: (current: string, target: string) => {
+        asked.push([current, target]);
+        return target === passing ? { ok: true as const, inRange: true } : { ok: false as const, reason: TAKE_UNKNOWN };
       },
+    };
+    const judge = (actor: { platform: string; userId: string }) =>
+      mediaScopeOf(
+        { sessionId: GROUP, platform: 'onebot', actor },
+        {
+          sessionManager: { present: true, use: sessions as never },
+          authority: {
+            present: true,
+            use: {
+              isOwner: (p: string, u?: string) => p === 'onebot' && u === OWNER_QQ,
+              principalOf: (turn: MediaScopeCall) => (turn.actor.userId === OWNER_QQ ? 'owner' : 'other'),
+            } as never,
+          },
+          history: async () => [],
+        },
+      );
+    const found = await judge({ platform: '', userId: '' })(`data:/images/${sessionDirName(passing)}/x.png`);
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(
+      expect.arrayContaining([
+        { ok: true, inRange: true },
+        { ok: false, reason: TAKE_UNKNOWN },
+      ]),
     );
-    expect(await judge(`data:/images/${sessionDirName(passing)}/x.png`)).toBe(false);
+    expect(asked.map(([current]) => current)).toEqual([GROUP, GROUP]);
+    expect(await judge(owner)(`data:/images/${GROUP_DIR}/x.png`)).toEqual([]);
+    expect(await judge(owner)('workspace:/pics/a.png')).toEqual([]);
+    expect(await judge({ platform: 'onebot', userId: MEMBER_QQ })('workspace:/pics/a.png')).toBeUndefined();
   });
 });
 
@@ -346,9 +343,9 @@ describe('会话树', () => {
       expect(
         await mediaInScope(`data:/images/${sessionDirName(to)}/x.png`, { sessionId: from }, deps()),
         `${from} → ${to}`,
-      ).toBe(true);
+      ).toEqual([]);
     }
-    expect(await mediaInScope(`data:/images/${OTHER_DIR}/x.png`, { sessionId: CHILD }, deps())).toBe(false);
+    expect(await mediaInScope(`data:/images/${OTHER_DIR}/x.png`, { sessionId: CHILD }, deps())).toEqual([OTHER_GROUP]);
   });
 });
 
@@ -364,7 +361,7 @@ describe('调用所在会话历史里系统记下的引用', () => {
 
   it('正文里的占位符不算：按本机文件交给 local', async () => {
     const d = deps({ histories: { [GROUP]: history } });
-    expect(await mediaInScope('workspace:/pics/forged.png', { sessionId: GROUP }, d)).toBe(false);
+    expect(await mediaInScope('workspace:/pics/forged.png', { sessionId: GROUP }, d)).toBeUndefined();
     expect(d.asked.local).toBe(1);
   });
 
@@ -376,16 +373,16 @@ describe('调用所在会话历史里系统记下的引用', () => {
       metadata: { [WellKnownMetadataKeys.SentRef]: 'workspace:/shots/latest.png' },
     };
     const d = deps({ histories: { [GROUP]: [...history, sent] } });
-    expect(await mediaInScope('workspace:/shots/latest.png', { sessionId: GROUP }, d)).toBe(false);
-    expect(await mediaInScope('workspace:/pics/inbound.png', { sessionId: GROUP }, d)).toBe(false);
+    expect(await mediaInScope('workspace:/shots/latest.png', { sessionId: GROUP }, d)).toBeUndefined();
+    expect(await mediaInScope('workspace:/pics/inbound.png', { sessionId: GROUP }, d)).toBeUndefined();
     expect(d.asked.local).toBe(2);
     const owner = deps({ histories: { [GROUP]: [...history, sent] }, local: true });
-    expect(await mediaInScope('workspace:/shots/latest.png', { sessionId: GROUP }, owner)).toBe(true);
+    expect(await mediaInScope('workspace:/shots/latest.png', { sessionId: GROUP }, owner)).toEqual([]);
   });
 
   it('只看调用所在的会话：子会话里用根会话历史里的引用，按本机文件交给 local', async () => {
     const d = deps({ histories: { [GROUP]: history } });
-    expect(await mediaInScope('workspace:/pics/inbound.png', { sessionId: CHILD }, d)).toBe(false);
+    expect(await mediaInScope('workspace:/pics/inbound.png', { sessionId: CHILD }, d)).toBeUndefined();
     expect(d.asked.local).toBe(1);
   });
 
@@ -398,7 +395,7 @@ describe('调用所在会话历史里系统记下的引用', () => {
         return [];
       },
     };
-    expect(await mediaInScope(`data:/images/${GROUP_DIR}/x.png`, { sessionId: GROUP }, d)).toBe(true);
+    expect(await mediaInScope(`data:/images/${GROUP_DIR}/x.png`, { sessionId: GROUP }, d)).toEqual([]);
     expect(read).toEqual([]);
   });
 });
@@ -477,7 +474,7 @@ describe('真实写入方产出的路径判据都接受', () => {
     expect(refs.map(r => r.split('/').slice(1, 4))).toEqual(
       ['images', 'audios', 'videos', 'files'].map(dir => [dir, sessionDirName(sessionId), 'onebot']),
     );
-    for (const ref of refs) expect(await mediaInScope(ref, { sessionId }, deps()), ref).toBe(true);
+    for (const ref of refs) expect(await mediaInScope(ref, { sessionId }, deps()), ref).toEqual([]);
   });
 
   it.each([GROUP, 'zz..odd'])('绘图落盘（会话 %s）', async sessionId => {
@@ -510,7 +507,7 @@ describe('真实写入方产出的路径判据都接受', () => {
     const { uri } = JSON.parse(typeof out === 'string' ? out : out.content) as { uri: string };
     expect([...files.keys()]).toEqual([uri]);
     expect(uri.startsWith(`data:/images/${sessionDirName(sessionId)}/draw/`), uri).toBe(true);
-    expect(await mediaInScope(uri, { sessionId }, deps())).toBe(true);
+    expect(await mediaInScope(uri, { sessionId }, deps())).toEqual([]);
   });
 
   it('媒体识别把入站的图落盘，地址写在附件的 ref 上（存档的附件清单按它记）', async () => {
@@ -536,6 +533,6 @@ describe('真实写入方产出的路径判据都接受', () => {
     const [uri] = [...files.keys()];
     expect(uri.startsWith(`data:/images/${sessionDirName(OWNER_PRIVATE)}/media/`), uri).toBe(true);
     expect(msg.attachments?.[0]?.ref).toBe(uri);
-    expect(await mediaInScope(uri, { sessionId: OWNER_PRIVATE }, deps())).toBe(true);
+    expect(await mediaInScope(uri, { sessionId: OWNER_PRIVATE }, deps())).toEqual([]);
   });
 });

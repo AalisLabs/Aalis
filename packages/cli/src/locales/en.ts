@@ -60,6 +60,9 @@ export default defineLocale<Source>()({
   askerSeveral: 'several people in this turn',
   approverOwner: 'only the owner',
   approverLevel: 'level {level, number} or above',
+  approverOwnerOrHolder: 'the owner, or {holder} (the other party of the private chat it comes from)',
+  approverLevelOrHolder:
+    'level {level, number} or above, or {holder} (the other party of the private chat it comes from)',
   factSubtask: 'Subtask',
   factCommand: 'Command',
   factCwd: 'Directory',

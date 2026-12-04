@@ -8,11 +8,13 @@
 //                          让"AI 之前发过的图/视频"能被 memory_recall 召回
 //
 // 出站中间件：带 markup 的正文（她的回复）里存储地址的媒体标记（<image|video|record url>）转成附件，与 send_attachment 同一份
-// 判据，本机文件按回复所在那一轮的授权身份判，转之前同样核文件头；只摘掉转成了附件的标记，别的留在正文里交给适配器。
+// 判据，别的会话的只认在取用范围内的，本机文件按回复所在那一轮的授权身份判，转之前同样核文件头；只摘掉转成了附件的标记，别的
+// 留在正文里交给适配器。
 //
 // send_attachment 来源：url / storage_uri / history_ref（不接受裸本地路径）；
-// 存储库里的文件先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的媒体按会话管理的取用规则，本机文件按这一轮的
-// 主体与授权身份），再读文件头核对格式（见 @aalis/util-file-signature）。
+// 存储库里的文件先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的媒体换成会话管理的取用判定，本机文件按这一轮的
+// 主体与授权身份），取用判定交给工具调用上下文的 approveFor（声明了 scoped，门槛与出卡由权限守卫判，网址交空列表），过了
+// 再读文件头核对格式（见 @aalis/util-file-signature）。
 // 此插件不直接调用平台 API，而是 emit `outbound:message`（含 attachments[]）；
 // 由各 platform adapter（OneBot / WebUI）按自身能力处理结构化附件。
 // ============================================================
@@ -24,7 +26,7 @@ import type {} from '@aalis/api-gateway'; // declaration merging 锚点（outbou
 import { hooks } from '@aalis/api-hooks';
 import { historyMediaRefs, type MediaScopeCall, media, mediaRef, mediaScopeOf } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
-import { sessionManager } from '@aalis/api-session-manager';
+import { sessionManager, type TakeVerdict } from '@aalis/api-session-manager';
 import { isStorageNotFound, isStorageUri, isWebUrl, storage } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
 import { type BoundOf, definePlugin, logger, optional } from '@aalis/core';
@@ -40,7 +42,7 @@ const PREVIEW_TIMEOUT_MS = 25_000;
 const PREVIEW_MAX_CANDIDATES = 8;
 /** 过不了媒体判据时回给模型的话：先判后读，不存在与不是媒体也回这一句，拿它探测不出存储根里有什么 */
 const OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人；会话媒体目录里认不出是哪个会话的也不能取';
 /** 判媒体归属与找 history_ref 回看的历史条数 */
 const HISTORY_LIMIT = 200;
 /** 回复正文里的媒体标记：与 onebot 适配器解析的写法相同 */
@@ -236,6 +238,7 @@ function registerImageSender(caps: Caps): void {
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       const kind = (args.kind as string)?.trim() as MediaKind;
       if (kind !== 'image' && kind !== 'audio' && kind !== 'video') {
@@ -245,15 +248,19 @@ function registerImageSender(caps: Caps): void {
       const storageUri = (args.storage_uri as string)?.trim();
       const historyRef = (args.history_ref as string)?.trim();
 
-      let data: string | null = null;
       let refTag: string | null = null;
       let via: 'url' | 'storage_uri' | 'history_ref' = 'url';
+      /** 要发的：网址，或存储地址（stored，判过才读） */
+      let source: string;
+      let stored = false;
+      /** 要过的取用判定：取别的会话的媒体才有 */
+      let take: readonly TakeVerdict[] = [];
       try {
         if (url) {
           if (!isWebUrl(url)) {
             return JSON.stringify({ error: 'url 必须是 http/https 开头' });
           }
-          data = url;
+          source = url;
           refTag = url;
           via = 'url';
         } else if (storageUri) {
@@ -262,10 +269,11 @@ function registerImageSender(caps: Caps): void {
           if (!uri || !isStorageUri(uri)) {
             return JSON.stringify({ error: 'storage_uri 要写存储地址（如 data:/images/…），不能写本机路径' });
           }
-          if (!(await mediaScopeOf(callCtx, scopeServices)(uri))) return JSON.stringify({ error: OUT_OF_SCOPE });
-          const loaded = await loadStorageMedia(uri, kind);
-          if (!loaded.ok) return JSON.stringify({ error: loaded.error });
-          data = loaded.data;
+          const judged = await mediaScopeOf(callCtx, scopeServices)(uri);
+          if (!judged) return JSON.stringify({ error: OUT_OF_SCOPE });
+          take = judged;
+          source = uri;
+          stored = true;
           refTag = uri;
           via = 'storage_uri';
         } else if (historyRef) {
@@ -274,19 +282,29 @@ function registerImageSender(caps: Caps): void {
           // 会话媒体放行，历史里记过的本机文件照样按本机文件判（按地址取到的是此刻的内容）
           const ref = mediaRef(refTag);
           if (ref && !isStorageUri(ref)) {
-            data = ref;
+            source = ref;
           } else if (!ref || !historyMediaRefs(await recentHistory(callCtx.sessionId)).includes(ref)) {
             return JSON.stringify({ error: `未在本会话历史中找到引用: ${historyRef}` });
-          } else if (!(await mediaScopeOf(callCtx, scopeServices)(ref))) {
-            return JSON.stringify({ error: OUT_OF_SCOPE });
           } else {
-            const loaded = await loadStorageMedia(ref, kind);
-            if (!loaded.ok) return JSON.stringify({ error: loaded.error });
-            data = loaded.data;
+            const judged = await mediaScopeOf(callCtx, scopeServices)(ref);
+            if (!judged) return JSON.stringify({ error: OUT_OF_SCOPE });
+            take = judged;
+            source = ref;
+            stored = true;
           }
           via = 'history_ref';
         } else {
           return JSON.stringify({ error: '必须提供 url / storage_uri / history_ref 之一' });
+        }
+
+        // 取别的会话的媒体经取用判定（门槛与出卡由权限守卫判），不取的交空列表；过了才读
+        const verdict = await callCtx.approveFor(take);
+        if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
+        let data = source;
+        if (stored) {
+          const loaded = await loadStorageMedia(source, kind);
+          if (!loaded.ok) return JSON.stringify({ error: loaded.error });
+          data = loaded.data;
         }
 
         // 等待传输确认，不等识图：送达之后由 message-archive 记进会话历史，网址的图在后台补描述。
@@ -340,8 +358,9 @@ function registerImageSender(caps: Caps): void {
       return { kind: MARKUP_KIND[tag], ref: ref && isStorageUri(ref) ? ref : undefined };
     });
     if (!tags.some(({ ref }) => ref)) return;
-    const turn = turnOf(message);
-    const inScope = mediaScopeOf({ ...turn, approveFor: async check => check(turn.actor) }, scopeServices);
+    const judge = mediaScopeOf(turnOf(message), scopeServices);
+    // 没有可挂审批的调用：只认全部在取用范围内的
+    const inScope = async (uri: string) => (await judge(uri))?.every(verdict => verdict.ok && verdict.inRange) ?? false;
     // 各标记转成的附件：没转成的为 undefined，标记留在正文里
     const converted: Array<MessageAttachment | undefined> = [];
     for (const { kind, ref } of tags) {

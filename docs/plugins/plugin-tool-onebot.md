@@ -44,6 +44,8 @@ export default definePlugin({
 
 按群号或 QQ 号找会话的工具（`onebot_resolve_session_id`、`onebot_get_session_history`、写了 `group_id` 或 `user_id` 的 `onebot_recall_self`、`onebot_get_msg` 取到的消息所在的会话）查会话管理的 `findRoom`（平台、账号与聊天窗口）：会话 ID 由会话管理给，不按群号拼。调用方给的群或人在这个账号上还没有会话（会话在机器人收到那里的消息或通知时才建，删掉之后等下一条再建）时报错，不顺手建空会话；会话管理不在时同样报错。`onebot_get_msg` 取到的消息所在的窗口没有会话时按判不出来历拒绝，报错不带那里的群号或 QQ 号：号码取自消息、不是调用方给的，不先于取用判定透露出去。
 
+取别的会话的东西的四个工具（`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`）声明了 `scoped`：取之前把目标会话的取用判定经 `approveFor` 交给权限守卫，目标对这一轮的授权身份在范围内时按范围内门槛（`onebot_get_session_history` 1 级，其余 0 级），否则按普通门槛（只有 owner），门槛不够的出卡（见[安全模型](../concepts/security-model.md)的「跨会话读取」）。
+
 ## 注册工具
 
 ### 群管理（`groupManagement.enabled`）
@@ -59,7 +61,7 @@ export default definePlugin({
 | `onebot_set_group_special_title` | 设置专属头衔 |
 | `onebot_set_group_admin` | 设置/取消管理员 |
 | `onebot_delete_msg` | 撤回消息（需 message_id，撤回他人消息需管理员） |
-| `onebot_recall_self` | 撤回机器人自己最近发的消息（无需 message_id，可 count 撤回最近 N 条）；`group_id`、`user_id`、`self_id` 指到的目标会话按会话管理的跨会话规则判，与 `onebot_get_msg` 同样经 `approveFor` 交出，不放行时在读发出记录之前回原因，不撤回 |
+| `onebot_recall_self` | 撤回机器人自己最近发的消息（无需 message_id，可 count 撤回最近 N 条）；`group_id`、`user_id`、`self_id` 指到的目标会话的取用判定（会话管理的跨会话规则）与 `onebot_get_msg` 同样经 `approveFor` 交给权限守卫，过不了时在读发出记录之前回原因，不撤回 |
 
 ### 群信息查询（`groupInfo.enabled`）
 
@@ -69,8 +71,8 @@ export default definePlugin({
 | `onebot_get_group_member_info` | 单个成员信息 |
 | `onebot_get_group_member_list` | 群成员列表，支持关键词、角色筛选与分页 |
 | `onebot_get_group_honor_info` | 群荣誉（龙王、群聊之火等） |
-| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话过会话管理的跨会话规则（几处之一过得了就行，经 `approveFor` 交出）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
-| `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话按会话管理的跨会话规则判，经工具调用上下文的 `approveFor` 交出，规则不放行时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
+| `onebot_get_forward_msg` | 解析合并转发消息，可调用 `media` 服务识别其中的图片；取的转发按收到它的会话判：几处收到的是同一份，挑一处的取用判定经 `approveFor` 交给权限守卫（对这一轮的授权身份在范围内的优先，其次判得出来历的第一处）：命中适配器缓存的与没展开过、按 id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝 |
+| `onebot_get_msg` | 按 message_id 取原始消息；取到的消息所在的会话的取用判定经工具调用上下文的 `approveFor` 交给权限守卫，过不了时回原因，判不出对端的（她自己发的私聊消息、实现端不给群号或发送者）与那里没有会话的拒绝，报错不带号码 |
 | `onebot_get_self_mute_status` | 查询机器人在某群被禁言剩余时长 |
 | `onebot_list_self_mutes` | 列出所有"我在被禁言"的群 |
 
@@ -101,7 +103,7 @@ export default definePlugin({
 | `onebot_resolve_session_id` | 查（self_id, target_type, target_id）这个群或私聊的会话 ID；还没有会话时报错 |
 | `onebot_get_session_history` | 按 QQ 群/私聊号读取最近若干条历史 |
 
-这两个工具可从任意会话调用。`onebot_resolve_session_id` 只查会话 id、不读历史；`onebot_get_session_history` 能读哪些会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛：`onebot_resolve_session_id` 是 0 级；`onebot_get_session_history` 与 `session_get_history` 相同，普通门槛只有 owner、范围内门槛 1 级，都不确认，参考实现的守卫按普通门槛裁决。能读时默认能读同平台别的群与私聊；要挡就把这个群取别的会话的范围设成本会话。
+这两个工具可从任意会话调用。`onebot_resolve_session_id` 只查会话 id、不读历史；`onebot_get_session_history` 读别的会话按会话管理的跨会话规则（[plugin-session-manager](./plugin-session-manager.md)），与通用的 `session_get_history` 同一条。门槛：`onebot_resolve_session_id` 是 0 级；`onebot_get_session_history` 与 `session_get_history` 相同，普通门槛只有 owner、范围内门槛 1 级，都不确认，目标对这一轮的授权身份在范围内时按范围内门槛。默认范围同平台：同平台别的群在范围内；私聊有主人，只有对端本人读自己的私聊算在范围内，别人读要 owner 或对端在卡上批。要挡就把这个群取别的会话的范围设成本会话。
 
 ### 请求处理（无配置开关）
 

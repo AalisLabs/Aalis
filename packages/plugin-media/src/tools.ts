@@ -3,7 +3,8 @@
 //
 // 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（存储地址 / URL / data URI），
 // 以及把识别结果写回调用所在会话的历史消息。存储里的图先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的
-// 按会话管理的取用规则，本机文件按这一轮的主体与授权身份），再读一次、按文件头认格式。
+// 换成会话管理的取用判定，本机文件按这一轮的主体与授权身份），取用判定交给工具调用上下文的 approveFor（声明了 scoped，网址与
+// data URI 交空列表），过了再读一次、按文件头认格式。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
@@ -11,10 +12,11 @@ import type { AuthorityService } from '@aalis/api-authority';
 import type { Events } from '@aalis/api-events';
 import { mediaRef, mediaScopeOf } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
-import type { SessionManagerService } from '@aalis/api-session-manager';
+import type { SessionManagerService, TakeVerdict } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageNotFound, isStorageUri, isWebUrl } from '@aalis/api-storage';
 import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
+import { toSource } from '@aalis/schema-i18n';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { readSourceBytes } from './ffmpeg.js';
@@ -23,7 +25,7 @@ import type { MediaServiceImpl } from './service.js';
 
 /** 过不了媒体判据时回给模型的话：先判后读，存储里有没有、是不是图片都回这一句 */
 const OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这张图不在这一轮能看的范围里：本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人；会话媒体目录里认不出是哪个会话的也不能看';
 /** 判媒体归属与回写图片描述回看的历史条数 */
 const HISTORY_LIMIT = 200;
 
@@ -134,6 +136,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     // 本地识图模型慢时一张图可达数分钟：等多久由执行器的让出时限管，中止信号一路交给识图的模型调用
     background: {},
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
         const imageInput = String(args.image);
@@ -157,20 +160,26 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           .join('\n');
 
         // 只按取出的引用判一次：网址与 data URI（`data:/…` 是存储地址）直接用；相对路径与 file_* 工具一致归到 `workspace:/`，
-        // 不按首段补成别的根；本机路径不收。存储里的图先判后读，整读一次、按文件头认格式与 mime
+        // 不按首段补成别的根；本机路径不收。存储里的图先判后读：别的会话的经取用判定（门槛与出卡由权限守卫判），不取别的会话的
+        // 东西的交空列表；过了整读一次、按文件头认格式与 mime
         const ref = imageRefOf(imageInput);
-        let imageUrl: string;
-        if (isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref))) {
-          imageUrl = ref;
-        } else {
+        let uri: string | undefined;
+        let take: readonly TakeVerdict[] = [];
+        const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
+        if (!direct) {
           const relative = !ref.includes(':/') && !isHostAbsolutePath(ref);
-          const uri = mediaRef(relative ? `workspace:/${ref}` : ref);
+          uri = mediaRef(relative ? `workspace:/${ref}` : ref);
           if (!uri || !isStorageUri(uri)) {
             return JSON.stringify({ error: '图片来源要写历史引用、存储地址或网址，不能写本机路径' });
           }
-          if (!(await mediaScopeOf(callCtx, scopeServices)(uri))) {
-            return JSON.stringify({ error: relative ? notFound(uri) : OUT_OF_SCOPE });
-          }
+          const judged = await mediaScopeOf(callCtx, scopeServices)(uri);
+          if (!judged) return JSON.stringify({ error: relative ? notFound(uri) : OUT_OF_SCOPE });
+          take = judged;
+        }
+        const verdict = await callCtx.approveFor(take);
+        if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
+        let imageUrl = ref;
+        if (uri) {
           let buf: Uint8Array;
           try {
             buf = (await getMediaRuntime().storage.readFile(uri)) as Uint8Array;

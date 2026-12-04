@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExecutionGuardContext, UserIdentity, Verdict } from '../../packages/api-authority/src/index.js';
+import type { ExecutionGuardContext, TakeJudgment } from '../../packages/api-authority/src/index.js';
 import type { StorageService } from '../../packages/api-storage/src/index.js';
 import {
   BACKGROUND_TASK_NOTICE,
@@ -122,9 +122,10 @@ function world(opts: WorldOptions = {}) {
       return tasks.close();
     },
     slow: (name = 'zz_slow', spec: Spec = {}) => registry.register(slowTool(runs, name, spec), 'zz-test', 'zz-test'),
-    plain: (name: string, handler: RegisteredTool['handler']) =>
+    plain: (name: string, handler: RegisteredTool['handler'], extra: Partial<RegisteredTool> = {}) =>
       registry.register(
         {
+          ...extra,
           definition: {
             type: 'function',
             function: { name, description: name, parameters: { type: 'object', properties: {} } },
@@ -163,9 +164,11 @@ function turn(over: Partial<ToolCallRequest> = {}) {
 const parse = (result: ToolExecutionResult) => JSON.parse(result.content) as Record<string, unknown>;
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-/** 处理函数里的取用判定：只有 zz-client 过得了 */
-const onlyClient = (who: UserIdentity): Verdict =>
-  who.userId === 'zz-client' ? { ok: true } : { ok: false, reason: `${who.userId} 取不到` };
+/** 处理函数里交的取用判定：一个在范围内的目标 */
+const IN_RANGE: readonly TakeJudgment[] = [{ ok: true, inRange: true }];
+/** 守卫在取用判定上（带 take 的）按 pending 等，处理函数之前的（不带的）放行 */
+const onTake = (pending: Promise<string | null>) => (ctx: ExecutionGuardContext) =>
+  ctx.take ? pending : Promise.resolve(null);
 
 /** 记下一个 promise 是否已落定 */
 function track<T>(promise: Promise<T>) {
@@ -467,16 +470,19 @@ describe('不在对话回合里的调用（不在入站回合里，或没有 tur
     expect(w.outputs()).toEqual([]);
   });
 
-  it('处理函数里的取用判定不经守卫、不等它（守卫在取用判定上永不结束），直接按这次调用的授权身份判', async () => {
-    const w = world({ guard: ctx => (ctx.check ? new Promise<null>(() => {}) : Promise.resolve(null)) });
-    w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(onlyClient)));
+  it('声明了 scoped 的工具处理函数之前不过守卫，处理函数里的取用判定照样经守卫判，守卫拒了照它拒', async () => {
+    const w = world({ guard: async ctx => (ctx.actor.userId === 'zz-stranger' ? 'zz-stranger 取不到' : null) });
+    w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), { scoped: true });
     const stranger = toolRequest({ sessionId: 'zz-mcp', platform: 'mcp', userId: 'zz-stranger' });
     expect(parse(await w.registry.execute('zz_plain', {}, outside))).toEqual({ ok: true });
     expect(parse(await w.registry.execute('zz_plain', {}, stranger))).toEqual({
       ok: false,
       reason: 'zz-stranger 取不到',
     });
-    expect(w.guarded.filter(ctx => ctx.check)).toEqual([]);
+    expect(w.guarded.map(ctx => [ctx.actor.userId, ctx.take])).toEqual([
+      ['zz-client', IN_RANGE],
+      ['zz-stranger', IN_RANGE],
+    ]);
   });
 });
 
@@ -656,14 +662,15 @@ describe('停止、撤回、停用与会话删除', () => {
     const approval = new Promise<null>(resolve => {
       approve = () => resolve(null);
     });
-    // 过守卫即放行，处理函数里的取用判定（带 check）一直等审批
-    const w = world({ guard: ctx => (ctx.check ? approval : Promise.resolve(null)) });
-    const off = w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(() => ({ ok: true }))));
+    const w = world({ guard: onTake(approval) });
+    const off = w.plain('zz_plain', async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)), {
+      scoped: true,
+    });
     const result = w.registry.execute('zz_plain', {}, turn().ctx);
     await flush();
-    expect(w.guarded).toHaveLength(2);
+    expect(w.guarded.map(ctx => ctx.take)).toEqual([IN_RANGE]);
     off();
-    expect(w.guarded[1].signal?.aborted).toBe(true);
+    expect(w.guarded[0].signal?.aborted).toBe(true);
     approve();
     await result;
   });
@@ -802,42 +809,108 @@ describe('停止、撤回、停用与会话删除', () => {
   });
 });
 
-describe('可转后台的调用在处理函数里等取用判定', () => {
-  /** 可转后台的 zz_bg_take，处理函数是 handler */
+describe('可转后台的、声明了 scoped 的调用：取用判定交完、守卫回来之前不转后台', () => {
+  /** 可转后台、声明了 scoped 的 zz_bg_take，处理函数是 handler */
   const takeTool = (w: ReturnType<typeof world>, handler: RegisteredTool['handler']) =>
     w.registry.register(
       {
         background: {},
+        scoped: true,
         definition: {
           type: 'function',
-          function: { name: 'zz_bg_take', description: 'zz', parameters: { type: 'object', properties: {} } },
+          function: {
+            name: 'zz_bg_take',
+            description: 'zz',
+            parameters: { type: 'object', properties: { text: { type: 'string' } } },
+          },
         },
         handler,
       },
       'zz-test',
       'zz-test',
     );
-
-  it('等着时不转后台：让出时限到了还在等的不登记成后台任务，判定结了之后在前台回结果', async () => {
-    let approve = () => {};
-    const pending = new Promise<null>(resolve => {
-      approve = () => resolve(null);
+  /** 用例手动打开的闸 */
+  const gate = () => {
+    let open = () => {};
+    const opened = new Promise<void>(resolve => {
+      open = resolve;
     });
-    // 过守卫即放行；处理函数里的取用判定（带 check）一直等
-    const w = world({ guard: ctx => (ctx.check ? pending : Promise.resolve(null)) });
-    takeTool(w, async (_args, ctx) => JSON.stringify(await ctx.approveFor(() => ({ ok: true }))));
-    const result = w.registry.execute('zz_bg_take', { waitSeconds: 0 }, turn().ctx);
+    return { opened, open };
+  };
+
+  it('还没交判定与在等守卫时让出时限到了也不转后台；判定结了之后重新计让出时限，到时照常转后台', async () => {
+    const judging = gate();
+    const approval = gate();
+    const finish = gate();
+    const w = world({ guard: onTake(approval.opened.then(() => null)) });
+    takeTool(w, async (_args, ctx) => {
+      await judging.opened;
+      const verdict = await ctx.approveFor(IN_RANGE);
+      await finish.opened;
+      return JSON.stringify(verdict);
+    });
+    const result = track(w.registry.execute('zz_bg_take', { waitSeconds: 5 }, turn().ctx));
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(w.tasks.list(), '等着取用判定时不登记成后台任务').toEqual([]);
-    approve();
-    expect(parse(await result)).toEqual({ ok: true });
+    expect(w.tasks.list(), '还没交判定').toEqual([]);
+    judging.open();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(w.tasks.list(), '在等守卫').toEqual([]);
+    approval.open();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(result.done()).toBe(false);
     expect(w.tasks.list()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(parse(await result.value)).toHaveProperty('taskId');
+    finish.open();
+  });
+
+  it('要求立即转后台的也等判定：守卫批了之后才转后台', async () => {
+    const approval = gate();
+    const w = world({ guard: onTake(approval.opened.then(() => null)) });
+    const verdicts: unknown[] = [];
+    takeTool(w, async (_args, ctx) => {
+      verdicts.push(await ctx.approveFor(IN_RANGE));
+      return new Promise(() => {});
+    });
+    const result = track(w.registry.execute('zz_bg_take', { runInBackground: true }, turn().ctx));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(result.done()).toBe(false);
+    expect(w.tasks.list()).toEqual([]);
+    approval.open();
+    expect(parse(await result.value)).toHaveProperty('taskId');
+    expect(verdicts).toEqual([{ ok: true }]);
+    expect(w.guarded.map(ctx => ctx.take)).toEqual([IN_RANGE]);
+  });
+
+  it('没交判定就结束的（取之前出错）、判定没过的与守卫出错的：在前台回处理函数的结果，要求立即转后台的也不登记', async () => {
+    const w = world({ guard: async () => 'zz-不够门槛' });
+    takeTool(w, async (args, ctx) => {
+      if (args.text === 'zz-missing') return JSON.stringify({ error: 'zz-没找到' });
+      const verdict = await ctx.approveFor(IN_RANGE);
+      await flush();
+      return JSON.stringify(verdict);
+    });
+    const missing = w.registry.execute('zz_bg_take', { runInBackground: true, text: 'zz-missing' }, turn().ctx);
+    expect(parse(await missing)).toEqual({ error: 'zz-没找到' });
+    expect(w.guarded).toEqual([]);
+    const refused = w.registry.execute('zz_bg_take', { runInBackground: true, text: 'zz-take' }, turn().ctx);
+    expect(parse(await refused)).toEqual({ ok: false, reason: 'zz-不够门槛' });
+    expect(w.tasks.list()).toEqual([]);
+    const broken = world({
+      guard: async () => {
+        throw new Error('zz-守卫出错');
+      },
+    });
+    takeTool(broken, async (_args, ctx) => JSON.stringify(await ctx.approveFor(IN_RANGE)));
+    const thrown = broken.registry.execute('zz_bg_take', { runInBackground: true }, turn().ctx);
+    expect(parse(await thrown).error).toContain('zz-守卫出错');
+    expect(broken.tasks.list()).toEqual([]);
   });
 
   it('等着时工具撤回登记：交给守卫的信号断开，中止了的调用不登记成后台任务', async () => {
-    const w = world({ guard: ctx => (ctx.check ? new Promise<null>(() => {}) : Promise.resolve(null)) });
+    const w = world({ guard: onTake(new Promise<null>(() => {})) });
     const off = takeTool(w, async (_args, ctx) => {
-      void ctx.approveFor(() => ({ ok: true }));
+      void ctx.approveFor(IN_RANGE);
       await new Promise(resolve => ctx.signal?.addEventListener('abort', resolve, { once: true }));
       return JSON.stringify({ aborted: true });
     });
@@ -847,22 +920,6 @@ describe('可转后台的调用在处理函数里等取用判定', () => {
     expect(w.guarded.at(-1)?.signal?.aborted).toBe(true);
     expect(parse(await result)).toEqual({ aborted: true });
     expect(w.tasks.list(), '中止了的调用不登记成后台任务').toEqual([]);
-  });
-
-  it('要求立即转后台的：处理函数里的取用判定不经守卫、不等它（守卫在取用判定上永不结束），直接按这次调用的授权身份判', async () => {
-    const w = world({ guard: ctx => (ctx.check ? new Promise<null>(() => {}) : Promise.resolve(null)) });
-    const verdicts: Verdict[] = [];
-    takeTool(w, async (_args, ctx) => {
-      const verdict = await ctx.approveFor(onlyClient);
-      verdicts.push(verdict);
-      return JSON.stringify(verdict);
-    });
-    expect(parse(await w.registry.execute('zz_bg_take', { runInBackground: true }, turn().ctx))).toHaveProperty(
-      'taskId',
-    );
-    await flush();
-    expect(verdicts).toEqual([{ ok: false, reason: 'console 取不到' }]);
-    expect(w.guarded.filter(ctx => ctx.check)).toEqual([]);
   });
 });
 

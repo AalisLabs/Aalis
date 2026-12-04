@@ -201,13 +201,20 @@ function Diff({ lines: rows }: { lines: string[] }) {
   );
 }
 
+/** 卡上「要什么人批」：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
+function whoCanApprove({ approver, holder }: Approval): string {
+  const who = holder && sanitizeForCard(`${holder.platform}:${holder.userId}`);
+  if (approver === 'owner') return who ? tr('approverOwnerOrHolder', { holder: who }) : tr('approverOwner');
+  return who ? tr('approverLevelOrHolder', { level: approver, holder: who }) : tr('approverLevel', { level: approver });
+}
+
 function ApprovalCard({ approval }: { approval: Approval }) {
   const client = useSessionClient();
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const { facts, origin, approver } = approval;
+  const { facts, origin } = approval;
   const tool = sanitizeForCard(approval.tool);
   const title =
     facts.command !== undefined
@@ -252,7 +259,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
             : sanitizeForCard(`${origin.actor.platform}:${origin.actor.userId}`)}
         </span>
         {' · '}
-        {approver === 'owner' ? tr('approverOwner') : tr('approverLevel', { level: approver })}
+        {whoCanApprove(approval)}
       </p>
       <p>{tr('approvalReason', { reason: sanitizeForCard(approval.reason) })}</p>
       {command !== undefined && <pre className="approval-command">{command}</pre>}

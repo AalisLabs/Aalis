@@ -13,12 +13,11 @@ export function toolRequest(request: RequestDraft): ToolCallRequest {
 }
 
 /**
- * 直接调工具的处理函数时交给它的上下文（授权身份同 {@link toolRequest}）：取用判定照执行器在回合之外的做法，直接按 check 判这个
- * 授权身份。要经守卫判的用例走真的工具注册表
+ * 直接调工具的处理函数时交给它的上下文（授权身份同 {@link toolRequest}）：取用判定只看交来的判定里有没有拒的，有就回第一个拒的，
+ * 不判门槛、不出卡。要经守卫判的用例走真的工具注册表
  */
 export function toolContext(request: RequestDraft): ToolCallContext {
-  const full = toolRequest(request);
-  return { ...full, approveFor: async check => check(full.actor) };
+  return { ...toolRequest(request), approveFor: async take => take.find(judgment => !judgment.ok) ?? { ok: true } };
 }
 
 /**

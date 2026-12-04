@@ -10,6 +10,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import { principalKind } from '../../packages/plugin-authority/src/authority-model.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
@@ -29,7 +30,7 @@ import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 
 const OWNER_QQ = '90001';
 const OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人；会话媒体目录里认不出是哪个会话的也不能取';
 
 describe('send_attachment 的 storage_uri', () => {
   let base: string;
@@ -144,7 +145,7 @@ describe('send_attachment 的 storage_uri', () => {
     expect(out.error).toMatch(/存储资源不存在/);
   });
 
-  it('发别的群的 data:/images/…，会话管理的取用规则不放行 → 拒，不出站', async () => {
+  it('发别的群的 data:/images/…，会话管理的取用规则判不出 → 照它拒，不出站', async () => {
     const outbound: unknown[] = [];
     hostEvents.on('outbound:message', m => {
       outbound.push(m);
@@ -160,7 +161,7 @@ describe('send_attachment 的 storage_uri', () => {
         },
       ),
     );
-    expect(out.error).toBe(OUT_OF_SCOPE);
+    expect(out.error).toBe(toSource(TAKE_UNKNOWN));
     expect(outbound).toHaveLength(0);
   });
 

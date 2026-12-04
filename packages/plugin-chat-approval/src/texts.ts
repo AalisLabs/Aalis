@@ -9,6 +9,8 @@ const SOURCE = {
   askerSeveral: '谁要的：这一轮有几个人说话',
   approverOwner: '要什么人批：只有 owner',
   approverLevel: '要什么人批：{level, number} 级以上',
+  approverOwnerOrHolder: '要什么人批：owner，或来源私聊的对方 {holder}',
+  approverLevelOrHolder: '要什么人批：{level, number} 级以上，或来源私聊的对方 {holder}',
   reason: '原因：{value}',
   subtask: '子任务：{chain}',
   chainStep: '{head} › {tail}',

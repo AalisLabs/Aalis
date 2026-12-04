@@ -234,6 +234,21 @@ describe('卡上写的', () => {
     await flush();
     expect(pushed(c)[0]).toMatchObject({ origin: { actor: MEMBER }, approver: 2, reason: '整理群文件' });
   });
+
+  it('请求带了东西的主人（也能批）：审批对象与审计的请求行照带；没带的都没有', async () => {
+    const { connect, request, flush, audit } = await setup();
+    const c = await connect();
+    const holder = { platform: 'onebot', userId: '<主人>' };
+    request(ROOM, { origin: originOf(MEMBER), holder });
+    await flush();
+    request(ROOM, { origin: originOf(MEMBER) });
+    expect(pushed(c)[0].holder).toEqual(holder);
+    await approve(c, pushed(c)[0]);
+    await flush();
+    expect(pushed(c)[1]).not.toHaveProperty('holder');
+    const lines = (await audit(3)).filter(line => line.type === 'request');
+    expect(lines.map(line => line.holder)).toEqual([holder, undefined]);
+  });
 });
 
 describe('在场才问', () => {

@@ -61,6 +61,8 @@ const SOURCE = {
   askerSeveral: '这一轮有几个人说话',
   approverOwner: '只有 owner',
   approverLevel: '{level, number} 级以上',
+  approverOwnerOrHolder: 'owner，或来源私聊的对方 {holder}',
+  approverLevelOrHolder: '{level, number} 级以上，或来源私聊的对方 {holder}',
   factSubtask: '子任务',
   factCommand: '命令',
   factCwd: '目录',

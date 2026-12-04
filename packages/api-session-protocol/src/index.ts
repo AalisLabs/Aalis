@@ -728,6 +728,8 @@ export const ApprovalSchema = z.object({
   }),
   /** 要什么人批：几级以上，或只有 owner */
   approver: z.union([z.number().int(), z.literal('owner')]),
+  /** 要取的东西的主人，他本人也能批 */
+  holder: z.object({ platform: z.string(), userId: z.string() }).optional(),
   /** 调用里写的原因 */
   reason: z.string(),
   options: z.array(z.enum(['approve', 'deny'])),

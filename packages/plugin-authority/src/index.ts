@@ -1,6 +1,6 @@
 import { approvals } from '@aalis/api-approval';
 import type { ExecutionGuardContext, OperationPolicy, Threshold, UserIdentity, Verdict } from '@aalis/api-authority';
-import { authority as authorityService } from '@aalis/api-authority';
+import { authority as authorityService, takeInScope } from '@aalis/api-authority';
 import { commands as commandsService } from '@aalis/api-commands';
 import { contributions as contributionsService } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -120,19 +120,23 @@ async function run(caps: Caps): Promise<void> {
   } while (loaded !== loading);
   caps.provide.use(authorityService, manager);
 
-  // ===== 执行守卫：硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
-  // 只判这一轮的授权身份（守卫上下文的 actor）。工具执行中经 approveFor 交来的取用判定代替等级裁决
+  // ===== 执行守卫：取用判定里有拒的 → 硬禁与封禁 → 门槛 → 要不要 owner 确认 → 直接做，或要人批 =====
+  // 只判这一轮的授权身份（守卫上下文的 actor）。取别的会话的东西（声明了 scoped 的工具经 approveFor 交来判定）按在不在范围内取门槛
   const isOwner = (who: UserIdentity) => manager.isOwner(who.platform, who.userId);
   /** 会话此刻的档位与越界策略；触及不在时没有，按不是全权（确认照问）、越界要问 */
   const boundaryOf = ({ sessionId, platform }: ExecutionGuardContext) =>
     caps.reach.present ? caps.reach.use.boundaryOf(sessionId, platform) : undefined;
   const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
-    // 取用判定不再判确认：确认在这次调用开始时已经判过
-    if (g.check) return g.check(g.actor);
+    // 判不出来历的拒，不出卡
+    const take = g.take ?? [];
+    for (const judgment of take) if (!judgment.ok) return judgment;
+    const outside = take.flatMap(judgment => (judgment.ok && !takeInScope(g.actor, judgment) ? [judgment] : []));
     const capability = `${g.type}:${g.name}`;
-    // 生效声明：插件的声明叠上 owner 的覆盖。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者
+    // 生效声明：插件的声明叠上 owner 的覆盖。门槛与确认都取它；系统源也评估，防绕过提权，不看物理发言者。要取的全部在范围内、
+    // 声明了范围内门槛的按它
     const policy = manager.policyOf(capability, g.policy);
-    const access = manager.access(g.actor, capability, policy.level, g.toolGroups);
+    const level = g.take && outside.length === 0 && policy.inScope !== undefined ? policy.inScope : policy.level;
+    const access = manager.access(g.actor, capability, level, g.toolGroups);
     if (access && 'refused' in access) return { ok: false, reason: access.refused };
     // 要 owner 确认：声明了确认、档位不是全权（owner 也受它约束，防注入借权）；没人可问的受信来源（skipConfirm）只在授权身份是
     // owner 时免
@@ -148,8 +152,18 @@ async function run(caps: Caps): Promise<void> {
       return (await g.confirmIntent()) ? { ok: true } : { ok: false, reason: t('intentDeclined', { capability }) };
     }
 
-    // 工具由模型调用：要人批。要 owner 确认的只有 owner 能批，否则够门槛的人能批（批的那一刻按等级算）
-    const approver: Threshold = confirm ? 'owner' : policy.level;
+    // 工具由模型调用：要人批。要 owner 确认的只有 owner 能批，否则够门槛的人能批（批的那一刻按等级算）；范围外的都属于同一个
+    // 主人、又不是 owner（owner 本来就能批）时，他本人也能批
+    const approver: Threshold = confirm ? 'owner' : level;
+    const [holder, ...others] = outside.map(judgment => judgment.holder);
+    const holderToo =
+      !confirm &&
+      holder !== undefined &&
+      holder !== 'owner' &&
+      !isOwner(holder) &&
+      others.every(other => other !== undefined && other !== 'owner' && sameIdentity(other, holder))
+        ? holder
+        : undefined;
     const need = access && !confirm ? access.below : t('needsConfirm', { capability });
     const refuse = (key: 'noCardAutonomous' | 'noCardSeveral' | 'noCardBoundary' | 'approvalsAbsent'): Verdict => ({
       ok: false,
@@ -174,13 +188,15 @@ async function run(caps: Caps): Promise<void> {
           tool: g.name,
           args: g.args ?? {},
           rule: !confirm
-            ? `${capability} 的门槛是 ${policy.level}`
+            ? `${capability} 的门槛是 ${level}`
             : g.policy.confirm
               ? `${capability} 声明要确认`
               : `authorityOverrides 把 ${capability} 设为要确认`,
           approver,
+          ...(holderToo && { holder: holderToo }),
           reason: g.reason,
-          canAnswer: who => manager.meetsLevel(who, approver),
+          canAnswer: who =>
+            manager.meetsLevel(who, approver) || (holderToo !== undefined && sameIdentity(who, holderToo)),
           stale: stale.signal,
         },
         g.signal,
@@ -344,6 +360,11 @@ type PageDeps = Pick<Caps, 'webui' | 'commands' | 'tools' | 'sessionFields' | 'c
   manager: AuthorityManager;
 };
 
+/** 两个身份是同一个账号：平台与用户 ID 都相同 */
+function sameIdentity(a: UserIdentity, b: UserIdentity): boolean {
+  return a.platform === b.platform && a.userId === b.userId;
+}
+
 /** 「平台:用户 ID」按第一个冒号拆开；没有冒号或平台为空时取不到 */
 function targetOf(spec: string): UserIdentity | undefined {
   const sep = spec.indexOf(':');
@@ -413,7 +434,6 @@ function defineAuthorityPage({ webui, commands, tools, sessionFields, contributi
   const overrides = () => ({ ...config.get('authorityOverrides') });
   const denied = (): string[] => config.get('deniedCapabilities') ?? [];
   const owners = (): UserIdentity[] => config.get('owners') ?? [];
-  const sameIdentity = (a: UserIdentity, b: UserIdentity) => a.platform === b.platform && a.userId === b.userId;
 
   // 两个可选项来源（贡献点 webui:options）：放行条目可选全部指令与工具的能力键与已登记的工具分组，设权限组可选已定义的组，
   // 另列成员记录里指向的、已删掉的组并标出来：设权限组按这一行预填，原有的组照样能保存

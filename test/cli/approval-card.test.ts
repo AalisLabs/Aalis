@@ -252,6 +252,29 @@ describe('卡片显示', () => {
     expect(lines.find(line => line.includes('要什么人批'))).toContain('只有 owner');
   });
 
+  it('带着来源私聊的对方的：要什么人批写够门槛的人或这个人', async () => {
+    const s = await setup();
+    await s.type('a');
+    const holder = { platform: 'onebot', userId: '30002' };
+    s.request({ holder });
+    s.request({ approver: 1, holder });
+    await settle();
+    expect(
+      s
+        .frame()
+        .split('\n')
+        .find(line => line.includes('要什么人批')),
+    ).toContain('owner，或来源私聊的对方 onebot:30002');
+    await s.press('y', { ctrl: true });
+    await settle();
+    expect(
+      s
+        .frame()
+        .split('\n')
+        .find(line => line.includes('要什么人批')),
+    ).toContain('1 级以上，或来源私聊的对方 onebot:30002');
+  });
+
   it('diff 逐行显示', async () => {
     const s = await setup();
     await s.type('a');

@@ -69,18 +69,18 @@ export default definePlugin({
 - **申请参数**：按声明可能要人批的工具（门槛高于默认等级，或声明了确认）的参数表补 `_approval`（`{ reason }`），执行时任何调用里的
   这一项都先取出，写法不对回正确写法，原因交给守卫、不交给工具，规则见 [api-tools](../api/api-tools.md#申请参数)。
 - **执行守卫**：`setExecutionGuard(guard)` 注入统一钩子（典型为 plugin-authority
-  的能力统一闸与审批）；所有 `execute()` 调用前过钩子，调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
+  的能力统一闸与审批）；`execute()` 调处理函数之前过钩子，声明了 `scoped` 的工具改在处理函数调 `approveFor` 时过（连同取用判定 `take`，见 [api-tools](../api/api-tools.md#toolcallcontext)），调用上下文的回合与调用 id、`inbound`、调用写的原因与工具的分组（`toolGroups`，
   权限组的 `tool-group:` 条目按它覆盖）一并交给守卫。
-  守卫可能等一道审批：期间工具撤回登记（所属插件停用或重启）的，或可转后台的调用被中止（会话删除、本插件停用或重启）的，交给守卫的中止信号随之断开、未决的审批撤销，回「调用已中止，未执行」；守卫不理会信号、批了下来的也不执行，重启后同名的新登记也不接手。
+  守卫可能等一道审批：期间工具撤回登记（所属插件停用或重启）的，或可转后台的调用被中止（会话删除、本插件停用或重启）的，交给守卫的中止信号随之断开、未决的审批撤销，回「调用已中止，未执行」（声明了 `scoped` 的由处理函数回守卫的拒绝原因）；守卫不理会信号、批了下来的也不执行，重启后同名的新登记也不接手。
   传 `undefined` 摘掉守卫，plugin-authority 停用时就这样摘掉。未注入守卫（没装或停用了 plugin-authority）时 fail-closed：等同所有人都是默认等级、没人能确认，
   普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，
-  默认等级可用且无需确认的工具照常执行。
+  默认等级可用且无需确认的工具照常执行；声明了 `scoped` 的交来的判定里有拒的（判不出来历）照样拒。
 
 ## 转后台与后台任务
 
 声明了 `background` 的工具（契约见 [api-tools](../api/api-tools.md#可转后台)）由执行器统一转后台，各工具不用自己管。第一方声明了的有：`exec`、`http_download`（[plugin-tool-system](plugin-tool-system.md)），`run_python`、`run_javascript`（[plugin-tool-code-runner](plugin-tool-code-runner.md)），`pdf_convert`（[plugin-office](plugin-office.md)），`draw_image`、`draw_animation`（[plugin-draw](plugin-draw.md)），`analyze_image`（[plugin-media](plugin-media.md)），以及 [plugin-mcp-client](plugin-mcp-client.md) 桥进来的工具（参数表里已有 `runInBackground` 或 `waitSeconds` 的除外）。
 
-- **让出**：参数表补 `runInBackground` 与 `waitSeconds`，执行时先取出。过了守卫之后在前台等让出时限（`waitSeconds`，缺省取工具的 `yieldSeconds`，再缺省 30 秒，上限 `background.maxWaitSeconds`）。执行器给这次调用自己的中止信号：在前台时回合中止一并中止它；转后台的那一刻摘掉与回合的联动，之后停下这一轮（停止键、禁言等）都不动它。处理函数里的取用判定（`approveFor`）在前台时经执行守卫判，守卫可能等一道审批（第一方的权限插件在这里不出审批），审批随这个信号撤销；等着时不转后台，到了让出时限还在等的，等审批结了再重新计一个让出时限。转到后台之后（带 `runInBackground` 的从一开始）不经守卫，直接拿这次调用的授权身份调 `check`。
+- **让出**：参数表补 `runInBackground` 与 `waitSeconds`，执行时先取出。过了守卫之后在前台等让出时限（`waitSeconds`，缺省取工具的 `yieldSeconds`，再缺省 30 秒，上限 `background.maxWaitSeconds`）。执行器给这次调用自己的中止信号：在前台时回合中止一并中止它；转后台的那一刻摘掉与回合的联动，之后停下这一轮（停止键、禁言等）都不动它。声明了 `scoped` 的在处理函数交取用判定（`approveFor`）时过守卫，守卫可能等一道审批，审批随这个信号撤销；交判定、守卫回来之前不转后台（带 `runInBackground` 的也一样），让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台回处理函数的结果。
 - **登记**：到时没结束、或带了 `runInBackground`，对话回合里的调用登记成后台任务（`backgroundTasks`），回给模型任务 id、已有输出的末尾（最多 2000 字）与「已转到后台，结束时会通知你；不必等它，可以先回复」。所有会话同一句。没转后台的调用不进登记表。不在对话回合里的调用（不在入站回合里，或没有 `turnId`、`callId`）不转后台：带 `runInBackground` 直接回错，到时中止并回报已有输出。
 - **名额**：`background.maxPerSession` 只数对话回合里的可转后台调用，等审批的也算，不在对话回合里的调用不占名额。满了时在过守卫之前就拒绝，回给模型在跑的任务与「先等待或停掉一个」。
 - **输出**：执行器给每次调用一个输出口 `ToolCallContext.output`：对话回合里的调用（在入站回合里，且有 `turnId` 与 `callId`）转成 `tool:output`，一次调用推出的总量不超过 64 KiB（界面按条目累加输出，前台最多要等 `background.maxWaitSeconds`，持续大量输出的命令不能把它撑满）；可转后台的调用另留进输出缓冲（只留末尾 64 KiB），任务的最后一行、最后输出时间与 `output(id, after)` 都取它。转到后台之后不再发 `tool:output`，只更新登记表并发 `background:changed`。

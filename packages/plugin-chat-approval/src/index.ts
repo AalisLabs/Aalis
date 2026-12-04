@@ -90,20 +90,29 @@ function fact(value: string): string | TextRef {
  */
 const oneLine = (name: string) => fact(name.replace(/[\n\t]/g, ' '));
 
+/** 「要什么人批」一行：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
+function whoCanApprove(approver: Approval['approver'], holder: string | TextRef | undefined): TextRef {
+  if (approver === 'owner') return holder ? t('approverOwnerOrHolder', { holder }) : t('approverOwner');
+  return holder ? t('approverLevelOrHolder', { level: approver, holder }) : t('approverLevel', { level: approver });
+}
+
 /**
  * 审批消息：工具，谁要的（这一轮的授权身份的账号；几个人的话同在的一轮没有账号），要什么人批，原因，子任务，命令、目录、文件、
  * 改动、参数各一行，末行是怎么回复。子任务一行只在子会话里的审批有，写来源链的各级标题（默认名是文字对象，原样作参数）。原因由
  * 模型写，与会话名一样压成一行再清洗截断。末行写还剩几分钟（按审批的到期时刻算，不足一分钟按一分钟，墙钟已过到期时刻、等待的
  * 计时器还没到时也写一分钟）
  */
-function requestText({ tool, origin, approver, reason, facts, expiresAt, chain }: Approval, now: number): TextRef {
+function requestText(
+  { tool, origin, approver, holder, reason, facts, expiresAt, chain }: Approval,
+  now: number,
+): TextRef {
   const { command, cwd, diff, params } = facts;
   const titles = (chain ?? []).map(({ title }) => (typeof title === 'string' ? oneLine(title) : title));
   const { userId } = origin.actor;
   return textLines([
     t('request', { tool: sanitizeForCard(tool) }),
     userId === '' ? t('askerSeveral') : t('asker', { who: oneLine(userId) }),
-    approver === 'owner' ? t('approverOwner') : t('approverLevel', { level: approver }),
+    whoCanApprove(approver, holder && oneLine(`${holder.platform}:${holder.userId}`)),
     t('reason', { value: oneLine(reason) }),
     ...(titles.length === 0
       ? []

@@ -99,11 +99,17 @@ interface ExecutionGuardContext {
   confirmIntent?: () => Promise<boolean>; // 指令用：向发出者本人核对意图
   signal?: AbortSignal;              // 回合中止信号：等审批期间中止即撤销
   reason?: string;                   // 调用里写的原因（工具参数 _approval 的 reason，执行器取出）：出审批卡要它
-  check?: (who: UserIdentity) => Verdict; // 取用判定（工具调用上下文的 approveFor 交来）：代替等级裁决，不再判确认
+  take?: readonly TakeJudgment[];    // 取别的会话的东西：声明了 scoped 的工具这次要取的全部目标各自的判定（工具调用上下文的 approveFor 交来）
 }
 // 放行 { ok: true }；拦截 { ok: false, reason }
 type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
+// 一样东西的判定：判得出来历的，在不在取用范围内与东西的主人；判不出的拒绝。takeInScope(actor, 判定) 答对授权身份在不在范围内
+type TakeJudgment =
+  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner' }
+  | { ok: false; reason: string | TextRef };
 ```
+
+`take` 只在声明了 `scoped` 的工具的处理函数调 `approveFor` 时给：执行器在处理函数之前不过守卫，处理函数取之前交判定，守卫这时判一次（门槛、确认与出卡）。判法见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：判定里有拒的拒、不出卡；要取的全部对授权身份在范围内（`takeInScope`）且声明了范围内门槛时按范围内门槛，否则按普通门槛；出卡时范围外的都属于同一个主人（不是 owner）的，他本人也能批。
 
 没有注入守卫时，参考实现 plugin-tools / plugin-commands 按 fail-closed 处理：等同所有人都是默认等级（`DEFAULT_AUTHORITY`）、没人能确认。普通门槛高于默认等级或要确认的操作一律拒绝，其余照常执行。
 
@@ -149,7 +155,7 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 
 - **必须**：`isOwner`、`ownerOn`、`originOf`、`principalOf`、`turnActorOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
-- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批；要确认的操作只在 `skipConfirm` 且这一轮的授权身份是 owner 时免；只对这一轮的授权身份裁决；几个人的话同在的一轮的授权身份是带最低等级的无主体，谁的权限组都不放行；工具的确认只经 owner 批；出不出卡按这一轮从哪里来判、不按授权身份判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡；批过的调用照这一轮的授权身份执行，不换成批的人。
+- **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批（取别的会话的东西时，范围外的都属于同一个主人的，主人本人也能批）；要确认的操作只在 `skipConfirm` 且这一轮的授权身份是 owner 时免；只对这一轮的授权身份裁决；几个人的话同在的一轮的授权身份是带最低等级的无主体，谁的权限组都不放行；工具的确认只经 owner 批；出不出卡按这一轮从哪里来判、不按授权身份判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡；批过的调用照这一轮的授权身份执行，不换成批的人。
 
 ### 4.2 注册（provide）
 
@@ -179,7 +185,7 @@ uses: { commands: optional(commands), tools: optional(tools) }; // 反向注入�
 
 ```ts
 import type { OriginKind } from '@aalis/api-approval';
-import { authority } from '@aalis/api-authority';
+import { authority, takeInScope } from '@aalis/api-authority';
 import type {
   AuthorityService,
   AuthorityUserEntry,
@@ -193,6 +199,7 @@ import type {
 import { commands } from '@aalis/api-commands';
 import { tools } from '@aalis/api-tools';
 import { definePlugin, optional, provide } from '@aalis/core';
+import type { TextRef } from '@aalis/schema-i18n';
 
 class MyAuthority implements AuthorityService {
   isOwner(platform: string, userId?: string) { /* owners 命中判定 */ return false; }
@@ -231,10 +238,13 @@ export default definePlugin({
     provide.use(authority, impl);
     const guard = async (g: ExecutionGuardContext): Promise<Verdict> => {
       const capability = `${g.type}:${g.name}`;
-      // 给了取用判定（g.check）时把这一轮的授权身份交给它判、不再判确认
-      if (g.check) return g.check(g.actor);
-      // 否则按等级裁决这一轮的授权身份
-      const denied = impl.authorize(g.actor, { capability, level: g.policy.level, toolGroups: g.toolGroups });
+      // 取别的会话的东西（声明了 scoped 的工具经 approveFor 交来判定）：判不出来历的拒；要取的全部在范围内、声明了范围内门槛的按它
+      const take = g.take ?? [];
+      for (const judgment of take) if (!judgment.ok) return judgment;
+      const inScope = g.take !== undefined && take.every(judgment => judgment.ok && takeInScope(g.actor, judgment));
+      const level = inScope && g.policy.inScope !== undefined ? g.policy.inScope : g.policy.level;
+      // 按等级裁决这一轮的授权身份
+      const denied = impl.authorize(g.actor, { capability, level, toolGroups: g.toolGroups });
       if (denied) return { ok: false, reason: denied };
       if (!g.policy.confirm) return { ok: true };
       // 要确认：指令调 g.confirmIntent，工具出审批卡请 owner 批（approvals.request）；做不到就拒，不能当作放行
@@ -303,17 +313,17 @@ auth.save();
 4. `level >= 门槛` → 放行。
 5. 所属权限组的放行条目覆盖这个操作 → 放行；否则拒。`tool-group:` 条目按请求的 `toolGroups` 比，其余按能力串匹配（通配同 `deniedCapabilities`），写法不对的条目不命中；成员指向没定义的组不放行。
 
-门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫交来的是普通门槛：范围内门槛要由判定这次动作在不在范围内的一方来用，守卫不经判定。另有 `meetsLevel(identity, threshold)`：只看等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
+门槛（`authority-manager.ts` 的 `authorize`）：`authorityOverrides[cap].level` 写了且写对时取它，否则取请求的 `level`（工具与指令是权限声明的普通门槛，会话设置项是字段声明的门槛，没写的只有 owner），按 `thresholdRank` 比高低（只有 owner 为正无穷）。参考实现的守卫按生效声明取门槛：普通门槛；带取用判定（`take`）、要取的全部对授权身份在范围内（api-authority 的 `takeInScope`）且声明了范围内门槛时取范围内门槛。另有 `meetsLevel(identity, threshold)`：只看等级够不够（owner 恒过、封禁恒不过），不看能力、权限组与硬禁，给会话设置按层固定的门槛用。owner 等级 `OWNER_RANK = +Infinity`，未登记身份的等级 `DEFAULT_AUTHORITY = 0`。
 
 ### 6.2 确认轴（轴 B，对 owner 同样生效）
 
-confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：硬禁与封禁拒；门槛（`authorize`，轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
+confirm 与等级**正交**，对 owner 同样生效。守卫顺序见 [api-authority 的守卫流程](../api/api-authority.md#守卫流程-门槛、确认与出卡)：取用判定里有拒的拒；硬禁与封禁拒；门槛（`authorize`，轴 A）过了、不用确认（轴 B）的放行；其余指令拒或问发出者，工具出卡或拒（`packages/plugin-authority/src/index.ts`）。
 
 确认怎么做（`packages/plugin-authority/src/index.ts` 的守卫）：
 - 要不要确认取生效的声明：插件声明的 `confirm`，owner 在 `authorityOverrides` 里写了的按写的（`policyOf`，`authority-manager.ts`）。覆盖不分人，对所有会话、所有人的一轮生效。
 - 免确认只有 `skipConfirm`（scheduler 触发的指令），且只在**这一轮的授权身份是 owner** 时（守卫上下文的 `actor`，不看物理发言者）；它**不绕 `authorize`**（仍评估等级，防提权）。
 - 指令：调 `confirmIntent` 向发出者本人核对意图（plugin-commands 只给人亲手输入的指令带上）；没有就拒。
-- 工具：出一张审批卡，要确认的只有 owner 能批，只是门槛不够的够门槛的人能批。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的授权身份执行，不换成批的人。审批服务不在时立即拒。
+- 工具：出一张审批卡，要确认的只有 owner 能批，只是门槛不够的够门槛的人能批；取别的会话的东西时，范围外的目标都属于同一个主人、又不是 owner 的，他本人也能批（请求带 `holder`）。只在人亲手发起的一轮出（`authority-model.ts` 的 `originKind` 为 `hand`，含它的续做与派出的子任务，不论在哪个会话、是谁），出卡前的其余条件见 [plugin-authority](../plugins/plugin-authority.md)；发起它的那一轮不是人亲手的（定时任务、编排与它们派的子任务等）直接拒、不出卡。批过的调用照这一轮的授权身份执行，不换成批的人。审批服务不在时立即拒。
 
 ### 6.3 网络出口（SSRF）
 

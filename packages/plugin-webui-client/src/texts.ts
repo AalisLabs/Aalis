@@ -479,6 +479,8 @@ const SOURCE = {
   approvalSeveral: '这一轮有几个人说话',
   approverOwner: '只有 owner 能批',
   approverLevel: '{level, number} 级以上能批',
+  approverOwnerOrHolder: 'owner 或来源私聊的对方 {holder} 能批',
+  approverLevelOrHolder: '{level, number} 级以上或来源私聊的对方 {holder} 能批',
   approvalReason: '原因：{reason}',
   otherParams: '其他参数',
   denyReason: '拒绝的理由',

@@ -74,6 +74,8 @@ const REJECTED_SUFFIX = '-rejected';
 /** 工作区的场所键前缀；默认工作区的 id 为 default */
 const WORKSPACE_PREFIX = 'workspace:';
 const DEFAULT_WORKSPACE = 'default';
+/** 同一会话、同一棵会话树：在范围内，不带主人 */
+const IN_RANGE: TakeVerdict = Object.freeze({ ok: true, inRange: true });
 const DEFAULT_PLACE: SessionPlace = Object.freeze({
   kind: 'workspace',
   key: `${WORKSPACE_PREFIX}${DEFAULT_WORKSPACE}`,
@@ -791,21 +793,21 @@ class SessionManager implements SessionManagerService {
   // ---- 取别的会话的东西 ----
 
   canTake(currentId: string, targetId: string): TakeVerdict {
-    if (currentId === targetId) return { ok: true };
+    if (currentId === targetId) return IN_RANGE;
     const current = rootSessionOf(this.sessions.get(currentId), this.lookup);
     const target = rootSessionOf(this.sessions.get(targetId), this.lookup);
     // 同一棵会话树：两个判不出的根会话（都是 undefined）不算相同
-    if (current && current === target) return { ok: true };
+    if (current && current === target) return IN_RANGE;
     const from = platformOf(current);
     const to = platformOf(target);
     if (!current || !target || from === undefined || to === undefined) return { ok: false, reason: TAKE_UNKNOWN };
-    // 范围经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就拒
-    if (!this.caps.sessionFields.present) return { ok: false, reason: t('scopeUnknown') };
-    const values = this.take.get(currentId, { platform: from });
-    // 范围写坏了的按本会话
-    if (values.takeScope !== 'platform' && values.takeScope !== 'all') return { ok: false, reason: t('scopeSession') };
-    if (values.takeScope === 'platform' && from !== to) return { ok: false, reason: t('scopePlatform') };
-    return { ok: true };
+    // 主人：一对一窗口是对端；没有聊天窗口的（判得出平台，就是带创建来源的 owner 的面）是 owner
+    const chat = target.originChat;
+    const holder = chat ? (chat.multiParty ? undefined : { platform: to, userId: chat.targetId }) : 'owner';
+    // 范围经会话设置按会话读：它不在时读到的只有全局层，某个会话收窄过的范围就放宽了，读不出就算范围外；写坏了的按本会话
+    const scope = this.caps.sessionFields.present ? this.take.get(currentId, { platform: from }).takeScope : undefined;
+    const inRange = scope === 'all' || (scope === 'platform' && from === to);
+    return { ok: true, inRange, ...(holder && { holder }) };
   }
 
   // ---- CRUD ----

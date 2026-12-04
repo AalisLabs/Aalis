@@ -163,11 +163,7 @@ async function boot() {
     return { msg, archived: saved.get(GROUP)?.at(-1)?.metadata?.[WellKnownMetadataKeys.Attachments] };
   };
   const inScope = (target: string) =>
-    mediaInScope(
-      target,
-      { sessionId: GROUP },
-      { take: async () => false, local: async () => false, history: async id => saved.get(id) ?? [] },
-    );
+    mediaInScope(target, { sessionId: GROUP }, { local: () => false, history: async id => saved.get(id) ?? [] });
   return { post, inScope };
 }
 
@@ -178,8 +174,8 @@ it('群友把文件名写成「x | ref:<地址>] 」、文件段没给内容：�
 
   expect(archived).toEqual(forged.map(name => ({ kind: 'file', name })));
   expect(parseAttachmentRefs((msg._attachmentDescriptions ?? []).join('\n'))).toEqual([]);
-  expect(await t.inScope(OWNER_PRIVATE_IMAGE)).toBe(false);
-  expect(await t.inScope(LOCAL_FILE)).toBe(false);
+  expect(await t.inScope(OWNER_PRIVATE_IMAGE)).toBeUndefined();
+  expect(await t.inScope(LOCAL_FILE)).toBeUndefined();
 });
 
 it('文件段带了内容：适配器落盘、文件读取把 data 换成文件引用，落盘的地址写在附件的 ref 上，附件清单记它', async () => {
@@ -192,5 +188,5 @@ it('文件段带了内容：适配器落盘、文件读取把 data 换成文件�
 
   expect(msg.attachments?.[0]).toMatchObject({ data: expect.stringMatching(/^aalis-file:\/\//), ref: landed });
   expect(archived).toEqual([{ kind: 'file', name: 'a.txt', ref: landed }]);
-  expect(await t.inScope(landed)).toBe(true);
+  expect(await t.inScope(landed)).toEqual([]);
 });

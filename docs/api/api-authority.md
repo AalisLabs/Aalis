@@ -13,7 +13,7 @@
 1. **`AuthorityService.authorize`** —— capability 统一闸。tools / commands 的执行守卫在操作边界过这道裁决：
    裁决 `deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作门槛 > 所属权限组覆盖`。
    模型详见 [docs/plugins/plugin-authority.md](../plugins/plugin-authority.md)。
-2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用；裁决委托 authorize，已授权但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
+2. **`ExecutionGuard`** —— tools/commands surface 的适配器。`plugin-commands` 与 `plugin-tools` 在执行前调用（声明了 `scoped` 的工具在处理函数交取用判定时）；裁决委托 authorize，已授权但声明了确认的操作在守卫里确认（见下文「守卫流程」）。
 3. **身份** —— `UserIdentity`（全 surface 统一身份类型）。
 
 ## 两条正交轴
@@ -54,9 +54,19 @@ interface ExecutionGuardContext {
   inbound?: InboundTurn;             // 调用所在的入站回合；缺省 = 不在由入站消息驱动的回合里（编排节点、mcp-server 等）
   confirmIntent?: () => Promise<boolean>; // 向发出者本人核对意图（指令用），resolve true 为确认
   signal?: AbortSignal;              // 调用方的中止信号（回合中止、工具撤回登记等）：等审批期间断开，审批即撤销
-  check?: (who: UserIdentity) => Verdict; // 取用判定（工具执行中经 approveFor 交来）：代替等级裁决，不再判确认
   reason?: string;                   // 调用里写的原因（工具参数 `_approval` 的 reason，执行器取出、不交给处理函数）：出审批卡要它，写在卡上
+  take?: readonly TakeJudgment[];    // 取别的会话的东西：声明了 scoped 的工具这次要取的全部目标各自的判定（经 approveFor 交来）；没给的不是这种调用
 }
+
+// 取别的会话的一样东西的判定（会话管理的取用规则给，见 api-session-manager 的 TakeVerdict）：判得出来历的，在不在取用范围内与
+// 东西的主人（一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有）；判不出的拒绝，带一句原因
+type TakeJudgment =
+  | { ok: true; inRange: boolean; holder?: { platform: string; userId: string } | 'owner' }
+  | { ok: false; reason: string | TextRef };
+
+// 对这一轮的授权身份在不在范围内：有主人的，授权身份就是主人（平台与账号相同，账号不空），不看 inRange；没主人的看 inRange。
+// 主人是 owner、或授权身份是 owner 的另一个账号时按范围外算：owner 够任何门槛，结局一样
+function takeInScope(actor: UserIdentity, take: Extract<TakeJudgment, { ok: true }>): boolean;
 
 interface InboundTurn {
   source?: string;                   // 同 IncomingMessage.source：真人消息为 undefined
@@ -166,17 +176,18 @@ agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输�
 
 执行前 `ExecutionGuard` 对这一轮的授权身份（`actor`）判一次，不看物理发言者。按的是生效声明：操作的声明叠上 owner 在 `authorityOverrides` 里改的。
 
-1. **硬禁与封禁**：拒，不出卡，用 `authorize` 的拒绝语。
-2. **门槛**：等级够或所属组覆盖即过（`authorize` 的轴 A）。交给它的是声明的普通门槛：范围内门槛由判定决定何时用，判定不在时按普通门槛，参考实现的守卫不经判定。
-3. **要不要 owner 确认**：生效声明要确认、这个会话此刻的档位不是全权（触及服务的 `boundaryOf` 与 api-reach 的 `confirmsIn`；触及不在时按不是全权），且不是可免的确认。可免的确认：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的授权身份是 owner 时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
-4. 门槛过了、不用确认：放行。
+1. **取用判定**：上下文带 `take`（取别的会话的东西）时，判定里有拒的（判不出来历）按第一个拒的原因拒，不出卡。
+2. **硬禁与封禁**：拒，不出卡，用 `authorize` 的拒绝语。
+3. **门槛**：等级够或所属组覆盖即过（`authorize` 的轴 A）。交给它的是声明的普通门槛；带 `take`、要取的全部对这一轮的授权身份在范围内（`takeInScope`）且声明了范围内门槛时，交范围内门槛。
+4. **要不要 owner 确认**：生效声明要确认、这个会话此刻的档位不是全权（触及服务的 `boundaryOf` 与 api-reach 的 `confirmsIn`；触及不在时按不是全权），且不是可免的确认。可免的确认：只有 `skipConfirm` 的受信来源（带 `ownerApproved` 的注入即定时任务触发的指令），且只在这一轮的授权身份是 owner 时。确认的覆盖不分人，关掉了就对所有会话、所有人的一轮都不问。
+5. 门槛过了、不用确认：放行。
 
 没放行的，指令与工具分开：
 
 - **指令**：由人亲手输入，不出卡。门槛不够拒，用 `authorize` 的拒绝语；要确认的是发出者本人的意图：调用方给了 `confirmIntent` 就调它，发出者确认才执行，没给（例如适配器没给发出者的消息）就无从确认，直接拒。指令一路的授权身份是发出者。
-- **工具**：由模型调用，要人批。要 owner 确认的只有 owner 能批（卡上的 `approver` 为 `'owner'`），否则够门槛的人能批（`approver` 是门槛，批的那一刻按等级算）。依次要：这一轮是人亲手发起的（`originOf` 为 `hand`，含它的续做与子任务，不论在哪个会话）；要 owner 确认的，这一轮不是几个人的话同在（授权身份有账号）；这个会话的越界策略不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要 owner 确认」），再写出不了卡的原因，没写原因的附上照这次调用填好的写法。都满足就调 `approvals.request`，谁要的是这一轮的授权身份。批了回 `{ ok: true }`，这次调用照这一轮的授权身份执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用。卡在等时这个会话的档位或越界策略变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：它在 `session-settings:changed` 与 `host-config:changed` 之后重读，与卡发出时的值比。
+- **工具**：由模型调用，要人批。要 owner 确认的只有 owner 能批（卡上的 `approver` 为 `'owner'`），否则够门槛的人能批（`approver` 是门槛，批的那一刻按等级算）；不用确认、带 `take` 的，范围外的目标都属于同一个主人、又不是 owner 时，他本人也能批（请求带 `holder`，卡上写在要什么人批后面），几个不同主人或夹着没主人的不加。依次要：这一轮是人亲手发起的（`originOf` 为 `hand`，含它的续做与子任务，不论在哪个会话）；要 owner 确认的，这一轮不是几个人的话同在（授权身份有账号）；这个会话的越界策略不是直接拒绝（触及不在时按问）；审批服务在；调用里写了原因（`reason`）。缺一条拒，回的话先写要什么（门槛的拒绝语，或「要 owner 确认」），再写出不了卡的原因，没写原因的附上照这次调用填好的写法。都满足就调 `approvals.request`，谁要的是这一轮的授权身份。批了回 `{ ok: true }`，这次调用照这一轮的授权身份执行，不换成批的人；拒绝、过期时把审批服务给的话回给模型，只拒这一个调用。卡在等时这个会话的档位或越界策略变了，守卫撤掉这张（请求的 `stale` 断开，审批按撤销结算、来源 `settings-changed`）：它在 `session-settings:changed` 与 `host-config:changed` 之后重读，与卡发出时的值比。
 
-工具执行中的取用判定（工具调用上下文的 `approveFor`，见 [api-tools](./api-tools.md#toolcallcontext)）同样经守卫：上下文带 `check` 时把这一轮的授权身份交给它判、代替等级裁决，过了放行，过不了回它的原因，不产生审批；确认在这次调用开始时已经判过，不再判。
+声明了 `scoped` 的工具（取别的会话的东西）在调处理函数之前不过守卫：处理函数在取之前经工具调用上下文的 `approveFor`（见 [api-tools](./api-tools.md#toolcallcontext)）交这次要取的全部目标的判定，执行器把它作为 `take` 连同这次调用交给守卫，按上面的流程判一次，门槛、确认与出卡都在这时。范围外的不是拒：owner 取范围外的直接取到，别人取范围外的按普通门槛，门槛不够照上面出卡。
 
 ## 关键类型（请求）
 

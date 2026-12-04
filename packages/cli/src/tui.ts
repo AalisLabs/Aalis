@@ -673,7 +673,7 @@ export class Tui implements Omit<SessionViewSink, 'configChanged'> {
           : t('cardSubject', { tool, session }),
       labels: FACT_LABELS,
       several: t('askerSeveral'),
-      approver: card.approver === 'owner' ? t('approverOwner') : t('approverLevel', { level: card.approver }),
+      approver: whoCanApprove(card),
       approve: t('approve'),
       deny: t('deny'),
       keys: t('cardKeys'),
@@ -840,6 +840,13 @@ const FACT_LABELS = {
   patch: t('factPatch'),
   params: t('factParams'),
 };
+
+/** 卡上「要什么人批」：几级以上或只有 owner；带着来源私聊的对方的，写他也能批 */
+function whoCanApprove({ approver, holder }: Approval): TextRef {
+  const who = holder && `${holder.platform}:${holder.userId}`;
+  if (approver === 'owner') return who ? t('approverOwnerOrHolder', { holder: who }) : t('approverOwner');
+  return who ? t('approverLevelOrHolder', { level: approver, holder: who }) : t('approverLevel', { level: approver });
+}
 
 /**
  * 卡上的事实：标签（已按读者渲染）与原文。子会话里的审批先写来源链的各级标题（已渲染），以「 › 」相接；标题里的换行与

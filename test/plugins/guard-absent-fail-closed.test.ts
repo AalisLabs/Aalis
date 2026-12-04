@@ -1,6 +1,6 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ExecutionGuardContext, OperationPolicy } from '../../packages/api-authority/src/index.js';
+import type { ExecutionGuardContext, OperationPolicy, TakeJudgment } from '../../packages/api-authority/src/index.js';
 import { type CommandPolicy, commands } from '../../packages/api-commands/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -132,30 +132,35 @@ describe('tools：没有守卫时 fail-closed', () => {
     expect(ran).toEqual([]);
   });
 
-  it('取用判定（approveFor）在没有守卫时直接按这次调用的授权身份判、不出审批，回合里的调用也一样', async () => {
+  it('声明了 scoped 的工具：处理函数之前不判，取用判定按同一口径判（门槛高于默认等级的拒绝，范围内门槛不看），判定里有拒的照它拒，回合里的调用也一样', async () => {
     const registry = makeToolRegistry(silent);
-    registry.register(
-      {
-        policy: { level: 0, confirm: false },
-        definition: {
-          type: 'function',
-          function: { name: 'take', description: 'take', parameters: { type: 'object', properties: {} } },
+    const inRange: TakeJudgment[] = [{ ok: true, inRange: true }];
+    for (const [name, policy, take] of [
+      ['take-open', { level: 0, confirm: false }, inRange],
+      ['take-owner', { level: 'owner', inScope: 0, confirm: false }, inRange],
+      ['take-unknown', { level: 0, confirm: false }, [{ ok: false, reason: '<判不出来历>' }]],
+    ] as const) {
+      registry.register(
+        {
+          policy,
+          scoped: true,
+          definition: {
+            type: 'function',
+            function: { name, description: name, parameters: { type: 'object', properties: {} } },
+          },
+          handler: async (_args, ctx) => {
+            const verdict = await ctx.approveFor(take);
+            return verdict.ok ? 'taken' : `refused: ${String(verdict.reason)}`;
+          },
         },
-        handler: async (_args, ctx) => {
-          const verdict = await ctx.approveFor(who =>
-            who.userId === 'a' ? { ok: true } : { ok: false, reason: `${who.userId} 取不到` },
-          );
-          return verdict.ok ? 'taken' : String(verdict.reason);
-        },
-      },
-      'test',
-      'test',
-    );
-    const inTurn = { sessionId: 's', inbound: {}, turnId: 't1', callId: 'c1' };
-    const a = { platform: 'test', userId: 'a' };
-    const b = { platform: 'test', userId: 'b' };
-    expect((await registry.execute('take', {}, toolRequest({ ...inTurn, actor: a }))).content).toBe('taken');
-    expect((await registry.execute('take', {}, toolRequest({ ...inTurn, actor: b }))).content).toBe('b 取不到');
+        'test',
+        'test',
+      );
+    }
+    const inTurn = toolRequest({ sessionId: 's', inbound: {}, turnId: 't1', callId: 'c1' });
+    expect((await registry.execute('take-open', {}, inTurn)).content).toBe('taken');
+    expect((await registry.execute('take-owner', {}, inTurn)).content).toMatch(/^refused: .*@aalis\/plugin-authority/);
+    expect((await registry.execute('take-unknown', {}, inTurn)).content).toBe('refused: <判不出来历>');
   });
 });
 

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type OperationPolicy, UNDECLARED_POLICY } from '../../packages/api-authority/src/index.js';
+import {
+  type ExecutionGuardContext,
+  type OperationPolicy,
+  UNDECLARED_POLICY,
+} from '../../packages/api-authority/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
@@ -19,6 +23,7 @@ import sessionTools from '../../packages/plugin-tool-session/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
 import { backgroundTaskTools } from '../../packages/plugin-tools/src/background-tools.js';
 import workflow from '../../packages/plugin-workflow/src/index.js';
+import { toolRequest } from '../fixtures/tool-call.js';
 import { type Around, memoryAndModel, onebotOnline, toolPlugins } from '../fixtures/tool-plugins.js';
 
 // ════════════════════════════════════════════════════════════
@@ -208,6 +213,43 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       recent_messages: ['owner', 1],
       memory_recall: ['owner', 1],
     });
+  });
+
+  it('取一样东西的七个声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（按条过滤的两个不声明）', async () => {
+    /** 每个插件的这几个工具各调一次（参数过得了参数表），交出守卫收到的 [工具名, 带没带判定] */
+    const guardedOf = async (definition: PluginDefinition, calls: Record<string, object>, around: Around = {}) => {
+      const registry = await plugins.boot(definition, {}, around);
+      const guarded: ExecutionGuardContext[] = [];
+      registry.setExecutionGuard(async ctx => {
+        guarded.push(ctx);
+        return { ok: false, reason: 'zz-拒' };
+      });
+      for (const [name, args] of Object.entries(calls)) {
+        await registry.execute(name, args as Record<string, unknown>, toolRequest({ sessionId: 's', inbound: {} }));
+      }
+      return guarded.map(ctx => [ctx.name, ctx.take !== undefined]);
+    };
+    const image = 'data:image/png;base64,AAAA';
+    const guarded = [
+      ...(await guardedOf(sessionTools, { session_get_history: { session_id: 'zz-other' } }, memoryAndModel)),
+      ...(await guardedOf(
+        toolOnebot,
+        {
+          onebot_get_session_history: { target_type: 'group', target_id: '1' },
+          onebot_get_msg: { message_id: '1' },
+          onebot_get_forward_msg: { id: '1' },
+          onebot_recall_self: { group_id: '1' },
+        },
+        onebotOnline,
+      )),
+      ...(await guardedOf(imageSender, { send_attachment: { kind: 'image', url: 'https://example.invalid/a.png' } })),
+      ...(await guardedOf(media, { analyze_image: { image } })),
+      ...(await guardedOf(memoryHistory, { recent_messages: {} }, memoryAndModel)),
+    ];
+    expect(guarded.filter(([, take]) => !take)).toEqual([['recent_messages', false]]);
+    expect(guarded.filter(([, take]) => take).map(([name]) => name)).toEqual(
+      expect.arrayContaining(['send_attachment', 'analyze_image']),
+    );
   });
 
   it('onebot 的其余 27 个（群管、资料、互动、请求处理）0 级、不确认', async () => {

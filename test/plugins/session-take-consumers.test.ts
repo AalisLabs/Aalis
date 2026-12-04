@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { authority } from '../../packages/api-authority/src/index.js';
+import { authority, type TakeJudgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
@@ -25,17 +25,18 @@ import { ONEBOT_TYPES, sessionValuesPlugin, startSettings } from '../fixtures/se
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
-// 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取；工具经工具调用上下文的 approveFor 问，照它的结论。
-// 范围取默认（同平台），另有几条只把取的一方或只把目标的本会话层设成本会话：范围按取的一方判。
-// - 读历史的两个工具都经会话历史服务的 getHistory；拒绝时服务回 { error: 原因 }，session_get_history 照交，
-//   onebot_get_session_history 报错
-// - onebot_get_msg 取到的消息按它所在的窗口找会话过规则；判不出对端的（她自己发的私聊消息）按判不出拒绝，那个窗口还没有会话的
-//   报错，不放行时报错
-// - onebot_recall_self 指定的目标会话过规则，不放行时在读发出记录之前报错：报错里没有她在那里说的话，也不撤回；指定的群或人还
-//   没有会话时同样报错
-// - onebot_get_forward_msg 取的转发按收到它的会话过规则，有一个过得了就行：命中适配器缓存的与没展开过、要按 id 当场获取的一样，
-//   当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
-// - 跨会话历史：被动注入与 recent_messages 同一种判法。查询超取后逐条过规则，被拒的再多也不占名额
+// 取别的会话的东西，消费方只调会话管理的规则（契约的包装函数），不看是谁要取。工具把这次要取的目标的判定经工具调用上下文的
+// approveFor 交出、照它的结论（门槛与出卡由守卫判，见 actor-approvals.test.ts；这里的 approveFor 记下交来的判定，有拒的回第一个
+// 拒的）；只看范围的（被动注入、recent_messages）把范围外的当不许。范围取默认（同平台），另有几条只把取的一方或只把目标的
+// 本会话层设成本会话：范围按取的一方判。
+// - 读历史的两个工具都经会话历史服务的 getHistory 交目标会话的判定；拒绝时服务回 { error: 原因 }，session_get_history 照交，
+//   onebot_get_session_history 报错；还没有会话的报错
+// - onebot_get_msg 取到的消息按它所在的窗口找会话交判定；判不出对端的（她自己发的私聊消息）、那个窗口还没有会话的按判不出拒绝
+// - onebot_recall_self 交指定的目标会话的判定，不放行时在读发出记录之前报错：报错里没有她在那里说的话，也不撤回；指定的群或人
+//   还没有会话时同样报错
+// - onebot_get_forward_msg 取的转发在收到它的几处里挑一处交：在范围内的优先，其次判得出来历的；命中适配器缓存的与没展开过、要按
+//   id 当场获取的一样，当场获取的过了才获取；没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
+// - 跨会话历史：被动注入与 recent_messages 同一种判法，范围外的不带。查询超取后逐条过规则，被拒的再多也不占名额
 // ════════════════════════════════════════════════════════════
 
 const SELF = '10000';
@@ -52,6 +53,29 @@ const A = { platform: 'onebot', userId: '30001' };
 /** 平台替身认得的账号：工具的平台动作按账号找实例（OneBot 适配器的扩展 callActionAs） */
 const ACCOUNT = [{ id: `onebot:${SELF}`, platform: 'onebot', selfId: SELF, status: 'online' as const }];
 const OWNER = { platform: 'onebot', userId: '39999' };
+/** 交来的判定：在范围内或范围外，私聊带着对端（主人） */
+const IN: TakeJudgment = { ok: true, inRange: true };
+const OUT: TakeJudgment = { ok: true, inRange: false };
+const heldBy = (userId: string, inRange: boolean): TakeJudgment => ({
+  ok: true,
+  inRange,
+  holder: { platform: 'onebot', userId },
+});
+
+/** 工具调用上下文：approveFor 记下交来的判定，给了 approveFor 的照它判，否则照 toolContext 的 */
+function judgedContext(actor: string, approveFor?: ToolCallContext['approveFor']) {
+  const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: actor });
+  const judged: Array<readonly TakeJudgment[]> = [];
+  const judge = approveFor ?? ctx.approveFor;
+  const callCtx: ToolCallContext = {
+    ...ctx,
+    approveFor: take => {
+      judged.push(take);
+      return judge(take);
+    },
+  };
+  return { callCtx, judged };
+}
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -120,25 +144,23 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     });
     apps.push(started.app);
     await scopeToSession(started.admin, sessionScoped);
-    const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
-    const callCtx = approveFor ? { ...ctx, approveFor } : ctx;
-    return { call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, callCtx) };
+    const { callCtx, judged } = judgedContext(A.userId, approveFor);
+    return { judged, call: (name: string, args: Record<string, unknown>) => recorder.call(name, args, callCtx) };
   }
 
-  it('session_get_history 与 onebot_get_session_history：群里读同平台别人的私聊放行；别的平台的回原因，还没有会话的报错', async () => {
-    const { call } = await setup();
+  it('session_get_history 与 onebot_get_session_history：交目标会话的判定（同平台别人的私聊在范围内、主人是对端，别的平台的在范围外），还没有会话的报错', async () => {
+    const { call, judged } = await setup();
     expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toMatchObject({ ok: true });
-    expect(JSON.parse(await call('session_get_history', { session_id: X1 }))).toEqual({
-      error: expect.stringContaining('同平台'),
-    });
+    expect(JSON.parse(await call('session_get_history', { session_id: X1 }))).toMatchObject({ ok: true });
     const onebot = (targetId: string) =>
       call('onebot_get_session_history', { target_type: 'private', target_id: targetId });
     expect(JSON.parse(await onebot('30002'))).toMatchObject({ ok: true, sessionId: PB });
     await expect(onebot('30009')).rejects.toThrow('还没有会话');
+    expect(judged).toEqual([[heldBy('30002', true)], [OUT], [heldBy('30002', true)]]);
   });
 
-  it('onebot_get_msg：本群与同平台别人私聊里的照常；她自己发的私聊消息、没有会话的私聊里的判不出，报错不带原文与号码', async () => {
-    const { call } = await setup();
+  it('onebot_get_msg：交消息所在会话的判定；她自己发的私聊消息、没有会话的私聊里的判不出，报错不带原文与号码', async () => {
+    const { call, judged } = await setup();
     const get = (id: number) => call('onebot_get_msg', { message_id: String(id) });
     expect(JSON.parse(await get(101))).toMatchObject({ message: '<群里的>' });
     expect(JSON.parse(await get(102))).toMatchObject({ message: '<B 的私聊里的>' });
@@ -154,27 +176,21 @@ describe('读历史的工具与 onebot_get_msg 过规则', () => {
     const own = await refused(104);
     expect(own).toContain('判不出');
     expect(own).not.toContain('<她发的私聊消息>');
+    expect(judged).toEqual([[IN], [heldBy('30002', true)]]);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时读同平台私聊的历史与消息都回限于本会话，报错不带原文；只把私聊设成本会话时群照常取', async () => {
+  it('范围按取的一方判：群的本会话层设成本会话时同平台私聊交范围外的判定；只把私聊设成本会话时在范围内', async () => {
     const scoped = await setup([G1]);
-    expect(JSON.parse(await scoped.call('session_get_history', { session_id: PB }))).toEqual({
-      error: expect.stringContaining('限于本会话'),
-    });
-    const refused = await scoped.call('onebot_get_msg', { message_id: '102' }).then(
-      () => '',
-      (err: Error) => err.message,
-    );
-    expect(refused).toContain('限于本会话');
-    expect(refused).not.toContain('<B 的私聊里的>');
+    await scoped.call('session_get_history', { session_id: PB });
+    await scoped.call('onebot_get_msg', { message_id: '102' });
+    expect(scoped.judged).toEqual([[heldBy('30002', false)], [heldBy('30002', false)]]);
     const target = await setup([PB]);
-    expect(JSON.parse(await target.call('session_get_history', { session_id: PB }))).toMatchObject({ ok: true });
-    expect(JSON.parse(await target.call('onebot_get_msg', { message_id: '102' }))).toMatchObject({
-      message: '<B 的私聊里的>',
-    });
+    await target.call('session_get_history', { session_id: PB });
+    await target.call('onebot_get_msg', { message_id: '102' });
+    expect(target.judged).toEqual([[heldBy('30002', true)], [heldBy('30002', true)]]);
   });
 
-  it('取用判定拒绝时两个工具照它拒绝，回它给的原因', async () => {
+  it('取用判定拒绝时照它拒绝，回它给的原因，不交原文', async () => {
     const { call } = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
     expect(JSON.parse(await call('session_get_history', { session_id: PB }))).toEqual({ error: '<取用判定给的原因>' });
     await expect(call('onebot_get_msg', { message_id: '102' })).rejects.toThrow('<取用判定给的原因>');
@@ -222,17 +238,17 @@ describe('onebot_recall_self 过规则', () => {
     apps.push(started.app);
     sm = started.sm;
     await scopeToSession(started.admin, sessionScoped);
-    const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
-    const callCtx = approveFor ? { ...ctx, approveFor } : ctx;
+    const { callCtx, judged } = judgedContext(A.userId, approveFor);
     return {
       deleted,
       asked,
+      judged,
       call: (args: Record<string, unknown>) => recorder.call('onebot_recall_self', args, callCtx),
     };
   }
 
-  it('本会话与同平台别人的私聊照常撤回；还没有会话的私聊报错，不读发出记录、不撤回，报错不带她在那里说的话', async () => {
-    const { call, deleted, asked } = await setup();
+  it('交目标会话的判定：本会话与同平台别人的私聊照常撤回；还没有会话的私聊报错，不读发出记录、不撤回，报错不带她在那里说的话', async () => {
+    const { call, deleted, asked, judged } = await setup();
     expect(await call({})).toContain('<群里她说的>');
     expect(await call({ user_id: '30002' })).toContain('<B 私聊里她说的>');
     expect(deleted).toEqual([201, 203]);
@@ -244,19 +260,16 @@ describe('onebot_recall_self 过规则', () => {
     expect(refused).not.toContain('<会话表里没有的私聊里她说的>');
     expect(deleted).toEqual([201, 203]);
     expect(asked).not.toContain(P9);
+    expect(judged).toEqual([[IN], [heldBy('30002', true)]]);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时撤回同平台私聊里的回限于本会话、不撤回；只把私聊设成本会话时照常撤回', async () => {
+  it('范围按取的一方判：群的本会话层设成本会话时同平台私聊交范围外的判定；只把私聊设成本会话时在范围内', async () => {
     const scoped = await setup([G1]);
-    const refused = await scoped.call({ user_id: '30002' }).then(
-      () => '',
-      (err: Error) => err.message,
-    );
-    expect(refused).toContain('限于本会话');
-    expect(refused).not.toContain('<B 私聊里她说的>');
-    expect(scoped.deleted).toEqual([]);
+    await scoped.call({ user_id: '30002' });
+    expect(scoped.judged).toEqual([[heldBy('30002', false)]]);
     const target = await setup([PB]);
-    expect(await target.call({ user_id: '30002' })).toContain('<B 私聊里她说的>');
+    await target.call({ user_id: '30002' });
+    expect(target.judged).toEqual([[heldBy('30002', true)]]);
   });
 
   it('取用判定拒绝时照它拒绝：回它给的原因，不读发出记录、不撤回', async () => {
@@ -292,6 +305,8 @@ describe('onebot_get_forward_msg 过规则', () => {
     'F-b': entry([PB], '<B 私聊里收到的>'),
     'F-x': entry([X1], '<别的平台收到的>'),
     'F-both': entry([X1, G2], '<两处都收到的>'),
+    'F-held': entry([X1, PB], '<别的平台与 B 私聊里都收到的>'),
+    'F-late': entry([P9, X1], '<会话表里没有的私聊与别的平台都收到的>'),
     'F-none': entry([], '<没记会话的>'),
     'R-b': receipt('R-b', [PB], '<B 私聊里现拉的>'),
     'R-x': receipt('R-x', [X1], '<别的平台现拉的>'),
@@ -299,8 +314,8 @@ describe('onebot_get_forward_msg 过规则', () => {
     raw: { messages: [{ type: 'node', data: { nickname: '甲', content: '<原始数据>' } }] },
   };
 
-  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定 */
-  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor']) {
+  /** sessionScoped 里的会话本会话层的取用范围设成本会话；approveFor 给了时代替工具调用上下文的取用判定；actor 是这一轮的人 */
+  async function setup(sessionScoped: string[] = [], approveFor?: ToolCallContext['approveFor'], actor = A.userId) {
     const recorder = toolRecorder();
     const started = await startSettings({
       adapters: [
@@ -321,60 +336,59 @@ describe('onebot_get_forward_msg 过规则', () => {
     });
     apps.push(started.app);
     await scopeToSession(started.admin, sessionScoped);
-    const ctx = toolContext({ sessionId: G1, platform: 'onebot', userId: A.userId });
-    const callCtx = approveFor ? { ...ctx, approveFor } : ctx;
-    return (id: string) => recorder.call('onebot_get_forward_msg', { id }, callCtx);
+    const { callCtx, judged } = judgedContext(actor, approveFor);
+    return { judged, get: (id: string) => recorder.call('onebot_get_forward_msg', { id }, callCtx) };
   }
 
-  it('别的群、同平台别人私聊里收到的与几处之一过得了的照常；只在别的平台收到的回原因，没记会话的判不出，报错不带原文', async () => {
-    const get = await setup();
+  it('几处里挑一处交：在范围内的优先（没主人的看取用范围，有主人的看是不是这一轮的人），没有就交第一处；没记会话的判不出，报错不带原文', async () => {
+    const { get, judged } = await setup();
     expect(await get('F-g2')).toContain('<别的群收到的>');
     expect(await get('F-b')).toContain('<B 私聊里收到的>');
+    expect(await get('F-x')).toContain('<别的平台收到的>');
     expect(await get('F-both')).toContain('<两处都收到的>');
-    const refused = (id: string) =>
-      get(id).then(
-        () => '',
-        (err: Error) => err.message,
-      );
-    const elsewhere = await refused('F-x');
-    expect(elsewhere).toContain('同平台');
-    expect(elsewhere).not.toContain('<别的平台收到的>');
-    const none = await refused('F-none');
+    expect(await get('F-held')).toContain('<别的平台与 B 私聊里都收到的>');
+    expect(await get('F-late')).toContain('<会话表里没有的私聊与别的平台都收到的>');
+    const none = await get('F-none').then(
+      () => '',
+      (err: Error) => err.message,
+    );
     expect(none).toContain('判不出');
     expect(none).not.toContain('<没记会话的>');
+    expect(judged).toEqual([[IN], [heldBy('30002', true)], [OUT], [IN], [OUT], [OUT]]);
+    const b = await setup([], undefined, '30002');
+    await b.get('F-held');
+    expect(b.judged, '这一轮的人是 B：B 私聊里的在范围内').toEqual([[heldBy('30002', true)]]);
   });
 
-  it('没展开过、要按 id 当场获取的：同平台别人私聊里收到的过了才获取；只在别的平台收到的回原因、不拉；没收到过的与原始数据判不出', async () => {
-    const get = await setup();
+  it('没展开过、要按 id 当场获取的：交了判定、过了才获取；没收到过的与原始数据判不出，不拉', async () => {
+    const { get, judged } = await setup();
     pulled.length = 0;
     expect(await get('R-b')).toContain('<B 私聊里现拉的>');
+    expect(await get('R-x')).toContain('<别的平台现拉的>');
+    expect(judged).toEqual([[heldBy('30002', true)], [OUT]]);
     const refused = (id: string) =>
       get(id).then(
         () => '',
         (err: Error) => err.message,
       );
-    expect(await refused('R-x')).toContain('同平台');
     expect(await refused('R-none')).toContain('判不出');
     const raw = await refused('raw');
     expect(raw).toContain('判不出');
     expect(raw).not.toContain('<原始数据>');
-    expect(pulled).toEqual(['R-b']);
+    expect(pulled).toEqual(['R-b', 'R-x']);
   });
 
-  it('范围按取的一方判：群的本会话层设成本会话时别的群收到的回限于本会话，报错不带原文；只把那个群设成本会话时照常', async () => {
+  it('范围按取的一方判：群的本会话层设成本会话时别的群收到的交范围外的判定；只把那个群设成本会话时在范围内', async () => {
     const scoped = await setup([G1]);
-    const refused = await scoped('F-g2').then(
-      () => '',
-      (err: Error) => err.message,
-    );
-    expect(refused).toContain('限于本会话');
-    expect(refused).not.toContain('<别的群收到的>');
+    await scoped.get('F-g2');
+    expect(scoped.judged).toEqual([[OUT]]);
     const target = await setup([G2]);
-    expect(await target('F-g2')).toContain('<别的群收到的>');
+    await target.get('F-g2');
+    expect(target.judged).toEqual([[IN]]);
   });
 
   it('取用判定拒绝时照它拒绝：缓存里的不交原文，没展开过的不拉', async () => {
-    const get = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
+    const { get } = await setup([], async () => ({ ok: false, reason: '<取用判定给的原因>' }));
     pulled.length = 0;
     await expect(get('F-g2')).rejects.toThrow('<取用判定给的原因>');
     await expect(get('R-b')).rejects.toThrow('<取用判定给的原因>');

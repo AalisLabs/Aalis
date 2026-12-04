@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TurnInput } from '../../packages/api-agent/src/index.js';
-import { authority, type OriginTurn, type UserIdentity } from '../../packages/api-authority/src/index.js';
+import {
+  authority,
+  type OriginTurn,
+  type TakeJudgment,
+  type UserIdentity,
+} from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { sessionDirName } from '../../packages/api-media/src/index.js';
@@ -23,10 +28,12 @@ import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // 发媒体、看图的工具与回复里的媒体标记接上会话管理的取用规则（真的会话管理，默认的范围：同平台）：
-// - send_attachment 与 analyze_image 按这次调用过 api-media 的 mediaScopeOf：别的会话的经契约的包装函数判，不看是谁要取，
-//   范围按取的一方；本机文件交给本机文件判法（主体用权限插件的 principalKind）。逐行的表跑 send_attachment，analyze_image 只核接线；
-// - 她回复里存储地址的标记过同一份判据：按回复的回合 id 取回这一轮的输入（agent:turn:before 记下的引用，插进来的输入也在），
-//   本机文件按这一轮的授权身份判；认不出这一轮的按无主体判。
+// - send_attachment 与 analyze_image 按这次调用过 api-media 的 mediaScopeOf：别的会话的经契约的包装函数换成取用判定，不看是谁
+//   要取，范围按取的一方，交给工具调用上下文的 approveFor、照它的结论（门槛与出卡由守卫判）；本机文件按本机文件判法直接判（主体用
+//   权限插件的 principalKind），取不了的不交；网址与 data URI 不取别的会话的东西，交空的判定。逐行的表跑 send_attachment，
+//   analyze_image 只核接线；
+// - 她回复里存储地址的标记过同一份判据，范围外的不转：按回复的回合 id 取回这一轮的输入（agent:turn:before 记下的引用，插进来的
+//   输入也在），本机文件按这一轮的授权身份判；认不出这一轮的按无主体判。
 // 存储、权限与工具服务是替身。
 // ════════════════════════════════════════════════════════════
 
@@ -51,9 +58,9 @@ const LOCAL = 'data:/downloads/zz-placeholder.png';
 const FILES = new Map<string, Uint8Array>([...[G2, PB, X1].map(imageOf), LOCAL].map(uri => [uri, PNG]));
 
 const SEND_OUT_OF_SCOPE =
-  '这个文件不在这一轮能取的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这个文件不在这一轮能取的范围里：本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人；会话媒体目录里认不出是哪个会话的也不能取';
 const VIEW_OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人';
+  '这张图不在这一轮能看的范围里：本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人；会话媒体目录里认不出是哪个会话的也不能看';
 
 const apps: App[] = [];
 afterEach(async () => {
@@ -169,47 +176,100 @@ async function setup(sessionScoped: string[] = []) {
   return { call, dispatch, replyIn };
 }
 
-/** 在 G1 里亲手发来的一轮的工具调用 */
-const inG1 = (who: { platform: string; userId: string }): ToolCallContext =>
-  toolContext({ sessionId: G1, platform: who.platform, userId: who.userId, inbound: {}, acceptsImages: true });
+/** 在 G1 里亲手发来的一轮的工具调用：approveFor 记下交来的判定，给了 refuse 时按它拒，否则照 toolContext 的 */
+function inG1(who: { platform: string; userId: string }, refuse?: string) {
+  const judged: Array<readonly TakeJudgment[]> = [];
+  const base = toolContext({
+    sessionId: G1,
+    platform: who.platform,
+    userId: who.userId,
+    inbound: {},
+    acceptsImages: true,
+  });
+  const ctx: ToolCallContext = {
+    ...base,
+    approveFor: async take => {
+      judged.push(take);
+      return refuse === undefined ? base.approveFor(take) : { ok: false, reason: refuse };
+    },
+  };
+  return { ctx, judged };
+}
 
-/** sessionScoped：本会话层的取用范围设成本会话的会话 */
-const ROWS: Array<[label: string, ctx: ToolCallContext, target: string, allowed: boolean, sessionScoped?: string[]]> = [
-  ['群成员取同平台别的群的', inG1(A), imageOf(G2), true],
-  ['群的本会话层设成本会话时，群成员取同平台别的群的', inG1(A), imageOf(G2), false, [G1]],
-  ['只把别的群设成本会话时，群成员取它的', inG1(A), imageOf(G2), true, [G2]],
-  ['群成员取同平台别人与她的私聊里的', inG1(A), imageOf(PB), true],
-  ['群成员取别的平台的会话里的', inG1(A), imageOf(X1), false],
-  ['群成员取本机文件', inG1(A), LOCAL, false],
-  ['owner 在群里亲手取本机文件', inG1(OWNER), LOCAL, true],
+const IN: TakeJudgment = { ok: true, inRange: true };
+const OUT: TakeJudgment = { ok: true, inRange: false };
+const PNG_URI = `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`;
+
+/** judgment：交给 approveFor 的判定，没有的是取不了、不交；sessionScoped：本会话层的取用范围设成本会话的会话 */
+const ROWS: Array<
+  [label: string, who: typeof A, target: string, judgment: TakeJudgment[] | undefined, sessionScoped?: string[]]
+> = [
+  ['群成员取同平台别的群的', A, imageOf(G2), [IN]],
+  ['群的本会话层设成本会话时，群成员取同平台别的群的', A, imageOf(G2), [OUT], [G1]],
+  ['只把别的群设成本会话时，群成员取它的', A, imageOf(G2), [IN], [G2]],
+  [
+    '群成员取同平台别人与她的私聊里的',
+    A,
+    imageOf(PB),
+    [{ ok: true, inRange: true, holder: { platform: 'onebot', userId: '30002' } }],
+  ],
+  ['群成员取别的平台的会话里的', A, imageOf(X1), [OUT]],
+  ['群成员取本机文件', A, LOCAL, undefined],
+  ['owner 在群里亲手取本机文件', OWNER, LOCAL, []],
 ];
 
 describe('send_attachment 与 analyze_image 按会话管理的取用规则与本机文件判法', () => {
-  it.each(ROWS)('send_attachment：%s', async (_label, ctx, target, allowed, sessionScoped) => {
+  it.each(ROWS)('send_attachment：%s', async (_label, who, target, judgment, sessionScoped) => {
     const { call } = await setup(sessionScoped);
+    const { ctx, judged } = inG1(who);
     const result = JSON.parse(String(await call('send_attachment', { kind: 'image', storage_uri: target }, ctx)));
     expect(result).toEqual(
-      allowed ? { ok: true, sent: { kind: 'image', via: 'storage_uri', ref: target } } : { error: SEND_OUT_OF_SCOPE },
+      judgment ? { ok: true, sent: { kind: 'image', via: 'storage_uri', ref: target } } : { error: SEND_OUT_OF_SCOPE },
     );
+    expect(judged).toEqual(judgment ? [judgment] : []);
   });
 
-  it('analyze_image 带这次调用判：owner 在群里亲手取本机文件能看，群成员取不到', async () => {
+  it('analyze_image 带这次调用判：owner 在群里亲手取本机文件能看（交空的判定），群成员取不到、不交', async () => {
     const { call } = await setup();
-    expect(await call('analyze_image', { image: LOCAL }, inG1(OWNER))).toMatchObject({
+    const owner = inG1(OWNER);
+    expect(await call('analyze_image', { image: LOCAL }, owner.ctx)).toMatchObject({
       images: [expect.stringMatching(/^data:image\/png;base64,/)],
     });
-    expect(JSON.parse(String(await call('analyze_image', { image: LOCAL }, inG1(A))))).toEqual({
+    expect(owner.judged).toEqual([[]]);
+    const member = inG1(A);
+    expect(JSON.parse(String(await call('analyze_image', { image: LOCAL }, member.ctx)))).toEqual({
       error: VIEW_OUT_OF_SCOPE,
     });
+    expect(member.judged).toEqual([]);
   });
 
-  it('别的会话的媒体经取用判定：它拒绝时 send_attachment 与 analyze_image 照它拒绝', async () => {
+  it('网址与 data URI 不取别的会话的东西：交空的判定', async () => {
     const { call } = await setup();
-    const refusing: ToolCallContext = { ...inG1(A), approveFor: async () => ({ ok: false, reason: '' }) };
-    const sent = await call('send_attachment', { kind: 'image', storage_uri: imageOf(G2) }, refusing);
-    expect(JSON.parse(String(sent))).toEqual({ error: SEND_OUT_OF_SCOPE });
-    const viewed = await call('analyze_image', { image: imageOf(G2) }, refusing);
-    expect(JSON.parse(String(viewed))).toEqual({ error: VIEW_OUT_OF_SCOPE });
+    const sender = inG1(A);
+    const url = 'https://example.invalid/a.png';
+    expect(JSON.parse(String(await call('send_attachment', { kind: 'image', url }, sender.ctx)))).toEqual({
+      ok: true,
+      sent: { kind: 'image', via: 'url', ref: url },
+    });
+    expect(sender.judged).toEqual([[]]);
+    const viewer = inG1(A);
+    expect(await call('analyze_image', { image: PNG_URI }, viewer.ctx)).toMatchObject({
+      images: [expect.stringMatching(/^data:image\/png;base64,/)],
+    });
+    expect(viewer.judged).toEqual([[]]);
+  });
+
+  it('取用判定拒绝时 send_attachment 与 analyze_image 照它拒绝，回它给的原因', async () => {
+    const { call } = await setup();
+    const refusing = inG1(A, '<取用判定给的原因>').ctx;
+    for (const args of [{ storage_uri: imageOf(G2) }, { url: 'https://example.invalid/a.png' }]) {
+      const sent = await call('send_attachment', { kind: 'image', ...args }, refusing);
+      expect(JSON.parse(String(sent))).toEqual({ error: '<取用判定给的原因>' });
+    }
+    for (const image of [imageOf(G2), PNG_URI]) {
+      const viewed = await call('analyze_image', { image }, refusing);
+      expect(JSON.parse(String(viewed))).toEqual({ error: '<取用判定给的原因>' });
+    }
   });
 });
 

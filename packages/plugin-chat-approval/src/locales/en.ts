@@ -8,6 +8,9 @@ export default defineLocale<Source>()({
   askerSeveral: 'Asked by: several people in this turn',
   approverOwner: 'Who can approve: only the owner',
   approverLevel: 'Who can approve: level {level, number} or above',
+  approverOwnerOrHolder: 'Who can approve: the owner, or {holder} (the other party of the private chat it comes from)',
+  approverLevelOrHolder:
+    'Who can approve: level {level, number} or above, or {holder} (the other party of the private chat it comes from)',
   reason: 'Reason: {value}',
   subtask: 'Subtask: {chain}',
   chainStep: '{head} › {tail}',

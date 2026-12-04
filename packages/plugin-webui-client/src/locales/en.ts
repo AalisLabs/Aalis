@@ -489,6 +489,9 @@ export default defineLocale<Source>()({
   approvalSeveral: 'several people in this turn',
   approverOwner: 'only the owner can approve',
   approverLevel: 'level {level, number} or above can approve',
+  approverOwnerOrHolder: 'the owner or {holder} (the other party of the private chat it comes from) can approve',
+  approverLevelOrHolder:
+    'level {level, number} or above or {holder} (the other party of the private chat it comes from) can approve',
   approvalReason: 'Reason: {reason}',
   otherParams: 'Other parameters',
   denyReason: 'Reason for denying',

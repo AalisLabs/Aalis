@@ -1,6 +1,6 @@
 # @aalis/api-session-history
 
-会话历史服务契约：统一的读历史入口，能读哪些会话按会话管理的规则（`@aalis/api-session-manager` 的 `takeFrom`）。本包由 `@aalis/api-tool-session` 改名而来，服务名 `session-history` 不变。
+会话历史服务契约：统一的读历史入口，每次把会话管理给的取用判定（`@aalis/api-session-manager` 的 `takeFrom`）经工具调用上下文的 `approveFor` 交给权限守卫，调它的工具声明 `scoped`。本包由 `@aalis/api-tool-session` 改名而来，服务名 `session-history` 不变。
 
 ## 安装
 

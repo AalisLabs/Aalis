@@ -19,6 +19,7 @@ import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugi
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
 import { registerMediaTools } from '../../packages/plugin-media/src/tools.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
@@ -49,10 +50,10 @@ vi.mock(import('../../packages/plugin-media/src/safe-fetch.js'), async importOri
 
 const logger = { info: () => {}, debug: () => {}, warn: () => {} } as unknown as Logger;
 /**
- * 一律放行的执行守卫：analyze_image 的门槛只有 owner，这里测的是它交付图片的行为，不是权限；没装权限插件时工具表对门槛高于 0
- * 的一律拒绝，装上它让调用照常执行。能看哪些图由工具自己的判据管（取用范围、这一轮的主体），不受它影响
+ * 门槛一律放行的执行守卫：analyze_image 的门槛只有 owner，这里测的是它交付图片的行为，不是权限；没装权限插件时工具表对门槛高于 0
+ * 的一律拒绝，装上它让调用照常执行。取用判定里有拒的照拒（同权限插件）；能看哪些图由工具自己的判据管（这一轮的主体）
  */
-const allowAll: ExecutionGuard = async () => ({ ok: true });
+const passing: ExecutionGuard = async ({ take }) => take?.find(judgment => !judgment.ok) ?? { ok: true };
 const DATA_URI = 'data:image/png;base64,iVBORw0KGgo=';
 /** PNG 的签名与 IHDR 块头：按文件头判是 PNG */
 const PNG_HEAD = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -185,7 +186,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     registerMediaTools({ ...host, sessionManager: ref(), authority: ref() }, svc);
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
-    registry.setExecutionGuard(allowAll);
+    registry.setExecutionGuard(passing);
     const result = await registry.execute(
       'analyze_image',
       { image: uri, ...extraArgs },
@@ -359,7 +360,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     );
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
-    registry.setExecutionGuard(allowAll);
+    registry.setExecutionGuard(passing);
     const result = await registry.execute(
       'analyze_image',
       { image },
@@ -448,7 +449,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     expect(reads).toEqual([]);
   });
 
-  it('房间里看别的会话的图，取用规则不放行：拒，不读文件', async () => {
+  it('房间里看别的会话的图，取用规则判不出：照它拒，不读文件', async () => {
     const { result, calls, reads } = await analyze(
       { 'data:/images/onebot_10000_group_20002/x.png': PNG, [`data:/images/${GROUP_DIR}/y.png`]: PNG },
       'data:/images/onebot_10000_group_20002/x.png',
@@ -458,9 +459,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
         sessions: [GROUP, 'onebot:10000:group:20002'].map(id => storedRoom(id) as unknown as SessionInfo),
       },
     );
-    expect(JSON.parse(result.content).error).toBe(
-      '这张图不在这一轮能看的范围里：别的会话的媒体按这个会话的取用范围；本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人',
-    );
+    expect(JSON.parse(result.content).error).toBe(toSource(TAKE_UNKNOWN));
     expect(calls).toHaveLength(0);
     expect(reads).toEqual([]);
   });

@@ -3,9 +3,9 @@ import {
   type ExecutionGuard,
   type ExecutionGuardContext,
   type OperationPolicy,
+  type TakeJudgment,
   thresholdRank,
   UNDECLARED_POLICY,
-  type UserIdentity,
   type Verdict,
 } from '@aalis/api-authority';
 import {
@@ -116,7 +116,7 @@ class SeatTable<T> {
  * - 一张按登记方位次排的登记表（见 SeatTable），重名时位次靠前的那条生效并告警；另加四个自带的后台任务工具：
  *   它们的名字保留，同名登记被拒并告警
  * - register() 返回退订，退订按条目身份，由绑定门面在激活撤回时调用
- * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子；取用判定（approveFor）也经守卫
+ * - 通过 setExecutionGuard() 注入统一权限/安全检查钩子：处理函数之前过；声明了 scoped 的在处理函数交取用判定（approveFor）时过
  *
  * 声明了 background 的工具由执行器转后台（见 background.ts）；四个后台任务工具只在可见的工具里有可转后台的时才可见。
  */
@@ -394,11 +394,14 @@ export class ToolRegistry implements ToolService {
       const withdrawn = entry.withdrawn.signal;
       const signal = callCtx.signal ? AbortSignal.any([callCtx.signal, withdrawn]) : withdrawn;
       const guarded = call ? AbortSignal.any([signal, call.controller.signal]) : signal;
-      const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded }, reason);
-      // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给它；
-      // 同名的新登记也不接手，审批按的是这个登记的声明
-      if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
-      if (!verdict.ok) return failure(toSource(verdict.reason));
+      // 声明了 scoped 的在处理函数交判定时过守卫（approveFor）
+      if (!tool.scoped) {
+        const verdict = await this.guard(tool, toolArgs, { ...callCtx, signal: guarded }, reason);
+        // 撤回与中止先认，守卫因此撤掉审批的拒绝不算这次调用的结局：撤回的登记的处理函数是旧实例的闭包，可转后台与否都不再交给
+        // 它；同名的新登记也不接手，审批按的是这个登记的声明
+        if (withdrawn.aborted || call?.controller.signal.aborted) return failure('调用已中止，未执行');
+        if (!verdict.ok) return failure(toSource(verdict.reason));
+      }
 
       if (thresholdRank(policyOf(tool).level) > DEFAULT_AUTHORITY) {
         this.logger.info(
@@ -411,7 +414,7 @@ export class ToolRegistry implements ToolService {
         return this.invoke(tool, toolArgs, {
           ...running,
           output: this.tasks.outputFor(callCtx),
-          approveFor: check => this.approveFor(tool, toolArgs, running, check, true),
+          approveFor: take => this.guard(tool, toolArgs, running, reason, take),
         });
       }
       handedOver = true;
@@ -420,7 +423,8 @@ export class ToolRegistry implements ToolService {
         args: callArgs,
         ctx: callCtx,
         display: tool.display,
-        approve: (ctx, check, asks) => this.approveFor(tool, toolArgs, ctx, check, asks),
+        scoped: tool.scoped === true,
+        approve: (ctx, take) => this.guard(tool, toolArgs, ctx, reason, take),
         invoke: ctx => this.invoke(tool, toolArgs, ctx),
       });
     } finally {
@@ -428,12 +432,13 @@ export class ToolRegistry implements ToolService {
     }
   }
 
-  /** 这次调用交给执行守卫的上下文；reason 是调用里写的原因 */
+  /** 这次调用交给执行守卫的上下文；reason 是调用里写的原因，take 是处理函数交的取用判定 */
   private guardContext(
     tool: RegisteredTool,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
-    reason?: string,
+    reason: string | undefined,
+    take: readonly TakeJudgment[] | undefined,
   ): ExecutionGuardContext {
     return {
       name: tool.definition.function.name,
@@ -450,22 +455,27 @@ export class ToolRegistry implements ToolService {
       inbound: callCtx.inbound,
       signal: callCtx.signal,
       ...(reason !== undefined && { reason }),
+      ...(take && { take }),
     };
   }
 
   /**
-   * 过执行守卫；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的
-   * 回合执行
+   * 过执行守卫：处理函数之前，或声明了 scoped 的处理函数交判定时（带 take）；拒绝时回原因（交给模型，取原文）。守卫可能等过一轮
+   * 审批：期间回合若已被停下（停止键、禁言、停机等），不替停下的回合执行
    */
   private async guard(
     tool: RegisteredTool,
     args: Record<string, unknown>,
     callCtx: ToolCallRequest,
     reason: string | undefined,
+    take?: readonly TakeJudgment[],
   ): Promise<Verdict> {
     const toolName = tool.definition.function.name;
     const aborted: Verdict = { ok: false, reason: '回合已中止，未执行' };
     if (!this._guard) {
+      // 判不出来历的拒与权限无关，没有守卫照样拒
+      const refused = take?.find(judgment => !judgment.ok);
+      if (refused) return refused;
       if (mayAsk(policyOf(tool))) {
         // 没有守卫（未装权限插件）时 fail-closed：等同人人都是默认等级、没人能确认。
         // 需要更高等级或需要确认的工具一律拒绝，默认等级可用且无需确认的照常执行。
@@ -475,28 +485,12 @@ export class ToolRegistry implements ToolService {
       }
       return callCtx.signal?.aborted ? aborted : { ok: true };
     }
-    const verdict = await this._guard(this.guardContext(tool, args, callCtx, reason));
+    const verdict = await this._guard(this.guardContext(tool, args, callCtx, reason, take));
     if (!verdict.ok) {
       this.logger.warn(`工具 ${toolName} 被执行守卫拦截: ${toSource(verdict.reason)}`);
       return verdict;
     }
     return callCtx.signal?.aborted ? aborted : verdict;
-  }
-
-  /**
-   * 处理函数里的取用判定（ToolCallContext.approveFor）：把 check 连同这次调用的授权身份交给执行守卫，由守卫调它判；守卫的实现
-   * 在这里等人批的（它可以是异步的），等待随 callCtx 的中止信号撤销，等着时这次调用不转后台。asks 为假（调用已转到后台）、守卫
-   * 不在或调用不在回合里时不经守卫，直接拿这次调用的授权身份调 check
-   */
-  private async approveFor(
-    tool: RegisteredTool,
-    args: Record<string, unknown>,
-    callCtx: ToolCallRequest,
-    check: (who: UserIdentity) => Verdict,
-    asks: boolean,
-  ): Promise<Verdict> {
-    if (!asks || !this._guard || !inTurn(callCtx)) return check(callCtx.actor);
-    return this._guard({ ...this.guardContext(tool, args, callCtx), check });
   }
 
   /**

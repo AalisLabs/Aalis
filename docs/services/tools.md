@@ -44,6 +44,7 @@ export interface RegisteredTool {
   groups?: string[];
   display?: ToolDisplay;
   background?: { yieldSeconds?: number };
+  scoped?: true; // 取别的会话的东西：守卫在处理函数调 approveFor 时判
 }
 
 export interface ToolCallContext {
@@ -58,13 +59,13 @@ export interface ToolCallContext {
   turnId?: string;
   callId?: string;
   output?: (text: string) => void;
-  approveFor(check: (who: UserIdentity) => Verdict): Promise<Verdict>; // 取用判定，执行器给每次调用一份
+  approveFor(take: readonly TakeJudgment[]): Promise<Verdict>; // 取用判定，执行器给每次调用一份，声明了 scoped 的工具用
 }
 
 type ToolCallRequest = Omit<ToolCallContext, 'approveFor'>; // 调用方交给执行器的
 ```
 
-`actor` 是这一轮的授权身份，执行守卫按它裁决，要记一个人的直接取它；取别的会话的东西与本机文件经 `approveFor` 判，本机文件按它判（见 [api-tools](../api/api-tools.md#toolcallcontext)）。`inbound`、`turnId`、`callId` 只由 agent 工具循环填写：所在入站回合的来源、回合 id，以及 agent 为这次调用生成的全局唯一 id（字段说明见 [api-tools](../api/api-tools.md#toolcallcontext)）。`output` 由执行器给每次调用一份：工具执行中的输出写进它，agent 回合里转成 `tool:output`。
+`actor` 是这一轮的授权身份，执行守卫按它裁决，要记一个人的直接取它。声明了 `scoped` 的工具（取别的会话的东西）在处理函数之前不过守卫，处理函数取之前经 `approveFor` 交这次要取的全部目标的判定，守卫这时判（见 [api-tools](../api/api-tools.md#toolcallcontext)）。`inbound`、`turnId`、`callId` 只由 agent 工具循环填写：所在入站回合的来源、回合 id，以及 agent 为这次调用生成的全局唯一 id（字段说明见 [api-tools](../api/api-tools.md#toolcallcontext)）。`output` 由执行器给每次调用一份：工具执行中的输出写进它，agent 回合里转成 `tool:output`。
 
 `background` 声明工具可以转后台（响应 `signal`、晚些拿到结果仍有意义）：执行器给它的参数表补 `runInBackground` 与 `waitSeconds`，在前台等满让出时限还没结束就登记成后台任务、先回给模型，结束时通知发起它的会话（见 [api-tools](../api/api-tools.md#可转后台)、[plugin-tools](../plugins/plugin-tools.md#转后台与后台任务)）。
 
@@ -180,11 +181,11 @@ const result = tools.present
 
 **提供者必须遵守**：每个工具写对权限声明：碰本机的普通门槛写 `'owner'`，写/删/执行类要确认（见 [security-model](../concepts/security-model.md#插件作者怎么写权限声明)）。外发网络走 `safeFetch`。访问文件系统只走 storage URI。
 
-**执行守卫链路**：`execute` 先取出调用里的申请参数 `_approval`（见 [api-tools](../api/api-tools.md#申请参数)），再取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号、调用写的原因）交给守卫。门槛不够或要确认的调用由守卫出审批卡：只在人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）、调用写了原因时出，要确认的请 owner 批，只是门槛不够的请够门槛的人批（规则见 [plugin-authority](../plugins/plugin-authority.md)）；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
+**执行守卫链路**：`execute` 先取出调用里的申请参数 `_approval`（见 [api-tools](../api/api-tools.md#申请参数)），再取工具的权限声明（没写的按 `UNDECLARED_POLICY`），若已注入 guard 则把权限声明连同调用上下文（这一轮的授权身份、回合与调用 id、`inbound`、中止信号、调用写的原因）交给守卫：调处理函数之前交，声明了 `scoped` 的在处理函数调 `approveFor` 时连同取用判定交。门槛不够或要确认的调用由守卫出审批卡：只在人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）、调用写了原因时出，要确认的请 owner 批，只是门槛不够的请够门槛的人批，取别的会话的东西时范围外的都属于同一个主人（不是 owner）的，他本人也能批（规则见 [plugin-authority](../plugins/plugin-authority.md)）；批过的调用照这一轮的授权身份执行，不换成批的人。owner 视为等级 ∞。
 
 ## 7. 注意事项
 
-- **守卫缺失 = fail-closed（拒绝）**：若 `plugin-authority` 未加载，参考实现等同所有人都是默认等级、没人能确认——普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，默认等级可用且无需确认的工具照常执行。
+- **守卫缺失 = fail-closed（拒绝）**：若 `plugin-authority` 未加载，参考实现等同所有人都是默认等级、没人能确认——普通门槛高于默认等级或要确认的工具一律拒绝并提示缺少权限插件，默认等级可用且无需确认的工具照常执行；声明了 `scoped` 的交来的判定里有拒的（判不出来历）照样拒。
 - **`http_download`** 只有 owner、要确认（`{ level: 'owner', confirm: true }`）。新写下载/上传类工具照此挂闸。
 - **`file_read` 的 `allowedRoots`** 默认 `['workspace', 'tmp']`，配置可设 `["*"]`。
 - **重名的几条都留着，位次靠前的那条生效**（见 [plugin-tools](../plugins/plugin-tools.md)）。应选用带前缀的工具名。

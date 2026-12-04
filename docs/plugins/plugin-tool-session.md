@@ -7,7 +7,7 @@
 
 注册 `session-history` 服务与 `session_get_history` 工具，按 sessionId 读取指定会话的消息，支持按条数读取最近消息，或按时间区间（`within_minutes` 或 `since`/`until`）检索。不要把它当作全局搜索工具（语义检索请用 `memory_recall`）。读出的消息不含事件标记（schema-message 的 `CONTROL_KINDS`，如压缩分隔线、指令的回复）：它们不是对话内容，不交给模型；按条数读时多读一倍再去掉它们，取最后 `limit` 条；还是凑不满 `limit` 条时，结果带 `omittedNonConversation`，写明略去了几条非对话记录（没略去的不带）。
 
-能读哪些会话按会话管理的取别的会话的规则（[plugin-session-manager](./plugin-session-manager.md)），本插件不另设范围：每次读都调契约的 `takeFrom`，当前会话取调用所在的会话，经工具调用上下文的 `approveFor` 判：过得了照常读，过不了回原因。
+读别的会话按会话管理的取别的会话的规则（[plugin-session-manager](./plugin-session-manager.md)），本插件不另设范围：每次读都调契约的 `takeFrom`（当前会话取调用所在的会话），把判定交给工具调用上下文的 `approveFor`。`session_get_history` 声明了 `scoped`，门槛与出卡由权限守卫按判定定：目标对这一轮的授权身份在范围内时按范围内门槛 1 级，否则按普通门槛（只有 owner）。过得了照常读，过不了回原因。
 
 ## 插件声明
 
@@ -64,4 +64,4 @@ interface SessionHistoryService {
 }
 ```
 
-读别的会话的结果：规则放行时照常读出；不放行时回 `{ error: 原因 }`，原因是会话管理给的一句（如「取别的会话的范围限于同平台」）。会话管理不在、目标不在会话表里或判不出窗口时只读得到当前会话；会话设置不在时只读得到当前会话与它所在会话树里的。`session_get_history` 与 plugin-tool-onebot 的 `onebot_get_session_history` 都经这个服务读取，同一条规则。
+读别的会话的结果：守卫放行时照常读出；不放行时回 `{ error: 原因 }`：判不出来历的是会话管理给的一句，门槛不够、出不了卡或卡没批的是守卫给的原因。会话管理不在、目标不在会话表里或判不出窗口时只读得到当前会话；会话设置不在时，当前会话所在会话树以外的都按范围外判。`session_get_history` 与 plugin-tool-onebot 的 `onebot_get_session_history` 都经这个服务读取，同一条规则。

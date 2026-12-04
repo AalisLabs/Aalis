@@ -395,7 +395,7 @@ owner        → ∞（靠 owners 列表归属，不在等级轴上，永不能�
 
 门槛（先命中的算）:
   1. authorityOverrides[capability].level  ← owner 逐条改成整数或 'owner'
-  2. 插件声明的普通门槛                     ← 范围内门槛由判定决定何时用，守卫不经判定
+  2. 插件声明的普通门槛                     ← 声明了 scoped 的工具交来的取用判定全部在范围内、又有范围内门槛（inScope）时，两步都改取它
 
 裁决 resolveAccess（首个命中赢）:
   1. deniedCapabilities glob 全局硬禁 → 拒（压过一切，含 owner；配置总闸，非 per-user）

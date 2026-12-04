@@ -359,6 +359,7 @@ export function createApprovals(deps: ApprovalDeps) {
       tool: req.tool,
       facts: pending.facts,
       approver: req.approver,
+      ...(req.holder && { holder: req.holder }),
       reason: req.reason,
       options: ['approve', 'deny'],
       contentHash: pending.contentHash,
@@ -404,7 +405,7 @@ export function createApprovals(deps: ApprovalDeps) {
         resolve,
         delivered: new Set(),
       };
-      const { sessionId, turnId, callId, origin, tool, rule, approver, reason, stale } = req;
+      const { sessionId, turnId, callId, origin, tool, rule, approver, holder, reason, stale } = req;
       audit({
         type: 'request',
         id: pending.id,
@@ -419,6 +420,7 @@ export function createApprovals(deps: ApprovalDeps) {
         contentHash: pending.contentHash,
         rule,
         approver,
+        ...(holder && { holder }),
         reason,
       });
       const refusal = refusalOf(pending);

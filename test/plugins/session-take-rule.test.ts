@@ -8,9 +8,10 @@ import { ONEBOT_TYPES, startSettings } from '../fixtures/session-settings.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
-// 取别的会话的东西一条规则（会话管理的 canTake），只按范围判，不看是谁要取：同一会话、同一棵会话树放行；任一边的根会话判不出
-// （不在会话表里、按 id 兜底建档的空记录、只记了出生平台的旧记录）拒绝；再按当前会话的范围（本会话、同平台、全部）。范围是
-// 会话管理的按会话字段，按当前会话取生效值。owner 的面（WebUI、终端、项目会话）的平台取创建来源。
+// 取别的会话的东西一条规则（会话管理的 canTake），只看两个会话，不看是谁要取：同一会话、同一棵会话树在范围内；任一边的根会话
+// 判不出（不在会话表里、按 id 兜底建档的空记录、只记了出生平台的旧记录）拒绝；其余按当前会话的范围（本会话、同平台、全部）答
+// 在不在范围内，范围外不是拒（谁能取范围外的由门槛管）。范围是会话管理的按会话字段，按当前会话取生效值。owner 的面（WebUI、终端、
+// 项目会话）的平台取创建来源。另答目标的主人：一对一窗口是对端，owner 的面是 owner，群与同一棵会话树里的没有。
 // ════════════════════════════════════════════════════════════
 
 const SM = '@aalis/plugin-session-manager';
@@ -59,7 +60,8 @@ const G1_PLACE = 'onebot:group:20001';
 const PLACES = { [G1_PLACE]: { key: G1_PLACE, kind: 'window', name: '<群名>', createdAt: 0, updatedAt: 0 } };
 
 type Write = [target: { sessionId: string } | { layer: SessionSettingsLayer }, key: string, value: unknown];
-type Expected = 'ok' | 'takeUnknown' | 'scopeSession' | 'scopePlatform';
+/** 在范围内、在范围外，或拒绝（判不出来历） */
+type Expected = 'in' | 'out' | 'takeUnknown';
 type Scope = 'session' | 'platform' | 'all';
 
 interface Row {
@@ -70,9 +72,16 @@ interface Row {
   platforms?: Record<string, Record<string, unknown>>;
   /** 经会话设置的管理面写的场所层与本会话层 */
   writes?: Write[];
-  /** ok 或拒绝原因的键 */
   expected: Expected;
 }
+
+/** 目标的主人：一对一窗口的对端，owner 的面是 owner */
+const HOLDERS: Record<string, { platform: string; userId: string } | 'owner'> = {
+  [PB]: { platform: 'onebot', userId: '30002' },
+  [PO]: OWNER_IM,
+  [W1]: 'owner',
+  [W2]: 'owner',
+};
 
 const atG1 = (key: string, value: unknown): Write => [{ layer: { scope: 'place', key: G1_PLACE } }, key, value];
 
@@ -80,13 +89,13 @@ const SCOPE_LABEL: Record<Scope, string> = { session: '本会话', platform: '�
 
 /** 在 G1 里取各个目标：范围三档下各自的结论 */
 const GRID: Array<[label: string, target: string, verdicts: Record<Scope, Expected>]> = [
-  ['本会话', G1, { session: 'ok', platform: 'ok', all: 'ok' }],
-  ['同一棵树的子会话', CHILD, { session: 'ok', platform: 'ok', all: 'ok' }],
-  ['同平台的群', G2, { session: 'scopeSession', platform: 'ok', all: 'ok' }],
-  ['同平台别人的私聊', PB, { session: 'scopeSession', platform: 'ok', all: 'ok' }],
-  ['同平台 owner 的私聊', PO, { session: 'scopeSession', platform: 'ok', all: 'ok' }],
-  ['另一个机器人账号的群', G3, { session: 'scopeSession', platform: 'ok', all: 'ok' }],
-  ['另一个平台的会话', X1, { session: 'scopeSession', platform: 'scopePlatform', all: 'ok' }],
+  ['本会话', G1, { session: 'in', platform: 'in', all: 'in' }],
+  ['同一棵树的子会话', CHILD, { session: 'in', platform: 'in', all: 'in' }],
+  ['同平台的群', G2, { session: 'out', platform: 'in', all: 'in' }],
+  ['同平台别人的私聊', PB, { session: 'out', platform: 'in', all: 'in' }],
+  ['同平台 owner 的私聊', PO, { session: 'out', platform: 'in', all: 'in' }],
+  ['另一个机器人账号的群', G3, { session: 'out', platform: 'in', all: 'in' }],
+  ['另一个平台的会话', X1, { session: 'out', platform: 'out', all: 'in' }],
   ['判不出的会话', MISSING, { session: 'takeUnknown', platform: 'takeUnknown', all: 'takeUnknown' }],
 ];
 
@@ -99,19 +108,19 @@ const ROWS: Record<string, Row> = {
       ]),
     ),
   ),
-  '范围本会话：群里派出的子任务读父群放行': {
+  '范围本会话：群里派出的子任务读父群在范围内': {
     current: CHILD,
     target: G1,
     writes: [atG1('takeScope', 'session')],
-    expected: 'ok',
+    expected: 'in',
   },
-  '范围本会话：群里派出的子任务读同平台另一个群拒绝': {
+  '范围本会话：群里派出的子任务读同平台另一个群在范围外': {
     current: CHILD,
     target: G2,
     writes: [atG1('takeScope', 'session')],
-    expected: 'scopeSession',
+    expected: 'out',
   },
-  范围填错时按本会话: { current: G1, target: G2, global: { takeScope: 'everything' }, expected: 'scopeSession' },
+  范围填错时按本会话: { current: G1, target: G2, global: { takeScope: 'everything' }, expected: 'out' },
   '判不出：范围全部时读按 id 兜底建档的空记录拒绝': {
     current: G1,
     target: UNFILED,
@@ -124,7 +133,7 @@ const ROWS: Record<string, Row> = {
     global: { takeScope: 'all' },
     expected: 'takeUnknown',
   },
-  '不在会话表里的会话（编排的一次性会话）读它自己放行': { current: WORKFLOW, target: WORKFLOW, expected: 'ok' },
+  '不在会话表里的会话（编排的一次性会话）读它自己在范围内': { current: WORKFLOW, target: WORKFLOW, expected: 'in' },
   '判不出：两个会话都不在会话表里、id 不同，范围全部也拒绝': {
     current: WORKFLOW,
     target: SCHEDULER,
@@ -142,19 +151,20 @@ const ROWS: Record<string, Row> = {
     global: { takeScope: 'all' },
     expected: 'takeUnknown',
   },
-  'WebUI 守同平台：默认读 IM 群拒绝': { current: W1, target: G1, expected: 'scopePlatform' },
-  'WebUI 守同平台：读别的 WebUI 会话放行': { current: W1, target: W2, expected: 'ok' },
-  'WebUI 守同平台：WebUI 平台档的范围设成全部后读群放行': {
+  '别的平台的群读 onebot 私聊：在范围外，主人按私聊所在的平台记': { current: X1, target: PB, expected: 'out' },
+  'WebUI 守同平台：默认读 IM 群在范围外': { current: W1, target: G1, expected: 'out' },
+  'WebUI 守同平台：读别的 WebUI 会话在范围内': { current: W1, target: W2, expected: 'in' },
+  'WebUI 守同平台：WebUI 平台档的范围设成全部后读群在范围内': {
     current: W1,
     target: G1,
     platforms: { webui: { takeScope: 'all' } },
-    expected: 'ok',
+    expected: 'in',
   },
-  '目标是 owner 的面：群的范围设成全部，群里读 owner 的 WebUI 会话放行': {
+  '目标是 owner 的面：群的范围设成全部，群里读 owner 的 WebUI 会话在范围内，主人是 owner': {
     current: G1,
     target: W1,
     writes: [atG1('takeScope', 'all')],
-    expected: 'ok',
+    expected: 'in',
   },
 };
 
@@ -187,18 +197,20 @@ async function verdictOf(row: Row) {
 describe('取别的会话的东西：会话管理的 canTake', () => {
   it.each(Object.entries(ROWS))('%s', async (_name, row) => {
     const verdict = await verdictOf(row);
-    if (row.expected === 'ok') {
-      expect(verdict).toEqual({ ok: true });
+    if (row.expected === 'takeUnknown') {
+      expect(verdict).toMatchObject({ ok: false, reason: { key: row.expected } });
+      if (!verdict.ok) expect(toSource(verdict.reason)).not.toMatch(/onebot|webui|chat2|cli/i);
       return;
     }
-    expect(verdict).toMatchObject({ ok: false, reason: { key: row.expected } });
-    if (verdict.ok) return;
-    expect(toSource(verdict.reason)).not.toMatch(/onebot|webui|chat2|cli/i);
+    // 同一棵会话树里的不带主人：这一轮在哪个会话，那里的东西总在范围内
+    const sameTree = row.target === row.current || row.target === CHILD || row.current === CHILD;
+    const holder = sameTree ? undefined : HOLDERS[row.target];
+    expect(verdict).toEqual({ ok: true, inRange: row.expected === 'in', ...(holder && { holder }) });
   });
 });
 
 describe('会话设置不在', () => {
-  it('跨会话取用一律拒：某个会话收窄过的范围读不到，不退回全局的范围；同一会话、同一棵会话树照常放行', async () => {
+  it('跨会话取用一律算范围外：某个会话收窄过的范围读不到，不退回全局的范围；同一会话、同一棵会话树照常在范围内', async () => {
     const started = await startSettings({
       adapters: [{ platform: 'onebot', sessionTypes: ONEBOT_TYPES }],
       owners: [OWNER_IM],
@@ -208,23 +220,21 @@ describe('会话设置不在', () => {
     apps.push(started.app);
     const [target, key, value] = atG1('takeScope', 'session');
     await started.admin.update(target, { plugin: SM, key, value });
-    expect(started.sm.canTake(G1, G2)).toMatchObject({ ok: false, reason: { key: 'scopeSession' } });
+    expect(started.sm.canTake(G1, G2)).toEqual({ ok: true, inRange: false });
 
     await started.app.plugins.unload('@aalis/plugin-session-settings');
     await pluginsSettled(started.app);
-    expect(started.sm.canTake(G1, G2), '退回了全局的范围（同平台）').toMatchObject({
-      ok: false,
-      reason: { key: 'scopeUnknown' },
-    });
-    expect(started.sm.canTake(G1, G1)).toEqual({ ok: true });
-    expect(started.sm.canTake(CHILD, G1)).toEqual({ ok: true });
+    // 读不到范围就算范围外，不退回全局的范围（同平台，G2 在它之内）
+    expect(started.sm.canTake(G1, G2), '退回了全局的范围（同平台）').toEqual({ ok: true, inRange: false });
+    expect(started.sm.canTake(G1, G1)).toEqual({ ok: true, inRange: true });
+    expect(started.sm.canTake(CHILD, G1)).toEqual({ ok: true, inRange: true });
   });
 });
 
 describe('契约的包装函数', () => {
-  it('会话管理不在：只放行同一会话 id，其余回「判不出」', () => {
+  it('会话管理不在：只有同一会话 id 在范围内，其余回「判不出」', () => {
     const absent = { present: false, use: undefined as never };
-    expect(takeFrom(absent, G1, G1)).toEqual({ ok: true });
+    expect(takeFrom(absent, G1, G1)).toEqual({ ok: true, inRange: true });
     expect(takeFrom(absent, G1, G2)).toMatchObject({ ok: false, reason: { key: 'takeUnknown' } });
   });
 });

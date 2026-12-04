@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Verdict } from '../../packages/api-authority/src/index.js';
+import { type TakeJudgment, takeInScope } from '../../packages/api-authority/src/index.js';
 import type { ToolCallContext } from '../../packages/api-tools/src/index.js';
 import type { FromTurn, IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { answerOf, approvalApp, cardOf, closeApprovalApps } from '../fixtures/approval-app.js';
@@ -9,7 +11,8 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 // 一轮的授权身份与审批（真的工具注册表、权限插件与会话服务）：
 // - 执行守卫只判这一轮的授权身份：做得了照常执行；门槛不够的出一张够门槛的人能批的审批，声明了确认的出一张只有 owner 能批的
 //   审批，批过的调用不换身份，它派生的（转后台的结束通知）也是；
-// - 取用判定（approveFor）按这一轮的授权身份判，不出审批。
+// - 取别的会话的东西（声明了 scoped 的工具，处理函数经 approveFor 交这次要取的目标的判定）：处理函数之前不过守卫，守卫在
+//   approveFor 里判；全部在范围内按范围内门槛，否则按普通门槛，不够就出卡，范围外的都属于同一个主人时他本人也能批。
 // 聊天窗口经测试的审批面接入（`attend(who, scope)`）；owner 的 WebUI 是一条在场的会话协议连接。
 // ════════════════════════════════════════════════════════════
 
@@ -21,11 +24,17 @@ const OWNER_QQ = { platform: 'onebot', userId: '99999' };
 const L0 = { platform: 'onebot', userId: '30000' };
 const L1 = { platform: 'onebot', userId: '30001' };
 
-/** 门槛 1 的探针；声明了确认的探针与它可转后台的一份；处理函数里调 approveFor 的探针 */
+/** 门槛 1 的探针；声明了确认的探针与它可转后台的一份；声明了 scoped、处理函数里调 approveFor 的探针（普通门槛只有 owner、范围内 0 的，与只有普通门槛 1 的） */
 const LEVEL_1 = 'zz_level1_probe';
 const CONFIRM = 'zz_confirm_probe';
 const BG_CONFIRM = 'zz_bg_confirm_probe';
 const TAKE = 'zz_take_probe';
+const TAKE_PLAIN = 'zz_take_plain_probe';
+/** 声明了 scoped 的：范围内门槛 1、普通门槛只有 owner 的，与 0 级、要确认的 */
+const TAKE_ONE = 'zz_take_one_probe';
+const TAKE_CONFIRM = 'zz_take_confirm_probe';
+/** 声明了 scoped、可转后台的：普通门槛只有 owner，范围内门槛 0 */
+const TAKE_BG = 'zz_take_bg_probe';
 /** 声明了确认的两个探针的权限声明：0 级、要确认 */
 const CONFIRMED = { level: 0, confirm: true } as const;
 
@@ -44,8 +53,8 @@ async function setup() {
 
   /** 处理函数每次拿到的上下文 */
   const seen: ToolCallContext[] = [];
-  /** 取用探针的判定：按身份判，用例改它 */
-  let check: (who: Identity) => Verdict = () => ({ ok: true });
+  /** 取用探针交的判定，用例改它 */
+  let judgments: readonly TakeJudgment[] = [];
   const probe = (name: string, extra: Record<string, unknown>, handler?: (ctx: ToolCallContext) => Promise<string>) =>
     host.tools.use.register({
       ...extra,
@@ -63,13 +72,17 @@ async function setup() {
       },
     });
   const take = async (ctx: ToolCallContext) => {
-    const verdict = await ctx.approveFor(who => check(who));
+    const verdict = await ctx.approveFor(judgments);
     return verdict.ok ? 'taken' : `refused: ${String(verdict.reason)}`;
   };
   probe(LEVEL_1, { policy: { level: 1, confirm: false } });
   probe(CONFIRM, { policy: CONFIRMED });
   probe(BG_CONFIRM, { policy: CONFIRMED, background: {} });
-  probe(TAKE, { policy: { level: 0, confirm: false } }, take);
+  probe(TAKE, { policy: { level: 'owner', inScope: 0, confirm: false }, scoped: true }, take);
+  probe(TAKE_PLAIN, { policy: { level: 1, confirm: false }, scoped: true }, take);
+  probe(TAKE_ONE, { policy: { level: 'owner', inScope: 1, confirm: false }, scoped: true }, take);
+  probe(TAKE_CONFIRM, { policy: CONFIRMED, scoped: true }, take);
+  probe(TAKE_BG, { policy: { level: 'owner', inScope: 0, confirm: false }, scoped: true, background: {} }, take);
 
   // 结束通知：转到后台的调用结束时注入的宿主通知
   const notices: IncomingMessage[] = [];
@@ -88,8 +101,8 @@ async function setup() {
     seen,
     notices,
     answerOnWebui,
-    setCheck(next: (who: Identity) => Verdict) {
-      check = next;
+    setJudgments(next: readonly TakeJudgment[]) {
+      judgments = next;
     },
   };
 }
@@ -138,22 +151,148 @@ describe('执行守卫只判这一轮的授权身份', () => {
   });
 });
 
-describe('取用判定（approveFor）按这一轮的授权身份判，不出审批', () => {
-  const onlyOwner = (who: Identity): Verdict =>
-    who.userId === OWNER_QQ.userId ? { ok: true } : { ok: false, reason: `${who.userId} 取不到` };
+describe('取别的会话的东西：声明了 scoped 的工具经 approveFor 交判定，守卫在那里判门槛与出卡', () => {
+  const IN_RANGE: TakeJudgment = { ok: true, inRange: true };
+  const OUT_OF_RANGE: TakeJudgment = { ok: true, inRange: false };
+  const heldBy = (holder: Identity | 'owner', inRange = true): TakeJudgment => ({ ok: true, inRange, holder });
+  const PEER = { platform: 'onebot', userId: '30002' };
 
-  it('这个人过得了：放行，不出审批', async () => {
+  it('全部在范围内按范围内门槛：没主人且在取用范围内的、主人就是这一轮的人的（不看取用范围），0 级群友直接取到，不出卡', async () => {
     const s = await setup();
-    s.setCheck(onlyOwner);
-    expect(await s.call(OWNER_QQ, TAKE)).toBe('taken');
+    s.setJudgments([IN_RANGE, heldBy(L0, false)]);
+    expect(await s.call(L0, TAKE)).toBe('taken');
+    s.setJudgments([]);
+    expect(await s.call(L0, TAKE)).toBe('taken');
     expect(s.webuiCards()).toEqual([]);
   });
 
-  it('这个人过不了：回他的原因，不出审批，过得了的人在场也收不到', async () => {
+  it('全部在范围内、范围内门槛不够：出卡请够范围内门槛的人批', async () => {
     const s = await setup();
-    s.setCheck(onlyOwner);
+    const member = s.attend(L1, { window: ROOM });
+    s.setJudgments([IN_RANGE]);
+    const result = s.call(L0, TAKE_ONE);
+    const card = await cardOf(member);
+    expect(card).toMatchObject({ approver: 1, origin: { actor: L0 } });
+    expect(member.answer(card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('taken');
+    // 审计的请求行写的是所用的门槛
+    const request = () => JSON.parse(readFileSync(join(s.state, 'audit', 'approvals.jsonl'), 'utf8').split('\n')[0]);
+    await vi.waitFor(() => expect(request()).toMatchObject({ type: 'request', rule: `tool:${TAKE_ONE} 的门槛是 1` }));
+  });
+
+  it('没有主体的一轮（账号为空）不是任何人的主人：对端账号也记成空的私聊照样在范围外', () => {
+    const held: TakeJudgment = { ok: true, inRange: true, holder: { platform: 'onebot', userId: '' } };
+    expect(takeInScope({ platform: 'onebot', userId: '' }, held)).toBe(false);
+  });
+
+  it('主人按平台与账号认：账号相同、平台不同的不是主人', async () => {
+    const s = await setup();
+    s.setJudgments([heldBy({ platform: 'zz-other', userId: L0.userId })]);
+    const result = s.call(L0, TAKE);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', holder: { platform: 'zz-other', userId: L0.userId } });
+    await s.answerOnWebui(s.webuiCards()[0], 'deny');
+    await result;
+  });
+
+  it('能批的主人也按平台与账号认：别的平台上同账号的人收不到卡', async () => {
+    const s = await setup();
+    const peer = s.attend(PEER, { window: ROOM });
+    s.setJudgments([heldBy({ platform: 'zz-other', userId: PEER.userId })]);
+    const result = s.call(L0, TAKE);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(peer.requested).toEqual([]);
+    await s.answerOnWebui(s.webuiCards()[0], 'deny');
+    await result;
+  });
+
+  it('可转后台的也一样：范围外的出卡，卡上带调用里写的原因，批了照常取到', async () => {
+    const s = await setup();
+    s.setJudgments([OUT_OF_RANGE]);
+    const result = s.call(L0, TAKE_BG);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner', reason: '<原因>' });
+    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    expect(await result).toBe('taken');
+  });
+
+  it('要 owner 确认的：范围外的都属于同一个主人也不带他，只有 owner 能批', async () => {
+    const s = await setup();
+    const peer = s.attend(PEER, { window: ROOM });
+    s.setJudgments([heldBy(PEER)]);
+    const result = s.call(L0, TAKE_CONFIRM);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 'owner' });
+    expect(s.webuiCards()[0]).not.toHaveProperty('holder');
+    expect(peer.requested).toEqual([]);
+    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    expect(await result).toBe('taken');
+  });
+
+  it('没声明范围内门槛的，全部在范围内也按普通门槛', async () => {
+    const s = await setup();
+    s.setJudgments([IN_RANGE]);
+    const result = s.call(L0, TAKE_PLAIN);
+    await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(1));
+    expect(s.webuiCards()[0]).toMatchObject({ approver: 1, origin: { actor: L0 } });
+    await s.answerOnWebui(s.webuiCards()[0], 'approve');
+    expect(await result).toBe('taken');
+  });
+
+  it('有范围外的按普通门槛出卡（处理函数之前不过守卫）；范围外的都属于同一个主人时卡上带着他，他本人能批', async () => {
+    const s = await setup();
+    const peer = s.attend(PEER, { window: ROOM });
+    s.setJudgments([IN_RANGE, heldBy(PEER), heldBy(PEER, false)]);
+    const result = s.call(L0, TAKE);
+    const card = await cardOf(peer);
+    expect(
+      s.seen.map(ctx => ctx.actor),
+      '处理函数已经开始',
+    ).toEqual([L0]);
+    expect(card).toMatchObject({ approver: 'owner', holder: PEER, origin: { actor: L0 } });
+    expect(peer.answer(card, 'approve')).toEqual({ ok: true });
+    expect(await result).toBe('taken');
+  });
+
+  it('范围外的属于几个不同的主人、或夹着没主人的：卡上不带主人，主人收不到也批不了', async () => {
+    const s = await setup();
+    const peer = s.attend(PEER, { window: ROOM });
+    for (const [n, judgments] of [
+      [1, [heldBy(PEER), heldBy(L1)]],
+      [2, [heldBy(PEER), OUT_OF_RANGE]],
+    ] as const) {
+      s.setJudgments(judgments);
+      const result = s.call(L0, TAKE);
+      await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(n));
+      expect(s.webuiCards()[n - 1]).not.toHaveProperty('holder');
+      await s.answerOnWebui(s.webuiCards()[n - 1], 'deny');
+      expect(await result).toMatch(/^refused: /);
+    }
+    expect(peer.requested).toEqual([]);
+  });
+
+  it('主人是 owner 的不另带（owner 本来就能批）；owner 取范围外的直接取到', async () => {
+    const s = await setup();
+    for (const [n, holder] of [
+      [1, 'owner'],
+      [2, OWNER_QQ],
+    ] as const) {
+      s.setJudgments([heldBy(holder)]);
+      const result = s.call(L0, TAKE);
+      await vi.waitFor(() => expect(s.webuiCards()).toHaveLength(n));
+      expect(s.webuiCards()[n - 1]).not.toHaveProperty('holder');
+      await s.answerOnWebui(s.webuiCards()[n - 1], 'deny');
+      await result;
+    }
+    s.setJudgments([OUT_OF_RANGE, heldBy(PEER)]);
+    expect(await s.call(OWNER_QQ, TAKE)).toBe('taken');
+  });
+
+  it('有拒的（判不出来历）按第一个拒的原因拒，不出卡，能批的人在场也收不到', async () => {
+    const s = await setup();
     const ownerInRoom = s.attend(OWNER_QQ, { window: ROOM });
-    expect(await s.call(L0, TAKE)).toBe(`refused: ${L0.userId} 取不到`);
+    s.setJudgments([OUT_OF_RANGE, { ok: false, reason: '<判不出一>' }, { ok: false, reason: '<判不出二>' }]);
+    expect(await s.call(L0, TAKE)).toBe('refused: <判不出一>');
     expect(ownerInRoom.requested).toEqual([]);
     expect(s.webuiCards()).toEqual([]);
   });

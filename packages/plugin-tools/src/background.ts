@@ -4,7 +4,7 @@
 // 状态变了写进插件数据。正常结束（含失败）时向发起它的会话注入一条宿主通知，身份取发起它的那次调用。
 // ════════════════════════════════════════════════════════════
 
-import type { UserIdentity, Verdict } from '@aalis/api-authority';
+import type { TakeJudgment, Verdict } from '@aalis/api-authority';
 import type { Events } from '@aalis/api-events';
 import type { GatewayService } from '@aalis/api-gateway';
 import { isStorageNotFound, type PluginDirStorage } from '@aalis/api-storage';
@@ -160,8 +160,6 @@ interface Call {
   readonly plan: Plan;
   readonly controller: AbortController;
   readonly output: OutputTail;
-  /** 处理函数里在等的取用判定（approveFor）：有就不转后台 */
-  readonly approving: Set<Promise<unknown>>;
   record?: TaskRecord;
   /** 被停止（stop）：落定时记为 stopped，不通知 */
   stopRequested?: boolean;
@@ -197,8 +195,10 @@ interface RunSpec {
   ctx: ToolCallRequest;
   /** 结局按它取退出码 */
   display?: ToolDisplay;
-  /** 取用判定（ToolCallContext.approveFor），按交来的上下文判；asks 为假时不经守卫，直接拿这次调用的授权身份调 check */
-  approve(ctx: ToolCallRequest, check: (who: UserIdentity) => Verdict, asks: boolean): Promise<Verdict>;
+  /** 工具声明了 scoped：处理函数交判定之前不转后台 */
+  scoped: boolean;
+  /** 取用判定（ToolCallContext.approveFor），按交来的上下文经守卫判 */
+  approve(ctx: ToolCallRequest, take: readonly TakeJudgment[]): Promise<Verdict>;
   /** 带上这次调用的中止信号、输出口与取用判定跑工具；不拒绝 */
   invoke(ctx: ToolCallContext): Promise<ToolExecutionResult>;
 }
@@ -404,7 +404,6 @@ export class BackgroundTasks implements BackgroundTaskService {
       plan,
       controller: new AbortController(),
       output: new OutputTail(),
-      approving: new Set(),
     };
     this.calls.add(call);
     return call;
@@ -416,11 +415,11 @@ export class BackgroundTasks implements BackgroundTaskService {
   }
 
   /**
-   * 执行一次占到位置、过了守卫的可转后台调用。让出时限从这里算起，前台时回合中止一并中止它。到时没结束或要求立即转后台：
-   * 对话回合里的调用登记成后台任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；不在对话回合里的（没有可通知的对话）
-   * 中止并回报已有输出。处理函数里的取用判定在前台时交给守卫，由守卫调 check 判；守卫的实现在这里等人批的（它可以是异步
-   * 的），等待随这次调用中止撤销，等着时这次调用不转后台，到了让出时限还在等的，等判定都结了重新计一个让出时限。转到后台之后
-   * （要求立即转的从一开始）不经守卫、直接按 check 判：守卫在这里等人批的，回合结束时还没批的会被撤掉
+   * 执行一次占到位置、过了守卫（声明了 scoped 的在处理函数交判定时过）的可转后台调用。让出时限从这里算起，前台时回合中止一并
+   * 中止它。到时没结束或要求立即转后台：对话回合里的调用登记成后台任务、摘掉与回合的联动，先回给模型任务 id 与已有输出的末尾；
+   * 不在对话回合里的（没有可通知的对话）中止并回报已有输出。声明了 scoped 的，处理函数交判定、守卫回来之前（守卫可能在等人批，
+   * 等待随这次调用中止撤销）不转后台，要求立即转的也一样，让出时限从判定过了算起；没交判定就结束的与判定没过的，在前台等处理
+   * 函数回
    */
   async run(call: Call, spec: RunSpec): Promise<ToolExecutionResult> {
     const { ctx } = spec;
@@ -431,18 +430,32 @@ export class BackgroundTasks implements BackgroundTaskService {
     const startedAt = Date.now();
     const { waitSeconds, immediate } = call.plan;
     const own = { ...ctx, signal };
+    /** 处理函数交的判定过没过（守卫抛错算没过） */
+    let judged: (passed: Promise<boolean>) => void = () => {};
+    const judgment = new Promise<boolean>(resolve => {
+      judged = resolve;
+    });
     const settled = spec.invoke({
       ...own,
       output: text => this.write(call, ctx, text),
-      approveFor: check => this.approving(call, spec.approve(own, check, !immediate && !call.record)),
+      approveFor: take => {
+        const verdict = spec.approve(own, take);
+        judged(
+          verdict.then(
+            ({ ok }) => ok,
+            () => false,
+          ),
+        );
+        return verdict;
+      },
     });
     void settled.then(() => this.calls.delete(call));
+    if (spec.scoped && !(await Promise.race([judgment, settled.then(() => false)]))) {
+      unlink();
+      return settled;
+    }
     if (!immediate) {
-      let finished = await settleWithin(settled, waitSeconds * 1000, signal);
-      while (!finished && call.approving.size > 0) {
-        await Promise.race([settled, Promise.allSettled(call.approving)]);
-        finished = await settleWithin(settled, waitSeconds * 1000, signal);
-      }
+      const finished = await settleWithin(settled, waitSeconds * 1000, signal);
       if (finished) {
         unlink();
         return finished.value;
@@ -512,14 +525,6 @@ export class BackgroundTasks implements BackgroundTaskService {
   }
 
   // ---- 内部 ----
-
-  /** 处理函数里在等的一次取用判定：等着时这次调用不转后台 */
-  private approving(call: Call, verdict: Promise<Verdict>): Promise<Verdict> {
-    call.approving.add(verdict);
-    const done = () => call.approving.delete(verdict);
-    void verdict.then(done, done);
-    return verdict;
-  }
 
   /**
    * 推给界面：对话回合里的调用转成 tool:output。sent 是这次调用此前写过的字数，推出的总量不超过 OUTPUT_LIMIT：

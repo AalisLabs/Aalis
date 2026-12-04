@@ -11,7 +11,7 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 
 - **生命周期与会话树**：CRUD + 父子树 + `active/waiting/completed/error/archived` 状态机；会话状态由本插件**自治维护**（回合开始的 `agent:turn:before` 中间件翻 `active`，同一会话的最后一轮结束时由它收口，见 §7.1），并通过 `session:*` 事件广播（`plugin-session-manager/src/index.ts`）。IM 房间由平台适配器经 `openRoom` 按地址找或建（§6.6）；入站经可等待的 `recordInbound` 收录，网关在入站相位之前等它。
 - **场所与工作区**：每个会话恰好一个场所（聊天窗口或工作区），子会话取根会话的；工作区由 owner 登记（§2.7）。
-- **取别的会话的东西**：一个会话能不能取另一个会话的历史与媒体只有一条规则，就是 `canTake`，只按范围判，范围是本插件的按会话字段（§2.8）。
+- **取别的会话的东西**：一个会话取另一个会话的历史与媒体只有一条规则，就是 `canTake`：给出在不在取用范围内与东西的主人，范围是本插件的按会话字段；谁能取由门槛管（§2.8）。
 - **插件按会话、按场所存的数据**：会话记录与场所记录各有一份 `metadata`，插件自己读写（§2.4）。session-manager 不认识设置：会话设置的场所层与本会话层由 [plugin-session-settings](../plugins/plugin-session-settings.md) 存在这里。
 
 它**不是**消息存储——历史消息存在 `memory` 服务里；本服务只把会话元数据、场所记录与删过的会话 id 持久化到 `memory` 的 metadata 命名空间 `sessions`、`places` 与 `sessions-retired`（`plugin-session-manager/src/index.ts`）。
@@ -193,19 +193,19 @@ interface SessionInfo {
 
 ### 2.8 取别的会话的东西
 
-`canTake(currentId, targetId)` 是取别的会话的东西（历史、媒体）的唯一规则，回 `{ ok: true }` 或 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两个会话，不看是谁要取。依次：
+`canTake(currentId, targetId)` 是取别的会话的东西（历史、媒体）的唯一规则，回判定：判得出来历的回 `{ ok: true, inRange, holder? }`（在不在取用范围内，东西的主人），判不出的回 `{ ok: false, reason }`（`reason` 是文字对象，交给模型的取它的 `source`）。只看两个会话，不看是谁要取。依次：
 
-1. 同一会话 id 放行；两边的根会话都判得出且是同一个（同一棵会话树）放行。两个判不出的根会话不算相同。
+1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，不带主人。两个判不出的根会话不算相同。
 2. 任一边的根会话判不出：拒绝，原因是契约导出的 `TAKE_UNKNOWN`。判不出的有：不在会话表里、父会话链断了、按 id 兜底建档的空记录（§2.5）、有出生平台却没有聊天窗口（读表时聊天窗口类型不对被去掉的坏数据、只记了出生平台的旧记录）。过了这一步，根会话只有两种：IM 房间（出生平台加聊天窗口）与 owner 的面（有创建来源：WebUI、终端与项目会话）。
-3. 范围，取当前会话的生效值：本会话拒绝；同平台要两边根会话的平台相等；全部放行。范围经会话设置按会话读，会话设置不在时读不出某个会话收窄过的范围，拒绝（不退回全局层的值）。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。
+3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等；全部都在范围内。范围经会话设置按会话读，会话设置不在时读不出某个会话收窄过的范围，都在范围外（不退回全局层的值）；值写坏了的按本会话。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。主人按目标的根会话：一对一窗口（聊天窗口不是多方）是对端（出生平台与窗口的目标账号），owner 的面是 `'owner'`，群没有。
 
-范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样，owner 也不例外。同平台之内不分群与一对一窗口，也不分机器人账号；谁能让她去取由各工具自己的门槛管。
+范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样。同平台之内不分群与一对一窗口，也不分机器人账号。范围外的不是拒：谁能让她去取由各工具的门槛管。取用工具声明 `scoped`，把判定经工具调用上下文的 `approveFor` 交给权限守卫：要取的全部对这一轮的授权身份在范围内（api-authority 的 `takeInScope`：有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛，否则按普通门槛，门槛不够的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。跨会话历史的被动注入、`recent_messages` 与她回复里的媒体标记只取在取用范围内的，不看主人。
 
-消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只放行同一会话 id，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`，以及 plugin-image-sender 与 plugin-media 取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `mediaScopeOf` 按媒体所在的会话目录反查会话，见 [media 服务](./media.md#媒体判据)）。向量记忆的召回与关系图不经这条规则，各有自己的范围（[安全模型](../concepts/security-model.md)）。
+消费方一律调契约的包装函数 `takeFrom(sessionManager, currentId, targetId)`，不直接调方法、不各写退路：会话管理在时转调 `canTake`，不在时只有同一会话 id 在范围内，其余回 `TAKE_UNKNOWN`。第一方消费方：session-history 服务的 `getHistory`（`session_get_history`、`onebot_get_session_history` 都经它）、plugin-tool-onebot 的 `onebot_get_msg`、`onebot_recall_self`（目标会话）与 `onebot_get_forward_msg`（取的转发按收到它的会话）、plugin-memory-history 的被动注入与 `recent_messages`，以及 plugin-image-sender 与 plugin-media 取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，经 api-media 的 `mediaScopeOf` 按媒体所在的会话目录反查会话，见 [media 服务](./media.md#媒体判据)）。向量记忆的召回与关系图不经这条规则，各有自己的范围（[安全模型](../concepts/security-model.md)）。
 
 ## 3. 谁提供 / 谁消费
 
-**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时跨会话取用一律拒（§2.8）。没有 `memory` 时直接拒绝启动（`index.ts`）。
+**提供方（唯一参考实现）**：`@aalis/plugin-session-manager`，在 `apply()` 里 `provide.use(sessionManager, manager, { label: '会话管理' })`（`plugin-session-manager/src/index.ts`）。它 `uses required = ['memory']`（另有 `config`、`events`、`hooks`、`lifecycle` 等）、`optional = ['agent','host-config','i18n','llm','platform','session-settings']`（`index.ts`）：会话设置与宿主配置用来按会话读取别的会话的范围。plugin-session-settings 以 required 用会话管理，两边一边 required、一边 optional：会话管理先激活，读取器的登记随会话设置上线补上，会话设置不在时别的会话都在范围外（§2.8）。没有 `memory` 时直接拒绝启动（`index.ts`）。
 
 **典型消费点**：
 
@@ -245,7 +245,7 @@ interface SessionInfo {
 - `generationOf` 在开始删除的同一步换值，删过的 ID 一直不换回去（§2.5）：不换的话，删除之前已收录、还在半路上的消息在删完之后照常回复，记进已删的会话。同一步起到删完，`recordInbound` 让没记成删过的会话（如按固定 ID 建档的本机会话）的入站等删除做完（带子会话的从删子会话之前起）：不等的话，删除期间到的消息按新的一代开轮，随后被这次删除停下、清掉。
 - `canTake` 判不出时拒绝（§2.8）：会话表里没有的、空记录与判不出窗口的根会话之间不跨会话取用。
 
-下面的骨架只有会话表，房间的多方标记不读适配器的类型声明（一律按多方记下，失败关闭），不记所属实例与窗口的场所记录，没有项目工作区（只有默认工作区）、清空时连带删除子会话与持久化（建档落定不等落盘，删过的 id 重新激活之后认不得），写目录的三个方法没有核给的是不是绝对路径（契约要求不是时抛错），删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到它自己的 `session:deleted` 才停）；取别的会话只放行同一棵会话树：
+下面的骨架只有会话表，房间的多方标记不读适配器的类型声明（一律按多方记下，失败关闭），不记所属实例与窗口的场所记录，没有项目工作区（只有默认工作区）、清空时连带删除子会话与持久化（建档落定不等落盘，删过的 id 重新激活之后认不得），写目录的三个方法没有核给的是不是绝对路径（契约要求不是时抛错），删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到它自己的 `session:deleted` 才停）；取别的会话只认同一棵会话树（在范围内），别的一律判不出：
 
 ```ts
 import { type Events, events } from '@aalis/api-events';
@@ -420,12 +420,12 @@ class MySessionManager implements SessionManagerService {
   isRetired(id: string) {
     return this.retired.has(id);
   }
-  /** 只放行同一棵会话树，别的一律判不出（比 §2.8 窄） */
+  /** 同一棵会话树在范围内，别的一律判不出（比 §2.8 窄：别的会话谁都取不到） */
   canTake(currentId: string, targetId: string): TakeVerdict {
     const lookup = (id: string) => this.sessions.get(id);
     const current = rootSessionOf(lookup(currentId), lookup);
     const same = currentId === targetId || (current !== undefined && current === rootSessionOf(lookup(targetId), lookup));
-    return same ? { ok: true } : { ok: false, reason: TAKE_UNKNOWN };
+    return same ? { ok: true, inRange: true } : { ok: false, reason: TAKE_UNKNOWN };
   }
   async createChildSession(parentId: string, opts: Omit<NewSessionFields, 'parentId'> = {}) {
     if (!this.sessions.has(parentId)) await this.ensureSession(parentId);

@@ -9,7 +9,7 @@
 
 **按 Aalis `sessionId` 读取某会话的消息历史。** 消费方经 `sessionHistory.use` 调用，契约包 `@aalis/api-session-history`。
 
-它不是存储后端——历史数据来自 `memory` 服务；本服务是「读取入口 + 给 LLM 的工具壳（`session_get_history`）」。能不能读目标会话不由它定：每次读都调会话管理的取别的会话的规则（`@aalis/api-session-manager` 的 `takeFrom`），通用工具与平台专属工具都经 `getHistory`，同一条规则，没有绕过路径。
+它不是存储后端——历史数据来自 `memory` 服务；本服务是「读取入口 + 给 LLM 的工具壳（`session_get_history`）」。能不能读目标会话不由它定：每次读都取会话管理的取用判定（`@aalis/api-session-manager` 的 `takeFrom`），经工具调用上下文的 `approveFor` 交给权限守卫判；通用工具与平台专属工具都经 `getHistory`，同一条规则，没有绕过路径。
 
 ## 2. 契约（`@aalis/api-session-history/src/index.ts`）
 
@@ -30,7 +30,7 @@ export interface SessionHistoryService {
 }
 ```
 
-`callCtx` 的会话是取的一方，经 `callCtx.approveFor` 过规则；不放行时回 `{ error: 原因 }`。
+`callCtx` 的会话是取的一方，会话管理给的取用判定经 `callCtx.approveFor` 交出（每次调用一次），调它的工具声明 `scoped`（见 [api-tools](../api/api-tools.md#toolcallcontext)）；不放行时回 `{ error: 原因 }`。
 
 返回类型 `SessionHistoryReadResult`（`index.ts`）是判别联合：成功为 `{ ok: true; sessionId; count; limit; includeArchived; range?; truncated?; omittedNonConversation?; messages }`（`omittedNonConversation`：条数模式返回不满 `limit` 条时，读到的记录里略去的事件标记条数），失败为 `{ error: string }`——**没有 `ok: false` 形态，错误分支只有 `error` 字段**，消费方用 `'error' in result` 判别。
 
@@ -72,8 +72,8 @@ export default definePlugin({
       async getHistory(options, callCtx) {
         const target = String(options.sessionId ?? '').trim();
         if (!target) return { error: 'sessionId 不能为空' };
-        // 能不能读按会话管理的规则判，经 approveFor 交出；会话管理不在时只放行当前会话
-        const verdict = await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, target));
+        // 会话管理给的取用判定交给 approveFor（门槛与出卡由权限守卫判）；会话管理不在时只有当前会话判得出来历
+        const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
         if (!verdict.ok) return { error: toSource(verdict.reason) };
         return {
           ok: true,
@@ -92,7 +92,7 @@ export default definePlugin({
 
 要点：
 - **必须** 让 `package.json` 的 `aalis.service` 与 `uses`、`provide.use` 实际发布的服务同步（[清单元数据](../concepts/manifest-metadata.md)）。
-- `getHistory` **必须调 `takeFrom`**，不自己判范围、不各写会话管理不在时的退路——否则读历史的工具绕过了取别的会话的规则。
+- `getHistory` **必须调 `takeFrom`**、把判定交给 `approveFor`，不自己判范围、不各写会话管理不在时的退路——否则读历史的工具绕过了取别的会话的规则；调它的工具声明了 `scoped`，在处理函数之前不过守卫，不交判定就连门槛也没过。
 - 失败返回 `{ error }`，**不要** throw 到工具壳外。
 
 ## 5. 标准用法
@@ -109,15 +109,15 @@ const result = await history.getHistory({ sessionId, limit }, callCtx);
 
 ## 6. 能力 / 风险
 
-- **能读哪些会话按会话管理的取别的会话的规则**（[会话管理服务](./session-manager.md) 的 `canTake`）：取别的会话的范围（本会话、同平台、全部，默认同平台）是会话管理的按会话字段，对所有人一样，不看是谁要读。
-- 这与 [鉴权系统](../plugins/plugin-authority.md) 的等级与门槛是两套机制：`session_get_history` 工具本身的门槛由它的权限声明决定（普通门槛只有 owner、范围内门槛 1 级，见 [工具](../plugins/plugin-tools.md)），而**跨会话边界**由会话管理的规则决定。二者叠加，缺一不可。
+- **判定由会话管理的取别的会话的规则给**（[会话管理服务](./session-manager.md) 的 `canTake`）：判不出来历的拒；判得出的答在不在取用范围内与东西的主人。取别的会话的范围（本会话、同平台、全部，默认同平台）是会话管理的按会话字段，对所有人一样，不看是谁要读。
+- **谁能读由门槛管**（[鉴权系统](../plugins/plugin-authority.md)）：`session_get_history` 声明了 `scoped`，权限守卫拿判定定门槛：目标对这一轮的授权身份在范围内（有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛 1 级，否则按普通门槛（只有 owner），门槛不够的出卡；目标是一对一窗口、对端不是 owner 时，对端也能批。
 - 本服务**不做** SSRF / 沙箱：它只读已落库的会话消息，无外部 egress。
 
 ## 7. 注意事项与边界情形
 
 - **时间区间模式**：给 `sinceTs`/`untilTs` 任一即进入区间检索；此模式恒含归档记录，结果 `includeArchived` 字段会回显实际生效值（`plugin-tool-session/src/index.ts`）。后端无原生区间查询（`memory.getMessagesBySessionRange` 缺失）时退回扫描 `RANGE_FALLBACK_SCAN=5000` 条客户端过滤，极早窗口可能不全；窗口内超 `limit` 时置 `truncated: true` 而非静默丢弃。
 - `getHistory` 强依赖 `memory` 服务：缺失直接返回 `{ error: 'memory 服务不可用' }`（`index.ts`）。所以参考实现把 `memory` 列为 `optional`（运行期检测）而非 `required`。
-- 会话管理不在、目标不在会话表里或判不出窗口时，只读得到当前会话（规则回「判不出」）；会话设置不在时只读得到当前会话与它所在会话树里的（读不出范围，规则拒绝）。
+- 会话管理不在、目标不在会话表里或判不出窗口时，只读得到当前会话（规则回「判不出」）；会话设置不在时读不出范围，当前会话所在会话树以外的都按范围外判（按普通门槛）。
 
 ---
 
@@ -126,7 +126,7 @@ const result = await history.getHistory({ sessionId, limit }, callCtx);
 ## 8. 会话隔离 / 访问控制（provider + consumer 必守）
 
 不变量：**`sessionId` 是会话隔离边界**。
-- 跨 `sessionId` 读取必须过会话管理的规则（`takeFrom`）；provider 重写时**必须**调它。
+- 跨 `sessionId` 读取必须过会话管理的规则（`takeFrom`），判定交给 `approveFor`；provider 重写时**必须**这样做。
 - 从 `callCtx.sessionId`（`ToolCallContext`）拿「当前会话」，从不信任入参里的会话身份。
 
 ## 9. 交叉链接

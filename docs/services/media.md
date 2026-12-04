@@ -107,15 +107,20 @@ function clearSessionMedia(storage, kind, writer: string, sessionId?: string, ke
 契约包另导出一组纯函数，判一次调用能取哪些存储里的媒体。`send_attachment`、`analyze_image` 与 plugin-image-sender 的出站转换共用它；它不是 `media` 服务的方法，media 缺席时也能判。
 
 ```ts
-function mediaScopeOf( // 第一方的判据：交出这次调用判 target 的函数
-  call: MediaScopeCall & { approveFor(check: (who: UserIdentity) => Verdict): Promise<Verdict> }, // 取用判定，工具交工具调用上下文的
+function mediaScopeOf( // 第一方的判据：交出这次调用判 target 的函数，能取时交还要过的取用判定，不能取时没有
+  call: MediaScopeCall,
   services: {
     sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>; // 照插件拿到的服务选择给
     authority: Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>;
     history: MediaScopeDeps['history'];
   },
-): (target: string) => Promise<boolean>;
-function mediaInScope(target: string, call: Pick<MediaScopeCall, 'sessionId'>, deps: MediaScopeDeps): Promise<boolean>;
+): (target: string) => Promise<readonly TakeVerdict[] | undefined>;
+// 能取时交还还要过取用判定的会话（没有的是空列表），不能取时没有
+function mediaInScope(
+  target: string,
+  call: Pick<MediaScopeCall, 'sessionId'>,
+  deps: MediaScopeDeps,
+): Promise<readonly string[] | undefined>;
 function localFileInScope(call: MediaScopeCall, deps: LocalFileDeps): boolean; // 本机文件判法
 function mediaRef(input: string): string | undefined;          // 网址原样；存储地址规整；相对路径等不收
 function historyMediaRefs(messages: readonly Message[]): string[]; // 历史里系统记下的媒体引用
@@ -130,8 +135,7 @@ interface MediaScopeCall {
 /** 由调用方按这一次调用给 */
 interface MediaScopeDeps {
   sessions?: Pick<SessionManagerService, 'getSession' | 'listSessions'>; // 会话管理在场才给
-  take: (sessionIds: readonly string[]) => Promise<boolean>; // 别的会话的媒体：这几个会话都能不能取
-  local: () => Promise<boolean>; // 不在任何会话媒体目录下的本机文件能不能取
+  local: () => boolean; // 不在任何会话媒体目录下的本机文件能不能取
   history: (sessionId: string) => Promise<readonly Message[]>; // 记忆不在时为空；第一方取最近 200 条
 }
 interface LocalFileDeps {
@@ -141,15 +145,15 @@ interface LocalFileDeps {
 }
 ```
 
-- **判法**：按目标分三类，只回能或不能。种类目录（`images`、`browser` 等）与反查的目录名按大小写折叠比：只差大小写或折叠后相同（如 `ſ` 与 `s`）的写法在大小写不敏感的卷上是同一个目录，`data:/Images/<目录>/…` 与 `data:/images/<目录>/…` 分在同一类，不当本机文件。
+- **判法**：按目标分三类，能取时交还还要过取用判定的会话（没有的是空列表），不能取时没有。种类目录（`images`、`browser` 等）与反查的目录名按大小写折叠比：只差大小写或折叠后相同（如 `ſ` 与 `s`）的写法在大小写不敏感的卷上是同一个目录，`data:/Images/<目录>/…` 与 `data:/images/<目录>/…` 分在同一类，不当本机文件。
   会话媒体目录（`data:/{images,audios,videos,files}/<会话目录>/` 与 `tmp:/browser/<会话目录>/`）里的文件按目录名在本会话树（根会话加它的全部子会话）与会话表里反查会话。目录名有损，几个会话撞同一个目录时取并集。会话管理不在时会话树只有调用所在会话自己，也没有会话表可查。
-  1. 反查出的会话都在本会话树里，或等于调用所在会话历史里系统记下的引用：放行，不问 `take` 与 `local`。先比目录，不中再读历史。
-  2. 反查出本会话树以外的会话（与本会话树的目录撞名的也算）：`take` 判这些会话都能取才放行，本会话树的不问。一个会话都反查不到（会话已删）时不能取。
-  3. 不在任何会话媒体目录下的本机文件（工作区、下载等）：按 `local`，调用所在会话历史里记过的也一样（owner 发进群的工作区截图，群友之后不能借历史让她再发）：本机文件按地址取到的是此刻的内容，不一定是当初收发的那份。
-- **第一方的判据**：两个工具与出站转换按这一次调用调 `mediaScopeOf`：`take` 是每个候选都过会话管理的取用规则（api-session-manager 的 `takeFrom`，当前会话是调用所在会话；规则见 [session-manager 服务](./session-manager.md#_2-8-取别的会话的东西)），只按范围判，不看身份，对所有人一样，owner 也不例外；`local` 按一个授权身份判，是这个身份是这一轮的授权身份时的 `localFileInScope`：这一轮的主体是 owner（权限服务的 `principalOf`：owner 亲手的那一轮，含它的续做与它派的子任务），或这一轮的授权身份是 owner、所在会话的房间类别（api-session-manager 的 `roomClass`）不是 room（非人回合的条款，如 owner 自己会话里的定时任务、按 owner 跑的编排、mcp-server 的调用；会话管理不在时不放行）。两样判定都交给调用方给的取用判定 `approveFor`：工具交它的工具调用上下文，过得了照常取，过不了取不到，不出审批（见 [api-tools](../api/api-tools.md#toolcallcontext)）。没有可挂审批的调用的（回复里的标记）交只按一个授权身份判的，plugin-image-sender 取这一轮的授权身份，没有授权身份时是无主体，取不到本机文件。自己写取存储媒体的工具也用 `mediaScopeOf`，交它的工具调用上下文。
-- **历史引用**：`historyMediaRefs` 只读结构化字段，即入站附件清单（metadata 的 `Attachments` 各项的 `ref`）与发出的附件（`SentRef`），不读正文里的 `[图片 | ref:…]`：群友能打出伪造的占位符。目录按整棵会话树比，历史只取调用所在会话；历史只放行会话媒体目录里的，本机文件照第 3 条。
+  1. 反查出的会话都在本会话树里，或等于调用所在会话历史里系统记下的引用：能取，没有要判的，不问 `local`。先比目录，不中再读历史。
+  2. 反查出本会话树以外的会话（与本会话树的目录撞名的也算）：交还这些会话，都要过取用判定，本会话树的不交。一个会话都反查不到（会话已删）时不能取。
+  3. 不在任何会话媒体目录下的本机文件（工作区、下载等）：按 `local`，过了能取、没有要判的，调用所在会话历史里记过的也一样（owner 发进群的工作区截图，群友之后不能借历史让她再发）：本机文件按地址取到的是此刻的内容，不一定是当初收发的那份。
+- **第一方的判据**：两个工具与出站转换按这一次调用调 `mediaScopeOf`：交还的会话每个换成会话管理的取用判定（api-session-manager 的 `takeFrom`，当前会话是调用所在会话；规则见 [session-manager 服务](./session-manager.md#_2-8-取别的会话的东西)），不看身份；`local` 是这次调用的授权身份下的 `localFileInScope`，当场判：这一轮的主体是 owner（权限服务的 `principalOf`：owner 亲手的那一轮，含它的续做与它派的子任务），或这一轮的授权身份是 owner、所在会话的房间类别（api-session-manager 的 `roomClass`）不是 room（非人回合的条款，如 owner 自己会话里的定时任务、按 owner 跑的编排、mcp-server 的调用；会话管理不在时不算）。两个工具声明了 `scoped`，把交还的判定交给工具调用上下文的 `approveFor`（网址、data URI 交空列表），门槛与出卡由权限守卫判（见 [api-tools](../api/api-tools.md#toolcallcontext)）：要取的别的会话的媒体对这一轮的授权身份都在范围内时按范围内门槛，否则按普通门槛，门槛不够的出卡；过了才读，没过回守卫给的原因。没有可挂审批的调用的（回复里的标记）只认判定全部在取用范围内（`ok` 且 `inRange`）的，不看主人；本机文件按这一轮的授权身份判（plugin-image-sender 取回复所在那一轮的，没有授权身份时是无主体，取不到本机文件）。自己写取存储媒体的工具也用 `mediaScopeOf`，声明 `scoped`，把交还的判定交给 `approveFor`。
+- **历史引用**：`historyMediaRefs` 只读结构化字段，即入站附件清单（metadata 的 `Attachments` 各项的 `ref`）与发出的附件（`SentRef`），不读正文里的 `[图片 | ref:…]`：群友能打出伪造的占位符。目录按整棵会话树比，历史只取调用所在会话；历史只对会话媒体目录里的算能取、没有要判的，本机文件照第 3 条。
 - **规整**：`mediaRef` 消 `.`、`..`，带反斜杠的不收（有的系统按目录分隔解析它），盘符路径（`C:/…`）按本机路径不收，相对路径（`data/images/…`）不是存储地址、不收；网址按 api-storage 的 `isWebUrl` 认（`http://`、`https://`，协议名不分大小写），原样交出。判据先规整 target，调用方读的也应是规整后的那个。
-- **出站转换**：plugin-image-sender 在 `outbound:dispatch` 上处理带 `markup` 的正文（她的回复）里存储地址的 `<image|video|record url="…"/>`（`mediaRef` 规整出存储地址的，`base64://…` 也按根名 base64 的存储地址算）：与两个工具同一份判据，按回复所在的那一轮判：在 `agent:turn:before` 按回合 id 记下这一轮输入的引用（插进来的输入会追加上去），回复按它的 `turnId` 取回，用那时的输入经 api-authority 的 `originTurnOf` 拼出这一轮（会话取出站的目标会话，取用范围按它判）交给 `mediaScopeOf`（别的会话的按会话管理的取用规则；本机文件按这一轮的授权身份，按主体或非人回合的条款），回复里的标记不出审批；认不出这一轮的出站（不是回合里的回复）只带会话、授权身份是无主体。受众只有 owner 的会话同样过判据。再与 `send_attachment` 一样按文件头核对，都过了的摘出来转成同类附件，送达之后与别的附件一样由 message-archive 记进会话历史。只摘掉转成了附件的标记：不过判据的、读不出的（如 `base64://…`）与不是对应媒体的，和别的写法（网址、`file://`、本机路径、data URI 等）一样留在正文里交给适配器：onebot 只发网址的，下载、核对文件头后内联，其余去掉并报投递失败（见 [onebot 适配器的「出站正文」](../plugins/plugin-adapter-onebot.md#出站正文)）；WebUI 与终端不解析标记，按原文显示。摘掉标记后两边的文字拼成的新标记同样留给适配器，它在解析出的消息段上判。没装 plugin-image-sender 时她回复里的存储媒体发不出。
+- **出站转换**：plugin-image-sender 在 `outbound:dispatch` 上处理带 `markup` 的正文（她的回复）里存储地址的 `<image|video|record url="…"/>`（`mediaRef` 规整出存储地址的，`base64://…` 也按根名 base64 的存储地址算）：与两个工具同一份判据，按回复所在的那一轮判：在 `agent:turn:before` 按回合 id 记下这一轮输入的引用（插进来的输入会追加上去），回复按它的 `turnId` 取回，用那时的输入经 api-authority 的 `originTurnOf` 拼出这一轮（会话取出站的目标会话，取用范围按它判）交给 `mediaScopeOf`（别的会话的只认在取用范围内的，不看主人；本机文件按这一轮的授权身份，按主体或非人回合的条款），回复里的标记不出审批；认不出这一轮的出站（不是回合里的回复）只带会话、授权身份是无主体。受众只有 owner 的会话同样过判据。再与 `send_attachment` 一样按文件头核对，都过了的摘出来转成同类附件，送达之后与别的附件一样由 message-archive 记进会话历史。只摘掉转成了附件的标记：不过判据的、读不出的（如 `base64://…`）与不是对应媒体的，和别的写法（网址、`file://`、本机路径、data URI 等）一样留在正文里交给适配器：onebot 只发网址的，下载、核对文件头后内联，其余去掉并报投递失败（见 [onebot 适配器的「出站正文」](../plugins/plugin-adapter-onebot.md#出站正文)）；WebUI 与终端不解析标记，按原文显示。摘掉标记后两边的文字拼成的新标记同样留给适配器，它在解析出的消息段上判。没装 plugin-image-sender 时她回复里的存储媒体发不出。
 - **会话目录名**：判据与写入方用同一个 `sessionDirName`（见上节），按目录的第二段比对；写入方的子目录在会话目录之下，判据不看它。新的写入方经 `writeSessionMedia` 或 `inboundMedia` 把会话媒体写进这几个目录，才算这个会话的媒体。
 
 判据按目录约定判归属，不是隔离，见 [安全模型的「媒体工具的取用范围」](../concepts/security-model.md#媒体工具的取用范围)。

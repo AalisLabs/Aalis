@@ -6,7 +6,7 @@ import { type MemoryService, memory } from '../../packages/api-memory/src/index.
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type SessionInfo, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
@@ -16,6 +16,7 @@ import { isTextRef, resolveText } from '../../packages/schema-i18n/src/index.js'
 import type { Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 
 // ════════════════════════════════════════════════════════════
@@ -84,7 +85,7 @@ async function setup(opts: SetupOptions = {}) {
       },
     } as never);
   }
-  const handlers: Record<string, (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<string>> = {};
+  const handlers: Record<string, (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string>> = {};
   if (opts.files) {
     const files = opts.files;
     host.provide.use(storage, {
@@ -484,7 +485,7 @@ describe('重发与回复里转出的媒体也记', () => {
     const result = JSON.parse(
       await handlers.send_attachment(
         { kind: 'image', history_ref: landed },
-        { sessionId: ROOM, platform: 'onebot', turnId: 'turn-1', callId: 'call-1' },
+        toolContext({ sessionId: ROOM, platform: 'onebot', turnId: 'turn-1', callId: 'call-1' }),
       ),
     );
     expect(result.ok).toBe(true);
@@ -530,7 +531,7 @@ describe('子会话的出站由存档认领', () => {
     const result = JSON.parse(
       await handlers.send_attachment(
         { kind: 'image', url: 'https://example.invalid/cat.png' },
-        { sessionId: TASK, platform: 'onebot', callId: 'call-1' },
+        toolContext({ sessionId: TASK, platform: 'onebot', callId: 'call-1' }),
       ),
     );
     expect(result).toEqual({

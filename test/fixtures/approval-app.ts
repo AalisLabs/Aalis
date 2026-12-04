@@ -94,7 +94,7 @@ export async function approvalApp({
   await app.plugin(memoryInMemoryPlugin);
   const home = mkdtempSync(join(tmpdir(), 'aalis-approvals-'));
   homes.push(home);
-  provideHostPaths(app, home);
+  const { state } = provideHostPaths(app, home);
   const host = app.bind({ provide, events, memory, tools, sessionManager, sessionProtocol, authority });
   host.provide.use(storage, files);
   await seedRooms(host.memory.use, Object.fromEntries(rooms.map(id => [id, undefined])));
@@ -149,5 +149,5 @@ export async function approvalApp({
   };
 
   const webuiCards = (): Approval[] => conn.notifications('approval/requested').map(p => p.approval);
-  return { app, host, attend, execute, conn, webuiCards };
+  return { app, host, attend, execute, conn, webuiCards, state };
 }

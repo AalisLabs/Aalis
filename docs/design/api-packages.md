@@ -107,7 +107,7 @@ await entry?.use.chat({ messages });
 | `api-commands` | — | `commands` | — | `CommandService` |
 | `api-gateway` | `inbound:command` / `inbound:trigger` / `inbound:flow` / `inbound:dispatch` / `outbound:dispatch` | `gateway` | — | `GatewayService`, `InboundPhaseData`；注入事件 `gateway:phase:done` |
 | `api-webui` | — | `webui-server` / `webui-client` | — | `WebUIService`、`PageDefinition`、`Notice`、管理面事件、管理面 REST 的路由表与请求和回应类型、主题格式等；业务层带 `definePage` / `notify`；向 `PluginMeta` 注入 `extends` |
-| `api-authority` | — | `authority` | — | `AuthorityService`（含按回合定发起类别的 `originOf` 与主体的 `principalOf`）, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的授权身份 `actor`）, `InboundTurn`, `OriginTurn`, 一条输入的授权身份 `actorOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY` 等；向 `AalisConfig`（`@aalis/api-host-config`）注入 `owners` 等字段 |
+| `api-authority` | — | `authority` | — | `AuthorityService`（含按回合定发起类别的 `originOf` 与主体的 `principalOf`）, `ExecutionGuard`（回 `Verdict`）, `ExecutionGuardContext`（带这一轮的授权身份 `actor`）, `InboundTurn`, `OriginTurn`, 一条输入的授权身份 `actorOf`, 拼一轮的 `originTurnOf`, `Verdict`, 权限声明 `OperationPolicy` 与 `UNDECLARED_POLICY`, 取别的会话的东西的判定 `TakeJudgment` 与对授权身份判在不在范围内的 `takeInScope` 等；向 `AalisConfig`（`@aalis/api-host-config`）注入 `owners` 等字段 |
 | `api-agent` | `agent:input:before` / `agent:turn:before` / `agent:turn:after` / `agent:tool:before` / `agent:tool:after` / `agent:reply:before` / `agent:llm:before` / `agent:llm:after` | `agent` | `agent:prompt` | `AgentService`, `TurnInput` |
 | `api-events` | — | `events` | — | `Events`, `EventBus`, `EventHandler`；定义扩展点 `AalisEvents`；默认提供者 plugin-events |
 | `api-hooks` | （定义该扩展点） | `hooks` | — | `Hooks`, `HookRegistry`, `MiddlewareFn`, `MiddlewareNext`；默认提供者 plugin-hooks |

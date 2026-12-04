@@ -38,6 +38,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
+import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
 // onebot 出站的文件附件与内联前的文件头核对。
@@ -392,7 +393,7 @@ async function boot(
   const sendAttachment = async (args: Record<string, unknown>, sessionId = GROUP, signal?: AbortSignal) => {
     const handler = toolHandlers.get('send_attachment');
     if (!handler) throw new Error('send_attachment 未注册');
-    return JSON.parse(await handler(args, { sessionId, platform: 'onebot', signal } as ToolCallContext)) as Record<
+    return JSON.parse(await handler(args, toolContext({ sessionId, platform: 'onebot', signal }))) as Record<
       string,
       unknown
     >;

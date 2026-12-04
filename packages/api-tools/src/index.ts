@@ -14,7 +14,14 @@
 // 注：`ToolCall`（assistant 消息携带的调用载荷）位于 @aalis/schema-message，
 // 与 Message 同源同生命周期。本包不依赖 message-api（双向解耦）。
 
-import type { ExecutionGuard, InboundTurn, OperationPolicy, UserIdentity, Verdict } from '@aalis/api-authority';
+import type {
+  ExecutionGuard,
+  InboundTurn,
+  OperationPolicy,
+  TakeJudgment,
+  UserIdentity,
+  Verdict,
+} from '@aalis/api-authority';
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 AalisEvents 增强）
 import { defineService } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
@@ -89,11 +96,11 @@ export interface ToolCallContext {
    */
   output?: (text: string) => void;
   /**
-   * 取用判定，执行器给每次调用一份。取别的会话的东西、不属于任何会话的本机文件时用：check 判这一次能不能取，收这次调用的授权
-   * 身份（判法用不到身份的不收），执行器连同这个身份交给权限守卫判，过了放行，过不了回它的原因；守卫不在、调用不在回合里或已转到
-   * 后台（要求立即转后台的从一开始）时直接把这个身份交给 check 判。check 要同步、不抛错
+   * 取用判定，执行器给每次调用一份，只给声明了 {@link RegisteredTool.scoped} 的工具用：处理函数在取之前调一次，交这次要取的全部
+   * 目标各自的判定（不取别的会话的东西的交空列表），执行器连同这次调用交给权限守卫判（门槛、确认与出卡），过了放行，过不了回它的
+   * 原因；守卫不在时判定里有拒的照样拒，其余按声明判，同处理函数之前的那一道
    */
-  approveFor(check: (who: UserIdentity) => Verdict): Promise<Verdict>;
+  approveFor(take: readonly TakeJudgment[]): Promise<Verdict>;
 }
 
 /** 调用方交给执行器的上下文（{@link ToolService.execute}、agent 的工具钩子）：取用判定 approveFor 由执行器给每次调用一份 */
@@ -177,6 +184,11 @@ export interface RegisteredTool {
    * 参数表里已有同名项的当作没声明。不发给模型（{@link ToolDefinition} 是线上格式）；没声明的照旧等到底
    */
   background?: { yieldSeconds?: number };
+  /**
+   * 取别的会话的东西：要不要人批看取的是什么，处理函数里才知道。执行器不在调处理函数之前过守卫，守卫在处理函数调
+   * {@link ToolCallContext.approveFor} 时判；可转后台的，判定交完、守卫回来之前不转后台（要求立即转的也一样）
+   */
+  scoped?: true;
 }
 
 /** 执行器给可转后台的工具补的两项参数 */

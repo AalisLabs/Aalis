@@ -2,8 +2,8 @@
  * api-session-history —— `session-history` 服务的公共类型。
  *
  * `SessionHistoryService.getHistory` 是读会话历史的统一入口：通用工具 `session_get_history` 与平台专属工具（如
- * `onebot_get_session_history`）都经它读，每次按会话管理的规则判能不能读（api-session-manager 的 `takeFrom`），
- * 经工具调用上下文的 approveFor 交出。
+ * `onebot_get_session_history`）都经它读，每次把会话管理给的取用判定（api-session-manager 的 `takeFrom`）经工具调用上下文的
+ * approveFor 交出，调它的工具声明 scoped。
  */
 
 import type { ToolCallContext } from '@aalis/api-tools';
@@ -37,7 +37,8 @@ export type SessionHistoryReadResult =
  */
 export interface SessionHistoryService {
   /**
-   * 读 options.sessionId 的历史。callCtx 的会话是取的一方，经 callCtx 的 approveFor 过会话管理的规则；不放行时回 `{ error: 原因 }`
+   * 读 options.sessionId 的历史。callCtx 的会话是取的一方，会话管理给的取用判定经 callCtx 的 approveFor 交出（每次调用一次）；
+   * 不放行时回 `{ error: 原因 }`
    */
   getHistory(
     options: {

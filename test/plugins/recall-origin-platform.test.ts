@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { TakeJudgment } from '../../packages/api-authority/src/index.js';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { memory as memoryService } from '../../packages/api-memory/src/index.js';
@@ -111,7 +112,7 @@ describe('memory-history：按群判', () => {
     const { handlers, stub } = toolRecorder();
     host.provide.use(tools, stub);
     await app.plugin(sessionManagerPlugin);
-    // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+    // 取别的会话的范围经会话设置按会话读：它不在时别的会话一律在范围外
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(memoryHistory, { maxAgeMinutes: 0, perSessionLimit: 0 });
     requireActive(app, sessionManagerPlugin.name);
@@ -268,31 +269,49 @@ describe('session-history：按出生平台判', () => {
     } as never);
     host.provide.use(memoryService, fakeMemory(WITH_OWNER_FACES) as never);
     await app.plugin(sessionManagerPlugin);
-    // 取别的会话的范围经会话设置按会话读：它不在时跨会话取用一律拒
+    // 取别的会话的范围经会话设置按会话读：它不在时别的会话一律在范围外
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(sessionTools);
     requireActive(app, sessionManagerPlugin.name);
     requireActive(app, sessionTools.name);
-    return async (ctx: { sessionId: string; platform: string }, target: string) =>
-      JSON.parse((await handlers.get('session_get_history')!({ session_id: target }, toolContext(ctx))) as string);
+    /** 读一次目标会话的历史：回结果与交给取用判定的判定 */
+    return async (ctx: { sessionId: string; platform: string }, target: string) => {
+      const base = toolContext(ctx);
+      const judged: Array<readonly TakeJudgment[]> = [];
+      const approveFor = (take: readonly TakeJudgment[]) => {
+        judged.push(take);
+        return base.approveFor(take);
+      };
+      const handler = handlers.get('session_get_history')!;
+      const result = JSON.parse((await handler({ session_id: target }, { ...base, approveFor })) as string);
+      return { result, judged };
+    };
   }
 
-  it('安全：WebUI 入口往群房间发消息，同平台别的群照常可读，WebUI 的会话被拒', async () => {
-    const read = await setup();
-    expect(await read(WEBUI_INTO_GROUP, OTHER_GROUP)).toMatchObject({ ok: true, sessionId: OTHER_GROUP });
-    expect(await read(WEBUI_INTO_GROUP, OWNER)).toEqual({ error: expect.stringContaining('同平台') });
-  });
+  const IN_RANGE: TakeJudgment = { ok: true, inRange: true };
 
-  it('WebUI 会话按创建来源：读 onebot 群被拒', async () => {
+  it('安全：WebUI 入口往群房间发消息，同平台别的群在取用范围内，WebUI 的会话在范围外、主人是 owner', async () => {
     const read = await setup();
-    expect(await read({ sessionId: OWNER, platform: 'webui' }, OTHER_GROUP)).toEqual({
-      error: expect.stringContaining('同平台'),
+    expect(await read(WEBUI_INTO_GROUP, OTHER_GROUP)).toMatchObject({
+      result: { ok: true, sessionId: OTHER_GROUP },
+      judged: [[IN_RANGE]],
     });
+    expect((await read(WEBUI_INTO_GROUP, OWNER)).judged).toEqual([[{ ok: true, inRange: false, holder: 'owner' }]]);
   });
 
-  it('目标的平台取会话表里记下的，不看 id：id 不带平台前缀的房间可读，没有记录的判不出', async () => {
+  it('WebUI 会话按创建来源：onebot 群在范围外', async () => {
     const read = await setup();
-    expect(await read(WEBUI_INTO_GROUP, PLAIN_ROOM)).toMatchObject({ ok: true, sessionId: PLAIN_ROOM });
-    expect(await read(WEBUI_INTO_GROUP, UNRECORDED)).toEqual({ error: expect.stringContaining('判不出') });
+    expect((await read({ sessionId: OWNER, platform: 'webui' }, OTHER_GROUP)).judged).toEqual([
+      [{ ok: true, inRange: false }],
+    ]);
+  });
+
+  it('目标的平台取会话表里记下的，不看 id：id 不带平台前缀的房间在范围内，没有记录的判不出', async () => {
+    const read = await setup();
+    expect(await read(WEBUI_INTO_GROUP, PLAIN_ROOM)).toMatchObject({
+      result: { ok: true, sessionId: PLAIN_ROOM },
+      judged: [[IN_RANGE]],
+    });
+    expect((await read(WEBUI_INTO_GROUP, UNRECORDED)).result).toEqual({ error: expect.stringContaining('判不出') });
   });
 });

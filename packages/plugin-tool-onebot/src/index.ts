@@ -1,3 +1,4 @@
+import { takeInScope } from '@aalis/api-authority';
 import { media } from '@aalis/api-media';
 import {
   getPlatformAdapters,
@@ -97,8 +98,9 @@ const uses = {
   /**
    * 当前会话的账号与群、私聊按它记下的取；按群号或 QQ 号找会话（解析会话 id、读历史、撤回自己的消息、取消息）查它的记录。
    * onebot_get_msg 取到的消息所在的会话、onebot_recall_self 的目标会话与 onebot_get_forward_msg 取的转发收到它的会话按它的
-   * 规则判（takeFrom）。不在时判不出当前会话是哪个群或私聊，要找会话的工具照实报错；取用只放行同一个会话 id（takeFrom 的退路）：
-   * 撤回与取转发只取得到当前会话里的，onebot_get_msg 认不出取到的消息在哪个会话，一律按判不出来历拒绝
+   * 规则给取用判定（takeFrom），交给工具调用上下文的 approveFor。不在时判不出当前会话是哪个群或私聊，要找会话的工具照实报错；
+   * 只有同一个会话 id 判得出来历（takeFrom 的退路）：撤回与取转发只取得到当前会话里的，onebot_get_msg 认不出取到的消息在哪个
+   * 会话，一律按判不出来历拒绝
    */
   sessionManager: optional(sessionManager),
   logger,
@@ -1009,6 +1011,7 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       const argGroupId = args.group_id != null && String(args.group_id).trim() ? String(args.group_id).trim() : '';
@@ -1020,8 +1023,8 @@ function registerGroupManagementTools(caps: ToolCaps, bundle: OneBotToolBundle):
       else {
         throw notInRoom(sessionManager, '当前不在 OneBot 会话中，请用 group_id 或 user_id 指定要撤回的目标会话。');
       }
-      // 目标会话经取用判定过会话管理的规则（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
-      const verdict = await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, targetSessionId));
+      // 目标会话的取用判定交给 approveFor（同 onebot_get_msg）：不放行时在读发出记录之前报错，不撤回，报错里没有她在那里说的话
+      const verdict = await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, targetSessionId)]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 发出记录在发消息的那个实例里：按目标会话路由
@@ -1105,6 +1108,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.id) throw new Error('参数错误：缺少 id（合并转发 ID）。请使用 <forward id="..."> 中的 id 字符串。');
@@ -1122,18 +1126,14 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       }
 
       // 适配器交回收到这条转发的会话：展开过的连同 ForwardEntry 形状（fullText / summary / 元信息与截断标志），没展开过的连同
-      // 按 id 当场获取的办法。收到它的会话经取用判定过会话管理的规则（同 onebot_get_msg），几处之一过得了就行，过了才获取；
-      // 没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
+      // 按 id 当场获取的办法。几处收到的是同一份，挑一处的取用判定交给 approveFor（同 onebot_get_msg）：对这一轮的人在范围内的
+      // 优先，其次判得出来历的第一处；过了才获取。几处都判不出的与没记会话的（从没收到过的、别的适配器交回的原始数据）按判不出拒绝
       const reply = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
       const recorded = reply.__aalisForwardEntry === true || reply.__aalisForwardReceipt === true;
       const sessionIds = recorded && Array.isArray(reply.sessionIds) ? reply.sessionIds.map(String) : [];
-      const verdict =
-        sessionIds.length === 0
-          ? { ok: false as const, reason: TAKE_UNKNOWN }
-          : await callCtx.approveFor(() => {
-              const verdicts = sessionIds.map(id => takeFrom(sessionManager, callCtx.sessionId, id));
-              return verdicts.find(v => v.ok) ?? verdicts[0];
-            });
+      const verdicts = sessionIds.map(id => takeFrom(sessionManager, callCtx.sessionId, id));
+      const picked = verdicts.find(v => v.ok && takeInScope(callCtx.actor, v)) ?? verdicts.find(v => v.ok);
+      const verdict = picked ? await callCtx.approveFor([picked]) : { ok: false as const, reason: TAKE_UNKNOWN };
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
 
       // 展开过的直接返回原文给 LLM，无需再做协议端结构解析
@@ -1428,6 +1428,7 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
       },
     },
     policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       const selfId = resolveSelfId(caps, callCtx, args);
       if (!args.message_id) throw new Error('参数错误：缺少 message_id');
@@ -1446,11 +1447,11 @@ function registerGroupInfoTools(caps: GroupInfoCaps, bundle: OneBotToolBundle): 
         window && sessionManager.present
           ? sessionManager.use.findRoom({ platform: 'onebot', selfId, ...window })?.id
           : undefined;
-      // 经取用判定过会话管理的规则
+      // 那个会话的取用判定交给 approveFor
       const verdict =
         target === undefined
           ? { ok: false as const, reason: TAKE_UNKNOWN }
-          : await callCtx.approveFor(() => takeFrom(sessionManager, callCtx.sessionId, target));
+          : await callCtx.approveFor([takeFrom(sessionManager, callCtx.sessionId, target)]);
       if (!verdict.ok) throw new Error(toSource(verdict.reason));
       return JSON.stringify(data);
     },
@@ -1920,6 +1921,7 @@ function registerSessionHistoryTools(
       },
     },
     policy: { level: 'owner', inScope: 1, confirm: false },
+    scoped: true,
     handler: async (args, callCtx) => {
       const targetType = String(args.target_type ?? '').toLowerCase();
       const targetId = String(args.target_id ?? '').trim();

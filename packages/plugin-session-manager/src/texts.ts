@@ -6,14 +6,11 @@ const SOURCE = {
   displayName: '会话管理',
   takeScopeLabel: '取别的会话的范围',
   takeScopeDescription:
-    '从别的会话取原文时能取哪些会话。本会话只取本会话与它派出的子任务；同平台只取同一平台的会话（WebUI、终端各算一个平台）；全部不限。填错时按本会话',
+    '从别的会话取东西时哪些会话算在范围内：范围内的按工具的范围内门槛，范围外的按普通门槛、不够就请人批。本会话只有本会话与它派出的子任务；同平台是同一平台的会话（WebUI、终端各算一个平台）；全部不限。一对一私聊与 owner 建的会话不看这一项，按东西的主人认。填错时按本会话',
   takeScopeSession: '本会话',
   takeScopePlatform: '同平台',
   takeScopeAll: '全部',
   childrenDeleted: '已删除 {count, number} 个子会话',
-  scopeSession: '取别的会话的范围限于本会话',
-  scopePlatform: '取别的会话的范围限于同平台',
-  scopeUnknown: '会话设置不在，读不出取别的会话的范围，不跨会话取用',
   deleteFailed: '删除会话时 {count, number} 处出错',
 } as const;
 export type Source = typeof SOURCE;
