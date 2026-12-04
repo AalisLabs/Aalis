@@ -481,7 +481,7 @@ function createArchiveService(
   }
 
   /** 通知监听者：这条入站在会话历史里的记录定下来了（archivedMessage 是写下的那一条），与 agent 是否回复无关 */
-  function announceIncoming(incoming: IncomingMessage, archivedMessage: Message): void {
+  function announceIncoming(incoming: IncomingMessage, archivedMessage: Stamped): void {
     events.use
       .emit('inbound:message:archived', { sessionId: incoming.sessionId, incoming, archivedMessage })
       .catch(err => logger.use.debug(`inbound:message:archived 事件分发失败: ${err}`));

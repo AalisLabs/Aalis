@@ -121,7 +121,7 @@ const mkUserMsg = (messageId: string, userId: string, content: string, nickname?
 const archivedEvent = (sessionId: string, userId = 'a') => ({
   sessionId,
   incoming: { content: '在吗', sessionId, platform: 'onebot', userId },
-  archivedMessage: { role: 'user' as const, content: '在吗' },
+  archivedMessage: { role: 'user' as const, content: '在吗', timestamp: Date.now() },
 });
 
 describe('plugin-user-relation: extractor', () => {

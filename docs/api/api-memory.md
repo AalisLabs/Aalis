@@ -68,9 +68,11 @@ export default definePlugin({
 });
 ```
 
-`readRecent(memory, sessionId, n)`：会话里最近 `n` 条消息，按时间升序，读含归档的历史（`getFullHistory`，没有时读 `getHistory`），另交回 `exhausted`：读回的条数按读法的口径数（`getHistory` 不数事件标记）不到 `n`，没有更早的了。按条数往前翻、不够再加倍读的一方（`recentBefore`，给界面分页读历史的一方）都经它读。
+`readRecent(memory, sessionId, n)`：会话里最近 `n` 条消息，按时间升序，读含归档的历史（`getFullHistory`，没有时读 `getHistory`），另交回 `exhausted`：读回的条数按读法的口径数（`getHistory` 不数事件标记）不到 `n`，没有更早的了。按条数往前翻、不够再加倍读的一方（`recentBefore`、`readSince`，给界面分页读历史的一方）都经它读。
 
 `recentBefore(memory, sessionId, { before, limit, keep })`：会话里时间戳早于 `before` 的最近 `limit` 条 `keep`（类型守卫）认的消息，按时间升序；`before` 不给时不截。经 `readRecent` 读，头一次读 `2 × limit` 条，截完、筛完不够 `limit` 条且没读完时，读的条数加倍再读。读聊天记录当上下文的一方（触发判定的窗口、识图的前文）按当前这一条的 `recordedAt`（schema-message）截：它一到就记进了聊天记录，判定与识别期间之后到的话也已在历史里。
+
+`readSince(memory, sessionId, { since, lead, keep })`：会话里从 `since` 这一刻起 `keep` 认的全部消息（`window`，时间戳不早于 `since`），连同 `since` 之前最近 `lead` 条 `keep` 认的（`lead`），都按时间升序。经 `readRecent` 读（含归档），头一次读 `2 × (lead + 1)` 条；读回的最早一条还不早于 `since`、或 `lead` 不够，又没读完时，读的条数加倍再读。按时间往后读的提取窗口经它读。
 
 ## 跨会话取料的范围
 

@@ -640,9 +640,12 @@ declare module '@aalis/api-events' {
      *
      * payload 字段：
      * - `incoming`：原始入参（含 platform/userId/nickname/groupName/triggerType 等会话上下文，未必持久化）
-     * - `archivedMessage`：实际写入 memory 的 `Message`（archiveIncoming 记下的是经过预处理变换后的最终内容，可能与 `incoming.content` 不同）
+     * - `archivedMessage`：实际写入 memory 的 `Message`（archiveIncoming 记下的是经过预处理变换后的最终内容，可能与 `incoming.content` 不同），
+     *   带写下的时间戳：按时间从会话历史里往后读的一方（提取窗口）据此认出这一条
      */
-    'inbound:message:archived': [data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message }];
+    'inbound:message:archived': [
+      data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message & { timestamp: number } },
+    ];
     'outbound:message': [message: OutgoingMessage];
     /**
      * 送达之后的消息快照，给存档与旁观者用：content 只在文字送达时有，attachments 只包含成功的附件。认领回执的适配器在送达后对
@@ -911,6 +914,38 @@ export const DIRECTIVE_KINDS: ReadonlyArray<string> = [
   WellKnownKinds.HostNotice,
   WellKnownKinds.IdlePrompt,
 ];
+
+/**
+ * 会话历史里的一条是不是真人的发言：入站记成的 user（平台事件合成的入站也是），且不带来源（元数据的 Source）。带来源的是
+ * 子任务、工作流、定时任务、好友与入群申请这类内部注入，注入方不是谁在会话里说话。存档按入站的 `source` 记 Source，
+ * 与按入站判的一方（`!incoming.source`）是同一个判据
+ */
+export function isPersonSpeech(message: Message): boolean {
+  return message.role === 'user' && !message.metadata?.[WellKnownMetadataKeys.Source];
+}
+
+/** 会话历史里的一条是不是她对外可见的回复：assistant、有正文、不带工具调用、不是事件标记 */
+export function isVisibleReply(message: Message): boolean {
+  return (
+    message.role === 'assistant' &&
+    !!message.content?.trim() &&
+    !message.toolCalls?.length &&
+    message.kind !== WellKnownKinds.EventMarker
+  );
+}
+
+/**
+ * 会话历史里的一条算不算对话：真人的发言、她的可见回复与平台通知（notice，不是指令类、不带来源）。工具记录、事件标记（指令的
+ * 回复记成它）、宿主通知与代发任务、带来源的注入与插件和指令发的附件都不算。提取窗口按它取上下文与数前后几条
+ */
+export function isDialogue(message: Message): boolean {
+  if (isPersonSpeech(message) || isVisibleReply(message)) return true;
+  return (
+    message.role === 'notice' &&
+    !DIRECTIVE_KINDS.includes(message.kind ?? '') &&
+    !message.metadata?.[WellKnownMetadataKeys.Source]
+  );
+}
 
 /** 自定义 role 转译为 LLM 接受的 WellKnownRole 的默认映射。 */
 const CUSTOM_ROLE_MAP: Record<string, WellKnownRole> = {

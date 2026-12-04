@@ -180,14 +180,14 @@ interface OutgoingMessage {
 
 ```ts
 'inbound:message':           [message: IncomingMessage]
-'inbound:message:archived':  [data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message }]
+'inbound:message:archived':  [data: { sessionId: string; incoming: IncomingMessage; archivedMessage: Message & { timestamp: number } }]
 'outbound:message':          [message: OutgoingMessage]
 'outbound:delivered':        [message: OutgoingMessage]
 'outbound:stream':           [chunk: StreamChunkMessage]
 'session:step':              [step: SessionStepMessage]
 ```
 
-`inbound:message:archived` 是入站消息记成了最终的样子：存档的 `archiveIncoming` 记下新一条、补完或在它到的位置另记一到就记下的那一条时发，每条一次。一到就记下（`recordArrival`）时不发；之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。
+`inbound:message:archived` 是入站消息记成了最终的样子：存档的 `archiveIncoming` 记下新一条、补完或在它到的位置另记一到就记下的那一条时发，每条一次。一到就记下（`recordArrival`）时不发；之后没交给 `archiveIncoming` 的（相位里出错、挡下而没归档、agent 不在、被逐条处理丢掉、所在的一轮被拦下）不发，聊天记录里留着到的时候那一条。`archivedMessage` 是写下的那一条，带写下的时间戳：按时间从会话历史里往后读的一方（画像与关系图的提取窗口）据此认出这一条。
 
 `session:step` 是会话里要等上一阵的一步处理的进度（识别附件、压缩上下文等），负载 `SessionStepMessage { sessionId, stepId, kind, status, text }`。做这一步的一方在真的开始时报 `start`，等这次派发完（`emit` 返回）再报一次 `done` 或 `error`，不等的话结束可能比开始先到某个订阅方；没开始的不报，报了 `start` 的要报结束，不报的话订阅方一直当它还在做。`stepId` 由报的一方生成，在这个会话里不与别的步重复，同一步的几次上报相同；`kind` 是这一步的种类，同一种处理用同一个名字；`text` 是给人看的一句（字符串，或按读者语言显示的文字对象），`start` 时写正在做什么，`done`、`error` 时写结果。任何插件都可以报；订阅方据此显示正在做什么（会话服务画成时间线上的一行，见 [plugin-session-server](../plugins/plugin-session-server.md)），没有订阅方时照常。
 
@@ -296,6 +296,20 @@ const DIRECTIVE_KINDS: ReadonlyArray<string>; // [CrossSessionDelegation, HostNo
 - 请求期消息的 `metadata.injector` 属于它时，就是本轮的指令块：`turn-context`、`turn-hint` 两个锚位落在它之前，agent 裁剪时不缩不删，DeepSeek 提供者不把它改成 user。
 
 自己拼历史交给模型抽取的插件，应按这个常量过滤，不要只写其中一个 kind。
+
+## 发言与对话的判据
+
+```ts
+function isPersonSpeech(message: Message): boolean;
+function isVisibleReply(message: Message): boolean;
+function isDialogue(message: Message): boolean;
+```
+
+- `isPersonSpeech`：真人的发言，即入站记成的 `user`（平台事件合成的入站也是），且元数据不带 `Source`。带来源的是子任务、工作流、定时任务、好友与入群申请这类内部注入。存档按入站的 `source` 记 `Source`，所以它与按入站判的 `!incoming.source` 是同一个判据。
+- `isVisibleReply`：她对外可见的回复，即 `assistant`、有正文、不带工具调用、不是事件标记。
+- `isDialogue`：对话，即真人的发言、她的可见回复与平台通知（`notice`，不属于 `DIRECTIVE_KINDS`、不带 `Source`）。工具记录、事件标记（指令的回复记成它）、宿主通知与代发任务、带来源的注入与插件和指令发的附件都不算。
+
+提取窗口按 `isDialogue` 取上下文、数前后几条，按 `isPersonSpeech` 认发言人；向量记忆按 `isPersonSpeech` 与 `isVisibleReply` 收录。
 
 ## 实现者
 

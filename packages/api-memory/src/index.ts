@@ -367,6 +367,29 @@ export async function recentBefore<T extends Message>(
   }
 }
 
+/**
+ * 会话里从 since 这一刻起 keep 认的全部消息（window，时间戳不早于 since），连同 since 之前最近 lead 条 keep 认的（lead），都按
+ * 时间升序。经 {@link readRecent} 读（含归档）：头一次读 2 × (lead + 1) 条，读回的最早一条还不早于 since（没读全 since 之后的）
+ * 或 lead 不够、又没读完时，读的条数加倍再读。提取窗口（上一批之后的全部对话、各句的前文）经它读。lead 是非负整数
+ */
+export async function readSince(
+  memory: Pick<MemoryService, 'getHistory' | 'getFullHistory'>,
+  sessionId: string,
+  { since, lead, keep }: { since: number; lead: number; keep: (message: Message) => boolean },
+): Promise<{ lead: Message[]; window: Message[] }> {
+  for (let want = 2 * (lead + 1); ; want *= 2) {
+    const { messages, exhausted } = await readRecent(memory, sessionId, want);
+    const before = messages.filter(m => (m.timestamp ?? 0) < since && keep(m));
+    const reached = messages.length > 0 && (messages[0].timestamp ?? 0) < since;
+    if (exhausted || (reached && before.length >= lead)) {
+      return {
+        lead: before.slice(before.length - lead),
+        window: messages.filter(m => (m.timestamp ?? 0) >= since && keep(m)),
+      };
+    }
+  }
+}
+
 // ----- 记忆变更事件契约 -----
 //
 // 落库之后动了已有消息的一方发通知：删除由动手的检查点发（回滚），改写由改写的一方发（消息存档给发出的附件补上

@@ -139,7 +139,7 @@ const userIncoming = {
   groupName: '测试群',
   sessionType: 'group',
 };
-const userArchived = (content: string): Message => ({
+const userArchived = (content: string): Message & { timestamp: number } => ({
   role: 'user',
   content,
   timestamp: T + 1,

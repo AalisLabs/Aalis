@@ -31,12 +31,13 @@ import {
   CONTROL_KINDS,
   DIRECTIVE_KINDS,
   extractMentions,
+  isPersonSpeech,
+  isVisibleReply,
   placeOf,
   prefixSender,
   recordedStamps,
   settledBefore,
   stripSenderPrefix,
-  WellKnownKinds,
   WellKnownMetadataKeys,
 } from '@aalis/schema-message';
 import { truncateChars } from '@aalis/util-text-normalize';
@@ -648,11 +649,8 @@ async function run(caps: Caps): Promise<void> {
    * 这些发收录事件；事件标记不算）。还没补完的「一到就记下」不在这里判：实时收不到它，补收跳过它
    */
   function indexable(m: Message): boolean {
-    if (m.role === 'assistant') {
-      return !!m.content?.trim() && !m.toolCalls?.length && m.kind !== WellKnownKinds.EventMarker;
-    }
-    const inbound = m.role === 'user' || (m.role === 'notice' && DIRECTIVE_KINDS.includes(m.kind ?? ''));
-    return inbound && !m.metadata?.[WellKnownMetadataKeys.Source];
+    if (isVisibleReply(m) || isPersonSpeech(m)) return true;
+    return m.role === 'notice' && DIRECTIVE_KINDS.includes(m.kind ?? '') && !m.metadata?.[WellKnownMetadataKeys.Source];
   }
 
   /** 待索引项：live 是收录事件带来的（文本与时间戳都以落库形态为准），backfill 是补收读到的，rewritten 是改写后的整条 */
