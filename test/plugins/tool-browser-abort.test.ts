@@ -3,6 +3,7 @@ import { type ToolCallContext, type ToolExecutionResult, tools } from '../../pac
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
@@ -30,7 +31,7 @@ import { settledFlag, within } from '../helpers/settling.js';
 // （不设时限）时也不一直等；停用等这一代发起的关闭都落定。
 // puppeteer 换成替身（按 util-chromium 的依赖路径 mock）：发给页面的每一步都记下来；一直不返回的步骤等用例放行，或在页面关掉
 // 时失败（puppeteer 里页面的会话断开时未返回的命令随之失败），截图期间关页面要等同一上下文里的截图做完（同 puppeteer），关不掉
-// 的浏览器在进程被杀之后关闭才落定。不启动网络闸；defaultTimeout 除截图超时换代那一条外一律为 0，卡住的操作没有别的时限。
+// 的浏览器在进程被杀之后关闭才落定。网络服务默认直连，只用来给启动参数里的本机代理；defaultTimeout 除截图超时换代那一条外一律为 0，卡住的操作没有别的时限。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -206,9 +207,9 @@ async function start(config: Record<string, unknown> = {}) {
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
   await app.plugins.register(browserPlugin, {
-    blockPrivate: false,
     executablePath: process.execPath,
     defaultTimeout: 0,
     ...config,

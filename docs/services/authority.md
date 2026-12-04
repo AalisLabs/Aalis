@@ -116,7 +116,7 @@ type ExecutionGuard = (ctx: ExecutionGuardContext) => Promise<Verdict>;
 | `deniedCapabilities?: string[]` | 全局能力硬禁（glob），命中即拒，**连 owner 都压过** |
 | `authorityOverrides?: Record<string, Partial<OperationPolicy>>` | owner 逐条改操作的权限声明（键 `type:name`，含 `setting:<实例 id>/<键>`）：写了的项（`level`、`inScope`、`confirm`）代替插件的声明，没写的项照声明，写坏的项不算；不分人，对所有会话生效 |
 | `authorityGroups?: Record<string, string[]>` | 权限组：组名 → 放行条目（`tool:…`、`command:…` 可带通配，`tool-group:<分组名>`）；只加放行，硬禁与封禁照旧先拒。成员记在参考实现的 users.json 里 |
-| `network?: { blockPrivate?; denyCidrs?; allowedPorts? }` | SSRF 出口闸，注入进程级网络策略，`safeFetch` 与 tool-browser 的浏览器网络闸都按它判定（见第 6 节） |
+| `network?: { blockPrivate?; denyCidrs?; allowedPorts? }` | SSRF 出口闸，注入进程级网络策略，`safeFetch` 按它判定（见第 6 节） |
 
 ## 3. 谁提供 / 谁消费
 
@@ -316,7 +316,7 @@ confirm 与等级**正交**，**只对已授权操作做意图确认**（不是�
 
 ### 6.3 网络出口（SSRF）
 
-authority 在 `apply` 时把 `config.network` 注入进程级网络策略：`setNetworkPolicy(config.get('network') ?? {})`（`packages/plugin-authority/src/index.ts`）。宿主配置文档变了（`host-config:changed` 带 `document`）再注入一次，改了即时生效。注入在初始化一开始做，不等等级表读完。权限插件没在运行时不注入：从没激活过的（如 storage 一直没有提供者），策略是默认的，只拦内网地址，`denyCidrs` 与 `allowedPorts` 不生效；激活过又停下的，策略停在最后一次注入的样子，之后改 `network` 要等它重新激活才生效。写错时策略处于「配置有误」，经出网闸的请求一律失败，权限插件照常激活、裁决不受影响（见 docs/utils/network-guard.md）。SSRF 防护归属在权限域，但实际守卫在 `@aalis/util-network-guard` 的 `safeFetch`——**由 LLM/用户 URL 触发的出口必须走 `safeFetch`**，本地固定服务（ollama/onebot daemon）走裸 fetch 不受影响。tool-browser 开启 `blockPrivate` 时，浏览器网络闸对每个连接同样按这份策略判定（插件的 `allowedHosts` 只跳过地址判定，端口照判），见 docs/plugins/plugin-tool-browser.md。详见 docs/concepts/security-model.md。
+authority 在 `apply` 时把 `config.network` 注入进程级网络策略：`setNetworkPolicy(config.get('network') ?? {})`（`packages/plugin-authority/src/index.ts`）。宿主配置文档变了（`host-config:changed` 带 `document`）再注入一次，改了即时生效。注入在初始化一开始做，不等等级表读完。权限插件没在运行时不注入：从没激活过的（如 storage 一直没有提供者），策略是默认的，只拦内网地址，`denyCidrs` 与 `allowedPorts` 不生效；激活过又停下的，策略停在最后一次注入的样子，之后改 `network` 要等它重新激活才生效。写错时策略处于「配置有误」，经出网闸的请求一律失败，权限插件照常激活、裁决不受影响（见 docs/utils/network-guard.md）。SSRF 防护归属在权限域，但实际守卫在 `@aalis/util-network-guard` 的 `safeFetch`——**由 LLM/用户 URL 触发的出口必须走 `safeFetch`**，本地固定服务（ollama/onebot daemon）走裸 fetch 不受影响。详见 docs/concepts/security-model.md。
 
 ## 7. 边界与注意事项
 

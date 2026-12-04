@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { type AddressInfo, connect, createServer, isIP, type Socket } from 'node:net';
 import { events as eventsService } from '@aalis/api-events';
 import { sessionDirName } from '@aalis/api-media';
+import { network as networkService } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { rootSessionOf, sessionManager as sessionManagerService } from '@aalis/api-session-manager';
 import { storage as storageService } from '@aalis/api-storage';
@@ -11,7 +11,6 @@ import {
   type BoundOf,
   config as configService,
   definePlugin,
-  type Logger,
   lifecycle as lifecycleService,
   logger as loggerService,
   optional,
@@ -30,13 +29,6 @@ import {
   launchChromium,
   type Page,
 } from '@aalis/util-chromium';
-import {
-  assertAddressesSafe,
-  assertPortAllowed,
-  canonicalAddress,
-  isPrivateHost,
-  pinnedLookup,
-} from '@aalis/util-network-guard';
 import { t } from './texts.js';
 
 // ════════════════════════════════════════════════════════════
@@ -106,13 +98,6 @@ const configSchema = defineConfig({
     default: 50000,
     description: t('maxContentLengthDescription'),
   },
-  blockPrivate: {
-    type: 'boolean',
-    label: t('blockPrivateLabel'),
-    default: true,
-    onInvalid: 'error',
-    description: t('blockPrivateDescription'),
-  },
   allowedProtocols: {
     type: 'multiselect',
     label: t('allowedProtocolsLabel'),
@@ -124,15 +109,6 @@ const configSchema = defineConfig({
     ],
     description: t('allowedProtocolsDescription'),
   },
-  allowedHosts: {
-    type: 'multiselect',
-    label: t('allowedHostsLabel'),
-    default: [],
-    onInvalid: 'error',
-    // 主机名由使用者填写，静态选项无法穷举。
-    allowCustom: true,
-    description: t('allowedHostsDescription'),
-  },
 });
 type BrowserConfig = ConfigOf<typeof configSchema>;
 
@@ -141,11 +117,13 @@ type BrowserConfig = ConfigOf<typeof configSchema>;
 // tools / webui-server 全部声明为 optional：登记面在提供者缺席时排队，上线后自动补挂，
 // 不必把激活闸架在它们身上。storage 仅截图落盘用（不接图的调用方那一路），
 // process 仅首次自动下载 Chrome 时用（缺席则自动下载这步不可用），session-manager 仅取根会话用（缺席时按调用所在的会话）。
+// network 必需：浏览器经它给本实例的本机代理联网，下载 Chrome 的子进程的代理变量也由它按本实例的出口给。
 const uses = {
   config: configService,
   logger: loggerService,
   lifecycle: lifecycleService,
   events: eventsService,
+  network: networkService,
   tools: optional(toolsService),
   sessionManager: optional(sessionManagerService),
   webui: optional(webuiServer),
@@ -174,7 +152,6 @@ function runBrowserTools(caps: Caps): void {
   let launching: Promise<Browser> | null = null;
   /** 这一代插件发起、还没落定的关浏览器（启动完成还没交出时被停用、截图超时换代、浏览器自己断开、停用）：停用等它们落定 */
   const closing = new Set<Promise<void>>();
-  let gate: NetworkGate | null = null;
   const pages = new Map<string, PageSlot>();
   /**
    * 各根会话的浏览器上下文：登录态（cookie、localStorage、缓存）归它，它的页面都开在里面。按需建，同一会话并发的首次开页
@@ -329,7 +306,11 @@ function runBrowserTools(caps: Caps): void {
     // 调试日志；失败的报错带上 stderr 的结尾与手动安装的命令
     await installBundledChrome(async ({ args, env, timeoutMs }) => {
       const result = await proc
-        .spawn(process.execPath, args, { env, timeout: timeoutMs, signal: lifecycle.use.signal })
+        .spawn(process.execPath, args, {
+          env: caps.network.use.childEnv(env),
+          timeout: timeoutMs,
+          signal: lifecycle.use.signal,
+        })
         .wait();
       logger.debug(`下载 Chrome 的输出:\n${result.stdout}${result.stderr}`);
       if (result.code !== 0) {
@@ -355,34 +336,18 @@ function runBrowserTools(caps: Caps): void {
   }
 
   async function launchBrowser(): Promise<Browser> {
-    // 停用后才到的调用不再启动闸与浏览器：onDispose 已经收过尾，这时启动的东西没人关
+    // 停用后才到的调用不再启动浏览器：onDispose 已经收过尾，这时启动的东西没人关
     if (lifecycle.use.signal.aborted) throw new Error('浏览器工具已停用');
     // 重新启动时页面表与各会话的上下文一起清，否则列出的是已经不存在的死页面，开页也会落到旧浏览器的上下文上
     browser = null;
     pages.clear();
     contexts.clear();
     browserPage.invalidate();
-    // 仅 blockPrivate 时启动网络闸（关掉即零开销、本地全通，便于 owner 测本地）。
-    // 闸先于浏览器启动，闸启动失败就不启动浏览器：浏览器不会在没有闸的情况下运行
-    const gateArgs: string[] = [];
-    if (config.blockPrivate) {
-      try {
-        gate ??= await openNetworkGate(config.allowedHosts, logger);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logger.error(`浏览器网络闸启动失败: ${msg}`);
-        throw new Error(`浏览器网络闸启动失败，未启动浏览器: ${msg}`);
-      }
-      gateArgs.push(
-        `--proxy-server=socks5://127.0.0.1:${gate.port}`,
-        // Chrome 默认让 localhost、回环与链路本地地址绕过代理，<-loopback> 撤掉这条默认，它们同样经闸
-        '--proxy-bypass-list=<-loopback>',
-        // WebRTC 的 UDP 不走代理：只许它经代理连接（即只剩经闸的 TCP）
-        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-      );
-    }
     let instance: Browser;
     try {
+      // 每次启动都经网络服务给本实例的本机代理联网：目标按出口策略判，判过的按本实例的出口转出。取不到代理地址（出口没有
+      // 定义、出口策略写错）时不启动浏览器
+      const proxy = await caps.network.use.publicProxy();
       if (!config.executablePath) {
         await ensureChrome();
       }
@@ -391,7 +356,13 @@ function runBrowserTools(caps: Caps): void {
         headless: config.headless,
         executablePath: config.executablePath,
         viewport: { width: config.viewportWidth, height: config.viewportHeight },
-        args: gateArgs,
+        args: [
+          `--proxy-server=${proxy}`,
+          // Chrome 默认让 localhost、回环与链路本地地址绕过代理，<-loopback> 撤掉这条默认，它们同样经代理
+          '--proxy-bypass-list=<-loopback>',
+          // WebRTC 的 UDP 不走代理：只许它经代理连接（即只剩经代理的 TCP）
+          '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+        ],
         // 单条 CDP 命令的时限（puppeteer 默认 180 秒）。正常操作里最长的单条命令是等选择器与导航，都受 defaultTimeout 约束；
         // 取它的两倍，让操作自己的超时先报，一直阻塞的命令以此为上限。defaultTimeout 为 0（不设时限）时它也是 0，同样不设时限
         protocolTimeout: config.defaultTimeout * 2,
@@ -412,8 +383,8 @@ function runBrowserTools(caps: Caps): void {
           : '';
       throw new Error(`浏览器启动失败: ${msg}${sandboxHint}`);
     }
-    // 启动完成、还没交出时插件被停用：这一代在这里关掉，不交给发起启动的调用。不等关闭落定：onDispose 要等这次启动落定才关闸，
-    // 关闭阻塞时闸也跟着阻塞；onDispose 关闸之后等它
+    // 启动完成、还没交出时插件被停用：这一代在这里关掉，不交给发起启动的调用。不等关闭落定：关闭记在 closing 里，onDispose
+    // 等这次启动落定之后等它
     if (lifecycle.use.signal.aborted) {
       closeBrowser(instance);
       throw new Error('浏览器工具已停用');
@@ -568,7 +539,7 @@ function runBrowserTools(caps: Caps): void {
     groups: ['browser'],
     // 页面与登录态归打开它的根会话（见 ownerOf），会话里在场的人共用：群聊等多人会话里，谁都能操作别人在这个会话里打开的页面，
     // 带着别人在这个会话里登录的身份访问网站。写类浏览器操作一律 1 级起可用。
-    // 导航本身有 SSRF 闸（入口 isPrivateHost 快判 + 浏览器网络闸），但仍会占用进程级共享的页面槽位（maxPages）。
+    // 导航的目标由网络服务的本机代理按出口策略判，但仍会占用进程级共享的页面槽位（maxPages）。
     policy: { level: 1, confirm: false },
     definition: {
       type: 'function',
@@ -630,15 +601,7 @@ function runBrowserTools(caps: Caps): void {
         if (closedPageId !== undefined && callCtx.signal?.aborted) {
           return JSON.stringify({ ...stoppedReport(callCtx.signal.reason, [], true), closedPageId });
         }
-        const msg = err instanceof Error ? err.message : String(err);
-        // 启动了网络闸时，闸的拒绝与目标连不上在浏览器侧是同一个错误码，补一句说明
-        return JSON.stringify({
-          error:
-            config.blockPrivate && msg.includes('net::ERR_SOCKS_CONNECTION_FAILED')
-              ? `${msg}（浏览器网络闸未接通：目标是内网或本机地址时被 blockPrivate 拦截，目标无法解析、无法连接，或宿主配置的 network 段写错时也报此错）`
-              : msg,
-          closedPageId,
-        });
+        return JSON.stringify({ error: err instanceof Error ? err.message : String(err), closedPageId });
       }
     },
   });
@@ -968,10 +931,6 @@ function runBrowserTools(caps: Caps): void {
     // 在途的启动先落定：还在启动的被启动器强杀、启动随之失败，启动完成还没交出的由它自己关掉那一代；它的失败已经交给
     // 发起它的那次工具调用
     await launching?.catch(() => {});
-    // 闸先关：关浏览器要等它退出（不回关闭命令时等到宽限后强杀），这期间页面不再经闸连网。
-    // 浏览器固定经闸连网，闸关了连接即失败，不会改为直连
-    await gate?.close();
-    gate = null;
     // 不逐页关页面：关浏览器本身关掉全部页面；浏览器无响应时逐页关闭每页都要等到 CDP 命令的时限，串起来清理要等很久
     pages.clear();
     if (browser) closeBrowser(browser);
@@ -1015,7 +974,7 @@ function failed(err: unknown): string {
 }
 
 /**
- * URL 安全校验：协议白名单 + 内网/本地封锁
+ * URL 校验：协议白名单。目标的端口与地址由网络服务的本机代理按出口策略判
  * @returns 错误描述字符串；null 表示通过
  */
 function validateUrl(rawUrl: string, config: BrowserConfig): string | null {
@@ -1030,142 +989,5 @@ function validateUrl(rawUrl: string, config: BrowserConfig): string | null {
   if (!config.allowedProtocols.some(allowed => allowed === protocol)) {
     return `协议 "${protocol}" 不在允许列表 [${config.allowedProtocols.join(', ')}]`;
   }
-
-  if (config.blockPrivate) {
-    const host = parsed.hostname.toLowerCase();
-    if (config.allowedHosts.includes(host)) return null; // 白名单跳过
-    // 仅字符串级快判（不做 DNS 解析）；DNS 级判定由浏览器网络闸（openNetworkGate）负责。
-    if (isPrivateHost(host)) {
-      return `拒绝访问内网/本地地址 "${host}"（blockPrivate=true）`;
-    }
-  }
   return null;
-}
-
-// ── SSRF 闸：浏览器的全部连接经本进程的网络闸 ──
-
-interface NetworkGate {
-  readonly port: number;
-  /** 停止监听并断开全部在途连接 */
-  close(): Promise<void>;
-}
-
-const SOCKS_SUCCESS = Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
-/** 失败应答一律回「一般性失败」：浏览器对任何失败应答都报 net::ERR_SOCKS_CONNECTION_FAILED */
-const SOCKS_FAILURE = Buffer.from([5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
-/** 问候与请求须在这个时限内收齐，否则断开：只连不发的连接不能一直占着闸 */
-const HANDSHAKE_TIMEOUT_MS = 10_000;
-
-/**
- * 在 127.0.0.1 的随机端口启动浏览器网络闸：浏览器经 `--proxy-server` 把全部 TCP 连接交给它，页面、弹出窗口、
- * 各类 worker 的 http(s) 请求、重定向的每一跳与 WebSocket 都在内。只实现浏览器用到的那部分 SOCKS5：无认证 + CONNECT，
- * 目标只收域名形式（ATYP=3）——Chrome 一律以这种形式交出目标，IP 字面量也是（IPv6 不带方括号）。
- *
- * 端口先经 assertPortAllowed 判定，allowedHosts 里的主机也不例外。主机判定沿用 validateUrl 的 blockPrivate + allowedHosts：
- * allowedHosts 里的主机按名字直连；IP 字面量经 assertAddressesSafe 判定（按数值认，写法不限），按 canonicalAddress 连接；
- * 域名经 pinnedLookup 解析并判定全部地址，连接只用这次解析的结果，堵住 DNS 重绑定（判定时解析到公网、连接时再解析到内网）。
- * 判定遵循进程级网络策略（blockPrivate、denyCidrs 与 allowedPorts）；判定不过、解析失败或连不上都回失败应答。
- */
-async function openNetworkGate(allowedHosts: readonly string[], logger: Logger): Promise<NetworkGate> {
-  const sockets = new Set<Socket>();
-  const track = (socket: Socket): Socket => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-    // 接通后的连接层错误（对端重置等）随 close 拆掉两端，浏览器侧以网络错误呈现
-    socket.on('error', () => {});
-    return socket;
-  };
-
-  function openUpstream(host: string, port: number): Socket {
-    assertPortAllowed(port);
-    const family = isIP(host);
-    // allowedHosts 与 validateUrl 同一写法比较：IPv6 字面量带方括号
-    if (allowedHosts.includes(family === 6 ? `[${host}]` : host)) return connect({ host, port });
-    if (family) {
-      assertAddressesSafe(host, [host]);
-      return connect({ host: canonicalAddress(host), port });
-    }
-    return connect({ host, port, lookup: pinnedLookup });
-  }
-
-  function serve(client: Socket): void {
-    let buf = Buffer.alloc(0);
-    let greeted = false;
-    // 问候与请求限时收齐；请求收齐即清掉，接通后的连接不受这个时限约束
-    const handshake = setTimeout(() => client.destroy(), HANDSHAKE_TIMEOUT_MS);
-    client.once('close', () => clearTimeout(handshake));
-    // 回失败应答后关闭连接：写完即销毁，不等对端关写端，否则对端不关时连接会半开留到停用
-    const refuse = (reply: Buffer): void => {
-      client.off('data', onData);
-      client.end(reply, () => client.destroy());
-    };
-    const onData = (chunk: Buffer): void => {
-      buf = Buffer.concat([buf, chunk]);
-      if (!greeted) {
-        // 问候：VER NMETHODS METHODS…，只接受无认证（0x00）
-        if (buf.length < 2 || buf.length < 2 + buf[1]) return;
-        if (buf[0] !== 5 || !buf.subarray(2, 2 + buf[1]).includes(0)) {
-          refuse(Buffer.from([5, 0xff]));
-          return;
-        }
-        client.write(Buffer.from([5, 0]));
-        buf = buf.subarray(2 + buf[1]);
-        greeted = true;
-      }
-      // 请求：VER CMD RSV ATYP LEN HOST PORT，只接受 CONNECT + 域名形式
-      if (buf.length < 5) return;
-      if (buf[0] !== 5 || buf[1] !== 1 || buf[3] !== 3) {
-        refuse(SOCKS_FAILURE);
-        return;
-      }
-      if (buf.length < 7 + buf[4]) return;
-      clearTimeout(handshake);
-      client.off('data', onData);
-      client.pause();
-      const host = buf.toString('latin1', 5, 5 + buf[4]);
-      const port = buf.readUInt16BE(5 + buf[4]);
-      // 与请求同包到达、排在请求之后的数据，接通后先交给上游再接上转发
-      const early = buf.subarray(7 + buf[4]);
-      const fail = (err: unknown): void => {
-        logger.debug(`浏览器网络闸未接通 ${host}:${port}: ${err instanceof Error ? err.message : String(err)}`);
-        refuse(SOCKS_FAILURE);
-      };
-      let upstream: Socket;
-      try {
-        upstream = track(openUpstream(host, port));
-      } catch (err) {
-        fail(err);
-        return;
-      }
-      // 浏览器先断开时（解析或连接还在途）一并销毁上游，不让它迟到接通后悬空
-      client.once('close', () => upstream.destroy());
-      upstream.once('error', fail);
-      upstream.once('connect', () => {
-        upstream.off('error', fail);
-        upstream.once('close', () => client.destroy());
-        client.write(SOCKS_SUCCESS);
-        if (early.length > 0) upstream.write(early);
-        client.pipe(upstream).pipe(client);
-      });
-    };
-    client.on('data', onData);
-  }
-
-  const server = createServer(client => serve(track(client)));
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  server.on('error', err => logger.warn(`浏览器网络闸出错: ${err.message}`));
-  return {
-    port: (server.address() as AddressInfo).port,
-    close: () =>
-      new Promise<void>(resolve => {
-        for (const socket of sockets) socket.destroy();
-        server.close(() => resolve());
-      }),
-  };
 }

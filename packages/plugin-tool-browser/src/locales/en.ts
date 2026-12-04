@@ -19,14 +19,8 @@ export default defineLocale<Source>()({
     'When on, Chromium starts with its sandbox, so a web page that takes over the renderer process still cannot leave it. As root on Linux, or in a container without a usable sandbox, the browser then cannot start.',
   maxContentLengthLabel: 'Max content length',
   maxContentLengthDescription: 'Maximum number of characters of page text returned to the agent.',
-  blockPrivateLabel: 'Block private and local networks',
-  blockPrivateDescription:
-    'Refuse local and private-network addresses (such as localhost, 10.x, 192.168.x) to prevent SSRF.',
   allowedProtocolsLabel: 'Allowed protocols',
   allowedProtocolsDescription: 'The browser may only visit URLs with these protocols.',
-  allowedHostsLabel: 'Host allowlist',
-  allowedHostsDescription:
-    'Hosts that may be visited (private-network hosts must be listed here explicitly). Left empty, only “Block private and local networks” decides.',
   browser: 'Browser',
   groupSummary: 'Web navigation, content extraction, screenshots and more with the Puppeteer headless browser',
   close: 'Close',

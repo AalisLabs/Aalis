@@ -1,4 +1,3 @@
-import { promises as dns } from 'node:dns';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { events } from '../../packages/api-events/src/index.js';
@@ -7,6 +6,7 @@ import { type ToolCallContext, type ToolExecutionResult, tools } from '../../pac
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -14,11 +14,18 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 登录态归打开它的根会话（真 Chromium + 本机 http 服务）：一个会话登录后（站点种下 cookie、页面写 localStorage），
 // 别的会话与没有会话的调用打开同一站点读不到，它的子会话读得到；会话删除后，同一 id 再打开也读不到原来的登录态。
 //
-// 不外发：浏览器的连接全部经网络闸（blockPrivate=true，只放行 127.0.0.1），闸的域名解析由 DNS 替身作答、
-// 一律失败；Chrome 自己解析的主机另映射到本机没有服务的端口。
+// 不外发：浏览器的连接全部经网络服务的本机代理（直连出口，只放行公网地址，本机 http 服务所在的 127.0.0.1 设为不判地址的
+// 主机），代理的域名解析由 DNS 替身作答、一律失败；Chrome 自己解析的主机另映射到本机没有服务的端口。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
+
+const { lookup } = vi.hoisted(() => ({
+  lookup: async (host: string) => {
+    throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
+  },
+}));
+vi.mock('node:dns/promises', () => ({ lookup }));
 
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
   type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<unknown>;
@@ -67,10 +74,6 @@ beforeAll(async () => {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  vi.spyOn(dns, 'lookup').mockImplementation((async (host: string) => {
-    throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
-  }) as never);
-
   app = new App({ logLevel: 'error' });
   provideEvents(app);
   const host = app.bind({ provide, events });
@@ -83,18 +86,13 @@ beforeAll(async () => {
   } as never);
   host.provide.use(sessionManager, { getSession: (id: string) => SESSIONS.get(id) } as never);
   emit = (event, sessionId) => host.events.use.emit(event, sessionId);
-  await app.plugins.register(browserPlugin, {
-    headless: true,
-    defaultTimeout: 15_000,
-    blockPrivate: true,
-    allowedHosts: ['127.0.0.1'],
-  });
+  await registerNetwork(app, { policy: { trustedHosts: ['127.0.0.1'] } });
+  await app.plugins.register(browserPlugin, { headless: true, defaultTimeout: 15_000 });
   await pluginsSettled(app);
 }, 60_000);
 
 afterAll(async () => {
   await app.stop();
-  vi.restoreAllMocks();
   await new Promise<void>(resolve => server.close(() => resolve()));
 }, 30_000);
 

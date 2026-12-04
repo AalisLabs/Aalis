@@ -14,6 +14,7 @@ import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -29,12 +30,13 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //      到插件 reload，pages 表还列着死页面。
 // 另测浏览器页（webui-server 的真实登记表）：过登记门槛，开关页面推 invalidate，关不存在的页面回错误。
 //
-// 不外发：测试启动的 Chrome 不走系统代理，Chrome 自己的后台请求出不了本机（见下方 launch 替身）。
+// 不外发：测试启动的 Chrome 去掉插件给的本机代理、也不走系统代理，直连本机 http 服务，Chrome 自己的后台请求出不了本机
+// （见下方 launch 替身）。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
 
-// 测试里启动的 Chrome 追加两个参数：不走系统代理；除 127.0.0.1 外的主机一律映射到 127.0.0.1:1。
+// 测试里启动的 Chrome 去掉插件给的本机代理，追加两个参数：不走代理；除 127.0.0.1 外的主机一律映射到 127.0.0.1:1。
 // 不映射成「解析不到」：导航因解析失败出错时，Chrome 会拿公网域名做一次 DNS 探测
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
   // 只声明用到的部分，不经类型导入引用 puppeteer
@@ -44,7 +46,7 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
     actual.launch({
       ...options,
       args: [
-        ...(options?.args ?? []),
+        ...(options?.args ?? []).filter(arg => !arg.startsWith('--proxy-server=')),
         '--no-proxy-server',
         '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1',
       ],
@@ -111,8 +113,8 @@ beforeAll(async () => {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(webuiServer, pages.service);
-  // blockPrivate:false 才连得上本机测试服务（同时不启动网络闸）
-  await app.plugins.register(browserPlugin, { headless: true, blockPrivate: false });
+  await registerNetwork(app);
+  await app.plugins.register(browserPlugin, { headless: true });
   await pluginsSettled(app);
 }, 60_000);
 

@@ -108,6 +108,7 @@ describe('工具插件甲给人看的出口按读者的语言', () => {
     const pages = pageHost();
     hosts.push(pages);
     app.bind({ provide }).provide.use(webuiServer, pages.service);
+    await registerNetwork(app);
     await app.plugin(browserPlugin, {});
     const missing = await pages.act('browser', 'closePage', { rowKey: 'zz-page' });
     const all = await pages.act('browser', 'closeAllPages');

@@ -10,6 +10,7 @@ import { App, LogHub, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { puppeteerCliPath } from '../../packages/util-chromium/src/launch.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { fakeChromeCli } from '../fixtures/puppeteer-cli.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -23,7 +24,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // - 输出不写进宿主的终端（按缺省的管道收），全文进调试日志；失败的报错带上 stderr 的结尾：命令行失败时先打一整屏用法，
 //   报错在最后。
 // puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是每条用例自己的临时目录；process 服务换成
-// 替身，命令行按 puppeteer 的安装流程在缓存里摆放文件（见 fixtures/puppeteer-cli），不真下载。
+// 替身，命令行按 puppeteer 的安装流程在缓存里摆放文件（见 fixtures/puppeteer-cli），不真下载。网络服务默认直连；下载命令行
+// 拿到的代理变量按本实例的出口，由 browser-egress 守着。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -132,7 +134,8 @@ async function start(proc: object, config: Record<string, unknown> = {}) {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(processService, proc as never);
-  await app.plugins.register(browserPlugin, { blockPrivate: false, ...config });
+  await registerNetwork(app);
+  await app.plugins.register(browserPlugin, config);
   await pluginsSettled(app);
   const navigate = async () =>
     JSON.parse(

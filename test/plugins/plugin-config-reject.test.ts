@@ -79,7 +79,7 @@ describe('关键配置在副作用前拒绝', () => {
     { plugin: serper, config: { apiKey: {} }, field: 'apiKey' },
     { plugin: maimai, config: { developerToken: 'secret', baseUrl: [] }, field: 'baseUrl' },
     { plugin: okx, config: { apiKey: 'k', secretKey: 's', passphrase: 'p', baseUrl: [] }, field: 'baseUrl' },
-    { plugin: browser, config: { allowedHosts: ['localhost', {}] }, field: 'allowedHosts' },
+    { plugin: browser, config: { allowedProtocols: ['http', {}] }, field: 'allowedProtocols' },
   ])('$plugin.name：无效 $field 不发请求', async ({ plugin, config, field }) => {
     const { app, requests } = await activate(plugin, config);
     expect(app.plugins.getPlugin(plugin.name)?.state).toBe('error');

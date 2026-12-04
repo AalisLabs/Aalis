@@ -1,10 +1,10 @@
-import { promises as dns } from 'node:dns';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type ToolCallContext, type ToolExecutionResult, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -15,11 +15,18 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 若同在一个窗口里，也会互相压到后台。
 // 每次工具调用都与时限赛跑：阻塞时以超时失败，而不是让测试一直等下去。
 //
-// 不外发：浏览器的连接全部经网络闸（blockPrivate=true，只放行 127.0.0.1），闸的域名解析由 DNS 替身作答、
-// 一律失败；Chrome 自己解析的主机另映射到本机没有服务的端口。
+// 不外发：浏览器的连接全部经网络服务的本机代理（直连出口，只放行公网地址，本机 http 服务所在的 127.0.0.1 设为不判地址的
+// 主机），代理的域名解析由 DNS 替身作答、一律失败；Chrome 自己解析的主机另映射到本机没有服务的端口。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
+
+const { lookup } = vi.hoisted(() => ({
+  lookup: async (host: string) => {
+    throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
+  },
+}));
+vi.mock('node:dns/promises', () => ({ lookup }));
 
 vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js', async importOriginal => {
   type Launch = (options?: { args?: string[] } & Record<string, unknown>) => Promise<unknown>;
@@ -40,7 +47,7 @@ const PAGE = `<!doctype html><title>zz-page</title><body>
 </body>`;
 
 /**
- * 单次工具调用的时限：覆盖首次调用里的浏览器冷启动（懒启动 Chrome、启动网络闸）与点击后最多 5 秒的网络空闲等待，
+ * 单次工具调用的时限：覆盖首次调用里的浏览器冷启动（懒启动 Chrome 与本机代理）与点击后最多 5 秒的网络空闲等待，
  * 阻塞时仍远早于用例的 60 秒时限暴露
  */
 const CALL_LIMIT_MS = 20_000;
@@ -57,10 +64,6 @@ beforeAll(async () => {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  vi.spyOn(dns, 'lookup').mockImplementation((async (host: string) => {
-    throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' });
-  }) as never);
-
   app = new App({ logLevel: 'error' });
   provideEvents(app);
   const host = app.bind({ provide });
@@ -71,18 +74,13 @@ beforeAll(async () => {
     },
     registerGroup: () => () => {},
   } as never);
-  await app.plugins.register(browserPlugin, {
-    headless: true,
-    defaultTimeout: 15_000,
-    blockPrivate: true,
-    allowedHosts: ['127.0.0.1'],
-  });
+  await registerNetwork(app, { policy: { trustedHosts: ['127.0.0.1'] } });
+  await app.plugins.register(browserPlugin, { headless: true, defaultTimeout: 15_000 });
   await pluginsSettled(app);
 }, 60_000);
 
 afterAll(async () => {
   await app.stop();
-  vi.restoreAllMocks();
   await new Promise<void>(resolve => server.close(() => resolve()));
 }, 30_000);
 

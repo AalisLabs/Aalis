@@ -5,6 +5,7 @@ import { type ToolCallContext, type ToolExecutionResult, tools } from '../../pac
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -14,7 +15,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // - 每个根会话的页面开在它自己的浏览器上下文里；没有会话的调用（sessionId 为空）共用一个，不在会话表里的会话按它自己算。
 //   浏览器重启后上下文随之作废，按需重建。登录态确实不跨上下文，由 tool-browser-login-isolation（真浏览器）守着。
 // - 会话删除时关掉它的上下文与页面，别的会话的不动；开页途中被删的，不登记；关上下文卡住时不阻塞删除。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器；不启动网络闸（blockPrivate=false）。
+// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器；网络服务默认直连，只用来给启动参数里的本机代理。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -140,8 +141,9 @@ async function start() {
     registerGroup: () => () => {},
   } as never);
   host.provide.use(sessionManager, { getSession: (id: string) => SESSIONS.get(id) } as never);
+  await registerNetwork(app);
   // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
-  await app.plugins.register(browserPlugin, { blockPrivate: false, executablePath: process.execPath });
+  await app.plugins.register(browserPlugin, { executablePath: process.execPath });
   await pluginsSettled(app);
   // 接得住图：没有存储服务时截图只随结果交出
   const call = async (name: string, args: Record<string, unknown>, sessionId: string) => {

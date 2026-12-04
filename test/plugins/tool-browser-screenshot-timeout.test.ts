@@ -4,6 +4,7 @@ import { type ToolCallContext, type ToolExecutionResult, tools } from '../../pac
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -14,7 +15,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //   其间同一上下文里开新页、关页面、别的截图都排在它后面。
 // - 其它操作阻塞时，以两倍 defaultTimeout 为上限。
 // 卡死是真的：让页面渲染进程的主线程陷入死循环，截图等不到新帧（puppeteer 的 launch 与截图外包一层，插件代码不动）。
-// 不外发：测试启动的 Chrome 不走系统代理，除 127.0.0.1 外的主机一律映射到 127.0.0.1:1。
+// 不外发：测试启动的 Chrome 去掉插件给的本机代理、也不走系统代理，直连本机 http 服务，除 127.0.0.1 外的主机一律映射到
+// 127.0.0.1:1。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -37,7 +39,7 @@ vi.mock('../../packages/util-chromium/node_modules/puppeteer/lib/esm/puppeteer/p
     const browser = await actual.launch({
       ...options,
       args: [
-        ...(options?.args ?? []),
+        ...(options?.args ?? []).filter(arg => !arg.startsWith('--proxy-server=')),
         '--no-proxy-server',
         '--host-resolver-rules=MAP * 127.0.0.1:1, EXCLUDE 127.0.0.1',
       ],
@@ -91,8 +93,8 @@ async function startBrowserTools(defaultTimeout: number): Promise<{ app: App; ca
     },
     registerGroup: () => () => {},
   } as never);
-  // blockPrivate:false 才连得上本机测试服务（同时不启动网络闸）
-  await app.plugins.register(browserPlugin, { headless: true, blockPrivate: false, defaultTimeout });
+  await registerNetwork(app);
+  await app.plugins.register(browserPlugin, { headless: true, defaultTimeout });
   await pluginsSettled(app);
   return {
     app,

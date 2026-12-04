@@ -6,6 +6,7 @@ import { type ToolCallContext, type ToolExecutionResult, tools } from '../../pac
 import { App, provide } from '../../packages/core/src/index.js';
 import browserPlugin from '../../packages/plugin-tool-browser/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -14,7 +15,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // - 不配（默认 false）：带 --no-sandbox --disable-setuid-sandbox 启动。
 // - 配 true：不带这两项启动；无法启动就报启动失败，报错写明可以在配置里关掉沙箱，不加 --no-sandbox 再启动，
 //   下次调用照样带沙箱启动（不记住失败）。还没启动 Chromium 就失败的（下载不成、建不了用户数据目录）报错不提沙箱。
-// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是这个文件自己的临时目录；不启动网络闸（blockPrivate=false）。
+// puppeteer 换成替身（按 util-chromium 的依赖路径 mock），不启动真浏览器，缓存根是这个文件自己的临时目录；网络服务默认直连，只用来给启动参数里的本机代理。
 // ════════════════════════════════════════════════════════════
 
 type Handler = (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<string | ToolExecutionResult>;
@@ -84,8 +85,9 @@ async function navigate(config: Record<string, unknown> = {}) {
     },
     registerGroup: () => () => {},
   } as never);
+  await registerNetwork(app);
   // executablePath 给了在的文件：跳过「Chrome 未安装就自动下载」那一步，启动由替身接走
-  await app.plugins.register(browserPlugin, { blockPrivate: false, executablePath: process.execPath, ...config });
+  await app.plugins.register(browserPlugin, { executablePath: process.execPath, ...config });
   await pluginsSettled(app);
   return async (): Promise<{ error?: string }> =>
     JSON.parse(
