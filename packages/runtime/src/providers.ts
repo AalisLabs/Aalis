@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { AalisConfig } from '@aalis/api-host-config';
@@ -217,8 +217,6 @@ export function isRestartRollback(v: unknown): v is RestartRollback {
 export interface RespawnOptions {
   /** 应用名：打到终端的提示以 `[<应用名>]` 打头 */
   name: string;
-  /** 安装集目录：开发模式（.ts 入口）在这里找本地 tsx */
-  appDir: string;
   /** 新进程的 cwd：启动时的 cwd，命令行里相对的 --data 才能解析到同一处 */
   cwd: string;
   /** 额外交给新进程的环境变量（实例锁的交接令牌）：本进程停完了才启动新进程的那几处用 */
@@ -251,9 +249,9 @@ export interface RespawnOptions {
 }
 
 /**
- * 让新进程停下：它自成进程组（detached），开发模式下组里还有 tsx 包装层，整组发 SIGTERM。它已接上信号处理时走完自己的
- * 停机；三种情形是当场结束、不走停机：刚启动、还没接上信号处理；开发模式下内层没有及时回应包装层（主线程正忙），被包装层
- * 强制结束；Windows 上没有进程组信号，`child.kill()` 即强制结束。当场结束留下的实例锁，下次启动时按残留处理
+ * 让新进程停下：它自成进程组（detached），整组发 SIGTERM，它已启动的子进程一起收到。它已接上信号处理时走完自己的停机；
+ * 两种情形是当场结束、不走停机：刚启动、还没接上信号处理；Windows 上没有进程组信号，`child.kill()` 即强制结束。
+ * 当场结束留下的实例锁，下次启动时按残留处理
  */
 function terminate(child: ChildProcess): void {
   try {
@@ -264,18 +262,15 @@ function terminate(child: ChildProcess): void {
   }
 }
 
-/** 组装重生用的 exec + argv。分离出来是为了单测覆盖 execArgv 保留。 */
+/**
+ * 组装启动新进程用的 exec + argv：沿用本进程的可执行文件、node 层参数与脚本参数。分离出来是为了单测覆盖 execArgv 保留。
+ * 入口是 `.ts` 的也走这一条，不按扩展名另找运行器：Node 直接跑 `.ts` 时不需要别的；经包装脚本启动时它的加载器就在
+ * execArgv 里
+ */
 export function buildRespawnCommand(
-  appDir: string,
   argv: readonly string[] = process.argv,
   execArgv: readonly string[] = process.execArgv,
 ): { exec: string; args: string[] } {
-  const scriptFile = argv[1];
-  if (scriptFile?.endsWith('.ts')) {
-    // tsx 是包装脚本，node 层 flag 由它自己转交，不能放在它前面。
-    const tsxBin = resolve(appDir, 'node_modules', '.bin', 'tsx');
-    return { exec: existsSync(tsxBin) ? tsxBin : 'tsx', args: [...argv.slice(1)] };
-  }
   // execArgv 不在 argv 里：`node --max-old-space-size=4096 dist/start.js` 的
   // `--max-old-space-size` 只出现在 execArgv。不透传的话，用户自加的 node flag
   // 会在重启后静默失效。
@@ -354,7 +349,6 @@ export function createServiceRestartStrategy(
  * 不经它单独使用，所以这里自己再挡：不设防会 spawn 出两个 detached 子进程——非独占端口的部署
  * （如 onebot 反向 WS）两个都能活，每条消息回两遍，而它们自成进程组，Ctrl+C 打不到。
  *
- * 对 .ts 入口（开发模式）会优先使用本地 `tsx` 二进制。
  */
 export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrategy {
   const readyTimeoutMs = opts.readyTimeoutMs ?? 30_000;
@@ -362,7 +356,7 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
   let restarting = false;
 
   function spawnChild(withIpc: boolean, env = opts.env): ReturnType<typeof spawn> {
-    const { exec, args } = buildRespawnCommand(opts.appDir);
+    const { exec, args } = buildRespawnCommand();
     return spawn(exec, args, {
       cwd: opts.cwd,
       env: { ...process.env, ...env },
@@ -412,6 +406,8 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       }
 
       const child = spawnChild(true);
+      /** 新进程没启动起来（可执行文件找不到等）时的出错原因：这时它没有任何输出，失败的那一句自己带上 */
+      let spawnError = '';
       const outcome = await new Promise<'ready' | 'timeout' | 'died' | 'interrupted'>(resolveOutcome => {
         const timer = setTimeout(() => resolveOutcome('timeout'), readyTimeoutMs);
         // 新进程还没报就绪时宿主发起了停机：当场让它停下（宿主的停机随后就退出本进程），不等它就绪
@@ -431,7 +427,10 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
           if ((msg as { type?: unknown } | null)?.type === READY_MESSAGE) done('ready');
         });
         child.on('exit', () => done('died'));
-        child.on('error', () => done('died'));
+        child.on('error', err => {
+          spawnError = ` (${err.message})`;
+          done('died');
+        });
       });
 
       if (outcome === 'interrupted') return interrupted();
@@ -448,11 +447,11 @@ export function createProcessRespawnStrategy(opts: RespawnOptions): RestartStrat
       // ── 新进程在就绪前夭折 ──
       if (!isRestartRollback(rollback)) {
         console.error(
-          `${tag} Restart failed: the new process did not start, and this restart carries no rollback information. See the log above.`,
+          `${tag} Restart failed: the new process did not start${spawnError}, and this restart carries no rollback information. See the log above.`,
         );
         process.exit(1);
       }
-      console.error(`${tag} The new process did not start; rolling back (${rollback.reason})…`);
+      console.error(`${tag} The new process did not start${spawnError}; rolling back (${rollback.reason})…`);
       // 任一还原失败就不再往下走：部分还原后跑 postRestore 会在「package.json 已回退、
       // lockfile 未回退」的混合树上安装，比不回滚更糟。此时把原始内容打进日志——
       // 它是盘外仅存的一份，用户据此可手工恢复。

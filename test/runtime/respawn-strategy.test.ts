@@ -97,7 +97,6 @@ afterEach(() => {
 function restart(rollback: RestartRollback): Promise<void> {
   const strategy = createProcessRespawnStrategy({
     name: 'aalis',
-    appDir: '/nonexistent-app',
     cwd: '/launch-dir',
     env: { AALIS_LOCK_HANDOFF: 'token' },
     unstoppedEnv: { AALIS_LOCK_WAIT: '1' },
@@ -120,6 +119,27 @@ describe('createProcessRespawnStrategy', () => {
     expect(readFileSync(file, 'utf-8')).toBe('NEW');
   });
 
+  // 新进程根本没启动起来（可执行文件找不到等）时它没有任何输出：失败的那一句自己带上启动出错的原因
+  it('新进程启动出错、没有回滚凭据：报重启失败并写出启动出错的原因，exit(1)', async () => {
+    spawned.scripts.push(child => child.emit('error', new Error('spawn /missing/node ENOENT')));
+    const strategy = createProcessRespawnStrategy({ name: 'aalis', cwd: '/launch-dir', readyTimeoutMs: 10_000 });
+    await expect((async () => strategy.restart({ stop: async () => true }))()).rejects.toMatchObject({ code: 1 });
+    expect(spawned.calls).toBe(1);
+    expect(errors.filter(line => line.includes('Restart failed'))).toEqual([
+      expect.stringContaining('spawn /missing/node ENOENT'),
+    ]);
+  });
+
+  it('新进程启动出错、带回滚凭据：回滚的那一句同样写出启动出错的原因', async () => {
+    spawned.scripts.push(child => child.emit('error', new Error('spawn /missing/node ENOENT')));
+    await expect(restart({ reason: 't', restore: [{ path: file, content: 'OLD' }] })).rejects.toMatchObject({
+      code: 1,
+    });
+    expect(errors.filter(line => line.includes('rolling back'))).toEqual([
+      expect.stringContaining('spawn /missing/node ENOENT'),
+    ]);
+  });
+
   // 新进程报就绪之后终端上是它的输出：父进程放手退出时不再往终端写
   it('新进程报就绪：放手 exit(0)，退出前不往终端写东西，也不留退出时才跑的钩子', async () => {
     spawned.scripts.push(child => child.emit('message', { type: READY_MESSAGE }));
@@ -139,7 +159,6 @@ describe('createProcessRespawnStrategy', () => {
     const order: string[] = [];
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
-      appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       env: { AALIS_LOCK_HANDOFF: 'token' },
       unstoppedEnv: { AALIS_LOCK_WAIT: '1' },
@@ -167,7 +186,6 @@ describe('createProcessRespawnStrategy', () => {
   it('停机没停完、没给 unstoppedEnv：env 里的交接令牌照样不交给新进程', async () => {
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
-      appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       env: { AALIS_LOCK_HANDOFF: 'token' },
       readyTimeoutMs: 600_000,
@@ -221,7 +239,6 @@ describe('createProcessRespawnStrategy', () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
-      appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
       signal: terminating.signal,
@@ -237,7 +254,7 @@ describe('createProcessRespawnStrategy', () => {
 
   // 替身进程缺省没有 pid，让它停下走的是 child.kill() 那一支（见下一条）；这里给它一个，看按进程组发的那一支
   it.skipIf(process.platform === 'win32')(
-    '新进程有 pid 时让它停下：向它的进程组发 SIGTERM（开发模式下组里还有包装层），不只发给它自己',
+    '新进程有 pid 时让它停下：向它的进程组发 SIGTERM（它已启动的子进程一起收到），不只发给它自己',
     async () => {
       const signals: unknown[][] = [];
       vi.spyOn(process, 'kill').mockImplementation((...args: unknown[]) => {
@@ -248,7 +265,6 @@ describe('createProcessRespawnStrategy', () => {
       const terminating = new AbortController();
       const strategy = createProcessRespawnStrategy({
         name: 'aalis',
-        appDir: '/nonexistent-app',
         cwd: '/launch-dir',
         readyTimeoutMs: 5000,
         signal: terminating.signal,
@@ -265,7 +281,6 @@ describe('createProcessRespawnStrategy', () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
-      appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 5000,
       signal: terminating.signal,
@@ -310,7 +325,6 @@ describe('createProcessRespawnStrategy', () => {
     const terminating = new AbortController();
     const strategy = createProcessRespawnStrategy({
       name: 'aalis',
-      appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 5000,
       signal: terminating.signal,
@@ -330,7 +344,6 @@ describe('createProcessRespawnStrategy', () => {
   it('重启还在进行时再调一次：忽略并说明一句（以应用名打头），只停一次、只启动一个新进程', async () => {
     const strategy = createProcessRespawnStrategy({
       name: 'myapp',
-      appDir: '/nonexistent-app',
       cwd: '/launch-dir',
       readyTimeoutMs: 10,
     });

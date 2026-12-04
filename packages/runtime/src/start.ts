@@ -345,7 +345,6 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
     ? createServiceRestartStrategy({ name, signal: terminating.signal, beforeExit: flushLogs })
     : createProcessRespawnStrategy({
         name,
-        appDir: paths.app,
         cwd: startCwd ?? paths.data,
         env: { [handoffEnv]: instanceLock.handoffToken },
         unstoppedEnv: { [waitEnv]: '1' },
