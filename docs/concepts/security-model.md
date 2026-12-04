@@ -509,7 +509,7 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 
 沙箱不能用时不退回在本机直接跑：命令出不出沙箱由触及判，在本机执行是要人批准的申请。
 
-> 插件要替模型跑命令时，在 `uses` 里声明 `sandbox: optional(sandbox)`，把这次调用的触及凭据交给它；不能用时不要自己经进程服务裸跑。
+> 插件要替模型跑命令时，在 `uses` 里声明 `sandbox: optional(sandbox)`，经 `spawnCommand` 起命令、交这次调用的触及凭据与 `approveFor`：它按档位选在沙箱里还是本机跑，在本机执行交判定。不要自己经进程服务裸跑。
 
 ---
 

@@ -89,6 +89,8 @@ export async function startReach(
     logger?: Logger;
     /** 宿主应用的名字（HostPaths 的 name），缺省 aalis */
     name?: string;
+    /** 为假时不起权限插件（触及判不出这一轮是不是 owner） */
+    authority?: false;
   } = {},
 ) {
   const { app, store } = hostedApp(
@@ -109,7 +111,7 @@ export async function startReach(
   // 找或建按平台的类型声明记下聊天窗口
   await app.plugin(adapterPlugin('zz-onebot', { platform: 'onebot', sessionTypes: ONEBOT_TYPES }));
   await app.plugin(sessionManagerPlugin);
-  await registerFromDoc(app, store, authorityPlugin);
+  if (opts.authority !== false) await registerFromDoc(app, store, authorityPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(reachPlugin);
   return { app, host, paths, store, memory: mem };

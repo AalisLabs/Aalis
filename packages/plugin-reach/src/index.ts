@@ -4,6 +4,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型（declaration merging），删掉会丢
+import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
@@ -116,6 +117,8 @@ const uses = {
   sessionManager,
   /** 取 owner 的 login shell 环境；缺席时子进程用守护进程的环境 */
   process: optional(processService),
+  /** 判这一轮是不是 owner 自己的（子进程带不带登录环境）；缺席时一律按不是 */
+  authority: optional(authority),
   /** /dir 一组与 /mode；缺席时登记留着，它上线后生效 */
   commands: optional(commands),
   /** 给模型的环境说明；缺席时同样登记留着 */
@@ -269,10 +272,12 @@ async function run(caps: Caps): Promise<void> {
       // 不挂在会话树上的子会话没有本地效果：会话管理对它给默认工作区（或建回来的那一条的场所），按它算的场所不一定是它这棵
       // 会话树的
       const session = sm.getSession(call.sessionId);
+      const { actor } = call;
       const deps = {
         userHome,
         instancePrefix,
         loginEnv,
+        owner: caps.authority.present && caps.authority.use.isOwner(actor.platform, actor.userId),
         canonical: (path: string) => realOf(path, lists.platform),
         currentDir: session?.currentDir,
       };

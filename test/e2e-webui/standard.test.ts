@@ -113,7 +113,8 @@ async function start() {
     '@aalis/plugin-webui-client',
   ]);
   const load = async (name: string) => ((await import(name)) as { default: PluginDefinition }).default;
-  const names = [...set].filter(name => !replaced.has(name));
+  // 不起系统沙箱：命令一律要在沙箱外执行、要批准，各平台一样；沙箱本身在插件用例里真跑
+  const names = [...set].filter(name => !replaced.has(name) && name !== '@aalis/plugin-sandbox-os');
   const unstartable = [EMBEDDING, VECTOR];
   const { app, port } = await webuiStack({
     clientDir: e2e.clientDir,
@@ -220,7 +221,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     const own = admin.rows({ sessionId }).find(row => row.key === 'systemPromptExtra');
     expect([own?.value, own?.source]).toEqual(['回答简短', 'session']);
 
-    // 后台：命令要批准，批准后立即转到后台；在「后台」标签里停掉，进程随之结束
+    // 后台：没有沙箱，命令要批准在沙箱外执行，批准后立即转到后台；在「后台」标签里停掉，进程随之结束
     await page.goto(`${stack.origin}/s/${encodeURIComponent(sessionId)}`);
     await send(page, '后台跑');
     await page.waitForSelector(aria('审批', 'region'));

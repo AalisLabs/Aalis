@@ -3,6 +3,7 @@ import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
 import { reach } from '@aalis/api-reach';
+import { sandbox } from '@aalis/api-sandbox';
 import { sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
@@ -69,6 +70,8 @@ const uses = {
   commands: optional(commands),
   storage: optional(storage),
   process: optional(processService),
+  /** exec 在沙箱档里经它起命令；缺席时命令要在沙箱外执行，按档位要问 */
+  sandbox: optional(sandbox),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -114,6 +117,7 @@ function registerSystemToolset(caps: Caps): void {
       ...local,
       logger: logger.use,
       proc: caps.process.use,
+      sandbox: caps.sandbox,
       maxOutputSize: cfg.shell.maxOutputSize,
     });
     registered.push('shell');

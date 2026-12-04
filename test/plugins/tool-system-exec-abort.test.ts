@@ -9,7 +9,7 @@ import { LocalProcessService } from '../../packages/plugin-process-local/src/ind
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
-import { localDeps } from '../fixtures/local-deps.js';
+import { localDeps, NO_SANDBOX } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { alive } from '../helpers/processes.js';
 import { within } from '../helpers/settling.js';
@@ -61,7 +61,13 @@ function register(proc: ProcessService): Record<string, Handler> {
       handlers[t.definition.function.name] = t.handler;
     },
   });
-  registerShellTools(tools, { ...localDeps(dir), logger: silentLogger(), proc, maxOutputSize: 65536 });
+  registerShellTools(tools, {
+    ...localDeps(dir),
+    logger: silentLogger(),
+    proc,
+    sandbox: NO_SANDBOX,
+    maxOutputSize: 65536,
+  });
   return handlers;
 }
 
@@ -170,7 +176,7 @@ describe('exec 没被中止而被信号结束（替身进程）', () => {
 });
 
 describe('exec 的声明', () => {
-  it('shell 工具只有 exec：声明可转后台（让出时限用执行器的默认），参数没有 timeout；启动进程不带超时，中止信号就是这次调用的', async () => {
+  it('shell 工具只有 exec：声明可转后台（让出时限用执行器的默认），参数没有 timeout；启动进程不带超时，中止信号就是这次调用的，环境取凭据的宿主环境', async () => {
     const registered: Array<Omit<RegisteredTool, 'pluginName'>> = [];
     const spawned: Array<SpawnOptions | undefined> = [];
     const fake = {
@@ -191,6 +197,7 @@ describe('exec 的声明', () => {
       ...localDeps(dir),
       logger: silentLogger(),
       proc: fake,
+      sandbox: NO_SANDBOX,
       maxOutputSize: 65536,
     });
     expect(registered.map(t => t.definition.function.name)).toEqual(['exec']);
@@ -200,6 +207,6 @@ describe('exec 的声明', () => {
     expect(exec.definition.function.description).toContain('不要再加 & 或 nohup');
     const ac = new AbortController();
     await call(exec.handler, { command: 'make' }, ac.signal);
-    expect(spawned).toEqual([{ cwd: dir, signal: ac.signal }]);
+    expect(spawned).toEqual([{ cwd: dir, env: { ...process.env }, signal: ac.signal }]);
   });
 });

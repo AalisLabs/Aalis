@@ -16,6 +16,7 @@ import { LISTS, PROJECT, reachOf } from '../fixtures/reach.js';
 const deps = {
   userHome: '/u',
   instancePrefix: 'AALIS_',
+  owner: true,
   loginEnv: async () => ({ PATH: '/usr/bin' }),
   canonical: async (path: string) => path,
 };

@@ -99,6 +99,7 @@ export function fullCredential(): ReachCredential {
   return issueCredential(() => reachOf({ tier: 'full' }), {
     userHome: USER,
     instancePrefix: 'AALIS_',
+    owner: true,
     loginEnv: async () => ({}),
     canonical: async path => path,
   });

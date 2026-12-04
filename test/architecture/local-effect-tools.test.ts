@@ -22,7 +22,7 @@ type Kind = 'reach' | 'fs' | 'process' | 'config';
 const PATTERNS: Record<Kind, RegExp> = {
   reach: /\bapproveFor\b|\blocalCall\(/,
   fs: /\.local\(|\bresolveLocalPath\(|from 'node:fs(?:\/promises)?'/,
-  process: /from 'node:child_process'|\.spawn\(|\.execFile\(/,
+  process: /from 'node:child_process'|\.spawn\(|\.execFile\(|\bspawnCommand\(/,
   config: /\b(?:applyPluginConfig|setPluginConfig|setPluginEnabled)\(/,
 };
 
@@ -90,7 +90,7 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
   },
   'plugin-tool-system/src/tools/shell.ts': {
     kinds: ['reach', 'process'],
-    why: 'exec 只取凭据的当前目录与路径，命令本身不交判定：只有 owner、要确认，在处理函数之前过守卫',
+    why: 'exec 经 spawnCommand 交执行的判定（在沙箱里或沙箱外），按档位在沙箱里或本机起命令',
   },
   'plugin-tool-system/src/tools/system.ts': {
     kinds: ['reach'],

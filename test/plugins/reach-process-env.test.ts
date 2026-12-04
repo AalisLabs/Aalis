@@ -10,7 +10,10 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { OriginTurn } from '../../packages/api-authority/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
 import {
   ownerTurn,
   projectSession,
@@ -120,8 +123,12 @@ afterEach(async () => {
   removeDirs(dirs);
 });
 
-async function start(logger?: Logger, name?: string) {
-  const started = await startReach(dirs, { ...(logger && { logger }), ...(name && { name }) });
+async function start(logger?: Logger, name?: string, authority?: false) {
+  const started = await startReach(dirs, {
+    ...(logger && { logger }),
+    ...(name && { name }),
+    ...(authority === false && { authority }),
+  });
   apps.push(started.app);
   const sm = started.host.sessionManager.use;
   const svc = started.host.reach.use;
@@ -197,6 +204,79 @@ describe('取 login shell 的环境', () => {
     await expect.poll(() => alive(pid)).toBe(false);
     expect(await failure).toMatchObject({ name: 'AbortError' });
     expect(warns.filter(line => line.includes('login shell'))).toEqual([]);
+  });
+});
+
+/** 别人在会话里亲手发来的一轮 */
+const otherTurn = (sessionId: string): OriginTurn => ({
+  sessionId,
+  platform: 'onebot',
+  userId: '12345',
+  actor: { platform: 'onebot', userId: '12345' },
+  inbound: {},
+});
+
+describe('按这一轮是谁与档位给的环境', () => {
+  /** 登录环境里只有不带登录环境时也留下的几项（PATH、主目录、用户名、shell、语言、临时目录） */
+  const loginOnly = [...Object.keys(RC_KEPT), ...Object.keys(RC_DROPPED), 'ZZ_DAEMON_ONLY'];
+
+  it('owner 的一轮：沙箱里带登录环境（去掉两样），临时目录指向本会话临时区；本机执行是完整的登录环境', async () => {
+    process.env.SHELL = fakeShell();
+    const { svc, webui } = await start();
+    const cred = await svc.forCall(ownerTurn(webui));
+    expect(await cred.processEnv('sandbox')).toMatchObject({
+      ...RC_KEPT,
+      HOME: dirs.user,
+      TMPDIR: sessionTmpIn(dirs.data, webui),
+    });
+    expect(await cred.processEnv('host')).toMatchObject({ ...RC_KEPT, ...RC_DROPPED, ZZ_DAEMON_ONLY: '1' });
+  });
+
+  it('别人的一轮：沙箱里与本机都不带登录环境，只留找命令、用户名与语言几项；沙箱要的注入照带', async () => {
+    process.env.SHELL = fakeShell({ extra: { LC_CTYPE: 'zz-locale' } });
+    const { svc, webui } = await start();
+    const cred = await svc.forCall(otherTurn(webui));
+    const owner = await (await svc.forCall(ownerTurn(webui))).processEnv('host');
+    const sandbox = await cred.processEnv('sandbox');
+    expect(loginOnly.filter(key => key in sandbox)).toEqual([]);
+    const tmp = sessionTmpIn(dirs.data, webui);
+    expect(sandbox).toMatchObject({
+      PATH: owner.PATH,
+      HOME: dirs.user,
+      LC_CTYPE: 'zz-locale',
+      TMPDIR: tmp,
+      npm_config_userconfig: join(tmp, 'npmrc'),
+    });
+    const host = await cred.processEnv('host');
+    expect(loginOnly.filter(key => key in host)).toEqual([]);
+    expect(host).toMatchObject({ PATH: owner.PATH, HOME: dirs.user });
+  });
+
+  it('隔离档：owner 的一轮沙箱里也不带登录环境，HOME 与临时目录都指向本会话临时区；本机执行照旧是完整的', async () => {
+    process.env.SHELL = fakeShell();
+    const { app, svc, webui } = await start();
+    await app
+      .bind({ sessionSettings })
+      .sessionSettings.use.update({ sessionId: webui }, { plugin: reachPlugin.name, key: 'tier', value: 'isolated' });
+    const cred = await svc.forCall(ownerTurn(webui));
+    const sandbox = await cred.processEnv('sandbox');
+    expect(loginOnly.filter(key => key in sandbox)).toEqual([]);
+    const tmp = sessionTmpIn(dirs.data, webui);
+    expect(sandbox).toMatchObject({ HOME: tmp, TMPDIR: tmp });
+    expect(await cred.processEnv('host')).toMatchObject({ ...RC_KEPT, HOME: dirs.user });
+  });
+
+  it('权限插件不在（判不出是不是 owner）：按不是 owner，不带登录环境', async () => {
+    process.env.SHELL = fakeShell();
+    const { svc, webui } = await start(undefined, undefined, false);
+    const cred = await svc.forCall(ownerTurn(webui));
+    for (const mode of ['sandbox', 'host'] as const) {
+      const env = await cred.processEnv(mode);
+      expect(
+        loginOnly.filter(key => key in env),
+        mode,
+      ).toEqual([]);
+    }
   });
 });
 

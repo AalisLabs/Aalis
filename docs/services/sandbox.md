@@ -29,24 +29,30 @@ interface SandboxService {
 }
 
 const sandbox: ServiceDescriptor<SandboxService>; // 服务名 'sandbox'
+
+function spawnCommand(
+  services: { sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>; proc: Pick<ProcessService, 'spawn'> },
+  command: SandboxCommand & { approve?: ApproveFor }, // approve 是这次调用的 approveFor
+): Promise<SpawnHandle>;
 ```
 
 - `status`：这台机器上的沙箱能不能用；不能用时 `reason` 是给人看的原因，写明怎么办。
 - `spawn`：策略取凭据此刻的 `sandboxPolicy()`（含这次调用批准过的提权），环境取 `processEnv('sandbox')`，在沙箱里起 `cmd`，回 [process 服务](./process.md) 的进程句柄：输出、等待与中止（停掉整个进程组）都同它的 `spawn`。三种情形抛错、不起进程：沙箱不能用；凭据不是触及插件签发的（`isReachCredential` 认不出）；此刻这次调用的命令不在沙箱里执行（档位改了，或没有本地效果，`sandboxPolicy()` 抛错）。
+- `spawnCommand`：起命令的工具共用的一步，按凭据此刻在哪执行选地方：
+  - 凭据的 `exec` 是 `sandbox`、沙箱在且能用：交「在沙箱里执行」的判定（`{ effect: 'exec', host: false }`），经沙箱起；
+  - `exec` 是 `host`（全权档），或沙箱不在、不能用：交「在沙箱外执行」的判定（`host: true`，沙箱档里要问），批了经进程服务在本机起，环境取凭据的 `processEnv('host')`。宿主环境在判定之前取：取的期间档位变了的，判定按变了之后的；
+  - 判定不准时抛出它回的话（`require` 的 `message`），什么都不起。判定连同 `approve` 一起交：别人的一轮、范围外与要问的由权限守卫按门槛与档位判（见 [plugin-authority](../plugins/plugin-authority.md)）。
 
 ## 2. 消费方
 
-在 `uses` 里声明 `sandbox: optional(sandbox)`，起命令前先看 `present` 与 `status.available`。不能用时不要退回在本机直接跑：命令出不出沙箱由触及判（在本机执行是要人批准的申请），见 [api-reach](../api/api-reach.md) 的「解析与判定」。
+在 `uses` 里声明 `sandbox: optional(sandbox)` 与 `process: optional(processService)`，经 `spawnCommand` 起命令，不自己判在哪跑：沙箱不能用时不要退回在本机直接跑，在本机执行是要人批准的申请，由触及判（见 [api-reach](../api/api-reach.md) 的「解析与判定」）。工具声明 `scoped`，把调用上下文的 `approveFor` 交过去。
 
 ```ts
 const credential = await caps.reach.use.forCall(callCtx); // 这次调用的凭据
-const child = await caps.sandbox.use.spawn({
-  cmd: '/bin/sh',
-  args: ['-c', command],
-  cwd,
-  credential,
-  signal: callCtx.signal,
-});
+const child = await spawnCommand(
+  { sandbox: caps.sandbox, proc: caps.process.use },
+  { cmd: '/bin/sh', args: ['-c', command], cwd, credential, signal: callCtx.signal, approve: callCtx.approveFor },
+);
 const result = await child.wait();
 ```
 

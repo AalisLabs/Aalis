@@ -3,10 +3,13 @@ import type { ReachCredential, ReachService } from '../../packages/api-reach/src
 import type { LocalFiles } from '../../packages/api-storage/src/index.js';
 import type { LocalDeps } from '../../packages/plugin-tool-system/src/tools/local.js';
 
+/** 沙箱不在：exec 在本机起（替身凭据在本机执行，判定一律放行） */
+export const NO_SANDBOX = { present: false, use: undefined as never };
+
 /**
- * 直接调系统工具插件碰本机的工具（文件工具、cd、cwd、exec 与下载）时交给它们的依赖替身：触及每次签发一张凭据，主目录是
- * home，当前目录是替身里记着的（cd 写，没写过时是 home），交来的目标一律放行（不经调用上下文的取用判定）；存储的本机文件视图
- * 是 files。
+ * 直接调系统工具插件碰本机的工具（文件工具、cd、cwd、exec 与下载）时交给它们的依赖替身：触及每次签发一张凭据，命令在本机
+ * 执行（环境是守护进程的），主目录是 home，当前目录是替身里记着的（cd 写，没写过时是 home），交来的目标一律放行（不经调用
+ * 上下文的取用判定）；存储的本机文件视图是 files。
  * 判定与真实路径要真栈的，照 file-tools-reach 起真的触及与本地存储
  */
 export function localDeps(home: string, files: Partial<LocalFiles> = {}): LocalDeps {
@@ -14,8 +17,10 @@ export function localDeps(home: string, files: Partial<LocalFiles> = {}): LocalD
   const forCall = async ({ sessionId }: { sessionId: string }) => {
     const cwd = dirs.get(sessionId) ?? home;
     return {
+      exec: 'host',
       home,
       cwd,
+      processEnv: async () => ({ ...process.env }),
       at: (input: string | undefined) => resolve(cwd, input || '.'),
       require: async () => ({ allowed: true }),
     } as unknown as ReachCredential;

@@ -3,11 +3,12 @@
 //
 // 按触及凭据在操作系统的隔离里起命令。隔离到哪一步（读写哪些路径、联不联网、连得到哪些本机端口与 socket）只由触及生成
 // （凭据的 sandboxPolicy()），沙箱照它翻成本系统的规则；命令的环境同样取自凭据（processEnv('sandbox')）。调用方不自己拼策略。
+// 起命令的工具经 spawnCommand 按档位选在沙箱里还是在本机起。
 // ============================================================
 
-import type { SpawnHandle } from '@aalis/api-process';
+import type { ProcessService, SpawnHandle } from '@aalis/api-process';
 import type { ReachCredential } from '@aalis/api-reach';
-import { defineService } from '@aalis/core';
+import { defineService, type ServiceSelection } from '@aalis/core';
 import type { TextRef } from '@aalis/schema-i18n';
 
 /** 这台机器上的沙箱：能用，或不能用的原因（给人看，写明怎么办） */
@@ -36,3 +37,24 @@ export interface SandboxService {
 
 /** `sandbox` 是普通调用型服务：业务层就是提供者的形状，每次调用打到选中的那一家 */
 export const sandbox = defineService<SandboxService>('sandbox');
+
+/**
+ * 起一条命令：凭据此刻在沙箱里执行、沙箱在且能用时，交「在沙箱里执行」的判定，经沙箱起；命令在本机执行的档位（全权），或沙箱
+ * 不在、不能用时，交「在沙箱外执行」的判定（沙箱档里要问），批了在本机起，环境取凭据的宿主环境。宿主环境在判定之前取：取的
+ * 期间档位变了的，判定按变了之后的。判定不准时抛出它回的话，什么都不起。approve 是这次工具调用的 approveFor
+ */
+export async function spawnCommand(
+  services: {
+    readonly sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>;
+    readonly proc: Pick<ProcessService, 'spawn'>;
+  },
+  { approve, ...command }: SandboxCommand & { readonly approve?: Parameters<ReachCredential['require']>[1] },
+): Promise<SpawnHandle> {
+  const { credential } = command;
+  const sandboxed = credential.exec === 'sandbox' && services.sandbox.present && services.sandbox.use.status.available;
+  const env = sandboxed ? undefined : await credential.processEnv('host');
+  const verdict = await credential.require([{ effect: 'exec', host: !sandboxed }], approve);
+  if (!verdict.allowed) throw new Error(verdict.message);
+  if (sandboxed) return services.sandbox.use.spawn(command);
+  return services.proc.spawn(command.cmd, command.args, { cwd: command.cwd, env, signal: command.signal });
+}

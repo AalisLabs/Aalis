@@ -213,7 +213,7 @@ owner 自己的会话与房间的子会话不标：会话服务本身就是 owne
 ```jsonc
 { "type": "request", "id": "…", "at": 1760000000000, "sessionId": "…", "turnId": "…", "callId": "…",
   "origin": { "actor": { "platform": "webui", "userId": "console" } },
-  "tool": "exec", "facts": { "command": "ls", "params": {} }, "contentHash": "…", "rule": "tool:exec 声明需确认",
+  "tool": "exec", "facts": { "command": "ls", "params": {} }, "contentHash": "…", "rule": "判定要问：在沙箱外执行命令：要在沙箱外执行",
   "approver": "owner", "reason": "…" }
 { "type": "decision", "id": "…", "at": 1760000001234, "state": "approved", "source": "answer",
   "responder": { "platform": "webui", "userId": "console" },

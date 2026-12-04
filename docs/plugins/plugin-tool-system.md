@@ -19,9 +19,11 @@ export default definePlugin({
     network,
     reach,
     sessionManager,
+    memory: optional(memory),
     commands: optional(commands),
     storage: optional(storage),
     process: optional(processService),
+    sandbox: optional(sandbox),
   },
   apply(caps) { /* 见源码 */ },
 });
@@ -56,7 +58,7 @@ export default definePlugin({
 
 - `cd`：按读那个目录交判定，目标得是目录，过了写会话的当前目录。会话不在会话表里时（MCP 服务端、编排的工具节点）写不了，报错。
 - `cwd`：回当前目录与场所的主目录；没有本地效果的会话回错误。
-- `exec`：在当前目录里执行，参数 `cwd` 同样收绝对路径或相对当前目录的路径；没有本地效果的会话不执行。
+- `exec`：在当前目录里执行，参数 `cwd` 同样收绝对路径或相对当前目录的路径；没有本地效果的会话不执行。在哪跑按会话的档位，经 [sandbox 服务](../services/sandbox.md) 的 `spawnCommand`：只读、隔离、工作区档在沙箱里，全权档在本机；沙箱不在或不能用时，每条命令都要问「在沙箱外执行」，批了在本机跑。门槛与文件工具相同（普通门槛只有 owner，隔离档里在沙箱里跑的按范围内门槛 0），不声明确认；环境取触及凭据给的（见 [plugin-reach](./plugin-reach.md#子进程环境)）。
 - `env_get`：读本进程的环境变量，里面有密钥，读之前按读环境变量交判定，与读拒读清单里的一样：全权档放行，其余档要问，关闭档拒。
 - `file_take`：把会话里收到的文件（会话媒体，`ref` 写会话里的文件引用）取进本机，写到 `path`（必填，绝对或相对当前目录，一般用原文件名），目标已存在时拒绝、不覆盖，不超过 `file.maxWriteSize`。按一次写交判定（判写进去的位置，读的那一头不算）。文件先过媒体判据（见 [media 服务](../services/media.md)）：本会话树的与调用所在会话历史里记下的照取；别的会话的只在这个会话的取用范围内才取，取时按普通门槛（交给守卫的判定不算在范围内，与写的那一项在一张卡上），不在范围内的直接拒、不出卡；不在会话媒体目录下的谁都取不了。文件阅读插件另存的那一份不认。随 `file` 开关登记。
 
@@ -190,4 +192,4 @@ V8 的正则回溯是同步执行的，超时与 abort 都打不断，`(a+)+$` �
 
 ## 指令
 
-- `/tools` — 列出本插件开着的工具组（shell / file / system / http 里开关开着的）。storage、process 是可选依赖，开着的组不论它们在不在都登记，调用时打到那一刻选中的提供者：晚于本插件上线、中途换一家都接得上，换代不打断在跑的命令；调用那一刻它们不在，用到它们的工具（文件工具与 `cd` 要 storage，`exec` 要 process）报服务不可用
+- `/tools` — 列出本插件开着的工具组（shell / file / system / http 里开关开着的）。storage、process、sandbox 是可选依赖，开着的组不论它们在不在都登记，调用时打到那一刻选中的提供者：晚于本插件上线、中途换一家都接得上，换代不打断在跑的命令；调用那一刻它们不在，用到它们的工具（文件工具与 `cd` 要 storage，`exec` 在本机执行时要 process）报服务不可用，sandbox 不在时 `exec` 按沙箱不能用处理（要问在沙箱外执行）

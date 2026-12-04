@@ -191,7 +191,7 @@ process 是框架里**权限最高的能力**之一。约束分两层：
 
 ### Consumer 侧
 
-process 本身**没有内核级鉴权门**——风险控制落在**调用它的工具**上。`plugin-tool-system` 的 `exec` 声明 `{ level: 'owner', inScope: 0, confirm: true }`；转到后台的 `exec` 由执行器的 `background_stop` 按中止契约停掉，只停得了同一会话里的任务，`background_stop` 本身只有 owner、要确认。shell 工具**继承宿主完整环境**。需要隔离的执行走 [sandbox 服务](./sandbox.md)。
+process 本身**没有内核级鉴权门**——风险控制落在**调用它的工具**上。`plugin-tool-system` 的 `exec` 经 [sandbox 服务](./sandbox.md) 的 `spawnCommand` 起命令：按会话的档位在沙箱里或本机跑，在本机执行要过触及的判定，环境取触及凭据给的（不继承宿主进程的环境）；转到后台的 `exec` 由执行器的 `background_stop` 按中止契约停掉，只停得了同一会话里的任务，`background_stop` 本身只有 owner、要确认。
 
 ### 不是沙箱
 

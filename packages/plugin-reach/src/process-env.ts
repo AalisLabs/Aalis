@@ -3,9 +3,9 @@
 //
 // 环境在场所的主目录下用 owner 的 login shell 取一次（项目的 .nvmrc、venv 这类按目录选的工具链与 owner 自己的终端一致），
 // 缓存在内存，不落盘；取不到时用守护进程的环境，1 分钟后再取（一次超时不能让这个主目录一直用守护进程的环境）。
-// 宿主执行与沙箱里的命令都拿到完整的登录环境，不按名字或值猜凭据：跑命令要 owner 确认（exec 的权限声明），密钥不靠出口过滤，
-// 靠权限隔离。沙箱里只去掉本实例自己的变量与 ssh-agent 的 socket，git 的命令行配置接上沙箱要的几项，npm 的用户配置换成
-// 去掉认证键的副本。
+// owner 自己的一轮拿到登录环境，不按名字或值猜凭据：密钥不靠出口过滤，靠只给 owner。别人的一轮与读限在围栏内的档位只留找命令
+// 与用户名的几项（basicEnv）。沙箱里另去掉本实例自己的变量与 ssh-agent 的 socket，临时目录指向本会话临时区，git 的命令行配置
+// 接上沙箱要的几项，npm 的用户配置换成去掉认证键的副本。
 // ============================================================
 
 // biome-ignore lint/style/noRestrictedImports: 读用户主目录的 .npmrc、在本会话临时区写去掉认证键的副本（不跟随链接）、按 PATH 找本机 Node 的头文件，这些路径不在存储根里
@@ -18,6 +18,13 @@ import type { Logger, ServiceSelection } from '@aalis/core';
 import { isMissing } from './host-dirs.js';
 
 type Env = Record<string, string>;
+
+/** 不带登录环境时留下的几项：找命令、主目录、用户名、shell、临时目录与语言（LC_ 开头的同样留） */
+const BASIC = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG']);
+
+/** 登录环境里只留 BASIC 的几项：owner 导出的别的变量（令牌、连接串这类）不给 */
+export const basicEnv = (login: Env): Env =>
+  Object.fromEntries(Object.entries(login).filter(([name]) => BASIC.has(name) || name.startsWith('LC_')));
 
 /** 取环境的时限：rc 文件卡住（等输入、连网）时按取不到处理 */
 const CAPTURE_TIMEOUT_MS = 10_000;
@@ -101,18 +108,20 @@ export function loginEnvs(deps: {
 }
 
 /**
- * 沙箱里的命令拿到的环境：完整的登录环境去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的 envPrefix：数据目录这类
- * 本实例的配置）与 ssh-agent 的 socket，注入 npm 的用户配置（去掉认证键的副本，写在本会话临时区）、本机 Node 的头文件、浏览器
- * 的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外的安装直接复用），SSH 地址的拉取走 HTTPS
+ * 沙箱里的命令拿到的环境：给的环境（登录环境或 basicEnv）去掉本实例的变量（instancePrefix 开头的，即 api-host-paths 的
+ * envPrefix：数据目录这类本实例的配置）与 ssh-agent 的 socket，注入临时目录（本会话临时区）、npm 的用户配置（去掉认证键的
+ * 副本，写在本会话临时区）、本机 Node 的头文件、浏览器的缓存目录，关掉 pnpm 的构建产物缓存（沙箱里构建出的产物不能被沙箱外
+ * 的安装直接复用），SSH 地址的拉取走 HTTPS。homeInTmp 时 HOME 也指向本会话临时区（随 HOME 走的配置与缓存一起过去）
  */
 export async function sandboxEnv(
-  login: Env,
+  given: Env,
   sessionTmp: string,
   userHome: string,
   instancePrefix: string,
+  homeInTmp: boolean,
 ): Promise<Env> {
   const env = Object.fromEntries(
-    Object.entries(login).filter(([name]) => !name.startsWith(instancePrefix) && name !== SSH_AGENT_SOCK),
+    Object.entries(given).filter(([name]) => !name.startsWith(instancePrefix) && name !== SSH_AGENT_SOCK),
   );
   const npmrc = join(sessionTmp, 'npmrc');
   const owned = await readFile(join(userHome, '.npmrc'), 'utf8').catch(err => {
@@ -130,6 +139,8 @@ export async function sandboxEnv(
   await rename(staging, npmrc);
   const nodeDir = await nodeDirOf(env.PATH);
   const injected: Env = {
+    TMPDIR: sessionTmp,
+    ...(homeInTmp && { HOME: sessionTmp }),
     npm_config_userconfig: npmrc,
     npm_config_side_effects_cache: 'false',
     PUPPETEER_CACHE_DIR: join(sessionTmp, 'puppeteer'),

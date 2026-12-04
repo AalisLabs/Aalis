@@ -18,7 +18,7 @@ import {
   sandboxPolicyOf,
 } from '@aalis/api-reach';
 import { toSource } from '@aalis/schema-i18n';
-import { sandboxEnv } from './process-env.js';
+import { basicEnv, sandboxEnv } from './process-env.js';
 
 interface CredentialDeps {
   /** 操作系统用户的主目录：沙箱里 npm 的用户配置从这里的 .npmrc 去掉 npm 的认证键 */
@@ -27,6 +27,8 @@ interface CredentialDeps {
   instancePrefix: string;
   /** 在场所的主目录下取的 login shell 环境 */
   loginEnv(home: string): Promise<Record<string, string>>;
+  /** 这一轮是 owner 自己的：子进程才带登录环境 */
+  owner: boolean;
   /** 规整后的真实路径，不存在的按它之后会落在的地方取：要判的路径先经它 */
   canonical(path: string): Promise<string>;
   /** 会话记着的当前目录：凭据的 cwd 取它，没有时取主目录 */
@@ -97,12 +99,18 @@ export function issueCredential(
       // 取环境要等（login shell 可能要好几秒，沙箱里的那一份还要读写文件）：开头与每次等完各看一次此刻有没有本地效果，
       // 等的期间关掉的不交出环境
       const live = () => {
-        if (!local || now().exec === 'none') throw new Error('这次调用没有本地效果，没有子进程环境');
-        return local;
+        const reach = now();
+        if (!local || reach.exec === 'none') throw new Error('这次调用没有本地效果，没有子进程环境');
+        return reach;
       };
       const login = await deps.loginEnv(live().home);
+      // 读限在围栏内的档位，沙箱里读不到用户主目录：不带登录环境，HOME 指到本会话临时区
+      const fenced = mode === 'sandbox' && live().traits.read === 'fence';
+      const given = deps.owner && !fenced ? login : basicEnv(login);
       const env =
-        mode === 'host' ? { ...login } : await sandboxEnv(login, live().sessionTmp, deps.userHome, deps.instancePrefix);
+        mode === 'host'
+          ? { ...given }
+          : await sandboxEnv(given, live().sessionTmp, deps.userHome, deps.instancePrefix, fenced);
       live();
       return env;
     },

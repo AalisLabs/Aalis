@@ -300,7 +300,9 @@ describe('拒读清单里的不带出', () => {
 
 describe('cd、cwd 与 exec', () => {
   it('cd 写会话的当前目录；之后相对路径与 exec 都用它；cwd 回当前目录与主目录', async () => {
-    const { project, sm, session, call } = await start();
+    const { project, sm, session, call, grantAll } = await start();
+    // 没起沙箱插件：exec 要在沙箱外执行，批了在本机跑
+    grantAll();
     const sub = dir(join(project, 'sub'));
     expect(await call('cd', { target: 'sub' })).toMatchObject({ cwd: sub });
     expect(sm.getSession(session)?.currentDir).toBe(sub);

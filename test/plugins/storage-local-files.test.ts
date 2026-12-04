@@ -111,6 +111,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
     {
       userHome: user,
       instancePrefix: 'AALIS_',
+      owner: true,
       loginEnv: async () => ({}),
       canonical: path => realOf(path, process.platform),
     },

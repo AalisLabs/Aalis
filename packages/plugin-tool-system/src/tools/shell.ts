@@ -1,5 +1,6 @@
 /**
- * Shell 工具 —— exec：在本机 shell 里执行命令并返回结果
+ * Shell 工具 —— exec：按会话的档位在沙箱里或本机的 shell 里执行命令并返回结果（在哪跑、要不要问由 api-sandbox 的
+ * spawnCommand 按凭据判）
  *
  * exec 声明可转后台（RegisteredTool.background）：在前台等满让出时限还没结束，执行器把它登记成后台任务、先回给模型，
  * 结束时通知发起它的会话；查看输出、等待与停止都经执行器的后台任务工具。命令的输出边跑边写进执行器给的输出口
@@ -7,14 +8,17 @@
  */
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
+import { type SandboxService, spawnCommand } from '@aalis/api-sandbox';
 import { localCall } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
-import type { Logger } from '@aalis/core';
+import type { Logger, ServiceSelection } from '@aalis/core';
 import type { LocalDeps } from './local.js';
 
 interface ShellConfig extends LocalDeps {
   logger: Logger;
   proc: ProcessService;
+  /** 沙箱；不在时命令要在沙箱外执行，按档位要问 */
+  sandbox: Pick<ServiceSelection<SandboxService>, 'present' | 'use'>;
   maxOutputSize: number;
 }
 
@@ -54,10 +58,10 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
       function: {
         name: 'exec',
         description:
-          `在本机 ${platformName} 系统的 ${shellName} 中执行命令并返回结果。${syntaxHint} ` +
+          `在 ${platformName} 系统的 ${shellName} 中执行命令并返回结果。${syntaxHint} ` +
           '适用于运行脚本、安装依赖、编译项目、git 操作、系统管理等。' +
           '多行的脚本（Python、JavaScript 等）先用文件工具写成文件，再用它执行。' +
-          '命令在服务器本地执行，拥有当前进程的完整权限。' +
+          '命令按会话的档位在沙箱里或本机执行：沙箱里只写得进可写的范围、按会话的设置联网。' +
           '要跑很久的命令（构建、测试、开发服务器、文件监视）同样用它：到时没结束会转到后台。' +
           '命令按前台写法给出，不要再加 & 或 nohup：命令自己放到后台的子进程在 shell 退出后不受管理，无法停止，也没有结束通知。' +
           '长驻进程正常运行时不会结束，也就没有结束通知，是否就绪看它的输出。',
@@ -78,8 +82,9 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         },
       },
     },
-    // 任意 shell 命令是最强的 confused-deputy 向量 → owner 也要审批
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    // 命令在哪跑、要不要问由判定定：沙箱档里在围栏内不问，出沙箱要问；没有沙箱时每条都按在沙箱外执行问
+    policy: { level: 'owner', inScope: 0, confirm: false },
+    scoped: true,
     display: { kind: 'command', fields: { command: 'command', cwd: 'cwd' }, result: { exitCode: 'exitCode' } },
     background: {},
     handler: async (args, callCtx) => {
@@ -92,10 +97,18 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         if (local.credential.cwd === undefined) throw new Error('这个会话没有本地效果，不能执行命令');
         const cwd = local.credential.at(typeof args.cwd === 'string' ? args.cwd : undefined);
         logger.debug(`exec: ${command} (cwd: ${cwd})`);
-        // exec 不传 env，继承守护进程的完整环境（含代理与密钥类变量）——owner 工具的既定取舍。
-        // 需要环境隔离的执行走 sandbox 服务。
-        // 中止（前台时随回合，转后台之后随停止、撤回与停用）经 signal 由 process 服务按进程组停掉命令；已中止时 spawn 同步抛出。
-        const child = proc.spawn(shellCmd, [shellFlag, command], { cwd, signal: callCtx.signal });
+        // 中止（前台时随回合，转后台之后随停止、撤回与停用）经 signal 按进程组停掉命令；已中止时起进程抛出
+        const child = await spawnCommand(
+          { sandbox: config.sandbox, proc },
+          {
+            cmd: shellCmd,
+            args: [shellFlag, command],
+            cwd,
+            credential: local.credential,
+            signal: callCtx.signal,
+            approve: callCtx.approveFor,
+          },
+        );
         // wait() 与输出转写在同一拍挂上监听，开头的输出两边都收得到
         const exited = child.wait();
         if (callCtx.output) writeOutput(child, callCtx.output);
@@ -115,7 +128,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         if (result.signal !== null) return JSON.stringify({ ...output, note: `被信号 ${result.signal} 结束` });
         return JSON.stringify(output);
       } catch (err) {
-        // 取不到当前目录、spawn 失败与已中止时 spawn 同步抛出落这里（此时无输出可留）；中止运行中的命令不走此分支。
+        // 取不到当前目录、判定不准、起进程失败与已中止时起进程抛出落这里（此时无输出可留）；中止运行中的命令不走此分支。
         if (callCtx.signal?.aborted) {
           return JSON.stringify({ aborted: true, message: '命令已中止', exitCode: -1 });
         }

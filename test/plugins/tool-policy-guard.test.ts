@@ -70,12 +70,12 @@ function pick(all: Map<string, OperationPolicy>, names: readonly string[]) {
 const MCP_CONFIG = { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] };
 
 describe('碰本机的第一方工具：普通门槛只有 owner', () => {
-  it('读写文件、cd、跑命令、office 的读写、发文件与看图另有范围内门槛 0；只有跑命令要确认', async () => {
+  it('读写文件、cd、跑命令、office 的读写、发文件与看图另有范围内门槛 0，都不声明确认', async () => {
     const system = await policiesOf(toolSystem);
-    expect(pick(system, ['exec'])).toEqual({ exec: { level: 'owner', inScope: 0, confirm: true } });
     const found = {
       ...pick(system, [
         'cd',
+        'exec',
         'file_append',
         'file_delete',
         'file_edit',
@@ -291,6 +291,7 @@ describe('声明了 scoped 的工具', () => {
       system: [
         'cd',
         'env_get',
+        'exec',
         'file_append',
         'file_delete',
         'file_edit',
