@@ -82,7 +82,7 @@
 | `node:worker_threads` | 没有对应的服务（进程服务管的是子进程） | `plugin-tool-math/src/tools/symbolic.ts` 与 `symbolic-worker.ts` | 符号计算在工作线程里算：很短的输入也可能算不完，在线程里才能按时限、停止与关闭终止它 |
 | `node:crypto` | 推荐 Web Crypto（`crypto.subtle.digest` / `crypto.randomUUID` / `crypto.getRandomValues`） | `plugin-tool-browser` | `createHash` 取截图 PNG 内容的 sha256 作文件名 |
 |  |  | `plugin-storage-local` | `randomBytes` 生成原子写临时文件名里的随机段 |
-|  |  | `runtime/src/providers.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
+|  |  | `runtime/src/yaml-file.ts` | `randomBytes` 生成配置文件原子写临时文件名里的随机段 |
 |  |  | `plugin-session-server/src/approvals.ts` | `createHash` 同步算审批的内容哈希 |
 |  |  | `plugin-session-server/src/files.ts` | `createHmac` / `timingSafeEqual` 同步签发与核验文件句柄 |
 |  |  | `plugin-mcp-server` | `createHash` / `timingSafeEqual` 定时比较访问令牌 |
