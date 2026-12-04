@@ -34,7 +34,8 @@ type TierTraits =
   | { exec: 'sandbox';                      // 命令在沙箱里跑
       read: 'fence' | 'all';                // 可读：只有围栏、仓库的 git 目录与本会话临时区，或全机（减拒读清单）
       write: 'tmp' | 'fence';               // 不问就能写：本会话临时区、围栏；没有全机（沙箱里的命令写不了全机）
-      network: 'on' | 'off' | 'never' };    // 命令联网，只有这一种有
+      network: 'on' | 'off' | 'never';      // 命令联网，只有这一种有
+      limited: boolean };                   // 命令受上限（CommandLimits），只有这一种有
 const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>>;
 function tierWithin(narrow: AccessTier, wide: AccessTier): boolean; // narrow 的每一项都不比 wide 宽
 function confirmsIn(tier: AccessTier): boolean; // 这一档里声明了要确认的操作还问不问 owner：命令在宿主上跑的不问
@@ -56,6 +57,7 @@ type CommandNetwork = 'tier' | 'on' | 'off'; // 命令联网的设置：按档�
 - 围栏是场所的主目录、附加可写目录与本会话树建的 worktree。
 - 三样保护（写宿主控制面、读拒读清单里的东西、写落点）在命令进沙箱的三档里不论在不在围栏内都要问，全权档不拦；沙箱里的命令写不了宿主控制面与落点、读不到拒读清单（见「沙箱策略」）；在宿主上执行的命令（全权档的，以及批准过的宿主执行）约束不到。
 - 越界策略为 `deny` 时，要问的直接拒。
+- 命令受上限的只有隔离档（属性 `limited`，见下文「命令的上限」）。
 - 执行守卫同样按这两项判：越界策略为 `deny` 时，门槛不够或要确认的工具调用直接拒、不出审批卡；声明了要确认的操作在命令在宿主上跑的档位（全权）不问 owner（`confirmsIn`，按属性判），门槛照旧。
 
 ## 解析与判定
@@ -72,7 +74,15 @@ interface ReachInput {
   sessionTmp: string;                   // 本会话临时区
   localPorts: readonly number[];        // 沙箱里拒连的本机端口
   sharedReadRoots: readonly string[];   // 插件登记的只读根：读限在围栏内的档位可读，不可写
+  limits: CommandLimits;                // 命令的上限：属性 limited 的档位用它
   lists: ProtectedLists;
+}
+
+interface CommandLimits {
+  seconds: number;                      // 一条命令从起到停最多多少秒，转到后台的接着算
+  cpuSeconds: number;                   // 每个进程最多用多少秒 CPU
+  bytes: number;                        // folders 合计最多多少字节，单个文件也不超过它
+  folders: readonly string[];           // 量大小的目录：宿主给这个会话建的可写处
 }
 
 function resolveReach(input: ReachInput): Reach;   // NO_LOCAL_EFFECT（{ exec: 'none' }）或 LocalReach
@@ -81,7 +91,7 @@ function judgeReach(reach: Reach, request: ReachRequest): ReachDecision;
 
 **上限**：档位有本地效果（属性的 `exec` 不是 `none`）时有本地效果，`exec` 照属性为 `sandbox` 或 `host`。没有本地效果的一档解析成冻结的 `NO_LOCAL_EFFECT`（`{ exec: 'none' }`），读写执行联网一律拒（`no-local-effect`），不可申请。
 
-**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`；其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性的 `network` 是 `on`、`off` 时按设置，设置取 `tier` 时照属性；是 `never` 或没有时为假）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
+**有本地效果的触及**（`LocalReach`）带这一档的属性 `traits`；围栏 `workRoots`（写不限在围栏内的档位为空）；不问就能写的根 `writable`；读限在围栏内的档位可读的根 `readRoots`（围栏、仓库的 git 目录、本会话临时区与 `sharedReadRoots`；其余档位没有这一项）；不另申请时命令联不联网 `commandNetwork`（属性的 `network` 是 `on`、`off` 时按设置，设置取 `tier` 时照属性；是 `never` 或没有时为假）；属性 `limited` 的档位带命令的上限 `limits`（输入的原样）。判定与沙箱策略的分支只看属性，各根的列表与联网那一项是 `resolveReach` 解析好的数据。
 
 **这份触及的落点**：`LocalReach.lists` 是输入的三张清单，落点另按 `gitDirs` 补上两类：git 目录不一定叫 `.git`（裸仓库加 worktree、`--separate-git-dir`），每个 git 目录本身与它里面的落点（见下文「三张清单」的 git 一条）照样拦；把目录伪装成裸仓库少不了的 `HEAD` 是落点，`.git` 与这些 git 目录里的除外。
 
@@ -222,6 +232,7 @@ interface ReachCredential {
   readonly home?: string;    // 场所的主目录
   readonly sessionTmp?: string; // 本会话临时区
   readonly cwd?: string;     // 当前目录：会话记着的，没有时是主目录；相对路径接在它后面，不写输出位置的工具写进它
+  readonly limits?: CommandLimits; // 命令此刻的上限；此刻的档位没有上限的没有
   at(input: string | undefined): string; // 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的就是 cwd
   require(                                                    // 一起判这次调用要碰的全部目标
     requests: readonly ReachRequest[],
@@ -238,9 +249,10 @@ function isReachCredential(value: unknown): value is ReachCredential;
 
 凭据按一次工具调用签发，只由触及插件构造；工具经触及服务签发（`forCall`）后转交给存储与沙箱，不自己拼。存储服务与沙箱用 `isReachCredential` 认凭据，不带品牌符号的对象一律当作没有凭据处理。品牌符号登记在全局符号表里，进程里装了两份本包时也认得；它只在本包与触及插件里出现（守卫 `test/architecture/reach-credential.test.ts`），凭据上的品牌不可枚举，展开或 `Object.assign` 复制出来的对象不带它。品牌防的是漏传、误传：第一方包由守卫禁止拼凭据，插件是可信代码，进程内蓄意伪造挡不住。
 
-- `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
+- `home`、`sessionTmp` 与 `cwd` 按签发时的触及与会话（`cwd` 是会话字段 `currentDir`，没有时是 `home`）；`exec`、`limits`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有（不带 `home`、`sessionTmp` 与 `cwd`）：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `at` 按本机的路径写法规整（去掉 `.`、`..` 与重复的分隔符），不解析链接：判定时 `require` 再取真实路径。没给的与空串是 `cwd`；签发时没有本地效果的接在根上，交判定一律拒，路径只写进回话。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为在围栏内（档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网、编排定义与环境变量不算），要问的带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的各项记作这次调用批过的目标（存储兜底与沙箱策略认它们），不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
+- `require` 判的目标里有执行命令、此刻的档位有上限时，有拒的之后、交守卫之前量上限的 `folders`：其下普通文件的大小合计（不跟符号链接；目录不在、量的期间删掉的不计），超过 `bytes` 时判不行，回量了哪些、已用与上限、先删掉用不着的文件；读不了的目录（没有权限等）量不出，判不行并写明是哪一个。
 - `allows` 同样先规整路径，按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
 - `processEnv`：子进程环境只从凭据来。owner 自己的一轮是 owner 的 login shell 环境，别人的一轮只留找命令与用户名的几项；`host` 就是这一份；`sandbox` 在它上面去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（临时目录指向本会话临时区等）；读限在围栏内的档位在沙箱里同样不带登录环境，`HOME` 指向本会话临时区（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。

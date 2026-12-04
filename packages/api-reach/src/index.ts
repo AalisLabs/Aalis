@@ -38,7 +38,8 @@ export type AccessTier = (typeof ACCESS_TIERS)[number];
  * - read：可读的范围：全机，或只有围栏、仓库的 git 目录与本会话临时区；两种都减拒读清单；
  * - write：不问就能写的范围：本会话临时区、围栏（连同仓库的 git 目录与本会话临时区）、全机；
  * - network：命令联网，只有命令在沙箱里跑的档位有。on、off 是设置取「按档位」时的值；never 是这一档不认设置、恒为关
- *   （单条命令仍可申请）。
+ *   （单条命令仍可申请）；
+ * - limited：命令受上限（{@link CommandLimits}），只有命令在沙箱里跑的档位有这一项。
  * 命令在宿主上跑的档位约束不到命令，读与不问就能写的范围只能是全机。命令在沙箱里跑的档位没有不问就能写全机的
  */
 export type TierTraits =
@@ -49,15 +50,16 @@ export type TierTraits =
       readonly read: 'fence' | 'all';
       readonly write: 'tmp' | 'fence';
       readonly network: 'on' | 'off' | 'never';
+      readonly limited: boolean;
     };
 
 // 表没有原型：按一个不是档位名的字符串去取（没经类型检查的调用方给的）取不到东西、解析时抛错，不会取到对象原型上的成员
 // 而被当成某一档
 export const TIER_TRAITS: Readonly<Record<AccessTier, TierTraits>> = Object.assign(Object.create(null), {
   off: { exec: 'none' },
-  readonly: { exec: 'sandbox', read: 'all', write: 'tmp', network: 'off' },
-  isolated: { exec: 'sandbox', read: 'fence', write: 'fence', network: 'never' },
-  workspace: { exec: 'sandbox', read: 'all', write: 'fence', network: 'on' },
+  readonly: { exec: 'sandbox', read: 'all', write: 'tmp', network: 'off', limited: false },
+  isolated: { exec: 'sandbox', read: 'fence', write: 'fence', network: 'never', limited: true },
+  workspace: { exec: 'sandbox', read: 'all', write: 'fence', network: 'on', limited: false },
   full: { exec: 'host', read: 'all', write: 'all' },
 } satisfies Record<AccessTier, TierTraits>);
 // 每份触及带着的属性就是表里的那一项：表与各项都冻结，改一份触及的属性改不到整个进程的这一档
@@ -407,7 +409,24 @@ export interface ReachInput {
   readonly localPorts: readonly number[];
   /** 插件登记的只读根：读限在围栏内的档位可读，不可写 */
   readonly sharedReadRoots: readonly string[];
+  /** 命令的上限：属性 limited 的档位用它 */
+  readonly limits: CommandLimits;
   readonly lists: ProtectedLists;
+}
+
+/**
+ * 命令的上限，管命令在哪跑都一样（申请了在本机执行的也管）：起命令的照它限（api-sandbox 的 prepareCommand），执行命令的判定先量
+ * folders。CPU 与单个文件经 setrlimit，Windows 上不限；内存与进程数 macOS 上限不住，不在这里
+ */
+export interface CommandLimits {
+  /** 一条命令从起到停最多多少秒，转到后台的接着算 */
+  readonly seconds: number;
+  /** 每个进程最多用多少秒 CPU */
+  readonly cpuSeconds: number;
+  /** folders 合计最多多少字节，单个文件也不超过它 */
+  readonly bytes: number;
+  /** 量大小的目录：宿主给这个会话建的可写处（聊天窗口的文件夹、本会话临时区）；owner 加的附加目录与 worktree 不量 */
+  readonly folders: readonly string[];
 }
 
 /** 有本地效果的档位的属性 */
@@ -431,6 +450,8 @@ interface LocalReachBase {
   /** 不另申请时命令联不联网：属性里的 network 是 on、off 时按设置（设置取「按档位」时照属性），是 never 或没有时为假 */
   readonly commandNetwork: boolean;
   readonly localPorts: readonly number[];
+  /** 命令的上限：属性 limited 的档位才有 */
+  readonly limits?: CommandLimits;
   /** 这份触及的三张清单：落点按仓库的 git 目录补上（见 resolveReach） */
   readonly lists: ProtectedLists;
 }
@@ -481,6 +502,7 @@ export function resolveReach(input: ReachInput): Reach {
       (network === 'on' || network === 'off') &&
       (input.commandNetwork === 'tier' ? network : input.commandNetwork) === 'on',
     localPorts: input.localPorts,
+    ...(traits.exec === 'sandbox' && traits.limited && { limits: input.limits }),
     lists: { ...input.lists, landing },
   };
   return traits.exec === 'sandbox' ? { ...local, exec: 'sandbox', traits } : { ...local, exec: 'host', traits };
@@ -678,6 +700,8 @@ export interface ReachCredential {
    * 写进它；签发时没有本地效果的不带
    */
   readonly cwd?: string;
+  /** 命令此刻的上限（见 {@link CommandLimits}）；此刻的档位没有上限的没有 */
+  readonly limits?: CommandLimits;
   /** 模型给的路径取规整后的绝对路径：相对的接在 cwd 后，没给的（含空串）就是 cwd；签发时没有本地效果的接在根上 */
   at(input: string | undefined): string;
   /**

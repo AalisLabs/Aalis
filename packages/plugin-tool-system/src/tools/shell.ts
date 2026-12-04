@@ -4,7 +4,8 @@
  *
  * exec 声明可转后台（RegisteredTool.background）：在前台等满让出时限还没结束，执行器把它登记成后台任务、先回给模型，
  * 结束时通知发起它的会话；查看输出、等待与停止都经执行器的后台任务工具。命令的输出边跑边写进执行器给的输出口
- * （ToolCallContext.output），停只认执行器给这次调用的中止信号（ToolCallContext.signal），不另设超时。
+ * （ToolCallContext.output），停只认执行器给这次调用的中止信号（ToolCallContext.signal），自己不设超时：隔离档的时长上限由
+ * prepareCommand 按凭据加。
  */
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';

@@ -31,6 +31,15 @@ export default defineLocale<Source>()({
   commandNetworkTier: 'By tier',
   commandNetworkOn: 'On',
   commandNetworkOff: 'Off',
+  limitSecondsLabel: 'Isolated tier: time limit per command (seconds)',
+  limitSecondsDescription:
+    'How long one command may run in the isolated tier, counting on after it moves to the background; it is stopped when the time is up',
+  limitCpuLabel: 'Isolated tier: CPU limit per process (seconds)',
+  limitCpuDescription:
+    'How many CPU seconds each process started by a command may use in the isolated tier before the system ends it; not limited on Windows',
+  limitFolderLabel: 'Isolated tier: folder size limit (MB)',
+  limitFolderDescription:
+    'How much the chat window folder and the session temp area may hold together in the isolated tier: measured before each command starts, which is refused when over; no single file may exceed it either (not limited per file on Windows). Extra directories and worktrees are not counted',
   dirForm: 'Only absolute paths or paths starting with ~ are accepted: {path}',
   dirMissing: 'Directory does not exist or cannot be read: {path}',
   dirNotDir: 'Not a directory: {path}',

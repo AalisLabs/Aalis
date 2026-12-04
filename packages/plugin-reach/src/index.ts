@@ -29,7 +29,7 @@ import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } fr
 import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
-import { defineConfig } from '@aalis/schema-config';
+import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { TextError, type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
@@ -91,6 +91,30 @@ const configSchema = defineConfig({
     default: 'tier',
     session: { prominence: 'advanced', fixedInChild: true },
   },
+  limitSeconds: {
+    type: 'number',
+    label: t('limitSecondsLabel'),
+    description: t('limitSecondsDescription'),
+    default: 1800,
+    min: 1,
+    integer: true,
+  },
+  limitCpuSeconds: {
+    type: 'number',
+    label: t('limitCpuLabel'),
+    description: t('limitCpuDescription'),
+    default: 600,
+    min: 1,
+    integer: true,
+  },
+  limitFolderMegabytes: {
+    type: 'number',
+    label: t('limitFolderLabel'),
+    description: t('limitFolderDescription'),
+    default: 1024,
+    min: 1,
+    integer: true,
+  },
 });
 
 const uses = {
@@ -140,6 +164,7 @@ async function run(caps: Caps): Promise<void> {
   const sm = caps.sessionManager.use;
   const lookup = (id: string) => sm.getSession(id);
   const fields = caps.sessionSettings.use.fields(configSchema, caps);
+  const cfg = parseConfig(configSchema, caps.config.use, logger.use);
 
   // 清单与路径比较一律用真实路径：安装集可能经符号链接给出，用户主目录同理；清单里链接出去的根按真实路径补一份
   const given = caps.paths.use;
@@ -271,6 +296,14 @@ async function run(caps: Caps): Promise<void> {
     const gitDirs = [...new Set(found.filter(dir => dir !== undefined))];
     const localPorts = [...guardedPorts.keys()];
     const sharedReadRoots = await Promise.all([...sharedRoots.keys()].map(root => realOf(root, lists.platform)));
+    const sessionTmp = sessionTmpOf(tmpDir, sessionId);
+    // 上限只量宿主给这个会话建的可写处：聊天窗口的文件夹（工作区的主目录是 owner 的）与本会话临时区
+    const limits = {
+      seconds: cfg.limitSeconds,
+      cpuSeconds: cfg.limitCpuSeconds,
+      bytes: cfg.limitFolderMegabytes * 1024 * 1024,
+      folders: sm.placeOf(sessionId).kind === 'window' ? [home, sessionTmp] : [sessionTmp],
+    };
     return () =>
       resolveReach({
         ...fields.get(sessionId, { platform }),
@@ -278,9 +311,10 @@ async function run(caps: Caps): Promise<void> {
         extraRoots,
         worktrees,
         gitDirs,
-        sessionTmp: sessionTmpOf(tmpDir, sessionId),
+        sessionTmp,
         localPorts,
         sharedReadRoots,
+        limits,
         lists,
       });
   }

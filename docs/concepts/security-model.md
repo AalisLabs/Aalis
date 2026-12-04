@@ -513,6 +513,8 @@ const res = await network.use.fetchUntrusted(url, { signal: AbortSignal.timeout(
 
 沙箱不能用时不退回在本机直接跑：命令出不出沙箱由触及判，在本机执行是要人批准的申请。
 
+隔离档里的命令另有上限（触及插件的配置，见 [plugin-reach](../plugins/plugin-reach.md)）：单条命令的时长（转到后台的接着算）、每个进程的 CPU 秒数、聊天窗口的文件夹与本会话临时区合计的大小（每条命令起之前量，单个文件经系统的文件大小上限）。内存与进程数在 macOS 上限不住；单条命令在两次量之间写进多个文件，合计可以超过一次。
+
 > 插件要替模型跑命令时，在 `uses` 里声明 `sandbox: optional(sandbox)`，工具声明 `sandboxed`，经 `prepareCommand` 起命令、交这次调用的触及凭据、`approveFor` 与出沙箱的申请 `escape`：它按档位与申请选在沙箱里还是本机跑，连同申请的读写与联网一起交判定，批过的并进这条命令的沙箱。不要自己经进程服务裸跑。
 
 ---

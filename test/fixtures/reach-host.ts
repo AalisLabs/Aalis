@@ -91,6 +91,8 @@ export async function startReach(
     name?: string;
     /** 为假时不起权限插件（触及判不出这一轮是不是 owner） */
     authority?: false;
+    /** 触及插件的配置 */
+    reach?: Record<string, unknown>;
   } = {},
 ) {
   const { app, store } = hostedApp(
@@ -113,6 +115,6 @@ export async function startReach(
   await app.plugin(sessionManagerPlugin);
   if (opts.authority !== false) await registerFromDoc(app, store, authorityPlugin);
   await app.plugin(sessionSettingsPlugin);
-  await app.plugin(reachPlugin);
+  await app.plugin(reachPlugin, opts.reach);
   return { app, host, paths, store, memory: mem };
 }

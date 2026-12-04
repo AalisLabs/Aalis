@@ -14,7 +14,7 @@ import {
   type TierTraits,
   tierWithin,
 } from '../../packages/api-reach/src/index.js';
-import { codeOf, DEFAULT_PLACE, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { codeOf, DEFAULT_PLACE, LIMITS, LISTS, PATHS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及：按档位判，不看这一轮是谁（谁能做交给门槛）。关闭档没有本地效果；全权档一律放行；其余各档读、写、执行、联网都按档位的
@@ -453,6 +453,21 @@ describe('越界策略为拒：要问的一律直接拒', () => {
       ],
       { ...PROJECT, onBoundary: 'deny' },
     );
+  });
+});
+
+describe('命令的上限', () => {
+  it('只有属性 limited 的档位带上限（现有各档里只有隔离档），原样取输入的；别的档位与没有本地效果的不带', () => {
+    const limits = { ...LIMITS, seconds: 60, folders: ['/u/code/proj', SESSION_TMP] };
+    const limited = ACCESS_TIERS.filter(tier => {
+      const traits = TIER_TRAITS[tier];
+      return traits.exec === 'sandbox' && traits.limited;
+    });
+    expect(limited).toEqual(['isolated']);
+    for (const tier of ACCESS_TIERS) {
+      const reach = reachOf({ ...PROJECT, tier, limits });
+      expect('limits' in reach ? reach.limits : undefined, tier).toEqual(limited.includes(tier) ? limits : undefined);
+    }
   });
 });
 

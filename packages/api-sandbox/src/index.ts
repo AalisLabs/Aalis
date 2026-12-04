@@ -45,7 +45,10 @@ export const sandbox = defineService<SandboxService>('sandbox');
  * - 在本机（命令在本机执行的档位即全权，沙箱不在、不能用，或申请了 host）：交「在沙箱外执行」（沙箱档里要问），申请的读写与
  *   联网不交（本机执行不受沙箱限制）；环境取凭据的宿主环境，在判定之前取：取的期间档位变了的，判定按变了之后的。
  * requests 是工具自己要碰的目标（如要读的输入、要写的输出目录），与上面的一起交一次（approve 是这次工具调用的 approveFor）；
- * 不准时抛出它回的话，什么都不起。准了之后工具可以先经存储做别的（存储认这次批过的目标），再调 start 起命令
+ * 不准时抛出它回的话，什么都不起。准了之后工具可以先经存储做别的（存储认这次批过的目标），再调 start 起命令。
+ * 凭据此刻带命令的上限（api-reach 的 CommandLimits）时，start 到了时长上限按中止停下，错误输出末尾写明；Windows 之外经 sh 先设
+ * ulimit 再换成命令：每个进程的 CPU 秒数，单个文件的大小（按 1024 字节一块取整：macOS 的 sh 这样算；按 POSIX 的 512 字节一块
+ * 算的 sh 上，单个文件的上限是一半）
  */
 export async function prepareCommand(
   services: {
@@ -76,8 +79,29 @@ export async function prepareCommand(
     : [];
   const verdict = await credential.require([{ effect: 'exec', host: !sandboxed }, ...outside, ...requests], approve);
   if (!verdict.allowed) throw new Error(verdict.message);
-  return async command =>
+  const spawn = async (command: Omit<SandboxCommand, 'credential'>) =>
     sandboxed
       ? services.sandbox.use.spawn({ ...command, credential })
       : services.proc.spawn(command.cmd, command.args, { cwd: command.cwd, env, signal: command.signal });
+  return async command => {
+    const { limits } = credential;
+    if (!limits) return spawn(command);
+    const timer = AbortSignal.timeout(limits.seconds * 1000);
+    const signal = command.signal ? AbortSignal.any([command.signal, timer]) : timer;
+    const rlimits = `ulimit -t ${limits.cpuSeconds} -f ${Math.floor(limits.bytes / 1024)} && exec "$0" "$@"`;
+    const handle = await spawn(
+      process.platform === 'win32'
+        ? { ...command, signal }
+        : { ...command, cmd: '/bin/sh', args: ['-c', rlimits, command.cmd, ...command.args], signal },
+    );
+    return Object.assign(Object.create(handle) as SpawnHandle, {
+      async wait() {
+        const result = await handle.wait();
+        // 到了时长上限、调用方自己没先中止的：命令自己接住停止信号照常退出的也写明
+        return timer.aborted && !command.signal?.aborted
+          ? { ...result, stderr: `${result.stderr}\n[超过单条命令的时长上限 ${limits.seconds} 秒，已停下]` }
+          : result;
+      },
+    });
+  };
 }

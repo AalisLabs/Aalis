@@ -3,10 +3,14 @@
 //
 // 签发时的触及定下场所的主目录；命令在哪执行、判定、存储兜底、沙箱策略与取不取得到子进程环境每次按当时的触及。签发时
 // 没有本地效果的，这次调用里一直没有：主目录与本会话临时区是签发时备的。批过的一次性目标只在此刻要问时补上，不越过此刻的拒。
+// 此刻的档位有命令的上限时，执行命令之前量上限里的目录。
 // ============================================================
 
-import { resolve, sep } from 'node:path';
+// biome-ignore lint/style/noRestrictedImports: 量上限里的目录要按 lstat 不跟随链接地合计大小，存储服务没有这个能力
+import { lstat, readdir } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import {
+  type CommandLimits,
   judgeReach,
   matchesRule,
   REACH_CREDENTIAL,
@@ -53,6 +57,10 @@ export function issueCredential(
     get exec() {
       return now().exec;
     },
+    get limits() {
+      const reach = now();
+      return reach.exec === 'none' ? undefined : reach.limits;
+    },
     ...(local && { home: local.home, cwd, sessionTmp: local.sessionTmp }),
     // 没有本地效果时接在根上：判定一律拒，路径只写进回话
     at: input => resolve(cwd ?? sep, input || '.'),
@@ -65,6 +73,12 @@ export function issueCredential(
       );
       const refused = unmet.find(({ decision }) => decision.verdict === 'deny') ?? (approve ? undefined : unmet[0]);
       if (refused) return { allowed: false, message: explain(refused.decision, refused.request, noLocal) };
+      // 有拒的已经回了，此刻有本地效果；超了上限的不问 owner
+      const limits = reach.exec === 'none' ? undefined : reach.limits;
+      if (limits && targets.some(request => request.effect === 'exec')) {
+        const over = await overLimit(limits);
+        if (over) return { allowed: false, message: `执行命令：${over}` };
+      }
       if (!approve) return { allowed: true };
       const verdict = await approve(
         judged.map(({ request, decision }) => ({
@@ -117,6 +131,43 @@ export function issueCredential(
   };
   // 品牌不可枚举：展开或 Object.assign 复制出来、改了方法再转交的对象不带它
   return Object.freeze(Object.defineProperty(credential, REACH_CREDENTIAL, { value: true })) as ReachCredential;
+}
+
+/** 量上限里的目录：合计超过上限、或量不出来时回原因 */
+async function overLimit({ bytes, folders }: CommandLimits): Promise<string | undefined> {
+  let used = 0;
+  try {
+    for (const folder of folders) used += await bytesUnder(folder);
+  } catch (err) {
+    const { path, code } = err as NodeJS.ErrnoException;
+    return `量不出 ${path} 的大小（${code}），请 owner 处理之后再执行`;
+  }
+  if (used <= bytes) return undefined;
+  const size = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+  return `上限量的文件夹（${folders.join('、')}）合计已用 ${size(used)}，超过上限 ${size(bytes)}；先删掉里面用不着的文件再执行`;
+}
+
+/**
+ * 目录下普通文件的大小合计，不跟符号链接。目录本身不在、量的期间被删掉的条目不计；别的读不了（没有权限等）抛出：读不了的目录
+ * 量不出，不能当成空的放过
+ */
+async function bytesUnder(dir: string): Promise<number> {
+  const gone = (err: unknown) => {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return 0;
+  };
+  const entries = await readdir(dir, { withFileTypes: true }).catch((err: unknown) => {
+    gone(err);
+    return [];
+  });
+  const sizes = await Promise.all(
+    entries.map(entry => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return bytesUnder(path);
+      return entry.isFile() ? lstat(path).then(stat => stat.size, gone) : 0;
+    }),
+  );
+  return sizes.reduce((sum, size) => sum + size, 0);
 }
 
 /**

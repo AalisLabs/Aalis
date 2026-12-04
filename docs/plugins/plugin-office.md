@@ -70,7 +70,7 @@ Word 与 PowerPoint 插入图片时，来源为 http(s) 链接的图片经 [netw
 两条路径：
 
 - `pdf_create`、`pdf_add_text`、`pdf_add_page`、`pdf_save` 用 pdf-lib 直接生成简单文本 PDF，标准字体只支持 ASCII/Latin 字符。
-- `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice。它与 `exec` 同一类：经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 按会话的档位在沙箱里或本机跑，声明 `sandboxed`，调用可以在 `_approval` 的 `request` 里申请出沙箱（见 [api-tools](../api/api-tools.md#申请参数)）；LibreOffice 的配置目录放在本会话临时区（`-env:UserInstallation`），沙箱里写得进，也不撞用户自己开着的 LibreOffice。交给 LibreOffice 的是本机文件视图给的真实路径，工作目录是输出目录，输出目录不在时先建出来，转出的 PDF 不进检查点（命令的改动不能回滚）；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，不另设超时，中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
+- `pdf_convert` 调用 LibreOffice（`soffice --headless --convert-to pdf`）把已保存的 docx/pptx/xlsx 文件转成 PDF，需要可选依赖 `process` 服务，并且系统装有 LibreOffice。它与 `exec` 同一类：经 [sandbox 服务](../services/sandbox.md) 的 `prepareCommand` 按会话的档位在沙箱里或本机跑，声明 `sandboxed`，调用可以在 `_approval` 的 `request` 里申请出沙箱（见 [api-tools](../api/api-tools.md#申请参数)）；LibreOffice 的配置目录放在本会话临时区（`-env:UserInstallation`），沙箱里写得进，也不撞用户自己开着的 LibreOffice。交给 LibreOffice 的是本机文件视图给的真实路径，工作目录是输出目录，输出目录不在时先建出来，转出的 PDF 不进检查点（命令的改动不能回滚）；前提不满足或转换失败时结果带 `error`（工具卡与后台任务据此记为失败）。它声明可转后台（让出时限用执行器的默认 30 秒）：大文档转换久，在前台等满让出时限还没结束就由 [plugin-tools](plugin-tools.md#转后台与后台任务) 的执行器转到后台；转换只认执行器给这次调用的中止信号，自己不设超时（隔离档另有触及给的时长上限，见 [sandbox 服务](../services/sandbox.md)），中止时 LibreOffice 按进程组停掉，结果为「PDF 转换已中止」。
 
 ## 共享 docId
 

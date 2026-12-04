@@ -1,11 +1,11 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Judgment } from '../../packages/api-authority/src/index.js';
 import type { AccessTier, Reach, ReachRequest } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
-import { LISTS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
+import { LIMITS, LISTS, PROJECT, reachOf, SESSION_TMP } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 触及凭据：签发时定下场所的主目录；命令在哪执行、判定、沙箱策略与子进程环境每次按会话当时的触及（改档立即生效）。签发时
@@ -215,7 +215,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     // 读限在围栏内、写不限在围栏内的档位（现行档位表里没有，按属性判）：围栏里的读也不算在围栏内
     const readFenced: Reach = {
       ...(reachOf({ ...PROJECT, tier: 'isolated' }) as Extract<Reach, { exec: 'sandbox' }>),
-      traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'never' },
+      traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'never', limited: false },
     };
     expect(await issueCredential(() => readFenced, deps).require([READ], g.approve)).toEqual({ allowed: true });
     expect(await isolated.require([{ effect: 'read', env: true }], g.approve)).toEqual({ allowed: true });
@@ -329,5 +329,72 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
       });
     expect(g.judged).toEqual([]);
     expect(await darwin.allows('read', '/.vol/16777220/2')).toBe(false);
+  });
+});
+
+describe('命令的上限：凭据带此刻档位的上限，执行命令之前量上限里的文件夹', () => {
+  const EXEC: ReachRequest = { effect: 'exec', host: false };
+  const asRoot = process.getuid?.() === 0;
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'zz-reach-limits-'));
+  });
+  afterEach(() => {
+    chmodSync(dir, 0o700);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  /** dir 下共 3000 字节：根上 1000、子目录里 2000；指到根目录的符号链接不跟进去 */
+  const fill = () => {
+    writeFileSync(join(dir, 'a'), Buffer.alloc(1000));
+    mkdirSync(join(dir, 'sub'));
+    writeFileSync(join(dir, 'sub', 'b'), Buffer.alloc(2000));
+    symlinkSync('/', join(dir, 'sub', 'root-link'));
+  };
+  const limited = (tier: AccessTier, bytes: number, folders = [dir]) =>
+    issue(tier, { limits: { ...LIMITS, bytes, folders } }).credential;
+
+  it('凭据的上限随此刻的档位：隔离档有，换到工作区档没有', () => {
+    const { credential, set } = issue('isolated', { limits: { ...LIMITS, folders: [dir] } });
+    expect(credential.limits).toEqual({ ...LIMITS, folders: [dir] });
+    set('workspace');
+    expect(credential.limits).toBeUndefined();
+  });
+
+  it('合计超过上限：执行命令拒，回量了哪些、已用与上限、怎么腾；没超放行；不存在的目录按 0；只判别的目标时不量', async () => {
+    fill();
+    const gone = join(dir, 'gone');
+    expect(await limited('isolated', 2048, [dir, gone]).require([EXEC])).toEqual({
+      allowed: false,
+      message: `执行命令：上限量的文件夹（${dir}、${gone}）合计已用 2.9 KB，超过上限 2.0 KB；先删掉里面用不着的文件再执行`,
+    });
+    expect(await limited('isolated', 2048).require([READ])).toEqual({ allowed: true });
+    expect(await limited('isolated', 3000).require([EXEC])).toEqual({ allowed: true });
+    expect(await limited('workspace', 1).require([EXEC]), '没有上限的档位不量').toEqual({ allowed: true });
+  });
+
+  it('几个目录合计：各自没超上限、加起来超了也拒', async () => {
+    fill();
+    const other = mkdtempSync(join(tmpdir(), 'zz-reach-limits-other-'));
+    try {
+      writeFileSync(join(other, 'c'), Buffer.alloc(1000));
+      expect(await limited('isolated', 3500, [dir, other]).require([EXEC])).toMatchObject({ allowed: false });
+      expect(await limited('isolated', 4000, [dir, other]).require([EXEC])).toEqual({ allowed: true });
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(asRoot)('里面有读不了的目录：量不出大小，执行命令拒并写明是哪一个', async () => {
+    fill();
+    const locked = join(dir, 'sub');
+    chmodSync(locked, 0);
+    try {
+      expect(await limited('isolated', 1 << 30).require([EXEC])).toEqual({
+        allowed: false,
+        message: `执行命令：量不出 ${locked} 的大小（EACCES），请 owner 处理之后再执行`,
+      });
+    } finally {
+      chmodSync(locked, 0o700);
+    }
   });
 });

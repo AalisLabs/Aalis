@@ -378,6 +378,7 @@ describe('主目录、附加目录与档位', () => {
       'cwd',
       'exec',
       'home',
+      'limits',
       'processEnv',
       'require',
       'sandboxPolicy',
@@ -996,5 +997,38 @@ describe('沙箱策略', () => {
     const policy = (await svc.forCall(ownerTurn(webui))).sandboxPolicy();
     expect(policy.write).toEqual(expect.arrayContaining([paths.workspace, sessionTmpIn(dirs.data, webui)]));
     expect(policy.network).toBe('on');
+  });
+});
+
+describe('命令的上限', () => {
+  const isolate = (app: App, sessionId: string) =>
+    app
+      .bind({ sessionSettings })
+      .sessionSettings.use.update({ sessionId }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'isolated' });
+
+  it('隔离档的凭据带配置里的上限：聊天窗口量窗口的文件夹与本会话临时区，默认工作区的会话只量本会话临时区；工作区档不带', async () => {
+    const { app, svc, webui } = await start({
+      reach: { limitSeconds: 60, limitCpuSeconds: 30, limitFolderMegabytes: 2 },
+    });
+    const limits = { seconds: 60, cpuSeconds: 30, bytes: 2 * 1024 * 1024 };
+    expect((await svc.forCall(ownerTurn(GROUP))).limits, '工作区档').toBeUndefined();
+    await isolate(app, GROUP);
+    await isolate(app, webui);
+    const group = await svc.forCall(ownerTurn(GROUP));
+    expect(group.limits).toEqual({ ...limits, folders: [group.home, group.sessionTmp] });
+    const own = await svc.forCall(ownerTurn(webui));
+    expect(own.limits).toEqual({ ...limits, folders: [own.sessionTmp] });
+  });
+
+  it('配置不写时取缺省：30 分钟、每个进程 10 分钟 CPU、1024 MB', async () => {
+    const { app, svc, webui } = await start();
+    await isolate(app, webui);
+    const own = await svc.forCall(ownerTurn(webui));
+    expect(own.limits).toEqual({
+      seconds: 1800,
+      cpuSeconds: 600,
+      bytes: 1024 * 1024 * 1024,
+      folders: [own.sessionTmp],
+    });
   });
 });

@@ -28,6 +28,13 @@ const SOURCE = {
   commandNetworkTier: '按档位',
   commandNetworkOn: '开',
   commandNetworkOff: '关',
+  limitSecondsLabel: '隔离档：单条命令的时长上限（秒）',
+  limitSecondsDescription: '隔离档里一条命令从起到停最多多少秒，转到后台的接着算；到时停下',
+  limitCpuLabel: '隔离档：每个进程的 CPU 上限（秒）',
+  limitCpuDescription: '隔离档里命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限',
+  limitFolderLabel: '隔离档：文件夹大小上限（MB）',
+  limitFolderDescription:
+    '隔离档里聊天窗口的文件夹与本会话临时区合计最多多少：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件）。附加目录与 worktree 不量',
   // 目录不能用的原因
   dirForm: '只收绝对路径或 ~ 开头的写法：{path}',
   dirMissing: '目录不存在或读不到：{path}',

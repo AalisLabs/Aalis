@@ -51,8 +51,8 @@ afterEach(async () => {
 });
 
 /** 起触及与系统工具插件，withSandbox 时另起系统沙箱插件；项目工作区里一个 owner 的会话，项目外另有一个目录 */
-async function start(withSandbox: boolean) {
-  const { app, host } = await startReach(dirs);
+async function start(withSandbox: boolean, reachConfig?: Record<string, unknown>) {
+  const { app, host } = await startReach(dirs, { reach: reachConfig });
   apps.push(app);
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
   host.provide.use(tools, {
@@ -227,5 +227,15 @@ describe.skipIf(!darwin)('沙箱档、沙箱能用：命令在沙箱里执行', 
     (await registrant()).guardLocalPort(guarded);
     expect((await exec(`nc -z -w 2 127.0.0.1 ${guarded}`)).exitCode).not.toBe(0);
     expect((await exec(`nc -z -w 2 127.0.0.1 ${open}`)).exitCode).toBe(0);
+  });
+
+  it('隔离档的上限：单个文件写不过上限；本会话临时区合计超了上限，下一条命令不执行', async () => {
+    const { tier, exec } = await start(true, { limitFolderMegabytes: 1 });
+    await tier('isolated');
+    expect(await exec('head -c 2000000 /dev/zero > "$TMPDIR/big"; wc -c < "$TMPDIR/big"')).toMatchObject({
+      stdout: expect.stringMatching(/^\s*1048576\n$/),
+    });
+    expect(await exec('head -c 900000 /dev/zero > "$TMPDIR/more"')).toMatchObject({ exitCode: 0 });
+    expect(await exec('true')).toMatchObject({ exitCode: -1, error: expect.stringContaining('超过上限 1.0 MB') });
   });
 });

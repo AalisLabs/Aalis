@@ -1,14 +1,23 @@
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ProcessService, SpawnHandle, SpawnOptions } from '../../packages/api-process/src/index.js';
-import { REACH_CREDENTIAL, type ReachCredential, type ReachRequest } from '../../packages/api-reach/src/index.js';
+import {
+  type CommandLimits,
+  REACH_CREDENTIAL,
+  type ReachCredential,
+  type ReachRequest,
+} from '../../packages/api-reach/src/index.js';
 import {
   prepareCommand,
   type SandboxCommand,
   type SandboxService,
   type SandboxStatus,
 } from '../../packages/api-sandbox/src/index.js';
+import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { SandboxEscape } from '../../packages/api-tools/src/index.js';
+import { LocalProcessService } from '../../packages/plugin-process-local/src/index.js';
 import { textLines } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
@@ -20,12 +29,19 @@ import { textLines } from '../../packages/schema-i18n/src/index.js';
 
 const HANDLE = { pid: 4242 } as unknown as SpawnHandle;
 
-function fakes(opts: { exec: 'sandbox' | 'host'; sandbox?: SandboxStatus; allowed?: boolean }) {
+function fakes(opts: {
+  exec: 'sandbox' | 'host';
+  sandbox?: SandboxStatus;
+  allowed?: boolean;
+  limits?: CommandLimits;
+  env?: Record<string, string>;
+}) {
   const order: string[] = [];
   const judged: ReachRequest[][] = [];
   const approvers: unknown[] = [];
   const fake = {
     exec: opts.exec,
+    limits: opts.limits,
     at: (input: string) => resolve('/zz/w', input),
     async require(requests: readonly ReachRequest[], approve?: unknown) {
       order.push('require');
@@ -35,7 +51,7 @@ function fakes(opts: { exec: 'sandbox' | 'host'; sandbox?: SandboxStatus; allowe
     },
     async processEnv(mode: 'sandbox' | 'host') {
       order.push(`env:${mode}`);
-      return { ZZ_HOST_ENV: '1' };
+      return opts.env ?? { ZZ_HOST_ENV: '1' };
     },
   };
   Object.defineProperty(fake, REACH_CREDENTIAL, { value: true });
@@ -143,3 +159,77 @@ describe('prepareCommand：先交判定，准了再起', () => {
     expect(f.procCalls).toEqual([]);
   });
 });
+
+describe.skipIf(process.platform === 'win32')(
+  '命令的上限：凭据带上限时，起命令加时长上限、每个进程的 CPU 秒数与单个文件的大小',
+  () => {
+    const LIMITS: CommandLimits = { seconds: 60, cpuSeconds: 7, bytes: 1024 * 9 + 100, folders: [] };
+
+    it.each([
+      ['本机', { exec: 'host' as const }],
+      ['沙箱里', { exec: 'sandbox' as const, sandbox: { available: true } as SandboxStatus }],
+    ])('%s：经 sh 先设 ulimit（CPU 秒数；文件大小按 1024 字节一块取整）再换成命令；中止信号换成带时长上限的', async (_label, opts) => {
+      const f = fakes({ ...opts, limits: LIMITS });
+      const start = await prepareCommand(f.services, { credential: f.credential });
+      await start(COMMAND);
+      const [command] = [...f.procCalls, ...f.sandboxCalls];
+      expect([command.cmd, ...command.args]).toEqual([
+        '/bin/sh',
+        '-c',
+        'ulimit -t 7 -f 9 && exec "$0" "$@"',
+        '/bin/sh',
+        '-c',
+        'true',
+      ]);
+      const passed = 'opts' in command ? command.opts.signal : command.signal;
+      expect(passed).toBeInstanceOf(AbortSignal);
+      expect(passed).not.toBe(signal);
+    });
+
+    describe('真跑', () => {
+      let dir: string;
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), 'zz-limits-'));
+      });
+      afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+      const run = async (limits: CommandLimits, script: string, abort?: AbortSignal) => {
+        const f = fakes({ exec: 'host', limits, env: { PATH: '/usr/bin:/bin' } });
+        const proc = new LocalProcessService({} as unknown as StorageService);
+        const start = await prepareCommand({ sandbox: f.services.sandbox, proc }, { credential: f.credential });
+        return (await start({ cmd: '/bin/sh', args: ['-c', script], cwd: dir, signal: abort })).wait();
+      };
+
+      it('到了时长上限停下，错误输出末尾写明；中止之前就结束的照常', async () => {
+        const began = Date.now();
+        const slept = await run({ ...LIMITS, seconds: 1 }, 'echo started >&2; sleep 5');
+        expect(slept.signal).not.toBeNull();
+        expect(slept.stderr).toBe('started\n\n[超过单条命令的时长上限 1 秒，已停下]');
+        expect(Date.now() - began).toBeLessThan(4500);
+        expect(await run({ ...LIMITS, seconds: 1 }, 'echo ok')).toMatchObject({ code: 0, stdout: 'ok\n', stderr: '' });
+      });
+
+      it('命令自己接住停止信号、照常退出的：同样写明到了时长上限', async () => {
+        const stopped = await run({ ...LIMITS, seconds: 1 }, "trap 'exit 0' TERM; sleep 5 & wait");
+        expect(stopped).toMatchObject({ code: 0, stderr: '\n[超过单条命令的时长上限 1 秒，已停下]' });
+      });
+
+      it('调用方先中止、命令拖到时长上限之后才停下的：不写成超过时长上限', async () => {
+        const caller = new AbortController();
+        setTimeout(() => caller.abort(), 300);
+        // 忽略 SIGTERM：进程服务宽限之后强制结束，那时时长上限已到
+        const stopped = await run({ ...LIMITS, seconds: 1 }, "trap '' TERM; sleep 5", caller.signal);
+        expect(stopped.signal).not.toBeNull();
+        expect(stopped.stderr).toBe('');
+      });
+
+      it('ulimit 在命令里生效：CPU 秒数与文件块数照上限，写超过单个文件上限的文件写不成', async () => {
+        expect((await run(LIMITS, 'ulimit -t; ulimit -f')).stdout).toBe('7\n9\n');
+        const file = join(dir, 'big');
+        const wrote = await run(LIMITS, `head -c 20000 /dev/zero > ${file}`);
+        expect(wrote.code !== 0 || wrote.signal !== null).toBe(true);
+        expect(statSync(file).size).toBeLessThanOrEqual(1024 * 9);
+      });
+    });
+  },
+);

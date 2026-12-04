@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import {
+  type CommandLimits,
   matchesRule,
   type PathRule,
   type ProtectedLists,
@@ -51,6 +52,14 @@ export const SESSION_TMP = `${PATHS.tmp}/sessions/7331`;
 /** 默认工作区：主目录是 owner 本机的默认工作区目录 */
 export const DEFAULT_PLACE = { home: PATHS.workspace };
 
+/** 命令的上限：属性 limited 的档位带上（量大小的目录在本会话临时区） */
+export const LIMITS: CommandLimits = {
+  seconds: 1800,
+  cpuSeconds: 600,
+  bytes: 1024 * 1024 * 1024,
+  folders: [SESSION_TMP],
+};
+
 /** 项目工作区：主目录是登记的目录；附加可写目录、本会话树建的 worktree 与仓库的 git 目录 */
 export const PROJECT = {
   place: { home: '/u/code/proj' },
@@ -72,6 +81,7 @@ export function reachOf(overrides: Partial<ReachInput> = {}): Reach {
     sessionTmp: SESSION_TMP,
     localPorts: [],
     sharedReadRoots: [],
+    limits: LIMITS,
     lists: LISTS,
     ...overrides,
   });

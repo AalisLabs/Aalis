@@ -28,7 +28,7 @@ import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import { realOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
-import { storageDirsIn } from '../fixtures/reach.js';
+import { LIMITS, storageDirsIn } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 本机文件视图：按一张触及凭据读写本机的真实路径。每次操作按凭据此刻的判定再核一次（批过的一次性目标也认），判定之后
@@ -106,6 +106,7 @@ function credentialOf(tier: AccessTier, input: Partial<ReachInput> = {}): ReachC
         sessionTmp: join(paths.tmp, 'sessions', 'x'),
         localPorts: [],
         sharedReadRoots: [],
+        limits: LIMITS,
         lists,
         ...input,
       }),

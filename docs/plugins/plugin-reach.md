@@ -86,7 +86,17 @@ definePlugin({
 | `onBoundary` 越界策略 | `ask`（问 owner）、`deny`（直接拒绝） | `ask` | 高级 |
 | `commandNetwork` 命令联网 | `tier`（按档位）、`on`、`off` | `tier` | 高级 |
 
-三项都声明了 `fixedInChild`：子会话建立时，建它的插件经管理面的 `childMetadata` 照抄父会话此刻的三项，之后固定，父会话改了不变，子会话里也改不了（子会话的设置里不列，`/mode`、`/session.set` 与父会话的 `set_subtask_setting` 都被拒）。
+隔离档里命令的上限是插件配置，不按会话覆盖（见 [api-reach](../api/api-reach.md) 的「解析与判定」与 [sandbox 服务](../services/sandbox.md)）：
+
+| 项 | 缺省 | 说明 |
+|---|---|---|
+| `limitSeconds` | `1800` | 一条命令从起到停最多多少秒，转到后台的接着算；到时停下 |
+| `limitCpuSeconds` | `600` | 命令起的每个进程最多用多少秒 CPU，到了由系统结束；Windows 上不限 |
+| `limitFolderMegabytes` | `1024` | 聊天窗口的文件夹与本会话临时区合计最多多少 MB（工作区的会话只量本会话临时区，附加目录与 worktree 不量）：每条命令起之前量，超了不执行；单个文件也不超过它（Windows 上不限单个文件） |
+
+后台任务的个数与输出的长度不另设：同一会话里同时在跑的可转后台调用有执行器的上限（[plugin-tools](plugin-tools.md)），命令的输出有系统工具的截断。
+
+三项设置都声明了 `fixedInChild`：子会话建立时，建它的插件经管理面的 `childMetadata` 照抄父会话此刻的三项，之后固定，父会话改了不变，子会话里也改不了（子会话的设置里不列，`/mode`、`/session.set` 与父会话的 `set_subtask_setting` 都被拒）。
 
 ## 清单
 
