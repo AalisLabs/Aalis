@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import authority from '../../packages/plugin-authority/src/index.js';
 import sessionSettings from '../../packages/plugin-session-settings/src/index.js';
 import { isTextRef } from '../../packages/schema-i18n/src/index.js';
 
@@ -7,7 +8,10 @@ import { isTextRef } from '../../packages/schema-i18n/src/index.js';
 // 每行写一个插件与它写进顶层的键；值是映射、子键固定的，连子键一起列。标签与说明是文字对象，按读者语言渲染。
 // ════════════════════════════════════════════════════════════
 
-const WRITERS = [{ plugin: sessionSettings, keys: { sessionConfig: ['platforms', 'platformTypes'] } }];
+const WRITERS = [
+  { plugin: sessionSettings, keys: { sessionConfig: ['platforms', 'platformTypes'] } },
+  { plugin: authority, keys: { owners: [], deniedCapabilities: [], authorityOverrides: [], authorityGroups: [] } },
+];
 
 describe('插件写进配置文档顶层的键带说明', () => {
   for (const { plugin, keys } of WRITERS) {

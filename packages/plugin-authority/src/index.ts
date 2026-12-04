@@ -47,6 +47,19 @@ export default definePlugin({
   name: '@aalis/plugin-authority',
   displayName: t('displayName'),
   subsystem: 'authority',
+  // owner、全局禁用、权限声明覆盖与权限组写在配置文档顶层
+  hostConfigKeys: {
+    owners: { label: t('configOwnersLabel'), description: t('configOwnersDescription') },
+    deniedCapabilities: {
+      label: t('configDeniedCapabilitiesLabel'),
+      description: t('configDeniedCapabilitiesDescription'),
+    },
+    authorityOverrides: {
+      label: t('configAuthorityOverridesLabel'),
+      description: t('configAuthorityOverridesDescription'),
+    },
+    authorityGroups: { label: t('configAuthorityGroupsLabel'), description: t('configAuthorityGroupsDescription') },
+  },
   uses,
   apply: run,
 });

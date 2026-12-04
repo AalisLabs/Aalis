@@ -3,6 +3,18 @@ import type { Source } from '../texts.js';
 
 export default defineLocale<Source>()({
   displayName: 'Permission management',
+  configOwnersLabel: 'Owner accounts',
+  configOwnersDescription:
+    'Each item is a platform name plus an account (platform, userId); owners are not bound by permission levels or bans, only globally denied operations are refused to them too',
+  configDeniedCapabilitiesLabel: 'Globally denied operations',
+  configDeniedCapabilitiesDescription:
+    'A list of capability keys, * matches any characters (for example tool:<tool name>); a match is refused, owners included',
+  configAuthorityOverridesLabel: 'Overrides of operation permission declarations',
+  configAuthorityOverridesDescription:
+    "Keys are operation capability keys (for example tool:<tool name>); the level, inScope and confirm written in a value replace the plugin's declaration, in every session",
+  configAuthorityGroupsLabel: 'Permission groups',
+  configAuthorityGroupsDescription:
+    'Group names to grant entries (tool: or command: followed by a name or wildcard, tool-group: followed by a tool group name); groups only add grants, global denials and bans still refuse first',
   loadFailedTitle: 'The user level table users.json cannot be read; the bans and levels in it were not loaded',
   loadFailedDetail:
     'Fix state/users.json in the data directory, then restart: it must be readable and intact version 5 JSON; old versions are not migrated, so if you do not need its records, move it away and restart. Until it is fixed, level changes only last for this run. Reason: {reason}',

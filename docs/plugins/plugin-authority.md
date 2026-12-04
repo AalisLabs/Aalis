@@ -113,6 +113,7 @@ export default definePlugin({
 - `config.deniedCapabilities`（glob 列表）：全局硬禁用，命中即拒，连 owner 都压过（配置总闸，非 per-user）。
 - `config.authorityOverrides`（能力键 `type:name` → `{ level?, inScope?, confirm? }`）：owner 逐条改单条操作的权限声明，无需改插件。写了的项代替插件的声明（门槛写整数或 `'owner'`，确认写真假），没写的项照声明，写坏的项不算；不分人，对所有会话生效。如 `"tool:http_request": { level: 1 }` 让 1 级起的人能用 `http_request`。把碰本机的工具的普通门槛调低，够这个等级的人就能让她在范围外读写文件、跑命令。
 - `config.authorityGroups`（组名 → 放行条目列表）：权限组的定义，见上文「权限组」。成员在 users.json 里设，经 `/perm` 或权限页。
+- 这四个键写在配置文档顶层，本插件在定义的 `hostConfigKeys` 里声明它们的标签与说明（中英两份），宿主写配置文件时把说明写在键的上方（见 [api-host-config](../api/api-host-config.md#顶层键的说明)）。
 
 `DEFAULT_AUTHORITY`（未登记身份默认等级 = 0）是常量，不可配置。操作的门槛与确认由工具、指令的权限声明决定，可经 `authorityOverrides` 逐操作覆盖。
 

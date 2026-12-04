@@ -1,10 +1,22 @@
 // 本插件自己的原文字典：执行守卫的拒绝语（指令一路作为回复交给发出者，工具一路取原文交给模型）、权限页与权限组的文字，
-// 显示名，users.json 读不出的提示与原因，/authority 与 /level 的说明与回复，等级改动没落盘的附注
+// 显示名，配置文档顶层四个键的说明，users.json 读不出的提示与原因，/authority 与 /level 的说明与回复，等级改动没落盘的附注
 import { defineTexts } from '@aalis/schema-i18n';
 import en from './locales/en.js';
 
 const SOURCE = {
   displayName: '权限管理',
+  // 配置文档顶层键的说明：写给直接改配置文件的人
+  configOwnersLabel: 'owner 账号',
+  configOwnersDescription:
+    '每项是平台名加账号（platform、userId）；owner 不受权限等级与封禁约束，只有全局禁用的操作对它也拒',
+  configDeniedCapabilitiesLabel: '全局禁用的操作',
+  configDeniedCapabilitiesDescription: '能力键的列表，* 通配任意字符（如 tool:<工具名>）；命中即拒，对 owner 也生效',
+  configAuthorityOverridesLabel: '操作的权限声明覆盖',
+  configAuthorityOverridesDescription:
+    '键是操作的能力键（如 tool:<工具名>），值里写了的 level、inScope、confirm 代替插件的声明，对所有会话生效',
+  configAuthorityGroupsLabel: '权限组',
+  configAuthorityGroupsDescription:
+    '组名对放行条目（tool:、command: 后接名字或通配，tool-group: 后接工具分组名）；只加放行，全局禁用与封禁照旧先拒',
   loadFailedTitle: '用户等级表 users.json 读不出来，文件里的封禁与等级没有载入',
   loadFailedDetail:
     '修好数据目录里的 state/users.json 后重启：要能读取，是 version 5 的完好 JSON；旧版本不迁移，不要里面的记录就把它移走再重启。修好之前改的等级只在本次运行生效。原因：{reason}',
