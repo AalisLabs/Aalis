@@ -38,6 +38,24 @@ export interface AalisConfig {
 }
 
 /**
+ * 插件写进配置文档顶层的一个键的说明（插件配置在 `plugins` 里，由 configSchema 说明，不用它）。文字可以是字符串或
+ * 文字对象（@aalis/schema-i18n），宿主按读者语言渲染
+ */
+export interface HostConfigKeyNote {
+  label: string | TextRef;
+  description?: string | TextRef;
+  /** 值是映射时，各子键的说明 */
+  fields?: Record<string, HostConfigKeyNote>;
+}
+
+declare module '@aalis/core' {
+  interface PluginMeta {
+    /** 本插件写进配置文档顶层的键的说明，键名到说明。宿主拿它向人说明这些键，例如写配置文件时写在键的上方 */
+    hostConfigKeys?: Record<string, HostConfigKeyNote>;
+  }
+}
+
+/**
  * 插件可见的配置文档读写面。
  *
  * 文档与运行态是两种形态：schema 里 `secret: true` 的字段在文档里是引用 `{ $secret: '<键>' }`，值在宿主的

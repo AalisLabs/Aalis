@@ -13,6 +13,7 @@
 - `ownHostConfig`：只读窄面，与 `hostConfig` 同一个服务名、描述符对象不同。`get()` 返回本实例在文档里那一段的复制品（没有这一段时为空对象），没有写方法。按会话读带标记字段（configSchema 顶层写了 `session` 的字段）的插件在 `uses` 里声明它，不声明整份 `hostConfig`。它只供消费，不能拿去 provide。
 - `'host-config:changed'` 事件：宿主配置文档在内存里确实被改了时由宿主发，参数是 `HostConfigChange`（只改了一个实例的配置段时为 `{ instanceId }`，其余为 `{ document: true }`）。写入相同的值、启停、配置文件解析失败都不发；不表示已落盘，也不保证恰好一次。
 - `AalisConfig`：配置文档类型，也是各域业务字段做 declaration merging 的目标。
+- `HostConfigKeyNote` 与插件定义上的 `hostConfigKeys`：插件写进文档顶层的键的说明（标签、说明，值是映射时各子键的说明），键名到说明，宿主拿它向人说明这些键。
 - `ConfigSaveRefusedError` / `isConfigSaveRefused(err)`：配置源有尚未生效的外部修改、宿主为免覆盖而拒写时 `save()` 的拒绝原因，以及用来把它与写入失败区分的判据。判据按错误的 `name` 判定，进程里装有两份本包时也认得。
 - `saveFailureText(err, reconcile)`：落盘失败的那一句（文字对象）。拒写说已在运行态生效、未写入配置文件，并按 `reconcile`（`'reload'` 或 `'restart'`）说之后怎样与文件对齐；其余失败说写入失败、改动保留在文档里。
 

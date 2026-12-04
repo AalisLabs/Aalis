@@ -40,6 +40,29 @@ declare module '@aalis/api-host-config' {
 
 第一方的注入方如 `@aalis/api-authority`（`owners`、`deniedCapabilities` 等，见 [api-authority](./api-authority.md)）。
 
+### 顶层键的说明
+
+插件配置在 `plugins` 里，由各插件的 `configSchema` 说明。插件写进文档顶层的键没有 schema，由写它的插件在定义里声明说明，本包经 declaration merging 给插件定义加上 `hostConfigKeys`：
+
+```ts
+interface HostConfigKeyNote {
+  label: string | TextRef;
+  description?: string | TextRef;
+  /** 值是映射时，各子键的说明 */
+  fields?: Record<string, HostConfigKeyNote>;
+}
+
+definePlugin({
+  name: '@acme/plugin-example',
+  hostConfigKeys: {
+    myFeature: { label: '示例功能', description: '开关与参数', fields: { enabled: { label: '启用' } } },
+  },
+  apply() {},
+});
+```
+
+键名到说明。宿主拿它向人说明这些键，例如写配置文件时写在键的上方；文字对象按读者语言渲染。
+
 ## 服务接口
 
 ```ts
