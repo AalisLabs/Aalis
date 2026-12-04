@@ -22,7 +22,7 @@ interface PluginSourceService {
   declaredProvides(name: string): string[] | undefined;
   loadFailure(name: string): string | undefined;
   reload?(name: string): Promise<boolean>;
-  addDirectory?(dir: string): PluginDirectory;
+  addDirectory?(dir: string, options: { shared(specifier: string): boolean }): PluginDirectory;
 }
 
 interface PluginDirectory {
@@ -38,7 +38,7 @@ interface PluginDirectory {
 - `declaredProvides(name)` 回名为 `name` 的插件包在包清单（`package.json` 的 `aalis.service.provides`）里声明要提供的服务名，按这个包在册的实例回答：主实例在册看主实例，不在时看同一个包在册的 `name:suffix` 实例。没有在册的实例、或它是宿主绕过插件来源直接登记的时回 `undefined`，读不到包清单；包没有声明或清单读不出来时回空数组。这是包自己的说法，不看它此刻有没有在跑；它实际在提供什么，看服务的登记（`services.inspect` 每一条的 `seat`）。诊断据它认出停用、出错或在等依赖的插件会提供什么（见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies) 的 `declared`）。
 - `loadFailure(name)` 回名为 `name` 的包上一次导入没成的原因，一句给人看的话：导入时抛出的错误信息、入口没有默认导出插件定义、定义的 `name` 与包名不同，或备它的登记项时出的错。上一次导入成了、或没有导入过它时回 `undefined`。包发现了却没加载上（`loaded(name)` 为 `false`）、`reload(name)` 回 `false` 时问它。
 - `reload(name)` 重新导入名为 `name` 的包的代码，让它在册的各实例（主实例与 `name:suffix` 实例）换上新定义重载：配置先按新定义的 schema 同步，再各自关掉这一次激活、按新定义再起，与 plugins 服务的 `reload` 换定义同一语义（停用着的只换不起）。只换经本来源加载的包。兑现时各实例这一次重载已落定，全部实例都换上了新定义回 `true`。回 `false` 是没换成或没全换成，原因已记日志：包不是经本来源加载的、发现不到了、新代码导入失败或交不出同名的插件定义，或 core 拒收了新定义；调用方要一个确定的结果就重启。宿主不能重新导入代码时不提供这个方法。
-- `addDirectory(dir)` 把安装集之外的一个目录（本机绝对路径，须已存在）接成插件来源：下面每个真实的子目录是一个插件包，认法与安装集里的相同，发现时排在安装集之后（同名的包安装集里的优先）；只装真实路径落在这个目录里的模块，符号链接的子目录不收。接上时不装载：装载与之后的更新都由调用方经交回的 `sync()` 叫宿主做，什么时候调由调用方定（如监听到目录变动之后）。`sync()` 把目录下现在的插件包与上一遍见到的比（第一遍当作上一遍什么都没有），新出现的装载，入口所在目录里的文件或包清单变了的重新导入，不在了的把它在册的各实例卸下，名字被别处来的同名插件占着的不动；兑现时这一遍的动作都已落定，失败的只记日志、不拒绝；各遍依次做，宿主开始停机之后、`remove()` 之后调的什么都不做。`remove()` 撤掉这个来源：之后的发现不再看这个目录，从它装载的插件各实例卸下（在途的那一遍里晚登记上的也卸），兑现时它们已关完。目录已经接着时抛错。宿主不能从安装集之外装载代码时不提供这个方法。Node 宿主的装载规则见 [runtime 文档](../architecture/runtime.md#安装集之外的插件目录)。
+- `addDirectory(dir, { shared })` 把安装集之外的一个目录（本机绝对路径，须已存在）接成插件来源：下面每个真实的子目录是一个插件包，认法与安装集里的相同，发现时排在安装集之后（同名的包安装集里的优先）；只装真实路径落在这个目录里的模块，符号链接的子目录不收。`shared` 定目录里的模块引哪些包时与宿主共用一份：收到的是包名或包名加子路径，交回 true 的从宿主的安装集解析（包自己文件夹里另有一份也不用，宿主那里解析不到才照常解析），交回 false 的取包自己文件夹里的；内核与目录里的插件用到的契约包要共用。接上时不装载：装载与之后的更新都由调用方经交回的 `sync()` 叫宿主做，什么时候调由调用方定（如监听到目录变动之后）。`sync()` 把目录下现在的插件包与上一遍见到的比（第一遍当作上一遍什么都没有），新出现的装载，入口所在目录里的文件或包清单变了的重新导入，不在了的把它在册的各实例卸下，名字被别处来的同名插件占着的不动；兑现时这一遍的动作都已落定，失败的只记日志、不拒绝；各遍依次做，宿主开始停机之后、`remove()` 之后调的什么都不做。`remove()` 撤掉这个来源：之后的发现不再看这个目录，从它装载的插件各实例卸下（在途的那一遍里晚登记上的也卸），兑现时它们已关完。目录已经接着时抛错。宿主不能从安装集之外装载代码时不提供这个方法。Node 宿主的装载规则见 [runtime 文档](../architecture/runtime.md#安装集之外的插件目录)。
 - 两个方法的口径不同：`loaded(name)` 只看主实例，答的是「名为 `name` 的包此刻是不是经本来源加载上了」；`declaredProvides(name)` 主实例不在时看同一个包在册的后缀实例，后缀实例跑的是同一个包，包清单照样读得到。
 
 Node 宿主里，`start` 用 `createPluginDiscovery(app, loader, store, withPluginConfigSync(app, store, opts.configSync))` 构造发现驱动：冷启动调用 `loadAll()`，把发现的插件连同配置文档里的配置（解析密钥引用后）与禁用标记逐个交给 `app.plugin`；它的 `rescan`、`loaded`、`declaredProvides`、`loadFailure` 与 `reload` 以本描述符独占登记在根上。Node 宿主的两个加载器重新导入一个包时，包目录里的 ES 模块（含嵌在里面的 `node_modules`）整份重新求值、读盘上现在的文件，包目录之外的依赖仍是全进程一份；换下的那一份模块留在进程里。插件定义的 `name` 必须与包名相同，不一致的包在发现时报错拒载。扫描范围由加载器决定：`createNodeModulesPluginLoader` 读取项目 `package.json` 的直接依赖，`createFsPluginLoader` 扫描 `packages/` 目录。

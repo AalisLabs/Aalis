@@ -412,7 +412,7 @@ export async function start(opts: StartOptions): Promise<App> {
       declaredProvides: name => discovery.declaredProvides(name),
       loadFailure: name => discovery.loadFailure(name),
       reload: name => discovery.reload(name),
-      addDirectory: dir => attachPluginDirectory(app, discovery, loader, dir),
+      addDirectory: (dir, options) => attachPluginDirectory(app, discovery, loader, dir, options),
     },
     { exclusive: true },
   );

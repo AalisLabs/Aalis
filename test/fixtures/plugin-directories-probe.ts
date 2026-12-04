@@ -1,6 +1,6 @@
 // 安装集之外的插件目录的探针（test/runtime/plugin-directories.test.ts 经 tsx 启动）：模块解析钩子在用例运行器里
 // 不生效（它接管了动态 import），所以放在真实的进程里跑。在参数给的空目录里建一个安装集与一个插件目录，把看到的以一行
-// JSON 写到 stdout。这里的 `@aalis/core`、`@aalis/zz-contract`、`@aalis/zz-dup` 都是现建的假包，只用来看解析到了哪一份。
+// JSON 写到 stdout。这里的 `@aalis/core`、`@aalis/zz-contract`、`@aalis/zz-dup`、`plain-lib` 都是现建的假包，只用来看解析到了哪一份。
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,7 +29,12 @@ const plugin = (dir: string, name: string, files: Record<string, string>) =>
 const bare = (name: string) => `export default { name: ${JSON.stringify(name)}, apply() {} };\n`;
 
 // ── 安装集：两个装好的插件；core 从根上解析得到，契约包只是 zz-hosted 的依赖，从根上解析不到 ──
-writePackage(app, { name: 'app', dependencies: { 'zz-hosted': '1.0.0', 'zz-taken': '1.0.0' } }, {});
+// 包清单里的 #local 与目录里的插件自己的包内别名同名：别名不该被引到这里来
+writePackage(
+  app,
+  { name: 'app', dependencies: { 'zz-hosted': '1.0.0', 'zz-taken': '1.0.0' }, imports: { '#local': './inner.js' } },
+  {},
+);
 lib(join(app, 'node_modules', '@aalis', 'core'), '@aalis/core', "export const core = { from: 'host' };\n");
 // zz-hosted 自己的 node_modules 里另有一份 zz-dup，与安装集根上那份不是同一份：它引到的应是自己那份
 lib(join(app, 'node_modules', '@aalis', 'zz-dup'), '@aalis/zz-dup', "export const dup = 'root';\n");
@@ -47,6 +52,10 @@ lib(
   "export const contract = { from: 'host' };\n",
 );
 plugin(join(app, 'node_modules', 'zz-taken'), 'zz-taken', { 'dist/index.js': bare('zz-taken') });
+// 安装集根上与目录里的插件自己文件夹里各有一份 plain-lib：用哪一份由接目录时给的规则定
+lib(join(app, 'node_modules', 'plain-lib'), 'plain-lib', "export const plain = 'host';\n");
+// 安装集根上一个与目录里的插件的内部文件同名的文件：相对路径不该被引到这里来
+writeFileSync(join(app, 'inner.js'), "export const inner = 'host root file';\n");
 
 // ── 目录里的插件：自己文件夹里另有一份 core（不该用到）与一个私有依赖 ──
 const mine = join(pluginDir, 'mine');
@@ -55,13 +64,16 @@ plugin(mine, 'zz-mine', {
     "import { core } from '@aalis/core';",
     "import { contract } from '@aalis/zz-contract';",
     "import { priv } from 'private-lib';",
+    "import { plain } from 'plain-lib';",
     "import { inner } from './inner.js';",
+    `import ${JSON.stringify(join(mine, 'dist', 'inner.js'))};`,
     "import { sep } from 'node:path';",
-    "export default { name: 'zz-mine', apply() {}, core, contract, priv, inner, sep };",
+    "export default { name: 'zz-mine', apply() {}, core, contract, priv, plain, inner, sep };",
   ].join('\n'),
   'dist/inner.js': "export const inner = 'v1';\n",
 });
 lib(join(mine, 'node_modules', '@aalis', 'core'), '@aalis/core', "export const core = { from: 'her own copy' };\n");
+lib(join(mine, 'node_modules', 'plain-lib'), 'plain-lib', "export const plain = 'her folder';\n");
 lib(
   join(mine, 'node_modules', 'private-lib'),
   'private-lib',
@@ -84,21 +96,40 @@ plugin(join(pluginDir, 'module-out'), 'zz-module-out', {
 symlinkSync(join(base, 'elsewhere', 'outside.js'), join(pluginDir, 'module-out', 'dist', 'outside.js'));
 // 另一个数据目录：宿主的加载器一个插件也没交来时
 const soloDir = join(base, 'data-solo', 'plugins');
-plugin(join(soloDir, 'solo'), 'zz-solo', {
-  'dist/index.js': "import { core } from '@aalis/core';\nexport default { name: 'zz-solo', apply() {}, core };\n",
-});
+writePackage(
+  join(soloDir, 'solo'),
+  { name: 'zz-solo', main: 'dist/index.js', keywords: ['aalis-plugin'], imports: { '#local': './dist/inner.js' } },
+  {
+    'dist/index.js': [
+      "import { core } from '@aalis/core';",
+      "import { plain } from 'plain-lib';",
+      "import { inner } from './inner.js';",
+      "import { inner as aliased } from '#local';",
+      "export default { name: 'zz-solo', apply() {}, core, plain, inner, aliased };",
+    ].join('\n'),
+    'dist/inner.js': "export const inner = 'solo';\n",
+  },
+);
+lib(join(soloDir, 'solo', 'node_modules', 'plain-lib'), 'plain-lib', "export const plain = 'her folder';\n");
 
 interface Mine {
   core: object & { from: string };
   contract: { from: string };
   priv: { from: string; core: object };
+  plain: string;
   inner: string;
 }
 
 // 这个安装集里的 core 是假包：告诉按安装集解析的加载器宿主的 core 就是它，否则它按真的那份核对、拒载 zz-hosted
 const hostCoreDir = join(app, 'node_modules', '@aalis', 'core');
 const loader = withPluginDirectories(createNodeModulesPluginLoader(app, { hostCoreDir }), app);
-const attached = loader.attach(pluginDir);
+// 接目录的一方给的规则：这里只有 @aalis 打头的包与宿主共用一份；问过它的说明符都记下
+const asked: string[] = [];
+const aalisOnly = (specifier: string): boolean => {
+  asked.push(specifier);
+  return specifier.startsWith('@aalis/');
+};
+const attached = loader.attach(pluginDir, aalisOnly);
 const discovered = await loader.discover(logger);
 const byDir = (dir: string) => discovered.find(d => d.metadata?.dir === dir);
 const mineDesc = byDir(mine);
@@ -123,14 +154,17 @@ async function refusal(name: string): Promise<string | null> {
 }
 const refused = { entry: await refusal('zz-entry-out'), module: await refusal('zz-module-out') };
 
+// 这个目录的规则是所有的包都与宿主共用
 const solo = withPluginDirectories({ discover: async () => [], load: async () => null }, app);
-solo.attach(soloDir);
+solo.attach(soloDir, () => true);
 const [soloDesc] = await solo.discover(logger);
 if (!soloDesc) throw new Error('没有发现 zz-solo');
-const soloCore = ((await solo.load(soloDesc, logger)) as unknown as Pick<Mine, 'core'>).core;
+const soloSees = (await solo.load(soloDesc, logger)) as unknown as Pick<Mine, 'core' | 'plain' | 'inner'> & {
+  aliased: string;
+};
 
 // 同一个加载器上另接一个目录：定义按导入它的那个目录认
-const heldByOther = loader.attach(soloDir).holds(first as PluginDefinition);
+const heldByOther = loader.attach(soloDir, () => false).holds(first as PluginDefinition);
 // 摘掉之后：发现不再看它，先前发现的描述符不再导入，这个目录的解析钩子不再管（引到目录之外的模块照常导入）；
 // 再接上同一个目录，先前从它导入的定义仍认得出
 const held = [first, second, hosted].map(definition => attached.holds(definition as PluginDefinition));
@@ -143,14 +177,16 @@ const afterDetach = {
     (err: Error) => err.message,
   ),
 };
-const again = loader.attach(pluginDir);
+const again = loader.attach(pluginDir, aalisOnly);
 const heldAgain = again.holds(first as PluginDefinition);
 
 process.stdout.write(
   `${JSON.stringify({
     // 先安装集的、再目录里的；同名的两份都在，占名归前一份由发现驱动定
     discovered: discovered.map(d => d.name),
-    first: { core: a.core.from, contract: a.contract.from, priv: a.priv.from, inner: a.inner },
+    first: { core: a.core.from, contract: a.contract.from, priv: a.priv.from, plain: a.plain, inner: a.inner },
+    // 规则被问到的说明符：只有包名，相对路径、绝对路径与 Node 内置模块不问
+    asked: [...new Set(asked)].sort(),
     // 目录里的插件与它私有依赖引到的 core，都是安装集里那一份
     coreIsHostCopy: a.core === hostCore && a.priv.core === hostCore,
     // 重新导入之后包内文件是新的，宿主的包仍是同一份
@@ -166,6 +202,8 @@ process.stdout.write(
     // 钩子只管目录里的模块：安装集里的插件照常解析到它自己那份
     hostedSees: (hosted as unknown as { dup: string }).dup,
     // 宿主的加载器没交来插件时，从安装集根上解析
-    soloCoreIsHostCopy: soloCore === hostCore,
+    soloCoreIsHostCopy: soloSees.core === hostCore,
+    // 规则说都共用时：包取宿主那一份，相对路径与包内别名照常是包内的文件
+    solo: { plain: soloSees.plain, inner: soloSees.inner, aliased: soloSees.aliased },
   })}\n`,
 );

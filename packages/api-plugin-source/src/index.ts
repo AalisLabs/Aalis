@@ -60,8 +60,12 @@ export interface PluginSourceService {
    * 相同，发现时排在安装集之后（同名的包安装集里的优先）。只装真实路径落在这个目录里的模块，符号链接的子目录不收。接上时
    * 不装载，装载与之后的更新都由调用方经交回的 `sync()` 叫宿主做；什么时候调由调用方定（如监听到目录变动之后）。
    * 目录已经接着时抛错。宿主不能从安装集之外装载代码时不提供本方法
+   *
+   * `shared` 定目录里的模块引哪些包时与宿主共用一份：收到的是包名或包名加子路径（相对路径、Node 内置模块不问）。交回 true
+   * 的从宿主的安装集解析，包自己文件夹里另有一份也不用，宿主那里解析不到才照常解析；交回 false 的照常解析，取包自己
+   * 文件夹里的。内核与目录里的插件用到的契约包要共用：同一个包在进程里有两份时，两份各认各的身份
    */
-  addDirectory?(dir: string): PluginDirectory;
+  addDirectory?(dir: string, options: { shared(specifier: string): boolean }): PluginDirectory;
 }
 
 export const pluginSource = defineService<PluginSourceService>('plugin-source');

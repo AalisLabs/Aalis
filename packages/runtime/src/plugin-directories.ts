@@ -36,27 +36,30 @@ interface AttachedDirectory {
 }
 
 interface DirectoryPluginLoader extends PluginLoader {
-  /** 接上一个目录（本机绝对路径，须已存在）；它已经接着时抛错 */
-  attach(dir: string): AttachedDirectory;
+  /** 接上一个目录（本机绝对路径，须已存在）；它已经接着时抛错。`shared` 见 plugin-source 的 `addDirectory` */
+  attach(dir: string, shared: (specifier: string) => boolean): AttachedDirectory;
 }
+
+/** 说明符是包名或包名加子路径：相对与绝对路径、`#` 打头的包内别名、带协议的（`node:`、`file:`、`data:`）都不是 */
+const isPackage = (specifier: string): boolean => !/^[./#]|^[A-Za-z][A-Za-z0-9+.-]*:/.test(specifier);
 
 /**
  * 在 `primary` 之后接上若干目录下的插件包，目录经 `attach` 接上。
  *
  * - `discover()`：先 `primary` 的，再各目录下的。插件名已被前一份占着的由发现驱动跳过，所以装进安装集的包不会被目录下
  *   同名的包顶掉。
- * - 目录下的包引 `@aalis/` 打头的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，发起导入的模块在这个目录里时，
- *   依次从安装集目录、`primary` 上一次发现的各插件包目录解析，第一个解析得出的算数（契约包往往只是各插件的依赖，从安装集
- *   根上解析不到），都解析不到才照常解析。于是包自己文件夹里即使另装了一份 `@aalis/core` 也用不到，进程里仍只有宿主那
- *   一份，导入前不必再核对；别的依赖照常取包自己文件夹里的。
+ * - 目录下的包引接目录时的规则（`shared`）说与宿主共用的包时，解析到宿主那一份：每接一个目录登记一个模块解析钩子，
+ *   发起导入的模块在这个目录里时，依次从安装集目录、`primary` 上一次发现的各插件包目录解析，第一个解析得出的算数（契约包
+ *   往往只是各插件的依赖，从安装集根上解析不到），都解析不到才照常解析。于是包自己文件夹里即使另装了一份也用不到，进程里
+ *   仍只有宿主那一份，导入前不必再核对；别的依赖照常取包自己文件夹里的。
  * - 只装真实路径落在这个目录里的模块：符号链接的子目录不收；入口、或这里的模块引的文件经符号链接落到外面的，导入失败
  *   （模块的地址是解开符号链接之后的）。接它的一方管得住往这个目录里写，管不住链接指向的地方：装了它，往那里写就绕过了
- *   这道管束，落到外面的模块引 `@aalis/` 包也不再经上面那条解析。Node 内置模块与宿主的 `@aalis/` 包不在此限。
+ *   这道管束，落到外面的模块引与宿主共用的包也不再经上面那条解析。Node 内置模块与解析到宿主那一份的包不在此限。
  *
  * @param appDir 安装集目录
  */
 export function withPluginDirectories(primary: PluginLoader, appDir: string): DirectoryPluginLoader {
-  /** 宿主解析 `@aalis/` 包的位置，上一次 discover 时定下 */
+  /** 宿主解析自己的包的位置，上一次 discover 时定下 */
   let anchors: string[] = [];
   /** 接着的目录：真实路径 → 它的地址前缀 */
   const attached = new Map<string, string>();
@@ -99,7 +102,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
     },
     load: (desc, logger) => load(desc, logger, false),
     reload: (desc, logger) => load(desc, logger, true),
-    attach(given) {
+    attach(given, shared) {
       assertAbsolute('Plugin directory', given);
       const dir = realpathSync(given);
       if (attached.has(dir)) throw new Error(`Plugin directory is already attached: ${dir}`);
@@ -108,7 +111,7 @@ export function withPluginDirectories(primary: PluginLoader, appDir: string): Di
       const hooks = registerHooks({
         resolve(specifier, context, nextResolve) {
           if (!context.parentURL?.startsWith(rootUrl)) return nextResolve(specifier, context);
-          if (specifier.startsWith('@aalis/')) {
+          if (isPackage(specifier) && shared(specifier)) {
             for (const parentURL of anchors) {
               try {
                 return nextResolve(specifier, { ...context, parentURL });
@@ -237,7 +240,7 @@ export function directorySync(root: string, actions: DirectorySyncActions, known
 }
 
 /**
- * plugin-source 的 `addDirectory`：把 `dir` 接到 `loader` 上，交回句柄。
+ * plugin-source 的 `addDirectory`：把 `dir` 按规则 `shared` 接到 `loader` 上，交回句柄。
  *
  * - `sync()` 对一遍（{@link directorySync}）：新出现的经 `discovery.rescan` 装载，构建产物变了的经 `discovery.reload` 重新
  *   导入，不在了的把这个名字在册的各实例卸下。第一遍当作上一遍什么都没有，目录下现有的包都算新出现。各遍依次做，一遍没
@@ -253,9 +256,10 @@ export function attachPluginDirectory(
   discovery: Pick<PluginDiscovery, 'rescan' | 'reload'>,
   loader: Pick<DirectoryPluginLoader, 'attach'>,
   dir: string,
+  { shared }: { shared(specifier: string): boolean },
 ): PluginDirectory {
   const log = app.logger;
-  const directory = loader.attach(dir);
+  const directory = loader.attach(dir, shared);
   const settled = (what: string, action: Promise<unknown>): Promise<unknown> =>
     action.catch(err => log.error(`${what}失败:`, err));
   /** 在册的实例里，定义是从这个目录导入的（`name` 给了就只看这个名字的） */

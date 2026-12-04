@@ -55,10 +55,25 @@ describe('从接着的目录装载（真实子进程）', () => {
     ]);
   });
 
-  it('目录里的插件引的 @aalis 包是宿主那一份：安装集根上的，或只有宿主的插件才解析得到的；自己文件夹里那份 core 不用', () => {
-    expect(observed.first).toEqual({ core: 'host', contract: 'host', priv: 'her folder', inner: 'v1' });
+  // 探针接目录时给的规则：只有 @aalis 打头的包与宿主共用
+  it('规则说共用的包是宿主那一份：安装集根上的，或只有宿主的插件才解析得到的，自己文件夹里那份不用；规则说不共用的取自己文件夹里的', () => {
+    expect(observed.first).toEqual({
+      core: 'host',
+      contract: 'host',
+      priv: 'her folder',
+      plain: 'her folder',
+      inner: 'v1',
+    });
     expect(observed.coreIsHostCopy).toBe(true);
     expect(observed.builtin).toBe('string');
+  });
+
+  it('规则只被问到包名：相对路径、绝对路径与 Node 内置模块不问', () => {
+    expect(observed.asked).toEqual(['@aalis/core', '@aalis/zz-contract', 'plain-lib', 'private-lib']);
+  });
+
+  it('规则说都共用时：安装集根上有的包取宿主那一份，相对路径与包内别名照常是包内的文件', () => {
+    expect(observed.solo).toEqual({ plain: 'host', inner: 'solo', aliased: 'solo' });
   });
 
   // 接目录的一方管得住往目录里写；里面的链接指到外面时，改链接指向的文件不经这道管束，所以不能装
@@ -120,8 +135,8 @@ describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
   it('load 交给它的 load，reload 交给它的 reload；接上一个空目录不改变发现到的', async () => {
     const calls: string[] = [];
     const { loader, dir } = wrap({ load: recording(calls, 'load'), reload: recording(calls, 'reload') });
-    loader.attach(dir).detach();
-    loader.attach(dir);
+    loader.attach(dir, () => false).detach();
+    loader.attach(dir, () => false);
     expect(await loader.discover(logger)).toEqual([desc]);
     await loader.load(desc, logger);
     await loader.reload?.(desc, logger);
@@ -137,12 +152,13 @@ describe('不在接着的目录里的包照旧交给宿主的加载器', () => {
 
   it('接目录：相对路径、不存在的目录、已经接着的目录（经符号链接指到它的也算）都抛错', () => {
     const { loader, dir } = wrap({ load: recording([], 'load') });
-    expect(() => loader.attach('relative/plugins')).toThrow(/absolute/);
-    expect(() => loader.attach(join(dir, 'missing'))).toThrow(/ENOENT/);
-    loader.attach(dir);
+    const none = () => false;
+    expect(() => loader.attach('relative/plugins', none)).toThrow(/absolute/);
+    expect(() => loader.attach(join(dir, 'missing'), none)).toThrow(/ENOENT/);
+    loader.attach(dir, none);
     symlinkSync(dir, join(dir, 'alias'));
-    expect(() => loader.attach(dir)).toThrow(/already attached/);
-    expect(() => loader.attach(join(dir, 'alias'))).toThrow(/already attached/);
+    expect(() => loader.attach(dir, none)).toThrow(/already attached/);
+    expect(() => loader.attach(join(dir, 'alias'), none)).toThrow(/already attached/);
   });
 });
 
@@ -412,6 +428,8 @@ describe('接上的目录的句柄', () => {
     write(`${dir}/dist/index.js`, 'v1');
   };
   const instances = (app: App): string[] => app.plugins.getStatus().map(status => status.instanceId);
+  /** 接目录的一方给的规则，这一组用例不看它说什么 */
+  const SHARED = (): boolean => false;
 
   /** 接上 root。`held`：已登记、算作从这个目录导入的插件；`reload`：替身的重新导入 */
   async function attached(
@@ -430,6 +448,7 @@ describe('接上的目录的句柄', () => {
     apps.push(app);
     for (const definition of held) await app.plugin(definition);
     const calls: string[] = [];
+    const rules: unknown[] = [];
     const directory = attachPluginDirectory(
       app,
       {
@@ -443,16 +462,25 @@ describe('接上的目录的句柄', () => {
         },
       },
       {
-        attach: dir => ({
-          dir,
-          holds: definition => held.includes(definition),
-          detach: () => void calls.push('detach'),
-        }),
+        attach: (dir, shared) => {
+          rules.push(shared);
+          return {
+            dir,
+            holds: definition => held.includes(definition),
+            detach: () => void calls.push('detach'),
+          };
+        },
       },
       root,
+      { shared: SHARED },
     );
-    return { app, calls, errors, directory };
+    return { app, calls, errors, directory, rules };
   }
+
+  it('接目录时给的规则原样交给加载器', async () => {
+    const { rules } = await attached();
+    expect(rules).toEqual([SHARED]);
+  });
 
   it('第一遍把目录下现有的包都当新出现：没人登记的热扫描一次，登记着的这一份重新导入', async () => {
     built('a', 'zz-a');
@@ -600,6 +628,7 @@ describe('接上的目录的句柄', () => {
       },
       { attach: dir => ({ dir, holds: definition => held.includes(definition), detach() {} }) },
       root,
+      { shared: SHARED },
     );
     built('a', 'zz-hung');
     const syncing = stuck.sync();
@@ -630,6 +659,7 @@ describe('接上的目录的句柄', () => {
       },
       { attach: dir => ({ dir, holds: definition => definition === late, detach() {} }) },
       root,
+      { shared: SHARED },
     );
     built('a', 'zz-late');
     const syncing = directory.sync();

@@ -22,6 +22,7 @@ afterEach(async () => {
 /** `removal`：撤掉来源交回的 Promise；`addDirectory` 为 false 时插件来源不能接目录 */
 async function boot(options: { removal?: Promise<void>; addDirectory?: boolean } = {}) {
   const calls: string[] = [];
+  const rules: Array<(specifier: string) => boolean> = [];
   const watching = { change: undefined as (() => void) | undefined };
   const app = new App({ logLevel: 'error' });
   apps.push(app);
@@ -42,8 +43,9 @@ async function boot(options: { removal?: Promise<void>; addDirectory?: boolean }
     },
   } as unknown as StorageService);
   const source: Partial<PluginSourceService> = {
-    addDirectory: dir => {
+    addDirectory: (dir, { shared }) => {
       calls.push(`add ${dir}`);
+      rules.push(shared);
       return {
         sync: async () => void calls.push('sync'),
         remove: () => {
@@ -57,7 +59,7 @@ async function boot(options: { removal?: Promise<void>; addDirectory?: boolean }
   host.provide.use(pluginSource, source as PluginSourceService);
   await app.plugin(pluginsPlugin);
   await pluginsSettled(app);
-  return { app, calls, change: () => watching.change?.() };
+  return { app, calls, rules, change: () => watching.change?.() };
 }
 
 describe('plugin-plugins', () => {
@@ -71,6 +73,15 @@ describe('plugin-plugins', () => {
       'watch self:/plugins',
       'sync',
     ]);
+  });
+
+  it('接目录时给的规则：目录里的插件引 @aalis 打头的包（含子路径）与宿主共用一份，别的包不共用', async () => {
+    const { rules } = await boot();
+    const [shared] = rules;
+    expect(rules).toHaveLength(1);
+    const answers = (specifiers: string[]) => specifiers.map(specifier => shared?.(specifier));
+    expect(answers(['@aalis/core', '@aalis/api-tools', '@aalis/api-tools/schema'])).toEqual([true, true, true]);
+    expect(answers(['yaml', '@aalisx/core', '@other/aalis', 'aalis'])).toEqual([false, false, false, false]);
   });
 
   it('目录变了：静下来 300 毫秒才对一遍，等的时候又来变动就重新等', async () => {
