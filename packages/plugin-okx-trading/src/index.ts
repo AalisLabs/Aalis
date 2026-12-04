@@ -91,9 +91,7 @@ const configSchema = defineConfig({
 // ===== 工具权限三分名单（模块级导出，测试做补集断言防漏网）=====
 
 /**
- * 动真金白银 / 改仓位：2 级（等级 2 起或 owner 可驱动）。
- * 堵"任意 visitor 驱动 LLM 用 owner 真钱下单/划转"。不加逐单确认 —— okx 刻意保留
- * 实时/算法交易能力（见实盘安全闸注释），改用「等级门禁 + 一次性显式 confirmRealMoney」。
+ * 动真金白银 / 改仓位：只有 owner，每次要确认（owner 可经权限配置逐个改回）。
  * 与 ACCOUNT_READ_OKX_TOOLS 互斥：一个工具只取一个门槛。
  */
 export const MUTATING_OKX_TOOLS = new Set([
@@ -207,10 +205,9 @@ function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): 
     baseTools.use.register({
       ...tool,
       groups: ['okx'],
-      policy: {
-        level: MUTATING_OKX_TOOLS.has(toolName) ? 2 : ACCOUNT_READ_OKX_TOOLS.has(toolName) ? 1 : 0,
-        confirm: false,
-      },
+      policy: MUTATING_OKX_TOOLS.has(toolName)
+        ? { level: 'owner', confirm: true }
+        : { level: ACCOUNT_READ_OKX_TOOLS.has(toolName) ? 1 : 0, confirm: false },
       handler: (args, callCtx) => tool.handler(args, client.withSignal(callCtx.signal)),
     });
   };
@@ -221,12 +218,11 @@ function registerOkxTools({ tools: baseTools, network, logger, config }: Caps): 
   registerAccountTools(reg, pageLimit);
   registerOrderQueryTools(reg, pageLimit);
   // 实盘安全闸：真实资金交易须显式确认（demo:false 时还要 confirmRealMoney:true），否则只暴露查询工具。
-  // 不加逐单人工确认（保留实时/算法交易能力）——以「一次性显式确认 + 启动告警」替代。
   const tradingArmed = cfg.demo || cfg.confirmRealMoney;
   if (!cfg.demo) {
     logger.use.warn(
       cfg.confirmRealMoney
-        ? '注意：OKX 处于实盘模式，模型可用真实资金下单、撤单、策略委托与资金划转，且无逐单人工确认，请确认这是本意。'
+        ? '注意：OKX 处于实盘模式，模型可用真实资金下单、撤单、策略委托与资金划转，请确认这是本意。'
         : 'OKX 处于实盘(demo:false)但未设 confirmRealMoney:true，已禁用交易/策略/划转工具（仅保留查询）。',
     );
   }

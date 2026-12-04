@@ -7,8 +7,8 @@ import { registerNetwork } from '../fixtures/network.js';
 // ════════════════════════════════════════════════════════════
 // OKX 工具权限三分结构——全量快照 + 补集断言。
 //
-// 动账户 → 门槛 2；账户读（余额/持仓/账单/挂单/成交/充提记录/链上地址/算法单）→ 门槛 1（挡等级 0 读 owner
-// 资金全貌）；行情/量化 → 门槛 0（公开数据）。都不确认。
+// 动账户 → 只有 owner、要确认；账户读（余额/持仓/账单/挂单/成交/充提记录/链上地址/算法单）→ 门槛 1（挡等级 0 读 owner
+// 资金全貌）；行情/量化 → 门槛 0（公开数据）。后两档不确认。
 // 教训：第一版按文件包装漏掉 trade/algo/transfer 里 9 个查询
 // 工具；第一版测试用手写白名单锚不住补集。本版断言**全部注册工具**都被三分
 // 名单覆盖——新增工具不归类即红，逼着写它的人做一次有意识的门槛决定。
@@ -90,10 +90,12 @@ describe('OKX 工具权限三分结构（全量快照）', () => {
     expect(unclassified, '未归类工具——请在三分名单中做一次有意识的门槛决定').toEqual([]);
   });
 
-  it('动账户类门槛 2，账户读门槛 1，公开类门槛 0，都不确认', () => {
+  it('动账户类只有 owner、要确认；账户读门槛 1，公开类门槛 0，都不确认', () => {
     for (const t of registered) {
-      const level = MUTATING_OKX_TOOLS.has(t.name) ? 2 : ACCOUNT_READ_OKX_TOOLS.has(t.name) ? 1 : 0;
-      expect(t.policy, t.name).toEqual({ level, confirm: false });
+      const policy = MUTATING_OKX_TOOLS.has(t.name)
+        ? { level: 'owner', confirm: true }
+        : { level: ACCOUNT_READ_OKX_TOOLS.has(t.name) ? 1 : 0, confirm: false };
+      expect(t.policy, t.name).toEqual(policy);
     }
   });
 
