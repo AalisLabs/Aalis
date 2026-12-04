@@ -626,6 +626,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-system（破坏性）：`http_download` 的 `savePath` 收绝对路径或相对当前目录的路径，不再收存储地址；下载之前按写交判定（声明 `scoped`），经本机文件视图写（进检查点），回写入的真实路径；去掉「只许写 workspace、tmp」。存储不在时报服务不可用。
 - @aalis/plugin-office（破坏性）：必需触及服务；删配置项 `outputDir`。保存时文件名接在当前目录后（也可以是绝对路径），按写交判定、经本机文件视图写，结果里的 `path` 是真实路径；`doc_add_image`、`ppt_add_image` 的本机来源按读交判定，不再收存储地址；`pdf_convert` 的 `inputPath`、`outputDir` 收本机路径，读输入与写输出目录一起交判定。这几个工具声明 `scoped`，原有的在围栏内 0 级门槛随之生效。
 
+### 发文件、看图与回复里的媒体标记改用真实路径
+
+发附件、看图与回复里的媒体标记碰本机文件时同文件工具一样写真实路径、经触及的判定；存储地址只认会话里的媒体。绘图与截图结果里的地址统一叫 `ref`。
+
+- @aalis/api-media（破坏性）：媒体判据只认会话媒体目录里的，不在任何会话媒体目录下的存储地址一律不能取。删 `localFileInScope`、`LocalFileDeps` 与 `MediaScopeDeps.local`；`MediaScopeCall` 只剩 `sessionId`；`mediaScopeOf` 的服务不再收 `authority`。不再依赖 @aalis/api-authority。
+- @aalis/api-authority（破坏性）：`AuthorityService` 删 `principalOf`。@aalis/plugin-authority 照删。
+- @aalis/api-storage（破坏性）：`localCall` 的 `approveFor` 改为必填。
+- @aalis/plugin-image-sender（破坏性）：`send_attachment` 的来源改成 `url`、`ref`、`path` 三选一。`ref` 收会话里的媒体引用，原 `storage_uri` 与 `history_ref` 合并到它。`path` 收本机文件的绝对路径或相对当前目录的路径，按读交判定，过了读出（最多 100 MiB）、核文件头，拷进调用所在会话的会话媒体（写入方 `send`）再发；发出的附件、记进历史的与结果里的 `sent.ref` 都是拷贝的存储地址，`sent.via` 取 `url`、`ref`、`path`。回复里本机路径的媒体标记（不是网址、存储地址，也不带别的协议名；盘符路径算）按回复所在那一轮签发凭据、按读判，出不了卡：判定没有要问的、且这一轮的授权身份够门槛（都在围栏内 0 级，否则只有 owner）才拷进目标会话的会话媒体、转成附件。`memory:clear` 清这些拷贝，登记清理类型 `image`、`audio`、`video`。可选依赖加触及服务与贡献点。
+- @aalis/plugin-media（破坏性）：`analyze_image` 的 `image` 只收会话里的媒体引用、网址与 data URI，不再把相对路径当工作区里的路径；本机文件用新参数 `path`（绝对，或相对当前目录），按读交判定。可选依赖加触及服务，不再用权限服务。
+- @aalis/plugin-draw、@aalis/plugin-tool-browser（破坏性）：`draw_image`、`draw_animation` 结果里的 `uri` 与 `browser_screenshot` 结果里的 `storage_uri` 改名 `ref`。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

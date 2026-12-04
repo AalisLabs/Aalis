@@ -146,7 +146,8 @@ describe('说明不点名平台', () => {
         memory: ref(),
         events: ref(),
         sessionManager: ref(),
-        authority: ref(),
+        storage: ref(),
+        reach: ref(),
       },
       makeSvc().svc,
     );

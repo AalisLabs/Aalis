@@ -76,7 +76,8 @@ function setup(delivery: 'describe' | 'auto' = 'describe', activation = new Abor
       memory: ref(),
       events: ref(),
       sessionManager: ref(),
-      authority: ref(),
+      storage: ref(),
+      reach: ref(),
     },
     svc,
   );

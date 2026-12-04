@@ -542,12 +542,14 @@ export interface LocalCall {
 }
 
 /**
- * 碰本机的工具的一次调用：触及按这次调用签发凭据，要碰的全部目标一起交判定（给了 approveFor 的经它出卡），过了经存储开
- * 本机文件视图。call 是工具的调用上下文；不在工具调用里的（回复里的媒体标记）不给 approveFor，要问的一律不许
+ * 碰本机的一次调用：触及按这次调用签发凭据，要碰的全部目标一起经 approveFor 交判定，过了经存储开本机文件视图。call 是工具的
+ * 调用上下文；不在工具调用里的（如回复里的媒体标记）没有可挂审批的调用，给一个自己判、不出卡的 approveFor
  */
 export async function localCall(
   deps: { readonly reach: Pick<ReachService, 'forCall'>; readonly storage: Pick<BoundStorage, 'local'> },
-  call: Parameters<ReachService['forCall']>[0] & { readonly approveFor?: Parameters<ReachCredential['require']>[1] },
+  call: Parameters<ReachService['forCall']>[0] & {
+    readonly approveFor: NonNullable<Parameters<ReachCredential['require']>[1]>;
+  },
 ): Promise<LocalCall> {
   const credential = await deps.reach.forCall(call);
   return {

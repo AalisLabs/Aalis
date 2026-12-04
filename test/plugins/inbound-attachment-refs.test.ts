@@ -163,7 +163,7 @@ async function boot() {
     return { msg, archived: saved.get(GROUP)?.at(-1)?.metadata?.[WellKnownMetadataKeys.Attachments] };
   };
   const inScope = (target: string) =>
-    mediaInScope(target, { sessionId: GROUP }, { local: () => false, history: async id => saved.get(id) ?? [] });
+    mediaInScope(target, { sessionId: GROUP }, { history: async id => saved.get(id) ?? [] });
   return { post, inScope };
 }
 

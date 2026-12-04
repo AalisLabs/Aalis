@@ -164,67 +164,6 @@ describe('权限服务的 originOf', () => {
 });
 
 // ════════════════════════════════════════════════════════════
-// 这一轮的主体：类别为 hand（含随发起它的那一轮的续做与子任务）且这一轮的授权身份是 owner 即 owner，授权身份是这次调用的
-// （续做与子任务那一轮取发起它的那一轮的）；其余（自主回合、没带 fromTurn 的子任务、几个人的话同在的一轮）为 other。
-// ════════════════════════════════════════════════════════════
-
-/** 那一轮里转后台的调用的续做那一轮的事实 */
-const resumedFacts = (from: FromTurn): FromTurn => ({
-  platform: from.platform,
-  userId: from.userId,
-  actor: from.actor,
-  source: 'bg:bg_x_1',
-  fromTurn: from,
-});
-
-const principals: Array<[string, OriginTurn, 'owner' | 'other']> = [
-  ['owner 在群里亲手发来', { sessionId: GROUP, ...OWNER_ON_QQ, actor: OWNER_ON_QQ, inbound: {} }, 'owner'],
-  ['owner 在 WebUI 亲手发来', { sessionId: WEBUI, ...OWNER, actor: OWNER, inbound: {} }, 'owner'],
-  ['群成员在群里亲手发来', { sessionId: GROUP, ...MEMBER, actor: MEMBER, inbound: {} }, 'other'],
-  [
-    'owner 与群成员的话同在的一轮：授权身份是无主体',
-    { sessionId: GROUP, platform: 'onebot', actor: { platform: 'onebot', userId: '', level: 0 }, inbound: {} },
-    'other',
-  ],
-  ['owner 那一轮的续做', resumed(GROUP, handTurn(OWNER_ON_QQ)), 'owner'],
-  ['群成员那一轮的续做', resumed(GROUP, handTurn(MEMBER)), 'other'],
-  ['子任务：派自 owner 亲手那一轮', subtaskOf(GROUP, handTurn(OWNER_ON_QQ)), 'owner'],
-  ['子任务：派自 owner 那一轮的续做', subtaskOf(GROUP, resumedFacts(handTurn(OWNER_ON_QQ))), 'owner'],
-  ['子任务：派自群成员那一轮', subtaskOf(GROUP, handTurn(MEMBER)), 'other'],
-  ['子任务：派自定时任务那一轮（授权身份是 owner）', subtaskOf(WEBUI, SCHEDULED), 'other'],
-  [
-    '子任务里转后台的调用的续做：派子任务的是 owner 亲手那一轮',
-    resumed(CHILD, subtaskFacts(WEBUI, handTurn(OWNER))),
-    'owner',
-  ],
-  ['子任务里转后台的调用的续做：派子任务的是定时任务那一轮', resumed(CHILD, subtaskFacts(WEBUI, SCHEDULED)), 'other'],
-  [
-    '没带发起它的那一轮的子任务（授权身份是 owner）',
-    {
-      sessionId: CHILD,
-      platform: 'webui',
-      userId: `parent:${WEBUI}`,
-      actor: OWNER,
-      inbound: { source: 'subtask' },
-    },
-    'other',
-  ],
-  [
-    '自主回合：owner 建的定时任务',
-    { sessionId: WEBUI, platform: 'webui', actor: OWNER, inbound: { source: 'scheduler' } },
-    'other',
-  ],
-];
-
-describe('权限服务的 principalOf', () => {
-  const manager = new AuthorityManager(mkConfig({ owners: [OWNER_ON_QQ] }), silentLogger(), noFileStorage);
-
-  it.each(principals)('%s', (_label, turn, principal) => {
-    expect(manager.principalOf(turn)).toBe(principal);
-  });
-});
-
-// ════════════════════════════════════════════════════════════
 // 一条输入按说它的人算：点名只决定她回不回，没点名、被频率触发挑中的插话照样按说话的人算，不看 triggerType；引用与转发进某条
 // 输入的内容算发这条的人的。
 // ════════════════════════════════════════════════════════════

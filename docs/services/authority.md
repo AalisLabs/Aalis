@@ -46,9 +46,6 @@ export interface AuthorityService {
   // 这一轮从哪里来（api-approval 的 OriginKind）：只看消息事实，不看会话类型与受众，不判是不是 owner，不按授权身份判
   originOf(turn: OriginTurn): OriginKind;
 
-  // 这一轮的主体，定本地效果：hand（含随发起它的那一轮的续做与子任务）且这一轮的授权身份是 owner 的为 owner；其余 other
-  principalOf(turn: OriginTurn): 'owner' | 'other';
-
   // 统一权限闸（轴 A）。返回 null 放行；否则为拒绝原因，可以是文字对象：给人看的经出口渲染，给模型的取 toSource。
   // 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > level >= 门槛 > 所属权限组覆盖
   authorize(identity: UserIdentity | { platform: string; userId?: string },
@@ -151,9 +148,9 @@ type Judgment =
 
 ### 4.1 必须实现 vs 可选
 
-`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`principalOf`（媒体的取用判据据它判本机文件）、`turnActorOf`（agent 与回复里媒体标记的转换经 originTurnOf 据它取一轮的授权身份）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入）、`meetsLevel`（会话设置按层固定的门槛）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
+`AuthorityService` 没有「可选」方法。第一方插件跨包只调用 `isOwner`、`ownerOn`（存档、触发判定与 agent 据它写发送者前缀）、`turnActorOf`（agent 与回复里媒体标记的转换经 originTurnOf 据它取一轮的授权身份）、`authorize`（指令的帮助据它过滤，会话设置据它裁决写入）、`meetsLevel`（会话设置按层固定的门槛，回复里本机路径的媒体标记的门槛）、`listUsers`，其余方法由参考实现自己的守卫与管理面使用，是替换实现时需要提供的完整面。行为侧最小可用集是：
 
-- **必须**：`isOwner`、`ownerOn`、`originOf`、`principalOf`、`turnActorOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
+- **必须**：`isOwner`、`ownerOn`、`originOf`、`turnActorOf`、`authorize`（轴 A）、`meetsLevel`、`save`、`listUsers`，以及注入 commands / tools 的执行守卫（轴 B 在守卫里完成）。
 - **管理面用**：`setUserLevel`、`removeUser`（权限页的等级动作与 `/level` 调）。权限组的成员（`setUserGroups`）只在参考实现上，替换实现要自己提供管理入口。
 - **裁决不变量（必须保留）**：`deniedCapabilities` 硬禁 **压过 owner**；封禁先于等级与组，所属组只加放行；等级不够、所属组也不覆盖即不放行，**绝不让发起者本人批**（杜绝自我提权）：指令拒，工具只能出卡请够门槛的人批（取别的会话的东西时，范围外的都属于同一个主人的，主人本人也能批）；要确认的操作只在 `skipConfirm` 且这一轮的授权身份是 owner 时免；只对这一轮的授权身份裁决；几个人的话同在的一轮的授权身份是带最低等级的无主体，谁的权限组都不放行；工具的确认只经 owner 批；出不出卡按这一轮从哪里来判、不按授权身份判，只有人亲手发起的一轮（含它的续做与子任务，不论在哪个会话、是谁）出卡；批过的调用照这一轮的授权身份执行，不换成批的人。
 
@@ -207,10 +204,6 @@ class MyAuthority implements AuthorityService {
   originOf(turn: OriginTurn): OriginKind {
     // 按这一轮从哪里来判：不在入站回合里为 autonomous，续做与子任务随发起它的那一轮……（判据见 plugin-authority）
     return 'autonomous';
-  }
-  principalOf(turn: OriginTurn): 'owner' | 'other' {
-    // hand 且这一轮的授权身份是 owner 为 owner（判据见 plugin-authority）
-    return 'other';
   }
   authorize(id: { platform: string; userId?: string }, req: AuthorizeRequest): string | TextRef | null {
     // 1) deniedCapabilities 硬禁（压过 owner） 2) owner 放行 3) 等级不低于门槛（req.level，'owner' 即只有 owner）

@@ -502,9 +502,6 @@ importers:
 
   packages/api-media:
     dependencies:
-      '@aalis/api-authority':
-        specifier: workspace:>=0.12.0 <1.0.0
-        version: link:../api-authority
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -1905,6 +1902,9 @@ importers:
       '@aalis/api-authority':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-authority
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -1920,6 +1920,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
@@ -2179,9 +2182,6 @@ importers:
       '@aalis/api-asr':
         specifier: workspace:>=0.12.1 <1.0.0
         version: link:../api-asr
-      '@aalis/api-authority':
-        specifier: workspace:>=0.12.0 <1.0.0
-        version: link:../api-authority
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions
@@ -2209,6 +2209,9 @@ importers:
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager

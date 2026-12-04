@@ -743,11 +743,11 @@ describe('绘图：动图的检查帧', () => {
       { source: '<svg viewBox="0 0 2 2" xmlns="http://www.w3.org/2000/svg"/>' },
       toolContext({ sessionId: GROUP }),
     );
-    const result = JSON.parse(typeof out === 'string' ? out : out.content) as { uri: string; check_frames: string[] };
+    const result = JSON.parse(typeof out === 'string' ? out : out.content) as { ref: string; check_frames: string[] };
     const dir = sessionMediaUri('image', GROUP, 'draw');
     const named = (bytes: Uint8Array) =>
       `${dir}/draw-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.png`;
-    expect(result.uri.startsWith(`${dir}/draw-`)).toBe(true);
+    expect(result.ref.startsWith(`${dir}/draw-`)).toBe(true);
     expect(result.check_frames).toEqual(renders.frames.map(named));
     for (const uri of result.check_frames) expect(files.has(uri), uri).toBe(true);
     renders.frames = [];

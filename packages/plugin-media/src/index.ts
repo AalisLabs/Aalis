@@ -14,7 +14,6 @@
 
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子）——删掉会丢键类型，不可删
 import { asr } from '@aalis/api-asr';
-import { authority } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
@@ -24,6 +23,7 @@ import { clearSessionMedia, media } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
+import { reach } from '@aalis/api-reach';
 import { sessionManager } from '@aalis/api-session-manager';
 import { storage as storageService } from '@aalis/api-storage';
 import { tools } from '@aalis/api-tools';
@@ -286,7 +286,8 @@ const uses = {
    * 放行
    */
   sessionManager,
-  authority: optional(authority),
+  /** 看图工具读本机文件按它判（缺席时用不了 path） */
+  reach: optional(reach),
   doctor: optional(doctor),
   /** 登记 /clear 的 image、video 类型 */
   contributions: optional(contributions),

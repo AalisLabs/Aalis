@@ -248,7 +248,7 @@ function registerDraw(caps: Caps): void {
       function: {
         name: 'draw_image',
         description:
-          '把你编写的 SVG 或 HTML 标记渲染成 PNG 图片，落盘后返回 storage_uri（用 send_attachment 的 storage_uri 参数发送到聊天）。\n' +
+          '把你编写的 SVG 或 HTML 标记渲染成 PNG 图片，落盘后返回 ref（用 send_attachment 的 ref 参数发送到聊天）。\n' +
           '**选型**：图形/图标/梗图/示意图 → 写完整 SVG 文档（**必须带 viewBox**，建议同时带 width/height）；' +
           '图文卡片/表格/排版类 → 写 HTML 片段+内联 CSS（可内嵌 SVG 图形；不要写 <html>/<body> 外壳）。\n' +
           '**硬约束**：渲染页禁用脚本且拦截全部网络请求——<script> 不会执行，外链图片/字体/CSS 一律加载失败，' +
@@ -285,11 +285,11 @@ function registerDraw(caps: Caps): void {
         const uri = await writeSessionMedia(storage, place, png, 'png', 'draw-');
         logger.info(`draw_image 渲染完成 mode=${plan.mode} ${width}x${height}@${cfg.scale}x → ${uri}`);
         return JSON.stringify({
-          uri,
+          ref: uri,
           width,
           height,
           mode: plan.mode,
-          message: '已渲染并落盘。用 send_attachment({ kind: "image", storage_uri: uri }) 发送到聊天。',
+          message: '已渲染并落盘。用 send_attachment({ kind: "image", ref }) 发送到聊天。',
         });
       } catch (err) {
         const message = failureText(err);
@@ -309,7 +309,7 @@ function registerDraw(caps: Caps): void {
       function: {
         name: 'draw_animation',
         description:
-          '把你编写的带动画的 SVG/HTML 标记渲染成 GIF 动图，落盘后返回 storage_uri（用 send_attachment 发送）。\n' +
+          '把你编写的带动画的 SVG/HTML 标记渲染成 GIF 动图，落盘后返回 ref（用 send_attachment 的 ref 参数发送）。\n' +
           '**动画只能用声明式**：SVG 用 SMIL（<animate>/<animateTransform>/<animateMotion>）或 CSS ' +
           '@keyframes；脚本驱动的动画不会生效（渲染页禁用 JS）。建议动画时长 2-5 秒，GIF 默认无限循环播放。\n' +
           '渲染成功即可**直接 send_attachment 发送**，不需要额外核对。结果里的 check_frames（首帧/中帧）' +
@@ -379,7 +379,7 @@ function registerDraw(caps: Caps): void {
             ? ['未检测到任何声明式动画——产物是静态画面的重复帧。动画请用 SMIL 或 CSS @keyframes。']
             : [];
         return JSON.stringify({
-          uri,
+          ref: uri,
           width,
           height,
           frames: frames.length,
@@ -389,7 +389,7 @@ function registerDraw(caps: Caps): void {
           check_frames: checkFrames,
           ...(warnings.length > 0 ? { warnings } : {}),
           message:
-            '已渲染并落盘，可直接用 send_attachment({ kind: "image", storage_uri: uri }) 发送到聊天。' +
+            '已渲染并落盘，可直接用 send_attachment({ kind: "image", ref }) 发送到聊天。' +
             'check_frames 仅供没把握时可选核对（视觉识别较慢，通常无需核对）。',
         });
       } catch (err) {

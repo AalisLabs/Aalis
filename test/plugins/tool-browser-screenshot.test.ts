@@ -24,7 +24,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 //
 //   1) browser_screenshot 把整张 PNG 的 base64 放入工具文本结果——模型看不到图，
 //      几十万字符灌进上下文还落进历史。交付形态定死：一律先落盘 tmp 根拿 URI，
-//      content 恒带 storage_uri（文件名取内容哈希，同图零增量），调用方接得住图
+//      content 恒带 ref（文件名取内容哈希，同图零增量），调用方接得住图
 //      时再把图随结果附上；两种情况 content 都不含 base64，note 按有没有附图分写。
 //   2) ensureBrowser 只判句柄非空，Chromium 崩溃/被杀后所有 browser_* 永久失效
 //      到插件 reload，pages 表还列着死页面。
@@ -136,7 +136,7 @@ async function navigate(sessionId = 's'): Promise<string> {
 }
 
 describe('browser_screenshot 的交付形态', () => {
-  it('调用方接得住图：PNG 随 images 交出，content 只有元信息 + storage_uri、不含 base64', async () => {
+  it('调用方接得住图：PNG 随 images 交出，content 只有元信息 + ref、不含 base64', async () => {
     const pageId = await navigate('onebot:t:group:1');
     const result = (await handlers.browser_screenshot(
       { pageId },
@@ -148,25 +148,25 @@ describe('browser_screenshot 的交付形态', () => {
     const out = JSON.parse(result.content);
     expect(out).toMatchObject({ ok: true });
     // 接得住图也照样落盘给 URI：看不到图的下游（送去看图工具 / 发出去）有路可走
-    expect(out.storage_uri).toMatch(/^tmp:\/browser\/onebot_t_group_1\/shot-[0-9a-f]{16}\.png$/);
-    // 媒体判据认这个目录是本会话的：群里照样能把本会话的截图交给看图工具或发出去，不问别的会话与本机文件的判定
-    const scope = { local: () => false, history: async () => [] };
-    expect(await mediaInScope(out.storage_uri, { sessionId: 'onebot:t:group:1' }, scope)).toEqual([]);
-    expect(out.note).toBe('图已随结果附上；若你看不到图，可把 storage_uri 交给看图工具（如有）或 send_attachment');
+    expect(out.ref).toMatch(/^tmp:\/browser\/onebot_t_group_1\/shot-[0-9a-f]{16}\.png$/);
+    // 媒体判据认这个目录是本会话的：群里照样能把本会话的截图交给看图工具或发出去
+    const scope = { history: async () => [] };
+    expect(await mediaInScope(out.ref, { sessionId: 'onebot:t:group:1' }, scope)).toEqual([]);
+    expect(out.note).toBe('图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment');
     expect(result.content.length).toBeLessThan(400);
   }, 60_000);
 
-  it('调用方只读 content（mcp-server / workflow）：落盘 tmp 根返回 storage_uri，仍不含 base64', async () => {
+  it('调用方只读 content（mcp-server / workflow）：落盘 tmp 根返回 ref，仍不含 base64', async () => {
     const pageId = await navigate();
     const raw = (await handlers.browser_screenshot({ pageId }, toolContext({ sessionId: 's' }))) as string;
     const out = JSON.parse(raw);
     expect(out.error).toBeUndefined();
     expect(raw).not.toContain('base64');
-    expect(out.storage_uri).toMatch(/^tmp:\/browser\/s\/shot-[0-9a-f]{16}\.png$/);
+    expect(out.ref).toMatch(/^tmp:\/browser\/s\/shot-[0-9a-f]{16}\.png$/);
     // 接不住图的这一路没有 images，note 不能写成「图已随结果附上」
     expect(out.note).not.toContain('已随结果附上');
-    expect(out.note).toBe('图未随结果附上，可把 storage_uri 交给看图工具（如有）查看或 send_attachment 发送');
-    const png = await readFile(join(base, 'tmp', out.storage_uri.replace(/^tmp:\//, '')));
+    expect(out.note).toBe('图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送');
+    const png = await readFile(join(base, 'tmp', out.ref.replace(/^tmp:\//, '')));
     expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
     expect(png.byteLength).toBe(out.size);
   }, 60_000);
@@ -176,14 +176,14 @@ describe('browser_screenshot 的交付形态', () => {
     const dir = join(base, 'tmp', 'browser', 'zzz-dedup');
     const shoot = async (): Promise<string> =>
       JSON.parse((await handlers.browser_screenshot({ pageId }, toolContext({ sessionId: 'zzz-dedup' }))) as string)
-        .storage_uri;
+        .ref;
     const first = await shoot();
     const second = await shoot();
     expect(second).toBe(first);
     expect(await readdir(dir)).toHaveLength(1);
   }, 60_000);
 
-  it('落盘失败：接得住图的仍拿到图（只丢 storage_uri），只读 content 的拿到明确错误而非 base64', async () => {
+  it('落盘失败：接得住图的仍拿到图（只丢 ref），只读 content 的拿到明确错误而非 base64', async () => {
     const pageId = await navigate('zzz-fail');
     // 真 storage 的写口上挂失败：落盘那一步失败，其余全真。storage-local 按根逐条提供，取登记了 tmp 根的那个
     const storageSvc = host.services.use
@@ -197,7 +197,7 @@ describe('browser_screenshot 的交付形态', () => {
         toolContext({ sessionId: 'zzz-fail', acceptsImages: true }),
       )) as ToolExecutionResult;
       expect(withImg.images).toHaveLength(1);
-      expect(JSON.parse(withImg.content).storage_uri).toBeUndefined();
+      expect(JSON.parse(withImg.content).ref).toBeUndefined();
       const textOnly = JSON.parse(
         (await handlers.browser_screenshot({ pageId }, toolContext({ sessionId: 'zzz-fail' }))) as string,
       );

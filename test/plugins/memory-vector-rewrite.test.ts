@@ -394,7 +394,8 @@ describe('改写的两个发出方', () => {
         memory: host.memory,
         events: host.events,
         sessionManager: ref(),
-        authority: ref(),
+        storage: ref(),
+        reach: ref(),
       },
       {} as MediaServiceImpl,
     );

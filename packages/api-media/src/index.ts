@@ -10,7 +10,7 @@
 // 媒体，发媒体、看图的工具与回复里的媒体标记共用）。
 //
 // 依赖：@aalis/core、@aalis/schema-message、@aalis/api-llm（仅 ModelRef 类型）、
-// @aalis/api-authority（仅入站回合与权限服务的类型）、@aalis/api-session-manager 与 @aalis/api-storage（目录约定与判据用的纯函数）。
+// @aalis/api-session-manager 与 @aalis/api-storage（目录约定与判据用的纯函数）。
 // ============================================================
 
 import type {} from '@aalis/api-events'; // declaration merging 锚点（下方 EventMap 增强）

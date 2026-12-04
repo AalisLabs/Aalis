@@ -267,12 +267,6 @@ export interface AuthorityService {
   originOf(turn: OriginTurn): OriginKind;
 
   /**
-   * 这一轮的主体，媒体的取用判据据它判本机文件：类别为 hand 且这一轮的授权身份是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的那一轮，
-   * 授权身份是那一轮交来的；其余为 other（有别人的话同在的一轮也是）。消费方不自己读受众
-   */
-  principalOf(turn: OriginTurn): 'owner' | 'other';
-
-  /**
    * 统一权限闸 —— tools / commands 的执行守卫在操作边界调用本方法。
    * 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁（level < 0）> 用户 level >= 操作门槛 > 所属权限组覆盖；
    * 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level，组的放行条目取自 config.authorityGroups。

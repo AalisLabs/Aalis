@@ -524,6 +524,12 @@ const REMOVED: Array<[string, string]> = [
   ['StartAalisOptions', 'runtime 的启动入口的选项的旧名字，现在叫 StartOptions'],
   ['AalisConfig', '配置文档类型的旧名字，现在叫 ConfigDocument'],
   ['AalisEvents', '事件表的旧名字，现在叫 EventMap'],
+  ['principalOf', '权限服务的「这一轮的主体」：本机文件改走触及的判定'],
+  ['principalKind', '权限服务的「这一轮的主体」：本机文件改走触及的判定'],
+  ['localFileInScope', '媒体判据的本机文件判法：本机文件改写真实路径、走触及的判定'],
+  ['LocalFileDeps', '媒体判据的本机文件判法：本机文件改写真实路径、走触及的判定'],
+  ['storage_uri', '发附件、截图结果里的存储地址字段，合进 ref'],
+  ['history_ref', '发附件按历史引用重发的参数，合进 ref'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

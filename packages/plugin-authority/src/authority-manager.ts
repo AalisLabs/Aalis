@@ -20,7 +20,6 @@ import {
   matchAnyCap,
   OWNER_RANK,
   originKind,
-  principalKind,
   resolveAccess,
 } from './authority-model.js';
 import { t } from './texts.js';
@@ -73,10 +72,6 @@ export class AuthorityManager implements AuthorityService {
 
   originOf(turn: OriginTurn): OriginKind {
     return originKind(turn);
-  }
-
-  principalOf(turn: OriginTurn): 'owner' | 'other' {
-    return principalKind(turn, (platform, userId) => this.isOwner(platform, userId));
   }
 
   /**

@@ -474,7 +474,7 @@ describe('重发与回复里转出的媒体也记', () => {
   const landed = `${sessionMediaUri('image', ROOM, 'onebot')}/0123456789abcdef.png`;
   const files = () => new Map([[landed, PNG]]);
 
-  it('send_attachment 的 history_ref 重发记一条，带这次调用的回合 id 与调用 id', async () => {
+  it('send_attachment 的 ref 重发记一条，带这次调用的回合 id 与调用 id', async () => {
     const { host, history, handlers } = await setup({ sessions: [storedRoom(ROOM)], files: files() });
     await host.messageArchive.use.saveMessage(ROOM, {
       role: 'user',
@@ -484,7 +484,7 @@ describe('重发与回复里转出的媒体也记', () => {
     });
     const result = JSON.parse(
       await handlers.send_attachment(
-        { kind: 'image', history_ref: landed },
+        { kind: 'image', ref: landed },
         toolContext({ sessionId: ROOM, platform: 'onebot', turnId: 'turn-1', callId: 'call-1' }),
       ),
     );

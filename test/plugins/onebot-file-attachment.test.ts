@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { authority, type OriginTurn, type UserIdentity } from '../../packages/api-authority/src/index.js';
+import { authority, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
@@ -17,7 +17,6 @@ import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
-import { principalKind } from '../../packages/plugin-authority/src/authority-model.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -341,7 +340,6 @@ async function boot(
     host.provide.use(authority, {
       isOwner,
       ownerOn: (p: string) => (p === 'onebot' ? { userId: '30001' } : undefined),
-      principalOf: (turn: OriginTurn) => principalKind(turn, isOwner),
       turnActorOf: ([first]: readonly UserIdentity[]) => first,
     } as never);
   }
@@ -1102,7 +1100,7 @@ describe('onebot 出站：send_attachment 交来的存储库文件', () => {
     const bigPng = Buffer.concat([PNG, Buffer.alloc(10 * MIB)]);
     const t = await boot({ imageSender: true, files: { 'data:/images/onebot_10000_group_20001/big.png': bigPng } });
     expect(
-      await t.sendAttachment({ kind: 'image', storage_uri: 'data:/images/onebot_10000_group_20001/big.png' }),
+      await t.sendAttachment({ kind: 'image', ref: 'data:/images/onebot_10000_group_20001/big.png' }),
     ).toMatchObject({
       ok: true,
     });
@@ -1121,7 +1119,7 @@ describe('onebot 出站：send_attachment 交来的存储库文件', () => {
     const bigBmp = Buffer.concat([BMP, Buffer.alloc(10 * MIB)]);
     const t = await boot({ imageSender: true, files: { 'data:/images/onebot_10000_group_20001/big.bmp': bigBmp } });
     expect(
-      await t.sendAttachment({ kind: 'image', storage_uri: 'data:/images/onebot_10000_group_20001/big.bmp' }),
+      await t.sendAttachment({ kind: 'image', ref: 'data:/images/onebot_10000_group_20001/big.bmp' }),
     ).toHaveProperty('error');
     await until(() => t.failureNotes().length > 0);
     await t.flush();
@@ -1377,15 +1375,15 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(textOf(t.sent())).toEqual(['一', '二', '哨兵']);
   });
 
-  it('owner 私聊里 owner 那一轮：本机文件的标记转成同类附件发出、送达之后记进历史；别的会话的按取用规则判，替身不放行，留在正文里由适配器去掉', async () => {
-    const elsewhere = 'data:/downloads/zz-placeholder.jpg';
+  it('owner 私聊里 owner 那一轮：本会话媒体的标记转成同类附件发出、送达之后记进历史；别的会话的按取用规则判，替身不放行，留在正文里由适配器去掉', async () => {
+    const own = 'data:/images/onebot_10000_private_30001/b.jpg';
     const other = `data:/images/${GROUP_DIR}/a.png`;
-    const t = await boot({ imageSender: true, gateway: true, files: { [other]: PNG, [elsewhere]: JPEG } });
+    const t = await boot({ imageSender: true, gateway: true, files: { [other]: PNG, [own]: JPEG } });
     const message: OutgoingMessage = {
       sessionId: PRIVATE,
       source: 'agent',
       markup: true,
-      content: `一<image url="${other}"/>二<image url="${elsewhere}"/>`,
+      content: `一<image url="${other}"/>二<image url="${own}"/>`,
     };
     await t.dispatchInTurn(message, { content: '<占位>', sessionId: PRIVATE, platform: 'onebot', userId: '30001' });
     expect(message.content).toBe(`一<image url="${other}"/>二`);
@@ -1395,7 +1393,7 @@ describe('onebot 出站：她回复里的媒体标记', () => {
     expect(images.map(s => decode(s.data.file))).toEqual([JPEG]);
     expect(JSON.stringify(t.actions)).not.toContain(other);
     await until(() => t.imageNotes().length === 1);
-    expect(t.imageNotes().map(n => n.message.metadata?.ref)).toEqual([elsewhere]);
+    expect(t.imageNotes().map(n => n.message.metadata?.ref)).toEqual([own]);
   });
 });
 
@@ -1442,7 +1440,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
     expect(t.imageNotes()).toHaveLength(1);
   });
 
-  it.each(['url', 'history_ref'])('%s 写协议名大写的网址：照网址下载、内联发出', async key => {
+  it.each(['url', 'ref'])('%s 写协议名大写的网址：照网址下载、内联发出', async key => {
     const t = await boot({ imageSender: true });
     const url = `${httpBase.replace('http://', 'HTTP://')}/ok.png`;
     expect(await t.sendAttachment({ kind: 'image', [key]: url })).toMatchObject({ ok: true });
@@ -1494,7 +1492,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
     });
     const result = await t.sendAttachment({
       kind: 'image',
-      storage_uri: 'data:/images/onebot_10000_group_20001/a.png',
+      ref: 'data:/images/onebot_10000_group_20001/a.png',
     });
     expect(result).toHaveProperty('error');
     expect(t.imageNotes()).toEqual([]);
@@ -1503,7 +1501,7 @@ describe('onebot 出站：send_attachment 投递结果', () => {
   it('连接不可用：工具不报告成功，也不成功归档', async () => {
     const t = await boot({ imageSender: true, files: { 'data:/images/onebot_99999_group_20001/a.png': PNG } });
     const result = await t.sendAttachment(
-      { kind: 'image', storage_uri: 'data:/images/onebot_99999_group_20001/a.png' },
+      { kind: 'image', ref: 'data:/images/onebot_99999_group_20001/a.png' },
       'onebot:99999:group:20001',
     );
     expect(result).toHaveProperty('error');

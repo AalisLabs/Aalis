@@ -100,13 +100,6 @@ export default definePlugin({
 3. 其余带 `source` 的注入（定时任务、编排、空闲与主动发言、不延续调用的宿主通知、平台请求事件，以及不在入站回合里派出、没带 `fromTurn` 的子任务，如编排的工具节点、mcp-server 派的）：`autonomous`；
 4. 人亲手发来的消息（没有 `source`，含群里没点名、被频率触发挑中的插话，几条一起进来的也是）：`hand`，不论在哪个会话、是谁，几个人的话同在的一轮（授权身份是带等级的无主体）也是；授权身份没有账号、也不带等级的（没有人的消息）是她自己开口，失败关闭为 `autonomous`。
 
-### 这一轮的主体
-
-权限服务的 `principalOf(turn)` 定这一轮的主体（`owner` 或 `other`），媒体的取用判据据它判本机文件（见 [media 服务](../services/media.md)）。判据在类别之上按身份判（`principalKind`，与 `originKind` 同在 `authority-model.ts`）：
-
-- 类别为 `hand` 且这一轮的授权身份是 owner 为 `owner`，否则 `other`（有别人的话同在的一轮也是）。续做与子任务的类别随发起它的那一轮，授权身份是那一轮交来的，不另判：派它的若是 owner 建的定时任务，授权身份是 owner，类别却是 `autonomous`，主体为 `other`；
-- 其余（`autonomous`）为 `other`。
-
 ## 配置项
 
 - `config.owners`（`UserIdentity[]`）：owner 身份列表（owner = ∞，不在等级表内）。

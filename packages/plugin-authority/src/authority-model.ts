@@ -13,8 +13,7 @@
 //   5. 所属组里有条目覆盖这个操作    → 放行；否则门槛不够
 // 拒的不出审批卡；门槛不够的工具调用可以出卡，由够门槛的人批。
 // 确认轴（confirm/HITL）正交，不在此函数（owner 也受它约束，防注入借权）。
-// 内含 glob 工具 matchAnyCap（硬禁与组条目的匹配）、门槛、组名与条目的写法，以及工具调用发起回合的类别 originKind
-// 与这一轮的主体 principalKind。
+// 内含 glob 工具 matchAnyCap（硬禁与组条目的匹配）、门槛、组名与条目的写法，以及工具调用发起回合的类别 originKind。
 // ════════════════════════════════════════════════════════════
 
 /** owner 等级（∞）：不入等级轴，靠 owners 列表归属；任何有限门槛都压不过它（防自锁）。 */
@@ -130,13 +129,4 @@ export function originKind(turn: Turn): OriginKind {
   if (inbound.fromTurn) return originKind(turnOf(inbound.fromTurn));
   if (inbound.source !== undefined) return 'autonomous';
   return actor.userId || actor.level !== undefined ? 'hand' : 'autonomous';
-}
-
-/**
- * 这一轮的主体（契约见 api-authority 的 principalOf），是不是 owner 只在这里与审批服务按身份判：类别为 hand（含随发起它的那一轮的
- * 续做与子任务）且这一轮的授权身份是 owner 为 owner，其余为 other。授权身份是这一轮交来的：续做与子任务的取发起它的那一轮的
- */
-export function principalKind(turn: Turn, isOwner: (platform: string, userId?: string) => boolean): 'owner' | 'other' {
-  const { actor } = turn;
-  return originKind(turn) === 'hand' && isOwner(actor.platform, actor.userId) ? 'owner' : 'other';
 }

@@ -115,10 +115,6 @@ interface AuthorityService {
   // 不判是不是 owner，不按授权身份判。只有 hand 的一轮能出审批卡，由执行守卫判
   originOf(turn: OriginTurn): OriginKind;
 
-  // 这一轮的主体，定本地效果：类别为 hand 且这一轮的授权身份是 owner 的为 owner；续做与子任务的类别沿 fromTurn 随发起它的那一轮，
-  // 授权身份是那一轮交来的；其余为 other（有别人的话同在的一轮也是）
-  principalOf(turn: OriginTurn): 'owner' | 'other';
-
   // capability 统一闸：null 放行；否则是拒绝原因（字符串或文字对象，读法同 ExecutionGuard 的拒绝原因）
   // 裁决：deniedCapabilities(全局硬禁) > owner(∞) > 封禁(level < 0) > 用户 level >= 操作门槛 > 所属权限组覆盖；
   // 门槛取 config.authorityOverrides 里这个能力的 level，没有时取 request.level；组的放行条目取自 config.authorityGroups。
@@ -150,7 +146,7 @@ interface AuthorityService {
 }
 ```
 
-`OriginTurn` 是判发起类别与主体要的回合信息，取执行守卫上下文的五项。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
+`OriginTurn` 是判发起类别要的回合信息，取执行守卫上下文的五项。由入站消息拼一轮用 `originTurnOf`，调用方不各自拼：
 
 ```ts
 type OriginKind = 'hand' | 'autonomous'; // 人亲手发来的一轮（含它的续做与派出的子任务），或其余
@@ -171,7 +167,7 @@ function originTurnOf(
 ): OriginTurn;
 ```
 
-agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输入, 自己的权限服务选择)` 拼一轮，权限服务不在时怎么取只写在这个函数里。历史里别人的话、工具读进来的内容都不进这一轮的输入，引用与转发进某条输入的内容算发这条输入的人的。判据见 [plugin-authority](../plugins/plugin-authority.md#发起回合的类别)与[这一轮的主体](../plugins/plugin-authority.md#这一轮的主体)。
+agent 与回复里媒体标记的出站转换用 `originTurnOf(这一轮的输入, 自己的权限服务选择)` 拼一轮，权限服务不在时怎么取只写在这个函数里。历史里别人的话、工具读进来的内容都不进这一轮的输入，引用与转发进某条输入的内容算发这条输入的人的。判据见 [plugin-authority](../plugins/plugin-authority.md#发起回合的类别)。
 
 ## 守卫流程：门槛、确认与出卡
 

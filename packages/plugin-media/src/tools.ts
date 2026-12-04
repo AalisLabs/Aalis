@@ -1,40 +1,32 @@
 // ============================================================
 // tools.ts — analyze_image / update_image_description 工具
 //
-// 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（存储地址 / URL / data URI），
-// 以及把识别结果写回调用所在会话的历史消息。存储里的图先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的
-// 换成会话管理的取用判定，本机文件按这一轮的主体与授权身份），取用判定交给工具调用上下文的 approveFor（声明了 scoped，网址与
-// data URI 交空列表），过了再读一次、按文件头认格式。
+// 由 plugin-image-recognition 移植而来。让 agent 主动分析图片（会话里的媒体引用 / URL / data URI，或本机文件），
+// 以及把识别结果写回调用所在会话的历史消息。会话里的图先过媒体判据（@aalis/api-media 的 mediaScopeOf：别的会话的
+// 换成会话管理的取用判定），本机文件按读交触及的判定，都交给工具调用上下文的 approveFor（声明了 scoped，网址与 data URI 交
+// 空列表），过了再读一次、按文件头认格式。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
-import type { AuthorityService } from '@aalis/api-authority';
 import type { Events } from '@aalis/api-events';
 import { mediaRef, mediaScopeOf } from '@aalis/api-media';
 import type { MemoryService } from '@aalis/api-memory';
+import type { ReachService } from '@aalis/api-reach';
 import type { SessionManagerService, TakeVerdict } from '@aalis/api-session-manager';
-import { isHostAbsolutePath, isStorageNotFound, isStorageUri, isWebUrl } from '@aalis/api-storage';
-import { type BoundTools, wrapUntrustedContent } from '@aalis/api-tools';
+import { type BoundStorage, isStorageNotFound, isStorageUri, isWebUrl, localCall } from '@aalis/api-storage';
+import { type BoundTools, type ToolCallContext, wrapUntrustedContent } from '@aalis/api-tools';
 import type { ServiceSelection } from '@aalis/core';
 import { toSource } from '@aalis/schema-i18n';
 import { AttachmentRefKind, buildAttachmentRefMatcher, formatAttachmentRef, type Message } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
 import { readSourceBytes } from './ffmpeg.js';
-import { getMediaRuntime } from './runtime.js';
 import type { MediaServiceImpl } from './service.js';
 
 /** 过不了媒体判据时回给模型的话：先判后读，存储里有没有、是不是图片都回这一句 */
 const OUT_OF_SCOPE =
-  '这张图不在这一轮能看的范围里：本机文件要这一轮里的话都是 owner 说的，或是 owner 授权的自动运行且会话里没有别人；会话媒体目录里认不出是哪个会话的也不能看';
+  '这张图不在这一轮能看的范围里：只认会话里的媒体引用（工具结果或历史里的 ref），认不出是哪个会话的也不能看；本机文件用 path';
 /** 判媒体归属与回写图片描述回看的历史条数 */
 const HISTORY_LIMIT = 200;
-
-/**
- * 存储里没有这个文件时回给模型的话，相对路径过不了判据时也回它（不透露文件在不在）：相对路径归到了工作区，写成
- * `data/images/…` 的多半是想写存储地址
- */
-const notFound = (uri: string) =>
-  `找不到 ${uri}：相对路径按工作区（workspace:/）找，别处的图要写带根名的存储地址，如 data:/images/…`;
 
 /** agent 传入的图片来源：历史里的 `[图片(: desc)? | ref:xxx]` 占位符取出其中的引用，其余取原文，都去掉首尾空白 */
 function imageRefOf(input: string): string {
@@ -66,25 +58,65 @@ function recentHistory(service: MemoryService, sessionId: string): Promise<Messa
 
 /**
  * 工具登记用到的能力：登记门面 tools；update_image_description 回写历史的 memory 与发改写通知的 events；判媒体归属的
- * 会话管理（本插件必需它）、权限和记忆（这两样缺席时判据按它的约定取值）。存储取自媒体运行时
+ * 会话管理（本插件必需它）与记忆（缺席时历史为空）；读图的存储（本插件必需它）；本机文件的触及（缺席时用不了 path）
  */
 interface ToolsCaps {
   tools: ServiceSelection<BoundTools>;
   memory: ServiceSelection<MemoryService>;
   events: ServiceSelection<Events>;
   sessionManager: ServiceSelection<SessionManagerService>;
-  authority: ServiceSelection<AuthorityService>;
+  storage: ServiceSelection<BoundStorage>;
+  reach: ServiceSelection<ReachService>;
 }
 
 export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void {
-  const { tools, sessionManager, authority } = caps;
+  const { tools, sessionManager } = caps;
 
   /** 媒体判据要的服务：每次判时按一次调用交给 mediaScopeOf */
   const scopeServices = {
     sessionManager,
-    authority,
     history: async (sessionId: string) => (caps.memory.present ? recentHistory(caps.memory.use, sessionId) : []),
   };
+
+  /**
+   * 这次调用要看的图：path 是本机文件，按读交判定（门槛与出卡由权限守卫判），过了经本机文件视图读；image 只按取出的引用判一次，
+   * 网址与 data URI（`data:/…` 是存储地址）原样交出，会话里的图先判后读，别的会话的经取用判定，不取别的会话的东西的交空列表。
+   * 读出的按文件头认是图片后换成 data URI。判定不许、读不到或不是图片的交回给模型的话
+   */
+  async function imageOf(
+    args: Record<string, unknown>,
+    callCtx: ToolCallContext,
+  ): Promise<{ url: string } | { error: string }> {
+    const path = args.path as string | undefined;
+    const image = args.image as string | undefined;
+    let bytes: Uint8Array;
+    if (path) {
+      const local = await localCall({ reach: caps.reach.use, storage: caps.storage.use }, callCtx);
+      const target = local.credential.at(path);
+      bytes = (await (await local.open([{ effect: 'read', path: target }])).readFile(target)) as Uint8Array;
+    } else if (image) {
+      const ref = imageRefOf(image);
+      const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
+      const uri = direct ? undefined : mediaRef(ref);
+      if (!direct && !uri) return { error: 'image 要写会话里的媒体引用或网址；本机文件用 path' };
+      const take: readonly TakeVerdict[] | undefined = uri ? await mediaScopeOf(callCtx, scopeServices)(uri) : [];
+      if (!take) return { error: OUT_OF_SCOPE };
+      const verdict = await callCtx.approveFor(take);
+      if (!verdict.ok) return { error: toSource(verdict.reason) };
+      if (!uri) return { url: ref };
+      try {
+        bytes = (await caps.storage.use.readFile(uri)) as Uint8Array;
+      } catch (err) {
+        if (!isStorageNotFound(err)) throw err;
+        return { error: `找不到 ${uri}` };
+      }
+    } else {
+      return { error: '必须提供 image 或 path' };
+    }
+    const format = detectMediaFormat(bytes.subarray(0, FILE_HEAD_BYTES));
+    if (format?.kind !== 'image') return { error: '目标不是图片（文件内容不是受支持的图片格式）' };
+    return { url: `data:${format.mime};base64,${Buffer.from(bytes).toString('base64')}` };
+  }
 
   tools.use.register({
     definition: {
@@ -92,10 +124,8 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
       function: {
         name: 'analyze_image',
         description:
-          '查看一张图片或动图的内容：历史消息里的 `[图片 | ref:…]` 指针、本地文件（storage URI）或网络 URL 都可以。' +
-          '存储里的图能看本会话收到或产生的；别的会话的按 owner 给这个会话设的取用范围；' +
-          '不属于任何会话的本机文件要这一轮里的话都是 owner 说的，' +
-          '或这一轮是按 owner 的授权自动运行的（如她建的定时任务）而所在会话里没有别人。\n' +
+          '查看一张图片或动图的内容：image 写会话里的媒体引用（工具结果里的 ref、历史消息里的 `[图片 | ref:…]`）或网络 URL，' +
+          '本机文件用 path。会话里的图能看本会话收到或产生的；别的会话的按 owner 给这个会话设的取用范围。\n' +
           '按当前配置交付：或把图片直接随结果交给你查看（此时 prompt/detail_level 不生效；若你看不到图片，请如实说明），' +
           '或返回图像识别模型的文字描述。\n' +
           '支持自定义提示词，例如：「提取图中所有文字」「描述 UI 布局」「找到按钮位置」等。\n' +
@@ -114,10 +144,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           properties: {
             image: {
               type: 'string',
-              description:
-                '图片来源：历史里的 `[图片 | ref:…]` 引用、存储地址（如 data:/images/<会话目录>/<写入方>/<文件>、' +
-                'tmp:/browser/...）或网络 URL。相对路径按工作区（workspace:/）找，别处的图要写带根名的存储地址。',
+              description: '图片来源：会话里的媒体引用（工具结果里的 ref、历史里的 `[图片 | ref:…]`）或网络 URL。',
             },
+            path: { type: 'string', description: '本机的图片文件：绝对路径，或相对当前目录的路径。' },
             prompt: { type: 'string', description: '分析提示词（可选）。数学/代码/表格类务必写明具体要求。' },
             task: { type: 'string', description: '本次分析需求（可选）。' },
             context: { type: 'string', description: '补充上下文（可选）。' },
@@ -129,7 +158,7 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
                 '数学/物理/化学题目显式传 professional 以获得严格 LaTeX 与几何识别。',
             },
           },
-          required: ['image'],
+          required: [],
         },
       },
     },
@@ -139,7 +168,6 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
     scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const imageInput = String(args.image);
         const customPrompt = (args.prompt as string) || undefined;
         const task = (args.task as string) || undefined;
         const extraContext = (args.context as string) || undefined;
@@ -159,39 +187,9 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           .filter(Boolean)
           .join('\n');
 
-        // 只按取出的引用判一次：网址与 data URI（`data:/…` 是存储地址）直接用；相对路径与 file_* 工具一致归到 `workspace:/`，
-        // 不按首段补成别的根；本机路径不收。存储里的图先判后读：别的会话的经取用判定（门槛与出卡由权限守卫判），不取别的会话的
-        // 东西的交空列表；过了整读一次、按文件头认格式与 mime
-        const ref = imageRefOf(imageInput);
-        let uri: string | undefined;
-        let take: readonly TakeVerdict[] = [];
-        const direct = isWebUrl(ref) || (ref.startsWith('data:') && !isStorageUri(ref));
-        if (!direct) {
-          const relative = !ref.includes(':/') && !isHostAbsolutePath(ref);
-          uri = mediaRef(relative ? `workspace:/${ref}` : ref);
-          if (!uri || !isStorageUri(uri)) {
-            return JSON.stringify({ error: '图片来源要写历史引用、存储地址或网址，不能写本机路径' });
-          }
-          const judged = await mediaScopeOf(callCtx, scopeServices)(uri);
-          if (!judged) return JSON.stringify({ error: relative ? notFound(uri) : OUT_OF_SCOPE });
-          take = judged;
-        }
-        const verdict = await callCtx.approveFor(take);
-        if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
-        let imageUrl = ref;
-        if (uri) {
-          let buf: Uint8Array;
-          try {
-            buf = (await getMediaRuntime().storage.readFile(uri)) as Uint8Array;
-          } catch (err) {
-            if (!isStorageNotFound(err)) throw err;
-            return JSON.stringify({ error: notFound(uri) });
-          }
-          const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
-          if (format?.kind !== 'image')
-            return JSON.stringify({ error: '目标不是图片（文件内容不是受支持的图片格式）' });
-          imageUrl = `data:${format.mime};base64,${Buffer.from(buf).toString('base64')}`;
-        }
+        const source = await imageOf(args, callCtx);
+        if ('error' in source) return JSON.stringify(source);
+        const imageUrl = source.url;
 
         // 这次调用的主模型能看图（acceptsImages，agent 按模型登记的能力填）且交付不是转文字：图片随工具结果交出
         // （规范化 + 动图抽帧与当轮附件同一出口），不经识别模型。不能看图的会话与只读 content 的
@@ -217,8 +215,8 @@ export function registerMediaTools(caps: ToolsCaps, svc: MediaServiceImpl): void
           return {
             content: JSON.stringify({
               ok: true,
-              image: imageInput,
-              note: '图片已在本回合直接呈现给你；历史中不保留图片本身，需要时按 image 引用重新查看',
+              ...(args.path ? { path: args.path } : { image: args.image }),
+              note: '图片已在本回合直接呈现给你；历史中不保留图片本身，需要时按原来的来源重新查看',
             }),
             images,
           };

@@ -754,7 +754,7 @@ function runBrowserTools(caps: Caps): void {
       function: {
         name: 'browser_screenshot',
         description:
-          '对当前浏览器页面截图。PNG 一律落盘，结果里恒带 storage_uri，可交给看图工具（如有）查看或用 send_attachment 发送；你能看图时截图同时随结果呈现给你。',
+          '对当前浏览器页面截图。PNG 一律落盘，结果里恒带 ref，可交给看图工具（如有）查看或用 send_attachment 发送；你能看图时截图同时随结果呈现给你。',
         parameters: {
           type: 'object',
           properties: {
@@ -791,7 +791,7 @@ function runBrowserTools(caps: Caps): void {
         const png = Buffer.from(buffer);
         // 交付形态（定死）：base64 绝不进 content——整张 PNG 的 base64 有几十万字符，
         // 模型看不到图，还会灌满上下文并落进历史。所以一律先落盘 tmp 根拿 URI，
-        // content 恒带 storage_uri；调用方接得住图（agent 工具循环）时再把图随结果附上，
+        // content 恒带 ref；调用方接得住图（agent 工具循环）时再把图随结果附上，
         // note 按两条路分别写实：接得住写「图已随结果附上」，接不住写「图未随结果附上」。
         // 文件名取内容 sha256 前 16 位：同一张图重截复用同一文件，零增量。
         // 只有落盘失败才退回只给 images。base64 只在真要交图的分支上现算。
@@ -805,19 +805,19 @@ function runBrowserTools(caps: Caps): void {
           logger.warn(`截图落盘失败: ${err instanceof Error ? err.message : String(err)}`);
         }
         if (storedUri) {
-          const meta = { ok: true, url: slot.url, size: png.length, storage_uri: storedUri };
+          const meta = { ok: true, url: slot.url, size: png.length, ref: storedUri };
           if (callCtx.acceptsImages) {
             return {
               content: JSON.stringify({
                 ...meta,
-                note: '图已随结果附上；若你看不到图，可把 storage_uri 交给看图工具（如有）或 send_attachment',
+                note: '图已随结果附上；若你看不到图，可把 ref 交给看图工具（如有）或 send_attachment',
               }),
               images: [`data:image/png;base64,${png.toString('base64')}`],
             };
           }
           return JSON.stringify({
             ...meta,
-            note: '图未随结果附上，可把 storage_uri 交给看图工具（如有）查看或 send_attachment 发送',
+            note: '图未随结果附上，可把 ref 交给看图工具（如有）查看或 send_attachment 发送',
           });
         }
         if (callCtx.acceptsImages) {

@@ -1,58 +1,33 @@
 // ============================================================
 // scope.ts — 媒体判据：一次调用能取哪些存储里的媒体
 //
-// 按目标分三类：会话媒体目录里的按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话（含与本会话树
-// 撞名的）交还给调用方判；不在任何会话媒体目录下的本机文件交给调用方给的本机文件判定，历史里记过的也一样。第一方的判据是
-// mediaScopeOf：别的会话的换成会话管理的取用判定（api-session-manager 的 takeFrom），本机文件按本机文件判法
-// localFileInScope 当场判；发媒体、看图的工具把交还的判定交给工具调用上下文的 approveFor，回复里的媒体标记只认在取用范围内的。
+// 只认会话媒体目录里的：按目录名反查会话，本会话树的与调用所在会话历史里系统记下的能取，别的会话（含与本会话树撞名的）交还
+// 给调用方判；不在任何会话媒体目录下的存储地址一律不能取（本机文件用真实路径，经触及判）。第一方的判据是 mediaScopeOf：别的
+// 会话的换成会话管理的取用判定（api-session-manager 的 takeFrom）；发媒体、看图的工具把交还的判定交给工具调用上下文的
+// approveFor，回复里的媒体标记只认在取用范围内的。
 //
 // 判据按写入方的目录约定判归属，不是隔离：同一个根里的符号链接，或能往本会话目录写文件的工具，都能把别处的媒体伪装成
 // 本会话的。会话目录名取自 session-media 的 sessionDirName，换法有损（见它的说明）：种类目录与反查会话的目录名按大小写折叠比
 // （大小写不敏感的卷上读到的是同一个目录），几个会话落进同一个目录时，本会话树以外的每个都要过取用判定，与本会话树撞名也一样。
 // ============================================================
 
-import type { AuthorityService, InboundTurn, UserIdentity } from '@aalis/api-authority';
-import {
-  roomClass,
-  rootSessionOf,
-  type SessionManagerService,
-  type TakeVerdict,
-  takeFrom,
-} from '@aalis/api-session-manager';
+import { rootSessionOf, type SessionManagerService, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
 import { isHostAbsolutePath, isStorageUri, isWebUrl, parseStorageUri } from '@aalis/api-storage';
 import type { ServiceSelection } from '@aalis/core';
 import { type ArchivedAttachment, type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { MEDIA_KIND_DIRS, sessionDirName } from './session-media.js';
 
-/**
- * 一次调用：所在的会话、平台、这一轮的授权身份与入站回合，字段同工具调用上下文；没有授权身份的是无主体（账号为空串）。
- * 本机文件判法拿它取这一轮的主体
- */
+/** 一次调用：所在的会话 */
 export interface MediaScopeCall {
-  sessionId: string;
-  platform?: string;
-  actor: UserIdentity;
-  inbound?: InboundTurn;
+  readonly sessionId: string;
 }
 
 /** 判据要的几样，由调用方按这一次调用给 */
 export interface MediaScopeDeps {
   /** 会话表：会话管理在场才给，判会话树与按目录名反查会话；不给时只认调用所在会话，别的会话的媒体一律不能取 */
   sessions?: Pick<SessionManagerService, 'getSession' | 'listSessions'>;
-  /** 不在任何会话媒体目录下的本机文件能不能取，第一方见 {@link mediaScopeOf} */
-  local: () => boolean;
   /** 某会话最近的历史（第一方取 200 条）：记忆不在时为空 */
   history: (sessionId: string) => Promise<readonly Message[]>;
-}
-
-/** 本机文件判法要的几样 */
-export interface LocalFileDeps {
-  /** 这一轮的主体（api-authority 的 principalOf）：权限服务不在时恒为 other */
-  principalOf: (call: MediaScopeCall) => 'owner' | 'other';
-  /** owner 判定：权限服务不在时恒为否 */
-  isOwner: (platform: string, userId: string) => boolean;
-  /** 会话表：会话管理在场才给；不给时判不出受众，非人回合的条款不放行 */
-  sessions?: Pick<SessionManagerService, 'getSession'>;
 }
 
 /** 会话媒体的目录，会话目录在它们下面：各种类的目录（{@link MEDIA_KIND_DIRS}）与浏览器截图的 `tmp:/browser` */
@@ -64,7 +39,7 @@ const fold = (name: string) => name.toUpperCase().toLowerCase();
 /**
  * 媒体地址规整成可比的形态：网址（api-storage 的 isWebUrl：http、https，协议名不分大小写）原样；存储地址规整（消 `.`、
  * `..`）；其余不是网址也不是存储地址的（相对路径、本机路径含盘符路径、`file://`、data URI，以及带反斜杠的：有的系统按
- * 目录分隔解析它）没有。`base64://…` 按根名 base64 的存储地址交出，算本机文件，没有这个根，读不出
+ * 目录分隔解析它）没有。`base64://…` 按根名 base64 的存储地址交出，不在会话媒体目录下，取不了
  */
 export function mediaRef(input: string): string | undefined {
   const s = input.trim();
@@ -96,20 +71,18 @@ export function historyMediaRefs(messages: readonly Message[]): string[] {
 
 /**
  * 这次调用能不能取 target（存储地址，判据先按 {@link mediaRef} 规整，调用方读规整后的那个）：能取时交还还要过取用判定的会话
- *（没有的是空列表），不能取时没有。按目标分三类。会话媒体目录（`data:/{images,audios,videos,files}/<目录>/`、
- * `tmp:/browser/<目录>/`）里的按目录名在本会话树（根会话加它的全部子会话）与会话表里反查会话（按大小写折叠比，几个会话撞同一个
- * 目录时取并集）：
+ *（没有的是空列表），不能取时没有。只认会话媒体目录（`data:/{images,audios,videos,files}/<目录>/`、`tmp:/browser/<目录>/`）
+ * 里的，按目录名在本会话树（根会话加它的全部子会话）与会话表里反查会话（按大小写折叠比，几个会话撞同一个目录时取并集）：
  * 1. 反查出的会话都在本会话树里，或等于调用所在会话历史里系统记下的引用（{@link historyMediaRefs}）：能取，没有要判的。先比目录，
  *    不中再读历史；
- * 2. 反查出本会话树以外的会话（与本会话树撞名的也算）：交还这些会话，都要过取用判定，本会话树的不交；一个会话都反查不到时不能；
- * 3. 不在任何会话媒体目录下的：按 local，过了能取、没有要判的，调用所在会话历史里记过的也一样：本机文件按地址取到的是此刻的
- *    内容，不一定是当初收发的那份。
+ * 2. 反查出本会话树以外的会话（与本会话树撞名的也算）：交还这些会话，都要过取用判定，本会话树的不交；一个会话都反查不到时不能。
  *
- * 媒体目录按整棵会话树（子任务里能用发起它的群里的图），历史只取调用所在会话
+ * 不在任何会话媒体目录下的不能，调用所在会话历史里记过的也一样。媒体目录按整棵会话树（子任务里能用发起它的群里的图），历史只取
+ * 调用所在会话
  */
 export async function mediaInScope(
   target: string,
-  call: Pick<MediaScopeCall, 'sessionId'>,
+  call: MediaScopeCall,
   deps: MediaScopeDeps,
 ): Promise<readonly string[] | undefined> {
   const uri = mediaRef(target);
@@ -118,58 +91,32 @@ export async function mediaInScope(
   const { root, segments } = parseStorageUri(uri);
   const dir =
     segments.length >= 3 && SESSION_MEDIA_DIRS.has(`${root}:/${fold(segments[0])}`) ? fold(segments[1]) : undefined;
+  if (dir === undefined) return undefined;
   const tree = sessionTree(call.sessionId, sessions);
   const named = (id: string) => fold(sessionDirName(id)) === dir;
-  const mine = dir !== undefined && [...tree].some(named);
-  const others =
-    dir === undefined
-      ? []
-      : (sessions?.listSessions() ?? []).map(({ id }) => id).filter(id => !tree.has(id) && named(id));
+  const mine = [...tree].some(named);
+  const others = (sessions?.listSessions() ?? []).map(({ id }) => id).filter(id => !tree.has(id) && named(id));
   if (mine && others.length === 0) return [];
-  if (dir === undefined) return deps.local() ? [] : undefined;
   if (historyMediaRefs(await deps.history(call.sessionId)).includes(uri)) return [];
   return others.length > 0 ? others : undefined;
 }
 
 /**
  * 第一方的判据：交出这次调用判 target 的函数（{@link mediaInScope}）。能取时交还要过的取用判定：别的会话的媒体每个候选换成会话
- * 管理的取用判定（takeFrom，当前会话是调用所在会话），不看身份；不能取时没有。本机文件按这次调用的授权身份当场判
- *（{@link localFileInScope}，主体取权限服务的 principalOf）。工具把交还的判定交给工具调用上下文的 approveFor；回复里的标记
- * 只认全部在取用范围内的。权限服务不在时主体是 other、没人是 owner
+ * 管理的取用判定（takeFrom，当前会话是调用所在会话），不看身份；不能取时没有。工具把交还的判定交给工具调用上下文的 approveFor；
+ * 回复里的标记只认全部在取用范围内的
  */
 export function mediaScopeOf(
   call: MediaScopeCall,
   services: {
     sessionManager: Pick<ServiceSelection<SessionManagerService>, 'present' | 'use'>;
-    authority: Pick<ServiceSelection<AuthorityService>, 'present' | 'use'>;
     history: MediaScopeDeps['history'];
   },
 ): (target: string) => Promise<readonly TakeVerdict[] | undefined> {
-  const { sessionManager, authority, history } = services;
-  const sessions = sessionManager.present ? sessionManager.use : undefined;
-  const localDeps: LocalFileDeps = {
-    principalOf: turn =>
-      authority.present ? authority.use.principalOf({ ...turn, platform: turn.platform ?? '' }) : 'other',
-    isOwner: (platform, userId) => authority.present && authority.use.isOwner(platform, userId),
-    sessions,
-  };
-  const deps: MediaScopeDeps = { sessions, local: () => localFileInScope(call, localDeps), history };
+  const { sessionManager, history } = services;
+  const deps: MediaScopeDeps = { sessions: sessionManager.present ? sessionManager.use : undefined, history };
   return async target =>
     (await mediaInScope(target, call, deps))?.map(id => takeFrom(sessionManager, call.sessionId, id));
-}
-
-/**
- * 不属于任何会话的本机文件（存储里不在会话媒体目录下的文件）这次调用能不能取：这一轮的主体是 owner（owner 亲手那一轮，说过话的
- * 都是 owner，含它的续做与它派的子任务）；或这一轮的授权身份是 owner、所在会话的房间类别不是 room（非人回合的条款，如 owner 自己
- * 会话里的定时任务、按 owner 跑的编排、MCP 服务端的调用）
- */
-export function localFileInScope(call: MediaScopeCall, deps: LocalFileDeps): boolean {
-  if (deps.principalOf(call) === 'owner') return true;
-  const { sessions, isOwner } = deps;
-  const { actor } = call;
-  if (!sessions || !actor.userId || !isOwner(actor.platform, actor.userId)) return false;
-  const lookup = (id: string) => sessions.getSession(id);
-  return roomClass(lookup(call.sessionId), lookup, isOwner) !== 'room';
 }
 
 /** 会话树的全部会话 id：根会话与它的全部子会话，连同调用所在的会话；会话管理不在时只有它自己 */

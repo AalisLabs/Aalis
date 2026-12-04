@@ -5,11 +5,13 @@ import { contributions } from '../../packages/api-contributions/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import type { CommandRegistry } from '../../packages/plugin-commands/src/commands.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
 import drawPlugin from '../../packages/plugin-draw/src/index.js';
 import hooksPlugin from '../../packages/plugin-hooks/src/index.js';
+import imageSenderPlugin from '../../packages/plugin-image-sender/src/index.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 
 // ════════════════════════════════════════════════════════════
@@ -43,10 +45,10 @@ function probe(name: string, types: Array<{ id: string; label: string }>, handle
 }
 
 /**
- * 装 plugin-commands 与只有 clear/clearAll 的记忆替身，不装存储；noContributions 时只装钩子插件、不装贡献点插件；draw 时
- * 另装绘图（附件的写入方之一）
+ * 装 plugin-commands 与只有 clear/clearAll 的记忆替身，不装存储；noContributions 时只装钩子插件、不装贡献点插件；writers 时
+ * 另装附件的写入方里的绘图与发附件（会话管理是空替身）
  */
-async function world(opts: { probes?: ReturnType<typeof probe>[]; noContributions?: boolean; draw?: boolean } = {}) {
+async function world(opts: { probes?: ReturnType<typeof probe>[]; noContributions?: boolean; writers?: boolean } = {}) {
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   if (opts.noContributions) {
@@ -62,7 +64,11 @@ async function world(opts: { probes?: ReturnType<typeof probe>[]; noContribution
   // /help 按权限服务列出调用者能用的指令；这里测的是类型说明，给一个放行的替身
   host.provide.use(authority, { authorize: () => null } as unknown as AuthorityService);
   for (const definition of opts.probes ?? []) await app.plugin(definition);
-  if (opts.draw) await app.plugin(drawPlugin, {});
+  if (opts.writers) {
+    host.provide.use(sessionManager, {} as never);
+    await app.plugin(drawPlugin, {});
+    await app.plugin(imageSenderPlugin);
+  }
   await app.plugin(commandsPlugin, {});
   const registry = host.commands.use as unknown as CommandRegistry;
   expect(registry.get('clear'), '内置指令随 plugin-commands 激活登记，登记返回时已在').toBeDefined();
@@ -156,10 +162,11 @@ describe('/clear 显式指定的类型没有处理者', () => {
     expect(await exec('/clear all -t zz-kind -t context')).toBe(['所有消息历史和归档已清空', note].join('\n'));
   });
 
-  it('存储不在：附件的写入方（绘图）不出失败行，/clear 只清消息历史，-t image 照实说明未清理', async () => {
-    const { exec } = await world({ draw: true });
+  it('存储不在：附件的写入方（绘图、发附件）不出失败行，/clear 只清消息历史，-t image、-t audio 照实说明未清理', async () => {
+    const { exec } = await world({ writers: true });
     expect(await exec('/clear')).toBe('当前会话消息历史已清空');
     expect(await exec('/clear -t image')).toBe(`图片缓存：${NO_HANDLER}，未清理`);
+    expect(await exec('/clear -t audio')).toBe(`语音缓存：${NO_HANDLER}，未清理`);
   });
 
   it('不指定类型的 /clear 与 /clear all 不追加任何说明', async () => {

@@ -22,8 +22,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 画→出站请求→编码 链路测试（真 App/storage/process/Chromium/ffmpeg）：
-//   draw_animation 出 GIF storage_uri
-//   → send_attachment(storage_uri) 解析并 emit outbound:message（平台确认由 fixture 模拟）
+//   draw_animation 出 GIF 的 ref
+//   → send_attachment(ref) 解析并 emit outbound:message（平台确认由 fixture 模拟）
 //   → adapter 出站两步（cacheOneAttachment 落盘改写 + 物化成 base64:// 内联的消息段）
 //   → 消息段里的 base64 解出来是合法 GIF89a。
 // 这是进入 OneBot WebSocket 之前的本地编码链路，不验证实际平台送达。
@@ -87,7 +87,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       ),
     );
     expect(drawn.error).toBeUndefined();
-    expect(drawn.uri).toMatch(/^data:\/images\/onebot_t_group_7\/draw\//);
+    expect(drawn.ref).toMatch(/^data:\/images\/onebot_t_group_7\/draw\//);
 
     // 2. 捕获出站请求；模拟适配器确认，让本测试继续验证后续本地编码。
     const outbound: Array<{ sessionId: string; attachments?: Array<{ kind: string; data: string }> }> = [];
@@ -96,7 +96,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
       msg.delivery = Promise.resolve({ ok: true });
     });
     const sent = JSON.parse(
-      await handlers.send_attachment({ kind: 'image', storage_uri: drawn.uri }, toolContext({ sessionId: session })),
+      await handlers.send_attachment({ kind: 'image', ref: drawn.ref }, toolContext({ sessionId: session })),
     );
     expect(sent.ok).toBe(true);
     expect(outbound).toHaveLength(1);

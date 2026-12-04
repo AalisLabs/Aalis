@@ -1,7 +1,7 @@
 import type { Logger, ServiceView } from '@aalis/core';
 import { App, services } from '@aalis/core';
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthorityService, ExecutionGuard, OriginTurn } from '../../packages/api-authority/src/index.js';
+import type { ExecutionGuard } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { LLMModel } from '../../packages/api-llm/src/index.js';
 import type { DescribeInput, MediaProcessor } from '../../packages/api-media/src/index.js';
@@ -11,9 +11,8 @@ import {
   type SessionManagerService,
   TAKE_UNKNOWN,
 } from '../../packages/api-session-manager/src/index.js';
-import type { StorageService } from '../../packages/api-storage/src/index.js';
+import type { BoundStorage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallRequest, tools, wrapUntrustedContent } from '../../packages/api-tools/src/index.js';
-import { principalKind } from '../../packages/plugin-authority/src/authority-model.js';
 import { setMediaRuntime } from '../../packages/plugin-media/src/runtime.js';
 import type { MediaConfigResolved, MediaServiceCaps } from '../../packages/plugin-media/src/service.js';
 import { MediaServiceImpl } from '../../packages/plugin-media/src/service.js';
@@ -182,7 +181,7 @@ describe('analyze_image：按交付形态返回图片或文字', () => {
     // media 自己取不到对话模型：交付只看工具上下文的 acceptsImages
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith(vision));
     const calls = withFakeVision(svc);
-    registerMediaTools({ ...host, sessionManager: ref(), authority: ref() }, svc);
+    registerMediaTools({ ...host, sessionManager: ref(), storage: ref(), reach: ref() }, svc);
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
     registry.setExecutionGuard(passing);
@@ -314,7 +313,7 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
   async function analyze(
     files: Record<string, Uint8Array>,
     image: string,
-    opts: { delivery: 'passthrough' | 'describe'; call?: ToolCallRequest; sessions?: SessionInfo[]; owner?: boolean },
+    opts: { delivery: 'passthrough' | 'describe'; call?: ToolCallRequest; sessions?: SessionInfo[] },
   ) {
     const app = new App({ logLevel: 'error' });
     provideEvents(app);
@@ -336,12 +335,10 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
       readFileRange: async () => {
         throw new Error('只整读一次，不另读文件头');
       },
-    } as unknown as StorageService;
-    // 读存储取自媒体运行时
+    } as unknown as BoundStorage;
     setMediaRuntime({ proc: {} as never, storage: storageStub, network: {} as never });
     // 会话管理的取用规则是一律不放行的替身：取用规则本身由 session-take-rule 钉住
     const sessions = new Map((opts.sessions ?? []).map(info => [info.id, info]));
-    const isOwner = () => opts.owner === true;
     registerMediaTools(
       {
         ...host,
@@ -350,10 +347,8 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
           listSessions: () => [...sessions.values()],
           canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
         } as unknown as SessionManagerService),
-        authority: fixedRef({
-          isOwner,
-          principalOf: (turn: OriginTurn) => principalKind(turn, isOwner),
-        } as unknown as AuthorityService),
+        storage: fixedRef(storageStub),
+        reach: ref(),
       },
       svc,
     );
@@ -400,51 +395,18 @@ describe('analyze_image：存储里的图先过媒体判据、读一次、核文
     expect(calls).toHaveLength(0);
   });
 
-  /** owner 在只有自己的会话里调用：本机文件能取，读不读、读哪个只看来源怎么规整 */
-  const ownCall = toolRequest({ sessionId: 's', platform: 'test', userId: 'u1', acceptsImages: true });
-
   it.each([
-    ['out.png', 'workspace:/out.png'],
-    ['./pics/out.png', 'workspace:/pics/out.png'],
-  ])('相对路径（%s）与 file_* 工具一致归到工作区：读 %s', async (image, uri) => {
-    const { result, reads } = await analyze({ [uri]: PNG }, image, {
-      delivery: 'passthrough',
-      call: ownCall,
-      owner: true,
-    });
-    expect(result.images).toEqual([`data:image/png;base64,${Buffer.from(PNG).toString('base64')}`]);
-    expect(reads).toEqual([uri]);
-  });
-
-  it('data/images/… 不按首段补成存储地址，当成工作区路径；找不到时回错误，提示存储地址的写法', async () => {
-    const { result, calls, reads } = await analyze({ 'data:/images/s/cat.png': PNG }, 'data/images/s/cat.png', {
+    'out.png',
+    'data/images/s/cat.png',
+    '/srv/pics/cat.png',
+    'C:\\pics\\cat.png',
+  ])('image 写成相对路径或本机路径（%s）：回「本机文件用 path」，不读文件', async image => {
+    const { result, calls, reads } = await analyze({ 'data:/images/s/cat.png': PNG }, image, {
       delivery: 'describe',
-      call: ownCall,
-      owner: true,
+      call: toolRequest({ sessionId: 's', platform: 'test', userId: 'u1' }),
     });
-    expect(JSON.parse(result.content).error).toBe(
-      '找不到 workspace:/data/images/s/cat.png：相对路径按工作区（workspace:/）找，别处的图要写带根名的存储地址，如 data:/images/…',
-    );
+    expect(JSON.parse(result.content).error).toBe('image 要写会话里的媒体引用或网址；本机文件用 path');
     expect(calls).toHaveLength(0);
-    expect(reads).toEqual(['workspace:/data/images/s/cat.png']);
-  });
-
-  it('房间里写成相对路径：判据不放行时同样提示存储地址的写法，不读文件', async () => {
-    const image = `data/images/${GROUP_DIR}/onebot/0123456789abcdef.png`;
-    const { result, reads } = await analyze({ [`data:/images/${GROUP_DIR}/onebot/0123456789abcdef.png`]: PNG }, image, {
-      delivery: 'describe',
-      call: toolRequest({ sessionId: GROUP, platform: 'onebot', userId: '90002' }),
-      sessions: [storedRoom(GROUP) as unknown as SessionInfo],
-    });
-    expect(JSON.parse(result.content).error).toBe(
-      `找不到 workspace:/${image}：相对路径按工作区（workspace:/）找，别处的图要写带根名的存储地址，如 data:/images/…`,
-    );
-    expect(reads).toEqual([]);
-  });
-
-  it.each(['/srv/pics/cat.png', 'C:\\pics\\cat.png'])('本机路径（%s）：回「不能写本机路径」，不读文件', async image => {
-    const { result, reads } = await analyze({}, image, { delivery: 'describe', call: ownCall, owner: true });
-    expect(JSON.parse(result.content).error).toBe('图片来源要写历史引用、存储地址或网址，不能写本机路径');
     expect(reads).toEqual([]);
   });
 
@@ -482,7 +444,10 @@ describe('update_image_description：只改调用所在会话', () => {
     await app.plugin(sessionValuesPlugin({}));
     await app.plugin(toolsPlugin);
     const svc = new MediaServiceImpl(makeCaps([]), cfgWith({}));
-    registerMediaTools({ ...host, memory: fixedRef(memoryStub), sessionManager: ref(), authority: ref() }, svc);
+    registerMediaTools(
+      { ...host, memory: fixedRef(memoryStub), sessionManager: ref(), storage: ref(), reach: ref() },
+      svc,
+    );
     const registry = host.services.use.get(tools);
     if (!registry) throw new Error('tools 服务未注册');
     const call = toolRequest({ sessionId: 's', platform: 'test' });

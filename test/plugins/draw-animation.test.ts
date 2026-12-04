@@ -169,11 +169,11 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
           await captured.draw_animation({ source, fps: 8, duration_seconds: 1 }, { sessionId: 'onebot:t:group:9' }),
         );
         expect(out.error).toBeUndefined();
-        expect(out.uri).toMatch(/^data:\/images\/onebot_t_group_9\/draw\/draw-[0-9a-f]{16}\.gif$/);
+        expect(out.ref).toMatch(/^data:\/images\/onebot_t_group_9\/draw\/draw-[0-9a-f]{16}\.gif$/);
         expect(out.check_frames).toHaveLength(2);
         expect(out.warnings).toBeUndefined();
         // 产物真的在（storage.stat 走真文件系统）
-        await expect(storage2.stat(out.uri)).resolves.toMatchObject({ size: expect.any(Number) });
+        await expect(storage2.stat(out.ref)).resolves.toMatchObject({ size: expect.any(Number) });
         for (const f of out.check_frames) {
           await expect(storage2.stat(f)).resolves.toMatchObject({ size: expect.any(Number) });
         }
@@ -238,7 +238,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       );
       expect(out.error).toBeUndefined();
       expect(out).toMatchObject({ width: 150, height: 37, mode: 'html' });
-      const png = Buffer.from((await storage5.readFile(out.uri)) as Uint8Array);
+      const png = Buffer.from((await storage5.readFile(out.ref)) as Uint8Array);
       expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([300, 74]);
     } finally {
       await app5.stop();
@@ -260,7 +260,7 @@ describe('draw_animation 工具全流（真运行时：检查帧落盘）', () =
       const big = `<svg viewBox="0 0 10 10">${'<rect/>'.repeat(500)}</svg>`; // 远超 1KB
       const out = JSON.parse(await captured.draw_image({ source: big }, { sessionId: 'onebot:t:group:1' }));
       expect(out.error).toMatch(/超过大小上限/);
-      expect(out.uri).toBeUndefined();
+      expect(out.ref).toBeUndefined();
     } finally {
       await app3.stop();
       rmSync(base3, { recursive: true, force: true });
