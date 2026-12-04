@@ -11,6 +11,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -133,6 +134,7 @@ async function boot(db: ReturnType<typeof database>) {
     inbound.push(msg);
   });
   await app.plugins.register(db.plugin, {});
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });

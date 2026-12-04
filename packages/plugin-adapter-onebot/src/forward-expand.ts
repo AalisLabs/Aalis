@@ -2,6 +2,7 @@ import { type I18nService, localizeFor, outputLanguageFor } from '@aalis/api-i18
 import { chatModelPicker, type LLMModel } from '@aalis/api-llm';
 import type { MediaService } from '@aalis/api-media';
 import { clearMetadataNamespaces, type MemoryService } from '@aalis/api-memory';
+import type { Network } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import type { StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
@@ -65,7 +66,7 @@ export interface ForwardConfig {
 }
 
 /**
- * 展开器要用到的能力。逐项传入而非整包转交：这里只碰日志、四个服务的选择层与 storage 的业务句柄，
+ * 展开器要用到的能力。逐项传入而非整包转交：这里只碰日志、四个服务的选择层与 storage、网络服务的业务句柄，
  * 每次调用都打到当时选中的那一家（展开发生在消息到达时，提供者可能已换人）。
  */
 export interface ForwardExpanderDeps<TState> {
@@ -84,6 +85,8 @@ export interface ForwardExpanderDeps<TState> {
    */
   storage: StorageService;
   processService: ServiceSelection<ProcessService>;
+  /** 转发里媒体的网址来自外来消息：经它当不可信网址取 */
+  network: Pick<Network, 'fetchUntrusted'>;
   forwardCfg: ForwardConfig;
   /** 单附件落盘字节上限（与入站附件缓存同源） */
   attachmentMaxBytes: number;
@@ -203,6 +206,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
     i18n,
     storage,
     processService,
+    network,
     sendAction,
     forwardCfg,
     attachmentMaxBytes,
@@ -406,6 +410,7 @@ export function createForwardExpander<TState>(deps: ForwardExpanderDeps<TState>)
         const local = await cacheOneAttachment(
           storage,
           proc,
+          network,
           task.kind,
           task.src,
           store,

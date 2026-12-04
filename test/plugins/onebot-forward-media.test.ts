@@ -13,6 +13,7 @@ import { expandForward } from '../../packages/plugin-adapter-onebot/src/forward.
 import type { ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { createForwardExpander } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -334,6 +335,7 @@ function makeHarness(overrides: Partial<ForwardConfig> = {}, opts: { brokenDownl
     // 根路由见 onebot-forward-storage-roots.test.ts
     storage: files,
     processService: fixedRef(opts.brokenDownload ? undefined : (proc as unknown as ProcessService)),
+    network: noNetwork,
     forwardCfg,
     attachmentMaxBytes: 20 * 1024 * 1024,
     signal: new AbortController().signal,

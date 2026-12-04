@@ -9,6 +9,7 @@ import { llm } from '@aalis/api-llm';
 import { type InboundMedia, inboundMedia, media } from '@aalis/api-media';
 import { memory } from '@aalis/api-memory';
 import { messageArchive, outboundAddress } from '@aalis/api-message-archive';
+import { network } from '@aalis/api-network';
 import { type PlatformAdapter, type PlatformConnection, platform, type SessionTypeDecl } from '@aalis/api-platform';
 import { processService } from '@aalis/api-process';
 import { type RoomAddress, roomAddressOf, roomKey, sessionManager } from '@aalis/api-session-manager';
@@ -582,6 +583,11 @@ function splitImageOut(content: string): string[] {
 const uses = {
   storage,
   processService,
+  /**
+   * 连实现端的 WebSocket 与取外来网址的附件、媒体都按本实例的出口走（实现端在本机回环上时直连）。必需：它不在时连不了
+   * 实现端
+   */
+  network,
   events,
   /**
    * 收到的消息经 inbound:message 交给网关，由它经整条处理链交给 agent。必需：交出的消息只有网关收，它不在时群里的话没人收，
@@ -623,6 +629,7 @@ function runAdapter(caps: Caps): void {
   const cfg = parseConfig(configSchema, caps.config.use, logger.use);
   const storage = caps.storage.use;
   const proc = caps.processService.use;
+  const net = caps.network.use;
   const rooms = caps.sessionManager.use;
   // 记的是根提供的插件管理服务实例（每个 App 一个；业务句柄每次激活各一个，认不出同一个宿主）
   const host = caps.services.use.get(pluginsService);
@@ -1049,6 +1056,7 @@ function runAdapter(caps: Caps): void {
     i18n: caps.i18n,
     storage,
     processService: caps.processService,
+    network: net,
     forwardCfg,
     attachmentMaxBytes,
     signal: lifecycle.use.signal,
@@ -1508,8 +1516,9 @@ function runAdapter(caps: Caps): void {
       headers.Authorization = `Bearer ${state.config.accessToken}`;
     }
 
-    // 建立连接时当场抛错（如凭据里有请求头放不下的字符）的不改状态：它没在连，照旧是离线
-    const ws = new WebSocket(state.config.url, { headers });
+    // 握手的连接池每次连接新取，按本实例的出口连。建立连接时当场抛错（如凭据里有请求头放不下的字符、出口没有定义）的不改
+    // 状态：它没在连，照旧是离线
+    const ws = new WebSocket(state.config.url, { headers, agent: net.agentFor(state.config.url) });
     state.ws = ws;
     state.status = 'connecting';
 
@@ -1878,6 +1887,7 @@ function runAdapter(caps: Caps): void {
               const landed = await cacheOneAttachment(
                 storage,
                 proc,
+                net,
                 att.kind,
                 source,
                 upload.store,
@@ -2572,6 +2582,7 @@ function runAdapter(caps: Caps): void {
             cacheOneAttachment(
               storage,
               proc,
+              net,
               att.kind,
               att.data,
               storeInSession(storage, msg.sessionId),
@@ -2597,14 +2608,16 @@ function runAdapter(caps: Caps): void {
             }
           }),
         );
-        const materialized = await materializeAttachments(attachments, storage, lifecycle.use.signal, logger.use);
+        const materialized = await materializeAttachments(attachments, storage, net, lifecycle.use.signal, logger.use);
         attachmentPieces = materialized.segments.map(segment => ({ text: '', segments: [segment] }));
         inlineAttachments = materialized.inlineAttachments;
         uploads.push(...materialized.uploads);
         errors.push(...materialized.errors);
       }
       // 她回复里的媒体段在后台按先后下载，正文逐条等、等到一条发一条：前面的文字不等后面的下载
-      const inlined = reply ? inlineMarkupMedia(reply.pieces, storage, lifecycle.use.signal, logger.use) : undefined;
+      const inlined = reply
+        ? inlineMarkupMedia(reply.pieces, storage, net, lifecycle.use.signal, logger.use)
+        : undefined;
       const pieces = inlined?.pieces ?? plain;
 
       // 正文按 markup 发；附件物化出的消息段接在后面各自单独成一条，不拼成标记、不经正文媒体段的那道过滤。逐条发，一条没发成

@@ -22,18 +22,18 @@
 // 给 daemon。生产侧 attachments 几乎都来自 plugin-media / plugin-image-sender
 // 产出的 storage URI / data URI，故此回归仅在裸 file:// 用例下生效。
 //
-// 她回复正文里的媒体标记只发网址的，同样经 safeFetch 下载后内联（inlineMarkupMedia），不交给 daemon 去下载；其余地址的去掉。
+// 她回复正文里的媒体标记只发网址的，同样经网络服务下载后内联（inlineMarkupMedia），不交给 daemon 去下载；其余地址的去掉。
 // 一条回复里的媒体（正文的媒体段与 plugin-image-sender 把存储地址的标记转成的附件）合计有上限（capReplyMedia）。
 // 下载接调用方给的中止信号（本插件这次激活的）：停用、停机时随之停下，不等 30 秒的时限。
 // ============================================================
 
 import { Buffer } from 'node:buffer';
+import type { Network } from '@aalis/api-network';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import type { Logger } from '@aalis/core';
 import { TextError } from '@aalis/schema-i18n';
 import type { MessageAttachment } from '@aalis/schema-message';
 import { detectMediaFormat, FILE_HEAD_BYTES, type MediaKind } from '@aalis/util-file-signature';
-import { safeFetch } from '@aalis/util-network-guard';
 import { readBodyCapped } from './attachment-cache.js';
 import { createConcurrencyLimited } from './forward-expand.js';
 import { t } from './texts.js';
@@ -92,6 +92,7 @@ interface OneBotFile {
 async function attachmentToOneBotFile(
   att: MessageAttachment,
   storage: StorageService,
+  network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger?: Logger,
 ): Promise<OneBotFile> {
@@ -120,7 +121,7 @@ async function attachmentToOneBotFile(
   if (isWebUrl(data)) {
     logger?.debug?.(`OneBot 下载远程附件: ${data.slice(0, 120)}`);
     // 与入站缓存同一上限：慢源不能把发送这条消息的回合阻塞几分钟。
-    const res = await safeFetch(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    const res = await network.fetchUntrusted(data, { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
     if (!res.ok) throw new Error(`download failed (${res.status}): ${data}`);
     // 流式限额读取：不先全量 arrayBuffer 再判大小（避免无 Content-Length 时耗尽内存，与入站对称）。
     const capped = await readBodyCapped(res, MAX_INLINE_BYTES);
@@ -193,6 +194,7 @@ interface OneBotOutgoingAttachments {
 export async function materializeAttachments(
   attachments: MessageAttachment[],
   storage: StorageService,
+  network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger?: Logger,
 ): Promise<OneBotOutgoingAttachments> {
@@ -202,7 +204,7 @@ export async function materializeAttachments(
   const errors: unknown[] = [];
   for (const att of attachments) {
     try {
-      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, signal, logger);
+      const { file, uploadExt } = await attachmentToOneBotFile(att, storage, network, signal, logger);
       if (att.kind !== 'file' && uploadExt === undefined) {
         segments.push({ type: att.kind, data: { url: file } });
         inlineAttachments.push(att);
@@ -246,7 +248,7 @@ export function capReplyMedia(
 }
 
 /**
- * 她回复正文（OutgoingMessage.markup）里的媒体段只发网址的：实现端自己去下载不经 SSRF 判定，这里与附件同一条路，经 safeFetch
+ * 她回复正文（OutgoingMessage.markup）里的媒体段只发网址的：实现端自己去下载不经 SSRF 判定，这里与附件同一条路，经网络服务
  * 下载、按文件头核对后改成 base64:// 内联。条数的上限在这之前由 capReplyMedia 去掉；下载同时最多 MEDIA_FETCH_CONCURRENCY
  * 个，按段的先后排队。地址不是网址的（file://、本机路径、存储地址、data URI、正文里写的 base64:// 等）不交给实现端，与解析
  * 不了、下载不了、超过内联上限、不是能内联的媒体的段一样去掉，原因收进 errors（已记 warn）；存储里的媒体由 plugin-image-sender
@@ -259,12 +261,13 @@ export function capReplyMedia(
 export function inlineMarkupMedia(
   pieces: OutgoingPiece[],
   storage: StorageService,
+  network: Pick<Network, 'fetchUntrusted'>,
   signal: AbortSignal,
   logger?: Logger,
 ): { pieces: Promise<OutgoingPiece | undefined>[]; errors: Promise<unknown[]> } {
   const errors: unknown[] = [];
   const download = createConcurrencyLimited(
-    (att: MessageAttachment) => attachmentToOneBotFile(att, storage, signal, logger),
+    (att: MessageAttachment) => attachmentToOneBotFile(att, storage, network, signal, logger),
     MEDIA_FETCH_CONCURRENCY,
   );
   /** 一个媒体段换成的段：网址的换成内联后的，发不出的为 undefined */

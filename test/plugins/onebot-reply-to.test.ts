@@ -13,6 +13,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -116,6 +117,7 @@ async function boot(protocol: 'v11' | 'v12') {
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
   await app.plugins.register(memoryInMemoryPlugin, {});
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     splitMessage: { enabled: true, delayPerChar: 0, maxDelay: 0, patterns: ['。'] },

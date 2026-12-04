@@ -12,6 +12,7 @@ import sessionManagerPlugin from '../../packages/plugin-session-manager/src/inde
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 
 // ════════════════════════════════════════════════════════════
@@ -90,6 +91,7 @@ async function boot(protocol: 'v11' | 'v12') {
   host.provide.use(memory, fakeMemory() as never);
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', (msg: IncomingMessage) => void inbound.push(msg));
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
   });

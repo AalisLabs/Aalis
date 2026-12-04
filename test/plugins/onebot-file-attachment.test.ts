@@ -33,10 +33,10 @@ import {
   WellKnownKinds,
   WellKnownMetadataKeys,
 } from '../../packages/schema-message/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -114,7 +114,6 @@ let httpServer: Server;
 let httpBase: string;
 
 beforeAll(async () => {
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机测试服务；afterAll 复原
   httpServer = createServer((req, res) => {
     if (req.url === '/ok.png') {
       res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(PNG.byteLength) });
@@ -138,7 +137,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  setNetworkPolicy({ blockPrivate: true });
   httpServer.closeAllConnections();
   await new Promise<void>(resolve => httpServer.close(() => resolve()));
 });
@@ -331,6 +329,7 @@ async function boot(
     listSessions: () => (opts.gateway ? [GROUP, PRIVATE] : []).map(id => storedRoom(id) as unknown as SessionInfo),
     canTake: () => ({ ok: false, reason: TAKE_UNKNOWN }),
   } as never);
+  await registerNetwork(app, { policy: { blockPrivate: false } }); // 只为连本机测试服务
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     ...opts.config,

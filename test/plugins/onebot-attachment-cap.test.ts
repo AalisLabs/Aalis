@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readBodyCapped } from '../../packages/plugin-adapter-onebot/src/attachment-cache.js';
+import { noNetwork } from '../fixtures/no-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 入站附件下载流式限额：无 Content-Length 时也不会全量缓冲耗尽内存。
@@ -54,6 +55,7 @@ const cache = (
   cacheOneAttachment(
     storage as never,
     proc as never,
+    noNetwork,
     kind,
     source,
     storeInSession(storage as never, 'onebot:t:group:1'),

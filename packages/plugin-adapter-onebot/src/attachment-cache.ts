@@ -16,10 +16,10 @@
 
 import { Buffer } from 'node:buffer';
 import { writeSessionMedia } from '@aalis/api-media';
+import type { Network } from '@aalis/api-network';
 import type { ProcessService } from '@aalis/api-process';
 import { isStorageUri, isWebUrl, type StorageService } from '@aalis/api-storage';
 import { detectMediaFormat, FILE_HEAD_BYTES } from '@aalis/util-file-signature';
-import { safeFetch } from '@aalis/util-network-guard';
 
 type AttachmentKind = 'image' | 'audio' | 'video' | 'file';
 
@@ -36,7 +36,7 @@ export function storeInSession(storage: Pick<StorageService, 'writeFile'>, sessi
 
 /**
  * 流式读取响应体并限额：Content-Length 头超限即拒；流式累计超 maxBytes 即 abort 返回 null。
- * 避免无 Content-Length 时全量缓冲耗尽内存（体积上限留在下载消费方，不放入只做校验的 util-network-guard）。
+ * 避免无 Content-Length 时全量缓冲耗尽内存（体积上限留在下载消费方，网络服务只判目标）。
  */
 export async function readBodyCapped(res: Response, maxBytes: number): Promise<Buffer<ArrayBuffer> | null> {
   const len = Number(res.headers.get('content-length'));
@@ -68,6 +68,7 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
 async function loadAttachmentBuffer(
   storage: StorageService,
   proc: ProcessService,
+  network: Pick<Network, 'fetchUntrusted'>,
   source: string,
   maxBytes: number,
   signal: AbortSignal,
@@ -90,8 +91,11 @@ async function loadAttachmentBuffer(
       if (!m) return null;
       return Buffer.from(m[1], 'base64');
     }
+    // 网址来自外来消息与出站附件：经网络服务当不可信网址取
     if (isWebUrl(source)) {
-      const res = await safeFetch(source, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) });
+      const res = await network.fetchUntrusted(source, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      });
       if (!res.ok) return null;
       return readBodyCapped(res, maxBytes);
     }
@@ -116,6 +120,7 @@ async function loadAttachmentBuffer(
 export async function cacheOneAttachment(
   storage: StorageService,
   proc: ProcessService,
+  network: Pick<Network, 'fetchUntrusted'>,
   kind: 'image' | 'audio' | 'video' | 'file',
   source: string,
   store: StoreAttachment,
@@ -123,7 +128,7 @@ export async function cacheOneAttachment(
   logger: { warn: (msg: string) => void },
   signal: AbortSignal,
 ): Promise<string | null> {
-  const buf = await loadAttachmentBuffer(storage, proc, source, maxBytes, signal);
+  const buf = await loadAttachmentBuffer(storage, proc, network, source, maxBytes, signal);
   if (!buf) return null;
   const format = detectMediaFormat(buf.subarray(0, FILE_HEAD_BYTES));
   const ext = format?.ext ?? 'bin';

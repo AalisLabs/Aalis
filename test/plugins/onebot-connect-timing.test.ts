@@ -10,6 +10,7 @@ import contributionsPlugin from '../../packages/plugin-contributions/src/index.j
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -72,6 +73,7 @@ async function world(...accessTokens: Array<string | undefined>) {
       await gate.promise;
     },
   });
+  await registerNetwork(app);
   const loaded = Promise.all([
     app.plugin(contributionsPlugin),
     app.plugin(onebot, {

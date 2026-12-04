@@ -32,6 +32,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -448,6 +449,7 @@ describe('onebot 入站附件落进自己的子目录', () => {
     if (recognize) host.provide.use(media, { describeImage: async () => '<一张图>' } as never);
     const inbound: IncomingMessage[] = [];
     host.events.use.on('inbound:message', (msg: IncomingMessage) => void inbound.push(msg));
+    await registerNetwork(app);
     await Promise.all([
       app.plugin(storageLocalPlugin, {}),
       app.plugin(memoryInMemory),
@@ -615,6 +617,7 @@ describe('/clear 的附件清理归写入方', () => {
     host.provide.use(sessionManager, sessionTableManager([]));
     await app.plugin(storageLocalPlugin, {});
     await app.plugin(memoryInMemory);
+    await registerNetwork(app);
     await app.plugin(onebotPlugin, { connections: [] });
     await app.plugin(onebotPlugin, { connections: [] }, `${onebotPlugin.name}:b`);
     await app.plugin(mediaPlugin, {});

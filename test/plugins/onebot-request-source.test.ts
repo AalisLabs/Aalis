@@ -11,6 +11,7 @@ import { resolveText } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -82,6 +83,7 @@ describe('plugin-adapter-onebot：请求事件的系统通知', () => {
       inbound.push(m);
     });
     await app.plugins.register(memoryInMemoryPlugin, {});
+    await registerNetwork(app);
     await app.plugins.register(onebotPlugin, {
       connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
     });

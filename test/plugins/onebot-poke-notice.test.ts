@@ -12,6 +12,7 @@ import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 type WsSocket = { on(event: 'message', cb: (raw: Buffer) => void): void; send(data: string): void; terminate(): void };
@@ -87,6 +88,7 @@ async function boot(protocol: Protocol, nicknames: Record<string, string> = {}) 
     inbound.push(msg);
   });
   await app.plugins.register(memoryInMemoryPlugin, {});
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
   });

@@ -8,6 +8,7 @@ import type { StorageService } from '../../packages/api-storage/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -71,6 +72,7 @@ function harness(
     i18n: fixedRef<I18nService>(undefined),
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
+    network: noNetwork,
     forwardCfg: {
       enabled: true,
       maxDepth: 3,

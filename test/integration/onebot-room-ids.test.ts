@@ -27,6 +27,7 @@ import { A, B, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { roomsDouble, storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
@@ -169,6 +170,7 @@ async function world(stored: Record<string, Record<string, unknown>> = {}) {
   });
 
   const [a, b] = [await connect('111'), await connect('222')];
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(onebotPlugin, { connections: [a] }, A),
     app.plugin(onebotPlugin, { connections: [b] }, B),
@@ -230,6 +232,7 @@ async function withRoomsDouble() {
     inbound.push(message);
     mutedAt.push(isMuted(message.sessionId));
   });
+  await registerNetwork(app);
   await app.plugin(onebotPlugin, { connections: [{ url: server.url, protocol: 'v11', selfId: '111' }] });
   await until(() => aggregatePlatformConnections(host.platform).some(c => c.status === 'online'), '账号连上');
   const selfMutes = () =>

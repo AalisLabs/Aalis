@@ -10,6 +10,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -85,6 +86,7 @@ async function boot() {
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', (m: IncomingMessage) => void inbound.push(m));
   await app.plugins.register(memoryInMemoryPlugin, {});
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });

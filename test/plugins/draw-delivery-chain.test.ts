@@ -16,6 +16,7 @@ import processLocal from '../../packages/plugin-process-local/src/index.js';
 import storageLocal from '../../packages/plugin-storage-local/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -103,6 +104,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
     const local = await cacheOneAttachment(
       files,
       proc,
+      noNetwork,
       'image',
       att?.data ?? '',
       storeInSession(files, session),
@@ -114,6 +116,7 @@ describe('绘图产物 → OneBot WebSocket 前的出站编码链路', () => {
     const { segments } = await materializeAttachments(
       [{ kind: 'image', data: local ?? '' }],
       files,
+      noNetwork,
       new AbortController().signal,
       logger,
     );

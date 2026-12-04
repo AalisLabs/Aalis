@@ -23,7 +23,6 @@ import {
   type IncomingMessage,
   parseAttachmentRefs,
 } from '../../packages/schema-message/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
@@ -108,12 +107,13 @@ function memStorage(files: Map<string, Buffer>, reads: string[]) {
 /**
  * 假实现端 + onebot 适配器。replies 是各动作回的 data（缺省回机器人账号）；语音转码由 processService 替身给出一段 WAV。
  * post 推一个原始事件，inbound 是适配器发出的入站；storageReads 与 externalReads 是读过的存储地址与本机路径。
- * fileReader 时另装文件读取，readFiles 把一条入站交给它挂在输入阶段的中间件、返回第一个附件的描述；forward 原样并进适配器配置的 forward
+ * fileReader 时另装文件读取，readFiles 把一条入站交给它挂在输入阶段的中间件、返回第一个附件的描述；forward 原样并进适配器配置的 forward；
+ * network 是网络服务的配置
  */
 async function boot(
   protocol: 'v11' | 'v12',
   replies: Record<string, unknown> = {},
-  opts: { fileReader?: boolean; forward?: Record<string, unknown> } = {},
+  opts: { fileReader?: boolean; forward?: Record<string, unknown>; network?: Record<string, unknown> } = {},
 ) {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise<void>(r => server.once('listening', r));
@@ -139,7 +139,7 @@ async function boot(
   const app = new App({ logLevel: 'error' });
   cleanups.push(() => app.stop());
   await registerHubs(app);
-  await registerNetwork(app);
+  await registerNetwork(app, opts.network);
   provideGateway(app);
   const host = app.bind({ provide, events, hooks });
   const files = new Map<string, Buffer>();
@@ -305,12 +305,11 @@ describe('onebot 入站：消息段里能当来源读的只有网址与 base64 �
   it('文件段带网址：照常下载落盘，文件读取读到内容', async () => {
     const server = createServer((_req, res) => res.end('hello'));
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；用完复原
     cleanups.push(async () => {
-      setNetworkPolicy({ blockPrivate: true });
       await new Promise(resolve => server.close(resolve));
     });
-    const t = await boot('v11', {}, { fileReader: true });
+    // 只为连本机的上游桩放开私网
+    const t = await boot('v11', {}, { fileReader: true, network: { policy: { blockPrivate: false } } });
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/notes.txt`;
     const msg = await groupMessage(t, [{ type: 'file', data: { file: 'notes.txt', url } }]);
     expect(msg.attachments?.[0].data).toMatch(/^data:\/files\/[^/]+\/onebot\/[0-9a-f]{16}\.bin$/);

@@ -23,6 +23,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { A, B, until, useFakeOnebot } from '../fixtures/fake-onebot.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { fakeMemory } from '../fixtures/session-memory.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -92,6 +93,7 @@ async function world(accounts: { a: Account[]; b: Account[] }) {
   // 连接先备好，四个插件在同一个同步段里连着登记
   const connectionsA = await connections(accounts.a);
   const connectionsB = await connections(accounts.b);
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(onebotPlugin, { connections: connectionsA }, A),
     app.plugin(onebotPlugin, { connections: connectionsB }, B),

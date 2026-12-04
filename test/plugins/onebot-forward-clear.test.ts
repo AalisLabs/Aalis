@@ -14,6 +14,8 @@ import { noForwardMedia } from '../fixtures/forward-store.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
@@ -77,6 +79,7 @@ describe('forward-expand: clearAll', () => {
       i18n: fixedRef<I18nService>(undefined),
       storage: {} as StorageService,
       processService: fixedRef<ProcessService>(undefined),
+      network: noNetwork,
       forwardCfg: CFG,
       attachmentMaxBytes: 1024,
       signal: new AbortController().signal,
@@ -111,6 +114,7 @@ describe('forward-expand: 条目记下收到它的会话', () => {
       i18n: fixedRef<I18nService>(undefined),
       storage: {} as StorageService,
       processService: fixedRef<ProcessService>(undefined),
+      network: noNetwork,
       forwardCfg,
       attachmentMaxBytes: 1024,
       signal: new AbortController().signal,
@@ -177,6 +181,7 @@ describe('plugin-adapter-onebot: 参与 memory:clear', () => {
     const host = app.bind({ provide, hooks });
     host.provide.use(storage, {} as never);
     host.provide.use(processService, {} as never);
+    await registerNetwork(app);
     await app.plugin(onebot, { connections: [] });
     await app.plugin(onebot, { connections: [] }, `${onebot.name}:b`);
     for (const id of [onebot.name, `${onebot.name}:b`]) expect(app.plugins.getPlugin(id)?.state, id).toBe('active');

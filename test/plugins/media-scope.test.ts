@@ -26,6 +26,7 @@ import {
 } from '../../packages/schema-message/src/index.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { emptyMediaCaps, fixedRef, ref } from '../fixtures/service-ref.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -462,6 +463,7 @@ describe('真实写入方产出的路径判据都接受', () => {
       const ref = await cacheOneAttachment(
         storage,
         proc as never,
+        noNetwork,
         kind,
         data,
         storeInSession(storage, sessionId),

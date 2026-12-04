@@ -21,6 +21,7 @@ import userRelation from '../../packages/plugin-user-relation/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { renderIn } from '../fixtures/host-language.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -87,6 +88,7 @@ async function world(backend?: { memory: MemoryService; logHub: LogHub }) {
   host.provide.use(processService, {} as never);
   provideRooms(app);
 
+  await registerNetwork(app);
   await Promise.all([
     ...(backend ? [] : [app.plugin(memoryInMemory)]),
     app.plugin(commandsPlugin, {}),

@@ -26,6 +26,7 @@ import { withForwards } from '../../packages/schema-message/src/index.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { fakeSummaryLLM } from '../fixtures/memory-summary.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 import { recordingLogger } from '../fixtures/session-settings.js';
 import { toolContext } from '../fixtures/tool-call.js';
@@ -183,6 +184,7 @@ describe('QQ 转发摘要', () => {
       i18n: fixedRef(undefined) as never,
       storage: {} as StorageService,
       processService: fixedRef<ProcessService>(undefined),
+      network: noNetwork,
       forwardCfg: CFG,
       attachmentMaxBytes: 1024,
       signal: new AbortController().signal,

@@ -9,6 +9,7 @@ import { App, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -68,6 +69,7 @@ async function receiveForward(memoryDouble: Record<string, unknown>): Promise<Ap
   host.provide.use(storage, { writeFile: async () => {} } as never);
   host.provide.use(processService, {} as never);
   host.provide.use(memory, memoryDouble as never);
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });

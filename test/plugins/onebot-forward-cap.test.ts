@@ -6,6 +6,7 @@ import { expandForward, forwardedChat } from '../../packages/plugin-adapter-oneb
 import { createForwardExpander, type ForwardConfig } from '../../packages/plugin-adapter-onebot/src/forward-expand.js';
 import { AT_SELF_PATTERN, withForwards } from '../../packages/schema-message/src/index.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { ref } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -49,6 +50,7 @@ function setup(fetch: (params: Record<string, unknown>) => Promise<unknown> = as
     i18n: absentRef(),
     storage: absentRef<StorageService>().use,
     processService: absentRef(),
+    network: noNetwork,
     forwardCfg: { ...CFG, ...cfg },
     attachmentMaxBytes: 1024 * 1024,
     signal: new AbortController().signal,

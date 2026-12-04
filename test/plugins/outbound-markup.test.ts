@@ -19,11 +19,11 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { OutgoingMessage } from '../../packages/schema-message/src/index.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -57,6 +57,8 @@ const MARKED =
 
 let httpServer: Server;
 let httpBase: string;
+/** 网络服务只放行公网地址：连本机测试服务的几组用例放开 */
+let blockPrivate = true;
 /** 图片服务器收到的请求路径 */
 const fetched: string[] = [];
 /** /pair-* 里还在等另一个请求的回应 */
@@ -179,6 +181,7 @@ async function boot(protocol: 'v11' | 'v12' = 'v11', opts: { commands?: boolean;
   provideRooms(app);
   const plugins = [memoryInMemoryPlugin, ...(opts.commands ? [gatewayPlugin, commandsPlugin] : [])];
   for (const p of plugins) await app.plugin(p);
+  await registerNetwork(app, { policy: { blockPrivate } });
   await app.plugin(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol, selfId: SELF }],
     splitMessage: { enabled: true, delayPerChar: 0, maxDelay: 0, patterns: ['。'] },
@@ -270,8 +273,13 @@ describe('onebot：没设 markup 的正文按纯文字发', () => {
 });
 
 describe('onebot：markup 的正文照旧解析', () => {
-  beforeAll(() => setNetworkPolicy({ blockPrivate: false })); // 只为连本机测试服务
-  afterAll(() => setNetworkPolicy({ blockPrivate: true }));
+  // 只为连本机测试服务
+  beforeAll(() => {
+    blockPrivate = false;
+  });
+  afterAll(() => {
+    blockPrivate = true;
+  });
 
   it('@ 成段、图片单独成条、引用加在所在分条、表情去掉，按句号分条', async () => {
     const t = await boot();
@@ -311,7 +319,7 @@ describe('onebot：markup 正文里地址不是网址的媒体标记去掉', () 
   });
 });
 
-describe('onebot：她回复里媒体标记的网址先经 safeFetch 取下来', () => {
+describe('onebot：她回复里媒体标记的网址先经网络服务取下来', () => {
   it.each([
     '<image url="http://{host}/ok.png"/>',
     '<record url="http://{host}/ok.png"/>',
@@ -340,8 +348,12 @@ describe('onebot：她回复里媒体标记的网址先经 safeFetch 取下来',
   });
 
   describe('放开私网（只为连本机测试服务）', () => {
-    beforeAll(() => setNetworkPolicy({ blockPrivate: false }));
-    afterAll(() => setNetworkPolicy({ blockPrivate: true }));
+    beforeAll(() => {
+      blockPrivate = false;
+    });
+    afterAll(() => {
+      blockPrivate = true;
+    });
 
     it('网址的图片由适配器下载、核对文件头后以 base64:// 内联，实现端拿不到网址', async () => {
       const t = await boot();

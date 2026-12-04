@@ -15,6 +15,7 @@ import toolOnebot from '../../packages/plugin-tool-onebot/src/index.js';
 import { buildIncomingContent, type IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
@@ -558,6 +559,7 @@ async function withAdapter(
   const call = toolRecorder(app);
   const inbound: IncomingMessage[] = [];
   host.events.use.on('inbound:message', msg => void inbound.push(msg));
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(memoryInMemory),
     app.plugin(onebotPlugin, {

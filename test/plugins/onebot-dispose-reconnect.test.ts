@@ -11,6 +11,7 @@ import contributionsPlugin from '../../packages/plugin-contributions/src/index.j
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
 // ════════════════════════════════════════════════════════════
@@ -71,6 +72,7 @@ async function world(whileClosing: (h: { dropClient: () => void; lines: string[]
   root.platform.follow(() => () => whileClosing({ dropClient, lines }));
   const url = `ws://127.0.0.1:${server.address().port}`;
   await app.plugin(memoryInMemoryPlugin);
+  await registerNetwork(app);
   await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: [{ url }] })]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   await until(() => sockets.length === 1, '适配器连上服务端');

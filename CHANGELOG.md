@@ -540,6 +540,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - create-aalis：`minimal` 起各档多装 `@aalis/plugin-network`。
 - @aalis/plugin-file-reader、@aalis/plugin-office、@aalis/plugin-tool-system：新增必需依赖 `network`，没有网络服务时停在等待。取模型、用户或外来消息给的网址（file-reader 的网址附件、office 插图的网址、`http_request` 与 `http_download`）改经网络服务的 `fetchUntrusted`，走本插件实例的出口，目标按网络服务配置里的出口策略判；原先经 @aalis/util-network-guard 的 `safeFetch` 直连，策略取宿主配置顶层的 `network`。目标被拒时的报错改成网络服务的文字，`http_request`、`http_download` 回给模型的 `error` 与 file-reader 附件描述里「处理失败：」之后的原因随之改变，如「拒绝访问：<主机> 解析得到 <地址>，不是公网单播地址。」（原先 IP 写法的目标是「拒绝访问私网/回环地址: <主机>」，域名是「拒绝访问：<主机> 解析得到私网地址 <地址>」）、「只能取 http 与 https 的网址，收到的是 <协议>。」（原先「仅支持 http/https，收到 <协议>」）、「跳转超过 5 次。」（原先「重定向次数超过上限 (5)」）。三个包不再依赖 @aalis/util-network-guard。
 - @aalis/plugin-memory-mongodb：新增必需依赖 `network`，没有网络服务时停在等待。连接前按网络服务的 `routeFor` 看连接串里每个数据库主机的走法（`mongodb+srv` 看 SRV 域名）：本实例的出口是 HTTP 代理、又有数据库主机不在本机回环上时不连，激活失败，报一行配置错误「MongoDB 驱动经不了 HTTP 代理：实例 <实例> 的网络出口是 HTTP 代理，而数据库主机 <主机> 不在本机（不是 localhost 或回环地址），不连。…」（驱动只支持 SOCKS5 代理）；直连的与数据库在本机回环上的照常连。原先一律直连。
+- @aalis/plugin-adapter-onebot：新增必需依赖 `network`，没有网络服务时停在等待。连实现端的 WebSocket 握手经网络服务的 `agentFor` 走本插件实例的出口（经 HTTP 代理时先建 CONNECT 隧道），每次连接新取，实现端在本机回环上时直连；原先一律直连。收到的附件、合并转发里的媒体、发送时的网址附件与正文里媒体标记的网址改经 `fetchUntrusted`，目标按网络服务配置里的出口策略判；原先经 @aalis/util-network-guard 的 `safeFetch` 直连，策略取宿主配置顶层的 `network`。网址附件与媒体标记被拒时，投递结果与投递失败记录里的原因改成网络服务的文字（变化同上面 file-reader 那一条）。不再依赖 @aalis/util-network-guard。
 
 ### 终端客户端
 

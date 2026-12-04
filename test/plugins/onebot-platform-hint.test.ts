@@ -11,6 +11,7 @@ import { resolveText, type TextRef, toSource } from '../../packages/schema-i18n/
 import type { IncomingMessage, Message } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { turnInput } from '../fixtures/turn-input.js';
 
@@ -41,6 +42,7 @@ async function boot() {
   host.provide.use(storage, { listRoots: () => [] } as never);
   host.provide.use(processService, {} as never);
   await app.plugin(memoryInMemoryPlugin);
+  await registerNetwork(app);
   await app.plugin(onebotPlugin, { connections: [] });
   if (app.plugins.getPlugin(onebotPlugin.name)?.state !== 'active') throw new Error('onebot 适配器未激活');
   return host;

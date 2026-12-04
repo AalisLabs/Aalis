@@ -12,6 +12,7 @@ import { withForwards } from '../../packages/schema-message/src/index.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -58,6 +59,7 @@ async function expandWith(model: unknown): Promise<string> {
     i18n: app.bind({ i18n }).i18n,
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
+    network: noNetwork,
     forwardCfg: CFG,
     attachmentMaxBytes: 1024,
     signal: new AbortController().signal,

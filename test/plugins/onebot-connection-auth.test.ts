@@ -14,6 +14,7 @@ import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/inde
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { pageHost } from '../fixtures/page-host.js';
 import { provideRooms } from '../fixtures/rooms.js';
 
@@ -128,6 +129,7 @@ async function world(
   if (webui) root.provide.use(webuiServer, pages.service);
   const url = `ws://127.0.0.1:${port}`;
   await app.plugin(memoryInMemoryPlugin);
+  await registerNetwork(app);
   await Promise.all([app.plugin(contributionsPlugin), app.plugin(onebot, { connections: connections(url) })]);
   expect(app.plugins.getPlugin(onebot.name)?.state).toBe('active');
   const adapter = () => app.bind({ services }).services.use.get(platform) as OneBotAdapter;

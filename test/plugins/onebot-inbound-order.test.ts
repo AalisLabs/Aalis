@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { promises as dns } from 'node:dns';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +15,7 @@ import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
 import type { IncomingMessage, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideGateway } from '../fixtures/gateway.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { provideRooms } from '../fixtures/rooms.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -25,6 +25,10 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // 先交完（连接这时还开着），在途的向实现端查资料的请求与域名解析不等，本机的写入卡住时等它写完。
 // 本地起一个假的 OneBot 实现端，附件落进内存 storage，写入与摘要模型的回答由用例放行。
 // ════════════════════════════════════════════════════════════
+
+/** 网络服务取网址时的域名解析：替身，用例不做真的解析 */
+const { lookup } = vi.hoisted(() => ({ lookup: vi.fn() }));
+vi.mock('node:dns/promises', () => ({ lookup }));
 
 type WsServer = {
   on(event: 'connection', cb: (socket: WsSocket) => void): void;
@@ -202,6 +206,7 @@ async function boot({
     inbound.push(m);
     delivered.push(m.content);
   });
+  await registerNetwork(app);
   await app.plugins.register(onebotPlugin, {
     connections: [{ url: `ws://127.0.0.1:${server.address().port}`, protocol: 'v11', selfId: SELF }],
   });
@@ -665,8 +670,8 @@ describe('onebot 入站：同一个会话按收到的先后交出', () => {
   it('停用时排着的一件还在解析图片网址的域名：不等解析，这一件在停用落定之前交出，不带落盘引用', async () => {
     const t = await boot();
     // 解析换成替身，永不落定（getaddrinfo 取消不了）
-    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(() => new Promise<never>(() => {}));
-    cleanups.push(async () => lookup.mockRestore());
+    lookup.mockImplementation(() => new Promise<never>(() => {}));
+    cleanups.push(async () => void lookup.mockReset());
     t.say(30001, [{ type: 'image', data: { file: 'c.png', url: 'http://zz-hang.example/c.png' } }], GROUP);
     await until(() => lookup.mock.calls.length === 1);
     const disabled = await Promise.race([

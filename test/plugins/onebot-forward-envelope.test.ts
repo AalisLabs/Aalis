@@ -15,6 +15,7 @@ import { withForwards } from '../../packages/schema-message/src/index.js';
 import { noForwardMedia } from '../fixtures/forward-store.js';
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -133,6 +134,7 @@ async function expand(
     i18n: i18nSelection,
     storage: {} as StorageService,
     processService: fixedRef<ProcessService>(undefined),
+    network: noNetwork,
     forwardCfg: { ...CFG, ...cfg },
     attachmentMaxBytes: 1024,
     signal: new AbortController().signal,

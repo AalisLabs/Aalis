@@ -15,6 +15,7 @@ import { createForwardExpander, type ForwardConfig } from '../../packages/plugin
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import { withForwards } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
+import { noNetwork } from '../fixtures/no-network.js';
 import { fixedRef } from '../fixtures/service-ref.js';
 
 // ════════════════════════════════════════════════════════════
@@ -100,6 +101,7 @@ describe('合并转发媒体落盘按 URI 路由（真实 storage-local 多根�
       storage: storageRef.use,
       // data URI 源的落盘不经 process，只需在场
       processService: fixedRef({} as ProcessService),
+      network: noNetwork,
       forwardCfg: CFG,
       attachmentMaxBytes: 1024 * 1024,
       signal: new AbortController().signal,
