@@ -1,8 +1,8 @@
 /*
  * 字号、间距、尺寸、圆角、阴影、层级与时长的令牌，组件只引用这些名字。颜色令牌来自主题（<html data-theme>，
- * 令牌表见 @aalis/api-webui），本文件不写颜色。尺寸用 rem（16px 为 1rem），跟随浏览器与系统的字号设置；
- * 线宽与圆角用 px。触屏（pointer: coarse）上点按范围、按钮、行高、图标栏、输入框字号与分隔条换成触屏值，组件不分支：
- * 点按范围放大到 44px，按钮看得见的只到 36px，差的由 base.css 的伪元素补足。
+ * 令牌表见 @aalis/api-webui），本文件不写颜色。尺寸用 rem（16px 为 1rem），跟随浏览器与系统的字号设置，也随外观里的
+ * 界面大小放大；线宽与圆角用 px。触屏（pointer: coarse）上点按范围、按钮、行高、图标栏、输入框字号与分隔条换成
+ * 触屏值，组件不分支：点按范围放大到 44px，按钮看得见的只到 36px，差的由 base.css 的伪元素补足。
  */
 :root {
   --font-sans: system-ui, -apple-system, "Segoe UI", var(--font-han), sans-serif;
@@ -108,6 +108,20 @@
     --rail-w: 3.75rem;
     --separator-w: 1rem;
   }
+}
+
+/*
+ * 界面大小（外观里选，首帧主题脚本与页面的脚本写上 data-size）：改根字号，按 rem 写的令牌随之一起放大。最小一档是标准：
+ * 触屏上的点按范围与相邻目标的间距都按 rem 写，调小后点按范围不到 44×44，给它补足下限又会让相邻的互相压住。最大一档按
+ * 两侧都停靠时最窄的排法定：图标栏、左栏、主区与右侧面板的下限共 65.75rem，放大到 120% 仍不超过右侧面板停靠的起点 80em
+ * （媒体查询里的 em 按浏览器的字号算，不随根字号变），再大就会被外壳裁掉
+ */
+:root[data-size="large"] {
+  font-size: 110%;
+}
+
+:root[data-size="x-large"] {
+  font-size: 120%;
 }
 
 @media (prefers-reduced-motion: reduce) {

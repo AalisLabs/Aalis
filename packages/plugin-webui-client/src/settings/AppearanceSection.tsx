@@ -2,7 +2,7 @@ import type { LayoutOperation, PageRef, PanelTabRef, ThemeKind } from '@aalis/ap
 import type { TextRef } from '@aalis/schema-i18n';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { type ReactNode, useId, useRef, useState } from 'react';
-import { downloadTheme, type ImportResult, type ThemeEntry, useAppearance } from '../appearance';
+import { downloadTheme, type ImportResult, SIZES, type Size, type ThemeEntry, useAppearance } from '../appearance';
 import { Badge } from '../components/Badge';
 import { Block } from '../components/Block';
 import { Button } from '../components/Button';
@@ -17,15 +17,22 @@ import { useHost, usePluginNames } from '../plugins/list';
 import { t } from '../texts';
 import { hostTabTitle } from '../workbench/panel-tabs';
 
-// 设置的「外观」：主题的选择（跟随系统时深浅各选一个），主题文件的导出与导入，快捷栏（图标栏上固定的页面）与会话面板
-// 标签的顺序与开关。主题的选择存本浏览器；快捷栏与面板标签是布局记录，跟着 owner 走
+// 设置的「外观」：主题的选择（跟随系统时深浅各选一个），界面大小，主题文件的导出与导入，快捷栏（图标栏上固定的页面）与
+// 会话面板标签的顺序与开关。主题的选择与界面大小存本浏览器；快捷栏与面板标签是布局记录，跟着 owner 走
 
 const KINDS: Record<ThemeKind, TextRef> = { dark: t('themeDark'), light: t('themeLight') };
+
+const SIZE_NAMES: Record<Size, TextRef> = {
+  standard: t('sizeStandard'),
+  large: t('sizeLarge'),
+  'x-large': t('sizeXLarge'),
+};
 
 export function AppearanceSection() {
   return (
     <div className="page-screen settings-screen">
       <Themes />
+      <InterfaceSize />
       <ThemeFiles />
       <PinnedOrder />
       <PanelTabsOrder />
@@ -99,6 +106,21 @@ function Themes() {
       {pluginError && (
         <FetchError what={tr('pluginThemes')} error={pluginError} retry={retryPluginThemes} inline source={host} />
       )}
+    </Block>
+  );
+}
+
+function InterfaceSize() {
+  const { size, chooseSize } = useAppearance();
+  return (
+    <Block title={tr('interfaceSize')}>
+      <Select
+        aria-label={tr('interfaceSize')}
+        value={size}
+        options={SIZES.map(value => ({ value, label: text(SIZE_NAMES[value]) }))}
+        onChange={value => chooseSize(value as Size)}
+      />
+      <p className="settings-note">{tr('interfaceSizeNote')}</p>
     </Block>
   );
 }

@@ -1409,6 +1409,47 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     expect(problems).toEqual([]);
   }, 60_000);
 
+  it('界面大小：外观里选「大」「特大」，根字号、图标与控件一起放大到 1.1、1.2 倍，刷新后还是选的那一档；桌面上两侧都停靠时各栏放得下、不被裁掉，手机上首页、会话页、插件区与外观都不横向滚动', async () => {
+    const stack = await startStack();
+    const session = await stack.app
+      .bind({ sessionManager })
+      .sessionManager.use.createSession({ name: '<甲>' }, { createdFrom: 'webui' });
+    const { page, problems } = await openPage(stack, viewport, '/settings/appearance');
+    const size = `main ${aria('界面大小', 'combobox')}`;
+    /** 根字号、一个图标的宽与一个按钮的高 */
+    const measure = () =>
+      page.evaluate(() => {
+        const box = (selector: string) => (document.querySelector(selector) as Element).getBoundingClientRect();
+        return [
+          Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+          box('main .settings-list .icon-button .lucide').width,
+          box('main .settings-actions .button').height,
+        ];
+      });
+    await page.waitForSelector(size);
+    const before = await measure();
+    /** 选一档，等它写上 data-size，量出的各项与标准时的比 */
+    const scaled = async (name: string, value: string) => {
+      await page.locator(size).click();
+      await page.locator(aria(name, 'option')).click();
+      await page.waitForFunction(value => document.documentElement.dataset.size === value, {}, value);
+      return (await measure()).map((each, i) => each / before[i]);
+    };
+    expect(await scaled('大', 'large')).toEqual([1.1, 1.1, 1.1].map(ratio => expect.closeTo(ratio, 2)));
+    expect(await scaled('特大', 'x-large')).toEqual([1.2, 1.2, 1.2].map(ratio => expect.closeTo(ratio, 2)));
+    const after = await measure();
+    await page.reload();
+    await page.waitForSelector(size);
+    expect(await page.$eval(size, element => element.textContent)).toBe('特大');
+    expect(await measure()).toEqual(after);
+    for (const path of ['/', `/s/${encodeURIComponent(session.id)}`, '/plugins', '/settings/appearance']) {
+      await page.goto(`${stack.origin}${path}`);
+      await networkIdle(page);
+      expect(await sideways(page), path).toEqual([]);
+    }
+    expect(problems).toEqual([]);
+  }, 60_000);
+
   it('会话默认：常用区的行写所属插件，窗口场所写出群号；宽屏时左边的层列表贴住、不随右边滚走，层多了在列表里自己滚、搜索框一直在顶上，滚到头不带动右边；手机上不横向滚动', async () => {
     const rooms = Object.fromEntries(
       Array.from({ length: 30 }, (_, i) => [`onebot:10000:group:${20001 + i}`, `<群${i + 1}>`]),

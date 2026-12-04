@@ -77,6 +77,7 @@ afterEach(() => {
   localStorage.clear();
   const root = document.documentElement;
   delete root.dataset.theme;
+  delete root.dataset.size;
   root.removeAttribute('style');
 });
 
@@ -700,6 +701,31 @@ describe('外观', () => {
     act(() => viewport.scheme(false));
     expect(applied()).toBe('neutral-dark');
     expect(stored('appearance')).toMatchObject({ follow: false, theme: 'neutral-dark' });
+  });
+
+  it('界面大小：标准、大、特大三档，默认标准；选了写上 <html data-size>、存进本浏览器，与主题的选择存在同一处、互不冲掉，再打开时照存着的；存着认不出的按标准', async () => {
+    const size = () => section().getByRole('combobox', { name: '界面大小' });
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    expect((await section().findByRole('combobox', { name: '界面大小' })).textContent).toBe('标准');
+    expect(optionsOf(size())).toEqual(['标准', '大', '特大']);
+    expect(document.documentElement.dataset.size).toBe('standard');
+    choose(size(), '特大');
+    expect(document.documentElement.dataset.size).toBe('x-large');
+    expect(stored('appearance')).toMatchObject({ follow: true, size: 'x-large' });
+    choose(picker('深色用'), '品牌柔和深色');
+    expect(stored('appearance')).toMatchObject({ follow: true, dark: 'aalis-dark', size: 'x-large' });
+    app.close();
+
+    delete document.documentElement.dataset.size;
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    expect((await section().findByRole('combobox', { name: '界面大小' })).textContent).toBe('特大');
+    expect(document.documentElement.dataset.size).toBe('x-large');
+    app.close();
+
+    localStorage.setItem('aalis.appearance', JSON.stringify({ follow: true, size: 'huge' }));
+    app = await renderApp('/settings/appearance', {}, settingsRest());
+    expect((await section().findByRole('combobox', { name: '界面大小' })).textContent).toBe('标准');
+    expect(document.documentElement.dataset.size).toBe('standard');
   });
 
   it('导入：只写了几个令牌的主题按同种类的偏中性补齐，出现在主题文件与选择里，选中后逐个写进令牌；对比度不达标的列出来，仍可使用', async () => {

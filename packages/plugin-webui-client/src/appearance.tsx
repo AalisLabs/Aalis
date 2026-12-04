@@ -35,10 +35,10 @@ import { isRecord, useJson } from './rest';
 import { readStored, writeStored } from './storage';
 import { t } from './texts';
 
-// 外观：主题的选择、导入的主题与插件经贡献点提供的主题。选择与导入的主题存本浏览器（首帧主题脚本读 appearance）；
-// 插件提供的主题取自 GET /api/themes，插件启停、管理连接重连后重取。正在用的主题不在了（导入的移除、插件停用）时用
-// 同深浅的偏中性，回来了就回到它。内置主题的颜色在页面头部的规则里，只换 data-theme；导入与插件提供的另把令牌逐个
-// 写进根元素的内联样式，首帧脚本照存着的令牌做同样的事
+// 外观：主题的选择、导入的主题与插件经贡献点提供的主题，以及界面大小。选择、界面大小与导入的主题存本浏览器（首帧主题脚本
+// 读 appearance）；插件提供的主题取自 GET /api/themes，插件启停、管理连接重连后重取。正在用的主题不在了（导入的移除、
+// 插件停用）时用同深浅的偏中性，回来了就回到它。内置主题的颜色在页面头部的规则里，只换 data-theme；导入与插件提供的另把
+// 令牌逐个写进根元素的内联样式，首帧脚本照存着的令牌做同样的事
 
 /** 导入的主题文件最多这么大 */
 const THEME_FILE_MAX_BYTES = 16 * 1024;
@@ -50,6 +50,10 @@ export interface ThemeEntry {
   theme: Theme;
   origin: ThemeOrigin;
 }
+
+/** 界面大小的几档：写在 <html data-size> 上，各档的根字号在 tokens.css；字、图标与按 rem 写的尺寸随根字号一起缩放 */
+export const SIZES = ['standard', 'large', 'x-large'] as const;
+export type Size = (typeof SIZES)[number];
 
 /** 跟随系统时深浅各选一个；不跟随时选一个，记下它的深浅，它不在了时回到同深浅的偏中性 */
 type Choice = { follow: true; dark: string; light: string } | { follow: false; theme: string; kind: ThemeKind };
@@ -102,6 +106,12 @@ function storedChoice(): Choice {
   const slot = (kind: ThemeKind) =>
     typeof stored[kind] === 'string' ? (stored[kind] as string) : DEFAULT_THEMES[kind];
   return { follow: true, dark: slot('dark'), light: slot('light') };
+}
+
+/** 存着的界面大小：认不出的按标准 */
+function storedSize(): Size {
+  const size = (readStored('appearance') as { size?: unknown } | undefined)?.size;
+  return SIZES.find(each => each === size) ?? 'standard';
 }
 
 /** 上次存下的插件主题：插件主题取回之前先用它们，页面不会先闪成偏中性 */
@@ -176,6 +186,8 @@ interface Appearance {
   /** 重取插件主题 */
   retryPluginThemes(): void;
   choose(choice: Choice): void;
+  size: Size;
+  chooseSize(size: Size): void;
   importTheme(file: File): Promise<ImportResult>;
   removeImported(id: string): void;
 }
@@ -191,6 +203,7 @@ export function useAppearance(): Appearance {
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const { admin } = useConnection();
   const [choice, setChoice] = useState(storedChoice);
+  const [size, chooseSize] = useState(storedSize);
   const [imported, setImported] = useState(storedImports);
   const [cached] = useState(storedPalettes);
   const [version, refetch] = useReducer((n: number) => n + 1, 0);
@@ -223,15 +236,18 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   const current = shown.current;
   useLayoutEffect(() => applyTheme(current), [current]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.size = size;
+  }, [size]);
 
-  // 首帧脚本读的：选择，以及选中的、此刻在的非内置主题的令牌
+  // 首帧脚本读的：选择、界面大小，以及选中的、此刻在的非内置主题的令牌
   useEffect(() => {
     const chosen = choice.follow ? [shown.dark, shown.light] : [shown.current];
     const palettes = Object.fromEntries(
       chosen.filter(entry => entry.origin.kind !== 'builtin').map(entry => [entry.id, entry.theme]),
     );
-    writeStored('appearance', { ...choice, palettes });
-  }, [choice, shown]);
+    writeStored('appearance', { ...choice, palettes, size });
+  }, [choice, shown, size]);
 
   const saveImports = useCallback((next: ThemeEntry[]) => {
     setImported(next);
@@ -275,10 +291,12 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       pluginError: plugin.error,
       retryPluginThemes: refetch,
       choose: setChoice,
+      size,
+      chooseSize,
       importTheme,
       removeImported,
     }),
-    [themes, choice, shown, plugin.error, importTheme, removeImported],
+    [themes, choice, shown, plugin.error, size, importTheme, removeImported],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

@@ -238,6 +238,11 @@ export default defineLocale<Source>()({
   themeForDark: 'For dark',
   themeForLight: 'For light',
   themeStoredNote: 'The theme choice and imported themes are stored in this browser.',
+  interfaceSize: 'Interface size',
+  interfaceSizeNote: 'Text, icons and controls scale together with this setting, which is stored in this browser.',
+  sizeStandard: 'Standard',
+  sizeLarge: 'Large',
+  sizeXLarge: 'Extra large',
   pluginThemes: 'Plugin themes',
   themeFiles: 'Theme files',
   themeFilesNote:

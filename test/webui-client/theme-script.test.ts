@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BUILTIN_THEMES, DEFAULT_THEMES } from '../../packages/api-webui/src/index.js';
 
-// 首帧主题脚本：在打包的脚本之前同步执行，按存着的外观选择写上 <html data-theme>；选中的是导入或插件提供的主题时，
-// 把存着的令牌逐个写上。读不到存储、存着的主题不在了或没写主题时按系统深浅用默认的偏中性。之后系统切换深浅、改选择
-// 由页面的脚本接手。页面头部在它之前内联了各内置主题的规则，这里照样摆上（只要有颜色令牌）
+// 首帧主题脚本：在打包的脚本之前同步执行，按存着的外观选择写上 <html data-theme> 与界面大小 <html data-size>；选中的是
+// 导入或插件提供的主题时，把存着的令牌逐个写上。读不到存储、存着的主题不在了或没写主题时按系统深浅用默认的偏中性。
+// 之后系统切换深浅、改选择由页面的脚本接手。页面头部在它之前内联了各内置主题的规则，这里照样摆上（只要有颜色令牌）
 
 const SCRIPT = readFileSync(join(import.meta.dirname, '../../packages/plugin-webui-client/public/theme.js'), 'utf-8');
 
@@ -36,6 +36,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
   delete root.dataset.theme;
+  delete root.dataset.size;
   root.removeAttribute('style');
 });
 
@@ -104,6 +105,19 @@ describe('首帧主题脚本', () => {
     systemScheme(true);
     run();
     expect(theme()).toBe(DEFAULT_THEMES.dark);
+  });
+
+  it('存着的界面大小写上 data-size，与主题无关；没存时不写', () => {
+    systemScheme(true);
+    localStorage.setItem('aalis.appearance', JSON.stringify({ follow: true, size: 'large' }));
+    run();
+    expect(root.dataset.size).toBe('large');
+    expect(theme()).toBe(DEFAULT_THEMES.dark);
+
+    delete root.dataset.size;
+    localStorage.setItem('aalis.appearance', JSON.stringify({ follow: true }));
+    run();
+    expect(root.dataset.size).toBeUndefined();
   });
 
   it('存坏了或存储不可用时按默认', () => {
