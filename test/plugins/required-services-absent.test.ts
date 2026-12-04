@@ -7,7 +7,6 @@ import { sessionManager } from '../../packages/api-session-manager/src/index.js'
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, definePlugin, type PluginDefinition, provide } from '../../packages/core/src/index.js';
 import onebotPlugin from '../../packages/plugin-adapter-onebot/src/index.js';
-import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import cronEnginePlugin from '../../packages/plugin-cron-engine/src/index.js';
 import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
@@ -109,7 +108,6 @@ const cases: Array<[string, PluginDefinition, PluginDefinition, PluginDefinition
     agentStub,
     [cronEnginePlugin, toolsPlugin, settings, gatewayPlugin],
   ],
-  ['终端：网关不在时终端里敲的那行显示成发出，没人收，聊天记录里也没有', cliPlugin, gatewayPlugin],
   [
     'QQ 适配器：网关不在时群里的话没人收，聊天记录里也没有',
     onebotPlugin,

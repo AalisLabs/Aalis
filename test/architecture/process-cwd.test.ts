@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 // 进程的 cwd 不带语义
 //
 // 数据目录与安装集由宿主在启动时解析一次，经 host-paths 交给插件（见 @aalis/api-host-paths）。
-// 除了 runtime（命令行与环境变量里的相对路径按启动时的 cwd 解析一次）和两个脚手架（在用户当前目录生成项目），
+// 除了 runtime 与终端客户端（命令行与环境变量里的相对路径按启动时的 cwd 解析一次）和两个脚手架（在用户当前目录生成项目），
 // 任何包都不读 cwd：`process.cwd()`、从 node:process 导入的 cwd、命名空间导入后的 `.cwd()` 都算。
 //
 // 扫描面是 packages/*/src 与根 src，测试不在其列。
@@ -19,6 +19,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 /** 允许读 cwd 的包：目录名 → 理由 */
 const EXEMPT = new Map([
   ['runtime', '宿主入口：命令行与环境变量里的相对路径按启动时的 cwd 解析一次，respawn 时新进程继承同一个 cwd'],
+  ['cli', '终端客户端：定数据目录与宿主同一规则，命令行与环境变量里的相对路径按启动时的 cwd 解析一次'],
   ['create-aalis', '脚手架：在用户当前目录生成项目'],
   ['create-aalis-plugin', '脚手架：在用户当前目录生成插件'],
 ]);

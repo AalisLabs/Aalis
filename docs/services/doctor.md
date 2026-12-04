@@ -85,7 +85,7 @@ export interface BoundDoctor extends DoctorService {
 
 ### 缺与在等的共享判据 `unmetDependencies`
 
-`unmetDependencies` 对每个 pending 的插件，把它此刻没有提供者的 required 服务逐个沿提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的地方，那里就是根。runtime 的启动告警、plugin-doctor 的 `plugins.pending`、WebUI 的插件列表与「需要处理」、终端界面的欢迎行与市场的卸载闸都调它，几处的判断与说法因此一致。
+`unmetDependencies` 对每个 pending 的插件，把它此刻没有提供者的 required 服务逐个沿提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的地方，那里就是根。runtime 的启动告警、plugin-doctor 的 `plugins.pending`、WebUI 的插件列表与「需要处理」与市场的卸载闸都调它，几处的判断与说法因此一致。
 
 ```ts
 /** 服务登记按登记方聚起来：登记方（seat：宿主的根是空串，插件是它的实例 id）→ 它登记着的服务 → 条数 */

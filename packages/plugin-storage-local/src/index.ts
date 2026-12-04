@@ -97,7 +97,7 @@ const PRIVATE = { browsable: false, readable: true, writable: true, deletable: t
  * - data：插件状态（数据库、向量库、checkpoint、会话与附件……）。附件句柄里的根名 data 保留，映射到 state/，
  *   不改写历史。可删：/clear 的附件清理依赖它；删除面由各工具自身档位把关。
  * - pluginData：各插件的私有数据目录 state/plugins。
- * - tmp、cache：临时区与缓存；logs：runtime 写文件日志的目录，WebUI 与 CLI 的日志页从这里读，只读。
+ * - tmp、cache：临时区与缓存；logs：runtime 写文件日志的目录，只读。
  * - self：存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件经 api-storage 的 content 在里面按目录名分开。
  *   原来按用途分开的人设卡、技能、编排定义三个根合成了这一个，self:/persona/../skills/x 仍在 self 根里：一个插件的路径
  *   拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。

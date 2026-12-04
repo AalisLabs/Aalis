@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["test/fixtures/**/*.ts"],
+      "entry": ["test/fixtures/**/*.ts", "src/cli.ts"],
       "project": ["src/**/*.ts"]
     },
     "packages/plugin-webui-client": {

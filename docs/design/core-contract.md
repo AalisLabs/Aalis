@@ -152,7 +152,7 @@ preflight 执行；core 源码禁用 v8 / c8 / istanbul 的 ignore 注释，由 
 
 因此插件生态里常见的 `peerDependencies: { "@aalis/core": ">=0.2.0 <1.0.0" }` **不是**"core 保证
 0.x 内兼容"的推论——它只是"没用到新 API 的插件不必随次版本重发"的便利区间。用了某个版本才有的
-API，就把下限抬到那个版本（如 0.13.0 这批的 runtime / plugin-cli / plugin-media / plugin-package-manager
+API，就把下限抬到那个版本（如 0.13.0 这批的 runtime / plugin-media / plugin-package-manager
 因用到 `saveConfig()` / `config.save()` 的 Promise 返回值，抬到 `>=0.13.0 <1.0.0`）。
 
 **版本号语义**：core 在 1.0 之前，次版本（0.x.0）可含破坏性变更并在变更记录中列出；

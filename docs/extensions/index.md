@@ -34,7 +34,6 @@
 
 | 插件包 | 注册的服务 |
 |---|---|
-| `@aalis/plugin-cli` | `cli` |
 | `@aalis/plugin-memory-vector` | `semantic-memory` |
 | `@aalis/plugin-scheduler` | `scheduler` |
 | `@aalis/plugin-skills` | `skills` |
@@ -72,7 +71,7 @@
 | `@aalis/api-tools` | `tool:execute` / `tool:output` / `background:changed` |
 | `@aalis/api-workflow` | `trigger:fired` / `workflow:run:start` / `workflow:run:done` / `workflow:run:error` / `workflow:node:done` |
 | `@aalis/plugin-scheduler` | `scheduler:job:start` / `scheduler:job:done` |
-| `@aalis/runtime`、`@aalis/plugin-cli` | `terminal:claimed` / `terminal:released`（同一对键，两处等价声明；runtime 的在 `packages/runtime/src/console-sink.ts`） |
+| `@aalis/runtime` | `terminal:claimed` / `terminal:released`（`packages/runtime/src/console-sink.ts`） |
 
 ---
 

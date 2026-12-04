@@ -16,5 +16,8 @@ export function helpText({ name, displayName }: Pick<HostPaths, 'name' | 'displa
     `  --profile <name>  use ${DATA_DIR_NAME}-<name>/ in the deployment directory (env ${env}PROFILE)`,
     '  -h, --help        print this help and exit',
     '',
+    `In the terminal, /help lists the commands of ${displayName} and Ctrl+G shows the keys.`,
+    `Ctrl+C leaves the terminal; ${displayName} keeps running.`,
+    '',
   ].join('\n');
 }

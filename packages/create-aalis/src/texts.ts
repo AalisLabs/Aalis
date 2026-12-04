@@ -18,7 +18,6 @@ const SOURCE = {
   chatTitle: '对话模型',
   localNoKey: '{name}（本机运行，零 key）',
   platformsTitle: '接入平台（可多选）',
-  platformCli: 'CLI 终端',
   platformWebui: 'WebUI 管理界面',
   platformOnebot: 'OneBot（QQ 等）',
   memoryTitle: '记忆后端',
@@ -69,7 +68,7 @@ const SOURCE = {
   pullEmbedding: 'ollama pull {model}    # 语义记忆用的 embedding 模型',
   nonTty: '检测到非交互式环境（stdin 不是 TTY），无法逐项提问。改用非交互的写法：',
   nonTtyYes:
-    '  npm create aalis@latest <名> -- --yes             # 全取默认：探到本机 Ollama 时对话模型与语义记忆都用它，否则 DeepSeek、不装语义记忆；平台是 CLI 与 WebUI',
+    '  npm create aalis@latest <名> -- --yes             # 全取默认：探到本机 Ollama 时对话模型与语义记忆都用它，否则 DeepSeek、不装语义记忆；平台是 WebUI',
   nonTtyTier: '  npm create aalis@latest <名> -- --tier minimal    # 按某一档的默认装：bare、minimal、standard、full',
   nonTtyKeys: '要密钥的插件，生成后在 data/aalis.config.yaml 里填，或启动后在 WebUI 插件区填。',
   cancelled: '已取消，没有生成任何文件。',

@@ -106,7 +106,7 @@ gateway 不持有消息类型，只搬运。`IncomingMessage` / `OutgoingMessage
   - 触发插件（`plugin-trigger-policy` 等，只有 `trigger` 服务选中的那一家判定）→ `INBOUND_PHASE.TRIGGER`
   - `plugin-flow-control` → `INBOUND_PHASE.FLOW`
 
-**平台适配器不调网关的接口、也不注册相位**：它与网关之间只经事件总线，往上发 `inbound:message`、监听 `outbound:message`（会话向会话管理取，见 §5）。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器与网关只经事件总线交互，gateway 接管编排」是有意的解耦：适配器不调 gateway 的接口，加载顺序也无所谓（事件是后期绑定的）。但交出的入站只有 gateway 收，它不在时消息没人收：终端（`@aalis/plugin-cli`）与 QQ 适配器把 `gateway` 写进 `uses` 声明成必需、不调用，网关不在的那段时间跟着停下。
+**平台适配器不调网关的接口、也不注册相位**：它与网关之间只经事件总线，往上发 `inbound:message`、监听 `outbound:message`（会话向会话管理取，见 §5）。例如 `@aalis/plugin-adapter-onebot`（提供 `platform`，`packages/plugin-adapter-onebot/src/index.ts`）在多处 `events.use.emit('inbound:message', {...})`，并 `events.use.on('outbound:message', ...)` 发送。这种「适配器与网关只经事件总线交互，gateway 接管编排」是有意的解耦：适配器不调 gateway 的接口，加载顺序也无所谓（事件是后期绑定的）。但交出的入站只有 gateway 收，它不在时消息没人收：QQ 适配器把 `gateway` 写进 `uses` 声明成必需、不调用，网关不在的那段时间跟着停下。
 
 ## 4. 写一个 provider（替换 gateway 实现 —— 少见）
 

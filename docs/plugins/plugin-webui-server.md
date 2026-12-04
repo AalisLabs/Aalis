@@ -310,7 +310,7 @@ socket.onmessage = event => {
 `GET /api/attention` 把三样汇总成一个列表，每项计 1，界面的首页摘要、插件详情、运行状况与标签页标题都读它（`src/attention.ts`）：
 
 - **审批**：审批服务（`approvals`，本插件可选使用）的 `list()`，即推给了审批面、还没结算的审批；带会话管理给出的会话标题（会话管理不在或不认识这个会话时没有）。审批服务不在时没有这一类。
-- **插件故障**：状态为失败（`error`，带原因与必填却没填的配置项 `unconfigured`）或缺服务（`pending` 且 `lacking` 不空）的插件实例，每个实例计 1。缺与在等按 api-doctor 的共享判据 `unmetDependencies` 算（与 runtime 的启动告警、plugin-doctor、plugin-cli 同一份，见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)）。只在等的插件不进这个列表、不计数，插件列表里照样带着 `waiting`。`unconfigured` 是 `validateConfig` 对配置文档（宿主不提供时对运行态配置）报的 `missing` 路径，只对失败的插件算。插件列表与这里共用同一份计算（`blockedStatus`）。
+- **插件故障**：状态为失败（`error`，带原因与必填却没填的配置项 `unconfigured`）或缺服务（`pending` 且 `lacking` 不空）的插件实例，每个实例计 1。缺与在等按 api-doctor 的共享判据 `unmetDependencies` 算（与 runtime 的启动告警、plugin-doctor 同一份，见 [缺与在等的共享判据](../services/doctor.md#缺与在等的共享判据-unmetdependencies)）。只在等的插件不进这个列表、不计数，插件列表里照样带着 `waiting`。`unconfigured` 是 `validateConfig` 对配置文档（宿主不提供时对运行态配置）报的 `missing` 路径，只对失败的插件算。插件列表与这里共用同一份计算（`blockedStatus`）。
 - **提示**：登记着的提示，带发出它的插件实例。
 
 变了就经 `/admin` 推 `attention.changed`，前端重取；`plugins.watch` 每次通知时比一次故障，连同链与根比较（链上的提供者换了状态、被卸掉都算变化）；推送的来源见上文 `/admin` 一节。

@@ -38,7 +38,8 @@ pnpm monorepo，约 100 个包：
 | `packages/core` | 内核 |
 | `packages/runtime` | Node 宿主：配置文件、插件发现、进程重启 |
 | `packages/api-*` | 35 个契约包，一个服务一个（`api-llm` / `api-memory` / `api-tools` …），含接口与描述符 |
-| `packages/plugin-*` | 60 余个插件：LLM 与 Embedding 提供者、记忆与向量存储、工具集、平台适配器（OneBot / CLI / WebUI）、调度、权限、技能等，清单见 [docs/plugins/](docs/plugins/README.md) |
+| `packages/plugin-*` | 60 余个插件：LLM 与 Embedding 提供者、记忆与向量存储、工具集、平台适配器（OneBot / WebUI）、调度、权限、技能等，清单见 [docs/plugins/](docs/plugins/README.md) |
+| `packages/cli` | 终端客户端：另开一个终端连上正在跑的实例聊天（`pnpm aalis`） |
 | `packages/create-aalis` / `create-aalis-plugin` | 脚手架：建机器人项目 / 建插件骨架 |
 | `docs/` | 文档站源码 |
 
@@ -51,10 +52,10 @@ npm create aalis@latest my-bot     # 问对话模型（可当场粘贴 key）、
 cd my-bot && npm start
 ```
 
-本机在跑 Ollama 时脚手架默认用它，不要任何 key。要准备什么、启动后在哪看未启动的插件、CLI 与 WebUI 两个入口，见 [第一次运行](docs/guide/first-run.md)；
+本机在跑 Ollama 时脚手架默认用它，不要任何 key。要准备什么、启动后在哪看未启动的插件、怎么在 WebUI 里发第一条消息，见 [第一次运行](docs/guide/first-run.md)；
 建项目的完整步骤见 [脚手架上手](docs/guide/scaffolding.md)，无法安装或无法启动见 [安装与启动排障](docs/guide/troubleshooting.md)。
 
-在本仓库里开发：`pnpm install && pnpm build`，第一次先 `pnpm dev --init` 初始化数据目录（仓库里的 `data/`），之后 `pnpm dev` 启动，`pnpm run ci:local` 跑门禁（build + test + biome）。
+在本仓库里开发：`pnpm install && pnpm build`，第一次先 `pnpm dev --init` 初始化数据目录（仓库里的 `data/`），之后 `pnpm dev` 启动，另开一个终端 `pnpm aalis` 在终端里聊天（见 [终端客户端](docs/guide/terminal.md)），`pnpm run ci:local` 跑门禁（build + test + biome）。
 
 从仓库源码运行时，仓库内的私有插件 `@aalis/plugin-trigger-laya`（经本机侧车由模型判定群消息要不要回复，侧车不随仓库分发）与其它插件一样默认启用，但默认不生效，群聊判定仍由 trigger-policy 负责。想用它，在配置文件的 `servicePreferences` 写 `trigger: "@aalis/plugin-trigger-laya"`，或在 WebUI 设置「系统」的服务偏好里切换 `trigger`；它生效而本机没有侧车时群里只回点名（@、叫名字、戳一戳）。说明见 [该包 README](packages/plugin-trigger-laya/README.md)。
 

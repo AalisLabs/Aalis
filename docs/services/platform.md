@@ -70,9 +70,8 @@ helper 返回的条目是 core 的 `ProviderEntry<PlatformAdapter>`：`use`（�
 ### 参考实现（provider）
 
 - **OneBot 适配器** `packages/plugin-adapter-onebot/src/index.ts` —— 协议类平台的完整范例：实现了可选方法 `canHandle`、`getSelfIdentity`、`callAction`，声明 `group`（多方）、`private`（一对一）、`channel`（多方）三个类型（显示名群聊、私聊、频道），入站消息带类型名与机器人账号（`selfId`），在插件 `apply` 里注册。收到消息与通知时按平台、账号与聊天窗口经 session-manager 的 `openRoom` 找或建会话，出站与平台动作按会话记下的账号与窗口取。它可以装多个实例（`reusable`），每个实例可带多个账号：`canHandle` 只认会话记下的账号在本实例连接里的（含配置里写明、连接还没上来的），会话因此按账号路由到所属实例。还附带若干**非标准扩展方法**（`callActionAs` / `getSelfMutes` / `getSentMessages` / `handleFriendRequest` 等），通过交叉类型暴露给特定消费者（`plugin-tool-onebot`），见 §6。
-- **CLI 适配器** `packages/plugin-cli/src/index.ts` —— 最小实现的范例：只实现 `adapterName` / `platform` / `getConnections` / `sendMessage` + `canHandle`（只认配置给的那一个会话 id，默认 `cli-default`）；不声明类型，整个平台算一个一对一类型 `private`。
 
-> 其它提供 `platform` 的插件：`plugin-webui-server`（`src/index.ts`）。它登记平台只为平台名与连接状态，不实现 `canHandle`、不认领会话：网页会话经会话协议收发，不经平台路由。注意它和 CLI 都同时 provide 别的服务名（`cli` / `webui-server`），一个插件提供多服务是允许的。
+> 其它提供 `platform` 的插件：`plugin-webui-server`（`src/index.ts`）。它登记平台只为平台名与连接状态，不实现 `canHandle`、不认领会话：网页会话经会话协议收发，不经平台路由。注意它同时 provide 别的服务名（`webui-server`），一个插件提供多服务是允许的。
 
 ### 典型消费点
 

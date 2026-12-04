@@ -268,11 +268,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
           row.querySelector('[data-marker]')?.getAttribute('data-marker') ?? null,
         ]),
       ),
-    ).toEqual([
-      // 平台按提供它的插件 id 排
-      ['CLI', '没有连接', null],
-      ['WebUI', '在线', null],
-    ]);
+    ).toEqual([['WebUI', '在线', null]]);
 
     await page.goto(`${stack.origin}/plugins`);
     await page.waitForSelector(`nav[aria-label="插件"] a[href="/plugins/${encodeURIComponent(VECTOR)}"]`);

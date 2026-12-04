@@ -67,12 +67,17 @@ describe('开连接', () => {
     await expect(link).rejects.toThrow('ws://127.0.0.1:4321/session');
   });
 
-  it('连上之后：收到的帧交给 onFrame，发出的帧原样送出，关闭码与原因交给 onClose，close 关掉连接', async () => {
+  it('连上之后：收到的帧交给 onFrame，发出的帧原样送出，关闭时调 onClose，close 关掉连接', async () => {
     const frames: string[] = [];
-    const closes: Array<[number, string]> = [];
+    let closes = 0;
     const pending = connectSession(
       { url: 'http://127.0.0.1:4321/', cookie: 'c=1' },
-      { onFrame: frame => frames.push(frame), onClose: (code, reason) => closes.push([code, reason]) },
+      {
+        onFrame: frame => frames.push(frame),
+        onClose: () => {
+          closes++;
+        },
+      },
     );
     socket().onopen?.();
     const link = await pending;
@@ -82,7 +87,7 @@ describe('开连接', () => {
     expect(socket().sent).toEqual(['{"jsonrpc":"2.0","id":1}']);
     socket().onerror?.();
     socket().onclose?.({ code: 1001, reason: '正在卸载' });
-    expect(closes).toEqual([[1001, '正在卸载']]);
+    expect(closes).toBe(1);
     link.close();
     expect(socket().closed).toBe(true);
   });

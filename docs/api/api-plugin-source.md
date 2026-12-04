@@ -53,7 +53,6 @@ const names = source.present ? await source.use.rescan() : [];
 | plugin-package-manager | 装完新包后让宿主发现它，按 `loaded` 判它装没装上；卸载时只卸经它从这个包加载的插件的实例；卸载前的服务依赖者闸按 `declaredProvides` 认出目标马上就提供的服务 | 视同本次没有新插件、已登记的都不是经它加载的：声明为插件的包报未加载，插件名已登记的报被宿主直接登记的插件占用，卸载时只卸包；依赖者闸只按此刻的服务登记判 |
 | plugin-webui-server | `POST /api/plugins/scan`；插件列表每一行的 `declaredProvides`，未启动的原因与「需要处理」按 `declaredProvides` 追根 | 扫描返回 503；列表行不带 `declaredProvides`，没在跑的提供者认不出 |
 | plugin-doctor | 诊断的未就绪与在等按 `declaredProvides` 追根 | 没在跑的提供者认不出 |
-| plugin-cli | 终端界面欢迎行的未就绪数按 `declaredProvides` 追根 | 没在跑的提供者认不出 |
 
 宿主的启动告警直接读发现驱动的 `declaredProvides`，与上表同一判据。各方读到 `undefined` 都当作没有声明。
 

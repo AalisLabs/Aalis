@@ -129,11 +129,10 @@ export const CHAT_MODELS: Option[] = [
 ];
 
 export const PLATFORMS: Option[] = [
-  { name: '@aalis/plugin-cli', label: t('platformCli') },
   { name: WEBUI, label: t('platformWebui') },
   { name: '@aalis/plugin-adapter-onebot', label: t('platformOnebot') },
 ];
-const DEFAULT_PLATFORMS = ['@aalis/plugin-cli', WEBUI];
+const DEFAULT_PLATFORMS = [WEBUI];
 
 export const MEMORY_BACKENDS: Option[] = [
   { name: SQLITE, label: t('memorySqlite') },

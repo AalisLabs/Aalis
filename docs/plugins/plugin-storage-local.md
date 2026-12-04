@@ -46,7 +46,7 @@ export default definePlugin({
 | `pluginData` | `<数据目录>/state/plugins` | `pluginData` | 可读、可写、可删 | 各插件的私有数据目录 |
 | `tmp` | `<数据目录>/tmp` | `tmp` | 可读、可写、可删 | 临时文件 |
 | `cache` | `<数据目录>/cache` | `cache` | 可读、可写、可删 | 缓存 |
-| `logs` | `<数据目录>/logs` | `logs` | 只读 | runtime 的文件日志 `latest.log` 所在（WebUI 与 CLI 的日志页经宿主的 `host-logs` 读日志，不经这个根） |
+| `logs` | `<数据目录>/logs` | `logs` | 只读 | runtime 的文件日志 `latest.log` 所在（WebUI 的日志页经宿主的 `host-logs` 读日志，不经这个根） |
 | `self` | `<数据目录>/self` | `self` | 可读、可写、可删 | 存下来就会自己生效、owner 与她都会读改的内容。各插件经 api-storage 的 `content` 在 `self:/<目录名>/` 里分开，如 [plugin-persona](./plugin-persona.md) 的 `self:/persona/`、[plugin-skills](./plugin-skills.md) 的 `self:/skills/` |
 
 - 内部根排在用户根之后（`listRoots()` 按这个次序列出）；激活时建好目录，建目录失败只告警并跳过，不影响其它根。

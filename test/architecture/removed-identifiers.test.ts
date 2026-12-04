@@ -505,6 +505,10 @@ const REMOVED: Array<[string, string]> = [
   ['waivesConfirm', '免确认白名单：确认只由声明与 authorityOverrides 定'],
   ['markPolicyEnabled', '免确认白名单的计时：确认只由声明与 authorityOverrides 定'],
   ['allowRestricted', 'MCP 服务端按可见性暴露受限工具：暴露按最高暴露门槛 maxLevel'],
+  [
+    '@aalis/plugin-cli',
+    '跑在实例进程里的终端界面插件：终端改由另起进程的终端客户端 @aalis/cli 经 WebUI 服务的会话连接接入',
+  ],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

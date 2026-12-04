@@ -15,6 +15,8 @@
   "homepage": "https://github.com/AalisLabs/Aalis#readme",
   "description": "终端客户端：连上正在跑的 Aalis，经会话协议在终端里聊天",
   "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
   "files": [
     "dist"
   ],
@@ -26,8 +28,14 @@
     "dev": "tsc --watch"
   },
   "dependencies": {
+    "@aalis/api-approval": "workspace:>=0.3.1 <1.0.0",
     "@aalis/api-host-paths": "workspace:>=0.3.0 <1.0.0",
-    "@aalis/runtime": "workspace:>=0.22.0 <1.0.0"
+    "@aalis/api-session-protocol": "workspace:>=0.3.0 <1.0.0",
+    "@aalis/runtime": "workspace:>=0.22.0 <1.0.0",
+    "@aalis/schema-i18n": "workspace:>=0.1.2 <1.0.0",
+    "chalk": "^5.4.0",
+    "cli-truncate": "^6.0.0",
+    "string-width": "^8.2.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",

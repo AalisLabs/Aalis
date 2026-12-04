@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { languageOf, type ToolCallItem, toolLine } from '../../packages/plugin-cli/src/fold.js';
+import { languageOf, type ToolCallItem, toolLine } from '../../packages/cli/src/fold.js';
 import { resolveSource, resolveText } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 终端聊天区工具调用的一行（plugin-cli 的 fold.ts 的 toolLine）。前半写做了什么：声明了命令展示的写「执行 <命令第一行>」，超过
+// 终端聊天区工具调用的一行（@aalis/cli 的 fold.ts 的 toolLine）。前半写做了什么：声明了命令展示的写「执行 <命令第一行>」，超过
 // 60 字保留首尾、写明省略几个字；改文件的不带 removed 写「写入 <路径>」、带的写「修改 <路径>」；其余与认不出的展示种类写「调用
 // <工具名>」。来自参数与模型的文字经审批契约的清洗，换行与制表符同样写成转义：一个调用只占一行。后半按状态写，等你批准的醒目、
 // 失败的危险色；完成的写用时（一分钟以内到十分之一秒，数字按聊天区实际用的语言写），转到后台、任务还在跑的写明。按原文渲染
@@ -98,7 +98,7 @@ describe('终端工具调用的一行：状态', () => {
 });
 
 describe('聊天区实际用的语言', () => {
-  it('取本插件字典此刻选中的那种；译文不是合法的语言标签时按原文的语言', () => {
+  it('取本包字典此刻选中的那种；译文不是合法的语言标签时按原文的语言', () => {
     expect(languageOf(resolveSource)).toBe('zh-CN');
     expect(languageOf(text => resolveText(text, ['en']))).toBe('en');
     expect(languageOf(() => '<不是语言标签>')).toBe('zh-CN');

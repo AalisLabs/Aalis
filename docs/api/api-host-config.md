@@ -151,7 +151,6 @@ async function disablePersistently(id: string): Promise<boolean> {
 |---|---|---|
 | plugin-authority | 读 owners 等裁决字段；WebUI 权限页改动后落盘 | 激活失败（`apply` 内访问 `hostConfig.use` 的成员时抛 `ServiceUnavailableError`） |
 | plugin-webui-server | 全局配置、插件配置、启停、实例增删与服务偏好路由 | 读写文档的路由与服务偏好路由返回 503 |
-| plugin-cli | 记录最后视图 `lastView` | 不记录，下次启动回到默认视图 |
 | plugin-mcp-client | `mcp_set_server_enabled` 经 `applyPluginConfig` 改配置并落盘 | 工具返回失败，不改运行态 |
 | plugin-package-manager | 卸载后清掉禁用标记，选了同时删除配置时删配置块 | 不整理 |
 | plugin-session-settings | 写全局层（插件配置与本插件偏好）、平台档与平台类型档（`sessionConfig`） | 这三层写不了，平台档与平台类型档为空 |

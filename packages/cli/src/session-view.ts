@@ -1,0 +1,286 @@
+// ════════════════════════════════════════════════════════════
+// 终端的会话视图：经会话协议的一条连接跟着当前会话。帧的规则同 WebUI 的会话客户端：请求按 id 配对；推送的 epoch 变了重新订阅，
+// seq 不大于快照的丢掉；收到 session/resync 重新订阅。快照里的条目换掉聊天区里的条目：实时条目与历史条目的 itemId 不同，只能整份换。
+// 计划、用量与排着的输入不进聊天区。审批的推出与结算按连接推来，与订着哪个会话无关。
+// 一次收到的几帧可能在同一拍里依次交来，中间不让出：订阅的回应要在到达的那一拍写上快照的位置，紧接着补发的推送才接得上，所以它不经
+// Promise 的下一拍处理。
+// 连接断开时等着的请求以 ConnectionLost 失败；接上新的连接时重新握手，订着会话的重新订阅
+// ════════════════════════════════════════════════════════════
+
+import {
+  type BackgroundTask,
+  type ErrorCode,
+  SESSION_PROTOCOL_VERSION,
+  type SessionItem,
+  type SessionMethod,
+  type SessionMethodParams,
+  type SessionMethodResult,
+  type SessionNotificationParams,
+} from '@aalis/api-session-protocol';
+import type { Localized } from '@aalis/schema-i18n';
+
+/** 聊天区画的条目：时间线上的条目，计划、用量与排着的输入不算（与 WebUI 的时间线同一取法）。帧里的文字已渲染成字符串 */
+export type TimelineItem = Localized<Exclude<SessionItem, { kind: 'plan' | 'usage' | 'queue' }>>;
+const inTimeline = (item: Localized<SessionItem>): item is TimelineItem =>
+  item.kind !== 'plan' && item.kind !== 'usage' && item.kind !== 'queue';
+
+/** 推来的审批 */
+export type Approval = Localized<SessionNotificationParams<'approval/requested'>['approval']>;
+type Settled = Localized<SessionNotificationParams<'approval/settled'>>;
+
+/** 客户端名写包名，版本写它实现的协议版本 */
+const CLIENT = { name: '@aalis/cli', version: SESSION_PROTOCOL_VERSION };
+
+/** 会话服务回了错误；reason 是业务错误码，message 已按全局层的语言渲染 */
+export class RequestFailed extends Error {
+  constructor(
+    message: string,
+    readonly reason?: ErrorCode,
+  ) {
+    super(message);
+  }
+}
+
+/** 没有连接，或请求所在的连接已断开 */
+export class ConnectionLost extends Error {
+  override message = 'The connection is closed';
+}
+
+/** 发帧的一端 */
+interface FrameSender {
+  send(frame: string): void;
+}
+
+type ErrorBody = { message: string; data?: { code: ErrorCode } };
+
+type IncomingFrame =
+  | { id: number; result: unknown }
+  | { id: number; error: ErrorBody }
+  | { id: null; error: ErrorBody }
+  | { method: string; params: unknown };
+
+/** 推送的位置：哪个会话、哪次启动、第几个 */
+type Push = SessionNotificationParams<'session/resync'>;
+type BackgroundChange = Localized<SessionNotificationParams<'background/changed'>>;
+type Snapshot = Localized<SessionMethodResult<'session/subscribe'>>;
+
+/** 等着回应的请求：回应到达的那一拍调 */
+interface Waiting {
+  resolve(result: unknown): void;
+  reject(error: Error): void;
+}
+
+export interface SessionViewSink {
+  /** 订上了：快照里的条目换掉聊天区里的 */
+  load(items: TimelineItem[]): void;
+  /** 一个条目开始或更新（同一 itemId 覆盖）；insertBefore 与 replace 是推送带的放置方式（见会话协议的条目推送） */
+  item(item: TimelineItem, insertBefore?: string, replace?: boolean): void;
+  /** 流式增量：接在这个条目的正文后面 */
+  delta(itemId: string, text: string): void;
+  /** 后台任务的状态变了 */
+  tasks(): void;
+  /** 推来一张审批 */
+  requested(approval: Approval): void;
+  /** 推来过的审批结算了 */
+  settled(approvalId: string, state: Settled['state']): void;
+  /** 会话设置或宿主配置变了：全局层的语言可能变了 */
+  configChanged(): void;
+  /** 重新订阅当前会话（重连、epoch 变了、resync 之后）被会话服务拒了 */
+  lost(sessionId: string, error: RequestFailed): void;
+}
+
+export class SessionView {
+  private link?: FrameSender;
+  private nextId = 0;
+  private readonly pending = new Map<number, Waiting>();
+  /** 当前的会话：第一句话发出之前没有 */
+  private sessionId?: string;
+  /** 最近一次快照的位置；没订上或正在订时为空，这期间的推送都丢掉 */
+  private position?: { epoch: string; seq: number };
+  /** 每次订阅加一，只认最后一次订阅回来的快照 */
+  private generation = 0;
+  /** 后台任务的状态，按任务 id */
+  private readonly tasks = new Map<string, BackgroundTask['status']>();
+  /** 取后台任务列表期间到的增量，取完以后补上 */
+  private listing?: BackgroundChange[];
+
+  constructor(private readonly sink: SessionViewSink) {}
+
+  /** 转到后台的调用的任务还在跑 */
+  readonly taskRunning = (taskId: string): boolean => this.tasks.get(taskId) === 'running';
+
+  /** 当前的会话 */
+  current(): string | undefined {
+    return this.sessionId;
+  }
+
+  /**
+   * 接上一条连接：握手，跟上后台任务，订着会话的重新订阅。握手被拒时以 RequestFailed 失败，连接在这期间断开时以 ConnectionLost
+   * 失败；重新订阅被拒不算握手失败，交给 sink.lost
+   */
+  async attach(link: FrameSender): Promise<Localized<SessionMethodResult<'initialize'>>> {
+    this.link = link;
+    const init = await this.request('initialize', { protocolVersion: SESSION_PROTOCOL_VERSION, client: CLIENT });
+    await this.request('background/watch', {});
+    this.listing = [];
+    const listed = await this.request('background/list', {}).then(
+      ({ tasks }) => tasks,
+      (err: unknown) => {
+        // 没有后台任务登记：按没有任务
+        if (err instanceof RequestFailed && err.reason === 'unsupported') return [];
+        throw err;
+      },
+    );
+    this.tasks.clear();
+    for (const task of listed) this.tasks.set(task.id, task.status);
+    for (const change of this.listing) this.apply(change);
+    this.listing = undefined;
+    this.sink.tasks();
+    if (this.sessionId !== undefined) void this.subscribe().catch(this.resubscribeFailed);
+    return init;
+  }
+
+  /** 连接断开：等着的请求以 ConnectionLost 失败，订阅作废；当前会话留着，接上新连接时重新订阅 */
+  drop(): void {
+    this.link = undefined;
+    this.position = undefined;
+    this.generation++;
+    this.listing = undefined;
+    this.tasks.clear();
+    for (const waiting of this.pending.values()) waiting.reject(new ConnectionLost());
+    this.pending.clear();
+  }
+
+  /** 跟上这个会话：订上它；订不上时以 RequestFailed 或 ConnectionLost 失败 */
+  async open(sessionId: string): Promise<void> {
+    this.sessionId = sessionId;
+    await this.subscribe();
+  }
+
+  /** 发一个请求，回应之后的下一拍落定；没有连接时以 ConnectionLost 失败 */
+  request<M extends SessionMethod>(
+    method: M,
+    params: SessionMethodParams<M>,
+  ): Promise<Localized<SessionMethodResult<M>>> {
+    return new Promise((resolve, reject) =>
+      this.send(method, params, {
+        resolve: result => resolve(result as Localized<SessionMethodResult<M>>),
+        reject,
+      }),
+    );
+  }
+
+  /** 收到一帧 */
+  receive(text: string): void {
+    const frame = JSON.parse(text) as IncomingFrame;
+    if ('method' in frame) {
+      this.notify(frame.method, frame.params);
+      return;
+    }
+    // id 为空的错误帧：会话服务认不出这边发的一帧，没有等着它的请求
+    if (frame.id === null) return;
+    const waiting = this.pending.get(frame.id);
+    if (!waiting) return;
+    this.pending.delete(frame.id);
+    if ('error' in frame) waiting.reject(new RequestFailed(frame.error.message, frame.error.data?.code));
+    else waiting.resolve(frame.result);
+  }
+
+  /** 订阅当前会话：快照在回应到达的那一拍交给聊天区、写上位置。被后来的订阅取代的照常落定 */
+  private subscribe(): Promise<void> {
+    const sessionId = this.sessionId as string;
+    const generation = ++this.generation;
+    this.position = undefined;
+    return new Promise<void>((settled, failed) =>
+      this.send(
+        'session/subscribe',
+        { sessionId },
+        {
+          resolve: result => {
+            if (generation === this.generation) {
+              const snapshot = result as Snapshot;
+              this.position = { epoch: snapshot.epoch, seq: snapshot.seq };
+              this.sink.load(snapshot.items.filter(inTimeline));
+            }
+            settled();
+          },
+          reject: err => (generation === this.generation ? failed(err) : settled()),
+        },
+      ),
+    );
+  }
+
+  /** 重新订阅被拒时告诉界面；连接断了的不算，接上新连接时会再订 */
+  private readonly resubscribeFailed = (err: unknown): void => {
+    if (err instanceof RequestFailed) this.sink.lost(this.sessionId as string, err);
+  };
+
+  /** 发一个请求，回应到达的那一拍交给 waiting；没有连接时以 ConnectionLost 失败 */
+  private send<M extends SessionMethod>(method: M, params: SessionMethodParams<M>, waiting: Waiting): void {
+    const link = this.link;
+    if (!link) {
+      waiting.reject(new ConnectionLost());
+      return;
+    }
+    const id = ++this.nextId;
+    this.pending.set(id, waiting);
+    link.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+  }
+
+  private notify(method: string, params: unknown): void {
+    switch (method) {
+      case 'item/started':
+      case 'item/completed': {
+        const push = params as Localized<SessionNotificationParams<'item/started'>>;
+        if (this.accept(push) && inTimeline(push.item)) this.sink.item(push.item, push.insertBefore, push.replace);
+        return;
+      }
+      case 'item/delta': {
+        const push = params as SessionNotificationParams<'item/delta'>;
+        if (this.accept(push)) this.sink.delta(push.itemId, push.text);
+        return;
+      }
+      case 'session/resync':
+        if (this.accept(params as Push)) void this.subscribe().catch(this.resubscribeFailed);
+        return;
+      case 'background/changed': {
+        const change = params as BackgroundChange;
+        if (this.listing) this.listing.push(change);
+        else {
+          this.apply(change);
+          this.sink.tasks();
+        }
+        return;
+      }
+      case 'approval/requested':
+        this.sink.requested((params as Localized<SessionNotificationParams<'approval/requested'>>).approval);
+        return;
+      case 'approval/settled': {
+        const { approvalId, state } = params as Settled;
+        this.sink.settled(approvalId, state);
+        return;
+      }
+      case 'session/config/changed':
+        this.sink.configChanged();
+        return;
+    }
+  }
+
+  /** 推送是否该交给聊天区：当前会话的、快照之后、没见过的才交；epoch 变了（会话服务重启过）就重新订阅 */
+  private accept({ sessionId, epoch, seq }: Push): boolean {
+    const position = this.position;
+    if (sessionId !== this.sessionId || !position) return false;
+    if (epoch !== position.epoch) {
+      void this.subscribe().catch(this.resubscribeFailed);
+      return false;
+    }
+    if (seq <= position.seq) return false;
+    position.seq = seq;
+    return true;
+  }
+
+  private apply(change: BackgroundChange): void {
+    for (const task of change.upserts) this.tasks.set(task.id, task.status);
+    for (const id of change.removes) this.tasks.delete(id);
+  }
+}

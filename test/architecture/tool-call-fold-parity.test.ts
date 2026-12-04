@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { SessionItem } from '../../packages/api-session-protocol/src/index.js';
-import * as cli from '../../packages/plugin-cli/src/fold.js';
+import * as cli from '../../packages/cli/src/fold.js';
 import { duration } from '../../packages/plugin-webui-client/src/format.js';
 import { setLanguage } from '../../packages/plugin-webui-client/src/language.js';
 import * as webui from '../../packages/plugin-webui-client/src/workbench/fold.js';
 import { type Localized, resolveSource, resolveText } from '../../packages/schema-i18n/src/index.js';
 
 // ════════════════════════════════════════════════════════════
-// 工具调用的收起规则 WebUI 与终端各有一份（plugin-webui-client 的 workbench/fold.ts，plugin-cli 的 fold.ts：收起是界面的取舍，
+// 工具调用的收起规则 WebUI 与终端各有一份（plugin-webui-client 的 workbench/fold.ts，终端客户端 cli 的 fold.ts：收起是界面的取舍，
 // 不进会话协议），两份必须是同一条规则：同一张用例表上，一段条目交出的行相同（收起的一组按 itemId 列出，单条按 itemId），收起那
 // 一行的句子在原文与英文下逐字相同。用例表照 WebUI 时间线用例的几组写。工具行的用时与 WebUI 工具卡同一写法，同样在原文与英文下比
 // ════════════════════════════════════════════════════════════

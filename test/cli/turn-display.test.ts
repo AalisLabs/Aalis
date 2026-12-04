@@ -5,13 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { approvals } from '../../packages/api-approval/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
 import type { ChatResponse } from '../../packages/api-llm/src/index.js';
+import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { todoList } from '../../packages/api-todo-list/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
-import cliPlugin from '../../packages/plugin-cli/src/index.js';
 import gatewayPlugin from '../../packages/plugin-gateway/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import messageArchivePlugin from '../../packages/plugin-message-archive/src/index.js';
@@ -23,17 +23,17 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { StepModel, stepModelPlugin } from '../fixtures/step-llm.js';
+import { openTerminal, settle } from '../fixtures/terminal.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
-import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端聊天区按会话协议的条目画她的输出：一轮里的每段回复另起一块，工具调用一行（做了什么、状态或用时），连续 3 个起的工具调用
 // 收成一行，与 WebUI 同一句；有失败、等审批、还在跑的不收，还在跑的这一轮最后一段末尾那一组也不收；夹着的思考随这一组收起，
-// 思考不画。Ctrl+O 全部展开或收起（审批卡在时也能按），帮助页列出。本地行（输入回显等）按到达先后插在行与行之间，落在收起的一组
-// 内部时排到这一组之后。等你批准的写成黄色，失败的写成红色。
-// 启动真的会话服务、会话管理、会话设置、存档、网关、agent 与终端界面（假 TTY，收集 stdout 帧），模型是能阻塞某一次调用的替身，
-// 在终端里打字发出
+// 思考不画。Ctrl+O 全部展开或收起（审批卡在时也能按），帮助页列出。打字说的话按条目画，插进在跑的一轮的排在这一组之后，不把
+// 它切开。等你批准的写成黄色，失败的写成红色。
+// 启动真的会话服务、会话管理、会话设置、存档、网关与 agent，终端客户端经内存里的连接接上（假 TTY，收集写出的帧），模型是能阻塞某
+// 一次调用的替身，在终端里打字发出：第一句话建会话
 // ════════════════════════════════════════════════════════════
 
 // 颜色由终端能力定、在载入时取定，测试进程不是终端：载入之前钉成基本 16 色，帧里留着颜色码（只影响这个文件的进程）
@@ -43,10 +43,7 @@ vi.hoisted(() => {
 /** 基本 16 色里染成 code 这种前景色的文字 */
 const painted = (code: number, text: string) => `\x1b[${code}m${text}\x1b[39m`;
 
-const FRAME_SPLIT = '\x1b[?25l\x1b[H';
 const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
-/** 等两拍：渲染排在 setImmediate 上 */
-const settle = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
 const PROBE = 'zz_probe';
@@ -74,18 +71,11 @@ afterEach(async () => {
 });
 
 /**
- * decide 按这是 agent 第几次调用模型作答（带工具表的请求；不带的是会话管理给新会话起标题，回一个标题）；探针带 fail 时结果
- * 带 error，带 wait 时阻塞到放行。fresh 为假时终端的会话事先建好、起好标题：终端启动时就订上它，模型只收到 agent 的调用，
- * hold(n) 的 n 就是 agent 的第几次调用；为真时第一条消息发出之前才建档，终端在发出之前订上。待办服务是替身：holdSnapshot
- * 之后会话服务取订阅快照时挂在取待办上，直到放行
+ * decide 按这是 agent 第几次调用模型作答（带工具表的请求）；探针带 fail 时结果带 error，带 wait 时阻塞到放行。终端建的会话一建
+ * 好就起好标题，不另请模型起标题：hold(n) 的 n 就是 agent 的第几次调用。待办服务是替身：holdSnapshot 之后会话服务取订阅快照时
+ * 挂在取待办上，直到放行
  */
-async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns = 100, fresh = false } = {}) {
-  const writes: string[] = [];
-  vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
-    writes.push(String(chunk));
-    return true;
-  });
-  cleanups.push(fakeTty(rows, columns).restore);
+async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns = 100 } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-turn-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const app = new App({ logLevel: 'error', logger: silent });
@@ -98,7 +88,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   await app.plugin(stepModelPlugin(model));
   await app.plugin(memoryInMemoryPlugin);
   provideHostPaths(app, home);
-  const host = app.bind({ provide, events, tools, sessionManager, approvals });
+  const host = app.bind({ provide, events, tools, sessionManager, approvals, messageArchive });
   host.provide.use(storage, memoryStorage(new Map()));
   let snapshotGate: { entered: Gate; release: Gate } | undefined;
   host.provide.use(todoList, {
@@ -147,7 +137,7 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
         sessionId: ctx.sessionId,
         turnId: ctx.turnId,
         callId: ctx.callId,
-        origin: { kind: 'hand', actor: { platform: 'cli', userId: 'console' } },
+        origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
         tool: ASK,
         args: {},
         rule: '<要批准>',
@@ -161,17 +151,17 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugin(cliPlugin, { startupView: 'chat' });
   await pluginsSettled(app);
-  for (const definition of [agentPlugin, gatewayPlugin, sessionServerPlugin, cliPlugin]) {
+  for (const definition of [agentPlugin, gatewayPlugin, sessionServerPlugin]) {
     const state = app.plugins.getPlugin(definition.name)?.state;
     if (state !== 'active') throw new Error(`${definition.name} 未激活（state=${state}）`);
   }
-  if (!fresh) {
-    await host.sessionManager.use.ensureSession('cli-default', {}, { createdFrom: 'cli' });
-    await host.sessionManager.use.updateSessionTitle('cli-default', '<标题>');
-  }
-  await settle();
+  /** 终端建的会话 */
+  let created: string | undefined;
+  host.events.use.on('session:created', info => {
+    created = info.id;
+    void host.sessionManager.use.updateSessionTitle(info.id, '<标题>');
+  });
   const waiting: number[] = [];
   host.events.use.on('agent:queue', state => void waiting.push(state.waiting.length));
   /** 她这一轮交出的回复（outbound:message） */
@@ -179,32 +169,21 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
   host.events.use.on('outbound:message', msg => {
     if (msg.source === 'agent') replies.push(msg.content);
   });
+  const term = await openTerminal(app, { rows, columns });
+  cleanups.push(async () => void (await term.exit()));
+  const sessionId = () => {
+    if (created === undefined) throw new Error('终端还没建会话');
+    return created;
+  };
 
-  /** 最后一帧原样（带颜色码），按行 */
-  const rawLines = () => {
-    const all = writes.join('');
-    return all.slice(all.lastIndexOf(FRAME_SPLIT)).split('\n');
-  };
-  /** 最后一帧去掉控制序列，按行 */
-  const lines = () => rawLines().map(line => line.replace(ANSI_RE, '').trimEnd());
-  const frame = () => lines().join('\n');
-  /** 打一行字再回车 */
-  const say = async (text: string) => {
-    for (const ch of text) process.stdin.emit('keypress', ch, { name: ch, sequence: ch });
-    process.stdin.emit('keypress', '\r', { name: 'return' });
-    await settle();
-  };
-  const ctrl = async (name: string) => {
-    process.stdin.emit('keypress', '', { name, ctrl: true });
-    await settle();
-  };
-  /** 等帧里出现 text */
-  const shown = (text: string) => vi.waitFor(() => expect(frame()).toContain(text));
   /** 会话的历史被改写（如连对话一起回滚）：会话服务推 session/resync，终端重新订阅 */
-  const resync = () => host.events.use.emit('history:changed', { sessionId: 'cli-default' });
-  /** 发一条不是她回复的出站（如宿主提示），写成一段本地行 */
-  const notify = (content: string) =>
-    host.events.use.emit('outbound:message', { sessionId: 'cli-default', platform: 'cli', content, source: 'system' });
+  const resync = () => host.events.use.emit('history:changed', { sessionId: sessionId() });
+  /** 发一条不是她回复的出站（如宿主提示），记进存档之后成一条通知 */
+  const notify = async (content: string) => {
+    const msg = { sessionId: sessionId(), platform: 'webui', content, source: 'system' as const };
+    await host.events.use.emit('outbound:message', msg);
+    await host.messageArchive.use.recordOutbound(msg);
+  };
   /** 之后的订阅快照阻塞在取待办上：entered 在阻塞时落定，release 之后才回 */
   const holdSnapshot = () => {
     const gate = { entered: deferred<void>(), release: deferred<void>() };
@@ -218,13 +197,8 @@ async function setup(decide: (n: number) => ChatResponse, { rows = 40, columns =
     };
   };
   return {
+    ...term,
     model,
-    rawLines,
-    lines,
-    frame,
-    say,
-    ctrl,
-    shown,
     resync,
     notify,
     holdSnapshot,
@@ -241,13 +215,11 @@ const linesWith = (lines: string[], text: string | RegExp) =>
 const rawLineWith = (raw: string[], text: string) => raw.find(line => line.replace(ANSI_RE, '').includes(text)) ?? '';
 
 describe('一轮的几段回复与工具调用', () => {
-  it('工具调用前后的两段各自另起一块，带人设名的标签；中间一行写调用了什么与用时', async () => {
-    const s = await setup(
-      n =>
-        n === 1
-          ? { content: '我先看一下目录，请稍等……', toolCalls: [call('c1', PROBE)] }
-          : { content: '这一轮我收到了 2 条输入' },
-      { fresh: true },
+  it('工具调用前后的两段各自另起一块，带显示名的标签；中间一行写调用了什么与用时；说的话画成带提示符与说话人的一块', async () => {
+    const s = await setup(n =>
+      n === 1
+        ? { content: '我先看一下目录，请稍等……', toolCalls: [call('c1', PROBE)] }
+        : { content: '这一轮我收到了 2 条输入' },
     );
     await s.say('<看看目录>');
     await s.shown('这一轮我收到了 2 条输入');
@@ -262,6 +234,8 @@ describe('一轮的几段回复与工具调用', () => {
     const between = lines.slice(first + 1, second);
     expect(between).toHaveLength(1);
     expect(between[0]).toMatch(/调用 zz_probe · \d+\.\d 秒/);
+    expect(linesWith(lines, /❯ console\s+│ <看看目录>/), s.frame()).toHaveLength(1);
+    expect(lines.findIndex(line => line.includes('<看看目录>'))).toBeLessThan(first);
   });
 
   it('连续 3 个工具调用收成一行，按展示种类计数；Ctrl+O 全部展开，再按一次收起；2 个不收', async () => {
@@ -379,7 +353,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(s.frame()).not.toContain('<想一想>');
   });
 
-  it('一轮在跑时打字插进这一轮：三个调用仍收成一行，回显排在这一组之后，不把它切开', async () => {
+  it('一轮在跑时打字插进这一轮：三个调用仍收成一行，插进的那句排在这一组之后，不把它切开', async () => {
     const s = await setup(
       n => [calls(run('c1', 'ls')), calls(run('c2', 'pwd'), call('c3', PROBE)), { content: '<做完了>' }][n - 1],
     );
@@ -402,18 +376,21 @@ describe('一轮的几段回复与工具调用', () => {
   });
 
   it('聊天区超过 300 项时最早的被裁掉，在跑的这一轮的条目照常更新', async () => {
-    // 会话等第一条消息才建档：这之前的系统消息只写成本地行，不另有会话服务推来的通知条目
-    const s = await setup(n => (n === 1 ? calls(call('c1', PROBE, { wait: true })) : { content: '<收尾>' }), {
-      rows: 400,
-      fresh: true,
-    });
+    const s = await setup(
+      n => [{ content: '<建好了>' }, calls(call('c1', PROBE, { wait: true })), { content: '<收尾>' }][n - 1],
+      {
+        rows: 400,
+      },
+    );
+    await s.say('<建会话>');
+    await s.shown('<建好了>');
     for (let i = 0; i < 305; i++) await s.notify(`<第 ${i} 条>`);
-    await settle();
+    await s.shown('<第 304 条>');
     // 欢迎行画的时候现算、排在最前，不是聊天区的一项，不裁
     expect(s.frame()).toContain('欢迎使用');
-    expect(s.frame()).not.toContain('<第 4 条>');
+    expect(s.frame()).not.toContain('<建好了>');
+    expect(s.frame()).not.toContain('<第 2 条>');
     expect(s.frame()).toContain('<第 5 条>');
-    expect(s.frame()).toContain('<第 304 条>');
 
     await s.say('<开一轮>');
     await s.shown('调用 zz_probe · 运行中');
@@ -480,7 +457,7 @@ describe('一轮的几段回复与工具调用', () => {
     expect(linesWith(s.lines(), '<收尾>'), s.frame()).toHaveLength(1);
   });
 
-  it('重新订阅时快照里已收尾的历史不画：之前那一轮的回复与工具行各只有一份', async () => {
+  it('重新订阅时快照整份换掉聊天区里的条目：之前那一轮的回复与工具行各只有一份', async () => {
     const s = await setup(n => [calls(call('c1', PROBE)), { content: '<第一轮>' }, { content: '<第二轮>' }][n - 1]);
     await s.say('<跑一个>');
     await s.shown('<第一轮>');
@@ -500,7 +477,7 @@ describe('一轮的几段回复与工具调用', () => {
     const held = s.model.hold(1);
     await s.say('<开一轮>');
     await held.entered;
-    await s.ctrl('l');
+    await s.ctrl('g');
     held.release();
     await vi.waitFor(() => expect(s.frame()).toContain('CHAT(2)'));
     await settle();

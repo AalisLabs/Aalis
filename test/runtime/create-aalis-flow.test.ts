@@ -87,7 +87,7 @@ function scripted(replies: unknown[] = []): { prompter: Prompter; calls: Call[] 
 }
 
 describe('默认流程的提问', () => {
-  it('没探到 Ollama：问对话模型（默认 DeepSeek）、它的 key、平台（默认 CLI 与 WebUI）、语义记忆（默认不要）', async () => {
+  it('没探到 Ollama：问对话模型（默认 DeepSeek）、它的 key、平台（默认 WebUI）、语义记忆（默认不要）', async () => {
     const { prompter, calls } = scripted([undefined, 'sk-pasted']);
     const result = await askPicks(prompter, { tier: 'standard', advanced: false, ollama: false, lancedb: true });
     expect(calls.map(c => c.kind)).toEqual(['choose', 'secret', 'chooseMany', 'confirm']);
@@ -96,7 +96,7 @@ describe('默认流程的提问', () => {
     expect(calls[1].title).toContain('apiKey');
     expect(calls[2]).toMatchObject({
       options: names(PLATFORMS),
-      def: ['@aalis/plugin-cli', '@aalis/plugin-webui-server'],
+      def: ['@aalis/plugin-webui-server'],
     });
     expect(calls[3].def).toBe(false);
     expect(result.picks).toEqual(defaultPicks('standard', false));
@@ -225,9 +225,9 @@ describe('终端提问', () => {
 
   it('多选与是否：回车取默认，序号与 y/n 照输入', async () => {
     const t = terminal();
-    const platforms = t.prompter.chooseMany('接入平台', PLATFORMS, ['@aalis/plugin-cli']);
-    await t.type('3 1');
-    expect(await platforms).toEqual(['@aalis/plugin-adapter-onebot', '@aalis/plugin-cli']);
+    const platforms = t.prompter.chooseMany('接入平台', PLATFORMS, ['@aalis/plugin-webui-server']);
+    await t.type('2 1');
+    expect(await platforms).toEqual(['@aalis/plugin-adapter-onebot', '@aalis/plugin-webui-server']);
     const yes = t.prompter.confirm('要长期语义记忆吗', false);
     await t.type('maybe');
     expect(t.shown()).toContain('  注意：请输入 y 或 n。');

@@ -1,25 +1,18 @@
-/** 伪造 TTY：stdout/stdin 的 isTTY、终端行列与 setRawMode，供启动真 TUI 的测试用；restore 还原 */
-export function fakeTty(rows: number, columns: number): { restore(): void } {
-  const prev = {
-    out: process.stdout.isTTY,
-    in: process.stdin.isTTY,
-    rows: process.stdout.rows,
-    columns: process.stdout.columns,
-  };
-  const stdin = process.stdin as unknown as { setRawMode?: (v: boolean) => unknown };
-  const hadRawMode = typeof stdin.setRawMode === 'function';
-  if (!hadRawMode) stdin.setRawMode = () => stdin;
-  Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
-  Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
-  Object.defineProperty(process.stdout, 'rows', { value: rows, configurable: true });
-  Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true });
-  return {
-    restore() {
-      if (!hadRawMode) delete stdin.setRawMode;
-      Object.defineProperty(process.stdout, 'isTTY', { value: prev.out, configurable: true });
-      Object.defineProperty(process.stdin, 'isTTY', { value: prev.in, configurable: true });
-      Object.defineProperty(process.stdout, 'rows', { value: prev.rows, configurable: true });
-      Object.defineProperty(process.stdout, 'columns', { value: prev.columns, configurable: true });
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+
+/** 假 TTY：输入是能发按键的流（原始模式的开关什么都不做），输出收下写出的每一段，行列固定 */
+export function fakeTerminal(rows: number, columns: number) {
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => input });
+  const writes: string[] = [];
+  const output = Object.assign(new EventEmitter(), {
+    isTTY: true,
+    rows,
+    columns,
+    write(chunk: string) {
+      writes.push(chunk);
+      return true;
     },
-  };
+  });
+  return { input, output, writes };
 }

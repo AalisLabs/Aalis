@@ -141,7 +141,7 @@ interface SessionInfo {
 ### 2.5 收录、空记录、删除与清空
 
 - **收录**：`recordInbound(message)` 是入站的收录，可等待，不建档，交回要不要往下交：IM 房间由适配器经 `openRoom` 建档（§6.6），按 id 建出的空记录也不因入站成为房间。带着删过的 id（`isRetired`）的交回 `false`（删除之前的一代，网关放掉；从开始删除那一步起，删完之后、会话管理重新激活与重启之后也一样）；别的会话正在删除时先等删除做完；`openRoom` 建的档还没落定时先等它落定（带 `source` 的一样），没能落盘的交回 `false`；落在会话表里有的会话上的真人入站，出生平台自己的补名、更新窗口的显示名，还没记下所属实例的再解析一次，不等这些。网关在入站相位之前、会话管理在场时等它，所以指令、回复策略、agent、记忆、人设、工具等读取方看到的都是建档落定、带聊天窗口的会话；建档已落定的房间不等。
-- **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现、plugin-cli 与会话设置都用这一个判定。
+- **空记录**：`isUnfiled(root)` 判根会话是不是按 id 兜底建档留下的空记录（没有出生平台与创建来源）。会话设置对空记录不取场所层；会话协议的会话摘要对它不给场所；`placeOf` 对它照旧回默认工作区。参考实现与会话设置都用这一个判定。
 - **删除**：`deleteSession(id)` 连同下面各级子会话删除，先从表里摘掉，再发 `session:deleted`、经 `memory:clear`（范围 `session`）清它的消息历史与各插件按会话存的数据。`session:deleted` 的监听方在这里停掉这个会话在跑的东西，所以消息历史在它们停下之后才清，回合中途落库的几条不会留在已删会话的归档里。属于这个会话、往后还会动的东西也在这里清掉：第一方的 agent 放掉排着的输入，工具注册表删掉它的后台任务，子任务清掉它的定时器，定时任务删掉指着它的动态任务（配置文件里指着删过的会话的到点不执行、发提示；删除那一刻定时任务不在的，它激活时按 `isRetired` 认出来，见 [plugin-scheduler](../plugins/plugin-scheduler.md)），触发策略停掉它的闲置定时器。摘掉之后整个删除（先删各级子会话，再发事件、清数据）经 agent 的 `clearing` 包住：删子会话之前就停下这个会话的回合并等它收尾（没有时限：不响应中止的工具会让删除一直等到它返回），按住到清完；别的监听方（临时区、上传文件、时间线）跑的时候回合已经停下。摘掉的同一步换这个会话的代号（`generationOf`），网关交给 agent 之前、agent 交给通道之前比它放掉删除之前的一代；删除期间到的同一会话的消息怎么处理（新的一代与旧的一代）见 [api-session-manager](../api/api-session-manager.md) 的 `deleteSession`。参考实现删的是开始时认出的那几条会话记录，不在轮到时按 id 现取：一个会话的子会话在摘掉它之前取好（摘掉之后谁也挂不到它下面），删全部子会话（下一条）与取消登记工作区（§2.7）的目标在开始时取好；删一个要等，途中被单独删掉、又按同一个 id 建回来的会话（按 id 兜底建档，或在它的 id 上开子会话）不是那一条，连同它下面新开的子会话留着，也不算进删掉的个数。
 - **清空连带删除子会话**：一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，按 api-memory 的 `historyCleared` 判）时，参考实现在 `next()` 之后删除它的子会话：范围为 `session` 删这个会话的，为 `all` 删全部子会话。只清别的类型（如 `/clear -t image`）或消息历史没清成时不删。plugin-commands 的 `/clear` 回执据此多一行「已删除 N 个子会话」。
 - **删过的 id 不再建档**：`ensureSession` 遇到删过的 id（`isRetired`，删除进行中的也是）抛错、不建档，`createChildSession` 给还没建档的父会话兜底建档经它，同样抛错：删掉的会话不再回到会话表里。上面删除一条里途中被单独删掉、又按同一个 id 建回来的，只有没有 `idGenerated` 的记录建得回来。
@@ -225,7 +225,6 @@ interface SessionInfo {
 | `plugin-tool-session`、`plugin-tool-onebot`、`plugin-memory-history` | 取别的会话的历史与消息前调 `takeFrom`（§2.8） | 各自的 `src/index.ts` |
 | `plugin-image-sender`、`plugin-media` | 经 api-media 的 `mediaScopeOf` 取别的会话的媒体：先调 `takeFrom`（§2.8），按目录名反查媒体所属的会话用 `getSession` 与 `listSessions` | `api-media/src/scope.ts` |
 | `plugin-i18n` | 读者按根会话取语言；诊断写场所的显示名（`getPlace`） | `plugin-i18n/src/index.ts` |
-| `plugin-cli` | 终端配置的会话在发出入站之前 `ensureSession` 建档并写创建来源 `cli`；它删过时抛错，这一行没有发出，聊天区写明原因 | `plugin-cli/src/index.ts` |
 
 ## 4. 写一个 provider（替换实现）
 

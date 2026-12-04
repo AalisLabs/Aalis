@@ -6,7 +6,6 @@ import {
   type Approval,
   type ApprovalOutcome,
   type ApprovalRequest,
-  type ApprovalSurface,
   approvals,
 } from '../../packages/api-approval/src/index.js';
 import { authority } from '../../packages/api-authority/src/index.js';
@@ -14,8 +13,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
-import { App, definePlugin, type Logger, optional, provide } from '../../packages/core/src/index.js';
-import cliPlugin from '../../packages/plugin-cli/src/index.js';
+import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import memoryInMemoryPlugin from '../../packages/plugin-memory-inmemory/src/index.js';
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionServerPlugin from '../../packages/plugin-session-server/src/index.js';
@@ -25,64 +23,28 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { openTerminal, settle } from '../fixtures/terminal.js';
 import { declareToolSystemDisplays } from '../fixtures/tool-display.js';
-import { fakeTty } from '../helpers/tty.js';
 
 // ════════════════════════════════════════════════════════════
-// 终端的审批面：plugin-cli 登记 cli 审批面，终端界面以本地终端身份接入。有按键才上报在场；审批推来时
+// 终端的审批：终端客户端经 WebUI 服务的会话连接接入，审批面是 webui，身份是 WebUI 控制台。有按键才上报在场；审批推来时
 // 输入框换成模态的审批卡，卡上的事实经清洗，用方向键加回车或专用快捷键应答，打字与回车不算应答。
-// 启动真的会话服务（审批服务）与真 TUI（假 TTY，收集 stdout 帧），审批直接经 approvals 发起。
+// 启动真的会话服务（审批服务）与终端客户端（假 TTY，收集写出的帧），审批直接经 approvals 发起。
 // ════════════════════════════════════════════════════════════
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-const CONSOLE = { platform: 'cli', userId: 'console' };
-const isOwner = (p: string, u?: string) => (p === 'cli' || p === 'webui') && u === 'console';
-
-const FRAME_SPLIT = '\x1b[?25l\x1b[H';
-const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
-const stripAnsi = (s: string) => s.replace(ANSI_RE, '');
-/** 等两拍：渲染排在 setImmediate 上 */
-const settle = () => new Promise<void>(r => setImmediate(() => setImmediate(r)));
-
-/** 另一个审批面（WebUI），用来让审批在终端不在场时也保持未决 */
-const webuiPlugin = (out: { surface?: ApprovalSurface }) =>
-  definePlugin({
-    name: '@test/webui-surface',
-    uses: { approvals: optional(approvals) },
-    apply: ({ approvals }) => {
-      out.surface = approvals.use.registerSurface('webui');
-    },
-  });
+const CONSOLE = { platform: 'webui', userId: 'console' };
+/** 浏览器里的另一个 WebUI 客户端：用来让审批在终端不在场时也保持未决 */
+const BROWSER = { platform: 'webui', userId: 'browser' };
+const isOwner = (p: string, u?: string) => p === 'webui' && (u === 'console' || u === 'browser');
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  vi.restoreAllMocks();
 });
 
-interface Setup {
-  tty?: boolean;
-  startupView?: string;
-  /** 权限服务认谁是 owner；缺省认本地终端与 WebUI 控制台 */
-  owner?: (platform: string, userId?: string) => boolean;
-}
-
-async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setup = {}) {
-  const writes: string[] = [];
-  vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
-    writes.push(String(chunk));
-    return true;
-  });
-  if (tty) cleanups.push(fakeTty(30, 100).restore);
-  else {
-    const prev = { out: process.stdout.isTTY, in: process.stdin.isTTY };
-    Object.defineProperty(process.stdout, 'isTTY', { value: false, configurable: true });
-    Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
-    cleanups.push(() => {
-      Object.defineProperty(process.stdout, 'isTTY', { value: prev.out, configurable: true });
-      Object.defineProperty(process.stdin, 'isTTY', { value: prev.in, configurable: true });
-    });
-  }
+/** owner：权限服务认谁是 owner；缺省认终端与浏览器两个身份 */
+async function setup({ owner = isOwner }: { owner?: (platform: string, userId?: string) => boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aalis-cli-approvals-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const app = new App({ logLevel: 'error', logger: silent });
@@ -100,39 +62,17 @@ async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setu
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionSettingsPlugin, {});
   await app.plugin(sessionServerPlugin, {});
-  await app.plugin(cliPlugin, { startupView });
-  const webui: { surface?: ApprovalSurface } = {};
-  await app.plugin(webuiPlugin(webui));
-  for (const name of [sessionServerPlugin.name, cliPlugin.name, '@test/webui-surface']) {
-    const s = app.plugins.getPlugin(name)?.state;
-    if (s !== 'active') throw new Error(`${name} 未激活（state=${s}）`);
-  }
-  await settle();
+  const term = await openTerminal(app, { rows: 30, columns: 100 });
+  cleanups.push(() => void term.exit());
 
   const inbound: string[] = [];
   host.events.use.on('inbound:message', msg => void inbound.push(msg.content));
-  /** 最后一帧的原样输出 */
-  const rawFrame = () => {
-    const all = writes.join('');
-    const at = all.lastIndexOf(FRAME_SPLIT);
-    return at < 0 ? all : all.slice(at);
-  };
-  const frame = () => stripAnsi(rawFrame());
-  /** 按一个键 */
-  const press = async (name: string, mods: { ctrl?: boolean } = {}) => {
-    process.stdin.emit('keypress', name === 'return' ? '\r' : '', { name, ...mods });
-    await settle();
-  };
-  /** 打一串字 */
-  const type = async (text: string) => {
-    for (const ch of text) process.stdin.emit('keypress', ch, { name: ch, sequence: ch });
-    await settle();
-  };
+  const press = (name: string, mods: { ctrl?: boolean } = {}) => term.key(name, mods);
   const request = (over: Partial<ApprovalRequest> = {}, signal?: AbortSignal) => {
     const box: { outcome?: ApprovalOutcome } = {};
     const promise = host.approvals.use.request(
       {
-        sessionId: 'cli-default',
+        sessionId: 'session-a',
         origin: { kind: 'hand', actor: CONSOLE },
         tool: 'exec',
         args: { command: 'ls' },
@@ -159,25 +99,24 @@ async function setup({ tty = true, startupView = 'chat', owner = isOwner }: Setu
     await vi.waitFor(() => expect(read()).toHaveLength(n));
     return read();
   };
-  /** WebUI 上一个在场的 owner 客户端，回它收到的审批 */
-  const webuiPresent = () => {
+  /** 浏览器里一个在场的 owner 客户端，回它收到的审批 */
+  const browserPresent = () => {
     const received: Approval[] = [];
-    webui.surface
-      ?.attend({ platform: 'webui', userId: 'console' }, { requested: a => void received.push(a), settled() {} })
-      .presence(true);
+    term.surface.attend(BROWSER, { requested: a => void received.push(a), settled() {} }).presence(true);
     return received;
   };
+  /** 最后一帧原样（带控制序列） */
+  const rawFrame = () => term.rawLines().join('\n');
   return {
-    writes,
+    ...term,
+    writes: term.tty.writes,
     rawFrame,
-    frame,
     press,
-    type,
     request,
     pending,
     inbound,
     audit,
-    webuiPresent,
+    browserPresent,
     sm: host.sessionManager.use,
   };
 }
@@ -191,19 +130,16 @@ describe('在场：终端最近有输入才算在场', () => {
 
     await s.type('a');
     const r = s.request();
-    await settle();
-    expect(s.frame()).toContain('需要批准');
+    await s.shown('需要批准');
     expect(r.outcome).toBeUndefined();
   });
 
-  it('在日志页按键同样算在场，卡片在日志页也显示', async () => {
-    const s = await setup({ startupView: 'logs' });
-    await s.press('up');
+  it('在帮助页按键同样算在场，卡片在帮助页也显示；在帮助页应答，结算的那一行进了聊天区，CHAT 页签带计数', async () => {
+    const s = await setup();
+    await s.ctrl('g');
     s.request();
-    await settle();
-    expect(s.frame()).toContain('[LOGS]');
-    expect(s.frame()).toContain('需要批准');
-    // 在日志页应答：结算的那一行进了聊天区，CHAT 页签带计数
+    await s.shown('需要批准');
+    expect(s.frame()).toContain('[HELP]');
     await s.press('y', { ctrl: true });
     expect(s.frame()).not.toContain('需要批准');
     expect(s.frame()).toContain('CHAT(1)');
@@ -211,15 +147,15 @@ describe('在场：终端最近有输入才算在场', () => {
 
   it('按键让终端变为在场时补推来的卡，不接这次按键：这次按键照常处理，从下一次按键起才算应答', async () => {
     const s = await setup();
-    const atWebui = s.webuiPresent();
+    const atBrowser = s.browserPresent();
     const r = s.request();
     await settle();
-    expect(atWebui, '审批先挂在 WebUI 上').toHaveLength(1);
+    expect(atBrowser, '审批先挂在浏览器上').toHaveLength(1);
     expect(s.frame()).not.toContain('需要批准');
 
     // 终端不在场时按下的 ←：补推来的卡这时才出现，owner 还没看到它，← 不选批准
     await s.press('left');
-    expect(s.frame()).toContain('需要批准');
+    await s.shown('需要批准');
     expect(s.frame()).not.toContain('❯ 批准');
     await s.press('return');
     expect(r.outcome).toBeUndefined();
@@ -228,23 +164,41 @@ describe('在场：终端最近有输入才算在场', () => {
   });
 
   it('权限服务不认终端身份是 owner：按键也不算在场，收不到卡；审批只推给在场的 owner 客户端', async () => {
-    const s = await setup({ owner: (p, u) => p === 'webui' && u === 'console' });
-    const origin = { kind: 'hand' as const, actor: { platform: 'webui', userId: 'console' } };
+    const s = await setup({ owner: (p, u) => p === 'webui' && u === 'browser' });
+    const origin = { kind: 'hand' as const, actor: BROWSER };
     await s.type('a');
     expect(await s.request({ origin }).promise).toMatchObject({ approved: false, source: 'absent' });
 
-    const atWebui = s.webuiPresent();
+    const atBrowser = s.browserPresent();
     const r = s.request({ origin });
     await settle();
     await s.type('b');
-    expect(atWebui).toHaveLength(1);
+    expect(atBrowser).toHaveLength(1);
     expect(s.frame()).not.toContain('需要批准');
     expect(r.outcome).toBeUndefined();
   });
 
-  it('不在终端前（stdin/stdout 不是 TTY，不启动界面）：没有在场的客户端，审批立即按没人在场拒绝', async () => {
-    const s = await setup({ tty: false });
-    expect(await s.request().promise).toMatchObject({ approved: false, source: 'absent' });
+  it('连接断开：卡片撤走；重连之后最近按过键就重报在场，未决的卡重新推来', async () => {
+    const s = await setup();
+    await s.type('a');
+    const r = s.request();
+    await s.shown('需要批准');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      s.instance.drop();
+      await settle();
+      expect(s.frame()).not.toContain('需要批准');
+      expect(s.frame()).toContain('连接断开，正在重连');
+      // 审批没等到别的在场客户端，仍未决
+      expect(r.outcome).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await s.shown('已连接');
+    await s.shown('需要批准');
+    await s.press('y', { ctrl: true });
+    expect(r.outcome).toMatchObject({ approved: true });
   });
 });
 
@@ -259,7 +213,7 @@ describe('卡片显示', () => {
     expect(frame).toContain('/srv/app');
     expect(frame).toContain('{"timeout":5}');
     expect(frame).toContain('exec');
-    expect(frame).toContain('cli-default');
+    expect(frame).toContain('session-a');
     const raw = s.writes.join('');
     expect(raw).not.toContain('build\x1b[2J');
     expect(raw).not.toContain('\u202E');
@@ -304,7 +258,7 @@ describe('卡片显示', () => {
   it('子会话里的审批：事实之前多一行「子任务」，写根会话以下的各级标题；名字里的转义序列照清洗显示，换行与别的多行事实一样成续行、缩进到值的那一列；根会话的卡没有这一行', async () => {
     const s = await setup();
     await s.type('a');
-    const parent = (await s.sm.createSession({ name: '父会话' }, { createdFrom: 'cli' })).id;
+    const parent = (await s.sm.createSession({ name: '父会话' }, { createdFrom: 'webui' })).id;
     const named = (await s.sm.createChildSession(parent, { name: '整理资料' })).id;
     const odd = (await s.sm.createChildSession(parent, { name: '坏\x1b[2J\n名字' })).id;
     const lines = () => s.frame().split('\n');
@@ -360,7 +314,7 @@ describe('卡片显示', () => {
 });
 
 describe('模态应答', () => {
-  it('推出时不选中，回车不算应答；← 选批准、→ 选拒绝，回车确定；审计记在 cli 审批面名下', async () => {
+  it('推出时不选中，回车不算应答；← 选批准、→ 选拒绝，回车确定；审计记在 webui 审批面名下', async () => {
     const s = await setup();
     await s.type('a');
     const r = s.request();
@@ -383,7 +337,7 @@ describe('模态应答', () => {
       state: 'approved',
       source: 'answer',
       responder: CONSOLE,
-      surface: { name: 'cli', plugin: '@aalis/plugin-cli' },
+      surface: { name: 'webui', plugin: '@test/webui-surface' },
     });
   });
 
@@ -420,14 +374,14 @@ describe('模态应答', () => {
     expect(s.frame()).not.toContain('You aby');
   });
 
-  it('应答被拒（卡片推出之后终端身份不再能批这一张）：卡片关掉，写明原因，审批照旧等别的面', async () => {
+  it('应答被拒（卡片推出之后终端身份不再能批这一张）：卡片关掉，写明原因，审批照旧等别的客户端', async () => {
     let terminalIsOwner = true;
-    const s = await setup({ owner: (p, u) => (p === 'webui' || (p === 'cli' && terminalIsOwner)) && u === 'console' });
-    s.webuiPresent();
-    await s.type('a');
-    const r = s.request({
-      origin: { kind: 'hand', actor: { platform: 'webui', userId: 'console' } },
+    const s = await setup({
+      owner: (p, u) => p === 'webui' && (u === 'browser' || (u === 'console' && terminalIsOwner)),
     });
+    s.browserPresent();
+    await s.type('a');
+    const r = s.request({ origin: { kind: 'hand', actor: BROWSER } });
     await settle();
     expect(s.frame()).toContain('需要批准');
     terminalIsOwner = false;

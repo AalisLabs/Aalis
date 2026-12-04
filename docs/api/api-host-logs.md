@@ -49,5 +49,4 @@ export default definePlugin({
 
 | 插件 | 用途 | 宿主不提供时 |
 |---|---|---|
-| `plugin-cli` | 日志页：激活时订阅，补发最近 2000 条，之后实时 | 日志页为空 |
 | `plugin-webui-server` | `/api/logs/tail`、`/api/logs/range` 的历史（`recent` 带筛选与 `before`）；`/admin` 上的实时推送（激活时订阅） | 历史接口回 503，没有实时推送 |

@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@aalis/cli':
+        specifier: workspace:*
+        version: link:packages/cli
       '@aalis/core':
         specifier: workspace:*
         version: link:packages/core
@@ -951,12 +954,30 @@ importers:
 
   packages/cli:
     dependencies:
+      '@aalis/api-approval':
+        specifier: workspace:>=0.3.1 <1.0.0
+        version: link:../api-approval
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
+      '@aalis/api-session-protocol':
+        specifier: workspace:>=0.3.0 <1.0.0
+        version: link:../api-session-protocol
       '@aalis/runtime':
         specifier: workspace:>=0.22.0 <1.0.0
         version: link:../runtime
+      '@aalis/schema-i18n':
+        specifier: workspace:>=0.1.2 <1.0.0
+        version: link:../schema-i18n
+      chalk:
+        specifier: ^5.4.0
+        version: 5.6.2
+      cli-truncate:
+        specifier: ^6.0.0
+        version: 6.0.0
+      string-width:
+        specifier: ^8.2.0
+        version: 8.2.0
     devDependencies:
       '@aalis/core':
         specifier: workspace:*
@@ -1372,88 +1393,6 @@ importers:
       '@aalis/api-agent':
         specifier: workspace:*
         version: link:../api-agent
-      '@aalis/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^22.0.0
-        version: 22.19.15
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  packages/plugin-cli:
-    dependencies:
-      '@aalis/api-approval':
-        specifier: workspace:>=0.2.0 <1.0.0
-        version: link:../api-approval
-      '@aalis/api-commands':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-commands
-      '@aalis/api-doctor':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-doctor
-      '@aalis/api-events':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-events
-      '@aalis/api-gateway':
-        specifier: workspace:>=0.11.1 <1.0.0
-        version: link:../api-gateway
-      '@aalis/api-host-config':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-config
-      '@aalis/api-host-logs':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-host-logs
-      '@aalis/api-host-paths':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-host-paths
-      '@aalis/api-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-i18n
-      '@aalis/api-persona':
-        specifier: workspace:>=0.10.0 <1.0.0
-        version: link:../api-persona
-      '@aalis/api-platform':
-        specifier: workspace:>=0.11.0 <1.0.0
-        version: link:../api-platform
-      '@aalis/api-plugin-source':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-plugin-source
-      '@aalis/api-session-manager':
-        specifier: workspace:>=0.12.0 <1.0.0
-        version: link:../api-session-manager
-      '@aalis/api-session-protocol':
-        specifier: workspace:>=0.3.0 <1.0.0
-        version: link:../api-session-protocol
-      '@aalis/api-storage':
-        specifier: workspace:>=0.9.0 <1.0.0
-        version: link:../api-storage
-      '@aalis/schema-config':
-        specifier: workspace:>=0.16.0 <1.0.0
-        version: link:../schema-config
-      '@aalis/schema-i18n':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../schema-i18n
-      '@aalis/schema-log':
-        specifier: workspace:>=0.2.0 <1.0.0
-        version: link:../schema-log
-      '@aalis/schema-message':
-        specifier: workspace:>=0.11.0 <1.0.0
-        version: link:../schema-message
-      chalk:
-        specifier: ^5.4.0
-        version: 5.6.2
-      cli-truncate:
-        specifier: ^6.0.0
-        version: 6.0.0
-      string-width:
-        specifier: ^8.2.0
-        version: 8.2.0
-    devDependencies:
-      '@aalis/api-session-settings':
-        specifier: workspace:*
-        version: link:../api-session-settings
       '@aalis/core':
         specifier: workspace:*
         version: link:../core

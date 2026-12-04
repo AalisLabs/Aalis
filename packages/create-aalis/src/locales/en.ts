@@ -21,7 +21,6 @@ export default defineLocale<Source>()({
   chatTitle: 'Chat model',
   localNoKey: '{name} (runs locally, no key needed)',
   platformsTitle: 'Platforms (choose any)',
-  platformCli: 'CLI terminal',
   platformWebui: 'WebUI admin console',
   platformOnebot: 'OneBot (QQ and others)',
   memoryTitle: 'Memory backend',
@@ -76,7 +75,7 @@ export default defineLocale<Source>()({
   nonTty:
     'This is not an interactive terminal (stdin is not a TTY), so the questions cannot be asked. Use a non-interactive form instead:',
   nonTtyYes:
-    '  npm create aalis@latest <name> -- --yes             # all defaults: the chat model and semantic memory use the local Ollama when found, otherwise DeepSeek without semantic memory; platforms are CLI and WebUI',
+    '  npm create aalis@latest <name> -- --yes             # all defaults: the chat model and semantic memory use the local Ollama when found, otherwise DeepSeek without semantic memory; the platform is WebUI',
   nonTtyTier:
     '  npm create aalis@latest <name> -- --tier minimal    # the defaults of one tier: bare, minimal, standard, full',
   nonTtyKeys:

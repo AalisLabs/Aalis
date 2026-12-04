@@ -3,7 +3,7 @@ import type { SessionItem } from '../protocol/session-client';
 import { t } from '../texts';
 import type { TimelineItem } from './live-session';
 
-// 时间线收起工具调用的规则（见 Timeline.tsx 头注），不带 React 与样式。终端用的是同一份（plugin-cli 的 src/fold.ts，按那个包的
+// 时间线收起工具调用的规则（见 Timeline.tsx 头注），不带 React 与样式。终端用的是同一份（终端客户端 cli 的 src/fold.ts，按那个包的
 // MIT 发布），两份由 test/architecture/tool-call-fold-parity.test.ts 钉住
 
 type Item<K extends SessionItem['kind']> = Extract<SessionItem, { kind: K }>;

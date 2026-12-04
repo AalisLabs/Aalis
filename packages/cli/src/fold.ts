@@ -136,7 +136,7 @@ function statusOf(
 }
 
 /**
- * 聊天区实际用的语言：字典键 language 渲染出的译文，即本插件的字典此刻选中的那种（同 WebUI 的 pageLanguage）；用时里的数字按它写，
+ * 聊天区实际用的语言：字典键 language 渲染出的译文，即本包的字典此刻选中的那种（同 WebUI 的 pageLanguage）；用时里的数字按它写，
  * 与句子里的同类参数一致。译文不是合法的语言标签时按原文的语言
  */
 export const languageOf = (render: (text: TextRef) => string): string =>

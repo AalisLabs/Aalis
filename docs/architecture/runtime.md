@@ -54,7 +54,7 @@ core 是环境无关的逻辑，runtime 是承载它的 Node 实现。要在 Den
 `latest.1.log`（编号插在扩展名前），已有的依次后移，保留 5 份，更早的删除。每次守护进程启动都算一轮，
 `/restart`、市场更新引起的重启与更新失败后的回滚重启也各算一轮。轮转失败不影响启动：照旧覆盖写
 `latest.log`，并记一条告警写明原因。不接在原内容后面写，是因为一个文件只装一轮、seq 随文件位置单调递增，
-WebUI 的历史分页与 CLI 的启动恢复都依赖这一点。运行中写不进去（磁盘满、目录被删）时记一条 error 点出日志文件与错误码，这期间的日志不在文件里；同一种失败只记一次。
+WebUI 的历史分页依赖这一点。运行中写不进去（磁盘满、目录被删）时记一条 error 点出日志文件与错误码，这期间的日志不在文件里；同一种失败只记一次。
 
 `startAalis` 在加载器导入定义后、Core 注册之前同步插件配置：从 `configSchema` 补齐默认值，
 默认裁剪未知字段，再让首次 `apply` 读取该配置。主实例与已配置的复用实例使用同一规则；
@@ -213,7 +213,7 @@ core 的 `App` 构造只接收环境无关的选项（`logLevel` /
 - `hostPaths`（`@aalis/api-host-paths`）：数据目录与安装集的绝对路径。`@aalis/plugin-storage-local` 与
   `@aalis/plugin-package-manager` 以 required 声明它，不提供时两者停在 pending；WebUI 以 `optional` 声明，
   缺席时市场与系统组件接口返回 503，也发现不到前端。
-- `hostLogs`（`@aalis/api-host-logs`）：要让插件读日志流时提供（CLI 与 WebUI 的日志页以 `optional` 声明，缺席时日志页为空、WebUI 的日志历史接口返回 503）。
+- `hostLogs`（`@aalis/api-host-logs`）：要让插件读日志流时提供（WebUI 的日志页以 `optional` 声明，缺席时日志历史接口返回 503、没有实时推送）。
 - `hostConfig`（`@aalis/api-host-config`）：要让管理类插件读写配置文档时提供。
 - `pluginSource`（`@aalis/api-plugin-source`）：能在运行中重新发现插件时提供。
 - `hostRestart`（`@aalis/api-host-restart`）：宿主能重启时提供（例：浏览器里「重启」改为重建实例）。不提供时 `/restart` 指令与 WebUI 的重启按钮回报失败，市场更新照常装好、回执写明不会自动重启。

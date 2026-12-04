@@ -16,7 +16,7 @@ pnpm add @aalis/api-platform
 import { platform } from '@aalis/api-platform';
 ```
 
-实现由各平台插件提供（如 `@aalis/plugin-cli`、`@aalis/plugin-adapter-onebot`）。
+实现由各平台插件提供（如 `@aalis/plugin-adapter-onebot`）。
 
 ## 文档
 

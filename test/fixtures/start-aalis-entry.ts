@@ -6,7 +6,7 @@
 //                      逗号隔开的几个依次发；写成 host-shutdown 的那一项改为经宿主的 host-shutdown 服务请求关机），验证文件日志与优雅退出；给了 AALIS_E2E_OUTPUT_ERROR 时 stdout 的底层写从此以这个错误码
 //                      失败，再经 console.log 写一行，这时只在给了 AALIS_E2E_SIGNAL 时才发信号）|
 //                      'default-loader'（同 'daemon'，但不传插件加载器）| 'no-app-dir'（不传 appDir）|
-//                      'tty'（守护进程，另载终端界面插件，e2e-probe 收尾时记一条 warn、经控制台日志写到 stderr；未捕获的异常
+//                      'tty'（守护进程，e2e-probe 收尾时记一条 warn、经控制台日志写到 stderr；未捕获的异常
 //                      当场记进 cwd/uncaught.txt，fatal handler 的崩溃日志是异步追加的，赶不上先落定的停机；startAalis
 //                      返回后写 cwd/ready，不自发信号，由测试关掉它所在的伪终端）|
 //                      'tty-respawn'（守护进程，启动后经 host-restart 服务启动第二代进程：respawn 出来的后代自成会话，关掉终端时收不到
@@ -147,7 +147,6 @@ const middlePlugin = definePlugin({
 const chainedPlugin = definePlugin({ name: 'e2e-chained', uses: { middle: middleService }, apply() {} });
 const inline = [
   ...(applyMs === undefined ? [plugin] : [plugin, slowPlugin, orphanPlugin, brokenPlugin, middlePlugin, chainedPlugin]),
-  ...(mode === 'tty' ? [(await import('../../packages/plugin-cli/src/index.js')).default] : []),
 ];
 
 /** 内联插件的包清单：没在跑的 e2e-broken 与 e2e-middle 会提供什么由此认出，启动告警沿链追到根 */

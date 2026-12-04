@@ -1,0 +1,232 @@
+// ════════════════════════════════════════════════════════════
+// 终端客户端：找到实例（读数据目录里的运行文件），经 WebUI 服务的 /session 连上会话协议、握手，取界面的语言，接管终端。
+// 连接断了按退避重连，每次重连都重读运行文件：实例重启换了端口或口令也接得上；接上之后重新握手、重新订阅当前会话。
+// 握手被拒（协议版本不合等）时停下。Ctrl+C 只退出终端，不停实例。
+// 有按键才报在场：这条连接上还没报过或距上次满一分钟才再报；重连之后最近十分钟有过按键就立即重报
+// ════════════════════════════════════════════════════════════
+
+import { SESSION_PROTOCOL_VERSION } from '@aalis/api-session-protocol';
+import type { ClientArgs } from './args.js';
+import { locateInstance, readRunFile } from './instance.js';
+import { fetchLanguage, type Language, localizer, SOURCE_LANGUAGE } from './language.js';
+import { ConnectionLost, RequestFailed, SessionView } from './session-view.js';
+import { connectSession, type LinkHandlers, type SessionLink } from './transport.js';
+import { type TerminalInput, type TerminalOutput, Tui } from './tui.js';
+
+/** 找到的实例 */
+export interface Endpoint {
+  /** WebUI 服务的地址：帮助页上写它 */
+  readonly address: string;
+  /** 开一条会话连接；连不上时抛错，说明写明原因 */
+  connect(handlers: LinkHandlers): Promise<SessionLink>;
+  /** 取界面的语言；没取到时为 undefined */
+  language(): Promise<Language | undefined>;
+}
+
+interface TerminalDeps {
+  input: TerminalInput;
+  output: TerminalOutput;
+  /** 写一行给人看的错误 */
+  error(line: string): void;
+  /** 应用的显示名 */
+  displayName: string;
+  /** 数据目录：帮助页上写它 */
+  data: string;
+  /** 找实例：每次连接（含重连）都调；没在运行、运行文件不对时抛错，说明写明原因 */
+  find(): Promise<Endpoint>;
+}
+
+/** 重连的等待：1、2、5、10 秒，之后每 30 秒，同 WebUI */
+const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000, 30_000];
+/** 服务端看最近一次在场上报在不在这段时间内 */
+const PRESENCE_WINDOW_MS = 10 * 60_000;
+/** 持续有按键时，距这条连接上次报在场满这么久才再报，保证最近一次上报总在服务端的窗口之内 */
+const PRESENCE_REFRESH_MS = 60_000;
+
+/** 连上实例、接管终端，直到 Ctrl+C 或握手被拒；交回退出码。第一次没连上时写明原因，退出码 1 */
+export async function runTerminal(deps: TerminalDeps): Promise<number> {
+  let language = SOURCE_LANGUAGE;
+  let endpoint: Endpoint | undefined;
+  /** 当前的连接：连上之后、断开之前 */
+  let link: SessionLink | undefined;
+  /** 当前的连接握完了手 */
+  let attached = false;
+  let exiting = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  let lastActivity = Number.NEGATIVE_INFINITY;
+  /** 这条连接上最近一次报在场的时刻；没报过、换了连接后为空 */
+  let reportedAt: number | undefined;
+  let finish!: (code: number) => void;
+  const finished = new Promise<number>(resolve => {
+    finish = resolve;
+  });
+
+  const view = new SessionView({
+    load: items => tui.load(items),
+    item: (item, insertBefore, replace) => tui.item(item, insertBefore, replace),
+    delta: (itemId, text) => tui.delta(itemId, text),
+    tasks: () => tui.tasks(),
+    requested: approval => tui.requested(approval),
+    settled: (approvalId, state) => tui.settled(approvalId, state),
+    lost: (sessionId, error) => tui.lost(sessionId, error),
+    configChanged: () => void refreshLanguage(),
+  });
+  const tui: Tui = new Tui({
+    input: deps.input,
+    output: deps.output,
+    view,
+    displayName: deps.displayName,
+    localize: value => localizer(language)(value),
+    connection: () => ({ address: endpoint?.address ?? '-', data: deps.data, protocol: SESSION_PROTOCOL_VERSION }),
+    online: () => attached,
+    active: () => {
+      lastActivity = Date.now();
+      if (attached && (reportedAt === undefined || lastActivity - reportedAt >= PRESENCE_REFRESH_MS)) reportPresence();
+    },
+    exit: () => shutdown(0),
+  });
+
+  function reportPresence(): void {
+    reportedAt = Date.now();
+    // 在场上报只有连接断了才会不成：重连之后最近有按键就重报
+    view.request('presence/update', { active: true }).catch(() => {});
+  }
+
+  async function refreshLanguage(): Promise<void> {
+    const next = await endpoint?.language();
+    if (!next) return;
+    language = next;
+    tui.refresh();
+  }
+
+  /** 连接关了：等着的请求作废、卡片撤走；握过手的这条断了才重连（握手途中断开的由发起连接的一方处理） */
+  function closed(which: SessionLink): void {
+    if (which !== link) return;
+    link = undefined;
+    view.drop();
+    tui.disconnected();
+    if (!attached) return;
+    attached = false;
+    tui.refresh();
+    schedule();
+  }
+
+  /** 找实例、连上、握手；没成时抛错。握手被拒时以 RequestFailed 失败，这条连接随之关掉 */
+  async function connect(): Promise<void> {
+    const found = await deps.find();
+    const opened: SessionLink = await found.connect({
+      onFrame: frame => view.receive(frame),
+      onClose: () => closed(opened),
+    });
+    // 连接途中按了 Ctrl+C：不再接上
+    if (exiting) {
+      opened.close();
+      throw new ConnectionLost();
+    }
+    endpoint = found;
+    link = opened;
+    try {
+      await view.attach(opened);
+    } catch (err) {
+      if (err instanceof RequestFailed) {
+        link = undefined;
+        view.drop();
+        opened.close();
+      }
+      throw err;
+    }
+    attached = true;
+    failures = 0;
+    reportedAt = undefined;
+    if (Date.now() - lastActivity <= PRESENCE_WINDOW_MS) reportPresence();
+    await refreshLanguage();
+  }
+
+  function schedule(): void {
+    retry = setTimeout(
+      () => {
+        retry = undefined;
+        connect().then(tui.refresh, err => {
+          if (err instanceof RequestFailed) fail(err.message);
+          else if (!exiting) schedule();
+        });
+      },
+      RETRY_DELAYS_MS[Math.min(failures++, RETRY_DELAYS_MS.length - 1)],
+    );
+  }
+
+  function shutdown(code: number): void {
+    if (exiting) return;
+    exiting = true;
+    clearTimeout(retry);
+    tui.stop();
+    const last = link;
+    link = undefined;
+    view.drop();
+    last?.close();
+    finish(code);
+  }
+
+  /** 握手被拒：复原终端之后写明原因，退出码 1 */
+  function fail(message: string): void {
+    shutdown(1);
+    deps.error(message);
+  }
+
+  try {
+    await connect();
+  } catch (err) {
+    deps.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
+  tui.start();
+  return finished;
+}
+
+/**
+ * 在这个进程的终端里跑客户端：标准输入与输出都要是终端；按宿主的规则定数据目录，读它的运行文件连接。
+ * 参数与环境变量有误时抛 ClientArgsError
+ */
+export async function startTerminal(options: {
+  name: string;
+  displayName: string;
+  appDir: string;
+  args: Pick<ClientArgs, 'data' | 'profile'>;
+  cwd?: string;
+}): Promise<number> {
+  const { name, displayName } = options;
+  const error = (line: string) => console.error(`[${name}] ${line}`);
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    error('The terminal client needs an interactive terminal: stdin and stdout must both be a TTY.');
+    return 1;
+  }
+  const { data, runFile } = await locateInstance({ ...options, env: process.env });
+  return runTerminal({
+    input: process.stdin,
+    output: process.stdout,
+    error,
+    displayName,
+    data,
+    async find() {
+      const info = await readRunFile(runFile);
+      if (!info) {
+        throw new Error(
+          `${displayName} is not running on ${data}: there is no ${runFile}. ` +
+            `Start ${displayName} first; the terminal connects through its WebUI server.`,
+        );
+      }
+      return {
+        address: info.url,
+        connect: handlers =>
+          connectSession(info, handlers).catch((err: Error) => {
+            throw new Error(
+              `${err.message}: ${displayName} is not running, or ${runFile} was left by an earlier run. ` +
+                `Start ${displayName} first.`,
+            );
+          }),
+        language: () => fetchLanguage(info),
+      };
+    },
+  });
+}

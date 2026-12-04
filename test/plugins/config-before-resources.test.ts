@@ -5,7 +5,6 @@ import { hooks } from '../../packages/api-hooks/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type PluginDefinition, provide } from '../../packages/core/src/index.js';
-import cli from '../../packages/plugin-cli/src/index.js';
 import commands from '../../packages/plugin-commands/src/index.js';
 import { Registry as ContributionRegistry } from '../../packages/plugin-contributions/src/index.js';
 import { Registry as HookRegistry } from '../../packages/plugin-hooks/src/index.js';
@@ -70,7 +69,6 @@ async function activate(plugin: PluginDefinition, config: Record<string, unknown
 
 describe('配置解析先于资源访问与工具注册', () => {
   it.each([
-    { plugin: cli, config: { sessionId: {} }, field: 'sessionId' },
     { plugin: commands, config: { commandPrefix: [] }, field: 'commandPrefix' },
     { plugin: subtask, config: { enabled: 'false' }, field: 'enabled' },
     { plugin: todo, config: { enabled: 'false' }, field: 'enabled' },
@@ -102,11 +100,6 @@ describe('配置解析先于资源访问与工具注册', () => {
     expect(entry?.state).toBe('active');
     expect(calls).toContain('read:data:/vectorstore/vectors.json');
     expect(dbConnect).not.toHaveBeenCalled();
-  });
-
-  it('CLI help 启动视图仍是静态可选值', async () => {
-    const { entry } = await activate(cli, { startupView: 'help', maxLogEntries: '0' });
-    expect(entry?.state).toBe('active');
   });
 
   it.each([

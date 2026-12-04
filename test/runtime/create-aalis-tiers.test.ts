@@ -295,7 +295,7 @@ describe('create-aalis 生成的项目', () => {
         }
       }
     }
-    expect(checked).toBe(2 * 3 * 7 * 2);
+    expect(checked).toBe(2 * 3 * 3 * 2);
     expect(broken).toEqual([]);
   });
 
@@ -334,12 +334,12 @@ describe('create-aalis 生成的项目', () => {
   });
 
   it('WebUI 是平台组的一项：standard 档不选它就不装 webui-server，选了带上前端与安装引擎', () => {
-    const cliOnly = pluginSet(
-      { tier: 'standard', picks: { ...defaultPicks('standard', false), platforms: ['@aalis/plugin-cli'] } },
+    const onebotOnly = pluginSet(
+      { tier: 'standard', picks: { ...defaultPicks('standard', false), platforms: ['@aalis/plugin-adapter-onebot'] } },
       true,
     );
-    expect(cliOnly.has(WEBUI)).toBe(false);
-    expect(cliOnly.has('@aalis/plugin-webui-client')).toBe(false);
+    expect(onebotOnly.has(WEBUI)).toBe(false);
+    expect(onebotOnly.has('@aalis/plugin-webui-client')).toBe(false);
     const withWebui = pluginSet({ tier: 'standard', picks: defaultPicks('standard', false) }, true);
     expect(withWebui.has(WEBUI)).toBe(true);
     expect(withWebui.has('@aalis/plugin-webui-client')).toBe(true);

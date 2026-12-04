@@ -905,7 +905,7 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** 在伪终端里跑夹具（终端界面开着），启动后关掉终端或按键；返回夹具的结局：exit N、signal N 或 hung */
+  /** 在伪终端里跑夹具，启动后关掉终端或按键；返回夹具的结局：exit N、signal N 或 hung */
   const runInTerminal = (
     dir: string,
     action: 'close' | 'keys',
@@ -940,8 +940,8 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
       child.on('close', () => resolveRun(out.trim()));
     });
 
-  // 停机途中两条流都有写：终端界面停用时往 stdout 写复原序列，e2e-probe 收尾时的 warn 经控制台日志写 stderr
-  it('终端界面开着时关掉终端：走完停机，关闭日志落盘、放掉实例锁，exit 0；停机途中写终端报的 EIO 不打断停机', async () => {
+  // 停机途中有往终端的写：e2e-probe 收尾时的 warn 经控制台日志写 stderr
+  it('关掉所在的终端：走完停机，关闭日志落盘、放掉实例锁，exit 0；停机途中写终端报的 EIO 不打断停机', async () => {
     const dir = makeProject();
     dirs.push(dir);
     expect(await runInTerminal(dir, 'close')).toBe('exit 0');
@@ -967,9 +967,9 @@ describe.skipIf(!python3)('startAalis 在终端里运行（真实子进程，伪
     expect(readdirSync(join(dir, 'run')).filter(n => n.endsWith('.lock'))).toEqual([]);
   }, 45_000);
 
-  // 终端界面开着时 Ctrl+C 是按键：它先归还终端（退出 raw 模式）再发 SIGINT，此后 Ctrl+\ 才由终端变成 SIGQUIT。
+  // 终端把 Ctrl+C 变成 SIGINT、把 Ctrl+\ 变成 SIGQUIT。
   // e2e-probe 的收尾拖 20 秒，正常停机要等它；以 SIGQUIT 结束说明没等停机
-  it('终端界面开着时按 Ctrl+C：终端上出现改按 Ctrl+\\ 的提示，接着按 Ctrl+\\ 当场退出，不等停机做完', async () => {
+  it('在终端里按 Ctrl+C：终端上出现改按 Ctrl+\\ 的提示，接着按 Ctrl+\\ 当场退出，不等停机做完', async () => {
     const dir = makeProject();
     dirs.push(dir);
     expect(await runInTerminal(dir, 'keys', { AALIS_E2E_SLOW_MS: '20000' })).toBe('hint\nsignal 3');

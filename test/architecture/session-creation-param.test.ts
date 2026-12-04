@@ -5,9 +5,9 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
-// 会话的创建来源只有两个写入方：会话服务在 owner 连接调用 session/create 时写这条连接所在审批面的登记名，终端在发出入站
-// 之前给它配置的会话建档时写 cli。会话管理给它们的建档专用参数（createSession 的第二个参数、ensureSession 的第三个参数）
-// 只在这两个包里传；别的包传了，创建来源（由此定的房间类别）就成了谁都能声称的东西。
+// 会话的创建来源只有会话服务写：owner 连接调用 session/create 时写这条连接所在审批面的登记名。会话管理给它的建档专用参数
+// （createSession 的第二个参数、ensureSession 的第三个参数）只在这个包里传；别的包传了，创建来源（由此定的房间类别）就成了
+// 谁都能声称的东西。
 //
 // 扫描面是 packages/*/src，测试不在其列。按语法树找调用：`x.createSession(a, b)`、`ensureSession(a, b, c)` 都算。
 // ════════════════════════════════════════════════════════════
@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** 准许传专用参数的包 */
-const ALLOWED = new Set(['plugin-session-server', 'plugin-cli']);
+const ALLOWED = new Set(['plugin-session-server']);
 
 /** 方法名 → 专用参数是第几个参数（从 1 数） */
 const CREATION_ARG: Record<string, number> = { createSession: 2, ensureSession: 3 };

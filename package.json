@@ -20,6 +20,7 @@
     "build": "pnpm -r build && tsc",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
+    "aalis": "node dist/cli.js",
     "check:biome": "biome check .",
     "format": "biome format --write .",
     "lint:fix": "biome check --write .",
@@ -68,6 +69,7 @@
     "puppeteer": "^24.40.0"
   },
   "dependencies": {
+    "@aalis/cli": "workspace:*",
     "@aalis/core": "workspace:*",
     "@aalis/runtime": "workspace:*"
   },

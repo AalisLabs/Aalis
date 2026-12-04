@@ -70,7 +70,7 @@ npm start
 
 1. **项目目录名**：默认 `my-aalis-bot`，必须是合法 npm 包名（全小写、无空格、不以 `.`/`_` 开头等）。目录已存在且非空时退出，加 `--force` 覆盖写入。
 2. **对话模型**（单选）：DeepSeek、OpenAI、Ollama（本机运行，零 key）。探到本机的 Ollama 时默认 Ollama，否则默认 DeepSeek。选了要 key 的，接着请你粘贴它的 `apiKey`：输入不显示，回车跳过。多装几个对话模型以后在插件市场装。
-3. **接入平台**（多选）：CLI 终端、WebUI 管理界面、OneBot（QQ 等），默认 CLI 与 WebUI。选了 WebUI 自动带上前端与安装引擎（见下文「伴生依赖」），不选就不装。
+3. **接入平台**（多选）：WebUI 管理界面、OneBot（QQ 等），默认 WebUI。选了 WebUI 自动带上前端与安装引擎（见下文「伴生依赖」），不选就不装。
 4. **要长期语义记忆吗**（是或否）：按意思找回很久以前聊过的内容，要一个 embedding 模型。探到 Ollama 时默认「要」，否则默认「不要」。答「要」会装向量记忆、一个 embedding 提供者与 Flat 向量库：有 Ollama 可用（探到了，或对话模型选了 Ollama）时用 Ollama Embedding，否则用 OpenAI Embedding 并请你粘贴它的 `apiKey`。这一组由哪些插件组成见[记忆由哪些插件组成](./memory.md)。
 
 选项序号用逗号或空格分隔（`1,2` 与 `1 2` 一样），回车取默认。
@@ -102,7 +102,7 @@ npm start
 
 | flag | 作用 | 默认 |
 |---|---|---|
-| `--yes` / `-y` | 不提问，取默认流程的全部默认答案 | 探到 Ollama：对话模型 Ollama，语义记忆用 Ollama Embedding 与 Flat；没探到：对话模型 DeepSeek，不装语义记忆。平台都是 CLI 与 WebUI，记忆后端 SQLite，档位 `standard` |
+| `--yes` / `-y` | 不提问，取默认流程的全部默认答案 | 探到 Ollama：对话模型 Ollama，语义记忆用 Ollama Embedding 与 Flat；没探到：对话模型 DeepSeek，不装语义记忆。平台是 WebUI，记忆后端 SQLite，档位 `standard` |
 | `--advanced` | 另问模板档、记忆后端、embedding 与向量库 | 不问 |
 | `--tier <档>` | 按这一档的默认装，不提问；`bare` / `minimal` / `standard` / `full` | — |
 | `--no-install` | 跳过自动 `npm install` | 默认会装 |
@@ -476,7 +476,7 @@ export default definePlugin({
 
 ## 下一步
 
-- 启动之后怎么用（要准备什么 / 零 key 走 Ollama / CLI 与 WebUI 两个入口 / 未启动的插件怎么看）：[guide/first-run.md](./first-run.md)
+- 启动之后怎么用（要准备什么 / 零 key 走 Ollama / 在 WebUI 里发第一条消息 / 未启动的插件怎么看）：[guide/first-run.md](./first-run.md)
 - 无法安装、无法启动：[guide/troubleshooting.md](./troubleshooting.md)
 - 插件包的完整契约与发布流程：[guide/third-party-plugin.md](./third-party-plugin.md)
 - 两套元数据源（`definePlugin` 的 uses 与实际发布的服务 vs `package.json` aalis.service）与核对纪律：[concepts/manifest-metadata.md](../concepts/manifest-metadata.md)
