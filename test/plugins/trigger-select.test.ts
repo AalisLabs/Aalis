@@ -24,7 +24,8 @@ import { deferred } from '../helpers/deferred.js';
 // trigger 服务的胜者（偏好 > 优先级 > 位次）即生效者，另一个对每条消息直接放行、什么都不做。
 // 都启用、没有偏好时规则生效（Laya 的优先级 -10 低于规则的 0，两者都是插件里的常量）；配置文件的 servicePreferences 指向 Laya
 // 时 Laya 生效；偏好切到规则即时生效；停用 Laya 后规则在下一条消息接手；两个都不在时 inbound:trigger
-// 不做判定。侧车是本地假服务，memory 与 message-archive 是内存替身。
+// 不做判定。规则插件的平台级闲置开口在宿主配置文档改了全局层时（插件不重载）随即按新值排。侧车是本地假服务，memory 与
+// message-archive 是内存替身。
 // ════════════════════════════════════════════════════════════
 
 const RULE_LABEL = '规则（计数/评分）';
@@ -100,10 +101,10 @@ async function setup(opts: SetupOptions = {}) {
   const plugins: Array<[typeof triggerPolicyPlugin | typeof layaPlugin, Record<string, unknown>]> = [];
   if (opts.policy !== false) plugins.push([triggerPolicyPlugin, opts.policy ?? {}]);
   if (opts.laya !== false) plugins.push([layaPlugin, { endpoint: sidecar.url, ...opts.laya }]);
-  if (opts.hostConfig !== undefined) {
-    const sections = Object.fromEntries(plugins.map(([def, config]) => [def.name, config]));
-    installHostConfig(app, createConfigStore({ ...parseYaml(opts.hostConfig), plugins: sections }));
-  }
+  const sections = Object.fromEntries(plugins.map(([def, config]) => [def.name, config]));
+  const store =
+    opts.hostConfig === undefined ? undefined : createConfigStore({ ...parseYaml(opts.hostConfig), plugins: sections });
+  if (store) installHostConfig(app, store);
   await registerHubs(app);
   const host = app.bind({ provide, hooks, services, events });
   // 规则插件的 required 依赖；闲置注入经它进入站（这里只记下）
@@ -127,6 +128,7 @@ async function setup(opts: SetupOptions = {}) {
   return {
     app,
     host,
+    store,
     logs,
     injected,
     send: (message: IncomingMessage) => run(host.hooks.use, message),
@@ -289,6 +291,22 @@ describe('规则插件的闲置开口只在它生效时', () => {
     await vi.advanceTimersByTimeAsync(30_000); // T0+100s
     expect(h.injected, '不生效时的 agent 回复没有重排闲置定时器').toEqual([]);
     await vi.advanceTimersByTimeAsync(30_000); // T0+130s
+    expect(h.injected.map(m => m.source)).toEqual(['idle-trigger']);
+  });
+});
+
+describe('规则插件的平台级闲置开口跟着宿主配置文档', () => {
+  it('全局层从关着改成 platform（只改文档、插件不重载）：随即按新值排，到点注入', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const policy = { idleTriggerStrategy: 'fixed', idleTriggerMinutes: 1, idleTriggerJitter: false };
+    const h = await setup({ policy, laya: false, hostConfig: '' });
+    await h.send(groupMsg('随便聊聊'));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.injected, '缺省关着').toEqual([]);
+    // 宿主改文档的做法：先写，再通知订阅方
+    h.store?.setPluginConfig(triggerPolicyPlugin.name, { ...policy, idleTriggerScope: 'platform' });
+    h.store?.changed();
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(h.injected.map(m => m.source)).toEqual(['idle-trigger']);
   });
 });
