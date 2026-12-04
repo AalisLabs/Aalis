@@ -222,7 +222,38 @@ describe('parseConfig 无效值', () => {
       config: { model: '/m/m.bin', bin: 'whisper', note: ' x ' },
       warns: [],
     });
-    expect(parse(schema, { bin: '   ' }).config).toEqual({ bin: '' });
+    expect(parse(schema, { bin: '   ' }).config).toEqual({});
+  });
+
+  it('format：空串与只有空白是没填，不是必填的也一样：有 default 取 default，没有的省略这个键', () => {
+    const schema: ConfigSchema = {
+      model: field('string', { format: 'absolute-path', default: '/m/default.bin' }),
+      bin: field('string', { format: 'executable' }),
+    };
+    for (const blank of ['', ' \n']) {
+      expect(parse(schema, { model: blank, bin: blank }), JSON.stringify(blank)).toEqual({
+        config: { model: '/m/default.bin' },
+        warns: [],
+      });
+    }
+  });
+
+  it('format 请求基址：交给插件的值去掉首尾空白；onInvalid: error 时拒绝激活，文案不含原值（地址里可能带着凭据）', () => {
+    const schema: ConfigSchema = {
+      baseUrl: field('string', { format: 'base-url', default: 'https://api.example/v1', onInvalid: 'error' }),
+    };
+    expect(parse(schema, { baseUrl: ' https://x.example/v1 ' }).config).toEqual({ baseUrl: 'https://x.example/v1' });
+    for (const blank of ['', '   ']) {
+      expect(parse(schema, { baseUrl: blank }), JSON.stringify(blank)).toEqual({
+        config: { baseUrl: 'https://api.example/v1' },
+        warns: [],
+      });
+    }
+    const err = thrown(() => parse(schema, { baseUrl: 'https://secret-user:secret-pw@x.example/v1' }));
+    expect(err.message).toContain(
+      'baseUrl 须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码',
+    );
+    expect(err.message).not.toContain('secret');
   });
 
   it('告警与错误文案都不含原值', () => {

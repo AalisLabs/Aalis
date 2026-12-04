@@ -417,6 +417,38 @@ describe('validateConfig 约束键（min/max/integer/pattern/format/step）', ()
     expect(issuesOf(schema, { bin: '   ', file: '' })).toEqual([]);
   });
 
+  it('format：请求基址只收 http 或 https 的完整地址，不带查询串、片段与用户名密码；判定忽略首尾空白，空串不查', () => {
+    const schema: ConfigSchema = { url: field('string', { format: 'base-url' }) };
+    const message = '须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码';
+    for (const ok of [
+      'https://api.openai.com/v1',
+      'http://127.0.0.1:11434',
+      'https://x.example/v1/',
+      ' https://x.example/v1 ',
+      'HTTPS://X.EXAMPLE',
+      '',
+      '   ',
+    ]) {
+      expect(issuesOf(schema, { url: ok }), ok).toEqual([]);
+    }
+    for (const bad of [
+      'api.openai.com/v1',
+      'https://',
+      'ftp://x.example',
+      'ws://x.example',
+      'file:///etc/hosts',
+      'https://x.example/v1?key=1',
+      'https://x.example/v1?',
+      'https://x.example/v1#a',
+      'https://x.example/v1#',
+      'https://user:pw@x.example/v1',
+      'https://user@x.example',
+      'https://:pw@x.example',
+    ]) {
+      expect(issuesOf(schema, { url: bad }), bad).toEqual([{ path: 'url', message, kind: 'invalid' }]);
+    }
+  });
+
   it('不认识的 format（schema 自身缺陷）：跳过该检查', () => {
     const schema: ConfigSchema = { s: field('string', { format: 'url' } as Record<string, unknown>) };
     expect(issuesOf(schema, { s: 'relative/x' })).toEqual([]);

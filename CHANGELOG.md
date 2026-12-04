@@ -219,6 +219,11 @@
 - @aalis/runtime（破坏性）：重启时新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时不再改用安装集里或 PATH 上的 tsx：Node 直接跑 `.ts` 的部署没装它，插件一请求重启，新进程起不来，本进程以 1 退出。新进程启动出错（可执行文件找不到等）时，失败与回滚的那一句带上出错的原因。`buildRespawnCommand` 去掉参数 `appDir`，`RespawnOptions` 去掉 `appDir`。
 - @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
 
+### 请求基址的写法由配置校验统一判
+
+- @aalis/schema-config：字段的 `format` 加 `'base-url'`：http 或 https 的完整地址，不带查询串或片段（末尾单独一个 `?` 或 `#` 也不行），也不带用户名或密码；判定忽略首尾空白，交给插件的值也去掉首尾空白。不符时的说明是「须为 http 或 https 的完整地址，不带查询串或片段（? 或 # 之后的部分），也不带用户名或密码」，保存配置时就报。
+- @aalis/schema-config：声明了 `format` 的字段（三种写法都是），空串与只有空白在不是必填时也算没填：有 `default` 取 `default`，没有的省略这个键；原先交给插件 `''`。
+
 ### 技能清单列进提示词，`/skills` 列出能用的技能
 
 - @aalis/api-tools：`RegisteredTool` 加 `direct`（总是直接给模型：工具多、只把一部分直接给模型的一层也带着完整定义直接给它，分组没开的照旧不给），`ToolSummary` 带着它。

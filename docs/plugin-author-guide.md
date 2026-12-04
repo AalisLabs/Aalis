@@ -191,7 +191,7 @@ required 的服务在 `onDispose` 时都还在，交接给它们放这里。opti
 - `required: true` 且没有默认值的字段未填时，`parseConfig` 抛出配置错误；数组元素中此类错误只丢弃该元素并告警。跨字段、条件必填等语义仍由插件核对
 - `default` 是唯一默认值来源；宿主用 `defaultsFrom` 回填文档（密钥字段的默认值不写进文档；必填的 `string` / `textarea` 是密钥或没有默认值时写空串占位，`required` 字段的空串算未填），插件用 `parseConfig` 取得默认值，不依赖宿主是否做过回填
 - 普通字段无效时回落默认值并告警；`onInvalid: 'error'` 的字段拒绝无效值，即使有默认值也不回落。地址、启动参数、访问边界等字段应显式声明这一策略；缺省规则不变
-- 写宿主文件路径的 `string` / `textarea` 字段声明 `format`：`'absolute-path'` 只收绝对路径，`'executable'` 另收按 PATH 查找的命令名（不含路径分隔符，`C:foo` 这类带盘符的相对写法不算）；判定忽略首尾空白，交给插件的值也去掉首尾空白，空串与只有空白都表示未填（`required` 字段算缺失）；只看写法、与宿主平台无关，Windows 形状的绝对路径在 POSIX 宿主上同样通过。配置里的相对路径没有可靠的基准：宿主进程的 cwd 不带语义（数据目录与安装集经 `host-paths` 取得，见 [api-host-paths](./api/api-host-paths.md)）
+- 写宿主文件路径的 `string` / `textarea` 字段声明 `format`：`'absolute-path'` 只收绝对路径，`'executable'` 另收按 PATH 查找的命令名（不含路径分隔符，`C:foo` 这类带盘符的相对写法不算）；判定忽略首尾空白，交给插件的值也去掉首尾空白，空串与只有空白都表示未填，与没写这个键同义（有 `default` 取 `default`，`required` 且没有 `default` 算缺失）；只看写法、与宿主平台无关，Windows 形状的绝对路径在 POSIX 宿主上同样通过。配置里的相对路径没有可靠的基准：宿主进程的 cwd 不带语义（数据目录与安装集经 `host-paths` 取得，见 [api-host-paths](./api/api-host-paths.md)）。插件在后面拼路径发请求的地址（`baseUrl`、`endpoint` 这类）声明 `format: 'base-url'`：只收 http 或 https 的完整地址，不带查询串或片段（末尾单独一个 `?` 或 `#` 也不行），也不带用户名或密码，同样去掉首尾空白，不用插件自己再判
 - 用 `ConfigOf<typeof configSchema>` 推导配置类型；解析后的派生列表等另行计算，不重复维护默认值对象或取值断言
 - 嵌套对象用 `SchemaGroup`，数组用 `SchemaArray`，不要用裸 JSON 字符串字段
 - 插件经 `hostConfig` 写进配置文档顶层的键（插件配置段之外的）没有 schema，在 `definePlugin` 的 `hostConfigKeys` 里声明它们的标签与说明，值是映射时可以带各子键的说明（见 [api-host-config](./api/api-host-config.md#顶层键的说明)）

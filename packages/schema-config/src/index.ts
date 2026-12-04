@@ -109,14 +109,17 @@ export interface SchemaField {
   /** string / textarea：正则约束（RegExp 源文本，test() 子串语义——要整串匹配请显式 ^…$），validateConfig 与 parseConfig 强制；模式本身非法则跳过该检查 */
   pattern?: string;
   /**
-   * string / textarea：宿主文件路径的写法，validateConfig 与 parseConfig 强制；判定忽略首尾空白，parseConfig 交出的值也去掉首尾空白；
-   * 空串与只有空白都表示未填（required 字段算缺失），不查。
-   * 配置里的相对路径没有可靠的基准（宿主进程的 cwd 不带语义），所以路径一律写绝对路径：
-   * - `absolute-path`：绝对路径（`/…`、`C:\…` 或 `\\…`）；
+   * string / textarea：值的写法，validateConfig 与 parseConfig 强制；判定忽略首尾空白，parseConfig 交出的值也去掉首尾空白；
+   * 空串与只有空白都表示未填，与没写这个键同义（有 default 取 default，required 且没有 default 算缺失），不查。只按写法判定、
+   * 与宿主平台无关。
+   * 宿主文件路径：配置里的相对路径没有可靠的基准（宿主进程的 cwd 不带语义），所以一律写绝对路径：
+   * - `absolute-path`：绝对路径（`/…`、`C:\…` 或 `\\…`），Windows 形状的绝对路径在 POSIX 宿主上也算通过；
    * - `executable`：可执行文件，绝对路径或不含路径分隔符的命令名（按 PATH 查找；`C:foo` 这类带盘符的相对写法不算）。
-   * 只按写法判定、与宿主平台无关：Windows 形状的绝对路径在 POSIX 宿主上也算通过。
+   * 请求基址：插件在它后面拼路径发请求的地址：
+   * - `base-url`：http 或 https 的完整地址，不带查询串或片段（末尾单独一个 `?` 或 `#` 也不行：拼出来的路径会落进它们后面），
+   *   也不带用户名或密码（带凭据的地址发不出请求，凭据还会随报错与界面显示出来）。
    */
-  format?: 'absolute-path' | 'executable';
+  format?: 'absolute-path' | 'executable' | 'base-url';
   /**
    * 值是凭据（API key、token、带账号密码的连接串）。宿主不把它放在配置文档里：值存进宿主的密钥存储
    * （Node 宿主是数据目录的 `secrets.yaml`），文档里只写引用 {@link SecretRef}，交给插件之前解析回原值；
@@ -526,8 +529,8 @@ export function isBuiltinFieldType(type: string): boolean {
  * - **validate**：类型与约束键都过了才调，拿换算后的取值；返回原因报 invalid（code 为 `validate`），抛错同样报，不外传。
  *   list、map、multiselect 有坏元素时只报元素、不调它：它拿到的会是剔掉坏元素的值，报的原因对不上文档里写的。
  * - **list / map**：list 须为数组、map 须为对象，逐元素 / 逐值报错，路径形如 `args[1]`、`env.KEY`。
- * - **宽容缺失**：undefined 与 null（YAML 裸键）视为"未配置"，required 字段的 `''` 也算未配置（WebUI 与脚手架
- *   用 `''` 表示未填，与 parseConfig 一致；声明了 format 的只有空白也算；空数组仍算已配置），仅在 required 且未声明 default 时报缺——顶层/分组的默认值在调用点已合并，数组元素的默认值
+ * - **宽容缺失**：undefined 与 null（YAML 裸键）视为"未配置"，required 字段与声明了 format 的字段的 `''` 也算未配置
+ *   （WebUI 与脚手架用 `''` 表示未填，与 parseConfig 一致；声明了 format 的只有空白也算；空数组仍算已配置），仅在 required 且未声明 default 时报缺——顶层/分组的默认值在调用点已合并，数组元素的默认值
  *   不参与合并（defaultsFrom 把 SchemaArray 当叶子），靠 default 声明本身放行。
  *
  * 政策留给调用方：config-sync 对启用插件打 warn（禁用插件的配置是休眠数据，不告警），
@@ -543,8 +546,8 @@ export function validateConfig(schema: ConfigSchema | undefined, config: Record<
  * 按 schema 解析插件拿到的配置，返回 {@link ConfigOf} 类型的新对象（不改入参）。插件在 apply 里用它读配置：
  * `const cfg = parseConfig(configSchema, caps.config, caps.logger)`，之后的夹紧、跨字段约束等核对作用于 cfg。
  *
- * - **缺失**：undefined 与 null；required 字段另把 `''` 当作缺失（WebUI 与脚手架用 `''` 表示未填；声明了 format 的
- *   只有空白也算），外来类型的 `''` 一律当作缺失。有 default 用 default（拷贝），无 default 且 required 不可恢复，否则省略该键。
+ * - **缺失**：undefined 与 null；required 字段与声明了 format 的字段另把 `''` 当作缺失（WebUI 与脚手架用 `''` 表示未填；
+ *   声明了 format 的只有空白也算），外来类型的 `''` 一律当作缺失。有 default 用 default（拷贝），无 default 且 required 不可恢复，否则省略该键。
  * - **无效**：逐字段判定与 validateConfig 共用（标量宽容、选项即取值范围、约束键、字段的 validate）。
  *   list、map、multiselect 先丢坏元素，validate 判的是剩下的值。
  *   默认有 default 回落并告警；无 default 且 required 不可恢复；否则省略并告警。
@@ -587,7 +590,7 @@ export function parseConfig<S extends ConfigSchema>(
 
 /**
  * 单个字段对一个值的判定，与 validateConfig 同一套（类型、约束键、字段的 validate）：合法给出换算后的取值，没配置的
- * （undefined、null，外来类型与 required 字段的空串）给 `{ value: undefined }`；不合法给出原因，list、map、multiselect
+ * （undefined、null，外来类型、required 字段与声明了 format 的字段的空串）给 `{ value: undefined }`；不合法给出原因，list、map、multiselect
  * 里有元素不合法也算（取第一个）。不回落 default、不抛错，不拷贝（外来类型的值原样交出）。判的是取值本身：密钥字段上的
  * 引用不像 validateConfig 那样按文档的写法放行
  */
@@ -763,12 +766,12 @@ function judgeField(field: SchemaField, value: unknown): FieldVerdict {
         return { invalid: { code: 'pattern', text: t('pattern', { pattern: field.pattern }) } };
       }
       if (field.format === undefined) return { value: text, dropped: [] };
-      // 路径按去掉首尾空白后判定，交出去的也是这一份：带空白的原值交给插件会被当成相对路径或找不到
-      const path = text.trim();
-      if (path !== '' && !matchesFormat(field.format, path)) {
-        return { invalid: { code: 'format', text: t(field.format === 'executable' ? 'executable' : 'absolutePath') } };
+      // 按去掉首尾空白后判定，交出去的也是这一份：带空白的原值交给插件，路径会被当成相对路径或找不到，地址拼出来是坏的
+      const trimmed = text.trim();
+      if (trimmed !== '' && !matchesFormat(field.format, trimmed)) {
+        return { invalid: { code: 'format', text: t(FORMAT_TEXT[field.format]) } };
       }
-      return { value: path, dropped: [] };
+      return { value: trimmed, dropped: [] };
     }
     case 'number': {
       const num = asNumber(value);
@@ -876,10 +879,14 @@ function isBlank(field: SchemaField, value: unknown): boolean {
   return (trims ? value.trim() : value) === '';
 }
 
-/** 没配置：undefined 与 null（YAML 裸键）；required 字段另把空串算进来（见 isBlank），外来类型的 `''` 一律算 */
+/**
+ * 没配置：undefined 与 null（YAML 裸键）；required 字段与声明了 format 的字段另把空串算进来（见 isBlank），外来类型的 `''`
+ * 一律算。声明了 format 的字段空串不是合法的值（路径、地址都不会是空的），不是必填的也按没填处理，有 default 就取 default
+ */
 function isUnset(field: SchemaField, value: unknown): boolean {
   if (value === undefined || value === null) return true;
-  return field.required ? isBlank(field, value) : value === '' && !NEUTRAL_FIELD_TYPES.has(field.type);
+  if (field.required || field.format !== undefined) return isBlank(field, value);
+  return value === '' && !NEUTRAL_FIELD_TYPES.has(field.type);
 }
 
 /** 期望字符串的位置：字符串原样，有限数字转成字符串（YAML 里不加引号的 QQ 号、端口照常可用） */
@@ -918,14 +925,36 @@ function matchesPattern(pattern: string, text: string): boolean {
   }
 }
 
+/** 各写法不符时的说明 */
+const FORMAT_TEXT = { 'absolute-path': 'absolutePath', executable: 'executable', 'base-url': 'baseUrl' } as const;
+
 /** POSIX 绝对路径、Windows 盘符路径或 UNC 路径 */
 const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 
 function matchesFormat(format: string, text: string): boolean {
-  if (ABSOLUTE_PATH.test(text)) return true;
-  if (format === 'executable') return !/[\\/]/.test(text) && !/^[A-Za-z]:/.test(text);
-  // 不认识的写法（作者的 schema bug）同 pattern 一样跳过
-  return format !== 'absolute-path';
+  switch (format) {
+    case 'absolute-path':
+      return ABSOLUTE_PATH.test(text);
+    case 'executable':
+      return ABSOLUTE_PATH.test(text) || (!/[\\/]/.test(text) && !/^[A-Za-z]:/.test(text));
+    case 'base-url':
+      return isBaseUrl(text);
+    default:
+      // 不认识的写法（作者的 schema bug）同 pattern 一样跳过
+      return true;
+  }
+}
+
+/** http 或 https 的完整地址，不带查询串、片段与用户名密码；末尾单独的 ? 或 # 解析后为空，所以查询串与片段按原文判 */
+function isBaseUrl(text: string): boolean {
+  if (/[?#]/.test(text)) return false;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return false;
+  }
+  return (url.protocol === 'http:' || url.protocol === 'https:') && url.username === '' && url.password === '';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

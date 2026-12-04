@@ -31,6 +31,8 @@ export default defineLocale<Source>()({
   notOptionHidden: 'not one of the options',
   absolutePath: 'must be an absolute path',
   executable: 'must be an absolute path or a command name (without path separators)',
+  baseUrl:
+    'must be a full http or https address without a query string or fragment (anything after ? or #) and without a user name or password',
   reservedKey: 'reserved key, not allowed',
   secretUnresolved: 'the referenced secret {key} is not in the host secret store',
   validateFailed: '{reason}',

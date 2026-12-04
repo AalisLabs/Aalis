@@ -263,6 +263,11 @@ describe('readFieldValue', () => {
       expect(readFieldValue(field('number', { default: 3 }), unset)).toEqual({ value: undefined });
     }
     expect(readFieldValue(field('llm-ref', { default: { provider: 'p' } }), '')).toEqual({ value: undefined });
+    for (const blank of ['', '  ']) {
+      expect(readFieldValue(field('string', { format: 'base-url' }), blank), JSON.stringify(blank)).toEqual({
+        value: undefined,
+      });
+    }
     expect(readFieldValue(field('number', { default: 3 }), 'abc')).toEqual({
       invalid: expect.objectContaining({ source: '期望有限数值，得到 string' }),
     });
