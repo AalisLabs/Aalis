@@ -5,10 +5,8 @@ import { Buffer } from 'node:buffer';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, Server } from 'node:http';
-import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { approvals } from '@aalis/api-approval';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
@@ -85,7 +83,7 @@ import { route } from './route.js';
 import { registerFileRoutes } from './routes/files.js';
 import { registerFrameRoutes } from './routes/frames.js';
 import { frameTexts, interfaceLanguage, registerI18nRoutes } from './routes/i18n.js';
-import { localPackageLookup, registerMarketplaceRoutes } from './routes/marketplace.js';
+import { installedPackageJson, localPackageLookup, registerMarketplaceRoutes } from './routes/marketplace.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerPageRoutes } from './routes/pages.js';
 import { registerPluginRoutes, saveAfterApply } from './routes/plugins.js';
@@ -1028,18 +1026,11 @@ async function startWebuiServer(caps: Caps): Promise<void> {
    * 他正在用的顶掉。
    */
   function discoverAndProvideClients(): void {
-    // 宿主不提供安装集目录时没有依赖表可读，只按扫描目录发现
-    const projectRequire = appDir ? createRequire(pathToFileURL(join(appDir, 'package.json'))) : undefined;
     const env: DiscoveryEnv = {
       ...fsScanEnv,
       dirname,
-      resolvePkgJson: id => {
-        try {
-          return projectRequire?.resolve(`${id}/package.json`);
-        } catch {
-          return undefined;
-        }
-      },
+      // 宿主不提供安装集目录时没有依赖表可读，只按扫描目录发现
+      resolvePkgJson: id => (appDir ? installedPackageJson(appDir, id) : undefined),
     };
     let depIds: string[] = [];
     if (appDir) {

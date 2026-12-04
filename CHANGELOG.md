@@ -155,6 +155,7 @@
 - @aalis/plugin-session-manager：自动生成的标题在模型返回时核对会话还在表里，不在就不写、不发 `session:updated`；原先写到已删的会话对象上并通知订阅方。
 - @aalis/plugin-webui-server：会话管理不在时不认领 `webui` 平台的出站消息，原先照样认领：消息存档在时把该发到房间的消息记成已送达，不在时回执失败。
 - @aalis/plugin-webui-server：启动日志里 token 的说明照实说：没有持久化时写「token 尚未持久化，仅本次启动有效」；「token 来自配置 fixedToken」只在真用了配置里的 token 时说；「首次访问 URL」那一条不再预告 access.txt，写成了另有一条给出位置；写不成时，没有 storage 的提示启用提供 storage 的插件后重启。
+- @aalis/plugin-webui-server：读本地已装包的信息（市场列表与插件列表的版本、系统组件页、根依赖里的前端包）改为从安装集目录起逐级向上、在 `node_modules` 里按包名找 `package.json`，不经包的 `exports`。原先用 `require.resolve`，`exports` 没列 `./package.json` 的包会被当成没装：市场不显示它的本地版本，系统组件页不列它，根依赖里这样的前端包不登记。不是包名写法的名字（检索结果里的相对路径等）不再去文件系统上找，原先会按相对路径读到安装集之外的 `package.json`。
 - @aalis/runtime：文件日志写不进去时经日志中枢记一条 error「日志文件 X 写不进去（错误码）：这期间的日志不在文件里。同样的失败不再提示」，同一种失败只记一条；原先静默丢弃。
 - @aalis/plugin-agent：交给模型的历史照存的原文给：开着结构化输出时，她的回复在历史里是整串 JSON 信封。原先一律换成可见正文，历史里攒到几条之后模型照着写纯文本、解码失败，重试用尽后回复被静默丢弃。可见正文照旧另记在元数据里，供检索与摘要用；schema-message 的 `VisibleContent` 说明随之改。
 - @aalis/plugin-media、@aalis/api-media：`processMessage` 报告里的 `successCount` 只数拿到识别文字的附件。原先描述位有内容就算：只留引用的图、转写为空的语音、没读出来的视频也算成功，存档的调试日志「附件识别完成: N/M 个成功」随之偏高。

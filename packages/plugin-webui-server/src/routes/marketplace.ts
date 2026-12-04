@@ -1,7 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { liveSeats } from '@aalis/api-doctor';
 import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
@@ -36,6 +34,22 @@ const SEARCH_TIMEOUT_MS = 8000;
 // 刻意不同：packument URL 是 `${base}/${name}`，带上 `@1.2.3` 必然 404，而 404 只会让
 // `if (r.ok)` 静默跳过、前端拿到一张空图而不是 400。收成纯包名后这类输入直接被拒。
 const PKG_NAME_RE = /^(@[a-z0-9][a-z0-9\-_.]*\/)?[a-z0-9][a-z0-9\-_.]*$/i;
+
+/**
+ * 安装集里一个包的 package.json（真实路径）：从安装集目录起逐级向上找 `node_modules/<包名>/package.json`，与 Node 找包的次序
+ * 相同。不经 require.resolve：包的 exports 没列 `./package.json` 时它会抛，已装的包被当成没装。包名可能来自检索结果，
+ * 不是包名写法的（相对路径等）不去文件系统上找
+ */
+export function installedPackageJson(appDir: string, name: string): string | undefined {
+  if (!PKG_NAME_RE.test(name)) return undefined;
+  for (let dir = appDir; ; dir = dirname(dir)) {
+    try {
+      return realpathSync(join(dir, 'node_modules', name, 'package.json'));
+    } catch {
+      if (dirname(dir) === dir) return undefined;
+    }
+  }
+}
 
 interface NpmSearchResponse {
   objects?: Array<{
@@ -225,15 +239,13 @@ export function localPackageLookup(
   appDir: string,
   scanned: ReadonlyMap<string, LocalScanEntry>,
 ): (name: string) => LocalPkgInfo | undefined {
-  const projectRequire = createRequire(pathToFileURL(join(appDir, 'package.json')));
   const rootDeps = readRootDependencies(appDir);
-  /** 读本地 package.json。用 resolve+readFileSync 而非 require()：require 有模块缓存，更新后会返回旧版本号。 */
+  /** 读本地 package.json。用 readFileSync 而非 require()：require 有模块缓存，更新后会返回旧版本号。 */
   const readPkgJson = (name: string): LocalMeta | undefined => {
+    const path = installedPackageJson(appDir, name);
+    if (!path) return undefined;
     try {
-      const pkg = JSON.parse(readFileSync(projectRequire.resolve(`${name}/package.json`), 'utf-8')) as Omit<
-        LocalMeta,
-        'provides'
-      >;
+      const pkg = JSON.parse(readFileSync(path, 'utf-8')) as Omit<LocalMeta, 'provides'>;
       return {
         version: pkg.version,
         keywords: pkg.keywords,
@@ -572,19 +584,21 @@ export function registerMarketplaceRoutes(
       return;
     }
     const localPkgs = getLocalPackages();
-    const projectRequire = createRequire(pathToFileURL(join(appDir, 'package.json')));
     const rootDeps = readRootDependencies(appDir);
     /** 候选名单：本地扫描到的 + 根依赖里声明的。两路并集才覆盖两种部署形态。 */
     const candidates = new Set([...localPkgs.keys(), ...Object.keys(rootDeps)]);
 
     const components: SystemComponent[] = [];
     for (const name of candidates) {
+      // 安装集里找不到（工作区源码目录里的包）：无版本可比，不进本页
+      const path = installedPackageJson(appDir, name);
+      if (!path) continue;
       let meta: { version?: string; keywords?: string[]; description?: string } | undefined;
       try {
         // readFileSync 而非 require()：require 有模块缓存，更新后会返回旧版本号。
-        meta = JSON.parse(readFileSync(projectRequire.resolve(`${name}/package.json`), 'utf-8'));
+        meta = JSON.parse(readFileSync(path, 'utf-8'));
       } catch {
-        continue; // resolve 不到（工作区源码目录里的包）——无版本可比，不进本页
+        continue;
       }
       const kind = classifySystemComponent(meta?.keywords);
       if (!kind) continue;

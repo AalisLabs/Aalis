@@ -183,6 +183,26 @@ describe('市场的版本来源与安装源一致', () => {
     expect(requested).toContain(`${INSTALL}/zz-plugin-remote`);
   });
 
+  it('系统组件页列出 exports 没列 ./package.json 的已装包', async () => {
+    writeFileSync(
+      join(project, 'package.json'),
+      JSON.stringify({ dependencies: { '@zz/api-b': '^0.1.0', '@zz/api-sealed': '^0.3.0' } }),
+    );
+    mkdirSync(join(project, 'node_modules', '@zz', 'api-sealed'), { recursive: true });
+    writeFileSync(
+      join(project, 'node_modules', '@zz', 'api-sealed', 'package.json'),
+      JSON.stringify({
+        name: '@zz/api-sealed',
+        version: '0.3.0',
+        keywords: ['aalis', 'aalis-api'],
+        exports: { '.': './index.js' },
+      }),
+    );
+    const { get } = mount(installSource);
+    const system = (await get('/api/system-components')).body as { components: Array<{ name: string }> };
+    expect(system.components.map(c => c.name)).toEqual(['@zz/api-b', '@zz/api-sealed']);
+  });
+
   it('依赖图里已加载的插件：提供的服务取本地包清单声明的，要用的服务取它的 required', async () => {
     const status = [
       {

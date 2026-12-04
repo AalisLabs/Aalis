@@ -64,6 +64,33 @@ it('reload 与冷启动一样：扫描到的前端重新登记，主动覆盖仍
   expect(lookup.get(webuiClient)?.getClientDir(), '主动覆盖仍是胜者').toBe(dir);
 });
 
+it('根依赖里的前端包按包名在 node_modules 里找：exports 没列 ./package.json 的照样登记', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aalis-webui-sealed-'));
+  dirs.push(dir);
+  const pkg = join(dir, 'node_modules', 'zz-sealed-client');
+  mkdirSync(join(pkg, 'dist'), { recursive: true });
+  writeFileSync(
+    join(pkg, 'package.json'),
+    JSON.stringify({ name: 'zz-sealed-client', aalis: { client: true }, exports: { '.': './index.js' } }),
+  );
+  writeFileSync(join(pkg, 'dist', 'index.html'), '<!doctype html>');
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify({ name: 'zz-app', dependencies: { 'zz-sealed-client': '^1.0.0' } }),
+  );
+
+  const logger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => logger };
+  const app = new App({ logger });
+  provideEvents(app);
+  provideMemoryStorage(app);
+  apps.push(app);
+  provideHostPaths(app, dir);
+  await registerNetwork(app);
+  await app.plugin(webuiServer, { port: 0, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
+  const lookup = app.bind({ services }).services.use;
+  await until(() => lookup.all(webuiClient).some(view => view.contextId === 'zz-sealed-client'), '登记根依赖里的前端');
+});
+
 it('包清单声明要提供的服务等于它登记的服务：代扫描到的前端包登记的 webui-client 条目，登记方也是它', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'aalis-webui-manifest-'));
   dirs.push(dir);
