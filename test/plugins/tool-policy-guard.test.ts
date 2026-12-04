@@ -215,7 +215,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
     });
   });
 
-  it('取一样东西的七个声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（按条过滤的两个不声明）', async () => {
+  it('取别的会话的九个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
     /** 每个插件的这几个工具各调一次（参数过得了参数表），交出守卫收到的 [工具名, 带没带判定] */
     const guardedOf = async (definition: PluginDefinition, calls: Record<string, object>, around: Around = {}) => {
       const registry = await plugins.boot(definition, {}, around);
@@ -239,16 +239,18 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
           onebot_get_msg: { message_id: '1' },
           onebot_get_forward_msg: { id: '1' },
           onebot_recall_self: { group_id: '1' },
+          onebot_get_login_info: {},
         },
         onebotOnline,
       )),
       ...(await guardedOf(imageSender, { send_attachment: { kind: 'image', url: 'https://example.invalid/a.png' } })),
       ...(await guardedOf(media, { analyze_image: { image } })),
       ...(await guardedOf(memoryHistory, { recent_messages: {} }, memoryAndModel)),
+      ...(await guardedOf(memoryVector, { memory_recall: { query: 'zz' } }, vectorBackends)),
     ];
-    expect(guarded.filter(([, take]) => !take)).toEqual([['recent_messages', false]]);
+    expect(guarded.filter(([, take]) => !take)).toEqual([['onebot_get_login_info', false]]);
     expect(guarded.filter(([, take]) => take).map(([name]) => name)).toEqual(
-      expect.arrayContaining(['send_attachment', 'analyze_image']),
+      expect.arrayContaining(['send_attachment', 'analyze_image', 'recent_messages', 'memory_recall']),
     );
   });
 

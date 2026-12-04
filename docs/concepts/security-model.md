@@ -161,7 +161,7 @@ Aalis 是**单 owner 的本地优先（local-first）个人 bot 框架**。整�
   那几条的预览。跨会话历史的被动注入与她回复里的媒体标记只看范围、不看主人：默认带上同平台的群与任何一对一窗口（别人的私聊、
   owner 与她的私聊）。WebUI、终端各是一个平台：IM 房间在同平台档下它们在范围外；范围是全部时，房间的被动注入带得到 owner 的
   WebUI、终端与项目会话，要护住它们就别把群设成全部。同一个面上的会话之间默认在范围内，被动注入也带（含项目会话与它们的子任务）；
-  不想让 WebUI（终端）的会话互相带，把那个面的平台档范围设成本会话。向量召回与关系图不归这条规则，群里的一轮仍可能召回取用范围以外的会话里的原文。不属于任何会话的本机文件也不归它：只在这一轮的主体是 owner 时能取（另有 owner
+  不想让 WebUI（终端）的会话互相带，把那个面的平台档范围设成本会话。向量记忆的被动召回与关系图不归这条规则，群里的一轮仍可能召回取用范围以外的会话里的原文（`memory_recall` 的命中逐条归它）。不属于任何会话的本机文件也不归它：只在这一轮的主体是 owner 时能取（另有 owner
   授权的非人回合在没有别人的会话里，§5「媒体工具的取用范围」），owner 在群里亲手那一轮能把它发进群。
 - **同号身份（OneBot 多连接）。** owner 按（平台，账号）认，所有 OneBot 连接共用平台名 `onebot`。接了账号命名空间不同的
   实现端时，另一条连接上账号恰好与 owner 相同的人在各处的等级裁决上算 owner，也能批准只有 owner 能批的审批。`owners` 条目还不能绑定
@@ -347,27 +347,30 @@ close_page）是 1 级：会话里在场的人共用这个会话的页面与登�
 它管 `session_get_history`、`onebot_get_session_history`（`onebot_resolve_session_id` 只查会话 id、不读）、`onebot_get_msg`、
 `onebot_recall_self`（指到的目标会话：结果与报错带回她在那里发过的话的预览）、`onebot_get_forward_msg`（取的转发按
 收到它的会话：几处收到的是同一份，挑一处判，对这一轮的授权身份在范围内的优先；没展开过的过了才向实现端当场获取，从没收到过的
-判不出）、`recent_messages`、跨会话历史（`plugin-memory-history`）的被动注入，以及发媒体、看图取别的会话的媒体
-（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，按媒体所在的会话目录反查会话，见 §5「媒体工具的取用范围」）。
-判定怎么用分两种：
+判不出）、`recent_messages`、`memory_recall`（命中按所在的会话判）、跨会话历史（`plugin-memory-history`）的被动注入，
+以及发媒体、看图取别的会话的媒体（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，按媒体所在的会话目录
+反查会话，见 §5「媒体工具的取用范围」）。判定怎么用分三种：
 
-- **取用工具**：除 `recent_messages` 外的七个工具声明了 `scoped`，取之前把判定经 `approveFor` 交给权限守卫。判不出来历的拒、
+- **取用工具**：取一样东西的七个工具声明了 `scoped`，取之前把判定经 `approveFor` 交给权限守卫。判不出来历的拒、
   不出卡；要取的全部对这一轮的授权身份在范围内（有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛
   （`session_get_history`、`onebot_get_session_history` 1 级，`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、
   `send_attachment`、`analyze_image` 0 级），否则按普通门槛（只有 owner），都不确认。门槛不够的照轴 B 的条件出卡：范围外的都
   属于同一个主人、又不是 owner 的，他本人也能批，卡上写在要什么人批后面；几个不同主人或夹着没主人的，只有够门槛的人能批。
   范围外的不是拒：owner 取范围外的直接取到。
-- **只看范围**：跨会话历史的被动注入与 `recent_messages`、她回复里的媒体标记只取在范围内的，不看主人。`recent_messages` 不声明
-  `scoped`，守卫在处理函数之前按普通门槛（只有 owner）裁决，范围内门槛 1 级用不上。被动注入不经工具，不受门槛约束，另受
+- **按条过滤的搜索**：`recent_messages` 与 `memory_recall` 声明 `scoped`，没有单独一样要批的东西：处理函数交空列表，守卫按
+  范围内门槛（1 级）判，不够的照轴 B 出卡。查到的记录逐条判：对这一轮的授权身份在范围内的照交；范围外的，这个人
+  够工具的普通门槛（只有 owner，照算 owner 的覆盖与权限组）才交，权限服务不在时不交；不为单条记录出卡。
+- **只看范围**：跨会话历史的被动注入与她回复里的媒体标记只取在范围内的，不看主人。被动注入不经工具，不受门槛约束，另受
   `limit`、`maxAgeMinutes`、`perSessionLimit`、`excludeCurrentSession` 约束；不需要的关掉 `injectEnabled`。
 
-IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 WebUI 往群里插话的那一轮按群判，群的范围不是全部时，被动注入与
-`recent_messages` 都不带入 owner 自己 WebUI 会话的内容；取用工具取 owner 的面不看范围，一律按普通门槛。
+IM 房间的平台按出生平台、WebUI 与终端按创建来源：owner 从 WebUI 往群里插话的那一轮按群判，群的范围不是全部时，被动注入不带入 owner 自己 WebUI 会话的内容；取用工具与
+按条过滤的搜索取 owner 的面不看范围，一律按普通门槛：这一轮的授权身份是 owner 时取得到，她可能把取到的带进群里。
 
 不归这条规则的路径：
 
-- 向量记忆的被动召回与 `memory_recall`（门槛与 `recent_messages` 相同）照旧按 `plugin-memory-vector` 自己的 `crossSessionMode`，默认全部打通：群里的一轮
-  仍可能召回别人私聊里的原文，取用范围设成本会话也一样；要收窄得按会话设它（§7「召回收窄的范围」）。
+- 向量记忆的被动召回照旧只按 `plugin-memory-vector` 自己的 `crossSessionMode`，默认全部打通：群里的一轮仍可能召回别人私聊
+  里的原文，取用范围设成本会话也一样；要收窄得按会话设它（§7「召回收窄的范围」）。`memory_recall` 先按它收窄候选，再按上面
+  「按条过滤的搜索」逐条判。
 - `plugin-office` 的插图工具与 `pdf_convert` 的输出目录、`system` 组的文件工具不按会话限定，能读写别的会话媒体目录里的
   文件，转出的文件再经 `send_attachment` 就按本会话发出；这些是存储工具，靠工具分组与等级挡。
 - 关系图的召回与抽取、画像的事实给的是整理出的人物、关系、事件摘要与事实，各有自己的范围（§7）。
@@ -639,10 +642,10 @@ ASR / ollama 探测本地文件等。现有消费者包括 onebot 适配器、as
 要让单个房间不把别的会话的内容带进提示词，三处要分别收窄。它们都可按会话设（平台档、平台类型档、群与会话），只有 owner
 能改，某一层填错时按最窄处理（[api-memory](../api/api-memory.md) 的「跨会话取料的范围」）：
 
-- `plugin-session-manager` 的取别的会话的范围 `takeScope` 设成 `session`：跨会话历史不注入别的会话，`recent_messages`、
-  `session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_recall_self`、`onebot_get_forward_msg` 与发媒体、看图取别的会话一律拒绝（这个会话派出的
-  子任务照常）；
-- `plugin-memory-vector` 的 `crossSessionMode` 设成 `isolated`：被动召回与 `memory_recall` 只取本会话。向量召回不经取别的
+- `plugin-session-manager` 的取别的会话的范围 `takeScope` 设成 `session`：跨会话历史不注入别的会话；取用工具与按条过滤的
+  搜索对别的会话一律按范围外判，取一样东西的按普通门槛（只有 owner），别人取要 owner 批（一对一窗口的对端取自己的私聊照常），
+  `recent_messages` 与 `memory_recall` 只给 owner 范围外的记录（这个会话派出的子任务照常在范围内）；
+- `plugin-memory-vector` 的 `crossSessionMode` 设成 `isolated`：被动召回与 `memory_recall` 只取本会话。被动召回不经取别的
   会话的规则，默认全部打通：不设的话，群里的一轮仍可能召回别人私聊里的原文；
 - `plugin-user-relation` 的 `recallScope` 设成 `session`：注入跳过跨会话事件、所属跨会话话题与全局热点，带会话作用域参数的
   六个工具只能取本会话，解析节点、最短路径、联系分数、共同邻居与列边不经过别的会话的事件。公开指令 `/relation show` 与

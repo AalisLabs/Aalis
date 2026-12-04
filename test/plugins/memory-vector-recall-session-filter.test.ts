@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
 import { embedding } from '../../packages/api-embedding/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, logger, provide } from '../../packages/core/src/index.js';
@@ -9,6 +10,8 @@ import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -73,6 +76,8 @@ async function setup(mode: string, honorsFilter = true) {
     async clear(): Promise<void> {},
     async save(): Promise<void> {},
   });
+  // 会话管理在场，取用规则一律在范围内：别的会话的命中只由可见范围挡
+  host.provide.use(sessionManager, sessionTableManager([]));
   const toolHandlers = new Map<string, ToolHandler>();
   host.provide.use(tools, {
     register: (tool: { definition: { function: { name: string } }; handler: ToolHandler }) => {
@@ -108,7 +113,7 @@ async function setup(mode: string, honorsFilter = true) {
     const out = JSON.parse(
       await toolHandlers.get('memory_recall')!(
         { query: '记忆', topK: 2, ...(scope ? { scope } : {}) },
-        { sessionId: CUR, platform: 'onebot' },
+        toolContext({ sessionId: CUR, platform: 'onebot' }),
       ),
     );
     return (out.results ?? []).map((r: { text: string }) => r.text).join('\n');

@@ -9,6 +9,7 @@ import { type ChatModelRequest, type LLMModel, llm } from '../../packages/api-ll
 import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { persona } from '../../packages/api-persona/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
@@ -41,6 +42,8 @@ import {
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -270,6 +273,8 @@ async function setupVector(hits: VectorSearchResult[] = []) {
     clear: async () => {},
     save: async () => {},
   });
+  // 命中出自房间，召回在别的会话里：会话管理在场，取用规则一律在范围内
+  host.provide.use(sessionManager, sessionTableManager([]));
   const toolHandlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
   host.provide.use(tools, {
     register: (tool: { definition: { function: { name: string } }; handler: never }) => {
@@ -357,7 +362,7 @@ describe('memory-vector：宿主通知不进向量记忆与扩窗', () => {
     expect(recall, 'memory_recall 未注册').toBeDefined();
     const out = await recall!(
       { query: '任务', contextWindow: 2 },
-      { sessionId: 'onebot:10000:private:30002', platform: 'onebot' },
+      toolContext({ sessionId: 'onebot:10000:private:30002', platform: 'onebot' }),
     );
     expect(out).toContain('她对通知的回复');
     expect(out).toContain('群友接着问'); // 扩窗确实生效

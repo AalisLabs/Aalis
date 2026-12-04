@@ -9,7 +9,8 @@
  *
  * 注入策略：
  *   - 向 `agent:prompt` 贡献点交一块（turn-context 锚位：随其它会话滚动、准每轮变，落历史后护前缀缓存）。
- *   - 能取哪些会话的消息按会话管理的跨会话规则逐条判（takeFrom），只取在取用范围内的，被动注入与 recent_messages 同一种判法。
+ *   - 能取哪些会话的消息按会话管理给的判定逐条判（takeFrom）：被动注入只取在取用范围内的；recent_messages 取对这一轮的人
+ *     在范围内的（api-authority 的 takeInScope），够工具普通门槛的人范围外的也取。
  *   - 排重由组装器统一按全局键做，贡献方无需自查。
  *   - 同步注册 `recent_messages` 工具供 agent 主动查询。
  *
@@ -20,12 +21,14 @@
  */
 
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import { authority, type OperationPolicy, takeInScope } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { memory, type RecentMessageRecord } from '@aalis/api-memory';
-import { sessionManager, takeFrom } from '@aalis/api-session-manager';
+import { sessionManager, type TakeVerdict, takeFrom } from '@aalis/api-session-manager';
 import { tools } from '@aalis/api-tools';
 import { config, definePlugin, logger, optional } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
+import { toSource } from '@aalis/schema-i18n';
 import { DIRECTIVE_KINDS, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { t } from './texts.js';
 
@@ -88,6 +91,12 @@ type HistoryConfig = ConfigOf<typeof configSchema>;
 
 /** 工具名硬编码：避免运行期改名导致 prompt/agent hardcode 失效，与其他插件（subtask/scheduler/todo 等）保持一致 */
 const TOOL_NAME = 'recent_messages';
+/**
+ * 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：范围内 1 级起可用，范围外只限 owner；不弹确认
+ */
+const TOOL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
+/** 归入 plugin-tool-session 的 'session-history' 分组（同属读取、聚合会话历史）；它没启用时本工具落入未分组 */
+const TOOL_GROUPS = ['session-history'];
 
 interface QueryOptions {
   limit?: number;
@@ -150,6 +159,8 @@ const uses = {
   tools: optional(tools),
   /** 能取哪些会话的消息按它的规则判（takeFrom）；不在时只取得到当前会话的 */
   sessionManager: optional(sessionManager),
+  /** recent_messages 范围外的记录按工具的普通门槛裁决；不在时不交范围外的 */
+  authority: optional(authority),
 };
 
 export default definePlugin({
@@ -159,7 +170,7 @@ export default definePlugin({
   configSchema,
   uses,
   apply(caps) {
-    const { memory, config, logger, contributions, tools, sessionManager } = caps;
+    const { memory, config, logger, contributions, tools, sessionManager, authority } = caps;
     const cfg = normalizeConfig(parseConfig(configSchema, config.use, logger.use));
 
     logger.use.info(
@@ -167,10 +178,14 @@ export default definePlugin({
     );
 
     /**
-     * 当前会话之外的近期消息，按时间升序。超取（limit 的十倍、封顶 1000）后从新到旧逐条过会话管理的规则（同一会话只判一次），
-     * 被拒的不占名额，过了的再按每会话上限与总数截
+     * 当前会话之外的近期消息，按时间升序。超取（limit 的十倍、封顶 1000）后从新到旧逐条取会话管理给的判定（同一会话只判一次），
+     * keep 不留的不占名额，留下的再按每会话上限与总数截
      */
-    async function queryRecent(currentSessionId: string, opts: QueryOptions = {}): Promise<RecentMessageRecord[]> {
+    async function queryRecent(
+      currentSessionId: string,
+      keep: (verdict: TakeVerdict) => boolean,
+      opts: QueryOptions = {},
+    ): Promise<RecentMessageRecord[]> {
       // 每次查询取当前提供者：换后端时下一次查询自然走新实例
       const backend = memory.present ? memory.use : undefined;
       if (!backend?.getRecentMessagesAcrossSessions) {
@@ -202,7 +217,7 @@ export default definePlugin({
         let ok = allowed.get(rec.sessionId);
         if (ok === undefined) {
           const verdict = takeFrom(sessionManager, currentSessionId, rec.sessionId);
-          ok = verdict.ok && verdict.inRange;
+          ok = keep(verdict);
           allowed.set(rec.sessionId, ok);
         }
         const cnt = perSessionCount.get(rec.sessionId) ?? 0;
@@ -223,7 +238,7 @@ export default definePlugin({
           if (!view.sessionId) return null;
           let records: RecentMessageRecord[];
           try {
-            records = await queryRecent(view.sessionId);
+            records = await queryRecent(view.sessionId, verdict => verdict.ok && verdict.inRange);
           } catch (err) {
             logger.use.warn('memory-history: 查询近期消息失败，跳过注入:', err);
             return null;
@@ -245,9 +260,7 @@ export default definePlugin({
 
     if (cfg.toolEnabled) {
       tools.use.register({
-        // 归入 plugin-tool-session 的 'session-history' 分组（同属"读取/聚合会话历史"语义）。
-        // 若 plugin-tool-session 未启用，本工具落入未分组，WebUI 会以"其他"兜底展示。
-        groups: ['session-history'],
+        groups: TOOL_GROUPS,
         definition: {
           type: 'function',
           function: {
@@ -274,12 +287,23 @@ export default definePlugin({
             },
           },
         },
-        // 读的是别的会话（默认排除当前会话），与 session_get_history 同属跨会话读取：范围内 1 级起可用，范围外只限 owner；
-        // 不弹确认
-        policy: { level: 'owner', inScope: 1, confirm: false },
+        policy: TOOL_POLICY,
+        scoped: true,
         handler: async (args, callCtx) => {
-          // 按条过滤的没有可单独批的动作：不经取用判定，不出审批
-          const records = await queryRecent(callCtx.sessionId, {
+          // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。对这一轮的人在范围内的记录照交；范围外的，
+          // 这个人够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才交，权限服务不在时不交
+          const verdict = await callCtx.approveFor([]);
+          if (!verdict.ok) return toSource(verdict.reason);
+          const { actor } = callCtx;
+          const wide =
+            authority.present &&
+            authority.use.authorize(actor, {
+              capability: `tool:${TOOL_NAME}`,
+              level: TOOL_POLICY.level,
+              toolGroups: TOOL_GROUPS,
+            }) === null;
+          const keep = (take: TakeVerdict) => take.ok && (wide || takeInScope(actor, take));
+          const records = await queryRecent(callCtx.sessionId, keep, {
             limit: typeof args.limit === 'number' ? args.limit : undefined,
             maxAgeMinutes: typeof args.maxAgeMinutes === 'number' ? args.maxAgeMinutes : undefined,
             perSessionLimit: typeof args.perSessionLimit === 'number' ? args.perSessionLimit : undefined,

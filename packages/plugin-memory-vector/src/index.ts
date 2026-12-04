@@ -1,4 +1,5 @@
 import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging 激活点（agent:* 钩子与 agent:prompt 贡献点）——删掉会丢键类型，不可删
+import { authority, type OperationPolicy, takeInScope } from '@aalis/api-authority';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
 import { events } from '@aalis/api-events';
@@ -7,7 +8,7 @@ import { ownHostConfig } from '@aalis/api-host-config';
 import { memory, recentBefore } from '@aalis/api-memory';
 import type {} from '@aalis/api-message-archive'; // message-archive:written 事件的键类型
 import { platform, sessionTypeLabel } from '@aalis/api-platform';
-import { rootSessionOf, sessionManager } from '@aalis/api-session-manager';
+import { rootSessionOf, sessionManager, takeFrom } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { type VectorSearchResult, vectorstore } from '@aalis/api-vectorstore';
@@ -284,6 +285,9 @@ function messageKey(sessionId: string, m: Message): string {
 /** 存在性标记服务：只表明「语义记忆已就绪」，检索本身走 memory 契约 */
 export const semanticMemory = defineService<{ name: string }>('semantic-memory');
 
+/** memory_recall 的权限声明：读的可含别的会话的日志与记忆，范围内 1 级起可用，范围外只限 owner；不弹确认 */
+const RECALL_POLICY: OperationPolicy = { level: 'owner', inScope: 1, confirm: false };
+
 // ===== 插件入口 =====
 
 const uses = {
@@ -295,6 +299,8 @@ const uses = {
    * 当前会话、候选所在会话的出生平台（子会话取根会话的）。不在场时当前平台取入口平台，同平台过滤只认向量记下的入口平台
    */
   sessionManager: optional(sessionManager),
+  /** memory_recall 范围外的命中按工具的普通门槛裁决；不在时不交范围外的 */
+  authority: optional(authority),
   /** 召回片段的位置写平台声明的类型显示名；缺席时写类型名 */
   platform: optional(platform),
   /** 按会话读跨会话检索模式。必需：不在时按全局的范围检索，某个会话设的只检索本会话会被绕过 */
@@ -328,6 +334,7 @@ async function run(caps: Caps): Promise<void> {
     memory,
     tools,
     sessionManager,
+    authority,
     events,
     hooks,
     contributions,
@@ -1191,8 +1198,8 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 1 级起可用，范围外只限 owner；不弹确认
-    policy: { level: 'owner', inScope: 1, confirm: false },
+    policy: RECALL_POLICY,
+    scoped: true,
     handler: async (args, callCtx): Promise<string> => {
       const query = String(args.query ?? '').trim();
       if (!query) return JSON.stringify({ error: 'query 不能为空' });
@@ -1227,6 +1234,15 @@ async function run(caps: Caps): Promise<void> {
           ? requestedScope
           : allowedScope;
 
+      // 按条过滤的搜索没有单独一样要批的东西：交空列表，按范围内门槛过守卫。命中按会话管理给的判定逐条留：对这一轮的人在范围内
+      // 的照留；范围外的，这个人够工具的普通门槛（权限服务按 owner 的覆盖与权限组判）才留，权限服务不在时不留
+      const verdict = await callCtx.approveFor([]);
+      if (!verdict.ok) return JSON.stringify({ error: toSource(verdict.reason) });
+      const { actor } = callCtx;
+      const wide =
+        authority.present &&
+        authority.use.authorize(actor, { capability: 'tool:memory_recall', level: RECALL_POLICY.level }) === null;
+
       try {
         const storeSize = await vectorstore.use.size();
         if (storeSize === 0) {
@@ -1250,7 +1266,12 @@ async function run(caps: Caps): Promise<void> {
           },
         );
 
-        const top = ranked.slice(0, requestedTopK);
+        const top = ranked
+          .filter(r => {
+            const take = takeFrom(sessionManager, curSessionId, r.metadata.sessionId as string);
+            return take.ok && (wide || takeInScope(actor, take));
+          })
+          .slice(0, requestedTopK);
         if (top.length === 0) {
           return JSON.stringify({ ok: true, query, results: [], message: '无命中' });
         }

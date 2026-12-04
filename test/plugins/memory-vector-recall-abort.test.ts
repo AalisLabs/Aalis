@@ -6,6 +6,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import memoryVector from '../../packages/plugin-memory-vector/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { toolContext } from '../fixtures/tool-call.js';
 
 // memory_recall 把回合的中止信号传给 embedding。回合被停下（停止键、禁言等）时模型恰好在调它，
 // 中止不是检索故障：不记「memory_recall 失败」的 warn（被动注入路径同样静默），其它失败照旧告警。
@@ -67,7 +68,9 @@ describe('plugin-memory-vector: memory_recall 遇回合中止', () => {
     const { app, recall, recallWarns } = await setup();
     const abort = new AbortController();
     abort.abort();
-    const out = JSON.parse(await recall({ query: '上次' }, { sessionId: 'webui:s1', signal: abort.signal }));
+    const out = JSON.parse(
+      await recall({ query: '上次' }, toolContext({ sessionId: 'webui:s1', signal: abort.signal })),
+    );
     expect(out).toEqual({ error: '调用已中止' });
     expect(recallWarns()).toEqual([]);
     await app.stop();
@@ -76,7 +79,7 @@ describe('plugin-memory-vector: memory_recall 遇回合中止', () => {
   it('未中止的失败照旧告警并如实返回原因', async () => {
     const { app, recall, recallWarns } = await setup();
     const out = JSON.parse(
-      await recall({ query: '上次' }, { sessionId: 'webui:s1', signal: new AbortController().signal }),
+      await recall({ query: '上次' }, toolContext({ sessionId: 'webui:s1', signal: new AbortController().signal })),
     );
     expect(out).toEqual({ error: '检索失败: embedding 服务故障' });
     expect(recallWarns()).toHaveLength(1);

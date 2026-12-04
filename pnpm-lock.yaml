@@ -2249,6 +2249,9 @@ importers:
 
   packages/plugin-memory-history:
     dependencies:
+      '@aalis/api-authority':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../api-authority
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions
@@ -2434,6 +2437,9 @@ importers:
 
   packages/plugin-memory-vector:
     dependencies:
+      '@aalis/api-authority':
+        specifier: workspace:>=0.12.2 <1.0.0
+        version: link:../api-authority
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions

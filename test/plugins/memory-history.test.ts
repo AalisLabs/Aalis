@@ -308,27 +308,35 @@ describe('plugin-memory-history', () => {
 
 // ════════════════════════════════════════════════════════════
 // recent_messages 的门槛：它查的是别的会话（默认排除当前会话，能取哪些按取别的会话的规则），与 session_get_history
-// 同属跨会话读取，同为只有 owner、范围内 1 级、不确认。范围判定还没接到守卫，一律按普通门槛判：只有 owner 调得了，不弹确认。
+// 同属跨会话读取，同为只有 owner、范围内 1 级、不确认。按条过滤，守卫按范围内门槛判：1 级起调得了，拿到范围内的；范围外的
+// 只给够普通门槛的人（照算 owner 的覆盖与权限组）；不弹确认。
 // 走真链路：plugin-tools 执行 → plugin-authority 守卫 → 本插件 handler。
 // ════════════════════════════════════════════════════════════
 
 const GUARDED_GROUP = 'onebot:10000:group:20000';
 const OTHER_GROUP = 'onebot:10000:group:20009';
+/** 别的平台的群：默认范围（同平台）下在范围外 */
+const FOREIGN_GROUP = 'other-im:group:30000';
 const GROUP_OWNER = { platform: 'onebot', userId: '20003' };
 
-async function bootGuarded() {
+/** hostConfig 是宿主配置里权限的几项（覆盖、权限组），users 是预置的 users.json */
+async function bootGuarded(hostConfig: Record<string, unknown> = {}, users: Record<string, unknown> = {}) {
   // authority 裁决要读配置文档（owners 等），宿主经 host-config 提供
   const { app, store } = hostedApp({
     owners: [GROUP_OWNER],
     plugins: { [memoryHistory.name]: { maxAgeMinutes: 0 } },
+    ...hostConfig,
   });
   await registerHubs(app);
   const host = app.bind({ provide, services, authority, tools });
-  host.provide.use(storage, memoryStorage().service as never);
+  host.provide.use(
+    storage,
+    memoryStorage({ 'data:/users.json': JSON.stringify({ version: 5, users }) }).service as never,
+  );
   await app.plugin(memoryInMemory);
   const memory = host.services.use.get(memoryService);
   if (!memory) throw new Error('memory 服务未就绪');
-  await fileGroups(memory, { [GUARDED_GROUP]: 'onebot', [OTHER_GROUP]: 'onebot' });
+  await fileGroups(memory, { [GUARDED_GROUP]: 'onebot', [OTHER_GROUP]: 'onebot', [FOREIGN_GROUP]: 'other-im' });
   await app.plugin(toolsPlugin, {});
   await app.plugin(authorityPlugin, {});
   await registerFromDoc(app, store, sessionManagerPlugin);
@@ -349,6 +357,12 @@ async function bootGuarded() {
     timestamp: Date.now() - 1000,
     metadata: { platform: 'onebot' },
   });
+  await memory.saveMessage(FOREIGN_GROUP, {
+    role: 'user',
+    content: 'FOREIGN-GROUP-ONLY',
+    timestamp: Date.now() - 1000,
+    metadata: { platform: 'other-im' },
+  });
   return { app, toolSvc, authoritySvc };
 }
 
@@ -357,7 +371,7 @@ function groupCall(userId: string): ToolCallRequest {
   return toolRequest({ sessionId: GUARDED_GROUP, platform: 'onebot', userId, enabledGroups: ['session-history'] });
 }
 
-describe('recent_messages 的门槛（只有 owner）', () => {
+describe('recent_messages 的门槛（范围内 1 级，范围外只有 owner）', () => {
   it('等级 0 的群成员调用被拒，拿不到别的会话的内容', async () => {
     const { app, toolSvc } = await bootGuarded();
     const out = await toolSvc.execute('recent_messages', {}, groupCall('20001'));
@@ -366,13 +380,35 @@ describe('recent_messages 的门槛（只有 owner）', () => {
     expect(out.content).not.toContain('OTHER-GROUP-ONLY');
   });
 
-  it('等级 1 的群成员也被拒：范围判定接上之前按普通门槛判', async () => {
+  it('等级 1 的群成员按范围内门槛照常调用：拿到同平台别的群（在范围内）的内容，别的平台的群（范围外）不给', async () => {
     const { app, toolSvc, authoritySvc } = await bootGuarded();
     authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
     const out = await toolSvc.execute('recent_messages', {}, groupCall('20002'));
     await app.stop();
-    expect(out.content).toContain('权限不足');
-    expect(out.content).not.toContain('OTHER-GROUP-ONLY');
+    expect(out.content).toContain('OTHER-GROUP-ONLY');
+    expect(out.content).not.toContain('FOREIGN-GROUP-ONLY');
+  });
+
+  it('owner 把普通门槛调到 1 级：等级 1 的群成员范围外的也拿得到', async () => {
+    const { app, toolSvc, authoritySvc } = await bootGuarded({
+      authorityOverrides: { 'tool:recent_messages': { level: 1 } },
+    });
+    authoritySvc.setUserLevel({ platform: 'onebot', userId: '20002' }, 1);
+    const out = await toolSvc.execute('recent_messages', {}, groupCall('20002'));
+    await app.stop();
+    expect(out.content).toContain('OTHER-GROUP-ONLY');
+    expect(out.content).toContain('FOREIGN-GROUP-ONLY');
+  });
+
+  it('所属权限组放行 session-history 分组：等级 0 的群成员范围内外的都拿得到', async () => {
+    const { app, toolSvc } = await bootGuarded(
+      { authorityGroups: { history: ['tool-group:session-history'] } },
+      { 'onebot:20004': { groups: ['history'] } },
+    );
+    const out = await toolSvc.execute('recent_messages', {}, groupCall('20004'));
+    await app.stop();
+    expect(out.content).toContain('OTHER-GROUP-ONLY');
+    expect(out.content).toContain('FOREIGN-GROUP-ONLY');
   });
 
   it('owner 照常调用，且不需确认（本实例没有审批服务，需要确认就会被拒）', async () => {
@@ -380,5 +416,6 @@ describe('recent_messages 的门槛（只有 owner）', () => {
     const out = await toolSvc.execute('recent_messages', {}, groupCall(GROUP_OWNER.userId));
     await app.stop();
     expect(out.content).toContain('OTHER-GROUP-ONLY');
+    expect(out.content).toContain('FOREIGN-GROUP-ONLY');
   });
 });

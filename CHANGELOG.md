@@ -532,7 +532,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 
 ### 取别的会话的东西按在不在范围内选门槛，范围外的请人批
 
-取别的会话的东西（读历史、取消息与转发、撤回自己在别处说的话、发与看别的会话的媒体）不再按取用范围直接拒：要取的全部在范围内（有主人的，这一轮的人就是主人；没主人的，在取用范围内）按范围内门槛，否则按普通门槛，不够就照上一节出卡；范围外的都属于同一个私聊对方时，他本人也能批。判不出来历的照旧拒。
+取别的会话的东西（读历史、取消息与转发、撤回自己在别处说的话、发与看别的会话的媒体）不再按取用范围直接拒：要取的全部在范围内（有主人的，这一轮的人就是主人；没主人的，在取用范围内）按范围内门槛，否则按普通门槛，不够就照上一节出卡；范围外的都属于同一个私聊对方时，他本人也能批。判不出来历的照旧拒。按条过滤的搜索（`recent_messages`、`memory_recall`）不出卡，查到的记录逐条只给对这一轮的人在范围内的，范围外的只给够工具普通门槛的人。
 
 - @aalis/api-session-manager（破坏性）：`canTake` 与 `takeFrom` 对判得出来历的回 `{ ok: true, inRange, holder? }`：`inRange` 是在不在取用范围内，`holder` 是东西的主人（声明为一对一的 IM 窗口为对端，没有聊天窗口的 owner 的面为 `'owner'`，群、内部会话与同一棵会话树里的没有）；判不出来历的照旧回 `{ ok: false, reason }`，范围外的不再是拒。自己实现会话管理的照此实现。
 - @aalis/plugin-session-manager：照上一条实现，字典去掉范围外的两句拒绝；会话设置里取用范围那一项的说明改成按新的意思写。
@@ -545,7 +545,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-tool-session、@aalis/plugin-tool-onebot、@aalis/api-session-history：`session_get_history`、`onebot_get_session_history`、`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self` 声明 `scoped`，把取用判定交给 `approveFor`；`onebot_get_forward_msg` 在收到这条转发的几处里挑一处交，对这一轮的人在范围内的优先，其次判得出来历的第一处。@aalis/plugin-tool-onebot 新增依赖 @aalis/api-authority。
 - @aalis/api-media（破坏性）：`mediaInScope` 改回能取时还要过取用判定的会话（没有的是空列表）、不能取时没有；`MediaScopeDeps` 去掉 `take`，`local` 改成同步。`mediaScopeOf` 不再收 `approveFor`，回这次要过的取用判定，本机文件按这次调用的授权身份当场判。
 - @aalis/plugin-image-sender、@aalis/plugin-media：`send_attachment`、`analyze_image` 声明 `scoped`，把取用判定交给 `approveFor`（网址与 data URI 交空列表），过了才读；`approveFor` 拒绝时回它给的原因。过不了媒体判据时回的那句去掉「别的会话的媒体按这个会话的取用范围」，写明会话媒体目录里认不出是哪个会话的也不能。她回复里的媒体标记只转在取用范围内的，行为不变。
-- @aalis/plugin-memory-history：跨会话历史只取在取用范围内的，行为不变。
+- @aalis/plugin-memory-history、@aalis/plugin-memory-vector：`recent_messages` 与 `memory_recall` 声明 `scoped`：交空列表，按范围内门槛过守卫（1 级起调得了，原先只有 owner）；查到的记录逐条按所在的会话取判定，判不出来历的不给，对这一轮的人在范围内的照给，范围外的只在这个人够工具的普通门槛时给（经权限服务的 `authorize`，它不在时不给）。`memory_recall` 原先不经取用规则，现在先按 `crossSessionMode` 收窄、再逐条过它，会话管理不在时只给本会话的命中。跨会话历史的被动注入只取在取用范围内的，行为不变。两个插件新增依赖 @aalis/api-authority。
 
 ### 会话删除途中与落盘的修复
 

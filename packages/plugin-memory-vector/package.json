@@ -38,6 +38,7 @@
     "@aalis/api-vectorstore": "workspace:>=0.8.0 <1.0.0",
     "@aalis/util-text-normalize": "workspace:>=0.6.0 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
+    "@aalis/api-authority": "workspace:>=0.12.2 <1.0.0",
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
     "@aalis/api-host-config": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-session-settings": "workspace:>=0.1.0 <1.0.0",
@@ -72,6 +73,7 @@
         "memory",
         "tools",
         "session-manager",
+        "authority",
         "host-config",
         "platform"
       ],

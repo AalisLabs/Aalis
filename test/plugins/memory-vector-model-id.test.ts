@@ -4,6 +4,7 @@ import { type EmbeddingService, embedding } from '../../packages/api-embedding/s
 import { events } from '../../packages/api-events/src/index.js';
 import { type HookContextMap, hooks } from '../../packages/api-hooks/src/index.js';
 import { type MemoryService, memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import {
   type VectorSearchResult,
@@ -17,6 +18,8 @@ import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { Message } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -128,6 +131,8 @@ async function setup(opts: {
   const host = app.bind({ provide, events, contributions, logger, hooks });
   const offEmbedding = host.provide.use(embedding, opts.embedder ?? makeEmbedder(opts.modelId));
   if (opts.memory) host.provide.use(memory, opts.memory);
+  // 召回的命中出自别的会话：会话管理在场，取用规则一律在范围内。启动补收列出的会话为空，补收的会话与会话管理不在时相同
+  host.provide.use(sessionManager, { ...sessionTableManager([]), listSessions: () => [] });
 
   const hits = opts.hits ?? [];
   const added: Array<Record<string, unknown>> = [];
@@ -184,7 +189,9 @@ async function setup(opts: {
 
   /** memory_recall 返回的命中文本 */
   async function recalled(): Promise<string> {
-    const out = JSON.parse(await toolHandlers.get('memory_recall')!({ query: '记忆' }, { sessionId: 's-cur' }));
+    const out = JSON.parse(
+      await toolHandlers.get('memory_recall')!({ query: '记忆' }, toolContext({ sessionId: 's-cur' })),
+    );
     return (out.results ?? []).map((r: { text: string }) => r.text).join('\n');
   }
 

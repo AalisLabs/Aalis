@@ -19,6 +19,7 @@ export default definePlugin({
     memory: optional(memory),
     tools: optional(tools),
     sessionManager: optional(sessionManager),
+    authority: optional(authority),
     platform: optional(platform),
     sessionFields,
     document: optional(ownHostConfig),
@@ -106,7 +107,11 @@ export default definePlugin({
    （候选放大、模型过滤、角色过滤、minScore、可见范围、时间衰减、`user` 模式的同用户加权）与扩窗取数；同用户加权的
    用户是调用的物理发言者（`ToolCallContext.userId`），这一轮几个人说话时没有它、不加权；`scope` 与 `contextWindow` / `crossSession` 参数只能比插件配置更窄，不能更宽。
    工具没有这一轮的输入，截断点取存下来的最后一条回合记录的（schema-message 的 `settledBefore`，比这一轮的早，之间到的话已在
-   交给模型的上文里）：调用所在会话里它之后一到就记下、还没补成最终样子的各条与被动注入一样不作为命中点前后的邻居给
+   交给模型的上文里）：调用所在会话里它之后一到就记下、还没补成最终样子的各条与被动注入一样不作为命中点前后的邻居给。
+   普通门槛只有 owner，范围内门槛 1 级，不确认；它声明 `scoped`，按条过滤：检索前交空列表，守卫按范围内门槛判，
+   不够的照常出卡。排好序的命中按所在的会话取会话管理的判定（`takeFrom`），判不出来历的去掉；对这一轮的授权身份在范围内的
+   （api-authority 的 `takeInScope`）留下，范围外的只在这个人够工具的普通门槛（权限服务的 `authorize`）时留，权限服务不在时
+   去掉；去掉的不占 `topK` 名额。会话管理不在时只留本会话的命中
 
 可见范围为同平台时（这个会话的 `crossSessionMode` 为 `platform`，或 `memory_recall` 传 `scope: 'platform'`），被动注入与 `memory_recall` 按同一个当前平台取：IM 房间（群与私聊，含其子任务）取会话管理记下的出生平台（`originPlatform`，子会话取根会话的；见 [api-session-manager](../api/api-session-manager.md)），不论这一轮从哪个入口驱动，owner 从 WebUI 往群里插话时不会召回 owner 自己 WebUI 会话的记忆；没有出生平台的会话（WebUI、CLI 等）取入口平台。向量入库时记下的平台（`metadata.platform`）是那一轮的入口平台，user 与 assistant 两侧同一口径：owner 从 WebUI 往房间里插的话和那一轮的回复记为 `webui`。候选向量记下的平台等于当前平台，或它所在会话记下的出生平台等于当前平台，即算同平台；平台都不从会话 ID 推。
 

@@ -6,6 +6,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { type VectorSearchResult, vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type App, logger, provide } from '../../packages/core/src/index.js';
@@ -22,6 +23,8 @@ import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
+import { sessionTableManager } from '../fixtures/session-table.js';
+import { toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser } from '../fixtures/turn-input.js';
 
 // ════════════════════════════════════════════════════════════
@@ -124,6 +127,8 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
       clear: async () => {},
       save: async () => {},
     });
+    // 命中出自房间，召回在别的会话里：会话管理在场，取用规则一律在范围内
+    host.provide.use(sessionManager, sessionTableManager([]));
     const toolHandlers = new Map<string, (args: Record<string, unknown>, ctx: unknown) => Promise<string>>();
     host.provide.use(tools, {
       register: (tool: { definition: { function: { name: string } }; handler: never }) => {
@@ -170,7 +175,7 @@ describe('memory-vector：召回的扩窗不带出事件标记与只给模型看
     if (!recall) throw new Error('memory_recall 未注册');
     const out = await recall(
       { query: '说了什么', contextWindow: 1 },
-      { sessionId: 'onebot:10000:private:30002', platform: 'onebot' },
+      toolContext({ sessionId: 'onebot:10000:private:30002', platform: 'onebot' }),
     );
     expect(out).toContain('/help'); // 扩窗确实生效
     expect(out).not.toMatch(/ZZ-MARKER|ZZ-STOPPED|ZZ-UNDELIVERED/);

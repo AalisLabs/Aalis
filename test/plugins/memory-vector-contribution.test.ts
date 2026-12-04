@@ -7,7 +7,7 @@ import { memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
-import { tools } from '../../packages/api-tools/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import type { VectorSearchResult, VectorStoreService } from '../../packages/api-vectorstore/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { App, definePlugin, logger, provide, services } from '../../packages/core/src/index.js';
@@ -25,6 +25,7 @@ import { registerHubs } from '../fixtures/hubs.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
+import { type RequestDraft, toolContext } from '../fixtures/tool-call.js';
 import { inputFromLastUser, turnInput } from '../fixtures/turn-input.js';
 import { wrapMemory } from '../fixtures/wrap-memory.js';
 import { deferred } from '../helpers/deferred.js';
@@ -125,7 +126,7 @@ interface SetupOptions {
   withArchive?: boolean;
   /** 覆盖查询 embedding 行为，用于取消传播等异步边界测试 */
   embedImpl?: (text: string, options?: EmbeddingRequestOptions) => Promise<number[]>;
-  /** 装上会话管理桩，会话表里是这些记齐了来源字段的房间 */
+  /** 会话管理桩的会话表里是这些记齐了来源字段的房间（不给时会话表为空） */
   rooms?: string[];
   /** 装上这些平台适配器（声明类型） */
   adapters?: Pick<PlatformAdapter, 'platform' | 'sessionTypes'>[];
@@ -148,7 +149,7 @@ async function setup(opts: SetupOptions = {}) {
   if (opts.withMemory) await app.plugin(memoryInMemory);
   if (opts.withArchive) await app.plugin(messageArchivePlugin, { debugLogs: false });
 
-  if (opts.rooms) host.provide.use(sessionManager, sessionTableManager(opts.rooms.map(id => storedRoom(id))));
+  host.provide.use(sessionManager, sessionTableManager((opts.rooms ?? []).map(id => storedRoom(id))));
   for (const adapter of opts.adapters ?? [])
     host.provide.use(platform, { ...adapter, getConnections: () => [], sendMessage: async () => {} } as never, {
       entryId: adapter.platform,
@@ -157,11 +158,14 @@ async function setup(opts: SetupOptions = {}) {
   const store = makeStore(opts.hits ?? [], { searchThrows: opts.searchThrows });
   host.provide.use(embedding, embedder.service);
   host.provide.use(vectorstore, store.service);
-  // 假 tools 服务：捕获 memory_recall 注册（工具有自己的参数收紧与输出组装，需独立钉住）
-  const toolHandlers = new Map<string, (args: Record<string, unknown>, callCtx: unknown) => Promise<string>>();
+  // 假 tools 服务：捕获 memory_recall 注册（工具有自己的参数收紧与输出组装，需独立钉住）。调用方的上下文按 toolContext 补上
+  // 授权身份与取用判定
+  const toolHandlers = new Map<string, (args: Record<string, unknown>, request: RequestDraft) => Promise<string>>();
   host.provide.use(tools, {
-    register: (tool: { definition: { function: { name: string } }; handler: never }) => {
-      toolHandlers.set(tool.definition.function.name, tool.handler);
+    register: (tool: { definition: { function: { name: string } }; handler: RegisteredTool['handler'] }) => {
+      toolHandlers.set(tool.definition.function.name, async (args, request) =>
+        String(await tool.handler(args, toolContext(request))),
+      );
       return () => {};
     },
     registerGroup: () => () => {},

@@ -5,13 +5,13 @@
 
 ## 概述
 
-把跨会话最近 N 条消息作为可选上下文注入 agent。数据来源为 `MemoryService.getRecentMessagesAcrossSessions`（直查数据库），插件本身不维护进程内缓冲。注入方式是向 `agent:prompt` 贡献点提交一块内容，锚位为 `turn-context`。`toolEnabled` 为 true（默认）时，还会把 `recent_messages` 工具注册到 `session-history` 工具分组，供 agent 主动查询跨会话近期消息；`tools` 是可选依赖，服务就绪后才完成注册。该工具的声明与 `session_get_history` 相同：普通门槛只有 owner，范围内门槛 1 级，不确认，因为它查到的是其他会话的消息（默认排除当前会话）；它不声明 `scoped`，参考实现的守卫在处理函数之前按普通门槛裁决，不是 owner 的调用者门槛不够。被动注入不经工具，不受门槛约束：是否注入由 `injectEnabled` 决定。与对话代理读的本会话历史的区别：对话代理按会话设置 `historyLimit` 读的是当前 sessionId 的历史，本插件注入的是跨 session 聚合的近期片段。默认 `excludeCurrentSession: true` 会把当前会话排除掉，避免两者重复；关闭该项后，两者内容可能重叠。
+把跨会话最近 N 条消息作为可选上下文注入 agent。数据来源为 `MemoryService.getRecentMessagesAcrossSessions`（直查数据库），插件本身不维护进程内缓冲。注入方式是向 `agent:prompt` 贡献点提交一块内容，锚位为 `turn-context`。`toolEnabled` 为 true（默认）时，还会把 `recent_messages` 工具注册到 `session-history` 工具分组，供 agent 主动查询跨会话近期消息；`tools` 是可选依赖，服务就绪后才完成注册。该工具的声明与 `session_get_history` 相同：普通门槛只有 owner，范围内门槛 1 级，不确认，因为它查到的是其他会话的消息（默认排除当前会话）；它声明 `scoped`，按条过滤，没有单独一样要批的东西：处理函数交空列表，守卫按范围内门槛判（1 级起调得了，不够的照常出卡）。被动注入不经工具，不受门槛约束：是否注入由 `injectEnabled` 决定。与对话代理读的本会话历史的区别：对话代理按会话设置 `historyLimit` 读的是当前 sessionId 的历史，本插件注入的是跨 session 聚合的近期片段。默认 `excludeCurrentSession: true` 会把当前会话排除掉，避免两者重复；关闭该项后，两者内容可能重叠。
 
 取数只取 user、assistant、notice 三种角色，并排除指令类 kind（`DIRECTIVE_KINDS`，见 [schema-message](../api/schema-message.md#kind-常量)）：宿主通知与代发任务的指令只对所在会话的那一轮有意义，被动注入与 `recent_messages` 都不带别的会话的这类消息，戳一戳等普通通知照常带上。
 
 ## 能取哪些会话
 
-本插件不设自己的范围：取到的每条消息按所在的会话取会话管理的取用判定（[plugin-session-manager](./plugin-session-manager.md)，契约的 `takeFrom`），只取在取用范围内的（判得出来历且 `inRange`），不看东西的主人，同一次查询里同一会话只判一次。被动注入与 `recent_messages` 同一种判法，不看是谁要取，不出审批。默认（范围同平台）下两者都带同平台的群与一对一窗口（别人的私聊、owner 与她的私聊），不分机器人账号；别的平台的会话（IM 群里的一轮取不到 WebUI 与终端的会话）、会话表里没有或判不出窗口的会话都不带。WebUI（终端）里的一轮默认带同一个面上别的会话。
+本插件不设自己的范围：取到的每条消息按所在的会话取会话管理的取用判定（[plugin-session-manager](./plugin-session-manager.md)，契约的 `takeFrom`），同一次查询里同一会话只判一次，判不出来历的不取。被动注入只取在取用范围内的（`inRange`），不看东西的主人，也不看是谁要取。`recent_messages` 取对这一轮的授权身份在范围内的（api-authority 的 `takeInScope`：有主人的一对一窗口只对对端本人算，owner 的面对谁都不算；没主人的看 `inRange`）；范围外的，这个人够工具的普通门槛（权限服务的 `authorize`，照算 owner 的覆盖与权限组）才取，权限服务不在时不取；不出审批。默认（范围同平台）下被动注入带同平台的群与一对一窗口（别人的私聊、owner 与她的私聊），不分机器人账号；别的平台的会话（IM 群里的一轮取不到 WebUI 与终端的会话）、会话表里没有或判不出窗口的会话都不带。WebUI（终端）里的一轮默认带同一个面上别的会话。
 
 会话按会话记录判，不按消息落库时记下的 `metadata.platform`：owner 从 WebUI 往群里插话的那一轮，按群取。查询先超取（`limit` 的十倍、封顶 1000），从新到旧逐条过规则，被拒的不占名额，再按每会话上限与总数截；被拒的多时，注入可能少于上限。会话管理不在时只取得到当前会话的消息（默认又排除当前会话，于是不注入）；会话设置不在时只取得到当前会话所在会话树里的。
 
