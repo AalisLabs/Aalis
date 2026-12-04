@@ -565,12 +565,14 @@ export interface OutgoingMessage {
   turnId?: string;
   /**
    * 本条回复的 LLM 元数据（agent 存档时同一份写进这条 assistant 消息元数据的 {@link WellKnownMetadataKeys}.ModelInfo），
-   * 只在进程内；会话服务取其中的模型与这一轮的 token 标在实时推送的回复上，与历史里还原的一致
+   * 只在进程内；会话服务取其中的模型与这一轮的 token 标在实时推送的回复上，与历史里还原的一致。cachedPromptTokens 是
+   * promptTokens 那一次调用里命中服务商缓存的部分，那次调用没报时没有
    */
   modelInfo?: {
     provider?: string;
     model?: string;
     promptTokens?: number;
+    cachedPromptTokens?: number;
     completionTokens?: number;
   };
 }

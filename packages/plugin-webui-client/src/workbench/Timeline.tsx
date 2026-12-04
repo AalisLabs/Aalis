@@ -423,10 +423,14 @@ interface AgentMessageProps {
 }
 
 function AgentMessage({ item, room, sessionId, streaming }: AgentMessageProps) {
-  const { model, promptTokens, completionTokens } = item.model ?? {};
+  const { model, promptTokens, cachedPromptTokens, completionTokens } = item.model ?? {};
   const meta = [
     model,
-    promptTokens === undefined ? undefined : tr('tokensIn', { count: compactNumber(promptTokens) }),
+    promptTokens === undefined
+      ? undefined
+      : cachedPromptTokens === undefined
+        ? tr('tokensIn', { count: compactNumber(promptTokens) })
+        : tr('tokensInCached', { count: compactNumber(promptTokens), cached: compactNumber(cachedPromptTokens) }),
     completionTokens === undefined ? undefined : tr('tokensOut', { count: compactNumber(completionTokens) }),
     item.undelivered?.reason,
   ].filter((text): text is string => Boolean(text));

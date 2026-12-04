@@ -244,11 +244,12 @@ type ReplyModel = NonNullable<Extract<SessionItem, { kind: 'agent-message' }>['m
  * 存档是存储读回的（没有的项可能存成了 null），各项按类型取，不合的当没有
  */
 export function replyModel(info: NonNullable<OutgoingMessage['modelInfo']>): ReplyModel {
-  const { provider, model, promptTokens, completionTokens } = info;
+  const { provider, model, promptTokens, cachedPromptTokens, completionTokens } = info;
   return {
     provider: text(provider),
     model: text(model),
     promptTokens: finite(promptTokens),
+    cachedPromptTokens: finite(cachedPromptTokens),
     completionTokens: finite(completionTokens),
   };
 }

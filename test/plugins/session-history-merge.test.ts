@@ -133,7 +133,7 @@ describe('历史归并', () => {
         timestamp: 4,
         metadata: {
           [K.TurnId]: 't1',
-          [K.ModelInfo]: { provider: 'p', model: 'm', promptTokens: 120, completionTokens: 30 },
+          [K.ModelInfo]: { provider: 'p', model: 'm', promptTokens: 120, cachedPromptTokens: 80, completionTokens: 30 },
         },
       },
       {
@@ -185,7 +185,7 @@ describe('历史归并', () => {
     expect(items[2]).toMatchObject({ kind: 'tool-call', result: '结果', status: 'completed' });
     expect(items[3]).toMatchObject({
       text: '查好了',
-      model: { provider: 'p', model: 'm', promptTokens: 120, completionTokens: 30 },
+      model: { provider: 'p', model: 'm', promptTokens: 120, cachedPromptTokens: 80, completionTokens: 30 },
       undelivered: { reason: notAccepted('风控') },
     });
     expect(items[4]).toMatchObject({
@@ -384,7 +384,9 @@ describe('历史归并', () => {
           role: 'assistant',
           content: '在',
           timestamp: 2,
-          metadata: { modelInfo: { provider: 'p', model: '', promptTokens: null, completionTokens: 30 } },
+          metadata: {
+            modelInfo: { provider: 'p', model: '', promptTokens: null, cachedPromptTokens: '80', completionTokens: 30 },
+          },
         },
       ],
       context(),
@@ -395,6 +397,7 @@ describe('历史归并', () => {
       provider: 'p',
       model: undefined,
       promptTokens: undefined,
+      cachedPromptTokens: undefined,
       completionTokens: 30,
     });
     for (const item of items) expect(SessionItemSchema.safeParse(item).success).toBe(true);

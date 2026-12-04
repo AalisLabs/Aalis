@@ -482,6 +482,7 @@ export default defineLocale<Source>()({
   queuedMessages: 'Queued messages',
   queuedAttachments: '{count, plural, one {# attachment} other {# attachments}}',
   tokensIn: 'Input {count}',
+  tokensInCached: 'Input {count} ({cached} cached)',
   tokensOut: 'Output {count}',
   writing: 'Writing',
   reasoningStreaming: 'Thinking…',

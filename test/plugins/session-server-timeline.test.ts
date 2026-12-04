@@ -413,7 +413,7 @@ describe('订阅与快照', () => {
     ).toEqual(['b.txt\n']);
     await t.text('查好了');
     await t.replyCheck();
-    await t.reply('查好了', { modelInfo: { provider: 'p', model: 'm' } });
+    await t.reply('查好了', { modelInfo: { provider: 'p', model: 'm', promptTokens: 1200, cachedPromptTokens: 800 } });
     await t.finish('replied');
 
     const items = c.timeline(s.id, sub);
@@ -431,7 +431,12 @@ describe('订阅与快照', () => {
         result: '{"exitCode":0}',
         durationMs: expect.any(Number),
       },
-      { kind: 'agent-message', text: '查好了', attachments: [], model: { provider: 'p', model: 'm' } },
+      {
+        kind: 'agent-message',
+        text: '查好了',
+        attachments: [],
+        model: { provider: 'p', model: 'm', promptTokens: 1200, cachedPromptTokens: 800 },
+      },
       expect.objectContaining({ kind: 'turn', outcome: 'replied' }),
     ]);
     expect(items.find(i => i.kind === 'tool-call')?.itemId, 'tool-call 的 itemId 就是 callId').toBe('call-1');

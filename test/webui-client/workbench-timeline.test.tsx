@@ -78,7 +78,7 @@ const diffRow = (text: HTMLElement) => {
 };
 
 describe('时间线', () => {
-  it('条目按种类渲染：提问、回复（Markdown，下面一行写模型与这一轮的 token）、默认折叠的思考、宿主通知；头部写标题与所在场所', async () => {
+  it('条目按种类渲染：提问、回复（Markdown，下面一行写模型与这一轮的 token，输入后面写缓存命中，服务商没报的不写）、默认折叠的思考、宿主通知；头部写标题与所在场所', async () => {
     app = await renderApp('/s/s1', {
       'session/subscribe': () =>
         snapshot([
@@ -86,9 +86,19 @@ describe('时间线', () => {
           turn('t1', { outcome: 'replied' }),
           reasoning('r1', '先读三份草稿'),
           agentMessage('a1', '**好的**，已经整理好', {
-            model: { provider: 'p', model: 'demo-model', promptTokens: 12_345, completionTokens: 456 },
+            model: {
+              provider: 'p',
+              model: 'demo-model',
+              promptTokens: 12_345,
+              cachedPromptTokens: 8_000,
+              completionTokens: 456,
+            },
           }),
           agentMessage('a2', '只有输出', { model: { completionTokens: 8 } }),
+          agentMessage('a3', '没报缓存', { model: { promptTokens: 900, completionTokens: 5 } }),
+          agentMessage('a4', '缓存没命中', {
+            model: { promptTokens: 300, cachedPromptTokens: 0, completionTokens: 1 },
+          }),
           notice('n1', '对话已压缩', { topic: 'compress' }),
         ]),
     });
@@ -99,8 +109,10 @@ describe('时间线', () => {
       [...(log.getByText(text).closest('.message')?.querySelectorAll('.message-meta > span') ?? [])].map(
         span => span.textContent,
       );
-    expect(meta(/已经整理好/)).toEqual(['demo-model', '输入 12.3k', '输出 456']);
+    expect(meta(/已经整理好/)).toEqual(['demo-model', '输入 12.3k（缓存 8k）', '输出 456']);
     expect(meta(/只有输出/)).toEqual(['输出 8']);
+    expect(meta(/没报缓存/)).toEqual(['输入 900', '输出 5']);
+    expect(meta(/缓存没命中/)).toEqual(['输入 300（缓存 0）', '输出 1']);
     expect(log.getByText('对话已压缩')).toBeTruthy();
     const thinking = log.getByRole('button', { name: /思考/ });
     expect(thinking.getAttribute('aria-expanded')).toBe('false');

@@ -12,6 +12,7 @@ import messageArchivePlugin from '../../packages/plugin-message-archive/src/inde
 import sessionManagerPlugin from '../../packages/plugin-session-manager/src/index.js';
 import sessionSettingsPlugin from '../../packages/plugin-session-settings/src/index.js';
 import toolsPlugin from '../../packages/plugin-tools/src/index.js';
+import { type OutgoingMessage, WellKnownMetadataKeys } from '../../packages/schema-message/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
 
@@ -20,6 +21,7 @@ import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.j
 // used 与 usageRatio 取接口返回的输入 token，没有返回（或不是正的有限数）时取按发出的消息与工具定义的估算；
 // trimmed 标出本回合到这次调用为止经过了硬裁剪，untrimmedHistory 是按没经过硬裁剪的列表估算的历史与工具结果。
 // token:request 的快照不带 turnId，照样带 trimmed、untrimmedHistory 与会话历史的条数。
+// 回复上记的模型信息（外发与落库同一份）：输入 token 与缓存命中取这一轮最后一次调用报的。
 // ════════════════════════════════════════════════════════════
 
 const PROBE = 'zz_usage_probe';
@@ -244,5 +246,47 @@ describe('trimmed 与 untrimmedHistory：硬裁剪', () => {
     await ask('zz-ctx-long');
     expect(trimLogs()).toHaveLength(1);
     expect(trimLogs()[0]).toContain('zz-ctx-long');
+  });
+});
+
+describe('回复的模型信息：缓存命中与输入 token 取同一次调用', () => {
+  /** 外发的与落库的这一轮回复上记的模型信息 */
+  async function replied(responses: ChatResponse[], sessionId: string) {
+    const { host, ask } = await boot({ responses });
+    const sent: OutgoingMessage[] = [];
+    host.events.use.on('outbound:message', message => void sent.push(message));
+    await ask(sessionId);
+    const stored = (await host.memory.use.getHistory(sessionId)).findLast(m => m.role === 'assistant');
+    return { sent: sent.map(m => m.modelInfo), stored: stored?.metadata?.[WellKnownMetadataKeys.ModelInfo] };
+  }
+  const cached = (promptTokens: number, cachedPromptTokens: number) => ({ ...usage(promptTokens), cachedPromptTokens });
+  const MODEL = { provider: '@aalis/test-fixture-mock-llm', model: 'mock-model' };
+
+  it('取这一轮最后一次调用报的缓存命中，外发与落库同一份；报 0 的照记', async () => {
+    const info = { ...MODEL, promptTokens: 2000, completionTokens: 2, cachedPromptTokens: 1500 };
+    expect(
+      await replied(
+        [
+          { ...callProbe(), usage: cached(1000, 900) },
+          { content: '查好了', usage: cached(2000, 1500) },
+        ],
+        'zz-cache-last',
+      ),
+    ).toStrictEqual({ sent: [info], stored: info });
+    const zero = await replied([{ content: '好', usage: cached(300, 0) }], 'zz-cache-zero');
+    expect(zero.sent).toStrictEqual([{ ...MODEL, promptTokens: 300, completionTokens: 1, cachedPromptTokens: 0 }]);
+  });
+
+  it('最后一次调用没报缓存命中时没有这一项，不沿用前面几次报的', async () => {
+    const info = { ...MODEL, promptTokens: 2000, completionTokens: 2 };
+    expect(
+      await replied(
+        [
+          { ...callProbe(), usage: cached(1000, 900) },
+          { content: '查好了', usage: usage(2000) },
+        ],
+        'zz-cache-unreported',
+      ),
+    ).toStrictEqual({ sent: [info], stored: info });
   });
 });

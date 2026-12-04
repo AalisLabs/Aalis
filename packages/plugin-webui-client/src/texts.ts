@@ -471,6 +471,7 @@ const SOURCE = {
   queuedMessages: '排着的消息',
   queuedAttachments: '{count, number} 个附件',
   tokensIn: '输入 {count}',
+  tokensInCached: '输入 {count}（缓存 {cached}）',
   tokensOut: '输出 {count}',
   writing: '正在输出',
   reasoningStreaming: '正在思考',

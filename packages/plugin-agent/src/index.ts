@@ -1003,16 +1003,22 @@ class DefaultAgent implements AgentService {
 
       const t0 = Date.now();
       // 本轮累加的用量，用于最终 assistant 消息的 modelInfo 元数据。
-      // 注：缓存命中量（usage.cachedPromptTokens）不进这里——本对象只喂
-      // assistant 消息的 modelInfo，而其字段是逐个挑的（见下方 turnModelInfo），
-      // 加进来也不会流到下游。命中率的观测出口是 LLM 响应日志那一行。
-      const turnUsageAcc = { promptTokens: 0, completionTokens: 0 };
-      const accUsage = (u: { promptTokens?: number; completionTokens?: number } | undefined) => {
+      const turnUsageAcc: { promptTokens: number; completionTokens: number; cachedPromptTokens?: number } = {
+        promptTokens: 0,
+        completionTokens: 0,
+      };
+      const accUsage = (
+        u: { promptTokens?: number; completionTokens?: number; cachedPromptTokens?: number } | undefined,
+      ) => {
         if (!u) return;
         // promptTokens 语义 = "生成这条回复时的上下文大小"。工具迭代循环里每轮都把同一份
         // （不断增长的）上下文重新发给模型，若累加会把重复发送的上下文重复计入，导致单条
         // 回复虚高到几十万 token。故取最后一次调用的 prompt（覆盖而非累加）= 回复定稿时的真实上下文。
-        if (u.promptTokens != null) turnUsageAcc.promptTokens = u.promptTokens;
+        // 缓存命中是这次 prompt 里命中的部分，取同一次调用报的：那次没报就没有，不沿用之前几次的
+        if (u.promptTokens != null) {
+          turnUsageAcc.promptTokens = u.promptTokens;
+          turnUsageAcc.cachedPromptTokens = u.cachedPromptTokens;
+        }
         // completionTokens 语义 = "本回合真正新生成的输出"（含中间 reasoning / tool-call 生成
         // 与最终回复文本），每次调用都是不重复的新输出，故逐次累加。
         turnUsageAcc.completionTokens += u.completionTokens ?? 0;
@@ -1450,6 +1456,9 @@ class DefaultAgent implements AgentService {
           provider: llm.providerId,
           model: llm.id,
           promptTokens: turnUsageAcc.promptTokens || undefined,
+          ...(turnUsageAcc.cachedPromptTokens === undefined
+            ? {}
+            : { cachedPromptTokens: turnUsageAcc.cachedPromptTokens }),
           completionTokens: turnUsageAcc.completionTokens || undefined,
         };
         const finalAssistantMetadata: Record<string, unknown> = {

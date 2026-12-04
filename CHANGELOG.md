@@ -963,6 +963,14 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-commands：`CommandArgv.session` 加可选的 `confirm(question)`：向发出者本人当面问一句，回 `y` 为确认，回别的、时限内不回为取消；只有人亲手敲的指令有。
 - @aalis/plugin-commands：人亲手输入的指令的处理函数拿得到 `session.confirm`，与声明了确认的指令执行前的意图确认同一个入口：问句之后接上同一句怎么回与时限（60 秒），只认发出者本人在这个会话里的下一条消息，这条回复不往下走。指令的确认问句照旧。
 
+### 回复下面的缓存命中
+
+- @aalis/schema-message：`OutgoingMessage.modelInfo`（存档元数据 `ModelInfo` 同形）加可选的 `cachedPromptTokens`：`promptTokens` 那一次调用里命中服务商缓存的部分，那次调用没报时没有。
+- @aalis/plugin-agent：回复记的 `modelInfo` 带上 `cachedPromptTokens`，与 `promptTokens` 取这一轮最后一次调用报的；那次没报时不写，不沿用之前几次报的，报 0 的照写。
+- @aalis/api-session-protocol：`agent-message` 的 `model` 加可选的 `cachedPromptTokens`（加法，协议号不变）。
+- @aalis/plugin-session-server：实时推送与历史里的回复都带上它，取法同 `promptTokens`。
+- @aalis/plugin-webui-client：回复下面的输入写成「输入 1.2k（缓存 800）」，服务商没报缓存命中时照旧只写「输入 1.2k」。
+
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 
 没有破坏性变更。看得到的行为变化都在 @aalis/core 0.23.3：

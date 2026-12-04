@@ -629,14 +629,15 @@ export const SessionItemSchema = z.discriminatedUnion('kind', [
     text: z.string(),
     attachments: z.array(ItemAttachmentSchema),
     /**
-     * 生成这条回复的模型与这一轮的 token：promptTokens 是这一轮最后一次调用的上下文，completionTokens 是这一轮各次调用的
-     * 输出合计
+     * 生成这条回复的模型与这一轮的 token：promptTokens 是这一轮最后一次调用的上下文，cachedPromptTokens 是其中命中服务商
+     * 缓存的部分（同一次调用报的，没报时没有），completionTokens 是这一轮各次调用的输出合计
      */
     model: z
       .object({
         provider: z.string().optional(),
         model: z.string().optional(),
         promptTokens: z.number().optional(),
+        cachedPromptTokens: z.number().optional(),
         completionTokens: z.number().optional(),
       })
       .optional(),
