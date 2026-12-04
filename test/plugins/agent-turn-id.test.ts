@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
 import type { ChatModelRequest, ChatResponse } from '../../packages/api-llm/src/index.js';
 import { memory } from '../../packages/api-memory/src/index.js';
-import { type BoundStorage, storage } from '../../packages/api-storage/src/index.js';
+import { type LocalFiles, storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, type ToolExecuteMessage, tools } from '../../packages/api-tools/src/index.js';
 import { App } from '../../packages/core/src/index.js';
 import agentPlugin from '../../packages/plugin-agent/src/index.js';
@@ -24,7 +24,9 @@ import type { IncomingMessage, OutgoingMessage, StreamChunkMessage } from '../..
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin, type MockLLMOptions } from '../fixtures/mock-llm.js';
+import { fullCredential } from '../fixtures/reach.js';
 import { deferred } from '../helpers/deferred.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
 // 回合 id 与工具调用 id：agent 在回合开始时生成 turnId，回合开始的钩子、流式片段、工具开始与结束、用量、
@@ -282,16 +284,17 @@ describe('abort 按回合 id 停止', () => {
 });
 
 describe('checkpoint 用 agent 的回合 id', () => {
-  it('工具在回合里经存储写的文件，记进与这一轮 turnId 相同的检查点', async () => {
-    const base = mkdtempSync(join(tmpdir(), 'aalis-turn-cp-'));
+  it('工具在回合里经本机文件视图写的文件，按真实路径记进与这一轮 turnId 相同的检查点', async () => {
+    // 取真实路径：本机文件视图交回、检查点记下的都是真实路径
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-turn-cp-')));
     dirs.push(base);
     const ws = join(base, 'ws');
     mkdirSync(ws, { recursive: true });
-    let files: BoundStorage | undefined;
+    let files: LocalFiles | undefined;
     const { agent, seen } = await startAgent(
       [callProbe, { content: '写好了' }],
       async () => {
-        await files?.writeFile('ws:/by-tool.txt', 'x');
+        await files?.writeFile(join(ws, 'by-tool.txt'), 'x');
         return 'ok';
       },
       async app => {
@@ -313,14 +316,16 @@ describe('checkpoint 用 agent 的回合 id', () => {
       },
     );
     const app = apps.at(-1) as App;
+    // 检查点激活时经存储取数据目录 tmp 的真实路径，激活是异步的
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
     const host = app.bind({ storage, checkpoint });
-    files = host.storage.use;
+    files = host.storage.use.local?.(fullCredential());
 
     await agent.handleMessage(message('test:turn-checkpoint'));
     const turnId = seen.inputs[0]?.turnId;
     const service = host.checkpoint.use as CheckpointServiceImpl;
     const turns = await service.listTurns('test:turn-checkpoint');
-    expect(turns.map(t => [t.turnId, t.filesPreview])).toEqual([[turnId, ['ws:/by-tool.txt']]]);
+    expect(turns.map(t => [t.turnId, t.filesPreview])).toEqual([[turnId, [join(ws, 'by-tool.txt')]]]);
   });
 });

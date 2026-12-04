@@ -205,6 +205,9 @@ importers:
 
   packages/api-checkpoint:
     dependencies:
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/schema-i18n':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../schema-i18n
@@ -783,6 +786,9 @@ importers:
 
   packages/api-storage:
     dependencies:
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/schema-config':
         specifier: workspace:>=0.16.0 <1.0.0
         version: link:../schema-config
@@ -1353,6 +1359,9 @@ importers:
       '@aalis/api-memory':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-memory
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/api-session-manager':
         specifier: workspace:>=0.12.0 <1.0.0
         version: link:../api-session-manager
@@ -2803,9 +2812,15 @@ importers:
 
   packages/plugin-reach:
     dependencies:
+      '@aalis/api-agent':
+        specifier: workspace:>=0.13.1 <1.0.0
+        version: link:../api-agent
       '@aalis/api-commands':
         specifier: workspace:>=0.10.1 <1.0.0
         version: link:../api-commands
+      '@aalis/api-contributions':
+        specifier: workspace:>=0.2.1 <1.0.0
+        version: link:../api-contributions
       '@aalis/api-events':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-events
@@ -3145,6 +3160,9 @@ importers:
       '@aalis/api-host-paths':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-host-paths
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage
@@ -3469,6 +3487,12 @@ importers:
       '@aalis/api-process':
         specifier: workspace:>=0.10.0 <1.0.0
         version: link:../api-process
+      '@aalis/api-reach':
+        specifier: workspace:>=0.4.1 <1.0.0
+        version: link:../api-reach
+      '@aalis/api-session-manager':
+        specifier: workspace:>=0.14.1 <1.0.0
+        version: link:../api-session-manager
       '@aalis/api-storage':
         specifier: workspace:>=0.9.0 <1.0.0
         version: link:../api-storage

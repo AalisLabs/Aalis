@@ -222,7 +222,7 @@ async function setup({
       ok: false,
       restored: [],
       deleted: [],
-      errors: [{ uri: 'workspace:/a.txt', reason: t('locked') }],
+      errors: [{ path: '/w/a.txt', reason: t('locked') }],
       alsoChangedBy: [],
       deletedMessages: 0,
       removedMessages: [],

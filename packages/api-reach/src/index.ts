@@ -669,10 +669,11 @@ export interface ReachCredential {
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>,
   ): Promise<ReachVerdict>;
   /**
-   * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面
-   * 只是范围外读的也认（落进拒读清单等要按别的原因问的不认）
+   * 存储兜底：判一个绝对路径此刻能不能读写，路径同样先规整；whole 同 {@link ReachRequest}（整个换掉这个路径：改名、删除、
+   * 移走的两端）。认这次调用批过的一次性目标：批的那一个路径；批过读的，它下面只是范围外读的也认（落进拒读清单等要按别的原因
+   * 问的不认）
    */
-  allows(effect: 'read' | 'write', path: string): Promise<boolean>;
+  allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>;
   /**
    * 这条命令的沙箱策略，带上这次调用批准过的提权：范围外写并进可写的根（其下的落点照样拒写），按落点批准的只放回那一个
    * 确切路径；只在 exec 为 sandbox 时可取

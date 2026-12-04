@@ -71,10 +71,10 @@ export function issueCredential(
           approved.push({ effect: request.effect, path: request.path });
       return { allowed: true };
     },
-    async allows(effect, path) {
+    async allows(effect, path, whole) {
       const real = await deps.canonical(path);
       const reach = now();
-      const decision = judgeReach(reach, { effect, path: real });
+      const decision = judgeReach(reach, { effect, path: real, ...(whole && { whole }) });
       if (decision.verdict !== 'ask' || reach.exec === 'none') return decision.verdict === 'allow';
       const { platform } = reach.lists;
       return approved.some(

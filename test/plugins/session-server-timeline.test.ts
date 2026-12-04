@@ -16,6 +16,7 @@ import { media, sessionMediaUri } from '../../packages/api-media/src/index.js';
 import { compression, memory } from '../../packages/api-memory/src/index.js';
 import { messageArchive } from '../../packages/api-message-archive/src/index.js';
 import { type PlatformAdapter, platform } from '../../packages/api-platform/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { type SessionCreation, sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type SessionItem, sessionProtocol } from '../../packages/api-session-protocol/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
@@ -136,22 +137,26 @@ async function setup({
   });
 
   const rewinds: Array<[string, string, string]> = [];
+  /** 各次回滚交给检查点的凭据，按先后 */
+  const rewindCredentials: unknown[] = [];
   /** 连对话回滚时检查点交出的删掉的各条：用例按需填 */
   const removedMessages: Message[] = [];
   host.provide.use(checkpoint, {
-    async rollback(sessionId: string, turnId: string) {
+    async rollback(sessionId: string, turnId: string, credential?: unknown) {
       rewinds.push(['code', sessionId, turnId]);
-      return { ok: true, restored: ['workspace:/a.txt'], deleted: [], errors: [], alsoChangedBy: [] };
+      rewindCredentials.push(credential);
+      return { ok: true, restored: ['/w/a.txt'], deleted: [], errors: [], alsoChangedBy: [] };
     },
-    async rollbackWithChat(sessionId: string, turnId: string): Promise<RollbackWithChatResult> {
+    async rollbackWithChat(sessionId: string, turnId: string, credential?: unknown): Promise<RollbackWithChatResult> {
       rewinds.push(['code-and-chat', sessionId, turnId]);
+      rewindCredentials.push(credential);
       await host.events.use.emit('history:changed', { sessionId });
       return {
         ok: true,
         restored: [],
-        deleted: ['workspace:/b.txt'],
+        deleted: ['/w/b.txt'],
         errors: [],
-        alsoChangedBy: [{ uri: 'workspace:/b.txt', turnIds: ['other'] }],
+        alsoChangedBy: [{ path: '/w/b.txt', turnIds: ['other'] }],
         deletedMessages: removedMessages.length,
         removedMessages,
         chatDeleted: true,
@@ -338,6 +343,7 @@ async function setup({
     stored,
     plans,
     rewinds,
+    rewindCredentials,
     removedMessages,
     openTurn,
     withdrawGateway,
@@ -3183,14 +3189,14 @@ describe('回合控制', () => {
     const c = client(server());
     await c.init();
     const code = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code' });
-    expect(code).toEqual({ ok: true, restored: ['workspace:/a.txt'], deleted: [], errors: [], alsoChangedBy: [] });
+    expect(code).toEqual({ ok: true, restored: ['/w/a.txt'], deleted: [], errors: [], alsoChangedBy: [] });
     const chat = await c.call('turn/rewind', { sessionId: s.id, turnId: 't-2', scope: 'code-and-chat' });
     expect(chat).toEqual({
       ok: true,
       restored: [],
-      deleted: ['workspace:/b.txt'],
+      deleted: ['/w/b.txt'],
       errors: [],
-      alsoChangedBy: [{ uri: 'workspace:/b.txt', turnIds: ['other'] }],
+      alsoChangedBy: [{ path: '/w/b.txt', turnIds: ['other'] }],
       deletedMessages: 0,
       chatDeleted: true,
     });
@@ -3198,6 +3204,27 @@ describe('回合控制', () => {
       ['code', s.id, 't-1'],
       ['code-and-chat', s.id, 't-2'],
     ]);
+  });
+
+  it('turn/rewind 按发起回滚的那条连接（入口平台与身份）经触及签发凭据交给检查点写回；触及不在时不给', async () => {
+    const { app, server, sm, rewindCredentials } = await setup();
+    const s = await sm.createSession({ name: 'S' });
+    const c = client(server());
+    await c.init();
+    await c.call('turn/rewind', { sessionId: s.id, turnId: 't-1', scope: 'code' });
+    const issued: unknown[] = [];
+    const credential = Object.freeze({});
+    app.bind({ provide }).provide.use(reach, {
+      async forCall(call: unknown) {
+        issued.push(call);
+        return credential;
+      },
+    } as never);
+    await c.call('turn/rewind', { sessionId: s.id, turnId: 't-2', scope: 'code' });
+    await c.call('turn/rewind', { sessionId: s.id, turnId: 't-3', scope: 'code-and-chat' });
+    expect(rewindCredentials).toEqual([undefined, credential, credential]);
+    const call = { sessionId: s.id, platform: 'webui', actor: { platform: 'webui', userId: 'console' } };
+    expect(issued).toEqual([call, call]);
   });
 
   it.each([

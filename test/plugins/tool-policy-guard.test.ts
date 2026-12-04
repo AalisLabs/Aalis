@@ -71,11 +71,12 @@ function pick(all: Map<string, OperationPolicy>, names: readonly string[]) {
 const MCP_CONFIG = { servers: [{ id: 'zz', command: process.execPath, args: ['-e', 'process.exit(3)'] }] };
 
 describe('碰本机的第一方工具：普通门槛只有 owner', () => {
-  it('读写文件、跑命令、office 的读写、发文件与看图另有范围内门槛 0（确认照旧，第 5、6 步接上判定时再删）', async () => {
+  it('读写文件、cd、跑命令、office 的读写、发文件与看图另有范围内门槛 0；只有跑命令要确认', async () => {
+    const system = await policiesOf(toolSystem);
+    expect(pick(system, ['exec'])).toEqual({ exec: { level: 'owner', inScope: 0, confirm: true } });
     const found = {
-      ...pick(await policiesOf(toolSystem), [
+      ...pick(system, [
         'cd',
-        'exec',
         'file_append',
         'file_delete',
         'file_edit',
@@ -101,7 +102,7 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
       ...pick(await policiesOf(media), ['analyze_image']),
     };
     for (const [name, policy] of Object.entries(found)) {
-      expect({ level: policy.level, inScope: policy.inScope }, name).toEqual({ level: 'owner', inScope: 0 });
+      expect(policy, name).toEqual({ level: 'owner', inScope: 0, confirm: false });
     }
   });
 

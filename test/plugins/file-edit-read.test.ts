@@ -1,9 +1,10 @@
 import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
+import type { LocalFiles, LocalStat } from '../../packages/api-storage/src/index.js';
 import type { RegisteredTool } from '../../packages/api-tools/src/index.js';
-import { CwdState } from '../../packages/plugin-tool-system/src/tools/cwd-state.js';
 import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/file.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 
 // ════════════════════════════════════════════════════════════
 // file_edit / file_read 的两类静默改坏与死胡同：
@@ -19,28 +20,21 @@ import { stubBoundTools } from '../fixtures/bound-tools.js';
 //    「用 startLine/endLine 读部分内容」，模型照做后撞上同一个闸——死胡同。
 // ════════════════════════════════════════════════════════════
 
-/** 内存 storage：只实现 file_* 用到的几个方法 */
-function memoryStorage(files: Record<string, string>) {
+/** 内存里的本机文件视图：只实现 file_* 用到的几个方法，键是绝对路径（场所的主目录是 /zz，用例给相对路径） */
+function memoryFiles(files: Record<string, string>): Partial<LocalFiles> {
+  const content = (path: string) => {
+    const data = files[path];
+    if (data === undefined) throw new Error(`不存在: ${path}`);
+    return data;
+  };
   return {
-    listRoots: () => [{ name: 'workspace', readable: true }],
-    stat: async (uri: string) => {
-      const data = files[uri];
-      if (data === undefined) throw new Error(`不存在: ${uri}`);
-      return { isDirectory: false, size: Buffer.byteLength(data, 'utf-8'), path: uri };
+    stat: async path => ({ isDirectory: false, size: Buffer.byteLength(content(path), 'utf-8'), path }) as LocalStat,
+    readFile: async (path, encoding) => (encoding ? content(path) : Buffer.from(content(path), 'utf-8')),
+    writeFile: async (path, data) => {
+      files[path] = typeof data === 'string' ? data : data.toString('utf-8');
+      return path;
     },
-    readFile: async (uri: string, encoding?: string) => {
-      const data = files[uri];
-      if (data === undefined) throw new Error(`不存在: ${uri}`);
-      return encoding ? data : Buffer.from(data, 'utf-8');
-    },
-    writeFile: async (uri: string, data: string | Buffer) => {
-      files[uri] = typeof data === 'string' ? data : data.toString('utf-8');
-    },
-    createReadStream: async (uri: string) => {
-      const data = files[uri];
-      if (data === undefined) throw new Error(`不存在: ${uri}`);
-      return { stream: Readable.from([Buffer.from(data, 'utf-8')]), stat: { isDirectory: false } };
-    },
+    createReadStream: async path => Readable.from([Buffer.from(content(path), 'utf-8')]),
   };
 }
 
@@ -55,10 +49,8 @@ function setup(files: Record<string, string>, maxReadSize = 1048576) {
     maxReadSize,
     maxSearchBytes: 1048576,
     maxWriteSize: 10485760,
-    allowedRoots: ['workspace'],
-    storage: memoryStorage(files) as never,
-    cwdState: new CwdState('workspace:/'),
-  } as never);
+    ...localDeps('/zz', memoryFiles(files)),
+  });
   const call = async (name: string, args: Record<string, unknown>) =>
     JSON.parse((await tools[name].handler(args, { sessionId: 's1' } as never)) as string);
   return { call, files };
@@ -76,54 +68,54 @@ describe('file_edit：newText 按字面写入，不当替换模式展开', () =>
 
   for (const [label, newText] of cases) {
     it(`${label} 原样落盘`, async () => {
-      const files = { 'workspace:/a.ts': 'head\nOLD\ntail\n' };
+      const files = { '/zz/a.ts': 'head\nOLD\ntail\n' };
       const { call } = setup(files);
-      const r = await call('file_edit', { path: 'workspace:/a.ts', oldText: 'OLD', newText });
+      const r = await call('file_edit', { path: 'a.ts', oldText: 'OLD', newText });
       expect(r.error).toBeUndefined();
-      expect(files['workspace:/a.ts']).toBe(`head\n${newText}\ntail\n`);
+      expect(files['/zz/a.ts']).toBe(`head\n${newText}\ntail\n`);
     });
   }
 });
 
 describe('file_edit：行尾与行号', () => {
   it('CRLF 文件改一行，其余行的行尾不变', async () => {
-    const files = { 'workspace:/crlf.txt': 'a\r\nOLD\r\nc\r\nd\r\n' };
+    const files = { '/zz/crlf.txt': 'a\r\nOLD\r\nc\r\nd\r\n' };
     const { call } = setup(files);
-    const r = await call('file_edit', { path: 'workspace:/crlf.txt', oldText: 'OLD', newText: 'NEW' });
+    const r = await call('file_edit', { path: 'crlf.txt', oldText: 'OLD', newText: 'NEW' });
     expect(r.error).toBeUndefined();
-    expect(files['workspace:/crlf.txt']).toBe('a\r\nNEW\r\nc\r\nd\r\n');
+    expect(files['/zz/crlf.txt']).toBe('a\r\nNEW\r\nc\r\nd\r\n');
   });
 
   it('LF 文件不会被插入 CR', async () => {
-    const files = { 'workspace:/lf.txt': 'a\nOLD\nc\n' };
+    const files = { '/zz/lf.txt': 'a\nOLD\nc\n' };
     const { call } = setup(files);
-    await call('file_edit', { path: 'workspace:/lf.txt', oldText: 'OLD', newText: 'NEW' });
-    expect(files['workspace:/lf.txt']).toBe('a\nNEW\nc\n');
+    await call('file_edit', { path: 'lf.txt', oldText: 'OLD', newText: 'NEW' });
+    expect(files['/zz/lf.txt']).toBe('a\nNEW\nc\n');
   });
 
   it('混合行尾：只改命中的那一段，其它行的行尾原样保留', async () => {
-    const files = { 'workspace:/mixed.txt': 'a\r\nb\nOLD\nd\r\n' };
+    const files = { '/zz/mixed.txt': 'a\r\nb\nOLD\nd\r\n' };
     const { call } = setup(files);
-    await call('file_edit', { path: 'workspace:/mixed.txt', oldText: 'OLD', newText: 'NEW' });
-    expect(files['workspace:/mixed.txt']).toBe('a\r\nb\nNEW\nd\r\n');
+    await call('file_edit', { path: 'mixed.txt', oldText: 'OLD', newText: 'NEW' });
+    expect(files['/zz/mixed.txt']).toBe('a\r\nb\nNEW\nd\r\n');
     // 命中的是 CRLF 行：多行 newText 按 CRLF 写入，LF 行仍不动
-    await call('file_edit', { path: 'workspace:/mixed.txt', oldText: 'a', newText: 'X\nY' });
-    expect(files['workspace:/mixed.txt']).toBe('X\r\nY\r\nb\nNEW\nd\r\n');
+    await call('file_edit', { path: 'mixed.txt', oldText: 'a', newText: 'X\nY' });
+    expect(files['/zz/mixed.txt']).toBe('X\r\nY\r\nb\nNEW\nd\r\n');
   });
 
   it('oldText 用 CRLF 写、文件是 LF：照样命中，newText 按 LF 写入', async () => {
-    const files = { 'workspace:/lf2.txt': 'a\nOLD\nc\n' };
+    const files = { '/zz/lf2.txt': 'a\nOLD\nc\n' };
     const { call } = setup(files);
-    const r = await call('file_edit', { path: 'workspace:/lf2.txt', oldText: 'OLD\r\nc', newText: 'NEW\r\nZ' });
+    const r = await call('file_edit', { path: 'lf2.txt', oldText: 'OLD\r\nc', newText: 'NEW\r\nZ' });
     expect(r.error).toBeUndefined();
-    expect(files['workspace:/lf2.txt']).toBe('a\nNEW\nZ\n');
+    expect(files['/zz/lf2.txt']).toBe('a\nNEW\nZ\n');
   });
 
   it('newText 是前文出现过的片段时，editedLines 仍指向真正的改动处', async () => {
     // 「foo」在第 1 行已出现：按 indexOf(newText) 定位会得出 start=1
-    const files = { 'workspace:/dup.ts': 'foo\nbar\nbaz\nMARK\n' };
+    const files = { '/zz/dup.ts': 'foo\nbar\nbaz\nMARK\n' };
     const { call } = setup(files);
-    const r = await call('file_edit', { path: 'workspace:/dup.ts', oldText: 'MARK', newText: 'foo' });
+    const r = await call('file_edit', { path: 'dup.ts', oldText: 'MARK', newText: 'foo' });
     expect(r.editedLines).toEqual({ start: 4, count: 1 });
   });
 });
@@ -132,15 +124,15 @@ describe('file_read：超限文件给了行范围仍可读', () => {
   const big = Array.from({ length: 500 }, (_, i) => `line-${i + 1}`).join('\n');
 
   it('不给行范围 → 仍按 maxReadSize 拦下', async () => {
-    const { call } = setup({ 'workspace:/big.log': big }, 64);
-    const r = await call('file_read', { path: 'workspace:/big.log' });
+    const { call } = setup({ '/zz/big.log': big }, 64);
+    const r = await call('file_read', { path: 'big.log' });
     expect(r.error).toMatch(/文件过大/);
     expect(r.content).toBeUndefined();
   });
 
   it('给了行范围 → 按行流式读，不再撞闸', async () => {
-    const { call } = setup({ 'workspace:/big.log': big }, 64);
-    const r = await call('file_read', { path: 'workspace:/big.log', startLine: 100, endLine: 103 });
+    const { call } = setup({ '/zz/big.log': big }, 64);
+    const r = await call('file_read', { path: 'big.log', startLine: 100, endLine: 103 });
     expect(r.error).toBeUndefined();
     expect(r.startLine).toBe(100);
     expect(r.endLine).toBe(103);
@@ -148,17 +140,17 @@ describe('file_read：超限文件给了行范围仍可读', () => {
   });
 
   it('行范围内容超过字节上限 → 截断并给出提示，而非报错', async () => {
-    const { call } = setup({ 'workspace:/big.log': big }, 30);
-    const r = await call('file_read', { path: 'workspace:/big.log', startLine: 1, endLine: 500 });
+    const { call } = setup({ '/zz/big.log': big }, 30);
+    const r = await call('file_read', { path: 'big.log', startLine: 1, endLine: 500 });
     expect(r.error).toBeUndefined();
     expect(r.truncated).toBe(true);
     expect(r.endLine).toBeLessThan(500);
   });
 
   it('单行本身超过上限 → 按字节截断返回该行并说明，而非空内容加无效建议', async () => {
-    const files = { 'workspace:/min.js': `${'x'.repeat(5000)}\n` };
+    const files = { '/zz/min.js': `${'x'.repeat(5000)}\n` };
     const { call } = setup(files, 100);
-    const r = await call('file_read', { path: 'workspace:/min.js', startLine: 1, endLine: 1 });
+    const r = await call('file_read', { path: 'min.js', startLine: 1, endLine: 1 });
     expect(r.error).toBeUndefined();
     expect(r.truncated).toBe(true);
     expect(r.content).toBe(`1\t${'x'.repeat(100)}`);
@@ -166,8 +158,8 @@ describe('file_read：超限文件给了行范围仍可读', () => {
   });
 
   it('小文件按行范围读时仍给出准确 totalLines', async () => {
-    const { call } = setup({ 'workspace:/small.txt': 'a\nb\nc\nd' });
-    const r = await call('file_read', { path: 'workspace:/small.txt', startLine: 2, endLine: 3 });
+    const { call } = setup({ '/zz/small.txt': 'a\nb\nc\nd' });
+    const r = await call('file_read', { path: 'small.txt', startLine: 2, endLine: 3 });
     expect(r.totalLines).toBe(4);
     expect(r.content).toBe('2\tb\n3\tc');
   });
@@ -175,9 +167,9 @@ describe('file_read：超限文件给了行范围仍可读', () => {
 
 describe('file_read：整篇与行范围两条路径同一行数口径', () => {
   it('结尾换行不算多一行：整篇 totalLines / endLine 与行范围一致', async () => {
-    const { call } = setup({ 'workspace:/nl.txt': 'a\nb\n' });
-    const whole = await call('file_read', { path: 'workspace:/nl.txt' });
-    const ranged = await call('file_read', { path: 'workspace:/nl.txt', startLine: 1, endLine: 10 });
+    const { call } = setup({ '/zz/nl.txt': 'a\nb\n' });
+    const whole = await call('file_read', { path: 'nl.txt' });
+    const ranged = await call('file_read', { path: 'nl.txt', startLine: 1, endLine: 10 });
     expect(ranged.totalLines).toBe(2);
     expect(whole.totalLines).toBe(2);
     expect(whole.endLine).toBe(2);
@@ -185,9 +177,9 @@ describe('file_read：整篇与行范围两条路径同一行数口径', () => {
   });
 
   it('CRLF 文件整篇读：行内容不带 \\r，行数与行范围一致', async () => {
-    const { call } = setup({ 'workspace:/crlf.txt': 'a\r\nb\r\nc' });
-    const whole = await call('file_read', { path: 'workspace:/crlf.txt' });
-    const ranged = await call('file_read', { path: 'workspace:/crlf.txt', startLine: 1, endLine: 10 });
+    const { call } = setup({ '/zz/crlf.txt': 'a\r\nb\r\nc' });
+    const whole = await call('file_read', { path: 'crlf.txt' });
+    const ranged = await call('file_read', { path: 'crlf.txt', startLine: 1, endLine: 10 });
     expect(whole.totalLines).toBe(3);
     expect(ranged.totalLines).toBe(3);
     expect(whole.content).toBe('1\ta\n2\tb\n3\tc');
@@ -195,9 +187,9 @@ describe('file_read：整篇与行范围两条路径同一行数口径', () => {
   });
 
   it('空文件：整篇与行范围都是 0 行（此前整篇会报 1 行、内容为一个空行）', async () => {
-    const { call } = setup({ 'workspace:/empty.txt': '' });
-    const whole = await call('file_read', { path: 'workspace:/empty.txt' });
-    const ranged = await call('file_read', { path: 'workspace:/empty.txt', startLine: 1, endLine: 10 });
+    const { call } = setup({ '/zz/empty.txt': '' });
+    const whole = await call('file_read', { path: 'empty.txt' });
+    const ranged = await call('file_read', { path: 'empty.txt', startLine: 1, endLine: 10 });
     expect(whole.totalLines).toBe(0);
     expect(whole.endLine).toBe(0);
     expect(whole.content).toBe('');

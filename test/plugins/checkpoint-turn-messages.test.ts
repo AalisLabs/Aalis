@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,6 +30,7 @@ import {
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { fullCredential, storageDirsIn } from '../fixtures/reach.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -89,6 +90,7 @@ describe('连对话回滚只删这一轮的消息', () => {
     if (room) await seedRooms(app.bind({ memory }).memory.use, { [session]: undefined });
     await app.plugin(sessionManagerPlugin, {});
     await app.plugin(sessionSettingsPlugin, {});
+    await pluginsSettled(app);
     for (const name of [checkpointPlugin.name, agentPlugin.name, toolsPlugin.name]) {
       expect(app.plugins.getPlugin(name)?.state, `${name} 未激活`).toBe('active');
     }
@@ -177,6 +179,7 @@ describe('连对话回滚只删这一轮的消息', () => {
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
     await app.plugin(sessionManagerPlugin, {});
+    await pluginsSettled(app);
     const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
     let turnId: string | undefined;
     host.hooks.use.middleware('agent:turn:before', async (data, next) => {
@@ -215,6 +218,7 @@ describe('会话的时钟跑在墙钟前面', () => {
     await app.plugin(messageArchivePlugin, { debugLogs: false });
     await app.plugin(agentPlugin, { systemPrompt: 'test' });
     await app.plugin(sessionManagerPlugin, {});
+    await pluginsSettled(app);
     const host = app.bind({ agent: agentService, hooks, memory, checkpoint });
     let turnId: string | undefined;
     host.hooks.use.middleware('agent:turn:before', async (data, next) => {
@@ -260,6 +264,7 @@ describe('停机时还在跑的回合', () => {
         },
       }),
     );
+    await pluginsSettled(app);
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
     // 默认动作不落定：这一轮停机时还在跑
     void app
@@ -325,6 +330,7 @@ describe('停机时还在跑的回合', () => {
         },
       }),
     );
+    await pluginsSettled(app);
     expect(app.plugins.getPlugin('zz-late-turn')?.state).toBe('active');
 
     await app.stop();
@@ -341,7 +347,7 @@ describe('记忆的提供者在一轮进行中停用', () => {
     ['改了文件的一轮', true],
     ['只有对话的一轮', false],
   ])('这一轮结束后提供者又启用：连对话回滚删掉这一轮的消息（%s）', async (_name, editsFile) => {
-    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
     apps.push(app);
@@ -369,6 +375,7 @@ describe('记忆的提供者在一轮进行中停用', () => {
     );
     await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const host = app.bind({ hooks, storage, checkpoint });
+    const credential = fullCredential();
     const input = { message: { content: '<A>', sessionId: SESSION, platform: 'test' } };
     const reached = deferred();
     const ended = deferred();
@@ -376,7 +383,8 @@ describe('记忆的提供者在一轮进行中停用', () => {
       'agent:turn:before',
       { turnId: 'zz-turn', sessionId: SESSION, inputs: [input] },
       async () => {
-        if (editsFile) await host.storage.use.writeFile('workspace:/a.txt', 'x');
+        if (editsFile)
+          await host.storage.use.local!(credential).writeFile(join(storageDirsIn(base).workspace, 'a.txt'), 'x');
         stored.push({
           role: 'user',
           content: '<A>',
@@ -396,7 +404,7 @@ describe('记忆的提供者在一轮进行中停用', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     expect(result).toMatchObject({ chatDeleted: true, deletedMessages: 1 });
     expect(stored).toEqual([]);
   });
@@ -408,12 +416,13 @@ describe('记忆的提供者自己撤回登记', () => {
 
   /** 存储、一个能自己撤回登记的记忆提供者与 checkpoint；消息存在提供者之外 */
   async function world() {
-    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
+    const file = join(storageDirsIn(base).workspace, 'a.txt');
     await app.plugin(storageLocalPlugin, {});
     const stored: Array<Message & { timestamp: number }> = [];
     let withdraw = (): void => {};
@@ -432,6 +441,7 @@ describe('记忆的提供者自己撤回登记', () => {
     );
     await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const host = app.bind({ hooks, storage, checkpoint });
+    const credential = fullCredential();
     /** 跑一轮：写一个文件、记一条属于这一轮的消息，到 gate 落定才结束 */
     const turn = (gate: Promise<void>, reached = deferred()) => ({
       reached: reached.promise,
@@ -443,7 +453,7 @@ describe('记忆的提供者自己撤回登记', () => {
           inputs: [{ message: { content: '<A>', sessionId: SESSION, platform: 'test' } }],
         },
         async () => {
-          await host.storage.use.writeFile('workspace:/a.txt', 'x');
+          await host.storage.use.local!(credential).writeFile(file, 'x');
           stored.push({
             role: 'user',
             content: '<A>',
@@ -461,11 +471,11 @@ describe('记忆的提供者自己撤回登记', () => {
         () => true,
         () => false,
       );
-    return { app, host, turn, written, withdraw: () => withdraw() };
+    return { app, host, credential, turn, written, withdraw: () => withdraw() };
   }
 
   it('一轮进行中撤回：这一轮的清单照样落盘，提供者回来之后改过的文件回滚得了；提交时没取到这一轮的消息，对话不报删成', async () => {
-    const { app, host, turn, written, withdraw } = await world();
+    const { app, host, credential, turn, written, withdraw } = await world();
     const ended = deferred();
     const running = turn(ended.promise);
     await running.reached;
@@ -480,22 +490,22 @@ describe('记忆的提供者自己撤回登记', () => {
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('active');
     expect(await written()).toBe(true);
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
-    expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
+    expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
     expect(await written()).toBe(false);
   });
 
   it('连对话回滚途中撤回：文件照样回滚完，删不了消息报在结果里，不抛', async () => {
-    const { host, turn, written, withdraw } = await world();
+    const { host, credential, turn, written, withdraw } = await world();
     await turn(Promise.resolve()).done;
     expect(await written()).toBe(true);
 
-    const rolling = host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const rolling = host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     withdraw();
     const result = await rolling;
     expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0 });
-    expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('删除消息失败') }]);
+    expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('删除消息失败') }]);
     expect(await written()).toBe(false);
   });
 });
@@ -506,12 +516,13 @@ describe('连对话回滚读要删的各条', () => {
    * mongodb 的 rangeQueryLimit），throws 为真时抓取被拒，absent 为真时记忆后端没有这个方法
    */
   async function world(range: { limit?: number; throws?: boolean; absent?: boolean } = {}) {
-    const base = mkdtempSync(join(tmpdir(), 'aalis-cp-turn-'));
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-turn-')));
     dirs.push(base);
     const app = new App({ logLevel: 'error' });
     apps.push(app);
     await registerHubs(app);
     provideHostPaths(app, base);
+    const file = join(storageDirsIn(base).workspace, 'a.txt');
     await app.plugin(storageLocalPlugin, {});
     const stored: Array<Message & { timestamp: number }> = [];
     const getMessagesBySessionRange = async (_sessionId: string, from: number, to: number) => {
@@ -536,18 +547,19 @@ describe('连对话回滚读要删的各条', () => {
     );
     await app.plugin(checkpointPlugin, { rootDir: 'data:/checkpoints', coverage: 'all', keepSessions: 0 });
     const host = app.bind({ hooks, storage, checkpoint });
+    const credential = fullCredential();
     /** 跑一轮：输入是 inputs（带归档的那一条），轮里写一个文件，再做 during */
     const turn = (inputs: Array<{ message: IncomingMessage; archived?: Message }>, during: () => void = () => {}) =>
       host.hooks.use.run('agent:turn:before', { turnId: 'zz-turn', sessionId: SESSION, inputs }, async () => {
-        await host.storage.use.writeFile('workspace:/a.txt', 'x');
+        await host.storage.use.local!(credential).writeFile(file, 'x');
         during();
       });
-    return { host, stored, turn };
+    return { host, credential, stored, turn, file };
   }
   const say = (content: string): IncomingMessage => ({ content, sessionId: SESSION, platform: 'test' });
 
   it('要删的各条之间隔着超过按时间段一次取得到的条数：删掉的各条照样都在结果里', async () => {
-    const { host, stored, turn } = await world({ limit: 3 });
+    const { host, credential, stored, turn } = await world({ limit: 3 });
     // 群里的输入一到就记，比这一轮开始早得多；之后别人又说了几句，都在这一轮开始之前
     const early = Date.now() - 10_000;
     const input = { role: 'user' as const, content: '<A>', timestamp: early };
@@ -560,20 +572,20 @@ describe('连对话回滚读要删的各条', () => {
     };
     await turn([{ message: say('<A>'), archived: input }], () => stored.push({ ...reply, timestamp: Date.now() }));
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     expect(result.chatDeleted).toBe(true);
     expect(result.removedMessages.map(m => m.content)).toEqual(['<A>', '<回复>']);
     expect(stored.map(m => m.content)).toEqual(['<别人1>', '<别人2>', '<别人3>', '<别人4>']);
   });
 
   it('一到就记下的输入补写失败（只有 recordedAt、没有归档的那一条）：按记下的时间戳照样删掉，不多删别人的', async () => {
-    const { host, stored, turn } = await world();
+    const { host, credential, stored, turn } = await world();
     const early = Date.now() - 10_000;
     stored.push({ role: 'user', content: '<A>', timestamp: early });
     stored.push({ role: 'user', content: '<别人>', timestamp: early + 1 });
     await turn([{ message: { ...say('<A>'), recordedAt: early } }]);
 
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     expect(result.chatDeleted).toBe(true);
     expect(result.removedMessages.map(m => m.content)).toEqual(['<A>']);
     expect(stored.map(m => m.content)).toEqual(['<别人>']);
@@ -583,18 +595,18 @@ describe('连对话回滚读要删的各条', () => {
     ['抓取被拒', { throws: true }],
     ['记忆后端没有按时间段取消息的方法', { absent: true }],
   ])('提交时没取到这一轮的消息（%s）：对话不报删成，写明原因；文件照样回滚', async (_name, range) => {
-    const { host, turn } = await world(range);
+    const { host, credential, turn, file } = await world(range);
     await turn([{ message: say('<A>') }]);
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     expect(result).toMatchObject({ ok: false, chatDeleted: false, deletedMessages: 0, restored: [] });
-    expect(result.deleted).toEqual(['workspace:/a.txt']);
-    expect(toSource(result.errors)).toEqual([{ uri: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
+    expect(result.deleted).toEqual([file]);
+    expect(toSource(result.errors)).toEqual([{ path: '', reason: expect.stringContaining('没取到这一轮的消息') }]);
   });
 
   it('这一轮没有消息：对话报删成，删了 0 条', async () => {
-    const { host, turn } = await world();
+    const { host, credential, turn } = await world();
     await turn([{ message: say('<A>') }]);
-    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn');
+    const result = await host.checkpoint.use.rollbackWithChat(SESSION, 'zz-turn', credential);
     expect(result).toMatchObject({ ok: true, chatDeleted: true, deletedMessages: 0, errors: [] });
   });
 });

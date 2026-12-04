@@ -1,6 +1,7 @@
 import { llm } from '../../packages/api-llm/src/index.js';
 import { platform } from '../../packages/api-platform/src/index.js';
 import { processService } from '../../packages/api-process/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
@@ -20,7 +21,7 @@ import { sessionTableManager } from './session-table.js';
 import { makeToolRegistry } from './tool-registry.js';
 
 // ════════════════════════════════════════════════════════════
-// 逐个启动工具插件，看它登记了什么：每个插件单独一个 App，存储是内存替身，进程服务、会话管理（空会话表）、会话设置（不带值）、
+// 逐个启动工具插件，看它登记了什么：每个插件单独一个 App，存储是内存替身，进程服务、触及、会话管理（空会话表）、会话设置（不带值）、
 // 网关与 agent 是空替身（只为让要它们的插件激活），WebUI 是测试台，另有真的 cron-engine（定时与编排要它）与网络服务（默认配置）。
 // 要别的服务的插件由 Around 在激活之前或之后另做。
 // ════════════════════════════════════════════════════════════
@@ -71,6 +72,7 @@ export function toolPlugins() {
       host.provide.use(tools, registry);
       host.provide.use(storage, memoryStorage(new Map()));
       host.provide.use(processService, {} as never);
+      host.provide.use(reach, {} as never);
       const pages = pageHost();
       hosts.push(pages);
       host.provide.use(webuiServer, pages.service);

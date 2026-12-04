@@ -29,6 +29,8 @@ export default defineLocale<Source>()({
   notSnapshotDirectory: 'Not snapshotted (a directory, or reading failed)',
   tooLarge: 'File too large ({size} > {max})',
   noCheckpoint: 'The checkpoint does not exist',
+  noLocalFiles:
+    'Not written back: no reach credential from whoever is rewinding, or the storage has no local file view',
   noDeleteByTimestamps: 'The current memory backend does not support deleteMessagesByTimestamps',
   deleteMessagesFailed: 'Deleting messages failed: {error}',
   messagesNotCaptured:

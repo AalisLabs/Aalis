@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { sep } from 'node:path';
 import type { CheckpointService, RollbackResult, RollbackWithChatResult } from '@aalis/api-checkpoint';
 import type { MemoryService } from '@aalis/api-memory';
+import type { ReachCredential } from '@aalis/api-reach';
 import { isStorageNotFound, isStorageUri, type StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
@@ -9,19 +11,13 @@ import { type Message, WellKnownMetadataKeys } from '@aalis/schema-message';
 import { type CheckpointConfig, configSchema } from './config.js';
 import { t } from './texts.js';
 
-/**
- * 不记录的根类型：多会话/多平台共享写入区（data、pluginData、logs）、回合结束前就清掉的临时目录与缓存（tmp、cache），
- * 以及 self 根（self）：现在任何会话都能经工具写技能、人设，写入没有会话归属，
- * 与 data 同理不记录；等访问层限定只有 owner 的干净线程能写 self 之后，再按计划书给它记录。
- */
-const UNPROTECTED_ROOT_KINDS: ReadonlySet<string> = new Set(['data', 'tmp', 'cache', 'pluginData', 'logs', 'self']);
-
 interface CheckpointFileRecord {
-  uri: string;
+  /** 真实路径 */
+  path: string;
   /** write=覆盖已有, write-new=新创建, delete=删除, rename=改名或移动 */
   action: 'write' | 'write-new' | 'delete' | 'rename';
-  /** rename 的目标 URI（回滚时原路移回；存储实现没给目标时缺省） */
-  toUri?: string;
+  /** rename 的目标路径（回滚时原路移回；存储实现没给目标时缺省） */
+  toPath?: string;
   /** 原始大小（有快照时） */
   originalSize?: number;
   /** 备份文件名（相对于回合目录） */
@@ -55,11 +51,11 @@ interface TurnSummary {
   startedAt: number;
   endedAt?: number;
   fileCount: number;
-  /** 前 3 个文件的 URI */
+  /** 前 3 个文件的路径 */
   filesPreview: string[];
 }
 
-/** 进行中的回合：清单 + 本回合已快照的 uri（去重）+ 备份文件计数器 */
+/** 进行中的回合：清单 + 本回合已快照的路径（去重）+ 备份文件计数器 */
 interface ActiveTurn {
   manifest: TurnManifest;
   /** 这一轮收下的各条输入记在会话历史里的时间戳，提交时取：群里一到就记的输入不带回合 id，按回合 id 认不出 */
@@ -70,6 +66,8 @@ interface ActiveTurn {
 
 interface ServiceConfig {
   rootUri: string;
+  /** 数据目录的 tmp 的真实路径：它下面的改动不记 */
+  tmpDir: string;
   maxFileSize: number;
   keepSessions: number;
   keepTurns: number;
@@ -78,13 +76,13 @@ interface ServiceConfig {
 /**
  * Checkpoint 服务实现
  *
- * 在一轮对话期间记录受控存储中的写入/删除/重命名操作（data / tmp / cache / pluginData /
- * logs / self 这几类共享根、临时根与 self 根除外，见 beforeMutate），
- * 在改动发生前自动备份原始文件内容，使用户可以一键回滚整轮操作。
+ * 在一轮对话期间按真实路径记录经存储的本机文件视图做的写入、删除与移动（数据目录的 tmp 下的除外，见 beforeMutate），
+ * 在改动发生前自动备份原始文件内容，使用户可以一键回滚整轮操作。备份与清单经存储的内部地址存放。
  *
  * 协作模型：
- * - plugin-storage-local 在执行 writeFile/delete/rename 之前先探测 checkpoint 服务，
+ * - plugin-storage-local 的本机文件视图在执行写入、删除、移动之前先探测 checkpoint 服务，
  *   在场就调它的 `beforeMutate(...)` 留一次快照机会。
+ * - 回滚经回滚方交来的触及凭据开的本机文件视图写回，按凭据此刻的判定。
  * - 本插件在 `agent:turn:before` 里用 agent 给的 turnId 把这一轮包进 `runTurn`：回合的异步上下文里发生的改动
  *   记进这一轮，回合执行完毕（含被下游拦下、出错）即提交。
  * - 命令与外部工具的副作用不经存储，不在本服务保护范围内（回滚对话框写明）。
@@ -187,35 +185,28 @@ export class CheckpointServiceImpl implements CheckpointService {
   // ──────────── beforeMutate ────────────
 
   async beforeMutate(
-    uri: string,
+    path: string,
     op: 'write' | 'delete' | 'rename',
     loadOriginal: () => Promise<{ data: Buffer; size: number } | null>,
-    toUri?: string,
+    toPath?: string,
   ): Promise<void> {
     // 只记进写入所在的那一轮：异步上下文带着的回合还没结束才算。回合外的改动（WebUI 发起的回滚、别的插件在后台的写入）
     // 不属于任何一轮；回合里发起的异步任务在回合提交之后才写入的仍带着这一轮的上下文，改动也已不属于任何一轮。存储每次写入
     // 都会调到这里，这些写入先在这一步返回
     const turn = this.scope.getStore();
     if (!turn || this.turns.get(turn.manifest.turnId) !== turn) return;
-    // 自身根下的写入（blob / manifest）不快照：storage 的写前钩子会把它们递归送回这里，
-    // 而 blob 此刻在磁盘上尚不存在 → 会给自己记一条 write-new 假记录，且排在真实条目之前，
-    // 回滚时先删备份再读同一 blob → ENOENT，覆盖/删除类恢复必败。
-    if (this.isOwnUri(uri)) return;
-    // data / pluginData / logs 是多会话、多平台共享的写入区：既有别处落盘的附件与插件状态，也有本回合自己
-    // 经工具产生的图片，回滚这些会误删别人刚落盘的文件、把插件状态写回旧版，故整根不记录（这些改动不可回滚）；
-    // self 根现在任何会话都能写，同理不记录；
-    // tmp、cache 是回合结束前就清掉的临时目录与缓存，记录只会让回滚必报 ENOENT。
-    // 其余根（workspace 与用户自建的 custom 等）照常记录。
-    if (this.isUnprotectedRootUri(uri)) return;
-    // 去重按 uri，但 rename 不能因此被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时，
+    // 数据目录的 tmp 下（各会话的临时区）是临时文件：清理不经检查点，记了回滚只会报找不到。移动的一端在它外面就记：移进来的
+    // 要能撤掉，移出去的要能移回
+    if (this.inTmp(path) && (toPath === undefined || this.inTmp(toPath))) return;
+    // 去重按路径，但 rename 不能因此被吞掉：同一回合里「先 write/改写 f，再把 f 移走」时，
     // f 已快照过 → 移动整条不记入 → 回滚照 write 条目去写/删源端（ENOENT），文件还留在目标端。
     // 对这种回合补记一条不带 blob 的 rename（内容已由更早的条目备份，不重复备份）：
     // LIFO 回滚先由它把目标移回源端，再由更早的 write/write-new 条目恢复原文或删除。
-    if (turn.snapshotted.has(uri)) {
-      if (op === 'rename' && toUri) turn.manifest.files.push({ uri, action: 'rename', toUri });
+    if (turn.snapshotted.has(path)) {
+      if (op === 'rename' && toPath) turn.manifest.files.push({ path, action: 'rename', toPath });
       return;
     }
-    turn.snapshotted.add(uri);
+    turn.snapshotted.add(path);
 
     let original: { data: Buffer; size: number } | null = null;
     // 「读不出来」必须与「本就不存在」区分：前者记成 write-new 的话，回滚会把一个回合
@@ -225,23 +216,23 @@ export class CheckpointServiceImpl implements CheckpointService {
       original = await loadOriginal();
     } catch (err) {
       loadFailed = true;
-      this.logger.warn(`checkpoint 加载原文件失败 ${uri}: ${(err as Error).message}`);
+      this.logger.warn(`checkpoint 加载原文件失败 ${path}: ${(err as Error).message}`);
     }
 
     // 情况 1：write 且原文件不存在 → 标记为新创建（回滚时需要删除）；
     // 情况 2：delete/rename 拿不到内容（目录，或读取失败）→ 仍要记一条：
     //   否则目录递归删除零记录，UI 却照样渲染「回滚本轮对话（含文件）」并报回滚完成。
-    //   rename 有 toUri 时回滚仍能原路移回；delete 则如实标为不可回滚。
+    //   rename 有 toPath 时回滚仍能原路移回；delete 则如实标为不可回滚。
     if (!original) {
       if (op === 'write' && !loadFailed) {
-        turn.manifest.files.push({ uri, action: 'write-new' });
+        turn.manifest.files.push({ path, action: 'write-new' });
       } else {
         // 读取失败的 write 记成 'write' + skipped：回滚时落到 skipped 分支如实报
         // 「不可回滚」并计入 errors，而不是当作本回合新建删掉。
         turn.manifest.files.push({
-          uri,
+          path,
           action: op,
-          toUri,
+          toPath,
           skipped: loadFailed ? t('notSnapshotUnreadable') : t('notSnapshotDirectory'),
         });
       }
@@ -250,9 +241,9 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 情况 3：过大 → 跳过快照但记录为「skipped」
     if (original.size > this.cfg.maxFileSize) {
       turn.manifest.files.push({
-        uri,
+        path,
         action: op,
-        toUri,
+        toPath,
         originalSize: original.size,
         skipped: t('tooLarge', { size: original.size, max: this.cfg.maxFileSize }),
       });
@@ -263,12 +254,18 @@ export class CheckpointServiceImpl implements CheckpointService {
     const turnDir = this.turnDir(turn.manifest.sessionId, turn.manifest.turnId);
     await this.storage.writeFile(joinUri(turnDir, `blobs/${blobName}`), original.data);
     turn.manifest.files.push({
-      uri,
+      path,
       action: op,
-      toUri,
+      toPath,
       originalSize: original.size,
       blob: blobName,
     });
+  }
+
+  /** 在数据目录的 tmp 下（含它本身） */
+  private inTmp(path: string): boolean {
+    const { tmpDir } = this.cfg;
+    return path === tmpDir || path.startsWith(tmpDir.endsWith(sep) ? tmpDir : `${tmpDir}${sep}`);
   }
 
   // ──────────── 查询 ────────────
@@ -280,7 +277,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       startedAt: manifest.startedAt,
       endedAt: manifest.endedAt,
       fileCount: manifest.files.length,
-      filesPreview: manifest.files.slice(0, 3).map(f => f.uri),
+      filesPreview: manifest.files.slice(0, 3).map(f => f.path),
     }));
     summaries.sort((a, b) => b.startedAt - a.startedAt);
     return summaries;
@@ -338,17 +335,19 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   // ──────────── 回滚 ────────────
 
-  async rollback(sessionId: string, turnId: string): Promise<RollbackResult> {
+  async rollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult> {
     const manifest = await this.getManifest(sessionId, turnId);
     if (!manifest) {
       return {
         ok: false,
         restored: [],
         deleted: [],
-        errors: [{ uri: '', reason: t('noCheckpoint') }],
+        errors: [{ path: '', reason: t('noCheckpoint') }],
         alsoChangedBy: [],
       };
     }
+    // 写回按回滚方此刻能改的范围：经它的凭据开本机文件视图，写不了的照实报错，不另开后门
+    const files = credential && this.storage.local?.(credential);
     const result: RollbackResult = {
       ok: true,
       restored: [],
@@ -362,51 +361,55 @@ export class CheckpointServiceImpl implements CheckpointService {
     // 例：`move a.txt -> b.txt` 后又改写 b.txt，正序回滚先把 b 移回 a，再把 b 的快照写回，
     // b.txt 又冒出来；逆序则先把 b 还原成改写前内容，再整体移回 a，磁盘回到回合开始的样子。
     for (const file of [...manifest.files].reverse()) {
+      if (!files) {
+        result.errors.push({ path: file.path, reason: t('noLocalFiles') });
+        continue;
+      }
       try {
         if (file.action === 'write-new') {
-          // 新创建的文件 → 删除。已不存在即期望状态已达成（本回合新建后又删掉：delete 条目被按 URI
+          // 新创建的文件 → 删除。已不存在即期望状态已达成（本回合新建后又删掉：delete 条目被按路径
           // 去重吞掉，只剩这条 write-new），不算失败。
           try {
-            await this.storage.delete(file.uri);
-            result.deleted.push(file.uri);
+            await files.delete(file.path);
+            result.deleted.push(file.path);
           } catch (delErr) {
             if (!isStorageNotFound(delErr)) throw delErr;
           }
-        } else if (file.action === 'rename' && file.toUri) {
+        } else if (file.action === 'rename' && file.toPath) {
           // 改名/移动 → 优先原路移回：目录与超限大文件也能复原，且不会在目标端留一份重复。
-          // 移不动（目标已被占、后端 move 失败等）才回落到「写回源端 + 删目标」。
+          // 移不动（目标已被占、移动失败等）才回落到「写回源端 + 删目标」。
           try {
-            await this.storage.move(file.toUri, file.uri);
-            result.restored.push(file.uri);
+            await files.move(file.toPath, file.path);
+            result.restored.push(file.path);
           } catch (moveErr) {
             if (!file.blob) throw moveErr;
             const data = await this.storage.readFile(joinUri(turnDir, `blobs/${file.blob}`));
-            await this.storage.writeFile(file.uri, Buffer.from(data as Uint8Array));
-            result.restored.push(file.uri);
+            await files.writeFile(file.path, Buffer.from(data as Uint8Array));
+            result.restored.push(file.path);
             // 源端复原即算成功；删目标是善后动作，单独 try：目标已不在（ENOENT——重复回滚、
             // 别处已清）就是期望状态，才忽略；其它失败（权限被拒等）如实入 errors，也不谎报 deleted。
             try {
-              await this.storage.delete(file.toUri);
-              result.deleted.push(file.toUri);
+              await files.delete(file.toPath);
+              result.deleted.push(file.toPath);
             } catch (delErr) {
               const reason = textOf(delErr);
               if (isStorageNotFound(delErr)) {
-                this.logger.debug(`回滚善后：目标 ${file.toUri} 已不在，跳过删除: ${toSource(reason)}`);
+                this.logger.debug(`回滚善后：目标 ${file.toPath} 已不在，跳过删除: ${toSource(reason)}`);
               } else {
-                result.errors.push({ uri: file.toUri, reason });
+                result.errors.push({ path: file.toPath, reason });
               }
             }
           }
         } else if (file.skipped) {
           // 跳过快照的，无法恢复
-          result.errors.push({ uri: file.uri, reason: file.skipped });
+          result.errors.push({ path: file.path, reason: file.skipped });
         } else if (file.blob) {
           const data = await this.storage.readFile(joinUri(turnDir, `blobs/${file.blob}`));
-          await this.storage.writeFile(file.uri, Buffer.from(data as Uint8Array));
-          result.restored.push(file.uri);
+          await files.writeFile(file.path, Buffer.from(data as Uint8Array));
+          result.restored.push(file.path);
         }
       } catch (err) {
-        result.errors.push({ uri: file.uri, reason: textOf(err) });
+        result.errors.push({ path: file.path, reason: textOf(err) });
       }
     }
     if (result.errors.length > 0) result.ok = false;
@@ -419,14 +422,14 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 分不出先后，按算处理：多列一轮只是多一句如实的提示，漏列会让回滚悄悄撤掉别人的改动。
    */
   private async alsoChangedBy(target: TurnManifest): Promise<RollbackResult['alsoChangedBy']> {
-    const touched = (m: TurnManifest) => new Set(m.files.flatMap(f => (f.toUri ? [f.uri, f.toUri] : [f.uri])));
+    const touched = (m: TurnManifest) => new Set(m.files.flatMap(f => (f.toPath ? [f.path, f.toPath] : [f.path])));
     const running = [...this.turns.values()].map(t => t.manifest).filter(m => m.sessionId === target.sessionId);
     const others = [...(await this.manifests(target.sessionId)), ...running]
       .filter(m => m.turnId !== target.turnId && !(m.endedAt !== undefined && m.endedAt < target.startedAt))
       .sort((a, b) => a.startedAt - b.startedAt)
-      .map(m => ({ turnId: m.turnId, uris: touched(m) }));
+      .map(m => ({ turnId: m.turnId, paths: touched(m) }));
     return [...touched(target)]
-      .map(uri => ({ uri, turnIds: others.filter(o => o.uris.has(uri)).map(o => o.turnId) }))
+      .map(path => ({ path, turnIds: others.filter(o => o.paths.has(path)).map(o => o.turnId) }))
       .filter(entry => entry.turnIds.length > 0);
   }
 
@@ -446,14 +449,18 @@ export class CheckpointServiceImpl implements CheckpointService {
     this._emitHistoryChanged = deps.emitHistoryChanged;
   }
 
-  async rollbackWithChat(sessionId: string, turnId: string): Promise<RollbackWithChatResult> {
+  async rollbackWithChat(
+    sessionId: string,
+    turnId: string,
+    credential?: ReachCredential,
+  ): Promise<RollbackWithChatResult> {
     const manifest = await this.getManifest(sessionId, turnId);
     if (!manifest) {
       return {
         ok: false,
         restored: [],
         deleted: [],
-        errors: [{ uri: '', reason: t('noCheckpoint') }],
+        errors: [{ path: '', reason: t('noCheckpoint') }],
         alsoChangedBy: [],
         deletedMessages: 0,
         removedMessages: [],
@@ -461,7 +468,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       };
     }
     // 先执行文件回滚
-    const fileResult = await this.rollback(sessionId, turnId);
+    const fileResult = await this.rollback(sessionId, turnId, credential);
     const result: RollbackWithChatResult = {
       ...fileResult,
       deletedMessages: 0,
@@ -471,7 +478,7 @@ export class CheckpointServiceImpl implements CheckpointService {
 
     const timestamps = manifest.messageTimestamps;
     if (timestamps === undefined) {
-      result.errors.push({ uri: '', reason: t('messagesNotCaptured') });
+      result.errors.push({ path: '', reason: t('messagesNotCaptured') });
       result.ok = false;
       return result;
     }
@@ -485,7 +492,7 @@ export class CheckpointServiceImpl implements CheckpointService {
     try {
       const memory = this._memory?.use;
       if (!memory || typeof memory.deleteMessagesByTimestamps !== 'function') {
-        result.errors.push({ uri: '', reason: t('noDeleteByTimestamps') });
+        result.errors.push({ path: '', reason: t('noDeleteByTimestamps') });
         result.ok = false;
         return result;
       }
@@ -499,7 +506,7 @@ export class CheckpointServiceImpl implements CheckpointService {
       result.removedMessages = removed;
       result.chatDeleted = true;
     } catch (err) {
-      result.errors.push({ uri: '', reason: t('deleteMessagesFailed', { error: textOf(err) }) });
+      result.errors.push({ path: '', reason: t('deleteMessagesFailed', { error: textOf(err) }) });
       result.ok = false;
       return result;
     }
@@ -571,28 +578,6 @@ export class CheckpointServiceImpl implements CheckpointService {
     return joinUri(this.cfg.rootUri, `${encodeSegment(sessionId)}/${encodeSegment(turnId)}`);
   }
 
-  /** uri 是否落在本插件自己的 checkpoint 根下（blob / manifest） */
-  private isOwnUri(uri: string): boolean {
-    const root = this.cfg.rootUri;
-    return uri === root || uri.startsWith(root.endsWith('/') ? root : `${root}/`);
-  }
-
-  /**
-   * uri 是否落在不记录的根下（kind 见 UNPROTECTED_ROOT_KINDS）。根未列出、kind 不在集合内（workspace 与
-   * 用户自建的 custom / external / shared 等）、以及 listRoots 拿不到时都记录——宁可多记，不丢保护。
-   * 每次现算而不缓存：调用频率是「每次文件改动一次」，而 storage 重载可能改变根集合，缓存只会拿到陈旧的根名。
-   */
-  private isUnprotectedRootUri(uri: string): boolean {
-    const idx = uri.indexOf(':/');
-    if (idx <= 0) return false;
-    const rootName = uri.slice(0, idx);
-    try {
-      return this.storage.listRoots().some(r => r.name === rootName && UNPROTECTED_ROOT_KINDS.has(r.kind));
-    } catch {
-      return false;
-    }
-  }
-
   // ──────────── 会话级清理 ────────────
   // 与 plugin-commands / plugin-session-manager 的 memory:clear 调度对齐，
   // 避免 /clear 与 deleteSession 后 checkpoint 目录泄露。
@@ -641,9 +626,11 @@ function encodeSegment(s: string): string {
   return s.replace(/[^A-Za-z0-9._-]/g, c => `_${c.charCodeAt(0).toString(16)}`);
 }
 
-export function normalizeConfig(cfg: CheckpointConfig): ServiceConfig {
+/** tmpDir 是数据目录的 tmp 的真实路径 */
+export function normalizeConfig(cfg: CheckpointConfig, tmpDir: string): ServiceConfig {
   return {
     rootUri: resolveRootUri(cfg.rootDir),
+    tmpDir,
     maxFileSize: Math.max(1024, cfg.maxFileSize),
     keepSessions: Math.max(0, Math.floor(cfg.keepSessions)),
     keepTurns: Math.max(0, Math.floor(cfg.keepTurns)),

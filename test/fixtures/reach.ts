@@ -5,11 +5,13 @@ import {
   type ProtectedLists,
   protectedLists,
   type Reach,
+  type ReachCredential,
   type ReachDecision,
   type ReachInput,
   type ReachPaths,
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
+import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
 
 // 触及的纯函数只认字符串形式的真实路径，用例不碰磁盘：用户主目录 /u，实例数据目录 /u/.aalis，安装集是源码形态的 /opt/aalis。
@@ -85,4 +87,16 @@ function reasonCode(reason: { kind: string; target?: string }): string {
 /** 路径命中清单里的某一条 */
 export function inList(rules: readonly PathRule[], path: string, lists: ProtectedLists = LISTS): boolean {
   return rules.some(rule => matchesRule(rule, path, lists.platform));
+}
+
+/**
+ * 全权档的一张真凭据：命令在宿主上跑，读写一律放行，路径原样当真实路径。只关心存储与检查点、不关心判定的用例拿它开本机文件视图
+ */
+export function fullCredential(): ReachCredential {
+  return issueCredential(() => reachOf({ tier: 'full' }), {
+    userHome: USER,
+    instancePrefix: 'AALIS_',
+    loginEnv: async () => ({}),
+    canonical: async path => path,
+  });
 }

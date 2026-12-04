@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { HTTPRequest, Page } from 'puppeteer';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -46,7 +48,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 const EMBEDDING = '@aalis/plugin-embedding-openai';
 const VECTOR = '@aalis/plugin-memory-vector';
-const REPORT = 'workspace:/周报.md';
+/** 相对当前目录写：新会话在默认工作区里，当前目录是默认工作区目录 */
+const REPORT = '周报.md';
 const STEP = '整理周报';
 const COMMAND = 'sleep 30';
 /** 要批准的调用里写的原因 */
@@ -55,7 +58,7 @@ const GREETING = '你好，我在。这是一段慢慢流出来的回复，用�
 
 /** 用户的话里有这几个词时，这一轮先用工具搜索找工具、再调用它，工具返回后说收尾的那句 */
 const FLOWS: Record<string, { tool: string; args: Record<string, unknown>; reply: string }> = {
-  写周报: { tool: 'file_write', args: { path: REPORT, content: '# 周报\n', ...APPROVAL }, reply: '周报写好了。' },
+  写周报: { tool: 'file_write', args: { path: REPORT, content: '# 周报\n' }, reply: '周报写好了。' },
   排计划: {
     tool: 'manage_todo_list',
     args: { todoList: [{ id: 1, title: STEP, status: 'in-progress' }] },
@@ -156,7 +159,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
   const phone = width === 'phone';
   const { newSession, send, openPanel, openBackground } = onViewport(phone);
 
-  it('会话：流式回复；模型经工具搜索找到工具再调用，写文件要批准，回滚撤回写的文件；计划标签；压缩线；转后台的命令在「后台」里停掉；会话设置就地改', async () => {
+  it('会话：流式回复；模型经工具搜索找到工具再调用，回滚撤回写的文件；计划标签；压缩线；要批准的命令转后台、在「后台」里停掉；会话设置就地改', async () => {
     const stack = await start();
     const { page, problems } = await openWebui(e2e.browser, stack.origin, viewport, cleanups);
     await newSession(page);
@@ -171,16 +174,14 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await page.waitForSelector('::-p-aria(正在运行)', { hidden: true });
     await page.waitForSelector('::-p-aria(正在输出)', { hidden: true });
 
-    // 工具卡与审批：先用工具搜索找到写文件的工具，写文件等 owner 批准，卡上是路径与要写的内容
+    // 工具卡：先用工具搜索找到写文件的工具；工作区档里写会话的目录不用批准，文件落在默认工作区里
     await send(page, '写周报');
-    const card = await page.waitForSelector(aria('审批', 'region'));
-    expect(await card?.evaluate(element => element.textContent)).toContain(REPORT);
+    await page.waitForSelector(text('周报写好了。'));
     const lines = () => page.$$eval('.tool-line-text', cells => cells.map(cell => cell.textContent));
     expect(await lines()).toEqual(['调用 search_tools', `写入 ${REPORT}`]);
-    await page.locator(aria('批准', 'button')).click();
-    await page.waitForSelector(text('周报写好了。'));
-    const files = stack.app.bind({ storage }).storage.use;
-    expect(await files.readFile(REPORT, 'utf-8')).toBe('# 周报\n');
+    // WebUI 的会话在默认工作区，它是存储的 workspace 根
+    const report = join(await stack.app.bind({ storage }).storage.use.resolveLocalPath('workspace:/'), REPORT);
+    expect(readFileSync(report, 'utf-8')).toBe('# 周报\n');
 
     // 回滚：检查点记下了这一轮写的文件（平时藏着，悬停在这一轮上才出现，触屏上常显），回滚后文件没了
     const turn = (await page.$$('.turn:has(.turn-rewind)')).at(-1);
@@ -191,7 +192,7 @@ describe.each(Object.entries(VIEWPORTS))('%s', (width, viewport) => {
     await untilArmed();
     await page.locator(`${aria('回滚这一轮的文件改动？', 'dialog')} ${aria('回滚', 'button')}`).click();
     await toastSays(page, '已回滚：删除 1 个文件');
-    await expect(files.stat(REPORT)).rejects.toThrow();
+    expect(existsSync(report)).toBe(false);
 
     // 压缩线：用量取会话设置项「自动压缩线」，各层都没设时为默认 0.8
     const meter = await page.waitForSelector('[aria-label^="上下文已用"]');

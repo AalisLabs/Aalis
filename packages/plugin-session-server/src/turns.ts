@@ -11,6 +11,7 @@ import type { Events } from '@aalis/api-events';
 import { type GatewayService, inOrder, type Tails } from '@aalis/api-gateway';
 import type { InboundMedia } from '@aalis/api-media';
 import type { CompressionService } from '@aalis/api-memory';
+import type { ReachService } from '@aalis/api-reach';
 import type { SessionInfo } from '@aalis/api-session-manager';
 import type { SessionMethodParams, SessionPeer } from '@aalis/api-session-protocol';
 import type { StorageService } from '@aalis/api-storage';
@@ -38,6 +39,8 @@ interface TurnControlDeps {
   signal: AbortSignal;
   agent: ServiceSelection<AgentService>;
   checkpoint: ServiceSelection<CheckpointService>;
+  /** 回滚写回本机文件时按发起回滚的那条连接签发凭据；不在时检查点不写回、如实报错 */
+  reach: ServiceSelection<ReachService>;
   compression: ServiceSelection<CompressionService>;
   todoList: ServiceSelection<TodoListService>;
   requireSession(id: string): SessionInfo;
@@ -148,13 +151,18 @@ export function createTurnControl(deps: TurnControlDeps) {
       deps.requestUsage(sessionId, conn.peer.identity.platform);
       return {};
     },
-    'turn/rewind': async ({ sessionId, turnId, scope }) => {
+    'turn/rewind': async ({ sessionId, turnId, scope }, conn) => {
       requireSession(sessionId);
       if (!deps.checkpoint.present) throw failure('unsupported', t('noCheckpoint'));
       const checkpoint = deps.checkpoint.use;
-      if (scope === 'code') return checkpoint.rollback(sessionId, turnId);
+      // 写回按发起回滚的那条连接（入口平台与身份）此刻能改的范围
+      const { identity } = conn.peer;
+      const credential = deps.reach.present
+        ? await deps.reach.use.forCall({ sessionId, platform: identity.platform, actor: identity })
+        : undefined;
+      if (scope === 'code') return checkpoint.rollback(sessionId, turnId, credential);
       // 删掉的各条不上线，只交回其中 owner 发的话：群里的输入不带回合 id，客户端按回合认不出那一轮的输入
-      const { removedMessages, ...result } = await checkpoint.rollbackWithChat(sessionId, turnId);
+      const { removedMessages, ...result } = await checkpoint.rollbackWithChat(sessionId, turnId, credential);
       const prompt = deps.ownerPrompt(sessionId, removedMessages);
       return prompt === undefined ? result : { ...result, prompt };
     },

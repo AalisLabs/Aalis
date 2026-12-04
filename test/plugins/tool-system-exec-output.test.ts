@@ -8,6 +8,7 @@ import { LocalProcessService } from '../../packages/plugin-process-local/src/ind
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 
 // ════════════════════════════════════════════════════════════
@@ -34,10 +35,9 @@ function register() {
       },
     }),
     {
+      ...localDeps(dir),
       logger: silentLogger(),
-      cwdUri: 'workspace:/',
       proc: new LocalProcessService({} as unknown as StorageService),
-      storage: { resolveLocalPath: async () => dir } as unknown as StorageService,
       maxOutputSize: 65536,
     },
   );

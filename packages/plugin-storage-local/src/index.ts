@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { type BigIntStats, createReadStream, type FSWatcher, watch as fsWatch, statSync } from 'node:fs';
+import { type BigIntStats, createReadStream, type FSWatcher, watch as fsWatch, type Stats, statSync } from 'node:fs';
 import {
   chmod,
   lstat,
@@ -18,7 +18,11 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { checkpoint } from '@aalis/api-checkpoint';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { type HostPaths, hostPaths } from '@aalis/api-host-paths';
+import { isReachCredential, type ReachCredential } from '@aalis/api-reach';
 import {
+  type LocalEntry,
+  type LocalFiles,
+  type LocalStat,
   type StorageEntry,
   type StorageListResult,
   type StorageReadStreamResult,
@@ -57,6 +61,7 @@ const PLUGIN_NAME = '@aalis/plugin-storage-local';
  *    这类逻辑越界 bug。
  * 3. 把所有读/写/删过一道 logger，作为统一审计点。
  * 4. 宿主控制文件的执行点兜底：不管经哪个根进来，密钥文件读写都拒，主配置拒写（见 {@link HostFileGuard}）。
+ * 5. 按触及凭据开本机文件视图（{@link LocalView}）：文件工具按真实路径读写，每次操作按凭据再核一次，改动交检查点。
  *
  * 它无法阻止 run_python / shell 等子进程在拿到 cwd 之后访问 OS 用户可访问的任何文件——
  * 这种隔离只能靠 OS 用户权限或容器层。请按这个边界来理解和配置。
@@ -103,8 +108,6 @@ const PRIVATE = { browsable: false, readable: true, writable: true, deletable: t
  * - self：存下来就会自己生效、owner 与她都会读改的内容（人设、技能等），各插件经 api-storage 的 content 在里面按目录名分开。
  *   原来按用途分开的人设卡、技能、编排定义三个根合成了这一个，self:/persona/../skills/x 仍在 self 根里：一个插件的路径
  *   拼接失误能碰到另一个插件的内容，这层隔离是有意放弃的。
- * kind 供 checkpoint 等按类判断：data、pluginData、tmp、cache、logs、self 都不记录
- * （self 等访问层限定写入者后再记，见 plugin-checkpoint）。
  */
 function internalRoots(paths: HostPaths): Array<RootEntryConfig & { path: string }> {
   const state = join(paths.data, 'state');
@@ -298,7 +301,6 @@ class ScopedStorageService implements StorageService {
     private readonly root: RootDefinition,
     private readonly guard: HostFileGuard,
     private readonly logger: Logger,
-    private readonly services: Services,
     /** 本次激活的清理登记：watch 建的 fs 监听器归提供者所有，提供者关闭时一并关闭 */
     private readonly onDispose: (fn: () => void, label?: string) => () => void,
   ) {}
@@ -328,38 +330,6 @@ class ScopedStorageService implements StorageService {
     }
     this.recentLogAt.set(key, now);
     this.logger.debug(msg);
-  }
-
-  /** 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断 */
-  private async snapshot(
-    uri: string,
-    op: 'write' | 'delete' | 'rename',
-    abs: string,
-    targetUri?: string,
-  ): Promise<void> {
-    // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
-    // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
-    const cp = this.services.get(checkpoint);
-    if (!cp) return;
-    await cp.beforeMutate(
-      uri,
-      op,
-      async () => {
-        // 只有「目录」与「文件不存在」才返回 null —— checkpoint 据此判定为本回合新建。
-        // 其余读取失败（EACCES / EMFILE / 超过单次 readFile 上限…）必须抛出去：压成 null
-        // 会让一个回合开始前就存在、且没有任何备份的文件被记成 write-new，回滚时直接删掉。
-        let s: Awaited<ReturnType<typeof stat>>;
-        try {
-          s = await stat(abs);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-          throw err;
-        }
-        if (s.isDirectory()) return null;
-        return { data: await readFile(abs), size: s.size };
-      },
-      targetUri,
-    );
   }
 
   listRoots(): StorageRootInfo[] {
@@ -467,28 +437,15 @@ class ScopedStorageService implements StorageService {
     if (!relPath) throw new TextError(t('overwriteRoot'));
     const abs = await this.resolveForWrite(relPath);
     await this.guard.check(abs, 'write');
-    // 目标是目录 → 在快照之前就拒。写目录反正必失败（rename 覆盖不了非空目录），
-    // 但放它走到 snapshot 会让 checkpoint 记一条幽灵 write-new（loadOriginal 对目录返回 null），
-    // 回滚时按 write-new 把整棵目录删掉。
+    // 目标是目录的拒：改名换不掉目录
     const existing = await stat(abs).catch(() => undefined);
     if (existing?.isDirectory()) throw new TextError(t('overwriteDirectory'));
-    await this.snapshot(toUri(this.root.name, relPath), 'write', abs);
     await mkdir(dirname(abs), { recursive: true });
-    // 原子写：先写临时文件再 rename（同分区原子覆盖），防崩溃/并发半写损坏关键持久化（users.json/scheduler-jobs 等）。
-    // 随机段避免同进程同毫秒并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）。
-    const tmp = `${abs}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`;
-    // rename 后目标继承 tmp 的权限位：凭据一律 0600；覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755
-    // 掉到 644；其余按默认。权限位在建 tmp 时就给上，内容从不以更宽的权限落盘；chmod 再对齐被 umask 收窄的部分
-    //（只会比给定的窄），打在 tmp 上而非 rename 后的目标，避开两步之间的窗口，失败不拖累写入本身。
-    const mode = options?.secret ? 0o600 : existing ? existing.mode & 0o777 : undefined;
-    try {
-      await writeFile(tmp, data, { mode });
-      if (mode !== undefined) await chmod(tmp, mode).catch(() => {});
-      await rename(tmp, abs);
-    } catch (err) {
-      await rm(tmp, { force: true }).catch(() => {});
-      throw err;
-    }
+    // 防崩溃、并发半写损坏关键持久化（users.json、scheduler-jobs 等）。改名后目标继承临时文件的权限位：凭据一律 0600；覆盖
+    // 已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644；其余按默认。权限位在建临时文件时就给上，内容从不以更宽的
+    // 权限落盘；chmod 再对齐被 umask 收窄的部分（只会比给定的窄），打在临时文件上而非改名后的目标，避开两步之间的窗口，失败不
+    // 拖累写入本身
+    await atomicWrite(abs, data, options?.secret ? 0o600 : existing ? existing.mode & 0o777 : undefined);
     this.logger.info(`storage.write ${toUri(this.root.name, relPath)} size=${Buffer.byteLength(data)}`);
   }
 
@@ -510,7 +467,6 @@ class ScopedStorageService implements StorageService {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
-    await this.snapshot(toUri(this.root.name, relPath), 'rename', abs, toUri(this.root.name, newRel));
     await rename(abs, target);
     this.logger.info(`storage.rename ${toUri(this.root.name, relPath)} -> ${toUri(this.root.name, newRel)}`);
     return toUri(this.root.name, newRel);
@@ -538,7 +494,6 @@ class ScopedStorageService implements StorageService {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
     await mkdir(dirname(absTo), { recursive: true }); // 自动建目标父目录（同 writeFile 语义）
-    await this.snapshot(toUri(this.root.name, fromRel), 'rename', absFrom, toUri(this.root.name, toRel));
     await rename(absFrom, absTo); // fs.rename：原子、跨目录、零拷贝
     this.logger.info(`storage.move ${toUri(this.root.name, fromRel)} -> ${toUri(this.root.name, toRel)}`);
     return toUri(this.root.name, toRel);
@@ -568,7 +523,6 @@ class ScopedStorageService implements StorageService {
     // （isInside 对 rel==='' 判内、normalizeRelPath 不中和 `..`）。
     if (abs === (await realpath(this.root.realPath))) throw new TextError(t('deleteRoot'));
     await this.guard.check(abs, 'write', true);
-    await this.snapshot(toUri(this.root.name, relPath), 'delete', abs);
     await rm(abs, { recursive: true, force: false });
     this.logger.info(`storage.delete ${toUri(this.root.name, relPath)}`);
   }
@@ -762,12 +716,206 @@ class ScopedStorageService implements StorageService {
   }
 }
 
+/** 原子写：先写同目录下的临时文件再改名换上（同分区原子覆盖），崩溃与并发都不会留下半份。权限位见调用处 */
+async function atomicWrite(abs: string, data: string | Buffer, mode: number | undefined): Promise<void> {
+  // 随机段避免同进程同毫秒并发写同一路径撞出同名 tmp（一方 rename 后另一方 ENOENT，或串写对方内容）
+  const tmp = `${abs}.tmp.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}`;
+  try {
+    await writeFile(tmp, data, { mode });
+    if (mode !== undefined) await chmod(tmp, mode).catch(() => {});
+    await rename(tmp, abs);
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/** 路径本身（不跟随最后一段的链接）的信息；不存在时为 undefined */
+async function lstatOf(path: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+
+function localEntry(name: string, path: string, s: Stats): LocalEntry {
+  const isDirectory = s.isDirectory();
+  return {
+    name,
+    path,
+    isDirectory,
+    size: isDirectory ? 0 : s.size,
+    mtime: s.mtime.toISOString(),
+    ext: isDirectory ? '' : extname(name).toLowerCase(),
+  };
+}
+
+/**
+ * 按一张触及凭据开的本机文件视图（契约见 api-storage 的 LocalFiles）。路径先取真实路径再交凭据判，读写的就是判过的那个路径：
+ * 判过之后路径里哪一级换成了链接，读的跟随它重取、再判，写的落点按上级的真实路径取，最后一段是链接时写入拒、移动与删除动的是
+ * 链接本身
+ */
+class LocalView implements LocalFiles {
+  constructor(
+    private readonly credential: ReachCredential,
+    private readonly guard: HostFileGuard,
+    private readonly logger: Logger,
+    private readonly services: Services,
+  ) {}
+
+  async list(path: string): Promise<LocalEntry[]> {
+    const dir = await this.readable(path);
+    if (!(await stat(dir)).isDirectory()) throw new TextError(t('notDirectory'));
+    const entries: LocalEntry[] = [];
+    for (const name of await readdir(dir)) {
+      const child = join(dir, name);
+      // 断掉的链接、读不了的跳过；跟随链接后读不得的（拒读清单里的、指到范围外的）不列
+      const real = await realpath(child).catch(() => undefined);
+      if (real === undefined || !(await this.credential.allows('read', real))) continue;
+      const s = await stat(real).catch(() => undefined);
+      if (s) entries.push(localEntry(name, child, s));
+    }
+    return entries.sort((a, b) =>
+      a.isDirectory !== b.isDirectory ? (a.isDirectory ? -1 : 1) : a.name.localeCompare(b.name),
+    );
+  }
+
+  async stat(path: string): Promise<LocalStat> {
+    const real = await this.readable(path);
+    const s = await stat(real);
+    return { ...localEntry(basename(real), real, s), birthtime: s.birthtime.toISOString() };
+  }
+
+  async readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer> {
+    const real = await this.readable(path);
+    if ((await stat(real)).isDirectory()) throw new TextError(t('readDirectory'));
+    return encoding ? readFile(real, encoding) : readFile(real);
+  }
+
+  async createReadStream(path: string) {
+    const real = await this.readable(path);
+    if ((await stat(real)).isDirectory()) throw new TextError(t('readDirectory'));
+    return createReadStream(real);
+  }
+
+  async writeFile(path: string, data: string | Buffer): Promise<string> {
+    const target = await landing(path);
+    const existing = await lstatOf(target);
+    if (existing?.isSymbolicLink()) throw new TextError(t('symlink'));
+    if (existing?.isDirectory()) throw new TextError(t('overwriteDirectory'));
+    await this.permit(target);
+    await this.guard.check(target, 'write');
+    await this.snapshot(target, 'write');
+    await mkdir(dirname(target), { recursive: true });
+    // 覆盖已有文件时沿用它的权限位，否则可执行脚本写一次就从 755 掉到 644
+    await atomicWrite(target, data, existing ? existing.mode & 0o777 : undefined);
+    this.logger.info(`storage.local.write ${target} size=${Buffer.byteLength(data)}`);
+    return target;
+  }
+
+  async move(from: string, to: string): Promise<{ from: string; to: string }> {
+    const source = await landing(from);
+    const target = await landing(to);
+    await lstat(source);
+    await this.permit(source, true);
+    await this.permit(target, true);
+    await this.guard.check(source, 'write', true);
+    await this.guard.check(target, 'write');
+    if (await lstatOf(target)) throw new TextError(t('targetExists'));
+    await mkdir(dirname(target), { recursive: true });
+    await this.snapshot(source, 'rename', target);
+    await rename(source, target);
+    this.logger.info(`storage.local.move ${source} -> ${target}`);
+    return { from: source, to: target };
+  }
+
+  async mkdir(path: string): Promise<string> {
+    const target = await landing(path);
+    await this.permit(target);
+    await this.guard.check(target, 'write');
+    await mkdir(target, { recursive: true });
+    this.logger.info(`storage.local.mkdir ${target}`);
+    return target;
+  }
+
+  async delete(path: string): Promise<string> {
+    const target = await landing(path);
+    await lstat(target);
+    await this.permit(target, true);
+    await this.guard.check(target, 'write', true);
+    await this.snapshot(target, 'delete');
+    await rm(target, { recursive: true, force: false });
+    this.logger.info(`storage.local.delete ${target}`);
+    return target;
+  }
+
+  /** 读的路径：跟随链接取真实路径，凭据此刻许读，不是密钥文件 */
+  private async readable(path: string): Promise<string> {
+    const real = await realpath(absolute(path));
+    if (!(await this.credential.allows('read', real))) throw new TextError(t('localReadRefused', { path: real }));
+    await this.guard.check(real, 'read');
+    return real;
+  }
+
+  /** 凭据此刻许写这个落点；whole 为整个换掉它（移动的两端、删除） */
+  private async permit(target: string, whole?: true): Promise<void> {
+    if (!(await this.credential.allows('write', target, whole)))
+      throw new TextError(t('localWriteRefused', { path: target }));
+  }
+
+  /** 懒解析 checkpoint 服务，在场就调 beforeMutate：写入是否处在回合里、要不要快照由它判断 */
+  private async snapshot(path: string, op: 'write' | 'delete' | 'rename', toPath?: string): Promise<void> {
+    // 动态查而不写进 uses：checkpoint 自己要用存储，声明它会让两者互为依赖。动态查到的不算声明依赖，
+    // 与这里需要的语义一致（快照能力有就用、没有就直接落盘，不设激活闸）。
+    const cp = this.services.get(checkpoint);
+    if (!cp) return;
+    await cp.beforeMutate(
+      path,
+      op,
+      async () => {
+        // 只有「目录」与「文件不存在」才返回 null —— checkpoint 据此判定为本回合新建。
+        // 其余读取失败（EACCES / EMFILE / 超过单次 readFile 上限…）必须抛出去：压成 null
+        // 会让一个回合开始前就存在、且没有任何备份的文件被记成 write-new，回滚时直接删掉。
+        let s: Stats;
+        try {
+          s = await stat(path);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+          throw err;
+        }
+        if (s.isDirectory()) return null;
+        return { data: await readFile(path), size: s.size };
+      },
+      toPath,
+    );
+  }
+}
+
+/** 只收绝对路径 */
+function absolute(path: string): string {
+  if (!isAbsolute(path)) throw new TextError(t('notAbsolute', { path }));
+  return path;
+}
+
+/** 写的落点：上级目录的真实路径（还不存在的从最近的已存在的上级取）接上最后一段，最后一段不跟随 */
+async function landing(path: string): Promise<string> {
+  const abs = absolute(path);
+  return join((await identify(dirname(abs))).real, basename(abs));
+}
+
 /**
  * 本插件登记的唯一一个 storage 提供者：按 URI 的根名分给各根的 {@link ScopedStorageService}。根表在登记之前就建好，
  * 依赖方激活时所有根都在。根名不认识时同步抛错并列出已有的根
  */
 class LocalStorage implements StorageService {
-  constructor(private readonly roots: ReadonlyMap<string, ScopedStorageService>) {}
+  constructor(
+    private readonly roots: ReadonlyMap<string, ScopedStorageService>,
+    private readonly guard: HostFileGuard,
+    private readonly logger: Logger,
+    private readonly services: Services,
+  ) {}
 
   private route(uri: string): ScopedStorageService {
     const { root } = parseUri(uri);
@@ -820,6 +968,10 @@ class LocalStorage implements StorageService {
   }
   watch(uri: string, listener: StorageWatchListener) {
     return this.route(uri).watch(uri, listener);
+  }
+  local(credential: ReachCredential): LocalFiles {
+    if (!isReachCredential(credential)) throw new TextError(t('noCredential'));
+    return new LocalView(credential, this.guard, this.logger, this.services);
   }
 }
 
@@ -958,12 +1110,9 @@ export default definePlugin({
         logger.warn(`root ${root.name} 没有任何权限位，跳过注册`);
         continue;
       }
-      scoped.set(
-        root.name,
-        new ScopedStorageService(root, guard, logger, caps.services.use, caps.lifecycle.use.onDispose),
-      );
+      scoped.set(root.name, new ScopedStorageService(root, guard, logger, caps.lifecycle.use.onDispose));
     }
-    caps.provide.use(storage, new LocalStorage(scoped), { label: t('provideLabel') });
+    caps.provide.use(storage, new LocalStorage(scoped, guard, logger, caps.services.use), { label: t('provideLabel') });
 
     // 诊断检查项：探测每个 writable root 是否真的可写。
     // 由 storage 插件按全部根（含内部根）上报，而非 doctor 硬编码 fs.data：

@@ -26,27 +26,33 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.stop();
 });
 
-/** 只记下写入地址的存储：回合提交时写这一轮的清单，写了哪一轮的清单，哪一轮就建了检查点 */
+/**
+ * 只记下写入地址的存储：回合提交时写这一轮的清单，写了哪一轮的清单，哪一轮就建了检查点。checkpoint 激活时取数据目录 tmp 的真实
+ * 路径
+ */
 function recordingStorage() {
   const written: string[] = [];
   const plugin = definePlugin({
     name: 'zz-storage',
     uses: { provide },
     apply: ({ provide }) => {
-      provide.use(storage, { listRoots: () => [], writeFile: async (uri: string) => void written.push(uri) } as never);
+      provide.use(storage, {
+        resolveLocalPath: async () => '/d/tmp',
+        writeFile: async (uri: string) => void written.push(uri),
+      } as never);
     },
   });
   return { plugin, recorded: (turnId: string) => written.some(uri => uri.endsWith(`/${turnId}/manifest.json`)) };
 }
 
-/** 跑一轮：这一轮里经存储改一个文件 */
+/** 跑一轮：这一轮里经本机文件视图改一个文件 */
 function turnsOf(app: App) {
   const host = app.bind({ hooks, checkpoint });
   return (turnId: string, message: Pick<IncomingMessage, 'sessionId' | 'platform' | 'userId'>) =>
     host.hooks.use.run(
       'agent:turn:before',
       { turnId, sessionId: message.sessionId, inputs: [{ message: { content: '', ...message } }] },
-      () => host.checkpoint.use.beforeMutate('workspace:/a.txt', 'write', async () => null),
+      () => host.checkpoint.use.beforeMutate('/w/a.txt', 'write', async () => null),
     );
 }
 

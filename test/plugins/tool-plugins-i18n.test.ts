@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { memory } from '../../packages/api-memory/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import commandsPlugin from '../../packages/plugin-commands/src/index.js';
@@ -23,7 +24,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 工具插件甲给人看的出口按读者的语言：/tools 的回复与 /clear 清待办的结果行（网关按房间的语言，房间没设时随全局默认层），
 // 浏览器页的动作报错与回执（测试台不渲染，按语言渲染后比）。真的 tool-system、todo-list、网关、指令与
-// plugin-i18n；没有存储与进程服务，tool-system 只登记得上 system 与 http 两组。
+// plugin-i18n；没有存储与进程服务，触及是空替身（只为让 tool-system 激活）。
 // ════════════════════════════════════════════════════════════
 
 const CHAT = 'zz-chat';
@@ -42,6 +43,7 @@ async function room(language: string) {
   apps.push(app);
   await registerHubs(app);
   await registerNetwork(app);
+  app.bind({ provide }).provide.use(reach, {} as never);
   await app.plugin(memoryInMemory);
   const host = app.bind({ memory });
   await seedRooms(host.memory.use, { [ROOM]: ROOM });

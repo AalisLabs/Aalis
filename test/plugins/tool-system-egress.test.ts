@@ -1,4 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import toolSystem from '../../packages/plugin-tool-system/src/index.js';
@@ -22,7 +24,11 @@ it('tool-system 的连接经它的出口', async () => {
   const app = new App({ logLevel: 'error' });
   cleanups.unshift(() => app.stop());
   const registered = new Map<string, Omit<RegisteredTool, 'pluginName'>>();
-  app.bind({ provide }).provide.use(tools, {
+  const host = app.bind({ provide }).provide;
+  // tool-system 的必需依赖，只为让它激活
+  host.use(reach, {} as never);
+  host.use(sessionManager, {} as never);
+  host.use(tools, {
     register(tool: Omit<RegisteredTool, 'pluginName'>) {
       registered.set(tool.definition.function.name, tool);
       return () => {};

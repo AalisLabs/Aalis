@@ -9,6 +9,7 @@ import { LocalProcessService } from '../../packages/plugin-process-local/src/ind
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
 import { silentLogger } from '../fixtures/authority.js';
 import { stubBoundTools } from '../fixtures/bound-tools.js';
+import { localDeps } from '../fixtures/local-deps.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { alive } from '../helpers/processes.js';
 import { within } from '../helpers/settling.js';
@@ -52,7 +53,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** 注册 shell 工具组，返回按名字取的 handler；storage 替身把任何 cwd 解析到临时目录，直接调 handler、不经 authority */
+/** 注册 shell 工具组，返回按名字取的 handler；触及替身签发的凭据主目录是临时目录（exec 在它里面跑），直接调 handler、不经 authority */
 function register(proc: ProcessService): Record<string, Handler> {
   const handlers: Record<string, Handler> = {};
   const tools = stubBoundTools({
@@ -60,13 +61,7 @@ function register(proc: ProcessService): Record<string, Handler> {
       handlers[t.definition.function.name] = t.handler;
     },
   });
-  registerShellTools(tools, {
-    logger: silentLogger(),
-    cwdUri: 'workspace:/',
-    proc,
-    storage: { resolveLocalPath: async () => dir } as unknown as StorageService,
-    maxOutputSize: 65536,
-  });
+  registerShellTools(tools, { ...localDeps(dir), logger: silentLogger(), proc, maxOutputSize: 65536 });
   return handlers;
 }
 
@@ -193,10 +188,9 @@ describe('exec 的声明', () => {
       },
     } as unknown as ProcessService;
     registerShellTools(stubBoundTools({ onRegister: t => registered.push(t) }), {
+      ...localDeps(dir),
       logger: silentLogger(),
-      cwdUri: 'workspace:/',
       proc: fake,
-      storage: { resolveLocalPath: async () => dir } as unknown as StorageService,
       maxOutputSize: 65536,
     });
     expect(registered.map(t => t.definition.function.name)).toEqual(['exec']);

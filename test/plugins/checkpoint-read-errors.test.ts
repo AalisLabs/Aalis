@@ -28,10 +28,9 @@ function makeService(files: Record<string, string | Error>, turns: string[], lis
       if (listError) throw listError;
       return { entries: turns.map(name => ({ name, isDirectory: true, uri: `${ROOT}/s1/${name}` })) };
     },
-    listRoots: () => [{ name: 'ws', kind: 'workspace' }],
   };
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
-  const cfg = { rootUri: ROOT, maxFileSize: 1024, keepSessions: 0, keepTurns: 0 };
+  const cfg = { rootUri: ROOT, tmpDir: '/d/tmp', maxFileSize: 1024, keepSessions: 0, keepTurns: 0 };
   const svc = new CheckpointServiceImpl(cfg, logger as never, storage as never);
   const setListError = (err: Error | undefined) => {
     listError = err;

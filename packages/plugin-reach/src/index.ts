@@ -3,7 +3,9 @@ import { mkdir, rm } from 'node:fs/promises';
 // biome-ignore lint/style/noRestrictedImports: 拒读清单与落点按操作系统用户的主目录生成
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type {} from '@aalis/api-agent'; // agent:prompt 贡献点的键类型（declaration merging），删掉会丢
 import { commands } from '@aalis/api-commands';
+import { contributions } from '@aalis/api-contributions';
 import { events } from '@aalis/api-events';
 import { parseWindowKey, windowDirSegments } from '@aalis/api-gateway';
 import { ownHostConfig } from '@aalis/api-host-config';
@@ -19,6 +21,7 @@ import {
   type ReachService,
   reach,
   resolveReach,
+  TIER_TRAITS,
   withRealRoots,
 } from '@aalis/api-reach';
 import { rootSessionOf, type SessionInfo, type SessionPlace, sessionManager } from '@aalis/api-session-manager';
@@ -26,7 +29,7 @@ import { sessionSettings } from '@aalis/api-session-settings';
 import { storage } from '@aalis/api-storage';
 import { type BoundOf, config, definePlugin, lifecycle, logger, optional, provide } from '@aalis/core';
 import { defineConfig } from '@aalis/schema-config';
-import { TextError, type TextRef, textLines } from '@aalis/schema-i18n';
+import { TextError, type TextRef, textLines, toSource } from '@aalis/schema-i18n';
 import { issueCredential } from './credential.js';
 import { canonicalPath, codeDirsOf, entryOf, formOf, gitDirOf, realOf, realRootsOf } from './host-dirs.js';
 import { loginEnvs } from './process-env.js';
@@ -115,6 +118,8 @@ const uses = {
   process: optional(processService),
   /** /dir 一组与 /mode；缺席时登记留着，它上线后生效 */
   commands: optional(commands),
+  /** 给模型的环境说明；缺席时同样登记留着 */
+  contributions: optional(contributions),
 };
 type Caps = BoundOf<typeof uses>;
 
@@ -265,10 +270,13 @@ async function run(caps: Caps): Promise<void> {
         session !== undefined && detached(session)
           ? issueCredential(() => NO_LOCAL_EFFECT, deps, '这个子会话找不到根会话（父会话链断了）')
           : issueCredential(await reachOf(call.sessionId, call.platform), deps);
-      if (credential.exec !== 'none') {
+      // 有本地效果的凭据带主目录
+      if (credential.home !== undefined) {
         // 同一个 id 的会话删了又建：前一份还在删，先等它删完，免得删掉新建的
         await deleting.get(call.sessionId);
         await mkdir(sessionTmpOf(paths.tmp, call.sessionId), { recursive: true, mode: 0o700 });
+        // 聊天窗口的文件夹第一次要用时才建（默认工作区的目录是存储建的，项目的是登记时就在的）；一段超过文件名的上限时建不出，在这里抛错
+        if (sm.placeOf(call.sessionId).kind === 'window') await mkdir(credential.home, { recursive: true });
       }
       return credential;
     },
@@ -329,6 +337,27 @@ async function run(caps: Caps): Promise<void> {
       return gone[0];
     },
   };
+
+  // 给模型的环境说明：档位一行；有本地效果的档位另有主目录、附加目录（有才写）与当前目录（会话字段，没有时是主目录）。
+  // 会话级、偶尔才变，放在历史之前
+  caps.contributions.use.contribute('agent:prompt', {
+    id: 'environment',
+    anchor: 'context',
+    build(view) {
+      if (!view.sessionId) return null;
+      const { tier } = fields.get(view.sessionId, view);
+      const { label, summary } = TIER_TEXTS[tier];
+      const head = `档位：${toSource(label)}——${toSource(summary)}`;
+      if (TIER_TRAITS[tier].exec === 'none') return head;
+      const { home, extraRoots } = dirsOf(view.sessionId);
+      return [
+        head,
+        `主目录：${home}`,
+        ...(extraRoots.length > 0 ? [`附加目录：${extraRoots.join('、')}`] : []),
+        `当前目录：${sm.getSession(view.sessionId)?.currentDir ?? home}`,
+      ].join('\n');
+    },
+  });
 
   // 看与增删附加目录：在哪个会话里敲，看与改的是它所在场所（工作区或聊天窗口）的那一份，同一个场所里的会话共用。门槛由
   // 执行守卫按声明判（看 2 级起，增删只限 owner），这里不另判

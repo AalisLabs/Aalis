@@ -1,26 +1,20 @@
 import { commands } from '@aalis/api-commands';
 import { network } from '@aalis/api-network';
 import { processService } from '@aalis/api-process';
+import { reach } from '@aalis/api-reach';
+import { sessionManager } from '@aalis/api-session-manager';
 import { storage } from '@aalis/api-storage';
 import { tools, withToolGroups } from '@aalis/api-tools';
 import { type BoundOf, config, definePlugin, logger, optional } from '@aalis/core';
 import { defineConfig, parseConfig } from '@aalis/schema-config';
 import { textLines } from '@aalis/schema-i18n';
 import { t } from './texts.js';
-import { CwdState } from './tools/cwd-state.js';
 import { registerFileTools } from './tools/file.js';
 import { registerHttpTools } from './tools/http.js';
 import { registerShellTools } from './tools/shell.js';
 import { registerSystemTools } from './tools/system.js';
 
 const configSchema = defineConfig({
-  workingDirectory: {
-    type: 'string',
-    label: t('workingDirectoryLabel'),
-    default: 'workspace:/',
-    onInvalid: 'error',
-    description: t('workingDirectoryDescription'),
-  },
   shell: {
     label: t('shellLabel'),
     fields: {
@@ -35,22 +29,6 @@ const configSchema = defineConfig({
       maxReadSize: { type: 'number', label: t('maxReadSizeLabel'), default: 1048576 },
       maxSearchBytes: { type: 'number', label: t('maxSearchBytesLabel'), default: 1048576 },
       maxWriteSize: { type: 'number', label: t('maxWriteSizeLabel'), default: 10485760 },
-      allowedRoots: {
-        type: 'multiselect',
-        label: t('allowedRootsLabel'),
-        default: ['workspace', 'tmp'],
-        onInvalid: 'error',
-        description: t('allowedRootsDescription'),
-        options: [
-          { label: t('rootAllReadable'), value: '*' },
-          { label: 'Workspace', value: 'workspace' },
-          { label: t('rootTmp'), value: 'tmp' },
-          { label: 'Data', value: 'data' },
-          { label: t('rootPluginData'), value: 'pluginData' },
-          { label: t('rootLogs'), value: 'logs' },
-        ],
-        allowCustom: true,
-      },
     },
   },
   system: {
@@ -74,8 +52,6 @@ const configSchema = defineConfig({
   },
 });
 
-// ===== 配置类型 =====
-
 // ===== 插件入口 =====
 
 const uses = {
@@ -83,6 +59,10 @@ const uses = {
   logger,
   config,
   network,
+  /** 碰本机的工具按它签发的凭据判定；没有判定就不碰本机，所以必需 */
+  reach,
+  /** 会话的当前目录 */
+  sessionManager,
   commands: optional(commands),
   storage: optional(storage),
   process: optional(processService),
@@ -100,18 +80,9 @@ export default definePlugin({
 
 function registerSystemToolset(caps: Caps): void {
   const { tools, logger } = caps;
-  const parsed = parseConfig(configSchema, caps.config.use, logger.use);
-  const cfg = {
-    ...parsed,
-    file: {
-      ...parsed.file,
-      allowedRoots: parsed.file.allowedRoots.length ? parsed.file.allowedRoots : ['workspace', 'tmp'],
-    },
-  };
-  const cwdUri = cfg.workingDirectory || 'workspace:/';
-  // 全局唯一的 cwd 状态：system.cwd / system.cd / file_* 都共享同一个 CwdState 实例，
-  // 这是"shell 心智模型一致性"的唯一保证。per-session 在 CwdState 内部按 sessionId 分桶。
-  const cwdState = new CwdState(cwdUri);
+  const cfg = parseConfig(configSchema, caps.config.use, logger.use);
+  // 文件工具、cd、cwd 与 exec 共用：凭据、会话的当前目录与本机文件视图
+  const local = { reach: caps.reach.use, sessions: caps.sessionManager.use, storage: caps.storage.use };
 
   const systemTools = withToolGroups(tools.use, ['system']);
 
@@ -125,15 +96,14 @@ function registerSystemToolset(caps: Caps): void {
 
   // storage、process 是 optional：不在激活的条件里，可能晚于本插件上线，也可能中途换一家或下线。四组开着就登记，不跟着它们
   // 登记与撤下（撤工具会中止这条登记上在跑的调用）：业务句柄每次调用打到当时选中的那一家，不在时调用报服务不可用；
-  // system、http 两组缺 storage 时照常可用，调用时现查
+  // 缺 storage 时文件工具与 cd 调用报服务不可用，其余照常
 
   // 注册各工具组；/tools 列开着的组
   const registered: string[] = [];
   if (cfg.shell.enabled) {
     registerShellTools(systemTools, {
+      ...local,
       logger: logger.use,
-      cwdUri,
-      storage: caps.storage.use,
       proc: caps.process.use,
       maxOutputSize: cfg.shell.maxOutputSize,
     });
@@ -142,13 +112,13 @@ function registerSystemToolset(caps: Caps): void {
   }
 
   if (cfg.file.enabled) {
-    registerFileTools(systemTools, { ...cfg.file, storage: caps.storage.use, cwdState });
+    registerFileTools(systemTools, { ...cfg.file, ...local });
     registered.push('file');
     logger.use.info('文件工具已启用');
   }
 
   if (cfg.system.enabled) {
-    registerSystemTools(systemTools, { cwdState, storage: caps.storage });
+    registerSystemTools(systemTools, local);
     registered.push('system');
     logger.use.info('系统工具已启用');
   }
@@ -164,5 +134,5 @@ function registerSystemToolset(caps: Caps): void {
     .command('tools', t('toolsDescription'), { policy: { level: 0, confirm: false } })
     .action(async () => textLines([t('toolsHeading'), ...registered.map(g => `  ${g}`)]));
 
-  logger.use.info(`机器交互工具插件已启动 (工作目录: ${cwdUri})`);
+  logger.use.info('机器交互工具插件已启动');
 }

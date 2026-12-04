@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeCheckpointService, CHECKPOINT_ROOT as ROOT } from '../fixtures/checkpoint-disk.js';
+import { CREDENTIAL, makeCheckpointService, CHECKPOINT_ROOT as ROOT } from '../fixtures/checkpoint-disk.js';
 
 // ════════════════════════════════════════════════════════════
 // 每个会话只留最近 keepTurns 轮：每次提交回合后（GC 在提交后异步跑），这个会话超出的最旧回合连同它的备份一起删掉，
@@ -13,12 +13,12 @@ afterEach(() => {
 describe('checkpoint 按会话保留的回合数', () => {
   it('上限 3、提交 5 轮：只剩最新 3 轮，更早两轮的清单与备份都删掉，回滚最新一轮照常', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    const { svc, disk, storage } = makeCheckpointService({ keepTurns: 3 });
-    disk.set('ws:/a.txt', 'v0');
+    const { svc, disk, files } = makeCheckpointService({ keepTurns: 3 });
+    disk.set('/w/a.txt', 'v0');
     for (let i = 1; i <= 5; i++) {
       vi.setSystemTime(i * 1000);
       await svc.runTurn(`t${i}`, 's', async () => {
-        await storage.writeFile('ws:/a.txt', `v${i}`);
+        await files.writeFile('/w/a.txt', `v${i}`);
       });
     }
     vi.useRealTimers(); // GC 异步执行完毕再看，等待用真时钟
@@ -30,14 +30,14 @@ describe('checkpoint 按会话保留的回合数', () => {
     await vi.waitFor(() => expect(turnsOnDisk().sort()).toEqual(['t3', 't4', 't5']));
     expect((await svc.listTurns('s')).map(turn => turn.turnId)).toEqual(['t5', 't4', 't3']);
 
-    const result = await svc.rollback('s', 't5');
-    expect(result).toMatchObject({ ok: true, restored: ['ws:/a.txt'], errors: [] });
-    expect(disk.get('ws:/a.txt')).toBe('v4');
+    const result = await svc.rollback('s', 't5', CREDENTIAL);
+    expect(result).toMatchObject({ ok: true, restored: ['/w/a.txt'], errors: [] });
+    expect(disk.get('/w/a.txt')).toBe('v4');
   });
 
   it('同一会话的两次清理撞在一起：后删的那次回合已不在，不记告警', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    const { svc, disk, storage, warns } = makeCheckpointService({ keepTurns: 1 });
+    const { svc, disk, storage, files, warns } = makeCheckpointService({ keepTurns: 1 });
     // 别的清理先删掉了同一个回合：这次删时它已不在
     const remove = storage.delete;
     storage.delete = async (uri: string) => {
@@ -47,7 +47,7 @@ describe('checkpoint 按会话保留的回合数', () => {
     for (let i = 1; i <= 2; i++) {
       vi.setSystemTime(i * 1000);
       await svc.runTurn(`t${i}`, 's', async () => {
-        await storage.writeFile('ws:/a.txt', `v${i}`);
+        await files.writeFile('/w/a.txt', `v${i}`);
       });
     }
     vi.useRealTimers();

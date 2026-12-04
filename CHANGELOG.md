@@ -575,6 +575,20 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-reach（破坏性）：`ReachCredential.require` 改收这次调用要碰的全部目标与可选的 `approve`（工具传调用上下文的 `approveFor`）：有拒的回第一个拒的话；其余换成判定一起交给它，`inRange` 为在不在围栏内，要问的带 `ask`；准了的要问的路径记作这次调用批过的一次性目标。`allows` 改为异步，认批过的目标（批的那一个路径；批过读的，它下面只是范围外读的也认）。两个都先把路径取规整后的真实路径。`ReachRequest` 的读写加 `whole`（整个换掉这个路径：改名、删除、移走的两端），它是宿主控制面某条以具体路径为根的规则的根或上级时按宿主控制面问。`ReachDecision` 的拒加 `by-id-path`：macOS 上 `/.vol`、`/.resolve` 下的路径判不出是哪个路径，读写一律拒。`protectedLists` 把布局里的 `state`、`logs`、`cache`、`run`（宿主控制面）与 `state`、`cache`、`run`、`tmp`（拒读清单）各单列一条，链接到别处时按真实路径补上。
 - @aalis/plugin-reach：照上一条实现凭据，路径经 `realOf` 规整。窗口的文件夹、默认工作区与本会话临时区按 `places`、`workspace`、`tmp` 在激活时取的真实路径算；运行中被换成指到别处的链接时围栏不跟过去。
 
+### 文件工具改用本机真实路径并经判定，检查点按真实路径记
+
+文件工具、`cd` 与 `exec` 改用本机的真实路径：相对路径接在会话的当前目录后，一次调用要碰的全部目标一起交触及的判定，过了经存储的本机文件视图读写。存储加本机文件视图，按一张触及凭据读写，每次操作按凭据再核一次；检查点只记经它的改动，按真实路径记，回滚经回滚方的凭据写回。
+
+- @aalis/api-storage：加本机文件视图 `StorageService.local?(credential)`，交出 `LocalFiles`（`list`、`stat`、`readFile`、`createReadStream`、`writeFile`、`move`、`mkdir`、`delete`）：收绝对路径，结果与交回的路径是真实路径；不带品牌符号的凭据抛错。插件目录视图（`own`、`content`）不带它。
+- @aalis/plugin-storage-local（行为变化）：实现本机文件视图：读取跟随链接取真实路径后按凭据判；写、移动、删除与建目录取上级的真实路径接上最后一段再判，写的目标是链接时拒，移动的两端与删除按整个换掉判；列目录不列读不得的项。写前快照只在本机文件视图里做，存储地址的 `writeFile`、`rename`、`move`、`delete` 不再交检查点。
+- @aalis/api-reach：`ReachCredential.allows` 加第三个参数 `whole`（整个换掉这个路径）。@aalis/plugin-reach 照实现。
+- @aalis/api-checkpoint（破坏性）：`beforeMutate` 收真实路径（参数 `path`、`toPath`）；`rollback`、`rollbackWithChat` 加参数 `credential`；`RollbackResult` 的 `errors`、`alsoChangedBy` 里的 `uri` 改名 `path`。
+- @aalis/plugin-checkpoint（破坏性）：按真实路径记，数据目录的 `tmp` 下不记（移动要两端都在它下面）、其余都记，不再按存储根的种类判（原先 data、pluginData、tmp、cache、logs、self 这几种根下的不记）。回滚经交来的凭据开的本机文件视图写回，写不了的（如会话改成关闭本机读写的档位之后）报进 `errors`；没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。清单的字段改成 `path`、`toPath`，改动之前记下的回合回滚不了。
+- @aalis/api-session-protocol（破坏性）：`turn/rewind` 结果的 `errors`、`alsoChangedBy` 里的 `uri` 改名 `path`。
+- @aalis/plugin-session-server：`turn/rewind` 按发起回滚的那条连接（入口平台与身份）经触及服务签发凭据交给检查点，触及不在时不给。@aalis/plugin-webui-client 照新字段名显示回滚结果。
+- @aalis/plugin-tool-system（破坏性）：必需触及服务与会话管理。文件工具（`file_read`、`file_write`、`file_move`、`file_mkdir`、`file_edit`、`file_append`、`file_delete`、`file_list`、`file_info`、`file_search`、`file_tree`）收绝对路径或相对当前目录的路径，不再收存储地址；当前目录是会话字段 `currentDir`，没有时是场所的主目录。各工具声明 `scoped`，要碰的全部目标一起交判定（移动的两端一张卡），写删类不再声明确认（问不问只看档位与判定）；结果里的 `uri` 改成 `path`（真实路径），`file_list` 不再有 `root`。列目录、目录树与搜索不带出读不得的（拒读清单里的 `.env` 等）。`cd` 按读那个目录判、写会话的当前目录；`cwd` 回当前目录与主目录，不再列存储根；`exec` 在当前目录里执行，参数 `cwd` 收本机路径；`system_info` 不再带 `cwd`。删配置项 `workingDirectory` 与 `file.allowedRoots`。
+- @aalis/plugin-reach：聊天窗口的文件夹在有本地效果的调用第一次签发凭据时建（一段转义后超过文件名上限时签发抛错）；经 `agent:prompt` 给模型档位、主目录、附加目录与当前目录几行。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

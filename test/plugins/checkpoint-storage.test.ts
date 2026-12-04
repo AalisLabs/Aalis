@@ -1,10 +1,24 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkpoint } from '../../packages/api-checkpoint/src/index.js';
 import { type Hooks, hooks as hooksCap } from '../../packages/api-hooks/src/index.js';
-import { type StorageService, storage as storageService } from '../../packages/api-storage/src/index.js';
+import type { ReachCredential } from '../../packages/api-reach/src/index.js';
+import {
+  type LocalFiles,
+  type StorageService,
+  storage as storageService,
+} from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, provide, services } from '../../packages/core/src/index.js';
 import { configSchema } from '../../packages/plugin-checkpoint/src/config.js';
 import checkpointPlugin from '../../packages/plugin-checkpoint/src/index.js';
@@ -15,17 +29,17 @@ import { parseConfig } from '../../packages/schema-config/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { fullCredential } from '../fixtures/reach.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
-const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw));
+const parseServiceConfig = (raw: unknown) => normalizeConfig(parseConfig(configSchema, raw), '/d/tmp');
 
 // ════════════════════════════════════════════════════════════
-// checkpoint × storage-local 真 fs 集成：回滚承诺必须与磁盘实况一致。
-// 回归三处「报回滚完成、磁盘却没回去」：
+// checkpoint × storage-local 真 fs 集成：回滚承诺必须与磁盘实况一致。用户文件经本机文件视图（全权档的凭据）按真实路径改，
+// 回滚带同一张凭据。
+// 回归两处「报回滚完成、磁盘却没回去」：
 //   1) 目录递归删除完全不进 manifest（fileCount=0 却照样渲染回滚按钮）
-//   2) move/rename 回滚只写回源端、从不删目标 → 回滚后文件变两份
-//   3) 不记录的根（tmp / data 等）的写入被记录 → tmp 在回合结束前已被 cleanup 删掉 → 回滚必 ENOENT；
-//      data 是别的平台/插件也在写的共享区 → 回滚会误删别人的文件
+//   2) 移动的回滚只写回源端、从不删目标 → 回滚后文件变两份
 // 另守：回滚逆序撤销（LIFO，「移走后又改写目标」才能一并回退）、回落删目标只豁免 ENOENT
 // （重复回滚仍 ok:true，权限失败则入 errors）、写目录在快照前就被拒（否则幽灵 write-new 让回滚删掉整棵目录）。
 // ════════════════════════════════════════════════════════════
@@ -37,20 +51,18 @@ describe('checkpoint × storage (真 fs)', () => {
   let storage: StorageService;
   let hooks: Hooks;
   let svc: CheckpointServiceImpl;
+  let credential: ReachCredential;
+  let files: LocalFiles;
 
   beforeEach(async () => {
-    base = mkdtempSync(join(tmpdir(), 'aalis-cp-'));
+    // 本机文件视图交回真实路径：临时目录先取真实路径（macOS 上经 /var 的符号链接）
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'aalis-cp-')));
     ws = join(base, 'ws');
     mkdirSync(ws, { recursive: true });
     app = new App({ logLevel: 'error' });
     await registerHubs(app);
     provideHostPaths(app, base);
-    await app.plugins.register(storageLocalPlugin, {
-      roots: [
-        { name: 'ws', path: ws, kind: 'workspace', browsable: true, readable: true, writable: true, deletable: true },
-        // data:/ 与 tmp:/ 是内部根（数据目录的 state/ 与 tmp/），不在用户 roots 里声明
-      ],
-    });
+    await app.plugins.register(storageLocalPlugin, {});
     await app.plugins.register(memoryInMemoryPlugin);
     await app.plugins.register(checkpointPlugin, {
       rootDir: 'data:/checkpoints',
@@ -62,6 +74,8 @@ describe('checkpoint × storage (真 fs)', () => {
     hooks = host.hooks.use;
     // runTurn 是实现类上的驱动面，不在对外服务契约里
     svc = host.checkpoint.use as CheckpointServiceImpl;
+    credential = fullCredential();
+    files = storage.local!(credential);
   });
 
   afterEach(async () => {
@@ -82,50 +96,36 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'dir', 'sub', 'f.txt'), 'deep');
 
     const turnId = await runTurn('s1', async () => {
-      await storage.delete('ws:/dir');
+      await files.delete(join(ws, 'dir'));
     });
     expect(existsSync(join(ws, 'dir'))).toBe(false);
 
     const manifest = await svc.getManifest('s1', turnId);
     expect(manifest?.files).toHaveLength(1);
-    expect(manifest?.files[0]).toMatchObject({ uri: 'ws:/dir', action: 'delete' });
+    expect(manifest?.files[0]).toMatchObject({ path: join(ws, 'dir'), action: 'delete' });
     expect(manifest?.files[0]?.skipped).toBeTruthy(); // 目录没快照 → 必须显式标注
 
     const [summary] = await svc.listTurns('s1');
     expect(summary?.fileCount).toBe(1); // 不再是 0：UI 能看到本回合动了文件
-    const result = await svc.rollback('s1', turnId);
+    const result = await svc.rollback('s1', turnId, credential);
     expect(result.ok).toBe(false); // 不假装成功
-    expect(result.errors.map(e => e.uri)).toEqual(['ws:/dir']);
+    expect(result.errors.map(e => e.path)).toEqual([join(ws, 'dir')]);
   });
 
   it('move 回滚：源端复原且目标被清掉，不留重复文件', async () => {
     writeFileSync(join(ws, 'a.txt'), 'hello');
 
     const turnId = await runTurn('s2', async () => {
-      await storage.move('ws:/a.txt', 'ws:/sub/b.txt');
+      await files.move(join(ws, 'a.txt'), join(ws, 'sub', 'b.txt'));
     });
     expect(existsSync(join(ws, 'sub', 'b.txt'))).toBe(true);
     expect(existsSync(join(ws, 'a.txt'))).toBe(false);
 
-    const result = await svc.rollback('s2', turnId);
+    const result = await svc.rollback('s2', turnId, credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'a.txt'), 'utf-8')).toBe('hello');
     expect(existsSync(join(ws, 'sub', 'b.txt'))).toBe(false); // 关键：目标不能留着
-  });
-
-  it('rename 回滚：改名复原且新名字消失', async () => {
-    writeFileSync(join(ws, 'old.txt'), 'body');
-
-    const turnId = await runTurn('s3', async () => {
-      await storage.rename('ws:/old.txt', 'new.txt');
-    });
-    expect(existsSync(join(ws, 'new.txt'))).toBe(true);
-
-    const result = await svc.rollback('s3', turnId);
-    expect(result.ok).toBe(true);
-    expect(readFileSync(join(ws, 'old.txt'), 'utf-8')).toBe('body');
-    expect(existsSync(join(ws, 'new.txt'))).toBe(false);
   });
 
   it('目录 move 回滚：整棵树移回原处', async () => {
@@ -133,11 +133,11 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'tree', 'x.txt'), 'inside');
 
     const turnId = await runTurn('s4', async () => {
-      await storage.move('ws:/tree', 'ws:/archive/tree');
+      await files.move(join(ws, 'tree'), join(ws, 'archive', 'tree'));
     });
     expect(existsSync(join(ws, 'archive', 'tree', 'x.txt'))).toBe(true);
 
-    const result = await svc.rollback('s4', turnId);
+    const result = await svc.rollback('s4', turnId, credential);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'tree', 'x.txt'), 'utf-8')).toBe('inside');
     expect(existsSync(join(ws, 'archive', 'tree'))).toBe(false);
@@ -147,12 +147,12 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'a.txt'), 'orig');
 
     const turnId = await runTurn('s6', async () => {
-      await storage.move('ws:/a.txt', 'ws:/b.txt');
-      await storage.writeFile('ws:/b.txt', 'changed'); // 同回合内再改目标
+      await files.move(join(ws, 'a.txt'), join(ws, 'b.txt'));
+      await files.writeFile(join(ws, 'b.txt'), 'changed'); // 同回合内再改目标
     });
     expect(readFileSync(join(ws, 'b.txt'), 'utf-8')).toBe('changed');
 
-    const result = await svc.rollback('s6', turnId);
+    const result = await svc.rollback('s6', turnId, credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'a.txt'), 'utf-8')).toBe('orig');
@@ -161,32 +161,32 @@ describe('checkpoint × storage (真 fs)', () => {
 
   it('本回合新建后又移走：回滚两端都不留文件', async () => {
     const turnId = await runTurn('s10', async () => {
-      await storage.writeFile('ws:/n.txt', 'new'); // write-new
-      await storage.move('ws:/n.txt', 'ws:/dst/n.txt'); // 同回合内再移走同一 uri
+      await files.writeFile(join(ws, 'n.txt'), 'new'); // write-new
+      await files.move(join(ws, 'n.txt'), join(ws, 'dst', 'n.txt')); // 同回合内再移走同一路径
     });
     expect(existsSync(join(ws, 'dst', 'n.txt'))).toBe(true);
 
     const manifest = await svc.getManifest('s10', turnId);
-    expect(manifest?.files.map(f => f.action)).toEqual(['write-new', 'rename']); // 移动条目不得被 uri 去重吞掉
+    expect(manifest?.files.map(f => f.action)).toEqual(['write-new', 'rename']); // 移动条目不得被按路径去重吞掉
 
-    const result = await svc.rollback('s10', turnId);
+    const result = await svc.rollback('s10', turnId, credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(existsSync(join(ws, 'dst', 'n.txt'))).toBe(false); // 目标端不能留
     expect(existsSync(join(ws, 'n.txt'))).toBe(false); // 源端也不能冒出来
   });
 
-  it('本回合新建后又删掉：delete 条目被按 URI 去重吞掉，回滚仍 ok:true', async () => {
+  it('本回合新建后又删掉：delete 条目被按路径去重吞掉，回滚仍 ok:true', async () => {
     const turnId = await runTurn('s12', async () => {
-      await storage.writeFile('ws:/gone.txt', 'new'); // write-new
-      await storage.delete('ws:/gone.txt'); // 同回合再删掉同一 uri（去重后不记 delete）
+      await files.writeFile(join(ws, 'gone.txt'), 'new'); // write-new
+      await files.delete(join(ws, 'gone.txt')); // 同回合再删掉同一路径（去重后不记 delete）
     });
     expect(existsSync(join(ws, 'gone.txt'))).toBe(false);
 
     const manifest = await svc.getManifest('s12', turnId);
     expect(manifest?.files.map(f => f.action)).toEqual(['write-new']);
 
-    const result = await svc.rollback('s12', turnId);
+    const result = await svc.rollback('s12', turnId, credential);
     expect(result.errors).toEqual([]); // 目标已不在 = 期望状态已达成，不算失败
     expect(result.ok).toBe(true);
     expect(existsSync(join(ws, 'gone.txt'))).toBe(false);
@@ -196,8 +196,8 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'o.txt'), 'orig');
 
     const turnId = await runTurn('s11', async () => {
-      await storage.writeFile('ws:/o.txt', 'changed');
-      await storage.move('ws:/o.txt', 'ws:/dst/o.txt');
+      await files.writeFile(join(ws, 'o.txt'), 'changed');
+      await files.move(join(ws, 'o.txt'), join(ws, 'dst', 'o.txt'));
     });
     expect(readFileSync(join(ws, 'dst', 'o.txt'), 'utf-8')).toBe('changed');
 
@@ -205,7 +205,7 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(manifest?.files.map(f => f.action)).toEqual(['write', 'rename']);
     expect(manifest?.files[1]?.blob).toBeUndefined(); // 补记的移动条目不重复备份内容
 
-    const result = await svc.rollback('s11', turnId);
+    const result = await svc.rollback('s11', turnId, credential);
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'o.txt'), 'utf-8')).toBe('orig'); // 先移回源端，再由 write 条目写回原文
@@ -216,13 +216,13 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'c.txt'), 'body-c');
 
     const turnId = await runTurn('s7', async () => {
-      await storage.move('ws:/c.txt', 'ws:/moved/c.txt');
+      await files.move(join(ws, 'c.txt'), join(ws, 'moved', 'c.txt'));
     });
 
-    const first = await svc.rollback('s7', turnId);
+    const first = await svc.rollback('s7', turnId, credential);
     expect(first.ok).toBe(true);
 
-    const second = await svc.rollback('s7', turnId);
+    const second = await svc.rollback('s7', turnId, credential);
     expect(second.errors).toEqual([]);
     expect(second.ok).toBe(true);
     expect(readFileSync(join(ws, 'c.txt'), 'utf-8')).toBe('body-c');
@@ -233,21 +233,24 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'p.txt'), 'body-p');
 
     const turnId = await runTurn('s9', async () => {
-      await storage.move('ws:/p.txt', 'ws:/moved/p.txt');
+      await files.move(join(ws, 'p.txt'), join(ws, 'moved', 'p.txt'));
     });
 
-    // 故障 storage：move 抛错（强制走「写回源端 + 删目标」回落），删目标抛 EACCES——非 ENOENT，不该被豁免。
-    // 另行创建一个读同一 checkpoint 目录的服务实例，经构造参数注入它
-    // 业务句柄是转发句柄，展开得不到成员：在它之上覆盖两个方法，其余沿原型链转发
-    const faulty: StorageService = Object.assign(Object.create(storage) as StorageService, {
+    // 故障的本机文件视图：move 抛错（强制走「写回源端 + 删目标」回落），删目标抛 EACCES——非 ENOENT，不该被豁免。
+    // 另行创建一个读同一 checkpoint 目录的服务实例，经构造参数注入一个开出这份视图的存储
+    // 业务句柄是转发句柄、视图的方法在原型上，展开都得不到：在它们之上覆盖，其余沿原型链转发
+    const faultyFiles: LocalFiles = Object.assign(Object.create(files) as LocalFiles, {
       move: async () => {
         throw new Error('EEXIST: target already exists');
       },
-      delete: async (uri: string) => {
-        const err = new Error(`EACCES: permission denied, unlink '${uri}'`) as Error & { code?: string };
+      delete: async (path: string) => {
+        const err = new Error(`EACCES: permission denied, unlink '${path}'`) as Error & { code?: string };
         err.code = 'EACCES';
         throw err;
       },
+    });
+    const faulty: StorageService = Object.assign(Object.create(storage) as StorageService, {
+      local: () => faultyFiles,
     });
     const logger = { debug() {}, info() {}, warn() {}, error() {} };
     const faultySvc = new CheckpointServiceImpl(
@@ -256,11 +259,11 @@ describe('checkpoint × storage (真 fs)', () => {
       faulty,
     );
 
-    const result = await faultySvc.rollback('s9', turnId);
-    expect(result.restored).toEqual(['ws:/p.txt']); // 源端已复原
+    const result = await faultySvc.rollback('s9', turnId, credential);
+    expect(result.restored).toEqual([join(ws, 'p.txt')]); // 源端已复原
     expect(result.deleted).toEqual([]); // 没谎报删掉
     expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]?.uri).toBe('ws:/moved/p.txt');
+    expect(result.errors[0]?.path).toBe(join(ws, 'moved', 'p.txt'));
     expect(result.errors[0]?.reason).toContain('EACCES');
     expect(result.ok).toBe(false);
     expect(readFileSync(join(ws, 'p.txt'), 'utf-8')).toBe('body-p');
@@ -275,17 +278,17 @@ describe('checkpoint × storage (真 fs)', () => {
       chmodSync(join(ws, 'secret.txt'), 0o000);
 
       const turnId = await runTurn('s13', async () => {
-        await storage.writeFile('ws:/secret.txt', 'new'); // 先写 tmp 再 rename，覆盖 0o000 文件能成功
+        await files.writeFile(join(ws, 'secret.txt'), 'new'); // 先写 tmp 再 rename，覆盖 0o000 文件能成功
       });
 
       const manifest = await svc.getManifest('s13', turnId);
-      const entry = manifest?.files.find(f => f.uri === 'ws:/secret.txt');
+      const entry = manifest?.files.find(f => f.path === join(ws, 'secret.txt'));
       expect(entry?.action, '读不出不等于不存在，不得记成本回合新建').toBe('write');
       expect(entry?.skipped).toBeTruthy();
 
-      const result = await svc.rollback('s13', turnId);
+      const result = await svc.rollback('s13', turnId, credential);
       expect(result.ok).toBe(false);
-      expect(result.errors.map(e => e.uri)).toContain('ws:/secret.txt');
+      expect(result.errors.map(e => e.path)).toContain(join(ws, 'secret.txt'));
       expect(existsSync(join(ws, 'secret.txt')), '回滚不得删掉回合前就有的文件').toBe(true);
     },
   );
@@ -295,36 +298,16 @@ describe('checkpoint × storage (真 fs)', () => {
     writeFileSync(join(ws, 'd', 'inside.txt'), 'keep');
 
     const turnId = await runTurn('s8', async () => {
-      await expect(storage.writeFile('ws:/d', 'x')).rejects.toThrow(/不能覆盖目录/);
-      await storage.writeFile('ws:/other.txt', 'new'); // 有改动才落盘 manifest
+      await expect(files.writeFile(join(ws, 'd'), 'x')).rejects.toThrow(/不能覆盖目录/);
+      await files.writeFile(join(ws, 'other.txt'), 'new'); // 有改动才落盘 manifest
     });
 
     const manifest = await svc.getManifest('s8', turnId);
-    expect(manifest?.files.map(f => f.uri)).toEqual(['ws:/other.txt']); // 目录不得留下幽灵 write-new
+    expect(manifest?.files.map(f => f.path)).toEqual([join(ws, 'other.txt')]); // 目录不得留下幽灵 write-new
 
-    const result = await svc.rollback('s8', turnId);
+    const result = await svc.rollback('s8', turnId, credential);
     expect(result.ok).toBe(true);
     expect(readFileSync(join(ws, 'd', 'inside.txt'), 'utf-8')).toBe('keep');
-  });
-
-  it('不记录的根（tmp / data）：写入与清理都不记录，回滚不被 ENOENT 带崩、也不碰 data 根', async () => {
-    writeFileSync(join(ws, 'keep.txt'), 'orig');
-
-    const turnId = await runTurn('s5', async () => {
-      await storage.writeFile('ws:/keep.txt', 'changed');
-      await storage.writeFile('tmp:/run-1/main.py', 'print(1)'); // code-runner 临时目录
-      await storage.delete('tmp:/run-1'); // 回合结束前 cleanup 已删
-      await storage.writeFile('data:/state.json', 'v2'); // 插件状态 / 别的平台落盘
-    });
-
-    const manifest = await svc.getManifest('s5', turnId);
-    expect(manifest?.files.map(f => f.uri)).toEqual(['ws:/keep.txt']); // 内部 tmp / data 路径不外泄
-
-    const result = await svc.rollback('s5', turnId);
-    expect(result.errors).toEqual([]);
-    expect(result.ok).toBe(true);
-    expect(readFileSync(join(ws, 'keep.txt'), 'utf-8')).toBe('orig');
-    expect(String(await storage.readFile('data:/state.json', 'utf-8')), 'data 根文件不得被回滚改回').toBe('v2');
   });
 
   it('这一轮被下游钩子拦下、到不了回合结束：这一轮照样结束并落盘', async () => {
@@ -334,9 +317,9 @@ describe('checkpoint × storage (真 fs)', () => {
         name: 'zz-block-input',
         uses: { hooks: hooksCap, storage: storageService },
         apply({ hooks, storage }) {
-          const gateway = storage.use;
+          const local = storage.use.local!(fullCredential());
           hooks.use.middleware('agent:turn:before', async () => {
-            await gateway.writeFile('ws:/blocked.txt', 'x'); // 不调 next：拦下这一轮
+            await local.writeFile(join(ws, 'blocked.txt'), 'x'); // 不调 next：拦下这一轮
           });
         },
       }),
@@ -390,11 +373,13 @@ describe('checkpoint rootDir 配置', () => {
     const app = new App({ logLevel: 'error' });
     try {
       await registerHubs(app);
-      app.bind({ provide }).provide.use(storageService, {} as never);
+      // 激活时先取数据目录 tmp 的真实路径：替身给出它，拒绝只能来自 rootDir
+      app.bind({ provide }).provide.use(storageService, { resolveLocalPath: async () => '/d/tmp' } as never);
       await app.plugins.register(memoryInMemoryPlugin);
       await app.plugins.register(checkpointPlugin, { rootDir: 'relative/path' });
       await pluginsSettled(app);
       expect(app.plugins.getPlugin(checkpointPlugin.name)?.state).toBe('error');
+      expect(app.plugins.getPlugin(checkpointPlugin.name)?.error).toMatch(/rootDir/);
       expect(app.bind({ services }).services.use.get(checkpoint)).toBeUndefined();
     } finally {
       await app.stop();

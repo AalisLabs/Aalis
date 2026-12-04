@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -28,6 +30,9 @@ describe('system_time', () => {
     host.provide.use(tools, registry);
     // persona 的必需依赖：空的内存存储
     host.provide.use(storage, memoryStorage(new Map()));
+    // tool-system 的必需依赖，只为让它激活
+    host.provide.use(reach, {} as never);
+    host.provide.use(sessionManager, {} as never);
     await app.plugin(personaPlugin, { timeInjection: true });
     await registerNetwork(app);
     await app.plugin(toolSystem);

@@ -271,6 +271,15 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
     expect(await refused.allows('read', OUT)).toBe(false);
   });
 
+  it('存储兜底按整个换掉判（改名、删除、移走）：装着宿主控制面某条规则的根的目录要问、不认，批过这一个之后认', async () => {
+    const { credential } = issue('workspace', { extraRoots: ['/opt/plugins'] });
+    expect(await credential.allows('write', '/opt/plugins')).toBe(true);
+    expect(await credential.allows('write', '/opt/plugins', true)).toBe(false);
+    expect(await credential.allows('write', '/opt/plugins/other', true)).toBe(true);
+    await credential.require([{ effect: 'write', path: '/opt/plugins', whole: true }], guard().approve);
+    expect(await credential.allows('write', '/opt/plugins', true)).toBe(true);
+  });
+
   it('没给守卫的（不经工具的调用方）：要问的照旧回这里没有可用的审批', async () => {
     expect(await issue('isolated').credential.require([{ effect: 'read', path: OUT }])).toEqual({
       allowed: false,

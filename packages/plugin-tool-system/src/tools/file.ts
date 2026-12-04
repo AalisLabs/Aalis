@@ -1,87 +1,24 @@
 /**
  * 文件操作工具组
  *
- * 路径语义（与 shell 一致的 unix 心智模型）：
- * - 完整 storage URI：如 `aalis:/packages/core`、`workspace:/notes/a.md`、`tmp:/x`
- * - 相对路径：如 `packages/core`、`./a.ts`、`../plugin-tools` —— 永远基于
- *   当前 session 的 cwd 解析（由 cwd / cd 工具查询/切换）
- * - 宿主机绝对路径（如 `/Users/...`、`C:\...`）一律拒绝
- *
- * 设计动机：LLM agent 在多轮对话中经常需要"在 X 目录下查看一系列文件"，
- * 如果每次都要写完整 URI 负担大且易错；有了 cwd + 相对路径后类似人在 shell 里。
+ * 路径是本机的路径：绝对路径，或相对当前目录的路径（当前目录是会话字段，cd 切换，没有时是场所的主目录）。一次调用要碰的全部目标
+ * 一起交判定，过了经存储的本机文件视图读写；交回与结果里的路径是真实路径。
  */
 
-import { basename } from 'node:path';
-import type { StorageService } from '@aalis/api-storage';
-import { isHostAbsolutePath, isStorageNotFound, parseUriRoot, resolveAgainstCwd } from '@aalis/api-storage';
+import { basename, relative, sep } from 'node:path';
+import type { LocalFiles } from '@aalis/api-storage';
+import { isStorageNotFound } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
-import type { CwdState } from './cwd-state.js';
+import { type LocalDeps, localCall } from './local.js';
 
-interface FileConfig {
+interface FileConfig extends LocalDeps {
   maxReadSize: number;
   maxSearchBytes: number;
   maxWriteSize: number;
-  allowedRoots: string[];
-  /** 共享的 cwd 状态（与 cwd/cd 工具同源），决定相对路径的解析基准 */
-  cwdState: CwdState;
-  storage: StorageService;
 }
 
-function getKnownRoots(config: FileConfig) {
-  return config.storage.listRoots();
-}
-
-const ALL_ROOTS = '*';
-
-function getAllowedRoots(config: FileConfig): string[] {
-  if (config.allowedRoots.includes(ALL_ROOTS)) {
-    return getKnownRoots(config)
-      .filter(r => r.readable)
-      .map(r => r.name);
-  }
-  return config.allowedRoots;
-}
-
-function allowedRootsText(config: FileConfig): string {
-  const allowed = getAllowedRoots(config);
-  return allowed.length ? allowed.join(', ') : '(无)';
-}
-
-/**
- * 把用户输入解析为完整 storage URI：resolveAgainstCwd，以 cwdState 里当前 session 的 cwd 为基准。
- * 宿主机绝对路径按同一判定（isHostAbsolutePath）先拒掉，提示里带当前 cwd 与可用的根，避免反复试错。
- */
-function toStorageUri(input: string | undefined, config: FileConfig, sessionId: string | undefined): string {
-  const cwd = config.cwdState.get(sessionId);
-  const raw = (input ?? '').trim();
-  if (isHostAbsolutePath(raw)) {
-    const known =
-      getKnownRoots(config)
-        .map(r => r.name)
-        .join(', ') || '(无)';
-    throw new Error(
-      `不接受宿主机绝对路径 "${raw}"。请改用 storage URI（如 aalis:/packages/core）或相对当前 cwd 的路径。` +
-        `当前 cwd: ${cwd}。已注册根: ${known}。本工具允许根: ${allowedRootsText(config)}。`,
-    );
-  }
-  return resolveAgainstCwd(raw, cwd);
-}
-
-function ensureRootAllowed(uri: string, config: FileConfig): void {
-  const root = parseUriRoot(uri);
-  if (!getAllowedRoots(config).includes(root)) {
-    const known = getKnownRoots(config).map(r => r.name);
-    const unknown = !known.includes(root);
-    throw new Error(
-      unknown
-        ? `根 "${root}" 不存在。当前已注册根: ${known.join(', ') || '(无)'}；本工具允许: ${allowedRootsText(config)}`
-        : `本工具不允许访问 ${root}:/。允许的根: ${allowedRootsText(config)}（如需放开，改 file.allowedRoots 配置；可设为 ["*"] 允许全部可读根）`,
-    );
-  }
-}
-
-async function readText(storage: StorageService, uri: string): Promise<string> {
-  const data = await storage.readFile(uri, 'utf-8');
+async function readText(files: LocalFiles, path: string): Promise<string> {
+  const data = await files.readFile(path, 'utf-8');
   return typeof data === 'string' ? data : data.toString('utf-8');
 }
 
@@ -94,17 +31,18 @@ function escapeRegExp(input: string): string {
 }
 
 /**
- * 按 storage URI 的串行闸。
+ * 按路径的串行闸。
  *
  * agent 同一轮把所有 tool call 丢进 Promise.all 并行跑，而 file_edit / file_append 是
  * 「读—改—写」：两次改同一文件会各读到同一份原文、后写者盖掉前写者，两边都回「成功」。
- * 所有改动类工具（edit/append/write/move/delete）都经此闸，同一 URI 排队执行。
+ * 所有改动类工具（edit/append/write/move/delete）都经此闸，同一路径排队执行。键是接好当前目录的绝对路径：同一批调用改同一个
+ * 文件时写法相同，经链接的另一种写法不归同一把锁。
  * 多键（move 的两端）按字典序依次获取，避免两个交叉 move 互等。
  */
 const fileLocks = new Map<string, Promise<void>>();
 
-function withFileLock<T>(uris: readonly string[], fn: () => Promise<T>): Promise<T> {
-  const keys = [...new Set(uris)].sort();
+function withFileLock<T>(paths: readonly string[], fn: () => Promise<T>): Promise<T> {
+  const keys = [...new Set(paths)].sort();
   const acquire = (i: number): Promise<T> => {
     if (i >= keys.length) return fn();
     const key = keys[i];
@@ -256,8 +194,8 @@ function assertSafeSearchPattern(pattern: string): void {
 }
 
 async function searchTextStream(
-  storage: StorageService,
-  uri: string,
+  files: LocalFiles,
+  path: string,
   regex: RegExp,
   startLine: number,
   maxResults: number,
@@ -269,7 +207,7 @@ async function searchTextStream(
   truncated: boolean;
   nextStartLine?: number;
 }> {
-  const { stream } = await storage.createReadStream(uri);
+  const stream = await files.createReadStream(path);
   const matches: Array<{ line: number; content: string }> = [];
   let lineNumber = 0;
   let scannedBytes = 0;
@@ -397,13 +335,13 @@ async function* iterLines(
  *   大文件则省掉整篇扫描、不返回 totalLines
  */
 async function readLineRange(
-  storage: StorageService,
-  uri: string,
+  files: LocalFiles,
+  path: string,
   start: number,
   end: number,
   maxBytes: number,
 ): Promise<{ lines: string[]; totalLines?: number; truncated: boolean; firstLineCut: boolean }> {
-  const { stream } = await storage.createReadStream(uri);
+  const stream = await files.createReadStream(path);
   const lines: string[] = [];
   let lineNumber = 0;
   let scannedBytes = 0;
@@ -556,17 +494,13 @@ function resolveIncludePatterns(arg: unknown): CompiledGlob[] | undefined {
   return list.length ? list.map(compileGlob) : undefined;
 }
 
-/** 从 storage URI 提取相对扫描根的 path（不含协议头与根名） */
-function relPathFromRoot(rootUri: string, childUri: string): string {
-  // rootUri 形如 "workspace:/packages"，childUri 形如 "workspace:/packages/core/src/foo.ts"
-  if (!childUri.startsWith(rootUri)) return childUri;
-  let rel = childUri.slice(rootUri.length);
-  if (rel.startsWith('/')) rel = rel.slice(1);
-  return rel;
+/** 相对扫描根的路径，段间用 `/`（glob 按它切段） */
+function relPathFromRoot(root: string, child: string): string {
+  return relative(root, child).split(sep).join('/');
 }
 
 /**
- * 递归收集目录下所有非隐藏的文件 URI（深度优先、字典序稳定）。
+ * 递归收集目录下所有非隐藏的文件路径（深度优先、字典序稳定）。本机文件视图列目录时已不列读不得的。
  *
  * 用于 file_search 在目录上的批量搜索。失败的子目录会被跳过而不抛出。每进一层目录前看 signal，停下即抛中止原因。
  *
@@ -575,38 +509,37 @@ function relPathFromRoot(rootUri: string, childUri: string): string {
  * 同时对文件维度也应用 exclude/include 做最终过滤。
  */
 async function collectFiles(
-  storage: StorageService,
-  rootUri: string,
+  files: LocalFiles,
+  root: string,
   exclude: readonly CompiledGlob[],
   include: readonly CompiledGlob[] | undefined,
   signal: AbortSignal | undefined,
 ): Promise<string[]> {
   const out: string[] = [];
-  async function walk(uri: string): Promise<void> {
+  async function walk(dir: string): Promise<void> {
     signal?.throwIfAborted();
-    const result = await storage.list(uri).catch(() => null);
-    if (!result) return;
-    const entries = [...result.entries]
-      .filter(e => !e.name.startsWith('.'))
-      .sort((a, b) => {
-        if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
+    const entries = await files.list(dir).catch(() => null);
+    if (!entries) return;
+    // 视图交回的已是先目录后文件、各按名字排
     for (const entry of entries) {
-      const rel = relPathFromRoot(rootUri, entry.uri);
+      if (entry.name.startsWith('.')) continue;
+      const rel = relPathFromRoot(root, entry.path);
+      if (matchAnyGlob(rel, exclude)) continue;
       if (entry.isDirectory) {
-        if (matchAnyGlob(rel, exclude)) continue;
-        await walk(entry.uri);
-      } else {
-        if (matchAnyGlob(rel, exclude)) continue;
-        if (include && !matchAnyGlob(rel, include)) continue;
-        out.push(entry.uri);
+        await walk(entry.path);
+      } else if (!include || matchAnyGlob(rel, include)) {
+        out.push(entry.path);
       }
     }
   }
-  await walk(rootUri);
+  await walk(root);
   return out;
 }
+
+/** 读写本机：范围内 0 级起可用，范围外只限 owner；在不在范围内由判定给，要问的由守卫出卡。不声明确认：问不问只看档位与判定 */
+const LOCAL_POLICY = { level: 'owner', inScope: 0, confirm: false } as const;
+
+const PATH_HINT = '绝对路径，或相对当前目录的路径';
 
 export function registerFileTools(tools: BoundTools, config: FileConfig): void {
   // ==================== file_read ====================
@@ -616,12 +549,12 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_read',
         description:
-          '读取受控存储中的文件。路径使用完整 storage URI（如 aalis:/packages/core/index.ts），或相对当前 cwd 的路径。' +
-          '不允许读取宿主绝对路径。给定 startLine/endLine 时按行流式读取，超过大小限制的文件也可按行范围读取部分内容。',
+          `读取本机文件。路径用${PATH_HINT}。` +
+          '给定 startLine/endLine 时按行流式读取，超过大小限制的文件也可按行范围读取部分内容。',
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的文件路径' },
+            path: { type: 'string', description: `文件路径：${PATH_HINT}` },
             startLine: { type: 'number', description: '起始行号（从 1 开始，可选）' },
             endLine: { type: 'number', description: '结束行号（包含，可选）' },
             encoding: { type: 'string', description: '编码方式（可选，默认 utf-8；base64 读取二进制）' },
@@ -631,14 +564,14 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
-    policy: { level: 'owner', inScope: 0, confirm: false },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
-        const info = await storage.stat(uri);
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([{ effect: 'read', path }]);
+        const info = await files.stat(path);
         if (info.isDirectory) return JSON.stringify({ error: '路径是一个目录，请使用 file_list' });
         const encoding = args.encoding as string | undefined;
         const range = resolveLineRange(args.startLine, args.endLine);
@@ -646,9 +579,9 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         // 给了行范围就按行流式读：真正进内存的只有该区间，故不受整篇 maxReadSize 闸限制。
         // （闸若前置且不看行范围，模型照提示补上 startLine/endLine 后仍撞同一个错，无路可走。）
         if (range && encoding !== 'base64') {
-          const result = await readLineRange(storage, uri, range.start, range.end, config.maxReadSize);
+          const result = await readLineRange(files, path, range.start, range.end, config.maxReadSize);
           return JSON.stringify({
-            uri,
+            path: info.path,
             ...(result.totalLines !== undefined ? { totalLines: result.totalLines } : {}),
             startLine: range.start,
             endLine: range.start + result.lines.length - 1,
@@ -672,21 +605,21 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
                 : '请使用 startLine/endLine 参数读取部分内容。'
             }`,
             size: info.size,
-            uri,
+            path: info.path,
           });
         }
 
         if (encoding === 'base64') {
-          const buffer = await storage.readFile(uri);
+          const buffer = await files.readFile(path);
           const content = Buffer.isBuffer(buffer) ? buffer.toString('base64') : Buffer.from(buffer).toString('base64');
-          return JSON.stringify({ uri, encoding: 'base64', size: info.size, content });
+          return JSON.stringify({ path: info.path, encoding: 'base64', size: info.size, content });
         }
 
         // 与 readLineRange（iterLines）同口径：\n / \r\n 都算换行、行内容不带 \r，结尾换行不算多一行
-        const lines = (await readText(storage, uri)).split(/\r?\n/);
+        const lines = (await readText(files, path)).split(/\r?\n/);
         if (lines[lines.length - 1] === '') lines.pop();
         return JSON.stringify({
-          uri,
+          path: info.path,
           totalLines: lines.length,
           startLine: 1,
           endLine: lines.length,
@@ -704,11 +637,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       type: 'function',
       function: {
         name: 'file_write',
-        description: '在受控存储中创建或覆盖文件。危险操作：会完全覆盖已有文件内容。',
+        description: `创建或覆盖本机文件，自动建上级目录。会完全覆盖已有文件内容。路径用${PATH_HINT}。`,
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的文件路径' },
+            path: { type: 'string', description: `文件路径：${PATH_HINT}` },
             content: { type: 'string', description: '要写入的内容' },
           },
           required: ['path', 'content'],
@@ -716,22 +649,22 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 写文件是 confused-deputy 向量（注入诱导覆盖/落恶意文件）→ owner 也要审批
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: LOCAL_POLICY,
+    scoped: true,
     display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
         const content = args.content as string;
-        if (Buffer.byteLength(content, 'utf-8') > config.maxWriteSize) {
+        const size = Buffer.byteLength(content, 'utf-8');
+        if (size > config.maxWriteSize) {
           return JSON.stringify({ error: `内容过大，超过限制 ${config.maxWriteSize} 字节` });
         }
-        return await withFileLock([uri], async () => {
-          await storage.writeFile(uri, content);
-          const info = await storage.stat(uri);
-          return JSON.stringify({ uri, size: info.size, message: '文件写入成功' });
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([{ effect: 'write', path }]);
+        return await withFileLock([path], async () => {
+          const written = await files.writeFile(path, content);
+          return JSON.stringify({ path: written, size, message: '文件写入成功' });
         });
       } catch (err) {
         return jsonError(err);
@@ -746,34 +679,33 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_move',
         description:
-          '移动或重命名受控存储中的文件/目录。from 与 to 都用 storage URI（如 workspace:/a.txt → workspace:/notes/a.txt），' +
-          '或相对当前 cwd 的路径。自动创建目标父目录；目标已存在则拒绝（不覆盖）。底层原子 rename，大文件也瞬间完成。' +
-          '不允许宿主机绝对路径、不能跨存储根——整理/归档文件请用本工具，勿用 shell mv（shell 不认 storage URI）。',
+          `移动或重命名本机的文件或目录。from 与 to 都用${PATH_HINT}。` +
+          '自动创建目标的上级目录；目标已存在则拒绝（不覆盖）。',
         parameters: {
           type: 'object',
           properties: {
-            from: { type: 'string', description: '源 storage URI 或相对 cwd 的路径' },
-            to: { type: 'string', description: '目标 storage URI 或相对 cwd 的路径（含新文件名）' },
+            from: { type: 'string', description: `源路径：${PATH_HINT}` },
+            to: { type: 'string', description: `目标路径（含新文件名）：${PATH_HINT}` },
           },
           required: ['from', 'to'],
           additionalProperties: false,
         },
       },
     },
-    // 移动是 confused-deputy 向量（注入诱导挪走/覆盖文件）→ owner 也要审批，与 file_write 一致
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const fromUri = toStorageUri(args.from as string, config, callCtx.sessionId);
-        const toUri = toStorageUri(args.to as string, config, callCtx.sessionId);
-        // 与其余 file_* 工具同门槛：两端都必须落在 allowedRoots 内（曾经漏配——
-        // 少这道闸时 data:/users.json 可被 move 挪走，对 authority 等价于删除）
-        ensureRootAllowed(fromUri, config);
-        ensureRootAllowed(toUri, config);
-        return await withFileLock([fromUri, toUri], async () => {
-          const result = await storage.move(fromUri, toUri);
-          return JSON.stringify({ from: fromUri, to: result, message: '移动成功' });
+        const local = await localCall(config, callCtx);
+        const from = local.at(args.from as string);
+        const to = local.at(args.to as string);
+        // 两端一起判，一张卡：移走源与落下目标都是整个换掉那个路径
+        const files = await local.open([
+          { effect: 'write', path: from, whole: true },
+          { effect: 'write', path: to, whole: true },
+        ]);
+        return await withFileLock([from, to], async () => {
+          return JSON.stringify({ ...(await files.move(from, to)), message: '移动成功' });
         });
       } catch (err) {
         return jsonError(err);
@@ -787,29 +719,25 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       type: 'function',
       function: {
         name: 'file_mkdir',
-        description:
-          '在受控存储中创建目录（递归，自动建所有缺失的父目录；已存在则无操作）。' +
-          'path 用 storage URI（如 workspace:/notes/2026），或相对当前 cwd 的路径。' +
-          '不允许宿主机绝对路径。整理/归档需要建目录时用本工具，勿用 shell mkdir（shell 不认 storage URI，会造出字面目录）。',
+        description: `创建本机目录（递归，自动建所有缺失的上级目录；已存在则无操作）。路径用${PATH_HINT}。`,
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的目录路径' },
+            path: { type: 'string', description: `目录路径：${PATH_HINT}` },
           },
           required: ['path'],
           additionalProperties: false,
         },
       },
     },
-    // 建目录约束在存储根内、不覆盖不注入内容，风险低于写/移动，不弹确认；门槛与写类工具相同。
-    policy: { level: 'owner', inScope: 0, confirm: false },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
-        const result = await storage.mkdir(uri);
-        return JSON.stringify({ uri: result, message: '目录已创建' });
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([{ effect: 'write', path }]);
+        return JSON.stringify({ path: await files.mkdir(path), message: '目录已创建' });
       } catch (err) {
         return jsonError(err);
       }
@@ -823,12 +751,12 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_edit',
         description:
-          '通过唯一精确字符串替换编辑受控存储中的文件。危险操作：会修改文件内容。' +
+          `通过唯一精确字符串替换编辑本机文件。路径用${PATH_HINT}。` +
           '匹配时容忍 CRLF/LF 差异，并按命中处的行尾写入 newText；只改动命中的那一段，其它内容原样保留。',
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的文件路径' },
+            path: { type: 'string', description: `文件路径：${PATH_HINT}` },
             oldText: { type: 'string', description: '要被替换的原始文本（必须唯一精确匹配）' },
             newText: { type: 'string', description: '替换后的新文本' },
           },
@@ -837,20 +765,24 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: LOCAL_POLICY,
+    scoped: true,
     display: { kind: 'file-change', fields: { path: 'path', removed: 'oldText', added: 'newText' } },
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
         const oldText = args.oldText as string;
         const newText = args.newText as string;
         if (!oldText) return JSON.stringify({ error: 'oldText 不能为空' });
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([
+          { effect: 'read', path },
+          { effect: 'write', path },
+        ]);
 
-        // 读—改—写全程持 URI 串行闸：并行的同文件编辑不再各读同一份原文、互相盖掉
-        return await withFileLock([uri], async () => {
-          const raw = await readText(storage, uri);
+        // 读—改—写全程持路径串行闸：并行的同文件编辑不再各读同一份原文、互相盖掉
+        return await withFileLock([path], async () => {
+          const raw = await readText(files, path);
           // 行尾感知定位：只替换命中的那一段，编辑处之外的字节（含混合行尾、孤 \r）原样保留
           const hit = locateEdit(raw, oldText);
           if (hit.count === 0) {
@@ -869,11 +801,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           if (Buffer.byteLength(newContent, 'utf-8') > config.maxWriteSize) {
             return JSON.stringify({ error: `编辑后内容过大，超过限制 ${config.maxWriteSize} 字节` });
           }
-          await storage.writeFile(uri, newContent);
+          const written = await files.writeFile(path, newContent);
 
           // 行号按命中位置直接算：indexOf(newText) 在 newText 于前文出现过时会偏小
           return JSON.stringify({
-            uri,
+            path: written,
             message: '编辑成功',
             editedLines: {
               start: raw.slice(0, hit.index).split(/\r?\n/).length,
@@ -893,11 +825,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       type: 'function',
       function: {
         name: 'file_append',
-        description: '向受控存储中的文件末尾追加内容。危险操作：会修改文件内容。',
+        description: `向本机文件末尾追加内容，文件不存在时创建。路径用${PATH_HINT}。`,
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的文件路径' },
+            path: { type: 'string', description: `文件路径：${PATH_HINT}` },
             content: { type: 'string', description: '要追加的内容' },
           },
           required: ['path', 'content'],
@@ -905,33 +837,37 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: LOCAL_POLICY,
+    scoped: true,
     display: { kind: 'file-change', fields: { path: 'path', added: 'content' } },
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([
+          { effect: 'read', path },
+          { effect: 'write', path },
+        ]);
         const appendContent = args.content as string;
-        // 读—改—写全程持 URI 串行闸，理由同 file_edit
-        return await withFileLock([uri], async () => {
+        // 读—改—写全程持路径串行闸，理由同 file_edit
+        return await withFileLock([path], async () => {
           // 读原文失败不能吞成空串——整篇写回等于把原文静默截断成只剩新增部分。
           // 只有 not-found 才走「创建」；读原文的其余错误（权限/瞬时 IO）一律原样上报，
           // 宁可这次追加失败，也不拿空串当原文。
           let existing: string;
           try {
-            existing = await readText(storage, uri);
+            existing = await readText(files, path);
           } catch (err) {
             if (!isStorageNotFound(err)) return jsonError(err);
             existing = '';
           }
           const content = existing + appendContent;
-          if (Buffer.byteLength(content, 'utf-8') > config.maxWriteSize) {
+          const size = Buffer.byteLength(content, 'utf-8');
+          if (size > config.maxWriteSize) {
             return JSON.stringify({ error: `追加后内容过大，超过限制 ${config.maxWriteSize} 字节` });
           }
-          await storage.writeFile(uri, content);
-          const info = await storage.stat(uri);
-          return JSON.stringify({ uri, size: info.size, message: '内容追加成功' });
+          const written = await files.writeFile(path, content);
+          return JSON.stringify({ path: written, size, message: '内容追加成功' });
         });
       } catch (err) {
         return jsonError(err);
@@ -945,27 +881,26 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       type: 'function',
       function: {
         name: 'file_delete',
-        description: '删除受控存储中的文件或目录。危险操作：目录会递归删除。',
+        description: `删除本机的文件或目录，目录会递归删除。路径用${PATH_HINT}。`,
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的文件/目录路径' },
+            path: { type: 'string', description: `文件或目录路径：${PATH_HINT}` },
           },
           required: ['path'],
           additionalProperties: false,
         },
       },
     },
-    // 删文件不可逆 → owner 也要审批
-    policy: { level: 'owner', inScope: 0, confirm: true },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
-        return await withFileLock([uri], async () => {
-          await storage.delete(uri);
-          return JSON.stringify({ uri, message: '删除成功' });
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([{ effect: 'write', path, whole: true }]);
+        return await withFileLock([path], async () => {
+          return JSON.stringify({ path: await files.delete(path), message: '删除成功' });
         });
       } catch (err) {
         return jsonError(err);
@@ -980,16 +915,12 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_list',
         description:
-          '列出受控存储目录中的文件和子目录，支持关键词过滤、类型过滤与分页。' +
-          '不传 path 默认列出当前 cwd；要查看有哪些 storage 根，调 cwd 工具获得完整根清单。' +
+          '列出本机目录中的文件和子目录，支持关键词过滤、类型过滤与分页。不传 path 默认列出当前目录。' +
           '翻页：下次调用传 offset = 上次 offset + limit，直到 has_more=false。',
         parameters: {
           type: 'object',
           properties: {
-            path: {
-              type: 'string',
-              description: '目录 storage URI（<根名>:/<路径>）或相对当前 cwd 的路径；不传则列当前 cwd',
-            },
+            path: { type: 'string', description: `目录路径：${PATH_HINT}；不传则列当前目录` },
             showHidden: { type: 'boolean', description: '是否显示隐藏文件（默认 false）' },
             keyword: { type: 'string', description: '按名称子串模糊匹配（不区分大小写）' },
             type: { type: 'string', enum: ['file', 'directory'], description: '只返回指定类型' },
@@ -1001,18 +932,20 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
-    policy: { level: 'owner', inScope: 0, confirm: false },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri((args.path as string | undefined) || undefined, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
-        const result = await storage.list(uri);
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string | undefined);
+        const files = await local.open([{ effect: 'read', path }]);
+        // 结果里的目录与各项一样是真实路径
+        const dir = (await files.stat(path)).path;
+        const entries = await files.list(dir);
         const showHidden = (args.showHidden as boolean) ?? false;
         const keyword = typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
         const typeFilter = typeof args.type === 'string' ? args.type : '';
-        const filtered = result.entries.filter(entry => {
+        const filtered = entries.filter(entry => {
           if (!showHidden && entry.name.startsWith('.')) return false;
           if (typeFilter === 'file' && entry.isDirectory) return false;
           if (typeFilter === 'directory' && !entry.isDirectory) return false;
@@ -1023,7 +956,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
         const pageItems = filtered.slice(offset, offset + limit).map(entry => ({
           name: entry.name,
-          uri: entry.uri,
           path: entry.path,
           type: entry.isDirectory ? 'directory' : 'file',
           size: entry.isDirectory ? undefined : entry.size,
@@ -1031,10 +963,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         }));
 
         return JSON.stringify({
-          uri,
-          root: result.root.name,
-          path: result.path,
-          total: result.entries.length,
+          path: dir,
+          total: entries.length,
           matched: filtered.length,
           limit,
           offset,
@@ -1056,27 +986,26 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       type: 'function',
       function: {
         name: 'file_info',
-        description: '获取受控存储中文件或目录的元信息。',
+        description: `获取本机文件或目录的元信息。路径用${PATH_HINT}。`,
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'storage URI 或相对当前 cwd 的路径' },
+            path: { type: 'string', description: `路径：${PATH_HINT}` },
           },
           required: ['path'],
           additionalProperties: false,
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
-    policy: { level: 'owner', inScope: 0, confirm: false },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
-        const info = await storage.stat(uri);
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([{ effect: 'read', path }]);
+        const info = await files.stat(path);
         return JSON.stringify({
-          uri,
           path: info.path,
           type: info.isDirectory ? 'directory' : 'file',
           size: info.size,
@@ -1097,14 +1026,14 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_search',
         description:
-          '在受控存储中按行搜索匹配文本（内容搜索，非文件名搜索）。path 可为文件，也可为目录（目录将递归搜索所有文件并跨文件累计预算）。支持正则表达式和大小写控制。' +
+          '在本机文件中按行搜索匹配文本（内容搜索，非文件名搜索）。path 可为文件，也可为目录（目录将递归搜索所有文件并跨文件累计预算）。支持正则表达式和大小写控制。' +
           '目录搜索默认排除 node_modules / dist / build / .git / coverage / __pycache__ 等噪声目录；传 `exclude` 覆盖默认，或传 `exclude: []` 关闭全部默认。' +
           '结果被预算截断时（truncated: true）会给出 nextStartFile / nextStartLine：传同一个 path 加这两个值即从断点续搜。' +
           '如需按文件名/目录名查找，请使用 file_tree 的 pattern 参数。',
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: '要搜索的文件或目录的 storage URI 或相对当前 cwd 的路径' },
+            path: { type: 'string', description: `要搜索的文件或目录：${PATH_HINT}` },
             pattern: { type: 'string', description: '搜索模式（纯文本或正则表达式）' },
             isRegex: {
               type: 'boolean',
@@ -1142,14 +1071,14 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
-    policy: { level: 'owner', inScope: 0, confirm: false },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
-        const info = await storage.stat(uri);
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string);
+        const files = await local.open([{ effect: 'read', path }]);
+        const info = await files.stat(path);
         const pattern = args.pattern as string;
         const ignoreCase = (args.ignoreCase as boolean) ?? true;
         const maxResults = Math.min((args.maxResults as number) || 50, 200);
@@ -1178,10 +1107,11 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         // nextStartLine，循环当场停）：maxResults 耗尽=同文件最后一条命中行 +1；
         // maxSearchBytes 耗尽=同文件最后扫描行 +1。
         if (info.isDirectory) {
-          const files = await collectFiles(storage, uri, excludePatterns, includePatterns, callCtx.signal);
+          // 以真实目录为根：列出来的各项是真实路径，相对路径要按同一种写法算
+          const found = await collectFiles(files, info.path, excludePatterns, includePatterns, callCtx.signal);
           const startFile = typeof args.startFile === 'string' ? (args.startFile as string).trim() : '';
           // 遍历顺序由 collectFiles 定（深度优先、字典序、稳定），故「跳过 startFile 之前的文件」可复现
-          const startIndex = startFile ? files.findIndex(f => relPathFromRoot(uri, f) === startFile) : 0;
+          const startIndex = startFile ? found.findIndex(f => relPathFromRoot(info.path, f) === startFile) : 0;
           if (startIndex < 0) {
             return JSON.stringify({
               error:
@@ -1189,8 +1119,8 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
                 '续搜须把 exclude / include 原样重传——文件集一变，断点文件可能已被排除在外。',
             });
           }
-          const pending = files.slice(startIndex);
-          const allMatches: Array<{ uri: string; line: number; content: string }> = [];
+          const pending = found.slice(startIndex);
+          const allMatches: Array<{ path: string; line: number; content: string }> = [];
           let totalScannedBytes = 0;
           let totalScannedLines = 0;
           let scannedFiles = 0;
@@ -1200,7 +1130,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
 
           for (let idx = 0; idx < pending.length; idx++) {
             callCtx.signal?.throwIfAborted();
-            const fileUri = pending[idx];
+            const file = pending[idx];
             // 只有续搜的首个文件从 startLine 起；其余文件整篇扫
             const fileStartLine = idx === 0 && startFile ? startLine : 1;
             // 走到下一个文件必然是上个文件没耗尽预算（耗尽即 truncated 并 break），故跨文件时两者恒 > 0；
@@ -1208,33 +1138,28 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             const remainingResults = maxResults - allMatches.length;
             const remainingBytes = maxSearchBytes - totalScannedBytes;
             scannedFiles++;
-            const r = await searchTextStream(
-              storage,
-              fileUri,
-              regex,
-              fileStartLine,
-              remainingResults,
-              remainingBytes,
-            ).catch(() => null);
+            const r = await searchTextStream(files, file, regex, fileStartLine, remainingResults, remainingBytes).catch(
+              () => null,
+            );
             if (!r) {
               // 此前静默 continue：该文件一行未扫，返回体却照常给 matchCount、truncated 仍为
               // false，模型拿着这个「非截断」的可信信号断言「不存在」。
               skippedFiles++;
               continue;
             }
-            for (const m of r.matches) allMatches.push({ uri: fileUri, ...m });
+            for (const m of r.matches) allMatches.push({ path: file, ...m });
             totalScannedBytes += r.scannedBytes;
             totalScannedLines += r.scannedLines;
             if (!r.truncated) continue;
             // 文件中途停下：断点落在同一文件。预算恰好在该文件最后一行用完时 nextStartLine
             // 会越过文件末尾，下次从这里续搜只多开一次空文件，不会重复也不会遗漏。
-            next = { file: relPathFromRoot(uri, fileUri), line: r.nextStartLine ?? fileStartLine };
+            next = { file: relPathFromRoot(info.path, file), line: r.nextStartLine ?? fileStartLine };
             break;
           }
 
           const budgetAdvice = next
             ? '搜索因预算（maxResults 或 maxSearchBytes）耗尽而中断。请采取以下任一行动再查：' +
-              `(1) 继续请传 path=${uri}, startFile=${next.file}, startLine=${next.line}，` +
+              `(1) 继续请传 path=${path}, startFile=${next.file}, startLine=${next.line}，` +
               '并把本次的 pattern / isRegex / ignoreCase / exclude / include 原样重传' +
               '（任一不同则断点失效：文件集或匹配规则一变，断点指向的位置就不再是同一个）；' +
               '(2) 用更精确的 path 缩小扫描范围；' +
@@ -1251,10 +1176,10 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           const advice = [budgetAdvice, skipAdvice].filter(Boolean).join(' ') || undefined;
 
           return JSON.stringify({
-            uri,
+            path,
             pattern,
             isDirectory: true,
-            totalFiles: files.length,
+            totalFiles: found.length,
             scannedFiles,
             ...(skippedFiles > 0 ? { skippedFiles } : {}),
             ...(startFile ? { startFile, startLine } : {}),
@@ -1269,13 +1194,13 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           });
         }
 
-        const result = await searchTextStream(storage, uri, regex, startLine, maxResults, maxSearchBytes);
+        const result = await searchTextStream(files, path, regex, startLine, maxResults, maxSearchBytes);
         const advice = result.truncated
           ? '文件搜索因预算耗尽而中断。可提高 maxSearchBytes / maxResults，或用 nextStartLine 继续。' +
             '**不要据此断言"没有更多匹配"。**'
           : undefined;
         return JSON.stringify({
-          uri,
+          path: info.path,
           pattern,
           fileSize: info.size,
           startLine,
@@ -1301,13 +1226,13 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
       function: {
         name: 'file_tree',
         description:
-          '递归显示受控存储目录树。用于快速了解 workspace/tmp 等安全根的布局。配合 pattern 参数可筛选目录名和文件名（支持 glob: *.ts, *scheduler* 等）。' +
+          '递归显示本机目录树。配合 pattern 参数可筛选目录名和文件名（支持 glob: *.ts, *scheduler* 等）。' +
           '默认排除 node_modules / dist / build / .git / coverage 等噪声目录；传 `exclude` 覆盖默认，或传 `exclude: []` 关闭全部默认（如需查看 node_modules 时）。' +
           '注意：pattern 匹配的是文件/目录名，而非文件内容。',
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: '根目录 storage URI 或相对当前 cwd 的路径；不传则以 cwd 为根' },
+            path: { type: 'string', description: `根目录：${PATH_HINT}；不传则以当前目录为根` },
             maxDepth: { type: 'number', description: '最大递归深度（默认 3，最多 10）' },
             showHidden: { type: 'boolean', description: '是否显示隐藏文件（默认 false）' },
             pattern: {
@@ -1327,32 +1252,35 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
         },
       },
     },
-    // 读=信息暴露向量（可含跨会话日志/记忆）：范围内 0 级起可用，范围外只限 owner；不弹确认
-    policy: { level: 'owner', inScope: 0, confirm: false },
+    policy: LOCAL_POLICY,
+    scoped: true,
     handler: async (args, callCtx) => {
       try {
-        const { storage } = config;
-        const uri = toStorageUri(args.path as string | undefined, config, callCtx.sessionId);
-        ensureRootAllowed(uri, config);
+        const local = await localCall(config, callCtx);
+        const path = local.at(args.path as string | undefined);
+        const files = await local.open([{ effect: 'read', path }]);
+        // 以真实目录为根：列出来的各项是真实路径，相对路径要按同一种写法算
+        const root = (await files.stat(path)).path;
         const maxDepth = Math.min((args.maxDepth as number) || 3, 10);
         const showHidden = (args.showHidden as boolean) ?? false;
         const pattern = args.pattern as string | undefined;
         const excludePatterns = resolveExcludePatterns(args.exclude);
-        const lines: string[] = [`${basename(uri) || `${parseUriRoot(uri)}:/`}`];
+        const lines: string[] = [basename(root) || root];
         let totalFiles = 0;
         let totalDirs = 0;
         let excluded = 0;
 
         // 每列一个目录之前看 signal，停下即抛中止原因（同 file_search 的目录遍历）
-        async function walk(currentUri: string, prefix: string, depth: number): Promise<void> {
+        async function walk(dir: string, prefix: string, depth: number): Promise<void> {
           if (depth > maxDepth) return;
           callCtx.signal?.throwIfAborted();
-          const result = await storage.list(currentUri).catch(() => null);
-          if (!result) return;
-          const entries = result.entries
+          const listed = await files.list(dir).catch(() => null);
+          if (!listed) return;
+          // 视图交回的已是先目录后文件、各按名字排
+          const entries = listed
             .filter(entry => showHidden || !entry.name.startsWith('.'))
             .filter(entry => {
-              const rel = relPathFromRoot(uri, entry.uri);
+              const rel = relPathFromRoot(root, entry.path);
               if (entry.isDirectory) {
                 if (matchAnyGlob(rel, excludePatterns)) {
                   excluded++;
@@ -1362,10 +1290,6 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
               }
               if (matchAnyGlob(rel, excludePatterns)) return false;
               return !pattern || matchGlob(entry.name, pattern);
-            })
-            .sort((a, b) => {
-              if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-              return a.name.localeCompare(b.name);
             });
 
           for (let i = 0; i < entries.length; i++) {
@@ -1376,7 +1300,7 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
             if (entry.isDirectory) {
               totalDirs++;
               lines.push(`${prefix}${connector}${entry.name}/`);
-              await walk(entry.uri, childPrefix, depth + 1);
+              await walk(entry.path, childPrefix, depth + 1);
             } else {
               totalFiles++;
               lines.push(`${prefix}${connector}${entry.name}`);
@@ -1384,9 +1308,9 @@ export function registerFileTools(tools: BoundTools, config: FileConfig): void {
           }
         }
 
-        await walk(uri, '', 1);
+        await walk(root, '', 1);
         return JSON.stringify({
-          uri,
+          path: root,
           tree: lines.join('\n'),
           summary: `${totalDirs} 个目录，${totalFiles} 个文件${excluded ? `（已排除 ${excluded} 个噪声目录）` : ''}`,
           excludedDirs: excluded,

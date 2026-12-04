@@ -1,0 +1,391 @@
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PromptContribution } from '../../packages/api-agent/src/index.js';
+import type { Judgment } from '../../packages/api-authority/src/index.js';
+import { contributions } from '../../packages/api-contributions/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
+import { type RegisteredTool, tools } from '../../packages/api-tools/src/index.js';
+import { type App, provide } from '../../packages/core/src/index.js';
+import reachPlugin from '../../packages/plugin-reach/src/index.js';
+import toolSystemPlugin from '../../packages/plugin-tool-system/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
+import {
+  dir,
+  OWNER_QQ,
+  ownerTurn,
+  projectSession,
+  type ReachDirs,
+  reachDirs,
+  removeDirs,
+  startReach,
+} from '../fixtures/reach-host.js';
+import { openRoom } from '../fixtures/rooms.js';
+import { pluginsSettled } from '../helpers/plugins-settled.js';
+
+// ════════════════════════════════════════════════════════════
+// 文件工具、cd、cwd 与 exec 用本机的真实路径：相对路径接在会话的当前目录后（没有时是场所的主目录），一次调用要碰的全部目标
+// 一起交判定（移动的两端一张卡），过了经存储的本机文件视图读写，回的是真实路径。cd 按读那个目录判、写会话的当前目录，exec 在
+// 当前目录里跑。聊天窗口的文件夹第一次要用时才建。触及插件经提示词给模型档位、主目录、附加目录与当前目录。
+// 起真的触及插件、本地存储、本地进程与会话管理，数据目录、安装集与操作系统用户的主目录都在一个临时目录里；工具的处理函数直接调，
+// 取用判定由用例给（记下每次交来的判定）。
+// ════════════════════════════════════════════════════════════
+
+const REACH = reachPlugin.name;
+const OWNER_IM = { platform: 'onebot', userId: OWNER_QQ };
+
+let dirs: ReachDirs;
+let savedHome: string | undefined;
+const apps: App[] = [];
+
+beforeEach(() => {
+  dirs = reachDirs();
+  savedHome = process.env.HOME;
+  process.env.HOME = dirs.user;
+});
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.stop();
+  process.env.HOME = savedHome;
+  removeDirs(dirs);
+});
+
+type Spec = Omit<RegisteredTool, 'pluginName'>;
+
+/**
+ * 起触及与系统工具插件（工具表是记下登记的替身）；登记一个项目工作区并在里面建一个 owner 的会话，项目外另有一个目录
+ */
+async function start() {
+  const { app, host, paths } = await startReach(dirs);
+  apps.push(app);
+  const registered = new Map<string, Spec>();
+  host.provide.use(tools, {
+    register: (tool: Spec) => {
+      registered.set(tool.definition.function.name, tool);
+      return () => registered.delete(tool.definition.function.name);
+    },
+    registerGroup: () => () => {},
+  } as never);
+  await registerNetwork(app);
+  await app.plugin(toolSystemPlugin, {});
+  await pluginsSettled(app);
+  const bound = app.bind({ provide, sessionSettings, contributions });
+  const sm = host.sessionManager.use;
+  const project = dir(join(dirs.base, 'proj'));
+  const outside = dir(join(dirs.base, 'outside'));
+  const session = await projectSession(sm, project);
+  /** 改一个会话的档位（它自己那一层） */
+  const tier = (value: string, sessionId = session) =>
+    bound.sessionSettings.use.update({ sessionId }, { plugin: REACH, key: 'tier', value });
+  /** 每次取用判定交来的判定；grant 为真时都准，否则有要问的就不准 */
+  const cards: Judgment[][] = [];
+  let grant = false;
+  const call = async (
+    name: string,
+    args: Record<string, unknown>,
+    turn = ownerTurn(session),
+  ): Promise<Record<string, unknown>> => {
+    const tool = registered.get(name);
+    if (!tool) throw new Error(`没有登记 ${name}`);
+    const out = await tool.handler(args, {
+      ...turn,
+      approveFor: async judgments => {
+        cards.push([...judgments]);
+        const asked = judgments.find(each => each.ok && each.ask !== undefined);
+        return grant || !asked ? { ok: true } : { ok: false, reason: '没批' };
+      },
+    });
+    return JSON.parse(out as string);
+  };
+  /** 每张卡上要问的项 */
+  const asks = () =>
+    cards.map(card => card.flatMap(each => (each.ok && each.ask !== undefined ? [String(each.ask)] : [])));
+  return {
+    app,
+    host,
+    paths,
+    sm,
+    bound,
+    registered,
+    project,
+    outside,
+    session,
+    tier,
+    cards,
+    asks,
+    call,
+    grantAll: () => {
+      grant = true;
+    },
+  };
+}
+
+describe('相对路径、真实路径与声明', () => {
+  it('相对路径接在场所的主目录后，回的是真实路径；读回同一份', async () => {
+    const { project, call } = await start();
+    const written = await call('file_write', { path: 'notes/a.md', content: 'hello' });
+    expect(written).toMatchObject({ path: join(project, 'notes', 'a.md') });
+    expect(readFileSync(join(project, 'notes', 'a.md'), 'utf-8')).toBe('hello');
+    expect(await call('file_read', { path: join(project, 'notes', 'a.md') })).toMatchObject({
+      path: join(project, 'notes', 'a.md'),
+      content: '1\thello',
+    });
+  });
+
+  it('经链接给的路径：目录搜索与目录树按真实目录算相对路径，结果里的路径都是真实路径', async () => {
+    const { project, call } = await start();
+    writeFileSync(join(dir(join(project, 'src')), 'a.ts'), 'needle');
+    writeFileSync(join(project, 'b.md'), 'b');
+    const link = join(dirs.base, 'link');
+    symlinkSync(project, link);
+    for (const root of [project, link]) {
+      const found = await call('file_search', { path: root, pattern: 'needle', include: ['src/*.ts'] });
+      expect(found, root).toMatchObject({ matchCount: 1, matches: [{ path: join(project, 'src', 'a.ts') }] });
+      const tree = await call('file_tree', { path: root, exclude: ['src/**'] });
+      expect(tree, root).toMatchObject({ path: project });
+      expect(String(tree.tree), root).not.toContain('a.ts');
+      expect(await call('file_list', { path: root }), root).toMatchObject({ path: project });
+    }
+    expect(await call('file_move', { from: join(link, 'b.md'), to: join(link, 'c.md') })).toMatchObject({
+      from: join(project, 'b.md'),
+      to: join(project, 'c.md'),
+    });
+    expect(await call('file_delete', { path: join(link, 'c.md') })).toMatchObject({ path: join(project, 'c.md') });
+    expect(await call('cd', { target: link })).toMatchObject({ cwd: project });
+    expect(await call('cwd', {})).toMatchObject({ cwd: project });
+  });
+
+  it('文件工具都取用判定（scoped），都不声明确认；参数说明里没有存储地址', async () => {
+    const { registered } = await start();
+    const names = [
+      'file_read',
+      'file_write',
+      'file_move',
+      'file_mkdir',
+      'file_edit',
+      'file_append',
+      'file_delete',
+      'file_list',
+      'file_info',
+      'file_search',
+      'file_tree',
+      'cd',
+    ];
+    for (const name of names) {
+      const tool = registered.get(name);
+      expect(tool?.scoped, name).toBe(true);
+      expect(tool?.policy?.confirm, name).toBe(false);
+      expect(JSON.stringify(tool?.definition), name).not.toMatch(/storage URI|workspace:\//);
+    }
+  });
+});
+
+describe('一次调用的全部目标一起交判定', () => {
+  it('隔离档里碰项目外：读的问读，改的问读与写，移动两端一张卡；批了就做', async () => {
+    const { outside, tier, asks, cards, call, grantAll } = await start();
+    await tier('isolated');
+    writeFileSync(join(outside, 'f.txt'), 'x\n');
+    grantAll();
+    const f = join(outside, 'f.txt');
+    const g = join(outside, 'g.txt');
+    const sub = join(outside, 'sub');
+    const read = (path: string) => `读 ${path}：不在这个会话可读的范围里`;
+    const write = (path: string) => `写 ${path}：超出了可写范围`;
+
+    expect(await call('file_read', { path: f })).toMatchObject({ content: '1\tx' });
+    expect(await call('file_info', { path: f })).toMatchObject({ type: 'file' });
+    expect(await call('file_list', { path: outside })).toMatchObject({ total: 1 });
+    expect(await call('file_search', { path: outside, pattern: 'x' })).toMatchObject({ matchCount: 1 });
+    expect(await call('file_tree', { path: outside })).toMatchObject({ summary: '0 个目录，1 个文件' });
+    expect(await call('file_append', { path: f, content: 'y' })).not.toHaveProperty('error');
+    expect(await call('file_edit', { path: f, oldText: 'y', newText: 'z' })).not.toHaveProperty('error');
+    expect(await call('file_write', { path: g, content: 'g' })).not.toHaveProperty('error');
+    expect(await call('file_mkdir', { path: sub })).not.toHaveProperty('error');
+    expect(await call('file_move', { from: g, to: join(sub, 'g.txt') })).toMatchObject({ to: join(sub, 'g.txt') });
+    expect(await call('file_delete', { path: sub })).not.toHaveProperty('error');
+    expect(readFileSync(f, 'utf-8')).toBe('x\nz');
+    expect(existsSync(sub)).toBe(false);
+
+    expect(asks()).toEqual([
+      [read(f)],
+      [read(f)],
+      [read(outside)],
+      [read(outside)],
+      [read(outside)],
+      [read(f), write(f)],
+      [read(f), write(f)],
+      [write(g)],
+      [write(sub)],
+      [write(g), write(join(sub, 'g.txt'))],
+      [write(sub)],
+    ]);
+    expect(cards.every(card => card.every(each => each.ok && !each.inRange))).toBe(true);
+  });
+
+  it('隔离档里项目内的不问，判定标为在围栏内', async () => {
+    const { project, tier, cards, call } = await start();
+    await tier('isolated');
+    expect(await call('file_write', { path: 'a.txt', content: 'a' })).toMatchObject({ path: join(project, 'a.txt') });
+    expect(cards).toEqual([[{ ok: true, inRange: true }]]);
+  });
+
+  it('要问的没批：不做，回不准的原因', async () => {
+    const { outside, tier, call } = await start();
+    await tier('isolated');
+    expect(await call('file_write', { path: join(outside, 'g.txt'), content: 'g' })).toEqual({ error: '没批' });
+    expect(existsSync(join(outside, 'g.txt'))).toBe(false);
+  });
+
+  it('在别的档位 cd 过、再改成关闭档：cwd 回错误，exec 不执行，文件工具不碰本机', async () => {
+    const { project, tier, call } = await start();
+    const sub = dir(join(project, 'sub'));
+    await call('cd', { target: 'sub' });
+    await tier('off');
+    expect(String((await call('cwd', {})).error)).toContain('没有本地效果');
+    const marker = join(sub, 'ran.txt');
+    expect(String((await call('exec', { command: `touch ${marker}` })).error)).toContain('没有本地效果');
+    expect(existsSync(marker)).toBe(false);
+    expect(String((await call('file_list', {})).error)).toContain('没有本地效果');
+  });
+
+  it('调用上下文不带入口平台时按 unknown 读档位，与执行器交给守卫的写法相同', async () => {
+    const { bound, session, call } = await start();
+    await bound.sessionSettings.use.update(
+      { layer: { scope: 'platform', platform: 'unknown' } },
+      { plugin: REACH, key: 'tier', value: 'off' },
+    );
+    const noPlatform = { ...ownerTurn(session), platform: undefined } as never;
+    expect(String((await call('file_list', {}, noPlatform)).error)).toContain('没有本地效果');
+    expect(await call('file_list', {})).not.toHaveProperty('error');
+  });
+
+  it('整个换掉装着宿主控制面的目录（删除、移走）要问，它在围栏里也一样', async () => {
+    const { project, sm, session, call } = await start();
+    // 安装集目录本身不在清单里，它下面的 node_modules 是宿主控制面；当附加目录放进围栏
+    await sm.setExtraRoots(sm.placeOf(session), [dirs.app]);
+    expect(await call('file_delete', { path: dirs.app })).toEqual({ error: '没批' });
+    // 目标在主目录里，不问
+    expect(await call('file_move', { from: dirs.app, to: join(project, 'app-moved') })).toEqual({ error: '没批' });
+    expect(existsSync(join(dirs.app, 'node_modules'))).toBe(true);
+  });
+
+  it('关闭档一律拒，不交判定', async () => {
+    const { tier, cards, call } = await start();
+    await tier('off');
+    const result = await call('file_read', { path: 'a.txt' });
+    expect(String(result.error)).toContain('没有本地效果');
+    expect(cards).toEqual([]);
+  });
+});
+
+describe('拒读清单里的不带出', () => {
+  it('列目录、目录树、搜索不带出 .env（显示隐藏文件时一样）；读它要问', async () => {
+    const { project, asks, call } = await start();
+    writeFileSync(join(project, '.env'), 'TOKEN=zz-secret\n');
+    writeFileSync(join(project, 'a.txt'), 'plain\n');
+
+    const listed = await call('file_list', { showHidden: true });
+    expect((listed.entries as Array<{ name: string }>).map(entry => entry.name)).toEqual(['a.txt']);
+    expect(String((await call('file_tree', { showHidden: true })).tree)).not.toContain('.env');
+    expect(await call('file_search', { path: project, pattern: 'zz-secret', exclude: [] })).toMatchObject({
+      matchCount: 0,
+    });
+    expect(await call('file_read', { path: '.env' })).toHaveProperty('error');
+    expect(asks().at(-1)?.[0]).toContain('在拒读清单里');
+  });
+});
+
+describe('cd、cwd 与 exec', () => {
+  it('cd 写会话的当前目录；之后相对路径与 exec 都用它；cwd 回当前目录与主目录', async () => {
+    const { project, sm, session, call } = await start();
+    const sub = dir(join(project, 'sub'));
+    expect(await call('cd', { target: 'sub' })).toMatchObject({ cwd: sub });
+    expect(sm.getSession(session)?.currentDir).toBe(sub);
+    expect(await call('cwd', {})).toEqual({ cwd: sub, home: project });
+    expect(await call('file_write', { path: 'x.txt', content: 'x' })).toMatchObject({ path: join(sub, 'x.txt') });
+    expect(await call('exec', { command: 'pwd' })).toMatchObject({ exitCode: 0, stdout: `${sub}\n` });
+    expect(await call('exec', { command: 'pwd', cwd: '..' })).toMatchObject({ stdout: `${project}\n` });
+  });
+
+  it('cd 到文件报错、当前目录不变；隔离档里 cd 到项目外要问', async () => {
+    const { project, outside, sm, session, tier, asks, call } = await start();
+    writeFileSync(join(project, 'f.txt'), '');
+    expect(await call('cd', { target: 'f.txt' })).toHaveProperty('error');
+    expect(sm.getSession(session)?.currentDir).toBeUndefined();
+    await tier('isolated');
+    expect(await call('cd', { target: outside })).toHaveProperty('error');
+    expect(asks().at(-1)).toEqual([`读 ${outside}：不在这个会话可读的范围里`]);
+  });
+});
+
+describe('聊天窗口的文件夹', () => {
+  it('第一次要用时才建', async () => {
+    const { host, sm, call } = await start();
+    const room = await openRoom(sm, 'onebot:10000:group:20001');
+    const home = host.reach.use.homeOf(sm.placeOf(room));
+    expect(existsSync(home)).toBe(false);
+    const turn = { sessionId: room, ...OWNER_IM, actor: OWNER_IM, inbound: {} };
+    expect(await call('file_list', {}, turn)).toMatchObject({ path: home, total: 0 });
+    expect(existsSync(home)).toBe(true);
+  });
+
+  it('建不出来时（一段超过文件名的上限）报错', async () => {
+    const { host, sm, call } = await start();
+    const room = await openRoom(sm, `onebot:10000:group:${'9'.repeat(300)}`);
+    const home = host.reach.use.homeOf(sm.placeOf(room));
+    const turn = { sessionId: room, ...OWNER_IM, actor: OWNER_IM, inbound: {} };
+    expect(await call('file_write', { path: 'a.txt', content: 'a' }, turn)).toHaveProperty('error');
+    expect(existsSync(home)).toBe(false);
+  });
+});
+
+describe('给模型的环境说明', () => {
+  /** 触及插件交给提示词的那一份，按这个会话建 */
+  async function environment(started: Awaited<ReturnType<typeof start>>, sessionId: string) {
+    const [entry] = started.bound.contributions.use
+      .collect('agent:prompt')
+      .filter(each => each.key.startsWith(`${REACH}`));
+    const spec = entry?.spec as PromptContribution | undefined;
+    return spec?.build({ sessionId, platform: 'webui', inputs: [], dryRun: false, messages: [] });
+  }
+
+  it('没有会话的提示词不给环境说明', async () => {
+    const started = await start();
+    const [entry] = started.bound.contributions.use
+      .collect('agent:prompt')
+      .filter(each => each.key.startsWith(`${REACH}`));
+    const spec = entry?.spec as PromptContribution | undefined;
+    expect(await spec?.build({ platform: 'webui', inputs: [], dryRun: false, messages: [] })).toBeNull();
+  });
+
+  it('档位、主目录、附加目录与当前目录各一行；关闭档只有档位', async () => {
+    const started = await start();
+    const { project, sm, session, call, tier } = started;
+    const notes = dir(join(dirs.base, 'notes'));
+    await sm.setExtraRoots(sm.placeOf(session), [notes]);
+    const sub = dir(join(project, 'sub'));
+    await call('cd', { target: 'sub' });
+    expect(await environment(started, session)).toBe(
+      [
+        '档位：工作区——命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+        `主目录：${project}`,
+        `附加目录：${notes}`,
+        `当前目录：${sub}`,
+      ].join('\n'),
+    );
+    await tier('off');
+    expect(await environment(started, session)).toBe('档位：关闭——不读写本机的文件，不跑命令');
+  });
+
+  it('没有附加目录时不写那一行，当前目录没设过时是主目录', async () => {
+    const started = await start();
+    const { project, session } = started;
+    expect(await environment(started, session)).toBe(
+      [
+        '档位：工作区——命令在沙箱里跑，默认联网；能读整台机器（受保护的除外）；会话的目录里不问就能写，别处要问',
+        `主目录：${project}`,
+        `当前目录：${project}`,
+      ].join('\n'),
+    );
+  });
+});

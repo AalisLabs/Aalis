@@ -17,6 +17,8 @@ export default definePlugin({
     logger,
     config,
     network,
+    reach,
+    sessionManager,
     commands: optional(commands),
     storage: optional(storage),
     process: optional(processService),
@@ -29,7 +31,6 @@ export default definePlugin({
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `workingDirectory` | string | `'workspace:/'` | 初始工作目录：每个会话的初始工作目录。模型可用 cd 在会话内切换，不写回配置；shell 默认在这里执行，不受 cd 影响。 |
 | `shell` | object | — | Shell 工具 |
 | `shell.enabled` | boolean | `true` | 启用 Shell 工具 |
 | `shell.maxOutputSize` | number | `65536` | 最大输出字节：`exec` 结果里 stdout、stderr 各自保留的上限 |
@@ -38,7 +39,6 @@ export default definePlugin({
 | `file.maxReadSize` | number | `1048576` | 最大读取字节 |
 | `file.maxSearchBytes` | number | `1048576` | 单次搜索最大扫描字节 |
 | `file.maxWriteSize` | number | `10485760` | 最大写入字节 |
-| `file.allowedRoots` | multiselect | `["workspace","tmp"]` | 允许访问的存储根：文件工具能访问的存储根，默认只有 workspace 与 tmp，可增选别的根或选「全部可读根」；写入与删除仍受各根自身的权限限制。 |
 | `system` | object | — | 系统工具 |
 | `system.enabled` | boolean | `true` | 启用系统工具 |
 | `http` | object | — | HTTP 工具 |
@@ -46,19 +46,19 @@ export default definePlugin({
 | `http.defaultTimeout` | number | `30000` | 默认超时 (ms)：http_request 的默认超时；http_download 不另设超时，等多久由工具执行器的让出时限管 |
 | `http.maxResponseSize` | number | `1048576` | 最大响应字节 |
 
-工作目录、各工具启用开关及 `file.allowedRoots` 显式值无效时，插件拒绝激活；不丢弃坏根名后继续提供文件工具。显式 `allowedRoots: []` 沿用默认的 `workspace` / `tmp` 两根；配置文件里写 `allowedRoots: ["*"]` 表示全部可读根。默认不含 `data` 等其他根，防止直接读取 `data:/users.json` 之类的文件。
+各工具启用开关的显式值无效时，插件拒绝激活。
 
-## 路径与 cwd 心智模型
+## 路径与当前目录
 
-所有 `file_*` 工具的 `path` 参数遵循 unix shell 风格：
+文件工具、`cd` 与 `exec` 的路径是本机的路径：绝对路径，或相对当前目录的路径（`notes/a.md`、`../other`）。当前目录是会话字段 `currentDir`（见 [api-session-manager](../api/api-session-manager.md)），每个会话各一份，落盘；没有设过时是场所的主目录（窗口的文件夹、默认工作区或登记的项目目录）。工具交回与结果里的路径是真实路径。
 
-- **完整 storage URI**（`aalis:/packages/core`、`workspace:/notes/a.md`）→ 直接定位
-- **相对路径**（`packages/core`、`./a.ts`、`../plugin-tools`）→ 基于当前 session 的 cwd 解析
-- **宿主机绝对路径**（`/Users/...`、`C:\...`、`C:/...`）→ 一律拒绝（Windows 盘符文法与单字母根名冲突，工具路径输入侧一律按盘符处理，单字母根名在工具里不可达）
+一次调用先经[触及服务](plugin-reach.md)按这次调用签发凭据（`reach` 必需：没有判定就不碰本机），要碰的全部目标一起交凭据的 `require` 判（读的交读，改的交读与写，移动的两端与删除按整个换掉判；移动两端在一次判定里，要问时只出一张卡），连同调用上下文的取用判定交给权限守卫：在围栏内的按范围内门槛，要问的由守卫出卡，拒的回原因。判过之后经存储的本机文件视图（`StorageService.local`，见 [api-storage](../api/api-storage.md#本机文件视图)）读写，视图每次操作按凭据再核一次。列目录、目录树与搜索不带出读不得的（拒读清单里的 `.env` 等，显示隐藏文件时一样）。
 
-`cwd` 工具返回当前目录 + 所有可用 storage 根的清单（含读/写/删权限），调用一次即可看清"我在哪、能去哪"。`cd` 工具切换当前 session 的 cwd（仅内存，进程重启回到 `workingDirectory` 配置值，不写配置文件）。
+- `cd`：按读那个目录交判定，目标得是目录，过了写会话的当前目录。会话不在会话表里时（MCP 服务端、编排的工具节点）写不了，报错。
+- `cwd`：回当前目录与场所的主目录；没有本地效果的会话回错误。
+- `exec`：在当前目录里执行，参数 `cwd` 同样收绝对路径或相对当前目录的路径；没有本地效果的会话不执行。
 
-`shell` 以本插件 `workingDirectory` 的初始值为基准，**不**受 `cd` 影响；`code-runner` 使用它自己的 `workingDirectory` 配置。子进程模型决定了两者只能在文件系统型根下执行。
+给模型的档位、主目录、附加目录与当前目录由触及插件经提示词给出（见 [plugin-reach](plugin-reach.md)）。
 
 
 ## 工具组
@@ -182,14 +182,10 @@ V8 的正则回溯是同步执行的，超时与 abort 都打不断，`(a+)+$` �
 
 ## file 工具：改动类操作的串行闸
 
-`file_edit` / `file_append` / `file_write` / `file_move` / `file_delete` 按 storage URI 排队执行。前三者是「读—改—写」，而 agent 同一轮的 tool call 并行发起：无闸时两次改同一文件会各读到同一份原文、后写者盖掉前写者，两边都回「成功」。闸只按 URI 串行，不同文件仍并行；`file_move` 按字典序依次取两端的键，避免交叉移动互等。
+`file_edit` / `file_append` / `file_write` / `file_move` / `file_delete` 按路径排队执行。前三者是「读—改—写」，而 agent 同一轮的 tool call 并行发起：无闸时两次改同一文件会各读到同一份原文、后写者盖掉前写者，两边都回「成功」。键是接好当前目录的绝对路径，同一批调用改同一个文件时写法相同；经链接的另一种写法不归同一把锁。不同文件仍并行；`file_move` 按字典序依次取两端的键，避免交叉移动互等。
 
-`file_append` 读原文失败时不再当成空文件：**只有「文件不存在」（`ENOENT`）才走创建**，读原文的其余错误（不可读的根、瞬时 IO 错）一律原样返回错误——否则整篇写回会把原文静默截断成只剩追加的部分。宁可这次追加失败，也不拿空串当原文。
-
-## 共享 runtime 工具
-
-storage URI 规范化（`toStorageUri` / `resolveAgainstCwd` / `parseStorageUri`）已**抽取到** [@aalis/api-storage](../api/api-storage.md)，本包内部与 `plugin-tool-code-runner` 都直接复用，不再各写一份；取不可信网址的目标判定在网络服务里（见上文 http 工具一节）。`api-tools` 现为纯契约包，原 `utils` 已删除。
+`file_append` 读原文失败时不再当成空文件：**只有「文件不存在」（`ENOENT`）才走创建**，读原文的其余错误（权限、瞬时 IO 错）一律原样返回错误——否则整篇写回会把原文静默截断成只剩追加的部分。宁可这次追加失败，也不拿空串当原文。
 
 ## 指令
 
-- `/tools` — 列出本插件开着的工具组（shell / file / system / http 里开关开着的）。storage、process 是可选依赖，开着的组不论它们在不在都登记，调用时打到那一刻选中的提供者：晚于本插件上线、中途换一家都接得上，换代不打断在跑的命令；调用那一刻它们不在，用到它们的工具报服务不可用
+- `/tools` — 列出本插件开着的工具组（shell / file / system / http 里开关开着的）。storage、process 是可选依赖，开着的组不论它们在不在都登记，调用时打到那一刻选中的提供者：晚于本插件上线、中途换一家都接得上，换代不打断在跑的命令；调用那一刻它们不在，用到它们的工具（文件工具与 `cd` 要 storage，`exec` 要 process）报服务不可用

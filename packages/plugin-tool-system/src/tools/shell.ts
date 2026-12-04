@@ -7,16 +7,13 @@
  */
 
 import type { ProcessService, SpawnHandle } from '@aalis/api-process';
-import type { StorageService } from '@aalis/api-storage';
-import { resolveAgainstCwd } from '@aalis/api-storage';
 import type { BoundTools } from '@aalis/api-tools';
 import type { Logger } from '@aalis/core';
+import { type LocalDeps, localCall } from './local.js';
 
-interface ShellConfig {
+interface ShellConfig extends LocalDeps {
   logger: Logger;
-  cwdUri: string;
   proc: ProcessService;
-  storage: StorageService;
   maxOutputSize: number;
 }
 
@@ -35,14 +32,6 @@ function writeOutput(child: SpawnHandle, output: (text: string) => void): void {
       if (text) output(text);
     });
   }
-}
-
-async function resolveCwd(config: ShellConfig, cwdArg: unknown): Promise<{ uri: string; localPath: string }> {
-  if (!config.storage.resolveLocalPath) {
-    throw new Error('Shell 工具需要支持 local-path 能力的 storage 服务');
-  }
-  const uri = resolveAgainstCwd(typeof cwdArg === 'string' ? cwdArg : undefined, config.cwdUri);
-  return { uri, localPath: await config.storage.resolveLocalPath(uri, 'read') };
 }
 
 export function registerShellTools(tools: BoundTools, config: ShellConfig): void {
@@ -79,7 +68,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
             },
             cwd: {
               type: 'string',
-              description: `命令执行目录（可选）。使用 storage URI，如 workspace:/ 或 tmp:/build；相对路径基于本工具配置的工作目录 ${config.cwdUri} 解析（不受 cd 影响）。`,
+              description: '命令执行目录（可选）：绝对路径，或相对当前目录的路径；不给时在当前目录执行（cd 切换）。',
             },
           },
           required: ['command'],
@@ -93,17 +82,18 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
     background: {},
     handler: async (args, callCtx) => {
       const command = args.command as string;
-      const cwd = await resolveCwd(config, args.cwd);
-
-      logger.debug(`exec: ${command} (cwd: ${cwd.uri})`);
 
       // 不自行创建无上限的累加器：直接用 process-local wait() 内部有 maxBuffer 上限的 result.stdout/stderr。
       // 自行累加 `stdout += chunk` 没有上限——「超限只停累积不杀进程」语义下会无界增长 → OOM。
       try {
+        const local = await localCall(config, callCtx);
+        if (local.cwd === undefined) throw new Error('这个会话没有本地效果，不能执行命令');
+        const cwd = local.at(typeof args.cwd === 'string' ? args.cwd : undefined);
+        logger.debug(`exec: ${command} (cwd: ${cwd})`);
         // exec 不传 env，继承守护进程的完整环境（含代理与密钥类变量）——owner 工具的既定取舍。
         // 需要环境隔离的执行走 code-sandbox-os（env -i 真清）。
         // 中止（前台时随回合，转后台之后随停止、撤回与停用）经 signal 由 process 服务按进程组停掉命令；已中止时 spawn 同步抛出。
-        const child = proc.spawn(shellCmd, [shellFlag, command], { cwd: cwd.localPath, signal: callCtx.signal });
+        const child = proc.spawn(shellCmd, [shellFlag, command], { cwd, signal: callCtx.signal });
         // wait() 与输出转写在同一拍挂上监听，开头的输出两边都收得到
         const exited = child.wait();
         if (callCtx.output) writeOutput(child, callCtx.output);
@@ -123,7 +113,7 @@ export function registerShellTools(tools: BoundTools, config: ShellConfig): void
         if (result.signal !== null) return JSON.stringify({ ...output, note: `被信号 ${result.signal} 结束` });
         return JSON.stringify(output);
       } catch (err) {
-        // spawn 失败与已中止时 spawn 同步抛出落这里（此时无输出可留）；中止运行中的命令不走此分支。
+        // 取不到当前目录、spawn 失败与已中止时 spawn 同步抛出落这里（此时无输出可留）；中止运行中的命令不走此分支。
         if (callCtx.signal?.aborted) {
           return JSON.stringify({ aborted: true, message: '命令已中止', exitCode: -1 });
         }

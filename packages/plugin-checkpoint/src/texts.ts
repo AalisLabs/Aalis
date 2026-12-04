@@ -29,6 +29,7 @@ const SOURCE = {
   notSnapshotDirectory: '未快照（目录或读取失败）',
   tooLarge: '文件过大 ({size} > {max})',
   noCheckpoint: 'checkpoint 不存在',
+  noLocalFiles: '没有写回：没有回滚方的触及凭据，或存储没有本机文件视图',
   noDeleteByTimestamps: '当前 memory 后端不支持 deleteMessagesByTimestamps',
   deleteMessagesFailed: '删除消息失败：{error}',
   messagesNotCaptured: '这一轮提交时没取到这一轮的消息，对话没有回滚',

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { commands as commandsService } from '../../packages/api-commands/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -30,6 +32,9 @@ describe('/tools', () => {
     host.provide.use(gateway, { ingressMessage: async () => {}, dispatchOutbound: async () => {} });
     host.provide.use(tools, makeToolRegistry(app.logger));
     host.provide.use(storage, memoryStorage().service as never);
+    // tool-system 的必需依赖，只为让它激活
+    host.provide.use(reach, {} as never);
+    host.provide.use(sessionManager, {} as never);
     await app.plugin(commandsPlugin, {});
     await registerNetwork(app);
     await app.plugin(toolSystem);

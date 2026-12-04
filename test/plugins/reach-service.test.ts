@@ -9,6 +9,7 @@ import {
   type ReachRequest,
 } from '../../packages/api-reach/src/index.js';
 import type { SessionInfo } from '../../packages/api-session-manager/src/index.js';
+import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import type { App, Logger } from '../../packages/core/src/index.js';
 import { realRootsOf } from '../../packages/plugin-reach/src/host-dirs.js';
 import { sessionTmpOf, sweepSessionTmp } from '../../packages/plugin-reach/src/session-tmp.js';
@@ -931,14 +932,27 @@ describe('本会话临时区', () => {
 });
 
 describe('窗口文件夹', () => {
-  it('建会话、收入站、取主目录、签发凭据都不建窗口文件夹', async () => {
-    const { paths, sm, svc } = await start();
+  it('项目目录被删掉之后，签发凭据不把它建回来', async () => {
+    const { sm, svc } = await start();
+    const proj = dir(join(dirs.base, 'zz-gone'));
+    const id = await projectSession(sm, proj);
+    rmSync(proj, { recursive: true });
+    expect((await svc.forCall(ownerTurn(id))).home).toBe(proj);
+    expect(existsSync(proj)).toBe(false);
+  });
+
+  it('建会话、收入站、取主目录都不建窗口文件夹；有本地效果的签发建它，关闭档的签发不建', async () => {
+    const { app, paths, sm, svc } = await start();
+    const folder = join(paths.places, 'onebot', 'group', '20001');
     const child = (await sm.createChildSession(GROUP, {})).id;
-    for (const id of [GROUP, child]) {
-      expect(svc.homeOf(sm.placeOf(id)), id).toBe(join(paths.places, 'onebot', 'group', '20001'));
-      expect((await svc.forCall(ownerTurn(id))).exec, id).toBe('sandbox');
-    }
-    expect(existsSync(join(paths.places, 'onebot', 'group', '20001'))).toBe(false);
+    for (const id of [GROUP, child]) expect(svc.homeOf(sm.placeOf(id)), id).toBe(folder);
+    expect(existsSync(folder)).toBe(false);
+    const settings = app.bind({ sessionSettings }).sessionSettings.use;
+    await settings.update({ sessionId: GROUP }, { plugin: '@aalis/plugin-reach', key: 'tier', value: 'off' });
+    expect((await svc.forCall(ownerTurn(GROUP))).exec).toBe('none');
+    expect(existsSync(folder)).toBe(false);
+    expect((await svc.forCall(ownerTurn(child))).exec).toBe('sandbox');
+    expect(existsSync(folder)).toBe(true);
   });
 });
 

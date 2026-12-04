@@ -228,6 +228,7 @@ async function run(caps: Caps): Promise<void> {
     signal: lifecycle.use.signal,
     agent: caps.agent,
     checkpoint: caps.checkpoint,
+    reach: caps.reach,
     compression: caps.compression,
     todoList: caps.todoList,
     requireSession: sessions.requireSession,

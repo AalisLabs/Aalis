@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
+import { CREDENTIAL, makeCheckpointService, manifestOf, soleTurnId, TMP_DIR } from '../fixtures/checkpoint-disk.js';
+
+// ════════════════════════════════════════════════════════════
+// 检查点按真实路径记：改动由存储的本机文件视图交来；数据目录的 tmp 下的不记，其余记。回滚经回滚方交来的凭据开的本机文件视图
+// 写回，没给凭据或存储没有本机文件视图时每条如实报错、文件不动。
+// ════════════════════════════════════════════════════════════
+
+describe('检查点按真实路径', () => {
+  it('按真实路径记，回滚经这张凭据开的本机文件视图写回', async () => {
+    const { svc, disk, files, opened } = makeCheckpointService();
+    disk.set('/w/a.txt', 'old');
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile('/w/a.txt', 'new');
+      await files.writeFile('/w/b.txt', 'b');
+      await files.move('/w/b.txt', '/w/c.txt');
+    });
+    const turnId = soleTurnId(disk, 's1');
+    expect(manifestOf(disk, 's1', turnId)?.files.map(({ path, action, toPath }) => [path, action, toPath])).toEqual([
+      ['/w/a.txt', 'write', undefined],
+      ['/w/b.txt', 'write-new', undefined],
+      ['/w/b.txt', 'rename', '/w/c.txt'],
+    ]);
+    expect(await svc.rollback('s1', turnId, CREDENTIAL)).toMatchObject({
+      ok: true,
+      restored: ['/w/b.txt', '/w/a.txt'],
+      deleted: ['/w/b.txt'],
+      errors: [],
+    });
+    expect(opened).toEqual([CREDENTIAL]);
+    expect([...disk].filter(([key]) => key.startsWith('/w/'))).toEqual([['/w/a.txt', 'old']]);
+  });
+
+  it('数据目录的 tmp 下的不记；只是名字以 tmp 开头的别的目录照记', async () => {
+    const { svc, disk, files } = makeCheckpointService();
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile(`${TMP_DIR}/sessions/x/a.txt`, 'a');
+      await files.writeFile(`${TMP_DIR}foo/a.txt`, 'a');
+    });
+    expect(manifestOf(disk, 's1', soleTurnId(disk, 's1'))?.files.map(file => file.path)).toEqual([
+      `${TMP_DIR}foo/a.txt`,
+    ]);
+  });
+
+  it('移动只有两端都在 tmp 下才不记：从 tmp 移进项目、从项目移进 tmp 的照记，回滚原路移回', async () => {
+    const { svc, disk, files } = makeCheckpointService();
+    disk.set(`${TMP_DIR}/sessions/x/out.png`, 'png');
+    disk.set('/w/keep.txt', 'k');
+    await svc.runTurn('t1', 's1', async () => {
+      await files.move(`${TMP_DIR}/sessions/x/out.png`, '/w/out.png');
+      await files.move('/w/keep.txt', `${TMP_DIR}/sessions/x/keep.txt`);
+      await files.writeFile(`${TMP_DIR}/sessions/x/a.txt`, 'a');
+      await files.move(`${TMP_DIR}/sessions/x/a.txt`, `${TMP_DIR}/sessions/x/b.txt`);
+    });
+    const turnId = soleTurnId(disk, 's1');
+    expect(manifestOf(disk, 's1', turnId)?.files.map(({ path, toPath }) => [path, toPath])).toEqual([
+      [`${TMP_DIR}/sessions/x/out.png`, '/w/out.png'],
+      ['/w/keep.txt', `${TMP_DIR}/sessions/x/keep.txt`],
+    ]);
+    expect(await svc.rollback('s1', turnId, CREDENTIAL)).toMatchObject({ ok: true, errors: [] });
+    expect(disk.has('/w/out.png')).toBe(false);
+    expect(disk.get('/w/keep.txt')).toBe('k');
+  });
+
+  it('没给凭据、或存储没有本机文件视图：每条报错进 errors，文件不动', async () => {
+    const { svc, disk, files, storage } = makeCheckpointService();
+    disk.set('/w/a.txt', 'old');
+    await svc.runTurn('t1', 's1', async () => {
+      await files.writeFile('/w/a.txt', 'new');
+      await files.writeFile('/w/b.txt', 'b');
+    });
+    const turnId = soleTurnId(disk, 's1');
+    const unopened = await svc.rollback('s1', turnId);
+    expect(unopened).toMatchObject({ ok: false, restored: [], deleted: [] });
+    const noLocal = (result: typeof unopened) => result.errors.map(({ path, reason }) => [path, toSource(reason)]);
+    const reason = '没有写回：没有回滚方的触及凭据，或存储没有本机文件视图';
+    expect(noLocal(unopened)).toEqual([
+      ['/w/b.txt', reason],
+      ['/w/a.txt', reason],
+    ]);
+    delete (storage as { local?: unknown }).local;
+    const absent = await svc.rollback('s1', turnId, CREDENTIAL);
+    expect(noLocal(absent)).toEqual(noLocal(unopened));
+    expect(disk.get('/w/a.txt')).toBe('new');
+    expect(disk.get('/w/b.txt')).toBe('b');
+  });
+});

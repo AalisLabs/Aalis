@@ -6,11 +6,11 @@
 
 ## 概述
 
-一轮对话里经受控存储做的写入、删除与移动，在改动发生前备份原内容，事后可以按回合回滚。本包定义服务描述符 `checkpoint`（服务名 `checkpoint`）、服务接口 `CheckpointService` 与回滚结果的类型，不含实现。
+一轮对话里经存储的本机文件视图（[api-storage](./api-storage.md#本机文件视图) 的 `LocalFiles`，文件工具用它）做的写入、删除与移动，在改动发生前备份原内容，事后可以按回合回滚。路径都是真实路径。本包定义服务描述符 `checkpoint`（服务名 `checkpoint`）、服务接口 `CheckpointService` 与回滚结果的类型，不含实现。
 
 两类使用方：
 
-- **存储实现**在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会。`@aalis/plugin-storage-local` 经 `services.use.get(checkpoint)` 动态查它，不写进 `uses`：checkpoint 自己要用存储，写进 `uses` 会让两者互为依赖。
+- **存储的本机文件视图**在每次改动前探测本服务，在场就调 `beforeMutate` 留一次快照机会；存储地址的各方法不交检查点。`@aalis/plugin-storage-local` 经 `services.use.get(checkpoint)` 动态查它，不写进 `uses`：checkpoint 自己要用存储，写进 `uses` 会让两者互为依赖。
 - **会话服务**按回合回滚（会话协议的 `turn/rewind`，见 [api-session-protocol](./api-session-protocol.md)）。
 
 回合 id 与 agent 的回合 id 相同（见 [api-agent](./api-agent.md#回合-id)），调用方可以直接拿 `agent:turn:after`、`outbound:stream` 等带的 `turnId` 去回滚那一轮。
@@ -20,17 +20,18 @@
 ```ts
 interface CheckpointService {
   beforeMutate(
-    uri: string,
+    path: string,
     op: 'write' | 'delete' | 'rename',
     loadOriginal: () => Promise<{ data: Buffer; size: number } | null>,
-    toUri?: string,
+    toPath?: string,
   ): Promise<void>;
-  rollback(sessionId: string, turnId: string): Promise<RollbackResult>;
-  rollbackWithChat(sessionId: string, turnId: string): Promise<RollbackWithChatResult>;
+  rollback(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackResult>;
+  rollbackWithChat(sessionId: string, turnId: string, credential?: ReachCredential): Promise<RollbackWithChatResult>;
 }
 ```
 
-- `beforeMutate`：存储每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一 URI 在一轮里只备份最早的原内容；`loadOriginal` 只有「不存在」与「是目录」返回 `null`，读不出来要抛出，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。`toUri` 只对 `rename` 有意义，回滚时据它原路移回。
+- `beforeMutate`：本机文件视图每次改动前都调它，写入不在任何一轮里时直接返回，不读原文件。改动记进调用所在的那一轮：几轮同时在跑时（不同会话的回合并发），按写入发生在哪一轮的异步上下文里归属。同一路径在一轮里只备份最早的原内容；`loadOriginal` 只有「不存在」与「是目录」返回 `null`，读不出来要抛出，否则回合前就存在的文件会被记成本轮新建、回滚时被删掉。`toPath` 只对 `rename` 有意义，回滚时据它原路移回。
+- `rollback`：经 `credential`（[api-reach](./api-reach.md) 的触及凭据）开的本机文件视图写回，按凭据此刻的判定：写不了的如实报进 `errors`，会话改成关闭本机读写的档位之后就回滚不了。没给凭据、或存储没有本机文件视图时，每一条都报进 `errors`，文件不动。会话服务按发起回滚的那条连接（入口平台与身份）经触及服务签发凭据。
 - `rollbackWithChat`：先回滚文件，再按这一轮记下的消息时间戳删除这一轮的对话消息，并发出 `memory:messages-deleted` 与 `history:changed`。记下的只是属于这一轮的消息：这一轮收下的各条输入与元数据的回合 id 是这一轮的（参考实现的判法见 [plugin-checkpoint](../plugins/plugin-checkpoint.md)），同一时间段里别的回合与别人的消息不删。
 
 列出回合、读取清单与清理检查点是实现自己的事（plugin-checkpoint 的 `memory:clear` 中间件），不在契约里。
@@ -42,8 +43,9 @@ interface RollbackResult {
   ok: boolean;
   restored: string[];
   deleted: string[];
-  errors: Array<{ uri: string; reason: string | TextRef }>;
-  alsoChangedBy: Array<{ uri: string; turnIds: string[] }>;
+  /** path 为空串的是整轮的（没有这一轮的检查点、对话没删成） */
+  errors: Array<{ path: string; reason: string | TextRef }>;
+  alsoChangedBy: Array<{ path: string; turnIds: string[] }>;
 }
 
 interface RollbackWithChatResult extends RollbackResult {
@@ -61,17 +63,23 @@ interface RollbackWithChatResult extends RollbackResult {
 ## 使用
 
 ```ts
+import type { UserIdentity } from '@aalis/api-authority';
 import { checkpoint } from '@aalis/api-checkpoint';
+import { reach } from '@aalis/api-reach';
 import { definePlugin, optional } from '@aalis/core';
 
 export default definePlugin({
   name: '@acme/plugin-example-rewind',
-  uses: { checkpoint: optional(checkpoint) },
-  apply({ checkpoint }) {
-    async function rewind(sessionId: string, turnId: string) {
-      const result = await checkpoint.use.rollback(sessionId, turnId);
-      for (const { uri, turnIds } of result.alsoChangedBy) {
-        // 告诉用户：这些回合也改过 uri，回滚撤掉了它们在这一轮之后的改动
+  uses: { checkpoint: optional(checkpoint), reach: optional(reach) },
+  apply({ checkpoint, reach }) {
+    async function rewind(sessionId: string, turnId: string, who: UserIdentity) {
+      // 写回按发起回滚的人在这个会话此刻能改的范围
+      const credential = reach.present
+        ? await reach.use.forCall({ sessionId, platform: who.platform, actor: who })
+        : undefined;
+      const result = await checkpoint.use.rollback(sessionId, turnId, credential);
+      for (const { path, turnIds } of result.alsoChangedBy) {
+        // 告诉用户：这些回合也改过 path，回滚撤掉了它们在这一轮之后的改动
       }
       return result;
     }
@@ -81,4 +89,4 @@ export default definePlugin({
 
 ## 实现者列表
 
-- [@aalis/plugin-checkpoint](../plugins/plugin-checkpoint.md)：回合边界、不记录的根、回滚细节与配置见插件页
+- [@aalis/plugin-checkpoint](../plugins/plugin-checkpoint.md)：回合边界、不记录的范围、回滚细节与配置见插件页

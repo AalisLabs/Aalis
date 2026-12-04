@@ -17,7 +17,7 @@
 - 触及凭据 `ReachCredential` 的类型与品牌符号；
 - 触及服务 `reach`：按一次工具调用签发凭据；给出场所的主目录；判人给的一个目录能不能当项目工作区，给场所增删附加目录。
 
-工具、存储与沙箱还没有接入凭据：现有工具不取凭据，存储与沙箱不认它；装上触及插件不改变现有工具的行为。下文写到这些接线的地方，是接入时遵守的约定。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
+文件工具、`cd` 与 `exec` 经 `forCall` 取凭据，存储经本机文件视图认它（见 [api-storage](./api-storage.md#本机文件视图)）；沙箱还没有接入，下文写到沙箱接线的地方，是接入时遵守的约定。要问的目标经 `require` 的 `approve` 交给权限守卫（工具传调用上下文的 `approveFor`），没给的判不行（回「这里没有可用的审批」）。
 
 路径一律是真实路径：符号链接已解开；目标不存在时，取最近存在的祖先的真实路径，再接上后面不存在的各段（只交祖先本身的话，新建的落点文件按名字匹配不上）。纯函数收的由调用方取好再交进来；凭据的 `require`、`allows` 收绝对路径，自己取；触及服务的 `checkDir`、`addDir`、`removeDir` 例外，收的是人给的写法。macOS 与 Windows 上比较不分大小写，Windows 上反斜杠按斜杠比较。
 
@@ -225,7 +225,7 @@ interface ReachCredential {
     requests: readonly ReachRequest[],
     approve?: (judgments: readonly Judgment[]) => Promise<Verdict>, // 工具传调用上下文的 approveFor
   ): Promise<ReachVerdict>;
-  allows(effect: 'read' | 'write', path: string): Promise<boolean>; // 存储兜底，含这次调用批过的一次性目标
+  allows(effect: 'read' | 'write', path: string, whole?: true): Promise<boolean>; // 存储兜底，含这次调用批过的一次性目标
   sandboxPolicy(): SandboxPolicy;                             // 带上这次调用批准过的提权
   processEnv(mode: 'sandbox' | 'host'): Promise<Record<string, string>>;
 }
@@ -238,7 +238,7 @@ function isReachCredential(value: unknown): value is ReachCredential;
 
 - `home` 按签发时的触及；`exec`、`require`、`allows`、`sandboxPolicy` 与 `processEnv` 每次按会话当时的设置重算，签发之后改档立即生效（一次调用中途从命令在沙箱里跑的档位改到在宿主上跑的，`exec` 随之变；改到没有本地效果的档位，`exec` 变成 `none`、取子进程环境抛错）。签发时没有本地效果的凭据在这次调用里一直没有：主目录与本会话临时区是签发时备的，中途升档下一次调用才生效。
 - `require` 先把各路径取规整后的真实路径（不存在的按它之后会落在的地方取），再一起判：有拒的回第一个拒的话，不交守卫。给了 `approve` 的，各项换成判定（[api-authority](api-authority.md) 的 `Judgment`）一起交给它，都是放行：`inRange` 为在围栏内（档位读写都限在围栏内，读的在可读的根里、写的在不问就能写的根里；命令在这种沙箱里跑、不出沙箱；联网与编排定义不算），要问的带 `ask`（这一项与原因，如「读 /x：不在这个会话可读的范围里」）；守卫准了就放行，要问的路径记作这次调用批过的一次性目标，不准回它的原因。没给 `approve` 的（不经工具的调用方），有要问的就判不行。
-- `allows` 同样先规整路径，按此刻的触及判：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
+- `allows` 同样先规整路径，按此刻的触及判，`whole` 同请求里的（整个换掉这个路径：存储的本机文件视图移动的两端与删除带它）：放行的认；要问的，是这次调用批过的那一个路径时认，批过读的路径下面只是范围外读的也认（落进拒读清单等要按别的原因问的不认）；拒的不认。
 - `require` 判不行时，`message` 写明要做什么、为什么不行，按原因写、不带档位名：要问的写明要 owner 批准；越界策略为拒的写明直接拒绝；没有本地效果的写明缘由（这个会话关掉了本机的读写与执行，或子会话找不到根会话）；按编号够到文件的写法写明换成真实路径。
 - `processEnv`：子进程环境只从凭据来。`host` 是 owner 的 login shell 环境；`sandbox` 是同一份环境，只去掉本实例的变量（应用名的前缀开头的，见 [api-host-paths](api-host-paths.md) 的 `envPrefix`，缺省 `AALIS_*`）与 `SSH_AUTH_SOCK`，再注入沙箱要的几项（见 [plugin-reach](../plugins/plugin-reach.md#子进程环境)）。此刻没有本地效果的抛错（取环境要等，开头与每次等完各看一次）。要哪一种由调用方给，不核对它与此刻命令在哪跑对不对得上（批准过的宿主执行要用 `host`）：等的期间会话的设置可能变了，执行之前按此刻的 `exec` 与 `require` 再判。
 - `sandboxPolicy` 只在 `exec` 为 `sandbox` 时可取，其余抛错。

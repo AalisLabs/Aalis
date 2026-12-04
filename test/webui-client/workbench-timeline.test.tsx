@@ -368,10 +368,10 @@ describe('时间线', () => {
         rewound.push(params);
         return {
           ok: true,
-          restored: ['workspace:/a.ts'],
+          restored: ['/w/a.ts'],
           deleted: [],
           errors: [],
-          alsoChangedBy: [{ uri: 'workspace:/a.ts', turnIds: ['t2'] }],
+          alsoChangedBy: [{ path: '/w/a.ts', turnIds: ['t2'] }],
           ...(params.scope === 'code-and-chat' ? { deletedMessages: 2, chatDeleted: true } : {}),
         };
       },
@@ -395,7 +395,7 @@ describe('时间线', () => {
     await vi.waitFor(() => expect(rewound).toEqual([{ sessionId: 's1', turnId: 't1', scope: 'code' }]));
     const toasts = within(screen.getByRole('region', { name: '通知' }));
     expect(await toasts.findByText(/已回滚：恢复 1 个文件/)).toBeTruthy();
-    expect(toasts.getByText(/workspace:\/a\.ts/)).toBeTruthy();
+    expect(toasts.getByText(/\/w\/a\.ts/)).toBeTruthy();
 
     fireEvent.click(rewinds[1]);
     fireEvent.click(screen.getByRole('menuitem', { name: '回滚文件改动与这一轮对话' }));

@@ -35,6 +35,7 @@
     "@aalis/schema-message": "workspace:>=0.11.0 <1.0.0",
     "@aalis/api-memory": "workspace:>=0.9.0 <1.0.0",
     "@aalis/api-storage": "workspace:>=0.9.0 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0",
     "@aalis/api-hooks": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-authority": "workspace:>=0.12.0 <1.0.0",
     "@aalis/api-host-config": "workspace:>=0.3.0 <1.0.0",

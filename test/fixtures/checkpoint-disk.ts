@@ -1,61 +1,88 @@
 import { Buffer } from 'node:buffer';
 import { expect } from 'vitest';
+import type { ReachCredential } from '../../packages/api-reach/src/index.js';
 import { CheckpointServiceImpl } from '../../packages/plugin-checkpoint/src/service.js';
 
-/** checkpoint 根：非根级、无尾斜杠，钉住 isOwnUri 的补分隔符分支（生产默认在 data 根下，那里本就不快照） */
+/** checkpoint 自己的备份与清单所在的存储地址 */
 export const CHECKPOINT_ROOT = 'ws:/checkpoints';
 
+/** 数据目录的 tmp（真实路径）：它下面的改动不记 */
+export const TMP_DIR = '/d/tmp';
+
+/** 回滚时交的凭据：替身只认它是同一个对象 */
+export const CREDENTIAL = Object.freeze({}) as ReachCredential;
+
 /**
- * 一份内存「磁盘」+ 复刻 storage-local 写前快照钩子的 storage 假实现，配一个直接构造的 checkpoint 服务。
- * checkpoint 自己的 blob/manifest 与用户文件共用这块磁盘，以复现递归路径。
- * `unreadable` 里的 URI「存在但读不出来」：stat 成功、读取抛错；`warns` 收集服务记的告警。
+ * 一份内存「磁盘」+ storage 的假实现，配一个直接构造的 checkpoint 服务。磁盘的键：checkpoint 自己的备份与清单是存储地址，
+ * 用户文件是真实路径。存储地址的各方法不快照；`local(credential)` 交出本机文件视图，它的写入、删除与移动复刻 storage-local
+ * 的写前快照（每次实际改动前调 beforeMutate），`opened` 记下开视图用的凭据。
+ * `unreadable` 里的路径「存在但读不出来」：读取抛错；`warns` 收集服务记的告警。
  */
 export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } = {}) {
   const disk = new Map<string, string>();
   const unreadable = new Set<string>();
+  const opened: ReachCredential[] = [];
   let svc: CheckpointServiceImpl;
 
-  // storage-local 的 snapshot()：每次实际改动前调 beforeMutate，回合外的写入由它跳过
-  const snapshot = async (uri: string, op: 'write' | 'delete' | 'rename', toUri?: string) => {
-    await svc.beforeMutate(
-      uri,
+  const read = async (key: string) => {
+    if (unreadable.has(key)) throw new Error('EACCES: permission denied');
+    const cur = disk.get(key);
+    if (cur === undefined) throw Object.assign(new Error(`ENOENT: ${key}`), { code: 'ENOENT' });
+    return Buffer.from(cur);
+  };
+  /** 删目录连同其下全部文件（GC 删回合与会话目录、视图删目录） */
+  const remove = (key: string) => {
+    const inside = [...disk.keys()].filter(other => other.startsWith(`${key}/`));
+    if (!disk.delete(key) && inside.length === 0) throw Object.assign(new Error(`ENOENT: ${key}`), { code: 'ENOENT' });
+    for (const other of inside) disk.delete(other);
+  };
+  const move = (from: string, to: string) => {
+    const cur = disk.get(from);
+    if (cur === undefined) throw Object.assign(new Error(`ENOENT: ${from}`), { code: 'ENOENT' });
+    disk.set(to, cur);
+    disk.delete(from);
+  };
+
+  // storage-local 的写前快照：只有目录与不存在返回 null，其余读取失败抛出去；回合外的写入由 checkpoint 跳过
+  const snapshot = (path: string, op: 'write' | 'delete' | 'rename', toPath?: string) =>
+    svc.beforeMutate(
+      path,
       op,
       async () => {
-        // 复刻 storage-local：只有目录/不存在返回 null，其余读取失败抛出去
-        if (unreadable.has(uri)) throw new Error('EACCES: permission denied');
-        const cur = disk.get(uri);
+        if (unreadable.has(path)) throw new Error('EACCES: permission denied');
+        const cur = disk.get(path);
         if (cur === undefined) return null;
         const data = Buffer.from(cur);
         return { data, size: data.length };
       },
-      toUri,
+      toPath,
     );
+
+  const files = {
+    writeFile: async (path: string, data: string | Uint8Array) => {
+      await snapshot(path, 'write');
+      disk.set(path, typeof data === 'string' ? data : Buffer.from(data).toString());
+      return path;
+    },
+    readFile: read,
+    delete: async (path: string) => {
+      await snapshot(path, 'delete');
+      remove(path);
+    },
+    move: async (from: string, to: string) => {
+      await snapshot(from, 'rename', to);
+      move(from, to);
+      return to;
+    },
   };
 
   const storage = {
     writeFile: async (uri: string, data: string | Uint8Array) => {
-      await snapshot(uri, 'write');
       disk.set(uri, typeof data === 'string' ? data : Buffer.from(data).toString());
     },
-    readFile: async (uri: string) => {
-      const cur = disk.get(uri);
-      if (cur === undefined) throw new Error(`ENOENT: ${uri}`);
-      return Buffer.from(cur);
-    },
-    // 删目录连同其下全部文件（GC 删回合与会话目录）
-    delete: async (uri: string) => {
-      await snapshot(uri, 'delete');
-      const inside = [...disk.keys()].filter(key => key.startsWith(`${uri}/`));
-      if (!disk.delete(uri) && inside.length === 0) throw new Error(`ENOENT: ${uri}`);
-      for (const key of inside) disk.delete(key);
-    },
-    move: async (from: string, to: string) => {
-      await snapshot(from, 'rename', to);
-      const cur = disk.get(from);
-      if (cur === undefined) throw new Error(`ENOENT: ${from}`);
-      disk.set(to, cur);
-      disk.delete(from);
-    },
+    readFile: read,
+    delete: async (uri: string) => remove(uri),
+    move: async (from: string, to: string) => move(from, to),
     list: async (dirUri: string) => {
       const prefix = dirUri.endsWith('/') ? dirUri : `${dirUri}/`;
       const names = new Map<string, boolean>();
@@ -71,23 +98,18 @@ export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } 
       };
     },
     stat: async () => ({ mtime: new Date().toISOString() }),
-    // data / tmp / pluginData / logs 不记录；workspace 与用户自建的 custom 根记录
-    listRoots: () => [
-      { name: 'ws', kind: 'workspace' },
-      { name: 'repo', kind: 'custom' },
-      { name: 'data', kind: 'data' },
-      { name: 'tmp', kind: 'tmp' },
-      { name: 'plugs', kind: 'pluginData' },
-      { name: 'lg', kind: 'logs' },
-    ],
+    local: (credential: ReachCredential) => {
+      opened.push(credential);
+      return files;
+    },
   };
 
   const warns: string[] = [];
   const logger = { debug() {}, info() {}, warn: (msg: string) => void warns.push(msg), error() {} };
-  const cfg = { rootUri: CHECKPOINT_ROOT, maxFileSize: 1024 * 1024, keepSessions: 0, keepTurns };
+  const cfg = { rootUri: CHECKPOINT_ROOT, tmpDir: TMP_DIR, maxFileSize: 1024 * 1024, keepSessions: 0, keepTurns };
   // 不注入 memory：commitTurn 跳过消息时间戳，仅凭文件改动判断是否落盘
   svc = new CheckpointServiceImpl(cfg, logger as never, storage as never);
-  return { svc, disk, storage, unreadable, warns };
+  return { svc, disk, storage, files, opened, unreadable, warns };
 }
 
 /** 取某会话唯一一个已落盘回合的 turnId */
@@ -99,11 +121,15 @@ export function soleTurnId(disk: Map<string, string>, sessionId: string): string
   return uniq[0] as string;
 }
 
-/** 某回合 manifest 里某个文件条目对应的备份内容 */
-export function blobOf(disk: Map<string, string>, sessionId: string, turnId: string, uri: string): string | undefined {
-  const manifest = JSON.parse(disk.get(`${CHECKPOINT_ROOT}/${sessionId}/${turnId}/manifest.json`) ?? 'null') as {
-    files: Array<{ uri: string; blob?: string }>;
+/** 某回合的清单 */
+export function manifestOf(disk: Map<string, string>, sessionId: string, turnId: string) {
+  return JSON.parse(disk.get(`${CHECKPOINT_ROOT}/${sessionId}/${turnId}/manifest.json`) ?? 'null') as {
+    files: Array<{ path: string; action: string; toPath?: string; blob?: string }>;
   } | null;
-  const blob = manifest?.files.find(f => f.uri === uri)?.blob;
+}
+
+/** 某回合 manifest 里某个文件条目对应的备份内容 */
+export function blobOf(disk: Map<string, string>, sessionId: string, turnId: string, path: string): string | undefined {
+  const blob = manifestOf(disk, sessionId, turnId)?.files.find(f => f.path === path)?.blob;
   return blob === undefined ? undefined : disk.get(`${CHECKPOINT_ROOT}/${sessionId}/${turnId}/blobs/${blob}`);
 }

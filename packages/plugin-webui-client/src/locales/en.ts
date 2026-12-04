@@ -537,8 +537,8 @@ export default defineLocale<Source>()({
   rewindDeletedMessages: '{count, plural, one {# message} other {# messages}} removed',
   rewound: 'Rewound: {changes, list}',
   rewindNothing: 'This turn has no changes to rewind',
-  rewindAlsoChanged: 'Later turns also changed these files, and those changes were undone too: {uris, list}',
-  rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {uri} ({reason})',
+  rewindAlsoChanged: 'Later turns also changed these files, and those changes were undone too: {paths, list}',
+  rewindErrors: '{count, plural, one {# change} other {# changes}} couldn’t be rewound: {path} ({reason})',
   rewindLimits:
     'Rewinding only undoes file changes made through storage; the effects of commands and external tools can’t be undone.',
   rewindBackgrounded:

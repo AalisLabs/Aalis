@@ -1,6 +1,7 @@
 // ----- 存储服务接口 -----
 
 import type { Readable } from 'node:stream';
+import type { ReachCredential } from '@aalis/api-reach';
 import type { TextRef } from '@aalis/schema-i18n';
 
 export type StorageRootKind = 'workspace' | 'data' | 'tmp' | 'pluginData' | 'logs' | string;
@@ -80,6 +81,45 @@ export interface StorageWriteOptions {
 /** 取消监听 */
 export type StorageUnwatch = () => void;
 
+/** 本机文件视图里的一项：path 是真实路径 */
+export interface LocalEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size: number;
+  mtime: string;
+  ext: string;
+}
+
+/** 本机文件视图里一个路径的信息 */
+export interface LocalStat extends LocalEntry {
+  birthtime: string;
+}
+
+/**
+ * 按一张触及凭据开的本机文件视图（文件工具用）。路径一律是绝对路径（相对路径抛错）：读取跟随符号链接取真实路径；写、移动、
+ * 删除与建目录取上级目录的真实路径接上最后一段，最后一段是链接时不跟随（移动、删除的是链接本身，写的目标是链接时抛错）。每次
+ * 操作按凭据此刻的判定（{@link ReachCredential.allows}）再核一次，不行的抛错：工具在调用之前已经交过判定，这里兜住判定之后
+ * 路径换成链接、指到别处的情形；移动的两端与删除按整个换掉判。密钥文件与主配置照旧按身份拦。交回与结果里的路径都是真实路径。
+ * 写入、移动与删除之前交检查点快照（在场时）
+ */
+export interface LocalFiles {
+  /** 列目录：读不得的项（拒读清单里的、经链接指到范围外的）不列；path 是目录的真实路径接上名字；先目录后文件，各按名字排 */
+  list(path: string): Promise<LocalEntry[]>;
+  stat(path: string): Promise<LocalStat>;
+  /** 目标不存在时抛带 `code: 'ENOENT'` 的错误（{@link isStorageNotFound} 认） */
+  readFile(path: string, encoding?: BufferEncoding): Promise<string | Buffer>;
+  createReadStream(path: string): Promise<Readable>;
+  /** 自动建上级目录，原子写；交回写入的真实路径 */
+  writeFile(path: string, data: string | Buffer): Promise<string>;
+  /** 目标已存在时抛错，自动建目标的上级目录；交回两端的真实路径 */
+  move(from: string, to: string): Promise<{ from: string; to: string }>;
+  /** 递归建，已存在时不做什么；交回真实路径 */
+  mkdir(path: string): Promise<string>;
+  /** 目录连同其下一起删；交回删掉的真实路径 */
+  delete(path: string): Promise<string>;
+}
+
 /**
  * StorageService 的职责定位：
  *
@@ -144,6 +184,10 @@ export interface StorageService {
    * - 远程/纯虚拟根可能不支持，此时方法本身可能不存在或调用抛错。
    */
   watch?(uri: string, listener: StorageWatchListener): StorageUnwatch;
+  /**
+   * 按一张触及凭据开一份本机文件视图；不带品牌符号的（不是触及插件签发的）抛错。存储地址的各方法不经它，也不交检查点
+   */
+  local?(credential: ReachCredential): LocalFiles;
 }
 
 import { defineService, parseInstanceId } from '@aalis/core';
@@ -407,7 +451,7 @@ type StorageMethods = StorageService & Required<Pick<StorageService, 'resolveLoc
  * 相对这个目录：规范化之后越出目录的（`..` 越过目录）、宿主机绝对路径与存储地址都抛错，空路径即目录本身
  * （`own.delete('')` 删掉整个私有目录）；返回值里的地址是完整的存储地址。
  */
-export type PluginDirStorage = Omit<StorageMethods, 'listRoots'> & {
+export type PluginDirStorage = Omit<StorageMethods, 'listRoots' | 'local'> & {
   /** 相对路径对应的完整存储地址（要交给别处、写进记录时用）；不给即目录本身 */
   uri(path?: string): string;
 };

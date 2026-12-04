@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { processService } from '../../packages/api-process/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
+import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -28,7 +30,11 @@ async function start(plugin: typeof codeRunner | typeof toolSystem | typeof draw
     host.provide.use(storage, {} as never);
     host.provide.use(processService, {} as never);
   }
-  if (plugin === toolSystem) await registerNetwork(app);
+  if (plugin === toolSystem) {
+    host.provide.use(reach, {} as never);
+    host.provide.use(sessionManager, {} as never);
+    await registerNetwork(app);
+  }
   await app.plugin(plugin, config);
   await pluginsSettled(app);
   return {
@@ -55,10 +61,8 @@ describe('执行工具配置边界', () => {
   });
 
   it.each([
-    { file: { allowedRoots: ['workspace', true] } },
     { file: { enabled: 'false' } },
     { shell: { enabled: 1 } },
-    { workingDirectory: [] },
   ])('tool-system 的坏访问配置拒绝激活：%j', async config => {
     const { state, registerTool, registerGroup } = await start(toolSystem, config);
     expect(state?.state).toBe('error');

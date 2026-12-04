@@ -55,13 +55,16 @@ export function RewindDialog({
       ].filter(part => part !== false);
       toast({ kind: 'success', text: changes.length > 0 ? tr('rewound', { changes }) : tr('rewindNothing') });
       if (result.alsoChangedBy.length > 0) {
-        toast({ kind: 'info', text: tr('rewindAlsoChanged', { uris: result.alsoChangedBy.map(entry => entry.uri) }) });
+        toast({
+          kind: 'info',
+          text: tr('rewindAlsoChanged', { paths: result.alsoChangedBy.map(entry => entry.path) }),
+        });
       }
       const [first] = result.errors;
       if (first) {
         toast({
           kind: 'danger',
-          text: tr('rewindErrors', { count: result.errors.length, uri: first.uri, reason: first.reason }),
+          text: tr('rewindErrors', { count: result.errors.length, path: first.path, reason: first.reason }),
           source: sessions,
         });
       }

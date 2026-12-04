@@ -447,10 +447,10 @@ const methodSamples: MethodSamples = {
     result: {
       valid: {
         ok: true,
-        restored: ['workspace:/a.txt'],
+        restored: ['/w/a.txt'],
         deleted: [],
         errors: [],
-        alsoChangedBy: [{ uri: 'workspace:/a.txt', turnIds: ['t2'] }],
+        alsoChangedBy: [{ path: '/w/a.txt', turnIds: ['t2'] }],
         deletedMessages: 2,
         chatDeleted: true,
       },
@@ -871,7 +871,7 @@ describe('会话协议 schema 往返', () => {
           ok: false,
           restored: [],
           deleted: [],
-          errors: [{ uri: 'workspace:/a.txt', reason: text }],
+          errors: [{ path: '/w/a.txt', reason: text }],
           alsoChangedBy: [],
         },
       ],

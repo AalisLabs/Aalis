@@ -23,7 +23,7 @@ import { t } from './texts.js';
 
 const uses = {
   /**
-   * storage 是硬依赖：本插件的快照/manifest 全部经 storage 落盘。
+   * storage 是硬依赖：本插件的快照/manifest 全部经 storage 落盘；激活时经它取数据目录 tmp 的真实路径，回滚经它的本机文件视图写回。
    *
    * 声明成 required 同时决定关闭的先后：本插件关完 storage 才开始关，单独停用或重载唯一的 storage 提供者时本插件也随之先关，
    * 清理里的 flushAll 写得动。
@@ -64,12 +64,15 @@ export default definePlugin({
   apply: run,
 });
 
-function run(caps: Caps): void {
+async function run(caps: Caps): Promise<void> {
   const { storage, memory, events, hooks, lifecycle, provide, contributions, sessionManager, authority } = caps;
   /** 服务内部的 commitTurn / gc / flush 都写这个 source，日志页按 `…:checkpoint` 归组 */
   const logger = caps.logger.use.child('checkpoint');
-  const cfg = normalizeConfig(parseConfig(configSchema, caps.config.use, logger));
   const gateway = storage.use;
+  const cfg = normalizeConfig(
+    parseConfig(configSchema, caps.config.use, logger),
+    await gateway.resolveLocalPath('tmp:/'),
+  );
 
   const service = new CheckpointServiceImpl(cfg, logger, gateway);
   provide.use(checkpoint, service);

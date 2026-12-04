@@ -65,7 +65,7 @@ function doubles() {
   const bus: { current?: Pick<Events, 'emit'> } = {};
   const rollback = (turnId: string): RollbackResult => {
     rewound.push(turnId);
-    return { ok: true, restored: ['workspace:/草稿.md'], deleted: [], errors: [], alsoChangedBy: [] };
+    return { ok: true, restored: ['/w/草稿.md'], deleted: [], errors: [], alsoChangedBy: [] };
   };
   const plugin = definePlugin({
     name: 'zz-e2e-doubles',

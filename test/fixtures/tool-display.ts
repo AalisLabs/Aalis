@@ -3,6 +3,7 @@ import { registerFileTools } from '../../packages/plugin-tool-system/src/tools/f
 import { registerShellTools } from '../../packages/plugin-tool-system/src/tools/shell.js';
 import { silentLogger } from './authority.js';
 import { stubBoundTools } from './bound-tools.js';
+import { localDeps } from './local-deps.js';
 
 /** plugin-tool-system 给工具声明的展示种类：取自它真实的登记，不在测试里另抄一份。登记期不碰进程与存储 */
 export function toolSystemDisplays(): Map<string, ToolDisplay> {
@@ -12,21 +13,9 @@ export function toolSystemDisplays(): Map<string, ToolDisplay> {
       if (tool.display) displays.set(tool.definition.function.name, tool.display);
     },
   });
-  registerShellTools(capture, {
-    logger: silentLogger(),
-    cwdUri: 'workspace:/',
-    proc: {} as never,
-    storage: {} as never,
-    maxOutputSize: 65536,
-  });
-  registerFileTools(capture, {
-    maxReadSize: 1048576,
-    maxSearchBytes: 1048576,
-    maxWriteSize: 10485760,
-    allowedRoots: ['*'],
-    storage: {} as never,
-    cwdState: {} as never,
-  } as never);
+  const deps = localDeps('/zz-home');
+  registerShellTools(capture, { ...deps, logger: silentLogger(), proc: {} as never, maxOutputSize: 65536 });
+  registerFileTools(capture, { ...deps, maxReadSize: 1048576, maxSearchBytes: 1048576, maxWriteSize: 10485760 });
   return displays;
 }
 
