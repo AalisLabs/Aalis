@@ -79,6 +79,9 @@ function makeFakeLLM(cannedResponse: string | ChatResponse[]): {
   return { model, calls, fail, hold };
 }
 
+/** 每个会话都提取：受众只有 owner 的会话由插件按房间类别挡下，见 user-relation-owner-only 用例 */
+const everySession = () => true;
+
 /** 宿主侧能力：provide 种桩服务，其余六样正是 RelationExtractor 声明要用的（lifecycle 是根激活的，停机时中止） */
 function bindHost(app: App) {
   return app.bind({ provide, events, logger, memory, llm, persona, lifecycle });
@@ -112,17 +115,22 @@ async function setup(llmContent: string | ChatResponse[], cfg: Partial<Extractor
     label: 'fake-llm',
     entryId: 'fake/extractor',
   });
-  const extractor = new RelationExtractor(host, service, {
-    ...EXTRACTOR_DEFAULTS,
-    triggerEveryNMessages: 3,
-    candidateEventDays: 7,
-    candidateEventLimit: 20,
-    senderNeighborhoodEdgeLimit: 0,
-    disableThinking: true,
-    strictSelfAssertion: false,
-    debug: false,
-    ...cfg,
-  });
+  const extractor = new RelationExtractor(
+    host,
+    service,
+    {
+      ...EXTRACTOR_DEFAULTS,
+      triggerEveryNMessages: 3,
+      candidateEventDays: 7,
+      candidateEventLimit: 20,
+      senderNeighborhoodEdgeLimit: 0,
+      disableThinking: true,
+      strictSelfAssertion: false,
+      debug: false,
+      ...cfg,
+    },
+    everySession,
+  );
   extractor.start();
   return { app, host, mem, service, extractor, calls, fail, hold, warns };
 }
@@ -262,13 +270,18 @@ describe('plugin-user-relation: extractor', () => {
         if (ns === 'user-relation') reads++;
         return orig(ns);
       };
-      const extractor = new RelationExtractor(host, service, {
-        ...EXTRACTOR_DEFAULTS,
-        triggerEveryNMessages: 1,
-        senderNeighborhoodEdgeLimit: 100, // 打开邻居采集，否则它自己就跳过了
-        disableThinking: true,
-        debug: false,
-      });
+      const extractor = new RelationExtractor(
+        host,
+        service,
+        {
+          ...EXTRACTOR_DEFAULTS,
+          triggerEveryNMessages: 1,
+          senderNeighborhoodEdgeLimit: 100, // 打开邻居采集，否则它自己就跳过了
+          disableThinking: true,
+          debug: false,
+        },
+        everySession,
+      );
       extractor.start();
       reads = 0;
       await extractNow(extractor, 'sess-count');
@@ -939,13 +952,18 @@ describe('plugin-user-relation: extractor 随停用中止', () => {
     host.provide.use(llm, { id: 'fake-extractor', contextLength: 8000, capabilities: ['chat'], chat } as never, {
       entryId: 'fake/extractor',
     });
-    new RelationExtractor(host, service, {
-      ...EXTRACTOR_DEFAULTS,
-      triggerEveryNMessages: 1,
-      senderNeighborhoodEdgeLimit: 0,
-      disableThinking: true,
-      debug: false,
-    }).start();
+    new RelationExtractor(
+      host,
+      service,
+      {
+        ...EXTRACTOR_DEFAULTS,
+        triggerEveryNMessages: 1,
+        senderNeighborhoodEdgeLimit: 0,
+        disableThinking: true,
+        debug: false,
+      },
+      everySession,
+    ).start();
     await say({ host, mem }, 'sess-stop', { ...mkUserMsg('m1', 'u1', '我喜欢猫', '甲'), timestamp: 10 });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     await app.stop();
@@ -999,19 +1017,24 @@ describe('plugin-user-relation: 淘汰前的整理随停用中止', () => {
     host.provide.use(llm, { id: 'fake-extractor', contextLength: 8000, capabilities: ['chat'], chat } as never, {
       entryId: 'fake/extractor',
     });
-    new RelationExtractor(host, service, {
-      ...EXTRACTOR_DEFAULTS,
-      triggerEveryNMessages: 1,
-      senderNeighborhoodEdgeLimit: 0,
-      disableThinking: true,
-      debug: false,
-      evictionEnabled: true,
-      maxEntities: 1,
-      evictHysteresisPct: 0,
-      consolidateAfterEviction: true,
-      consolidateAutoLink: true,
-      consolidateLLMModelRef: {},
-    }).start();
+    new RelationExtractor(
+      host,
+      service,
+      {
+        ...EXTRACTOR_DEFAULTS,
+        triggerEveryNMessages: 1,
+        senderNeighborhoodEdgeLimit: 0,
+        disableThinking: true,
+        debug: false,
+        evictionEnabled: true,
+        maxEntities: 1,
+        evictHysteresisPct: 0,
+        consolidateAfterEviction: true,
+        consolidateAutoLink: true,
+        consolidateLLMModelRef: {},
+      },
+      everySession,
+    ).start();
     await say({ host, mem }, 'sess-stop', { ...mkUserMsg('m1', 'u1', '今晚打三角洲行动', '甲'), timestamp: 10 });
     await vi.waitFor(() => expect(consolidateCalls).toHaveLength(1));
     await app.stop();

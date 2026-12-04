@@ -1,5 +1,6 @@
 /**
  * RelationExtractor —— 监听入站已归档事件，每个会话每满 `triggerEveryNMessages` 条真人入站提取一次，写关系图。
+ * 受众只有 owner 的会话（构造时给的 extractsIn 判否的）不计数、不提取。
  *
  * - 一批：会话里每满 N 条入站记一批，批尾取这 N 条里最大的时间戳（识别完才补发事件的那一句，时间戳早于它之后到的话）
  * - 提取窗口：上一批之后到这一批批尾为止的全部对话（真人的发言、她的可见回复与平台通知，压缩归档过的也算），开头带上一批末尾
@@ -283,10 +284,12 @@ export class RelationExtractor {
   /** 在途的提取（连同其后的淘汰前整理与老化）：本插件关闭时清理等它们落定 */
   private readonly running = new Set<Promise<void>>();
 
+  /** extractsIn：这个会话提不提取（受众只有 owner 的会话不提取，由插件按房间类别判） */
   constructor(
     private readonly caps: ExtractorCaps,
     private readonly service: RelationService,
     private readonly cfg: ExtractorConfig,
+    private readonly extractsIn: (sessionId: string) => boolean,
   ) {}
 
   start(): void {
@@ -294,6 +297,7 @@ export class RelationExtractor {
       // 只算真人的话，与用户档案同一判据（有账号且不带来源）：宿主通知与别的带来源的注入不是谁在会话里说话，不计数，
       // 子任务会话就不会凭任务消息提取、建出 parent:<父会话> 这个「人」
       if (!incoming.userId || incoming.source) return;
+      if (!this.extractsIn(sessionId)) return;
       const ts = archivedMessage.timestamp;
       let batches = this.sessions.get(sessionId);
       if (!batches) {

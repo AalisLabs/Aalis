@@ -5,7 +5,7 @@
 
 ## 概述
 
-用 LLM 从对话中提取人物、事件、实体及其关系，维护一张人物关系图。每个会话累计 `triggerEveryNMessages` 条入站消息后自动提取一次；开启 `agentInjection` 时，把这一轮点名她的各位发言者（真人输入里 triggerType 为 direct、immediate 或没经触发判定的输入的发言者；带来源的注入不算）的子图速览合在一块里，经 `agent:prompt` 贡献点的 `turn-context` 槽注入；有几位时各小节标题注明是谁的。另提供 Agent 工具、`/relation` 指令与 WebUI 的关系图页与原始数据页（见文末），并登记清理类型 `user-relation`、参与 `memory:clear`：仅 scope 为 all 时清空整张图；会话级清理不动它，显式选了 `user-relation` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清。字段与术语对照见 [关系图 · 字段含义速查](./user-relation-graph.md)。
+用 LLM 从对话中提取人物、事件、实体及其关系，维护一张人物关系图。每个会话累计 `triggerEveryNMessages` 条入站消息后自动提取一次，受众只有 owner 的会话不提取；开启 `agentInjection` 时，把这一轮点名她的各位发言者（真人输入里 triggerType 为 direct、immediate 或没经触发判定的输入的发言者；带来源的注入不算）的子图速览合在一块里，经 `agent:prompt` 贡献点的 `turn-context` 槽注入；有几位时各小节标题注明是谁的。另提供 Agent 工具、`/relation` 指令与 WebUI 的关系图页与原始数据页（见文末），并登记清理类型 `user-relation`、参与 `memory:clear`：仅 scope 为 all 时清空整张图；会话级清理不动它，显式选了 `user-relation` 时回一行未清理，写明是跨会话数据、只在清理全部会话时清。字段与术语对照见 [关系图 · 字段含义速查](./user-relation-graph.md)。
 
 ## 插件声明
 
@@ -31,6 +31,7 @@ export default definePlugin({
     webui: optional(webuiServer),
     embedding: optional(embedding),
     sessionManager: optional(sessionManager),
+    authority: optional(authority),
     sessionFields,
     document: optional(ownHostConfig),
     i18n: optional(i18n),
@@ -39,7 +40,7 @@ export default definePlugin({
 });
 ```
 
-提取计数只算真人的话，与用户档案同一判据（有账号且不带来源，按入站消息的 `source` 认）：不带 `userId` 的入站（如宿主通知）与带来源的注入（子任务的任务消息、定时任务、好友与入群申请通知等）不计入每个会话的提取计数。一句话只计一次：存档每条入站记录只发一次归档事件，一到就记下的那一条在它补成最终的样子时发。
+提取计数只算真人的话，与用户档案同一判据（有账号且不带来源，按入站消息的 `source` 认）：不带 `userId` 的入站（如宿主通知）与带来源的注入（子任务的任务消息、定时任务、好友与入群申请通知等）不计入每个会话的提取计数。一句话只计一次：存档每条入站记录只发一次归档事件，一到就记下的那一条在它补成最终的样子时发。受众只有 owner 的会话（WebUI 与终端建的会话、对端是 owner 的平台私聊）里的话不计数、不提取：按会话管理记下的房间类别判（`roomClass`，见 [api-session-manager](../api/api-session-manager.md)，子会话取根会话的），对端是不是 owner 问 authority；会话管理不在时判不出，照常提取，authority 不在时没有人是 owner。
 
 每满 N 条记一批，批尾取这 N 条里最大的时间戳（识别完附件才补发事件的那一句，时间戳早于它之后到的话）。提取的窗口是这个会话上一批之后到这一批批尾为止的全部对话，经 api-memory 的 `readSince` 按时间往后读，压缩归档过的也读到。对话按 `isDialogue` 认（见 [schema-message](../api/schema-message.md#发言与对话的判据)）：真人的发言、她的可见回复与平台通知；工具记录、指令的回复、插件与指令发的附件和带来源的输入不算，它们不是谁在会话里说话，不交给模型抽关系：子任务会话不会凭任务消息建出 `<平台>:parent:<父会话>` 这个人。窗口开头另带上一批末尾的两条对话，放在只作上文的标题下：证据与发言人只认窗口里的。提取新建的事件都属于这个会话（`sessionScope` 是它），图里已有的全局事件照常可以按 id 复用强化。
 

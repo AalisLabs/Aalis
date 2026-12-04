@@ -650,6 +650,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-user-relation（破坏性）：去掉配置项 `readWindowSize`、`mode`、`allNewMaxMessages`、`readScope`、`crossSessionMaxAgeMinutes`，runtime 在启动与热重载时按 schema 裁掉配置里留着的这几项并写回配置文件，记一条 warn。提取只读触发它的这个会话，新建的事件都属于这个会话，证据都记在这个会话上；图里已有的全局事件（`sessionScope` 为 `global`）留着，照常能按 id 强化。原先 `readScope` 可选同平台或全平台跨会话读最近 `crossSessionMaxAgeMinutes` 分钟（默认 60）的消息，每行带 `[sid:<会话>]`，证据按消息的来源会话记，模型标成全局、证据又来自别的会话的事件建成全局事件，提示另让模型为几个会话共同的主题建全局的上级事件。
 - @aalis/plugin-user-relation：提取的窗口改成这个会话上一批之后到这一批最后一条为止的全部对话：每满 `triggerEveryNMessages` 条真人入站记一批，压缩归档过的也读；开头另带上一批末尾两条对话，标明只作上文，证据与发言人不认它们。窗口里只有真人的发言、她的可见回复与平台通知，她调工具时说的话、插件与指令发的附件不再进窗口。原先每次读最近 `readWindowSize`（默认 30）条未归档的消息（`mode` 为 `all-new` 时读 `allNewMaxMessages` 条，默认 200），相邻两次靠重叠衔接，两次之间多出窗口的部分不提取。
 - @aalis/plugin-user-relation：同一会话的提取在跑时又满了一批，跑完立刻补一次；原先这一次不提取。提取失败（模型调用出错、重试后仍不是合法 JSON）的一批记一条告警，留到下一批一起提取；攒着没提取成的多于两批时丢掉最早的一批，告警「关系图提取攒了两批以上，丢掉最早的一批 (<会话>)」。原先模型调用出错后跳过之后的 1、3、7 次触发（逐次加倍，封顶每 8 次试一次），成功一次复原，出错的那一批不补；重试后仍不合法的一批放弃。
+- @aalis/plugin-user-relation：受众只有 owner 的会话（WebUI 与终端建的会话、对端是 owner 的平台私聊）里的话不计数，也不提取进关系图；按会话管理记下的房间类别判，新增可选依赖 `authority`，判私聊的对端是不是 owner。会话管理不在时判不出，照常提取。图里已有的不删。原先所有会话都计数、提取。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

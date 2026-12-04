@@ -15,6 +15,7 @@
  * - digTool.*：Agent 工具调用用，允许更深；hardMax 防 Agent 一次拉满。
  */
 
+import { authority } from '@aalis/api-authority';
 import { commands } from '@aalis/api-commands';
 import { contributions } from '@aalis/api-contributions';
 import { embedding } from '@aalis/api-embedding';
@@ -26,7 +27,7 @@ import { llm } from '@aalis/api-llm';
 import { memory } from '@aalis/api-memory';
 import { persona } from '@aalis/api-persona';
 import { platform } from '@aalis/api-platform';
-import { originChatOf, sessionManager } from '@aalis/api-session-manager';
+import { originChatOf, roomClass, sessionManager } from '@aalis/api-session-manager';
 import { sessionFields } from '@aalis/api-session-settings';
 import { tools } from '@aalis/api-tools';
 import { userRelation } from '@aalis/api-user-relation';
@@ -406,6 +407,9 @@ function start(caps: Caps): void {
   const extractionEnabled = cfg.extractionEnabled;
   const triggerEveryN = cfg.triggerEveryNMessages;
   if (extractionEnabled && triggerEveryN > 0) {
+    const lookup = (id: string) => (caps.sessionManager.present ? caps.sessionManager.use.getSession(id) : undefined);
+    const isOwner = (platform: string, userId: string) =>
+      caps.authority.present && caps.authority.use.isOwner(platform, userId);
     const extractor = new RelationExtractor(
       {
         events: caps.events,
@@ -449,6 +453,9 @@ function start(caps: Caps): void {
         consolidateLowScoreThreshold: cfg.consolidationLowScoreThreshold,
         debug,
       },
+      // 受众只有 owner 的会话（WebUI 与终端建的、对端是 owner 的私聊）不提取，子会话取根会话的：会话管理缺席时判不出、
+      // 照常提取，authority 缺席时没有人是 owner
+      sessionId => roomClass(lookup(sessionId), lookup, isOwner) !== 'owner-only',
     );
     extractor.start();
     // 清理：等在途的提取落定（信号已断，它们停在当前这一步，已经开始的写入写完）
@@ -595,8 +602,10 @@ const uses = {
   commands: optional(commands),
   webui: optional(webuiServer),
   embedding: optional(embedding),
-  /** 「仅在群聊中注入」按会话记下的多方标记判；缺席时判不出，不注入 */
+  /** 「仅在群聊中注入」按会话记下的多方标记判，缺席时判不出、不注入；提取按房间类别跳过受众只有 owner 的会话，缺席时照常提取 */
   sessionManager: optional(sessionManager),
+  /** 判平台私聊的对端是不是 owner：这样的会话不提取；缺席时没有人是 owner */
+  authority: optional(authority),
   /** 按会话读关系图范围。必需：不在时按全局的范围召回，某个会话设的只召回本会话会被绕过 */
   sessionFields,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
