@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { declaresPlugin, pluginDefinitionOf } from '@aalis/api-plugin-source';
@@ -55,13 +55,26 @@ function packageDirFrom(start: string, name: string): string | undefined {
   }
 }
 
-/** import() 解析包入口时匹配的条件：Node 的默认条件，module-sync 随 require(esm) 启用 */
-const IMPORT_CONDITIONS = new Set([
-  'node',
-  'import',
-  'default',
-  ...(process.features.require_module ? ['module-sync'] : []),
-]);
+/**
+ * import() 解析包入口时匹配的条件：Node 此刻用的那一组，内置的几项加上启动参数与 NODE_OPTIONS 里 `--conditions` 给的。
+ * Node 没有直接交出这一组的接口：登记一个解析钩子、做一次 require 的解析，钩子拿到的就是 require 用的那一组，
+ * 与 import 的只差 `require` / `import` 这一项。`default` 总是匹配，不在 Node 给的那一组里
+ */
+const IMPORT_CONDITIONS: ReadonlySet<string> = (() => {
+  let seen: readonly string[] = [];
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      seen = context.conditions;
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    createRequire(import.meta.url).resolve('node:module');
+  } finally {
+    hooks.deregister();
+  }
+  return new Set([...seen.filter(condition => condition !== 'require'), 'import', 'default']);
+})();
 
 /** exports 目标按 import 条件取值：条件对象依键序、数组依次回退，目标须以 `./` 开头 */
 function exportTarget(target: unknown): string | undefined {

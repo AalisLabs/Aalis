@@ -44,7 +44,7 @@ export default definePlugin({
 > `keywords` 里的 `"aalis-plugin"` 是**加载硬门**而非检索装饰：加载器只认它，漏写则插件
 > 装上后永远不会被发现（启动日志会有一条 warn「依赖 "<包名>" 疑似 Aalis 插件但 keywords 缺 "aalis-plugin"，不会被加载——若确为插件请补关键词」，但不会加载）；`files` 须含
 > 构建产物，否则入口解析失败同样不加载。入口与 `import()` 包名得到的是同一个文件：写了 `exports` 时取
-> `"."` 按 import 条件（`node` / `import` / `default`，Node 启用 require(esm) 时另有 `module-sync`；`require` 不参与）
+> `"."` 按 import 条件（Node 此刻用的那一组：`node` / `import` / `default`，Node 启用 require(esm) 时另有 `module-sync`，带 `--conditions` 启动或写在 `NODE_OPTIONS` 里时再加上给的那几项；`require` 不参与）
 > 取到的目标，没写时取 `main`。
 >
 > `@aalis/core` 用 **peerDependency** 引用：core 在一个进程里只能装一份，写进 `dependencies` 时只要范围与宿主的

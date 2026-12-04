@@ -162,6 +162,10 @@ describe('插件入口按 import 条件解析', () => {
   let warns: string[];
   let offHub: () => void;
   const entry = (name: string) => `export default { name: ${JSON.stringify(name)}, apply() {} };\n`;
+  /** 本进程启动参数里给的解析条件（测试框架给工作进程加的 --conditions）里，Node 内置条件之外的第一个 */
+  const launchCondition = process.execArgv.find(
+    (arg, i, all) => (all[i - 1] === '--conditions' || all[i - 1] === '-C') && arg !== 'node',
+  );
   /** [包名, package.json 字段, 包内文件] */
   const shapes: Array<[string, Record<string, unknown>, string[]]> = [
     ['plugin-import-only', { exports: { '.': { import: './esm.mjs' } } }, ['esm.mjs']],
@@ -171,6 +175,12 @@ describe('插件入口按 import 条件解析', () => {
     ['plugin-conditions-sugar', { exports: { import: './esm.mjs', default: './cjs.cjs' } }, ['cjs.cjs', 'esm.mjs']],
     ['plugin-array-fallback', { exports: { '.': [{ worker: './w.mjs' }, './esm.mjs'] } }, ['w.mjs', 'esm.mjs']],
     ['plugin-module-sync', { exports: { 'module-sync': './sync.mjs', import: './esm.mjs' } }, ['sync.mjs', 'esm.mjs']],
+    // 启动参数给的条件算在内：带着同一个条件的 Node 取这一支，不带的取 import 那一支
+    [
+      'plugin-launch-condition',
+      { exports: { [String(launchCondition)]: './launch.mjs', import: './esm.mjs' } },
+      ['launch.mjs', 'esm.mjs'],
+    ],
     [
       'plugin-default-only',
       { type: 'module', exports: { '.': { types: './index.d.ts', default: './dist/index.js' } } },
@@ -224,15 +234,18 @@ describe('插件入口按 import 条件解析', () => {
     const found = await loader.discover(loaderLogger);
     const names = shapes.map(([name]) => name);
     const script = `for (const n of ${JSON.stringify(names)}) console.log(import.meta.resolve(n))`;
-    const resolvedByNode = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
-      cwd: proj,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
+    // 作对照的 Node 带上本进程启动参数里的那个条件：没有它的话「启动参数给的条件算在内」守不住
+    expect(launchCondition).toBeDefined();
+    const resolvedByNode = execFileSync(
+      process.execPath,
+      ['--conditions', String(launchCondition), '--input-type=module', '-e', script],
+      { cwd: proj, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] },
+    )
       .trim()
       .split('\n');
     expect(found.map(d => d.name)).toEqual(names);
     expect(found.map(d => pathToFileURL(d.source).href)).toEqual(resolvedByNode);
+    expect(resolvedByNode[names.indexOf('plugin-launch-condition')]).toMatch(/launch\.mjs$/);
     for (const desc of found) expect((await loader.load(desc, loaderLogger))?.name).toBe(desc.name);
     expect(warns.filter(w => !unresolvable.some(([name]) => w.includes(`"${name}"`)))).toEqual([]);
   });

@@ -190,6 +190,7 @@
 - @aalis/plugin-media：工具结果里的图（主模型能看图时 agent 挂在 tool 消息上）在交给主模型之前经同一个直通出口变换一次：网址取回、规范化、动图抽帧、过格式与体积的关，交不出的丢掉并记 warn；不看 `vision.delivery`，配成 `describe` 时照样交出。原先只变换 user 消息里的图，工具交回的图原样交给模型服务。
 - @aalis/plugin-mcp-client：MCP 工具返回里带 `data` 与 `mimeType` 的 `image` 块，在这次调用的主模型能看图、返回不是错误时转成 data URL 交给主模型，文字里原位置照旧写 `[image]`。原先文本以外的块一律只写成 `[<类型>]`，图丢掉。
 - @aalis/runtime（破坏性）：重启时新进程沿用本进程的可执行文件、node 层参数与脚本参数，入口是 `.ts` 时不再改用安装集里或 PATH 上的 tsx：Node 直接跑 `.ts` 的部署没装它，插件一请求重启，新进程起不来，本进程以 1 退出。新进程启动出错（可执行文件找不到等）时，失败与回滚的那一句带上出错的原因。`buildRespawnCommand` 去掉参数 `appDir`，`RespawnOptions` 去掉 `appDir`。
+- @aalis/runtime：插件入口按 import 条件解析时，条件取 Node 此刻用的那一组，启动参数与 `NODE_OPTIONS` 里 `--conditions` 给的也算在内。原先写死 `node`、`import`、`default` 与 `module-sync`：带 `--conditions` 启动时，加载器装载的可能不是 Node 自己解析到的那个文件，只在那个条件下才有入口的包被当成解不出入口而跳过。
 
 ### 只去掉 `provides` 声明的包
 
