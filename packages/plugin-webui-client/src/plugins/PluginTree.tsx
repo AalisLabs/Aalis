@@ -10,7 +10,7 @@ import { List, ListItem } from '../components/List';
 import { Panel } from '../components/Panel';
 import { useToast } from '../components/Toast';
 import { Toggle } from '../components/Toggle';
-import { compareText } from '../format';
+import { compareText, lower } from '../format';
 import { type Row, Rows } from '../health/AttentionList';
 import { text, tr } from '../language';
 import { instanceName } from '../pages/registry';
@@ -19,13 +19,14 @@ import { paths } from '../routes';
 import { Left } from '../shell/Shell';
 import { messageOf, usePluginAction } from './action';
 import { ownedSecrets } from './disclosure';
-import { labelOf, type PluginRow, useHost, usePlugins } from './list';
+import { labelOf, type PluginRow, pluginMatches, useHost, usePlugins } from './list';
 import { hasProblem, markerOf, statusOf } from './status';
 import './PluginTree.css';
 
-// 插件区的左栏：头部可以重新扫描插件目录（手动放进来的插件包靠它加载），顶上是市场与「只看有问题的」，下面是已安装的
-// 实例树，按子系统分组到插件、再到实例。组名与顺序取 api-webui 的子系统目录，不认识的按原样排在后面，没声明的归「其他」。
-// 正常运行的行不写状态。最下面是没装的插件留下的配置段与没人引用的密钥
+// 插件区的左栏：头部可以重新扫描插件目录（手动放进来的插件包靠它加载），顶上是市场、筛选框（与全局搜索同一规则）与
+// 「只看有问题的」，两样叠加，下面是已安装的实例树，按子系统分组到插件、再到实例。组名与顺序取 api-webui 的子系统
+// 目录，不认识的按原样排在后面，没声明的归「其他」。正常运行的行不写状态。最下面是没装的插件留下的配置段与没人引用的
+// 密钥
 
 const SUBSYSTEMS = new Map(DEFAULT_SUBSYSTEM_METADATA.map(entry => [entry.id, entry]));
 
@@ -75,12 +76,12 @@ function groupsOf(rows: readonly PluginRow[]): PluginGroup[] {
     }));
 }
 
-/** 只看有问题的：留下自己或其余实例有问题的插件，其余实例只留有问题的 */
-function problemsOf(groups: PluginGroup[]): PluginGroup[] {
+/** 筛选：留下自己或其余实例满足 keep 的插件，其余实例只留满足的 */
+function narrow(groups: PluginGroup[], keep: (row: PluginRow) => boolean): PluginGroup[] {
   return groups.flatMap(group => {
     const items = group.items.flatMap(({ main, others }) => {
-      const failing = others.filter(hasProblem);
-      return hasProblem(main) || failing.length > 0 ? [{ main, others: failing }] : [];
+      const kept = others.filter(keep);
+      return keep(main) || kept.length > 0 ? [{ main, others: kept }] : [];
     });
     return items.length > 0 ? [{ ...group, items }] : [];
   });
@@ -91,10 +92,14 @@ export function PluginTree() {
   const host = useHost();
   const action = usePluginAction();
   const toast = useToast();
+  const [query, setQuery] = useState('');
   const [problemsOnly, setProblemsOnly] = useState(false);
   const onMarket = useLocation().pathname === paths.market;
-  const all = groupsOf(plugins ?? []);
-  const groups = problemsOnly ? problemsOf(all) : all;
+  const needle = lower(query.trim());
+  const groups = narrow(
+    groupsOf(plugins ?? []),
+    row => (!problemsOnly || hasProblem(row)) && pluginMatches(row, needle),
+  );
   const rescan = () =>
     action.run(
       'rescan',
@@ -130,6 +135,14 @@ export function PluginTree() {
               }
             />
           </List>
+          <input
+            type="search"
+            className="plugin-tree-search"
+            aria-label={tr('pluginTreeFilter')}
+            placeholder={tr('pluginTreeFilter')}
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+          />
           <div className="plugin-tree-filter">
             <span aria-hidden>{tr('pluginTreeProblemsOnly')}</span>
             <Toggle label={tr('pluginTreeProblemsOnly')} checked={problemsOnly} onChange={setProblemsOnly} />
@@ -145,7 +158,9 @@ export function PluginTree() {
             />
           )}
           {plugins && groups.length === 0 && (
-            <p className="plugin-tree-note">{tr(problemsOnly ? 'pluginTreeNoProblems' : 'pluginTreeEmpty')}</p>
+            <p className="plugin-tree-note">
+              {tr(needle ? 'pluginTreeNoMatches' : problemsOnly ? 'pluginTreeNoProblems' : 'pluginTreeEmpty')}
+            </p>
           )}
           {groups.map(group => (
             <Group key={group.key} group={group} />

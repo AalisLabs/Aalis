@@ -6,7 +6,7 @@ import { lower } from '../format';
 import { composing } from '../keys';
 import { tr } from '../language';
 import { pageAddress, pageName, usePages, withInstance } from '../pages/registry';
-import { labelOf, usePluginNames, usePlugins } from '../plugins/list';
+import { labelOf, pluginMatches, usePluginNames, usePlugins } from '../plugins/list';
 import { statusOf } from '../plugins/status';
 import type { RoomGroup, SessionSummary, WorkspaceGroup } from '../protocol/session-client';
 import { addressOf, inGroup, paths } from '../routes';
@@ -111,7 +111,7 @@ function Search({ onClose }: { onClose(): void }) {
       label: tr('plugins'),
       options: needle
         ? (plugins ?? [])
-            .filter(row => matches(labelOf(row), row.name, row.instanceId))
+            .filter(row => pluginMatches(row, needle))
             .slice(0, RESULT_LIMIT)
             .map((row): Option => {
               const status = statusOf(row);

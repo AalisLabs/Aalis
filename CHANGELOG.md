@@ -908,6 +908,7 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 ### WebUI 的几处小改动
 
 - @aalis/plugin-webui-client：插件前端的字典没取到时点「重试」，重取期间是加载态；原先重取回来之前一直写着上一次的错误。
+- @aalis/plugin-webui-client：插件区左栏的实例树顶上加筛选框，按显示名、包名或实例 id 筛，与全局搜索找插件同一规则，能与「只看有问题的」叠加；原先只有「只看有问题的」。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

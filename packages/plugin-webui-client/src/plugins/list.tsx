@@ -4,6 +4,7 @@ import type { WireConfigSchema } from '@aalis/schema-config';
 import type { Localized } from '@aalis/schema-i18n';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnection } from '../connection';
+import { lower } from '../format';
 import { tr } from '../language';
 import { getJson, isRecord, issuesOf } from '../rest';
 
@@ -289,6 +290,13 @@ export function usePackageManager(): string | undefined {
 
 /** 插件实例的显示名：显示名，没有时是包名 */
 export const labelOf = (row: Pick<PluginRow, 'name' | 'displayName'>): string => row.displayName ?? row.name;
+
+/**
+ * 按名字找插件实例（全局搜索与插件树共用）：显示名或实例 id 里有 needle（去掉首尾空白、过了 lower 的搜索词）。实例 id 是
+ * 包名或「包名:后缀」，按包名也找得到
+ */
+export const pluginMatches = (row: PluginRow, needle: string): boolean =>
+  [labelOf(row), row.instanceId].some(text => lower(text).includes(needle));
 
 /** 按实例找插件列表里的一行：链上的显示名与根插件的待配置项从它取；插件列表没取到时都找不到 */
 export function useFindPlugin(): (instance: string) => PluginRow | undefined {

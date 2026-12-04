@@ -172,6 +172,41 @@ describe('实例树', () => {
     ).toEqual(['市场', '需要处理对话代理缺服务', '模型服务已停用', '出错backup失败']);
   });
 
+  it('筛选：与全局搜索同一规则（显示名、包名、实例 id，去掉首尾空白、不分大小写），其余实例只留匹配的；与「只看有问题的」叠加，都不匹配时写明', async () => {
+    // 另加模型服务一个没有问题的实例与一个名字带大写字母的插件
+    const spare = plugin('zz-model:spare', { displayName: '模型服务', subsystem: 'llm', reusable: true });
+    const speech = plugin('zz-speech', { displayName: 'TTS 朗读' });
+    app = await renderApp('/plugins', {}, pluginRest([...PLUGINS, spare, speech]));
+    const filter = await tree().findByRole('searchbox', { name: '筛选插件' });
+    const links = () =>
+      tree()
+        .getAllByRole('link')
+        .map(link => link.textContent);
+    fireEvent.change(filter, { target: { value: ' 模型 ' } });
+    expect(groups()).toEqual(['LLM']);
+    expect(links()).toEqual(['市场', '模型服务已停用', '出错backup失败', 'spare']);
+    fireEvent.change(filter, { target: { value: 'BACKUP' } });
+    expect(links(), '主实例不匹配时照样作为上一级列出').toEqual(['市场', '模型服务已停用', '出错backup失败']);
+    fireEvent.change(filter, { target: { value: 'tts' } });
+    expect(links(), '名字里的大写也不分').toEqual(['市场', 'TTS 朗读']);
+    fireEvent.change(filter, { target: { value: 'zz-mongo' } });
+    expect(links()).toEqual(['市场', '文档库']);
+
+    fireEvent.change(filter, { target: { value: 'zz-' } });
+    fireEvent.click(tree().getByRole('switch', { name: '只看有问题的' }));
+    expect(links(), '没有问题的其余实例不列').toEqual([
+      '市场',
+      '需要处理对话代理缺服务',
+      '模型服务已停用',
+      '出错backup失败',
+    ]);
+    fireEvent.change(filter, { target: { value: '代理' } });
+    expect(links()).toEqual(['市场', '需要处理对话代理缺服务']);
+    fireEvent.change(filter, { target: { value: '文档' } });
+    expect(groups()).toEqual([]);
+    expect(tree().getByText('没有匹配的插件')).toBeTruthy();
+  });
+
   it('配置里有不合法的值的：运行中写「运行中」、带需要处理的标记，「只看有问题的」留着它', async () => {
     const lenient = plugin('zz-lenient', {
       displayName: '宽松',

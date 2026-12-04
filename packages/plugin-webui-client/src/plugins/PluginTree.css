@@ -5,6 +5,10 @@
   padding: var(--space-2) 0;
 }
 
+.plugin-tree-search {
+  margin: 0 var(--space-4);
+}
+
 .plugin-tree-filter {
   display: flex;
   align-items: center;
