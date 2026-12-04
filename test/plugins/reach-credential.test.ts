@@ -132,7 +132,7 @@ describe('回给模型的话按原因写，不带档位名', () => {
     return verdict.allowed ? 'allowed' : verdict.message;
   };
 
-  it('范围外读、范围外写、沙箱外执行、默认不联网、落点、宿主控制面、拒读清单、越界策略为拒', async () => {
+  it('范围外读、范围外写、沙箱外执行、默认不联网、落点、宿主控制面、拒读清单、环境变量、越界策略为拒', async () => {
     expect([
       await message('isolated', { effect: 'read', path: '/u/elsewhere/x' }),
       await message('workspace', { effect: 'write', path: '/u/elsewhere/x' }),
@@ -141,6 +141,7 @@ describe('回给模型的话按原因写，不带档位名', () => {
       await message('workspace', { effect: 'write', path: '/u/.gitconfig' }),
       await message('workspace', { effect: 'write', path: '/u/.aalis/aalis.config.yaml' }),
       await message('workspace', { effect: 'read', path: '/u/.ssh/id_ed25519' }),
+      await message('workspace', { effect: 'read', env: true }),
       await message('isolated', { effect: 'read', path: '/u/elsewhere/x' }, { onBoundary: 'deny' }),
     ]).toEqual([
       '读 /u/elsewhere/x：不在这个会话可读的范围里，要 owner 批准，这里没有可用的审批',
@@ -150,6 +151,7 @@ describe('回给模型的话按原因写，不带档位名', () => {
       '写 /u/.gitconfig：这里会被自动执行或用于持久化，要 owner 批准，这里没有可用的审批',
       '写 /u/.aalis/aalis.config.yaml：这是本应用自己的配置、数据或运行中的代码，要 owner 批准，这里没有可用的审批',
       '读 /u/.ssh/id_ed25519：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据），要 owner 批准，这里没有可用的审批',
+      '读环境变量：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据），要 owner 批准，这里没有可用的审批',
       '读 /u/elsewhere/x：不在这个会话可读的范围里，越界策略是直接拒绝',
     ]);
   });
@@ -184,7 +186,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
   }
   const OUT = '/u/elsewhere/x';
 
-  it('放行的与要问的都交：在不在围栏内（只有读写都限在围栏内的档位里、目标又在围栏里才算），要问的带原因；守卫过了就放行', async () => {
+  it('放行的与要问的都交：在不在围栏内（只有读写都限在围栏内的档位里、目标又在围栏里才算，环境变量不算），要问的带原因；守卫过了就放行', async () => {
     const g = guard();
     const isolated = issue('isolated').credential;
     expect(await isolated.require([READ, { effect: 'read', path: OUT }], g.approve)).toEqual({ allowed: true });
@@ -212,6 +214,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
       traits: { exec: 'sandbox', read: 'fence', write: 'tmp', network: 'never' },
     };
     expect(await issueCredential(() => readFenced, deps).require([READ], g.approve)).toEqual({ allowed: true });
+    expect(await isolated.require([{ effect: 'read', env: true }], g.approve)).toEqual({ allowed: true });
     expect(g.judged).toEqual([
       [
         { ok: true, inRange: true },
@@ -228,6 +231,7 @@ describe('一次调用要碰的全部目标一起判，交给守卫', () => {
         { ok: true, inRange: false, ask: '在沙箱外执行命令：要在沙箱外执行' },
       ],
       [{ ok: true, inRange: false }],
+      [{ ok: true, inRange: false, ask: '读环境变量：在拒读清单里（密钥、凭据、浏览器资料、本应用的内部数据）' }],
     ]);
   });
 

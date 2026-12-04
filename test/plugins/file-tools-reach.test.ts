@@ -358,6 +358,30 @@ describe('下载', () => {
   });
 });
 
+describe('读环境变量', () => {
+  it('env_get 声明 scoped、只限 owner、不确认；读之前交判定：工作区档要问，没批不读，批了照读；全权档不问；关闭档拒', async () => {
+    const { registered, call, asks, tier, grantAll } = await start();
+    const tool = registered.get('env_get');
+    expect(tool?.scoped).toBe(true);
+    expect(tool?.policy).toEqual({ level: 'owner', confirm: false });
+    process.env.ZZ_ENV_PROBE = 'probe';
+    try {
+      expect(await call('env_get', { names: ['ZZ_ENV_PROBE'] })).toEqual({ error: '没批' });
+      expect(asks().at(-1)).toEqual([expect.stringMatching(/^读环境变量：在拒读清单里/)]);
+      grantAll();
+      expect(await call('env_get', { names: ['ZZ_ENV_PROBE'] })).toEqual({ variables: { ZZ_ENV_PROBE: 'probe' } });
+      await tier('full');
+      const before = asks().length;
+      expect(await call('env_get', { names: ['ZZ_ENV_PROBE'] })).toEqual({ variables: { ZZ_ENV_PROBE: 'probe' } });
+      expect(asks().slice(before)).toEqual([[]]);
+      await tier('off');
+      expect((await call('env_get', { names: ['ZZ_ENV_PROBE'] })).error).toMatch(/没有本地效果/);
+    } finally {
+      delete process.env.ZZ_ENV_PROBE;
+    }
+  });
+});
+
 describe('聊天窗口的文件夹', () => {
   it('第一次要用时才建', async () => {
     const { host, sm, call } = await start();

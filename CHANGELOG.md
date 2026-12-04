@@ -637,6 +637,17 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/plugin-media（破坏性）：`analyze_image` 的 `image` 只收会话里的媒体引用、网址与 data URI，不再把相对路径当工作区里的路径；本机文件用新参数 `path`（绝对，或相对当前目录），按读交判定。可选依赖加触及服务，不再用权限服务。
 - @aalis/plugin-draw、@aalis/plugin-tool-browser（破坏性）：`draw_image`、`draw_animation` 结果里的 `uri` 与 `browser_screenshot` 结果里的 `storage_uri` 改名 `ref`。
 
+### 改本应用自己的几样与读环境变量经判定
+
+技能的写入与删除、编排定义的写与删、开关 MCP 服务器与读环境变量改为先交触及的判定；触及不在时这些工具不可用。
+
+- @aalis/api-reach（破坏性）：`ReachRequest` 加 `{ effect: 'read'; env: true }`（读本进程的环境变量），`judgeReach` 判它与读拒读清单里的同样问（`deny-read`）。自己实现触及服务的照此实现。
+- @aalis/plugin-reach：照上一条实现；读环境变量不算在围栏内，审批卡上写「读环境变量」。
+- @aalis/plugin-tool-system：`env_get` 声明 `scoped`，读之前交判定：全权档放行，其余档要问，关闭档拒。
+- @aalis/plugin-skills（破坏性）：写入与删除的五个工具声明 `scoped`，写之前按技能目录的真实路径交判定（删除整个技能按整个换掉判；技能目录在内容目录里，是落点：全权档放行，其余档要问，关闭档拒）；`skill_delete` 与 `skill_remove_file` 不再另要确认。`SkillDefinition` 加 `path`（技能目录的真实路径），设置页的「位置」、注入的附属资源清单与目录删不掉时的报错写它，不再写存储地址；资源清单里 `scripts/` 的提示改成可用 `exec` 执行。新建时目录已存在的报错改成「技能目录 <目录名> 已存在」。可选依赖加触及服务。
+- @aalis/plugin-workflow：`workflow_define`、`workflow_remove` 声明 `scoped`，写、删之前按编排定义的 id 交判定（编排定义不在围栏里：全权档与工作区档放行，只读档与隔离档按范围外写判，关闭档拒），照旧只有 owner、要确认。可选依赖加触及服务。
+- @aalis/plugin-mcp-client：`mcp_set_server_enabled` 声明 `scoped`，改之前按写主配置文件交判定（宿主控制面：全权档放行，其余档要问，关闭档拒），没有变化的不交。可选依赖加触及服务。
+
 ### 会话删除途中与落盘的修复
 
 - @aalis/plugin-session-manager：删除按开始时认出的会话记录删，不在轮到时按 id 现取。删一个会话（连同它的子会话）、删全部子会话都要等（停回合、清数据），原先等的期间排在后面的会话被单独删掉、又按同一个 id 建回来（按 id 兜底建档，或在它的 id 上开子会话）时，轮到它删掉的是建回来的那一条，连同它下面新开的子会话与消息历史；现在建回来的留着，也不算进「已删除 N 个子会话」。取消登记工作区删会话树同样。

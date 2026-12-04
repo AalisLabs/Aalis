@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { type StorageService, storage as storageService } from '../../packages/api-storage/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
@@ -18,6 +19,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -218,6 +220,8 @@ describe('workflow：once 记录读不出时不安排 once', () => {
       },
       policy: { level: 0, confirm: false },
     });
+    // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
+    app.bind({ provide }).provide.use(reach, passingReach);
     await app.plugin(workflowPlugin, { enableTools });
     const state = app.plugins.getPlugin('@aalis/plugin-workflow')?.state;
     if (state !== 'active') throw new Error(`workflow 未激活（state=${state}）`);

@@ -12,8 +12,9 @@ import { cronEngine } from '@aalis/api-cron-engine';
 import { events } from '@aalis/api-events';
 import { gateway } from '@aalis/api-gateway';
 import { hooks } from '@aalis/api-hooks';
+import { reach } from '@aalis/api-reach';
 import { isStorageUri, storage } from '@aalis/api-storage';
-import { type BoundTools, tools } from '@aalis/api-tools';
+import { type BoundTools, type ToolCallContext, tools } from '@aalis/api-tools';
 import { type BoundWebui, markdownCode, webuiServer } from '@aalis/api-webui';
 import type { NodeRunInfo, TriggerSpec, WorkflowDef, WorkflowRun, WorkflowService } from '@aalis/api-workflow';
 import { workflow } from '@aalis/api-workflow';
@@ -384,6 +385,8 @@ const uses = {
   webui: optional(webuiServer),
   /** 判调用者是不是 owner，定运行身份；缺席时判不出谁是 owner，调用者与定义者不是同一身份的按匿名 */
   authority: optional(authority),
+  /** 写或删编排定义之前交判定；缺席时这两个工具不可用 */
+  reach: optional(reach),
   events,
   /** agent 节点经 'agent:turn:after' 捕获本轮回复 */
   hooks,
@@ -656,7 +659,7 @@ async function run(caps: Caps): Promise<void> {
   // ── AI 工具 ──
   // tools 晚上线也无妨：登记口在提供者缺席时先记下，上线后自动补挂
   if (config.enableTools) {
-    registerTools(tools.use, service, definitions, () => runStore.onceLedgerReadable());
+    registerTools(tools.use, caps.reach, service, definitions, () => runStore.onceLedgerReadable());
   }
 
   // ── 清理 ──
@@ -678,6 +681,7 @@ async function run(caps: Caps): Promise<void> {
 /** onceLedgerReadable：once 记录读不出时本次运行不安排 once，workflow_define 的回执据此如实说明 */
 function registerTools(
   tools: BoundTools,
+  judgment: Caps['reach'],
   service: WorkflowService,
   definitions: Definitions,
   onceLedgerReadable: () => boolean,
@@ -689,10 +693,18 @@ function registerTools(
     description: '定义、运行、查询自主工作流（DAG）',
   });
 
+  /** 写或删编排定义之前交判定（编排定义不在围栏里）：不许时交回回给模型的话 */
+  async function refusedDefinitionWrite(callCtx: ToolCallContext, id: string): Promise<string | undefined> {
+    const credential = await judgment.use.forCall(callCtx);
+    const verdict = await credential.require([{ effect: 'write', workflow: id }], callCtx.approveFor);
+    return verdict.allowed ? undefined : verdict.message;
+  }
+
   tools.register({
     // 定义、跑、删编排：编排存下来以后按定义者的身份自己运行，节点能往任意会话发消息、开一轮。与子任务、定时任务、停后台任务
-    // 同一规则，只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认
+    // 同一规则，只限 owner、要确认，审批卡上是原文。列与看运行记录只看不改：2 级、不确认。写与删另交判定
     policy: { level: 'owner', confirm: true },
+    scoped: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -725,6 +737,8 @@ function registerTools(
       const def = normalizeDef(raw, `wf-${Date.now()}`);
       if (!def) return JSON.stringify({ error: '定义不合法：缺少 trigger 或 nodes' });
       const persist = args.persist !== false;
+      const refused = await refusedDefinitionWrite(callCtx, def.id);
+      if (refused) return JSON.stringify({ error: refused });
       try {
         // 定义者取调用者的授权身份，匿名的不记
         const definedBy = identityOf(callCtx.actor);
@@ -860,6 +874,7 @@ function registerTools(
 
   tools.register({
     policy: { level: 'owner', confirm: true },
+    scoped: true,
     groups: ['workflow'],
     definition: {
       type: 'function',
@@ -875,8 +890,11 @@ function registerTools(
         },
       },
     },
-    handler: async args => {
-      const ok = await service.removeWorkflow(String(args.id));
+    handler: async (args, callCtx) => {
+      const id = String(args.id);
+      const refused = await refusedDefinitionWrite(callCtx, id);
+      if (refused) return JSON.stringify({ error: refused });
+      const ok = await service.removeWorkflow(id);
       return JSON.stringify({ ok, message: ok ? '已删除' : '不存在' });
     },
   });

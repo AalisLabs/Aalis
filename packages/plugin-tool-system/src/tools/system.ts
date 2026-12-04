@@ -96,7 +96,12 @@ export function registerSystemTools(tools: BoundTools, config: LocalDeps): void 
       },
     },
     policy: { level: 'owner', confirm: false },
-    handler: async args => {
+    scoped: true,
+    handler: async (args, callCtx) => {
+      // 环境变量里有密钥：读之前与读拒读清单里的东西一样交判定
+      const { credential } = await localCall(config, callCtx);
+      const verdict = await credential.require([{ effect: 'read', env: true }], callCtx.approveFor);
+      if (!verdict.allowed) return JSON.stringify({ error: verdict.message });
       const names = args.names as string[] | undefined;
       const pattern = args.pattern as string | undefined;
 

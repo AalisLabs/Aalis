@@ -1,7 +1,17 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, type Logger, provide, services } from '../../packages/core/src/index.js';
@@ -13,6 +23,7 @@ import { renderIn } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
@@ -20,7 +31,8 @@ import { makeToolRegistry } from '../fixtures/tool-registry.js';
 // ════════════════════════════════════════════════════════════
 // 技能的设置页：过登记门槛，表格列出技能，选中一行在详情里看属性与 SKILL.md 正文；删除失败（技能不存在、目录删不掉）
 // 回错误而不是当成功；技能增删后推 invalidate。表格、详情与动作报错按读者的语言（测试台不渲染，按语言渲染后比），删不掉的
-// 原因经工具交给模型的照旧是原文。真 fs storage，技能在内容目录 self:/skills/ 里；删不掉的情形把技能目录整棵改成只读
+// 原因经工具交给模型的照旧是原文，报错里是技能目录的真实路径。真 fs storage，技能在内容目录 self:/skills/ 里，触及放行一切；
+// 删不掉的情形把技能目录整棵改成只读
 // （EACCES），root 不受目录权限约束，这几条按 root 跑时跳过。
 // ════════════════════════════════════════════════════════════
 
@@ -30,9 +42,11 @@ let pages: PageHost;
 let registry: ToolRegistry;
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
 
+/** 技能 zz-demo 目录的真实路径 */
+const demoDir = () => join(realpathSync(base), 'self', 'skills', 'zz-demo');
 /** 技能 zz-demo 的目录与它下面的各级目录 */
 const demoDirs = (): string[] => {
-  const root = join(base, 'self', 'skills', 'zz-demo');
+  const root = demoDir();
   return [
     root,
     ...readdirSync(root, { recursive: true, withFileTypes: true })
@@ -62,6 +76,7 @@ async function boot(): Promise<SkillsService> {
   registry = makeToolRegistry(silent);
   registry.setExecutionGuard(async () => ({ ok: true }));
   app.bind({ provide }).provide.use(tools, registry);
+  app.bind({ provide }).provide.use(reach, passingReach);
   await app.plugins.register(storageLocal, {});
   // skills 的必需依赖：会话设置的替身，各会话没有自己的值
   await app.plugins.register(sessionValuesPlugin({}), {});
@@ -91,7 +106,7 @@ describe('技能的设置页', () => {
       { label: '描述', value: '演示技能' },
       { label: '自动触发', value: '演示' },
       { label: '许可证', value: 'MIT' },
-      { label: '位置', value: 'self:/skills/zz-demo', kind: 'code' },
+      { label: '位置', value: demoDir(), kind: 'code' },
       { label: '脚本', value: 'run.sh' },
     ]);
     expect(await pages.data('skills', 'body', { rowKey: 'zz-demo' })).toBe('# 用法\n\n照做即可\n');
@@ -139,12 +154,12 @@ describe('技能的设置页按读者的语言', () => {
     en: {
       row: { triggers: 'zz-a, zz-b', files: 'Scripts 1 / References 1 / Assets 2' },
       missing: 'Skill zz-none does not exist',
-      deleteFailed: /^Failed to delete the skill directory self:\/skills\/zz-demo: EACCES/,
+      deleteFailed: 'Failed to delete the skill directory',
     },
     'zh-CN': {
       row: { triggers: 'zz-a、zz-b', files: '脚本 1 / 引用 1 / 资源 2' },
       missing: '技能 zz-none 不存在',
-      deleteFailed: /^删除技能目录失败 self:\/skills\/zz-demo: EACCES/,
+      deleteFailed: '删除技能目录失败',
     },
   };
 
@@ -168,7 +183,9 @@ describe('技能的设置页按读者的语言', () => {
       const missing = await pages.act('skills', 'deleteSkill', { rowKey: 'zz-none' });
       expect(renderIn((missing.body as { error: string }).error, language)).toBe(expected.missing);
       const failed = await pages.act('skills', 'deleteSkill', { rowKey: 'zz-demo' });
-      expect(renderIn((failed.body as { error: string }).error, language)).toMatch(expected.deleteFailed);
+      expect(renderIn((failed.body as { error: string }).error, language)).toContain(
+        `${expected.deleteFailed} ${demoDir()}: EACCES`,
+      );
     },
   );
 
@@ -176,6 +193,6 @@ describe('技能的设置页按读者的语言', () => {
     await boot();
     lockDemo();
     const result = await registry.execute('skill_delete', { name: 'zz-demo' }, toolRequest({ sessionId: 'zz-s' }));
-    expect(JSON.parse(result.content as string).error).toMatch(/^删除技能目录失败 self:\/skills\/zz-demo: EACCES/);
+    expect(JSON.parse(result.content as string).error).toContain(`删除技能目录失败 ${demoDir()}: EACCES`);
   });
 });

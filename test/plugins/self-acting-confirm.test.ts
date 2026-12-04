@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
 import { authority, type OperationPolicy, type UserIdentity } from '../../packages/api-authority/src/index.js';
 import { gateway } from '../../packages/api-gateway/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { sessionSettings } from '../../packages/api-session-settings/src/index.js';
 import { backgroundTasks, tools as toolsService } from '../../packages/api-tools/src/index.js';
@@ -21,13 +22,15 @@ import { provideAgent } from '../fixtures/agent.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { passingReach } from '../fixtures/reach.js';
 
 // ════════════════════════════════════════════════════════════
 // 替 owner 在后台继续做、存下来以后自己生效、或替人去别的会话做事的工具统一「只有 owner、要确认」：子任务的建、追问、改设置、
 // 删，编排的定义、跑、删，定时任务的建、停、启、删，停后台任务。只看不改的（查与等子任务、列编排、看运行记录、看定时任务）定
 // 2 级、不确认。别人的一轮门槛不够，拒绝，owner 关掉确认也一样；owner 的一轮里，owner 在覆盖（authorityOverrides）里把这一项的
 // 确认关掉就免，不关的出卡给 owner 批，没有审批服务时拒绝。
-// 真工具注册表、权限插件、子任务、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子任务插件经它们做的事。缺省不装
+// 真工具注册表、权限插件、子任务、定时任务与编排插件；会话管理、会话设置与网关用替身，记下子任务插件经它们做的事；编排定义的
+// 写与删另交判定，触及用放行一切、照常经执行守卫的替身。缺省不装
 // 审批服务，要审批的调用一律被拒、不生效；要出卡的用例另装审批替身：记下请求，一律由 OWNER 批准。
 // ════════════════════════════════════════════════════════════
 
@@ -159,6 +162,7 @@ async function boot(
   if (opts.approvals) await app.plugin(approvalsDouble(opts.approvals), {});
   await app.plugin(authorityPlugin, {});
   await app.plugin(schedulerPlugin, {});
+  host.provide.use(reach, passingReach);
   await app.plugin(workflowPlugin, {});
   await app.plugin(subtaskPlugin, {});
   for (const p of [toolsPlugin, authorityPlugin, schedulerPlugin, workflowPlugin, subtaskPlugin]) {

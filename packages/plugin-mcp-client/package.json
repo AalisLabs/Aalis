@@ -35,7 +35,8 @@
     "@aalis/api-host-config": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-host-paths": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-webui": "workspace:>=0.13.0 <1.0.0",
-    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-reach": "workspace:>=0.4.1 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -57,6 +58,7 @@
       "optional": [
         "host-config",
         "host-paths",
+        "reach",
         "webui-server"
       ]
     }

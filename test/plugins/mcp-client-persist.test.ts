@@ -1,11 +1,14 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ConfigDocument, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { passingReach } from '../fixtures/reach.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { makeToolRegistry } from '../fixtures/tool-registry.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -32,6 +35,12 @@ afterEach(async () => {
 
 type Servers = { servers: Array<{ id: string; enabled?: boolean }> };
 
+/** 开关按写主配置文件交判定：给宿主路径与放行一切的触及替身 */
+function passReach(app: App): void {
+  provideHostPaths(app, '/zz');
+  app.bind({ provide }).provide.use(reach, passingReach);
+}
+
 describe('mcp-client 自服务开关落盘', () => {
   it('切换 enabled：reload 自己后运行态与配置文档一致，且落盘一次', async () => {
     const saved: ConfigDocument[] = [];
@@ -54,6 +63,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerNetwork(app);
+    passReach(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
     expect(app.plugins.getPlugin(NAME)?.state).toBe('active');
@@ -90,6 +100,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerNetwork(app);
+    passReach(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
 
@@ -114,6 +125,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerNetwork(app);
+    passReach(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
 
@@ -147,6 +159,7 @@ describe('mcp-client 自服务开关落盘', () => {
     registry.setExecutionGuard(async () => ({ ok: true }));
     app.bind({ provide }).provide.use(tools, registry);
     await registerNetwork(app);
+    passReach(app);
     await registerFromDoc(app, store, mcpClient);
     await pluginsSettled(app);
 

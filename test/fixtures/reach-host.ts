@@ -76,7 +76,8 @@ export function removeDirs(dirs: ReachDirs): void {
 
 /**
  * 启动一个实例。`appPath` 是交给 host-paths 的安装集路径（缺省为 dirs.app）；`stored` 预置会话表；`logger` 接住各插件的日志。
- * 操作系统用户的主目录取 HOME：调用方先把 HOME 指到 dirs.user。交回的 paths 是交给插件的数据目录布局加上本地存储定的几处
+ * 操作系统用户的主目录取 HOME：调用方先把 HOME 指到 dirs.user。交回的 paths 是交给插件的数据目录布局加上本地存储定的几处，
+ * store 是宿主的配置文档（要按文档登记的插件用它）
  */
 export async function startReach(
   dirs: ReachDirs,
@@ -113,5 +114,5 @@ export async function startReach(
   await registerFromDoc(app, store, authorityPlugin);
   await app.plugin(sessionSettingsPlugin);
   await app.plugin(reachPlugin);
-  return { app, host, paths };
+  return { app, host, paths, store };
 }

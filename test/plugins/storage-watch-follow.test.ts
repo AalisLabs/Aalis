@@ -87,6 +87,10 @@ function held(base: StorageService, method: 'stat' | 'list', dir: string) {
   return { service, hit: hit.promise, release: gate.resolve };
 }
 
+/** 内存存储另认本机路径（/mem/ 接 URI）：技能带着目录的真实路径，存储解析不了的技能载入不了 */
+const withLocalPaths = (service: StorageService): StorageService =>
+  Object.assign(service, { resolveLocalPath: async (uri: string) => `/mem/${uri}` });
+
 /** 让出一轮宏任务：只绕微任务的工作到这时都已做完 */
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -160,11 +164,13 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     app = new App({ logLevel: 'error' });
     provideHostPaths(app, base);
     // 另一家：根上提供的内存存储，优先级低于 storage-local
-    const other = memoryStorage(
-      new Map([
-        ['self:/skills/zz-mem/SKILL.md', '---\nname: zz-mem\ndescription: d\n---\nbody\n'],
-        ['self:/persona/zzmem.yaml', 'name: zzmem\ndescription: d\nprompt: p\n'],
-      ]),
+    const other = withLocalPaths(
+      memoryStorage(
+        new Map([
+          ['self:/skills/zz-mem/SKILL.md', '---\nname: zz-mem\ndescription: d\n---\nbody\n'],
+          ['self:/persona/zzmem.yaml', 'name: zzmem\ndescription: d\nprompt: p\n'],
+        ]),
+      ),
     );
     app.bind({ provide }).provide.use(storage, other, { priority: -10 });
     await Promise.all([...BASE_PLUGINS.map(definition => app.plugin(definition)), app.plugin(storageLocal)]);
@@ -228,7 +234,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     const host = app.bind({ provide, contributions });
     const skill = (name: string) => `---\nname: ${name}\ndescription: d\n---\nbody\n`;
     const one = held(
-      memoryStorage(new Map([['self:/skills/zz-one/SKILL.md', skill('zz-one')]])),
+      withLocalPaths(memoryStorage(new Map([['self:/skills/zz-one/SKILL.md', skill('zz-one')]]))),
       'stat',
       'self:/skills',
     );
@@ -252,7 +258,7 @@ describe('skills / persona 的目录监听跟随 storage 提供者', () => {
     const registering = app.plugin(skillsPlugin);
     await one.hit;
     const other = held(
-      memoryStorage(new Map([['self:/skills/zz-other/SKILL.md', skill('zz-other')]])),
+      withLocalPaths(memoryStorage(new Map([['self:/skills/zz-other/SKILL.md', skill('zz-other')]]))),
       'list',
       'self:/skills',
     );

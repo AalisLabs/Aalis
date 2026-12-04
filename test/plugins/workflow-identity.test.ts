@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ApprovalRequest, approvals } from '../../packages/api-approval/src/index.js';
 import type { OperationPolicy, UserIdentity } from '../../packages/api-authority/src/index.js';
 import { events } from '../../packages/api-events/src/index.js';
+import { reach } from '../../packages/api-reach/src/index.js';
 import { tools as toolsService } from '../../packages/api-tools/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { type WorkflowDef, type WorkflowService, workflow } from '../../packages/api-workflow/src/index.js';
@@ -19,6 +20,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
+import { passingReach } from '../fixtures/reach.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 
 // ════════════════════════════════════════════════════════════
@@ -149,6 +151,8 @@ async function boot({
       return 'ok';
     },
   });
+  // 写与删编排定义要交判定：放行一切、照常经执行守卫的替身
+  app.bind({ provide }).provide.use(reach, passingReach);
   await app.plugin(workflowPlugin, {});
   for (const p of [storageLocalPlugin, toolsPlugin, cronEnginePlugin, authorityPlugin, workflowPlugin]) {
     const state = app.plugins.getPlugin(p.name)?.state;

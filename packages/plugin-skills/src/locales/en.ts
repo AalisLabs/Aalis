@@ -19,7 +19,7 @@ export default defineLocale<Source>()({
   deleteConfirm: "Delete this skill's whole directory (including scripts, references and assets)?",
   skillMissing: 'Skill {name} does not exist',
   deleted: 'Deleted skill {name}',
-  deleteDirFailed: 'Failed to delete the skill directory {uri}: {error}',
+  deleteDirFailed: 'Failed to delete the skill directory {path}: {error}',
   noSkills: 'No skills yet',
   name: 'Name',
   description: 'Description',

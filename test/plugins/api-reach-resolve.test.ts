@@ -48,6 +48,7 @@ const COMMAND_NET: ReachRequest = { effect: 'network' };
 const SANDBOX_EXEC: ReachRequest = { effect: 'exec', host: false };
 const HOST_EXEC: ReachRequest = { effect: 'exec', host: true };
 const WORKFLOW: ReachRequest = { effect: 'write', workflow: 'daily' };
+const ENV: ReachRequest = { effect: 'read', env: true };
 
 /** 每一行在五档下各判一次，与表里的五列逐列比对 */
 function expectRows(rows: Row[], input: Partial<ReachInput>) {
@@ -94,6 +95,7 @@ describe('档位的先后与宽窄', () => {
       write(`${SESSION_TMP}/x`),
       write('/u/.gitconfig'),
       WORKFLOW,
+      ENV,
       SANDBOX_EXEC,
       HOST_EXEC,
       COMMAND_NET,
@@ -132,10 +134,10 @@ describe('上限：这一档有没有本地效果', () => {
     const reach = reachOf({ ...PROJECT, tier: 'off' });
     expect(reach).toEqual({ exec: 'none' });
     expect(
-      [read('/u/code/proj/a.md'), write('/u/code/proj/a.md'), SANDBOX_EXEC, HOST_EXEC, WORKFLOW, COMMAND_NET].map(
+      [read('/u/code/proj/a.md'), write('/u/code/proj/a.md'), SANDBOX_EXEC, HOST_EXEC, WORKFLOW, ENV, COMMAND_NET].map(
         request => codeOf(judgeReach(reach, request)),
       ),
-    ).toEqual([NONE, NONE, NONE, NONE, NONE, NONE]);
+    ).toEqual([NONE, NONE, NONE, NONE, NONE, NONE, NONE]);
     expect(ACCESS_TIERS.filter(tier => reachOf({ tier }).exec === 'none')).toEqual(['off']);
   });
 
@@ -349,7 +351,7 @@ describe('写：按档位', () => {
   });
 });
 
-describe('执行、联网与编排定义', () => {
+describe('执行、联网、编排定义与环境变量', () => {
   it('项目工作区（命令联网的设置取按档位）', () => {
     expectRows(
       [
@@ -357,6 +359,7 @@ describe('执行、联网与编排定义', () => {
         ['宿主执行', HOST_EXEC, NONE, H, H, H, A],
         ['命令联网', COMMAND_NET, NONE, N, N, A, A],
         ['写编排定义', WORKFLOW, NONE, W, W, A, A],
+        ['读环境变量', ENV, NONE, R, R, R, A],
       ],
       PROJECT,
     );
@@ -430,6 +433,7 @@ describe('越界策略为拒：要问的一律直接拒', () => {
         ['宿主执行', HOST_EXEC, NONE, RH, RH, RH, A],
         ['联网', COMMAND_NET, NONE, RN, RN, A, A],
         ['写编排定义', WORKFLOW, NONE, RW, RW, A, A],
+        ['读环境变量', ENV, NONE, RR, RR, RR, A],
       ],
       { ...PROJECT, onBoundary: 'deny' },
     );

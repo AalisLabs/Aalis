@@ -485,11 +485,12 @@ export function resolveReach(input: ReachInput): Reach {
 
 /**
  * 要判的一个目标：读写的真实路径（whole 为整个换掉这个路径：改名、删除、移走的两端，只对写有意义）；写一份编排定义（按 id，
- * 不是路径）；执行一条命令（host 为要在沙箱外执行）；要联网的命令
+ * 不是路径）；读本进程的环境变量；执行一条命令（host 为要在沙箱外执行）；要联网的命令
  */
 export type ReachRequest =
   | { readonly effect: 'read' | 'write'; readonly path: string; readonly whole?: true }
   | { readonly effect: 'write'; readonly workflow: string }
+  | { readonly effect: 'read'; readonly env: true }
   | { readonly effect: 'exec'; readonly host: boolean }
   | { readonly effect: 'network' };
 
@@ -520,7 +521,7 @@ const BY_ID_ROOTS = ['/.vol', '/.resolve'];
  * 判一个目标放行、问或拒。没有本地效果的一律拒；命令在宿主上跑的档位（全权）一律放行，三样保护也不拦；其余按属性：
  * - macOS 上按编号够到文件的写法（BY_ID_ROOTS 下的路径）读写一律拒；
  * - 三样保护不论在不在围栏内都要问：写宿主控制面，读拒读清单（本会话临时区除外），写拒读清单里的路径与读同样（排在落点与
- *   可写的根之前），写落点；
+ *   可写的根之前），写落点；读环境变量与读拒读清单里的同样问（里面有密钥）；
  * - 整个换掉一个路径（whole）时，它是宿主控制面某条以具体目录或文件为根的规则的根本身或上级的，按宿主控制面问：换掉上级就
  *   换掉了里面受保护的那一条，不用写它本身。
  */
@@ -539,6 +540,7 @@ export function judgeReach(reach: Reach, request: ReachRequest): ReachDecision {
     return { verdict: 'deny', rule: 'by-id-path' };
   switch (request.effect) {
     case 'read': {
+      if ('env' in request) return ask({ kind: 'deny-read' });
       const { path } = request;
       if (within(reach.sessionTmp, path)) return ALLOW;
       if (denyRead(path)) return ask({ kind: 'deny-read' });

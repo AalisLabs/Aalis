@@ -124,6 +124,7 @@ describe('plugin-mcp-client 握手与列工具随 lifecycle.signal 中止', () =
       webui: { notify: () => ({ clear() {} }) } as never,
       network: fixedRef({ childEnv: () => ({}) } as never),
       paths: ref(),
+      reach: ref(),
     });
 
     expect(lines).toEqual([]);

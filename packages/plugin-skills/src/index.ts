@@ -3,9 +3,10 @@ import type {} from '@aalis/api-agent'; // 本包唯一的 declaration merging �
 import { contributions } from '@aalis/api-contributions';
 import { hooks } from '@aalis/api-hooks';
 import { ownHostConfig } from '@aalis/api-host-config';
+import { reach } from '@aalis/api-reach';
 import { sessionFields } from '@aalis/api-session-settings';
 import { isStorageNotFound, type StorageService, storage } from '@aalis/api-storage';
-import { tools } from '@aalis/api-tools';
+import { type ToolCallContext, tools } from '@aalis/api-tools';
 import { webuiServer } from '@aalis/api-webui';
 import { type BoundOf, config, definePlugin, defineService, logger, optional, provide } from '@aalis/core';
 import { type ConfigOf, defineConfig, parseConfig } from '@aalis/schema-config';
@@ -48,8 +49,10 @@ interface SkillDefinition {
   body: string;
   triggers?: string[];
   license?: string;
-  /** skill 文件夹 storage URI（如 self:/skills/foo） */
+  /** skill 文件夹 storage URI（如 self:/skills/foo）：读写都经它 */
   uri: string;
+  /** skill 文件夹的真实路径：给模型与技能页看，写之前按它交判定 */
+  path: string;
   /** scripts/ 下的相对路径列表（不含 scripts/ 前缀） */
   scripts: string[];
   references: string[];
@@ -270,6 +273,8 @@ const uses = {
   tools: optional(tools),
   webui: optional(webuiServer),
   storage: storage,
+  /** 写入类工具写技能目录之前交判定（整个内容目录是落点）；缺席时它们不可用 */
+  reach: optional(reach),
   /** 启用的技能按调用所在的会话读：必需，它不在时只取本插件配置里的值，会话里收窄掉的技能照样能用 */
   sessionFields,
   /** 按会话字段的全局层：宿主配置文档里本实例的那一段 */
@@ -361,7 +366,7 @@ async function run(caps: Caps): Promise<void> {
                 { label: t('description'), value: s.description },
                 ...listed(t('triggers'), s.triggers),
                 ...(s.license ? [{ label: t('license'), value: s.license }] : []),
-                { label: t('location'), value: s.uri, kind: 'code' as const },
+                { label: t('location'), value: s.path, kind: 'code' as const },
                 ...listed(t('scripts'), s.scripts),
                 ...listed(t('references'), s.references),
                 ...listed(t('assets'), s.assets),
@@ -405,6 +410,7 @@ async function run(caps: Caps): Promise<void> {
         triggers,
         license: typeof fm.license === 'string' ? fm.license : undefined,
         uri: dirUri,
+        path: await storage.resolveLocalPath(dirUri),
         scripts: await safeListFiles(storage, joinUri(dirUri, 'scripts')),
         references: await safeListFiles(storage, joinUri(dirUri, 'references')),
         assets: await safeListFiles(storage, joinUri(dirUri, 'assets')),
@@ -541,13 +547,12 @@ async function run(caps: Caps): Promise<void> {
         const skill = skillsCache.get(skillName);
         if (!skill) return null;
         const resourceLines: string[] = [];
-        if (skill.scripts.length > 0)
-          resourceLines.push(`- scripts/: ${skill.scripts.join(', ')}（可用 code_runner 等工具执行）`);
+        if (skill.scripts.length > 0) resourceLines.push(`- scripts/: ${skill.scripts.join(', ')}（可用 exec 执行）`);
         if (skill.references.length > 0)
           resourceLines.push(`- references/: ${skill.references.join(', ')}（按需读取该文件获取详细参考）`);
         if (skill.assets.length > 0) resourceLines.push(`- assets/: ${skill.assets.join(', ')}（模板/资源）`);
         const resources =
-          resourceLines.length > 0 ? `\n\n附属资源（位于 ${skill.uri}）：\n${resourceLines.join('\n')}` : '';
+          resourceLines.length > 0 ? `\n\n附属资源（位于 ${skill.path}）：\n${resourceLines.join('\n')}` : '';
         return `═══ Skill 已激活: ${skill.name} ═══\n${skill.body}${resources}\n═════════════════════════════`;
       },
     });
@@ -589,7 +594,7 @@ async function run(caps: Caps): Promise<void> {
         if (isStorageNotFound(err)) return undefined;
         throw err;
       });
-      if (found) throw new Error(`目标目录已存在: ${dirUri}`);
+      if (found) throw new Error(`技能目录 ${folderName} 已存在`);
       const fm: SkillFrontmatter = {
         ...(input.frontmatter ?? {}),
         name: input.name,
@@ -656,7 +661,7 @@ async function run(caps: Caps): Promise<void> {
       } catch (err) {
         // 删不掉就报错、缓存不动：照常移除的话技能从列表消失，重扫或重启后又回来
         if (!isStorageNotFound(err)) {
-          throw new TextError(t('deleteDirFailed', { uri: existing.uri, error: textOf(err) }));
+          throw new TextError(t('deleteDirFailed', { path: existing.path, error: textOf(err) }));
         }
       }
       skillsCache.delete(skillName);
@@ -937,11 +942,35 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
+  /**
+   * 写技能目录之前按写它的真实路径交判定：整个内容目录是落点，非全权档要问，关闭档拒。whole 为整个删掉；不许时交回回给模型的话
+   */
+  async function refusedWrite(callCtx: ToolCallContext, path: string, whole?: true): Promise<string | undefined> {
+    const credential = await caps.reach.use.forCall(callCtx);
+    const verdict = await credential.require([{ effect: 'write', path, ...(whole && { whole }) }], callCtx.approveFor);
+    return verdict.allowed ? undefined : verdict.message;
+  }
+
+  /** 改一个已有技能之前：不存在时交回 missing（各工具原来的话），存在时按写它的目录交判定，不许时交回错误 */
+  async function stopBeforeWrite(
+    callCtx: ToolCallContext,
+    name: string,
+    missing: string,
+    whole?: true,
+  ): Promise<string | undefined> {
+    const skill = service.getSkill(name);
+    if (!skill) return JSON.stringify({ ok: false, message: missing });
+    const refused = await refusedWrite(callCtx, skill.path, whole);
+    return refused && JSON.stringify({ error: refused });
+  }
+
+  // 写入类（建、改、删技能与它的附属文件）：写本机的技能目录，写下的技能构成持久注入面（triggers 命中自动激活 + load_skill
+  // 正文注入）。碰本机、没有范围内门槛，只限 owner；写之前交判定（声明 scoped），问不问看档位与判定，不另声明确认。
+
   // 3. skill_create
   tools.use.register({
-    // 写入：往本机的技能目录写文件，写入的技能构成持久注入面（triggers 命中自动激活 + load_skill 正文注入）。碰本机、
-    // 没有范围内门槛，只限 owner；不逐次确认（避免给 owner 加摩擦）。
     policy: { level: 'owner', confirm: false },
+    scoped: true,
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -989,8 +1018,11 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       try {
+        const target = joinUri(skillsDir, sanitizeFolderName(args.name as string));
+        const refused = await refusedWrite(callCtx, await storage.resolveLocalPath(target, 'write'));
+        if (refused) return JSON.stringify({ error: refused });
         await service.createSkill({
           name: args.name as string,
           description: args.description as string,
@@ -1010,6 +1042,7 @@ async function run(caps: Caps): Promise<void> {
   // 4. skill_update
   tools.use.register({
     policy: { level: 'owner', confirm: false },
+    scoped: true,
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1045,8 +1078,10 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       try {
+        const stop = await stopBeforeWrite(callCtx, args.name as string, 'skill 不存在');
+        if (stop) return stop;
         const ok = await service.updateSkill(args.name as string, {
           description: args.description as string | undefined,
           body: args.body as string | undefined,
@@ -1062,10 +1097,10 @@ async function run(caps: Caps): Promise<void> {
     },
   });
 
-  // 5. skill_delete
+  // 5. skill_delete：整个删掉技能目录
   tools.use.register({
-    // 破坏性（递归删除整个 skill 目录）：与写入同样只限 owner，另要确认。
-    policy: { level: 'owner', confirm: true },
+    policy: { level: 'owner', confirm: false },
+    scoped: true,
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1081,7 +1116,9 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    handler: async args => {
+    handler: async (args, callCtx) => {
+      const stop = await stopBeforeWrite(callCtx, args.name as string, 'skill 不存在', true);
+      if (stop) return stop;
       const ok = await service.deleteSkill(args.name as string);
       return JSON.stringify({ ok, message: ok ? '已删除' : 'skill 不存在' });
     },
@@ -1090,6 +1127,7 @@ async function run(caps: Caps): Promise<void> {
   // 6. skill_add_file —— 单独添加/覆盖一个附属文件
   tools.use.register({
     policy: { level: 'owner', confirm: false },
+    scoped: true,
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1109,8 +1147,10 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       try {
+        const stop = await stopBeforeWrite(callCtx, args.skill as string, 'skill 不存在');
+        if (stop) return stop;
         const ok = await service.addSkillFile(args.skill as string, {
           relPath: args.relPath as string,
           content: args.content as string,
@@ -1124,8 +1164,8 @@ async function run(caps: Caps): Promise<void> {
 
   // 7. skill_remove_file
   tools.use.register({
-    // 破坏性（删 skill 内文件）：同 skill_delete，只限 owner、要确认
-    policy: { level: 'owner', confirm: true },
+    policy: { level: 'owner', confirm: false },
+    scoped: true,
     groups: ['skills'],
     definition: {
       type: 'function',
@@ -1142,8 +1182,10 @@ async function run(caps: Caps): Promise<void> {
         },
       },
     },
-    handler: async args => {
+    handler: async (args, callCtx) => {
       try {
+        const stop = await stopBeforeWrite(callCtx, args.skill as string, 'skill 不存在或文件不存在');
+        if (stop) return stop;
         const ok = await service.removeSkillFile(args.skill as string, args.relPath as string);
         return JSON.stringify({ ok, message: ok ? '已删除' : 'skill 不存在或文件不存在' });
       } catch (err) {

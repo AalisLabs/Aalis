@@ -38,7 +38,8 @@ interface MemoryStorage extends StorageService {
 
 /**
  * 最小内存 storage：只实现 skills 用到的 list / stat / readFile / writeFile /
- * delete，单根 `self`（技能目录是存储的内容目录 self:/skills/）。不落真实文件系统。
+ * delete / resolveLocalPath，单根 `self`（技能目录是存储的内容目录 self:/skills/）。不落真实文件系统，
+ * 真实路径是 `/mem` 加上地址里的路径。
  */
 function createMemoryStorage(): MemoryStorage {
   const files = new Map<string, string>();
@@ -103,6 +104,9 @@ function createMemoryStorage(): MemoryStorage {
         if (key.startsWith(prefix)) return statOf(uri, true, 0);
       }
       throw new Error(`ENOENT: ${uri}`);
+    },
+    async resolveLocalPath(uri) {
+      return `/mem${pathOf(uri)}`;
     },
     async readFile(uri, encoding) {
       const content = files.get(uri);
@@ -342,7 +346,7 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     expect(skills.getLoadedSkills('s-none')).toEqual([]);
   });
 
-  it('激活块附带 scripts/references/assets 资源清单', async () => {
+  it('激活块附带 scripts/references/assets 资源清单与技能目录的真实路径', async () => {
     const { skills, assembly } = await setup();
     await skills.createSkill({
       name: 'alpha',
@@ -359,10 +363,10 @@ describe('plugin-skills: agent:prompt 贡献', () => {
     const messages = baseMessages();
     await assemblePromptContributions(assembly, { messages, sessionId: 's-1' }, []);
     const content = String(messages.find(activationOf('alpha'))?.content ?? '');
-    expect(content).toContain('scripts/: run.sh');
+    expect(content).toContain('scripts/: run.sh（可用 exec 执行）');
     expect(content).toContain('references/: api.md');
     expect(content).toContain('assets/: tpl.json');
-    expect(content).toContain('self:/skills/alpha');
+    expect(content, '位置给真实路径').toContain('附属资源（位于 /mem/skills/alpha）');
   });
 
   it('回合中途再 load 第二个技能：增量出现第二块，第一块不重复', async () => {
@@ -470,9 +474,21 @@ describe('plugin-skills: createSkill 探目标目录', () => {
     await expect(store.readFile('self:/skills/gamma/SKILL.md')).rejects.toThrow('ENOENT');
   });
 
-  it('目标目录已存在：抛「目标目录已存在」', async () => {
+  it('目标目录已存在：抛「技能目录已存在」', async () => {
     const { store, skills } = await setup();
     store.seed('self:/skills/gamma/notes.md', '别处放进来的');
-    await expect(skills.createSkill({ name: 'gamma', description: '丙' })).rejects.toThrow('目标目录已存在');
+    await expect(skills.createSkill({ name: 'gamma', description: '丙' })).rejects.toThrow('技能目录 gamma 已存在');
+  });
+});
+
+describe('plugin-skills: 选中的存储解析不了本机路径', () => {
+  it('技能带着目录的真实路径，取不到的技能载入不了', async () => {
+    const { store, skills } = await setup();
+    store.seed('self:/skills/gamma/SKILL.md', '---\nname: gamma\ndescription: 丙\n---\n\nGAMMA-BODY\n');
+    await skills.rescan();
+    expect(skills.getSkill('gamma')?.path).toBe('/mem/skills/gamma');
+    delete store.resolveLocalPath;
+    await skills.rescan();
+    expect(skills.listSkills()).toEqual([]);
   });
 });

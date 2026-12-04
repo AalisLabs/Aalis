@@ -9,10 +9,12 @@ import {
   type ReachDecision,
   type ReachInput,
   type ReachPaths,
+  type ReachService,
   resolveReach,
 } from '../../packages/api-reach/src/index.js';
 import { issueCredential } from '../../packages/plugin-reach/src/credential.js';
 import { derivePaths } from '../../packages/runtime/src/data-dir.js';
+import { toSource } from '../../packages/schema-i18n/src/index.js';
 
 // 触及的纯函数只认字符串形式的真实路径，用例不碰磁盘：用户主目录 /u，实例数据目录 /u/.aalis，安装集是源码形态的 /opt/aalis。
 
@@ -101,3 +103,19 @@ export function fullCredential(): ReachCredential {
     canonical: async path => path,
   });
 }
+
+/**
+ * 放行一切的触及服务替身：凭据照真的一样把每个目标交给 approveFor，判定都是不在范围内、不用问（执行守卫照常按普通门槛与确认
+ * 判）；档位报工作区档、越界要问。只关心工具自身行为、不关心判定的用例拿它
+ */
+export const passingReach = {
+  forCall: async () =>
+    ({
+      require: async (requests, approve) => {
+        if (!approve) return { allowed: true };
+        const verdict = await approve(requests.map(() => ({ ok: true, inRange: false })));
+        return verdict.ok ? { allowed: true } : { allowed: false, message: toSource(verdict.reason) };
+      },
+    }) as Pick<ReachCredential, 'require'> as ReachCredential,
+  boundaryOf: () => ({ tier: 'workspace', onBoundary: 'ask' }),
+} as Pick<ReachService, 'forCall' | 'boundaryOf'> as ReachService;

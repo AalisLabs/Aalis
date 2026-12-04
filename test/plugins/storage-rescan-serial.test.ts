@@ -47,7 +47,7 @@ function recordingLogger(sink: string[]): Logger {
   return logger;
 }
 
-/** 单个 self 根的内存 storage（人设与技能都在内容目录里）：键为完整 URI，目录由文件路径隐含 */
+/** 单个 self 根的内存 storage（人设与技能都在内容目录里）：键为完整 URI，目录由文件路径隐含；本机路径是 /mem/ 接 URI */
 function gatedStorage(seed: Record<string, string>) {
   const files = new Map<string, string>(Object.entries(seed));
   const listCalls = new Map<string, number>();
@@ -118,6 +118,9 @@ function gatedStorage(seed: Record<string, string>) {
     },
     async mkdir(uri: string) {
       return uri;
+    },
+    async resolveLocalPath(uri: string) {
+      return `/mem/${uri}`;
     },
     watch(_uri: string, listener: StorageWatchListener) {
       listeners.add(listener);

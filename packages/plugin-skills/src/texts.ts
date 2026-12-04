@@ -20,7 +20,7 @@ const SOURCE = {
   deleteConfirm: '删除这个技能的整个目录（含脚本、引用与资源）？',
   skillMissing: '技能 {name} 不存在',
   deleted: '已删除技能 {name}',
-  deleteDirFailed: '删除技能目录失败 {uri}: {error}',
+  deleteDirFailed: '删除技能目录失败 {path}: {error}',
   noSkills: '还没有技能',
   name: '名称',
   description: '描述',

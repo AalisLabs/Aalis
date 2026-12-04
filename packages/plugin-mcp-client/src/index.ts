@@ -16,6 +16,7 @@
 import { type HostConfig, hostConfig as hostConfigService } from '@aalis/api-host-config';
 import { DEFAULT_APP_NAMES, type HostPaths, hostPaths } from '@aalis/api-host-paths';
 import { type Network, network as networkService } from '@aalis/api-network';
+import { type ReachService, reach } from '@aalis/api-reach';
 import type { BoundTools, RegisteredTool, ToolDefinition, ToolExecutionResult } from '@aalis/api-tools';
 import { takenBackgroundParams, tools as toolsService, wrapUntrustedContent } from '@aalis/api-tools';
 import { type BoundWebui, webuiServer } from '@aalis/api-webui';
@@ -54,8 +55,10 @@ interface Caps {
   webui: ServiceSelection<BoundWebui>;
   /** MCP 服务器子进程的代理变量按本实例的出口给 */
   network: ServiceSelection<Network>;
-  /** 握手时自报的名字按应用名派生；缺席时按缺省 */
+  /** 握手时自报的名字按应用名派生，缺席时按缺省；开关服务器按主配置文件的路径交判定，缺席时开关不可用 */
   paths: ServiceSelection<HostPaths>;
+  /** 开关服务器改的是主配置文件，改之前交判定；缺席时开关不可用 */
+  reach: ServiceSelection<ReachService>;
 }
 
 const configSchema = defineConfig({
@@ -258,9 +261,10 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       },
     },
     groups: ['mcp:_meta'],
-    // 写配置并触发重载，改的是本应用自己：只有 owner
+    // 写配置并触发重载，改的是本应用自己：只有 owner，改之前按写主配置文件交判定
     policy: { level: 'owner', confirm: false },
-    handler: async args => {
+    scoped: true,
+    handler: async (args, callCtx) => {
       const id = typeof args.id === 'string' ? args.id : '';
       if (!id) return '失败：参数 id 必填';
       if (typeof args.enabled !== 'boolean') return '失败：参数 enabled 必须是布尔值';
@@ -288,6 +292,9 @@ function registerSelfServiceTools(caps: Caps, configured: readonly ServerSpec[])
       if ((before.enabled !== false) === enabled) {
         return `无变化：server "${id}" 当前 enabled=${enabled}`;
       }
+      const credential = await caps.reach.use.forCall(callCtx);
+      const verdict = await credential.require([{ effect: 'write', path: caps.paths.use.config }], callCtx.approveFor);
+      if (!verdict.allowed) return `失败：${verdict.message}`;
       servers[idx] = { ...before, enabled };
 
       const next = { ...current, servers };
@@ -490,6 +497,7 @@ export default definePlugin({
     webui: optional(webuiServer),
     network: networkService,
     paths: optional(hostPaths),
+    reach: optional(reach),
   },
   configSchema,
   apply: run,

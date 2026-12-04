@@ -118,7 +118,7 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
     }
   });
 
-  it('技能：写入（往本机的技能目录写）只限 owner、不确认，删除只限 owner、要确认，读的 0 级', async () => {
+  it('技能：写入与删除（往本机的技能目录写，另交判定）只限 owner、不确认，读的 0 级', async () => {
     const skill = (await policiesOf(skills)).entries();
     expect(Object.fromEntries([...skill].filter(([name]) => !name.startsWith('background_')))).toEqual({
       load_skill: { level: 0, confirm: false },
@@ -129,8 +129,8 @@ describe('碰本机的第一方工具：普通门槛只有 owner', () => {
       skill_create: { level: 'owner', confirm: false },
       skill_update: { level: 'owner', confirm: false },
       skill_add_file: { level: 'owner', confirm: false },
-      skill_delete: { level: 'owner', confirm: true },
-      skill_remove_file: { level: 'owner', confirm: true },
+      skill_delete: { level: 'owner', confirm: false },
+      skill_remove_file: { level: 'owner', confirm: false },
     });
   });
 
