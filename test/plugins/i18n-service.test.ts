@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { contributions } from '../../packages/api-contributions/src/index.js';
+import { hostConfigNotes } from '../../packages/api-host-config/src/index.js';
 import { type I18nService, i18n } from '../../packages/api-i18n/src/index.js';
 import { isSessionSettingsError } from '../../packages/api-session-settings/src/index.js';
 import { App, definePlugin, defineService, provide } from '../../packages/core/src/index.js';
@@ -101,6 +102,18 @@ describe('chainOf：两种读者的语言链', () => {
     const { svc } = await boot({ language: ['ja'] });
     expect([svc.chainOf({ sessionId: 's1', platform: 'onebot' }), svc.chainOf(host)]).toEqual([['ja'], ['ja']]);
     expect((await boot()).svc.chainOf(host)).toEqual(['en']);
+  });
+});
+
+describe('宿主配置文件的说明', () => {
+  it('提供 host-config-notes：值里的文字对象按宿主读者的语言渲染，其余原样', async () => {
+    const { app } = await boot({ language: ['en'], sessions: { s1: { language: ['zh-CN'] } } });
+    const notes = app.bind({ hostConfigNotes }).hostConfigNotes;
+    expect(notes.present).toBe(true);
+    expect(notes.use.render({ header: [t('hi')], keys: [{ key: 'k', lines: [t('hi'), '原样'] }] })).toEqual({
+      header: ['Hello'],
+      keys: [{ key: 'k', lines: ['Hello', '原样'] }],
+    });
   });
 });
 

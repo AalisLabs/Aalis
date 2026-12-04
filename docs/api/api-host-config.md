@@ -156,6 +156,17 @@ const ownHostConfig: ServiceDescriptor;   // 与 hostConfig 同一个服务名�
 
 插件读自己那一段配置的文档形态、或只要文档变化的通知时声明它（如 `document: optional(ownHostConfig)`），不必声明整份 `hostConfig`。会话设置的读取器经它取可按会话覆盖的字段的全局层。只供消费，写在 `uses` 里，不能拿去 provide。
 
+## 配置文件里说明的渲染 `hostConfigNotes`
+
+```ts
+interface HostConfigNotes {
+  render<T>(value: T): Localized<T>;
+}
+const hostConfigNotes: ServiceDescriptor;   // 服务名 host-config-notes
+```
+
+宿主写配置文件时在各键上方写说明（见 [运行态与配置文档](../core/config.md)），说明是文字对象：宿主把整份说明交给 `render`，拿回文字对象都换成文字的同形值。由管语言的插件提供（`@aalis/plugin-i18n` 按宿主读者的语言渲染）；没有提供者时、`render` 抛错时宿主按原文写。
+
 ## 落盘失败的说法
 
 `saveFailureText(err, reconcile)` 给落盘失败的那一句（文字对象）：拒写（`isConfigSaveRefused`）说已在运行态生效、未写入配置文件，并按 `reconcile` 说之后怎样与文件对齐（`reload`：修好文件后按文件内容重载；`restart`：重启时以文件内容为准）；其余失败说写入失败、改动保留在文档里。WebUI 保存插件配置、会话设置写宿主文档的几层与会话协议的 `unsaved` 都用这一句。

@@ -13,8 +13,8 @@
 import { contributions } from '@aalis/api-contributions';
 import { type CheckResult, doctor } from '@aalis/api-doctor';
 import { events } from '@aalis/api-events';
-import { ownHostConfig } from '@aalis/api-host-config';
-import { type Audience, i18n, type LanguageInfo } from '@aalis/api-i18n';
+import { hostConfigNotes, ownHostConfig } from '@aalis/api-host-config';
+import { type Audience, type I18nService, i18n, type LanguageInfo } from '@aalis/api-i18n';
 import { placeLabel, type SessionInfo, type SessionManagerService, sessionManager } from '@aalis/api-session-manager';
 import {
   appliesIn,
@@ -101,15 +101,14 @@ export default definePlugin({
     const packs = packIndex(caps);
     const fields = caps.sessionFields.use.fields(configSchema, caps);
     const chainOf = (audience: Audience) => chainFrom(languageOf(caps, fields, audience));
-    caps.provide.use(i18n, {
-      chainOf,
-      render: (value, audience, opts = {}) => {
-        const chain = chainOf(audience);
-        const options = { packs: packs(), escape: opts.escape };
-        return localize(value, text => resolveText(text, chain, options), opts.skip);
-      },
-      languages: () => languagesOf(packs()),
-    });
+    const render: I18nService['render'] = (value, audience, opts = {}) => {
+      const chain = chainOf(audience);
+      const options = { packs: packs(), escape: opts.escape };
+      return localize(value, text => resolveText(text, chain, options), opts.skip);
+    };
+    caps.provide.use(i18n, { chainOf, render, languages: () => languagesOf(packs()) });
+    // 宿主写进配置文件的说明按宿主读者的语言
+    caps.provide.use(hostConfigNotes, { render: value => render(value, { host: true }) });
     caps.contributions.use.contribute('webui:options', {
       id: 'i18n-languages',
       list: () => languagesOf(packs()).map(({ tag, name }) => ({ value: tag, label: name })),

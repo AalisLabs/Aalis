@@ -4,8 +4,7 @@ import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { type AalisConfig, hostConfig } from '../../packages/api-host-config/src/index.js';
-import { i18n } from '../../packages/api-i18n/src/index.js';
+import { type AalisConfig, hostConfig, hostConfigNotes } from '../../packages/api-host-config/src/index.js';
 import { App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import { describeConfig } from '../../packages/runtime/src/config-notes.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
@@ -283,10 +282,8 @@ describe('手改文件之后的热重载', () => {
   async function watched(language?: () => string) {
     const w = world('logLevel: error\nplugins:\n  zz-p:\n    a: 1\n');
     if (language) {
-      w.app.bind({ provide }).provide.use(i18n, {
+      w.app.bind({ provide }).provide.use(hostConfigNotes, {
         render: value => localize(value, text => resolveText(text, [language()])),
-        chainOf: () => [language()],
-        languages: () => [],
       });
     }
     await w.register();

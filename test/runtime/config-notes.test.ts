@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { i18n } from '../../packages/api-i18n/src/index.js';
+import { hostConfigNotes } from '../../packages/api-host-config/src/index.js';
 import { type App, definePlugin, type Logger, provide } from '../../packages/core/src/index.js';
 import { describeConfig } from '../../packages/runtime/src/config-notes.js';
 import type { ConfigNotes, KeyNote } from '../../packages/runtime/src/config-text.js';
@@ -10,8 +10,8 @@ import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 // 主配置文件各键的说明从哪来、写成什么
 //
 // 宿主设置取 CORE_CONFIG_SCHEMA，宿主自己记的四个键取本包字典，插件写进顶层的键取定义上的 hostConfigKeys，
-// 各插件段取定义的 configSchema。一行写成「标签：说明」，括注必填、密钥与看不到的默认值；语言取 i18n 服务的宿主读者，
-// 没有 i18n 时按原文。
+// 各插件段取定义的 configSchema。一行写成「标签：说明」，括注必填、密钥与看不到的默认值；说明的渲染（host-config-notes）
+// 有人提供时交给它，没有时按原文。
 // ════════════════════════════════════════════════════════════
 
 const apps: App[] = [];
@@ -45,17 +45,15 @@ function at(notes: ConfigNotes, ...path: string[]): KeyNote | undefined {
   return found;
 }
 
-/** 根上放一个 i18n 服务的替身：按 language() 渲染，记下各次渲染的读者 */
-function provideLanguage(app: App, language: () => string, fail = false): { audiences: unknown[] } {
-  const seen = { audiences: [] as unknown[] };
-  app.bind({ provide }).provide.use(i18n, {
-    render: (value, audience) => {
-      seen.audiences.push(audience);
+/** 根上放一个说明渲染的替身：按 language() 渲染，数各次渲染 */
+function provideLanguage(app: App, language: () => string, fail = false): { renders: number } {
+  const seen = { renders: 0 };
+  app.bind({ provide }).provide.use(hostConfigNotes, {
+    render: value => {
+      seen.renders++;
       if (fail) throw new Error('render 坏了');
       return localize(value, text => resolveText(text, [language()]));
     },
-    chainOf: () => [language()],
-    languages: () => [],
   });
   return seen;
 }
@@ -315,13 +313,13 @@ describe('语言', () => {
     apply() {},
   });
 
-  it('i18n 在场时按宿主读者的语言写，整份只渲染一次；语言换了下一次就换', async () => {
+  it('说明的渲染有人提供时交给它，整份只渲染一次；语言换了下一次就换', async () => {
     const { app, store } = host({ plugins: { 'zz-lang': {} } });
     await registerFromDoc(app, store, definition);
     let language = 'en';
     const seen = provideLanguage(app, () => language);
     const english = describeConfig(app, store);
-    expect(seen.audiences).toEqual([{ host: true }]);
+    expect(seen.renders).toBe(1);
     expect(at(english, 'plugins', 'zz-lang', 'model')?.lines).toEqual(['Model: Which model to use (required)']);
     expect(at(english, 'logLevel')?.lines).toEqual(['Log level: Log output level']);
     expect(english.header[0]).toMatch(/^Whole-line comments/);
@@ -329,7 +327,7 @@ describe('语言', () => {
     expect(at(describeConfig(app, store), 'plugins', 'zz-lang', 'model')?.lines).toEqual(['模型：用哪个模型（必填）']);
   });
 
-  it('i18n 渲染抛错时按原文写，告警一次', async () => {
+  it('渲染抛错时按原文写，告警一次', async () => {
     const warnings: string[] = [];
     const logger: Logger = {
       debug() {},

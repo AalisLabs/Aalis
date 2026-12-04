@@ -39,6 +39,7 @@ export default definePlugin({
 | 项 | 是什么 |
 |---|---|
 | 服务 `i18n` | `I18nService`（`render`、`chainOf`、`languages`），见 [api-i18n](../api/api-i18n.md) |
+| 服务 `host-config-notes` | 宿主写进配置文件的说明按宿主读者的语言渲染，见 [api-host-config](../api/api-host-config.md) |
 | 贡献点 `webui:options` 的 `i18n-languages` | 语言的可选项来源，见下文「配置」 |
 | 页面 `translation` | 「翻译」页，见下文「翻译页」 |
 | 诊断 `i18n.languages`（类别 `config`） | 见下文「诊断与需要处理」 |

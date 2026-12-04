@@ -1,5 +1,4 @@
-import type { HostConfigKeyNote } from '@aalis/api-host-config';
-import { i18n, localizeFor } from '@aalis/api-i18n';
+import { type HostConfigKeyNote, hostConfigNotes } from '@aalis/api-host-config';
 import type { App, PluginDefinition } from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,
@@ -8,7 +7,7 @@ import {
   type SchemaArray,
   type SchemaField,
 } from '@aalis/schema-config';
-import type { Localized, TextRef } from '@aalis/schema-i18n';
+import { type Localized, localize, resolveSource, type TextRef } from '@aalis/schema-i18n';
 import type { ConfigStore } from './config-store.js';
 import type { ConfigNotes, KeyNote } from './config-text.js';
 import { definitionOf } from './plugin-discovery.js';
@@ -31,13 +30,13 @@ interface Draft extends Omit<KeyNote, 'lines' | 'children'> {
 
 type Values = Record<string, unknown> | undefined;
 
-const bindI18n = (app: App) => app.bind({ i18n }).i18n;
-const bound = new WeakMap<App, ReturnType<typeof bindI18n>>();
-/** 宿主根上对 i18n 的绑定，每个 App 只做一次：每绑一次都在根激活上留一份，到停机才撤 */
-function i18nOf(app: App): ReturnType<typeof bindI18n> {
+const bindRenderer = (app: App) => app.bind({ hostConfigNotes }).hostConfigNotes;
+const bound = new WeakMap<App, ReturnType<typeof bindRenderer>>();
+/** 宿主根上对说明渲染的绑定，每个 App 只做一次：每绑一次都在根激活上留一份，到停机才撤 */
+function rendererOf(app: App): ReturnType<typeof bindRenderer> {
   const held = bound.get(app);
   if (held) return held;
-  const made = bindI18n(app);
+  const made = bindRenderer(app);
   bound.set(app, made);
   return made;
 }
@@ -116,8 +115,9 @@ function settle(drafts: readonly Localized<Draft>[]): KeyNote[] {
 }
 
 /**
- * 主配置文件现在该写的说明：按 `store` 里的文档与 `app` 上已登记的插件定义生成，语言取 i18n 服务的宿主读者，i18n 不在时
- * 按原文。`batch` 是这一批定下要登记、还没登记的定义（见 {@link definitionOf}）：它们的段与它们声明的顶层键也有说明
+ * 主配置文件现在该写的说明：按 `store` 里的文档与 `app` 上已登记的插件定义生成，交给说明的渲染（host-config-notes）
+ * 换成文字，没有人提供、或它抛错时按原文。`batch` 是这一批定下要登记、还没登记的定义（见 {@link definitionOf}）：它们的
+ * 段与它们声明的顶层键也有说明
  */
 export function describeConfig(app: App, store: ConfigStore, batch: readonly PluginDefinition[] = []): ConfigNotes {
   const doc = store.getAll();
@@ -142,11 +142,16 @@ export function describeConfig(app: App, store: ConfigStore, batch: readonly Plu
     for (const [key, note] of Object.entries(definition?.hostConfigKeys ?? {}))
       if (!top.has(key)) top.set(key, hostKeyNote(key, note));
   }
-  const rendered = localizeFor(
-    i18nOf(app),
-    { header: [t('configHeader')], keys: [...top.values()] },
-    { host: true },
-    { onError: err => app.logger.warn('配置文件的说明按原文写（按语言渲染时出错）:', err) },
-  );
+  const draft = { header: [t('configHeader')], keys: [...top.values()] };
+  const renderer = rendererOf(app);
+  let rendered: Localized<typeof draft> | undefined;
+  if (renderer.present) {
+    try {
+      rendered = renderer.use.render(draft);
+    } catch (err) {
+      app.logger.warn('配置文件的说明按原文写（按语言渲染时出错）:', err);
+    }
+  }
+  rendered ??= localize(draft, text => resolveSource(text));
   return { header: rendered.header, keys: settle(rendered.keys) };
 }

@@ -8,7 +8,7 @@
  */
 
 import { defineService, type PreferenceScope } from '@aalis/core';
-import { type TextRef, textOf } from '@aalis/schema-i18n';
+import { type Localized, type TextRef, textOf } from '@aalis/schema-i18n';
 import { t } from './texts.js';
 
 /**
@@ -197,3 +197,12 @@ export function saveFailureText(err: unknown, reconcile: 'reload' | 'restart'): 
     ? t('notWritten', { error: textOf(err), reconcile })
     : t('writeFailed', { error: textOf(err) });
 }
+
+/**
+ * 宿主写进配置文件的说明（各键上方的注释）的渲染：宿主把整份说明交给 render，拿回文字对象都换成文字的同形值。
+ * 由管语言的插件提供，按宿主读者的语言渲染；没有提供者时、render 抛错时宿主按原文写
+ */
+export interface HostConfigNotes {
+  render<T>(value: T): Localized<T>;
+}
+export const hostConfigNotes = defineService<HostConfigNotes>('host-config-notes');
