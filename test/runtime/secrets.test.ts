@@ -133,7 +133,7 @@ describe('resolveSecrets', () => {
     });
     expect(dangling).toEqual([{ path: 'conns.token', key: 'gone' }]);
     expect(describeDangling('p', dangling).source).toBe(
-      'p 引用的密钥不在 secrets.yaml 里：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在 secrets.yaml 里补上这些键',
+      'p 引用的密钥不在 secrets.yaml 里：conns.token（键 gone）；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
     );
   });
 });

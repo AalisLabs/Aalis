@@ -249,7 +249,8 @@ export default definePlugin({
 // plugin-storage-local，经 doctor 契约自行注册——避免 doctor 反向硬依赖业务插件。
 //
 // `plugins.status` 留在这里：它读 PluginManager（核心服务），不属于任何业务插件领域；
-// 若未来 PluginManager 自带 self-check，可一并迁走。`services.preferences` 同理，读的是宿主配置与服务容器。
+// 若未来 PluginManager 自带 self-check，可一并迁走。`services.preferences` 同理，读的是宿主配置与服务容器；
+// `config.secrets` 读的是宿主配置。
 function registerBuiltinChecks(
   reg: DoctorRegistry,
   plugins: ServiceSelection<PluginManagerService>,
@@ -302,7 +303,7 @@ function registerBuiltinChecks(
       const errored = status.filter(s => s.error !== undefined);
       const active = status.filter(s => s.state === 'active');
       const closing = status.filter(s => s.state === 'deactivating');
-      // 缺与在等：与 runtime 启动告警、WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。
+      // 缺与在等：与 WebUI 同一判据（api-doctor），缺的沿链追到根；只在等提供者启动的不算未就绪。
       // 没有缺的时只说「无缺服务」：pending 的插件可能还在等别的插件启动，在 plugins.waiting 里报
       const unmet = [
         ...unmetDependencies(status, servicesBySeat(services), name =>
@@ -412,6 +413,30 @@ function registerBuiltinChecks(
       return results.length > 0
         ? results
         : { id: 'services.preferences', category: 'service', level: 'ok', message: t('preferencesInEffect') };
+    },
+  });
+
+  // 配置里引用的密钥不在宿主的密钥存储里：宿主已各记一条日志，这里也报出来。不经 parseConfig 读配置的插件拿到引用对象
+  // 不会激活失败，只看日志的话这种情况没人发现。每个这样的实例一条，点名字段与键
+  reg.registerCheck({
+    id: 'config.secrets',
+    category: 'config',
+    pluginName: PLUGIN_NAME,
+    run() {
+      const results = (host.present ? host.use.danglingSecrets() : []).map(
+        ({ instanceId, refs }): CheckResult => ({
+          id: `config.secrets.${instanceId}`,
+          category: 'config',
+          level: 'error',
+          message: t('secretsDangling', {
+            instance: instanceId,
+            items: refs.map(({ path, key }) => t('secretAt', { path, key })),
+          }),
+        }),
+      );
+      return results.length > 0
+        ? results
+        : { id: 'config.secrets', category: 'config', level: 'ok', message: t('secretsResolved') };
     },
   });
 }

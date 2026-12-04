@@ -1,13 +1,21 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, normalize } from 'node:path';
-import { describeUnmet, servicesBySeat, unmetDependencies } from '@aalis/api-doctor';
 import { hostLogs } from '@aalis/api-host-logs';
 import { DEFAULT_APP_NAMES, envPrefix, hostPaths } from '@aalis/api-host-paths';
 import { hostRestart } from '@aalis/api-host-restart';
 import { hostShutdown } from '@aalis/api-host-shutdown';
 import { pluginSource } from '@aalis/api-plugin-source';
-import { App, DefaultLogger, LogHub, type LogLevel, provide, services } from '@aalis/core';
+import {
+  App,
+  DefaultLogger,
+  LogHub,
+  type LogLevel,
+  type PluginStatusEntry,
+  provide,
+  type ServiceInfo,
+  services,
+} from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,
   CORE_RESTART_KEYS,
@@ -126,6 +134,30 @@ export function versionLine(label: string, pkg: string, manifest: string): strin
   } catch {
     return label;
   }
+}
+
+/**
+ * 仍是 pending 的插件各自 required、此刻却没有提供者的服务（插件实例 id → 服务名，按声明的先后）；都有提供者的不在结果里。
+ * 提供者只认宿主的根（登记方为空串）与在运行、在激活的插件登记的条目，被定下要关的插件还登记着的不算：与内核判一条登记
+ * 起不起得来同一口径。只给出内核的事实，为什么没有（提供它的插件失败、停用、没装）不追
+ */
+export function unprovidedServices(
+  status: readonly Pick<PluginStatusEntry, 'instanceId' | 'state' | 'uses'>[],
+  registry: { inspect(service: string): ReadonlyArray<Pick<ServiceInfo, 'seat'>> },
+): Map<string, string[]> {
+  const live = new Set([
+    '',
+    ...status.filter(p => p.state === 'active' || p.state === 'activating').map(p => p.instanceId),
+  ]);
+  const unprovided = new Map<string, string[]>();
+  for (const { instanceId, state, uses } of status) {
+    if (state !== 'pending') continue;
+    const missing = uses
+      .filter(u => u.kind === 'required' && !registry.inspect(u.service).some(entry => live.has(entry.seat)))
+      .map(u => u.service);
+    if (missing.length > 0) unprovided.set(instanceId, missing);
+  }
+  return unprovided;
 }
 
 /**
@@ -440,15 +472,9 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
   // 典型链条：A 缺 apiKey 激活失败（有 ERROR）→ 依赖 A 所提供服务的 B 静默挂起，
   // 用户只看到 A 的报错，会以为「只是 A 不可用」，不知道 B 也一并废了
   // （实例：embedding-openai 缺 key → memory-vector 永远不激活，向量记忆整个不工作）。
-  // 缺的沿依赖链追到根（失败、停用、没有提供者、成环）报 warn；没在跑的插件会提供什么按它的包清单认。
-  // 判据与写法同 plugin-doctor 与 WebUI（api-doctor 的 unmetDependencies）；日志取说法的原文
-  const unmetByInstance = unmetDependencies(app.plugins.getStatus(), servicesBySeat(host.services.use), name =>
-    discovery.declaredProvides(name),
-  );
-  for (const [instance, unmet] of unmetByInstance) {
-    if (unmet.lacking.length > 0)
-      app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：${describeUnmet(unmet).source}`);
-  }
+  // 这里各报一句，只点名缺的服务（见 unprovidedServices）
+  for (const [instance, missing] of unprovidedServices(app.plugins.getStatus(), host.services.use))
+    app.logger.warn(`插件 "${instance}" 依赖未满足，未激活：缺少服务 ${missing.join('、')}`);
 
   // 向重启我们的父进程回报「已启动」。父进程据此决定放手退出，还是判定本次
   // 更新失败并回滚（见 providers.ts 的 createProcessRespawnStrategy）。

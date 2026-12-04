@@ -1,4 +1,4 @@
-// 本包自己的原文字典：经 WebUI 显示的拒写说明、配置文档的报错与诊断项 config.secrets、写进配置文件的说明，以及文件称呼与
+// 本包自己的原文字典：经 WebUI 显示的拒写说明、配置文档的报错、写进配置文件的说明，以及文件称呼与
 // YAML 报错位置。
 // 后两样也用在日志（取原文）与启动时打到终端的报错（取英文），三处共用一份。其余插件加载之前与插件体系之外打到终端的话
 // 不进字典，直接写英文
@@ -23,8 +23,7 @@ const SOURCE = {
   danglingRejected:
     '{instance} 引用的密钥不在 secrets.yaml 里：{items, list}；重新填写值，或先在 secrets.yaml 里补上这些键',
   dangling:
-    '{instance} 引用的密钥不在 secrets.yaml 里：{items, list}；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在 secrets.yaml 里补上这些键',
-  secretsResolved: '配置引用的密钥都在 secrets.yaml 里',
+    '{instance} 引用的密钥不在 secrets.yaml 里：{items, list}；用 parseConfig 读配置的插件会激活失败，重新填写或在 secrets.yaml 里补上这些键',
   secretNotRemovable: '密钥 {key} 不在密钥存储里，或还被配置引用着，不能删',
   // 写进配置文件的说明（见 config-notes.ts）
   configHeader: '两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',

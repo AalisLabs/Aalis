@@ -21,8 +21,7 @@ export default defineLocale<Source>()({
   danglingRejected:
     '{instance} references secrets missing from secrets.yaml: {items, list}; enter the values again, or add these keys to secrets.yaml first',
   dangling:
-    '{instance} references secrets missing from secrets.yaml: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to secrets.yaml',
-  secretsResolved: 'All secrets referenced by the config are in secrets.yaml',
+    '{instance} references secrets missing from secrets.yaml: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again, or add these keys to secrets.yaml',
   secretNotRemovable:
     'Secret {key} is not in the secret store, or is still referenced by the config, so it cannot be removed',
   configHeader:

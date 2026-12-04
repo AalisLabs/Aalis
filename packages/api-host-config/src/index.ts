@@ -125,6 +125,11 @@ export interface HostConfig {
    * 键不在 {@link HostConfig.unreferencedSecrets} 里（不在密钥存储里，或还被引用）时抛错
    */
   removeSecret(key: string): void;
+  /**
+   * 配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。
+   * 这样的引用宿主原样交给插件：经 `parseConfig` 读配置的插件激活失败，不经它的照常激活、拿到的是引用对象
+   */
+  danglingSecrets(): Array<{ instanceId: string; refs: Array<{ path: string; key: string }> }>;
   isPluginDisabled(instanceId: string): boolean;
   setPluginEnabled(instanceId: string, enabled: boolean): void;
   /** 服务偏好（服务名 → 偏好的 contextId，复制品）。给 `scope.for`（插件实例 id）是那个插件的本插件偏好，不给是全局偏好 */

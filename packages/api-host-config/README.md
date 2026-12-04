@@ -10,6 +10,7 @@
   - 改插件配置用 `applyPluginConfig(instanceId, submitted)`：拆出密钥、更新运行态、写文档并落盘一步完成，返回 `{ status: 'refused' }` 或 `{ status: 'applied', reloaded, saveError? }`。
   - `setPluginConfig` 只写文档，密钥字段上的非空明文抛错（宿主查得到 schema 时）。
   - `unreferencedSecrets()` 列出密钥存储里没有被任何配置段引用的键（只有键名），`removeSecret(key)` 删其中一个，`save()` 之后生效。
+  - `danglingSecrets()` 列出配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用（字段位置与键）。
   - 其余写方法只改文档；启停、服务偏好等管理动作只改运行态，要跨重启保留，调用方两边都写。
 - `ownHostConfig`：只读窄面，与 `hostConfig` 同一个服务名、描述符对象不同。`get()` 返回本实例在文档里那一段的复制品（没有这一段时为空对象），`watch(fn)` 同 `HostConfig.watch`（整份文档里哪里变了都通知），没有写方法。按会话读带标记字段（configSchema 顶层写了 `session` 的字段）的插件、只要文档变化通知的插件在 `uses` 里声明它，不声明整份 `hostConfig`。它只供消费，不能拿去 provide。
 - `HostConfig.watch(fn)`：宿主配置文档在内存里确实被改了之后调用 `fn`，含义是「请重读」，不说明改了哪里。写入相同的值、启停、配置文件解析失败都不调；不表示已落盘。登记时不调；改动之后的下一个微任务里调，期间的多次改动合并成一次；`fn` 抛错或返回被拒的 Promise 由宿主记一条 error，不影响别的订阅方。返回退订；要随本插件的激活撤回，经选择层的 `follow` 登记：`caps.hostConfig.follow(config => config.watch(fn))`。

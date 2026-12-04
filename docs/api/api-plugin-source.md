@@ -54,7 +54,7 @@ const names = source.present ? await source.use.rescan() : [];
 | plugin-webui-server | `POST /api/plugins/scan`；插件列表每一行的 `declaredProvides`，未启动的原因与「需要处理」按 `declaredProvides` 追根 | 扫描返回 503；列表行不带 `declaredProvides`，没在跑的提供者认不出 |
 | plugin-doctor | 诊断的未就绪与在等按 `declaredProvides` 追根 | 没在跑的提供者认不出 |
 
-宿主的启动告警直接读发现驱动的 `declaredProvides`，与上表同一判据。各方读到 `undefined` 都当作没有声明。
+各方读到 `undefined` 都当作没有声明。
 
 ## 包是不是插件
 

@@ -349,7 +349,7 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(readLog(dir)).toContain('已停止');
   });
 
-  it('加载完之后的告警把缺的沿链追到根', async () => {
+  it('加载完仍在等 required 服务的插件各告警一句，点名没有提供者的服务', async () => {
     const dir = project();
     const r = await run(dir, [], { AALIS_E2E_APPLY_MS: '0' });
     expect(r.signal).toBeNull();
@@ -362,9 +362,9 @@ describe('startAalis 启动与停机（真实子进程）', () => {
       .filter(entry => entry.scope === 'aalis' && /^插件 "e2e-(orphan|middle|chained)"/.test(entry.message))
       .map(({ level, message }) => `${level} ${message}`);
     expect(said).toEqual([
-      'warn 插件 "e2e-orphan" 依赖未满足，未激活：缺少服务 e2e-missing-svc（没有已装的插件提供）',
-      'warn 插件 "e2e-middle" 依赖未满足，未激活：缺少服务 e2e-broken-svc（e2e-broken 失败：缺少配置项 apiKey）',
-      'warn 插件 "e2e-chained" 依赖未满足，未激活：缺少服务 e2e-middle-svc（e2e-middle → e2e-broken 失败：缺少配置项 apiKey）',
+      'warn 插件 "e2e-orphan" 依赖未满足，未激活：缺少服务 e2e-missing-svc',
+      'warn 插件 "e2e-middle" 依赖未满足，未激活：缺少服务 e2e-broken-svc',
+      'warn 插件 "e2e-chained" 依赖未满足，未激活：缺少服务 e2e-middle-svc',
     ]);
   });
 

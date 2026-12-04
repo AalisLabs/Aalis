@@ -2,9 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type CheckResult, type CheckSpec, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
 import { ConfigSaveRefusedError, hostConfig, isConfigSaveRefused } from '../../packages/api-host-config/src/index.js';
-import { type App, DefaultLogger, definePlugin, provide } from '../../packages/core/src/index.js';
+import { type App, DefaultLogger } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsSecretsProvider, createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 import {
@@ -14,7 +13,7 @@ import {
   resolveText,
   type TextRef,
 } from '../../packages/schema-i18n/src/index.js';
-import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, NO_NOTES } from '../fixtures/app.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime 给人看的文字
@@ -131,24 +130,5 @@ describe('配置文档的报错与诊断项', () => {
       expect(zh).toBe((thrown as Error).message);
       expect(en).toBe(expected);
     }
-  });
-
-  it('诊断项 config.secrets 的说明按读者语言显示', async () => {
-    const { app, store } = hostedApp({ plugins: { p: { apiKey: { $secret: 'gone' } } } });
-    apps.push(app);
-    const schema = { apiKey: { type: 'string', label: 'Key', secret: true } } as const;
-    await registerFromDoc(app, store, definePlugin({ name: 'p', configSchema: schema, apply() {} }));
-    const checks: CheckSpec[] = [];
-    app.bind({ provide }).provide.use(doctor, {
-      registerCheck: (spec: CheckSpec) => {
-        checks.push(spec);
-        return () => {};
-      },
-    } as unknown as DoctorService);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const [result] = (await checks.find(c => c.id === 'config.secrets')?.run()) as CheckResult[];
-    expect(resolveText(result!.message as TextRef, ['en'])).toBe(
-      'p references secrets missing from secrets.yaml: apiKey (key gone); plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to secrets.yaml',
-    );
   });
 });

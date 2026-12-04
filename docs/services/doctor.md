@@ -85,7 +85,7 @@ export interface BoundDoctor extends DoctorService {
 
 ### 缺与在等的共享判据 `unmetDependencies`
 
-`unmetDependencies` 对每个 pending 的插件，把它此刻没有提供者的 required 服务逐个沿提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的地方，那里就是根。runtime 的启动告警、plugin-doctor 的 `plugins.pending`、WebUI 的插件列表与「需要处理」与市场的卸载闸都调它，几处的判断与说法因此一致。
+`unmetDependencies` 对每个 pending 的插件，把它此刻没有提供者的 required 服务逐个沿提供它的已装插件往下追，直到一个不是 pending 的插件或追不下去的地方，那里就是根。plugin-doctor 的 `plugins.pending`、WebUI 的插件列表与「需要处理」与市场的卸载闸都调它，几处的判断与说法因此一致。
 
 ```ts
 /** 服务登记按登记方聚起来：登记方（seat：宿主的根是空串，插件是它的实例 id）→ 它登记着的服务 → 条数 */
@@ -126,7 +126,7 @@ function unmetDependencies(
   bySeat: ServicesBySeat,
   declared: (pluginName: string) => readonly string[] | undefined,
 ): Map<string, UnmetDependencies>;
-/** 写成一句（启动告警、诊断与回执用） */
+/** 写成一句（诊断与回执用） */
 function describeUnmet(unmet: UnmetDependencies): TextRef;
 ```
 
@@ -143,13 +143,14 @@ function describeUnmet(unmet: UnmetDependencies): TextRef;
 
 | 角色 | 包 | 关键点 |
 | --- | --- | --- |
-| Provider（唯一） | `@aalis/plugin-doctor` | `provide.use(doctor, registry)`；内置 `env.node` / `env.platform` / `plugins.status` / `services.preferences`；挂 `/doctor` 命令与 WebUI 页面 |
+| Provider（唯一） | `@aalis/plugin-doctor` | `provide.use(doctor, registry)`；内置 `env.node` / `env.platform` / `plugins.status` / `services.preferences` / `config.secrets`；挂 `/doctor` 命令与 WebUI 页面 |
 | Consumer（注册检查项） | `@aalis/plugin-storage-local` | `doctor.use.registerCheck({ id: 'storage.roots', ... })` |
-| Consumer（注册检查项） | `@aalis/runtime`（宿主，经根绑定） | `config.secrets`：配置里引用的密钥不在 `secrets.yaml` 里时，每个这样的实例报一条 error（id `config.secrets.<实例 id>`，点名字段与键），都在时报一条 ok。不走 `parseConfig` 的插件拿到悬空引用不会激活失败，靠这一项发现 |
 
 内置检查项与第三方检查项走的是同一条 `registerCheck` 路径，在 `listChecks()` 和报告里一视同仁，第三方贡献者并非二等公民。
 
-`plugins.status` 在插件管理服务在场时产出三条结果，有在等的插件、有正在关的插件时各另加一条：`plugins.active`、`plugins.errored`（逐个附激活失败原因；失败之后回滚还没做完、仍显示 `deactivating` 的也算）、`plugins.pending`（未就绪：缺服务的实例，每个一行「<实例>: \<describeUnmet 的一句>」，缺的沿依赖链追到根；有则 warn；为此 plugin-doctor 在 `uses` 里声明了 core 的 `services`，经 `servicesBySeat` 读服务登记），`plugins.waiting`（只在等别的插件启动的实例，写法同 `plugins.pending`；ok，没有在等的插件时不出这一条），`plugins.closing`（正在关的实例，每个一行写它还在等谁，即 core 插件状态的 `waitingFor`，为空时写在等它自己的初始化、撤回或清理；ok，没有正在关的插件时不出这一条。core 不计时，关不完的从这一条看出卡在谁身上）。判据是上文的 `unmetDependencies`，与 runtime 的启动告警、WebUI 的「需要处理」相同：要的服务还没有提供者、而提供它的插件（此刻登记着它或包清单声明了它的）正在激活的，只是在等，不算未就绪。
+`plugins.status` 在插件管理服务在场时产出三条结果，有在等的插件、有正在关的插件时各另加一条：`plugins.active`、`plugins.errored`（逐个附激活失败原因；失败之后回滚还没做完、仍显示 `deactivating` 的也算）、`plugins.pending`（未就绪：缺服务的实例，每个一行「<实例>: \<describeUnmet 的一句>」，缺的沿依赖链追到根；有则 warn；为此 plugin-doctor 在 `uses` 里声明了 core 的 `services`，经 `servicesBySeat` 读服务登记），`plugins.waiting`（只在等别的插件启动的实例，写法同 `plugins.pending`；ok，没有在等的插件时不出这一条），`plugins.closing`（正在关的实例，每个一行写它还在等谁，即 core 插件状态的 `waitingFor`，为空时写在等它自己的初始化、撤回或清理；ok，没有正在关的插件时不出这一条。core 不计时，关不完的从这一条看出卡在谁身上）。判据是上文的 `unmetDependencies`，与 WebUI 的「需要处理」相同：要的服务还没有提供者、而提供它的插件（此刻登记着它或包清单声明了它的）正在激活的，只是在等，不算未就绪。
+
+`config.secrets` 读宿主配置服务的 `danglingSecrets()`：配置里引用的密钥不在宿主的密钥存储里时，每个这样的实例报一条 error（id `config.secrets.<实例 id>`，点名字段与键），都在（或宿主配置服务不在）时报一条 ok。不走 `parseConfig` 的插件拿到悬空引用不会激活失败，靠这一项发现。
 
 `services.preferences`（服务偏好未生效）逐个看配置文档里的服务偏好（`hostConfig.getServicePreferences()`，为此 plugin-doctor 以 optional 声明 `host-config`）：全局偏好之外，`pluginServicePreferences` 里各插件的本插件偏好也一并查（`getServicePreferences({ for })`）。偏好指向的提供者不在这个服务此刻的提供者里（`services.use.inspect(name, { for })`；例如偏好的模型删了、提供它的插件停用了），这个服务就落到了别的提供者上。每个这样的偏好报一条 warn（全局偏好 id `services.preferences.<服务名>`，本插件偏好 id `services.preferences.<插件实例 id>.<服务名>`，消息点名是哪个插件的），`detail` 第一行写实际在用哪个（按偏好所在口径的解析顺序排第一的那个；没有提供者时写没有），第二行写怎么改：本插件偏好指向 WebUI 插件详情的服务偏好或配置文件的 `pluginServicePreferences`；全局偏好指向配置文件的 `servicePreferences` 或 WebUI 设置「系统」的服务偏好。不只查 llm，哪个服务的偏好悬空都报；偏好都在生效时报一条 ok。宿主没有提供配置文档时没有可查的偏好，同样报 ok。
 

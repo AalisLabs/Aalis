@@ -19,7 +19,7 @@
 - @aalis/core（破坏性）：`register` 的第 4 参（登记选项）读不了时记 error、返回 false，原先把错抛给调用方。定义、实例 id、登记选项无效时的那条 error 由「插件定义校验失败，拒绝注册」改为「插件的定义、实例 id 或登记选项无效，拒绝注册」。
 - @aalis/core：拿下依赖丢失的插件时的日志由「依赖 X 不可用，停用插件」改为「依赖 X 不可用，插件回到等待」。
 - @aalis/core：「插件已禁用: X」「插件已卸载: X」两条 info 改在停用、卸载被受理的那一刻记，不等它关完；原先关完之后才记，停用还没关完又启用的，「插件已启用」记在「插件已禁用」之前。
-- @aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（缺的追到哪个根，同样改按服务登记与包清单声明认提供者，见 @aalis/api-doctor 一条），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
+- @aalis/runtime：插件发现把一批插件在同一个同步段里逐个登记，它们同时初始化。冷启动等到没有 `activating` 的插件才往下走（缺 required 服务的留在 `pending`、不等，正在关的不等；停机开始之后不再等，正等着的那一次至迟在宿主的根开始关时返回），之后只给缺依赖的插件各记一条 warn（写法见「底座不用别的插件的服务」一节），原先「在等依赖启动」的那条 info 不再有；向重启它的父进程报就绪、接上配置文件的热重载也在这之后：有插件的 `apply` 不返回时一直不做，原先激活超过阈值的转入后台、不挡这两件。
 - @aalis/plugin-adapter-onebot、@aalis/plugin-cli、@aalis/plugin-webui-server：连接实现端、启动终端界面、开门（登记扫描到的前端、监听端口）改在 `plugins.watch` 通知到、读到没有 `activating` 的插件之后做，随即退订；停机开始之后不通知，也就不做。plugin-adapter-onebot 为此新增 required `plugins`，plugin-cli 把它由可选改成 required（core 恒提供，不影响能不能跑）。有插件的 `apply` 一直不返回时这几件事一直不做（管理页因此打不开），直到它被停用、卸载、重载或拿下；原先激活超过阈值（缺省 60 秒）的转入后台，之后照常做。
 - @aalis/plugin-cli：不是交互终端时，「stdin/stdout 非 TTY，CLI 界面未启动」在激活时记，原先在就绪回调里记。
 - @aalis/plugin-scheduler、@aalis/plugin-workflow：到点执行在 `plugins.watch` 读到没有 `activating` 的插件之后才开始，两者为此新增 required `plugins`。plugin-scheduler：此前到点的固定间隔与 cron 不执行，过期的一次性任务这时才执行、才记为执行过；下次执行时间在挂上定时器时才估，此前计划任务页不显示倒计时，固定间隔从挂上的那一刻起算；手动的立即执行不等。plugin-workflow：cron、interval、once 触发器同样等到这时才挂上。有插件的 `apply` 一直不返回时两者一直不开始；原先挂定时器与触发器不看别的插件。
@@ -157,6 +157,9 @@
 - @aalis/api-host-config：只读窄面 `ownHostConfig` 加 `watch(fn)`，同 `HostConfig.watch`（整份文档里哪里变了都通知）：只要通知、不写文档的插件不必声明整份 `hostConfig`。
 - @aalis/plugin-session-server：新增可选依赖 `host-config`（只读窄面），配置文档变了经它的 `watch` 得知；@aalis/plugin-i18n、@aalis/plugin-trigger-policy 经已声明的只读窄面得知。
 - @aalis/plugin-i18n、@aalis/plugin-webui-server：事件总线没有提供者时，配置文档变了也照常重算「需要处理」（webui-server 同时推 `plugins.changed`）；原先这时收不到通知。
+- @aalis/api-host-config（破坏性）：`HostConfig` 加 `danglingSecrets()`：列出配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用（字段位置与键）。
+- @aalis/runtime（破坏性）：不再向诊断服务登记检查项 `config.secrets`，同一份事实改经 `danglingSecrets()` 交出；不再依赖 `@aalis/api-doctor`。启动时给缺服务的插件记的 warn 只点名此刻没有提供者的服务：「插件 "X" 依赖未满足，未激活：缺少服务 a、b」，原先还写沿依赖链追到的根（如「（Y 失败：…）」「（没有已装的插件提供）」），根因看诊断与管理页。悬空密钥引用的那条 error 里「在 WebUI 重新填写」改为「重新填写」。
+- @aalis/plugin-doctor：内置检查项 `config.secrets`（原先由宿主登记）：读 `danglingSecrets()`，id 与级别不变，说明里的「secrets.yaml」改写「密钥存储」；宿主配置服务不在时报通过。
 
 ### 其余修复
 

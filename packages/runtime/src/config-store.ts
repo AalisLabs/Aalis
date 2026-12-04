@@ -11,7 +11,6 @@
 // ============================================================
 
 import { isDeepStrictEqual } from 'node:util';
-import { type CheckResult, doctor } from '@aalis/api-doctor';
 import {
   type AalisConfig,
   type ApplyPluginConfigResult,
@@ -74,9 +73,11 @@ export interface SecretProvider {
  * 表示文档是否交给了 provider 落盘（provider 不提供 save 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由
  * {@link installHostConfig} 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
- * 裁剪政策 `trimUnknownFields` 是宿主的同步政策、不属文档，同样由 {@link installHostConfig} 填入。
+ * 裁剪政策 `trimUnknownFields` 是宿主的同步政策、不属文档，同样由 {@link installHostConfig} 填入；`danglingSecrets` 要各实例的
+ * schema，也在那里给。
  */
-export interface ConfigStore extends Omit<HostConfig, 'save' | 'trimUnknownFields' | 'applyPluginConfig' | 'watch'> {
+export interface ConfigStore
+  extends Omit<HostConfig, 'save' | 'trimUnknownFields' | 'applyPluginConfig' | 'watch' | 'danglingSecrets'> {
   persist(notes: ConfigNotes): Promise<boolean>;
   /** 订阅「文档在内存里被改了」（host-config 的 watch 接在这里，见 {@link ConfigStore.changed}）；返回退订 */
   subscribe(fn: () => void): () => void;
@@ -547,6 +548,12 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
         ),
       unreferencedSecrets: store.unreferencedSecrets,
       removeSecret: store.removeSecret,
+      danglingSecrets: () =>
+        app.plugins.getStatus().flatMap(({ instanceId }) => {
+          const schema = app.plugins.getPlugin(instanceId)?.definition.configSchema;
+          const refs = store.resolvePluginConfig(instanceId, schema).dangling;
+          return refs.length > 0 ? [{ instanceId, refs }] : [];
+        }),
       isPluginDisabled: store.isPluginDisabled,
       // 启停不通知：由插件管理面的 watch 通知
       setPluginEnabled: store.setPluginEnabled,
@@ -566,30 +573,6 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
     },
     { exclusive: true },
   );
-  // 悬空的密钥引用除了日志，也在诊断里报出来：不走 parseConfig 的第三方插件拿到引用对象不会激活失败，
-  // 只看日志的话这种情况没人发现。诊断插件没上线时登记排队，上线后生效
-  app.bind({ doctor }).doctor.use.registerCheck({
-    id: 'config.secrets',
-    category: 'config',
-    run: () => {
-      const results: CheckResult[] = [];
-      for (const status of app.plugins.getStatus()) {
-        const entry = app.plugins.getPlugin(status.instanceId);
-        if (!entry) continue;
-        const { dangling } = store.resolvePluginConfig(status.instanceId, entry.definition.configSchema);
-        if (dangling.length === 0) continue;
-        results.push({
-          id: `config.secrets.${status.instanceId}`,
-          category: 'config',
-          level: 'error',
-          message: describeDangling(status.instanceId, dangling),
-        });
-      }
-      return results.length > 0
-        ? results
-        : { id: 'config.secrets', category: 'config', level: 'ok', message: t('secretsResolved') };
-    },
-  });
   applyServicePreferences(host.services.use, store.getAll());
 }
 

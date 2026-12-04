@@ -78,6 +78,7 @@ interface HostConfig {
   removePluginConfig(instanceId: string): void; // 只改文档；落盘后不再被任何配置引用的密钥由宿主一并删掉
   unreferencedSecrets(): string[]; // 密钥存储里没有被任何配置段引用的键，只有键名
   removeSecret(key: string): void; // 删一个没有被引用的键，落盘后生效
+  danglingSecrets(): Array<{ instanceId: string; refs: Array<{ path: string; key: string }> }>; // 悬空的密钥引用
   isPluginDisabled(instanceId: string): boolean;
   setPluginEnabled(instanceId: string, enabled: boolean): void;
   getServicePreferences(scope?: { for?: string }): Record<string, string>;
@@ -101,6 +102,7 @@ type ApplyPluginConfigResult =
 - `setPluginConfig` 只写文档、不改运行态，只收文档形态：宿主有密钥存储、且查得到该实例的 schema 时，密钥字段上的非空明文（例如把 `config` 服务给的运行态原样写回）抛错，不让原值进文档。
 - `applyPluginConfig` 改一个实例的配置并让它生效，见下文[改插件配置](#改插件配置)。
 - `unreferencedSecrets` 列出密钥存储里没有被任何配置段引用的键，只有键名、不带值；没登记的实例留下的配置段里的引用照算，宿主没有密钥存储时为空。`removeSecret` 删其中一个：`save()` 之后由宿主从密钥存储里删掉，那时又被配置引用了的留着；键不在 `unreferencedSecrets()` 里（不在密钥存储里，或还被引用）时抛错。
+- `danglingSecrets` 列出配置里引用了密钥存储里没有的键的已登记实例，各带它悬空的引用：`path` 是字段在该实例配置里的位置，`key` 是引用的键。这样的引用宿主原样交给插件：经 `parseConfig` 读配置的插件激活失败，不经它的照常激活、拿到的是引用对象。诊断插件的检查 `config.secrets` 读它。
 - 三个服务偏好方法的 `scope` 与 core 的 `services.prefer` 同形：给 `for`（插件实例 id）读写那个插件的本插件偏好（文档的 `pluginServicePreferences`），不给读写全局偏好（`servicePreferences`）。删掉一个插件的最后一条本插件偏好时，它那一段一并去掉。两种偏好的用法与什么时候不该设本插件偏好，见 [运行态与配置文档](../core/config.md#服务偏好)。
 - 其余写方法只改文档，不改运行态。
 - 按实例 id 取放的方法遇到 `__proto__` / `constructor` / `prototype` 这类 id 抛「插件 id 不合法」。

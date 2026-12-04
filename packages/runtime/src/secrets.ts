@@ -99,7 +99,7 @@ export function resolveSecrets(
   return { config, dangling };
 }
 
-/** 悬空引用的说明：点名实例、字段与键，不涉及值。诊断项 config.secrets 显示它，日志取原文 */
+/** 悬空引用的说明：点名实例、字段与键，不涉及值。写进日志，取原文 */
 export function describeDangling(instanceId: string, dangling: ResolvedSecrets['dangling']): TextRef {
   return t('dangling', { instance: instanceId, items: secretPlaces(dangling) });
 }

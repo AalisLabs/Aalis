@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { type CheckSpec, type DoctorService, doctor } from '../../packages/api-doctor/src/index.js';
 import {
   type AalisConfig,
   ConfigSaveRefusedError,
@@ -14,13 +13,11 @@ import {
   type Logger,
   lifecycle,
   type PluginDefinition,
-  provide,
 } from '../../packages/core/src/index.js';
 import { createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { installConfigHotReload, withPluginConfigSync } from '../../packages/runtime/src/config-sync.js';
 import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
-import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
@@ -559,33 +556,29 @@ describe('登记、同步与热重载', () => {
     expect(entry?.error).toContain('missing-key');
   });
 
-  it('诊断里报出悬空引用（不走 parseConfig 的插件拿到引用对象不会激活失败）；都解析得到时报 ok', async () => {
+  it('danglingSecrets 列出各实例配置里悬空的引用（实例、字段位置与键，数组元素里的也列），解析得到的不列；补上之后为空', async () => {
     const w = world(
-      { plugins: { p: { apiKey: { $secret: 'missing-key' } }, q: { apiKey: { $secret: 'k' } } } },
+      {
+        plugins: {
+          p: { apiKey: { $secret: 'missing-key' }, conns: [{ url: 'u', token: { $secret: 'gone' } }] },
+          q: { apiKey: { $secret: 'k' } },
+        },
+      },
       { k: 'v' },
     );
     await registerFromDoc(w.app, w.store, probe('p').definition);
     await registerFromDoc(w.app, w.store, probe('q').definition);
-    const checks: CheckSpec[] = [];
-    w.app.bind({ provide }).provide.use(doctor, {
-      registerCheck: (spec: CheckSpec) => {
-        checks.push(spec);
-        return () => {};
-      },
-    } as unknown as DoctorService);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const check = checks.find(c => c.id === 'config.secrets');
-    expect(toSource(await check?.run())).toEqual([
+    expect(w.host().danglingSecrets()).toEqual([
       {
-        id: 'config.secrets.p',
-        category: 'config',
-        level: 'error',
-        message:
-          'p 引用的密钥不在 secrets.yaml 里：apiKey（键 missing-key）；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在 secrets.yaml 里补上这些键',
+        instanceId: 'p',
+        refs: [
+          { path: 'apiKey', key: 'missing-key' },
+          { path: 'conns.token', key: 'gone' },
+        ],
       },
     ]);
-    await w.host().applyPluginConfig('p', { apiKey: 'fixed-PLACEHOLDER' });
-    expect(await check?.run()).toMatchObject({ id: 'config.secrets', level: 'ok' });
+    await w.host().applyPluginConfig('p', { apiKey: 'fixed-PLACEHOLDER', conns: [] });
+    expect(w.host().danglingSecrets()).toEqual([]);
   });
 
   it('配置同步把文档里的明文移进密钥存储：插件拿到原值，落盘的文档只有引用，日志只写路径与键', async () => {
