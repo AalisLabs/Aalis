@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
@@ -170,7 +170,12 @@ function clashes(byLanguage: Map<string, Map<string, string>>): string[] {
   });
 }
 
-const found = await registrations(readdirSync(join(ROOT, 'packages')).map(pkg => join(ROOT, 'packages', pkg)));
+// 只认有 src 的目录：包删掉之后，工作树里可能还留着它被忽略的构建产物
+const found = await registrations(
+  readdirSync(join(ROOT, 'packages'))
+    .map(pkg => join(ROOT, 'packages', pkg))
+    .filter(pkgDir => existsSync(join(pkgDir, 'src'))),
+);
 
 describe('第一方指令的描述：第一句就是摘要', () => {
   const byLanguage = describedByLanguage(found);
