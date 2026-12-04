@@ -1184,7 +1184,11 @@ describe('plugin-trigger-laya：诊断项', () => {
       desc = undefined;
       for (let i = 0; i < 4; i++) await image(`空 ${i}`);
       await send(groupMsg('没有附件'));
-      await send(groupMsg('只带文件', { attachments: [{ kind: 'file', data: 'aalis-file://f1', name: 'a.txt' }] }));
+      await send(
+        groupMsg('只带文件', {
+          attachments: [{ kind: 'file', data: 'attachments:/s/a.0123456789abcdef.txt', name: 'a.txt' }],
+        }),
+      );
       expect((await diagnose()).level, '9 条还不到门限').toBe('ok');
       await image('空 4');
       const blind = await diagnose();
@@ -1616,7 +1620,7 @@ describe('plugin-trigger-laya：托管侧车', () => {
 
 describe('plugin-trigger-laya：运行期自检', () => {
   const IMAGE = { kind: 'image', data: 'https://example.invalid/a.jpg' } as const;
-  const FILE = { kind: 'file', data: 'aalis-file://f1', name: 'a.txt' } as const;
+  const FILE = { kind: 'file', data: 'attachments:/s/a.0123456789abcdef.txt', name: 'a.txt' } as const;
 
   /** 直接驱动自检表：每结清 reportEvery 条交出一行，这里收下所有行 */
   function selfCheck(capacity = 1000, reportEvery = 1) {

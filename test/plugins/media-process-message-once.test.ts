@@ -1,7 +1,7 @@
 import type { Logger } from '@aalis/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
-import type { MediaProcessor } from '../../packages/api-media/src/index.js';
+import { type MediaProcessor, sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -11,6 +11,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { emptyMediaCaps, fixedRef } from '../fixtures/service-ref.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { deferred } from '../helpers/deferred.js';
 
@@ -24,7 +25,7 @@ import { deferred } from '../helpers/deferred.js';
 // 同理写回时不能整表覆盖，否则冲掉 file-reader 写好的文件描述。
 //
 // 触发判定启动的识别，宿主放行时不等它执行完毕，识别可能与输入阶段的处理并发：两边的写回都按
-// 写回那一刻的消息只补不换，file-reader 换好的 aalis-file:// 引用与另一方的描述都保留。
+// 写回那一刻的消息只补不换，file-reader 换好的附件地址与另一方的描述都保留。
 // ════════════════════════════════════════════════════════════
 
 const warns: string[] = [];
@@ -159,7 +160,7 @@ describe('processMessage 对同一条消息只处理一次', () => {
     const fileDesc = '[文件: a.txt (ID: f1)]';
     const msg = message(
       [
-        { kind: 'file', name: 'a.txt', data: 'aalis-file://f1' },
+        { kind: 'file', name: 'a.txt', data: 'attachments:/onebot_10000_group_20001/a.0123456789abcdef.txt' },
         { kind: 'image', data: 'data:/images/onebot_10000_group_20001/onebot/once-2.jpg' },
       ],
       [fileDesc, undefined],
@@ -178,7 +179,7 @@ afterEach(async () => {
   for (const app of booted.splice(0)) await app.stop();
 });
 
-/** 真实 file-reader 挂在输入阶段的处理，存储换成内存桩；writeGate 设上后存盘在它落定前不返回 */
+/** 真实 file-reader 挂在输入阶段的处理，存储换成内存桩（会话附件接在它上面）；writeGate 设上后存盘在它落定前不返回 */
 async function bootFileReader() {
   const app = new App({ logLevel: 'error' });
   booted.push(app);
@@ -187,7 +188,7 @@ async function bootFileReader() {
   host.provide.use(sessionManager, sessionTableManager([]));
   const files = new Map<string, Buffer>();
   const writes: { gate?: Promise<void> } = {};
-  host.provide.use(storage, {
+  const store = {
     async list(uri: string) {
       throw new Error(`目录不存在: ${uri}`);
     },
@@ -200,7 +201,9 @@ async function bootFileReader() {
       await writes.gate;
       files.set(uri, typeof data === 'string' ? Buffer.from(data, 'utf-8') : Buffer.from(data));
     },
-  } as unknown as StorageService);
+  } as unknown as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   await registerNetwork(app);
   await app.plugins.register(fileReaderPlugin, {});
   const run = (message: IncomingMessage) => host.hooks.use.run('agent:input:before', { message }, async () => {});
@@ -215,7 +218,7 @@ const textFile = () => ({
 });
 
 describe('识别与 file-reader 预处理并发：写回只补不换', () => {
-  it('file-reader 先完成：识别迟到的写回不把 aalis-file:// 引用改回原始数据', async () => {
+  it('file-reader 先完成：识别迟到的写回不把附件地址改回原始数据', async () => {
     const vision = deferred();
     const { svc } = makeSvc(vision.promise);
     const fileReader = await bootFileReader();
@@ -226,11 +229,11 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
 
     const recognition = svc.processMessage(msg); // 识别卡在途中
     await fileReader.run(msg);
-    expect(msg.attachments?.[0].data).toMatch(/^aalis-file:\/\//);
+    expect(msg.attachments?.[0].data).toMatch(/^attachments:\//);
 
     vision.resolve();
     await recognition;
-    expect(msg.attachments?.[0].data, '文件引用应保留').toMatch(/^aalis-file:\/\//);
+    expect(msg.attachments?.[0].data, '附件地址应保留').toMatch(/^attachments:\//);
     expect(msg.attachments?.[1].mimeType, '图片照常补上 mimeType').toBe('image/jpeg');
     expect(msg._attachmentDescriptions?.[0]).toContain('[文件: a.txt');
     expect(msg._attachmentDescriptions?.[1]).toContain('一只橘猫');
@@ -255,12 +258,12 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
 
     writeGate.resolve();
     await reading;
-    expect(msg.attachments?.[0].data).toMatch(/^aalis-file:\/\//);
+    expect(msg.attachments?.[0].data).toMatch(/^attachments:\//);
     expect(msg._attachmentDescriptions?.[0]).toContain('[文件: a.txt');
     expect(msg._attachmentDescriptions?.[1], '图片描述应保留').toContain('一只橘猫');
   });
 
-  it('识别在 file-reader 存盘途中补上文件的 mimeType：换引用时保留它', async () => {
+  it('识别在 file-reader 存盘途中补上文件的 mimeType：换地址时保留它', async () => {
     const { svc } = makeSvc();
     const fileReader = await bootFileReader();
     const { mimeType: _, ...noMime } = textFile(); // 缺 mimeType：识别按 data URL 头补成 text/plain
@@ -274,7 +277,7 @@ describe('识别与 file-reader 预处理并发：写回只补不换', () => {
 
     writeGate.resolve();
     await reading;
-    expect(msg.attachments?.[0].data).toMatch(/^aalis-file:\/\//);
+    expect(msg.attachments?.[0].data).toMatch(/^attachments:\//);
     expect(msg.attachments?.[0].mimeType, '识别补上的 mimeType 应保留').toBe('text/plain');
   });
 });

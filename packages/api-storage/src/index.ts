@@ -230,8 +230,8 @@ export function isStorageNotFound(err: unknown): boolean {
 }
 
 /**
- * 存储地址的根（`data:/images/x.jpg` → `data`）。不是存储地址的，与形似存储地址而根不在 {@link STORAGE_ROOTS} 里的
- * （如预处理换上的私有引用 `aalis-file://…`）交回 undefined
+ * 存储地址的根（`data:/images/x.jpg` → `data`）。不是存储地址的，与形似存储地址而根不在 {@link STORAGE_ROOTS} 里的交回
+ * undefined
  */
 export function storageRootOf(value: string): StorageRoot | undefined {
   if (!isStorageUri(value)) return undefined;

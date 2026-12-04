@@ -109,7 +109,7 @@ if (isStorageUri(data)) {
 ### `storageRootOf(value: string): StorageRoot | undefined` — 取根名
 
 `index.ts`。是存储地址、且根名在 `STORAGE_ROOTS` 里时回根名，否则回 `undefined`，不抛错。用来判一个字符串能不能当存储地址：
-形似存储地址、根名不在表里的（如预处理换上的私有引用）得 `undefined`。
+形似存储地址、根名不在表里的得 `undefined`。
 
 ```ts
 import { storageRootOf } from '@aalis/api-storage';

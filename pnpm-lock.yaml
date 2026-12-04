@@ -1671,15 +1671,15 @@ importers:
       '@aalis/api-contributions':
         specifier: workspace:>=0.2.0 <1.0.0
         version: link:../api-contributions
-      '@aalis/api-events':
-        specifier: workspace:>=0.1.0 <1.0.0
-        version: link:../api-events
       '@aalis/api-hooks':
         specifier: workspace:>=0.4.0 <1.0.0
         version: link:../api-hooks
       '@aalis/api-media':
         specifier: workspace:>=0.13.0 <1.0.0
         version: link:../api-media
+      '@aalis/api-memory':
+        specifier: workspace:>=0.10.1 <1.0.0
+        version: link:../api-memory
       '@aalis/api-network':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-network

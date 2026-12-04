@@ -1,23 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, LogHub, provide } from '../../packages/core/src/index.js';
-import fileReaderPlugin, { computeFileId } from '../../packages/plugin-file-reader/src/index.js';
+import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { textPdf } from '../fixtures/file-heads.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { toolContext } from '../fixtures/tool-call.js';
 import { within } from '../helpers/settling.js';
 
 // ════════════════════════════════════════════════════════════
 // read_uploaded_file 解析 PDF 时理会调用的中止信号：逐页取文字，页与页之间让出事件循环、看信号；中止时销毁文档，调用以
-// 中止原因落定，不按解析失败报、不记解析失败的告警，这次取到的文字不交回、不缓存。pdf.js 在 Node 里经微任务传消息，一次取
+// 中止原因落定，不按解析失败报、不记解析失败的告警，这次取到的文字不交回。pdf.js 在 Node 里经微任务传消息，一次取
 // 全部页时整份解析都不让出事件循环，从 I/O 来的停下要等整份解析完才进得来。上传时内联解析接本插件这次激活的信号，停用时
 // 同样中止。
 // 逐页取的文字照 unpdf 的 extractText（mergePages）规整空白，与它一次取全部页的结果相同。
@@ -86,7 +88,9 @@ async function uploaded(data: Buffer, sessionId = GROUP) {
   apps.push(app);
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
-  host.provide.use(storage, memoryStorage(new Map()));
+  const store = memoryStorage(new Map());
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(sessionManager, sessionTableManager([storedRoom(GROUP)]));
   const handlers: Record<string, (args: Record<string, unknown>, ctx: ToolCallContext) => Promise<unknown>> = {};
   host.provide.use(tools, {
@@ -112,9 +116,9 @@ async function uploaded(data: Buffer, sessionId = GROUP) {
     ],
   };
   await host.hooks.use.run('agent:input:before', { message }, async () => {});
-  const fileId = await computeFileId(sessionId, data);
+  const ref = message.attachments?.[0]?.data;
   return (signal?: AbortSignal) =>
-    handlers.read_uploaded_file({ fileId }, toolContext({ sessionId, signal })) as Promise<string>;
+    handlers.read_uploaded_file({ ref }, toolContext({ sessionId, signal })) as Promise<string>;
 }
 
 describe('read_uploaded_file 解析 PDF 时理会停下', () => {
@@ -141,7 +145,7 @@ describe('read_uploaded_file 解析 PDF 时理会停下', () => {
   });
 
   // 销毁时最后一页的取页文字按已取到的交回，取完全部页之后的那次看信号停下
-  it('取最后一页的文字一直不回时停下：销毁文档，以中止原因落定；截断的正文不缓存，再读拿到完整正文', async () => {
+  it('取最后一页的文字一直不回时停下：销毁文档，以中止原因落定；截断的正文不交回，再读拿到完整正文', async () => {
     const read = await uploaded(numberedPages(2));
     pdf.hangPage = 2;
     const ac = new AbortController();

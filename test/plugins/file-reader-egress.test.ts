@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionAttachments } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { storage } from '../../packages/api-storage/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
@@ -8,6 +9,7 @@ import type { IncomingMessage } from '../../packages/schema-message/src/index.js
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 import { type FakeEgress, fakeEgress } from '../helpers/fake-egress.js';
 
@@ -28,7 +30,9 @@ it('file-reader 的连接经它的出口', async () => {
   cleanups.unshift(() => app.stop());
   await registerHubs(app);
   const host = app.bind({ provide, hooks });
-  host.provide.use(storage, memoryStorage(new Map()));
+  const store = memoryStorage(new Map());
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(sessionManager, sessionTableManager([]));
   await registerNetwork(app, {
     egresses: [{ name: 'fake', url: proxy.url }],

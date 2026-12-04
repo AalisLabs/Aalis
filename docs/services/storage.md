@@ -113,7 +113,7 @@ export interface BoundStorage extends StorageMethods {
 
 ### 典型消费点
 
-文件工具组、shell、skills、file-reader、checkpoint、memory / persona / scheduler / media / onebot / asr / authority / office 等，均经 `caps.storage.use` 消费。插件自己的私有数据（file-reader、session-server、tools、webui-server）经 `caps.storage.use.own` 读写；人设与技能的目录经 `caps.storage.use.content` 取（`self:/persona/`、`self:/skills/`）。
+文件工具组、shell、skills、file-reader、checkpoint、memory / persona / scheduler / media / onebot / asr / authority / office 等，均经 `caps.storage.use` 消费。插件自己的私有数据（session-server、tools、webui-server）经 `caps.storage.use.own` 读写；人设与技能的目录经 `caps.storage.use.content` 取（`self:/persona/`、`self:/skills/`）。
 
 ---
 

@@ -78,7 +78,7 @@ describe('storageRootOf', () => {
       'justtext',
       'https://h/x',
       'data:image/png;base64,AA',
-      'aalis-file://abc',
+      'zz-private://abc',
       'host:/etc',
     ]) {
       expect(storageRootOf(value), value).toBeUndefined();

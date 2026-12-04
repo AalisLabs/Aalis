@@ -7,6 +7,7 @@ import {
 import { embedding } from '../../packages/api-embedding/src/index.js';
 import { vectorstore } from '../../packages/api-vectorstore/src/index.js';
 import { type PluginDefinition, provide } from '../../packages/core/src/index.js';
+import fileReader from '../../packages/plugin-file-reader/src/index.js';
 import imageSender from '../../packages/plugin-image-sender/src/index.js';
 import mcpClient from '../../packages/plugin-mcp-client/src/index.js';
 import media from '../../packages/plugin-media/src/index.js';
@@ -191,7 +192,7 @@ describe('放大开销或跨会话生效的：只有 owner、要确认', () => {
 });
 
 describe('取别的会话的工具：普通门槛只有 owner，范围内门槛照原先的门槛', () => {
-  it('读历史的两个 1 级；取消息、取转发、撤回自己、列精华与公告的 0 级；跨会话近期消息与向量召回 1 级', async () => {
+  it('读历史的两个 1 级；取消息、取转发、撤回自己、列精华与公告的 0 级；跨会话近期消息与向量召回 1 级；读收到的文件 0 级', async () => {
     const found = {
       ...pick(await policiesOf(sessionTools), ['session_get_history']),
       ...pick(await policiesOf(toolOnebot, {}, onebotOnline), [
@@ -204,6 +205,7 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       ]),
       ...pick(await policiesOf(memoryHistory, {}, memoryAndModel), ['recent_messages']),
       ...pick(await policiesOf(memoryVector, {}, vectorBackends), ['memory_recall']),
+      ...pick(await policiesOf(fileReader), ['read_uploaded_file']),
     };
     expect(Object.fromEntries(Object.entries(found).map(([name, p]) => [name, [p.level, p.inScope]]))).toEqual({
       session_get_history: ['owner', 1],
@@ -215,10 +217,11 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       onebot_get_group_notice: ['owner', 0],
       recent_messages: ['owner', 1],
       memory_recall: ['owner', 1],
+      read_uploaded_file: ['owner', 0],
     });
   });
 
-  it('取别的会话的十一个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
+  it('取别的会话的十二个都声明了 scoped：执行器不在处理函数之前过守卫，守卫只在处理函数交判定时判（不取别的会话的照旧在处理函数之前判）', async () => {
     /** 每个插件的这几个工具各调一次（参数过得了参数表），交出守卫收到的 [工具名, 带没带判定] */
     const guardedOf = async (definition: PluginDefinition, calls: Record<string, object>, around: Around = {}) => {
       const registry = await plugins.boot(definition, {}, around);
@@ -252,10 +255,17 @@ describe('取别的会话的工具：普通门槛只有 owner，范围内门槛�
       ...(await guardedOf(media, { analyze_image: { image } })),
       ...(await guardedOf(memoryHistory, { recent_messages: {} }, memoryAndModel)),
       ...(await guardedOf(memoryVector, { memory_recall: { query: 'zz' } }, vectorBackends)),
+      ...(await guardedOf(fileReader, { read_uploaded_file: { ref: 'attachments:/s/a.0123456789abcdef.txt' } })),
     ];
     expect(guarded.filter(([, take]) => !take)).toEqual([['onebot_get_login_info', false]]);
     expect(guarded.filter(([, take]) => take).map(([name]) => name)).toEqual(
-      expect.arrayContaining(['send_attachment', 'analyze_image', 'recent_messages', 'memory_recall']),
+      expect.arrayContaining([
+        'send_attachment',
+        'analyze_image',
+        'recent_messages',
+        'memory_recall',
+        'read_uploaded_file',
+      ]),
     );
   });
 
@@ -313,6 +323,7 @@ describe('声明了 scoped 的工具', () => {
       toolOnebot: await scopedOf(toolOnebot, {}, onebotOnline),
       memoryHistory: await scopedOf(memoryHistory, {}, memoryAndModel),
       memoryVector: await scopedOf(memoryVector, {}, vectorBackends),
+      fileReader: await scopedOf(fileReader),
     }).toEqual({
       system: [
         'cd',
@@ -349,6 +360,7 @@ describe('声明了 scoped 的工具', () => {
       ],
       memoryHistory: ['recent_messages'],
       memoryVector: ['memory_recall'],
+      fileReader: ['read_uploaded_file'],
     });
   });
 });

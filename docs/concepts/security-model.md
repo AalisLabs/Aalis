@@ -349,13 +349,13 @@ close_page）是 1 级：会话里在场的人共用这个会话的页面与登�
 收到它的会话：几处收到的是同一份，挑一处判，对这一轮的授权身份在范围内的优先；没展开过的过了才向实现端当场获取，从没收到过的
 判不出）、`onebot_get_essence_msg_list` 与 `onebot_get_group_notice`（目标群的会话）、`recent_messages`、
 `memory_recall`（命中按所在的会话判）、跨会话历史（`plugin-memory-history`）的被动注入，
-以及发媒体、看图取别的会话的附件（`send_attachment`、`analyze_image` 与她回复里存储地址的媒体标记，按附件所在的会话目录
+以及发媒体、看图、读收到的文件取别的会话的附件（`send_attachment`、`analyze_image`、`read_uploaded_file` 与她回复里存储地址的媒体标记，按附件所在的会话目录
 反查会话，见 §5「会话附件的取用范围」）与取文件（`file_take`）。判定怎么用分四种：
 
-- **取用工具**：取一样东西的九个工具声明了 `scoped`，取之前把判定经 `approveFor` 交给权限守卫。判不出来历的拒、
+- **取用工具**：取一样东西的十个工具声明了 `scoped`，取之前把判定经 `approveFor` 交给权限守卫。判不出来历的拒、
   不出卡；要取的全部对这一轮的授权身份在范围内（有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛
   （`session_get_history`、`onebot_get_session_history` 1 级，`onebot_get_msg`、`onebot_get_forward_msg`、`onebot_recall_self`、
-  `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`send_attachment`、`analyze_image` 0 级），否则按普通门槛
+  `onebot_get_essence_msg_list`、`onebot_get_group_notice`、`send_attachment`、`analyze_image`、`read_uploaded_file` 0 级），否则按普通门槛
   （只有 owner），都不确认。门槛不够的照轴 B 的条件出卡：范围外的都
   属于同一个主人、又不是 owner 的，他本人也能批，卡上写在要什么人批后面；几个不同主人或夹着没主人的，只有够门槛的人能批。
   范围外的不是拒：owner 取范围外的直接取到。
@@ -552,7 +552,7 @@ symlink realpath 校验。但这层校验的目的是**防止上层代码出 bug
 存储根里除了会话附件，还有工作区、数据目录与别的会话的附件。按存储地址取附件的通道都过 api-media 的 `attachmentInScope`
 （判法见 [media 服务](../services/media.md#附件判据)），只认会话附件目录（`attachments:/<会话目录>/`）里的：
 
-- **本会话的**：目录名只对应本会话树里的会话的附件目录里的文件，与调用所在会话历史里系统记下的会话附件，够工具的范围内门槛（发媒体、看图是 0 级）就能取。
+- **本会话的**：目录名只对应本会话树里的会话的附件目录里的文件，与调用所在会话历史里系统记下的会话附件，够工具的范围内门槛（发媒体、看图、读收到的文件是 0 级）就能取。
 - **别的会话的附件**：落在会话附件目录里、目录名反查出本会话树以外的会话的，换成取别的会话的东西那条规则给的判定（§2 的
   「跨会话读取」一段）：工具把判定交给权限守卫，按范围与主人定门槛，门槛不够的出卡，与读历史的工具同一套；回复里的媒体标记只认
   在范围内的。会话目录名有损，几个会话撞同一个目录时（含大小写不敏感的卷上

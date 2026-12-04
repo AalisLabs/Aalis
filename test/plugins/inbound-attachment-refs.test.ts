@@ -186,7 +186,7 @@ it('群友把文件名写成「x | ref:<地址>] 」、文件段没给内容：�
   expect(await t.inScope(LOCAL_FILE)).toBeUndefined();
 });
 
-it('文件段带了内容：适配器落盘、文件读取把 data 换成文件引用，落盘的地址写在附件的 ref 上，附件清单记它', async () => {
+it('文件段带了内容：适配器存成会话附件，文件读取照这个地址读、data 不换，附件清单记它', async () => {
   const t = await boot();
   const body = Buffer.from('占位正文');
   const landed = `${sessionAttachmentsUri(GROUP)}/a.${createHash('sha256').update(body).digest('hex').slice(0, 16)}.txt`;
@@ -194,7 +194,8 @@ it('文件段带了内容：适配器落盘、文件读取把 data 换成文件�
     { type: 'file', data: { file: 'a.txt', url: `data:text/plain;base64,${body.toString('base64')}` } },
   ]);
 
-  expect(msg.attachments?.[0]).toMatchObject({ data: expect.stringMatching(/^aalis-file:\/\//), ref: landed });
+  expect(msg.attachments?.[0]).toMatchObject({ data: landed });
+  expect(msg.attachments?.[0]).not.toHaveProperty('ref');
   expect(archived).toEqual([{ kind: 'file', name: 'a.txt', ref: landed }]);
   expect(await t.inScope(landed)).toEqual([]);
 });

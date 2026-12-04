@@ -137,7 +137,7 @@ describe('归档', () => {
           { kind: 'file', name: '报告.txt', data: 'workspace:/up/报告.txt' },
           { kind: 'file', name: '笔记.md', data: 'data:text/markdown;base64,AAAA' },
           { kind: 'audio', data: 'file:///tmp/a.wav' },
-          { kind: 'file', name: 'b.txt', data: 'aalis-file://0123abcd', ref: 'workspace:/up/b.txt' },
+          { kind: 'file', name: 'b.txt', data: 'zz-private://0123abcd', ref: 'workspace:/up/b.txt' },
           { kind: 'file', name: 'c.txt', data: 'nowhere:/c.txt', ref: 'nowhere:/d.txt' },
         ],
         _attachmentDescriptions: [

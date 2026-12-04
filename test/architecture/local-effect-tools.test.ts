@@ -33,6 +33,10 @@ const REGISTERED: Record<string, { kinds: Kind[]; why: string }> = {
     kinds: ['process'],
     why: '合成动图的 ffmpeg 是插件自己定的命令与参数，输入输出在它自己建的临时目录里，不收模型给的命令或本机路径',
   },
+  'plugin-file-reader/src/index.ts': {
+    kinds: ['reach'],
+    why: 'read_uploaded_file 读别的会话收到的文件按取用范围交判定，不碰本机',
+  },
   'plugin-image-sender/src/index.ts': {
     kinds: ['reach'],
     why: 'send_attachment 的 path 与回复里写本机路径的媒体标记按读交判定；会话里的媒体按取用范围交判定',

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { events } from '../../packages/api-events/src/index.js';
 import { hooks } from '../../packages/api-hooks/src/index.js';
+import { sessionAttachments, sessionAttachmentsUri } from '../../packages/api-media/src/index.js';
 import { sessionManager } from '../../packages/api-session-manager/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { webuiServer } from '../../packages/api-webui/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
-import fileReaderPlugin, { computeFileId } from '../../packages/plugin-file-reader/src/index.js';
+import fileReaderPlugin from '../../packages/plugin-file-reader/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import type { IncomingMessage } from '../../packages/schema-message/src/index.js';
 import { png } from '../fixtures/file-heads.js';
@@ -15,12 +15,14 @@ import { memoryStorage } from '../fixtures/memory-files.js';
 import { registerNetwork } from '../fixtures/network.js';
 import { type PageHost, pageHost } from '../fixtures/page-host.js';
 import { sessionInfoOf } from '../fixtures/rooms.js';
+import { sessionAttachmentsOver } from '../fixtures/session-attachments.js';
 import { sessionTableManager } from '../fixtures/session-table.js';
 
 // ════════════════════════════════════════════════════════════
-// file-reader 的会话面板「上传的文件」：取代宿主写死的文件标签。只在本会话有上传文件时出现，列出本会话的文件，
-// 行动作删除；文件增删后带会话 id 推 invalidate，只有那个会话的面板重取。数据由 file-reader 从自己的存储读。
-// 上传走插件挂在输入阶段（agent:input:before）的处理；页面经 webui-server 的真实登记表登记与调用。
+// file-reader 的会话面板「上传的文件」：取代宿主写死的文件标签。只在本会话收到过文件时出现，列出本会话附件里种类是文件的
+// （不列图片等别的种类，也不列元信息与说明），行动作删除；收到文件与删除后带会话 id 推 invalidate，只有那个会话的面板重取。
+// 数据经会话附件服务取（接在用例的内存存储上）。上传走插件挂在输入阶段（agent:input:before）的处理；页面经 webui-server 的
+// 真实登记表登记与调用。
 // ════════════════════════════════════════════════════════════
 
 const ROOM = 'onebot:10000:group:20001';
@@ -37,32 +39,31 @@ afterEach(async () => {
 interface BootOptions {
   /** 存储删除这些地址时抛 EPERM（如 Windows 上文件被占用） */
   refuse?: (uri: string) => boolean;
-  /** 激活前就在盘上的文件 */
-  seed?: Record<string, string>;
-  config?: Record<string, unknown>;
 }
 
 /** `files` 是盘上内容，测试可以直接改 */
-async function boot({ refuse, seed = {}, config = {} }: BootOptions = {}) {
+async function boot({ refuse }: BootOptions = {}) {
   const app = new App({ logLevel: 'error' });
   const pages = pageHost({ sessions: id => sessionInfoOf(id) });
   running.push({ app, pages });
   await registerHubs(app);
-  const host = app.bind({ provide, events, hooks });
-  const files = new Map<string, string | Uint8Array>(Object.entries(seed));
-  const store: StorageService = memoryStorage(files);
-  host.provide.use(storage, {
-    ...store,
+  const host = app.bind({ provide, hooks, sessionAttachments });
+  const files = new Map<string, string | Uint8Array>();
+  const base: StorageService = memoryStorage(files);
+  const store = {
+    ...base,
     async delete(uri: string) {
       if (refuse?.(uri))
         throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${uri}'`), { code: 'EPERM' });
-      return store.delete(uri);
+      return base.delete(uri);
     },
-  } as StorageService);
+  } as StorageService;
+  host.provide.use(storage, store);
+  host.provide.use(sessionAttachments, sessionAttachmentsOver(store));
   host.provide.use(webuiServer, pages.service);
   host.provide.use(sessionManager, sessionTableManager([]));
   await registerNetwork(app);
-  await app.plugin(fileReaderPlugin, config);
+  await app.plugin(fileReaderPlugin, {});
   const upload = async (sessionId: string, name: string, content: string | Buffer) => {
     const data = Buffer.from(content);
     const message: IncomingMessage = {
@@ -74,13 +75,13 @@ async function boot({ refuse, seed = {}, config = {} }: BootOptions = {}) {
       ],
     };
     await host.hooks.use.run('agent:input:before', { message }, async () => undefined);
-    return computeFileId(sessionId, data);
+    return message.attachments?.[0]?.data ?? '';
   };
   return { host, pages, files, upload };
 }
 
 describe('会话面板「上传的文件」', () => {
-  it('过登记门槛，是会话面板；没上传过文件的会话不出现，上传后出现并推带会话 id 的 invalidate', async () => {
+  it('过登记门槛，是会话面板；没收到过文件的会话不出现，收到后出现并推带会话 id 的 invalidate', async () => {
     const { pages, upload } = await boot();
     expect(pages.logs).toEqual([]);
     expect(toSource(pages.view('uploads'))).toMatchObject({
@@ -99,12 +100,15 @@ describe('会话面板「上传的文件」', () => {
     expect(await pages.panels(OTHER)).toEqual([]);
   });
 
-  it('只列本会话的文件：名字、大小、类型与上传时间', async () => {
-    const { pages, upload } = await boot();
-    const id = await upload(ROOM, 'notes.txt', '正文');
+  it('只列本会话附件里的文件：地址、名字、大小、类型与收到的时间；图片等别的种类不列', async () => {
+    const { host, pages, upload } = await boot();
+    const ref = await upload(ROOM, 'notes.txt', '正文');
     await upload(OTHER, 'other.txt', '别处');
+    const attachments = host.sessionAttachments.use;
+    const image = await attachments.write(ROOM, { kind: 'image', bytes: png(), name: 'pic.png' }, { from: 'onebot' });
+    expect(image.startsWith(`${sessionAttachmentsUri(ROOM)}/`)).toBe(true);
     expect(toSource(await pages.data('uploads', 'files', { sessionId: ROOM }))).toEqual([
-      { id, name: 'notes.txt', size: 6, format: '文本', uploadedAt: expect.any(Number) },
+      { id: ref, name: 'notes.txt', size: 6, format: '文本', uploadedAt: expect.any(Number) },
     ]);
   });
 
@@ -137,7 +141,7 @@ describe('会话面板「上传的文件」', () => {
 
   it('删除：存储删不掉时回失败并写明原因，文件留在面板里可以重试', async () => {
     let locked = true;
-    const { pages, upload } = await boot({ refuse: uri => locked && !uri.endsWith('.meta.json') });
+    const { pages, upload } = await boot({ refuse: uri => locked && !uri.endsWith('.json') });
     const id = await upload(ROOM, 'notes.txt', '正文');
     expect(toSource(await pages.act('uploads', 'deleteUpload', { rowKey: id, sessionId: ROOM }))).toEqual({
       status: 500,
@@ -152,46 +156,16 @@ describe('会话面板「上传的文件」', () => {
     expect(await pages.data('uploads', 'files', { sessionId: ROOM })).toEqual([]);
   });
 
-  it('删除：盘上的数据文件已经不在时当作删掉了', async () => {
+  it('删除：面板列出之后盘上的附件被删掉了，照样当作删掉了', async () => {
     const { pages, files, upload } = await boot();
     const id = await upload(ROOM, 'notes.txt', '正文');
-    for (const uri of [...files.keys()]) if (uri.endsWith(`${id}.txt`)) files.delete(uri);
+    expect(await pages.data('uploads', 'files', { sessionId: ROOM })).toMatchObject([{ id }]);
+    files.delete(id);
     expect(toSource(await pages.act('uploads', 'deleteUpload', { rowKey: id, sessionId: ROOM }))).toEqual({
       status: 200,
       body: { message: '已删除 notes.txt' },
     });
-  });
-
-  it('会话删除时逐个清理：一个文件删不掉不拦后面的，删不掉的留在索引里', async () => {
-    let stuck = '';
-    const { host, pages, upload } = await boot({ refuse: uri => stuck !== '' && uri.includes(stuck) });
-    stuck = await upload(ROOM, 'stuck.txt', '占用中');
-    await upload(ROOM, 'loose.txt', '可删');
-    await host.events.use.emit('session:deleted', ROOM);
-    const left = await pages.data<Array<{ id: string }>>('uploads', 'files', { sessionId: ROOM });
-    expect(left.map(row => row.id)).toEqual([stuck]);
-  });
-
-  it('过期清理：先到期的那个删不掉，不拦后面到期的', async () => {
-    const dir = `pluginData:/file-reader/${ROOM.replace(/:/g, '_')}`;
-    const seed: Record<string, string> = {};
-    for (const [id, uploadedAt] of [
-      ['stuck', 1],
-      ['loose', 2],
-    ] as const) {
-      seed[`${dir}/${id}.txt`] = 'x';
-      seed[`${dir}/${id}.meta.json`] = JSON.stringify({
-        id,
-        name: `${id}.txt`,
-        format: '文本',
-        size: 1,
-        sessionId: ROOM,
-        uploadedAt,
-      });
-    }
-    const { pages } = await boot({ refuse: uri => uri.includes('/stuck'), seed, config: { retentionDays: 1 } });
-    const left = await pages.data<Array<{ id: string }>>('uploads', 'files', { sessionId: ROOM });
-    expect(left.map(row => row.id)).toEqual(['stuck']);
+    expect(await pages.data('uploads', 'files', { sessionId: ROOM })).toEqual([]);
   });
 });
 
@@ -215,8 +189,6 @@ describe('会话面板「上传的文件」按读者的语言', () => {
     const rows = await pages.data<Array<{ name: string; format: string }>>('uploads', 'files', { sessionId: ROOM });
     expect(Object.fromEntries(rows.map(row => [row.name, renderIn(row.format, language)]))).toEqual(expected.formats);
     const failed = await pages.act('uploads', 'deleteUpload', { rowKey: id, sessionId: ROOM });
-    expect(renderIn((failed.body as { error: string }).error, language)).toBe(
-      expected.deleteFailed(`pluginData:/file-reader/${ROOM.replace(/:/g, '_')}/${id}.txt`),
-    );
+    expect(renderIn((failed.body as { error: string }).error, language)).toBe(expected.deleteFailed(id));
   });
 });

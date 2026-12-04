@@ -554,6 +554,10 @@ const REMOVED: Array<[string, string]> = [
   ['mediaInScope', '媒体判据，改名 attachmentInScope'],
   ['historyMediaRefs', '历史里系统记下的引用，改名 historyAttachmentRefs'],
   ['tmp:/browser', '浏览器截图的临时目录：截图写进会话附件'],
+  ['aalis-file://', 'file-reader 自己的文件引用：收到的文件存成会话附件，按附件地址取'],
+  ['computeFileId', 'file-reader 按会话加盐的文件 ID：按附件地址取'],
+  ['lruMaxTotalMB', 'file-reader 自己的存储总量上限：保留期归会话附件服务'],
+  ['.meta.json', 'file-reader 自己的元信息文件：会话附件的元信息是同名加 .json'],
 ];
 
 /** [事件名, 删掉的是什么]：core 自带的事件。不论引号、反引号都不能再出现 */

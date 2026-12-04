@@ -52,7 +52,7 @@ const configSchema = defineConfig({
 });
 
 /**
- * 能当地址的写法：网址，以及根是存储根之一的存储地址。预处理换上的私有引用（形似存储地址、根不是存储根）与相对路径不算
+ * 能当地址的写法：网址，以及根是存储根之一的存储地址。形似存储地址而根不是存储根的与相对路径不算
  */
 function addressOf(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -60,8 +60,8 @@ function addressOf(value: string | undefined): string | undefined {
 }
 
 /**
- * 一个入站附件的地址：取它的 data；data 不是地址（内联数据、本机路径、预处理换上的私有引用）时，取预处理时写在附件 ref 上的
- * 落盘地址（如媒体识别把上传的图片落盘后、文件读取把 data 换成文件引用前写的）
+ * 一个入站附件的地址：取它的 data；data 不是地址（内联数据、本机路径）时，取预处理时写在附件 ref 上的落盘地址（如媒体识别
+ * 把上传的图片存下后写的）
  */
 function attachmentAddress({ data, ref }: MessageAttachment): string | undefined {
   return addressOf(data) ?? addressOf(ref);

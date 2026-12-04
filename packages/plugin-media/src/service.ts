@@ -724,9 +724,9 @@ export class MediaServiceImpl implements MediaService {
       }),
     );
     await this.caps.events.use.emit('media:processed', { sessionId: msg.sessionId, report });
-    // 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件
-    // 换成 aalis-file:// 引用、写好文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段
-    // 不一定等它），整表覆盖会把引用改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType 与
+    // 写回交来的消息对象：只补不换，都按写回这一刻的对象读。识别期间 file-reader 可能已把文件附件的 data
+    // 换成存成的附件地址、写好文件描述（输入阶段中间件的先后取决于登记方的位次，file-reader 在前；一到就开始的识别，输入阶段
+    // 不一定等它），整表覆盖会把地址改回原始数据、把文件描述冲掉。attachments 逐项只补 mimeType 与
     // 落盘的地址（ref），描述只填本插件写了的位（文件、直通音频等保留已有值）
     const writeBack = (target: IncomingMessage) => {
       target.attachments = (target.attachments ?? []).map((a, i) => ({

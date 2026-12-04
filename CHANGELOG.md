@@ -273,6 +273,7 @@
 - @aalis/plugin-draw：图片与动图（连同检查帧）存成调用所在会话的附件，文件名是 `draw.<内容哈希>.png` 等（检查帧 `draw-frame.…`），新可选依赖 `session-attachments`，去掉可选依赖 `hooks` 与 `contributions`；不再登记清理类型。
 - @aalis/plugin-image-sender：`send_attachment` 的 `path` 拷成调用所在会话的附件、回复里本机路径的标记拷成目标会话的附件（都带原文件名），新可选依赖 `session-attachments`，不在时本机文件发不出；去掉可选依赖 `contributions`，不再登记清理类型、不再自己清拷贝。
 - @aalis/plugin-tool-browser（破坏性）：截图存成调用所在会话的附件，原先在 `tmp:/browser/<会话目录>/` 下。可选依赖 `storage` 换成 `session-attachments`，不在时截图只随结果交给接得住图的调用方。
+- @aalis/plugin-file-reader（破坏性）：收到的文件是会话附件，不再另存一份到插件数据里：data URL、网址与别的根里的存储地址来的经会话附件服务存（带原文件名，元信息记这条消息的平台与发来的人），附件的 `data` 换成附件地址，不再另写 `ref`；已经是会话附件的不另存。删掉自己的文件 ID（`aalis-file://` 引用）、内存索引、提取结果的缓存、删会话时的清理与配置 `retentionDays`、`lruMaxTotalMB`：保留期归会话附件服务。三个工具的参数 `fileId` 换成 `ref`（附件地址），附件描述与文件清单里的 `(ID: …)` 换成附件地址；`read_uploaded_file` 过附件判据，别的会话的交取用判定（声明 `scoped`，普通门槛 `owner`、范围内 0 级），`list_uploaded_files` 与会话面板列这个会话的会话附件里种类是文件的，`delete_uploaded_file` 与面板的删除只删这个会话自己的。新声明必需服务 `session-attachments`，去掉 `events`，新可选依赖 `memory`。
 - @aalis/plugin-webui-server：页面单元格的下载句柄照旧只按根判，`attachments` 根里的签发。
 - @aalis/api-reach、@aalis/plugin-reach（破坏性）：`ReachPaths` 加 `attachments`，宿主控制面与拒读清单里各单列一条：会话附件的目录链接到数据目录外时，那里同样写要问、读要问，不能当附加目录。触及向存储要它的位置。
 

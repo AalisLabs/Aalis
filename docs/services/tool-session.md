@@ -3,7 +3,7 @@
 > 受众：编写或消费「按会话隔离的工具状态」的第三方插件作者。
 > 先读 [服务模型](../concepts/service-model.md) 与 [惰性服务访问](../concepts/lazy-service-access.md)；本文是它们在「会话历史读取」这个具体服务上的落点。
 
-文件名 `tool-session` 是历史上的分组名，Aalis 里没有名为 `'tool-session'` 的服务：本文讲的是 `session-history` 服务（按会话 id 读历史），契约 `@aalis/api-session-history`，实现 `@aalis/plugin-tool-session`。它遵循「`sessionId` 是会话隔离边界」这一约束，见 [§8 会话隔离](#session-isolation)。用户上传的文件不经服务取用，只经 [plugin-file-reader](../plugins/plugin-file-reader.md) 自己的工具与会话面板给出。
+文件名 `tool-session` 是历史上的分组名，Aalis 里没有名为 `'tool-session'` 的服务：本文讲的是 `session-history` 服务（按会话 id 读历史），契约 `@aalis/api-session-history`，实现 `@aalis/plugin-tool-session`。它遵循「`sessionId` 是会话隔离边界」这一约束，见 [§8 会话隔离](#session-isolation)。用户上传的文件是会话附件（见 [media 服务的「会话附件」](./media.md#会话附件)），不经这个服务取用。
 
 ## 1. 定位
 
