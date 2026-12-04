@@ -270,7 +270,7 @@ socket.onmessage = event => {
 | 事件 | 来源 | 推给谁 |
 |---|---|---|
 | `log` | `host-logs` 送来的每条新日志（本插件激活时订阅，随激活撤回；Node 宿主送的与写进 `logs/latest.log` 的是同一份） | 发过 `log.subscribe`、还没退订的连接，只推符合它订阅时的筛选的 |
-| `plugins.changed` | 插件状态可能变了时（`plugins.watch`）；页面登记表的每次登记与撤回 | 全部 `/admin` 连接 |
+| `plugins.changed` | 插件状态可能变了时（`plugins.watch`）；宿主配置文档变了时（`hostConfig.watch`）；页面登记表的每次登记与撤回 | 全部 `/admin` 连接 |
 | `page.invalidate` | 插件调页面的 `invalidate`，以及页面登记时（插件重载后打开着的页面换成新一次激活的数据）；按实例、页面、组件与会话合并：同一组第一次立即推，一秒内再来的并成窗口结束时的一次 | 全部 `/admin` 连接 |
 | `layout.changed` | `POST /api/layout` 改动了记录（没有变化的操作不推） | 全部 `/admin` 连接 |
 | `attention.changed` | 审批推出或结算（`approval:created`、`approval:settled`）；提示的登记、替换与撤回（撤回已被替换的那次登记不算）；插件状态可能变了时（`plugins.watch`）与配置文档改了时（host-config 的 `watch`），插件故障与上一次推送时不同（别的插件启停这类与故障无关的变化不推） | 全部 `/admin` 连接 |

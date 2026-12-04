@@ -9,7 +9,7 @@ const SOURCE = {
     '每百万 token 的价格：键是模型 id，值依次写输入、缓存命中、输出三个价，用逗号隔开，如 deepseek-chat 写 2, 0.5, 8。填了才有费用一列，没填单价的模型不算进费用',
   currencyLabel: '币种',
   currencyDescription: '费用一列标的币种，只用于显示',
-  badPrice: '单价「{model}」要写成输入、缓存命中、输出三个价，用逗号隔开，在 WebUI 或配置文件中改正后生效',
+  badPrice: '单价「{model}」要写成输入、缓存命中、输出三个价，用逗号隔开，改正后生效',
   ledgerUnreadable: '用量账本 {file} 读不出来：检查它的读写权限；要从空账本开始就把它移走后重载本插件 ← {error}',
   instanceLabel: '{name}（{instance}）',
   empty: '还没有模型调用的记录',

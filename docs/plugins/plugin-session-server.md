@@ -60,6 +60,7 @@ definePlugin({
     authority: optional(authority),
     tools: optional(tools),
     backgroundTasks: optional(backgroundTasks),
+    i18n: optional(i18n),
     reach: optional(reach),
     contributions: optional(contributions),
     services,
@@ -71,8 +72,7 @@ definePlugin({
 - `sessionManager`：会话表与增删改都经它；审批按会话的根会话的机器人账号认限定了账号的接入。
 - `sessionSettings`：会话设置的管理面：设置的各行、各层、写入与写过的各处，建子会话时写下的那一层；缺席时这些方法与建子会话回 `unsupported`。
 - `document`（宿主配置的只读窄面）：宿主配置文档变了（它的 `watch`）也推 `session/config/changed`。
-- `storage`：已读记录的落点；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的种类挡掉插件状态与日志。
-- `paths`：审批的审计写在数据目录的 `state/audit/approvals.jsonl`。
+- `storage`：已读记录的落点；发来的附件存在会话媒体目录里；签发文件句柄时按存储根的名字挡掉插件状态与日志；审批的审计写在 `data:/audit/approvals.jsonl`（见下文「审计」）。
 - `memory`：历史从存档归并。
 - `hooks`：`agent:turn:before` 判运行中、拼出在途回合的条目；`agent:turn:after` 记下结局；`agent:reply:before` 切分重试的几版回复；`agent:tool:after` 把审批的结算、「已发出」、「回合停止时还没结束」、退出码与转到后台的任务 id 写进工具结果的元数据；`memory:clear` 清存下的附件（见下文「发来的附件」），清掉消息历史之后通知订阅的客户端重新取快照。
 - `plugins`：房间分组的组名取适配器实例的显示名。
@@ -82,6 +82,7 @@ definePlugin({
 - `authority`：判说话人与结算的应答人是不是 owner；缺席时都不是。审批谁能批由发起方给（第一方的执行守卫用权限服务判）。
 - `tools`：工具定义上声明的展示种类；缺席时工具卡与后台任务都没有 `display`，审批卡逐字列出全部参数。
 - `backgroundTasks`：后台任务的列表、增量、取输出与停止，摘要里在跑的后台任务数，工具卡的 `taskId`；缺席时摘要只按子会话的回合算 `background`，`background/list`、`output`、`stop` 回 `unsupported`。
+- `i18n`：出帧里的文字对象按全局层的语言渲染（见上文「出帧的文字」）；缺席时按原文。
 - `reach`：登记工作区时判目录（`checkDir`），各组里的主目录（`homeOf`），增删工作区的附加目录（`addDir`、`removeDir`）；缺席时 `workspace/add`、`workspace/dirs/add`、`workspace/dirs/remove` 回 `unsupported`，各组不带 `dirs`，功能位 `workspaces` 为假。
 - `contributions`：登记存下的附件所属的四种清理类型（`memory:clear-type`），`/clear -t` 才选得中；缺席时登记排队。
 - `services`：取宿主身份，发来的附件的登记按宿主共用（见下文「发来的附件」的「清理」）。

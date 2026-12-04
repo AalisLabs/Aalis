@@ -202,6 +202,11 @@ async function disablePersistently(id: string): Promise<boolean> {
 | plugin-mcp-client | `mcp_set_server_enabled` 经 `applyPluginConfig` 改配置并落盘 | 工具返回失败，不改运行态 |
 | plugin-package-manager | 卸载后清掉禁用标记，选了同时删除配置时删配置块 | 不整理 |
 | plugin-session-settings | 写全局层（插件配置与本插件偏好）、平台档与平台类型档（`sessionConfig`） | 这三层写不了，平台档与平台类型档为空 |
+| plugin-doctor | 体检读服务偏好（`services.preferences`）与引用了不存在的密钥的实例（`config.secrets`，`danglingSecrets`） | 这两项不报 |
+| plugin-i18n（只读窄面） | 文档变了时重查语言设置的提示 | 不随文档重查 |
+| plugin-session-server（只读窄面） | 文档变了时推 `session/config/changed` | 不推 |
+| plugin-trigger-policy（只读窄面） | 文档变了时按新的全局层重排平台级空闲触发 | 不随文档重排 |
+| 按会话读字段的插件（agent、reach、会话管理等，声明 `document: optional(ownHostConfig)`） | 交给会话设置的读取器，取可按会话覆盖的字段的全局层 | 全局值取运行态配置里的同名键 |
 
 ## 相关
 
