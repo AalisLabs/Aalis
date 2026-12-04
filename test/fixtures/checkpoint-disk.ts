@@ -17,6 +17,7 @@ export const CREDENTIAL = Object.freeze({}) as ReachCredential;
  * 用户文件是真实路径。存储地址的各方法不快照；`local(credential)` 交出本机文件视图，它的写入、删除与移动复刻 storage-local
  * 的写前快照（每次实际改动前调 beforeMutate），`opened` 记下开视图用的凭据。
  * `unreadable` 里的路径「存在但读不出来」：读取抛错；`warns` 收集服务记的告警。
+ * 用例里的会话与回合 id 只用小写字母、数字与 `-`：这样的 id 目录名就是它本身，soleTurnId、manifestOf 与 blobOf 照 id 拼地址。
  */
 export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } = {}) {
   const disk = new Map<string, string>();
@@ -97,7 +98,14 @@ export function makeCheckpointService({ keepTurns = 0 }: { keepTurns?: number } 
         entries: [...names].map(([name, isDirectory]) => ({ name, isDirectory, uri: `${prefix}${name}` })),
       };
     },
-    stat: async () => ({ mtime: new Date().toISOString() }),
+    /** 有这个键是文件，有以它加 / 开头的键是目录，都没有抛「不存在」；unreadable 里的抛权限被拒 */
+    stat: async (uri: string) => {
+      if (unreadable.has(uri)) throw new Error('EACCES: permission denied');
+      const mtime = new Date().toISOString();
+      if (disk.has(uri)) return { isDirectory: false, size: Buffer.byteLength(disk.get(uri) as string), mtime };
+      if ([...disk.keys()].some(key => key.startsWith(`${uri}/`))) return { isDirectory: true, size: 0, mtime };
+      throw Object.assign(new Error(`ENOENT: ${uri}`), { code: 'ENOENT' });
+    },
     local: (credential: ReachCredential) => {
       opened.push(credential);
       return files;

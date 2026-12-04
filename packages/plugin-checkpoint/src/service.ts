@@ -8,7 +8,7 @@ import type {
 } from '@aalis/api-checkpoint';
 import type { MemoryService } from '@aalis/api-memory';
 import type { ReachCredential } from '@aalis/api-reach';
-import { isStorageNotFound, isStorageUri, type StorageService } from '@aalis/api-storage';
+import { isStorageNotFound, isStorageUri, type StorageEntry, type StorageService } from '@aalis/api-storage';
 import type { Logger, ServiceSelection } from '@aalis/core';
 import { configError } from '@aalis/schema-config';
 import { type TextRef, textOf, toSource } from '@aalis/schema-i18n';
@@ -148,13 +148,18 @@ export class CheckpointServiceImpl implements CheckpointService {
     }
   }
 
-  /** 进程退出前提交所有活跃回合，避免未结束回合丢失。 */
+  /**
+   * 进程退出前提交所有活跃回合，避免未结束回合丢失。几轮一起提交：每一轮同步进提交途中的表，先提交完的那一轮触发的回收不会把
+   * 还没轮到的当成崩溃留下的删掉
+   */
   async flushAll(): Promise<void> {
     const active = [...this.turns.values()];
     this.turns.clear();
-    for (const turn of active) {
-      await this.commitTurn(turn).catch(err => this.logger.warn(`flush 回合失败: ${(err as Error).message}`));
-    }
+    await Promise.all(
+      active.map(turn =>
+        this.commitTurn(turn).catch(err => this.logger.warn(`flush 回合失败: ${(err as Error).message}`)),
+      ),
+    );
   }
 
   /** 提交一个回合（{@link persistTurn}），途中记在 {@link committing} 里 */
@@ -308,34 +313,44 @@ export class CheckpointServiceImpl implements CheckpointService {
    * 在清单落盘之前就已记下、备份已写好
    */
   private async sessionTurns(sessionId: string): Promise<TurnManifest[]> {
-    const live = [...[...this.turns.values()].map(turn => turn.manifest), ...this.committing];
-    const all = [...(await this.manifests(sessionId)), ...live.filter(m => m.sessionId === sessionId)];
+    const all = [...(await this.manifests(sessionId)), ...this.live().filter(m => m.sessionId === sessionId)];
     return [...new Map(all.map(m => [m.turnId, m])).values()];
+  }
+
+  /** 还在跑的与提交途中的回合（各在一张表里，同一轮不会两边都有） */
+  private live(): TurnManifest[] {
+    return [...[...this.turns.values()].map(turn => turn.manifest), ...this.committing];
   }
 
   /** 某会话已提交回合的清单，读不出来的回合跳过（并留痕） */
   private async manifests(sessionId: string): Promise<TurnManifest[]> {
-    const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
-    let entries: string[];
-    try {
-      const listed = await this.storage.list(sessionDir);
-      entries = listed.entries.filter(e => e.isDirectory).map(e => e.name);
-    } catch (err) {
-      // 目录不存在即该会话还没有检查点；其它失败（storage 不在线、权限被拒）要留痕，不能静默成空列表
-      this.readFailed(sessionDir, '列出回合失败', err);
-      return [];
-    }
-    this.readFailures.delete(sessionDir);
     const manifests: TurnManifest[] = [];
-    for (const turnId of entries) {
-      const manifest = await this.getManifest(sessionId, turnId);
+    for (const dir of await this.turnDirs(sessionId)) {
+      const manifest = await this.readManifest(joinUri(dir.uri, 'manifest.json'));
       if (manifest) manifests.push(manifest);
     }
     return manifests;
   }
 
-  async getManifest(sessionId: string, turnId: string): Promise<TurnManifest | null> {
-    const uri = joinUri(this.turnDir(sessionId, turnId), 'manifest.json');
+  /** 某会话目录下的各回合目录（按地址读，不把目录名当回合 id 再编一遍）；列不出来的当作没有 */
+  private async turnDirs(sessionId: string): Promise<StorageEntry[]> {
+    const sessionDir = joinUri(this.cfg.rootUri, encodeSegment(sessionId));
+    try {
+      const listed = await this.storage.list(sessionDir);
+      this.readFailures.delete(sessionDir);
+      return listed.entries.filter(e => e.isDirectory);
+    } catch (err) {
+      // 目录不存在即该会话还没有检查点；其它失败（storage 不在线、权限被拒）要留痕，不能静默成空列表
+      this.readFailed(sessionDir, '列出回合失败', err);
+      return [];
+    }
+  }
+
+  getManifest(sessionId: string, turnId: string): Promise<TurnManifest | null> {
+    return this.readManifest(joinUri(this.turnDir(sessionId, turnId), 'manifest.json'));
+  }
+
+  private async readManifest(uri: string): Promise<TurnManifest | null> {
     try {
       const raw = await this.storage.readFile(uri, 'utf-8');
       const manifest = JSON.parse(String(raw)) as TurnManifest;
@@ -578,19 +593,37 @@ export class CheckpointServiceImpl implements CheckpointService {
 
   // ──────────── GC ────────────
 
-  /** 提交回合后清理：这个会话超出 keepTurns 的最旧回合连同备份删掉；会话目录超出 keepSessions 时删最旧的会话 */
+  /**
+   * 提交回合后清理这个会话：没有清单的回合目录（进程崩溃或被杀时在跑的回合只落下了备份）删掉，清单读不出的留着排查；超出
+   * keepTurns 的最旧回合连同备份删掉。会话目录超出 keepSessions 时删最旧的会话。每次提交都读一遍这个会话的清单（最多
+   * keepTurns + 1 份），GC 在提交后异步跑，不拖回合
+   */
   private async gc(sessionId: string): Promise<void> {
-    if (this.cfg.keepTurns > 0) {
-      // 只数已提交的回合（有清单的），还在跑的回合目录里只有备份、没有清单，不算也不删。每次提交都读一遍这个会话的清单
-      // （最多 keepTurns + 1 份），GC 在提交后异步跑，不拖回合
-      for (const turn of (await this.listTurns(sessionId)).slice(this.cfg.keepTurns)) {
-        try {
-          await this.storage.delete(this.turnDir(sessionId, turn.turnId));
-        } catch (err) {
-          // 同一会话的几次清理撞在一起时可能删同一个回合，已不在就是删过了
-          if (!isStorageNotFound(err)) this.logger.warn(`GC 删除回合 ${turn.turnId} 失败: ${(err as Error).message}`);
-        }
+    const remove = async (dir: StorageEntry) => {
+      try {
+        await this.storage.delete(dir.uri);
+      } catch (err) {
+        // 同一会话的几次清理撞在一起时可能删同一个回合，已不在就是删过了
+        if (!isStorageNotFound(err)) this.logger.warn(`GC 删除回合 ${dir.name} 失败: ${(err as Error).message}`);
       }
+    };
+    const dirs = await this.turnDirs(sessionId);
+    // 在跑的与提交途中的回合还没有清单，不删。列出之后再看这两张表：列出时已有目录、此刻又不在表里的回合已经提交完，清单在就读得到
+    const live = new Set(this.live().map(m => encodeSegment(m.turnId)));
+    const committed: Array<{ dir: StorageEntry; startedAt: number }> = [];
+    for (const dir of dirs.filter(d => !live.has(d.name))) {
+      const uri = joinUri(dir.uri, 'manifest.json');
+      const manifest = await this.readManifest(uri);
+      if (manifest) committed.push({ dir, startedAt: manifest.startedAt });
+      // 读不出的（损坏、权限被拒，readManifest 已告警）留着；确认不存在才删
+      else if (await this.storage.stat(uri).then(() => false, isStorageNotFound)) {
+        this.logger.info(`checkpoint 清掉没有清单的回合目录 ${dir.name}`);
+        await remove(dir);
+      }
+    }
+    if (this.cfg.keepTurns > 0) {
+      committed.sort((a, b) => b.startedAt - a.startedAt);
+      for (const { dir } of committed.slice(this.cfg.keepTurns)) await remove(dir);
     }
     if (this.cfg.keepSessions <= 0) return;
     let sessions: Array<{ name: string; uri: string }>;
@@ -670,9 +703,12 @@ function joinUri(base: string, rel: string): string {
   return `${b}${rel.replace(/^\/+/, '')}`;
 }
 
-/** 文件系统路径段：把 ":" "/" "\" 等特殊字符 URL 编码 */
+/**
+ * 会话 id、回合 id 转成目录名，一一对应：只留小写字母、数字与 -，其余每个 UTF-16 码元（含 _、. 与大写字母）写成 _ 加四位十六进制，
+ * _ 只作转义的起头。不含大写，大小写不敏感的文件系统上不撞；不含 .，id 为 . 或 .. 时不成路径段
+ */
 function encodeSegment(s: string): string {
-  return s.replace(/[^A-Za-z0-9._-]/g, c => `_${c.charCodeAt(0).toString(16)}`);
+  return s.replace(/[^a-z0-9-]/g, c => `_${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
 /** tmpDir 是数据目录的 tmp 的真实路径 */

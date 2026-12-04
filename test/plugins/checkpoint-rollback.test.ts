@@ -18,12 +18,12 @@ describe('checkpoint 回滚', () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'orig');
 
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.writeFile('/w/a.txt', 'changed');
     });
     expect(disk.get('/w/a.txt')).toBe('changed');
 
-    const result = await svc.rollback('sessA', soleTurnId(disk, 'sessA'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(result.restored).toEqual(['/w/a.txt']);
@@ -34,12 +34,12 @@ describe('checkpoint 回滚', () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/b.txt', 'orig-b');
 
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.delete('/w/b.txt');
     });
     expect(disk.has('/w/b.txt')).toBe(false);
 
-    const result = await svc.rollback('sessA', soleTurnId(disk, 'sessA'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(disk.get('/w/b.txt')).toBe('orig-b');
@@ -49,12 +49,12 @@ describe('checkpoint 回滚', () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'orig');
 
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.writeFile('/w/a.txt', 'changed'); // 覆盖（有 blob）
       await files.writeFile('/w/new.txt', 'brand new'); // 新建
     });
 
-    const result = await svc.rollback('sessA', soleTurnId(disk, 'sessA'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
     expect(result.deleted).toEqual(['/w/new.txt']);
@@ -64,14 +64,14 @@ describe('checkpoint 回滚', () => {
 
   it('write-new 回滚删不掉：错误带非 ENOENT 的 code 时如实入 errors，文案含 not found 也不当成「已不在」', async () => {
     const { svc, disk, files } = makeService();
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.writeFile('/w/new.txt', 'brand new');
     });
 
     files.delete = async (path: string) => {
       throw Object.assign(new Error(`access denied: credentials not found for ${path}`), { code: 'EACCES' });
     };
-    const result = await svc.rollback('sessA', soleTurnId(disk, 'sessA'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
     expect(result.ok).toBe(false);
     expect(result.errors.map(e => e.path)).toEqual(['/w/new.txt']);
     expect(disk.get('/w/new.txt')).toBe('brand new');
@@ -81,7 +81,7 @@ describe('checkpoint 回滚', () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'orig');
     // 回合内只做这一次移动：中间有写入的话 rename 条目不带 blob，走不到回落分支
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.move('/w/a.txt', '/w/b.txt');
     });
 
@@ -91,7 +91,7 @@ describe('checkpoint 回滚', () => {
     files.delete = async (path: string) => {
       throw Object.assign(new Error(`access denied: credentials not found for ${path}`), { code: 'EACCES' });
     };
-    const result = await svc.rollback('sessA', soleTurnId(disk, 'sessA'), CREDENTIAL);
+    const result = await svc.rollback('sess-a', soleTurnId(disk, 'sess-a'), CREDENTIAL);
     expect(result.ok).toBe(false);
     expect(result.errors.map(e => e.path)).toEqual(['/w/b.txt']);
     expect(result.deleted).toEqual([]);
@@ -112,7 +112,7 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
   ): Promise<void> {
     const entered = deferred();
     const proceed = deferred();
-    const turnB = svc.runTurn('turn-sessB', 'sessB', async () => {
+    const turnB = svc.runTurn('turn-sess-b', 'sess-b', async () => {
       entered.resolve();
       await proceed.promise;
       await afterInB();
@@ -127,41 +127,41 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'orig');
 
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.writeFile('/w/a.txt', 'changed');
       await files.writeFile('/w/new.txt', 'n');
     });
-    const turnId = soleTurnId(disk, 'sessA');
+    const turnId = soleTurnId(disk, 'sess-a');
 
     await whileBRuns(svc, async () => {
-      const r = await svc.rollback('sessA', turnId, CREDENTIAL);
+      const r = await svc.rollback('sess-a', turnId, CREDENTIAL);
       expect(r.ok).toBe(true);
       expect(disk.get('/w/a.txt')).toBe('orig');
       expect(disk.has('/w/new.txt')).toBe(false);
     });
 
-    expect([...disk.keys()].filter(k => k.startsWith(`${ROOT}/sessB/`))).toEqual([]);
+    expect([...disk.keys()].filter(k => k.startsWith(`${ROOT}/sess-b/`))).toEqual([]);
   });
 
   it('回滚结束后 B 回合的真实改动照常受保护', async () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'orig');
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.writeFile('/w/a.txt', 'changed');
     });
-    const turnId = soleTurnId(disk, 'sessA');
+    const turnId = soleTurnId(disk, 'sess-a');
 
     await whileBRuns(
       svc,
       async () => {
-        await svc.rollback('sessA', turnId, CREDENTIAL);
+        await svc.rollback('sess-a', turnId, CREDENTIAL);
       },
       async () => {
         await files.writeFile('/w/a.txt', 'by-B');
       },
     );
 
-    const manifestKey = [...disk.keys()].find(k => k.startsWith(`${ROOT}/sessB/`) && k.endsWith('manifest.json'));
+    const manifestKey = [...disk.keys()].find(k => k.startsWith(`${ROOT}/sess-b/`) && k.endsWith('manifest.json'));
     expect(manifestKey, 'B 自己的改动应有 manifest').toBeTruthy();
     const m = JSON.parse(disk.get(manifestKey as string) as string) as TurnManifest;
     expect(m.files.map(f => [f.path, f.action])).toEqual([['/w/a.txt', 'write']]);
@@ -173,18 +173,18 @@ describe('checkpoint 回滚动作不记进此刻在跑的回合', () => {
   it('rename 条目：回滚的原路移回（toPath 侧）也不记进 B', async () => {
     const { svc, disk, files } = makeService();
     disk.set('/w/a.txt', 'orig');
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.move('/w/a.txt', '/w/b.txt');
     });
-    const turnId = soleTurnId(disk, 'sessA');
+    const turnId = soleTurnId(disk, 'sess-a');
 
     await whileBRuns(svc, async () => {
-      const r = await svc.rollback('sessA', turnId, CREDENTIAL);
+      const r = await svc.rollback('sess-a', turnId, CREDENTIAL);
       expect(r.ok).toBe(true);
       expect(disk.get('/w/a.txt')).toBe('orig');
       expect(disk.has('/w/b.txt')).toBe(false);
     });
-    expect([...disk.keys()].filter(k => k.startsWith(`${ROOT}/sessB/`))).toEqual([]);
+    expect([...disk.keys()].filter(k => k.startsWith(`${ROOT}/sess-b/`))).toEqual([]);
   });
 });
 
@@ -207,14 +207,14 @@ describe('checkpoint：清单里没有备份的原因', () => {
     })('tooLarge');
     const manifest: TurnManifest = {
       turnId: 'turn-a',
-      sessionId: 'sessA',
+      sessionId: 'sess-a',
       startedAt: 1,
       endedAt: 2,
       files: [{ path: '/w/big.bin', action: 'write', skipped: reason }],
     };
     const { svc, disk } = makeService();
-    disk.set(`${ROOT}/sessA/turn-a/manifest.json`, JSON.stringify(manifest));
-    expect((await svc.rollback('sessA', 'turn-a', CREDENTIAL)).errors).toEqual([{ path: '/w/big.bin', reason }]);
+    disk.set(`${ROOT}/sess-a/turn-a/manifest.json`, JSON.stringify(manifest));
+    expect((await svc.rollback('sess-a', 'turn-a', CREDENTIAL)).errors).toEqual([{ path: '/w/big.bin', reason }]);
   });
 });
 
@@ -224,18 +224,18 @@ describe('checkpoint：原文件读取失败不得当成「本回合新建」', 
     disk.set('/w/secret.txt', '回合开始前就存在的用户数据');
     unreadable.add('/w/secret.txt');
 
-    await svc.runTurn('turn-sessA', 'sessA', async () => {
+    await svc.runTurn('turn-sess-a', 'sess-a', async () => {
       await files.writeFile('/w/secret.txt', 'agent 覆盖后的内容');
     });
 
-    const turnId = soleTurnId(disk, 'sessA');
-    const manifest = await svc.getManifest('sessA', turnId);
+    const turnId = soleTurnId(disk, 'sess-a');
+    const manifest = await svc.getManifest('sess-a', turnId);
     const entry = manifest?.files.find(f => f.path === '/w/secret.txt');
     expect(entry, '这条改动必须被记下来').toBeDefined();
     expect(entry?.action, '读取失败被记成 write-new 的话，回滚会把它删掉').not.toBe('write-new');
     expect(entry?.skipped, '应如实标为未快照、不可回滚').toBeTruthy();
 
-    const result = await svc.rollback('sessA', turnId, CREDENTIAL);
+    const result = await svc.rollback('sess-a', turnId, CREDENTIAL);
     expect(disk.has('/w/secret.txt'), '用户文件绝不能因回滚而消失').toBe(true);
     expect(
       result.errors.some(e => e.path === '/w/secret.txt'),
@@ -246,15 +246,15 @@ describe('checkpoint：原文件读取失败不得当成「本回合新建」', 
   it('真·新建的文件仍记 write-new，回滚照常删除', async () => {
     const { svc, disk, files } = makeService();
 
-    await svc.runTurn('turn-sessB', 'sessB', async () => {
+    await svc.runTurn('turn-sess-b', 'sess-b', async () => {
       await files.writeFile('/w/brand-new.txt', '本回合新建');
     });
 
-    const turnId = soleTurnId(disk, 'sessB');
-    const manifest = await svc.getManifest('sessB', turnId);
+    const turnId = soleTurnId(disk, 'sess-b');
+    const manifest = await svc.getManifest('sess-b', turnId);
     expect(manifest?.files.find(f => f.path === '/w/brand-new.txt')?.action).toBe('write-new');
 
-    await svc.rollback('sessB', turnId, CREDENTIAL);
+    await svc.rollback('sess-b', turnId, CREDENTIAL);
     expect(disk.has('/w/brand-new.txt'), '新建文件回滚就该删掉').toBe(false);
   });
 });

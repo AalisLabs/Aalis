@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -90,6 +91,25 @@ describe('checkpoint × storage (真 fs)', () => {
     expect(turns).toHaveLength(1);
     return (turns[0] as { turnId: string }).turnId;
   }
+
+  it('目录名只用小写字母、数字、- 与 _ 起头的转义；会话 id 为 .. 时清单仍在 rootDir 之下', async () => {
+    for (const [sessionId, name] of [
+      ['Ab', 'upper.txt'],
+      ['..', 'dots.txt'],
+    ] as const) {
+      await svc.runTurn('turn-x', sessionId, async () => {
+        await files.writeFile(join(ws, name), 'x');
+      });
+    }
+
+    const root = await storage.resolveLocalPath!('data:/checkpoints');
+    const dirs = readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isDirectory());
+    expect(dirs.length).toBeGreaterThan(0);
+    for (const dir of dirs) expect(dir.name).toMatch(/^[a-z0-9_-]+$/);
+    expect(existsSync(join(root, '..', 'turn-x'))).toBe(false);
+    expect(await svc.getManifest('Ab', 'turn-x')).toMatchObject({ sessionId: 'Ab' });
+    expect(await svc.getManifest('..', 'turn-x')).toMatchObject({ sessionId: '..' });
+  });
 
   it('目录递归删除：记一条不可回滚的改动，回滚如实报失败', async () => {
     mkdirSync(join(ws, 'dir', 'sub'), { recursive: true });
