@@ -116,7 +116,7 @@ interface ApprovalFacts {
 
 ```ts
 interface ApprovalSurface {
-  readonly name: string;      // 登记名（webui、cli、chat）
+  readonly name: string;      // 登记名（如 webui、chat）
   attend(who: { platform: string; userId: string }, sink: ApprovalSink, scope?: AttendScope): ApprovalAttendance;
 }
 
@@ -221,8 +221,8 @@ if (!outcome.approved) return outcome.message;
 import { approvals, clipForCard } from '@aalis/api-approval';
 
 // uses: { approvals: optional(approvals) }
-const surface = caps.approvals.use.registerSurface('cli');
-const attendance = surface.attend({ platform: 'cli', userId: 'console' }, {
+const surface = caps.approvals.use.registerSurface('<审批面名>');
+const attendance = surface.attend({ platform: '<平台>', userId: '<账号>' }, {
   requested: approval => {
     const { head, omitted, tail } = clipForCard(approval.facts.command ?? approval.tool, 400);
     showCard(omitted === 0 ? head : `${head}…（省略 ${omitted} 字）…${tail}`);

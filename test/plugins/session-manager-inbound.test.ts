@@ -192,24 +192,24 @@ describe('网关等收录', () => {
     expect(phases).toEqual([]);
   });
 
-  it('按固定 id 建档的本机会话删完之后照常按 id 补建，之后到的一条照常派发', async () => {
+  it('按固定 id 建档的会话删完之后照常按 id 补建，之后到的一条照常派发', async () => {
     const { app, host, sm, inbound } = await startSettings({ first: [gatewayPlugin] });
     apps.push(app);
     const LOCAL = 'zz-local';
-    await sm.ensureSession(LOCAL, {}, { createdFrom: 'cli' });
+    await sm.ensureSession(LOCAL);
     await sm.deleteSession(LOCAL);
     const sent: string[] = [];
     host.events.use.on('outbound:message', message => void sent.push(message.sessionId));
-    await sm.ensureSession(LOCAL, {}, { createdFrom: 'cli' });
-    await inbound({ sessionId: LOCAL, platform: 'cli', userId: 'console' });
+    await sm.ensureSession(LOCAL);
+    await inbound({ sessionId: LOCAL, platform: 'webui', userId: 'console' });
     await vi.waitFor(() => expect(sent, '没有 agent 时回兜底的那句').toEqual([LOCAL]));
   });
 
-  it('按固定 id 建档的本机会话删除期间到的一条（发出之前照常按 id 补建）：等删完，按新的一代照常派发', async () => {
+  it('按固定 id 建档的会话删除期间到的一条（发出之前照常按 id 补建）：等删完，按新的一代照常派发', async () => {
     const { app, host, sm, inbound } = await startSettings({ first: [gatewayPlugin] });
     apps.push(app);
     const LOCAL = 'zz-local';
-    await sm.ensureSession(LOCAL, {}, { createdFrom: 'cli' });
+    await sm.ensureSession(LOCAL);
     const sent: string[] = [];
     host.events.use.on('outbound:message', message => void sent.push(message.sessionId));
     const dispatched = new Promise<void>(resolve =>
@@ -226,15 +226,15 @@ describe('网关等收录', () => {
     });
     const deleting = sm.deleteSession(LOCAL);
     await entered.promise;
-    // 像终端那样：会话不在表里就先按 id 补建，再发出这一条
-    await sm.ensureSession(LOCAL, {}, { createdFrom: 'cli' });
-    const emitting = inbound({ sessionId: LOCAL, platform: 'cli', userId: 'console' });
+    // 会话不在表里就先按 id 补建（新的一代带名字，与删掉的那一代分得开），再发出这一条
+    await sm.ensureSession(LOCAL, { name: '<新的一代>' });
+    const emitting = inbound({ sessionId: LOCAL, platform: 'webui', userId: 'console' });
     await new Promise(resolve => setImmediate(resolve));
     expect(sent, '删完之前不派发').toEqual([]);
     gate.resolve();
     await Promise.all([deleting, emitting, dispatched]);
     expect(sent, '没有 agent 时回兜底的那句').toEqual([LOCAL]);
-    expect(sm.getSession(LOCAL)).toMatchObject({ createdFrom: 'cli' });
+    expect(sm.getSession(LOCAL)).toMatchObject({ name: '<新的一代>' });
   });
 });
 
@@ -277,13 +277,11 @@ describe('recordInbound', () => {
     await expect.poll(() => sm.getSession(room)?.name).toBe('<群名>');
   });
 
-  it('WebUI 与终端的会话收到入站：不解析所属实例', async () => {
+  it('WebUI 的会话收到入站：不解析所属实例', async () => {
     const slow = slowAdapter();
     const { sm } = await setup(slow.adapter);
     const webui = await sm.createSession({}, { createdFrom: 'webui' });
-    const cli = await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
     await sm.recordInbound({ content: '<消息>', sessionId: webui.id, platform: 'webui', userId: 'console' });
-    await sm.recordInbound({ content: '<消息>', sessionId: cli.id, platform: 'cli', userId: 'console' });
     expect(slow.counter.claims).toBe(0);
   });
 });

@@ -4,7 +4,7 @@
 export interface PlatformConnection {
   /** 连接唯一标识 */
   id: string;
-  /** 平台名称 (如 'cli', 'webui', 'onebot') */
+  /** 平台名称 (如 'webui', 'onebot') */
   platform: string;
   /** 机器人自身 ID（仅协议平台使用） */
   selfId?: string;
@@ -18,7 +18,7 @@ export interface PlatformConnection {
 
 /** 平台自身身份（机器人/账号），用于 prompt 注入和历史消息归档 */
 export interface PlatformSelfIdentity {
-  /** 平台名称 (如 'onebot', 'cli', 'webui') */
+  /** 平台名称 (如 'onebot', 'webui') */
   platform: string;
   /** 平台账号 ID（协议平台通常可用） */
   selfId?: string;
@@ -52,7 +52,7 @@ export interface SessionTypeDecl {
 export interface PlatformAdapter {
   /** 适配器显示名称 */
   adapterName: string;
-  /** 平台标识 (如 'cli', 'webui', 'onebot', 'telegram', 'discord') */
+  /** 平台标识 (如 'webui', 'onebot', 'telegram', 'discord') */
   platform: string;
   /**
    * 这个平台的类型，消息在 IncomingMessage.sessionType 上带类型名。IM 房间建档时按它记下聊天窗口是一对一还是多方，

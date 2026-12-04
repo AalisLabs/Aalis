@@ -131,7 +131,7 @@ describe('几个人的话同在的一轮按最低的等级算', () => {
     expect(s.webuiCards()).toEqual([]);
   });
 
-  it('owner 从 WebUI 与终端各说的一句叠成一轮，仍按 owner：调用都按开轮的 WebUI 身份执行；被触发器吞掉、这一轮读历史之前归档的群友的话是历史，不进这一轮也不另开一轮', async () => {
+  it('owner 在 WebUI 接连说的两句叠成一轮，仍按 owner：调用都按开轮的 WebUI 身份执行；被触发器吞掉、这一轮读历史之前归档的群友的话是历史，不进这一轮也不另开一轮', async () => {
     const s = await setup(n => (n <= 2 ? callTool(LEVEL_1) : { content: '好了' }));
     // 这一轮读历史之前，群友没点名的一句被触发判定吞掉并归档（影子归档）
     s.host.hooks.use.middleware('agent:turn:before', async (data, next) => {
@@ -148,7 +148,7 @@ describe('几个人的话同在的一轮按最低的等级算', () => {
     });
     const a = s.say(ROOM, OWNER_WEBUI, '<甲>');
     await s.toolEntered;
-    const b = s.say(ROOM, { platform: 'cli', userId: 'console' }, '<乙>');
+    const b = s.say(ROOM, OWNER_WEBUI, '<乙>');
     await settle();
     s.releaseTool();
     await Promise.all([a, b]);

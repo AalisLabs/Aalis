@@ -32,7 +32,7 @@ interface SessionInfo {
   status: 'active' | 'waiting' | 'completed' | 'error' | 'archived';
   createdAt: number;
   updatedAt: number;
-  createdFrom?: string;            // 创建来源：建这个会话的审批面的登记名（webui、cli）
+  createdFrom?: string;            // 创建来源：建这个会话的审批面的登记名（如 webui）
   inputContext?: string;
   result?: string;
   metadata?: Record<string, unknown>;  // 插件按会话存的数据（如会话设置的本会话层），updateSession 合并式改
@@ -63,7 +63,7 @@ function sessionLabel(session: Pick<SessionInfo, 'name' | 'parentId' | 'createdA
 会话之间的差别按字段判，不按会话 ID 的写法：
 
 - 来源字段 `originPlatform` 与 `originChat`：IM 房间由平台适配器按地址经 `openRoom` 找或建（见下文「按地址找房间」），建档时记下（出生平台取地址的平台，聊天窗口取地址的类型名、机器人账号与目标，多方标记按这个平台的类型声明解析），之后不变。只有 IM 房间的根会话带，子会话按根会话取（`rootSessionOf`）。按 ID 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录不带，入站也不把它补成房间。读表时缺这两个字段的记录按没有出生平台，运行时不从 ID 推。
-- 创建来源 `createdFrom`：建这个会话的审批面的登记名，经专用参数写（`createSession` 的第二个参数、`ensureSession` 的第三个参数，类型 `SessionCreation`），只有会话服务（owner 连接的 `session/create`，写这条连接所在审批面的登记名）与终端（写 `cli`）传。建档时写；`ensureSession` 碰上既没有创建来源、也没有出生平台的已有记录（按 ID 兜底建档留下的空记录）时补写，随这次更新落盘、发 `session:updated`，其余已有记录不改。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，子会话按根会话取。
+- 创建来源 `createdFrom`：建这个会话的审批面的登记名，经专用参数写（`createSession` 的第二个参数，类型 `SessionCreation`），只有会话服务（owner 连接的 `session/create`，写这条连接所在审批面的登记名）传。只在建档时写，已有记录不改。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，子会话按根会话取。
 - 所属工作区 `workspace`：只在建档时经 `SessionCreation` 写，只用于根会话，子会话随根会话。`workspace` 是工作区的 id，须有记录（没有时抛错）；不带或带 `default` 即默认工作区，不记。
 - worktree `worktrees`：任何根会话都有（真实路径，由调用方校验），没有时不写。建档不写，只经 `addWorktree`（已记过的不重复记）改；子会话里调用也写到根会话上，由根会话发 `session:updated`。会话不存在、找不到根会话（父会话链断了）、给的目录不是绝对路径时抛错。
 - 附加目录 `extraRoots`：记在场所记录上（`PlaceInfo.extraRoots`，真实路径，由调用方校验，没有时不写），同一个场所里的会话共用。只经 `setExtraRoots(场所, 目录)` 改：整份替换这个场所的那一份，给空列表即去掉，给场所是它的根会话各发一次 `session:updated`；窗口还没有场所记录时建上（显示名先用场所键）。收的是场所（`SessionPlace`），不收会话 id：没有会话的工作区也要能写，会话所在的场所经 `placeOf` 取（子会话随根会话）。工作区没有记录（键对不上任何工作区、已取消登记）、种类与键或与已有的记录对不上、给的目录里有不是绝对路径的时抛错。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动。
@@ -107,8 +107,8 @@ function roomKey(address: RoomAddress): string;
 
 收录与空记录：
 
-- `recordInbound(message)` 是入站的收录，可等待，交回这条入站要不要往下交；不建档：IM 房间由适配器经 `openRoom` 建档，按 ID 建出的空记录也不因入站成为房间。带着删过、不会再回来的 ID（`isRetired`，ID 由会话管理给的会话从开始删除那一步起就是）的入站都是删除之前的一代：交回 `false`，删除期间与删完之后一样，会话管理重新激活、宿主重启之后也一样，带 `source` 的也一样；往下交的话这一轮与存档记在删掉的 ID 下，没有谁再清它。没记成删过的会话正在删除时先等删除做完，其中按固定 ID 建档、删掉之后照常补建的会话（本机会话）之后的是新的一代。`openRoom` 建的档还没落定的先等它落定（带 `source` 的一样），没能落盘、落定之前开始删除的交回 `false`。落在会话表里有的会话上的真人入站（不带 `source`），出生平台自己的给还没取名的房间补名、更新窗口的显示名，还没记下所属实例的再解析一次，不等这些。不会拒绝。网关在入站相位之前等它（[api-gateway](./api-gateway.md)），交回 `false` 的放掉；入站管道里的读取方（指令、回复策略、agent、记忆、人设、工具等）看到的都是建档落定的会话。
-- `isUnfiled(root)` 判根会话是不是按 ID 兜底建档留下的空记录：没有出生平台与创建来源。这种记录由 `createChildSession` 给不在表里的父会话兜底建档、`ensureSession` 按 ID 建档等路径造出，入站不把它补成房间；`ensureSession` 给它补写创建来源之后不再是。会话设置对空记录不取场所层，会话协议的会话摘要对它不给场所。
+- `recordInbound(message)` 是入站的收录，可等待，交回这条入站要不要往下交；不建档：IM 房间由适配器经 `openRoom` 建档，按 ID 建出的空记录也不因入站成为房间。带着删过、不会再回来的 ID（`isRetired`，ID 由会话管理给的会话从开始删除那一步起就是）的入站都是删除之前的一代：交回 `false`，删除期间与删完之后一样，会话管理重新激活、宿主重启之后也一样，带 `source` 的也一样；往下交的话这一轮与存档记在删掉的 ID 下，没有谁再清它。没记成删过的会话正在删除时先等删除做完，其中按固定 ID 建档、删掉之后照常补建的会话之后的是新的一代。`openRoom` 建的档还没落定的先等它落定（带 `source` 的一样），没能落盘、落定之前开始删除的交回 `false`。落在会话表里有的会话上的真人入站（不带 `source`），出生平台自己的给还没取名的房间补名、更新窗口的显示名，还没记下所属实例的再解析一次，不等这些。不会拒绝。网关在入站相位之前等它（[api-gateway](./api-gateway.md)），交回 `false` 的放掉；入站管道里的读取方（指令、回复策略、agent、记忆、人设、工具等）看到的都是建档落定的会话。
+- `isUnfiled(root)` 判根会话是不是按 ID 兜底建档留下的空记录：没有出生平台与创建来源。这种记录由 `createChildSession` 给不在表里的父会话兜底建档、`ensureSession` 按 ID 建档等路径造出，入站不把它补成房间。会话设置对空记录不取场所层，会话协议的会话摘要对它不给场所。
 
 建会话与改会话：
 
@@ -120,7 +120,7 @@ function roomKey(address: RoomAddress): string;
 
 - `deleteSession(id)` 连同下面各级子会话删除：先从表里摘掉，再发 `session:deleted`、经 `memory:clear` 清它的消息历史与各插件按会话存的数据。监听方在 `session:deleted` 里停掉这个会话在跑的东西，所以消息历史在它们停下之后才清。参考实现有 agent 时摘掉之后就把整个删除（先删各级子会话，再发事件、清数据）交给它的 `clearing`（[api-agent](./api-agent.md)），先停下这个会话的回合并按住它，到清完。新旧两代：ID 由会话管理给的会话（IM 房间、新建的根会话、子会话）从开始删除那一步起（删完之后、会话管理重新激活与宿主重启之后也一样），带着它的 ID 的消息（带 `source` 的也一样）在 `recordInbound` 里放掉，IM 房间同一个窗口之后的消息经 `openRoom` 另建会话；按固定 ID 建档的会话开始删除之后到的消息在 `recordInbound` 里等删除做完，是新的一代，不被这次删除停下，存档也不被它清掉。开始删除之前已过 `recordInbound` 的是旧的一代，按代号（`generationOf`）分：网关每个前置相位之前与交给 agent 之前、agent 交给通道之前比代号放掉、不归档。
 - `generationOf(sessionId)` 是这个会话此刻的代号：开始删除时（与 `recordInbound` 从此放掉带着删过的 ID 的入站、让别的会话新来的入站等着同一步，同步地，带子会话的先于删子会话）换成这个会话没给过的值；其余时候不变，删过的 ID 之后再建档也不变，所以要一直留着。只按相等比。据它比对的是上一条说的几处（[api-agent](./api-agent.md) 的 `handleMessage`、[plugin-gateway](../plugins/plugin-gateway.md) 的每个前置相位之前与派发之前），与群里的话一到就记的两处（网关过了指令相位交给 agent 的 `arrive` 之前比，`arrive` 等按住放开之后再比，变了的不记）：在一个入站相位里等着时开始删除的旧一代，这个相位照样跑完（指令照样执行），之后的相位不再跑；这期间被触发判定或流控吞掉时的影子归档由存档按 `isRetired` 挡下，不记在删掉的会话 ID 下（见 [message-archive 服务](../services/message-archive.md)）。拿到会话 ID 之后、写进去之前自己先存东西的一方（平台适配器存附件与通知入档、网页端存上传的附件）同样据它比，怎么比见 `roomSettled`。会话管理不在时没有删除，两边都不比。参考实现按 ID 记开始删除的次数，没删过的为 0，删过的 ID 每个占一项，自生成的 ID 避开其中的（同一 ID 的删除做完之前收录与清数据都按 ID 进行，交给新会话会把它的入站放掉、数据清掉）。这张表随会话管理的这次激活，重新激活（重启、改它的配置、重载）时清空，这期间在途、已过收录的消息可能被误放掉，删除之前的一代也可能被放过；删过的 ID（按固定 ID 建档的除外）另有一份跟会话表一起落盘（见下一条），重新激活之后收录照样放掉带着它们的入站。
-- `isRetired(sessionId)` 答这个 ID 是不是删过、之后不会再回来的会话：记录上带着 `idGenerated` 的会话（ID 由会话管理给：IM 房间、新建的根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 ID，按 ID 建档的 `ensureSession` 抛错），之后一直是。它跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样换成新后端里记下的；会话表读不出来时认不出之前删的，读出来之后照样认得。记录上没有这个标记的会话不是（按调用方给的 ID 建档的 `ensureSession` 没有它，删掉之后照常按同一个 ID 补建，如终端等本机会话）。收录据它放掉入站；按会话 ID 记着往后要做的事的一方（如 [plugin-scheduler](../plugins/plugin-scheduler.md) 的定时任务）据它认出指着删掉的会话的：删除那一刻自己不在、没收到 `session:deleted` 的也认得出。参考实现每个删过的 ID 占一项，记在记忆后端元数据的 `sessions-retired` 命名空间（键是会话 ID），只写不删，落盘只写新增的。
+- `isRetired(sessionId)` 答这个 ID 是不是删过、之后不会再回来的会话：记录上带着 `idGenerated` 的会话（ID 由会话管理给：IM 房间、新建的根会话、子会话）从开始删除那一步起就是（找或建与新建会话都不再交出这个 ID，按 ID 建档的 `ensureSession` 抛错），之后一直是。它跟会话表存在同一个后端里，会话管理重新激活、宿主重启之后照样是；换后端时跟会话表一样换成新后端里记下的；会话表读不出来时认不出之前删的，读出来之后照样认得。记录上没有这个标记的会话不是（按调用方给的 ID 建档的 `ensureSession` 没有它，删掉之后照常按同一个 ID 补建）。收录据它放掉入站；按会话 ID 记着往后要做的事的一方（如 [plugin-scheduler](../plugins/plugin-scheduler.md) 的定时任务）据它认出指着删掉的会话的：删除那一刻自己不在、没收到 `session:deleted` 的也认得出。参考实现每个删过的 ID 占一项，记在记忆后端元数据的 `sessions-retired` 命名空间（键是会话 ID），只写不删，落盘只写新增的。
 - 一个会话的消息历史被清空（`memory:clear` 没指定类型或类型含 `context`，且消息历史那一行清成功，判法是 [api-memory](./api-memory.md) 的 `historyCleared`）时，它的子会话一并删除：范围为 `session` 删这个会话的子会话，为 `all` 删全部子会话。只清别的类型、或消息历史没清成时不删。
 
 ## 取别的会话的东西
@@ -199,7 +199,7 @@ interface SessionManagerService {
   getSession(id: string): SessionInfo | undefined;
   listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[];
   updateSession(id, updates: SessionUpdates): Promise<SessionInfo>;   // metadata 合并式改
-  ensureSession(id, patch?, creation?: { createdFrom: string }): Promise<SessionInfo>;
+  ensureSession(id, patch?): Promise<SessionInfo>;
   deleteSession(id: string): Promise<void>;                            // 先发 session:deleted，再清数据
   recordInbound(message: IncomingMessage): Promise<boolean>;           // 入站的收录（不建档），可等待，交回要不要往下交
   findRoom(address: RoomAddress): SessionInfo | undefined;              // 按地址找 IM 房间

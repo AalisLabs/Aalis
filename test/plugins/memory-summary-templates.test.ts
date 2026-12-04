@@ -88,7 +88,6 @@ const rows: Array<[string, Template, (sm: SessionManagerService) => Promise<stri
   ['别人的私聊', '聊天', async () => MEMBER_DM],
   ['owner 的 IM 私聊', '工作', async () => OWNER_DM],
   ['WebUI 的根会话', '工作', async sm => (await sm.createSession({ name: '本机会话' }, { createdFrom: 'webui' })).id],
-  ['终端', '工作', async sm => (await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' })).id],
   ['mcp-server（内部会话）', '工作', async sm => (await sm.ensureSession('mcp-server')).id],
   ['群里派出的子会话', '工作', async sm => (await sm.createChildSession(GROUP, { name: '子任务' })).id],
 ];

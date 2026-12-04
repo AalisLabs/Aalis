@@ -23,16 +23,16 @@ session-manager 维护对话会话的生命周期（创建 / 查询 / 状态 / �
 ```ts
 // CRUD（kind、idGenerated、来源字段、创建来源、所属工作区、worktree、当前目录、originInstance、lastReplyAt、lastTurn、
 // tokens 由服务推出或写入，不收调用方经会话字段传值）
-// creation 是建档专用的参数（创建来源、所属工作区），只有会话服务与终端传（§2.6）
+// creation 是建档专用的参数（创建来源、所属工作区），只有会话服务传（§2.6）
 // 自生成的 id 与平台无关（子会话一样，不带父会话的 id）：适配器按会话记下的地址认领与出站，不看 id
 createSession(opts?: NewSessionFields, creation?: SessionCreation): Promise<SessionInfo>;
 getSession(id: string): SessionInfo | undefined;
 listSessions(filter?: { parentId?: string | null; status?: SessionInfo['status'] }): SessionInfo[];
 updateSession(id: string, updates: SessionUpdates): Promise<SessionInfo>;   // metadata 与原有的合并（顶层键整键替换）
 // 按精确 id 幂等 upsert：命中 → 合并式 update（发 session:updated）；未命中 → 以传入 id（不自生成）建记录（状态缺省：有回合在跑为 active，否则 waiting；发 session:created）。
-// 供终端配置的会话 id、在会话表里没有的会话上写设置时按原样 id 建档。按 id 建出的记录不带来源字段，不会成为 IM 房间：房间只由 openRoom 建档（§6.6）。
+// 供在会话表里没有的会话上写设置时按原样 id 建档。按 id 建出的记录没有出生平台与创建来源，不会成为 IM 房间：房间只由 openRoom 建档（§6.6）。
 // id 删过（isRetired）时抛错、不建档（§2.5）
-ensureSession(id: string, patch?: SessionUpdates, creation?: { createdFrom: string }): Promise<SessionInfo>;
+ensureSession(id: string, patch?: SessionUpdates): Promise<SessionInfo>;
 deleteSession(id: string): Promise<void>;            // 连同各级子会话：先发 session:deleted，再清数据（§2.5）
 // 入站的收录，可等待，不建档，交回要不要往下交（§2.5）
 recordInbound(message: IncomingMessage): Promise<boolean>;
@@ -151,7 +151,7 @@ interface SessionInfo {
 会话之间的差别按字段判，不按会话 id 的写法，也不靠 id 里有没有冒号：
 
 - **来源字段**（`originPlatform`、`originChat`）：IM 房间的出生平台与聊天窗口，经 `openRoom` 建档时按地址记下（§6.6），之后不变，聊天窗口的多方标记也不随适配器的声明改动。只有房间的根会话带，子会话按根会话取（纯函数 `rootSessionOf(info, lookup)`；父会话链断了的没有根会话）。按 id 建档（`ensureSession`、`createChildSession` 给父会话兜底建档）的记录不带，入站也不把它补成房间，是空记录（§2.5）；读表时缺这两个字段的记录按没有出生平台，运行时不从 id 推。
-- **创建来源**（`createdFrom`）：建这个会话的审批面的登记名，只在建档时经专用参数写：`createSession` 的第二个参数与 `ensureSession` 的第三个参数（`SessionCreation`），不并进 `NewSessionFields`。只有两个写入方：会话服务在 owner 连接调用 `session/create` 时写这条连接所在审批面的登记名（`webui`），终端在发出入站之前给它配置的会话建档时写 `cli`。`ensureSession` 碰上已有的记录时只给按 id 兜底建档留下的空记录（没有创建来源与出生平台）补写，随这次更新落盘、发 `session:updated`，其余不写。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，会话服务建子会话时不传，子会话按根会话取。
+- **创建来源**（`createdFrom`）：建这个会话的审批面的登记名，只在建档时经专用参数写：`createSession` 的第二个参数（`SessionCreation`），不并进 `NewSessionFields`。只有会话服务写：owner 连接调用 `session/create` 时写这条连接所在审批面的登记名（`webui`）。已有的记录不改。专用参数只给根会话：`createSession` 带 `parentId` 又带它时抛错，会话服务建子会话时不传，子会话按根会话取。
 - **所属工作区**（`workspace`）：只在建档时经 `SessionCreation` 写，只用于根会话（带了 `parentId` 抛错）。`workspace` 是工作区的 id，须有记录，不带或带 `default` 即默认工作区、不记。
 - **worktree**（`worktrees`）：任何根会话都有，没有时不写；建档不写，只经 `addWorktree`（已记过的不重复记）改，子会话里调用也写到根会话上、由根会话发 `session:updated`，子会话按根会话实时看到。
 - **附加目录**（`extraRoots`）：记在场所记录上，同一个场所里的会话共用，没有时不写。只经 `setExtraRoots(场所, 目录)` 改：整份替换这个场所的那一份，给空列表即去掉，给场所是它的根会话各发一次 `session:updated`。收的是场所（`SessionPlace`），不收会话 id：没有会话的工作区也要能写，会话所在的场所经 `placeOf` 取（子会话随根会话）。窗口还没有记录时建上，工作区没有记录（键对不上任何工作区、已取消登记）、种类与键或与已有的记录对不上时抛错。新值在第一次等待之前就改好：读了场所的附加目录、不等待就调它的，中间插不进别的改动（触及服务增删附加目录靠这一点不记下重叠的目录）。
@@ -197,7 +197,7 @@ interface SessionInfo {
 
 1. 同一会话 id、两边的根会话都判得出且是同一个（同一棵会话树）：在范围内，不带主人。两个判不出的根会话不算相同。
 2. 任一边的根会话判不出：拒绝，原因是契约导出的 `TAKE_UNKNOWN`。判不出的有：不在会话表里、父会话链断了、按 id 兜底建档的空记录（§2.5）、有出生平台却没有聊天窗口（读表时聊天窗口类型不对被去掉的坏数据、只记了出生平台的旧记录）。过了这一步，根会话只有两种：IM 房间（出生平台加聊天窗口）与 owner 的面（有创建来源：WebUI、终端与项目会话）。
-3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等；全部都在范围内。范围经会话设置按会话读，会话设置不在时读不出某个会话收窄过的范围，都在范围外（不退回全局层的值）；值写坏了的按本会话。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui`、`cli` 与平台名相同）。主人按目标的根会话：一对一窗口（聊天窗口不是多方）是对端（出生平台与窗口的目标账号），owner 的面是 `'owner'`，群没有。
+3. 范围，取当前会话的生效值：本会话的都在范围外；同平台要两边根会话的平台相等；全部都在范围内。范围经会话设置按会话读，会话设置不在时读不出某个会话收窄过的范围，都在范围外（不退回全局层的值）；值写坏了的按本会话。根会话的平台：IM 房间取出生平台，owner 的面取创建来源（第一方的登记名 `webui` 与平台名相同）。主人按目标的根会话：一对一窗口（聊天窗口不是多方）是对端（出生平台与窗口的目标账号），owner 的面是 `'owner'`，群没有。
 
 范围（`takeScope`）是参考实现 configSchema 里的按会话字段（[plugin-session-manager](../plugins/plugin-session-manager.md#配置)），按当前会话取生效值，对所有人一样。同平台之内不分群与一对一窗口，也不分机器人账号。范围外的不是拒：谁能让她去取由各工具的门槛管。取用工具声明 `scoped`，把判定经工具调用上下文的 `approveFor` 交给权限守卫：要取的全部对这一轮的授权身份在范围内（api-authority 的 `takeInScope`：有主人的，授权身份就是主人；没主人的，在取用范围内）时按范围内门槛，否则按普通门槛，门槛不够的出卡（见 [plugin-authority](../plugins/plugin-authority.md)）。`recent_messages` 与 `memory_recall` 是按条过滤的搜索，同样声明 `scoped`：交空列表，按范围内门槛过守卫；查到的记录逐条判，对这一轮的授权身份在范围内的照给，范围外的只给够工具普通门槛的人。跨会话历史的被动注入与她回复里的媒体标记只取在取用范围内的，不看主人。
 
@@ -240,9 +240,9 @@ interface SessionInfo {
 - 建档落定（`roomSettled`）包含记录落盘，会话表没读出来时 `openRoom` 不建：不然落盘的防抖期间进程被强杀、读表失败之后读出来之前建的房间，重启或读出来之后按地址找到的是别的会话，记在新 id 下的消息与通知成了孤儿。
 - 不知道这个平台的类型声明时（它的适配器不在）`openRoom` 不建、抛错：多方标记建档时记下、之后不改，猜成多方的一对一窗口在适配器回来之后一直按多方算（会话类别不再是 owner 独占，聊天审批也认不出 owner 的私聊）。
 - 自生成的 id 不取这次激活里删过的，也不取记下的删过的 id：同一 id 的删除做完之前，收录、`session:deleted` 与清数据都按 id 进行，交给新会话会把它的入站放掉、数据清掉；记下的删过的 id 的入站一律放掉。
-- `findRoom` 与 `openRoom` 从开始删除那一步起不再找到删着的房间：不然删除期间与之后到的消息落回删掉的那个会话。同一步起，`recordInbound` 对带着删过的 id（id 由会话管理给的会话：房间、新建的根会话、子会话）的入站一直交回 `false`（删完之后也一样）：不然删除期间才走到收录的那一条（如这个房间建档还没落定时开始删除，在收录里等着的）删完之后按新的一代交给 agent；适配器拿到 id、存附件期间房间删完了，之后才交出的那一条也照样跑完相位。两种都把这一轮与存档记在会话表里没有的 id 下，之后没有删除会清它，回复也没有适配器认领；网页新建的会话与子会话删除期间到的消息不放掉的话，同样记在会话表里没有的 id 下。按调用方给的 id 建档的（按固定 id 建档的本机会话）不算删过：删掉之后照常按同一个 id 补建，它之后的入站是新的一代。id 是不是会话管理给的记在会话记录上（`idGenerated`，建档时写、随记录落盘），只看它，没有它的不算，不按 id 的写法认。删过的 id 跟会话表一起落盘、经 `isRetired` 答出，会话管理重新激活、宿主重启之后照样认得：不然重新激活之后，定时任务等带 `source` 的注入指着删掉的会话时照常交给 agent，这一轮记在会话表里没有的 id 下，回复没有适配器认领；记着这些注入的一方在删除那一刻不在（停用、重载）时也就认不出它们指着删掉的会话。
-- `ensureSession` 遇到删过的 id 抛错、不建档（`createChildSession` 给父会话兜底建档经它）：不然删掉的会话按 id 建回会话表，在列表里、能挂子会话与写设置，入站却一直被收录放掉（如终端配置的会话是网页新建的、在网页删掉之后，终端每发一行都把它建回来，再也收不到回复）。
-- `generationOf` 在开始删除的同一步换值，删过的 ID 一直不换回去（§2.5）：不换的话，删除之前已收录、还在半路上的消息在删完之后照常回复，记进已删的会话。同一步起到删完，`recordInbound` 让没记成删过的会话（如按固定 ID 建档的本机会话）的入站等删除做完（带子会话的从删子会话之前起）：不等的话，删除期间到的消息按新的一代开轮，随后被这次删除停下、清掉。
+- `findRoom` 与 `openRoom` 从开始删除那一步起不再找到删着的房间：不然删除期间与之后到的消息落回删掉的那个会话。同一步起，`recordInbound` 对带着删过的 id（id 由会话管理给的会话：房间、新建的根会话、子会话）的入站一直交回 `false`（删完之后也一样）：不然删除期间才走到收录的那一条（如这个房间建档还没落定时开始删除，在收录里等着的）删完之后按新的一代交给 agent；适配器拿到 id、存附件期间房间删完了，之后才交出的那一条也照样跑完相位。两种都把这一轮与存档记在会话表里没有的 id 下，之后没有删除会清它，回复也没有适配器认领；网页新建的会话与子会话删除期间到的消息不放掉的话，同样记在会话表里没有的 id 下。按调用方给的 id 建档的（`ensureSession`）不算删过：删掉之后照常按同一个 id 补建，它之后的入站是新的一代。id 是不是会话管理给的记在会话记录上（`idGenerated`，建档时写、随记录落盘），只看它，没有它的不算，不按 id 的写法认。删过的 id 跟会话表一起落盘、经 `isRetired` 答出，会话管理重新激活、宿主重启之后照样认得：不然重新激活之后，定时任务等带 `source` 的注入指着删掉的会话时照常交给 agent，这一轮记在会话表里没有的 id 下，回复没有适配器认领；记着这些注入的一方在删除那一刻不在（停用、重载）时也就认不出它们指着删掉的会话。
+- `ensureSession` 遇到删过的 id 抛错、不建档（`createChildSession` 给父会话兜底建档经它）：不然删掉的会话按 id 建回会话表，在列表里、能挂子会话与写设置，入站却一直被收录放掉。
+- `generationOf` 在开始删除的同一步换值，删过的 ID 一直不换回去（§2.5）：不换的话，删除之前已收录、还在半路上的消息在删完之后照常回复，记进已删的会话。同一步起到删完，`recordInbound` 让没记成删过的会话（如按固定 ID 建档的）的入站等删除做完（带子会话的从删子会话之前起）：不等的话，删除期间到的消息按新的一代开轮，随后被这次删除停下、清掉。
 - `canTake` 判不出时拒绝（§2.8）：会话表里没有的、空记录与判不出窗口的根会话之间不跨会话取用。
 
 下面的骨架只有会话表，房间的多方标记不读适配器的类型声明（一律按多方记下，失败关闭），不记所属实例与窗口的场所记录，没有项目工作区（只有默认工作区）、清空时连带删除子会话与持久化（建档落定不等落盘，删过的 id 重新激活之后认不得），写目录的三个方法没有核给的是不是绝对路径（契约要求不是时抛错），删除也不交给 agent 的 `clearing`（删子会话期间这个会话的回合照常运行，到它自己的 `session:deleted` 才停）；取别的会话只认同一棵会话树（在范围内），别的一律判不出：
@@ -336,7 +336,7 @@ class MySessionManager implements SessionManagerService {
     await this.events.emit('session:updated', s);
     return s;
   }
-  async ensureSession(id: string, patch: SessionUpdates = {}, creation?: Pick<SessionCreation, 'createdFrom'>) {
+  async ensureSession(id: string, patch: SessionUpdates = {}) {
     if (this.sessions.has(id)) return this.updateSession(id, patch);
     if (this.retired.has(id)) throw new Error(`会话 ${id} 已删除，不按这个 id 建档`);
     const now = Date.now();
@@ -347,7 +347,6 @@ class MySessionManager implements SessionManagerService {
       status: patch.status ?? 'waiting',
       createdAt: now,
       updatedAt: now,
-      createdFrom: creation?.createdFrom,
       metadata: patch.metadata,
       kind: 'owner',
     };

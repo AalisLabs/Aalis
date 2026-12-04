@@ -13,7 +13,7 @@ import { t } from './texts.js';
 
 /**
  * 会话种类：task 为子会话；room 为有出生平台的根会话（IM 房间，含 owner 自己的私聊）；其余为 owner
- * （owner 在 WebUI 与 CLI 的会话，以及 `mcp-server`、`workflow::<id>` 等没有出生平台的根会话）。
+ * （owner 在 WebUI 与终端的会话，以及 `mcp-server`、`workflow::<id>` 等没有出生平台的根会话）。
  * 会话列表的分区、设置项的 appliesTo 与会话协议的会话种类都按它。与审批无关：出不出审批卡按这一轮从哪里来，
  * 不按会话种类
  */
@@ -136,9 +136,8 @@ export interface SessionInfo {
   /** 最后更新时间戳 */
   updatedAt: number;
   /**
-   * 创建来源：建这个会话的审批面的登记名（api-approval 的 registerSurface，如 webui、cli）。只有会话服务的
-   * session/create 与终端经专用参数（{@link SessionCreation}）写：建档时写，终端另给按 id 兜底建档留下的空记录补写；
-   * 不收调用方经会话字段传值
+   * 创建来源：建这个会话的审批面的登记名（api-approval 的 registerSurface，如 webui）。只有会话服务的
+   * session/create 经 createSession 的专用参数（{@link SessionCreation}）在建档时写；不收调用方经会话字段传值
    */
   createdFrom?: string;
   /** 父会话传入的指令/上下文（创建子会话时由父会话填写） */
@@ -223,8 +222,7 @@ export type NewSessionFields = Partial<
 >;
 
 /**
- * 建档专用的参数：只在建档时生效（例外是 ensureSession 给兜底建档留下的空记录补写创建来源），不并进
- * {@link NewSessionFields}。只有会话服务（owner 连接的 session/create）与终端传
+ * 建档专用的参数：只在建档时生效，不并进 {@link NewSessionFields}。只有会话服务（owner 连接的 session/create）传
  */
 export interface SessionCreation {
   /** 创建来源：建这个会话的审批面的登记名 */
@@ -379,17 +377,12 @@ export interface SessionManagerService {
    * - 不存在 → 以传入 id（**不自生成**）建记录（emit `session:created`）；`status` 缺省时，这个会话有回合在跑为
    *   `active`（回合结束时收口），否则为 `waiting`
    *
-   * 用于按固定 id 落档：终端配置的会话 id、在会话表里没有的会话上写设置等。createSession 会自生成 id、updateSession
-   * 缺记录会抛错，故需要本方法。按 id 建出的记录不带来源字段，不会成为 IM 房间：房间只由 openRoom 建档。
+   * 用于按固定 id 落档：在会话表里没有的会话上写设置等。createSession 会自生成 id、updateSession
+   * 缺记录会抛错，故需要本方法。按 id 建出的记录没有出生平台与创建来源（{@link isUnfiled} 的空记录），不会成为 IM 房间：
+   * 房间只由 openRoom 建档。
    * id 删过（{@link isRetired}，从开始删除那一步起）时抛错、不建档：删掉的会话不再回到会话表里，建回来的记录收不到入站。
-   * creation 是创建来源：建档时写；已有记录既没有创建来源、也没有出生平台（按 id 兜底建档留下的空记录）时补写，
-   * 随这次更新落盘、发 `session:updated`；其余已有记录不改
    */
-  ensureSession(
-    id: string,
-    patch?: SessionUpdates,
-    creation?: Pick<SessionCreation, 'createdFrom'>,
-  ): Promise<SessionInfo>;
+  ensureSession(id: string, patch?: SessionUpdates): Promise<SessionInfo>;
   /**
    * 删除会话，连同下面各级子会话：先从表里摘掉并发 `session:deleted`（监听方在这里停掉这个会话在跑的东西），再经 memory:clear
    * 清它的消息历史与各插件按会话存的数据。删除前后的两代见 {@link generationOf}
@@ -401,7 +394,7 @@ export interface SessionManagerService {
    * 也不因入站成为房间。带着删过、不会再回来的 id（{@link isRetired}，id 由会话管理给的会话从开始删除那一步起就是）的入站都是
    * 删除之前的一代，交回 false、不往下交，删除期间与删完之后一样，会话管理重新激活、宿主重启之后也一样，带 source 的也一样：
    * 往下交的话这一轮与存档记在删掉的 id 下，没有谁再清它；没记成删过的会话正在删除时等删除做完，其中按固定 id 建档、删掉之后
-   * 照常补建的会话（本机会话）之后的是新的一代。openRoom 建的档还没落定的先等它落定（见 {@link roomSettled}，带 source 的
+   * 照常补建的会话之后的是新的一代。openRoom 建的档还没落定的先等它落定（见 {@link roomSettled}，带 source 的
    * 一样），没能落盘、落定之前开始删除的交回 false。落在会话表里有的会话上的真人入站（不带 source），出生平台自己的给还没取名的
    * 房间补名、更新窗口的显示名，不等这些。不会拒绝。网关在入站相位之前等它，交回 false 的放掉，入站管道里的读取方看到的都是建档落定的会话
    */

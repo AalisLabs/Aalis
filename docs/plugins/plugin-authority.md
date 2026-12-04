@@ -43,7 +43,7 @@ export default definePlugin({
 
 ## 等级模型（轴 A）
 
-- **owner** = 等级 ∞（`OWNER_RANK`，正无穷），**不在等级轴上**，靠 `config.owners`（`UserIdentity[]`）归属，永不可设成有限等级、永不被任何门槛锁出。webui/cli 的 `console` 恒为 owner。
+- **owner** = 等级 ∞（`OWNER_RANK`，正无穷），**不在等级轴上**，靠 `config.owners`（`UserIdentity[]`）归属，永不可设成有限等级、永不被任何门槛锁出。webui 的 `console` 恒为 owner。
 - 每个外部身份一个**整数等级**：默认 `0`（`DEFAULT_AUTHORITY`），越大越高，**封禁 = 负数**（封禁先判，见下方裁决第 3 步）。
 - 每个操作一个**门槛**：工具与指令取权限声明的普通门槛（整数，或 `'owner'` 即只有 owner；没写声明的按 2 级），会话设置项取字段
   声明的 `minLevel`（没写的只有 owner）；owner 在 `authorityOverrides[capability].level` 里改过的按改过的。范围内门槛在判定这次

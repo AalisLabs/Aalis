@@ -11,14 +11,14 @@ import { mkConfig, noFileStorage, silentLogger } from '../fixtures/authority.js'
 const onebot = (id: string) => ({ platform: 'onebot', userId: id });
 
 describe('isOwner', () => {
-  it('console + owners 配置命中；其余否', () => {
+  it('本机控制台只认 webui 平台的 console；owners 配置命中；其余否', () => {
     const m = new AuthorityManager(
       mkConfig({ owners: [{ platform: 'onebot', userId: 'boss' }] }),
       silentLogger(),
       noFileStorage,
     );
-    expect(m.isOwner('cli', 'console')).toBe(true);
     expect(m.isOwner('webui', 'console')).toBe(true);
+    expect(m.isOwner('cli', 'console')).toBe(false);
     expect(m.isOwner('onebot', 'boss')).toBe(true);
     expect(m.isOwner('onebot', 'rando')).toBe(false);
     expect(m.isOwner('onebot')).toBe(false);

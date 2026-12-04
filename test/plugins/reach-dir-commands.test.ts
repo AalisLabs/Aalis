@@ -136,13 +136,13 @@ describe('/dir 这一组', () => {
 });
 
 describe('/dir add', () => {
-  it('owner 在群、私聊、WebUI 建的会话里加：写进会话所在场所的附加目录（真实路径），回话带真实路径；同一个工作区里终端建的会话用的是同一份；子会话里加写到根会话所在的场所上', async () => {
+  it('owner 在群、私聊、WebUI 建的会话里加：写进会话所在场所的附加目录（真实路径），回话带真实路径；同一个工作区里另一个 WebUI 建的会话用的是同一份；子会话里加写到根会话所在的场所上', async () => {
     const real = dir(join(dirs.base, 'code', 'proj'));
     const link = join(dirs.base, 'proj-link');
     symlinkSync(real, link);
     const { sm, run, extraOf } = await start();
     const webui = (await sm.createSession({ name: 'w' }, { createdFrom: 'webui' })).id;
-    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
+    const other = (await sm.createSession({ name: 'other' }, { createdFrom: 'webui' })).id;
     const rooms: [sessionId: string, who: { platform: string; userId: string }][] = [
       [GROUP, OWNER_IM],
       [OWNER_DM, OWNER_IM],
@@ -152,9 +152,9 @@ describe('/dir add', () => {
       expect(await run(who, sessionId, `dir add ${link}`), sessionId).toBe(`已添加附加目录 ${real}`);
       expect(extraOf(sessionId), sessionId).toEqual([real]);
     }
-    // 终端建的会话与 WebUI 建的同在默认工作区：加过的那一份它也有，再加一遍是重叠
-    expect(extraOf('cli-default')).toEqual([real]);
-    expect(await run({ platform: 'cli', userId: 'console' }, 'cli-default', `dir add ${link}`)).toContain('重叠');
+    // WebUI 建的两个会话同在默认工作区：加过的那一份另一个也有，再加一遍是重叠
+    expect(extraOf(other)).toEqual([real]);
+    expect(await run(OWNER_TURN, other, `dir add ${link}`)).toContain('重叠');
 
     const project = await projectSession(sm, dir(join(dirs.base, 'code', 'main')));
     const child = (await sm.createChildSession(project, {})).id;

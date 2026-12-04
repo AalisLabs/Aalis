@@ -101,13 +101,13 @@ describe('无人值守的多步任务', () => {
     });
     const replies: string[] = [];
     host.events.use.on('outbound:message', msg => void replies.push(msg.content));
-    // owner 自己的会话：终端在发出入站之前建档，创建来源写 cli
-    await host.sessionManager.use.ensureSession('cli-default', {}, { createdFrom: 'cli' });
+    // owner 自己的会话：WebUI 建的
+    const { id: mine } = await host.sessionManager.use.createSession({}, { createdFrom: 'webui' });
 
     await host.agent.use.handleMessage({
       content: '把服务部署上线，再记一下步骤',
-      sessionId: 'cli-default',
-      platform: 'cli',
+      sessionId: mine,
+      platform: 'webui',
       userId: 'console',
     });
 
@@ -129,7 +129,7 @@ describe('无人值守的多步任务', () => {
       {
         type: 'request',
         tool: DEPLOY,
-        origin: { actor: { platform: 'cli', userId: 'console' } },
+        origin: { actor: { platform: 'webui', userId: 'console' } },
       },
       { type: 'decision', state: 'expired', source: 'absent' },
     ]);

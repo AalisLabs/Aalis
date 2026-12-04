@@ -15,7 +15,6 @@ import {
   sessionTypesOf,
 } from '@aalis/api-platform';
 import {
-  isUnfiled,
   type NewSessionFields,
   type OriginChat,
   type PlaceInfo,
@@ -195,7 +194,7 @@ class SessionManager implements SessionManagerService {
    * 删过、不会再回来的会话 id（isRetired），从开始删除那一步起记下、一直留着：找或建与新建会话不再交出这些 id，按 id 建档
    * （ensureSession）抛错，带着它们的入站都是删除之前的一代，删除期间与删完之后都在 recordInbound 里放掉，不往删掉的 id 下记东西。
    * 与会话表一同读表、换表与落盘，重新激活、重启之后照样认得。记的是 id 由会话管理给的会话（只看记录上的 idGenerated，没有它的
-   * 不记）；按固定 id 建档的本机会话不记，删掉之后照常按同一个 id 补建，它的入站是新的一代。每删一个占一项，随删除次数一直增加
+   * 不记）；按固定 id 建档的会话不记，删掉之后照常按同一个 id 补建，它的入站是新的一代。每删一个占一项，随删除次数一直增加
    * （子会话交回结果后闲置到期就删），落盘只写新增的（见 {@link unsavedRetired}）
    */
   private retired = new Set<string>();
@@ -507,24 +506,17 @@ class SessionManager implements SessionManagerService {
   }
 
   /**
-   * 按精确 id 幂等 upsert：命中走 updateSession（emit `session:updated`），未命中以传入 id 建档。
-   * 创建来源在建档时写；命中按 id 兜底建档留下的空记录（{@link isUnfiled}）时补写，随这次更新落盘。
-   * 终端配置的会话 id、在会话表里没有的会话上写设置时用。删过的 id（{@link retired}，删除进行中的也是）抛错、不建档：建回来的
+   * 按精确 id 幂等 upsert：命中走 updateSession（emit `session:updated`），未命中以传入 id 建档，建出的记录没有出生平台与创建来源。
+   * 在会话表里没有的会话上写设置时用。删过的 id（{@link retired}，删除进行中的也是）抛错、不建档：建回来的
    * 记录收不到入站（收录放掉），却在列表里、能挂子会话与写设置
    */
-  async ensureSession(
-    id: string,
-    patch: SessionUpdates = {},
-    creation?: Pick<SessionCreation, 'createdFrom'>,
-  ): Promise<SessionInfo> {
-    const session = this.sessions.get(id);
-    if (!session) {
+  async ensureSession(id: string, patch: SessionUpdates = {}): Promise<SessionInfo> {
+    if (!this.sessions.has(id)) {
       if (this.retired.has(id)) throw new Error(`会话 ${id} 已删除，不会再回来：不按这个 id 建档`);
-      const created = this.register(id, patch, creation ? { createdFrom: creation.createdFrom } : {});
+      const created = this.register(id, patch, {});
       await this.announce(created);
       return created;
     }
-    if (creation && isUnfiled(session)) session.createdFrom = creation.createdFrom;
     return this.updateSession(id, patch);
   }
 
@@ -597,7 +589,7 @@ class SessionManager implements SessionManagerService {
    * 入站的收录，交回要不要往下交：IM 房间由平台适配器经 openRoom 建档，这里不按消息带的 id 建档，按 id 建出的空记录也不补成
    * 房间。带着删过的 id（{@link retired}）的交回 false（删除期间与删完之后一样，重新激活、重启之后也一样，带 source 的也一样）：
    * 找或建与新建会话不再交出这个 id，它们都是删除之前的一代，往下交的话这一轮与存档记在会话表里没有的 id 下，之后没有删除会清
-   * 它。别的会话正在删除时先等删除做完，不被这次删除停下、清掉：按固定 id 建档的本机会话删掉之后照常补建，之后到的是新的一代。
+   * 它。别的会话正在删除时先等删除做完，不被这次删除停下、清掉：按固定 id 建档的会话删掉之后照常补建，之后到的是新的一代。
    * openRoom 建的档还没落定的先等它落定（带 source 的一样），没能落盘、落定之前开始删除的交回 false，落定了的按落定之后的记录再走一遍。
    * 之后真人入站（不带 source）落在会话表里有的会话上的：出生平台自己的入站给还没取名的房间补名、更新窗口的显示名（多方取群名、
    * 一对一取对方昵称，缺省不取名：群的首条入站可能是不带群名的戳一戳，不回退到昵称；起过的名字不动），还没记下所属实例的房间再

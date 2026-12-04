@@ -301,7 +301,7 @@ commands.use.command('profile.clear.nuke', '【危险】清空所有用户档案
 > `system` 组，开了之后群里谁能用照旧看这些工具的门槛。
 >
 > 房间会话按出生平台与聊天窗口的类型选档（见 [plugin-session-settings](../plugins/plugin-session-settings.md)），
-> 从 WebUI、CLI 驱动房间不改变工具组：owner 从 WebUI 往群里插话，这一轮仍是该群平台档的工具组。
+> 从 WebUI 驱动房间不改变工具组：owner 从 WebUI 往群里插话，这一轮仍是该群平台档的工具组。
 > 但 workflow 定义可以让非房间会话按任意平台档运行（agent 节点可配任意 `platform`），`tool` 节点又不过分组闸。
 > `workflow_define` 要 owner 批，批过的编排以这一轮的授权身份为定义者运行，owner 的一轮里批的以她为定义者，所以房间的平台档开了 `workflow` 组之后，
 > 房间里成员的话能引导 owner 那一轮写编排、交她审批，批了的编排就用得到分组之外的工具。

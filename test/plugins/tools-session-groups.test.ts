@@ -72,14 +72,14 @@ describe('哪一层都没设：按会话从哪里建的算', () => {
     return { ...started, registry: started.app.bind({ tools }).tools.use };
   }
 
-  it('在 WebUI 或终端建的根会话开全部分组，它们的子会话也开', async () => {
+  it('在 WebUI 或别的审批面建的根会话开全部分组，它们的子会话也开', async () => {
     const { sm, registry } = await start();
     const webui = await sm.createSession({ name: 'w' }, { createdFrom: 'webui' });
-    const cli = await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
+    const other = await sm.createSession({ name: 'o' }, { createdFrom: '<别的审批面>' });
     expect(registry.sessionGroups(webui.id, 'webui')).toEqual(['*']);
-    expect(registry.sessionGroups(cli.id, 'cli')).toEqual(['*']);
+    expect(registry.sessionGroups(other.id, 'webui')).toEqual(['*']);
     expect(registry.sessionGroups((await sm.createChildSession(webui.id, {})).id, 'webui')).toEqual(['*']);
-    expect(registry.sessionGroups((await sm.createChildSession(cli.id, {})).id, 'cli')).toEqual(['*']);
+    expect(registry.sessionGroups((await sm.createChildSession(other.id, {})).id, 'webui')).toEqual(['*']);
   });
 
   it('会话的行上带此刻实际在用的值：本机建的是全部分组，聊天平台的不开；按层取的行没有', async () => {

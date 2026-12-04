@@ -73,10 +73,10 @@ async function waitTitle(sm: SessionManagerService, id: string): Promise<string 
 }
 
 describe('自动标题按创建来源', () => {
-  it('WebUI 新建与终端建的会话：首条消息后有标题', async () => {
+  it('在 WebUI 或别的审批面新建的会话：首条消息后有标题', async () => {
     const { app, host, sm } = await setup();
     const webui = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
-    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
+    const other = await sm.createSession({ name: '<新会话>' }, { createdFrom: '<别的审批面>' });
 
     await host.events.use.emit('inbound:message', {
       content: '帮我算下装修预算',
@@ -85,10 +85,10 @@ describe('自动标题按创建来源', () => {
     });
     await host.events.use.emit('inbound:message', {
       content: '帮我算下装修预算',
-      sessionId: 'cli-default',
-      platform: 'cli',
+      sessionId: other.id,
+      platform: 'webui',
     });
-    const titles = [await waitTitle(sm, webui.id), await waitTitle(sm, 'cli-default')];
+    const titles = [await waitTitle(sm, webui.id), await waitTitle(sm, other.id)];
     await app.stop();
 
     expect(titles).toEqual(['装修预算', '装修预算']);
@@ -118,12 +118,12 @@ describe('自动标题按创建来源', () => {
 
   it('已有标题的会话不重复生成', async () => {
     const { app, host, sm, llmCalls } = await setup();
-    await sm.ensureSession('cli-default', { name: 'CLI' }, { createdFrom: 'cli' });
-    await sm.updateSessionTitle('cli-default', '旧标题');
+    const { id } = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
+    await sm.updateSessionTitle(id, '旧标题');
 
-    await host.events.use.emit('inbound:message', { content: '换个话题', sessionId: 'cli-default', platform: 'cli' });
+    await host.events.use.emit('inbound:message', { content: '换个话题', sessionId: id, platform: 'webui' });
     await new Promise(r => setTimeout(r, 30));
-    const title = sm.getSession('cli-default')?.title;
+    const title = sm.getSession(id)?.title;
     await app.stop();
 
     expect(title).toBe('旧标题');

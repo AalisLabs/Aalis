@@ -206,7 +206,7 @@ export interface AttendScope {
 
 /** 登记过的审批面 */
 export interface ApprovalSurface {
-  /** 登记名（webui、cli、chat） */
+  /** 登记名（如 webui、chat） */
   readonly name: string;
   /**
    * 接入一个客户端。给了限定的只覆盖限定的那些审批（{@link AttendScope}：聊天窗口每个窗口与发言者一份）：只因它们算在场、只收

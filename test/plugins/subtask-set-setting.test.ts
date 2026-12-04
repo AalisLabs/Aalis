@@ -152,7 +152,7 @@ describe('set_subtask_setting 经工具注册表与权限守卫', () => {
     apps.push(started.app);
     const host = started.app.bind({ tools, authority });
     host.authority.use.setUserLevel(L1, 1);
-    await started.sm.ensureSession(MINE, { name: '<我的>' }, { createdFrom: 'webui' });
+    await started.sm.ensureSession(MINE, { name: '<我的>' });
     const mineChild = await started.sm.createChildSession(MINE, { name: '<子任务>' });
     const roomChild = await started.sm.createChildSession(ROOM, { name: '<子任务>' });
     const run = async (ctx: RequestDraft, child: string) =>

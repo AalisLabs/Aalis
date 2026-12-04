@@ -479,35 +479,15 @@ describe('创建来源与来源字段不收调用方传值', () => {
     expect(sm.getChildren(root.id)).toEqual([]);
   });
 
-  it('专用参数：createSession 与 ensureSession 建档时写创建来源；ensureSession 碰上已有创建来源的记录不改', async () => {
+  it('专用参数：createSession 建档时写创建来源；ensureSession 碰上已有记录只改会话字段，带上的创建来源与来源字段丢弃', async () => {
     const { sm } = await setup();
 
     const created = await sm.createSession({ name: '<新会话>' }, { createdFrom: 'webui' });
-    const ensured = await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
-    const again = await sm.ensureSession('cli-default', { name: '<改名>' }, { createdFrom: 'webui' });
+    const again = await sm.ensureSession(created.id, { name: '<改名>', ...smuggled, createdFrom: '<别的>' } as never);
 
     expect(created.createdFrom).toBe('webui');
-    expect(ensured.createdFrom).toBe('cli');
-    expect(again).toMatchObject({ name: '<改名>', createdFrom: 'cli' });
-  });
-
-  it('ensureSession 碰上已有记录：只给按 id 兜底建档留下的空记录补写创建来源，有出生平台的不写', async () => {
-    const base = { children: [], status: 'waiting', config: {}, createdAt: 1, updatedAt: 1 };
-    const ids = ['<空记录>', GROUP];
-    const { sm } = await setup({
-      '<空记录>': { ...base, id: '<空记录>', name: '<空记录>' },
-      [GROUP]: {
-        ...base,
-        id: GROUP,
-        name: GROUP,
-        originPlatform: 'onebot',
-        originChat: { type: 'group', multiParty: true, targetId: '20001' },
-      },
-    });
-
-    for (const id of ids) await sm.ensureSession(id, {}, { createdFrom: 'cli' });
-
-    expect(ids.map(id => sm.getSession(id)?.createdFrom)).toEqual(['cli', undefined]);
+    expect(again.name).toBe('<改名>');
+    expect(fields(again)).toEqual({ createdFrom: 'webui' });
   });
 });
 

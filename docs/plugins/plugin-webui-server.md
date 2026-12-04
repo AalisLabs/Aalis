@@ -122,7 +122,7 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 
 ### 登录身份与权限
 
-通过 token 登录后，请求身份被判定为 `webui:console`，而 `cli:console` / `webui:console` 在 authority 里直接视为 **owner（最高等级）**——可以驱动 exec 等只有 owner 能用的工具、改配置、装卸插件。也就是说：
+通过 token 登录后，请求身份被判定为 `webui:console`，它在 authority 里直接视为 **owner（最高等级）**——可以驱动 exec 等只有 owner 能用的工具、改配置、装卸插件。也就是说：
 
 > **谁拿到这个 token，谁就等同于这台机器的 owner。**
 

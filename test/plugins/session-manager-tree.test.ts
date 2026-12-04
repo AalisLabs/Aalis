@@ -380,12 +380,10 @@ describe('会话字段', () => {
     expect([named.title, named.inputContext]).toEqual(['<标题>', '<指令>']);
   });
 
-  it('isUnfiled 与 ensureSession 补写创建来源的判法一致', async () => {
+  it('isUnfiled：ensureSession 按 id 建出的空记录为真，有创建来源或出生平台的为假', async () => {
     const { sm } = await setup();
-    const unfiled = await sm.ensureSession('zz-unfiled');
-    expect(isUnfiled(unfiled)).toBe(true);
-    await sm.ensureSession('zz-unfiled', {}, { createdFrom: 'cli' });
-    expect(isUnfiled(sm.getSession('zz-unfiled')!)).toBe(false);
+    expect(isUnfiled(await sm.ensureSession('zz-unfiled'))).toBe(true);
+    expect(isUnfiled(await sm.createSession({}, { createdFrom: 'webui' }))).toBe(false);
     expect(isUnfiled({ originPlatform: 'onebot' })).toBe(false);
   });
 });

@@ -100,8 +100,8 @@ describe('守卫上下文的授权身份', () => {
       await app.stop();
       return ran;
     };
-    // cli:console 是 authority-manager 硬编码的 owner 快速通道（webui/cli + console）
-    expect(await run({ platform: 'cli', userId: 'console' }), '授权身份是 owner 应放行').toBe(true);
+    // webui:console 是 authority-manager 硬编码的 owner 快速通道（本机控制台）
+    expect(await run({ platform: 'webui', userId: 'console' }), '授权身份是 owner 应放行').toBe(true);
     expect(await run(selfInitiatedActor('onebot')), '授权身份是无主体应被挡').toBe(false);
   });
 });

@@ -253,7 +253,7 @@ export interface AuthorityService {
   isOwner(platform: string, userId?: string): boolean;
 
   /**
-   * owner 在这个平台登记的账号：配置 owners 里这个平台的第一个，没有时为 undefined。本机控制台（webui、cli 的 console）
+   * owner 在这个平台登记的账号：配置 owners 里这个平台的第一个，没有时为 undefined。本机控制台（webui 的 console）
    * 恒为 owner，但不是登记的账号，不算
    */
   ownerOn(platform: string): UserIdentity | undefined;

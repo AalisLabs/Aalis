@@ -143,8 +143,8 @@ describe('上限：不看这一轮是谁', () => {
 
   it('找不到根会话的子会话没有本地效果：根会话删除卡住期间，它下面还没删到的子会话', async () => {
     const { app, sm, svc } = await start();
-    // 按固定 id 建档的根会话（如终端的会话）：删掉之后照常按 id 建得回来，id 由会话管理给的建不回来
-    const root = (await sm.ensureSession('zz-root', {}, { createdFrom: 'cli' })).id;
+    // 按固定 id 建档的根会话：删掉之后照常按 id 建得回来，id 由会话管理给的建不回来
+    const root = (await sm.ensureSession('zz-root')).id;
     const first = await sm.createChildSession(root, {});
     const second = await sm.createChildSession(root, {});
     expect((await svc.forCall(ownerTurn(second.id))).exec, '删之前').toBe('sandbox');
@@ -156,7 +156,7 @@ describe('上限：不看这一轮是谁', () => {
     await hold.entered;
     expect(sm.getSession(second.id), '还没删到').toBeDefined();
     expect((await svc.forCall(ownerTurn(second.id))).exec).toBe('none');
-    // 根会话的 id 这时被按 id 建回来（如终端又发了一行）：建回来的那一条不认这个子会话，不是它的根会话
+    // 根会话的 id 这时被按 id 建回来：建回来的那一条不认这个子会话，不是它的根会话
     await sm.ensureSession(root);
     expect((await svc.forCall(ownerTurn(second.id))).exec, '根会话的 id 被建回之后').toBe('none');
     hold.release();
@@ -191,9 +191,8 @@ describe('主目录、附加目录与档位', () => {
     expect(cred.allows('write', join(extra, 'a.txt'))).toBe(false);
   });
 
-  it('主目录（homeOf，按会话所在的场所取）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、终端、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
+  it('主目录（homeOf，按会话所在的场所取）是场所的文件夹：群、别人的私聊、owner 的私聊各是自己的窗口文件夹（同一个群里两个机器人账号是同一个）；WebUI、内部会话与按 id 兜底建档的是默认工作区目录；项目工作区的会话是登记的目录；子会话随根会话；签发的凭据带的是同一个', async () => {
     const { paths, sm, svc, webui } = await start();
-    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
     await sm.ensureSession('workflow::daily');
     const unfiledChild = (await sm.createChildSession('onebot:10000:group:20009', {})).id;
     const proj = join(dirs.base, 'code', 'proj');
@@ -209,7 +208,6 @@ describe('主目录、附加目录与档位', () => {
       [OWNER_DM]: window('private', OWNER_QQ),
       [groupChild]: window('group', '20001'),
       [webui]: paths.workspace,
-      'cli-default': paths.workspace,
       'workflow::daily': paths.workspace,
       'onebot:10000:group:20009': paths.workspace,
       [unfiledChild]: paths.workspace,

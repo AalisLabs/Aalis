@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-`gateway` 是 Aalis 的**消息流编排中枢**：把平台适配器（OneBot / WebUI / CLI 等）和 agent 之间的入站 / 出站消息路由统一收口到一条带相位的管道里。
+`gateway` 是 Aalis 的**消息流编排中枢**：把平台适配器（OneBot / WebUI 等）和 agent 之间的入站 / 出站消息路由统一收口到一条带相位的管道里。
 
 - 服务注册名：`'gateway'`（描述符 `gateway`，消费方经 `gateway.use` 调用）。
 - 契约包：`@aalis/api-gateway`（`packages/api-gateway/src/index.ts`）。

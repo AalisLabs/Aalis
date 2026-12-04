@@ -6,19 +6,15 @@ import { describe, expect, it } from 'vitest';
 
 // ════════════════════════════════════════════════════════════
 // 会话的创建来源只有会话服务写：owner 连接调用 session/create 时写这条连接所在审批面的登记名。会话管理给它的建档专用参数
-// （createSession 的第二个参数、ensureSession 的第三个参数）只在这个包里传；别的包传了，创建来源（由此定的房间类别）就成了
-// 谁都能声称的东西。
+// （createSession 的第二个参数）只在这个包里传；别的包传了，创建来源（由此定的房间类别）就成了谁都能声称的东西。
 //
-// 扫描面是 packages/*/src，测试不在其列。按语法树找调用：`x.createSession(a, b)`、`ensureSession(a, b, c)` 都算。
+// 扫描面是 packages/*/src，测试不在其列。按语法树找调用：`x.createSession(a, b)`、`createSession(a, b)` 都算。
 // ════════════════════════════════════════════════════════════
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** 准许传专用参数的包 */
 const ALLOWED = new Set(['plugin-session-server']);
-
-/** 方法名 → 专用参数是第几个参数（从 1 数） */
-const CREATION_ARG: Record<string, number> = { createSession: 2, ensureSession: 3 };
 
 /** 一个源文件里传了专用参数的调用（`行:列 方法名`） */
 function creationCalls(fileName: string, text: string): string[] {
@@ -32,8 +28,7 @@ function creationCalls(fileName: string, text: string): string[] {
         : ts.isIdentifier(callee)
           ? callee.text
           : undefined;
-      const position = name === undefined ? undefined : CREATION_ARG[name];
-      if (position !== undefined && node.arguments.length >= position) {
+      if (name === 'createSession' && node.arguments.length >= 2) {
         const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
         hits.push(`${line + 1}:${character + 1} ${name}`);
       }
@@ -53,7 +48,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('创建来源的专用参数', () => {
-  it('只有会话服务与终端在建档时传', () => {
+  it('只有会话服务在建档时传', () => {
     const found = new Map<string, string[]>();
     for (const pkg of readdirSync(join(ROOT, 'packages'))) {
       const src = join(ROOT, 'packages', pkg, 'src');
@@ -66,7 +61,7 @@ describe('创建来源的专用参数', () => {
     const packageOf = (file: string) => file.split('/')[1] ?? '';
     const outside = [...found].filter(([file]) => !ALLOWED.has(packageOf(file)));
     expect(outside.map(([file, hits]) => `${file}: ${hits.join('、')}`)).toEqual([]);
-    // 守卫没扫空：两个准许的包确实在传
+    // 守卫没扫空：准许的包确实在传
     expect(new Set([...found.keys()].map(packageOf))).toEqual(ALLOWED);
   });
 
@@ -74,9 +69,9 @@ describe('创建来源的专用参数', () => {
     const text = [
       'await sm.createSession({ name }, { createdFrom: name });',
       'await createSession({ name });',
-      'await this.caps.sm.ensureSession(id, {}, creation);',
+      'await createSession({ name }, creation);',
       'await sm.ensureSession(id, {});',
     ].join('\n');
-    expect(creationCalls('probe.ts', text)).toEqual(['1:7 createSession', '3:7 ensureSession']);
+    expect(creationCalls('probe.ts', text)).toEqual(['1:7 createSession', '3:7 createSession']);
   });
 });

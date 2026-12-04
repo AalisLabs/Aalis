@@ -41,15 +41,17 @@ describe('createChildSession：父会话未建档时兜底建档', () => {
 
   it('父会话已建档时不改动其既有字段（兜底不越权覆盖）', async () => {
     const { app, sm } = await setup();
-    const parentId = 'cli-default';
-    await sm.ensureSession(parentId, { name: '终端', metadata: { note: '<父会话的>' } }, { createdFrom: 'cli' });
+    const { id: parentId } = await sm.createSession(
+      { name: '<父会话>', metadata: { note: '<父会话的>' } },
+      { createdFrom: 'webui' },
+    );
 
     const child = await sm.createChildSession(parentId, { name: '子任务 B', metadata: { note: '<子会话的>' } });
 
     const parent = sm.getSession(parentId);
-    expect(parent?.name).toBe('终端');
+    expect(parent?.name).toBe('<父会话>');
     expect(parent?.metadata).toEqual({ note: '<父会话的>' });
-    expect(parent?.createdFrom).toBe('cli');
+    expect(parent?.createdFrom).toBe('webui');
     expect(parent?.children).toContain(child.id);
     await app.stop();
   });

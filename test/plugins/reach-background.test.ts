@@ -135,13 +135,13 @@ describe('本会话临时区的删除在后台跑', () => {
   it('同一个 id 的会话删了又建：签发凭据等前一份临时区删完再建，新建的不被删掉', async () => {
     const { sm, svc } = await start();
     const id = 'cli-default';
-    await sm.ensureSession(id, {}, { createdFrom: 'cli' });
+    await sm.ensureSession(id);
     await svc.forCall(ownerTurn(id));
     const tmp = sessionTmpIn(dirs.data, id);
     const gate = block(tmp);
 
     await sm.deleteSession(id);
-    await sm.ensureSession(id, {}, { createdFrom: 'cli' });
+    await sm.ensureSession(id);
     const issuing = svc.forCall(ownerTurn(id));
     // 不等前一份删完的话，这段时间里早就签发完了
     const early = await Promise.race([

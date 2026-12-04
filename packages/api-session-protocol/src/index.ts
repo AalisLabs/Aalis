@@ -4,7 +4,7 @@
 /**
  * @aalis/api-session-protocol — 会话协议（实验性）
  *
- * owner 的客户端（WebUI，以后还有终端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、工作区、
+ * owner 的客户端（WebUI 与终端客户端）与守护进程之间的线上格式：JSON-RPC 2.0 帧、握手、错误码，会话列表与增量、工作区、
  * 工作区的目录与本机文件夹、订阅与条目、回合控制、后台任务、在场与审批。帧与参数都写成 zod schema，类型由 schema 推导：服务端按它校验收到的帧，
  * 客户端照它实现。
  * 本包只有 schema、协议版本与服务描述符 `sessionProtocol`；实现由提供 `sessionProtocol` 的插件给出，
@@ -139,7 +139,7 @@ export const InitializeResultSchema = z.object({
   experimental: z.literal(true),
   server: z.object({ name: z.string() }),
   identity: IdentitySchema,
-  /** 这条连接所在审批面的登记名（webui、cli）；审计记的是登记身份 */
+  /** 这条连接所在审批面的登记名（如 webui）；审计记的是登记身份 */
   surface: z.string(),
   features: FeaturesSchema,
 });

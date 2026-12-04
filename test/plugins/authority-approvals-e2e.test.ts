@@ -136,8 +136,8 @@ async function setup({ withoutApprovals = false, appConfig = {}, level = 0, conf
   let conn: ReturnType<typeof client> | undefined;
   if (!withoutApprovals) {
     const sm = host.sessionManager.use;
-    // owner 自己的会话：与 WebUI 新建的一样带创建来源
-    await sm.ensureSession(MINE, { name: '我的' }, { createdFrom: 'webui' });
+    // owner 自己的会话
+    await sm.ensureSession(MINE, { name: '我的' });
     if (!out.surface) throw new Error('审批面没登记上');
     conn = client(host.sessionProtocol.use, { identity: OWNER, surface: out.surface });
     await conn.init();

@@ -75,9 +75,9 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     expect(sm().isRetired('zz-never-filed')).toBe(false);
   });
 
-  it('id 由会话管理给的都是：网页新建的会话连同随它删掉的子会话、单独删掉的子会话；按固定 id 建档的本机会话不是，删掉之后照常按同一个 id 补建', async () => {
+  it('id 由会话管理给的都是：网页新建的会话连同随它删掉的子会话、单独删掉的子会话；按固定 id 建档的不是，删掉之后照常按同一个 id 补建', async () => {
     const { sm } = await setup();
-    const local = await sm().ensureSession('zz-local', {}, { createdFrom: 'cli' });
+    const local = await sm().ensureSession('zz-local');
     const web = await sm().createSession({}, { createdFrom: 'webui' });
     const child = await sm().createChildSession(web.id);
     const kept = await sm().createSession({}, { createdFrom: 'webui' });
@@ -89,8 +89,8 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     expect(sm().isRetired(local.id)).toBe(false);
     expect(sm().isRetired(kept.id), '没删的').toBe(false);
     expect(await sm().recordInbound({ content: '<消息>', sessionId: web.id, platform: 'webui' })).toBe(false);
-    await sm().ensureSession(local.id, {}, { createdFrom: 'cli' });
-    expect(await sm().recordInbound({ content: '<消息>', sessionId: local.id, platform: 'cli' })).toBe(true);
+    await sm().ensureSession(local.id);
+    expect(await sm().recordInbound({ content: '<消息>', sessionId: local.id, platform: 'webui' })).toBe(true);
   });
 
   it('id 是不是会话管理给的随记录落盘：房间、网页新建的会话与子会话的记录带着，按固定 id 建档的不带；宿主重启之后删掉照样认', async () => {
@@ -100,7 +100,7 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     expect(await first.sm().roomSettled(room.id)).toBe(true);
     const web = await first.sm().createSession({}, { createdFrom: 'webui' });
     const child = await first.sm().createChildSession(web.id);
-    const local = await first.sm().ensureSession('zz-local', {}, { createdFrom: 'cli' });
+    const local = await first.sm().ensureSession('zz-local');
     await first.app.stop();
     for (const { id } of [room, web, child]) expect(mem.meta.get(id)?.idGenerated, id).toBe(true);
     expect(mem.meta.get(local.id)).not.toHaveProperty('idGenerated');
@@ -121,7 +121,6 @@ describe('isRetired：删过、不会再回来的会话 id', () => {
     await sm().deleteSession(web.id);
     for (const { id } of [room, web, child]) {
       await expect(sm().ensureSession(id), id).rejects.toThrow('已删除');
-      await expect(sm().ensureSession(id, {}, { createdFrom: 'cli' }), id).rejects.toThrow('已删除');
       await expect(sm().createChildSession(id), id).rejects.toThrow('已删除');
       expect(sm().getSession(id), id).toBeUndefined();
     }

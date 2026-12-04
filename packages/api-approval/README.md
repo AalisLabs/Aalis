@@ -24,8 +24,8 @@ import { approvals, clipForCard } from '@aalis/api-approval';
 import { t } from './texts.js';
 
 // uses: { approvals: optional(approvals) }
-const surface = caps.approvals.use.registerSurface('cli');
-const attendance = surface.attend({ platform: 'cli', userId: 'console' }, {
+const surface = caps.approvals.use.registerSurface('<审批面名>');
+const attendance = surface.attend({ platform: '<平台>', userId: '<账号>' }, {
   requested: approval => {
     const { head, omitted, tail } = clipForCard(approval.facts.command ?? approval.tool, 400);
     // render：按读者语言把文字对象渲染成字符串

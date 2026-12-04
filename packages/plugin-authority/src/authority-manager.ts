@@ -56,12 +56,12 @@ export class AuthorityManager implements AuthorityService {
   // ── owner ─────────────────────────────────────────────────
   isOwner(platform: string, userId?: string): boolean {
     if (!userId) return false;
-    // 本机控制台恒为 owner（CLI 的 TUI、WebUI 的已认证会话）。**这是设计不是后门**：
+    // 本机控制台恒为 owner（WebUI 的已认证会话，终端客户端也经它连进来）。**这是设计不是后门**：
     // `platform` 由适配器自己填（onebot 适配器填 'onebot'），远端用户无从选择它，所以
-    // 「伪造成 cli:console」这条路对外不存在。能填 'cli' 的只有本进程内的代码，而那已经
+    // 「伪造成 webui:console」这条路对外不存在。能填 'webui' 的只有本进程内的代码，而那已经
     // 拥有完全能力（服务容器里想调什么调什么），冒充 owner 对它毫无增益。
-    // 反过来说：**任何新增的平台适配器都不得把自己的 platform 起名为 'cli' 或 'webui'**。
-    if ((platform === 'webui' || platform === 'cli') && userId === 'console') return true;
+    // 反过来说：**任何新增的平台适配器都不得把自己的 platform 起名为 'webui'**。
+    if (platform === 'webui' && userId === 'console') return true;
     const owners = this.config.get('owners') ?? [];
     return owners.some((o: UserIdentity) => o.platform === platform && o.userId === userId);
   }

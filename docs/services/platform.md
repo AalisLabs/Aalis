@@ -2,7 +2,7 @@
 
 ## 1. 定位
 
-`platform` 是 Aalis 的**平台抽象服务**：每个聊天/终端平台（OneBot、CLI、WebUI、Telegram、Discord……）实现一个 `PlatformAdapter` 并以服务名 `platform` 注册。它统一了「查询连接状态 / 按 sessionId 发消息 / 调平台原生 API / 自报机器人身份」这几件事，使核心与其它插件无须知道具体平台细节。
+`platform` 是 Aalis 的**平台抽象服务**：每个聊天平台（OneBot、WebUI、Telegram、Discord……）实现一个 `PlatformAdapter` 并以服务名 `platform` 注册。它统一了「查询连接状态 / 按 sessionId 发消息 / 调平台原生 API / 自报机器人身份」这几件事，使核心与其它插件无须知道具体平台细节。
 
 - 服务注册名（DI key）：`'platform'` —— `platform.use` 打到本插件选中的那一家，`platform.list()` 列出全部（**多 adapter 并存是常态**）。
 - 契约包：`@aalis/api-platform`（`packages/api-platform/src/index.ts`）。
@@ -17,7 +17,7 @@
 ```ts
 export interface PlatformAdapter {
   adapterName: string;                       // 显示名，如 'OneBot' / 'CLI'
-  platform: string;                          // 平台标识，如 'onebot'/'cli'/'webui'
+  platform: string;                          // 平台标识，如 'onebot'/'webui'
   sessionTypes?: readonly SessionTypeDecl[]; // 平台类型：类型名与一对一还是多方；不声明的平台整个算一个一对一类型 private
 
   getConnections(): PlatformConnection[];    // 必须：当前所有连接快照
@@ -102,7 +102,7 @@ helper 返回的条目是 core 的 `ProviderEntry<PlatformAdapter>`：`use`（�
 
 ### 入站消息：出站接口之外还需 emit
 
-`PlatformAdapter` 只覆盖**出站**与查询。**入站**不在接口里——adapter 收到平台消息后须 `events.use.emit('inbound:message', msg)`（msg 为 `IncomingMessage`，`packages/schema-message/src/index.ts`），由 `plugin-gateway`（`src/index.ts` 监听）接管路由到 agent。OneBot 见 `src/index.ts` 一带的 `events.use.emit('inbound:message', …)`；CLI 见 `src/index.ts`。出站文本回显则可订阅 `events.use.on('outbound:message', …)`（CLI `src/index.ts`）。详见 [message-llm-pipeline](../concepts/message-llm-pipeline.md)。
+`PlatformAdapter` 只覆盖**出站**与查询。**入站**不在接口里——adapter 收到平台消息后须 `events.use.emit('inbound:message', msg)`（msg 为 `IncomingMessage`，`packages/schema-message/src/index.ts`），由 `plugin-gateway`（`src/index.ts` 监听）接管路由到 agent。OneBot 见 `src/index.ts` 一带的 `events.use.emit('inbound:message', …)`。出站文本回显则可订阅 `events.use.on('outbound:message', …)`。详见 [message-llm-pipeline](../concepts/message-llm-pipeline.md)。
 
 ### 注册（`provide`）
 

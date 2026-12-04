@@ -54,7 +54,7 @@ const adapterPlugin = (name: string, adapter: Partial<PlatformAdapter>) =>
   });
 
 /**
- * instances：另装两个 onebot 适配器实例（按会话记下的账号认领）和一个只认 cli-default 的 cli 适配器；
+ * instances：另装两个 onebot 适配器实例（按会话记下的账号认领）和一个认领 WebUI 建的会话的 webui 适配器；
  * stored：会话表里预置的记录
  */
 async function setup(
@@ -75,7 +75,12 @@ async function setup(
     const accountOf = (id: string) => roomAddressOf(host.sessionManager.use.getSession(id))?.selfId;
     await app.plugin(adapterPlugin('onebot-a', { platform: 'onebot', canHandle: id => accountOf(id) === '10000' }));
     await app.plugin(adapterPlugin('onebot-b', { platform: 'onebot', canHandle: id => accountOf(id) === '20000' }));
-    await app.plugin(adapterPlugin('cli', { platform: 'cli', canHandle: id => id === 'cli-default' }));
+    await app.plugin(
+      adapterPlugin('webui', {
+        platform: 'webui',
+        canHandle: id => host.sessionManager.use.getSession(id)?.createdFrom === 'webui',
+      }),
+    );
   }
   await app.plugin(sessionManagerPlugin);
   const state = app.plugins.getPlugin(sessionManagerPlugin.name)?.state;
@@ -168,17 +173,17 @@ describe('房间记下接管它的适配器实例：建档时解析，没记下�
     const child = await sm.createChildSession(groupB, { name: '<子任务>' });
     const unknown = sm.openRoom({ ...ROOM_GROUP, selfId: '30000' }).id;
     const group = sm.openRoom(ROOM_GROUP).id;
-    // 终端的会话在入站之前建档（plugin-cli）；cli 适配器认领它，但它不是房间
-    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
-    await inbound({ sessionId: 'cli-default', platform: 'cli', userId: 'console' });
+    // WebUI 建的会话：webui 适配器认领它，但它不是房间
+    const owner = (await sm.createSession({}, { createdFrom: 'webui' })).id;
+    await inbound({ sessionId: owner, platform: 'webui', userId: 'console' });
     await settle();
     expect(instanceOf(dmB)).toBe('onebot-b');
     expect(instanceOf(groupB)).toBe('onebot-b');
     expect(instanceOf(child.id), '子任务挂在父会话下').toBeUndefined();
     expect(instanceOf(unknown), '没有适配器认领').toBeUndefined();
     expect(instanceOf(group)).toBe('onebot-a');
-    expect(sm.getSession('cli-default')).toBeDefined();
-    expect(instanceOf('cli-default'), 'owner 面会话不分组').toBeUndefined();
+    expect(sm.getSession(owner)).toBeDefined();
+    expect(instanceOf(owner), 'owner 面会话不分组').toBeUndefined();
   });
 
   it('补记实例的解析晚于一次落盘：记下的实例照样落盘', async () => {
@@ -438,15 +443,15 @@ describe('状态在回合开始时翻 active', () => {
   it('回合之外建档的会话为 waiting（首条消息是被指令相位吞掉的指令时没有回合）；回合中建档的为 active，回合结束收口', async () => {
     const { sm, host, inbound, running } = await setup();
 
-    // 终端在发出首条入站之前按 id 给它的会话建档
-    await sm.ensureSession('cli-default', {}, { createdFrom: 'cli' });
-    await inbound({ sessionId: 'cli-default', platform: 'cli', userId: 'console' });
+    // 按 id 建档之后才到首条入站
+    await sm.ensureSession('cli-default');
+    await inbound({ sessionId: 'cli-default', platform: 'webui', userId: 'console' });
     expect(sm.getSession('cli-default')?.status, '还没有回合，不该显示进行中').toBe('waiting');
     // 指令回复不开回合，也不改状态
     await host.events.use.emit('outbound:message', {
       content: '<指令回复>',
       sessionId: 'cli-default',
-      platform: 'cli',
+      platform: 'webui',
       source: 'command',
     });
     expect(sm.getSession('cli-default')?.status).toBe('waiting');
