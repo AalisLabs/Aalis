@@ -22,6 +22,7 @@ import {
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -184,6 +185,7 @@ async function start(extra: Parameters<App['plugin']>[0][] = []) {
   apps.push(app);
   const port = await freePort();
   for (const definition of extra) await app.plugin(definition, {});
+  await registerNetwork(app);
   await app.plugin(webuiServerPlugin, {
     host: '127.0.0.1',
     port,

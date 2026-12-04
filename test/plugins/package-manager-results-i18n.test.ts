@@ -9,6 +9,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -54,6 +55,7 @@ async function setup(service: PackageManagerService = fake) {
   app.bind({ provide }).provide.use(packageManager, service);
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
   await app.plugin(i18nPlugin);
+  await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await pluginsSettled(app);
   await waitListening(port);

@@ -144,9 +144,13 @@ export default definePlugin({
 - 数据源与处理函数只有 owner 能调用，由 webui-server 的闸门保证，收到的 `ctx.caller` 即 owner 身份，处理函数不另核调用者；在线用户能进 WebUI 时，契约会另给按调用者身份裁剪的办法。`write` 与 `destructive` 的动作每次调用 webui-server 记一行 info 日志。
 - 工具的 owner 审批经 `/session` 连接（会话协议的 `approval/*`）送达与应答，webui-server 登记 `webui` 审批面；指令的意图确认是同一会话里的一问一答，不经 webui-server。鉴权双轴见 `docs/plugins/plugin-authority.md`、`docs/concepts/security-model.md`。
 
-### SSRF：图片代理走 safeFetch
+### SSRF：图片代理经网络服务取
 
-`/api/proxy/image` 用 `@aalis/util-network-guard` 的 `safeFetch`（`packages/plugin-webui-server/src/routes/proxy.ts`）。该函数**逐跳 `redirect:'manual'` + 每跳重新校验协议与 host**，只转发按文件头认出的图片（PNG、JPEG、GIF、WebP，与 `/api/media` 同一份格式），`content-type` 取判定结果、不看上游写的，另有 20MB 上限、15s 超时、`x-content-type-options: nosniff` + `content-security-policy: sandbox`。任何 egress 都应走 `safeFetch`，别直接 `fetch` 用户给的 URL。
+`/api/proxy/image` 经网络服务的 `fetchUntrusted` 取网页给的网址（`packages/plugin-webui-server/src/routes/proxy.ts`，见 [network 服务](./network.md)）：目标按网络服务的出口策略判，跳转手动跟随、每跳重判，按本实例的出口走。只转发按文件头认出的图片（PNG、JPEG、GIF、WebP，与 `/api/media` 同一份格式），`content-type` 取判定结果、不看上游写的，另有 20MB 上限、15s 超时、`x-content-type-options: nosniff` + `content-security-policy: sandbox`。取用户或外来消息给的网址一律经 `fetchUntrusted`，别直接 `fetch`。
+
+### 入站：主机名与来源
+
+WebUI 的监听经网络服务的 `serve` 开：每个请求与 WebSocket 升级请求先由网络服务核对主机名与来源，不过的回 421、403（纯文本），到不了 webui-server。经反向代理或域名访问时认的主机名在网络服务的「入站」里配；监听地址不是本机回环时要在那里打开「允许监听本机以外的地址」。
 
 ### 跨会话隔离
 

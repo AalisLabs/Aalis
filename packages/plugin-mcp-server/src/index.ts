@@ -10,12 +10,13 @@
  * 安全考虑：
  * - 只暴露门槛不高于 config.maxLevel 的工具（缺省 0）；只有 owner 的（碰本机的工具等）一律不暴露
  * - config.toolGroups 白名单：仅暴露指定分组（空数组=全部允许）
- * - config.bind 默认 127.0.0.1（仅本机访问）
+ * - config.bind 默认 127.0.0.1（仅本机访问）；监听经网络服务，绑本机以外的地址要网络服务允许，请求先由它核对主机名与来源
  * - 每个请求要带 Authorization: Bearer <token>（必填的密钥字段），不对回 401
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DEFAULT_APP_NAMES, hostPaths } from '@aalis/api-host-paths';
+import { network } from '@aalis/api-network';
 import { type ToolCallRequest, type ToolService, tools as toolsService } from '@aalis/api-tools';
 import {
   type BoundOf,
@@ -94,12 +95,13 @@ const uses = {
   logger: loggerService,
   lifecycle: lifecycleService,
   config: configService,
+  network,
   /** 自报的名字按应用名派生；缺席时按缺省 */
   paths: optional(hostPaths),
 };
 type Caps = BoundOf<typeof uses>;
 
-async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps): Promise<void> {
+async function run({ tools, logger, lifecycle, config: rawConfig, network, paths }: Caps): Promise<void> {
   const config: Config = parseConfig(configSchema, rawConfig.use, logger.use);
   if (!config.bind.trim()) throw configError(t('bindEmpty'));
 
@@ -107,7 +109,7 @@ async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps)
   let currentTransport: SSEServerTransport | undefined;
   let mcpServer: McpServer | undefined;
 
-  const httpServer: Server = createServer(async (req, res) => {
+  async function serveRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       // 不拿 Host 拼 base：这段代码根本不用 host，而畸形/空 Host（`Host:` 解析成空字符串，
       // 空串非 nullish、?? 兜不住）会让 base 退化成 'http://' 并抛 ERR_INVALID_URL。
@@ -120,7 +122,7 @@ async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps)
       if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'internal' }));
     }
-  });
+  }
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const rejected = rejectReason(req.headers.authorization, config.token);
@@ -182,13 +184,7 @@ async function run({ tools, logger, lifecycle, config: rawConfig, paths }: Caps)
     res.end(JSON.stringify({ error: 'not found' }));
   }
 
-  await new Promise<void>((resolve, reject) => {
-    httpServer.once('error', reject);
-    httpServer.listen(config.port, config.bind, () => {
-      httpServer.off('error', reject);
-      resolve();
-    });
-  });
+  const httpServer = await network.use.serve({ host: config.bind, port: config.port }, { request: serveRequest });
 
   logger.use.info(
     `MCP server 监听 http://${config.bind}:${config.port}/sse (maxLevel=${config.maxLevel}, groups=${config.toolGroups.length === 0 ? '*' : config.toolGroups.join(',')})`,

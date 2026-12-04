@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { liveSeats } from '@aalis/api-doctor';
+import type { Network } from '@aalis/api-network';
 import type { PackageManagerService } from '@aalis/api-package-manager';
 import { declaredProvidesOf } from '@aalis/api-plugin-source';
 import type { DependencyNode, MarketplacePackage, PackageCategory, SystemComponent } from '@aalis/api-webui';
@@ -420,10 +421,15 @@ export function buildSearchUrl(q: string, keyword: string, registryBase: string 
  * 包名来自检索结果，进 URL 路径前过 {@link PKG_NAME_RE}；带作用域的包名不转义斜杠，各源都认这种写法。客户端断开时随
  * signal 停下（见 route.ts 的 clientGone）
  */
-async function fetchLatest(base: string, name: string, signal: AbortSignal): Promise<LatestManifest | undefined> {
+async function fetchLatest(
+  network: Pick<Network, 'fetchFixed'>,
+  base: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<LatestManifest | undefined> {
   if (!PKG_NAME_RE.test(name)) return undefined;
   try {
-    const r = await fetch(`${base}/${name}/latest`, {
+    const r = await network.fetchFixed(`${base}/${name}/latest`, {
       signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), signal]),
     });
     if (!r.ok) return undefined;
@@ -446,6 +452,8 @@ interface MarketplaceRoutesCaps {
   packageManager: Pick<ServiceSelection<PackageManagerService>, 'present' | 'use'>;
   /** 宿主的安装集目录（host-paths）；宿主不提供时市场列表与系统组件页回 503 */
   appDir?: string;
+  /** 检索源与安装源是配置里的固定服务，经网络服务按本实例的出口连 */
+  network: Pick<Network, 'fetchFixed'>;
 }
 
 const NO_APP_DIR = t('noAppDir');
@@ -502,7 +510,7 @@ export function registerMarketplaceRoutes(
     const gone = clientGone(res);
     // 四类关键词各发一条检索（npm 的 keywords 逗号是 AND 非 OR），并行后按包名合并去重 = OR。
     const fetchKw = async (kw: string): Promise<NpmSearchResponse> => {
-      const r = await fetch(buildSearchUrl(q, kw, registryBase), {
+      const r = await caps.network.fetchFixed(buildSearchUrl(q, kw, registryBase), {
         signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), gone]),
       });
       if (!r.ok) throw new TextError(t('registryStatus', { status: r.status }));
@@ -541,7 +549,7 @@ export function registerMarketplaceRoutes(
     if ('base' in source) {
       await Promise.all(
         [...byName.keys()].map(async n => {
-          const manifest = await fetchLatest(source.base, n, gone);
+          const manifest = await fetchLatest(caps.network, source.base, n, gone);
           if (manifest) latest.set(n, manifest);
         }),
       );
@@ -597,7 +605,7 @@ export function registerMarketplaceRoutes(
     if ('base' in source) {
       await Promise.all(
         components.map(async c => {
-          c.latest = (await fetchLatest(source.base, c.name, gone))?.version;
+          c.latest = (await fetchLatest(caps.network, source.base, c.name, gone))?.version;
         }),
       );
     }
@@ -629,7 +637,7 @@ export function registerMarketplaceRoutes(
     const source = depMap.has(name) ? undefined : await versionSource();
     if (source && 'base' in source) {
       try {
-        const r = await fetch(`${source.base}/${name.replace('/', '%2F')}`, {
+        const r = await caps.network.fetchFixed(`${source.base}/${name.replace('/', '%2F')}`, {
           signal: AbortSignal.any([AbortSignal.timeout(SEARCH_TIMEOUT_MS), clientGone(res)]),
         });
         if (r.ok) {

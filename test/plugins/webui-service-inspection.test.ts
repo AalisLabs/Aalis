@@ -8,8 +8,13 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
 import { HUB_PLUGINS, registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { createInspectableApp } from '../helpers/inspectable-app.js';
+import { loopbackOnly } from '../helpers/loopback-only.js';
 import { waitListening } from '../helpers/net.js';
+
+// 依赖图向安装源 registry.example.invalid 取清单：没截下的几次在连接前拒掉，不解析、不出本机
+loopbackOnly();
 
 /** 由插件提供的三个枢纽服务及其默认提供者：服务目录与依赖图里按插件身份出现，而非「宿主」 */
 const HUB_PROVIDERS = [
@@ -53,6 +58,7 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
     const host = app.bind({ provide });
     host.provide.use(storage, fakeStorage);
     for (const id of ['probe-a', 'probe-b']) host.provide.use(inspected, { id }, { entryId: id });
+    await registerNetwork(app);
     await app.plugin(webuiServer, {
       port,
       host: '127.0.0.1',
@@ -115,13 +121,15 @@ it('服务目录与偏好校验：核心服务可见，偏好只认已登记的�
       services: { required: Array<{ service: string; providedBy: string | null }> };
       serviceDependents: string[];
     };
-    // 本插件必选的是宿主内置的五项与存储（登录令牌存在里面；这里由宿主登记替身）：事件总线由插件提供、可以停用，是可选依赖
-    expect(current.services.required).toEqual(
-      ['logger', 'lifecycle', 'config', 'provide', 'services', 'storage'].map(service => ({
+    // 本插件必选的是宿主内置的五项、存储（登录令牌存在里面；这里由宿主登记替身）与网络服务（监听经它开）：事件总线由插件
+    // 提供、可以停用，是可选依赖
+    expect(current.services.required).toEqual([
+      ...['logger', 'lifecycle', 'config', 'provide', 'services', 'storage'].map(service => ({
         service,
         providedBy: '宿主',
       })),
-    );
+      { service: 'network', providedBy: '@aalis/plugin-network' },
+    ]);
     // 卸载前预警取 package-manager 的服务依赖者判定；服务缺席时为空
     expect(current.serviceDependents).toEqual([]);
     // 装 / 卸 / 更新每次请求现取 package-manager：缺席时 503，提供者晚到（webui-server 激活之后才登记）也要调到它

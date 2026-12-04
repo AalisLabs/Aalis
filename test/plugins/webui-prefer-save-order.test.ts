@@ -9,6 +9,7 @@ import { App, definePlugin, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -105,6 +106,7 @@ describe('webui-server 前端偏好切换：重挂不依赖落盘成功', () => 
       // 装载过激活闸：探针没激活时前端根本没登记，后面的断言会退化成「两边都是 A」
       if (app.plugins.getPlugin(id)?.state !== 'active') throw new Error(`前端探针 ${id} 未激活`);
     }
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, {
       port,
       host: '127.0.0.1',

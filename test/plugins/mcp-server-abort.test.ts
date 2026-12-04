@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { type ToolCallContext, tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpServer, { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { within } from '../helpers/settling.js';
@@ -67,6 +68,7 @@ describe('mcp-server 交给工具的中止信号', () => {
     const app = new App({ logLevel: 'error' });
     const { seen, ended, service } = probeTools();
     app.bind({ provide }).provide.use(tools, service as never);
+    await registerNetwork(app);
     await app.plugins.register(mcpServer, { port, token: TOKEN });
     await pluginsSettled(app);
     const client = new Client({ name: 'zz-client', version: '0.0.1' }, { capabilities: {} });

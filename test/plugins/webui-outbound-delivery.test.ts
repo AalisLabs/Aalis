@@ -10,6 +10,7 @@ import { defineTexts, localize, resolveText, TextError } from '../../packages/sc
 import type { Message, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { storedRoom } from '../fixtures/rooms.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort } from '../helpers/net.js';
@@ -83,6 +84,7 @@ async function startWebui(opts: StartOptions = {}) {
     const describe = opts.describe;
     host.provide.use(media, { describeImage: describe, describeVideo: describe } as never);
   }
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: token }),
     ...(opts.noArchive ? [] : [app.plugin(messageArchive, { debugLogs: false })]),

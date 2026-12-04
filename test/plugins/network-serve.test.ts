@@ -1,5 +1,5 @@
 import { request, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../../packages/core/src/index.js';
 import { networkFor, registerNetwork } from '../fixtures/network.js';
@@ -88,6 +88,20 @@ function upgrade(port: number, headers: Record<string, string>): Promise<number>
   });
 }
 
+/** 照原样发一段请求文本，交回应答的状态码：用来发 node 的 http 客户端发不出的请求（不带 Host） */
+function sendRaw(port: number, text: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => socket.end(text));
+    let head = '';
+    socket.setEncoding('utf8');
+    socket.on('data', chunk => {
+      head += chunk;
+    });
+    socket.once('close', () => resolve(Number(head.split(' ')[1])));
+    socket.once('error', reject);
+  });
+}
+
 describe('主机名', () => {
   it('主机名不在名单里回 421，不交给处理函数；主机白名单里的照收，不分大小写、不看端口', async () => {
     const { port, seen } = await serving({ inbound: { allowedHosts: ['app.example'] } });
@@ -113,6 +127,13 @@ describe('主机名', () => {
     expect(seen).toHaveLength(4);
   });
 
+  it('没有 Host 的请求回 421，不交给处理函数', async () => {
+    // HTTP/1.1 的请求不带 Host 时 node 自己先回 400，到不了核对；HTTP/1.0 可以不带
+    const { port, seen } = await serving();
+    expect(await sendRaw(port, 'GET /nohost HTTP/1.0\r\n\r\n')).toBe(421);
+    expect(seen).toEqual([]);
+  });
+
   it('出口没有定义的实例照常能开监听', async () => {
     const { port } = await serving({ instanceEgress: [{ instance: 'typo', egress: 'nowhere' }] }, 'typo');
     expect((await send(port, {})).status).toBe(200);
@@ -132,6 +153,17 @@ describe('来源', () => {
     expect((await send(port, { method: 'POST', path: '/none', headers: { host } })).status).toBe(200);
     expect((await send(port, { path: '/get', headers: { host, origin: 'http://evil.example' } })).status).toBe(200);
     expect(seen).toEqual(['POST /same', 'POST /none', 'GET /get']);
+  });
+
+  it('Origin 与 Host 两边去掉默认端口再比：http 的 80、https 的 443 写不写都算同源，默认端口对不上协议的不算', async () => {
+    const { port, seen } = await serving({ inbound: { allowedHosts: ['a.example'] } });
+    const post = (host: string, origin: string) => send(port, { method: 'POST', headers: { host, origin } });
+    expect((await post('a.example:80', 'http://a.example')).status).toBe(200);
+    expect((await post('a.example', 'http://a.example:80')).status).toBe(200);
+    expect((await post('a.example:443', 'https://a.example')).status).toBe(200);
+    expect((await post('a.example', 'https://a.example:443')).status).toBe(200);
+    expect((await post('a.example:443', 'http://a.example')).status).toBe(403);
+    expect(seen).toHaveLength(4);
   });
 
   it('IP 形式的 Origin 不自动放行，要与 Host 同源', async () => {

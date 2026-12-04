@@ -33,6 +33,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents, registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage, provideMemoryStorage } from '../fixtures/memory-files.js';
 import { createMockLLMPlugin } from '../fixtures/mock-llm.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -91,6 +92,7 @@ async function startStack({ withSessionServer = true } = {}) {
     expect(app.plugins.getPlugin(sessionServerPlugin.name)?.state, '会话服务未激活').toBe('active');
   };
   if (withSessionServer) await sessionServer();
+  await registerNetwork(app);
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return { app, port, paths, sessionServer };
@@ -115,6 +117,7 @@ async function startWithStub() {
     },
     resolveFile: () => undefined,
   });
+  await registerNetwork(app);
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return { app, port, links };

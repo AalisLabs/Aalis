@@ -5,6 +5,7 @@ import i18nPlugin from '../../packages/plugin-i18n/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -25,6 +26,7 @@ describe('管理页不随事件总线下线', () => {
     cleanups.push(() => app.stop());
     await registerHubs(app);
     provideMemoryStorage(app);
+    await registerNetwork(app);
     await app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 

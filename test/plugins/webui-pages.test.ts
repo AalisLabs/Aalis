@@ -17,6 +17,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -201,6 +202,7 @@ async function setup() {
       handles = definePages(webui.use, received);
     },
   });
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(storageLocalPlugin, {}),
     app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),

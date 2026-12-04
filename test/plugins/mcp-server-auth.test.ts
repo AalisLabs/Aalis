@@ -6,6 +6,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
 import { validateConfig } from '../../packages/schema-config/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, isListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -56,6 +57,7 @@ async function start(config: Record<string, unknown>) {
       return { content: 'ok' };
     },
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(mcpServer, { port, ...config });
   await pluginsSettled(app);
   const entry = app.plugins.getPlugin(mcpServer.name);

@@ -26,6 +26,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -63,6 +64,7 @@ async function start(app: App, setup?: (app: App) => Promise<void>) {
   provideHostLogs(app);
   const port = await freePort();
   await setup?.(app);
+  await registerNetwork(app);
   await app.plugin(webuiServerPlugin, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return port;

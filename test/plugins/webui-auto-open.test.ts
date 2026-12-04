@@ -4,6 +4,7 @@ import { type StorageService, storage } from '../../packages/api-storage/src/ind
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // 每个 App 首次监听成功都应打开，不能把「token 已持久化」误当成「本次已经开过浏览器」。
 // 同一 App 的普通 reload 不重复打开；ephemeral 换 token 后仍要重新登录。
@@ -62,6 +63,7 @@ async function opensOverStartAndBounce(
   const host = app.bind({ provide });
   host.provide.use(processService, fakeProcess);
   host.provide.use(storage, fakeStorage);
+  await registerNetwork(app);
   await app.plugin(webuiServer, {
     port: 0,
     host: '127.0.0.1',

@@ -8,6 +8,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, isListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -82,6 +83,7 @@ describe('webui-server 的 token 与访问凭据文件', () => {
     app = new App({ logLevel: 'error' });
     provideEvents(app);
     provideHostPaths(app, base);
+    await registerNetwork(app);
   });
 
   afterEach(async () => {

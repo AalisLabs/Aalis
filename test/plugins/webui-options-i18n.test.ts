@@ -10,6 +10,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
@@ -93,6 +94,7 @@ async function setup({ withI18n = true }: { withI18n?: boolean } = {}) {
   await app.plugin(toolsPlugin, {});
   if (withI18n) await app.plugin(i18nPlugin);
   await app.plugin(owner);
+  await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await waitListening(port);
   const get = async (path: string) => {

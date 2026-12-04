@@ -7,6 +7,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
@@ -64,6 +65,7 @@ async function get(path: string): Promise<unknown> {
   await app.plugin(sessionValuesPlugin({}));
   await app.plugin(toolsPlugin, {});
   await app.plugin(owner);
+  await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await waitListening(port);
   const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { cookie: `aalis_webui_token=${TOKEN}` } });

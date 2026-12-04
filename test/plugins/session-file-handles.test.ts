@@ -17,6 +17,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import type { MessageAttachment, OutgoingMessage } from '../../packages/schema-message/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { client } from '../fixtures/session-client.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -60,6 +61,7 @@ async function setup() {
   await registerHubs(app);
   const host = app.bind({ provide, events, sessionManager, sessionProtocol });
   host.provide.use(authority, { isOwner: (p: string, u?: string) => p === 'webui' && u === 'console' } as never);
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(storageLocalPlugin, {}),
     app.plugin(memoryInMemoryPlugin),

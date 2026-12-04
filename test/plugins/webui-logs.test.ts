@@ -17,6 +17,7 @@ import { formatLogLine } from '../../packages/schema-log/src/index.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -83,6 +84,7 @@ async function start(hub = new LogHub()) {
   await app.plugin(probe);
   await app.plugin(probe, {}, 'zz-log-a:2');
   await app.plugin(other);
+  await registerNetwork(app);
   await app.plugin(webuiServerPlugin, {
     host: '127.0.0.1',
     port,

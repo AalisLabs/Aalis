@@ -29,6 +29,7 @@ export default definePlugin({
     source: optional(pluginSource),
     packageManager: optional(packageManager),
     storage,                                // 登录令牌存在里面：监听之前读回，不在时本插件不起
+    network,                                // 监听经它开；插件市场与图片代理的出站经它
     commands: optional(commands),
     platform: optional(platform),
     process: optional(processService),
@@ -50,14 +51,21 @@ export default definePlugin({
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `port` | number | `3000` | 端口：Web 管理界面的 HTTP 端口，0–65535 的整数 |
-| `host` | string | `'127.0.0.1'` | 监听地址：绑定的 IP 地址，0.0.0.0 可对外访问，不能为空。**改绑非回环地址前先读下文「登录身份与权限」**——持有 token 的人等同 owner |
-| `allowedHosts` | multiselect | `[]` | 主机白名单：经反向代理或域名访问时，浏览器地址栏里的主机名，不带协议与端口。IP 地址、localhost 与监听地址不用加（见下文「主机名核对」） |
+| `host` | string | `'127.0.0.1'` | 监听地址：绑定的 IP 地址，0.0.0.0 可对外访问，不能为空。本机回环以外的地址要先在网络服务的「入站」里打开「允许监听本机以外的地址」（见下文「监听」）。**改绑非回环地址前先读下文「登录身份与权限」**——持有 token 的人等同 owner |
 | `autoOpen` | boolean | `true` | 启动时自动打开浏览器：每次应用启动时打开默认浏览器并登录。SSH 或无图形界面的环境建议关闭（见下文「自动打开浏览器」） |
 | `tokenMode` | select | `'persist'` | Token 策略：访问 token 怎么生成。各模式都会把访问地址与 token 写进数据目录的 `state/webui/access.txt`（见下文「tokenMode 三种模式」「访问凭据文件」） |
 | `fixedToken` | string | `''` | 固定 Token：「Token 策略」选「使用下方固定 token」时生效。至少 32 个字符的随机字符串，短了插件不启动；留空时按「首次生成后持久化」处理。 |
 | `marketplaceRegistry` | string | `'https://registry.npmjs.org'` | 插件市场 npm 源：插件市场检索用的 npm registry 地址。不是所有镜像都支持 npm 的搜索接口，国内可填支持搜索的镜像或代理。 |
 
 `marketplaceRegistry` 只管检索，默认官方源是因为淘宝等国内源不支持搜索接口；安装走 package-manager，用本机 npm 配置的源，见下文 `/api/marketplace`。
+
+经反向代理或域名访问时认的主机名不在本插件的配置里，在网络服务的「入站」里（`inbound.allowedHosts`，见 [plugin-network](./plugin-network.md)）。
+
+## 监听
+
+HTTP 与 WebSocket 同一个监听，经网络服务的 `serve` 开（见 [network 服务](../services/network.md)）：每个请求先由网络服务核对主机名与来源，过了才交给本插件，WebSocket 的升级请求也一样（见下文「主机名核对」「改状态的请求校验来源」）。网络服务是必需依赖：它不在时本插件不起；在管理页停用网络服务，本插件随之下线、网页连不上，要在配置文件里改回。
+
+监听失败时记一条 error「WebUI 监听 <host>:<port> 失败: <原因>；WebUI 不可用，其余功能照常运行」，插件照常激活，不换地址再试：端口被占时原因是系统的报错（如 `EADDRINUSE`）；监听地址不是本机回环、网络服务又没打开「允许监听本机以外的地址」时，原因是网络服务的原话「监听地址 <host> 不是本机回环地址：先在网络出口的「入站」里打开「允许监听本机以外的地址」。」。开始监听之后服务端的错误（如接受连接时文件描述符用尽）记同一句。
 
 ## 认证 / 访问 token
 
@@ -106,7 +114,7 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 
 `?token=` 与 POST `/api/auth/login` 按来源地址（TCP 连接的对端地址）记失败次数：从这个地址第一次失败算起的 10 分钟内失败满 10 次，到这 10 分钟结束前它的这两种登录一律回 429，带 `Retry-After`（秒），正确的 token 也不收；窗口结束后自动解除，计数从零重来。登录成功时这个地址的计数清零。
 
-- **别的网页发起的登录不比对、不计数。** 带 `Origin` 而与本服务不同源的 POST `/api/auth/login` 回 403（与所有改状态的请求一样，见下文「改状态的请求校验来源」），不带 `Origin` 的（脚本、命令行）照常比对。`Sec-Fetch-Site` 为 `cross-site` 或 `same-site` 的 `?token=`，即别的网页里的链接或图片，不认 URL 里的 token，按没带 token 处理：已登录的照常放行，没登录的回登录页。粘贴链接、书签与启动时自动打开的一键登录链接是 `none`，照常登录。这样同一台机器其他端口上的网页，或 owner 打开的任意网页，都无法借她的浏览器替她把来源地址锁住。DNS 重绑定的网页发来的登录在「主机名核对」一关就回 421，同样不比对、不计数。
+- **别的网页发起的登录不比对、不计数。** 带 `Origin` 而与本服务不同源的 POST `/api/auth/login` 在入站时就回 403（与所有改状态的请求一样，见下文「改状态的请求校验来源」），不带 `Origin` 的（脚本、命令行）照常比对。`Sec-Fetch-Site` 为 `cross-site` 或 `same-site` 的 `?token=`，即别的网页里的链接或图片，不认 URL 里的 token，按没带 token 处理：已登录的照常放行，没登录的回登录页。粘贴链接、书签与启动时自动打开的一键登录链接是 `none`，照常登录。这样同一台机器其他端口上的网页，或 owner 打开的任意网页，都无法借她的浏览器替她把来源地址锁住。DNS 重绑定的网页发来的登录在「主机名核对」一关就回 421，同样不比对、不计数。
 - **带 cookie 的请求不计数，也不受锁定。** 已登录的页面照常使用。按 cookie 逐个猜 token 不现实：自动生成的 token 是 24 字节随机数，`fixedToken` 至少 32 个字符。反过来，对 cookie 也锁定的话，共用一个来源地址（同一个反向代理）的已登录页面会被别人一起锁住。所以防猜靠 token 的长度，限速只是登录入口的又一道关。
 - **本机回环地址同样计数。** 经同一台机器上的反向代理来的请求，对端地址都是回环地址，豁免回环就等于不限速。owner 在本机输错满额，等到窗口结束即可，不会被一直锁住。
 - **经反向代理时所有访问者共用代理的地址。** 本插件不读 `X-Forwarded-For`：没有反向代理时这个头由访问者任意填写，按它计数等于让人自报地址。代价是一个人连续输错，会让经同一代理登录的其他人也等到窗口结束。
@@ -121,19 +129,19 @@ storage 是必需依赖：它不在时本插件不起，提供它的插件重载
 而默认 `tokenMode=persist` 下 token 长期不变、且明文写在 `data:/webui/access.txt` 里。因此把 `host` 改成 `0.0.0.0`（或经反代暴露到公网）之前：
 
 - 确认处在可信网络，或在前面加一层独立鉴权（反代 Basic Auth / mTLS / 只对内网开放）；
-- 经反向代理访问时，代理要把原始的 `Host` 转给本插件，WebSocket 与登录请求的来源校验按它比对（见下文「WebSocket」），并把这个主机名加进 `allowedHosts`（见下文「主机名核对」）；
+- 经反向代理访问时，代理要把原始的 `Host` 转给本插件，WebSocket 与登录请求的来源校验按它比对（见下文「WebSocket」），并把这个主机名加进网络服务的 `inbound.allowedHosts`（见下文「主机名核对」）；
 - 改用 `tokenMode=fixed` 配一个至少 32 个字符的随机 token，并妥善保管 `access.txt`；
 - 权限语义详见 [plugin-authority](./plugin-authority.md)。
 
 ### 主机名核对
 
-认证最先核请求的 `Host`：主机名是 IP 地址（IPv4 或 IPv6）、`localhost`、监听地址 `host` 或 `allowedHosts` 里的一项（不分大小写，不看端口）才往下走；其余的与没有 `Host` 的回 421，不进登录的比对与计数，带着 cookie 也不放行。DNS 重绑定的网页把自己的域名解析到本机后，借 owner 的浏览器发来的请求 `Origin` 与 `Host` 都是它的域名，同源校验拦不住；不核 `Host` 的话，它能连发错 token，把本机回环地址的登录锁住。IP 地址重绑定不了，局域网按 IP 访问照常；经反向代理或域名访问时，把浏览器地址栏里的主机名加进 `allowedHosts`。`allowedHosts` 的每一项要是主机名（写了端口也认，不看端口）：带协议、用户名、路径、查询或片段的配置校验报错、插件不激活。
+请求的 `Host` 由网络服务在入站时核对，过了才交给本插件：主机名是 IP 地址（IPv4 或 IPv6）、`localhost`、监听地址 `host` 或网络服务「入站」的主机白名单 `inbound.allowedHosts` 里的一项（不分大小写，不看端口）才收；其余的与没有 `Host` 的回 421，正文是网络服务给的纯文本，不进登录的比对与计数，带着 cookie 也不放行。DNS 重绑定的网页把自己的域名解析到本机后，借 owner 的浏览器发来的请求 `Origin` 与 `Host` 都是它的域名，同源校验拦不住；不核 `Host` 的话，它能连发错 token，把本机回环地址的登录锁住。IP 地址重绑定不了，局域网按 IP 访问照常；经反向代理或域名访问时，把浏览器地址栏里的主机名加进 `inbound.allowedHosts`。
 
-插件前端的文件（注册在认证之前，凭页面登记时的 token 取）与 WebSocket 握手不经这一关：前者不需登录，后者只认 cookie，重绑定的网页拿不到本服务的 cookie。
+插件前端的文件（`/frames/`，不需登录）与 WebSocket 的升级请求同样经这一关。
 
 ### 改状态的请求校验来源
 
-所有改状态的请求（方法不是 GET、HEAD、OPTIONS：页面动作、配置写入、插件启停与安装、登录与注销等）先过来源校验，判定与 WebSocket 握手的同一个（`originAllowed`，见下文「WebSocket」）：带 `Origin` 而与本服务不同源的回 403，带着有效的 cookie 也不放行；同源的照常处理；不带 `Origin` 的（脚本、命令行）照常按 token 认证。原因是 `SameSite=Strict` 按站判、不分端口：同一主机别的端口上的网页发一个 `text/plain` 的简单 POST，浏览器就会带上 cookie。GET 不看来源，它们不改状态。
+所有改状态的请求（方法不是 GET、HEAD、OPTIONS：页面动作、配置写入、插件启停与安装、登录与注销等）先由网络服务在入站时核对来源，判定与 WebSocket 握手的同一个（见下文「WebSocket」）：带 `Origin` 而与本服务不同源的回 403，正文是网络服务给的纯文本，带着有效的 cookie 也不放行；同源的照常处理；不带 `Origin` 的（脚本、命令行）照常按 token 认证。原因是 `SameSite=Strict` 按站判、不分端口：同一主机别的端口上的网页发一个 `text/plain` 的简单 POST，浏览器就会带上 cookie。GET 不看来源，它们不改状态。
 
 ### 文档级 CSP
 
@@ -163,7 +171,7 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 
 ## REST API
 
-除 `/api/auth/login`、`/api/auth/status`、`/api/auth/logout` 与登录页的脚本 `/api/auth/login.js` 外，所有 `/api/*` 都需登录（cookie），未登录返回 401；未命中的 `/api/*` 路径返回 404 JSON（不落到 SPA 后备路由）。改状态的请求另校验来源，见上文。失败一律回 4xx 或 5xx 与 `{ error, issues?, applied? }`；请求体不是 JSON、路径参数解不开与处理函数出错也是，回应不带堆栈，原因记在日志里。
+除 `/api/auth/login`、`/api/auth/status`、`/api/auth/logout` 与登录页的脚本 `/api/auth/login.js` 外，所有 `/api/*` 都需登录（cookie），未登录返回 401；未命中的 `/api/*` 路径返回 404 JSON（不落到 SPA 后备路由）。改状态的请求另校验来源，见上文。失败一律回 4xx 或 5xx 与 `{ error, issues?, applied? }`（入站核对回的 421、403 除外，那两种是纯文本）；请求体不是 JSON、路径参数解不开与处理函数出错也是，回应不带堆栈，原因记在日志里。
 
 每条路由的请求与返回的类型见 [api-webui](../api/api-webui.md) 的「管理面 REST」。本插件的路由一律经 `route()`（`src/route.ts`）按那张路由表登记，回 JSON 的处理函数只能回表里的回应或失败，编译期就核；都经 `route()` 登记由 `test/architecture/webui-routes.test.ts` 守住；`test/plugins/webui-rest-contract.test.ts` 启动时记下 express 上实际登记的路由与表逐条对上，并核各路由实际的回应与类型对得上。下表写各路由的行为。
 
@@ -191,11 +199,11 @@ default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 | `/api/platforms` | GET | 平台连接状态。`webui` 平台的连接数是打开着的 `/session` 连接数 |
 | `/api/models/:service` | GET | 按服务取可选项：`llm` 回 `{ providers }`，每项是一个模型（`model`、显示名 `provider`、`contextId`、`capabilities`），`contextId` 是提供它的插件实例 id（`llm-ref` 的取值 `{ provider, model }` 认的就是它）；`llm-thinking` 是深度思考的档位，按查询参数 `dependency`（模型引用 `{ provider, model }` 的 JSON，没带时按服务偏好，与对话时同一种解析）取那个模型声明的档位，回 `{ models, details: [{ value, label, default? }], labels }`，默认档带 `default: true`（会话没设这一项时界面据它写生效的档位，名字后的「（默认）」由界面加），`labels` 是全部模型声明过的档位 id → 名字（同一个 id 取提供者列表里排在前面的那一家的，换了模型以后存着的档位不在可选项里，界面按它写名字），模型不能调时 `models` 与 `details` 为空，`dependency` 不是模型引用时回 400；工具分组（`toolGroups`）回 `{ models, details }`：已登记的分组与工具上出现过的分组的并集，`'*'` 在最前、标 `all`、说明写「包括以后新装插件的分组」，有工具的分组带组内工具的名字（`members`，按名字排），不属于任何分组的工具另交 `others`（这一行的名字「不属于任何分组的工具」与工具名，没有时不交）；其余服务合并各提供者的 `listModels()`，回 `{ models }`；某个提供者取不到时跳过它、记一条 warn 写明是哪个提供者与原因 |
 | `/api/llm-providers/:contextId/refresh` | POST | 触发该 provider 重新探测模型列表（仅对支持运行时刷新的 provider 有效）。`:contextId` 是提供者的插件实例 id，与 `/api/models/llm` 给的 `contextId` 相同。名下的模型都不提供运行时刷新（如关闭了 `discoverModels`）、或名下没有已注册的模型时返回 404，分别说明 |
-| `/api/marketplace` · `/api/marketplace/depgraph` | GET | 市场搜索（`?q=`）/ 依赖图。检索走 `marketplaceRegistry`，结果再按搜索词在包名、描述、关键词与提供的服务上过滤（不区分大小写，空格分隔的每个词都要命中）。检索源不可达时只列本地已装的包，同样按搜索词过滤，响应带 `warning` 说明。卡片的最新版（`version`）、`updatable` 与没装的包提供的服务（`provides`）、`/api/system-components` 的 `latest`、依赖图里未安装包的依赖与服务，都按包名向安装实际使用的源（`package-manager` 报告的 npm registry）查，卡片与系统组件每包取一次 `/{包}/latest`；`package-manager` 缺席时退回检索源；安装源查不到时不给最新版与可更新，响应带 `warning` 说明原因。已装的包提供的服务取本地 package.json 的 `aalis.service.provides`，与卡片上的本地版本对得上。到检索源与安装源的请求各有 8 秒时限，客户端断开（换页、刷新）时随之中止 |
+| `/api/marketplace` · `/api/marketplace/depgraph` | GET | 市场搜索（`?q=`）/ 依赖图。检索走 `marketplaceRegistry`，结果再按搜索词在包名、描述、关键词与提供的服务上过滤（不区分大小写，空格分隔的每个词都要命中）。检索源不可达时只列本地已装的包，同样按搜索词过滤，响应带 `warning` 说明。卡片的最新版（`version`）、`updatable` 与没装的包提供的服务（`provides`）、`/api/system-components` 的 `latest`、依赖图里未安装包的依赖与服务，都按包名向安装实际使用的源（`package-manager` 报告的 npm registry）查，卡片与系统组件每包取一次 `/{包}/latest`；`package-manager` 缺席时退回检索源；安装源查不到时不给最新版与可更新，响应带 `warning` 说明原因。已装的包提供的服务取本地 package.json 的 `aalis.service.provides`，与卡片上的本地版本对得上。到检索源与安装源的请求经网络服务的 `fetchFixed`、按本实例的出口走，各有 8 秒时限，客户端断开（换页、刷新）时随之中止 |
 | `/api/marketplace/install` · `/api/marketplace/uninstall` | POST | 体为 `{ name }`，卸载另收 `removeConfig`（布尔值，不给为 `false`，别的类型回 400）；需 `package-manager` 服务（缺失时 503）。安装后热加载，卸载后热卸载；卸载默认留着配置段与密钥，`removeConfig` 为 `true` 时一并删掉配置段与只有它用的密钥，停用标记都清掉；插件装上但激活失败、转为 `error` 态时仍返回 `{ ok: true }`，`message` 说明激活失败及原因；还在激活、或在等 required 依赖时同样返回 `{ ok: true }`，`message` 说明尚未激活；处于停用状态、或包管理正在停用而没等到它加载时也返回 `{ ok: true }`，`message` 各自说明。装卸只接受插件与前端界面包；若有其它插件依赖该包正在提供的服务，且没有别的插件正在提供该服务，卸载被拒绝（该包自己激活失败、待配置或已停用时没在提供，卸掉它断不了谁，不拦）；正在提供这个界面（WebUI 服务端、前端、包管理）的包也不能卸。这些拒绝来自 `package-manager` 服务层，以 HTTP 200 返回 `{ ok: false, message }`。装上的是插件且已登记时，回执另带 `plugin`（它的主实例 id），界面据此打开它的详情 |
 | `/api/marketplace/update` | POST | 体为 `{ targets: [{ name, version }] }`，整批更新，成功后重启进程；需 `package-manager` 服务（缺失时 503） |
 | `/api/logs/tail` · `/api/logs/range` | GET | 日志的历史，经宿主的 `host-logs`（[api-host-logs](../api/api-host-logs.md)）读：最后 N 条（`?limit=`，默认 200，上限 5000）/ 往前翻（`?before=<seq>&limit=`，seq 小于 before 的最后 N 条）。两条都收筛选 `level`、`plugin`、`text`（api-webui 的 `LogFilter`，见下文「日志的筛选」），回的是符合筛选的最后 N 条；筛选写法不对（级别不是四种之一、同一项给了几次）回 400；宿主不提供 `host-logs` 时回 503。Node 宿主从 `logs/latest.log` 末尾往前最多扫 16 MiB，更早的去看文件本体。实时日志在 `/admin` 上订阅 |
-| `/api/proxy/image` | GET | 图片代理：先读够文件头按内容认图，放行与 `/api/media` 同一份图片格式（PNG、JPEG、GIF、WebP），类型取判定结果，不看上游的 Content-Type；SVG 与不是图片的回 415。到上游连接加读完共 15 秒时限；客户端断开时连上游、读文件头与转发都随之中止，不记告警 |
+| `/api/proxy/image` | GET | 图片代理：网址经网络服务的 `fetchUntrusted` 取，目标按网络服务的出口策略判、跳转逐跳重判、按本实例的出口走，被拒或连不上时回 502。先读够文件头按内容认图，放行与 `/api/media` 同一份图片格式（PNG、JPEG、GIF、WebP），类型取判定结果，不看上游的 Content-Type；SVG 与不是图片的回 415。到上游连接加读完共 15 秒时限；客户端断开时连上游、读文件头与转发都随之中止，不记告警 |
 | `/api/media` | GET | 聊天里的图片、视频、音频按存储地址取（`?uri=data:/images/x.png` 这类）：按文件头判定类型，只提供 PNG、JPEG、GIF、WebP、MP4、WebM 与 MP3、WAV、OGG、M4A，其余（含 HTML、SVG、JSON）回 415；响应带 `nosniff` 与 `sandbox` CSP。文件不存在回 404；其余读不出的（含存储拒绝的越界路径）回 500 并记告警。客户端把消息与会话历史里的存储地址换成这条路由 |
 | `/api/session-file` | GET | 会话条目里的文件按句柄下载（`?sessionId=<会话>&handle=<附件的 src>`）。句柄由会话服务签发，先经 `sessionProtocol.resolveFile` 核验，再按核验出的存储地址读出，一律以 `application/octet-stream`、`Content-Disposition: attachment`（文件名取句柄里的名字，`filename*` 按 RFC 8187 编码，另带 ASCII 的 `filename` 退路）与 `nosniff` 下发。句柄核验不过（伪造、改动过、别的会话的、会话服务重启之前签发的，或会话服务不在）回 403，文件已不在回 404，其余读不出的回 500 并记告警。这条路由不接受存储地址，哪些文件不签发见 [plugin-session-server](./plugin-session-server.md#文件句柄) |
 
@@ -209,7 +217,7 @@ core 的插件管理动作与 `services.use.prefer` 只改运行态；启停、�
 
 ## WebSocket
 
-WebSocket 与 HTTP 同端口，两个端点：`/session` 是会话协议，`/admin` 是管理面推送。升级请求先校验来源，再认证，最后认路径，两个端点都一样：
+WebSocket 与 HTTP 同端口，两个端点：`/session` 是会话协议，`/admin` 是管理面推送。升级请求先由网络服务核对主机名与来源（不过的回 421、403），再认证，最后认路径，两个端点都一样：
 
 - **来源**：带 `Origin` 的握手只收与本服务同源的，即 `Origin` 的主机与端口等于请求的 `Host`（两边都去掉协议的默认端口再比，代理转来的 `Host` 写成 `x:443` 也认），否则回 403。同一主机别的端口上的网页与 WebUI 同站，`SameSite=Strict` 的 cookie 会随它发起的握手一起发出，这一关把它拦下。浏览器发起的握手一律带 `Origin`；不带的是脚本、命令行等浏览器之外的客户端，不会被别的网页借用户的浏览器发起，只按 token 认证。经反向代理访问时，代理要把原始的 `Host` 转过来，否则浏览器的握手都会被当成跨源。没有额外放行来源的配置项：WebUI 的页面由本服务提供，或经转发原始 `Host` 的代理访问（前端开发时的开发服务器代理也是这样），握手都是同源的。
 - **认证**：与 HTTP 相同（cookie 里的 token），没登录或 token 不对回 401。连接建立时按同一个 cookie 再认一次身份（与握手的认证同步相继判），认不出的连接以 1008「认不出身份」关闭并记一条 warn，不当成 owner。

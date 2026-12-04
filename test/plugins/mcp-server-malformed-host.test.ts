@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { tools } from '../../packages/api-tools/src/index.js';
 import { App, provide } from '../../packages/core/src/index.js';
 import mcpServer from '../../packages/plugin-mcp-server/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -52,6 +53,7 @@ describe('plugin-mcp-server: 畸形 Host 不得终止进程', () => {
       getSummaries: () => [],
       execute: async () => ({ content: '' }),
     } as never);
+    await registerNetwork(app);
     await app.plugins.register(mcpServer, {
       port,
       bind: '127.0.0.1',

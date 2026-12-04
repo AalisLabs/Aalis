@@ -17,6 +17,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { i18nSection, setHostLanguage } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { sessionValuesPlugin } from '../fixtures/session-settings.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { freePort, waitListening } from '../helpers/net.js';
@@ -102,6 +103,7 @@ async function boot() {
   const setLanguage = (language: string[]) => setHostLanguage(app, language);
   await app.plugin(i18nPlugin);
   await app.plugin(workflowPlugin, {});
+  await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await pluginsSettled(app);
   await waitListening(port);

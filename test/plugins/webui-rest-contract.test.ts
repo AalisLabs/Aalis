@@ -41,6 +41,7 @@ import { hostedApp } from '../fixtures/app.js';
 import { provideHostLogs } from '../fixtures/host-logs.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 import { runTscProbe } from '../helpers/tsc-probe.js';
@@ -426,6 +427,7 @@ describe('管理面 REST 的回应与契约', () => {
       ),
     );
     registered = recordRegistrations();
+    await registerNetwork(app);
     await app.plugin(webuiServerPlugin, {
       port,
       host: '127.0.0.1',

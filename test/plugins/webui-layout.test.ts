@@ -14,6 +14,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { createLayoutStore } from '../../packages/plugin-webui-server/src/layout.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -69,6 +70,7 @@ async function setup(options: { home?: string; pluginPages?: number; panelPages?
   provideEvents(app);
   apps.push(app);
   const paths = provideHostPaths(app, home);
+  await registerNetwork(app);
   await Promise.all([
     app.plugin(storageLocalPlugin, {}),
     app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),

@@ -9,9 +9,9 @@ import { App } from '../../packages/core/src/index.js';
 import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { registerMediaRoutes } from '../../packages/plugin-webui-server/src/routes/media.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -45,6 +45,8 @@ describe('WebUI 媒体路由', () => {
     app = new App({ logLevel: 'error' });
     provideEvents(app);
     provideHostPaths(app, base);
+    // 图片代理的上游是本机的桩：网络服务只放行公网地址这一条为此关掉
+    await registerNetwork(app, { policy: { blockPrivate: false } });
     await Promise.all([
       app.plugin(storageLocalPlugin, {}),
       app.plugin(webuiServerPlugin, {
@@ -107,7 +109,6 @@ describe('WebUI 媒体路由', () => {
     let origin: string;
 
     beforeAll(async () => {
-      setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；afterAll 复原
       upstream = createServer((req, res) => {
         if (req.url === '/labeled-png.svg') {
           res.writeHead(200, { 'content-type': 'image/png' });
@@ -131,7 +132,6 @@ describe('WebUI 媒体路由', () => {
     });
 
     afterAll(async () => {
-      setNetworkPolicy({ blockPrivate: true });
       await new Promise(resolve => upstream.close(resolve));
     });
 

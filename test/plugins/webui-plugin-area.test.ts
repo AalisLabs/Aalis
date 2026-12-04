@@ -22,6 +22,7 @@ import type { ConfigProvider } from '../../packages/runtime/src/config-store.js'
 import { hostedApp, registerFromDoc } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
 import { freePort, waitListening } from '../helpers/net.js';
@@ -214,6 +215,7 @@ describe('webui-server 自己的配置', () => {
     provideEvents(app);
     provideMemoryStorage(app);
     apps.push(app);
+    await registerNetwork(app);
     await registerFromDoc(app, store, webuiServer);
     await waitListening(port);
     for (const bad of [{ port: 70000 }, { port: -1 }, { port: 3000.5 }, { host: ' ' }]) {
@@ -242,6 +244,7 @@ describe('webui-server 自己的配置', () => {
     provideEvents(app);
     provideMemoryStorage(app);
     apps.push(app);
+    await registerNetwork(app);
     await registerFromDoc(app, store, webuiServer);
     await waitListening(port);
     const agent = new Agent({ keepAlive: true, maxSockets: 1 });

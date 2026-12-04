@@ -1,16 +1,25 @@
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Network } from '../../packages/api-network/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { registerProxyRoutes } from '../../packages/plugin-webui-server/src/routes/proxy.js';
-import { setNetworkPolicy } from '../../packages/util-network-guard/src/index.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 图片代理替浏览器的那次请求取图：客户端断开（换页、图片滚出视野被取消）时，连上游与读文件头这一段也随之停下，不等满
-// 15 秒时限；客户端已经不在，不记「图片代理失败」的告警。上游是本机桩；客户端断开用路由夹具的连接事件源 emit('close') 模拟。
+// 15 秒时限；客户端已经不在，不记「图片代理失败」的告警。上游是本机桩，经网络服务取（只放行公网地址这一条为此关掉）；
+// 客户端断开用路由夹具的连接事件源 emit('close') 模拟。
 // ════════════════════════════════════════════════════════════
+
+let network: Network;
+let stopNetwork: () => Promise<void>;
+beforeAll(async () => {
+  ({ network, stop: stopNetwork } = await boundNetwork({ policy: { blockPrivate: false } }));
+});
+afterAll(() => stopNetwork());
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -31,9 +40,7 @@ async function upstream(head: boolean) {
     }
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  setNetworkPolicy({ blockPrivate: false }); // 只为连本机的上游桩；用完复原
   cleanups.push(async () => {
-    setNetworkPolicy({ blockPrivate: true });
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   });
@@ -50,7 +57,12 @@ function mount() {
     child: () => logger,
   } as unknown as Logger;
   const { expressApp, invoke } = captureRoutes();
-  registerProxyRoutes(expressApp as never, logger, () => (_req: unknown, _res: unknown, next: () => void) => next());
+  registerProxyRoutes(
+    expressApp as never,
+    logger,
+    () => (_req: unknown, _res: unknown, next: () => void) => next(),
+    network,
+  );
   return { warns, invoke };
 }
 

@@ -19,6 +19,7 @@ import { createPageRegistry } from '../../packages/plugin-webui-server/src/pages
 import { catalogEntries, defineTexts } from '../../packages/schema-i18n/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { ref } from '../fixtures/service-ref.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -312,6 +313,8 @@ async function setup({ instance = OWNER } = {}) {
     uses: { webui: optional(webuiServer) },
     apply: ({ webui }) => definePages(webui.use, module, received),
   });
+  // 用例里经域名访问的 Host 要在入站的主机白名单里
+  await registerNetwork(app, { inbound: { allowedHosts: ['aalis.example', 'a.example'] } });
   await Promise.all([
     app.plugin(storageLocalPlugin, {}),
     app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),
@@ -487,7 +490,7 @@ describe('/frames/:token/ 的托管', () => {
     }
   });
 
-  it('Host 带 :80、:443 时 CSP 里去掉；IPv6 字面地址与带非法字符的 Host 回 400', async () => {
+  it('Host 带 :80、:443 时 CSP 里去掉；IPv6 字面地址与带非法字符的 Host 回 400，解析不出主机名的在入站核对时就回 421', async () => {
     const { port, frameOf } = await setup();
     const { src } = await frameOf('board');
     const token = src.split('/')[2];
@@ -498,14 +501,11 @@ describe('/frames/:token/ 的托管', () => {
     expect(await csp('aalis.example:443')).toEqual({ status: 200, csp: frameCsp('aalis.example', token) });
     expect(await csp('192.168.1.5:80')).toEqual({ status: 200, csp: frameCsp('192.168.1.5', token) });
     expect(await csp('aalis.example:8443')).toEqual({ status: 200, csp: frameCsp('aalis.example:8443', token) });
-    for (const host of [
-      '[::1]:3000',
-      '[::1]',
-      'a.example;script-src *',
-      'a.example/frames',
-      "a.example 'unsafe-eval'",
-    ]) {
+    for (const host of ['[::1]:3000', '[::1]', 'a.example/frames']) {
       expect((await csp(host)).status, host).toBe(400);
+    }
+    for (const host of ['a.example;script-src *', "a.example 'unsafe-eval'"]) {
+      expect((await csp(host)).status, host).toBe(421);
     }
   });
 

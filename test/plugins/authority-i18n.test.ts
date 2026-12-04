@@ -25,6 +25,7 @@ import { i18nSection } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { toolRequest } from '../fixtures/tool-call.js';
 import { freePort, waitListening } from '../helpers/net.js';
@@ -196,6 +197,7 @@ describe('权限页与 users.json 读不出的提示按全局层的语言', () =
     await registerHubs(app);
     await app.plugin(i18nPlugin);
     await app.plugin(authorityPlugin);
+    await registerNetwork(app);
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
     await pluginsSettled(app);
     await waitListening(port);

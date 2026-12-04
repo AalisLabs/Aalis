@@ -2,23 +2,33 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Network } from '../../packages/api-network/src/index.js';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
 import type { Logger } from '../../packages/core/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场的检索、查最新版与依赖图的 packument 是替前端的那次 HTTP 请求做的：客户端断开（换页、刷新）时这些到源的请求随之中止，
-// 不再等各自的 8 秒时限。fetch 被截下：hang 匹配的地址一直不回，只在中止时拒绝；其余按 replies 回。客户端断开用路由夹具的
-// 连接事件源 emit('close') 模拟。
+// 不再等各自的 8 秒时限。请求经网络服务，落到截下的 fetch：hang 匹配的地址一直不回，只在中止时拒绝；其余按 replies 回。
+// 客户端断开用路由夹具的连接事件源 emit('close') 模拟。
 // ════════════════════════════════════════════════════════════
 
 const SEARCH = 'https://search.example.invalid';
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+/** 到源的请求经真的网络服务（直连），落到下面截下的 fetch */
+let network: Network;
+let stopNetwork: () => Promise<void>;
+beforeAll(async () => {
+  ({ network, stop: stopNetwork } = await boundNetwork());
+});
+afterAll(() => stopNetwork());
 
 /** 每次请求的地址与收到的信号 */
 let sent: Array<{ url: string; signal: AbortSignal }>;
@@ -61,6 +71,7 @@ function mount(appDir = '/zz-nonexistent-project') {
       // package-manager 不在：查版本也向检索源查
       packageManager: ref<PackageManagerService>(),
       appDir,
+      network,
     },
     () => (_req: unknown, _res: unknown, next: () => void) => next(),
     SEARCH,

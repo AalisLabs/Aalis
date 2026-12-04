@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Network } from '../../packages/api-network/src/index.js';
 import type { PackageManagerService } from '../../packages/api-package-manager/src/index.js';
 import type { Logger, PluginManagerService, ServiceInfo, ServiceSelection } from '../../packages/core/src/index.js';
 import { registerMarketplaceRoutes } from '../../packages/plugin-webui-server/src/routes/marketplace.js';
 import { fixedRef, ref } from '../fixtures/service-ref.js';
 import { captureRoutes } from '../fixtures/webui-routes.js';
+import { boundNetwork } from '../helpers/bound-network.js';
 
 // ════════════════════════════════════════════════════════════
 // 市场的检索源（marketplaceRegistry）只管「有哪些包」：多数镜像不支持 search，检索源常与安装源不同。
@@ -14,11 +16,19 @@ import { captureRoutes } from '../fixtures/webui-routes.js';
 // （package-manager 报告的 npm registry）查——否则检索源比安装源新时，卡片给出的「可更新 v9.9.9」
 // 装不到，update 还会拿这个版本号去预检。卡片每包只取一次 `/{包}/latest`（这一版的清单，版本与提供的服务一次拿到）。
 // 检索结果另按搜索词在包名、描述、关键词与提供的服务上本地过滤。
-// 全程替身：fetch 被截下，项目根是临时目录，不发真实请求。
+// 全程替身：请求经网络服务，落到截下的 fetch，项目根是临时目录，不发真实请求。
 // ════════════════════════════════════════════════════════════
 
 const SEARCH = 'https://search.example.invalid';
 const INSTALL = 'https://install.example.invalid';
+
+/** 到源的请求经真的网络服务（直连），落到下面截下的 fetch */
+let network: Network;
+let stopNetwork: () => Promise<void>;
+beforeAll(async () => {
+  ({ network, stop: stopNetwork } = await boundNetwork());
+});
+afterAll(() => stopNetwork());
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -120,6 +130,7 @@ function mount(
       services: { inspect },
       packageManager: fixedRef(packageManager as PackageManagerService | undefined),
       appDir: project,
+      network,
     },
     () => (_req: unknown, _res: unknown, next: () => void) => next(),
     SEARCH,

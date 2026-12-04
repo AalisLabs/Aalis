@@ -47,7 +47,6 @@
     "@aalis/schema-message": "workspace:>=0.11.0 <1.0.0",
     "@aalis/util-dep-spec": "workspace:>=0.1.1 <1.0.0",
     "@aalis/util-file-signature": "workspace:>=0.1.0 <1.0.0",
-    "@aalis/util-network-guard": "workspace:>=0.7.0 <1.0.0",
     "express": "^5.1.0",
     "ws": "^8.18.0",
     "@aalis/api-plugin-source": "workspace:>=0.2.0 <1.0.0",
@@ -57,7 +56,8 @@
     "@aalis/api-host-restart": "workspace:>=0.1.0 <1.0.0",
     "@aalis/api-package-manager": "workspace:>=0.3.0 <1.0.0",
     "@aalis/api-contributions": "workspace:>=0.2.0 <1.0.0",
-    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0"
+    "@aalis/api-events": "workspace:>=0.1.0 <1.0.0",
+    "@aalis/api-network": "workspace:>=0.1.0 <1.0.0"
   },
   "devDependencies": {
     "@aalis/core": "workspace:*",
@@ -101,6 +101,7 @@
         "config",
         "lifecycle",
         "logger",
+        "network",
         "provide",
         "services",
         "storage"

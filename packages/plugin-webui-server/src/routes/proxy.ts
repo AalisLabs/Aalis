@@ -1,7 +1,7 @@
+import type { Network } from '@aalis/api-network';
 import type { Logger } from '@aalis/core';
 import { textOf, toSource } from '@aalis/schema-i18n';
 import { FILE_HEAD_BYTES } from '@aalis/util-file-signature';
-import { safeFetch } from '@aalis/util-network-guard';
 import type express from 'express';
 import type { RouteGate } from '../gate.js';
 import { clientGone, route } from '../route.js';
@@ -50,11 +50,16 @@ export function waitWritable(res: DrainTarget): Promise<boolean> {
  * 图片代理：浏览器直连第三方图片常因 hotlink 防护 / referer / CORS / mixed content 失败；
  * 由服务端代为 fetch 后回吐字节流，前端始终从 `/api/proxy/image?url=...` 读取。
  *
- * 不缓存到磁盘，不重写 EXIF，流式转发。auth 中间件已在外层挂载，未登录请求拿不到 cookie 自然过不来；这里管 SSRF、
- * 体积与超时，以及只转发图片：先读够文件头，与 /api/media 按同一份格式认图，类型取判定结果，上游写的 Content-Type
- * 不看（写错的真图照常显示，标成图片的 SVG 与网页不转发）。
+ * 不缓存到磁盘，不重写 EXIF，流式转发。auth 中间件已在外层挂载，未登录请求拿不到 cookie 自然过不来。网址是网页给的，经网络服务
+ * 取不可信网址（按出口策略判目标、逐跳判跳转、走本实例的出口）；这里管体积与超时，以及只转发图片：先读够文件头，与 /api/media
+ * 按同一份格式认图，类型取判定结果，上游写的 Content-Type 不看（写错的真图照常显示，标成图片的 SVG 与网页不转发）。
  */
-export function registerProxyRoutes(expressApp: express.Express, logger: Logger, gate: RouteGate): void {
+export function registerProxyRoutes(
+  expressApp: express.Express,
+  logger: Logger,
+  gate: RouteGate,
+  network: Pick<Network, 'fetchUntrusted'>,
+): void {
   route(expressApp, 'GET /api/proxy/image', gate(), async (req, res) => {
     const raw = req.query.url;
     if (typeof raw !== 'string' || !raw) {
@@ -68,8 +73,8 @@ export function registerProxyRoutes(expressApp: express.Express, logger: Logger,
     const gone = clientGone(res);
 
     try {
-      // safeFetch 内含协议/host/逐跳重定向校验（SSRF）；非法 URL/内网/重定向越界等统一落到下方 catch。
-      const upstream = await safeFetch(raw, {
+      // 网址写错、目标被出口策略拒绝、跳转越界都落到下方 catch
+      const upstream = await network.fetchUntrusted(raw, {
         signal: AbortSignal.any([ac.signal, gone]),
         // 不带 cookie / 不发用户 referer，避免泄露认证态；按 UA 鉴别的站点给个常见 desktop UA
         headers: {

@@ -5,6 +5,7 @@ import { tools } from '../../packages/api-tools/src/index.js';
 import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import mcpServer, { buildMcpServer } from '../../packages/plugin-mcp-server/src/index.js';
 import { parseConfig, validateConfig } from '../../packages/schema-config/src/index.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, isListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -47,6 +48,7 @@ async function start(toolGroups: unknown, port?: number) {
     getSummaries: () => [],
     execute: async () => ({ content: '' }),
   } as never);
+  await registerNetwork(app);
   await app.plugins.register(mcpServer, {
     port: listenPort,
     bind: '127.0.0.1',

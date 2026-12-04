@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { tr } from './language';
 
 // 管理面 REST：同源、带登录 cookie，回应按 JSON 解析。非 2xx 抛 RestError，带状态码，错误文字取服务端给的 error，
-// 输入没过校验时带上逐项的问题；连不上时抛 fetch 自己的错误。回应的形状由调用方校验
+// 正文不是 JSON 时（入站核对回的 421、403 是纯文本）取正文；输入没过校验时带上逐项的问题；连不上时抛 fetch 自己的错误。
+// 回应的形状由调用方校验
 
 type Issue = Localized<NonNullable<ErrorResponse['issues']>[number]>;
 
@@ -24,7 +25,13 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 async function request(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(path, { ...init, headers: { Accept: 'application/json', ...init.headers } });
-  const body: unknown = await response.json().catch(() => undefined);
+  const text = await response.text().catch(() => '');
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // 不是 JSON：body 留空
+  }
   if (!response.ok) {
     const error = isRecord(body) ? body : {};
     const issues = Array.isArray(error.issues)
@@ -33,8 +40,10 @@ async function request(path: string, init: RequestInit): Promise<unknown> {
             isRecord(issue) && typeof issue.path === 'string' && typeof issue.message === 'string',
         )
       : [];
+    // 不是 JSON 的正文（如整页的错误页）只取前 200 个字符
+    const plain = body === undefined ? text.trim().slice(0, 200) : '';
     throw new RestError(
-      typeof error.error === 'string' ? error.error : tr('restStatus', { path, status: response.status }),
+      typeof error.error === 'string' ? error.error : plain || tr('restStatus', { path, status: response.status }),
       response.status,
       issues,
     );

@@ -72,8 +72,8 @@
 | `node:child_process` | 走 `@aalis/api-process`（`spawn`/`execFile`） | `plugin-process-local` | ProcessService 的当前实现 |
 | `node:http` / `node:https` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：给认 `http.Agent` 的库交连接池，经代理出口时用 `CONNECT` 建隧道；只放行公网地址的本机代理；先核对主机名与来源的监听 |
 |  |  | `api-network`（仅 `node:http`） | 契约里的类型：`agentFor` 交回的 `http.Agent`，`serve` 的 `Server`、请求与回应 |
-|  |  | `plugin-webui-server` | HTTP **入站**服务 + WebSocket 升级 |
-|  |  | `plugin-mcp-server` | HTTP/SSE **入站**端点 |
+|  |  | `plugin-webui-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与返回的 `Server`：监听由网络服务开 |
+|  |  | `plugin-mcp-server`（仅 `node:http` 的类型） | 经 `serve` 交来的请求与回应：监听由网络服务开 |
 | `node:net` | 出站与监听走 `@aalis/api-network`（`network` 服务） | `plugin-network` | 网络服务的实现：判地址（`BlockList` / `isIP`），本机代理直连判过的目标（`connect`） |
 | `node:os` | 走 `system_info` 工具聚合返回 | `plugin-tool-system/src/tools/system.ts` | 该工具的本意就是暴露系统信息 |
 |  |  | `plugin-reach` | `homedir` / `userInfo`：拒读清单与落点按用户主目录生成，子进程环境取 owner 的 login shell |
@@ -109,11 +109,11 @@
 
 ### 入站网络服务
 
-- **`plugin-webui-server`** — `node:http`（`createServer`）+ `node:fs`（`existsSync`）+ `node:fs/promises`（`mkdir` / `writeFile` / `rename` / `readFile` / `rm`）
-  Express + ws 实现的 WebUI 后台。`existsSync` 用于探测 `webui-client` 的 dist 目录是否存在；`node:fs/promises` 写与删数据目录的运行文件 `run/webui.json`（本机客户端连接用的地址与凭据），`run/` 不在存储根里，要按凭据写、先写临时文件再改名；服务启动后浏览器拉取的用户文件都走 `storage.createReadStream`，不直接 `fs.readFile` 工作区内容。`autoOpen` 打开浏览器走 `ProcessService.spawn`。
+- **`plugin-webui-server`** — `node:http`（仅类型 `IncomingMessage`、`Server`）+ `node:fs`（`existsSync`）+ `node:fs/promises`（`mkdir` / `writeFile` / `rename` / `readFile` / `rm`）
+  Express + ws 实现的 WebUI 后台，监听经网络服务的 `serve` 开，WebSocket 的升级请求经它交来。`existsSync` 用于探测 `webui-client` 的 dist 目录是否存在；`node:fs/promises` 写与删数据目录的运行文件 `run/webui.json`（本机客户端连接用的地址与凭据），`run/` 不在存储根里，要按凭据写、先写临时文件再改名；服务启动后浏览器拉取的用户文件都走 `storage.createReadStream`，不直接 `fs.readFile` 工作区内容。`autoOpen` 打开浏览器走 `ProcessService.spawn`。
 
-- **`plugin-mcp-server`** — `node:http`（`createServer`）+ `node:crypto`（`createHash` / `timingSafeEqual`）
-  HTTP/SSE 形式的 MCP 服务端，对外暴露工具/资源/提示词。每个请求的访问令牌两边先取 SHA-256 摘要再定时比较：Web Crypto 没有定时比较。
+- **`plugin-mcp-server`** — `node:http`（仅类型 `IncomingMessage`、`ServerResponse`）+ `node:crypto`（`createHash` / `timingSafeEqual`）
+  HTTP/SSE 形式的 MCP 服务端，对外暴露工具/资源/提示词，监听经网络服务的 `serve` 开。每个请求的访问令牌两边先取 SHA-256 摘要再定时比较：Web Crypto 没有定时比较。
 
 ### 系统信息工具
 

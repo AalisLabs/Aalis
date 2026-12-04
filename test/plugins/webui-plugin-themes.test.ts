@@ -16,6 +16,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -79,6 +80,7 @@ async function setup(options: { hub?: boolean } = {}) {
   provideMemoryStorage(app);
   apps.push(app);
   provideHostPaths(app, home);
+  await registerNetwork(app);
   await Promise.all([
     ...(options.hub === false ? [] : [app.plugin(contributionsPlugin), app.plugin(themePack)]),
     app.plugin(webuiServerPlugin, { host: '127.0.0.1', port, autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN }),

@@ -6,11 +6,8 @@ export default defineLocale<Source>()({
   portLabel: 'Port',
   portDescription: 'HTTP port of the web admin interface',
   hostLabel: 'Listen address',
-  hostDescription: 'IP address to bind; 0.0.0.0 makes it reachable from other machines',
-  allowedHostsLabel: 'Host allowlist',
-  allowedHostsDescription:
-    'Host names in the browser address bar when the WebUI is reached through a reverse proxy or a domain name, without scheme or port. IP addresses, localhost and the listen address need not be added',
-  badAllowedHost: '{entry} is not a host name: write only the host name, without a scheme, user name or path',
+  hostDescription:
+    'IP address to bind; 0.0.0.0 makes it reachable from other machines. An address other than loopback first needs Allow listening beyond loopback turned on under Inbound in the network egress settings',
   autoOpenLabel: 'Open the browser on startup',
   autoOpenDescription:
     'Opens the default browser, signed in, each time the app starts. Turn this off over SSH or where there is no graphical desktop',
@@ -43,10 +40,6 @@ export default defineLocale<Source>()({
   networkError: 'Network error',
   urlTokenWrong: 'The token in the URL is incorrect; please enter it by hand.',
   tooManyFailures: 'Too many failed sign-ins; try again in {minutes, plural, one {# minute} other {# minutes}}.',
-  crossOrigin:
-    'The request comes from a different origin than this service (behind a reverse proxy, the proxy must forward the original Host)',
-  hostNotAllowed:
-    'The host name of the request is not one this service accepts (when accessing through a reverse proxy or a domain name, add it to the Host allowlist in the WebUI server settings)',
   ownerRequired: 'Owner permission required',
   unauthenticated: 'Not signed in',
   switchTitle: 'Switch frontend · {app}',

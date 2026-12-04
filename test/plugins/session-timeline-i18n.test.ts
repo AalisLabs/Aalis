@@ -36,6 +36,7 @@ import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
 import { fakeSummaryLLM } from '../fixtures/memory-summary.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { seedRooms } from '../fixtures/rooms.js';
 import { client } from '../fixtures/session-client.js';
 import { freePort } from '../helpers/net.js';
@@ -126,6 +127,7 @@ async function setup({ summaryFails = false } = {}) {
   await app.plugin(sessionManagerPlugin, {});
   await app.plugin(sessionServerPlugin, {});
   await app.plugin(memorySummary, {});
+  await registerNetwork(app);
   await app.plugin(webuiServerPlugin, {
     port: await freePort(),
     host: '127.0.0.1',

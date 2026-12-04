@@ -18,6 +18,7 @@ import { provideGateway } from '../fixtures/gateway.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { registerHubs } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // 终端客户端连真的实例：起真的 WebUI 服务（本机回环、端口 0、临时数据目录、不自动打开浏览器）、会话管理与会话服务，客户端
@@ -45,6 +46,7 @@ async function startInstance() {
   await app.plugin(memoryInMemoryPlugin);
   app.bind({ provide }).provide.use(storage, memoryStorage(new Map()));
   for (const definition of [i18nPlugin, sessionManagerPlugin, sessionServerPlugin]) await app.plugin(definition, {});
+  await registerNetwork(app);
   await app.plugin(webuiServer, WEBUI);
   const runFile = join(paths.run, 'webui.json');
   return vi.waitFor(

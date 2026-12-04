@@ -1,13 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type NetworkProvider, network } from '../../packages/api-network/src/index.js';
 import { type StorageService, storage } from '../../packages/api-storage/src/index.js';
 import { App, definePlugin, LogHub, provide } from '../../packages/core/src/index.js';
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { deferred } from '../helpers/deferred.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -15,7 +18,7 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // ════════════════════════════════════════════════════════════
 // 开门（登记前端、listen）在本插件激活时就做，不等别的插件：一个插件初始化一直不结束时管理界面照样连得上。实例在读令牌期间
 // 被关掉（reload、disable）的不再登记与监听，接手的新实例 listen 不撞 EADDRINUSE，禁用之后端口不再应答。
-// 用一个读得慢的 storage 让实例停在读令牌上，再关掉它。
+// 用一个读得慢的 storage 让实例停在读令牌上，再关掉它。实例在等监听开好期间被关掉的，醒来不再写访问凭据，开好的监听随即关掉。
 // ════════════════════════════════════════════════════════════
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -47,8 +50,12 @@ describe('webui-server：开门的时机', () => {
     return home;
   }
 
-  /** 一个实例：level 及以上的日志进 said；files 是 storage（不给时用内存的） */
-  function instance(level: 'info' | 'warn', files: StorageService = memoryStorage(new Map())) {
+  /** 一个实例：level 及以上的日志进 said；files 是 storage（不给时用内存的）；net 是网络服务的替身（不给时登记真的） */
+  async function instance(
+    level: 'info' | 'warn',
+    files: StorageService = memoryStorage(new Map()),
+    net?: NetworkProvider,
+  ) {
     const said: string[] = [];
     const logHub = new LogHub();
     logHub.onEntry(e => said.push(e.message));
@@ -56,12 +63,14 @@ describe('webui-server：开门的时机', () => {
     provideEvents(app);
     cleanups.push(() => app.stop());
     app.bind({ provide }).provide.use(storage, files);
+    if (net) app.bind({ provide }).provide.use(network, net);
+    else await registerNetwork(app);
     return { app, said };
   }
 
   it('别的插件还在初始化（一直不结束）时照样监听、连得上，之后再有插件起来也不再开一遍', async () => {
     const port = await freePort();
-    const { app, said } = instance('info');
+    const { app, said } = await instance('info');
     const gate = deferred();
     cleanups.push(() => gate.resolve());
     const slow = definePlugin({
@@ -104,7 +113,7 @@ describe('webui-server：开门的时机', () => {
         return 'persisted-token-0123456789abcdef';
       },
     } as StorageService;
-    const { app, said } = instance('info', slowStorage);
+    const { app, said } = await instance('info', slowStorage);
     provideHostPaths(app, homeWithClient());
     const serving = app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await reading.promise;
@@ -134,7 +143,7 @@ describe('webui-server：开门的时机', () => {
         return 'persisted-token-0123456789abcdef';
       },
     } as StorageService;
-    const { app, said } = instance('warn', slowStorage);
+    const { app, said } = await instance('warn', slowStorage);
     provideHostPaths(app, homeWithClient());
     const serving = app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
     await reading.promise;
@@ -145,5 +154,32 @@ describe('webui-server：开门的时机', () => {
     await sleep(50);
     expect(await answers(port)).toBe(false);
     expect(said.filter(m => m.includes('正在关，不再收新的登记'))).toEqual([]);
+  });
+
+  it('等监听开好期间被停用：醒来不写访问凭据，开好的监听随即关掉', async () => {
+    const port = await freePort();
+    const listening = deferred();
+    const release = deferred();
+    cleanups.push(() => release.resolve());
+    // 只有 serve 的替身：开监听前停一下，放行后在给的地址上真的听起来
+    const slowNetwork = {
+      async serve(_caller, { host, port }, { request }) {
+        listening.resolve();
+        await release.promise;
+        const server = createServer(request);
+        await new Promise<void>(resolve => server.listen(port, host, resolve));
+        return server;
+      },
+    } as NetworkProvider;
+    const { app, said } = await instance('info', undefined, slowNetwork);
+    provideHostPaths(app, homeWithClient());
+    const serving = app.plugin(webuiServerPlugin, { port, host: '127.0.0.1', autoOpen: false });
+    await listening.promise;
+    const disabling = app.plugins.disable(id);
+    release.resolve();
+    await Promise.all([serving, disabling]);
+    await sleep(50);
+    expect(await answers(port)).toBe(false);
+    expect(said.filter(m => m.includes('访问凭据已写入'))).toEqual([]);
   });
 });

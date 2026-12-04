@@ -8,6 +8,7 @@ import storageLocalPlugin from '../../packages/plugin-storage-local/src/index.js
 import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -38,6 +39,7 @@ describe('WebUI 的文档级安全', () => {
     provideEvents(app);
     provideHostPaths(app, base);
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dist });
+    await registerNetwork(app);
     await Promise.all([
       app.plugin(storageLocalPlugin, {}),
       app.plugin(webuiServerPlugin, {

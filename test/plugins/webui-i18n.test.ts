@@ -23,6 +23,7 @@ import { catalogEntries, defineTexts, fingerprint, TextError } from '../../packa
 import { provideHostLanguage } from '../fixtures/host-language.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { HUB_PLUGINS, provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { expectProcessTimeZoneDistinct } from '../fixtures/process-time-zone.js';
 import { freePort, waitListening } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
@@ -368,6 +369,7 @@ async function setup({
     const dir = clientDir(index, clientTexts);
     app.bind({ provide }).provide.use(webuiClient, { getClientDir: () => dir });
   }
+  await registerNetwork(app);
   await Promise.all([
     ...(withHubs ? [...HUB_PLUGINS, packs].map(definition => app.plugin(definition)) : []),
     ...(withI18n && !i18nService ? [app.plugin(i18nPlugin)] : []),

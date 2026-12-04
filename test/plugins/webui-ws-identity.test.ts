@@ -6,6 +6,7 @@ import { App, type Logger, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, upgrade, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -62,6 +63,7 @@ async function start() {
     },
     resolveFile: () => undefined,
   });
+  await registerNetwork(app);
   await app.plugin(webuiServer, { ...WEBUI_CONFIG, port });
   await waitListening(port);
   return { port, peers, warns };

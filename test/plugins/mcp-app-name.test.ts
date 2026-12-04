@@ -72,6 +72,7 @@ async function serverName(name?: string): Promise<string | undefined> {
     execute: async () => ({ content: '' }),
   } as never);
   const port = await freePort();
+  await registerNetwork(app);
   await app.plugins.register(mcpServer, {
     port,
     bind: '127.0.0.1',

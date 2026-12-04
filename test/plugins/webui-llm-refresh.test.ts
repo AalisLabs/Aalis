@@ -5,6 +5,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // 模型选择框的可选项与旁边的「刷新」都按 provider（插件实例 id）认模型。每个模型条目以 `<实例 id>/<模型 id>` 登记：
@@ -96,6 +97,7 @@ async function boot(): Promise<{ app: App; port: number }> {
   apps.push(app);
   await app.plugin(provider('zz-dynamic', ['m1', 'm2'], true, { m1: DEEP, m2: SWITCH }), {});
   await app.plugin(provider('zz-static', ['s1'], false), {});
+  await registerNetwork(app);
   await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken: TOKEN });
   await waitListening(port);
   return { app, port };

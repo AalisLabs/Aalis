@@ -16,7 +16,7 @@ export default definePlugin({
   name: '@aalis/plugin-mcp-server',
   displayName: 'MCP 服务端',
   subsystem: 'tools',
-  uses: { tools, logger, lifecycle, config, paths: optional(hostPaths) },
+  uses: { tools, logger, lifecycle, config, network, paths: optional(hostPaths) },
   apply(caps) { /* 见源码 */ },
 });
 ```
@@ -29,6 +29,8 @@ HTTP + SSE。Aalis 是常驻进程，stdio 已被日志占用，因此不使用 
 - POST messages: `http://<bind>:<port>/messages`
 
 > 本插件同一时间只维护一个活跃 SSE 连接：带对令牌的新 `GET /sse` 会关闭旧连接；没有活跃连接时 `POST /messages` 返回 409。
+
+监听经网络服务的 `serve` 开（见 [network 服务](../services/network.md)），网络服务是必需依赖，它不在时本插件不起。监听失败时激活失败，插件状态写明原因：端口被占时是系统的报错（如 `EADDRINUSE`）；`bind` 不是本机回环地址、网络服务又没打开「允许监听本机以外的地址」时，是网络服务的原话「监听地址 <bind> 不是本机回环地址：先在网络出口的「入站」里打开「允许监听本机以外的地址」。」。
 
 ## 配置
 
@@ -47,7 +49,7 @@ plugins:
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `port` | number | `7861` | 监听端口：必须 1-65535；非法值会报错不启动。要暂停服务请在「插件列表」里禁用本插件。 |
-| `bind` | string | `'127.0.0.1'` | 监听地址 |
+| `bind` | string | `'127.0.0.1'` | 监听地址。本机回环以外的地址要先在网络服务的「入站」里打开「允许监听本机以外的地址」 |
 | `token` | string（密钥，必填） | 无 | 访问令牌：外部 MCP 客户端要在请求头带上 `Authorization: Bearer <令牌>`。至少 32 个可见 ASCII 字符、不含空白，可用 `openssl rand -hex 32` 生成 |
 | `toolGroups` | multiselect | `[]` | 允许的工具分组：分组名的字符串数组；空列表或 `['*']` = 暴露所有分组的工具（仍受「最高暴露门槛」约束）。非数组或含对象、布尔成员时拒绝激活；数字成员转换为字符串分组名，仍按白名单匹配。`null` 按缺省空数组处理。 |
 | `maxLevel` | number | `0` | 最高暴露门槛：只暴露普通门槛是数、且不高于它的工具；只有 owner 能用的工具（碰本机的工具等）一律不暴露。整数，不小于 0，非法值拒绝激活 |
@@ -58,7 +60,8 @@ plugins:
 
 - **`ListTools` 与 `CallTool` 共用同一个暴露判定**（门槛不高于 `maxLevel` + toolGroups 白名单）：client 按工具名直接调用未暴露的工具时，返回错误 `工具不可用或未暴露: <工具名>`。toolGroups 非空时，未归入任何分组的工具不会暴露。
 - 工具执行仍经 `ToolService.execute`。若加载了 [plugin-authority](plugin-authority.md)，其注入的 ExecutionGuard（权限守卫）同样生效：MCP 调用以 platform `mcp`、userId `mcp-client` 身份参与等级裁决，因此暴露了的工具门槛高于这个身份的等级时仍被拒；要确认的工具调用不在由入站消息驱动的回合里，不能产生 owner 审批，直接被拒。
-- 每个请求都要带 `Authorization: Bearer <token>`，否则回 401，带 `WWW-Authenticate: Bearer`（令牌不对时加 `error="invalid_token"`），不建会话，也不挤掉已经连上的客户端。这是静态 Bearer 令牌，不是 MCP 规范的 OAuth 授权：只会走 OAuth、配不了请求头的客户端连不上，会以 OAuth 发现或注册失败报错。不校验 Host 与 Origin：借 DNS 重绑连上来的网页拿不到令牌。
+- 每个请求都要带 `Authorization: Bearer <token>`，否则回 401，带 `WWW-Authenticate: Bearer`（令牌不对时加 `error="invalid_token"`），不建会话，也不挤掉已经连上的客户端。这是静态 Bearer 令牌，不是 MCP 规范的 OAuth 授权：只会走 OAuth、配不了请求头的客户端连不上，会以 OAuth 发现或注册失败报错。
+- 令牌之前，主机名与来源先由网络服务在入站时核对，不过的不交给本插件，带着对的令牌也一样：`Host` 的主机名要是 IP 地址、`localhost`、监听地址或网络服务「入站」的主机白名单里的一项，否则回 421；带 `Origin` 的改状态请求（`POST /messages`）要与 `Host` 同源，否则回 403；两种回应的正文是纯文本。MCP 客户端不带 `Origin`，按 IP 或 `localhost` 连照常；经域名或反向代理连时，把主机名加进主机白名单。
 
 ## 外部 client 配置示例
 

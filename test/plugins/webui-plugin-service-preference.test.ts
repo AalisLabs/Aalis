@@ -12,6 +12,7 @@ import webuiServerPlugin from '../../packages/plugin-webui-server/src/index.js';
 import { hostedApp } from '../fixtures/app.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -65,6 +66,7 @@ async function start() {
     );
   }
   const port = await freePort();
+  await registerNetwork(app);
   await app.plugin(webuiServerPlugin, {
     host: '127.0.0.1',
     port,

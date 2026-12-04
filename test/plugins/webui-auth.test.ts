@@ -3,17 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_APP_NAMES } from '../../packages/api-host-paths/src/index.js';
 import { BUILTIN_THEMES, DEFAULT_THEMES } from '../../packages/api-webui/src/index.js';
 import { App, type Logger } from '../../packages/core/src/index.js';
-import {
-  createAuthSystem,
-  LOGIN_FAILURE_ADDRESSES_MAX,
-  originAllowed,
-} from '../../packages/plugin-webui-server/src/auth.js';
+import { createAuthSystem, LOGIN_FAILURE_ADDRESSES_MAX } from '../../packages/plugin-webui-server/src/auth.js';
 import { createRouteGate, type RouteGate } from '../../packages/plugin-webui-server/src/gate.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { createLocalizer } from '../../packages/plugin-webui-server/src/localize.js';
-import { validateConfig } from '../../packages/schema-config/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { provideMemoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort } from '../helpers/net.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -21,8 +17,8 @@ import { pluginsSettled } from '../helpers/plugins-settled.js';
 // webui-server auth — 单 token（单 owner）
 //
 // 认证挂到一个按登记先后分派的假 app 上（只认方法与完整路径），用最小 req/res mock 走登录/识别/注销流程、token 比较、
-// 主机名与来源判定、登录失败限速，不启动 HTTP 服务器。没有 i18n：登录页与回应里的文字是原文（按读者语言的见 webui-i18n.test.ts）。
-// 固定 token 的长度与主机白名单每一项的写法在插件激活时校验，那两组只激活插件、不启动应用，同样不监听端口。
+// 登录失败限速，不启动 HTTP 服务器。没有 i18n：登录页与回应里的文字是原文（按读者语言的见 webui-i18n.test.ts）。
+// 主机名与来源的核对在网络服务的入站里（见 network-serve.test.ts）。固定 token 的长度在插件激活时校验。
 // ════════════════════════════════════════════════════════════
 
 // 定时安全比较的调用记下来，核对 token 比较走的是它、比的是等长的摘要；判定仍由原函数做
@@ -79,7 +75,7 @@ function makeReq(over: {
   query?: Record<string, string>;
   /** 来源地址，默认本机回环 */
   address?: string;
-  /** 其余请求头（origin、host、sec-fetch-site）；host 默认本机回环的 3000 端口，与浏览器一样总带着 */
+  /** 其余请求头（sec-fetch-site） */
   headers?: Record<string, string | undefined>;
 }) {
   const path = over.path ?? '/';
@@ -89,7 +85,7 @@ function makeReq(over: {
     originalUrl: search ? `${path}?${search}` : path,
     method: over.method ?? 'GET',
     query: over.query ?? {},
-    headers: { host: '127.0.0.1:3000', cookie: over.cookie, ...over.headers },
+    headers: { cookie: over.cookie, ...over.headers },
     body: over.body,
     socket: { remoteAddress: over.address ?? '127.0.0.1' },
   };
@@ -108,9 +104,8 @@ const TOKEN = 'test-token-abc';
 /** i18n 缺席的出口：回应里的文字按原文渲染 */
 const LOCALIZER = createLocalizer({ present: false } as never, {} as Logger);
 
-/** hostNames：IP 地址与 localhost 之外认的主机名（监听地址与 allowedHosts） */
-function makeAuth(hostNames: readonly string[] = []) {
-  return createAuthSystem(TOKEN, LOCALIZER, hostNames, DEFAULT_APP_NAMES);
+function makeAuth() {
+  return createAuthSystem(TOKEN, LOCALIZER, DEFAULT_APP_NAMES);
 }
 
 type Handler = (req: unknown, res: unknown, next: () => Promise<void>) => unknown;
@@ -226,30 +221,6 @@ describe('token 比较', () => {
   });
 });
 
-describe('同源判定', () => {
-  const allowed = (origin: string | undefined, host: string | undefined) =>
-    originAllowed({ headers: { origin, host } });
-
-  it('Origin 与 Host 两边去掉默认端口再比：https 的 443、http 的 80 写不写都算同源', () => {
-    expect(allowed('https://a.example', 'a.example:443')).toBe(true);
-    expect(allowed('https://a.example:443', 'a.example')).toBe(true);
-    expect(allowed('http://a.example', 'a.example:80')).toBe(true);
-    expect(allowed('http://127.0.0.1:3000', '127.0.0.1:3000')).toBe(true);
-    expect(allowed('http://[::1]:3000', '[::1]:3000')).toBe(true);
-  });
-
-  it('别的端口、默认端口对不上协议、换个主机名、Origin 为 null、没有 Host 都不算同源；没有 Origin 的交给 token', () => {
-    expect(allowed('https://a.example', 'a.example:444')).toBe(false);
-    expect(allowed('http://a.example', 'a.example:443')).toBe(false);
-    expect(allowed('http://127.0.0.1:3001', '127.0.0.1:3000')).toBe(false);
-    expect(allowed('http://localhost:3000', '127.0.0.1:3000')).toBe(false);
-    expect(allowed('null', 'a.example')).toBe(false);
-    expect(allowed('https://a.example', undefined)).toBe(false);
-    expect(allowed('http://undefined', undefined), '没有 Host 时不拿字面量 undefined 去比').toBe(false);
-    expect(allowed(undefined, 'a.example')).toBe(true);
-  });
-});
-
 describe('登录失败限速', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -309,25 +280,8 @@ describe('登录失败限速', () => {
     expect((await login(auth, TOKEN)).res.statusCode).toBe(429);
   });
 
-  it('别的网页借 owner 的浏览器发起的登录不计失败：跨源的登录回 403，别的站点打开的 ?token= 不比对；之后正确的 token 照常登录', async () => {
+  it('别的站点打开的 ?token= 不比对、不计失败；之后正确的 token 照常登录', async () => {
     const auth = makeAuth();
-    const host = '127.0.0.1:3000';
-    const crossLogin = (token?: string) =>
-      run(
-        auth,
-        makeReq({
-          path: '/api/auth/login',
-          method: 'POST',
-          body: token === undefined ? {} : { token },
-          headers: { origin: 'http://127.0.0.1:5173', host },
-        }),
-      );
-    // 跨源的 text/plain 简单请求：body 解析不出 token
-    for (let i = 0; i < 10; i++) expect((await crossLogin()).res.statusCode).toBe(403);
-    const crossWithToken = await crossLogin(TOKEN);
-    expect(crossWithToken.res.statusCode, '跨源带着正确的 token 也不登录').toBe(403);
-    expect(extractCookie(crossWithToken.res, 'aalis_webui_token')).toBeUndefined();
-
     for (const site of ['cross-site', 'same-site']) {
       for (let i = 0; i < 10; i++) {
         const r = await run(auth, makeReq({ path: '/', query: { token: 'x' }, headers: { 'sec-fetch-site': site } }));
@@ -350,17 +304,8 @@ describe('登录失败限速', () => {
     );
     expect(authed.nexted).toBe(true);
 
-    // 以上都没计数：同源的登录与粘贴的链接（Sec-Fetch-Site 为 none）照常成功
-    const sameOrigin = await run(
-      auth,
-      makeReq({
-        path: '/api/auth/login',
-        method: 'POST',
-        body: { token: TOKEN },
-        headers: { origin: `http://${host}`, host },
-      }),
-    );
-    expect(sameOrigin.res.statusCode).toBe(200);
+    // 以上都没计数：登录与粘贴的链接（Sec-Fetch-Site 为 none）照常成功
+    expect((await login(auth, TOKEN)).res.statusCode).toBe(200);
     const pasted = await run(
       auth,
       makeReq({ path: '/', query: { token: TOKEN }, headers: { 'sec-fetch-site': 'none' } }),
@@ -383,101 +328,6 @@ describe('登录失败限速', () => {
     // 后来的照常计数
     for (let i = 0; i < 9; i++) await login(auth, 'wrong', last);
     expect((await login(auth, TOKEN, last)).res.statusCode).toBe(429);
-  });
-});
-
-describe('主机名核对', () => {
-  const loginAt = (auth: ReturnType<typeof makeAuth>, host: string | undefined, token: string) =>
-    run(
-      auth,
-      makeReq({
-        path: '/api/auth/login',
-        method: 'POST',
-        body: { token },
-        headers: { host, ...(host && { origin: `http://${host}` }) },
-      }),
-    );
-
-  it('DNS 重绑定的网页（Host 是别的主机名）与没有 Host 的请求回 421：登录不比对也不计数，带着 cookie 也不放行', async () => {
-    const auth = makeAuth(['aalis.example.com']);
-    for (const host of ['rebind.example.test:3000', 'rebind.example.test', 'aalis.example.com.evil.test', undefined]) {
-      for (let i = 0; i < 10; i++) {
-        const { res, nexted } = await loginAt(auth, host, 'wrong');
-        expect([host, res.statusCode, nexted]).toEqual([host, 421, false]);
-        expect(res.jsonBody).toEqual({ error: expect.stringContaining('主机白名单') });
-      }
-      const right = await loginAt(auth, host, TOKEN);
-      expect(right.res.statusCode, '正确的 token 也不登录').toBe(421);
-      expect(extractCookie(right.res, 'aalis_webui_token')).toBeUndefined();
-      const urlToken = await run(auth, makeReq({ path: '/', query: { token: 'x' }, headers: { host } }));
-      expect(urlToken.res.statusCode, '?token= 同样不比对').toBe(421);
-      const authed = await run(
-        auth,
-        makeReq({ path: '/api/plugins', cookie: `aalis_webui_token=${TOKEN}`, headers: { host } }),
-      );
-      expect([authed.res.statusCode, authed.nexted]).toEqual([421, false]);
-    }
-    // 都没计数：owner 从本机照常登录
-    expect((await loginAt(auth, '127.0.0.1:3000', TOKEN)).res.statusCode).toBe(200);
-  });
-
-  it('IP 地址（含 IPv6）、localhost 与给出的主机名（监听地址、allowedHosts）照常：不分大小写，带不带端口都认', async () => {
-    const auth = makeAuth(['mybox.lan', 'Aalis.Example.com']);
-    for (const host of [
-      '127.0.0.1:3000',
-      '192.168.1.5:3000',
-      '[::1]:3000',
-      '[fe80::1]',
-      'localhost:3000',
-      'LOCALHOST',
-      'mybox.lan:3000',
-      'aalis.example.com',
-      'AALIS.example.COM:443',
-    ]) {
-      const { res } = await run(auth, makeReq({ path: '/api/auth/status', headers: { host } }));
-      expect([host, res.statusCode]).toEqual([host, 200]);
-    }
-  });
-});
-
-describe('改状态的请求校验来源', () => {
-  const host = '127.0.0.1:3000';
-  const cookie = `aalis_webui_token=${TOKEN}`;
-  const request = (method: string, origin?: string) =>
-    run(
-      makeAuth(),
-      makeReq({ path: '/api/plugins/x/enable', method, cookie, headers: { host, ...(origin && { origin }) } }),
-    );
-
-  it('非 GET 的请求与 WebSocket 用同一个判定：Origin 不同源回 403，带着有效的 cookie 也不放行', async () => {
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      for (const origin of ['http://127.0.0.1:5173', 'http://evil.example', 'null']) {
-        const { res, nexted } = await request(method, origin);
-        expect([method, origin, res.statusCode, nexted]).toEqual([method, origin, 403, false]);
-      }
-    }
-  });
-
-  it('同源的照常放行；没有 Origin 的（脚本、命令行）交给 token；GET 不看 Origin', async () => {
-    for (const method of ['POST', 'PUT', 'DELETE']) {
-      expect((await request(method, `http://${host}`)).nexted, method).toBe(true);
-      expect((await request(method)).nexted, method).toBe(true);
-    }
-    expect((await request('GET', 'http://evil.example')).nexted).toBe(true);
-    const noToken = await run(
-      makeAuth(),
-      makeReq({ path: '/api/plugins/x/enable', method: 'POST', headers: { host } }),
-    );
-    expect(noToken.res.statusCode).toBe(401);
-  });
-
-  it('跨源的注销也被拒，cookie 不被清掉', async () => {
-    const { res } = await run(
-      makeAuth(),
-      makeReq({ path: '/api/auth/logout', method: 'POST', cookie, headers: { host, origin: 'http://evil.example' } }),
-    );
-    expect(res.statusCode).toBe(403);
-    expect(res.headers['Set-Cookie']).toBeUndefined();
   });
 });
 
@@ -578,6 +428,7 @@ describe('固定 token 的长度', () => {
     provideMemoryStorage(app);
     apps.push(app);
     const port = await freePort();
+    await registerNetwork(app);
     await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed', fixedToken });
     await pluginsSettled(app);
     return app.plugins.getPlugin(webuiServer.name);
@@ -593,53 +444,5 @@ describe('固定 token 的长度', () => {
   it('够 32 个字符的照常激活；留空的仍按 persist 处理', async () => {
     expect((await activate('k'.repeat(32)))?.state).toBe('active');
     expect((await activate(''))?.state).toBe('active');
-  });
-});
-
-describe('主机白名单的每一项是主机名', () => {
-  const silent: Logger = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
-  const apps: App[] = [];
-  afterEach(async () => {
-    for (const app of apps.splice(0)) await app.stop();
-  });
-
-  /** 只看激活成败；给一个空闲端口，激活成功的不去占默认端口 */
-  async function activate(allowedHosts: string[]) {
-    const app = new App({ logLevel: 'error', logger: silent });
-    provideEvents(app);
-    provideMemoryStorage(app);
-    apps.push(app);
-    const port = await freePort();
-    await app.plugin(webuiServer, { port, host: '127.0.0.1', autoOpen: false, allowedHosts });
-    await pluginsSettled(app);
-    return app.plugins.getPlugin(webuiServer.name);
-  }
-
-  it('带协议、用户名、路径、查询或片段的项：配置校验报错写明哪一项，激活失败，不当成别的主机名', async () => {
-    for (const entry of [
-      'https://proxy.example.test',
-      'proxy.example.test/aalis',
-      'user@proxy.example.test',
-      'proxy.example.test?x=1',
-      'proxy.example.test#top',
-      'proxy.example.test:abc',
-      '',
-    ]) {
-      const reason = `${entry} 不是主机名：只写主机名，不带协议、用户名与路径`;
-      const issues = validateConfig(webuiServer.configSchema, { allowedHosts: ['ok.example.test', entry] });
-      expect(
-        issues.map(issue => [issue.path, issue.message]),
-        entry,
-      ).toEqual([['allowedHosts', reason]]);
-      const plugin = await activate(['ok.example.test', entry]);
-      expect([entry, plugin?.state]).toEqual([entry, 'error']);
-      expect(plugin?.error).toContain(reason);
-    }
-  });
-
-  it('主机名照收：带端口、大写、IPv6、国际化域名', async () => {
-    const hosts = ['proxy.example.test', 'Aalis.Example.Test:8443', '[::1]:3000', '例子.测试'];
-    expect(validateConfig(webuiServer.configSchema, { allowedHosts: hosts })).toEqual([]);
-    expect((await activate(hosts))?.state).toBe('active');
   });
 });

@@ -19,6 +19,7 @@ import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideHostPaths } from '../fixtures/host-paths.js';
 import { provideEvents } from '../fixtures/hubs.js';
 import { type MemoryFiles, memoryStorage } from '../fixtures/memory-files.js';
+import { registerNetwork } from '../fixtures/network.js';
 
 // ════════════════════════════════════════════════════════════
 // WebUI 服务开始监听后，把本机客户端连接要的地址与 Cookie 串写进数据目录 run 目录下的 webui.json，按凭据写（0600）；
@@ -70,6 +71,7 @@ async function launch(host = '127.0.0.1', prepare?: (paths: HostPaths) => void) 
     connect: () => ({ receive: async () => {}, close() {} }),
     resolveFile: () => undefined,
   });
+  await registerNetwork(app);
   await app.plugin(webuiServer, { ...CONFIG, host });
   return { app, paths, files, infos, warns };
 }

@@ -4,6 +4,7 @@ import { type StorageRootInfo, type StorageService, storage } from '../../packag
 import { App, provide } from '../../packages/core/src/index.js';
 import webuiServer from '../../packages/plugin-webui-server/src/index.js';
 import { provideEvents } from '../fixtures/hubs.js';
+import { registerNetwork } from '../fixtures/network.js';
 import { freePort, waitListening } from '../helpers/net.js';
 
 // ════════════════════════════════════════════════════════════
@@ -121,6 +122,7 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage());
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, {
       port: 0,
       host: '127.0.0.1',
@@ -149,6 +151,7 @@ describe('webui-server 启动日志里的 access.txt 绝对路径', () => {
     provideEvents(app);
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage({ failWrite: true }));
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, {
       port: 0,
       host: '127.0.0.1',
@@ -192,6 +195,7 @@ describe('停机等本实例自己发起的写盘落定', () => {
     apps.push(app);
     app.bind({ provide }).provide.use(storage, files);
     const port = await freePort();
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'ephemeral' });
     await waitListening(port);
     return app;
@@ -218,6 +222,7 @@ describe('启动日志里对 token 的说明', () => {
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage({ failWrite: true }));
     const port = await freePort();
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false });
     await waitListening(port);
 
@@ -233,6 +238,7 @@ describe('启动日志里对 token 的说明', () => {
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage());
     const port = await freePort();
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, tokenMode: 'fixed' });
     await waitListening(port);
 
@@ -251,6 +257,7 @@ describe('启动日志里对 token 的说明', () => {
     apps.push(app);
     app.bind({ provide }).provide.use(storage, makeFakeStorage());
     const port = await freePort();
+    await registerNetwork(app);
     await app.plugins.register(webuiServer, { port, host: '127.0.0.1', autoOpen: false, ...config });
     await waitListening(port);
 
