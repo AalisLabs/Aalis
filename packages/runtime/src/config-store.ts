@@ -21,15 +21,7 @@ import {
   hostConfig,
   isConfigSaveRefused,
 } from '@aalis/api-host-config';
-import {
-  type App,
-  type PluginDefinition,
-  type PreferenceScope,
-  parseInstanceId,
-  provide,
-  type Services,
-  services,
-} from '@aalis/core';
+import { type App, type PreferenceScope, provide, type Services, services } from '@aalis/core';
 import {
   CORE_CONFIG_SCHEMA,
   type ConfigSchema,
@@ -39,8 +31,10 @@ import {
   isUnsafeConfigKey,
 } from '@aalis/schema-config';
 import { TextError } from '@aalis/schema-i18n';
+import { describeConfig } from './config-notes.js';
 import { awaitsUnload, type ConfigSyncOptions, configToReload } from './config-sync.js';
-import { moduleDefinitionOf } from './plugin-discovery.js';
+import type { ConfigNotes } from './config-text.js';
+import { definitionOf } from './plugin-discovery.js';
 import {
   describeDangling,
   plainSecretPaths,
@@ -59,11 +53,12 @@ import { describeNonMapping } from './yaml-file.js';
  */
 export interface ConfigProvider {
   /**
-   * 持久化当前完整文档。不提供表示宿主不持久化（内存配置 / 只读部署），save() 立即兑现、不写盘。
+   * 持久化当前完整文档；`notes` 是这时各键的说明，写成文件的实现拿它生成注释。不提供表示宿主不持久化（内存配置 /
+   * 只读部署），save() 立即兑现、不写盘。
    * 不排队也不去重：上一次未结束时可能再次被调用，实现须可重入；传入的是活对象，
    * 跨 await 使用须自行复制；写的原子性与外部编辑的合并由实现自负。
    */
-  save?(config: AalisConfig): void | Promise<void>;
+  save?(config: AalisConfig, notes: ConfigNotes): void | Promise<void>;
   /** 订阅外部对配置源的变更；返回 dispose */
   watch?(onChange: (next: AalisConfig) => void): () => void;
 }
@@ -77,13 +72,19 @@ export interface SecretProvider {
 /**
  * 宿主持有的配置文档。读写方法与插件经 host-config 看到的同名，但读法交出文档里的活对象（插件拿到的是复制品），写方法
  * 不检查形态（宿主自己的同步先拆后写）、不拦 plugins 整块替换、不发 host-config:changed；落盘、外部变更监听与密钥的换算只给宿主：
- * `persist()` 是裸落盘，不记日志，先写密钥再写文档，兑现值表示文档是否交给了 provider 落盘（provider 不提供 save
- * 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由 {@link installHostConfig} 包上日志与「拒绝已处理」，
+ * `persist(notes)` 是裸落盘，不记日志，先写密钥再写文档（连同这时各键的说明，见 config-notes.ts 的 describeConfig），兑现值
+ * 表示文档是否交给了 provider 落盘（provider 不提供 save 时为 false），失败原样以拒绝传出。插件拿到的 `save()` 由
+ * {@link installHostConfig} 包上说明、日志与「拒绝已处理」，
  * 两者名字不同，本对象因此不能被误当成 HostConfig 直接交出去。
  * 裁剪政策 `trimUnknownFields` 是宿主的同步政策、不属文档，同样由 {@link installHostConfig} 填入。
  */
 export interface ConfigStore extends Omit<HostConfig, 'save' | 'trimUnknownFields' | 'applyPluginConfig'> {
-  persist(): Promise<boolean>;
+  persist(notes: ConfigNotes): Promise<boolean>;
+  /**
+   * `notes` 与上一次写成时用的说明不同（装了插件、换了语言、插件改了说明）。本进程还没写成过时为 false：那时不知道盘上
+   * 用的是哪一份，由加载完之后的那一次对齐去比文本
+   */
+  notesChanged(notes: ConfigNotes): boolean;
   /**
    * 订阅外部变更（配置文件或密钥文件；新内容已过同一道闸替换进来后回调，参数是替换前的文档）；单订阅者，返回退订。
    * 密钥文件拒写之后的那次变更按文件核对，同主配置拒写：还没写成的密钥作废，文档退回配置文件上最后读入或写出的那一份
@@ -165,6 +166,8 @@ export function createConfigStore(
   // 宿主经自己的写入换掉、删掉或新建的键：文档落盘之后，不再被任何配置引用的就从密钥存储里删掉。
   // 手改配置文件不经这里，不触发删除；手加进 secrets.yaml 还没被引用的键也不在其中
   const orphanCandidates = new Set<string>();
+  // 上一次写成时用的说明（JSON 文本），见 notesChanged
+  let writtenNotes: string | undefined;
   const unwatchFns: Array<() => void> = [];
   let onChangeCallback: ((previous: Readonly<AalisConfig>) => void) | null = null;
   const markReplaced = (instanceId: string) => {
@@ -261,7 +264,7 @@ export function createConfigStore(
     },
     // async：同步 provider 的抛错也以拒绝传出，调用方统一经 Promise 接住。
     // 先写密钥再写文档：文档里的引用落盘时，它指向的键已经在盘上
-    persist: async () => {
+    persist: async notes => {
       const secretProvider = secrets?.provider;
       if (pending.size > 0 && secretProvider?.save) {
         // 写盘途中可能有新的提交：写成后只清掉这次写出去、之后没再改过的
@@ -283,8 +286,9 @@ export function createConfigStore(
       if (!provider?.save) return false;
       // 写出的这一份在交给 provider 时定格：落盘途中文档可能又被改过
       const written = snapshot(config);
-      await provider.save(config);
+      await provider.save(config, notes);
       fileDoc = written;
+      writtenNotes = JSON.stringify(notes);
       // 孤儿键在文档写成之后删：没写成时盘上的旧文档可能还引用着它们。主配置已经写成，这一步写密钥失败
       // 不让保存报错，删掉的键放回去，下次保存再删
       if (orphanCandidates.size > 0 && secretProvider?.save) {
@@ -312,6 +316,7 @@ export function createConfigStore(
       }
       return true;
     },
+    notesChanged: notes => writtenNotes !== undefined && writtenNotes !== JSON.stringify(notes),
     watch(onChange) {
       if (onChangeCallback)
         throw new Error('Only one config change subscriber is supported; unwatch before subscribing again');
@@ -349,18 +354,6 @@ export function createConfigStore(
     },
   };
   return store;
-}
-
-/**
- * 实例的定义：已登记的取它自己的；没登记的后缀实例取同模块在册实例的（见 moduleDefinitionOf），模块需声明 reusable
- */
-function definitionOf(app: App, instanceId: string): PluginDefinition | undefined {
-  const own = app.plugins.getPlugin(instanceId)?.definition;
-  if (own) return own;
-  const { moduleName, suffix } = parseInstanceId(instanceId);
-  if (!suffix) return undefined;
-  const found = moduleDefinitionOf(app, moduleName);
-  return found?.reusable ? found : undefined;
 }
 
 /**
@@ -407,7 +400,7 @@ export function installHostConfig(app: App, store: ConfigStore, opts?: ConfigSyn
   const save = (): Promise<void> => {
     const done = (async () => {
       // 宿主不持久化时没有写盘，不记「已保存」
-      if (await store.persist()) app.logger.info('配置已保存');
+      if (await store.persist(describeConfig(app, store))) app.logger.info('配置已保存');
     })();
     done.catch(err => {
       // 拒写是保护盘上外部修改的预期结果，调用方已收到拒绝：一行告警即可，不带栈
@@ -691,10 +684,8 @@ function copyOwnSafeStringDict(input: unknown): Record<string, string> {
   return out;
 }
 
-/**
- * 文档里由宿主专门处理的顶层键：读入时逐个规范化，保存时按固定顺序写在最前；其余顶层键原样透传
- */
-export const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
+/** 文档里由宿主专门处理的顶层键：读入时逐个规范化；其余顶层键原样透传 */
+const CORE_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'logLevel',
   'plugins',
   'disabledPlugins',

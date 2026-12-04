@@ -13,6 +13,7 @@
 //   - startAalis：组装以上 + 宿主件为实例并启动（带 options 开关，默认独立部署）
 //   - install*/setup*：宿主件，供高级 opt-in 组装
 
+export { describeConfig } from './config-notes.js';
 export {
   type ConfigProvider,
   type ConfigStore,
@@ -22,12 +23,14 @@ export {
   type SecretStoreInit,
 } from './config-store.js';
 export {
+  alignConfigFile,
   type ConfigSyncOptions,
   handleConfigChanged,
   installConfigHotReload,
   syncPluginDefaults,
   withPluginConfigSync,
 } from './config-sync.js';
+export type { ConfigNotes, KeyNote } from './config-text.js';
 export { type ConsoleSinkHandle, installConsoleSink } from './console-sink.js';
 export {
   derivePaths,

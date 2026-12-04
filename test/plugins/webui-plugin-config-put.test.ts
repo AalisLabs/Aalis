@@ -267,9 +267,9 @@ describe('PUT /api/plugins/:name/config 无改动时不重建插件', () => {
     // 落盘计数挂在存储层：applyPluginConfig 在宿主内部落盘，不经插件拿到的 save
     let saves = 0;
     const persist = store.persist;
-    store.persist = () => {
+    store.persist = notes => {
       saves++;
-      return persist();
+      return persist(notes);
     };
     const api = attachRoutes({
       plugins: bound.plugins.use,

@@ -11,7 +11,7 @@ import {
   services,
 } from '../../packages/core/src/index.js';
 import { createConfigStore, installHostConfig } from '../../packages/runtime/src/config-store.js';
-import { hostedApp, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
+import { hostedApp, NO_NOTES, registerFromDoc, type TempConfigHandle, tempConfig } from '../fixtures/app.js';
 import { pluginsSettled } from '../helpers/plugins-settled.js';
 
 // ════════════════════════════════════════════════════════════
@@ -129,9 +129,9 @@ describe('配置文档（内存态）', () => {
   });
 
   it('persist() 兑现值表示是否交给了 provider 落盘：未注入 provider 或 provider 不提供 save 时立即兑现为 false', async () => {
-    await expect(emptyStore().persist()).resolves.toBe(false);
-    await expect(createConfigStore({}, { watch: () => () => {} }).persist()).resolves.toBe(false);
-    await expect(createConfigStore({}, { save: () => {} }).persist()).resolves.toBe(true);
+    await expect(emptyStore().persist(NO_NOTES)).resolves.toBe(false);
+    await expect(createConfigStore({}, { watch: () => () => {} }).persist(NO_NOTES)).resolves.toBe(false);
+    await expect(createConfigStore({}, { save: () => {} }).persist(NO_NOTES)).resolves.toBe(true);
   });
 
   it('persist()：同步 provider 抛错也以拒绝传出，不在调用点同步抛', async () => {
@@ -145,7 +145,7 @@ describe('配置文档（内存态）', () => {
     );
     let pending: Promise<boolean> | undefined;
     expect(() => {
-      pending = store.persist();
+      pending = store.persist(NO_NOTES);
     }).not.toThrow();
     await expect(pending).rejects.toThrow('EROFS');
   });
@@ -177,7 +177,7 @@ describe('FsYamlConfigProvider（集成）', () => {
     cfg = tempConfig('logLevel: info\nplugins:\n  myplug:\n    token: sk-literal\n');
     const store = createConfigStore(cfg.config, cfg.provider);
     store.set('logLevel', 'debug');
-    await store.persist();
+    await store.persist(NO_NOTES);
     const written = readFileSync(cfg.path, 'utf-8');
     expect(written).toMatch(/logLevel: debug/);
     expect(written).toContain('sk-literal');

@@ -629,6 +629,9 @@ agent 原先收到一条输入先逐条处理（`agent:input:before`：识别附
 - @aalis/api-webui（破坏性）：`PluginBlockers` 加必有的 `invalid`（类型 `ConfigIssueView`，与 `ErrorResponse.issues` 的每项同一形状），列出插件实例没停用时配置里不合法的值（`validateConfig` 报的 invalid，密钥引用算合法），插件列表的每一行与「需要处理」的插件项都带它。「需要处理」的插件项也收配置里有不合法的值的插件，这样的插件可以照常在运行，插件项的 `state` 因此放宽成 `PluginState`。原先插件项只有失败与缺服务两种，`state` 只取 `error`、`pending`。
 - @aalis/plugin-webui-server：插件列表与「需要处理」按上一条带出不合法的值；配置文档改了（`host-config:changed`）也重算「需要处理」，故障变了就推 `attention.changed`，只改文档、插件不重载时同样推。原先只在插件状态可能变了时（`plugins.watch`）重算。
 - @aalis/plugin-webui-client：配置里有不合法的值的插件进「需要处理」，在状态与原因之后写哪几项的值不合法，按钮「去配置」；插件树上带需要处理的标记，「只看有问题的」留下它；详情头部的原因同样写上；配置表打开时就把这些值的问题写在对应的行下，那一项改过后不再写。原先这类插件在运行时界面上看不出来，配置表只在保存被拒时写服务端报的问题。
+- @aalis/runtime：写配置文件时，每个键上方按它的说明写一行整行注释（「标签：说明」，括注必填、密钥与文件里看不到的默认值），文件开头一行讲这条规则。说明取自宿主设置的 schema、各插件的 `configSchema` 与定义上的 `hostConfigKeys`，语言取 i18n 服务的宿主读者，没有 i18n 时按原文。写在行尾的注释留着，各键保持文件里的次序，新出现的键按说明的次序插进去；schema 里有、文件里没有的字段写成注释掉的键（全局层由服务偏好承担的会话设置项除外）；顶层键之间、插件段之间各空一行，显式的空值写成空。别的整行注释不保留，没有说明来源的段（已卸载插件留下的）只留值与行尾注释。原先每次保存整份重写：注释全丢，顶层键按 `logLevel`、`plugins`、`disabledPlugins`、`servicePreferences`、`pluginServicePreferences`、其余在后的固定次序输出。
+- @aalis/runtime：`startAalis` 加载完插件后把配置文件对齐到这时的说明；生成的文本与盘上相同时不重写文件，各处保存同理。热重载与热扫描在同步改了值、或各键的说明与上一次写盘用的不同（装了插件、换了语言）时写盘；手改只动了注释的不回写，下一次写盘或启动时对齐。原先只在同步改了值时写，每次保存都重写文件。
+- @aalis/runtime（破坏性）：`ConfigProvider.save` 多收第二个参数 `notes`（各键的说明，类型 `ConfigNotes`），`ConfigStore.persist` 改为收它，另加 `ConfigStore.notesChanged(notes)`。新导出 `describeConfig(app, store, batch?)`（生成现在该写的说明）、`alignConfigFile(app, store)` 与类型 `ConfigNotes`、`KeyNote`。依赖加 @aalis/api-i18n。
 
 ## 2026-11-19（core 0.23.3 patch；1 个包：1 patch）
 

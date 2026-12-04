@@ -1,4 +1,5 @@
-// 本包自己的原文字典：经 WebUI 显示的拒写说明、配置文档的报错与诊断项 config.secrets，以及文件称呼与 YAML 报错位置。
+// 本包自己的原文字典：经 WebUI 显示的拒写说明、配置文档的报错与诊断项 config.secrets、写进配置文件的说明，以及文件称呼与
+// YAML 报错位置。
 // 后两样也用在日志（取原文）与启动时打到终端的报错（取英文），三处共用一份。其余插件加载之前与插件体系之外打到终端的话
 // 不进字典，直接写英文
 import { defineTexts } from '@aalis/schema-i18n';
@@ -24,6 +25,21 @@ const SOURCE = {
   dangling:
     '{instance} 引用的密钥不在 secrets.yaml 里：{items, list}；用 parseConfig 读配置的插件会激活失败，在 WebUI 重新填写或在 secrets.yaml 里补上这些键',
   secretsResolved: '配置引用的密钥都在 secrets.yaml 里',
+  // 写进配置文件的说明（见 config-notes.ts）
+  configHeader: '两行配置之间的整行注释由系统按各项的说明生成，写盘时会改写；要留话请写在行尾（键: 值  # 留言）',
+  noteLabeled: '{label}：{description}',
+  noteHinted: '{note}（{hints, list}）',
+  hintRequired: '必填',
+  hintSecret: '填写后移进 secrets.yaml',
+  hintDefault: '留空用默认值 {value}',
+  pluginsLabel: '插件配置',
+  pluginsDescription: '每个插件实例一段，段名是实例 id',
+  disabledPluginsLabel: '停用的插件',
+  disabledPluginsDescription: '列在这里的实例登记但不激活',
+  servicePreferencesLabel: '服务偏好',
+  servicePreferencesDescription: '同一个服务有几家提供时用哪一家，写成「服务名: 实例 id」',
+  pluginServicePreferencesLabel: '各插件的服务偏好',
+  pluginServicePreferencesDescription: '只对一个插件生效的服务偏好：先写这个插件的实例 id，下面写「服务名: 实例 id」',
 } as const;
 export type Source = typeof SOURCE;
 

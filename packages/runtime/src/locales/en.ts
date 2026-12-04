@@ -23,4 +23,21 @@ export default defineLocale<Source>()({
   dangling:
     '{instance} references secrets missing from secrets.yaml: {items, list}; plugins that read their config with parseConfig fail to activate. Enter the values again in the WebUI, or add these keys to secrets.yaml',
   secretsResolved: 'All secrets referenced by the config are in secrets.yaml',
+  configHeader:
+    'Whole-line comments between config lines are generated from the description of each item and are rewritten on save; put your own notes at the end of a line (key: value  # note)',
+  noteLabeled: '{label}: {description}',
+  noteHinted: '{note} ({hints, list})',
+  hintRequired: 'required',
+  hintSecret: 'moved to secrets.yaml once filled in',
+  hintDefault: 'defaults to {value} when left empty',
+  pluginsLabel: 'Plugin config',
+  pluginsDescription: 'One section per plugin instance, named by the instance id',
+  disabledPluginsLabel: 'Disabled plugins',
+  disabledPluginsDescription: 'Instances listed here are registered but not activated',
+  servicePreferencesLabel: 'Service preferences',
+  servicePreferencesDescription:
+    'Which provider to use when several provide the same service, written as "service name: instance id"',
+  pluginServicePreferencesLabel: 'Per-plugin service preferences',
+  pluginServicePreferencesDescription:
+    'Service preferences that apply to one plugin only: the instance id of that plugin first, then "service name: instance id" under it',
 });

@@ -11,12 +11,16 @@ import {
   installHostConfig,
   type SecretStoreInit,
 } from '../../packages/runtime/src/config-store.js';
+import type { ConfigNotes } from '../../packages/runtime/src/config-text.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
 
 /**
  * 测试用配置构造工具：`tempConfig(yaml)` 写一个临时 yaml 文件并返回配置快照、provider 与清理句柄，
  * 适合需要 `config.save()` 写回 yaml 的集成测试。
  */
+
+/** 没有任何说明：只管值与文件读写的用例落盘时用 */
+export const NO_NOTES: ConfigNotes = { header: [], keys: [] };
 
 export interface TempConfigHandle {
   path: string;

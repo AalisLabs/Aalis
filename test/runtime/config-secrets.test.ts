@@ -21,7 +21,7 @@ import { installConfigHotReload, withPluginConfigSync } from '../../packages/run
 import { createPluginDiscovery, type PluginLoader } from '../../packages/runtime/src/plugin-discovery.js';
 import { type ConfigSchema, parseConfig } from '../../packages/schema-config/src/index.js';
 import { toSource } from '../../packages/schema-i18n/src/index.js';
-import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 import { deferred } from '../helpers/deferred.js';
 import { macrotask, pluginsSettled } from '../helpers/plugins-settled.js';
 
@@ -248,6 +248,12 @@ describe('applyPluginConfig', () => {
     expect(w.lines.filter(l => l.includes('写进 secrets.yaml'))).toEqual([]);
   });
 
+  it('只有后缀实例在册时，对没登记的主实例提交配置被拒：按同模块定义新建的只有后缀实例', async () => {
+    const w = world({ plugins: { p: {}, 'p:b': {} } });
+    await registerFromDoc(w.app, w.store, probe('p', { reusable: true }).definition, 'p:b');
+    await expect(w.host().applyPluginConfig('p', {})).rejects.toThrow(/没有可用来新建它的同模块定义/);
+  });
+
   it('新建后缀实例：按同模块定义登记、拿到解析后的值；core 不受理时撤回文档与密钥，返回 refused', async () => {
     const w = world({ plugins: { p: {} } });
     const p = probe('p', { reusable: true });
@@ -426,13 +432,13 @@ describe('孤儿键', () => {
     const w = world({ plugins: { p: { apiKey: { $secret: 'k' } } } }, { k: 'v' });
     const gate = deferred();
     w.hold.config = gate.promise;
-    const saving = w.store.persist();
+    const saving = w.store.persist(NO_NOTES);
     w.store.removePluginConfig('p');
     gate.resolve();
     await saving;
     expect(w.savedConfigs.at(-1)?.plugins.p, '盘上的主配置还引用着 k').toEqual({ apiKey: { $secret: 'k' } });
     expect(w.savedSecrets, '不能先删').toEqual([]);
-    await w.store.persist();
+    await w.store.persist(NO_NOTES);
     expect(w.savedSecrets).toEqual([{}]);
   });
 
@@ -441,18 +447,18 @@ describe('孤儿键', () => {
     w.store.watch(() => {});
     const gate = deferred();
     w.hold.config = gate.promise;
-    const saving = w.store.persist();
+    const saving = w.store.persist(NO_NOTES);
     // 落盘途中另一次提交新建键 k 并引用它，它的主配置随后没写成
     w.store.commitSecrets(new Map([['k', 'k-PLACEHOLDER']]));
     w.store.setPluginConfig('q', { apiKey: { $secret: 'k' } });
     w.failConfigSave.on = true;
-    await expect(w.store.persist()).rejects.toThrow('写盘失败');
+    await expect(w.store.persist(NO_NOTES)).rejects.toThrow('写盘失败');
     gate.resolve();
     await saving;
     // 修好之后按文件核对：文档回到没有 q 的那一份，k 没人引用了
     w.emit.config?.({ logLevel: 'error', plugins: { p: { apiKey: { $secret: 'old' } } } });
     w.failConfigSave.on = false;
-    await w.store.persist();
+    await w.store.persist(NO_NOTES);
     expect(w.savedSecrets.at(-1)).toEqual({ old: 'o' });
   });
 });
@@ -464,13 +470,13 @@ describe('写密钥文件途中的提交', () => {
     w.hold.secrets = gate.promise;
     w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
     w.store.setPluginConfig('p', { apiKey: { $secret: 'a' } });
-    const saving = w.store.persist();
+    const saving = w.store.persist(NO_NOTES);
     w.store.commitSecrets(new Map([['b', 'b-PLACEHOLDER']]));
     w.store.setPluginConfig('q', { apiKey: { $secret: 'b' } });
     gate.resolve();
     await saving;
     expect(w.savedSecrets).toEqual([{ a: 'a-PLACEHOLDER' }]);
-    await w.store.persist();
+    await w.store.persist(NO_NOTES);
     expect(w.savedSecrets.at(-1)).toEqual({ a: 'a-PLACEHOLDER', b: 'b-PLACEHOLDER' });
   });
 
@@ -481,11 +487,11 @@ describe('写密钥文件途中的提交', () => {
     w.hold.secrets = gate.promise;
     w.store.commitSecrets(new Map([['a', 'a-PLACEHOLDER']]));
     w.store.setPluginConfig('p', { apiKey: { $secret: 'a' } });
-    const saving = w.store.persist();
+    const saving = w.store.persist(NO_NOTES);
     w.failSecretsSave.times = 1;
     w.store.commitSecrets(new Map([['b', 'b-PLACEHOLDER']]));
     w.store.setPluginConfig('q', { apiKey: { $secret: 'b' } });
-    await expect(w.store.persist()).rejects.toSatisfy(isConfigSaveRefused);
+    await expect(w.store.persist(NO_NOTES)).rejects.toSatisfy(isConfigSaveRefused);
     gate.resolve();
     await saving;
     w.emit.secrets?.({ a: 'a-PLACEHOLDER', added: 'y' });
@@ -756,7 +762,7 @@ describe('登记、同步与热重载', () => {
     store.commitSecrets(new Map([['p.apiKey', 'typed-PLACEHOLDER']]));
     store.setPluginConfig('p', { apiKey: { $secret: 'p.apiKey' } });
     store.set('logLevel', 'debug');
-    await expect(store.persist()).rejects.toSatisfy(isConfigSaveRefused);
+    await expect(store.persist(NO_NOTES)).rejects.toSatisfy(isConfigSaveRefused);
     emitSecrets?.({ other: 'x' });
     expect(store.get('logLevel')).toBe('debug');
     expect(store.getPluginConfig('p')).toEqual({ apiKey: { $secret: 'p.apiKey' } });

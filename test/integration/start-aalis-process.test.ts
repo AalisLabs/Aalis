@@ -129,6 +129,23 @@ describe('startAalis 启动与停机（真实子进程）', () => {
     expect(r.stderr).toContain('nested.typo');
   });
 
+  it('加载完插件后配置文件对齐到各键的说明：同步没有要改的值也写上，行尾注释留着', async () => {
+    const dir = project();
+    // 值已经是规范化后的样子，同步没有要改的：说明只能来自加载完之后的那一次对齐
+    writeFileSync(
+      join(dir, 'aalis.config.yaml'),
+      'logLevel: info\nplugins:\n  e2e-probe:\n    known: 7 # 我留的\n    nested:\n      filled: 9\ndisabledPlugins: []\n',
+    );
+    const r = await run(dir, []);
+    expect(r.code).toBe(0);
+    const saved = readFileSync(join(dir, 'aalis.config.yaml'), 'utf8');
+    expect(saved.split('\n')[0]).toMatch(/^# /);
+    expect(saved).toContain(
+      '  e2e-probe:\n    # K\n    known: 7 # 我留的\n    # N\n    nested:\n      # F\n      filled: 9\n' +
+        '    # T（填写后移进 secrets.yaml）\n    # token:\n',
+    );
+  });
+
   it('配置文件顶层的 logLevel 写成不可选的值：告警并按默认级别输出，不按 debug 全量输出', async () => {
     const dir = project();
     writeFileSync(join(dir, 'aalis.config.yaml'), 'logLevel: warning\nplugins: {}\n');

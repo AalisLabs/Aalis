@@ -4233,6 +4233,9 @@ importers:
       '@aalis/api-host-shutdown':
         specifier: workspace:>=0.1.0 <1.0.0
         version: link:../api-host-shutdown
+      '@aalis/api-i18n':
+        specifier: workspace:>=0.1.1 <1.0.0
+        version: link:../api-i18n
       '@aalis/api-plugin-source':
         specifier: workspace:>=0.3.0 <1.0.0
         version: link:../api-plugin-source

@@ -12,7 +12,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigProvider } from '../../packages/runtime/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { NO_NOTES } from '../fixtures/app.js';
 
 const configLogger = new DefaultLogger('aalis:config');
 
@@ -68,9 +70,9 @@ let cfgPath: string;
  * `ConfigProvider.save` 在契约上是可选的（纯内存 provider 可以不提供）。这里显式收窄并在
  * 缺失时立刻抛——用 `?.` 静默跳过会让下面每个用例都退化成恒真，正好把要守的东西守没了。
  */
-function save(provider: { save?: (config: never) => void | Promise<void> }, config: object): void {
+function save(provider: ConfigProvider, config: object): void {
   if (!provider.save) throw new Error('createFsYamlConfigProvider 必须提供 save');
-  provider.save(config as never);
+  provider.save(config as never, NO_NOTES);
 }
 
 beforeEach(() => {

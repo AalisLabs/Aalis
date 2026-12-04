@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { NO_NOTES } from '../fixtures/app.js';
 import { atomicWrite, quiet, settle, sleep, waitFor } from '../helpers/fs-watch.js';
 
 const configLogger = new DefaultLogger('aalis:config');
@@ -76,7 +77,7 @@ describe('FsYamlConfigProvider.watch', () => {
     await settle();
 
     expect(provider.save).toBeDefined();
-    provider.save?.({ logLevel: 'debug', plugins: { p: { a: 1 } } });
+    provider.save?.({ logLevel: 'debug', plugins: { p: { a: 1 } } }, NO_NOTES);
     await quiet();
     expect(hits).toBe(0);
 

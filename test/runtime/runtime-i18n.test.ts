@@ -14,7 +14,7 @@ import {
   resolveText,
   type TextRef,
 } from '../../packages/schema-i18n/src/index.js';
-import { hostedApp, registerFromDoc } from '../fixtures/app.js';
+import { hostedApp, NO_NOTES, registerFromDoc } from '../fixtures/app.js';
 
 // ════════════════════════════════════════════════════════════
 // @aalis/runtime 给人看的文字
@@ -57,7 +57,7 @@ describe('拒写说明', () => {
     writeFileSync(file, 'mark: b\n');
     let thrown: unknown;
     try {
-      provider.save?.({ logLevel: 'info', plugins: {} });
+      provider.save?.({ logLevel: 'info', plugins: {} }, NO_NOTES);
     } catch (err) {
       thrown = err;
     }

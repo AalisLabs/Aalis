@@ -17,7 +17,12 @@ import {
 } from '@aalis/schema-config';
 import { isTextError, resolveText } from '@aalis/schema-i18n';
 import { createConfigStore, installHostConfig } from './config-store.js';
-import { type ConfigSyncOptions, installConfigHotReload, withPluginConfigSync } from './config-sync.js';
+import {
+  alignConfigFile,
+  type ConfigSyncOptions,
+  installConfigHotReload,
+  withPluginConfigSync,
+} from './config-sync.js';
 import { installConsoleSink } from './console-sink.js';
 import {
   derivePaths,
@@ -423,6 +428,9 @@ export async function startAalis(opts: StartAalisOptions): Promise<App> {
 
   // 加载期间已开始停机：不再往下走（不回报父进程、不接热重载），停机走完后进程退出
   if (exiting) await exiting;
+
+  // 各插件的 schema 与 i18n 这时都已在场：把配置文件对齐到现在的说明（文本与盘上相同时不重写）
+  alignConfigFile(app, store);
 
   // 加载完仍是 pending 的插件 = required 依赖没满足，而它自己**不出任何声音**。
   // 典型链条：A 缺 apiKey 激活失败（有 ERROR）→ 依赖 A 所提供服务的 B 静默挂起，

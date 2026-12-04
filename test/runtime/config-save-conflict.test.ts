@@ -5,8 +5,9 @@ import { DefaultLogger } from '@aalis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AalisConfig, ConfigSaveRefusedError } from '../../packages/api-host-config/src/index.js';
 import { LogHub } from '../../packages/core/src/index.js';
-import { createConfigStore } from '../../packages/runtime/src/config-store.js';
+import { type ConfigProvider, createConfigStore } from '../../packages/runtime/src/config-store.js';
 import { createFsYamlConfigProvider } from '../../packages/runtime/src/providers.js';
+import { NO_NOTES } from '../fixtures/app.js';
 import { quiet, settle, sleep, waitFor } from '../helpers/fs-watch.js';
 
 const configLogger = new DefaultLogger('aalis:config');
@@ -38,10 +39,10 @@ const A = 'logLevel: info\nplugins:\n  llm-openai:\n    model: x\n  cli: {}\n';
 const B = A.replace('model: x\n', 'model: x\n    apiKey: sk-PLACEHOLDER\n');
 
 /** `ConfigProvider.save` 在契约上可选；缺失时立刻抛，免得用例退化成恒真。 */
-function saveOf(provider: { save?: (config: AalisConfig) => void | Promise<void> }): (config: AalisConfig) => void {
+function saveOf(provider: ConfigProvider): (config: AalisConfig) => void {
   const save = provider.save;
   if (!save) throw new Error('createFsYamlConfigProvider 必须提供 save');
-  return config => void save(config);
+  return config => void save(config, NO_NOTES);
 }
 
 let dir: string;
@@ -88,7 +89,7 @@ describe('save 写前比对磁盘实况', () => {
 
     writeFileSync(path, B);
     store.setPluginConfig('cli', { lastView: 'logs' });
-    await expect(store.persist()).rejects.toThrow(/外部修改/);
+    await expect(store.persist(NO_NOTES)).rejects.toThrow(/外部修改/);
     expect(await waitFor(() => changes >= 1)).toBe(true);
     expect(store.getPluginConfig('llm-openai').apiKey).toBe('sk-PLACEHOLDER');
     expect(readFileSync(path, 'utf-8')).toBe(B);
@@ -126,7 +127,7 @@ describe('save 写前比对磁盘实况', () => {
     expect(store.getPluginConfig('llm-openai').model).toBe('x');
     expect(Object.hasOwn(store.getAll(), 'extra')).toBe(false);
     store.setPluginConfig('cli', { lastView: 'logs' });
-    await expect(store.persist()).rejects.toThrow(/外部修改/);
+    await expect(store.persist(NO_NOTES)).rejects.toThrow(/外部修改/);
     expect(readFileSync(path, 'utf-8')).toBe(edited);
   });
 

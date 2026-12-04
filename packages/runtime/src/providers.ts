@@ -8,7 +8,8 @@ import { declaresPlugin } from '@aalis/api-plugin-source';
 import type { App, Logger } from '@aalis/core';
 import { CORE_CONFIG_SCHEMA, defaultsFrom } from '@aalis/schema-config';
 import { stringify as stringifyYaml } from 'yaml';
-import { CORE_TOP_LEVEL_KEYS, type ConfigProvider, type SecretProvider } from './config-store.js';
+import type { ConfigProvider, SecretProvider } from './config-store.js';
+import { renderConfigText } from './config-text.js';
 import { assertAbsolute } from './data-dir.js';
 import {
   HOST_CORE_DIR,
@@ -24,36 +25,16 @@ import { openYamlFile } from './yaml-file.js';
 // FsYamlConfigProvider —— 从 YAML 文件加载+持久化配置
 // ============================================================
 
-/**
- * 把 AalisConfig 序列化为 YAML 文本，按固定顺序输出 core 字段，
- * 透传其余顶层字段（业务字段，宿主不解释）。
- */
-function buildSaveYaml(config: AalisConfig): string {
-  const obj: Record<string, unknown> = { logLevel: config.logLevel };
-
-  obj.plugins = config.plugins;
-
-  obj.disabledPlugins = config.disabledPlugins ?? [];
-  const prefs = config.servicePreferences ?? {};
-  if (Object.keys(prefs).length > 0) {
-    obj.servicePreferences = prefs;
-  }
-  const pluginPrefs = config.pluginServicePreferences ?? {};
-  if (Object.keys(pluginPrefs).length > 0) obj.pluginServicePreferences = pluginPrefs;
-
+/** 写进文件的顶层键：值是空数组、空映射的不写；plugins 与 disabledPlugins 总写，文档里没有 disabledPlugins 时写成空列表 */
+function fileDocument(config: AalisConfig): Record<string, unknown> {
+  const doc: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config)) {
-    if (CORE_TOP_LEVEL_KEYS.has(key)) continue;
-    if (value === undefined) continue;
-    if (Array.isArray(value)) {
-      if (value.length > 0) obj[key] = value;
-    } else if (value && typeof value === 'object') {
-      if (Object.keys(value as Record<string, unknown>).length > 0) obj[key] = value;
-    } else {
-      obj[key] = value;
-    }
+    const empty =
+      value !== null && typeof value === 'object' && (Array.isArray(value) ? value : Object.keys(value)).length === 0;
+    if (!empty || key === 'plugins' || key === 'disabledPlugins') doc[key] = value;
   }
-
-  return stringifyYaml(obj, { lineWidth: 0 });
+  doc.disabledPlugins ??= [];
+  return doc;
 }
 
 interface FsYamlConfigProviderResult {
@@ -68,7 +49,8 @@ interface FsYamlConfigProviderResult {
  * 告警记在 `logger` 上，走日志中枢而不是 console：文件日志只订阅日志中枢，脱终端部署下 stderr 进不了 logs/latest.log。
  *
  * - 同步读取 + 解析（值原样加载，不做任何替换）；文件不存在时告警并以内存默认配置启动
- * - `save()` 原子写回；写前比对盘上内容，有尚未生效的外部修改时拒写（抛 `ConfigSaveRefusedError`，只带路径）
+ * - `save()` 原子写回：键上方的整行注释按交来的说明生成，盘上那一份里各键的次序与行尾注释留着（见 config-text.ts）；
+ *   写前比对盘上内容，有尚未生效的外部修改时拒写（抛 `ConfigSaveRefusedError`，只带路径）；生成的文本与盘上相同时不重写
  * - `watch()` 监听配置文件所在目录（按文件名过滤）+ 300ms 去抖，按内容比对去重，避免自激；武装后立即核对一次
  *
  * 读写与监听的细节见 {@link openYamlFile}，与密钥文件共用。
@@ -78,7 +60,6 @@ export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsY
   const file = openYamlFile<AalisConfig>(absPath, {
     label: t('configFile'),
     logger,
-    serialize: buildSaveYaml,
     missing: () => {
       logger.warn(`配置文件不存在（${absPath}），使用内存默认配置启动`);
       // 日志等级取 CORE_CONFIG_SCHEMA 的默认值，与配置文档补缺省同一来源
@@ -86,7 +67,13 @@ export function createFsYamlConfigProvider(absPath: string, logger: Logger): FsY
       return { logLevel: logLevel as string, plugins: {} };
     },
   });
-  return { config: file.initial, provider: { save: config => file.save(config), watch: file.watch } };
+  return {
+    config: file.initial,
+    provider: {
+      save: (config, notes) => file.save(previous => renderConfigText(fileDocument(config), previous, notes)),
+      watch: file.watch,
+    },
+  };
 }
 
 interface FsSecretsProviderResult {
@@ -105,12 +92,14 @@ export function createFsSecretsProvider(absPath: string, logger: Logger): FsSecr
   const file = openYamlFile<Record<string, unknown>>(absPath, {
     label: t('secretsFile'),
     logger,
-    serialize: values => stringifyYaml(values, { lineWidth: 0 }),
     missing: () => ({}),
     mode: 0o600,
     emptyAsMissing: true,
   });
-  return { values: file.initial, provider: { save: values => file.save(values), watch: file.watch } };
+  return {
+    values: file.initial,
+    provider: { save: values => file.save(() => stringifyYaml(values, { lineWidth: 0 })), watch: file.watch },
+  };
 }
 
 // ============================================================

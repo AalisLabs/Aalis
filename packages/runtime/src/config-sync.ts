@@ -14,7 +14,9 @@ import { events } from '@aalis/api-events';
 import { type AalisConfig, isConfigSaveRefused } from '@aalis/api-host-config';
 import { type App, lifecycle, type PluginDefinition, parseInstanceId, services } from '@aalis/core';
 import { deepMergeDefaults, defaultsFrom, removeExtraFields, validateConfig } from '@aalis/schema-config';
+import { describeConfig } from './config-notes.js';
 import { applyServicePreferences, type ConfigStore } from './config-store.js';
+import type { ConfigNotes } from './config-text.js';
 import { moduleDefinitionOf, type PluginDiscovery, type PluginDiscoveryOptions } from './plugin-discovery.js';
 import { describeDangling } from './secrets.js';
 
@@ -61,7 +63,8 @@ export interface ConfigSyncOptions {
  * 同步完校验各实例的配置、有问题的记一条 warn。校验只看同步后的配置段与停用标记：给了 `previous` 时，这两样都与它
  * 相同的实例不再校验，结果就是上一次记过的那些，每次重载都重记会把别的日志淹掉。
  *
- * 副作用：对每个变化条目 setPluginConfig；若有变化最终落盘，移进密钥存储的字段写成之后才记日志。
+ * 副作用：对每个变化条目 setPluginConfig；有变化、或各键的说明与上一次写盘用的不同（换了语言等）时落盘，只改了注释的
+ * 手改不回写；移进密钥存储的字段写成之后才记日志。
  * 插件的 configSchema 经 `getPlugin(instanceId).definition` 读取
  * （core 的状态摘要不携带配置详情）。
  */
@@ -95,13 +98,15 @@ export function syncPluginDefaults(
     const definition = moduleDefinitionOf(app, moduleName);
     if (definition?.reusable) sync(definition, id);
   }
-  if (changed.length > 0) saveSyncedConfig(app, store, moved);
+  const notes = describeConfig(app, store);
+  if (changed.length > 0 || store.notesChanged(notes)) saveSyncedConfig(app, store, moved, notes);
   return changed;
 }
 
 /**
  * 宿主加载政策，交给 createPluginDiscovery 的 options：发现驱动每批定下要登记的定义后、交给 Core 注册前，规范化各定义的主实例
- * 与已配置的复用实例，这一批有改动就落盘一次（冷启动整批一次，之后每次热扫描一次）。
+ * 与已配置的复用实例，这一批有改动、或带上这一批的定义之后各键的说明与上一次写盘用的不同（装进了新插件）就落盘一次
+ *（冷启动整批至多一次，之后每次热扫描至多一次；写出的说明含这一批的定义）。
  * 不在导入时做：导入了不等于要登记，被跳过、拒载的定义按它的 schema 同步，会裁掉同名配置段的字段。
  * 发现驱动随后按文档取每个实例的配置交给 core，首次 apply 拿到的就是规范化后的这一份。
  * 配置段被改了的实例各发一次 host-config:changed（带 instanceId）。某个定义同步时抛错只记该条、不登记它，其余照常
@@ -136,7 +141,8 @@ export function withPluginConfigSync(app: App, store: ConfigStore, opts?: Config
           app.logger.error(`同步插件 "${definition.name}" 的配置失败，不加载:`, err);
         }
       }
-      if (changed) saveSyncedConfig(app, store, moved);
+      const notes = describeConfig(app, store, ready);
+      if (changed || store.notesChanged(notes)) saveSyncedConfig(app, store, moved, notes);
       return ready;
     },
   };
@@ -199,6 +205,14 @@ export async function handleConfigChanged(
     if (!isDeepStrictEqual(previous, store.getAll()))
       await host.events.use.emit('host-config:changed', { document: true });
   }
+}
+
+/**
+ * 把配置文件对齐到现在的说明：加载完一批插件之后调（那时各插件的 schema 与 i18n 都已在场）。生成的文本与盘上相同时不重写；
+ * 拒写、写失败只记一条告警
+ */
+export function alignConfigFile(app: App, store: ConfigStore): void {
+  saveSyncedConfig(app, store, [], describeConfig(app, store));
 }
 
 /**
@@ -292,8 +306,8 @@ function warnConfigProblems(app: App, store: ConfigStore, definition: PluginDefi
 }
 
 /** 落盘；`moved` 是这批移进密钥存储的字段，写成之后才记：拒写或写失败时明文还在配置文件里 */
-function saveSyncedConfig(app: App, store: ConfigStore, moved: readonly string[]): void {
-  store.persist().then(
+function saveSyncedConfig(app: App, store: ConfigStore, moved: readonly string[], notes: ConfigNotes): void {
+  store.persist(notes).then(
     () => {
       for (const line of moved) app.logger.info(`配置同步：已把 ${line}`);
     },

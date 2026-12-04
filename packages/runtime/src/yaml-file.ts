@@ -27,7 +27,6 @@ interface YamlFileOptions<T> {
   /** 对文件的称呼（本包字典的「配置文件」「密钥文件」）：拒写说明按读者语言显示，日志取原文，启动时的报错取英文 */
   label: TextRef;
   logger: Logger;
-  serialize(value: T): string;
   /** 文件不存在时的初始值 */
   missing(): T;
   /**
@@ -46,9 +45,10 @@ interface YamlFile<T> {
   /** 装载时读到的内容 */
   initial: T;
   /**
-   * 原子写回。写前比对盘上内容：有尚未生效的外部修改时拒写，抛 {@link ConfigSaveRefusedError}（只带路径）
+   * 原子写回 `render` 生成的文本，它收到盘上现在的那一份文本（没有文件时为 null）。写前比对盘上内容：有尚未生效的外部修改时
+   * 拒写，抛 {@link ConfigSaveRefusedError}（只带路径）。沿用原文件权限位的文件，生成的文本与盘上相同时不重写
    */
-  save(value: T): void;
+  save(render: (previous: string | null) => string): void;
   /**
    * 监听文件所在目录（按文件名过滤）+ 300ms 去抖，按与上次读入或写出的内容比对去重（自写回不触发）；
    * 拒写之后的下一次变更不去重；武装后立即核对一次。返回退订
@@ -128,7 +128,7 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
   return {
     initial,
 
-    save(value) {
+    save(render) {
       // 写前比对磁盘实况：盘上内容必须仍是本进程最后读入或写出的那份。不是，就有尚未生效的外部修改
       // （去抖窗口内、监听未武装、解析失败被搁置、另一个进程写过），整份覆写会把它静默丢弃，所以拒写。
       // 文件不存在时没有可保护的内容，照写。
@@ -143,7 +143,12 @@ export function openYamlFile<T extends object>(absPath: string, opts: YamlFileOp
         const reason = t('saveRefused', { file: label, path: absPath });
         throw withText(new ConfigSaveRefusedError(reason.source), reason);
       }
-      const text = opts.serialize(value);
+      const text = render(onDisk);
+      // 文本与盘上相同：不重写，盘上已是内存里的内容，也不必再按文件核对。固定权限位的文件照写：重写顺带把权限位收回来
+      if (text === onDisk && opts.mode === undefined) {
+        reconcilePending = false;
+        return;
+      }
       // 原子写：先写临时文件再 rename（同目录同分区，rename 原子覆盖）。直接 writeFileSync 是 O_CREAT|O_TRUNC，
       // 写中断（磁盘写满、进程被杀）时盘上留下 0 字节或半截 YAML，空文件还会被当成空文档放行。
       // watch() 守的是目录，rename 换 inode 不会打断监听。

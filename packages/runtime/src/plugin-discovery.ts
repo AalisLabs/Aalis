@@ -90,6 +90,22 @@ export function moduleDefinitionOf(app: App, moduleName: string): PluginDefiniti
 }
 
 /**
+ * 实例的定义：已登记的取它自己的。没登记的，主实例取 `batch`（这一批定下要登记、还没登记的定义）里同名的；后缀实例取同模块
+ * 的（注册表里的优先，见 {@link moduleDefinitionOf}，再是 batch 里的），模块需声明 reusable
+ */
+export function definitionOf(
+  app: App,
+  instanceId: string,
+  batch: readonly PluginDefinition[] = [],
+): PluginDefinition | undefined {
+  const own = app.plugins.getPlugin(instanceId)?.definition;
+  if (own) return own;
+  const { moduleName, suffix } = parseInstanceId(instanceId);
+  const found = (suffix ? moduleDefinitionOf(app, moduleName) : undefined) ?? batch.find(d => d.name === moduleName);
+  return !suffix || found?.reusable ? found : undefined;
+}
+
+/**
  * @param doc 配置文档：登记时按实例 id 取配置（解析密钥引用后交给 core）与禁用标记，并从中枚举 `name:suffix` 实例。
  *   默认值回填与密钥拆出由 `options.prepare`（宿主的配置同步政策）先写进文档。
  */
